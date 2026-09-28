@@ -17,8 +17,8 @@ use crate::{
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
-/// services (frame scheduling, cursor, text input, clipboard, tooltips,
-/// window actions, menus, the tray icon, drag and drop, system settings).
+/// services (frame scheduling, cursor, text input, clipboard, window
+/// actions, menus, the tray icon, drag and drop, system settings).
 ///
 /// Main-thread only (it is only ever handed out on the window's thread).
 pub struct Host {
@@ -135,12 +135,6 @@ impl Host {
 		clipboard::set_text(self.shared.hwnd(), text);
 	}
 
-	/// Sets (`Some`) or clears (`None`) the native tooltip shown after the
-	/// pointer rests over the client area, like Chrome's `title` tooltips.
-	pub fn set_tooltip(&mut self, text: Option<&str>) {
-		self.shared.set_tooltip(text);
-	}
-
 	/// Whether client-area animations are off (Settings → Accessibility →
 	/// Visual effects → Animation effects), Chrome's
 	/// `prefers-reduced-motion` on Windows.
@@ -251,7 +245,8 @@ impl Host {
 	/// the mouse: releasing the buttons drops, Esc cancels. It swallows the
 	/// release, which arrives as [`Event::PointerUp`](crate::Event::PointerUp)
 	/// (at the pointer) right before `DragEnded`. Drags over this window
-	/// meanwhile arrive as drag events like any other.
+	/// meanwhile arrive as drag events like any other. Only mouse presses
+	/// start drags: the call is ignored during a pen or touch press.
 	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
 		self.shared.start_drag(data, image, allowed);
 	}
@@ -370,10 +365,9 @@ impl Host {
 	///
 	/// The first post registers the process's `AppUserModelID`
 	/// (the [`app_identity`](crate::app_identity) id) for the user, named
-	/// after the app
-	/// (the window's initial title). Windows asks no permission: when the
-	/// user turned the app's notifications off, posts succeed and show
-	/// nothing. `Err` when `WinRT` fails.
+	/// after the app (the window's initial title). Windows asks no
+	/// permission: when the user turned the app's notifications off, posts
+	/// succeed and show nothing. `Err` when `WinRT` fails.
 	pub fn notify(&mut self, notification: &Notification) -> Result<(), HostError> {
 		let shared = &self.shared;
 		shared

@@ -40,14 +40,15 @@ use super::{
 	drag::{self, DropTarget, Outgoing, Source},
 	host::Host,
 	input::{
-		edit_command, key_event, modifier_key_down, modifiers, scroll_delta, scroll_phase, utf16_len,
+		self, edit_command, key_event, modifier_key_down, modifiers, scroll_delta, scroll_phase,
+		swipe_direction, utf16_len,
 	},
 	menu::{self, Built, Mode},
 	window,
 };
 use crate::{
 	App, Chrome, Cursor, DragData, DragOps, DropOp, EditCommand, Event, FrameTime, Image, Key, Menu,
-	MouseButton, Point, Rect, Size, Tray, input::utf16_to_byte,
+	MouseButton, Point, Pointer, Rect, Size, Tray, input::utf16_to_byte,
 };
 
 /// `NSNotFound` (`NSIntegerMax`) as an `NSUInteger` range location.
@@ -135,8 +136,6 @@ pub struct ViewIvars {
 	marked:                RefCell<String>,
 	/// IME selection inside `marked`, in UTF-16 units.
 	marked_selection:      Cell<NSRange>,
-	/// Tooltip currently set on the view.
-	tooltip:               RefCell<Option<String>>,
 	/// Inside `viewWillStartLiveResize` / `viewDidEndLiveResize`.
 	live_resizing:         Cell<bool>,
 	/// Entering or in full screen.
@@ -190,7 +189,6 @@ impl ViewIvars {
 			caret: Cell::new(None),
 			marked: RefCell::new(String::new()),
 			marked_selection: Cell::new(NSRange::new(0, 0)),
-			tooltip: RefCell::new(None),
 			live_resizing: Cell::new(false),
 			fullscreen: Cell::new(false),
 			dark: Cell::new(false),
@@ -416,8 +414,59 @@ define_class!(
 
 		#[unsafe(method(magnifyWithEvent:))]
 		fn magnify_with_event(&self, event: &NSEvent) {
-			let magnify = Event::Magnify { pos: self.event_pos(event), delta: event.magnification() };
+			let magnify = Event::Magnify {
+				pos:   self.event_pos(event),
+				delta: event.magnification(),
+				phase: scroll_phase(event.phase()),
+			};
 			self.dispatch_ns(event, magnify);
+		}
+
+		#[unsafe(method(rotateWithEvent:))]
+		fn rotate_with_event(&self, event: &NSEvent) {
+			// AppKit's rotation is counterclockwise-positive.
+			let rotate = Event::Rotate {
+				pos:     self.event_pos(event),
+				degrees: -f64::from(event.rotation()),
+				phase:   scroll_phase(event.phase()),
+			};
+			self.dispatch_ns(event, rotate);
+		}
+
+		#[unsafe(method(smartMagnifyWithEvent:))]
+		fn smart_magnify_with_event(&self, event: &NSEvent) {
+			self.dispatch_ns(event, Event::SmartMagnify { pos: self.event_pos(event) });
+		}
+
+		#[unsafe(method(swipeWithEvent:))]
+		fn swipe_with_event(&self, event: &NSEvent) {
+			if let Some(direction) = swipe_direction(event.deltaX(), event.deltaY()) {
+				self.dispatch_ns(event, Event::Swipe { pos: self.event_pos(event), direction });
+			}
+		}
+
+		#[unsafe(method(pressureChangeWithEvent:))]
+		fn pressure_change_with_event(&self, event: &NSEvent) {
+			let pressure = Event::Pressure {
+				pos:      self.event_pos(event),
+				stage:    event.stage().clamp(0, 2) as u8,
+				pressure: event.pressure().clamp(0.0, 1.0),
+			};
+			self.dispatch_ns(event, pressure);
+		}
+
+		#[unsafe(method(tabletPoint:))]
+		fn tablet_point(&self, event: &NSEvent) {
+			self.pointer_moved(event);
+		}
+
+		#[unsafe(method(tabletProximity:))]
+		fn tablet_proximity(&self, event: &NSEvent) {
+			// A pen leaving the tablet's range stops hovering (DOM
+			// `pointerleave`); entering needs nothing, its points follow.
+			if !event.isEnteringProximity() {
+				self.dispatch_ns(event, Event::PointerLeave);
+			}
 		}
 
 		#[unsafe(method(performKeyEquivalent:))]
@@ -1079,6 +1128,7 @@ impl StencilView {
 			self.dispatch(Event::PointerUp {
 				pos: Point { x: p.x, y: p.y },
 				button,
+				pointer: Pointer { pressure: 0.0, ..source.pointer },
 				mods: modifiers(NSEvent::modifierFlags_class()),
 			});
 		}
@@ -1109,17 +1159,6 @@ impl StencilView {
 				context.discardMarkedText();
 			}
 		}
-	}
-
-	/// Sets the native tooltip (skipped when unchanged so AppKit's hover
-	/// timer is not reset every frame).
-	pub(crate) fn set_tooltip(&self, text: Option<&str>) {
-		let iv = self.ivars();
-		if iv.tooltip.borrow().as_deref() == text {
-			return;
-		}
-		iv.tooltip.replace(text.map(str::to_owned));
-		self.setToolTip(text.map(NSString::from_str).as_deref());
 	}
 
 	/// Replaces the window's menu bar (`None` removes it), showing it when
@@ -1526,24 +1565,28 @@ impl StencilView {
 		Point { x: p.x, y: p.y }
 	}
 
-	/// Mouse press or release.
+	/// Mouse press or release (a pen touching or lifting reports the left
+	/// button).
 	fn pointer_button(&self, event: &NSEvent, button: MouseButton, down: bool) {
 		let pos = self.event_pos(event);
+		let pointer = input::pointer(event);
 		let mods = modifiers(event.modifierFlags());
-		let pointer = if down {
-			Event::PointerDown { pos, button, clicks: event.clickCount().max(0) as u32, mods }
+		let translated = if down {
+			let clicks = event.clickCount().max(0) as u32;
+			Event::PointerDown { pos, button, clicks, pointer, mods }
 		} else {
-			Event::PointerUp { pos, button, mods }
+			Event::PointerUp { pos, button, pointer, mods }
 		};
-		self.dispatch_ns(event, pointer);
+		self.dispatch_ns(event, translated);
 	}
 
-	/// Hover or drag movement.
+	/// Hover or drag movement of the mouse or a pen (`tabletPoint:` too).
 	fn pointer_moved(&self, event: &NSEvent) {
 		ns_cursor(self.ivars().cursor.get()).set();
 		let moved = Event::PointerMove {
 			pos:     self.event_pos(event),
 			pressed: NSEvent::pressedMouseButtons() & 0b111 != 0,
+			pointer: input::pointer(event),
 			mods:    modifiers(event.modifierFlags()),
 		};
 		self.dispatch_ns(event, moved);

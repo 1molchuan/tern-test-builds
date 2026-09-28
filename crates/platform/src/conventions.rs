@@ -246,6 +246,19 @@ pub struct MultiClick {
 	pub slop:     f64,
 }
 
+/// Least distance, in points, a tap may land from the previous one and
+/// still continue its multi-tap: a fingertip or pen lands less precisely
+/// than a mouse clicks, and system double-click rectangles are a few pixels.
+pub const TAP_SLOP: f64 = 16.0;
+
+impl MultiClick {
+	/// These limits for pen and touch taps: the slop widened to at least
+	/// [`TAP_SLOP`].
+	pub const fn for_taps(self) -> Self {
+		Self { slop: self.slop.max(TAP_SLOP), ..self }
+	}
+}
+
 /// A pointer press, remembered to count multi-clicks like AppKit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Press {
@@ -364,5 +377,17 @@ mod tests {
 		assert_eq!(Press::next(Some(third), 1.4, at(3.0), MouseButton::Left, limits).clicks, 1);
 		assert_eq!(Press::next(Some(third), 0.9, at(8.0), MouseButton::Left, limits).clicks, 1);
 		assert_eq!(Press::next(Some(third), 0.9, at(3.0), MouseButton::Right, limits).clicks, 1);
+	}
+
+	#[test]
+	fn taps_tolerate_a_fingertip_but_keep_the_interval_and_wider_slops() {
+		let clicks = MultiClick { interval: 0.5, slop: 2.0 };
+		let taps = clicks.for_taps();
+		let at = |x| Point { x, y: 0.0 };
+		let first = Press::next(None, 0.0, at(0.0), MouseButton::Left, taps);
+		assert_eq!(Press::next(Some(first), 0.3, at(TAP_SLOP), MouseButton::Left, taps).clicks, 2);
+		assert_eq!(Press::next(Some(first), 0.3, at(TAP_SLOP), MouseButton::Left, clicks).clicks, 1);
+		assert_eq!(Press::next(Some(first), 0.6, at(1.0), MouseButton::Left, taps).clicks, 1);
+		assert_eq!(MultiClick { slop: 40.0, ..clicks }.for_taps().slop, 40.0);
 	}
 }

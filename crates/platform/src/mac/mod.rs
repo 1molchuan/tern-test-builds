@@ -17,10 +17,23 @@
 //! `NSSharingServicePicker` (popover and standard Share menu row); URL
 //! schemes and file types register with Launch Services, through a
 //! generated launcher bundle for unbundled binaries.
+//!
+//! Input: the mouse and trackpad are [`Pointer::MOUSE`](crate::Pointer::MOUSE)
+//! (trackpad clicks and two-finger scrolls, with finger and momentum
+//! phases, are mouse events); tablet pens report
+//! [`PointerKind::Pen`](crate::PointerKind::Pen) with their pressure, tilt
+//! and device id (mouse events carrying tablet points, `tabletPoint:`), and
+//! a pen leaving proximity is a `PointerLeave`. Trackpad gestures arrive
+//! as AppKit recognizes them: pinch (`Magnify`) and rotation (`Rotate`)
+//! with their phases, two-finger double tap (`SmartMagnify`), discrete
+//! swipes (`Swipe`, when "swipe between pages" uses three fingers; the
+//! two-finger kind is a phased horizontal `Scroll`) and Force Touch
+//! pressure stages (`Pressure`, during a press). Macs have no touch
+//! screens: `PointerKind::Touch` and `PointerCancel` never arrive.
 
 mod a11y;
 mod app_events;
-pub(crate) mod associations;
+pub mod associations;
 mod clipboard;
 mod cursor;
 mod dialog;

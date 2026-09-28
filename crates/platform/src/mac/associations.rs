@@ -35,7 +35,8 @@ use std::{
 
 use block2::RcBlock;
 use objc2::{
-	DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
+	DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+	rc::Retained,
 	runtime::{AnyObject, ProtocolObject},
 };
 use objc2_app_kit::{
@@ -43,7 +44,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
 	NSArray, NSBundle, NSDate, NSDefaultRunLoopMode, NSDictionary, NSError, NSHomeDirectory,
-	NSNotification, NSObject, NSObjectProtocol, NSRunLoop, NSString, NSURL, ns_string,
+	NSNotification, NSObject, NSObjectProtocol, NSRunLoop, NSString, NSURL, NSUserDefaults,
+	ns_string,
 };
 
 use crate::{AppIdentity, Associations, FileType, HostError, OPEN_FILE_FLAG, OPEN_URL_FLAG};
@@ -86,7 +88,8 @@ pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), Ho
 	let home = home();
 	let bundle = match declaring_bundle(associations) {
 		Some(bundle) => bundle,
-		None => write_launcher(&home, app, associations).map_err(|error| failed("creating the launcher", &error))?,
+		None => write_launcher(&home, app, associations)
+			.map_err(|error| failed("creating the launcher", &error))?,
 	};
 	let bundle_url = NSURL::from_file_path(&bundle)
 		.ok_or_else(|| HostError::Failed(format!("not a valid path: {}", bundle.display())))?;
@@ -111,13 +114,17 @@ pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), Ho
 			continue;
 		}
 		let current = handler_for_scheme(&scheme.scheme);
-		if current.as_ref().is_some_and(|handler| ours.contains(&handler.bundle_id)) {
+		if current
+			.as_ref()
+			.is_some_and(|handler| ours.contains(&handler.bundle_id))
+		{
 			continue;
 		}
 		snapshot.push((scheme.scheme.clone(), current));
 	}
 	if snapshot.len() != before {
-		write_snapshot(&path, &snapshot).map_err(|error| failed("recording the previous handlers", &error))?;
+		write_snapshot(&path, &snapshot)
+			.map_err(|error| failed("recording the previous handlers", &error))?;
 	}
 	for scheme in &associations.schemes {
 		set_default_handler(&bundle_url, &scheme.scheme)?;
@@ -135,14 +142,20 @@ pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), 
 	let mut snapshot = read_snapshot(&path);
 	let mut result = Ok(());
 	for scheme in &associations.schemes {
-		let Some(index) = snapshot.iter().position(|(known, _)| *known == scheme.scheme) else {
+		let Some(index) = snapshot
+			.iter()
+			.position(|(known, _)| *known == scheme.scheme)
+		else {
 			continue;
 		};
 		let (_, previous) = snapshot.remove(index);
 		let Some(previous) = previous else { continue };
 		let restored = previous_application(&previous)
 			.ok_or_else(|| {
-				HostError::Failed(format!("the previous {} handler {} is gone", scheme.scheme, previous.bundle_id))
+				HostError::Failed(format!(
+					"the previous {} handler {} is gone",
+					scheme.scheme, previous.bundle_id
+				))
 			})
 			.and_then(|url| set_default_handler(&url, &scheme.scheme));
 		if let Err(error) = restored {
@@ -155,7 +168,8 @@ pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), 
 		write_snapshot(&path, &snapshot)
 	};
 	if let Err(error) = written {
-		result = result.and(Err(failed("updating the previous handlers", &error)));
+		let error = failed("updating the previous handlers", &error);
+		result = result.and(Err(error));
 	}
 	let launcher = launcher_path(&home, app);
 	if launcher.exists() {
@@ -166,7 +180,8 @@ pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), 
 			.arg(&launcher)
 			.status();
 		if let Err(error) = fs::remove_dir_all(&launcher) {
-			result = result.and(Err(failed("removing the launcher", &error)));
+			let error = failed("removing the launcher", &error);
+			result = result.and(Err(error));
 		}
 	}
 	// The support directory goes once nothing else lives in it.
@@ -178,7 +193,8 @@ pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), 
 /// opens `scheme:` URLs with has the app's id (or, bundled, the running
 /// bundle's id).
 pub fn is_default_for_scheme(app: &AppIdentity, scheme: &str) -> bool {
-	handler_for_scheme(scheme).is_some_and(|handler| our_bundle_ids(app).contains(&handler.bundle_id))
+	handler_for_scheme(scheme)
+		.is_some_and(|handler| our_bundle_ids(app).contains(&handler.bundle_id))
 }
 
 /// The open requests this process was launched with, as [`OPEN_URL_FLAG`]
@@ -198,6 +214,13 @@ pub fn launch_opens() -> Vec<String> {
 	if running_bundle().is_none() {
 		return Vec::new();
 	}
+	// Like the primary (`app_events::install`): the arguments are forwarded
+	// as they are, AppKit must not turn them into open requests too.
+	let no: &AnyObject = ns_string!("NO");
+	let defaults = NSDictionary::from_slices(&[ns_string!("NSTreatUnknownArgumentsAsOpen")], &[no]);
+	// SAFETY: string keys to property-list values, as `registerDefaults:`
+	// expects.
+	unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&defaults) };
 	let app = NSApplication::sharedApplication(mtm);
 	app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
 	let collector = LaunchCollector::new(mtm);
@@ -209,7 +232,12 @@ pub fn launch_opens() -> Vec<String> {
 			let until = NSDate::dateWithTimeIntervalSinceNow(0.05);
 			// SAFETY: an immutable Foundation constant.
 			let mode = unsafe { NSDefaultRunLoopMode };
-			if let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::Any, Some(&until), mode, true) {
+			if let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(
+				NSEventMask::Any,
+				Some(&until),
+				mode,
+				true,
+			) {
 				app.sendEvent(&event);
 			}
 		});
@@ -267,8 +295,10 @@ define_class!(
 impl LaunchCollector {
 	/// An empty collector.
 	fn new(mtm: MainThreadMarker) -> Retained<Self> {
-		let this = Self::alloc(mtm)
-			.set_ivars(LaunchCollectorIvars { args: RefCell::new(Vec::new()), done: Cell::new(false) });
+		let this = Self::alloc(mtm).set_ivars(LaunchCollectorIvars {
+			args: RefCell::new(Vec::new()),
+			done: Cell::new(false),
+		});
 		// SAFETY: `init` is NSObject's designated initializer.
 		unsafe { msg_send![super(this), init] }
 	}
@@ -302,10 +332,20 @@ fn launcher_path(home: &Path, app: &AppIdentity) -> PathBuf {
 	let name: String = app
 		.name
 		.chars()
-		.map(|ch| if ch == '/' || ch == ':' || ch.is_control() { '-' } else { ch })
+		.map(|ch| {
+			if ch == '/' || ch == ':' || ch.is_control() {
+				'-'
+			} else {
+				ch
+			}
+		})
 		.collect();
 	let name = name.trim_start_matches('.');
-	let name = if name.trim().is_empty() { app.id.as_str() } else { name };
+	let name = if name.trim().is_empty() {
+		app.id.as_str()
+	} else {
+		name
+	};
 	support_dir(home, app).join(format!("{name}.app"))
 }
 
@@ -319,7 +359,9 @@ fn snapshot_path(home: &Path, app: &AppIdentity) -> PathBuf {
 fn valid_scheme(scheme: &str) -> bool {
 	let mut bytes = scheme.bytes();
 	bytes.next().is_some_and(|byte| byte.is_ascii_lowercase())
-		&& bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'+' | b'-' | b'.'))
+		&& bytes.all(|byte| {
+			byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'+' | b'-' | b'.')
+		})
 }
 
 /// The bundle ids that count as the app: its id and, running from a
@@ -337,14 +379,18 @@ fn running_bundle() -> Option<(PathBuf, String)> {
 	let bundle = NSBundle::mainBundle();
 	let id = bundle.bundleIdentifier()?.to_string();
 	let path = PathBuf::from(bundle.bundlePath().to_string());
-	path.extension().is_some_and(|ext| ext == "app").then_some((path, id))
+	path
+		.extension()
+		.is_some_and(|ext| ext == "app")
+		.then_some((path, id))
 }
 
 /// The running bundle, if its `Info.plist` declares all of `associations`.
 fn declaring_bundle(associations: &Associations) -> Option<PathBuf> {
 	let (path, _) = running_bundle()?;
 	let bundle = NSBundle::mainBundle();
-	let schemes = info_strings(&bundle, ns_string!("CFBundleURLTypes"), &[ns_string!("CFBundleURLSchemes")]);
+	let schemes =
+		info_strings(&bundle, ns_string!("CFBundleURLTypes"), &[ns_string!("CFBundleURLSchemes")]);
 	let types = info_strings(&bundle, ns_string!("CFBundleDocumentTypes"), &[
 		ns_string!("LSItemContentTypes"),
 		ns_string!("CFBundleTypeExtensions"),
@@ -362,8 +408,10 @@ fn info_strings(bundle: &NSBundle, key: &NSString, fields: &[&NSString]) -> Vec<
 	else {
 		return out;
 	};
-	for entry in entries.iter() {
-		let Some(entry) = entry.downcast_ref::<NSDictionary>() else { continue };
+	for entry in &entries {
+		let Some(entry) = entry.downcast_ref::<NSDictionary>() else {
+			continue;
+		};
 		for field in fields {
 			let field: &AnyObject = field;
 			let Some(values) = entry
@@ -387,18 +435,26 @@ fn info_strings(bundle: &NSBundle, key: &NSString, fields: &[&NSString]) -> Vec<
 /// defined type's UTI, every other type's extensions (all compared without
 /// case).
 fn declares(schemes: &[String], types: &[String], associations: &Associations) -> bool {
-	let has = |list: &[String], wanted: &str| list.iter().any(|item| item.eq_ignore_ascii_case(wanted));
+	let has =
+		|list: &[String], wanted: &str| list.iter().any(|item| item.eq_ignore_ascii_case(wanted));
 	let covers_type = |kind: &FileType| match &kind.uti {
 		Some(uti) => has(types, uti),
 		None => kind.extensions.iter().all(|ext| has(types, ext)),
 	};
-	associations.schemes.iter().all(|scheme| has(schemes, &scheme.scheme))
+	associations
+		.schemes
+		.iter()
+		.all(|scheme| has(schemes, &scheme.scheme))
 		&& associations.file_types.iter().all(covers_type)
 }
 
 /// Writes (or refreshes) the launcher bundle for the running binary and
 /// returns its path.
-fn write_launcher(home: &Path, app: &AppIdentity, associations: &Associations) -> io::Result<PathBuf> {
+fn write_launcher(
+	home: &Path,
+	app: &AppIdentity,
+	associations: &Associations,
+) -> io::Result<PathBuf> {
 	let binary = std::env::current_exe()?.canonicalize()?;
 	let executable = binary
 		.file_name()
@@ -408,13 +464,20 @@ fn write_launcher(home: &Path, app: &AppIdentity, associations: &Associations) -
 	let layout = LauncherLayout::new(&bundle, &executable);
 	fs::create_dir_all(&layout.executable_dir)?;
 	fs::create_dir_all(&layout.resources)?;
-	write_if_changed(&layout.info_plist, crate::info_plist(app, associations, &executable, LAUNCHER_VERSION).as_bytes())?;
+	write_if_changed(
+		&layout.info_plist,
+		crate::info_plist(app, associations, &executable, LAUNCHER_VERSION).as_bytes(),
+	)?;
 	// Point the executable at the binary (again, after it moved).
 	if fs::read_link(&layout.executable).ok().as_deref() != Some(binary.as_path()) {
 		remove_if_present(&layout.executable)?;
 		std::os::unix::fs::symlink(&binary, &layout.executable)?;
 	}
-	for icon in associations.file_types.iter().filter_map(|kind| kind.icon.as_ref()) {
+	for icon in associations
+		.file_types
+		.iter()
+		.filter_map(|kind| kind.icon.as_ref())
+	{
 		if let Some(name) = icon.file_name() {
 			fs::copy(icon, layout.resources.join(name))?;
 		}
@@ -528,7 +591,9 @@ fn parse_snapshot(text: &str) -> Snapshot {
 fn handler_for_scheme(scheme: &str) -> Option<Previous> {
 	let url = NSURL::URLWithString(&NSString::from_str(&format!("{scheme}:")))?;
 	let app = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)?;
-	let bundle_id = NSBundle::bundleWithURL(&app)?.bundleIdentifier()?.to_string();
+	let bundle_id = NSBundle::bundleWithURL(&app)?
+		.bundleIdentifier()?
+		.to_string();
 	Some(Previous { bundle_id, path: app.to_file_path()? })
 }
 
@@ -541,7 +606,8 @@ fn previous_application(previous: &Previous) -> Option<Retained<NSURL>> {
 			.is_some_and(|id| id.to_string() == previous.bundle_id)
 	});
 	recorded.or_else(|| {
-		NSWorkspace::sharedWorkspace().URLForApplicationWithBundleIdentifier(&NSString::from_str(&previous.bundle_id))
+		NSWorkspace::sharedWorkspace()
+			.URLForApplicationWithBundleIdentifier(&NSString::from_str(&previous.bundle_id))
 	})
 }
 
@@ -555,20 +621,26 @@ fn set_default_handler(app: &NSURL, scheme: &str) -> Result<(), HostError> {
 		let error = unsafe { error.as_ref() }.map(|error| error.localizedDescription().to_string());
 		let _ = sender.send(error);
 	});
-	NSWorkspace::sharedWorkspace().setDefaultApplicationAtURL_toOpenURLsWithScheme_completionHandler(
-		app,
-		&NSString::from_str(scheme),
-		Some(&handler),
-	);
+	NSWorkspace::sharedWorkspace()
+		.setDefaultApplicationAtURL_toOpenURLsWithScheme_completionHandler(
+			app,
+			&NSString::from_str(scheme),
+			Some(&handler),
+		);
 	let main = MainThreadMarker::new().is_some();
 	let deadline = Instant::now() + SET_DEFAULT_TIMEOUT;
 	let outcome = loop {
 		if main {
 			// SAFETY: an immutable Foundation constant.
 			let mode = unsafe { NSDefaultRunLoopMode };
-			NSRunLoop::currentRunLoop().runMode_beforeDate(mode, &NSDate::dateWithTimeIntervalSinceNow(0.05));
+			NSRunLoop::currentRunLoop()
+				.runMode_beforeDate(mode, &NSDate::dateWithTimeIntervalSinceNow(0.05));
 		}
-		match receiver.recv_timeout(if main { Duration::ZERO } else { Duration::from_millis(50) }) {
+		match receiver.recv_timeout(if main {
+			Duration::ZERO
+		} else {
+			Duration::from_millis(50)
+		}) {
 			Ok(outcome) => break Some(outcome),
 			Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {},
 			Err(_) => break None,
@@ -576,7 +648,9 @@ fn set_default_handler(app: &NSURL, scheme: &str) -> Result<(), HostError> {
 	};
 	match outcome {
 		Some(None) => Ok(()),
-		Some(Some(message)) => Err(HostError::Failed(format!("making the app the {scheme} handler: {message}"))),
+		Some(Some(message)) => {
+			Err(HostError::Failed(format!("making the app the {scheme} handler: {message}")))
+		},
 		None => Err(HostError::Failed(format!("making the app the {scheme} handler timed out"))),
 	}
 }
@@ -604,7 +678,9 @@ mod tests {
 		);
 		assert_eq!(
 			snapshot_path(home, &app()),
-			PathBuf::from("/Users/me/Library/Application Support/so.stencil.kraken/previous-url-handlers")
+			PathBuf::from(
+				"/Users/me/Library/Application Support/so.stencil.kraken/previous-url-handlers"
+			)
 		);
 		let layout = LauncherLayout::new(&launcher_path(home, &app()), "kraken");
 		let root = "/Users/me/Library/Application Support/so.stencil.kraken/Kraken.app/Contents";
@@ -616,7 +692,8 @@ mod tests {
 	#[test]
 	fn names_that_are_not_file_names_still_make_one_bundle() {
 		let home = Path::new("/h");
-		let named = |name: &str| AppIdentity { id: String::from("so.stencil.x"), name: name.to_owned() };
+		let named =
+			|name: &str| AppIdentity { id: String::from("so.stencil.x"), name: name.to_owned() };
 		let bundle = |name: &str| {
 			launcher_path(home, &named(name))
 				.file_name()
@@ -660,7 +737,10 @@ mod tests {
 	#[test]
 	fn a_bundle_must_declare_every_scheme_and_type() {
 		let associations = Associations {
-			schemes:    vec![UrlScheme { scheme: String::from("kraken"), name: String::from("Kraken link") }],
+			schemes:    vec![UrlScheme {
+				scheme: String::from("kraken"),
+				name:   String::from("Kraken link"),
+			}],
 			file_types: vec![
 				FileType {
 					name:       String::from("Workspace"),
@@ -680,13 +760,26 @@ mod tests {
 				},
 			],
 		};
-		let strings = |items: &[&str]| items.iter().map(|item| (*item).to_owned()).collect::<Vec<_>>();
+		let strings = |items: &[&str]| {
+			items
+				.iter()
+				.map(|item| (*item).to_owned())
+				.collect::<Vec<_>>()
+		};
 		let types = strings(&["so.stencil.kraken.workspace", "MD", "markdown"]);
 		assert!(declares(&strings(&["Kraken"]), &types, &associations));
 		assert!(!declares(&strings(&["other"]), &types, &associations));
-		assert!(!declares(&strings(&["kraken"]), &strings(&["so.stencil.kraken.workspace", "md"]), &associations));
+		assert!(!declares(
+			&strings(&["kraken"]),
+			&strings(&["so.stencil.kraken.workspace", "md"]),
+			&associations
+		));
 		// A defined type is declared by its UTI, not its extension.
-		assert!(!declares(&strings(&["kraken"]), &strings(&["kraken", "md", "markdown"]), &associations));
+		assert!(!declares(
+			&strings(&["kraken"]),
+			&strings(&["kraken", "md", "markdown"]),
+			&associations
+		));
 		assert!(declares(&[], &[], &Associations::default()));
 	}
 

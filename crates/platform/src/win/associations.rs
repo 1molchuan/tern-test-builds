@@ -1,0 +1,835 @@
+//! Per-user URL-scheme and file-type registration in
+//! `HKCU\Software\Classes` (what electron-builder's NSIS installer and
+//! Electron's `app.setAsDefaultProtocolClient` write), for
+//! [`crate::associations`].
+//!
+//! A scheme becomes the key `<scheme>`: default value `URL:<name>`, an empty
+//! `URL Protocol`, `DefaultIcon` the executable's first icon and
+//! `shell\open\command` `"<exe>" --open-url "%1"`. Each extension of a file
+//! type gets the `ProgID` `<app id>.<ext>` (default value and
+//! `FriendlyTypeName` the type's name, `DefaultIcon` the type's icon or the
+//! executable's, `shell\open\command` `"<exe>" --open-file "%1"`), listed
+//! under `.<ext>\OpenWithProgids` and the executable's
+//! `Applications\<exe name>` (`SupportedTypes`, `FriendlyAppName` and the
+//! same open command), plus `.<ext>`'s `Content Type` from the first media
+//! type when the extension has none. The shell is then told associations
+//! changed (`SHChangeNotify(SHCNE_ASSOCCHANGED)`). The
+//! [`FileRole`](crate::FileRole) makes no difference: Windows opens both
+//! with the `open` verb.
+//!
+//! Every value is recorded before it is first written, under
+//! `HKCU\Software\<app id>\Associations`: the value it replaced
+//! (`Previous`) or that it was absent (`Absent`), what was written
+//! (`Written`) and the keys registration created (`Created`), each named
+//! `<key path>\<value name>` (value names never contain backslashes).
+//! [`unregister`] puts back the previous values the app still owns (the
+//! current value is still the written one; values someone changed since
+//! stay), deletes the keys it created once empty, and drops the record.
+//!
+//! Browsers and the shell resolve a scheme through the user's hash-protected
+//! default-app choice (`UrlAssociations\<scheme>\UserChoice`) before
+//! `Software\Classes`; a scheme with such a choice for another handler
+//! cannot be taken over from here, so [`register`] refuses it (the user
+//! changes it in Settings), as it refuses the schemes browsers and Windows
+//! own (`http`, `https`, `file`, `mailto`, …). File types become "Open
+//! with" choices; making the app their default is the user's call.
+
+use std::{
+	ffi::OsString,
+	path::{Component, Path, PathBuf, Prefix},
+	ptr,
+};
+
+use windows_sys::Win32::{
+	Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, WIN32_ERROR},
+	System::Registry::{
+		HKEY, HKEY_CURRENT_USER, KEY_READ, REG_EXPAND_SZ, REG_NONE, REG_SZ, RRF_NOEXPAND, RRF_RT_ANY,
+		RegCloseKey, RegDeleteKeyValueW, RegDeleteKeyW, RegGetValueW, RegOpenKeyExW,
+		RegQueryInfoKeyW, RegSetKeyValueW,
+	},
+	UI::Shell::{
+		ASSOCF_IS_PROTOCOL, ASSOCF_NOFIXUPS, ASSOCSTR_COMMAND, AssocQueryStringW, SHCNE_ASSOCCHANGED,
+		SHCNF_FLUSH, SHCNF_IDLIST, SHChangeNotify,
+	},
+};
+
+use super::menu::wide;
+use crate::{AppIdentity, Associations, HostError, OPEN_FILE_FLAG, OPEN_URL_FLAG};
+
+/// Where per-user classes live (under `HKEY_CURRENT_USER`).
+const CLASSES: &str = r"Software\Classes";
+
+/// Schemes browsers and Windows own; registering them is refused.
+const PROTECTED: &[&str] = &[
+	"about",
+	"blob",
+	"data",
+	"file",
+	"ftp",
+	"ftps",
+	"http",
+	"https",
+	"javascript",
+	"mailto",
+	"ms-settings",
+	"shell",
+	"vbscript",
+];
+
+/// Subkeys of the registration record.
+const PREVIOUS: &str = "Previous";
+/// Values that were absent before registration (empty `REG_NONE` markers).
+const ABSENT: &str = "Absent";
+/// Values registration wrote.
+const WRITTEN: &str = "Written";
+/// Keys registration created (empty `REG_NONE` markers named by path).
+const CREATED: &str = "Created";
+
+/// A registry value's type and bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Raw {
+	/// `REG_*` type.
+	kind:  u32,
+	/// Data.
+	bytes: Vec<u8>,
+}
+
+impl Raw {
+	/// A `REG_SZ` of `text` with its NUL.
+	fn sz(text: &str) -> Self {
+		let bytes = text
+			.encode_utf16()
+			.chain([0])
+			.flat_map(u16::to_le_bytes)
+			.collect();
+		Self { kind: REG_SZ, bytes }
+	}
+
+	/// An empty `REG_NONE` (`OpenWithProgids` entries, record markers).
+	const fn none() -> Self {
+		Self { kind: REG_NONE, bytes: Vec::new() }
+	}
+
+	/// Whether `self` and `other` hold the same data (strings compared
+	/// without trailing NULs, which `RegGetValueW` may add).
+	fn same(&self, other: &Self) -> bool {
+		let text = |raw: &Self| {
+			let mut bytes = raw.bytes.as_slice();
+			while let [rest @ .., 0, 0] = bytes {
+				bytes = rest;
+			}
+			bytes.to_vec()
+		};
+		self.kind == other.kind
+			&& if matches!(self.kind, REG_SZ | REG_EXPAND_SZ) {
+				text(self) == text(other)
+			} else {
+				self.bytes == other.bytes
+			}
+	}
+}
+
+/// A value registration sets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Entry {
+	/// Key path under `HKEY_CURRENT_USER`.
+	path:           String,
+	/// Value name (empty for the key's default value).
+	name:           String,
+	/// The data.
+	value:          Raw,
+	/// Only written where the value is absent (`Content Type`).
+	only_if_absent: bool,
+}
+
+impl Entry {
+	/// The value's name in the registration record: `<path>\<name>`.
+	fn record_name(&self) -> String {
+		format!(r"{}\{}", self.path, self.name)
+	}
+}
+
+/// Everything a registration touches: keys (parents first) and values.
+#[derive(Debug, Default)]
+struct Plan {
+	/// Keys, parents before children.
+	keys:    Vec<String>,
+	/// Values.
+	entries: Vec<Entry>,
+}
+
+impl Plan {
+	/// Adds `path` and its missing ancestors below [`CLASSES`].
+	fn key(&mut self, path: &str) {
+		let mut end = CLASSES.len();
+		while end < path.len() {
+			end = path[end + 1..]
+				.find('\\')
+				.map_or(path.len(), |at| end + 1 + at);
+			let key = &path[..end];
+			if !self
+				.keys
+				.iter()
+				.any(|known| known.eq_ignore_ascii_case(key))
+			{
+				self.keys.push(key.to_owned());
+			}
+		}
+	}
+
+	/// Adds value `name` of `path` (and the key); a value already planned
+	/// keeps its first data.
+	fn value(&mut self, path: &str, name: &str, value: Raw, only_if_absent: bool) {
+		self.key(path);
+		let known = self.entries.iter().any(|entry| {
+			entry.path.eq_ignore_ascii_case(path) && entry.name.eq_ignore_ascii_case(name)
+		});
+		if !known {
+			self.entries.push(Entry {
+				path: path.to_owned(),
+				name: name.to_owned(),
+				value,
+				only_if_absent,
+			});
+		}
+	}
+}
+
+/// See [`crate::associations::register`].
+pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
+	let plan = plan(app, associations, &executable()?)?;
+	for scheme in &associations.schemes {
+		refuse_user_choice(&scheme.scheme)?;
+	}
+	let record = record_path(app);
+	for key in &plan.keys {
+		let name = format!(r"{key}\");
+		if !key_exists(key)? && read(&format!(r"{record}\{CREATED}"), &name)?.is_none() {
+			write(&format!(r"{record}\{CREATED}"), &name, &Raw::none())?;
+		}
+	}
+	for entry in &plan.entries {
+		let current = read(&entry.path, &entry.name)?;
+		let name = entry.record_name();
+		let recorded = read(&format!(r"{record}\{WRITTEN}"), &name)?.is_some();
+		if entry.only_if_absent && current.is_some() && !recorded {
+			continue;
+		}
+		if !recorded {
+			match &current {
+				Some(previous) => write(&format!(r"{record}\{PREVIOUS}"), &name, previous)?,
+				None => write(&format!(r"{record}\{ABSENT}"), &name, &Raw::none())?,
+			}
+		}
+		write(&format!(r"{record}\{WRITTEN}"), &name, &entry.value)?;
+		if !current.is_some_and(|current| current.same(&entry.value)) {
+			write(&entry.path, &entry.name, &entry.value)?;
+		}
+	}
+	notify_changed();
+	Ok(())
+}
+
+/// See [`crate::associations::unregister`].
+pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
+	let plan = plan(app, associations, &executable()?)?;
+	let record = record_path(app);
+	let [previous, absent, written, created] =
+		[PREVIOUS, ABSENT, WRITTEN, CREATED].map(|sub| format!(r"{record}\{sub}"));
+	for entry in plan.entries.iter().rev() {
+		let name = entry.record_name();
+		let Some(ours) = read(&written, &name)? else {
+			continue;
+		};
+		let current = read(&entry.path, &entry.name)?;
+		if current.is_some_and(|current| current.same(&ours)) {
+			match read(&previous, &name)? {
+				Some(before) => write(&entry.path, &entry.name, &before)?,
+				None => delete_value(&entry.path, &entry.name)?,
+			}
+		}
+		for sub in [&previous, &absent, &written] {
+			delete_value(sub, &name)?;
+		}
+	}
+	for key in plan.keys.iter().rev() {
+		let name = format!(r"{key}\");
+		if read(&created, &name)?.is_some() {
+			delete_key_if_empty(key)?;
+			delete_value(&created, &name)?;
+		}
+	}
+	for key in [previous, absent, written, created, record.clone()] {
+		delete_key_if_empty(&key)?;
+	}
+	delete_key_if_empty(
+		record
+			.rsplit_once('\\')
+			.map_or(&*record, |(parent, _)| parent),
+	)?;
+	notify_changed();
+	Ok(())
+}
+
+/// See [`crate::associations::is_default_for_scheme`]: the command Windows
+/// runs for `scheme` (`AssocQueryStringW`) is this executable's.
+pub fn is_default_for_scheme(_app: &AppIdentity, scheme: &str) -> bool {
+	let Ok(exe) = executable() else {
+		return false;
+	};
+	let Ok(ours) = command(&exe, OPEN_URL_FLAG) else {
+		return false;
+	};
+	effective_command(scheme).is_some_and(|command| command.eq_ignore_ascii_case(&ours))
+}
+
+/// What registering `associations` for `app`, run from `exe`, writes.
+/// Pure: fails for an invalid app id, scheme or extension and for
+/// [`PROTECTED`] schemes.
+fn plan(app: &AppIdentity, associations: &Associations, exe: &Path) -> Result<Plan, HostError> {
+	check_app_id(&app.id)?;
+	let exe_icon = icon(exe)?;
+	let mut plan = Plan::default();
+	for scheme in &associations.schemes {
+		check_scheme(&scheme.scheme)?;
+		let root = format!(r"{CLASSES}\{}", scheme.scheme);
+		plan.value(&root, "", Raw::sz(&format!("URL:{}", scheme.name)), false);
+		plan.value(&root, "URL Protocol", Raw::sz(""), false);
+		plan.value(&format!(r"{root}\DefaultIcon"), "", Raw::sz(&exe_icon), false);
+		plan.value(
+			&format!(r"{root}\shell\open\command"),
+			"",
+			Raw::sz(&command(exe, OPEN_URL_FLAG)?),
+			false,
+		);
+	}
+	if associations.file_types.is_empty() {
+		return Ok(plan);
+	}
+	let open_file = command(exe, OPEN_FILE_FLAG)?;
+	let exe_name = exe
+		.file_name()
+		.and_then(|name| name.to_str())
+		.ok_or_else(|| HostError::Failed(format!("no executable name in {}", exe.display())))?;
+	let application = format!(r"{CLASSES}\Applications\{exe_name}");
+	plan.value(&application, "FriendlyAppName", Raw::sz(&app.name), false);
+	plan.value(&format!(r"{application}\shell\open\command"), "", Raw::sz(&open_file), false);
+	for file_type in &associations.file_types {
+		let type_icon = file_type.icon.as_deref().map(icon).transpose()?;
+		for extension in &file_type.extensions {
+			let extension = extension_of(extension)?;
+			let prog_id = prog_id(app, &extension);
+			let class = format!(r"{CLASSES}\{prog_id}");
+			plan.value(&class, "", Raw::sz(&file_type.name), false);
+			plan.value(&class, "FriendlyTypeName", Raw::sz(&file_type.name), false);
+			let icon = type_icon.as_deref().unwrap_or(&exe_icon);
+			plan.value(&format!(r"{class}\DefaultIcon"), "", Raw::sz(icon), false);
+			plan.value(&format!(r"{class}\shell\open\command"), "", Raw::sz(&open_file), false);
+			let dotted = format!(r"{CLASSES}\.{extension}");
+			plan.value(&format!(r"{dotted}\OpenWithProgids"), &prog_id, Raw::none(), false);
+			if let Some(mime) = file_type.mime_types.first() {
+				plan.value(&dotted, "Content Type", Raw::sz(mime), true);
+			}
+			plan.value(
+				&format!(r"{application}\SupportedTypes"),
+				&format!(".{extension}"),
+				Raw::sz(""),
+				false,
+			);
+		}
+	}
+	Ok(plan)
+}
+
+/// The `ProgID` of `app`'s files with `extension` (lowercase, no dot):
+/// `<app id>.<extension>`.
+fn prog_id(app: &AppIdentity, extension: &str) -> String {
+	format!("{}.{extension}", app.id)
+}
+
+/// `extension` without a leading dot, lowercased; fails when empty or when
+/// it holds a dot, separator, space or control character.
+fn extension_of(extension: &str) -> Result<String, HostError> {
+	let extension = extension.strip_prefix('.').unwrap_or(extension);
+	let valid = !extension.is_empty()
+		&& extension
+			.chars()
+			.all(|ch| !ch.is_control() && !ch.is_whitespace() && !r#"./\:*?"<>|"#.contains(ch));
+	if valid {
+		Ok(extension.to_lowercase())
+	} else {
+		Err(HostError::Failed(format!("invalid file extension {extension:?}")))
+	}
+}
+
+/// Fails unless `id` is a non-empty run of ASCII letters, digits, `.` and
+/// `-` (it names `ProgID`s and registry keys).
+fn check_app_id(id: &str) -> Result<(), HostError> {
+	if !id.is_empty()
+		&& id
+			.bytes()
+			.all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+	{
+		Ok(())
+	} else {
+		Err(HostError::Failed(format!("invalid app id {id:?}")))
+	}
+}
+
+/// Fails unless `scheme` is a lowercase URL scheme (a letter, then letters,
+/// digits, `+`, `-`, `.`) other than the [`PROTECTED`] ones.
+fn check_scheme(scheme: &str) -> Result<(), HostError> {
+	let mut bytes = scheme.bytes();
+	let valid = bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+		&& bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"+-.".contains(&b));
+	if !valid {
+		return Err(HostError::Failed(format!("invalid URL scheme {scheme:?}")));
+	}
+	if PROTECTED.contains(&scheme) {
+		return Err(HostError::Failed(format!(
+			"the {scheme} scheme belongs to the system and browsers; it cannot be registered"
+		)));
+	}
+	Ok(())
+}
+
+/// Fails when the user chose another handler for `scheme` in Settings
+/// (`UrlAssociations\<scheme>\UserChoice`, which outranks
+/// `Software\Classes`). A choice of the scheme's own class key is ours.
+fn refuse_user_choice(scheme: &str) -> Result<(), HostError> {
+	let path =
+		format!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{scheme}\UserChoice");
+	if !key_exists(&path)? {
+		return Ok(());
+	}
+	let prog_id = read(&path, "ProgId")?
+		.map(|raw| text(&raw))
+		.unwrap_or_default();
+	if prog_id.eq_ignore_ascii_case(scheme) {
+		return Ok(());
+	}
+	Err(HostError::Failed(format!(
+		"Windows has a default-app choice for {scheme} ({prog_id}); change it in Settings → Apps → \
+		 Default apps"
+	)))
+}
+
+/// The record of `app`'s registration: `Software\<app id>\Associations`.
+fn record_path(app: &AppIdentity) -> String {
+	format!(r"Software\{}\Associations", app.id)
+}
+
+/// This executable, as a path the shell can launch.
+fn executable() -> Result<PathBuf, HostError> {
+	let exe = std::env::current_exe().map_err(|error| HostError::Failed(error.to_string()))?;
+	shell_path(&exe)
+}
+
+/// `path` without a verbatim (`\\?\`) prefix, which `ShellExecuteEx` (how
+/// browsers hand a link to its handler) refuses.
+fn shell_path(path: &Path) -> Result<PathBuf, HostError> {
+	let mut components = path.components();
+	let Some(Component::Prefix(prefix)) = components.next() else {
+		return Ok(path.to_path_buf());
+	};
+	let mut shell = match prefix.kind() {
+		Prefix::Disk(_) | Prefix::UNC(..) => return Ok(path.to_path_buf()),
+		Prefix::VerbatimDisk(letter) => {
+			PathBuf::from(format!("{}:\\", char::from(letter.to_ascii_uppercase())))
+		},
+		Prefix::VerbatimUNC(server, share) => {
+			let mut root = OsString::from(r"\\");
+			for part in [server, "\\".as_ref(), share, "\\".as_ref()] {
+				root.push(part);
+			}
+			PathBuf::from(root)
+		},
+		Prefix::Verbatim(_) | Prefix::DeviceNS(_) => {
+			return Err(HostError::Failed(format!(
+				"the shell cannot launch an executable at {}",
+				path.display()
+			)));
+		},
+	};
+	shell.extend(components.filter(|component| !matches!(component, Component::RootDir)));
+	Ok(shell)
+}
+
+/// The shell command opening `%1` with `exe` through `flag`:
+/// `"<exe>" <flag> "%1"`.
+fn command(exe: &Path, flag: &str) -> Result<String, HostError> {
+	let exe = exe
+		.to_str()
+		.filter(|exe| !exe.contains('\0'))
+		.ok_or_else(|| HostError::Failed(format!("unusable executable path {}", exe.display())))?;
+	Ok(format!("{} {flag} {}", quote(exe), quote("%1")))
+}
+
+/// A `DefaultIcon` value: the first icon of `path` (`"<path>",0`).
+fn icon(path: &Path) -> Result<String, HostError> {
+	let text = path
+		.to_str()
+		.filter(|text| !text.contains(['\0', '"']))
+		.ok_or_else(|| HostError::Failed(format!("unusable icon path {}", path.display())))?;
+	Ok(format!("\"{text}\",0"))
+}
+
+/// `argument` quoted for `CommandLineToArgvW` (and the CRT): in double
+/// quotes, with backslashes doubled before a quote (escaped as `\"`) and
+/// before the closing quote.
+fn quote(argument: &str) -> String {
+	let mut quoted = String::with_capacity(argument.len() + 2);
+	quoted.push('"');
+	let mut backslashes = 0;
+	for ch in argument.chars() {
+		match ch {
+			'\\' => backslashes += 1,
+			'"' => {
+				quoted.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+				quoted.push('"');
+				backslashes = 0;
+			},
+			_ => {
+				quoted.extend(std::iter::repeat_n('\\', backslashes));
+				quoted.push(ch);
+				backslashes = 0;
+			},
+		}
+	}
+	quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
+	quoted.push('"');
+	quoted
+}
+
+/// The text of a string value (lossy, without trailing NULs); empty for
+/// other types.
+fn text(raw: &Raw) -> String {
+	if !matches!(raw.kind, REG_SZ | REG_EXPAND_SZ) {
+		return String::new();
+	}
+	let units: Vec<u16> = raw
+		.bytes
+		.as_chunks::<2>()
+		.0
+		.iter()
+		.map(|&pair| u16::from_le_bytes(pair))
+		.collect();
+	String::from_utf16_lossy(&units)
+		.trim_end_matches('\0')
+		.to_owned()
+}
+
+/// A registry status as a result.
+fn status(status: WIN32_ERROR, what: &str) -> Result<(), HostError> {
+	if status == 0 {
+		Ok(())
+	} else {
+		let error = std::io::Error::from_raw_os_error(status as i32);
+		Err(HostError::Failed(format!(r"HKCU\{what}: {error}")))
+	}
+}
+
+/// Whether `HKCU\<path>` exists.
+fn key_exists(path: &str) -> Result<bool, HostError> {
+	let wide_path = wide(path);
+	let mut key: HKEY = ptr::null_mut();
+	// SAFETY: `wide_path` is NUL-terminated; `key` receives an open handle on
+	// success, closed below.
+	let result =
+		unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wide_path.as_ptr(), 0, KEY_READ, &mut key) };
+	if result == ERROR_FILE_NOT_FOUND {
+		return Ok(false);
+	}
+	status(result, path)?;
+	// SAFETY: `key` was opened above.
+	unsafe { RegCloseKey(key) };
+	Ok(true)
+}
+
+/// Value `name` of `HKCU\<path>` (`None` when it or the key is absent),
+/// strings unexpanded.
+fn read(path: &str, name: &str) -> Result<Option<Raw>, HostError> {
+	let (wide_path, wide_name) = (wide(path), wide(name));
+	let mut bytes: Vec<u8> = Vec::new();
+	loop {
+		let mut kind = 0;
+		let mut size = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+		let data = if bytes.is_empty() {
+			ptr::null_mut()
+		} else {
+			bytes.as_mut_ptr().cast()
+		};
+		// SAFETY: both strings are NUL-terminated; `data` is null (size query)
+		// or `bytes`, whose length `size` holds.
+		let result = unsafe {
+			RegGetValueW(
+				HKEY_CURRENT_USER,
+				wide_path.as_ptr(),
+				wide_name.as_ptr(),
+				RRF_RT_ANY | RRF_NOEXPAND,
+				&mut kind,
+				data,
+				&mut size,
+			)
+		};
+		match result {
+			ERROR_FILE_NOT_FOUND => return Ok(None),
+			// Sized (or grew since): retry with room for it.
+			ERROR_MORE_DATA => bytes.resize(size as usize, 0),
+			0 if data.is_null() && size > 0 => bytes.resize(size as usize, 0),
+			0 => {
+				bytes.truncate(size as usize);
+				return Ok(Some(Raw { kind, bytes }));
+			},
+			error => return status(error, path).map(|()| None),
+		}
+	}
+}
+
+/// Sets value `name` of `HKCU\<path>` to `value`, creating the key.
+fn write(path: &str, name: &str, value: &Raw) -> Result<(), HostError> {
+	let (wide_path, wide_name) = (wide(path), wide(name));
+	let size = u32::try_from(value.bytes.len())
+		.map_err(|_| HostError::Failed(format!(r"HKCU\{path}: value too large")))?;
+	// SAFETY: both strings are NUL-terminated; the data is `size` bytes of
+	// `value`.
+	let result = unsafe {
+		RegSetKeyValueW(
+			HKEY_CURRENT_USER,
+			wide_path.as_ptr(),
+			wide_name.as_ptr(),
+			value.kind,
+			value.bytes.as_ptr().cast(),
+			size,
+		)
+	};
+	status(result, path)
+}
+
+/// Deletes value `name` of `HKCU\<path>` (no-op when absent).
+fn delete_value(path: &str, name: &str) -> Result<(), HostError> {
+	let (wide_path, wide_name) = (wide(path), wide(name));
+	// SAFETY: both strings are NUL-terminated.
+	let result =
+		unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide_path.as_ptr(), wide_name.as_ptr()) };
+	if result == ERROR_FILE_NOT_FOUND {
+		return Ok(());
+	}
+	status(result, path)
+}
+
+/// Deletes `HKCU\<path>` when it has neither subkeys nor values (no-op
+/// when absent or in use).
+fn delete_key_if_empty(path: &str) -> Result<(), HostError> {
+	let wide_path = wide(path);
+	let mut key: HKEY = ptr::null_mut();
+	// SAFETY: `wide_path` is NUL-terminated; `key` receives an open handle on
+	// success, closed below.
+	let result =
+		unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wide_path.as_ptr(), 0, KEY_READ, &mut key) };
+	if result == ERROR_FILE_NOT_FOUND {
+		return Ok(());
+	}
+	status(result, path)?;
+	let (mut subkeys, mut values) = (0, 0);
+	// SAFETY: `key` is open; every other out-parameter is optional (null).
+	let result = unsafe {
+		RegQueryInfoKeyW(
+			key,
+			ptr::null_mut(),
+			ptr::null_mut(),
+			ptr::null(),
+			&mut subkeys,
+			ptr::null_mut(),
+			ptr::null_mut(),
+			&mut values,
+			ptr::null_mut(),
+			ptr::null_mut(),
+			ptr::null_mut(),
+			ptr::null_mut(),
+		)
+	};
+	// SAFETY: `key` was opened above.
+	unsafe { RegCloseKey(key) };
+	status(result, path)?;
+	if subkeys != 0 || values != 0 {
+		return Ok(());
+	}
+	// SAFETY: `wide_path` is NUL-terminated.
+	let result = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, wide_path.as_ptr()) };
+	if result == ERROR_FILE_NOT_FOUND {
+		return Ok(());
+	}
+	status(result, path)
+}
+
+/// Tells the shell file and URL associations changed.
+fn notify_changed() {
+	// SAFETY: `SHCNE_ASSOCCHANGED` takes no items (both null).
+	unsafe {
+		SHChangeNotify(
+			SHCNE_ASSOCCHANGED as i32,
+			SHCNF_IDLIST | SHCNF_FLUSH,
+			ptr::null(),
+			ptr::null(),
+		);
+	};
+}
+
+/// The command Windows runs for `scheme` links, if any.
+fn effective_command(scheme: &str) -> Option<String> {
+	let scheme = wide(scheme);
+	let mut output = vec![0_u16; 32_768];
+	let mut length = u32::try_from(output.len()).unwrap_or(u32::MAX);
+	// SAFETY: `scheme` is NUL-terminated; `output` holds `length` UTF-16
+	// units, which bounds the write.
+	let result = unsafe {
+		AssocQueryStringW(
+			ASSOCF_IS_PROTOCOL | ASSOCF_NOFIXUPS,
+			ASSOCSTR_COMMAND,
+			scheme.as_ptr(),
+			ptr::null(),
+			output.as_mut_ptr(),
+			&mut length,
+		)
+	};
+	if result < 0 {
+		return None;
+	}
+	let end = output
+		.iter()
+		.position(|&unit| unit == 0)
+		.unwrap_or(output.len());
+	Some(String::from_utf16_lossy(&output[..end]))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{FileRole, FileType, UrlScheme};
+
+	fn app() -> AppIdentity {
+		AppIdentity { id: "so.stencil.kraken".to_owned(), name: "Kraken".to_owned() }
+	}
+
+	#[test]
+	fn arguments_quote_for_command_line_to_argv() {
+		assert_eq!(
+			quote(r"C:\Program Files\Kraken\kraken.exe"),
+			r#""C:\Program Files\Kraken\kraken.exe""#
+		);
+		assert_eq!(quote(r#"say "hi""#), r#""say \"hi\"""#);
+		assert_eq!(quote(r#"a\"b"#), r#""a\\\"b""#);
+		assert_eq!(quote(r"C:\dir\"), r#""C:\dir\\""#);
+		assert_eq!(quote(""), r#""""#);
+	}
+
+	#[test]
+	fn open_commands_pass_the_link_or_file_after_its_flag() {
+		let exe = Path::new(r"C:\Program Files\Kraken\kraken.exe");
+		assert_eq!(
+			command(exe, OPEN_URL_FLAG).unwrap(),
+			r#""C:\Program Files\Kraken\kraken.exe" --open-url "%1""#
+		);
+		assert_eq!(
+			command(exe, OPEN_FILE_FLAG).unwrap(),
+			r#""C:\Program Files\Kraken\kraken.exe" --open-file "%1""#
+		);
+	}
+
+	#[test]
+	fn verbatim_paths_become_launchable() {
+		assert_eq!(
+			shell_path(Path::new(r"\\?\C:\Apps\kraken.exe")).unwrap(),
+			PathBuf::from(r"C:\Apps\kraken.exe")
+		);
+		assert_eq!(
+			shell_path(Path::new(r"\\?\UNC\server\share\kraken.exe")).unwrap(),
+			PathBuf::from(r"\\server\share\kraken.exe")
+		);
+	}
+
+	#[test]
+	fn prog_ids_are_the_app_id_and_the_bare_lowercase_extension() {
+		let extension = extension_of(".MD").unwrap();
+		assert_eq!(prog_id(&app(), &extension), "so.stencil.kraken.md");
+		assert!(extension_of("").is_err());
+		assert!(extension_of("tar.gz").is_err());
+		assert!(extension_of(r"a\b").is_err());
+	}
+
+	#[test]
+	fn protected_and_malformed_schemes_are_refused() {
+		for scheme in ["http", "https", "file", "mailto", "javascript"] {
+			let associations = Associations {
+				schemes:    vec![UrlScheme { scheme: scheme.to_owned(), name: "x".to_owned() }],
+				file_types: Vec::new(),
+			};
+			assert!(plan(&app(), &associations, Path::new(r"C:\k.exe")).is_err(), "{scheme}");
+		}
+		for scheme in ["Kraken", "1kraken", "kra ken", ""] {
+			assert!(check_scheme(scheme).is_err(), "{scheme:?}");
+		}
+		assert!(check_scheme("web+kraken").is_ok());
+	}
+
+	#[test]
+	fn plan_writes_the_scheme_and_file_type_keys() {
+		let associations = Associations {
+			schemes:    vec![UrlScheme {
+				scheme: "kraken".to_owned(),
+				name:   "Kraken link".to_owned(),
+			}],
+			file_types: vec![FileType {
+				name:       "Markdown".to_owned(),
+				extensions: vec!["md".to_owned(), "MD".to_owned()],
+				mime_types: vec!["text/markdown".to_owned()],
+				role:       FileRole::Editor,
+				uti:        None,
+				icon:       None,
+			}],
+		};
+		let plan = plan(&app(), &associations, Path::new(r"C:\K\kraken.exe")).unwrap();
+		let value = |path: &str, name: &str| {
+			plan
+				.entries
+				.iter()
+				.find(|entry| entry.path == path && entry.name == name)
+				.map(|entry| (entry.value.clone(), entry.only_if_absent))
+		};
+		assert_eq!(value(r"Software\Classes\kraken", ""), Some((Raw::sz("URL:Kraken link"), false)));
+		assert_eq!(value(r"Software\Classes\kraken", "URL Protocol"), Some((Raw::sz(""), false)));
+		assert_eq!(
+			value(r"Software\Classes\kraken\shell\open\command", ""),
+			Some((Raw::sz(r#""C:\K\kraken.exe" --open-url "%1""#), false))
+		);
+		assert_eq!(
+			value(r"Software\Classes\.md\OpenWithProgids", "so.stencil.kraken.md"),
+			Some((Raw::none(), false))
+		);
+		assert_eq!(
+			value(r"Software\Classes\.md", "Content Type"),
+			Some((Raw::sz("text/markdown"), true))
+		);
+		assert_eq!(
+			value(r"Software\Classes\so.stencil.kraken.md\DefaultIcon", ""),
+			Some((Raw::sz(r#""C:\K\kraken.exe",0"#), false))
+		);
+		assert_eq!(
+			value(r"Software\Classes\Applications\kraken.exe\SupportedTypes", ".md"),
+			Some((Raw::sz(""), false))
+		);
+		// The upper-case duplicate extension adds nothing.
+		assert_eq!(
+			plan
+				.entries
+				.iter()
+				.filter(|entry| entry.name == ".md")
+				.count(),
+			1
+		);
+		let keys = |prefix: &str| plan.keys.iter().position(|key| key == prefix).unwrap();
+		assert!(keys(r"Software\Classes\kraken") < keys(r"Software\Classes\kraken\shell"));
+		assert!(keys(r"Software\Classes\kraken\shell") < keys(r"Software\Classes\kraken\shell\open"));
+	}
+}

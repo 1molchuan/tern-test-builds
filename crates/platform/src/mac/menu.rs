@@ -105,7 +105,7 @@ impl Built {
 				Entry::Branch(branch) => self.branch_row(mtm, branch, view, mode),
 				Entry::Separator => NSMenuItem::separatorItem(mtm),
 				Entry::Header(text) => header_row(mtm, text),
-				Entry::Share(shared) => share::menu_row(mtm, shared, view),
+				Entry::Share(shared) => share::menu_row(mtm, shared, view, mode == Mode::Popup),
 			};
 			menu.addItem(&row);
 		}

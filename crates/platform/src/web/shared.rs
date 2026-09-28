@@ -18,6 +18,7 @@ use super::{
 	clipboard::Clipboard,
 	dialog::{self, Dialogs},
 	drag::{self, Drag},
+	events::Gesture,
 	host::Host,
 	menu::{PendingPopup, Popup},
 	notify::{self, Notifications},
@@ -138,8 +139,6 @@ pub struct Shared {
 	delivered:           Cell<Option<(Size, f64)>>,
 	/// Requested cursor.
 	cursor:              Cell<Cursor>,
-	/// Tooltip currently set on the canvas.
-	tooltip:             RefCell<Option<String>>,
 	/// Caret rect of the focused text field; `Some` enables text input.
 	pub caret:           Cell<Option<Rect>>,
 	/// A non-empty IME composition was reported.
@@ -161,6 +160,13 @@ pub struct Shared {
 	pub reduce_motion:   Cell<bool>,
 	/// Previous press, for click counting.
 	pub last_press:      Cell<Option<Press>>,
+	/// Previous primary pen or touch press, for tap counting.
+	pub last_tap:        Cell<Option<Press>>,
+	/// Pen and touch contacts down on the canvas (pointer ids), in press
+	/// order.
+	pub contacts:        RefCell<Vec<i32>>,
+	/// The Safari trackpad pinch or rotation in progress.
+	pub gesture:         Cell<Option<Gesture>>,
 	/// Pointer of the last press on the canvas (which captures it).
 	pub pointer_id:      Cell<Option<i32>>,
 	/// Pointer whose press dismissed a context menu: its moves and release
@@ -241,7 +247,6 @@ impl Shared {
 			scale: Cell::new(1.0),
 			delivered: Cell::new(None),
 			cursor: Cell::new(Cursor::Arrow),
-			tooltip: RefCell::new(None),
 			caret: Cell::new(None),
 			marked: Cell::new(false),
 			clipboard: Clipboard::default(),
@@ -252,6 +257,9 @@ impl Shared {
 			dark: Cell::new(dark),
 			reduce_motion: Cell::new(reduce_motion),
 			last_press: Cell::new(None),
+			last_tap: Cell::new(None),
+			contacts: RefCell::new(Vec::new()),
+			gesture: Cell::new(None),
 			pointer_id: Cell::new(None),
 			dismissed_press: Cell::new(None),
 			menu: RefCell::new(Vec::new()),
@@ -640,20 +648,6 @@ impl Shared {
 			Cursor::ZoomOut => "zoom-out",
 		};
 		let _ = self.canvas.style().set_property("cursor", css);
-	}
-
-	/// Sets or clears the canvas's `title` tooltip (skipped when unchanged).
-	pub fn set_tooltip(&self, text: Option<&str>) {
-		if self.tooltip.borrow().as_deref() == text {
-			return;
-		}
-		self.tooltip.replace(text.map(str::to_owned));
-		match text {
-			Some(text) => self.canvas.set_title(text),
-			None => {
-				let _ = self.canvas.remove_attribute("title");
-			},
-		}
 	}
 
 	/// Enables (`Some`, caret rect in view points) or disables text input.

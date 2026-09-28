@@ -13,7 +13,7 @@ use crate::{
 /// Handle passed to every [`App`](crate::App) callback: the canvas and host
 /// services.
 ///
-/// Frame scheduling, cursor, text input, clipboard, tooltips, context menus,
+/// Frame scheduling, cursor, text input, clipboard, context menus,
 /// accessibility, drag and drop and system settings work as on macOS (drags
 /// out of the canvas within the browser's limits: see
 /// [`Self::start_drag`]); window-chrome services (and the Dock menu and tray)
@@ -107,11 +107,6 @@ impl Host {
 	/// the IME candidate window.
 	pub fn set_text_input(&mut self, caret: Option<Rect>) {
 		self.shared.set_text_input(caret);
-	}
-
-	/// Sets (`Some`) or clears (`None`) the canvas's `title` tooltip.
-	pub fn set_tooltip(&mut self, text: Option<&str>) {
-		self.shared.set_tooltip(text);
 	}
 
 	/// The `prefers-reduced-motion: reduce` media query.

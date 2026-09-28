@@ -111,8 +111,60 @@ pub struct Modifiers {
 	pub cmd:   bool,
 }
 
-/// Gesture phase of a scroll event (`NSEventPhase`), used for both the
-/// finger phase and the momentum phase.
+/// Kind of device behind a pointer event (DOM `PointerEvent.pointerType`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PointerKind {
+	/// A mouse, trackpad or anything else driving the system cursor.
+	#[default]
+	Mouse,
+	/// A stylus on a tablet or pen display.
+	Pen,
+	/// A finger on a touch screen.
+	Touch,
+}
+
+/// The pointer a pointer event comes from and its contact details (DOM
+/// `PointerEvent`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pointer {
+	/// Device kind.
+	pub kind:     PointerKind,
+	/// Id, stable while the contact lasts (DOM `pointerId`): 1 for the
+	/// mouse; touches and pens carry the host's ids.
+	pub id:       u32,
+	/// Normalized pressure `0..=1` (DOM `pressure`); 0 for a mouse (the
+	/// engine reports DOM's 0.5 while a button is down).
+	pub pressure: f32,
+	/// Pen tilt from vertical in degrees, `[x, y]` in `-90..=90` (DOM
+	/// `tiltX` / `tiltY`); zero for other kinds.
+	pub tilt:     [f32; 2],
+	/// The primary pointer of its kind: the mouse, the pen, the first finger
+	/// down (DOM `isPrimary`).
+	pub primary:  bool,
+}
+
+impl Pointer {
+	/// The mouse (and trackpad): id 1, no pressure or tilt.
+	pub const MOUSE: Self =
+		Self { kind: PointerKind::Mouse, id: 1, pressure: 0.0, tilt: [0.0, 0.0], primary: true };
+}
+
+/// Direction the fingers moved in a discrete trackpad swipe
+/// ([`Event::Swipe`]). Moving right goes back in left-to-right history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SwipeDirection {
+	/// Fingers moved left.
+	Left,
+	/// Fingers moved right.
+	Right,
+	/// Fingers moved up.
+	Up,
+	/// Fingers moved down.
+	Down,
+}
+
+/// Gesture phase (`NSEventPhase`) of a scroll, magnify or rotate event, used
+/// for both the finger phase and a scroll's momentum phase.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ScrollPhase {
 	/// Not part of a gesture (classic wheel) or no momentum.
@@ -259,35 +311,48 @@ pub enum EditCommand {
 /// top-left origin.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-	/// A mouse button went down.
+	/// A mouse button went down, or a pen or finger touched the surface
+	/// (reported as [`MouseButton::Left`]).
 	PointerDown {
 		/// Pointer position.
-		pos:    Point,
+		pos:     Point,
 		/// Button pressed.
-		button: MouseButton,
+		button:  MouseButton,
 		/// Click count (1 single, 2 double, …): AppKit's, or counted by the
 		/// web host with AppKit's default interval.
-		clicks: u32,
+		clicks:  u32,
+		/// Which pointer, and its contact details.
+		pointer: Pointer,
 		/// Modifier state.
-		mods:   Modifiers,
+		mods:    Modifiers,
 	},
-	/// A mouse button was released.
+	/// A mouse button was released, or a pen or finger lifted.
 	PointerUp {
 		/// Pointer position.
-		pos:    Point,
+		pos:     Point,
 		/// Button released.
-		button: MouseButton,
+		button:  MouseButton,
+		/// Which pointer, and its contact details.
+		pointer: Pointer,
 		/// Modifier state.
-		mods:   Modifiers,
+		mods:    Modifiers,
 	},
-	/// The pointer moved (hover or drag).
+	/// The pointer moved (hover or drag; a touch only moves while down).
 	PointerMove {
 		/// Pointer position.
 		pos:     Point,
-		/// Any mouse button is currently held.
+		/// Any mouse button is currently held (a pen or finger in contact).
 		pressed: bool,
+		/// Which pointer, and its contact details.
+		pointer: Pointer,
 		/// Modifier state.
 		mods:    Modifiers,
+	},
+	/// The system took pen or touch contact `id` away (DOM `pointercancel`:
+	/// an OS gesture, palm rejection, capture lost); no `PointerUp` follows.
+	PointerCancel {
+		/// The cancelled [`Pointer::id`].
+		id: u32,
 	},
 	/// The pointer left the view.
 	PointerLeave,
@@ -311,12 +376,50 @@ pub enum Event {
 		mods:     Modifiers,
 	},
 	/// Trackpad pinch; `delta` is the `NSEvent.magnification` increment (on
-	/// the web, derived from Ctrl+wheel, which browsers report pinches as).
+	/// the web and Windows, derived from Ctrl+wheel, which browsers and
+	/// precision touchpads report pinches as, without phases).
 	Magnify {
 		/// Pointer position.
 		pos:   Point,
 		/// Scale increment (0.1 = +10%).
 		delta: f64,
+		/// Gesture phase (`None`: a phaseless Ctrl+wheel step).
+		phase: ScrollPhase,
+	},
+	/// Trackpad two-finger rotation (`rotateWithEvent:`).
+	Rotate {
+		/// Pointer position.
+		pos:     Point,
+		/// Rotation increment in degrees, positive clockwise on screen.
+		degrees: f64,
+		/// Gesture phase.
+		phase:   ScrollPhase,
+	},
+	/// Trackpad two-finger double tap (`smartMagnifyWithEvent:`): zoom to
+	/// or out of the content under the pointer.
+	SmartMagnify {
+		/// Pointer position.
+		pos: Point,
+	},
+	/// Discrete trackpad swipe (`swipeWithEvent:`: three-finger swipes when
+	/// the user set "swipe between pages" to them). Interactive two-finger
+	/// navigation swipes arrive as horizontal [`Event::Scroll`] gestures the
+	/// document turns into swipes itself.
+	Swipe {
+		/// Pointer position.
+		pos:       Point,
+		/// The way the fingers moved.
+		direction: SwipeDirection,
+	},
+	/// Force Touch trackpad pressure (`pressureChangeWithEvent:`) while the
+	/// primary button is down: `stage` 1 is a click, 2 a force click.
+	Pressure {
+		/// Pointer position.
+		pos:      Point,
+		/// Pressure stage: 0 released, 1 click, 2 force click.
+		stage:    u8,
+		/// Pressure within the stage, `0..=1`.
+		pressure: f32,
 	},
 	/// Raw key transition, delivered before text input and menus.
 	Key {

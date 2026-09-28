@@ -17,6 +17,27 @@
 //! `registerProtocolHandler`, a handled link arriving as an `open-url` query
 //! parameter (see `associations`). Spell checking and secure storage are
 //! unavailable (see `spelling`, `secrets`).
+//!
+//! Pointer input is DOM Pointer Events on the canvas, captured from the
+//! press: the mouse is [`Pointer::MOUSE`](crate::Pointer::MOUSE) whatever
+//! id the browser gives it, pens and touches carry their `pointerId`,
+//! `pressure`, pen `tiltX`/`tiltY` and `isPrimary`. A pen or finger contact
+//! is the left button, taps counting like clicks (a fingertip-wide slop); a
+//! pen in range hovers; `pointercancel` of a contact is
+//! [`Event::PointerCancel`](crate::Event::PointerCancel). The canvas takes
+//! `touch-action: none` (no browser panning, zooming or double-tap zoom:
+//! the document scrolls, long-presses and pinches from the touches itself)
+//! and no tap highlight or touch callout. Chrome and Firefox report
+//! trackpad pinches as Ctrl+wheel, which becomes phaseless
+//! [`Event::Magnify`](crate::Event::Magnify) steps; Safari's `GestureEvent`s
+//! become phased `Magnify` and [`Event::Rotate`](crate::Event::Rotate).
+//! Wheel events carry no gesture or momentum phases. Browsers expose no
+//! smart magnify (two-finger double tap), discrete swipe or Force Touch
+//! pressure stages, so [`Event::SmartMagnify`](crate::Event::SmartMagnify),
+//! [`Event::Swipe`](crate::Event::Swipe) and
+//! [`Event::Pressure`](crate::Event::Pressure) never arrive; two-finger
+//! navigation swipes stay horizontal wheel scrolls (the browser's own
+//! back-swipe applies when the app leaves them unconsumed).
 
 mod a11y;
 pub mod associations;
@@ -83,6 +104,8 @@ pub fn run(canvas: HtmlCanvasElement, options: &WindowOptions, app: Box<dyn App>
 	for (property, value) in [
 		("background-color", background.as_str()),
 		("touch-action", "none"),
+		("-webkit-tap-highlight-color", "transparent"),
+		("-webkit-touch-callout", "none"),
 		("user-select", "none"),
 		("-webkit-user-select", "none"),
 		("outline", "none"),

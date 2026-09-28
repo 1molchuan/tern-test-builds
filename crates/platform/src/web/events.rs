@@ -1,8 +1,8 @@
-//! DOM listeners: pointer, wheel, keyboard, focus, text input and IME,
-//! clipboard, fullscreen and media-query changes, each translated to the
-//! [`Event`] the macOS host delivers for the same interaction, the
-//! accessibility mirror's screen-reader activation and focus, and drag and
-//! drop (see `drag`).
+//! DOM listeners: pointer, wheel, Safari gesture, keyboard, focus, text
+//! input and IME, clipboard, fullscreen and media-query changes, each
+//! translated to the [`Event`] the macOS host delivers for the same
+//! interaction, the accessibility mirror's screen-reader activation and
+//! focus, and drag and drop (see `drag`).
 
 use std::rc::Rc;
 
@@ -13,12 +13,13 @@ use web_sys::{
 };
 
 use super::{
-	a11y, clipboard, drag, input,
+	a11y, clipboard, drag,
+	input::{self, GestureEvent},
 	shared::{DARK_QUERY, Handler, REDUCE_MOTION_QUERY, Shared},
 	system,
 };
 use crate::{
-	EditCommand, Event, Key, Modifiers, MouseButton, Role, ScrollPhase,
+	EditCommand, Event, Key, Modifiers, MouseButton, Pointer, PointerKind, Role, ScrollPhase,
 	conventions::{self, Binding, Held, MultiClick, Press, TextInput},
 	input::{LINE_PIXELS, utf16_to_byte},
 	menu::{self, Command},
@@ -30,6 +31,18 @@ const MULTI_CLICK: MultiClick = MultiClick { interval: 0.5, slop: 4.0 };
 /// `KeyboardEvent.keyCode` of keys the IME is processing.
 const IME_KEY_CODE: u32 = 229;
 
+/// A Safari trackpad gesture in progress: its cumulative scale and
+/// rotation as last delivered.
+#[derive(Clone, Copy, Debug)]
+pub struct Gesture {
+	/// `GestureEvent.scale` last delivered.
+	scale:    f64,
+	/// `GestureEvent.rotation` last delivered, in degrees.
+	rotation: f64,
+	/// A [`Event::Rotate`] began (on the first change that rotated).
+	rotating: bool,
+}
+
 /// Registers every listener of the host.
 pub fn install(shared: &Rc<Shared>) {
 	let canvas: &web_sys::EventTarget = &shared.canvas;
@@ -37,10 +50,13 @@ pub fn install(shared: &Rc<Shared>) {
 	shared.listen(canvas, "pointerup", pointer_up);
 	shared.listen(canvas, "pointermove", pointer_move);
 	shared.listen(canvas, "pointerleave", pointer_leave);
-	shared.listen(canvas, "pointercancel", drag::pointer_cancel);
+	shared.listen(canvas, "pointercancel", pointer_cancel);
 	shared.listen(canvas, "mousedown", mouse_down);
 	shared.listen(canvas, "contextmenu", prevent_default);
 	shared.listen(canvas, "wheel", wheel);
+	shared.listen(canvas, "gesturestart", gesture_start);
+	shared.listen(canvas, "gesturechange", gesture_change);
+	shared.listen(canvas, "gestureend", gesture_end);
 	shared.listen(canvas, "dragenter", drag::drag_enter);
 	shared.listen(canvas, "dragover", drag::drag_over);
 	shared.listen(canvas, "dragleave", drag::drag_leave);
@@ -116,11 +132,13 @@ const fn buttons_bit(button: i16) -> u16 {
 	}
 }
 
-/// First button press: focus, pointer capture for the drag, then
-/// [`Event::PointerDown`], during which a primary-button press can be armed
-/// for the app's drag ([`Host::start_drag`](crate::Host::start_drag)). The
-/// default action (focus, selection) is cancelled unless the press is
-/// armed: browsers start drags only from presses that keep it.
+/// First mouse button press, or a pen or finger touching down: focus,
+/// pointer capture for the drag, then [`Event::PointerDown`], during which a
+/// mouse primary-button or pen press can be armed for the app's drag
+/// ([`Host::start_drag`](crate::Host::start_drag); touches can't: the
+/// browser's touch drags need its own long press). The default action
+/// (focus, selection, compatibility mouse events) is cancelled unless the
+/// press is armed: browsers start drags only from presses that keep it.
 fn pointer_down(shared: &Shared, event: &web_sys::Event) {
 	let event: &PointerEvent = event.unchecked_ref();
 	drag::abandon(shared);
@@ -128,31 +146,118 @@ fn pointer_down(shared: &Shared, event: &web_sys::Event) {
 	shared.dismissed_press.set(None);
 	shared.pointer_id.set(Some(event.pointer_id()));
 	let _ = shared.canvas.set_pointer_capture(event.pointer_id());
-	let primary = (event.button() == 0).then(|| event.pointer_id());
-	shared.drag.pressing(primary, || press(shared, event));
+	let pointer = input::pointer(event);
+	match pointer.kind {
+		PointerKind::Mouse => {
+			let primary = (event.button() == 0).then(|| event.pointer_id());
+			shared.drag.pressing(primary, || press(shared, event));
+		},
+		PointerKind::Pen => {
+			shared
+				.drag
+				.pressing(Some(event.pointer_id()), || contact_down(shared, event, pointer));
+		},
+		PointerKind::Touch => contact_down(shared, event, pointer),
+	}
 	if !shared.drag.armed() {
 		event.prevent_default();
 	}
 }
 
-/// Last button release: [`Event::DragEnded`] with `None` when the press was
-/// armed for a drag that never started, then [`Event::PointerUp`] (capture
-/// ends by itself).
+/// Last button release, or a pen or finger lifting: [`Event::DragEnded`]
+/// with `None` when the press was armed for a drag that never started, then
+/// [`Event::PointerUp`] (capture ends by itself).
 fn pointer_up(shared: &Shared, event: &web_sys::Event) {
 	let event: &PointerEvent = event.unchecked_ref();
 	drag::abandon(shared);
-	if shared.dismissed_press.get() == Some(event.pointer_id()) {
+	let id = event.pointer_id();
+	let lifted = remove_contact(shared, id);
+	if shared.dismissed_press.get() == Some(id) {
 		shared.dismissed_press.set(None);
 		return;
 	}
-	release(shared, event);
+	let pointer = input::pointer(event);
+	if pointer.kind == PointerKind::Mouse {
+		release(shared, event);
+	} else if lifted {
+		shared.dispatch(Event::PointerUp {
+			pos: input::position(event),
+			button: MouseButton::Left,
+			pointer,
+			mods: Held::of_mouse(event).modifiers(shared.keymap),
+		});
+	}
 }
 
-/// Movement, or a button chorded onto a held one (pointer events report
-/// those as moves with `button` set).
+/// The browser took a pointer away (`pointercancel`: its own gesture, palm
+/// rejection, a drag starting): a pen or touch contact down on the canvas
+/// ends with [`Event::PointerCancel`]; an armed drag is resolved (see
+/// [`drag::pointer_cancel`]).
+fn pointer_cancel(shared: &Shared, event: &web_sys::Event) {
+	drag::pointer_cancel(shared, event);
+	let id = event.unchecked_ref::<PointerEvent>().pointer_id();
+	if remove_contact(shared, id) {
+		shared.dispatch(Event::PointerCancel { id: id.cast_unsigned() });
+	}
+}
+
+/// Forgets pen or touch contact `id`; whether it was down on the canvas.
+fn remove_contact(shared: &Shared, id: i32) -> bool {
+	let mut contacts = shared.contacts.borrow_mut();
+	let Some(index) = contacts.iter().position(|&held| held == id) else {
+		return false;
+	};
+	contacts.remove(index);
+	true
+}
+
+/// A pen or finger touched down: [`Event::PointerDown`] with the left
+/// button, the primary contact's taps counted like clicks.
+fn contact_down(shared: &Shared, event: &PointerEvent, pointer: Pointer) {
+	let id = event.pointer_id();
+	if shared.contacts.borrow().contains(&id) {
+		return;
+	}
+	shared.contacts.borrow_mut().push(id);
+	let pos = input::position(event);
+	let clicks = if pointer.primary {
+		let tap = Press::next(
+			shared.last_tap.get(),
+			shared.now(),
+			pos,
+			MouseButton::Left,
+			MULTI_CLICK.for_taps(),
+		);
+		shared.last_tap.set(Some(tap));
+		tap.clicks
+	} else {
+		1
+	};
+	let mods = Held::of_mouse(event).modifiers(shared.keymap);
+	shared.dispatch(Event::PointerDown { pos, button: MouseButton::Left, clicks, pointer, mods });
+}
+
+/// Movement, or a mouse button chorded onto a held one (pointer events
+/// report those as moves with `button` set). Pens and touches move pressed
+/// while in contact, a pen in range hovers; their button changes (barrel,
+/// eraser) are not separate presses.
 fn pointer_move(shared: &Shared, event: &web_sys::Event) {
 	let event: &PointerEvent = event.unchecked_ref();
 	if shared.dismissed_press.get() == Some(event.pointer_id()) && event.buttons() != 0 {
+		return;
+	}
+	let pointer = input::pointer(event);
+	if pointer.kind != PointerKind::Mouse {
+		let down = shared.contacts.borrow().contains(&event.pointer_id());
+		let hovering = pointer.kind == PointerKind::Pen && event.buttons() == 0;
+		if down || hovering {
+			shared.dispatch(Event::PointerMove {
+				pos: input::position(event),
+				pressed: down,
+				pointer,
+				mods: Held::of_mouse(event).modifiers(shared.keymap),
+			});
+		}
 		return;
 	}
 	let button = event.button();
@@ -167,12 +272,20 @@ fn pointer_move(shared: &Shared, event: &web_sys::Event) {
 	shared.dispatch(Event::PointerMove {
 		pos:     input::position(event),
 		pressed: event.buttons() & 0b111 != 0,
+		pointer: Pointer::MOUSE,
 		mods:    Held::of_mouse(event).modifiers(shared.keymap),
 	});
 }
 
-/// [`Event::PointerLeave`].
-fn pointer_leave(shared: &Shared, _event: &web_sys::Event) {
+/// [`Event::PointerLeave`] for the mouse or a hovering pen (touches never
+/// hover; their `pointerleave` follows the lift).
+fn pointer_leave(shared: &Shared, event: &web_sys::Event) {
+	let event: &PointerEvent = event.unchecked_ref();
+	if input::pointer(event).kind == PointerKind::Touch
+		|| shared.contacts.borrow().contains(&event.pointer_id())
+	{
+		return;
+	}
 	shared.dispatch(Event::PointerLeave);
 }
 
@@ -186,7 +299,7 @@ fn press(shared: &Shared, event: &MouseEvent) {
 	shared.last_press.set(Some(press));
 	let clicks = press.clicks;
 	let mods = Held::of_mouse(event).modifiers(shared.keymap);
-	shared.dispatch(Event::PointerDown { pos, button, clicks, mods });
+	shared.dispatch(Event::PointerDown { pos, button, clicks, pointer: Pointer::MOUSE, mods });
 }
 
 /// [`Event::PointerUp`].
@@ -195,12 +308,14 @@ fn release(shared: &Shared, event: &MouseEvent) {
 		return;
 	};
 	let mods = Held::of_mouse(event).modifiers(shared.keymap);
-	shared.dispatch(Event::PointerUp { pos: input::position(event), button, mods });
+	let pos = input::position(event);
+	shared.dispatch(Event::PointerUp { pos, button, pointer: Pointer::MOUSE, mods });
 }
 
-/// Wheel: [`Event::Scroll`] in DOM sign and pixels, or [`Event::Magnify`]
-/// for Ctrl+wheel (browsers report trackpad pinches that way). The page
-/// scrolls or zooms when the app does not consume it.
+/// Wheel: [`Event::Scroll`] in DOM sign and pixels, or a phaseless
+/// [`Event::Magnify`] for Ctrl+wheel (Chrome and Firefox report trackpad
+/// pinches that way). The page scrolls or zooms when the app does not
+/// consume it.
 fn wheel(shared: &Shared, event: &web_sys::Event) {
 	let event: &WheelEvent = event.unchecked_ref();
 	let pos = input::position(event);
@@ -212,7 +327,7 @@ fn wheel(shared: &Shared, event: &web_sys::Event) {
 	let (dx, dy) = (event.delta_x() * factor, event.delta_y() * factor);
 	let held = Held::of_mouse(event);
 	let translated = if held.ctrl {
-		Event::Magnify { pos, delta: conventions::wheel_magnification(dy) }
+		Event::Magnify { pos, delta: conventions::wheel_magnification(dy), phase: ScrollPhase::None }
 	} else {
 		Event::Scroll {
 			pos,
@@ -227,6 +342,71 @@ fn wheel(shared: &Shared, event: &web_sys::Event) {
 	if shared.dispatch(translated) {
 		event.prevent_default();
 	}
+}
+
+/// `gesturestart`: see [`gesture`].
+fn gesture_start(shared: &Shared, event: &web_sys::Event) {
+	gesture(shared, event, ScrollPhase::Began);
+}
+
+/// `gesturechange`: see [`gesture`].
+fn gesture_change(shared: &Shared, event: &web_sys::Event) {
+	gesture(shared, event, ScrollPhase::Changed);
+}
+
+/// `gestureend`: see [`gesture`].
+fn gesture_end(shared: &Shared, event: &web_sys::Event) {
+	gesture(shared, event, ScrollPhase::Ended);
+}
+
+/// Safari's trackpad pinch and rotation (`GestureEvent`, cumulative since
+/// `gesturestart`) as phased increments: [`Event::Magnify`] begins and ends
+/// with the gesture and changes with its scale (`scale / previous - 1`);
+/// [`Event::Rotate`] begins on the first change that rotates, then changes
+/// and ends with it. Gestures starting while a pen or finger is down (iOS
+/// reports touch-screen pinches too) are left to the pointer events the
+/// document recognizes them from. Safari's page zoom is cancelled either
+/// way.
+fn gesture(shared: &Shared, event: &web_sys::Event, phase: ScrollPhase) {
+	event.prevent_default();
+	let last = if phase == ScrollPhase::Began {
+		if !shared.contacts.borrow().is_empty() {
+			return;
+		}
+		Gesture { scale: 1.0, rotation: 0.0, rotating: false }
+	} else {
+		let Some(last) = shared.gesture.get() else {
+			return;
+		};
+		last
+	};
+	let event: &GestureEvent = event.unchecked_ref();
+	let scale = Some(event.scale())
+		.filter(|scale| scale.is_finite() && *scale > 0.0)
+		.unwrap_or(last.scale);
+	let rotation = Some(event.rotation())
+		.filter(|rotation| rotation.is_finite())
+		.unwrap_or(last.rotation);
+	let pos = input::gesture_position(event, &shared.canvas);
+	let delta = scale / last.scale - 1.0;
+	let magnify = (phase != ScrollPhase::Changed || delta != 0.0).then_some(Event::Magnify {
+		pos,
+		delta,
+		phase,
+	});
+	let degrees = rotation - last.rotation;
+	let rotate_phase = match (phase, last.rotating) {
+		(ScrollPhase::Ended, true) => Some(ScrollPhase::Ended),
+		(ScrollPhase::Ended, false) => None,
+		(_, true) if degrees != 0.0 => Some(ScrollPhase::Changed),
+		(_, false) if degrees != 0.0 => Some(ScrollPhase::Began),
+		_ => None,
+	};
+	let rotate = rotate_phase.map(|phase| Event::Rotate { pos, degrees, phase });
+	let rotating = last.rotating || rotate.is_some();
+	let next = Gesture { scale, rotation, rotating };
+	shared.gesture.set((phase != ScrollPhase::Ended).then_some(next));
+	shared.dispatch_all([magnify, rotate].into_iter().flatten());
 }
 
 /// Whether the IME owns this key event (composition in progress).

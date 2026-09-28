@@ -1,12 +1,18 @@
-//! AppKit → Stencil input translation: `NSEvent` modifiers, scroll phases
-//! and deltas, key codes, and key-binding selectors.
+//! AppKit → Stencil input translation: `NSEvent` modifiers, pointers (mouse
+//! or tablet pen), gesture phases, scroll deltas, swipe directions, key
+//! codes, and key-binding selectors.
 
-use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventPhase};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventPhase, NSEventSubtype, NSEventType};
+use objc2_foundation::NSUInteger;
 
 use crate::{
-	EditCommand, Event, Key, Modifiers, ScrollPhase,
+	EditCommand, Event, Key, Modifiers, Pointer, PointerKind, ScrollPhase, SwipeDirection,
 	input::{LINE_PIXELS, vk},
 };
+
+/// Lowest pen [`Pointer::id`]: tablet device ids are offset past the
+/// mouse's 1.
+const PEN_ID_BASE: u32 = 2;
 
 /// Modifier state from `NSEvent.modifierFlags`.
 pub const fn modifiers(flags: NSEventModifierFlags) -> Modifiers {
@@ -18,7 +24,81 @@ pub const fn modifiers(flags: NSEventModifierFlags) -> Modifiers {
 	}
 }
 
-/// Scroll phase from an `NSEventPhase` bit set.
+/// The pointer behind a mouse or `tabletPoint:` event: a tablet pen when
+/// the event carries tablet data (mouse events of subtype `TabletPoint` or
+/// `TabletProximity`, and `NSEventType::TabletPoint`), the mouse otherwise.
+///
+/// Pen pressure is `NSEvent.pressure` (0 while hovering), tilt is
+/// `NSEvent.tilt` scaled from `-1..=1` to degrees (AppKit's +x right and
+/// +y toward the bottom match DOM `tiltX`/`tiltY`), and the id is the
+/// device's `deviceID`, stable while it stays in proximity. AppKit raises
+/// when these are read from events that lack them, so each is only read
+/// where its documentation allows.
+pub fn pointer(event: &NSEvent) -> Pointer {
+	use NSEventType as T;
+	let kind = event.r#type();
+	let subtype = match kind {
+		T::TabletPoint => NSEventSubtype::TabletPoint,
+		T::LeftMouseDown
+		| T::LeftMouseUp
+		| T::LeftMouseDragged
+		| T::RightMouseDown
+		| T::RightMouseUp
+		| T::RightMouseDragged
+		| T::OtherMouseDown
+		| T::OtherMouseUp
+		| T::OtherMouseDragged
+		| T::MouseMoved => event.subtype(),
+		_ => return Pointer::MOUSE,
+	};
+	let point = subtype == NSEventSubtype::TabletPoint;
+	if !point && subtype != NSEventSubtype::TabletProximity {
+		return Pointer::MOUSE;
+	}
+	// `pressure` is valid for presses, releases, drags and tablet points;
+	// a hovering pen (mouse-moved) presses nothing.
+	let pressure = if point && kind != T::MouseMoved {
+		event.pressure().clamp(0.0, 1.0)
+	} else {
+		0.0
+	};
+	// `tilt` is only valid for tablet points.
+	let tilt = if point {
+		let tilt = event.tilt();
+		[(tilt.x.clamp(-1.0, 1.0) * 90.0) as f32, (tilt.y.clamp(-1.0, 1.0) * 90.0) as f32]
+	} else {
+		[0.0, 0.0]
+	};
+	Pointer { kind: PointerKind::Pen, id: pen_id(event.deviceID()), pressure, tilt, primary: true }
+}
+
+/// [`Pointer::id`] of the tablet device `device` (`NSEvent.deviceID`),
+/// never the mouse's.
+const fn pen_id(device: NSUInteger) -> u32 {
+	PEN_ID_BASE.saturating_add(device as u32)
+}
+
+/// Direction the fingers moved in a `swipeWithEvent:` from its `deltaX` /
+/// `deltaY`. AppKit documents `deltaX` 1.0 as a swipe left and -1.0 as a
+/// swipe right, `deltaY` 1.0 as up and -1.0 as down, named after the way
+/// the fingers move (a swipe starting mid-trackpad and moving left reports
+/// `deltaX` 1.0): the signs are the reverse of the DOM wheel convention.
+/// `None` for a zero delta.
+pub fn swipe_direction(dx: f64, dy: f64) -> Option<SwipeDirection> {
+	if dx > 0.0 {
+		Some(SwipeDirection::Left)
+	} else if dx < 0.0 {
+		Some(SwipeDirection::Right)
+	} else if dy > 0.0 {
+		Some(SwipeDirection::Up)
+	} else if dy < 0.0 {
+		Some(SwipeDirection::Down)
+	} else {
+		None
+	}
+}
+
+/// Gesture phase (scroll, magnify, rotate) from an `NSEventPhase` bit set.
 pub const fn scroll_phase(phase: NSEventPhase) -> ScrollPhase {
 	if phase.contains(NSEventPhase::Began) {
 		ScrollPhase::Began

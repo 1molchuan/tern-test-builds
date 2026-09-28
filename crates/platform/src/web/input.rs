@@ -1,12 +1,13 @@
-//! DOM → Stencil input translation: positions, physical modifiers, logical
-//! keys and their `NSEvent.characters` equivalents. Key bindings and the
-//! modifier conventions live in [`conventions`](crate::conventions).
+//! DOM → Stencil input translation: positions, pointers, physical
+//! modifiers, logical keys and their `NSEvent.characters` equivalents. Key
+//! bindings and the modifier conventions live in
+//! [`conventions`](crate::conventions).
 
 use wasm_bindgen::prelude::wasm_bindgen;
-use web_sys::{KeyboardEvent, MouseEvent};
+use web_sys::{Element, KeyboardEvent, MouseEvent, PointerEvent};
 
 use crate::{
-	Key, Point,
+	Key, Point, Pointer, PointerKind,
 	conventions::{self, Held, Keymap},
 	input::vk,
 };
@@ -25,6 +26,29 @@ extern "C" {
 	/// `offsetY`: CSS px from the target's top padding edge.
 	#[wasm_bindgen(method, getter, js_name = offsetY)]
 	fn offset_y(this: &PreciseMouseEvent) -> f64;
+
+	/// Safari's trackpad pinch and rotation event (`gesturestart`,
+	/// `gesturechange`, `gestureend`; web-sys binds it only behind
+	/// `web_sys_unstable_apis`).
+	#[wasm_bindgen(extends = web_sys::Event)]
+	pub type GestureEvent;
+
+	/// `scale`: the pinch's cumulative scale factor since `gesturestart`.
+	#[wasm_bindgen(method, getter)]
+	pub fn scale(this: &GestureEvent) -> f64;
+
+	/// `rotation`: the cumulative rotation since `gesturestart`, in degrees,
+	/// positive clockwise.
+	#[wasm_bindgen(method, getter)]
+	pub fn rotation(this: &GestureEvent) -> f64;
+
+	/// `clientX`: the gesture's center in CSS px from the viewport's left.
+	#[wasm_bindgen(method, getter, js_name = clientX)]
+	fn client_x(this: &GestureEvent) -> f64;
+
+	/// `clientY`: the gesture's center in CSS px from the viewport's top.
+	#[wasm_bindgen(method, getter, js_name = clientY)]
+	fn client_y(this: &GestureEvent) -> f64;
 }
 
 /// Position of a mouse, pointer or wheel event targeting the canvas, in view
@@ -32,6 +56,35 @@ extern "C" {
 pub fn position(event: &MouseEvent) -> Point {
 	let event: &PreciseMouseEvent = wasm_bindgen::JsCast::unchecked_ref(event);
 	Point { x: event.offset_x(), y: event.offset_y() }
+}
+
+/// Center of a Safari gesture event over `canvas`, in view points (CSS px).
+pub fn gesture_position(event: &GestureEvent, canvas: &Element) -> Point {
+	let rect = canvas.get_bounding_client_rect();
+	Point { x: event.client_x() - rect.left(), y: event.client_y() - rect.top() }
+}
+
+/// The pointer of a pointer event: [`Pointer::MOUSE`] for a mouse (whatever
+/// id the browser gave it), else the pen or touch with its DOM id, pressure,
+/// pen tilt and primary flag.
+pub fn pointer(event: &PointerEvent) -> Pointer {
+	let kind = match event.pointer_type().as_str() {
+		"pen" => PointerKind::Pen,
+		"touch" => PointerKind::Touch,
+		_ => return Pointer::MOUSE,
+	};
+	let tilt = if kind == PointerKind::Pen {
+		[event.tilt_x() as f32, event.tilt_y() as f32]
+	} else {
+		[0.0, 0.0]
+	};
+	Pointer {
+		kind,
+		id: event.pointer_id().cast_unsigned(),
+		pressure: event.pressure(),
+		tilt,
+		primary: event.is_primary(),
+	}
 }
 
 impl Keymap {

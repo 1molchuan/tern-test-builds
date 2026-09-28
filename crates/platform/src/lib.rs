@@ -1,16 +1,20 @@
 //! Host for Stencil: a surface to render into, a frame clock, input (mouse,
-//! trackpad, keyboard, IME), cursors, clipboard, tooltips and
-//! accessibility/appearance signals, behind one API on every target.
+//! trackpad and its gestures, pen, touch, keyboard, IME), cursors, clipboard
+//! and accessibility/appearance signals, behind one API on every target.
 //!
 //! - macOS: [`run`] owns the AppKit event loop, opens the first window (by
 //!   default with the native traffic lights integrated into the app's topbar;
 //!   optionally frameless, vibrancy-backed and floating) with a
 //!   `CAMetalLayer`-backed view, and drives an [`App`] per window until the
 //!   last window closes. `Host::open_window` opens further windows, each driven
-//!   by its own [`App`] and reachable through a `Window` handle. Menus are
-//!   native: each window's menu bar (shown while it is key), context menus,
-//!   the Dock menu and status items. Each window's accessibility tree is
-//!   exposed to `VoiceOver` through AccessKit's `NSAccessibility` adapter.
+//!   by its own [`App`] and reachable through a `Window` handle. Input is
+//!   the mouse and trackpad (phased scrolls; pinch, rotate, smart-magnify,
+//!   swipe and Force Touch pressure gestures) and tablet pens (pressure,
+//!   tilt); Macs have no touch screens, so touch pointers never arrive.
+//!   Menus are native: each window's menu bar (shown while it is key),
+//!   context menus, the Dock menu and status items. Each window's
+//!   accessibility tree is exposed to `VoiceOver` through AccessKit's
+//!   `NSAccessibility` adapter.
 //!   Drag and drop is AppKit's: windows accept files (paths), URLs and text
 //!   dragged from other apps (promised files are not read), and
 //!   `Host::start_drag` runs an `NSDraggingSession` out to Finder, other apps
@@ -31,7 +35,11 @@
 //! - Windows: [`run`] owns the Win32 message loop, creates one
 //!   per-monitor-DPI-aware window with the native title bar (and the app's
 //!   native menu bar, context menus and notification-area icon), and drives
-//!   an [`App`] until the window closes. Its accessibility tree is exposed to
+//!   an [`App`] until the window closes. Input is the mouse and touchpad
+//!   (wheel steps; pinches as phaseless Ctrl+wheel magnify steps) plus pen
+//!   and touch contacts from `WM_POINTER*` messages (pressure, pen tilt);
+//!   touch pinch and rotate are the document's to recognize from the
+//!   touches. Its accessibility tree is exposed to
 //!   Narrator and other UI Automation clients through AccessKit's Windows
 //!   adapter. Drag and drop goes through OLE: the window is a drop target for
 //!   files, text and URLs from other apps, and `Host::start_drag` runs
@@ -52,7 +60,10 @@
 //!   browser's event loop drives the [`App`] until it is unmounted. The
 //!   window menu has no visible bar (its accelerators apply), context menus
 //!   are an HTML overlay drawn by the host, and there is no Dock menu or
-//!   tray. The accessibility tree is mirrored into transparent ARIA elements
+//!   tray. Input comes from DOM pointer events (mouse, pen and touch with
+//!   pressure and tilt), wheel events (pinches as phaseless Ctrl+wheel
+//!   magnify steps) and Safari's phased pinch and rotate `GestureEvent`s.
+//!   The accessibility tree is mirrored into transparent ARIA elements
 //!   over the canvas (always active: pages cannot detect screen readers),
 //!   whose activation and focus arrive as accessibility actions. Drops onto
 //!   the canvas arrive through HTML5 drag events with file contents as
@@ -121,7 +132,10 @@ pub use dialog::{
 pub use drag::{Blob, DragData, DragKinds, DragOps, DropOp};
 pub use instance::single_instance;
 pub use system::{ClipboardData, Display, HostError, KeepAwake, Notification, PowerEvent, Progress};
-pub use input::{Cursor, EditCommand, Event, Key, Modifiers, MouseButton, ScrollPhase};
+pub use input::{
+	Cursor, EditCommand, Event, Key, Modifiers, MouseButton, Pointer, PointerKind, ScrollPhase,
+	SwipeDirection,
+};
 pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind, Tray};
 #[cfg(target_os = "macos")]
 pub use mac::{Host, Proxy, Window};

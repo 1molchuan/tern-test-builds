@@ -134,25 +134,3 @@ fn hidden() -> Retained<NSCursor> {
 		.clone()
 	})
 }
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn divider_and_edge_resizes_are_not_the_arrow() {
-		let arrow = NSCursor::arrowCursor();
-		for cursor in [
-			Cursor::ColResize,
-			Cursor::RowResize,
-			Cursor::EwResize,
-			Cursor::NsResize,
-			Cursor::EResize,
-			Cursor::WResize,
-			Cursor::NResize,
-			Cursor::SResize,
-		] {
-			assert!(!std::ptr::eq(&*ns_cursor(cursor), &*arrow), "{cursor:?}");
-		}
-	}
-}

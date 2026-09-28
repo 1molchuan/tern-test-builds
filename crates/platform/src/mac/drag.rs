@@ -23,8 +23,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, NSURL};
 
-use super::menu;
-use crate::{DragData, DragKinds, DragOps, DropOp, Event, Image, MouseButton, Point};
+use super::{input, menu};
+use crate::{DragData, DragKinds, DragOps, DropOp, Event, Image, MouseButton, Point, Pointer};
 
 /// The pasteboard types the view accepts drops of: file URLs, URLs and
 /// plain text.
@@ -231,6 +231,8 @@ pub struct Source {
 	/// The pressed button whose release the drag loop swallows (`None` for
 	/// buttons the app never sees).
 	pub button:  Option<MouseButton>,
+	/// The pointer (mouse or pen) holding that button.
+	pub pointer: Pointer,
 }
 
 /// A drag [`Host::start_drag`](crate::Host::start_drag) asked for, begun
@@ -264,6 +266,7 @@ impl Outgoing {
 			},
 			_ => return None,
 		};
+		let held_by = input::pointer(&event);
 		let writers = writers(data);
 		if writers.is_empty() {
 			return None;
@@ -290,7 +293,7 @@ impl Outgoing {
 		Some(Self {
 			items: NSArray::from_retained_slice(&items),
 			event,
-			source: Source { allowed, button },
+			source: Source { allowed, button, pointer: held_by },
 		})
 	}
 }

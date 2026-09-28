@@ -1,23 +1,45 @@
 //! Win32 → Stencil input translation: physical modifiers, logical keys and
 //! their `NSEvent.characters` equivalents, the `kVK_*` codes of other keys,
-//! the clipboard key equivalents, and wheel deltas. Key bindings and the
-//! modifier conventions live in [`conventions`](crate::conventions).
+//! the clipboard key equivalents, wheel deltas, and the pen and touch
+//! contacts of `WM_POINTER*` messages. Key bindings and the modifier
+//! conventions live in [`conventions`](crate::conventions).
 
 use std::ffi::c_void;
 
-use windows_sys::Win32::UI::{
-	Input::KeyboardAndMouse::{
-		GetKeyState, GetKeyboardLayout, GetKeyboardState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW,
-		ToUnicodeEx, VIRTUAL_KEY, VK_APPS, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN,
-		VK_END, VK_ESCAPE, VK_F1, VK_F20, VK_F24, VK_HELP, VK_HOME, VK_INSERT, VK_LCONTROL, VK_LEFT,
-		VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT,
-		VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+use windows_sys::Win32::{
+	Foundation::{HWND, POINT},
+	UI::{
+		Controls::{
+			FEEDBACK_GESTURE_PRESSANDTAP, FEEDBACK_PEN_BARRELVISUALIZATION, FEEDBACK_PEN_DOUBLETAP,
+			FEEDBACK_PEN_PRESSANDHOLD, FEEDBACK_PEN_RIGHTTAP, FEEDBACK_PEN_TAP,
+			FEEDBACK_TOUCH_CONTACTVISUALIZATION, FEEDBACK_TOUCH_DOUBLETAP,
+			FEEDBACK_TOUCH_PRESSANDHOLD, FEEDBACK_TOUCH_RIGHTTAP, FEEDBACK_TOUCH_TAP,
+			SetWindowFeedbackSetting,
+		},
+		Input::{
+			KeyboardAndMouse::{
+				GetKeyState, GetKeyboardLayout, GetKeyboardState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW,
+				ToUnicodeEx, VIRTUAL_KEY, VK_APPS, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN,
+				VK_END, VK_ESCAPE, VK_F1, VK_F20, VK_F24, VK_HELP, VK_HOME, VK_INSERT, VK_LCONTROL,
+				VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL,
+				VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+			},
+			Pointer::{
+				GetPointerPenInfo, GetPointerTouchInfo, GetPointerType, POINTER_FLAG_INCONTACT,
+				POINTER_FLAG_PRIMARY, POINTER_FLAGS, POINTER_INFO, POINTER_PEN_INFO,
+				POINTER_TOUCH_INFO,
+			},
+		},
+		WindowsAndMessaging::{
+			PEN_MASK_PRESSURE, PEN_MASK_TILT_X, PEN_MASK_TILT_Y, PT_PEN, PT_TOUCH,
+			SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
+			TOUCH_MASK_PRESSURE,
+		},
 	},
-	WindowsAndMessaging::{SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SystemParametersInfoW},
 };
 
 use crate::{
-	EditCommand, Key,
+	EditCommand, Key, Pointer, PointerKind,
 	conventions::{self, Held},
 	input::vk,
 };
@@ -247,6 +269,128 @@ pub const fn lparam_point(lparam: isize) -> (i32, i32) {
 	((lparam & 0xffff) as u16 as i16 as i32, ((lparam >> 16) & 0xffff) as u16 as i16 as i32)
 }
 
+/// Largest raw pressure of a pen or touch contact (`POINTER_PEN_INFO` and
+/// `POINTER_TOUCH_INFO` report `0..=1024`).
+const MAX_PRESSURE: f32 = 1024.0;
+
+/// A pen or touch pointer as a `WM_POINTER*` message reports it.
+pub struct Contact {
+	/// The pointer with its pressure and tilt.
+	pub pointer: Pointer,
+	/// `POINTER_FLAG_*` state (in range, in contact, cancelled, …).
+	pub flags:   POINTER_FLAGS,
+	/// Position in screen px.
+	pub screen:  POINT,
+}
+
+impl Contact {
+	/// The pointer touches the surface (a pen in range but lifted hovers).
+	pub const fn in_contact(&self) -> bool {
+		self.flags & POINTER_FLAG_INCONTACT != 0
+	}
+}
+
+/// Pointer id of a `WM_POINTER*` `wParam` (`GET_POINTERID_WPARAM`).
+pub const fn pointer_id(wparam: usize) -> u32 {
+	(wparam & 0xffff) as u32
+}
+
+/// The pen or touch contact `id` of the message being processed; `None` for
+/// other pointer types (the mouse and touchpad, which keep their `WM_MOUSE*`
+/// messages) or when the pointer is gone.
+pub fn contact(id: u32) -> Option<Contact> {
+	let mut kind = 0;
+	// SAFETY: plain query of a pointer of the current message.
+	if unsafe { GetPointerType(id, &mut kind) } == 0 {
+		return None;
+	}
+	let (info, kind, pressure, tilt) = match kind {
+		PT_TOUCH => {
+			let mut touch = POINTER_TOUCH_INFO::default();
+			// SAFETY: `touch` is a writable `POINTER_TOUCH_INFO`.
+			if unsafe { GetPointerTouchInfo(id, &mut touch) } == 0 {
+				return None;
+			}
+			let raw = (touch.touchMask & TOUCH_MASK_PRESSURE != 0).then_some(touch.pressure);
+			(touch.pointerInfo, PointerKind::Touch, raw, [0.0, 0.0])
+		},
+		PT_PEN => {
+			let mut pen = POINTER_PEN_INFO::default();
+			// SAFETY: `pen` is a writable `POINTER_PEN_INFO`.
+			if unsafe { GetPointerPenInfo(id, &mut pen) } == 0 {
+				return None;
+			}
+			let raw = (pen.penMask & PEN_MASK_PRESSURE != 0).then_some(pen.pressure);
+			let tilt = pen_tilt(pen.penMask, pen.tiltX, pen.tiltY);
+			(pen.pointerInfo, PointerKind::Pen, raw, tilt)
+		},
+		_ => return None,
+	};
+	let POINTER_INFO { pointerFlags: flags, ptPixelLocation: screen, .. } = info;
+	let pointer = Pointer {
+		kind,
+		id,
+		pressure: pressure_of(pressure, flags & POINTER_FLAG_INCONTACT != 0),
+		tilt,
+		primary: flags & POINTER_FLAG_PRIMARY != 0,
+	};
+	Some(Contact { pointer, flags, screen })
+}
+
+/// Normalized pressure of a raw `0..=1024` reading; without one, DOM's
+/// defaults: 0.5 in contact, 0 hovering.
+pub fn pressure_of(raw: Option<u32>, in_contact: bool) -> f32 {
+	match raw {
+		Some(raw) => (raw as f32 / MAX_PRESSURE).min(1.0),
+		None if in_contact => 0.5,
+		None => 0.0,
+	}
+}
+
+/// Pen tilt `[x, y]` in degrees from the masked `tiltX`/`tiltY` (already
+/// `-90..=90`); an axis the pen doesn't report is 0.
+pub fn pen_tilt(mask: u32, x: i32, y: i32) -> [f32; 2] {
+	let axis = |bit: u32, value: i32| {
+		if mask & bit == 0 {
+			0.0
+		} else {
+			value.clamp(-90, 90) as f32
+		}
+	};
+	[axis(PEN_MASK_TILT_X, x), axis(PEN_MASK_TILT_Y, y)]
+}
+
+/// Turns off the system's pen and touch feedback for `hwnd`: contact
+/// visualization, tap and press-and-hold indicators and the press-and-hold
+/// right-click emulation, which the document's own long press replaces.
+pub fn disable_touch_feedback(hwnd: HWND) {
+	let off: i32 = 0;
+	for feedback in [
+		FEEDBACK_TOUCH_CONTACTVISUALIZATION,
+		FEEDBACK_PEN_BARRELVISUALIZATION,
+		FEEDBACK_PEN_TAP,
+		FEEDBACK_PEN_DOUBLETAP,
+		FEEDBACK_PEN_PRESSANDHOLD,
+		FEEDBACK_PEN_RIGHTTAP,
+		FEEDBACK_TOUCH_TAP,
+		FEEDBACK_TOUCH_DOUBLETAP,
+		FEEDBACK_TOUCH_PRESSANDHOLD,
+		FEEDBACK_TOUCH_RIGHTTAP,
+		FEEDBACK_GESTURE_PRESSANDTAP,
+	] {
+		// SAFETY: sets one `BOOL` feedback setting of this thread's window.
+		unsafe {
+			SetWindowFeedbackSetting(
+				hwnd,
+				feedback,
+				0,
+				size_of::<i32>() as u32,
+				(&raw const off).cast::<c_void>(),
+			);
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -262,6 +406,21 @@ mod tests {
 		assert_eq!(wheel_notches(120 << 16), 1.0);
 		assert_eq!(wheel_notches((0xff88_usize) << 16), -1.0);
 		assert_eq!(wheel_notches(60 << 16), 0.5);
+	}
+
+	#[test]
+	fn pressure_normalizes_1024_steps_and_defaults_like_the_dom() {
+		assert_eq!(pressure_of(Some(512), true), 0.5);
+		assert_eq!(pressure_of(Some(4096), true), 1.0);
+		assert_eq!(pressure_of(None, true), 0.5);
+		assert_eq!(pressure_of(None, false), 0.0);
+	}
+
+	#[test]
+	fn pen_tilt_reads_only_masked_axes() {
+		assert_eq!(pen_tilt(PEN_MASK_TILT_X | PEN_MASK_TILT_Y, -30, 45), [-30.0, 45.0]);
+		assert_eq!(pen_tilt(PEN_MASK_TILT_Y, -30, 45), [0.0, 45.0]);
+		assert_eq!(pen_tilt(0, -30, 45), [0.0, 0.0]);
 	}
 
 	#[test]

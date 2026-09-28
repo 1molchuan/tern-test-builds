@@ -42,6 +42,7 @@ use windows_sys::{
 					GetDoubleClickTime, GetFocus, ReleaseCapture, SetCapture, TME_LEAVE,
 					TRACKMOUSEEVENT, TrackMouseEvent, VK_F11, VK_PROCESSKEY,
 				},
+				Pointer::POINTER_FLAG_CANCELED,
 			},
 			Shell::{NIN_SELECT, NINF_KEY},
 			WindowsAndMessaging::{
@@ -69,8 +70,9 @@ use windows_sys::{
 				WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
 				WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
 				WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCLBUTTONDOWN, WM_NULL,
-				WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE,
-				WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
+				WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP,
+				WM_POINTERUPDATE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS,
+				WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
 				WS_OVERLAPPEDWINDOW, WS_POPUP,
 			},
 		},
@@ -93,12 +95,11 @@ use super::{
 	shortcuts::Shortcuts,
 	system::{self, SystemState},
 	taskbar::Taskbar,
-	tooltip::Tooltip,
 	tray::TrayIcon,
 };
 use crate::{
 	App, Cursor, DragData, DragOps, EditCommand, Event, FrameTime, Image, Menu, MouseButton, Point,
-	Rect, Role, ScrollPhase, Size, Tray, WindowOptions,
+	Pointer, PointerKind, Rect, Role, ScrollPhase, Size, Tray, WindowOptions,
 	conventions::{self, Binding, Keymap, MultiClick, Press, TextInput},
 	menu::{Command, Entry, Target, find_accelerator, resolve},
 };
@@ -192,8 +193,6 @@ struct Restore {
 pub struct Shared {
 	/// The window (null until `WM_NCCREATE`).
 	hwnd:              Cell<HWND>,
-	/// The executable module.
-	instance:          HINSTANCE,
 	/// Minimum client size in points.
 	min_size:          Size,
 	/// Background painted until the first frame.
@@ -229,6 +228,11 @@ pub struct Shared {
 	buttons:           Cell<u8>,
 	/// Previous press, for click counting.
 	last_press:        Cell<Option<Press>>,
+	/// Pen and touch contacts down in the client area (pointer ids), in
+	/// press order.
+	contacts:          RefCell<Vec<u32>>,
+	/// Previous primary pen or touch press, for tap counting.
+	last_tap:          Cell<Option<Press>>,
 	/// A left-button press is being dispatched (window drags allowed).
 	pub pressing:      Cell<bool>,
 	/// Caret rect of the focused text field; `Some` enables text input.
@@ -237,8 +241,6 @@ pub struct Shared {
 	marked:            Cell<bool>,
 	/// High surrogate of a `WM_CHAR` pair awaiting its low half.
 	high_surrogate:    Cell<Option<u16>>,
-	/// The native tooltip.
-	tooltip:           RefCell<Option<Tooltip>>,
 	/// Inside the system's size/move loop.
 	pub live_resizing: Cell<bool>,
 	/// Windowed placement while in full screen.
@@ -290,7 +292,7 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	let instance = unsafe { GetModuleHandleW(ptr::null()) };
 	register_class(instance);
 	notify::set_app_id();
-	let shared = Rc::new(Shared::new(instance, &options));
+	let shared = Rc::new(Shared::new(&options));
 	let title: Vec<u16> = options.title.encode_utf16().chain([0]).collect();
 	// SAFETY: the class is registered; `shared` outlives the window (this
 	// function never returns) and is what `WM_NCCREATE` stores.
@@ -311,6 +313,7 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 		)
 	};
 	assert!(!hwnd.is_null(), "CreateWindowExW failed: {}", std::io::Error::last_os_error());
+	input::disable_touch_feedback(hwnd);
 	shared.place(options.size);
 	shared.attach(app);
 	// SAFETY: `hwnd` is the window created above.
@@ -389,7 +392,7 @@ unsafe extern "system" fn window_proc(
 
 impl Shared {
 	/// Host state before the window exists.
-	fn new(instance: HINSTANCE, options: &WindowOptions) -> Self {
+	fn new(options: &WindowOptions) -> Self {
 		let [r, g, b, _] = options
 			.background
 			.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u32);
@@ -399,7 +402,6 @@ impl Shared {
 		let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 		Self {
 			hwnd: Cell::new(ptr::null_mut()),
-			instance,
 			min_size: options.min_size,
 			background,
 			client: RefCell::new(None),
@@ -417,11 +419,12 @@ impl Shared {
 			tracking: Cell::new(false),
 			buttons: Cell::new(0),
 			last_press: Cell::new(None),
+			contacts: RefCell::new(Vec::new()),
+			last_tap: Cell::new(None),
 			pressing: Cell::new(false),
 			caret: Cell::new(None),
 			marked: Cell::new(false),
 			high_surrogate: Cell::new(None),
-			tooltip: RefCell::new(None),
 			live_resizing: Cell::new(false),
 			fullscreen: RefCell::new(None),
 			dark: Cell::new(false),
@@ -467,12 +470,7 @@ impl Shared {
 			},
 			WM_PAINT => self.paint(),
 			WM_ERASEBKGND => return Some(1),
-			WM_SIZE if wparam != SIZE_MINIMIZED as usize => {
-				self.notify_resize();
-				if let Some(tooltip) = self.tooltip.borrow().as_ref() {
-					tooltip.resize();
-				}
-			},
+			WM_SIZE if wparam != SIZE_MINIMIZED as usize => self.notify_resize(),
 			WM_DPICHANGED => {
 				// SAFETY: `lParam` of `WM_DPICHANGED` is the suggested window
 				// rect.
@@ -532,6 +530,11 @@ impl Shared {
 			WM_MBUTTONDOWN => self.pointer_button(MouseButton::Middle, true, lparam),
 			WM_MBUTTONUP => self.pointer_button(MouseButton::Middle, false, lparam),
 			WM_CAPTURECHANGED if lparam as HWND != self.hwnd() => self.buttons.set(0),
+			WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP => {
+				return self.contact_message(msg, input::pointer_id(wparam));
+			},
+			WM_POINTERCAPTURECHANGED => self.contact_lost(input::pointer_id(wparam)),
+			WM_POINTERLEAVE => return self.contact_left(input::pointer_id(wparam)),
 			WM_MOUSEWHEEL | WM_MOUSEHWHEEL => self.wheel(msg == WM_MOUSEHWHEEL, wparam, lparam),
 			WM_KEYUP | WM_SYSKEYUP => {
 				let key = KeyMessage::new(wparam, lparam);
@@ -672,7 +675,7 @@ impl Shared {
 		(rect.right - rect.left, rect.bottom - rect.top)
 	}
 
-	/// Starts the frame clock, tooltip and settings, installs the app, and
+	/// Starts the frame clock and settings, installs the app, and
 	/// runs `attached` followed by the first resize + frame.
 	fn attach(self: &Rc<Self>, app: Box<dyn App>) {
 		let hwnd = self.hwnd();
@@ -680,7 +683,6 @@ impl Shared {
 		self.reduce_motion.set(reduce_motion());
 		set_dark_title_bar(hwnd, self.dark.get());
 		let _ = self.pacer.set(Pacer::start(hwnd, WM_TICK));
-		self.tooltip.replace(Tooltip::new(hwnd, self.instance));
 		ime::enable(hwnd, false);
 		self.a11y.attach(hwnd, self.has_focus());
 		Drag::register(self);
@@ -968,7 +970,7 @@ impl Shared {
 			[(1, MouseButton::Left), (2, MouseButton::Right), (4, MouseButton::Middle)]
 		{
 			if buttons & bit != 0 {
-				self.dispatch(Event::PointerUp { pos, button, mods });
+				self.dispatch(Event::PointerUp { pos, button, pointer: Pointer::MOUSE, mods });
 			}
 		}
 		self.dispatch(Event::DragEnded(op));
@@ -1132,6 +1134,7 @@ impl Shared {
 		self.dispatch(Event::PointerMove {
 			pos:     self.point(input::lparam_point(lparam)),
 			pressed: wparam & buttons != 0,
+			pointer: Pointer::MOUSE,
 			mods:    input::held().modifiers(Keymap::Pc),
 		});
 	}
@@ -1157,7 +1160,13 @@ impl Shared {
 				Press::next(self.last_press.get(), clock::now(), pos, button, self.multi_click());
 			self.last_press.set(Some(press));
 			self.pressing.set(button == MouseButton::Left);
-			self.dispatch(Event::PointerDown { pos, button, clicks: press.clicks, mods });
+			self.dispatch(Event::PointerDown {
+				pos,
+				button,
+				clicks: press.clicks,
+				pointer: Pointer::MOUSE,
+				mods,
+			});
 			self.pressing.set(false);
 		} else {
 			let held = self.buttons.get();
@@ -1166,8 +1175,85 @@ impl Shared {
 				// SAFETY: releases this thread's capture.
 				unsafe { ReleaseCapture() };
 			}
-			self.dispatch(Event::PointerUp { pos, button, mods });
+			self.dispatch(Event::PointerUp { pos, button, pointer: Pointer::MOUSE, mods });
 		}
+	}
+
+	/// `WM_POINTERDOWN`/`UPDATE`/`UP` of a pen or touch contact: a touch
+	/// down, move or lift is [`Event::PointerDown`] (left button, taps
+	/// counted like clicks), a pressed [`Event::PointerMove`] and
+	/// [`Event::PointerUp`]; a pen in range but not touching hovers with
+	/// unpressed moves; a cancelled contact is [`Event::PointerCancel`].
+	/// Handled messages return 0 so Windows synthesizes no mouse messages
+	/// from them; the mouse and touchpad get default processing (they keep
+	/// the `WM_MOUSE*` path).
+	fn contact_message(&self, msg: u32, id: u32) -> Option<LRESULT> {
+		let contact = input::contact(id)?;
+		let pointer = contact.pointer;
+		if contact.flags & POINTER_FLAG_CANCELED != 0 {
+			self.contact_lost(id);
+			return Some(0);
+		}
+		let mut client = contact.screen;
+		// SAFETY: converts a screen point for this window.
+		unsafe { ScreenToClient(self.hwnd(), &mut client) };
+		let pos = self.point((client.x, client.y));
+		let mods = input::held().modifiers(Keymap::Pc);
+		let down = self.contacts.borrow().contains(&id);
+		let hovering = pointer.kind == PointerKind::Pen && !contact.in_contact();
+		match msg {
+			WM_POINTERDOWN if !down => {
+				self.contacts.borrow_mut().push(id);
+				let clicks = if pointer.primary {
+					let limits = self.multi_click().for_taps();
+					let tap =
+						Press::next(self.last_tap.get(), clock::now(), pos, MouseButton::Left, limits);
+					self.last_tap.set(Some(tap));
+					tap.clicks
+				} else {
+					1
+				};
+				self.dispatch(Event::PointerDown {
+					pos,
+					button: MouseButton::Left,
+					clicks,
+					pointer,
+					mods,
+				});
+			},
+			WM_POINTERUP if down => {
+				self.contacts.borrow_mut().retain(|&held| held != id);
+				self.dispatch(Event::PointerUp { pos, button: MouseButton::Left, pointer, mods });
+			},
+			WM_POINTERUPDATE if down || hovering => {
+				self.dispatch(Event::PointerMove { pos, pressed: down, pointer, mods });
+			},
+			_ => {},
+		}
+		Some(0)
+	}
+
+	/// The system took contact `id` away (`WM_POINTERCAPTURECHANGED`, a
+	/// cancelled pointer): [`Event::PointerCancel`] if it was down here.
+	fn contact_lost(&self, id: u32) {
+		let mut contacts = self.contacts.borrow_mut();
+		let Some(index) = contacts.iter().position(|&held| held == id) else {
+			return;
+		};
+		contacts.remove(index);
+		drop(contacts);
+		self.dispatch(Event::PointerCancel { id });
+	}
+
+	/// `WM_POINTERLEAVE`: a hovering pen left the window or its range
+	/// ([`Event::PointerLeave`]); touches only leave after lifting and never
+	/// hovered.
+	fn contact_left(&self, id: u32) -> Option<LRESULT> {
+		let contact = input::contact(id)?;
+		if contact.pointer.kind == PointerKind::Pen && !self.contacts.borrow().contains(&id) {
+			self.dispatch(Event::PointerLeave);
+		}
+		Some(0)
 	}
 
 	/// The system's double-click time and distance (half the double-click
@@ -1204,7 +1290,11 @@ impl Shared {
 			(dx, dy) = (dy, 0.0);
 		}
 		let event = if held.ctrl {
-			Event::Magnify { pos, delta: conventions::wheel_magnification(dy) }
+			Event::Magnify {
+				pos,
+				delta: conventions::wheel_magnification(dy),
+				phase: ScrollPhase::None,
+			}
 		} else {
 			Event::Scroll {
 				pos,
@@ -1261,14 +1351,6 @@ impl Shared {
 		};
 		// SAFETY: shared system cursor resources.
 		unsafe { SetCursor(LoadCursorW(ptr::null_mut(), name)) };
-	}
-
-	/// Sets the tooltip text.
-	pub fn set_tooltip(&self, text: Option<&str>) {
-		let scale = self.scale.get();
-		if let Some(tooltip) = self.tooltip.borrow_mut().as_mut() {
-			tooltip.set(text, scale);
-		}
 	}
 
 	/// Enables (`Some`, with the caret rect in view points) or disables text

@@ -25,7 +25,7 @@ use crate::{
 
 /// Handle passed to every [`App`](crate::App) callback: the window, its
 /// `CAMetalLayer`, and host services (frame scheduling, cursor, text input,
-/// clipboard, tooltips, menus, drag and drop, window actions, system
+/// clipboard, menus, drag and drop, window actions, system
 /// services).
 ///
 /// Main-thread only (it is only ever handed out on the main thread).
@@ -373,12 +373,6 @@ impl Host {
 	/// pending. No-op when there is none.
 	pub fn remove_notification(&mut self, id: &str) {
 		notify::remove(id);
-	}
-
-	/// Sets (`Some`) or clears (`None`) the native tooltip shown after the
-	/// pointer rests over the view, like Chrome's `title` tooltips.
-	pub fn set_tooltip(&mut self, text: Option<&str>) {
-		self.view.set_tooltip(text);
 	}
 
 	/// The Reduce Motion accessibility setting.

@@ -1,4 +1,4 @@
-//! Sharing through the macOS sharing services (Mail, Messages, AirDrop,
+//! Sharing through the macOS sharing services (Mail, Messages, `AirDrop`,
 //! Notes, …): [`share`] shows an `NSSharingServicePicker` anchored in the
 //! view, [`menu_row`] builds the picker's standard Share menu row. A
 //! [`ShareDelegate`] follows the picker and the chosen service and delivers
@@ -20,7 +20,8 @@ use objc2_app_kit::{
 	NSSharingServicePickerDelegate,
 };
 use objc2_foundation::{
-	NSArray, NSError, NSObject, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString, NSURL,
+	NSArray, NSError, NSObject, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
+	NSURL,
 };
 
 use super::view::StencilView;
@@ -44,20 +45,23 @@ static ROW_DELEGATE: u8 = 0;
 /// # Errors
 /// [`HostError::Unsupported`] when `data` has nothing a service could share
 /// (no text, and no valid URL or file path). Any other data has services:
-/// the picker always offers at least Copy and AirDrop.
+/// the picker always offers at least Copy and `AirDrop`.
 pub fn share(view: &StencilView, data: &ShareData, anchor: Rect) -> Result<(), HostError> {
 	let items = items(data).ok_or(HostError::Unsupported)?;
 	let subject = data.title.as_deref().map(NSString::from_str);
 	let bound = MainThreadBound::new((Weak::from(view), items, subject), view.mtm());
 	DispatchQueue::main().exec_async(move || {
-		let Some(mtm) = MainThreadMarker::new() else { return };
+		let Some(mtm) = MainThreadMarker::new() else {
+			return;
+		};
 		let (view, items, subject) = bound.into_inner(mtm);
 		let Some(view) = view.load().filter(|view| view.is_attached()) else {
 			return;
 		};
 		// SAFETY: every item is an NSString or NSURL (`NSPasteboardWriting`).
-		let picker = unsafe { NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items) };
-		let delegate = ShareDelegate::new(mtm, Some(&view), subject, &picker);
+		let picker =
+			unsafe { NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items) };
+		let delegate = ShareDelegate::new(mtm, Some(&view), subject, &picker, false);
 		picker.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 		delegate.keep_alive();
 		let rect = NSRect::new(
@@ -74,21 +78,34 @@ pub fn share(view: &StencilView, data: &ShareData, anchor: Rect) -> Result<(), H
 /// Share item (a submenu of the services that can share the data) titled
 /// with the row's label; a disabled row when nothing in the data can be
 /// shared. The chosen service's outcome reaches `view` as
-/// [`Event::ShareFinished`] (nothing without a view).
-pub fn menu_row(mtm: MainThreadMarker, share: &ShareMenu, view: Option<&StencilView>) -> Retained<NSMenuItem> {
+/// [`Event::ShareFinished`] (nothing without a view). In a context menu
+/// (`popup`), choosing a service also ends the view's popup with
+/// [`Event::MenuClosed`], as the service's row is not one of the view's.
+pub fn menu_row(
+	mtm: MainThreadMarker,
+	share: &ShareMenu,
+	view: Option<&StencilView>,
+	popup: bool,
+) -> Retained<NSMenuItem> {
 	let title = NSString::from_str(&share.label);
 	let Some(items) = items(&share.data) else {
 		// SAFETY: a row without action.
 		let row = unsafe {
-			NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &title, None, &NSString::new())
+			NSMenuItem::initWithTitle_action_keyEquivalent(
+				NSMenuItem::alloc(mtm),
+				&title,
+				None,
+				&NSString::new(),
+			)
 		};
 		row.setEnabled(false);
 		return row;
 	};
 	// SAFETY: every item is an NSString or NSURL (`NSPasteboardWriting`).
-	let picker = unsafe { NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items) };
+	let picker =
+		unsafe { NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items) };
 	let subject = share.data.title.as_deref().map(NSString::from_str);
-	let delegate = ShareDelegate::new(mtm, view, subject, &picker);
+	let delegate = ShareDelegate::new(mtm, view, subject, &picker, popup);
 	picker.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 	let row = picker.standardShareMenuItem(mtm);
 	row.setTitle(&title);
@@ -143,6 +160,8 @@ struct ShareDelegateIvars {
 	picker:  Retained<NSSharingServicePicker>,
 	/// Title of the service performing, while one is.
 	chosen:  RefCell<Option<String>>,
+	/// Whether it belongs to a context-menu row.
+	popup:   bool,
 	/// Whether it is in [`ACTIVE`].
 	active:  Cell<bool>,
 }
@@ -172,7 +191,11 @@ define_class!(
 		}
 
 		#[unsafe(method(sharingServicePicker:didChooseSharingService:))]
-		fn did_choose_service(&self, _picker: &NSSharingServicePicker, service: Option<&NSSharingService>) {
+		fn did_choose_service(
+			&self,
+			_picker: &NSSharingServicePicker,
+			service: Option<&NSSharingService>,
+		) {
 			match service {
 				Some(service) => self.chose(service),
 				None => self.finish(None),
@@ -184,7 +207,11 @@ define_class!(
 	unsafe impl NSSharingServiceDelegate for ShareDelegate {
 		#[unsafe(method(sharingService:didShareItems:))]
 		fn did_share(&self, service: &NSSharingService, _items: &NSArray) {
-			let name = self.ivars().chosen.take().unwrap_or_else(|| service.title().to_string());
+			let name = self
+				.ivars()
+				.chosen
+				.take()
+				.unwrap_or_else(|| service.title().to_string());
 			self.finish(Some(name));
 		}
 
@@ -203,12 +230,14 @@ impl ShareDelegate {
 		view: Option<&StencilView>,
 		subject: Option<Retained<NSString>>,
 		picker: &NSSharingServicePicker,
+		popup: bool,
 	) -> Retained<Self> {
 		let this = Self::alloc(mtm).set_ivars(ShareDelegateIvars {
 			view: view.map(Weak::from),
 			subject,
 			picker: picker.retain(),
 			chosen: RefCell::new(None),
+			popup,
 			active: Cell::new(false),
 		});
 		// SAFETY: `init` is NSObject's designated initializer.
@@ -235,6 +264,25 @@ impl ShareDelegate {
 		service.setDelegate(Some(ProtocolObject::from_ref(self)));
 		iv.chosen.replace(Some(service.title().to_string()));
 		self.keep_alive();
+		self.end_popup();
+	}
+
+	/// Ends a context menu whose Share submenu row was chosen: the view
+	/// counts the service's row as a chosen row of its own and waits for its
+	/// `stencilPopupItem:`, which this sends with an empty row (no action,
+	/// only [`Event::MenuClosed`]). No-op outside context menus, and for the
+	/// view when no popup is open or pending.
+	fn end_popup(&self) {
+		let iv = self.ivars();
+		if !iv.popup {
+			return;
+		}
+		if let Some(view) = iv.view.as_ref().and_then(Weak::load) {
+			let row = NSMenuItem::new(self.mtm());
+			// SAFETY: `StencilView` implements `stencilPopupItem:` taking an
+			// NSMenuItem, and reads its (absent) `representedObject`.
+			let () = unsafe { msg_send![&*view, stencilPopupItem: &*row] };
+		}
 	}
 
 	/// Delivers [`Event::ShareFinished`] and lets it go (a menu row's

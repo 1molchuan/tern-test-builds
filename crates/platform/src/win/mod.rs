@@ -2,8 +2,8 @@
 //! (dark when apps use the dark theme), a DXGI swapchain on its client area,
 //! and a frame clock that ticks on display refreshes (`DwmFlush`) while
 //! frames are requested. Input comes from window messages, typing and IME
-//! composition from `WM_CHAR` and IMM32, tooltips from a common-controls
-//! tooltip. Menus are native `HMENU`s: the window's menu bar (with its
+//! composition from `WM_CHAR` and IMM32. Menus are native `HMENU`s: the
+//! window's menu bar (with its
 //! accelerators matched against unconsumed key-downs), context menus from
 //! `TrackPopupMenuEx`, and the menu of a notification-area (tray) icon
 //! added with `Shell_NotifyIconW`; there is no Dock menu. Accessibility is
@@ -40,6 +40,28 @@
 //! [`conventions`](crate::conventions), wheel notches scroll the system's
 //! lines at Chrome's 100/3 px per line, F11 toggles full screen, and the
 //! app's topbar drags the window like a caption.
+//!
+//! Pointer input: the mouse and touchpad stay on the `WM_MOUSE*` messages
+//! (no `EnableMouseInPointer`) as [`Pointer::MOUSE`](crate::Pointer::MOUSE);
+//! pens and touch screens arrive as `WM_POINTER*` messages, handled so
+//! Windows synthesizes no mouse messages from them, and become pointer
+//! events of their own kind and id with pressure (`0..=1024` scaled to
+//! `0..=1`), pen tilt and the primary flag. A contact is the left button;
+//! taps count like clicks (the double-click time, a fingertip-wide slop); a
+//! pen in range hovers with unpressed moves; a cancelled contact or lost
+//! pointer capture is [`Event::PointerCancel`](crate::Event::PointerCancel).
+//! The system's touch and pen feedback (contact visualization, tap and
+//! press-and-hold indicators, press-and-hold right-click) is off for the
+//! window: the document recognizes long presses, touch pinches and touch
+//! rotations from the contacts itself. Pens and touches don't start OLE
+//! drags (its loop follows the mouse). Precision-touchpad pinches reach
+//! windows as Ctrl+wheel and become phaseless
+//! [`Event::Magnify`](crate::Event::Magnify) steps. There is no rotate,
+//! smart-magnify, discrete swipe or pressure-stage event: Win32 exposes no
+//! touchpad gestures beyond `DirectManipulation` (which drives its own
+//! content and viewport transforms rather than reporting gestures), and
+//! touchpads have no force click; two-finger navigation swipes stay
+//! horizontal wheel scrolls, which the document may turn into swipes.
 
 mod a11y;
 mod app_events;
@@ -60,7 +82,6 @@ mod shortcuts;
 pub mod spelling;
 mod system;
 mod taskbar;
-mod tooltip;
 mod tray;
 mod window;
 

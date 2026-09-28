@@ -190,9 +190,9 @@ impl Sharing {
 					.filter(|pending| pending.serial == serial && !pending.shown)?;
 				pending.shown = true;
 			}
-			// SAFETY: `hwnd` is this thread's window, whose manager exists
-			// (created by `start`).
 			let shown = interop().and_then(|interop| {
+				// SAFETY: `hwnd` is this thread's window, whose manager exists
+				// (created by `start`).
 				unsafe { interop.ShowShareUIForWindow(WinHwnd(hwnd)) }.map_err(failed)
 			});
 			if shown.is_ok() {
@@ -255,8 +255,7 @@ impl Shared {
 /// The share sheet's activation factory; [`HostError::Unsupported`] where
 /// Windows lacks it (before Windows 10).
 fn interop() -> Result<IDataTransferManagerInterop, HostError> {
-	factory::<DataTransferManager, IDataTransferManagerInterop>()
-		.map_err(|_| HostError::Unsupported)
+	factory::<DataTransferManager, IDataTransferManagerInterop>().map_err(|_| HostError::Unsupported)
 }
 
 /// Fills `request`'s package with `data` for share `serial` of `window`:
@@ -287,18 +286,17 @@ fn fill(
 	if !lines.is_empty() {
 		package.SetText(&HSTRING::from(lines.join("\n")))?;
 	}
-	if let Some(uri) = uri {
-		if package.SetWebLink(&uri).is_err() {
-			package.SetUri(&uri)?;
-		}
+	if let Some(uri) = uri
+		&& package.SetWebLink(&uri).is_err()
+	{
+		package.SetUri(&uri)?;
 	}
 	// Windows 11 only; older systems fall back to window activation.
-	let _ = package.ShareCanceled(&TypedEventHandler::<DataPackage, IInspectable>::new(
-		move |_, _| {
+	let _ =
+		package.ShareCanceled(&TypedEventHandler::<DataPackage, IInspectable>::new(move |_, _| {
 			post_finish(window, serial);
 			Ok(())
-		},
-	));
+		}));
 	if !data.files.is_empty() {
 		let deferral = request.GetDeferral()?;
 		let paths = data.files.clone();
