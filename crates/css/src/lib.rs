@@ -8,7 +8,6 @@
 //! cascade substitutes custom properties ([`substitute_vars`],
 //! [`resolve_unresolved`]).
 
-mod color;
 mod interpolate;
 mod keywords;
 mod parse;
@@ -34,10 +33,10 @@ pub use crate::{
 	},
 	timing::{StepPosition, TimingFunction},
 	values::{
-		BgRepeat, BgSize, Calc, Color, ColorStop, ContentItem, CssWide, FilterFn, FontFamily,
-		GenericFamily, Image, InsetRect, Length, LengthContext, LinearDirection, LinearGradient,
-		Position, RadialGradient, RadialShape, RadialSize, RepeatStyle, Shadow, TrackSize,
-		TransformFn, TransitionTarget, Value,
+		BgRepeat, BgSize, Calc, ColorStop, ContentItem, CssWide, FilterFn, FontFamily, GenericFamily,
+		Image, InsetRect, Length, LengthContext, LinearDirection, LinearGradient, Position,
+		RadialGradient, RadialShape, RadialSize, RepeatStyle, Shadow, TrackSize, TransformFn,
+		TransitionTarget, Value,
 	},
 };
 

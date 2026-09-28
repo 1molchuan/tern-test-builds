@@ -11,10 +11,11 @@
 //! hue), `shorter`/`longer` hue fixup and premultiplied interpolation of the
 //! non-hue channels. Final values are clipped to `0..=1` sRGB.
 
-use stencil_css::{Color, Property, Value, parse_value};
+use stencil_color::Rgba;
+use stencil_css::{Property, Value, parse_value};
 
 /// Parses `src` as a `color` value.
-fn color(src: &str) -> Color {
+fn color(src: &str) -> Rgba {
 	match parse_value(Property::Color, src) {
 		Ok(Value::Color(c)) => c,
 		other => panic!("{src}: expected a color, got {other:?}"),
@@ -25,7 +26,7 @@ fn color(src: &str) -> Color {
 #[track_caller]
 fn check(src: &str, expected: [f32; 4]) {
 	let c = color(src);
-	let got = [c.r, c.g, c.b, c.a];
+	let got = c.0;
 	let close = got
 		.iter()
 		.zip(expected)
@@ -49,7 +50,7 @@ fn oklch_units_and_none() {
 	// A missing chroma renders as zero: an achromatic grey.
 	check("oklch(0.6 none 40)", [0.5021, 0.5021, 0.5021, 1.0]);
 	// A missing alpha renders as zero.
-	assert!(color("oklch(0.6 0.1 40 / none)").a.abs() < f32::EPSILON);
+	assert!(color("oklch(0.6 0.1 40 / none)").a().abs() < f32::EPSILON);
 }
 
 #[test]
@@ -117,7 +118,7 @@ fn color_mix_nested_and_in_other_values() {
 	) else {
 		panic!("shadow with color-mix should parse");
 	};
-	let alpha = shadows[0].color.expect("concrete shadow color").a;
+	let alpha = shadows[0].color.expect("concrete shadow color").a();
 	assert!((alpha - 0.36).abs() < 1e-4, "shadow alpha {alpha}");
 }
 

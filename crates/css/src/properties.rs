@@ -2,12 +2,13 @@
 //! invalidation), longhand grammars and shorthand expansion.
 
 use cssparser::{Parser, Token};
+use stencil_color::Rgba;
 
 use crate::{
 	keywords::Keyword as K,
 	values::{
-		self, BgRepeat, BgSize, Color, ContentItem, CssWide, Image, InsetRect, Length, PResult,
-		Position, RepeatStyle, TransitionTarget, Value, invalid, unexpected,
+		self, BgRepeat, BgSize, ContentItem, CssWide, Image, InsetRect, Length, PResult, Position,
+		RepeatStyle, TransitionTarget, Value, invalid, unexpected,
 	},
 };
 
@@ -1318,7 +1319,7 @@ fn layers(input: &mut Parser<'_>, mask: bool) -> PResult<Expanded> {
 	let mut clips = Vec::with_capacity(layers.len());
 	let mut composites = Vec::with_capacity(layers.len());
 	let mut modes = Vec::with_capacity(layers.len());
-	let mut color = Value::Color(Color::TRANSPARENT);
+	let mut color = Value::Color(Rgba::TRANSPARENT);
 	for l in layers {
 		images.push(l.image);
 		positions.push(l.position);

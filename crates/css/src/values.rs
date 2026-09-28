@@ -6,13 +6,13 @@
 //! in `0..=1`. `none` for list-valued properties (`box-shadow`, `transform`,
 //! `filter`) is the empty list.
 
-use cssparser::{
-	ParseError as CssError, Parser, Token,
-	color::{parse_hash_color, parse_named_color},
+use cssparser::{ParseError as CssError, Parser, Token};
+use stencil_color::{
+	Hsl, Rgba, Rgba8, Srgb,
+	css::{self as color, AbsColor, HueMethod, Space},
 };
 
 use crate::{
-	color::{self, AbsColor, HueMethod, Space},
 	keywords::Keyword,
 	properties::Property,
 	timing::{StepPosition, TimingFunction},
@@ -50,56 +50,6 @@ pub enum CssWide {
 	Initial,
 	/// `unset`.
 	Unset,
-}
-
-/// A straight-alpha sRGB color with components in `0..=1`.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub struct Color {
-	/// Red.
-	pub r: f32,
-	/// Green.
-	pub g: f32,
-	/// Blue.
-	pub b: f32,
-	/// Alpha.
-	pub a: f32,
-}
-
-impl Color {
-	/// Opaque black.
-	pub const BLACK: Self = Self::new(0.0, 0.0, 0.0, 1.0);
-	/// `transparent` (transparent black).
-	pub const TRANSPARENT: Self = Self::new(0.0, 0.0, 0.0, 0.0);
-	/// Opaque white.
-	pub const WHITE: Self = Self::new(1.0, 1.0, 1.0, 1.0);
-
-	/// Builds a color from straight components in `0..=1`.
-	#[must_use]
-	pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
-		Self { r, g, b, a }
-	}
-
-	/// Builds a color from 8-bit channels and a `0..=1` alpha.
-	#[must_use]
-	pub fn from_rgba8(r: u8, g: u8, b: u8, a: f32) -> Self {
-		Self::new(f32::from(r) / 255.0, f32::from(g) / 255.0, f32::from(b) / 255.0, a)
-	}
-
-	/// Premultiplied `[r*a, g*a, b*a, a]`.
-	#[must_use]
-	pub fn premultiplied(self) -> [f32; 4] {
-		[self.r * self.a, self.g * self.a, self.b * self.a, self.a]
-	}
-
-	/// Inverse of [`Color::premultiplied`] (zero alpha yields transparent
-	/// black).
-	#[must_use]
-	pub fn from_premultiplied(p: [f32; 4]) -> Self {
-		if p[3] <= 0.0 {
-			return Self::TRANSPARENT;
-		}
-		Self::new(p[0] / p[3], p[1] / p[3], p[2] / p[3], p[3].min(1.0))
-	}
 }
 
 /// Inputs needed to turn a [`Length`] into CSS pixels.
@@ -377,7 +327,7 @@ impl Position {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ColorStop {
 	/// Stop color.
-	pub color:    Color,
+	pub color:    Rgba,
 	/// Explicit position along the gradient line, if given.
 	pub position: Option<Length>,
 }
@@ -401,7 +351,7 @@ pub enum LinearDirection {
 pub struct LinearGradient {
 	/// Gradient line direction.
 	pub direction: LinearDirection,
-	/// Color stops in order.
+	/// Rgba stops in order.
 	pub stops:     Vec<ColorStop>,
 	/// `repeating-` variant.
 	pub repeating: bool,
@@ -442,7 +392,7 @@ pub struct RadialGradient {
 	pub size:      RadialSize,
 	/// Center.
 	pub position:  Position,
-	/// Color stops in order.
+	/// Rgba stops in order.
 	pub stops:     Vec<ColorStop>,
 	/// `repeating-` variant.
 	pub repeating: bool,
@@ -507,8 +457,8 @@ pub struct Shadow {
 	pub blur:   Length,
 	/// Spread distance.
 	pub spread: Length,
-	/// Color; `None` is `currentColor`.
-	pub color:  Option<Color>,
+	/// Rgba; `None` is `currentColor`.
+	pub color:  Option<Rgba>,
 }
 
 impl Shadow {
@@ -521,7 +471,7 @@ impl Shadow {
 			y: Length::ZERO,
 			blur: Length::ZERO,
 			spread: Length::ZERO,
-			color: Some(Color::TRANSPARENT),
+			color: Some(Rgba::TRANSPARENT),
 		}
 	}
 }
@@ -706,7 +656,7 @@ pub enum Value {
 	/// A percentage in percent units (where not a length).
 	Percentage(f32),
 	/// A concrete color.
-	Color(Color),
+	Color(Rgba),
 	/// A `url()` reference.
 	Url(String),
 	/// A position (`transform-origin`, `perspective-origin`).
@@ -752,8 +702,8 @@ pub enum Value {
 	ClipInset(Box<InsetRect>),
 	/// Identifier list (`will-change`).
 	Idents(Vec<String>),
-	/// Color list (`scrollbar-color`: thumb, track).
-	Colors(Vec<Color>),
+	/// Rgba list (`scrollbar-color`: thumb, track).
+	Colors(Vec<Rgba>),
 	/// A string (`list-style-type: "-"`).
 	Str(String),
 }
@@ -1052,8 +1002,8 @@ fn time_value(input: &mut Parser<'_>) -> PResult<TimeCalc> {
 }
 
 /// Parses a color; `Ok(None)` is `currentColor`.
-pub fn color_or_current(input: &mut Parser<'_>) -> PResult<Option<Color>> {
-	Ok(abs_color_or_current(input)?.map(AbsColor::to_color))
+pub fn color_or_current(input: &mut Parser<'_>) -> PResult<Option<Rgba>> {
+	Ok(abs_color_or_current(input)?.map(AbsColor::to_rgba))
 }
 
 /// Parses a color keeping its color space and `none` components (needed by
@@ -1061,20 +1011,20 @@ pub fn color_or_current(input: &mut Parser<'_>) -> PResult<Option<Color>> {
 fn abs_color_or_current(input: &mut Parser<'_>) -> PResult<Option<AbsColor>> {
 	let token = input.next()?.clone();
 	let srgb = match token {
-		Token::Hash(v) | Token::IDHash(v) => match parse_hash_color(v.as_bytes()) {
-			Ok((r, g, b, a)) => Color::from_rgba8(r, g, b, a),
-			Err(()) => return invalid(format!("invalid hex color `#{v}`")),
+		Token::Hash(v) | Token::IDHash(v) => match Rgba8::parse_hex(&v) {
+			Some(c) => c.into(),
+			None => return invalid(format!("invalid hex color `#{v}`")),
 		},
 		Token::Ident(name) => {
 			if name.eq_ignore_ascii_case("currentcolor") {
 				return Ok(None);
 			}
 			if name.eq_ignore_ascii_case("transparent") {
-				Color::TRANSPARENT
+				Rgba::TRANSPARENT
 			} else {
-				match parse_named_color(&name.to_ascii_lowercase()) {
-					Ok((r, g, b)) => Color::from_rgba8(r, g, b, 1.0),
-					Err(()) => return invalid(format!("unknown color `{name}`")),
+				match color::named(&name) {
+					Some(c) => c.into(),
+					None => return invalid(format!("unknown color `{name}`")),
 				}
 			}
 		},
@@ -1091,11 +1041,11 @@ fn abs_color_or_current(input: &mut Parser<'_>) -> PResult<Option<AbsColor>> {
 		},
 		t => return unexpected(&t),
 	};
-	Ok(Some(AbsColor::from_srgb(srgb)))
+	Ok(Some(AbsColor::from_rgba(srgb)))
 }
 
 /// Parses a concrete color (`currentColor` rejected).
-pub fn color(input: &mut Parser<'_>) -> PResult<Color> {
+pub fn color(input: &mut Parser<'_>) -> PResult<Rgba> {
 	match color_or_current(input)? {
 		Some(c) => Ok(c),
 		None => invalid("currentColor is not allowed here"),
@@ -1122,7 +1072,7 @@ fn alpha_channel(input: &mut Parser<'_>, legacy: bool) -> PResult<f32> {
 }
 
 /// `rgb()` / `rgba()` arguments (legacy comma and modern space syntax).
-fn rgb_args(input: &mut Parser<'_>) -> PResult<Color> {
+fn rgb_args(input: &mut Parser<'_>) -> PResult<Rgba> {
 	let mut channels = [0.0_f32; 3];
 	let mut legacy = false;
 	for (index, slot) in channels.iter_mut().enumerate() {
@@ -1143,7 +1093,7 @@ fn rgb_args(input: &mut Parser<'_>) -> PResult<Color> {
 		.clamp(0.0, 1.0);
 	}
 	let a = alpha_channel(input, legacy)?;
-	Ok(Color::new(channels[0], channels[1], channels[2], a))
+	Ok(Rgba::new(channels[0], channels[1], channels[2], a))
 }
 
 /// One modern-syntax color component: `none` (missing), a number, a
@@ -1257,7 +1207,7 @@ fn mix_percentage(input: &mut Parser<'_>) -> PResult<f32> {
 }
 
 /// `hsl()` / `hsla()` arguments.
-fn hsl_args(input: &mut Parser<'_>) -> PResult<Color> {
+fn hsl_args(input: &mut Parser<'_>) -> PResult<Rgba> {
 	let token = input.next()?.clone();
 	let hue = match token {
 		Token::Number { value, .. } => value,
@@ -1271,13 +1221,8 @@ fn hsl_args(input: &mut Parser<'_>) -> PResult<Color> {
 	}
 	let l = input.expect_percentage()?.clamp(0.0, 1.0);
 	let a = alpha_channel(input, legacy)?;
-	let h = hue.rem_euclid(360.0) / 30.0;
-	let chroma = s * l.min(1.0 - l);
-	let f = |n: f32| {
-		let k = (n + h) % 12.0;
-		l - chroma * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
-	};
-	Ok(Color::new(f(0.0), f(8.0), f(4.0), a))
+	let hsl = Hsl([f64::from(hue), f64::from(s), f64::from(l)]);
+	Ok(Rgba::from_srgb(Srgb::from(hsl), a))
 }
 
 /// Horizontal or vertical keyword component of a position.
@@ -1610,7 +1555,7 @@ pub fn bg_repeat(input: &mut Parser<'_>) -> PResult<BgRepeat> {
 pub fn shadow(input: &mut Parser<'_>, allow_inset_spread: bool) -> PResult<Shadow> {
 	let mut inset = false;
 	let mut lengths: Vec<Length> = Vec::new();
-	let mut color: Option<Option<Color>> = None;
+	let mut color: Option<Option<Rgba>> = None;
 	loop {
 		if allow_inset_spread
 			&& !inset

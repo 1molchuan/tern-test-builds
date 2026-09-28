@@ -1,8 +1,10 @@
 //! Value interpolation for transitions and animations, plus transform-list
 //! matrix resolution and CSS Transforms 2 decomposition.
 
+use stencil_color::{PremulRgba, Rgba};
+
 use crate::values::{
-	BgSize, Calc, Color, FilterFn, InsetRect, Length, LengthContext, Position, Shadow, TrackSize,
+	BgSize, Calc, FilterFn, InsetRect, Length, LengthContext, Position, Shadow, TrackSize,
 	TransformFn, Value, lerp,
 };
 
@@ -95,19 +97,11 @@ pub fn lerp_length(a: &Length, b: &Length, t: f32) -> Length {
 
 /// Interpolates colors in premultiplied sRGB.
 #[must_use]
-pub fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-	let pa = a.premultiplied();
-	let pb = b.premultiplied();
-	let mut out = [0.0; 4];
-	for (i, slot) in out.iter_mut().enumerate() {
-		*slot = lerp(pa[i], pb[i], t);
-	}
-	out[3] = out[3].clamp(0.0, 1.0);
-	let mut c = Color::from_premultiplied(out);
-	c.r = c.r.clamp(0.0, 1.0);
-	c.g = c.g.clamp(0.0, 1.0);
-	c.b = c.b.clamp(0.0, 1.0);
-	c
+pub fn lerp_color(a: Rgba, b: Rgba, t: f32) -> Rgba {
+	let PremulRgba([r, g, b, alpha]) = a.premultiply().lerp(b.premultiply(), t);
+	PremulRgba([r, g, b, alpha.clamp(0.0, 1.0)])
+		.unpremultiply()
+		.clamp()
 }
 
 /// Interpolates positions component-wise.
