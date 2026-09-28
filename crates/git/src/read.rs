@@ -41,7 +41,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{
 	GitError, Repo, graph,
 	model::{
-		Branch, Change, Commit, CommitDetail, FileChange, Head, Operation, OperationKind,
+		Branch, Change, Commit, CommitDetail, Conflict, FileChange, Head, Operation, OperationKind,
 		RangeDetail, RefKind, RefLabel, Remote, Scope, Snapshot, Stash, Submodule, SubmoduleState,
 		Tag, Working, WorkingFile, Worktree,
 	},
@@ -271,6 +271,24 @@ pub fn file_history(repo: &Repo, path: &str, limit: usize) -> Result<Vec<Commit>
 /// `max_bytes` at a line boundary with a marker line naming what was left
 /// out.
 pub fn patch(repo: &Repo, scope: &Scope, max_bytes: usize) -> Result<String, GitError> {
+	// Tree-to-tree patches render in process; index and worktree patches stay
+	// on git (the in-process index diff missed staged paths on a live
+	// index-v4 worktree).
+	let range = match scope {
+		Scope::Commit(id) => Some((id, id)),
+		Scope::Range { oldest, newest } => Some((oldest, newest)),
+		Scope::Staged | Scope::Unstaged => None,
+	};
+	if let Some((base, head)) = range
+		&& repo.config.encoding == crate::Encoding::Utf8
+	{
+		let options = stencil_vcs::DiffOptions {
+			base: Some(base_of(repo, base)?),
+			head: Some(head.clone()),
+			..Default::default()
+		};
+		return Ok(truncate(repo.vcs()?.diff_text(&options)?, max_bytes));
+	}
 	let bytes = match scope {
 		Scope::Commit(id) => tree_patch(repo, &base_of(repo, id)?, id)?,
 		Scope::Range { oldest, newest } => tree_patch(repo, &base_of(repo, oldest)?, newest)?,
@@ -414,11 +432,7 @@ fn read_head(repo: &Repo, git_dir: &Path) -> Result<HeadRef, GitError> {
 /// The full id `rev` resolves to, `None` when it does not (an unborn
 /// `HEAD`).
 fn resolve(repo: &Repo, rev: &str) -> Result<Option<String>, GitError> {
-	match repo.git(&["rev-parse", "-q", "--verify", "--end-of-options", rev]) {
-		Ok(out) => Ok(Some(out.trim().to_owned())),
-		Err(GitError::Failed { code: Some(1), .. }) => Ok(None),
-		Err(error) => Err(error),
-	}
+	Ok(repo.vcs()?.resolve_ref(rev)?)
 }
 
 /// A full hex object id (SHA-1 or SHA-256).
@@ -1005,10 +1019,67 @@ fn label(
 	}
 }
 
-/// Index and worktree status (`status --porcelain=v2`).
+/// Index and worktree status (`status --porcelain=v2`), with per-side line
+/// counts from `diff [--cached] --numstat`. The in-process index-vs-HEAD
+/// diff is not used here: on a live index-v4 worktree it missed most staged
+/// paths that git reports.
 fn working(repo: &Repo) -> Result<Working, GitError> {
 	let out = repo.git_bytes(&["status", "--porcelain=v2", "-z", "--untracked-files=all"], None)?;
-	Ok(parse_status(&String::from_utf8_lossy(&out)))
+	let mut working = parse_status(&String::from_utf8_lossy(&out));
+	if !working.files.is_empty() {
+		let stats = |cached: bool| -> FxHashMap<String, (u32, u32)> {
+			let files: Vec<String> = working
+				.files
+				.iter()
+				.filter(|f| {
+					let side = if cached { f.staged } else { f.unstaged };
+					side.is_some_and(|c| !matches!(c, Change::Untracked | Change::Conflicted))
+				})
+				.flat_map(|f| std::iter::once(f.path.clone()).chain(f.old_path.clone()))
+				.collect();
+			if files.is_empty() {
+				return FxHashMap::default();
+			}
+			let mut args =
+				vec!["--literal-pathspecs", "diff", "--numstat", "-z", "-M", "--no-ext-diff"];
+			if cached {
+				args.push("--cached");
+			}
+			args.push("--");
+			args.extend(files.iter().map(String::as_str));
+			let out = repo.git(&args).unwrap_or_default();
+			parse_numstat(&out)
+		};
+		let (staged, unstaged) = (stats(true), stats(false));
+		for file in &mut working.files {
+			file.staged_stat = staged.get(&file.path).copied();
+			file.unstaged_stat = unstaged.get(&file.path).copied();
+		}
+	}
+	Ok(working)
+}
+
+/// Parses `diff --numstat -z` into `path → (added, removed)`, keyed by the
+/// new path of a rename; binary files are left out.
+fn parse_numstat(out: &str) -> FxHashMap<String, (u32, u32)> {
+	let mut stats = FxHashMap::default();
+	let mut tokens = out.split('\0');
+	while let Some(token) = tokens.next() {
+		let mut parts = token.splitn(3, '\t');
+		let (Some(adds), Some(dels), Some(path)) = (parts.next(), parts.next(), parts.next()) else {
+			continue;
+		};
+		let path = if path.is_empty() {
+			tokens.next();
+			tokens.next().unwrap_or_default()
+		} else {
+			path
+		};
+		if let (Ok(adds), Ok(dels)) = (adds.parse(), dels.parse()) {
+			stats.insert(path.to_owned(), (adds, dels));
+		}
+	}
+	stats
 }
 
 /// Parses `status --porcelain=v2 -z` into files sorted by path.
@@ -1021,17 +1092,23 @@ fn parse_status(out: &str) -> Working {
 			Some(b'2') => {
 				ordinary(entry, 10).map(|(xy, path)| file(path, tokens.next().map(str::to_owned), xy))
 			},
-			Some(b'u') => ordinary(entry, 11).map(|(_, path)| WorkingFile {
-				path:     path.to_owned(),
-				old_path: None,
-				staged:   Some(Change::Conflicted),
-				unstaged: Some(Change::Conflicted),
+			Some(b'u') => ordinary(entry, 11).map(|(xy, path)| WorkingFile {
+				path:          path.to_owned(),
+				old_path:      None,
+				staged:        Some(Change::Conflicted),
+				unstaged:      Some(Change::Conflicted),
+				staged_stat:   None,
+				unstaged_stat: None,
+				conflict:      Conflict::from_xy(xy),
 			}),
 			Some(b'?') => entry.get(2..).map(|path| WorkingFile {
-				path:     path.to_owned(),
-				old_path: None,
-				staged:   None,
-				unstaged: Some(Change::Untracked),
+				path:          path.to_owned(),
+				old_path:      None,
+				staged:        None,
+				unstaged:      Some(Change::Untracked),
+				staged_stat:   None,
+				unstaged_stat: None,
+				conflict:      None,
 			}),
 			_ => None,
 		};
@@ -1055,6 +1132,9 @@ fn file(path: &str, old_path: Option<String>, xy: &[u8]) -> WorkingFile {
 		old_path,
 		staged: xy.first().and_then(|&c| status_change(c)),
 		unstaged: xy.get(1).and_then(|&c| status_change(c)),
+		staged_stat: None,
+		unstaged_stat: None,
+		conflict: None,
 	}
 }
 
@@ -1606,6 +1686,11 @@ mod tests {
 		assert_eq!(find("both.txt").staged, Some(Change::Modified));
 		assert_eq!(find("both.txt").unstaged, Some(Change::Modified));
 		assert_eq!(find("dir with space/untracked.txt").unstaged, Some(Change::Untracked));
+		assert_eq!(find("staged.txt").staged_stat, Some((1, 1)));
+		assert_eq!(find("staged.txt").unstaged_stat, None);
+		assert_eq!(find("both.txt").staged_stat, Some((1, 1)));
+		assert_eq!(find("both.txt").unstaged_stat, Some((1, 1)));
+		assert_eq!(renamed.staged_stat, Some((0, 0)));
 		let paths: Vec<_> = working.files.iter().map(|f| f.path.as_str()).collect();
 		let mut sorted = paths.clone();
 		sorted.sort_unstable();
@@ -1861,6 +1946,44 @@ mod tests {
 			head_message(&t.repo).unwrap(),
 			("Subject line".to_owned(), "Body one\nBody two".to_owned()),
 		);
+	}
+
+	#[test]
+	fn unmerged_status_entries_map_to_their_conflict() {
+		let z = "0".repeat(40);
+		let entry = |xy: &str, path: &str| {
+			format!("u {xy} N... 100644 100644 100644 100644 {z} {z} {z} {path}")
+		};
+		let pairs = [
+			("DD", Conflict::BothDeleted),
+			("AU", Conflict::AddedByUs),
+			("UD", Conflict::DeletedByThem),
+			("UA", Conflict::AddedByThem),
+			("DU", Conflict::DeletedByUs),
+			("AA", Conflict::BothAdded),
+			("UU", Conflict::BothModified),
+		];
+		let mut out: Vec<String> = pairs
+			.iter()
+			.map(|(xy, _)| entry(xy, &format!("{xy} file")))
+			.collect();
+		out.push(format!("1 .M N... 100644 100644 100644 {z} {z} plain"));
+		let working = parse_status(&out.join("\0"));
+		for (xy, conflict) in pairs {
+			let f = working
+				.files
+				.iter()
+				.find(|f| f.path == format!("{xy} file"))
+				.unwrap();
+			assert_eq!(f.conflict, Some(conflict), "{xy}");
+			assert_eq!((f.staged, f.unstaged), (Some(Change::Conflicted), Some(Change::Conflicted)));
+		}
+		let plain = working.files.iter().find(|f| f.path == "plain").unwrap();
+		assert_eq!((plain.conflict, plain.unstaged), (None, Some(Change::Modified)));
+		// Ordinary pairs are not conflicts.
+		for xy in ["MM", "A.", ".D", "R.", "??"] {
+			assert_eq!(Conflict::from_xy(xy.as_bytes()), None, "{xy}");
+		}
 	}
 
 	#[test]

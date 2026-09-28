@@ -187,11 +187,11 @@ pub struct Worktree {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Submodule {
 	/// Path in the superproject.
-	pub path:   String,
+	pub path:     String,
 	/// The recorded or checked-out commit.
-	pub oid:    Oid,
+	pub oid:      Oid,
 	/// State from `git submodule status`.
-	pub state:  SubmoduleState,
+	pub state:    SubmoduleState,
 	/// `git describe` of the checked-out commit, when known.
 	pub describe: Option<String>,
 }
@@ -364,13 +364,74 @@ impl Change {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkingFile {
 	/// Path.
-	pub path:     String,
+	pub path:          String,
 	/// The source of a rename or copy.
-	pub old_path: Option<String>,
+	pub old_path:      Option<String>,
 	/// Index change against `HEAD`.
-	pub staged:   Option<Change>,
+	pub staged:        Option<Change>,
 	/// Worktree change against the index.
-	pub unstaged: Option<Change>,
+	pub unstaged:      Option<Change>,
+	/// `(added, removed)` lines of the staged change (`None`: unchanged in
+	/// the index, or binary).
+	#[serde(default)]
+	pub staged_stat:   Option<(u32, u32)>,
+	/// `(added, removed)` lines of the unstaged change (`None`: unchanged in
+	/// the worktree, untracked, or binary).
+	#[serde(default)]
+	pub unstaged_stat: Option<(u32, u32)>,
+	/// How an unmerged path conflicts (`None` unless both sides are
+	/// [`Change::Conflicted`]).
+	#[serde(default)]
+	pub conflict:      Option<Conflict>,
+}
+
+/// How an unmerged path conflicts: the status `XY` pairs `DD AU UD UA DU AA
+/// UU` (every other pair is an ordinary change).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Conflict {
+	/// `DD`: deleted on both sides.
+	BothDeleted,
+	/// `AU`: added by us.
+	AddedByUs,
+	/// `UD`: deleted by them.
+	DeletedByThem,
+	/// `UA`: added by them.
+	AddedByThem,
+	/// `DU`: deleted by us.
+	DeletedByUs,
+	/// `AA`: added on both sides.
+	BothAdded,
+	/// `UU`: modified on both sides.
+	BothModified,
+}
+
+impl Conflict {
+	/// The conflict a status `XY` pair names, `None` for ordinary pairs.
+	pub const fn from_xy(xy: &[u8]) -> Option<Self> {
+		Some(match xy {
+			b"DD" => Self::BothDeleted,
+			b"AU" => Self::AddedByUs,
+			b"UD" => Self::DeletedByThem,
+			b"UA" => Self::AddedByThem,
+			b"DU" => Self::DeletedByUs,
+			b"AA" => Self::BothAdded,
+			b"UU" => Self::BothModified,
+			_ => return None,
+		})
+	}
+
+	/// Lowercase description (`both modified`, …), as `git status` words it.
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::BothDeleted => "both deleted",
+			Self::AddedByUs => "added by us",
+			Self::DeletedByThem => "deleted by them",
+			Self::AddedByThem => "added by them",
+			Self::DeletedByUs => "deleted by us",
+			Self::BothAdded => "both added",
+			Self::BothModified => "both modified",
+		}
+	}
 }
 
 /// Index and worktree status.
@@ -479,11 +540,63 @@ pub enum Scope {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DiffRequest {
 	/// The path (new side).
-	pub path:     String,
+	pub path:       String,
 	/// The old path of a rename.
-	pub old_path: Option<String>,
+	pub old_path:   Option<String>,
 	/// Which trees.
-	pub scope:    Scope,
+	pub scope:      Scope,
+	/// How whitespace-only changes count.
+	pub whitespace: Whitespace,
+}
+
+/// How a diff treats whitespace, cycled exact → ignore whitespace →
+/// ignore formatting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Whitespace {
+	/// Every byte counts.
+	#[default]
+	Exact,
+	/// Lines are compared ignoring whitespace (`git diff -w`); rows no longer
+	/// match git's view of the file, so nothing can be staged by hunk or line.
+	IgnoreSpace,
+	/// Exact alignment, but change blocks that only move whitespace around
+	/// (indentation, line splits and joins, blank lines) or only touch import
+	/// statements (Rust, TypeScript/JavaScript, Go) show as context.
+	IgnoreFormatting,
+}
+
+impl Whitespace {
+	/// The next mode in the cycle.
+	#[must_use]
+	pub const fn next(self) -> Self {
+		match self {
+			Self::Exact => Self::IgnoreSpace,
+			Self::IgnoreSpace => Self::IgnoreFormatting,
+			Self::IgnoreFormatting => Self::Exact,
+		}
+	}
+
+	/// Extra `git diff` arguments for this mode.
+	pub const fn diff_args(self) -> &'static [&'static str] {
+		match self {
+			Self::IgnoreSpace => &["--ignore-all-space"],
+			Self::Exact | Self::IgnoreFormatting => &[],
+		}
+	}
+
+	/// Whether rows stay 1:1 with git's diff (hunk and line staging work).
+	pub const fn patchable(self) -> bool {
+		!matches!(self, Self::IgnoreSpace)
+	}
+
+	/// A short label for toolbars (`Exact`, `Ignore whitespace`, …).
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Exact => "Exact",
+			Self::IgnoreSpace => "Ignore whitespace",
+			Self::IgnoreFormatting => "Ignore formatting",
+		}
+	}
 }
 
 /// One file's diff, aligned for side-by-side display.
@@ -505,6 +618,12 @@ pub struct DiffDoc {
 	pub adds:      u32,
 	/// Removed lines.
 	pub dels:      u32,
+	/// Rows are git's own diff, so hunks and lines can be staged from them
+	/// (false under [`Whitespace::IgnoreSpace`] and for commit diffs).
+	pub patchable: bool,
+	/// The sides as media or placeholders when either is not diffable text
+	/// (an image, a binary, too large, a missing LFS object).
+	pub assets:    Option<Box<crate::asset::Assets>>,
 }
 
 /// One aligned row of a [`DiffDoc`].
@@ -612,7 +731,8 @@ pub enum PullMode {
 
 impl PullMode {
 	/// Every mode in menu order.
-	pub const ALL: [Self; 4] = [Self::FetchAll, Self::FastForward, Self::FastForwardOnly, Self::Rebase];
+	pub const ALL: [Self; 4] =
+		[Self::FetchAll, Self::FastForward, Self::FastForwardOnly, Self::Rebase];
 
 	/// The menu label.
 	pub const fn label(self) -> &'static str {

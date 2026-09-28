@@ -10,12 +10,14 @@
 use std::{borrow::Cow, fs, process::Command};
 
 use crate::{
-	Encoding, GitError, Repo,
-	model::{DiffDoc, DiffRequest, DiffRow, FileDoc, Hunk, Line, Rev, RowKind, Scope, short},
+	Encoding, GitError, Repo, asset, formatting,
+	model::{
+		DiffDoc, DiffRequest, DiffRow, FileDoc, Hunk, Line, Rev, RowKind, Scope, Whitespace, short,
+	},
 };
 
 /// The empty tree: the base of a root commit.
-const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// Tab stops of expanded text, in columns.
 const TAB_WIDTH: usize = 4;
@@ -404,7 +406,7 @@ fn change_row(
 
 /// Diff-line bytes as display text: one trailing CR dropped, decoded,
 /// tabs expanded.
-fn display(bytes: &[u8], encoding: Encoding) -> String {
+pub(crate) fn display(bytes: &[u8], encoding: Encoding) -> String {
 	let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
 	expand_tabs(&encoding.decode(bytes)).into_owned()
 }
@@ -536,7 +538,7 @@ fn untracked(repo: &Repo, path: &str) -> Result<bool, GitError> {
 }
 
 /// The first parent of commit `id`, `None` for a root.
-fn parent(repo: &Repo, id: &str) -> Result<Option<String>, GitError> {
+pub(crate) fn first_parent(repo: &Repo, id: &str) -> Result<Option<String>, GitError> {
 	let out = repo.git(&["rev-list", "--parents", "-n", "1", id, "--"])?;
 	Ok(out.split_whitespace().nth(1).map(str::to_owned))
 }
@@ -548,7 +550,7 @@ fn base(
 	oldest: &str,
 	label: impl FnOnce(&str) -> String,
 ) -> Result<(String, String), GitError> {
-	Ok(match parent(repo, oldest)? {
+	Ok(match first_parent(repo, oldest)? {
 		Some(parent) => {
 			let label = label(&parent);
 			(parent, label)
@@ -558,24 +560,57 @@ fn base(
 }
 
 /// One file's diff for `req`: rename-aware (`-M` with both paths), aligned
-/// into rows with a hunk index, decoded with `repo.config.encoding`.
+/// into rows with a hunk index, decoded with `repo.config.encoding`, with
+/// `req.whitespace` applied.
+///
+/// Files over [`asset::MAX_FILE_BYTES`] are not diffed (placeholders in
+/// `assets`); binary diffs, image paths and LFS pointer changes get their
+/// sides classified into `assets` (previews, resolved LFS objects).
 pub fn diff(repo: &Repo, req: &DiffRequest) -> Result<DiffDoc, GitError> {
+	if let Some(assets) = asset::sizes_exceed(repo, req)? {
+		let (old_label, new_label) = match &req.scope {
+			Scope::Staged => (String::from("HEAD"), String::from("index")),
+			Scope::Unstaged => (String::from("index"), String::from("worktree")),
+			Scope::Commit(id) => (String::from("parent"), short(id).to_owned()),
+			Scope::Range { newest, .. } => (String::from("base"), short(newest).to_owned()),
+		};
+		return Ok(DiffDoc {
+			request: req.clone(),
+			old_label,
+			new_label,
+			rows: Vec::new(),
+			hunks: Vec::new(),
+			binary: true,
+			adds: 0,
+			dels: 0,
+			patchable: false,
+			assets: Some(Box::new(assets)),
+		});
+	}
 	let mut paths = vec![req.path.as_str()];
 	paths.extend(req.old_path.as_deref().filter(|old| *old != req.path));
+	let ws = req.whitespace.diff_args();
+	let with = |first: &[&'static str]| -> Vec<&'static str> { [first, ws].concat() };
 	let (out, old_label, new_label) = match &req.scope {
 		Scope::Commit(id) => {
 			let (base, old_label) = base(repo, id, |parent| short(parent).to_owned())?;
-			(git_diff(repo, &["-M", &base, id], &paths)?, old_label, short(id).to_owned())
+			let mut args: Vec<&str> = with(&["-M"]);
+			args.extend([base.as_str(), id.as_str()]);
+			(git_diff(repo, &args, &paths)?, old_label, short(id).to_owned())
 		},
 		Scope::Range { oldest, newest } => {
 			let (base, old_label) = base(repo, oldest, |_| format!("{}^", short(oldest)))?;
-			(git_diff(repo, &["-M", &base, newest], &paths)?, old_label, short(newest).to_owned())
+			let mut args: Vec<&str> = with(&["-M"]);
+			args.extend([base.as_str(), newest.as_str()]);
+			(git_diff(repo, &args, &paths)?, old_label, short(newest).to_owned())
 		},
-		Scope::Staged => {
-			(git_diff(repo, &["-M", "--cached"], &paths)?, String::from("HEAD"), String::from("index"))
-		},
+		Scope::Staged => (
+			git_diff(repo, &with(&["-M", "--cached"]), &paths)?,
+			String::from("HEAD"),
+			String::from("index"),
+		),
 		Scope::Unstaged => (
-			unstaged_patch(repo, &req.path, &["-M"], &paths)?,
+			unstaged_patch(repo, &req.path, &with(&["-M"]), &paths)?,
 			String::from("index"),
 			String::from("worktree"),
 		),
@@ -588,7 +623,21 @@ pub fn diff(repo: &Repo, req: &DiffRequest) -> Result<DiffDoc, GitError> {
 		align(&patch.hunks, repo.config.encoding)
 	};
 	let (adds, dels) = patch.counts();
-	Ok(DiffDoc {
+	let lfs_pointer = rows.iter().any(|r| {
+		r.kind != RowKind::Context
+			&& [&r.old, &r.new].into_iter().flatten().any(|l| {
+				l.no == 1
+					&& l
+						.text
+						.starts_with("version https://git-lfs.github.com/spec/")
+			})
+	});
+	let assets = if patch.binary || lfs_pointer || asset::path_is_image(&req.path) {
+		asset::load(repo, req)?.map(Box::new)
+	} else {
+		None
+	};
+	let mut doc = DiffDoc {
 		request: req.clone(),
 		old_label,
 		new_label,
@@ -597,7 +646,13 @@ pub fn diff(repo: &Repo, req: &DiffRequest) -> Result<DiffDoc, GitError> {
 		binary: patch.binary,
 		adds,
 		dels,
-	})
+		patchable: req.whitespace.patchable() && matches!(req.scope, Scope::Staged | Scope::Unstaged),
+		assets,
+	};
+	if req.whitespace == Whitespace::IgnoreFormatting {
+		formatting::demote(&mut doc);
+	}
+	Ok(doc)
 }
 
 /// The whole of `path` at `rev`: lines decoded with `repo.config.encoding`
@@ -732,7 +787,7 @@ pub(crate) mod tests {
 
 	/// A request for `path` in `scope`.
 	fn request(path: &str, scope: Scope) -> DiffRequest {
-		DiffRequest { path: path.to_owned(), old_path: None, scope }
+		DiffRequest { path: path.to_owned(), old_path: None, scope, whitespace: Default::default() }
 	}
 
 	/// Rows as compact `kind old new` strings for assertions.
@@ -933,9 +988,10 @@ pub(crate) mod tests {
 		temp.write("new.txt", body.replace("line 10\n", "line ten\n"));
 		let id = temp.commit("rename");
 		let req = DiffRequest {
-			path:     String::from("new.txt"),
-			old_path: Some(String::from("old.txt")),
-			scope:    Scope::Commit(id),
+			path:       String::from("new.txt"),
+			old_path:   Some(String::from("old.txt")),
+			scope:      Scope::Commit(id),
+			whitespace: Default::default(),
 		};
 		let doc = diff(&temp.repo(), &req).unwrap();
 		assert_eq!((doc.adds, doc.dels), (1, 1));

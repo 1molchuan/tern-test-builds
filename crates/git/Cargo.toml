@@ -7,11 +7,20 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+gif.workspace = true
+image-webp.workspace = true
 parking_lot.workspace = true
+png.workspace = true
+regex.workspace = true
+resvg.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+stencil-diff.workspace = true
+stencil-vcs.workspace = true
 thiserror.workspace = true
+usvg.workspace = true
+zune-jpeg.workspace = true
 
 [lints]
 workspace = true

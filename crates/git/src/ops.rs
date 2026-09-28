@@ -42,6 +42,14 @@ pub enum Op {
 		/// Picked rows.
 		lines: Vec<LineSel>,
 	},
+	/// Stage picked lines of several files plus whole files in one go (AI
+	/// staging: the accepted hunks and untracked or binary files).
+	StageSelection {
+		/// Per file, the lines to stage.
+		lines: Vec<(String, Vec<LineSel>)>,
+		/// Files staged whole.
+		files: Vec<String>,
+	},
 	/// Restore worktree files from the index; untracked files are removed.
 	Discard(Vec<String>),
 	/// Remove a worktree file from disk.
@@ -266,6 +274,7 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 			crate::lines::discard(repo, path, lines)?;
 			Ok(toast(format!("Discarded {} in {path}", count(lines.len(), "line"))))
 		},
+		Op::StageSelection { lines, files } => stage_selection(repo, lines, files),
 		Op::Discard(paths) => discard(repo, paths),
 		Op::DeleteFile(path) => delete_file(repo, path),
 		Op::StashFile(path) => stash_file(repo, path),
@@ -507,6 +516,22 @@ fn stage(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 	}
 	git(repo, &with_paths(&["add", "-A"], paths))?;
 	Ok(toast(format!("Staged {}", count(paths.len(), "file"))))
+}
+
+/// Stages each file's picked lines, then the whole `files`.
+fn stage_selection(
+	repo: &Repo,
+	lines: &[(String, Vec<LineSel>)],
+	files: &[String],
+) -> Result<Outcome, GitError> {
+	for (path, picks) in lines {
+		crate::lines::stage(repo, path, picks)?;
+	}
+	if !files.is_empty() {
+		git(repo, &with_paths(&["add", "-A"], files))?;
+	}
+	let touched = lines.len() + files.len();
+	Ok(toast(format!("Staged changes in {}", count(touched, "file"))))
 }
 
 /// Resets the index entries of `paths` to `HEAD` (to nothing while unborn).

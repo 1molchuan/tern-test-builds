@@ -7,14 +7,30 @@
 //! Every call runs `git -C <root> …` with `LC_ALL=C`, prompts disabled
 //! (`GIT_TERMINAL_PROMPT=0`: a missing credential fails instead of hanging)
 //! and the identity, SSH and signing settings of [`GitConfig`].
+//!
+//! Local reads with an in-process equivalent — `HEAD` and revision
+//! resolution, per-file line counts of the index and worktree, and the
+//! staged/unstaged patch text — go through gitoxide via [`stencil_vcs`]
+//! ([`Repo::vcs`]), as does applying line-staging patches. Whole-worktree
+//! status, history walks, ref listing and every mutation and network
+//! operation stay on the executable (the configured program, identity and
+//! signing apply there).
+//!
+//! Jujutsu: a colocated jj workspace opens like any git worktree and reports
+//! [`VcsKind::JjColocated`]; a pure jj workspace (no git checkout at its root)
+//! is refused with [`GitError::PureJj`] — Kraken drives git and does not write
+//! jj's store.
 
+pub mod asset;
 pub mod cache;
 pub mod diff;
+pub mod formatting;
 pub mod graph;
 pub mod lines;
 pub mod model;
 pub mod ops;
 pub mod read;
+pub mod stream;
 pub mod undo;
 pub mod worker;
 
@@ -57,6 +73,22 @@ pub enum GitError {
 	/// Input rejected before running git (an empty branch name, …).
 	#[error("{0}")]
 	Invalid(String),
+	/// A Jujutsu workspace with no colocated git checkout.
+	#[error("{} is a Jujutsu workspace without a colocated git checkout", .0.display())]
+	PureJj(PathBuf),
+	/// An in-process (gitoxide) read or patch application failed.
+	#[error("{0}")]
+	Vcs(#[from] stencil_vcs::Error),
+}
+
+/// Which version control owns a [`Repo`]'s worktree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VcsKind {
+	/// Plain git.
+	Git,
+	/// git colocated with a Jujutsu workspace at the same root: git reads and
+	/// writes are safe, and jj imports them on its next command.
+	JjColocated,
 }
 
 /// A commit identity (Preferences › Profiles).
@@ -146,6 +178,9 @@ pub struct Repo {
 impl Repo {
 	/// The worktree containing `dir` (its toplevel).
 	pub fn open(dir: &Path, config: GitConfig) -> Result<Self, GitError> {
+		if matches!(stencil_vcs::detect(dir), Ok(Some(stencil_vcs::Repo::Jj(_)))) {
+			return Err(GitError::PureJj(dir.to_path_buf()));
+		}
 		let probe = Self { root: dir.to_path_buf(), config };
 		let top = probe
 			.git(&["rev-parse", "--show-toplevel"])
@@ -159,7 +194,9 @@ impl Repo {
 
 	/// Runs `git <args>` and returns stdout, lossily decoded.
 	pub fn git(&self, args: &[&str]) -> Result<String, GitError> {
-		self.git_bytes(args, None).map(|out| String::from_utf8_lossy(&out).into_owned())
+		self
+			.git_bytes(args, None)
+			.map(|out| String::from_utf8_lossy(&out).into_owned())
 	}
 
 	/// Runs `git <args>` with `input` on stdin and returns stdout.
@@ -172,6 +209,24 @@ impl Repo {
 		let mut command = base_command(&self.config);
 		command.arg("-C").arg(&self.root).args(args);
 		command
+	}
+
+	/// Whether a Jujutsu workspace shares this worktree's root.
+	pub fn vcs_kind(&self) -> VcsKind {
+		match stencil_vcs::detect_for_display(&self.root) {
+			Ok(Some(stencil_vcs::Repo::Jj(jj)))
+				if std::fs::canonicalize(jj.root()).ok() == std::fs::canonicalize(&self.root).ok() =>
+			{
+				VcsKind::JjColocated
+			},
+			_ => VcsKind::Git,
+		}
+	}
+
+	/// An in-process (gitoxide) handle on this worktree, opened fresh so it
+	/// sees refs, config and the index as they are now.
+	pub fn vcs(&self) -> Result<stencil_vcs::git::GitRepo, GitError> {
+		Ok(stencil_vcs::git::GitRepo::require(&self.root)?)
 	}
 
 	/// An absolute path for repository-relative `path`.

@@ -6,7 +6,7 @@
 //! [`Worker::drain`], and `wake` fires after each so the UI knows to drain.
 //! Consecutive queued [`Job::Refresh`]es run once, and a newer diff, detail
 //! or file request drops the queued older one of its kind (the UI only wants
-//! the latest).
+//! the latest); a newer diff also cancels the one streaming.
 
 use std::{
 	collections::VecDeque,
@@ -27,7 +27,7 @@ use crate::{
 		Snapshot, Working,
 	},
 	ops::{self, Op, Outcome},
-	read,
+	read, stream,
 };
 
 /// Commits a snapshot reads until the UI pages for more.
@@ -66,7 +66,9 @@ pub enum Job {
 		/// Newest selected commit.
 		newest: Oid,
 	},
-	/// One file's aligned diff.
+	/// One file's aligned diff, streamed: [`Event::DiffStream`] progress
+	/// (the sides' lines as they load), then [`Event::Diff`]. A newer
+	/// queued diff cancels it (no `Diff` event then).
 	Diff(DiffRequest),
 	/// One file at one revision.
 	File {
@@ -111,6 +113,9 @@ pub enum Event {
 	Detail(Box<CommitDetail>),
 	/// A range's detail.
 	Range(Box<RangeDetail>),
+	/// Lines of a streaming diff's sides that completed since the last
+	/// update; the last one before [`Event::Diff`] is `done`.
+	DiffStream(Box<stream::Update>),
 	/// A file diff.
 	Diff(Box<DiffDoc>),
 	/// A file's content.
@@ -229,6 +234,7 @@ impl Worker {
 		let inbox = Inbox::default();
 		let mut runner = Runner {
 			repo,
+			queue: Arc::clone(&queue),
 			cache_dir,
 			limit: DEFAULT_LIMIT,
 			refs_sig: None,
@@ -287,6 +293,8 @@ fn next_job(queue: &Queue) -> Option<(u64, Job)> {
 struct Runner {
 	/// The repository and call settings.
 	repo:      Repo,
+	/// The job queue (a newer diff cancels a streaming one).
+	queue:     Arc<Queue>,
 	/// Where snapshots are cached, if anywhere.
 	cache_dir: Option<PathBuf>,
 	/// Commits per snapshot.
@@ -334,9 +342,7 @@ impl Runner {
 			Job::Range { oldest, newest } => read::range_detail(repo, &oldest, &newest)
 				.map(|range| Event::Range(Box::new(range)))
 				.map_err(|error| ("range", error)),
-			Job::Diff(request) => diff::diff(repo, &request)
-				.map(|doc| Event::Diff(Box::new(doc)))
-				.map_err(|error| ("diff", error)),
+			Job::Diff(request) => return self.diff(ticket, &request),
 			Job::File { path, rev } => diff::file(repo, &path, &rev)
 				.map(|doc| Event::File(Box::new(doc)))
 				.map_err(|error| ("file", error)),
@@ -393,6 +399,27 @@ impl Runner {
 				self.emit(ticket, Event::Failed { what: "refresh", error: error.to_string() });
 			},
 		}
+	}
+
+	/// Streams a diff: progress events, then the doc (nothing once a newer
+	/// diff is queued or the worker closed).
+	fn diff(&self, ticket: u64, request: &DiffRequest) {
+		let queue = &self.queue;
+		let superseded = || {
+			let pending = queue.pending.lock();
+			pending.closed
+				|| pending
+					.jobs
+					.iter()
+					.any(|(_, job)| matches!(job, Job::Diff(_)))
+		};
+		let mut progress = |update| self.emit(ticket, Event::DiffStream(Box::new(update)));
+		let event = match stream::diff(&self.repo, request, &superseded, &mut progress) {
+			Ok(Some(doc)) => Event::Diff(Box::new(doc)),
+			Ok(None) => return,
+			Err(error) => Event::Failed { what: "diff", error: error.to_string() },
+		};
+		self.emit(ticket, event);
 	}
 
 	/// Queues `event` for the UI and wakes it.
@@ -520,9 +547,10 @@ mod tests {
 	fn refreshes_coalesce_and_newer_reads_supersede() {
 		let diff = |path: &str| {
 			Job::Diff(DiffRequest {
-				path:     path.to_owned(),
-				old_path: None,
-				scope:    Scope::Unstaged,
+				path:       path.to_owned(),
+				old_path:   None,
+				scope:      Scope::Unstaged,
+				whitespace: Default::default(),
 			})
 		};
 		let mut pending = Pending::default();

@@ -1,0 +1,13 @@
+[package]
+name = "stencil-diff"
+description = "jsdiff-compatible diff primitives: the Myers O(ND) core, line and word changes and unified-diff hunks over UTF-8 text and raw bytes."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

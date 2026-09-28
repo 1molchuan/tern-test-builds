@@ -1,7 +1,8 @@
 //! Line staging: stage, unstage or discard picked lines of one file.
 //!
 //! Each call builds a partial patch from the file's current diff and hands
-//! it to `git apply`. Staging keeps the diff's old side (the index) intact:
+//! it to the in-process applier ([`stencil_vcs`]; `git apply` for patches
+//! that are not UTF-8). Staging keeps the diff's old side (the index) intact:
 //! unpicked removals become context, unpicked additions are dropped, and the
 //! patch applies forward to the index. Unstaging and discarding keep the new
 //! side (the index, or the worktree) intact instead: unpicked additions
@@ -44,7 +45,7 @@ struct Out<'a> {
 pub fn stage(repo: &Repo, path: &str, lines: &[LineSel]) -> Result<(), GitError> {
 	let source = diff::unstaged_patch(repo, path, &["--no-renames"], &[path])?;
 	let patch = partial(&source, path, lines, Anchor::Old)?;
-	apply(repo, &patch, &["--cached"])
+	apply(repo, &patch, true, false)
 }
 
 /// Unstages the picked lines of `path`'s staged changes, leaving the
@@ -52,7 +53,7 @@ pub fn stage(repo: &Repo, path: &str, lines: &[LineSel]) -> Result<(), GitError>
 pub fn unstage(repo: &Repo, path: &str, lines: &[LineSel]) -> Result<(), GitError> {
 	let source = diff::git_diff(repo, &["--no-renames", "--cached"], &[path])?;
 	let patch = partial(&source, path, lines, Anchor::New)?;
-	apply(repo, &patch, &["--cached", "--reverse"])
+	apply(repo, &patch, true, true)
 }
 
 /// Reverts the picked lines of `path`'s unstaged changes in the worktree
@@ -60,13 +61,24 @@ pub fn unstage(repo: &Repo, path: &str, lines: &[LineSel]) -> Result<(), GitErro
 pub fn discard(repo: &Repo, path: &str, lines: &[LineSel]) -> Result<(), GitError> {
 	let source = diff::unstaged_patch(repo, path, &["--no-renames"], &[path])?;
 	let patch = partial(&source, path, lines, Anchor::New)?;
-	apply(repo, &patch, &["--reverse"])
+	apply(repo, &patch, false, true)
 }
 
-/// `git apply <flags> -` with `patch` on stdin.
-fn apply(repo: &Repo, patch: &[u8], flags: &[&str]) -> Result<(), GitError> {
+/// Applies `patch` to the index (`cached`) or the worktree, optionally in
+/// reverse: in process, or through `git apply -` when it is not UTF-8.
+fn apply(repo: &Repo, patch: &[u8], cached: bool, reverse: bool) -> Result<(), GitError> {
+	if let Ok(text) = std::str::from_utf8(patch) {
+		let options =
+			stencil_vcs::ApplyOptions { cached, index_path: None, reverse, three_way: false };
+		return Ok(repo.vcs()?.apply_patch(text, &options)?);
+	}
 	let mut args = vec!["apply", "--whitespace=nowarn"];
-	args.extend_from_slice(flags);
+	if cached {
+		args.push("--cached");
+	}
+	if reverse {
+		args.push("--reverse");
+	}
 	args.push("-");
 	repo.git_bytes(&args, Some(patch)).map(drop)
 }
@@ -302,6 +314,100 @@ fn start(first: i64, count: i64) -> i64 {
 	first - i64::from(count == 0)
 }
 
+/// One tracked file's unstaged change, cut into hunks that can be staged
+/// independently (AI staging judges each on its own).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileHunks {
+	/// The file.
+	pub path:    String,
+	/// Git reported binary content: no hunks, staged whole.
+	pub binary:  bool,
+	/// The worktree deletes the file.
+	pub deleted: bool,
+	/// Its hunks in order.
+	pub hunks:   Vec<HunkLines>,
+}
+
+/// One hunk of a [`FileHunks`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HunkLines {
+	/// Its changed lines as picks for [`stage`].
+	pub lines:  Vec<LineSel>,
+	/// Its removed and added lines with their `-`/`+` prefixes (no
+	/// context), decoded lossily.
+	pub change: String,
+}
+
+/// The unstaged changes of the tracked `paths` (one `git diff` call),
+/// hunk by hunk; paths without an unstaged diff are left out.
+pub fn unstaged_hunks(repo: &Repo, paths: &[String]) -> Result<Vec<FileHunks>, GitError> {
+	if paths.is_empty() {
+		return Ok(Vec::new());
+	}
+	let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+	let out = diff::git_diff(repo, &["--no-renames"], &refs)?;
+	let sections = diff::sections(&out);
+	Ok(paths
+		.iter()
+		.filter_map(|path| {
+			let section = section_of(&sections, path)?;
+			Some(file_hunks(path, &diff::parse(section)))
+		})
+		.collect())
+}
+
+/// The section whose `diff --git` line names `path` (plain or quoted).
+fn section_of<'a>(sections: &[&'a [u8]], path: &str) -> Option<&'a [u8]> {
+	let plain = format!("b/{path}");
+	let quoted = format!("b/{path}\"");
+	sections.iter().copied().find(|section| {
+		let line = section
+			.split(|&byte| byte == b'\n')
+			.next()
+			.unwrap_or_default();
+		line.ends_with(plain.as_bytes()) || line.ends_with(quoted.as_bytes())
+	})
+}
+
+/// `patch` as a [`FileHunks`] of `path`.
+fn file_hunks(path: &str, patch: &Patch<'_>) -> FileHunks {
+	let hunks = patch
+		.hunks
+		.iter()
+		.filter_map(|hunk| {
+			let changed: Vec<&PatchLine<'_>> = hunk
+				.lines
+				.iter()
+				.filter(|line| line.kind != LineKind::Context)
+				.collect();
+			if changed.is_empty() {
+				return None;
+			}
+			let lines = changed
+				.iter()
+				.map(|line| match line.kind {
+					LineKind::Removed => LineSel { old: line.old, new: None },
+					_ => LineSel { old: None, new: line.new },
+				})
+				.collect();
+			let change = changed
+				.iter()
+				.map(|line| {
+					let sign = if line.kind == LineKind::Removed {
+						'-'
+					} else {
+						'+'
+					};
+					format!("{sign}{}", String::from_utf8_lossy(line.text))
+				})
+				.collect::<Vec<_>>()
+				.join("\n");
+			Some(HunkLines { lines, change })
+		})
+		.collect();
+	FileHunks { path: path.to_owned(), binary: patch.binary, deleted: patch.deletes(), hunks }
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -427,6 +533,35 @@ mod tests {
 	}
 
 	#[test]
+	fn unstaged_hunks_stage_one_hunk_of_several_files() {
+		let temp = TempRepo::new();
+		let numbered = |edits: &[(usize, &str)]| -> String {
+			(1..=20)
+				.map(|n| {
+					let edit = edits.iter().find(|(at, _)| *at == n);
+					edit.map_or_else(|| format!("{n}\n"), |(_, text)| format!("{text}\n"))
+				})
+				.collect()
+		};
+		temp.write("a", numbered(&[]));
+		temp.write("gone", "bye\n");
+		temp.commit("base");
+		temp.write("a", numbered(&[(2, "two"), (18, "eighteen")]));
+		std::fs::remove_file(temp.repo().abs("gone")).unwrap();
+		let paths = [String::from("a"), String::from("gone"), String::from("clean")];
+		let files = unstaged_hunks(&temp.repo(), &paths).unwrap();
+		assert_eq!(files.len(), 2, "clean paths are left out");
+		let (a, gone) = (&files[0], &files[1]);
+		assert_eq!((a.path.as_str(), a.deleted, a.hunks.len()), ("a", false, 2));
+		assert_eq!(a.hunks[1].change, "-18\n+eighteen");
+		assert!(gone.deleted);
+		assert_eq!(gone.hunks[0].change, "-bye");
+		// Staging the second hunk's picks stages exactly that hunk.
+		stage(&temp.repo(), "a", &a.hunks[1].lines).unwrap();
+		assert_eq!(temp.index("a"), numbered(&[(18, "eighteen")]));
+	}
+
+	#[test]
 	fn stage_lines_of_an_untracked_file() {
 		let temp = TempRepo::new();
 		temp.write("base", "x\n");
@@ -445,9 +580,10 @@ mod tests {
 		stage(&repo, "n", &[new(2)]).unwrap();
 		assert_eq!(temp.index("n"), "b\n");
 		let req = crate::model::DiffRequest {
-			path:     String::from("n"),
-			old_path: None,
-			scope:    crate::model::Scope::Staged,
+			path:       String::from("n"),
+			old_path:   None,
+			scope:      crate::model::Scope::Staged,
+			whitespace: Default::default(),
 		};
 		assert_eq!(crate::diff::diff(&repo, &req).unwrap().adds, 1);
 		unstage(&repo, "n", &[new(1)]).unwrap();
