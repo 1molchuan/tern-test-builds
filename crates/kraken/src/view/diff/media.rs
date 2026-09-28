@@ -108,7 +108,7 @@ fn side(app: &mut Kraken, col: NodeId, side: &Side, new: bool, label: &str) {
 				width:  picture.pw,
 				height: picture.ph,
 				format: ImageFormat::Rgba8Premul,
-				bytes:  picture.rgba.clone(),
+				bytes:  bytemuck::cast_slice(&picture.pixels).to_vec(),
 			});
 			app.diff.media.images.push(key);
 			paint(app, r.frame, picture, key);

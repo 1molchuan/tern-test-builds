@@ -1,5 +1,6 @@
 //! Back and forward through the active repository's selections and the
-//! diff surface ([`RepoSession::travel`](crate::session::repo::RepoSession::travel)):
+//! diff surface
+//! ([`RepoSession::travel`](crate::session::repo::RepoSession::travel)):
 //! ⌘[ / ⌘], the palette's Go back / Go forward and the two-finger swipe.
 //!
 //! A swipe claims its `Began` only when there is somewhere to go that way
@@ -180,7 +181,11 @@ fn follow(app: &mut Kraken, progress: f32) {
 	let ui = &mut app.ui;
 	ui.set_style_prop(edge, "opacity", &format!("{p:.3}"));
 	// The chevron slides in from the edge and firms up at full progress.
-	ui.set_style_prop(edge, "transform", &format!("translateX({:.1}px)", sign * p.mul_add(18.0, -18.0)));
+	ui.set_style_prop(
+		edge,
+		"transform",
+		&format!("translateX({:.1}px)", sign * p.mul_add(18.0, -18.0)),
+	);
 	ui.toggle_class(edge, "ready", p >= 1.0);
 	if let Some(node) = s.follow {
 		// Rubber-banded: the surface lags the fingers more as it goes.

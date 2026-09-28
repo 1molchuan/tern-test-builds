@@ -17,14 +17,10 @@
 //! author's run, an accent halo on `HEAD` and a dashed ring on unpushed
 //! commits.
 
-use std::{
-	cell::Cell,
-	ops::Range,
-	path::PathBuf,
-	rc::Rc,
-};
+use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_color::{Rgb8, Rgba};
 use stencil_icons::Icon;
 use stencil_kit::{MenuItem, Theme};
 use stencil_ui::{Event, EventKind, Key, NodeId, PaintCx, PointerButton, ScrollBehavior, gfx, ui};
@@ -92,25 +88,41 @@ const FOOT_H: f32 = 56.0;
 const EMPTY_H: f32 = 280.0;
 
 /// Lane colours in the light theme (`--lane-N` in `shell.css`).
-const LANES_LIGHT: [u32; 10] = [
-	0x3d_6fff, 0xa8_6af4, 0x2f_ae74, 0xe8_552d, 0x16_a3c4, 0xd9_8a0b, 0xe0_457b, 0x5b_8c2a,
-	0x7c_5cff, 0xb0_703a,
+const LANES_LIGHT: [Rgb8; 10] = [
+	Rgb8::from_u32(0x3d_6fff),
+	Rgb8::from_u32(0xa8_6af4),
+	Rgb8::from_u32(0x2f_ae74),
+	Rgb8::from_u32(0xe8_552d),
+	Rgb8::from_u32(0x16_a3c4),
+	Rgb8::from_u32(0xd9_8a0b),
+	Rgb8::from_u32(0xe0_457b),
+	Rgb8::from_u32(0x5b_8c2a),
+	Rgb8::from_u32(0x7c_5cff),
+	Rgb8::from_u32(0xb0_703a),
 ];
 /// Lane colours in the dark theme.
-const LANES_DARK: [u32; 10] = [
-	0x5b_8dff, 0xb9_8cff, 0x3e_cf8e, 0xff_7a4d, 0x35_c7e6, 0xf5_b13d, 0xff_6b9e, 0x8f_cf4f,
-	0x9d_86ff, 0xd9_9a62,
+const LANES_DARK: [Rgb8; 10] = [
+	Rgb8::from_u32(0x5b_8dff),
+	Rgb8::from_u32(0xb9_8cff),
+	Rgb8::from_u32(0x3e_cf8e),
+	Rgb8::from_u32(0xff_7a4d),
+	Rgb8::from_u32(0x35_c7e6),
+	Rgb8::from_u32(0xf5_b13d),
+	Rgb8::from_u32(0xff_6b9e),
+	Rgb8::from_u32(0x8f_cf4f),
+	Rgb8::from_u32(0x9d_86ff),
+	Rgb8::from_u32(0xd9_9a62),
 ];
 /// `--accent` in the light theme.
-const ACCENT_LIGHT: u32 = 0x3d_6fff;
+const ACCENT_LIGHT: Rgb8 = Rgb8::from_u32(0x3d_6fff);
 /// `--accent` in the dark theme.
-const ACCENT_DARK: u32 = 0x4f_86ff;
+const ACCENT_DARK: Rgb8 = Rgb8::from_u32(0x4f_86ff);
 
 /// Lane colour `i` (cycling the palette) for the light or dark theme, as
 /// the lane painter and the `--lane-N` custom properties use it.
-pub fn lane_color(i: u8, dark: bool) -> gfx::Color {
+pub fn lane_color(i: u8, dark: bool) -> Rgba {
 	let palette = if dark { &LANES_DARK } else { &LANES_LIGHT };
-	gfx::Color::hex(palette[usize::from(i) % palette.len()])
+	palette[usize::from(i) % palette.len()].into()
 }
 
 /// The mounted graph.
@@ -203,9 +215,9 @@ struct Model {
 	/// built from.
 	history: u64,
 	/// Its repository.
-	root: PathBuf,
+	root:    PathBuf,
 	/// Working-tree rows on top.
-	wips: Vec<Wip>,
+	wips:    Vec<Wip>,
 }
 
 /// A working-tree row.
@@ -1775,7 +1787,7 @@ fn trim(points: &mut Vec<[f32; 2]>, c: [f32; 2], r: f32) {
 }
 
 /// A filled disc.
-fn disc(scene: &mut gfx::Scene, c: [f32; 2], r: f32, color: gfx::Color) {
+fn disc(scene: &mut gfx::Scene, c: [f32; 2], r: f32, color: Rgba) {
 	scene.fill(
 		gfx::Rect::new(c[0] - r, c[1] - r, 2.0 * r, 2.0 * r),
 		gfx::Radii::all(r),
@@ -1790,7 +1802,7 @@ fn circle(
 	c: [f32; 2],
 	r: f32,
 	width: f32,
-	color: gfx::Color,
+	color: Rgba,
 	dash: Option<gfx::Dash>,
 ) {
 	let n: u8 = 48;
@@ -1808,7 +1820,7 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 	let rect = cx.content;
 	let (x0, top) = (rect.x, rect.y);
 	let at = |lane: u16, y: Y| [x0 + lane_x(lane), band_y(y, top)];
-	let accent = gfx::Color::hex(if dark { ACCENT_DARK } else { ACCENT_LIGHT });
+	let accent = Rgba::from(if dark { ACCENT_DARK } else { ACCENT_LIGHT });
 	let scene = &mut *cx.scene;
 	scene.push_clip(gfx::Rect::new(rect.x, rect.y - 1.0, rect.w, rect.h + 2.0), gfx::Radii::ZERO);
 	let node = paint.node;
@@ -1823,13 +1835,13 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 		} else {
 			DOT_R + 4.5
 		};
-		disc(scene, c, r, accent.with_alpha(if dark { 0.26 } else { 0.16 }));
+		disc(scene, c, r, accent.fade(if dark { 0.26 } else { 0.16 }));
 	}
 	// Faint connector from the chips to the node.
 	if let (true, Some(n), Some(c)) = (paint.refs, node, center) {
 		let end = c[0] - n.kind.clearance().max(DOT_R) - 3.0;
 		if end > x0 + 2.0 {
-			let color = lane_color(n.color, dark).with_alpha(if dark { 0.34 } else { 0.28 });
+			let color = lane_color(n.color, dark).fade(if dark { 0.34 } else { 0.28 });
 			scene.stroke(&[[x0, c[1]], [end, c[1]]], 1.0, &gfx::Paint::Solid(color), None, false);
 		}
 	}
@@ -1854,7 +1866,7 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 			let period = DASH[0] + DASH[1];
 			let dash =
 				gfx::Dash { pattern: DASH.to_vec(), offset: (points[0][1] - top).rem_euclid(period) };
-			let color = lane_color(d.color, dark).with_alpha(0.8);
+			let color = lane_color(d.color, dark).fade(0.8);
 			scene.stroke(&points, 1.5, &gfx::Paint::Solid(color), Some(dash), false);
 		}
 	}
@@ -1879,7 +1891,7 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 			},
 		}
 		if n.head && n.kind != NodeKind::Avatar {
-			circle(scene, c, DOT_R + 4.5, 1.0, accent.with_alpha(0.55), None);
+			circle(scene, c, DOT_R + 4.5, 1.0, accent.fade(0.55), None);
 		}
 		if n.local {
 			let r = if n.kind == NodeKind::Avatar {
@@ -1888,7 +1900,7 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 				DOT_R + 3.0
 			};
 			let dash = gfx::Dash { pattern: vec![2.0, 2.0], offset: 0.0 };
-			circle(scene, c, r, 1.2, color.with_alpha(0.85), Some(dash));
+			circle(scene, c, r, 1.2, color.fade(0.85), Some(dash));
 		}
 	}
 	scene.pop_clip();
@@ -2076,8 +2088,8 @@ mod tests {
 
 	#[test]
 	fn lane_colors_cycle_the_palette_per_theme() {
-		assert_eq!(lane_color(0, false), gfx::Color::hex(0x3d_6fff));
-		assert_eq!(lane_color(0, true), gfx::Color::hex(0x5b_8dff));
+		assert_eq!(lane_color(0, false), Rgba::from_u32(0x3d_6fff));
+		assert_eq!(lane_color(0, true), Rgba::from_u32(0x5b_8dff));
 		assert_eq!(lane_color(12, false), lane_color(2, false));
 	}
 }

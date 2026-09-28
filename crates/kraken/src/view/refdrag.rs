@@ -50,9 +50,10 @@ pub fn install(app: &mut Kraken) {
 		.on(body, EventKind::PointerDown, |app: &mut Kraken, _: &mut Event| app.dragged = false);
 	app.ui.on(body, EventKind::PointerMove, drag_move);
 	app.ui.on(body, EventKind::PointerUp, drag_end);
-	app.ui.on(root, EventKind::PointerCancel, |app: &mut Kraken, _: &mut Event| {
-		cancel(app);
-	});
+	app.ui
+		.on(root, EventKind::PointerCancel, |app: &mut Kraken, _: &mut Event| {
+			cancel(app);
+		});
 	// Before the drag starts the press target may go (the drag carries on);
 	// once it runs, the ghost holds the pointer and losing it cancels.
 	app.ui
@@ -277,7 +278,9 @@ mod tests {
 	}
 
 	fn ghosts(app: &Kraken) -> usize {
-		app.ui.query_all(".drag-ghost").map_or(0, |nodes| nodes.len())
+		app.ui
+			.query_all(".drag-ghost")
+			.map_or(0, |nodes| nodes.len())
 	}
 
 	#[test]

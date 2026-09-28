@@ -16,7 +16,7 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use stencil_kit::highlight::{Job, Spans, Token};
+use stencil_kit::highlight::{Grammar, Job, Spans, Token};
 use stencil_ui::{Event, NodeId, PointerButton, ScrollBehavior, Tag, Ui, ui};
 
 use super::{
@@ -236,7 +236,7 @@ impl Hl {
 	/// Starts a job for `path`.
 	fn start(app: &Kraken, path: &str, source: HlSource) -> Self {
 		Self {
-			job: Job::start(path.to_owned(), app.session.waker.callback()),
+			job: Job::start(Grammar::Path(path.to_owned()), app.session.waker.callback()),
 			source,
 			sides: [Lines::default(), Lines::default()],
 			rows: Vec::new(),

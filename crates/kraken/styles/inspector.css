@@ -43,7 +43,7 @@
 
 /* ---------- message */
 .ki-msg{padding-top:16px}
-.ki-subject{margin:0;font-size:17px;line-height:1.36;font-weight:550;letter-spacing:-.016em;color:var(--t1);text-wrap:pretty;overflow-wrap:anywhere}
+.ki-subject{margin:0;font-size:17px;line-height:1.36;font-weight:550;letter-spacing:-.016em;color:var(--t1);text-wrap:pretty;overflow-wrap:anywhere;user-select:text}
 .ki-refs{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px}
 .ki-ref{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px 0 6px;border-radius:6px;font:500 11.5px/1 var(--mono);color:var(--t2);background:var(--chip-bg);max-width:100%;overflow:hidden}
 .ki-ref span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -74,7 +74,7 @@
 .ki-person .who{min-width:0;flex:1}
 .ki-person .nm{display:flex;align-items:baseline;gap:7px;min-width:0;white-space:nowrap}
 .ki-person .nm b{font-size:13.5px;font-weight:550;color:var(--t1);overflow:hidden;text-overflow:ellipsis;flex:none;max-width:60%}
-.ki-person .em{font-size:12px;color:var(--t3);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ki-person .em{font-size:12px;color:var(--t3);overflow:hidden;text-overflow:ellipsis;min-width:0;user-select:text}
 .ki-person .when{margin-top:2px;font:11.5px var(--mono);color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ki-committer{display:flex;align-items:center;gap:7px;margin:10px 0 0 43px;font-size:12px;color:var(--t3);white-space:nowrap;min-width:0}
 .ki-committer .v{overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -82,7 +82,7 @@
 .ki-meta{display:flex;flex-direction:column;gap:7px;padding-top:12px;padding-bottom:12px}
 .ki-kv{display:flex;align-items:center;gap:10px;min-height:24px;font-size:12.5px}
 .ki-kv .k{width:52px;flex:none;color:var(--t3)}
-.ki-kv .v{min-width:0;color:var(--t1)}
+.ki-kv .v{min-width:0;color:var(--t1);user-select:text}
 .ki-kv .sha{font-size:11.5px;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
 .ki-kv .chips{display:flex;flex-wrap:wrap;gap:5px}
 .ki-sha{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 7px 0 5px;border-radius:6px;font:500 11.5px/1 var(--mono);color:var(--accent-ink);background:rgba(var(--accent-rgb),.08);transition:background .15s}

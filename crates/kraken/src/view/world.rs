@@ -243,7 +243,9 @@ fn tabs_view(app: &mut Kraken, step: u8) -> Result<Settle<Kraken>, CommandError>
 	if let Some(repo) = app.session.tabs.last_mut().and_then(|t| t.repo.as_mut())
 		&& repo.running.is_empty()
 	{
-		repo.running.push(Pending { ticket: u64::MAX, label: String::from("Fetching…") });
+		repo
+			.running
+			.push(Pending { ticket: u64::MAX, label: String::from("Fetching…") });
 	}
 	app.render();
 	Ok(Settle::After(SETTLED_MS))
@@ -737,15 +739,15 @@ fn scope_name(scope: &Scope) -> String {
 }
 
 /// Usage of Kraken's own arguments and world command.
-const USAGE: &str =
-	"kraken [DIR] [--repo DIR]: open the repository containing DIR (default: the current \
-	 directory; headless: the welcome screen without one)\n\nworld command: view <name>, name one \
-	 of welcome, welcome-busy, graph, graph-loading, graph-search, graph-deep, range, wip, stash, \
-	 ai, ai-message, diff, file, history, split, pick, find, hunk, wrap, whitespace, ai-staging, \
-	 ai-staged, prefs, prefs-<page>, palette, palette-commands, palette-query, palette-branches, \
-	 palette-tabs, palette-editor, tabs, terminal, dialog-<form>; sidebar rail|expanded|fold \
-	 <kind>|unfold <kind>|filter [text], kind one of branches, remotes, tags, stashes, worktrees, \
-	 submodules";
+const USAGE: &str = "kraken [DIR] [--repo DIR]: open the repository containing DIR (default: the \
+                     current directory; headless: the welcome screen without one)\n\nworld \
+                     command: view <name>, name one of welcome, welcome-busy, graph, \
+                     graph-loading, graph-search, graph-deep, range, wip, stash, ai, ai-message, \
+                     diff, file, history, split, pick, find, hunk, wrap, whitespace, ai-staging, \
+                     ai-staged, prefs, prefs-<page>, palette, palette-commands, palette-query, \
+                     palette-branches, palette-tabs, palette-editor, tabs, terminal, \
+                     dialog-<form>; sidebar rail|expanded|fold <kind>|unfold <kind>|filter \
+                     [text], kind one of branches, remotes, tags, stashes, worktrees, submodules";
 
 /// Opens the repository of `--repo DIR` or the first positional (else,
 /// windowed, the current directory).

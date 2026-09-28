@@ -10,9 +10,11 @@
 
 use std::{
 	fs,
-	io::Cursor,
 	path::{Path, PathBuf},
 };
+
+use stencil_color::PremulRgba8;
+use stencil_image::{Format, Limits};
 
 use crate::git::{
 	GitError, Repo,
@@ -46,14 +48,8 @@ pub struct LfsPointer {
 /// The image formats previews decode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ImageKind {
-	/// PNG.
-	Png,
-	/// JPEG.
-	Jpeg,
-	/// GIF (first frame).
-	Gif,
-	/// WebP (lossy or lossless, still).
-	Webp,
+	/// A raster format `stencil_image` decodes.
+	Raster(Format),
 	/// SVG / SVGZ, rasterized.
 	Svg,
 }
@@ -62,10 +58,7 @@ impl ImageKind {
 	/// The format's display name (`PNG`, …).
 	pub const fn label(self) -> &'static str {
 		match self {
-			Self::Png => "PNG",
-			Self::Jpeg => "JPEG",
-			Self::Gif => "GIF",
-			Self::Webp => "WebP",
+			Self::Raster(format) => format.label(),
 			Self::Svg => "SVG",
 		}
 	}
@@ -85,8 +78,9 @@ pub struct Picture {
 	pub pw:     u32,
 	/// Preview height in px.
 	pub ph:     u32,
-	/// Preview pixels, `pw × ph × 4` bytes.
-	pub rgba:   Vec<u8>,
+	/// Premultiplied preview pixels, `pw × ph` of them (cast to bytes only
+	/// for the texture upload).
+	pub pixels: Vec<PremulRgba8>,
 }
 
 impl std::fmt::Debug for Picture {
@@ -378,10 +372,10 @@ pub fn path_is_image(path: &str) -> bool {
 fn kind_by_extension(path: &str) -> Option<ImageKind> {
 	let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
 	Some(match ext.as_str() {
-		"png" => ImageKind::Png,
-		"jpg" | "jpeg" => ImageKind::Jpeg,
-		"gif" => ImageKind::Gif,
-		"webp" => ImageKind::Webp,
+		"png" => ImageKind::Raster(Format::Png),
+		"jpg" | "jpeg" => ImageKind::Raster(Format::Jpeg),
+		"gif" => ImageKind::Raster(Format::Gif),
+		"webp" => ImageKind::Raster(Format::Webp),
 		"svg" | "svgz" => ImageKind::Svg,
 		_ => return None,
 	})
@@ -390,17 +384,8 @@ fn kind_by_extension(path: &str) -> Option<ImageKind> {
 /// The image kind of `bytes`: magic numbers first, then an `<svg` tag in
 /// text content, then `path`'s extension for SVGs.
 pub fn image_kind(bytes: &[u8], path: &str) -> Option<ImageKind> {
-	if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-		return Some(ImageKind::Png);
-	}
-	if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-		return Some(ImageKind::Jpeg);
-	}
-	if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-		return Some(ImageKind::Gif);
-	}
-	if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-		return Some(ImageKind::Webp);
+	if let Some(format) = Format::sniff(bytes) {
+		return Some(ImageKind::Raster(format));
 	}
 	if kind_by_extension(path) == Some(ImageKind::Svg) {
 		return Some(ImageKind::Svg);
@@ -421,176 +406,23 @@ pub fn image_kind(bytes: &[u8], path: &str) -> Option<ImageKind> {
 /// Decodes `bytes` as `kind` into a preview; `None` when it is malformed or
 /// larger than the pixel guard.
 pub fn decode(kind: ImageKind, bytes: &[u8]) -> Option<Picture> {
-	let (width, height, rgba) = match kind {
-		ImageKind::Png => decode_png(bytes)?,
-		ImageKind::Jpeg => decode_jpeg(bytes)?,
-		ImageKind::Gif => decode_gif(bytes)?,
-		ImageKind::Webp => decode_webp(bytes)?,
+	let format = match kind {
+		ImageKind::Raster(format) => format,
 		ImageKind::Svg => return rasterize_svg(bytes),
 	};
-	if width == 0 || height == 0 || rgba.len() != width * height * 4 {
-		return None;
-	}
-	let premul: Vec<u8> = rgba
-		.as_chunks::<4>()
-		.0
-		.iter()
-		.flat_map(|&p| premultiply(p))
-		.collect();
-	let (pw, ph, pixels) = downsample(width, height, premul);
+	let limits = Limits { pixels: MAX_IMAGE_PIXELS, ..Limits::NONE };
+	let stencil_image::Bitmap { width, height, pixels } =
+		stencil_image::decode(format, bytes, limits).ok()?;
+	let pixels = pixels.iter().map(|px| px.premultiply()).collect();
+	let (pw, ph, pixels) = downsample(width as usize, height as usize, pixels);
 	Some(Picture {
 		kind,
-		width: u32::try_from(width).ok()?,
-		height: u32::try_from(height).ok()?,
+		width,
+		height,
 		pw: u32::try_from(pw).ok()?,
 		ph: u32::try_from(ph).ok()?,
-		rgba: pixels,
+		pixels,
 	})
-}
-
-/// Whether `width × height` passes the pixel guard.
-const fn within_guard(width: usize, height: usize) -> bool {
-	(width as u64).saturating_mul(height as u64) <= MAX_IMAGE_PIXELS
-}
-
-/// PNG → `(width, height, straight RGBA8)`.
-pub fn decode_png(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
-	let mut decoder = png::Decoder::new(Cursor::new(bytes));
-	decoder.set_transformations(png::Transformations::normalize_to_color8());
-	let mut reader = decoder.read_info().ok()?;
-	let (w, h) = reader.info().size();
-	if !within_guard(w as usize, h as usize) {
-		return None;
-	}
-	let mut buffer = vec![0; reader.output_buffer_size()?];
-	let info = reader.next_frame(&mut buffer).ok()?;
-	let (width, height) = (info.width as usize, info.height as usize);
-	let pixels = &buffer[..info.buffer_size()];
-	let rgba = match info.color_type {
-		png::ColorType::Rgba => pixels.to_vec(),
-		png::ColorType::Rgb => pixels
-			.as_chunks::<3>()
-			.0
-			.iter()
-			.flat_map(|&[r, g, b]| [r, g, b, 255])
-			.collect(),
-		png::ColorType::GrayscaleAlpha => pixels
-			.as_chunks::<2>()
-			.0
-			.iter()
-			.flat_map(|&[l, a]| [l, l, l, a])
-			.collect(),
-		png::ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-		png::ColorType::Indexed => return None,
-	};
-	Some((width, height, rgba))
-}
-
-/// JPEG → `(width, height, straight RGBA8)`.
-///
-/// The decoder emits the file's own color space and this module converts
-/// it: zune-jpeg's NEON color conversion would be instantiated here, and
-/// the dev profile's Cranelift backend aborts on its intrinsics.
-pub fn decode_jpeg(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
-	use zune_jpeg::{
-		JpegDecoder,
-		zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
-	};
-	let mut decoder = JpegDecoder::new(ZCursor::new(bytes));
-	decoder.decode_headers().ok()?;
-	let (w, h) = decoder.dimensions()?;
-	if !within_guard(w, h) {
-		return None;
-	}
-	let space = decoder.input_colorspace()?;
-	if !matches!(
-		space,
-		ColorSpace::YCbCr | ColorSpace::Luma | ColorSpace::RGB | ColorSpace::CMYK | ColorSpace::YCCK
-	) {
-		return None;
-	}
-	decoder.set_options(DecoderOptions::default().jpeg_set_out_colorspace(space));
-	let samples = decoder.decode().ok()?;
-	let info = decoder.info()?;
-	let rgba = match space {
-		ColorSpace::Luma => samples.iter().flat_map(|&l| [l, l, l, 255]).collect(),
-		ColorSpace::RGB => samples
-			.as_chunks::<3>()
-			.0
-			.iter()
-			.flat_map(|&[r, g, b]| [r, g, b, 255])
-			.collect(),
-		ColorSpace::YCbCr => samples
-			.as_chunks::<3>()
-			.0
-			.iter()
-			.flat_map(|&[y, cb, cr]| ycbcr_to_rgba(y, cb, cr))
-			.collect(),
-		ColorSpace::CMYK => samples
-			.as_chunks::<4>()
-			.0
-			.iter()
-			.flat_map(|&[c, m, y, k]| [scale(c, k), scale(m, k), scale(y, k), 255])
-			.collect(),
-		_ => samples
-			.as_chunks::<4>()
-			.0
-			.iter()
-			.flat_map(|&[y, cb, cr, k]| {
-				let [r, g, b, _] = ycbcr_to_rgba(y, cb, cr);
-				[scale(255 - r, k), scale(255 - g, k), scale(255 - b, k), 255]
-			})
-			.collect(),
-	};
-	Some((usize::from(info.width), usize::from(info.height), rgba))
-}
-
-/// GIF → the first frame composed on its logical screen, straight RGBA8.
-fn decode_gif(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
-	let mut options = gif::DecodeOptions::new();
-	options.set_color_output(gif::ColorOutput::RGBA);
-	let mut decoder = options.read_info(Cursor::new(bytes)).ok()?;
-	let (width, height) = (usize::from(decoder.width()), usize::from(decoder.height()));
-	if !within_guard(width, height) {
-		return None;
-	}
-	let frame = decoder.read_next_frame().ok()??;
-	let mut canvas = vec![0u8; width * height * 4];
-	let (left, top) = (usize::from(frame.left), usize::from(frame.top));
-	let fw = usize::from(frame.width);
-	for (y, row) in frame.buffer.chunks_exact(fw * 4).enumerate() {
-		let cy = top + y;
-		if cy >= height {
-			break;
-		}
-		let take = fw.min(width.saturating_sub(left));
-		let at = (cy * width + left) * 4;
-		canvas[at..at + take * 4].copy_from_slice(&row[..take * 4]);
-	}
-	Some((width, height, canvas))
-}
-
-/// WebP → straight RGBA8.
-fn decode_webp(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
-	let mut decoder = image_webp::WebPDecoder::new(Cursor::new(bytes)).ok()?;
-	let (w, h) = decoder.dimensions();
-	let (width, height) = (w as usize, h as usize);
-	if !within_guard(width, height) {
-		return None;
-	}
-	let mut buffer = vec![0; decoder.output_buffer_size()?];
-	decoder.read_image(&mut buffer).ok()?;
-	let rgba = if decoder.has_alpha() {
-		buffer
-	} else {
-		buffer
-			.as_chunks::<3>()
-			.0
-			.iter()
-			.flat_map(|&[r, g, b]| [r, g, b, 255])
-			.collect()
-	};
-	Some((width, height, rgba))
 }
 
 /// Rasterizes an SVG (or SVGZ) to fit [`PREVIEW_MAX_PX`], keeping its
@@ -618,71 +450,46 @@ fn rasterize_svg(bytes: &[u8]) -> Option<Picture> {
 		reason = "SVG sizes are positive and finite"
 	)]
 	let (width, height) = (w.ceil() as u32, h.ceil() as u32);
-	Some(Picture { kind: ImageKind::Svg, width, height, pw, ph, rgba: pixmap.take() })
+	let pixels = PremulRgba8::vec_from_bytes(pixmap.take());
+	Some(Picture { kind: ImageKind::Svg, width, height, pw, ph, pixels })
 }
 
 /// Box-downsamples premultiplied pixels by the smallest integer factor that
 /// fits [`PREVIEW_MAX_PX`].
-fn downsample(width: usize, height: usize, pixels: Vec<u8>) -> (usize, usize, Vec<u8>) {
+fn downsample(
+	width: usize,
+	height: usize,
+	pixels: Vec<PremulRgba8>,
+) -> (usize, usize, Vec<PremulRgba8>) {
 	let max = PREVIEW_MAX_PX as usize;
 	let factor = width.max(height).div_ceil(max);
 	if factor <= 1 {
 		return (width, height, pixels);
 	}
 	let (pw, ph) = (width.div_ceil(factor), height.div_ceil(factor));
-	let mut out = vec![0u8; pw * ph * 4];
+	let mut out = Vec::with_capacity(pw * ph);
 	for py in 0..ph {
 		for px in 0..pw {
 			let mut sum = [0u32; 4];
 			let mut n = 0u32;
 			for y in py * factor..((py + 1) * factor).min(height) {
 				for x in px * factor..((px + 1) * factor).min(width) {
-					let at = (y * width + x) * 4;
-					for (s, &v) in sum.iter_mut().zip(&pixels[at..at + 4]) {
+					for (s, v) in sum.iter_mut().zip(pixels[y * width + x].0) {
 						*s += u32::from(v);
 					}
 					n += 1;
 				}
 			}
-			let at = (py * pw + px) * 4;
-			for (o, s) in out[at..at + 4].iter_mut().zip(sum) {
-				*o = u8::try_from(s / n.max(1)).unwrap_or(u8::MAX);
-			}
+			out.push(PremulRgba8(sum.map(|s| u8::try_from(s / n.max(1)).unwrap_or(u8::MAX))));
 		}
 	}
 	(pw, ph, out)
 }
 
-/// JFIF (full-range BT.601) YCbCr → opaque RGBA.
-fn ycbcr_to_rgba(y: u8, cb: u8, cr: u8) -> [u8; 4] {
-	let (y, cb, cr) = (f32::from(y), f32::from(cb) - 128.0, f32::from(cr) - 128.0);
-	[
-		to_u8(1.402f32.mul_add(cr, y)),
-		to_u8(0.714_136f32.mul_add(-cr, 0.344_136f32.mul_add(-cb, y))),
-		to_u8(1.772f32.mul_add(cb, y)),
-		255,
-	]
-}
-
-/// A channel value rounded and clamped to `0..=255`.
-#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped to 0..=255")]
-const fn to_u8(value: f32) -> u8 {
-	value.round().clamp(0.0, 255.0) as u8
-}
-
-/// `value * factor / 255`, rounded (Adobe CMYK/YCCK ink scaling).
-#[expect(clippy::cast_possible_truncation, reason = "the quotient is at most 255")]
-const fn scale(value: u8, factor: u8) -> u8 {
-	((value as u16 * factor as u16 + 127) / 255) as u8
-}
-
-/// Straight RGBA → premultiplied (rounded).
-pub const fn premultiply([r, g, b, a]: [u8; 4]) -> [u8; 4] {
-	[scale(r, a), scale(g, a), scale(b, a), a]
-}
-
 #[cfg(test)]
 mod tests {
+	use stencil_color::Rgba8;
+
 	use super::*;
 
 	const OID: &str = "4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393";
@@ -739,24 +546,17 @@ mod tests {
 	#[test]
 	fn content_is_image_binary_or_text() {
 		let mut png = Vec::new();
-		{
-			let mut encoder = png::Encoder::new(&mut png, 2, 1);
-			encoder.set_color(png::ColorType::Rgba);
-			encoder.set_depth(png::BitDepth::Eight);
-			let mut writer = encoder.write_header().unwrap();
-			writer
-				.write_image_data(&[255, 0, 0, 255, 0, 0, 255, 128])
-				.unwrap();
-		}
+		let pixels = [Rgba8([255, 0, 0, 255]), Rgba8([0, 0, 255, 128])];
+		stencil_image::encode_png(2, 1, &pixels, &mut png).unwrap();
 		let Side::Image { picture, size, lfs: None } = classify(&png, "x.dat", None) else {
 			panic!("png decodes by magic regardless of extension");
 		};
 		assert_eq!(
 			(picture.kind, picture.width, picture.height, size),
-			(ImageKind::Png, 2, 1, png.len() as u64)
+			(ImageKind::Raster(Format::Png), 2, 1, png.len() as u64)
 		);
 		// Premultiplied: half-transparent blue.
-		assert_eq!(&picture.rgba[4..], &[0, 0, 128, 128]);
+		assert_eq!(picture.pixels[1], PremulRgba8([0, 0, 128, 128]));
 
 		let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"><rect width="4" height="2" fill="red"/></svg>"#;
 		let Side::Image { picture, .. } = classify(svg, "icon.txt", None) else {
@@ -775,9 +575,10 @@ mod tests {
 
 	#[test]
 	fn large_images_downsample_to_the_preview_bound() {
-		let (w, h, px) = downsample(4100, 10, vec![255; 4100 * 10 * 4]);
+		let white = PremulRgba8([255; 4]);
+		let (w, h, px) = downsample(4100, 10, vec![white; 4100 * 10]);
 		assert_eq!((w, h), (1367, 4));
-		assert_eq!(px.len(), w * h * 4);
-		assert!(px.iter().all(|&v| v == 255));
+		assert_eq!(px.len(), w * h);
+		assert!(px.iter().all(|&v| v == white));
 	}
 }

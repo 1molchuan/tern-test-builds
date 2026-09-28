@@ -56,7 +56,7 @@ impl Avatars {
 				width:  avatar.width,
 				height: avatar.height,
 				format: ImageFormat::Rgba8Premul,
-				bytes:  avatar.rgba.clone(),
+				bytes:  bytemuck::cast_slice(&avatar.pixels).to_vec(),
 			});
 			self.images.borrow_mut().insert(key.clone(), image);
 			if let Some(nodes) = self.nodes.get_mut(&key) {

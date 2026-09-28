@@ -873,7 +873,10 @@ fn section(app: &Kraken, kind: Kind) -> Section {
 /// A stash message without git's `On <branch>: ` prefix, or `WIP on
 /// <branch>: <sha> ` for a stash without a message.
 fn stash_label(message: &str) -> String {
-	let Some((head, rest)) = message.split_once(": ").filter(|(_, rest)| !rest.is_empty()) else {
+	let Some((head, rest)) = message
+		.split_once(": ")
+		.filter(|(_, rest)| !rest.is_empty())
+	else {
 		return message.to_owned();
 	};
 	if head.starts_with("On ") {
@@ -882,7 +885,8 @@ fn stash_label(message: &str) -> String {
 	if !head.starts_with("WIP on ") {
 		return message.to_owned();
 	}
-	rest.split_once(' ')
+	rest
+		.split_once(' ')
 		.filter(|(sha, subject)| {
 			sha.len() >= 7 && sha.bytes().all(|b| b.is_ascii_hexdigit()) && !subject.is_empty()
 		})

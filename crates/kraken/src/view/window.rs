@@ -6,6 +6,7 @@
 //! drag. Shell calls that fail (opening or revealing a file, opening a
 //! link) become error notes.
 
+use stencil_color::Rgb8;
 use stencil_platform::{Event, Host, Size, WindowOptions};
 use stencil_window::{Call, Doc, System, SystemEvent, Wake};
 
@@ -24,7 +25,7 @@ pub fn options() -> WindowOptions {
 		title: String::from("Kraken"),
 		size: Size { width: 1440.0, height: 900.0 },
 		min_size: Size { width: 960.0, height: 600.0 },
-		background: [239.0 / 255.0, 239.0 / 255.0, 236.0 / 255.0, 1.0],
+		background: Rgb8::new(239, 239, 236).into(),
 		titlebar_height: 56.0,
 		traffic_lights_x: 18.0,
 		..WindowOptions::default()

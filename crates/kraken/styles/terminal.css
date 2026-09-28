@@ -6,7 +6,7 @@
 
 /* ---------- header */
 .kt-head{flex:none;height:34px;display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;font-size:12.5px;
-  box-shadow:inset 0 -1px 0 var(--l1);user-select:none}
+  box-shadow:inset 0 -1px 0 var(--l1)}
 .kt-mark{width:20px;height:20px;border-radius:6px;display:grid;place-items:center;flex:none;color:var(--t2);
   background:var(--chip-bg);box-shadow:inset 0 0 0 1px var(--l1)}
 .kt-mark .ico{width:12px;height:12px}

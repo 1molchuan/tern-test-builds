@@ -41,7 +41,9 @@
 
 use stencil_ui::{Event, EventKind, Key};
 
-use super::{Kraken, diff::Zoom, dialog, inspector, menus, notes, palette, peek, prefs, refdrag, travel};
+use super::{
+	Kraken, dialog, diff::Zoom, inspector, menus, notes, palette, peek, prefs, refdrag, travel,
+};
 use crate::{
 	git::{model::Scope, ops::Op},
 	session::repo::{RowAction, Travel},

@@ -4,6 +4,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use stencil_color::{Rgb8, Rgba};
 use stencil_ui::{Event, PaintCx, PointerButton, ScrollBehavior, gfx};
 
 use super::{
@@ -49,7 +50,7 @@ pub fn install(app: &mut Kraken) {
 
 /// A colour from 8-bit channels and alpha.
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> gfx::Paint {
-	gfx::Paint::Solid(gfx::Color::rgba8(r, g, b, a))
+	gfx::Paint::Solid(Rgba::from(Rgb8::new(r, g, b)).with_alpha(a))
 }
 
 /// Paints the rail.

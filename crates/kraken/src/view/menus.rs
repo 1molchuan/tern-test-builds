@@ -92,9 +92,8 @@ pub fn press(app: &mut Kraken, target: NodeId) {
 	let Some(root) = app.menus.root() else {
 		return;
 	};
-	let within = |app: &Kraken, node: NodeId| {
-		target == node || app.ui.ancestors(target).any(|a| a == node)
-	};
+	let within =
+		|app: &Kraken, node: NodeId| target == node || app.ui.ancestors(target).any(|a| a == node);
 	if !app.ui.contains(root) || within(app, root) {
 		return;
 	}

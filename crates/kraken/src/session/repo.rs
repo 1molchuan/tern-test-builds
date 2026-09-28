@@ -1095,7 +1095,9 @@ impl RepoSession {
 	pub fn travel(&mut self, way: Travel) -> bool {
 		let here = self.place();
 		let (mut from, mut to) = match way {
-			Travel::Back => (std::mem::take(&mut self.nav.back), std::mem::take(&mut self.nav.forward)),
+			Travel::Back => {
+				(std::mem::take(&mut self.nav.back), std::mem::take(&mut self.nav.forward))
+			},
 			Travel::Forward => {
 				(std::mem::take(&mut self.nav.forward), std::mem::take(&mut self.nav.back))
 			},
