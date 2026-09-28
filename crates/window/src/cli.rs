@@ -273,7 +273,12 @@ fn joined_opens(args: Vec<String>) -> Vec<String> {
 	let url = stencil_platform::OPEN_URL_FLAG;
 	let file = stencil_platform::OPEN_FILE_FLAG;
 	args.extend(launch.urls.into_iter().map(|u| format!("{url}={u}")));
-	args.extend(launch.files.into_iter().map(|f| format!("{file}={}", f.display())));
+	args.extend(
+		launch
+			.files
+			.into_iter()
+			.map(|f| format!("{file}={}", f.display())),
+	);
 	args
 }
 
@@ -285,7 +290,11 @@ fn describe(associations: &Associations) -> String {
 		lines.push(format!("  {}:// ({})", scheme.scheme, scheme.name));
 	}
 	for kind in &associations.file_types {
-		let extensions: Vec<String> = kind.extensions.iter().map(|ext| format!(".{ext}")).collect();
+		let extensions: Vec<String> = kind
+			.extensions
+			.iter()
+			.map(|ext| format!(".{ext}"))
+			.collect();
 		lines.push(format!("  {} ({})", extensions.join(" "), kind.name));
 	}
 	lines.join("\n")
@@ -312,11 +321,25 @@ fn associate<A: App>(register: bool, args: &[String]) -> Result<ExitCode, Usage>
 	if let Err(err) = result {
 		return Ok(fail::<A>(format!("{verb}: {err}")));
 	}
-	let done = if register { "registered" } else { "unregistered" };
-	println!("{}: {done} {} ({}) for this user:\n{}", A::NAME, app.name, app.id, describe(associations));
+	let done = if register {
+		"registered"
+	} else {
+		"unregistered"
+	};
+	println!(
+		"{}: {done} {} ({}) for this user:\n{}",
+		A::NAME,
+		app.name,
+		app.id,
+		describe(associations)
+	);
 	for scheme in &associations.schemes {
 		let default = stencil_platform::is_default_for_scheme(app, &scheme.scheme);
-		let answer = if default { "this app" } else { "another app (or none)" };
+		let answer = if default {
+			"this app"
+		} else {
+			"another app (or none)"
+		};
 		println!("  default handler of {}://: {answer}", scheme.scheme);
 	}
 	Ok(ExitCode::SUCCESS)
@@ -328,7 +351,10 @@ fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	let mut version = env!("CARGO_PKG_VERSION").to_owned();
 	let mut it = args.into_iter();
 	while let Some(arg) = it.next() {
-		let mut value = |flag: &str| it.next().ok_or_else(|| Usage(format!("{flag} needs a value")));
+		let mut value = |flag: &str| {
+			it.next()
+				.ok_or_else(|| Usage(format!("{flag} needs a value")))
+		};
 		match arg.as_str() {
 			"--out" => out = PathBuf::from(value("--out")?),
 			"--version" => version = value("--version")?,

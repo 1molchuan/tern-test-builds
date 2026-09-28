@@ -92,7 +92,7 @@ pub fn host_drag_image(image: &DragImage) -> (platform::Image, platform::Point) 
 		width:    image.width,
 		height:   image.height,
 		scale:    f64::from(image.scale),
-		rgba:     image.rgba.clone(),
+		pixels:   image.pixels.clone(),
 		template: false,
 	};
 	(bitmap, platform::Point { x: f64::from(x), y: f64::from(y) })

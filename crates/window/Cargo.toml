@@ -10,6 +10,7 @@ authors.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+stencil-color.workspace = true
 stencil-icons.workspace = true
 stencil-kit.workspace = true
 stencil-macros.workspace = true

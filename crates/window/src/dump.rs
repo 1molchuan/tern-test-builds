@@ -12,6 +12,7 @@ use serde_json::{Value as Json, json};
 use stencil_ui::a11y::{self, accesskit};
 use stencil_ui::{
 	ComputedStyle, Document, NodeId, NodeKind, ScrollBlock,
+	color::{Rgba, Rgba8},
 	css::{self, FontFamily, GenericFamily, Keyword, Property, Value},
 	paint,
 };
@@ -138,12 +139,12 @@ fn num(v: f32) -> String {
 }
 
 /// `rgb(r, g, b)` / `rgba(r, g, b, a)`.
-fn color(c: css::Color) -> String {
-	let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-	if c.a >= 1.0 {
-		format!("rgb({}, {}, {})", ch(c.r), ch(c.g), ch(c.b))
+fn color(c: Rgba) -> String {
+	let Rgba8([r, g, b, _]) = c.to_rgba8();
+	if c.a() >= 1.0 {
+		format!("rgb({r}, {g}, {b})")
 	} else {
-		format!("rgba({}, {}, {}, {})", ch(c.r), ch(c.g), ch(c.b), num(c.a))
+		format!("rgba({r}, {g}, {b}, {})", num(c.a()))
 	}
 }
 
@@ -594,11 +595,7 @@ fn tree_element(doc: &mut Document, node: NodeId, deep: bool) -> Json {
 	}
 	if is_field(doc, node) {
 		map.insert(String::from("value"), json!(doc.input_value(node)));
-		let misspelled: Vec<String> = doc
-			.misspellings(node)
-			.into_iter()
-			.map(|m| m.word)
-			.collect();
+		let misspelled: Vec<String> = doc.misspellings(node).into_iter().map(|m| m.word).collect();
 		if !misspelled.is_empty() {
 			map.insert(String::from("misspelled"), json!(misspelled));
 		}

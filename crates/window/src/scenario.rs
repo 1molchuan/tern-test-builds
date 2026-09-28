@@ -85,16 +85,16 @@
 //!     `--open-url` / `--open-file` requests arrive as their own events).
 //!   - `power suspend|resume|lock|unlock`: a power or session change.
 //!   - `share-finish [SERVICE|cancel]`: the share UI
-//!     ([`System::share`](crate::System::share)) closes having shared
-//!     through `SERVICE` (default `cancel`: nothing shared); fails when none
-//!     is shown. Headless only: a live window's share UI is native.
+//!     ([`System::share`](crate::System::share)) closes having shared through
+//!     `SERVICE` (default `cancel`: nothing shared); fails when none is shown.
+//!     Headless only: a live window's share UI is native.
 //! - `spelling [WORD[=GUESS,…]…]`: the target document's text fields are
 //!   spell-checked against a deterministic dictionary in which exactly the
-//!   `WORD`s are misspelled (case-insensitively; `GUESS`es are the
-//!   replacement suggestions its text-field menu offers); `spelling` alone
-//!   marks nothing, `spelling off` turns spell checking off. Headless
-//!   sessions start with the empty dictionary; a live window swaps its
-//!   platform checker for the dictionary.
+//!   `WORD`s are misspelled (case-insensitively; `GUESS`es are the replacement
+//!   suggestions its text-field menu offers); `spelling` alone marks nothing,
+//!   `spelling off` turns spell checking off. Headless sessions start with the
+//!   empty dictionary; a live window swaps its platform checker for the
+//!   dictionary.
 
 use std::{fmt, path::PathBuf};
 
@@ -1808,7 +1808,8 @@ mod tests {
 		           1 checked\ndialog 2 button 0\nnotification-click build done\nnotification-click \
 		           \"id 2\"\nglobal-shortcut CmdOrCtrl+Shift+K\nopen-files /a.txt /b.txt\nopen-url \
 		           kraken://open?repo=x\nsecond-instance --repo \"\" /tmp\nsecond-instance\npower \
-		           lock\nshare-finish com.apple.share.Mail.compose\nshare-finish cancel\nshare-finish\n";
+		           lock\nshare-finish com.apple.share.Mail.compose\nshare-finish \
+		           cancel\nshare-finish\n";
 		let cmds: Vec<_> = parse::<Run>(src, "s.txt")
 			.unwrap()
 			.into_iter()
@@ -1860,6 +1861,9 @@ mod tests {
 		);
 		assert_eq!(line("power nap"), "power: expected suspend|resume|lock|unlock, got \"nap\"");
 		assert_eq!(line("open-files"), "open-files: expected PATH...");
-		assert_eq!(line("share-finish a b"), "share-finish: expected [SERVICE|cancel], got 2 argument(s)");
+		assert_eq!(
+			line("share-finish a b"),
+			"share-finish: expected [SERVICE|cancel], got 2 argument(s)"
+		);
 	}
 }

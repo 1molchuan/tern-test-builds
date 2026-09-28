@@ -5,19 +5,19 @@
 //! ([`Document::take_spell_requests`]); the drivers check them:
 //!
 //! - A window installs the platform's checker (`NSSpellChecker`,
-//!   `ISpellChecker`; see [`stencil_platform::spelling`]) when it attaches
-//!   and checks on a worker thread: debounced, latest text only per field,
-//!   results applied on the UI thread through the driver's wake (dropped when
-//!   the field's text changed meanwhile). A [`Doc`] turns it off from
+//!   `ISpellChecker`; see [`stencil_platform::spelling`]) when it attaches and
+//!   checks on a worker thread: debounced, latest text only per field, results
+//!   applied on the UI thread through the driver's wake (dropped when the
+//!   field's text changed meanwhile). A [`Doc`] turns it off from
 //!   [`Doc::attached`] with
 //!   [`set_spell_checker(None)`](Document::set_spell_checker). The web has no
 //!   spelling service a canvas can reach, so web windows check nothing.
 //! - A headless session checks synchronously after every update against a
 //!   deterministic dictionary that scenarios set, so shots are stable: every
-//!   word is spelled right until `spelling WORD…` marks `WORD`s as
-//!   misspelled (`WORD=GUESS,GUESS` also gives its replacement guesses), and
-//!   `spelling off` turns checking off. Over `--control`, the same command
-//!   swaps a live window's checker for such a dictionary.
+//!   word is spelled right until `spelling WORD…` marks `WORD`s as misspelled
+//!   (`WORD=GUESS,GUESS` also gives its replacement guesses), and `spelling
+//!   off` turns checking off. Over `--control`, the same command swaps a live
+//!   window's checker for such a dictionary.
 //!
 //! The control protocol's `tree` shows the misspelled words a field marks as
 //! its `misspelled` list.
@@ -594,14 +594,20 @@ mod tests {
 
 		// Right-click the first word: its top-left is inside the border and
 		// padding (3 px) at the first line.
-		let [x, y] = [area["rect"][0].as_f64().unwrap() + 8.0, area["rect"][1].as_f64().unwrap() + 8.0];
+		let [x, y] =
+			[area["rect"][0].as_f64().unwrap() + 8.0, area["rect"][1].as_f64().unwrap() + 8.0];
 		run(&format!("click {x} {y} right"));
 		let popup = run("menus").expect("json")["popup"]["items"].clone();
 		let ids: Vec<&str> = popup
 			.as_array()
 			.expect("rows")
 			.iter()
-			.map(|row| row["id"].as_str().or_else(|| row["role"].as_str()).unwrap_or("-"))
+			.map(|row| {
+				row["id"]
+					.as_str()
+					.or_else(|| row["role"].as_str())
+					.unwrap_or("-")
+			})
 			.collect();
 		assert_eq!(&ids[..5], [
 			"stencil.spelling.guess.0",

@@ -17,16 +17,16 @@
 //!   and associations ([`App::ASSOCIATIONS`]) before anything else, and takes
 //!   `--open-url` / `--open-file` out of the launch's arguments (and of a
 //!   single-instance app's forwarded second launches), delivering them as
-//!   [`SystemEvent::OpenUrl`] / [`SystemEvent::OpenFiles`] once the document
-//!   is attached.
+//!   [`SystemEvent::OpenUrl`] / [`SystemEvent::OpenFiles`] once the document is
+//!   attached.
 //! - [`Menus`] are a document's native menus (Electron's application and window
 //!   menus, context menus, Dock menu and tray): the app keeps them in its
 //!   document and changes them from any handler; [`DocWindow`] installs them in
 //!   the window, and chosen items arrive at [`Doc::menu_action`] on every
 //!   driver (headless through the scenario `menu` command).
 //! - Tooltips are in-app: the document decides when the hovered element's
-//!   `title` shows ([`InputState::tooltip`]), and every driver draws it with
-//!   a [`stencil_kit::TooltipLayer`] per document after each update (a glass
+//!   `title` shows ([`InputState::tooltip`]), and every driver draws it with a
+//!   [`stencil_kit::TooltipLayer`] per document after each update (a glass
 //!   overlay styled by kit's `tooltip.css`, shortcuts as keycaps); timing is
 //!   the document's, so headless `hover SEL` + `wait 700` shows it.
 //! - Touch, pen and trackpad gestures: every pointer event carries its pointer
@@ -64,12 +64,12 @@
 //!   failed calls) arrive at [`Doc::system_event`] on every driver. It also
 //!   shows the system share UI ([`System::share`], Electron's `ShareMenu`;
 //!   [`MenuItem::Share`] rows do it from menus) and registers the app's URL
-//!   schemes and file types ([`System::register_associations`], answered from
-//!   a worker thread). Headless sessions record every request (`ctl system`)
-//!   and answer them deterministically through scenario commands (`dialog
-//!   open /a`, `dialog button 1 checked`, `notification-click ID`,
-//!   `global-shortcut ACCEL`, `open-files`, `power lock`, `share-finish
-//!   SERVICE`, …); registration there only flips the recorded state.
+//!   schemes and file types ([`System::register_associations`], answered from a
+//!   worker thread). Headless sessions record every request (`ctl system`) and
+//!   answer them deterministically through scenario commands (`dialog open /a`,
+//!   `dialog button 1 checked`, `notification-click ID`, `global-shortcut
+//!   ACCEL`, `open-files`, `power lock`, `share-finish SERVICE`, …);
+//!   registration there only flips the recorded state.
 //! - [`Secrets`] ([`secrets()`]) is the app's secure storage (Electron's
 //!   `safeStorage` and keychain secrets), for handlers and workers: the
 //!   system's store under the app id in a window, a fresh in-memory store per
@@ -78,9 +78,9 @@
 //!   install the platform checker ([`stencil_platform::spelling`]) and check
 //!   the fields [`stencil_ui`] queues on a worker thread (debounced, latest
 //!   text per field, stale results dropped); headless sessions check
-//!   synchronously against a deterministic dictionary the scenario's
-//!   `spelling WORD[=GUESS,…]…` / `spelling off` sets, and `ctl tree` lists a
-//!   field's `misspelled` words. [`text_field_menu`] opens the Electron-style
+//!   synchronously against a deterministic dictionary the scenario's `spelling
+//!   WORD[=GUESS,…]…` / `spelling off` sets, and `ctl tree` lists a field's
+//!   `misspelled` words. [`text_field_menu`] opens the Electron-style
 //!   text-field context menu (guesses, `Learn Spelling`, `Ignore Spelling`,
 //!   edit roles) and [`text_field_action`] handles its rows from
 //!   [`Doc::menu_action`].
@@ -176,12 +176,12 @@ mod menus;
 #[cfg(not(target_arch = "wasm32"))]
 mod pane;
 pub mod perf;
-mod secrets;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scenario;
-mod spelling;
+mod secrets;
 #[cfg(not(target_arch = "wasm32"))]
 mod session;
+mod spelling;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod synth;
 mod system;
@@ -193,16 +193,16 @@ use std::sync::Arc;
 pub use app::{App, CommandError, Companion, Mode, Settle};
 pub use convert::{cursor, edit_command, key, modifiers, scroll_phase, translate};
 pub use menus::{Menus, icon_image};
-pub use spelling::{text_field_action, text_field_menu};
 #[cfg(not(target_arch = "wasm32"))]
 pub use pane::Pane;
+pub use secrets::{Secrets, secrets};
 pub use serde_json::Value as Json;
 #[cfg(not(target_arch = "wasm32"))]
 pub use session::{Session, Viewport};
+pub use spelling::{text_field_action, text_field_menu};
 #[cfg(not(target_arch = "wasm32"))]
 pub use stencil_macros::app;
 use stencil_platform::{self as platform, Event, Host};
-pub use secrets::{Secrets, secrets};
 pub use stencil_platform::{
 	AccelMods, Accelerator, Action, AppIdentity, Associations, Check, ClipboardData, Contents,
 	DialogId, DialogResult, Display, FileFilter, FileRole, FileType, HostError, Image, KeepAwake,
@@ -210,7 +210,7 @@ pub use stencil_platform::{
 	Rect, Role, RoleItem, SaveDialog, ShareData, ShareMenu, Submenu, SubmenuKind, Tray, UrlScheme,
 	WindowOptions,
 };
-use stencil_ui::{HasUi, Ui, gfx, input::InputState, paint};
+use stencil_ui::{HasUi, Ui, color::Rgba, input::InputState, paint};
 pub use system::{Call, System, SystemEvent, associations, set_associations};
 pub use window::DocWindow;
 #[cfg(target_os = "macos")]
@@ -261,7 +261,7 @@ pub trait Doc: HasUi + 'static {
 
 	/// The color behind the document: its canvas background (CSS root
 	/// background propagation). Opaque drivers composite it over white.
-	fn background(&mut self) -> gfx::Color {
+	fn background(&mut self) -> Rgba {
 		paint::canvas_color(self.ui())
 	}
 
@@ -327,13 +327,13 @@ pub fn update<D: Doc>(doc: &mut D, now_ms: f64) -> bool {
 
 /// `background` composited for an opaque surface: over white, unless the
 /// surface is `transparent`.
-pub fn clear_color(background: gfx::Color, transparent: bool) -> gfx::Color {
+pub fn clear_color(background: Rgba, transparent: bool) -> Rgba {
 	if transparent {
 		return background;
 	}
-	let c = background;
-	let over_white = |v: f32| v * c.a + (1.0 - c.a);
-	gfx::Color::new(over_white(c.r), over_white(c.g), over_white(c.b), 1.0)
+	let Rgba([r, g, b, a]) = background;
+	let over_white = |v: f32| v.mul_add(a, 1.0 - a);
+	Rgba::new(over_white(r), over_white(g), over_white(b), 1.0)
 }
 
 /// Host-side state last pushed from a document, to skip redundant calls.

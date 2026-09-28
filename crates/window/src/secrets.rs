@@ -175,15 +175,13 @@ impl Secrets {
 /// session's on its thread, else the process's (the system's in a window
 /// and on the web, an in-memory one otherwise).
 pub fn secrets() -> Secrets {
-	SESSION
-		.with_borrow(Clone::clone)
-		.unwrap_or_else(|| {
-			if PLATFORM.load(Ordering::Relaxed) {
-				Secrets::platform()
-			} else {
-				MEMORY.clone()
-			}
-		})
+	SESSION.with_borrow(Clone::clone).unwrap_or_else(|| {
+		if PLATFORM.load(Ordering::Relaxed) {
+			Secrets::platform()
+		} else {
+			MEMORY.clone()
+		}
+	})
 }
 
 /// Window mode: the process's store becomes the system's. Called by the

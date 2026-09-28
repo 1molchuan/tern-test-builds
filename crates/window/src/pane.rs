@@ -2,7 +2,7 @@
 //! an app's documents of different types side by side, plus the offscreen
 //! capture every driver's `shot` uses.
 
-use stencil_ui::{Document, InputEvent, Ui, a11y::accesskit::ActionRequest, gfx};
+use stencil_ui::{Document, InputEvent, Ui, a11y::accesskit::ActionRequest, color::Rgba, gfx};
 
 use crate::{Doc, Menus, System, SystemEvent, Wake, clear_color};
 
@@ -26,7 +26,7 @@ pub trait Pane {
 	/// [`Doc::appearance`].
 	fn appearance(&mut self, dark: bool);
 	/// [`Doc::background`].
-	fn background(&mut self) -> gfx::Color;
+	fn background(&mut self) -> Rgba;
 	/// Document time (ms) of the earliest pending timer.
 	fn next_timer_due(&mut self) -> Option<f64>;
 	/// [`Doc::menus`].
@@ -76,7 +76,7 @@ impl<D: Doc> Pane for D {
 		Doc::appearance(self, dark);
 	}
 
-	fn background(&mut self) -> gfx::Color {
+	fn background(&mut self) -> Rgba {
 		Doc::background(self)
 	}
 
@@ -106,9 +106,9 @@ impl<D: Doc> Pane for D {
 }
 
 /// Renders `pane` offscreen at its viewport's device size as a window
-/// showing it idle would: waits for the diagram rasters worker threads are
-/// drawing, paints again while layers settle, hides the text caret (like
-/// Playwright's `caret: "hide"`).
+/// showing it idle would: waits for the code highlighting and diagram
+/// rasters worker threads are producing, paints again while layers settle,
+/// hides the text caret (like Playwright's `caret: "hide"`).
 pub fn capture(
 	pane: &mut dyn Pane,
 	gpu: &gfx::Gpu,
@@ -116,6 +116,10 @@ pub fn capture(
 	transparent: bool,
 ) -> gfx::Image {
 	let clear = clear_color(pane.background(), transparent);
+	while stencil_kit::highlight::settle() {
+		let now = pane.doc().now;
+		pane.update(now);
+	}
 	let doc = pane.doc();
 	doc.flush();
 	doc.set_caret_hidden(true);

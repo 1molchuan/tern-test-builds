@@ -8,9 +8,9 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
 use stencil_icons::Icon;
-use stencil_platform::{Host, Image, Menu, Point, Tray};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_platform::{Action, Check, MenuItem, Role, Submenu, SubmenuKind};
+use stencil_platform::{Host, Image, Menu, Point, Tray};
 use stencil_ui::{Document, InputEvent, Modifiers};
 
 /// The menus a document shows through its window: its menu bar, Dock menu
@@ -27,19 +27,19 @@ use stencil_ui::{Document, InputEvent, Modifiers};
 #[derive(Debug, Default)]
 pub struct Menus {
 	/// The window's menu bar.
-	bar:     Option<Menu>,
+	bar:                   Option<Menu>,
 	/// The Dock icon's menu.
-	dock:    Option<Menu>,
+	dock:                  Option<Menu>,
 	/// The tray icon.
-	tray:    Option<Tray>,
+	tray:                  Option<Tray>,
 	/// What changed since the last push.
-	dirty:   Dirty,
+	dirty:                 Dirty,
 	/// A context menu to show at the next push.
-	pending: Option<Popup>,
+	pending:               Option<Popup>,
 	/// Close the open context menu at the next push.
-	close:   bool,
+	close:                 bool,
 	/// The context menu shown, until the host reports it closed.
-	open:    Option<Popup>,
+	open:                  Option<Popup>,
 	/// The misspelled word the last [`crate::text_field_menu`] was opened
 	/// over, until one of its rows is chosen.
 	pub(crate) text_field: Option<crate::spelling::FieldMenu>,
@@ -335,7 +335,7 @@ pub fn icon_image(icon: Icon, points: f32) -> Image {
 		width:    size[0],
 		height:   size[1],
 		scale:    f64::from(SCALE),
-		rgba:     Arc::from(icon.mask(size)),
+		pixels:   Arc::from(icon.mask(size)),
 		template: true,
 	}
 }

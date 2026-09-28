@@ -84,7 +84,8 @@ pub trait App: Doc + Sized {
 	/// The name shown to people (`Kraken`): bundle and registry names.
 	const DISPLAY_NAME: &'static str = Self::NAME;
 	/// The URL schemes and file types the app handles: registered by
-	/// `<app> register` and [`System::register_associations`](crate::System::register_associations),
+	/// `<app> register` and
+	/// [`System::register_associations`](crate::System::register_associations),
 	/// packaged by `<app> bundle`; opening one reaches the app as
 	/// [`SystemEvent::OpenUrl`](crate::SystemEvent::OpenUrl) /
 	/// [`SystemEvent::OpenFiles`](crate::SystemEvent::OpenFiles). None by
@@ -135,7 +136,13 @@ pub trait App: Doc + Sized {
 			|| {
 				let name: String = Self::NAME
 					.chars()
-					.map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' { ch } else { '-' })
+					.map(|ch| {
+						if ch.is_ascii_alphanumeric() || ch == '-' {
+							ch
+						} else {
+							'-'
+						}
+					})
 					.collect();
 				format!("so.stencil.{name}")
 			},

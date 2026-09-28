@@ -726,7 +726,11 @@ impl<A: App> Session<A> {
 				}
 			},
 			Op::ShareFinish(service) => {
-				if !self.target().system().is_some_and(|system| system.sharing()) {
+				if !self
+					.target()
+					.system()
+					.is_some_and(|system| system.sharing())
+				{
 					return Err("share-finish: no share UI is shown".to_owned());
 				}
 				self.system_event(self.target, &SystemEvent::ShareFinished(service.clone()));
@@ -1215,8 +1219,8 @@ impl<A: App> Session<A> {
 	}
 
 	/// `stats`: clocks, frame count, the target document's size, viewport,
-	/// pointer, cursor, what keeps frames coming, its drag out of the window, phase
-	/// timings.
+	/// pointer, cursor, what keeps frames coming, its drag out of the window,
+	/// phase timings.
 	fn stats(&mut self) -> Value {
 		let slot = &self.slots[self.target];
 		let (name, viewport, pointer) = (slot.name, slot.viewport, slot.pointer);
@@ -1817,7 +1821,9 @@ mod tests {
 				app.system.is_default_for_scheme("launcher");
 			});
 			ui.on(keep, EventKind::Click, |app: &mut Self, _| {
-				app.secrets.set("token", b"s3cret").expect("the headless store takes it");
+				app.secrets
+					.set("token", b"s3cret")
+					.expect("the headless store takes it");
 			});
 			Ok(Self {
 				ui,
@@ -1976,6 +1982,63 @@ mod tests {
 		let caps = dump::query(doc, ".tooltip .kbd").expect("selector");
 		assert!(caps.iter().all(|&c| doc.ancestors(c).any(|a| a == tip)));
 		Some(caps.iter().map(|&c| doc.text_content(c)).collect())
+	}
+
+	/// A kit chrome label over a kit content region (`.xp-scroll`).
+	struct Copyable {
+		/// The UI.
+		ui: Ui<Self>,
+	}
+
+	impl HasUi for Copyable {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl Doc for Copyable {}
+
+	impl App for Copyable {
+		type World = NoWorld<Self>;
+
+		const NAME: &'static str = "copyable";
+
+		fn window() -> platform::WindowOptions {
+			platform::WindowOptions::default()
+		}
+
+		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
+			let mut ui = Ui::new();
+			stencil_kit::install(&mut ui);
+			let body = ui.body();
+			for (class, top) in [("nav-row", 20), ("xp-scroll", 80)] {
+				let el = ui.create(stencil_ui::Tag::Div);
+				ui.add_class(el, class);
+				let style = format!("position:absolute;left:20px;top:{top}px;width:300px;height:30px");
+				ui.set_style(el, style.as_str());
+				ui.append_text(el, "Some words to copy");
+				ui.append(body, el);
+			}
+			Ok(Self { ui })
+		}
+	}
+
+	#[test]
+	fn chrome_text_does_not_select_but_content_regions_do() {
+		let mut session = Session::<Copyable>::new(Vec::new()).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 200.0, scale: 1.0 };
+		session
+			.open("copy", PathBuf::new(), viewport, false, "")
+			.expect("boots");
+		let drag = |session: &mut Session<Copyable>, y: u32| {
+			for line in [format!("down 24 {y}"), format!("move 200 {y}"), format!("up 200 {y}")] {
+				session.control(&line).0.expect(&line);
+			}
+			let doc: &stencil_ui::Document = session.app().ui();
+			stencil_ui::input::selection_text(doc)
+		};
+		assert_eq!(drag(&mut session, 34), "", "a label drag selects nothing");
+		assert!(!drag(&mut session, 94).is_empty(), "a content drag selects its text");
 	}
 
 	#[test]

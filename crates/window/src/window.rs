@@ -6,11 +6,11 @@ use std::rc::Rc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
+use stencil_kit::TooltipLayer;
 use stencil_platform::{
 	App as PlatformApp, Chrome, EditCommand, Event, FrameTime, Host, MouseButton, Size,
 	WindowOptions,
 };
-use stencil_kit::TooltipLayer;
 use stencil_ui::{
 	InputEvent, PointerButton, Ui,
 	gfx::{Gpu, Renderer, Surface},

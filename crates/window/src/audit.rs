@@ -25,8 +25,7 @@ use stencil_ui::{
 };
 
 use crate::{
-	App, Session,
-	dump,
+	App, Session, dump,
 	session::{SizeOverride, run_file_observed},
 };
 
@@ -110,12 +109,11 @@ pub fn audit(doc: &mut Document) -> Vec<Finding> {
 		if !interactive(role) {
 			continue;
 		}
-		let Some(el) = a11y::element(doc, id) else { continue };
-		let finding = |problem| Finding {
-			problem,
-			role: format!("{role:?}"),
-			path: dump::paths(doc, el).0,
+		let Some(el) = a11y::element(doc, id) else {
+			continue;
 		};
+		let finding =
+			|problem| Finding { problem, role: format!("{role:?}"), path: dump::paths(doc, el).0 };
 		if node.label().is_none_or(|l| l.trim().is_empty()) {
 			out.push(finding(Problem::Unnamed));
 		}

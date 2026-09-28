@@ -6,12 +6,12 @@
 //! by the drivers; [`SystemEvent`]s are what comes back
 //! ([`Doc::system_event`](crate::Doc::system_event)).
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::{collections::VecDeque, fs, sync::Arc};
 use std::{
 	path::{Path, PathBuf},
 	sync::OnceLock,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use std::{collections::VecDeque, fs, sync::Arc};
 
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::Mutex;
@@ -141,9 +141,9 @@ pub enum SystemEvent {
 	GlobalShortcut(Accelerator),
 	/// The system slept, woke, locked or unlocked.
 	Power(PowerEvent),
-	/// The system accent color changed (sRGB `[r, g, b, a]`;
-	/// [`System::accent_color`] has it too).
-	AccentColor([f64; 4]),
+	/// The system accent color changed ([`System::accent_color`] has it
+	/// too).
+	AccentColor(stencil_color::Rgba),
 	/// Displays were connected, removed, rearranged or rescaled
 	/// ([`System::displays`] has the new set).
 	DisplaysChanged,
@@ -337,7 +337,7 @@ pub struct System {
 	/// A clear of the recent documents is the last recent-documents request.
 	cleared:      bool,
 	/// The system accent color at attach or its last change.
-	accent:       Option<[f64; 4]>,
+	accent:       Option<stencil_color::Rgba>,
 	/// The displays at attach or their last change.
 	displays:     Vec<Display>,
 	/// The share UI shown (what it shares, its anchor), until it finishes.
@@ -489,7 +489,9 @@ impl System {
 	pub fn is_default_for_scheme(&mut self, scheme: &str) {
 		#[cfg(not(target_arch = "wasm32"))]
 		self.record(json!({ "op": "is-default-for-scheme", "scheme": scheme }));
-		self.queue.push(Request::Associations(AssocJob::IsDefault(scheme.to_owned())));
+		self
+			.queue
+			.push(Request::Associations(AssocJob::IsDefault(scheme.to_owned())));
 	}
 
 	/// Removes the notification `id` (posted or delivered).
@@ -602,10 +604,9 @@ impl System {
 		self.dirty |= self.want.shortcuts.len() != before;
 	}
 
-	/// The system accent color (sRGB `[r, g, b, a]`) when the window
-	/// attached or it last changed; `None` headless and where the platform
-	/// has none.
-	pub const fn accent_color(&self) -> Option<[f64; 4]> {
+	/// The system accent color when the window attached or it last
+	/// changed; `None` headless and where the platform has none.
+	pub const fn accent_color(&self) -> Option<stencil_color::Rgba> {
 		self.accent
 	}
 
@@ -671,7 +672,9 @@ impl System {
 				Request::Share(data, anchor) => {
 					if let Err(error) = host.share(&data, anchor) {
 						self.sharing = None;
-						self.events.push(SystemEvent::Failed { call: Call::Share(data), error });
+						self
+							.events
+							.push(SystemEvent::Failed { call: Call::Share(data), error });
 					}
 				},
 				Request::Associations(job) => self.spawn(host, job),
@@ -911,7 +914,7 @@ impl System {
 				KeepAwake::System => "system",
 				KeepAwake::Display => "display",
 			}),
-			"accent": self.accent,
+			"accent": self.accent.map(|color| color.to_rgba8().to_string()),
 			"displays": self.displays.iter().map(display_json).collect::<Vec<_>>(),
 			"share": share,
 			"associations": {
