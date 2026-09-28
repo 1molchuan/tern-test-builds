@@ -21,6 +21,7 @@ use merman::{
 	Engine, MermaidConfig, OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest,
 	svg::{SvgEnvironment, SvgPipeline, SvgRenderOptions},
 };
+use stencil_color::PremulRgba8;
 use usvg::{
 	fontdb::{self, FaceInfo, Language},
 	roxmltree::{self, Node},
@@ -254,11 +255,11 @@ impl Fonts {
 #[derive(Clone, Debug)]
 pub struct Raster {
 	/// Width in pixels.
-	pub width:       u32,
+	pub width:  u32,
 	/// Height in pixels.
-	pub height:      u32,
-	/// Row-major premultiplied RGBA8, `width * height * 4` bytes.
-	pub rgba_premul: Vec<u8>,
+	pub height: u32,
+	/// Row-major premultiplied pixels, `width * height` of them.
+	pub pixels: Vec<PremulRgba8>,
 }
 
 /// Renders mermaid `source` to SVG the way the page's `Mmd.render` does for
@@ -322,7 +323,7 @@ impl Parsed {
 			scale * self.height / size.height(),
 		);
 		resvg::render(&self.tree, transform, &mut pixmap.as_mut());
-		Ok(Raster { width, height, rgba_premul: pixmap.take() })
+		Ok(Raster { width, height, pixels: PremulRgba8::vec_from_bytes(pixmap.take()) })
 	}
 }
 

@@ -54,23 +54,17 @@ fn every_fixture_renders_and_rasterizes_in_both_themes() {
 			}
 			match Parsed::new(&diagram, &fonts).and_then(|parsed| parsed.rasterize(2.0)) {
 				Ok(raster) => {
-					let expected = raster.width as usize * raster.height as usize * 4;
-					if raster.width == 0 || raster.height == 0 || raster.rgba_premul.len() != expected {
+					let expected = raster.width as usize * raster.height as usize;
+					if raster.width == 0 || raster.height == 0 || raster.pixels.len() != expected {
 						failures.push(format!(
-							"{label}: raster {}x{} with {} bytes",
+							"{label}: raster {}x{} with {} pixels",
 							raster.width,
 							raster.height,
-							raster.rgba_premul.len()
+							raster.pixels.len()
 						));
-					} else if raster
-						.rgba_premul
-						.as_chunks::<4>()
-						.0
-						.iter()
-						.all(|px| px[3] == 0)
-					{
+					} else if raster.pixels.iter().all(|px| px.0[3] == 0) {
 						failures.push(format!("{label}: raster is fully transparent"));
-					} else if raster.rgba_premul[3] != 0 {
+					} else if raster.pixels[0].0[3] != 0 {
 						// The page's card shows through outside the diagram's shapes.
 						failures.push(format!("{label}: background is not transparent"));
 					}

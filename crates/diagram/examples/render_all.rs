@@ -55,22 +55,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Writes `raster` as an 8-bit RGBA PNG, un-premultiplying alpha.
-fn write_png(path: &Path, raster: &Raster) -> Result<(), Box<dyn std::error::Error>> {
-	let mut rgba = raster.rgba_premul.clone();
-	for px in rgba.as_chunks_mut::<4>().0 {
-		let alpha = u16::from(px[3]);
-		if alpha != 0 && alpha != 255 {
-			for channel in &mut px[..3] {
-				*channel = ((u16::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
-			}
-		}
-	}
-	let mut encoder =
-		png::Encoder::new(BufWriter::new(File::create(path)?), raster.width, raster.height);
-	encoder.set_color(png::ColorType::Rgba);
-	encoder.set_depth(png::BitDepth::Eight);
-	let mut writer = encoder.write_header()?;
-	writer.write_image_data(&rgba)?;
-	writer.finish()?;
-	Ok(())
+fn write_png(path: &Path, raster: &Raster) -> std::io::Result<()> {
+	let pixels: Vec<_> = raster.pixels.iter().map(|px| px.unpremultiply()).collect();
+	let file = BufWriter::new(File::create(path)?);
+	stencil_image::encode_png(raster.width, raster.height, &pixels, file)
 }

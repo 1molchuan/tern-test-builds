@@ -10,12 +10,13 @@ authors.workspace = true
 merman.workspace = true
 resvg.workspace = true
 serde_json.workspace = true
+stencil-color.workspace = true
 thiserror.workspace = true
 tiny-skia.workspace = true
 usvg.workspace = true
 
 [dev-dependencies]
-png.workspace = true
+stencil-image.workspace = true
 
 [lints]
 workspace = true
