@@ -1,0 +1,251 @@
+//! Kraken's views on the Stencil design system.
+//!
+//! One document ([`Kraken`]) in the kit's inverted-L shell: the topbar
+//! ([`topbar`]) and sidebar ([`sidebar`]) sit on the page background, the
+//! panel holds the commit graph ([`graph`]) with the inspector sheet beside
+//! it ([`inspector`]), the diff surface expanded over the graph ([`diff`]),
+//! the terminal drawer under it ([`terminal`]), and, in place of all three,
+//! the welcome screen ([`welcome`]) or preferences ([`prefs`]). Overlays:
+//! the ⌘K palette ([`palette`]), form dialogs ([`dialog`]), context menus
+//! ([`menus`]) and notifications ([`notes`]).
+//!
+//! State lives in the [`Session`]; handlers call session methods and then
+//! [`Kraken::render`], which lets every module sync its DOM from the
+//! session (each keeps what it last rendered and rebuilds only what
+//! changed).
+
+pub mod avatar;
+pub mod diff;
+pub mod dialog;
+pub mod fmt;
+pub mod graph;
+pub mod inspector;
+mod keys;
+pub mod menus;
+pub mod notes;
+pub mod palette;
+pub mod prefs;
+pub mod refdrag;
+pub mod shell;
+pub mod shot;
+pub mod sidebar;
+pub mod terminal;
+pub mod topbar;
+pub mod welcome;
+pub mod window;
+
+use stencil_kit::Theme;
+use stencil_ui::{HasUi, NodeId, Ui};
+
+use crate::{session::Session, settings::ThemePref};
+
+/// The app's stylesheets in cascade order, loaded after every kit rule.
+const SHEETS: &[(&str, &str)] = &[
+	("shell.css", include_str!("../../styles/shell.css")),
+	("graph.css", include_str!("../../styles/graph.css")),
+	("inspector.css", include_str!("../../styles/inspector.css")),
+	("diff.css", include_str!("../../styles/diff.css")),
+	("terminal.css", include_str!("../../styles/terminal.css")),
+	("overlays.css", include_str!("../../styles/overlays.css")),
+	("palette.css", include_str!("../../styles/palette.css")),
+	("dialog.css", include_str!("../../styles/dialog.css")),
+	("pages.css", include_str!("../../styles/pages.css")),
+];
+
+/// Cascade order base for [`SHEETS`]: after every kit rule, so equal
+/// specificity wins like a later stylesheet; each sheet gets its own
+/// 10 000-line band.
+const SHEET_LINE: u32 = 10_000;
+
+/// Where the main panel's regions mount (see [`shell`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Regions {
+	/// `#topbar`.
+	pub topbar:    NodeId,
+	/// `#sidebar`.
+	pub sidebar:   NodeId,
+	/// `#rail`, the collapsed sidebar.
+	pub rail:      NodeId,
+	/// `#panel`.
+	pub panel:     NodeId,
+	/// `.k-center`: the graph column (graph, diff surface, terminal).
+	pub center:    NodeId,
+	/// `.k-graph`: where the graph mounts.
+	pub graph:     NodeId,
+	/// `.k-surface`: where the diff surface mounts (over the graph).
+	pub surface:   NodeId,
+	/// `.k-drawer`: where the terminal mounts.
+	pub drawer:    NodeId,
+	/// `.k-inspector`: the right sheet.
+	pub inspector: NodeId,
+	/// `.k-page`: welcome and preferences, in place of the graph and
+	/// inspector.
+	pub page:      NodeId,
+}
+
+/// The app: its document, the session and every mounted view.
+pub struct Kraken {
+	/// The document.
+	pub ui:        Ui<Self>,
+	/// App state.
+	pub session:   Session,
+	/// The applied theme.
+	pub theme:     Theme,
+	/// The system appearance is dark (for [`ThemePref::System`]).
+	pub dark:      bool,
+	/// Mount points.
+	pub regions:   Regions,
+	/// Topbar refs.
+	pub topbar:    topbar::Topbar,
+	/// Sidebar refs and tree state.
+	pub sidebar:   sidebar::Sidebar,
+	/// The commit graph.
+	pub graph:     graph::Graph,
+	/// The inspector sheet.
+	pub inspector: inspector::Inspector,
+	/// The diff surface.
+	pub diff:      diff::Diff,
+	/// The terminal drawer.
+	pub terminal:  terminal::TermView,
+	/// The welcome screen.
+	pub welcome:   welcome::Welcome,
+	/// Preferences.
+	pub prefs:     prefs::Prefs,
+	/// The ⌘K palette.
+	pub palette:   palette::Palette,
+	/// The open form dialog.
+	pub dialog:    dialog::Dialog,
+	/// The open context menu.
+	pub menus:     menus::Menus,
+	/// The bell list and toasts.
+	pub notes:     notes::NotesView,
+	/// Avatar images.
+	pub avatars:   avatar::Avatars,
+	/// A panel grip being dragged.
+	pub grip:      Option<shell::Grip>,
+	/// A branch or tag being pressed or dragged.
+	pub drag:      Option<refdrag::RefDrag>,
+	/// A ref drag just ended (swallows the click that follows).
+	pub dragged:   bool,
+	/// ⌘Q or the window asked to quit.
+	pub quit:      bool,
+	/// The window has key focus.
+	pub focused:   bool,
+}
+
+impl Kraken {
+	/// Boots the document over `session`: design system, stylesheets, the
+	/// shell and every view, then the first render.
+	pub fn new(session: Session) -> Self {
+		let mut ui = Ui::<Self>::new();
+		stencil_kit::install(&mut ui);
+		for (i, (name, css)) in SHEETS.iter().enumerate() {
+			let errors = ui.add_sheet(name, css, SHEET_LINE * (i as u32 + 1));
+			debug_assert!(errors.is_empty(), "{name}: {errors:?}");
+		}
+		let avatars = avatar::Avatars::new(&session.waker);
+		let mut app = Self {
+			ui,
+			session,
+			theme: Theme::Light,
+			dark: false,
+			regions: Regions::default(),
+			topbar: topbar::Topbar::default(),
+			sidebar: sidebar::Sidebar::default(),
+			graph: graph::Graph::default(),
+			inspector: inspector::Inspector::default(),
+			diff: diff::Diff::default(),
+			terminal: terminal::TermView::default(),
+			welcome: welcome::Welcome::default(),
+			prefs: prefs::Prefs::default(),
+			palette: palette::Palette::default(),
+			dialog: dialog::Dialog::default(),
+			menus: menus::Menus::default(),
+			notes: notes::NotesView::default(),
+			avatars,
+			grip: None,
+			drag: None,
+			dragged: false,
+			quit: false,
+			focused: true,
+		};
+		shell::mount(&mut app);
+		app.apply_theme();
+		app.render();
+		app
+	}
+
+	/// Re-renders every view from the session.
+	pub fn render(&mut self) {
+		self.apply_theme();
+		shell::sync(self);
+		topbar::sync(self);
+		sidebar::sync(self);
+		welcome::sync(self);
+		prefs::sync(self);
+		graph::sync(self);
+		inspector::sync(self);
+		diff::sync(self);
+		terminal::sync(self);
+		palette::sync(self);
+		dialog::sync(self);
+		notes::sync(self);
+		avatar::sync(self);
+	}
+
+	/// Applies background results and re-renders when anything changed.
+	pub fn poll(&mut self) {
+		let changed = self.session.poll();
+		let avatars = self.avatars.poll(&mut self.ui);
+		if changed || avatars {
+			self.render();
+		}
+	}
+
+	/// The theme the preferences and the system appearance select.
+	pub const fn wanted_theme(&self) -> Theme {
+		match self.session.settings.theme {
+			ThemePref::Light => Theme::Light,
+			ThemePref::Dark => Theme::Dark,
+			ThemePref::System => {
+				if self.dark {
+					Theme::Dark
+				} else {
+					Theme::Light
+				}
+			},
+		}
+	}
+
+	/// Sets `data-theme` when the wanted theme changed.
+	fn apply_theme(&mut self) {
+		let theme = self.wanted_theme();
+		if theme != self.theme || stencil_kit::Theme::current(&self.ui) != theme {
+			self.theme = theme;
+			theme.apply(&mut self.ui);
+			graph::theme_changed(self);
+		}
+	}
+
+	/// Asks the window to close the app.
+	pub const fn request_quit(&mut self) {
+		self.quit = true;
+	}
+}
+
+impl HasUi for Kraken {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	#[test]
+	fn stylesheets_parse() {
+		for (name, css) in super::SHEETS {
+			let (_, errors) = stencil_ui::css::parse_stylesheet(css, name, 0);
+			assert!(errors.is_empty(), "{name}: {errors:?}");
+		}
+	}
+}

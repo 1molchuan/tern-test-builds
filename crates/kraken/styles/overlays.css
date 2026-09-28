@@ -1,0 +1,44 @@
+/* Shared overlays: author avatar discs, toasts by level, the bell list,
+   the ref drag ghost and drop targets, menus. */
+
+/* ---------- avatars (initials until the picture arrives) */
+.av-img{width:22px;height:22px;border-radius:50%;flex:none;display:inline-grid;place-items:center;font:600 9.5px/1 var(--sans);letter-spacing:.02em;color:#fff;box-shadow:0 0 0 1.5px var(--card);overflow:hidden;user-select:none}
+.av-img.has-img{color:transparent}
+.av-img.sm{width:18px;height:18px;font-size:8px}
+.av-img.lg{width:32px;height:32px;font-size:12px}
+
+/* ---------- toasts */
+.toast.err .ico{color:var(--bad)}
+.toast.info .ico{color:var(--accent)}
+.toast.err{box-shadow:0 0 0 1px rgba(229,72,77,.35),0 18px 40px -14px rgba(0,0,0,.3)}
+.toast .mono{max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---------- menus */
+.pop{max-height:calc(100vh - 80px);overflow-y:auto;scrollbar-width:none}
+.pop .mi{height:32px;font-size:13px;white-space:nowrap}
+.pop .mi .ico{width:15px;height:15px;flex:none}
+.pop .mi .sub{padding-left:18px}
+
+/* ---------- the bell list */
+.pop.notes-pop{width:380px;padding:4px 4px 6px;transform-origin:100% 0}
+.np-head{display:flex;align-items:center;justify-content:space-between;height:36px;padding:0 8px 0 10px;font-size:12.5px;font-weight:500;color:var(--t2)}
+.np-head .act{height:24px;padding:0 8px;border-radius:6px;font-size:12px;color:var(--t3)}
+.np-head .act:hover{background:var(--l1);color:var(--t1)}
+.np-empty{padding:18px 12px 20px;font-size:12.5px;color:var(--t3);text-align:center}
+.np-list{display:flex;flex-direction:column;gap:1px;max-height:440px;overflow-y:auto;scrollbar-width:thin}
+.np-row{display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border-radius:8px}
+.np-row:hover{background:var(--l1)}
+.np-ic{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;flex:none;background:var(--l1)}
+.np-ic .ico{width:13px;height:13px}
+.np-ic.ok{color:var(--ok);background:rgba(47,174,116,.1)}
+.np-ic.err{color:var(--bad);background:rgba(229,72,77,.1)}
+.np-ic.info{color:var(--accent);background:rgba(var(--accent-rgb),.1)}
+.np-main{flex:1;min-width:0}
+.np-t{font-size:13px;color:var(--t1);line-height:1.35}
+.np-s{font-size:11.5px;color:var(--t3);white-space:pre-wrap;overflow-wrap:anywhere;max-height:64px;overflow:hidden;margin-top:2px}
+.np-age{font-size:11px;color:var(--t4);flex:none;padding-top:2px}
+
+/* ---------- dragging refs */
+.drag-ghost{position:fixed;z-index:120;pointer-events:none;display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:999px;font:500 12px/1 var(--sans);color:var(--accent-ink);background:var(--pop-bg);-webkit-backdrop-filter:blur(18px) saturate(180%);backdrop-filter:blur(18px) saturate(180%);box-shadow:0 0 0 1px rgba(var(--accent-rgb),.35),0 14px 30px -12px rgba(0,0,0,.35),inset 0 1px 0 var(--glass-hi);animation:popIn .18s var(--out)}
+.drag-ghost .ico{width:13px;height:13px}
+.drop-target{box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.7)!important;background:rgba(var(--accent-rgb),.1)!important}
