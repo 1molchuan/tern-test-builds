@@ -11,6 +11,7 @@ extern crate self as stencil_kit;
 pub mod assets;
 pub mod components;
 mod fonts;
+pub mod fuzzy;
 pub mod js;
 pub mod motion;
 mod sheets;
