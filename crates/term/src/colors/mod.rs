@@ -1237,7 +1237,7 @@ mod tests {
 		for step in 1..=MAX_STACK_DEPTH {
 			assert!(
 				palette
-					.osc_dynamic_color(10, &format!("#{step:02x}0000"))
+					.osc_dynamic_color(10, &Rgb8::new(step as u8, 0, 0).to_string())
 					.is_empty()
 			);
 			assert!(palette.push_colors(0));

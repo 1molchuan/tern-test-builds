@@ -14,7 +14,7 @@
 //! assert_eq!(xcolor::parse(Some("cmyk"), "0,1,1,0"), Some(Rgb8::new(255, 0, 0).opaque()));
 //! ```
 
-use crate::{Hsv, Rgb8, Rgba8, Srgb, css};
+use crate::{Hsv, Rgb8, Rgba, Rgba8, Srgb, css};
 
 /// A color being mixed, channels in `0..=255`.
 #[derive(Clone, Copy)]
@@ -95,7 +95,9 @@ fn plain(spec: &str) -> Option<Rgba8> {
 	if let Some(hex) = spec.strip_prefix('#') {
 		return html(hex);
 	}
-	css_function(spec).or_else(|| named(spec).map(Rgb8::opaque))
+	css::parse_rgb(spec)
+		.map(Rgba::to_rgba8)
+		.or_else(|| named(spec).map(Rgb8::opaque))
 }
 
 /// An xcolor mix: `c!p!d` is `p`% of `c` and the rest `d`; a missing last
@@ -126,37 +128,6 @@ fn html(hex: &str) -> Option<Rgba8> {
 		return None;
 	}
 	Rgba8::parse_hex(hex)
-}
-
-/// CSS `rgb(r, g, b)` / `rgba(r, g, b, a)` with byte or percent channels
-/// (the subset `KaTeX` accepts inside `\color`).
-fn css_function(spec: &str) -> Option<Rgba8> {
-	let lower = |prefix: &str| {
-		spec.get(..prefix.len())
-			.filter(|head| head.eq_ignore_ascii_case(prefix))
-			.map(|_| &spec[prefix.len()..])
-	};
-	let args = lower("rgba(").or_else(|| lower("rgb("))?.strip_suffix(')')?;
-	let mut channels = args.split([',', ' ', '/']).filter(|part| !part.is_empty());
-	let mut channel = || {
-		let part = channels.next()?;
-		match part.strip_suffix('%') {
-			Some(percent) => Some(percent.parse::<f32>().ok()? * 2.55),
-			None => part.parse::<f32>().ok(),
-		}
-	};
-	let rgb = [channel()?, channel()?, channel()?];
-	let alpha = match channels.next() {
-		Some(part) => match part.strip_suffix('%') {
-			Some(percent) => percent.parse::<f32>().ok()? / 100.0,
-			None => part.parse::<f32>().ok()?,
-		},
-		None => 1.0,
-	};
-	if channels.next().is_some() {
-		return None;
-	}
-	Some(Mix(rgb).rgb8().with_alpha(byte(alpha.clamp(0.0, 1.0) * 255.0)))
 }
 
 /// A `0..=255` channel rounded to a byte.

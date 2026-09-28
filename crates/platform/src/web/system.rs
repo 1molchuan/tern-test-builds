@@ -60,7 +60,10 @@ impl Host {
 	pub const fn clear_recent_documents(&mut self) {}
 
 	/// Always [`HostError::Unsupported`]: pages only see keys while focused.
-	pub const fn register_global_shortcut(&mut self, _accelerator: Accelerator) -> Result<(), HostError> {
+	pub const fn register_global_shortcut(
+		&mut self,
+		_accelerator: Accelerator,
+	) -> Result<(), HostError> {
 		Err(HostError::Unsupported)
 	}
 
@@ -107,15 +110,15 @@ impl Host {
 #[derive(Default)]
 pub struct System {
 	/// The accent color last reported (or read), to report only changes.
-	accent:    Cell<Option<Rgba>>,
+	accent:     Cell<Option<Rgba>>,
 	/// `devicePixelRatio` when displays were last reported.
-	scale:     Cell<f64>,
+	scale:      Cell<f64>,
 	/// The app wants the screen kept awake.
-	keep:      Cell<bool>,
+	keep:       Cell<bool>,
 	/// A wake-lock request is in flight.
 	requesting: Cell<bool>,
 	/// The held `WakeLockSentinel`.
-	sentinel:  RefCell<Option<JsValue>>,
+	sentinel:   RefCell<Option<JsValue>>,
 }
 
 /// Registers the listeners reporting accent-color, display and visibility
@@ -184,7 +187,7 @@ pub fn accent_color(shared: &Shared) -> Option<Rgba> {
 		.flatten()
 		.and_then(|computed| computed.get_property_value("color").ok());
 	probe.remove();
-	parse_rgb(&color?)
+	stencil_color::css::parse_rgb(&color?)
 }
 
 /// The screen as one primary [`Display`]: `screen.width/height` at the
@@ -292,7 +295,8 @@ fn accent_change(shared: &Shared, _event: &web_sys::Event) {
 	}
 }
 
-/// `screen` reported a change (Window Management API): [`Event::DisplaysChanged`].
+/// `screen` reported a change (Window Management API):
+/// [`Event::DisplaysChanged`].
 fn screen_change(shared: &Shared, _event: &web_sys::Event) {
 	shared.system.scale.set(shared.window.device_pixel_ratio());
 	shared.dispatch(Event::DisplaysChanged);
@@ -326,7 +330,11 @@ fn property(target: &JsValue, name: &str) -> JsValue {
 /// `None` when the method is missing, throws or returns no promise.
 fn call(target: &JsValue, name: &str, args: &js_sys::Array) -> Option<js_sys::Promise> {
 	let method = property(target, name).dyn_into::<js_sys::Function>().ok()?;
-	method.apply(target, args).ok()?.dyn_into::<js_sys::Promise>().ok()
+	method
+		.apply(target, args)
+		.ok()?
+		.dyn_into::<js_sys::Promise>()
+		.ok()
 }
 
 /// Awaits `promise`, ignoring a rejection.
@@ -334,44 +342,4 @@ fn settle(promise: js_sys::Promise) {
 	wasm_bindgen_futures::spawn_local(async move {
 		let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
 	});
-}
-
-/// Parses a computed CSS color, `rgb(r, g, b)`, `rgba(r, g, b, a)` or the
-/// space-separated `rgb(r g b / a)` (computed values are plain numbers), into
-/// a color clamped to `0.0..=1.0`.
-fn parse_rgb(css: &str) -> Option<Rgba> {
-	let inner = css
-		.trim()
-		.strip_prefix("rgba(")
-		.or_else(|| css.trim().strip_prefix("rgb("))?
-		.strip_suffix(')')?;
-	let mut parts = inner
-		.split([',', ' ', '/'])
-		.filter(|part| !part.is_empty())
-		.map(|part| part.parse::<f32>().ok());
-	let mut channel = || parts.next().flatten().map(|value| value / 255.0);
-	let r = channel()?;
-	let g = channel()?;
-	let b = channel()?;
-	let a = match parts.next() {
-		None => 1.0,
-		Some(alpha) => alpha?,
-	};
-	Some(Rgba::new(r, g, b, a).clamp())
-}
-
-#[cfg(test)]
-mod tests {
-	use stencil_color::{Rgba, Rgba8};
-
-	use super::parse_rgb;
-
-	#[test]
-	fn parses_computed_colors() {
-		assert_eq!(parse_rgb("rgb(0, 102, 255)"), Some(Rgba::from(Rgba8::from_u32(0x0066_ffff))));
-		assert_eq!(parse_rgb("rgba(255, 0, 0, 0.5)"), Some(Rgba::new(1.0, 0.0, 0.0, 0.5)));
-		assert_eq!(parse_rgb("rgb(255 0 0 / 0.25)"), Some(Rgba::new(1.0, 0.0, 0.0, 0.25)));
-		assert_eq!(parse_rgb("rgb(300, 0, 0)"), Some(Rgba::new(1.0, 0.0, 0.0, 1.0)));
-		assert_eq!(parse_rgb("color(srgb 1 0 0)"), None);
-	}
 }

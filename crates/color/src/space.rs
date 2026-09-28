@@ -262,7 +262,11 @@ impl From<Hwb> for Srgb {
 		if w + b >= 1.0 {
 			return Self([w / (w + b); 3]);
 		}
-		Self(Self::from(Hsl([h, 1.0, 0.5])).0.map(|c| c.mul_add(1.0 - w - b, w)))
+		Self(
+			Self::from(Hsl([h, 1.0, 0.5]))
+				.0
+				.map(|c| c.mul_add(1.0 - w - b, w)),
+		)
 	}
 }
 

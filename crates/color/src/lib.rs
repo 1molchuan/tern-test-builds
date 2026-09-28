@@ -1,22 +1,21 @@
 //! The color library: every color type, conversion, parser and formatter the
 //! workspace uses.
 //!
-//! - 8-bit sRGB: [`Rgb8`], straight [`Rgba8`] and premultiplied
-//!   [`PremulRgba8`] (`#[repr(transparent)]` over byte arrays, castable from
-//!   pixel buffers with `bytemuck`, owned ones through
-//!   [`Rgba8::vec_from_bytes`]), printed as CSS hex and parsed by
-//!   [`Rgba8::parse_hex`]; [`mul8`].
-//! - Float sRGB with alpha: straight [`Rgba`] and premultiplied
-//!   [`PremulRgba`], what styles resolve to and the renderer draws.
+//! - 8-bit sRGB: [`Rgb8`], straight [`Rgba8`] and premultiplied [`PremulRgba8`]
+//!   (`#[repr(transparent)]` over byte arrays, castable from pixel buffers with
+//!   `bytemuck`, owned ones through [`Rgba8::vec_from_bytes`]), printed as CSS
+//!   hex and parsed by [`Rgba8::parse_hex`]; [`mul8`].
+//! - Float sRGB with alpha: straight [`Rgba`] and premultiplied [`PremulRgba`],
+//!   what styles resolve to and the renderer draws.
 //! - Typed spaces ([`Srgb`], [`LinearSrgb`], [`XyzD65`], [`XyzD50`], [`Lab`],
 //!   [`Lch`], [`Oklab`], [`Oklch`], [`Hsl`], [`Hwb`], [`Hsv`]):
-//!   `#[repr(transparent)]` over `[f64; 3]`, converted with `From` along
-//!   direct edges and [`ColorSpace::to`] through XYZ (D65).
+//!   `#[repr(transparent)]` over `[f64; 3]`, converted with `From` along direct
+//!   edges and [`ColorSpace::to`] through XYZ (D65).
 //! - The sRGB transfer curve on bare channels ([`srgb_to_linear`],
 //!   [`linear_to_srgb`]).
-//! - Notations: [`css`] (named colors, `color-mix()` spaces and
-//!   names, its `rgb:` replies and gamut mapping, and its LAB approximation)
-//!   and [`xcolor`] (LaTeX `\color` specifications).
+//! - Notations: [`css`] (named colors, `color-mix()` spaces and interpolation),
+//!   replies and gamut mapping, and its LAB approximation) and [`xcolor`]
+//!   (LaTeX `\color` specifications).
 //!
 //! # Example
 //! ```

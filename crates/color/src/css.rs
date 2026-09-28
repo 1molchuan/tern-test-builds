@@ -28,6 +28,41 @@ pub fn named(name: &str) -> Option<Rgb8> {
 		.map(|(r, g, b)| Rgb8::new(r, g, b))
 }
 
+/// Parses a standalone `rgb()` / `rgba()` string.
+///
+/// ASCII case-insensitive; comma, space or `/` separated channels as numbers in
+/// `0..=255` or percentages, then an optional alpha as a number or percentage,
+/// all clamped. For short color strings outside a stylesheet (computed styles,
+/// `\color{rgb(…)}`); stylesheets go through `stencil-css`'s value parser.
+pub fn parse_rgb(text: &str) -> Option<Rgba> {
+	let text = text.trim();
+	let args = ["rgba(", "rgb("].iter().find_map(|prefix| {
+		text
+			.get(..prefix.len())
+			.filter(|head| head.eq_ignore_ascii_case(prefix))
+			.map(|_| &text[prefix.len()..])
+	})?;
+	let parts: Vec<&str> = args
+		.strip_suffix(')')?
+		.split([',', ' ', '/'])
+		.filter(|part| !part.is_empty())
+		.collect();
+	let value = |part: &str, scale: f32| {
+		let value = match part.strip_suffix('%') {
+			Some(percent) => percent.parse::<f32>().ok()? / 100.0,
+			None => part.parse::<f32>().ok()? / scale,
+		};
+		value.is_finite().then_some(value)
+	};
+	let alpha = match parts.as_slice() {
+		[_, _, _] => 1.0,
+		[_, _, _, alpha] => value(alpha, 1.0)?,
+		_ => return None,
+	};
+	let [r, g, b] = [0, 1, 2].map(|i| value(parts[i], 255.0));
+	Some(Rgba::new(r?, g?, b?, alpha).clamp())
+}
+
 /// A color space usable by the color functions and `color-mix()`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Space {
@@ -362,5 +397,25 @@ fn from_xyz_d65(space: Space, xyz: XyzD65) -> [f64; 3] {
 		Space::Oklch => Oklch::from_xyz(xyz).0,
 		Space::XyzD50 => XyzD50::from_xyz(xyz).0,
 		Space::XyzD65 => xyz.0,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::parse_rgb;
+	use crate::{Rgba, Rgba8};
+
+	#[test]
+	fn rgb_strings_take_every_separator_and_unit() {
+		assert_eq!(parse_rgb("rgb(0, 102, 255)"), Some(Rgba::from(Rgba8::from_u32(0x0066_ffff))));
+		assert_eq!(parse_rgb("rgba(255, 0, 0, 0.5)"), Some(Rgba::new(1.0, 0.0, 0.0, 0.5)));
+		assert_eq!(parse_rgb("RGB(255 0 0 / 25%)"), Some(Rgba::new(1.0, 0.0, 0.0, 0.25)));
+		assert_eq!(parse_rgb("rgb(100%, 50%, 0%)"), Some(Rgba::new(1.0, 0.5, 0.0, 1.0)));
+		assert_eq!(parse_rgb("rgb(300, 0, 0)"), Some(Rgba::new(1.0, 0.0, 0.0, 1.0)));
+		for bad in
+			["color(srgb 1 0 0)", "rgb(1, 2)", "rgb(1, 2, 3, 4, 5)", "rgb(a, 0, 0)", "rgb(1 2 3"]
+		{
+			assert_eq!(parse_rgb(bad), None, "{bad}");
+		}
 	}
 }
