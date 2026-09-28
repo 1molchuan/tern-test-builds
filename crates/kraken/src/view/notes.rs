@@ -1,22 +1,12 @@
-//! Notifications: new notes flash as toasts (the kit's check toast for
-//! successes; info and errors stay longer with their own icon), and the
-//! bell opens the log.
+//! Notifications: new notes flash as the kit's level toasts, and the bell
+//! opens the log.
 
 use stencil_icons::Icon;
-use stencil_ui::{
-	Event, NodeId, Tag,
-	anim::{Fill, KeyframeSpec, Timing},
-	css::Property,
-	ui,
-};
+use stencil_kit::ToastLevel;
+use stencil_ui::{Event, NodeId, Tag, ui};
 
 use super::{Kraken, fmt};
 use crate::session::notes::{Level, Note};
-
-/// How long an info or error toast stays (ms).
-const LONG_TOAST_MS: f64 = 5200.0;
-/// Toast fade-out (ms).
-const FADE_MS: f64 = 260.0;
 
 /// The bell popover, when open.
 #[derive(Clone, Copy, Debug, Default)]
@@ -43,48 +33,12 @@ pub fn sync(app: &mut Kraken) {
 
 /// Shows `note` as the toast, replacing any other.
 fn toast(app: &mut Kraken, note: &Note) {
-	if note.level == Level::Success {
-		stencil_kit::toast(&mut app.ui, &note.text, &note.sub);
-		return;
-	}
-	let ui = &mut app.ui;
-	let body = ui.body();
-	for n in ui.children(body).to_vec() {
-		if ui.has_class(n, "toast") {
-			ui.remove(n);
-		}
-	}
-	let icon = if note.level == Level::Error { Icon::Warn } else { Icon::Info };
-	let sub: String = note.sub.lines().next().unwrap_or_default().chars().take(120).collect();
-	let root = ui!(ui, body =>
-		<div class="toast" class:err={note.level == Level::Error} class:info={note.level == Level::Info}>
-			{icon}<span>{note.text.clone()}</span><span class="mono">{sub}</span>
-		</div>
-	)
-	.root;
-	ui.after(LONG_TOAST_MS, move |app: &mut Kraken| {
-		let ui = &mut app.ui;
-		if !ui.contains(root) {
-			return;
-		}
-		let frames = vec![
-			KeyframeSpec { offset: None, easing: None, props: vec![(Property::Opacity, "1".to_owned())] },
-			KeyframeSpec {
-				offset: None,
-				easing: None,
-				props:  vec![
-					(Property::Opacity, "0".to_owned()),
-					(Property::Transform, "translate(-50%,6px)".to_owned()),
-				],
-			},
-		];
-		let anim = ui.animate(root, frames, Timing { duration: FADE_MS, fill: Fill::Forwards, ..Timing::default() });
-		ui.on_finish(anim, move |app: &mut Kraken| {
-			if app.ui.contains(root) {
-				app.ui.remove(root);
-			}
-		});
-	});
+	let level = match note.level {
+		Level::Success => ToastLevel::Success,
+		Level::Info => ToastLevel::Info,
+		Level::Error => ToastLevel::Error,
+	};
+	stencil_kit::toast_level(&mut app.ui, level, &note.text, &note.sub);
 }
 
 /// Opens or closes the bell list under the bell button.

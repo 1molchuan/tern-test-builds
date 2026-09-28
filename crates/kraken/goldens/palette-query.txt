@@ -1,0 +1,3 @@
+# Kraken staged at the `palette-query` view.
+view palette-query
+shot palette-query

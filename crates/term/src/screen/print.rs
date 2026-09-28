@@ -1,0 +1,1880 @@
+//! Printing text into the grid: character sets, grapheme clusters, wide and
+//! zero-width characters, autowrap, REP and the OSC 66 text sizing protocol.
+//!
+//! grapheme clusters ([`Segmenter`]), a cluster's continuation characters join
+//! the cell its base character was written into, and a variation selector
+//! widens or narrows that cell. Runs of printable ASCII are written in one
+//! go, with no allocation.
+
+use super::{Charset, Screen};
+use crate::{
+	cell::{Cell, Multicell, Width},
+	parser::Osc,
+	width::{MAX_CLUSTER_CHARS, Segmenter, char_width, cluster_width, is_emoji_presentation_base},
+};
+
+/// Variation selector 15: asks for the narrow (text) presentation.
+const VS15: char = '\u{fe0e}';
+/// Variation selector 16: asks for the wide (emoji) presentation.
+const VS16: char = '\u{fe0f}';
+const REP_MAX: usize = 65_535;
+
+impl Screen {
+	/// Prints a run of text at the cursor.
+	pub(super) fn print_text(&mut self, text: &str) {
+		self.clear_selection_on_line(self.cursor.row);
+		let mut state = TextLoop::new(self);
+		let bytes = text.as_bytes();
+		let mut i = 0;
+		while i < bytes.len() {
+			if is_printable_ascii(bytes[i]) && self.can_batch(&state) {
+				let run = bytes[i..]
+					.iter()
+					.take_while(|&&byte| is_printable_ascii(byte))
+					.count();
+				// The first character takes the scalar path: it may wrap, may
+				// have to step over a block and may need the insertion mode.
+				self.print_char(char::from(bytes[i]), &mut state);
+				i += 1;
+				i += self.batch_ascii(&bytes[i..i + run - 1], &mut state);
+				continue;
+			}
+			// The parser hands over valid UTF-8; a lone surrogate is the only
+			// thing that can make this fail.
+			let c = text[i..].chars().next().unwrap_or('\u{fffd}');
+			i += c.len_utf8();
+			self.print_char(c, &mut state);
+		}
+	}
+
+	/// SCS: designates `designation` (the final byte of `ESC ( x` / `ESC ) x`)
+	/// as G0 (`g == 0`) or G1.
+	pub(super) const fn designate_charset(&mut self, g: usize, designation: u8) {
+		self.charsets[g] = Charset::designate(designation);
+	}
+
+	/// OSC 66: the text sizing protocol.
+	///
+	/// The command is `CSI ] 66 ; [key=value[:…]] ; text ST`, where the keys
+	/// are `w` (width in cells), `s` (integer scale), `n`/`d` (fractional
+	/// scale numerator and denominator) and `v`/`h` (vertical and horizontal
+	/// alignment of fractionally scaled text). With `w == 0` the terminal
+	/// splits the text into cells itself. Everything malformed is ignored,
+	/// exactly as kitty does.
+	pub(super) fn text_size(&mut self, osc: &Osc<'_>) {
+		// `osc.data` is the payload with the command code, e.g. `66;s=2;hi`.
+		let Some(rest) = osc
+			.data
+			.iter()
+			.position(|&b| b == b';')
+			.map(|i| &osc.data[i + 1..])
+		else {
+			return;
+		};
+		let (meta, payload) = match rest.iter().position(|&b| b == b';') {
+			Some(i) => (&rest[..i], &rest[i + 1..]),
+			None => (rest, &[][..]),
+		};
+		let Some(command) = SizeCommand::parse(meta) else {
+			return;
+		};
+		if payload.is_empty() {
+			return;
+		}
+		let text = decode_safe_utf8(payload);
+		if text.is_empty() {
+			return;
+		}
+		if command.width != 0 {
+			// A fixed width: all of the text is rendered in one block.
+			let text: String = text.chars().take(MAX_CLUSTER_CHARS).collect();
+			if let Some(block) = Multicell::new(
+				command.width as u8,
+				command.scale as u8,
+				command.subscale_n as u8,
+				command.subscale_d as u8,
+				command.vertical_align as u8,
+				command.horizontal_align as u8,
+				false,
+			) {
+				self.place_block(block, &text);
+			}
+			return;
+		}
+		// No width: split the text into clusters, each becoming its own block
+		// as wide as the cluster.
+		let mut segmenter = Segmenter::new();
+		let mut cluster = String::new();
+		for c in text.chars() {
+			let continues = segmenter.step(c);
+			if continues || (char_width(c) == 0 && !cluster.is_empty()) {
+				cluster.push(c);
+				continue;
+			}
+			segmenter.reset();
+			segmenter.step(c);
+			self.place_cluster(&command, &cluster);
+			cluster.clear();
+			cluster.push(c);
+		}
+		self.place_cluster(&command, &cluster);
+	}
+
+	/// REP: repeats the last printed character `n` times (`n == 0` means once,
+	/// as in kitty, and kitty's cap of 65535 repetitions applies).
+	pub(super) fn repeat(&mut self, n: usize) {
+		let Some(c) = self.last_char else {
+			return;
+		};
+		let n = if n == 0 { 1 } else { n }.min(REP_MAX);
+		let mut state = TextLoop::new(self);
+		for _ in 0..n {
+			self.print_char(c, &mut state);
+		}
+	}
+}
+
+impl Screen {
+	/// Whether the batched ASCII path may write at the cursor.
+	fn can_batch(&self, state: &TextLoop) -> bool {
+		state.ascii
+			&& self.charsets[self.shift] == Charset::Ascii
+			&& !self.modes.insert
+			&& self.cursor.col < self.cols
+	}
+
+	/// Writes a run of printable ASCII characters, stopping at the end of the
+	/// row and before a block that needs the scalar path. Returns how many
+	/// were written.
+	fn batch_ascii(&mut self, run: &[u8], state: &mut TextLoop) -> usize {
+		let mut written = 0;
+		let mut last = None;
+		while written < run.len() {
+			if self.cursor.wrap_pending || self.cursor.col >= self.cols {
+				break;
+			}
+			let (row, col) = (self.cursor.row, self.cursor.col);
+			if self.grid[row].cells[col].multicell.is_some() {
+				break;
+			}
+			let cell = self.text_cell(char::from(run[written]));
+			self.grid[row].cells[col] = cell;
+			self.last_char = Some(char::from(run[written]));
+			last = Some((row, col));
+			written += 1;
+			if col + 1 >= self.cols {
+				// The batch stops at the row's end, leaving the cursor one
+				// character wraps or overwrites the last column, depending on
+				// autowrap.
+				self.cursor.col = self.cols - 1;
+				self.cursor.wrap_pending = true;
+				break;
+			}
+			self.cursor.col = col + 1;
+		}
+		if let Some((row, col)) = last {
+			// Two printable ASCII characters are always separate cells, so the
+			// segmenter only needs to remember the last one.
+			let c = char::from(run[written - 1]);
+			state.seg.reset();
+			state.seg.step(c);
+			state.prev = Some((row, col));
+			state.anchor_ok = true;
+			state.ascii = true;
+		}
+		written
+	}
+
+	const fn text_cell(&self, c: char) -> Cell {
+		Cell {
+			ch:        c,
+			extra:     None,
+			pen:       self.cursor.pen,
+			width:     Width::Narrow,
+			link:      self.active_link,
+			mark:      0,
+			multicell: None,
+		}
+	}
+
+	fn print_char(&mut self, c: char, state: &mut TextLoop) {
+		let c = self.map_char(c);
+		let continues = state.seg.step(c);
+		state.ascii = is_printable_ascii(c as u8) && c as u32 <= 0x7f;
+		if state.anchor_ok && continues {
+			// The character joins the cluster of the cell before the cursor.
+			self.attach_to_prev(c, state);
+			return;
+		}
+		if !continues {
+			// The segmenter buffer held the previous cluster: start the new
+			// cell's cluster with this character.
+			state.seg.reset();
+			state.seg.step(c);
+		}
+		let width = char_width(c);
+		if width == 0 {
+			// A zero-width character that starts a new cell (a soft hyphen,
+			// say) still attaches to the previous cell; with none it is
+			// dropped, as in kitty.
+			self.attach_to_prev(c, state);
+			return;
+		}
+		self.write_new_cell(c, width, state);
+	}
+
+	/// Writes `c`, which occupies `width` cells, at the cursor: kitty's
+	/// overwrite, autowrap, insert-mode and wide-character rules.
+	fn write_new_cell(&mut self, c: char, width: u8, state: &mut TextLoop) {
+		let width = usize::from(width);
+		if width > self.cols {
+			return; // wider than the screen: discarded
+		}
+		self.last_char = Some(c);
+		// The character about to be written clears the block under the cursor
+		// (a pending wrap has nothing under it yet).
+		let x = self.cursor_x();
+		if x < self.cols {
+			let row = self.cursor.row;
+			let block = self.grid[row].cells[x].multicell;
+			if block.is_some_and(|block| block.y() > 0) {
+				// A block that started on an earlier row is stepped over
+				// instead of overwritten.
+				self.move_cursor_past(1);
+				state.restart(self, c);
+			} else if occupied(&self.grid[row].cells[x]) {
+				self.clear_under(row, x);
+			}
+		}
+		if self.cursor_x() + width > self.cols {
+			if self.modes.autowrap {
+				self.wrap();
+				state.restart(self, c);
+			} else {
+				// Without autowrap the character goes as far right as it
+				// fits, overwriting what was there.
+				self.cursor.col = self.cols - width;
+				self.cursor.wrap_pending = false;
+			}
+			let (row, col) = (self.cursor.row, self.cursor.col);
+			let block = self.grid[row].cells[col].multicell;
+			if block.is_some_and(|block| block.y() > 0) {
+				self.move_cursor_past(width);
+				state.restart(self, c);
+			} else if occupied(&self.grid[row].cells[col]) {
+				self.clear_under(row, col);
+			}
+		}
+		if self.modes.insert {
+			self.insert_blanks(width);
+		}
+		let (row, col) = (self.cursor.row, self.cursor.col);
+		if width == 2 {
+			if let Some(block) = self.grid[row].cells[col + 1].multicell
+				&& block.y() > 0
+			{
+				// The second cell belongs to a block from an earlier row:
+				// step the whole pair past it.
+				self.cursor.col += 1;
+				self.move_cursor_past(2);
+				state.restart(self, c);
+			} else {
+				self.clear_second_cell(row, col + 1);
+			}
+			let (row, col) = (self.cursor.row, self.cursor.col);
+			let base = self.text_cell(c);
+			self.grid[row].cells[col] = Cell { width: Width::Wide, ..base };
+			self.grid[row].cells[col + 1] = Cell { width: Width::Spacer, ..self.text_cell('\0') };
+			state.prev = Some((row, col));
+			state.anchor_ok = true;
+			self.advance(width);
+			return;
+		}
+		self.grid[row].cells[col] = self.text_cell(c);
+		state.prev = Some((row, col));
+		state.anchor_ok = true;
+		self.advance(width);
+	}
+
+	/// Moves the cursor `width` columns right; landing on the last column
+	const fn advance(&mut self, width: usize) {
+		if self.cursor.col + width >= self.cols {
+			self.cursor.col = self.cols.saturating_sub(1);
+			self.cursor.wrap_pending = true;
+		} else {
+			self.cursor.col += width;
+			self.cursor.wrap_pending = false;
+		}
+	}
+
+	/// Autowrap: marks the row as continued and moves to the next row's start,
+	/// dropping any selection on the row the text continues on.
+	fn wrap(&mut self) {
+		self.grid[self.cursor.row].wrapped = true;
+		self.linefeed();
+		self.cursor.col = 0;
+		self.cursor.wrap_pending = false;
+		self.clear_selection_on_line(self.cursor.row);
+	}
+
+	/// Appends `c` to the cluster of the cell before the cursor, widening or
+	fn attach_to_prev(&mut self, c: char, state: &mut TextLoop) {
+		let Some((row, col)) = state.prev else {
+			return;
+		};
+		let cell = &self.grid[row].cells[col];
+		let origin = match cell.multicell {
+			// Only the first row of a block can take combining characters.
+			Some(block) if block.y() > 0 => return,
+			Some(block) => col.saturating_sub(usize::from(block.x())),
+			None if cell.width == Width::Spacer => col.saturating_sub(1),
+			None => col,
+		};
+		let cell = &self.grid[row].cells[origin];
+		if cell.ch == '\0' {
+			return; // an empty cell cannot take a mark, as in kitty
+		}
+		let count = 1
+			+ cell
+				.extra
+				.as_deref()
+				.map_or(0, |extra| extra.chars().count());
+		if count >= MAX_CLUSTER_CHARS {
+			return; // kitty's cap, a DoS guard
+		}
+		let (width, block) = (cell.width, cell.multicell);
+		let mut text = String::with_capacity(
+			cell.ch.len_utf8() + cell.extra.as_deref().map_or(0, str::len) + c.len_utf8(),
+		);
+		text.push(cell.ch);
+		if let Some(extra) = &cell.extra {
+			text.push_str(extra);
+		}
+		text.push(c);
+		// The last two characters decide whether a variation selector changes
+		// the cell's width.
+		let mut tail = text.chars().rev();
+		let selector = tail.next();
+		let base = tail.next();
+		let emoji = base.is_some_and(is_emoji_presentation_base);
+		// VS15 narrows a two-column character: a plain wide one (also a
+		// VS16-widened emoji) or an OSC 66 block whose `w` key was 2. VS16 only
+		// widens a one-column cell that is not a block, as in kitty.
+		let narrows = selector == Some(VS15)
+			&& emoji
+			&& (width == Width::Wide || block.is_some_and(|block| block.width() == 2));
+		let widens = selector == Some(VS16) && width == Width::Narrow && block.is_none() && emoji;
+		{
+			let mut chars = text.chars();
+			let first = chars.next().unwrap_or('\0');
+			let rest = chars.as_str();
+			let cell = &mut self.grid[row].cells[origin];
+			cell.ch = first;
+			cell.extra = if rest.is_empty() {
+				None
+			} else {
+				Some(rest.into())
+			};
+		}
+		if widens {
+			self.widen(row, origin, state);
+		} else if narrows {
+			self.narrow(row, origin, state);
+		}
+	}
+
+	/// Grows the cell at (`row`, `col`) from one column to two, moving it
+	fn widen(&mut self, row: usize, col: usize, state: &mut TextLoop) {
+		if col + 1 >= self.cols {
+			self.move_widened(row, col, state);
+			return;
+		}
+		let second = &self.grid[row].cells[col + 1];
+		if second.multicell.is_some_and(|block| block.y() > 0) {
+			self.move_widened(row, col, state);
+			return;
+		}
+		if second.multicell.is_some() || matches!(second.width, Width::Wide | Width::Spacer) {
+			self.clear_second_cell_spaces(row, col + 1);
+		}
+		let cell = self.grid[row].cells[col].clone();
+		let spacer = Cell {
+			width: Width::Spacer,
+			..Cell { pen: cell.pen, link: cell.link, mark: cell.mark, ..Cell::default() }
+		};
+		self.grid[row].cells[col] = Cell { width: Width::Wide, ..cell };
+		// The second column takes the base's pen and link, not the current
+		// ones (kitty copies the whole cell over).
+		self.grid[row].cells[col + 1] = spacer;
+		state.prev = Some((row, col));
+		state.anchor_ok = true;
+		state.ascii = false;
+		// The cursor sat right after the base cell and now has one more
+		// column to step over.
+		if self.cursor.row == row && self.cursor.col == col + 1 {
+			self.advance(1);
+		}
+	}
+
+	/// whether or not a new home was found.
+	fn move_widened(&mut self, row: usize, col: usize, state: &mut TextLoop) {
+		let (cell_row, cell_col) = (self.cursor.row, self.cursor.col);
+		let cell = self.grid[row].cells[col].clone();
+		let spacer = Cell {
+			width: Width::Spacer,
+			..Cell { pen: cell.pen, link: cell.link, mark: cell.mark, ..Cell::default() }
+		};
+		self.cursor.row = row;
+		self.cursor.col = col;
+		let moved = self.move_cursor_past(2);
+		if moved {
+			let (row, col) = (self.cursor.row, self.cursor.col);
+			self.grid[row].cells[col] = Cell { width: Width::Wide, ..cell };
+			self.grid[row].cells[col + 1] = spacer;
+			self.cursor.col = (col + 2).min(self.cols - 1);
+			self.cursor.wrap_pending = col + 2 >= self.cols;
+		} else {
+			self.cursor.row = cell_row;
+			self.cursor.col = cell_col;
+		}
+		self.grid[row].cells[col] = Cell::default();
+		state.reinit(self);
+	}
+
+	/// Narrows the two-column character at (`row`, `col`) to one column after
+	///
+	/// The cell is either a plain wide character (or a VS16-widened emoji),
+	/// whose second column is dropped, or an OSC 66 block two cells wide per
+	/// column, whose right half is cleared on every row and whose left half
+	/// keeps the block, now one cell wide per column. Cleared cells keep their
+	///
+	/// Two deliberate differences from kitty: it refuses when any part of a
+	/// above the retained scrollback, and here the grid code clears a block as
+	/// soon as an edit would split it, so a block is always whole), and it only
+	/// moves the cursor when the cursor sits on one of the block's rows, while
+	/// kitty subtracts the half width unconditionally (kitty's loop also
+	/// rewrites rows above the block, which we do not).
+	fn narrow(&mut self, row: usize, col: usize, state: &mut TextLoop) {
+		if self.grid[row].cells[col].multicell.is_none() {
+			let next = col + 1;
+			if next < self.cols && self.grid[row].cells[next].multicell.is_none() {
+				clear_text(&mut self.grid[row].cells[next]);
+			}
+			self.grid[row].cells[col].width = Width::Narrow;
+			if self.cursor.row == row && self.cursor.col > col {
+				self.cursor.col -= 1;
+			}
+			state.prev = Some((row, col));
+			state.anchor_ok = true;
+			state.ascii = false;
+			return;
+		}
+		let block = self.grid[row].cells[col].multicell.expect("just checked");
+		let high = usize::from(block.cells_high());
+		let wide = usize::from(block.cells_wide());
+		let half = wide / 2;
+		if half == 0 || row + high > self.rows || col + wide > self.cols {
+			return; // a fragment of a block has nothing to halve
+		}
+		let whole = self.grid[row..row + high]
+			.iter()
+			.enumerate()
+			.all(|(dy, line)| {
+				line.cells[col..col + wide]
+					.iter()
+					.enumerate()
+					.all(|(dx, cell)| {
+						cell.multicell.is_some_and(|cell| {
+							cell.cells_wide() == block.cells_wide()
+								&& cell.cells_high() == block.cells_high()
+								&& cell.x() == dx as u8
+								&& cell.y() == dy as u8
+						})
+					})
+			});
+		if !whole {
+			return; // not whole: leave it alone, as kitty does
+		}
+		let (numerator, denominator) = block.subscale();
+		let Some(narrowed) = Multicell::new(
+			1,
+			block.scale(),
+			numerator,
+			denominator,
+			block.valign(),
+			block.halign(),
+			block.natural_width(),
+		) else {
+			return;
+		};
+		for (dy, line) in self.grid[row..row + high].iter_mut().enumerate() {
+			let (left, right) = line.cells[col..col + wide].split_at_mut(half);
+			for (dx, cell) in left.iter_mut().enumerate() {
+				cell.multicell = Some(narrowed.offset(dx as u8, dy as u8));
+			}
+			right.iter_mut().for_each(clear_text);
+		}
+		if (row..row + high).contains(&self.cursor.row) {
+			let x = self.cursor_x().saturating_sub(half);
+			if x >= self.cols {
+				self.cursor.col = self.cols - 1;
+				self.cursor.wrap_pending = true;
+			} else {
+				self.cursor.col = x;
+				self.cursor.wrap_pending = false;
+			}
+		}
+		state.prev = Some((row, col));
+		state.anchor_ok = true;
+		state.ascii = false;
+	}
+
+	/// translation tables only hold the low 256 code points).
+	const fn map_char(&self, c: char) -> char {
+		if c as u32 >= 256 {
+			return c;
+		}
+		match self.charsets[self.shift] {
+			Charset::Ascii => c,
+			Charset::LineDrawing => line_drawing(c),
+			Charset::Cp437 => cp437(c),
+			Charset::Vax42 => vax42(c),
+			Charset::Uk => {
+				if c == '#' {
+					'£'
+				} else {
+					c
+				}
+			},
+		}
+	}
+
+	/// The cell whose text is continued at the cursor: the cell before it, or
+	/// the last cell of the row above when the cursor is at the start of a row
+	fn anchor(&self) -> Option<(usize, usize)> {
+		// A pending wrap means the cursor sits one column past the row's end.
+		let x = self.cursor_x();
+		if x > 0 {
+			Some((self.cursor.row, x - 1))
+		} else if self.cursor.row > 0 && self.grid[self.cursor.row - 1].wrapped {
+			Some((self.cursor.row - 1, self.cols - 1))
+		} else {
+			None
+		}
+	}
+
+	/// The text-holding cell of the character at (`row`, `col`): a wide
+	/// character's second column and a block's non-origin cells point at the
+	/// cell that holds the cluster.
+	fn text_origin(&self, row: usize, col: usize) -> Option<(usize, usize)> {
+		let cell = &self.grid[row].cells[col];
+		let col = match cell.multicell {
+			Some(block) => col.checked_sub(usize::from(block.x()))?,
+			None if cell.width == Width::Spacer => col.checked_sub(1)?,
+			None => col,
+		};
+		(self.grid[row].cells[col].ch != '\0').then_some((row, col))
+	}
+
+	/// Clears the character under (`row`, `col`) before it is overwritten:
+	/// spaces when the cursor is not on a wide character's or block's top-left
+	fn clear_under(&mut self, row: usize, col: usize) {
+		if col >= self.cols {
+			return;
+		}
+		if self.grid[row].cells[col].multicell.is_some() {
+			let spaces = !self.grid[row].cells[col]
+				.multicell
+				.is_some_and(Multicell::is_origin);
+			self.nuke_block(row, col, spaces);
+			return;
+		}
+		let spaces = self.grid[row].cells[col].width == Width::Spacer;
+		self.clear_wide(row, col, spaces);
+	}
+
+	/// Clears whatever the second column of a wide character would overwrite,
+	/// replacing a block or wide character there with spaces.
+	fn clear_second_cell(&mut self, row: usize, col: usize) {
+		if col >= self.cols {
+			return;
+		}
+		if self.grid[row].cells[col].multicell.is_some() {
+			self.nuke_block(row, col, true);
+			return;
+		}
+		self.clear_wide(row, col, true);
+	}
+
+	fn clear_second_cell_spaces(&mut self, row: usize, col: usize) {
+		if col >= self.cols {
+			return;
+		}
+		if self.grid[row].cells[col].multicell.is_some() {
+			self.nuke_block(row, col, false);
+			return;
+		}
+		self.clear_wide(row, col, false);
+	}
+
+	/// Clears both cells of the wide character at (`row`, `col`), keeping each
+	/// cell's attributes and only replacing its text.
+	fn clear_wide(&mut self, row: usize, col: usize, spaces: bool) {
+		if col >= self.cols {
+			return;
+		}
+		let start = if self.grid[row].cells[col].width == Width::Spacer {
+			col.saturating_sub(1)
+		} else {
+			col
+		};
+		for x in start..(start + 2).min(self.cols) {
+			let cell = &mut self.grid[row].cells[x];
+			if cell.multicell.is_none() && matches!(cell.width, Width::Wide | Width::Spacer) {
+				cell.ch = if spaces { ' ' } else { '\0' };
+				cell.extra = None;
+				cell.width = Width::Narrow;
+			}
+		}
+	}
+
+	/// row it spans; the cells keep their attributes.
+	pub(super) fn nuke_block(&mut self, row: usize, col: usize, spaces: bool) {
+		let Some(block) = self.grid[row].cells[col].multicell else {
+			return;
+		};
+		let (wide, high) = (usize::from(block.cells_wide()), usize::from(block.cells_high()));
+		let first_row = row.saturating_sub(usize::from(block.y()));
+		let first_col = col.saturating_sub(usize::from(block.x()));
+		for y in first_row..(first_row + high).min(self.rows) {
+			for x in first_col..(first_col + wide).min(self.cols) {
+				let cell = &mut self.grid[y].cells[x];
+				if let Some(cell_block) = cell.multicell
+					&& cell_block.cells_wide() == block.cells_wide()
+					&& cell_block.cells_high() == block.cells_high()
+					&& cell_block.x() == (x - first_col) as u8
+				{
+					cell.ch = if spaces { ' ' } else { '\0' };
+					cell.extra = None;
+					cell.width = Width::Narrow;
+					cell.multicell = None;
+				}
+			}
+		}
+	}
+
+	/// Clears every OSC 66 block that overlaps the cells `rows` × `cols`,
+	///
+	/// The erase, insert, delete, line and scroll operations in `screen.rs`
+	/// must call this before they move or clear cells: a block's cells only
+	/// make sense together, since each carries its offset from the block's
+	/// origin, so a block split by an edit must not survive. Pass the rows and
+	/// columns the operation rewrites; cells of a cleared block that lie
+	/// outside them are cleared too. `spaces` replaces the block's text with
+	/// spaces instead of erased cells, which is what kitty's editing controls
+	/// ask for.
+	pub(super) fn clear_multicells_intersecting(
+		&mut self,
+		rows: std::ops::Range<usize>,
+		cols: std::ops::Range<usize>,
+		spaces: bool,
+	) {
+		for row in rows.start.min(self.rows)..rows.end.min(self.rows) {
+			for col in cols.start.min(self.cols)..cols.end.min(self.cols) {
+				if self.grid[row].cells[col].multicell.is_some() {
+					self.nuke_block(row, col, spaces);
+				}
+			}
+		}
+	}
+
+	/// [`Self::clear_multicells_intersecting`] for the cells `from..to` of one
+	/// row, the shape the per-line editing controls need.
+	pub(super) fn clear_multicells_in(&mut self, row: usize, from: usize, to: usize, spaces: bool) {
+		self.clear_multicells_intersecting(row..row + 1, from..to, spaces);
+	}
+
+	/// Whether the `count` cells at (`row`, `start`) include one belonging to
+	fn has_block_from_above(&self, row: usize, start: usize, count: usize) -> bool {
+		(start..start + count).any(|x| {
+			x < self.cols
+				&& self.grid[row].cells[x]
+					.multicell
+					.is_some_and(|block| block.y() > 0)
+		})
+	}
+
+	/// not overlap a block from an earlier row, clearing a block that starts on
+	fn move_cursor_past(&mut self, width: usize) -> bool {
+		if width > self.cols {
+			return false;
+		}
+		loop {
+			let row = self.cursor.row;
+			let mut x = self.cursor_x();
+			while x + width <= self.cols {
+				if !self.has_block_from_above(row, x, width) {
+					self.cursor.col = x;
+					self.cursor.wrap_pending = false;
+					self.clear_under(row, x);
+					return true;
+				}
+				x += 1;
+			}
+			if self.modes.autowrap || self.has_block_from_above(row, self.cols - width, width) {
+				self.wrap();
+			} else {
+				let x = self.cols - width;
+				self.cursor.col = x;
+				self.cursor.wrap_pending = false;
+				self.clear_under(row, x);
+				return true;
+			}
+		}
+	}
+
+	/// path does.
+	fn place_cluster(&mut self, command: &SizeCommand, cluster: &str) {
+		let width = cluster_width(cluster);
+		if width == 0 {
+			return;
+		}
+		if let Some(block) = Multicell::new(
+			width,
+			command.scale as u8,
+			command.subscale_n as u8,
+			command.subscale_d as u8,
+			command.vertical_align as u8,
+			command.horizontal_align as u8,
+			true,
+		) {
+			self.place_block(block, cluster);
+		}
+	}
+
+	fn place_block(&mut self, block: Multicell, text: &str) {
+		let width = usize::from(block.cells_wide());
+		let height = usize::from(block.cells_high());
+		let region = self.bottom + 1 - self.top;
+		if width > self.cols || height > region {
+			return; // too big for the screen: the block is discarded
+		}
+		self.move_cursor_past(width);
+		if height > 1 {
+			let available = self.bottom + 1 - self.cursor.row;
+			if height > available {
+				let extra = height - available;
+				self.scroll_up(extra);
+				self.cursor.row = self.cursor.row.saturating_sub(extra);
+			}
+		}
+		if self.modes.insert {
+			let row = self.cursor.row;
+			for y in row..(row + height).min(self.rows) {
+				self.cursor.row = y;
+				self.insert_blanks(width);
+			}
+			self.cursor.row = row;
+		}
+		let (row, col) = (self.cursor.row, self.cursor.col);
+		// Clear the blocks the new one is written over (kitty does this cell by
+		// cell, but clearing first keeps a fresh block from being nuked by a
+		// stale one).
+		for y in row..(row + height).min(self.rows) {
+			for x in col..(col + width).min(self.cols) {
+				if self.grid[y].cells[x].multicell.is_some() {
+					self.clear_under(y, x);
+				}
+			}
+		}
+		for y in row..(row + height).min(self.rows) {
+			for x in col..(col + width).min(self.cols) {
+				let cell = &mut self.grid[y].cells[x];
+				*cell = Cell {
+					ch:        '\0',
+					extra:     None,
+					pen:       self.cursor.pen,
+					width:     Width::Narrow,
+					link:      self.active_link,
+					mark:      0,
+					multicell: Some(block.offset((x - col) as u8, (y - row) as u8)),
+				};
+			}
+		}
+		let mut chars = text.chars();
+		let first = chars.next().unwrap_or('\0');
+		let rest = chars.as_str();
+		let origin = &mut self.grid[row].cells[col];
+		origin.ch = first;
+		origin.extra = if rest.is_empty() {
+			None
+		} else {
+			Some(rest.into())
+		};
+		self.advance(width);
+	}
+}
+
+/// The segmentation state carried through one text run.
+struct TextLoop {
+	/// Splits the text into cells.
+	seg:       Segmenter,
+	/// The cell the cursor sits after, which a continuation character would
+	/// join.
+	prev:      Option<(usize, usize)>,
+	/// Whether `prev` holds text (an empty cell cannot take a mark).
+	anchor_ok: bool,
+	/// Whether the segmenter's buffer ends with a printable ASCII character,
+	/// which is what the batched ASCII path needs (two ASCII characters never
+	/// share a cell).
+	ascii:     bool,
+}
+
+impl TextLoop {
+	/// A loop for a run starting at the cursor: the cell before the cursor
+	/// seeds the segmenter, so a character that continues its cluster joins
+	/// it.
+	fn new(screen: &Screen) -> Self {
+		let mut state =
+			Self { seg: Segmenter::new(), prev: None, anchor_ok: false, ascii: true };
+		state.reinit(screen);
+		state
+	}
+
+	/// Re-derives the state from the cursor and starts a fresh cell whose
+	/// first character is `c`: the cursor moved in the middle of writing it, so
+	/// the segmenter no longer describes the cell being built.
+	fn restart(&mut self, screen: &Screen, c: char) {
+		self.reinit(screen);
+		self.seg.reset();
+		self.seg.step(c);
+		self.ascii = is_printable_ascii(c as u8) && c as u32 <= 0x7f;
+	}
+
+	/// Re-derives the state from the cursor position.
+	fn reinit(&mut self, screen: &Screen) {
+		self.prev = screen.anchor();
+		self.anchor_ok = false;
+		self.ascii = true;
+		self.seg.reset();
+		if let Some((row, col)) = self.prev
+			&& let Some((row, col)) = screen.text_origin(row, col)
+		{
+			let cell = &screen.grid[row].cells[col];
+			self.seg.step(cell.ch);
+			if let Some(extra) = &cell.extra {
+				for c in extra.chars() {
+					self.seg.step(c);
+				}
+			}
+			self.anchor_ok = true;
+			self.ascii = is_printable_ascii(cell.ch as u8) && cell.ch as u32 <= 0x7f;
+		}
+	}
+}
+
+/// The metadata of an OSC 66 command, all zero when absent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SizeCommand {
+	/// `w`: width in cells (0: the terminal measures the text).
+	width:            u32,
+	/// `s`: integer scale (clamped to 1–7 when used).
+	scale:            u32,
+	/// `n`: fractional scale numerator.
+	subscale_n:       u32,
+	/// `d`: fractional scale denominator.
+	subscale_d:       u32,
+	/// `v`: vertical alignment (0 top, 1 bottom, 2 centered).
+	vertical_align:   u32,
+	/// `h`: horizontal alignment (0 left, 1 right, 2 centered).
+	horizontal_align: u32,
+}
+
+impl SizeCommand {
+	/// Parses the `key=value(:key=value)*` metadata, rejecting anything
+	fn parse(meta: &[u8]) -> Option<Self> {
+		let mut command = Self::default();
+		let mut i = 0;
+		while i < meta.len() {
+			let field = match meta[i] {
+				b'w' => &mut command.width,
+				b's' => &mut command.scale,
+				b'n' => &mut command.subscale_n,
+				b'd' => &mut command.subscale_d,
+				b'v' => &mut command.vertical_align,
+				b'h' => &mut command.horizontal_align,
+				_ => return None,
+			};
+			i += 1;
+			if meta.get(i) != Some(&b'=') {
+				return None;
+			}
+			i += 1;
+			let start = i;
+			let end = (i + 10).min(meta.len());
+			let mut value: u64 = 0;
+			while i < end && meta[i].is_ascii_digit() {
+				value = value * 10 + u64::from(meta[i] - b'0');
+				i += 1;
+			}
+			if i == start || value > u64::from(u32::MAX) {
+				return None;
+			}
+			*field = value as u32;
+			if i == meta.len() {
+				break;
+			}
+			match meta[i] {
+				b':' => i += 1,
+				_ => return None,
+			}
+		}
+		Some(command)
+	}
+}
+
+/// Whether `byte` is a printable ASCII character (which the batched path may
+/// write).
+const fn is_printable_ascii(byte: u8) -> bool {
+	byte >= 0x20 && byte < 0x7f
+}
+
+/// Whether a character other than the one being printed already occupies the
+/// cell: the second column of a wide character or any cell of an OSC 66 block.
+const fn occupied(cell: &Cell) -> bool {
+	cell.multicell.is_some() || matches!(cell.width, Width::Wide | Width::Spacer)
+}
+
+/// Forgets a cell's character and block membership, keeping its colors,
+/// `clear_sprite_position`, which leave the GPU cell alone).
+fn clear_text(cell: &mut Cell) {
+	cell.ch = '\0';
+	cell.extra = None;
+	cell.width = Width::Narrow;
+	cell.multicell = None;
+}
+
+/// Decodes an OSC 66 payload: invalid UTF-8 is dropped and C0 and C1 control
+fn decode_safe_utf8(bytes: &[u8]) -> String {
+	let mut out = String::with_capacity(bytes.len());
+	let mut rest = bytes;
+	while !rest.is_empty() {
+		match std::str::from_utf8(rest) {
+			Ok(text) => {
+				push_visible(&mut out, text);
+				break;
+			},
+			Err(error) => {
+				if let Ok(text) = std::str::from_utf8(&rest[..error.valid_up_to()]) {
+					push_visible(&mut out, text);
+				}
+				let Some(len) = error.error_len() else {
+					break; // an incomplete sequence at the end is dropped
+				};
+				rest = &rest[error.valid_up_to() + len..];
+			},
+		}
+	}
+	out
+}
+
+/// Appends the characters of `text` that are neither C0 nor C1 controls.
+fn push_visible(out: &mut String, text: &str) {
+	for c in text.chars() {
+		let value = c as u32;
+		if value >= 0x20 && !(0x7f..=0x9f).contains(&value) {
+			out.push(c);
+		}
+	}
+}
+
+/// translation table).
+const fn line_drawing(c: char) -> char {
+	match c {
+		'+' => '→',
+		',' => '←',
+		'-' => '↑',
+		'.' => '↓',
+		'0' => '█',
+		'_' => '\u{a0}',
+		'`' => '◆',
+		'a' => '▒',
+		'b' => '␉',
+		'c' => '␌',
+		'd' => '␍',
+		'e' => '␊',
+		'f' => '°',
+		'g' => '±',
+		'h' => '░',
+		'i' => '␋',
+		'j' => '┘',
+		'k' => '┐',
+		'l' => '┌',
+		'm' => '└',
+		'n' => '┼',
+		'o' => '⎺',
+		'p' => '⎻',
+		'q' => '─',
+		'r' => '⎼',
+		's' => '⎽',
+		't' => '├',
+		'u' => '┤',
+		'v' => '┴',
+		'w' => '┬',
+		'x' => '│',
+		'y' => '≤',
+		'z' => '≥',
+		'{' => 'π',
+		'|' => '≠',
+		'}' => '£',
+		'~' => '·',
+		_ => c,
+	}
+}
+
+/// Maps a character through IBM code page 437 (`U`).
+const fn cp437(c: char) -> char {
+	let value = c as usize;
+	match value {
+		0x00..=0x1f => DOS_CONTROL[value],
+		0x20..=0x7e => c,
+		0x7f => '⌂',
+		_ => DOS_HIGH[value - 0x80],
+	}
+}
+
+/// Maps a character through the VAX 42 map (`V`): code page 437 with eight
+/// letters replaced by Cyrillic ones.
+const fn vax42(c: char) -> char {
+	match c {
+		'!' => 'л',
+		'>' => 'е',
+		'`' => 'с',
+		'h' => 'е',
+		'o' => 'к',
+		'r' => 'т',
+		't' => 'л',
+		'u' => 'е',
+		_ => cp437(c),
+	}
+}
+
+/// Code page 437's control ranges (`0x00..=0x1f`), shared with the VAX 42 map.
+const DOS_CONTROL: [char; 32] = [
+	'\u{0}', '\u{263a}', '\u{263b}', '\u{2665}', '\u{2666}', '\u{2663}', '\u{2660}', '\u{2022}',
+	'\u{25d8}', '\u{25cb}', '\u{25d9}', '\u{2642}', '\u{2640}', '\u{266a}', '\u{266b}', '\u{263c}',
+	'\u{25b6}', '\u{25c0}', '\u{2195}', '\u{203c}', '\u{b6}', '\u{a7}', '\u{25ac}', '\u{21a8}',
+	'\u{2191}', '\u{2193}', '\u{2192}', '\u{2190}', '\u{221f}', '\u{2194}', '\u{25b2}', '\u{25bc}',
+];
+
+/// Code page 437's high half (`0x80..=0xff`), shared with the VAX 42 map.
+const DOS_HIGH: [char; 128] = [
+	'\u{c7}', '\u{fc}', '\u{e9}', '\u{e2}', '\u{e4}', '\u{e0}', '\u{e5}', '\u{e7}', '\u{ea}',
+	'\u{eb}', '\u{e8}', '\u{ef}', '\u{ee}', '\u{ec}', '\u{c4}', '\u{c5}', '\u{c9}', '\u{e6}',
+	'\u{c6}', '\u{f4}', '\u{f6}', '\u{f2}', '\u{fb}', '\u{f9}', '\u{ff}', '\u{d6}', '\u{dc}',
+	'\u{a2}', '\u{a3}', '\u{a5}', '\u{20a7}', '\u{192}', '\u{e1}', '\u{ed}', '\u{f3}', '\u{fa}',
+	'\u{f1}', '\u{d1}', '\u{aa}', '\u{ba}', '\u{bf}', '\u{2310}', '\u{ac}', '\u{bd}', '\u{bc}',
+	'\u{a1}', '\u{ab}', '\u{bb}', '\u{2591}', '\u{2592}', '\u{2593}', '\u{2502}', '\u{2524}',
+	'\u{2561}', '\u{2562}', '\u{2556}', '\u{2555}', '\u{2563}', '\u{2551}', '\u{2557}', '\u{255d}',
+	'\u{255c}', '\u{255b}', '\u{2510}', '\u{2514}', '\u{2534}', '\u{252c}', '\u{251c}', '\u{2500}',
+	'\u{253c}', '\u{255e}', '\u{255f}', '\u{255a}', '\u{2554}', '\u{2569}', '\u{2566}', '\u{2560}',
+	'\u{2550}', '\u{256c}', '\u{2567}', '\u{2568}', '\u{2564}', '\u{2565}', '\u{2559}', '\u{2558}',
+	'\u{2552}', '\u{2553}', '\u{256b}', '\u{256a}', '\u{2518}', '\u{250c}', '\u{2588}', '\u{2584}',
+	'\u{258c}', '\u{2590}', '\u{2580}', '\u{3b1}', '\u{df}', '\u{393}', '\u{3c0}', '\u{3a3}',
+	'\u{3c3}', '\u{b5}', '\u{3c4}', '\u{3a6}', '\u{398}', '\u{3a9}', '\u{3b4}', '\u{221e}',
+	'\u{3c6}', '\u{3b5}', '\u{2229}', '\u{2261}', '\u{b1}', '\u{2265}', '\u{2264}', '\u{2320}',
+	'\u{2321}', '\u{f7}', '\u{2248}', '\u{b0}', '\u{2219}', '\u{b7}', '\u{221a}', '\u{207f}',
+	'\u{b2}', '\u{25a0}', '\u{a0}',
+];
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn screen(cols: u16, rows: u16) -> Screen {
+		Screen::new(cols, rows)
+	}
+
+	/// block that hold no text) contribute nothing.
+	fn line(screen: &Screen, row: usize) -> String {
+		let mut out = String::new();
+		for cell in &screen.grid[row].cells {
+			if cell.ch != '\0' {
+				out.push(cell.ch);
+				if let Some(extra) = &cell.extra {
+					out.push_str(extra);
+				}
+			}
+		}
+		out
+	}
+
+	/// The multicell tests' `line_text`: text, `_` for a block cell without
+	/// text, `\0` for an erased cell.
+	fn block_line(screen: &Screen, row: usize) -> String {
+		let mut out = String::new();
+		for cell in &screen.grid[row].cells {
+			if cell.ch != '\0' {
+				out.push(cell.ch);
+				if let Some(extra) = &cell.extra {
+					out.push_str(extra);
+				}
+			} else if cell.multicell.is_some() {
+				out.push('_');
+			} else {
+				out.push('\0');
+			}
+		}
+		out
+	}
+
+	/// the row's end.
+	fn cx(screen: &Screen) -> usize {
+		screen.cursor_x()
+	}
+
+	/// The cursor row.
+	fn cy(screen: &Screen) -> usize {
+		screen.cursor.row
+	}
+
+	/// Draws `text` and asserts the cursor column afterwards.
+	fn draw_expect(screen: &mut Screen, text: &str, x: usize) {
+		screen.feed(text.as_bytes());
+		assert_eq!(cx(screen), x, "after drawing {text:?}");
+	}
+
+	/// it.
+	fn block_cmd(
+		screen: &mut Screen,
+		text: &str,
+		w: u32,
+		scale: u32,
+		n: u32,
+		d: u32,
+		v: u32,
+		h: u32,
+	) {
+		screen.feed(format!("\x1b]66;w={w}:s={scale}:n={n}:d={d}:v={v}:h={h};{text}\x07").as_bytes());
+	}
+
+	/// The number of cells belonging to an OSC 66 block.
+	fn count_blocks(screen: &Screen) -> usize {
+		(0..screen.rows)
+			.flat_map(|row| (0..screen.cols).map(move |col| (row, col)))
+			.filter(|&(row, col)| screen.grid[row].cells[col].multicell.is_some())
+			.count()
+	}
+
+	/// Moves the cursor to a 0-based (`row`, `col`).
+	fn goto(screen: &mut Screen, row: usize, col: usize) {
+		screen.feed(format!("\x1b[{};{}H", row + 1, col + 1).as_bytes());
+	}
+
+	fn block_at(screen: &Screen, row: usize, col: usize) -> Option<Multicell> {
+		screen.grid[row].cells[col].multicell
+	}
+
+	#[test]
+	fn draws_wrapped_wide_and_combining_text() {
+		let mut s = screen(5, 5);
+		s.feed("ココx".as_bytes());
+		assert_eq!(line(&s, 0), "ココx");
+		assert_eq!((cx(&s), cy(&s)), (5, 0));
+		s.feed("ニチハ".as_bytes());
+		assert_eq!(line(&s, 0), "ココx");
+		assert_eq!(line(&s, 1), "ニチ");
+		assert_eq!(line(&s, 2), "ハ");
+		assert_eq!((cx(&s), cy(&s)), (2, 2));
+		s.feed("Ƶ̧\u{308}".as_bytes());
+		assert_eq!(line(&s, 2), "ハƵ̧\u{308}");
+		assert_eq!((cx(&s), cy(&s)), (3, 2));
+		s.feed(b"xy");
+		s.feed("\u{306}".as_bytes());
+		assert_eq!(line(&s, 2), "ハƵ̧\u{308}xy\u{306}");
+		assert_eq!((cx(&s), cy(&s)), (5, 2));
+		s.feed("c".repeat(15).as_bytes());
+		assert_eq!(line(&s, 0), "ニチ");
+	}
+
+	#[test]
+	fn combining_marks_join_across_draws_and_after_a_full_row() {
+		// The mark in the same run as the base.
+		let mut s = screen(5, 5);
+		let text = format!("{}\u{306}", "a".repeat(5));
+		s.feed(text.as_bytes());
+		assert_eq!(line(&s, 0), text);
+		// The mark in its own run, with the cursor past the row's last column.
+		let mut s = screen(5, 5);
+		s.feed(b"aaaaa");
+		s.feed("\u{306}".as_bytes());
+		assert_eq!(line(&s, 0), text);
+		// A carriage return drops the mark (there is no cell to join).
+		let mut s = screen(5, 5);
+		s.feed(b"aaaaa");
+		s.feed(b"\r");
+		s.feed("\u{306}".as_bytes());
+		assert_eq!(line(&s, 0), "aaaaa");
+	}
+
+	#[test]
+	fn draws_without_autowrap() {
+		let mut s = screen(5, 5);
+		s.feed(b"\x1b[?7l");
+		s.feed("0\u{306}12345\u{306}6789\u{306}".as_bytes());
+		assert_eq!(line(&s, 0), "0\u{306}1239\u{306}");
+		assert_eq!((cx(&s), cy(&s)), (5, 0));
+		s.feed("ab\u{306}".as_bytes());
+		assert_eq!(line(&s, 0), "0\u{306}123b\u{306}");
+		assert_eq!((cx(&s), cy(&s)), (5, 0));
+	}
+
+	#[test]
+	fn draws_in_insert_mode() {
+		let mut s = screen(5, 5);
+		let text = "1\u{306}2345";
+		s.feed(b"\x1b[4h");
+		s.feed(text.repeat(5).as_bytes());
+		assert_eq!(line(&s, 0), text);
+		s.feed(b"\x1b[5D");
+		assert_eq!((cx(&s), cy(&s)), (0, 4));
+		s.feed("a\u{306}b".as_bytes());
+		assert_eq!(line(&s, 4), "a\u{306}b1\u{306}23");
+		assert_eq!((cx(&s), cy(&s)), (2, 4));
+	}
+
+	#[test]
+	fn batched_ascii_run_crosses_wraps() {
+		let mut s = screen(5, 5);
+		s.feed(b"abcdefghijkl");
+		assert_eq!(line(&s, 0), "abcde");
+		assert_eq!(line(&s, 1), "fghij");
+		assert_eq!(line(&s, 2), "kl");
+		// Rows 0 and 1 continue onto the next row.
+		assert!(s.grid[0].wrapped && s.grid[1].wrapped);
+		assert!(!s.grid[2].wrapped);
+		assert_eq!((cx(&s), cy(&s)), (2, 2));
+	}
+
+	#[test]
+	fn batched_ascii_run_overwrites_the_last_column_without_autowrap() {
+		let mut s = screen(5, 5);
+		s.feed(b"\x1b[?7l");
+		s.feed(b"abcdefgh");
+		assert_eq!(line(&s, 0), "abcdh");
+		assert_eq!((cx(&s), cy(&s)), (5, 0));
+	}
+
+	#[test]
+	fn batched_ascii_run_applies_the_charset() {
+		let mut s = screen(5, 5);
+		s.feed(b"\x1b(0qqq\x1b(B");
+		assert_eq!(line(&s, 0), "───");
+	}
+
+	#[test]
+	fn batched_ascii_run_is_bypassed_by_insert_mode() {
+		let mut s = screen(5, 5);
+		s.feed(b"12345");
+		goto(&mut s, 0, 0);
+		s.feed(b"\x1b[4habc");
+		assert_eq!(line(&s, 0), "abc12");
+		assert_eq!((cx(&s), cy(&s)), (3, 0));
+	}
+
+	#[test]
+	fn batched_ascii_run_overwrites_wide_characters() {
+		// Overwriting the first cell of a wide character nukes it whole.
+		let mut s = screen(5, 5);
+		s.feed("ニチ".as_bytes());
+		goto(&mut s, 0, 0);
+		s.feed(b"ab");
+		assert_eq!(line(&s, 0), "abチ");
+		// Overwriting the second cell replaces the character with spaces.
+		let mut s = screen(5, 5);
+		s.feed("ニチ".as_bytes());
+		goto(&mut s, 0, 1);
+		s.feed(b"a");
+		assert_eq!(line(&s, 0), " aチ");
+	}
+
+	#[test]
+	fn rep_repeats_the_last_character() {
+		let mut s = screen(5, 5);
+		s.feed(b"a");
+		s.feed(b"\x1b[b");
+		assert_eq!(line(&s, 0), "aa");
+		s.feed(b"\x1b[3b");
+		assert_eq!(line(&s, 0), "aaaaa");
+		s.feed(b" ");
+		s.feed(b"\x1b[3b");
+		assert_eq!(line(&s, 1), "    ");
+		assert_eq!(line(&s, 0), "aaaaa");
+	}
+
+	#[test]
+	fn rep_needs_a_printed_character() {
+		let mut s = screen(5, 5);
+		s.feed(b"\x1b[5b");
+		assert_eq!(line(&s, 0), "");
+		assert_eq!((cx(&s), cy(&s)), (0, 0));
+	}
+
+	#[test]
+	fn emoji_skin_tone_modifier_is_part_of_the_cluster() {
+		let mut s = screen(5, 5);
+		s.feed("\u{1f469}\u{1f3fd}".as_bytes());
+		assert_eq!(line(&s, 0), "\u{1f469}\u{1f3fd}");
+		assert_eq!(cx(&s), 2);
+	}
+
+	#[test]
+	fn regional_indicators_pair_into_one_cell() {
+		let mut s = screen(5, 5);
+		s.feed("\u{1f1ee}\u{1f1f3}".as_bytes());
+		assert_eq!(line(&s, 0), "\u{1f1ee}\u{1f1f3}");
+		assert_eq!(cx(&s), 2);
+		let mut s = screen(5, 5);
+		s.feed(b"a");
+		s.feed("\u{1f1ee}".as_bytes());
+		s.feed(b"b");
+		assert_eq!(line(&s, 0), "a\u{1f1ee}b");
+		assert_eq!(cx(&s), 4);
+	}
+
+	#[test]
+	fn zwj_sequences_and_joiners_join_the_previous_cell() {
+		let mut s = screen(20, 5);
+		let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}";
+		s.feed(family.as_bytes());
+		assert_eq!(line(&s, 0), family);
+		assert_eq!(cx(&s), 2);
+		for joiner in ['\u{200b}', '\u{200c}', '\u{200d}'] {
+			let mut s = screen(20, 5);
+			let text = format!("X{joiner}Y");
+			s.feed(text.as_bytes());
+			assert_eq!(line(&s, 0), text);
+			assert_eq!(cx(&s), 2);
+		}
+	}
+
+	#[test]
+	fn variation_selectors_change_the_cell_width() {
+		// An emoji-presentation character narrowed by VS15, and a second VS15
+		// that finds nothing to narrow.
+		let mut s = screen(5, 5);
+		draw_expect(&mut s, "\u{1f610}", 2);
+		draw_expect(&mut s, "\u{fe0e}", 1);
+		draw_expect(&mut s, "\u{fe0e}", 1);
+		let mut s = screen(5, 5);
+		draw_expect(&mut s, "\u{1f610}\u{fe0e}", 1);
+		draw_expect(&mut s, "\u{fe0e}", 1);
+		// A text-presentation character widened by VS16.
+		let mut s = screen(5, 5);
+		draw_expect(&mut s, "\u{25b6}", 1);
+		draw_expect(&mut s, "\u{fe0f}", 2);
+		let mut s = screen(5, 5);
+		draw_expect(&mut s, "\u{25b6}\u{fe0f}", 2);
+		// Already wide, so VS16 changes nothing.
+		let mut s = screen(5, 5);
+		draw_expect(&mut s, "\u{26d4}\u{fe0f}", 2);
+		draw_expect(&mut s, "\u{fe0f}", 2);
+		let mut s = screen(5, 5);
+		draw_expect(&mut s, "\u{26d4}", 2);
+		draw_expect(&mut s, "\u{fe0f}", 2);
+		// Already narrow, so VS15 changes nothing.
+		let mut s = screen(5, 5);
+		draw_expect(&mut s, "\u{25b6}", 1);
+		draw_expect(&mut s, "\u{fe0e}", 1);
+		let mut s = screen(5, 5);
+		draw_expect(&mut s, "\u{25b6}\u{fe0e}", 1);
+		// The last two characters must be the base and the selector.
+		let mut s = screen(5, 5);
+		draw_expect(&mut s, "\u{25b6}", 1);
+		draw_expect(&mut s, "\u{fe0f}", 2);
+		draw_expect(&mut s, "\u{fe0e}", 2);
+		let mut s = screen(5, 5);
+		draw_expect(&mut s, "\u{1f610}", 2);
+		draw_expect(&mut s, "\u{fe0e}", 1);
+		draw_expect(&mut s, "\u{fe0f}", 1);
+	}
+
+	#[test]
+	fn variation_selectors_round_trip_and_report_widths() {
+		let mut s = screen(8, 5);
+		s.feed("abc\u{1f44d}\u{fe0e}d".as_bytes());
+		assert_eq!(line(&s, 0), "abc\u{1f44d}\u{fe0e}d");
+		let mut s = screen(8, 5);
+		s.feed("\u{4e00}\u{4e00}\u{26ab}\u{fe0e}".as_bytes());
+		let widths: Vec<u8> = (0..5)
+			.map(|col| match block_at(&s, 0, col) {
+				Some(block) => block.cells_wide(),
+				None => match s.grid[0].cells[col].width {
+					Width::Wide | Width::Spacer => 2,
+					Width::Narrow => 1,
+				},
+			})
+			.collect();
+		assert_eq!(widths, [2, 2, 2, 2, 1]);
+	}
+
+	#[test]
+	fn widened_emoji_wraps_to_the_next_row() {
+		let mut s = screen(3, 5);
+		let q = "*\u{fe0f}";
+		s.feed(q.repeat(4).as_bytes());
+		assert_eq!(line(&s, 0), q);
+		assert_eq!(line(&s, 1), q);
+	}
+
+	#[test]
+	fn writing_on_the_trailer_of_a_wide_character() {
+		fn check(text: &str, x: usize, expected: &str) {
+			let mut s = screen(5, 5);
+			s.feed("😸".as_bytes());
+			assert_eq!(cx(&s), 2);
+			goto(&mut s, 0, 1);
+			s.feed(text.as_bytes());
+			assert_eq!(cx(&s), x, "after drawing {text:?}");
+			assert_eq!(line(&s, 0), expected);
+		}
+		check("a", 2, " a");
+		check("😸", 3, " 😸");
+		check("\u{304}", 1, "😸\u{304}");
+		check("\r", 0, "😸");
+	}
+
+	#[test]
+	fn soft_hyphen_attaches_and_does_not_advance() {
+		let mut s = screen(5, 5);
+		s.feed("a\u{ad}b".as_bytes());
+		assert_eq!(cx(&s), 2);
+		assert_eq!(line(&s, 0), "a\u{ad}b");
+	}
+
+	#[test]
+	fn charsets_designate_and_shift() {
+		// SO selects G1, SI selects G0 again.
+		let mut s = screen(5, 5);
+		s.feed(b"\x1b)0\x0e/_");
+		assert_eq!(line(&s, 0), "/\u{a0}");
+		let mut s = screen(5, 5);
+		s.feed(b"\x1b(0/_");
+		assert_eq!(line(&s, 0), "/\u{a0}");
+		let mut s = screen(5, 5);
+		s.feed(b"\x1b(0qq\x1b(Bq");
+		assert_eq!(line(&s, 0), "──q");
+		// Both G0 and G1 are the line-drawing set: 'q' is '─' with G0 active,
+		// with G1 shifted in (SO) and again after SI.
+		let mut s = screen(5, 5);
+		s.feed(b"\x1b(0\x1b)0q\x0eq\x0fq");
+		assert_eq!(line(&s, 0), "───");
+		// An unknown designation leaves the other set in place (only 'B', '0',
+		// 'A', 'U' and 'V' have a table), so G1 stays ASCII here.
+		let mut s = screen(5, 5);
+		s.feed(b"\x1b(0\x1b)qq\x0eq");
+		assert_eq!(line(&s, 0), "─q");
+		let mut s = screen(20, 5);
+		s.feed(b"\x1b(0+,-.0^_`abc{|}~");
+		assert_eq!(line(&s, 0), "→←↑↓█^\u{a0}◆▒␉␌π≠£·");
+		// United Kingdom: `#` is a pound sign.
+		let mut s = screen(5, 5);
+		s.feed(b"\x1b(A#!");
+		assert_eq!(line(&s, 0), "£!");
+		// Code page 437: the translation table is indexed by code point.
+		let mut s = screen(5, 5);
+		s.feed(b"\x1b(U!\x7f");
+		assert_eq!(line(&s, 0), "!");
+		let mut s = screen(5, 5);
+		s.feed("\x1b(U\u{e9}".as_bytes());
+		assert_eq!(line(&s, 0), "Θ");
+		// The VAX 42 map replaces a few letters with Cyrillic ones.
+		let mut s = screen(5, 5);
+		s.feed(b"\x1b(V!>");
+		assert_eq!(line(&s, 0), "ле");
+		// An unknown designation selects plain ASCII.
+		let mut s = screen(5, 5);
+		s.feed(b"\x1b(Zq");
+		assert_eq!(line(&s, 0), "q");
+	}
+
+	#[test]
+	fn osc66_places_a_one_row_block() {
+		let mut s = screen(6, 6);
+		block_cmd(&mut s, "a", 0, 1, 0, 0, 0, 0);
+		let cell = &s.grid[0].cells[0];
+		let block = cell.multicell.expect("a block");
+		assert_eq!((block.width(), block.scale(), block.x(), block.y()), (1, 1, 0, 0));
+		assert!(block.natural_width());
+		assert_eq!((cell.ch, cell.extra.as_deref()), ('a', None));
+		assert_eq!((cx(&s), cy(&s)), (1, 0));
+		assert!(s.grid[0].cells[1].multicell.is_none());
+		assert!(s.grid[1].cells[0].multicell.is_none());
+		// An ordinary wide character next to it leaves the block alone.
+		s.feed("庄".as_bytes());
+		assert!(block_at(&s, 0, 0).is_some());
+		assert_eq!((cx(&s), cy(&s)), (3, 0));
+	}
+
+	#[test]
+	fn osc66_block_geometry() {
+		let mut s = screen(6, 6);
+		block_cmd(&mut s, "a", 2, 2, 3, 0, 0, 0);
+		// A 2×2 block is four columns wide and two rows tall.
+		assert_eq!((cx(&s), cy(&s)), (4, 0));
+		for col in 0..4 {
+			let block = block_at(&s, 0, col).expect("block cell");
+			let (width, scale, x, y, subscale, natural) = (
+				block.width(),
+				block.scale(),
+				block.x(),
+				block.y(),
+				block.subscale(),
+				block.natural_width(),
+			);
+			assert_eq!((width, scale, x, y, subscale, natural), (2, 2, col as u8, 0, (3, 0), false));
+		}
+		for col in 0..4 {
+			let block = block_at(&s, 1, col).expect("block cell");
+			assert_eq!((block.x(), block.y()), (col as u8, 1));
+		}
+		// The text lives in the top-left cell only.
+		assert_eq!(s.grid[0].cells[0].ch, 'a');
+		assert_eq!(s.grid[1].cells[0].ch, '\0');
+		assert_eq!(count_blocks(&s), 8);
+	}
+
+	#[test]
+	fn osc66_variable_width_splits_into_clusters() {
+		let mut s = screen(6, 6);
+		block_cmd(&mut s, "aüa", 0, 2, 0, 0, 0, 0);
+		assert_eq!((cx(&s), cy(&s)), (6, 0));
+		for col in [0, 2, 4] {
+			assert!(block_at(&s, 0, col).is_some(), "a cluster starts at column {col}");
+			assert!(block_at(&s, 0, col + 1).is_some());
+		}
+		// Each cluster of a multi-codepoint text becomes its own block.
+		let mut s = screen(24, 6);
+		block_cmd(&mut s, "ab", 0, 1, 0, 0, 0, 0);
+		assert_eq!((s.grid[0].cells[0].ch, s.grid[0].cells[1].ch), ('a', 'b'));
+		assert!(
+			s.grid[0].cells[0]
+				.multicell
+				.is_some_and(Multicell::is_origin)
+		);
+		assert!(
+			s.grid[0].cells[1]
+				.multicell
+				.is_some_and(Multicell::is_origin)
+		);
+		let mut s = screen(24, 6);
+		let flag = "\u{1f1ee}\u{1f1f3}CD";
+		block_cmd(&mut s, flag, 0, 1, 0, 0, 0, 0);
+		// The flag takes two columns, 'C' and 'D' one each.
+		assert_eq!((cx(&s), cy(&s)), (4, 0));
+		assert_eq!(s.grid[0].cells[0].ch, '\u{1f1ee}');
+		assert_eq!(s.grid[0].cells[0].extra.as_deref(), Some("\u{1f1f3}"));
+		assert_eq!(block_at(&s, 0, 0).map(Multicell::cells_wide), Some(2));
+		assert_eq!(s.grid[0].cells[2].ch, 'C');
+		assert_eq!(block_at(&s, 0, 2).map(Multicell::cells_wide), Some(1));
+		assert_eq!(s.grid[0].cells[3].ch, 'D');
+		// Zero-width characters stay inside their cluster.
+		for preserved in ['\u{ad}', '\u{200b}', '\u{2060}'] {
+			let mut s = screen(6, 6);
+			let text = format!("|{preserved}|");
+			block_cmd(&mut s, &text, 0, 2, 0, 0, 0, 0);
+			assert_eq!((cx(&s), cy(&s)), (4, 0));
+			assert_eq!(line(&s, 0), text);
+		}
+	}
+
+	#[test]
+	fn osc66_scale_seven_fills_the_screen() {
+		let mut s = screen(49, 7);
+		block_cmd(&mut s, "a", 7, 7, 0, 0, 0, 0);
+		assert_eq!(count_blocks(&s), 49 * 7);
+		assert_eq!((cx(&s), cy(&s)), (49, 0));
+	}
+
+	#[test]
+	fn osc66_wraps_when_the_block_does_not_fit() {
+		let mut s = screen(6, 6);
+		s.feed(b"xxxxx");
+		block_cmd(&mut s, "a", 0, 2, 0, 0, 0, 0);
+		assert!(s.grid[0].wrapped, "the row the cursor was on is continued");
+		assert!(s.grid[0].cells[5].multicell.is_none());
+		assert_eq!(block_at(&s, 1, 0).map(Multicell::cells_wide), Some(2));
+		assert_eq!((cx(&s), cy(&s)), (2, 1));
+		// A run of text written after the block stops before its rows: the
+		// block still covers columns 0 and 1 of row 2, so the wrapped text
+		// steps past it and lands on columns 2 and 3 (kitty's rule for text
+		// overwriting a row after a block's first).
+		s.feed(&b"x".repeat(6));
+		assert!(block_at(&s, 1, 0).is_some());
+		assert!(block_at(&s, 1, 1).is_some());
+		assert!(block_at(&s, 2, 0).is_some());
+		assert_eq!((s.grid[2].cells[2].ch, s.grid[2].cells[3].ch), ('x', 'x'));
+		assert_eq!(s.grid[2].cells[1].ch, '\0');
+		assert!(!s.grid[2].wrapped);
+	}
+
+	#[test]
+	fn osc66_combining_char_joins_the_blocks_first_row_only() {
+		// (row, column, whether the mark joins the block's text).
+		for (row, col, joins) in
+			[(0, 1, true), (0, 2, true), (1, 0, false), (1, 1, false), (1, 2, false)]
+		{
+			let mut s = screen(6, 6);
+			block_cmd(&mut s, "a", 0, 2, 0, 0, 0, 0);
+			goto(&mut s, row, col);
+			let at = (cx(&s), cy(&s));
+			s.feed("\u{301}".as_bytes());
+			assert_eq!((cx(&s), cy(&s)), at, "the mark does not move the cursor");
+			assert_eq!(s.grid[0].cells[0].ch, 'a');
+			assert_eq!(
+				s.grid[0].cells[0].extra.as_deref(),
+				if joins { Some("\u{301}") } else { None },
+				"block text with the cursor at ({row},{col})"
+			);
+		}
+	}
+
+	#[test]
+	fn osc66_cursor_inside_a_block_steps_past_it() {
+		// A 4×2 block, the cursor on the block's second row.
+		let mut s = screen(6, 6);
+		block_cmd(&mut s, "a", 2, 2, 3, 4, 0, 0);
+		goto(&mut s, 1, 1);
+		s.feed(b"b");
+		assert_eq!(count_blocks(&s), 8, "the block survives");
+		assert_eq!((cx(&s), cy(&s)), (5, 1));
+		assert_eq!(s.grid[1].cells[4].ch, 'b');
+		// A 4×4 block at (1,1): a 2×2 block placed inside it destroys it.
+		fn big_a(x: usize, y: usize, spaces: bool, skip: bool) {
+			let mut s = screen(6, 6);
+			goto(&mut s, 1, 1);
+			block_cmd(&mut s, "a", 0, 4, 0, 0, 0, 0);
+			assert_eq!(block_at(&s, 1, 1).map(|b| (b.scale(), b.width())), Some((4, 1)));
+			goto(&mut s, y, x);
+			block_cmd(&mut s, "b", 0, 2, 0, 0, 0, 0);
+			if skip {
+				// The cursor was stepped past the block row by row until the
+				// block fitted, which wrapped it to the last row and scrolled
+				// the screen one line up: the cursor ends two columns into row
+				// 4. kitty keeps a block whose rows all move together, so all
+				// 20 cells survive; that requires the scroll code in
+				// `screen.rs` to clear only the blocks touching the rows that
+				// leave the region or are blanked (see
+				// `clear_multicells_intersecting`), otherwise the 4×4 block is
+				// dropped and the count is 4.
+				assert_eq!(count_blocks(&s), 20);
+				assert_eq!((cx(&s), cy(&s)), (2, 4));
+				assert!(line(&s, 0).contains('a'));
+				return;
+			}
+			assert_eq!(count_blocks(&s), 4, "the 4×4 block is gone ({x},{y})");
+			assert_eq!((cx(&s), cy(&s)), (x + 2, y));
+			for (offset, cell) in s.grid[4].cells[1..5].iter().enumerate() {
+				let col = offset + 1;
+				assert_eq!(
+					cell.ch,
+					if spaces { ' ' } else { '\0' },
+					"cleared cell ({col},4) for ({x},{y})"
+				);
+			}
+		}
+		big_a(0, 0, false, false);
+		big_a(1, 0, false, false);
+		big_a(2, 0, true, false);
+		big_a(1, 1, false, false);
+		big_a(2, 1, true, false);
+		big_a(2, 2, false, true);
+		big_a(5, 1, false, true);
+	}
+
+	#[test]
+	fn vs15_halves_a_two_column_block() {
+		// A `w=2:s=2` emoji block: four columns wide, two rows tall.
+		let mut s = screen(8, 8);
+		block_cmd(&mut s, "\u{1f600}", 2, 2, 0, 0, 0, 0);
+		assert_eq!(count_blocks(&s), 8);
+		assert_eq!(
+			block_at(&s, 0, 0).map(|b| (b.width(), b.scale(), b.cells_wide())),
+			Some((2, 2, 4))
+		);
+		assert_eq!((cx(&s), cy(&s)), (4, 0));
+		s.feed("\u{fe0e}".as_bytes());
+		// The block is halved: still two rows, but one column per scale.
+		assert_eq!((cx(&s), cy(&s)), (2, 0));
+		assert_eq!(count_blocks(&s), 4);
+		let origin = block_at(&s, 0, 0).expect("the block survived");
+		assert_eq!(
+			(origin.width(), origin.scale(), origin.cells_wide(), origin.cells_high()),
+			(1, 2, 2, 2)
+		);
+		assert!(origin.is_origin());
+		assert_eq!(block_at(&s, 0, 1).map(|b| (b.x(), b.y())), Some((1, 0)));
+		assert_eq!(block_at(&s, 1, 0).map(|b| (b.x(), b.y())), Some((0, 1)));
+		assert_eq!(block_at(&s, 1, 1).map(|b| (b.x(), b.y())), Some((1, 1)));
+		// The right half is cleared on both rows.
+		for row in 0..2 {
+			for col in 2..4 {
+				assert!(block_at(&s, row, col).is_none(), "cleared at ({row},{col})");
+				assert_eq!(s.grid[row].cells[col].ch, '\0');
+			}
+		}
+		// The text, with the selector, stays in the top-left cell.
+		assert_eq!(s.grid[0].cells[0].ch, '\u{1f600}');
+		assert_eq!(s.grid[0].cells[0].extra.as_deref(), Some("\u{fe0e}"));
+		assert_eq!(line(&s, 0), "\u{1f600}\u{fe0e}");
+	}
+
+	#[test]
+	fn vs15_halves_a_one_row_block() {
+		let mut s = screen(8, 4);
+		block_cmd(&mut s, "\u{1f600}", 2, 1, 0, 0, 0, 0);
+		assert_eq!(
+			(block_at(&s, 0, 0).map(|b| (b.width(), b.cells_wide())), (cx(&s), cy(&s))),
+			(Some((2, 2)), (2, 0))
+		);
+		s.feed("\u{fe0e}".as_bytes());
+		assert_eq!((cx(&s), cy(&s)), (1, 0));
+		assert_eq!(
+			block_at(&s, 0, 0).map(|b| (b.width(), b.scale(), b.cells_wide())),
+			Some((1, 1, 1))
+		);
+		assert!(block_at(&s, 0, 1).is_none());
+		assert_eq!(s.grid[0].cells[1].ch, '\0');
+		assert_eq!(count_blocks(&s), 1);
+	}
+
+	#[test]
+	fn vs15_leaves_a_block_whose_base_is_not_an_emoji_base() {
+		let mut s = screen(8, 4);
+		block_cmd(&mut s, "ab", 2, 1, 0, 0, 0, 0);
+		s.feed("\u{fe0e}".as_bytes());
+		// The selector joins the block's text, but the width is unchanged.
+		assert_eq!(block_at(&s, 0, 0).map(|b| (b.width(), b.cells_wide())), Some((2, 2)));
+		assert_eq!(s.grid[0].cells[0].extra.as_deref(), Some("b\u{fe0e}"));
+		assert_eq!((cx(&s), cy(&s)), (2, 0));
+		assert_eq!(count_blocks(&s), 2);
+	}
+
+	#[test]
+	fn vs16_does_not_widen_an_existing_block() {
+		let mut s = screen(8, 4);
+		block_cmd(&mut s, "\u{25b6}", 2, 1, 0, 0, 0, 0);
+		s.feed("\u{fe0f}".as_bytes());
+		assert_eq!(block_at(&s, 0, 0).map(|b| (b.width(), b.cells_wide())), Some((2, 2)));
+		assert_eq!(s.grid[0].cells[0].extra.as_deref(), Some("\u{fe0f}"));
+		assert_eq!((cx(&s), cy(&s)), (2, 0));
+		assert_eq!(count_blocks(&s), 2);
+	}
+
+	#[test]
+	fn vs15_inside_an_osc66_payload_gives_a_one_column_block() {
+		// The cluster is measured with the variation selector in it: `😀︎` is
+		// one column wide, so a scale-2 block is two cells wide and two tall.
+		let mut s = screen(8, 8);
+		block_cmd(&mut s, "\u{1f600}\u{fe0e}", 0, 2, 0, 0, 0, 0);
+		assert_eq!((cx(&s), cy(&s)), (2, 0));
+		assert_eq!(count_blocks(&s), 4);
+		let origin = block_at(&s, 0, 0).expect("a block");
+		assert_eq!(
+			(origin.width(), origin.scale(), origin.cells_wide(), origin.natural_width()),
+			(1, 2, 2, true)
+		);
+		assert_eq!(block_at(&s, 0, 1).map(|b| (b.x(), b.y())), Some((1, 0)));
+		assert_eq!(block_at(&s, 1, 0).map(|b| (b.x(), b.y())), Some((0, 1)));
+		assert_eq!(s.grid[0].cells[0].ch, '\u{1f600}');
+		assert_eq!(s.grid[0].cells[0].extra.as_deref(), Some("\u{fe0e}"));
+	}
+
+	#[test]
+	fn halving_a_block_at_the_row_end_keeps_the_cursor_in_range() {
+		let mut s = screen(4, 4);
+		s.feed(b"ab");
+		block_cmd(&mut s, "\u{1f600}", 2, 1, 0, 0, 0, 0);
+		// The block ends at the row's end, so the cursor sits one past it.
+		assert_eq!((cx(&s), cy(&s)), (4, 0));
+		s.feed("\u{fe0e}".as_bytes());
+		assert_eq!((cx(&s), cy(&s)), (3, 0));
+		assert_eq!(block_at(&s, 0, 2).map(|b| (b.width(), b.cells_wide())), Some((1, 1)));
+		assert!(block_at(&s, 0, 3).is_none());
+		assert_eq!(s.grid[0].cells[3].ch, '\0');
+		assert_eq!(line(&s, 0), "ab\u{1f600}\u{fe0e}");
+	}
+
+	#[test]
+	fn osc66_malformed_commands_are_ignored() {
+		for command in [
+			"\x1b]66;s=;hi\x07",
+			"\x1b]66;x=1;hi\x07",
+			"\x1b]66;s=2;\x07",
+			"\x1b]66;s=2\x07",
+			"\x1b]66;s=2:9;hi\x07",
+			"\x1b]66;;\x07",
+			"\x1b]66;z=1;hi\x07",
+		] {
+			let mut s = screen(6, 4);
+			s.feed(command.as_bytes());
+			assert_eq!(count_blocks(&s), 0, "ignored: {command:?}");
+			assert_eq!(s.grid[0].cells[0].ch, '\0', "ignored: {command:?}");
+		}
+		// A well-formed command with an empty metadata block works.
+		let mut s = screen(6, 4);
+		s.feed(b"\x1b]66;;hi\x07");
+		assert_eq!(count_blocks(&s), 2);
+		assert_eq!(s.grid[0].cells[0].ch, 'h');
+	}
+
+	#[test]
+	fn osc66_oversized_width_is_discarded() {
+		let mut s = screen(6, 6);
+		block_cmd(&mut s, "abc", 7, 1, 0, 0, 0, 0);
+		assert_eq!(count_blocks(&s), 0);
+	}
+
+	#[test]
+	fn runs_expose_blocks() {
+		let mut s = screen(8, 2);
+		s.feed(b"a");
+		block_cmd(&mut s, "b", 1, 1, 0, 0, 0, 0);
+		s.feed(b"c");
+		let runs = s.runs(0);
+		let summary: Vec<(&str, u16, Option<Multicell>)> = runs
+			.iter()
+			.map(|run| (run.text.as_str(), run.cols, run.multicell))
+			.collect();
+		assert_eq!(summary.len(), 3);
+		assert_eq!((summary[0].0, summary[0].1, summary[0].2), ("a", 1, None));
+		assert_eq!((summary[1].0, summary[1].1), ("b", 1));
+		assert_eq!(summary[1].2.map(Multicell::cells_wide), Some(1));
+		assert_eq!((summary[2].0, summary[2].1, summary[2].2), ("c", 1, None));
+		// A block wider than one cell is one run covering its columns, and a
+		// multi-row block reports nothing on its later rows.
+		let mut s = screen(8, 4);
+		s.feed("中".as_bytes());
+		block_cmd(&mut s, "XY", 2, 1, 0, 0, 0, 0);
+		let runs = s.runs(0);
+		let summary: Vec<(&str, u16)> = runs
+			.iter()
+			.map(|run| (run.text.as_str(), run.cols))
+			.collect();
+		assert_eq!(summary, [("中", 2), ("XY", 2)]);
+		let mut s = screen(8, 4);
+		block_cmd(&mut s, "X", 0, 2, 0, 0, 0, 0);
+		assert!(s.runs(1).is_empty());
+	}
+
+	#[test]
+	fn block_lines_read_like_the_kitty_tests() {
+		let mut s = screen(6, 6);
+		block_cmd(&mut s, "a", 2, 1, 0, 0, 0, 0);
+		assert_eq!(block_line(&s, 0), "a_\0\0\0\0");
+		// Erasing the block's top-left cell clears all of it.
+		goto(&mut s, 0, 0);
+		s.feed(b"\rx");
+		assert_eq!(block_line(&s, 0), "x\0\0\0\0\0");
+	}
+}

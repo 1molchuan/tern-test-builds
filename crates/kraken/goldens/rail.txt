@@ -1,0 +1,5 @@
+# Kraken's sidebar collapsed to the icon rail (tags active), over the graph.
+view graph
+sidebar tags
+sidebar rail
+shot rail

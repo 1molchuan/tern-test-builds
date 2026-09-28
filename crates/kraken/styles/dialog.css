@@ -1,1 +1,99 @@
-/* dialog */
+/* Form dialogs (dlg-): a glass card over a dimmed, blurred backdrop, and
+   the path picker (pp-) they and the preferences share. */
+
+#dlg{position:fixed;inset:0;z-index:95;background:var(--dim);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);animation:dlgFade .18s var(--ease)}
+@keyframes dlgFade{from{opacity:0}}
+.dlg-card{position:absolute;left:50%;top:14vh;width:min(468px,calc(100vw - 48px));transform:translateX(-50%);border-radius:16px;
+  background:var(--pop-bg);-webkit-backdrop-filter:blur(32px) saturate(190%);backdrop-filter:blur(32px) saturate(190%);
+  box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 40px 100px -24px rgba(0,0,0,.45),0 0 120px -40px rgba(var(--accent-rgb),.35);
+  animation:dlgIn .34s var(--out)}
+.dlg-card:focus,.dlg-card:focus-visible{outline:none;box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 40px 100px -24px rgba(0,0,0,.45),0 0 120px -40px rgba(var(--accent-rgb),.35)}
+.dlg-card.wide{width:min(540px,calc(100vw - 48px));top:10vh}
+.dlg-card.danger{box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 40px 100px -24px rgba(0,0,0,.45),0 0 120px -40px rgba(229,72,77,.35)}
+@keyframes dlgIn{from{opacity:0;transform:translateX(-50%) translateY(10px) scale(.97)}}
+.dlg-card.shake{animation:dlgShake .4s var(--ease)}
+@keyframes dlgShake{0%{transform:translateX(-50%)}20%{transform:translateX(-50%) translateX(-8px)}40%{transform:translateX(-50%) translateX(7px)}60%{transform:translateX(-50%) translateX(-4px)}80%{transform:translateX(-50%) translateX(2px)}100%{transform:translateX(-50%)}}
+
+.dlg-head{display:flex;align-items:center;gap:12px;padding:18px 14px 4px 20px}
+.dlg-ic{width:36px;height:36px;flex:none;border-radius:10px;display:grid;place-items:center;color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.2)}
+.dlg-ic .ico{width:17px;height:17px}
+.danger .dlg-ic{color:var(--bad);background:rgba(229,72,77,.1);box-shadow:inset 0 0 0 1px rgba(229,72,77,.24)}
+.dlg-ttl{flex:1;min-width:0}
+.dlg-ttl .t{font-size:15.5px;font-weight:600;letter-spacing:-.014em;color:var(--t1)}
+.dlg-ttl .s{margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--t3)}
+.dlg-x{align-self:flex-start}
+.dlg-x .ico{width:15px;height:15px}
+
+.dlg-body{display:flex;flex-direction:column;gap:14px;padding:16px 20px 2px}
+.dlg-text{margin:0;font-size:13.5px;line-height:1.6;color:var(--t2)}
+.dlg-field{display:flex;flex-direction:column;gap:7px}
+.dlg-lbl{display:flex;align-items:baseline;gap:8px;font-size:12.5px;font-weight:500;color:var(--t2)}
+.dlg-lbl em{font-style:normal;font-weight:400;color:var(--t4)}
+.dlg-count{margin-left:auto;font-size:11px;font-weight:400;color:var(--t4)}
+.dlg-count.over{color:var(--warn)}
+.dlg-in{height:36px;padding:0 12px;border:0;border-radius:9px;background:var(--well);box-shadow:inset 0 0 0 1px var(--l2);font-size:13.5px;color:var(--t1);transition:box-shadow .15s}
+[data-theme=dark] .dlg-in{background:rgba(255,255,255,.045)}
+.dlg-in.mono{font-size:12.5px}
+.dlg-in::placeholder{color:var(--t4)}
+.dlg-in:focus{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.14)}
+.dlg-area{font-family:var(--sans);height:112px;padding:9px 12px;line-height:1.55}
+
+.dlg-seg{display:flex;padding:2px;border-radius:10px;background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1)}
+.dlg-seg button{flex:1;display:flex;align-items:center;justify-content:center;gap:7px;height:30px;border-radius:8px;font-size:13px;font-weight:500;color:var(--t3);transition:color .15s,background .2s,box-shadow .2s}
+.dlg-seg button:hover{color:var(--t2)}
+.dlg-seg button .ico{width:14px;height:14px}
+.dlg-seg button.on{color:var(--t1);background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--l1)}
+[data-theme=dark] .dlg-seg button.on{background:var(--raise);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 0 0 1px var(--l2)}
+.dlg-preview{display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:9px;overflow:hidden;white-space:nowrap;font-size:12px;color:var(--accent-ink);background:rgba(var(--accent-rgb),.07);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.18)}
+.dlg-preview .ico{width:13px;height:13px;flex:none}
+.dlg-preview.empty{color:var(--t4);background:var(--l1);box-shadow:none}
+.dlg-note{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--t3)}
+.dlg-note .ico{width:14px;height:14px;flex:none;color:var(--t4)}
+
+.dlg-err{display:none;align-items:center;gap:8px;margin:14px 20px 0;padding:8px 12px;border-radius:9px;font-size:12.5px;color:var(--bad);background:rgba(229,72,77,.08);box-shadow:inset 0 0 0 1px rgba(229,72,77,.22)}
+.dlg-err.on{display:flex;animation:dlgErr .3s var(--out)}
+.dlg-err .ico{width:14px;height:14px;flex:none}
+@keyframes dlgErr{from{opacity:0;transform:translateY(-4px)}}
+
+.dlg-foot{display:flex;align-items:center;gap:8px;margin-top:18px;padding:14px 16px 14px 20px;border-top:1px solid var(--l1)}
+.dlg-keys{margin-right:auto;display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--t4)}
+.dlg-keys>span:not(.kbd):not(.kbds){margin-right:6px}
+.dlg-go{min-width:84px;justify-content:center}
+.dlg-go.dim{opacity:.5}
+.btn.bad{color:#fff;background:linear-gradient(135deg,#f2777a,#e5484d);box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 6px 18px -6px rgba(229,72,77,.6)}
+.btn.bad:hover{box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 8px 22px -6px rgba(229,72,77,.75)}
+
+/* ------------------------------------------------------------ path picker */
+.pp{position:relative;display:flex;flex-direction:column;min-width:0}
+.pp-field{position:relative;display:flex;align-items:center;gap:8px;height:36px;padding:0 8px 0 11px;border-radius:9px;background:var(--well);box-shadow:inset 0 0 0 1px var(--l2);color:var(--t3);transition:box-shadow .15s}
+[data-theme=dark] .pp-field{background:rgba(255,255,255,.045)}
+.pp-field:focus-within{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.14)}
+.pp-field>.ico{width:15px;height:15px;flex:none}
+.pp-field input{all:unset;flex:1;min-width:0;font:12.5px var(--mono);color:var(--t1);cursor:text}
+.pp-field input::placeholder{color:var(--t4)}
+.pp-git{display:none;align-items:center;gap:4px;height:20px;padding:0 7px;flex:none;border-radius:999px;font:500 11px/1 var(--mono);color:var(--ok);background:rgba(47,174,116,.1);box-shadow:inset 0 0 0 1px rgba(47,174,116,.2)}
+.pp-git .ico{width:11px;height:11px}
+.pp.repo .pp-git{display:inline-flex}
+.pp.repo .pp-field>.ico{color:var(--ok)}
+
+.pp.inline .pp-pop{margin-top:8px;border-radius:10px;overflow:hidden;background:var(--well);box-shadow:inset 0 0 0 1px var(--l1)}
+[data-theme=dark] .pp.inline .pp-pop{background:rgba(255,255,255,.025)}
+.pp-here{display:flex;align-items:center;height:28px;padding:0 12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;color:var(--t3);box-shadow:inset 0 -1px 0 var(--l1)}
+.pp-list{max-height:232px;overflow-y:auto;padding:4px;scrollbar-width:thin}
+.pp.inline .pp-list{height:196px}
+.pp-item{display:flex;align-items:center;gap:9px;height:30px;padding:0 8px 0 9px;border-radius:7px;font-size:13px;color:var(--t2);cursor:pointer}
+.pp-item:hover{background:var(--l1);color:var(--t1)}
+.pp-item.on{background:rgba(var(--accent-rgb),.1);color:var(--t1)}
+.pp-item>.ico{width:15px;height:15px;flex:none;color:var(--t3)}
+.pp-item.repo>.ico:first-child{color:var(--ok)}
+.pp-item.dir>.ico:last-child{width:12px;height:12px;color:var(--t4)}
+.pp-item .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pp-item .nm b{font-weight:600;color:var(--t1)}
+.pp-item .tag{padding:3px 6px;border-radius:5px;font:500 10.5px/1 var(--mono);color:var(--ok);background:rgba(47,174,116,.1)}
+.pp-empty{display:flex;align-items:center;justify-content:center;height:100%;min-height:56px;font-size:12.5px;color:var(--t4)}
+
+.pp.float .pp-pop{display:none;position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:60;border-radius:12px;overflow:hidden;
+  background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+  box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 18px 40px -14px rgba(0,0,0,.3);animation:ppIn .2s var(--out)}
+.pp.float.has:focus-within .pp-pop{display:block}
+@keyframes ppIn{from{opacity:0;transform:translateY(-4px)}}

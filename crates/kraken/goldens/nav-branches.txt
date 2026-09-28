@@ -1,0 +1,4 @@
+# Kraken's sidebar navigator listing branches, over the graph.
+view graph
+sidebar branches
+shot nav-branches

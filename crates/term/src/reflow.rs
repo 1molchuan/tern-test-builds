@@ -1,0 +1,679 @@
+//! Rewrapping lines to a new width on resize.
+//!
+//! the rows joined by the wrap flag, from the scrollback *and* the grid — are
+//! joined back together and split again at the new width, so a paragraph stays
+//! readable instead of being truncated or padded. Wide characters are never
+//! split, shell-integration marks travel with the first row of their logical
+//! line, and tracked points (the cursor, saved cursors) are rewritten to their
+//! new position.
+//!
+//! The alternate screen is *not* rewrapped: the integrator keeps
+//! behaviour there is cosmetic — new rows at the bottom take the most common
+//! background color of the old content, and widening extends the last cell's
+//! background to the edge.
+//!
+//! # What the screen integrator must do around [`reflow`]
+//!
+//! * Pass the scrollback (oldest first) followed by the grid rows, and split
+//!   the result the same way: the last `height` rows are the new grid, the rest
+//!   is the new scrollback, and if fewer than `height` rows come back the grid
+//!   is padded with blank rows at the bottom (the reflow drops the blank rows
+//!   below the content). The rows come back always `cols` cells wide.
+//! * Then clamp every tracked point: rows to the new height (a row equal to the
+//!   result length means the point was below the content), columns to `cols -
+//!   1`.
+//! * A cursor that was below the content goes to the first row *after* the
+//!   reflowed content; if that is the row past the bottom of the grid, put the
+//!   pushing the top row into the scrollback.
+//! * With OSC 133 shell integration and prompt redrawing enabled (no
+//!   `redraw=0`), save the lines from the prompt mark nearest above the cursor
+//!   down to the bottom of the grid, blank them, reflow, then paste the saved
+//!   redraw the prompt, and keeping it in place avoids a flicker. Scanning
+//!   tracked point at column 0 of a blank row that does not continue the row
+//!   above keeps that row (see the marker rule below), so a cursor waiting on a
+//!   fresh line keeps its place.
+
+use crate::cell::{Cell, Line, Prompt, Width};
+
+/// Rewraps `lines` to `cols` columns, returning the reflowed rows.
+///
+/// `lines` is the scrollback (oldest first) followed by the grid rows. Each
+/// tracked point in `track` is a `(row, column)` index into `lines` and is
+/// rewritten to its index into the result:
+///
+/// * points in the reflowed rows land on the cell they were on (a point in the
+///   trailing blanks of its row lands past that row's last cell, clamped to the
+///   last column);
+/// * points in the blank rows *below* the content — which are dropped — are
+///   rewritten to row `result.len()`, one past the end, so the caller can put
+///   the cursor right after the reflowed content (or scroll it into view when
+///   the grid is full);
+/// * if there is no content at all, a point keeps its row and only the column
+///   is clamped.
+///
+/// blank rows below the content are dropped, the blank cells trailing every
+/// physical row are dropped (a cell with no character is padding whatever its
+/// background — a printed space is text), wide characters (and their spacers)
+/// are never split across rows, the wrap flag of the result is recomputed,
+/// prompt marks stay on the first row a logical line's text lands on, and
+/// cells keep their characters, attributes and links.
+///
+/// OSC 66 blocks are copied whole: a block one row tall moves as a unit (like
+/// a wide character, its cells and their offsets travel together), while a
+/// block spanning rows is dropped — this crate reflows a row at a time and has
+/// no scratch buffer for blocks, and keeping a fragment of one would leave the
+/// grid inconsistent. See `unit_width`.
+#[must_use]
+pub(crate) fn reflow(mut lines: Vec<Line>, cols: usize, track: &mut [(usize, usize)]) -> Vec<Line> {
+	let cols = cols.max(1);
+	let mut content_end = content_rows(&lines);
+	// blank row that does not continue the row above keeps that row, so a
+	// cursor waiting on a line the shell is about to draw on is not swallowed
+	// by the reflow.
+	for &(row, col) in track.iter() {
+		if col == 0
+			&& row < lines.len()
+			&& (row == 0 || !lines[row - 1].wrapped)
+			&& lines[row].cells.first().is_none_or(Cell::is_blank)
+		{
+			content_end = content_end.max(row + 1);
+		}
+	}
+
+	let mut rewrap = Rewrap::new(cols, track);
+	let mut prev_wrapped = false;
+	for (row, line) in lines.iter_mut().enumerate().take(content_end) {
+		// A row that continues the one above carries on in the row being
+		// filled; otherwise this row starts a fresh one.
+		let newline = !prev_wrapped;
+		prev_wrapped = line.wrapped;
+		let x_limit = limit(line);
+		let mut cells = std::mem::take(&mut line.cells);
+		rewrap.pending = line.prompt;
+		if newline {
+			rewrap.next_row(false);
+		}
+		// Where this row's text starts: tracked points of rows that place
+		// nothing (blank lines) anchor here.
+		let anchor = (rewrap.out.len(), rewrap.row.len());
+		let mut src = 0;
+		while src < x_limit {
+			if rewrap.row.len() == cols {
+				rewrap.next_row(true);
+			}
+			let width = unit_width(&cells, src);
+			if width == 0 {
+				// A cell of a block that is not copied whole: either a
+				// non-origin cell of a block whose origin comes with it, or
+				// any cell of a multi-row block (dropped, see `unit_width`).
+				// The cell carries no text of its own, but it must not leave a
+				// half-copied block behind.
+				cells[src] = Cell::default();
+				rewrap.assign(row, src, 1, x_limit);
+				src += 1;
+				continue;
+			}
+			if width > cols || width > cells.len() - src {
+				// A character wider than the grid — or a block whose cells do
+				// not all exist in this row, which a fitted row never holds —
+				// has nowhere to go: kitty drops it, leaving the columns blank.
+				rewrap.assign(row, src, width, x_limit);
+				src += width;
+				continue;
+			}
+			if rewrap.row.len() + width > cols {
+				// A wide character whose spacer does not fit moves down whole.
+				rewrap.next_row(true);
+			}
+			rewrap.assign(row, src, width, x_limit);
+			for cell in &mut cells[src..src + width] {
+				rewrap.row.push(std::mem::take(cell));
+			}
+			src += width;
+		}
+		rewrap.assign_rest(row, anchor);
+		rewrap.pending = Prompt::None;
+	}
+	rewrap.finish(content_end)
+}
+
+/// The number of leading rows of `lines` that hold content.
+///
+/// Everything after the last row that has a cell with a character is blank and
+/// row as empty when every cell has no character, whatever its background, so
+/// a row of colored blanks is empty too).
+#[must_use]
+pub(crate) fn content_rows(lines: &[Line]) -> usize {
+	for (row, line) in lines.iter().enumerate().rev() {
+		if line.cells.iter().any(|cell| !cell.is_blank()) {
+			return row + 1;
+		}
+	}
+	0
+}
+
+/// How many cells of `line` take part in the reflow.
+///
+/// The trailing blanks of every physical row are dropped, exactly as kitty
+/// does when it sets up a source line: a cell with no character (`'\0'`) is
+/// padding, whatever its background, while a printed space is text. The one
+/// exception is the spacer of a wide character, which this crate stores as its
+/// own cell: dropping it would leave a wide character without its second
+/// column (kitty keeps the pair together while copying).
+fn limit(line: &Line) -> usize {
+	let cells = &line.cells;
+	let mut len = cells.len();
+	while len > 0 {
+		let cell = &cells[len - 1];
+		if cell.width == Width::Spacer || !cell.is_blank() {
+			break;
+		}
+		len -= 1;
+	}
+	len
+}
+
+/// The cells the character at `cells[at]` occupies: two for a wide character
+/// followed by its spacer, the whole block for an OSC 66 block's top-left
+/// cell, one for anything else, and zero for a cell that is not copied on its
+/// own.
+///
+/// one-row block (a plain wide character included) moves as a unit, cells that
+/// are not its top-left one (its other columns, and every cell of a multi-row
+/// block) return zero so the loop clears them, and a multi-row block is
+/// for blocks spanning rows, so keeping a fragment of one would leave the grid
+/// inconsistent.
+fn unit_width(cells: &[Cell], at: usize) -> usize {
+	let Some(block) = cells[at].multicell else {
+		return if cells[at].width == Width::Wide
+			&& cells
+				.get(at + 1)
+				.is_some_and(|cell| cell.width == Width::Spacer)
+		{
+			2
+		} else {
+			1
+		};
+	};
+	if !block.is_origin() || block.cells_high() > 1 {
+		return 0;
+	}
+	usize::from(block.cells_wide())
+}
+
+/// A reflow in progress, writing fresh `cols`-wide rows.
+struct Rewrap<'a> {
+	/// Columns of every row produced.
+	cols:    usize,
+	/// Destination rows completed so far, oldest first.
+	out:     Vec<Line>,
+	/// Cells of the destination row being filled.
+	row:     Vec<Cell>,
+	/// Whether `row` is a started destination row.
+	started: bool,
+	/// Mark of the row being filled, fixed when it was started.
+	mark:    Prompt,
+	/// Mark the next started row takes (the source row being reflowed).
+	pending: Prompt,
+	/// The tracked points; rewritten by [`Rewrap::finish`].
+	track:   &'a mut [(usize, usize)],
+	/// Where each tracked point went, `None` until the copy loop places it.
+	dest:    Vec<Option<(usize, usize)>>,
+}
+
+impl<'a> Rewrap<'a> {
+	/// A reflow writing `cols`-wide rows, tracking every point in `track`.
+	fn new(cols: usize, track: &'a mut [(usize, usize)]) -> Self {
+		let dest = vec![None; track.len()];
+		Self {
+			cols,
+			out: Vec::new(),
+			row: Vec::with_capacity(cols),
+			started: false,
+			mark: Prompt::None,
+			pending: Prompt::None,
+			track,
+			dest,
+		}
+	}
+
+	/// Completes the row being filled and starts a fresh one. The row just
+	/// finished continues on the new one when `continued`, which is the wrap
+	/// flag the renderer and the next reflow use.
+	fn next_row(&mut self, continued: bool) {
+		if self.started {
+			let done = self.take_row(continued);
+			self.out.push(done);
+		}
+		self.started = true;
+		self.mark = std::mem::take(&mut self.pending);
+	}
+
+	/// Takes the row being filled, padded to the full width, and leaves an
+	/// empty one to continue in.
+	fn take_row(&mut self, continued: bool) -> Line {
+		self.row.resize(self.cols, Cell::default());
+		let cells = std::mem::replace(&mut self.row, Vec::with_capacity(self.cols));
+		Line { cells, wrapped: continued, prompt: self.mark }
+	}
+
+	/// Completes the last row and rewrites `track` with the new positions.
+	fn finish(mut self, content_end: usize) -> Vec<Line> {
+		if self.started {
+			let done = self.take_row(false);
+			self.out.push(done);
+		}
+		let cols = self.cols;
+		let dest = std::mem::take(&mut self.dest);
+		for (i, point) in self.track.iter_mut().enumerate() {
+			*point = match dest[i] {
+				Some(at) => at,
+				// Below the content: report it one row past the result (the
+				// caller puts the cursor there and scrolls if it must).
+				None if content_end > 0 => (self.out.len(), point.1.min(cols - 1)),
+				// Nothing was reflowed: keep the row, the caller clamps it.
+				None => (point.0, point.1.min(cols - 1)),
+			};
+		}
+		self.out
+	}
+
+	/// Records where the cells `src..src + width` of source row `row` are
+	/// placed for every tracked point they cover.
+	///
+	/// A point in the row's trailing blanks (`col >= x_limit`) is placed
+	/// relative to this run of cells too, so — as in kitty — the last run of
+	/// the row wins, which leaves such a point just past the row's text.
+	fn assign(&mut self, row: usize, src: usize, width: usize, x_limit: usize) {
+		let (dest_row, dest_col, cols) = (self.out.len(), self.row.len(), self.cols);
+		let track: &[(usize, usize)] = &*self.track;
+		for (i, &(y, x)) in track.iter().enumerate() {
+			if y == row && src <= x && (x < src + width || x >= x_limit) {
+				self.dest[i] = Some((dest_row, (dest_col + (x - src)).min(cols - 1)));
+			}
+		}
+	}
+
+	/// Records a row's own position for the tracked points the copy loop did
+	/// not place (a blank row, which contributes no cells).
+	fn assign_rest(&mut self, row: usize, anchor: (usize, usize)) {
+		let cols = self.cols;
+		let track: &[(usize, usize)] = &*self.track;
+		for (i, &(y, x)) in track.iter().enumerate() {
+			if y == row && self.dest[i].is_none() {
+				self.dest[i] = Some((anchor.0, (anchor.1 + x).min(cols - 1)));
+			}
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::cell::{Attrs, Color, Multicell};
+
+	/// The cells of `text`; `世` is two columns wide like any CJK ideograph.
+	fn cells(text: &str) -> Vec<Cell> {
+		let mut out = Vec::new();
+		for ch in text.chars() {
+			let cell = Cell { ch, ..Cell::default() };
+			if ch == '世' {
+				out.push(Cell { width: Width::Wide, ..cell });
+				out.push(Cell { width: Width::Spacer, ..Cell::default() });
+			} else {
+				out.push(cell);
+			}
+		}
+		out
+	}
+
+	/// A `cols`-wide row holding `text`, padded with erased blanks.
+	fn row(text: &str, cols: usize, wrapped: bool) -> Line {
+		let mut line = Line { cells: cells(text), wrapped, prompt: Prompt::None };
+		line.cells.resize(cols, Cell::default());
+		line
+	}
+
+	/// `text` laid out in `cols`-wide rows; every row but the last is wrapped.
+	fn layout(text: &str, cols: usize) -> Vec<Line> {
+		let chars: Vec<char> = text.chars().collect();
+		let rows = chars.len().div_ceil(cols);
+		chars
+			.chunks(cols)
+			.enumerate()
+			.map(|(i, chunk)| row(&chunk.iter().collect::<String>(), cols, i + 1 < rows))
+			.collect()
+	}
+
+	/// A row's text with the trailing blanks removed.
+	fn row_text(line: &Line) -> String {
+		let mut out = String::new();
+		for cell in &line.cells {
+			cell.push_text(&mut out);
+		}
+		let end = out.trim_end_matches(' ').len();
+		out.truncate(end);
+		out
+	}
+
+	/// Every row's text (trailing blanks removed), for comparing layouts.
+	fn rows(lines: &[Line]) -> Vec<String> {
+		lines.iter().map(row_text).collect()
+	}
+
+	/// The whole text: rows joined without separators, with the padding of the
+	/// last row dropped.
+	fn text(lines: &[Line]) -> String {
+		let mut out = String::new();
+		for line in lines {
+			for cell in &line.cells {
+				cell.push_text(&mut out);
+			}
+		}
+		let end = out.trim_end_matches(' ').len();
+		out.truncate(end);
+		out
+	}
+
+	#[test]
+	fn narrowing_and_widening_round_trips_a_paragraph() {
+		const PARA: &str = "The quick brown fox jumps over the lazy dog, and then it does it again.";
+		// The paragraph on screen, with blank rows below the content.
+		let mut screen = layout(PARA, 10);
+		screen.extend((0..3).map(|_| Line::blank(10, Color::Default)));
+
+		let narrow = reflow(screen, 6, &mut []);
+		assert_eq!(text(&narrow), PARA);
+		assert_eq!(rows(&narrow), layout(PARA, 6).iter().map(row_text).collect::<Vec<_>>());
+		assert!(narrow[..narrow.len() - 1].iter().all(|line| line.wrapped));
+		assert!(!narrow[narrow.len() - 1].wrapped);
+		assert!(narrow.iter().all(|line| line.cells.len() == 6));
+
+		let back = reflow(narrow, 10, &mut []);
+		assert_eq!(rows(&back), layout(PARA, 10).iter().map(row_text).collect::<Vec<_>>());
+		assert_eq!(back.len(), layout(PARA, 10).len());
+	}
+
+	#[test]
+	fn narrowing_then_widening_reproduces_the_layout() {
+		// Letters only, so no space can sit on a wrap point: whatever route the
+		// width takes, the rows must come back exactly.
+		let letters: String = ('a'..='z').cycle().take(53).collect();
+		for width in 3..=12 {
+			let source = layout(&letters, width);
+			assert_eq!(text(&source), letters);
+			for narrower in 1..width {
+				let narrow = reflow(source.clone(), narrower, &mut []);
+				assert_eq!(text(&narrow), letters, "narrowing {width} -> {narrower}");
+				for wider in narrower..=14 {
+					let back = reflow(narrow.clone(), wider, &mut []);
+					assert_eq!(
+						rows(&back),
+						rows(&layout(&letters, wider)),
+						"width {width} -> {narrower} -> {wider}"
+					);
+					assert!(back[..back.len() - 1].iter().all(|line| line.wrapped));
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn widening_joins_wrapped_rows() {
+		// A wrapped row is full, and the next row continues it.
+		let lines = vec![row("abcd", 4, true), row("ef", 4, false)];
+		let out = reflow(lines, 8, &mut []);
+		assert_eq!(rows(&out), ["abcdef"]);
+		assert!(!out[0].wrapped);
+	}
+
+	#[test]
+	fn a_space_at_a_wrap_point_is_not_dropped() {
+		// The trailing space of the wrapped row is text, not padding: it must
+		// survive being joined with the row below.
+		let lines = vec![row("abc ", 4, true), row("de", 4, false)];
+		let out = reflow(lines, 4, &mut []);
+		assert_eq!(text(&out), "abc de");
+		assert_eq!(out.len(), 2);
+		assert!(out[0].wrapped && !out[1].wrapped);
+	}
+
+	#[test]
+	fn a_wide_char_moves_down_when_its_spacer_does_not_fit() {
+		let lines = vec![row("aa世b", 5, false), Line::blank(5, Color::Default)];
+		let out = reflow(lines, 3, &mut []);
+		assert_eq!(rows(&out), ["aa", "世b"]);
+		assert!(out[0].wrapped && !out[1].wrapped);
+		assert_eq!(out[1].cells[0].width, Width::Wide);
+		assert_eq!(out[1].cells[1].width, Width::Spacer);
+		assert!(out[0].cells[2].is_blank());
+	}
+
+	#[test]
+	fn a_wide_char_fills_the_last_columns_of_a_row() {
+		let out = reflow(vec![row("ab世", 4, false)], 4, &mut []);
+		assert_eq!(rows(&out), ["ab世"]);
+		assert_eq!(out.len(), 1);
+		assert!(!out[0].wrapped);
+	}
+
+	#[test]
+	fn a_wide_char_wider_than_the_grid_is_dropped() {
+		let out = reflow(vec![row("a世b", 4, false)], 1, &mut []);
+		assert_eq!(rows(&out), ["a", "b"]);
+		assert!(out[0].wrapped);
+		assert_eq!(out[1].cells[0].ch, 'b');
+	}
+
+	#[test]
+	fn cursor_tracking_mid_line_and_in_trailing_blanks() {
+		// "abcdefghij" wrapped over two 8-wide rows; the grid narrows to 5.
+		let lines = vec![row("abcdefgh", 8, true), row("ij", 8, false)];
+		let mut track = [(1, 1), (1, 6)];
+		let out = reflow(lines, 5, &mut track);
+		assert_eq!(rows(&out), ["abcde", "fghij"]);
+		assert_eq!(track[0], (1, 4)); // on 'j', now the last column
+		assert_eq!(track[1], (1, 4)); // in the blanks: clamped to the last column
+	}
+
+	#[test]
+	fn cursor_tracking_keeps_its_column_when_the_width_is_unchanged() {
+		let lines = vec![row("abc", 8, false), Line::blank(8, Color::Default)];
+		let mut track = [(0, 6)];
+		let out = reflow(lines, 8, &mut track);
+		assert_eq!(rows(&out), ["abc"]);
+		assert_eq!(track[0], (0, 6));
+	}
+
+	#[test]
+	fn a_point_below_the_content_is_reported_past_the_end() {
+		let lines =
+			vec![row("ab", 6, false), Line::blank(6, Color::Default), Line::blank(6, Color::Default)];
+		let mut track = [(2, 3)];
+		let out = reflow(lines, 6, &mut track);
+		assert_eq!(rows(&out), ["ab"]);
+		assert_eq!(track[0], (1, 3)); // one past the single row produced
+	}
+
+	#[test]
+	fn a_cursor_at_column_zero_keeps_its_blank_row() {
+		let lines =
+			vec![row("ab", 6, false), Line::blank(6, Color::Default), Line::blank(6, Color::Default)];
+		let mut track = [(2, 0)];
+		let out = reflow(lines, 6, &mut track);
+		assert_eq!(rows(&out), ["ab", "", ""]);
+		assert_eq!(track[0], (2, 0));
+	}
+
+	#[test]
+	fn a_fully_blank_grid_keeps_the_points_where_they_were() {
+		let lines = vec![Line::blank(4, Color::Default), Line::blank(4, Color::Default)];
+		let mut track = [(1, 2)];
+		let out = reflow(lines, 4, &mut track);
+		assert!(out.is_empty());
+		assert_eq!(track[0], (1, 2));
+	}
+
+	#[test]
+	fn prompt_marks_stay_on_the_first_row_of_a_logical_line() {
+		let mut first = row("> he", 4, true);
+		first.prompt = Prompt::Start;
+		let mut second = row("llo", 4, false);
+		second.prompt = Prompt::Output;
+		let out = reflow(vec![first, second], 3, &mut []);
+		assert_eq!(rows(&out), ["> h", "ell", "o"]);
+		assert_eq!(out[0].prompt, Prompt::Start);
+		assert_eq!(out[1].prompt, Prompt::None);
+		// The mark of the row the text continued from lands where that row's
+		// text starts in the new layout.
+		assert_eq!(out[2].prompt, Prompt::Output);
+	}
+
+	#[test]
+	fn interior_empty_lines_are_kept_and_trailing_ones_dropped() {
+		let blank = || Line::blank(4, Color::Default);
+		let lines = vec![row("a", 4, false), blank(), row("b", 4, false), blank(), blank()];
+		let out = reflow(lines, 4, &mut []);
+		assert_eq!(rows(&out), ["a", "", "b"]);
+		assert!(out.iter().all(|line| line.cells.len() == 4));
+		assert!(out.iter().all(|line| !line.wrapped));
+	}
+
+	#[test]
+	fn characters_attributes_and_links_survive() {
+		let mut lines = vec![row("abcd", 4, false)];
+		lines[0].cells[1].pen.attrs.insert(Attrs::BOLD);
+		lines[0].cells[1].pen.fg = Color::Indexed(3);
+		lines[0].cells[2].link = 7;
+		lines[0].cells[3].extra = Some("e\u{301}".into());
+		let out = reflow(lines, 2, &mut []);
+		assert_eq!(row_text(&out[1]), "cde\u{301}");
+		assert_eq!(out[0].cells[1].ch, 'b');
+		assert!(out[0].cells[1].pen.attrs.contains(Attrs::BOLD));
+		assert_eq!(out[0].cells[1].pen.fg, Color::Indexed(3));
+		assert_eq!(out[1].cells[0].ch, 'c');
+		assert_eq!(out[1].cells[0].link, 7);
+		assert_eq!(out[1].cells[1].ch, 'd');
+		assert_eq!(out[1].cells[1].extra.as_deref(), Some("e\u{301}"));
+	}
+
+	#[test]
+	fn content_rows_stops_after_the_last_row_with_content() {
+		let blank = || Line::blank(3, Color::Default);
+		assert_eq!(content_rows(&[row("a", 3, false), blank(), blank()]), 1);
+		assert_eq!(content_rows(&[blank(), blank()]), 0);
+		assert_eq!(content_rows(&[]), 0);
+		// A colored blank is still blank (kitty counts only the character).
+		assert_eq!(content_rows(&[Line::blank(3, Color::Indexed(1))]), 0);
+		// A printed space is content.
+		let mut printed = Line::blank(3, Color::Default);
+		printed.cells[2] = Cell { ch: ' ', ..Cell::default() };
+		assert_eq!(content_rows(&[printed]), 1);
+	}
+
+	#[test]
+	fn a_printed_space_is_never_trimmed() {
+		// A space printed on the last row of a logical line is text, and the
+		// blanks after it are padding.
+		let mut line = row("ab", 4, false);
+		line.cells[2] = Cell { ch: ' ', ..Cell::default() };
+		let out = reflow(vec![line], 4, &mut []);
+		assert_eq!(out[0].cells[2].ch, ' ');
+		assert!(out[0].cells[3].is_blank());
+	}
+
+	#[test]
+	fn erased_blanks_are_trimmed_on_every_row() {
+		// A wide character pushed to the next row leaves blanks behind; they
+		// must not come back as text when the row is widened again.
+		let narrow = reflow(vec![row("aa世b", 5, false)], 3, &mut []);
+		assert_eq!(rows(&narrow), ["aa", "世b"]);
+		assert!(narrow[0].cells[2].is_blank());
+		let wide = reflow(narrow, 5, &mut []);
+		assert_eq!(rows(&wide), ["aa世b"]);
+		assert_eq!(wide.len(), 1);
+	}
+
+	#[test]
+	fn a_zero_width_grid_still_produces_rows() {
+		let out = reflow(vec![row("ab", 2, false)], 0, &mut []);
+		assert_eq!(out.len(), 2);
+		assert!(out.iter().all(|line| line.cells.len() == 1));
+		assert!(out[0].wrapped && !out[1].wrapped);
+	}
+
+	/// Places an OSC 66 block of `text` (`width` scaled cells wide, `scale`
+	/// rows tall) with its origin at (`at`, 0) of `lines`.
+	fn place_block(lines: &mut [Line], text: &str, width: u8, scale: u8, at: usize) {
+		let block = Multicell::new(width, scale, 0, 0, 0, 0, true).expect("a block");
+		let wide = usize::from(block.cells_wide());
+		let mut chars = text.chars();
+		let first = chars.next().unwrap_or('\0');
+		let rest = chars.as_str();
+		for y in 0..usize::from(scale).min(lines.len()) {
+			for x in at..(at + wide).min(lines[y].cells.len()) {
+				lines[y].cells[x] = Cell {
+					width: Width::Narrow,
+					multicell: Some(block.offset((x - at) as u8, y as u8)),
+					..Cell::default()
+				};
+			}
+		}
+		lines[0].cells[at].ch = first;
+		lines[0].cells[at].extra = if rest.is_empty() {
+			None
+		} else {
+			Some(rest.into())
+		};
+	}
+
+	#[test]
+	fn a_one_row_block_moves_whole_or_is_dropped() {
+		// The block does not fit after "ab": it moves to the next row intact.
+		let mut line = row("ab", 5, false);
+		place_block(std::slice::from_mut(&mut line), "XY", 2, 1, 2);
+		let out = reflow(vec![line], 3, &mut []);
+		assert_eq!(rows(&out), ["ab", "XY"]);
+		assert!(out[0].wrapped && !out[1].wrapped);
+		assert_eq!(out[1].cells[0].ch, 'X');
+		assert!(out[1].cells[0].multicell.is_some_and(Multicell::is_origin));
+		assert_eq!(out[1].cells[1].ch, '\0');
+		assert_eq!(out[1].cells[1].multicell.map(Multicell::x), Some(1));
+		// A block wider than the new grid is dropped, leaving blanks. The row
+		// it would have started stays, as for any text too wide to place.
+		let mut line = row("a", 5, false);
+		place_block(std::slice::from_mut(&mut line), "XY", 2, 1, 1);
+		let out = reflow(vec![line], 1, &mut []);
+		assert_eq!(rows(&out), ["a", ""]);
+		assert!(
+			out.iter()
+				.all(|line| line.cells.iter().all(|cell| cell.multicell.is_none()))
+		);
+	}
+
+	#[test]
+	fn a_block_that_fits_is_kept_as_a_unit() {
+		let mut line = row("", 5, false);
+		place_block(std::slice::from_mut(&mut line), "XY", 2, 1, 0);
+		let out = reflow(vec![line], 5, &mut []);
+		assert_eq!(rows(&out), ["XY"]);
+		assert_eq!(out[0].cells[0].ch, 'X');
+		assert!(out[0].cells[1].multicell.is_some());
+	}
+
+	#[test]
+	fn a_multi_row_block_is_dropped_by_reflow() {
+		// A block spanning rows cannot be rewrapped a row at a time; it is
+		// dropped whole rather than left half-copied. Its second row stays as
+		// the blank grid row it now is, like any interior empty line.
+		let mut lines = vec![row("ab", 5, false), Line::blank(5, Color::Default)];
+		place_block(&mut lines, "X", 1, 2, 2);
+		let out = reflow(lines, 5, &mut []);
+		assert_eq!(rows(&out), ["ab", ""]);
+		assert_eq!(out.len(), 2);
+		assert!(
+			out.iter()
+				.all(|line| line.cells.iter().all(|cell| cell.multicell.is_none()))
+		);
+	}
+}

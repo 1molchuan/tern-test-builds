@@ -1,52 +1,84 @@
-//! Selection by characters, words and lines, and its text.
+//! Selection: which cells the user picked, the text they hold, and word, line
+//! and rectangle modes.
+//!
+//! A selection covers a range of cells addressed by their absolute line number
+//! (see the module docs of [`super`]), so it stays on its text while output
+//! scrolls it into the scrollback. kitty keeps several selections (for
+//! multiple cursors) and stores a selection's ends relative to the viewport;
+//! this crate keeps one selection in absolute coordinates instead, which is
+//! what a single-cursor terminal needs and what makes "follow the text" free.
 
 use super::Screen;
-use crate::cell::{Cell, Width};
+use crate::{
+	cell::{Cell, Width},
+	config::StripTrailingSpaces,
+};
 
-/// Characters that end a word besides whitespace.
-const DELIMITERS: &str = ",│`|:\"'()[]{}<>";
-
-/// A cell position with the line counted absolutely (see the module docs of
-/// [`super`]).
+/// A cell position, its line counted absolutely (the number of lines ever
+/// pushed into the scrollback plus the row, see [`super`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Point {
 	/// Absolute line number.
-	line: u64,
+	pub(super) line: u64,
 	/// Column.
-	col:  usize,
+	pub(super) col:  usize,
 }
 
-/// An inclusive range of cells in reading order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SelectionMode {
+	#[default]
+	Char,
+	Word,
+	Line,
+}
+
+/// A selection: the cells it covers and the input that produced them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Selection {
-	/// First selected cell.
-	start: Point,
-	/// Last selected cell.
-	end:   Point,
+	/// First selected cell in reading order (inclusive).
+	pub(super) start:     Point,
+	/// Last selected cell in reading order (inclusive).
+	pub(super) end:       Point,
+	/// The cell the drag started at; [`Screen::extend_selection`] keeps this
+	/// end and moves the other one.
+	pub(super) anchor:    Point,
+	/// What a drag extends by.
+	pub(super) mode:      SelectionMode,
+	/// Whether the columns are literal on every line (a rectangle
+	/// selection).
+	pub(super) rectangle: bool,
 }
 
 impl Selection {
-	/// The selection between two points in either order.
-	fn new(a: Point, b: Point) -> Self {
-		Self { start: a.min(b), end: a.max(b) }
+	/// A selection from `anchor` to `to`, normalised, in `mode`.
+	fn new(anchor: Point, to: Point, mode: SelectionMode, rectangle: bool) -> Self {
+		Self { start: anchor.min(to), end: anchor.max(to), anchor, mode, rectangle }
 	}
 
-	/// Inclusive column span selected on absolute line `line` of `len` cells.
+	/// The lines the selection covers, first to last (inclusive).
+	pub(super) const fn extent(self) -> (u64, u64) {
+		(self.start.line, self.end.line)
+	}
+
+	/// Inclusive column span selected on absolute line `line` of `len` cells,
+	/// or `None` when the selection does not reach that line.
 	pub(super) fn span(self, line: u64, len: usize) -> Option<(usize, usize)> {
-		if line < self.start.line || line > self.end.line {
+		if line < self.start.line || line > self.end.line || len == 0 {
 			return None;
 		}
-		let from = if line == self.start.line {
-			self.start.col
+		let last = len - 1;
+		let (from, to) = if self.rectangle {
+			(self.start.col.min(self.end.col), self.start.col.max(self.end.col))
+		} else if self.start.line == self.end.line {
+			(self.start.col, self.end.col)
+		} else if line == self.start.line {
+			(self.start.col, last)
+		} else if line == self.end.line {
+			(0, self.end.col)
 		} else {
-			0
+			(0, last)
 		};
-		let to = if line == self.end.line {
-			self.end.col
-		} else {
-			usize::MAX
-		};
-		(from < len).then(|| (from, to.min(len - 1)))
+		(from <= last).then(|| (from, to.min(last)))
 	}
 }
 
@@ -62,58 +94,135 @@ pub(super) fn covers(span: (usize, usize), cells: &[Cell], col: usize) -> bool {
 		}
 }
 
-/// Word-selection character classes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Class {
-	/// Whitespace (and cells past a line's end).
-	Space,
-	/// A delimiter: selected on its own.
-	Delimiter,
-	/// Part of a word.
-	Word,
+/// cell or a printed space. The second cell of a wide character holds the
+/// character's other column and so counts as text.
+fn cell_is_blank(cell: &Cell) -> bool {
+	cell.width != Width::Spacer && (cell.is_blank() || cell.ch == ' ')
+}
+
+/// Whether the cell's text is only whitespace, which trailing-whitespace
+/// blank cell and the four ASCII whitespace characters).
+const fn is_strippable(cell: &Cell) -> bool {
+	matches!(cell.ch, '\0' | ' ' | '\t' | '\n' | '\r')
+}
+
+fn line_is_empty(line: &crate::cell::Line) -> bool {
+	line.cells.iter().all(Cell::is_blank)
+}
+
+/// cells after the last one with text are padding and never part of a
+/// selection. The second column of a wide character belongs to it even though
+/// it holds no character of its own.
+fn xlimit(line: &crate::cell::Line) -> usize {
+	let mut len = line.cells.len();
+	while len > 0 {
+		let cell = &line.cells[len - 1];
+		if cell.width == Width::Spacer || cell.ch != '\0' || cell.extra.is_some() {
+			break;
+		}
+		len -= 1;
+	}
+	len
+}
+
+/// The columns `from..=to` widened to whole characters: a wide character
+/// whose second column is in the range brings its first one along, and one
+fn whole_characters(cells: &[Cell], from: usize, to: usize) -> (usize, usize) {
+	let mut from = from;
+	let mut to = to;
+	if from > 0
+		&& cells
+			.get(from)
+			.is_some_and(|cell| cell.width == Width::Spacer)
+	{
+		from -= 1;
+	}
+	if cells.get(to).is_some_and(|cell| cell.width == Width::Wide)
+		&& cells
+			.get(to + 1)
+			.is_some_and(|cell| cell.width == Width::Spacer)
+	{
+		to += 1;
+	}
+	(from, to)
+}
+
+fn limit_without_trailing_whitespace(line: &crate::cell::Line, mut limit: usize) -> usize {
+	limit = limit.min(line.cells.len());
+	while limit > 0 && is_strippable(&line.cells[limit - 1]) {
+		limit -= 1;
+	}
+	limit
 }
 
 impl Screen {
 	/// Selects the cells from `from` to `to` (visible (row, column), either
-	/// order, both inclusive).
+	/// order, both inclusive). `from` becomes the anchor a later
+	/// [`extend_selection`](Self::extend_selection) keeps.
 	pub fn select(&mut self, from: (u16, u16), to: (u16, u16)) {
-		self.selection = Some(Selection::new(self.point(from), self.point(to)));
+		let (anchor, to) = (self.point(from), self.point(to));
+		self.selection = Some(Selection::new(anchor, to, SelectionMode::Char, false));
 	}
 
-	/// Selects the word (or whitespace run, or single delimiter) at the
-	/// visible (row, column), following wrapped lines.
+	/// Selects a rectangle of cells between `a` and `b` (either order): the
+	/// columns of the two points are literal on every line between their
+	pub fn select_rectangle(&mut self, a: (u16, u16), b: (u16, u16)) {
+		let (anchor, to) = (self.point(a), self.point(b));
+		self.selection = Some(Selection::new(anchor, to, SelectionMode::Char, true));
+	}
+
+	/// Whether the selection is a rectangle (see
+	/// [`select_rectangle`](Self::select_rectangle)).
+	#[must_use]
+	pub fn is_rectangle_selection(&self) -> bool {
+		self.selection.is_some_and(|s| s.rectangle)
+	}
+
+	/// Moves the selection's loose end to `to`, extending by `mode` and
+	/// keeping the anchor set by the last [`select`](Self::select),
+	/// [`select_word`](Self::select_word), [`select_line`](Self::select_line)
+	pub fn extend_selection(&mut self, to: (u16, u16), mode: SelectionMode) {
+		let Some(selection) = self.selection else {
+			self.select(to, to);
+			return;
+		};
+		let to = self.point(to);
+		let anchor = selection.anchor;
+		let rectangle = selection.rectangle;
+		let extended = match mode {
+			SelectionMode::Char => Selection::new(anchor, to, mode, rectangle),
+			SelectionMode::Word => {
+				let (a, b) = self.word_extent(anchor, to);
+				Selection { start: a.min(b), end: a.max(b), anchor, mode, rectangle }
+			},
+			SelectionMode::Line => {
+				let (a, b) = self.line_extent(anchor.line.min(to.line), anchor.line.max(to.line));
+				Selection { start: a.min(b), end: a.max(b), anchor, mode, rectangle }
+			},
+		};
+		self.selection = Some(extended);
+	}
+
+	/// Selects the word at the visible (row, column), following wrapped rows;
+	/// on a cell that is not part of a word, selects just that cell.
 	pub fn select_word(&mut self, at: (u16, u16)) {
 		let at = self.point(at);
-		let class = self.class_at(at);
-		let same = |screen: &Self, p: Point| class != Class::Delimiter && screen.class_at(p) == class;
-		let mut start = at;
-		while let Some(prev) = self.prev_point(start).filter(|&p| same(self, p)) {
-			start = prev;
-		}
-		let mut end = at;
-		while let Some(next) = self.next_point(end).filter(|&p| same(self, p)) {
-			end = next;
-		}
-		self.selection = Some(Selection { start, end });
+		let selection = match self.word_range_at(at, at) {
+			Some((start, end)) => {
+				Selection { start, end, anchor: start, mode: SelectionMode::Word, rectangle: false }
+			},
+			None => Selection::new(at, at, SelectionMode::Word, false),
+		};
+		self.selection = Some(selection);
 	}
 
 	/// Selects the whole logical line (wrapped rows included) at visible
-	/// `row`.
+	/// `row`, without its leading and trailing blanks.
 	pub fn select_line(&mut self, row: u16) {
-		let at = self.point((row, 0)).line;
-		let wrapped = |line: u64| self.line_at_abs(line).is_some_and(|l| l.wrapped);
-		let mut start = at;
-		while start > 0 && wrapped(start - 1) {
-			start -= 1;
-		}
-		let mut end = at;
-		while wrapped(end) && self.line_at_abs(end + 1).is_some() {
-			end += 1;
-		}
-		self.selection = Some(Selection {
-			start: Point { line: start, col: 0 },
-			end:   Point { line: end, col: usize::MAX },
-		});
+		let line = self.abs_row(self.clamp_row(row));
+		let (start, end) = self.line_extent(line, line);
+		self.selection =
+			Some(Selection { start, end, anchor: start, mode: SelectionMode::Line, rectangle: false });
 	}
 
 	/// Drops the selection.
@@ -122,82 +231,484 @@ impl Screen {
 	}
 
 	/// The selected text: wrapped rows join without a newline, other rows end
-	/// in one and lose their trailing blanks.
+	/// in one. Trailing whitespace is kept, stripped or kept for rectangle
+	/// selections according to `strip_trailing_spaces`.
 	#[must_use]
 	pub fn selection_text(&self) -> Option<String> {
 		let selection = self.selection?;
-		let mut out = String::new();
-		for abs in selection.start.line..=selection.end.line {
+		let strip = match self.config.strip_trailing_spaces {
+			StripTrailingSpaces::Never => false,
+			StripTrailingSpaces::Always => true,
+			StripTrailingSpaces::Smart => !selection.rectangle,
+		};
+		let rows = self.text_for_range(selection, true, strip);
+		if rows.is_empty() {
+			return None;
+		}
+		Some(rows.concat())
+	}
+
+	/// `insert_newlines` ends every line but the last with a newline, and
+	/// `strip_trailing_whitespace` removes trailing whitespace from lines that
+	/// are not continued on the next one (wrapped spaces belong to the text,
+	#[must_use]
+	pub fn text_for_selection(
+		&self,
+		insert_newlines: bool,
+		strip_trailing_whitespace: bool,
+	) -> Vec<String> {
+		self.selection.map_or_else(Vec::new, |selection| {
+			self.text_for_range(selection, insert_newlines, strip_trailing_whitespace)
+		})
+	}
+
+	/// are dropped, a line ends in a newline unless the next row continues it
+	/// (so wrapped rows join), and lines no longer kept contribute nothing.
+	pub(super) fn text_for_range(
+		&self,
+		selection: Selection,
+		insert_newlines: bool,
+		strip: bool,
+	) -> Vec<String> {
+		let (first, last) = selection.extent();
+		// blank rows below the content, which contribute no text.
+		let mut y_limit = last;
+		while y_limit > first && !self.row_has_selected_text(selection, y_limit) {
+			y_limit -= 1;
+		}
+		let mut out = Vec::new();
+		for abs in first..=y_limit {
 			let Some(line) = self.line_at_abs(abs) else {
 				continue;
 			};
-			if let Some(span) = selection.span(abs, line.cells.len()) {
-				for (col, cell) in line.cells.iter().enumerate() {
-					if covers(span, &line.cells, col) {
-						cell.push_text(&mut out);
-					}
+			let len = line.cells.len();
+			let Some((from, to)) = selection.span(abs, len.max(1)) else {
+				continue;
+			};
+			// and widened to whole characters.
+			let width = xlimit(line);
+			let (from, to) = whole_characters(&line.cells, from, to);
+			let x_start = from.min(width);
+			let mut x_limit = (to + 1).min(width);
+			// A space at the wrap boundary belongs to the text that continues
+			// on the next row, so it is never stripped.
+			let continued = x_limit == len && line.wrapped;
+			let mut only_whitespace = false;
+			if strip && !continued {
+				let trimmed = limit_without_trailing_whitespace(line, x_limit);
+				if trimmed != x_limit {
+					x_limit = trimmed;
+					only_whitespace = trimmed <= x_start;
 				}
 			}
-			if !line.wrapped {
-				out.truncate(out.trim_end_matches(' ').len());
-				if abs != selection.end.line {
-					out.push('\n');
-				}
+			let add_newline = insert_newlines && abs != y_limit && !line.wrapped;
+			if x_limit <= x_start && (only_whitespace || line_is_empty(line)) {
+				out.push(if add_newline {
+					"\n".to_owned()
+				} else {
+					String::new()
+				});
+				continue;
 			}
+			let mut text = String::new();
+			for cell in &line.cells[x_start..x_limit] {
+				cell.push_text(&mut text);
+			}
+			if add_newline {
+				text.push('\n');
+			}
+			out.push(text);
 		}
-		Some(out)
+		out
+	}
+
+	/// Whether any cell the selection covers on absolute line `abs` holds
+	/// text.
+	fn row_has_selected_text(&self, selection: Selection, abs: u64) -> bool {
+		let Some(line) = self.line_at_abs(abs) else {
+			return false;
+		};
+		let Some((from, to)) = selection.span(abs, line.cells.len().max(1)) else {
+			return false;
+		};
+		let (from, to) = whole_characters(&line.cells, from, to);
+		let to = to.min(xlimit(line).saturating_sub(1));
+		(from..=to).any(|col| line.cells.get(col).is_some_and(|cell| !cell.is_blank()))
+	}
+
+	/// erased.
+	pub(super) fn clear_selection_on_line(&mut self, row: usize) {
+		if row >= self.rows {
+			return;
+		}
+		let abs = self.abs_row(row);
+		if self.selection.is_some_and(|s| {
+			let (first, last) = s.extent();
+			first <= abs && abs <= last
+		}) {
+			self.selection = None;
+		}
+	}
+
+	/// Drops a selection whose last line has been evicted from the
+	/// scrollback: its text is gone, so the selection cannot be shown or
+	/// copied any more.
+	pub(super) fn forget_evicted_selection(&mut self) {
+		let Some(selection) = self.selection else {
+			return;
+		};
+		let oldest = self.pushed - self.history.len() as u64;
+		if selection.end.line < oldest {
+			self.selection = None;
+		}
+	}
+
+	/// The visible row of `row`, clamped to the grid.
+	fn clamp_row(&self, row: u16) -> usize {
+		usize::from(row).min(self.rows - 1)
 	}
 
 	/// The absolute point of a visible (row, column), clamped to the grid.
-	const fn point(&self, (row, col): (u16, u16)) -> Point {
-		let row = if (row as usize) < self.rows {
-			row as usize
-		} else {
-			self.rows - 1
-		};
-		let col = if (col as usize) < self.cols {
-			col as usize
-		} else {
-			self.cols - 1
-		};
-		Point { line: self.abs_row(row), col }
+	pub(super) fn point(&self, (row, col): (u16, u16)) -> Point {
+		Point { line: self.abs_row(self.clamp_row(row)), col: usize::from(col).min(self.cols - 1) }
 	}
 
-	/// The word class of the cell at `p`.
-	fn class_at(&self, p: Point) -> Class {
-		let Some(cell) = self.line_at_abs(p.line).and_then(|l| l.cells.get(p.col)) else {
-			return Class::Space;
-		};
-		if cell.width == Width::Spacer {
-			Class::Word
-		} else if cell.ch.is_whitespace() {
-			Class::Space
-		} else if DELIMITERS.contains(cell.ch) {
-			Class::Delimiter
-		} else {
-			Class::Word
+	/// The first and last cell of the logical line containing absolute line
+	fn line_extent(&self, line: u64, other: u64) -> (Point, Point) {
+		let mut first = line;
+		while first > 0 && self.line_at_abs(first - 1).is_some_and(|l| l.wrapped) {
+			first -= 1;
 		}
+		let mut last = other.max(line);
+		while self.line_at_abs(last).is_some_and(|l| l.wrapped)
+			&& self.line_at_abs(last + 1).is_some()
+		{
+			last += 1;
+		}
+		if first > last {
+			last = first;
+		}
+		let (start_col, _) = self.trimmed_range(first);
+		let (_, end_col) = self.trimmed_range(last);
+		(Point { line: first, col: start_col }, Point { line: last, col: end_col })
+	}
+
+	/// The first and last cell of absolute line `line` that hold text, as
+	fn trimmed_range(&self, line: u64) -> (usize, usize) {
+		let Some(line) = self.line_at_abs(line) else {
+			return (0, 0);
+		};
+		let mut x_limit = line.cells.len();
+		while x_limit > 0 && cell_is_blank(&line.cells[x_limit - 1]) {
+			x_limit -= 1;
+		}
+		let mut x_start = 0;
+		while x_start < x_limit && cell_is_blank(&line.cells[x_start]) {
+			x_start += 1;
+		}
+		(x_start, x_limit.saturating_sub(1))
+	}
+
+	/// The word `a` and `b` are in, together with everything between them:
+	/// word selection dragged from one word to another covers both whole words
+	fn word_extent(&self, a: Point, b: Point) -> (Point, Point) {
+		let (first, last) = if a <= b { (a, b) } else { (b, a) };
+		let start = self
+			.word_range_at(first, first)
+			.map_or(first, |(start, _)| start.min(first));
+		let end = match self.word_range_at(last, last) {
+			Some((_, end)) => end.max(last),
+			None => last,
+		};
+		(start, end)
+	}
+
+	/// The cells of the word around `p`, walking back from `from` and forward
+	/// from `to` across wrapped rows, or `None` when the cell at `to` is not
+	/// part of a word.
+	fn word_range_at(&self, from: Point, to: Point) -> Option<(Point, Point)> {
+		if !self.extends_word(to.line, to.col, false) {
+			return None;
+		}
+		let mut start = from.min(to);
+		while start.col > 0 || self.can_cross_up(start.line) {
+			let Some(prev) = self.prev_point(start) else {
+				break;
+			};
+			if !self.extends_word(prev.line, prev.col, false) {
+				break;
+			}
+			start = prev;
+		}
+		let mut end = to;
+		while let Some(next) = self.next_point(end) {
+			if !self.extends_word(next.line, next.col, true) {
+				break;
+			}
+			end = next;
+		}
+		Some((start, end))
+	}
+
+	/// Whether the word can continue on the row above `line` (the row is
+	/// wrapped).
+	fn can_cross_up(&self, line: u64) -> bool {
+		line > 0 && self.line_at_abs(line - 1).is_some_and(|l| l.wrapped)
+	}
+
+	/// `select_by_word_characters_forward` when configured, as kitty does.
+	fn extends_word(&self, line: u64, col: usize, forward: bool) -> bool {
+		let Some(line) = self.line_at_abs(line) else {
+			return false;
+		};
+		let Some(cell) = Self::owner_cell(&line.cells, col) else {
+			return false;
+		};
+		let ch = cell.ch;
+		if cell.width == Width::Spacer || cell.is_blank() {
+			return false;
+		}
+		if ch.is_alphanumeric() || self.opt_word_char(ch, forward) {
+			return true;
+		}
+		// Pass ':' from '://' so that common URLs are one word.
+		ch == ':'
+			&& Self::cell_char(&line.cells, col + 1) == Some('/')
+			&& Self::cell_char(&line.cells, col + 2) == Some('/')
+	}
+
+	/// Whether `ch` is one of `select_by_word_characters`, or of
+	/// `select_by_word_characters_forward` when extending forwards (a
+	fn opt_word_char(&self, ch: char, forward: bool) -> bool {
+		if forward && !self.config.word_characters_forward.is_empty() {
+			return self.config.word_characters_forward.contains(ch);
+		}
+		self.config.word_characters.contains(ch)
+	}
+
+	/// The cell holding the character at `col`, i.e. the wide character's
+	/// first cell when `col` is its second column.
+	fn owner_cell(cells: &[Cell], col: usize) -> Option<&Cell> {
+		let cell = cells.get(col)?;
+		if cell.width == Width::Spacer {
+			cells.get(col.checked_sub(1)?)
+		} else {
+			Some(cell)
+		}
+	}
+
+	/// The character at `col`, or `'\0'` beyond the line's cells.
+	pub(super) fn cell_char(cells: &[Cell], col: usize) -> Option<char> {
+		cells.get(col).map(|cell| cell.ch)
 	}
 
 	/// The cell before `p` in reading order, crossing only wrapped breaks.
 	fn prev_point(&self, p: Point) -> Option<Point> {
 		if p.col > 0 {
-			return Some(Point { col: p.col - 1, ..p });
+			let mut col = p.col - 1;
+			// The second column of a wide character is not a character of its
+			// own.
+			if self
+				.line_at_abs(p.line)?
+				.cells
+				.get(col)
+				.is_some_and(|c| c.width == Width::Spacer)
+				&& col > 0
+			{
+				col -= 1;
+			}
+			return Some(Point { col, ..p });
 		}
 		let line = p.line.checked_sub(1)?;
 		let prev = self.line_at_abs(line)?;
 		prev
 			.wrapped
-			.then_some(Point { line, col: prev.cells.len().checked_sub(1)? })
+			.then(|| Point { line, col: prev.cells.len().saturating_sub(1) })
 	}
 
 	/// The cell after `p` in reading order, crossing only wrapped breaks.
 	fn next_point(&self, p: Point) -> Option<Point> {
 		let line = self.line_at_abs(p.line)?;
-		if p.col + 1 < line.cells.len() {
-			return Some(Point { col: p.col + 1, ..p });
+		let step = if line
+			.cells
+			.get(p.col)
+			.is_some_and(|c| c.width == Width::Wide)
+			&& line
+				.cells
+				.get(p.col + 1)
+				.is_some_and(|c| c.width == Width::Spacer)
+		{
+			2
+		} else {
+			1
+		};
+		if p.col + step < line.cells.len() {
+			return Some(Point { col: p.col + step, ..p });
 		}
 		(line.wrapped && self.line_at_abs(p.line + 1).is_some())
 			.then_some(Point { line: p.line + 1, col: 0 })
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::config::Config;
+
+	/// A `cols`×`rows` screen fed `input`.
+	fn screen(cols: u16, rows: u16, input: &str) -> Screen {
+		let mut screen = Screen::new(cols, rows);
+		screen.feed(input.as_bytes());
+		screen
+	}
+
+	/// Visible row `row` as text.
+	fn text(screen: &Screen, row: u16) -> String {
+		screen.runs(row).into_iter().map(|run| run.text).collect()
+	}
+
+	#[test]
+	fn word_selection_follows_the_configured_characters() {
+		let mut s = screen(30, 1, "cat (src/main.rs) ok");
+		s.select_word((0, 8));
+		assert_eq!(s.selection_text().as_deref(), Some("src/main.rs"));
+		// A cell that is not part of a word is selected on its own.
+		s.select_word((0, 4));
+		assert_eq!(s.selection_text().as_deref(), Some("("));
+		// ':' of '://' counts, so URLs are one word.
+		let mut s = screen(30, 1, "see http://moo.com/x now");
+		s.select_word((0, 10));
+		assert_eq!(s.selection_text().as_deref(), Some("http://moo.com/x"));
+	}
+
+	#[test]
+	fn word_characters_forward_replaces_the_normal_set() {
+		let mut s = screen(10, 1, "a-b");
+		s.select_word((0, 0));
+		assert_eq!(s.selection_text().as_deref(), Some("a-b"));
+		// With a forward set that does not list '-', the word stops there.
+		let config = Config { word_characters_forward: "x".to_owned(), ..Config::default() };
+		let mut s = Screen::with_config(10, 1, config);
+		s.feed(b"a-b");
+		s.select_word((0, 0));
+		assert_eq!(s.selection_text().as_deref(), Some("a"));
+	}
+
+	#[test]
+	fn word_selection_crosses_wrapped_rows() {
+		let mut s = screen(5, 3, "longword");
+		assert_eq!(text(&s, 0), "longw");
+		s.select_word((1, 2));
+		assert_eq!(s.selection_text().as_deref(), Some("longword"));
+	}
+
+	#[test]
+	fn line_selection_takes_the_whole_logical_line() {
+		let mut s = screen(5, 5, "hello world\r\nnext ");
+		s.select_line(2);
+		assert_eq!(s.selection_text().as_deref(), Some("hello world"));
+		s.select_line(3);
+		assert_eq!(s.selection_text().as_deref(), Some("next"));
+	}
+
+	#[test]
+	fn extend_selection_by_character_word_and_line() {
+		let mut s = screen(20, 2, "alpha beta gamma");
+		s.select((0, 0), (0, 0));
+		s.extend_selection((0, 11), SelectionMode::Char);
+		assert_eq!(s.selection_text().as_deref(), Some("alpha beta g"));
+		s.select_word((0, 0));
+		s.extend_selection((0, 11), SelectionMode::Word);
+		assert_eq!(s.selection_text().as_deref(), Some("alpha beta gamma"));
+		s.extend_selection((0, 11), SelectionMode::Line);
+		assert_eq!(s.selection_text().as_deref(), Some("alpha beta gamma"));
+		s.select((0, 11), (0, 11));
+		s.extend_selection((0, 0), SelectionMode::Word);
+		assert_eq!(s.selection_text().as_deref(), Some("alpha beta gamma"));
+	}
+
+	#[test]
+	fn rectangle_selection_takes_literal_columns() {
+		let mut s = screen(8, 4, "abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345");
+		s.select_rectangle((1, 2), (2, 5));
+		assert!(s.is_rectangle_selection());
+		assert_eq!(s.selection_text().as_deref(), Some("klmn\nstuv"));
+		let selected: String = s
+			.runs(1)
+			.into_iter()
+			.filter(|run| run.selected)
+			.map(|run| run.text)
+			.collect();
+		assert_eq!(selected, "klmn");
+	}
+
+	#[test]
+	fn selection_text_joins_wrapped_rows_and_strips_trailing_whitespace() {
+		let mut s = screen(5, 5, "1234 5");
+		s.select((0, 0), (4, 4));
+		assert_eq!(s.text_for_selection(true, true), ["1234 ", "5"]);
+		assert_eq!(s.text_for_selection(false, true), ["1234 ", "5"]);
+		let mut s = screen(5, 5, "ab   cd");
+		s.select((0, 0), (1, 3));
+		assert_eq!(s.text_for_selection(true, false).concat(), "ab   cd");
+		assert_eq!(s.text_for_selection(true, true).concat(), "ab   cd");
+		// Lines below the last one holding selected text are dropped, and a
+		// blank line in the middle keeps its newline.
+		let mut s = screen(5, 5, "ab        cd");
+		s.select((0, 0), (3, 4));
+		assert_eq!(s.text_for_selection(true, false), ["ab   ", "     ", "cd"]);
+		let mut s = screen(5, 5, "a\r\n\r\nb");
+		s.select((0, 0), (4, 4));
+		assert_eq!(s.selection_text().as_deref(), Some("a\n\nb"));
+	}
+
+	#[test]
+	fn strip_trailing_spaces_config_applies_to_character_selections_only() {
+		let mut s = screen(5, 2, "ab   \r\ncd");
+		s.select_rectangle((0, 0), (0, 4));
+		assert_eq!(s.selection_text().as_deref(), Some("ab   "));
+		let config =
+			Config { strip_trailing_spaces: StripTrailingSpaces::Smart, ..Config::default() };
+		let mut s = Screen::with_config(5, 2, config);
+		s.feed(b"ab   \r\ncd");
+		s.select((0, 0), (0, 4));
+		assert_eq!(s.selection_text().as_deref(), Some("ab"));
+		s.select_rectangle((0, 0), (0, 4));
+		assert_eq!(s.selection_text().as_deref(), Some("ab   "));
+	}
+
+	#[test]
+	fn selection_is_dropped_when_its_line_is_erased() {
+		let mut s = screen(10, 2, "abcdef");
+		s.select((0, 0), (0, 2));
+		assert_eq!(s.selection_text().as_deref(), Some("abc"));
+		// Erasing another line keeps it.
+		s.feed(b"\x1b[2;1H\x1b[K");
+		assert_eq!(s.selection_text().as_deref(), Some("abc"));
+		// Erasing the selected line drops it.
+		s.feed(b"\x1b[1;1H\x1b[K");
+		assert_eq!(s.selection_text(), None);
+	}
+
+	#[test]
+	fn selection_is_dropped_when_its_text_leaves_the_scrollback() {
+		let config = Config { scrollback_lines: 4, ..Config::default() };
+		let mut s = Screen::with_config(6, 2, config);
+		s.feed(b"keep\r\n");
+		s.select((0, 0), (0, 3));
+		s.feed(b"0\r\n1\r\n");
+		assert_eq!(s.selection_text().as_deref(), Some("keep"));
+		s.feed(b"2\r\n3\r\n4\r\n");
+		assert_eq!(s.selection_text(), None);
+	}
+
+	#[test]
+	fn wide_characters_are_selected_whole() {
+		let mut s = screen(6, 1, "a中b");
+		s.select((0, 2), (0, 2));
+		assert_eq!(s.selection_text().as_deref(), Some("中"));
+		// Selecting either half of the pair selects the character.
+		s.select((0, 1), (0, 1));
+		assert_eq!(s.selection_text().as_deref(), Some("中"));
 	}
 }

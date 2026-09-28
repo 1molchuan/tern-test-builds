@@ -1,0 +1,3 @@
+# Kraken staged at the `palette-commands` view.
+view palette-commands
+shot palette-commands

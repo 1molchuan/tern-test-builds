@@ -1,0 +1,4 @@
+# Kraken's sidebar navigator listing stashes, over the graph.
+view graph
+sidebar stashes
+shot nav-stashes

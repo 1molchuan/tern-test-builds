@@ -3,8 +3,9 @@
 //! Each email resolves through, in order: the disk cache
 //! (`<cache>/avatars-v1/<sha256>.rgba`, decoded pixels), a fresh disk
 //! negative entry (`<sha256>.none`, at most a week old), GitHub's
-//! `users.noreply.github.com` addresses (straight to the account avatar),
-//! Gravatar (`d=404`, so unknown addresses fall through) and, when the
+//! `users.noreply.github.com` addresses (straight to the account avatar,
+//! falling through when the account has none), Gravatar (`d=404`, so
+//! unknown addresses fall through) and, when the
 //! repository has a github.com remote, the GitHub commits API
 //! (`author.avatar_url` of the author's newest commit). Images (PNG, JPEG)
 //! are center-cropped to a square and resampled to [`SIZE`]×[`SIZE`]
@@ -229,7 +230,14 @@ fn resolve(shared: &Shared, agent: &ureq::Agent, request: &Request) -> Option<Av
 	{
 		return None;
 	}
-	let lookup = match lookup_image(shared, agent, &image_url(&email, &key)) {
+	let mut lookup = Lookup::Missing;
+	for url in image_urls(&email, &key) {
+		lookup = lookup_image(shared, agent, &url);
+		if !matches!(lookup, Lookup::Missing) {
+			break;
+		}
+	}
+	let lookup = match lookup {
 		Lookup::Missing => match &request.github {
 			Some(github) => lookup_github(shared, agent, &email, github),
 			None => Lookup::Missing,
@@ -270,22 +278,31 @@ fn sha256_hex(text: &str) -> String {
 		})
 }
 
-/// The first image URL for `email` (hashed `key`): the GitHub account
-/// avatar for `users.noreply.github.com` addresses, else Gravatar.
-fn image_url(email: &str, key: &str) -> String {
-	if let Some(user) = email.strip_suffix("@users.noreply.github.com") {
-		// `12345+login@…` addresses the account id, legacy `login@…` the login.
-		if let Some((id, _)) = user.split_once('+')
-			&& !id.is_empty()
-			&& id.bytes().all(|b| b.is_ascii_digit())
-		{
-			return format!("https://avatars.githubusercontent.com/u/{id}?s={SIZE}");
-		}
-		if !user.is_empty() && !user.contains('+') {
-			return format!("https://github.com/{user}.png?size={SIZE}");
-		}
+/// The image URLs tried in order for `email` (hashed `key`): the GitHub
+/// account avatar for `users.noreply.github.com` addresses, then Gravatar.
+fn image_urls(email: &str, key: &str) -> Vec<String> {
+	let mut urls = noreply_urls(email);
+	urls.push(format!("https://www.gravatar.com/avatar/{key}?d=404&s={SIZE}"));
+	urls
+}
+
+/// The GitHub account avatar of a `users.noreply.github.com` address
+/// (`12345+login@…` by account id, legacy `login@…` by login), else none.
+pub fn noreply_urls(email: &str) -> Vec<String> {
+	let Some(user) = email.strip_suffix("@users.noreply.github.com") else {
+		return Vec::new();
+	};
+	if let Some((id, login)) = user.split_once('+')
+		&& !id.is_empty()
+		&& !login.is_empty()
+		&& id.bytes().all(|b| b.is_ascii_digit())
+	{
+		return vec![format!("https://avatars.githubusercontent.com/u/{id}?s={SIZE}")];
 	}
-	format!("https://www.gravatar.com/avatar/{key}?d=404&s={SIZE}")
+	if !user.is_empty() && !user.contains('+') {
+		return vec![format!("https://avatars.githubusercontent.com/{user}?s={SIZE}")];
+	}
+	Vec::new()
 }
 
 /// Downloads an image: 2xx → found, 404/410 → missing, else failed.
@@ -750,16 +767,21 @@ mod tests {
 	}
 
 	#[test]
-	fn image_url_prefers_github_noreply_accounts() {
-		assert_eq!(
-			image_url("123+ada@users.noreply.github.com", "k"),
-			"https://avatars.githubusercontent.com/u/123?s=64"
-		);
-		assert_eq!(
-			image_url("ada@users.noreply.github.com", "k"),
-			"https://github.com/ada.png?size=64"
-		);
-		assert_eq!(image_url("ada@example.com", "k"), "https://www.gravatar.com/avatar/k?d=404&s=64");
+	fn noreply_accounts_come_before_gravatar() {
+		let gravatar = "https://www.gravatar.com/avatar/k?d=404&s=64";
+		assert_eq!(image_urls("123+ada@users.noreply.github.com", "k"), [
+			"https://avatars.githubusercontent.com/u/123?s=64",
+			gravatar
+		]);
+		assert_eq!(image_urls("ada@users.noreply.github.com", "k"), [
+			"https://avatars.githubusercontent.com/ada?s=64",
+			gravatar
+		]);
+		assert_eq!(image_urls("ada@example.com", "k"), [gravatar]);
+		// Malformed noreply addresses have no account to ask.
+		for odd in ["+ada@users.noreply.github.com", "12x+ada@users.noreply.github.com", "123+@users.noreply.github.com"] {
+			assert!(noreply_urls(odd).is_empty(), "{odd}");
+		}
 		assert_eq!(
 			sha256_hex(&normalize("  MyEmailAddress@example.com ")),
 			"84059b07d4be67b806386c0aad8070a23f18836bbaae342275dc0a83414c32ee"

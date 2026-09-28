@@ -1,0 +1,3 @@
+# Kraken staged at the `prefs-appearance` view.
+view prefs-appearance
+shot prefs-appearance

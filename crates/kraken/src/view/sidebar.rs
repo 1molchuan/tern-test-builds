@@ -1,14 +1,22 @@
-//! The sidebar: the workspace rows, the ref groups and the repository card.
+//! The sidebar: the kit navigator ([`Navigator`]) over the active
+//! repository.
 //!
-//! From the top: a branch filter, the workspace rows (history, changes,
-//! terminal), the ref groups (branches and remotes as folder trees, tags,
-//! stashes, worktrees, submodules), an in-progress-operation card and the
-//! repository side-card; collapsed, the icon rail with counts.
+//! Toggles on top, beside the always-visible graph: Changes opens and closes
+//! the working tree's sheet (badged with the changed paths) and Terminal the
+//! drawer (a dot while a shell runs). Below, one ref kind at a time behind the
+//! icon tabs (keys 1–6): branches and remotes as folder trees, tags,
+//! stashes, worktrees and submodules, narrowed by the navigator's filter
+//! (`/`) and headed by the kind's action. The foot holds an
+//! in-progress-operation card and the branch footer (head, ahead/behind,
+//! upstream and commit count under a hairline). Collapsed (`[`), the
+//! navigator morphs into the icon rail with counts, and the footer becomes
+//! the branch button with an ahead/behind pip. Welcome tabs list the recent
+//! repositories instead.
 //!
 //! Rows: click jumps to the ref's commit, double-click checks it out,
 //! right-click (or ⌃-click) opens its menu, and branches and tags drag onto
-//! each other ([`super::refdrag`]). Groups rebuild only when their rows
-//! change.
+//! each other ([`super::refdrag`]). The list rebuilds only when its rows
+//! change; the active kind and the rail persist in the settings.
 
 use rustc_hash::FxHashSet;
 use stencil_git::{
@@ -16,60 +24,53 @@ use stencil_git::{
 	ops::Op,
 };
 use stencil_icons::Icon;
-use stencil_kit::{DotState, NavGroup, NavGroupHandle, StatusDot};
-use stencil_ui::{Event, EventKind, NodeId, PointerButton, ui};
+use stencil_kit::{
+	DotState, NavKind, NavToggle, Navigator, NavigatorHandle, StatusDot, ToggleMark,
+};
+use stencil_ui::{Component, Event, EventKind, NodeId, PointerButton, ui};
 
 use super::{Kraken, dialog::Form, fmt, menus, menus::RefTarget, refdrag};
-use crate::session::repo::Selection;
+use crate::{session::repo::Selection, settings::SidebarKind};
 
-/// The ref groups in sidebar order.
-const GROUPS: [(&str, &str, Icon); 6] = [
-	("branches", "Branches", Icon::Branch),
-	("remotes", "Remotes", Icon::Globe),
-	("tags", "Tags", Icon::Tag),
-	("stashes", "Stashes", Icon::Stash),
-	("worktrees", "Worktrees", Icon::Layers),
-	("submodules", "Submodules", Icon::Box),
+/// The ref kinds in tab order: kind, label, icon.
+const KINDS: [(SidebarKind, &str, Icon); 6] = [
+	(SidebarKind::Branches, "Branches", Icon::Branch),
+	(SidebarKind::Remotes, "Remotes", Icon::Globe),
+	(SidebarKind::Tags, "Tags", Icon::Tag),
+	(SidebarKind::Stashes, "Stashes", Icon::Stash),
+	(SidebarKind::Worktrees, "Worktrees", Icon::Layers),
+	(SidebarKind::Submodules, "Submodules", Icon::Box),
 ];
 
-/// Mounted sidebar refs and tree state.
+/// The mounted navigator and list state.
 #[derive(Default)]
 pub struct Sidebar {
-	/// The filter `<input>`.
-	filter:    NodeId,
-	/// `.side-filter`.
-	filter_bx: NodeId,
-	/// Workspace group.
-	workspace: NodeId,
-	/// History row.
-	history:   NodeId,
-	/// Changes row.
-	changes:   NodeId,
-	/// Terminal row.
-	terminal:  NodeId,
-	/// Recent repositories group (welcome tabs).
-	recent:    Option<NavGroupHandle>,
-	/// The ref groups ([`GROUPS`] order).
-	groups:    Vec<NavGroupHandle>,
-	/// `.op-card` host.
-	op:        NodeId,
-	/// `.side-card` host.
-	card:      NodeId,
-	/// Rail buttons: workspace (3) then groups (6).
-	rail:      Vec<NodeId>,
+	/// The navigator ([`mount`]).
+	nav:    Option<NavigatorHandle>,
+	/// `.op-host` in the foot.
+	op:     NodeId,
+	/// `.k-branch`, the branch footer.
+	card:   NodeId,
 	/// Collapsed folder keys (`b:feature`, `r:origin`, `r:origin/fix`).
-	closed:    FxHashSet<String>,
+	closed: FxHashSet<String>,
 	/// The filter text.
-	query:     String,
-	/// What each group last showed.
-	shown:     Vec<Vec<Row>>,
-	/// What the chrome (workspace rows, cards, rail) last showed.
-	chrome:    Option<Chrome>,
-	/// Recents last shown (welcome tabs).
-	recents:   Option<Vec<(String, String)>>,
+	query:  String,
+	/// What the list last showed.
+	shown:  Option<List>,
+	/// What the chrome (modes, counts, foot) last showed.
+	chrome: Option<Chrome>,
 }
 
-/// One sidebar row.
+/// What the navigator's list shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum List {
+	/// The active kind's rows.
+	Refs(SidebarKind, Vec<Row>),
+	/// Recent repositories on welcome tabs: name and path.
+	Recent(Vec<(String, String)>),
+}
+
+/// One list row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Row {
 	/// What it is.
@@ -151,7 +152,7 @@ enum Meta {
 	Gone,
 }
 
-/// Workspace rows, cards and rail state.
+/// Modes, counts and foot state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Chrome {
 	/// Commits loaded (and whether more exist).
@@ -160,19 +161,17 @@ struct Chrome {
 	changes:  usize,
 	/// Terminal running / open.
 	terminal: (bool, bool),
-	/// Which workspace row is on: 0 history, 1 changes.
-	on:       Option<usize>,
-	/// The side-card.
+	/// The working tree's sheet is open (the working tree is selected).
+	wip:      bool,
+	/// The branch footer.
 	card:     Option<Card>,
 	/// The in-progress operation: kind and conflicts.
 	op:       Option<(OperationKind, Vec<String>)>,
-	/// Group counts for the rail.
-	counts:   Vec<usize>,
-	/// A repository is open.
-	repo:     bool,
+	/// Ref counts in [`KINDS`] order.
+	counts:   [usize; 6],
 }
 
-/// The repository side-card.
+/// The branch footer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Card {
 	/// Head label.
@@ -183,8 +182,6 @@ struct Card {
 	upstream: Option<String>,
 	/// Ahead / behind.
 	ab:       (u32, u32),
-	/// Staged / unstaged counts.
-	changes:  (usize, usize),
 	/// Operations in flight.
 	running:  Vec<String>,
 	/// Unix seconds of the last fetch.
@@ -193,307 +190,321 @@ struct Card {
 	loading:  bool,
 }
 
-/// Mounts the filter, groups, cards and rail.
+/// Mounts the navigator into `#sidebar` (the panel follows its width) and
+/// the foot's operation card and branch footer.
 pub fn mount(app: &mut Kraken) {
-	let side = app.regions.sidebar;
-	let ui = &mut app.ui;
-	let f = ui!(ui, side =>
-		<label class="side-filter">
-			<i:funnel/>
-			<input ref=input placeholder="Filter branches and tags" autocomplete="off" spellcheck="false"
-				on:input={|app: &mut Kraken, ev| {
-					app.sidebar.query = app.ui.input_value(ev.target).to_owned();
-					sync(app);
-				}}
-				on:keydown={|app: &mut Kraken, ev| {
-					if ev.key == Some(stencil_ui::Key::Escape) {
-						clear_filter(app);
-						ev.stop();
-					}
-				}}/>
-			<button class="x" aria-label="Clear filter" on:click={|app: &mut Kraken, _| clear_filter(app)}><i:x/></button>
-		</label>
-	);
-	let ws = ui!(ui, side =>
-		<div class="nav-group g-workspace">
-			<div class="nav-items"><div ref=items>
-				<button ref=history class="nav-row" on:click={|app: &mut Kraken, _| show_history(app)}>
-					<i:history/><span class="lbl">"History"</span><span class="meta"/>
-				</button>
-				<button ref=changes class="nav-row" on:click={|app: &mut Kraken, _| show_changes(app)}>
-					<i:diff/><span class="lbl">"Changes"</span><span class="meta"/>
-				</button>
-				<button ref=terminal class="nav-row" on:click={|app: &mut Kraken, _| {
-					app.session.toggle_terminal();
-					app.render();
-				}}>
-					<i:terminal/><span class="lbl">"Terminal"</span><span class="meta status"/>
-				</button>
-			</div></div>
-		</div>
-	);
-	let op = ui!(ui, side => <div class="op-host" style="display:contents"/>).root;
-	let mut groups = Vec::new();
-	for (key, label, _) in GROUPS {
-		let mut group = NavGroup::<Kraken>::default().key(key).label(label);
-		group = match key {
-			"branches" => group
-				.action((Icon::Plus, "New branch", "New branch  ⌘B"))
-				.on_action(super::topbar::new_branch),
-			"remotes" => group
-				.action((Icon::Plus, "Add remote", "Add remote"))
-				.on_action(|app: &mut Kraken| super::dialog::open(app, Form::AddRemote)),
-			"tags" => group.action((Icon::Plus, "New tag", "New tag at HEAD")).on_action(|app: &mut Kraken| {
-				let at = app.session.repo().and_then(|r| r.sel.commit().map(str::to_owned).or_else(|| r.snap.head.oid().map(str::to_owned)));
-				if let Some(at) = at {
-					super::dialog::open(app, Form::CreateTag { at });
-				}
-			}),
-			"stashes" => group
-				.action((Icon::Plus, "Stash changes", "Stash changes"))
-				.on_action(|app: &mut Kraken| super::dialog::open(app, Form::Stash)),
-			_ => group,
-		};
-		let handle = stencil_ui::Component::mount(group, ui, side);
-		groups.push(handle);
+	let (side, panel) = (app.regions.sidebar, app.regions.panel);
+	let s = &app.session.settings;
+	let mut nav = Navigator::<Kraken>::default()
+		.toggle(NavToggle::new("changes", "Changes", Icon::Diff).keys("W"))
+		.toggle(NavToggle::new("terminal", "Terminal", Icon::Terminal).keys("⌃`"))
+		.active(s.sidebar_kind.key())
+		.collapsed(s.sidebar_collapsed)
+		.follow(panel)
+		.on_toggle(|app: &mut Kraken, key| {
+			if key == "changes" {
+				toggle_changes(app);
+			} else {
+				app.session.toggle_terminal();
+				app.render();
+			}
+		})
+		.on_kind(|app: &mut Kraken, key| {
+			if let Some(kind) = SidebarKind::from_key(key) {
+				app.session.settings.sidebar_kind = kind;
+				app.session.save_settings();
+			}
+			sync(app);
+		})
+		.on_filter(|app: &mut Kraken, q| {
+			q.clone_into(&mut app.sidebar.query);
+			sync(app);
+		})
+		.on_action(|app: &mut Kraken, key| {
+			if let Some(kind) = SidebarKind::from_key(key) {
+				action(app, kind);
+			}
+		})
+		.on_expand(|app: &mut Kraken| set_collapsed(app, false));
+	for (i, (kind, label, icon)) in KINDS.into_iter().enumerate() {
+		let k = NavKind::new(kind.key(), label, icon).keys(&(i + 1).to_string());
+		nav = nav.kind(match kind {
+			SidebarKind::Branches => k.action(Icon::Plus, "New branch", "New branch  ⌘B"),
+			SidebarKind::Remotes => k.action(Icon::Plus, "Add remote", "Add remote"),
+			SidebarKind::Tags => k.action(Icon::Plus, "New tag", "New tag at HEAD"),
+			SidebarKind::Stashes => k.action(Icon::Plus, "Stash changes", "Stash changes"),
+			SidebarKind::Worktrees | SidebarKind::Submodules => k,
+		});
 	}
-	let foot = ui!(ui, side => <div class="side-foot"><div ref=card class="side-card"/></div>);
-	let rail = mount_rail(app);
-	app.sidebar = Sidebar {
-		filter: f.input,
-		filter_bx: f.root,
-		workspace: ws.root,
-		history: ws.history,
-		changes: ws.changes,
-		terminal: ws.terminal,
-		recent: None,
-		shown: vec![Vec::new(); groups.len()],
-		groups,
-		op,
-		card: foot.card,
-		rail,
-		closed: FxHashSet::default(),
-		query: String::new(),
-		chrome: None,
-		recents: None,
-	};
-	let _ = ws.items;
+	let nav = Component::mount(nav, &mut app.ui, side);
+	let ui = &mut app.ui;
+	let foot = nav.foot;
+	let op = ui!(ui, foot => <div class="op-host" style="display:contents"/>).root;
+	let card = ui!(ui, foot => <div class="k-branch"/>).root;
+	app.sidebar = Sidebar { nav: Some(nav), op, card, ..Sidebar::default() };
 }
 
-/// Mounts the rail buttons; returns them in order.
-fn mount_rail(app: &mut Kraken) -> Vec<NodeId> {
-	let rail = app.regions.rail;
-	let ui = &mut app.ui;
-	let mut buttons = Vec::new();
-	let workspace: [RailButton; 3] = [
-		(Icon::History, "History", show_history),
-		(Icon::Diff, "Changes", show_changes),
-		(Icon::Terminal, "Terminal", |app| {
-			app.session.toggle_terminal();
-			app.render();
-		}),
-	];
-	for (icon, label, action) in workspace {
-		let b = ui!(ui, rail =>
-			<button class="icon-btn" aria-label={label} title={label} on:click={move |app: &mut Kraken, _| action(app)}>{icon}</button>
-		)
-		.root;
-		buttons.push(b);
-	}
-	ui!(ui, rail => <i class="sep"/>);
-	for (i, (_, label, icon)) in GROUPS.into_iter().enumerate() {
-		let b = ui!(ui, rail =>
-			<button class="icon-btn" aria-label={label} title={label}
-				on:click={move |app: &mut Kraken, _| expand_to(app, i)}>{icon}</button>
-		)
-		.root;
-		buttons.push(b);
-	}
-	buttons
-}
-
-/// A workspace rail button: icon, label and action.
-type RailButton = (Icon, &'static str, fn(&mut Kraken));
-
-/// Expands the sidebar and scrolls group `index` into view.
-fn expand_to(app: &mut Kraken, index: usize) {
-	app.session.settings.sidebar_collapsed = false;
+/// Collapses the navigator to the rail or expands it (persisted).
+pub fn set_collapsed(app: &mut Kraken, collapsed: bool) {
+	app.session.settings.sidebar_collapsed = collapsed;
 	app.session.save_settings();
 	app.render();
-	if let Some(group) = app.sidebar.groups.get(index).copied() {
-		group.set_collapsed(&mut app.ui, false);
-		app.ui.scroll_into_view(group.root, stencil_ui::ScrollBlock::Start);
-	}
 }
 
-/// Empties the filter.
-fn clear_filter(app: &mut Kraken) {
-	app.sidebar.query.clear();
-	let input = app.sidebar.filter;
-	app.ui.set_input_value(input, "");
-	sync(app);
-}
-
-/// Shows the graph (closes preferences, the diff and the inspector's WIP).
-fn show_history(app: &mut Kraken) {
-	super::prefs::close(app);
-	app.session.with_repo(|repo, _| {
-		repo.close_file();
-		if repo.sel == Selection::Wip {
-			repo.clear_selection();
-		}
-	});
+/// Lists ref kind `kind` (keys 1–6), expanding the rail first.
+pub fn show_kind(app: &mut Kraken, kind: SidebarKind) {
+	let s = &mut app.session.settings;
+	s.sidebar_kind = kind;
+	s.sidebar_collapsed = false;
+	app.session.save_settings();
 	app.render();
 }
 
-/// Selects the working tree.
-fn show_changes(app: &mut Kraken) {
+/// `/`: focuses the filter, expanding the rail first.
+pub fn focus_filter(app: &mut Kraken) {
+	if app.session.settings.sidebar_collapsed {
+		set_collapsed(app, false);
+	}
+	if let Some(nav) = &app.sidebar.nav {
+		nav.focus_filter(&mut app.ui);
+	}
+}
+
+/// The navigator's shape for `state`: the active kind, whether it is
+/// collapsed, and the filter.
+pub fn state(app: &Kraken) -> serde_json::Value {
+	serde_json::json!({
+		"kind": app.session.settings.sidebar_kind.key(),
+		"collapsed": app.sidebar.nav.as_ref().is_some_and(NavigatorHandle::is_collapsed),
+		"filter": app.sidebar.query,
+	})
+}
+
+/// The active kind's header action.
+fn action(app: &mut Kraken, kind: SidebarKind) {
+	match kind {
+		SidebarKind::Branches => super::topbar::new_branch(app),
+		SidebarKind::Remotes => super::dialog::open(app, Form::AddRemote),
+		SidebarKind::Tags => {
+			let at = app.session.repo().and_then(|r| {
+				r.sel
+					.commit()
+					.map(str::to_owned)
+					.or_else(|| r.snap.head.oid().map(str::to_owned))
+			});
+			if let Some(at) = at {
+				super::dialog::open(app, Form::CreateTag { at });
+			}
+		},
+		SidebarKind::Stashes => super::dialog::open(app, Form::Stash),
+		SidebarKind::Worktrees | SidebarKind::Submodules => {},
+	}
+}
+
+/// The Changes toggle: opens the working tree's sheet beside the graph, or
+/// closes it.
+fn toggle_changes(app: &mut Kraken) {
 	super::prefs::close(app);
-	app.session.with_repo(|repo, _| repo.select_wip());
+	app.session.with_repo(|repo, _| {
+		if repo.sel == Selection::Wip {
+			repo.clear_selection();
+		} else {
+			repo.select_wip();
+		}
+	});
 	app.render();
 }
 
 // ------------------------------------------------------------------ models
 
-/// Every group's rows for the active repository and filter.
-fn rows(app: &Kraken) -> Vec<Vec<Row>> {
+/// What the list shows: recent repositories on welcome tabs, else the
+/// active kind's rows.
+fn list(app: &Kraken, kind: SidebarKind) -> List {
+	if app.session.repo().is_none() {
+		return List::Recent(
+			app.session
+				.settings
+				.recent
+				.iter()
+				.take(12)
+				.map(|r| (r.name.clone(), r.path.display().to_string()))
+				.collect(),
+		);
+	}
+	List::Refs(kind, rows(app, kind))
+}
+
+/// Kind `kind`'s rows for the active repository and filter (a placeholder
+/// row when there are none).
+fn rows(app: &Kraken, kind: SidebarKind) -> Vec<Row> {
 	let Some(repo) = app.session.repo() else {
-		return vec![Vec::new(); GROUPS.len()];
+		return Vec::new();
 	};
 	let snap = &repo.snap;
 	let q = app.sidebar.query.trim().to_lowercase();
 	let keep = |name: &str| q.is_empty() || name.to_lowercase().contains(&q);
 	let closed = &app.sidebar.closed;
-	let current = snap.head.branch();
-
-	let locals: Vec<&Branch> = snap.branches.iter().filter(|b| b.remote.is_none() && keep(&b.name)).collect();
-	let mut branches = Vec::new();
-	tree(&locals, |b| b.name.as_str(), "b:", 0, closed, !q.is_empty(), &mut branches, &|b, label, depth| Row {
-		kind: Kind::Branch { name: b.name.clone(), target: b.target.clone() },
-		label,
-		depth,
-		meta: if b.gone {
-			Meta::Gone
-		} else if b.ahead > 0 || b.behind > 0 {
-			Meta::AheadBehind(b.ahead, b.behind)
-		} else {
-			Meta::None
+	let mut out = Vec::new();
+	let (none, plural) = match kind {
+		SidebarKind::Branches => {
+			let current = snap.head.branch();
+			let locals: Vec<&Branch> = snap
+				.branches
+				.iter()
+				.filter(|b| b.remote.is_none() && keep(&b.name))
+				.collect();
+			tree(
+				&locals,
+				|b| b.name.as_str(),
+				"b:",
+				0,
+				closed,
+				!q.is_empty(),
+				&mut out,
+				&|b, label, depth| Row {
+					kind: Kind::Branch { name: b.name.clone(), target: b.target.clone() },
+					label,
+					depth,
+					meta: if b.gone {
+						Meta::Gone
+					} else if b.ahead > 0 || b.behind > 0 {
+						Meta::AheadBehind(b.ahead, b.behind)
+					} else {
+						Meta::None
+					},
+					cur: current == Some(b.name.as_str()),
+				},
+			);
+			("No branches", "branches")
 		},
-		cur: current == Some(b.name.as_str()),
-	});
-	empty(&mut branches, "No branches");
-
-	let mut remotes = Vec::new();
-	for remote in &snap.remotes {
-		let list: Vec<&Branch> = snap
-			.branches
-			.iter()
-			.filter(|b| b.remote.as_deref() == Some(&remote.name) && !b.name.ends_with("/HEAD") && keep(&b.name))
-			.collect();
-		if list.is_empty() && !q.is_empty() {
-			continue;
-		}
-		let key = format!("r:{}", remote.name);
-		let is_closed = closed.contains(&key) && q.is_empty();
-		remotes.push(Row {
-			kind: Kind::Folder { key: key.clone(), closed: is_closed },
-			label: remote.name.clone(),
-			depth: 0,
-			meta: Meta::Text(list.len().to_string()),
-			cur: false,
-		});
-		if is_closed {
-			continue;
-		}
-		tree(&list, Branch::short, &format!("{key}/"), 1, closed, !q.is_empty(), &mut remotes, &|b, label, depth| Row {
-			kind: Kind::Remote {
-				remote: b.remote.clone().unwrap_or_default(),
-				name:   b.short().to_owned(),
-				target: b.target.clone(),
-			},
-			label,
-			depth,
-			meta: Meta::None,
-			cur: false,
-		});
-	}
-	empty(&mut remotes, "No remotes");
-
-	let mut tags: Vec<Row> = snap
-		.tags
-		.iter()
-		.filter(|t| keep(&t.name))
-		.map(|t| Row {
-			kind:  Kind::Tag { name: t.name.clone(), target: t.target.clone() },
-			label: t.name.clone(),
-			depth: 0,
-			meta:  Meta::Text(short(&t.target).to_owned()),
-			cur:   false,
-		})
-		.collect();
-	empty(&mut tags, "No tags");
-
-	let now = fmt::now();
-	let mut stashes: Vec<Row> = snap
-		.stashes
-		.iter()
-		.map(|s| Row {
-			kind:  Kind::Stash { index: s.index, target: s.target.clone() },
-			label: stash_label(&s.message),
-			depth: 0,
-			meta:  Meta::Text(fmt::ago(s.time, now)),
-			cur:   false,
-		})
-		.collect();
-	empty(&mut stashes, "No stashes");
-
-	let mut worktrees: Vec<Row> = snap
-		.worktrees
-		.iter()
-		.map(|w| Row {
-			kind:  Kind::Worktree { path: w.path.clone() },
-			label: w.name.clone(),
-			depth: 0,
-			meta:  Meta::Text(match (&w.branch, w.changes) {
-				(Some(b), 0) => b.clone(),
-				(Some(b), n) => format!("{b} · {n}"),
-				(None, 0) => String::from("detached"),
-				(None, n) => format!("detached · {n}"),
-			}),
-			cur:   false,
-		})
-		.collect();
-	empty(&mut worktrees, "No linked worktrees");
-
-	let mut submodules: Vec<Row> = snap
-		.submodules
-		.iter()
-		.map(|s| Row {
-			kind:  Kind::Submodule { path: s.path.clone() },
-			label: s.path.clone(),
-			depth: 0,
-			meta:  Meta::Text(
-				match s.state {
-					SubmoduleState::Current => short(&s.oid),
-					SubmoduleState::Uninitialized => "not initialized",
-					SubmoduleState::Modified => "modified",
-					SubmoduleState::Conflicted => "conflicted",
+		SidebarKind::Remotes => {
+			for remote in &snap.remotes {
+				let list: Vec<&Branch> = snap
+					.branches
+					.iter()
+					.filter(|b| {
+						b.remote.as_deref() == Some(&remote.name)
+							&& !b.name.ends_with("/HEAD")
+							&& keep(&b.name)
+					})
+					.collect();
+				if list.is_empty() && !q.is_empty() {
+					continue;
 				}
-				.to_owned(),
-			),
-			cur:   false,
-		})
-		.collect();
-	empty(&mut submodules, "No submodules");
-
-	vec![branches, remotes, tags, stashes, worktrees, submodules]
-}
-
-/// Appends a placeholder row when `rows` is empty.
-fn empty(rows: &mut Vec<Row>, label: &str) {
-	if rows.is_empty() {
-		rows.push(Row { kind: Kind::Empty, label: label.to_owned(), depth: 0, meta: Meta::None, cur: false });
+				let key = format!("r:{}", remote.name);
+				let is_closed = closed.contains(&key) && q.is_empty();
+				out.push(Row {
+					kind:  Kind::Folder { key: key.clone(), closed: is_closed },
+					label: remote.name.clone(),
+					depth: 0,
+					meta:  Meta::Text(list.len().to_string()),
+					cur:   false,
+				});
+				if is_closed {
+					continue;
+				}
+				tree(
+					&list,
+					Branch::short,
+					&format!("{key}/"),
+					1,
+					closed,
+					!q.is_empty(),
+					&mut out,
+					&|b, label, depth| Row {
+						kind: Kind::Remote {
+							remote: b.remote.clone().unwrap_or_default(),
+							name:   b.short().to_owned(),
+							target: b.target.clone(),
+						},
+						label,
+						depth,
+						meta: Meta::None,
+						cur: false,
+					},
+				);
+			}
+			("No remotes", "remote branches")
+		},
+		SidebarKind::Tags => {
+			out.extend(snap.tags.iter().filter(|t| keep(&t.name)).map(|t| Row {
+				kind:  Kind::Tag { name: t.name.clone(), target: t.target.clone() },
+				label: t.name.clone(),
+				depth: 0,
+				meta:  Meta::Text(short(&t.target).to_owned()),
+				cur:   false,
+			}));
+			("No tags", "tags")
+		},
+		SidebarKind::Stashes => {
+			let now = fmt::now();
+			out.extend(
+				snap
+					.stashes
+					.iter()
+					.map(|s| (s, stash_label(&s.message)))
+					.filter(|(_, l)| keep(l))
+					.map(|(s, label)| Row {
+						kind: Kind::Stash { index: s.index, target: s.target.clone() },
+						label,
+						depth: 0,
+						meta: Meta::Text(fmt::ago(s.time, now)),
+						cur: false,
+					}),
+			);
+			("No stashes", "stashes")
+		},
+		SidebarKind::Worktrees => {
+			out.extend(
+				snap
+					.worktrees
+					.iter()
+					.filter(|w| keep(&w.name))
+					.map(|w| Row {
+						kind:  Kind::Worktree { path: w.path.clone() },
+						label: w.name.clone(),
+						depth: 0,
+						meta:  Meta::Text(match (&w.branch, w.changes) {
+							(Some(b), 0) => b.clone(),
+							(Some(b), n) => format!("{b} · {n}"),
+							(None, 0) => String::from("detached"),
+							(None, n) => format!("detached · {n}"),
+						}),
+						cur:   false,
+					}),
+			);
+			("No linked worktrees", "worktrees")
+		},
+		SidebarKind::Submodules => {
+			out.extend(snap.submodules.iter().filter(|s| keep(&s.path)).map(|s| {
+				Row {
+					kind:  Kind::Submodule { path: s.path.clone() },
+					label: s.path.clone(),
+					depth: 0,
+					meta:  Meta::Text(
+						match s.state {
+							SubmoduleState::Current => short(&s.oid),
+							SubmoduleState::Uninitialized => "not initialized",
+							SubmoduleState::Modified => "modified",
+							SubmoduleState::Conflicted => "conflicted",
+						}
+						.to_owned(),
+					),
+					cur:   false,
+				}
+			}));
+			("No submodules", "submodules")
+		},
+	};
+	if out.is_empty() {
+		let label = if q.is_empty() {
+			none.to_owned()
+		} else {
+			format!("No {plural} match “{}”", app.sidebar.query.trim())
+		};
+		out.push(Row { kind: Kind::Empty, label, depth: 0, meta: Meta::None, cur: false });
 	}
+	out
 }
 
 /// A stash message without git's `WIP on <branch>:` / `On <branch>:`
@@ -559,11 +570,11 @@ fn nest<T>(
 				let key = format!("{prefix}{path}{folder}");
 				let is_closed = closed.contains(&key);
 				out.push(Row {
-					kind:  Kind::Folder { key, closed: is_closed },
+					kind: Kind::Folder { key, closed: is_closed },
 					label: folder.to_owned(),
 					depth,
-					meta:  Meta::Text((end - i).to_string()),
-					cur:   false,
+					meta: Meta::Text((end - i).to_string()),
+					cur: false,
 				});
 				if !is_closed {
 					nest(&items[i..end], name, prefix, &sub, depth + 1, closed, out, leaf);
@@ -574,7 +585,7 @@ fn nest<T>(
 	}
 }
 
-/// Workspace, cards and rail state.
+/// Toggles, counts and foot state.
 fn chrome(app: &Kraken) -> Chrome {
 	let tab = app.session.tab();
 	let Some(repo) = tab.repo.as_ref() else {
@@ -582,11 +593,10 @@ fn chrome(app: &Kraken) -> Chrome {
 			commits:  (0, false),
 			changes:  0,
 			terminal: (tab.term.is_some(), tab.term_open),
-			on:       None,
+			wip:      false,
 			card:     None,
 			op:       None,
-			counts:   vec![0; GROUPS.len()],
-			repo:     false,
+			counts:   [0; 6],
 		};
 	};
 	let snap = &repo.snap;
@@ -595,120 +605,110 @@ fn chrome(app: &Kraken) -> Chrome {
 		Head::Branch { name, .. } => (name.clone(), false),
 		Head::Detached { oid } => (short(oid).to_owned(), true),
 	};
-	let on = if super::prefs::is_open(app) {
-		None
-	} else if repo.sel == Selection::Wip {
-		Some(1)
-	} else {
-		Some(0)
-	};
 	Chrome {
-		commits: (snap.commits.len(), snap.has_more),
-		changes: snap.working.files.len(),
+		commits:  (snap.commits.len(), snap.has_more),
+		changes:  snap.working.files.len(),
 		terminal: (tab.term.is_some(), tab.term_open),
-		on,
-		card: Some(Card {
+		wip:      repo.sel == Selection::Wip && !super::prefs::is_open(app),
+		card:     Some(Card {
 			head,
 			detached,
 			upstream: current.and_then(|b| b.upstream.clone()),
 			ab: current.map_or((0, 0), |b| (b.ahead, b.behind)),
-			changes: (snap.working.staged().count(), snap.working.unstaged().count()),
 			running: repo.running.iter().map(|p| p.label.clone()).collect(),
 			fetched: repo.last_fetch,
 			loading: !repo.ready,
 		}),
-		op: snap.operation.as_ref().map(|o| (o.kind, o.conflicts.clone())),
-		counts: vec![
+		op:       snap
+			.operation
+			.as_ref()
+			.map(|o| (o.kind, o.conflicts.clone())),
+		counts:   [
 			snap.branches.iter().filter(|b| b.remote.is_none()).count(),
-			snap.branches.iter().filter(|b| b.remote.is_some() && !b.name.ends_with("/HEAD")).count(),
+			snap
+				.branches
+				.iter()
+				.filter(|b| b.remote.is_some() && !b.name.ends_with("/HEAD"))
+				.count(),
 			snap.tags.len(),
 			snap.stashes.len(),
 			snap.worktrees.len(),
 			snap.submodules.len(),
 		],
-		repo: true,
 	}
 }
 
 // -------------------------------------------------------------------- sync
 
-/// Rebuilds whatever changed.
+/// Brings the navigator to the session: kind, shape (morphing), list and
+/// chrome, each only when it changed.
 pub fn sync(app: &mut Kraken) {
-	let has_query = !app.sidebar.query.is_empty();
-	app.ui.toggle_class(app.sidebar.filter_bx, "has", has_query);
-	sync_recent(app);
-	let next = rows(app);
-	for (i, rows) in next.into_iter().enumerate() {
-		if app.sidebar.shown[i] == rows {
-			continue;
-		}
-		let group = app.sidebar.groups[i];
-		app.ui.clear_children(group.items);
-		for row in &rows {
-			mount_row(app, group.items, row);
-		}
-		app.sidebar.shown[i] = rows;
+	let Some(nav) = app.sidebar.nav.clone() else {
+		return;
+	};
+	let s = &app.session.settings;
+	let (kind, collapsed) = (s.sidebar_kind, s.sidebar_collapsed);
+	if nav.kind() != kind.key() {
+		nav.set_kind(&mut app.ui, kind.key());
+		app.sidebar.query.clear();
+	}
+	nav.set_collapsed(&mut app.ui, collapsed, true);
+	let next = list(app, kind);
+	if app.sidebar.shown.as_ref() != Some(&next) {
+		mount_list(app, &nav, &next);
+		app.sidebar.shown = Some(next);
 	}
 	let next = chrome(app);
 	if app.sidebar.chrome.as_ref() == Some(&next) {
 		return;
 	}
-	sync_chrome(app, &next);
+	sync_chrome(app, &nav, &next);
 	app.sidebar.chrome = Some(next);
 }
 
-/// Shows the recent repositories on welcome tabs (hiding the ref groups).
-fn sync_recent(app: &mut Kraken) {
-	let welcome = app.session.repo().is_none();
-	let recents: Option<Vec<(String, String)>> = welcome.then(|| {
-		app.session
-			.settings
-			.recent
-			.iter()
-			.take(12)
-			.map(|r| (r.name.clone(), r.path.display().to_string()))
-			.collect()
-	});
-	for group in &app.sidebar.groups {
-		app.ui.set_style_prop(group.root, "display", if welcome { "none" } else { "" });
+/// Replaces the list's rows.
+fn mount_list(app: &mut Kraken, nav: &NavigatorHandle, list: &List) {
+	let items = nav.list;
+	app.ui.clear_children(items);
+	match list {
+		List::Recent(recent) => {
+			nav.set_idle(&mut app.ui, Some(("Recent", recent.len())));
+			if recent.is_empty() {
+				ui!(&mut app.ui, items => <div class="nv-empty">"No recent repositories"</div>);
+			}
+			for (name, path) in recent {
+				let p = std::path::PathBuf::from(path);
+				let (dir, _) = fmt::split_path(path);
+				ui!(&mut app.ui, items =>
+					<button class="nav-row" title={path.clone()} on:click={move |app: &mut Kraken, _| super::welcome::open_path(app, &p)}>
+						<i:folder/><span class="lbl">{name.clone()}</span><span class="meta">{short_dir(dir)}</span>
+					</button>
+				);
+			}
+		},
+		List::Refs(_, rows) => {
+			nav.set_idle(&mut app.ui, None);
+			for row in rows {
+				mount_row(app, items, row);
+			}
+		},
 	}
-	app.ui.set_style_prop(app.sidebar.filter_bx, "display", if welcome { "none" } else { "" });
-	if recents == app.sidebar.recents {
-		return;
-	}
-	if let Some(group) = app.sidebar.recent.take() {
-		app.ui.remove(group.root);
-	}
-	if let Some(list) = &recents {
-		let side = app.regions.sidebar;
-		let group = stencil_ui::Component::mount(NavGroup::<Kraken>::default().key("recent").label("Recent"), &mut app.ui, side);
-		app.ui.insert_before(side, group.root, Some(app.sidebar.op));
-		group.set_count(&mut app.ui, list.len());
-		for (name, path) in list {
-			let p = std::path::PathBuf::from(path);
-			let (dir, _) = fmt::split_path(path);
-			ui!(&mut app.ui, group.items =>
-				<button class="nav-row" title={path.clone()} on:click={move |app: &mut Kraken, _| super::welcome::open_path(app, &p)}>
-					<i:folder/><span class="lbl">{name.clone()}</span><span class="meta">{short_dir(dir)}</span>
-				</button>
-			);
-		}
-		app.sidebar.recent = Some(group);
-	}
-	app.sidebar.recents = recents;
 }
 
 /// The last directory segment of `dir` (`…/work/`), for recent rows.
 fn short_dir(dir: &str) -> String {
 	let trimmed = dir.trim_end_matches('/');
-	trimmed.rsplit('/').next().map_or_else(String::new, |d| format!("{d}/"))
+	trimmed
+		.rsplit('/')
+		.next()
+		.map_or_else(String::new, |d| format!("{d}/"))
 }
 
 /// Mounts one row into `items`.
 fn mount_row(app: &mut Kraken, items: NodeId, row: &Row) {
 	let ui = &mut app.ui;
 	if row.kind == Kind::Empty {
-		ui!(ui, items => <div class="nav-empty">{row.label.clone()}</div>);
+		ui!(ui, items => <div class="nv-empty">{row.label.clone()}</div>);
 		return;
 	}
 	let icon = match &row.kind {
@@ -754,11 +754,15 @@ fn mount_row(app: &mut Kraken, items: NodeId, row: &Row) {
 	let el = r.el;
 	let kind = row.kind.clone();
 	match &kind {
-		Kind::Branch { name, .. } => refdrag::attach(app, el, &RefTarget { name: name.clone(), tag: false }),
+		Kind::Branch { name, .. } => {
+			refdrag::attach(app, el, &RefTarget { name: name.clone(), tag: false });
+		},
 		Kind::Remote { remote, name, .. } => {
 			refdrag::attach(app, el, &RefTarget { name: format!("{remote}/{name}"), tag: false });
 		},
-		Kind::Tag { name, .. } => refdrag::attach(app, el, &RefTarget { name: name.clone(), tag: true }),
+		Kind::Tag { name, .. } => {
+			refdrag::attach(app, el, &RefTarget { name: name.clone(), tag: true });
+		},
 		_ => {},
 	}
 	let k = kind.clone();
@@ -769,14 +773,18 @@ fn mount_row(app: &mut Kraken, items: NodeId, row: &Row) {
 		click(app, &k);
 	});
 	let k = kind.clone();
-	app.ui.on(el, EventKind::DblClick, move |app: &mut Kraken, _| double(app, &k));
-	app.ui.on(el, EventKind::PointerDown, move |app: &mut Kraken, ev: &mut Event| {
-		if ev.button == PointerButton::Secondary || (ev.button == PointerButton::Primary && ev.mods.ctrl) {
-			context(app, &kind, ev.x, ev.y);
-			ev.prevent();
-			ev.stop();
-		}
-	});
+	app.ui
+		.on(el, EventKind::DblClick, move |app: &mut Kraken, _| double(app, &k));
+	app.ui
+		.on(el, EventKind::PointerDown, move |app: &mut Kraken, ev: &mut Event| {
+			if ev.button == PointerButton::Secondary
+				|| (ev.button == PointerButton::Primary && ev.mods.ctrl)
+			{
+				context(app, &kind, ev.x, ev.y);
+				ev.prevent();
+				ev.stop();
+			}
+		});
 }
 
 /// A plain click: folders toggle, refs jump to their commit, worktrees and
@@ -837,29 +845,41 @@ fn context(app: &mut Kraken, kind: &Kind, x: f32, y: f32) {
 		Kind::Folder { key, .. } if key.starts_with("r:") && !key[2..].contains('/') => {
 			let remote = key[2..].to_owned();
 			let items = vec![
-				stencil_kit::MenuItem::new(format!("Fetch {remote}")).lead(Icon::Fetch).on_click(|app: &mut Kraken| {
-					app.session.fetch();
-					app.render();
-				}),
-				stencil_kit::MenuItem::new("Copy URL").lead(Icon::Copy).on_click({
-					let remote = remote.clone();
-					move |app: &mut Kraken| {
-						let url = app.session.repo().and_then(|r| r.snap.remotes.iter().find(|x| x.name == remote).map(|x| x.url.clone()));
-						if let Some(url) = url {
-							menus::copy(app, &url);
+				stencil_kit::MenuItem::new(format!("Fetch {remote}"))
+					.lead(Icon::Fetch)
+					.on_click(|app: &mut Kraken| {
+						app.session.fetch();
+						app.render();
+					}),
+				stencil_kit::MenuItem::new("Copy URL")
+					.lead(Icon::Copy)
+					.on_click({
+						let remote = remote.clone();
+						move |app: &mut Kraken| {
+							let url = app.session.repo().and_then(|r| {
+								r.snap
+									.remotes
+									.iter()
+									.find(|x| x.name == remote)
+									.map(|x| x.url.clone())
+							});
+							if let Some(url) = url {
+								menus::copy(app, &url);
+							}
 						}
-					}
-				}),
+					}),
 				stencil_kit::MenuItem::separator(),
-				stencil_kit::MenuItem::new(format!("Remove {remote}…")).lead(Icon::Trash).on_click(move |app: &mut Kraken| {
-					super::dialog::open(app, Form::Confirm {
-						title:  format!("Remove remote {remote}?"),
-						body:   String::from("Its remote-tracking branches are deleted too."),
-						action: String::from("Remove"),
-						danger: true,
-						op:     Op::RemoveRemote(remote.clone()),
-					});
-				}),
+				stencil_kit::MenuItem::new(format!("Remove {remote}…"))
+					.lead(Icon::Trash)
+					.on_click(move |app: &mut Kraken| {
+						super::dialog::open(app, Form::Confirm {
+							title:  format!("Remove remote {remote}?"),
+							body:   String::from("Its remote-tracking branches are deleted too."),
+							action: String::from("Remove"),
+							danger: true,
+							op:     Op::RemoveRemote(remote.clone()),
+						});
+					}),
 			];
 			menus::open_at(app, x, y, items);
 		},
@@ -867,36 +887,35 @@ fn context(app: &mut Kraken, kind: &Kind, x: f32, y: f32) {
 	}
 }
 
-/// Syncs the workspace rows, the operation card, the side-card and the rail.
-fn sync_chrome(app: &mut Kraken, c: &Chrome) {
-	let s = &app.sidebar;
-	let (history, changes, terminal, op, card, workspace) = (s.history, s.changes, s.terminal, s.op, s.card, s.workspace);
-	let rail = s.rail.clone();
+/// Syncs the toggles, the kind counts, the operation card, the branch
+/// footer and its rail button.
+fn sync_chrome(app: &mut Kraken, nav: &NavigatorHandle, c: &Chrome) {
+	let (op, card) = (app.sidebar.op, app.sidebar.card);
 	let ui = &mut app.ui;
-	ui.set_style_prop(workspace, "display", if c.repo { "" } else { "none" });
-	ui.toggle_class(history, "on", c.on == Some(0));
-	ui.toggle_class(changes, "on", c.on == Some(1));
-	let meta = |ui: &mut stencil_ui::Ui<Kraken>, row: NodeId| ui.children(row).last().copied();
-	if let Some(m) = meta(ui, history) {
-		let more = if c.commits.1 { "+" } else { "" };
-		ui.set_text(m, &format!("{}{more}", c.commits.0));
-	}
-	if let Some(m) = meta(ui, changes) {
-		ui.clear_children(m);
+	nav.set_pressed(ui, "changes", c.wip);
+	nav.set_toggle_mark(
+		ui,
+		"changes",
 		if c.changes > 0 {
-			let badge = stencil_ui::Component::mount(stencil_kit::Badge::new(&c.changes.to_string()), ui, m);
-			ui.add_class(badge.root, "rv-count");
-		}
-	}
-	if let Some(m) = meta(ui, terminal) {
-		ui.clear_children(m);
+			ToggleMark::Count(c.changes)
+		} else {
+			ToggleMark::None
+		},
+	);
+	// Pressed says the drawer is open; the dot says a shell is running.
+	nav.set_pressed(ui, "terminal", c.terminal.1);
+	nav.set_toggle_mark(
+		ui,
+		"terminal",
 		if c.terminal.0 {
-			let state = if c.terminal.1 { DotState::Live } else { DotState::Done };
-			stencil_ui::Component::mount(StatusDot::new(state), ui, m);
-			ui.append_text(m, if c.terminal.1 { "open" } else { "running" });
-		}
+			ToggleMark::Dot(DotState::Live)
+		} else {
+			ToggleMark::None
+		},
+	);
+	for ((kind, ..), n) in KINDS.iter().zip(c.counts) {
+		nav.set_count(ui, kind.key(), n);
 	}
-	ui.toggle_class(terminal, "on", c.terminal.1);
 
 	ui.clear_children(op);
 	if let Some((kind, conflicts)) = &c.op {
@@ -923,48 +942,75 @@ fn sync_chrome(app: &mut Kraken, c: &Chrome) {
 
 	ui.clear_children(card);
 	ui.set_style_prop(card, "display", if c.card.is_some() { "" } else { "none" });
-	if let Some(k) = &c.card {
-		let r = ui!(ui, card =>
-			<div class="sc-body" style="display:contents">
-				<div class="sc-title"><i:branch/><span class="nm">{k.head.clone()}</span><span ref=st class="st"/></div>
-				<dl class="sc-grid">
-					<dt>"Upstream"</dt><dd>{k.upstream.clone().unwrap_or_else(|| String::from(if k.detached { "detached" } else { "none" }))}</dd>
-					<dt>"Ahead · behind"</dt><dd>{format!("{} · {}", k.ab.0, k.ab.1)}</dd>
-					<dt>"Staged · unstaged"</dt><dd>{format!("{} · {}", k.changes.0, k.changes.1)}</dd>
-					<dt>"Commits"</dt><dd>{format!("{}{}", c.commits.0, if c.commits.1 { "+" } else { "" })}</dd>
-				</dl>
+	let Some(k) = &c.card else {
+		nav.set_foot_mark(ui, Icon::Branch, "No repository", "", false);
+		return;
+	};
+	let (n, more) = c.commits;
+	let commits = if more {
+		format!("{n}+ commits")
+	} else {
+		fmt::count(n, "commit", "commits")
+	};
+	let base = match &k.upstream {
+		_ if k.detached => "Detached HEAD",
+		Some(upstream) => upstream.as_str(),
+		None => "No upstream",
+	};
+	let detail = format!("{base} · {commits}");
+	let fetched = k
+		.fetched
+		.map(|t| format!(" · fetched {}", fmt::ago(t, fmt::now())))
+		.unwrap_or_default();
+	let ab_title = format!("{} ahead, {} behind{fetched}", k.ab.0, k.ab.1);
+	let r = ui!(ui, card =>
+		<div class="k-branch-body" style="display:contents">
+			<div class="r1" class:detached={k.detached} title={k.head.clone()}>
+				if k.detached { <i:commit/> } else { <i:branch/> }
+				<span class="nm">{k.head.clone()}</span>
+				if !k.detached {
+					<span class="ab" title={ab_title.clone()}><span>{format!("↑{}", k.ab.0)}</span><span>{format!("↓{}", k.ab.1)}</span></span>
+				}
 			</div>
-		);
-		if let Some(first) = k.running.first() {
-			stencil_ui::Component::mount(StatusDot::new(DotState::Live), ui, r.st);
-			ui.append_text(r.st, first);
-		} else if k.loading {
-			stencil_ui::Component::mount(StatusDot::new(DotState::Live), ui, r.st);
-			ui.append_text(r.st, "Loading");
-		} else if let Some(t) = k.fetched {
-			stencil_ui::Component::mount(StatusDot::new(DotState::Done), ui, r.st);
-			ui.append_text(r.st, &format!("fetched {}", fmt::ago(t, fmt::now())));
-		}
+			<div class="r2" title={detail.clone()}>{detail}</div>
+			<div ref=run class="run"/>
+		</div>
+	);
+	let running = k
+		.running
+		.first()
+		.map(String::as_str)
+		.or_else(|| k.loading.then_some("Loading"));
+	if let Some(label) = running {
+		Component::mount(StatusDot::new(DotState::Live), ui, r.run);
+		ui!(ui, r.run => <span class="lbl">{label.to_owned()}</span>);
+	} else {
+		ui.remove(r.run);
 	}
 
-	let counts: Vec<usize> = [0, c.changes, 0].into_iter().chain(c.counts.iter().copied()).collect();
-	for (i, (&button, n)) in rail.iter().zip(counts).enumerate() {
-		for child in ui.children(button).to_vec() {
-			if ui.has_class(child, "n") {
-				ui.remove(child);
-			}
-		}
-		if n > 0 && i != 2 {
-			ui!(ui, button => <span class="n" class:warm={i == 1}>{n.to_string()}</span>);
-		}
-		ui.set_attr(button, "disabled", !c.repo);
-	}
+	let (ahead, behind) = k.ab;
+	let (icon, title) = if k.detached {
+		(Icon::Commit, format!("Detached HEAD at {}", k.head))
+	} else {
+		(Icon::Branch, format!("{} · {ab_title}", k.head))
+	};
+	// An operation in progress outranks the branch's divergence.
+	let (pip, warm) = match (c.op.is_some(), ahead, behind) {
+		(true, ..) => (String::from("!"), true),
+		(false, 0, 0) => (String::new(), false),
+		(false, a, 0) => (format!("↑{a}"), false),
+		(false, 0, b) => (format!("↓{b}"), true),
+		(false, a, b) => (format!("↑{a}↓{b}"), true),
+	};
+	nav.set_foot_mark(ui, icon, &title, &pip, warm);
 }
 
 /// `merge` → `Merge`.
 fn capitalize(s: &str) -> String {
 	let mut chars = s.chars();
-	chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+	chars
+		.next()
+		.map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 #[cfg(test)]
@@ -974,7 +1020,13 @@ mod tests {
 	use super::{Kind, Meta, Row, nest, stash_label};
 
 	fn leaf(name: &&str, label: String, depth: u8) -> Row {
-		Row { kind: Kind::Tag { name: (*name).to_owned(), target: String::new() }, label, depth, meta: Meta::None, cur: false }
+		Row {
+			kind: Kind::Tag { name: (*name).to_owned(), target: String::new() },
+			label,
+			depth,
+			meta: Meta::None,
+			cur: false,
+		}
 	}
 
 	fn labels(rows: &[Row]) -> Vec<(String, u8)> {
@@ -1000,7 +1052,7 @@ mod tests {
 		nest(&items, |n: &&str| *n, "b:", "", 0, &closed, &mut out, &leaf);
 		assert_eq!(labels(&out), [("a".into(), 0), ("feat".into(), 0), ("main".into(), 0)]);
 		assert!(matches!(&out[1].kind, Kind::Folder { closed: true, .. }));
-		assert_eq!(out[1].meta, Meta::Text(String::from("3")));
+		assert_eq!(out[1].meta, Meta::Text(String::from("2")), "the folder counts its branches");
 	}
 
 	#[test]

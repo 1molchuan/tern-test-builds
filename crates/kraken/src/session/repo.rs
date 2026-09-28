@@ -7,16 +7,17 @@
 //! the latest request of their kind are dropped, so a slow answer never
 //! overwrites a newer one.
 
-use std::{collections::BTreeSet, path::PathBuf, rc::Rc};
+use std::{collections::BTreeSet, path::PathBuf, rc::Rc, sync::Arc};
 
 use stencil_git::{
 	GitConfig, Repo,
 	model::{
-		Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, LineSel, Oid, RangeDetail, Rev,
-		RowKind, Scope, Snapshot,
+		Change, Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, LineSel, Oid, RangeDetail, Rev,
+		RowKind, Scope, Snapshot, Whitespace,
 	},
 	ops::{Op, Outcome},
 	read::RepoPrefs,
+	stream::{Progress, Update},
 	undo::Record,
 	worker::{Event, Job, Worker},
 };
@@ -25,6 +26,7 @@ use super::{
 	Waker,
 	notes::{Level, Notes},
 };
+use crate::{ai::AiConfig, ai_stage};
 
 /// History rows requested first.
 pub const FIRST_PAGE: usize = 500;
@@ -87,43 +89,142 @@ pub struct DiffSearch {
 	pub cur:   usize,
 }
 
+/// One side's lines of a streamed diff, in the chunks they arrived in
+/// (shared with the highlighter without copying).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lines {
+	/// The chunks, in order.
+	chunks: Vec<Arc<[String]>>,
+	/// Index of each chunk's first line.
+	starts: Vec<usize>,
+	/// Lines in all chunks.
+	len:    usize,
+}
+
+impl Lines {
+	/// Line count.
+	pub const fn len(&self) -> usize {
+		self.len
+	}
+
+	/// No lines yet.
+	pub const fn is_empty(&self) -> bool {
+		self.len == 0
+	}
+
+	/// Line `i`.
+	pub fn get(&self, i: usize) -> Option<&str> {
+		let chunk = self
+			.starts
+			.partition_point(|&start| start <= i)
+			.checked_sub(1)?;
+		self.chunks[chunk]
+			.get(i - self.starts[chunk])
+			.map(String::as_str)
+	}
+
+	/// The chunks, in order.
+	pub fn chunks(&self) -> &[Arc<[String]>] {
+		&self.chunks
+	}
+
+	/// Appends `lines` (which start at line `offset`, the current length).
+	fn extend(&mut self, offset: usize, lines: Vec<String>) {
+		debug_assert_eq!(offset, self.len, "stream updates append");
+		if lines.is_empty() {
+			return;
+		}
+		self.starts.push(self.len);
+		self.len += lines.len();
+		self.chunks.push(Arc::from(lines));
+	}
+}
+
+/// Both sides of the open file's diff as they stream in from the worker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sides {
+	/// The diff job they belong to.
+	pub ticket:   u64,
+	/// Old side lines so far.
+	pub old:      Lines,
+	/// New side lines so far.
+	pub new:      Lines,
+	/// Loading state.
+	pub progress: Progress,
+	/// The open doc was aligned from these sides (same job).
+	pub doc:      bool,
+}
+
+impl Sides {
+	/// Applies job `ticket`'s `update` (a new job's first update starts
+	/// over).
+	fn apply(this: &mut Option<Self>, ticket: u64, update: Update) {
+		if this.as_ref().is_none_or(|sides| sides.ticket != ticket) {
+			*this = Some(Self {
+				ticket,
+				old: Lines::default(),
+				new: Lines::default(),
+				progress: Progress::default(),
+				doc: false,
+			});
+		}
+		let Some(sides) = this else {
+			return;
+		};
+		sides.old.extend(update.old_offset, update.old_lines);
+		sides.new.extend(update.new_offset, update.new_lines);
+		sides.progress = update.progress;
+	}
+}
+
 /// The file open in the diff surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Open {
 	/// Which file and trees.
-	pub request:  DiffRequest,
+	pub request:   DiffRequest,
 	/// Diff, whole file or history.
-	pub mode:     OpenMode,
+	pub mode:      OpenMode,
 	/// The loaded diff.
-	pub doc:      Option<Rc<DiffDoc>>,
+	pub doc:       Option<Rc<DiffDoc>>,
 	/// The loaded file.
-	pub file:     Option<Rc<FileDoc>>,
+	pub file:      Option<Rc<FileDoc>>,
+	/// The latest diff's sides as they stream in (a provisional view until
+	/// `doc` arrives; full-file highlighting context after).
+	pub sides:     Option<Sides>,
 	/// The file's history (History mode).
-	pub history:  Option<Rc<Vec<Commit>>>,
+	pub history:   Option<Rc<Vec<Commit>>>,
 	/// The history commit shown (History mode).
-	pub picked:   Option<Oid>,
+	pub picked:    Option<Oid>,
 	/// Current hunk index (hunk navigation, minimap highlight).
-	pub hunk:     usize,
+	pub hunk:      usize,
 	/// Row the view should scroll to next (taken by the view).
-	pub seek:     Option<usize>,
+	pub seek:      Option<usize>,
 	/// Rows picked for line staging.
-	pub rows:     BTreeSet<usize>,
+	pub rows:      BTreeSet<usize>,
 	/// Last picked row (Shift-click extends from it).
-	pub anchor:   Option<usize>,
+	pub anchor:    Option<usize>,
 	/// Find-in-diff (open when `Some`).
-	pub search:   Option<DiffSearch>,
+	pub search:    Option<DiffSearch>,
 	/// The doc failed to load.
-	pub error:    Option<String>,
+	pub error:     Option<String>,
+	/// The trees Diff and File modes compare (History picks replace
+	/// `request.scope` with the picked commit).
+	pub home:      Scope,
+	/// Land on the last hunk once the diff loads (stepping back from the
+	/// next file's first hunk).
+	pub land_last: bool,
 }
 
 impl Open {
 	/// A fresh surface for `request`.
-	const fn new(request: DiffRequest, mode: OpenMode) -> Self {
+	fn new(request: DiffRequest, mode: OpenMode) -> Self {
 		Self {
+			home: request.scope.clone(),
 			request,
 			mode,
 			doc: None,
 			file: None,
+			sides: None,
 			history: None,
 			picked: None,
 			hunk: 0,
@@ -132,6 +233,7 @@ impl Open {
 			anchor: None,
 			search: None,
 			error: None,
+			land_last: false,
 		}
 	}
 
@@ -253,54 +355,95 @@ struct Tickets {
 /// One open repository.
 pub struct RepoSession {
 	/// Worktree root.
-	pub root:       PathBuf,
+	pub root:            PathBuf,
 	/// The git worker.
-	worker:         Worker,
+	worker:              Worker,
 	/// The latest snapshot (provisional until `ready`).
-	pub snap:       Rc<Snapshot>,
+	pub snap:            Rc<Snapshot>,
 	/// A real (non-cached) snapshot arrived; mutations are allowed.
-	pub ready:      bool,
+	pub ready:           bool,
 	/// History rows requested.
-	pub limit:      usize,
+	pub limit:           usize,
 	/// What is selected.
-	pub sel:        Selection,
+	pub sel:             Selection,
 	/// The selected commit's detail.
-	pub detail:     Option<Rc<CommitDetail>>,
+	pub detail:          Option<Rc<CommitDetail>>,
 	/// The selected range's detail.
-	pub range:      Option<Rc<RangeDetail>>,
+	pub range:           Option<Rc<RangeDetail>>,
 	/// "View all files" in the commit detail.
-	pub all_files:  bool,
+	pub all_files:       bool,
 	/// The diff surface.
-	pub open:       Option<Open>,
+	pub open:            Option<Open>,
 	/// Graph search (open when `Some`).
-	pub search:     Option<Search>,
+	pub search:          Option<Search>,
 	/// Graph row the view should scroll to next (taken by the view).
-	pub reveal:     Option<usize>,
+	pub reveal:          Option<usize>,
 	/// The commit composer.
-	pub composer:   Composer,
+	pub composer:        Composer,
 	/// Working-tree paths checked for "Stage selected".
-	pub checked:    BTreeSet<String>,
+	pub checked:         BTreeSet<String>,
 	/// Undo journal, newest last.
-	pub undo:       Vec<Record>,
+	pub undo:            Vec<Record>,
 	/// Redo journal, newest last.
-	pub redo:       Vec<Record>,
+	pub redo:            Vec<Record>,
 	/// Operations in flight.
-	pub running:    Vec<Pending>,
+	pub running:         Vec<Pending>,
 	/// LFS / sparse / gitflow state (Preferences › Repository).
-	pub prefs:      Option<RepoPrefs>,
+	pub prefs:           Option<RepoPrefs>,
 	/// The AI answer shown in the inspector.
-	pub ai:         Option<AiPanel>,
+	pub ai:              Option<AiPanel>,
 	/// Unix seconds of the last successful fetch.
-	pub last_fetch: Option<i64>,
+	pub last_fetch:      Option<i64>,
 	/// Bumped on every change the views render.
-	pub version:    u64,
+	pub version:         u64,
+	/// How diffs treat whitespace (every opened diff asks with it).
+	pub whitespace:      Whitespace,
+	/// AI staging in progress or its last outcome (the WIP banner).
+	pub staging:         Option<AiStaging>,
+	/// Compose asked with nothing staged: its patch is requested once the
+	/// Stage all it started finishes.
+	compose_after_stage: bool,
 	/// Latest tickets.
-	tickets:        Tickets,
+	tickets:             Tickets,
+}
+
+/// AI-assisted staging of the working tree ([`crate::ai_stage`]).
+pub struct AiStaging {
+	/// What the user asked to stage.
+	pub instruction: String,
+	/// The run's latest progress line.
+	pub progress:    String,
+	/// The outcome once finished (`Err`: why it failed).
+	pub done:        Option<Result<ai_stage::Outcome, String>>,
+	/// The background run (until it finishes).
+	run:             Option<ai_stage::Run>,
+}
+
+impl AiStaging {
+	/// Whether the run is still going.
+	pub const fn running(&self) -> bool {
+		self.run.is_some()
+	}
+
+	/// A banner state without a run behind it (screenshots): `done: None`
+	/// shows `progress` as if it were running.
+	pub const fn shown(
+		instruction: String,
+		progress: String,
+		done: Option<Result<ai_stage::Outcome, String>>,
+	) -> Self {
+		Self { instruction, progress, done, run: None }
+	}
 }
 
 impl RepoSession {
 	/// Opens `root` (already resolved to a toplevel) and starts loading it.
-	pub fn open(root: PathBuf, config: GitConfig, cache_dir: Option<PathBuf>, waker: &Waker) -> Self {
+	pub fn open(
+		root: PathBuf,
+		config: GitConfig,
+		cache_dir: Option<PathBuf>,
+		waker: &Waker,
+	) -> Self {
 		let repo = Repo { root: root.clone(), config };
 		let worker = Worker::spawn(repo, cache_dir, waker.callback());
 		let snapshot = worker.submit(Job::Open);
@@ -330,6 +473,9 @@ impl RepoSession {
 			ai: None,
 			last_fetch: None,
 			version: 1,
+			whitespace: Whitespace::Exact,
+			staging: None,
+			compose_after_stage: false,
 			tickets: Tickets { snapshot, ..Tickets::default() },
 		}
 	}
@@ -398,11 +544,24 @@ impl RepoSession {
 				}
 				self.range = Some(Rc::from(range));
 			},
+			Event::DiffStream(update) => {
+				let open = self.open.as_mut().filter(|_| ticket == self.tickets.diff)?;
+				Sides::apply(&mut open.sides, ticket, *update);
+			},
 			Event::Diff(doc) => {
 				let open = self.open.as_mut().filter(|_| ticket == self.tickets.diff)?;
+				if let Some(sides) = &mut open.sides {
+					sides.doc = sides.ticket == ticket;
+				}
 				let rows = doc.rows.len();
 				open.rows.retain(|&r| r < rows);
 				open.hunk = open.hunk.min(doc.hunks.len().saturating_sub(1));
+				if std::mem::take(&mut open.land_last)
+					&& let Some(last) = doc.hunks.last()
+				{
+					open.hunk = doc.hunks.len() - 1;
+					open.seek = Some(last.row);
+				}
 				open.error = None;
 				open.doc = Some(Rc::from(doc));
 				if let Some(search) = &mut open.search {
@@ -416,10 +575,17 @@ impl RepoSession {
 				open.file = Some(Rc::from(file));
 			},
 			Event::FileHistory { path, commits } => {
-				let open = self.open.as_mut().filter(|o| {
-					ticket == self.tickets.history && o.request.path == path
-				})?;
+				let open = self
+					.open
+					.as_mut()
+					.filter(|o| ticket == self.tickets.history && o.request.path == path)?;
+				let newest = commits.first().map(|c| c.id.clone());
+				let pick = open.mode == OpenMode::History && open.picked.is_none();
 				open.history = Some(Rc::new(commits));
+				// History mode shows the newest change until another is picked.
+				if pick && let Some(id) = newest {
+					self.pick_history(&id);
+				}
 			},
 			Event::Patch { scope, text } => {
 				if ticket != self.tickets.patch {
@@ -493,7 +659,8 @@ impl RepoSession {
 				}
 				match &op {
 					Op::Commit { .. } => {
-						self.composer = Composer { stamp: self.composer.stamp + 1, ..Composer::default() };
+						self.composer =
+							Composer { stamp: self.composer.stamp + 1, ..Composer::default() };
 						self.checked.clear();
 					},
 					Op::Reword { .. } => self.ai = None,
@@ -506,8 +673,15 @@ impl RepoSession {
 							open.anchor = None;
 						}
 					},
-					Op::LfsTrack(_) | Op::LfsUntrack(_) | Op::SparseSet(_) | Op::SparseDisable | Op::GitflowInit(_) => {
+					Op::LfsTrack(_)
+					| Op::LfsUntrack(_)
+					| Op::SparseSet(_)
+					| Op::SparseDisable
+					| Op::GitflowInit(_) => {
 						self.load_prefs();
+					},
+					Op::StageAll if std::mem::take(&mut self.compose_after_stage) => {
+						self.tickets.patch = self.worker.submit(Job::Patch { scope: Scope::Staged });
 					},
 					_ => {},
 				}
@@ -518,6 +692,12 @@ impl RepoSession {
 				notes.push(Level::Success, outcome.message, "");
 			},
 			Err(error) => {
+				if matches!(op, Op::StageAll)
+					&& std::mem::take(&mut self.compose_after_stage)
+					&& let Some(ai) = &mut self.ai
+				{
+					ai.state = AiState::Failed(error.clone());
+				}
 				if !quiet.failure {
 					notes.push(Level::Error, format!("{} failed", op_label(&op)), error);
 				}
@@ -560,8 +740,14 @@ impl RepoSession {
 		if !matches!(scope, Scope::Staged | Scope::Unstaged) {
 			return;
 		}
-		let file = self.snap.working.files.iter().find(|f| f.path == open.request.path);
-		let (staged, unstaged) = file.map_or((false, false), |f| (f.staged.is_some(), f.unstaged.is_some()));
+		let file = self
+			.snap
+			.working
+			.files
+			.iter()
+			.find(|f| f.path == open.request.path);
+		let (staged, unstaged) =
+			file.map_or((false, false), |f| (f.staged.is_some(), f.unstaged.is_some()));
 		let next = match scope {
 			Scope::Staged if staged => Some(Scope::Staged),
 			Scope::Unstaged if unstaged => Some(Scope::Unstaged),
@@ -578,7 +764,9 @@ impl RepoSession {
 			},
 			None => self.open = None,
 		}
-		self.checked.retain(|p| self.snap.working.files.iter().any(|f| &f.path == p));
+		self
+			.checked
+			.retain(|p| self.snap.working.files.iter().any(|f| &f.path == p));
 	}
 
 	// ---------------------------------------------------------------- reads
@@ -637,7 +825,10 @@ impl RepoSession {
 					return self.select_commit(id, false, false);
 				};
 				let (lo, hi) = (a.min(b), a.max(b));
-				let ids = self.snap.commits[lo..=hi].iter().map(|c| c.id.clone()).collect();
+				let ids = self.snap.commits[lo..=hi]
+					.iter()
+					.map(|c| c.id.clone())
+					.collect();
 				self.sel = Selection::Commits { ids, anchor: anchor.clone() };
 				None
 			},
@@ -671,14 +862,24 @@ impl RepoSession {
 			return;
 		};
 		if let [id] = ids.as_slice() {
-			if self.detail.as_ref().is_some_and(|d| &d.id == id && (d.tree.is_some() || !self.all_files)) {
+			if self
+				.detail
+				.as_ref()
+				.is_some_and(|d| &d.id == id && (d.tree.is_some() || !self.all_files))
+			{
 				return;
 			}
 			self.range = None;
-			self.tickets.detail = self.worker.submit(Job::Detail { id: id.clone(), tree: self.all_files });
+			self.tickets.detail = self
+				.worker
+				.submit(Job::Detail { id: id.clone(), tree: self.all_files });
 		} else {
 			let (newest, oldest) = (ids[0].clone(), ids[ids.len() - 1].clone());
-			if self.range.as_ref().is_some_and(|r| r.newest == newest && r.oldest == oldest) {
+			if self
+				.range
+				.as_ref()
+				.is_some_and(|r| r.newest == newest && r.oldest == oldest)
+			{
 				return;
 			}
 			self.detail = None;
@@ -698,7 +899,12 @@ impl RepoSession {
 	/// Selects `id` and scrolls the graph to it, paging history in when it
 	/// is not loaded yet.
 	pub fn jump(&mut self, id: &str) {
-		match self.snap.commits.iter().position(|c| c.id == id || c.id.starts_with(id)) {
+		match self
+			.snap
+			.commits
+			.iter()
+			.position(|c| c.id == id || c.id.starts_with(id))
+		{
 			Some(row) => {
 				let id = self.snap.commits[row].id.clone();
 				self.select_commit(&id, false, false);
@@ -781,7 +987,10 @@ impl RepoSession {
 
 	/// Selects and reveals the current hit.
 	fn show_hit(&mut self) {
-		let hit = self.search.as_ref().and_then(|s| s.hits.get(s.cur).copied());
+		let hit = self
+			.search
+			.as_ref()
+			.and_then(|s| s.hits.get(s.cur).copied());
 		if let Some(row) = hit {
 			let id = self.snap.commits[row].id.clone();
 			self.select_commit(&id, false, false);
@@ -792,16 +1001,174 @@ impl RepoSession {
 
 	// ----------------------------------------------------------------- diff
 
-	/// Opens a file's diff (or its whole file / history, per `mode`).
-	pub fn open_file(&mut self, request: DiffRequest, mode: OpenMode) {
+	/// Opens a file's diff (or its whole file / history, per `mode`), with
+	/// the session's whitespace mode.
+	pub fn open_file(&mut self, mut request: DiffRequest, mode: OpenMode) {
+		request.whitespace = self.whitespace;
 		self.load_open(request, mode, false);
 		self.touch();
+	}
+
+	/// Sets how diffs treat whitespace and reloads the open diff with it.
+	pub fn set_whitespace(&mut self, whitespace: Whitespace) {
+		if self.whitespace == whitespace {
+			return;
+		}
+		self.whitespace = whitespace;
+		if let Some(open) = &self.open
+			&& open.mode != OpenMode::File
+		{
+			let mut request = open.request.clone();
+			request.whitespace = whitespace;
+			let mode = open.mode;
+			self.load_open(request, mode, true);
+		}
+		self.touch();
+	}
+
+	/// The files `]` / `[` step through for the open file's scope, in the
+	/// inspector's order: the unstaged then the staged working-tree files,
+	/// or the selected commit's (range's) files, each by path.
+	pub fn file_list(&self) -> Vec<DiffRequest> {
+		let Some(open) = &self.open else {
+			return Vec::new();
+		};
+		let whitespace = self.whitespace;
+		let request = |path: &str, old_path: Option<&String>, scope: Scope| DiffRequest {
+			path: path.to_owned(),
+			old_path: old_path.cloned(),
+			scope,
+			whitespace,
+		};
+		let committed = |files: &[stencil_git::model::FileChange], scope: &Scope| {
+			let mut files: Vec<DiffRequest> = files
+				.iter()
+				.map(|f| request(&f.path, f.old_path.as_ref(), scope.clone()))
+				.collect();
+			files.sort_by(|a, b| a.path.cmp(&b.path));
+			files
+		};
+		match &open.home {
+			Scope::Staged | Scope::Unstaged => {
+				let working = &self.snap.working;
+				let side = |scope: Scope| {
+					let staged = scope == Scope::Staged;
+					let mut files: Vec<DiffRequest> = working
+						.files
+						.iter()
+						.filter(|f| {
+							if staged {
+								f.staged.is_some()
+							} else {
+								f.unstaged.is_some()
+							}
+						})
+						.map(|f| request(&f.path, f.old_path.as_ref().filter(|_| staged), scope.clone()))
+						.collect();
+					files.sort_by(|a, b| a.path.cmp(&b.path));
+					files
+				};
+				let mut files = side(Scope::Unstaged);
+				files.extend(side(Scope::Staged));
+				files
+			},
+			scope @ Scope::Commit(id) => self
+				.detail
+				.as_ref()
+				.filter(|d| &d.id == id)
+				.map_or_else(Vec::new, |d| committed(&d.files, scope)),
+			scope @ Scope::Range { oldest, newest } => self
+				.range
+				.as_ref()
+				.filter(|r| &r.oldest == oldest && &r.newest == newest)
+				.map_or_else(Vec::new, |r| committed(&r.files, scope)),
+		}
+	}
+
+	/// Shows the next (`1`) or previous (`-1`) file of [`Self::file_list`]
+	/// (`last`: landing on its last hunk); false at either end.
+	pub fn step_file(&mut self, delta: isize, last: bool) -> bool {
+		let Some(open) = &self.open else {
+			return false;
+		};
+		let files = self.file_list();
+		let at = files
+			.iter()
+			.position(|f| f.path == open.request.path && f.scope == open.home);
+		let Some(next) = adjacent(at, files.len(), delta) else {
+			return false;
+		};
+		let request = files[next].clone();
+		self.open_file(request, OpenMode::Diff);
+		if let Some(open) = &mut self.open {
+			open.land_last = last;
+		}
+		true
+	}
+
+	/// Alt+↓ / Alt+↑: the next or previous hunk, rolling into the adjacent
+	/// file at either end (landing on its first or last hunk).
+	pub fn hunk_or_file(&mut self, delta: isize) {
+		let Some(open) = &mut self.open else {
+			return;
+		};
+		let hunks = open
+			.doc
+			.as_ref()
+			.filter(|d| d.request == open.request)
+			.map_or(0, |d| d.hunks.len());
+		match hunk_move(open.hunk, hunks, delta) {
+			HunkMove::To(hunk) => {
+				open.hunk = hunk;
+				open.seek = open.doc.as_ref().map(|d| d.hunks[hunk].row);
+				self.touch();
+			},
+			HunkMove::Prev => {
+				self.step_file(-1, true);
+			},
+			HunkMove::Next => {
+				self.step_file(1, false);
+			},
+		}
+	}
+
+	/// Picks the change rows of the current hunk (for staging, unstaging or
+	/// discarding it); false when there is no patchable hunk.
+	pub fn pick_hunk(&mut self) -> bool {
+		let Some(open) = &mut self.open else {
+			return false;
+		};
+		let Some(doc) = open
+			.doc
+			.as_ref()
+			.filter(|d| d.patchable && d.request == open.request)
+		else {
+			return false;
+		};
+		let Some(hunk) = doc.hunks.get(open.hunk) else {
+			return false;
+		};
+		let rows: BTreeSet<usize> = hunk_rows(doc, hunk.row)
+			.filter(|&r| {
+				matches!(doc.rows[r].kind, RowKind::Added | RowKind::Deleted | RowKind::Changed)
+			})
+			.collect();
+		if rows.is_empty() {
+			return false;
+		}
+		open.anchor = rows.first().copied();
+		open.rows = rows;
+		self.touch();
+		true
 	}
 
 	/// Loads what `mode` shows for `request`; `keep` preserves the scroll
 	/// position, picks and search of a reload of the same file.
 	fn load_open(&mut self, request: DiffRequest, mode: OpenMode, keep: bool) {
-		let same = self.open.as_ref().is_some_and(|o| o.request.path == request.path);
+		let same = self
+			.open
+			.as_ref()
+			.is_some_and(|o| o.request.path == request.path);
 		let mut open = match self.open.take() {
 			Some(mut open) if keep && same => {
 				open.request = request;
@@ -857,7 +1224,10 @@ impl RepoSession {
 		if open.mode == mode {
 			return;
 		}
-		let request = open.request.clone();
+		let mut request = open.request.clone();
+		if mode != OpenMode::History {
+			request.scope = open.home.clone();
+		}
 		self.load_open(request, mode, true);
 		self.touch();
 	}
@@ -872,7 +1242,12 @@ impl RepoSession {
 			Scope::Unstaged => Scope::Staged,
 			_ => return,
 		};
-		let file = self.snap.working.files.iter().find(|f| f.path == open.request.path);
+		let file = self
+			.snap
+			.working
+			.files
+			.iter()
+			.find(|f| f.path == open.request.path);
 		let has = file.is_some_and(|f| match scope {
 			Scope::Staged => f.staged.is_some(),
 			_ => f.unstaged.is_some(),
@@ -895,6 +1270,7 @@ impl RepoSession {
 		open.picked = Some(id.to_owned());
 		open.request.scope = Scope::Commit(id.to_owned());
 		open.doc = None;
+		open.sides = None;
 		open.seek = Some(0);
 		self.tickets.diff = self.worker.submit(Job::Diff(open.request.clone()));
 		self.touch();
@@ -1037,8 +1413,8 @@ impl RepoSession {
 		let c = &self.composer;
 		let op = Op::Commit {
 			summary: c.summary.trim().to_owned(),
-			body:    c.body.trim().to_owned(),
-			amend:   c.amend,
+			body: c.body.trim().to_owned(),
+			amend: c.amend,
 			push,
 		};
 		self.run(op, notes);
@@ -1052,19 +1428,131 @@ impl RepoSession {
 		let Some(id) = self.sel.commit().map(str::to_owned) else {
 			return false;
 		};
-		let local = self.snap.commits.iter().find(|c| c.id == id).is_some_and(|c| c.local);
-		let task = if local { AiAsk::Recompose } else { AiAsk::Explain };
+		let local = self
+			.snap
+			.commits
+			.iter()
+			.find(|c| c.id == id)
+			.is_some_and(|c| c.local);
+		let task = if local {
+			AiAsk::Recompose
+		} else {
+			AiAsk::Explain
+		};
 		self.ai = Some(AiPanel { task, commit: Some(id.clone()), state: AiState::Loading });
 		self.tickets.patch = self.worker.submit(Job::Patch { scope: Scope::Commit(id) });
 		self.touch();
 		true
 	}
 
-	/// Asks the AI for a message for the staged changes.
-	pub fn ask_ai_compose(&mut self) {
+	/// Asks the AI for a message for the staged changes; with nothing
+	/// staged, stages everything first (the empty commit form of `omp git`).
+	pub fn ask_ai_compose(&mut self, notes: &mut Notes) {
+		let staged = self.snap.working.staged().next().is_some();
+		if !staged && !self.snap.working.is_dirty() {
+			notes.push(Level::Info, "Nothing to commit", "the working tree is clean");
+			return;
+		}
+		if !staged && !self.ready {
+			notes.push(Level::Info, "Still loading the repository", "try again in a moment");
+			return;
+		}
 		self.ai = Some(AiPanel { task: AiAsk::Compose, commit: None, state: AiState::Loading });
-		self.tickets.patch = self.worker.submit(Job::Patch { scope: Scope::Staged });
+		if staged {
+			self.tickets.patch = self.worker.submit(Job::Patch { scope: Scope::Staged });
+		} else {
+			self.compose_after_stage = true;
+			self.run(Op::StageAll, notes);
+		}
 		self.touch();
+	}
+
+	/// Starts AI-assisted staging of the unstaged changes against
+	/// `instruction` (conflicted files are skipped).
+	pub fn ai_stage(
+		&mut self,
+		instruction: &str,
+		ai: AiConfig,
+		git: GitConfig,
+		wake: impl Fn() + Send + Sync + 'static,
+		notes: &mut Notes,
+	) {
+		let instruction = instruction.trim();
+		if instruction.is_empty() || self.staging.as_ref().is_some_and(AiStaging::running) {
+			return;
+		}
+		let (mut tracked, mut untracked) = (Vec::new(), Vec::new());
+		for file in self.snap.working.unstaged() {
+			match file.unstaged {
+				Some(Change::Untracked) => untracked.push(file.path.clone()),
+				Some(Change::Conflicted) | None => {},
+				Some(_) => tracked.push(file.path.clone()),
+			}
+		}
+		if tracked.is_empty() && untracked.is_empty() {
+			notes.push(Level::Info, "No unstaged changes to filter", "");
+			return;
+		}
+		let repo = Repo { root: self.root.clone(), config: git };
+		let run = ai_stage::Run::spawn(repo, ai, instruction.to_owned(), tracked, untracked, wake);
+		self.staging = Some(AiStaging {
+			instruction: instruction.to_owned(),
+			progress:    String::from("Resolving model…"),
+			done:        None,
+			run:         Some(run),
+		});
+		self.touch();
+	}
+
+	/// Stops a running AI staging, or dismisses a finished one's outcome.
+	pub fn dismiss_ai_stage(&mut self) {
+		self.staging = None;
+		self.touch();
+	}
+
+	/// Picks up AI staging progress; a finished run stages what it
+	/// accepted. Returns whether anything changed.
+	pub fn poll_ai_stage(&mut self, notes: &mut Notes) -> bool {
+		let Some((progress, result)) = self
+			.staging
+			.as_ref()
+			.and_then(|s| s.run.as_ref())
+			.map(|run| (run.progress(), run.take()))
+		else {
+			return false;
+		};
+		let Some(staging) = &mut self.staging else {
+			return false;
+		};
+		let mut changed = !progress.is_empty() && progress != staging.progress;
+		if !progress.is_empty() {
+			staging.progress = progress;
+		}
+		let mut stage = None;
+		if let Some(result) = result {
+			changed = true;
+			staging.run = None;
+			match result {
+				Ok(plan) => {
+					if plan.op.is_none() {
+						notes.push(Level::Info, plan.outcome.message(&staging.instruction), "");
+					}
+					staging.done = Some(Ok(plan.outcome));
+					stage = plan.op;
+				},
+				Err(error) => {
+					notes.push(Level::Error, "AI staging failed", error.clone());
+					staging.done = Some(Err(error));
+				},
+			}
+		}
+		if let Some(op) = stage {
+			self.run(op, notes);
+		}
+		if changed {
+			self.touch();
+		}
+		changed
 	}
 
 	/// Applies an AI result to the panel (or the composer for Compose).
@@ -1107,7 +1595,11 @@ impl RepoSession {
 
 	/// Undoes the newest journal record.
 	pub fn undo(&mut self, notes: &mut Notes) {
-		if self.running.iter().any(|p| p.label.starts_with("Undo") || p.label.starts_with("Redo")) {
+		if self
+			.running
+			.iter()
+			.any(|p| p.label.starts_with("Undo") || p.label.starts_with("Redo"))
+		{
 			return;
 		}
 		if let Some(record) = self.undo.pop() {
@@ -1117,7 +1609,11 @@ impl RepoSession {
 
 	/// Redoes the newest undone record.
 	pub fn redo(&mut self, notes: &mut Notes) {
-		if self.running.iter().any(|p| p.label.starts_with("Undo") || p.label.starts_with("Redo")) {
+		if self
+			.running
+			.iter()
+			.any(|p| p.label.starts_with("Undo") || p.label.starts_with("Redo"))
+		{
 			return;
 		}
 		if let Some(record) = self.redo.pop() {
@@ -1125,11 +1621,20 @@ impl RepoSession {
 		}
 	}
 
-	/// Stages or unstages the picked diff rows, or discards them.
+	/// Stages or unstages the picked diff rows, or discards them (refused
+	/// while whitespace is ignored: the rows are not git's own diff).
 	pub fn apply_rows(&mut self, action: RowAction, notes: &mut Notes) {
 		let Some(open) = &self.open else {
 			return;
 		};
+		if open.doc.as_ref().is_some_and(|d| !d.patchable) {
+			notes.push(
+				Level::Info,
+				"Lines can't be staged while whitespace is ignored",
+				"switch the diff back to Exact whitespace (b)",
+			);
+			return;
+		}
 		let lines = open.line_selection();
 		if lines.is_empty() {
 			return;
@@ -1164,6 +1669,55 @@ pub struct Quiet {
 	pub failure: bool,
 	/// No fetch-result notes.
 	pub fetch:   bool,
+}
+
+/// Where a hunk step lands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HunkMove {
+	/// This hunk of the same file.
+	To(usize),
+	/// Before the first hunk: the previous file.
+	Prev,
+	/// Past the last hunk: the next file.
+	Next,
+}
+
+/// A step of `delta` from hunk `cur` of `count`: within the file, or off
+/// either end (a file without hunks always rolls over).
+pub const fn hunk_move(cur: usize, count: usize, delta: isize) -> HunkMove {
+	let to = cur as isize + delta;
+	if count == 0 {
+		return if delta < 0 {
+			HunkMove::Prev
+		} else {
+			HunkMove::Next
+		};
+	}
+	if to < 0 {
+		HunkMove::Prev
+	} else if to as usize >= count {
+		HunkMove::Next
+	} else {
+		HunkMove::To(to as usize)
+	}
+}
+
+/// The index `delta` steps from `at` in a list of `len` (`None` off either
+/// end); from nowhere only a forward step lands, on the first.
+pub fn adjacent(at: Option<usize>, len: usize, delta: isize) -> Option<usize> {
+	let to = at.map_or(if delta > 0 { 0 } else { -1 }, |at| at as isize + delta);
+	(0..len as isize).contains(&to).then_some(to as usize)
+}
+
+/// The rows of the hunk whose header is diff row `header`: up to the next
+/// header or the end.
+pub fn hunk_rows(doc: &DiffDoc, header: usize) -> std::ops::Range<usize> {
+	let start = (header + 1).min(doc.rows.len());
+	let end = doc.rows[start..]
+		.iter()
+		.position(|r| r.kind == RowKind::Hunk)
+		.map_or(doc.rows.len(), |n| start + n);
+	start..end
 }
 
 /// The file revision the whole-file view shows for a diff scope.
@@ -1202,7 +1756,9 @@ pub fn diff_hits(doc: Option<&DiffDoc>, query: &str) -> Vec<usize> {
 		return Vec::new();
 	};
 	let has = |line: &Option<stencil_git::model::Line>| {
-		line.as_ref().is_some_and(|l| l.text.to_lowercase().contains(&q))
+		line
+			.as_ref()
+			.is_some_and(|l| l.text.to_lowercase().contains(&q))
 	};
 	doc.rows
 		.iter()
@@ -1224,6 +1780,7 @@ pub fn op_label(op: &Op) -> String {
 		Op::StageLines { .. } => String::from("Stage lines"),
 		Op::UnstageLines { .. } => String::from("Unstage lines"),
 		Op::DiscardLines { .. } => String::from("Discard lines"),
+		Op::StageSelection { .. } => String::from("Stage AI selection"),
 		Op::Discard(_) => String::from("Discard changes"),
 		Op::DeleteFile(p) => format!("Delete {}", file_name(p)),
 		Op::StashFile(p) => format!("Stash {}", file_name(p)),
@@ -1232,7 +1789,9 @@ pub fn op_label(op: &Op) -> String {
 		Op::Commit { push: true, .. } => String::from("Commit and push"),
 		Op::Commit { .. } => String::from("Commit"),
 		Op::Reword { .. } => String::from("Edit message"),
-		Op::Checkout(b) | Op::CheckoutDetached(b) => format!("Checkout {}", stencil_git::model::short(b)),
+		Op::Checkout(b) | Op::CheckoutDetached(b) => {
+			format!("Checkout {}", stencil_git::model::short(b))
+		},
 		Op::CreateBranch { name, .. } => format!("Create {name}"),
 		Op::RenameBranch { from, .. } => format!("Rename {from}"),
 		Op::DeleteBranch(b) => format!("Delete {b}"),
@@ -1290,7 +1849,9 @@ mod tests {
 		ops::Op,
 	};
 
-	use super::{OpenMode, Quiet, RepoSession, Selection, diff_hits, graph_hits};
+	use super::{
+		HunkMove, OpenMode, Quiet, RepoSession, Selection, adjacent, diff_hits, graph_hits, hunk_move,
+	};
 	use crate::session::{Waker, notes::Notes};
 
 	/// A throwaway repository, deleted on drop.
@@ -1299,7 +1860,8 @@ mod tests {
 	impl TempRepo {
 		/// `git init` with an identity and `commits` commits of `f<i>.txt`.
 		fn new(name: &str, commits: usize) -> Self {
-			let dir = std::env::temp_dir().join(format!("kraken-session-{name}-{}", std::process::id()));
+			let dir =
+				std::env::temp_dir().join(format!("kraken-session-{name}-{}", std::process::id()));
 			let _ = std::fs::remove_dir_all(&dir);
 			std::fs::create_dir_all(&dir).expect("temp dir");
 			let repo = Self(dir);
@@ -1317,7 +1879,12 @@ mod tests {
 
 		/// Runs git in the repository.
 		fn git(&self, args: &[&str]) -> String {
-			let out = Command::new("git").arg("-C").arg(&self.0).args(args).output().expect("git");
+			let out = Command::new("git")
+				.arg("-C")
+				.arg(&self.0)
+				.args(args)
+				.output()
+				.expect("git");
 			assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 			String::from_utf8_lossy(&out.stdout).trim().to_owned()
 		}
@@ -1341,7 +1908,12 @@ mod tests {
 
 	/// Opens `repo` and waits for its real snapshot.
 	fn open(repo: &TempRepo) -> (RepoSession, Notes) {
-		let mut session = RepoSession::open(repo.path().to_path_buf(), GitConfig::default(), None, &Waker::default());
+		let mut session = RepoSession::open(
+			repo.path().to_path_buf(),
+			GitConfig::default(),
+			None,
+			&Waker::default(),
+		);
 		let mut notes = Notes::default();
 		settle(&mut session, &mut notes, |s| s.ready);
 		(session, notes)
@@ -1358,6 +1930,80 @@ mod tests {
 	}
 
 	#[test]
+	fn hunk_steps_stay_in_the_file_until_its_ends() {
+		assert_eq!(hunk_move(0, 3, 1), HunkMove::To(1));
+		assert_eq!(hunk_move(2, 3, -1), HunkMove::To(1));
+		assert_eq!(hunk_move(2, 3, 1), HunkMove::Next);
+		assert_eq!(hunk_move(0, 3, -1), HunkMove::Prev);
+		// A file without hunks (binary, image) always rolls over.
+		assert_eq!(hunk_move(0, 0, 1), HunkMove::Next);
+		assert_eq!(hunk_move(0, 0, -1), HunkMove::Prev);
+		assert_eq!(adjacent(Some(1), 3, 1), Some(2));
+		assert_eq!(adjacent(Some(2), 3, 1), None);
+		assert_eq!(adjacent(Some(0), 3, -1), None);
+		assert_eq!(adjacent(None, 3, 1), Some(0));
+		assert_eq!(adjacent(None, 3, -1), None);
+	}
+
+	#[test]
+	fn hunk_steps_roll_into_the_adjacent_file_and_whitespace_reloads() {
+		let repo = TempRepo::new("roll", 0);
+		let lines = |edit: Option<(usize, &str)>| -> String {
+			(1..=20)
+				.map(|n| match edit {
+					Some((at, text)) if at == n => format!("{text}\n"),
+					_ => format!("{n}\n"),
+				})
+				.collect()
+		};
+		repo.write("a.txt", &lines(None));
+		repo.write("b.txt", &lines(None));
+		repo.git(&["add", "-A"]);
+		repo.git(&["commit", "-q", "-m", "base"]);
+		repo.write("a.txt", &lines(Some((2, "two"))).replace("19\n", "nineteen\n"));
+		repo.write("b.txt", &lines(Some((10, "  10"))));
+		let (mut s, mut notes) = open(&repo);
+		settle(&mut s, &mut notes, |s| s.snap.working.files.len() == 2);
+		let request = |path: &str| DiffRequest {
+			path:       path.to_owned(),
+			old_path:   None,
+			scope:      Scope::Unstaged,
+			whitespace: Default::default(),
+		};
+		let loaded = |path: &'static str, hunks: usize| {
+			move |s: &RepoSession| {
+				s.open.as_ref().is_some_and(|o| {
+					o.request.path == path
+						&& o
+							.doc
+							.as_ref()
+							.is_some_and(|d| d.request == o.request && d.hunks.len() == hunks)
+				})
+			}
+		};
+		s.open_file(request("a.txt"), OpenMode::Diff);
+		settle(&mut s, &mut notes, loaded("a.txt", 2));
+		s.hunk_or_file(1);
+		assert_eq!(s.open.as_ref().map(|o| o.hunk), Some(1));
+		// Past the last hunk: the next file, on its first hunk.
+		s.hunk_or_file(1);
+		settle(&mut s, &mut notes, loaded("b.txt", 1));
+		assert_eq!(s.open.as_ref().map(|o| o.hunk), Some(0));
+		// Before the first hunk: back to a.txt, landing on its last hunk.
+		s.hunk_or_file(-1);
+		settle(&mut s, &mut notes, loaded("a.txt", 2));
+		assert_eq!(s.open.as_ref().map(|o| o.hunk), Some(1));
+		assert!(!s.step_file(-1, false), "a.txt is the first file");
+		// b.txt only changed indentation: ignoring whitespace empties it.
+		assert!(s.step_file(1, false));
+		settle(&mut s, &mut notes, loaded("b.txt", 1));
+		s.set_whitespace(stencil_git::model::Whitespace::IgnoreSpace);
+		settle(&mut s, &mut notes, loaded("b.txt", 0));
+		let doc = s.open.as_ref().and_then(|o| o.doc.clone()).expect("doc");
+		assert!(!doc.patchable, "whitespace-blind rows are not stageable");
+	}
+
+	#[test]
 	fn selection_extends_and_toggles_in_graph_order() {
 		let repo = TempRepo::new("select", 4);
 		let (mut s, _) = open(&repo);
@@ -1365,7 +2011,9 @@ mod tests {
 		assert_eq!(ids.len(), 4);
 		s.select_commit(&ids[1], false, false);
 		s.select_commit(&ids[3], true, false);
-		assert!(matches!(&s.sel, Selection::Commits { ids: got, anchor } if got == &ids[1..=3] && anchor == &ids[1]));
+		assert!(
+			matches!(&s.sel, Selection::Commits { ids: got, anchor } if got == &ids[1..=3] && anchor == &ids[1])
+		);
 		s.select_commit(&ids[0], false, true);
 		assert!(matches!(&s.sel, Selection::Commits { ids: got, .. } if got == &ids));
 		s.select_commit(&ids[2], false, true);
@@ -1405,15 +2053,113 @@ mod tests {
 		let repo = TempRepo::new("follow", 1);
 		repo.write("f0.txt", "changed\n");
 		let (mut s, mut notes) = open(&repo);
-		let request = DiffRequest { path: String::from("f0.txt"), old_path: None, scope: Scope::Unstaged };
+		let request = DiffRequest {
+			path:       String::from("f0.txt"),
+			old_path:   None,
+			scope:      Scope::Unstaged,
+			whitespace: Default::default(),
+		};
 		s.open_file(request, OpenMode::Diff);
 		settle(&mut s, &mut notes, |s| s.open.as_ref().is_some_and(|o| o.doc.is_some()));
 		s.run(Op::Stage(vec![String::from("f0.txt")]), &mut notes);
 		settle(&mut s, &mut notes, |s| {
-			s.open.as_ref().is_some_and(|o| o.request.scope == Scope::Staged && o.doc.as_ref().is_some_and(|d| d.request.scope == Scope::Staged))
+			s.open.as_ref().is_some_and(|o| {
+				o.request.scope == Scope::Staged
+					&& o
+						.doc
+						.as_ref()
+						.is_some_and(|d| d.request.scope == Scope::Staged)
+			})
 		});
-		s.run(Op::Reset { to: repo.git(&["rev-parse", "HEAD"]), mode: stencil_git::model::ResetMode::Hard }, &mut notes);
+		s.run(
+			Op::Reset {
+				to:   repo.git(&["rev-parse", "HEAD"]),
+				mode: stencil_git::model::ResetMode::Hard,
+			},
+			&mut notes,
+		);
 		settle(&mut s, &mut notes, |s| s.running.is_empty() && s.open.is_none());
+	}
+
+	/// `+`/`-` lines of `git diff --cached`.
+	fn cached_changes(repo: &TempRepo) -> Vec<String> {
+		repo
+			.git(&["diff", "--cached", "--no-color"])
+			.lines()
+			.filter(|l| {
+				(l.starts_with('+') || l.starts_with('-'))
+					&& !l.starts_with("+++")
+					&& !l.starts_with("---")
+			})
+			.map(str::to_owned)
+			.collect()
+	}
+
+	#[test]
+	fn picked_rows_stage_exactly_their_lines() {
+		let repo = TempRepo::new("pick", 0);
+		repo.write("f.txt", "l1\nl2\nl3\nl4\nl5\nl6\nl7\n");
+		repo.git(&["add", "-A"]);
+		repo.git(&["commit", "-q", "-m", "base"]);
+		repo.write("f.txt", "l1\nL2\nl3\nl4\nnew\nl5\nl7\n");
+		let (mut s, mut notes) = open(&repo);
+		let request = DiffRequest {
+			path:       String::from("f.txt"),
+			old_path:   None,
+			scope:      Scope::Unstaged,
+			whitespace: Default::default(),
+		};
+		s.open_file(request, OpenMode::Diff);
+		settle(&mut s, &mut notes, |s| s.open.as_ref().is_some_and(|o| o.doc.is_some()));
+		let doc = s.open.as_ref().and_then(|o| o.doc.clone()).expect("doc");
+		let find = |kind| doc.rows.iter().position(|r| r.kind == kind).expect("row");
+		let (changed, added) = (find(RowKind::Changed), find(RowKind::Added));
+		s.pick_row(changed, false, false);
+		s.pick_row(added, false, true);
+		s.apply_rows(super::RowAction::Stage, &mut notes);
+		settle(&mut s, &mut notes, |s| s.running.is_empty() && s.snap.working.staged().count() == 1);
+		assert_eq!(
+			cached_changes(&repo),
+			["-l2", "+L2", "+new"],
+			"the deletion of l6 stays unstaged"
+		);
+		assert!(s.open.as_ref().is_some_and(|o| o.rows.is_empty()), "applying clears the pick");
+	}
+
+	#[test]
+	fn history_shows_the_newest_change_and_diff_mode_returns_home() {
+		let repo = TempRepo::new("history", 1);
+		repo.write("f0.txt", "0\n1\n");
+		repo.git(&["commit", "-q", "-am", "grow f0"]);
+		let newest = repo.git(&["rev-parse", "HEAD"]);
+		repo.write("f0.txt", "0\n1\n2\n");
+		let (mut s, mut notes) = open(&repo);
+		let request = DiffRequest {
+			path:       String::from("f0.txt"),
+			old_path:   None,
+			scope:      Scope::Unstaged,
+			whitespace: Default::default(),
+		};
+		s.open_file(request, OpenMode::History);
+		settle(&mut s, &mut notes, |s| {
+			s.open.as_ref().is_some_and(|o| {
+				o.doc
+					.as_ref()
+					.is_some_and(|d| d.request.scope == Scope::Commit(newest.clone()))
+			})
+		});
+		let open = s.open.as_ref().expect("open");
+		assert_eq!(open.history.as_ref().map(|h| h.len()), Some(2));
+		assert_eq!(open.picked.as_deref(), Some(newest.as_str()));
+		s.set_mode(OpenMode::Diff);
+		assert_eq!(s.open.as_ref().map(|o| o.request.scope.clone()), Some(Scope::Unstaged));
+		settle(&mut s, &mut notes, |s| {
+			s.open.as_ref().is_some_and(|o| {
+				o.doc
+					.as_ref()
+					.is_some_and(|d| d.request.scope == Scope::Unstaged)
+			})
+		});
 	}
 
 	fn commit(id: &str, subject: &str, author: &str) -> Commit {
@@ -1447,7 +2193,12 @@ mod tests {
 	fn diff_search_looks_at_both_sides() {
 		let line = |no, text: &str| Some(Line { no, text: text.to_owned(), mark: None });
 		let doc = DiffDoc {
-			request:   DiffRequest { path: "a".into(), old_path: None, scope: Scope::Unstaged },
+			request:   DiffRequest {
+				path:       "a".into(),
+				old_path:   None,
+				scope:      Scope::Unstaged,
+				whitespace: Default::default(),
+			},
 			old_label: String::new(),
 			new_label: String::new(),
 			rows:      vec![
@@ -1459,6 +2210,8 @@ mod tests {
 			binary:    false,
 			adds:      1,
 			dels:      0,
+			patchable: true,
+			assets:    None,
 		};
 		assert_eq!(diff_hits(Some(&doc), "beta"), [1, 2]);
 		assert!(diff_hits(Some(&doc), "").is_empty());

@@ -7,34 +7,86 @@
 //! scrollback plus the grid row — so a selection stays on its text while
 //! output scrolls it into history.
 
-mod perform;
+mod colors;
+mod csi;
+mod dcs;
+mod dispatch;
+mod embedder;
+mod graphics;
+mod history;
+mod links;
+mod marks;
+mod modes;
+mod osc;
+mod print;
+mod reports;
 mod selection;
+mod sgr;
+mod url;
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, path::PathBuf};
 
-use self::selection::Selection;
-use crate::cell::{Attrs, Cell, Color, Line, Pen, Width};
-
-/// Most scrollback lines kept for the main screen.
-pub const SCROLLBACK: usize = 10_000;
+pub use self::{
+	history::CommandOutput,
+	marks::{MAX_MARK_GROUP, Marker},
+	reports::ExtraCursor,
+	selection::SelectionMode,
+};
+use self::{
+	history::LastVisitedPrompt, links::HyperlinkPool, osc::PromptSettings, selection::Selection,
+};
+use crate::{
+	cell::{Cell, Color, Line, Multicell, Pen, Prompt, Width},
+	clipboard::Clipboard,
+	colors::Palette,
+	config::Config,
+	dnd::Dnd,
+	events::Event,
+	graphics::{CellSize, Graphics},
+	keys::KeyFlagStack,
+	mouse::{MouseEncoding, MouseTracking},
+	notify::{Notifications, NotifySupport},
+	parser::Parser,
+	pointer::PointerStack,
+	reflow,
+	transfer::Transfers,
+};
 
 /// A run of cells in one row sharing colors, attributes and selection state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
 	/// The run's text (wide characters once, no text for their second cell).
-	pub text:     String,
-	/// Foreground color.
-	pub fg:       Color,
-	/// Background color.
-	pub bg:       Color,
-	/// Attributes; `INVERSE` is not applied to `fg`/`bg`.
-	pub attrs:    Attrs,
+	pub text:      String,
+	/// Colors, attributes and underline; `INVERSE` is not applied to the
+	/// colors.
+	pub pen:       Pen,
+	/// OSC 8 hyperlink id (0 when none).
+	pub link:      u32,
+	/// User mark group (`Screen::set_marker`), 0 when the run is unmarked.
+	pub mark:      u8,
 	/// Whether the run is inside the selection.
-	pub selected: bool,
+	pub selected:  bool,
 	/// First grid column the run covers.
-	pub col:      u16,
+	pub col:       u16,
 	/// Grid columns the run covers (wide characters count two).
-	pub cols:     u16,
+	pub cols:      u16,
+	/// An OSC 66 text sizing block: `Some` on the run of the block's
+	/// top-left cell, whose `text` is the block's whole text, `cols` its width
+	/// in cells and this its scale and alignment. The other cells of the block
+	/// are not reported again, and runs never merge across a block's edge.
+	pub multicell: Option<Multicell>,
+}
+
+/// The text cursor's shape (DECSCUSR).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CursorShape {
+	/// A filled cell.
+	#[default]
+	Block,
+	/// A line under the cell.
+	Underline,
+	/// A vertical bar before the cell.
+	Beam,
 }
 
 /// Independent DEC/ANSI modes.
@@ -53,6 +105,38 @@ struct Modes {
 	origin:          bool,
 	/// IRM: printing shifts the rest of the row right.
 	insert:          bool,
+	/// LNM (20): LF/VT/FF also return the carriage.
+	newline:         bool,
+	/// DECSCNM (?5): the whole screen is drawn in reverse video.
+	reverse_video:   bool,
+	/// DECARM (?8): keys auto-repeat.
+	auto_repeat:     bool,
+	/// DECCOLM (?3): 132-column mode was requested (kitty only clears).
+	columns_132:     bool,
+	/// ?12: the cursor blinks (cleared by DECSCUSR steady shapes).
+	cursor_blink:    bool,
+	/// ?1000/?1002/?1003: which mouse events are reported.
+	mouse_tracking:  MouseTracking,
+	/// ?1005/?1006/?1015/?1016: how mouse events are encoded.
+	mouse_encoding:  MouseEncoding,
+	/// ?1004: focus in/out is reported.
+	focus_events:    bool,
+	/// ?2026: synchronized update in progress (the renderer should hold the
+	/// last frame).
+	synchronized:    bool,
+	/// ?2031: color scheme (dark/light) changes are reported.
+	color_scheme:    bool,
+	/// ?2033: window visibility changes are reported.
+	visibility:      bool,
+	/// ?2048: size changes are reported in band.
+	inband_resize:   bool,
+	/// ?5522: pastes are announced as MIME lists instead of sent.
+	paste_events:    bool,
+	/// ?19997: ctrl+c/ctrl+z are sent as keys, not turned into signals.
+	termios_signals: bool,
+	/// DECSACE (`CSI Ps * x`): DECCARA (`CSI … $ r`) changes a rectangle
+	/// instead of the stream of cells between its corners.
+	decsace:         bool,
 }
 
 impl Default for Modes {
@@ -64,18 +148,172 @@ impl Default for Modes {
 			autowrap:        true,
 			origin:          false,
 			insert:          false,
+			newline:         false,
+			reverse_video:   false,
+			auto_repeat:     true,
+			columns_132:     false,
+			cursor_blink:    true,
+			mouse_tracking:  MouseTracking::Off,
+			mouse_encoding:  MouseEncoding::Legacy,
+			focus_events:    false,
+			synchronized:    false,
+			color_scheme:    false,
+			visibility:      false,
+			inband_resize:   false,
+			paste_events:    false,
+			termios_signals: false,
+			decsace:         false,
 		}
 	}
 }
 
-/// A G0/G1 character set.
+impl Modes {
+	const fn saved(&self) -> SavedModes {
+		SavedModes {
+			newline:         self.newline,
+			insert:          self.insert,
+			auto_repeat:     self.auto_repeat,
+			bracketed_paste: self.bracketed_paste,
+			focus_events:    self.focus_events,
+			color_scheme:    self.color_scheme,
+			inband_resize:   self.inband_resize,
+			visibility:      self.visibility,
+			paste_events:    self.paste_events,
+			app_cursor:      self.app_cursor,
+			show_cursor:     self.show_cursor,
+			autowrap:        self.autowrap,
+			reverse_video:   self.reverse_video,
+			mouse_tracking:  self.mouse_tracking,
+			mouse_encoding:  self.mouse_encoding,
+		}
+	}
+
+	/// Restores the modes [`Modes::saved`] saved (XTRESTORE without
+	/// parameters); no side effects are applied, as in kitty.
+	const fn apply_saved(&mut self, saved: &SavedModes) {
+		self.newline = saved.newline;
+		self.insert = saved.insert;
+		self.auto_repeat = saved.auto_repeat;
+		self.bracketed_paste = saved.bracketed_paste;
+		self.focus_events = saved.focus_events;
+		self.color_scheme = saved.color_scheme;
+		self.inband_resize = saved.inband_resize;
+		self.visibility = saved.visibility;
+		self.paste_events = saved.paste_events;
+		self.app_cursor = saved.app_cursor;
+		self.show_cursor = saved.show_cursor;
+		self.autowrap = saved.autowrap;
+		self.reverse_video = saved.reverse_video;
+		self.mouse_tracking = saved.mouse_tracking;
+		self.mouse_encoding = saved.mouse_encoding;
+	}
+}
+
+/// The side-effect-free modes saved by XTSAVE (`CSI ? s`) and restored by
+#[derive(Clone, Copy, Debug)]
+struct SavedModes {
+	/// LNM.
+	newline:         bool,
+	/// IRM.
+	insert:          bool,
+	/// DECARM.
+	auto_repeat:     bool,
+	/// ?2004.
+	bracketed_paste: bool,
+	/// ?1004.
+	focus_events:    bool,
+	/// ?2031.
+	color_scheme:    bool,
+	/// ?2048.
+	inband_resize:   bool,
+	/// ?2033.
+	visibility:      bool,
+	/// ?5522.
+	paste_events:    bool,
+	/// DECCKM.
+	app_cursor:      bool,
+	/// DECTCEM.
+	show_cursor:     bool,
+	/// DECAWM.
+	autowrap:        bool,
+	/// DECSCNM.
+	reverse_video:   bool,
+	/// Which mouse events are reported (?1000/?1002/?1003).
+	mouse_tracking:  MouseTracking,
+	/// How mouse events are encoded (?1005/?1006/?1015/?1016).
+	mouse_encoding:  MouseEncoding,
+}
+
+impl Default for SavedModes {
+	fn default() -> Self {
+		Self::from(&Modes::default())
+	}
+}
+
+impl From<&Modes> for SavedModes {
+	fn from(modes: &Modes) -> Self {
+		modes.saved()
+	}
+}
+
+/// What the embedder last told us about the window's visibility, for ?2033
+/// 2 hidden).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Visibility {
+	/// Nothing reported yet.
+	#[default]
+	Unknown,
+	/// The window is visible: `CSI ? 999 ; 1 n`.
+	Visible,
+	/// The window is hidden or occluded: `CSI ? 999 ; 2 n`.
+	Hidden,
+}
+
+/// One of the two colors of the extra cursors of the multiple-cursors
+/// protocol (`CSI > 30 … q` for text under a cursor, `CSI > 40 … q` for the
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ExtraCursorColor {
+	/// Same as the main cursor's colors.
+	#[default]
+	None,
+	/// A reverse-video effect.
+	Special,
+	/// A 24-bit color.
+	Rgb(u8, u8, u8),
+	/// A palette index.
+	Indexed(u8),
+}
+
+/// A G0/G1 character set, designated by SCS (`ESC ( x`, `ESC ) x`) and
+/// `B` (plain ASCII) or any unknown byte, `0` (DEC special graphics), `A`
+/// (United Kingdom, `#` is a pound sign), `U` (IBM code page 437) and `V`
+/// (the VAX 42 map, code page 437 with Cyrillic letters).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Charset {
-	/// Plain ASCII.
+	/// Plain ASCII (`B`, and every designation kitty has no table for).
 	#[default]
 	Ascii,
-	/// DEC special graphics (line drawing).
+	/// DEC special graphics (line drawing, `0`).
 	LineDrawing,
+	/// IBM code page 437 (`U`).
+	Cp437,
+	/// The VAX 42 map (`V`).
+	Vax42,
+	/// United Kingdom (`A`): Latin-1 with `#` replaced by `£`.
+	Uk,
+}
+
+impl Charset {
+	/// The set a designation byte names (`screen_designate_charset`).
+	const fn designate(byte: u8) -> Self {
+		match byte {
+			b'0' => Self::LineDrawing,
+			b'A' => Self::Uk,
+			b'U' => Self::Cp437,
+			b'V' => Self::Vax42,
+			_ => Self::Ascii,
+		}
+	}
 }
 
 /// The cursor and the pen it prints with.
@@ -91,61 +329,153 @@ struct Cursor {
 	wrap_pending: bool,
 }
 
-/// State saved by DECSC / mode 1048 / mode 1049.
+/// State saved by DECSC / mode 1048 / mode 1049: the cursor (position, pen,
+/// pending wrap, shape and blink), origin and auto-wrap modes, the reverse
 #[derive(Clone, Copy, Debug)]
 struct Saved {
 	/// Cursor position, pen and pending wrap.
-	cursor:   Cursor,
+	cursor:        Cursor,
 	/// Origin mode.
-	origin:   bool,
+	origin:        bool,
+	/// Auto-wrap mode.
+	autowrap:      bool,
+	/// Screen reverse video (DECSCNM).
+	reverse_video: bool,
+	/// Cursor shape (DECSCUSR).
+	shape:         CursorShape,
+	shape_set:     bool,
+	/// Whether the cursor blinks (?12 / DECSCUSR).
+	blink:         bool,
 	/// Designated G0/G1 sets.
-	charsets: [Charset; 2],
+	charsets:      [Charset; 2],
 	/// Which of G0/G1 is shifted in.
-	shift:    usize,
+	shift:         usize,
 }
 
 /// The terminal screen model; feed it program output with [`Screen::feed`].
 pub struct Screen {
 	/// Escape-sequence parser state (kept between feeds).
-	parser:     vte::Parser,
+	parser:              Parser,
 	/// Columns.
-	cols:       usize,
+	cols:                usize,
 	/// Rows.
-	rows:       usize,
+	rows:                usize,
 	/// The active grid: `rows` lines of `cols` cells.
-	grid:       Vec<Line>,
+	grid:                Vec<Line>,
 	/// The main grid while the alternate screen is active.
-	main_stash: Option<Vec<Line>>,
+	main_stash:          Option<Vec<Line>>,
 	/// Lines scrolled off the main screen, oldest first.
-	history:    VecDeque<Line>,
+	history:             VecDeque<Line>,
 	/// Lines ever pushed into `history` (the absolute number of grid row 0).
-	pushed:     u64,
+	pushed:              u64,
+	/// Most lines `history` keeps: `scrollback_lines`, or the height the
+	/// screen was created with when that is smaller (kitty allocates its
+	/// history buffer as `MAX(scrollback, lines)`).
+	history_cap:         usize,
 	/// How many lines the viewport is scrolled back (0 = live).
-	offset:     usize,
+	offset:              usize,
+	/// Lines dropped from the scrollback as ANSI text, for the scrollback
+	/// pager (`scrollback_pager_history_size` bytes of it).
+	pager:               Vec<u8>,
+	/// Columns the pager history was last rewrapped to.
+	pager_cols:          usize,
+	/// The prompt the user last visited, the target of
+	/// `Screen::scroll_to_prompt(0)`.
+	last_visited_prompt: Option<LastVisitedPrompt>,
+	/// The user marker whose matches are marked in the cells, if any.
+	marker:              Option<Marker>,
 	/// The cursor.
-	cursor:     Cursor,
+	cursor:              Cursor,
 	/// Saved cursor for the main (0) and alternate (1) screens.
-	saved:      [Option<Saved>; 2],
+	saved:               [Option<Saved>; 2],
 	/// First row of the scroll region.
-	top:        usize,
+	top:                 usize,
 	/// Last row of the scroll region (inclusive).
-	bottom:     usize,
+	bottom:              usize,
 	/// Terminal modes.
-	modes:      Modes,
+	modes:               Modes,
 	/// Tab stops per column.
-	tabs:       Vec<bool>,
+	tabs:                Vec<bool>,
 	/// Designated G0/G1 sets.
-	charsets:   [Charset; 2],
+	charsets:            [Charset; 2],
 	/// Which of G0/G1 is shifted in (SO/SI).
-	shift:      usize,
+	shift:               usize,
 	/// Window title (OSC 0/2).
-	title:      String,
+	title:               String,
 	/// Last printed character, for REP.
-	last_char:  Option<char>,
+	last_char:           Option<char>,
 	/// Current selection.
-	selection:  Option<Selection>,
+	selection:           Option<Selection>,
 	/// Answers to queries (DA, DSR) waiting to be written to the program.
-	replies:    Vec<u8>,
+	replies:             Vec<u8>,
+	/// Settings from the embedder.
+	config:              Config,
+	/// Live colors: the theme plus program overrides.
+	palette:             Palette,
+	/// Cursor shape (DECSCUSR); blinking is `modes.cursor_blink`.
+	cursor_shape:        CursorShape,
+	/// Icon title (OSC 0/1).
+	icon_title:          String,
+	/// Pushed (icon, window) titles (CSI 22/23 t).
+	title_stack:         Vec<(String, String)>,
+	/// Kitty keyboard protocol flags for the main (0) and alternate (1)
+	/// screens.
+	key_flags:           [KeyFlagStack; 2],
+	/// Cell size in pixels (size reports, graphics); zero until the embedder
+	/// sets it.
+	cell_px:             CellSize,
+	/// OSC 8 hyperlink id printed cells take (0 = none).
+	active_link:         u32,
+	cursor_shape_set:    bool,
+	/// Extra cursors of the multiple-cursors protocol (`CSI > … q`): the
+	/// shape (0 none, 1 block, 2 beam, 3 underline, 4 follows the main
+	/// cursor) per `row * cols + col`, sorted by cell.
+	extra_cursors:       Vec<(u8, u32)>,
+	/// Extra-cursor colors: `[0]` is text under the cursor (`CSI > 30 … q`),
+	/// `[1]` the cursor itself (`CSI > 40 … q`).
+	extra_cursor_color:  [ExtraCursorColor; 2],
+	/// Modes saved by XTSAVE, restored by XTRESTORE.
+	saved_modes:         SavedModes,
+	/// The window's visibility, for ?2033 and DSR `? 998 n`.
+	visibility:          Visibility,
+	/// OSC 8 hyperlink URLs, indexed by the id cells carry.
+	links:               HyperlinkPool,
+	/// OSC 7 working directory reported by the shell.
+	cwd:                 Option<PathBuf>,
+	/// OSC 1337 user variables, oldest first (at most 64).
+	user_vars:           Vec<(String, String)>,
+	/// OSC 133 prompt options.
+	prompt_settings:     PromptSettings,
+	/// Exit status of the last `OSC 133 D` (0 when it reported none).
+	last_exit_status:    i32,
+	/// Whether an `OSC 133;C` started a command that has not ended yet.
+	command_running:     bool,
+	/// Desktop notifications (OSC 9/99/777).
+	notifications:       Notifications,
+	/// The notification capabilities advertised to programs.
+	notify_support:      NotifySupport,
+	/// OSC 52/5522 clipboard state.
+	clipboard:           Clipboard,
+	/// OSC 22 pointer stacks, main (0) then alternate (1); the protocol
+	/// keeps the two screens separate.
+	pointers:            [PointerStack; 2],
+	/// OS drag and drop (OSC 72).
+	dnd:                 Dnd,
+	/// OSC 5113 file transfers.
+	transfers:           Transfers,
+	/// Things for the embedder to react to, oldest first.
+	events:              Vec<Event>,
+	graphics_main:       Graphics,
+	graphics_alt:        Graphics,
+	/// Whether the row at this index held image placeholders at the last
+	/// graphics frame, so that a row which lost them still has its cell images
+	/// dropped. Kept in step with the active grid, not with `history`.
+	graphics_rows:       Vec<bool>,
+	/// The cell size in pixels the placements were last laid out with; a
+	/// change relayouts them before the next frame.
+	graphics_cell_px:    CellSize,
+	/// Whether the alternate screen was active at the last buffer switch, so
+	graphics_alt_active: bool,
 }
 
 impl std::fmt::Debug for Screen {
@@ -161,19 +491,32 @@ impl std::fmt::Debug for Screen {
 }
 
 impl Screen {
-	/// An empty `cols`×`rows` screen (each at least 1).
+	/// An empty `cols`×`rows` screen (each at least 1) with kitty's default
+	/// settings.
 	#[must_use]
 	pub fn new(cols: u16, rows: u16) -> Self {
+		Self::with_config(cols, rows, Config::default())
+	}
+
+	/// An empty `cols`×`rows` screen (each at least 1) using `config`.
+	#[must_use]
+	pub fn with_config(cols: u16, rows: u16, config: Config) -> Self {
 		let (cols, rows) = (usize::from(cols.max(1)), usize::from(rows.max(1)));
+		let clipboard = Clipboard::new(config.clipboard);
 		Self {
-			parser: vte::Parser::new(),
+			parser: Parser::new(),
 			cols,
 			rows,
 			grid: blank_grid(cols, rows),
 			main_stash: None,
 			history: VecDeque::new(),
 			pushed: 0,
+			history_cap: config.scrollback_lines.max(rows),
 			offset: 0,
+			pager: Vec::new(),
+			pager_cols: cols,
+			last_visited_prompt: None,
+			marker: None,
 			cursor: Cursor::default(),
 			saved: [None, None],
 			top: 0,
@@ -186,7 +529,49 @@ impl Screen {
 			last_char: None,
 			selection: None,
 			replies: Vec::new(),
+			palette: Palette::new(config.theme),
+			config,
+			cursor_shape: CursorShape::Block,
+			icon_title: String::new(),
+			title_stack: Vec::new(),
+			key_flags: [KeyFlagStack::new(), KeyFlagStack::new()],
+			cell_px: CellSize::default(),
+			active_link: 0,
+			cursor_shape_set: false,
+			extra_cursors: Vec::new(),
+			extra_cursor_color: [ExtraCursorColor::None; 2],
+			saved_modes: SavedModes::default(),
+			visibility: Visibility::Unknown,
+			links: HyperlinkPool::new(),
+			cwd: None,
+			user_vars: Vec::new(),
+			prompt_settings: PromptSettings::default(),
+			last_exit_status: 0,
+			command_running: false,
+			notifications: Notifications::new(),
+			notify_support: NotifySupport::default(),
+			clipboard,
+			pointers: [PointerStack::new(), PointerStack::new()],
+			dnd: Dnd::default(),
+			transfers: Transfers::new(),
+			events: Vec::new(),
+			graphics_main: Graphics::new(),
+			graphics_alt: Graphics::new(),
+			graphics_rows: vec![false; rows],
+			graphics_cell_px: CellSize::default(),
+			graphics_alt_active: false,
 		}
+	}
+
+	/// Takes the events raised since the last call, oldest first.
+	pub fn take_events(&mut self) -> Vec<Event> {
+		std::mem::take(&mut self.events)
+	}
+
+	/// The live colors (theme plus program overrides) to render with.
+	#[must_use]
+	pub const fn palette(&self) -> &Palette {
+		&self.palette
 	}
 
 	/// Parses program output into the screen.
@@ -232,28 +617,6 @@ impl Screen {
 		self.main_stash.is_some()
 	}
 
-	/// Lines in the scrollback.
-	#[must_use]
-	pub fn history_len(&self) -> usize {
-		self.history.len()
-	}
-
-	/// How many lines the viewport is scrolled back into history (0 = live).
-	#[must_use]
-	pub const fn display_offset(&self) -> usize {
-		self.offset
-	}
-
-	/// Scrolls the viewport `delta` lines back into history (negative:
-	/// towards the live screen), clamped. No-op on the alternate screen.
-	pub fn scroll_display(&mut self, delta: i32) {
-		if self.alt_screen() {
-			return;
-		}
-		let offset = self.offset as i64 + i64::from(delta);
-		self.offset = offset.clamp(0, self.history.len() as i64) as usize;
-	}
-
 	/// The cursor's visible (row, column), or `None` when hidden or scrolled
 	/// out of the viewport.
 	#[must_use]
@@ -285,14 +648,26 @@ impl Screen {
 			.rposition(|(col, cell)| !cell.is_default_blank() || selected(col))
 			.map_or(0, |last| last + 1);
 		let mut runs: Vec<Run> = Vec::new();
-		for (col, cell) in line.cells[..end].iter().enumerate() {
+		let mut col = 0;
+		while col < end {
+			let cell = &line.cells[col];
+			// A block's text is reported once, by its top-left cell.
+			if let Some(block) = cell.multicell
+				&& !block.is_origin()
+			{
+				col += 1;
+				continue;
+			}
 			let selected = selected(col);
+			let mark = cell.mark;
 			match runs.last_mut() {
 				Some(run)
-					if run.fg == cell.pen.fg
-						&& run.bg == cell.pen.bg
-						&& run.attrs == cell.pen.attrs
-						&& run.selected == selected =>
+					if run.pen == cell.pen
+						&& run.link == cell.link
+						&& run.mark == mark
+						&& run.selected == selected
+						&& run.multicell.is_none()
+						&& cell.multicell.is_none() =>
 				{
 					cell.push_text(&mut run.text);
 					run.cols += 1;
@@ -300,52 +675,253 @@ impl Screen {
 				_ => {
 					let mut text = String::new();
 					cell.push_text(&mut text);
+					let cols = cell
+						.multicell
+						.map_or(1, |block| u16::from(block.cells_wide()));
 					runs.push(Run {
 						text,
-						fg: cell.pen.fg,
-						bg: cell.pen.bg,
-						attrs: cell.pen.attrs,
+						pen: cell.pen,
+						link: cell.link,
+						mark,
 						selected,
 						col: col as u16,
-						cols: 1,
+						cols,
+						multicell: cell.multicell,
 					});
 				},
 			}
+			col += 1;
 		}
 		runs
 	}
 
-	/// Resizes the grid (no reflow). Rows cut from the top of the main screen
-	/// go to the scrollback; the cursor stays on its text where possible.
+	///
+	/// The main screen's logical lines — its scrollback and its grid together
+	/// — are rewrapped with [`crate::reflow`], the cursor and both savepoints
+	/// tracked through it; the alternate screen is only truncated or padded
+	/// (never rewrapped), as kitty does. A shell prompt the shell is about to
+	/// redraw stays where it is, new space is filled from the scrollback when
+	/// `scrollback_fill_enlarged_window` is set, margins are reset, tab stops
+	/// survive up to the new width (new columns get the default every-8 ones)
+	/// and any selection is dropped.
 	pub fn resize(&mut self, cols: u16, rows: u16) {
 		let (cols, rows) = (usize::from(cols.max(1)), usize::from(rows.max(1)));
 		if (cols, rows) == (self.cols, self.rows) {
 			return;
 		}
-		let (cursor_row, cut) = fit_grid(&mut self.grid, cols, rows, self.cursor.row);
-		self.cursor.row = cursor_row;
-		let cut = if let Some(main) = &mut self.main_stash {
-			let saved_row = self.saved[0].map_or(self.rows - 1, |s| s.cursor.row);
-			fit_grid(main, cols, rows, saved_row).1
+		let old_cols = self.cols;
+		let main_active = !self.alt_screen();
+		// kitty measures the lines below the cursor before the resize for
+		// `scrollback_fill_enlarged_window`.
+		let lines_after_cursor = self.rows - self.cursor.row;
+		let cursor = (self.cursor.row.min(self.rows - 1), self.cursor.col);
+		let main_saved =
+			self.saved[0].map(|saved| (saved.cursor.row.min(self.rows - 1), saved.cursor.col));
+		let alt_saved =
+			self.saved[1].map(|saved| (saved.cursor.row.min(self.rows - 1), saved.cursor.col));
+
+		// The shell is about to redraw the prompt the cursor is on: take those
+		let (prompt_lines, prompt_above_cursor) = if main_active {
+			self.take_current_prompt()
 		} else {
-			cut
+			(Vec::new(), 0)
 		};
-		for line in cut {
-			self.push_history(line);
+
+		// The main buffer: scrollback and grid, rewrapped together.
+		let history_len = self.history.len();
+		let main_grid = self
+			.main_stash
+			.take()
+			.unwrap_or_else(|| std::mem::take(&mut self.grid));
+		let content_before = history_len + reflow::content_rows(&main_grid);
+		let mut track = [
+			// The main savepoint, then the cursor (which is only tracked on
+			// the main screen), then where the source grid begins: kitty keeps
+			// writing into the destination scrollback until the source reaches
+			// its grid, so the rows before that point are the new scrollback.
+			(
+				history_len + main_saved.map_or(0, |saved| saved.0),
+				main_saved.map_or(0, |saved| saved.1),
+			),
+			(history_len + cursor.0, cursor.1),
+			(history_len, 0),
+		];
+		let mut source: Vec<Line> = self.history.drain(..).collect();
+		source.extend(main_grid);
+		let mut reflowed = reflow::reflow(source, cols, &mut track);
+		let main_len = reflowed.len();
+		// With no scrollback the reflowed rows all belong to the grid; with
+		// one, the row its first cell landed in belongs to the scrollback too
+		// when it already holds scrollback text.
+		let grid_start = if history_len == 0 {
+			0
+		} else if track[2].0 >= main_len {
+			main_len
+		} else {
+			track[2].0 + usize::from(track[2].1 > 0)
+		};
+		let main_fitted = Fitted {
+			content_before,
+			// kitty counts the rows written into its destination grid, capped
+			// at its height (`MIN(dest.y + 1, ynum)`).
+			content_after: main_len.saturating_sub(grid_start).min(rows),
+		};
+		let split = main_len.saturating_sub(rows).max(grid_start).min(main_len);
+		let mut main_grid = reflowed.split_off(split);
+		self.history = reflowed.into();
+		main_grid.resize_with(rows, || Line::blank(cols, Color::Default));
+		// A tracked row of the reflow is a row of the whole stream: the grid's
+		// rows start at `grid_start`.
+		let to_grid_row = |row: usize| row.saturating_sub(grid_start).min(rows - 1);
+
+		// The alternate buffer: fitted, never rewrapped. Rows it loses at the
+		// bottom may hold part of an OSC 66 block, which only makes sense
+		// whole, so any block reaching them is cleared first.
+		let alt_fitted = if main_active {
+			Fitted::default()
+		} else {
+			if self.grid.len() > rows {
+				self.clear_multicells_intersecting(rows..self.grid.len(), 0..self.cols, false);
+			}
+			fit_grid(&mut self.grid, cols, rows)
+		};
+
+		// Where the cursor and the savepoints land. On the alternate screen
+		// the cursor is only clamped (no rewrap tracked it).
+		let mut cursor_row = if main_active {
+			to_grid_row(track[1].0)
+		} else {
+			cursor.0.min(rows - 1)
+		};
+		let mut cursor_col = track[1].1.min(cols - 1);
+		let mut index_after = false;
+		if main_active {
+			// A cursor that was below the content goes to the first row after
+			// the reflowed content; when that is past the bottom of the grid,
+			// kitty scrolls one line up to make room for it.
+			if content_before > 0 && track[1].0 >= main_len {
+				cursor_row = main_fitted.content_after;
+				if cursor_row >= rows {
+					cursor_row = rows - 1;
+					index_after = true;
+				}
+			}
+		} else {
+			if alt_fitted.content_before > 0 && cursor.0 >= alt_fitted.content_before {
+				cursor_row = alt_fitted.content_after.min(rows - 1);
+			}
+			cursor_col = cursor.1.min(cols - 1);
 		}
+		let main_saved_dest = (to_grid_row(track[0].0), track[0].1.min(cols - 1));
+
 		self.cols = cols;
 		self.rows = rows;
-		self.cursor.col = self.cursor.col.min(cols - 1);
-		self.cursor.wrap_pending = false;
-		for saved in self.saved.iter_mut().flatten() {
-			saved.cursor.row = saved.cursor.row.min(rows - 1);
-			saved.cursor.col = saved.cursor.col.min(cols - 1);
+		if main_active {
+			self.grid = main_grid;
+			self.main_stash = None;
+		} else {
+			self.main_stash = Some(main_grid);
 		}
+		self.cursor.row = cursor_row;
+		self.cursor.col = cursor_col;
+		self.cursor.wrap_pending = false;
+		self.saved[0] = self.saved[0].map(|mut saved| {
+			saved.cursor.row = main_saved_dest.0;
+			saved.cursor.col = main_saved_dest.1;
+			saved
+		});
+		self.saved[1] = self.saved[1].map(|mut saved| {
+			saved.cursor.row = alt_saved.map_or(0, |saved| saved.0).min(rows - 1);
+			saved.cursor.col = alt_saved.map_or(0, |saved| saved.1).min(cols - 1);
+			saved
+		});
 		self.top = 0;
 		self.bottom = rows - 1;
-		self.tabs = default_tabs(cols);
+		self.tabs = resized_tabs(&self.tabs, cols);
 		self.offset = self.offset.min(self.history.len());
+		self.last_visited_prompt = None;
 		self.selection = None;
+		self.rewrap_pager(cols);
+
+		// content by scrolling the top row into the scrollback.
+		if index_after {
+			self.index_up(0, rows - 1, 1, true);
+		}
+		// A taller window is filled with lines from the scrollback when asked.
+		if main_active && self.config.scrollback_fill_enlarged_window {
+			while self.cursor.row + 1 < rows && rows - self.cursor.row > lines_after_cursor {
+				if !self.pull_down_from_history() {
+					break;
+				}
+				self.cursor.row += 1;
+				if let Some(saved) = &mut self.saved[0] {
+					saved.cursor.row = (saved.cursor.row + 1).min(rows - 1);
+				}
+			}
+		}
+		// The placements move up with the rows that left the top of the grid.
+		let fitted = if main_active { main_fitted } else { alt_fitted };
+		self.graphics_on_resize(
+			old_cols,
+			cols,
+			fitted.content_before.saturating_sub(fitted.content_after),
+		);
+
+		// Put the prompt back where it was, unreflowed, so it does not flicker
+		// before the shell redraws it.
+		if !prompt_lines.is_empty() {
+			let start = self.cursor.row.saturating_sub(prompt_above_cursor);
+			for (offset, line) in prompt_lines.into_iter().enumerate() {
+				let Some(row) = self.grid.get_mut(start + offset) else {
+					break;
+				};
+				let mut line = line;
+				line.fit(cols);
+				*row = line;
+			}
+		}
+	}
+
+	/// Takes the rows of the prompt the cursor is on out of the grid, blanking
+	/// `prevent_current_prompt_from_rewrapping`). Nothing is taken when the
+	/// shell does not redraw prompts, when no prompt mark is found above the
+	/// cursor, or when the search reaches command output (the cursor is not on
+	/// a prompt then).
+	fn take_current_prompt(&mut self) -> (Vec<Line>, usize) {
+		if !self.prompt_settings().redraws_prompts {
+			return (Vec::new(), 0);
+		}
+		let mut row = self.cursor.row;
+		let found = loop {
+			match self.grid[row].prompt {
+				Prompt::Start | Prompt::Secondary => break Some(row),
+				Prompt::Output => return (Vec::new(), 0),
+				Prompt::None => {},
+			}
+			if row == 0 {
+				break None;
+			}
+			row -= 1;
+		};
+		let Some(first) = found else {
+			return (Vec::new(), 0);
+		};
+		let mut saved = Vec::with_capacity(self.rows - first);
+		let mut above = 0;
+		for row in first..self.rows {
+			saved.push(self.grid[row].clone());
+			self.grid[row] = self.default_line();
+			if row <= self.cursor.row {
+				// A cell holding a space keeps this row through the reflow
+				if let Some(cell) = self.grid[row].cells.first_mut() {
+					cell.ch = ' ';
+				}
+				if row < self.cursor.row {
+					above += 1;
+				}
+			}
+		}
+		(saved, above)
 	}
 
 	/// Takes the pending answers to terminal queries.
@@ -353,214 +929,338 @@ impl Screen {
 		std::mem::take(&mut self.replies)
 	}
 
-	/// The line shown at visible row `row`.
-	fn visible_line(&self, row: usize) -> Option<&Line> {
-		if row >= self.rows {
-			return None;
-		}
-		if row < self.offset {
-			self.history.get(self.history.len() - self.offset + row)
-		} else {
-			self.grid.get(row - self.offset)
-		}
-	}
-
-	/// Absolute line number of visible row `row`.
-	const fn abs_row(&self, row: usize) -> u64 {
-		self.pushed + row as u64 - self.offset as u64
-	}
-
-	/// The line with absolute number `abs`, if still kept.
-	fn line_at_abs(&self, abs: u64) -> Option<&Line> {
-		let first = self.pushed - self.history.len() as u64;
-		let index = usize::try_from(abs.checked_sub(first)?).ok()?;
-		if index < self.history.len() {
-			self.history.get(index)
-		} else {
-			self.grid.get(index - self.history.len())
-		}
-	}
-
-	/// A blank cell in the current background.
 	const fn blank(&self) -> Cell {
-		Cell::blank(self.cursor.pen.bg)
-	}
-
-	/// A blank row in the current background.
-	fn blank_line(&self) -> Line {
-		Line::blank(self.cols, self.cursor.pen.bg)
-	}
-
-	/// Appends a line to the scrollback, trimming its trailing default blanks
-	/// and keeping a scrolled-back viewport on the same text.
-	fn push_history(&mut self, mut line: Line) {
-		let keep = line
-			.cells
-			.iter()
-			.rposition(|c| !c.is_default_blank())
-			.map_or(0, |i| i + 1);
-		line.cells.truncate(keep);
-		line.cells.shrink_to_fit();
-		self.history.push_back(line);
-		self.pushed += 1;
-		if self.history.len() > SCROLLBACK {
-			self.history.pop_front();
-		}
-		if self.offset > 0 {
-			self.offset = (self.offset + 1).min(self.history.len());
+		Cell {
+			ch:        '\0',
+			extra:     None,
+			pen:       self.cursor.pen,
+			width:     Width::Narrow,
+			link:      0,
+			mark:      0,
+			multicell: None,
 		}
 	}
 
-	/// Moves the cursor to (`row`, `col`), clamped to the grid.
-	const fn goto(&mut self, row: usize, col: usize) {
-		self.cursor.row = if row < self.rows { row } else { self.rows - 1 };
-		self.cursor.col = if col < self.cols { col } else { self.cols - 1 };
-		self.cursor.wrap_pending = false;
+	/// A blank row of default cells: rows scrolled in, inserted or moved from
+	fn default_line(&self) -> Line {
+		Line::blank(self.cols, Color::Default)
 	}
 
-	/// Moves the cursor to a 0-based `row` that is relative to the scroll
-	/// region in origin mode.
-	fn goto_origin(&mut self, row: usize, col: usize) {
-		let (top, bottom) = if self.modes.origin {
+	/// A row erased in the cursor's colors (erase in display).
+	fn erased_line(&self) -> Line {
+		let mut line = Line::blank(self.cols, self.cursor.pen.bg);
+		line.cells.fill(self.blank());
+		line
+	}
+
+	/// while a wrap is pending.
+	const fn cursor_x(&self) -> usize {
+		self.cursor.col + if self.cursor.wrap_pending { 1 } else { 0 }
+	}
+
+	/// Whether the cursor is inside the scroll region.
+	const fn in_margins(&self) -> bool {
+		self.top <= self.cursor.row && self.cursor.row <= self.bottom
+	}
+
+	/// row to the scroll region when the cursor is inside it and origin mode
+	fn ensure_bounds(&mut self, force_margins: bool, in_margins: bool) {
+		let (top, bottom) = if in_margins && (force_margins || self.modes.origin) {
 			(self.top, self.bottom)
 		} else {
 			(0, self.rows - 1)
 		};
-		self.goto((top + row).min(bottom), col);
+		self.cursor.col = self.cursor.col.min(self.cols - 1);
+		self.cursor.row = self.cursor.row.clamp(top, bottom);
+		self.cursor.wrap_pending = false;
 	}
 
-	/// Scrolls rows `top..=bottom` up by `n`; with `keep`, rows leaving the
-	/// top of a main-screen region anchored at row 0 enter the scrollback.
-	fn scroll_up(&mut self, top: usize, bottom: usize, n: usize, keep: bool) {
+	/// the scroll region in origin mode.
+	fn cursor_position(&mut self, line: usize, column: usize) {
+		let in_margins = self.in_margins();
+		let mut line = line.max(1) - 1;
+		let column = column.max(1) - 1;
+		if self.modes.origin {
+			line += self.top;
+			line = line.clamp(self.top, self.bottom);
+		}
+		self.cursor.row = line;
+		self.cursor.col = column;
+		self.ensure_bounds(false, in_margins);
+	}
+
+	fn cursor_to_line(&mut self, line: usize) {
+		self.cursor_position(line, self.cursor_x() + 1);
+	}
+
+	fn cursor_to_column(&mut self, column: usize) {
+		let x = column.max(1) - 1;
+		if x != self.cursor_x() {
+			self.cursor.col = x;
+			self.cursor.wrap_pending = false;
+			let in_margins = self.in_margins();
+			self.ensure_bounds(false, in_margins);
+		}
+	}
+
+	fn cursor_forward(&mut self, count: usize) {
+		let count = count.max(1);
+		let in_margins = self.in_margins();
+		self.cursor.col = self.cursor_x() + count;
+		self.cursor.wrap_pending = false;
+		self.ensure_bounds(false, in_margins);
+	}
+
+	/// previous row instead of stopping at column 0; CUB does not.
+	fn cursor_back(&mut self, count: usize, previous_line: bool) {
+		let count = count.max(1);
+		let in_margins = self.in_margins();
+		let top = if in_margins && self.modes.origin {
+			self.top
+		} else {
+			0
+		};
+		let mut left = count;
+		let mut x = self.cursor_x();
+		let mut row = self.cursor.row;
+		while left > 0 {
+			if left <= x {
+				x -= left;
+				left = 0;
+			} else if x > 0 {
+				left -= x;
+				x = 0;
+			} else if row == top || !previous_line {
+				left = 0;
+			} else {
+				left -= 1;
+				row -= 1;
+				x = self.cols - 1;
+			}
+		}
+		self.cursor.row = row;
+		self.cursor.col = x;
+		self.cursor.wrap_pending = false;
+	}
+
+	/// CUU/CUD/CNL/CPL: moves `count` rows up or down, clamping at the scroll
+	fn cursor_vertical(&mut self, count: usize, up: bool, carriage_return: bool) {
+		let in_margins = self.in_margins();
+		let count = count.max(1);
+		self.cursor.row = if up {
+			self.cursor.row.saturating_sub(count)
+		} else {
+			self.cursor.row.saturating_add(count)
+		};
+		if carriage_return {
+			self.cursor.col = 0;
+			self.cursor.wrap_pending = false;
+		}
+		self.ensure_bounds(true, in_margins);
+	}
+
+	/// HT under autowrap: a tab at or past the right margin is discarded and
+	/// the line continues on the next row (xterm's behaviour), matching
+	fn control_tab(&mut self) {
+		if self.cursor_x() >= self.cols {
+			if self.modes.autowrap {
+				self.grid[self.cursor.row].wrapped = true;
+				self.linefeed();
+				self.cursor.col = 0;
+				return;
+			}
+			self.cursor.col = self.cols - 1;
+			self.cursor.wrap_pending = false;
+			self.split_wide(self.cursor.row, self.cols - 1);
+		}
+		self.tab();
+	}
+
+	/// HT: moves to the next tab stop (or the last column), blanking the
+	fn tab(&mut self) {
+		let x = self.cursor_x();
+		let found = (x + 1..self.cols)
+			.find(|&col| self.tabs[col])
+			.unwrap_or(self.cols - 1);
+		if found == x {
+			return;
+		}
+		if x < self.cols {
+			let cells = &mut self.grid[self.cursor.row].cells;
+			if cells[x..found]
+				.iter()
+				.all(|cell| cell.ch == '\0' || cell.ch == ' ')
+			{
+				for cell in &mut cells[x..found] {
+					cell.ch = ' ';
+				}
+			}
+		}
+		self.cursor.col = found;
+		self.cursor.wrap_pending = false;
+	}
+
+	fn back_tab(&mut self, count: usize) {
+		let mut left = count.max(1);
+		while left > 0 && self.cursor_x() > 0 {
+			left -= 1;
+			let mut found = None;
+			for col in (0..self.cursor_x()).rev() {
+				if self.tabs[col] {
+					found = Some(col);
+					break;
+				}
+			}
+			self.cursor.col = found.unwrap_or(0);
+			self.cursor.wrap_pending = false;
+		}
+	}
+
+	/// HTS: sets a tab stop at the cursor column.
+	fn set_tab_stop(&mut self) {
+		let x = self.cursor_x();
+		if x < self.cols {
+			self.tabs[x] = true;
+		}
+	}
+
+	/// TBC: `0` clears the stop at the cursor, `3` clears every stop.
+	fn clear_tab_stop(&mut self, how: u32) {
+		match how {
+			0 => {
+				let x = self.cursor_x();
+				if x < self.cols {
+					self.tabs[x] = false;
+				}
+			},
+			3 => self.tabs.fill(false),
+			_ => {},
+		}
+	}
+
+	/// DECST8C (`CSI ? 5 W`): every-8-columns stops again.
+	fn reset_tab_stops(&mut self) {
+		self.tabs = default_tabs(self.cols);
+	}
+
+	/// main-screen region whose top margin is 0 enter the scrollback.
+	fn index_up(&mut self, top: usize, bottom: usize, n: usize, add_to_history: bool) {
 		let n = n.min(bottom + 1 - top);
 		if n == 0 {
 			return;
 		}
-		let keep = keep && top == 0 && !self.alt_screen();
+		self.clear_scrolled_multicells(top, bottom, n);
+		let add_to_history = add_to_history && top == 0 && !self.alt_screen();
 		self.grid[top..=bottom].rotate_left(n);
 		for row in bottom + 1 - n..=bottom {
-			let blank = self.blank_line();
+			let blank = self.default_line();
 			let old = std::mem::replace(&mut self.grid[row], blank);
-			if keep {
+			if add_to_history {
 				self.push_history(old);
 			}
 		}
 	}
 
-	/// Scrolls rows `top..=bottom` down by `n`, blanking the top rows.
-	fn scroll_down(&mut self, top: usize, bottom: usize, n: usize) {
+	/// blanking the top rows.
+	fn index_down(&mut self, top: usize, bottom: usize, n: usize) {
 		let n = n.min(bottom + 1 - top);
+		if n == 0 {
+			return;
+		}
+		self.clear_scrolled_multicells(top, bottom, n);
 		self.grid[top..=bottom].rotate_right(n);
 		for row in top..top + n {
-			self.grid[row] = self.blank_line();
+			self.grid[row] = self.default_line();
 		}
 	}
 
-	/// LF/IND: moves down a row, scrolling at the bottom of the region.
-	fn linefeed(&mut self) {
-		self.cursor.wrap_pending = false;
+	/// The `n` rows at each edge of a scrolling region lose their content
+	/// (the wrapped-around rows are blanked and the rows leaving it either
+	/// enter the scrollback or come back blank), so a block reaching into
+	/// them must go whole; a block strictly inside the region survives, as
+	/// in kitty.
+	fn clear_scrolled_multicells(&mut self, top: usize, bottom: usize, n: usize) {
+		self.clear_multicells_intersecting(top..(top + n).min(bottom + 1), 0..self.cols, false);
+		self.clear_multicells_intersecting(bottom + 1 - n..bottom + 1, 0..self.cols, false);
+	}
+
+	fn scroll_up(&mut self, count: usize) {
+		let count = count.min(self.rows);
+		self.graphics_scroll(-(count as i32), self.top, self.bottom);
+		self.index_up(self.top, self.bottom, count, true);
+	}
+
+	fn scroll_down(&mut self, count: usize) {
+		let count = count.min(self.rows);
+		self.graphics_scroll(count as i32, self.top, self.bottom);
+		self.index_down(self.top, self.bottom, count.min(self.rows));
+	}
+
+	/// `CSI Ps + T`: scrolls the region down, filling the new top rows from
+	fn unscroll(&mut self, count: usize) {
+		let fill = !self.alt_screen();
+		let limit = if fill {
+			self.rows.max(self.history.len())
+		} else {
+			self.rows
+		};
+		let n = count.min(limit).min(self.bottom + 1 - self.top);
+		self.graphics_scroll(n as i32, self.top, self.bottom);
+		for _ in 0..n {
+			let popped = fill.then(|| self.pop_history()).flatten();
+			self.index_down(self.top, self.bottom, 1);
+			if let Some(mut line) = popped {
+				line.fit(self.cols);
+				line.wrapped = false;
+				self.grid[0] = line;
+				// The rest of a block this line was part of is still in the
+				// scrollback, so its cells cannot refer to it any more.
+				self.clear_multicells_in(0, 0, self.cols, false);
+			}
+		}
+	}
+
+	/// INDEX/IND/LF: moves down a row, scrolling at the bottom margin.
+	fn index(&mut self) {
 		if self.cursor.row == self.bottom {
-			self.scroll_up(self.top, self.bottom, 1, true);
-		} else if self.cursor.row + 1 < self.rows {
-			self.cursor.row += 1;
+			let add_to_history = !self.alt_screen() && self.top == 0;
+			self.graphics_scroll(-1, self.top, self.bottom);
+			self.index_up(self.top, self.bottom, 1, add_to_history);
+		} else {
+			self.cursor_vertical(1, false, false);
 		}
 	}
 
-	/// RI: moves up a row, scrolling down at the top of the region.
+	/// LF/VT/FF: index, plus a carriage return in LNM mode
+	fn linefeed(&mut self) {
+		let in_margins = self.in_margins();
+		self.index();
+		if self.modes.newline {
+			self.cursor.col = 0;
+			self.cursor.wrap_pending = false;
+		}
+		self.ensure_bounds(false, in_margins);
+	}
+
+	/// RI (`ESC M`): moves up a row, scrolling down at the top margin.
 	fn reverse_index(&mut self) {
-		self.cursor.wrap_pending = false;
 		if self.cursor.row == self.top {
-			self.scroll_down(self.top, self.bottom, 1);
-		} else if self.cursor.row > 0 {
-			self.cursor.row -= 1;
+			self.graphics_scroll(1, self.top, self.bottom);
+			self.index_down(self.top, self.bottom, 1);
+		} else {
+			self.cursor_vertical(1, true, false);
 		}
 	}
 
-	/// Prints one character at the cursor, wrapping and handling wide and
-	/// zero-width characters.
-	fn print_char(&mut self, c: char) {
-		let c = match self.charsets[self.shift] {
-			Charset::Ascii => c,
-			Charset::LineDrawing => line_drawing(c),
-		};
-		let Some(width) = unicode_width::UnicodeWidthChar::width(c) else {
-			return;
-		};
-		if width == 0 {
-			self.attach_zero_width(c);
-			return;
+	/// Takes the oldest line out of the scrollback (unscroll), keeping the
+	/// absolute line numbers of what is left and the viewport on its text.
+	fn pop_history(&mut self) -> Option<Line> {
+		let line = self.history.pop_back();
+		if line.is_some() {
+			self.pushed -= 1;
+			self.offset = self.offset.saturating_sub(1).min(self.history.len());
 		}
-		let width = width.min(2);
-		if self.cursor.wrap_pending {
-			self.wrap();
-		}
-		if width == 2 && self.cursor.col + 1 >= self.cols {
-			if self.cols < 2 {
-				return;
-			}
-			if self.modes.autowrap {
-				let (row, col) = (self.cursor.row, self.cursor.col);
-				self.erase(row, col, col + 1);
-				self.wrap();
-			} else {
-				self.cursor.col = self.cols - 2;
-			}
-		}
-		if self.modes.insert {
-			self.insert_blanks(width);
-		}
-		let (row, col) = (self.cursor.row, self.cursor.col);
-		self.split_wide(row, col);
-		let pen = self.cursor.pen;
-		if width == 2 {
-			self.split_wide(row, col + 1);
-			self.grid[row].cells[col + 1] = Cell { ch: ' ', extra: None, pen, width: Width::Spacer };
-		}
-		let role = if width == 2 {
-			Width::Wide
-		} else {
-			Width::Narrow
-		};
-		self.grid[row].cells[col] = Cell { ch: c, extra: None, pen, width: role };
-		self.last_char = Some(c);
-		if col + width >= self.cols {
-			self.cursor.col = self.cols - 1;
-			self.cursor.wrap_pending = self.modes.autowrap;
-		} else {
-			self.cursor.col = col + width;
-		}
-	}
-
-	/// Autowrap: marks the row as continued and moves to the next row's start.
-	fn wrap(&mut self) {
-		self.grid[self.cursor.row].wrapped = true;
-		self.linefeed();
-		self.cursor.col = 0;
-	}
-
-	/// Appends a zero-width character to the previously printed cell.
-	fn attach_zero_width(&mut self, c: char) {
-		/// Longest combining sequence kept per cell, in bytes.
-		const MAX_EXTRA: usize = 32;
-		let col = if self.cursor.wrap_pending {
-			self.cursor.col
-		} else if let Some(col) = self.cursor.col.checked_sub(1) {
-			col
-		} else {
-			return;
-		};
-		let cells = &mut self.grid[self.cursor.row].cells;
-		let col = if cells[col].width == Width::Spacer {
-			col.saturating_sub(1)
-		} else {
-			col
-		};
-		let cell = &mut cells[col];
-		let mut extra = cell.extra.take().map(String::from).unwrap_or_default();
-		if extra.len() + c.len_utf8() <= MAX_EXTRA {
-			extra.push(c);
-		}
-		cell.extra = Some(extra.into_boxed_str());
+		line
 	}
 
 	/// Blanks the other half of a wide character overlapping (`row`, `col`)
@@ -573,153 +1273,269 @@ impl Screen {
 			Width::Spacer => col.wrapping_sub(1),
 		};
 		if let Some(cell) = cells.get_mut(partner) {
-			cell.ch = ' ';
+			cell.ch = '\0';
 			cell.extra = None;
 			cell.width = Width::Narrow;
 		}
 		cells[col].width = Width::Narrow;
 	}
 
-	/// Erases columns `from..to` of `row` to the current background.
-	fn erase(&mut self, row: usize, from: usize, to: usize) {
+	/// Erases the left half of a wide character that lost its spacer, as
+	/// (the spacer itself is dropped by whatever erase took it).
+	fn erase_wide_half(&mut self, row: usize, col: usize) {
+		let cell = &mut self.grid[row].cells[col];
+		if cell.width == Width::Wide {
+			cell.ch = '\0';
+			cell.extra = None;
+			cell.width = Width::Narrow;
+		}
+	}
+
+	/// EL/ECH: erases columns `from..to` of `row` to the cursor's colors, or
+	/// only their text when `text_only` (`CSI ? … K`, which keeps the colors
+	fn erase(&mut self, row: usize, from: usize, to: usize, text_only: bool) {
 		let to = to.min(self.cols);
 		if from >= to {
 			return;
 		}
+		self.clear_selection_on_line(row);
+		self.clear_multicells_in(row, from, to, true);
 		self.split_wide(row, from);
 		self.split_wide(row, to - 1);
-		let blank = self.blank();
-		self.grid[row].cells[from..to].fill(blank);
-	}
-
-	/// Erases whole rows `from..to`.
-	fn erase_rows(&mut self, from: usize, to: usize) {
-		for row in from..to.min(self.rows) {
-			self.grid[row] = self.blank_line();
+		if text_only {
+			for cell in &mut self.grid[row].cells[from..to] {
+				cell.ch = '\0';
+				cell.extra = None;
+				cell.width = Width::Narrow;
+				cell.link = 0;
+			}
+		} else {
+			let blank = self.blank();
+			self.grid[row].cells[from..to].fill(blank);
+		}
+		if to >= self.cols {
+			self.grid[row].wrapped = false;
 		}
 	}
 
-	/// ICH / insert mode: shifts the row right of the cursor by `n` blanks.
+	/// ED: erases whole rows `from..to` to the cursor's colors, dropping
+	fn erase_rows(&mut self, from: usize, to: usize) {
+		let to = to.min(self.rows);
+		self.clear_multicells_intersecting(from..to, 0..self.cols, true);
+		for row in from..to {
+			self.clear_selection_on_line(row);
+			self.grid[row] = self.erased_line();
+		}
+	}
+
+	/// Selective ED (`CSI ? … J`): erases the text of whole rows `from..to`,
+	fn erase_rows_text(&mut self, from: usize, to: usize) {
+		let to = to.min(self.rows);
+		self.clear_multicells_intersecting(from..to, 0..self.cols, true);
+		for row in from..to {
+			self.clear_selection_on_line(row);
+			let line = &mut self.grid[row];
+			for cell in &mut line.cells {
+				cell.ch = '\0';
+				cell.extra = None;
+				cell.width = Width::Narrow;
+				cell.link = 0;
+			}
+			line.wrapped = false;
+			line.prompt = Prompt::None;
+		}
+	}
+
+	/// ICH / insert mode: shifts the row right of the cursor by `n` cells
 	fn insert_blanks(&mut self, n: usize) {
-		let (row, col) = (self.cursor.row, self.cursor.col);
-		let n = n.min(self.cols - col);
+		let row = self.cursor.row;
+		let col = self.cursor_x();
+		let n = n.min(self.cols.saturating_sub(col));
+		if n == 0 {
+			return;
+		}
+		self.clear_selection_on_line(row);
+		self.clear_multicells_in(row, col, self.cols, true);
 		self.split_wide(row, col);
 		let blank = self.blank();
 		let cells = &mut self.grid[row].cells;
 		cells[col..].rotate_right(n);
 		cells[col..col + n].fill(blank);
-		if cells.last().is_some_and(|c| c.width == Width::Wide) {
-			let last = cells.len() - 1;
-			self.split_wide(row, last);
+		if cells.last().is_some_and(|cell| cell.width == Width::Wide) {
+			self.erase_wide_half(row, self.cols - 1);
 		}
 	}
 
-	/// DCH: deletes `n` cells at the cursor, pulling the rest left.
+	/// DCH: deletes `n` cells at the cursor, pulling the rest left and
+	/// erasing the freed cells in the cursor's colors
 	fn delete_chars(&mut self, n: usize) {
-		let (row, col) = (self.cursor.row, self.cursor.col);
-		let n = n.min(self.cols - col);
+		let row = self.cursor.row;
+		let col = self.cursor_x();
+		let n = n.min(self.cols.saturating_sub(col));
+		if n == 0 {
+			return;
+		}
+		self.clear_selection_on_line(row);
+		self.clear_multicells_in(row, col, self.cols, true);
 		self.split_wide(row, col);
 		self.split_wide(row, col + n - 1);
 		let blank = self.blank();
 		let cells = &mut self.grid[row].cells;
 		cells[col..].rotate_left(n);
-		let len = cells.len();
-		cells[len - n..].fill(blank);
+		cells[self.cols - n..].fill(blank);
+		// A wide character whose spacer was just erased must go with it.
+		let edge = self.cols - n;
+		if edge > 0 {
+			self.erase_wide_half(row, edge - 1);
+		}
+		self.grid[row].wrapped = false;
 	}
 
-	/// Saves the cursor state (DECSC).
+	/// Saves the cursor state (DECSC), per screen buffer.
 	const fn save_cursor(&mut self) {
 		self.saved[self.alt_screen() as usize] = Some(Saved {
-			cursor:   self.cursor,
-			origin:   self.modes.origin,
-			charsets: self.charsets,
-			shift:    self.shift,
+			cursor:        self.cursor,
+			origin:        self.modes.origin,
+			autowrap:      self.modes.autowrap,
+			reverse_video: self.modes.reverse_video,
+			shape:         self.cursor_shape,
+			shape_set:     self.cursor_shape_set,
+			blink:         self.modes.cursor_blink,
+			charsets:      self.charsets,
+			shift:         self.shift,
 		});
 	}
 
-	/// Restores the cursor state (DECRC); home with a default pen if none.
+	/// DECRC: restores the cursor state of this buffer; with nothing saved,
+	/// homes the cursor and clears origin mode, reverse video and the
 	fn restore_cursor(&mut self) {
 		let Some(saved) = self.saved[self.alt_screen() as usize] else {
-			self.cursor = Cursor::default();
+			self.cursor_position(1, 1);
 			self.modes.origin = false;
+			self.modes.reverse_video = false;
+			self.cursor_position(1, 1);
+			self.charsets = [Charset::Ascii; 2];
+			self.shift = 0;
 			return;
 		};
-		self.cursor = saved.cursor;
-		self.cursor.row = self.cursor.row.min(self.rows - 1);
-		self.cursor.col = self.cursor.col.min(self.cols - 1);
 		self.modes.origin = saved.origin;
+		self.modes.autowrap = saved.autowrap;
+		self.modes.reverse_video = saved.reverse_video;
+		self.cursor = saved.cursor;
+		self.cursor_shape = saved.shape;
+		self.cursor_shape_set = saved.shape_set;
+		self.modes.cursor_blink = saved.blink;
 		self.charsets = saved.charsets;
 		self.shift = saved.shift;
+		self.ensure_bounds(false, false);
 	}
 
-	/// Switches to the alternate screen, blanking it when `clear`.
-	fn enter_alt(&mut self, clear: bool) {
+	/// its colors and shape.
+	fn toggle_alt(&mut self, save_cursor: bool) {
 		if self.alt_screen() {
-			if clear {
-				self.grid = blank_grid(self.cols, self.rows);
+			let Some(main) = self.main_stash.take() else {
+				return;
+			};
+			self.grid = main;
+			if save_cursor {
+				self.restore_cursor();
 			}
-			return;
+		} else {
+			if save_cursor {
+				self.save_cursor();
+			}
+			let main = std::mem::replace(&mut self.grid, blank_grid(self.cols, self.rows));
+			self.main_stash = Some(main);
+			self.cursor_position(1, 1);
+			self.cursor_reset();
 		}
-		let main = std::mem::replace(&mut self.grid, blank_grid(self.cols, self.rows));
-		self.main_stash = Some(main);
+		self.active_link = 0;
 		self.offset = 0;
 		self.selection = None;
+		self.extra_cursors.clear();
+		self.graphics_switch_buffer();
 	}
 
-	/// Switches back to the main screen.
-	fn exit_alt(&mut self) {
-		if let Some(main) = self.main_stash.take() {
-			self.grid = main;
-			self.selection = None;
-		}
+	/// origin.
+	fn cursor_reset(&mut self) {
+		self.cursor = Cursor::default();
+		self.cursor_shape = CursorShape::Block;
+		self.cursor_shape_set = false;
+		self.modes.cursor_blink = true;
 	}
 
-	/// DECSTR: resets modes, pen, region and charsets, keeping the text.
+	/// pen, shape, region, tab stops, charsets, savepoints, key flags, the
+	/// color stack and the extra cursors are reset and the cursor is homed;
+	/// the text, the scrollback and the alternate screen stay.
 	fn soft_reset(&mut self) {
+		let (row, col, wrap_pending) = (self.cursor.row, self.cursor.col, self.cursor.wrap_pending);
+		self.reset_state(false);
+		self.cursor = Cursor::default();
+		self.cursor.row = row;
+		self.cursor.col = col;
+		self.cursor.wrap_pending = wrap_pending;
+	}
+
+	/// RIS: everything `soft_reset` does, plus the text of the active buffer,
+	/// the scrollback and the graphics are dropped and the alternate screen
+	/// is left.
+	fn full_reset(&mut self) {
+		if self.alt_screen() {
+			self.toggle_alt(true);
+		}
+		self.reset_state(true);
+	}
+
+	fn reset_state(&mut self, hard: bool) {
+		if hard {
+			self.grid = blank_grid(self.cols, self.rows);
+			self.clear_history();
+			self.graphics_reset(true);
+		}
 		self.modes = Modes::default();
-		self.cursor.pen = Pen::default();
-		self.cursor.wrap_pending = false;
-		self.top = 0;
-		self.bottom = self.rows - 1;
+		self.saved_modes = SavedModes::default();
+		self.active_link = 0;
+		self.palette.reset();
 		self.charsets = [Charset::Ascii; 2];
 		self.shift = 0;
+		self.top = 0;
+		self.bottom = self.rows - 1;
+		self.tabs = default_tabs(self.cols);
+		self.cursor_reset();
 		self.saved = [None, None];
-	}
-
-	/// RIS: resets everything except the scrollback.
-	fn full_reset(&mut self) {
-		let history = std::mem::take(&mut self.history);
-		let (pushed, parser) = (self.pushed, std::mem::take(&mut self.parser));
-		*self = Self::new(self.cols as u16, self.rows as u16);
-		self.history = history;
-		self.pushed = pushed;
-		self.parser = parser;
+		self.selection = None;
+		self.extra_cursors.clear();
+		self.extra_cursor_color = [ExtraCursorColor::None; 2];
+		self.key_flags = [KeyFlagStack::new(), KeyFlagStack::new()];
+		self.last_char = None;
+		self.title_stack.clear();
+		self.pointers[0].reset();
+		self.pointers[1].reset();
+		self.reset_extended_state(hard);
+		self.offset = 0;
+		self.cursor_position(1, 1);
 	}
 }
 
-/// Resizes `lines` to `cols`×`rows`, returning the cursor's new row and the
-/// rows cut from the top. Blank rows below the cursor are dropped first.
-fn fit_grid(
-	lines: &mut Vec<Line>,
-	cols: usize,
-	rows: usize,
-	cursor_row: usize,
-) -> (usize, Vec<Line>) {
+/// rows past the new height are dropped from the bottom, blank rows pad the
+/// bottom, and the caller clamps the cursors. Only the alternate screen is
+/// resized this way; the main screen is rewrapped with [`reflow::reflow`].
+fn fit_grid(lines: &mut Vec<Line>, cols: usize, rows: usize) -> Fitted {
 	for line in lines.iter_mut() {
 		line.fit(cols);
 	}
-	while lines.len() > rows
-		&& lines.len() - 1 > cursor_row
-		&& lines
-			.last()
-			.is_some_and(|l| l.cells.iter().all(Cell::is_default_blank))
-	{
-		lines.pop();
-	}
-	let cut = lines.len().saturating_sub(rows);
-	let removed = lines.drain(..cut).collect();
+	let content_before = reflow::content_rows(lines);
+	lines.truncate(rows);
 	lines.resize_with(rows, || Line::blank(cols, Color::Default));
-	(cursor_row.saturating_sub(cut).min(rows - 1), removed)
+	Fitted { content_before, content_after: content_before.min(rows) }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Fitted {
+	/// Rows holding content before the resize.
+	content_before: usize,
+	/// Rows holding content after the resize.
+	content_after:  usize,
 }
 
 /// `rows` blank lines of `cols` cells.
@@ -732,41 +1548,20 @@ fn default_tabs(cols: usize) -> Vec<bool> {
 	(0..cols).map(|col| col % 8 == 0 && col > 0).collect()
 }
 
-/// Maps a character through the DEC special graphics set.
-const fn line_drawing(c: char) -> char {
-	match c {
-		'`' => '◆',
-		'a' => '▒',
-		'f' => '°',
-		'g' => '±',
-		'j' => '┘',
-		'k' => '┐',
-		'l' => '┌',
-		'm' => '└',
-		'n' => '┼',
-		'o' => '⎺',
-		'p' => '⎻',
-		'q' => '─',
-		'r' => '⎼',
-		's' => '⎽',
-		't' => '├',
-		'u' => '┤',
-		'v' => '┴',
-		'w' => '┬',
-		'x' => '│',
-		'y' => '≤',
-		'z' => '≥',
-		'{' => 'π',
-		'|' => '≠',
-		'}' => '£',
-		'~' => '·',
-		_ => c,
-	}
+/// The tab stops for a `cols`-wide screen: the old stops that still fit, with
+fn resized_tabs(tabs: &[bool], cols: usize) -> Vec<bool> {
+	let mut new = default_tabs(cols);
+	new.iter_mut()
+		.zip(tabs)
+		.take(cols)
+		.for_each(|(stop, old)| *stop = *old);
+	new
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::cell::{Attrs, Underline};
 
 	/// A `cols`×`rows` screen fed `input`.
 	fn screen(cols: u16, rows: u16, input: &str) -> Screen {
@@ -790,6 +1585,16 @@ mod tests {
 		let s = screen(5, 4, "hello world");
 		assert_eq!(rows(&s), ["hello", " worl", "d", ""]);
 		assert_eq!(s.cursor(), Some((2, 1)));
+	}
+
+	#[test]
+	fn scrollback_text_joins_wrapped_rows_across_history() {
+		let mut s = screen(5, 2, "one  \r\nwrapped!\r\nlast");
+		// `one` scrolled into history; `wrapped!` spans two rows.
+		assert_eq!(s.scrollback_text(), "one\nwrapped!\nlast\n");
+		s.feed(b"\x1b[?1049h\x1b[Halt");
+		assert_eq!(s.scrollback_text(), "alt\n");
+		assert_eq!(Screen::new(5, 2).scrollback_text(), "");
 	}
 
 	#[test]
@@ -842,7 +1647,7 @@ mod tests {
 		let s = screen(4, 2, "\x1b[44m\x1b[2K");
 		let runs = s.runs(0);
 		assert_eq!(runs.len(), 1);
-		assert_eq!((runs[0].bg, runs[0].cols), (Color::Indexed(4), 4));
+		assert_eq!((runs[0].pen.bg, runs[0].cols), (Color::Indexed(4), 4));
 	}
 
 	#[test]
@@ -856,7 +1661,7 @@ mod tests {
 		let runs = s.runs(0);
 		let summary: Vec<_> = runs
 			.iter()
-			.map(|r| (r.text.as_str(), r.fg, r.bg, r.attrs))
+			.map(|r| (r.text.as_str(), r.pen.fg, r.pen.bg, r.pen.attrs))
 			.collect();
 		let bold_inverse = {
 			let mut a = Attrs::BOLD;
@@ -874,8 +1679,20 @@ mod tests {
 		assert_eq!((runs[2].col, runs[2].cols), (4, 1));
 		let s = screen(10, 1, "\x1b[1;3;4;9mA\x1b[22;23;24;29;39mB");
 		let runs = s.runs(0);
-		assert!(runs[0].attrs.contains(Attrs::BOLD) && runs[0].attrs.contains(Attrs::STRIKE));
-		assert!(runs[1].attrs.is_empty());
+		assert!(runs[0].pen.attrs.contains(Attrs::BOLD) && runs[0].pen.attrs.contains(Attrs::STRIKE));
+		assert_eq!(runs[0].pen.underline, Underline::Straight);
+		assert!(runs[1].pen.attrs.is_empty());
+		assert_eq!(runs[1].pen.underline, Underline::None);
+		let s = screen(10, 1, "\x1b[4:3;58:2::1:2:3mA\x1b[4:0;59mB");
+		let runs = s.runs(0);
+		assert_eq!(
+			(runs[0].pen.underline, runs[0].pen.underline_color),
+			(Underline::Curly, Color::Rgb(1, 2, 3))
+		);
+		assert_eq!(
+			(runs[1].pen.underline, runs[1].pen.underline_color),
+			(Underline::None, Color::Default)
+		);
 	}
 
 	#[test]
@@ -902,7 +1719,7 @@ mod tests {
 		assert_eq!(s.history_len(), 0);
 		s.feed(b"\x1b[?1049l");
 		assert!(!s.alt_screen());
-		assert_eq!(rows(&s), ["main", "$", ""]);
+		assert_eq!(rows(&s), ["main", "$ ", ""], "printed spaces are text, unlike erased cells");
 		assert_eq!(s.cursor(), Some((1, 2)));
 	}
 
@@ -927,14 +1744,26 @@ mod tests {
 	}
 
 	#[test]
-	fn scrollback_is_capped() {
-		let mut s = Screen::new(8, 2);
-		for i in 0..SCROLLBACK + 50 {
+	fn scrollback_is_capped_by_the_config() {
+		let config = Config { scrollback_lines: 50, ..Config::default() };
+		let mut s = Screen::with_config(8, 2, config);
+		for i in 0..100 {
 			s.feed(format!("{i}\r\n").as_bytes());
 		}
-		assert_eq!(s.history_len(), SCROLLBACK);
+		assert_eq!(s.history_len(), 50);
 		s.scroll_display(i32::MAX);
 		assert_eq!(text(&s, 0), "49");
+	}
+
+	#[test]
+	fn scrollback_keeps_at_least_the_screen_height() {
+		// kitty sizes its history buffer as MAX(scrollback_lines, lines).
+		let config = Config { scrollback_lines: 0, ..Config::default() };
+		let mut s = Screen::with_config(4, 3, config);
+		for i in 0..10 {
+			s.feed(format!("{i}\r\n").as_bytes());
+		}
+		assert_eq!(s.history_len(), 3);
 	}
 
 	#[test]
@@ -1020,7 +1849,7 @@ mod tests {
 		assert_eq!(s.cursor(), None);
 		s.feed(b"\x1b[?1l\x1b[?2004l\x1b[?25h\x1b[2;3H\x1b[6n\x1b[c");
 		assert!(!s.app_cursor() && !s.bracketed_paste());
-		assert_eq!(s.take_replies(), b"\x1b[2;3R\x1b[?62;22c");
+		assert_eq!(s.take_replies(), b"\x1b[2;3R\x1b[?62;52;c", "DA1 advertises the clipboard");
 		s.feed(b"\x1b]2;kraken \xe2\x9c\x93\x07");
 		assert_eq!(s.title(), "kraken ✓");
 		s.feed(b"\x1b]0;shell\x1b\\");

@@ -1,0 +1,3 @@
+# Kraken staged at the `dialog-remote` view.
+view dialog-remote
+shot dialog-remote

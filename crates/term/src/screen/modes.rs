@@ -1,0 +1,316 @@
+//! ANSI and DEC private modes.
+
+use super::{CursorShape, Screen};
+use crate::{
+	graphics::CellSize,
+	mouse::{MouseEncoding, MouseTracking},
+};
+
+impl Screen {
+	/// Which mouse events the program wants reported (?1000/?1002/?1003).
+	pub(crate) const fn mouse_tracking(&self) -> MouseTracking {
+		self.modes.mouse_tracking
+	}
+
+	/// How mouse events are encoded (?1005/?1006/?1015/?1016).
+	pub(crate) const fn mouse_encoding(&self) -> MouseEncoding {
+		self.modes.mouse_encoding
+	}
+
+	/// Whether the program wants mouse events at all; while it does, the
+	/// embedder sends mouse input to [`crate::Terminal`] instead of selecting
+	/// (kitty lets shift override this).
+	#[must_use]
+	pub const fn mouse_reporting(&self) -> bool {
+		!matches!(self.modes.mouse_tracking, MouseTracking::Off)
+	}
+
+	/// Whether focus changes are reported (?1004).
+	#[must_use]
+	pub const fn focus_events(&self) -> bool {
+		self.modes.focus_events
+	}
+
+	/// The kitty keyboard protocol flags in force on the active screen.
+	#[must_use]
+	pub fn key_flags(&self) -> u8 {
+		self.key_flags[usize::from(self.alt_screen())].current()
+	}
+
+	/// Whether a synchronized update is in progress (?2026 / BSU): the
+	/// renderer should keep showing the previous frame.
+	#[must_use]
+	pub const fn synchronized(&self) -> bool {
+		self.modes.synchronized
+	}
+
+	/// Whether pastes are announced as MIME lists (?5522).
+	#[must_use]
+	pub const fn paste_events(&self) -> bool {
+		self.modes.paste_events
+	}
+
+	/// Whether size changes are reported in band (?2048).
+	#[must_use]
+	pub const fn inband_resize(&self) -> bool {
+		self.modes.inband_resize
+	}
+
+	/// Whether color scheme changes are reported (?2031).
+	#[must_use]
+	pub const fn color_scheme_reports(&self) -> bool {
+		self.modes.color_scheme
+	}
+
+	/// Whether window visibility changes are reported (?2033).
+	#[must_use]
+	pub const fn visibility_reports(&self) -> bool {
+		self.modes.visibility
+	}
+
+	/// Whether the whole screen is in reverse video (DECSCNM).
+	#[must_use]
+	pub const fn reverse_video(&self) -> bool {
+		self.modes.reverse_video
+	}
+
+	/// The cursor shape (DECSCUSR).
+	#[must_use]
+	pub const fn cursor_shape(&self) -> CursorShape {
+		self.cursor_shape
+	}
+
+	/// Whether the cursor blinks (DECSCUSR, ?12).
+	#[must_use]
+	pub const fn cursor_blink(&self) -> bool {
+		self.modes.cursor_blink
+	}
+
+	/// The cell size in pixels, used by size reports and graphics.
+	#[must_use]
+	pub const fn cell_size(&self) -> CellSize {
+		self.cell_px
+	}
+
+	/// Sets the cell size in pixels (the renderer's font metrics).
+	///
+	/// The graphics placements are laid out in cells, so a change relayouts
+	/// [`Screen::layers`].
+	pub fn set_cell_size(&mut self, size: CellSize) {
+		self.cell_px = size;
+		self.graphics_rescale(size);
+	}
+
+	/// Whether ctrl+c/ctrl+z reach the program as keys instead of signals
+	/// (?19997).
+	#[must_use]
+	pub const fn termios_signals(&self) -> bool {
+		self.modes.termios_signals
+	}
+
+	/// Whether the window is visible, as the embedder last reported it (?2033
+	/// / DSR `? 998 n`). Unknown counts as visible, as in kitty.
+	#[must_use]
+	pub const fn visibility(&self) -> bool {
+		!matches!(self.visibility, super::Visibility::Hidden)
+	}
+
+	/// Records a visibility change (`Terminal::set_visible`); the report goes
+	/// out only while ?2033 is on (`send_visibility_report`).
+	pub(crate) fn set_visibility(&mut self, visible: bool) {
+		self.visibility = if visible {
+			super::Visibility::Visible
+		} else {
+			super::Visibility::Hidden
+		};
+		if self.modes.visibility {
+			self.report_visibility();
+		}
+	}
+
+	/// The in-band resize report for the current size, or nothing while
+	/// ?2048 is off (`notify_child_of_resize`).
+	#[must_use]
+	pub fn inband_resize_report(&self) -> Vec<u8> {
+		if !self.modes.inband_resize {
+			return Vec::new();
+		}
+		format!("\x1b[48;{};{};{};{}t", self.rows, self.cols, self.cell_px.height, self.cell_px.width)
+			.into_bytes()
+	}
+
+	/// Appends the in-band resize report to the pending replies (the embedder
+	/// calls this from `Terminal::resize`).
+	pub(crate) fn send_inband_resize(&mut self) {
+		let report = self.inband_resize_report();
+		self.replies.extend_from_slice(&report);
+	}
+
+	/// Ends a synchronized update, e.g. when the embedder's timeout expires
+	/// (?2026 / BSU).
+	pub(crate) const fn clear_synchronized(&mut self) {
+		self.modes.synchronized = false;
+	}
+
+	pub(super) fn set_private_mode(&mut self, mode: u32, on: bool) {
+		match mode {
+			1 => self.modes.app_cursor = on,
+			3 => {
+				self.modes.columns_132 = on;
+				if on {
+					// Setting DECCOLM erases the screen and homes the cursor.
+					self.erase_display(2, false);
+					self.cursor_position(1, 1);
+				}
+			},
+			5 => self.modes.reverse_video = on,
+			6 => {
+				self.modes.origin = on;
+				// `vttest` requires DECOM to home the cursor.
+				self.cursor_position(1, 1);
+			},
+			7 => self.modes.autowrap = on,
+			8 => self.modes.auto_repeat = on,
+			12 => self.modes.cursor_blink = on,
+			25 => self.modes.show_cursor = on,
+			47 | 1047 => {
+				if on != self.alt_screen() {
+					self.toggle_alt(false);
+				}
+			},
+			1048 if on => self.save_cursor(),
+			1048 => self.restore_cursor(),
+			1049 => {
+				if on != self.alt_screen() {
+					self.toggle_alt(true);
+				}
+			},
+			1000 => {
+				self.modes.mouse_tracking = if on {
+					MouseTracking::Normal
+				} else {
+					MouseTracking::Off
+				};
+			},
+			1002 => {
+				self.modes.mouse_tracking = if on {
+					MouseTracking::Button
+				} else {
+					MouseTracking::Off
+				};
+			},
+			1003 => {
+				self.modes.mouse_tracking = if on {
+					MouseTracking::Any
+				} else {
+					MouseTracking::Off
+				};
+			},
+			1004 => self.modes.focus_events = on,
+			1005 => {
+				self.modes.mouse_encoding = if on {
+					MouseEncoding::Utf8
+				} else {
+					MouseEncoding::Legacy
+				};
+			},
+			1006 => {
+				self.modes.mouse_encoding = if on {
+					MouseEncoding::Sgr
+				} else {
+					MouseEncoding::Legacy
+				};
+			},
+			1015 => {
+				self.modes.mouse_encoding = if on {
+					MouseEncoding::Urxvt
+				} else {
+					MouseEncoding::Legacy
+				};
+			},
+			1016 => {
+				self.modes.mouse_encoding = if on {
+					MouseEncoding::SgrPixel
+				} else {
+					MouseEncoding::Legacy
+				};
+			},
+			2004 => self.modes.bracketed_paste = on,
+			2026 => self.modes.synchronized = on,
+			2031 => self.modes.color_scheme = on,
+			2033 => {
+				self.modes.visibility = on;
+				if on {
+					self.report_visibility();
+				}
+			},
+			2048 => {
+				self.modes.inband_resize = on;
+				if on {
+					self.send_inband_resize();
+				}
+			},
+			5522 => self.modes.paste_events = on,
+			19997 => self.modes.termios_signals = on,
+			// DECSCLM (?4), DECNRCM (?42) and application escape mode
+			// (?7727) are ignored, as in kitty.
+			_ => {},
+		}
+	}
+
+	/// SM / RM for one ANSI mode: only IRM (4) and LNM (20) are known.
+	pub(super) const fn set_ansi_mode(&mut self, mode: u32, on: bool) {
+		match mode {
+			4 => self.modes.insert = on,
+			20 => self.modes.newline = on,
+			_ => {},
+		}
+	}
+
+	pub(super) const fn save_mode(&mut self, mode: u32) {
+		self.copy_mode(mode, false);
+	}
+
+	pub(super) const fn restore_mode(&mut self, mode: u32) {
+		self.copy_mode(mode, true);
+	}
+
+	/// therefore not saved.
+	const fn copy_mode(&mut self, mode: u32, to_modes: bool) {
+		macro_rules! copy {
+			($field:ident) => {
+				if to_modes {
+					self.modes.$field = self.saved_modes.$field;
+				} else {
+					self.saved_modes.$field = self.modes.$field;
+				}
+			};
+		}
+		match mode {
+			1 => copy!(app_cursor),
+			5 => copy!(reverse_video),
+			7 => copy!(autowrap),
+			8 => copy!(auto_repeat),
+			25 => copy!(show_cursor),
+			1000 | 1002 | 1003 => copy!(mouse_tracking),
+			1004 => copy!(focus_events),
+			1005 | 1006 | 1015 => copy!(mouse_encoding),
+			2004 => copy!(bracketed_paste),
+			2031 => copy!(color_scheme),
+			2033 => copy!(visibility),
+			2048 => copy!(inband_resize),
+			5522 => copy!(paste_events),
+			_ => {},
+		}
+	}
+
+	pub(super) const fn save_modes(&mut self) {
+		self.saved_modes = self.modes.saved();
+	}
+
+	/// The no-parameter XTRESTORE (`CSI ? r`): every mode the no-parameter
+	pub(super) const fn restore_modes(&mut self) {
+		let saved = self.saved_modes;
+		self.modes.apply_saved(&saved);
+	}
+}

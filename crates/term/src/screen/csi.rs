@@ -1,0 +1,1120 @@
+//! dispatch and the screen operations it calls.
+
+use super::{
+	Screen,
+	sgr::{apply_sgr, apply_sgr_groups},
+};
+use crate::{
+	cell::{Cell, Prompt},
+	events::Event,
+	parser::{Csi, Params},
+};
+
+impl Screen {
+	/// A C0 control byte (`execute`).
+	pub(super) fn control(&mut self, byte: u8) {
+		match byte {
+			0x07 => self.events.push(Event::Bell),
+			0x08 => self.cursor_back(1, true),
+			0x09 => self.control_tab(),
+			0x0a..=0x0c => self.linefeed(),
+			0x0d => {
+				self.cursor.col = 0;
+				self.cursor.wrap_pending = false;
+			},
+			0x0e => self.shift = 1,
+			0x0f => self.shift = 0,
+			_ => {},
+		}
+	}
+
+	pub(super) fn esc_dispatch(&mut self, intermediates: &[u8], byte: u8) {
+		match (intermediates, byte) {
+			([], b'7') => self.save_cursor(),
+			([], b'8') => self.restore_cursor(),
+			// IND: down one row, no carriage return and no LNM handling.
+			([], b'D') => self.index(),
+			// NEL: CR + LF.
+			([], b'E') => {
+				self.cursor.col = 0;
+				self.linefeed();
+			},
+			// HTS.
+			([], b'H') => self.set_tab_stop(),
+			// RI.
+			([], b'M') => self.reverse_index(),
+			// RIS.
+			([], b'c') => self.full_reset(),
+			// DECALN.
+			([b'#'], b'8') => self.alignment_test(),
+			// SCS: only `A`, `B`, `0`, `U` and `V` are known.
+			([set @ (b'(' | b')')], designation @ (b'A' | b'B' | b'0' | b'U' | b'V')) => {
+				self.designate_charset(usize::from(*set == b')'), designation);
+			},
+			// DECKPAM / DECKPNM are the GUI's (kitty ignores them here), and
+			// `ESC % @` / `ESC % G` / `ESC SP F` / `ESC SP G` are ignored.
+			_ => {},
+		}
+	}
+
+	fn one(csi: &Csi<'_>) -> Option<u32> {
+		(csi.params.len() <= 1).then(|| csi.params.get(0))
+	}
+
+	/// sequence had too many parameters.
+	fn count(csi: &Csi<'_>) -> Option<usize> {
+		Self::one(csi).map(|n| if n == 0 { 1 } else { n as usize })
+	}
+
+	/// The count of a handler whose *default* is one but which passes an
+	/// many parameters.
+	fn count_or_default(csi: &Csi<'_>) -> Option<usize> {
+		if csi.params.is_empty() {
+			return Some(1);
+		}
+		Self::one(csi).map(|n| n as usize)
+	}
+
+	pub(super) fn csi_dispatch(&mut self, csi: &Csi<'_>) {
+		const REP_MAX: u32 = 65_535;
+		let params = csi.params;
+		match (csi.leader, csi.intermediates, csi.final_byte) {
+			// Insert characters.
+			(None, [], b'@') => {
+				if let Some(n) = Self::count(csi) {
+					self.insert_blanks(n);
+				}
+			},
+			(None, [], b'b') => {
+				if let Some(n) = Self::count(csi) {
+					self.repeat(n.min(REP_MAX as usize));
+				}
+			},
+			// CUU.
+			(None, [], b'A') => {
+				if let Some(n) = Self::one(csi) {
+					self.cursor_vertical(n as usize, true, false);
+				}
+			},
+			// CUD / VPR.
+			(None, [], b'B' | b'e') => {
+				if let Some(n) = Self::one(csi) {
+					self.cursor_vertical(n as usize, false, false);
+				}
+			},
+			// CUF / HPR.
+			(None, [], b'C' | b'a') => {
+				if let Some(n) = Self::one(csi) {
+					self.cursor_forward(n as usize);
+				}
+			},
+			// CUB.
+			(None, [], b'D') => {
+				if let Some(n) = Self::one(csi) {
+					self.cursor_back(n as usize, false);
+				}
+			},
+			// CNL: down and to column 0.
+			(None, [], b'E') => {
+				if let Some(n) = Self::one(csi) {
+					self.cursor_vertical(n as usize, false, true);
+				}
+			},
+			// CPL: up and to column 0.
+			(None, [], b'F') => {
+				if let Some(n) = Self::one(csi) {
+					self.cursor_vertical(n as usize, true, true);
+				}
+			},
+			// CHA / HPA.
+			(None, [], b'G' | b'`') => {
+				if let Some(n) = Self::one(csi) {
+					self.cursor_to_column(n as usize);
+				}
+			},
+			// VPA.
+			(None, [], b'd') => {
+				if let Some(n) = Self::one(csi) {
+					self.cursor_to_line(n as usize);
+				}
+			},
+			// CUP / HVP.
+			(None, [], b'H' | b'f') => {
+				if params.len() <= 2 {
+					self.cursor_position(params.get(0) as usize, params.get(1) as usize);
+				}
+			},
+			// CHT.
+			(None, [], b'I') => {
+				if let Some(n) = Self::one(csi) {
+					for _ in 0..n.max(1) {
+						self.tab();
+					}
+				}
+			},
+			// CBT.
+			(None, [], b'Z') => {
+				if let Some(n) = Self::one(csi) {
+					self.back_tab(n as usize);
+				}
+			},
+			// ED.
+			(None, [], b'J') => {
+				if let Some(n) = Self::one(csi) {
+					self.erase_display(n, false);
+				}
+			},
+			// Selective ED.
+			(Some(b'?'), [], b'J') => {
+				if let Some(n) = Self::one(csi) {
+					self.erase_display(n, true);
+				}
+			},
+			// EL.
+			(None, [], b'K') => {
+				if let Some(n) = Self::one(csi) {
+					self.erase_line(n, false);
+				}
+			},
+			// Selective EL.
+			(Some(b'?'), [], b'K') => {
+				if let Some(n) = Self::one(csi) {
+					self.erase_line(n, true);
+				}
+			},
+			// IL / DL.
+			(None, [], b'L') => {
+				if let Some(n) = Self::count(csi) {
+					self.insert_lines(n);
+				}
+			},
+			(None, [], b'M') => {
+				if let Some(n) = Self::count(csi) {
+					self.delete_lines(n);
+				}
+			},
+			// DCH.
+			(None, [], b'P') => {
+				if let Some(n) = Self::count(csi) {
+					self.delete_chars(n);
+				}
+			},
+			// XTPUSHCOLORS / XTPOPCOLORS / XTREPORTCOLORS.
+			(None, [b'#'], b'P') => {
+				if let Some(n) = Self::one(csi) {
+					self.push_colors(n);
+				}
+			},
+			(None, [b'#'], b'Q') => {
+				if let Some(n) = Self::one(csi) {
+					self.pop_colors(n);
+				}
+			},
+			(None, [b'#'], b'R') => self.report_colors(),
+			// ECH.
+			(None, [], b'X') => {
+				if let Some(n) = Self::count(csi) {
+					let x = self.cursor_x();
+					let end = x.saturating_add(n);
+					self.erase(self.cursor.row, x, end, false);
+				}
+			},
+			// DA1 / DA2.
+			(None, [], b'c') => {
+				if let Some(n) = Self::one(csi) {
+					self.report_device_attributes(n, csi.leader);
+				}
+			},
+			(Some(b'>'), [], b'c') => {
+				if let Some(n) = Self::one(csi) {
+					self.report_device_attributes(n, csi.leader);
+				}
+			},
+			// TBC.
+			(None, [], b'g') => {
+				if let Some(n) = Self::one(csi) {
+					self.clear_tab_stop(n);
+				}
+			},
+			// SM / RM (ANSI) and DECSET / DECRST.
+			(None, [], b'h' | b'l') => {
+				let on = csi.final_byte == b'h';
+				for param in params.iter() {
+					self.set_ansi_mode(param[0], on);
+				}
+			},
+			(Some(b'?'), [], b'h' | b'l') => {
+				let on = csi.final_byte == b'h';
+				for param in params.iter() {
+					self.set_private_mode(param[0], on);
+				}
+			},
+			// SGR.
+			(None, [], b'm') => apply_sgr(&mut self.cursor.pen, params),
+			// modifyOtherKeys: kitty only warns about it.
+			(Some(b'>'), [], b'm') => {},
+			// DSR.
+			(None, [], b'n') => {
+				if let Some(n) = Self::one(csi) {
+					self.report_device_status(n, false);
+				}
+			},
+			(Some(b'?'), [], b'n') => {
+				if let Some(n) = Self::one(csi) {
+					self.report_device_status(n, true);
+				}
+			},
+			// DECSTR and DECRQM.
+			(None, [b'!'], b'p') => {
+				if params.is_empty() {
+					self.soft_reset();
+				}
+			},
+			(None, [b'$'], b'p') => {
+				if let Some(n) = Self::one(csi) {
+					self.report_mode_status(n, false);
+				}
+			},
+			(Some(b'?'), [b'$'], b'p') => {
+				if let Some(n) = Self::one(csi) {
+					self.report_mode_status(n, true);
+				}
+			},
+			// DECSCUSR: `CSI SP q` is the same as `CSI 1 SP q`.
+			(None, [b' '], b'q') => {
+				if let Some(n) = Self::count_or_default(csi) {
+					self.set_cursor_shape(n as u32);
+				}
+			},
+			// Multiple cursors and XTVERSION.
+			(Some(b'>'), [b' '], b'q') => self.multi_cursor(params),
+			(Some(b'>'), [], b'q') => {
+				if let Some(n) = Self::one(csi) {
+					self.report_version(n);
+				}
+			},
+			// DECSTBM, DECCARA and XTRESTORE.
+			(None, [], b'r') => {
+				if params.len() <= 2 {
+					self.set_region(params.get(0), params.get(1));
+				}
+			},
+			(None, [b'$'], b'r') => self.deccara(params),
+			(Some(b'?'), [], b'r') => {
+				if params.is_empty() {
+					self.restore_modes();
+				} else {
+					for param in params.iter() {
+						self.restore_mode(param[0]);
+					}
+				}
+			},
+			// SCOSC and XTSAVE.
+			(None, [], b's') => {
+				if params.is_empty() {
+					self.save_cursor();
+				}
+			},
+			(Some(b'?'), [], b's') => {
+				if params.is_empty() {
+					self.save_modes();
+				} else {
+					for param in params.iter() {
+						self.save_mode(param[0]);
+					}
+				}
+			},
+			// Window manipulation.
+			(None, [], b't') => self.window_manipulation(csi),
+			// SCORC and the keyboard protocol.
+			(None, [], b'u') => {
+				if params.is_empty() {
+					self.restore_cursor();
+				}
+			},
+			(Some(b'?'), [], b'u') => self.report_key_flags(),
+			// `CSI = flags ; mode u`: the mode defaults to 1 (replace).
+			(Some(b'='), [], b'u') => {
+				if params.len() <= 2 {
+					let mode = if params.len() > 1 { params.get(1) } else { 1 };
+					self.set_key_flags(params.get(0), mode);
+				}
+			},
+			(Some(b'>'), [], b'u') => {
+				if let Some(n) = Self::one(csi) {
+					self.push_key_flags(n);
+				}
+			},
+			// `CSI < u` pops one entry by default.
+			(Some(b'<'), [], b'u') => {
+				if let Some(n) = Self::count_or_default(csi) {
+					self.pop_key_flags(n as u32);
+				}
+			},
+			// SU, SD and unscroll: a missing count means one.
+			(None, [], b'S') => {
+				if let Some(n) = Self::count_or_default(csi) {
+					self.scroll_up(n);
+				}
+			},
+			(None, [], b'T') => {
+				if let Some(n) = Self::count_or_default(csi) {
+					self.scroll_down(n);
+				}
+			},
+			(None, [b'+'], b'T') => {
+				if let Some(n) = Self::count_or_default(csi) {
+					self.unscroll(n);
+				}
+			},
+			// DECST8C: reset the tab stops.
+			(Some(b'?'), [], b'W') => {
+				if params.len() == 1 && params.get(0) == 5 {
+					self.reset_tab_stops();
+				}
+			},
+			// DECSACE.
+			(None, [b'*'], b'x') => {
+				if let Some(n) = Self::one(csi) {
+					self.modes.decsace = n == 2;
+				}
+			},
+			_ => {},
+		}
+	}
+
+	const fn set_cursor_shape(&mut self, mode: u32) {
+		if mode == 0 {
+			self.cursor_shape_set = false;
+			self.modes.cursor_blink = true;
+			return;
+		}
+		self.modes.cursor_blink = mode % 2 == 1;
+		self.cursor_shape_set = true;
+		self.cursor_shape = match mode {
+			1 | 2 => super::CursorShape::Block,
+			3 | 4 => super::CursorShape::Underline,
+			5 | 6 => super::CursorShape::Beam,
+			_ => {
+				self.cursor_shape_set = false;
+				return;
+			},
+		};
+	}
+
+	fn window_manipulation(&mut self, csi: &Csi<'_>) {
+		let params = csi.params;
+		if params.is_empty() {
+			return;
+		}
+		// `CSI 22;0;0 t` (weechat, ncurses) is treated as `CSI 22;0 t`.
+		let len = if params.len() == 3 && params.get(2) == 0 {
+			2
+		} else {
+			params.len()
+		};
+		if len > 2 {
+			return;
+		}
+		match params.get(0) {
+			14 | 16 | 18 => self.report_size(params.get(0), params.get(1)),
+			22 | 23 => self.manipulate_title_stack(params.get(0), params.get(1)),
+			_ => {},
+		}
+	}
+
+	pub(super) fn erase_display(&mut self, how: u32, private: bool) {
+		let how = if how == 22 {
+			self.move_into_scrollback();
+			2
+		} else {
+			how
+		};
+		let (from, to) = match how {
+			0 => (self.cursor.row + 1, self.rows),
+			1 => (0, self.cursor.row),
+			2 | 3 => (0, self.rows),
+			_ => return,
+		};
+		if how >= 2 {
+			self.extra_cursors.clear();
+			self.graphics_clear(how == 3);
+		}
+		if to > from {
+			if private {
+				self.erase_rows_text(from, to);
+			} else {
+				self.erase_rows(from, to);
+			}
+		}
+		if how < 2 {
+			self.erase_line(how, private);
+		}
+		if how == 1 {
+			// kitty also drops the shell-integration mark of the cursor row.
+			self.grid[self.cursor.row].prompt = Prompt::None;
+		}
+		if how == 3 && !self.alt_screen() {
+			self.clear_history();
+		}
+	}
+
+	/// ED 22: copies the screen into the scrollback first
+	/// it.
+	fn move_into_scrollback(&mut self) {
+		if self.alt_screen() || self.top != 0 || self.bottom + 1 != self.rows {
+			return;
+		}
+		let mut n = self.rows;
+		while n > 0 && self.grid[n - 1].cells.iter().all(Cell::is_blank) {
+			n -= 1;
+		}
+		while n > 0 {
+			self.index_up(0, n - 1, 1, true);
+			n -= 1;
+		}
+	}
+
+	fn erase_line(&mut self, how: u32, private: bool) {
+		let x = self.cursor_x();
+		let (start, len) = match how {
+			0 => (x, self.cols.saturating_sub(x)),
+			1 => (0, x + 1),
+			2 => (0, self.cols),
+			_ => return,
+		};
+		if len > 0 {
+			let row = self.cursor.row;
+			self.erase(row, start, start + len, private);
+		}
+	}
+
+	/// the scroll region and returns the carriage.
+	fn insert_lines(&mut self, count: usize) {
+		let row = self.cursor.row;
+		if row < self.top || row > self.bottom {
+			return;
+		}
+		let count = count.max(1).min(self.bottom + 1 - row);
+		self.clear_multicells_intersecting(row..self.bottom + 1, 0..self.cols, true);
+		self.grid[row..=self.bottom].rotate_right(count);
+		for r in row..row + count {
+			self.grid[r] = self.default_line();
+		}
+		self.clear_selection();
+		self.cursor.col = 0;
+		self.cursor.wrap_pending = false;
+	}
+
+	/// the scroll region and returns the carriage.
+	fn delete_lines(&mut self, count: usize) {
+		let row = self.cursor.row;
+		if row < self.top || row > self.bottom {
+			return;
+		}
+		let count = count.max(1).min(self.bottom + 1 - row);
+		self.clear_multicells_intersecting(row..self.bottom + 1, 0..self.cols, true);
+		self.grid[row..=self.bottom].rotate_left(count);
+		for r in self.bottom + 1 - count..=self.bottom {
+			self.grid[r] = self.default_line();
+		}
+		self.clear_selection();
+		self.cursor.col = 0;
+		self.cursor.wrap_pending = false;
+	}
+
+	fn set_region(&mut self, top: u32, bottom: u32) {
+		let top = if top == 0 { 1 } else { top as usize }.min(self.rows);
+		let bottom = if bottom == 0 {
+			self.rows
+		} else {
+			bottom as usize
+		}
+		.min(self.rows);
+		if bottom > top {
+			self.top = top - 1;
+			self.bottom = bottom - 1;
+			self.cursor_position(1, 1);
+		}
+	}
+
+	/// and homes the cursor.
+	fn alignment_test(&mut self) {
+		self.top = 0;
+		self.bottom = self.rows - 1;
+		self.cursor_position(1, 1);
+		self.clear_multicells_intersecting(0..self.rows, 0..self.cols, false);
+		for line in &mut self.grid {
+			line.cells.fill(Cell { ch: 'E', ..Cell::default() });
+			line.wrapped = false;
+			line.prompt = Prompt::None;
+		}
+	}
+
+	/// region): applies SGR parameters to a rectangle of cells when DECSACE
+	/// says so, and to the stream between the corners otherwise. Missing
+	/// corners default to the whole screen and, in origin mode, the rows are
+	/// offset by the top margin.
+	fn deccara(&mut self, params: &Params) {
+		// `(row, first column, last column)` for every row the operation
+		// touches, so the loop below is the same for both modes.
+		let top = self.region_coordinate(params.get(0), self.rows, true);
+		let bottom = self.region_coordinate(params.get(2), self.rows, true);
+		let left = self.region_coordinate(params.get(1), self.cols, false);
+		let right = self.region_coordinate(params.get(3), self.cols, false);
+		if top > bottom || left > right || top >= self.rows {
+			return;
+		}
+		let sgr: Vec<&[u32]> = params.iter().skip(4).collect();
+		let rows: Vec<(usize, usize, usize)> = if self.modes.decsace {
+			// A strict rectangle: the same columns on every row.
+			(top..=bottom.min(self.rows - 1))
+				.map(|row| (row, left, right))
+				.collect()
+		} else if top == bottom {
+			vec![(top, left, right)]
+		} else {
+			let mut spans = vec![(top, left, self.cols - 1)];
+			spans.extend((top + 1..bottom).map(|row| (row, 0, self.cols - 1)));
+			spans.push((bottom.min(self.rows - 1), 0, right));
+			spans
+		};
+		for (row, from, to) in rows {
+			if from > to {
+				continue;
+			}
+			let to = to.min(self.cols - 1);
+			for cell in &mut self.grid[row].cells[from..=to] {
+				apply_sgr_groups(&mut cell.pen, sgr.iter().copied());
+			}
+		}
+	}
+
+	/// One 1-based DECCARA corner, defaulted and clamped to the grid;
+	/// vertical corners are offset by the top margin in origin mode.
+	fn region_coordinate(&self, value: u32, limit: usize, vertical: bool) -> usize {
+		let mut value = if value == 0 { limit } else { value as usize };
+		if vertical && self.modes.origin {
+			value += self.top;
+		}
+		value.saturating_sub(1).min(limit - 1)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{
+		Screen,
+		cell::{Attrs, Color, Pen, Underline, Width},
+	};
+
+	/// A `cols`×`rows` screen fed `input`.
+	fn screen(cols: u16, rows: u16, input: &str) -> Screen {
+		let mut screen = Screen::new(cols, rows);
+		screen.feed(input.as_bytes());
+		screen
+	}
+
+	/// nothing was printed into read as spaces and trailing ones are dropped,
+	/// whatever their colors.
+	fn text(screen: &Screen, row: u16) -> String {
+		let line = &screen.grid[usize::from(row)];
+		let end = line
+			.cells
+			.iter()
+			.rposition(|cell| cell.ch != '\0' || cell.extra.is_some() || cell.width == Width::Spacer)
+			.map_or(0, |last| last + 1);
+		let mut out = String::new();
+		for cell in &line.cells[..end] {
+			cell.push_text(&mut out);
+		}
+		out
+	}
+
+	/// Every visible row as text.
+	fn rows(screen: &Screen) -> Vec<String> {
+		(0..screen.rows()).map(|row| text(screen, row)).collect()
+	}
+
+	/// The wrap flags of every visible row.
+	fn wrapped(screen: &Screen) -> Vec<bool> {
+		(0..screen.rows())
+			.map(|row| screen.grid[usize::from(row)].wrapped)
+			.collect()
+	}
+
+	/// Visible row `row` (honouring the scroll offset) as the renderer sees
+	/// it, for rows that came out of the scrollback.
+	fn visible_text(screen: &Screen, row: u16) -> String {
+		screen.runs(row).into_iter().map(|run| run.text).collect()
+	}
+
+	#[test]
+	fn c0_controls() {
+		// BS moves to column 1, so `c` overwrites `b` and `X` overwrites `a`;
+		// VT is a linefeed that keeps the column.
+		let s = screen(10, 3, "ab\x08c\rX\nde\x0bf");
+		assert_eq!(rows(&s), ["Xc", " de", "   f"]);
+		// LNM (mode 20): LF also returns the carriage.
+		let s = screen(10, 3, "\x1b[20hax\r\nb");
+		assert_eq!(rows(&s), ["ax", "b", ""]);
+		// Without LNM the column survives the linefeed.
+		let s = screen(10, 3, "\x1b[20lax\nyb");
+		assert_eq!(rows(&s), ["ax", "  yb", ""]);
+		let mut s = screen(10, 1, "\x07");
+		assert_eq!(s.take_events(), [Event::Bell]);
+	}
+
+	#[test]
+	fn bell_is_reported() {
+		let mut s = screen(4, 2, "\x07\x07");
+		assert_eq!(s.take_events().len(), 2);
+		assert_eq!(s.take_events(), []);
+	}
+
+	#[test]
+	fn cursor_movement_matches_kitty() {
+		let mut s = screen(5, 5, &"12345".repeat(5));
+		assert_eq!(s.cursor(), Some((4, 4)));
+		s.feed(b"\x1b[2A");
+		assert_eq!(s.cursor(), Some((2, 4)));
+		s.feed(b"\x1b[F");
+		assert_eq!(s.cursor(), Some((1, 0)), "CPL");
+		s.feed(b"\x1b[3C");
+		assert_eq!(s.cursor(), Some((1, 3)));
+		s.feed(b"\x1b[D");
+		assert_eq!(s.cursor(), Some((1, 2)));
+		s.feed(b"\x1b[B");
+		assert_eq!(s.cursor(), Some((2, 2)));
+		s.feed(b"\x1b[5E");
+		assert_eq!(s.cursor(), Some((4, 0)));
+		// CNL/CPL, CHA/HPA, VPA, HVP.
+		s.feed(b"\x1b[2F\x1b[3`");
+		assert_eq!(s.cursor(), Some((2, 2)));
+		s.feed(b"\x1b[4d");
+		assert_eq!(s.cursor(), Some((3, 2)));
+		s.feed(b"\x1b[1;1f\x1b[9;9H");
+		assert_eq!(s.cursor(), Some((4, 4)));
+		// Sequences with more parameters than kitty allows are ignored.
+		s.feed(b"\x1b[1;2;3A");
+		assert_eq!(s.cursor(), Some((4, 4)));
+		s.feed(b"\x1b[2;2H");
+		assert_eq!(s.cursor(), Some((1, 1)));
+	}
+
+	#[test]
+	fn index_and_reverse_index_match_kitty() {
+		let mut s = screen(5, 5, &"12345".repeat(5));
+		s.feed(b"\x1bD");
+		assert_eq!(text(&s, 4), "");
+		for row in 0..4 {
+			assert_eq!(text(&s, row), "12345");
+		}
+		s.feed("12345".repeat(5).as_bytes());
+		s.feed(b"\x1b[5A\x1bM");
+		assert_eq!(text(&s, 0), "");
+		for row in 1..5 {
+			assert_eq!(text(&s, row), "12345");
+		}
+	}
+
+	#[test]
+	fn char_manipulation_matches_kitty() {
+		let bold = "\x1b[1m";
+		let init = format!("abcde{bold}\x1b[4D");
+		let mut s = screen(5, 5, &format!("{init}\x1b[2@"));
+		assert_eq!(text(&s, 0), "a  bc");
+		assert!(s.grid[0].cells[1].pen.attrs.contains(Attrs::BOLD));
+		s.feed(b"\x1b[D\x1b[20@");
+		assert_eq!(text(&s, 0), "");
+		s.feed(b"x\xe3\x82\xb3\xe3\x82\xb3");
+		s.feed(b"\x1b[5D\x1b[@");
+		assert_eq!(text(&s, 0), " x\u{30b3}");
+		assert_eq!(s.grid[0].cells[2].width, Width::Wide);
+		let s = screen(5, 5, &format!("{init}\x1b[2P"));
+		assert_eq!(text(&s, 0), "ade");
+		let mut s = screen(5, 5, "");
+		s.feed(b"\x1b[1;2r\x1b[4;1Habcde\x1b[1G\x1b[2P");
+		assert_eq!(text(&s, 3), "cde", "DCH works outside the margins");
+		let mut s = screen(5, 5, &format!("{init}\x1b[2X"));
+		assert_eq!(text(&s, 0), "a  de");
+		s.feed(b"\x1b[20X");
+		assert_eq!(text(&s, 0), "a");
+		let s = screen(5, 5, &format!("{init}\x1b[K"));
+		assert_eq!(text(&s, 0), "a");
+		assert!(s.grid[0].cells[1].pen.attrs.contains(Attrs::BOLD));
+		assert!(!s.grid[0].cells[0].pen.attrs.contains(Attrs::BOLD));
+		let s = screen(5, 5, &format!("{init}\x1b[1K"));
+		assert_eq!(text(&s, 0), "  cde");
+		let s = screen(5, 5, &format!("{init}\x1b[2K"));
+		assert_eq!(text(&s, 0), "");
+		let s = screen(5, 5, &format!("{init}\x1b[?2K"));
+		assert_eq!(text(&s, 0), "");
+		let attrs = s.grid[0].cells[1].pen.attrs;
+		assert!(!attrs.contains(Attrs::BOLD), "selective EL keeps the colors");
+	}
+
+	#[test]
+	fn erase_in_display_matches_kitty() {
+		let fill = "\x1b[2;3H\x1b[1m";
+		let start = &"12345".repeat(5);
+		let s = screen(5, 5, &format!("{start}{fill}\x1b[0J"));
+		assert_eq!(rows(&s), ["12345", "12", "", "", ""]);
+		assert_eq!(wrapped(&s), [true, false, false, false, false]);
+		let s = screen(5, 5, &format!("{start}{fill}\x1b[1J"));
+		assert_eq!(rows(&s), ["", "   45", "12345", "12345", "12345"]);
+		assert_eq!(wrapped(&s), [false, true, true, true, false]);
+		let s = screen(5, 5, &format!("{start}{fill}\x1b[2J"));
+		assert_eq!(rows(&s), ["", "", "", "", ""]);
+		assert!(s.grid[0].cells[1].pen.attrs.contains(Attrs::BOLD));
+		assert_eq!(wrapped(&s), [false; 5]);
+		let s = screen(5, 5, &format!("{start}{fill}\x1b[?2J"));
+		assert_eq!(rows(&s), ["", "", "", "", ""]);
+		assert!(!s.grid[0].cells[1].pen.attrs.contains(Attrs::BOLD));
+		// ED 22 copies the screen into the scrollback before erasing.
+		let mut s = screen(5, 5, "one\r\ntwo\r\nthree\x1b[22J");
+		assert_eq!(rows(&s), ["", "", "", "", ""]);
+		assert_eq!(s.history_len(), 3);
+		s.scroll_display(3);
+		assert_eq!(visible_text(&s, 0), "one");
+		assert_eq!(visible_text(&s, 1), "two");
+		assert_eq!(visible_text(&s, 2), "three");
+		// ED 3 clears the scrollback too.
+		let s = screen(5, 3, "one\r\ntwo\r\nthree\r\nfour\x1b[3J");
+		assert_eq!(s.history_len(), 0);
+	}
+
+	#[test]
+	fn erase_uses_the_cursor_colors() {
+		let s = screen(4, 1, "\x1b[44;1m\x1b[2K");
+		let pen = s.grid[0].cells[0].pen;
+		assert_eq!((pen.bg, pen.attrs.contains(Attrs::BOLD)), (Color::Indexed(4), true));
+	}
+
+	#[test]
+	fn insert_and_delete_lines() {
+		let mut s = screen(4, 4, "a\r\nb\r\nc\r\nd");
+		s.feed(b"\x1b[1;3r\x1b[2;1H\x1b[L");
+		assert_eq!(rows(&s), ["a", "", "b", "d"]);
+		s.feed(b"\x1b[2;1H\x1b[M");
+		assert_eq!(rows(&s), ["a", "b", "", "d"]);
+		// Outside the scroll region they do nothing.
+		s.feed(b"\x1b[4;1H\x1b[2L\x1b[2M");
+		assert_eq!(rows(&s), ["a", "b", "", "d"]);
+		// They return the carriage without moving the row.
+		s.feed(b"\x1b[2;3H\x1b[L");
+		assert_eq!(s.cursor(), Some((1, 0)));
+	}
+
+	#[test]
+	fn tab_stops_match_kitty() {
+		let mut s = screen(20, 2, "\x1b[3g");
+		s.feed(b"\x1b[5G\x1bH\x1b[13G\x1bH\x1b[1G");
+		s.feed(b"\t");
+		assert_eq!(s.cursor(), Some((0, 4)));
+		s.feed(b"\t");
+		assert_eq!(s.cursor(), Some((0, 12)));
+		s.feed(b"\t");
+		assert_eq!(s.cursor(), Some((0, 19)), "no stop left, so the last column");
+		// DECST8C restores the every-8-columns stops.
+		let mut s = screen(20, 2, "\x1b[3g\x1b[?5W\x1b[1G");
+		s.feed(b"\t");
+		assert_eq!(s.cursor(), Some((0, 8)));
+		s.feed(b"\t");
+		assert_eq!(s.cursor(), Some((0, 16)));
+		// HTS sets a stop at the cursor, TBC 0 clears it.
+		let mut s = screen(20, 2, "\x1b[3g\x1b[5G\x1bH\x1b[1G\t");
+		assert_eq!(s.cursor(), Some((0, 4)));
+		s.feed(b"\x1b[5G\x1b[0g\x1b[1G\t");
+		assert_eq!(s.cursor(), Some((0, 19)));
+		// CHT and CBT move several stops.
+		let s = screen(40, 2, "\x1b[3I\x1b[2Z");
+		assert_eq!(s.cursor(), Some((0, 8)));
+		// A tab at the right margin wraps instead (xterm discards it).
+		let s = screen(4, 2, "aaaX\tbbbb");
+		assert_eq!(rows(&s), ["aaaX", "bbbb"]);
+		let mut s = screen(4, 2, "");
+		s.feed(b"\x1b[?7laaaX\tbbbb");
+		assert_eq!(rows(&s), ["aaab", ""], "without autowrap the tab stays put");
+		// The cells a tab skipped over are blanked.
+		let s = screen(10, 1, "a\tb");
+		assert_eq!(text(&s, 0), "a       b");
+	}
+
+	#[test]
+	fn backspace_matches_kitty() {
+		let q = "a".repeat(5);
+		let mut s = screen(5, 3, &q);
+		s.feed(b"b\x08 \x08");
+		assert_eq!(text(&s, 0), q);
+		assert_eq!(text(&s, 1), " ");
+		assert_eq!(s.cursor(), Some((1, 0)));
+		s.feed(b"\x08 \x08");
+		assert_eq!(text(&s, 0), format!("{} ", &q[..4]));
+		assert_eq!(text(&s, 1), " ");
+		// CUB does not move onto the previous line.
+		let mut s = screen(5, 3, "");
+		s.feed(b"aaaaab\x1b[100D");
+		assert_eq!(s.cursor(), Some((1, 0)));
+	}
+
+	#[test]
+	fn margins_and_origin_mode() {
+		let mut s = screen(10, 10, "\x1b[4;6r");
+		assert_eq!((s.top, s.bottom), (3, 5));
+		assert_eq!(s.cursor(), Some((0, 0)), "DECSTBM homes the cursor");
+		s.feed(b"\x1b[1;1H\n");
+		assert_eq!(s.cursor(), Some((1, 0)), "outside the margins a LF just moves");
+		s.feed(b"\x1b[10;1H\x1bM");
+		assert_eq!(s.cursor(), Some((8, 0)), "REV outside the margins");
+		// Inside the margins the cursor stops at them.
+		s.feed(b"\x1b[6;1H\x1b[B\x1b[B");
+		assert_eq!(s.cursor(), Some((5, 0)));
+		s.feed(b"\x1b[4;1H\x1b[A");
+		assert_eq!(s.cursor(), Some((3, 0)));
+		// Origin mode addresses relative to the region and clamps to it.
+		let mut s = screen(10, 10, "\x1b[4;6r\x1b[?6h");
+		assert_eq!(s.cursor(), Some((3, 0)));
+		s.feed(b"\x1b[3;1H");
+		assert_eq!(s.cursor(), Some((5, 0)));
+		s.feed(b"\x1b[9;1H");
+		assert_eq!(s.cursor(), Some((5, 0)), "clamped to the bottom margin");
+		s.feed(b"\x1b[6n");
+		assert_eq!(s.take_replies(), b"\x1b[3;1R", "CPR is relative in origin mode");
+		// Only regions of at least two rows are accepted.
+		let s = screen(10, 10, "\x1b[4;4r");
+		assert_eq!((s.top, s.bottom), (0, 9));
+		let s = screen(10, 10, "\x1b[3;2r");
+		assert_eq!((s.top, s.bottom), (0, 9));
+		// Scrolling stays inside the region and adds nothing to history.
+		let s = screen(6, 5, "\x1b[2;4r\x1b[4;1H\n");
+		assert_eq!(s.history_len(), 0);
+		assert_eq!(rows(&s), ["", "", "", "", ""]);
+	}
+
+	#[test]
+	fn scroll_up_bottom_and_huge_counts() {
+		let mut s = screen(3, 5, "");
+		for i in 0..5 {
+			s.feed(format!("{i}").as_bytes());
+			if i < 4 {
+				s.feed(b"\r\n");
+			}
+		}
+		s.feed(b"\x1b[2147483647S");
+		for row in 0..5 {
+			assert_eq!(text(&s, row).trim(), "");
+		}
+		// SU pushes the rows leaving the top of a full-screen region into the
+		// scrollback.
+		let s = screen(3, 3, "a\r\nb\r\nc\x1b[2S");
+		assert_eq!(rows(&s), ["c", "", ""]);
+		assert_eq!(s.history_len(), 2);
+	}
+
+	#[test]
+	fn unscroll_fills_from_the_scrollback() {
+		let mut s = screen(5, 3, "one\r\ntwo\r\nthree\r\nfour\r\nfive");
+		let viewport = rows(&s);
+		assert_eq!(s.history_len(), 2);
+		s.feed(b"\x1b[2+T");
+		assert_eq!(s.history_len(), 0);
+		assert_eq!(rows(&s), ["one", "two", viewport[0].as_str()]);
+		// With an empty scrollback it is a plain reverse scroll.
+		let s = screen(5, 3, "a\r\nb\r\nc\x1b[2+T");
+		assert_eq!(rows(&s), ["", "", "a"]);
+		// The alternate screen has no scrollback to fill from.
+		let s = screen(5, 3, "one\r\ntwo\r\nthree\r\nfour\x1b[?1049h\x1b[2+T");
+		assert_eq!(s.history_len(), 1);
+	}
+
+	#[test]
+	fn save_and_restore_cursor_state() {
+		let mut s = screen(10, 4, "\x1b[2;3H\x1b[1;4;5m\x1b[?7l\x1b[?5h\x1b(0\x1b7");
+		s.feed(b"\x1b[H\x1b[0m\x1b[?7h\x1b[?5l\x1b(B\x1b8X");
+		assert_eq!(text(&s, 1), "  X");
+		let pen = s.grid[1].cells[2].pen;
+		assert!(pen.attrs.contains(Attrs::BOLD) && pen.underline == Underline::Straight);
+		assert!(!s.modes.autowrap, "auto-wrap is part of the savepoint");
+		assert!(s.modes.reverse_video);
+		// Restoring with nothing saved homes the cursor and clears the modes.
+		let s = screen(10, 4, "\x1b[2;3H\x1b[?5h\x1b8");
+		assert_eq!(s.cursor(), Some((0, 0)));
+		assert!(!s.modes.reverse_video);
+		assert!(!s.modes.origin);
+	}
+
+	#[test]
+	fn soft_reset_keeps_text_and_position() {
+		let s = screen(10, 3, "hello\x1b[!p");
+		assert_eq!(text(&s, 0), "hello");
+		let s = screen(10, 3, "\x1b[1;31m\x1b[3;4H\x1b[!p");
+		assert_eq!(s.cursor(), Some((2, 3)));
+		assert_eq!(s.cursor.pen, Pen::default());
+		let s = screen(10, 3, "abcde\x1b[4h\x1b[!p\x1b[1GX");
+		assert_eq!(text(&s, 0), "Xbcde", "insert mode is cleared");
+		let mut s = screen(10, 3, "\x1b[?1049h\x1b[!p");
+		assert!(s.alt_screen(), "the alternate screen survives a soft reset");
+		s.feed(b"\x1b[!p\x1b[?1049l");
+		assert!(!s.alt_screen());
+		let s = screen(10, 3, "\x1b[3g\x1b[!p\x1b[H\t");
+		assert_eq!(s.cursor(), Some((0, 8)), "soft reset restores the tab stops");
+	}
+
+	#[test]
+	fn full_reset_clears_everything() {
+		let s = screen(10, 3, "one\r\ntwo\r\nthree\r\nfour\r\nfive\x1b[?1049h\x1b[1;31m\x1bc");
+		assert!(!s.alt_screen(), "RIS leaves the alternate screen");
+		assert_eq!(rows(&s), ["", "", ""]);
+		assert_eq!(s.history_len(), 0, "RIS clears the scrollback");
+		assert_eq!(s.cursor(), Some((0, 0)));
+		assert_eq!(s.cursor.pen, Pen::default());
+		assert!(!s.modes.insert && s.modes.autowrap);
+		assert_eq!(
+			s.tabs,
+			(0..10)
+				.map(|col| col % 8 == 0 && col > 0)
+				.collect::<Vec<_>>()
+		);
+	}
+
+	#[test]
+	fn alternate_screen_variants() {
+		// ?1049 saves and restores the cursor, ?47 does not.
+		let s = screen(10, 3, "main\x1b[2;3H\x1b[?1049h\x1b[Halt\x1b[?1049l");
+		assert_eq!(rows(&s), ["main", "", ""]);
+		assert_eq!(s.cursor(), Some((1, 2)));
+		let s = screen(10, 3, "main\x1b[2;3H\x1b[?47h\x1b[Halt\x1b[?47l");
+		assert_eq!(s.cursor(), Some((0, 3)), "the cursor is not restored");
+		assert_eq!(rows(&s), ["main", "", ""]);
+		// Entering the alternate screen homes the cursor and resets its pen.
+		let s = screen(10, 3, "\x1b[31m\x1b[2;3H\x1b[?1049h");
+		assert_eq!(s.cursor(), Some((0, 0)));
+		assert_eq!(s.cursor.pen, Pen::default());
+		assert!(s.modes.cursor_blink);
+	}
+
+	#[test]
+	fn deccolm_clears_the_screen() {
+		let s = screen(10, 3, "hello\x1b[?3h");
+		assert!(s.modes.columns_132);
+		assert_eq!(rows(&s), ["", "", ""]);
+		assert_eq!(s.cursor(), Some((0, 0)));
+		let s = screen(10, 3, "hello\x1b[?3l");
+		assert!(!s.modes.columns_132);
+		assert_eq!(text(&s, 0), "hello", "resetting DECCOLM does not erase");
+	}
+
+	#[test]
+	fn cursor_shape_and_blink() {
+		let mut s = screen(10, 3, "\x1b[2 q");
+		assert_eq!(s.cursor_shape(), crate::screen::CursorShape::Block);
+		assert!(!s.cursor_blink());
+		s.feed(b"\x1b[5 q");
+		assert_eq!(s.cursor_shape(), crate::screen::CursorShape::Beam);
+		assert!(s.cursor_blink());
+		s.feed(b"\x1b[?12l");
+		assert!(!s.cursor_blink());
+		s.feed(b"\x1b[?12h");
+		assert!(s.cursor_blink());
+		s.feed(b"\x1b[ q");
+		assert_eq!(s.cursor_shape(), crate::screen::CursorShape::Block);
+		assert!(s.cursor_blink(), "the default parameter is a blinking block");
+		// `?12` is not a mode kitty reports.
+		s.feed(b"\x1b[?12$p");
+		assert_eq!(s.take_replies(), b"\x1b[?12;0$y");
+	}
+
+	#[test]
+	fn repeat_character() {
+		let mut s = screen(10, 2, "a\x1b[b");
+		assert_eq!(text(&s, 0), "aa");
+		s.feed(b"\x1b[3b");
+		assert_eq!(text(&s, 0), "aaaaa");
+		s.feed(b"\x1b[2;1H \x1b[3b");
+		assert_eq!(text(&s, 1), "    ");
+		// Nothing was printed yet, so REP does nothing.
+		let s = screen(10, 1, "\x1b[5b");
+		assert_eq!(text(&s, 0), "");
+	}
+
+	#[test]
+	fn decsace_and_deccara() {
+		// Rectangle mode.
+		let mut s = screen(6, 4, "abcdef\r\nghijkl\r\nmnopqr\r\nstuvwx");
+		s.feed(b"\x1b[2*x\x1b[2;2;3;4;1$r");
+		let bold = |row: usize, col: usize| s.grid[row].cells[col].pen.attrs.contains(Attrs::BOLD);
+		assert!(bold(1, 1) && bold(1, 3) && bold(2, 1) && bold(2, 3));
+		assert!(!bold(1, 0) && !bold(1, 4) && !bold(0, 1) && !bold(3, 1));
+		// Stream mode (the default) walks the corners.
+		let mut s = screen(6, 4, "abcdef\r\nghijkl\r\nmnopqr\r\nstuvwx");
+		s.feed(b"\x1b[2;2;3;4;1$r");
+		let bold = |row: usize, col: usize| s.grid[row].cells[col].pen.attrs.contains(Attrs::BOLD);
+		assert!(bold(1, 1) && bold(1, 5) && bold(2, 0) && bold(2, 3));
+		assert!(!bold(1, 0) && !bold(2, 4) && !bold(0, 1) && !bold(3, 1));
+		// Without SGR parameters the whole region is reset.
+		let s = screen(3, 2, "\x1b[1mabc\r\ndef\x1b[1;1;2;3$r");
+		assert_eq!(s.grid[0].cells[0].pen, Pen::default());
+		assert_eq!(s.grid[1].cells[2].pen, Pen::default());
+		// DECSACE 2 selects a rectangle; anything else the stream.
+		let s = screen(3, 2, "\x1b[1*x");
+		assert!(!s.modes.decsace);
+		let s = screen(3, 2, "\x1b[2*x");
+		assert!(s.modes.decsace);
+	}
+
+	#[test]
+	fn xtsave_xtrestore() {
+		let mut s = screen(10, 3, "");
+		s.feed(b"\x1b[?1h\x1b[?7l\x1b[?2004h\x1b[?25l\x1b[?1000h");
+		s.feed(b"\x1b[?s");
+		s.feed(b"\x1b[?1l\x1b[?7h\x1b[?2004l\x1b[?25h\x1b[?1000l");
+		s.feed(b"\x1b[?r");
+		assert!(s.app_cursor() && s.bracketed_paste());
+		assert!(!s.modes.autowrap && !s.modes.show_cursor);
+		assert_eq!(s.mouse_tracking(), crate::mouse::MouseTracking::Normal);
+		// A single mode can be saved and restored.
+		s.feed(b"\x1b[?25s\x1b[?25h\x1b[?25r");
+		assert!(!s.modes.show_cursor);
+		// Mode 3 (DECCOLM) has side effects and is not in kitty's list.
+		let mut s = screen(10, 3, "hello\x1b[?3s");
+		assert!(!s.modes.columns_132, "XTSAVE ?3 saves nothing");
+		s.feed(b"\x1b[?3h\x1b[?3r");
+		assert!(s.modes.columns_132, "XTRESTORE ?3 restores nothing");
+	}
+
+	#[test]
+	fn decaln_and_dectcem() {
+		let mut s = screen(3, 2, "\x1b#8");
+		assert_eq!(rows(&s), ["EEE", "EEE"]);
+		assert_eq!(s.cursor(), Some((0, 0)));
+		s.feed(b"\x1b[?25l");
+		assert_eq!(s.cursor(), None);
+	}
+
+	#[test]
+	fn sgr_via_csi() {
+		let mut s = screen(4, 1, "\x1b[1;5;37;42ma");
+		let pen = s.grid[0].cells[0].pen;
+		assert_eq!(pen.fg, Color::Indexed(7));
+		assert_eq!(pen.bg, Color::Indexed(2));
+		assert!(pen.attrs.contains(Attrs::BOLD) && pen.attrs.contains(Attrs::BLINK));
+		// 221/222 reset bold and dim independently.
+		s.feed(b"\x1b[2m\x1b[222mb");
+		assert!(!s.grid[0].cells[1].pen.attrs.contains(Attrs::DIM));
+		assert!(s.grid[0].cells[1].pen.attrs.contains(Attrs::BOLD));
+		s.feed(b"\x1b[221mc");
+		assert!(!s.grid[0].cells[2].pen.attrs.contains(Attrs::BOLD));
+		// Colons group sub-parameters, semicolons do not.
+		let s = screen(8, 1, "\x1b[38:2::1:2:3m\x1b[48;5;17mx");
+		let pen = s.grid[0].cells[0].pen;
+		assert_eq!((pen.fg, pen.bg), (Color::Rgb(1, 2, 3), Color::Indexed(17)));
+	}
+
+	#[test]
+	fn decsace_reported_by_decrqss() {
+		let mut s = screen(10, 3, "\x1b[2*x\x1bP$q*x\x1b\\");
+		assert_eq!(s.take_replies(), b"\x1bP1$r1*x\x1b\\");
+	}
+}

@@ -6,6 +6,7 @@
 //! highlighting and the views.
 
 pub mod ai;
+pub mod ai_stage;
 pub mod avatars;
 pub mod highlight;
 pub mod session;

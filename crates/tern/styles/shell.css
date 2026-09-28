@@ -1,0 +1,67 @@
+/* Tern's shell on the kit's inverted-L: topbar and sidebar on the page, the
+   panel holding the active tab's panes; collapsed, the icon rail. */
+
+html,body{height:100%;overflow:hidden}
+body{font-size:13.5px}
+
+/* ---------- glass (windows): the page and panel tint the HUD vibrancy the
+   window blurs the desktop through; the panel is the profile's black at .6 */
+html.glass{--page:rgba(239,239,236,.62);--panel:rgba(251,251,250,.8);--topbar-bg:transparent;background:var(--page)}
+html.glass[data-theme=dark]{--page:rgba(12,12,14,.38);--panel:rgba(0,0,0,.6)}
+html.glass body{background:transparent}
+html.glass #ambient{opacity:.6}
+#topbar{padding-left:max(10px,var(--tl-inset,0px));-webkit-app-region:drag;transition:padding-left .5s var(--out)}
+#topbar button,#topbar .search-trigger,#topbar input{-webkit-app-region:no-drag}
+
+/* ---------- panel */
+#panel{position:fixed;top:var(--top);left:var(--side);right:8px;bottom:8px;z-index:10;border-radius:var(--r-panel);background:var(--panel);overflow:hidden;
+  box-shadow:0 1px 2px rgba(0,0,0,.04),0 30px 80px -40px rgba(24,30,70,.28);transition:left .5s var(--out)}
+html.side-collapsed #panel{left:56px}
+[data-theme=dark] #panel{box-shadow:0 40px 120px -40px rgba(0,0,0,.9)}
+#panel::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;z-index:200;
+  background:linear-gradient(180deg,rgba(255,255,255,1),rgba(24,26,44,.07) 140px,rgba(24,26,44,.08));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+[data-theme=dark] #panel::after{background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.08) 120px,rgba(255,255,255,.06))}
+
+/* ---------- topbar */
+.logo .ico{width:18px;height:18px;stroke-width:1.5}
+.tb-btn.tab-btn .ws-av{font:600 10.5px/1 var(--mono)}
+.tb-btn.tab-btn .nm{max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.tb-btn.tab-btn .tabs-n{font:500 11px/1 var(--mono);color:var(--t3);padding:3px 5px;border-radius:5px;background:var(--l1)}
+#crumbs .seg{font-size:13.5px}
+#crumbs .seg.run{gap:7px;color:var(--t1)}
+#crumbs .seg.run .cmd{font:12.5px var(--mono);max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#topbar .search-trigger{width:220px;margin-right:6px}
+@media (max-width:1180px){#topbar .search-trigger{width:44px}#topbar .search-trigger .lbl,#topbar .search-trigger .kbds{display:none}}
+
+/* ---------- sidebar */
+#sidebar{gap:10px;padding-top:4px}
+#sidebar .nav-row{height:30px;font-size:13.5px}
+#sidebar .nav-row .ico{width:15px;height:15px}
+.nav-row.ended .lbl{color:var(--t3)}
+.nav-row.ended>.ico,.nav-row.ended.on>.ico{color:var(--bad);stroke:currentColor}
+.nav-row .meta .sdot{margin-right:2px}
+.tn-alert{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none;margin-right:2px}
+.tn-alert.bell{background:var(--ink-pen);box-shadow:0 0 0 3px rgba(var(--ink-pen-rgb),.18)}
+.tn-alert.done{background:var(--ok);box-shadow:0 0 0 3px rgba(47,174,116,.16)}
+.tn-alert.failed{background:var(--bad);box-shadow:0 0 0 3px rgba(229,72,77,.16)}
+.side-card .sc-title .ico{width:14px;height:14px;color:var(--t3)}
+.side-card .sc-title .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.side-card .sc-grid dd{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.side-card .sc-grid dd.bad{color:var(--bad)}
+.tn-exit{height:18px;padding:0 6px;border-radius:999px;display:inline-flex;align-items:center;font:500 10.5px/1 var(--mono);
+  color:var(--bad);background:rgba(229,72,77,.1);box-shadow:inset 0 0 0 1px rgba(229,72,77,.22)}
+
+/* ---------- rail (collapsed sidebar) */
+#rail{position:fixed;top:var(--top);left:0;bottom:8px;width:56px;z-index:20;display:none;flex-direction:column;align-items:center;gap:2px;padding:4px 0}
+html.side-collapsed #rail{display:flex;animation:railIn .4s var(--out)}
+@keyframes railIn{from{opacity:0;transform:translateX(-8px)}}
+#rail .icon-btn{width:36px;height:34px;border-radius:9px;position:relative}
+#rail .icon-btn .ico{width:17px;height:17px}
+#rail .icon-btn.on{color:var(--t1);background:var(--card);box-shadow:0 0 0 1px var(--l1),0 1px 2px rgba(0,0,0,.05)}
+[data-theme=dark] #rail .icon-btn.on{background:rgba(255,255,255,.08)}
+#rail .icon-btn.on .ico{stroke:url(#ag)}
+#rail .icon-btn .n{position:absolute;top:2px;right:0;min-width:15px;height:15px;padding:0 4px;border-radius:999px;font:600 9.5px/15px var(--mono);text-align:center;color:#fff;background:var(--accent);box-shadow:0 0 0 2px var(--page)}
+#rail .icon-btn .dot{position:absolute;bottom:4px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--ink-pen);box-shadow:0 0 0 2px var(--page)}
+#rail .sep{width:22px;height:1px;background:var(--l2);margin:5px 0}
+.tn-rail-tabs{display:flex;flex-direction:column;align-items:center;gap:2px}

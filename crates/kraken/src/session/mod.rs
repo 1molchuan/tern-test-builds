@@ -218,6 +218,7 @@ impl Session {
 		let cache = crate::settings::cache_dir();
 		let mut repo = RepoSession::open(root.clone(), config, cache, &self.waker);
 		repo.limit = self.settings.commit_limit();
+		repo.whitespace = self.settings.diff_whitespace;
 		match self.tabs.get_mut(self.active) {
 			Some(tab) if tab.repo.is_none() => tab.repo = Some(repo),
 			_ => {
@@ -444,6 +445,12 @@ impl Session {
 		self.touch();
 	}
 
+	/// Ends the active tab's shell and starts a fresh one in the drawer.
+	pub fn restart_terminal(&mut self) {
+		self.tabs[self.active].term = None;
+		self.set_terminal(true);
+	}
+
 	// ------------------------------------------------------------------ ai
 
 	/// Asks the AI about the active repository's selected commit.
@@ -471,9 +478,37 @@ impl Session {
 			);
 			return;
 		}
-		if let Some(repo) = self.repo_mut() {
-			repo.ask_ai_compose();
+		if let Some(repo) = self.tabs[self.active].repo.as_mut() {
+			repo.ask_ai_compose(&mut self.notes);
 		}
+	}
+
+	/// Starts AI-assisted staging of the active repository's unstaged
+	/// changes against `instruction` ([`crate::ai_stage`]).
+	pub fn ai_stage(&mut self, instruction: &str) {
+		if !self.ai.config().is_configured() {
+			self.notes.push(
+				Level::Info,
+				"AI is not configured",
+				"set an endpoint in Preferences › AI or KRAKEN_AI_ENDPOINT",
+			);
+			return;
+		}
+		let (ai, git, wake) = (self.ai.config().clone(), self.git_config(), self.waker.callback());
+		if let Some(repo) = self.tabs[self.active].repo.as_mut() {
+			repo.ai_stage(instruction, ai, git, wake, &mut self.notes);
+		}
+	}
+
+	/// Cycles diff whitespace handling (exact → ignore whitespace → ignore
+	/// formatting), persisted and applied to every open repository.
+	pub fn cycle_whitespace(&mut self) {
+		let next = self.settings.diff_whitespace.next();
+		self.settings.diff_whitespace = next;
+		for repo in self.tabs.iter_mut().filter_map(|t| t.repo.as_mut()) {
+			repo.set_whitespace(next);
+		}
+		self.save_settings();
 	}
 
 	// ---------------------------------------------------------------- poll
@@ -491,6 +526,7 @@ impl Session {
 		for tab in &mut self.tabs {
 			if let Some(repo) = &mut tab.repo {
 				let version = repo.version;
+				repo.poll_ai_stage(&mut self.notes);
 				for (scope, patch) in repo.poll(&mut self.notes, quiet) {
 					let task = ai_task(repo, &scope, patch);
 					if let Some(task) = task {

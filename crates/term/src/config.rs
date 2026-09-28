@@ -1,0 +1,110 @@
+//! Embedder-chosen terminal settings: the kitty.conf options that shape
+//! terminal behaviour (not rendering).
+
+use crate::{
+	clipboard::ClipboardPolicy, colors::Theme, pointer::PointerShape, terminfo::QueryInfo,
+};
+
+/// Terminal settings, kitty.conf equivalents. `Default` is kitty's defaults.
+///
+/// Passed to [`crate::Terminal`] / [`crate::Screen`] at creation and
+/// replaceable later (config reload).
+#[derive(Clone, Debug)]
+pub struct Config {
+	/// Lines of scrollback kept for the main screen (`scrollback_lines`).
+	pub scrollback_lines: usize,
+	/// Colors (`foreground`, `background`, `color0`…`color255`, …).
+	pub theme: Theme,
+	/// Which clipboard escape codes programs may use (`clipboard_control`,
+	/// `clipboard_max_size`).
+	pub clipboard: ClipboardPolicy,
+	/// Characters that belong to a word for word selection besides
+	/// alphanumerics (`select_by_word_characters`).
+	pub word_characters: String,
+	/// Characters that belong to a word when a selection is extended
+	/// forwards, replacing `word_characters` when non-empty
+	/// (`select_by_word_characters_forward`).
+	pub word_characters_forward: String,
+	/// What happens to trailing whitespace when a selection is copied
+	/// (`strip_trailing_spaces`).
+	pub strip_trailing_spaces: StripTrailingSpaces,
+	/// Whether URLs are detected under the mouse cursor (`detect_urls`);
+	/// OSC 8 hyperlinks are always reported.
+	pub detect_urls: bool,
+	/// URL schemes to look for when detecting URLs (`url_prefixes`), lower
+	/// case, longest first is not required.
+	pub url_prefixes: Vec<String>,
+	/// Extra characters that may not appear in a detected URL
+	/// (`url_excluded_characters`); newlines are stripped unless '\n' is
+	/// listed here.
+	pub url_excluded_characters: String,
+	/// Bytes of scrollback kept for the scrollback pager
+	/// (`scrollback_pager_history_size` is in MiB in kitty.conf; this is
+	/// the byte count kitty keeps internally). 0 disables the pager
+	/// history.
+	pub scrollback_pager_history_size: usize,
+	/// Whether lines from the scrollback fill the window when it is
+	/// enlarged (`scrollback_fill_enlarged_window`).
+	pub scrollback_fill_enlarged_window: bool,
+	/// Whether OSC 8 hyperlink escape sequences are honoured
+	/// (`allow_hyperlinks`; kitty's third value, `ask`, is an embedder
+	/// policy, so only its "no" matters here).
+	pub allow_hyperlinks: bool,
+	/// The mouse pointer shape when nothing set one (`default_pointer_shape`,
+	/// kitty's `beam`).
+	pub default_pointer_shape: PointerShape,
+	/// The mouse pointer shape while the program grabs the mouse
+	/// (`pointer_shape_when_grabbed`, kitty's `arrow`).
+	pub pointer_shape_when_grabbed: PointerShape,
+	/// What the terminal reports for the renderer's own facts when a program
+	/// asks with `XTGETTCAP`'s `kitty-query-*` names (`font_family`, the other
+	/// font names, `font_size`, `dpi_x`/`dpi_y`, `background_opacity`,
+	/// `allow_hyperlinks`). The screen fills in the rest itself; see
+	/// [`crate::QueryInfo`].
+	pub query: QueryInfo,
+}
+
+/// The URL schemes kitty looks for by default, its `url_prefixes` option.
+pub const URL_PREFIXES: [&str; 15] = [
+	"file", "ftp", "ftps", "gemini", "git", "gopher", "http", "https", "irc", "ircs", "kitty",
+	"mailto", "news", "sftp", "ssh",
+];
+
+/// What [`Screen::selection_text`] does with trailing whitespace, kitty's
+/// `strip_trailing_spaces` option.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum StripTrailingSpaces {
+	/// Keep everything (kitty's default).
+	#[default]
+	Never,
+	/// Strip trailing whitespace from every copied line.
+	Always,
+	/// Strip it from character selections but not from rectangle
+	/// selections, whose columns are intentional.
+	Smart,
+}
+
+impl Default for Config {
+	fn default() -> Self {
+		Self {
+			scrollback_lines: 2000,
+			theme: Theme::default(),
+			clipboard: ClipboardPolicy::default(),
+			word_characters: "@-./_~?&=%+#".to_owned(),
+			word_characters_forward: String::new(),
+			strip_trailing_spaces: StripTrailingSpaces::Never,
+			detect_urls: true,
+			url_prefixes: URL_PREFIXES
+				.iter()
+				.map(|prefix| (*prefix).to_owned())
+				.collect(),
+			url_excluded_characters: String::new(),
+			scrollback_pager_history_size: 0,
+			scrollback_fill_enlarged_window: false,
+			allow_hyperlinks: true,
+			default_pointer_shape: PointerShape::Text,
+			pointer_shape_when_grabbed: PointerShape::Default,
+			query: QueryInfo::default(),
+		}
+	}
+}

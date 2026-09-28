@@ -1,0 +1,1650 @@
+//! The VT escape-sequence parser, replacing the `vte` crate.
+//!
+//! [`Parser::advance`] is handed the raw bytes read from the pseudoterminal
+//! and calls a [`Handler`] for every printable run, control byte and escape
+//! sequence it recognises. The framing (states, terminators, size limits,
+//! handling of malformed input and of incomplete sequences at buffer
+//! own one `Parser` and feed it everything read from the pty.
+//!
+//! Notable properties:
+//!
+//! * The parser is incremental: partial escape sequences and partial UTF-8
+//!   sequences survive across `advance` calls, so the caller may hand over
+//!   anything from one byte to a whole read buffer.
+//! * Steady state is allocation free; the text run, string and parameter
+//!   buffers are reused.
+//! * Escape sequence bodies longer than [`MAX_ESCAPE_CODE_LENGTH`] are
+//!   abandoned, except OSC 52, which is streamed in chunks ([`Osc::more`]).
+//!   Because that limit is only applied once the bytes handed to `advance` have
+//!   been consumed (kitty behaves the same way with respect to its input
+//!   buffer), splitting the same bytes differently across calls can change
+//!   *when* an oversized sequence is abandoned. Callers should hand over
+//!   roughly the same sized chunks they read from the pty (kitty refills a 1
+//!   MiB buffer).
+//! * Text runs may be split across calls for the same reason; the handler sees
+//!   the same text and the same non-text events in the same order whatever the
+//!   split.
+
+use std::fmt;
+
+/// Maximum number of CSI parameter values (parameters plus sub-parameters)
+/// is abandoned.
+const MAX_CSI_PARAMS: usize = 256;
+
+/// saturates at the first 16 digits.
+const MAX_CSI_DIGITS: u8 = 16;
+
+/// Maximum number of bytes of one escape sequence body before the sequence is
+/// parser buffer. OSC 52 is streamed in chunks instead of being abandoned.
+pub(crate) const MAX_ESCAPE_CODE_LENGTH: usize = 262_144;
+
+/// Maximum number of intermediate bytes retained for one ESC or CSI sequence.
+/// kitty accepts exactly one; longer runs are kept up to this length and
+/// handed to the handler, which will not recognise them.
+const MAX_INTERMEDIATES: usize = 4;
+
+/// The character substituted for malformed UTF-8.
+const REPLACEMENT: char = '\u{fffd}';
+
+/// The character dropped by the parser: DEL is not printable text and not a
+/// C0 control the handler is interested in.
+const DEL: char = '\u{7f}';
+
+/// Receives parsed input from [`Parser::advance`].
+///
+/// Every method may be called zero or more times per `advance` call; calls
+/// arrive in input order. Text runs do not span another method.
+pub(crate) trait Handler {
+	/// A run of printable text (no C0 controls, no DEL). Malformed UTF-8
+	/// becomes U+FFFD. One call per contiguous run, so a large `cat` produces
+	/// few calls; a run interrupted by an incomplete UTF-8 sequence at the end
+	/// of a chunk, or by the end of the chunk itself, continues in the next
+	/// call.
+	fn print(&mut self, text: &str);
+	/// A C0 control byte (0x00..=0x1f except ESC; DEL 0x7f is ignored, never
+	/// passed). The handler decides which of them it acts on: the parser
+	/// applies no semantics of its own.
+	fn execute(&mut self, byte: u8);
+	/// A complete CSI sequence.
+	fn csi(&mut self, csi: &Csi<'_>);
+	/// An ESC sequence: intermediates (0x20..=0x2f, e.g. `ESC ( B` and
+	/// `ESC SP F` arrive here) and the final byte, which may be any byte.
+	fn esc(&mut self, intermediates: &[u8], final_byte: u8);
+	/// An OSC string.
+	fn osc(&mut self, osc: &Osc<'_>);
+	/// A DCS string: every byte after `ESC P` up to (excluding) the terminator.
+	fn dcs(&mut self, data: &[u8]);
+	/// An APC string (`ESC _` …): every byte up to the terminator (kitty
+	/// graphics: starts with `G`).
+	fn apc(&mut self, data: &[u8]);
+	/// A PM string (`ESC ^`).
+	fn pm(&mut self, data: &[u8]);
+	/// A SOS string (`ESC X`).
+	fn sos(&mut self, data: &[u8]);
+}
+
+/// A parsed CSI sequence (for example `CSI ? 1049 h`), borrowed from the
+/// [`Parser`] that produced it and valid only for the duration of the call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Csi<'a> {
+	/// Private marker right after `CSI`: one of `?` `>` `<` `=`.
+	pub leader:        Option<u8>,
+	/// The `;`-separated parameter groups.
+	pub params:        &'a Params,
+	/// Intermediate bytes (0x20..=0x2f, e.g. ` ` `$` `#` `*` `+` `!` `"` `'`)
+	/// before the final byte. kitty allows exactly one; the parser keeps up to
+	/// four and hands over a longer run verbatim.
+	pub intermediates: &'a [u8],
+	/// The final byte, which selects the operation.
+	pub final_byte:    u8,
+}
+
+/// A parsed OSC string (for example `ESC ] 52 ; c ; aGk= ST`), borrowed from
+/// the [`Parser`] that produced it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Osc<'a> {
+	/// Payload between `ESC ]` and the terminator, command code included, e.g.
+	/// `b"52;c;aGk="`. The handler splits off the code.
+	pub data: &'a [u8],
+	/// The string was terminated by BEL rather than ST (replies should mirror
+	/// the terminator).
+	pub bell: bool,
+	/// More of this OSC follows. Only ever true for an oversized OSC 52,
+	/// which kitty streams in chunks: `data` is then the payload accumulated
+	/// so far bar its last byte, and the next chunk is re-prefixed with
+	/// `52;;`, starting with that byte again (so the handler sees an empty
+	/// where-field). No payload byte is lost: dropping `52;<where>;` from the
+	/// first chunk and `52;;` from every later one and concatenating gives
+	/// exactly the bytes the application sent. The last chunk of the stream
+	/// has `more` false.
+	pub more: bool,
+}
+
+/// The parameter groups of a CSI sequence: `;`-separated groups, each with
+/// `:`-separated sub-parameters, e.g. `38:2::1:2:3` is one group of six
+/// values. An empty value — two separators with nothing between them, or a
+/// leading separator — counts as 0, while a trailing separator adds no value
+/// (`CSI 1 ; m` is one group `[1]`, `CSI 1 ; ; 2 m` is three). A group is
+/// never empty, and values are truncated to 32 bits.
+#[derive(Clone, Copy)]
+pub(crate) struct Params {
+	/// Every value of every group, in order.
+	values:  [u32; MAX_CSI_PARAMS],
+	/// `starts[i]` is the index in `values` of the first value of group `i`;
+	/// `starts[ngroups]` is the total number of values.
+	starts:  [u16; MAX_CSI_PARAMS + 1],
+	/// Number of complete groups.
+	ngroups: u16,
+	/// Number of values pushed so far, complete groups and the open one.
+	nvalues: u16,
+}
+
+impl Default for Params {
+	fn default() -> Self {
+		Self {
+			values:  [0; MAX_CSI_PARAMS],
+			starts:  [0; MAX_CSI_PARAMS + 1],
+			ngroups: 0,
+			nvalues: 0,
+		}
+	}
+}
+
+impl Params {
+	/// Number of `;` groups (0 for `CSI m`).
+	#[must_use]
+	pub(crate) fn len(&self) -> usize {
+		usize::from(self.ngroups)
+	}
+
+	/// Whether the sequence had no parameter groups at all.
+	#[must_use]
+	pub(crate) const fn is_empty(&self) -> bool {
+		self.ngroups == 0
+	}
+
+	/// The first value of group `i`, or 0 when the group or its value is absent.
+	#[must_use]
+	pub(crate) fn get(&self, i: usize) -> u32 {
+		let group = self.group(i);
+		group.first().copied().unwrap_or(0)
+	}
+
+	/// Group `i` including its sub-parameters, i.e. `38:2::1:2:3` gives
+	/// `[38, 2, 0, 1, 2, 3]`; an empty slice when the group is absent.
+	#[must_use]
+	pub(crate) fn group(&self, i: usize) -> &[u32] {
+		if i >= self.len() {
+			return &[];
+		}
+		&self.values[usize::from(self.starts[i])..usize::from(self.starts[i + 1])]
+	}
+
+	/// Every group, in order.
+	pub(crate) fn iter(&self) -> impl Iterator<Item = &[u32]> {
+		(0..self.len()).map(|i| self.group(i))
+	}
+
+	/// Forgets every value, keeping the storage.
+	const fn clear(&mut self) {
+		self.ngroups = 0;
+		self.nvalues = 0;
+		self.starts[0] = 0;
+	}
+
+	/// Index at which the next value will be stored.
+	fn end(&self) -> usize {
+		usize::from(self.nvalues)
+	}
+
+	/// Appends a value to the group being built.
+	fn push(&mut self, value: u32) {
+		self.values[self.end()] = value;
+		self.nvalues += 1;
+	}
+
+	/// Ends the group being built; the next pushed value starts a new one.
+	fn close_group(&mut self) {
+		self.starts[usize::from(self.ngroups) + 1] = self.nvalues;
+		self.ngroups += 1;
+	}
+
+	/// Ends the group being built if it has any values.
+	fn close_open_group(&mut self) {
+		if self.end() > usize::from(self.starts[usize::from(self.ngroups)]) {
+			self.close_group();
+		}
+	}
+}
+
+impl fmt::Debug for Params {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_list().entries(self.iter()).finish()
+	}
+}
+
+impl PartialEq for Params {
+	fn eq(&self, other: &Self) -> bool {
+		self.iter().eq(other.iter())
+	}
+}
+
+impl Eq for Params {}
+
+/// One CSI sequence being accumulated.
+#[derive(Clone, Copy, Default)]
+struct CsiBuilder {
+	/// Which part of the sequence the next byte belongs to.
+	phase:           CsiPhase,
+	/// Private marker right after `CSI`.
+	leader:          Option<u8>,
+	/// Parameters collected so far.
+	params:          Params,
+	/// Intermediate bytes collected so far.
+	intermediates:   [u8; MAX_INTERMEDIATES],
+	/// How many of `intermediates` are valid.
+	n_intermediates: u8,
+	/// Digits accumulated into the value being built.
+	digits:          u8,
+	/// The value being built.
+	acc:             u64,
+	/// Bytes consumed since `CSI`, for the length limit.
+	len:             u32,
+}
+
+impl CsiBuilder {
+	/// Starts a new, empty sequence.
+	const fn reset(&mut self) {
+		self.phase = CsiPhase::Start;
+		self.leader = None;
+		self.params.clear();
+		self.n_intermediates = 0;
+		self.digits = 0;
+		self.acc = 0;
+		self.len = 0;
+	}
+
+	/// Adds a digit to the value being built, ignoring it past the 16th.
+	fn add_digit(&mut self, byte: u8) {
+		if self.digits >= MAX_CSI_DIGITS {
+			return;
+		}
+		self.digits += 1;
+		self.acc = self.acc * 10 + u64::from(byte - b'0');
+	}
+
+	/// Commits the value being built to the current group, taking an empty
+	/// value as 0 (the separator or the final byte closed it). Returns false
+	/// when the sequence has too many values and must be abandoned.
+	fn commit_with_zero(&mut self) -> bool {
+		let value = if self.digits == 0 { 0 } else { self.acc as u32 };
+		self.digits = 0;
+		self.acc = 0;
+		self.push_value(value)
+	}
+
+	/// Commits the value being built to the current group if it has digits.
+	fn commit_digits(&mut self) -> bool {
+		if self.digits == 0 {
+			return true;
+		}
+		self.commit_with_zero()
+	}
+
+	/// Appends a value unless the sequence already holds the maximum.
+	fn push_value(&mut self, value: u32) -> bool {
+		if self.params.end() >= MAX_CSI_PARAMS {
+			return false;
+		}
+		self.params.push(value);
+		true
+	}
+
+	/// Records an intermediate byte, dropping it past the maximum.
+	fn push_intermediate(&mut self, byte: u8) {
+		if usize::from(self.n_intermediates) < MAX_INTERMEDIATES {
+			self.intermediates[usize::from(self.n_intermediates)] = byte;
+			self.n_intermediates += 1;
+		}
+	}
+
+	/// The intermediate bytes collected.
+	fn intermediate_bytes(&self) -> &[u8] {
+		&self.intermediates[..usize::from(self.n_intermediates)]
+	}
+}
+
+/// Which part of a CSI sequence is being parsed.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum CsiPhase {
+	/// Nothing consumed yet: a leader or the first parameter may still come.
+	#[default]
+	Start,
+	/// Parameter values, separated by `;` and `:`, are being collected.
+	Body,
+	/// An intermediate byte has been seen; only more intermediates (kitty
+	/// allows none) and the final byte may follow.
+	Post,
+}
+
+/// A string escape sequence being accumulated.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StrKind {
+	/// `ESC ]`, terminated by BEL or ST.
+	Osc,
+	/// `ESC P`.
+	Dcs,
+	/// `ESC _`.
+	Apc,
+	/// `ESC ^`.
+	Pm,
+	/// `ESC X`.
+	Sos,
+}
+
+/// The parser's state between bytes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+	/// Plain text and C0 controls.
+	Normal,
+	/// Just after an ESC.
+	Esc,
+	/// Inside a CSI sequence.
+	Csi,
+	/// Inside an OSC, DCS, APC, PM or SOS string.
+	Str(StrKind),
+}
+
+/// What one input byte did to the UTF-8 decoder.
+enum Step {
+	/// The byte completed a character.
+	Char(char),
+	/// The byte continued a sequence that is not complete yet.
+	Pending,
+	/// The byte was invalid here; whatever was pending is replaced by U+FFFD
+	/// and, if it was mid-sequence, the byte must be offered again as the
+	/// start of a new sequence (kitty's maximal subpart substitution).
+	Reject,
+}
+
+/// A character that is only partly decoded, kept across `advance` calls.
+#[derive(Clone, Copy)]
+struct Partial {
+	/// Continuation bytes still needed.
+	remaining: u8,
+	/// Inclusive range the next byte must fall in.
+	lo:        u8,
+	hi:        u8,
+	/// The code point accumulated so far.
+	codep:     u32,
+}
+
+/// Incremental UTF-8 decoder.
+///
+/// Accepts exactly the well-formed byte sequences of RFC 3629 (no overlongs,
+/// no surrogates, nothing above U+10FFFF, no 8-bit C1 controls: they are
+/// UTF-8 continuation bytes here and so become U+FFFD).
+#[derive(Clone, Copy, Default)]
+struct Utf8 {
+	/// The character being decoded, if any.
+	partial: Option<Partial>,
+}
+
+impl Utf8 {
+	/// Whether a character is partly decoded.
+	const fn is_pending(&self) -> bool {
+		self.partial.is_some()
+	}
+
+	/// Consumes one byte, starting a new sequence when not mid-character.
+	fn step(&mut self, byte: u8) -> Step {
+		let Some(part) = self.partial else {
+			return match byte {
+				0x00..=0x7f => Step::Char(char::from(byte)),
+				0xc2..=0xdf => {
+					self.partial = Some(Partial {
+						remaining: 1,
+						lo:        0x80,
+						hi:        0xbf,
+						codep:     u32::from(byte & 0x1f),
+					});
+					Step::Pending
+				},
+				0xe0..=0xef => {
+					// The first continuation byte is restricted for E0
+					// (overlongs) and ED (surrogates).
+					let (lo, hi) = match byte {
+						0xe0 => (0xa0, 0xbf),
+						0xed => (0x80, 0x9f),
+						_ => (0x80, 0xbf),
+					};
+					self.partial = Some(Partial { remaining: 2, lo, hi, codep: u32::from(byte & 0x0f) });
+					Step::Pending
+				},
+				0xf0..=0xf4 => {
+					// Likewise for F0 (overlongs) and F4 (above U+10FFFF).
+					let (lo, hi) = match byte {
+						0xf0 => (0x90, 0xbf),
+						0xf4 => (0x80, 0x8f),
+						_ => (0x80, 0xbf),
+					};
+					self.partial = Some(Partial { remaining: 3, lo, hi, codep: u32::from(byte & 0x07) });
+					Step::Pending
+				},
+				_ => Step::Reject,
+			};
+		};
+		if byte < part.lo || byte > part.hi {
+			self.partial = None;
+			return Step::Reject;
+		}
+		let codep = (part.codep << 6) | u32::from(byte & 0x3f);
+		if part.remaining > 1 {
+			self.partial = Some(Partial { remaining: part.remaining - 1, lo: 0x80, hi: 0xbf, codep });
+			return Step::Pending;
+		}
+		self.partial = None;
+		Step::Char(char::from_u32(codep).unwrap_or(REPLACEMENT))
+	}
+}
+
+/// The VT parser. Owns all the state needed to resume mid-sequence, so callers
+/// may feed arbitrary byte slices; one instance belongs to one screen.
+pub(crate) struct Parser {
+	/// Where in the grammar the next byte is.
+	state:                State,
+	/// Partial UTF-8 character.
+	utf8:                 Utf8,
+	/// CSI sequence being accumulated.
+	csi:                  CsiBuilder,
+	/// `ESC` intermediates collected so far.
+	esc_intermediates:    [u8; MAX_INTERMEDIATES],
+	/// How many of `esc_intermediates` are valid.
+	n_esc_intermediates:  u8,
+	/// Printable text accumulated since the last non-text event.
+	print:                String,
+	/// Payload of the string sequence being accumulated.
+	string:               Vec<u8>,
+	/// The last payload byte was an ESC, so a `\` now terminates the string.
+	string_ends_with_esc: bool,
+}
+
+impl Default for Parser {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+impl Parser {
+	/// A fresh parser, ready for the first byte from the pty.
+	pub(crate) fn new() -> Self {
+		let mut parser = Self {
+			state:                State::Normal,
+			utf8:                 Utf8::default(),
+			csi:                  CsiBuilder::default(),
+			esc_intermediates:    [0; MAX_INTERMEDIATES],
+			n_esc_intermediates:  0,
+			print:                String::new(),
+			string:               Vec::new(),
+			string_ends_with_esc: false,
+		};
+		parser.csi.reset();
+		parser
+	}
+
+	/// Parses `bytes`, keeping partial sequences and partial UTF-8 for the
+	/// next call: the same bytes split differently across calls produce the
+	/// same text and the same non-text events in the same order (text runs may
+	/// be split), except that an oversized escape sequence is abandoned as
+	/// soon as the bytes of one call run out.
+	pub(crate) fn advance<H: Handler>(&mut self, handler: &mut H, bytes: &[u8]) {
+		let mut at = 0;
+		while at < bytes.len() {
+			at = match self.state {
+				State::Normal => self.consume_normal(handler, bytes, at),
+				State::Esc => self.consume_esc(handler, bytes, at),
+				State::Csi => self.consume_csi(handler, bytes, at),
+				State::Str(kind) => self.consume_string(handler, kind, bytes, at),
+			};
+		}
+		self.finish(handler);
+		self.flush_print(handler);
+	}
+
+	/// Plain text, C0 controls and the ESC that starts everything else.
+	fn consume_normal<H: Handler>(&mut self, handler: &mut H, bytes: &[u8], mut at: usize) -> usize {
+		while at < bytes.len() {
+			if !self.utf8.is_pending() {
+				// Printable ASCII is the bulk of terminal traffic; take it in
+				// one slice, which also means one `print` call per run.
+				let start = at;
+				while at < bytes.len() && matches!(bytes[at], 0x20..=0x7e) {
+					at += 1;
+				}
+				if at > start {
+					// ASCII by construction, so this never fails.
+					if let Ok(text) = std::str::from_utf8(&bytes[start..at]) {
+						self.print.push_str(text);
+					}
+					continue;
+				}
+			}
+			let byte = bytes[at];
+			at += 1;
+			if byte == 0x1b {
+				// An incomplete sequence is replaced before the escape starts.
+				self.flush_pending_utf8();
+				self.state = State::Esc;
+				self.n_esc_intermediates = 0;
+				return at;
+			}
+			loop {
+				let was_pending = self.utf8.is_pending();
+				match self.utf8.step(byte) {
+					Step::Char(character) => {
+						if character == DEL {
+							// Dropped: neither text nor a control.
+						} else if (character as u32) < 0x20 {
+							self.execute(handler, character as u8);
+						} else {
+							self.print.push(character);
+						}
+						break;
+					},
+					Step::Pending => break,
+					Step::Reject => {
+						self.print.push(REPLACEMENT);
+						if !was_pending {
+							break;
+						}
+						// The byte could not continue the sequence, so kitty
+						// offers it again as the start of a new one.
+					},
+				}
+			}
+		}
+		at
+	}
+
+	/// The byte after an ESC: an intermediate, a string introducer, or the
+	/// final byte of a plain escape sequence.
+	fn consume_esc<H: Handler>(&mut self, handler: &mut H, bytes: &[u8], mut at: usize) -> usize {
+		while at < bytes.len() {
+			let byte = bytes[at];
+			at += 1;
+			if matches!(byte, 0x20..=0x2f) {
+				// Intermediates past the maximum are dropped, as in a CSI, so
+				// the sequence still ends at its final byte.
+				if usize::from(self.n_esc_intermediates) < MAX_INTERMEDIATES {
+					self.esc_intermediates[usize::from(self.n_esc_intermediates)] = byte;
+					self.n_esc_intermediates += 1;
+				}
+				continue;
+			}
+			if self.n_esc_intermediates == 0 {
+				let kind = match byte {
+					0x50 => Some(StrKind::Dcs),
+					0x58 => Some(StrKind::Sos),
+					0x5b => {
+						self.csi.reset();
+						self.state = State::Csi;
+						return at;
+					},
+					0x5d => Some(StrKind::Osc),
+					0x5e => Some(StrKind::Pm),
+					0x5f => Some(StrKind::Apc),
+					_ => None,
+				};
+				if let Some(kind) = kind {
+					self.begin_string(kind);
+					return at;
+				}
+			}
+			// Everything else, including C0 controls and a second ESC, ends
+			// the sequence as its final byte; a C0 byte is not executed here.
+			self.flush_print(handler);
+			handler.esc(self.esc_intermediate_bytes(), byte);
+			self.n_esc_intermediates = 0;
+			self.state = State::Normal;
+			return at;
+		}
+		at
+	}
+
+	/// A CSI sequence: parameters, intermediates and the final byte.
+	fn consume_csi<H: Handler>(&mut self, handler: &mut H, bytes: &[u8], mut at: usize) -> usize {
+		while at < bytes.len() {
+			let byte = bytes[at];
+			at += 1;
+			self.csi.len += 1;
+			if is_csi_embedded_control(byte) {
+				// Executed without disturbing the sequence being collected.
+				self.execute(handler, byte);
+				continue;
+			}
+			if byte == 0x1b {
+				// ESC abandons the sequence and starts a new one.
+				self.abort_csi();
+				self.state = State::Esc;
+				self.n_esc_intermediates = 0;
+				return at;
+			}
+			let phase = self.csi.phase;
+			let committed = match phase {
+				CsiPhase::Start => match byte {
+					b'0'..=b'9' => {
+						self.csi.add_digit(byte);
+						self.csi.phase = CsiPhase::Body;
+						true
+					},
+					b';' => {
+						// The leading empty group is a 0, as kitty has it.
+						let ok = self.csi.commit_with_zero();
+						if ok {
+							self.csi.params.close_group();
+							self.csi.phase = CsiPhase::Body;
+						}
+						ok
+					},
+					b'?' | b'>' | b'<' | b'=' => {
+						self.csi.leader = Some(byte);
+						self.csi.phase = CsiPhase::Body;
+						true
+					},
+					0x20..=0x2f => {
+						self.csi.push_intermediate(byte);
+						self.csi.phase = CsiPhase::Post;
+						true
+					},
+					_ if is_csi_trailer(byte) => {
+						self.dispatch_csi(handler, byte);
+						return at;
+					},
+					_ => {
+						self.abort_csi();
+						return at;
+					},
+				},
+				CsiPhase::Body => match byte {
+					b'0'..=b'9' => {
+						self.csi.add_digit(byte);
+						true
+					},
+					b';' => {
+						let ok = self.csi.commit_with_zero();
+						if ok {
+							self.csi.params.close_group();
+						}
+						ok
+					},
+					b':' => self.csi.commit_with_zero(),
+					0x20..=0x2f => {
+						let ok = self.csi.commit_digits();
+						if ok {
+							self.csi.push_intermediate(byte);
+							self.csi.phase = CsiPhase::Post;
+						}
+						ok
+					},
+					_ if is_csi_trailer(byte) => {
+						let ok = self.csi.commit_digits();
+						if ok {
+							self.dispatch_csi(handler, byte);
+						} else {
+							self.abort_csi();
+						}
+						return at;
+					},
+					_ => {
+						self.abort_csi();
+						return at;
+					},
+				},
+				CsiPhase::Post => match byte {
+					0x20..=0x2f => {
+						self.csi.push_intermediate(byte);
+						true
+					},
+					_ if is_csi_trailer(byte) => {
+						self.dispatch_csi(handler, byte);
+						return at;
+					},
+					_ => {
+						self.abort_csi();
+						return at;
+					},
+				},
+			};
+			if !committed {
+				// Too many parameters: the sequence is abandoned, and the
+				// rest of the input is parsed as ordinary text.
+				self.abort_csi();
+				return at;
+			}
+		}
+		at
+	}
+
+	/// An OSC, DCS, APC, PM or SOS payload, up to BEL or ST.
+	fn consume_string<H: Handler>(
+		&mut self,
+		handler: &mut H,
+		kind: StrKind,
+		bytes: &[u8],
+		mut at: usize,
+	) -> usize {
+		while at < bytes.len() {
+			let byte = bytes[at];
+			at += 1;
+			if byte == 0x07 {
+				// BEL terminates any string sequence, as in kitty.
+				self.dispatch_string(handler, kind, true);
+				return at;
+			}
+			if byte == b'\\' && self.string_ends_with_esc {
+				// ST: the ESC that introduced it is not part of the payload.
+				self.string.pop();
+				self.dispatch_string(handler, kind, false);
+				return at;
+			}
+			// An ESC not followed by `\` is payload, like any other byte; a
+			// stray `\` is payload too.
+			self.string_ends_with_esc = byte == 0x1b;
+			self.string.push(byte);
+		}
+		at
+	}
+
+	/// Applies the size limits that kitty checks once a chunk of input has
+	/// been consumed.
+	fn finish<H: Handler>(&mut self, handler: &mut H) {
+		match self.state {
+			State::Csi if self.csi.len as usize > MAX_ESCAPE_CODE_LENGTH => {
+				self.abort_csi();
+			},
+			State::Str(kind) if self.string.len() > MAX_ESCAPE_CODE_LENGTH => {
+				if kind == StrKind::Osc && self.string.starts_with(b"52;") {
+					self.flush_osc_52_chunk(handler);
+				} else {
+					// Silently dropped, like kitty: the terminator, if it
+					// ever comes, is ordinary text by then.
+					self.string.clear();
+					self.string_ends_with_esc = false;
+					self.state = State::Normal;
+				}
+			},
+			_ => {},
+		}
+	}
+
+	/// Starts accumulating a string sequence of the given kind.
+	fn begin_string(&mut self, kind: StrKind) {
+		self.string.clear();
+		self.string_ends_with_esc = false;
+		self.state = State::Str(kind);
+	}
+
+	/// Hands the accumulated string to the handler and returns to normal mode.
+	fn dispatch_string<H: Handler>(&mut self, handler: &mut H, kind: StrKind, bell: bool) {
+		self.flush_print(handler);
+		let data: &[u8] = &self.string;
+		match kind {
+			StrKind::Osc => handler.osc(&Osc { data, bell, more: false }),
+			StrKind::Dcs => handler.dcs(data),
+			StrKind::Apc => handler.apc(data),
+			StrKind::Pm => handler.pm(data),
+			StrKind::Sos => handler.sos(data),
+		}
+		self.string.clear();
+		self.string_ends_with_esc = false;
+		self.state = State::Normal;
+	}
+
+	/// Streams one chunk of an oversized OSC 52, as kitty does: everything
+	/// accumulated bar its last byte is delivered, and the stream continues
+	/// re-prefixed with `52;;` from that byte on, so nothing is dropped.
+	fn flush_osc_52_chunk<H: Handler>(&mut self, handler: &mut H) {
+		self.flush_print(handler);
+		let last = self.string.len() - 1;
+		handler.osc(&Osc { data: &self.string[..last], bell: false, more: true });
+		// kitty rewinds its reader to the byte the chunk stopped at (having
+		// overwritten only bytes the chunk already delivered), so it is parsed
+		// again as the first byte after the new prefix.
+		let tail = self.string.split_off(last);
+		self.string.clear();
+		self.string.extend_from_slice(b"52;;");
+		self.string.extend_from_slice(&tail);
+		self.string_ends_with_esc = tail.last() == Some(&0x1b);
+	}
+
+	/// Hands the CSI sequence to the handler and returns to normal mode.
+	fn dispatch_csi<H: Handler>(&mut self, handler: &mut H, final_byte: u8) {
+		self.csi.params.close_open_group();
+		self.flush_print(handler);
+		let csi = Csi {
+			leader: self.csi.leader,
+			params: &self.csi.params,
+			intermediates: self.csi.intermediate_bytes(),
+			final_byte,
+		};
+		handler.csi(&csi);
+		self.csi.reset();
+		self.state = State::Normal;
+	}
+
+	/// Abandons the CSI sequence being accumulated, without dispatching it.
+	const fn abort_csi(&mut self) {
+		self.csi.reset();
+		self.state = State::Normal;
+	}
+
+	/// The intermediate bytes of the escape sequence being parsed.
+	fn esc_intermediate_bytes(&self) -> &[u8] {
+		&self.esc_intermediates[..usize::from(self.n_esc_intermediates)]
+	}
+
+	/// Executes a C0 control byte, sending any text collected first.
+	fn execute<H: Handler>(&mut self, handler: &mut H, byte: u8) {
+		self.flush_print(handler);
+		handler.execute(byte);
+	}
+
+	/// Replaces an incomplete UTF-8 sequence with U+FFFD.
+	fn flush_pending_utf8(&mut self) {
+		if self.utf8.is_pending() {
+			self.print.push(REPLACEMENT);
+			self.utf8.partial = None;
+		}
+	}
+
+	/// Sends the text collected so far, if any, as one run.
+	fn flush_print<H: Handler>(&mut self, handler: &mut H) {
+		if self.print.is_empty() {
+			return;
+		}
+		handler.print(&self.print);
+		self.print.clear();
+	}
+}
+
+/// Whether `byte` is a CSI final byte: 0x40..=0x7e except `[` `\` `]` `^` `_`,
+const fn is_csi_trailer(byte: u8) -> bool {
+	matches!(byte, 0x40..=0x5a | 0x60..=0x7e)
+}
+
+/// Whether `byte` is a C0 control that a CSI sequence executes on the spot
+/// abort the sequence.
+const fn is_csi_embedded_control(byte: u8) -> bool {
+	matches!(byte, 0x07..=0x0f)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// One handler call, with owned data so it can be compared.
+	#[derive(Clone, Debug, PartialEq, Eq)]
+	enum Event {
+		Print(String),
+		Execute(u8),
+		Csi {
+			leader:        Option<u8>,
+			params:        Vec<Vec<u32>>,
+			intermediates: Vec<u8>,
+			final_byte:    u8,
+		},
+		Esc {
+			intermediates: Vec<u8>,
+			final_byte:    u8,
+		},
+		Osc {
+			data: Vec<u8>,
+			bell: bool,
+			more: bool,
+		},
+		Dcs(Vec<u8>),
+		Apc(Vec<u8>),
+		Pm(Vec<u8>),
+		Sos(Vec<u8>),
+	}
+
+	impl Event {
+		/// A CSI event without a leader or intermediates.
+		fn csi(groups: &[&[u32]], final_byte: u8) -> Self {
+			Self::Csi {
+				leader: None,
+				params: groups.iter().map(|group| group.to_vec()).collect(),
+				intermediates: Vec::new(),
+				final_byte,
+			}
+		}
+
+		/// A CSI event with a leader and/or intermediates.
+		fn csi_full(
+			leader: Option<u8>,
+			intermediates: &[u8],
+			groups: &[&[u32]],
+			final_byte: u8,
+		) -> Self {
+			Self::Csi {
+				leader,
+				params: groups.iter().map(|group| group.to_vec()).collect(),
+				intermediates: intermediates.to_vec(),
+				final_byte,
+			}
+		}
+
+		/// An ESC event.
+		fn esc(intermediates: &[u8], final_byte: u8) -> Self {
+			Self::Esc { intermediates: intermediates.to_vec(), final_byte }
+		}
+
+		/// An OSC event, complete by construction.
+		fn osc(data: &[u8]) -> Self {
+			Self::Osc { data: data.to_vec(), bell: false, more: false }
+		}
+	}
+
+	/// A [`Handler`] that records calls.
+	#[derive(Default)]
+	struct Recorder {
+		events: Vec<Event>,
+	}
+
+	impl Handler for Recorder {
+		fn print(&mut self, text: &str) {
+			self.events.push(Event::Print(text.to_owned()));
+		}
+
+		fn execute(&mut self, byte: u8) {
+			self.events.push(Event::Execute(byte));
+		}
+
+		fn csi(&mut self, csi: &Csi<'_>) {
+			self.events.push(Event::Csi {
+				leader:        csi.leader,
+				params:        csi.params.iter().map(<[u32]>::to_vec).collect(),
+				intermediates: csi.intermediates.to_vec(),
+				final_byte:    csi.final_byte,
+			});
+		}
+
+		fn esc(&mut self, intermediates: &[u8], final_byte: u8) {
+			self.events.push(Event::esc(intermediates, final_byte));
+		}
+
+		fn osc(&mut self, osc: &Osc<'_>) {
+			self
+				.events
+				.push(Event::Osc { data: osc.data.to_vec(), bell: osc.bell, more: osc.more });
+		}
+
+		fn dcs(&mut self, data: &[u8]) {
+			self.events.push(Event::Dcs(data.to_vec()));
+		}
+
+		fn apc(&mut self, data: &[u8]) {
+			self.events.push(Event::Apc(data.to_vec()));
+		}
+
+		fn pm(&mut self, data: &[u8]) {
+			self.events.push(Event::Pm(data.to_vec()));
+		}
+
+		fn sos(&mut self, data: &[u8]) {
+			self.events.push(Event::Sos(data.to_vec()));
+		}
+	}
+
+	/// Merges neighbouring text runs, so logs can be compared across different
+	/// splits of the same input.
+	fn merged(events: &[Event]) -> Vec<Event> {
+		let mut out: Vec<Event> = Vec::with_capacity(events.len());
+		for event in events {
+			match (out.last_mut(), event) {
+				(Some(Event::Print(previous)), Event::Print(text)) => previous.push_str(text),
+				_ => out.push(event.clone()),
+			}
+		}
+		out
+	}
+
+	/// Feeds `chunks` to a fresh parser and returns its merged log.
+	fn parse(chunks: &[&[u8]]) -> Vec<Event> {
+		let mut parser = Parser::new();
+		let mut recorder = Recorder::default();
+		for chunk in chunks {
+			parser.advance(&mut recorder, chunk);
+		}
+		merged(&recorder.events)
+	}
+
+	/// Feeds one buffer to a fresh parser and returns its merged log.
+	fn parse_one(input: &[u8]) -> Vec<Event> {
+		parse(&[input])
+	}
+
+	/// The `print` text of a log, with control and escape events dropped.
+	fn text_of(events: &[Event]) -> String {
+		let mut out = String::new();
+		for event in events {
+			if let Event::Print(text) = event {
+				out.push_str(text);
+			}
+		}
+		out
+	}
+
+	/// The single expected text run of a log.
+	fn only_text(text: &str) -> Vec<Event> {
+		vec![Event::Print(text.to_owned())]
+	}
+
+	#[test]
+	fn parser_moves_between_threads() {
+		// The screen may own the parser on the thread that reads the pty.
+		fn assert_send_sync<T: Send + Sync>() {}
+		assert_send_sync::<Parser>();
+	}
+
+	#[test]
+	fn text_and_controls() {
+		assert_eq!(parse_one(b"hello"), only_text("hello"));
+		assert_eq!(parse_one(b"a\x07b\x08c"), vec![
+			Event::Print("a".to_owned()),
+			Event::Execute(0x07),
+			Event::Print("b".to_owned()),
+			Event::Execute(0x08),
+			Event::Print("c".to_owned()),
+		]);
+		// NUL and the other C0 bytes arrive as controls, DEL never does.
+		assert_eq!(parse_one(b"\x00"), vec![Event::Execute(0)]);
+		assert_eq!(parse_one(b"\x7f"), Vec::new());
+		assert_eq!(parse_one(b"a\x7fb"), only_text("ab"));
+		// A run is delivered in one call per chunk.
+		assert_eq!(parse_one(b"one two three"), only_text("one two three"));
+	}
+
+	#[test]
+	fn events_keep_their_order() {
+		assert_eq!(parse_one(b"a\x1b[31mb\x1b]0;t\x1b\\c\x1bPq\x1b\\d\x07e"), vec![
+			Event::Print("a".to_owned()),
+			Event::csi(&[&[31]], b'm'),
+			Event::Print("b".to_owned()),
+			Event::osc(b"0;t"),
+			Event::Print("c".to_owned()),
+			Event::Dcs(b"q".to_vec()),
+			Event::Print("d".to_owned()),
+			Event::Execute(0x07),
+			Event::Print("e".to_owned()),
+		]);
+	}
+
+	#[test]
+	fn text_runs_span_chunks() {
+		let log = parse(&[b"hel", b"lo"]);
+		assert_eq!(log, only_text("hello"));
+		// Nothing is emitted for an empty chunk.
+		assert_eq!(parse(&[b"", b"x", b"", b"y", b""]), only_text("xy"));
+	}
+
+	#[test]
+	fn utf8_across_chunks() {
+		assert_eq!(parse(&[b"\xc3", b"\xa1"]), only_text("á"));
+		assert_eq!(parse(&[b"\xf0\x9f", b"\x98", b"\xb8"]), only_text("😸"));
+		// A chunk that ends mid-character emits nothing for it yet.
+		assert_eq!(parse(&[b"a\xf0\x9f", b"b"]), only_text("a\u{fffd}b"));
+	}
+
+	#[test]
+	fn utf8_malformed() {
+		// becomes U+FFFD and a byte that cannot continue a sequence is offered
+		// again as the start of a new one.
+		let cases: &[(&[u8], &str)] = &[
+			(b"\x84\x85", "\u{fffd}\u{fffd}"),
+			(b"\xbf", "\u{fffd}"),
+			(b"\x80\xbf\x80", "\u{fffd}\u{fffd}\u{fffd}"),
+			(b"\xc0 ", "\u{fffd} "),
+			(b"\xfe", "\u{fffd}"),
+			(b"\xff\xfe", "\u{fffd}\u{fffd}"),
+			(b"\xfe\xfe\xff\xff", "\u{fffd}\u{fffd}\u{fffd}\u{fffd}"),
+			// Truncated at the end of the input: nothing is emitted until
+			// another byte resolves the sequence.
+			(b"\xef\xbf", ""),
+			(b"\xe0\xa0", ""),
+			(b"\xf0\x9f\x98", ""),
+			(b"\xef\x93\x94\x95", "\u{f4d4}\u{fffd}"),
+			(b"\xe1\x28\xa1", "\u{fffd}(\u{fffd}"),
+			(b"\xc0\x80", "\u{fffd}\u{fffd}"),
+			(b"\xe0\x80\x80", "\u{fffd}\u{fffd}\u{fffd}"),
+			(b"\xf0\x80\x80\x80", "\u{fffd}\u{fffd}\u{fffd}\u{fffd}"),
+			(b"\xed\xa0\x80", "\u{fffd}\u{fffd}\u{fffd}"),
+			(b"\xed\xb0\x80", "\u{fffd}\u{fffd}\u{fffd}"),
+			(b"\xff\x80\x80\x80", "\u{fffd}\u{fffd}\u{fffd}\u{fffd}"),
+			// DEL is dropped by the parser rather than emitted as text.
+			(b"\xc1\x7f", "\u{fffd}"),
+			(b"\xc1\x80", "\u{fffd}\u{fffd}"),
+			(b"\xc1\xc0", "\u{fffd}\u{fffd}"),
+			(b"\xc2\x7f", "\u{fffd}"),
+			(b"\xc2\x80", "\u{80}"),
+			(b"\xc2\xbf", "\u{bf}"),
+			(b"\xc2\xc0", "\u{fffd}\u{fffd}"),
+			(b"\xdf\x7f", "\u{fffd}"),
+			(b"\xdf\x80", "\u{7c0}"),
+			(b"\xdf\xbf", "\u{7ff}"),
+			(b"\xe0\x9f\x80", "\u{fffd}\u{fffd}\u{fffd}"),
+			(b"\xe0\xa0\x7f", "\u{fffd}"),
+			(b"\xe0\xa0\x80", "\u{800}"),
+			(b"\xe0\xbf\xbf", "\u{fff}"),
+			(b"\xe0\xc0\x80", "\u{fffd}\u{fffd}\u{fffd}"),
+			(b"\xe0\xc2\x80", "\u{fffd}\u{80}"),
+			(b"\xe1\x7f\x80", "\u{fffd}\u{fffd}"),
+			(b"\xe1\x80\x7f", "\u{fffd}"),
+			(b"\xe1\x80\x80", "\u{1000}"),
+			(b"\xe1\xbf\xbf", "\u{1fff}"),
+			(b"\xe1\xc2\x80", "\u{fffd}\u{80}"),
+			(b"\xec\x80\x80", "\u{c000}"),
+			(b"\xed\x80\x80", "\u{d000}"),
+			(b"\xed\x9f\xbf", "\u{d7ff}"),
+			(b"\xf0\x90\xc2\x80", "\u{fffd}\u{80}"),
+			(b"\xf4\x8f\xbf\xbf", "\u{10ffff}"),
+			(b"\xf5\x31\x32\x33\x34", "\u{fffd}1234"),
+			// 8-bit C1 controls are not controls: they are invalid UTF-8.
+			(b"\x9b", "\u{fffd}"),
+			(b"\x84\x85\x9c", "\u{fffd}\u{fffd}\u{fffd}"),
+			// Valid multi-byte sequences, including the C1 code points.
+			(b"\xc2\x84\xc2\x85", "\u{84}\u{85}"),
+			("ニチ".as_bytes(), "ニチ"),
+		];
+		for (input, expected) in cases {
+			assert_eq!(text_of(&parse_one(input)), *expected, "input {input:02x?}");
+		}
+	}
+
+	#[test]
+	fn utf8_interrupted_by_escape() {
+		// the escape is parsed, and the second ESC ends a two-byte sequence.
+		let log = parse(&["😀".as_bytes()[..3].to_vec().as_slice(), b"\x1b\x1b%a"]);
+		assert_eq!(log, vec![
+			Event::Print("\u{fffd}".to_owned()),
+			Event::esc(&[], 0x1b),
+			Event::Print("%a".to_owned()),
+		]);
+	}
+
+	#[test]
+	fn esc_forms() {
+		assert_eq!(parse_one(b"\x1b(B"), vec![Event::esc(b"(", b'B')]);
+		assert_eq!(parse_one(b"\x1b)0"), vec![Event::esc(b")", b'0')]);
+		assert_eq!(parse_one(b"\x1b#8"), vec![Event::esc(b"#", b'8')]);
+		assert_eq!(parse_one(b"\x1b F"), vec![Event::esc(b" ", b'F')]);
+		assert_eq!(parse_one(b"\x1b%G"), vec![Event::esc(b"%", b'G')]);
+		assert_eq!(parse_one(b"\x1bc"), vec![Event::esc(&[], b'c')]);
+		assert_eq!(parse_one(b"\x1b7"), vec![Event::esc(&[], b'7')]);
+		// An ESC after an ESC is the final byte of a two-byte escape, so what
+		// follows is ordinary text.
+		assert_eq!(parse_one(b"\x1b\x1b%a"), vec![
+			Event::esc(&[], 0x1b),
+			Event::Print("%a".to_owned())
+		]);
+		// A C0 byte after ESC is not executed, it just ends the escape.
+		assert_eq!(parse_one(b"\x1b\x07"), vec![Event::esc(&[], 0x07)]);
+		// An ESC at the end of a chunk resumes in the next one.
+		assert_eq!(parse(&[b"\x1b", b"(B"]), vec![Event::esc(b"(", b'B')]);
+		assert_eq!(parse(&[b"\x1b(", b"B"]), vec![Event::esc(b"(", b'B')]);
+		// Intermediate bytes past the maximum are dropped, and the sequence
+		// still ends at the next byte that is not an intermediate.
+		assert_eq!(parse_one(b"\x1b$$$$$B"), vec![Event::esc(b"$$$$", b'B')]);
+		assert_eq!(parse_one(b"\x1b\x20\x20\x20\x20\x20F"), vec![Event::esc(b"    ", b'F')]);
+	}
+
+	#[test]
+	fn csi_basics() {
+		assert_eq!(parse_one(b"\x1b[?1049h"), vec![Event::csi_full(
+			Some(b'?'),
+			&[],
+			&[&[1049]],
+			b'h'
+		)]);
+		assert_eq!(parse_one(b"\x1b[>4;1m"), vec![Event::csi_full(
+			Some(b'>'),
+			&[],
+			&[&[4], &[1]],
+			b'm'
+		)]);
+		assert_eq!(parse_one(b"\x1b[?$p"), vec![Event::csi_full(Some(b'?'), b"$", &[], b'p')]);
+		assert_eq!(parse_one(b"\x1b[?2026$p"), vec![Event::csi_full(
+			Some(b'?'),
+			b"$",
+			&[&[2026]],
+			b'p'
+		)]);
+		assert_eq!(parse_one(b"\x1b[5 q"), vec![Event::csi_full(None, b" ", &[&[5]], b'q')]);
+		assert_eq!(parse_one(b"\x1b[1 q"), vec![Event::csi_full(None, b" ", &[&[1]], b'q')]);
+		assert_eq!(parse_one(b"\x1b[=1;2u"), vec![Event::csi_full(
+			Some(b'='),
+			&[],
+			&[&[1], &[2]],
+			b'u'
+		)]);
+		assert_eq!(parse_one(b"\x1b[<u"), vec![Event::csi_full(Some(b'<'), &[], &[], b'u')]);
+		// No parameters at all.
+		assert_eq!(parse_one(b"\x1b[m"), vec![Event::csi(&[], b'm')]);
+		assert_eq!(parse_one(b"\x1b[?p"), vec![Event::csi_full(Some(b'?'), &[], &[], b'p')]);
+		// Parameters, with the empty ones counting as 0.
+		assert_eq!(parse_one(b"\x1b[1;2;3;4:5;7m"), vec![Event::csi(
+			&[&[1], &[2], &[3], &[4, 5], &[7]],
+			b'm'
+		)]);
+		assert_eq!(parse_one(b"\x1b[;m"), vec![Event::csi(&[&[0]], b'm')]);
+		assert_eq!(parse_one(b"\x1b[;;m"), vec![Event::csi(&[&[0], &[0]], b'm')]);
+		assert_eq!(parse_one(b"\x1b[1;;2m"), vec![Event::csi(&[&[1], &[0], &[2]], b'm')]);
+		// A trailing empty value is no group at all.
+		assert_eq!(parse_one(b"\x1b[1;m"), vec![Event::csi(&[&[1]], b'm')]);
+		// Sub-parameters, including the empty colour space.
+		assert_eq!(parse_one(b"\x1b[38:2::1:2:3m"), vec![Event::csi(&[&[38, 2, 0, 1, 2, 3]], b'm')]);
+		assert_eq!(parse_one(b"\x1b[38:2:1:2:3;48:5:9m"), vec![Event::csi(
+			&[&[38, 2, 1, 2, 3], &[48, 5, 9]],
+			b'm'
+		)]);
+		// A sub-parameter with nothing after it is dropped, like a trailing
+		// parameter: `4:` is plain underline.
+		assert_eq!(parse_one(b"\x1b[4:m"), vec![Event::csi(&[&[4]], b'm')]);
+		// A CSI can be split anywhere.
+		assert_eq!(parse(&[b"\x1b[", b"?10", b"49", b"h"]), vec![Event::csi_full(
+			Some(b'?'),
+			&[],
+			&[&[1049]],
+			b'h'
+		)]);
+	}
+
+	#[test]
+	fn csi_parameter_limits() {
+		// Only the first 16 digits of a value are kept, and the value is then
+		// truncated to 32 bits.
+		let truncated = 1_234_567_890_123_456u64 as u32;
+		let sixteen = parse_one(b"\x1b[1234567890123456m");
+		assert_eq!(sixteen, vec![Event::csi(&[&[truncated]], b'm')]);
+		assert_eq!(parse_one(b"\x1b[12345678901234567m"), sixteen);
+		// Leading zeros count towards the 16 digits.
+		assert_eq!(parse_one(b"\x1b[000000000000000001m"), vec![Event::csi(&[&[0]], b'm')]);
+		// Exactly 256 values fit; one more abandons the sequence.
+		let mut full = b"\x1b[".to_vec();
+		for _ in 0..MAX_CSI_PARAMS {
+			full.push(b'1');
+			full.push(b';');
+		}
+		full.push(b'm');
+		let log = parse_one(&full);
+		match &log[0] {
+			Event::Csi { params, .. } => assert_eq!(params.len(), MAX_CSI_PARAMS),
+			other => panic!("expected a CSI event, got {other:?}"),
+		}
+		let mut too_many = b"\x1b[".to_vec();
+		for _ in 0..=MAX_CSI_PARAMS {
+			too_many.extend_from_slice(b"1;");
+		}
+		too_many.push(b'm');
+		let log = parse_one(&too_many);
+		assert!(
+			!log.iter().any(|event| matches!(event, Event::Csi { .. })),
+			"the sequence must be abandoned: {log:?}"
+		);
+		assert!(text_of(&log).ends_with('m'));
+		// How the input is chunked does not move the point of abandonment.
+		assert_eq!(parse(&[&too_many[..7], &too_many[7..]]), log);
+	}
+
+	#[test]
+	fn csi_embedded_controls_and_aborts() {
+		// The nine embedded controls are executed inside the sequence.
+		assert_eq!(parse_one(b"\x1b[1\x07;2m"), vec![
+			Event::Execute(0x07),
+			Event::csi(&[&[1], &[2]], b'm'),
+		]);
+		for control in [0x08u8, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f] {
+			assert_eq!(
+				parse_one(&[0x1b, b'[', 0x31, control, b'm']),
+				vec![Event::Execute(control), Event::csi(&[&[1]], b'm')],
+				"control {control:#04x}"
+			);
+		}
+		// CAN and SUB abandon the sequence; the rest is plain text.
+		assert_eq!(parse_one(b"\x1b[1\x18;2m"), vec![Event::Print(";2m".to_owned())]);
+		assert_eq!(parse_one(b"\x1b[1\x1a;2m"), vec![Event::Print(";2m".to_owned())]);
+		// ESC abandons the sequence and starts a fresh one.
+		assert_eq!(parse_one(b"\x1b[1\x1b[2m"), vec![Event::csi(&[&[2]], b'm')]);
+		// Other bytes that mean nothing here abandon it too, and are consumed.
+		assert_eq!(parse_one(b"\x1b[1\x7f2m"), vec![Event::Print("2m".to_owned())]);
+		assert_eq!(parse_one(b"\x1b[1?2m"), vec![Event::Print("2m".to_owned())]);
+	}
+
+	#[test]
+	fn csi_intermediates() {
+		// An intermediate commits the value being built.
+		assert_eq!(parse_one(b"\x1b[1;2$p"), vec![Event::csi_full(None, b"$", &[&[1], &[2]], b'p')]);
+		assert_eq!(parse_one(b"\x1b[3;4 t"), vec![Event::csi_full(None, b" ", &[&[3], &[4]], b't')]);
+		// More than one intermediate is kept verbatim (kitty would abort);
+		// handlers compare the slice exactly, so they ignore it.
+		assert_eq!(parse_one(b"\x1b[1$#p"), vec![Event::csi_full(None, b"$#", &[&[1]], b'p')]);
+		// Past the maximum they are dropped rather than ending the sequence.
+		assert_eq!(parse_one(b"\x1b[1$$$$$$p"), vec![Event::csi_full(None, b"$$$$", &[&[1]], b'p')]);
+		// Nothing but the final byte may follow an intermediate; the offending
+		// byte is consumed with the rest of the sequence.
+		assert_eq!(parse_one(b"\x1b[$1p"), vec![Event::Print("p".to_owned())]);
+	}
+
+	#[test]
+	fn osc_terminators() {
+		assert_eq!(parse_one(b"\x1b]2;title\x1b\\"), vec![Event::osc(b"2;title")]);
+		assert_eq!(parse_one(b"\x1b]2;title\x07"), vec![Event::Osc {
+			data: b"2;title".to_vec(),
+			bell: true,
+			more: false,
+		}]);
+		// A lone backslash is payload, not a terminator.
+		assert_eq!(parse_one(b"a\x1b]2;x\\ryz\x1b\\bcde"), vec![
+			Event::Print("a".to_owned()),
+			Event::osc(b"2;x\\ryz"),
+			Event::Print("bcde".to_owned()),
+		]);
+		// An ESC not followed by a backslash is payload.
+		assert_eq!(parse_one(b"\x1b]2;a\x1bb\x1b\\"), vec![Event::osc(b"2;a\x1bb")]);
+		assert_eq!(parse_one(b"\x1b]2;a\x1b"), vec![]);
+		assert_eq!(parse(&[b"\x1b]2;a\x1b", b"b\x1b\\"]), vec![Event::osc(b"2;a\x1bb")]);
+		// Empty payload, and one split across chunks.
+		assert_eq!(parse_one(b"\x1b]\x07"), vec![Event::Osc {
+			data: Vec::new(),
+			bell: true,
+			more: false,
+		}]);
+		assert_eq!(parse(&[b"\x1b]2;x", b"y\x1b", b"\\"]), vec![Event::osc(b"2;xy")]);
+		// 8-bit ST is not a terminator: it is just an invalid byte, and the
+		// string runs on until a real terminator.
+		assert_eq!(parse_one(b"\x1b]2;a\x9cb"), Vec::new());
+		assert_eq!(parse_one(b"\x1b]2;a\x9cb\x07"), vec![Event::Osc {
+			data: b"2;a\x9cb".to_vec(),
+			bell: true,
+			more: false,
+		}]);
+	}
+
+	#[test]
+	fn string_payloads() {
+		assert_eq!(parse_one(b"\x1bP+qkind\x1b\\"), vec![Event::Dcs(b"+qkind".to_vec())]);
+		assert_eq!(parse_one(b"\x1bP+qkind\x07"), vec![Event::Dcs(b"+qkind".to_vec())]);
+		assert_eq!(parse_one(b"\x1bP\x1b\\"), vec![Event::Dcs(Vec::new())]);
+		assert_eq!(parse_one(b"\x1b_Gf=32;AAAA\x1b\\"), vec![Event::Apc(b"Gf=32;AAAA".to_vec())]);
+		assert_eq!(parse_one(b"\x1b^payload\x1b\\"), vec![Event::Pm(b"payload".to_vec())]);
+		assert_eq!(parse_one(b"\x1bXpayload\x1b\\"), vec![Event::Sos(b"payload".to_vec())]);
+		// Split across chunks, and text around them keeps its order.
+		assert_eq!(parse(&[b"a\x1b_G", b"f=32\x1b", b"\\b"]), vec![
+			Event::Print("a".to_owned()),
+			Event::Apc(b"Gf=32".to_vec()),
+			Event::Print("b".to_owned()),
+		]);
+		// An APC is not an OSC: only the terminator ends it.
+		assert_eq!(parse_one(b"\x1b_52;c;x\x1b\\"), vec![Event::Apc(b"52;c;x".to_vec())]);
+	}
+
+	#[test]
+	fn oversized_osc_52_is_chunked() {
+		let mut input = b"\x1b]52;p;".to_vec();
+		input.extend(std::iter::repeat_n(b'A', MAX_ESCAPE_CODE_LENGTH + 1));
+		let mut second = vec![0x07];
+		second.extend_from_slice(b"tail");
+		let log = parse(&[&input, &second]);
+		let mut expected_first = b"52;p;".to_vec();
+		expected_first.extend(std::iter::repeat_n(b'A', MAX_ESCAPE_CODE_LENGTH + 1 - 1));
+		assert_eq!(log, vec![
+			Event::Osc { data: expected_first, bell: false, more: true },
+			// The byte the first chunk stopped at starts the next one.
+			Event::Osc { data: b"52;;A".to_vec(), bell: true, more: false },
+			Event::Print("tail".to_owned()),
+		]);
+	}
+
+	#[test]
+	fn oversized_osc_52_streams_across_chunks() {
+		// The payload arrives in several calls before it passes the limit: the
+		// chunk is cut at the end of the call that crossed it, and the stream
+		// continues re-prefixed.
+		let mut first = b"\x1b]52;p;".to_vec();
+		first.extend(std::iter::repeat_n(b'A', 100_000));
+		let second = vec![b'B'; 100_000];
+		let third = vec![b'C'; 100_000];
+		let log = parse(&[&first, &second, &third, b"A\x07"]);
+		let mut expected = b"52;p;".to_vec();
+		expected.extend(std::iter::repeat_n(b'A', 100_000));
+		expected.extend(std::iter::repeat_n(b'B', 100_000));
+		// The chunk stops before the last byte of the accumulated payload; that
+		// byte starts the next chunk.
+		expected.extend(std::iter::repeat_n(b'C', 100_000 - 1));
+		assert_eq!(log, vec![Event::Osc { data: expected, bell: false, more: true }, Event::Osc {
+			data: b"52;;CA".to_vec(),
+			bell: true,
+			more: false,
+		},]);
+	}
+
+	#[test]
+	fn osc_52_chunking_delivers_every_byte() {
+		// original payload must come back whole, however the input was split
+		// across calls.
+		let data: Vec<u8> = (0..600_000)
+			.map(|i| b'A' + u8::try_from(i % 26).expect("small"))
+			.collect();
+		let mut input = b"\x1b]52;p;".to_vec();
+		input.extend_from_slice(&data);
+		input.push(0x07);
+		let log = parse(&input.chunks(100_000).collect::<Vec<_>>());
+		let mut reassembled = Vec::with_capacity(data.len());
+		let mut chunks = 0;
+		for event in &log {
+			let Event::Osc { data, more, bell } = event else {
+				panic!("unexpected event {event:?}");
+			};
+			if chunks == 0 {
+				assert!(data.starts_with(b"52;p;"), "first chunk {data:02x?}");
+				reassembled.extend_from_slice(&data[5..]);
+			} else {
+				assert!(data.starts_with(b"52;;"), "chunk {chunks} {data:02x?}");
+				reassembled.extend_from_slice(&data[4..]);
+			}
+			if !more {
+				assert!(bell, "the final chunk comes from the BEL terminator");
+			}
+			chunks += 1;
+		}
+		assert!(chunks >= 3, "expected several chunks, got {chunks}");
+		assert!(matches!(log.last(), Some(Event::Osc { more: false, .. })));
+		assert_eq!(reassembled, data);
+	}
+
+	#[test]
+	fn oversized_sequences_are_abandoned() {
+		// OSC, DCS and CSI bodies past the limit are dropped, and whatever
+		// follows is ordinary text.
+		let mut osc = b"\x1b]0;".to_vec();
+		osc.extend(std::iter::repeat_n(b'A', MAX_ESCAPE_CODE_LENGTH + 1));
+		let log = parse(&[&osc, b"\x07xyz"]);
+		assert_eq!(log, vec![Event::Execute(0x07), Event::Print("xyz".to_owned())]);
+
+		let mut dcs = b"\x1bP".to_vec();
+		dcs.extend(std::iter::repeat_n(b'A', MAX_ESCAPE_CODE_LENGTH + 1));
+		let log = parse(&[&dcs, b"xyz"]);
+		assert_eq!(log, only_text("xyz"));
+
+		let mut csi = b"\x1b[".to_vec();
+		csi.extend(std::iter::repeat_n(b'0', MAX_ESCAPE_CODE_LENGTH + 1));
+		let log = parse(&[&csi, b"m"]);
+		assert_eq!(log, only_text("m"));
+
+		// A terminator in the same chunk still gets through, limits or not.
+		let mut whole = b"\x1b]0;".to_vec();
+		whole.extend(std::iter::repeat_n(b'A', MAX_ESCAPE_CODE_LENGTH + 1));
+		whole.push(0x07);
+		let log = parse_one(&whole);
+		assert_eq!(log.len(), 1);
+		match &log[0] {
+			Event::Osc { data, more, .. } => {
+				// `0;` plus the oversized payload.
+				assert_eq!(data.len(), MAX_ESCAPE_CODE_LENGTH + 3);
+				assert!(!more);
+			},
+			other => panic!("expected an OSC event, got {other:?}"),
+		}
+	}
+
+	/// A deterministic xorshift generator, so the fuzzing below is repeatable.
+	struct Rng(u64);
+
+	impl Rng {
+		fn next(&mut self) -> u64 {
+			let mut x = self.0;
+			x ^= x << 13;
+			x ^= x >> 7;
+			x ^= x << 17;
+			self.0 = x;
+			x
+		}
+
+		fn below(&mut self, limit: usize) -> usize {
+			usize::try_from(self.next() % limit as u64).expect("fits")
+		}
+	}
+
+	#[test]
+	fn split_invariance_fuzz() {
+		// Bytes whose meaning differs most: escapes, introducers, separators,
+		// terminators, digits, controls and invalid UTF-8.
+		const ALPHABET: &[u8] = b"\x1b[]P_^X\\;:0123456789?><=$#%!,azm q\x07\x08\x09\x0a\x18\x1a\x1d\x7f\x80\x9b\xc2\xc3\xa1\xe0\xa0\xf0\x9f\x98\xb8\xff";
+		let mut rng = Rng(0x1234_5678_9abc_def0);
+		for case in 0..2_000 {
+			let len = rng.below(64);
+			let mut input = Vec::with_capacity(len);
+			for _ in 0..len {
+				let at = rng.below(ALPHABET.len());
+				input.push(ALPHABET[at]);
+			}
+			let whole = parse_one(&input);
+			// The same bytes in random chunks.
+			let mut chunks: Vec<&[u8]> = Vec::new();
+			let mut at = 0;
+			while at < input.len() {
+				let take = 1 + rng.below(input.len() - at);
+				chunks.push(&input[at..at + take]);
+				at += take;
+			}
+			let split = parse(&chunks);
+			assert_eq!(whole, split, "case {case} input {input:02x?} chunks {chunks:?}");
+		}
+	}
+
+	#[test]
+	fn long_input_split_invariance() {
+		// A large mixed buffer, still far below the sequence limit, must parse
+		// identically whatever the chunking.
+		let mut rng = Rng(0xdead_beef_1234_5678);
+		let mut input = Vec::with_capacity(20_000);
+		while input.len() < 20_000 {
+			match rng.below(7) {
+				0 => input.extend_from_slice(b"\x1b["),
+				1 => input.extend_from_slice(b"\x1b]0;"),
+				2 => input.push(0x07),
+				3 => input.push(if rng.below(2) == 0 { 0x1b } else { b'\\' }),
+				4 => input.extend_from_slice(b"\x1b_Gf=32;AAAA\x1b\\"),
+				5 => {
+					let text =
+						format!("{};{}:{}m", rng.next() % 1000, rng.next() % 100, rng.next() % 10);
+					input.extend_from_slice(text.as_bytes());
+				},
+				_ => input.push(b'a' + u8::try_from(rng.next() % 26).expect("small")),
+			}
+		}
+		let whole = parse_one(&input);
+		let byte_by_byte: Vec<&[u8]> = input.chunks(1).collect();
+		assert_eq!(whole, parse(&byte_by_byte));
+		let sevens: Vec<&[u8]> = input.chunks(7).collect();
+		assert_eq!(whole, parse(&sevens));
+		let mut random: Vec<&[u8]> = Vec::new();
+		let mut at = 0;
+		while at < input.len() {
+			let take = (1 + rng.below(4096)).min(input.len() - at);
+			random.push(&input[at..at + take]);
+			at += take;
+		}
+		assert_eq!(whole, parse(&random));
+	}
+
+	#[test]
+	fn arbitrary_bytes_never_panic() {
+		// Every byte value, in long random runs, with random chunking; the
+		// parser must neither panic nor lose text.
+		let mut rng = Rng(0x0fed_cba9_8765_4321);
+		for _ in 0..200 {
+			let len = rng.below(512);
+			let input: Vec<u8> = (0..len).map(|_| (rng.next() & 0xff) as u8).collect();
+			let mut parser = Parser::new();
+			let mut recorder = Recorder::default();
+			let mut at = 0;
+			while at < input.len() {
+				let take = 1 + rng.below(input.len() - at);
+				parser.advance(&mut recorder, &input[at..at + take]);
+				at += take;
+			}
+			parser.advance(&mut recorder, &[]);
+			let events = merged(&recorder.events);
+			let text = text_of(&events);
+			// Text is only ever produced from printable input, so it can never
+			// be longer than the input plus one replacement per byte.
+			assert!(text.len() <= 4 * (input.len() + 1));
+		}
+	}
+
+	#[test]
+	fn params_accessors() {
+		// `Params` is only reachable through a handler, so drive it with one.
+		struct ParamsProbe {
+			checked: bool,
+		}
+		impl Handler for ParamsProbe {
+			fn print(&mut self, _text: &str) {}
+
+			fn execute(&mut self, _byte: u8) {}
+
+			fn csi(&mut self, csi: &Csi<'_>) {
+				let params = csi.params;
+				assert_eq!(params.len(), 2);
+				assert!(!params.is_empty());
+				assert_eq!(params.get(0), 38);
+				assert_eq!(params.get(1), 0);
+				assert_eq!(params.get(2), 0);
+				assert_eq!(params.group(0), &[38, 2, 0, 1, 2, 3]);
+				assert_eq!(params.group(1), &[0]);
+				assert_eq!(params.group(2), &[] as &[u32]);
+				let groups: Vec<&[u32]> = params.iter().collect();
+				assert_eq!(groups, vec![&[38, 2, 0, 1, 2, 3][..], &[0][..]]);
+				assert_eq!(format!("{params:?}"), "[[38, 2, 0, 1, 2, 3], [0]]");
+				self.checked = true;
+			}
+
+			fn esc(&mut self, _intermediates: &[u8], _final_byte: u8) {}
+
+			fn osc(&mut self, _osc: &Osc<'_>) {}
+
+			fn dcs(&mut self, _data: &[u8]) {}
+
+			fn apc(&mut self, _data: &[u8]) {}
+
+			fn pm(&mut self, _data: &[u8]) {}
+
+			fn sos(&mut self, _data: &[u8]) {}
+		}
+		let mut probe = ParamsProbe { checked: false };
+		let mut parser = Parser::new();
+		parser.advance(&mut probe, b"\x1b[38:2::1:2:3;0m");
+		assert!(probe.checked);
+	}
+}

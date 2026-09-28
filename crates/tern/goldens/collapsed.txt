@@ -1,0 +1,6 @@
+# The sidebar collapsed to the rail.
+ready
+tab new
+split right
+sidebar
+shot collapsed

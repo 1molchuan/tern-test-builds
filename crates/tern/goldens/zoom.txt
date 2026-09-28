@@ -1,0 +1,6 @@
+# A split tab with its focused pane zoomed to fill the panel.
+ready
+split right
+run "git log --oneline -20 --color=always"
+zoom
+shot zoom

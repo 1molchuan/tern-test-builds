@@ -1,0 +1,221 @@
+# The bash half of the terminal's shell integration.
+#
+# bash has no hook that runs before its startup files, so the terminal starts it
+# as `bash --posix ...` with ENV pointing at this file, which bash reads instead
+# of its rc files when it is in POSIX mode. We read the startup files ourselves
+# (their names arrive in KITTY_BASH_INJECT and KITTY_BASH_RCFILE, and the
+# terminal has already taken them off the command line), leave POSIX mode, and
+# then turn the integration on:
+#
+#   OSC 133;A          the prompt is starting, `k=s` for the continuation prompt
+#   OSC 133;B          the prompt has been printed
+#   OSC 133;C          a command is starting; its output follows
+#   OSC 133;D;<status> a command finished with <status>
+#   OSC 7              the working directory, as a file:// URL
+#   OSC 2              the window title: the directory, or the running command
+#   CSI 5 SP q         the cursor is a bar while the prompt is up
+#   CSI 2 SP q         the cursor is a block while a command runs
+#
+# KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
+# no-title and no-cursor.
+
+[[ $- == *i* ]] || return
+[[ -n ${KITTY_SHELL_INTEGRATION-} ]] || return
+if [[ -n ${_ksi_loaded-} ]]; then
+	builtin unset KITTY_SHELL_INTEGRATION
+	return
+fi
+_ksi_loaded=1
+
+_ksi_value=$KITTY_SHELL_INTEGRATION
+_ksi_inject=${KITTY_BASH_INJECT-}
+_ksi_rcfile=${KITTY_BASH_RCFILE-}
+_ksi_posix_env=${KITTY_BASH_POSIX_ENV-}
+builtin unset KITTY_SHELL_INTEGRATION KITTY_BASH_INJECT KITTY_BASH_RCFILE
+builtin unset KITTY_BASH_POSIX_ENV ENV
+
+_ksi_sourceable() { [[ -f $1 && -r $1 ]]; }
+
+if [[ $_ksi_inject == *posix* ]]; then
+	# POSIX mode makes bash read $ENV instead of its startup files, so run that
+	# file too, the way bash would have.
+	if _ksi_sourceable "$_ksi_posix_env"; then
+		builtin source "$_ksi_posix_env"
+		builtin export ENV="$_ksi_posix_env"
+	fi
+else
+	builtin set +o posix
+	builtin shopt -u inherit_errexit 2>/dev/null
+	if [[ -n ${KITTY_BASH_UNEXPORT_HISTFILE-} ]]; then
+		builtin export -n HISTFILE
+		builtin unset KITTY_BASH_UNEXPORT_HISTFILE
+	fi
+	if builtin shopt -q login_shell; then
+		if [[ $_ksi_inject != *no-profile* ]]; then
+			_ksi_sourceable /etc/profile && builtin source /etc/profile
+			for _ksi_file in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+				if _ksi_sourceable "$_ksi_file"; then
+					builtin source "$_ksi_file"
+					break
+				fi
+			done
+		fi
+	elif [[ $_ksi_inject != *no-rc* ]]; then
+		for _ksi_file in /etc/bash.bashrc /etc/bashrc /etc/bash/bashrc; do
+			if _ksi_sourceable "$_ksi_file"; then
+				builtin source "$_ksi_file"
+				break
+			fi
+		done
+		[[ -n $_ksi_rcfile ]] || _ksi_rcfile=$HOME/.bashrc
+		_ksi_sourceable "$_ksi_rcfile" && builtin source "$_ksi_rcfile"
+	fi
+fi
+builtin unset -f _ksi_sourceable
+builtin unset _ksi_file _ksi_rcfile _ksi_posix_env
+
+_ksi_marks=1
+_ksi_cwd=1
+_ksi_title=1
+_ksi_cursor=1
+for _ksi_flag in $_ksi_value; do
+	case $_ksi_flag in
+		no-prompt-mark) _ksi_marks=0 ;;
+		no-cwd) _ksi_cwd=0 ;;
+		no-title) _ksi_title=0 ;;
+		no-cursor) _ksi_cursor=0 ;;
+	esac
+done
+builtin unset _ksi_value _ksi_flag _ksi_inject
+
+# 1 until the first prompt has been printed, so that the trap which fires before
+# the prompt command has something to close.
+_ksi_state=1
+_ksi_seen_prompt=0
+_ksi_bar=$'\e[5 q'
+_ksi_block=$'\e[2 q'
+_ksi_prev_debug=''
+
+# Writes to the terminal rather than to stdout, so that a redirected command
+# does not swallow the marks. Falls back to stdout when there is no tty.
+_ksi_emit() {
+	{ builtin printf '%s' "$1" > /dev/tty; } 2>/dev/null || builtin printf '%s' "$1"
+}
+
+# Writes one OSC sequence, whose body is given without the introducer.
+_ksi_osc() { _ksi_emit $'\e]'"$1"$'\a'; }
+
+# Percent-encodes a path, keeping the characters that are safe in a URL path.
+_ksi_url() {
+	builtin local LC_ALL=C text="$1" out='' i ch hex
+	for (( i = 0; i < ${#text}; i++ )); do
+		ch=${text:i:1}
+		case $ch in
+			[a-zA-Z0-9/._~-]) out+=$ch ;;
+			*)
+				builtin printf -v hex '%%%02X' "'$ch"
+				out+=$hex
+				;;
+		esac
+	done
+	builtin printf '%s' "$out"
+}
+
+_ksi_set_title() {
+	(( _ksi_title )) || return 0
+	_ksi_osc "2;${1//[[:cntrl:]]/}"
+}
+
+_ksi_report_cwd() {
+	(( _ksi_cwd )) || return 0
+	_ksi_osc "7;file://${HOSTNAME:-localhost}$(_ksi_url "$PWD")"
+}
+
+# Runs before each prompt: close the command that just finished, then say where
+# we are and put the bar cursor back. The status is the one the prompt command
+# saved first thing, since the guard in front of this function would otherwise
+# overwrite it with its own.
+_ksi_prompt_command() {
+	if (( _ksi_state )) && (( _ksi_seen_prompt )) && (( _ksi_marks )); then
+		_ksi_osc "133;D;$_ksi_status"
+	fi
+	_ksi_state=0
+	_ksi_seen_prompt=1
+	_ksi_report_cwd
+	_ksi_set_title "$PWD"
+	(( _ksi_cursor )) && _ksi_emit "$_ksi_bar"
+	return 0
+}
+
+# The line the user typed, the way it was typed: bash keeps it as the last
+# history entry, since the trap sees only one command of the line at a time.
+_ksi_last_command() {
+	builtin local line
+	line=$(builtin history 1)
+	# `history 1` is the number, then whitespace, then the line; an empty
+	# answer means history is off, and the command itself is the best we have.
+	line=${line#*[[:digit:]]*[[:space:]]}
+	line=${line#"${line%%[![:space:]]*}"}
+	builtin printf '%s' "${line:-${BASH_COMMAND-}}"
+}
+
+# Reports the start of a command's output, with the command line, shell-quoted
+# so that the terminal can show it and run it again.
+_ksi_command_start() {
+	builtin printf '\e]133;C;cmdline=%q\a' "$1" > /dev/tty 2>/dev/null ||
+		builtin printf '\e]133;C;cmdline=%q\a' "$1"
+}
+
+# Runs before each command of the command line, which is the only hook bash has
+# that runs before its output does.
+_ksi_preexec() {
+	[[ $_ksi_state == 0 ]] || return 0
+	_ksi_state=1
+	if [[ -n $_ksi_prev_debug ]]; then
+		builtin eval "$_ksi_prev_debug"
+	fi
+	if (( _ksi_marks )); then
+		_ksi_command_start "$(_ksi_last_command)"
+	fi
+	_ksi_set_title "${BASH_COMMAND-}"
+	(( _ksi_cursor )) && _ksi_emit "$_ksi_block"
+	return 0
+}
+
+# The marks that belong to the prompt are part of it, so that bash writes them
+# again whenever it redraws it. `\[` and `\]` keep bash from counting them.
+if (( _ksi_marks )); then
+	_ksi_mark_start=$'\e]133;A\a'
+	_ksi_mark_end=$'\e]133;B\a'
+	_ksi_mark_continuation=$'\e]133;A;k=s\a'
+	[[ $PS1 == *"$_ksi_mark_start"* ]] || PS1="\[$_ksi_mark_start\]$PS1"
+	[[ $PS1 == *"$_ksi_mark_end"* ]] || PS1="$PS1\[$_ksi_mark_end\]"
+	[[ $PS2 == *"$_ksi_mark_continuation"* ]] ||
+		PS2="\[$_ksi_mark_continuation\]$PS2"
+	builtin unset _ksi_mark_start _ksi_mark_end _ksi_mark_continuation
+fi
+
+# Chain any trap already installed rather than dropping it.
+_ksi_existing=$(builtin trap -p DEBUG)
+if [[ -n $_ksi_existing ]]; then
+	_ksi_existing=${_ksi_existing#trap -- }
+	_ksi_existing=${_ksi_existing% DEBUG}
+	builtin eval "_ksi_prev_debug=$_ksi_existing"
+fi
+builtin unset _ksi_existing
+builtin trap '_ksi_preexec' DEBUG
+
+# Run before the user's own prompt commands, so that the status reported is the
+# status of the command that ran rather than of their prompting. `_ksi_status`
+# has to be saved by the very first command of the prompt command, before the
+# guard or any user code has a chance to replace `$?`.
+_ksi_status=$?
+_ksi_pc='_ksi_status=$?; builtin declare -F _ksi_prompt_command > /dev/null 2> /dev/null && _ksi_prompt_command'
+if [[ -z ${PROMPT_COMMAND[*]} ]]; then
+	PROMPT_COMMAND=$_ksi_pc
+elif [[ $(builtin declare -p PROMPT_COMMAND 2> /dev/null) == 'declare -a '* ]]; then
+	PROMPT_COMMAND=("$_ksi_pc" "${PROMPT_COMMAND[@]}")
+else
+	PROMPT_COMMAND="$_ksi_pc; $PROMPT_COMMAND"
+fi
+builtin unset _ksi_pc

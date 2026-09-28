@@ -1,0 +1,3 @@
+# Kraken staged at the `prefs-ai` view.
+view prefs-ai
+shot prefs-ai

@@ -4,12 +4,15 @@
 //! Three tasks: [`AiTask::Explain`] (published commits: intent, impact and
 //! affected components as concise Markdown), [`AiTask::Recompose`] (local
 //! commits: a better message) and [`AiTask::Compose`] (a message for the
-//! staged changes). Messages are requested as a JSON object
-//! `{"summary", "body"}`; the summary is a conventional-commit subject of at
-//! most [`SUMMARY_LIMIT`] characters and the body is wrapped at the same
-//! width. The reply text is read from `/choices/0/message/content` (`OpenAI`)
-//! or a top-level `content` (Anthropic-style), either a string or an array
-//! of text parts.
+//! staged changes). Recompose asks for a JSON object `{"summary", "body"}`;
+//! Compose uses llm-git's single-call ("fast") prompt and reply format — a
+//! `# type(scope): summary` heading plus up to three `- detail` bullets —
+//! so its messages match `omp commit`. Summaries are conventional-commit
+//! subjects of at most [`SUMMARY_LIMIT`] characters and bodies are wrapped
+//! at the same width. [`chat`] runs any other prompt (AI staging's
+//! judgments). The reply text is read from `/choices/0/message/content`
+//! (`OpenAI`) or a top-level `content` (Anthropic-style), either a string or an
+//! array of text parts.
 //!
 //! Without an endpoint the assistant is unconfigured: [`Ai::submit`] queues
 //! [`AiEvent::Unconfigured`] at once instead of making a request. The bearer
@@ -17,6 +20,7 @@
 
 use std::{
 	collections::VecDeque,
+	fmt::Write as _,
 	sync::{
 		Arc,
 		atomic::{AtomicU64, Ordering},
@@ -213,9 +217,14 @@ pub(crate) fn http_agent(timeout: Duration) -> ureq::Agent {
 /// The chat-completions request body for `task`.
 pub fn request_body(model: &str, task: &AiTask) -> Value {
 	let (system, user) = prompt(task);
+	chat_body(model, system, &user, MAX_TOKENS)
+}
+
+/// A chat-completions request body: one system and one user message.
+pub fn chat_body(model: &str, system: &str, user: &str, max_tokens: u32) -> Value {
 	json!({
 		"model": model,
-		"max_tokens": MAX_TOKENS,
+		"max_tokens": max_tokens,
 		"temperature": 0.2,
 		"messages": [
 			{"role": "system", "content": system},
@@ -247,15 +256,202 @@ fn prompt(task: &AiTask) -> (&'static str, String) {
 			),
 		),
 		AiTask::Compose { patch } => (
-			MESSAGE_SYSTEM,
+			CONVENTIONAL_SYSTEM,
 			format!(
-				"Write a commit message for these staged changes.\n\n{}\n\nStaged \
-				 patch:\n```diff\n{}\n```",
-				message_format(),
+				"<file_changes>\n{}</file_changes>\n\n<diff>\n{}\n</diff>",
+				patch_stat(patch),
 				cut_patch(patch)
 			),
 		),
 	}
+}
+
+/// llm-git's single-call commit prompt (`prompts/fast.md`), verbatim.
+const CONVENTIONAL_SYSTEM: &str =
+	"Senior engineer writing a conventional commit message. Respond in markdown for easier parsing.
+
+Rules:
+- Inputs: `stat`, `scope_candidates`, `user_context`, `diff`. `diff` is the source of truth; the \
+	 rest are hints only.
+- `type`: best conventional commit type for the dominant change. `<commit_types>` guidance, when \
+	 provided, overrides your priors — follow its descriptions, notes, and disambiguation rules \
+	 (e.g. prompt/template files under `prompts/` are functional changes, not `docs`).
+- `scope`: narrow lowercase module/component only when the diff clearly supports it. Prefer \
+	 `scope_candidates`. Omit `(scope)` if unclear, cross-cutting, repo-wide, or no single scope \
+	 covers most of the change.
+- `summary`: specific past-tense phrase, no type prefix, no trailing period, ≤72 characters.
+- `details`: 0-3 past-tense sentences, each ending with a period. Only material changes; skip \
+	 renames, imports, formatting, incidental churn.
+- Mixed or noisy diff → summarize the main cohesive change; conservative scope over guessing.
+- Never invent behavior, file contents, or reasons not visible in the diff.
+
+Self-check before finalizing:
+- summary fits length and tense rules
+- type matches the actual change
+- scope justified, or omitted
+- details within 0-3, meaningful only
+- all claims grounded in the provided diff
+
+<output_format>
+You MUST return the result in this format WITHOUT the fences:
+```
+# type(scope): summary
+
+- detail 1
+- detail 2
+```
+
+Omit the `(scope)` if there is no clear scope. Omit the detail bullets entirely if there are no \
+	 material details.
+</output_format>";
+
+/// A `git diff --stat`-style summary of a unified patch (llm-git's
+/// `<file_changes>`): ` path | n +++--` per file and a totals line.
+pub fn patch_stat(patch: &str) -> String {
+	let mut files: Vec<(String, usize, usize)> = Vec::new();
+	for line in patch.lines() {
+		if let Some(rest) = line.strip_prefix("diff --git ") {
+			let path = rest
+				.rsplit_once(" b/")
+				.map_or(rest, |(_, b)| b)
+				.trim_matches('"');
+			files.push((path.to_owned(), 0, 0));
+		} else if let Some(file) = files.last_mut() {
+			if line.starts_with('+') && !line.starts_with("+++") {
+				file.1 += 1;
+			} else if line.starts_with('-') && !line.starts_with("---") {
+				file.2 += 1;
+			}
+		}
+	}
+	if files.is_empty() {
+		return String::new();
+	}
+	let (mut adds, mut dels) = (0, 0);
+	let mut out = String::new();
+	for (path, a, d) in &files {
+		adds += a;
+		dels += d;
+		let _ = writeln!(
+			out,
+			" {path} | {} {}{}",
+			a + d,
+			"+".repeat(*a.min(&40)),
+			"-".repeat(*d.min(&40))
+		);
+	}
+	let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+	let _ = writeln!(
+		out,
+		" {} changed, {}(+), {}(-)",
+		plural(files.len(), "file"),
+		plural(adds, "insertion"),
+		plural(dels, "deletion")
+	);
+	out
+}
+
+/// A commit message `(summary, body)` from an llm-git-format reply.
+///
+/// The `# type(scope): summary` heading (the `#` optional) and its `- detail`
+/// bullets, or a JSON `{type, scope, summary, details}` object; anything else
+/// is read by [`parse_message`]. The body lists the details as `- ` bullets,
+/// the form `omp git` fills its commit form with.
+pub fn parse_conventional(content: &str) -> Option<(String, String)> {
+	let text = strip_fences(content);
+	if let Some(object) = json_object(text)
+		&& let Some(summary) = object.get("summary").and_then(Value::as_str)
+		&& let Some(kind) = object.get("type").and_then(Value::as_str)
+	{
+		let scope = object
+			.get("scope")
+			.and_then(Value::as_str)
+			.map(str::trim)
+			.filter(|s| !["", "null", "none", "(none)"].contains(&s.to_lowercase().as_str()));
+		let details: Vec<String> = match object.get("details").or_else(|| object.get("body")) {
+			Some(Value::Array(items)) => items
+				.iter()
+				.filter_map(|item| {
+					item
+						.as_str()
+						.or_else(|| item.get("text").and_then(Value::as_str))
+				})
+				.map(str::to_owned)
+				.collect(),
+			Some(Value::String(text)) => bullets(text),
+			_ => Vec::new(),
+		};
+		return conventional(kind.trim(), scope, summary, &details);
+	}
+	let lines: Vec<&str> = text.lines().map(str::trim).collect();
+	let heading = lines
+		.iter()
+		.enumerate()
+		.find_map(|(at, line)| split_heading(line).map(|parts| (at, parts)));
+	let Some((at, (kind, scope, summary))) = heading else {
+		return parse_message(content);
+	};
+	conventional(kind, scope, summary, &bullets(&lines[at + 1..].join("\n")))
+		.or_else(|| parse_message(content))
+}
+
+/// `type`, `scope` and summary of a `# type(scope)!: summary` line.
+fn split_heading(line: &str) -> Option<(&str, Option<&str>, &str)> {
+	let line = line.trim_start_matches('#').trim();
+	let (head, summary) = line.split_once(':')?;
+	let head = head.trim_end_matches('!');
+	let (kind, scope) = match head.split_once('(') {
+		Some((kind, scope)) => (kind, Some(scope.strip_suffix(')')?)),
+		None => (head, None),
+	};
+	let valid = COMMIT_TYPES
+		.iter()
+		.any(|t| t.eq_ignore_ascii_case(kind.trim()));
+	valid.then_some((kind.trim(), scope.map(str::trim).filter(|s| !s.is_empty()), summary.trim()))
+}
+
+/// llm-git's conventional commit types.
+const COMMIT_TYPES: [&str; 11] =
+	["feat", "fix", "refactor", "docs", "test", "perf", "build", "ci", "chore", "style", "revert"];
+
+/// The `- ` / `* ` bullet texts of `text` (continuation lines joined).
+fn bullets(text: &str) -> Vec<String> {
+	let mut out: Vec<String> = Vec::new();
+	for line in text.lines().map(str::trim) {
+		if let Some(item) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+			out.push(item.trim().to_owned());
+		} else if !line.is_empty()
+			&& let Some(last) = out.last_mut()
+		{
+			last.push(' ');
+			last.push_str(line);
+		}
+	}
+	out
+}
+
+/// `type(scope): summary` (clamped) and the details as a bullet body.
+fn conventional(
+	kind: &str,
+	scope: Option<&str>,
+	summary: &str,
+	details: &[String],
+) -> Option<(String, String)> {
+	let summary = summary.trim().trim_end_matches('.');
+	if summary.is_empty() || kind.is_empty() {
+		return None;
+	}
+	let kind = kind.to_lowercase();
+	let head =
+		scope.map_or_else(|| format!("{kind}: {summary}"), |s| format!("{kind}({s}): {summary}"));
+	let body = details
+		.iter()
+		.map(|d| d.trim())
+		.filter(|d| !d.is_empty())
+		.map(|d| format!("- {d}"))
+		.collect::<Vec<_>>()
+		.join("\n");
+	Some((clamp_summary(&head), wrap(&body, SUMMARY_LIMIT)))
 }
 
 /// System message of the commit-message tasks.
@@ -300,7 +496,23 @@ fn cut_patch(patch: &str) -> String {
 
 /// Runs `task` against `config.endpoint` and parses the answer.
 pub fn complete(config: &AiConfig, task: &AiTask) -> Result<AiReply, AiError> {
-	let body = request_body(&config.model, task).to_string();
+	let content = send(config, &request_body(&config.model, task))?;
+	parse_reply(task, &content)
+}
+
+/// Runs one system + user prompt against `config.endpoint`; the reply text.
+pub fn chat(
+	config: &AiConfig,
+	system: &str,
+	user: &str,
+	max_tokens: u32,
+) -> Result<String, AiError> {
+	send(config, &chat_body(&config.model, system, user, max_tokens))
+}
+
+/// Posts a chat-completions `body`; the reply text.
+fn send(config: &AiConfig, body: &Value) -> Result<String, AiError> {
+	let body = body.to_string();
 	let agent = http_agent(config.timeout);
 	let mut request = agent
 		.post(config.endpoint.trim())
@@ -317,8 +529,7 @@ pub fn complete(config: &AiConfig, task: &AiTask) -> Result<AiReply, AiError> {
 		return Err(AiError::Status { status, message: error_message(&bytes) });
 	}
 	let envelope: Value = serde_json::from_slice(&bytes)?;
-	let content = reply_content(&envelope).ok_or(AiError::NoContent)?;
-	parse_reply(task, &content)
+	reply_content(&envelope).ok_or(AiError::NoContent)
 }
 
 /// The provider's error text from a failed response body: `/error/message`,
@@ -372,8 +583,12 @@ pub fn parse_reply(task: &AiTask, content: &str) -> Result<AiReply, AiError> {
 			}
 			Ok(AiReply::Explanation(text.to_owned()))
 		},
-		AiTask::Recompose { .. } | AiTask::Compose { .. } => {
+		AiTask::Recompose { .. } => {
 			let (summary, body) = parse_message(content).ok_or(AiError::NoSummary)?;
+			Ok(AiReply::Message { summary, body })
+		},
+		AiTask::Compose { .. } => {
+			let (summary, body) = parse_conventional(content).ok_or(AiError::NoSummary)?;
 			Ok(AiReply::Message { summary, body })
 		},
 	}
@@ -408,7 +623,7 @@ pub fn parse_message(content: &str) -> Option<(String, String)> {
 
 /// The inside of the first fenced code block, or the trimmed text when it
 /// has none.
-fn strip_fences(content: &str) -> &str {
+pub(crate) fn strip_fences(content: &str) -> &str {
 	let text = content.trim();
 	let Some(start) = text.find("```") else {
 		return text;
@@ -422,7 +637,7 @@ fn strip_fences(content: &str) -> &str {
 
 /// The JSON object `text` is, or the one spanning its first `{` to its
 /// last `}`.
-fn json_object(text: &str) -> Option<serde_json::Map<String, Value>> {
+pub(crate) fn json_object(text: &str) -> Option<serde_json::Map<String, Value>> {
 	let parse = |text: &str| match serde_json::from_str(text) {
 		Ok(Value::Object(object)) => Some(object),
 		_ => None,
@@ -737,6 +952,46 @@ mod tests {
 		assert_eq!(parse_message("feat(ui): add avatars\n\nWhy."), expected);
 		assert_eq!(parse_message("{\"body\": \"no summary\"}"), None);
 		assert_eq!(parse_message("   "), None);
+	}
+
+	#[test]
+	fn compose_reads_llm_git_markdown_json_and_falls_back() {
+		let markdown =
+			"# feat(graph): added lane colours\n\n- Painted each lane.\n- Kept trunk pinned.\n";
+		assert_eq!(
+			parse_conventional(markdown),
+			Some((
+				String::from("feat(graph): added lane colours"),
+				String::from("- Painted each lane.\n- Kept trunk pinned.")
+			))
+		);
+		let fenced = "Sure:\n```\nfix: repaired login redirect.\n```";
+		assert_eq!(
+			parse_conventional(fenced),
+			Some((String::from("fix: repaired login redirect"), String::new()))
+		);
+		let json = r#"{"type": "Refactor", "scope": "none", "summary": "split view", "details": ["Moved code."]}"#;
+		assert_eq!(
+			parse_conventional(json),
+			Some((String::from("refactor: split view"), String::from("- Moved code.")))
+		);
+		// Not llm-git shaped: the plain message parser answers.
+		assert_eq!(
+			parse_conventional("{\"summary\": \"feat: x\", \"body\": \"Why.\"}"),
+			Some((String::from("feat: x"), String::from("Why.")))
+		);
+		assert_eq!(parse_conventional("   "), None);
+	}
+
+	#[test]
+	fn patch_stat_counts_each_file() {
+		let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1,2 \
+		             @@\n-x\n+y\n+z\ndiff --git a/b.md b/b.md\n--- a/b.md\n+++ b/b.md\n@@ -1 +0,0 \
+		             @@\n-gone\n";
+		assert_eq!(
+			patch_stat(patch),
+			" a.rs | 3 ++-\n b.md | 1 -\n 2 files changed, 2 insertions(+), 2 deletions(-)\n"
+		);
 	}
 
 	#[test]

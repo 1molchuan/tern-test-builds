@@ -1,17 +1,15 @@
-//! The windowed driver: Kraken as a [`Doc`] in a `stencil-window`
-//! [`DocWindow`].
+//! Kraken as a `stencil-window` [`Doc`]: its window options and hooks.
 //!
 //! The traffic lights sit in the topbar; the theme follows the system
 //! appearance; the repository is re-read on focus and on a slow poll, and
-//! auto-fetched on the preferences' interval.
-
-use std::rc::Rc;
+//! auto-fetched on the preferences' interval. Shell calls that fail
+//! (opening or revealing a file, opening a link) become error notes.
 
 use stencil_platform::{Event, Host, Size, WindowOptions};
-use stencil_ui::gfx::Gpu;
-use stencil_window::{Doc, DocWindow};
+use stencil_window::{Call, Doc, System, SystemEvent, Wake};
 
 use super::Kraken;
+use crate::session::notes::Level;
 
 /// How often a focused window re-reads status (ms).
 const POLL_MS: f64 = 2500.0;
@@ -32,20 +30,7 @@ pub fn options() -> WindowOptions {
 	}
 }
 
-/// Runs `app` in its window until it quits.
-pub fn run(gpu: Gpu, app: Kraken) -> ! {
-	let options = options();
-	stencil_platform::run(options.clone(), DocWindow::new(Rc::new(gpu), app, &options))
-}
-
 impl Kraken {
-	/// Publishes the traffic-light inset as `--tl-inset` (0 in full screen).
-	fn sync_inset(&mut self, host: &Host) {
-		let root = self.ui.root();
-		let inset = host.traffic_lights_inset();
-		self.ui.set_style_prop(root, "--tl-inset", &format!("{inset}px"));
-	}
-
 	/// Re-reads the active repository every [`POLL_MS`] while focused.
 	fn schedule_poll(&mut self) {
 		self.ui.after(POLL_MS, |app: &mut Self| {
@@ -67,28 +52,28 @@ impl Kraken {
 }
 
 impl Doc for Kraken {
-	fn attached(&mut self, host: &mut Host) {
-		let proxy = host.window().proxy();
-		self.session.waker.set(move || proxy.wake());
-		self.dark = host.dark_appearance();
-		self.sync_inset(host);
+	fn waker(&mut self, wake: Wake) {
+		self.session.waker.set(move || wake());
+	}
+
+	fn attached(&mut self, _host: &mut Host) {
 		self.schedule_poll();
 		self.schedule_auto_fetch();
 		self.poll();
 		self.render();
 	}
 
-	fn host_event(&mut self, host: &mut Host, event: &Event) -> bool {
+	fn appearance(&mut self, dark: bool) {
+		self.dark = dark;
+		self.render();
+	}
+
+	fn refresh(&mut self) {
+		self.poll();
+	}
+
+	fn host_event(&mut self, _host: &mut Host, event: &Event) -> bool {
 		match event {
-			Event::Appearance { dark } => {
-				self.dark = *dark;
-				self.render();
-				true
-			},
-			Event::Fullscreen(_) => {
-				self.sync_inset(host);
-				false
-			},
 			Event::WindowFocus(focused) => {
 				self.focused = *focused;
 				if *focused {
@@ -101,16 +86,35 @@ impl Doc for Kraken {
 	}
 
 	fn tick(&mut self, now_ms: f64) -> bool {
+		super::graph::tick(self);
 		super::terminal::tick(self, now_ms)
 	}
 
-	fn wake(&mut self, _host: &mut Host) {
-		self.poll();
-	}
-
 	fn sync(&mut self, host: &mut Host) {
+		super::diff::refit(self);
 		if self.quit {
 			host.quit();
 		}
+	}
+
+	fn system(&mut self) -> Option<&mut System> {
+		Some(&mut self.system)
+	}
+
+	fn system_event(&mut self, event: &SystemEvent) {
+		let SystemEvent::Failed { call, error } = event else {
+			return;
+		};
+		let title = match call {
+			Call::OpenPath(_) => "Could not open the file",
+			Call::RevealPath(_) => "Could not reveal the file",
+			Call::OpenUrl(_) => "Could not open the link",
+			_ => "The system refused",
+		};
+		self
+			.session
+			.notes
+			.push(Level::Error, title, error.to_string());
+		self.render();
 	}
 }

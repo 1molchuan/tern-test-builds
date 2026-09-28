@@ -1,0 +1,11 @@
+# Three tabs: a renamed one that rings the bell out of sight, a split one.
+ready
+tab new
+rename "build"
+run "sleep 1.5; printf '\\a'"
+tab new
+split down
+tab 1
+# Real time for the bell to ring on the background tab.
+run "true"
+shot tabs

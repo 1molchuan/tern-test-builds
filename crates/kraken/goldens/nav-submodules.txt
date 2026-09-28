@@ -1,0 +1,4 @@
+# Kraken's sidebar navigator listing submodules, over the graph.
+view graph
+sidebar submodules
+shot nav-submodules

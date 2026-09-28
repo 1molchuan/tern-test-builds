@@ -1,0 +1,1075 @@
+//! OSC sequences: routed by their numeric code.
+//!
+//! Every OSC kitty handles is dispatched here except the color ones (OSC 4,
+//! 10-19, 21, 104, 110-119, 30001, 30101) and OSC 66, which live in their own
+//! modules. Replies are framed with the terminator of the request that caused
+//! them ([`frame_reply`]) and queued in `Screen::replies`.
+
+use std::path::{Path, PathBuf};
+
+use super::Screen;
+use crate::{
+	cell::Prompt,
+	clipboard::ClipboardAction,
+	dnd::DndAction,
+	events::Event,
+	notify::NotifyAction,
+	parser::Osc,
+	pointer::{PointerDefaults, PointerShape},
+	transfer::TransferAction,
+};
+
+/// The per-prompt options of kitty's shell integration (`OSC 133;A`); a
+/// `pub(super)` getter lets the resize code consult them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PromptSettings {
+	/// Whether the shell redraws prompts at all (`redraw=0` turns it off).
+	pub(crate) redraws_prompts:       bool,
+	/// Whether the shell understands `special_key=1` cursor movement.
+	pub(crate) uses_special_keys:     bool,
+	/// Whether the shell asked for prompt click events (`click_events`).
+	pub(crate) supports_click_events: bool,
+	/// Whether those click events use coordinates relative to the prompt.
+	pub(crate) relative_click_events: bool,
+}
+
+/// The `redraws_prompts` value a fresh prompt starts with, as in kitty.
+const PROMPT_REDRAWS_DEFAULT: PromptSettings = PromptSettings {
+	redraws_prompts:       true,
+	uses_special_keys:     false,
+	supports_click_events: false,
+	relative_click_events: false,
+};
+
+impl Screen {
+	/// The prompt options of the most recent `OSC 133;A`, for the resize code.
+	pub(super) const fn prompt_settings(&self) -> &PromptSettings {
+		&self.prompt_settings
+	}
+
+	/// An OSC sequence.
+	pub(super) fn osc_dispatch(&mut self, osc: &Osc<'_>) {
+		let (code, payload) = split_code(osc.data);
+		let number = std::str::from_utf8(code)
+			.ok()
+			.and_then(|c| c.parse::<u32>().ok());
+		let bell = osc.bell;
+		match number {
+			Some(0) => self.set_titles(payload),
+			Some(1) => self.set_icon(payload),
+			Some(2) => self.set_title(payload),
+			// OSC 7: the shell's working directory.
+			Some(7) => self.set_cwd(payload),
+			// OSC 8: hyperlinks.
+			Some(8) => self.set_hyperlink(payload),
+			Some(9) => self.notify(osc, Which::Osc9, bell),
+			Some(99) => self.notify(osc, Which::Osc99, bell),
+			Some(777) => self.notify(osc, Which::Osc777, bell),
+			// OSC 1337 is not a notification despite the shared dispatch in
+			// kitty: only its SetUserVar records are handled.
+			Some(1337) => self.set_user_vars(payload),
+			// OSC 22: pointer shapes.
+			Some(22) => self.pointer(payload, bell),
+			// OSC 52 and OSC 5522: the clipboard.
+			Some(52) => self.clipboard(osc, false),
+			Some(5522) => self.clipboard(osc, true),
+			// OSC 72: drag and drop.
+			Some(72) => self.dnd(osc),
+			// OSC 133: shell integration marks.
+			Some(133) => self.shell_mark(payload),
+			// OSC 5113: file transfers.
+			Some(5113) => self.transfer(payload),
+			// systemd's OSC 3008 context protocol: ignored, as in kitty.
+			Some(3008) => {},
+			Some(n @ (4 | 10..=19 | 21 | 104 | 110..=119 | 30001 | 30101)) => self.osc_colors(n, osc),
+			Some(66) => self.text_size(osc),
+			_ => {},
+		}
+	}
+
+	/// OSC 0/2: the window title.
+	fn set_title(&mut self, payload: &[u8]) {
+		let title = sanitize_title(&String::from_utf8_lossy(payload));
+		if title == self.title {
+			return;
+		}
+		self.title = title;
+		self.emit_title_changed();
+	}
+
+	/// OSC 0/1: the icon title.
+	fn set_icon(&mut self, payload: &[u8]) {
+		let icon = sanitize_title(&String::from_utf8_lossy(payload));
+		if icon == self.icon_title {
+			return;
+		}
+		self.icon_title = icon;
+		self.emit_title_changed();
+	}
+
+	/// OSC 0: both titles to the same value, reported as one change (kitty
+	/// calls its two callbacks, but the event carries both titles so the
+	/// embedder never sees a half-updated pair).
+	fn set_titles(&mut self, payload: &[u8]) {
+		let title = sanitize_title(&String::from_utf8_lossy(payload));
+		if title == self.title && title == self.icon_title {
+			return;
+		}
+		self.title.clone_from(&title);
+		self.icon_title = title;
+		self.emit_title_changed();
+	}
+
+	/// Reports the current pair of titles to the embedder.
+	fn emit_title_changed(&mut self) {
+		self
+			.events
+			.push(Event::TitleChanged { title: self.title.clone(), icon: self.icon_title.clone() });
+	}
+
+	/// The working directory the shell last reported with OSC 7, if any.
+	///
+	/// remembers the path; it is cleared by a terminal reset.
+	#[must_use]
+	pub fn cwd(&self) -> Option<&Path> {
+		self.cwd.as_deref()
+	}
+
+	/// The OSC 1337 user variables, oldest first (at most 64). A variable
+	/// removed with `SetUserVar=name` disappears from here.
+	#[must_use]
+	pub fn user_vars(&self) -> &[(String, String)] {
+		&self.user_vars
+	}
+
+	/// The exit status the shell last reported with `OSC 133 D`, 0 when it
+	/// reported none.
+	#[must_use]
+	pub const fn last_exit_status(&self) -> i32 {
+		self.last_exit_status
+	}
+
+	/// The mouse pointer shape in effect on the active screen: the top of its
+	/// is grabbed or a hyperlink is hovered).
+	#[must_use]
+	pub fn pointer_shape(&self) -> PointerShape {
+		self.pointers[usize::from(self.alt_screen())]
+			.current()
+			.unwrap_or(self.config.default_pointer_shape)
+	}
+
+	/// OSC 7: the shell's working directory, as `file://host/path` (the host
+	fn set_cwd(&mut self, payload: &[u8]) {
+		let path = path_from_osc7(&String::from_utf8_lossy(payload));
+		if path == self.cwd {
+			return;
+		}
+		self.cwd = path;
+		self
+			.events
+			.push(Event::CwdChanged { path: self.cwd.clone() });
+	}
+
+	/// OSC 8: `params;url`, where `params` is a colon separated list that may
+	/// carry `id=`. A missing `;` is malformed and ignored, as in kitty.
+	fn set_hyperlink(&mut self, payload: &[u8]) {
+		let Some(boundary) = payload.iter().position(|&b| b == b';') else {
+			return;
+		};
+		let params = &payload[..boundary];
+		let url = &payload[boundary + 1..];
+		let id = params
+			.split(|&b| b == b':')
+			.find_map(|token| token.strip_prefix(b"id=").filter(|v| !v.is_empty()));
+		self.activate_hyperlink(id, url);
+	}
+
+	/// OSC 9, 99 and 777: desktop notifications and `ConEmu` progress.
+	fn notify(&mut self, osc: &Osc<'_>, which: Which, bell: bool) {
+		let actions = match which {
+			Which::Osc9 => self.notifications.osc9(osc.data),
+			Which::Osc99 => self.notifications.osc99(osc.data),
+			Which::Osc777 => self.notifications.osc777(osc.data),
+		};
+		for action in actions {
+			match action {
+				NotifyAction::Show(notification) => self.events.push(Event::Notification(notification)),
+				NotifyAction::Close(id) => self.events.push(Event::CloseNotification(id)),
+				NotifyAction::Reply(bytes) => self.push_reply(bell, &bytes),
+				NotifyAction::Progress { state, percent } => {
+					self.events.push(Event::Progress { state, percent });
+				},
+			}
+		}
+	}
+
+	/// OSC 1337: `SetUserVar=name=base64value` records separated by `;`.
+	/// Everything else in OSC 1337 is ignored, as in kitty.
+	fn set_user_vars(&mut self, payload: &[u8]) {
+		let text = String::from_utf8_lossy(payload);
+		for record in text.split(';') {
+			let (key, val) = record.split_once('=').unwrap_or((record, ""));
+			if key != "SetUserVar" {
+				continue;
+			}
+			let (name, value) = val.split_once('=').unwrap_or((val, ""));
+			let name = sanitize_control_codes(name).replace('\n', " ");
+			// `SetUserVar=name` without a value (and without even the second
+			// `=`) removes the variable.
+			if value.is_empty() && !val.contains('=') {
+				self.set_user_var(&name, None);
+				continue;
+			}
+			let decoded = if value.is_empty() {
+				Vec::new()
+			} else {
+				match crate::clipboard::decode_b64(value.as_bytes()) {
+					Some(bytes) => bytes,
+					// Invalid base64 makes kitty abort the whole escape code.
+					None => return,
+				}
+			};
+			let sanitized =
+				sanitize_control_codes(&String::from_utf8_lossy(&decoded)).replace('\n', " ");
+			self.set_user_var(&name, Some(sanitized));
+		}
+	}
+
+	/// Stores (or removes) one user variable, keeping kitty's 64-entry bound.
+	fn set_user_var(&mut self, name: &str, value: Option<String>) {
+		let name = name.to_owned();
+		self.user_vars.retain(|(existing, _)| *existing != name);
+		if self.user_vars.len() > 64 {
+			self.user_vars.remove(0);
+		}
+		if let Some(text) = &value {
+			self.user_vars.push((name.clone(), text.clone()));
+		}
+		self.events.push(Event::UserVar { name, value });
+	}
+
+	/// The shell-integration mark (`OSC 133`) of the row `row` shows,
+	/// honouring the scroll offset like [`Screen::runs`].
+	#[must_use]
+	pub fn prompt_mark(&self, row: u16) -> Prompt {
+		self
+			.visible_line(usize::from(row))
+			.map_or(Prompt::None, |line| line.prompt)
+	}
+
+	/// OSC 22: the mouse pointer shape. `payload` is what follows `22;`
+	/// (which is what [`crate::pointer::PointerStack::handle`] wants), not
+	/// the whole escape code.
+	fn pointer(&mut self, payload: &[u8], bell: bool) {
+		let defaults = PointerDefaults {
+			default: self.config.default_pointer_shape,
+			grabbed: self.config.pointer_shape_when_grabbed,
+		};
+		let index = usize::from(self.alt_screen());
+		let update = self.pointers[index].handle(payload, defaults);
+		if let Some(reply) = update.reply {
+			self.push_reply(bell, &reply);
+		}
+		if update.modified {
+			let shape = self.pointers[index]
+				.current()
+				.unwrap_or(self.config.default_pointer_shape);
+			self.events.push(Event::PointerShape(shape));
+		}
+	}
+
+	/// OSC 52 (plain text) and OSC 5522 (MIME packets): the clipboard.
+	fn clipboard(&mut self, osc: &Osc<'_>, extended: bool) {
+		let actions = if extended {
+			self.clipboard.osc5522(osc.data)
+		} else {
+			self.clipboard.osc52(osc.data, osc.more)
+		};
+		self.handle_clipboard_actions(actions, osc.bell);
+	}
+
+	/// Runs the actions the clipboard module returned.
+	pub(super) fn handle_clipboard_actions(&mut self, actions: Vec<ClipboardAction>, bell: bool) {
+		for action in actions {
+			match action {
+				ClipboardAction::Write { target, data } => {
+					self.events.push(Event::ClipboardWrite { target, data });
+				},
+				ClipboardAction::Read(request) => {
+					self.events.push(Event::ClipboardRead(request));
+				},
+				ClipboardAction::AskPermission(request) => {
+					self.events.push(Event::ClipboardPermission(request));
+				},
+				ClipboardAction::Reply(bytes) => self.push_reply(bell, &bytes),
+			}
+		}
+	}
+
+	/// OSC 72: drag and drop.
+	fn dnd(&mut self, osc: &Osc<'_>) {
+		// `Dnd::osc72` wants the bytes after `72;`.
+		let Some(payload) = after_code(osc.data) else {
+			return;
+		};
+		let actions = self.dnd.osc72(payload);
+		self.handle_dnd_actions(actions);
+	}
+
+	/// Runs the actions the drag-and-drop module returned: replies go to the
+	/// program, everything else to the embedder.
+	pub(super) fn handle_dnd_actions(&mut self, actions: Vec<DndAction>) {
+		for action in actions {
+			match action {
+				DndAction::Reply(bytes) => self.replies.extend_from_slice(&bytes),
+				other => self.events.push(Event::Dnd(other)),
+			}
+		}
+	}
+
+	/// OSC 133: shell integration marks.
+	fn shell_mark(&mut self, payload: &[u8]) {
+		if payload.is_empty() || self.cursor.row >= self.rows {
+			return;
+		}
+		let text = String::from_utf8_lossy(payload);
+		match text.as_bytes()[0] {
+			b'A' => {
+				// The shell starts (or continues) a prompt; the options of the
+				// previous prompt are forgotten.
+				self.prompt_settings = PROMPT_REDRAWS_DEFAULT;
+				let mut kind = Prompt::Start;
+				parse_prompt_mark(&text[1..], &mut kind, &mut self.prompt_settings);
+				self.grid[self.cursor.row].prompt = kind;
+				if kind == Prompt::Start {
+					// The previous command's output ended here.
+					self.finish_command(0);
+				}
+			},
+			b'C' => {
+				self.grid[self.cursor.row].prompt = Prompt::Output;
+				let cmdline = text
+					.get(2..)
+					.filter(|_| text.as_bytes().get(1) == Some(&b';'))
+					.filter(|rest| rest.starts_with("cmdline"))
+					.map_or_else(String::new, decode_cmdline);
+				self.command_running = true;
+				self.events.push(Event::CommandStarted { cmdline });
+			},
+			b'D' => {
+				let status = text
+					.get(2..)
+					.filter(|_| text.as_bytes().get(1) == Some(&b';'))
+					.and_then(|rest| rest.parse::<i32>().ok())
+					.unwrap_or(0);
+				self.finish_command(status);
+			},
+			_ => {},
+		}
+	}
+
+	/// Ends the current command, if one was started with `OSC 133;C` (kitty
+	/// ignores an end mark that has no matching start).
+	fn finish_command(&mut self, exit_status: i32) {
+		if !self.command_running {
+			return;
+		}
+		self.command_running = false;
+		self.last_exit_status = exit_status;
+		self.events.push(Event::CommandFinished { exit_status });
+	}
+
+	/// OSC 5113: a file transfer.
+	fn transfer(&mut self, payload: &[u8]) {
+		let actions = self.transfers.handle(payload);
+		self.handle_transfer_actions(actions);
+	}
+
+	/// Runs the actions the file-transfer module returned and drains the
+	/// batches of bulk replies it produces.
+	pub(super) fn handle_transfer_actions(&mut self, actions: Vec<TransferAction>) {
+		for action in actions {
+			match action {
+				TransferAction::Reply(bytes) => self.replies.extend_from_slice(&bytes),
+				TransferAction::Ask(request) => self.events.push(Event::TransferRequest(request)),
+				// The session ended; an embedder dialog for it can be closed.
+				TransferAction::Done { .. } => {},
+			}
+		}
+		let mut more = self.transfers.poll();
+		while !more.is_empty() {
+			for action in more {
+				match action {
+					TransferAction::Reply(bytes) => self.replies.extend_from_slice(&bytes),
+					TransferAction::Ask(request) => self.events.push(Event::TransferRequest(request)),
+					TransferAction::Done { .. } => {},
+				}
+			}
+			more = self.transfers.poll();
+		}
+	}
+
+	/// Queues `payload` as an OSC reply, terminated like the request that
+	/// caused it: BEL for a BEL-terminated request, ST otherwise.
+	pub(super) fn push_reply(&mut self, bell: bool, payload: &[u8]) {
+		let framed = frame_reply(bell, payload);
+		self.replies.extend_from_slice(&framed);
+	}
+
+	/// DCS `@kitty-cmd`: a remote-control command (the bytes after the
+	/// prefix, the JSON object included).
+	pub(super) fn remote_control(&mut self, command: &[u8]) {
+		self.events.push(Event::RemoteControl(command.to_vec()));
+	}
+}
+
+/// Which of the three notification escape codes arrived.
+#[derive(Clone, Copy, Debug)]
+enum Which {
+	/// `OSC 9` (also `ConEmu` progress).
+	Osc9,
+	/// `OSC 99`.
+	Osc99,
+	/// `OSC 777`.
+	Osc777,
+}
+
+/// Splits an OSC payload into its numeric code and the rest.
+fn split_code(data: &[u8]) -> (&[u8], &[u8]) {
+	match data.iter().position(|&b| b == b';') {
+		Some(i) => (&data[..i], &data[i + 1..]),
+		None => (data, &[]),
+	}
+}
+
+/// The bytes after the first `;` of an OSC payload, if there is one.
+fn after_code(data: &[u8]) -> Option<&[u8]> {
+	data.iter().position(|&b| b == b';').map(|i| &data[i + 1..])
+}
+
+/// Frames an OSC reply: `ESC ] payload` plus `BEL` or `ESC \`.
+pub(super) fn frame_reply(bell: bool, payload: &[u8]) -> Vec<u8> {
+	let mut out = Vec::with_capacity(payload.len() + 4);
+	out.extend_from_slice(b"\x1b]");
+	out.extend_from_slice(payload);
+	if bell {
+		out.push(0x07);
+	} else {
+		out.extend_from_slice(b"\x1b\\");
+	}
+	out
+}
+
+fn sanitize_title(text: &str) -> String {
+	let filtered: String = text
+		.chars()
+		.filter(|&c| !matches!(c, '\u{0}'..='\u{19}' | '\u{80}'..='\u{9f}'))
+		.collect();
+	let mut out = String::with_capacity(filtered.len());
+	let mut in_space = false;
+	for c in filtered.chars() {
+		if c.is_whitespace() {
+			if !in_space {
+				out.push(' ');
+				in_space = true;
+			}
+		} else {
+			out.push(c);
+			in_space = false;
+		}
+	}
+	out
+}
+
+fn sanitize_control_codes(text: &str) -> String {
+	text
+		.chars()
+		.filter(|&c| !matches!(c, '\u{0}'..='\u{9}' | '\u{b}'..='\u{1f}' | '\u{7f}'..='\u{9f}'))
+		.collect()
+}
+
+fn path_from_osc7(url: &str) -> Option<PathBuf> {
+	let path = if let Some(rest) = url.strip_prefix("kitty-shell-cwd://") {
+		let slash = rest.find('/')?;
+		rest[slash..].to_owned()
+	} else {
+		let rest = url.strip_prefix("file://")?;
+		let slash = rest.find('/')?;
+		let rest = &rest[slash..];
+		let end = rest.find(['?', '#']).unwrap_or(rest.len());
+		percent_decode(&rest[..end])
+	};
+	let path = path.replace('\0', "");
+	if path.is_empty() {
+		return None;
+	}
+	Some(PathBuf::from(path))
+}
+
+/// `urllib.parse.unquote` for UTF-8: `%XX` becomes its byte, everything else
+/// is kept (including a lone `%`), and the result is valid UTF-8.
+fn percent_decode(text: &str) -> String {
+	let bytes = text.as_bytes();
+	let mut out = Vec::with_capacity(bytes.len());
+	let mut i = 0;
+	while i < bytes.len() {
+		if bytes[i] == b'%'
+			&& i + 2 < bytes.len()
+			&& let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
+		{
+			out.push(hi * 16 + lo);
+			i += 3;
+			continue;
+		}
+		out.push(bytes[i]);
+		i += 1;
+	}
+	String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The value of one hex digit.
+const fn hex(byte: u8) -> Option<u8> {
+	match byte {
+		b'0'..=b'9' => Some(byte - b'0'),
+		b'a'..=b'f' => Some(byte - b'a' + 10),
+		b'A'..=b'F' => Some(byte - b'A' + 10),
+		_ => None,
+	}
+}
+
+fn parse_prompt_mark(text: &str, kind: &mut Prompt, settings: &mut PromptSettings) {
+	for token in text.split(';') {
+		match token {
+			"k=s" => *kind = Prompt::Secondary,
+			"redraw=0" => settings.redraws_prompts = false,
+			"special_key=1" => settings.uses_special_keys = true,
+			"click_events=1" => {
+				settings.supports_click_events = true;
+				settings.relative_click_events = false;
+			},
+			"click_events=2" => {
+				settings.supports_click_events = true;
+				settings.relative_click_events = true;
+			},
+			_ => {},
+		}
+	}
+}
+
+/// with its quoting removed (the shells send the whole command line as one
+fn decode_cmdline(text: &str) -> String {
+	let (kind, value) = text.split_once('=').unwrap_or((text, ""));
+	match kind {
+		"cmdline" => first_shell_word(value),
+		"cmdline_url" => percent_decode(value),
+		_ => String::new(),
+	}
+}
+
+/// The first word of a shell quoted string, with `'…'`, `"…"`, backslash
+/// escapes and backslash-newline continuations resolved.
+fn first_shell_word(text: &str) -> String {
+	let mut chars = text.chars().peekable();
+	while chars.peek().is_some_and(|c| c.is_whitespace()) {
+		chars.next();
+	}
+	let mut out = String::new();
+	let mut quote: Option<char> = None;
+	while let Some(c) = chars.next() {
+		match (quote, c) {
+			(Some('\''), '\'') => quote = None,
+			(Some('\''), _) => out.push(c),
+			(Some('"'), '"') => quote = None,
+			(Some('"'), '\\') => {
+				if let Some(escaped) = chars.next() {
+					out.push(escaped);
+				}
+			},
+			(Some('"'), _) => out.push(c),
+			// Any other quote character (only the two above are ever stored).
+			(Some(_), _) => out.push(c),
+			(None, '\'' | '"') => quote = Some(c),
+			(None, '\\') => {
+				if chars.peek() == Some(&'\n') {
+					chars.next();
+				} else if let Some(escaped) = chars.next() {
+					out.push(escaped);
+				}
+			},
+			(None, c) if c.is_whitespace() => break,
+			(None, _) => out.push(c),
+		}
+	}
+	out
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::Path;
+
+	use super::Screen;
+	use crate::{
+		cell::Prompt,
+		clipboard::{ClipboardTarget, PermissionAnswer},
+		events::Event,
+		notify::ProgressState,
+		pointer::PointerShape,
+	};
+
+	/// Feeds `bytes` and returns the replies they produced.
+	fn feed(screen: &mut Screen, bytes: &[u8]) -> Vec<u8> {
+		screen.feed(bytes);
+		screen.take_replies()
+	}
+
+	/// Feeds an escape sequence written as text.
+	fn osc(screen: &mut Screen, text: &str) -> Vec<u8> {
+		feed(screen, text.as_bytes())
+	}
+
+	#[test]
+	fn titles_are_sanitised_and_reported_once() {
+		let mut screen = Screen::new(10, 2);
+		osc(&mut screen, "\x1b]2;a\x00\x01 \t\n\x0c\rb\x07");
+		assert_eq!(screen.title(), "a b");
+		assert_eq!(screen.take_events(), vec![Event::TitleChanged {
+			title: "a b".to_owned(),
+			icon:  String::new(),
+		}]);
+		// Setting the same title again changes nothing.
+		osc(&mut screen, "\x1b]2;a b\x1b\\");
+		assert!(screen.take_events().is_empty());
+		// OSC 1 sets only the icon.
+		osc(&mut screen, "\x1b]1;icon\x07");
+		assert_eq!(screen.title(), "a b");
+		assert_eq!(screen.icon_title, "icon");
+		assert_eq!(screen.take_events(), vec![Event::TitleChanged {
+			title: "a b".to_owned(),
+			icon:  "icon".to_owned(),
+		}]);
+		// OSC 0 sets both, and an empty title resets to "".
+		osc(&mut screen, "\x1b]0;both\x07");
+		assert_eq!((screen.title(), screen.icon_title.as_str()), ("both", "both"));
+		screen.take_events();
+		osc(&mut screen, "\x1b]0;\x07");
+		assert_eq!((screen.title(), screen.icon_title.as_str()), ("", ""));
+		assert_eq!(screen.take_events(), vec![Event::TitleChanged {
+			title: String::new(),
+			icon:  String::new(),
+		}]);
+	}
+
+	#[test]
+	fn osc7_reports_the_working_directory() {
+		let mut screen = Screen::new(10, 2);
+		osc(&mut screen, "\x1b]7;file://host/tmp/x\x07");
+		assert_eq!(screen.cwd(), Some(Path::new("/tmp/x")));
+		assert_eq!(screen.take_events(), vec![Event::CwdChanged { path: Some("/tmp/x".into()) }]);
+		// Percent escapes are decoded and any query or fragment dropped;
+		// only the path matters, the host is ignored (kitty's
+		// `path_from_osc7_url`).
+		osc(&mut screen, "\x1b]7;file://host/tmp/a%20b?q#f\x07");
+		assert_eq!(screen.cwd(), Some(Path::new("/tmp/a b")));
+		// A file URL with no authority.
+		osc(&mut screen, "\x1b]7;file:///tmp/c\x07");
+		assert_eq!(screen.cwd(), Some(Path::new("/tmp/c")));
+		// kitty's own scheme.
+		osc(&mut screen, "\x1b]7;kitty-shell-cwd://host/tmp/y\x07");
+		assert_eq!(screen.cwd(), Some(Path::new("/tmp/y")));
+		// Anything else, and an empty path, clear it.
+		screen.take_events();
+		osc(&mut screen, "\x1b]7;not-a-url\x07");
+		assert_eq!(screen.cwd(), None);
+		assert_eq!(screen.take_events(), vec![Event::CwdChanged { path: None }]);
+		osc(&mut screen, "\x1b]7;not-a-url\x07");
+		assert!(screen.take_events().is_empty(), "an unchanged cwd raises nothing");
+	}
+
+	#[test]
+	fn osc1337_sets_and_removes_user_variables() {
+		let mut screen = Screen::new(10, 2);
+		// "hello" base64 encoded.
+		osc(&mut screen, "\x1b]1337;SetUserVar=greeting=aGVsbG8=\x07");
+		assert_eq!(screen.user_vars(), &[("greeting".to_owned(), "hello".to_owned())][..]);
+		assert_eq!(screen.take_events(), vec![Event::UserVar {
+			name:  "greeting".to_owned(),
+			value: Some("hello".to_owned()),
+		}]);
+		// Several records in one escape code; an empty value is an empty
+		// string, not a removal.
+		osc(&mut screen, "\x1b]1337;SetUserVar=a=Yg==;SetUserVar=b=\x07");
+		assert_eq!(
+			screen.user_vars(),
+			&[
+				("greeting".to_owned(), "hello".to_owned()),
+				("a".to_owned(), "b".to_owned()),
+				("b".to_owned(), String::new()),
+			][..]
+		);
+		screen.take_events();
+		// No second `=` removes the variable.
+		osc(&mut screen, "\x1b]1337;SetUserVar=a\x07");
+		assert_eq!(
+			screen.user_vars(),
+			&[("greeting".to_owned(), "hello".to_owned()), ("b".to_owned(), String::new())][..]
+		);
+		assert_eq!(screen.take_events(), vec![Event::UserVar { name: "a".to_owned(), value: None }]);
+		// Every other OSC 1337 command is ignored.
+		osc(&mut screen, "\x1b]1337;CurrentDir=/tmp\x07");
+		assert_eq!(screen.user_vars().len(), 2);
+		assert!(screen.take_events().is_empty());
+	}
+
+	#[test]
+	fn osc133_marks_rows_and_reports_commands() {
+		let mut screen = Screen::new(10, 4);
+		// A prompt starts at the cursor row.
+		osc(&mut screen, "\x1b]133;A\x07");
+		assert_eq!(screen.prompt_mark(0), Prompt::Start);
+		assert!(screen.take_events().is_empty(), "an A without a command raises nothing");
+		// A secondary prompt marks the row differently and keeps its options.
+		osc(&mut screen, "\x1b]133;A;k=s;redraw=0;special_key=1;click_events=2\x07");
+		assert_eq!(screen.prompt_mark(0), Prompt::Secondary);
+		assert!(!screen.prompt_settings().redraws_prompts);
+		assert!(screen.prompt_settings().uses_special_keys);
+		assert!(screen.prompt_settings().supports_click_events);
+		assert!(screen.prompt_settings().relative_click_events);
+		// A plain A starts a fresh prompt: all options are forgotten.
+		osc(&mut screen, "\x1b]133;A\x07");
+		assert!(screen.prompt_settings().redraws_prompts);
+		assert!(!screen.prompt_settings().uses_special_keys);
+		assert!(!screen.prompt_settings().supports_click_events);
+		assert_eq!(screen.prompt_mark(0), Prompt::Start);
+		// C marks the output and reports the command line. The shells encode
+		// the whole command line as one shell word with `%q`, so `ls\ -la`
+		osc(&mut screen, "\x1b]133;C;cmdline=ls\\ -la\x07");
+		assert_eq!(screen.prompt_mark(0), Prompt::Output);
+		assert_eq!(screen.take_events(), vec![Event::CommandStarted {
+			cmdline: "ls -la".to_owned(),
+		}]);
+		// Quotes are resolved too.
+		osc(&mut screen, "\x1b]133;C;cmdline=echo\\ \\\"hi\\ there\\\"\x07");
+		assert_eq!(screen.take_events(), vec![Event::CommandStarted {
+			cmdline: "echo \"hi there\"".to_owned(),
+		}]);
+		// D ends it with the reported status.
+		osc(&mut screen, "\x1b]133;D;42\x07");
+		assert_eq!(screen.last_exit_status(), 42);
+		assert_eq!(screen.take_events(), vec![Event::CommandFinished { exit_status: 42 }]);
+		// A stored status survives a following mark with no status, and a D
+		// without a command does nothing.
+		osc(&mut screen, "\x1b]133;D\x07");
+		assert_eq!(screen.last_exit_status(), 42);
+		assert!(screen.take_events().is_empty());
+		// `cmdline_url=` is percent decoded.
+		osc(&mut screen, "\x1b]133;C;cmdline_url=%2Fbin%2Fsh\x07");
+		assert_eq!(screen.take_events(), vec![Event::CommandStarted {
+			cmdline: "/bin/sh".to_owned(),
+		}]);
+		// A following A ends the running command with status 0.
+		osc(&mut screen, "\x1b]133;A\x07");
+		assert_eq!(screen.last_exit_status(), 0);
+		assert_eq!(screen.take_events(), vec![Event::CommandFinished { exit_status: 0 }]);
+	}
+
+	#[test]
+	fn osc22_sets_the_pointer_shape_and_answers_queries() {
+		let mut screen = Screen::new(10, 2);
+		assert_eq!(screen.pointer_shape(), PointerShape::Text, "kitty's default is `beam`");
+		// A BEL terminated query is answered with BEL, an ST one with ST.
+		assert_eq!(osc(&mut screen, "\x1b]22;?__current__\x07"), b"\x1b]22;0\x07");
+		assert_eq!(osc(&mut screen, "\x1b]22;?__default__\x1b\\"), b"\x1b]22;text\x1b\\");
+		// Setting a shape raises the event the embedder applies.
+		assert!(osc(&mut screen, "\x1b]22;wait\x07").is_empty());
+		assert_eq!(screen.take_events(), vec![Event::PointerShape(PointerShape::Wait)]);
+		assert_eq!(screen.pointer_shape(), PointerShape::Wait);
+		assert_eq!(osc(&mut screen, "\x1b]22;?__current__\x07"), b"\x1b]22;wait\x07");
+		// An unknown name changes nothing but is still applied (kitty
+		// re-applies the pointer outside its per-name loop).
+		osc(&mut screen, "\x1b]22;no-such-shape\x07");
+		assert_eq!(screen.take_events(), vec![Event::PointerShape(PointerShape::Wait)]);
+		// The alternate screen keeps its own stack.
+		osc(&mut screen, "\x1b[?1049h");
+		assert!(screen.alt_screen(), "mode 1049 enters the alternate screen");
+		assert_eq!(screen.pointer_shape(), PointerShape::Text);
+		osc(&mut screen, "\x1b]22;crosshair\x07");
+		assert_eq!(screen.pointer_shape(), PointerShape::Crosshair);
+		screen.take_events();
+		osc(&mut screen, "\x1b[?1049l");
+		assert_eq!(screen.pointer_shape(), PointerShape::Wait);
+	}
+
+	#[test]
+	fn notifications_arrive_as_events() {
+		let mut screen = Screen::new(10, 2);
+		osc(&mut screen, "\x1b]9;hello\x07");
+		let events = screen.take_events();
+		let [Event::Notification(notification)] = events.as_slice() else {
+			panic!("expected one notification, got {events:?}");
+		};
+		assert_eq!((notification.title.as_str(), notification.body.as_str()), ("hello", ""));
+		// ConEmu progress.
+		osc(&mut screen, "\x1b]9;4;1;50\x07");
+		assert_eq!(screen.take_events(), vec![Event::Progress {
+			state:   ProgressState::Set,
+			percent: 50,
+		}]);
+		// OSC 777 (rxvt-unicode).
+		osc(&mut screen, "\x1b]777;notify;title;body\x07");
+		let shown = screen.take_events();
+		let [Event::Notification(notification)] = shown.as_slice() else {
+			panic!("expected one notification, got {shown:?}");
+		};
+		assert_eq!((notification.title.as_str(), notification.body.as_str()), ("title", "body"));
+		// The OSC 99 capability query is mirrored with the request's own
+		// terminator.
+		let query_bytes = osc(&mut screen, "\x1b]99;i=7:p=?\x07");
+		let query = String::from_utf8(query_bytes).unwrap();
+		assert!(query.starts_with("\x1b]99;i=7:p=?;a=focus,report:"), "{query:?}");
+		assert!(query.ends_with('\x07'), "{query:?}");
+		assert!(query.contains("p=title,body,?,close,icon,alive,buttons"), "{query:?}");
+		// Close requests become close events.
+		osc(&mut screen, "\x1b]99;i=7:p=close\x07");
+		assert!(screen.take_events().is_empty(), "an untracked id is not closed");
+	}
+
+	#[test]
+	fn osc52_writes_reads_and_chunking() {
+		let mut screen = Screen::new(10, 2);
+		// Writing is allowed by kitty's default policy.
+		osc(&mut screen, "\x1b]52;c;aGk=\x07");
+		assert_eq!(screen.take_events(), vec![Event::ClipboardWrite {
+			target: ClipboardTarget::Clipboard,
+			data:   vec![("text/plain".to_owned(), b"hi".to_vec())],
+		}]);
+		// Reading asks the user first (kitty's default policy), and the
+		// answer produces the read request.
+		osc(&mut screen, "\x1b]52;p;?\x07");
+		let prompted = screen.take_events();
+		let [Event::ClipboardPermission(permission)] = prompted.as_slice() else {
+			panic!("expected a permission prompt, got {prompted:?}");
+		};
+		assert_eq!(
+			(permission.target, permission.for_write),
+			(ClipboardTarget::PrimarySelection, false)
+		);
+		assert!(screen.take_events().is_empty());
+		let prompt = permission.clone();
+		screen.resolve_clipboard_permission(&prompt, PermissionAnswer::Always);
+		let answered = screen.take_events();
+		let [Event::ClipboardRead(read)] = answered.as_slice() else {
+			panic!("expected a read request, got {answered:?}");
+		};
+		assert_eq!(read.target, ClipboardTarget::PrimarySelection);
+		assert_eq!(read.mimes, ["text/plain"]);
+		// Answering the read queues the base64 text reply as one escape code.
+		let request = read.clone();
+		screen.clipboard_read(&request, "text/plain", b"hi");
+		assert_eq!(screen.take_replies(), b"\x1b]52;p;aGk=\x1b\\");
+	}
+
+	#[test]
+	fn osc52_writes_chunked_payloads() {
+		// A payload larger than the parser's escape-code limit arrives in
+		// pieces; the screen must accumulate it into one write.
+		let mut screen = Screen::new(10, 2);
+		let data: Vec<u8> = (0..300_000u32).map(|i| b'a' + (i % 26) as u8).collect();
+		let encoded = crate::clipboard::encode_b64(&data);
+		let mut escape = Vec::with_capacity(encoded.len() + 8);
+		escape.extend_from_slice(b"\x1b]52;c;");
+		escape.extend_from_slice(encoded.as_bytes());
+		escape.push(0x07);
+		feed(&mut screen, &escape);
+		assert_eq!(screen.take_events(), vec![Event::ClipboardWrite {
+			target: ClipboardTarget::Clipboard,
+			data:   vec![("text/plain".to_owned(), data)],
+		}]);
+	}
+
+	#[test]
+	fn osc5522_reads_and_writes() {
+		let mut screen = Screen::new(10, 2);
+		// A write needs no prompt; its mime type and data live in the
+		// metadata section and the payload.
+		osc(&mut screen, "\x1b]5522;type=write\x07");
+		osc(&mut screen, "\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aGk=\x07");
+		assert!(screen.take_events().is_empty(), "the data is not committed yet");
+		osc(&mut screen, "\x1b]5522;type=wdata\x07");
+		assert_eq!(screen.take_events(), vec![Event::ClipboardWrite {
+			target: ClipboardTarget::Clipboard,
+			data:   vec![("text/plain".to_owned(), b"hi".to_vec())],
+		}]);
+		// A read is prompted (kitty's default policy asks), and the answer
+		// produces a read request whose reply is a 5522 OK / DATA / DONE
+		// sequence.
+		osc(&mut screen, "\x1b]5522;type=read;dGV4dC9wbGFpbg==\x07");
+		let prompted = screen.take_events();
+		let [Event::ClipboardPermission(permission)] = prompted.as_slice() else {
+			panic!("expected a permission prompt, got {prompted:?}");
+		};
+		assert_eq!(permission.target, ClipboardTarget::Clipboard);
+		let prompt = permission.clone();
+		screen.resolve_clipboard_permission(&prompt, PermissionAnswer::Allow);
+		let answered = screen.take_events();
+		let [Event::ClipboardRead(read)] = answered.as_slice() else {
+			panic!("expected a read request, got {answered:?}");
+		};
+		assert_eq!(read.mimes, ["text/plain"]);
+		let request = read.clone();
+		screen.clipboard_read(&request, "text/plain", b"hi");
+		let replies = String::from_utf8(screen.take_replies()).unwrap();
+		assert!(replies.contains("5522;type=read:status=OK"), "{replies:?}");
+		assert!(replies.contains("status=DATA:mime=dGV4dC9wbGFpbg==;"), "{replies:?}");
+		assert!(replies.contains("status=DONE"), "{replies:?}");
+	}
+
+	#[test]
+	fn a_paste_event_answers_the_following_read() {
+		let mut screen = Screen::new(10, 2);
+		let packets = screen.paste_event(
+			ClipboardTarget::Clipboard,
+			&["text/plain".to_owned(), "image/png".to_owned()],
+			"pw123",
+		);
+		let text = String::from_utf8(packets.concat()).unwrap();
+		assert!(text.contains("status=OK") && text.contains("status=DONE"), "{text:?}");
+		// The paste announced the MIME list; the program reads one of them
+		// with the one-time password, which grants it without a prompt.
+		osc(&mut screen, "\x1b]5522;type=read;Lg==\x07");
+		let listed = screen.take_events();
+		let [Event::ClipboardRead(list)] = listed.as_slice() else {
+			panic!("expected a read request, got {listed:?}");
+		};
+		assert!(list.is_mime_list_request(), "a . read never prompts");
+		let mime_list = list.clone();
+		screen
+			.clipboard_read_mime_list(&mime_list, &["text/plain".to_owned(), "image/png".to_owned()]);
+		let list_reply = String::from_utf8(screen.take_replies()).unwrap();
+		assert!(list_reply.contains("mime=Lg=="), "{list_reply:?}");
+		// A read of a real type with the paste's password needs no prompt
+		// either.
+		osc(
+			&mut screen,
+			"\x1b]5522;type=read:name=UGFzdGUgZXZlbnQ=:pw=cHcxMjM=;dGV4dC9wbGFpbg==\x07",
+		);
+		let granted = screen.take_events();
+		let [Event::ClipboardRead(request)] = granted.as_slice() else {
+			panic!("expected a read request, got {granted:?}");
+		};
+		assert_eq!(request.mimes, ["text/plain"]);
+	}
+
+	#[test]
+	fn osc5113_asks_for_permission_and_answers() {
+		let mut screen = Screen::new(10, 2);
+		osc(&mut screen, "\x1b]5113;ac=send;id=s1\x07");
+		let asked = screen.take_events();
+		let [Event::TransferRequest(request)] = asked.as_slice() else {
+			panic!("expected a transfer request, got {asked:?}");
+		};
+		assert_eq!(request.id, "s1");
+		let id = request.id.clone();
+		screen.permit_transfer(&id, false);
+		let replies = String::from_utf8(screen.take_replies()).unwrap();
+		assert!(replies.starts_with("\x1b]5113;ac=status;id=s1;st="), "{replies:?}");
+		// The status is base64 on the wire ("EPERM:User refused the transfer").
+		let encoded = replies
+			.split("st=")
+			.nth(1)
+			.unwrap()
+			.trim_end_matches("\x1b\\");
+		let decoded = crate::clipboard::decode_b64(encoded.as_bytes()).expect("status is base64");
+		let status = String::from_utf8(decoded).unwrap();
+		assert!(status.starts_with("EPERM"), "{status:?}");
+	}
+
+	#[test]
+	fn osc72_answers_queries_and_reports_drags() {
+		let mut screen = Screen::new(10, 2);
+		// `t=q` is answered with a complete escape code (the drag protocol
+		// frames its own replies, so the request's terminator is not used).
+		let query = osc(&mut screen, "\x1b]72;t=q\x07");
+		assert_eq!(query, b"\x1b]72;t=q\x1b\\");
+		// Opting in to drops, then an OS drag over the window is forwarded to
+		// the program.
+		osc(&mut screen, "\x1b]72;t=a\x07");
+		assert!(screen.take_events().is_empty(), "the ack is not an embedder event");
+		screen.drag_enter((3, 1), (24, 16), &crate::dnd::DropOffer {
+			mimes:     vec!["text/plain".to_owned()],
+			ops:       crate::dnd::DropOps::Copy,
+			from_self: false,
+		});
+		let replies = String::from_utf8(screen.take_replies()).unwrap();
+		assert!(replies.starts_with("\x1b]72;t=m:"), "{replies:?}");
+		assert!(screen.take_events().is_empty());
+	}
+
+	#[test]
+	fn clipboard_refusals_follow_the_policy() {
+		// Reads denied, writes allowed.
+		let no_reads =
+			crate::clipboard::ClipboardPolicy::from_option_string("write-clipboard write-primary");
+		let config =
+			crate::config::Config { clipboard: no_reads, ..crate::config::Config::default() };
+		let mut screen = Screen::with_config(10, 2, config);
+		// A refused read gets the empty text reply, framed with the request's
+		// own terminator, and never prompts.
+		assert_eq!(osc(&mut screen, "\x1b]52;c;?\x07"), b"\x1b]52;c;\x07");
+		assert_eq!(osc(&mut screen, "\x1b]52;p;?\x1b\\"), b"\x1b]52;p;\x1b\\");
+		assert!(screen.take_events().is_empty());
+		// Writes are allowed, so they produce the event.
+		osc(&mut screen, "\x1b]52;c;aGk=\x07");
+		assert_eq!(screen.take_events().len(), 1);
+		// The other way round: a refused write is silent (OSC 52 cannot
+		// report it).
+		let no_writes = crate::clipboard::ClipboardPolicy::from_option_string("read-clipboard");
+		let config =
+			crate::config::Config { clipboard: no_writes, ..crate::config::Config::default() };
+		let mut screen = Screen::with_config(10, 2, config);
+		assert!(osc(&mut screen, "\x1b]52;c;aGk=\x07").is_empty());
+		assert!(screen.take_events().is_empty());
+	}
+
+	#[test]
+	fn a_5522_write_can_need_permission() {
+		// Writes denied by the policy, but the program offers a name and a
+		// password, so the user is asked once.
+		let no_writes =
+			crate::clipboard::ClipboardPolicy::from_option_string("read-clipboard read-primary");
+		let config =
+			crate::config::Config { clipboard: no_writes, ..crate::config::Config::default() };
+		let mut screen = Screen::with_config(10, 2, config);
+		// `name=app`, `pw=pw` (base64).
+		osc(&mut screen, "\x1b]5522;type=write:name=YXBw:pw=cHc=\x07");
+		let prompted = screen.take_events();
+		let [Event::ClipboardPermission(permission)] = prompted.as_slice() else {
+			panic!("expected a permission prompt, got {prompted:?}");
+		};
+		assert!(permission.for_write, "this is a write prompt");
+		let prompt = permission.clone();
+		// `Always` remembers the password for the rest of the session.
+		screen.resolve_clipboard_permission(&prompt, PermissionAnswer::Always);
+		osc(&mut screen, "\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aGk=\x07");
+		osc(&mut screen, "\x1b]5522;type=wdata\x07");
+		assert_eq!(screen.take_events(), vec![Event::ClipboardWrite {
+			target: ClipboardTarget::Clipboard,
+			data:   vec![("text/plain".to_owned(), b"hi".to_vec())],
+		}]);
+		// The same password is granted now: no second prompt.
+		osc(&mut screen, "\x1b]5522;type=write:name=YXBw:pw=cHc=\x07");
+		assert!(screen.take_events().is_empty());
+		osc(&mut screen, "\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aGk=\x07");
+		osc(&mut screen, "\x1b]5522;type=wdata\x07");
+		assert_eq!(screen.take_events().len(), 1);
+	}
+
+	#[test]
+	fn kitty_remote_control_is_reported_but_not_executed() {
+		let mut screen = Screen::new(10, 2);
+		feed(&mut screen, b"\x1bP@kitty-cmd{\"cmd\":\"ls\"}\x1b\\");
+		assert_eq!(screen.take_events(), vec![Event::RemoteControl(b"{\"cmd\":\"ls\"}".to_vec())]);
+		// systemd's OSC 3008 is ignored, as in kitty.
+		osc(&mut screen, "\x1b]3008;user=1\x07");
+		assert!(screen.take_events().is_empty());
+	}
+}

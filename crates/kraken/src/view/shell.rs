@@ -31,7 +31,6 @@ pub fn mount(app: &mut Kraken) {
 	ui!(ui, body => <div id="ambient"/>);
 	let top = ui!(ui, body => <header id="topbar"/>).root;
 	let side = ui!(ui, body => <aside id="sidebar"/>).root;
-	let rail = ui!(ui, body => <nav id="rail" aria-label="Sections"/>).root;
 	let r = ui!(ui, body =>
 		<main id="panel">
 			<div class="k-main">
@@ -61,7 +60,6 @@ pub fn mount(app: &mut Kraken) {
 	app.regions = Regions {
 		topbar:    top,
 		sidebar:   side,
-		rail,
 		panel:     r.root,
 		center:    r.center,
 		graph:     r.graph,
@@ -94,11 +92,8 @@ pub fn sync(app: &mut Kraken) {
 	let inspector = repo.is_some_and(|r| r.sel != crate::session::repo::Selection::None);
 	let surface = repo.is_some_and(|r| r.open.is_some());
 	let drawer = tab.term_open;
-	let collapsed = s.settings.sidebar_collapsed;
 	let (width, height) = (s.settings.inspector_width, s.settings.terminal_height);
 	let ui = &mut app.ui;
-	let html = ui.root();
-	ui.toggle_class(html, "side-collapsed", collapsed);
 	let panel = app.regions.panel;
 	ui.toggle_class(panel, "page-open", welcome || prefs);
 	ui.toggle_class(panel, "insp-open", inspector && !prefs);

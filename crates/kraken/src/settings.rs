@@ -17,7 +17,11 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use stencil_git::{Encoding, GitConfig, Identity, Ssh, model::PullMode, ops::Gitflow};
+use stencil_git::{
+	Encoding, GitConfig, Identity, Ssh,
+	model::{PullMode, Whitespace},
+	ops::Gitflow,
+};
 
 use crate::ai::AiConfig;
 
@@ -44,6 +48,47 @@ pub enum ThemePref {
 	Light,
 	/// Always dark.
 	Dark,
+}
+
+/// The kind of ref the sidebar navigator lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SidebarKind {
+	/// Local branches (a folder tree on `/`).
+	#[default]
+	Branches,
+	/// Remote-tracking branches, per remote.
+	Remotes,
+	/// Tags.
+	Tags,
+	/// Stash entries.
+	Stashes,
+	/// Linked worktrees.
+	Worktrees,
+	/// Submodules.
+	Submodules,
+}
+
+impl SidebarKind {
+	/// Every kind in tab order.
+	pub const ALL: [Self; 6] =
+		[Self::Branches, Self::Remotes, Self::Tags, Self::Stashes, Self::Worktrees, Self::Submodules];
+
+	/// The navigator key (`branches`, …).
+	pub const fn key(self) -> &'static str {
+		match self {
+			Self::Branches => "branches",
+			Self::Remotes => "remotes",
+			Self::Tags => "tags",
+			Self::Stashes => "stashes",
+			Self::Worktrees => "worktrees",
+			Self::Submodules => "submodules",
+		}
+	}
+
+	/// The kind for navigator key `key`.
+	pub fn from_key(key: &str) -> Option<Self> {
+		Self::ALL.into_iter().find(|k| k.key() == key)
+	}
 }
 
 /// A repository offered on the welcome screen.
@@ -171,6 +216,8 @@ pub struct Settings {
 	pub theme:                ThemePref,
 	/// Sidebar shrunk to the icon rail.
 	pub sidebar_collapsed:    bool,
+	/// The ref kind the sidebar lists.
+	pub sidebar_kind:         SidebarKind,
 	/// Graph branch/tag column width, px.
 	pub ref_column_width:     f32,
 	/// Graph lanes column width, px; `None` sizes it to the lane count.
@@ -185,6 +232,13 @@ pub struct Settings {
 	pub diff_split:           bool,
 	/// Show the whole file instead of the diff hunks.
 	pub diff_file_view:       bool,
+	/// Show one hunk at a time (hunk view).
+	pub diff_hunk_view:       bool,
+	/// Wrap long diff lines instead of scrolling them sideways.
+	pub diff_wrap:            bool,
+	/// How diffs treat whitespace (exact → ignore whitespace → ignore
+	/// formatting).
+	pub diff_whitespace:      Whitespace,
 	/// File lists as a directory tree (else flat paths).
 	pub path_tree:            bool,
 	/// Recently opened repositories, newest first, at most
@@ -248,6 +302,7 @@ impl Default for Settings {
 			gitflow: Gitflow::default(),
 			theme: ThemePref::System,
 			sidebar_collapsed: false,
+			sidebar_kind: SidebarKind::Branches,
 			ref_column_width: 180.0,
 			graph_column_width: None,
 			message_column_width: 420.0,
@@ -255,6 +310,9 @@ impl Default for Settings {
 			terminal_height: 240.0,
 			diff_split: false,
 			diff_file_view: false,
+			diff_hunk_view: false,
+			diff_wrap: false,
+			diff_whitespace: Whitespace::Exact,
 			path_tree: false,
 			recent: Vec::new(),
 			tabs: Vec::new(),
@@ -488,6 +546,8 @@ mod tests {
 			theme: ThemePref::Dark,
 			graph_column_width: Some(96.0),
 			diff_split: true,
+			diff_wrap: true,
+			diff_whitespace: Whitespace::IgnoreFormatting,
 			tabs: vec![PathBuf::from("/a"), PathBuf::from("/b")],
 			active_tab: 1,
 			ai_model: String::from("local-model"),

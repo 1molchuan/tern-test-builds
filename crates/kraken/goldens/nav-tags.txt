@@ -1,0 +1,4 @@
+# Kraken's sidebar navigator listing tags, over the graph.
+view graph
+sidebar tags
+shot nav-tags

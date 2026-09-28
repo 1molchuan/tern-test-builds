@@ -117,7 +117,7 @@ pub fn mount(app: &mut Kraken) {
 			</div>
 			<SearchTrigger label="Search or run…" keys={&["⌘", "K"]}
 				on:click={|app: &mut Kraken, _| palette::open(app, palette::Scope::All)}/>
-			<button ref=bell class="icon-btn" title="Notifications" on:click={|app: &mut Kraken, ev| super::notes::toggle(app, ev)}><i:bell/></button>
+			<button ref=bell class="icon-btn" style="position:relative" title="Notifications" on:click={|app: &mut Kraken, ev| super::notes::toggle(app, ev)}><i:bell/></button>
 			<button class="icon-btn" title="Preferences  ⌘," on:click={|app: &mut Kraken, _| super::prefs::open(app, None)}><i:sliders/></button>
 		</div>
 	);
@@ -167,7 +167,7 @@ fn crumbs(app: &Kraken) -> Crumbs {
 	let busy = repo.map_or_else(Vec::new, |r| r.running.iter().map(|p| p.label.clone()).collect());
 	let undo = repo.map_or((false, false), |r| (!r.undo.is_empty(), !r.redo.is_empty()));
 	let errors = s.notes.list.iter().rev().take(s.notes.unread).any(|n| n.level == crate::session::notes::Level::Error);
-	let name = repo.map_or_else(|| String::from("No repository"), |r| r.snap.name.clone());
+	let name = s.tab().title();
 	Crumbs {
 		head,
 		ab,

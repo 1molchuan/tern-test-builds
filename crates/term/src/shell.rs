@@ -1,0 +1,911 @@
+//! Shell integration: what makes zsh, bash and fish tell the terminal where
+//! their prompts and commands begin and end, which directory they are in, and
+//! what the window title should be.
+//!
+//! The scripts live in `crates/term/shell` and are embedded here. [`install`]
+//! writes them out, and [`inject`] rewrites one shell's spawn so that it reads
+//! them: zsh through `ZDOTDIR`, bash through `ENV` plus `--posix`, fish through
+//! `XDG_DATA_DIRS`. Every script puts the user's own startup files back in
+//! charge and clears the variables it was started with, so integration applies
+//! to the shell the terminal started and to no other.
+
+use std::{
+	fs, io,
+	path::{Path, PathBuf},
+};
+
+/// The zsh shim, installed as `$ZDOTDIR/.zshenv`.
+const ZSH_ZSHENV: &str = include_str!("../shell/zsh/.zshenv");
+/// The zsh integration, sourced by the shim.
+const ZSH_INTEGRATION: &str = include_str!("../shell/zsh/kitty-integration");
+/// The bash integration, sourced through `ENV`.
+const BASH: &str = include_str!("../shell/bash/kitty.bash");
+/// The fish integration, picked up through `XDG_DATA_DIRS`.
+const FISH: &str = include_str!("../shell/fish/vendor_conf.d/kitty-shell-integration.fish");
+
+/// The environment variable holding the integration flags.
+const FLAGS: &str = "KITTY_SHELL_INTEGRATION";
+
+/// The integration flags used when the caller has not chosen any.
+const DEFAULT_FLAGS: &str = "enabled";
+
+/// The scripts to install, relative to the integration directory.
+const SCRIPTS: &[(&str, &str)] = &[
+	("zsh/.zshenv", ZSH_ZSHENV),
+	("zsh/kitty-integration", ZSH_INTEGRATION),
+	("bash/kitty.bash", BASH),
+	("fish/vendor_conf.d/kitty-shell-integration.fish", FISH),
+];
+
+/// The shells integration can be injected into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shell {
+	/// `zsh`, through `ZDOTDIR`.
+	Zsh,
+	/// `bash`, through `ENV` and `--posix`.
+	Bash,
+	/// `fish`, through `XDG_DATA_DIRS`.
+	Fish,
+}
+
+/// The environment of a spawn, as the caller passes it in.
+type Env = Vec<(String, String)>;
+
+/// Writes the integration scripts below `dir`, which is also the directory
+/// [`inject`] tells each shell to read them from.
+///
+/// The same directory can hold the terminfo entry: nothing collides. Each
+/// script is written through a temporary file and renamed into place, so a
+/// shell never reads a half-written script, and a script that is already there
+/// and correct is left untouched.
+///
+/// # Errors
+/// When the directories cannot be created or a script cannot be written.
+pub(crate) fn install(dir: &Path) -> io::Result<()> {
+	for (relative, body) in SCRIPTS {
+		write_atomic(&dir.join(relative), body.as_bytes())?;
+	}
+	Ok(())
+}
+
+/// Rewrites the spawn of `program` so that it reads the integration scripts in
+/// `dir`, and reports whether integration applies.
+///
+/// `args` are the program's arguments, without the program itself; `env` is the
+/// environment the program is to be started with, as key/value pairs. Both are
+/// modified in place. The caller keeps ownership of the rest of the spawn: it
+/// must still start `program` with `args` and `env`, and it must leave the
+/// terminal name (`TERM`) and the integration flags alone apart from what is
+/// written here.
+///
+/// Returns `false`, having changed nothing, when the program is not one of the
+/// shells, when `KITTY_SHELL_INTEGRATION` is empty or contains `disabled`, or
+/// when the shell would not source the integration (a shell reading a script or
+/// a command string, or a zsh whose startup files do not exist, which would
+/// lose `zsh-newuser-install`).
+///
+/// The flags in `KITTY_SHELL_INTEGRATION` are the caller's to choose: when the
+/// variable is absent it is set to `enabled`. `invalid` means the caller meant
+/// the default. The scripts honour `no-prompt-mark`, `no-cwd`, `no-title` and
+/// `no-cursor`.
+pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
+	let Some(shell) = shell_name(program) else {
+		return false;
+	};
+	let Some(flags) = effective_flags(env) else {
+		return false;
+	};
+	let applied = match shell {
+		Shell::Zsh => inject_zsh(env, dir),
+		Shell::Bash => inject_bash(args, env, dir, program.starts_with('-')),
+		Shell::Fish => inject_fish(env, dir),
+	};
+	if applied {
+		set_env(env, FLAGS, &flags);
+	}
+	applied
+}
+
+/// The shell `program` names, understood as the systems name their shells:
+/// the file name, without a leading `-` that marks a login shell.
+fn shell_name(program: &str) -> Option<Shell> {
+	let name = Path::new(program)
+		.file_name()?
+		.to_string_lossy()
+		.to_ascii_lowercase();
+	let name = name.strip_suffix(".exe").unwrap_or(&name);
+	let name = name.strip_prefix('-').unwrap_or(name);
+	match name {
+		"zsh" => Some(Shell::Zsh),
+		"bash" => Some(Shell::Bash),
+		"fish" => Some(Shell::Fish),
+		_ => None,
+	}
+}
+
+/// The flags the integration should run with, or `None` when it should not run
+/// at all.
+fn effective_flags(env: &Env) -> Option<String> {
+	let Some(value) = env_value(env, FLAGS) else {
+		return Some(DEFAULT_FLAGS.to_owned());
+	};
+	if value.split_whitespace().any(|flag| flag == "disabled") {
+		return None;
+	}
+	if value.trim().is_empty() {
+		return None;
+	}
+	if value.split_whitespace().any(|flag| flag == "invalid") {
+		return Some(DEFAULT_FLAGS.to_owned());
+	}
+	Some(value.to_owned())
+}
+
+/// Points zsh at the shim, keeping the directory zsh would have read.
+///
+/// zsh is redirected by `ZDOTDIR`, which decides where every startup file is
+/// read from, so the original value has to be handed to the shim for it to put
+/// back. A zsh with no startup files at all is left alone: redirecting it would
+/// suppress the first-run prompt that offers to create them.
+fn inject_zsh(env: &mut Env, dir: &Path) -> bool {
+	let original = env_value(env, "ZDOTDIR").map(str::to_owned);
+	let startup_dir = match &original {
+		Some(value) if !value.is_empty() => PathBuf::from(value),
+		_ => match env_value(env, "HOME") {
+			Some(home) if !home.is_empty() => PathBuf::from(home),
+			_ => return false,
+		},
+	};
+	if !has_zsh_startup(&startup_dir) {
+		return false;
+	}
+	if let Some(value) = original {
+		set_env(env, "KITTY_ORIG_ZDOTDIR", &value);
+	}
+	set_env(env, "ZDOTDIR", &dir.join("zsh").to_string_lossy());
+	true
+}
+
+/// Whether `dir` holds any of the files zsh reads at startup.
+fn has_zsh_startup(dir: &Path) -> bool {
+	[".zshrc", ".zshenv", ".zprofile", ".zlogin"]
+		.iter()
+		.any(|name| dir.join(name).exists())
+}
+
+/// Makes bash read the integration instead of its own startup files, and reads
+/// those files from the integration.
+///
+/// Which way in depends on whether bash reads a startup file at all. An
+/// interactive non-login bash reads one rc file, so `--rcfile` points at the
+/// integration. A login bash reads no rc file, and the only hook left is `ENV`,
+/// which bash consults in POSIX mode: `--posix` is inserted to reach it and the
+/// integration undoes it again.
+///
+/// The options that decide which startup files bash would have read are taken
+/// off the command line and passed on in the environment, since the integration
+/// reads those files itself.
+fn inject_bash(args: &mut Vec<String>, env: &mut Env, dir: &Path, program_login: bool) -> bool {
+	let mut flags: Vec<String> = Vec::new();
+	let mut rcfile: Option<String> = None;
+	let mut posix_env: Option<String> = None;
+	let mut remove: Vec<usize> = Vec::new();
+	let mut interactive = false;
+	let mut login = program_login;
+	let mut posix = false;
+	let mut options_left = true;
+	let mut expecting_value = false;
+	let mut reading_file = false;
+	let mut file_given = false;
+
+	for (i, arg) in args.iter().enumerate() {
+		if reading_file {
+			file_given = true;
+			break;
+		}
+		if expecting_value {
+			expecting_value = false;
+			continue;
+		}
+		if arg == "-" || arg == "--" {
+			reading_file = true;
+		} else if arg.len() > 1
+			&& !arg.starts_with("--")
+			&& (arg.starts_with('-') || arg.starts_with("+O"))
+		{
+			options_left = false;
+			let mut letters = arg.trim_start_matches(['-', '+']).to_owned();
+			if let Some(rest) = letters.strip_prefix('O') {
+				if rest.is_empty() {
+					expecting_value = true;
+				}
+				letters = rest.to_owned();
+			} else if let Some((before, after)) = letters.split_once('O') {
+				if after.is_empty() {
+					expecting_value = true;
+				}
+				letters = before.to_owned();
+			}
+			// A command string runs a non-interactive shell, and `-s` reads one
+			// from standard input; neither gets a prompt to integrate with.
+			if letters.contains('c') {
+				return false;
+			}
+			if letters.contains('s') {
+				break;
+			}
+			interactive |= letters.contains('i');
+			login |= letters.contains('l');
+		} else if arg.starts_with("--") && options_left {
+			match arg.as_str() {
+				"--posix" => {
+					posix = true;
+					posix_env = env_value(env, "ENV").map(str::to_owned);
+					remove.push(i);
+				},
+				"--login" => login = true,
+				"--norc" => {
+					flags.push("no-rc".to_owned());
+					remove.push(i);
+				},
+				"--noprofile" => {
+					flags.push("no-profile".to_owned());
+					remove.push(i);
+				},
+				"--rcfile" | "--init-file" if i + 1 < args.len() => {
+					expecting_value = true;
+					rcfile = args.get(i + 1).cloned();
+					remove.push(i);
+					remove.push(i + 1);
+				},
+				_ => {},
+			}
+		} else {
+			file_given = true;
+			break;
+		}
+	}
+	if file_given && !interactive {
+		return false;
+	}
+
+	remove.sort_unstable();
+	for index in remove.into_iter().rev() {
+		args.remove(index);
+	}
+	if posix {
+		// The user asked for POSIX mode, in which bash reads `ENV` instead of
+		// its startup files: keep the mode and put back the file we displace.
+		flags.push("posix".to_owned());
+		if let Some(value) = posix_env
+			&& !value.is_empty()
+		{
+			set_env(env, "KITTY_BASH_POSIX_ENV", &value);
+		}
+		set_env(env, "ENV", &dir.join("bash").join("kitty.bash").to_string_lossy());
+		args.insert(0, "--posix".to_owned());
+	} else if login {
+		// A login shell reads no rc file, so `ENV` in POSIX mode is the only
+		// hook there is; `--posix` reaches it and the integration leaves POSIX
+		// mode again. In POSIX mode bash keeps its history in `~/.sh_history`,
+		// so the usual file is remembered for the integration to put back.
+		set_env(env, "ENV", &dir.join("bash").join("kitty.bash").to_string_lossy());
+		args.insert(0, "--posix".to_owned());
+		if env_value(env, "HISTFILE").is_none()
+			&& let Some(home) = env_value(env, "HOME")
+		{
+			set_env(env, "HISTFILE", &format!("{home}/.bash_history"));
+			set_env(env, "KITTY_BASH_UNEXPORT_HISTFILE", "1");
+		}
+	} else {
+		let script = dir
+			.join("bash")
+			.join("kitty.bash")
+			.to_string_lossy()
+			.into_owned();
+		args.insert(0, script);
+		args.insert(0, "--rcfile".to_owned());
+	}
+	set_env(env, "KITTY_BASH_INJECT", &flags.join(" "));
+	if let Some(value) = rcfile {
+		set_env(env, "KITTY_BASH_RCFILE", &value);
+	}
+	true
+}
+
+/// Puts the integration on fish's data path, where fish reads
+/// `fish/vendor_conf.d` from.
+fn inject_fish(env: &mut Env, dir: &Path) -> bool {
+	let root = dir.to_string_lossy().into_owned();
+	let existing = env_value(env, "XDG_DATA_DIRS").unwrap_or("").to_owned();
+	let mut dirs: Vec<&str> = existing
+		.split(':')
+		.filter(|part| !part.is_empty())
+		.collect();
+	dirs.insert(0, &root);
+	let data_dirs = dirs.join(":");
+	set_env(env, "KITTY_FISH_XDG_DATA_DIR", &root);
+	set_env(env, "XDG_DATA_DIRS", &data_dirs);
+	true
+}
+
+/// The value of `key` in `env`.
+fn env_value<'a>(env: &'a Env, key: &str) -> Option<&'a str> {
+	env.iter()
+		.rev()
+		.find(|(k, _)| k == key)
+		.map(|(_, v)| v.as_str())
+}
+
+/// Sets `key` in `env`, replacing any previous value.
+fn set_env(env: &mut Env, key: &str, value: &str) {
+	if let Some(entry) = env.iter_mut().find(|(k, _)| k == key) {
+		value.clone_into(&mut entry.1);
+	} else {
+		env.push((key.to_owned(), value.to_owned()));
+	}
+}
+
+/// Writes `data` to `path` through a temporary file in the same directory.
+fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+	if let Ok(current) = fs::read(path)
+		&& current == data
+	{
+		return Ok(());
+	}
+	let Some(dir) = path.parent() else {
+		return Err(io::Error::new(io::ErrorKind::InvalidInput, "path has no directory"));
+	};
+	fs::create_dir_all(dir)?;
+	let name = path
+		.file_name()
+		.unwrap_or_default()
+		.to_string_lossy()
+		.into_owned();
+	let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+	let result = fs::write(&tmp, data).and_then(|()| fs::rename(&tmp, path));
+	if result.is_err() {
+		let _ = fs::remove_file(&tmp);
+	}
+	result
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{
+		io::{Read as _, Write as _},
+		sync::mpsc,
+		thread,
+		time::Duration,
+	};
+
+	use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+
+	use super::*;
+
+	/// A fresh directory, named after the test using it.
+	fn scratch(tag: &str) -> PathBuf {
+		let dir = std::env::temp_dir().join(format!("stencil-shell-{tag}-{}", std::process::id()));
+		let _ = fs::remove_dir_all(&dir);
+		dir
+	}
+
+	/// A home directory with the startup files `shell` reads, each printing
+	/// `MARKER_FROM_RC`, so that a test can tell they were read.
+	fn home(tag: &str, rc: &str) -> PathBuf {
+		let home = scratch(tag);
+		fs::create_dir_all(&home).expect("create home");
+		for name in [rc, ".zshenv", ".zprofile", ".zlogin"] {
+			fs::write(home.join(name), "echo MARKER_FROM_RC\n").expect("write rc");
+		}
+		home
+	}
+
+	/// An environment for a shell the terminal starts.
+	fn base_env(home: &Path) -> Env {
+		vec![
+			("PATH".to_owned(), std::env::var("PATH").unwrap_or_default()),
+			("HOME".to_owned(), home.display().to_string()),
+			("TERM".to_owned(), "xterm-kitty".to_owned()),
+		]
+	}
+
+	/// Runs `shell` on a pseudoterminal with the integration injected, in `cwd`,
+	/// and returns everything it wrote.
+	fn run_shell(
+		shell: &str,
+		initial: &[&str],
+		home: &Path,
+		cwd: &Path,
+		integration: &Path,
+		input: &str,
+		flags: &str,
+	) -> String {
+		let mut args: Vec<String> = initial.iter().map(|arg| (*arg).to_owned()).collect();
+		let mut env = base_env(home);
+		env.push((FLAGS.to_owned(), flags.to_owned()));
+		assert!(inject(shell, &mut args, &mut env, integration), "{shell} is integrated");
+		let pair = native_pty_system()
+			.openpty(PtySize { rows: 40, cols: 120, pixel_width: 0, pixel_height: 0 })
+			.expect("open pty");
+		let mut command = CommandBuilder::new(shell);
+		for arg in &args {
+			command.arg(arg);
+		}
+		command.env_clear();
+		for (key, value) in &env {
+			command.env(key, value);
+		}
+		command.cwd(cwd);
+		let mut child = pair.slave.spawn_command(command).expect("spawn shell");
+		drop(pair.slave);
+		let mut reader = pair.master.try_clone_reader().expect("reader");
+		let mut writer = pair.master.take_writer().expect("writer");
+		writer.write_all(input.as_bytes()).expect("write input");
+		drop(writer);
+
+		let (send, receive) = mpsc::channel();
+		thread::spawn(move || {
+			let mut out = Vec::new();
+			let _ = reader.read_to_end(&mut out);
+			let _ = send.send(out);
+		});
+		let Ok(out) = receive.recv_timeout(Duration::from_secs(30)) else {
+			let _ = child.kill();
+			panic!("{shell} did not exit");
+		};
+		let _ = child.wait();
+		String::from_utf8_lossy(&out).into_owned()
+	}
+
+	/// Asserts the shell wrote the whole mark vocabulary and reported `cwd`.
+	fn assert_marks(shell: &str, output: &str, cwd: &Path, marker: &str, command: &str) {
+		// The shell reports the directory it got from the system, not the name
+		// it was started under, which may go through a symbolic link.
+		let cwd = &cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+		for (mark, what) in [
+			("\x1b]133;A\x07", "the start of the prompt"),
+			("\x1b]133;B\x07", "the end of the prompt"),
+			(command, "the start of a command's output, with the command line"),
+			("\x1b]133;D;1\x07", "the end of a command that failed"),
+		] {
+			assert!(output.contains(mark), "{shell} did not report {what}:\n{output:?}");
+		}
+		let host = std::process::Command::new("hostname")
+			.output()
+			.map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+			.unwrap_or_default();
+		let encoded = cwd
+			.display()
+			.to_string()
+			.bytes()
+			.map(|byte| {
+				if byte.is_ascii_alphanumeric() || b"/._~-".contains(&byte) {
+					(byte as char).to_string()
+				} else {
+					format!("%{byte:02X}")
+				}
+			})
+			.collect::<String>();
+		let expected = format!("\x1b]7;file://{host}{encoded}\x07");
+		assert!(output.contains(&expected), "{shell} did not report {expected:?}:\n{output:?}");
+		assert!(output.contains(marker), "{shell} did not read the user's {marker}");
+		assert!(output.contains("\x1b]2;"), "{shell} did not set the title");
+		assert!(output.contains("\x1b[5 q"), "{shell} did not use the bar cursor");
+	}
+
+	#[test]
+	fn inject_recognises_the_shells_and_nothing_else() {
+		let dir = scratch("recognise");
+		let home = home("recognise-home", ".zshrc");
+		let mut env = base_env(&home);
+		let mut args = Vec::new();
+		assert!(inject("/bin/zsh", &mut args, &mut env, &dir));
+		assert!(env_value(&env, "ZDOTDIR").is_some(), "zsh is pointed at ZDOTDIR");
+		let mut env = base_env(&home);
+		assert!(inject("-/bin/bash", &mut args, &mut env, &dir));
+		let mut env = base_env(&home);
+		assert!(inject("fish", &mut args, &mut env, &dir));
+		let mut env = base_env(&home);
+		assert!(inject("/usr/local/bin/ZSH.EXE", &mut args, &mut env, &dir));
+		for program in ["/bin/sh", "dash", "python3", "", "zshenv"] {
+			let mut env = base_env(&home);
+			assert!(!inject(program, &mut args, &mut env, &dir), "{program}");
+		}
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	#[test]
+	fn inject_leaves_bash_that_reads_a_script_alone() {
+		let dir = scratch("script");
+		let home = home("script-home", ".bashrc");
+		let env0 = base_env(&home);
+		for args in [
+			vec!["-c".to_owned(), "echo hi".to_owned()],
+			vec!["/tmp/script.sh".to_owned()],
+			vec!["-l".to_owned(), "/tmp/script.sh".to_owned()],
+		] {
+			let mut env = env0.clone();
+			let mut arguments = args.clone();
+			assert!(!inject("/bin/bash", &mut arguments, &mut env, &dir), "{args:?}");
+			assert_eq!(arguments, args);
+			assert_eq!(env, env0, "{args:?}");
+		}
+		// A shell asked for a script but marked interactive still integrates.
+		let mut env = env0;
+		let mut args = vec!["-i".to_owned(), "/tmp/script.sh".to_owned()];
+		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	#[test]
+	fn inject_leaves_zsh_reading_a_command_string_alone() {
+		// zsh reads .zshenv whatever it was asked to do, and the integration
+		// itself stays out of the way of a shell with no prompt, so redirecting
+		// ZDOTDIR is right even for `zsh -c`.
+		let dir = scratch("zsh-command");
+		let home = home("zsh-command-home", ".zshrc");
+		let mut env = base_env(&home);
+		let mut args = vec!["-c".to_owned(), "echo hi".to_owned()];
+		assert!(inject("/bin/zsh", &mut args, &mut env, &dir));
+		assert_eq!(args, ["-c", "echo hi"], "zsh needs no argument of its own");
+		assert_eq!(env_value(&env, "ZDOTDIR"), Some(dir.join("zsh").to_str().expect("utf-8")));
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	#[test]
+	fn inject_leaves_zsh_without_startup_files_alone() {
+		let dir = scratch("bare-zsh");
+		let empty = scratch("bare-home");
+		fs::create_dir_all(&empty).expect("create");
+		let mut env = base_env(&empty);
+		let before = env.clone();
+		assert!(!inject("/bin/zsh", &mut Vec::new(), &mut env, &dir));
+		assert_eq!(env, before, "nothing is injected for a shell with no rc files");
+		let _ = fs::remove_dir_all(&empty);
+	}
+
+	#[test]
+	fn inject_keeps_the_zsh_directory_it_replaced() {
+		let dir = scratch("zdotdir");
+		let home_dir = home("zdotdir-home", ".zshrc");
+		let mut env = base_env(&home_dir);
+		let mut args = Vec::new();
+		assert!(inject("/bin/zsh", &mut args, &mut env, &dir));
+		assert_eq!(env_value(&env, "ZDOTDIR"), Some(dir.join("zsh").to_str().expect("utf-8")));
+		// zsh had no ZDOTDIR of its own, so the shim has none to put back.
+		assert_eq!(env_value(&env, "KITTY_ORIG_ZDOTDIR"), None);
+		assert_eq!(env_value(&env, FLAGS), Some("enabled"));
+
+		// With a ZDOTDIR of its own, zsh reads its startup files from there, so
+		// that is the directory the shim has to give back.
+		let other = home("zdotdir-other", ".zshrc");
+		let mut env = base_env(&home_dir);
+		env.push(("ZDOTDIR".to_owned(), other.display().to_string()));
+		assert!(inject("/bin/zsh", &mut args, &mut env, &dir));
+		assert_eq!(env_value(&env, "KITTY_ORIG_ZDOTDIR"), other.to_str());
+		let _ = fs::remove_dir_all(&home_dir);
+		let _ = fs::remove_dir_all(&other);
+	}
+
+	#[test]
+	fn inject_bash_takes_the_startup_options_off_the_command_line() {
+		let dir = scratch("bash-args");
+		let home = home("bash-args-home", ".bashrc");
+		let script = dir
+			.join("bash")
+			.join("kitty.bash")
+			.to_str()
+			.expect("utf-8")
+			.to_owned();
+		let mut env = base_env(&home);
+		let mut args = vec!["--norc".to_owned(), "--noprofile".to_owned()];
+		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
+		assert_eq!(args, ["--rcfile", &script], "bash reads the integration as its rc file");
+		assert_eq!(env_value(&env, "KITTY_BASH_INJECT"), Some("no-rc no-profile"));
+		assert!(env_value(&env, "ENV").is_none(), "bash needs ENV only in POSIX mode");
+
+		let mut env = base_env(&home);
+		let mut args = vec!["--rcfile".to_owned(), "/tmp/other".to_owned(), "-i".to_owned()];
+		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
+		assert_eq!(args, ["--rcfile", &script, "-i"]);
+		assert_eq!(env_value(&env, "KITTY_BASH_RCFILE"), Some("/tmp/other"));
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	#[test]
+	fn inject_bash_uses_posix_mode_for_a_login_shell() {
+		let dir = scratch("bash-login");
+		let home = home("bash-login-home", ".bashrc");
+		let script = dir
+			.join("bash")
+			.join("kitty.bash")
+			.to_str()
+			.expect("utf-8")
+			.to_owned();
+		for program in ["/bin/bash", "-bash"] {
+			let mut env = base_env(&home);
+			let mut args = vec!["-l".to_owned()];
+			assert!(inject(program, &mut args, &mut env, &dir));
+			assert_eq!(args, ["--posix", "-l"], "{program}");
+			assert_eq!(env_value(&env, "ENV"), Some(&script[..]));
+			// The integration leaves POSIX mode again, so it must not think the
+			// user asked for it.
+			assert_eq!(env_value(&env, "KITTY_BASH_INJECT"), Some(""));
+			assert_eq!(env_value(&env, "KITTY_BASH_UNEXPORT_HISTFILE"), Some("1"));
+		}
+		let mut env = base_env(&home);
+		let mut args = vec!["--posix".to_owned(), "-l".to_owned()];
+		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
+		assert_eq!(args, ["--posix", "-l"]);
+		assert_eq!(env_value(&env, "KITTY_BASH_INJECT"), Some("posix"), "the user asked for it");
+		assert!(env_value(&env, "KITTY_BASH_UNEXPORT_HISTFILE").is_none(), "not our doing");
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	#[test]
+	fn inject_honours_the_feature_flags() {
+		let dir = scratch("flags");
+		let home = home("flags-home", ".bashrc");
+		let mut env = base_env(&home);
+		env.push((FLAGS.to_owned(), "enabled no-title no-cursor".to_owned()));
+		let mut args = Vec::new();
+		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
+		assert_eq!(env_value(&env, FLAGS), Some("enabled no-title no-cursor"));
+		for setting in ["disabled", "enabled disabled", ""] {
+			let mut env = base_env(&home);
+			env.push((FLAGS.to_owned(), setting.to_owned()));
+			let mut args = Vec::new();
+			assert!(!inject("/bin/bash", &mut args, &mut env, &dir), "{setting:?}");
+			assert!(args.is_empty());
+		}
+		let mut env = base_env(&home);
+		env.push((FLAGS.to_owned(), "invalid".to_owned()));
+		let mut args = Vec::new();
+		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
+		assert_eq!(env_value(&env, FLAGS), Some(DEFAULT_FLAGS));
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	#[test]
+	fn inject_fish_prepends_the_integration_to_the_data_path() {
+		let dir = scratch("fish");
+		let mut env = base_env(Path::new("/tmp"));
+		env.push(("XDG_DATA_DIRS".to_owned(), "/usr/share:/usr/local/share".to_owned()));
+		let mut args = Vec::new();
+		assert!(inject("/usr/bin/fish", &mut args, &mut env, &dir));
+		let root = dir.to_str().expect("utf-8");
+		assert_eq!(
+			env_value(&env, "XDG_DATA_DIRS"),
+			Some(&format!("{root}:/usr/share:/usr/local/share")[..])
+		);
+		assert_eq!(env_value(&env, "KITTY_FISH_XDG_DATA_DIR"), Some(root));
+		let mut env = base_env(Path::new("/tmp"));
+		let mut args = Vec::new();
+		assert!(inject("fish", &mut args, &mut env, &dir));
+		assert_eq!(env_value(&env, "XDG_DATA_DIRS"), Some(root));
+	}
+
+	#[test]
+	fn install_writes_every_script_once() {
+		let dir = scratch("scripts");
+		install(&dir).expect("install");
+		for (relative, body) in SCRIPTS {
+			let path = dir.join(relative);
+			assert_eq!(fs::read_to_string(&path).expect("script"), *body, "{relative}");
+			let stamp = fs::metadata(&path)
+				.expect("metadata")
+				.modified()
+				.expect("mtime");
+			install(&dir).expect("install again");
+			assert_eq!(
+				fs::metadata(&path)
+					.expect("metadata")
+					.modified()
+					.expect("mtime"),
+				stamp,
+				"{relative} was rewritten"
+			);
+		}
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn zsh_reports_its_prompts_and_commands() {
+		if !Path::new("/bin/zsh").exists() {
+			eprintln!("skipping: no /bin/zsh");
+			return;
+		}
+		let integration = scratch("zsh-run");
+		install(&integration).expect("install");
+		let home = home("zsh-run-home", ".zshrc");
+		let cwd = scratch("zsh-run-cwd with space");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let output =
+			run_shell("/bin/zsh", &[], &home, &cwd, &integration, "echo hi; false\nexit\n", "enabled");
+		assert_marks(
+			"zsh",
+			&output,
+			&cwd,
+			"MARKER_FROM_RC",
+			"\x1b]133;C;cmdline=echo\\ hi\\;\\ false\x07",
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn bash_reports_its_prompts_and_commands() {
+		if !Path::new("/bin/bash").exists() {
+			eprintln!("skipping: no /bin/bash");
+			return;
+		}
+		let integration = scratch("bash-run");
+		install(&integration).expect("install");
+		let home = home("bash-run-home", ".bashrc");
+		let cwd = scratch("bash-run-cwd with space");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let output = run_shell(
+			"/bin/bash",
+			&[],
+			&home,
+			&cwd,
+			&integration,
+			"echo hi; false\nexit\n",
+			"enabled",
+		);
+		assert_marks(
+			"bash",
+			&output,
+			&cwd,
+			"MARKER_FROM_RC",
+			"\x1b]133;C;cmdline=echo\\ hi\\;\\ false\x07",
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn fish_reports_its_prompts_and_commands() {
+		let Some(fish) = which_fish() else {
+			eprintln!("skipping: fish is not installed");
+			return;
+		};
+		let integration = scratch("fish-run");
+		install(&integration).expect("install");
+		let home = scratch("fish-run-home");
+		fs::create_dir_all(home.join(".config/fish")).expect("create");
+		fs::write(home.join(".config/fish/config.fish"), "echo MARKER_FROM_RC\n").expect("write");
+		let cwd = scratch("fish-run-cwd with space");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let output =
+			run_shell(&fish, &[], &home, &cwd, &integration, "echo hi; false\nexit\n", "enabled");
+		assert_marks(
+			"fish",
+			&output,
+			&cwd,
+			"MARKER_FROM_RC",
+			"\x1b]133;C;cmdline_url=echo%20hi%3B%20false\x07",
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn the_scripts_honour_the_feature_flags() {
+		for (shell, rc) in [("/bin/zsh", ".zshrc"), ("/bin/bash", ".bashrc")] {
+			if !Path::new(shell).exists() {
+				eprintln!("skipping {shell}: not installed");
+				continue;
+			}
+			let integration = scratch("flags-run");
+			install(&integration).expect("install");
+			let home = home("flags-run-home", rc);
+			let cwd = scratch("flags-run-cwd");
+			fs::create_dir_all(&cwd).expect("create cwd");
+			let run = |flags: &str| {
+				run_shell(shell, &[], &home, &cwd, &integration, "echo hi\nexit\n", flags)
+			};
+
+			let all = run("enabled");
+			for sequence in ["\x1b]133;A\x07", "\x1b]133;C;", "\x1b]2;", "\x1b]7;", "\x1b[5 q"] {
+				assert!(all.contains(sequence), "{shell} left out {sequence:?}:\n{all:?}");
+			}
+			let nothing = run("enabled no-prompt-mark no-cwd no-title no-cursor");
+			for sequence in ["\x1b]133;", "\x1b]2;", "\x1b[5 q", "\x1b[2 q"] {
+				assert!(
+					!nothing.contains(sequence),
+					"{shell} wrote {sequence:?} with every feature off:\n{nothing:?}"
+				);
+			}
+			let no_marks = run("enabled no-prompt-mark");
+			assert!(!no_marks.contains("\x1b]133;"), "{shell}:\n{no_marks:?}");
+			assert!(no_marks.contains("\x1b[5 q"), "{shell} lost the cursor:\n{no_marks:?}");
+			let no_cursor = run("enabled no-cursor");
+			assert!(!no_cursor.contains("\x1b[5 q"), "{shell}:\n{no_cursor:?}");
+			assert!(!no_cursor.contains("\x1b[2 q"), "{shell}:\n{no_cursor:?}");
+			assert!(no_cursor.contains("\x1b]133;C;"), "{shell}:\n{no_cursor:?}");
+			let no_title = run("enabled no-title");
+			assert!(!no_title.contains("\x1b]2;"), "{shell}:\n{no_title:?}");
+			assert!(no_title.contains("\x1b]7;"), "{shell}:\n{no_title:?}");
+			let no_cwd = run("enabled no-cwd");
+			assert!(!no_cwd.contains("\x1b]7;"), "{shell}:\n{no_cwd:?}");
+			assert!(no_cwd.contains("\x1b]2;"), "{shell}:\n{no_cwd:?}");
+
+			let _ = fs::remove_dir_all(&home);
+			let _ = fs::remove_dir_all(&cwd);
+			let _ = fs::remove_dir_all(&integration);
+		}
+	}
+
+	#[test]
+	fn a_bash_login_shell_is_integrated_through_env() {
+		// /bin/bash on macOS is 3.2, which never reads $ENV; only a newer bash
+		// can be integrated as a login shell.
+		let candidates = ["/opt/homebrew/bin/bash", "/usr/local/bin/bash", "/bin/bash"];
+		let Some(bash) = candidates
+			.iter()
+			.find(|path| Path::new(path).exists() && bash_is_new_enough(path))
+			.copied()
+		else {
+			eprintln!("skipping: no bash 4.4 or newer");
+			return;
+		};
+		let integration = scratch("bash-login-run");
+		install(&integration).expect("install");
+		let home = home("bash-login-run-home", ".bashrc");
+		fs::write(home.join(".bash_profile"), "echo MARKER_FROM_PROFILE\n").expect("write");
+		let cwd = scratch("bash-login-run-cwd");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let output =
+			run_shell(bash, &["-l"], &home, &cwd, &integration, "echo hi; false\nexit\n", "enabled");
+		assert_marks(
+			bash,
+			&output,
+			&cwd,
+			"MARKER_FROM_PROFILE",
+			"\x1b]133;C;cmdline=echo\\ hi\\;\\ false\x07",
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	/// Whether `bash` is at least 4.4, the first version that reads `ENV` in
+	/// POSIX mode, which is the only hook a login shell has.
+	fn bash_is_new_enough(bash: &str) -> bool {
+		let Ok(output) = std::process::Command::new(bash).arg("--version").output() else {
+			return false;
+		};
+		let text = String::from_utf8_lossy(&output.stdout);
+		let Some(version) = text.split("version ").nth(1) else {
+			return false;
+		};
+		let mut digits = version.split(|c: char| !c.is_ascii_digit());
+		let (Some(major), Some(minor)) = (digits.next(), digits.next()) else {
+			return false;
+		};
+		let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>()) else {
+			return false;
+		};
+		major > 4 || (major == 4 && minor >= 4)
+	}
+
+	/// The path to a fish, if one is installed.
+	fn which_fish() -> Option<String> {
+		for candidate in ["/usr/bin/fish", "/usr/local/bin/fish", "/opt/homebrew/bin/fish"] {
+			if Path::new(candidate).exists() {
+				return Some(candidate.to_owned());
+			}
+		}
+		std::env::var("PATH")
+			.ok()?
+			.split(':')
+			.map(|dir| Path::new(dir).join("fish"))
+			.find(|p| p.exists())
+			.map(|p| p.display().to_string())
+	}
+}

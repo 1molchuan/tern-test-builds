@@ -1,0 +1,3 @@
+# Kraken staged at the `terminal` view.
+view terminal
+shot terminal

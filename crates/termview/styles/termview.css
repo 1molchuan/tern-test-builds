@@ -1,0 +1,81 @@
+/* Terminal grids (stencil-termview): a mono grid of rows, one span per
+   attribute run. The 16 ANSI colours are a theme-aware palette tuned for
+   each background (--ansi0…15); 256-colour and truecolour runs carry inline
+   colours. Hosts restyle the surface through --tv-bg / --tv-fg / --tv-cur /
+   --tv-sel and pick the face with --tv-font (set before the first fit: the
+   cell is measured once per font size). */
+
+:root{
+  --tv-font:var(--mono);
+  --tv-bg:#fcfcfb;--tv-fg:#1f2126;--tv-cur:#2b2d33;--tv-cur-ink:#fcfcfb;--tv-sel:rgba(var(--accent-rgb),.2);
+  --tv-m1:rgba(245,177,61,.42);--tv-m2:rgba(var(--accent-rgb),.26);--tv-m3:rgba(var(--live-rgb),.24);
+  --ansi0:#1f2126;--ansi1:#cf3a3f;--ansi2:#1d8a5a;--ansi3:#a86a00;--ansi4:#2f5fe0;--ansi5:#8a4fd8;--ansi6:#0f7f93;--ansi7:#6f727b;
+  --ansi8:#80838c;--ansi9:#e5484d;--ansi10:#2fae74;--ansi11:#c98a0b;--ansi12:#3d6fff;--ansi13:#a86af4;--ansi14:#16a3c4;--ansi15:#9ea1a8
+}
+[data-theme=dark]{
+  --tv-bg:#0b0b0c;--tv-fg:#e4e4e7;--tv-cur:#e4e4e7;--tv-cur-ink:#0b0b0c;--tv-sel:rgba(var(--accent-rgb),.32);
+  --tv-m1:rgba(245,177,61,.34);--tv-m2:rgba(var(--accent-rgb),.34);--tv-m3:rgba(var(--live-rgb),.32);
+  --ansi0:#50525a;--ansi1:#ff6166;--ansi2:#3ecf8e;--ansi3:#f5b13d;--ansi4:#5b8dff;--ansi5:#b98cff;--ansi6:#35c7e6;--ansi7:#c9cad0;
+  --ansi8:#7a7c85;--ansi9:#ff8a8e;--ansi10:#6fe3b0;--ansi11:#ffd27a;--ansi12:#8fb6ff;--ansi13:#d2b3ff;--ansi14:#7fdcf0;--ansi15:#f7f7f8
+}
+
+/* ---------- grid */
+.tv{position:relative;flex:1;min-height:0;min-width:0;overflow:hidden;cursor:text;user-select:none;color:var(--tv-fg);
+  font-family:var(--tv-font);font-size:var(--tv-fs,12px);line-height:var(--tv-lh,17px)}
+.tv-grid{position:absolute;left:var(--tv-px);top:var(--tv-py);right:0;bottom:0}
+.tv-rows{position:relative}
+.tv-row{display:flex;height:var(--tv-lh,17px);white-space:pre}
+.tv-row span{flex:none;white-space:pre;letter-spacing:0}
+.tv-probe{position:absolute;left:0;top:0;visibility:hidden;white-space:pre;pointer-events:none}
+
+/* ANSI palette: text (tv-f*), background (tv-b*), default swaps (inverse) */
+.tv-f0{color:var(--ansi0)}.tv-f1{color:var(--ansi1)}.tv-f2{color:var(--ansi2)}.tv-f3{color:var(--ansi3)}
+.tv-f4{color:var(--ansi4)}.tv-f5{color:var(--ansi5)}.tv-f6{color:var(--ansi6)}.tv-f7{color:var(--ansi7)}
+.tv-f8{color:var(--ansi8)}.tv-f9{color:var(--ansi9)}.tv-f10{color:var(--ansi10)}.tv-f11{color:var(--ansi11)}
+.tv-f12{color:var(--ansi12)}.tv-f13{color:var(--ansi13)}.tv-f14{color:var(--ansi14)}.tv-f15{color:var(--ansi15)}
+.tv-b0{background:var(--ansi0)}.tv-b1{background:var(--ansi1)}.tv-b2{background:var(--ansi2)}.tv-b3{background:var(--ansi3)}
+.tv-b4{background:var(--ansi4)}.tv-b5{background:var(--ansi5)}.tv-b6{background:var(--ansi6)}.tv-b7{background:var(--ansi7)}
+.tv-b8{background:var(--ansi8)}.tv-b9{background:var(--ansi9)}.tv-b10{background:var(--ansi10)}.tv-b11{background:var(--ansi11)}
+.tv-b12{background:var(--ansi12)}.tv-b13{background:var(--ansi13)}.tv-b14{background:var(--ansi14)}.tv-b15{background:var(--ansi15)}
+.tv-fbg{color:var(--tv-bg)}
+.tv-bfg{background:var(--tv-fg)}
+.tv-sel{background:var(--tv-sel)}
+.tv-m1{background:var(--tv-m1);border-radius:2px}
+.tv-m2{background:var(--tv-m2);border-radius:2px}
+.tv-m3{background:var(--tv-m3);border-radius:2px}
+.tv-bold{font-weight:700}
+.tv-dim{opacity:.58}
+.tv-it{font-style:italic}
+.tv-u{text-decoration-line:underline}
+.tv-strike{text-decoration-line:line-through}
+.tv-u.tv-strike{text-decoration-line:underline line-through}
+.tv-u2{text-decoration-style:double}
+.tv-uc{text-decoration-style:wavy}
+.tv-ud{text-decoration-style:dotted}
+.tv-uh{text-decoration-style:dashed}
+.tv.blink-off .tv-blink{color:transparent}
+.tv-hidden{color:transparent}
+
+/* ---------- cursor and input */
+.tv-cursor{position:absolute;z-index:2;border-radius:2px;background:var(--tv-cur);color:var(--tv-cur-ink);
+  white-space:pre;text-align:center;pointer-events:none}
+.tv-cursor.thin{border-radius:1px}
+.tv-cursor.off{background:transparent;color:transparent}
+.tv-cursor.hollow{background:transparent;color:transparent;box-shadow:inset 0 0 0 1px var(--tv-cur);opacity:.7}
+.tv-cursor.thin.hollow{background:var(--tv-cur);box-shadow:none;opacity:.4}
+.tv-cursor.gone{display:none}
+.tv-input{position:absolute;z-index:3;width:2px;height:var(--tv-lh,17px);margin:0;padding:0;border:0;outline:none;overflow:hidden;
+  font:inherit;color:transparent;caret-color:transparent;background:transparent;box-shadow:none;opacity:0;pointer-events:none}
+.tv-input:focus,.tv-input:focus-visible{outline:none;box-shadow:none}
+.tv-input.ime{opacity:1;width:240px;padding:0 4px;color:var(--tv-fg);background:var(--tv-bg);border-radius:4px;
+  box-shadow:0 0 0 1px rgba(var(--accent-rgb),.5),0 8px 24px -10px rgba(0,0,0,.35)}
+
+/* ---------- back to live */
+.tv-back{position:absolute;right:12px;bottom:10px;z-index:4;display:none;align-items:center;gap:6px;height:28px;padding:0 8px 0 12px;
+  border-radius:999px;font:500 11.5px/1 var(--mono);color:var(--t2);cursor:default;
+  background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+  box-shadow:0 0 0 1px var(--l2),0 12px 30px -14px rgba(0,0,0,.4),inset 0 1px 0 var(--glass-hi);animation:tvBack .25s var(--out)}
+.tv-back:hover{color:var(--t1)}
+.tv-back .ico{width:13px;height:13px}
+.tv.scrolled .tv-back{display:inline-flex}
+@keyframes tvBack{from{opacity:0;transform:translateY(6px)}}

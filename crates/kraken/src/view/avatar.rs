@@ -16,6 +16,9 @@ use stencil_ui::{
 use super::{Kraken, fmt};
 use crate::{avatars, session::Waker};
 
+/// Discs registered under one email before detached ones are pruned.
+const PRUNE_AT: usize = 64;
+
 /// Uploaded pictures by lowercase email, shared with the painters.
 type Images = Rc<RefCell<FxHashMap<String, ImageKey>>>;
 
@@ -81,7 +84,11 @@ pub fn mount(app: &mut Kraken, parent: NodeId, name: &str, email: &str, class: &
 		ui.add_class(root, c);
 	}
 	ui.set_attr(root, "title", format!("{name} <{email}>"));
-	ui.set_style_prop(root, "background", &fmt::avatar_background(if key.is_empty() { name } else { &key }));
+	ui.set_style_prop(
+		root,
+		"background",
+		&fmt::avatar_background(if key.is_empty() { name } else { &key }),
+	);
 	ui.append_text(root, &fmt::initials(name));
 	let images = Rc::clone(&app.avatars.images);
 	let painted = key.clone();
@@ -96,14 +103,20 @@ pub fn mount(app: &mut Kraken, parent: NodeId, name: &str, email: &str, class: &
 			};
 			let size = cx.content.w.min(cx.content.h);
 			let rect = gfx::Rect { x: cx.content.x, y: cx.content.y, w: size, h: size };
-			cx.scene.image(rect, gfx::Radii::all(size / 2.0), image, 1.0);
+			cx.scene
+				.image(rect, gfx::Radii::all(size / 2.0), image, 1.0);
 		})),
 	);
 	if app.avatars.images.borrow().contains_key(&key) {
 		ui.add_class(root, "has-img");
 	}
 	ui.append(parent, root);
-	app.avatars.nodes.entry(key).or_default().push(root);
+	let nodes = app.avatars.nodes.entry(key).or_default();
+	if nodes.len() >= PRUNE_AT {
+		// Virtualized rows remount discs as they scroll; drop the detached.
+		nodes.retain(|&n| app.ui.contains(n));
+	}
+	nodes.push(root);
 	root
 }
 

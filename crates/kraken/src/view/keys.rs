@@ -9,18 +9,38 @@
 //! | ⌘F | find in the open diff, else search the graph |
 //! | ⌘T / ⌘W / ⌘1…9 | new tab / close tab / switch tab |
 //! | ⌘O / ⌘B | open repository / new branch |
+//! | ⇧⌘O / ⇧⌘N | clone / create a repository |
 //! | ⌘Z / ⇧⌘Z | undo / redo (outside text fields) |
 //! | ⌃` | terminal |
 //! | ⌘Q | quit |
 //! | Esc | close the topmost transient: menu, bell list, diff search, diff, graph search, preferences, selection |
 //! | J / K, ↓ / ↑ | next / previous commit (outside text fields) |
 //! | W | select the working tree |
-//! | [ | toggle the sidebar |
-//! | / | search the graph |
+//! | [ | collapse the sidebar to the rail / expand it |
+//! | 1…6 | sidebar: branches, remotes, tags, stashes, worktrees, submodules |
+//! | / | filter the sidebar's list |
+//! | C | commit: the working tree's summary field |
+//! | R | refresh the status |
+//!
+//! While a diff is open (outside text fields) these take over, as in
+//! `omp git`:
+//!
+//! | keys | action |
+//! |---|---|
+//! | ⌥↓ / ⌥↑ | next / previous hunk, rolling into the adjacent file |
+//! | ] / [ | next / previous changed file |
+//! | S / U | stage / unstage the picked lines, else the current hunk in hunk view, else the file |
+//! | X | discard the picked lines, else the current hunk in hunk view (asks first) |
+//! | ⌦ | discard the whole file (asks first) |
+//! | W | wrap long lines |
+//! | B | whitespace: exact → ignore whitespace → ignore formatting |
+//! | V | one hunk at a time |
 
+use stencil_git::{model::Scope, ops::Op};
 use stencil_ui::{Event, EventKind, Key};
 
-use super::{Kraken, dialog, menus, notes, palette, prefs};
+use super::{Kraken, dialog, inspector, menus, notes, palette, prefs};
+use crate::session::repo::RowAction;
 
 /// Installs the document-level key and press handlers.
 pub fn install(app: &mut Kraken) {
@@ -29,8 +49,12 @@ pub fn install(app: &mut Kraken) {
 	app.ui.on(body, EventKind::PointerDown, pointerdown);
 }
 
-/// Closes the open menu and bell list on a press outside them.
+/// Closes the open menu and bell list on a press outside them (a target
+/// already removed was re-rendered by its own handler, which decided).
 fn pointerdown(app: &mut Kraken, ev: &mut Event) {
+	if !app.ui.contains(ev.target) {
+		return;
+	}
 	let outside = |app: &Kraken, root: Option<stencil_ui::NodeId>| {
 		root.is_some_and(|r| app.ui.contains(r) && ev.target != r && !app.ui.ancestors(ev.target).any(|a| a == r))
 	};
@@ -94,6 +118,14 @@ fn keydown(app: &mut Kraken, ev: &mut Event) {
 			app.render();
 			true
 		},
+		Key::Char('o' | 'O') if cmd && m.shift => {
+			dialog::open(app, dialog::Form::Clone);
+			true
+		},
+		Key::Char('n' | 'N') if cmd && m.shift => {
+			dialog::open(app, dialog::Form::InitRepo);
+			true
+		},
 		Key::Char('o') if cmd => {
 			dialog::open(app, dialog::Form::OpenRepo);
 			true
@@ -120,7 +152,21 @@ fn keydown(app: &mut Kraken, ev: &mut Event) {
 			true
 		},
 		Key::Escape => escape(app),
+		Key::Down | Key::Up if m.alt && !typing && !cmd && diff_open(app) => {
+			super::diff::hunk(app, if key == Key::Down { 1 } else { -1 });
+			true
+		},
 		_ if typing || cmd || m.alt => false,
+		_ if diff_open(app) && diff_key(app, &key) => true,
+		Key::Char('c') => {
+			inspector::focus_composer(app);
+			true
+		},
+		Key::Char('r') => {
+			app.session.refresh();
+			app.render();
+			true
+		},
 		Key::Char('j') | Key::Down => step(app, 1),
 		Key::Char('k') | Key::Up => step(app, -1),
 		Key::Char('w') => {
@@ -132,14 +178,98 @@ fn keydown(app: &mut Kraken, ev: &mut Event) {
 			super::topbar::toggle_sidebar(app);
 			true
 		},
+		Key::Char(c @ '1'..='6') => {
+			let kind = crate::settings::SidebarKind::ALL[c as usize - '1' as usize];
+			super::sidebar::show_kind(app, kind);
+			true
+		},
 		Key::Char('/') => {
-			find(app);
+			super::sidebar::focus_filter(app);
 			true
 		},
 		_ => false,
 	};
 	if handled {
 		ev.prevent();
+	}
+}
+
+/// Whether the active repository has a file open in the diff surface.
+fn diff_open(app: &Kraken) -> bool {
+	app.session.repo().is_some_and(|r| r.open.is_some()) && !prefs::is_open(app)
+}
+
+/// The diff surface's single-key flows; false when `key` is not one.
+fn diff_key(app: &mut Kraken, key: &Key) -> bool {
+	match key {
+		Key::Char(']') => super::diff::step_file(app, 1),
+		Key::Char('[') => super::diff::step_file(app, -1),
+		Key::Char('w') => super::diff::toggle_wrap(app),
+		Key::Char('b') => super::diff::cycle_whitespace(app),
+		Key::Char('v') => super::diff::toggle_hunk_view(app),
+		Key::Char('s' | 'u') => stage_key(app),
+		Key::Char('x') => discard_key(app),
+		Key::Delete | Key::Backspace => {
+			let path = app
+				.session
+				.repo()
+				.and_then(|r| r.open.as_ref())
+				.filter(|o| o.request.scope == Scope::Unstaged)
+				.map(|o| o.request.path.clone());
+			if let Some(path) = path {
+				inspector::confirm_discard(app, &[path]);
+			}
+		},
+		_ => return false,
+	}
+	true
+}
+
+/// `s` / `u`: the open working-tree side's picked lines, else its current
+/// hunk in hunk view, else the whole file go to the other side.
+fn stage_key(app: &mut Kraken) {
+	let Some(open) = app.session.repo().and_then(|r| r.open.as_ref()) else {
+		return;
+	};
+	let staged = match open.request.scope {
+		Scope::Staged => true,
+		Scope::Unstaged => false,
+		_ => return,
+	};
+	let (picked, path) = (!open.rows.is_empty(), open.request.path.clone());
+	let one = app.session.settings.diff_hunk_view;
+	let action = if staged { RowAction::Unstage } else { RowAction::Stage };
+	app.session.with_repo(|repo, notes| {
+		if picked || (one && repo.pick_hunk()) {
+			repo.apply_rows(action, notes);
+		} else if staged {
+			repo.run(Op::Unstage(vec![path]), notes);
+		} else {
+			repo.run(Op::Stage(vec![path]), notes);
+		}
+	});
+	app.render();
+}
+
+/// `x`: asks to discard the picked lines, else the current hunk in hunk
+/// view (unstaged side only).
+fn discard_key(app: &mut Kraken) {
+	let Some(open) = app.session.repo().and_then(|r| r.open.as_ref()) else {
+		return;
+	};
+	if open.request.scope != Scope::Unstaged {
+		return;
+	}
+	let picked = !open.rows.is_empty();
+	let one = app.session.settings.diff_hunk_view;
+	let mut ready = picked;
+	if !picked && one {
+		app.session.with_repo(|repo, _| ready = repo.pick_hunk());
+	}
+	if ready {
+		dialog::open(app, dialog::Form::DiscardRows);
+	} else {
+		app.render();
 	}
 }
 

@@ -1,0 +1,195 @@
+//! Context menus as kit popovers (pane and tab menus) and the rename
+//! field. One is open at a time; a press outside or Esc closes it.
+
+use stencil_icons::Icon;
+use stencil_kit::{Menu, MenuHandle, MenuItem};
+use stencil_ui::{Event, Key, NodeId, ui};
+
+use super::{Tern, commands::Command, topbar};
+
+/// Gap between a popover and the viewport edge (px).
+const EDGE: f32 = 8.0;
+
+/// The open menu or rename field.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Menus {
+	/// The open menu.
+	open:   Option<MenuHandle>,
+	/// The rename popover and its input.
+	rename: Option<(NodeId, NodeId)>,
+}
+
+impl Menus {
+	/// The open popover's root (menu or rename field).
+	pub fn root(&self) -> Option<NodeId> {
+		self.open.map(|m| m.root).or_else(|| self.rename.map(|(root, _)| root))
+	}
+}
+
+/// Opens `items` with the top-left corner at viewport (`x`, `y`), shifted
+/// to stay on screen; replaces any open popover.
+pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) {
+	close(app);
+	let menu = items.into_iter().fold(Menu::default(), Menu::item);
+	let handle = menu.on_close(|app: &mut Tern| app.menus.open = None).open(&mut app.ui, x, y);
+	place(app, handle.root, x, y);
+	app.menus.open = Some(handle);
+}
+
+/// Moves popover `root` to (`x`, `y`), kept inside the viewport.
+fn place(app: &mut Tern, root: NodeId, x: f32, y: f32) {
+	let r = app.ui.rect(root);
+	let [vw, vh] = app.ui.viewport;
+	let left = x.min(vw - r.w - EDGE).max(EDGE);
+	let top = if y + r.h > vh - EDGE { (y - r.h).max(EDGE) } else { y };
+	app.ui.set_style_prop(root, "left", &format!("{left}px"));
+	app.ui.set_style_prop(root, "top", &format!("{top}px"));
+}
+
+/// Closes the open menu or rename field; returns whether one was open.
+pub fn close(app: &mut Tern) -> bool {
+	let mut closed = false;
+	if let Some(menu) = app.menus.open.take() {
+		closed = menu.is_open(&app.ui);
+		menu.close(&mut app.ui);
+	}
+	if let Some((root, _)) = app.menus.rename.take() {
+		if app.ui.contains(root) {
+			app.ui.remove(root);
+		}
+		closed = true;
+	}
+	closed
+}
+
+/// Whether a menu or the rename field is open.
+pub const fn is_open(app: &Tern) -> bool {
+	app.menus.open.is_some() || app.menus.rename.is_some()
+}
+
+/// Whether the rename field is open (it holds keyboard focus).
+pub const fn editing(app: &Tern) -> bool {
+	app.menus.rename.is_some()
+}
+
+/// A menu item running `command`, with its icon and shortcut.
+fn item(command: Command) -> MenuItem<Tern> {
+	MenuItem::new(command.label())
+		.lead(command.icon())
+		.sub(command.shortcut())
+		.on_click(move |app: &mut Tern| command.run(app))
+}
+
+/// The pane menu: copy and paste, splits, zoom, find, clear, restart,
+/// close. It acts on pane `id`, which the press focused.
+pub fn pane_menu(app: &mut Tern, id: u64, x: f32, y: f32, selected: bool) {
+	if app.session.focus_id() != Some(id) {
+		app.session.focus(id);
+		app.render();
+	}
+	let multi = app.session.tab().is_some_and(|t| t.root.leaves().len() > 1);
+	let zoomed = app.session.tab().is_some_and(|t| t.zoomed);
+	let mut items = Vec::new();
+	if selected {
+		items.push(item(Command::Copy));
+	}
+	items.push(item(Command::Paste));
+	items.push(MenuItem::separator());
+	items.push(item(Command::SplitRight));
+	items.push(item(Command::SplitDown));
+	if multi {
+		let zoom = if zoomed {
+			MenuItem::new("Restore pane")
+				.lead(Icon::Shrink)
+				.sub(Command::Zoom.shortcut())
+				.on_click(|app: &mut Tern| Command::Zoom.run(app))
+		} else {
+			item(Command::Zoom)
+		};
+		items.push(zoom);
+	}
+	items.push(MenuItem::separator());
+	items.push(item(Command::Find));
+	items.push(item(Command::OpenScrollback));
+	items.push(item(Command::Clear));
+	items.push(item(Command::Restart));
+	items.push(MenuItem::separator());
+	items.push(item(Command::ClosePane));
+	open_at(app, x, y, items);
+}
+
+/// The tab menu: every tab (⌘1…9), then new, rename and close.
+pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
+	let s = &app.session;
+	let mut items: Vec<MenuItem<Tern>> = s
+		.tabs
+		.iter()
+		.enumerate()
+		.map(|(i, t)| {
+			let icon = if i == s.active { Icon::Check } else { Icon::Terminal };
+			let item = MenuItem::new(s.tab_title(t)).lead(icon).on_click(move |app: &mut Tern| {
+				app.session.select_tab(i);
+				app.render();
+			});
+			match i {
+				0..9 => item.sub(format!("⌃⇧{}", i + 1)),
+				9 => item.sub("⌃⇧0"),
+				_ => item,
+			}
+		})
+		.collect();
+	if !items.is_empty() {
+		items.push(MenuItem::separator());
+	}
+	items.push(item(Command::NewTab));
+	if s.tab().is_some() {
+		items.push(item(Command::Rename));
+		items.push(item(Command::MoveTabLeft));
+		items.push(item(Command::MoveTabRight));
+		items.push(item(Command::CloseTab));
+	}
+	open_at(app, x, y, items);
+}
+
+/// Opens the rename field under the tab switcher, holding the tab's name.
+pub fn rename(app: &mut Tern) {
+	close(app);
+	let Some(tab) = app.session.tab() else {
+		return;
+	};
+	let current = tab.name.clone().unwrap_or_else(|| app.session.tab_title(tab));
+	let body = app.ui.body();
+	let ui = &mut app.ui;
+	let r = ui!(ui, body =>
+		<div class="pop tn-rename" role="dialog" aria-label="Rename tab">
+			<div class="tn-rename-t">"Rename tab"</div>
+			<input ref=input class="tn-rename-in" spellcheck="false" autocomplete="off" on:keydown={rename_key}/>
+			<div class="tn-rename-s"><span>"↵ save"</span><span>"esc cancel"</span><span>"empty follows the pane"</span></div>
+		</div>
+	);
+	ui.set_input_value(r.input, &current);
+	let anchor = topbar::anchor(app);
+	let anchor = app.ui.rect(anchor);
+	place(app, r.root, anchor.x, anchor.y + anchor.h + 6.0);
+	app.ui.focus(r.input);
+	app.menus.rename = Some((r.root, r.input));
+}
+
+/// The rename field's keys: Enter saves, Esc cancels.
+fn rename_key(app: &mut Tern, ev: &mut Event) {
+	let Some((_, input)) = app.menus.rename else {
+		return;
+	};
+	match ev.key {
+		Some(Key::Enter) => {
+			let name = app.ui.input_value(input).to_owned();
+			app.session.rename_tab(Some(&name));
+		},
+		Some(Key::Escape) => {},
+		_ => return,
+	}
+	ev.prevent();
+	ev.stop();
+	close(app);
+	app.render();
+}

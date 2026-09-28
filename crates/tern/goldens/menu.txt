@@ -1,0 +1,5 @@
+# The pane menu over a split tab.
+ready
+split right
+context pane
+shot menu

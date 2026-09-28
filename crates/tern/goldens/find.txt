@@ -1,0 +1,5 @@
+# Find in scrollback: every match marked, the count in the bar.
+ready
+run "git log --oneline -40"
+find "fix"
+shot find

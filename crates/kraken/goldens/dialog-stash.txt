@@ -1,0 +1,3 @@
+# Kraken staged at the `dialog-stash` view.
+view dialog-stash
+shot dialog-stash

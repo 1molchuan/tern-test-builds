@@ -24,15 +24,16 @@ mod keys;
 pub mod menus;
 pub mod notes;
 pub mod palette;
+pub mod pathpick;
 pub mod prefs;
 pub mod refdrag;
 pub mod shell;
-pub mod shot;
 pub mod sidebar;
 pub mod terminal;
 pub mod topbar;
 pub mod welcome;
 pub mod window;
+pub mod world;
 
 use stencil_kit::Theme;
 use stencil_ui::{HasUi, NodeId, Ui};
@@ -45,6 +46,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("graph.css", include_str!("../../styles/graph.css")),
 	("inspector.css", include_str!("../../styles/inspector.css")),
 	("diff.css", include_str!("../../styles/diff.css")),
+	stencil_termview::SHEET,
 	("terminal.css", include_str!("../../styles/terminal.css")),
 	("overlays.css", include_str!("../../styles/overlays.css")),
 	("palette.css", include_str!("../../styles/palette.css")),
@@ -62,10 +64,8 @@ const SHEET_LINE: u32 = 10_000;
 pub struct Regions {
 	/// `#topbar`.
 	pub topbar:    NodeId,
-	/// `#sidebar`.
+	/// `#sidebar`: the navigator's host.
 	pub sidebar:   NodeId,
-	/// `#rail`, the collapsed sidebar.
-	pub rail:      NodeId,
 	/// `#panel`.
 	pub panel:     NodeId,
 	/// `.k-center`: the graph column (graph, diff surface, terminal).
@@ -97,7 +97,7 @@ pub struct Kraken {
 	pub regions:   Regions,
 	/// Topbar refs.
 	pub topbar:    topbar::Topbar,
-	/// Sidebar refs and tree state.
+	/// The sidebar navigator and its list state.
 	pub sidebar:   sidebar::Sidebar,
 	/// The commit graph.
 	pub graph:     graph::Graph,
@@ -119,6 +119,8 @@ pub struct Kraken {
 	pub menus:     menus::Menus,
 	/// The bell list and toasts.
 	pub notes:     notes::NotesView,
+	/// Shell calls to the system (open, reveal).
+	pub system:    stencil_window::System,
 	/// Avatar images.
 	pub avatars:   avatar::Avatars,
 	/// A panel grip being dragged.
@@ -131,6 +133,8 @@ pub struct Kraken {
 	pub quit:      bool,
 	/// The window has key focus.
 	pub focused:   bool,
+	/// Progress of the `view` world command being staged.
+	pub stage:     world::Stage,
 }
 
 impl Kraken {
@@ -162,12 +166,14 @@ impl Kraken {
 			dialog: dialog::Dialog::default(),
 			menus: menus::Menus::default(),
 			notes: notes::NotesView::default(),
+			system: stencil_window::System::default(),
 			avatars,
 			grip: None,
 			drag: None,
 			dragged: false,
 			quit: false,
 			focused: true,
+			stage: world::Stage::default(),
 		};
 		shell::mount(&mut app);
 		app.apply_theme();
@@ -200,6 +206,7 @@ impl Kraken {
 		if changed || avatars {
 			self.render();
 		}
+		diff::poll(self);
 	}
 
 	/// The theme the preferences and the system appearance select.

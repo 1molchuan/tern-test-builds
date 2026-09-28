@@ -1,0 +1,3 @@
+# Kraken staged at the `prefs-notifications` view.
+view prefs-notifications
+shot prefs-notifications

@@ -389,7 +389,7 @@ pub fn file(app: &mut Kraken, path: &str, scope: FileScope, x: f32, y: f32) {
 	items.push(item("File history", Icon::History, {
 		let p = p.clone();
 		move |app| {
-			let request = stencil_git::model::DiffRequest { path: p.clone(), old_path: None, scope: Scope::Unstaged };
+			let request = stencil_git::model::DiffRequest { path: p.clone(), old_path: None, scope: Scope::Unstaged, whitespace: Default::default() };
 			app.session.with_repo(|repo, _| repo.open_file(request, crate::session::repo::OpenMode::History));
 			app.render();
 		}
@@ -586,39 +586,18 @@ pub fn external_terminal(app: &mut Kraken) {
 	spawn_line(app, &line, &target, "terminal");
 }
 
-/// Opens `path` with the system's default application.
+/// Opens `path` with the system's default application (a failure becomes an
+/// error note).
 pub fn open_default(app: &mut Kraken, path: &str) {
-	let Some(target) = absolute(app, Some(path)) else {
-		return;
-	};
-	let result = if cfg!(target_os = "macos") {
-		Command::new("open").arg(&target).spawn()
-	} else if cfg!(windows) {
-		Command::new("cmd").args(["/c", "start", ""]).arg(&target).spawn()
-	} else {
-		Command::new("xdg-open").arg(&target).spawn()
-	};
-	if let Err(error) = result {
-		app.session.notes.push(Level::Error, "Could not open the file", error.to_string());
-		app.render();
+	if let Some(target) = absolute(app, Some(path)) {
+		app.system.open_path(target);
 	}
 }
 
-/// Shows `path` in Finder / Explorer.
+/// Shows `path` in Finder / Explorer (a failure becomes an error note).
 pub fn reveal_file(app: &mut Kraken, path: &str) {
-	let Some(target) = absolute(app, Some(path)) else {
-		return;
-	};
-	let result = if cfg!(target_os = "macos") {
-		Command::new("open").arg("-R").arg(&target).spawn()
-	} else if cfg!(windows) {
-		Command::new("explorer").arg(format!("/select,{}", target.display())).spawn()
-	} else {
-		Command::new("xdg-open").arg(target.parent().unwrap_or(&target)).spawn()
-	};
-	if let Err(error) = result {
-		app.session.notes.push(Level::Error, "Could not reveal the file", error.to_string());
-		app.render();
+	if let Some(target) = absolute(app, Some(path)) {
+		app.system.reveal_path(target);
 	}
 }
 

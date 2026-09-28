@@ -1,0 +1,3 @@
+# Kraken staged at the `palette-editor` view.
+view palette-editor
+shot palette-editor
