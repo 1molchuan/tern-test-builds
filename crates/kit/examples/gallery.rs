@@ -302,7 +302,7 @@ fn shoot(
 	path: &Path,
 ) {
 	theme.apply(&mut app.ui);
-	while stencil_kit::highlight::settle() {
+	if stencil_kit::highlight::settle() {
 		app.ui.update(now);
 		stencil_ui::run_callbacks(app);
 	}

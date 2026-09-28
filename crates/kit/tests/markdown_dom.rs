@@ -477,11 +477,11 @@ fn code_blocks_highlight_in_the_background() {
 			.iter()
 			.all(|&(_, l)| elements(&app.ui, l).is_empty())
 	);
-	while stencil_kit::highlight::settle() {
-		let now = app.ui.now;
-		app.ui.update(now);
-		stencil_ui::run_callbacks(&mut app);
-	}
+	assert!(stencil_kit::highlight::settle(), "fills wait to apply");
+	let now = app.ui.now;
+	app.ui.update(now);
+	stencil_ui::run_callbacks(&mut app);
+	assert!(!stencil_kit::highlight::settle(), "one callback run applies every fill");
 	let ui = &app.ui;
 	assert_eq!(ui.text_content(ts), "/* one\ntwo */\nconst x = 1;");
 	let [one, two, three] = lines(ui, ts)[..] else {

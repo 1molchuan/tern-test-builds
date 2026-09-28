@@ -1,9 +1,9 @@
 //! Highlighting code already shown in DOM elements, in the background.
 //!
 //! [`fill`] starts a [`super::Job`] over the lines and polls it from a
-//! zero-delay timer (one poll per frame while it runs): each line whose spans
-//! landed has its element's text swapped for plain and `span.tk-*` runs.
-//! [`settle`] lets offscreen captures wait for every fill to apply.
+//! zero-delay document timer (once per frame) while it runs: each line whose
+//! spans landed has its element's text swapped for plain and `span.tk-*`
+//! runs. [`settle`] lets offscreen captures wait for every fill to apply.
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::{cell::Cell, sync::Arc};
@@ -18,7 +18,8 @@ use super::{Job, Spans, job};
 
 #[cfg(not(target_arch = "wasm32"))]
 thread_local! {
-	/// Fills of this thread whose spans are not all applied yet.
+	/// Live [`Fill`]s of this thread (dropped with their timer when done or
+	/// when their document goes away).
 	static UNAPPLIED: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -45,8 +46,7 @@ pub fn fill<A: HasUi>(ui: &mut Ui<A>, grammar: Grammar, lines: Vec<(NodeId, Stri
 	let lines: Arc<[String]> = Arc::from(texts);
 	let job = Job::start(grammar, || {});
 	job.push(0, Arc::clone(&lines));
-	UNAPPLIED.with(|n| n.set(n.get() + 1));
-	schedule(ui, Fill { job, targets, lines, next: 0 });
+	schedule(ui, Fill::new(job, targets, lines));
 }
 
 /// Leaves `lines` plain: wasm32 has no highlighter.
@@ -56,9 +56,10 @@ pub fn fill<A: HasUi>(_ui: &mut Ui<A>, _grammar: Grammar, _lines: Vec<(NodeId, S
 /// Blocks until this thread's highlight jobs are done; returns whether
 /// [`fill`]s still wait to apply their spans.
 ///
-/// The host then runs the document's due callbacks (which apply them) and
-/// asks again; offscreen captures loop on this so highlighted code is in
-/// the frame.
+/// A fill applies everything at its first poll after its job is done, and
+/// its poll is due at once: an offscreen capture calls this, then (when it
+/// returns `true`) runs its document's due callbacks once, so highlighted
+/// code is in the frame.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn settle() -> bool {
 	job::wait_all();
@@ -71,7 +72,7 @@ pub const fn settle() -> bool {
 	false
 }
 
-/// A running [`fill`].
+/// A running [`fill`], counted in [`UNAPPLIED`] while it lives.
 #[cfg(not(target_arch = "wasm32"))]
 struct Fill {
 	/// The highlighting job (stream 0 holds [`Self::lines`]).
@@ -82,6 +83,22 @@ struct Fill {
 	lines:   Arc<[String]>,
 	/// The first line whose spans are not applied yet.
 	next:    usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Fill {
+	/// A fill of `targets` with `lines`, highlighted by `job`.
+	fn new(job: Job, targets: Vec<NodeId>, lines: Arc<[String]>) -> Self {
+		UNAPPLIED.with(|n| n.set(n.get() + 1));
+		Self { job, targets, lines, next: 0 }
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Fill {
+	fn drop(&mut self) {
+		UNAPPLIED.with(|n| n.set(n.get().saturating_sub(1)));
+	}
 }
 
 /// Polls `fill` on the next callback run.
@@ -104,8 +121,6 @@ fn step<A: HasUi>(ui: &mut Ui<A>, mut fill: Fill) {
 	let rest = &fill.targets[fill.next..];
 	if pending && rest.iter().any(|&node| ui.contains(node)) {
 		schedule(ui, fill);
-	} else {
-		UNAPPLIED.with(|n| n.set(n.get().saturating_sub(1)));
 	}
 }
 

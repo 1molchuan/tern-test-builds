@@ -569,7 +569,7 @@ pub fn drop_ref(app: &mut Kraken, source: &RefTarget, target: &RefTarget, x: f32
 			MenuItem::new(format!("Rebase {s} onto {t}"))
 				.lead(Icon::Rebase)
 				.on_click(move |app: &mut Kraken| {
-					run(app, Op::RebaseOnto { source: s.clone(), target: t.clone() })
+					run(app, Op::RebaseOnto { source: s.clone(), target: t.clone() });
 				}),
 		);
 	}
@@ -608,7 +608,7 @@ pub fn rows(app: &mut Kraken, x: f32, y: f32) {
 			items.push(apply_item(format!("Discard {lines}…"), Icon::Revert, RowAction::Discard));
 		},
 		Scope::Staged => {
-			items.push(apply_item(format!("Unstage {lines}"), Icon::Minus, RowAction::Unstage))
+			items.push(apply_item(format!("Unstage {lines}"), Icon::Minus, RowAction::Unstage));
 		},
 		_ => {},
 	}

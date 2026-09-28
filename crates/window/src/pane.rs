@@ -116,7 +116,7 @@ pub fn capture(
 	transparent: bool,
 ) -> gfx::Image {
 	let clear = clear_color(pane.background(), transparent);
-	while stencil_kit::highlight::settle() {
+	if stencil_kit::highlight::settle() {
 		let now = pane.doc().now;
 		pane.update(now);
 	}
