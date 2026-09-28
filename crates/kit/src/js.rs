@@ -25,7 +25,7 @@ pub const fn clamp(v: f64, a: f64, b: f64) -> f64 {
 
 /// `Number.prototype.toFixed` for non-negative `x`: exact ties round away
 /// from zero like JS (Rust rounds them to even). Chrome text formatting
-/// (status chip, run card) uses it.
+/// (status bar, transcript timers) uses it.
 pub fn to_fixed(x: f64, digits: usize) -> String {
 	let exact = format!("{x:.60}");
 	let tie = exact.split_once('.').is_some_and(|(_, f)| {

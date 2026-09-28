@@ -7,8 +7,9 @@ use stencil_ui::{Child, EventKind, Handle, HasUi, IntoChild, NodeId, Tag, Ui};
 /// Menu callback.
 type Callback<A> = Rc<dyn Fn(&mut A)>;
 
-/// One row of a [`Menu`]: `<button class="mi">[lead]Label<span
-/// class="sub">…</span></button>`, or a separator (`<div class="sep">`).
+/// One row of a [`Menu`]: `<button class="mi" role="menuitem">[lead]Label<span
+/// class="sub">…</span></button>` (the lead `aria-hidden`), or a separator
+/// (`<div class="sep" role="separator">`).
 pub struct MenuItem<A: 'static> {
 	/// Leading visual (icon or avatar).
 	pub lead:     Option<Child<A>>,
@@ -62,7 +63,8 @@ impl<A: 'static> MenuItem<A> {
 	}
 }
 
-/// A popover menu, opened at a viewport point under `<body>`.
+/// A popover menu (`<div class="pop" role="menu">`), opened at a viewport
+/// point under `<body>`.
 pub struct Menu<A: 'static> {
 	/// Rows in order.
 	items:    Vec<MenuItem<A>>,
@@ -124,19 +126,30 @@ impl<A: HasUi> Menu<A> {
 	pub fn open(self, ui: &mut Ui<A>, x: f32, y: f32) -> MenuHandle {
 		let root = ui.create(Tag::Div);
 		ui.add_class(root, "pop");
+		ui.set_attr(root, "role", "menu");
 		ui.set_style_prop(root, "left", &format!("{x}px"));
 		ui.set_style_prop(root, "top", &format!("{y}px"));
 		for item in self.items {
 			if item.separator {
 				let sep = ui.create(Tag::Div);
 				ui.add_class(sep, "sep");
+				ui.set_attr(sep, "role", "separator");
 				ui.append(root, sep);
 				continue;
 			}
 			let row = ui.create(Tag::Button);
 			ui.add_class(row, "mi");
+			ui.set_attr(row, "role", "menuitem");
 			if let Some(lead) = item.lead {
 				lead.mount_child(ui, row);
+				// The lead is a visual (icon, avatar) beside the label, which
+				// names the item.
+				let lead: Vec<NodeId> = ui.children(row).to_vec();
+				for n in lead {
+					if !ui.node(n).is_text() {
+						ui.set_attr(n, "aria-hidden", "true");
+					}
+				}
 			}
 			ui.append_text(row, &item.label);
 			if let Some(sub) = item.sub {

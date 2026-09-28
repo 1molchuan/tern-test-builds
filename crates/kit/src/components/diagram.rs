@@ -47,13 +47,16 @@ pub enum DiagramFit {
 	Auto,
 }
 
-/// A mermaid diagram: `<div class="mmd"><svg></svg></div>`.
+/// A mermaid diagram: `<div class="mmd"><svg></svg></div>`; with a
+/// [`DiagramView::label`] the host is `role="img"` with that `aria-label`.
 #[derive(Clone, Debug, Default)]
 pub struct DiagramView {
 	/// Mermaid source.
 	source: String,
 	/// Placement inside the box.
 	fit:    DiagramFit,
+	/// Accessible name; the host becomes an image with it.
+	label:  Option<String>,
 }
 
 impl DiagramView {
@@ -71,12 +74,25 @@ impl DiagramView {
 		self
 	}
 
+	/// Names the diagram (its caption or title): the host becomes
+	/// `role="img"` with this `aria-label`, the painted diagram having no text
+	/// of its own. Unnamed diagrams stay plain containers.
+	#[must_use]
+	pub fn label(mut self, label: impl Into<String>) -> Self {
+		self.label = Some(label.into());
+		self
+	}
+
 	/// Renders into an existing `host` like the page's `Mmd.mount(host, src)`:
 	/// adds class `mmd` and fills it with the diagram's `<svg>` (or a
 	/// `pre.mmd-fallback` with the source when mermaid rejects it, host
 	/// `.failed`).
 	pub fn attach<A: 'static>(self, ui: &mut Ui<A>, host: NodeId) -> DiagramHandle {
 		ui.add_class(host, "mmd");
+		if let Some(label) = self.label {
+			ui.set_attr(host, "role", "img");
+			ui.set_attr(host, "aria-label", label);
+		}
 		let mut handle = DiagramHandle { root: host, svg: host, fit: self.fit };
 		handle.set_source(ui, &self.source);
 		handle

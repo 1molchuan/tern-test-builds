@@ -2,8 +2,9 @@
 //! every oracle fixture (`crates/markdown/tests/fixtures`), the mounted `.md`
 //! subtree equals the fixture's `html` parsed as a tree (tags, class sets,
 //! attributes, inline styles, text), ignoring the `\n` text between blocks,
-//! icon SVG internals and the diagram content of `.mmd` hosts (the page fills
-//! those asynchronously).
+//! icon SVG internals, the diagram content of `.mmd` hosts (the page fills
+//! those asynchronously) and accessibility attributes (`role`, `aria-*`: kit's
+//! own semantics on top of the page's markup).
 
 use std::{fmt::Write as _, fs, path::PathBuf};
 
@@ -40,9 +41,10 @@ enum N {
 }
 
 impl N {
-	/// Builds an element, applying the comparison rules: `svg` keeps only its
-	/// classes, `.mmd` hosts lose their content, adjacent texts merge, and
-	/// whitespace-only texts containing a newline outside `pre` go.
+	/// Builds an element, applying the comparison rules: `role` / `aria-*`
+	/// attributes go, `svg` keeps only its classes, `.mmd` hosts lose their
+	/// content, adjacent texts merge, and whitespace-only texts containing a
+	/// newline outside `pre` go.
 	fn element(
 		tag: String,
 		mut classes: Vec<String>,
@@ -52,6 +54,7 @@ impl N {
 		in_pre: bool,
 	) -> Self {
 		classes.sort();
+		attrs.retain(|(name, _)| name != "role" && !name.starts_with("aria-"));
 		attrs.sort();
 		let opaque = tag == "svg" || classes.iter().any(|c| c == "mmd");
 		if opaque {

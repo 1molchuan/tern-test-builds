@@ -14,6 +14,8 @@ type OnAction<A> = Rc<dyn Fn(&mut A)>;
 /// A collapsible sidebar group: head (label, chevron, count, optional action)
 /// over `div.nav-items > div` (L3565-3578). The page CSS animates collapse via
 /// `grid-template-rows` 0fr/1fr.
+///
+/// The head's `aria-expanded` follows the collapse.
 pub struct NavGroup<A: 'static> {
 	/// Group key: the root gets class `g-<key>`.
 	key:       String,
@@ -85,7 +87,7 @@ impl NavGroupHandle {
 
 	/// Collapses or expands the group.
 	pub fn set_collapsed<A: 'static>(self, ui: &mut Ui<A>, collapsed: bool) {
-		ui.toggle_class(self.root, "collapsed", collapsed);
+		set_collapsed(ui, self.root, self.head, collapsed);
 	}
 
 	/// Whether the group is collapsed.
@@ -117,9 +119,10 @@ impl<A: HasUi> Component<A> for NavGroup<A> {
 				<div class="nav-items"><div ref=items></div></div>
 			</div>
 		);
-		let chev = Component::mount(Icon::Chev, ui, r.head);
-		ui.add_class(chev.root, "chev");
-		ui.insert_before(r.head, chev.root, Some(r.count));
+		let chev = super::decorative_icon(ui, Icon::Chev, r.head);
+		ui.add_class(chev, "chev");
+		ui.insert_before(r.head, chev, Some(r.count));
+		ui.set_attr(r.head, "aria-expanded", "true");
 		if !self.key.is_empty() {
 			ui.add_class(r.root, &format!("g-{}", self.key));
 		}
@@ -132,22 +135,30 @@ impl<A: HasUi> Component<A> for NavGroup<A> {
 						if let Some(f) = &on_action {
 							f(app);
 						}
-					}}>{icon}</span>
+					}}></span>
 			);
-			let _ = act;
+			super::decorative_icon(ui, icon, act.root);
 		}
-		let root = r.root;
+		let (root, head) = (r.root, r.head);
 		ui.on(r.head, stencil_ui::EventKind::Click, move |app: &mut A, _| {
 			let ui = app.ui();
-			let on = !ui.has_class(root, "collapsed");
-			ui.toggle_class(root, "collapsed", on);
+			let collapsed = !ui.has_class(root, "collapsed");
+			set_collapsed(ui, root, head, collapsed);
 		});
 		NavGroupHandle { root: r.root, head: r.head, items: r.items, count: r.count }
 	}
 }
 
-/// A sidebar row: `<button class="nav-row" data-id><svg class="ico"/><span
-/// class="lbl"/><span class="meta"/></button>` (L3587-3593).
+/// Collapses or expands the group `root`: `.collapsed` on it, `aria-expanded`
+/// on its `head`.
+fn set_collapsed<A: 'static>(ui: &mut Ui<A>, root: NodeId, head: NodeId, collapsed: bool) {
+	ui.toggle_class(root, "collapsed", collapsed);
+	ui.set_attr(head, "aria-expanded", if collapsed { "false" } else { "true" });
+}
+
+/// A sidebar row: `<button class="nav-row" data-id><svg class="ico"
+/// aria-hidden="true"/><span class="lbl"/><span class="meta"/></button>`
+/// (L3587-3593); the active row (`.on`) is `aria-current="page"`.
 pub struct NavRow<A: 'static> {
 	/// `data-id` (empty: none).
 	id:    String,
@@ -207,9 +218,14 @@ pub struct NavRowHandle {
 }
 
 impl NavRowHandle {
-	/// Marks the row active (`.on`).
+	/// Marks the row active (`.on`, `aria-current="page"`).
 	pub fn set_on<A: 'static>(self, ui: &mut Ui<A>, on: bool) {
 		ui.toggle_class(self.root, "on", on);
+		if on {
+			ui.set_attr(self.root, "aria-current", "page");
+		} else {
+			ui.remove_attr(self.root, "aria-current");
+		}
 	}
 
 	/// Replaces the label.
@@ -260,11 +276,14 @@ impl<A: 'static> Component<A> for NavRow<A> {
 	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> NavRowHandle {
 		let r = ui!(ui, parent =>
 			<button class="nav-row">
-				{self.icon}
 				<span ref=label class="lbl">{self.label}</span>
 				<span ref=meta class="meta">{self.meta}</span>
 			</button>
 		);
+		if let Some(icon) = self.icon {
+			let svg = super::decorative_icon(ui, icon, r.root);
+			ui.insert_before(r.root, svg, Some(r.label));
+		}
 		if !self.id.is_empty() {
 			ui.set_attr(r.root, "data-id", self.id);
 		}

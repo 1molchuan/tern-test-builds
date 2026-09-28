@@ -23,9 +23,22 @@ impl DotState {
 			Self::Done => Some("done"),
 		}
 	}
+
+	/// The accessible name of an untitled dot.
+	const fn name(self) -> &'static str {
+		match self {
+			Self::Idle => "Idle",
+			Self::Live => "Live",
+			Self::Done => "Done",
+		}
+	}
 }
 
-/// `<i class="sdot [live|done]" [title]></i>` (index.html L3610, L3656).
+/// `<i class="sdot [live|done]" role="img" aria-label="…" [title]></i>`
+/// (index.html L3610, L3656).
+///
+/// The dot shows its state by color alone, so it is an image named by its
+/// title, else its state (`Idle`, `Live`, `Done`).
 #[derive(Clone, Debug, Default)]
 pub struct StatusDot {
 	/// The dot state.
@@ -63,10 +76,13 @@ pub struct StatusDotHandle {
 }
 
 impl StatusDotHandle {
-	/// Switches the state classes.
+	/// Switches the state classes (and the name of an untitled dot).
 	pub fn set_state<A: 'static>(self, ui: &mut Ui<A>, state: DotState) {
 		ui.toggle_class(self.root, "live", state == DotState::Live);
 		ui.toggle_class(self.root, "done", state == DotState::Done);
+		if ui.attr(self.root, "title").is_none() {
+			ui.set_attr(self.root, "aria-label", state.name());
+		}
 	}
 }
 
@@ -85,8 +101,13 @@ impl<A: 'static> Component<A> for StatusDot {
 		if let Some(class) = self.state.class() {
 			ui.add_class(root, class);
 		}
-		if let Some(title) = self.title {
-			ui.set_attr(root, "title", title);
+		ui.set_attr(root, "role", "img");
+		match self.title {
+			Some(title) => {
+				ui.set_attr(root, "aria-label", title.clone());
+				ui.set_attr(root, "title", title);
+			},
+			None => ui.set_attr(root, "aria-label", self.state.name()),
 		}
 		ui.append(parent, root);
 		StatusDotHandle { root }

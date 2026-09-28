@@ -1,0 +1,6 @@
+/* @kit L760: toast levels (ToastLevel), kit-only, after the page's sections */
+.toast.info .ico{color:var(--accent)}
+.toast.err .ico{color:var(--bad)}
+.toast.err{box-shadow:0 0 0 1px rgba(229,72,77,.35),0 18px 40px -14px rgba(0,0,0,.3)}
+[data-theme=dark] .toast.err{box-shadow:0 0 0 1px rgba(255,97,102,.4),0 18px 40px -14px rgba(0,0,0,.6)}
+.toast .mono{max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

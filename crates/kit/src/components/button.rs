@@ -3,8 +3,12 @@
 use stencil_icons::Icon;
 use stencil_ui::{Component, Handle, NodeId, Tag, Ui};
 
-/// A text button: `<button class="btn [sm] [quiet] [accent]
-/// [on]">[icon]label</button>`.
+/// A text button: `<button class="btn [sm] [quiet] [accent] [on]"
+/// [aria-pressed]>[icon]label</button>`.
+///
+/// The leading icon is `aria-hidden`; a button without label text is named by
+/// its title (`aria-label`). Setting [`Button::on`] makes it a toggle button
+/// (`aria-pressed`).
 #[derive(Clone, Debug, Default)]
 pub struct Button {
 	/// Label text.
@@ -17,8 +21,8 @@ pub struct Button {
 	quiet:  bool,
 	/// Accent variant.
 	accent: bool,
-	/// Pressed state.
-	on:     bool,
+	/// Pressed state; `Some` for toggle buttons.
+	on:     Option<bool>,
 	/// Tooltip.
 	title:  Option<String>,
 }
@@ -59,10 +63,10 @@ impl Button {
 		self
 	}
 
-	/// Pressed state (`.on`).
+	/// Pressed state (`.on`, `aria-pressed`): makes this a toggle button.
 	#[must_use]
 	pub const fn on(mut self, on: bool) -> Self {
-		self.on = on;
+		self.on = Some(on);
 		self
 	}
 
@@ -102,18 +106,25 @@ impl<A: 'static> Component<A> for Button {
 	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> ButtonHandle {
 		let root = ui.create(Tag::Button);
 		ui.add_class(root, "btn");
+		let pressed = self.on.unwrap_or(false);
 		for (on, class) in
-			[(self.sm, "sm"), (self.quiet, "quiet"), (self.accent, "accent"), (self.on, "on")]
+			[(self.sm, "sm"), (self.quiet, "quiet"), (self.accent, "accent"), (pressed, "on")]
 		{
 			if on {
 				ui.add_class(root, class);
 			}
 		}
+		if let Some(on) = self.on {
+			ui.set_attr(root, "aria-pressed", if on { "true" } else { "false" });
+		}
 		if let Some(title) = self.title {
+			if self.label.is_empty() {
+				ui.set_attr(root, "aria-label", title.clone());
+			}
 			ui.set_attr(root, "title", title);
 		}
 		if let Some(icon) = self.icon {
-			Component::<A>::mount(icon, ui, root);
+			super::decorative_icon(ui, icon, root);
 		}
 		let label = ui.append_text(root, &self.label);
 		ui.append(parent, root);
@@ -122,7 +133,8 @@ impl<A: 'static> Component<A> for Button {
 }
 
 /// An icon-only button: `<button class="icon-btn" aria-label="…" title="…"><svg
-/// class="ico">…</svg></button>`.
+/// class="ico" aria-hidden="true">…</svg></button>`. Its accessible name is the
+/// label, else the title.
 #[derive(Clone, Debug, Default)]
 pub struct IconButton {
 	/// The icon.
@@ -162,13 +174,13 @@ impl<A: 'static> Component<A> for IconButton {
 	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> NodeId {
 		let root = ui.create(Tag::Button);
 		ui.add_class(root, "icon-btn");
-		if let Some(label) = self.label {
+		if let Some(label) = self.label.or_else(|| self.title.clone()) {
 			ui.set_attr(root, "aria-label", label);
 		}
 		if let Some(title) = self.title {
 			ui.set_attr(root, "title", title);
 		}
-		Component::<A>::mount(self.icon, ui, root);
+		super::decorative_icon(ui, self.icon, root);
 		ui.append(parent, root);
 		root
 	}

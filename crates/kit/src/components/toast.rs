@@ -1,21 +1,48 @@
-//! Transient confirmation toast (`.toast`).
+//! Transient toasts (`.toast`): a check for successes, and info and error
+//! toasts that stay longer with their own icon and tint.
 
 use stencil_icons::Icon;
 use stencil_ui::{
-	Component, HasUi, NodeId, Tag, Ui,
+	HasUi, NodeId, Tag, Ui,
 	anim::{Fill, KeyframeSpec, Timing},
 	css::Property,
 };
 
-/// How long a toast stays before fading, in ms (the page's `setTimeout`).
+/// How long a success toast stays before fading, in ms (the page's
+/// `setTimeout`).
 const TOAST_MS: f64 = 2200.0;
+/// How long an info or error toast stays, in ms.
+const LONG_TOAST_MS: f64 = 5200.0;
 /// Fade-out duration in ms.
 const FADE_MS: f64 = 260.0;
+/// Longest sub-line kept (chars); the first line of a multi-line detail.
+const SUB_MAX: usize = 120;
 
-/// Shows `<div class="toast"><svg class="ico">check</svg><span>text</span><span
-/// class="mono">sub</span></div>` under `<body>`, replacing any previous toast;
-/// it fades after 2.2 s and is then removed.
+/// What a toast reports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToastLevel {
+	/// Something happened as asked (check icon, 2.2 s).
+	#[default]
+	Success,
+	/// Worth knowing (`.toast.info`, info icon, 5.2 s).
+	Info,
+	/// Something failed (`.toast.err`, warn icon, `--bad` ring, 5.2 s).
+	Error,
+}
+
+/// Shows a success toast: [`toast_level`] with [`ToastLevel::Success`].
 pub fn toast<A: HasUi>(ui: &mut Ui<A>, text: &str, sub: &str) {
+	toast_level(ui, ToastLevel::Success, text, sub);
+}
+
+/// Shows a toast under `<body>`, replacing any previous one.
+///
+/// DOM: `<div class="toast [info|err]" role="status|alert" aria-live="polite|
+/// assertive"><svg class="ico" aria-hidden="true"/><span>text</span>
+/// <span class="mono">sub</span></div>`; `sub` keeps its first line (at most
+/// 120 characters). Errors are alerts, the others polite status messages. It
+/// fades after 2.2 s (successes) or 5.2 s and is then removed.
+pub fn toast_level<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub: &str) {
 	let body = ui.body();
 	let old: Vec<NodeId> = ui
 		.children(body)
@@ -26,18 +53,33 @@ pub fn toast<A: HasUi>(ui: &mut Ui<A>, text: &str, sub: &str) {
 	for n in old {
 		ui.remove(n);
 	}
+	let (icon, class, stay) = match level {
+		ToastLevel::Success => (Icon::Check, None, TOAST_MS),
+		ToastLevel::Info => (Icon::Info, Some("info"), LONG_TOAST_MS),
+		ToastLevel::Error => (Icon::Warn, Some("err"), LONG_TOAST_MS),
+	};
+	let (role, live) = match level {
+		ToastLevel::Success | ToastLevel::Info => ("status", "polite"),
+		ToastLevel::Error => ("alert", "assertive"),
+	};
 	let root = ui.create(Tag::Div);
 	ui.add_class(root, "toast");
-	Component::<A>::mount(Icon::Check, ui, root);
+	if let Some(class) = class {
+		ui.add_class(root, class);
+	}
+	ui.set_attr(root, "role", role);
+	ui.set_attr(root, "aria-live", live);
+	super::decorative_icon(ui, icon, root);
 	let main = ui.create(Tag::Span);
 	ui.append_text(main, text);
 	ui.append(root, main);
 	let mono = ui.create(Tag::Span);
 	ui.add_class(mono, "mono");
-	ui.append_text(mono, sub);
+	let sub: String = sub.lines().next().unwrap_or_default().chars().take(SUB_MAX).collect();
+	ui.append_text(mono, &sub);
 	ui.append(root, mono);
 	ui.append(body, root);
-	ui.after(TOAST_MS, move |app: &mut A| {
+	ui.after(stay, move |app: &mut A| {
 		let ui = app.ui();
 		if !ui.contains(root) {
 			return;

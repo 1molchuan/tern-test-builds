@@ -1,22 +1,34 @@
-//! Headless gallery of the content views: the seeded `auth-architecture` doc
-//! in the page's doc view wrapper (`article.doc > h1.doc-title + div.md`) and
-//! the request-flow diagram in a tile-preview-sized `.tl-prev`, rendered in
-//! the light theme and then, on the same document, the dark theme (diagrams
-//! re-render on the theme switch).
+//! Headless gallery of kit's views, each rendered in the light theme and then,
+//! on the same document, the dark theme (diagrams re-render on the switch).
 //!
-//! `cargo run -p stencil-kit --example gallery` →
-//! `target/kit-gallery-light.png` and `target/kit-gallery-dark.png`.
+//! - Content: the seeded `auth-architecture` doc in the page's doc view wrapper
+//!   (`article.doc > h1.doc-title + div.md`) and the request-flow diagram in a
+//!   tile-preview-sized `.tl-prev` → `target/kit-gallery-light.png` and
+//!   `target/kit-gallery-dark.png`.
+//! - Sidebar shapes ([`SHAPES`]): one app window per shape (topbar, sidebar,
+//!   panel), open and collapsed → `target/kit-gallery-shape-<name>-<theme>.png`.
+//!
+//! `cargo run -p stencil-kit --example gallery`.
 
-use std::{fs, path::PathBuf};
+use std::{
+	fs,
+	path::{Path, PathBuf},
+};
 
-use stencil_kit::{DiagramFit, DiagramView, MarkdownView, Theme, assets};
-use stencil_ui::{Component, HasUi, Tag, Ui, gfx};
+use stencil_icons::Icon;
+use stencil_kit::{
+	Badge, DiagramFit, DiagramView, MarkdownView, NavGroup, NavKind, NavRow, NavToggle, Navigator,
+	Theme, ToggleMark, Tree, TreeItem, TreePane, assets,
+};
+use stencil_ui::{Component, HasUi, NodeId, Tag, Ui, gfx, ui};
 
 /// Viewport width in CSS px (the doc XP's scroll area is 860 wide; the article
 /// is 700).
 const WIDTH: u32 = 760;
 /// Viewport height in CSS px (fits the whole doc).
 const HEIGHT: u32 = 1900;
+/// Sidebar-shape window size in CSS px (a MacBook-sized app window).
+const SHAPE_SIZE: (u32, u32) = (1440, 900);
 /// Device pixels per CSS px.
 const SCALE: f32 = 2.0;
 
@@ -31,6 +43,11 @@ const TILE_PREVIEW_CSS: &str = "
 .tl-prev .mmd svg{width:100%!important;height:100%!important;max-width:none!important}
 ";
 
+/// The app-side shell the shape windows borrow: the panel (an app's
+/// `shell.css`), Kraken's sidebar filter and hairline branch foot, and a
+/// stand-in diff stage.
+const SHAPE_CSS: &str = include_str!("gallery-shapes.css");
+
 /// The gallery app.
 struct App {
 	/// Its UI.
@@ -43,9 +60,53 @@ impl HasUi for App {
 	}
 }
 
+/// A "Sidebar shapes" window: file name part and the builder filling the body
+/// (and setting the root's shell classes).
+type Shape = (&'static str, fn(&mut Ui<App>));
+
+/// Sidebar shapes, one window each: the docked tree, the floating card and the
+/// navigator, open and collapsed.
+const SHAPES: &[Shape] = &[
+	("tree", docked_tree),
+	("tree-collapsed", |ui| {
+		docked_tree(ui);
+		collapse(ui);
+	}),
+	("card", floating_card),
+	("card-collapsed", |ui| {
+		floating_card(ui);
+		collapse(ui);
+	}),
+	("navigator", |ui| navigator(ui, false)),
+	("navigator-collapsed", |ui| navigator(ui, true)),
+];
+
 fn main() {
 	let gpu = gfx::Gpu::new().expect("a GPU");
-	let mut renderer = gfx::Renderer::new(&gpu);
+	let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
+	content(&gpu, &mut gfx::Renderer::new(&gpu), &out);
+	for &(name, build) in SHAPES {
+		// A renderer per document: its glyph atlas is keyed by the document's
+		// glyph source.
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut app = App { ui: Ui::new() };
+		let ui = &mut app.ui;
+		stencil_kit::install(ui);
+		let errors = ui.add_sheet("gallery.css", SHAPE_CSS, 10_000);
+		assert!(errors.is_empty(), "{errors:?}");
+		#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
+		ui.set_viewport(SHAPE_SIZE.0 as f32, SHAPE_SIZE.1 as f32, SCALE);
+		build(ui);
+		for (theme, now) in [(Theme::Light, 0.0), (Theme::Dark, 10_000.0)] {
+			let path = out.join(format!("kit-gallery-shape-{name}-{}.png", theme.name()));
+			shoot(&mut app, &gpu, &mut renderer, SHAPE_SIZE, theme, now, &path);
+			println!("{name} {}: {}", theme.name(), path.display());
+		}
+	}
+}
+
+/// The content views: markdown doc and diagram tile previews.
+fn content(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 	let mut app = App { ui: Ui::new() };
 	let ui = &mut app.ui;
 	stencil_kit::install(ui);
@@ -92,31 +153,10 @@ fn main() {
 		Component::mount(DiagramView::default().source(src).fit(DiagramFit::Auto), ui, prev);
 	}
 
-	let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
 	for (theme, now) in [(Theme::Light, 0.0), (Theme::Dark, 10_000.0)] {
-		theme.apply(&mut app.ui);
-		let ui = &mut app.ui;
-		// Let the theme's color transitions (`body{transition:background .4s}`)
-		// finish.
-		ui.update(now);
-		ui.update(now + 2_000.0);
-		ui.scene(&gpu, &mut renderer);
-		while stencil_kit::settle_diagrams() {
-			ui.scene(&gpu, &mut renderer);
-		}
-		let scene = ui.scene(&gpu, &mut renderer).clone();
-		let canvas = stencil_ui::paint::canvas_color(ui);
-		let image = renderer.render_to_image(
-			&gpu,
-			&scene,
-			&mut ui.glyph_source(),
-			WIDTH * 2,
-			HEIGHT * 2,
-			SCALE,
-			canvas,
-		);
 		let path = out.join(format!("kit-gallery-{}.png", theme.name()));
-		image.save_png(&path).expect("write png");
+		shoot(&mut app, gpu, renderer, (WIDTH, HEIGHT), theme, now, &path);
+		let ui = &mut app.ui;
 		let root = ui.rect(md.root);
 		println!(
 			"{}: {} (md {:.1}x{:.1} at {:.1},{:.1})",
@@ -132,4 +172,271 @@ fn main() {
 			println!("  h-{id}: y {:.1}", r.y);
 		}
 	}
+}
+
+/// Applies `theme`, lets its color transitions (`body{transition:background
+/// .4s}`) finish and settles diagrams, then writes the `size` (CSS px) frame
+/// to `path`.
+fn shoot(
+	app: &mut App,
+	gpu: &gfx::Gpu,
+	renderer: &mut gfx::Renderer,
+	size: (u32, u32),
+	theme: Theme,
+	now: f64,
+	path: &Path,
+) {
+	theme.apply(&mut app.ui);
+	let ui = &mut app.ui;
+	ui.update(now);
+	ui.update(now + 2_000.0);
+	ui.scene(gpu, renderer);
+	while stencil_kit::settle_diagrams() {
+		ui.scene(gpu, renderer);
+	}
+	let scene = ui.scene(gpu, renderer).clone();
+	let canvas = stencil_ui::paint::canvas_color(ui);
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "scale 2")]
+	let px = |css: u32| (css as f32 * SCALE) as u32;
+	let image = renderer.render_to_image(
+		gpu,
+		&scene,
+		&mut ui.glyph_source(),
+		px(size.0),
+		px(size.1),
+		SCALE,
+		canvas,
+	);
+	image.save_png(path).expect("write png");
+}
+
+/// The window chrome every shape shares: the topbar (sidebar toggle, app
+/// mark, repo switcher, crumb) and the `#panel`. Returns the panel.
+fn window(ui: &mut Ui<App>) -> NodeId {
+	let body = ui.body();
+	ui!(ui, body =>
+		<div id="topbar">
+			<button class="icon-btn side-t" aria-label="Toggle sidebar"><i:sidebar/></button>
+			<span class="logo"><i:kraken/></span>
+			<span class="slash">"/"</span>
+			<button class="tb-btn"><span class="ws-av">"KS"</span>"kv-scratch"</button>
+			<span class="slash">"/"</span>
+			<div id="crumbs"><span class="seg cur">"NOTES.md"</span></div>
+		</div>
+	);
+	ui!(ui, body => <main id="panel"></main>).root
+}
+
+/// The stand-in work surface inside the panel: a diff of `NOTES.md`.
+fn stage(ui: &mut Ui<App>, panel: NodeId) {
+	let r = ui!(ui, panel =>
+		<div class="g-stage">
+			<div class="g-head"><i:file/>"NOTES.md"<span class="st">"+4 −0"</span></div>
+			<div ref=lines class="g-body"></div>
+		</div>
+	);
+	let lines = [
+		"# Notes",
+		"",
+		"- Sidebar shapes land in the kit: list, navigator, docked tree, floating card.",
+		"- Kraken adopts the navigator; the rail stays for collapse.",
+	];
+	for (i, text) in lines.into_iter().enumerate() {
+		ui!(ui, r.lines =>
+			<div class="g-line add"><span class="gut">{(i + 1).to_string()}</span>{format!("+ {text}")}</div>
+		);
+	}
+}
+
+/// Kraken's hairline branch foot (`main ↑0 ↓0` over `No upstream · 1 commit`).
+fn branch_foot(ui: &mut Ui<App>, parent: NodeId) {
+	ui!(ui, parent =>
+		<div class="g-foot">
+			<div class="r1"><i:branch/>"main"<span class="ab">"↑0 ↓0"</span></div>
+			<div class="r2">"No upstream · 1 commit"</div>
+		</div>
+	);
+}
+
+/// Collapses the sidebar (`html.side-collapsed`).
+fn collapse(ui: &mut Ui<App>) {
+	let root = ui.root();
+	ui.add_class(root, "side-collapsed");
+}
+
+/// Docked tree (`html.side-docked` + [`TreePane`]): a Kraken-like ref tree
+/// flush inside the panel, with a folder, a closed folder, the checked-out
+/// branch, an attention badge and empty kinds.
+fn docked_tree(ui: &mut Ui<App>) {
+	let root = ui.root();
+	ui.add_class(root, "side-docked");
+	let panel = window(ui);
+	let items = vec![
+		TreeItem::new("history", "History")
+			.icon(Icon::History)
+			.meta("1"),
+		TreeItem::new("changes", "Changes")
+			.icon(Icon::Diff)
+			.badge("3"),
+		TreeItem::new("terminal", "Terminal").icon(Icon::Terminal),
+		TreeItem::section("branches", "Branches")
+			.meta("5")
+			.spaced()
+			.children(vec![
+				TreeItem::new("feature", "feature")
+					.icon(Icon::Folder)
+					.meta("2")
+					.open(true)
+					.children(vec![
+						TreeItem::new("feature/graph-lanes", "graph-lanes")
+							.icon(Icon::Branch)
+							.meta("↑2"),
+						TreeItem::new("feature/x", "x").icon(Icon::Branch),
+					]),
+				TreeItem::new("fix", "fix")
+					.icon(Icon::Folder)
+					.meta("2")
+					.children(vec![
+						TreeItem::new("fix/lane-colors", "lane-colors").icon(Icon::Branch),
+						TreeItem::new("fix/utf8-paths", "utf8-paths").icon(Icon::Branch),
+					]),
+				TreeItem::new("main", "main")
+					.icon(Icon::Check)
+					.meta("↑0 ↓0")
+					.current(true),
+			]),
+		TreeItem::section("tags", "Tags").meta("1").children(vec![
+			TreeItem::new("v0.1.0", "v0.1.0")
+				.icon(Icon::Tag)
+				.meta("bd71cc7"),
+		]),
+		TreeItem::section("remotes", "Remotes"),
+		TreeItem::section("stashes", "Stashes"),
+		TreeItem::section("worktrees", "Worktrees"),
+		TreeItem::section("submodules", "Submodules"),
+	];
+	let tree = Tree::default()
+		.label("Repository")
+		.items(items)
+		.selected("changes");
+	let pane = Component::mount(TreePane::default().tree(tree), ui, panel);
+	branch_foot(ui, pane.foot);
+	stage(ui, panel);
+}
+
+/// A floating-card nav group: key, label, rows (icon, label, mono meta).
+type CardGroup = (&'static str, &'static str, &'static [(Icon, &'static str, &'static str)]);
+
+/// The floating card's ref groups.
+const CARD_GROUPS: &[CardGroup] = &[
+	("branches", "Branches", &[
+		(Icon::Branch, "feature/graph-lanes", "↑2"),
+		(Icon::Branch, "feature/x", ""),
+		(Icon::Branch, "fix/lane-colors", ""),
+		(Icon::Check, "main", "↑0 ↓0"),
+	]),
+	("tags", "Tags", &[(Icon::Tag, "v0.1.0", "bd71cc7")]),
+];
+
+/// Floating card (`html.side-float`): the list sidebar lifted into its own
+/// card beside the panel, with grey selection, leading carets and the empty
+/// kinds folded into one row.
+fn floating_card(ui: &mut Ui<App>) {
+	let root = ui.root();
+	ui.add_class(root, "side-float");
+	let panel = window(ui);
+	let body = ui.body();
+	let side = ui!(ui, body =>
+		<aside id="sidebar">
+			<label class="side-filter"><i:search/><input placeholder="Filter"/></label>
+			<div class="nav-group"><div class="nav-items"><div ref=ws></div></div></div>
+		</aside>
+	);
+	let (sidebar, ws) = (side.root, side.ws);
+	Component::mount(
+		NavRow::default()
+			.icon(Icon::History)
+			.label("History")
+			.meta("1"),
+		ui,
+		ws,
+	);
+	let changes = NavRow::default()
+		.icon(Icon::Diff)
+		.label("Changes")
+		.meta(Badge::new("3").review(true));
+	Component::mount(changes, ui, ws).set_on(ui, true);
+	Component::mount(NavRow::default().icon(Icon::Terminal).label("Terminal"), ui, ws);
+	for &(key, label, rows) in CARD_GROUPS {
+		let group = Component::mount(NavGroup::default().key(key).label(label), ui, sidebar);
+		group.set_count(ui, rows.len());
+		for &(icon, label, meta) in rows {
+			Component::mount(NavRow::default().icon(icon).label(label).meta(meta), ui, group.items);
+		}
+	}
+	ui!(ui, sidebar =>
+		<button class="nav-fold" title="Remotes, stashes, worktrees, submodules">
+			<i:chev/><span class="lbl">"Remotes, stashes, worktrees…"</span><span class="n">"0"</span>
+		</button>
+	);
+	let foot = ui!(ui, sidebar => <div class="side-foot"></div>).root;
+	branch_foot(ui, foot);
+	stage(ui, panel);
+}
+
+/// The navigator's ref kinds: key, label, icon, count.
+const NAV_KINDS: &[(&str, &str, Icon, usize)] = &[
+	("branches", "Branches", Icon::Branch, 4),
+	("remotes", "Remotes", Icon::Globe, 0),
+	("tags", "Tags", Icon::Tag, 1),
+	("stashes", "Stashes", Icon::Stash, 0),
+	("worktrees", "Worktrees", Icon::Layers, 0),
+	("submodules", "Submodules", Icon::Box, 0),
+];
+
+/// Navigator ([`Navigator`] in `#sidebar`, the panel following its width):
+/// Changes and Terminal as independent toggles (Changes pressed, with an
+/// attention count), six ref kinds as icon tabs (the empty ones dimmed), the
+/// branches listed with a folder and the checked-out branch, and the hairline
+/// branch foot. Collapsed, the same buttons form the icon rail.
+fn navigator(ui: &mut Ui<App>, collapsed: bool) {
+	let panel = window(ui);
+	let body = ui.body();
+	let side = ui!(ui, body => <aside id="sidebar"></aside>).root;
+	let mut nav = Navigator::<App>::default()
+		.toggle(NavToggle::new("changes", "Changes", Icon::Diff).keys("W"))
+		.toggle(NavToggle::new("terminal", "Terminal", Icon::Terminal))
+		.active("branches")
+		.collapsed(collapsed)
+		.follow(panel);
+	for (i, &(key, label, icon, _)) in NAV_KINDS.iter().enumerate() {
+		let kind = NavKind::new(key, label, icon).keys(&(i + 1).to_string());
+		nav = nav.kind(if key == "branches" {
+			kind.action(Icon::Plus, "New branch", "New branch  ⌘B")
+		} else {
+			kind
+		});
+	}
+	let nav = Component::mount(nav, ui, side);
+	nav.set_pressed(ui, "changes", true);
+	nav.set_toggle_mark(ui, "changes", ToggleMark::Count(3));
+	for &(key, _, _, n) in NAV_KINDS {
+		nav.set_count(ui, key, n);
+	}
+	let rows: [(Icon, &str, &str, u8); 5] = [
+		(Icon::Folder, "feature", "2", 0),
+		(Icon::Branch, "graph-lanes", "↑2", 1),
+		(Icon::Branch, "x", "", 1),
+		(Icon::Branch, "fix-lane-colors", "", 0),
+		(Icon::Check, "main", "", 0),
+	];
+	for (icon, label, meta, depth) in rows {
+		let row = Component::mount(NavRow::default().icon(icon).label(label).meta(meta), ui, nav.list);
+		if depth > 0 {
+			ui.set_style_prop(row.root, "padding-left", "24px");
+		}
+	}
+	branch_foot(ui, nav.foot);
+	nav.set_foot_mark(ui, Icon::Branch, "main · 0 ahead, 0 behind", "", false);
+	stage(ui, panel);
 }

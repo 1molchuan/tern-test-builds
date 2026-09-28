@@ -174,9 +174,9 @@ impl<A: HasUi> Build<'_, A> {
 		}
 	}
 
-	/// Appends an icon with extra `classes` after `ico`.
+	/// Appends a decorative icon with extra `classes` after `ico`.
 	fn icon(&mut self, parent: NodeId, icon: Icon, classes: &[&str]) {
-		let svg = Component::<A>::mount(icon, self.ui, parent).root;
+		let svg = super::decorative_icon(self.ui, icon, parent);
 		for class in classes {
 			self.ui.add_class(svg, class);
 		}
@@ -232,7 +232,7 @@ impl<A: HasUi> Build<'_, A> {
 	}
 
 	/// `renderList`: `ul`/`ol` (`.tasks`), `li` (`.task[.done]` with a check
-	/// box) around `span.li-t`.
+	/// box: a read-only `role="checkbox"`) around `span.li-t`.
 	fn list(&mut self, parent: NodeId, ordered: bool, tasks: bool, items: &[ListItem]) -> NodeId {
 		let tag = if ordered { Tag::Ol } else { Tag::Ul };
 		let list = self.el(parent, tag, if tasks { &["tasks"] } else { &[] });
@@ -242,11 +242,13 @@ impl<A: HasUi> Build<'_, A> {
 					let li = self.el(list, Tag::Li, &["task", "done"]);
 					let cb = self.el(li, Tag::Span, &["cb", "on"]);
 					self.icon(cb, Icon::Check, &[]);
+					self.checkbox(cb, true);
 					li
 				},
 				Some(false) => {
 					let li = self.el(list, Tag::Li, &["task"]);
-					self.el(li, Tag::Span, &["cb"]);
+					let cb = self.el(li, Tag::Span, &["cb"]);
+					self.checkbox(cb, false);
 					li
 				},
 				None => self.el(list, Tag::Li, &[]),
@@ -258,6 +260,13 @@ impl<A: HasUi> Build<'_, A> {
 			}
 		}
 		list
+	}
+
+	/// Makes a task's check box a read-only checkbox in `checked` state.
+	fn checkbox(&mut self, cb: NodeId, checked: bool) {
+		self.ui.set_attr(cb, "role", "checkbox");
+		self.ui.set_attr(cb, "aria-checked", if checked { "true" } else { "false" });
+		self.ui.set_attr(cb, "aria-readonly", "true");
 	}
 
 	/// `div.tbl > table > thead + tbody`, cells aligned per column.
@@ -285,7 +294,9 @@ impl<A: HasUi> Build<'_, A> {
 					Cell::Inline(content) => self.inlines(td, content),
 					Cell::Severity { level, text } => {
 						let pill = self.el(td, Tag::Span, &["sev", level.class()]);
-						self.el(pill, Tag::I, &[]);
+						// The colored dot repeats the level the text names.
+						let dot = self.el(pill, Tag::I, &[]);
+						self.ui.set_attr(dot, "aria-hidden", "true");
 						self.text(pill, text);
 					},
 				}
@@ -352,14 +363,15 @@ impl<A: HasUi> Build<'_, A> {
 	}
 
 	/// `figure.mfig[data-m]`: header (icon, kind, Open) and a natural-size
-	/// diagram body (`div.mfig-body.mmd`).
+	/// diagram body (`div.mfig-body.mmd`, an image named by the kind).
 	fn mermaid(&mut self, parent: NodeId, index: usize, source: &str) -> NodeId {
 		let fig = self.el(parent, Tag::Figure, &["mfig"]);
 		self.ui.set_attr(fig, "data-m", index.to_string());
 		let head = self.el(fig, Tag::Div, &["mfig-head"]);
 		self.icon(head, Icon::Diagram, &[]);
 		let kind = self.el(head, Tag::Span, &[]);
-		self.text(kind, &format!("mermaid · {}", mermaid_kind(source)));
+		let kind_name = mermaid_kind(source);
+		self.text(kind, &format!("mermaid · {kind_name}"));
 		self.el(head, Tag::Span, &["grow"]);
 		let open = Component::<A>::mount(
 			Button::default()
@@ -375,6 +387,7 @@ impl<A: HasUi> Build<'_, A> {
 		let diagram = DiagramView::default()
 			.source(source)
 			.fit(DiagramFit::Natural)
+			.label(format!("Mermaid {kind_name}"))
 			.attach(self.ui, body);
 		self.figures.push(diagram);
 		if let Some(f) = self.on_open.clone() {
@@ -401,6 +414,7 @@ impl<A: HasUi> Build<'_, A> {
 				Inline::Link { text, href, internal: true } => {
 					let link = self.el(parent, Tag::Span, &["ilink"]);
 					self.ui.set_attr(link, "data-go", href.clone());
+					self.ui.set_attr(link, "role", "link");
 					self.inlines(link, text);
 				},
 				Inline::Link { text, href, internal: false } => {

@@ -5,8 +5,11 @@ use stencil_ui::{Component, NodeId, Tag, Ui};
 
 use crate::Kbds;
 
-/// `<button class="search-trigger"><svg class="ico">search</svg><span
-/// class="lbl">…</span><span class="kbds">…</span></button>`.
+/// `<button class="search-trigger" aria-label="…"><svg class="ico"
+/// aria-hidden="true">search</svg><span class="lbl">…</span><span
+/// class="kbds">…</span></button>`.
+///
+/// Named by its label alone, without the keycaps' glyphs.
 #[derive(Clone, Debug, Default)]
 pub struct SearchTrigger {
 	/// Placeholder-like label.
@@ -37,7 +40,10 @@ impl<A: 'static> Component<A> for SearchTrigger {
 	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> NodeId {
 		let root = ui.create(Tag::Button);
 		ui.add_class(root, "search-trigger");
-		Component::<A>::mount(Icon::Search, ui, root);
+		if !self.label.is_empty() {
+			ui.set_attr(root, "aria-label", self.label.clone());
+		}
+		super::decorative_icon(ui, Icon::Search, root);
 		let lbl = ui.create(Tag::Span);
 		ui.add_class(lbl, "lbl");
 		ui.append_text(lbl, &self.label);

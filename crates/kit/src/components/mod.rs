@@ -1,5 +1,11 @@
 //! Reusable components mirroring the page's DOM and CSS classes. The contract
 //! (DOM, props, handles) is `plan/kit-contract.md`.
+//!
+//! Components carry their accessibility semantics as WAI-ARIA attributes
+//! (`role`, `aria-*`) that `stencil-ui`'s accessibility tree reads: icons next
+//! to text are `aria-hidden`, icon-only controls are named, and stateful
+//! controls keep their `aria-checked` / `aria-current` / `aria-expanded` in
+//! sync with the visual state.
 
 mod avatar;
 mod badge;
@@ -9,12 +15,27 @@ mod kbd;
 mod markdown;
 mod menu;
 mod nav;
+mod navigator;
 mod search;
 mod segmented;
 mod status;
+mod statusbar;
 mod toast;
+mod tree;
+
+use stencil_icons::Icon;
+use stencil_ui::{Component, NodeId, Ui};
 
 pub use self::{
-	avatar::*, badge::*, button::*, diagram::*, kbd::*, markdown::*, menu::*, nav::*, search::*,
-	segmented::*, status::*, toast::*,
+	avatar::*, badge::*, button::*, diagram::*, kbd::*, markdown::*, menu::*, nav::*, navigator::*,
+	search::*, segmented::*, status::*, statusbar::*, toast::*, tree::*,
 };
+
+/// Mounts `icon` under `parent` as decoration (`aria-hidden="true"`, as the
+/// page's `<svg aria-hidden="true">`): the surrounding element carries the
+/// accessible name. Returns the `<svg>`.
+fn decorative_icon<A: 'static>(ui: &mut Ui<A>, icon: Icon, parent: NodeId) -> NodeId {
+	let svg = Component::<A>::mount(icon, ui, parent).root;
+	ui.set_attr(svg, "aria-hidden", "true");
+	svg
+}

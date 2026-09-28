@@ -7,8 +7,9 @@ use stencil_ui::{Component, EventKind, Handle, HasUi, NodeId, Tag, Ui};
 /// Change callback.
 type OnChange<A> = Rc<dyn Fn(&mut A, &str)>;
 
-/// `<div class="seg" role="tablist"><i class="mthumb"></i><button data-m="…"
-/// role="tab">…</button>…</div>`.
+/// `<div class="seg" role="radiogroup"><i class="mthumb"
+/// aria-hidden="true"></i><button data-m="…" role="radio"
+/// aria-checked="…">…</button>…</div>`.
 pub struct Segmented<A: 'static> {
 	/// `(value, label)` per segment.
 	options:   Vec<(String, String)>,
@@ -70,8 +71,8 @@ impl Handle for SegmentedHandle {
 }
 
 impl SegmentedHandle {
-	/// Selects `value`: toggles `.on` on the buttons and slides the thumb to
-	/// the selected segment.
+	/// Selects `value`: toggles `.on` and `aria-checked` on the buttons and
+	/// slides the thumb to the selected segment.
 	pub fn set_value<A: 'static>(self, ui: &mut Ui<A>, value: &str) {
 		let buttons = ui.children(self.root).len();
 		for i in 1..buttons {
@@ -81,6 +82,7 @@ impl SegmentedHandle {
 				.and_then(|v| v.text())
 				.is_some_and(|v| v == value);
 			ui.toggle_class(button, "on", on);
+			ui.set_attr(button, "aria-checked", if on { "true" } else { "false" });
 			if on {
 				ui.set_style_prop(self.thumb, "transform", &format!("translateX({}%)", (i - 1) * 100));
 			}
@@ -106,15 +108,16 @@ impl<A: HasUi> Component<A> for Segmented<A> {
 	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> SegmentedHandle {
 		let root = ui.create(Tag::Div);
 		ui.add_class(root, "seg");
-		ui.set_attr(root, "role", "tablist");
+		ui.set_attr(root, "role", "radiogroup");
 		let thumb = ui.create(Tag::I);
 		ui.add_class(thumb, "mthumb");
+		ui.set_attr(thumb, "aria-hidden", "true");
 		ui.append(root, thumb);
 		let handle = SegmentedHandle { root, thumb };
 		for (value, label) in self.options {
 			let button = ui.create(Tag::Button);
 			ui.set_attr(button, "data-m", value.clone());
-			ui.set_attr(button, "role", "tab");
+			ui.set_attr(button, "role", "radio");
 			ui.append_text(button, &label);
 			ui.append(root, button);
 			let on_change = self.on_change.clone();
@@ -128,5 +131,56 @@ impl<A: HasUi> Component<A> for Segmented<A> {
 		handle.set_value(ui, &self.value);
 		ui.append(parent, root);
 		handle
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::{Component, HasUi, Ui};
+
+	use super::Segmented;
+
+	/// Minimal app hosting the control.
+	struct App {
+		/// The UI under test.
+		ui: Ui<Self>,
+	}
+
+	impl HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	/// `aria-checked` of each segment, in order.
+	fn checked(ui: &Ui<App>, handle: super::SegmentedHandle) -> Vec<String> {
+		ui.children(handle.root)
+			.iter()
+			.filter(|&&n| n != handle.thumb)
+			.map(|&n| {
+				ui.attr(n, "aria-checked")
+					.and_then(|v| v.text())
+					.map_or_else(String::new, |v| v.into_owned())
+			})
+			.collect()
+	}
+
+	#[test]
+	fn aria_checked_follows_selection() {
+		let mut ui = Ui::<App>::new();
+		let body = ui.body();
+		let seg = Segmented::default()
+			.option("canvas", "Canvas")
+			.option("review", "Review")
+			.value("canvas");
+		let handle = Component::mount(seg, &mut ui, body);
+		assert_eq!(checked(&ui, handle), ["true", "false"]);
+
+		handle.set_value(&mut ui, "review");
+		assert_eq!(checked(&ui, handle), ["false", "true"]);
+		assert_eq!(handle.value(&ui).as_deref(), Some("review"));
+
+		handle.set_value(&mut ui, "none");
+		assert_eq!(checked(&ui, handle), ["false", "false"]);
 	}
 }

@@ -1,14 +1,17 @@
-//! The design system's stylesheet sections (`styles/*.css`), verbatim slices
-//! of the prototype page keyed by their `@source` line.
+//! The design system's stylesheet sections (`styles/*.css`): verbatim slices
+//! of the prototype page keyed by their `@source` line, then kit-only
+//! sections (`@kit` header) ordered after the page's last line.
 
 /// One stylesheet section of index.html (kit's, or an app's).
 #[derive(Clone, Copy, Debug)]
 pub struct Sheet {
 	/// File name, used as the parse-error source.
 	pub name: &'static str,
-	/// CSS text; its first line is the `/* @source L<line> */` header.
+	/// CSS text; its first line is the `/* @source L<line> */` (or kit-only
+	/// `/* @kit L<line> … */`) header.
 	pub css:  &'static str,
-	/// The index.html line of the section's first line (the header's value).
+	/// The index.html line of the section's first line (the header's value;
+	/// past the page's end for kit-only sections).
 	pub line: u32,
 }
 
@@ -26,9 +29,10 @@ impl Sheet {
 ///
 /// Fonts, theme tokens and base elements, and the rules behind kit's
 /// components (shell controls, nav and badges, markdown / diagram views,
-/// palette and toast, reduced motion). The prototype's page-specific sections
-/// (canvas, sheets, tiles, review, …) belong to `stencil-app`, which adds them
-/// with the same `@source` lines so the cascade order is unchanged.
+/// palette and toast, reduced motion, docked tree). The prototype's
+/// page-specific sections (canvas, sheets, tiles, review, …) belong to
+/// `stencil-app`, which adds them with the same `@source` lines so the cascade
+/// order is unchanged.
 pub const SHEETS: &[Sheet] = &[
 	Sheet { name: "fonts.css", css: include_str!("../styles/fonts.css"), line: 8 },
 	Sheet { name: "theme.css", css: include_str!("../styles/theme.css"), line: 13 },
@@ -39,6 +43,10 @@ pub const SHEETS: &[Sheet] = &[
 	Sheet { name: "diagram.css", css: include_str!("../styles/diagram.css"), line: 575 },
 	Sheet { name: "palette.css", css: include_str!("../styles/palette.css"), line: 712 },
 	Sheet { name: "motion.css", css: include_str!("../styles/motion.css"), line: 741 },
+	Sheet { name: "toast.css", css: include_str!("../styles/toast.css"), line: 760 },
+	Sheet { name: "statusbar.css", css: include_str!("../styles/statusbar.css"), line: 770 },
+	Sheet { name: "tree.css", css: include_str!("../styles/tree.css"), line: 800 },
+	Sheet { name: "navigator.css", css: include_str!("../styles/navigator.css"), line: 900 },
 ];
 
 /// Adds `sheets` to `ui`, each rule ordered by its `@source` line.

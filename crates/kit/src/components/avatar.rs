@@ -6,14 +6,17 @@ use stencil_ui::{Component, NodeId, Tag, Ui};
 /// Which avatar flavor (and so which element and class) to mount.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AvatarKind {
-	/// Topbar presence: `<span class="pav [live]">`.
+	/// Topbar presence: `<span class="pav [live]" role="img" aria-label="…">`,
+	/// named by its title, else its initials.
 	#[default]
 	Presence,
 	/// The account button: `<button class="me" aria-label="Account">`.
 	Account,
-	/// Workspace mark: `<span class="ws-av">`.
+	/// Workspace mark: `<span class="ws-av" aria-hidden="true">`, decoration
+	/// beside the workspace name.
 	Workspace,
-	/// Row metadata: `<span class="av">`.
+	/// Row metadata: `<span class="av" role="img" aria-label="…">`, named like
+	/// [`AvatarKind::Presence`].
 	Meta,
 }
 
@@ -84,8 +87,14 @@ impl<A: 'static> Component<A> for Avatar {
 		if self.live {
 			ui.add_class(root, "live");
 		}
-		if self.kind == AvatarKind::Account {
-			ui.set_attr(root, "aria-label", "Account");
+		match self.kind {
+			AvatarKind::Account => ui.set_attr(root, "aria-label", "Account"),
+			AvatarKind::Workspace => ui.set_attr(root, "aria-hidden", "true"),
+			AvatarKind::Presence | AvatarKind::Meta => {
+				ui.set_attr(root, "role", "img");
+				let name = self.title.clone().unwrap_or_else(|| self.initials.clone());
+				ui.set_attr(root, "aria-label", name);
+			},
 		}
 		if let Some(bg) = self.background {
 			ui.set_style_prop(root, "background", &bg);
