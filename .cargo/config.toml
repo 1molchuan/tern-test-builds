@@ -16,8 +16,6 @@ embed-metadata = false
 # Enables the `hint-mostly-unused` profile key: a broad API crate (objc2
 # framework bindings) defers codegen to the consumers that actually call it.
 profile-hint-mostly-unused = true
-# Enables the `codegen-backend` profile keys below.
-codegen-backend = true
 # Freshness by content checksum instead of mtime: concurrent agent sessions,
 # git operations, and no-op formatter rewrites stop invalidating artifacts
 # whose sources did not actually change.
@@ -37,19 +35,9 @@ feature-unification = "workspace"
 [profile.dev]
 debug = "line-tables-only"
 split-debuginfo = "unpacked"
-# Cranelift backend for workspace members: several times faster codegen than
-# LLVM at opt-level 0 for the crates we iterate on. Dependencies stay on LLVM.
-# Members must stay free of link-section registration magic
-# (inventory/ctor/linkme custom-section statics) — cranelift rejects those at
-# compile time. objc2's `unstable-static-sel` selector refs are fine. Requires
-# rustc-codegen-cranelift-preview (rust-toolchain.toml).
-codegen-backend = "cranelift"
 
 [profile.dev.package."*"]
-codegen-backend = "llvm"
 debug = false
-[profile.dev.build-override]
-codegen-backend = "llvm"
 [profile.release]
 debug = false
 split-debuginfo = "off"
