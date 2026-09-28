@@ -124,6 +124,39 @@ fn tree(icon: Icon, stroke_width: f32, gradient: bool) -> Option<Rc<usvg::Tree>>
 	})
 }
 
+/// The kit's `.ico` stroke width (viewBox units, so it scales with the
+/// icon).
+const ICO_STROKE: f32 = 1.45;
+
+impl Icon {
+	/// The icon rasterized to `size` pixels as a straight-alpha RGBA mask:
+	/// black, with coverage in alpha, stroked at the kit's `.ico` weight
+	/// (1.45 at 16 px, scaled with the size). `width * height * 4` bytes,
+	/// row-major from the top-left; empty for an empty size.
+	pub fn mask(self, size: [u32; 2]) -> Vec<u8> {
+		let Some(mut pixmap) = tiny_skia::Pixmap::new(size[0], size[1]) else {
+			return Vec::new();
+		};
+		let stroke_width = match self.style() {
+			IconStyle::Stroke => ICO_STROKE,
+			IconStyle::Fill => 0.0,
+		};
+		if let Some(tree) = tree(self, stroke_width, false) {
+			let [vw, vh] = self.size();
+			#[expect(clippy::cast_precision_loss, reason = "pixel sizes are far below 2^24")]
+			let transform = tiny_skia::Transform::from_scale(size[0] as f32 / vw, size[1] as f32 / vh);
+			resvg::render(&tree, transform, &mut pixmap.as_mut());
+		}
+		// Black keeps premultiplied and straight alpha identical; zero the
+		// color so antialiased edges stay black too.
+		let mut rgba = pixmap.take();
+		for px in rgba.as_chunks_mut::<4>().0 {
+			px[..3].fill(0);
+		}
+		rgba
+	}
+}
+
 const fn gfx_color(c: css::Color) -> gfx::Color {
 	gfx::Color::new(c.r, c.g, c.b, c.a)
 }
@@ -213,6 +246,16 @@ mod tests {
 				.map(|s| (s.width().get(), matches!(s.paint(), usvg::Paint::LinearGradient(_)))),
 			_ => None,
 		})
+	}
+
+	#[test]
+	fn masks_are_black_with_coverage_in_alpha() {
+		let mask = Icon::Check.mask([32, 32]);
+		assert_eq!(mask.len(), 32 * 32 * 4);
+		assert!(mask.chunks(4).any(|px| px[3] == 255));
+		assert!(mask.chunks(4).any(|px| px[3] == 0));
+		assert!(mask.chunks(4).all(|px| px[..3] == [0, 0, 0]));
+		assert!(Icon::Check.mask([0, 16]).is_empty());
 	}
 
 	#[test]

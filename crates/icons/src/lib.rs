@@ -5,7 +5,8 @@
 //! generates [`Icon`] from the directory, embedding every file. Mounted as a
 //! `stencil-ui` component, an icon is an `<svg>` element whose painter
 //! rasterizes the file at the element's size with its computed `stroke` and
-//! `stroke-width` (kit's `.ico` rule) or `color`.
+//! `stroke-width` (kit's `.ico` rule) or `color`. [`Icon::mask`] rasterizes
+//! one outside a document (native menu and tray icons).
 //!
 //! ```ignore
 //! use stencil_icons::Icon;
