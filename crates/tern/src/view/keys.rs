@@ -33,6 +33,7 @@
 //! | ⌃⇧= ⌃⇧− ⌃⇧⌫, ⌘+ ⌘− ⌘0 | font size up / down / reset |
 //! | ⌃⇧F2 / ⌃⇧F5 | open / reload `settings.json` |
 //! | ⌃⌘S | toggle the sidebar |
+//! | ⌃⌘L | next layout (classic, edge, strip, rail, float, tiles) |
 //! | ⇧↵ | sends `ESC CR` |
 //! | ⌃← / ⌃→ | word left / right (`ESC b` / `ESC f`) |
 //! | ↵ | restart an exited pane's shell |
@@ -200,6 +201,7 @@ fn mac(key: &Key, shift: bool, alt: bool, ctrl: bool) -> Option<Action> {
 		k if is(k, 'w', 'W') => Command::ClosePane,
 		k if ctrl && is(k, '=', '+') => Command::Equalize,
 		k if ctrl && is(k, 's', 'S') => Command::Sidebar,
+		k if ctrl && is(k, 'l', 'L') => Command::NextLayout,
 		k if shift && is(k, ']', '}') => Command::NextTab,
 		k if shift && is(k, '[', '{') => Command::PrevTab,
 		k if is(k, ']', '}') => Command::NextPane,

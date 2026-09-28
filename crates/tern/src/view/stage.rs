@@ -109,6 +109,11 @@ pub struct Stage {
 }
 
 impl Stage {
+	/// `.tn-stage`, the panes' positioning box.
+	pub const fn root(&self) -> NodeId {
+		self.root
+	}
+
 	/// Pane `id`'s grid.
 	pub fn grid_mut(&mut self, id: u64) -> Option<&mut Grid> {
 		self.panes.iter_mut().find(|v| v.id == id).map(|v| &mut v.grid)

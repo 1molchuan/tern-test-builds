@@ -27,11 +27,12 @@ pub struct Find {
 	hits:  usize,
 }
 
-/// Mounts the hidden bar into the panel.
+/// Mounts the hidden bar into the stage (its panes' coordinates, whatever
+/// the layout keeps above them).
 pub fn mount(app: &mut Tern) {
-	let panel = app.regions.panel;
+	let stage = app.stage.root();
 	let ui = &mut app.ui;
-	let r = ui!(ui, panel =>
+	let r = ui!(ui, stage =>
 		<div class="tn-find" role="search" hidden>
 			<i:search/>
 			<input ref=input class="tn-find-in" placeholder="Find in scrollback" spellcheck="false" autocomplete="off"

@@ -171,6 +171,8 @@ fn items(app: &Tern) -> Vec<Item> {
 	for command in Command::ALL {
 		let sub = match command {
 			Command::Theme => s.settings.theme.label().to_owned(),
+			Command::NextLayout => s.settings.layout.label().to_owned(),
+			Command::Layout(layout) if layout == s.settings.layout => String::from("Current"),
 			Command::FontUp | Command::FontDown | Command::FontReset => {
 				format!("{}px", s.settings.font_size)
 			},

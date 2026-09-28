@@ -5,7 +5,7 @@ use stencil_icons::Icon;
 use stencil_kit::{Menu, MenuHandle, MenuItem};
 use stencil_ui::{Event, Key, NodeId, ui};
 
-use super::{Tern, commands::Command, topbar};
+use super::{Tern, commands::Command, tabbar};
 
 /// Gap between a popover and the viewport edge (px).
 const EDGE: f32 = 8.0;
@@ -151,7 +151,8 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 	open_at(app, x, y, items);
 }
 
-/// Opens the rename field under the tab switcher, holding the tab's name.
+/// Opens the rename field under the tab switcher (or the active tab),
+/// holding the tab's name.
 pub fn rename(app: &mut Tern) {
 	close(app);
 	let Some(tab) = app.session.tab() else {
@@ -168,7 +169,7 @@ pub fn rename(app: &mut Tern) {
 		</div>
 	);
 	ui.set_input_value(r.input, &current);
-	let anchor = topbar::anchor(app);
+	let anchor = tabbar::anchor(app);
 	let anchor = app.ui.rect(anchor);
 	place(app, r.root, anchor.x, anchor.y + anchor.h + 6.0);
 	app.ui.focus(r.input);

@@ -1,13 +1,14 @@
 //! Tern as a `stencil-window` [`Doc`]: its window options and hooks.
 //!
-//! The traffic lights sit in the topbar; the theme follows the system
+//! The traffic lights sit in the topbar, re-centred for each layout's bar
+//! ([`tabbar::titlebar_height`]); the theme follows the system
 //! appearance (unless pinned); terminal output wakes the window, which
 //! parses it on the UI thread ([`Tern::poll`]).
 
 use stencil_platform::{Event, Host, Material, Size, WindowOptions};
 use stencil_window::{Call, Doc, System, SystemEvent, Wake};
 
-use super::{Tern, stage};
+use super::{Tern, stage, tabbar};
 
 /// The window: a 56 px topbar holding the traffic lights, over HUD
 /// vibrancy that the translucent page and panel (`html.glass`) blur the
@@ -55,6 +56,11 @@ impl Doc for Tern {
 	}
 
 	fn sync(&mut self, host: &mut Host) {
+		let layout = self.session.settings.layout;
+		if self.lights != Some(layout) {
+			self.lights = Some(layout);
+			host.set_titlebar_height(tabbar::titlebar_height(layout));
+		}
 		if std::mem::take(&mut self.paste)
 			&& let Some(text) = host.clipboard_text()
 		{

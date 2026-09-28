@@ -11,7 +11,7 @@ use super::{Tern, find, menus, palette, stage};
 use crate::{
 	layout::{Axis, Dir},
 	session::Scroll,
-	settings,
+	settings::{self, Layout},
 };
 
 /// One-step font size change (px).
@@ -90,6 +90,10 @@ pub enum Command {
 	Theme,
 	/// Collapse or expand the sidebar.
 	Sidebar,
+	/// Switch to the next layout.
+	NextLayout,
+	/// Switch to this layout.
+	Layout(Layout),
 	/// Open `settings.json`.
 	OpenConfig,
 	/// Re-read `settings.json`.
@@ -100,7 +104,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 38] = [
+	pub const ALL: [Self; 45] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SplitRight,
@@ -133,6 +137,13 @@ impl Command {
 		Self::FontDown,
 		Self::FontReset,
 		Self::Theme,
+		Self::NextLayout,
+		Self::Layout(Layout::Classic),
+		Self::Layout(Layout::Edge),
+		Self::Layout(Layout::Strip),
+		Self::Layout(Layout::Rail),
+		Self::Layout(Layout::Float),
+		Self::Layout(Layout::Tiles),
 		Self::Sidebar,
 		Self::OpenConfig,
 		Self::ReloadConfig,
@@ -179,6 +190,13 @@ impl Command {
 			Self::FontReset => "Reset font size",
 			Self::Theme => "Change theme",
 			Self::Sidebar => "Toggle sidebar",
+			Self::NextLayout => "Next layout",
+			Self::Layout(Layout::Classic) => "Layout: Classic",
+			Self::Layout(Layout::Edge) => "Layout: Edge",
+			Self::Layout(Layout::Strip) => "Layout: Strip",
+			Self::Layout(Layout::Rail) => "Layout: Rail",
+			Self::Layout(Layout::Float) => "Layout: Float",
+			Self::Layout(Layout::Tiles) => "Layout: Tiles",
 			Self::OpenConfig => "Open settings file",
 			Self::ReloadConfig => "Reload settings",
 			Self::Quit => "Quit Tern",
@@ -221,8 +239,9 @@ impl Command {
 			Self::FontUp => &["⌃", "⇧", "="],
 			Self::FontDown => &["⌃", "⇧", "−"],
 			Self::FontReset => &["⌃", "⇧", "⌫"],
-			Self::Theme => &[],
+			Self::Theme | Self::Layout(_) => &[],
 			Self::Sidebar => &["⌃", "⌘", "S"],
+			Self::NextLayout => &["⌃", "⌘", "L"],
 			Self::OpenConfig => &["⌃", "⇧", "F2"],
 			Self::ReloadConfig => &["⌃", "⇧", "F5"],
 			Self::Quit => &["⌘", "Q"],
@@ -271,6 +290,7 @@ impl Command {
 			Self::FontReset => Icon::Type,
 			Self::Theme => Icon::Sun,
 			Self::Sidebar => Icon::Sidebar,
+			Self::NextLayout | Self::Layout(_) => Icon::Layers,
 			Self::OpenConfig | Self::ReloadConfig => Icon::Sliders,
 		}
 	}
@@ -358,6 +378,8 @@ impl Command {
 			Self::FontReset => s.set_font(settings::DEFAULT_FONT),
 			Self::Theme => s.cycle_theme(),
 			Self::Sidebar => s.toggle_sidebar(),
+			Self::NextLayout => s.set_layout(s.settings.layout.next()),
+			Self::Layout(layout) => s.set_layout(layout),
 			Self::OpenConfig => open_config(app),
 			Self::ReloadConfig => {
 				s.reload_settings();
