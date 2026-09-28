@@ -10,9 +10,10 @@ use std::{
 };
 
 use rustc_hash::{FxHashMap, FxHasher};
+use stencil_color::{Rgb8, Rgba8};
 use stencil_ui::{
 	Component, Handle, IntoChild, NodeId, PaintCx, Tag, Ui,
-	css::{self, Property, Value},
+	css::{Property, Value},
 	gfx,
 };
 
@@ -20,7 +21,7 @@ use crate::{Icon, IconStyle};
 
 /// The page's `<linearGradient id="ag">` (index.html L748): `#44cfff → #3b6cff`
 /// along the bounding box diagonal.
-const AG_STOPS: [u32; 2] = [0x44_cf_ff, 0x3b_6c_ff];
+const AG_STOPS: [Rgb8; 2] = [Rgb8([0x44, 0xcf, 0xff]), Rgb8([0x3b, 0x6c, 0xff])];
 
 /// A mounted icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,7 +72,7 @@ fn document(icon: Icon, gradient: bool) -> String {
 		return source.to_owned();
 	}
 	let defs = format!(
-		r##"<defs><linearGradient id="ag" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#{:06x}"/><stop offset="1" stop-color="#{:06x}"/></linearGradient></defs>"##,
+		r#"<defs><linearGradient id="ag" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient></defs>"#,
 		AG_STOPS[0], AG_STOPS[1]
 	);
 	// After the root start tag (build.rs checked there is one).
@@ -131,9 +132,9 @@ const ICO_STROKE: f32 = 1.45;
 impl Icon {
 	/// The icon rasterized to `size` pixels as a straight-alpha RGBA mask:
 	/// black, with coverage in alpha, stroked at the kit's `.ico` weight
-	/// (1.45 at 16 px, scaled with the size). `width * height * 4` bytes,
+	/// (1.45 at 16 px, scaled with the size). `width * height` pixels,
 	/// row-major from the top-left; empty for an empty size.
-	pub fn mask(self, size: [u32; 2]) -> Vec<u8> {
+	pub fn mask(self, size: [u32; 2]) -> Vec<Rgba8> {
 		let Some(mut pixmap) = tiny_skia::Pixmap::new(size[0], size[1]) else {
 			return Vec::new();
 		};
@@ -149,16 +150,12 @@ impl Icon {
 		}
 		// Black keeps premultiplied and straight alpha identical; zero the
 		// color so antialiased edges stay black too.
-		let mut rgba = pixmap.take();
-		for px in rgba.as_chunks_mut::<4>().0 {
-			px[..3].fill(0);
+		let mut pixels = Rgba8::vec_from_bytes(pixmap.take());
+		for px in &mut pixels {
+			*px = Rgb8::BLACK.with_alpha(px.a());
 		}
-		rgba
+		pixels
 	}
-}
-
-const fn gfx_color(c: css::Color) -> gfx::Color {
-	gfx::Color::new(c.r, c.g, c.b, c.a)
 }
 
 /// The icon painter.
@@ -179,12 +176,12 @@ fn paint(icon: Icon, cx: &mut PaintCx<'_>) {
 	let paint = match icon.style() {
 		IconStyle::Stroke => match cx.style.get(Property::Stroke) {
 			Value::Url(url) if url.trim_start_matches('#') == "ag" => None,
-			_ => Some(gfx::Paint::Solid(gfx_color(cx.style.color(Property::Stroke)))),
+			_ => Some(gfx::Paint::Solid(cx.style.color(Property::Stroke))),
 		},
-		IconStyle::Fill => Some(gfx::Paint::Solid(gfx_color(cx.style.color(Property::Color)))),
+		IconStyle::Fill => Some(gfx::Paint::Solid(cx.style.color(Property::Color))),
 	};
 	if let Some(gfx::Paint::Solid(c)) = &paint
-		&& c.a <= 0.0
+		&& c.a() <= 0.0
 	{
 		return;
 	}
@@ -222,7 +219,7 @@ fn paint(icon: Icon, cx: &mut PaintCx<'_>) {
 
 #[cfg(test)]
 mod tests {
-	use super::{Icon, document, tree};
+	use super::{Icon, Rgb8, document, tree};
 
 	#[test]
 	fn every_icon_parses_plain_and_with_the_gradient() {
@@ -251,10 +248,10 @@ mod tests {
 	#[test]
 	fn masks_are_black_with_coverage_in_alpha() {
 		let mask = Icon::Check.mask([32, 32]);
-		assert_eq!(mask.len(), 32 * 32 * 4);
-		assert!(mask.chunks(4).any(|px| px[3] == 255));
-		assert!(mask.chunks(4).any(|px| px[3] == 0));
-		assert!(mask.chunks(4).all(|px| px[..3] == [0, 0, 0]));
+		assert_eq!(mask.len(), 32 * 32);
+		assert!(mask.iter().any(|px| px.a() == 255));
+		assert!(mask.iter().any(|px| px.a() == 0));
+		assert!(mask.iter().all(|px| px.rgb() == Rgb8::BLACK));
 		assert!(Icon::Check.mask([0, 16]).is_empty());
 	}
 

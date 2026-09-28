@@ -9,6 +9,7 @@ authors.workspace = true
 [dependencies]
 resvg.workspace = true
 rustc-hash.workspace = true
+stencil-color.workspace = true
 stencil-ui.workspace = true
 tiny-skia.workspace = true
 usvg.workspace = true
