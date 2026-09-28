@@ -80,6 +80,7 @@ pub fn mount(app: &mut Kraken) {
 	super::dialog::mount(app);
 	super::notes::mount(app);
 	super::keys::install(app);
+	super::refdrag::install(app);
 }
 
 /// Toggles the panel's layout classes and sizes from the session.

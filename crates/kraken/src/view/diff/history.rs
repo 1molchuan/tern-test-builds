@@ -3,11 +3,11 @@
 
 use std::rc::Rc;
 
-use stencil_git::model::{Commit, short};
 use stencil_ui::{NodeId, Tag, ui};
 
 use super::Kraken;
 use crate::{
+	git::model::{Commit, short},
 	session::repo::OpenMode,
 	view::{avatar, fmt},
 };

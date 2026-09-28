@@ -147,7 +147,9 @@ pub fn tick(app: &mut Kraken, _now_ms: f64) -> bool {
 		return false;
 	}
 	let Kraken { ui, session, terminal, focused, .. } = app;
-	terminal.grid.tick(ui, session.tab_mut().term.as_mut(), *focused)
+	terminal
+		.grid
+		.tick(ui, session.tab_mut().term.as_mut(), *focused)
 }
 
 /// Gives the terminal keyboard focus.

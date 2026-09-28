@@ -177,7 +177,7 @@ fn recent(app: &mut Kraken, inner: NodeId, rows: &[Row]) {
 		let r = ui!(ui, sec.list =>
 			<div class="kw-row" class:missing={!row.exists} title={row.path.display().to_string()}
 				on:click={move |app: &mut Kraken, _| open_path(app, &open)}>
-				<span ref=av class="kw-av">{fmt::initials(&row.name)}</span>
+				<span ref=av class="kw-av">{stencil_kit::initials(&row.name)}</span>
 				<span class="kw-nm">{row.name.clone()}</span>
 				<span class="kw-dir mono">{dir}</span>
 				<span class="kw-when mono">{when}</span>
@@ -188,7 +188,7 @@ fn recent(app: &mut Kraken, inner: NodeId, rows: &[Row]) {
 					}}><i:x/></button>
 			</div>
 		);
-		ui.set_style_prop(r.av, "background", &fmt::avatar_background(&row.name));
+		ui.set_style_prop(r.av, "background", &stencil_kit::avatar_background(&row.name));
 	}
 }
 

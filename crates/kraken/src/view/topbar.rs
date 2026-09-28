@@ -6,48 +6,50 @@
 //! push), undo/redo, quick actions (branch, stash, pop, terminal, more), the
 //! ⌘K trigger, the bell and preferences.
 
-use stencil_git::{
-	model::{Head, LfsOp, PullMode, Scope, short},
-	ops::Op,
-};
 use stencil_icons::Icon;
 use stencil_kit::{MenuItem, SearchTrigger};
 use stencil_ui::{Event, NodeId, ui};
 
 use super::{Kraken, dialog::Form, fmt, menus, palette};
-use crate::session::repo::Selection;
+use crate::{
+	git::{
+		model::{Head, LfsOp, PullMode, Scope, short},
+		ops::Op,
+	},
+	session::repo::Selection,
+};
 
 /// Mounted topbar refs.
 #[derive(Clone, Debug, Default)]
 pub struct Topbar {
 	/// Repository initials.
-	repo_av:  NodeId,
+	repo_av: NodeId,
 	/// Repository name.
-	repo_nm:  NodeId,
+	repo_nm: NodeId,
 	/// Open tab count badge.
-	tabs_n:   NodeId,
+	tabs_n:  NodeId,
 	/// `#crumbs`.
-	crumbs:   NodeId,
+	crumbs:  NodeId,
 	/// The sync group.
-	sync:     NodeId,
+	sync:    NodeId,
 	/// Fetch.
-	fetch:    NodeId,
+	fetch:   NodeId,
 	/// Pull (with the behind count).
-	pull:     NodeId,
+	pull:    NodeId,
 	/// Push (with the ahead count).
-	push:     NodeId,
+	push:    NodeId,
 	/// Undo.
-	undo:     NodeId,
+	undo:    NodeId,
 	/// Redo.
-	redo:     NodeId,
+	redo:    NodeId,
 	/// The action group (branch, stash, pop, terminal, more).
-	actions:  NodeId,
+	actions: NodeId,
 	/// Terminal toggle.
-	term:     NodeId,
+	term:    NodeId,
 	/// Bell.
-	bell:     NodeId,
+	bell:    NodeId,
 	/// What the crumbs last showed.
-	shown:    Option<Crumbs>,
+	shown:   Option<Crumbs>,
 }
 
 /// What the crumbs and counts show.
@@ -124,18 +126,18 @@ pub fn mount(app: &mut Kraken) {
 	app.topbar = Topbar {
 		repo_av: r.repo_av,
 		repo_nm: r.repo_nm,
-		tabs_n: r.tabs_n,
-		crumbs: r.crumbs,
-		sync: r.sync,
-		fetch: r.fetch,
-		pull: r.pull,
-		push: r.push,
-		undo: r.undo,
-		redo: r.redo,
+		tabs_n:  r.tabs_n,
+		crumbs:  r.crumbs,
+		sync:    r.sync,
+		fetch:   r.fetch,
+		pull:    r.pull,
+		push:    r.push,
+		undo:    r.undo,
+		redo:    r.redo,
 		actions: r.actions,
-		term: r.term,
-		bell: r.bell,
-		shown: None,
+		term:    r.term,
+		bell:    r.bell,
+		shown:   None,
 	};
 }
 
@@ -166,7 +168,13 @@ fn crumbs(app: &Kraken) -> Crumbs {
 	});
 	let busy = repo.map_or_else(Vec::new, |r| r.running.iter().map(|p| p.label.clone()).collect());
 	let undo = repo.map_or((false, false), |r| (!r.undo.is_empty(), !r.redo.is_empty()));
-	let errors = s.notes.list.iter().rev().take(s.notes.unread).any(|n| n.level == crate::session::notes::Level::Error);
+	let errors = s
+		.notes
+		.list
+		.iter()
+		.rev()
+		.take(s.notes.unread)
+		.any(|n| n.level == crate::session::notes::Level::Error);
 	let name = s.tab().title();
 	Crumbs {
 		head,
@@ -292,41 +300,80 @@ pub fn new_branch(app: &mut Kraken) {
 fn repo_menu(app: &mut Kraken, ev: &mut Event) {
 	let mut items = Vec::new();
 	for (i, tab) in app.session.tabs.iter().enumerate() {
-		let icon = if i == app.session.active { Icon::Check } else { Icon::Folder };
-		items.push(MenuItem::new(tab.title()).lead(icon).on_click(move |app: &mut Kraken| {
-			app.session.select_tab(i);
-			app.render();
-		}));
+		let icon = if i == app.session.active {
+			Icon::Check
+		} else {
+			Icon::Folder
+		};
+		items.push(
+			MenuItem::new(tab.title())
+				.lead(icon)
+				.on_click(move |app: &mut Kraken| {
+					app.session.select_tab(i);
+					app.render();
+				}),
+		);
 	}
 	items.push(MenuItem::separator());
-	items.push(MenuItem::new("New tab").lead(Icon::Plus).sub("⌘T").on_click(|app: &mut Kraken| {
-		app.session.new_tab();
-		app.render();
-	}));
-	items.push(MenuItem::new("Switch tab…").lead(Icon::Search).sub("⌘⇧A").on_click(|app: &mut Kraken| {
-		palette::open(app, palette::Scope::Tabs);
-	}));
+	items.push(
+		MenuItem::new("New tab")
+			.lead(Icon::Plus)
+			.sub("⌘T")
+			.on_click(|app: &mut Kraken| {
+				app.session.new_tab();
+				app.render();
+			}),
+	);
+	items.push(
+		MenuItem::new("Switch tab…")
+			.lead(Icon::Search)
+			.sub("⌘⇧A")
+			.on_click(|app: &mut Kraken| {
+				palette::open(app, palette::Scope::Tabs);
+			}),
+	);
 	let active = app.session.active;
-	items.push(MenuItem::new("Close tab").lead(Icon::X).sub("⌘W").on_click(move |app: &mut Kraken| {
-		app.session.close_tab(active);
-		app.render();
-	}));
+	items.push(MenuItem::new("Close tab").lead(Icon::X).sub("⌘W").on_click(
+		move |app: &mut Kraken| {
+			app.session.close_tab(active);
+			app.render();
+		},
+	));
 	items.push(MenuItem::separator());
-	items.push(MenuItem::new("Open repository…").lead(Icon::Folder).sub("⌘O").on_click(|app: &mut Kraken| {
-		super::dialog::open(app, Form::OpenRepo);
-	}));
-	items.push(MenuItem::new("Clone…").lead(Icon::Download).on_click(|app: &mut Kraken| {
-		super::dialog::open(app, Form::Clone);
-	}));
-	items.push(MenuItem::new("Create repository…").lead(Icon::Plus).on_click(|app: &mut Kraken| {
-		super::dialog::open(app, Form::InitRepo);
-	}));
+	items.push(
+		MenuItem::new("Open repository…")
+			.lead(Icon::Folder)
+			.sub("⌘O")
+			.on_click(|app: &mut Kraken| {
+				super::dialog::open(app, Form::OpenRepo);
+			}),
+	);
+	items.push(
+		MenuItem::new("Clone…")
+			.lead(Icon::Download)
+			.on_click(|app: &mut Kraken| {
+				super::dialog::open(app, Form::Clone);
+			}),
+	);
+	items.push(
+		MenuItem::new("Create repository…")
+			.lead(Icon::Plus)
+			.on_click(|app: &mut Kraken| {
+				super::dialog::open(app, Form::InitRepo);
+			}),
+	);
 	let recent: Vec<_> = app
 		.session
 		.settings
 		.recent
 		.iter()
-		.filter(|r| !app.session.tabs.iter().any(|t| t.repo.as_ref().is_some_and(|x| x.root == r.path)))
+		.filter(|r| {
+			!app
+				.session
+				.tabs
+				.iter()
+				.any(|t| t.repo.as_ref().is_some_and(|x| x.root == r.path))
+		})
 		.take(6)
 		.cloned()
 		.collect();
@@ -334,9 +381,13 @@ fn repo_menu(app: &mut Kraken, ev: &mut Event) {
 		items.push(MenuItem::separator());
 		for r in recent {
 			let path = r.path.clone();
-			items.push(MenuItem::new(r.name).lead(Icon::History).on_click(move |app: &mut Kraken| {
-				super::welcome::open_path(app, &path);
-			}));
+			items.push(
+				MenuItem::new(r.name)
+					.lead(Icon::History)
+					.on_click(move |app: &mut Kraken| {
+						super::welcome::open_path(app, &path);
+					}),
+			);
 		}
 	}
 	menus::open_below(app, ev.current, items);
@@ -352,7 +403,11 @@ fn pull_menu(app: &mut Kraken, ev: &mut Event) {
 				app.session.set_pull_mode(mode);
 				app.render();
 			});
-			if mode == current { item.lead(Icon::Check) } else { item.lead(Icon::Pull) }
+			if mode == current {
+				item.lead(Icon::Check)
+			} else {
+				item.lead(Icon::Pull)
+			}
 		})
 		.collect();
 	menus::open_below(app, ev.current, items);
@@ -361,40 +416,68 @@ fn pull_menu(app: &mut Kraken, ev: &mut Event) {
 /// More actions: fetch, LFS operations, git-flow, patches.
 fn more_menu(app: &mut Kraken, ev: &mut Event) {
 	let mut items = vec![
-		MenuItem::new("Fetch all remotes").lead(Icon::Fetch).on_click(|app: &mut Kraken| {
-			app.session.fetch();
-			app.render();
-		}),
-		MenuItem::new("Create branch…").lead(Icon::Branch).sub("⌘B").on_click(new_branch),
-		MenuItem::new("Stash changes").lead(Icon::Stash).on_click(|app: &mut Kraken| {
-			app.session.run(Op::Stash(None));
-			app.render();
-		}),
-		MenuItem::new("Add remote…").lead(Icon::Globe).on_click(|app: &mut Kraken| {
-			super::dialog::open(app, Form::AddRemote);
-		}),
+		MenuItem::new("Fetch all remotes")
+			.lead(Icon::Fetch)
+			.on_click(|app: &mut Kraken| {
+				app.session.fetch();
+				app.render();
+			}),
+		MenuItem::new("Create branch…")
+			.lead(Icon::Branch)
+			.sub("⌘B")
+			.on_click(new_branch),
+		MenuItem::new("Stash changes")
+			.lead(Icon::Stash)
+			.on_click(|app: &mut Kraken| {
+				app.session.run(Op::Stash(None));
+				app.render();
+			}),
+		MenuItem::new("Add remote…")
+			.lead(Icon::Globe)
+			.on_click(|app: &mut Kraken| {
+				super::dialog::open(app, Form::AddRemote);
+			}),
 		MenuItem::separator(),
 	];
 	for lfs in LfsOp::ALL {
-		items.push(MenuItem::new(format!("LFS {}", lfs.as_str())).lead(Icon::Database).on_click(move |app: &mut Kraken| {
-			app.session.run(Op::Lfs(lfs));
-			app.render();
-		}));
+		items.push(
+			MenuItem::new(format!("LFS {}", lfs.as_str()))
+				.lead(Icon::Database)
+				.on_click(move |app: &mut Kraken| {
+					app.session.run(Op::Lfs(lfs));
+					app.render();
+				}),
+		);
 	}
 	items.push(MenuItem::separator());
-	items.push(MenuItem::new("Open in external terminal").lead(Icon::Terminal).on_click(|app: &mut Kraken| {
-		super::menus::external_terminal(app);
-	}));
-	items.push(MenuItem::new("Open in external editor").lead(Icon::Open).on_click(|app: &mut Kraken| {
-		super::menus::external_editor(app, None);
-	}));
-	let staged = app.session.repo().is_some_and(|r| r.snap.working.staged().next().is_some());
+	items.push(
+		MenuItem::new("Open in external terminal")
+			.lead(Icon::Terminal)
+			.on_click(|app: &mut Kraken| {
+				super::menus::external_terminal(app);
+			}),
+	);
+	items.push(
+		MenuItem::new("Open in external editor")
+			.lead(Icon::Open)
+			.on_click(|app: &mut Kraken| {
+				super::menus::external_editor(app, None);
+			}),
+	);
+	let staged = app
+		.session
+		.repo()
+		.is_some_and(|r| r.snap.working.staged().next().is_some());
 	if staged {
-		items.push(MenuItem::new("View staged changes").lead(Icon::Diff).on_click(|app: &mut Kraken| {
-			app.session.with_repo(|repo, _| repo.select_wip());
-			let _ = Scope::Staged;
-			app.render();
-		}));
+		items.push(
+			MenuItem::new("View staged changes")
+				.lead(Icon::Diff)
+				.on_click(|app: &mut Kraken| {
+					app.session.with_repo(|repo, _| repo.select_wip());
+					let _ = Scope::Staged;
+					app.render();
+				}),
+		);
 	}
 	menus::open_below(app, ev.current, items);
 }

@@ -13,12 +13,12 @@
 //! | ⌘Z / ⇧⌘Z | undo / redo (outside text fields) |
 //! | ⌃` | terminal |
 //! | ⌘Q | quit |
-//! | Esc | close the topmost transient: menu, bell list, diff search, diff, graph search, preferences, selection |
+//! | Esc | cancel a ref drag, else close the topmost transient: menu, bell list, diff search, diff, graph search, preferences, selection |
 //! | J / K, ↓ / ↑ | next / previous commit (outside text fields) |
 //! | W | select the working tree |
 //! | [ | collapse the sidebar to the rail / expand it |
-//! | 1…6 | sidebar: branches, remotes, tags, stashes, worktrees, submodules |
-//! | / | filter the sidebar's list |
+//! | 1…6 | sidebar: jump to branches, remotes, tags, stashes, worktrees, submodules (expanding the rail and the section) |
+//! | / | filter the sidebar's refs |
 //! | C | commit: the working tree's summary field |
 //! | R | refresh the status |
 //!
@@ -36,11 +36,13 @@
 //! | B | whitespace: exact → ignore whitespace → ignore formatting |
 //! | V | one hunk at a time |
 
-use stencil_git::{model::Scope, ops::Op};
 use stencil_ui::{Event, EventKind, Key};
 
-use super::{Kraken, dialog, inspector, menus, notes, palette, prefs};
-use crate::session::repo::RowAction;
+use super::{Kraken, dialog, inspector, menus, notes, palette, prefs, refdrag};
+use crate::{
+	git::{model::Scope, ops::Op},
+	session::repo::RowAction,
+};
 
 /// Installs the document-level key and press handlers.
 pub fn install(app: &mut Kraken) {
@@ -56,7 +58,9 @@ fn pointerdown(app: &mut Kraken, ev: &mut Event) {
 		return;
 	}
 	let outside = |app: &Kraken, root: Option<stencil_ui::NodeId>| {
-		root.is_some_and(|r| app.ui.contains(r) && ev.target != r && !app.ui.ancestors(ev.target).any(|a| a == r))
+		root.is_some_and(|r| {
+			app.ui.contains(r) && ev.target != r && !app.ui.ancestors(ev.target).any(|a| a == r)
+		})
 	};
 	if outside(app, app.menus.root()) {
 		menus::close(app);
@@ -74,6 +78,10 @@ fn keydown(app: &mut Kraken, ev: &mut Event) {
 	let m = ev.mods;
 	let cmd = m.meta || m.ctrl;
 	let typing = app.ui.closest(ev.target, "input,textarea").is_some();
+	if key == Key::Escape && refdrag::cancel(app) {
+		ev.prevent();
+		return;
+	}
 	if palette::is_open(app) || dialog::is_open(app) {
 		return;
 	}
@@ -179,8 +187,7 @@ fn keydown(app: &mut Kraken, ev: &mut Event) {
 			true
 		},
 		Key::Char(c @ '1'..='6') => {
-			let kind = crate::settings::SidebarKind::ALL[c as usize - '1' as usize];
-			super::sidebar::show_kind(app, kind);
+			super::sidebar::jump(app, super::sidebar::Kind::ALL[c as usize - '1' as usize]);
 			true
 		},
 		Key::Char('/') => {
@@ -238,7 +245,11 @@ fn stage_key(app: &mut Kraken) {
 	};
 	let (picked, path) = (!open.rows.is_empty(), open.request.path.clone());
 	let one = app.session.settings.diff_hunk_view;
-	let action = if staged { RowAction::Unstage } else { RowAction::Stage };
+	let action = if staged {
+		RowAction::Unstage
+	} else {
+		RowAction::Stage
+	};
 	app.session.with_repo(|repo, notes| {
 		if picked || (one && repo.pick_hunk()) {
 			repo.apply_rows(action, notes);

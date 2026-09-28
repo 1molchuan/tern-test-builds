@@ -15,8 +15,8 @@
 //! changed).
 
 pub mod avatar;
-pub mod diff;
 pub mod dialog;
+pub mod diff;
 pub mod fmt;
 pub mod graph;
 pub mod inspector;
@@ -64,7 +64,7 @@ const SHEET_LINE: u32 = 10_000;
 pub struct Regions {
 	/// `#topbar`.
 	pub topbar:    NodeId,
-	/// `#sidebar`: the navigator's host.
+	/// `#sidebar`: the ref digest's host.
 	pub sidebar:   NodeId,
 	/// `#panel`.
 	pub panel:     NodeId,
@@ -97,7 +97,7 @@ pub struct Kraken {
 	pub regions:   Regions,
 	/// Topbar refs.
 	pub topbar:    topbar::Topbar,
-	/// The sidebar navigator and its list state.
+	/// The sidebar ref digest and its state.
 	pub sidebar:   sidebar::Sidebar,
 	/// The commit graph.
 	pub graph:     graph::Graph,

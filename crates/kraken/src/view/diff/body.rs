@@ -16,7 +16,6 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use stencil_git::model::{DiffDoc, FileDoc, Line, RowKind, Scope, short};
 use stencil_ui::{Event, NodeId, PointerButton, ScrollBehavior, Tag, Ui, ui};
 
 use super::{
@@ -25,6 +24,7 @@ use super::{
 	syntax::Highlight,
 };
 use crate::{
+	git::model::{DiffDoc, FileDoc, Line, RowKind, Scope, short},
 	highlight::{Spans, Token},
 	session::repo::{Lines, Open, OpenMode, RowAction, rev_of},
 	view::{fmt, menus},
@@ -831,9 +831,9 @@ fn cols(app: &mut Kraken, show: &Show, split: bool) {
 		},
 		Show::File(file) => {
 			let rev = match &file.rev {
-				stencil_git::model::Rev::Worktree => String::from("Working tree"),
-				stencil_git::model::Rev::Index => String::from("Index"),
-				stencil_git::model::Rev::Commit(id) => format!("At {}", short(id)),
+				crate::git::model::Rev::Worktree => String::from("Working tree"),
+				crate::git::model::Rev::Index => String::from("Index"),
+				crate::git::model::Rev::Commit(id) => format!("At {}", short(id)),
 			};
 			let marked = app.diff.body.changed.iter().filter(|c| **c).count();
 			let ui = &mut app.ui;

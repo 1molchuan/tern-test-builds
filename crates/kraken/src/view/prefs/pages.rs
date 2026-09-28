@@ -1,10 +1,5 @@
 //! The preferences pages' contents.
 
-use stencil_git::{
-	Encoding, Identity,
-	model::{LfsOp, PullMode},
-	ops::{Gitflow, Op},
-};
 use stencil_icons::Icon;
 use stencil_ui::{Event, ui};
 
@@ -14,6 +9,11 @@ use super::{
 };
 use crate::{
 	ai::{ENDPOINT_ENV, KEY_ENV, MODEL_ENV},
+	git::{
+		Encoding, Identity,
+		model::{LfsOp, PullMode},
+		ops::{Gitflow, Op},
+	},
 	settings::{MIN_INITIAL_COMMITS, Profile, Settings, ThemePref},
 	view::{fmt, menus, pathpick::Kind},
 };
@@ -308,7 +308,7 @@ fn profiles(app: &mut Kraken) {
 					save(app);
 				}}>
 				<span class="radio"/>
-				<span ref=av class="kp-prof-ic av">{fmt::initials(&profile.identity.name)}</span>
+				<span ref=av class="kp-prof-ic av">{stencil_kit::initials(&profile.identity.name)}</span>
 				<span class="who">
 					<span class="t">{profile.name.clone()}</span>
 					<span class="s mono">{format!("{} <{}>", profile.identity.name, profile.identity.email)}</span>
@@ -325,7 +325,11 @@ fn profiles(app: &mut Kraken) {
 					}}><i:trash/></span>
 			</button>
 		);
-		ui.set_style_prop(r.av, "background", &fmt::avatar_background(&profile.identity.email));
+		ui.set_style_prop(
+			r.av,
+			"background",
+			&stencil_kit::avatar_background(&profile.identity.email),
+		);
 	}
 
 	let sec = section(app, "Add a profile");
@@ -1026,10 +1030,8 @@ fn sparse(app: &mut Kraken) {
 
 #[cfg(test)]
 mod tests {
-	use stencil_git::Identity;
-
 	use super::{mask, profile_problem};
-	use crate::settings::Profile;
+	use crate::{git::Identity, settings::Profile};
 
 	#[test]
 	fn profiles_need_unique_names_and_an_email() {

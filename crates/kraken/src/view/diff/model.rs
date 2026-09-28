@@ -2,7 +2,7 @@
 //! shows, for the unified, split and whole-file layouts, plus the pure
 //! helpers the renderer needs (row text, find-hit ranges, minimap bands).
 
-use stencil_git::model::{DiffDoc, DiffRow, Line, RowKind};
+use crate::git::model::{DiffDoc, DiffRow, Line, RowKind};
 
 /// Which side of a diff row a unified row shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -223,14 +223,23 @@ pub fn wrap(layout: &Layout, cols: usize, width: impl Fn(Vis) -> usize) -> (Layo
 			seg.push(u32::try_from(s).unwrap_or(u32::MAX));
 		}
 	}
-	let first = layout.first.iter().map(|&at| moved.get(at).copied().unwrap_or(0)).collect();
+	let first = layout
+		.first
+		.iter()
+		.map(|&at| moved.get(at).copied().unwrap_or(0))
+		.collect();
 	(Layout { vis, first }, seg)
 }
 
 /// The byte range of segment `seg` (`cols` characters each) of `text`.
 pub fn segment(text: &str, cols: usize, seg: usize) -> std::ops::Range<usize> {
 	let cols = cols.max(8);
-	let byte = |nth: usize| text.char_indices().nth(nth).map_or(text.len(), |(at, _)| at);
+	let byte = |nth: usize| {
+		text
+			.char_indices()
+			.nth(nth)
+			.map_or(text.len(), |(at, _)| at)
+	};
 	byte(seg * cols)..byte((seg + 1) * cols)
 }
 
@@ -325,9 +334,8 @@ pub fn bands(
 
 #[cfg(test)]
 mod tests {
-	use stencil_git::model::{DiffRequest, Hunk, Line, Scope};
-
 	use super::*;
+	use crate::git::model::{DiffRequest, Hunk, Line, Scope};
 
 	/// A line numbered `no` reading `text`.
 	fn line(no: u32, text: &str) -> Line {
@@ -340,9 +348,9 @@ mod tests {
 		let row = |kind, old, new| DiffRow { kind, old, new };
 		DiffDoc {
 			request:   DiffRequest {
-				path:     "a.rs".into(),
-				old_path: None,
-				scope:    Scope::Unstaged,
+				path:       "a.rs".into(),
+				old_path:   None,
+				scope:      Scope::Unstaged,
 				whitespace: Default::default(),
 			},
 			old_label: "index".into(),
@@ -375,7 +383,13 @@ mod tests {
 	fn wrapping_repeats_rows_per_segment_and_keeps_seeks() {
 		let base = unified(&doc());
 		// The removed half of row 2 is 20 characters: three 8-column segments.
-		let width = |v: Vis| if v == (Vis::Line { row: 2, side: Side::Old }) { 20 } else { 1 };
+		let width = |v: Vis| {
+			if v == (Vis::Line { row: 2, side: Side::Old }) {
+				20
+			} else {
+				1
+			}
+		};
 		let (layout, seg) = wrap(&base, 8, width);
 		assert_eq!(layout.len(), base.len() + 2);
 		assert_eq!(seg, [0, 0, 0, 1, 2, 0, 0, 0, 0]);
@@ -389,8 +403,10 @@ mod tests {
 	fn hunk_view_keeps_one_hunk() {
 		let mut d = doc();
 		// A second hunk after the first.
-		d.rows.push(DiffRow { kind: RowKind::Hunk, old: None, new: None });
-		d.rows.push(DiffRow { kind: RowKind::Added, old: None, new: Some(line(9, "z")) });
+		d.rows
+			.push(DiffRow { kind: RowKind::Hunk, old: None, new: None });
+		d.rows
+			.push(DiffRow { kind: RowKind::Added, old: None, new: Some(line(9, "z")) });
 		let mut second = d.hunks[0].clone();
 		second.row = 6;
 		d.hunks.push(second);

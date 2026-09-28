@@ -15,9 +15,10 @@
 //! tree's AI staging banner running / finished), `prefs-<page>`
 //! (`prefs::Page::slug`) and `dialog-<form>` (`dialog::demo`).
 //!
-//! `sidebar <kind>|rail|expanded` sets the navigator: the ref kind it lists
-//! (`branches`, `remotes`, `tags`, `stashes`, `worktrees`, `submodules`) or
-//! its shape (collapsing and expanding morph as with `[`; not persisted).
+//! `sidebar rail|expanded|fold <kind>|unfold <kind>|filter [text]` sets the
+//! sidebar: its shape (collapsing and expanding morph as with `[`), a
+//! section folded or unfolded (`branches`, `remotes`, `tags`, `stashes`,
+//! `worktrees`, `submodules`) or the filter text; not persisted.
 
 use std::{
 	fmt,
@@ -26,7 +27,6 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use stencil_git::model::{DiffRequest, Head, RowKind, Scope};
 use stencil_window::{
 	CommandError, Mode, Settle,
 	scenario::{self, Args},
@@ -34,12 +34,13 @@ use stencil_window::{
 
 use super::{Kraken, dialog, palette, prefs};
 use crate::{
+	git::model::{DiffRequest, Head, RowKind, Scope},
 	highlight,
 	session::{
 		Session, Waker,
 		repo::{AiAsk, AiPanel, AiStaging, AiState, Open, OpenMode, Selection},
 	},
-	settings::{Settings, SidebarKind, ThemePref},
+	settings::{Settings, ThemePref},
 };
 
 /// Settle time after a view is staged (ms): 400 for animations, then 450
@@ -53,7 +54,8 @@ const TERMINAL_OUTPUT: Duration = Duration::from_millis(2500);
 pub enum World {
 	/// `view <name>`: stage a screen (see the module docs).
 	View(String),
-	/// `sidebar <kind>|rail|expanded`: the navigator's kind or shape.
+	/// `sidebar rail|expanded|fold <kind>|unfold <kind>|filter [text]`: the
+	/// sidebar's shape, folded sections or filter.
 	Sidebar(String),
 }
 
@@ -227,20 +229,29 @@ fn first_file(app: &mut Kraken) -> Option<DiffRequest> {
 	})
 }
 
-/// `sidebar <kind>|rail|expanded`: lists `kind`, or collapses / expands
-/// the navigator (in memory only).
+/// `sidebar rail|expanded|fold <kind>|unfold <kind>|filter [text]`:
+/// collapses or expands the sidebar, folds or unfolds a section, or filters
+/// the refs (in memory only).
 fn sidebar(app: &mut Kraken, arg: &str) -> Result<Settle<Kraken>, CommandError> {
-	let s = &mut app.session.settings;
-	match arg {
-		"rail" => s.sidebar_collapsed = true,
-		"expanded" => s.sidebar_collapsed = false,
-		key => {
-			s.sidebar_kind = SidebarKind::from_key(key).ok_or_else(|| {
-				CommandError::Failed(format!(
-					"unknown sidebar {key}: a kind (branches, remotes, tags, stashes, worktrees, \
-					 submodules), rail or expanded"
-				))
-			})?;
+	let (head, rest) = arg.split_once(' ').unwrap_or((arg, ""));
+	let kind = || {
+		super::sidebar::Kind::from_key(rest.trim()).ok_or_else(|| {
+			CommandError::Failed(format!(
+				"unknown sidebar kind {rest}: branches, remotes, tags, stashes, worktrees or \
+				 submodules"
+			))
+		})
+	};
+	match head {
+		"rail" => app.session.settings.sidebar_collapsed = true,
+		"expanded" => app.session.settings.sidebar_collapsed = false,
+		"fold" => super::sidebar::set_folded(app, kind()?, true),
+		"unfold" => super::sidebar::set_folded(app, kind()?, false),
+		"filter" => super::sidebar::filter(app, rest),
+		_ => {
+			return Err(CommandError::Failed(format!(
+				"unknown sidebar {arg}: rail, expanded, fold <kind>, unfold <kind> or filter [text]"
+			)));
 		},
 	}
 	app.render();
@@ -390,7 +401,7 @@ fn loaded_view(app: &mut Kraken, view: &str, step: u8) -> Settle<Kraken> {
 		"graph-loading" => {
 			app.session.with_repo(|repo, _| {
 				repo.clear_selection();
-				repo.snap = std::rc::Rc::new(stencil_git::model::Snapshot::default());
+				repo.snap = std::rc::Rc::new(crate::git::model::Snapshot::default());
 				repo.ready = false;
 			});
 			app.render();
@@ -521,7 +532,7 @@ fn diff_view(app: &mut Kraken, view: &str, step: u8) -> Settle<Kraken> {
 			"hunk" => app.session.settings.diff_hunk_view = true,
 			"wrap" => app.session.settings.diff_wrap = true,
 			"whitespace" => {
-				let ws = stencil_git::model::Whitespace::IgnoreFormatting;
+				let ws = crate::git::model::Whitespace::IgnoreFormatting;
 				app.session.settings.diff_whitespace = ws;
 				app.session.with_repo(|repo, _| repo.set_whitespace(ws));
 			},
@@ -620,15 +631,15 @@ const USAGE: &str =
 	 of welcome, welcome-busy, graph, graph-loading, graph-search, graph-deep, range, wip, stash, \
 	 ai, ai-message, diff, file, history, split, pick, find, hunk, wrap, whitespace, ai-staging, \
 	 ai-staged, prefs, prefs-<page>, palette, palette-commands, palette-query, palette-branches, \
-	 palette-editor, tabs, terminal, dialog-<form>; sidebar <kind>|rail|expanded, kind one of \
-	 branches, remotes, tags, stashes, worktrees, submodules";
+	 palette-editor, tabs, terminal, dialog-<form>; sidebar rail|expanded|fold <kind>|unfold \
+	 <kind>|filter [text], kind one of branches, remotes, tags, stashes, worktrees, submodules";
 
 /// Opens the repository of `--repo DIR` or the first positional (else,
 /// windowed, the current directory).
 ///
 /// The window has the traffic lights in its 56 px topbar. Headless: no
 /// remembered tabs, the system theme (driven by the `appearance` command),
-/// the sidebar expanded on branches, the welcome screen without a
+/// the sidebar expanded with every section open, the welcome screen without a
 /// repository; `crates/kraken/goldens` holds one scenario per view. Other
 /// flags (launch services' `-psn_…`) are ignored.
 #[stencil_window::app(
@@ -663,7 +674,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Kraken, String> {
 		settings.remember_tabs = false;
 		settings.theme = ThemePref::System;
 		settings.sidebar_collapsed = false;
-		settings.sidebar_kind = SidebarKind::default();
+		settings.sidebar_folded.clear();
 	} else if dir.is_none() {
 		dir = Some(std::env::current_dir().unwrap_or_default());
 	}
@@ -673,8 +684,8 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Kraken, String> {
 impl Kraken {
 	/// What the app shows: active repository (head, selection, open file,
 	/// counts, running operations), tabs, notes, overlays, the sidebar
-	/// (listed kind, collapsed, filter), theme, viewport and the focused
-	/// element.
+	/// (collapsed, filter, folded kinds, sections), theme, viewport and the
+	/// focused element.
 	fn state(&self) -> Value {
 		let s = &self.session;
 		let repo = s.repo().map(|r| {

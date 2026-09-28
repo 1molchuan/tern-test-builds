@@ -7,16 +7,18 @@
 
 use std::{path::Path, process::Command};
 
-use stencil_git::{
-	model::{Head, Oid, ResetMode, Scope, short},
-	ops::Op,
-};
 use stencil_icons::Icon;
 use stencil_kit::{Menu, MenuHandle, MenuItem};
 use stencil_ui::NodeId;
 
 use super::{Kraken, dialog::Form};
-use crate::session::{notes::Level, repo::RowAction};
+use crate::{
+	git::{
+		model::{Head, Oid, ResetMode, Scope, short},
+		ops::Op,
+	},
+	session::{notes::Level, repo::RowAction},
+};
 
 /// Gap between a menu and the viewport edge (px).
 const EDGE: f32 = 8.0;
@@ -43,13 +45,21 @@ pub fn open_at(app: &mut Kraken, x: f32, y: f32, items: Vec<MenuItem<Kraken>>) {
 		return;
 	}
 	let menu = items.into_iter().fold(Menu::default(), Menu::item);
-	let handle = menu.on_close(|app: &mut Kraken| app.menus.open = None).open(&mut app.ui, x, y);
+	let handle = menu
+		.on_close(|app: &mut Kraken| app.menus.open = None)
+		.open(&mut app.ui, x, y);
 	let r = app.ui.rect(handle.root);
 	let [vw, vh] = app.ui.viewport;
 	let left = x.min(vw - r.w - EDGE).max(EDGE);
-	let top = if y + r.h > vh - EDGE { (y - r.h).max(EDGE) } else { y };
-	app.ui.set_style_prop(handle.root, "left", &format!("{left}px"));
-	app.ui.set_style_prop(handle.root, "top", &format!("{top}px"));
+	let top = if y + r.h > vh - EDGE {
+		(y - r.h).max(EDGE)
+	} else {
+		y
+	};
+	app.ui
+		.set_style_prop(handle.root, "left", &format!("{left}px"));
+	app.ui
+		.set_style_prop(handle.root, "top", &format!("{top}px"));
 	app.menus.open = Some(handle);
 }
 
@@ -79,7 +89,9 @@ fn run(app: &mut Kraken, op: Op) {
 
 /// The checked-out branch name (`None` when detached).
 fn current(app: &Kraken) -> Option<String> {
-	app.session.repo().and_then(|r| r.snap.head.branch().map(str::to_owned))
+	app.session
+		.repo()
+		.and_then(|r| r.snap.head.branch().map(str::to_owned))
 }
 
 // ------------------------------------------------------------------ commit
@@ -128,8 +140,10 @@ pub fn commit(app: &mut Kraken, id: &str, x: f32, y: f32) {
 				let op = Op::Reset { to: to.clone(), mode };
 				if mode == ResetMode::Hard {
 					super::dialog::open(app, Form::Confirm {
-						title:  String::from("Reset hard?"),
-						body:   String::from("Every uncommitted change in the working tree and index is discarded."),
+						title: String::from("Reset hard?"),
+						body: String::from(
+							"Every uncommitted change in the working tree and index is discarded.",
+						),
 						action: String::from("Reset hard"),
 						danger: true,
 						op,
@@ -143,7 +157,10 @@ pub fn commit(app: &mut Kraken, id: &str, x: f32, y: f32) {
 	if is_head {
 		items.push(item("Edit commit message…", Icon::Pen, move |app| {
 			let detail = app.session.repo().and_then(|r| r.detail.clone());
-			let (summary, body) = detail.map_or_else(|| (String::new(), String::new()), |d| (d.subject.clone(), d.body.clone()));
+			let (summary, body) = detail.map_or_else(
+				|| (String::new(), String::new()),
+				|d| (d.subject.clone(), d.body.clone()),
+			);
 			super::dialog::open(app, Form::EditMessage { summary, body });
 		}));
 	}
@@ -163,9 +180,16 @@ pub fn commit(app: &mut Kraken, id: &str, x: f32, y: f32) {
 		}),
 		item("Copy commit message", Icon::Message, move |app| {
 			let detail = app.session.repo().and_then(|r| r.detail.clone());
-			let text = detail.map_or_else(|| subject.clone(), |d| {
-				if d.body.is_empty() { d.subject.clone() } else { format!("{}\n\n{}", d.subject, d.body) }
-			});
+			let text = detail.map_or_else(
+				|| subject.clone(),
+				|d| {
+					if d.body.is_empty() {
+						d.subject.clone()
+					} else {
+						format!("{}\n\n{}", d.subject, d.body)
+					}
+				},
+			);
 			copy(app, &text);
 		}),
 		item("Save as patch…", Icon::Download, {
@@ -173,7 +197,8 @@ pub fn commit(app: &mut Kraken, id: &str, x: f32, y: f32) {
 			move |app| super::dialog::open(app, Form::SavePatch { id: id.clone() })
 		}),
 		item("Explain with AI", Icon::Sparkle, move |app| {
-			app.session.with_repo(|repo, _| repo.select_commit(&id, false, false));
+			app.session
+				.with_repo(|repo, _| repo.select_commit(&id, false, false));
 			app.session.ask_ai_commit();
 			app.render();
 		}),
@@ -236,7 +261,12 @@ pub fn branch(app: &mut Kraken, name: &str, remote: Option<&str>, x: f32, y: f32
 			let at = app
 				.session
 				.repo()
-				.and_then(|r| r.snap.branches.iter().find(|b| b.remote.is_none() && b.name == n))
+				.and_then(|r| {
+					r.snap
+						.branches
+						.iter()
+						.find(|b| b.remote.is_none() && b.name == n)
+				})
 				.map(|b| b.target.clone());
 			super::dialog::open(app, Form::CreateBranch { at });
 		}));
@@ -351,7 +381,9 @@ pub fn file(app: &mut Kraken, path: &str, scope: FileScope, x: f32, y: f32) {
 				move |app| {
 					super::dialog::open(app, Form::Confirm {
 						title:  format!("Discard changes to {}?", super::fmt::split_path(&p).1),
-						body:   String::from("The file returns to its staged state; untracked files are deleted."),
+						body:   String::from(
+							"The file returns to its staged state; untracked files are deleted.",
+						),
 						action: String::from("Discard"),
 						danger: true,
 						op:     Op::Discard(vec![p.clone()]),
@@ -389,14 +421,24 @@ pub fn file(app: &mut Kraken, path: &str, scope: FileScope, x: f32, y: f32) {
 	items.push(item("File history", Icon::History, {
 		let p = p.clone();
 		move |app| {
-			let request = stencil_git::model::DiffRequest { path: p.clone(), old_path: None, scope: Scope::Unstaged, whitespace: Default::default() };
-			app.session.with_repo(|repo, _| repo.open_file(request, crate::session::repo::OpenMode::History));
+			let request = crate::git::model::DiffRequest {
+				path:       p.clone(),
+				old_path:   None,
+				scope:      Scope::Unstaged,
+				whitespace: Default::default(),
+			};
+			app.session
+				.with_repo(|repo, _| repo.open_file(request, crate::session::repo::OpenMode::History));
 			app.render();
 		}
 	}));
 	let editor = app.session.settings.external_editor.trim().to_owned();
 	if !editor.is_empty() {
-		let label = editor.split_whitespace().next().unwrap_or("editor").to_owned();
+		let label = editor
+			.split_whitespace()
+			.next()
+			.unwrap_or("editor")
+			.to_owned();
 		items.push(
 			MenuItem::new(format!("Open in {label}"))
 				.lead(Icon::Code)
@@ -410,7 +452,11 @@ pub fn file(app: &mut Kraken, path: &str, scope: FileScope, x: f32, y: f32) {
 		let p = p.clone();
 		move |app| open_default(app, &p)
 	}));
-	let reveal = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in file manager" };
+	let reveal = if cfg!(target_os = "macos") {
+		"Show in Finder"
+	} else {
+		"Show in file manager"
+	};
 	items.push(item(reveal, Icon::Folder, {
 		let p = p.clone();
 		move |app| reveal_file(app, &p)
@@ -418,7 +464,10 @@ pub fn file(app: &mut Kraken, path: &str, scope: FileScope, x: f32, y: f32) {
 	items.push(item("Copy file path", Icon::Copy, {
 		let p = p.clone();
 		move |app| {
-			let abs = app.session.repo().map_or_else(|| p.clone(), |r| r.root.join(&p).display().to_string());
+			let abs = app
+				.session
+				.repo()
+				.map_or_else(|| p.clone(), |r| r.root.join(&p).display().to_string());
 			copy(app, &abs);
 		}
 	}));
@@ -458,8 +507,18 @@ pub fn drop_ref(app: &mut Kraken, source: &RefTarget, target: &RefTarget, x: f32
 		Head::Branch { name, .. } => Some(name.clone()),
 		Head::Detached { .. } => None,
 	};
-	let target_local = !target.tag && repo.snap.branches.iter().any(|b| b.remote.is_none() && b.name == target.name);
-	let source_local = !source.tag && repo.snap.branches.iter().any(|b| b.remote.is_none() && b.name == source.name);
+	let target_local = !target.tag
+		&& repo
+			.snap
+			.branches
+			.iter()
+			.any(|b| b.remote.is_none() && b.name == target.name);
+	let source_local = !source.tag
+		&& repo
+			.snap
+			.branches
+			.iter()
+			.any(|b| b.remote.is_none() && b.name == source.name);
 	let (s, t) = (source.name.clone(), target.name.clone());
 	let mut items = Vec::new();
 	if head.as_deref() == Some(t.as_str()) {
@@ -475,7 +534,9 @@ pub fn drop_ref(app: &mut Kraken, source: &RefTarget, target: &RefTarget, x: f32
 		items.push(
 			MenuItem::new(format!("Rebase {s} onto {t}"))
 				.lead(Icon::Rebase)
-				.on_click(move |app: &mut Kraken| run(app, Op::RebaseOnto { source: s.clone(), target: t.clone() })),
+				.on_click(move |app: &mut Kraken| {
+					run(app, Op::RebaseOnto { source: s.clone(), target: t.clone() })
+				}),
 		);
 	}
 	if target_local {
@@ -488,7 +549,11 @@ pub fn drop_ref(app: &mut Kraken, source: &RefTarget, target: &RefTarget, x: f32
 		);
 	}
 	if items.is_empty() {
-		app.session.notes.push(Level::Info, "Nothing to do", format!("{} → {}", source.name, target.name));
+		app.session.notes.push(
+			Level::Info,
+			"Nothing to do",
+			format!("{} → {}", source.name, target.name),
+		);
 		app.render();
 		return;
 	}
@@ -508,7 +573,9 @@ pub fn rows(app: &mut Kraken, x: f32, y: f32) {
 			items.push(apply_item(format!("Stage {lines}"), Icon::Plus, RowAction::Stage));
 			items.push(apply_item(format!("Discard {lines}…"), Icon::Revert, RowAction::Discard));
 		},
-		Scope::Staged => items.push(apply_item(format!("Unstage {lines}"), Icon::Minus, RowAction::Unstage)),
+		Scope::Staged => {
+			items.push(apply_item(format!("Unstage {lines}"), Icon::Minus, RowAction::Unstage))
+		},
 		_ => {},
 	}
 	items.push(item("Copy lines", Icon::Copy, |app| {
@@ -520,14 +587,17 @@ pub fn rows(app: &mut Kraken, x: f32, y: f32) {
 
 /// A menu item applying `action` to the picked rows (discard confirms).
 fn apply_item(label: String, icon: Icon, action: RowAction) -> MenuItem<Kraken> {
-	MenuItem::new(label).lead(icon).on_click(move |app: &mut Kraken| {
-		if action == RowAction::Discard {
-			super::dialog::open(app, Form::DiscardRows);
-			return;
-		}
-		app.session.with_repo(|repo, notes| repo.apply_rows(action, notes));
-		app.render();
-	})
+	MenuItem::new(label)
+		.lead(icon)
+		.on_click(move |app: &mut Kraken| {
+			if action == RowAction::Discard {
+				super::dialog::open(app, Form::DiscardRows);
+				return;
+			}
+			app.session
+				.with_repo(|repo, notes| repo.apply_rows(action, notes));
+			app.render();
+		})
 }
 
 /// A labelled item with a leading icon.
@@ -556,14 +626,20 @@ fn absolute(app: &Kraken, path: Option<&str>) -> Option<std::path::PathBuf> {
 fn spawn_line(app: &mut Kraken, line: &str, arg: &Path, what: &str) {
 	let mut parts = line.split_whitespace();
 	let Some(program) = parts.next() else {
-		app.session.notes.push(Level::Info, format!("No {what} configured"), "set one in Preferences › External tools");
+		app.session.notes.push(
+			Level::Info,
+			format!("No {what} configured"),
+			"set one in Preferences › External tools",
+		);
 		app.render();
 		return;
 	};
 	let mut command = Command::new(program);
 	command.args(parts).arg(arg);
 	if let Err(error) = command.spawn() {
-		app.session.notes.push(Level::Error, format!("Could not open the {what}"), error.to_string());
+		app.session
+			.notes
+			.push(Level::Error, format!("Could not open the {what}"), error.to_string());
 		app.render();
 	}
 }

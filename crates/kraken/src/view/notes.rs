@@ -53,8 +53,10 @@ pub fn toggle(app: &mut Kraken, ev: &mut Event) {
 	app.ui.add_class(pop, "pop");
 	app.ui.add_class(pop, "notes-pop");
 	let right = app.ui.viewport[0] - (r.x + r.w);
-	app.ui.set_style_prop(pop, "right", &format!("{}px", right.max(8.0)));
-	app.ui.set_style_prop(pop, "top", &format!("{}px", r.y + r.h + 6.0));
+	app.ui
+		.set_style_prop(pop, "right", &format!("{}px", right.max(8.0)));
+	app.ui
+		.set_style_prop(pop, "top", &format!("{}px", r.y + r.h + 6.0));
 	app.ui.append(body, pop);
 	app.notes.pop = Some(pop);
 	app.session.notes.read();
@@ -82,7 +84,15 @@ pub const fn open_root(app: &Kraken) -> Option<NodeId> {
 /// Rebuilds the bell list's rows.
 fn fill(app: &mut Kraken, pop: NodeId) {
 	let now = fmt::now();
-	let notes: Vec<Note> = app.session.notes.list.iter().rev().take(40).cloned().collect();
+	let notes: Vec<Note> = app
+		.session
+		.notes
+		.list
+		.iter()
+		.rev()
+		.take(40)
+		.cloned()
+		.collect();
 	let ui = &mut app.ui;
 	ui.clear_children(pop);
 	ui!(ui, pop =>

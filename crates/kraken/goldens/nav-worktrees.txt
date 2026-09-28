@@ -1,4 +1,0 @@
-# Kraken's sidebar navigator listing worktrees, over the graph.
-view graph
-sidebar worktrees
-shot nav-worktrees

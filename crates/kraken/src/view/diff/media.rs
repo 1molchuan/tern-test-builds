@@ -5,17 +5,18 @@
 
 use std::rc::Rc;
 
-use stencil_git::{
+use stencil_ui::{
+	ImageKey, NodeId, PaintCx,
+	gfx::{self, ImageData, ImageFormat},
+	ui,
+};
+
+use super::Kraken;
+use crate::git::{
 	asset::{Assets, MAX_FILE_BYTES, Picture, Side},
 	model::{LfsOp, short},
 	ops::Op,
 };
-use stencil_ui::{
-	ImageKey, NodeId, PaintCx, ui,
-	gfx::{self, ImageData, ImageFormat},
-};
-
-use super::Kraken;
 
 /// Uploaded previews of the shown change (released when it changes).
 #[derive(Default)]
@@ -81,7 +82,11 @@ fn side(app: &mut Kraken, col: NodeId, side: &Side, new: bool, label: &str) {
 	match side {
 		Side::Empty => {
 			let text = if new { "Deleted" } else { "Did not exist" };
-			let hint = if new { "The file is gone on this side." } else { "The file is new on this side." };
+			let hint = if new {
+				"The file is gone on this side."
+			} else {
+				"The file is new on this side."
+			};
 			ui.add_class(r.frame, "none");
 			ui!(ui, r.frame =>
 				<div class="kd-mcard"><div class="t">{text}</div><div class="s">{hint}</div></div>

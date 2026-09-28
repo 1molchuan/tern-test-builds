@@ -11,10 +11,6 @@
 use std::rc::Rc;
 
 use rustc_hash::FxHashSet;
-use stencil_git::{
-	model::{Commit, CommitDetail, Oid, RangeDetail, RefKind, RefLabel, Stash, short},
-	ops::Op,
-};
 use stencil_icons::Icon;
 use stencil_kit::MarkdownView;
 use stencil_ui::{Component, Event, EventKind, NodeId, ui};
@@ -24,7 +20,13 @@ use super::{
 	Same,
 	files::{self, Entry, ListKind},
 };
-use crate::session::repo::{AiAsk, AiPanel, AiState, RepoSession};
+use crate::{
+	git::{
+		model::{Commit, CommitDetail, Oid, RangeDetail, RefKind, RefLabel, Stash, short},
+		ops::Op,
+	},
+	session::repo::{AiAsk, AiPanel, AiState, RepoSession},
+};
 
 /// Shortest message box when dragged (px).
 const MSG_MIN: f32 = 36.0;

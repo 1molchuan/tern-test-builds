@@ -11,18 +11,20 @@
 
 mod source;
 
-use stencil_git::{
-	model::{DiffRequest, ResetMode, Scope as DiffScope},
-	ops::Op,
-};
 use stencil_kit::{Kbd, Kbds};
 use stencil_ui::{Event, Key, NodeId, ScrollBlock, Tag, Ui, ui};
 
 use self::source::{Action, Context, Hint, Lead, OpenCtx, RecentCtx, RepoCtx, Section, TabCtx};
 use super::{Kraken, dialog, dialog::Form, menus, prefs};
-use crate::session::{
-	notes::Level,
-	repo::{OpenMode, RepoSession, RowAction, Selection},
+use crate::{
+	git::{
+		model::{DiffRequest, ResetMode, Scope as DiffScope},
+		ops::Op,
+	},
+	session::{
+		notes::Level,
+		repo::{OpenMode, RepoSession, RowAction, Selection},
+	},
 };
 
 /// What the palette lists.
@@ -299,9 +301,9 @@ fn context_file(repo: &RepoSession) -> Option<DiffRequest> {
 		&& let Some(f) = detail.files.first()
 	{
 		return Some(DiffRequest {
-			path:     f.path.clone(),
-			old_path: f.old_path.clone(),
-			scope:    DiffScope::Commit(id.to_owned()),
+			path:       f.path.clone(),
+			old_path:   f.old_path.clone(),
+			scope:      DiffScope::Commit(id.to_owned()),
 			whitespace: Default::default(),
 		});
 	}
@@ -311,7 +313,12 @@ fn context_file(repo: &RepoSession) -> Option<DiffRequest> {
 	} else {
 		DiffScope::Staged
 	};
-	Some(DiffRequest { path: f.path.clone(), old_path: f.old_path.clone(), scope, whitespace: Default::default() })
+	Some(DiffRequest {
+		path: f.path.clone(),
+		old_path: f.old_path.clone(),
+		scope,
+		whitespace: Default::default(),
+	})
 }
 
 // ----------------------------------------------------------------- render

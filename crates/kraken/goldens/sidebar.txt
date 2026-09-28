@@ -1,0 +1,7 @@
+# Kraken's sidebar ref digest over the graph: every kind at once (branches,
+# remotes with their capped sub-lists, tag and stash chips, the empty kinds
+# folded into one line). Shoot it on a big and a small repository, e.g.
+# `kraken shot sidebar --repo /path/to/repo`.
+view graph
+sidebar expanded
+shot sidebar

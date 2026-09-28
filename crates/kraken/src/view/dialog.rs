@@ -13,10 +13,6 @@
 
 use std::{path::PathBuf, rc::Rc};
 
-use stencil_git::{
-	model::{Head, Oid, short},
-	ops::Op,
-};
 use stencil_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, ui};
 
@@ -24,7 +20,13 @@ use super::{
 	Kraken,
 	pathpick::{self, Kind, Picker},
 };
-use crate::session::repo::RowAction;
+use crate::{
+	git::{
+		model::{Head, Oid, short},
+		ops::Op,
+	},
+	session::repo::RowAction,
+};
 
 /// A form to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -206,8 +208,8 @@ pub fn close(app: &mut Kraken) {
 ///
 /// Names: `branch` (with a malformed name), `rename`, `tag`, `message`,
 /// `remote` (GitHub), `remote-url`, `open`, `init`, `clone` (URL typed),
-/// `patch`, `stash`, `confirm`, `discard`, `ai-stage`. Returns false for an unknown
-/// name.
+/// `patch`, `stash`, `confirm`, `discard`, `ai-stage`. Returns false for an
+/// unknown name.
 pub fn demo(app: &mut Kraken, name: &str) -> bool {
 	let head = app
 		.session
@@ -463,13 +465,16 @@ fn spec(app: &Kraken, form: &Form) -> Spec {
 			..base(if *danger { Icon::Warn } else { Icon::Info }, title, String::new(), action)
 		},
 		Form::AiStage => {
-			let n = app.session.repo().map_or(0, |r| r.snap.working.unstaged().count());
+			let n = app
+				.session
+				.repo()
+				.map_or(0, |r| r.snap.working.unstaged().count());
 			Spec {
 				note: Some((
 					Icon::Info,
 					String::from(
-						"Each hunk and new file is judged against your words; only clear matches \
-						 are staged.",
+						"Each hunk and new file is judged against your words; only clear matches are \
+						 staged.",
 					),
 				)),
 				..base(

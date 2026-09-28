@@ -7,15 +7,15 @@
 
 use std::path::PathBuf;
 
-use stencil_git::model::{
-	Branch, Commit, DiffRequest, Head, LfsOp, Oid, PullMode, ResetMode, Scope as DiffScope,
-	WorkingFile,
-};
 use stencil_icons::Icon;
 use stencil_kit::fuzzy::fuzzy;
 
 use super::Scope;
 use crate::{
+	git::model::{
+		Branch, Commit, DiffRequest, Head, LfsOp, Oid, PullMode, ResetMode, Scope as DiffScope,
+		WorkingFile,
+	},
 	session::repo::{OpenMode, RowAction},
 	settings::ThemePref,
 	view::prefs::Page,
@@ -580,11 +580,21 @@ fn editor(ctx: &Context<'_>) -> Vec<Item> {
 		items.push(Item::new(g, "Next change", Icon::Chev, Action::NextChange).keys("hunk down"));
 		items.push(Item::new(g, "Previous change", Icon::ChevUp, Action::PrevChange).keys("hunk up"));
 	}
-	items.push(Item::new(g, "Next file", Icon::ChevR, Action::NextFile).kbd(&["]"]).keys("file down"));
-	items.push(Item::new(g, "Previous file", Icon::Back, Action::PrevFile).kbd(&["["]).keys("file up"));
+	items.push(
+		Item::new(g, "Next file", Icon::ChevR, Action::NextFile)
+			.kbd(&["]"])
+			.keys("file down"),
+	);
+	items.push(
+		Item::new(g, "Previous file", Icon::Back, Action::PrevFile)
+			.kbd(&["["])
+			.keys("file up"),
+	);
 	if open.mode != OpenMode::History {
 		items.push(
-			Item::new(g, "Toggle line wrap", Icon::Type, Action::ToggleWrap).kbd(&["W"]).keys("wrap long lines"),
+			Item::new(g, "Toggle line wrap", Icon::Type, Action::ToggleWrap)
+				.kbd(&["W"])
+				.keys("wrap long lines"),
 		);
 		items.push(
 			Item::new(g, "Cycle whitespace handling", Icon::Funnel, Action::CycleWhitespace)
@@ -929,7 +939,7 @@ fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, items: &mut Vec<Item>) {
 /// Commands on the single selected commit.
 fn selected_commands(repo: &RepoCtx<'_>, id: &str, items: &mut Vec<Item>) {
 	let g = Group::Commands;
-	let short = stencil_git::model::short(id).to_owned();
+	let short = crate::git::model::short(id).to_owned();
 	let oid = || id.to_owned();
 	let is_head = repo.head.oid() == Some(id);
 	let branch = repo.head.branch().unwrap_or("HEAD");
@@ -1116,7 +1126,12 @@ fn files(ctx: &Context<'_>) -> Vec<Item> {
 				(true, false) => "staged",
 				_ => "unstaged",
 			};
-			let request = DiffRequest { path: f.path.clone(), old_path: f.old_path.clone(), scope, whitespace: Default::default() };
+			let request = DiffRequest {
+				path: f.path.clone(),
+				old_path: f.old_path.clone(),
+				scope,
+				whitespace: Default::default(),
+			};
 			let mut item =
 				Item::new(Group::Files, f.path.clone(), Icon::File, Action::OpenFile(request))
 					.note(side)
@@ -1174,9 +1189,8 @@ fn commit_item(ctx: &Context<'_>, c: &Commit) -> Item {
 
 #[cfg(test)]
 mod tests {
-	use stencil_git::model::Change;
-
 	use super::*;
+	use crate::git::model::Change;
 
 	fn branch(name: &str, remote: Option<&str>, current: bool) -> Branch {
 		Branch {
@@ -1229,22 +1243,22 @@ mod tests {
 				],
 				files:    vec![
 					WorkingFile {
-						path:     String::from("src/main.rs"),
-						old_path: None,
-						staged:   Some(Change::Modified),
-						unstaged: None,
-						staged_stat: None,
+						path:          String::from("src/main.rs"),
+						old_path:      None,
+						staged:        Some(Change::Modified),
+						unstaged:      None,
+						staged_stat:   None,
 						unstaged_stat: None,
-						conflict: None,
+						conflict:      None,
 					},
 					WorkingFile {
-						path:     String::from("README.md"),
-						old_path: None,
-						staged:   None,
-						unstaged: Some(Change::Untracked),
-						staged_stat: None,
+						path:          String::from("README.md"),
+						old_path:      None,
+						staged:        None,
+						unstaged:      Some(Change::Untracked),
+						staged_stat:   None,
 						unstaged_stat: None,
-						conflict: None,
+						conflict:      None,
 					},
 				],
 			}

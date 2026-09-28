@@ -1,22 +1,31 @@
-//! The sidebar: the kit navigator ([`Navigator`]) over the active
-//! repository.
+//! The sidebar: every ref kind of the active repository at once, as a
+//! dense digest that collapses to an icon rail.
 //!
-//! Toggles on top, beside the always-visible graph: Changes opens and closes
-//! the working tree's sheet (badged with the changed paths) and Terminal the
-//! drawer (a dot while a shell runs). Below, one ref kind at a time behind the
-//! icon tabs (keys 1–6): branches and remotes as folder trees, tags,
-//! stashes, worktrees and submodules, narrowed by the navigator's filter
-//! (`/`) and headed by the kind's action. The foot holds an
-//! in-progress-operation card and the branch footer (head, ahead/behind,
-//! upstream and commit count under a hairline). Collapsed (`[`), the
-//! navigator morphs into the icon rail with counts, and the footer becomes
-//! the branch button with an ahead/behind pip. Welcome tabs list the recent
+//! Under the filter (`/`, matching across every kind, chips too), each kind
+//! is a section (kit `NavGroup`: label, mono count, hover action; a click on
+//! its title folds it, persisted per kind; a filter unfolds the sections with
+//! hits): branches as a folder tree of 24px rows (the checked-out one bold
+//! with a check, ahead/behind in mono), remotes as one row per remote with
+//! its branches beneath in a sub-list capped at 5½ rows that scrolls inside
+//! behind a fade, tags and stashes as chip clouds (the newest tag tinted),
+//! worktrees and submodules as rows. Kinds with nothing to list fold into one
+//! dim line. Changes and the terminal are not here: the graph's working-tree
+//! row opens Changes (`W`), the topbar holds the terminal (`⌃``).
+//!
+//! The foot holds an in-progress-operation card and the branch footer
+//! (head, ahead/behind, upstream and commit count under a hairline).
+//! Collapsed (`[`), the digest springs into a 56px rail (kit
+//! [`RailMorph`]): one icon per non-empty kind with a count pip (a click
+//! expands and scrolls to that section; keys 1–6 do the same) and the
+//! branch button with an ahead/behind pip. Welcome tabs list the recent
 //! repositories instead.
 //!
-//! Rows: click jumps to the ref's commit, double-click checks it out,
-//! right-click (or ⌃-click) opens its menu, and branches and tags drag onto
-//! each other ([`super::refdrag`]). The list rebuilds only when its rows
-//! change; the active kind and the rail persist in the settings.
+//! Rows and chips: click jumps to the ref's commit, double-click checks it
+//! out, right-click (or ⌃-click) opens its menu, branches and tags drag onto
+//! each other ([`super::refdrag`]); ↑↓ move between them, ⏎ activates. Each
+//! section rebuilds only when its content changes.
+
+use std::cmp::Ordering;
 
 use rustc_hash::FxHashSet;
 use stencil_git::{
@@ -25,70 +34,239 @@ use stencil_git::{
 };
 use stencil_icons::Icon;
 use stencil_kit::{
-	DotState, NavKind, NavToggle, Navigator, NavigatorHandle, StatusDot, ToggleMark,
+	DotState, NavGroup, NavGroupHandle, StatusDot,
+	motion::{Frame, MorphRun, RailMorph, centre, ramp},
 };
-use stencil_ui::{Component, Event, EventKind, NodeId, PointerButton, ui};
+use stencil_ui::{
+	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock, css::Property as P,
+	gfx::Rect, ui,
+};
 
 use super::{Kraken, dialog::Form, fmt, menus, menus::RefTarget, refdrag};
-use crate::{session::repo::Selection, settings::SidebarKind};
 
-/// The ref kinds in tab order: kind, label, icon.
-const KINDS: [(SidebarKind, &str, Icon); 6] = [
-	(SidebarKind::Branches, "Branches", Icon::Branch),
-	(SidebarKind::Remotes, "Remotes", Icon::Globe),
-	(SidebarKind::Tags, "Tags", Icon::Tag),
-	(SidebarKind::Stashes, "Stashes", Icon::Stash),
-	(SidebarKind::Worktrees, "Worktrees", Icon::Layers),
-	(SidebarKind::Submodules, "Submodules", Icon::Box),
-];
+/// Remote branches a remote's sub-list shows before it scrolls.
+const SUB_ROWS: usize = 5;
 
-/// The mounted navigator and list state.
+/// A kind of ref: one section of the digest and one rail icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+	/// Local branches (a folder tree on `/`).
+	Branches,
+	/// Remotes with their remote-tracking branches.
+	Remotes,
+	/// Tags.
+	Tags,
+	/// Stash entries.
+	Stashes,
+	/// Linked worktrees.
+	Worktrees,
+	/// Submodules.
+	Submodules,
+}
+
+impl Kind {
+	/// Every kind in digest order (keys 1–6).
+	pub const ALL: [Self; 6] =
+		[Self::Branches, Self::Remotes, Self::Tags, Self::Stashes, Self::Worktrees, Self::Submodules];
+
+	/// The persisted key (`branches`, …).
+	pub const fn key(self) -> &'static str {
+		match self {
+			Self::Branches => "branches",
+			Self::Remotes => "remotes",
+			Self::Tags => "tags",
+			Self::Stashes => "stashes",
+			Self::Worktrees => "worktrees",
+			Self::Submodules => "submodules",
+		}
+	}
+
+	/// The kind for key `key`.
+	pub fn from_key(key: &str) -> Option<Self> {
+		Self::ALL.into_iter().find(|k| k.key() == key)
+	}
+
+	/// Section title.
+	const fn label(self) -> &'static str {
+		match self {
+			Self::Branches => "Branches",
+			Self::Remotes => "Remotes",
+			Self::Tags => "Tags",
+			Self::Stashes => "Stashes",
+			Self::Worktrees => "Worktrees",
+			Self::Submodules => "Submodules",
+		}
+	}
+
+	/// Rail icon.
+	const fn icon(self) -> Icon {
+		match self {
+			Self::Branches => Icon::Branch,
+			Self::Remotes => Icon::Globe,
+			Self::Tags => Icon::Tag,
+			Self::Stashes => Icon::Stash,
+			Self::Worktrees => Icon::Layers,
+			Self::Submodules => Icon::Box,
+		}
+	}
+
+	/// The header action: icon, label, title.
+	const fn action(self) -> Option<(Icon, &'static str, &'static str)> {
+		match self {
+			Self::Branches => Some((Icon::Plus, "New branch", "New branch  ⌘B")),
+			Self::Remotes => Some((Icon::Plus, "Add remote", "Add remote")),
+			Self::Tags => Some((Icon::Plus, "New tag", "New tag at HEAD")),
+			Self::Stashes => Some((Icon::Plus, "Stash changes", "Stash changes")),
+			Self::Worktrees | Self::Submodules => None,
+		}
+	}
+
+	/// Position in [`Self::ALL`].
+	const fn index(self) -> usize {
+		self as usize
+	}
+}
+
+/// The sidebar's nodes and state.
 #[derive(Default)]
 pub struct Sidebar {
-	/// The navigator ([`mount`]).
-	nav:    Option<NavigatorHandle>,
+	/// The mounted digest ([`mount`]).
+	nodes:     Option<Nodes>,
+	/// Collapsed folder keys (`b:feature`, `b:feature/ui`) and remotes
+	/// (`r:origin`).
+	closed:    FxHashSet<String>,
+	/// The filter text.
+	query:     String,
+	/// Sections folded while filtering (reset with the filter).
+	shut:      FxHashSet<Kind>,
+	/// What each section last showed.
+	shown:     [Option<Section>; 6],
+	/// What the recent list last showed (welcome tabs).
+	recent:    Option<Vec<(String, String)>>,
+	/// What the chrome (counts, foot) last showed.
+	chrome:    Option<Chrome>,
+	/// The shape on screen: collapsed to the rail.
+	collapsed: bool,
+	/// The running collapse/expand morph.
+	morph:     MorphRun,
+}
+
+/// The mounted parts.
+struct Nodes {
+	/// `.kd`: filter, sections and foot at the sidebar's full width.
+	body:   NodeId,
+	/// `label.nv-filter`.
+	filter: NodeId,
+	/// The filter `<input>`.
+	input:  NodeId,
+	/// `.kd-list`, the scrolling sections.
+	list:   NodeId,
+	/// One section per [`Kind`].
+	groups: [NavGroupHandle; 6],
+	/// `.nav-fold`: the empty kinds' line.
+	fold:   NodeId,
+	/// `.nv-empty`: nothing matches the filter.
+	none:   NodeId,
+	/// `.kd-recent`: recent repositories (welcome tabs).
+	recent: NodeId,
+	/// Its rows.
+	rows:   NodeId,
+	/// Its count.
+	rcount: NodeId,
 	/// `.op-host` in the foot.
 	op:     NodeId,
 	/// `.k-branch`, the branch footer.
 	card:   NodeId,
-	/// Collapsed folder keys (`b:feature`, `r:origin`, `r:origin/fix`).
-	closed: FxHashSet<String>,
-	/// The filter text.
-	query:  String,
-	/// What the list last showed.
-	shown:  Option<List>,
-	/// What the chrome (modes, counts, foot) last showed.
-	chrome: Option<Chrome>,
+	/// `.kd-rail`.
+	rail:   NodeId,
+	/// Rail buttons and their pips, per [`Kind`].
+	rks:    [(NodeId, NodeId); 6],
+	/// `.kd-rfoot`: the branch footer's rail button.
+	rfoot:  NodeId,
+	/// Its icon.
+	ricon:  NodeId,
+	/// Its pip.
+	rpip:   NodeId,
 }
 
-/// What the navigator's list shows.
+/// One section's content and header count.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum List {
-	/// The active kind's rows.
-	Refs(SidebarKind, Vec<Row>),
-	/// Recent repositories on welcome tabs: name and path.
-	Recent(Vec<(String, String)>),
+struct Section {
+	/// Header count (hits while filtering).
+	count:   usize,
+	/// What it lists.
+	content: Content,
 }
 
-/// One list row.
+/// What a section lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Content {
+	/// Rows (branches, worktrees, submodules).
+	Rows(Vec<Row>),
+	/// Remotes, each with its branches.
+	Remotes(Vec<Remote>),
+	/// A chip cloud (tags, stashes).
+	Chips(Vec<Chip>),
+}
+
+impl Content {
+	/// Nothing to list.
+	fn is_empty(&self) -> bool {
+		match self {
+			Self::Rows(v) => v.is_empty(),
+			Self::Remotes(v) => v.is_empty(),
+			Self::Chips(v) => v.is_empty(),
+		}
+	}
+}
+
+/// One row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Row {
 	/// What it is.
-	kind:  Kind,
+	item:  Item,
+	/// Dim leading part of the label (a remote branch's folders).
+	dim:   String,
 	/// Label text.
 	label: String,
 	/// Nesting depth.
 	depth: u8,
 	/// Trailing meta.
 	meta:  Meta,
-	/// Checked out (branches) or current (worktrees).
+	/// Checked out.
 	cur:   bool,
 }
 
-/// What a row stands for.
+/// A remote and its branches.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Kind {
-	/// A collapsible folder (`key` in [`Sidebar::closed`]).
+struct Remote {
+	/// Its name.
+	name:   String,
+	/// Its branches (hits while filtering).
+	count:  usize,
+	/// Its sub-list is closed.
+	closed: bool,
+	/// Its branch rows (none when closed).
+	rows:   Vec<Row>,
+}
+
+/// One chip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Chip {
+	/// What it is.
+	item:   Item,
+	/// Label text.
+	label:  String,
+	/// Tooltip.
+	title:  String,
+	/// The newest tag.
+	latest: bool,
+}
+
+/// What a row or chip stands for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Item {
+	/// A collapsible folder or remote (`key` in [`Sidebar::closed`]).
 	Folder {
 		/// Collapse key.
 		key:    String,
@@ -135,8 +313,6 @@ enum Kind {
 		/// Its path.
 		path: String,
 	},
-	/// A placeholder line (`No tags`).
-	Empty,
 }
 
 /// A row's trailing meta.
@@ -152,23 +328,19 @@ enum Meta {
 	Gone,
 }
 
-/// Modes, counts and foot state.
+/// Counts and foot state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Chrome {
 	/// Commits loaded (and whether more exist).
-	commits:  (usize, bool),
-	/// Changed paths.
-	changes:  usize,
-	/// Terminal running / open.
-	terminal: (bool, bool),
-	/// The working tree's sheet is open (the working tree is selected).
-	wip:      bool,
+	commits: (usize, bool),
 	/// The branch footer.
-	card:     Option<Card>,
+	card:    Option<Card>,
 	/// The in-progress operation: kind and conflicts.
-	op:       Option<(OperationKind, Vec<String>)>,
-	/// Ref counts in [`KINDS`] order.
-	counts:   [usize; 6],
+	op:      Option<(OperationKind, Vec<String>)>,
+	/// Unfiltered counts per [`Kind`] (remotes: their branches).
+	counts:  [usize; 6],
+	/// Kinds with something to list (remotes: any remote).
+	present: [bool; 6],
 }
 
 /// The branch footer.
@@ -190,74 +362,264 @@ struct Card {
 	loading:  bool,
 }
 
-/// Mounts the navigator into `#sidebar` (the panel follows its width) and
-/// the foot's operation card and branch footer.
+/// Mounts the digest and its rail into `#sidebar`.
 pub fn mount(app: &mut Kraken) {
-	let (side, panel) = (app.regions.sidebar, app.regions.panel);
-	let s = &app.session.settings;
-	let mut nav = Navigator::<Kraken>::default()
-		.toggle(NavToggle::new("changes", "Changes", Icon::Diff).keys("W"))
-		.toggle(NavToggle::new("terminal", "Terminal", Icon::Terminal).keys("⌃`"))
-		.active(s.sidebar_kind.key())
-		.collapsed(s.sidebar_collapsed)
-		.follow(panel)
-		.on_toggle(|app: &mut Kraken, key| {
-			if key == "changes" {
-				toggle_changes(app);
-			} else {
-				app.session.toggle_terminal();
-				app.render();
-			}
-		})
-		.on_kind(|app: &mut Kraken, key| {
-			if let Some(kind) = SidebarKind::from_key(key) {
-				app.session.settings.sidebar_kind = kind;
-				app.session.save_settings();
-			}
-			sync(app);
-		})
-		.on_filter(|app: &mut Kraken, q| {
-			q.clone_into(&mut app.sidebar.query);
-			sync(app);
-		})
-		.on_action(|app: &mut Kraken, key| {
-			if let Some(kind) = SidebarKind::from_key(key) {
-				action(app, kind);
-			}
-		})
-		.on_expand(|app: &mut Kraken| set_collapsed(app, false));
-	for (i, (kind, label, icon)) in KINDS.into_iter().enumerate() {
-		let k = NavKind::new(kind.key(), label, icon).keys(&(i + 1).to_string());
-		nav = nav.kind(match kind {
-			SidebarKind::Branches => k.action(Icon::Plus, "New branch", "New branch  ⌘B"),
-			SidebarKind::Remotes => k.action(Icon::Plus, "Add remote", "Add remote"),
-			SidebarKind::Tags => k.action(Icon::Plus, "New tag", "New tag at HEAD"),
-			SidebarKind::Stashes => k.action(Icon::Plus, "Stash changes", "Stash changes"),
-			SidebarKind::Worktrees | SidebarKind::Submodules => k,
-		});
-	}
-	let nav = Component::mount(nav, &mut app.ui, side);
+	let side = app.regions.sidebar;
 	let ui = &mut app.ui;
-	let foot = nav.foot;
-	let op = ui!(ui, foot => <div class="op-host" style="display:contents"/>).root;
-	let card = ui!(ui, foot => <div class="k-branch"/>).root;
-	app.sidebar = Sidebar { nav: Some(nav), op, card, ..Sidebar::default() };
+	ui.add_class(side, "kd-host");
+	let r = ui!(ui, side =>
+		<div ref=body class="kd">
+			<label ref=filter class="nv-filter">
+				<i:funnel/>
+				<input ref=input placeholder="Filter refs" aria-label="Filter refs" autocomplete="off" spellcheck="false"/>
+				<button ref=clear class="x" aria-label="Clear filter" title="Clear filter  esc"><i:x/></button>
+			</label>
+			<nav ref=list class="kd-list" aria-label="Refs">
+				<div ref=recent class="kd-recent">
+					<div class="nav-head"><span>"Recent"</span><span ref=rcount class="n"/></div>
+					<div ref=rows class="kd-rows"/>
+				</div>
+			</nav>
+			<div class="kd-foot">
+				<div ref=op class="op-host" style="display:contents"/>
+				<div ref=card class="k-branch"/>
+			</div>
+		</div>
+	);
+	let groups = Kind::ALL.map(|kind| {
+		let mut g = NavGroup::<Kraken>::default()
+			.key(kind.key())
+			.label(kind.label())
+			.on_toggle(move |app: &mut Kraken, folded| fold(app, kind, folded));
+		if let Some(action) = kind.action() {
+			g = g
+				.action(action)
+				.on_action(move |app: &mut Kraken| act(app, kind));
+		}
+		Component::mount(g, &mut app.ui, r.list)
+	});
+	let ui = &mut app.ui;
+	let fold = ui!(ui, r.list => <div class="nav-fold"><span class="lbl"/></div>).root;
+	let none = ui!(ui, r.list => <div class="nv-empty"/>).root;
+	let rail = ui!(ui, side => <nav class="kd-rail" aria-label="Ref kinds"/>).root;
+	let rks = Kind::ALL.map(|kind| {
+		let b = ui!(ui, rail =>
+			<button ref=button class="kd-rk" data-k={kind.key()}
+				on:click={move |app: &mut Kraken, _| jump(app, kind)}>
+				{kind.icon()}
+				<span ref=pip class="n"/>
+			</button>
+		);
+		(b.button, b.pip)
+	});
+	let f = ui!(ui, side =>
+		<button ref=rfoot class="kd-rfoot" on:click={|app: &mut Kraken, _| set_collapsed(app, false)}>
+			<span ref=icon class="ic"><i:branch/></span>
+			<span ref=pip class="n"/>
+		</button>
+	);
+	wire_filter(app, r.input, r.clear);
+	wire_keys(app, r.list);
+	app.sidebar = Sidebar {
+		nodes: Some(Nodes {
+			body: r.body,
+			filter: r.filter,
+			input: r.input,
+			list: r.list,
+			groups,
+			fold,
+			none,
+			recent: r.recent,
+			rows: r.rows,
+			rcount: r.rcount,
+			op: r.op,
+			card: r.card,
+			rail,
+			rks,
+			rfoot: f.rfoot,
+			ricon: f.icon,
+			rpip: f.pip,
+		}),
+		..Sidebar::default()
+	};
+	let collapsed = app.session.settings.sidebar_collapsed;
+	apply(app, collapsed);
 }
 
-/// Collapses the navigator to the rail or expands it (persisted).
+/// The filter's typing, Esc (clear, then blur), ↓ (into the list) and
+/// clear button.
+fn wire_filter(app: &mut Kraken, input: NodeId, clear: NodeId) {
+	let ui = &mut app.ui;
+	ui.on(input, EventKind::Input, |app: &mut Kraken, ev: &mut Event| {
+		let text = app.ui.input_value(ev.target).to_owned();
+		set_query(app, &text);
+	});
+	ui.on(input, EventKind::KeyDown, |app: &mut Kraken, ev: &mut Event| match ev.key {
+		Some(Key::Escape) => {
+			if app.sidebar.query.is_empty() {
+				app.ui.blur();
+			} else {
+				clear_filter(app);
+			}
+			ev.prevent();
+			ev.stop();
+		},
+		Some(Key::Down) => {
+			if let Some(&first) = focusables(app).first() {
+				focus(app, first);
+			}
+			ev.prevent();
+			ev.stop();
+		},
+		_ => {},
+	});
+	ui.on(clear, EventKind::Click, move |app: &mut Kraken, ev: &mut Event| {
+		clear_filter(app);
+		app.ui.focus(input);
+		ev.prevent();
+	});
+}
+
+/// ↑↓ Home End between the list's rows, chips and section titles (↑ from
+/// the first returns to the filter); the global graph keys never see them.
+fn wire_keys(app: &mut Kraken, list: NodeId) {
+	app.ui
+		.on(list, EventKind::KeyDown, |app: &mut Kraken, ev: &mut Event| {
+			let Some(key) = ev.key.clone() else {
+				return;
+			};
+			if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+				return;
+			}
+			let all = focusables(app);
+			let at = all.iter().position(|&n| n == ev.target);
+			let to = match (key, at) {
+				(Key::Down, Some(i)) => all.get(i + 1).copied(),
+				(Key::Up, Some(0)) => {
+					let input = app.sidebar.nodes.as_ref().map(|n| n.input);
+					if let Some(input) = input {
+						app.ui.focus(input);
+					}
+					None
+				},
+				(Key::Up, Some(i)) => all.get(i - 1).copied(),
+				(Key::Home, _) => all.first().copied(),
+				(Key::End, _) => all.last().copied(),
+				(Key::Down | Key::Up, None) => all.first().copied(),
+				_ => return,
+			};
+			if let Some(node) = to {
+				focus(app, node);
+			}
+			ev.prevent();
+			ev.stop();
+		});
+}
+
+/// The list's buttons in document order, skipping hidden sections and the
+/// insides of folded ones.
+fn focusables(app: &Kraken) -> Vec<NodeId> {
+	let mut out = Vec::new();
+	let Some(n) = &app.sidebar.nodes else {
+		return out;
+	};
+	let mut stack = vec![n.list];
+	while let Some(node) = stack.pop() {
+		let folded =
+			app.ui.has_class(node, "nav-items") && app.ui.closest(node, ".collapsed").is_some();
+		if folded || app.ui.has_class(node, "gone") {
+			continue;
+		}
+		if app.ui.matches(node, "button") {
+			out.push(node);
+			continue;
+		}
+		stack.extend(app.ui.children(node).iter().rev().copied());
+	}
+	out
+}
+
+/// Focuses `node`, scrolling it into view.
+fn focus(app: &mut Kraken, node: NodeId) {
+	app.ui.focus(node);
+	app.ui.scroll_into_view(node, ScrollBlock::Nearest);
+}
+
+/// Sets the filter text (a new filter forgets folds made during the last).
+fn set_query(app: &mut Kraken, text: &str) {
+	if text.trim().is_empty() || app.sidebar.query.trim().is_empty() {
+		app.sidebar.shut.clear();
+	}
+	text.clone_into(&mut app.sidebar.query);
+	if let Some(n) = &app.sidebar.nodes {
+		let filter = n.filter;
+		app.ui.toggle_class(filter, "has", !text.is_empty());
+	}
+	sync(app);
+}
+
+/// Types `text` into the filter.
+pub fn filter(app: &mut Kraken, text: &str) {
+	if let Some(n) = &app.sidebar.nodes {
+		let input = n.input;
+		app.ui.set_input_value(input, text);
+	}
+	set_query(app, text);
+}
+
+/// Empties the filter.
+fn clear_filter(app: &mut Kraken) {
+	filter(app, "");
+}
+
+/// A click on section `kind`'s title folded (or unfolded) it: persisted,
+/// or only for this filter while one is typed.
+fn fold(app: &mut Kraken, kind: Kind, folded: bool) {
+	if app.sidebar.query.trim().is_empty() {
+		set_folded(app, kind, folded);
+		app.session.save_settings();
+	} else if folded {
+		app.sidebar.shut.insert(kind);
+	} else {
+		app.sidebar.shut.remove(&kind);
+	}
+	sync(app);
+}
+
+/// Folds or unfolds section `kind` in the settings (not saved).
+pub fn set_folded(app: &mut Kraken, kind: Kind, folded: bool) {
+	let list = &mut app.session.settings.sidebar_folded;
+	list.retain(|k| k != kind.key());
+	if folded {
+		list.push(kind.key().to_owned());
+	}
+}
+
+/// Collapses the sidebar to the rail or expands it (persisted).
 pub fn set_collapsed(app: &mut Kraken, collapsed: bool) {
 	app.session.settings.sidebar_collapsed = collapsed;
 	app.session.save_settings();
 	app.render();
 }
 
-/// Lists ref kind `kind` (keys 1–6), expanding the rail first.
-pub fn show_kind(app: &mut Kraken, kind: SidebarKind) {
+/// Rail icons and keys 1–6: expands the sidebar, unfolds section `kind`
+/// and scrolls it into view with its title focused.
+pub fn jump(app: &mut Kraken, kind: Kind) {
 	let s = &mut app.session.settings;
-	s.sidebar_kind = kind;
 	s.sidebar_collapsed = false;
+	s.sidebar_folded.retain(|k| k != kind.key());
+	app.sidebar.shut.remove(&kind);
 	app.session.save_settings();
 	app.render();
+	let Some(n) = &app.sidebar.nodes else {
+		return;
+	};
+	let (group, head) = (n.groups[kind.index()].root, n.groups[kind.index()].head);
+	if app.ui.has_class(group, "gone") {
+		return;
+	}
+	app.ui.scroll_into_view(group, ScrollBlock::Start);
+	app.ui.focus(head);
 }
 
 /// `/`: focuses the filter, expanding the rail first.
@@ -265,27 +627,55 @@ pub fn focus_filter(app: &mut Kraken) {
 	if app.session.settings.sidebar_collapsed {
 		set_collapsed(app, false);
 	}
-	if let Some(nav) = &app.sidebar.nav {
-		nav.focus_filter(&mut app.ui);
+	if let Some(n) = &app.sidebar.nodes {
+		let input = n.input;
+		app.ui.focus(input);
 	}
 }
 
-/// The navigator's shape for `state`: the active kind, whether it is
-/// collapsed, and the filter.
+/// The sidebar's shape for `state`: collapsed, the filter, folded kinds and
+/// each section (count, on screen, folded).
 pub fn state(app: &Kraken) -> serde_json::Value {
+	let sections: Vec<serde_json::Value> = Kind::ALL
+		.iter()
+		.zip(&app.sidebar.shown)
+		.map(|(kind, shown)| {
+			serde_json::json!({
+				"kind": kind.key(),
+				"count": shown.as_ref().map_or(0, |s| s.count),
+				"shown": shown.as_ref().is_some_and(|s| !s.content.is_empty()),
+				"folded": folded(app, *kind),
+			})
+		})
+		.collect();
 	serde_json::json!({
-		"kind": app.session.settings.sidebar_kind.key(),
-		"collapsed": app.sidebar.nav.as_ref().is_some_and(NavigatorHandle::is_collapsed),
+		"collapsed": app.sidebar.collapsed,
 		"filter": app.sidebar.query,
+		"folded": app.session.settings.sidebar_folded,
+		"sections": sections,
 	})
 }
 
-/// The active kind's header action.
-fn action(app: &mut Kraken, kind: SidebarKind) {
+/// Whether section `kind` shows folded: persisted, or while filtering only
+/// when folded during this filter.
+fn folded(app: &Kraken, kind: Kind) -> bool {
+	if app.sidebar.query.trim().is_empty() {
+		app.session
+			.settings
+			.sidebar_folded
+			.iter()
+			.any(|k| k == kind.key())
+	} else {
+		app.sidebar.shut.contains(&kind)
+	}
+}
+
+/// Section `kind`'s header action.
+fn act(app: &mut Kraken, kind: Kind) {
 	match kind {
-		SidebarKind::Branches => super::topbar::new_branch(app),
-		SidebarKind::Remotes => super::dialog::open(app, Form::AddRemote),
-		SidebarKind::Tags => {
+		Kind::Branches => super::topbar::new_branch(app),
+		Kind::Remotes => super::dialog::open(app, Form::AddRemote),
+		Kind::Tags => {
 			let at = app.session.repo().and_then(|r| {
 				r.sel
 					.commit()
@@ -296,63 +686,33 @@ fn action(app: &mut Kraken, kind: SidebarKind) {
 				super::dialog::open(app, Form::CreateTag { at });
 			}
 		},
-		SidebarKind::Stashes => super::dialog::open(app, Form::Stash),
-		SidebarKind::Worktrees | SidebarKind::Submodules => {},
+		Kind::Stashes => super::dialog::open(app, Form::Stash),
+		Kind::Worktrees | Kind::Submodules => {},
 	}
-}
-
-/// The Changes toggle: opens the working tree's sheet beside the graph, or
-/// closes it.
-fn toggle_changes(app: &mut Kraken) {
-	super::prefs::close(app);
-	app.session.with_repo(|repo, _| {
-		if repo.sel == Selection::Wip {
-			repo.clear_selection();
-		} else {
-			repo.select_wip();
-		}
-	});
-	app.render();
 }
 
 // ------------------------------------------------------------------ models
 
-/// What the list shows: recent repositories on welcome tabs, else the
-/// active kind's rows.
-fn list(app: &Kraken, kind: SidebarKind) -> List {
-	if app.session.repo().is_none() {
-		return List::Recent(
-			app.session
-				.settings
-				.recent
-				.iter()
-				.take(12)
-				.map(|r| (r.name.clone(), r.path.display().to_string()))
-				.collect(),
-		);
-	}
-	List::Refs(kind, rows(app, kind))
-}
-
-/// Kind `kind`'s rows for the active repository and filter (a placeholder
-/// row when there are none).
-fn rows(app: &Kraken, kind: SidebarKind) -> Vec<Row> {
+/// Section `kind` for the active repository and filter (empty content: the
+/// section hides).
+fn section(app: &Kraken, kind: Kind) -> Section {
+	let empty = Section { count: 0, content: Content::Rows(Vec::new()) };
 	let Some(repo) = app.session.repo() else {
-		return Vec::new();
+		return empty;
 	};
 	let snap = &repo.snap;
 	let q = app.sidebar.query.trim().to_lowercase();
 	let keep = |name: &str| q.is_empty() || name.to_lowercase().contains(&q);
 	let closed = &app.sidebar.closed;
-	let mut out = Vec::new();
-	let (none, plural) = match kind {
-		SidebarKind::Branches => {
+	match kind {
+		Kind::Branches => {
 			let current = snap.head.branch();
 			let locals: Vec<&Branch> = snap
 				.branches
 				.iter()
 				.filter(|b| b.remote.is_none() && keep(&b.name))
 				.collect();
+			let mut rows = Vec::new();
 			tree(
 				&locals,
 				|b| b.name.as_str(),
@@ -360,9 +720,10 @@ fn rows(app: &Kraken, kind: SidebarKind) -> Vec<Row> {
 				0,
 				closed,
 				!q.is_empty(),
-				&mut out,
+				&mut rows,
 				&|b, label, depth| Row {
-					kind: Kind::Branch { name: b.name.clone(), target: b.target.clone() },
+					item: Item::Branch { name: b.name.clone(), target: b.target.clone() },
+					dim: String::new(),
 					label,
 					depth,
 					meta: if b.gone {
@@ -375,11 +736,13 @@ fn rows(app: &Kraken, kind: SidebarKind) -> Vec<Row> {
 					cur: current == Some(b.name.as_str()),
 				},
 			);
-			("No branches", "branches")
+			Section { count: locals.len(), content: Content::Rows(rows) }
 		},
-		SidebarKind::Remotes => {
+		Kind::Remotes => {
+			let mut remotes = Vec::new();
+			let mut count = 0;
 			for remote in &snap.remotes {
-				let list: Vec<&Branch> = snap
+				let mut list: Vec<&Branch> = snap
 					.branches
 					.iter()
 					.filter(|b| {
@@ -391,94 +754,106 @@ fn rows(app: &Kraken, kind: SidebarKind) -> Vec<Row> {
 				if list.is_empty() && !q.is_empty() {
 					continue;
 				}
-				let key = format!("r:{}", remote.name);
-				let is_closed = closed.contains(&key) && q.is_empty();
-				out.push(Row {
-					kind:  Kind::Folder { key: key.clone(), closed: is_closed },
-					label: remote.name.clone(),
-					depth: 0,
-					meta:  Meta::Text(list.len().to_string()),
-					cur:   false,
+				list.sort_by(|a, b| a.short().cmp(b.short()));
+				count += list.len();
+				let is_closed = closed.contains(&format!("r:{}", remote.name)) && q.is_empty();
+				let rows = if is_closed {
+					Vec::new()
+				} else {
+					list
+						.iter()
+						.map(|b| {
+							let name = b.short();
+							let (dim, leaf) = name.rsplit_once('/').map_or(("", name), |(d, l)| (d, l));
+							Row {
+								item:  Item::Remote {
+									remote: remote.name.clone(),
+									name:   name.to_owned(),
+									target: b.target.clone(),
+								},
+								dim:   if dim.is_empty() {
+									String::new()
+								} else {
+									format!("{dim}/")
+								},
+								label: leaf.to_owned(),
+								depth: 1,
+								meta:  Meta::None,
+								cur:   false,
+							}
+						})
+						.collect()
+				};
+				remotes.push(Remote {
+					name: remote.name.clone(),
+					count: list.len(),
+					closed: is_closed,
+					rows,
 				});
-				if is_closed {
-					continue;
-				}
-				tree(
-					&list,
-					Branch::short,
-					&format!("{key}/"),
-					1,
-					closed,
-					!q.is_empty(),
-					&mut out,
-					&|b, label, depth| Row {
-						kind: Kind::Remote {
-							remote: b.remote.clone().unwrap_or_default(),
-							name:   b.short().to_owned(),
-							target: b.target.clone(),
-						},
-						label,
-						depth,
-						meta: Meta::None,
-						cur: false,
-					},
-				);
 			}
-			("No remotes", "remote branches")
+			Section { count, content: Content::Remotes(remotes) }
 		},
-		SidebarKind::Tags => {
-			out.extend(snap.tags.iter().filter(|t| keep(&t.name)).map(|t| Row {
-				kind:  Kind::Tag { name: t.name.clone(), target: t.target.clone() },
-				label: t.name.clone(),
-				depth: 0,
-				meta:  Meta::Text(short(&t.target).to_owned()),
-				cur:   false,
-			}));
-			("No tags", "tags")
+		Kind::Tags => {
+			let mut tags: Vec<_> = snap.tags.iter().collect();
+			tags.sort_by(|a, b| version_cmp(&b.name, &a.name));
+			let newest = tags.first().map(|t| t.name.clone());
+			let chips: Vec<Chip> = tags
+				.into_iter()
+				.filter(|t| keep(&t.name))
+				.map(|t| Chip {
+					item:   Item::Tag { name: t.name.clone(), target: t.target.clone() },
+					label:  t.name.clone(),
+					title:  format!("{} · {}", t.name, short(&t.target)),
+					latest: newest.as_deref() == Some(t.name.as_str()),
+				})
+				.collect();
+			Section { count: chips.len(), content: Content::Chips(chips) }
 		},
-		SidebarKind::Stashes => {
+		Kind::Stashes => {
 			let now = fmt::now();
-			out.extend(
-				snap
-					.stashes
-					.iter()
-					.map(|s| (s, stash_label(&s.message)))
-					.filter(|(_, l)| keep(l))
-					.map(|(s, label)| Row {
-						kind: Kind::Stash { index: s.index, target: s.target.clone() },
-						label,
-						depth: 0,
-						meta: Meta::Text(fmt::ago(s.time, now)),
-						cur: false,
-					}),
-			);
-			("No stashes", "stashes")
+			let chips: Vec<Chip> = snap
+				.stashes
+				.iter()
+				.map(|s| (s, stash_label(&s.message)))
+				.filter(|(_, l)| keep(l))
+				.map(|(s, label)| Chip {
+					item: Item::Stash { index: s.index, target: s.target.clone() },
+					label,
+					title: format!("stash@{{{}}} · {}", s.index, fmt::ago(s.time, now)),
+					latest: false,
+				})
+				.collect();
+			Section { count: chips.len(), content: Content::Chips(chips) }
 		},
-		SidebarKind::Worktrees => {
-			out.extend(
-				snap
-					.worktrees
-					.iter()
-					.filter(|w| keep(&w.name))
-					.map(|w| Row {
-						kind:  Kind::Worktree { path: w.path.clone() },
-						label: w.name.clone(),
-						depth: 0,
-						meta:  Meta::Text(match (&w.branch, w.changes) {
-							(Some(b), 0) => b.clone(),
-							(Some(b), n) => format!("{b} · {n}"),
-							(None, 0) => String::from("detached"),
-							(None, n) => format!("detached · {n}"),
-						}),
-						cur:   false,
+		Kind::Worktrees => {
+			let rows: Vec<Row> = snap
+				.worktrees
+				.iter()
+				.filter(|w| keep(&w.name))
+				.map(|w| Row {
+					item:  Item::Worktree { path: w.path.clone() },
+					dim:   String::new(),
+					label: w.name.clone(),
+					depth: 0,
+					meta:  Meta::Text(match (&w.branch, w.changes) {
+						(Some(b), 0) => b.clone(),
+						(Some(b), n) => format!("{b} · {n}"),
+						(None, 0) => String::from("detached"),
+						(None, n) => format!("detached · {n}"),
 					}),
-			);
-			("No linked worktrees", "worktrees")
+					cur:   false,
+				})
+				.collect();
+			Section { count: rows.len(), content: Content::Rows(rows) }
 		},
-		SidebarKind::Submodules => {
-			out.extend(snap.submodules.iter().filter(|s| keep(&s.path)).map(|s| {
-				Row {
-					kind:  Kind::Submodule { path: s.path.clone() },
+		Kind::Submodules => {
+			let rows: Vec<Row> = snap
+				.submodules
+				.iter()
+				.filter(|s| keep(&s.path))
+				.map(|s| Row {
+					item:  Item::Submodule { path: s.path.clone() },
+					dim:   String::new(),
 					label: s.path.clone(),
 					depth: 0,
 					meta:  Meta::Text(
@@ -491,29 +866,68 @@ fn rows(app: &Kraken, kind: SidebarKind) -> Vec<Row> {
 						.to_owned(),
 					),
 					cur:   false,
-				}
-			}));
-			("No submodules", "submodules")
+				})
+				.collect();
+			Section { count: rows.len(), content: Content::Rows(rows) }
 		},
-	};
-	if out.is_empty() {
-		let label = if q.is_empty() {
-			none.to_owned()
-		} else {
-			format!("No {plural} match “{}”", app.sidebar.query.trim())
-		};
-		out.push(Row { kind: Kind::Empty, label, depth: 0, meta: Meta::None, cur: false });
 	}
-	out
 }
 
-/// A stash message without git's `WIP on <branch>:` / `On <branch>:`
-/// boilerplate when there is a real message.
+/// A stash message without git's `WIP on <branch>: ` / `On <branch>: `
+/// prefix.
 fn stash_label(message: &str) -> String {
 	message
 		.split_once(": ")
-		.filter(|(head, rest)| head.starts_with("On ") && !rest.is_empty())
+		.filter(|(head, rest)| {
+			(head.starts_with("WIP on ") || head.starts_with("On ")) && !rest.is_empty()
+		})
 		.map_or_else(|| message.to_owned(), |(_, rest)| rest.to_owned())
+}
+
+/// Version-aware name order: digit runs compare as numbers, and a
+/// pre-release (`v1.0.0-rc1`) sorts before its release (`v1.0.0`).
+fn version_cmp(a: &str, b: &str) -> Ordering {
+	let (mut x, mut y) = (a, b);
+	loop {
+		match (x.is_empty(), y.is_empty()) {
+			(true, true) => return Ordering::Equal,
+			(true, false) => {
+				return if y.starts_with('-') {
+					Ordering::Greater
+				} else {
+					Ordering::Less
+				};
+			},
+			(false, true) => {
+				return if x.starts_with('-') {
+					Ordering::Less
+				} else {
+					Ordering::Greater
+				};
+			},
+			(false, false) => {},
+		}
+		let run = |s: &str| {
+			let digit = s.starts_with(|c: char| c.is_ascii_digit());
+			let end = s
+				.find(|c: char| c.is_ascii_digit() != digit)
+				.unwrap_or(s.len());
+			(digit, end)
+		};
+		let ((dx, ex), (dy, ey)) = (run(x), run(y));
+		let (rx, ry) = (&x[..ex], &y[..ey]);
+		let ord = if dx && dy {
+			let (tx, ty) = (rx.trim_start_matches('0'), ry.trim_start_matches('0'));
+			tx.len().cmp(&ty.len()).then_with(|| tx.cmp(ty))
+		} else {
+			rx.cmp(ry)
+		};
+		if ord != Ordering::Equal {
+			return ord;
+		}
+		x = &x[ex..];
+		y = &y[ey..];
+	}
 }
 
 /// Appends `items` as a folder tree on `/` (flat when `flat`): folders
@@ -570,7 +984,8 @@ fn nest<T>(
 				let key = format!("{prefix}{path}{folder}");
 				let is_closed = closed.contains(&key);
 				out.push(Row {
-					kind: Kind::Folder { key, closed: is_closed },
+					item: Item::Folder { key, closed: is_closed },
+					dim: String::new(),
 					label: folder.to_owned(),
 					depth,
 					meta: Meta::Text((end - i).to_string()),
@@ -585,18 +1000,15 @@ fn nest<T>(
 	}
 }
 
-/// Toggles, counts and foot state.
+/// Counts and foot state.
 fn chrome(app: &Kraken) -> Chrome {
-	let tab = app.session.tab();
-	let Some(repo) = tab.repo.as_ref() else {
+	let Some(repo) = app.session.repo() else {
 		return Chrome {
-			commits:  (0, false),
-			changes:  0,
-			terminal: (tab.term.is_some(), tab.term_open),
-			wip:      false,
-			card:     None,
-			op:       None,
-			counts:   [0; 6],
+			commits: (0, false),
+			card:    None,
+			op:      None,
+			counts:  [0; 6],
+			present: [false; 6],
 		};
 	};
 	let snap = &repo.snap;
@@ -605,12 +1017,23 @@ fn chrome(app: &Kraken) -> Chrome {
 		Head::Branch { name, .. } => (name.clone(), false),
 		Head::Detached { oid } => (short(oid).to_owned(), true),
 	};
+	let counts = [
+		snap.branches.iter().filter(|b| b.remote.is_none()).count(),
+		snap
+			.branches
+			.iter()
+			.filter(|b| b.remote.is_some() && !b.name.ends_with("/HEAD"))
+			.count(),
+		snap.tags.len(),
+		snap.stashes.len(),
+		snap.worktrees.len(),
+		snap.submodules.len(),
+	];
+	let mut present = counts.map(|n| n > 0);
+	present[Kind::Remotes.index()] = !snap.remotes.is_empty();
 	Chrome {
-		commits:  (snap.commits.len(), snap.has_more),
-		changes:  snap.working.files.len(),
-		terminal: (tab.term.is_some(), tab.term_open),
-		wip:      repo.sel == Selection::Wip && !super::prefs::is_open(app),
-		card:     Some(Card {
+		commits: (snap.commits.len(), snap.has_more),
+		card: Some(Card {
 			head,
 			detached,
 			upstream: current.and_then(|b| b.upstream.clone()),
@@ -619,80 +1042,132 @@ fn chrome(app: &Kraken) -> Chrome {
 			fetched: repo.last_fetch,
 			loading: !repo.ready,
 		}),
-		op:       snap
+		op: snap
 			.operation
 			.as_ref()
 			.map(|o| (o.kind, o.conflicts.clone())),
-		counts:   [
-			snap.branches.iter().filter(|b| b.remote.is_none()).count(),
-			snap
-				.branches
-				.iter()
-				.filter(|b| b.remote.is_some() && !b.name.ends_with("/HEAD"))
-				.count(),
-			snap.tags.len(),
-			snap.stashes.len(),
-			snap.worktrees.len(),
-			snap.submodules.len(),
-		],
+		counts,
+		present,
+	}
+}
+
+/// `No stashes, worktrees or submodules` for the kinds without `present`.
+fn fold_line(present: &[bool; 6]) -> String {
+	let empty: Vec<String> = Kind::ALL
+		.iter()
+		.zip(present)
+		.filter(|&(_, &p)| !p)
+		.map(|(k, _)| k.label().to_lowercase())
+		.collect();
+	match empty.as_slice() {
+		[] => String::new(),
+		[one] => format!("No {one}"),
+		[init @ .., last] => format!("No {} or {last}", init.join(", ")),
 	}
 }
 
 // -------------------------------------------------------------------- sync
 
-/// Brings the navigator to the session: kind, shape (morphing), list and
-/// chrome, each only when it changed.
+/// Brings the sidebar to the session: shape (morphing), sections, recent
+/// list and chrome, each only when it changed.
 pub fn sync(app: &mut Kraken) {
-	let Some(nav) = app.sidebar.nav.clone() else {
+	if app.sidebar.nodes.is_none() {
+		return;
+	}
+	let collapsed = app.session.settings.sidebar_collapsed;
+	if collapsed != app.sidebar.collapsed {
+		if app.ui.reduced_motion {
+			apply(app, collapsed);
+		} else {
+			morph(app, collapsed);
+		}
+	}
+	let repo = app.session.repo().is_some();
+	sync_recent(app, repo);
+	let chrome = chrome(app);
+	let filtering = !app.sidebar.query.trim().is_empty();
+	let mut hits = 0;
+	for kind in Kind::ALL {
+		let next = section(app, kind);
+		hits += next.count;
+		let i = kind.index();
+		let Some(n) = &app.sidebar.nodes else {
+			return;
+		};
+		let group = n.groups[i];
+		if app.sidebar.shown[i].as_ref() != Some(&next) {
+			mount_section(app, group, &next);
+			app.sidebar.shown[i] = Some(next);
+		}
+		let fold = folded(app, kind);
+		group.set_collapsed(&mut app.ui, fold);
+	}
+	let Some(n) = &app.sidebar.nodes else {
 		return;
 	};
-	let s = &app.session.settings;
-	let (kind, collapsed) = (s.sidebar_kind, s.sidebar_collapsed);
-	if nav.kind() != kind.key() {
-		nav.set_kind(&mut app.ui, kind.key());
-		app.sidebar.query.clear();
+	let (fold, none, filter) = (n.fold, n.none, n.filter);
+	let line = if repo && !filtering {
+		fold_line(&chrome.present)
+	} else {
+		String::new()
+	};
+	let lbl = app.ui.children(fold).first().copied();
+	if let Some(lbl) = lbl
+		&& app.ui.text_content(lbl) != line
+	{
+		app.ui.set_text(lbl, &line);
 	}
-	nav.set_collapsed(&mut app.ui, collapsed, true);
-	let next = list(app, kind);
-	if app.sidebar.shown.as_ref() != Some(&next) {
-		mount_list(app, &nav, &next);
-		app.sidebar.shown = Some(next);
+	app.ui.toggle_class(fold, "gone", line.is_empty());
+	let miss = repo && filtering && hits == 0;
+	if miss {
+		let text = format!("No refs match “{}”", app.sidebar.query.trim());
+		app.ui.set_text(none, &text);
 	}
-	let next = chrome(app);
-	if app.sidebar.chrome.as_ref() == Some(&next) {
-		return;
+	app.ui.toggle_class(none, "gone", !miss);
+	app.ui.toggle_class(filter, "gone", !repo);
+	if app.sidebar.chrome.as_ref() != Some(&chrome) {
+		sync_chrome(app, &chrome);
+		app.sidebar.chrome = Some(chrome);
 	}
-	sync_chrome(app, &nav, &next);
-	app.sidebar.chrome = Some(next);
 }
 
-/// Replaces the list's rows.
-fn mount_list(app: &mut Kraken, nav: &NavigatorHandle, list: &List) {
-	let items = nav.list;
-	app.ui.clear_children(items);
-	match list {
-		List::Recent(recent) => {
-			nav.set_idle(&mut app.ui, Some(("Recent", recent.len())));
-			if recent.is_empty() {
-				ui!(&mut app.ui, items => <div class="nv-empty">"No recent repositories"</div>);
-			}
-			for (name, path) in recent {
-				let p = std::path::PathBuf::from(path);
-				let (dir, _) = fmt::split_path(path);
-				ui!(&mut app.ui, items =>
-					<button class="nav-row" title={path.clone()} on:click={move |app: &mut Kraken, _| super::welcome::open_path(app, &p)}>
-						<i:folder/><span class="lbl">{name.clone()}</span><span class="meta">{short_dir(dir)}</span>
-					</button>
-				);
-			}
-		},
-		List::Refs(_, rows) => {
-			nav.set_idle(&mut app.ui, None);
-			for row in rows {
-				mount_row(app, items, row);
-			}
-		},
+/// Shows the recent repositories on welcome tabs (hides them otherwise).
+fn sync_recent(app: &mut Kraken, repo: bool) {
+	let Some(n) = &app.sidebar.nodes else {
+		return;
+	};
+	let (recent, rows, rcount) = (n.recent, n.rows, n.rcount);
+	app.ui.toggle_class(recent, "gone", repo);
+	let next = if repo {
+		Vec::new()
+	} else {
+		app.session
+			.settings
+			.recent
+			.iter()
+			.take(12)
+			.map(|r| (r.name.clone(), r.path.display().to_string()))
+			.collect()
+	};
+	if app.sidebar.recent.as_ref() == Some(&next) {
+		return;
 	}
+	let ui = &mut app.ui;
+	ui.clear_children(rows);
+	ui.set_text(rcount, &next.len().to_string());
+	if next.is_empty() && !repo {
+		ui!(ui, rows => <div class="nv-empty">"No recent repositories"</div>);
+	}
+	for (name, path) in &next {
+		let p = std::path::PathBuf::from(path);
+		let (dir, _) = fmt::split_path(path);
+		ui!(ui, rows =>
+			<button class="nav-row" title={path.clone()} on:click={move |app: &mut Kraken, _| super::welcome::open_path(app, &p)}>
+				<i:folder/><span class="lbl">{name.clone()}</span><span class="meta">{short_dir(dir)}</span>
+			</button>
+		);
+	}
+	app.sidebar.recent = Some(next);
 }
 
 /// The last directory segment of `dir` (`…/work/`), for recent rows.
@@ -704,34 +1179,100 @@ fn short_dir(dir: &str) -> String {
 		.map_or_else(String::new, |d| format!("{d}/"))
 }
 
+/// Replaces a section's content and count (hidden when empty).
+fn mount_section(app: &mut Kraken, group: NavGroupHandle, s: &Section) {
+	let items = group.items;
+	app.ui.clear_children(items);
+	app.ui
+		.toggle_class(group.root, "gone", s.content.is_empty());
+	group.set_count(&mut app.ui, s.count);
+	match &s.content {
+		Content::Rows(rows) => {
+			for row in rows {
+				mount_row(app, items, row);
+			}
+		},
+		Content::Remotes(remotes) => {
+			for remote in remotes {
+				mount_remote(app, items, remote);
+			}
+		},
+		Content::Chips(chips) => {
+			let cloud = ui!(&mut app.ui, items => <div class="kd-cloud"/>).root;
+			for chip in chips {
+				mount_chip(app, cloud, chip);
+			}
+		},
+	}
+}
+
+/// One remote: its row, then its branches' sub-list (capped, fading when
+/// it scrolls).
+fn mount_remote(app: &mut Kraken, items: NodeId, remote: &Remote) {
+	let key = format!("r:{}", remote.name);
+	let ui = &mut app.ui;
+	let r = ui!(ui, items =>
+		<button ref=el class="nav-row folder kd-remote" class:closed={remote.closed}
+			aria-expanded={if remote.closed { "false" } else { "true" }}
+			title={format!("{} · {}", remote.name, fmt::count(remote.count, "branch", "branches"))}>
+			<i:chev class="fchev"/>
+			<i:globe/>
+			<span class="lbl">{remote.name.clone()}</span>
+			<span class="meta">{remote.count.to_string()}</span>
+		</button>
+	);
+	wire(app, r.el, Item::Folder { key, closed: remote.closed });
+	if remote.rows.is_empty() {
+		return;
+	}
+	let sub =
+		ui!(&mut app.ui, items => <div class="kd-sub" class:ovf={remote.rows.len() > SUB_ROWS}/>)
+			.root;
+	for row in &remote.rows {
+		mount_row(app, sub, row);
+	}
+	if remote.rows.len() > SUB_ROWS {
+		// The fade says “more below” until the sub-list reaches its end.
+		app.ui
+			.on(sub, EventKind::Scroll, move |app: &mut Kraken, _| {
+				let end = app.ui.node(sub).scroll[1] >= app.ui.max_scroll(sub)[1] - 1.0;
+				app.ui.toggle_class(sub, "end", end);
+			});
+	}
+}
+
 /// Mounts one row into `items`.
 fn mount_row(app: &mut Kraken, items: NodeId, row: &Row) {
 	let ui = &mut app.ui;
-	if row.kind == Kind::Empty {
-		ui!(ui, items => <div class="nv-empty">{row.label.clone()}</div>);
-		return;
-	}
-	let icon = match &row.kind {
-		Kind::Folder { .. } => Icon::Folder,
-		Kind::Branch { .. } if row.cur => Icon::Check,
-		Kind::Branch { .. } => Icon::Branch,
-		Kind::Remote { .. } => Icon::Branch,
-		Kind::Tag { .. } => Icon::Tag,
-		Kind::Stash { .. } => Icon::Stash,
-		Kind::Worktree { .. } => Icon::Layers,
-		Kind::Submodule { .. } => Icon::Box,
-		Kind::Empty => Icon::Info,
+	let folder = matches!(row.item, Item::Folder { .. });
+	let closed = matches!(row.item, Item::Folder { closed: true, .. });
+	let icon = match &row.item {
+		Item::Folder { .. } => Icon::Folder,
+		Item::Branch { .. } if row.cur => Icon::Check,
+		Item::Branch { .. } | Item::Remote { .. } => Icon::Branch,
+		Item::Tag { .. } => Icon::Tag,
+		Item::Stash { .. } => Icon::Stash,
+		Item::Worktree { .. } => Icon::Layers,
+		Item::Submodule { .. } => Icon::Box,
 	};
-	let folder = matches!(row.kind, Kind::Folder { .. });
-	let closed = matches!(row.kind, Kind::Folder { closed: true, .. });
+	let full = format!("{}{}", row.dim, row.label);
 	let r = ui!(ui, items =>
-		<button ref=el class="nav-row" class:cur={row.cur} class:folder={folder} class:closed={closed}>
+		<button ref=el class="nav-row" class:cur={row.cur} class:folder={folder} class:closed={closed} title={full}>
 			if folder { <i:chev class="fchev"/> }
 			{icon}
-			<span class="lbl">{row.label.clone()}</span>
+			<span ref=lbl class="lbl"/>
 			<span ref=meta class="meta"/>
 		</button>
 	);
+	if folder {
+		ui.set_attr(r.el, "aria-expanded", if closed { "false" } else { "true" });
+	}
+	if row.dim.is_empty() {
+		ui.set_text(r.lbl, &row.label);
+	} else {
+		ui!(ui, r.lbl => <span class="dim">{row.dim.clone()}</span>);
+		ui!(ui, r.lbl => <span>{row.label.clone()}</span>);
+	}
 	if row.depth > 0 {
 		ui.add_class(r.el, &format!("depth-{}", row.depth.min(4)));
 	}
@@ -751,28 +1292,43 @@ fn mount_row(app: &mut Kraken, items: NodeId, row: &Row) {
 			}
 		},
 	}
-	let el = r.el;
-	let kind = row.kind.clone();
-	match &kind {
-		Kind::Branch { name, .. } => {
+	wire(app, r.el, row.item.clone());
+}
+
+/// Mounts one chip into `cloud`.
+fn mount_chip(app: &mut Kraken, cloud: NodeId, chip: &Chip) {
+	let stash = matches!(chip.item, Item::Stash { .. });
+	let r = ui!(&mut app.ui, cloud =>
+		<button ref=el class="kd-chip" class:latest={chip.latest} class:st={stash} title={chip.title.clone()}>
+			if stash { <i:stash/> }
+			<span>{chip.label.clone()}</span>
+		</button>
+	);
+	wire(app, r.el, chip.item.clone());
+}
+
+/// A row's or chip's handlers: drag (refs), click, double-click, menu.
+fn wire(app: &mut Kraken, el: NodeId, item: Item) {
+	match &item {
+		Item::Branch { name, .. } => {
 			refdrag::attach(app, el, &RefTarget { name: name.clone(), tag: false });
 		},
-		Kind::Remote { remote, name, .. } => {
+		Item::Remote { remote, name, .. } => {
 			refdrag::attach(app, el, &RefTarget { name: format!("{remote}/{name}"), tag: false });
 		},
-		Kind::Tag { name, .. } => {
+		Item::Tag { name, .. } => {
 			refdrag::attach(app, el, &RefTarget { name: name.clone(), tag: true });
 		},
 		_ => {},
 	}
-	let k = kind.clone();
+	let k = item.clone();
 	app.ui.on(el, EventKind::Click, move |app: &mut Kraken, _| {
 		if refdrag::swallow_click(app) {
 			return;
 		}
 		click(app, &k);
 	});
-	let k = kind.clone();
+	let k = item.clone();
 	app.ui
 		.on(el, EventKind::DblClick, move |app: &mut Kraken, _| double(app, &k));
 	app.ui
@@ -780,24 +1336,24 @@ fn mount_row(app: &mut Kraken, items: NodeId, row: &Row) {
 			if ev.button == PointerButton::Secondary
 				|| (ev.button == PointerButton::Primary && ev.mods.ctrl)
 			{
-				context(app, &kind, ev.x, ev.y);
+				context(app, &item, ev.x, ev.y);
 				ev.prevent();
 				ev.stop();
 			}
 		});
 }
 
-/// A plain click: folders toggle, refs jump to their commit, worktrees and
-/// submodules open as tabs.
-fn click(app: &mut Kraken, kind: &Kind) {
-	match kind {
-		Kind::Folder { key, .. } => {
+/// A plain click: folders and remotes toggle, refs jump to their commit,
+/// stashes open in the inspector, worktrees and submodules open as tabs.
+fn click(app: &mut Kraken, item: &Item) {
+	match item {
+		Item::Folder { key, .. } => {
 			if !app.sidebar.closed.remove(key) {
 				app.sidebar.closed.insert(key.clone());
 			}
 			sync(app);
 		},
-		Kind::Branch { target, .. } | Kind::Remote { target, .. } | Kind::Tag { target, .. } => {
+		Item::Branch { target, .. } | Item::Remote { target, .. } | Item::Tag { target, .. } => {
 			let target = target.clone();
 			super::prefs::close(app);
 			app.session.with_repo(|repo, _| {
@@ -806,29 +1362,28 @@ fn click(app: &mut Kraken, kind: &Kind) {
 			});
 			app.render();
 		},
-		Kind::Stash { target, .. } => {
+		Item::Stash { target, .. } => {
 			let target = target.clone();
 			app.session.with_repo(|repo, _| repo.inspect(&target));
 			app.render();
 		},
-		Kind::Worktree { path } => super::welcome::open_path(app, &path.clone()),
-		Kind::Submodule { path } => {
+		Item::Worktree { path } => super::welcome::open_path(app, &path.clone()),
+		Item::Submodule { path } => {
 			let abs = app.session.repo().map(|r| r.root.join(path));
 			if let Some(abs) = abs {
 				super::welcome::open_path(app, &abs);
 			}
 		},
-		Kind::Empty => {},
 	}
 }
 
-/// A double click checks the ref out.
-fn double(app: &mut Kraken, kind: &Kind) {
-	let op = match kind {
-		Kind::Branch { name, .. } => Op::Checkout(name.clone()),
-		Kind::Remote { remote, name, .. } => Op::Checkout(format!("{remote}/{name}")),
-		Kind::Tag { name, .. } => Op::CheckoutDetached(name.clone()),
-		Kind::Stash { index, .. } => Op::StashApply(*index),
+/// A double click checks the ref out (applies a stash).
+fn double(app: &mut Kraken, item: &Item) {
+	let op = match item {
+		Item::Branch { name, .. } => Op::Checkout(name.clone()),
+		Item::Remote { remote, name, .. } => Op::Checkout(format!("{remote}/{name}")),
+		Item::Tag { name, .. } => Op::CheckoutDetached(name.clone()),
+		Item::Stash { index, .. } => Op::StashApply(*index),
 		_ => return,
 	};
 	app.session.run(op);
@@ -836,13 +1391,13 @@ fn double(app: &mut Kraken, kind: &Kind) {
 }
 
 /// Right-click: the ref's menu.
-fn context(app: &mut Kraken, kind: &Kind, x: f32, y: f32) {
-	match kind {
-		Kind::Branch { name, .. } => menus::branch(app, name, None, x, y),
-		Kind::Remote { remote, name, .. } => menus::branch(app, name, Some(remote), x, y),
-		Kind::Tag { name, .. } => menus::tag(app, name, x, y),
-		Kind::Stash { index, .. } => menus::stash(app, *index, x, y),
-		Kind::Folder { key, .. } if key.starts_with("r:") && !key[2..].contains('/') => {
+fn context(app: &mut Kraken, item: &Item, x: f32, y: f32) {
+	match item {
+		Item::Branch { name, .. } => menus::branch(app, name, None, x, y),
+		Item::Remote { remote, name, .. } => menus::branch(app, name, Some(remote), x, y),
+		Item::Tag { name, .. } => menus::tag(app, name, x, y),
+		Item::Stash { index, .. } => menus::stash(app, *index, x, y),
+		Item::Folder { key, .. } if key.starts_with("r:") => {
 			let remote = key[2..].to_owned();
 			let items = vec![
 				stencil_kit::MenuItem::new(format!("Fetch {remote}"))
@@ -887,34 +1442,28 @@ fn context(app: &mut Kraken, kind: &Kind, x: f32, y: f32) {
 	}
 }
 
-/// Syncs the toggles, the kind counts, the operation card, the branch
-/// footer and its rail button.
-fn sync_chrome(app: &mut Kraken, nav: &NavigatorHandle, c: &Chrome) {
-	let (op, card) = (app.sidebar.op, app.sidebar.card);
+/// Syncs the rail's kind icons, the operation card, the branch footer and
+/// its rail button.
+fn sync_chrome(app: &mut Kraken, c: &Chrome) {
+	let Some(n) = &app.sidebar.nodes else {
+		return;
+	};
+	let (op, card, rks, rfoot, ricon, rpip) = (n.op, n.card, n.rks, n.rfoot, n.ricon, n.rpip);
 	let ui = &mut app.ui;
-	nav.set_pressed(ui, "changes", c.wip);
-	nav.set_toggle_mark(
-		ui,
-		"changes",
-		if c.changes > 0 {
-			ToggleMark::Count(c.changes)
+	for (kind, &(button, pip)) in Kind::ALL.iter().zip(&rks) {
+		let count = c.counts[kind.index()];
+		ui.toggle_class(button, "gone", !c.present[kind.index()]);
+		let what = format!("{} · {count}", kind.label());
+		ui.set_attr(button, "title", format!("{what}  {}", kind.index() + 1));
+		ui.set_attr(button, "aria-label", what);
+		let text = if count > 99 {
+			String::from("99+")
 		} else {
-			ToggleMark::None
-		},
-	);
-	// Pressed says the drawer is open; the dot says a shell is running.
-	nav.set_pressed(ui, "terminal", c.terminal.1);
-	nav.set_toggle_mark(
-		ui,
-		"terminal",
-		if c.terminal.0 {
-			ToggleMark::Dot(DotState::Live)
-		} else {
-			ToggleMark::None
-		},
-	);
-	for ((kind, ..), n) in KINDS.iter().zip(c.counts) {
-		nav.set_count(ui, kind.key(), n);
+			count.to_string()
+		};
+		if ui.text_content(pip) != text {
+			ui.set_text(pip, &text);
+		}
 	}
 
 	ui.clear_children(op);
@@ -942,8 +1491,13 @@ fn sync_chrome(app: &mut Kraken, nav: &NavigatorHandle, c: &Chrome) {
 
 	ui.clear_children(card);
 	ui.set_style_prop(card, "display", if c.card.is_some() { "" } else { "none" });
+	ui.clear_children(ricon);
 	let Some(k) = &c.card else {
-		nav.set_foot_mark(ui, Icon::Branch, "No repository", "", false);
+		Component::mount(Icon::Branch, ui, ricon);
+		ui.set_attr(rfoot, "title", "No repository");
+		ui.set_attr(rfoot, "aria-label", "No repository");
+		ui.set_text(rpip, "");
+		ui.remove_class(rpip, "has");
 		return;
 	};
 	let (n, more) = c.commits;
@@ -1002,7 +1556,12 @@ fn sync_chrome(app: &mut Kraken, nav: &NavigatorHandle, c: &Chrome) {
 		(false, 0, b) => (format!("↓{b}"), true),
 		(false, a, b) => (format!("↑{a}↓{b}"), true),
 	};
-	nav.set_foot_mark(ui, icon, &title, &pip, warm);
+	Component::mount(icon, ui, ricon);
+	ui.set_attr(rfoot, "title", format!("{title}  ["));
+	ui.set_attr(rfoot, "aria-label", title);
+	ui.set_text(rpip, &pip);
+	ui.toggle_class(rpip, "has", !pip.is_empty());
+	ui.toggle_class(rpip, "warm", warm);
 }
 
 /// `merge` → `Merge`.
@@ -1013,15 +1572,142 @@ fn capitalize(s: &str) -> String {
 		.map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
+// ------------------------------------------------------------------ shape
+
+/// Switches the shape's classes at once (no motion), cancelling a morph.
+fn apply(app: &mut Kraken, collapsed: bool) {
+	app.sidebar.collapsed = collapsed;
+	let mut run = std::mem::take(&mut app.sidebar.morph);
+	run.cancel(&mut app.ui);
+	let side = app.regions.sidebar;
+	let html = app.ui.root();
+	app.ui.remove_class(side, "morph");
+	app.ui.toggle_class(side, "rail", collapsed);
+	app.ui.toggle_class(html, "kd-rail", collapsed);
+}
+
+/// Where the morph's shared parts are in one shape.
+struct Snap {
+	/// `#sidebar` width.
+	host:  f32,
+	/// `#panel` left edge.
+	panel: f32,
+	/// Each rail icon's place in the digest: its section title's leading
+	/// edge (kept inside the list's visible span).
+	side:  [(f64, f64); 6],
+	/// Each rail button.
+	rail:  [Rect; 6],
+	/// The branch footer's leading icon.
+	lead:  Option<Rect>,
+	/// The footer's rail button.
+	rfoot: Rect,
+}
+
+/// Measures the shared parts.
+fn snap(app: &mut Kraken) -> Option<Snap> {
+	let n = app.sidebar.nodes.as_ref()?;
+	let (list, groups, rks, card, rfoot) = (n.list, n.groups, n.rks, n.card, n.rfoot);
+	let (side, panel) = (app.regions.sidebar, app.regions.panel);
+	let ui = &mut app.ui;
+	let lr = ui.rect(list);
+	let (top, bottom) = (f64::from(lr.y) + 14.0, f64::from(lr.y + lr.h) - 14.0);
+	let side_at = groups.map(|g| {
+		let h = ui.rect(g.head);
+		let y = if h.h > 0.0 {
+			f64::from(h.y + h.h / 2.0)
+		} else {
+			top
+		};
+		(f64::from(h.x.max(lr.x)) + 17.5, y.clamp(top, bottom.max(top)))
+	});
+	let lead = first_icon(ui, card);
+	Some(Snap {
+		host:  ui.rect(side).w,
+		panel: ui.rect(panel).x,
+		side:  side_at,
+		rail:  rks.map(|(b, _)| ui.rect(b)),
+		lead:  lead.map(|l| ui.rect(l)),
+		rfoot: ui.rect(rfoot),
+	})
+}
+
+/// The first `.ico` under `node` (depth first).
+fn first_icon(ui: &stencil_ui::Ui<Kraken>, node: NodeId) -> Option<NodeId> {
+	for &child in ui.children(node) {
+		if ui.has_class(child, "ico") {
+			return Some(child);
+		}
+		if let Some(found) = first_icon(ui, child) {
+			return Some(found);
+		}
+	}
+	None
+}
+
+/// The collapse/expand morph: measure, switch, measure, then spring the
+/// sidebar's width and the panel's edge in lockstep while the digest fades
+/// and slides at its full width, each kind's rail icon travels between its
+/// section title and its rail place, pips pop and the footer's icon hands
+/// over to its rail button.
+fn morph(app: &mut Kraken, collapsed: bool) {
+	let Some(a) = snap(app) else {
+		return;
+	};
+	apply(app, collapsed);
+	let side = app.regions.sidebar;
+	app.ui.add_class(side, "morph");
+	let Some(b) = snap(app) else {
+		return;
+	};
+	let Some(n) = &app.sidebar.nodes else {
+		return;
+	};
+	let (body, rks, rfoot, rpip) = (n.body, n.rks, n.rfoot, n.rpip);
+	let panel = app.regions.panel;
+	// The digest's layout is the one where it shows.
+	let digest = if collapsed { &a } else { &b };
+	let ui = &mut app.ui;
+	let mut m = RailMorph::new(collapsed);
+	let p = m.path;
+	m.width(ui, side, a.host, b.host);
+	m.left(ui, panel, a.panel, b.panel);
+	m.body(ui, body, (0.0, 0.0));
+	for (i, &(button, pip)) in rks.iter().enumerate() {
+		if ui.has_class(button, "gone") {
+			continue;
+		}
+		// The rail is the same in both shapes: the icon rests there.
+		let (from, rest) = (digest.side[i], centre(b.rail[i]));
+		m.run(ui, button, |x| {
+			Frame::new()
+				.set(P::Opacity, format!("{:.3}", ramp(p.r(x), 0.0, 0.35)))
+				.set(P::Transform, p.travel(from, rest, rest, x))
+		});
+		m.pip(ui, pip);
+	}
+	let from = digest.lead.map_or((0.0, 0.0), |l| {
+		let (cl, cr) = (centre(l), centre(b.rfoot));
+		(cl.0 - cr.0, cl.1 - cr.1)
+	});
+	m.handover(ui, rfoot, from);
+	m.pip(ui, rpip);
+	app.sidebar.morph = m.start(&mut app.ui, move |app: &mut Kraken| {
+		app.ui.remove_class(side, "morph");
+	});
+}
+
 #[cfg(test)]
 mod tests {
+	use std::cmp::Ordering;
+
 	use rustc_hash::FxHashSet;
 
-	use super::{Kind, Meta, Row, nest, stash_label};
+	use super::{Item, Meta, Row, fold_line, nest, stash_label, version_cmp};
 
 	fn leaf(name: &&str, label: String, depth: u8) -> Row {
 		Row {
-			kind: Kind::Tag { name: (*name).to_owned(), target: String::new() },
+			item: Item::Tag { name: (*name).to_owned(), target: String::new() },
+			dim: String::new(),
 			label,
 			depth,
 			meta: Meta::None,
@@ -1051,13 +1737,30 @@ mod tests {
 		let mut out = Vec::new();
 		nest(&items, |n: &&str| *n, "b:", "", 0, &closed, &mut out, &leaf);
 		assert_eq!(labels(&out), [("a".into(), 0), ("feat".into(), 0), ("main".into(), 0)]);
-		assert!(matches!(&out[1].kind, Kind::Folder { closed: true, .. }));
+		assert!(matches!(&out[1].item, Item::Folder { closed: true, .. }));
 		assert_eq!(out[1].meta, Meta::Text(String::from("2")), "the folder counts its branches");
 	}
 
 	#[test]
-	fn stash_labels_drop_boilerplate_only_for_named_stashes() {
+	fn stash_labels_drop_the_branch_prefix() {
 		assert_eq!(stash_label("On main: fix later"), "fix later");
-		assert_eq!(stash_label("WIP on main: 1a2b3c4 subject"), "WIP on main: 1a2b3c4 subject");
+		assert_eq!(stash_label("WIP on feature/x: 1a2b3c4 subject"), "1a2b3c4 subject");
+		assert_eq!(stash_label("custom: kept"), "custom: kept");
+	}
+
+	#[test]
+	fn tags_order_by_version_with_prereleases_before_releases() {
+		let mut tags = vec!["v0.9.0", "v1.0.0", "v0.10.0", "v1.0.0-rc1", "v1.1.0", "v1.0.0-rc2"];
+		tags.sort_by(|a, b| version_cmp(b, a));
+		assert_eq!(tags, ["v1.1.0", "v1.0.0", "v1.0.0-rc2", "v1.0.0-rc1", "v0.10.0", "v0.9.0"]);
+		assert_eq!(version_cmp("v01", "v1"), Ordering::Equal);
+	}
+
+	#[test]
+	fn empty_kinds_fold_into_one_line() {
+		let (t, f) = (true, false);
+		assert_eq!(fold_line(&[t, t, t, f, f, f]), "No stashes, worktrees or submodules");
+		assert_eq!(fold_line(&[t, f, t, t, t, t]), "No remotes");
+		assert_eq!(fold_line(&[t; 6]), "");
 	}
 }

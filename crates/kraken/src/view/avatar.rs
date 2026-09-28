@@ -13,7 +13,7 @@ use stencil_ui::{
 	gfx::{self, ImageData, ImageFormat},
 };
 
-use super::{Kraken, fmt};
+use super::Kraken;
 use crate::{avatars, session::Waker};
 
 /// Discs registered under one email before detached ones are pruned.
@@ -87,9 +87,9 @@ pub fn mount(app: &mut Kraken, parent: NodeId, name: &str, email: &str, class: &
 	ui.set_style_prop(
 		root,
 		"background",
-		&fmt::avatar_background(if key.is_empty() { name } else { &key }),
+		&stencil_kit::avatar_background(if key.is_empty() { name } else { &key }),
 	);
-	ui.append_text(root, &fmt::initials(name));
+	ui.append_text(root, &stencil_kit::initials(name));
 	let images = Rc::clone(&app.avatars.images);
 	let painted = key.clone();
 	ui.set_painter(

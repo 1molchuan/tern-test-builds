@@ -18,7 +18,6 @@ mod pages;
 
 use std::{path::PathBuf, rc::Rc};
 
-use stencil_git::read::RepoPrefs;
 use stencil_icons::Icon;
 use stencil_ui::{Event, NodeId, ScrollBehavior, ui};
 
@@ -26,7 +25,10 @@ use super::{
 	Kraken,
 	pathpick::{self, Kind, Picker},
 };
-use crate::settings::{Profile, Settings};
+use crate::{
+	git::read::RepoPrefs,
+	settings::{Profile, Settings},
+};
 
 /// A preferences page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

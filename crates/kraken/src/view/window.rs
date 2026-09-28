@@ -78,6 +78,8 @@ impl Doc for Kraken {
 				self.focused = *focused;
 				if *focused {
 					self.session.refresh();
+				} else {
+					super::refdrag::cancel(self);
 				}
 				false
 			},

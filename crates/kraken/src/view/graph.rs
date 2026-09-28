@@ -12,7 +12,7 @@
 //! row by a dashed line), the commits (ref chips, lanes, message, author,
 //! date, SHA) and a footer (paging, end of history, the empty and loading
 //! states). Each commit row paints its own band of lanes from
-//! [`stencil_git::graph::Row`]: smooth curves with vertical tangents
+//! [`crate::git::graph::Row`]: smooth curves with vertical tangents
 //! between lanes, dots, hollow merge rings, avatars at the start of an
 //! author's run, an accent halo on `HEAD` and a dashed ring on unpushed
 //! commits.
@@ -25,17 +25,19 @@ use std::{
 };
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use stencil_git::{
-	graph::{Segment, Y},
-	model::{Commit, RefKind, RefLabel, Snapshot, short},
-	ops::Op,
-};
 use stencil_icons::Icon;
 use stencil_kit::{MenuItem, Theme};
 use stencil_ui::{Event, EventKind, Key, NodeId, PaintCx, PointerButton, ScrollBehavior, gfx, ui};
 
 use super::{Kraken, avatar, fmt, menus, menus::RefTarget, refdrag};
-use crate::session::repo::Selection;
+use crate::{
+	git::{
+		graph::{Segment, Y},
+		model::{Commit, RefKind, RefLabel, Snapshot, short},
+		ops::Op,
+	},
+	session::repo::Selection,
+};
 
 /// Row height (px).
 const ROW_H: f32 = 28.0;
@@ -513,11 +515,11 @@ pub fn mount(app: &mut Kraken) {
 					}}
 					on:keydown={search_key}/>
 				<span ref=count class="kg-count"/>
-				<button class="icon-btn" title="Previous match (⇧⏎)" aria-label="Previous match"
+				<button class="icon-btn" title="Previous match  ⇧⏎" aria-label="Previous match"
 					on:click={|app: &mut Kraken, _| step_search(app, -1)}><i:chev-up/></button>
-				<button class="icon-btn" title="Next match (⏎)" aria-label="Next match"
+				<button class="icon-btn" title="Next match  ⏎" aria-label="Next match"
 					on:click={|app: &mut Kraken, _| step_search(app, 1)}><i:chev/></button>
-				<button class="icon-btn" title="Close (esc)" aria-label="Close search"
+				<button class="icon-btn" title="Close  esc" aria-label="Close search"
 					on:click={|app: &mut Kraken, _| close_search(app)}><i:x/></button>
 			</div>
 			<div class="kg-head">
@@ -716,7 +718,7 @@ fn wips(snap: &Snapshot, summary: &str) -> Vec<Wip> {
 	if working.is_dirty() {
 		let (lane, color, target) = at(snap.head.oid());
 		let conflicted =
-			|c: Option<stencil_git::model::Change>| c == Some(stencil_git::model::Change::Conflicted);
+			|c: Option<crate::git::model::Change>| c == Some(crate::git::model::Change::Conflicted);
 		out.push(Wip {
 			linked: None,
 			name: summary.trim().to_owned(),

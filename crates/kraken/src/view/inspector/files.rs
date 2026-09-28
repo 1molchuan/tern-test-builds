@@ -10,14 +10,16 @@
 use std::{collections::BTreeMap, rc::Rc};
 
 use rustc_hash::FxHashSet;
-use stencil_git::{
-	model::{Change, DiffRequest, FileChange, Oid, Scope, WorkingFile},
-	ops::Op,
-};
 use stencil_ui::{Event, EventKind, NodeId, PointerButton, ui};
 
 use super::super::{Kraken, dialog::Form, fmt, menus, menus::FileScope};
-use crate::session::repo::OpenMode;
+use crate::{
+	git::{
+		model::{Change, DiffRequest, FileChange, Oid, Scope, WorkingFile},
+		ops::Op,
+	},
+	session::repo::OpenMode,
+};
 
 /// Row height (px); matches `.ki-row` in inspector.css.
 pub const ROW: f32 = 28.0;

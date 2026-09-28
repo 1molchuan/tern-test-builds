@@ -30,21 +30,21 @@ use crate::session::repo::Selection;
 #[derive(Default)]
 pub struct Inspector {
 	/// `.ki-head`: eyebrow and actions.
-	head:     NodeId,
+	head:       NodeId,
 	/// `.ki-scroll`: the scrolling body.
-	scroll:   NodeId,
+	scroll:     NodeId,
 	/// `.ki-foot`: the composer host.
-	foot:     NodeId,
+	foot:       NodeId,
 	/// What the frame last showed (`None`: nothing mounted).
-	shown:    Option<Frame>,
+	shown:      Option<Frame>,
 	/// The frame's file lists.
-	lists:    Vec<files::List>,
+	lists:      Vec<files::List>,
 	/// Collapsed folder keys (list prefix + folder path).
-	closed:   FxHashSet<String>,
+	closed:     FxHashSet<String>,
 	/// The commit message box.
-	msg:      detail::MessageBox,
+	msg:        detail::MessageBox,
 	/// The mounted composer (working tree only).
-	composer: Option<composer::Refs>,
+	composer:   Option<composer::Refs>,
 	/// The AI staging banner's progress line, while it runs.
 	stage_line: Option<NodeId>,
 	/// The progress text it shows.

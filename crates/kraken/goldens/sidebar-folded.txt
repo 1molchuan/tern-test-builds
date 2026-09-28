@@ -1,0 +1,5 @@
+# Kraken's sidebar with the remotes and tags sections folded by their titles.
+view graph
+sidebar fold remotes
+sidebar fold tags
+shot sidebar-folded

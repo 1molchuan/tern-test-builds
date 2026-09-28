@@ -1,13 +1,13 @@
 //! The surface header, the find bar and the floating bar for picked lines.
 
-use stencil_git::{
-	model::{Scope, Whitespace},
-	ops::Op,
-};
 use stencil_ui::{Event, Key, ui};
 
 use super::{Kraken, open};
 use crate::{
+	git::{
+		model::{Scope, Whitespace},
+		ops::Op,
+	},
 	session::repo::{OpenMode, RowAction},
 	view::{dialog, fmt, menus},
 };

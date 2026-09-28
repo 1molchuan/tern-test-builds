@@ -1,0 +1,6 @@
+# Kraken's sidebar filtered: matches across every kind, folded sections with
+# hits unfold.
+view graph
+sidebar fold tags
+sidebar filter 1
+shot sidebar-filter

@@ -1,4 +1,0 @@
-# Kraken's sidebar navigator listing remotes, over the graph.
-view graph
-sidebar remotes
-shot nav-remotes

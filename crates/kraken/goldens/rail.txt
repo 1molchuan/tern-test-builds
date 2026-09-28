@@ -1,5 +1,5 @@
-# Kraken's sidebar collapsed to the icon rail (tags active), over the graph.
+# Kraken's sidebar collapsed to the icon rail (a kind icon with a count pip
+# per non-empty kind, the branch button at the foot), over the graph.
 view graph
-sidebar tags
 sidebar rail
 shot rail

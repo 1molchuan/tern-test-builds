@@ -10,10 +10,6 @@
 use std::hash::{Hash, Hasher};
 
 use rustc_hash::FxHasher;
-use stencil_git::{
-	model::{Operation, Working},
-	ops::Op,
-};
 use stencil_icons::Icon;
 use stencil_ui::{EventKind, NodeId, ui};
 
@@ -21,7 +17,13 @@ use super::{
 	super::{Kraken, dialog::Form, fmt},
 	files::{self, Entry, ListKind},
 };
-use crate::session::repo::RepoSession;
+use crate::{
+	git::{
+		model::{Operation, Working},
+		ops::Op,
+	},
+	session::repo::RepoSession,
+};
 
 /// What the working-tree frame shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,7 +91,7 @@ pub fn frame(repo: &RepoSession, tree: bool) -> WipFrame {
 					.snap
 					.head
 					.oid()
-					.map(|o| stencil_git::model::short(o).to_owned())
+					.map(|o| crate::git::model::short(o).to_owned())
 					.unwrap_or_default()
 			},
 			str::to_owned,
