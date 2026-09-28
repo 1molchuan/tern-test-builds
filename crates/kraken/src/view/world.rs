@@ -793,7 +793,12 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Kraken, String> {
 	} else if dir.is_none() {
 		dir = Some(std::env::current_dir().unwrap_or_default());
 	}
-	Ok(Kraken::new(Session::new(settings, Waker::default(), dir.as_deref())))
+	let mut app = Kraken::new(Session::new(settings, Waker::default(), dir.as_deref()));
+	// Offscreen frames have no desktop behind them to show through.
+	if mode != Mode::Headless {
+		stencil_kit::set_glass(&mut app.ui);
+	}
+	Ok(app)
 }
 
 impl Kraken {

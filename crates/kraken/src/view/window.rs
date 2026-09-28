@@ -6,8 +6,7 @@
 //! drag. Shell calls that fail (opening or revealing a file, opening a
 //! link) become error notes.
 
-use stencil_color::Rgb8;
-use stencil_platform::{Event, Host, Size, WindowOptions};
+use stencil_platform::{Event, Host, Material, Size, WindowOptions};
 use stencil_window::{Call, Doc, System, SystemEvent, Wake};
 
 use super::Kraken;
@@ -18,16 +17,18 @@ const POLL_MS: f64 = 2500.0;
 /// How often the auto-fetch clock is checked (ms).
 const AUTO_FETCH_CHECK_MS: f64 = 30_000.0;
 
-/// The window: a 56 px topbar holding the traffic lights, `--page`
-/// behind the first frame.
+/// The window: a 56 px topbar holding the traffic lights, over HUD
+/// vibrancy that the translucent page and panel (`html.glass`) blur the
+/// desktop through.
 pub fn options() -> WindowOptions {
 	WindowOptions {
 		title: String::from("Kraken"),
 		size: Size { width: 1440.0, height: 900.0 },
 		min_size: Size { width: 960.0, height: 600.0 },
-		background: Rgb8::new(239, 239, 236).into(),
+		background: stencil_color::Rgba::TRANSPARENT,
 		titlebar_height: 56.0,
 		traffic_lights_x: 18.0,
+		material: Some(Material::Hud),
 		..WindowOptions::default()
 	}
 }

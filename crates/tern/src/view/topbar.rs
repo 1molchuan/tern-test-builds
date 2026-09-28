@@ -9,7 +9,10 @@ use stencil_kit::{DotState, SearchTrigger, StatusDot};
 use stencil_ui::{Component, Event, NodeId, ui};
 
 use super::{Tern, commands::Command, menus, palette};
-use crate::{session::display_path, settings::ThemePref};
+use crate::{
+	session::{Pane, Tab, display_path},
+	settings::ThemePref,
+};
 
 /// Most directory crumbs shown before the middle collapses to `…`.
 const CRUMBS_MAX: usize = 4;
@@ -38,7 +41,8 @@ pub struct Topbar {
 /// What the topbar shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Crumbs {
-	/// Active tab number (1-based), its title and the tab count.
+	/// Active tab number (1-based), its name (empty when the crumbs already
+	/// say it) and the tab count.
 	tab:     (usize, String, usize),
 	/// The focused pane's directory, `~`-abbreviated.
 	path:    String,
@@ -113,7 +117,7 @@ fn crumbs(app: &Tern) -> Crumbs {
 	Crumbs {
 		tab: (
 			if tab.is_some() { s.active + 1 } else { 0 },
-			tab.map_or_else(|| String::from("No tabs"), |t| s.tab_title(t)),
+			tab.map_or_else(|| String::from("No tabs"), |t| switcher_name(t, pane)),
 			s.tabs.len(),
 		),
 		path: pane.map(|p| display_path(&p.cwd)).unwrap_or_default(),
@@ -124,6 +128,16 @@ fn crumbs(app: &Tern) -> Crumbs {
 		zoom: (tab.is_some_and(|t| t.zoomed), tab.is_some_and(|t| t.root.leaves().len() > 1)),
 		theme: s.settings.theme,
 	}
+}
+
+/// What the tab switcher calls tab `tab`: its name, else the title its
+/// focused `pane`'s program set; empty when the tab is only known by its
+/// directory or running command, which the crumbs show beside it.
+fn switcher_name(tab: &Tab, pane: Option<&Pane>) -> String {
+	tab.name
+		.clone()
+		.or_else(|| pane.and_then(Pane::title).map(str::to_owned))
+		.unwrap_or_default()
 }
 
 /// Syncs the tab switcher, crumbs and tool states.
@@ -145,6 +159,7 @@ fn render(app: &mut Tern, next: &Crumbs, prev: Option<&Crumbs>) {
 	let (number, title, count) = &next.tab;
 	ui.set_text(t.tab_av, &if *number > 0 { number.to_string() } else { String::from("–") });
 	ui.set_text(t.tab_nm, title);
+	ui.set_style_prop(t.tab_nm, "display", if title.is_empty() { "none" } else { "" });
 	ui.set_text(t.tabs_n, &count.to_string());
 	ui.set_style_prop(t.tabs_n, "display", if *count < 2 { "none" } else { "inline" });
 	ui.clear_children(t.crumbs);

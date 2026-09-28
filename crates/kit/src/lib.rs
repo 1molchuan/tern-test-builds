@@ -36,3 +36,12 @@ pub fn install<A: 'static>(ui: &mut Ui<A>) {
 	add_sheets(ui, SHEETS);
 	Theme::Light.apply(ui);
 }
+
+/// Makes the page translucent over a window's vibrancy (`html.glass`).
+///
+/// For windows opened with `WindowOptions::material`; apps set their own
+/// `--panel` under it. Offscreen captures skip it: nothing is behind them.
+pub fn set_glass<A: 'static>(ui: &mut Ui<A>) {
+	let root = ui.root();
+	ui.add_class(root, "glass");
+}

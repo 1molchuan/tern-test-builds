@@ -344,7 +344,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let mut app = Tern::new(Session::new(settings, dir, headless));
 	// Offscreen frames have no desktop behind them to show through.
 	if !headless {
-		super::shell::set_glass(&mut app);
+		stencil_kit::set_glass(&mut app.ui);
 	}
 	Ok(app)
 }

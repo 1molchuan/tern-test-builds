@@ -61,6 +61,15 @@
   --tile-a:rgba(28,28,31,.8); --tile-b:rgba(14,14,16,.72);
   --code-bg:#0c0c0d; --tbl-head:#111113;
 }
+/* glass: windows opened over vibrancy (`WindowOptions::material`) add
+   html.glass so the page tints the blurred desktop; each app sets how much
+   of it its --panel lets through */
+html.glass{--page:rgba(239,239,236,.62);--topbar-bg:transparent;background:var(--page)}
+html.glass[data-theme=dark]{--page:rgba(12,12,14,.38)}
+html.glass body{background:transparent}
+/* the topbar sits on the same material as the sidebar: no second frosting */
+html.glass #topbar{-webkit-backdrop-filter:none;backdrop-filter:none}
+html.glass #ambient{opacity:.6}
 @media (max-width:1360px){:root{--side:224px}}
 html.side-collapsed{--side:0px}
 

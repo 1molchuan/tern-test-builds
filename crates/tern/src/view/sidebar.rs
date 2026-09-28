@@ -12,7 +12,7 @@ use stencil_kit::{DotState, NavGroup, NavGroupHandle, NavRow, StatusDot};
 use stencil_ui::{Component, Event, NodeId, PointerButton, ui};
 
 use super::{Tern, commands::Command, menus};
-use crate::session::{Alert, Pane, display_path, duration};
+use crate::session::{Alert, Pane, duration};
 
 /// One tab row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,15 +48,12 @@ struct PaneRow {
 	alert:  Option<Alert>,
 }
 
-/// The focused pane's side-card.
+/// The focused pane's foot: the shell and its state, then the last run and
+/// scrollback (the directory is in the crumbs, the size on the pane row).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Card {
 	/// Shell name.
 	shell:   String,
-	/// Directory.
-	cwd:     String,
-	/// Grid size.
-	size:    (u16, u16),
 	/// Running command.
 	running: Option<String>,
 	/// Last command: status and duration.
@@ -74,7 +71,7 @@ struct Shown {
 	tabs:  Vec<TabRow>,
 	/// Pane rows.
 	panes: Vec<PaneRow>,
-	/// The side-card.
+	/// The foot.
 	card:  Option<Card>,
 }
 
@@ -85,7 +82,7 @@ pub struct Sidebar {
 	tabs:  Option<NavGroupHandle>,
 	/// The panes group.
 	panes: Option<NavGroupHandle>,
-	/// `.side-card`.
+	/// `.tn-foot`.
 	card:  NodeId,
 	/// The rail's tab buttons host.
 	rail:  NodeId,
@@ -115,7 +112,7 @@ pub fn mount(app: &mut Tern) {
 		})
 		.mount(&mut app.ui, side);
 	let ui = &mut app.ui;
-	let foot = ui!(ui, side => <div class="side-foot"><div ref=card class="side-card"/></div>);
+	let foot = ui!(ui, side => <div class="side-foot"><div ref=card class="tn-foot"/></div>);
 	let rail = app.regions.rail;
 	let r = ui!(ui, rail =>
 		<div class="tn-rail" style="display:contents">
@@ -170,8 +167,6 @@ fn shown(app: &Tern) -> Shown {
 		.collect();
 	let card = s.focused().map(|p| Card {
 		shell:   shell_name(),
-		cwd:     display_path(&p.cwd),
-		size:    size(p),
 		running: p.running.as_ref().map(|r| r.line.clone()),
 		last:    p.last.as_ref().map(|l| (l.status, duration(l.took))),
 		history: p.term.as_ref().map_or(0, |t| t.screen().history_len()),
@@ -311,7 +306,7 @@ fn sync_panes(app: &mut Tern, rows: &[PaneRow]) {
 	}
 }
 
-/// Rebuilds the side-card.
+/// Rebuilds the foot: `zsh · ready`, then `Finished in 1.2s · 840 lines`.
 fn sync_card(app: &mut Tern, card: Option<&Card>) {
 	let host = app.sidebar.card;
 	let ui = &mut app.ui;
@@ -320,17 +315,21 @@ fn sync_card(app: &mut Tern, card: Option<&Card>) {
 	let Some(c) = card else {
 		return;
 	};
-	let last = c.last.as_ref().map_or_else(|| String::from("—"), |(status, took)| format!("exit {status} · {took}"));
-	let size = if c.size.0 > 0 { format!("{} × {}", c.size.0, c.size.1) } else { String::from("—") };
+	let last = match &c.last {
+		None => String::from("No commands yet"),
+		Some((0, took)) => format!("Finished in {took}"),
+		Some((status, took)) => format!("Failed with {status} after {took}"),
+	};
+	let lines = match c.history {
+		0 => String::new(),
+		1 => String::from(" · 1 line"),
+		n => format!(" · {n} lines"),
+	};
+	let detail = format!("{last}{lines}");
 	let r = ui!(ui, host =>
-		<div class="sc-body" style="display:contents">
-			<div class="sc-title"><i:terminal/><span class="nm">{c.shell.clone()}</span><span ref=st class="st"/></div>
-			<dl class="sc-grid">
-				<dt>"Directory"</dt><dd title={c.cwd.clone()}>{c.cwd.clone()}</dd>
-				<dt>"Size"</dt><dd>{size}</dd>
-				<dt>"Last run"</dt><dd ref=last>{last}</dd>
-				<dt>"Scrollback"</dt><dd>{format!("{} lines", c.history)}</dd>
-			</dl>
+		<div class="tn-foot-body" style="display:contents">
+			<div class="r1"><i:terminal/><span class="nm">{c.shell.clone()}</span><span ref=st class="st"/></div>
+			<div class="r2" title={detail}><span ref=last>{last}</span>{lines}</div>
 		</div>
 	);
 	if c.last.as_ref().is_some_and(|(s, _)| *s != 0) {

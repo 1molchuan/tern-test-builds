@@ -126,11 +126,17 @@ impl Pane {
 		}
 	}
 
-	/// What to call the pane: the program's title, else the running
-	/// command, else the working directory's name.
-	pub fn label(&self) -> String {
+	/// The title the program set, unless it only restates the working
+	/// directory (a shell's `user@host:~/dir`), which the crumbs already show.
+	pub fn title(&self) -> Option<&str> {
 		let title = self.title.trim();
-		if !title.is_empty() {
+		(!title.is_empty() && !echoes_dir(title, &self.cwd)).then_some(title)
+	}
+
+	/// What to call the pane: the program's [`title`](Self::title), else the
+	/// running command, else the working directory's name.
+	pub fn label(&self) -> String {
+		if let Some(title) = self.title() {
 			return title.to_owned();
 		}
 		if let Some(run) = self.running.as_ref().filter(|r| !r.line.is_empty()) {
@@ -828,6 +834,17 @@ pub fn display_path(path: &Path) -> String {
 	}
 }
 
+/// Whether a window title only names `dir`: its path (absolute or
+/// `~`-abbreviated) or last component, optionally after a shell's
+/// `user@host:` prefix.
+fn echoes_dir(title: &str, dir: &Path) -> bool {
+	let rest = match title.split_once(':') {
+		Some((prefix, rest)) if prefix.contains('@') && !prefix.contains(char::is_whitespace) => rest.trim(),
+		_ => title,
+	};
+	rest == display_path(dir) || rest == dir.display().to_string() || rest == dir_name(dir)
+}
+
 /// The last component of `path` (`~` for home, `/` for the root).
 pub fn dir_name(path: &Path) -> String {
 	if path == home_dir() {
@@ -939,6 +956,23 @@ mod tests {
 		assert_eq!(title(&s), "build");
 		s.rename_tab(Some(" "));
 		assert_eq!(title(&s), "vim notes.md");
+	}
+
+	#[test]
+	fn shell_titles_that_restate_the_directory_fall_back_to_its_name() {
+		let mut s = session();
+		let id = s.focus_id().expect("a pane");
+		let label = |s: &mut Session, title: &str| {
+			let p = s.pane_mut(id).expect("the pane");
+			p.title = title.to_owned();
+			p.label()
+		};
+		assert_eq!(label(&mut s, "can@studio:/tmp"), "tmp");
+		assert_eq!(label(&mut s, "can@studio: /tmp"), "tmp");
+		assert_eq!(label(&mut s, "/tmp"), "tmp");
+		assert_eq!(label(&mut s, "tmp"), "tmp");
+		assert_eq!(label(&mut s, "can@studio:/tmp/other"), "can@studio:/tmp/other");
+		assert_eq!(label(&mut s, "vim: notes.md"), "vim: notes.md");
 	}
 
 	#[test]

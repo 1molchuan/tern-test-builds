@@ -22,6 +22,18 @@ body{font-size:13.5px}
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
 [data-theme=dark] #panel::after{background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.08) 120px,rgba(255,255,255,.06))}
 
+/* ---------- glass (windows): the page is the kit's translucent material;
+   the panel stays dense enough to read a graph over any desktop. Sheets
+   inside it tint instead of painting, and surfaces over the graph hide it
+   rather than double the panel (except mid-swipe, when it shows beside) */
+html.glass{--panel:rgba(251,251,250,.84)}
+html.glass[data-theme=dark]{--panel:rgba(10,10,12,.72)}
+html.glass .k-inspector,html.glass .kd-hist,html.glass .kp-nav{background:rgba(24,26,44,.03)}
+html.glass[data-theme=dark] .k-inspector,html.glass[data-theme=dark] .kd-hist,html.glass[data-theme=dark] .kp-nav{background:rgba(255,255,255,.025)}
+html.glass .kd,html.glass .k-page{background:transparent}
+html.glass #panel.surface-open .k-graph{visibility:hidden}
+html.glass #panel.surface-open.k-swiping .k-graph{visibility:visible}
+html.glass #panel.k-swiping .kd{background:var(--panel)}
 .k-main{position:absolute;inset:0;display:flex}
 .k-center{position:relative;flex:1;min-width:0;display:flex;flex-direction:column}
 .k-graph{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}

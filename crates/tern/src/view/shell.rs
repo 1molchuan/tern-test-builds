@@ -23,13 +23,6 @@ pub fn mount(app: &mut Tern) {
 	super::keys::install(app);
 }
 
-/// Makes the page and panel translucent over the window's vibrancy (the
-/// baked profile's `background-opacity` and blur; windows only).
-pub fn set_glass(app: &mut Tern) {
-	let html = app.ui.root();
-	app.ui.add_class(html, "glass");
-}
-
 /// Toggles the collapsed-sidebar layout.
 pub fn sync(app: &mut Tern) {
 	let collapsed = app.session.settings.sidebar_collapsed;
