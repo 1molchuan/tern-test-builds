@@ -1,0 +1,187 @@
+# Recipes — copy-ready CSS in the house style
+
+All snippets are lifted from shipping sheets (`crates/kit/styles`, `crates/app/styles`, `crates/reel/styles/reel.css`, `crates/kraken/styles`). Tokens only; add a `[data-theme=dark]` twin for any literal colour.
+
+Contents: Rim · Glass popover · Liquid glass bar · Panel · Nav row · Chip / tier badge · Keycap · Segmented thumb · Diff line · Floating action bar · Toast · Skeleton shimmer · Empty-state ring · Arrival animations · Resize grip · Sidebar shapes
+
+## Rim (edge catches light)
+```css
+.surface{position:relative;isolation:isolate;border-radius:var(--r-panel)}
+.surface::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;z-index:20;
+  background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(24,26,44,.06) 140px,rgba(24,26,44,.08));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+[data-theme=dark] .surface::after{background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.07) 120px,rgba(255,255,255,.05))}
+```
+
+## Glass popover (menus, palette, dialogs, ghosts)
+```css
+.float{border-radius:12px;background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+  box-shadow:0 0 0 1px var(--l2),0 18px 50px -12px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi);animation:popIn .22s var(--out)}
+@keyframes popIn{from{opacity:0;transform:scale(.97) translateY(-3px)}}
+```
+Palette scale: radius 16, `blur(32px) saturate(190%)`, extra `0 0 120px -40px rgba(var(--accent-rgb),.35)` bloom.
+
+## Liquid glass bar (one hero per screen)
+See `crates/app/styles/glass.css` (`.glass`, `.glass::before` rim, `.glass::after` inner light + chromatic fringes `inset 2px 0 2px -1px rgba(255,90,130,.22), inset -2px 0 2px -1px rgba(60,140,255,.28)`, `.spec` pointer highlight at `var(--mx)`), `.glass.refract{backdrop-filter:url(#lens) saturate(1.8) brightness(1.05)}` with the lens from `crates/app/src/lens.rs`, and the droplet open/close from `stencil_kit::motion::droplet`. Height 58, radius 29, `blur(6px) saturate(1.9)`.
+
+## Panel
+```css
+#panel{position:fixed;top:var(--top);left:var(--side);right:8px;bottom:8px;border-radius:var(--r-panel);background:var(--panel);overflow:hidden;
+  box-shadow:0 1px 2px rgba(0,0,0,.04),0 30px 80px -40px rgba(24,30,70,.28);transition:left .5s var(--out)}
+[data-theme=dark] #panel{box-shadow:0 40px 120px -40px rgba(0,0,0,.9)}
+```
+
+## Nav row (and its active card)
+```css
+.nav-row{height:32px;display:flex;align-items:center;gap:10px;padding:0 8px 0 10px;border-radius:8px;color:var(--t2);font-size:14px;white-space:nowrap;transition:background .15s,color .15s,transform .1s}
+.nav-row:hover{background:var(--l1);color:var(--t1)}
+.nav-row.on{background:var(--card);color:var(--t1);box-shadow:0 0 0 1px var(--l1),0 1px 2px rgba(0,0,0,.05)}
+[data-theme=dark] .nav-row.on{background:rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.nav-row .meta{margin-left:auto;font:11.5px var(--mono);color:var(--t4)}
+```
+
+## Chip / tier badge (tone via one rgb var)
+```css
+.tier-focus{--tc:var(--ink-pen-rgb)} .tier-review{--tc:var(--accent-rgb)} .tier-ezpz{--tc:138,140,148}
+.tb{height:18px;padding:0 6px;border-radius:999px;display:inline-flex;align-items:center;gap:5px;font:500 11px/1 var(--sans);
+  color:rgb(var(--tc));background:rgba(var(--tc),.1);box-shadow:inset 0 0 0 1px rgba(var(--tc),.22)}
+```
+
+## Keycap
+```css
+.kbd{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;border-radius:5px;font:500 11px/1 var(--mono);color:var(--t2);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2),inset 0 -1px 0 var(--l1)}
+```
+Inside buttons: `.btn.sm .kbd{height:17px;min-width:17px;font-size:10.5px;margin-right:-4px}`; on an `.on` button tint it with the accent.
+
+## Segmented thumb
+```css
+.seg{position:relative;display:flex;height:30px;padding:2px;border-radius:9px;background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1)}
+.seg button{position:relative;z-index:1;height:26px;padding:0 12px;border-radius:7px;font-size:13px;font-weight:500;color:var(--t3)}
+.seg button.on{color:var(--t1)}
+.seg .mthumb{position:absolute;top:2px;bottom:2px;left:2px;border-radius:7px;background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--l1);transition:transform .45s var(--out)}
+```
+
+## Diff line
+```css
+.dl{display:flex;white-space:pre;font:12px/20px var(--mono)}
+.dl .gut{width:44px;flex:none;text-align:right;padding-right:12px;color:var(--t4);font-size:11px;user-select:none}
+.dl.add{background:rgba(47,174,116,.07)} .dl.add .gut{box-shadow:inset 2px 0 0 rgba(47,174,116,.6)}
+.dl.del{background:rgba(229,72,77,.07)} .dl.del .gut{box-shadow:inset 2px 0 0 rgba(229,72,77,.6)}
+[data-theme=dark] .dl.add{background:rgba(62,207,142,.07)} [data-theme=dark] .dl.del{background:rgba(255,97,102,.08)}
+```
+Empty side of a split pair: diagonal hatch `repeating-linear-gradient(135deg,var(--l1) 0 1px,transparent 1px 7px)`.
+
+## Floating action bar (bottom of a surface)
+```css
+.foot{position:absolute;left:0;right:0;bottom:0;padding:26px 16px 14px;background:linear-gradient(180deg,transparent,var(--xp-bg) 42%);z-index:3}
+.bar{display:flex;align-items:center;gap:8px;height:46px;padding:0 7px 0 14px;border-radius:14px;background:var(--pop-bg);
+  -webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+  box-shadow:0 0 0 1px var(--l2),0 16px 40px -18px rgba(0,0,0,.35),inset 0 1px 0 var(--glass-hi);animation:barIn .5s var(--out)}
+@keyframes barIn{from{opacity:0;transform:translateY(12px)}}
+```
+
+## Toast
+Kit `stencil_kit::toast(ui, text, sub)`: bottom-centre, 40px, radius 12, glass, check icon `--ok`, mono sub-line, fades after 2.2s. Errors: same shell, `--bad` warn icon, 1px `rgba(229,72,77,.35)` ring, stay ~5s.
+
+## Skeleton shimmer
+```css
+.sk{height:10px;border-radius:5px;background:linear-gradient(90deg,var(--l1) 0,var(--l2) 40%,var(--l1) 80%);background-size:300% 100%;animation:sk 1.6s var(--ease) infinite}
+@keyframes sk{from{background-position:100% 0}to{background-position:-100% 0}}
+```
+
+## Empty-state ring
+```css
+.ring{width:44px;height:44px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22);position:relative}
+.ring::before,.ring::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.35);animation:hintRing 2.8s var(--ease) infinite}
+.ring::after{animation-delay:.35s}
+@keyframes hintRing{0%{transform:scale(.3);opacity:0}30%{opacity:1}100%{transform:scale(1.5);opacity:0}}
+```
+
+## Arrival animations
+```css
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.item{animation:rise .2s var(--out) both;animation-delay:calc(var(--i) * 30ms)}
+@keyframes segIn{from{opacity:0;transform:translateX(-4px)}}      /* breadcrumbs */
+@keyframes inspIn{from{opacity:0;transform:translateX(14px)}}     /* docked sheets */
+```
+
+## Resize grip (sheets, drawers)
+A 7px invisible hit strip on the edge; on hover/drag a 1px `rgba(var(--accent-rgb),.45)` line; `set_pointer_capture` on press; persist the size on release; double-click resets.
+```css
+.grip{position:absolute;top:0;bottom:0;left:-3px;width:7px;cursor:col-resize}
+.grip:hover,.grip.dragging{background:linear-gradient(90deg,transparent 3px,rgba(var(--accent-rgb),.45) 3px 4px,transparent 4px)}
+```
+
+## Sidebar shapes
+Which shape when: SKILL.md §1 Sidebar shapes. All ship in kit; the snippets are the load-bearing rules.
+
+### Navigator (`Navigator`, `kit/styles/navigator.css`)
+```rust
+let nav = Navigator::<App>::default()
+	.toggle(NavToggle::new("changes", "Changes", Icon::Diff).keys("W"))   // a sheet beside the main surface
+	.toggle(NavToggle::new("terminal", "Terminal", Icon::Terminal).keys("⌃`")) // a drawer
+	.kind(NavKind::new("branches", "Branches", Icon::Branch).keys("1").action(Icon::Plus, "New branch", "New branch  ⌘B"))
+	.kind(NavKind::new("remotes", "Remotes", Icon::Globe).keys("2"))
+	.active(&settings.kind).collapsed(settings.collapsed)
+	.follow(panel)                                   // #panel's left rides the morph
+	.on_toggle(|app: &mut App, key| app.flip(key))   // app calls set_pressed
+	.on_kind(|app: &mut App, key| app.persist_kind(key))
+	.on_filter(|app: &mut App, q| app.filter(q))
+	.on_action(|app: &mut App, kind| app.create(kind))
+	.on_expand(|app: &mut App| app.set_collapsed(false));
+let nav = Component::mount(nav, ui, sidebar);         // #sidebar becomes .nv-host
+// sync: nav.set_pressed(ui, "changes", open); nav.set_toggle_mark(ui, "changes", ToggleMark::Count(3));
+//       nav.set_count(ui, "remotes", 0) (dims, "Remotes · none"); rows into nav.list; foot into nav.foot;
+//       nav.set_foot_mark(ui, Icon::Branch, "main · 1 ahead", "↑1", false);
+//       nav.set_collapsed(ui, collapsed, true)       // morph; instant under reduced motion
+```
+```css
+.nv-tg{flex:1 1 0;height:30px;gap:6px;font-size:12.5px;color:var(--t2)}  .nv-tg .bg{position:absolute;inset:0;border-radius:8px;box-shadow:inset 0 0 0 1px var(--l2)} /* fill is its own layer */
+.nv-tg.on{color:var(--accent-ink)}  .nv-tg.on .bg{background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
+.nv-kind.on{color:var(--accent)}  .nv-kind .bar{left:8px;right:8px;bottom:-2px;height:2px;background:var(--accent)}  .nv-kind.none{color:var(--t4);opacity:.6}
+.nv.rail .nv-tgs{flex-direction:column}  .nv.rail .nv-tg,.nv.rail .nv-kind{width:36px;height:32px}  .nv.rail .nv-tg .lbl{position:absolute;opacity:0}
+.nv.rail .nv-body{position:absolute;width:calc(var(--nv-w) - 24px);opacity:0;visibility:hidden}  /* fixed width: no reflow */
+html.nv-rail{--side:56px}  html.nv-rail #sidebar.nv-host{width:56px}
+```
+Morph rules: measure the shared parts, switch classes, measure again, spring `transform` from old to new centre (pips glued to the button centre with `left:50%`), hand labels over to pips back to back (never both), move buttons across with the width but vertically on an eased curve, animate size only on tiny childless layers (the toggles' fills) and on `#sidebar` width / `#panel` left with one spring, and never on the list.
+
+### Docked tree (`Tree`, `TreePane`, `kit/styles/tree.css`)
+```rust
+// html.side-docked drops #sidebar and sets --side to the 8px gutter; the pane goes first in #panel.
+let root = ui.root();
+ui.add_class(root, "side-docked");
+let tree = Tree::default().label("Repository").selected("changes")
+	.items(vec![
+		TreeItem::new("changes", "Changes").icon(Icon::Diff).badge("3"),
+		TreeItem::section("branches", "Branches").meta("2").spaced().children(vec![
+			TreeItem::new("main", "main").icon(Icon::Check).meta("↑0 ↓0").current(true),
+		]),
+		TreeItem::section("remotes", "Remotes"), // empty: dims, chevron shut
+	])
+	.on_select(|app: &mut App, id| app.show(id))
+	.on_activate(|app: &mut App, id| app.checkout(id))
+	.on_toggle(|app: &mut App, id, open| app.remember_open(id, open));
+let pane = Component::mount(TreePane::default().placeholder("Filter").tree(tree), ui, panel);
+// later, on state change: pane.tree.set_items(ui, &items) — reconciles by id, keeps folds + selection.
+```
+```css
+.tree-row{height:24px;gap:7px;padding:0 10px 0 calc(10px + var(--d) * 14px);font-size:12.5px;color:var(--t2)}
+.tree-row.on{background-color:rgba(var(--accent-rgb),.1);color:var(--t1);box-shadow:inset 2px 0 0 var(--accent)}
+.tree-kids{display:grid;grid-template-rows:1fr;transition:grid-template-rows .3s var(--out)}      /* fold */
+.tree-node.shut>.tree-kids{grid-template-rows:0fr}
+.tree-kids>div::before{content:"";position:absolute;top:0;bottom:0;left:calc(15px + var(--d) * 14px);width:1px;background:var(--l2)} /* guide at the parent's chevron */
+.tree-pane{width:232px;background:var(--raise);box-shadow:inset -1px 0 0 var(--l2)}  [data-theme=dark] .tree-pane{background:#0d0d0f}
+```
+Virtualized: `flatten(&items, &|i| open.contains(&i.id))`, pool `div`s absolutely positioned at `i * TREE_ROW`, `row.sync(ui, node)` paints content, `--d`, `.shut` and the guides as per-row background lines.
+
+### Floating card (`html.side-float`, `kit/styles/sidebar.css`)
+Root class only; the sidebar's markup stays the list's (`.side-filter`, `NavGroup`/`NavRow`, `.side-foot`).
+```css
+html.side-float{--side:252px}  html.side-float.side-collapsed{--side:0px}
+html.side-float #sidebar{left:8px;bottom:8px;width:236px;padding:8px 8px 12px;gap:6px;border-radius:var(--r-panel);background:var(--panel);
+  box-shadow:0 1px 2px rgba(0,0,0,.04),0 30px 80px -40px rgba(24,30,70,.28),inset 0 0 0 1px var(--l1)}
+[data-theme=dark].side-float #sidebar{box-shadow:inset 0 0 0 1px var(--l2),0 40px 120px -40px rgba(0,0,0,.9)}
+html.side-float #sidebar .nav-row.on{background:var(--l2);box-shadow:none}             /* grey selection */
+html.side-float .nav-head .chev{order:-1;margin-left:-2px;opacity:1;color:var(--t4)}     /* carets first, always */
+```
+Empty kinds fold into one row (any sidebar): `<button class="nav-fold" title="Remotes, stashes, …"><i:chev/><span class="lbl">Remotes, stashes, worktrees…</span><span class="n">0</span></button>` — 26px, 12px `--t4`, caret turned −90°, mono count right.
