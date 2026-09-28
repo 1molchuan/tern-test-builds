@@ -1,6 +1,10 @@
 //! The window: class registration, the message loop, the window procedure
 //! and [`Shared`], the state it shares with the [`Host`]. Input, resizes,
-//! frames, timers and wakes are dispatched to the [`App`] from here.
+//! frames, timers and wakes are dispatched to the [`App`] from here, and
+//! the menu bar, context menus, menu accelerators, the tray icon, the
+//! accessibility adapter and drag and drop are driven from here, as are the
+//! taskbar button, global shortcuts, second launches and power, session,
+//! accent-color and display changes.
 
 use std::{
 	cell::{Cell, OnceCell, RefCell},
@@ -16,8 +20,9 @@ use windows_sys::{
 		Graphics::{
 			Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
 			Gdi::{
-				BeginPaint, CreateSolidBrush, EndPaint, FillRect, GetMonitorInfoW, HBRUSH,
-				MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT, ScreenToClient,
+				BeginPaint, ClientToScreen, CreateSolidBrush, EndPaint, FillRect, GetMonitorInfoW,
+				HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT,
+				ScreenToClient,
 			},
 		},
 		System::{
@@ -34,28 +39,36 @@ use windows_sys::{
 			Input::{
 				Ime::ISC_SHOWUICOMPOSITIONWINDOW,
 				KeyboardAndMouse::{
-					GetDoubleClickTime, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT,
-					TrackMouseEvent, VK_F11, VK_PROCESSKEY,
+					GetDoubleClickTime, GetFocus, ReleaseCapture, SetCapture, TME_LEAVE,
+					TRACKMOUSEEVENT, TrackMouseEvent, VK_F11, VK_PROCESSKEY,
 				},
 			},
+			Shell::{NIN_SELECT, NINF_KEY},
 			WindowsAndMessaging::{
 				CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
-				DispatchMessageW, GWL_EXSTYLE, GWL_STYLE, GWLP_USERDATA, GetClientRect, GetCursorPos,
-				GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowPlacement, HTCAPTION,
-				HTCLIENT, HWND_TOP, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEALL,
-				IDI_APPLICATION, IsZoomed, KillTimer, LoadCursorW, LoadIconW, MINMAXINFO, MSG,
-				PostQuitMessage, RegisterClassExW, SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
-				SPI_GETCLIENTAREAANIMATION, SW_MAXIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_FRAMECHANGED,
-				SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
-				SetCursor, SetTimer, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
-				SystemParametersInfoW, TranslateMessage, WINDOWPLACEMENT, WM_APP, WM_CAPTURECHANGED,
-				WM_CHAR, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE,
-				WM_GETMINMAXINFO, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT,
-				WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN,
-				WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-				WM_MOUSEWHEEL, WM_NCCREATE, WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-				WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
-				WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_POPUP,
+				DispatchMessageW, DrawMenuBar, EndMenu, GWL_EXSTYLE, GWL_STYLE, GWLP_USERDATA,
+				GetClientRect, GetCursorPos, GetMenu, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
+				GetWindowPlacement, HMENU, HTCAPTION, HTCLIENT, HWND_TOP, IDC_ARROW, IDC_CROSS,
+				IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDI_APPLICATION, IsWindowVisible, IsZoomed,
+				KillTimer, LoadCursorW, LoadIconW, MB_ICONINFORMATION, MB_OK, MINMAXINFO, MSG,
+				MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+				SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SM_MENUDROPALIGNMENT,
+				SPI_GETCLIENTAREAANIMATION, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
+				SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+				SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetMenu, SetTimer,
+				SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow, SystemParametersInfoW,
+				TPM_LEFTALIGN, TPM_RIGHTALIGN, TPM_TOPALIGN, TranslateMessage, WINDOWPLACEMENT, WM_APP,
+				WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
+				WM_DISPLAYCHANGE, WM_DWMCOLORIZATIONCOLORCHANGED, WM_HOTKEY, WM_POWERBROADCAST,
+				WM_WTSSESSION_CHANGE,
+				WM_DPICHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP,
+				WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_GETOBJECT, WM_IME_COMPOSITION,
+				WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
+				WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+				WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCLBUTTONDOWN, WM_NULL,
+				WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE,
+				WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
+				WS_OVERLAPPEDWINDOW, WS_POPUP,
 			},
 		},
 	},
@@ -63,15 +76,27 @@ use windows_sys::{
 };
 
 use super::{
+	a11y::Accessibility,
+	app_events,
 	clock::{self, Pacer},
+	dialog,
+	drag::{self, Drag},
 	host::Host,
 	ime,
 	input::{self, KeyMessage},
+	menu::{MenuBar, NativeMenu, wide},
+	notify::{self, Toasts},
+	shortcuts::Shortcuts,
+	system::{self, SystemState},
+	taskbar::Taskbar,
 	tooltip::Tooltip,
+	tray::TrayIcon,
 };
 use crate::{
-	App, Cursor, Event, FrameTime, MouseButton, Point, Rect, ScrollPhase, Size, WindowOptions,
+	App, Cursor, DragData, DragOps, EditCommand, Event, FrameTime, Image, Menu, MouseButton, Point,
+	Rect, Role, ScrollPhase, Size, Tray, WindowOptions,
 	conventions::{self, Binding, Keymap, MultiClick, Press, TextInput},
+	menu::{Command, Entry, Target, find_accelerator, resolve},
 };
 
 /// Posted by the [`Pacer`] once per display refresh while frames are
@@ -79,6 +104,17 @@ use crate::{
 const WM_TICK: u32 = WM_APP;
 /// Posted by [`Proxy::wake`](crate::Proxy::wake).
 pub const WM_WAKE: u32 = WM_APP + 1;
+/// The tray icon's callback message.
+pub const WM_TRAY: u32 = WM_APP + 2;
+/// Posted when the accessibility adapter activates or forwards an action
+/// request.
+pub const WM_ACCESSIBILITY: u32 = WM_APP + 3;
+/// Posted by a toast's activation handler with the click
+/// ([`notify::clicked`]).
+pub const WM_TOAST: u32 = WM_APP + 4;
+/// Posted when another launch forwarded its command line
+/// ([`app_events`]).
+pub const WM_SECOND_INSTANCE: u32 = WM_APP + 5;
 /// Timer id of [`Host::request_frame_after`].
 const FRAME_TIMER: usize = 1;
 /// The window class.
@@ -103,6 +139,29 @@ pub enum Deferred {
 	TitlebarDoubleClick,
 	/// Destroy the window, ending the message loop.
 	Quit,
+	/// Show the pending context menu.
+	Popup,
+	/// Run the drag [`Host::start_drag`] requested.
+	StartDrag,
+	/// Show a dialog modally and deliver its answer.
+	Dialog(Box<dialog::Request>),
+}
+
+/// A context menu waiting to be shown.
+struct Popup {
+	/// Its resolved rows.
+	entries: Vec<Entry>,
+	/// Its top-left corner in view points.
+	at:      Point,
+}
+
+/// A popup menu being tracked (a modal loop is running).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenMenu {
+	/// A [`Host::popup_menu`] context menu.
+	Popup,
+	/// The tray icon's menu.
+	Tray,
 }
 
 /// Work that arrived while the app was already being called (re-entrancy).
@@ -182,6 +241,34 @@ pub struct Shared {
 	pub dark:          Cell<bool>,
 	/// Last reported Reduce Motion setting.
 	pub reduce_motion: Cell<bool>,
+	/// The app's name (the window title) for role labels and the About box.
+	title:             String,
+	/// The message the taskbar broadcasts when it is (re)created.
+	taskbar_created:   u32,
+	/// The installed menu (detached from the window in full screen).
+	bar:               RefCell<Option<MenuBar>>,
+	/// The menu `bar` replaced, kept for `WM_COMMAND`s still queued from it.
+	retired_bar:       RefCell<Option<MenuBar>>,
+	/// Generation of the next menu bar's command ids.
+	bar_generation:    Cell<u16>,
+	/// The context menu to show next.
+	popup:             RefCell<Option<Popup>>,
+	/// The popup menu being tracked.
+	open_menu:         Cell<Option<OpenMenu>>,
+	/// The tray icon.
+	tray:              RefCell<Option<TrayIcon>>,
+	/// The accessibility adapter and its state.
+	pub a11y:          Accessibility,
+	/// Drag and drop in both directions.
+	pub drag:          Drag,
+	/// The taskbar button's progress and badge.
+	pub taskbar:       Taskbar,
+	/// The global shortcuts this window registered.
+	pub shortcuts:     Shortcuts,
+	/// The system state last reported to the app.
+	pub system:        SystemState,
+	/// The toast notifications this window posted.
+	pub toasts:        Toasts,
 }
 
 /// Sets up the process and window and runs the message loop; exits the
@@ -190,9 +277,11 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	// SAFETY: process-wide setting, before any window exists; fails
 	// harmlessly when a manifest already chose the awareness.
 	unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+	drag::init();
 	// SAFETY: a null name is the executable's own module.
 	let instance = unsafe { GetModuleHandleW(ptr::null()) };
 	register_class(instance);
+	notify::set_app_id();
 	let shared = Rc::new(Shared::new(instance, &options));
 	let title: Vec<u16> = options.title.encode_utf16().chain([0]).collect();
 	// SAFETY: the class is registered; `shared` outlives the window (this
@@ -298,6 +387,8 @@ impl Shared {
 			.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u32);
 		// SAFETY: plain GDI object creation (lives for the process).
 		let background = unsafe { CreateSolidBrush(r | (g << 8) | (b << 16)) };
+		// SAFETY: registers (or looks up) a named message; 0 on failure.
+		let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 		Self {
 			hwnd: Cell::new(ptr::null_mut()),
 			instance,
@@ -327,12 +418,31 @@ impl Shared {
 			fullscreen: RefCell::new(None),
 			dark: Cell::new(false),
 			reduce_motion: Cell::new(false),
+			title: options.title.clone(),
+			taskbar_created,
+			bar: RefCell::new(None),
+			retired_bar: RefCell::new(None),
+			bar_generation: Cell::new(0),
+			popup: RefCell::new(None),
+			open_menu: Cell::new(None),
+			tray: RefCell::new(None),
+			a11y: Accessibility::new(),
+			drag: Drag::new(),
+			taskbar: Taskbar::new(),
+			shortcuts: Shortcuts::new(),
+			system: SystemState::new(),
+			toasts: Toasts::new(),
 		}
 	}
 
 	/// The window handle.
 	pub const fn hwnd(&self) -> HWND {
 		self.hwnd.get()
+	}
+
+	/// The app's name (the window's initial title).
+	pub fn app_name(&self) -> &str {
+		&self.title
 	}
 
 	/// Handles `msg`; `None` asks for default processing.
@@ -371,6 +481,8 @@ impl Shared {
 					);
 				}
 				self.notify_resize();
+				self.taskbar.dpi_changed(self.hwnd());
+				self.displays_changed();
 			},
 			WM_GETMINMAXINFO => {
 				// SAFETY: `lParam` of `WM_GETMINMAXINFO` is a writable
@@ -379,11 +491,20 @@ impl Shared {
 				let (width, height) = self.frame_size(self.min_size);
 				info.ptMinTrackSize = POINT { x: width, y: height };
 			},
-			WM_ENTERSIZEMOVE => self.live_resizing.set(true),
+			WM_ENTERSIZEMOVE => {
+				self.live_resizing.set(true);
+				self.a11y.window_focus(false);
+			},
 			WM_EXITSIZEMOVE => {
 				self.live_resizing.set(false);
+				self.a11y.window_focus(self.has_focus());
 				self.request_frame();
 			},
+			// The system's menu takes UI Automation's focus while it is open.
+			WM_ENTERMENULOOP => self.a11y.window_focus(false),
+			WM_EXITMENULOOP => self.a11y.window_focus(self.has_focus()),
+			WM_GETOBJECT => return self.a11y.get_object(self.hwnd(), wparam, lparam),
+			WM_ACCESSIBILITY => self.accessibility(),
 			WM_SETCURSOR if (lparam & 0xffff) as u32 == HTCLIENT => {
 				self.apply_cursor();
 				return Some(1);
@@ -419,16 +540,47 @@ impl Shared {
 				}
 			},
 			WM_CHAR => self.typed(wparam as u16),
-			// Alt+letter has no menu to open: no beep. Alt+Space still opens
-			// the window menu.
-			WM_SYSCHAR if wparam != usize::from(b' ') => {},
+			// Without a menu bar Alt+letter has no menu to open: no beep.
+			// Alt+Space still opens the window menu, and with a bar the default
+			// processing opens the menu whose access key was typed.
+			WM_SYSCHAR if wparam != usize::from(b' ') && !self.has_bar() => {},
+			// A menu bar item (high word 0) or accelerator (1); controls send
+			// their handle in `lParam`.
+			WM_COMMAND if lparam == 0 && (wparam >> 16) & 0xffff <= 1 => {
+				self.bar_command(wparam & 0xffff);
+			},
+			WM_TRAY => self.tray_event(wparam, lparam),
+			WM_TOAST => {
+				// SAFETY: `WM_TOAST` carries the click a toast's activation
+				// handler posted, taken once here.
+				let clicked = unsafe { notify::clicked(lparam) };
+				self.dispatch(clicked);
+			},
+			WM_SECOND_INSTANCE => self.second_instance(),
+			WM_HOTKEY => self.hot_key(wparam),
+			// Default processing grants the request.
+			WM_POWERBROADCAST => {
+				self.power_broadcast(wparam);
+				return None;
+			},
+			WM_WTSSESSION_CHANGE => self.session_changed(wparam),
+			WM_DWMCOLORIZATIONCOLORCHANGED => self.accent_changed(),
+			WM_DISPLAYCHANGE => self.displays_changed(),
+			_ if self.taskbar.is_button_created(msg) => self.taskbar.button_created(self.hwnd()),
+			_ if msg == self.taskbar_created && msg != 0 => {
+				if let Some(tray) = self.tray.borrow().as_ref() {
+					tray.add();
+				}
+			},
 			WM_SETFOCUS => {
 				if self.caret.get().is_some() {
 					self.place_ime();
 				}
+				self.a11y.window_focus(true);
 				self.dispatch(Event::WindowFocus(true));
 			},
 			WM_KILLFOCUS => {
+				self.a11y.window_focus(false);
 				self.dispatch(Event::WindowFocus(false));
 			},
 			WM_SETTINGCHANGE => {
@@ -477,15 +629,16 @@ impl Shared {
 	}
 
 	/// Outer window size (px) whose client area is `size` points at the
-	/// window's DPI and styles.
+	/// window's DPI, styles and menu bar (one row).
 	fn frame_size(&self, size: Size) -> (i32, i32) {
 		let hwnd = self.hwnd();
 		// SAFETY: plain queries of this window.
-		let (dpi, style, ex_style) = unsafe {
+		let (dpi, style, ex_style, menu) = unsafe {
 			(
 				GetDpiForWindow(hwnd),
 				GetWindowLongPtrW(hwnd, GWL_STYLE) as u32,
 				GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32,
+				BOOL::from(!GetMenu(hwnd).is_null()),
 			)
 		};
 		let scale = f64::from(dpi.max(1)) / BASE_DPI;
@@ -496,7 +649,7 @@ impl Shared {
 			bottom: (size.height * scale).round() as i32,
 		};
 		// SAFETY: `rect` is writable.
-		unsafe { AdjustWindowRectExForDpi(&mut rect, style, 0, ex_style, dpi) };
+		unsafe { AdjustWindowRectExForDpi(&mut rect, style, menu, ex_style, dpi) };
 		(rect.right - rect.left, rect.bottom - rect.top)
 	}
 
@@ -510,6 +663,11 @@ impl Shared {
 		let _ = self.pacer.set(Pacer::start(hwnd, WM_TICK));
 		self.tooltip.replace(Tooltip::new(hwnd, self.instance));
 		ime::enable(hwnd, false);
+		self.a11y.attach(hwnd, self.has_focus());
+		Drag::register(self);
+		self.taskbar.attach(hwnd);
+		system::attach(hwnd);
+		app_events::attach(hwnd);
 		self.measure();
 		self
 			.client
@@ -519,9 +677,23 @@ impl Shared {
 		self.notify_resize();
 	}
 
-	/// Stops the frame clock and timer and ends the message loop.
+	/// Stops the frame clock and timer, removes the tray icon and the drop
+	/// target, destroys the menu, unregisters the global shortcuts and
+	/// session notifications, releases the taskbar and ends the message loop.
 	fn detach(&self) {
 		self.attached.set(false);
+		self.drag.revoke(self.hwnd());
+		self.toasts.clear(self.hwnd());
+		self.tray.replace(None);
+		self.popup.replace(None);
+		// SAFETY: detaches the menu so the window's destruction leaves it to
+		// `MenuBar`'s drop.
+		unsafe { SetMenu(self.hwnd(), ptr::null_mut()) };
+		self.bar.replace(None);
+		self.retired_bar.replace(None);
+		self.shortcuts.clear(self.hwnd());
+		self.taskbar.detach();
+		system::detach(self.hwnd());
 		if let Some(pacer) = self.pacer.get() {
 			pacer.stop();
 		}
@@ -556,6 +728,7 @@ impl Shared {
 			return;
 		}
 		let measured = self.measure();
+		self.a11y.rescale(self.scale.get());
 		if measured.0 <= 0 || measured.1 <= 0 || self.delivered.get() == Some(measured) {
 			return;
 		}
@@ -726,7 +899,60 @@ impl Shared {
 			Deferred::Quit => unsafe {
 				DestroyWindow(hwnd);
 			},
+			Deferred::Popup => self.show_popups(),
+			Deferred::StartDrag => self.run_drag(),
+			Deferred::Dialog(request) => {
+				self.dispatch(request.run(hwnd));
+			},
 		}
+	}
+
+	/// Prepares a drag of `data` out of the window (see
+	/// [`Host::start_drag`]) while a pointer press or pressed move is being
+	/// handled; runs it after the callback.
+	pub fn start_drag(&self, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
+		let buttons = self.buttons.get();
+		if !self.drag.sourcing() || buttons == 0 {
+			return;
+		}
+		if self
+			.drag
+			.request(data, image, allowed, self.scale.get(), buttons)
+		{
+			self.defer(Deferred::StartDrag);
+		}
+	}
+
+	/// Runs the requested drag in OLE's modal loop, which takes the mouse
+	/// and swallows the buttons' release: the release is delivered as
+	/// [`Event::PointerUp`] (at the pointer, per button that started the
+	/// drag) right before [`Event::DragEnded`].
+	fn run_drag(&self) {
+		let Some(outgoing) = self.drag.take_pending() else {
+			return;
+		};
+		let buttons = outgoing.buttons;
+		self.buttons.set(0);
+		// SAFETY: releases this thread's capture; `DoDragDrop` captures the
+		// mouse itself.
+		unsafe { ReleaseCapture() };
+		let op = outgoing.run();
+		let mut cursor = POINT { x: 0, y: 0 };
+		// SAFETY: plain cursor query, converted for this window.
+		unsafe {
+			GetCursorPos(&mut cursor);
+			ScreenToClient(self.hwnd(), &mut cursor);
+		}
+		let pos = self.point((cursor.x, cursor.y));
+		let mods = input::held().modifiers(Keymap::Pc);
+		for (bit, button) in
+			[(1, MouseButton::Left), (2, MouseButton::Right), (4, MouseButton::Middle)]
+		{
+			if buttons & bit != 0 {
+				self.dispatch(Event::PointerUp { pos, button, mods });
+			}
+		}
+		self.dispatch(Event::DragEnded(op));
 	}
 
 	/// Delivers a [`Proxy::wake`](crate::Proxy::wake) to the app (queued when
@@ -740,8 +966,28 @@ impl Shared {
 		}
 	}
 
-	/// Delivers an event to the app; returns whether it was consumed.
-	fn dispatch(&self, event: Event) -> bool {
+	/// `WM_ACCESSIBILITY`: delivers the adapter's activation (with a frame
+	/// request, so the app sends its full tree) and the action requests UI
+	/// Automation forwarded, in order.
+	fn accessibility(&self) {
+		if self.a11y.take_activation() {
+			self.request_frame();
+			self.dispatch(Event::AccessibilityActive(true));
+		}
+		while let Some(request) = self.a11y.next_action() {
+			self.dispatch(Event::AccessibilityAction(request));
+		}
+	}
+
+	/// Whether the window has keyboard focus.
+	fn has_focus(&self) -> bool {
+		// SAFETY: plain query of this thread's focus.
+		unsafe { GetFocus() == self.hwnd() }
+	}
+
+	/// Delivers an event to the app (queued when a callback is running);
+	/// returns whether it was consumed.
+	pub fn dispatch(&self, event: Event) -> bool {
 		if !self.attached.get() {
 			return false;
 		}
@@ -750,14 +996,17 @@ impl Shared {
 			self.queued.borrow_mut().push(Queued::Event(event));
 			return false;
 		};
+		self.drag.enter_callback(&event);
 		let consumed = client.app.event(&mut client.host, event);
+		self.drag.exit_callback();
 		self.restore_client(client);
 		consumed
 	}
 
 	/// Key-down, before `TranslateMessage`: [`Event::Key`] first, then
-	/// (unconsumed) the Edit-menu and clipboard equivalents, the text
-	/// field's key bindings while text input is on, and F11 full screen.
+	/// (unconsumed) the installed menu's accelerators, the Edit-menu and
+	/// clipboard equivalents, the text field's key bindings while text input
+	/// is on, and F11 full screen.
 	/// Returns `true` when the key is used up (no `WM_CHAR`, no default
 	/// processing); keys the IME is processing are left alone.
 	fn key_down(&self, msg: &MSG) -> bool {
@@ -773,14 +1022,24 @@ impl Shared {
 		}
 		let held = input::held();
 		let logical = key.key(held);
+		let mods = held.modifiers(Keymap::Pc);
 		let event = Event::Key {
-			key:    logical,
-			chars:  key.characters(logical, held),
-			mods:   held.modifiers(Keymap::Pc),
+			key: logical,
+			chars: key.characters(logical, held),
+			mods,
 			repeat: key.repeat(),
-			down:   true,
+			down: true,
 		};
 		if self.dispatch(event) {
+			return true;
+		}
+		let accelerated = self
+			.bar
+			.borrow()
+			.as_ref()
+			.and_then(|bar| find_accelerator(&bar.entries, logical, mods, Keymap::Pc).cloned());
+		if let Some(command) = accelerated {
+			self.run_command(command);
 			return true;
 		}
 		let text_input = if self.caret.get().is_some() {
@@ -1054,9 +1313,12 @@ impl Shared {
 		let restore = self.fullscreen.borrow_mut().take();
 		if let Some(restore) = restore {
 			self.dispatch(Event::Fullscreen(false));
-			// SAFETY: restores this window's saved style and placement.
+			let bar = self.bar_handle();
+			// SAFETY: restores this window's saved style, menu bar and
+			// placement.
 			unsafe {
 				SetWindowLongPtrW(hwnd, GWL_STYLE, restore.style);
+				SetMenu(hwnd, bar);
 				SetWindowPlacement(hwnd, &restore.placement);
 				SetWindowPos(
 					hwnd,
@@ -1082,8 +1344,10 @@ impl Shared {
 		self.fullscreen.replace(Some(Restore { style, placement }));
 		self.dispatch(Event::Fullscreen(true));
 		let windowed = WS_OVERLAPPEDWINDOW as isize;
-		// SAFETY: restyles and resizes this window.
+		// SAFETY: restyles and resizes this window; the menu bar is hidden
+		// (its accelerators stay active) and kept in `bar`.
 		unsafe {
+			SetMenu(hwnd, ptr::null_mut());
 			SetWindowLongPtrW(hwnd, GWL_STYLE, (style & !windowed) | WS_POPUP as isize);
 			SetWindowPos(
 				hwnd,
@@ -1098,7 +1362,9 @@ impl Shared {
 	}
 
 	/// Resizes the client area to `size` points (restoring a maximized
-	/// window first; ignored in full screen).
+	/// window first; ignored in full screen). A menu bar wrapped onto more
+	/// rows than `AdjustWindowRectExForDpi` assumes is corrected for
+	/// afterwards.
 	pub fn set_content_size(&self, size: Size) {
 		if self.is_fullscreen() {
 			return;
@@ -1120,6 +1386,277 @@ impl Shared {
 				SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
 			);
 		}
+		if !self.has_bar() {
+			return;
+		}
+		let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+		// SAFETY: plain queries of this window.
+		let dpi = unsafe {
+			GetClientRect(hwnd, &mut client);
+			GetDpiForWindow(hwnd)
+		};
+		let wanted = (size.height * f64::from(dpi.max(1)) / BASE_DPI).round() as i32;
+		let missing = wanted - (client.bottom - client.top);
+		if missing != 0 {
+			// SAFETY: plain size change of this window.
+			unsafe {
+				SetWindowPos(
+					hwnd,
+					ptr::null_mut(),
+					0,
+					0,
+					width,
+					height + missing,
+					SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+				);
+			}
+		}
+	}
+
+	/// Whether the window shows a menu bar.
+	fn has_bar(&self) -> bool {
+		// SAFETY: plain query of this window.
+		!unsafe { GetMenu(self.hwnd()) }.is_null()
+	}
+
+	/// The installed menu bar's handle (null without one).
+	fn bar_handle(&self) -> HMENU {
+		self
+			.bar
+			.borrow()
+			.as_ref()
+			.map_or(ptr::null_mut(), |bar| bar.native.handle())
+	}
+
+	/// Installs (`Some`) or removes the window's menu bar and accelerators.
+	/// The client area shrinks by the bar's height, except before the window
+	/// is first shown, where the window grows to keep its content size. In
+	/// full screen the bar stays hidden until full screen ends.
+	pub fn set_menu(&self, menu: Option<&Menu>) {
+		let hwnd = self.hwnd();
+		let bar = menu
+			.map(|menu| resolve(menu, Target::Windows, &self.title))
+			.filter(|entries| !entries.is_empty())
+			.map(|entries| {
+				let generation = self.bar_generation.get();
+				self.bar_generation.set(generation.wrapping_add(1));
+				let native = NativeMenu::bar(&entries, self.scale.get(), generation);
+				MenuBar { entries, native }
+			});
+		let handle = bar
+			.as_ref()
+			.map_or(ptr::null_mut(), |bar| bar.native.handle());
+		let size = self.size.get();
+		let fullscreen = self.is_fullscreen();
+		// SAFETY: plain query of this window.
+		let shown = unsafe { IsWindowVisible(hwnd) } != 0;
+		if !fullscreen {
+			// SAFETY: attaches a menu owned by `bar` to this window.
+			unsafe {
+				SetMenu(hwnd, handle);
+				DrawMenuBar(hwnd);
+			}
+		}
+		// The previous menu is detached now; the one before it is destroyed.
+		let previous = self.bar.replace(bar);
+		self.retired_bar.replace(previous);
+		if !shown && !fullscreen {
+			self.place(size);
+		}
+	}
+
+	/// `WM_COMMAND` from the menu bar (or the one it replaced): runs item
+	/// `id`'s command.
+	fn bar_command(&self, id: usize) {
+		let lookup = |bar: &RefCell<Option<MenuBar>>| {
+			bar.borrow()
+				.as_ref()
+				.and_then(|bar| bar.native.command(id).cloned())
+		};
+		let command = lookup(&self.bar).or_else(|| lookup(&self.retired_bar));
+		if let Some(command) = command {
+			self.run_command(command);
+		}
+	}
+
+	/// Runs a chosen menu command: [`Event::Menu`] for app actions; roles are
+	/// performed (Edit roles arrive as [`Event::Command`]).
+	fn run_command(&self, command: Command) {
+		let hwnd = self.hwnd();
+		let role = match command {
+			Command::Id(id) => {
+				self.dispatch(Event::Menu(id));
+				return;
+			},
+			Command::Role(role) => role,
+		};
+		let edit = match role {
+			Role::Undo => EditCommand::Undo,
+			Role::Redo => EditCommand::Redo,
+			Role::Cut => EditCommand::Cut,
+			Role::Copy => EditCommand::Copy,
+			Role::Paste => EditCommand::Paste,
+			Role::SelectAll => EditCommand::SelectAll,
+			Role::Minimize => {
+				// SAFETY: plain show-state change of this window.
+				unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
+				return;
+			},
+			Role::Close => {
+				// SAFETY: asks this window to close, like its close button.
+				unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
+				return;
+			},
+			Role::Quit => {
+				self.perform(Deferred::Quit);
+				return;
+			},
+			Role::ToggleFullScreen => {
+				self.toggle_fullscreen();
+				return;
+			},
+			Role::About => {
+				self.about();
+				return;
+			},
+			// Resolution drops the macOS-only roles for Windows.
+			Role::Services
+			| Role::Hide
+			| Role::HideOthers
+			| Role::ShowAll
+			| Role::Zoom
+			| Role::BringAllToFront => return,
+		};
+		self.dispatch(Event::Command(edit));
+	}
+
+	/// The About role: a message box titled "About {app}".
+	fn about(&self) {
+		let text = wide(&self.title);
+		let caption = wide(&format!("About {}", self.title));
+		// SAFETY: both strings are NUL-terminated and outlive the modal call.
+		unsafe {
+			MessageBoxW(self.hwnd(), text.as_ptr(), caption.as_ptr(), MB_OK | MB_ICONINFORMATION)
+		};
+	}
+
+	/// Queues `menu` as the context menu shown at `at` (view points) after
+	/// the current callback; an open popup (or tray) menu is closed first.
+	pub fn popup_menu(&self, menu: &Menu, at: Point) {
+		let entries = resolve(menu, Target::Windows, &self.title);
+		let replaced = self.popup.replace(Some(Popup { entries, at })).is_some();
+		if self.open_menu.get().is_some() {
+			// The tracking loop shows the new menu once the open one closed.
+			// SAFETY: ends this thread's active popup menu.
+			unsafe { EndMenu() };
+		} else if !replaced {
+			self.defer(Deferred::Popup);
+		}
+	}
+
+	/// Closes the open (or not yet shown) context menu;
+	/// [`Event::MenuClosed`] follows.
+	pub fn close_popup_menu(&self) {
+		let pending = self.popup.take().is_some();
+		if self.open_menu.get() == Some(OpenMenu::Popup) {
+			// SAFETY: ends this thread's active popup menu.
+			unsafe { EndMenu() };
+		} else if pending {
+			self
+				.queued
+				.borrow_mut()
+				.push(Queued::Event(Event::MenuClosed));
+		}
+	}
+
+	/// Shows pending context menus, one after another: each runs its chosen
+	/// command, then delivers [`Event::MenuClosed`].
+	fn show_popups(&self) {
+		while let Some(Popup { entries, at }) = self.popup.take() {
+			let scale = self.scale.get();
+			let mut point =
+				POINT { x: (at.x * scale).round() as i32, y: (at.y * scale).round() as i32 };
+			// SAFETY: converts a client point of this window.
+			unsafe { ClientToScreen(self.hwnd(), &mut point) };
+			let menu = NativeMenu::popup(&entries, scale);
+			self.open_menu.set(Some(OpenMenu::Popup));
+			let chosen = menu.track(self.hwnd(), point, TPM_LEFTALIGN | TPM_TOPALIGN);
+			self.open_menu.set(None);
+			drop(menu);
+			if let Some(command) = chosen {
+				self.run_command(command);
+			}
+			self.dispatch(Event::MenuClosed);
+		}
+	}
+
+	/// Shows (`Some`) or removes the tray icon. The icon is taken out while
+	/// the shell is called, which may deliver sent messages.
+	pub fn set_tray(&self, tray: Option<&Tray>) {
+		let next = match (self.tray.take(), tray) {
+			(Some(mut icon), Some(tray)) => {
+				icon.set(tray);
+				Some(icon)
+			},
+			(None, Some(tray)) => Some(TrayIcon::new(self.hwnd(), tray)),
+			(_, None) => None,
+		};
+		self.tray.replace(next);
+	}
+
+	/// A [`WM_TRAY`] callback (version 4: the event in the low word of
+	/// `lParam`, the anchor point in screen px in `wParam`). Left clicks and
+	/// keyboard selection report [`Event::TrayClick`]; the context-menu
+	/// gesture opens the tray menu, or reports a click without one.
+	fn tray_event(&self, wparam: WPARAM, lparam: LPARAM) {
+		let event = (lparam & 0xffff) as u32;
+		if event == NIN_SELECT || event == NIN_SELECT | NINF_KEY {
+			self.dispatch(Event::TrayClick);
+		} else if event == WM_CONTEXTMENU {
+			let menu = self
+				.tray
+				.borrow()
+				.as_ref()
+				.and_then(|tray| tray.menu().cloned());
+			match menu {
+				Some(menu) => {
+					let (x, y) = input::lparam_point(wparam as LPARAM);
+					self.tray_menu(&menu, POINT { x, y });
+				},
+				None => {
+					self.dispatch(Event::TrayClick);
+				},
+			}
+		}
+	}
+
+	/// Tracks the tray menu at `anchor` (screen px) with the foreground dance
+	/// notification-area menus need to close on outside clicks; runs the
+	/// chosen command (no [`Event::MenuClosed`]), then any context menu
+	/// requested meanwhile.
+	fn tray_menu(&self, menu: &Menu, anchor: POINT) {
+		let hwnd = self.hwnd();
+		let entries = resolve(menu, Target::Windows, &self.title);
+		let native = NativeMenu::popup(&entries, self.scale.get());
+		// SAFETY: plain system metric query.
+		let align = if unsafe { GetSystemMetrics(SM_MENUDROPALIGNMENT) } != 0 {
+			TPM_RIGHTALIGN
+		} else {
+			TPM_LEFTALIGN
+		};
+		// SAFETY: brings this thread's window forward so the menu closes when
+		// the user clicks elsewhere.
+		unsafe { SetForegroundWindow(hwnd) };
+		self.open_menu.set(Some(OpenMenu::Tray));
+		let chosen = native.track(hwnd, anchor, align);
+		self.open_menu.set(None);
+		// SAFETY: the documented follow-up that lets the next tray menu open.
+		unsafe { PostMessageW(hwnd, WM_NULL, 0, 0) };
+		drop(native);
+		if let Some(command) = chosen {
+			self.run_command(command);
+		}
+		self.show_popups();
 	}
 
 	/// `WM_SETTINGCHANGE`: reports theme and animation-setting changes.
@@ -1133,6 +1670,13 @@ impl Shared {
 		if self.reduce_motion.replace(reduce) != reduce {
 			self.dispatch(Event::ReduceMotion(reduce));
 		}
+		let tray = self.tray.take();
+		if let Some(mut tray) = tray {
+			tray.theme_changed();
+			self.tray.replace(Some(tray));
+		}
+		self.accent_changed();
+		self.displays_changed();
 	}
 }
 
@@ -1150,21 +1694,31 @@ fn monitor_rect(hwnd: HWND, work: bool) -> RECT {
 /// Whether apps use the dark theme
 /// (`HKCU\…\Themes\Personalize\AppsUseLightTheme` is 0).
 fn dark_theme() -> bool {
-	let mut light: u32 = 1;
+	personalize(w!("AppsUseLightTheme")) == Some(0)
+}
+
+/// The DWORD `name` under `HKCU\…\Themes\Personalize`, if set.
+pub fn personalize(name: PCWSTR) -> Option<u32> {
+	user_dword(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), name)
+}
+
+/// The DWORD `name` under `HKEY_CURRENT_USER\{key}`, if set.
+pub fn user_dword(key: PCWSTR, name: PCWSTR) -> Option<u32> {
+	let mut value: u32 = 0;
 	let mut size = mem::size_of::<u32>() as u32;
-	// SAFETY: reads one DWORD into `light`, whose size is passed.
+	// SAFETY: reads one DWORD into `value`, whose size is passed.
 	let status = unsafe {
 		RegGetValueW(
 			HKEY_CURRENT_USER,
-			w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-			w!("AppsUseLightTheme"),
+			key,
+			name,
 			RRF_RT_REG_DWORD,
 			ptr::null_mut(),
-			(&raw mut light).cast::<c_void>(),
+			(&raw mut value).cast::<c_void>(),
 			&mut size,
 		)
 	};
-	status == 0 && light == 0
+	(status == 0).then_some(value)
 }
 
 /// Whether client-area animations are off, which Chrome reports as

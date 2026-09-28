@@ -1,12 +1,31 @@
 //! Browser host: an HTML canvas driven by the page's event loop. Frames come
 //! from `requestAnimationFrame`, size from a `ResizeObserver` and
 //! `devicePixelRatio`, input from DOM events, and typing and IME
-//! composition from a hidden `<textarea>` placed at the caret.
+//! composition from a hidden `<textarea>` placed at the caret. The window
+//! menu contributes its accelerators only (the page has no menu bar);
+//! context menus are an HTML overlay the host draws over the page. The
+//! app's AccessKit tree is mirrored into a transparent ARIA subtree over the
+//! canvas, which screen readers read and act on (see `a11y`). Drag and drop
+//! runs on HTML5 drag events (see `drag`): drops onto the canvas carry text,
+//! URLs and file contents (no paths), their [`Event::Drop`](crate::Event::Drop)
+//! arriving once the files are read; drags out start only from a press
+//! (the browser starts them) and carry text and URLs. File choosers,
+//! downloads, message boxes (an in-page modal like the context menu),
+//! notifications and the clipboard's flavors go through the matching web
+//! APIs (see `dialog`, `notify`, `clipboard`, `shell`).
 
+mod a11y;
+mod clipboard;
+mod dialog;
+mod drag;
 mod events;
 mod host;
 mod input;
+mod menu;
+mod notify;
 mod shared;
+mod shell;
+mod system;
 
 use std::rc::Rc;
 
@@ -26,7 +45,8 @@ pub struct Mount {
 
 impl Mount {
 	/// Detaches every listener, stops frames and timers, removes the
-	/// text-input element and drops the app.
+	/// text-input element, the accessibility mirror and any open context
+	/// menu, and drops the app.
 	pub fn unmount(self) {
 		self.shared.unmount();
 	}
@@ -45,8 +65,9 @@ impl std::fmt::Debug for Mount {
 }
 
 /// Prepares `canvas` (focusable, no touch gestures or selection, `options`
-/// background until the first frame), adds the text-input element next to
-/// it, registers the listeners and attaches `app`.
+/// background until the first frame), adds the text-input element and the
+/// accessibility mirror next to it, registers the listeners and attaches
+/// `app`.
 pub fn run(canvas: HtmlCanvasElement, options: &WindowOptions, app: Box<dyn App>) -> Mount {
 	let [r, g, b, a] = options.background;
 	let style = canvas.style();
@@ -65,6 +86,7 @@ pub fn run(canvas: HtmlCanvasElement, options: &WindowOptions, app: Box<dyn App>
 	}
 	let shared = Shared::new(canvas);
 	prepare_text_input(&shared);
+	shared.a11y.mount(&shared.canvas);
 	events::install(&shared);
 	shared.attach(app);
 	Mount { shared }

@@ -1,0 +1,25 @@
+[package]
+name = "stencil-iso"
+description = "Copy-on-write workspace isolation: APFS/btrfs/XFS/ZFS/ReFS clones, overlayfs and ProjFS overlays, recursive-copy fallback and change capture as a git patch."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+similar.workspace = true
+tokio.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+parking_lot.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+parking_lot.workspace = true
+windows-sys.workspace = true
+
+[lints]
+workspace = true

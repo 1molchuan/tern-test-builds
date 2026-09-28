@@ -1,0 +1,289 @@
+//! System notifications through `UNUserNotificationCenter`.
+//!
+//! Only bundled apps may use the center (an unbundled `cargo run` binary
+//! crashes in it), so everything here first checks for a bundle identifier.
+//! The first post asks for permission (alert and sound); each post waits for
+//! that answer, posting only when allowed, and once permission is known to
+//! be denied posts fail right away. Actions become one category per distinct
+//! action set, registered together. Clicks reach the window that posted the
+//! notification, which removes its notifications when it closes; clicks
+//! that relaunch a quit app are not routed (no window posted them).
+
+use std::{
+	cell::RefCell,
+	collections::HashMap,
+	ptr,
+	sync::atomic::{AtomicBool, Ordering},
+};
+
+use block2::{DynBlock, RcBlock};
+use dispatch2::{DispatchQueue, MainThreadBound};
+use objc2::{
+	AnyThread, define_class, msg_send,
+	rc::{Retained, Weak},
+	runtime::{Bool, ProtocolObject},
+};
+use objc2_foundation::{
+	MainThreadMarker, NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSSet, NSString,
+};
+use objc2_user_notifications::{
+	UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
+	UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
+	UNNotificationDefaultActionIdentifier, UNNotificationDismissActionIdentifier,
+	UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
+	UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+};
+use parking_lot::Mutex;
+
+use super::view::StencilView;
+use crate::{Event, HostError, Notification};
+
+/// The last authorization answer was a refusal.
+static DENIED: AtomicBool = AtomicBool::new(false);
+
+/// Why posting failed once permission is known to be denied.
+const DENIED_MESSAGE: &str = "notifications are turned off for this app in System Settings";
+
+/// Notification buttons as (action id, label).
+type Actions = Vec<(String, String)>;
+
+/// Main-thread notification state, created by the first post.
+struct State {
+	/// The center's delegate, kept alive here (the center holds it weakly).
+	#[expect(dead_code, reason = "only owned, never read")]
+	delegate:   Retained<NotificationDelegate>,
+	/// Each distinct action set and its registered category.
+	categories: Vec<(Actions, Retained<UNNotificationCategory>)>,
+	/// The window that posted each notification still shown or pending.
+	posted:     HashMap<String, Weak<StencilView>>,
+}
+
+thread_local! {
+	/// Notification state of the main thread (the only one using it).
+	static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+define_class!(
+	// SAFETY:
+	// - NSObject has no subclassing requirements.
+	// - `NotificationDelegate` has no ivars and does not implement `Drop`;
+	//   the center may call it on any thread.
+	#[unsafe(super(NSObject))]
+	struct NotificationDelegate;
+
+	// SAFETY: `NSObjectProtocol` has no safety requirements.
+	unsafe impl NSObjectProtocol for NotificationDelegate {}
+
+	// SAFETY: the method signatures match `UNUserNotificationCenterDelegate`.
+	unsafe impl UNUserNotificationCenterDelegate for NotificationDelegate {
+		/// Shows notifications while the app is frontmost too.
+		#[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+		fn will_present(
+			&self,
+			_center: &UNUserNotificationCenter,
+			_notification: &UNNotification,
+			handler: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+		) {
+			handler.call((UNNotificationPresentationOptions::Banner
+				| UNNotificationPresentationOptions::List
+				| UNNotificationPresentationOptions::Sound,));
+		}
+
+		/// Routes a click (on the notification or an action) to its window.
+		#[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+		fn did_receive(
+			&self,
+			_center: &UNUserNotificationCenter,
+			response: &UNNotificationResponse,
+			handler: &DynBlock<dyn Fn()>,
+		) {
+			let chosen = response.actionIdentifier();
+			// SAFETY: immutable UserNotifications constants.
+			let (default, dismiss) =
+				unsafe { (UNNotificationDefaultActionIdentifier, UNNotificationDismissActionIdentifier) };
+			if &*chosen != dismiss {
+				let id = response.notification().request().identifier().to_string();
+				let action = (&*chosen != default).then(|| chosen.to_string());
+				DispatchQueue::main().exec_async(move || clicked(id, action));
+			}
+			handler.call(());
+		}
+	}
+);
+
+impl NotificationDelegate {
+	/// A new delegate.
+	fn new() -> Retained<Self> {
+		let this = Self::alloc().set_ivars(());
+		// SAFETY: `NSObject`'s designated initializer.
+		unsafe { msg_send![super(this), init] }
+	}
+}
+
+/// Posts `notification` from `view`'s window (replacing one with its id).
+pub fn notify(view: &StencilView, notification: &Notification) -> Result<(), HostError> {
+	let center = center().ok_or(HostError::Unsupported)?;
+	if DENIED.load(Ordering::Relaxed) {
+		// Refresh the answer, so enabling notifications later takes effect.
+		authorize(&center, None);
+		return Err(HostError::Failed(DENIED_MESSAGE.to_owned()));
+	}
+	let content = UNMutableNotificationContent::new();
+	content.setTitle(&NSString::from_str(&notification.title));
+	if let Some(subtitle) = &notification.subtitle {
+		content.setSubtitle(&NSString::from_str(subtitle));
+	}
+	content.setBody(&NSString::from_str(&notification.body));
+	if !notification.silent {
+		content.setSound(Some(&UNNotificationSound::defaultSound()));
+	}
+	let request = STATE.with_borrow_mut(|state| {
+		let state = state.get_or_insert_with(|| install(&center));
+		if !notification.actions.is_empty() {
+			content.setCategoryIdentifier(&category(state, &center, &notification.actions));
+		}
+		state
+			.posted
+			.insert(notification.id.clone(), Weak::from(view));
+		UNNotificationRequest::requestWithIdentifier_content_trigger(
+			&NSString::from_str(&notification.id),
+			&content,
+			None,
+		)
+	});
+	authorize(&center, Some((notification.id.clone(), request)));
+	Ok(())
+}
+
+/// Removes the notification `id`, shown or pending.
+pub fn remove(id: &str) {
+	if !bundled() {
+		return;
+	}
+	STATE.with_borrow_mut(|state| {
+		if let Some(state) = state {
+			state.posted.remove(id);
+		}
+	});
+	withdraw(&[NSString::from_str(id)]);
+}
+
+/// Removes the notifications `view`'s window posted (it is closing).
+pub fn window_closed(view: &StencilView) {
+	let ids: Vec<_> = STATE.with_borrow_mut(|state| {
+		let Some(state) = state else { return Vec::new() };
+		state
+			.posted
+			.extract_if(|_, poster| poster.load().is_none_or(|poster| ptr::eq(&*poster, view)))
+			.map(|(id, _)| NSString::from_str(&id))
+			.collect()
+	});
+	if !ids.is_empty() {
+		withdraw(&ids);
+	}
+}
+
+/// Whether the app runs from a bundle (the center needs one).
+fn bundled() -> bool {
+	NSBundle::mainBundle().bundleIdentifier().is_some()
+}
+
+/// The notification center, or `None` for an unbundled app.
+fn center() -> Option<Retained<UNUserNotificationCenter>> {
+	bundled().then(UNUserNotificationCenter::currentNotificationCenter)
+}
+
+/// Fresh state: installs the delegate on `center`.
+fn install(center: &UNUserNotificationCenter) -> State {
+	let delegate = NotificationDelegate::new();
+	center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+	State { delegate, categories: Vec::new(), posted: HashMap::new() }
+}
+
+/// The identifier of the category offering `actions`, registering a new
+/// category (with every earlier one) for a new action set.
+fn category(
+	state: &mut State,
+	center: &UNUserNotificationCenter,
+	actions: &[(String, String)],
+) -> Retained<NSString> {
+	if let Some((_, category)) = state.categories.iter().find(|(set, _)| set == actions) {
+		return category.identifier();
+	}
+	let identifier = NSString::from_str(&format!("stencil.actions.{}", state.categories.len()));
+	let buttons: Vec<_> = actions
+		.iter()
+		.map(|(id, label)| {
+			UNNotificationAction::actionWithIdentifier_title_options(
+				&NSString::from_str(id),
+				&NSString::from_str(label),
+				UNNotificationActionOptions::empty(),
+			)
+		})
+		.collect();
+	let category = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+		&identifier,
+		&NSArray::from_retained_slice(&buttons),
+		&NSArray::new(),
+		UNNotificationCategoryOptions::empty(),
+	);
+	state.categories.push((actions.to_vec(), category));
+	let all: Vec<_> = state
+		.categories
+		.iter()
+		.map(|(_, category)| category.clone())
+		.collect();
+	center.setNotificationCategories(&NSSet::from_retained_slice(&all));
+	identifier
+}
+
+/// Asks for permission (the system prompts only the first time) and records
+/// the answer; then, on the main thread, posts `request` (its id first) if
+/// allowed and still wanted, or forgets it.
+fn authorize(
+	center: &UNUserNotificationCenter,
+	request: Option<(String, Retained<UNNotificationRequest>)>,
+) {
+	let request = request
+		.zip(MainThreadMarker::new())
+		.map(|(request, mtm)| MainThreadBound::new(request, mtm));
+	let held = Mutex::new(request);
+	let handler = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
+		let granted = granted.as_bool();
+		DENIED.store(!granted, Ordering::Relaxed);
+		let Some(request) = held.lock().take() else { return };
+		DispatchQueue::main().exec_async(move || {
+			let Some(mtm) = MainThreadMarker::new() else { return };
+			let (id, request) = request.into_inner(mtm);
+			let wanted = STATE.with_borrow_mut(|state| {
+				let posted = &mut state.as_mut()?.posted;
+				if granted { Some(posted.contains_key(&id)) } else { posted.remove(&id).map(|_| false) }
+			});
+			if wanted == Some(true) {
+				UNUserNotificationCenter::currentNotificationCenter()
+					.addNotificationRequest_withCompletionHandler(&request, None);
+			}
+		});
+	});
+	center.requestAuthorizationWithOptions_completionHandler(
+		UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+		&handler,
+	);
+}
+
+/// Removes the notifications `ids` from Notification Center and the pending
+/// queue.
+fn withdraw(ids: &[Retained<NSString>]) {
+	let center = UNUserNotificationCenter::currentNotificationCenter();
+	let ids = NSArray::from_retained_slice(ids);
+	center.removeDeliveredNotificationsWithIdentifiers(&ids);
+	center.removePendingNotificationRequestsWithIdentifiers(&ids);
+}
+
+/// Delivers a click on notification `id` to the window that posted it.
+fn clicked(id: String, action: Option<String>) {
+	let poster = STATE.with_borrow_mut(|state| state.as_mut()?.posted.remove(&id));
+	if let Some(view) = poster.and_then(|poster| poster.load()) {
+		view.dispatch(Event::NotificationClicked { id, action });
+	}
+}

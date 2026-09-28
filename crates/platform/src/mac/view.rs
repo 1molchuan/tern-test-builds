@@ -1,21 +1,26 @@
 //! `StencilView`: the window's content view. A flipped, layer-backed
 //! `NSView` whose backing layer is the `CAMetalLayer` the app renders into. It
-//! owns the display link, the redraw timer, input translation and the
-//! `NSTextInputClient` (IME) implementation, and it dispatches everything to
-//! the [`App`].
+//! owns the display link, the redraw timer, input translation, the
+//! `NSTextInputClient` (IME) implementation, the window's menus (menu bar,
+//! context menus, status item), its accessibility adapter and system drag
+//! and drop (`NSDraggingDestination` for drops onto the window,
+//! `NSDraggingSource` for the app's own drags out), and it dispatches
+//! everything to the [`App`].
 
 use std::cell::{Cell, RefCell};
 
 use objc2::{
 	AnyThread, ClassType, DefinedClass, MainThreadOnly, Message, define_class, msg_send,
 	rc::Retained,
-	runtime::{AnyObject, Bool, Sel},
+	runtime::{AnyObject, Bool, ProtocolObject, Sel},
 	sel,
 };
 use objc2_app_kit::{
 	NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
-	NSColor, NSCursor, NSEvent, NSEventModifierFlags, NSResponder, NSTextInputClient,
-	NSTrackingArea, NSTrackingAreaOptions, NSView, NSViewFrameDidChangeNotification,
+	NSCellImagePosition, NSColor, NSCursor, NSDragOperation, NSDraggingContext, NSDraggingInfo,
+	NSDraggingSession, NSDraggingSource, NSEvent, NSEventModifierFlags, NSMenu, NSMenuItem,
+	NSResponder, NSStatusBar, NSStatusItem, NSTextInputClient, NSTrackingArea,
+	NSTrackingAreaOptions, NSVariableStatusItemLength, NSView, NSViewFrameDidChangeNotification,
 	NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy, NSWorkspace,
 	NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
@@ -30,15 +35,18 @@ use objc2_quartz_core::{
 };
 
 use super::{
+	a11y::Accessibility,
+	drag::{self, DropTarget, Outgoing, Source},
 	host::Host,
 	input::{
 		edit_command, key_event, modifier_key_down, modifiers, scroll_delta, scroll_phase, utf16_len,
 	},
+	menu::{self, Built, Mode},
 	window,
 };
 use crate::{
-	App, Chrome, Cursor, EditCommand, Event, FrameTime, Key, MouseButton, Point, Rect, Size,
-	input::utf16_to_byte,
+	App, Chrome, Cursor, DragData, DragOps, DropOp, EditCommand, Event, FrameTime, Image, Key, Menu,
+	MouseButton, Point, Rect, Size, Tray, input::utf16_to_byte,
 };
 
 /// `NSNotFound` (`NSIntegerMax`) as an `NSUInteger` range location.
@@ -76,6 +84,11 @@ pub enum Deferred {
 	TitlebarDoubleClick,
 	/// Terminate the application.
 	Quit,
+	/// Show the requested context menus (`popup_next`).
+	Popup,
+	/// Begin the app's drag out of the window
+	/// (`beginDraggingSessionWithItems:event:source:`).
+	StartDrag(Outgoing),
 }
 
 /// Work that arrived while the app was already being called (re-entrancy).
@@ -136,6 +149,25 @@ pub struct ViewIvars {
 	laying_out_titlebar:   Cell<bool>,
 	/// Native traffic-light spacing and group width, measured once.
 	traffic_light_metrics: Cell<Option<window::TrafficLightMetrics>>,
+	/// The window's menu bar, shown while the window is key.
+	menu:                  RefCell<Option<Built>>,
+	/// The context menu being tracked.
+	popup:                 RefCell<Option<Retained<NSMenu>>>,
+	/// The next context menu to show and its top-left in view points.
+	popup_next:            RefCell<Option<(Retained<NSMenu>, NSPoint)>>,
+	/// The row chosen in the tracked context menu.
+	popup_choice:          RefCell<Option<Retained<NSMenuItem>>>,
+	/// A context menu closed with a choice whose action AppKit has not sent
+	/// yet: it delivers the choice and then `MenuClosed`.
+	popup_late:            Cell<bool>,
+	/// The window's status item.
+	tray:                  RefCell<Option<Retained<NSStatusItem>>>,
+	/// The AccessKit adapter exposing the app's accessibility tree.
+	accessibility:         Accessibility,
+	/// The system drag over the view and the app's answer to it.
+	drop_target:           DropTarget,
+	/// The app's own drag out, from its start until it ends.
+	drag_source:           Cell<Option<Source>>,
 }
 
 impl ViewIvars {
@@ -164,6 +196,15 @@ impl ViewIvars {
 			reduce_motion: Cell::new(false),
 			laying_out_titlebar: Cell::new(false),
 			traffic_light_metrics: Cell::new(None),
+			menu: RefCell::new(None),
+			popup: RefCell::new(None),
+			popup_next: RefCell::new(None),
+			popup_choice: RefCell::new(None),
+			popup_late: Cell::new(false),
+			tray: RefCell::new(None),
+			accessibility: Accessibility::new(),
+			drop_target: DropTarget::new(),
+			drag_source: Cell::new(None),
 		}
 	}
 }
@@ -238,6 +279,31 @@ define_class!(
 			let _: () = unsafe { msg_send![super(self), viewDidChangeBackingProperties] };
 			self.update_contents_scale();
 			self.notify_resize();
+			self.ivars().accessibility.rescale(self);
+		}
+
+		#[unsafe(method(accessibilityChildren))]
+		fn accessibility_children(&self) -> *mut AnyObject {
+			self.ivars().accessibility.children(self).unwrap_or_else(|| {
+				// SAFETY: forwarding the same selector to NSView.
+				unsafe { msg_send![super(self), accessibilityChildren] }
+			})
+		}
+
+		#[unsafe(method(accessibilityFocusedUIElement))]
+		fn accessibility_focused_ui_element(&self) -> *mut AnyObject {
+			self.ivars().accessibility.focused(self).unwrap_or_else(|| {
+				// SAFETY: forwarding the same selector to NSView.
+				unsafe { msg_send![super(self), accessibilityFocusedUIElement] }
+			})
+		}
+
+		#[unsafe(method(accessibilityHitTest:))]
+		fn accessibility_hit_test(&self, point: NSPoint) -> *mut AnyObject {
+			self.ivars().accessibility.hit_test(self, point).unwrap_or_else(|| {
+				// SAFETY: forwarding the same selector and argument to NSView.
+				unsafe { msg_send![super(self), accessibilityHitTest: point] }
+			})
 		}
 
 		#[unsafe(method(viewWillStartLiveResize))]
@@ -355,14 +421,21 @@ define_class!(
 
 		#[unsafe(method(performKeyEquivalent:))]
 		fn perform_key_equivalent(&self, event: &NSEvent) -> Bool {
-			if event.modifierFlags().contains(NSEventModifierFlags::Command) {
-				self.ivars().passed_equivalent.replace(None);
+			// Menu key equivalents: ⌘ shortcuts, and ⌃ or function keys (F5,
+			// arrows) that menu items may claim before `keyDown:`.
+			let equivalent = NSEventModifierFlags::Command
+				| NSEventModifierFlags::Control
+				| NSEventModifierFlags::Function;
+			let iv = self.ivars();
+			// AppKit may ask again for the same key-down (unclaimed ⌘ keys come
+			// back up to three times); the app sees it once.
+			if !self.passed_equivalent(event) && event.modifierFlags().intersects(equivalent) {
 				if self.dispatch_ns(event, key_event(event, true)) {
 					return Bool::YES;
 				}
 				// Unconsumed: menus get it next; if nothing claims it AppKit
 				// re-sends it to `keyDown:`, which must not deliver it twice.
-				self.ivars().passed_equivalent.replace(Some(event.retain()));
+				iv.passed_equivalent.replace(Some(event.retain()));
 			}
 			// SAFETY: forwarding the same selector and argument to NSView.
 			unsafe { msg_send![super(self), performKeyEquivalent: event] }
@@ -370,9 +443,7 @@ define_class!(
 
 		#[unsafe(method(keyDown:))]
 		fn key_down(&self, event: &NSEvent) {
-			let passed = self.ivars().passed_equivalent.take();
-			let already = passed.is_some_and(|passed| std::ptr::eq(&*passed, event));
-			if !already && self.dispatch_ns(event, key_event(event, true)) {
+			if !self.passed_equivalent(event) && self.dispatch_ns(event, key_event(event, true)) {
 				return;
 			}
 			if self.ivars().caret.get().is_some() {
@@ -439,6 +510,28 @@ define_class!(
 			self.dispatch(Event::Command(EditCommand::SelectAll));
 		}
 
+		#[unsafe(method(stencilMenuItem:))]
+		fn menu_item_chosen(&self, item: &NSMenuItem) {
+			if let Some(id) = menu::represented_string(item) {
+				self.dispatch(Event::Menu(id));
+			}
+		}
+
+		#[unsafe(method(stencilPopupItem:))]
+		fn popup_item_chosen(&self, item: &NSMenuItem) {
+			let iv = self.ivars();
+			if iv.popup.borrow().is_some() {
+				iv.popup_choice.replace(Some(item.retain()));
+			} else if iv.popup_late.replace(false) {
+				self.finish_popup(Some(item));
+			}
+		}
+
+		#[unsafe(method(stencilTrayClick:))]
+		fn tray_click(&self, _sender: Option<&AnyObject>) {
+			self.dispatch(Event::TrayClick);
+		}
+
 		#[unsafe(method(stencilDisplayTick:))]
 		fn display_tick(&self, link: &CADisplayLink) {
 			self.tick(link);
@@ -467,10 +560,101 @@ define_class!(
 				self.dispatch(Event::ReduceMotion(on));
 			}
 		}
+
+		#[unsafe(method(draggingEntered:))]
+		fn dragging_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+			self.drag_entered(info)
+		}
+
+		#[unsafe(method(draggingUpdated:))]
+		fn dragging_updated(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+			let target = &self.ivars().drop_target;
+			if !target.inside() {
+				return self.drag_entered(info);
+			}
+			let mask = info.draggingSourceOperationMask();
+			target.update(mask);
+			self.dispatch(Event::DragOver {
+				pos:     self.drag_pos(info),
+				allowed: drag::ops(mask),
+				mods:    modifiers(NSEvent::modifierFlags_class()),
+			});
+			target.reply()
+		}
+
+		#[unsafe(method(draggingExited:))]
+		fn dragging_exited(&self, _info: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
+			self.drag_left();
+		}
+
+		#[unsafe(method(prepareForDragOperation:))]
+		fn prepare_for_drag_operation(&self, _info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+			let accepted = self.ivars().drop_target.accepted().is_some();
+			if !accepted {
+				self.drag_left();
+			}
+			accepted
+		}
+
+		#[unsafe(method(performDragOperation:))]
+		fn perform_drag_operation(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+			let target = &self.ivars().drop_target;
+			let accepted = target.accepted();
+			if let Some(op) = accepted {
+				target.leave();
+				let data = drag::read(&info.draggingPasteboard());
+				self.dispatch(Event::Drop { pos: self.drag_pos(info), data, op });
+			} else {
+				self.drag_left();
+			}
+			accepted.is_some()
+		}
+
+		#[unsafe(method(concludeDragOperation:))]
+		fn conclude_drag_operation(&self, _info: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
+			self.ivars().drop_target.leave();
+		}
+
+		#[unsafe(method(draggingEnded:))]
+		fn dragging_ended(&self, _info: &ProtocolObject<dyn NSDraggingInfo>) {
+			// Backstop for drags that end over the view without an exit.
+			self.drag_left();
+		}
+
+		#[unsafe(method(wantsPeriodicDraggingUpdates))]
+		fn wants_periodic_dragging_updates(&self) -> bool {
+			// `draggingUpdated:` then follows movement and modifier changes.
+			false
+		}
 	}
 
 	// SAFETY: `NSObjectProtocol` has no safety requirements.
 	unsafe impl NSObjectProtocol for StencilView {}
+
+	// SAFETY: the methods match the protocol's signatures.
+	unsafe impl NSDraggingSource for StencilView {
+		#[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
+		fn dragging_session_source_operation_mask(
+			&self,
+			_session: &NSDraggingSession,
+			_context: NSDraggingContext,
+		) -> NSDragOperation {
+			self.ivars()
+				.drag_source
+				.get()
+				.map_or(NSDragOperation::None, |source| drag::mask(source.allowed))
+		}
+
+		#[unsafe(method(draggingSession:endedAtPoint:operation:))]
+		fn dragging_session_ended(
+			&self,
+			_session: &NSDraggingSession,
+			point: NSPoint,
+			operation: NSDragOperation,
+		) {
+			self.drag_out_ended(point, operation);
+		}
+	}
 
 	// SAFETY: all required methods are implemented with the protocol's
 	// signatures; out-pointers are checked for null before writing.
@@ -597,6 +781,8 @@ impl StencilView {
 		view.setLayerContentsPlacement(NSViewLayerContentsPlacement::TopLeft);
 		view.setLayerContentsRedrawPolicy(NSViewLayerContentsRedrawPolicy::Never);
 		view.setWantsLayer(true);
+		view.ivars().accessibility.init(&view);
+		view.registerForDraggedTypes(&drag::accepted_types());
 		view
 	}
 
@@ -633,19 +819,30 @@ impl StencilView {
 		iv.attached.set(true);
 		self.with_client(|app, host| app.attached(host));
 		self.notify_resize();
+		iv.accessibility.announce(self);
 	}
 
-	/// Stops the display link and timer when the window closes and drops the
-	/// app (right away, or when its running callback returns).
+	/// Stops the display link and timer, closes the context menu, removes
+	/// the window's menus, status item, notifications, global shortcuts and
+	/// power assertion when the window closes, and drops the app (right
+	/// away, or when its running callback returns).
 	pub(crate) fn detach(&self) {
 		let iv = self.ivars();
 		iv.attached.set(false);
+		self.set_menu(None);
+		self.set_tray(None);
+		menu::set_dock_menu(self.mtm(), self, None);
+		super::notify::window_closed(self);
+		super::shortcuts::window_closed(self);
+		super::system::window_closed(self);
+		self.close_popup_menu();
 		if let Some(link) = iv.link.replace(None) {
 			link.invalidate();
 		}
 		if let Some(timer) = iv.timer.replace(None) {
 			timer.invalidate();
 		}
+		iv.accessibility.close();
 		let client = iv.client.take();
 		drop(client);
 	}
@@ -736,6 +933,16 @@ impl StencilView {
 		self.ivars().reduce_motion.get()
 	}
 
+	/// Whether the app is attached (events reach it).
+	pub(crate) fn is_attached(&self) -> bool {
+		self.ivars().attached.get()
+	}
+
+	/// The view's accessibility adapter and state.
+	pub(crate) fn accessibility(&self) -> &Accessibility {
+		&self.ivars().accessibility
+	}
+
 	/// Requests a display-link frame.
 	pub(crate) fn request_frame(&self) {
 		let iv = self.ivars();
@@ -794,6 +1001,89 @@ impl StencilView {
 		self.ivars().deferred.borrow_mut().push(action);
 	}
 
+	/// The app's answer to the drag query being handled (no-op otherwise).
+	pub(crate) fn set_drop_operation(&self, op: Option<DropOp>) {
+		self.ivars().drop_target.answer(op);
+	}
+
+	/// Queues a drag of `data` out of the window from the mouse press or
+	/// drag being handled (no-op without one or without data).
+	pub(crate) fn start_drag(
+		&self,
+		data: &DragData,
+		image: Option<(&Image, Point)>,
+		allowed: DragOps,
+	) {
+		if let Some(event) = self.current_event()
+			&& let Some(outgoing) = Outgoing::new(self, event, data, image, allowed)
+		{
+			self.defer(Deferred::StartDrag(outgoing));
+		}
+	}
+
+	/// A drag entered the view: asks the app about it.
+	fn drag_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+		let target = &self.ivars().drop_target;
+		let mask = info.draggingSourceOperationMask();
+		target.enter(mask);
+		self.dispatch(Event::DragEnter {
+			pos:     self.drag_pos(info),
+			kinds:   drag::kinds(&info.draggingPasteboard()),
+			allowed: drag::ops(mask),
+			mods:    modifiers(NSEvent::modifierFlags_class()),
+		});
+		target.reply()
+	}
+
+	/// The drag over the view left, was cancelled or rejected: forgets it
+	/// and tells the app once.
+	fn drag_left(&self) {
+		if self.ivars().drop_target.leave() {
+			self.dispatch(Event::DragLeave);
+		}
+	}
+
+	/// The drag's location in view points.
+	fn drag_pos(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> Point {
+		let p = self.convertPoint_fromView(info.draggingLocation(), None);
+		Point { x: p.x, y: p.y }
+	}
+
+	/// Begins the app's drag session; `draggingSession:endedAtPoint:…`
+	/// finishes it.
+	fn begin_drag(&self, outgoing: Outgoing) {
+		let iv = self.ivars();
+		if !iv.attached.get() || self.window().is_none() || iv.drag_source.get().is_some() {
+			return;
+		}
+		iv.drag_source.set(Some(outgoing.source));
+		self.beginDraggingSessionWithItems_event_source(
+			&outgoing.items,
+			&outgoing.event,
+			ProtocolObject::from_ref(self),
+		);
+	}
+
+	/// The app's drag ended at `point` (screen) with `operation`: delivers
+	/// the button release the drag loop swallowed (`PointerUp` at the end
+	/// point, in view points), then `DragEnded`.
+	fn drag_out_ended(&self, point: NSPoint, operation: NSDragOperation) {
+		let Some(source) = self.ivars().drag_source.take() else {
+			return;
+		};
+		if let Some(button) = source.button
+			&& let Some(window) = self.window()
+		{
+			let p = self.convertPoint_fromView(window.convertPointFromScreen(point), None);
+			self.dispatch(Event::PointerUp {
+				pos: Point { x: p.x, y: p.y },
+				button,
+				mods: modifiers(NSEvent::modifierFlags_class()),
+			});
+		}
+		self.dispatch(Event::DragEnded(drag::performed(operation)));
+	}
+
 	/// Enables (`Some`, with the caret rect in view coordinates) or disables
 	/// text input.
 	pub(crate) fn set_text_input(&self, caret: Option<Rect>) {
@@ -829,6 +1119,176 @@ impl StencilView {
 		}
 		iv.tooltip.replace(text.map(str::to_owned));
 		self.setToolTip(text.map(NSString::from_str).as_deref());
+	}
+
+	/// Replaces the window's menu bar (`None` removes it), showing it when
+	/// the window is key or no window is (at launch), or when the replaced
+	/// one was showing; the standard bar returns when the window's bar is
+	/// removed while showing.
+	pub(crate) fn set_menu(&self, menu: Option<&Menu>) {
+		let mtm = self.mtm();
+		let built = menu.map(|menu| Built::new(mtm, menu, Some(self), Mode::Direct));
+		let old = self.ivars().menu.replace(built);
+		let showing = old.is_some_and(|old| old.is_installed(mtm));
+		let current = self.ivars().menu.borrow();
+		match current.as_ref() {
+			Some(bar) => {
+				let key = self.window().is_some_and(|window| window.isKeyWindow())
+					|| NSApplication::sharedApplication(mtm).keyWindow().is_none();
+				if key || showing {
+					bar.install(mtm);
+				}
+			},
+			None if showing => menu::install_standard(mtm),
+			None => {},
+		}
+	}
+
+	/// Shows the window's menu bar, if it has one (it became key).
+	pub(crate) fn install_menu(&self) {
+		let mtm = self.mtm();
+		if let Some(bar) = self.ivars().menu.borrow().as_ref()
+			&& !bar.is_installed(mtm)
+		{
+			bar.install(mtm);
+		}
+	}
+
+	/// Queues `menu` as a context menu at `at` (view points), cancelling the
+	/// one being tracked; it shows once the current callback returns.
+	pub(crate) fn popup_menu(&self, menu: &Menu, at: Point) {
+		let iv = self.ivars();
+		let built = Built::new(self.mtm(), menu, Some(self), Mode::Popup).menu;
+		iv.popup_next
+			.replace(Some((built, NSPoint::new(at.x, at.y))));
+		let open = iv.popup.borrow().clone();
+		match open {
+			// Tracking ends, then the loop in `run_popups` shows the next one.
+			Some(open) => open.cancelTracking(),
+			None => self.defer(Deferred::Popup),
+		}
+	}
+
+	/// Drops a context menu not shown yet and cancels the tracked one.
+	pub(crate) fn close_popup_menu(&self) {
+		let iv = self.ivars();
+		iv.popup_next.replace(None);
+		let open = iv.popup.borrow().clone();
+		if let Some(open) = open {
+			open.cancelTracking();
+		}
+	}
+
+	/// Tracks the requested context menus one after another; each ends with
+	/// its choice (if any) and `MenuClosed`.
+	fn run_popups(&self) {
+		let iv = self.ivars();
+		while let Some((menu, at)) = iv.popup_next.take() {
+			if !iv.attached.get() {
+				return;
+			}
+			iv.popup_choice.replace(None);
+			iv.popup_late.set(false);
+			iv.popup.replace(Some(menu.clone()));
+			let chosen = menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(self));
+			iv.popup.replace(None);
+			let item = iv.popup_choice.take();
+			if chosen && item.is_none() {
+				// The action comes later; `stencilPopupItem:` finishes.
+				iv.popup_late.set(true);
+				continue;
+			}
+			self.finish_popup(item.as_deref());
+		}
+	}
+
+	/// Acts on a closed context menu's chosen row (delivers its id or
+	/// performs its role), then delivers `MenuClosed`.
+	fn finish_popup(&self, item: Option<&NSMenuItem>) {
+		if let Some(item) = item
+			&& let Some(name) = menu::represented_string(item)
+		{
+			if item.tag() == menu::ROLE_TAG {
+				if let Some(action) = menu::selector_named(&name) {
+					let sender: &AnyObject = item;
+					// SAFETY: role selectors are standard `action:` methods of
+					// the responder chain, taking the sending item.
+					unsafe {
+						NSApplication::sharedApplication(self.mtm()).sendAction_to_from(
+							action,
+							None,
+							Some(sender),
+						);
+					}
+				}
+			} else {
+				self.dispatch(Event::Menu(name));
+			}
+		}
+		self.dispatch(Event::MenuClosed);
+	}
+
+	/// Creates, updates (`Some`) or removes (`None`) the window's status
+	/// item.
+	pub(crate) fn set_tray(&self, tray: Option<&Tray>) {
+		let iv = self.ivars();
+		let Some(tray) = tray else {
+			if let Some(item) = iv.tray.take() {
+				NSStatusBar::systemStatusBar().removeStatusItem(&item);
+			}
+			return;
+		};
+		let item = iv
+			.tray
+			.borrow_mut()
+			.get_or_insert_with(|| {
+				NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength)
+			})
+			.clone();
+		let mtm = self.mtm();
+		let Some(button) = item.button(mtm) else {
+			return;
+		};
+		let icon = tray.icon.as_ref().and_then(menu::image);
+		let title = tray.title.as_deref().unwrap_or_default();
+		button.setImage(icon.as_deref());
+		button.setTitle(&NSString::from_str(title));
+		button.setImagePosition(match (icon.is_some(), title.is_empty()) {
+			(true, false) => NSCellImagePosition::ImageLeading,
+			(true, true) => NSCellImagePosition::ImageOnly,
+			(false, _) => NSCellImagePosition::NoImage,
+		});
+		button.setToolTip(tray.tooltip.as_deref().map(NSString::from_str).as_deref());
+		let built = tray
+			.menu
+			.as_ref()
+			.map(|menu| Built::new(mtm, menu, Some(self), Mode::Direct).menu);
+		item.setMenu(built.as_deref());
+		let target: &AnyObject = self;
+		// SAFETY: `StencilView` implements `stencilTrayClick:`; the button
+		// references its target weakly and the view removes the item when
+		// its window closes. With a menu the button opens it instead.
+		unsafe {
+			button.setTarget(built.is_none().then_some(target));
+			button.setAction(built.is_none().then_some(sel!(stencilTrayClick:)));
+		}
+	}
+
+	/// Whether `event` is the key-down `performKeyEquivalent:` already
+	/// delivered unconsumed. AppKit hands the same key-down to
+	/// `performKeyEquivalent:` and `keyDown:` as different `NSEvent` objects,
+	/// so it is recognized by time, key and type.
+	fn passed_equivalent(&self, event: &NSEvent) -> bool {
+		self
+			.ivars()
+			.passed_equivalent
+			.borrow()
+			.as_ref()
+			.is_some_and(|passed| {
+				passed.timestamp().to_bits() == event.timestamp().to_bits()
+					&& passed.keyCode() == event.keyCode()
+					&& passed.r#type() == event.r#type()
+			})
 	}
 
 	/// Whether the effective appearance is Dark Aqua.
@@ -1009,6 +1469,8 @@ impl StencilView {
 				}
 			},
 			Deferred::Quit => NSApplication::sharedApplication(self.mtm()).terminate(None),
+			Deferred::Popup => self.run_popups(),
+			Deferred::StartDrag(outgoing) => self.begin_drag(outgoing),
 		}
 	}
 
@@ -1034,7 +1496,12 @@ impl StencilView {
 			iv.queued.borrow_mut().push(Queued::Event(event));
 			return false;
 		};
+		// A drag query's answer (`Host::set_drop_operation`) is only taken
+		// while the app handles it; queued queries answer when delivered, and
+		// AppKit meanwhile gets the drag's previous answer.
+		iv.drop_target.answering(&event);
 		let consumed = client.app.event(&mut client.host, event);
+		iv.drop_target.answered();
 		self.restore_client(client);
 		consumed
 	}

@@ -1,21 +1,61 @@
-//! Plain-text clipboard (`CF_UNICODETEXT`). Windows text uses CRLF line
-//! breaks; the app sees `\n` like on macOS.
+//! The clipboard and the global-memory blocks both it and drag and drop
+//! exchange: plain text (`CF_UNICODETEXT`), HTML (`HTML Format`), images
+//! (registered `PNG`, and `CF_DIBV5`/`CF_DIB` bitmaps) and files
+//! (`CF_HDROP`). Windows text uses CRLF line breaks; the app sees `\n` like
+//! on macOS.
 
-use std::{ptr, slice, thread, time::Duration};
+use std::{io::Cursor, mem, ptr, slice, sync::Arc, sync::LazyLock, thread, time::Duration};
 
+use windows::Win32::UI::Shell::HDROP;
 use windows_sys::Win32::{
-	Foundation::{GlobalFree, HANDLE, HWND},
+	Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND},
 	System::{
 		DataExchange::{
-			CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+			CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard,
+			RegisterClipboardFormatW, SetClipboardData,
 		},
 		Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
-		Ole::CF_UNICODETEXT,
+		Ole::{CF_DIB, CF_DIBV5, CF_HDROP, CF_UNICODETEXT},
 	},
 };
 
+use super::drag;
+use crate::{ClipboardData, Image};
+
 /// Attempts to open the clipboard, which another process may hold briefly.
 const OPEN_ATTEMPTS: u32 = 5;
+/// `BI_RGB`: uncompressed DIB pixels.
+const BI_RGB: u32 = 0;
+/// `BI_BITFIELDS`: DIB pixels with explicit channel masks.
+const BI_BITFIELDS: u32 = 3;
+/// Size of a `BITMAPINFOHEADER`.
+const INFO_HEADER: usize = 40;
+/// Size of a `BITMAPV5HEADER`.
+const V5_HEADER: usize = 124;
+/// The `CF_HTML` markup around the fragment, before it.
+const HTML_PREFIX: &str = "<html>\r\n<body>\r\n<!--StartFragment-->";
+/// The `CF_HTML` markup around the fragment, after it.
+const HTML_SUFFIX: &str = "<!--EndFragment-->\r\n</body>\r\n</html>";
+
+/// The registered clipboard formats.
+struct Formats {
+	/// `HTML Format` (`CF_HTML`).
+	html: u32,
+	/// `PNG`.
+	png:  u32,
+}
+
+/// The registered formats (0 when registration fails, which no data
+/// matches).
+static FORMATS: LazyLock<Formats> = LazyLock::new(|| {
+	// SAFETY: registers (or looks up) named formats.
+	unsafe {
+		Formats {
+			html: RegisterClipboardFormatW(windows_sys::core::w!("HTML Format")),
+			png:  RegisterClipboardFormatW(windows_sys::core::w!("PNG")),
+		}
+	}
+});
 
 /// The open clipboard; closes it when dropped.
 struct Open;
@@ -50,15 +90,341 @@ pub fn text(owner: HWND) -> Option<String> {
 	let _open = Open::new(owner)?;
 	// SAFETY: the clipboard is open; the handle stays owned by it.
 	let data = unsafe { GetClipboardData(u32::from(CF_UNICODETEXT)) };
+	global_text(data)
+}
+
+/// Replaces the clipboard's contents with `text` (`\n` written as CRLF).
+/// Does nothing when the clipboard cannot be opened.
+pub fn set_text(owner: HWND, text: &str) {
+	let wide = crlf_wide(text);
+	let Some(_open) = Open::new(owner) else {
+		return;
+	};
+	let Some(memory) = global(&wide) else {
+		return;
+	};
+	// SAFETY: the clipboard is open.
+	let stored = unsafe {
+		EmptyClipboard();
+		SetClipboardData(u32::from(CF_UNICODETEXT), memory as HANDLE)
+	};
+	if stored.is_null() {
+		// SAFETY: the clipboard did not take ownership of `memory`.
+		unsafe { GlobalFree(memory) };
+	}
+}
+
+/// Every flavor on the clipboard: text, HTML (the fragment), the image (a
+/// `PNG` when offered, else the `CF_DIBV5` bitmap the system provides for
+/// any bitmap) and files. Empty when the clipboard cannot be opened.
+pub fn read(owner: HWND) -> ClipboardData {
+	let Some(_open) = Open::new(owner) else {
+		return ClipboardData::default();
+	};
+	// SAFETY: the clipboard is open; the handles stay owned by it and are
+	// only used until it closes.
+	let get = |format: u32| unsafe { GetClipboardData(format) };
+	let image = with_bytes(get(FORMATS.png), decode_png)
+		.flatten()
+		.or_else(|| with_bytes(get(u32::from(CF_DIBV5)), decode_dib).flatten())
+		.map(|(width, height, rgba)| Image {
+			width,
+			height,
+			scale: 1.0,
+			rgba: Arc::from(rgba),
+			template: false,
+		});
+	let files = get(u32::from(CF_HDROP));
+	ClipboardData {
+		text: global_text(get(u32::from(CF_UNICODETEXT))),
+		html: with_bytes(get(FORMATS.html), parse_html).flatten(),
+		image,
+		files: if files.is_null() { Vec::new() } else { drag::files(HDROP(files)) },
+	}
+}
+
+/// Replaces the clipboard's contents with `data`'s flavors (empty data
+/// clears it): text, HTML as `CF_HTML`, the image as `PNG`, `CF_DIBV5` and
+/// `CF_DIB` (straight alpha; the system derives `CF_BITMAP`), files as
+/// `CF_HDROP`. Does nothing when the clipboard cannot be opened.
+pub fn write(owner: HWND, data: &ClipboardData) {
+	let Some(_open) = Open::new(owner) else {
+		return;
+	};
+	// SAFETY: the clipboard is open.
+	unsafe { EmptyClipboard() };
+	if let Some(text) = &data.text {
+		put(u32::from(CF_UNICODETEXT), &crlf_wide(text));
+	}
+	if let Some(html) = &data.html {
+		let mut bytes = cf_html(html).into_bytes();
+		bytes.push(0);
+		put(FORMATS.html, &bytes);
+	}
+	if let Some(image) = &data.image {
+		if let Some(png) = encode_png(image) {
+			put(FORMATS.png, &png);
+		}
+		for (format, v5) in [(CF_DIBV5, true), (CF_DIB, false)] {
+			if let Some(dib) = encode_dib(image, v5) {
+				put(u32::from(format), &dib);
+			}
+		}
+	}
+	if !data.files.is_empty() {
+		put(u32::from(CF_HDROP), &drag::drop_files(&data.files));
+	}
+}
+
+/// Stores a copy of `items` on the open clipboard as `format`.
+fn put<T: Copy>(format: u32, items: &[T]) {
+	if format == 0 {
+		return;
+	}
+	let Some(memory) = global(items) else {
+		return;
+	};
+	// SAFETY: the caller opened the clipboard, which owns `memory` once it
+	// accepts it.
+	if unsafe { SetClipboardData(format, memory as HANDLE) }.is_null() {
+		// SAFETY: the clipboard did not take `memory`.
+		unsafe { GlobalFree(memory) };
+	}
+}
+
+/// `f` of the bytes of global memory block `data`; `None` for a null or
+/// unlockable handle.
+fn with_bytes<R>(data: HANDLE, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
 	if data.is_null() {
 		return None;
 	}
-	// SAFETY: `CF_UNICODETEXT` data is a global memory handle.
+	// SAFETY: the caller passes a global memory handle.
+	let locked = unsafe { GlobalLock(data) }.cast::<u8>();
+	if locked.is_null() {
+		return None;
+	}
+	// SAFETY: the handle is valid while its owner keeps it; the locked block
+	// holds `GlobalSize` bytes.
+	let result = f(unsafe { slice::from_raw_parts(locked, GlobalSize(data)) });
+	// SAFETY: balances the `GlobalLock` above.
+	unsafe { GlobalUnlock(data) };
+	Some(result)
+}
+
+/// A `CF_HTML` document holding `fragment`: the `Version`/`StartHTML`/
+/// `EndHTML`/`StartFragment`/`EndFragment` header (UTF-8 byte offsets, ten
+/// digits each) and the fragment wrapped in `<html><body>` between the
+/// fragment comments.
+fn cf_html(fragment: &str) -> String {
+	let header = |start_html: usize, end_html: usize, start: usize, end: usize| {
+		format!(
+			"Version:0.9\r\nStartHTML:{start_html:010}\r\nEndHTML:{end_html:010}\r\n\
+			 StartFragment:{start:010}\r\nEndFragment:{end:010}\r\n"
+		)
+	};
+	let start_html = header(0, 0, 0, 0).len();
+	let start = start_html + HTML_PREFIX.len();
+	let end = start + fragment.len();
+	let end_html = end + HTML_SUFFIX.len();
+	format!("{}{HTML_PREFIX}{fragment}{HTML_SUFFIX}", header(start_html, end_html, start, end))
+}
+
+/// The fragment of a `CF_HTML` document (up to a NUL): the bytes between
+/// `StartFragment` and `EndFragment`, else between `StartHTML` and
+/// `EndHTML`, else everything after the header. `None` when it has no
+/// header.
+fn parse_html(bytes: &[u8]) -> Option<String> {
+	let bytes = &bytes[..bytes.iter().position(|&byte| byte == 0).unwrap_or(bytes.len())];
+	let header_end = bytes
+		.iter()
+		.position(|&byte| byte == b'<')
+		.unwrap_or(bytes.len());
+	let header = std::str::from_utf8(&bytes[..header_end]).ok()?;
+	let offset = |key: &str| {
+		header
+			.lines()
+			.find_map(|line| line.strip_prefix(key)?.trim().parse::<usize>().ok())
+	};
+	let range = |start: Option<usize>, end: Option<usize>| {
+		let (start, end) = (start?, end?);
+		(start <= end && end <= bytes.len()).then_some(start..end)
+	};
+	header.lines().find(|line| line.starts_with("Version:"))?;
+	let range = range(offset("StartFragment:"), offset("EndFragment:"))
+		.or_else(|| range(offset("StartHTML:"), offset("EndHTML:")))
+		.unwrap_or(header_end..bytes.len());
+	Some(String::from_utf8_lossy(&bytes[range]).into_owned())
+}
+
+/// A PNG's size and straight RGBA pixels.
+fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+	let mut decoder = png::Decoder::new(Cursor::new(bytes));
+	decoder.set_transformations(png::Transformations::normalize_to_color8());
+	let mut reader = decoder.read_info().ok()?;
+	let mut buffer = vec![0; reader.output_buffer_size()?];
+	let info = reader.next_frame(&mut buffer).ok()?;
+	let pixels = &buffer[..info.buffer_size()];
+	let rgba = match info.color_type {
+		png::ColorType::Rgba => pixels.to_vec(),
+		png::ColorType::Rgb => pixels
+			.as_chunks::<3>()
+			.0
+			.iter()
+			.flat_map(|&[r, g, b]| [r, g, b, 255])
+			.collect(),
+		png::ColorType::GrayscaleAlpha => pixels
+			.as_chunks::<2>()
+			.0
+			.iter()
+			.flat_map(|&[l, a]| [l, l, l, a])
+			.collect(),
+		png::ColorType::Grayscale => pixels.iter().flat_map(|&l| [l, l, l, 255]).collect(),
+		png::ColorType::Indexed => return None,
+	};
+	Some((info.width, info.height, rgba))
+}
+
+/// `image` as an RGBA PNG; `None` when it has too few pixels.
+fn encode_png(image: &Image) -> Option<Vec<u8>> {
+	let len = image.width as usize * image.height as usize * 4;
+	let pixels = image.rgba.get(..len)?;
+	let mut png = Vec::new();
+	let mut encoder = png::Encoder::new(&mut png, image.width, image.height);
+	encoder.set_color(png::ColorType::Rgba);
+	encoder.set_depth(png::BitDepth::Eight);
+	let mut writer = encoder.write_header().ok()?;
+	writer.write_image_data(pixels).ok()?;
+	writer.finish().ok()?;
+	Some(png)
+}
+
+/// A packed DIB's size and straight RGBA pixels: 24-bit (`BI_RGB`) and
+/// 32-bit (`BI_RGB` or `BI_BITFIELDS`) bitmaps, bottom-up or top-down,
+/// after any color table. 32-bit alpha is taken as straight; a bitmap
+/// whose alpha is zero everywhere (the reserved byte of plain `BI_RGB`) is
+/// opaque. `None` for other formats or truncated data.
+fn decode_dib(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+	let u32_at = |offset: usize| {
+		bytes
+			.get(offset..offset + 4)
+			.map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+	};
+	let header = u32_at(0)? as usize;
+	let (width, height) = (u32_at(4)? as i32, u32_at(8)? as i32);
+	let bits = u32_at(12)? >> 16;
+	let compression = u32_at(16)?;
+	let colors = u32_at(32)? as usize;
+	if header < INFO_HEADER || width <= 0 || height == 0 {
+		return None;
+	}
+	// Channel masks: inside V2+ headers, after a plain header's fields, or
+	// the defaults (alpha in the top byte).
+	let (masks, extra) = match (bits, compression) {
+		(32, BI_BITFIELDS) if header >= INFO_HEADER + 12 => {
+			let alpha = if header >= INFO_HEADER + 16 { u32_at(52)? } else { 0 };
+			([u32_at(40)?, u32_at(44)?, u32_at(48)?, alpha], 0)
+		},
+		(32, BI_BITFIELDS) => ([u32_at(40)?, u32_at(44)?, u32_at(48)?, 0], 12),
+		(32 | 24, BI_RGB) => ([0x00ff_0000, 0x0000_ff00, 0x0000_00ff, 0xff00_0000], 0),
+		_ => return None,
+	};
+	let (width, rows) = (width as usize, height.unsigned_abs() as usize);
+	let stride = (width * bits as usize).div_ceil(32) * 4;
+	let start = header + extra + colors * 4;
+	let data = bytes.get(start..start.checked_add(stride.checked_mul(rows)?)?)?;
+	let channel = |pixel: u32, mask: u32| {
+		if mask == 0 {
+			return None;
+		}
+		let value = u64::from((pixel & mask) >> mask.trailing_zeros());
+		let max = u64::from(mask >> mask.trailing_zeros());
+		Some((value * 255 / max) as u8)
+	};
+	let mut rgba = Vec::with_capacity(width * rows * 4);
+	for y in 0..rows {
+		let row = if height > 0 { rows - 1 - y } else { y };
+		let row = &data[row * stride..][..width * bits as usize / 8];
+		if bits == 24 {
+			rgba.extend(row.as_chunks::<3>().0.iter().flat_map(|&[b, g, r]| [r, g, b, 255]));
+		} else {
+			for &pixel in row.as_chunks::<4>().0 {
+				let pixel = u32::from_le_bytes(pixel);
+				let [r, g, b] = [0, 1, 2].map(|i| channel(pixel, masks[i]).unwrap_or(0));
+				rgba.extend([r, g, b, channel(pixel, masks[3]).unwrap_or(255)]);
+			}
+		}
+	}
+	if bits == 32 && rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
+		for pixel in rgba.as_chunks_mut::<4>().0 {
+			pixel[3] = 255;
+		}
+	}
+	Some((width as u32, rows as u32, rgba))
+}
+
+/// `image` as a packed bottom-up 32-bit DIB with straight alpha: a
+/// `BITMAPV5HEADER` with `BI_BITFIELDS` masks and sRGB color space (`v5`),
+/// else a `BITMAPINFOHEADER` with `BI_RGB` pixels (alpha in the reserved
+/// byte). `None` when it has too few pixels.
+fn encode_dib(image: &Image, v5: bool) -> Option<Vec<u8>> {
+	let (width, height) = (image.width as usize, image.height as usize);
+	let pixels = image.rgba.get(..width * height * 4)?;
+	let header = if v5 { V5_HEADER } else { INFO_HEADER };
+	let mut dib = Vec::with_capacity(header + pixels.len());
+	let mut field = |value: u32| dib.extend(value.to_le_bytes());
+	field(header as u32);
+	field(image.width);
+	field(image.height);
+	// One plane, 32 bits per pixel.
+	field(1 | (32 << 16));
+	field(if v5 { BI_BITFIELDS } else { BI_RGB });
+	field(pixels.len() as u32);
+	// Resolution, colors used and important.
+	for _ in 0..4 {
+		field(0);
+	}
+	if v5 {
+		// Red, green, blue and alpha masks, then `LCS_sRGB`.
+		for value in [0x00ff_0000, 0x0000_ff00, 0x0000_00ff, 0xff00_0000, 0x7352_4742] {
+			field(value);
+		}
+		// Endpoints (unused for sRGB) and gamma.
+		for _ in 0..12 {
+			field(0);
+		}
+		// `LCS_GM_IMAGES`, then no profile.
+		for value in [4, 0, 0, 0] {
+			field(value);
+		}
+	}
+	for row in pixels.chunks_exact(width * 4).rev() {
+		dib.extend(row.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, a]| [b, g, r, a]));
+	}
+	Some(dib)
+}
+
+/// `text` as NUL-terminated UTF-16 with `\n` line breaks written as CRLF.
+pub fn crlf_wide(text: &str) -> Vec<u16> {
+	text
+		.replace("\r\n", "\n")
+		.replace('\n', "\r\n")
+		.encode_utf16()
+		.chain([0])
+		.collect()
+}
+
+/// The UTF-16 text (up to its NUL) in global memory block `data`, with CRLF
+/// normalized to `\n`; `None` for a null or unlockable handle.
+pub fn global_text(data: HANDLE) -> Option<String> {
+	if data.is_null() {
+		return None;
+	}
+	// SAFETY: the caller passes a global memory handle.
 	let locked = unsafe { GlobalLock(data) }.cast::<u16>();
 	if locked.is_null() {
 		return None;
 	}
-	// SAFETY: the handle is valid while the clipboard is open.
+	// SAFETY: the handle is valid while its owner keeps it.
 	let units = unsafe { GlobalSize(data) } / 2;
 	// SAFETY: the locked block holds `units` UTF-16 code units.
 	let wide = unsafe { slice::from_raw_parts(locked, units) };
@@ -69,41 +435,89 @@ pub fn text(owner: HWND) -> Option<String> {
 	Some(text)
 }
 
-/// Replaces the clipboard's contents with `text` (`\n` written as CRLF).
-/// Does nothing when the clipboard cannot be opened.
-pub fn set_text(owner: HWND, text: &str) {
-	let wide: Vec<u16> = text
-		.replace("\r\n", "\n")
-		.replace('\n', "\r\n")
-		.encode_utf16()
-		.chain([0])
-		.collect();
-	let Some(_open) = Open::new(owner) else {
-		return;
-	};
+/// A new movable global memory block holding a copy of `items` (the caller
+/// owns it), or `None` when allocation fails.
+pub fn global<T: Copy>(items: &[T]) -> Option<HGLOBAL> {
+	let bytes = mem::size_of_val(items);
 	// SAFETY: plain allocation; checked for null below.
-	let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) };
+	let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.max(1)) };
 	if memory.is_null() {
-		return;
+		return None;
 	}
-	// SAFETY: `memory` is a fresh movable block of `wide.len()` code units.
-	let locked = unsafe { GlobalLock(memory) }.cast::<u16>();
+	// SAFETY: `memory` is a fresh movable block of at least `bytes` bytes.
+	let locked = unsafe { GlobalLock(memory) }.cast::<u8>();
 	if locked.is_null() {
-		// SAFETY: `memory` was never handed to the clipboard.
+		// SAFETY: `memory` was never handed out.
 		unsafe { GlobalFree(memory) };
-		return;
+		return None;
 	}
-	// SAFETY: the block holds `wide.len()` code units and does not overlap
-	// `wide`.
-	unsafe { ptr::copy_nonoverlapping(wide.as_ptr(), locked, wide.len()) };
-	// SAFETY: balances the `GlobalLock` above; the clipboard is open.
-	let stored = unsafe {
+	// SAFETY: the block holds `bytes` bytes and does not overlap `items`;
+	// `GlobalUnlock` balances the `GlobalLock` above.
+	unsafe {
+		ptr::copy_nonoverlapping(items.as_ptr().cast::<u8>(), locked, bytes);
 		GlobalUnlock(memory);
-		EmptyClipboard();
-		SetClipboardData(u32::from(CF_UNICODETEXT), memory as HANDLE)
-	};
-	if stored.is_null() {
-		// SAFETY: the clipboard did not take ownership of `memory`.
-		unsafe { GlobalFree(memory) };
+	}
+	Some(memory)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn cf_html_offsets_point_at_the_fragment_and_markup() {
+		let fragment = "<b>naïve</b> & more";
+		let document = cf_html(fragment);
+		let offset = |key: &str| -> usize {
+			let line = document.lines().find(|line| line.starts_with(key)).unwrap();
+			line[key.len()..].parse().unwrap()
+		};
+		let bytes = document.as_bytes();
+		assert_eq!(&bytes[offset("StartFragment:")..offset("EndFragment:")], fragment.as_bytes());
+		assert!(bytes[offset("StartHTML:")..].starts_with(b"<html>"));
+		assert_eq!(offset("EndHTML:"), bytes.len());
+		assert_eq!(parse_html(bytes).as_deref(), Some(fragment));
+	}
+
+	#[test]
+	fn cf_html_parse_falls_back_and_stops_at_nul() {
+		// A producer with StartHTML/EndHTML but no fragment offsets.
+		let body = "<p>x</p>";
+		let head = "Version:1.0\r\nStartHTML:0000000055\r\nEndHTML:0000000063\r\n";
+		assert_eq!(head.len(), 55);
+		let document = format!("{head}{body}\0garbage");
+		assert_eq!(parse_html(document.as_bytes()).as_deref(), Some(body));
+		// Offsets past the end fall back to everything after the header.
+		let document = "Version:0.9\r\nStartFragment:0000000900\r\nEndFragment:0000000999\r\n<i>y</i>";
+		assert_eq!(parse_html(document.as_bytes()).as_deref(), Some("<i>y</i>"));
+		assert_eq!(parse_html(b"<p>no header</p>"), None);
+	}
+
+	#[test]
+	fn bottom_up_24_bit_dib_rows_are_flipped_and_padded() {
+		// 1×2 BI_RGB 24-bit: rows padded to 4 bytes, bottom row first.
+		let mut dib = Vec::new();
+		for value in [40, 1, 2, 1 | (24 << 16), BI_RGB, 0, 0, 0, 0, 0] {
+			dib.extend(u32::to_le_bytes(value));
+		}
+		dib.extend([0x30, 0x20, 0x10, 0, 0x03, 0x02, 0x01, 0]);
+		let (width, height, rgba) = decode_dib(&dib).unwrap();
+		assert_eq!((width, height), (1, 2));
+		assert_eq!(rgba, [0x01, 0x02, 0x03, 255, 0x10, 0x20, 0x30, 255]);
+	}
+
+	#[test]
+	fn dib_encoding_round_trips_straight_alpha() {
+		let image = Image {
+			width:    2,
+			height:   2,
+			scale:    1.0,
+			rgba:     Arc::from(&[255, 0, 0, 128, 0, 255, 0, 255, 0, 0, 255, 0, 9, 8, 7, 6][..]),
+			template: false,
+		};
+		for v5 in [true, false] {
+			let dib = encode_dib(&image, v5).unwrap();
+			assert_eq!(decode_dib(&dib), Some((2, 2, image.rgba.to_vec())));
+		}
 	}
 }

@@ -1,14 +1,21 @@
 [package]
 name = "stencil-window"
-description = "Runs a stencil-ui document in a stencil-platform window: input translation, host sync, app-region dragging, GPU surface and frame loop."
+description = "The generic Stencil app runtime: runs stencil-ui documents in stencil-platform windows, headless on a virtual clock, and behind one command line and control protocol (shots, serve, live control, dumps, frame timing) for every app."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
+stencil-icons.workspace = true
+stencil-kit.workspace = true
+stencil-macros.workspace = true
 stencil-platform.workspace = true
 stencil-ui.workspace = true
+thiserror.workspace = true
+web-time.workspace = true
 
 [lints]
 workspace = true

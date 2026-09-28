@@ -1,10 +1,10 @@
 //! State shared by the [`Host`], the DOM listeners and the
-//! [`Mount`](super::Mount): the app, re-entrancy queue, frame clock, geometry
-//! and text-input state.
+//! [`Mount`](super::Mount): the app, re-entrancy queue, frame clock, geometry,
+//! text-input, menu, accessibility and drag-and-drop state.
 
 use std::{
 	cell::{Cell, RefCell},
-	rc::Rc,
+	rc::{Rc, Weak},
 };
 
 use wasm_bindgen::{JsCast, closure::Closure};
@@ -13,10 +13,20 @@ use web_sys::{
 	HtmlElement, HtmlTextAreaElement, MediaQueryList, Performance, ResizeObserver, Window,
 };
 
-use super::host::Host;
+use super::{
+	a11y::{FocusMove, Mirror},
+	clipboard::Clipboard,
+	dialog::{self, Dialogs},
+	drag::{self, Drag},
+	host::Host,
+	menu::{PendingPopup, Popup},
+	notify::{self, Notifications},
+	system::{self, System},
+};
 use crate::{
-	App, Cursor, Event, FrameTime, Rect, Size,
+	App, Cursor, Event, FrameTime, Point, Rect, Size,
 	conventions::{Keymap, Press},
+	menu::Entry,
 };
 
 /// Media query for the dark color scheme.
@@ -42,14 +52,28 @@ enum Queued {
 	Wake,
 }
 
-/// A DOM listener registered by the host, removed on unmount.
-struct Listener {
+/// A DOM listener registered by the host, removed on unmount (or, for a
+/// context menu's, when the menu closes).
+pub struct Listener {
 	/// Where it listens.
 	target:   EventTarget,
 	/// Event type.
 	kind:     &'static str,
+	/// Registered for the capture phase.
+	capture:  bool,
 	/// The JS function wrapping the handler.
 	callback: Callback<web_sys::Event>,
+}
+
+impl Listener {
+	/// Unregisters the listener.
+	pub fn remove(self) {
+		let _ = self.target.remove_event_listener_with_callback_and_bool(
+			self.kind,
+			self.callback.as_ref().unchecked_ref(),
+			self.capture,
+		);
+	}
 }
 
 /// A JS callback taking one argument.
@@ -60,6 +84,8 @@ pub type Handler = fn(&Shared, &web_sys::Event);
 
 /// Everything the host keeps per mounted canvas.
 pub struct Shared {
+	/// This state, for callbacks registered after mounting.
+	this:                Weak<Self>,
 	/// The browser window.
 	pub window:          Window,
 	/// The page.
@@ -118,10 +144,10 @@ pub struct Shared {
 	pub caret:           Cell<Option<Rect>>,
 	/// A non-empty IME composition was reported.
 	pub marked:          Cell<bool>,
-	/// Clipboard text from the last paste or [`Host::set_clipboard_text`].
-	pub clipboard:       RefCell<Option<String>>,
+	/// Clipboard contents from the last paste or clipboard write.
+	pub clipboard:       Clipboard,
 	/// The copy or cut event being dispatched, whose clipboard data
-	/// [`Host::set_clipboard_text`] writes.
+	/// [`Host::set_clipboard`] writes.
 	pub clipboard_event: RefCell<Option<ClipboardEvent>>,
 	/// Clipboard data was written into `clipboard_event`.
 	pub clipboard_wrote: Cell<bool>,
@@ -135,6 +161,28 @@ pub struct Shared {
 	pub reduce_motion:   Cell<bool>,
 	/// Previous press, for click counting.
 	pub last_press:      Cell<Option<Press>>,
+	/// Pointer of the last press on the canvas (which captures it).
+	pub pointer_id:      Cell<Option<i32>>,
+	/// Pointer whose press dismissed a context menu: its moves and release
+	/// are not the app's.
+	pub dismissed_press: Cell<Option<i32>>,
+	/// The window menu resolved for the page, whose accelerators unconsumed
+	/// key-downs trigger.
+	pub menu:            RefCell<Vec<Entry>>,
+	/// Context menu requested by the running callback, shown once it returns.
+	pub pending_popup:   RefCell<Option<PendingPopup>>,
+	/// The open context menu.
+	pub popup:           RefCell<Option<Popup>>,
+	/// The accessibility tree mirrored into the page.
+	pub a11y:            Mirror,
+	/// Drags onto and out of the canvas.
+	pub drag:            Drag,
+	/// Badge, accent color, displays and wake-lock state.
+	pub system:          System,
+	/// Open file chooser and message boxes.
+	pub dialogs:         Dialogs,
+	/// Posted notifications.
+	pub notifications:   Notifications,
 }
 
 impl Shared {
@@ -165,7 +213,9 @@ impl Shared {
 		let focused = document
 			.active_element()
 			.is_some_and(|element| canvas.is_same_node(Some(element.as_ref())));
-		Rc::new(Self {
+		let a11y = Mirror::new(&document);
+		Rc::new_cyclic(|this| Self {
+			this: Weak::clone(this),
 			window,
 			document,
 			performance,
@@ -194,7 +244,7 @@ impl Shared {
 			tooltip: RefCell::new(None),
 			caret: Cell::new(None),
 			marked: Cell::new(false),
-			clipboard: RefCell::new(None),
+			clipboard: Clipboard::default(),
 			clipboard_event: RefCell::new(None),
 			clipboard_wrote: Cell::new(false),
 			focused: Cell::new(focused),
@@ -202,11 +252,23 @@ impl Shared {
 			dark: Cell::new(dark),
 			reduce_motion: Cell::new(reduce_motion),
 			last_press: Cell::new(None),
+			pointer_id: Cell::new(None),
+			dismissed_press: Cell::new(None),
+			menu: RefCell::new(Vec::new()),
+			pending_popup: RefCell::new(None),
+			popup: RefCell::new(None),
+			a11y,
+			drag: Drag::default(),
+			system: System::default(),
+			dialogs: Dialogs::default(),
+			notifications: Notifications::default(),
 		})
 	}
 
 	/// Installs the app and the frame and resize callbacks, runs `attached`,
-	/// then the first resize + frame.
+	/// then the first resize + frame, then reports assistive technology as
+	/// active (the page cannot tell whether a screen reader runs), so the app
+	/// sends a complete accessibility tree.
 	pub fn attach(self: &Rc<Self>, app: Box<dyn App>) {
 		let shared = Rc::clone(self);
 		self
@@ -242,28 +304,49 @@ impl Shared {
 		self.client.replace(Some(Client { app, host }));
 		self.with_client(|app, host| app.attached(host));
 		self.resize(self.size.get());
+		self.dispatch(Event::AccessibilityActive(true));
 	}
 
-	/// Registers `handler` for `kind` events on `target` (non-passive, so
-	/// handlers may cancel the default action).
-	pub fn listen(self: &Rc<Self>, target: &EventTarget, kind: &'static str, handler: Handler) {
-		let shared = Rc::clone(self);
+	/// Registers `handler` for `kind` events on `target` until unmount
+	/// (non-passive, so handlers may cancel the default action).
+	pub fn listen(&self, target: &EventTarget, kind: &'static str, handler: Handler) {
+		if let Some(listener) = self.listener(target, kind, handler, false) {
+			self.listeners.borrow_mut().push(listener);
+		}
+	}
+
+	/// Registers `handler` for `kind` events on `target` (non-passive; in the
+	/// capture phase when `capture`) until the returned listener is removed.
+	pub fn listener(
+		&self,
+		target: &EventTarget,
+		kind: &'static str,
+		handler: Handler,
+		capture: bool,
+	) -> Option<Listener> {
+		let shared = Weak::clone(&self.this);
 		let callback = Callback::<web_sys::Event>::new(move |event: web_sys::Event| {
-			handler(&shared, &event);
+			if let Some(shared) = shared.upgrade() {
+				handler(&shared, &event);
+			}
 		});
 		let options = AddEventListenerOptions::new();
 		options.set_passive(false);
-		let added = target.add_event_listener_with_callback_and_add_event_listener_options(
-			kind,
-			callback.as_ref().unchecked_ref(),
-			&options,
-		);
-		if added.is_ok() {
-			self
-				.listeners
-				.borrow_mut()
-				.push(Listener { target: target.clone(), kind, callback });
-		}
+		options.set_capture(capture);
+		target
+			.add_event_listener_with_callback_and_add_event_listener_options(
+				kind,
+				callback.as_ref().unchecked_ref(),
+				&options,
+			)
+			.ok()
+			.map(|()| Listener { target: target.clone(), kind, capture, callback })
+	}
+
+	/// A weak handle to this state, for callbacks that outlive the current
+	/// call.
+	pub fn weak(&self) -> Weak<Self> {
+		Weak::clone(&self.this)
 	}
 
 	/// Tracks `devicePixelRatio` through a media query matching only its
@@ -400,6 +483,7 @@ impl Shared {
 		self.canvas.set_width((size.width * scale).round() as u32);
 		self.canvas.set_height((size.height * scale).round() as u32);
 		self.place_text_input();
+		self.a11y.place(self.canvas_origin(), size);
 		let requested = self.frame_requested.replace(false);
 		let now = self.now();
 		let ran = self.with_client(|app, host| {
@@ -437,7 +521,13 @@ impl Shared {
 			}
 			let queued = std::mem::take(&mut *self.queued.borrow_mut());
 			if queued.is_empty() {
-				break;
+				// A context menu requested by the callback opens after the
+				// events it caused (the replaced menu's `MenuClosed`).
+				let Some(popup) = self.pending_popup.take() else {
+					break;
+				};
+				self.show_popup(popup);
+				continue;
 			}
 			for work in queued {
 				match work {
@@ -451,7 +541,9 @@ impl Shared {
 		}
 	}
 
-	/// Delivers an event to the app; returns whether it was consumed.
+	/// Delivers an event to the app; returns whether it was consumed. A
+	/// [`Event::DragEnter`] or [`Event::DragOver`] delivered now takes the
+	/// app's drop answer; a queued one leaves the previous answer standing.
 	pub fn dispatch(&self, event: Event) -> bool {
 		if !self.mounted.get() {
 			return false;
@@ -461,9 +553,32 @@ impl Shared {
 			self.queued.borrow_mut().push(Queued::Event(event));
 			return false;
 		};
+		self.drag.delivering(&event);
 		let consumed = client.app.event(&mut client.host, event);
+		self.drag.delivered();
 		self.restore_client(client);
 		consumed
+	}
+
+	/// Delivers `events` in order in one call of the app (queued when a
+	/// callback is running), so what they trigger (a new context menu) runs
+	/// after all of them.
+	pub fn dispatch_all(&self, events: impl IntoIterator<Item = Event>) {
+		if !self.mounted.get() {
+			return;
+		}
+		let taken = self.client.borrow_mut().take();
+		let Some(mut client) = taken else {
+			self
+				.queued
+				.borrow_mut()
+				.extend(events.into_iter().map(Queued::Event));
+			return;
+		};
+		for event in events {
+			client.app.event(&mut client.host, event);
+		}
+		self.restore_client(client);
 	}
 
 	/// Delivers a [`Proxy::wake`](crate::Proxy::wake) (queued when a callback
@@ -515,14 +630,19 @@ impl Shared {
 	}
 
 	/// Enables (`Some`, caret rect in view points) or disables text input.
-	/// Enabling focuses the text-input element when the canvas has focus;
-	/// disabling drops any composition and returns focus to the canvas.
+	/// Enabling exposes the text-input element to assistive technology (as
+	/// the focused field, through its `aria-activedescendant`) and focuses it
+	/// when the canvas (or the accessibility mirror) has focus; disabling
+	/// hides it again, drops any composition and returns focus to the canvas.
 	pub fn set_text_input(&self, caret: Option<Rect>) {
 		let previous = self.caret.replace(caret);
 		if caret.is_some() {
 			self.place_text_input();
-			if previous.is_none() && self.focused.get() {
-				focus(&self.textarea);
+			if previous.is_none() {
+				let _ = self.textarea.remove_attribute("aria-hidden");
+				if self.focused.get() {
+					focus(&self.textarea);
+				}
 			}
 		} else if previous.is_some() {
 			self.marked.set(false);
@@ -530,6 +650,7 @@ impl Shared {
 			if self.is_active(&self.textarea) {
 				focus(&self.canvas);
 			}
+			let _ = self.textarea.set_attribute("aria-hidden", "true");
 		}
 	}
 
@@ -551,9 +672,37 @@ impl Shared {
 			.is_some_and(|active| element.is_same_node(Some(active.as_ref())))
 	}
 
-	/// Whether keyboard focus is on the canvas or its text-input element.
+	/// Whether keyboard focus is on the canvas, its text-input element or in
+	/// the accessibility mirror.
 	pub fn has_focus(&self) -> bool {
-		self.is_active(&self.canvas) || self.is_active(&self.textarea)
+		self.is_active(&self.canvas)
+			|| self.is_active(&self.textarea)
+			|| self
+				.document
+				.active_element()
+				.is_some_and(|active| self.a11y.contains(&active))
+	}
+
+	/// Top-left corner of the canvas's content box in its offset parent (CSS
+	/// px): the origin of the elements placed over it.
+	fn canvas_origin(&self) -> Point {
+		Point {
+			x: f64::from(self.canvas.offset_left() + self.canvas.client_left()),
+			y: f64::from(self.canvas.offset_top() + self.canvas.client_top()),
+		}
+	}
+
+	/// Applies an accessibility tree update to the mirror, then moves DOM
+	/// focus after it if a screen reader had put it in the mirror.
+	pub fn update_accessibility(&self, update: accesskit::TreeUpdate) {
+		if !self.mounted.get() {
+			return;
+		}
+		match self.a11y.update(self, update) {
+			Some(FocusMove::Element(element)) => focus(&element),
+			Some(FocusMove::Input) => self.focus_input(),
+			None => {},
+		}
 	}
 
 	/// Moves the text-input element over the caret so IME candidate windows
@@ -562,8 +711,9 @@ impl Shared {
 		let Some(caret) = self.caret.get() else {
 			return;
 		};
-		let left = f64::from(self.canvas.offset_left() + self.canvas.client_left()) + caret.x;
-		let top = f64::from(self.canvas.offset_top() + self.canvas.client_top()) + caret.y;
+		let origin = self.canvas_origin();
+		let left = origin.x + caret.x;
+		let top = origin.y + caret.y;
 		let height = caret.height.max(1.0);
 		let style = self.textarea.style();
 		let _ = style.set_property("left", &format!("{left}px"));
@@ -573,8 +723,8 @@ impl Shared {
 	}
 
 	/// Detaches everything: listeners, observers, timers, the text-input
-	/// element and the app. Idempotent; safe inside a callback (the app is
-	/// dropped when it returns).
+	/// element, the accessibility mirror, drags and the app. Idempotent; safe
+	/// inside a callback (the app is dropped when it returns).
 	pub fn unmount(&self) {
 		if !self.mounted.replace(false) {
 			return;
@@ -585,11 +735,13 @@ impl Shared {
 		if let Some(id) = self.timer.take() {
 			self.window.clear_timeout_with_handle(id);
 		}
+		self.pending_popup.take();
+		if let Some(popup) = self.popup.take() {
+			popup.remove();
+		}
+		self.menu.take();
 		for listener in self.listeners.take() {
-			let _ = listener.target.remove_event_listener_with_callback(
-				listener.kind,
-				listener.callback.as_ref().unchecked_ref(),
-			);
+			listener.remove();
 		}
 		if let Some((observer, _)) = self.resize_observer.take() {
 			observer.disconnect();
@@ -601,6 +753,11 @@ impl Shared {
 		self.on_animation_frame.take();
 		self.on_timer.take();
 		self.textarea.remove();
+		self.a11y.unmount(&self.canvas);
+		drag::unmount(self);
+		system::release(self);
+		dialog::unmount(self);
+		notify::unmount(self);
 		let _ = self.canvas.remove_attribute("title");
 		let _ = self.canvas.style().remove_property("cursor");
 		self.queued.take();
@@ -609,7 +766,7 @@ impl Shared {
 }
 
 /// Focuses `element` without scrolling the page.
-fn focus(element: &HtmlElement) {
+pub fn focus(element: &HtmlElement) {
 	let options = FocusOptions::new();
 	options.set_prevent_scroll(true);
 	let _ = element.focus_with_options(&options);

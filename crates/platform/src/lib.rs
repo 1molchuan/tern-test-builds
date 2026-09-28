@@ -7,26 +7,90 @@
 //!   optionally frameless, vibrancy-backed and floating) with a
 //!   `CAMetalLayer`-backed view, and drives an [`App`] per window until the
 //!   last window closes. `Host::open_window` opens further windows, each driven
-//!   by its own [`App`] and reachable through a `Window` handle.
+//!   by its own [`App`] and reachable through a `Window` handle. Menus are
+//!   native: each window's menu bar (shown while it is key), context menus,
+//!   the Dock menu and status items. Each window's accessibility tree is
+//!   exposed to `VoiceOver` through AccessKit's `NSAccessibility` adapter.
+//!   Drag and drop is AppKit's: windows accept files (paths), URLs and text
+//!   dragged from other apps (promised files are not read), and
+//!   `Host::start_drag` runs an `NSDraggingSession` out to Finder, other apps
+//!   or the app's own windows. Dialogs are sheets on the window
+//!   (`NSOpenPanel`, `NSSavePanel`, `NSAlert`); `NSWorkspace` and
+//!   `NSFileManager` open, reveal and trash files; notifications go through
+//!   `UNUserNotificationCenter` (bundled apps only); the clipboard is the
+//!   general `NSPasteboard` with text, HTML, image and file flavors. The
+//!   Dock tile shows the badge, attention bounces and a progress bar drawn
+//!   over the app icon; recent documents go to `NSDocumentController`
+//!   (listed in the Dock menu of bundled apps). Files and URLs the system
+//!   opens with the app (`application:openURLs:`) and forwarded second
+//!   launches reach the key (or first) window. Global shortcuts are Carbon
+//!   hot keys; sleep, wake, screen lock, accent-color and display changes
+//!   are observed through `NSWorkspace`, distributed and `NSApplication`
+//!   notifications, idle time comes from `CGEventSource`, and `IOKit` power
+//!   assertions keep the system or display awake.
 //! - Windows: [`run`] owns the Win32 message loop, creates one
-//!   per-monitor-DPI-aware window with the native title bar, and drives an
-//!   [`App`] until the window closes.
+//!   per-monitor-DPI-aware window with the native title bar (and the app's
+//!   native menu bar, context menus and notification-area icon), and drives
+//!   an [`App`] until the window closes. Its accessibility tree is exposed to
+//!   Narrator and other UI Automation clients through AccessKit's Windows
+//!   adapter. Drag and drop goes through OLE: the window is a drop target for
+//!   files, text and URLs from other apps, and `Host::start_drag` runs
+//!   `DoDragDrop` with a shell data object and drag image. Dialogs are
+//!   modal, owned by the window (`IFileOpenDialog`, `IFileSaveDialog`, task
+//!   dialogs); the shell opens, reveals and recycles files; notifications
+//!   are `WinRT` toasts under an `AppUserModelID` derived from the
+//!   executable's name; the clipboard carries text, HTML (`CF_HTML`),
+//!   images (PNG and DIBs) and files (`CF_HDROP`). The taskbar
+//!   button shows progress and a drawn badge overlay (`ITaskbarList3`) and
+//!   flashes for attention; recent documents feed the Jump List; global
+//!   shortcuts are hot keys (`RegisterHotKey`); sleep, wake, lock and unlock,
+//!   accent-color and display changes come from window messages. There is no
+//!   represented file or edited dot, and files and URLs the system opens the
+//!   app with arrive on the command line (with [`single_instance`], as
+//!   `Event::SecondInstance`), not as `Event::OpenFiles`/`Event::OpenUrl`.
 //! - wasm32: [`run`] attaches to an HTML canvas and returns a [`Mount`]; the
-//!   browser's event loop drives the [`App`] until it is unmounted.
+//!   browser's event loop drives the [`App`] until it is unmounted. The
+//!   window menu has no visible bar (its accelerators apply), context menus
+//!   are an HTML overlay drawn by the host, and there is no Dock menu or
+//!   tray. The accessibility tree is mirrored into transparent ARIA elements
+//!   over the canvas (always active: pages cannot detect screen readers),
+//!   whose activation and focus arrive as accessibility actions. Drops onto
+//!   the canvas arrive through HTML5 drag events with file contents as
+//!   [`Blob`]s (pages see no paths; `Event::Drop` comes once they are read);
+//!   `Host::start_drag` works from a press (browsers start drags themselves)
+//!   and carries text and URLs out. The app badge uses the Badging API,
+//!   keeping awake the Screen Wake Lock API, the accent color the CSS
+//!   `AccentColor` keyword, and the screen is the one display; global
+//!   shortcuts, idle time, the cursor position, power events and
+//!   Dock/taskbar/recent-document state have no web source. The open dialog
+//!   is the browser's file chooser (contents as [`Blob`]s, no folders),
+//!   `Host::save_file` the File System Access save picker or a download,
+//!   message boxes an in-page modal like the context menu; notifications use
+//!   the Notification API, the clipboard's text, HTML and images come from
+//!   the last paste and go out through the copy event or the Clipboard API,
+//!   and URLs open in a new tab (paths cannot be opened, revealed or
+//!   trashed).
 //!
 //! Everything happens on the main thread; the app receives a [`Host`] handle
 //! in every callback.
+// Unix-domain sockets for the single-instance handoff on Windows.
+#![cfg_attr(windows, feature(windows_unix_domain_sockets))]
 
 #[cfg(not(any(target_os = "macos", windows, target_arch = "wasm32")))]
 compile_error!("stencil-platform supports macOS, Windows and wasm32 only");
 
-#[cfg(any(target_arch = "wasm32", windows, test))]
+mod accelerator;
 #[cfg_attr(
-	all(test, target_os = "macos"),
-	allow(dead_code, reason = "macOS compiles the conventions only for their tests")
+	target_os = "macos",
+	allow(dead_code, reason = "AppKit resolves input itself; macOS uses only the keymap and key characters")
 )]
 mod conventions;
+mod dialog;
+mod drag;
 mod input;
+mod instance;
+mod menu;
+mod system;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_arch = "wasm32")]
@@ -34,7 +98,18 @@ mod web;
 #[cfg(windows)]
 mod win;
 
+/// The accessibility tree vocabulary of [`Host::update_accessibility`] and
+/// [`Event::AccessibilityAction`].
+pub use accesskit;
+pub use accelerator::{AccelMods, Accelerator, AcceleratorError};
+pub use dialog::{
+	Contents, DialogId, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog,
+};
+pub use drag::{Blob, DragData, DragKinds, DragOps, DropOp};
+pub use instance::single_instance;
+pub use system::{ClipboardData, Display, HostError, KeepAwake, Notification, PowerEvent, Progress};
 pub use input::{Cursor, EditCommand, Event, Key, Modifiers, MouseButton, ScrollPhase};
+pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind, Tray};
 #[cfg(target_os = "macos")]
 pub use mac::{Host, Proxy, Window};
 #[cfg(target_arch = "wasm32")]

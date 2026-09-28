@@ -11,10 +11,6 @@ use crate::{EditCommand, Key, Modifiers, MouseButton, Point};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Keymap {
 	/// macOS / iOS: ⌘ is the shortcut modifier, ⌥ moves by words.
-	#[cfg_attr(
-		all(windows, not(test)),
-		expect(dead_code, reason = "Windows always uses the PC keymap")
-	)]
 	Apple,
 	/// Windows, Linux, `ChromeOS`: Ctrl is the shortcut modifier (reported as
 	/// [`Modifiers::cmd`], with the Windows/Super key as `ctrl`) and moves by

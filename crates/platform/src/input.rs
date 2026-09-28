@@ -1,7 +1,11 @@
 //! Input vocabulary delivered to [`App::event`](crate::App::event), shared by
 //! every host.
 
-use crate::Point;
+use std::path::PathBuf;
+
+use crate::{
+	Accelerator, DialogId, DialogResult, DragData, DragKinds, DragOps, DropOp, Point, PowerEvent,
+};
 
 /// Mouse cursor shapes the app can request through
 /// [`Host::set_cursor`](crate::Host::set_cursor).
@@ -297,6 +301,105 @@ pub enum Event {
 	ReduceMotion(bool),
 	/// The window's frame origin changed (macOS `windowDidMove:`).
 	WindowMoved,
+	/// A menu [`Action`](crate::Action) was chosen (from the window's menu
+	/// bar, a context menu, the Dock or tray menu, or by its accelerator):
+	/// its [`id`](crate::Action::id).
+	Menu(String),
+	/// The context menu opened by
+	/// [`Host::popup_menu`](crate::Host::popup_menu) closed, after its
+	/// [`Event::Menu`] when an item was chosen.
+	MenuClosed,
+	/// The window's tray icon was clicked ([`Tray`](crate::Tray): any click
+	/// without a menu; on Windows, a left click).
+	TrayClick,
+	/// An assistive technology started (`true`) or stopped (`false`) reading
+	/// the window. While active, the app keeps the window's accessibility
+	/// tree current through
+	/// [`Host::update_accessibility`](crate::Host::update_accessibility);
+	/// the first update after activation must be a complete tree.
+	AccessibilityActive(bool),
+	/// An assistive technology asked for an action on a node of the window's
+	/// accessibility tree (press, focus, scroll, set value, …).
+	AccessibilityAction(accesskit::ActionRequest),
+	/// A system drag (files, text or URLs from another app, or this app's own
+	/// [`Host::start_drag`](crate::Host::start_drag)) entered the view.
+	/// Answer with [`Host::set_drop_operation`](crate::Host::set_drop_operation)
+	/// while handling it; no answer rejects the drag here.
+	DragEnter {
+		/// Pointer position.
+		pos:     Point,
+		/// What the drag carries.
+		kinds:   DragKinds,
+		/// Operations the source allows.
+		allowed: DragOps,
+		/// Modifier state (⌥ asks for a copy, ⌘ a move, ⌥⌘ a link on macOS).
+		mods:    Modifiers,
+	},
+	/// The drag moved over the view or its modifiers changed; answer as for
+	/// [`Event::DragEnter`].
+	DragOver {
+		/// Pointer position.
+		pos:     Point,
+		/// Operations the source allows.
+		allowed: DragOps,
+		/// Modifier state.
+		mods:    Modifiers,
+	},
+	/// The drag left the view or was cancelled over it.
+	DragLeave,
+	/// The drag was dropped on the view with the operation last accepted.
+	Drop {
+		/// Pointer position.
+		pos:  Point,
+		/// What was dropped.
+		data: DragData,
+		/// The accepted operation.
+		op:   DropOp,
+	},
+	/// A drag started with [`Host::start_drag`](crate::Host::start_drag)
+	/// ended: the operation the target performed, `None` when it was
+	/// cancelled or rejected.
+	DragEnded(Option<DropOp>),
+	/// A dialog opened by this window closed with its answer.
+	Dialog {
+		/// The id its `Host` call returned.
+		id:     DialogId,
+		/// The answer.
+		result: DialogResult,
+	},
+	/// A notification this window posted was clicked.
+	NotificationClicked {
+		/// Its [`Notification::id`](crate::Notification::id).
+		id:     String,
+		/// The action button's id, `None` for the notification itself.
+		action: Option<String>,
+	},
+	/// The system asked the app to open files (Finder "Open With", files
+	/// dropped on the Dock icon, file associations on macOS); delivered to
+	/// the key (or first) window.
+	OpenFiles(Vec<PathBuf>),
+	/// The system asked the app to open a URL of a scheme it registered
+	/// (macOS `CFBundleURLTypes`); delivered to the key (or first) window.
+	OpenUrl(String),
+	/// Another launch of the app handed over its command line
+	/// ([`single_instance`](crate::single_instance)); delivered to the key
+	/// (or first) window.
+	SecondInstance {
+		/// Its arguments, without the program name.
+		args: Vec<String>,
+		/// Its working directory.
+		cwd:  PathBuf,
+	},
+	/// A global shortcut this window registered was pressed.
+	GlobalShortcut(Accelerator),
+	/// The system slept, woke, locked or unlocked; delivered to every window.
+	Power(PowerEvent),
+	/// The system accent color changed (sRGB `[r, g, b, a]`); delivered to
+	/// every window.
+	AccentColor([f64; 4]),
+	/// Displays were connected, removed, rearranged or rescaled; delivered to
+	/// every window.
+	DisplaysChanged,
 }
 
 /// Chrome's pixels-per-line for non-precise wheel deltas on macOS.

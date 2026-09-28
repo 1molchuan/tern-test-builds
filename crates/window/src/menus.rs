@@ -1,0 +1,351 @@
+//! [`Menus`]: the native menus a document shows through its window (menu
+//! bar, Dock menu, tray icon, context menus), kept by the app and pushed to
+//! the host by the drivers; plus [`icon_image`] for menu and tray icons and
+//! the `menus` control command's JSON.
+
+use std::sync::Arc;
+
+#[cfg(not(target_arch = "wasm32"))]
+use serde_json::{Value, json};
+use stencil_icons::Icon;
+use stencil_platform::{Host, Image, Menu, Point, Tray};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_platform::{Action, Check, MenuItem, Role, Submenu, SubmenuKind};
+use stencil_ui::{Document, InputEvent, Modifiers};
+
+/// The menus a document shows through its window: its menu bar, Dock menu
+/// and tray icon, and context-menu requests.
+///
+/// The app owns one (returned by [`Doc::menus`](crate::Doc::menus)) and
+/// changes it from any handler; drivers push changes to the host after
+/// every event, wake and frame. Chosen actions arrive at
+/// [`Doc::menu_action`](crate::Doc::menu_action), closed context menus at
+/// [`Doc::menu_closed`](crate::Doc::menu_closed) and tray clicks at
+/// [`Doc::tray_clicked`](crate::Doc::tray_clicked). Menus are data: to
+/// check or disable an item, set the menu again (unchanged menus are not
+/// pushed).
+#[derive(Debug, Default)]
+pub struct Menus {
+	/// The window's menu bar.
+	bar:     Option<Menu>,
+	/// The Dock icon's menu.
+	dock:    Option<Menu>,
+	/// The tray icon.
+	tray:    Option<Tray>,
+	/// What changed since the last push.
+	dirty:   Dirty,
+	/// A context menu to show at the next push.
+	pending: Option<Popup>,
+	/// Close the open context menu at the next push.
+	close:   bool,
+	/// The context menu shown, until the host reports it closed.
+	open:    Option<Popup>,
+}
+
+/// Which of a [`Menus`]'s installed menus changed since the last push.
+#[derive(Clone, Copy, Debug, Default)]
+struct Dirty {
+	/// The menu bar.
+	bar:  bool,
+	/// The Dock menu.
+	dock: bool,
+	/// The tray icon.
+	tray: bool,
+}
+
+/// A context menu and where it opens.
+#[derive(Clone, Debug, PartialEq)]
+struct Popup {
+	/// Its rows.
+	menu: Menu,
+	/// Top-left in viewport CSS px (= view points).
+	at:   [f32; 2],
+}
+
+/// Sets `slot` to `value` unless equal; returns whether it changed.
+fn replace<T: PartialEq>(slot: &mut Option<T>, value: Option<T>) -> bool {
+	if *slot == value {
+		return false;
+	}
+	*slot = value;
+	true
+}
+
+impl Menus {
+	/// Sets the window's menu bar (its rows are [`Submenu`]s); `None` goes
+	/// back to the platform default (see
+	/// [`Host::set_menu`](stencil_platform::Host::set_menu)).
+	pub fn set_bar(&mut self, bar: Option<Menu>) {
+		self.dirty.bar |= replace(&mut self.bar, bar);
+	}
+
+	/// Sets the Dock icon's menu (macOS; ignored elsewhere).
+	pub fn set_dock(&mut self, dock: Option<Menu>) {
+		self.dirty.dock |= replace(&mut self.dock, dock);
+	}
+
+	/// Sets the window's tray icon (macOS status item, Windows
+	/// notification-area icon); `None` removes it.
+	pub fn set_tray(&mut self, tray: Option<Tray>) {
+		self.dirty.tray |= replace(&mut self.tray, tray);
+	}
+
+	/// Opens `menu` as a context menu with its top-left at `(x, y)` in
+	/// viewport CSS px (= view points), once the current handler returns;
+	/// replaces an open one.
+	pub fn popup(&mut self, menu: Menu, x: f32, y: f32) {
+		self.pending = Some(Popup { menu, at: [x, y] });
+		self.close = false;
+	}
+
+	/// Closes the open (or requested) context menu; its
+	/// [`Doc::menu_closed`](crate::Doc::menu_closed) follows. No-op without
+	/// one.
+	pub fn close_popup(&mut self) {
+		self.pending = None;
+		self.close = true;
+	}
+
+	/// The menu bar.
+	pub const fn bar(&self) -> Option<&Menu> {
+		self.bar.as_ref()
+	}
+
+	/// The Dock menu.
+	pub const fn dock(&self) -> Option<&Menu> {
+		self.dock.as_ref()
+	}
+
+	/// The tray icon.
+	pub const fn tray(&self) -> Option<&Tray> {
+		self.tray.as_ref()
+	}
+
+	/// Pushes changed menus and context-menu requests to `host`,
+	/// remembering the shown context menu until [`Menus::forget_popup`].
+	pub(crate) fn push(&mut self, host: &mut Host) {
+		let dirty = std::mem::take(&mut self.dirty);
+		if dirty.bar {
+			host.set_menu(self.bar.as_ref());
+		}
+		if dirty.dock {
+			host.set_dock_menu(self.dock.as_ref());
+		}
+		if dirty.tray {
+			host.set_tray(self.tray.as_ref());
+		}
+		if std::mem::take(&mut self.close) && self.open.is_some() {
+			host.close_popup_menu();
+		}
+		if let Some(popup) = self.pending.take() {
+			let [x, y] = popup.at;
+			host.popup_menu(&popup.menu, Point { x: f64::from(x), y: f64::from(y) });
+			self.open = Some(popup);
+		}
+	}
+
+	/// Headless: applies context-menu requests without a host (a close
+	/// request closes the open menu, a new one replaces it). Returns whether
+	/// an open menu closed.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn settle(&mut self) -> bool {
+		let closed = std::mem::take(&mut self.close) && self.open.take().is_some();
+		match self.pending.take() {
+			Some(popup) => self.open.replace(popup).is_some() || closed,
+			None => closed,
+		}
+	}
+
+	/// The context menu closed (the host reported it, or a headless driver
+	/// dismissed it); returns whether one was open.
+	pub(crate) fn forget_popup(&mut self) -> bool {
+		self.open.take().is_some()
+	}
+
+	/// Whether a context menu is shown.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) const fn popup_open(&self) -> bool {
+		self.open.is_some()
+	}
+
+	/// Where the enabled action `id` can be chosen: in the open context menu
+	/// (`Some(true)`), the menu bar, Dock menu or tray menu (`Some(false)`),
+	/// or nowhere (`None`).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn find(&self, id: &str) -> Option<bool> {
+		if self
+			.open
+			.as_ref()
+			.is_some_and(|p| p.menu.action(id).is_some())
+		{
+			return Some(true);
+		}
+		let installed =
+			[self.bar.as_ref(), self.dock.as_ref(), self.tray.as_ref().and_then(|t| t.menu.as_ref())];
+		installed
+			.into_iter()
+			.flatten()
+			.any(|menu| menu.action(id).is_some())
+			.then_some(false)
+	}
+
+	/// The `menus` control command's JSON: the menu bar, Dock menu, tray and
+	/// open context menu.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn json(&self) -> Value {
+		json!({
+			"bar": self.bar.as_ref().map(menu_json),
+			"dock": self.dock.as_ref().map(menu_json),
+			"tray": self.tray.as_ref().map(|tray| json!({
+				"title": tray.title,
+				"tooltip": tray.tooltip,
+				"icon": tray.icon.is_some(),
+				"menu": tray.menu.as_ref().map(menu_json),
+			})),
+			"popup": self.open.as_ref().map(|p| json!({ "at": p.at, "items": menu_json(&p.menu) })),
+		})
+	}
+}
+
+/// The `menus` JSON of a document without [`Menus`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn no_menus_json() -> Value {
+	Menus::default().json()
+}
+
+/// The release a native modal loop (a context menu) swallowed: a primary or
+/// other button `doc` still thinks is down, released at the last pointer
+/// position.
+pub fn swallowed_release(doc: &Document) -> Option<InputEvent> {
+	let button = doc.input.pressed()?;
+	let [x, y] = doc.input.pointer()?;
+	Some(InputEvent::PointerUp { x, y, button, mods: Modifiers::default() })
+}
+
+/// A menu's rows as JSON.
+#[cfg(not(target_arch = "wasm32"))]
+fn menu_json(menu: &Menu) -> Value {
+	Value::Array(menu.items.iter().map(item_json).collect())
+}
+
+/// One row as JSON: actions with their state, nested submenus, roles as
+/// `{"role":"copy"}`, separators and headers.
+#[cfg(not(target_arch = "wasm32"))]
+fn item_json(item: &MenuItem) -> Value {
+	match item {
+		MenuItem::Action(action) => action_json(action),
+		MenuItem::Submenu(sub) => submenu_json(sub),
+		MenuItem::Role(item) => {
+			let mut row = json!({ "role": role_name(item.role) });
+			if let Some(label) = &item.label {
+				row["label"] = json!(label);
+			}
+			if let Some(accelerator) = &item.accelerator {
+				row["accelerator"] = json!(accelerator.to_string());
+			}
+			row
+		},
+		MenuItem::Separator => json!({ "separator": true }),
+		MenuItem::Header(label) => json!({ "header": label }),
+	}
+}
+
+/// An action row: id, label, enabled, and its check mark, shortcut and
+/// sublabel when it has them.
+#[cfg(not(target_arch = "wasm32"))]
+fn action_json(action: &Action) -> Value {
+	let mut row = json!({ "id": action.id, "label": action.label, "enabled": action.enabled });
+	if let Some(check) = action.check {
+		row["checked"] = json!(check.is_on());
+		row["radio"] = json!(matches!(check, Check::Radio(_)));
+	}
+	if let Some(accelerator) = &action.accelerator {
+		row["accelerator"] = json!(accelerator.to_string());
+	}
+	if let Some(sublabel) = &action.sublabel {
+		row["sublabel"] = json!(sublabel);
+	}
+	row
+}
+
+/// A submenu row with its rows nested.
+#[cfg(not(target_arch = "wasm32"))]
+fn submenu_json(sub: &Submenu) -> Value {
+	let mut row =
+		json!({ "label": sub.label, "enabled": sub.enabled, "items": menu_json(&sub.menu) });
+	let kind = match sub.kind {
+		SubmenuKind::Plain => None,
+		SubmenuKind::App => Some("app"),
+		SubmenuKind::Window => Some("window"),
+		SubmenuKind::Help => Some("help"),
+	};
+	if let Some(kind) = kind {
+		row["kind"] = json!(kind);
+	}
+	row
+}
+
+/// A role's JSON name (lower camel case).
+#[cfg(not(target_arch = "wasm32"))]
+const fn role_name(role: Role) -> &'static str {
+	match role {
+		Role::About => "about",
+		Role::Services => "services",
+		Role::Hide => "hide",
+		Role::HideOthers => "hideOthers",
+		Role::ShowAll => "showAll",
+		Role::Quit => "quit",
+		Role::Undo => "undo",
+		Role::Redo => "redo",
+		Role::Cut => "cut",
+		Role::Copy => "copy",
+		Role::Paste => "paste",
+		Role::SelectAll => "selectAll",
+		Role::Minimize => "minimize",
+		Role::Zoom => "zoom",
+		Role::Close => "close",
+		Role::BringAllToFront => "bringAllToFront",
+		Role::ToggleFullScreen => "toggleFullScreen",
+	}
+}
+
+/// `icon` as a template [`Image`] `points` tall (its width follows the
+/// icon's aspect), rendered at 2× for menu items and tray icons: black
+/// strokes at the kit's `.ico` weight, tinted by the host like text.
+pub fn icon_image(icon: Icon, points: f32) -> Image {
+	const SCALE: f32 = 2.0;
+	let [w, h] = icon.size();
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "positive, small pixel sizes"
+	)]
+	let px = |v: f32| (v * SCALE).round().max(1.0) as u32;
+	let size = [px(points * w / h), px(points)];
+	Image {
+		width:    size[0],
+		height:   size[1],
+		scale:    f64::from(SCALE),
+		rgba:     Arc::from(icon.mask(size)),
+		template: true,
+	}
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_close_request_before_a_popup_is_superseded_and_after_it_cancels_it() {
+		let mut menus = Menus::default();
+		let menu = Menu::new().item(Action::new("cut", "Cut"));
+		menus.close_popup();
+		menus.popup(menu.clone(), 1.0, 2.0);
+		assert!(!menus.settle());
+		assert!(menus.open.is_some());
+		menus.popup(menu, 3.0, 4.0);
+		menus.close_popup();
+		assert!(menus.settle());
+		assert!(menus.open.is_none());
+	}
+}

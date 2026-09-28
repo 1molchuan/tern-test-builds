@@ -1,6 +1,8 @@
 //! DOM listeners: pointer, wheel, keyboard, focus, text input and IME,
 //! clipboard, fullscreen and media-query changes, each translated to the
-//! [`Event`] the macOS host delivers for the same interaction.
+//! [`Event`] the macOS host delivers for the same interaction, the
+//! accessibility mirror's screen-reader activation and focus, and drag and
+//! drop (see `drag`).
 
 use std::rc::Rc;
 
@@ -11,13 +13,15 @@ use web_sys::{
 };
 
 use super::{
-	input,
+	a11y, clipboard, drag, input,
 	shared::{DARK_QUERY, Handler, REDUCE_MOTION_QUERY, Shared},
+	system,
 };
 use crate::{
-	EditCommand, Event, MouseButton, ScrollPhase,
+	EditCommand, Event, Key, Modifiers, MouseButton, Role, ScrollPhase,
 	conventions::{self, Binding, Held, MultiClick, Press, TextInput},
 	input::{LINE_PIXELS, utf16_to_byte},
+	menu::{self, Command},
 };
 
 /// Multi-click limits: AppKit's default double-click interval and a 4 pt
@@ -33,9 +37,16 @@ pub fn install(shared: &Rc<Shared>) {
 	shared.listen(canvas, "pointerup", pointer_up);
 	shared.listen(canvas, "pointermove", pointer_move);
 	shared.listen(canvas, "pointerleave", pointer_leave);
-	shared.listen(canvas, "mousedown", prevent_default);
+	shared.listen(canvas, "pointercancel", drag::pointer_cancel);
+	shared.listen(canvas, "mousedown", mouse_down);
 	shared.listen(canvas, "contextmenu", prevent_default);
 	shared.listen(canvas, "wheel", wheel);
+	shared.listen(canvas, "dragenter", drag::drag_enter);
+	shared.listen(canvas, "dragover", drag::drag_over);
+	shared.listen(canvas, "dragleave", drag::drag_leave);
+	shared.listen(canvas, "drop", drag::drop);
+	shared.listen(canvas, "dragstart", drag::drag_start);
+	shared.listen(canvas, "dragend", drag::drag_end);
 	let textarea: &web_sys::EventTarget = &shared.textarea;
 	for target in [canvas, textarea] {
 		shared.listen(target, "keydown", key_down);
@@ -46,6 +57,16 @@ pub fn install(shared: &Rc<Shared>) {
 	shared.listen(textarea, "input", text_input);
 	shared.listen(textarea, "compositionstart", composition_start);
 	shared.listen(textarea, "compositionend", composition_end);
+	// A screen reader may put DOM focus on a mirror element: keys pressed
+	// there reach the app as on the canvas, and focus moving in and out of
+	// the mirror counts as the canvas's.
+	let mirror: &web_sys::EventTarget = shared.a11y.element();
+	shared.listen(mirror, "keydown", key_down);
+	shared.listen(mirror, "keyup", key_up);
+	shared.listen(mirror, "focusin", focus);
+	shared.listen(mirror, "focusout", blur);
+	shared.listen(mirror, "focusin", a11y::focus_in);
+	shared.listen(mirror, "click", a11y::click);
 	let document: &web_sys::EventTarget = &shared.document;
 	shared.listen(document, "copy", copy);
 	shared.listen(document, "cut", cut);
@@ -58,12 +79,21 @@ pub fn install(shared: &Rc<Shared>) {
 			shared.listen(&list, "change", handler);
 		}
 	}
+	system::install(shared);
 }
 
-/// Cancels the default action (focus and selection on press, the context
-/// menu): the canvas behaves like the macOS view, which consumes all clicks.
+/// Cancels the default action (the context menu): the canvas behaves like
+/// the macOS view, which consumes all clicks.
 fn prevent_default(_shared: &Shared, event: &web_sys::Event) {
 	event.prevent_default();
+}
+
+/// Cancels the press's default action (focus and selection) like
+/// [`pointer_down`], unless the press is armed for the app's drag.
+fn mouse_down(shared: &Shared, event: &web_sys::Event) {
+	if !shared.drag.armed() {
+		event.prevent_default();
+	}
 }
 
 /// Mouse button of a DOM `button` value (the macOS host ignores buttons
@@ -87,18 +117,34 @@ const fn buttons_bit(button: i16) -> u16 {
 }
 
 /// First button press: focus, pointer capture for the drag, then
-/// [`Event::PointerDown`].
+/// [`Event::PointerDown`], during which a primary-button press can be armed
+/// for the app's drag ([`Host::start_drag`](crate::Host::start_drag)). The
+/// default action (focus, selection) is cancelled unless the press is
+/// armed: browsers start drags only from presses that keep it.
 fn pointer_down(shared: &Shared, event: &web_sys::Event) {
 	let event: &PointerEvent = event.unchecked_ref();
-	event.prevent_default();
+	drag::abandon(shared);
 	shared.focus_input();
+	shared.dismissed_press.set(None);
+	shared.pointer_id.set(Some(event.pointer_id()));
 	let _ = shared.canvas.set_pointer_capture(event.pointer_id());
-	press(shared, event);
+	let primary = (event.button() == 0).then(|| event.pointer_id());
+	shared.drag.pressing(primary, || press(shared, event));
+	if !shared.drag.armed() {
+		event.prevent_default();
+	}
 }
 
-/// Last button release: [`Event::PointerUp`] (capture ends by itself).
+/// Last button release: [`Event::DragEnded`] with `None` when the press was
+/// armed for a drag that never started, then [`Event::PointerUp`] (capture
+/// ends by itself).
 fn pointer_up(shared: &Shared, event: &web_sys::Event) {
 	let event: &PointerEvent = event.unchecked_ref();
+	drag::abandon(shared);
+	if shared.dismissed_press.get() == Some(event.pointer_id()) {
+		shared.dismissed_press.set(None);
+		return;
+	}
 	release(shared, event);
 }
 
@@ -106,6 +152,9 @@ fn pointer_up(shared: &Shared, event: &web_sys::Event) {
 /// those as moves with `button` set).
 fn pointer_move(shared: &Shared, event: &web_sys::Event) {
 	let event: &PointerEvent = event.unchecked_ref();
+	if shared.dismissed_press.get() == Some(event.pointer_id()) && event.buttons() != 0 {
+		return;
+	}
 	let button = event.button();
 	if button >= 0 {
 		if event.buttons() & buttons_bit(button) == 0 {
@@ -185,10 +234,10 @@ fn composing(event: &KeyboardEvent) -> bool {
 	event.is_composing() || event.key_code() == IME_KEY_CODE
 }
 
-/// Key-down: [`Event::Key`] first, then (unconsumed) the Edit-menu
-/// equivalents and, with text input on, the text system's key bindings.
-/// Printable keys reach the text-input element; everything else unconsumed
-/// falls through to the browser.
+/// Key-down: [`Event::Key`] first, then (unconsumed) the installed menu's
+/// accelerators, the Edit-menu equivalents and, with text input on, the
+/// text system's key bindings. Printable keys reach the text-input element;
+/// everything else unconsumed falls through to the browser.
 fn key_down(shared: &Shared, event: &web_sys::Event) {
 	let event: &KeyboardEvent = event.unchecked_ref();
 	if composing(event) {
@@ -196,15 +245,19 @@ fn key_down(shared: &Shared, event: &web_sys::Event) {
 	}
 	let key = input::key(event, shared.keymap);
 	let held = Held::of_key(event);
+	let mods = held.modifiers(shared.keymap);
 	let translated = Event::Key {
 		key,
 		chars: input::characters(event, key),
-		mods: held.modifiers(shared.keymap),
+		mods,
 		repeat: event.repeat(),
 		down: true,
 	};
 	if shared.dispatch(translated) {
 		event.prevent_default();
+		return;
+	}
+	if menu_accelerator(shared, event, key, mods) {
 		return;
 	}
 	let text_input = if shared.caret.get().is_some() {
@@ -228,6 +281,38 @@ fn key_down(shared: &Shared, event: &web_sys::Event) {
 	}
 }
 
+/// An unconsumed key-down that triggers an accelerator of the installed
+/// menu: performs the item's command and keeps the key from the browser.
+/// Returns whether it matched.
+fn menu_accelerator(shared: &Shared, event: &KeyboardEvent, key: Key, mods: Modifiers) -> bool {
+	let command = menu::find_accelerator(&shared.menu.borrow(), key, mods, shared.keymap).cloned();
+	let Some(command) = command else {
+		return false;
+	};
+	if browser_clipboard_key(&command, key, mods) {
+		// The browser's `copy`/`cut` event delivers the command, with
+		// clipboard access.
+		return true;
+	}
+	event.prevent_default();
+	if let Some(event) = shared.perform(command) {
+		shared.dispatch(event);
+	}
+	true
+}
+
+/// Whether `command` is the Copy or Cut role on the browser's own shortcut
+/// for it (⌘C/⌘X, Ctrl+C/X), which fires the clipboard event.
+fn browser_clipboard_key(command: &Command, key: Key, mods: Modifiers) -> bool {
+	let letter = match command {
+		Command::Role(Role::Copy) => 'c',
+		Command::Role(Role::Cut) => 'x',
+		_ => return false,
+	};
+	matches!(key, Key::Char(ch) if ch.eq_ignore_ascii_case(&letter))
+		&& mods == Modifiers { cmd: true, ..Modifiers::default() }
+}
+
 /// Key-up: [`Event::Key`] with `down: false`.
 fn key_up(shared: &Shared, event: &web_sys::Event) {
 	let event: &KeyboardEvent = event.unchecked_ref();
@@ -247,21 +332,24 @@ fn key_up(shared: &Shared, event: &web_sys::Event) {
 	}
 }
 
-/// The canvas or its text-input element gained focus:
-/// [`Event::WindowFocus`] when the pair had none.
+/// The canvas, its text-input element or an accessibility mirror element
+/// gained focus: [`Event::WindowFocus`] when none of them had it.
 fn focus(shared: &Shared, _event: &web_sys::Event) {
 	if !shared.focused.replace(true) {
 		shared.dispatch(Event::WindowFocus(true));
 	}
 }
 
-/// The canvas or its text-input element lost focus:
-/// [`Event::WindowFocus`] unless focus moves between the two.
+/// The canvas, its text-input element or an accessibility mirror element
+/// lost focus: [`Event::WindowFocus`] unless focus moves among them or into
+/// the context menu.
 fn blur(shared: &Shared, event: &web_sys::Event) {
 	let event: &FocusEvent = event.unchecked_ref();
 	let internal = event.related_target().is_some_and(|next| {
 		let next: Option<&web_sys::Node> = next.dyn_ref();
-		shared.canvas.is_same_node(next) || shared.textarea.is_same_node(next)
+		shared.canvas.is_same_node(next)
+			|| shared.textarea.is_same_node(next)
+			|| next.is_some_and(|next| shared.in_popup(next) || shared.a11y.contains(next))
 	});
 	if !internal && shared.focused.replace(false) {
 		shared.dispatch(Event::WindowFocus(false));
@@ -360,20 +448,17 @@ fn cut(shared: &Shared, event: &web_sys::Event) {
 	clipboard_command(shared, event, EditCommand::Cut);
 }
 
-/// ⌘V / Ctrl+V / the browser's Paste menu: caches the pasted text for
-/// [`Host::clipboard_text`](crate::Host::clipboard_text), then delivers
-/// [`EditCommand::Paste`]. The text-input element never receives it.
+/// ⌘V / Ctrl+V / the browser's Paste menu: caches the pasted flavors for
+/// [`Host::clipboard`](crate::Host::clipboard), then delivers
+/// [`EditCommand::Paste`] (once a pasted image is decoded). The text-input
+/// element never receives it.
 fn paste(shared: &Shared, event: &web_sys::Event) {
 	if !shared.has_focus() {
 		return;
 	}
 	let event: &ClipboardEvent = event.unchecked_ref();
 	event.prevent_default();
-	let text = event
-		.clipboard_data()
-		.and_then(|data| data.get_data("text/plain").ok());
-	shared.clipboard.replace(text);
-	shared.dispatch(Event::Command(EditCommand::Paste));
+	clipboard::paste(shared, event.clipboard_data());
 }
 
 /// The canvas entered or left fullscreen: [`Event::Fullscreen`].

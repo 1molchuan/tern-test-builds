@@ -1,0 +1,296 @@
+//! System state: power and session changes, the accent color and the
+//! displays (observed app-wide, delivered to every window), idle time, the
+//! cursor position, and sleep prevention through `IOKit` power assertions
+//! (one per window, released when it closes).
+
+use std::{
+	cell::{Cell, OnceCell, RefCell},
+	ffi::c_void,
+	mem::ManuallyDrop,
+	ptr,
+};
+
+use objc2::{MainThreadOnly, define_class, msg_send, rc::Retained, runtime::AnyObject, sel};
+use objc2_app_kit::{
+	NSApplicationDidChangeScreenParametersNotification, NSColor, NSColorSpace, NSEvent, NSScreen,
+	NSSystemColorsDidChangeNotification, NSWorkspace, NSWorkspaceDidWakeNotification,
+	NSWorkspaceWillSleepNotification,
+};
+use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
+use objc2_foundation::{
+	MainThreadMarker, NSDistributedNotificationCenter, NSNotification, NSNotificationCenter,
+	NSNotificationSuspensionBehavior, NSObject, NSObjectProtocol, NSProcessInfo, NSRect, NSSize,
+	NSString, ns_string,
+};
+
+use super::{view::StencilView, window};
+use crate::{Display, Event, KeepAwake, Point, PowerEvent};
+
+/// `IOPMAssertionID`.
+type AssertionId = u32;
+
+/// `kIOPMAssertionLevelOn`.
+const ASSERTION_LEVEL_ON: u32 = 255;
+/// `kIOReturnSuccess`.
+const IO_RETURN_SUCCESS: i32 = 0;
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+	/// Creates a power assertion of `kind` (a `CFString` assertion type)
+	/// named `name` (a `CFString` shown by `pmset -g assertions`).
+	fn IOPMAssertionCreateWithName(
+		kind: *const c_void,
+		level: u32,
+		name: *const c_void,
+		id: *mut AssertionId,
+	) -> i32;
+	/// Releases a power assertion.
+	fn IOPMAssertionRelease(id: AssertionId) -> i32;
+}
+
+/// A window's power assertion.
+struct Assertion {
+	/// Address of the view of the window that asked.
+	owner: usize,
+	/// What it keeps awake.
+	keep:  KeepAwake,
+	/// `IOKit`'s id.
+	id:    AssertionId,
+}
+
+thread_local! {
+	/// The notification observer, installed once. Never dropped: it
+	/// observes until the process exits.
+	static OBSERVER: ManuallyDrop<OnceCell<Retained<SystemObserver>>> =
+		const { ManuallyDrop::new(OnceCell::new()) };
+
+	/// Power assertions held for windows.
+	static AWAKE: RefCell<Vec<Assertion>> = const { RefCell::new(Vec::new()) };
+
+	/// The accent color last delivered (or read at startup).
+	static ACCENT: Cell<Option<[f64; 4]>> = const { Cell::new(None) };
+}
+
+define_class!(
+	// SAFETY:
+	// - NSObject has no subclassing requirements.
+	// - `SystemObserver` does not implement `Drop`.
+	#[unsafe(super(NSObject))]
+	#[thread_kind = MainThreadOnly]
+	struct SystemObserver;
+
+	// SAFETY: `NSObjectProtocol` has no safety requirements.
+	unsafe impl NSObjectProtocol for SystemObserver {}
+
+	// SAFETY: every method takes the posted `NSNotification`, as registered
+	// in `install`.
+	impl SystemObserver {
+		#[unsafe(method(stencilWillSleep:))]
+		fn will_sleep(&self, _notification: &NSNotification) {
+			broadcast(&Event::Power(PowerEvent::Suspend));
+		}
+
+		#[unsafe(method(stencilDidWake:))]
+		fn did_wake(&self, _notification: &NSNotification) {
+			broadcast(&Event::Power(PowerEvent::Resume));
+		}
+
+		#[unsafe(method(stencilScreenLocked:))]
+		fn screen_locked(&self, _notification: &NSNotification) {
+			broadcast(&Event::Power(PowerEvent::Lock));
+		}
+
+		#[unsafe(method(stencilScreenUnlocked:))]
+		fn screen_unlocked(&self, _notification: &NSNotification) {
+			broadcast(&Event::Power(PowerEvent::Unlock));
+		}
+
+		#[unsafe(method(stencilSystemColorsChanged:))]
+		fn system_colors_changed(&self, _notification: &NSNotification) {
+			let Some(color) = accent_color() else { return };
+			if ACCENT.replace(Some(color)) != Some(color) {
+				broadcast(&Event::AccentColor(color));
+			}
+		}
+
+		#[unsafe(method(stencilScreensChanged:))]
+		fn screens_changed(&self, _notification: &NSNotification) {
+			broadcast(&Event::DisplaysChanged);
+		}
+	}
+);
+
+impl SystemObserver {
+	/// Creates the observer.
+	fn new(mtm: MainThreadMarker) -> Retained<Self> {
+		let this = Self::alloc(mtm).set_ivars(());
+		// SAFETY: `init` is NSObject's designated initializer.
+		unsafe { msg_send![super(this), init] }
+	}
+}
+
+/// Starts observing sleep and wake (`NSWorkspace`), screen lock and unlock
+/// (the `com.apple.screenIsLocked`/`screenIsUnlocked` distributed
+/// notifications, delivered even while the app is inactive), system color
+/// changes and screen configuration changes. Idempotent.
+pub fn install(mtm: MainThreadMarker) {
+	OBSERVER.with(|cell| {
+		cell.get_or_init(|| {
+			ACCENT.set(accent_color());
+			let observer = SystemObserver::new(mtm);
+			let target: &AnyObject = &observer;
+			let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
+			let local = NSNotificationCenter::defaultCenter();
+			let distributed = NSDistributedNotificationCenter::defaultCenter();
+			// SAFETY: the observer implements each selector taking an
+			// `NSNotification` and is never deallocated (kept in `OBSERVER`);
+			// the names are immutable AppKit constants or static strings.
+			unsafe {
+				workspace.addObserver_selector_name_object(
+					target,
+					sel!(stencilWillSleep:),
+					Some(NSWorkspaceWillSleepNotification),
+					None,
+				);
+				workspace.addObserver_selector_name_object(
+					target,
+					sel!(stencilDidWake:),
+					Some(NSWorkspaceDidWakeNotification),
+					None,
+				);
+				distributed.addObserver_selector_name_object_suspensionBehavior(
+					target,
+					sel!(stencilScreenLocked:),
+					Some(ns_string!("com.apple.screenIsLocked")),
+					None,
+					NSNotificationSuspensionBehavior::DeliverImmediately,
+				);
+				distributed.addObserver_selector_name_object_suspensionBehavior(
+					target,
+					sel!(stencilScreenUnlocked:),
+					Some(ns_string!("com.apple.screenIsUnlocked")),
+					None,
+					NSNotificationSuspensionBehavior::DeliverImmediately,
+				);
+				local.addObserver_selector_name_object(
+					target,
+					sel!(stencilSystemColorsChanged:),
+					Some(NSSystemColorsDidChangeNotification),
+					None,
+				);
+				local.addObserver_selector_name_object(
+					target,
+					sel!(stencilScreensChanged:),
+					Some(NSApplicationDidChangeScreenParametersNotification),
+					None,
+				);
+			}
+			observer
+		});
+	});
+}
+
+/// Delivers `event` to every open window.
+fn broadcast(event: &Event) {
+	for view in window::open_views() {
+		view.dispatch(event.clone());
+	}
+}
+
+/// Seconds since the last keyboard, mouse or trackpad input in the login
+/// session.
+pub fn idle_seconds() -> f64 {
+	// `kCGAnyInputEventType` is `~0`.
+	CGEventSource::seconds_since_last_event_type(
+		CGEventSourceStateID::CombinedSessionState,
+		CGEventType(!0),
+	)
+}
+
+/// `NSColor.controlAccentColor` as sRGB `[r, g, b, a]`.
+pub fn accent_color() -> Option<[f64; 4]> {
+	let color =
+		NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
+	Some([
+		color.redComponent(),
+		color.greenComponent(),
+		color.blueComponent(),
+		color.alphaComponent(),
+	])
+}
+
+/// Every screen in `NSScreen.screens` order; the first holds the menu bar
+/// and is the primary one.
+pub fn displays(mtm: MainThreadMarker) -> Vec<Display> {
+	NSScreen::screens(mtm)
+		.iter()
+		.enumerate()
+		.map(|(index, screen)| Display {
+			frame:     window::rect_from_screen(mtm, screen.frame()),
+			work_area: window::rect_from_screen(mtm, screen.visibleFrame()),
+			scale:     screen.backingScaleFactor(),
+			primary:   index == 0,
+		})
+		.collect()
+}
+
+/// The mouse location in screen points, top-left origin of the primary
+/// screen.
+pub fn cursor_position(mtm: MainThreadMarker) -> Point {
+	let at = window::rect_from_screen(mtm, NSRect::new(NSEvent::mouseLocation(), NSSize::ZERO));
+	Point { x: at.x, y: at.y }
+}
+
+/// Holds (`Some`) or releases (`None`) `owner`'s power assertion, replacing
+/// one of another kind.
+pub fn prevent_sleep(owner: &StencilView, keep: Option<KeepAwake>) {
+	let owner = ptr::from_ref(owner).addr();
+	AWAKE.with(|awake| {
+		let mut awake = awake.borrow_mut();
+		if let Some(index) = awake.iter().position(|held| held.owner == owner) {
+			if Some(awake[index].keep) == keep {
+				return;
+			}
+			release(awake.swap_remove(index).id);
+		}
+		if let Some(keep) = keep
+			&& let Some(id) = create(keep)
+		{
+			awake.push(Assertion { owner, keep, id });
+		}
+	});
+}
+
+/// Releases `owner`'s power assertion (its window is closing).
+pub fn window_closed(owner: &StencilView) {
+	prevent_sleep(owner, None);
+}
+
+/// Creates a `PreventUserIdleSystemSleep` or `PreventUserIdleDisplaySleep`
+/// assertion named after the process; `None` if `IOKit` refused.
+fn create(keep: KeepAwake) -> Option<AssertionId> {
+	let kind = NSString::from_str(match keep {
+		KeepAwake::System => "PreventUserIdleSystemSleep",
+		KeepAwake::Display => "PreventUserIdleDisplaySleep",
+	});
+	let name = NSProcessInfo::processInfo().processName();
+	let mut id = 0;
+	// SAFETY: `NSString` is toll-free bridged to `CFString`; both strings
+	// outlive the call and `id` is a valid out-pointer.
+	let status = unsafe {
+		IOPMAssertionCreateWithName(
+			ptr::from_ref::<NSString>(&kind).cast(),
+			ASSERTION_LEVEL_ON,
+			ptr::from_ref::<NSString>(&name).cast(),
+			&mut id,
+		)
+	};
+	(status == IO_RETURN_SUCCESS).then_some(id)
+}
+
+/// Releases a power assertion.
+fn release(id: AssertionId) {
+	// SAFETY: `id` came from `IOPMAssertionCreateWithName` and is released
+	// once (its entry just left `AWAKE`).
+	unsafe { IOPMAssertionRelease(id) };
+}

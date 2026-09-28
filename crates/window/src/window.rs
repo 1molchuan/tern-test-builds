@@ -1,0 +1,513 @@
+//! [`DocWindow`]: a [`Doc`] in a platform window (the macOS window's
+//! `CAMetalLayer`, the Windows window, or a web page's `<canvas>`), rendered
+//! on the host's frame clock.
+
+use std::rc::Rc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Arc;
+
+use stencil_platform::{
+	App as PlatformApp, Chrome, EditCommand, Event, FrameTime, Host, MouseButton, Size,
+	WindowOptions,
+};
+use stencil_ui::{
+	InputEvent, PointerButton, Ui,
+	gfx::{Gpu, Renderer, Surface},
+};
+use web_time::Instant;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::live::Live;
+use crate::{
+	Doc, HostSync, SystemEvent, clear_color,
+	convert::{self, host_drop_op},
+	menus::swallowed_release,
+	modifiers, perf, translate,
+};
+
+/// A platform window showing a [`Doc`].
+///
+/// It owns the GPU surface, input, host sync, `-webkit-app-region` dragging,
+/// frame timing (`STENCIL_PERF`), the `freeze-anims` timeline and, with a
+/// control endpoint, the live control channel ([`crate::control`]).
+///
+/// While an assistive technology reads the window, every frame that changed
+/// the document sends the host its AccessKit tree (complete on activation;
+/// the root `Window` node is named by the window title), and the actions it
+/// requests go to the document ([`Ui::accessibility_action`]).
+///
+/// System drags over the window go to the document as its drag events, and
+/// its answer
+/// ([`InputState::drop_operation`](stencil_ui::input::InputState::drop_operation))
+/// goes back to the host; the document's drags out
+/// ([`Document::start_drag`](stencil_ui::Document::start_drag)) start on
+/// the host after the event that requested them, and their end reaches the
+/// source element as `DragEnd`.
+///
+/// The document's [`System`](crate::System) requests go to the host after
+/// every event, wake and frame; the system events the host delivers
+/// (dialog answers under the runtime's dialog ids, notification clicks,
+/// files and URLs to open, …) and the failures of its calls reach
+/// [`Doc::system_event`].
+pub struct DocWindow<D: Doc> {
+	/// GPU device, shared by every window of the process.
+	pub(crate) gpu:         Rc<Gpu>,
+	/// This window's renderer.
+	pub(crate) renderer:    Renderer,
+	/// Swapchain on the window (from [`PlatformApp::attached`] on).
+	surface:                Option<Surface>,
+	/// The app.
+	pub(crate) doc:         D,
+	/// Name for the control protocol's `target` (`main` for the first).
+	pub(crate) name:        &'static str,
+	/// The window title: the accessibility tree's root name.
+	pub(crate) title:       String,
+	/// An assistive technology just started reading the window: the next
+	/// accessibility update is a complete tree.
+	a11y_full:              bool,
+	/// The window shows the desktop (vibrancy) through transparent pixels.
+	pub(crate) transparent: bool,
+	/// The traffic lights sit in the app's topbar (`--tl-inset` is synced).
+	integrated:             bool,
+	/// Host clock (s) at attach; app time is ms since then.
+	start:                  f64,
+	/// App time (ms) of the last frame, kept monotonic.
+	pub(crate) now:         f64,
+	/// `freeze-anims`: app time (ms) the document timeline stopped at.
+	pub(crate) frozen:      Option<f64>,
+	/// How far the document timeline trails app time (ms) after freezes.
+	pub(crate) lag:         f64,
+	/// Host state last pushed.
+	synced:                 HostSync,
+	/// Traffic-light inset (pt) last written to `--tl-inset`.
+	inset:                  Option<f64>,
+	/// Frame timing.
+	pub(crate) perf:        perf::Perf,
+	/// Input handling time (ms) since the last frame.
+	input_ms:               f64,
+	/// Thread CPU time (ms) of that input handling.
+	input_cpu:              f64,
+	/// An event is being injected by the control channel.
+	injecting:              bool,
+	/// The last pointer event was injected: its cursor shape is not pushed
+	/// to the OS (the real pointer may be anywhere).
+	synthetic_pointer:      bool,
+	/// The control channel's per-window state.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) live:        Live<D>,
+}
+
+thread_local! {
+	/// The GPU device of this process's windows (the first window's), held
+	/// by them: dropping a device in a thread-local destructor at exit would
+	/// touch other, already destroyed thread-locals.
+	static GPU: std::cell::RefCell<std::rc::Weak<Gpu>> = const { std::cell::RefCell::new(std::rc::Weak::new()) };
+}
+
+/// Opens another window showing `doc`, named `name` for the control
+/// protocol's `target`, on the GPU device of the process's windows; call
+/// from a [`Doc`] hook that has the [`Host`] (macOS).
+#[cfg(target_os = "macos")]
+pub fn open<D: Doc>(
+	host: &mut Host,
+	doc: D,
+	options: &WindowOptions,
+	name: &'static str,
+) -> stencil_platform::Window {
+	let gpu = GPU
+		.with_borrow(std::rc::Weak::upgrade)
+		.expect("a window exists");
+	host.open_window(options.clone(), DocWindow::new(gpu, doc, options).named(name))
+}
+
+impl<D: Doc> DocWindow<D> {
+	/// Wraps `doc` for a window opened with `options` (a `material` makes the
+	/// swapchain transparent).
+	pub fn new(gpu: Rc<Gpu>, doc: D, options: &WindowOptions) -> Self {
+		GPU.with_borrow_mut(|shared| {
+			if shared.strong_count() == 0 {
+				*shared = Rc::downgrade(&gpu);
+			}
+		});
+		let mut renderer = Renderer::new(&gpu);
+		let perf = perf::Perf::from_env();
+		if perf.printing() && !renderer.set_gpu_timing(&gpu, true) {
+			eprintln!("stencil-window: GPU timestamps unavailable; reporting CPU only");
+		}
+		Self {
+			gpu,
+			renderer,
+			surface: None,
+			doc,
+			name: crate::MAIN,
+			title: options.title.clone(),
+			a11y_full: false,
+			transparent: options.material.is_some(),
+			integrated: options.chrome == Chrome::Integrated,
+			start: 0.0,
+			now: 0.0,
+			frozen: None,
+			lag: 0.0,
+			synced: HostSync::default(),
+			inset: None,
+			perf,
+			input_ms: 0.0,
+			input_cpu: 0.0,
+			injecting: false,
+			synthetic_pointer: false,
+			#[cfg(not(target_arch = "wasm32"))]
+			live: Live::default(),
+		}
+	}
+
+	/// Names the window for the control protocol's `target` command (a
+	/// second window such as Reel's `popup`).
+	#[must_use]
+	pub const fn named(mut self, name: &'static str) -> Self {
+		self.name = name;
+		self
+	}
+
+	/// Document timeline time (ms): app time minus frozen spans.
+	pub(crate) fn doc_now(&self) -> f64 {
+		self.frozen.unwrap_or(self.now) - self.lag
+	}
+
+	/// Brings the app clock to the host's current time before handlers run,
+	/// so animations and timers they start begin now rather than at the
+	/// (possibly long past) last frame, like the DOM's `document.timeline`.
+	fn catch_up(&mut self, host: &Host) {
+		self.now = ((host.now() - self.start) * 1000.0).max(self.now);
+		let now = self.doc_now();
+		self.doc.ui().now = now;
+	}
+
+	/// Publishes the traffic-light inset as `--tl-inset` on `:root` (0 in
+	/// full screen) for topbars that pad their leading edge by it.
+	fn sync_inset(&mut self, host: &Host) {
+		if !self.integrated {
+			return;
+		}
+		let inset = host.traffic_lights_inset();
+		if self.inset != Some(inset) {
+			self.inset = Some(inset);
+			let ui = self.doc.ui();
+			let root = ui.root();
+			ui.set_style_prop(root, "--tl-inset", &format!("{inset}px"));
+		}
+	}
+
+	/// Feeds one input event to the document.
+	fn dispatch(&mut self, event: InputEvent) -> bool {
+		Ui::handle_input(&mut self.doc, D::ui, event)
+	}
+
+	/// Pushes document state (the cursor unless the pointer is injected), the
+	/// app's queued effects and its menu changes to the host. A drag out
+	/// requested by an injected event stays with the control channel (the
+	/// host can only drag from a real press), which ends it with `drag-end`.
+	fn sync(&mut self, host: &mut Host) {
+		let cursor = !self.synthetic_pointer;
+		let input = &mut self.doc.ui().input;
+		if self.injecting {
+			input.start_drag_request();
+		}
+		self.synced.push(host, input, cursor);
+		self.doc.sync(host);
+		if let Some(menus) = self.doc.menus() {
+			menus.push(host);
+		}
+		self.push_system(host);
+	}
+
+	/// Pushes the document's [`System`](crate::System) requests, keeps the
+	/// accessibility root's name on its title, and reports failed calls to
+	/// the document (pushing what it requests in answer).
+	fn push_system(&mut self, host: &mut Host) {
+		loop {
+			let Some(system) = self.doc.system() else {
+				return;
+			};
+			system.push(host);
+			if let Some(title) = system.title()
+				&& self.title != title
+			{
+				title.clone_into(&mut self.title);
+			}
+			let failures = system.take_failures();
+			if failures.is_empty() {
+				return;
+			}
+			for failure in &failures {
+				self.doc.system_event(failure);
+			}
+		}
+	}
+
+	/// A system event from the host: to [`Doc::system_event`] through the
+	/// document's [`System`](crate::System) (dialog answers under their
+	/// runtime ids). Answers to dialogs it did not open go to
+	/// [`Doc::host_event`] as the platform sent them.
+	fn system_event(&mut self, host: &mut Host, event: SystemEvent) -> bool {
+		let event = match self.doc.system() {
+			Some(system) => system.received(host, event),
+			None if matches!(event, SystemEvent::Dialog { .. }) => Err(event),
+			None => Ok(event),
+		};
+		match event {
+			Ok(event) => {
+				self.doc.system_event(&event);
+				true
+			},
+			Err(SystemEvent::Dialog { id, result }) => {
+				self.doc.host_event(host, &Event::Dialog { id, result })
+			},
+			Err(_) => false,
+		}
+	}
+
+	/// The context menu closed: forgets it, releases the pointer button the
+	/// menu's tracking loop swallowed, then tells the document.
+	fn menu_closed(&mut self) {
+		if let Some(menus) = self.doc.menus() {
+			menus.forget_popup();
+		}
+		if let Some(release) = swallowed_release(self.doc.ui()) {
+			self.dispatch(release);
+		}
+		self.doc.menu_closed();
+	}
+
+	/// The drag out of the window ended with `op`: releases the pointer
+	/// button the drag loop swallowed, then tells the source element. The
+	/// macOS and Windows hosts deliver that release themselves right before
+	/// `DragEnded`, so this is a backstop for hosts that do not (it finds no
+	/// button down otherwise).
+	fn drag_ended(&mut self, op: Option<stencil_platform::DropOp>) -> bool {
+		if let Some(release) = swallowed_release(self.doc.ui()) {
+			self.dispatch(release);
+		}
+		translate(Event::DragEnded(op)).is_some_and(|end| self.dispatch(end))
+	}
+
+	/// Delivers an event through [`PlatformApp::event`] as injected by the
+	/// control channel.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn inject(&mut self, host: &mut Host, event: Event) -> bool {
+		self.injecting = true;
+		let handled = PlatformApp::event(self, host, event);
+		self.injecting = false;
+		handled
+	}
+
+	/// [`PlatformApp::event`] for events the document may handle: presses
+	/// on `app-region: drag` areas move the window (a double click zooms it
+	/// like a titlebar).
+	fn input(&mut self, host: &mut Host, event: Event) -> bool {
+		if let Event::PointerDown { pos, button: MouseButton::Left, mods, clicks } = event {
+			let (x, y) = (pos.x as f32, pos.y as f32);
+			if self.doc.ui().drag_region_at(x, y) {
+				if clicks == 2 {
+					host.titlebar_double_click();
+				} else {
+					host.begin_window_drag();
+				}
+				// The native drag loop swallows the mouse-up.
+				let mods = modifiers(mods);
+				self.dispatch(InputEvent::PointerUp { x, y, button: PointerButton::Primary, mods });
+				return true;
+			}
+		}
+		translate(event).is_some_and(|input| self.dispatch(input))
+	}
+
+	/// Dispatches one platform event (see [`PlatformApp::event`]).
+	fn handle(&mut self, host: &mut Host, event: Event) -> bool {
+		if matches!(
+			event,
+			Event::PointerMove { .. }
+				| Event::PointerDown { .. }
+				| Event::PointerUp { .. }
+				| Event::Scroll { .. }
+				| Event::Magnify { .. }
+		) {
+			self.synthetic_pointer = self.injecting;
+		}
+		self.catch_up(host);
+		let event = match convert::system_event(event) {
+			Ok(system) => return self.system_event(host, system),
+			Err(event) => event,
+		};
+		match event {
+			Event::ReduceMotion(on) => {
+				self.doc.ui().set_reduced_motion(on);
+				false
+			},
+			Event::Appearance { dark } => {
+				self.doc.appearance(dark);
+				true
+			},
+			Event::Fullscreen(_) => {
+				self.sync_inset(host);
+				self.doc.host_event(host, &event)
+			},
+			Event::Menu(id) => {
+				self.doc.menu_action(&id);
+				true
+			},
+			Event::MenuClosed => {
+				self.menu_closed();
+				true
+			},
+			Event::TrayClick => {
+				self.doc.tray_clicked();
+				true
+			},
+			// The event path requests the frame that sends the tree.
+			Event::AccessibilityActive(active) => {
+				self.a11y_full = active;
+				true
+			},
+			Event::AccessibilityAction(request) => {
+				Ui::accessibility_action(&mut self.doc, D::ui, &request)
+			},
+			ref other if self.doc.host_event(host, other) => true,
+			Event::Command(EditCommand::Paste) => host
+				.clipboard_text()
+				.is_some_and(|text| self.dispatch(InputEvent::Paste(text))),
+			Event::DragEnter { .. } | Event::DragOver { .. } => {
+				let handled = self.input(host, event);
+				let op = self.doc.ui().input.drop_operation();
+				host.set_drop_operation(op.map(host_drop_op));
+				handled
+			},
+			Event::DragEnded(op) => self.drag_ended(op),
+			other => self.input(host, other),
+		}
+	}
+}
+
+impl<D: Doc> PlatformApp for DocWindow<D> {
+	fn attached(&mut self, host: &mut Host) {
+		#[cfg(target_os = "macos")]
+		// SAFETY: the host's CAMetalLayer lives until its window closes, which
+		// ends this app and drops the surface first.
+		let surface = unsafe { Surface::from_metal_layer(&self.gpu, host.metal_layer()) };
+		#[cfg(windows)]
+		// SAFETY: the host's window outlives this app, which owns the surface.
+		let surface = unsafe { Surface::from_hwnd(&self.gpu, host.hwnd()) };
+		#[cfg(target_arch = "wasm32")]
+		let surface = Surface::from_canvas(&self.gpu, host.canvas());
+		match surface {
+			Ok(mut surface) => {
+				if self.transparent && !surface.set_opaque(&self.gpu, false) {
+					eprintln!("stencil-window: no transparent swapchain; the window stays opaque");
+				}
+				self.surface = Some(surface);
+			},
+			Err(err) => panic!("stencil-window: cannot create the window surface: {err}"),
+		}
+		self.start = host.now();
+		self.doc.ui().set_reduced_motion(host.reduce_motion());
+		self.sync_inset(host);
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			let proxy = host.proxy();
+			let wake: crate::Wake = Arc::new(move || proxy.wake());
+			self.doc.waker(wake);
+			crate::live::register(self.name, host.proxy());
+		}
+		self.doc.appearance(host.dark_appearance());
+		if let Some(system) = self.doc.system() {
+			system.attach(host);
+		}
+		self.doc.attached(host);
+		#[cfg(not(target_arch = "wasm32"))]
+		self.pump(host);
+		host.request_frame();
+	}
+
+	fn resized(&mut self, host: &mut Host, size: Size, scale: f64) {
+		self
+			.doc
+			.ui()
+			.set_viewport(size.width as f32, size.height as f32, scale as f32);
+		if let Some(surface) = &mut self.surface {
+			let px = |v: f64| (v * scale).round() as u32;
+			surface.configure(&self.gpu, px(size.width), px(size.height));
+			#[cfg(target_os = "macos")]
+			surface.set_present_with_transaction(host.live_resizing());
+		}
+		self.sync_inset(host);
+	}
+
+	fn frame(&mut self, host: &mut Host, time: FrameTime) {
+		let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
+		let cpu = perf::thread_cpu_ms() - std::mem::take(&mut self.input_cpu);
+		let mut sample =
+			perf::Sample { input: std::mem::take(&mut self.input_ms), ..perf::Sample::default() };
+		let start = Instant::now();
+		self.now = ((time.target - self.start) * 1000.0).max(self.now);
+		let ticking = self.doc.tick(self.now);
+		sample.tick = ms(start);
+		let start = Instant::now();
+		let now = self.doc_now();
+		let more = self.doc.update(now) || ticking;
+		sample.update = ms(start);
+		let flushed = std::mem::take(&mut self.doc.ui().flush_times);
+		(sample.style, sample.layout) = (flushed.style_ms, flushed.layout_ms);
+		let clear = clear_color(self.doc.background(), self.transparent);
+		if let Some(surface) = &mut self.surface {
+			let ui = self.doc.ui();
+			let scale = ui.scale;
+			let start = Instant::now();
+			let (scene, mut glyphs) = ui.frame(&self.gpu, &mut self.renderer);
+			sample.paint = ms(start);
+			if let Err(err) =
+				self
+					.renderer
+					.render(&self.gpu, surface, scene, &mut glyphs, scale, clear)
+			{
+				eprintln!("stencil-window: frame skipped: {err}");
+			}
+			sample.gfx = self.renderer.frame_timings();
+		}
+		sample.thread = perf::thread_cpu_ms() - cpu;
+		self.sync(host);
+		if host.accessibility_active() {
+			let full = std::mem::take(&mut self.a11y_full);
+			let title = Some(self.title.as_str());
+			if let Some(update) = self.doc.ui().accessibility_update(title, full) {
+				host.update_accessibility(update);
+			}
+		}
+		let gpu = self.renderer.take_gpu_times();
+		self.perf.record(sample, &gpu, Some(time.now), more);
+		if more {
+			host.request_frame();
+		} else if let Some(due) = self.doc.ui().next_timer_due() {
+			host.request_frame_after(((due - self.doc_now()) / 1000.0).max(0.0));
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		self.pump(host);
+	}
+
+	fn event(&mut self, host: &mut Host, event: Event) -> bool {
+		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
+		let handled = self.handle(host, event);
+		self.input_ms += start.elapsed().as_secs_f64() * 1000.0;
+		self.input_cpu += perf::thread_cpu_ms() - cpu;
+		self.sync(host);
+		host.request_frame();
+		handled
+	}
+
+	fn wake(&mut self, host: &mut Host) {
+		self.catch_up(host);
+		self.doc.refresh();
+		#[cfg(not(target_arch = "wasm32"))]
+		self.pump(host);
+		self.sync(host);
+		host.request_frame();
+	}
+}

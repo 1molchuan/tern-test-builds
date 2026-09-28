@@ -1,0 +1,837 @@
+//! The live control channel: the control protocol ([`crate::control`])
+//! driving real windows (`<app> --control EP`).
+//!
+//! One process-wide hub (on the UI thread) queues requests from the
+//! endpoint's client threads and routes each to a window: scenario input
+//! and inspection commands to the `target` window (`main` until `target
+//! <name>` switches), world commands and `state` to the main window. A
+//! window runs its requests in [`DocWindow::pump`]; commands that take time
+//! (`wait`, typing delays, settles) reply when it has passed, without
+//! blocking the UI thread, and later requests queue behind them.
+//!
+//! Input commands synthesize the platform events AppKit would deliver and
+//! feed them through the window's `App::event`, the path real `NSEvent`s take,
+//! with the same coordinates (view points = CSS px); the OS cursor and
+//! keyboard are never touched, and an injected pointer's cursor shape is not
+//! pushed to the OS. `size W H` resizes the window's content (then settles
+//! 300 ms like the harness), `shot <name>` renders the window's current
+//! frame at its pixel size to `<out>/<name>.png` plus its layout dump.
+//! `menu <id>` delivers the `Event::Menu` choosing the item would (closing
+//! the open context menu first when the item is in it; the platform's
+//! `MenuClosed` follows), `menu-close` closes the context menu. `a11y ACTION
+//! SELECTOR` delivers the `Event::AccessibilityAction` a screen reader's
+//! request would; `a11y` alone snapshots the window's accessibility tree
+//! without touching the updates it sends the platform. `drop` delivers the
+//! `DragEnter`, `DragOver` and (when accepted) `Drop` a system drag from
+//! another app would, or `DragLeave` when the document rejects it. A drag
+//! out requested by injected input is not handed to the system (it can only
+//! drag from a real press); `drag-end` delivers its `DragEnded`.
+//! `notification-click`, `global-shortcut`, `open-files`, `open-url`,
+//! `second-instance` and `power` deliver the platform's system event (the
+//! first two only for a posted notification and a registered shortcut);
+//! `dialog` fails, since a window's dialogs are native and answered on
+//! screen. `system` shows the document's [`System`](crate::System) state.
+
+use std::{
+	cell::RefCell,
+	collections::VecDeque,
+	path::PathBuf,
+	rc::Rc,
+	sync::{Arc, OnceLock, mpsc},
+};
+
+use serde_json::{Value, json};
+use stencil_platform::{
+	self as platform, EditCommand, Event, Host, MouseButton, Point, Proxy, Size,
+};
+use stencil_ui::gfx::Gpu;
+
+use crate::{
+	App, DocWindow, MAIN, Settle,
+	control::{self, Control, Listener, PerfCmd, Request},
+	dump,
+	menus::no_menus_json,
+	pane::capture,
+	scenario::{self, ClickTarget, Command, Op, World as _},
+	session::{MOVE_STEPS, RESIZE_MS, TYPE_DELAY_MS, write_shot},
+	synth,
+	system::no_system_json,
+};
+
+/// Delay between the `quit` reply and quitting, so it reaches the client
+/// (s).
+const QUIT_S: f64 = 0.1;
+/// How often a pending wait is re-checked (s).
+const POLL_S: f64 = 0.05;
+
+/// The process's control hub.
+struct Hub {
+	/// App name (layout dump `page`).
+	page:    &'static str,
+	/// Requests from client threads.
+	rx:      mpsc::Receiver<Request>,
+	/// Requests not yet run, in arrival order.
+	queue:   VecDeque<Request>,
+	/// Registered windows.
+	windows: Vec<(&'static str, Proxy)>,
+	/// Where client threads' wakes go (the main window).
+	main:    Arc<OnceLock<Proxy>>,
+	/// The window scenario input goes to.
+	target:  String,
+	/// The window whose request is waiting on time; later ones queue.
+	held:    Option<&'static str>,
+	/// Where `shot` writes.
+	out:     PathBuf,
+}
+
+thread_local! {
+	/// The control hub, when the app runs with `--control`.
+	static HUB: RefCell<Option<Hub>> = const { RefCell::new(None) };
+}
+
+/// Serves `listener` to the windows of this process (call before the
+/// platform runs), writing shots to `out`.
+pub fn install(listener: Listener, page: &'static str, out: PathBuf) {
+	let main: Arc<OnceLock<Proxy>> = Arc::new(OnceLock::new());
+	let wake = Arc::clone(&main);
+	let rx = listener.spawn(move || {
+		if let Some(proxy) = wake.get() {
+			proxy.wake();
+		}
+	});
+	let hub = Hub {
+		page,
+		rx,
+		queue: VecDeque::new(),
+		windows: Vec::new(),
+		main,
+		target: MAIN.to_owned(),
+		held: None,
+		out,
+	};
+	HUB.with_borrow_mut(|h| *h = Some(hub));
+}
+
+/// Registers the window `name` (at attach).
+pub fn register(name: &'static str, proxy: Proxy) {
+	HUB.with_borrow_mut(|hub| {
+		let Some(hub) = hub else {
+			return;
+		};
+		if name == MAIN {
+			let _ = hub.main.set(proxy.clone());
+		}
+		hub.windows.retain(|(n, _)| *n != name);
+		hub.windows.push((name, proxy));
+	});
+}
+
+/// Which window runs `line`: `None` for the hub itself (`target`).
+fn route(line: &str, target: &str) -> Option<String> {
+	match Control::parse(line) {
+		Some(Ok(Control::State | Control::Quit)) => return Some(MAIN.to_owned()),
+		Some(_) => return Some(target.to_owned()),
+		None => {},
+	}
+	match scenario::parse_op(line) {
+		Ok(Some(Op::Target(_))) => None,
+		Ok(Some(_)) | Err(_) => Some(target.to_owned()),
+		Ok(None) => Some(MAIN.to_owned()),
+	}
+}
+
+/// The next request for window `me`, if it is at the front of the queue and
+/// no other window holds it; wakes the window it is for otherwise. Runs
+/// `target` commands itself.
+fn next(me: &'static str) -> Option<Request> {
+	HUB.with_borrow_mut(|hub| {
+		let hub = hub.as_mut()?;
+		loop {
+			hub.queue.extend(hub.rx.try_iter());
+			if hub.held.is_some_and(|h| h != me) {
+				return None;
+			}
+			let front = hub.queue.front()?;
+			let Some(window) = route(&front.line, &hub.target) else {
+				let request = hub.queue.pop_front()?;
+				let result = match scenario::parse_op(&request.line) {
+					Ok(Some(Op::Target(name))) if hub.windows.iter().any(|(n, _)| *n == name) => {
+						hub.target = name;
+						Ok(None)
+					},
+					Ok(Some(Op::Target(name))) => {
+						Err(format!("no window `{name}` (have {})", names(hub)))
+					},
+					_ => Ok(None),
+				};
+				let _ = request.reply.send(control::reply(result));
+				continue;
+			};
+			if window == me {
+				return hub.queue.pop_front();
+			}
+			if let Some((_, proxy)) = hub.windows.iter().find(|(n, _)| *n == window) {
+				proxy.wake();
+				return None;
+			}
+			let request = hub.queue.pop_front()?;
+			let error = format!("no window `{window}` (have {})", names(hub));
+			let _ = request.reply.send(control::reply(Err(error)));
+		}
+	})
+}
+
+/// The registered windows' names, comma-separated.
+fn names(hub: &Hub) -> String {
+	hub.windows
+		.iter()
+		.map(|(n, _)| *n)
+		.collect::<Vec<_>>()
+		.join(", ")
+}
+
+/// Holds the queue for window `me` (`Some`) or releases it (`None`).
+fn hold(me: Option<&'static str>) {
+	HUB.with_borrow_mut(|hub| {
+		if let Some(hub) = hub {
+			hub.held = me;
+		}
+	});
+}
+
+/// Where `shot` writes, and the app name for its layout dump.
+fn shot_target() -> Option<(PathBuf, &'static str)> {
+	HUB.with_borrow(|hub| hub.as_ref().map(|h| (h.out.clone(), h.page)))
+}
+
+/// A world command run on window `D`'s document: `None` when the line is
+/// not one.
+type WorldFn<D> = fn(&mut D, &str) -> Option<Result<Settle<D>, String>>;
+
+/// What a request is waiting for before its reply goes out.
+enum Wait<D> {
+	/// Host time (s).
+	Until(f64),
+	/// A condition on the document, then `then` ms.
+	Done(fn(&D) -> bool, f64),
+	/// A condition on the document, then the request runs again.
+	Retry(fn(&D) -> bool, String),
+}
+
+/// A request whose reply waits.
+struct Busy<D> {
+	/// The client's reply channel.
+	reply:    mpsc::Sender<String>,
+	/// The reply.
+	result:   Result<Option<Value>, String>,
+	/// What it waits for.
+	wait:     Wait<D>,
+	/// Host time (s) after which a condition wait fails.
+	deadline: f64,
+}
+
+/// A window's control-channel state.
+pub struct Live<D> {
+	/// Runs world commands (the app's main window only).
+	world:   Option<WorldFn<D>>,
+	/// The app's `state` (the main window only).
+	state:   Option<fn(&mut D) -> Value>,
+	/// The request waiting on time or a condition.
+	busy:    Option<Busy<D>>,
+	/// Injected pointer position (view points).
+	pointer: [f32; 2],
+	/// The injected primary button is down.
+	pressed: bool,
+	/// Host time (s) to quit at after a `quit` reply.
+	quit_at: Option<f64>,
+	/// The longest a request waits for a condition (s; [`App::TIMEOUT`]).
+	timeout: f64,
+}
+
+impl<D> Default for Live<D> {
+	fn default() -> Self {
+		Self {
+			world:   None,
+			state:   None,
+			busy:    None,
+			pointer: [0.0; 2],
+			pressed: false,
+			quit_at: None,
+			timeout: 20.0,
+		}
+	}
+}
+
+/// Parses and runs `line` as a world command of `A`.
+fn run_world<A: App>(app: &mut A, line: &str) -> Option<Result<Settle<A>, String>> {
+	match scenario::parse_line::<A::World>(line) {
+		Ok(Some(Command::World(world))) => Some(world.run(app).map_err(|e| e.to_string())),
+		Ok(_) => None,
+		Err(message) => Some(Err(message)),
+	}
+}
+
+impl<A: App> DocWindow<A> {
+	/// The app's main window ([`App::window`]), with its world commands and
+	/// `state` on the control channel.
+	pub fn app(gpu: Rc<Gpu>, app: A) -> Self {
+		let mut window = Self::new(gpu, app, &A::window());
+		window.live.world = Some(run_world::<A>);
+		window.live.state = Some(A::state);
+		window.live.timeout = A::TIMEOUT.as_secs_f64();
+		window
+	}
+}
+
+/// A view point from CSS px.
+fn point([x, y]: [f32; 2]) -> Point {
+	Point { x: f64::from(x), y: f64::from(y) }
+}
+
+/// A command's outcome: its result and what the reply waits for.
+type Done<D> = (Result<Option<Value>, String>, Option<Wait<D>>);
+
+impl<D: crate::Doc> DocWindow<D> {
+	/// Runs this window's queued control requests until one has to wait (it
+	/// then schedules a frame to check again) or none are left.
+	pub(crate) fn pump(&mut self, host: &mut Host) {
+		if let Some(at) = self.live.quit_at {
+			if host.now() >= at {
+				host.quit();
+			} else {
+				host.request_frame_after(at - host.now());
+			}
+			return;
+		}
+		loop {
+			if let Some(busy) = self.live.busy.take() {
+				match self.settle(host, busy) {
+					Some(busy) => {
+						self.live.busy = Some(busy);
+						return;
+					},
+					None => hold(None),
+				}
+			}
+			let Some(request) = next(self.name) else {
+				return;
+			};
+			let (result, wait) = self.run(host, &request.line);
+			self.reply(host, request.reply, result, wait);
+		}
+	}
+
+	/// Sends a reply now, or parks it until `wait` is over.
+	fn reply(
+		&mut self,
+		host: &Host,
+		reply: mpsc::Sender<String>,
+		result: Result<Option<Value>, String>,
+		wait: Option<Wait<D>>,
+	) {
+		match wait {
+			None => {
+				let _ = reply.send(control::reply(result));
+			},
+			Some(wait) => {
+				hold(Some(self.name));
+				let deadline = host.now() + self.live.timeout;
+				self.live.busy = Some(Busy { reply, result, wait, deadline });
+			},
+		}
+	}
+
+	/// Advances a waiting request: `None` once its reply went out.
+	fn settle(&mut self, host: &mut Host, mut busy: Busy<D>) -> Option<Busy<D>> {
+		let now = host.now();
+		loop {
+			match busy.wait {
+				Wait::Until(at) if now >= at => {
+					let _ = busy.reply.send(control::reply(busy.result));
+					return None;
+				},
+				Wait::Until(at) => {
+					host.request_frame_after(at - now);
+					return Some(busy);
+				},
+				Wait::Done(done, then) if done(&self.doc) => {
+					busy.wait = Wait::Until(now + then / 1000.0);
+				},
+				Wait::Retry(ready, ref line) if ready(&self.doc) => {
+					let line = line.clone();
+					let (result, wait) = self.run(host, &line);
+					match wait {
+						None => {
+							let _ = busy.reply.send(control::reply(result));
+							return None;
+						},
+						Some(wait) => (busy.result, busy.wait) = (result, wait),
+					}
+				},
+				_ if now > busy.deadline => {
+					let error = format!("timed out after {}s", self.live.timeout);
+					let _ = busy.reply.send(control::reply(Err(error)));
+					return None;
+				},
+				_ => {
+					host.request_frame_after(POLL_S);
+					return Some(busy);
+				},
+			}
+		}
+	}
+
+	/// Runs one request line.
+	fn run(&mut self, host: &mut Host, line: &str) -> Done<D> {
+		if let Some(control) = Control::parse(line) {
+			return match control {
+				Ok(control) => self.control(host, control),
+				Err(message) => (Err(message), None),
+			};
+		}
+		match scenario::parse_op(line) {
+			Ok(Some(op)) => return self.op(host, &op),
+			Err(message) => return (Err(message), None),
+			Ok(None) => {},
+		}
+		let Some(world) = self.live.world else {
+			return (Err(format!("{line:?}: not a command this window runs")), None);
+		};
+		match world(&mut self.doc, line) {
+			None => (
+				Err(format!("unknown command {:?}", line.split_whitespace().next().unwrap_or(""))),
+				None,
+			),
+			Some(Err(message)) => (Err(message), None),
+			Some(Ok(settle)) => {
+				host.request_frame();
+				let now = host.now();
+				let wait = match settle {
+					Settle::After(ms) if ms <= 0.0 => None,
+					Settle::After(ms) => Some(Wait::Until(now + ms / 1000.0)),
+					Settle::Until { done, then } => Some(Wait::Done(done, then)),
+					Settle::Retry(ready) => Some(Wait::Retry(ready, line.to_owned())),
+				};
+				(Ok(None), wait)
+			},
+		}
+	}
+
+	/// Replies after `ms` of real time.
+	fn after(host: &Host, ms: f64) -> Option<Wait<D>> {
+		(ms > 0.0).then(|| Wait::Until(host.now() + ms / 1000.0))
+	}
+
+	/// Runs an inspection or driver command.
+	fn control(&mut self, host: &mut Host, control: Control) -> Done<D> {
+		let now = |result| (result, None);
+		match control {
+			Control::Dump(selector) => {
+				let page = shot_target().map_or("app", |(_, page)| page);
+				now(dump::dump_json(self.doc.ui(), page, "live", selector.as_deref()).map(Some))
+			},
+			Control::Tree(selector) => {
+				now(dump::tree_json(self.doc.ui(), selector.as_deref()).map(Some))
+			},
+			Control::Pick(x, y) => now(Ok(Some(dump::pick_json(self.doc.ui(), x, y)))),
+			Control::State => now(Ok(Some(
+				self
+					.live
+					.state
+					.map_or(Value::Null, |state| state(&mut self.doc)),
+			))),
+			Control::Stats => now(Ok(Some(self.stats()))),
+			Control::Layers => now(Ok(Some(control::layers_json(self.doc.ui())))),
+			Control::A11y => {
+				let title = Some(self.title.as_str());
+				now(Ok(Some(control::a11y_json(self.doc.ui(), title))))
+			},
+			Control::Menus => now(Ok(Some(
+				self
+					.doc
+					.menus()
+					.map_or_else(no_menus_json, |menus| menus.json()),
+			))),
+			Control::System => now(Ok(Some(
+				self
+					.doc
+					.system()
+					.map_or_else(no_system_json, |system| system.json()),
+			))),
+			Control::Perf(PerfCmd::Summary) => now(Ok(Some(self.perf.summary()))),
+			Control::Perf(cmd) => {
+				self.perf.reset();
+				let on = cmd != PerfCmd::Off;
+				let gpu = self.renderer.set_gpu_timing(&self.gpu, on);
+				now(Ok(Some(json!({ "gpuTiming": gpu }))))
+			},
+			Control::Resize(w, h) => {
+				host.set_content_size(Size { width: f64::from(w), height: f64::from(h) });
+				now(Ok(None))
+			},
+			Control::Thaw => {
+				if let Some(at) = self.frozen.take() {
+					self.lag += self.now - at;
+				}
+				host.request_frame();
+				now(Ok(None))
+			},
+			Control::Quit => {
+				self.live.quit_at = Some(host.now() + QUIT_S);
+				host.request_frame_after(QUIT_S);
+				now(Ok(None))
+			},
+		}
+	}
+
+	/// Runs one harness command against the window.
+	fn op(&mut self, host: &mut Host, op: &Op) -> Done<D> {
+		let done = |result: Result<Option<Value>, String>| (result, None);
+		match op {
+			Op::Size { w, h, .. } => {
+				host.set_content_size(Size { width: f64::from(*w), height: f64::from(*h) });
+				(Ok(None), Self::after(host, RESIZE_MS))
+			},
+			Op::Wait(ms) => (Ok(None), Self::after(host, *ms)),
+			Op::Move { x, y } => {
+				self.move_to(host, [*x, *y], MOVE_STEPS, platform::Modifiers::default());
+				done(Ok(None))
+			},
+			Op::Down(at) | Op::Up(at) => {
+				if let Some(at) = at {
+					self.move_to(host, *at, 1, platform::Modifiers::default());
+				}
+				let down = matches!(op, Op::Down(_));
+				self.button(host, down, 1, MouseButton::Left, platform::Modifiers::default());
+				done(Ok(None))
+			},
+			Op::Click { target, clicks, opts } => {
+				let at = match target {
+					ClickTarget::At(at) => *at,
+					ClickTarget::Selector(selector) => match dump::centre_of(self.doc.ui(), selector) {
+						Ok(at) => at,
+						Err(message) => return done(Err(message)),
+					},
+				};
+				self.move_to(host, at, 1, opts.mods);
+				let button = if opts.right {
+					MouseButton::Right
+				} else {
+					MouseButton::Left
+				};
+				for n in 1..=*clicks {
+					self.button(host, true, n, button, opts.mods);
+					self.button(host, false, n, button, opts.mods);
+				}
+				let focused = dump::focused_json(self.doc.ui());
+				done(Ok(Some(json!({ "at": at, "focused": focused }))))
+			},
+			Op::Hover(selector) => match dump::centre_of(self.doc.ui(), selector) {
+				Ok(at) => {
+					self.move_to(host, at, 1, platform::Modifiers::default());
+					done(Ok(Some(json!({ "at": at }))))
+				},
+				Err(message) => done(Err(message)),
+			},
+			Op::Wheel { dx, dy, opts } => {
+				let pos = point(self.live.pointer);
+				let mods = opts.mods;
+				self.inject(host, Event::PointerMove { pos, pressed: self.live.pressed, mods });
+				self.inject(host, Event::Scroll {
+					pos,
+					dx: f64::from(*dx),
+					dy: f64::from(*dy),
+					precise: !opts.lines,
+					phase: opts.phase,
+					momentum: opts.momentum,
+					mods,
+				});
+				done(Ok(None))
+			},
+			Op::Pinch(delta) => {
+				let pos = point(self.live.pointer);
+				self.inject(host, Event::Magnify { pos, delta: f64::from(*delta) });
+				done(Ok(None))
+			},
+			Op::Key(combo) => match synth::combo(combo) {
+				Ok((key, mods)) => {
+					self.press(host, key, mods, None);
+					done(Ok(Some(json!({ "focused": dump::focused_json(self.doc.ui()) }))))
+				},
+				Err(message) => done(Err(message)),
+			},
+			Op::KeyDown(combo) | Op::KeyUp(combo) => match synth::combo(combo) {
+				Ok((key, mods)) => {
+					let chars = synth::key_text(key, mods).unwrap_or_default();
+					let down = matches!(op, Op::KeyDown(_));
+					self.inject(host, Event::Key { key, chars, mods, repeat: false, down });
+					done(Ok(None))
+				},
+				Err(message) => done(Err(message)),
+			},
+			Op::Type(text) => {
+				for ch in text.chars() {
+					let (key, mods) = synth::typed_key(ch);
+					self.press(host, key, mods, Some(ch));
+				}
+				let delay = TYPE_DELAY_MS * text.chars().count() as f64;
+				(
+					Ok(Some(json!({ "focused": dump::focused_json(self.doc.ui()) }))),
+					Self::after(host, delay),
+				)
+			},
+			Op::Preedit(text) => {
+				let end = text.len();
+				self.inject(host, Event::Preedit { text: text.clone(), cursor: Some((end, end)) });
+				done(Ok(None))
+			},
+			Op::Commit(text) => {
+				self.inject(host, Event::Text(text.clone()));
+				done(Ok(None))
+			},
+			Op::WindowFocus(on) => {
+				self.inject(host, Event::WindowFocus(*on));
+				done(Ok(None))
+			},
+			Op::Appearance(dark) => {
+				self.inject(host, Event::Appearance { dark: *dark });
+				done(Ok(None))
+			},
+			Op::FreezeAnims => {
+				self.frozen.get_or_insert(self.now);
+				done(Ok(None))
+			},
+			Op::Menu(id) => match self.doc.menus().and_then(|menus| menus.find(id)) {
+				Some(in_popup) => {
+					if in_popup {
+						// The platform's `MenuClosed` follows.
+						host.close_popup_menu();
+					}
+					self.inject(host, Event::Menu(id.clone()));
+					done(Ok(None))
+				},
+				None => done(Err(format!("no enabled menu item `{id}`"))),
+			},
+			Op::MenuClose => {
+				if self.doc.menus().is_some_and(|menus| menus.popup_open()) {
+					host.close_popup_menu();
+					done(Ok(None))
+				} else {
+					done(Err("menu-close: no open context menu".to_owned()))
+				}
+			},
+			Op::A11y { action, selector, data } => {
+				let request = match dump::a11y_request(self.doc.ui(), selector, *action, data) {
+					Ok(request) => request,
+					Err(message) => return done(Err(message)),
+				};
+				if self.inject(host, Event::AccessibilityAction(request)) {
+					done(Ok(Some(json!({ "focused": dump::focused_json(self.doc.ui()) }))))
+				} else {
+					done(Err(format!("{op}: not performed (not exposed, or no such action)")))
+				}
+			},
+			Op::Drop { target, data, op } => {
+				let at = match target {
+					ClickTarget::At(at) => *at,
+					ClickTarget::Selector(selector) => match dump::centre_of(self.doc.ui(), selector) {
+						Ok(at) => at,
+						Err(message) => return done(Err(message)),
+					},
+				};
+				let pos = point(at);
+				for event in synth::drag_in(pos, data, *op) {
+					self.inject(host, event);
+				}
+				let answer = self.doc.ui().input.drop_operation();
+				let Some(op) = answer.map(crate::convert::host_drop_op) else {
+					self.inject(host, Event::DragLeave);
+					return done(Err(synth::drop_rejected(pos)));
+				};
+				self.inject(host, Event::Drop { pos, data: data.clone(), op });
+				done(Ok(Some(json!({ "at": at, "op": scenario::drop_op_name(op) }))))
+			},
+			Op::DragEnd(op) => {
+				if self.doc.ui().input.drag_out().is_none() {
+					return done(Err("drag-end: no drag out of the window in progress".to_owned()));
+				}
+				// The window releases the button the drag loop swallowed.
+				self.inject(host, Event::DragEnded(*op));
+				self.live.pressed = false;
+				done(Ok(None))
+			},
+			Op::Shot(name) => done(self.shot(name)),
+			// Routed to the hub, never here.
+			Op::Target(_) => done(Ok(None)),
+			Op::Dialog { .. } => done(Err(
+				"dialog: a window's dialogs are native: answer them on screen (headless `serve` and \
+				 `shot` answer them)"
+					.to_owned(),
+			)),
+			Op::NotificationClick { id, action } => {
+				let clicked = match self.doc.system() {
+					Some(system) => system.clicked(id, action.as_deref()).map(|_| ()),
+					None => Err(format!("notification-click: no notification `{id}`")),
+				};
+				if let Err(message) = clicked {
+					return done(Err(message));
+				}
+				let event = Event::NotificationClicked { id: id.clone(), action: action.clone() };
+				self.inject(host, event);
+				done(Ok(None))
+			},
+			Op::GlobalShortcut(accelerator) => {
+				if !self
+					.doc
+					.system()
+					.is_some_and(|system| system.registered(*accelerator))
+				{
+					return done(Err(format!("global-shortcut: `{accelerator}` is not registered")));
+				}
+				self.inject(host, Event::GlobalShortcut(*accelerator));
+				done(Ok(None))
+			},
+			Op::OpenFiles(paths) => {
+				self.inject(host, Event::OpenFiles(paths.clone()));
+				done(Ok(None))
+			},
+			Op::OpenUrl(url) => {
+				self.inject(host, Event::OpenUrl(url.clone()));
+				done(Ok(None))
+			},
+			Op::SecondInstance(args) => {
+				let cwd = std::env::current_dir().unwrap_or_default();
+				self.inject(host, Event::SecondInstance { args: args.clone(), cwd });
+				done(Ok(None))
+			},
+			Op::Power(power) => {
+				self.inject(host, Event::Power(*power));
+				done(Ok(None))
+			},
+		}
+	}
+
+	/// Moves the injected pointer to `to` in `steps` interpolated moves
+	/// (Playwright `mouse.move`).
+	fn move_to(&mut self, host: &mut Host, to: [f32; 2], steps: u32, mods: platform::Modifiers) {
+		let from = self.live.pointer;
+		let steps = steps.max(1);
+		for i in 1..=steps {
+			let t = i as f32 / steps as f32;
+			let at = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
+			self.inject(host, Event::PointerMove { pos: point(at), pressed: self.live.pressed, mods });
+		}
+		self.live.pointer = to;
+	}
+
+	/// Presses or releases an injected button at the pointer; `clicks` is the
+	/// AppKit click count.
+	fn button(
+		&mut self,
+		host: &mut Host,
+		down: bool,
+		clicks: u32,
+		button: MouseButton,
+		mods: platform::Modifiers,
+	) {
+		let pos = point(self.live.pointer);
+		if button == MouseButton::Left {
+			self.live.pressed = down;
+		}
+		self.inject(
+			host,
+			if down {
+				Event::PointerDown { pos, button, clicks, mods }
+			} else {
+				Event::PointerUp { pos, button, mods }
+			},
+		);
+	}
+
+	/// One key press as AppKit delivers it: key down; unconsumed, a focused
+	/// field gets the key binding's command or the typed text (and ⌘ menu
+	/// equivalents reach the Edit menu's actions without one); key up.
+	fn press(
+		&mut self,
+		host: &mut Host,
+		key: platform::Key,
+		mods: platform::Modifiers,
+		typed: Option<char>,
+	) {
+		let chars = typed
+			.map(String::from)
+			.or_else(|| synth::key_text(key, mods))
+			.unwrap_or_default();
+		let down = Event::Key { key, chars: chars.clone(), mods, repeat: false, down: true };
+		let handled = self.inject(host, down);
+		let field = self.doc.ui().input.caret.is_some();
+		let command = synth::edit_command(key, mods);
+		let menu = mods.cmd
+			&& matches!(
+				command,
+				Some(
+					EditCommand::SelectAll
+						| EditCommand::Copy
+						| EditCommand::Cut
+						| EditCommand::Paste
+						| EditCommand::Undo
+						| EditCommand::Redo
+				)
+			);
+		if !handled && (field || menu) {
+			match command {
+				Some(command) => {
+					self.inject(host, Event::Command(command));
+				},
+				None if !chars.is_empty() => {
+					self.inject(host, Event::Text(chars.clone()));
+				},
+				None => {},
+			}
+		}
+		self.inject(host, Event::Key { key, chars, mods, repeat: false, down: false });
+	}
+
+	/// `shot <name>`: brings the document up to date and renders it at the
+	/// window's pixel size to `<out>/<name>.png` plus its layout dump.
+	fn shot(&mut self, name: &str) -> Result<Option<Value>, String> {
+		let (out, page) = shot_target().ok_or("no control hub")?;
+		let now = self.doc_now();
+		self.doc.update(now);
+		let image = capture(&mut self.doc, &self.gpu, &mut self.renderer, self.transparent);
+		write_shot(self.doc.ui(), &image, &out, page, "live", name).map(Some)
+	}
+
+	/// `stats`: clocks, frames, document size, viewport, pointer, what keeps
+	/// frames coming and the drag out of the window.
+	fn stats(&mut self) -> Value {
+		let (now, doc_now, frozen, frames) =
+			(self.now, self.doc_now(), self.frozen.is_some(), self.perf.frames());
+		let (name, pointer) = (self.name, self.live.pointer);
+		let next = self.doc.ui().next_timer_due();
+		let doc = self.doc.ui();
+		json!({
+			"target": name,
+			"now": now,
+			"docNow": doc_now,
+			"frozen": frozen,
+			"frames": frames,
+			"nodes": doc.nodes.len(),
+			"images": doc.images.len(),
+			"viewport": [doc.viewport[0], doc.viewport[1], doc.scale],
+			"pointer": pointer,
+			"animating": control::animating_json(doc, next, doc_now),
+			"drag": control::drag_json(doc),
+		})
+	}
+}
+
+/// Starts the app's main window, with the control endpoint when given; never
+/// returns.
+pub fn run<A: App>(app: A, gpu: Gpu, listener: Option<(Listener, PathBuf)>) -> ! {
+	if let Some((listener, out)) = listener {
+		listener.announce(A::NAME);
+		install(listener, A::NAME, out);
+	}
+	stencil_platform::run(A::window(), DocWindow::app(Rc::new(gpu), app))
+}

@@ -1,0 +1,134 @@
+//! [`App`]: what an app binary tells the runtime beyond its main [`Doc`]:
+//! name, window, boot, world commands and inspection state.
+
+use std::{path::PathBuf, time::Duration};
+
+use stencil_platform::WindowOptions;
+
+use crate::{Doc, Pane, scenario::World};
+
+/// Which driver an app boots for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+	/// A platform window.
+	Window,
+	/// An offscreen [`Session`](crate::Session) (`shot`, `serve`):
+	/// deterministic where the app can be (pinned clocks, no restored user
+	/// state).
+	Headless,
+}
+
+/// How long a world command takes to settle before the next command runs.
+pub enum Settle<A> {
+	/// `ms` of app time.
+	After(f64),
+	/// Until `done` holds (background work, real time), then `then` ms more.
+	Until {
+		/// The condition.
+		done: fn(&A) -> bool,
+		/// App time (ms) after it holds.
+		then: f64,
+	},
+	/// Until `ready` holds, then the same command runs again (multi-step
+	/// commands that need background results between steps).
+	Retry(fn(&A) -> bool),
+}
+
+impl<A> Settle<A> {
+	/// No settle time.
+	pub const NONE: Self = Self::After(0.0);
+}
+
+/// A world command the app cannot run.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CommandError {
+	/// Not implemented (yet); scenario files skip it with a warning.
+	#[error("`{0}` is not supported")]
+	Unsupported(&'static str),
+	/// The command failed.
+	#[error("{0}")]
+	Failed(String),
+	/// The rest of the scenario does not apply (a precondition does not
+	/// hold, such as Reel's `select-chores` without a chores chapter): a
+	/// scenario file stops there without failing.
+	#[error("stopped: {0}")]
+	Stop(String),
+}
+
+/// A second document an app runs next to its main one (Reel's popup), for
+/// headless sessions; windows open their own and name them through
+/// [`DocWindow::named`](crate::DocWindow::named).
+pub struct Companion {
+	/// Name for the `target` command.
+	pub name:    &'static str,
+	/// The document.
+	pub doc:     Box<dyn Pane>,
+	/// Its window (viewport size, transparency).
+	pub options: WindowOptions,
+}
+
+/// An app binary's main document plus what the runtime needs to run it
+/// everywhere: [`cli::run`](crate::cli::run) builds the window, `shot`,
+/// `serve` and `ctl` from it. Implemented by [`#[app]`](crate::app) on the
+/// app's boot function.
+pub trait App: Doc + Sized {
+	/// Binary name: usage, error prefix, default socket
+	/// (`/tmp/<NAME>.sock`) and shot directory (`target/shots/<NAME>`).
+	const NAME: &'static str;
+	/// Usage lines for the app's own arguments.
+	const USAGE: &'static str = "";
+	/// App flags that take a value (`--repo DIR`), passed to [`App::boot`]
+	/// with it.
+	const VALUE_FLAGS: &'static [&'static str] = &[];
+	/// Goldens `shot` runs without scenario arguments (all when empty).
+	const DEFAULT_SHOTS: &'static [&'static str] = &[];
+	/// Appearances `shot` runs each scenario in without `--theme` (`true`:
+	/// dark, shot names get `-dark`).
+	const APPEARANCES: &'static [bool] = &[false];
+
+	/// The longest a world command waits for background work
+	/// ([`Settle::Until`], [`Settle::Retry`]) before it fails.
+	const TIMEOUT: Duration = Duration::from_secs(20);
+	/// A single-instance lock id (reverse DNS, `so.stencil.kraken`): the
+	/// window mode claims it before booting
+	/// ([`stencil_platform::single_instance`]), and a launch while another
+	/// instance runs hands its arguments and working directory to that one
+	/// (arriving as
+	/// [`SystemEvent::SecondInstance`](crate::SystemEvent::SecondInstance)) and
+	/// exits 0. `shot`, `serve` and `ctl` never claim it. `None`: every
+	/// launch opens its own window.
+	const SINGLE_INSTANCE: Option<&'static str> = None;
+
+	/// The app's world commands.
+	type World: World<App = Self>;
+
+	/// The main window.
+	fn window() -> WindowOptions;
+
+	/// Boots the app for `mode` from the arguments the runtime did not take.
+	///
+	/// # Errors
+	/// Bad arguments or unavailable resources; printed with the usage.
+	fn boot(args: &[String], mode: Mode) -> Result<Self, String>;
+
+	/// Where scenario names resolve (`<dir>/<name>.txt`).
+	fn goldens() -> Option<PathBuf> {
+		None
+	}
+
+	/// Rewrites the command line (without the program name) before parsing:
+	/// legacy spellings such as Reel's `SHOT_DIR`.
+	fn argv(args: Vec<String>) -> Vec<String> {
+		args
+	}
+
+	/// Documents headless sessions run next to this one.
+	fn companions(&mut self) -> Vec<Companion> {
+		Vec::new()
+	}
+
+	/// App state for the `state` control command (for assertions).
+	fn state(&mut self) -> serde_json::Value {
+		serde_json::Value::Null
+	}
+}

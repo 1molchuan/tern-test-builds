@@ -1,0 +1,1468 @@
+//! The scenario DSL every [`App`](crate::App) speaks, shared with the Chrome
+//! reference harness (`tools/ref/scenario.ts`).
+//!
+//! One command per line, `#` starts a comment, double-quoted strings may
+//! contain spaces and `\"` / `\\` escapes. The grammar, argument rules and
+//! error messages mirror the harness so a script fails the same way on both
+//! sides.
+//!
+//! [`Op`]s are the harness's own commands (viewport, time, input, shots);
+//! every app runs them the same way. [`World`] commands are the app's hooks
+//! (the harness's `window.__demo`): each app parses its own with [`Args`]
+//! and runs them in [`App::command`](crate::App::command).
+//!
+//! Extensions the harness does not know (native drivers only):
+//! - `size W H [scale]`: the optional third argument sets the device scale of
+//!   the headless renderer (the harness always captures at 2x).
+//! - Low-level input the live window's control channel needs to replay
+//!   trackpad, keyboard and IME input: `dblclick`, `wheel` options (modifiers,
+//!   trackpad phases, `lines`), `pinch`, `keydown` / `keyup`, `preedit` /
+//!   `commit` and `window-focus`.
+//! - `click` / `dblclick` options: `right` (secondary button) and held
+//!   modifiers (`ctrl`, `meta`, `alt`, `shift`) after the target.
+//! - `appearance light|dark`: the system appearance every document follows
+//!   ([`Doc::appearance`](crate::Doc::appearance)).
+//! - `target <name>`: later input and inspection commands go to another of the
+//!   app's documents (Reel's `popup`); `main` is the first.
+//! - `menu <id>`: choose the enabled menu action `id` of the target document
+//!   ([`Doc::menus`](crate::Doc::menus)): from its open context menu (which
+//!   then closes), else its menu bar, Dock or tray menu. `menu-close` dismisses
+//!   the open context menu.
+//! - `a11y ACTION SELECTOR [VALUE]`: an assistive-technology action (AccessKit
+//!   [`Action`], [`A11Y_ACTIONS`]) on the first element matching `SELECTOR`
+//!   (one token: quote selectors with spaces), as a screen reader requests it:
+//!   `set-scroll-offset X,Y`, `set-value TEXT`, `replace-selected-text TEXT`
+//!   and `set-text-selection ANCHOR,FOCUS` (character indices in the field's
+//!   value) take a value, the others none.
+//! - `drop TARGET [file PATH]... [text "T"] [url U]... [copy|move|link]`: a
+//!   system drag from another app carrying those files, text and URLs enters
+//!   the window at `TARGET` (`X Y`, or the centre of the first element matching
+//!   a one-token selector), moves over it and drops; the word at the end limits
+//!   the source to that operation (default: any). The drop operation the
+//!   document chose is the result; a target that rejects the drag gets no
+//!   `Drop` (the drag leaves) and the command fails.
+//! - `drag-end [copy|move|link|none]`: the system ends the target document's
+//!   drag out of the window
+//!   ([`Document::start_drag`](stencil_ui::Document::start_drag)) with that
+//!   operation (default `none`: cancelled); fails when none is in progress.
+//! - System integration of the target document ([`System`](crate::System),
+//!   [`Doc::system_event`](crate::Doc::system_event)):
+//!   - `dialog [ID] open PATH...`, `dialog [ID] save PATH`, `dialog [ID]
+//!     cancel`, `dialog [ID] button N [checked|unchecked]`: the user answers
+//!     the oldest pending dialog (or dialog `ID`, the id its call returned);
+//!     fails when none is pending or the answer does not fit it (`open` on a
+//!     message box, a button it lacks, several paths for a single pick). A
+//!     `save` of `save_file` writes the file. Headless only: a live window's
+//!     dialogs are native.
+//!   - `notification-click ID [ACTION]`: the user clicks the posted
+//!     notification `ID` (or its action button); fails for unknown ones.
+//!   - `global-shortcut ACCEL`: the user presses a registered global shortcut
+//!     (`CmdOrCtrl+Shift+K`); fails when it is not registered.
+//!   - `open-files PATH...`, `open-url URL`, `second-instance [ARG...]`: the
+//!     system asks the app to open files or a URL, or a second launch hands
+//!     over its arguments (from this process's working directory).
+//!   - `power suspend|resume|lock|unlock`: a power or session change.
+
+use std::{fmt, path::PathBuf};
+
+use stencil_platform::{
+	Accelerator, DragData, DropOp, Modifiers, PowerEvent, ScrollPhase, accesskit::Action,
+};
+
+/// A point in viewport CSS px.
+pub type Point = [f32; 2];
+
+/// Where `click` presses.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ClickTarget {
+	/// A viewport point.
+	At(Point),
+	/// The centre of the first element matching a CSS selector.
+	Selector(String),
+}
+
+/// Native `click` options: button and held modifiers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClickOpts {
+	/// The secondary button (`right`).
+	pub right: bool,
+	/// Held modifiers.
+	pub mods:  Modifiers,
+}
+
+/// Native `wheel` options: modifiers, trackpad phases and line deltas.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WheelOpts {
+	/// Held modifiers (`ctrl` + wheel is Chrome's pinch-zoom).
+	pub mods:     Modifiers,
+	/// Finger phase (`phase began|changed|ended|cancelled|maybegin`).
+	pub phase:    ScrollPhase,
+	/// Momentum phase (`momentum began|changed|ended|cancelled`).
+	pub momentum: ScrollPhase,
+	/// A classic mouse wheel (`lines`): not pixel-precise.
+	pub lines:    bool,
+}
+
+/// The `a11y` command's actions by DSL name.
+pub const A11Y_ACTIONS: [(&str, Action); 17] = [
+	("click", Action::Click),
+	("focus", Action::Focus),
+	("blur", Action::Blur),
+	("scroll-into-view", Action::ScrollIntoView),
+	("scroll-up", Action::ScrollUp),
+	("scroll-down", Action::ScrollDown),
+	("scroll-left", Action::ScrollLeft),
+	("scroll-right", Action::ScrollRight),
+	("set-scroll-offset", Action::SetScrollOffset),
+	("set-value", Action::SetValue),
+	("replace-selected-text", Action::ReplaceSelectedText),
+	("set-text-selection", Action::SetTextSelection),
+	("show-context-menu", Action::ShowContextMenu),
+	("expand", Action::Expand),
+	("collapse", Action::Collapse),
+	("increment", Action::Increment),
+	("decrement", Action::Decrement),
+];
+
+/// The DSL name of an `a11y` action; `None` for actions it does not send.
+pub fn a11y_name(action: Action) -> Option<&'static str> {
+	A11Y_ACTIONS
+		.iter()
+		.find(|(_, a)| *a == action)
+		.map(|(name, _)| *name)
+}
+
+/// The value an `a11y` action carries.
+#[derive(Clone, Debug, PartialEq)]
+pub enum A11yData {
+	/// None.
+	None,
+	/// `set-scroll-offset X,Y`: the scroll offset in CSS px.
+	Offset(f64, f64),
+	/// `set-value` / `replace-selected-text`: the text.
+	Text(String),
+	/// `set-text-selection ANCHOR,FOCUS`: character indices in the field's
+	/// value.
+	Selection(usize, usize),
+}
+
+/// How the `dialog` command answers a dialog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DialogAnswer {
+	/// `open PATH...`: an open dialog picks these.
+	Open(Vec<PathBuf>),
+	/// `save PATH`: a save dialog chooses this file.
+	Save(PathBuf),
+	/// `cancel`: the dialog is cancelled (a message box's cancel button).
+	Cancel,
+	/// `button N [checked|unchecked]`: a message box's button `N` (from 0),
+	/// with its checkbox set (`None`: left as it was).
+	Button {
+		/// The button's index.
+		index:   usize,
+		/// The checkbox state.
+		checked: Option<bool>,
+	},
+}
+
+/// A harness command: the same in every app.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+	/// `size W H [scale]`: viewport in CSS px (and device scale).
+	Size {
+		/// Width in CSS px.
+		w:     f32,
+		/// Height in CSS px.
+		h:     f32,
+		/// Device px per CSS px; `None` keeps the current scale.
+		scale: Option<f32>,
+	},
+	/// `wait <ms>`: let time pass (frames at 120 Hz).
+	Wait(f64),
+	/// `move x y`: pointer move.
+	Move {
+		/// Viewport x.
+		x: f32,
+		/// Viewport y.
+		y: f32,
+	},
+	/// `down [x y]`: primary button press, after moving to `(x, y)` when
+	/// given (Playwright `mouse.down`); with `move` and `up` it draws drags.
+	Down(Option<Point>),
+	/// `up [x y]`: primary button release, after moving to `(x, y)` when
+	/// given (Playwright `mouse.up`).
+	Up(Option<Point>),
+	/// `click x y | click <selector>` (`dblclick`: two clicks, the second
+	/// with click count 2), then [`ClickOpts`].
+	Click {
+		/// Where.
+		target: ClickTarget,
+		/// 1, or 2 for `dblclick`.
+		clicks: u32,
+		/// Button and modifiers.
+		opts:   ClickOpts,
+	},
+	/// `hover <selector>`: pointer to an element's centre.
+	Hover(String),
+	/// `wheel dx dy [ctrl|meta|alt|shift]… [phase P] [momentum P] [lines]` at
+	/// the current pointer position.
+	Wheel {
+		/// Horizontal delta in CSS px.
+		dx:   f32,
+		/// Vertical delta in CSS px.
+		dy:   f32,
+		/// Modifiers, phases, line deltas.
+		opts: WheelOpts,
+	},
+	/// `pinch <delta>`: a trackpad magnify (`NSEvent.magnification`) at the
+	/// current pointer position.
+	Pinch(f32),
+	/// `key <combo>` (`Meta+k`, `Escape`, `[`).
+	Key(String),
+	/// `keydown <combo>`: key down only.
+	KeyDown(String),
+	/// `keyup <combo>`: key up only.
+	KeyUp(String),
+	/// `type "<text>"` into the focused element.
+	Type(String),
+	/// `preedit "<text>"`: IME composition text (empty ends it).
+	Preedit(String),
+	/// `commit "<text>"`: IME-committed text.
+	Commit(String),
+	/// `window-focus on|off`: the window becomes / stops being key.
+	WindowFocus(bool),
+	/// `appearance light|dark`: the system appearance (`true`: dark).
+	Appearance(bool),
+	/// `freeze-anims`: stop the document timeline.
+	FreezeAnims,
+	/// `shot <name>`: capture `<name>.png` + `<name>.layout.json`.
+	Shot(String),
+	/// `target <name>`: send later commands to the named document.
+	Target(String),
+	/// `menu <id>`: choose an enabled menu action of the target document.
+	Menu(String),
+	/// `menu-close`: dismiss the target document's context menu.
+	MenuClose,
+	/// `a11y ACTION SELECTOR [VALUE]`: an assistive-technology action on the
+	/// first element matching a CSS selector.
+	A11y {
+		/// What (one of [`A11Y_ACTIONS`]).
+		action:   Action,
+		/// The target element.
+		selector: String,
+		/// The action's value.
+		data:     A11yData,
+	},
+	/// `drop TARGET [file PATH]... [text "T"] [url U]... [copy|move|link]`: a
+	/// system drag entering, moving over and dropping on `target`.
+	Drop {
+		/// Where.
+		target: ClickTarget,
+		/// What the drag carries.
+		data:   DragData,
+		/// The only operation the source allows; `None`: any.
+		op:     Option<DropOp>,
+	},
+	/// `drag-end [copy|move|link|none]`: the system ends the drag out of the
+	/// window with the operation the target performed.
+	DragEnd(Option<DropOp>),
+	/// `dialog [ID] open PATH... | save PATH | cancel | button N
+	/// [checked|unchecked]`: answers a pending dialog.
+	Dialog {
+		/// The dialog; `None`: the oldest pending one.
+		id:     Option<u64>,
+		/// The answer.
+		answer: DialogAnswer,
+	},
+	/// `notification-click ID [ACTION]`: clicks a posted notification.
+	NotificationClick {
+		/// The notification's id.
+		id:     String,
+		/// Its action button; `None`: the notification itself.
+		action: Option<String>,
+	},
+	/// `global-shortcut ACCEL`: presses a registered global shortcut.
+	GlobalShortcut(Accelerator),
+	/// `open-files PATH...`: the system asks the app to open files.
+	OpenFiles(Vec<PathBuf>),
+	/// `open-url URL`: the system asks the app to open a URL.
+	OpenUrl(String),
+	/// `second-instance [ARG...]`: a second launch hands over its arguments.
+	SecondInstance(Vec<String>),
+	/// `power suspend|resume|lock|unlock`: a power or session change.
+	Power(PowerEvent),
+}
+
+impl Op {
+	/// The command word.
+	pub const fn name(&self) -> &'static str {
+		match self {
+			Self::Size { .. } => "size",
+			Self::Wait(_) => "wait",
+			Self::Move { .. } => "move",
+			Self::Down(_) => "down",
+			Self::Up(_) => "up",
+			Self::Click { clicks: 2, .. } => "dblclick",
+			Self::Click { .. } => "click",
+			Self::Hover(_) => "hover",
+			Self::Wheel { .. } => "wheel",
+			Self::Pinch(_) => "pinch",
+			Self::Key(_) => "key",
+			Self::KeyDown(_) => "keydown",
+			Self::KeyUp(_) => "keyup",
+			Self::Type(_) => "type",
+			Self::Preedit(_) => "preedit",
+			Self::Commit(_) => "commit",
+			Self::WindowFocus(_) => "window-focus",
+			Self::Appearance(_) => "appearance",
+			Self::FreezeAnims => "freeze-anims",
+			Self::Shot(_) => "shot",
+			Self::Target(_) => "target",
+			Self::Menu(_) => "menu",
+			Self::MenuClose => "menu-close",
+			Self::A11y { .. } => "a11y",
+			Self::Drop { .. } => "drop",
+			Self::DragEnd(_) => "drag-end",
+			Self::Dialog { .. } => "dialog",
+			Self::NotificationClick { .. } => "notification-click",
+			Self::GlobalShortcut(_) => "global-shortcut",
+			Self::OpenFiles(_) => "open-files",
+			Self::OpenUrl(_) => "open-url",
+			Self::SecondInstance(_) => "second-instance",
+			Self::Power(_) => "power",
+		}
+	}
+
+	/// Whether it is user input (a context menu open in the target document
+	/// is dismissed first, like a real modal menu).
+	pub const fn is_input(&self) -> bool {
+		matches!(
+			self,
+			Self::Move { .. }
+				| Self::Down(_)
+				| Self::Up(_)
+				| Self::Click { .. }
+				| Self::Hover(_)
+				| Self::Wheel { .. }
+				| Self::Pinch(_)
+				| Self::Key(_)
+				| Self::KeyDown(_)
+				| Self::KeyUp(_)
+				| Self::Type(_)
+				| Self::Preedit(_)
+				| Self::Commit(_)
+				| Self::A11y { .. }
+				| Self::Drop { .. }
+				| Self::DragEnd(_)
+		)
+	}
+
+	/// Parses a harness command; `Ok(None)` when `a`'s word is not one.
+	fn parse(a: &Args<'_>) -> Result<Option<Self>, String> {
+		Ok(Some(match a.head {
+			"size" => {
+				if a.len() != 2 && a.len() != 3 {
+					return Err(format!("size: expected W H [scale], got {} argument(s)", a.len()));
+				}
+				let scale = if a.len() == 3 {
+					Some(a.num32(2, "scale")?)
+				} else {
+					None
+				};
+				if scale.is_some_and(|s| s <= 0.0) {
+					return Err("size: scale must be positive".to_owned());
+				}
+				Self::Size { w: a.num32(0, "W")?, h: a.num32(1, "H")?, scale }
+			},
+			"wait" => {
+				a.arity(1)?;
+				Self::Wait(a.num(0, "ms")?)
+			},
+			"move" => {
+				a.arity(2)?;
+				Self::Move { x: a.num32(0, "x")?, y: a.num32(1, "y")? }
+			},
+			"down" | "up" => {
+				let at = match a.len() {
+					0 => None,
+					2 => Some(a.point(0)?),
+					n => return Err(format!("{}: expected [x y], got {n} argument(s)", a.head)),
+				};
+				if a.head == "down" {
+					Self::Down(at)
+				} else {
+					Self::Up(at)
+				}
+			},
+			"click" | "dblclick" => {
+				let (end, opts) = click_opts(a.args);
+				let t = Args { head: a.head, args: &a.args[..end] };
+				let target = if t.len() == 2 && t.is_num(0) && t.is_num(1) {
+					ClickTarget::At(t.point(0)?)
+				} else {
+					ClickTarget::Selector(t.rest(0)?)
+				};
+				let clicks = if a.head == "click" { 1 } else { 2 };
+				Self::Click { target, clicks, opts }
+			},
+			"hover" => Self::Hover(a.rest(0)?),
+			"wheel" => {
+				if a.len() < 2 {
+					a.arity(2)?;
+				}
+				let opts = wheel_opts(&a.args[2..])?;
+				Self::Wheel { dx: a.num32(0, "dx")?, dy: a.num32(1, "dy")?, opts }
+			},
+			"pinch" => {
+				a.arity(1)?;
+				Self::Pinch(a.num32(0, "delta")?)
+			},
+			"key" => Self::Key(a.text()?),
+			"keydown" => Self::KeyDown(a.text()?),
+			"keyup" => Self::KeyUp(a.text()?),
+			"type" => Self::Type(a.text()?),
+			"preedit" => Self::Preedit(a.text()?),
+			"commit" => Self::Commit(a.text()?),
+			"window-focus" => Self::WindowFocus(a.on_off()?),
+			"appearance" => match a.text()?.as_str() {
+				"light" => Self::Appearance(false),
+				"dark" => Self::Appearance(true),
+				v => return Err(format!("appearance: expected light|dark, got {v:?}")),
+			},
+			"freeze-anims" => {
+				a.arity(0)?;
+				Self::FreezeAnims
+			},
+			"shot" => {
+				let name = a.text()?;
+				let valid = !name.is_empty()
+					&& name
+						.chars()
+						.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+				if !valid {
+					return Err(format!("shot: name must match [A-Za-z0-9_.-]+, got {name:?}"));
+				}
+				Self::Shot(name)
+			},
+			"target" => Self::Target(a.text()?),
+			"menu" => Self::Menu(a.text()?),
+			"menu-close" => {
+				a.arity(0)?;
+				Self::MenuClose
+			},
+			"a11y" => a11y(a)?,
+			"drop" => parse_drop(a)?,
+			"drag-end" => match a.len() {
+				0 => Self::DragEnd(None),
+				1 => match a.args[0].text.as_str() {
+					"none" => Self::DragEnd(None),
+					word => Self::DragEnd(Some(drop_op(word).ok_or_else(|| {
+						format!("drag-end: expected copy|move|link|none, got {word:?}")
+					})?)),
+				},
+				n => {
+					return Err(format!(
+						"drag-end: expected [copy|move|link|none], got {n} argument(s)"
+					));
+				},
+			},
+			"dialog" => parse_dialog(a)?,
+			"notification-click" => match a.args {
+				[id] => Self::NotificationClick { id: id.text.clone(), action: None },
+				[id, action] => Self::NotificationClick {
+					id:     id.text.clone(),
+					action: Some(action.text.clone()),
+				},
+				_ => {
+					return Err(format!(
+						"notification-click: expected ID [ACTION], got {} argument(s)",
+						a.len()
+					));
+				},
+			},
+			"global-shortcut" => {
+				let text = a.text()?;
+				let accelerator = text
+					.parse()
+					.map_err(|e| format!("global-shortcut: {e} in {text:?}"))?;
+				Self::GlobalShortcut(accelerator)
+			},
+			"open-files" => {
+				if a.is_empty() {
+					return Err("open-files: expected PATH...".to_owned());
+				}
+				Self::OpenFiles(a.args.iter().map(|t| PathBuf::from(&t.text)).collect())
+			},
+			"open-url" => Self::OpenUrl(a.text()?),
+			"second-instance" => Self::SecondInstance(a.args.iter().map(|t| t.text.clone()).collect()),
+			"power" => {
+				let word = a.text()?;
+				Self::Power(
+					POWER_EVENTS
+						.iter()
+						.find(|(name, _)| *name == word)
+						.map(|(_, event)| *event)
+						.ok_or_else(|| {
+							format!("power: expected suspend|resume|lock|unlock, got {word:?}")
+						})?,
+				)
+			},
+			_ => return Ok(None),
+		}))
+	}
+}
+
+/// Canonical DSL spelling; parses back to the same command.
+impl fmt::Display for Op {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(self.name())?;
+		match self {
+			Self::Size { w, h, scale } => {
+				write!(f, " {w} {h}")?;
+				if let Some(s) = scale {
+					write!(f, " {s}")?;
+				}
+				Ok(())
+			},
+			Self::FreezeAnims | Self::MenuClose => Ok(()),
+			Self::Wait(ms) => write!(f, " {ms}"),
+			Self::WindowFocus(on) => write!(f, " {}", if *on { "on" } else { "off" }),
+			Self::Appearance(dark) => write!(f, " {}", if *dark { "dark" } else { "light" }),
+			Self::Hover(query) => write!(f, " {query}"),
+			Self::Move { x, y } => write!(f, " {x} {y}"),
+			Self::Down(at) | Self::Up(at) => match at {
+				Some([x, y]) => write!(f, " {x} {y}"),
+				None => Ok(()),
+			},
+			Self::Click { target, opts, .. } => {
+				match target {
+					ClickTarget::At([x, y]) => write!(f, " {x} {y}")?,
+					ClickTarget::Selector(selector) => write!(f, " {selector}")?,
+				}
+				if opts.right {
+					f.write_str(" right")?;
+				}
+				mod_words(f, opts.mods)
+			},
+			Self::Wheel { dx, dy, opts } => {
+				write!(f, " {dx} {dy}")?;
+				mod_words(f, opts.mods)?;
+				if opts.phase != ScrollPhase::None {
+					write!(f, " phase {}", phase_name(opts.phase))?;
+				}
+				if opts.momentum != ScrollPhase::None {
+					write!(f, " momentum {}", phase_name(opts.momentum))?;
+				}
+				if opts.lines {
+					f.write_str(" lines")?;
+				}
+				Ok(())
+			},
+			Self::Pinch(delta) => write!(f, " {delta}"),
+			Self::Key(combo) | Self::KeyDown(combo) | Self::KeyUp(combo) => write!(f, " {combo}"),
+			Self::Type(text) | Self::Preedit(text) | Self::Commit(text) => {
+				f.write_str(" ")?;
+				quoted(f, text)
+			},
+			Self::Shot(name) | Self::Target(name) => write!(f, " {name}"),
+			Self::Menu(id) => {
+				f.write_str(" ")?;
+				word(f, id)
+			},
+			Self::A11y { action, selector, data } => {
+				write!(f, " {} ", a11y_name(*action).unwrap_or("?"))?;
+				word(f, selector)?;
+				match data {
+					A11yData::None => Ok(()),
+					A11yData::Offset(x, y) => write!(f, " {x},{y}"),
+					A11yData::Text(text) => {
+						f.write_str(" ")?;
+						quoted(f, text)
+					},
+					A11yData::Selection(anchor, focus) => write!(f, " {anchor},{focus}"),
+				}
+			},
+			Self::Drop { target, data, op } => {
+				match target {
+					ClickTarget::At([x, y]) => write!(f, " {x} {y}")?,
+					ClickTarget::Selector(selector) => {
+						f.write_str(" ")?;
+						word(f, selector)?;
+					},
+				}
+				for path in &data.files {
+					f.write_str(" file ")?;
+					word(f, &path.to_string_lossy())?;
+				}
+				if let Some(text) = &data.text {
+					f.write_str(" text ")?;
+					quoted(f, text)?;
+				}
+				for url in &data.urls {
+					f.write_str(" url ")?;
+					word(f, url)?;
+				}
+				match op {
+					Some(op) => write!(f, " {}", drop_op_name(*op)),
+					None => Ok(()),
+				}
+			},
+			Self::DragEnd(op) => write!(f, " {}", op.map_or("none", drop_op_name)),
+			Self::Dialog { id, answer } => {
+				if let Some(id) = id {
+					write!(f, " {id}")?;
+				}
+				match answer {
+					DialogAnswer::Open(paths) => {
+						f.write_str(" open")?;
+						for path in paths {
+							f.write_str(" ")?;
+							word(f, &path.to_string_lossy())?;
+						}
+						Ok(())
+					},
+					DialogAnswer::Save(path) => {
+						f.write_str(" save ")?;
+						word(f, &path.to_string_lossy())
+					},
+					DialogAnswer::Cancel => f.write_str(" cancel"),
+					DialogAnswer::Button { index, checked } => {
+						write!(f, " button {index}")?;
+						match checked {
+							Some(true) => f.write_str(" checked"),
+							Some(false) => f.write_str(" unchecked"),
+							None => Ok(()),
+						}
+					},
+				}
+			},
+			Self::NotificationClick { id, action } => {
+				f.write_str(" ")?;
+				word(f, id)?;
+				if let Some(action) = action {
+					f.write_str(" ")?;
+					word(f, action)?;
+				}
+				Ok(())
+			},
+			Self::GlobalShortcut(accelerator) => write!(f, " {accelerator}"),
+			Self::OpenFiles(paths) => {
+				for path in paths {
+					f.write_str(" ")?;
+					word(f, &path.to_string_lossy())?;
+				}
+				Ok(())
+			},
+			Self::OpenUrl(url) => {
+				f.write_str(" ")?;
+				word(f, url)
+			},
+			Self::SecondInstance(args) => {
+				for arg in args {
+					f.write_str(" ")?;
+					word(f, arg)?;
+				}
+				Ok(())
+			},
+			Self::Power(event) => {
+				let name = POWER_EVENTS
+					.iter()
+					.find(|(_, e)| e == event)
+					.map_or("?", |(name, _)| name);
+				write!(f, " {name}")
+			},
+		}
+	}
+}
+
+/// The `power` command's events by DSL name.
+const POWER_EVENTS: [(&str, PowerEvent); 4] = [
+	("suspend", PowerEvent::Suspend),
+	("resume", PowerEvent::Resume),
+	("lock", PowerEvent::Lock),
+	("unlock", PowerEvent::Unlock),
+];
+
+/// Parses `dialog [ID] open PATH... | save PATH | cancel | button N
+/// [checked|unchecked]`.
+fn parse_dialog(a: &Args<'_>) -> Result<Op, String> {
+	const USAGE: &str =
+		"dialog: expected [ID] open PATH... | save PATH | cancel | button N [checked|unchecked]";
+	let (id, rest) = if a.is_num(0) {
+		let n = &a.args[0].text;
+		let id = n
+			.parse()
+			.map_err(|_| format!("dialog: bad dialog id {n:?}"))?;
+		(Some(id), &a.args[1..])
+	} else {
+		(None, a.args)
+	};
+	let Some((verb, rest)) = rest.split_first() else {
+		return Err(USAGE.to_owned());
+	};
+	let answer = match (verb.text.as_str(), rest) {
+		("open", []) => {
+			return Err("dialog open: expected PATH... (`dialog cancel` picks none)".to_owned());
+		},
+		("open", paths) => DialogAnswer::Open(paths.iter().map(|t| PathBuf::from(&t.text)).collect()),
+		("save", [path]) => DialogAnswer::Save(PathBuf::from(&path.text)),
+		("save", _) => return Err("dialog save: expected one PATH".to_owned()),
+		("cancel", []) => DialogAnswer::Cancel,
+		("cancel", _) => return Err("dialog cancel: takes no arguments".to_owned()),
+		("button", [n, state @ ..]) => {
+			let index = n
+				.text
+				.parse()
+				.ok()
+				.filter(|_| !n.quoted)
+				.ok_or_else(|| format!("dialog button: bad button index {:?}", n.text))?;
+			let checked = match state {
+				[] => None,
+				[s] if s.text == "checked" => Some(true),
+				[s] if s.text == "unchecked" => Some(false),
+				_ => return Err("dialog button: expected N [checked|unchecked]".to_owned()),
+			};
+			DialogAnswer::Button { index, checked }
+		},
+		("button", []) => return Err("dialog button: expected N [checked|unchecked]".to_owned()),
+		_ => return Err(USAGE.to_owned()),
+	};
+	Ok(Op::Dialog { id, answer })
+}
+
+/// The DSL name of a drop operation.
+pub const fn drop_op_name(op: DropOp) -> &'static str {
+	match op {
+		DropOp::Copy => "copy",
+		DropOp::Move => "move",
+		DropOp::Link => "link",
+	}
+}
+
+/// The drop operation named `word`.
+fn drop_op(word: &str) -> Option<DropOp> {
+	[DropOp::Copy, DropOp::Move, DropOp::Link]
+		.into_iter()
+		.find(|&op| drop_op_name(op) == word)
+}
+
+/// Parses `drop TARGET [file PATH]... [text "T"] [url U]... [copy|move|link]`.
+fn parse_drop(a: &Args<'_>) -> Result<Op, String> {
+	let (target, rest) = if a.len() >= 2 && a.is_num(0) && a.is_num(1) {
+		(ClickTarget::At(a.point(0)?), &a.args[2..])
+	} else {
+		match a.args {
+			[selector, rest @ ..] => (ClickTarget::Selector(selector.text.clone()), rest),
+			[] => {
+				return Err(
+					"drop: expected TARGET [file PATH]... [text \"T\"] [url U]... [copy|move|link]"
+						.to_owned(),
+				);
+			},
+		}
+	};
+	let (mut data, mut op) = (DragData::default(), None);
+	let mut it = rest.iter();
+	while let Some(t) = it.next() {
+		let word = t.text.as_str();
+		if let Some(o) = drop_op(word).filter(|_| !t.quoted) {
+			if op.replace(o).is_some() {
+				return Err("drop: more than one operation".to_owned());
+			}
+			continue;
+		}
+		let mut value = || {
+			it.next()
+				.map(|v| v.text.clone())
+				.ok_or_else(|| format!("drop: {word} needs a value"))
+		};
+		match word {
+			"file" => data.files.push(value()?.into()),
+			"text" if data.text.is_some() => return Err("drop: more than one text".to_owned()),
+			"text" => data.text = Some(value()?),
+			"url" => data.urls.push(value()?),
+			_ => return Err(format!("drop: unknown option {word:?}")),
+		}
+	}
+	if data == DragData::default() {
+		return Err("drop: the drag carries nothing (file, text or url)".to_owned());
+	}
+	Ok(Op::Drop { target, data, op })
+}
+
+/// Parses `a11y ACTION SELECTOR [VALUE]`.
+fn a11y(a: &Args<'_>) -> Result<Op, String> {
+	let [name, selector, value @ ..] = a.args else {
+		return Err("a11y: expected ACTION SELECTOR [VALUE]".to_owned());
+	};
+	let (_, action) = A11Y_ACTIONS
+		.iter()
+		.find(|(n, _)| *n == name.text)
+		.ok_or_else(|| format!("a11y: unknown action {:?}", name.text))?;
+	let name = name.text.as_str();
+	let data = match action {
+		Action::SetScrollOffset => {
+			let (x, y) = a11y_pair(name, "X,Y", value)?;
+			A11yData::Offset(x, y)
+		},
+		Action::SetTextSelection => {
+			let (anchor, focus) = a11y_pair(name, "ANCHOR,FOCUS", value)?;
+			A11yData::Selection(anchor, focus)
+		},
+		Action::SetValue | Action::ReplaceSelectedText => match value {
+			[] => return Err(format!("a11y {name}: missing value")),
+			// One token verbatim: a quoted "" clears.
+			[text] => A11yData::Text(text.text.clone()),
+			_ => A11yData::Text(a.rest(2)?),
+		},
+		_ if value.is_empty() => A11yData::None,
+		_ => return Err(format!("a11y {name}: takes no value")),
+	};
+	Ok(Op::A11y { action: *action, selector: selector.text.clone(), data })
+}
+
+/// Parses the `X,Y` (or `X Y`) value of `a11y` action `name`.
+fn a11y_pair<T: std::str::FromStr>(
+	name: &str,
+	what: &str,
+	value: &[Token],
+) -> Result<(T, T), String> {
+	let joined = value
+		.iter()
+		.map(|t| t.text.as_str())
+		.collect::<Vec<_>>()
+		.join(" ");
+	let parts: Vec<&str> = joined
+		.split(|c: char| c == ',' || c.is_whitespace())
+		.filter(|p| !p.is_empty())
+		.collect();
+	let num = |s: &str| {
+		s.parse()
+			.map_err(|_| format!("a11y {name}: bad number {s:?}"))
+	};
+	match parts[..] {
+		[x, y] => Ok((num(x)?, num(y)?)),
+		_ => Err(format!("a11y {name}: expected {what}, got {joined:?}")),
+	}
+}
+
+/// An app's own scenario commands (the harness's `window.__demo` hooks).
+pub trait World: fmt::Display + Sized {
+	/// The app they drive.
+	type App;
+
+	/// Parses `a`; `None` when its word is not one of the app's commands.
+	/// Errors use the harness's wording (see [`Args`]).
+	fn parse(a: &Args<'_>) -> Option<Result<Self, String>>;
+
+	/// Runs the command on `app`; the settle is how long the next command
+	/// waits.
+	///
+	/// # Errors
+	/// The command is unsupported, failed, or ends what the scenario can do.
+	fn run(&self, app: &mut Self::App) -> Result<crate::Settle<Self::App>, crate::CommandError>;
+}
+
+/// One scenario command: the harness's or the app's.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command<W> {
+	/// A harness command.
+	Op(Op),
+	/// An app command.
+	World(W),
+}
+
+impl<W: fmt::Display> fmt::Display for Command<W> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Op(op) => op.fmt(f),
+			Self::World(world) => world.fmt(f),
+		}
+	}
+}
+
+/// Writes a quoted DSL string.
+pub fn quoted(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
+	f.write_str("\"")?;
+	for ch in s.chars() {
+		if ch == '"' || ch == '\\' {
+			f.write_str("\\")?;
+		}
+		write!(f, "{ch}")?;
+	}
+	f.write_str("\"")
+}
+
+/// Writes a single-token argument: bare when it tokenizes back to itself,
+/// quoted otherwise.
+fn word(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
+	let bare = !s.is_empty() && !s.starts_with('"') && !s.contains([' ', '\t', '#']);
+	if bare { f.write_str(s) } else { quoted(f, s) }
+}
+
+/// Writes held modifiers as option words (` ctrl meta alt shift`).
+fn mod_words(f: &mut fmt::Formatter<'_>, m: Modifiers) -> fmt::Result {
+	for (on, name) in [(m.ctrl, "ctrl"), (m.cmd, "meta"), (m.alt, "alt"), (m.shift, "shift")] {
+		if on {
+			write!(f, " {name}")?;
+		}
+	}
+	Ok(())
+}
+
+/// Folds a modifier word into `mods`; false when `word` is not one.
+fn modifier(word: &str, mods: &mut Modifiers) -> bool {
+	match word {
+		"ctrl" | "control" => mods.ctrl = true,
+		"meta" | "cmd" => mods.cmd = true,
+		"alt" | "option" => mods.alt = true,
+		"shift" => mods.shift = true,
+		_ => return false,
+	}
+	true
+}
+
+/// Splits `click`'s trailing option words off its target: the target's
+/// token count and the options.
+fn click_opts(args: &[Token]) -> (usize, ClickOpts) {
+	let mut opts = ClickOpts::default();
+	let mut end = args.len();
+	while end > 1 && !args[end - 1].quoted {
+		let word = args[end - 1].text.as_str();
+		if word == "right" {
+			opts.right = true;
+		} else if !modifier(word, &mut opts.mods) {
+			break;
+		}
+		end -= 1;
+	}
+	(end, opts)
+}
+
+/// The DSL name of a scroll phase.
+const fn phase_name(p: ScrollPhase) -> &'static str {
+	match p {
+		ScrollPhase::None => "none",
+		ScrollPhase::Began => "began",
+		ScrollPhase::Changed => "changed",
+		ScrollPhase::Ended => "ended",
+		ScrollPhase::Cancelled => "cancelled",
+		ScrollPhase::MayBegin => "maybegin",
+	}
+}
+
+/// Parses `wheel`'s options after `dx dy`.
+fn wheel_opts(args: &[Token]) -> Result<WheelOpts, String> {
+	let mut opts = WheelOpts::default();
+	let mut it = args.iter();
+	while let Some(t) = it.next() {
+		if modifier(&t.text, &mut opts.mods) {
+			continue;
+		}
+		match t.text.as_str() {
+			"lines" => opts.lines = true,
+			which @ ("phase" | "momentum") => {
+				let name = it.next().map_or("", |t| t.text.as_str());
+				let phase = match name {
+					"none" => ScrollPhase::None,
+					"began" => ScrollPhase::Began,
+					"changed" => ScrollPhase::Changed,
+					"ended" => ScrollPhase::Ended,
+					"cancelled" => ScrollPhase::Cancelled,
+					"maybegin" => ScrollPhase::MayBegin,
+					v => return Err(format!("wheel: bad {which} {v:?}")),
+				};
+				if which == "phase" {
+					opts.phase = phase;
+				} else {
+					opts.momentum = phase;
+				}
+			},
+			v => return Err(format!("wheel: unknown option {v:?}")),
+		}
+	}
+	Ok(opts)
+}
+
+/// A command plus the source line it came from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step<W> {
+	/// 1-based source line.
+	pub line: usize,
+	/// The trimmed source text.
+	pub src:  String,
+	/// The parsed command.
+	pub cmd:  Command<W>,
+}
+
+/// Parse failure with file/line context.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{file}:{line}: {message}")]
+pub struct ScenarioError {
+	/// Source name.
+	pub file:    String,
+	/// 1-based line.
+	pub line:    usize,
+	/// What is wrong.
+	pub message: String,
+}
+
+/// One token: its text and whether it was a quoted string.
+#[derive(Clone, Debug)]
+pub struct Token {
+	/// Unescaped text.
+	pub text:   String,
+	/// Written as a `"…"` string (never a number or keyword).
+	pub quoted: bool,
+}
+
+/// Splits a line into tokens, stopping at a `#` comment.
+fn tokenize(line: &str) -> Result<Vec<Token>, String> {
+	let mut out = Vec::new();
+	let mut chars = line.chars().peekable();
+	while let Some(&c) = chars.peek() {
+		match c {
+			' ' | '\t' => {
+				chars.next();
+			},
+			'#' => break,
+			'"' => {
+				chars.next();
+				let mut text = String::new();
+				loop {
+					match chars.next() {
+						None => return Err("unterminated string".to_owned()),
+						Some('"') => break,
+						Some('\\') => match chars.next() {
+							Some(d) => text.push(d),
+							None => return Err("unterminated string".to_owned()),
+						},
+						Some(d) => text.push(d),
+					}
+				}
+				out.push(Token { text, quoted: true });
+			},
+			_ => {
+				let mut text = String::new();
+				while let Some(&d) = chars.peek() {
+					if d == ' ' || d == '\t' {
+						break;
+					}
+					text.push(d);
+					chars.next();
+				}
+				out.push(Token { text, quoted: false });
+			},
+		}
+	}
+	Ok(out)
+}
+
+/// `^-?(\d+\.?\d*|\.\d+)$` on an unquoted token.
+fn is_num(token: Option<&Token>) -> bool {
+	let Some(token) = token.filter(|t| !t.quoted) else {
+		return false;
+	};
+	let s = token.text.strip_prefix('-').unwrap_or(&token.text);
+	let (int, frac) = match s.split_once('.') {
+		Some((int, frac)) => (int, Some(frac)),
+		None => (s, None),
+	};
+	let digits = |p: &str| p.bytes().all(|b| b.is_ascii_digit());
+	match frac {
+		None => !int.is_empty() && digits(int),
+		Some(frac) => digits(int) && digits(frac) && (!int.is_empty() || !frac.is_empty()),
+	}
+}
+
+/// One command's word and arguments, with accessors producing the harness's
+/// error messages.
+pub struct Args<'a> {
+	/// The command word.
+	pub head: &'a str,
+	/// Tokens after the command word.
+	pub args: &'a [Token],
+}
+
+impl Args<'_> {
+	/// Argument count.
+	pub const fn len(&self) -> usize {
+		self.args.len()
+	}
+
+	/// Whether there are no arguments.
+	pub const fn is_empty(&self) -> bool {
+		self.args.is_empty()
+	}
+
+	/// Whether argument `i` is an unquoted number.
+	pub fn is_num(&self, i: usize) -> bool {
+		is_num(self.args.get(i))
+	}
+
+	/// Argument `i` as a number.
+	pub fn num(&self, i: usize, what: &str) -> Result<f64, String> {
+		match self.args.get(i) {
+			Some(a) if is_num(Some(a)) => a
+				.text
+				.parse()
+				.map_err(|_| format!("{}: bad number {:?}", self.head, a.text)),
+			arg => {
+				let got = arg.map_or_else(|| "nothing".to_owned(), |a| format!("{:?}", a.text));
+				Err(format!("{}: expected number for {what}, got {got}", self.head))
+			},
+		}
+	}
+
+	/// Argument `i` as an `f32`.
+	pub fn num32(&self, i: usize, what: &str) -> Result<f32, String> {
+		self.num(i, what).map(|v| v as f32)
+	}
+
+	/// Requires exactly `n` arguments.
+	pub fn arity(&self, n: usize) -> Result<(), String> {
+		if self.args.len() == n {
+			Ok(())
+		} else {
+			Err(format!("{}: expected {n} argument(s), got {}", self.head, self.args.len()))
+		}
+	}
+
+	/// A single `on|off` argument.
+	pub fn on_off(&self) -> Result<bool, String> {
+		self.arity(1)?;
+		match self.args[0].text.as_str() {
+			"on" => Ok(true),
+			"off" => Ok(false),
+			v => Err(format!("{}: expected on|off, got {v:?}", self.head)),
+		}
+	}
+
+	/// Arguments from `from` on, joined by spaces (non-empty).
+	pub fn rest(&self, from: usize) -> Result<String, String> {
+		let s = self
+			.args
+			.get(from..)
+			.unwrap_or_default()
+			.iter()
+			.map(|a| a.text.as_str())
+			.collect::<Vec<_>>()
+			.join(" ");
+		let s = s.trim();
+		if s.is_empty() {
+			return Err(format!("{}: missing argument", self.head));
+		}
+		Ok(s.to_owned())
+	}
+
+	/// A single argument's text.
+	pub fn text(&self) -> Result<String, String> {
+		self.arity(1)?;
+		Ok(self.args[0].text.clone())
+	}
+
+	/// Two numeric arguments starting at `i` as a point.
+	pub fn point(&self, i: usize) -> Result<Point, String> {
+		Ok([self.num32(i, "x")?, self.num32(i + 1, "y")?])
+	}
+}
+
+/// Parses one line; `Ok(None)` for blank and comment-only lines.
+pub fn parse_line<W: World>(raw: &str) -> Result<Option<Command<W>>, String> {
+	let tokens = tokenize(raw)?;
+	let Some((head, args)) = tokens.split_first() else {
+		return Ok(None);
+	};
+	let a = Args { head: &head.text, args };
+	if let Some(op) = Op::parse(&a)? {
+		return Ok(Some(Command::Op(op)));
+	}
+	match W::parse(&a) {
+		Some(world) => world.map(|w| Some(Command::World(w))),
+		None => Err(format!("unknown command {:?}", a.head)),
+	}
+}
+
+/// Parses one line as a harness command: `Ok(None)` for blank lines and
+/// words that are not harness commands (control or app commands).
+pub fn parse_op(raw: &str) -> Result<Option<Op>, String> {
+	let tokens = tokenize(raw)?;
+	let Some((head, args)) = tokens.split_first() else {
+		return Ok(None);
+	};
+	Op::parse(&Args { head: &head.text, args })
+}
+
+/// Whether `raw` has no command (blank or comment-only; false when it does
+/// not tokenize).
+pub fn is_blank(raw: &str) -> bool {
+	tokenize(raw).is_ok_and(|tokens| tokens.is_empty())
+}
+
+/// Parses scenario source into steps; fails on the first bad line.
+pub fn parse<W: World>(source: &str, file: &str) -> Result<Vec<Step<W>>, ScenarioError> {
+	let mut steps = Vec::new();
+	for (idx, raw) in source.split('\n').enumerate() {
+		let raw = raw.strip_suffix('\r').unwrap_or(raw);
+		let line = idx + 1;
+		match parse_line(raw) {
+			Ok(Some(cmd)) => steps.push(Step { line, src: raw.trim().to_owned(), cmd }),
+			Ok(None) => {},
+			Err(message) => return Err(ScenarioError { file: file.to_owned(), line, message }),
+		}
+	}
+	Ok(steps)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A world with one command, `run "<prompt>" [x y]`.
+	#[derive(Clone, Debug, PartialEq)]
+	struct Run(String, Option<Point>);
+
+	impl fmt::Display for Run {
+		fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+			f.write_str("run ")?;
+			quoted(f, &self.0)?;
+			if let Some([x, y]) = self.1 {
+				write!(f, " {x} {y}")?;
+			}
+			Ok(())
+		}
+	}
+
+	impl World for Run {
+		type App = ();
+
+		fn parse(a: &Args<'_>) -> Option<Result<Self, String>> {
+			(a.head == "run").then(|| {
+				let at = if a.len() == 3 {
+					Some(a.point(1)?)
+				} else {
+					None
+				};
+				Ok(Self(a.args[0].text.clone(), at))
+			})
+		}
+
+		fn run(&self, (): &mut ()) -> Result<crate::Settle<()>, crate::CommandError> {
+			Ok(crate::Settle::NONE)
+		}
+	}
+
+	#[test]
+	fn parses_harness_grammar() {
+		let src = "size 1440 900 # boot\n\nrun \"audit \\\"auth\\\"\" 10 -2.5\nclick \
+		           .backlink.sm\nclick 3 4 right shift\nkey Meta+k\ndown 5 6\nmove 7 8\nup\nwheel 0 \
+		           -3 ctrl phase began lines\ndblclick .icon-btn.wide\nappearance dark\ntarget \
+		           popup\nmenu view.wrap\nmenu \"open #2\"\nmenu-close\n";
+		let steps = parse::<Run>(src, "t.txt").unwrap();
+		let cmds: Vec<_> = steps.iter().map(|s| s.cmd.clone()).collect();
+		assert_eq!(cmds, [
+			Command::Op(Op::Size { w: 1440.0, h: 900.0, scale: None }),
+			Command::World(Run("audit \"auth\"".to_owned(), Some([10.0, -2.5]))),
+			Command::Op(Op::Click {
+				target: ClickTarget::Selector(".backlink.sm".to_owned()),
+				clicks: 1,
+				opts:   ClickOpts::default(),
+			}),
+			Command::Op(Op::Click {
+				target: ClickTarget::At([3.0, 4.0]),
+				clicks: 1,
+				opts:   ClickOpts {
+					right: true,
+					mods:  Modifiers { shift: true, ..Modifiers::default() },
+				},
+			}),
+			Command::Op(Op::Key("Meta+k".to_owned())),
+			Command::Op(Op::Down(Some([5.0, 6.0]))),
+			Command::Op(Op::Move { x: 7.0, y: 8.0 }),
+			Command::Op(Op::Up(None)),
+			Command::Op(Op::Wheel {
+				dx:   0.0,
+				dy:   -3.0,
+				opts: WheelOpts {
+					mods: Modifiers { ctrl: true, ..Modifiers::default() },
+					phase: ScrollPhase::Began,
+					lines: true,
+					..WheelOpts::default()
+				},
+			}),
+			Command::Op(Op::Click {
+				target: ClickTarget::Selector(".icon-btn.wide".to_owned()),
+				clicks: 2,
+				opts:   ClickOpts::default(),
+			}),
+			Command::Op(Op::Appearance(true)),
+			Command::Op(Op::Target("popup".to_owned())),
+			Command::Op(Op::Menu("view.wrap".to_owned())),
+			Command::Op(Op::Menu("open #2".to_owned())),
+			Command::Op(Op::MenuClose),
+		]);
+		assert_eq!(steps[1].line, 3);
+		for cmd in cmds {
+			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+		}
+	}
+
+	#[test]
+	fn errors_carry_file_and_line() {
+		let err = parse::<Run>("move 1 2\nwait soon\n", "g.txt").unwrap_err();
+		assert_eq!(err.to_string(), "g.txt:2: wait: expected number for ms, got \"soon\"");
+		let line = |src| parse_line::<Run>(src).unwrap_err();
+		assert_eq!(line("shot a/b"), "shot: name must match [A-Za-z0-9_.-]+, got \"a/b\"");
+		assert_eq!(line("type \"open"), "unterminated string");
+		assert_eq!(line("wait \"5\""), "wait: expected number for ms, got \"5\"");
+		assert_eq!(line("frob"), "unknown command \"frob\"");
+		assert_eq!(line("menu"), "menu: expected 1 argument(s), got 0");
+		assert_eq!(line("menu-close now"), "menu-close: expected 0 argument(s), got 1");
+	}
+
+	#[test]
+	fn a11y_actions_parse_with_their_values() {
+		let a11y = |action, selector: &str, data| {
+			Command::Op(Op::A11y { action, selector: selector.to_owned(), data })
+		};
+		let src = "a11y click \"#save\"\na11y set-value .search \"\"\na11y set-value input hello \
+		           world\na11y replace-selected-text \"#f\" \"a \\\"b\\\"\"\na11y set-scroll-offset \
+		           .list 0,-12.5\na11y set-scroll-offset .list 3 4\na11y set-text-selection \"#f \
+		           input\" 2,5\na11y expand \"[role=tree] > .row\"\n";
+		let cmds: Vec<_> = parse::<Run>(src, "a.txt")
+			.unwrap()
+			.into_iter()
+			.map(|s| s.cmd)
+			.collect();
+		assert_eq!(cmds, [
+			a11y(Action::Click, "#save", A11yData::None),
+			a11y(Action::SetValue, ".search", A11yData::Text(String::new())),
+			a11y(Action::SetValue, "input", A11yData::Text("hello world".to_owned())),
+			a11y(Action::ReplaceSelectedText, "#f", A11yData::Text("a \"b\"".to_owned())),
+			a11y(Action::SetScrollOffset, ".list", A11yData::Offset(0.0, -12.5)),
+			a11y(Action::SetScrollOffset, ".list", A11yData::Offset(3.0, 4.0)),
+			a11y(Action::SetTextSelection, "#f input", A11yData::Selection(2, 5)),
+			a11y(Action::Expand, "[role=tree] > .row", A11yData::None),
+		]);
+		for cmd in cmds {
+			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+		}
+		let line = |src| parse_line::<Run>(src).unwrap_err();
+		assert_eq!(line("a11y click"), "a11y: expected ACTION SELECTOR [VALUE]");
+		assert_eq!(line("a11y press .x"), "a11y: unknown action \"press\"");
+		assert_eq!(line("a11y set-value .x"), "a11y set-value: missing value");
+		assert_eq!(line("a11y focus .x now"), "a11y focus: takes no value");
+		assert_eq!(
+			line("a11y set-text-selection .x 1"),
+			"a11y set-text-selection: expected ANCHOR,FOCUS, got \"1\""
+		);
+		assert_eq!(
+			line("a11y set-text-selection .x 1,-2"),
+			"a11y set-text-selection: bad number \"-2\""
+		);
+	}
+
+	#[test]
+	fn drops_and_drag_ends_parse_with_their_data() {
+		let src =
+			"drop .zone file /tmp/a.png file \"/tmp/b c.txt\" text \"hi \\\"x\\\"\" url \
+			 https://x.dev copy\ndrop 10 20.5 text move\ndrop \"#list .row\" url u\ndrag-end \
+			 link\ndrag-end\n";
+		let cmds: Vec<_> = parse::<Run>(src, "d.txt")
+			.unwrap()
+			.into_iter()
+			.map(|s| s.cmd)
+			.collect();
+		let data = |files: &[&str], text: Option<&str>, urls: &[&str]| DragData {
+			files: files.iter().map(Into::into).collect(),
+			text: text.map(str::to_owned),
+			urls: urls.iter().map(|u| (*u).to_owned()).collect(),
+			..DragData::default()
+		};
+		assert_eq!(cmds, [
+			Command::Op(Op::Drop {
+				target: ClickTarget::Selector(".zone".to_owned()),
+				data:   data(&["/tmp/a.png", "/tmp/b c.txt"], Some("hi \"x\""), &["https://x.dev"]),
+				op:     Some(DropOp::Copy),
+			}),
+			Command::Op(Op::Drop {
+				target: ClickTarget::At([10.0, 20.5]),
+				data:   data(&[], Some("move"), &[]),
+				op:     None,
+			}),
+			Command::Op(Op::Drop {
+				target: ClickTarget::Selector("#list .row".to_owned()),
+				data:   data(&[], None, &["u"]),
+				op:     None,
+			}),
+			Command::Op(Op::DragEnd(Some(DropOp::Link))),
+			Command::Op(Op::DragEnd(None)),
+		]);
+		for cmd in cmds {
+			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+		}
+		let line = |src| parse_line::<Run>(src).unwrap_err();
+		assert_eq!(line("drop .zone"), "drop: the drag carries nothing (file, text or url)");
+		assert_eq!(line("drop .zone file"), "drop: file needs a value");
+		assert_eq!(line("drop .zone text a copy move"), "drop: more than one operation");
+		assert_eq!(line("drop .zone text a frob"), "drop: unknown option \"frob\"");
+		assert_eq!(line("drag-end maybe"), "drag-end: expected copy|move|link|none, got \"maybe\"");
+	}
+
+	#[test]
+	fn system_commands_parse_with_their_answers() {
+		let src = "dialog open /a \"/b c\"\ndialog 3 save /tmp/x.txt\ndialog cancel\ndialog button \
+		           1 checked\ndialog 2 button 0\nnotification-click build done\nnotification-click \
+		           \"id 2\"\nglobal-shortcut CmdOrCtrl+Shift+K\nopen-files /a.txt /b.txt\nopen-url \
+		           kraken://open?repo=x\nsecond-instance --repo \"\" /tmp\nsecond-instance\npower \
+		           lock\n";
+		let cmds: Vec<_> = parse::<Run>(src, "s.txt")
+			.unwrap()
+			.into_iter()
+			.map(|s| s.cmd)
+			.collect();
+		let op = Command::Op;
+		assert_eq!(cmds, [
+			op(Op::Dialog {
+				id:     None,
+				answer: DialogAnswer::Open(vec!["/a".into(), "/b c".into()]),
+			}),
+			op(Op::Dialog { id: Some(3), answer: DialogAnswer::Save("/tmp/x.txt".into()) }),
+			op(Op::Dialog { id: None, answer: DialogAnswer::Cancel }),
+			op(Op::Dialog {
+				id:     None,
+				answer: DialogAnswer::Button { index: 1, checked: Some(true) },
+			}),
+			op(Op::Dialog {
+				id:     Some(2),
+				answer: DialogAnswer::Button { index: 0, checked: None },
+			}),
+			op(Op::NotificationClick { id: "build".to_owned(), action: Some("done".to_owned()) }),
+			op(Op::NotificationClick { id: "id 2".to_owned(), action: None }),
+			op(Op::GlobalShortcut("CmdOrCtrl+Shift+K".parse().unwrap())),
+			op(Op::OpenFiles(vec!["/a.txt".into(), "/b.txt".into()])),
+			op(Op::OpenUrl("kraken://open?repo=x".to_owned())),
+			op(Op::SecondInstance(vec!["--repo".to_owned(), String::new(), "/tmp".to_owned()])),
+			op(Op::SecondInstance(Vec::new())),
+			op(Op::Power(PowerEvent::Lock)),
+		]);
+		for cmd in cmds {
+			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+		}
+		let line = |src| parse_line::<Run>(src).unwrap_err();
+		assert_eq!(
+			line("dialog"),
+			"dialog: expected [ID] open PATH... | save PATH | cancel | button N [checked|unchecked]"
+		);
+		assert_eq!(line("dialog open"), "dialog open: expected PATH... (`dialog cancel` picks none)");
+		assert_eq!(line("dialog save /a /b"), "dialog save: expected one PATH");
+		assert_eq!(line("dialog button x"), "dialog button: bad button index \"x\"");
+		assert_eq!(line("dialog button 1 maybe"), "dialog button: expected N [checked|unchecked]");
+		assert_eq!(
+			line("global-shortcut Hyper+K"),
+			"global-shortcut: unknown accelerator modifier `Hyper` in \"Hyper+K\""
+		);
+		assert_eq!(line("power nap"), "power: expected suspend|resume|lock|unlock, got \"nap\"");
+		assert_eq!(line("open-files"), "open-files: expected PATH...");
+	}
+}

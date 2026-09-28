@@ -1,64 +1,292 @@
-//! Runs a `stencil-ui` document in a `stencil-platform` window.
+//! The generic Stencil app runtime: every app (`stencil-app`, `kraken`,
+//! `reel`) is a [`Doc`] plus an [`App`] impl, and gets the same window
+//! driver, headless session, command line and control protocol.
 //!
-//! [`DocWindow`] is the generic windowed driver: it owns the GPU surface and
-//! renderer, translates platform events into document input ([`translate`]),
-//! drags the window from `-webkit-app-region: drag` areas, pushes cursor,
-//! tooltip, text caret and copied text back to the host ([`HostSync`]) and
-//! paces frames on the host's display clock. The app is any [`Doc`]: a
-//! struct owning its `Ui<Self>` plus whatever host-side effects its handlers
-//! queue.
+//! - [`DocWindow`] runs a document in a `stencil-platform` window: GPU surface
+//!   and renderer, input translation ([`translate`]), `-webkit-app-region`
+//!   dragging, host sync ([`HostSync`]), frame pacing, frame timing
+//!   (`STENCIL_PERF`), frozen timelines and, with a control endpoint, the live
+//!   control channel.
+//! - [`Session`] runs the same app offscreen on a virtual clock, driven by
+//!   [`scenario`] commands (`shot`, `serve`).
+//! - [`cli::run`] is every app's command line (window, `shot`, `serve`, `ctl`);
+//!   [`#[app]`](app) on an app's boot function implements [`App`] and emits the
+//!   `main` calling it.
+//! - [`Menus`] are a document's native menus (Electron's application and window
+//!   menus, context menus, Dock menu and tray): the app keeps them in its
+//!   document and changes them from any handler; [`DocWindow`] installs them in
+//!   the window, and chosen items arrive at [`Doc::menu_action`] on every
+//!   driver (headless through the scenario `menu` command).
+//! - Accessibility: while an assistive technology reads a window, [`DocWindow`]
+//!   keeps the host's AccessKit tree of the document current (a complete tree
+//!   on activation, then one per frame that changed it) and routes the actions
+//!   it requests (press, focus, scroll, set value, …) to the document. `ctl
+//!   a11y` prints that tree on every driver, and the scenario's `a11y ACTION
+//!   SELECTOR [VALUE]` performs those actions.
+//! - System drag and drop (Electron's HTML5 drops and `startDrag`): drags over
+//!   a window reach the document as HTML5 drag events (`DragEnter`, `DragOver`,
+//!   `DragLeave`, `Drop` at the element under the pointer), and [`DocWindow`]
+//!   answers the system with the operation the `DragOver` handlers chose; a
+//!   document drags its data out with
+//!   [`Document::start_drag`](stencil_ui::Document::start_drag) from a press
+//!   handler (on the web only the primary `PointerDown`), [`HostSync`] hands it
+//!   to the host, and the outcome reaches the source element as `DragEnd`.
+//!   Headless (and over `--control`), the scenario's `drop TARGET …` plays a
+//!   drag from another app and fails when the target rejects it, `drag-end
+//!   [OP]` ends the document's drag out, and `ctl stats` shows it (`drag`).
+//! - [`System`] is a document's system integration (Electron's `dialog`,
+//!   `shell`, `Notification`, clipboard writes, Dock / taskbar and window
+//!   state, recent documents, `globalShortcut`, `powerSaveBlocker`, accent
+//!   color and displays): handlers call it without a [`Host`], [`DocWindow`]
+//!   pushes the requests (state only when it changed), and the answers (dialog
+//!   results under the id the call returned, notification clicks, files and
+//!   URLs to open, second launches, global shortcuts, power and accent changes,
+//!   failed calls) arrive at [`Doc::system_event`] on every driver. Headless
+//!   sessions record every request (`ctl system`) and answer them
+//!   deterministically through scenario commands (`dialog open /a`, `dialog
+//!   button 1 checked`, `notification-click ID`, `global-shortcut ACCEL`,
+//!   `open-files`, `power lock`, …).
 //!
 //! ```ignore
-//! let gpu = Rc::new(Gpu::new()?);
-//! let options = WindowOptions { chrome: Chrome::None, ..WindowOptions::default() };
-//! stencil_platform::run(options.clone(), DocWindow::new(gpu, MyDoc::new(), &options))
+//! // The app crate:
+//! #[stencil_window::app(name = "kraken", world = World, window = options)]
+//! pub fn boot(args: &[String], mode: Mode) -> Result<Kraken, String> { … }
+//!
+//! // Its src/main.rs:
+//! use stencil_kraken::main;
 //! ```
 //!
-//! `stencil-app` keeps its own driver (perf capture, the live control
-//! channel, frozen timelines) but shares the conversions and [`HostSync`].
+//! Menus live in the document and report back through its hooks:
+//!
+//! ```ignore
+//! impl Doc for Notes {
+//! 	fn menus(&mut self) -> Option<&mut Menus> {
+//! 		Some(&mut self.menus)
+//! 	}
+//!
+//! 	fn menu_action(&mut self, id: &str) {
+//! 		match id {
+//! 			"wrap" => {
+//! 				self.wrap = !self.wrap;
+//! 				// Menus are data: install the new state.
+//! 				self.menus.set_bar(Some(self.bar()));
+//! 			},
+//! 			"delete" => self.delete_selection(),
+//! 			_ => {},
+//! 		}
+//! 	}
+//! }
+//!
+//! // In a secondary-button `PointerDown` handler:
+//! let menu = Menu::new().item(Action::new("delete", "Delete").keys("Backspace"));
+//! notes.menus.popup(menu, event.x, event.y);
+//! ```
+//!
+//! So do dialogs and other system calls, answered by id:
+//!
+//! ```ignore
+//! // In a click handler:
+//! let pick = OpenDialog { multiple: true, ..OpenDialog::default() };
+//! notes.import = Some(notes.system.open_dialog(pick));
+//! notes.system.set_badge(Some("3"));
+//!
+//! impl Doc for Notes {
+//! 	fn system(&mut self) -> Option<&mut System> {
+//! 		Some(&mut self.system)
+//! 	}
+//!
+//! 	fn system_event(&mut self, event: &SystemEvent) {
+//! 		match event {
+//! 			SystemEvent::Dialog { id, result: DialogResult::Open { files, .. } }
+//! 				if Some(*id) == self.import =>
+//! 			{
+//! 				self.import_files(files);
+//! 			},
+//! 			SystemEvent::Failed { error, .. } => self.toast(error.to_string()),
+//! 			_ => {},
+//! 		}
+//! 	}
+//! }
+//!
+//! // Headless: `click .import`, then `dialog open /tmp/a.md /tmp/b.md`.
+//! ```
+//!
+//! The control protocol (the same on a headless `serve` and a live window,
+//! on a Unix-domain socket or a loopback TCP port) takes one command per
+//! line: any scenario command (harness input, the app's world commands),
+//! plus `dump`, `tree`, `pick`, `state`, `stats`, `layers`, `a11y`, `menus`,
+//! `system`, `perf`, `resize`, `thaw` and `quit` ([`control::Control`]).
+//! Each gets one JSON line back: `{"ok":true,…}` or `{"ok":false,"error":…}`.
+// Unix-domain control sockets on Windows.
+#![cfg_attr(windows, feature(windows_unix_domain_sockets))]
 
+#[cfg(not(target_arch = "wasm32"))]
+mod app;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cli;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod control;
 mod convert;
+pub mod dump;
+#[cfg(not(target_arch = "wasm32"))]
+mod live;
+mod menus;
+#[cfg(not(target_arch = "wasm32"))]
+mod pane;
+pub mod perf;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod scenario;
+#[cfg(not(target_arch = "wasm32"))]
+mod session;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod synth;
+mod system;
+mod window;
 
-use std::rc::Rc;
+use std::sync::Arc;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use app::{App, CommandError, Companion, Mode, Settle};
 pub use convert::{cursor, edit_command, key, modifiers, scroll_phase, translate};
-use stencil_platform::{
-	self as platform, App, EditCommand, Event, FrameTime, Host, MouseButton, Size, WindowOptions,
+pub use menus::{Menus, icon_image};
+#[cfg(not(target_arch = "wasm32"))]
+pub use pane::Pane;
+pub use serde_json::Value as Json;
+#[cfg(not(target_arch = "wasm32"))]
+pub use session::{Session, Viewport};
+#[cfg(not(target_arch = "wasm32"))]
+pub use stencil_macros::app;
+use stencil_platform::{self as platform, Event, Host};
+pub use stencil_platform::{
+	AccelMods, Accelerator, Action, Check, ClipboardData, Contents, DialogId, DialogResult, Display,
+	FileFilter, HostError, Image, KeepAwake, Menu, MenuItem, MessageBox, MessageKind, Notification,
+	OpenDialog, Pick, PowerEvent, Progress, Role, RoleItem, SaveDialog, Submenu, SubmenuKind, Tray,
+	WindowOptions,
 };
-use stencil_ui::{
-	HasUi, InputEvent, PointerButton, Ui,
-	gfx::{self, Gpu, Renderer, Surface},
-	input::InputState,
-	paint,
-};
+use stencil_ui::{HasUi, Ui, gfx, input::InputState, paint};
+pub use system::{Call, System, SystemEvent};
+pub use window::DocWindow;
+#[cfg(target_os = "macos")]
+pub use window::open;
 
-/// An app shown in a [`DocWindow`]: its document plus host-side behavior.
+/// The first document's name for the control protocol's `target` command.
+pub const MAIN: &str = "main";
+
+/// Wakes a driver from any thread: its document's [`Doc::refresh`] runs on
+/// the UI thread soon after.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// A document and its app-side behavior, run by [`DocWindow`] and
+/// [`Session`].
 ///
-/// Every hook has a no-op default; handlers mutate the app and queue
-/// host effects (show another window, quit) that [`Doc::sync`] applies.
-pub trait Doc: HasUi {
+/// Every hook has a default; handlers mutate the app and queue host
+/// effects (show another window, quit) that [`Doc::sync`] applies. Hooks
+/// without a [`Host`] run on every driver, headless ones included.
+pub trait Doc: HasUi + 'static {
+	/// How to wake the driver from worker threads or other windows. Called
+	/// once, before the first frame.
+	fn waker(&mut self, _wake: Wake) {}
+
 	/// The window exists (host services are available, other windows can be
-	/// opened). Called once, before the first frame.
+	/// opened). Called once, after [`Doc::waker`] (windows only).
 	fn attached(&mut self, _host: &mut Host) {}
 
-	/// Advances app logic to `now_ms` (host clock, ms since attach) before the
+	/// Advances app logic to `now_ms` (app time, ms since start) before the
 	/// document updates. Returns whether the app needs another frame.
 	fn tick(&mut self, _now_ms: f64) -> bool {
 		false
 	}
 
+	/// Brings the document to document time `now_ms` (app time minus
+	/// `freeze-anims` spans): animations, due timers and callbacks, style,
+	/// layout and hover. Returns whether another frame is needed.
+	fn update(&mut self, now_ms: f64) -> bool {
+		update(self, now_ms)
+	}
+
+	/// A [`Wake`] arrived: applies background results and changes made by
+	/// other documents.
+	fn refresh(&mut self) {}
+
+	/// The system appearance is (now) dark or light; called at start and on
+	/// every change (the `appearance` scenario command headless).
+	fn appearance(&mut self, _dark: bool) {}
+
+	/// The color behind the document: its canvas background (CSS root
+	/// background propagation). Opaque drivers composite it over white.
+	fn background(&mut self) -> gfx::Color {
+		paint::canvas_color(self.ui())
+	}
+
 	/// A window or environment event, before it reaches the document
-	/// (`WindowMoved`, `Appearance`, …). Return `true` to consume it.
+	/// (`WindowMoved`, `Fullscreen`, …). Return `true` to consume it
+	/// (windows only).
 	fn host_event(&mut self, _host: &mut Host, _event: &Event) -> bool {
 		false
 	}
 
-	/// [`platform::Proxy::wake`] arrived (another window or a worker thread).
-	fn wake(&mut self, _host: &mut Host) {}
-
 	/// Applies host effects queued by handlers. Runs after every event, wake
-	/// and frame.
+	/// and frame (windows only).
 	fn sync(&mut self, _host: &mut Host) {}
+
+	/// The document's native menus (menu bar, Dock menu, tray icon, context
+	/// menus), when it has any: drivers push their changes to the window
+	/// after every event, wake and frame, and the scenario `menu` command
+	/// and `menus` control command read them.
+	fn menus(&mut self) -> Option<&mut Menus> {
+		None
+	}
+
+	/// The [`Action`] `id` was chosen: from the menu bar, a context menu, the
+	/// Dock or tray menu, or by its accelerator (every driver; headless
+	/// through the scenario `menu` command).
+	fn menu_action(&mut self, _id: &str) {}
+
+	/// The context menu opened by [`Menus::popup`] closed, after its
+	/// [`Doc::menu_action`] when an item was chosen. A pointer button the
+	/// document still saw down (the menu swallowed its release) was released
+	/// first.
+	fn menu_closed(&mut self) {}
+
+	/// The tray icon (without a menu; on Windows, a left click) was clicked.
+	fn tray_clicked(&mut self) {}
+
+	/// The document's system integration (dialogs, shell calls,
+	/// notifications, Dock and window state, global shortcuts, …), when it
+	/// uses any: drivers push its requests after every event, wake and
+	/// frame, the scenario's `dialog`, `notification-click` and
+	/// `global-shortcut` commands answer them headless, and the `system`
+	/// control command reads them.
+	fn system(&mut self) -> Option<&mut System> {
+		None
+	}
+
+	/// A system event: a dialog's answer, a notification click, files or a
+	/// URL to open, a second launch, a global shortcut, a power or accent
+	/// color change, changed displays, or a failed [`System`] call (every
+	/// driver; headless through scenario commands).
+	fn system_event(&mut self, _event: &SystemEvent) {}
+}
+
+/// The default [`Doc::update`]: document update, due callbacks, forced
+/// style and layout, hover. Returns whether another frame is needed.
+pub fn update<D: Doc>(doc: &mut D, now_ms: f64) -> bool {
+	let animating = doc.ui().update(now_ms);
+	stencil_ui::run_callbacks(doc);
+	doc.ui().flush();
+	let hovered = Ui::update_hover(doc, D::ui);
+	animating || hovered
+}
+
+/// `background` composited for an opaque surface: over white, unless the
+/// surface is `transparent`.
+pub fn clear_color(background: gfx::Color, transparent: bool) -> gfx::Color {
+	if transparent {
+		return background;
+	}
+	let c = background;
+	let over_white = |v: f32| v * c.a + (1.0 - c.a);
+	gfx::Color::new(over_white(c.r), over_white(c.g), over_white(c.b), 1.0)
 }
 
 /// Host-side state last pushed from a document, to skip redundant calls.
@@ -74,8 +302,9 @@ pub struct HostSync {
 
 impl HostSync {
 	/// Pushes the document's cursor (when `cursor` is set; drivers skip it for
-	/// injected pointer events), tooltip, text-input caret and copied text to
-	/// the host.
+	/// injected pointer events), tooltip, text-input caret, copied text and
+	/// requested drag out of the window
+	/// ([`Document::start_drag`](stencil_ui::Document::start_drag)) to the host.
 	pub fn push(&mut self, host: &mut Host, input: &mut InputState, cursor: bool) {
 		let shape = convert::cursor(input.cursor);
 		if cursor && self.cursor != Some(shape) {
@@ -99,185 +328,11 @@ impl HostSync {
 		if let Some(text) = input.copied.take() {
 			host.set_clipboard_text(&text);
 		}
-	}
-}
-
-/// A platform window showing a [`Doc`].
-pub struct DocWindow<D: Doc> {
-	/// GPU device, shared by every window of the process.
-	gpu:         Rc<Gpu>,
-	/// This window's renderer.
-	renderer:    Renderer,
-	/// Swapchain on the window (from [`App::attached`] on).
-	surface:     Option<Surface>,
-	/// The app.
-	doc:         D,
-	/// The window shows the desktop (vibrancy) through transparent pixels.
-	transparent: bool,
-	/// Host clock (s) at attach; document time is ms since then.
-	start:       f64,
-	/// Document time (ms) of the last frame, kept monotonic.
-	now:         f64,
-	/// Host state last pushed.
-	synced:      HostSync,
-}
-
-impl<D: Doc> DocWindow<D> {
-	/// Wraps `doc` for a window opened with `options` (a `material` makes the
-	/// swapchain transparent).
-	pub fn new(gpu: Rc<Gpu>, doc: D, options: &WindowOptions) -> Self {
-		let renderer = Renderer::new(&gpu);
-		Self {
-			gpu,
-			renderer,
-			surface: None,
-			doc,
-			transparent: options.material.is_some(),
-			start: 0.0,
-			now: 0.0,
-			synced: HostSync::default(),
+		if let Some(out) = input.start_drag_request() {
+			let data = convert::host_drag_data(&out.data);
+			let image = out.image.as_ref().map(convert::host_drag_image);
+			let image = image.as_ref().map(|(bitmap, grab)| (bitmap, *grab));
+			host.start_drag(&data, image, convert::host_drag_ops(out.allowed));
 		}
-	}
-
-	/// The document's clear color: its canvas background, over white in
-	/// opaque windows.
-	fn clear_color(&mut self) -> gfx::Color {
-		let c = paint::canvas_color(self.doc.ui());
-		if self.transparent {
-			return c;
-		}
-		let over_white = |v: f32| v * c.a + (1.0 - c.a);
-		gfx::Color::new(over_white(c.r), over_white(c.g), over_white(c.b), 1.0)
-	}
-
-	/// Brings the document clock to the host's current time before handlers
-	/// run, so animations and timers they start begin now rather than at the
-	/// (possibly long past) last frame, like the DOM's `document.timeline`.
-	fn catch_up(&mut self, host: &Host) {
-		self.now = ((host.now() - self.start) * 1000.0).max(self.now);
-		self.doc.ui().now = self.now;
-	}
-
-	/// Feeds one input event to the document.
-	fn dispatch(&mut self, event: InputEvent) -> bool {
-		Ui::handle_input(&mut self.doc, D::ui, event)
-	}
-
-	/// Pushes document state and the app's queued effects to the host.
-	fn sync(&mut self, host: &mut Host) {
-		self.synced.push(host, &mut self.doc.ui().input, true);
-		self.doc.sync(host);
-	}
-
-	/// [`App::event`] for events the document may handle.
-	fn input(&mut self, host: &mut Host, event: Event) -> bool {
-		if let Event::PointerDown { pos, button: MouseButton::Left, mods, .. } = event {
-			let (x, y) = (pos.x as f32, pos.y as f32);
-			if self.doc.ui().drag_region_at(x, y) {
-				host.begin_window_drag();
-				// The native drag loop swallows the mouse-up.
-				let mods = modifiers(mods);
-				self.dispatch(InputEvent::PointerUp { x, y, button: PointerButton::Primary, mods });
-				return true;
-			}
-		}
-		translate(event).is_some_and(|input| self.dispatch(input))
-	}
-}
-
-impl<D: Doc> App for DocWindow<D> {
-	fn attached(&mut self, host: &mut Host) {
-		#[cfg(target_os = "macos")]
-		// SAFETY: the host's CAMetalLayer lives until its window closes, which
-		// ends this app and drops the surface first.
-		let surface = unsafe { Surface::from_metal_layer(&self.gpu, host.metal_layer()) };
-		#[cfg(windows)]
-		// SAFETY: the host's window outlives this app, which owns the surface.
-		let surface = unsafe { Surface::from_hwnd(&self.gpu, host.hwnd()) };
-		#[cfg(target_arch = "wasm32")]
-		let surface = Surface::from_canvas(&self.gpu, host.canvas());
-		match surface {
-			Ok(mut surface) => {
-				if self.transparent && !surface.set_opaque(&self.gpu, false) {
-					eprintln!("stencil-window: no transparent swapchain; the window stays opaque");
-				}
-				self.surface = Some(surface);
-			},
-			Err(err) => panic!("stencil-window: cannot create the window surface: {err}"),
-		}
-		self.start = host.now();
-		self.doc.ui().set_reduced_motion(host.reduce_motion());
-		self.doc.attached(host);
-		host.request_frame();
-	}
-
-	#[cfg_attr(
-		not(target_os = "macos"),
-		expect(unused_variables, reason = "live-resize presentation is macOS-only")
-	)]
-	fn resized(&mut self, host: &mut Host, size: Size, scale: f64) {
-		self
-			.doc
-			.ui()
-			.set_viewport(size.width as f32, size.height as f32, scale as f32);
-		if let Some(surface) = &mut self.surface {
-			let px = |v: f64| (v * scale).round() as u32;
-			surface.configure(&self.gpu, px(size.width), px(size.height));
-			#[cfg(target_os = "macos")]
-			surface.set_present_with_transaction(host.live_resizing());
-		}
-	}
-
-	fn frame(&mut self, host: &mut Host, time: FrameTime) {
-		self.now = ((time.target - self.start) * 1000.0).max(self.now);
-		let ticking = self.doc.tick(self.now);
-		let animating = self.doc.ui().update(self.now);
-		stencil_ui::run_callbacks(&mut self.doc);
-		self.doc.ui().flush();
-		let hovered = Ui::update_hover(&mut self.doc, D::ui);
-		let clear = self.clear_color();
-		if let Some(surface) = &mut self.surface {
-			let ui = self.doc.ui();
-			let scale = ui.scale;
-			let (scene, mut glyphs) = ui.frame(&self.gpu, &mut self.renderer);
-			if let Err(err) =
-				self
-					.renderer
-					.render(&self.gpu, surface, scene, &mut glyphs, scale, clear)
-			{
-				eprintln!("stencil-window: frame skipped: {err}");
-			}
-		}
-		self.sync(host);
-		if ticking || animating || hovered {
-			host.request_frame();
-		} else if let Some(due) = self.doc.ui().next_timer_due() {
-			host.request_frame_after(((due - self.now) / 1000.0).max(0.0));
-		}
-	}
-
-	fn event(&mut self, host: &mut Host, event: Event) -> bool {
-		self.catch_up(host);
-		let handled = match event {
-			Event::ReduceMotion(on) => {
-				self.doc.ui().set_reduced_motion(on);
-				false
-			},
-			ref other if self.doc.host_event(host, other) => true,
-			Event::Command(EditCommand::Paste) => host
-				.clipboard_text()
-				.is_some_and(|text| self.dispatch(InputEvent::Paste(text))),
-			other => self.input(host, other),
-		};
-		self.sync(host);
-		host.request_frame();
-		handled
-	}
-
-	fn wake(&mut self, host: &mut Host) {
-		self.catch_up(host);
-		self.doc.wake(host);
-		self.sync(host);
-		host.request_frame();
 	}
 }

@@ -1,0 +1,1607 @@
+//! Offscreen session: an [`App`] and its companion documents on a GPU
+//! without a window, driven by scenario and control commands on a virtual
+//! clock.
+//!
+//! Time only moves on `wait`, settles and the harness's implicit waits (page
+//! load plus 900 ms after boot, 300 ms after a mid-scenario `size`, 12 ms per
+//! typed key), in 120 Hz frames that each tick the app and update every
+//! document, like a real display. Background work (worker threads waking the
+//! app) is applied between frames; commands that wait for it
+//! ([`Settle::Until`]) let virtual time follow the wall clock meanwhile.
+//! Input commands synthesize the events Playwright sends. `shot` renders the
+//! target document to a PNG plus a layout dump.
+//!
+//! Native menus ([`Menus`]) are not drawn (shots never show them): after
+//! every command and frame, a document's context-menu requests open (or
+//! close) its headless context menu, which `menu <id>` chooses from and
+//! `menu-close` or the next input command dismisses, like a real modal
+//! menu; `menu <id>` reaches the menu bar, Dock and tray menus too. `a11y`
+//! actions go to the document as a window's assistive-technology requests do.
+//!
+//! A document's [`System`](crate::System) requests are recorded, not
+//! performed (`system` shows them): every call succeeds, clipboard writes
+//! fill the headless clipboard, and dialogs stay pending until the scenario's
+//! `dialog` command answers them. `notification-click`, `global-shortcut`,
+//! `open-files`, `open-url`, `second-instance` and `power` deliver the
+//! system events a window would get.
+//!
+//! With frame timing on ([`Session::set_perf`]), every frame the window would
+//! draw is also painted and rendered offscreen exactly like a window frame,
+//! and its phases are recorded ([`crate::perf`]).
+
+use std::{
+	fs,
+	path::{Path, PathBuf},
+	sync::{Arc, mpsc},
+	time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use stencil_platform as platform;
+use stencil_ui::{
+	InputEvent, Modifiers, PointerButton,
+	a11y::accesskit::ActionRequest,
+	gfx::{self, Gpu, Renderer},
+};
+
+use crate::{
+	App, CommandError, MAIN, Menus, Mode, Pane, Settle, SystemEvent,
+	control::{self, Control, PerfCmd},
+	dump,
+	menus::{no_menus_json, swallowed_release},
+	pane::{capture, release_images},
+	perf::{self, Perf},
+	scenario::{self, ClickTarget, Command, Op, ScenarioError, Step, World as _},
+	synth,
+	system::no_system_json,
+};
+
+/// One display frame at 120 Hz, in ms.
+const FRAME_MS: f64 = 1000.0 / 120.0;
+/// From the page's boot-time CSS animations starting (the document is built
+/// ~30 ms into navigation) to `document.fonts.ready` resolving in the
+/// harness's `openPage`, measured in headless Chromium: 140–170 ms.
+const LOAD_MS: f64 = 150.0;
+/// The harness lets the page settle this long after fonts are ready before
+/// the first command (`openPage` in `tools/ref/capture.ts`).
+const BOOT_MS: f64 = 900.0;
+/// The harness's settle after a mid-scenario viewport change.
+pub const RESIZE_MS: f64 = 300.0;
+/// Playwright `keyboard.type` delay per key in the harness.
+pub const TYPE_DELAY_MS: f64 = 12.0;
+/// Playwright `mouse.move` steps in the harness.
+pub const MOVE_STEPS: u32 = 4;
+
+/// Viewport size in CSS px and device scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Viewport {
+	/// Width in CSS px.
+	pub width:  f32,
+	/// Height in CSS px.
+	pub height: f32,
+	/// Device px per CSS px.
+	pub scale:  f32,
+}
+
+impl Viewport {
+	/// `options`' content size at `scale`.
+	pub const fn of(options: &platform::WindowOptions, scale: f32) -> Self {
+		Self { width: options.size.width as f32, height: options.size.height as f32, scale }
+	}
+}
+
+/// Wall time of the last frame's phases, in ms.
+#[derive(Clone, Copy, Debug, Default)]
+struct Timings {
+	/// Document update.
+	update: f64,
+	/// Render + readback of the last shot.
+	render: f64,
+}
+
+/// Milliseconds since `start`.
+fn ms_since(start: Instant) -> f64 {
+	start.elapsed().as_secs_f64() * 1000.0
+}
+
+/// Per-document driver state.
+struct Slot {
+	/// `target` name.
+	name:        &'static str,
+	/// Its window's title: the accessibility tree's root name.
+	title:       String,
+	/// Offscreen renderer (pipelines, atlases and caches stay warm across
+	/// scenarios; glyph keys are per document, so one per document).
+	renderer:    Renderer,
+	/// Current viewport.
+	viewport:    Viewport,
+	/// Rendered without a white backdrop (vibrancy windows).
+	transparent: bool,
+	/// Pointer position in viewport CSS px.
+	pointer:     [f32; 2],
+}
+
+/// A headless app instance with its GPU, renderers and virtual clocks.
+pub struct Session<A: App> {
+	/// GPU device.
+	gpu:        Gpu,
+	/// Arguments the app boots from.
+	args:       Vec<String>,
+	/// The app (the main document).
+	app:        A,
+	/// Its companion documents.
+	companions: Vec<Box<dyn Pane>>,
+	/// Driver state per document, main first.
+	slots:      Vec<Slot>,
+	/// Index of the document input commands go to.
+	target:     usize,
+	/// Wakes from worker threads.
+	wakes:      mpsc::Receiver<()>,
+	/// The sender behind [`Session::wakes`].
+	wake:       mpsc::Sender<()>,
+	/// The system appearance.
+	dark:       bool,
+	/// Scenario name (layout dump header).
+	scenario:   String,
+	/// Where shots go.
+	out_dir:    PathBuf,
+	/// Appended to shot names (`-dark`).
+	suffix:     &'static str,
+	/// Virtual app time in ms.
+	now:        f64,
+	/// Document timeline time in ms (stops while frozen).
+	doc_now:    f64,
+	/// `freeze-anims` is in effect.
+	frozen:     bool,
+	/// Text copied by the app (the headless clipboard).
+	clipboard:  Option<String>,
+	/// Frames run since the documents were created.
+	frames:     u64,
+	/// Phase timings of the last frame / shot.
+	timings:    Timings,
+	/// Offscreen frame timing, when on.
+	perf:       Option<Perf>,
+	/// The window would draw the next frame: input, a command or a resize
+	/// since the last frame, or the last frame animated.
+	wants:      bool,
+	/// Input handling time (ms) since the last drawn frame.
+	input_ms:   f64,
+	/// Thread CPU time (ms) of that input handling.
+	input_cpu:  f64,
+}
+
+/// Why a scenario run failed.
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+	/// The scenario file could not be read.
+	#[error("cannot read {}: {source}", path.display())]
+	Read {
+		/// The file.
+		path:   PathBuf,
+		/// The I/O error.
+		source: std::io::Error,
+	},
+	/// The scenario does not parse.
+	#[error(transparent)]
+	Parse(#[from] ScenarioError),
+	/// A step failed.
+	#[error("{file}:{line}: `{src}` failed: {message}")]
+	Step {
+		/// The scenario file.
+		file:    String,
+		/// 1-based line.
+		line:    usize,
+		/// The step's source text.
+		src:     String,
+		/// What went wrong.
+		message: String,
+	},
+}
+
+/// Overrides for a scenario's viewport (`shot --size WxH@S`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SizeOverride {
+	/// Forces the initial viewport size in CSS px, replacing leading `size`
+	/// commands.
+	pub size:  Option<[f32; 2]>,
+	/// Default device scale (a `size W H S` command still overrides it).
+	pub scale: Option<f32>,
+}
+
+/// Why a command failed: a message, an app command the app does not
+/// implement (scenario files skip those), or the end of what applies
+/// (scenario files stop there).
+#[derive(Debug)]
+pub enum ExecError {
+	/// Not implemented by the app.
+	Unsupported(&'static str),
+	/// Failed.
+	Failed(String),
+	/// [`CommandError::Stop`].
+	Stop(String),
+}
+
+impl From<String> for ExecError {
+	fn from(message: String) -> Self {
+		Self::Failed(message)
+	}
+}
+
+impl From<CommandError> for ExecError {
+	fn from(err: CommandError) -> Self {
+		match err {
+			CommandError::Unsupported(what) => Self::Unsupported(what),
+			CommandError::Failed(message) => Self::Failed(message),
+			CommandError::Stop(reason) => Self::Stop(reason),
+		}
+	}
+}
+
+impl std::fmt::Display for ExecError {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Unsupported(what) => write!(f, "`{what}` is not supported"),
+			Self::Failed(message) => f.write_str(message),
+			Self::Stop(reason) => write!(f, "stopped: {reason}"),
+		}
+	}
+}
+
+impl<A: App> Session<A> {
+	/// Opens the GPU and boots the app from `args` (not laid out yet; call
+	/// [`Session::open`] before running commands).
+	///
+	/// # Errors
+	/// No GPU, or the app does not boot.
+	pub fn new(args: Vec<String>) -> Result<Self, String> {
+		let gpu = Gpu::new().map_err(|e| e.to_string())?;
+		let app = A::boot(&args, Mode::Headless)?;
+		let (wake, wakes) = mpsc::channel();
+		let window = A::window();
+		let viewport = Viewport::of(&window, 2.0);
+		let slot = Slot {
+			name: MAIN,
+			title: window.title,
+			renderer: Renderer::new(&gpu),
+			viewport,
+			transparent: window.material.is_some(),
+			pointer: [viewport.width / 2.0, viewport.height / 2.0],
+		};
+		let mut session = Self {
+			gpu,
+			args,
+			app,
+			companions: Vec::new(),
+			slots: vec![slot],
+			target: 0,
+			wakes,
+			wake,
+			dark: false,
+			scenario: String::new(),
+			out_dir: PathBuf::new(),
+			suffix: "",
+			now: 0.0,
+			doc_now: 0.0,
+			frozen: false,
+			clipboard: None,
+			frames: 0,
+			timings: Timings::default(),
+			perf: None,
+			wants: true,
+			input_ms: 0.0,
+			input_cpu: 0.0,
+		};
+		session.attach();
+		Ok(session)
+	}
+
+	/// Wires the documents to the wake channel and adopts the app's
+	/// companions (keeping renderers of documents that already had one).
+	fn attach(&mut self) {
+		let wake = self.wake.clone();
+		let wake: crate::Wake = Arc::new(move || {
+			let _ = wake.send(());
+		});
+		Pane::waker(&mut self.app, Arc::clone(&wake));
+		self.companions.clear();
+		self.slots.truncate(1);
+		for c in self.app.companions() {
+			let mut doc = c.doc;
+			doc.waker(Arc::clone(&wake));
+			let viewport = Viewport::of(&c.options, self.slots[0].viewport.scale);
+			self.slots.push(Slot {
+				name: c.name,
+				title: c.options.title,
+				renderer: Renderer::new(&self.gpu),
+				viewport,
+				transparent: c.options.material.is_some(),
+				pointer: [viewport.width / 2.0, viewport.height / 2.0],
+			});
+			self.companions.push(doc);
+		}
+	}
+
+	/// Document `i` (0: the app).
+	fn pane(&mut self, i: usize) -> &mut dyn Pane {
+		if i == 0 {
+			&mut self.app
+		} else {
+			&mut *self.companions[i - 1]
+		}
+	}
+
+	/// Document `i`, its driver state and the GPU, borrowed side by side.
+	fn parts(&mut self, i: usize) -> (&mut dyn Pane, &mut Slot, &Gpu) {
+		let pane: &mut dyn Pane = if i == 0 {
+			&mut self.app
+		} else {
+			&mut *self.companions[i - 1]
+		};
+		(pane, &mut self.slots[i], &self.gpu)
+	}
+
+	/// The document input commands go to.
+	fn target(&mut self) -> &mut dyn Pane {
+		self.pane(self.target)
+	}
+
+	/// The app.
+	pub const fn app(&mut self) -> &mut A {
+		&mut self.app
+	}
+
+	/// Turns offscreen frame timing on (fresh collection, GPU timestamps when
+	/// the device has them) or off. Reports print every `STENCIL_PERF`
+	/// frames.
+	pub fn set_perf(&mut self, on: bool) {
+		self.slots[0].renderer.set_gpu_timing(&self.gpu, on);
+		self.perf = on.then(Perf::from_env);
+		self.wants = true;
+	}
+
+	/// Starts scenario `name` with fresh documents at `viewport` (the harness
+	/// opens a new page per scenario) in the `dark` appearance, writing shots
+	/// named `<shot><suffix>` to `out_dir`, and lets it settle for the boot
+	/// time.
+	///
+	/// # Errors
+	/// The app does not boot again.
+	pub fn open(
+		&mut self,
+		name: &str,
+		out_dir: PathBuf,
+		viewport: Viewport,
+		dark: bool,
+		suffix: &'static str,
+	) -> Result<(), String> {
+		if self.frames > 0 {
+			for i in 0..self.slots.len() {
+				let (pane, slot, _) = self.parts(i);
+				release_images(pane.doc(), &mut slot.renderer);
+				// The new document's font system and node ids reuse glyph and
+				// layer cache keys the old one minted.
+				slot.renderer.reset_caches();
+			}
+			self.app = A::boot(&self.args, Mode::Headless)?;
+			self.attach();
+		}
+		name.clone_into(&mut self.scenario);
+		self.out_dir = out_dir;
+		self.suffix = suffix;
+		self.now = 0.0;
+		self.doc_now = 0.0;
+		self.frozen = false;
+		self.clipboard = None;
+		self.frames = 0;
+		self.target = 0;
+		self.dark = dark;
+		let scale = viewport.scale;
+		self.set_viewport(0, viewport);
+		for i in 0..self.slots.len() {
+			let v = self.slots[i].viewport;
+			self.set_viewport(i, Viewport { scale, ..v });
+			self.slots[i].pointer = [v.width / 2.0, v.height / 2.0];
+			self.pane(i).appearance(dark);
+		}
+		self.advance(LOAD_MS + BOOT_MS);
+		Ok(())
+	}
+
+	/// Applies a viewport to document `i`.
+	fn set_viewport(&mut self, i: usize, viewport: Viewport) {
+		self.slots[i].viewport = viewport;
+		self.wants = true;
+		self
+			.pane(i)
+			.doc()
+			.set_viewport(viewport.width, viewport.height, viewport.scale);
+	}
+
+	/// Runs one scenario command. Output commands return a JSON result.
+	///
+	/// # Errors
+	/// The command failed or is unsupported.
+	pub fn exec(&mut self, cmd: &Command<A::World>) -> Result<Option<Value>, ExecError> {
+		match cmd {
+			Command::Op(op) => self.op(op).map_err(ExecError::Failed),
+			Command::World(world) => {
+				self.world(world)?;
+				Ok(None)
+			},
+		}
+	}
+
+	/// Runs one harness command.
+	fn op(&mut self, op: &Op) -> Result<Option<Value>, String> {
+		if op.is_input() {
+			self.dismiss_popup();
+		}
+		match op {
+			Op::Size { w, h, scale } => {
+				let scale = scale.unwrap_or(self.slots[self.target].viewport.scale);
+				self.set_viewport(self.target, Viewport { width: *w, height: *h, scale });
+				self.advance(RESIZE_MS);
+			},
+			Op::Wait(ms) => self.advance(*ms),
+			Op::Move { x, y } => self.move_to([*x, *y], MOVE_STEPS, Modifiers::default()),
+			Op::Down(at) | Op::Up(at) => {
+				if let Some(at) = at {
+					self.move_to(*at, 1, Modifiers::default());
+				}
+				let [x, y] = self.slots[self.target].pointer;
+				let (button, mods) = (PointerButton::Primary, Modifiers::default());
+				self.input(if matches!(op, Op::Down(_)) {
+					InputEvent::PointerDown { x, y, button, clicks: 1, mods }
+				} else {
+					InputEvent::PointerUp { x, y, button, mods }
+				});
+				self.frame();
+			},
+			Op::Click { target, clicks, opts } => {
+				let at = match target {
+					ClickTarget::At(at) => *at,
+					ClickTarget::Selector(selector) => dump::centre_of(self.target().doc(), selector)?,
+				};
+				let mods = crate::modifiers(opts.mods);
+				self.move_to(at, 1, mods);
+				let [x, y] = at;
+				let button = if opts.right {
+					PointerButton::Secondary
+				} else {
+					PointerButton::Primary
+				};
+				for n in 1..=*clicks {
+					self.input(InputEvent::PointerDown { x, y, button, clicks: n, mods });
+					self.input(InputEvent::PointerUp { x, y, button, mods });
+				}
+				self.frame();
+			},
+			Op::Hover(selector) => {
+				let at = dump::centre_of(self.target().doc(), selector)?;
+				self.move_to(at, 1, Modifiers::default());
+			},
+			Op::Wheel { dx, dy, opts } => {
+				let [x, y] = self.slots[self.target].pointer;
+				let mods = crate::modifiers(opts.mods);
+				self.input(InputEvent::PointerMove { x, y, mods });
+				self.input(InputEvent::Wheel {
+					x,
+					y,
+					dx: *dx,
+					dy: *dy,
+					precise: !opts.lines,
+					phase: crate::scroll_phase(opts.phase),
+					momentum: crate::scroll_phase(opts.momentum),
+					mods,
+				});
+				self.frame();
+			},
+			Op::Pinch(delta) => {
+				let [x, y] = self.slots[self.target].pointer;
+				let pos = platform::Point { x: f64::from(x), y: f64::from(y) };
+				self.platform(platform::Event::Magnify { pos, delta: f64::from(*delta) });
+				self.frame();
+			},
+			Op::Key(combo) => {
+				let (key, mods) = synth::combo(combo)?;
+				self.press(key, mods, None);
+				self.frame();
+			},
+			Op::KeyDown(combo) | Op::KeyUp(combo) => {
+				let (key, mods) = synth::combo(combo)?;
+				let chars = synth::key_text(key, mods).unwrap_or_default();
+				let down = matches!(op, Op::KeyDown(_));
+				self.platform(platform::Event::Key { key, chars, mods, repeat: false, down });
+				self.frame();
+			},
+			Op::Type(text) => {
+				for ch in text.chars() {
+					let (key, mods) = synth::typed_key(ch);
+					self.press(key, mods, Some(ch));
+				}
+				self.frame();
+			},
+			Op::Preedit(text) => {
+				let end = text.len();
+				self.platform(platform::Event::Preedit {
+					text:   text.clone(),
+					cursor: Some((end, end)),
+				});
+				self.frame();
+			},
+			Op::Commit(text) => {
+				self.platform(platform::Event::Text(text.clone()));
+				self.frame();
+			},
+			Op::WindowFocus(on) => {
+				self.platform(platform::Event::WindowFocus(*on));
+				self.frame();
+			},
+			Op::Appearance(dark) => {
+				self.dark = *dark;
+				for i in 0..self.slots.len() {
+					self.pane(i).appearance(*dark);
+				}
+				self.wants = true;
+				self.frame();
+			},
+			Op::FreezeAnims => self.frozen = true,
+			Op::Shot(name) => return self.shot(name).map(Some),
+			Op::Target(name) => {
+				self.target = self
+					.slots
+					.iter()
+					.position(|s| s.name == name)
+					.ok_or_else(|| format!("no document `{name}` (have {})", self.names()))?;
+			},
+			Op::Menu(id) => {
+				let pane = self.target();
+				match pane.menus().and_then(|menus| menus.find(id)) {
+					Some(true) => {
+						if let Some(menus) = pane.menus() {
+							menus.forget_popup();
+						}
+						pane.menu_action(id);
+						popup_closed(pane);
+					},
+					Some(false) => {
+						self.dismiss_popup();
+						self.target().menu_action(id);
+					},
+					None => return Err(format!("no enabled menu item `{id}`")),
+				}
+				self.wants = true;
+				self.frame();
+			},
+			Op::MenuClose => {
+				if !self.dismiss_popup() {
+					return Err("menu-close: no open context menu".to_owned());
+				}
+			},
+			Op::A11y { action, selector, data } => {
+				let request = dump::a11y_request(self.target().doc(), selector, *action, data)?;
+				let performed = self.a11y(&request);
+				self.frame();
+				if !performed {
+					return Err(format!("{op}: not performed (not exposed, or no such action)"));
+				}
+			},
+			Op::Drop { target, data, op } => return self.drop_at(target, data, *op).map(Some),
+			Op::DragEnd(op) => {
+				if self.target().doc().input.drag_out().is_none() {
+					return Err("drag-end: no drag out of the window in progress".to_owned());
+				}
+				// The release the system's drag loop swallowed, as the hosts
+				// deliver it.
+				let pane = self.target();
+				if let Some(release) = swallowed_release(pane.doc()) {
+					pane.input(release);
+				}
+				self.platform(platform::Event::DragEnded(*op));
+				self.frame();
+			},
+			Op::Dialog { id, answer } => {
+				let (id, result) = self
+					.target()
+					.system()
+					.ok_or_else(|| "dialog: no pending dialog".to_owned())
+					.and_then(|system| system.answer(*id, answer))?;
+				self.system_event(self.target, &SystemEvent::Dialog { id, result });
+				return Ok(Some(json!({ "id": id.0 })));
+			},
+			Op::NotificationClick { id, action } => {
+				let event = match self.target().system() {
+					Some(system) => system.clicked(id, action.as_deref())?,
+					None => return Err(format!("notification-click: no notification `{id}`")),
+				};
+				self.system_event(self.target, &event);
+			},
+			Op::GlobalShortcut(accelerator) => {
+				if !self
+					.target()
+					.system()
+					.is_some_and(|system| system.registered(*accelerator))
+				{
+					return Err(format!("global-shortcut: `{accelerator}` is not registered"));
+				}
+				self.system_event(self.target, &SystemEvent::GlobalShortcut(*accelerator));
+			},
+			Op::OpenFiles(paths) => {
+				self.system_event(self.target, &SystemEvent::OpenFiles(paths.clone()));
+			},
+			Op::OpenUrl(url) => self.system_event(self.target, &SystemEvent::OpenUrl(url.clone())),
+			Op::SecondInstance(args) => {
+				let cwd = std::env::current_dir().unwrap_or_default();
+				let event = SystemEvent::SecondInstance { args: args.clone(), cwd };
+				self.system_event(self.target, &event);
+			},
+			Op::Power(power) => {
+				for i in 0..self.slots.len() {
+					self.system_event(i, &SystemEvent::Power(*power));
+				}
+			},
+		}
+		Ok(None)
+	}
+
+	/// Delivers a system event to document `i` (through its
+	/// [`System`](crate::System)), timed as input, then updates.
+	fn system_event(&mut self, i: usize, event: &SystemEvent) {
+		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
+		let pane = self.pane(i);
+		if let Some(system) = pane.system() {
+			system.observe(event);
+		}
+		pane.system_event(event);
+		self.wants = true;
+		self.input_ms += ms_since(start);
+		self.input_cpu += perf::thread_cpu_ms() - cpu;
+		self.frame();
+	}
+
+	/// `drop`: a system drag carrying `data` enters the target document at
+	/// `target`, moves over it and drops with the operation it chose (the
+	/// result, `{"at":[x,y],"op":…}`); fails when it was rejected (the drag
+	/// then leaves).
+	fn drop_at(
+		&mut self,
+		target: &ClickTarget,
+		data: &platform::DragData,
+		only: Option<platform::DropOp>,
+	) -> Result<Value, String> {
+		let at = match target {
+			ClickTarget::At(at) => *at,
+			ClickTarget::Selector(selector) => dump::centre_of(self.target().doc(), selector)?,
+		};
+		let pos = platform::Point { x: f64::from(at[0]), y: f64::from(at[1]) };
+		for event in synth::drag_in(pos, data, only) {
+			self.platform(event);
+		}
+		let answer = self.target().doc().input.drop_operation();
+		let Some(op) = answer.map(crate::convert::host_drop_op) else {
+			self.platform(platform::Event::DragLeave);
+			self.frame();
+			return Err(synth::drop_rejected(pos));
+		};
+		self.platform(platform::Event::Drop { pos, data: data.clone(), op });
+		self.frame();
+		Ok(json!({ "at": at, "op": scenario::drop_op_name(op) }))
+	}
+
+	/// Dismisses the target document's open context menu (then updates);
+	/// returns whether one was open.
+	fn dismiss_popup(&mut self) -> bool {
+		let pane = self.target();
+		if !pane.menus().is_some_and(Menus::forget_popup) {
+			return false;
+		}
+		popup_closed(pane);
+		self.wants = true;
+		self.frame();
+		true
+	}
+
+	/// Opens and closes the documents' requested context menus, and applies
+	/// their system requests (clipboard writes fill the headless clipboard;
+	/// titles name their accessibility trees).
+	fn settle_menus(&mut self) {
+		for i in 0..self.slots.len() {
+			let pane = self.pane(i);
+			if pane.menus().is_some_and(Menus::settle) {
+				popup_closed(pane);
+				self.wants = true;
+			}
+			let Some(system) = self.pane(i).system() else {
+				continue;
+			};
+			let copied = system.settle();
+			let title = system.title().map(str::to_owned);
+			if let Some(text) = copied.and_then(|data| data.text) {
+				self.clipboard = Some(text);
+			}
+			if let Some(title) = title {
+				self.slots[i].title = title;
+			}
+		}
+	}
+
+	/// The documents' names, comma-separated.
+	fn names(&self) -> String {
+		self
+			.slots
+			.iter()
+			.map(|s| s.name)
+			.collect::<Vec<_>>()
+			.join(", ")
+	}
+
+	/// Runs a world command and its settle.
+	fn world(&mut self, world: &A::World) -> Result<(), ExecError> {
+		loop {
+			// Counted as input: the UI actions these hooks stand for are.
+			let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
+			let settle = world.run(&mut self.app)?;
+			if self.perf.is_some() {
+				self.input_ms += ms_since(start);
+				self.input_cpu += perf::thread_cpu_ms() - cpu;
+			}
+			self.wants = true;
+			match settle {
+				Settle::After(ms) => {
+					if ms > 0.0 {
+						self.advance(ms);
+					} else {
+						self.frame();
+					}
+					return Ok(());
+				},
+				Settle::Until { done, then } => {
+					self.wait_for(done)?;
+					self.advance(then);
+					return Ok(());
+				},
+				Settle::Retry(ready) => self.wait_for(ready)?,
+			}
+		}
+	}
+
+	/// Lets virtual time follow the wall clock, applying background results,
+	/// until `done` holds.
+	fn wait_for(&mut self, done: fn(&A) -> bool) -> Result<(), String> {
+		let start = Instant::now();
+		let mut last = start;
+		while !done(&self.app) {
+			if start.elapsed() > A::TIMEOUT {
+				return Err(format!("timed out after {}s", A::TIMEOUT.as_secs()));
+			}
+			if self.wakes.recv_timeout(Duration::from_millis(20)).is_ok() {
+				self.refresh();
+			}
+			let elapsed = ms_since(last);
+			last = Instant::now();
+			self.advance(elapsed.max(FRAME_MS));
+		}
+		Ok(())
+	}
+
+	/// Applies pending wakes to every document.
+	fn poll_wakes(&mut self) {
+		if self.wakes.try_iter().count() > 0 {
+			self.refresh();
+		}
+	}
+
+	/// Refreshes every document.
+	fn refresh(&mut self) {
+		while self.wakes.try_recv().is_ok() {}
+		for i in 0..self.slots.len() {
+			self.pane(i).refresh();
+		}
+		self.wants = true;
+	}
+
+	/// Resumes the document timeline after `freeze-anims`.
+	pub const fn thaw(&mut self) {
+		self.frozen = false;
+	}
+
+	/// Advances virtual time by `ms` in 120 Hz frames (at least one frame).
+	fn advance(&mut self, ms: f64) {
+		let target = self.now + ms.max(0.0);
+		loop {
+			let next = (self.now + FRAME_MS).min(target);
+			if !self.frozen {
+				self.doc_now += next - self.now;
+			}
+			self.now = next;
+			self.poll_wakes();
+			if self.perf.is_some() {
+				self.timed_frame();
+			} else {
+				for i in 0..self.slots.len() {
+					let now = self.now;
+					self.pane(i).tick(now);
+				}
+				self.frame();
+			}
+			if self.now >= target {
+				break;
+			}
+		}
+	}
+
+	/// Brings every document up to date at the current time (a display
+	/// frame's update, or the forced update after input). Returns whether
+	/// animations need another frame.
+	fn frame(&mut self) -> bool {
+		self.settle_menus();
+		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
+		let mut more = false;
+		for i in 0..self.slots.len() {
+			let now = self.doc_now;
+			more |= self.pane(i).update(now);
+		}
+		self.timings.update = ms_since(start);
+		self.frames += 1;
+		if self.perf.is_some() {
+			// Outside a display frame: the window pays this while handling input.
+			self.input_ms += self.timings.update;
+			self.input_cpu += perf::thread_cpu_ms() - cpu;
+		}
+		more
+	}
+
+	/// One display frame of the main document with timing: tick and update,
+	/// then, when the window would draw it, paint and an offscreen render of
+	/// the window's frame (companions update untimed).
+	fn timed_frame(&mut self) {
+		self.settle_menus();
+		for i in 1..self.slots.len() {
+			let (now, doc_now) = (self.now, self.doc_now);
+			let pane = self.pane(i);
+			pane.tick(now);
+			pane.update(doc_now);
+		}
+		let timer_due = self
+			.app
+			.next_timer_due()
+			.is_some_and(|due| due <= self.doc_now);
+		let draw = self.wants || timer_due;
+		// Thread CPU clock minus the input's share, so the difference at the
+		// end includes it.
+		let cpu = perf::thread_cpu_ms() - std::mem::take(&mut self.input_cpu);
+		let mut sample =
+			perf::Sample { input: std::mem::take(&mut self.input_ms), ..perf::Sample::default() };
+		self.app.doc().flush_times = stencil_ui::FlushTimes::default();
+		let start = Instant::now();
+		Pane::tick(&mut self.app, self.now);
+		sample.tick = ms_since(start);
+		let start = Instant::now();
+		let more = Pane::update(&mut self.app, self.doc_now);
+		self.frames += 1;
+		sample.update = ms_since(start);
+		let flushed = std::mem::take(&mut self.app.doc().flush_times);
+		(sample.style, sample.layout) = (flushed.style_ms, flushed.layout_ms);
+		self.wants = more;
+		if !draw {
+			if let Some(perf) = &mut self.perf {
+				perf.idle();
+			}
+			return;
+		}
+		let slot = &mut self.slots[0];
+		let Viewport { width, height, scale } = slot.viewport;
+		let (w, h) = ((width * scale).round() as u32, (height * scale).round() as u32);
+		let clear = crate::clear_color(Pane::background(&mut self.app), slot.transparent);
+		let start = Instant::now();
+		let doc = self.app.doc();
+		let (scene, mut glyphs) = doc.frame(&self.gpu, &mut slot.renderer);
+		sample.paint = ms_since(start);
+		slot
+			.renderer
+			.render_offscreen(&self.gpu, scene, &mut glyphs, w, h, scale, clear);
+		sample.gfx = slot.renderer.frame_timings();
+		sample.thread = perf::thread_cpu_ms() - cpu;
+		// Untimed: the next frame starts on an idle GPU (the window has the
+		// swapchain's back-pressure instead), and this frame's GPU time is in.
+		self.gpu.wait_idle();
+		slot.renderer.poll_gpu_timing(&self.gpu);
+		let gpu = slot.renderer.take_gpu_times();
+		if let Some(perf) = &mut self.perf {
+			perf.record(sample, &gpu, None, more);
+		}
+	}
+
+	/// Feeds one platform event to the target through the window driver's
+	/// translation.
+	fn platform(&mut self, event: platform::Event) -> bool {
+		crate::translate(event).is_some_and(|input| self.input(input))
+	}
+
+	/// Feeds one input event to the target; returns whether it was handled.
+	fn input(&mut self, event: InputEvent) -> bool {
+		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
+		let target = self.target();
+		let handled = target.input(event);
+		if let Some(text) = target.doc().input.copied.take() {
+			self.clipboard = Some(text);
+		}
+		self.wants = true;
+		self.input_ms += ms_since(start);
+		self.input_cpu += perf::thread_cpu_ms() - cpu;
+		handled
+	}
+
+	/// Performs an assistive-technology action on the target, timed as
+	/// input; returns whether it was performed.
+	fn a11y(&mut self, request: &ActionRequest) -> bool {
+		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
+		let performed = self.target().accessibility_action(request);
+		self.wants = true;
+		self.input_ms += ms_since(start);
+		self.input_cpu += perf::thread_cpu_ms() - cpu;
+		performed
+	}
+
+	/// Moves the pointer to `to` in `steps` interpolated moves (Playwright
+	/// `mouse.move`).
+	fn move_to(&mut self, to: [f32; 2], steps: u32, mods: Modifiers) {
+		let from = self.slots[self.target].pointer;
+		for i in 1..=steps.max(1) {
+			let t = i as f32 / steps.max(1) as f32;
+			let x = from[0] + (to[0] - from[0]) * t;
+			let y = from[1] + (to[1] - from[1]) * t;
+			self.input(InputEvent::PointerMove { x, y, mods });
+		}
+		self.slots[self.target].pointer = to;
+		self.frame();
+	}
+
+	/// One key press: key down, then (when the app did not consume it and a
+	/// text field is focused) the text or editing command macOS's key
+	/// bindings would deliver, then key up. `typed` is the character for
+	/// `type`, which takes the harness's per-key delay.
+	fn press(&mut self, key: platform::Key, mods: platform::Modifiers, typed: Option<char>) {
+		let (ui_key, ui_mods) = (crate::key(key), crate::modifiers(mods));
+		let down = InputEvent::KeyDown { key: ui_key.clone(), mods: ui_mods, repeat: false };
+		let handled = self.input(down);
+		if !handled && self.target().doc().input.caret.is_some() {
+			match synth::edit_command(key, mods) {
+				Some(platform::EditCommand::Paste) => {
+					if let Some(text) = self.clipboard.clone() {
+						self.input(InputEvent::Paste(text));
+					}
+				},
+				Some(command) => {
+					self.input(InputEvent::Command(crate::edit_command(command)));
+				},
+				None => {
+					if let Some(text) = typed
+						.map(String::from)
+						.or_else(|| synth::key_text(key, mods))
+					{
+						self.input(InputEvent::Text(text));
+					}
+				},
+			}
+		}
+		if typed.is_some() {
+			self.advance(TYPE_DELAY_MS);
+		}
+		self.input(InputEvent::KeyUp { key: ui_key, mods: ui_mods });
+	}
+
+	/// Renders the target and writes `<name><suffix>.png` plus its layout
+	/// dump.
+	fn shot(&mut self, name: &str) -> Result<Value, String> {
+		self.frame();
+		let start = Instant::now();
+		let (pane, slot, gpu) = self.parts(self.target);
+		let image = capture(pane, gpu, &mut slot.renderer, slot.transparent);
+		self.timings.render = ms_since(start);
+		let name = format!("{name}{}", self.suffix);
+		let (scenario, out_dir) = (self.scenario.clone(), self.out_dir.clone());
+		let shot = write_shot(self.target().doc(), &image, &out_dir, A::NAME, &scenario, &name)?;
+		println!("  shot {name}  ({} elements)", shot["elements"]);
+		Ok(shot)
+	}
+
+	/// Runs one control-protocol line (a [`Control`] command or a scenario
+	/// line). Returns the reply result and whether it was `quit`.
+	pub fn control(&mut self, line: &str) -> (Result<Option<Value>, String>, bool) {
+		let Some(control) = Control::parse(line) else {
+			let result = match scenario::parse_line::<A::World>(line) {
+				Ok(None) => Ok(None),
+				Ok(Some(cmd)) => self.exec(&cmd).map_err(|e| e.to_string()),
+				Err(msg) => Err(msg),
+			};
+			return (result, false);
+		};
+		let control = match control {
+			Ok(control) => control,
+			Err(msg) => return (Err(msg), false),
+		};
+		let result = match control {
+			Control::Dump(selector) => {
+				let scenario = self.scenario.clone();
+				dump::dump_json(self.target().doc(), A::NAME, &scenario, selector.as_deref()).map(Some)
+			},
+			Control::Tree(selector) => {
+				dump::tree_json(self.target().doc(), selector.as_deref()).map(Some)
+			},
+			Control::Pick(x, y) => Ok(Some(dump::pick_json(self.target().doc(), x, y))),
+			Control::State => Ok(Some(self.app.state())),
+			Control::Stats => Ok(Some(self.stats())),
+			Control::Layers => Ok(Some(control::layers_json(self.target().doc()))),
+			Control::A11y => {
+				let (pane, slot, _) = self.parts(self.target);
+				Ok(Some(control::a11y_json(pane.doc(), Some(slot.title.as_str()))))
+			},
+			Control::Menus => Ok(Some(
+				self
+					.target()
+					.menus()
+					.map_or_else(no_menus_json, |menus| menus.json()),
+			)),
+			Control::System => {
+				self.settle_menus();
+				Ok(Some(
+					self
+						.target()
+						.system()
+						.map_or_else(no_system_json, |system| system.json()),
+				))
+			},
+			Control::Perf(PerfCmd::Summary) => self
+				.perf
+				.as_ref()
+				.map(Perf::summary)
+				.map(Some)
+				.ok_or_else(|| "perf: timing is off (`perf on`)".to_owned()),
+			Control::Perf(cmd) => {
+				match cmd {
+					PerfCmd::On | PerfCmd::Off => self.set_perf(cmd == PerfCmd::On),
+					_ => {
+						if let Some(perf) = &mut self.perf {
+							perf.reset();
+						}
+					},
+				}
+				Ok(None)
+			},
+			Control::Resize(w, h) => {
+				let scale = self.slots[self.target].viewport.scale;
+				self.set_viewport(self.target, Viewport { width: w, height: h, scale });
+				self.frame();
+				Ok(None)
+			},
+			Control::Thaw => {
+				self.thaw();
+				Ok(None)
+			},
+			Control::Quit => return (Ok(None), true),
+		};
+		(result, false)
+	}
+
+	/// `stats`: clocks, frame count, the target document's size, viewport,
+	/// pointer, what keeps frames coming, its drag out of the window, phase
+	/// timings.
+	fn stats(&mut self) -> Value {
+		let slot = &self.slots[self.target];
+		let (name, viewport, pointer) = (slot.name, slot.viewport, slot.pointer);
+		let (now, doc_now, frozen, frames, timings) =
+			(self.now, self.doc_now, self.frozen, self.frames, self.timings);
+		let target = self.target();
+		let next = target.next_timer_due();
+		let doc = target.doc();
+		json!({
+			"target": name,
+			"now": now,
+			"docNow": doc_now,
+			"frozen": frozen,
+			"frames": frames,
+			"nodes": doc.nodes.len(),
+			"images": doc.images.len(),
+			"viewport": [viewport.width, viewport.height, viewport.scale],
+			"pointer": pointer,
+			"animating": control::animating_json(doc, next, doc_now),
+			"drag": control::drag_json(doc),
+			"ms": { "update": timings.update, "render": timings.render },
+		})
+	}
+}
+
+/// A headless context menu of `pane` closed: releases the button it would
+/// have swallowed, then tells the document.
+fn popup_closed(pane: &mut dyn Pane) {
+	if let Some(release) = swallowed_release(pane.doc()) {
+		pane.input(release);
+	}
+	pane.menu_closed();
+}
+
+/// Writes a rendered frame to `<out_dir>/<name>.png` plus its layout dump
+/// `<name>.layout.json`; returns the paths and sizes.
+///
+/// # Errors
+/// Creating the directory or writing a file failed.
+pub fn write_shot(
+	doc: &mut stencil_ui::Document,
+	image: &gfx::Image,
+	out_dir: &Path,
+	page: &'static str,
+	scenario: &str,
+	name: &str,
+) -> Result<Value, String> {
+	let write_err = |path: &Path| {
+		let path = path.to_owned();
+		move |err: std::io::Error| format!("cannot write {}: {err}", path.display())
+	};
+	fs::create_dir_all(out_dir).map_err(write_err(out_dir))?;
+	let png = out_dir.join(format!("{name}.png"));
+	image.save_png(&png).map_err(write_err(&png))?;
+	let elements = dump::elements(doc);
+	let header = dump::Header::new(doc, page, scenario, name);
+	let layout = out_dir.join(format!("{name}.layout.json"));
+	fs::write(&layout, dump::layout_json(&header, &elements)).map_err(write_err(&layout))?;
+	Ok(json!({
+		"png": png,
+		"layout": layout,
+		"elements": elements.len(),
+		"size": [image.width, image.height],
+	}))
+}
+
+/// Runs one scenario file on fresh documents of `session`, in the `dark`
+/// appearance, writing shots to `out_dir` with `suffix` after their names.
+/// Returns the shot names.
+///
+/// Like the harness, leading `size` commands pick the initial viewport so the
+/// page boots at that size. App commands the app does not implement yet are
+/// reported and skipped; every other failure stops the run.
+///
+/// # Errors
+/// The file cannot be read or parsed, the app does not boot, or a step
+/// failed.
+pub fn run_file<A: App>(
+	session: &mut Session<A>,
+	path: &Path,
+	out_dir: PathBuf,
+	sizing: SizeOverride,
+	dark: bool,
+	suffix: &'static str,
+) -> Result<Vec<String>, RunError> {
+	let file = path.display().to_string();
+	let source = fs::read_to_string(path)
+		.map_err(|source| RunError::Read { path: path.to_owned(), source })?;
+	let steps = scenario::parse::<A::World>(&source, &file)?;
+	let name = path
+		.file_stem()
+		.map_or_else(|| "scenario".to_owned(), |s| s.to_string_lossy().into_owned());
+
+	let mut viewport = Viewport::of(&A::window(), 2.0);
+	if let Some(scale) = sizing.scale {
+		viewport.scale = scale;
+	}
+	let mut first = 0;
+	while let Some(Step { cmd: Command::Op(Op::Size { w, h, scale }), .. }) = steps.get(first) {
+		[viewport.width, viewport.height] = [*w, *h];
+		if let Some(s) = scale {
+			viewport.scale = *s;
+		}
+		first += 1;
+	}
+	if let Some([w, h]) = sizing.size {
+		[viewport.width, viewport.height] = [w, h];
+	}
+
+	println!("{name}{suffix}  ({}x{}@{})", viewport.width, viewport.height, viewport.scale);
+	let step_err = |step: &Step<A::World>, message: String| RunError::Step {
+		file: file.clone(),
+		line: step.line,
+		src: step.src.clone(),
+		message,
+	};
+	session
+		.open(&name, out_dir, viewport, dark, suffix)
+		.map_err(|message| RunError::Step {
+			file: file.clone(),
+			line: 0,
+			src: String::new(),
+			message,
+		})?;
+	let mut shots = Vec::new();
+	for step in &steps[first..] {
+		match session.exec(&step.cmd) {
+			Ok(_) => {},
+			Err(ExecError::Unsupported(what)) => {
+				eprintln!(
+					"  {file}:{}: skipped `{}` ({what} is not implemented yet)",
+					step.line, step.cmd
+				);
+			},
+			Err(ExecError::Failed(message)) => return Err(step_err(step, message)),
+			Err(ExecError::Stop(reason)) => {
+				eprintln!("  {file}:{}: stopped: {reason}", step.line);
+				break;
+			},
+		}
+		if let Command::Op(Op::Shot(shot)) = &step.cmd {
+			shots.push(format!("{shot}{suffix}"));
+		}
+	}
+	Ok(shots)
+}
+
+#[cfg(test)]
+mod tests {
+	use std::fmt;
+
+	use stencil_ui::{DragData, DragOps, DropOp, EventKind, HasUi, Ui};
+
+	use super::*;
+	use crate::{
+		Action, Doc, Menu,
+		scenario::{Args, World},
+	};
+
+	/// A document with a menu bar whose right clicks open a context menu,
+	/// logging what its menu hooks see.
+	struct Notes {
+		/// The UI.
+		ui:    Ui<Self>,
+		/// Its menus.
+		menus: Menus,
+		/// Chosen action ids and `closed` per closed context menu.
+		log:   Vec<String>,
+	}
+
+	impl HasUi for Notes {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl Doc for Notes {
+		fn menus(&mut self) -> Option<&mut Menus> {
+			Some(&mut self.menus)
+		}
+
+		fn menu_action(&mut self, id: &str) {
+			self.log.push(id.to_owned());
+		}
+
+		fn menu_closed(&mut self) {
+			self.log.push("closed".to_owned());
+		}
+	}
+
+	/// No world commands (never parsed).
+	struct NoWorld<A>(std::marker::PhantomData<A>);
+
+	impl<A> fmt::Display for NoWorld<A> {
+		fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
+			Ok(())
+		}
+	}
+
+	impl<A> World for NoWorld<A> {
+		type App = A;
+
+		fn parse(_: &Args<'_>) -> Option<Result<Self, String>> {
+			None
+		}
+
+		fn run(&self, _: &mut A) -> Result<Settle<A>, CommandError> {
+			Ok(Settle::NONE)
+		}
+	}
+
+	impl App for Notes {
+		type World = NoWorld<Self>;
+
+		const NAME: &'static str = "notes";
+
+		fn window() -> platform::WindowOptions {
+			platform::WindowOptions::default()
+		}
+
+		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
+			let mut ui = Ui::new();
+			let root = ui.root();
+			ui.on(root, EventKind::PointerDown, |notes: &mut Self, event| {
+				if event.button == PointerButton::Secondary {
+					let menu = Menu::new()
+						.item(Action::new("cut", "Cut").keys("CmdOrCtrl+X"))
+						.item(Action::new("paste", "Paste").enabled(false));
+					notes.menus.popup(menu, event.x, event.y);
+				}
+			});
+			let view = Menu::new()
+				.item(Action::new("wrap", "Wrap").checked(true))
+				.item(Action::new("zoom", "Zoom").enabled(false));
+			let mut menus = Menus::default();
+			menus.set_bar(Some(Menu::new().submenu("View", view)));
+			Ok(Self { ui, menus, log: Vec::new() })
+		}
+	}
+
+	#[test]
+	fn menu_commands_choose_and_dismiss_like_native_menus() {
+		let mut session = Session::<Notes>::new(Vec::new()).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("menus", PathBuf::new(), viewport, false, "")
+			.expect("boots");
+		let mut run = |line: &str| session.control(line).0;
+		let log = |session: &mut Session<Notes>| std::mem::take(&mut session.app().log);
+
+		run("menu wrap").expect("bar item");
+		for missing in ["zoom", "nope", "cut"] {
+			assert_eq!(
+				run(&format!("menu {missing}")),
+				Err(format!("no enabled menu item `{missing}`"))
+			);
+		}
+		assert_eq!(run("menu-close"), Err("menu-close: no open context menu".to_owned()));
+
+		run("click 10 20 right").expect("right click");
+		let menus = run("menus").expect("menus").expect("json");
+		assert_eq!(menus["popup"]["at"], json!([10.0, 20.0]));
+		assert_eq!(
+			menus["popup"]["items"][0],
+			json!({
+				"id": "cut", "label": "Cut", "enabled": true, "accelerator": "CmdOrCtrl+X"
+			})
+		);
+		assert_eq!(menus["bar"][0]["items"][0]["checked"], json!(true));
+		assert_eq!(run("menu paste"), Err("no enabled menu item `paste`".to_owned()));
+		run("menu cut").expect("popup item");
+		assert_eq!(run("menus").expect("menus").expect("json")["popup"], Value::Null);
+
+		run("click 10 20 right").expect("right click");
+		run("click 30 40").expect("dismissing click");
+		assert_eq!(run("menus").expect("menus").expect("json")["popup"], Value::Null);
+		drop(run);
+		assert_eq!(log(&mut session), ["wrap", "cut", "closed", "closed"]);
+	}
+
+	/// A document with a drop zone taking files, a plain element and a drag
+	/// source, logging drops and drag ends.
+	struct Board {
+		/// The UI.
+		ui:  Ui<Self>,
+		/// `drop FILES OP`, `up` and `end OP` as they arrive.
+		log: Vec<String>,
+	}
+
+	impl HasUi for Board {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl Doc for Board {}
+
+	impl App for Board {
+		type World = NoWorld<Self>;
+
+		const NAME: &'static str = "board";
+
+		fn window() -> platform::WindowOptions {
+			platform::WindowOptions::default()
+		}
+
+		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
+			let mut ui = Ui::new();
+			ui.add_sheet("board.css", "div{height:50px}", 0);
+			let body = ui.body();
+			let mut div = |class: &str| {
+				let node = ui.create(stencil_ui::Tag::Div);
+				ui.append(body, node);
+				ui.add_class(node, class);
+				node
+			};
+			let (zone, _plain, source) = (div("zone"), div("plain"), div("src"));
+			ui.on(zone, EventKind::DragOver, |_: &mut Self, event| {
+				if event.kinds.files > 0 {
+					event.set_drop_operation(Some(DropOp::Copy));
+				}
+			});
+			ui.on(zone, EventKind::Drop, |board: &mut Self, event| {
+				let files = event.data.as_ref().map(|d| d.files.clone());
+				board
+					.log
+					.push(format!("drop {files:?} {:?}", event.drop_operation()));
+			});
+			ui.on(source, EventKind::PointerDown, |board: &mut Self, _| {
+				let data = DragData { text: Some("hi".to_owned()), ..DragData::default() };
+				board
+					.ui
+					.start_drag(data, None, DragOps::COPY.with(DropOp::Move));
+			});
+			ui.on(source, EventKind::PointerUp, |board: &mut Self, _| board.log.push("up".to_owned()));
+			ui.on(source, EventKind::DragEnd, |board: &mut Self, event| {
+				board.log.push(format!("end {:?}", event.drop_operation()));
+			});
+			Ok(Self { ui, log: Vec::new() })
+		}
+	}
+
+	#[test]
+	fn drop_and_drag_end_commands_play_the_system_drag() {
+		let mut session = Session::<Board>::new(Vec::new()).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("drags", PathBuf::new(), viewport, false, "")
+			.expect("boots");
+		let mut run = |line: &str| session.control(line).0;
+
+		let rejected = run("drop .plain file /tmp/a.png").expect_err("plain rejects");
+		assert!(rejected.starts_with("drop: rejected at 200 83"), "{rejected}");
+		assert!(run("drop .zone text hi").is_err(), "the zone takes files only");
+		assert!(run("drop .zone file /tmp/a.png move").is_err(), "copy is not allowed");
+		let dropped = run("drop .zone file /tmp/a.png")
+			.expect("accepted")
+			.expect("json");
+		assert_eq!(dropped, json!({ "at": [200.0, 33.0], "op": "copy" }));
+
+		assert_eq!(
+			run("drag-end copy"),
+			Err("drag-end: no drag out of the window in progress".to_owned())
+		);
+		run("hover .src").expect("hover");
+		run("down").expect("press starts a drag out");
+		let drag = run("stats").expect("stats").expect("json")["drag"].clone();
+		assert_eq!(drag["source"], json!("div.src"));
+		assert_eq!(drag["text"], json!("hi"));
+		assert_eq!(drag["allowed"], json!(["copy", "move"]));
+		run("drag-end copy").expect("ends the drag");
+		assert_eq!(run("stats").expect("stats").expect("json")["drag"], Value::Null);
+		drop(run);
+		assert_eq!(session.app().log, [
+			"drop Some([\"/tmp/a.png\"]) Some(Copy)",
+			"up",
+			"end Some(Copy)"
+		]);
+		assert_eq!(session.app().ui.input.pressed(), None, "the swallowed release was delivered");
+	}
+
+	/// A document whose buttons open a file dialog and a message box and
+	/// set Dock and window state, logging its system events.
+	struct Desk {
+		/// The UI.
+		ui:     Ui<Self>,
+		/// Its system integration.
+		system: crate::System,
+		/// Dialog ids its calls returned.
+		opened: Vec<platform::DialogId>,
+		/// System events as they arrive.
+		events: Vec<SystemEvent>,
+	}
+
+	impl HasUi for Desk {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl Doc for Desk {
+		fn system(&mut self) -> Option<&mut crate::System> {
+			Some(&mut self.system)
+		}
+
+		fn system_event(&mut self, event: &SystemEvent) {
+			self.events.push(event.clone());
+		}
+	}
+
+	impl App for Desk {
+		type World = NoWorld<Self>;
+
+		const NAME: &'static str = "desk";
+
+		fn window() -> platform::WindowOptions {
+			platform::WindowOptions::default()
+		}
+
+		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
+			let mut ui = Ui::new();
+			ui.add_sheet("desk.css", "div{height:50px}", 0);
+			let body = ui.body();
+			let mut div = |class: &str| {
+				let node = ui.create(stencil_ui::Tag::Div);
+				ui.append(body, node);
+				ui.add_class(node, class);
+				node
+			};
+			let (open, ask, status) = (div("open"), div("ask"), div("status"));
+			ui.on(open, EventKind::Click, |desk: &mut Self, _| {
+				let dialog = platform::OpenDialog { multiple: true, ..Default::default() };
+				let id = desk.system.open_dialog(dialog);
+				desk.opened.push(id);
+			});
+			ui.on(ask, EventKind::Click, |desk: &mut Self, _| {
+				let id = desk.system.message_box(platform::MessageBox {
+					message: "Discard changes?".to_owned(),
+					buttons: vec!["Keep".to_owned(), "Discard".to_owned()],
+					cancel: Some(0),
+					checkbox: Some(("Don't ask again".to_owned(), false)),
+					..Default::default()
+				});
+				desk.opened.push(id);
+			});
+			ui.on(status, EventKind::Click, |desk: &mut Self, _| {
+				desk.system.set_badge(Some("3"));
+				desk.system.set_title("Desk — a.txt");
+				desk.system.set_progress(platform::Progress::Normal(0.5));
+				desk
+					.system
+					.register_global_shortcut("CmdOrCtrl+Shift+D".parse().expect("accelerator"));
+			});
+			Ok(Self { ui, system: crate::System::default(), opened: Vec::new(), events: Vec::new() })
+		}
+	}
+
+	#[test]
+	fn system_commands_answer_dialogs_and_show_state() {
+		let mut session = Session::<Desk>::new(Vec::new()).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("system", PathBuf::new(), viewport, false, "")
+			.expect("boots");
+		let mut run = |line: &str| session.control(line).0;
+
+		assert_eq!(
+			run("global-shortcut CmdOrCtrl+Shift+D"),
+			Err("global-shortcut: `CmdOrCtrl+Shift+D` is not registered".to_owned())
+		);
+		run("click .open").expect("opens a dialog");
+		run("click .ask").expect("opens a message box");
+		let system = run("system").expect("system").expect("json");
+		assert_eq!(system["dialogs"][0]["kind"], json!("open"));
+		assert_eq!(system["dialogs"][0]["multiple"], json!(true));
+		assert_eq!(system["dialogs"][1]["kind"], json!("message"));
+		assert_eq!(system["dialogs"][1]["buttons"], json!(["Keep", "Discard"]));
+		assert_eq!(
+			run("dialog 2 open /x"),
+			Err(
+				"dialog: dialog 2 is a message dialog (answer it with `dialog button N` or `dialog \
+				 cancel`)"
+					.to_owned()
+			)
+		);
+
+		assert_eq!(run("dialog open /a /b"), Ok(Some(json!({ "id": 1 }))));
+		assert_eq!(run("dialog button 1 checked"), Ok(Some(json!({ "id": 2 }))));
+		assert_eq!(run("dialog cancel"), Err("dialog: no pending dialog".to_owned()));
+		assert_eq!(run("system").expect("system").expect("json")["dialogs"], json!([]));
+
+		run("click .status").expect("sets state");
+		let system = run("system").expect("system").expect("json");
+		assert_eq!(system["badge"], json!("3"));
+		assert_eq!(system["title"], json!("Desk — a.txt"));
+		assert_eq!(system["progress"], json!({ "state": "normal", "value": 0.5 }));
+		assert_eq!(system["shortcuts"], json!(["CmdOrCtrl+Shift+D"]));
+		run("global-shortcut CmdOrCtrl+Shift+D").expect("registered now");
+		drop(run);
+
+		let desk = session.app();
+		let shortcut = "CmdOrCtrl+Shift+D".parse().expect("accelerator");
+		assert_eq!(desk.events, [
+			SystemEvent::Dialog {
+				id:     desk.opened[0],
+				result: platform::DialogResult::Open {
+					files: vec!["/a".into(), "/b".into()],
+					blobs: Vec::new(),
+				},
+			},
+			SystemEvent::Dialog {
+				id:     desk.opened[1],
+				result: platform::DialogResult::Message { button: 1, checked: true },
+			},
+			SystemEvent::GlobalShortcut(shortcut),
+		]);
+	}
+}

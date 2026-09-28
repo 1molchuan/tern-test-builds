@@ -1,7 +1,8 @@
-//! Application and window setup: `NSApplication` + delegate, the minimal
-//! main menu, the `NSWindow`s + delegates (kept in a main-thread registry
-//! until they close), and the traffic-light placement that integrates the
-//! native window buttons into the app's topbar.
+//! Application and window setup: `NSApplication` + delegate (with the Dock
+//! menu and open requests), the standard menu bar, the `NSWindow`s +
+//! delegates (kept in a main-thread registry until they close, which also
+//! routes app-level events), and the traffic-light placement that
+//! integrates the native window buttons into the app's topbar.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -10,25 +11,24 @@ use std::{
 
 use dispatch2::DispatchQueue;
 use objc2::{
-	DefinedClass, MainThreadOnly, define_class, msg_send,
-	rc::Retained,
-	runtime::{ProtocolObject, Sel},
-	sel,
+	DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
 };
 use objc2_app_kit::{
 	NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSAutoresizingMaskOptions,
-	NSBackingStoreType, NSButton, NSColor, NSEventModifierFlags, NSFloatingWindowLevel, NSMenu,
-	NSMenuItem, NSScreen, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
-	NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowButton, NSWindowDelegate,
-	NSWindowOcclusionState, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
+	NSBackingStoreType, NSButton, NSColor, NSFloatingWindowLevel, NSMenu, NSScreen, NSView,
+	NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
+	NSWindow, NSWindowButton, NSWindowDelegate, NSWindowOcclusionState, NSWindowStyleMask,
+	NSWindowTabbingMode, NSWindowTitleVisibility,
 };
 use objc2_foundation::{
-	MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSProcessInfo, NSRect,
-	NSSize, NSString, NSUserDefaults, ns_string,
+	MainThreadMarker, NSArray, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
+	NSString, NSURL, NSUserDefaults, ns_string,
 };
 
 use super::{
+	app_events,
 	host::{Host, Window},
+	menu, system,
 	view::{StencilView, ViewConfig},
 };
 use crate::{App, Chrome, Event, Level, Material, Point, Rect, WindowOptions};
@@ -47,6 +47,38 @@ thread_local! {
 	/// closes. Never dropped: the process exits with its windows.
 	static OPEN_WINDOWS: ManuallyDrop<RefCell<Vec<OpenWindow>>> =
 		const { ManuallyDrop::new(RefCell::new(Vec::new())) };
+}
+
+/// Every open window's view whose app is attached, in opening order: the
+/// recipients of app-wide events.
+pub fn open_views() -> Vec<Retained<StencilView>> {
+	OPEN_WINDOWS.with(|open| {
+		open
+			.borrow()
+			.iter()
+			.map(|entry| entry.delegate.ivars().clone())
+			.filter(|view| view.is_attached())
+			.collect()
+	})
+}
+
+/// The key window's view when the key window is one of the app's, else the
+/// first open window's (skipping closing windows): the recipient of
+/// app-level events.
+pub fn front_view(mtm: MainThreadMarker) -> Option<Retained<StencilView>> {
+	let key = NSApplication::sharedApplication(mtm).keyWindow();
+	OPEN_WINDOWS.with(|open| {
+		let open = open.borrow();
+		let attached = || {
+			open
+				.iter()
+				.filter(|entry| entry.delegate.ivars().is_attached())
+		};
+		attached()
+			.find(|entry| key.as_deref() == Some(&*entry.window))
+			.or_else(|| attached().next())
+			.map(|entry| entry.delegate.ivars().clone())
+	})
 }
 
 /// Gap between the zoom button and the first topbar control.
@@ -115,7 +147,9 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	let ns_app = NSApplication::sharedApplication(mtm);
 	ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
 	NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
-	install_menu(mtm, &ns_app);
+	menu::install_standard(mtm);
+	app_events::install();
+	system::install(mtm);
 	let delegate = AppDelegate::new(mtm, options, app);
 	ns_app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 	ns_app.run();
@@ -149,11 +183,22 @@ define_class!(
 				return;
 			};
 			open_window(self.mtm(), &options, app);
+			app_events::flush(self.mtm());
+		}
+
+		#[unsafe(method(application:openURLs:))]
+		fn application_open_urls(&self, _sender: &NSApplication, urls: &NSArray<NSURL>) {
+			app_events::open_urls(self.mtm(), urls);
 		}
 
 		#[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
 		fn should_terminate_after_last_window_closed(&self, _sender: &NSApplication) -> bool {
 			true
+		}
+
+		#[unsafe(method_id(applicationDockMenu:))]
+		fn application_dock_menu(&self, _sender: &NSApplication) -> Option<Retained<NSMenu>> {
+			menu::dock_menu()
 		}
 	}
 );
@@ -208,13 +253,16 @@ define_class!(
 
 		#[unsafe(method(windowDidBecomeKey:))]
 		fn window_did_become_key(&self, _notification: &NSNotification) {
+			self.ivars().install_menu();
 			self.ivars().layout_traffic_lights();
+			self.ivars().accessibility().set_view_focused(true);
 			self.ivars().dispatch(Event::WindowFocus(true));
 		}
 
 		#[unsafe(method(windowDidResignKey:))]
 		fn window_did_resign_key(&self, _notification: &NSNotification) {
 			self.ivars().layout_traffic_lights();
+			self.ivars().accessibility().set_view_focused(false);
 			self.ivars().dispatch(Event::WindowFocus(false));
 		}
 
@@ -433,74 +481,6 @@ pub fn rect_to_screen(mtm: MainThreadMarker, rect: Rect) -> NSRect {
 		NSPoint::new(rect.x, primary_screen_height(mtm) - rect.y - rect.height),
 		NSSize::new(rect.width, rect.height),
 	)
-}
-
-/// Builds the menu bar: app (Quit), Edit, View (full screen), Window.
-fn install_menu(mtm: MainThreadMarker, app: &NSApplication) {
-	let bar = NSMenu::new(mtm);
-	let name = NSProcessInfo::processInfo().processName().to_string();
-	submenu(mtm, &bar, &name, &[menu_item(
-		mtm,
-		&format!("Quit {name}"),
-		Some(sel!(terminate:)),
-		"q",
-	)]);
-	submenu(mtm, &bar, "Edit", &[
-		menu_item(mtm, "Undo", Some(sel!(undo:)), "z"),
-		menu_item(mtm, "Redo", Some(sel!(redo:)), "Z"),
-		NSMenuItem::separatorItem(mtm),
-		menu_item(mtm, "Cut", Some(sel!(cut:)), "x"),
-		menu_item(mtm, "Copy", Some(sel!(copy:)), "c"),
-		menu_item(mtm, "Paste", Some(sel!(paste:)), "v"),
-		menu_item(mtm, "Select All", Some(sel!(selectAll:)), "a"),
-	]);
-	let fullscreen = menu_item(mtm, "Enter Full Screen", Some(sel!(toggleFullScreen:)), "f");
-	fullscreen
-		.setKeyEquivalentModifierMask(NSEventModifierFlags::Control | NSEventModifierFlags::Command);
-	submenu(mtm, &bar, "View", &[fullscreen]);
-	let window_menu = submenu(mtm, &bar, "Window", &[
-		menu_item(mtm, "Minimize", Some(sel!(performMiniaturize:)), "m"),
-		menu_item(mtm, "Zoom", Some(sel!(performZoom:)), ""),
-		NSMenuItem::separatorItem(mtm),
-		menu_item(mtm, "Close", Some(sel!(performClose:)), "w"),
-	]);
-	app.setMainMenu(Some(&bar));
-	app.setWindowsMenu(Some(&window_menu));
-}
-
-/// A menu item sending `action` (nil target: first responder chain).
-fn menu_item(
-	mtm: MainThreadMarker,
-	title: &str,
-	action: Option<Sel>,
-	key: &str,
-) -> Retained<NSMenuItem> {
-	// SAFETY: every action is a standard `- (void)action:(id)sender` method.
-	unsafe {
-		NSMenuItem::initWithTitle_action_keyEquivalent(
-			NSMenuItem::alloc(mtm),
-			&NSString::from_str(title),
-			action,
-			&NSString::from_str(key),
-		)
-	}
-}
-
-/// Appends a titled submenu with `items` to `bar` and returns it.
-fn submenu(
-	mtm: MainThreadMarker,
-	bar: &NSMenu,
-	title: &str,
-	items: &[Retained<NSMenuItem>],
-) -> Retained<NSMenu> {
-	let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(title));
-	for item in items {
-		menu.addItem(item);
-	}
-	let root = menu_item(mtm, title, None, "");
-	root.setSubmenu(Some(&menu));
-	bar.addItem(&root);
-	menu
 }
 
 /// Close, minimize and zoom buttons.

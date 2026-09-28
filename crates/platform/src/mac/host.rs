@@ -1,27 +1,32 @@
 //! [`Host`]: the app's handle to its window, the window's layer and host
-//! services; [`Window`]: a handle to any open window.
+//! services (menus included); [`Window`]: a handle to any open window.
 
-use std::{ffi::c_void, ptr::NonNull, sync::Arc};
+use std::{ffi::c_void, path::Path, ptr::NonNull, sync::Arc};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-	NSApplication, NSEventType, NSPasteboard, NSPasteboardTypeString, NSScreen, NSVisualEffectView,
-	NSWindow, NSWindowOrderingMode,
+	NSApplication, NSEventType, NSScreen, NSVisualEffectView, NSWindow, NSWindowOrderingMode,
 };
 use objc2_core_graphics::CGPath;
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_quartz_core::{CACurrentMediaTime, CAMetalLayer, CAShapeLayer, CATransaction};
 
 use super::{
+	clipboard, dialog, dock, menu, notify, shell, shortcuts, system,
 	view::{Deferred, StencilView},
 	window,
 };
-use crate::{App, Cursor, Rect, Size, WindowOptions};
+use crate::{
+	Accelerator, App, ClipboardData, Contents, Cursor, DialogId, Display, DragData, DragOps, DropOp,
+	HostError, Image, KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point, Progress, Rect,
+	SaveDialog, Size, Tray, WindowOptions,
+};
 
 /// Handle passed to every [`App`](crate::App) callback: the window, its
 /// `CAMetalLayer`, and host services (frame scheduling, cursor, text input,
-/// clipboard, tooltips, window actions, system settings).
+/// clipboard, tooltips, menus, drag and drop, window actions, system
+/// services).
 ///
 /// Main-thread only (it is only ever handed out on the main thread).
 pub struct Host {
@@ -210,20 +215,146 @@ impl Host {
 
 	/// Plain text on the general pasteboard.
 	pub fn clipboard_text(&self) -> Option<String> {
-		// SAFETY: immutable AppKit pasteboard-type constant.
-		let kind = unsafe { NSPasteboardTypeString };
-		NSPasteboard::generalPasteboard()
-			.stringForType(kind)
-			.map(|text| text.to_string())
+		clipboard::text()
 	}
 
 	/// Replaces the general pasteboard's contents with plain text.
 	pub fn set_clipboard_text(&mut self, text: &str) {
-		let pasteboard = NSPasteboard::generalPasteboard();
-		pasteboard.clearContents();
-		// SAFETY: immutable AppKit pasteboard-type constant.
-		let kind = unsafe { NSPasteboardTypeString };
-		pasteboard.setString_forType(&NSString::from_str(text), kind);
+		clipboard::set_text(text);
+	}
+
+	/// Every flavor on the clipboard (Electron `clipboard.read*`).
+	///
+	/// macOS: the general pasteboard's plain text (`public.utf8-plain-text`),
+	/// HTML (`public.html`), image (PNG, else TIFF, decoded to straight-alpha
+	/// sRGB RGBA8 at scale 1) and file URLs (as paths).
+	pub fn clipboard(&self) -> ClipboardData {
+		clipboard::read()
+	}
+
+	/// Replaces the clipboard with the flavors in `data` (empty data clears
+	/// it).
+	///
+	/// macOS: one pasteboard item holds the text, HTML and image (as PNG);
+	/// each file follows as a file-URL item.
+	pub fn set_clipboard(&mut self, data: &ClipboardData) {
+		clipboard::write(data);
+	}
+
+	/// Asks the user for files or directories to open (Electron
+	/// `dialog.showOpenDialog`); the answer arrives as
+	/// [`Event::Dialog`](crate::Event::Dialog) with
+	/// [`DialogResult::Open`](crate::DialogResult::Open) (empty when
+	/// cancelled). Never blocks: the dialog shows after the current callback
+	/// returns.
+	///
+	/// macOS: an `NSOpenPanel` sheet on this window. Filters merge into its
+	/// allowed content types (looked up by extension; `*` allows any file),
+	/// as the panel has no type menu. Closing the window before the sheet ends
+	/// drops the answer.
+	pub fn open_dialog(&mut self, dialog: &OpenDialog) -> DialogId {
+		dialog::open(&self.view, dialog)
+	}
+
+	/// Asks the user where to save (Electron `dialog.showSaveDialog`); the
+	/// answer arrives as [`Event::Dialog`](crate::Event::Dialog) with
+	/// [`DialogResult::Save`](crate::DialogResult::Save). Never blocks.
+	///
+	/// macOS: an `NSSavePanel` sheet on this window; the filters' extensions
+	/// become its allowed content types, the first one appended to a name
+	/// without one. Closing the window drops the answer.
+	pub fn save_dialog(&mut self, dialog: &SaveDialog) -> DialogId {
+		dialog::save(&self.view, dialog, None)
+	}
+
+	/// Asks where to save like [`save_dialog`](Self::save_dialog), then writes
+	/// `contents` there; the outcome arrives as
+	/// [`Event::Dialog`](crate::Event::Dialog) with
+	/// [`DialogResult::Written`](crate::DialogResult::Written).
+	///
+	/// macOS: the file is written on a background thread (replacing an
+	/// existing one); closing the window drops the answer, not the write.
+	pub fn save_file(&mut self, dialog: &SaveDialog, contents: Contents) -> DialogId {
+		dialog::save(&self.view, dialog, Some(contents))
+	}
+
+	/// Shows a message box (Electron `dialog.showMessageBox`); the chosen
+	/// button arrives as [`Event::Dialog`](crate::Event::Dialog) with
+	/// [`DialogResult::Message`](crate::DialogResult::Message). Never blocks.
+	///
+	/// macOS: an `NSAlert` sheet on this window (no title; warnings and errors
+	/// get the caution badge). Buttons are added in order (the first is the
+	/// prominent, trailing one); Return presses `default`, Escape `cancel`
+	/// and nothing else has a key equivalent. The checkbox is the alert's
+	/// suppression button. A sheet ended by closing the window answers
+	/// `cancel` (else `default`), but the answer is dropped with the window.
+	pub fn message_box(&mut self, message: &MessageBox) -> DialogId {
+		dialog::message_box(&self.view, message)
+	}
+
+	/// Opens `url` with the system's handler for its scheme (Electron
+	/// `shell.openExternal`).
+	///
+	/// macOS: `NSWorkspace openURL:`; fails for a malformed URL or a scheme
+	/// without a handler.
+	pub fn open_url(&mut self, url: &str) -> Result<(), HostError> {
+		shell::open_url(url)
+	}
+
+	/// Opens `path` with its default app (Electron `shell.openPath`).
+	///
+	/// macOS: `NSWorkspace openURL:` with the file URL; fails when the path
+	/// does not exist or no app opens it.
+	pub fn open_path(&mut self, path: &Path) -> Result<(), HostError> {
+		shell::open_path(path)
+	}
+
+	/// Shows `path` selected in the file manager (Electron
+	/// `shell.showItemInFolder`).
+	///
+	/// macOS: `NSWorkspace activateFileViewerSelectingURLs:`; fails when the
+	/// path does not exist.
+	pub fn reveal_path(&mut self, path: &Path) -> Result<(), HostError> {
+		shell::reveal_path(path)
+	}
+
+	/// Moves `path` to the Trash or Recycle Bin (Electron
+	/// `shell.trashItem`).
+	///
+	/// macOS: `NSFileManager trashItemAtURL:resultingItemURL:error:`; the
+	/// error carries its localized description.
+	pub fn trash_path(&mut self, path: &Path) -> Result<(), HostError> {
+		shell::trash_path(path)
+	}
+
+	/// Plays the system alert sound (Electron `shell.beep`).
+	///
+	/// macOS: `NSBeep`.
+	pub fn beep(&mut self) {
+		shell::beep();
+	}
+
+	/// Posts `notification` from this window, replacing one with the same
+	/// id; clicks arrive here as
+	/// [`Event::NotificationClicked`](crate::Event::NotificationClicked). The
+	/// first post asks the user for permission. The window's notifications
+	/// are removed when it closes.
+	///
+	/// macOS: `UNUserNotificationCenter`, only for a bundled app
+	/// (`Err(Unsupported)` for an unbundled binary such as `cargo run`'s).
+	/// Posts wait for the permission answer and are dropped when refused;
+	/// once refused, posts fail with [`HostError::Failed`] until the user
+	/// allows notifications in System Settings. Notifications also show
+	/// while the app is frontmost. A click that relaunches a quit app is not
+	/// delivered.
+	pub fn notify(&mut self, notification: &Notification) -> Result<(), HostError> {
+		notify::notify(&self.view, notification)
+	}
+
+	/// Removes the notification `id` from the notification center, shown or
+	/// pending. No-op when there is none.
+	pub fn remove_notification(&mut self, id: &str) {
+		notify::remove(id);
 	}
 
 	/// Sets (`Some`) or clears (`None`) the native tooltip shown after the
@@ -242,9 +373,247 @@ impl Host {
 		self.view.dark_appearance()
 	}
 
+	/// Whether an assistive technology is reading this window (macOS:
+	/// `VoiceOver` or another AX client activated the adapter; Windows: a UI
+	/// Automation client asked; web: always true — browsers don't reveal
+	/// screen readers).
+	///
+	/// macOS: activation is announced by
+	/// [`Event::AccessibilityActive`](crate::Event::AccessibilityActive)
+	/// `(true)` followed by a frame; it lasts until the window closes
+	/// (AccessKit's macOS adapter never deactivates).
+	pub fn accessibility_active(&self) -> bool {
+		self.view.accessibility().is_active()
+	}
+
+	/// Replaces or amends this window's accessibility tree: an AccessKit
+	/// update whose node bounds are in view points (top-left origin, the same
+	/// space as `Event` positions) and whose root is the window node. Ignored
+	/// while inactive. Hosts convert units/coordinates for their adapter
+	/// themselves (e.g. scale transform on the root).
+	///
+	/// macOS: the root node gets a backing-scale transform (AccessKit's macOS
+	/// adapter works in backing pixels), reapplied when the scale changes;
+	/// after activation, updates without a complete tree are ignored until
+	/// one arrives. `VoiceOver` notifications are posted before this returns.
+	pub fn update_accessibility(&mut self, update: accesskit::TreeUpdate) {
+		self.view.accessibility().update(&self.view, update);
+	}
+
+	/// This window's menu. macOS: the menu bar while this window is key
+	/// (windows without one leave the current bar in place; `None` puts back
+	/// [`Menu::standard`] if this window's menu is showing; the standard menu
+	/// shows until any window installs one). Windows: the window's menu bar
+	/// (`None` removes it; no bar by default) and its accelerators. Web:
+	/// accelerators only (no visible bar).
+	///
+	/// Choosing an action (or typing its accelerator, which AppKit matches as
+	/// a key equivalent after the app declined the key) delivers
+	/// [`Event::Menu`](crate::Event::Menu); Edit roles arrive as
+	/// [`Event::Command`](crate::Event::Command); other roles are performed by
+	/// AppKit. The window's menu is removed when it closes.
+	pub fn set_menu(&mut self, menu: Option<&Menu>) {
+		self.view.set_menu(menu);
+	}
+
+	/// Shows `menu` as a context menu with its top-left at `at` (view points),
+	/// after the current callback returns; replaces an open one. Delivers
+	/// [`Event::Menu`](crate::Event::Menu) (chosen action; roles are
+	/// performed) then [`Event::MenuClosed`](crate::Event::MenuClosed).
+	///
+	/// A request replaced or closed before it showed delivers nothing.
+	pub fn popup_menu(&mut self, menu: &Menu, at: Point) {
+		self.view.popup_menu(menu, at);
+	}
+
+	/// Closes the open context menu (Electron `closePopup`);
+	/// [`Event::MenuClosed`](crate::Event::MenuClosed) follows. No-op without
+	/// one.
+	pub fn close_popup_menu(&mut self) {
+		self.view.close_popup_menu();
+	}
+
+	/// The Dock icon's menu (macOS; its actions reach this window's app).
+	/// No-op elsewhere.
+	///
+	/// App-wide: the last window to set one wins; `None` (or closing the
+	/// window) removes it only if this window set the current one.
+	pub fn set_dock_menu(&mut self, menu: Option<&Menu>) {
+		menu::set_dock_menu(self.view.mtm(), &self.view, menu);
+	}
+
+	/// This window's tray icon (macOS status item, Windows notification-area
+	/// icon); `None` removes it; removed when the window closes. No-op on the
+	/// web.
+	///
+	/// Repeated calls update the status item in place.
+	pub fn set_tray(&mut self, tray: Option<&Tray>) {
+		self.view.set_tray(tray);
+	}
+
+	/// Answers the [`Event::DragEnter`](crate::Event::DragEnter)/
+	/// [`Event::DragOver`](crate::Event::DragOver) being handled: the
+	/// operation a drop here would perform, or `None` to reject (the answer
+	/// for any event the app leaves unanswered). An operation outside the
+	/// event's `allowed` set rejects. No-op outside those events.
+	///
+	/// macOS: the answer is AppKit's reply to the same `draggingEntered:`/
+	/// `draggingUpdated:` call. A query that arrives while this window's app
+	/// is mid-callback is queued; AppKit then gets the drag's previous answer
+	/// (none right after entering), and the queued event's answer serves the
+	/// following updates. A move answers `NSDragOperationGeneric` when the
+	/// source allows only that.
+	pub fn set_drop_operation(&mut self, op: Option<DropOp>) {
+		self.view.set_drop_operation(op);
+	}
+
+	/// Drags `data` out of the window, starting from the pointer press or
+	/// drag being handled (no-op otherwise): `image` follows the pointer,
+	/// held at its point (image points from its top-left; a small default
+	/// image when `None`); `allowed` is what targets may do. Runs after the
+	/// callback returns; ends with
+	/// [`Event::DragEnded`](crate::Event::DragEnded).
+	///
+	/// macOS: an `NSDraggingSession` from the current mouse-down or
+	/// mouse-dragged event, with one item per file (file URL), per URL and
+	/// for the text; blobs are ignored and empty data does nothing. The
+	/// default image is the files' Finder icon, else a grey rounded square,
+	/// held at its center. The drag loop swallows the button release: the
+	/// host delivers it as [`Event::PointerUp`](crate::Event::PointerUp) at
+	/// the drop point (view points, possibly outside the view) right before
+	/// `DragEnded`. Dropping back onto this app's windows delivers their
+	/// drag events as for any other source.
+	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
+		self.view.start_drag(data, image, allowed);
+	}
+
 	/// Terminates the application after the current callback returns.
 	pub fn quit(&mut self) {
 		self.view.defer(Deferred::Quit);
+	}
+
+	/// Sets (`Some`) or clears (`None`) the Dock icon's badge (Electron
+	/// `app.dock.setBadge`). App-wide: the last call from any window wins.
+	pub fn set_badge(&mut self, text: Option<&str>) {
+		dock::set_badge(self.view.mtm(), text);
+	}
+
+	/// Bounces the Dock icon until the app is activated (`critical`) or
+	/// once (`NSApp.requestUserAttention`); activating the app ends it.
+	/// No-op while the app is active.
+	pub fn request_attention(&mut self, critical: bool) {
+		dock::request_attention(self.view.mtm(), critical);
+	}
+
+	/// Shows `progress` as a bar over the Dock icon: accent-colored,
+	/// striped across the whole bar while indeterminate, red for
+	/// [`Progress::Error`], yellow for [`Progress::Paused`];
+	/// [`Progress::None`] restores the plain icon. App-wide: the last call
+	/// from any window wins.
+	///
+	/// The tile shows the app icon (`NSApp.applicationIconImage` at the
+	/// first call) as a still snapshot redrawn on each call.
+	pub fn set_progress(&mut self, progress: Progress) {
+		dock::set_progress(self.view.mtm(), progress);
+	}
+
+	/// Sets the window title. The integrated topbar hides it: it names the
+	/// window in the Window menu, Mission Control and the Dock's window
+	/// list.
+	pub fn set_title(&mut self, title: &str) {
+		self.window.setTitle(&NSString::from_str(title));
+	}
+
+	/// Sets (`Some`) or clears (`None`) the file the window represents
+	/// (`representedURL`): Mission Control and the Window menu show its
+	/// icon. The integrated topbar hides the title bar's proxy icon.
+	pub fn set_represented_path(&mut self, path: Option<&Path>) {
+		let url = path.and_then(NSURL::from_file_path);
+		self.window.setRepresentedURL(url.as_deref());
+	}
+
+	/// Marks the window's document as having unsaved changes (the dot in
+	/// the close button, `documentEdited`).
+	pub fn set_edited(&mut self, edited: bool) {
+		self.window.setDocumentEdited(edited);
+	}
+
+	/// Adds `path` to the app's recent documents
+	/// (`noteNewRecentDocumentURL:`), listed by the Dock menu; choosing one
+	/// arrives as [`Event::OpenFiles`](crate::Event::OpenFiles). AppKit keeps
+	/// the list per bundle: bundled apps only, and only for file types the
+	/// bundle declares (`CFBundleDocumentTypes`).
+	pub fn add_recent_document(&mut self, path: &Path) {
+		dock::add_recent_document(self.view.mtm(), path);
+	}
+
+	/// Empties the app's recent documents.
+	pub fn clear_recent_documents(&mut self) {
+		dock::clear_recent_documents(self.view.mtm());
+	}
+
+	/// Registers `accelerator` system-wide for this window (Electron
+	/// `globalShortcut.register`): pressing it in any app delivers
+	/// [`Event::GlobalShortcut`](crate::Event::GlobalShortcut) here, until
+	/// it is unregistered or the window closes.
+	///
+	/// macOS: a Carbon hot key (no Accessibility permission needed) on the
+	/// physical key that types the accelerator's character on the current
+	/// ASCII-capable keyboard layout at registration (Shift added when only
+	/// Shift types it, e.g. `CmdOrCtrl+Plus` is ⇧⌘= on US keyboards), else
+	/// on the US layout; modifiers must match exactly. Registered
+	/// exclusively: fails when this app already registered the same keys,
+	/// another app holds them exclusively, or no key types the character.
+	/// System shortcuts (Spotlight, screenshots, …) are not Carbon hot keys:
+	/// they are not reported as taken, and the system keeps them.
+	pub fn register_global_shortcut(&mut self, accelerator: Accelerator) -> Result<(), HostError> {
+		shortcuts::register(&self.view, accelerator)
+	}
+
+	/// Unregisters `accelerator` if this window registered it (the same
+	/// value it passed to
+	/// [`register_global_shortcut`](Self::register_global_shortcut)).
+	pub fn unregister_global_shortcut(&mut self, accelerator: Accelerator) {
+		shortcuts::unregister(&self.view, accelerator);
+	}
+
+	/// Seconds since the user last used the keyboard, mouse or trackpad
+	/// (Electron `powerMonitor.getSystemIdleTime`, fractional); always
+	/// `Some` on macOS.
+	pub fn idle_seconds(&self) -> Option<f64> {
+		Some(system::idle_seconds())
+	}
+
+	/// The system accent color (`NSColor.controlAccentColor`) as sRGB
+	/// `[r, g, b, a]`; changes arrive as
+	/// [`Event::AccentColor`](crate::Event::AccentColor).
+	pub fn accent_color(&self) -> Option<[f64; 4]> {
+		system::accent_color()
+	}
+
+	/// The connected displays (`NSScreen.screens`), primary (menu bar)
+	/// first; changes arrive as
+	/// [`Event::DisplaysChanged`](crate::Event::DisplaysChanged).
+	pub fn displays(&self) -> Vec<Display> {
+		system::displays(self.view.mtm())
+	}
+
+	/// The mouse position in screen points, top-left origin of the primary
+	/// display (the space of [`Window::frame`]); always `Some` on macOS.
+	pub fn cursor_position(&self) -> Option<Point> {
+		Some(system::cursor_position(self.view.mtm()))
+	}
+
+	/// Keeps the system (and with [`KeepAwake::Display`], the display) from
+	/// idle sleep while `Some`, for this window (Electron
+	/// `powerSaveBlocker`); `None` or closing the window releases it.
+	///
+	/// macOS: an `IOKit` power assertion (`PreventUserIdleSystemSleep` or
+	/// `PreventUserIdleDisplaySleep`) named after the process; a change of
+	/// kind replaces it. The system may still sleep for a closed lid or a
+	/// low battery, or if `IOKit` refuses the assertion.
+	pub fn prevent_sleep(&mut self, keep: Option<KeepAwake>) {
+		system::prevent_sleep(&self.view, keep);
 	}
 
 	/// A handle to this callback's window.

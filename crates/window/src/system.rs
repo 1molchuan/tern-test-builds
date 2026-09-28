@@ -1,0 +1,863 @@
+//! [`System`]: a document's system integration beyond its window (Electron's
+//! `dialog`, `shell`, `Notification`, `clipboard` writes, `app.dock` /
+//! taskbar state, `app.addRecentDocument`, `globalShortcut`,
+//! `powerSaveBlocker`, `screen` and the accent color), kept by the app and
+//! pushed to the host by the drivers; [`SystemEvent`]s are what comes back
+//! ([`Doc::system_event`](crate::Doc::system_event)).
+
+use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{collections::VecDeque, fs};
+
+#[cfg(not(target_arch = "wasm32"))]
+use serde_json::{Value, json};
+use stencil_platform::{
+	self as platform, Accelerator, ClipboardData, Contents, DialogId, DialogResult, Display, Host,
+	HostError, KeepAwake, MessageBox, Notification, OpenDialog, PowerEvent, Progress, SaveDialog,
+};
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::scenario::DialogAnswer;
+
+/// How many requests the `system` control command's `log` keeps.
+#[cfg(not(target_arch = "wasm32"))]
+const LOG_LEN: usize = 256;
+
+/// A system service call that can fail, named in [`SystemEvent::Failed`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Call {
+	/// [`System::open_url`].
+	OpenUrl(String),
+	/// [`System::open_path`].
+	OpenPath(PathBuf),
+	/// [`System::reveal_path`].
+	RevealPath(PathBuf),
+	/// [`System::trash_path`].
+	TrashPath(PathBuf),
+	/// [`System::notify`] of the notification with this id.
+	Notify(String),
+	/// [`System::register_global_shortcut`] (the shortcut is dropped).
+	RegisterShortcut(Accelerator),
+}
+
+/// What the system tells a document
+/// ([`Doc::system_event`](crate::Doc::system_event)).
+///
+/// Delivered on every driver: headless through the scenario's `dialog`,
+/// `notification-click`, `open-files`, `open-url`, `second-instance`,
+/// `global-shortcut` and `power` commands.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SystemEvent {
+	/// A dialog [`System`] opened closed with its answer.
+	Dialog {
+		/// The id its [`System`] call returned.
+		id:     DialogId,
+		/// The answer.
+		result: DialogResult,
+	},
+	/// A notification [`System::notify`] posted was clicked (it is gone
+	/// then).
+	NotificationClicked {
+		/// Its [`Notification::id`].
+		id:     String,
+		/// The action button's id, `None` for the notification itself.
+		action: Option<String>,
+	},
+	/// The system asked the app to open files (Finder "Open With", the Dock
+	/// icon, file associations).
+	OpenFiles(Vec<PathBuf>),
+	/// The system asked the app to open a URL of a scheme it registered.
+	OpenUrl(String),
+	/// Another launch handed over its command line (`single_instance` in
+	/// [`#[app]`](crate::app)).
+	SecondInstance {
+		/// Its arguments, without the program name.
+		args: Vec<String>,
+		/// Its working directory.
+		cwd:  PathBuf,
+	},
+	/// A global shortcut [`System::register_global_shortcut`] registered was
+	/// pressed.
+	GlobalShortcut(Accelerator),
+	/// The system slept, woke, locked or unlocked.
+	Power(PowerEvent),
+	/// The system accent color changed (sRGB `[r, g, b, a]`;
+	/// [`System::accent_color`] has it too).
+	AccentColor([f64; 4]),
+	/// Displays were connected, removed, rearranged or rescaled
+	/// ([`System::displays`] has the new set).
+	DisplaysChanged,
+	/// A service call did not run.
+	Failed {
+		/// What was asked.
+		call:  Call,
+		/// Why it did not run.
+		error: HostError,
+	},
+}
+
+/// A dialog request.
+#[derive(Debug)]
+enum Dialog {
+	/// [`System::open_dialog`].
+	Open(OpenDialog),
+	/// [`System::save_dialog`].
+	Save(SaveDialog),
+	/// [`System::save_file`].
+	SaveFile(SaveDialog, Contents),
+	/// [`System::message_box`].
+	Message(MessageBox),
+}
+
+/// A one-shot request waiting for the next push.
+#[derive(Debug)]
+enum Request {
+	/// Show the pending dialog with this id.
+	Dialog(DialogId),
+	/// Run a shell call ([`Call::OpenUrl`] … [`Call::TrashPath`]).
+	Shell(Call),
+	/// Post (or replace) a notification.
+	Notify(Notification),
+	/// Remove a notification.
+	RemoveNotification(String),
+	/// The system alert sound.
+	Beep,
+	/// Bounce the Dock icon / flash the taskbar button (`true`: until the
+	/// app is activated).
+	Attention(bool),
+	/// Write the clipboard.
+	Clipboard(ClipboardData),
+	/// Add a recent document.
+	AddRecent(PathBuf),
+	/// Clear the recent documents.
+	ClearRecent,
+}
+
+/// Window and app state the host keeps: wanted by the app, or last pushed.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct State {
+	/// Dock / taskbar badge.
+	badge:       Option<String>,
+	/// Dock / taskbar progress.
+	progress:    Progress,
+	/// Window title (`None`: the window options' title, never set).
+	title:       Option<String>,
+	/// Unsaved changes (the close button's dot).
+	edited:      bool,
+	/// The file the window represents (title-bar proxy icon).
+	represented: Option<PathBuf>,
+	/// What is kept awake.
+	sleep:       Option<KeepAwake>,
+	/// Registered global shortcuts, in registration order.
+	shortcuts:   Vec<Accelerator>,
+}
+
+/// A document's system integration beyond its window.
+///
+/// Dialogs, shell calls, notifications, clipboard writes, Dock / taskbar
+/// and window state, recent documents, global shortcuts and sleep
+/// prevention, plus cached accent color and display snapshots.
+///
+/// The app owns one (returned by [`Doc::system`](crate::Doc::system)) and
+/// calls it from any handler, without a [`Host`]: drivers push requests to
+/// the host after every event, wake and frame (set-state calls such as
+/// [`System::set_badge`] only when the state changed), and the answers
+/// arrive at [`Doc::system_event`](crate::Doc::system_event): dialog results
+/// under the id the call returned, and the failures of shell calls,
+/// notifications and global shortcuts as [`SystemEvent::Failed`].
+///
+/// Headless sessions record every request (the `system` control command)
+/// and answer them through scenario commands (`dialog open /a`, `dialog
+/// button 1`, `notification-click ID`, …); there every call succeeds.
+/// Clipboard, idle-time and cursor-position reads stay
+/// [`Host`](stencil_platform::Host) queries.
+#[derive(Debug, Default)]
+pub struct System {
+	/// One-shot requests since the last push.
+	queue:        Vec<Request>,
+	/// The state the app wants.
+	want:         State,
+	/// The state last pushed.
+	pushed:       State,
+	/// `want` changed since the last push.
+	dirty:        bool,
+	/// The last dialog id handed out.
+	last_dialog:  u64,
+	/// Open dialogs, oldest first.
+	pending:      Vec<(DialogId, Dialog)>,
+	/// Host dialog ids of the shown dialogs and their runtime ids.
+	host_dialogs: Vec<(platform::DialogId, DialogId)>,
+	/// Posted notifications (not clicked or removed).
+	posted:       Vec<Notification>,
+	/// Recent documents added, oldest first (since the last clear).
+	recent:       Vec<PathBuf>,
+	/// A clear of the recent documents is the last recent-documents request.
+	cleared:      bool,
+	/// The system accent color at attach or its last change.
+	accent:       Option<[f64; 4]>,
+	/// The displays at attach or their last change.
+	displays:     Vec<Display>,
+	/// Failures of the last push, for the document.
+	failures:     Vec<SystemEvent>,
+	/// The latest one-shot requests, for inspection.
+	#[cfg(not(target_arch = "wasm32"))]
+	log:          VecDeque<Value>,
+}
+
+impl System {
+	/// Remembers a one-shot request for the `system` control command.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn record(&mut self, entry: Value) {
+		if self.log.len() == LOG_LEN {
+			self.log.pop_front();
+		}
+		self.log.push_back(entry);
+	}
+
+	/// Queues dialog `dialog` under a fresh id.
+	fn dialog(&mut self, dialog: Dialog) -> DialogId {
+		self.last_dialog += 1;
+		let id = DialogId(self.last_dialog);
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "dialog", "id": id.0, "kind": dialog.kind() }));
+		self.pending.push((id, dialog));
+		self.queue.push(Request::Dialog(id));
+		id
+	}
+
+	/// Queues shell call `call`.
+	fn shell(&mut self, call: Call) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(call_json(&call));
+		self.queue.push(Request::Shell(call));
+	}
+
+	/// Shows an open-file (or folder) dialog; its answer arrives as
+	/// [`SystemEvent::Dialog`] with the returned id.
+	pub fn open_dialog(&mut self, dialog: OpenDialog) -> DialogId {
+		self.dialog(Dialog::Open(dialog))
+	}
+
+	/// Shows a save-file dialog; its answer (the chosen path) arrives as
+	/// [`SystemEvent::Dialog`] with the returned id.
+	pub fn save_dialog(&mut self, dialog: SaveDialog) -> DialogId {
+		self.dialog(Dialog::Save(dialog))
+	}
+
+	/// Shows a save-file dialog and writes `contents` to the chosen file (the
+	/// web's download); whether it was written arrives as
+	/// [`SystemEvent::Dialog`] with the returned id.
+	pub fn save_file(&mut self, dialog: SaveDialog, contents: Contents) -> DialogId {
+		self.dialog(Dialog::SaveFile(dialog, contents))
+	}
+
+	/// Shows a message box; the chosen button arrives as
+	/// [`SystemEvent::Dialog`] with the returned id.
+	pub fn message_box(&mut self, message: MessageBox) -> DialogId {
+		self.dialog(Dialog::Message(message))
+	}
+
+	/// Opens `url` in its default app (the browser for web URLs).
+	pub fn open_url(&mut self, url: impl Into<String>) {
+		self.shell(Call::OpenUrl(url.into()));
+	}
+
+	/// Opens `path` with its default app.
+	pub fn open_path(&mut self, path: impl Into<PathBuf>) {
+		self.shell(Call::OpenPath(path.into()));
+	}
+
+	/// Shows `path` selected in Finder / Explorer.
+	pub fn reveal_path(&mut self, path: impl Into<PathBuf>) {
+		self.shell(Call::RevealPath(path.into()));
+	}
+
+	/// Moves `path` to the Trash / Recycle Bin.
+	pub fn trash_path(&mut self, path: impl Into<PathBuf>) {
+		self.shell(Call::TrashPath(path.into()));
+	}
+
+	/// Plays the system alert sound.
+	pub fn beep(&mut self) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "beep" }));
+		self.queue.push(Request::Beep);
+	}
+
+	/// Posts `notification`, replacing a posted one with the same id; a
+	/// click arrives as [`SystemEvent::NotificationClicked`].
+	pub fn notify(&mut self, notification: Notification) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "notify", "id": notification.id }));
+		match self.posted.iter_mut().find(|n| n.id == notification.id) {
+			Some(posted) => posted.clone_from(&notification),
+			None => self.posted.push(notification.clone()),
+		}
+		self.queue.push(Request::Notify(notification));
+	}
+
+	/// Removes the notification `id` (posted or delivered).
+	pub fn remove_notification(&mut self, id: &str) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "remove-notification", "id": id }));
+		self.posted.retain(|n| n.id != id);
+		self.queue.push(Request::RemoveNotification(id.to_owned()));
+	}
+
+	/// Replaces the clipboard with `data`'s flavors.
+	pub fn set_clipboard(&mut self, data: ClipboardData) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(clipboard_json(&data));
+		self.queue.push(Request::Clipboard(data));
+	}
+
+	/// Bounces the Dock icon / flashes the taskbar button: once, or
+	/// (`critical`) until the app is activated.
+	pub fn request_attention(&mut self, critical: bool) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "attention", "critical": critical }));
+		self.queue.push(Request::Attention(critical));
+	}
+
+	/// Adds `path` to the system's recent documents (the Dock menu's and the
+	/// File menu's Open Recent, the taskbar jump list).
+	pub fn add_recent_document(&mut self, path: &Path) {
+		if self.recent.last().is_some_and(|last| last == path) {
+			return;
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "add-recent", "path": path.to_string_lossy() }));
+		self.recent.retain(|p| p != path);
+		self.recent.push(path.to_owned());
+		self.cleared = false;
+		self.queue.push(Request::AddRecent(path.to_owned()));
+	}
+
+	/// Clears the system's recent documents.
+	pub fn clear_recent_documents(&mut self) {
+		if self.cleared {
+			return;
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "clear-recent" }));
+		self.recent.clear();
+		self.cleared = true;
+		self.queue.push(Request::ClearRecent);
+	}
+
+	/// Sets `want` to `next` (via `field`); marks the state dirty when it
+	/// changed.
+	fn set<T: PartialEq>(&mut self, field: fn(&mut State) -> &mut T, next: T) {
+		let slot = field(&mut self.want);
+		if *slot != next {
+			*slot = next;
+			self.dirty = true;
+		}
+	}
+
+	/// Sets the Dock / taskbar badge text; `None` removes it.
+	pub fn set_badge(&mut self, text: Option<&str>) {
+		self.set(|s| &mut s.badge, text.map(str::to_owned));
+	}
+
+	/// Sets the Dock / taskbar progress indicator.
+	pub fn set_progress(&mut self, progress: Progress) {
+		self.set(|s| &mut s.progress, progress);
+	}
+
+	/// Sets the window title (the accessibility tree's root name follows).
+	pub fn set_title(&mut self, title: &str) {
+		if self.want.title.as_deref() != Some(title) {
+			self.want.title = Some(title.to_owned());
+			self.dirty = true;
+		}
+	}
+
+	/// Sets the file the window represents (the title bar's proxy icon);
+	/// `None` removes it.
+	pub fn set_represented_path(&mut self, path: Option<&Path>) {
+		self.set(|s| &mut s.represented, path.map(Path::to_owned));
+	}
+
+	/// Marks the window as having unsaved changes.
+	pub fn set_edited(&mut self, edited: bool) {
+		self.set(|s| &mut s.edited, edited);
+	}
+
+	/// Keeps the system (or the display too) awake; `None` lets it sleep.
+	pub fn prevent_sleep(&mut self, keep: Option<KeepAwake>) {
+		self.set(|s| &mut s.sleep, keep);
+	}
+
+	/// Registers a system-wide shortcut; presses arrive as
+	/// [`SystemEvent::GlobalShortcut`], a refusal as [`SystemEvent::Failed`]
+	/// (and the shortcut is dropped).
+	pub fn register_global_shortcut(&mut self, accelerator: Accelerator) {
+		if !self.want.shortcuts.contains(&accelerator) {
+			self.want.shortcuts.push(accelerator);
+			self.dirty = true;
+		}
+	}
+
+	/// Unregisters a global shortcut.
+	pub fn unregister_global_shortcut(&mut self, accelerator: Accelerator) {
+		let before = self.want.shortcuts.len();
+		self.want.shortcuts.retain(|a| *a != accelerator);
+		self.dirty |= self.want.shortcuts.len() != before;
+	}
+
+	/// The system accent color (sRGB `[r, g, b, a]`) when the window
+	/// attached or it last changed; `None` headless and where the platform
+	/// has none.
+	pub const fn accent_color(&self) -> Option<[f64; 4]> {
+		self.accent
+	}
+
+	/// The connected displays when the window attached or they last changed
+	/// (empty headless).
+	pub fn displays(&self) -> &[Display] {
+		&self.displays
+	}
+
+	/// The window title last set.
+	pub(crate) fn title(&self) -> Option<&str> {
+		self.want.title.as_deref()
+	}
+
+	/// Takes the snapshots of the host's accent color and displays (at
+	/// attach).
+	pub(crate) fn attach(&mut self, host: &Host) {
+		self.accent = host.accent_color();
+		self.displays = host.displays();
+	}
+
+	/// Pushes queued requests and changed state to `host`; failures wait in
+	/// [`System::take_failures`].
+	pub(crate) fn push(&mut self, host: &mut Host) {
+		for request in std::mem::take(&mut self.queue) {
+			match request {
+				Request::Dialog(id) => {
+					let Some((_, dialog)) = self.pending.iter().find(|(p, _)| *p == id) else {
+						continue;
+					};
+					let shown = match dialog {
+						Dialog::Open(dialog) => host.open_dialog(dialog),
+						Dialog::Save(dialog) => host.save_dialog(dialog),
+						Dialog::SaveFile(dialog, contents) => host.save_file(dialog, contents.clone()),
+						Dialog::Message(message) => host.message_box(message),
+					};
+					self.host_dialogs.push((shown, id));
+				},
+				Request::Shell(call) => {
+					let result = match &call {
+						Call::OpenUrl(url) => host.open_url(url),
+						Call::OpenPath(path) => host.open_path(path),
+						Call::RevealPath(path) => host.reveal_path(path),
+						Call::TrashPath(path) => host.trash_path(path),
+						// Queued as their own requests, never as shell calls.
+						Call::Notify(_) | Call::RegisterShortcut(_) => Ok(()),
+					};
+					if let Err(error) = result {
+						self.failures.push(SystemEvent::Failed { call, error });
+					}
+				},
+				Request::Notify(notification) => {
+					if let Err(error) = host.notify(&notification) {
+						self.posted.retain(|n| n.id != notification.id);
+						let call = Call::Notify(notification.id);
+						self.failures.push(SystemEvent::Failed { call, error });
+					}
+				},
+				Request::RemoveNotification(id) => host.remove_notification(&id),
+				Request::Beep => host.beep(),
+				Request::Attention(critical) => host.request_attention(critical),
+				Request::Clipboard(data) => host.set_clipboard(&data),
+				Request::AddRecent(path) => host.add_recent_document(&path),
+				Request::ClearRecent => host.clear_recent_documents(),
+			}
+		}
+		if std::mem::take(&mut self.dirty) {
+			self.push_state(host);
+		}
+	}
+
+	/// Pushes the fields of the wanted state that differ from the pushed one.
+	fn push_state(&mut self, host: &mut Host) {
+		let (want, pushed) = (&mut self.want, &self.pushed);
+		if want.badge != pushed.badge {
+			host.set_badge(want.badge.as_deref());
+		}
+		if want.progress != pushed.progress {
+			host.set_progress(want.progress);
+		}
+		if want.title != pushed.title
+			&& let Some(title) = &want.title
+		{
+			host.set_title(title);
+		}
+		if want.edited != pushed.edited {
+			host.set_edited(want.edited);
+		}
+		if want.represented != pushed.represented {
+			host.set_represented_path(want.represented.as_deref());
+		}
+		if want.sleep != pushed.sleep {
+			host.prevent_sleep(want.sleep);
+		}
+		for &gone in &pushed.shortcuts {
+			if !want.shortcuts.contains(&gone) {
+				host.unregister_global_shortcut(gone);
+			}
+		}
+		let failures = &mut self.failures;
+		want.shortcuts.retain(|&accelerator| {
+			if pushed.shortcuts.contains(&accelerator) {
+				return true;
+			}
+			match host.register_global_shortcut(accelerator) {
+				Ok(()) => true,
+				Err(error) => {
+					failures
+						.push(SystemEvent::Failed { call: Call::RegisterShortcut(accelerator), error });
+					false
+				},
+			}
+		});
+		self.pushed.clone_from(&self.want);
+	}
+
+	/// The failures of the pushes since the last call.
+	pub(crate) fn take_failures(&mut self) -> Vec<SystemEvent> {
+		std::mem::take(&mut self.failures)
+	}
+
+	/// A system event from the host: maps a dialog's host id to its runtime
+	/// id (the event back as `Err` for dialogs this [`System`] did not open),
+	/// refreshes the display snapshot, then [`System::observe`]s it.
+	pub(crate) fn received(
+		&mut self,
+		host: &Host,
+		event: SystemEvent,
+	) -> Result<SystemEvent, SystemEvent> {
+		let event = match event {
+			SystemEvent::Dialog { id: shown, result } => {
+				let Some(at) = self.host_dialogs.iter().position(|(h, _)| *h == shown) else {
+					return Err(SystemEvent::Dialog { id: shown, result });
+				};
+				let (_, id) = self.host_dialogs.swap_remove(at);
+				self.pending.retain(|(p, _)| *p != id);
+				SystemEvent::Dialog { id, result }
+			},
+			SystemEvent::DisplaysChanged => {
+				self.displays = host.displays();
+				SystemEvent::DisplaysChanged
+			},
+			other => other,
+		};
+		self.observe(&event);
+		Ok(event)
+	}
+
+	/// Keeps the snapshots and posted notifications in step with `event`.
+	pub(crate) fn observe(&mut self, event: &SystemEvent) {
+		match event {
+			SystemEvent::AccentColor(color) => self.accent = Some(*color),
+			SystemEvent::NotificationClicked { id, .. } => self.posted.retain(|n| n.id != *id),
+			_ => {},
+		}
+	}
+}
+
+/// Headless answers and inspection.
+#[cfg(not(target_arch = "wasm32"))]
+impl System {
+	/// Headless: applies queued requests without a host (they all succeed).
+	/// Returns the last clipboard write.
+	pub(crate) fn settle(&mut self) -> Option<ClipboardData> {
+		let mut copied = None;
+		for request in self.queue.drain(..) {
+			if let Request::Clipboard(data) = request {
+				copied = Some(data);
+			}
+		}
+		if std::mem::take(&mut self.dirty) {
+			self.pushed.clone_from(&self.want);
+		}
+		copied
+	}
+
+	/// Headless: answers the pending dialog `id` (the oldest when `None`)
+	/// with `answer`, returning its id and result; a `save` of
+	/// [`System::save_file`] writes the file.
+	pub(crate) fn answer(
+		&mut self,
+		id: Option<u64>,
+		answer: &DialogAnswer,
+	) -> Result<(DialogId, DialogResult), String> {
+		let at = match id {
+			Some(n) => self
+				.pending
+				.iter()
+				.position(|(p, _)| p.0 == n)
+				.ok_or_else(|| format!("dialog: no pending dialog {n}"))?,
+			None if self.pending.is_empty() => return Err("dialog: no pending dialog".to_owned()),
+			None => 0,
+		};
+		let (id, dialog) = &self.pending[at];
+		let result = dialog.answered(id.0, answer)?;
+		let (id, _) = self.pending.remove(at);
+		Ok((id, result))
+	}
+
+	/// The click on posted notification `id` (its button `action`), or why
+	/// there is none.
+	pub(crate) fn clicked(&self, id: &str, action: Option<&str>) -> Result<SystemEvent, String> {
+		let posted = self
+			.posted
+			.iter()
+			.find(|n| n.id == id)
+			.ok_or_else(|| format!("notification-click: no notification `{id}`"))?;
+		if let Some(action) = action
+			&& !posted.actions.iter().any(|(a, _)| a == action)
+		{
+			return Err(format!("notification-click: notification `{id}` has no action `{action}`"));
+		}
+		Ok(SystemEvent::NotificationClicked {
+			id:     id.to_owned(),
+			action: action.map(str::to_owned),
+		})
+	}
+
+	/// Whether `accelerator` is a registered global shortcut.
+	pub(crate) fn registered(&self, accelerator: Accelerator) -> bool {
+		self.want.shortcuts.contains(&accelerator)
+	}
+
+	/// The `system` control command's JSON: pending dialogs, posted
+	/// notifications, window and Dock state, recent documents, global
+	/// shortcuts, sleep prevention, snapshots and the latest one-shot
+	/// requests.
+	pub(crate) fn json(&self) -> Value {
+		let want = &self.want;
+		json!({
+			"dialogs": self.pending.iter().map(|(id, d)| d.json(*id)).collect::<Vec<_>>(),
+			"notifications": self.posted.iter().map(notification_json).collect::<Vec<_>>(),
+			"badge": want.badge,
+			"progress": progress_json(want.progress),
+			"title": want.title,
+			"edited": want.edited,
+			"represented": want.represented.as_deref().map(Path::to_string_lossy),
+			"recent": self.recent.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>(),
+			"shortcuts": want.shortcuts.iter().map(ToString::to_string).collect::<Vec<_>>(),
+			"sleep": want.sleep.map(|keep| match keep {
+				KeepAwake::System => "system",
+				KeepAwake::Display => "display",
+			}),
+			"accent": self.accent,
+			"displays": self.displays.iter().map(display_json).collect::<Vec<_>>(),
+			"log": self.log,
+		})
+	}
+}
+
+/// The `system` JSON of a document without [`System`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn no_system_json() -> Value {
+	System::default().json()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Dialog {
+	/// The kind's JSON name.
+	const fn kind(&self) -> &'static str {
+		match self {
+			Self::Open(_) => "open",
+			Self::Save(_) => "save",
+			Self::SaveFile(..) => "save-file",
+			Self::Message(_) => "message",
+		}
+	}
+
+	/// The scenario commands that answer it.
+	const fn answers(&self) -> &'static str {
+		match self {
+			Self::Open(_) => "`dialog open PATH...` or `dialog cancel`",
+			Self::Save(_) | Self::SaveFile(..) => "`dialog save PATH` or `dialog cancel`",
+			Self::Message(_) => "`dialog button N` or `dialog cancel`",
+		}
+	}
+
+	/// Its result for `answer` (dialog `n`), writing a [`Dialog::SaveFile`]'s
+	/// contents on `save`.
+	fn answered(&self, n: u64, answer: &DialogAnswer) -> Result<DialogResult, String> {
+		Ok(match (self, answer) {
+			(Self::Open(dialog), DialogAnswer::Open(files)) => {
+				if files.len() > 1 && !dialog.multiple {
+					return Err(format!("dialog: dialog {n} picks one item, got {}", files.len()));
+				}
+				DialogResult::Open { files: files.clone(), blobs: Vec::new() }
+			},
+			(Self::Open(_), DialogAnswer::Cancel) => {
+				DialogResult::Open { files: Vec::new(), blobs: Vec::new() }
+			},
+			(Self::Save(_), DialogAnswer::Save(path)) => DialogResult::Save(Some(path.clone())),
+			(Self::Save(_), DialogAnswer::Cancel) => DialogResult::Save(None),
+			(Self::SaveFile(_, contents), DialogAnswer::Save(path)) => DialogResult::Written(
+				fs::write(path, contents)
+					.map(|()| true)
+					.map_err(|e| e.to_string()),
+			),
+			(Self::SaveFile(..), DialogAnswer::Cancel) => DialogResult::Written(Ok(false)),
+			(Self::Message(message), DialogAnswer::Button { index, checked }) => {
+				let count = message.buttons.len().max(1);
+				if *index >= count {
+					return Err(format!("dialog: dialog {n} has {count} button(s), got {index}"));
+				}
+				if checked.is_some() && message.checkbox.is_none() {
+					return Err(format!("dialog: dialog {n} has no checkbox"));
+				}
+				let initial = message.checkbox.as_ref().is_some_and(|(_, on)| *on);
+				DialogResult::Message { button: *index, checked: checked.unwrap_or(initial) }
+			},
+			(Self::Message(message), DialogAnswer::Cancel) => {
+				let button = message
+					.cancel
+					.ok_or_else(|| format!("dialog: dialog {n} has no cancel button"))?;
+				let checked = message.checkbox.as_ref().is_some_and(|(_, on)| *on);
+				DialogResult::Message { button, checked }
+			},
+			(dialog, _) => {
+				return Err(format!(
+					"dialog: dialog {n} is a {} dialog (answer it with {})",
+					dialog.kind(),
+					dialog.answers()
+				));
+			},
+		})
+	}
+
+	/// Its JSON: id, kind and spec.
+	fn json(&self, id: DialogId) -> Value {
+		let mut value = match self {
+			Self::Open(d) => json!({
+				"title": d.title,
+				"message": d.message,
+				"button": d.button,
+				"directory": d.directory.as_deref().map(Path::to_string_lossy),
+				"pick": match d.pick {
+					platform::Pick::Files => "files",
+					platform::Pick::Directories => "directories",
+					platform::Pick::Both => "both",
+				},
+				"multiple": d.multiple,
+				"filters": filters_json(&d.filters),
+				"showHidden": d.show_hidden,
+			}),
+			Self::Save(d) | Self::SaveFile(d, _) => json!({
+				"title": d.title,
+				"message": d.message,
+				"button": d.button,
+				"directory": d.directory.as_deref().map(Path::to_string_lossy),
+				"name": d.name,
+				"filters": filters_json(&d.filters),
+				"showHidden": d.show_hidden,
+			}),
+			Self::Message(m) => json!({
+				"type": match m.kind {
+					platform::MessageKind::None => "none",
+					platform::MessageKind::Info => "info",
+					platform::MessageKind::Question => "question",
+					platform::MessageKind::Warning => "warning",
+					platform::MessageKind::Error => "error",
+				},
+				"title": m.title,
+				"message": m.message,
+				"detail": m.detail,
+				"buttons": m.buttons,
+				"default": m.default,
+				"cancel": m.cancel,
+				"checkbox": m.checkbox.as_ref().map(|(label, on)| json!({ "label": label, "checked": on })),
+			}),
+		};
+		if let Self::SaveFile(_, contents) = self {
+			value["bytes"] = json!(contents.len());
+		}
+		value["id"] = json!(id.0);
+		value["kind"] = json!(self.kind());
+		value
+	}
+}
+
+/// File filters as JSON.
+#[cfg(not(target_arch = "wasm32"))]
+fn filters_json(filters: &[platform::FileFilter]) -> Value {
+	filters
+		.iter()
+		.map(|f| json!({ "name": f.name, "extensions": f.extensions }))
+		.collect()
+}
+
+/// A shell call's log entry.
+#[cfg(not(target_arch = "wasm32"))]
+fn call_json(call: &Call) -> Value {
+	match call {
+		Call::OpenUrl(url) => json!({ "op": "open-url", "url": url }),
+		Call::OpenPath(path) => json!({ "op": "open-path", "path": path.to_string_lossy() }),
+		Call::RevealPath(path) => json!({ "op": "reveal-path", "path": path.to_string_lossy() }),
+		Call::TrashPath(path) => json!({ "op": "trash-path", "path": path.to_string_lossy() }),
+		Call::Notify(id) => json!({ "op": "notify", "id": id }),
+		Call::RegisterShortcut(accelerator) => {
+			json!({ "op": "register-shortcut", "accelerator": accelerator.to_string() })
+		},
+	}
+}
+
+/// A clipboard write's log entry (an image as its pixel size).
+#[cfg(not(target_arch = "wasm32"))]
+fn clipboard_json(data: &ClipboardData) -> Value {
+	json!({
+		"op": "clipboard",
+		"text": data.text,
+		"html": data.html,
+		"image": data.image.as_ref().map(|image| [image.width, image.height]),
+		"files": data.files.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>(),
+	})
+}
+
+/// A notification as JSON.
+#[cfg(not(target_arch = "wasm32"))]
+fn notification_json(n: &Notification) -> Value {
+	json!({
+		"id": n.id,
+		"title": n.title,
+		"subtitle": n.subtitle,
+		"body": n.body,
+		"actions": n.actions.iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>(),
+		"silent": n.silent,
+	})
+}
+
+/// A progress indicator as JSON: `{"state":…}` plus the fraction when it
+/// has one.
+#[cfg(not(target_arch = "wasm32"))]
+fn progress_json(progress: Progress) -> Value {
+	match progress {
+		Progress::None => json!({ "state": "none" }),
+		Progress::Indeterminate => json!({ "state": "indeterminate" }),
+		Progress::Normal(value) => json!({ "state": "normal", "value": value }),
+		Progress::Error(value) => json!({ "state": "error", "value": value }),
+		Progress::Paused(value) => json!({ "state": "paused", "value": value }),
+	}
+}
+
+/// A display as JSON (rects as `[x, y, w, h]` in screen points).
+#[cfg(not(target_arch = "wasm32"))]
+fn display_json(d: &Display) -> Value {
+	let rect = |r: platform::Rect| [r.x, r.y, r.width, r.height];
+	json!({
+		"frame": rect(d.frame),
+		"workArea": rect(d.work_area),
+		"scale": d.scale,
+		"primary": d.primary,
+	})
+}

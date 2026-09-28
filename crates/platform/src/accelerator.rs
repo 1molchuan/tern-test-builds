@@ -1,0 +1,449 @@
+//! [`Accelerator`]: a menu item's keyboard shortcut in Electron's syntax
+//! (`CmdOrCtrl+Shift+Z`), independent of the keyboard until a host resolves
+//! it against its [`Keymap`].
+
+use std::{fmt, str::FromStr};
+
+use crate::{
+	Key, Modifiers,
+	conventions::{Keymap, function_key_characters, named_characters},
+	input::vk,
+};
+
+/// Modifier intent of an [`Accelerator`]; a host maps it to the physical
+/// keys of its keyboard convention.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct AccelMods {
+	/// The shortcut key: ⌘ on Apple keyboards, Ctrl elsewhere (`CmdOrCtrl`).
+	pub shortcut: bool,
+	/// Control on every keyboard (`Ctrl`).
+	pub ctrl:     bool,
+	/// Option / Alt (`Alt`, `Option`).
+	pub alt:      bool,
+	/// Shift (`Shift`).
+	pub shift:    bool,
+	/// ⌘ on Apple keyboards, the Windows/Super key elsewhere (`Cmd`,
+	/// `Super`, `Meta`).
+	pub meta:     bool,
+}
+
+/// A keyboard shortcut that chooses a menu item.
+///
+/// Parsed from Electron's accelerator syntax: `+`-joined modifiers
+/// (`CmdOrCtrl`/`CommandOrControl`, `Ctrl`/`Control`, `Alt`/`Option`,
+/// `Shift`, `Cmd`/`Command`/`Super`/`Meta`) and one key: a character
+/// (`A`, `1`, `,`, `Plus` for `+`), `Space`, `Tab`, `Enter`/`Return`,
+/// `Esc`/`Escape`, `Backspace`, `Delete`/`Del`, `Up`/`Down`/`Left`/`Right`,
+/// `Home`, `End`, `PageUp`, `PageDown` or `F1`–`F20`. Case-insensitive;
+/// [`Display`](fmt::Display) prints the canonical form, which parses back.
+///
+/// # Example
+/// ```
+/// use stencil_platform::{AccelMods, Accelerator, Key};
+/// let redo: Accelerator = "CmdOrCtrl+Shift+Z".parse().unwrap();
+/// assert_eq!(redo, Accelerator::new(Key::Char('z'), AccelMods {
+/// 	shortcut: true,
+/// 	shift: true,
+/// 	..AccelMods::default()
+/// }));
+/// assert_eq!(redo.to_string(), "CmdOrCtrl+Shift+Z");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Accelerator {
+	/// The key; ASCII letters are lowercase (Shift is in `mods`).
+	pub key:  Key,
+	/// Held modifiers.
+	pub mods: AccelMods,
+}
+
+/// Why an accelerator string does not parse.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AcceleratorError {
+	/// The string names no key (empty, or modifiers only).
+	MissingKey,
+	/// A part before the key is not a modifier.
+	UnknownModifier(String),
+	/// The last part is not a key name.
+	UnknownKey(String),
+}
+
+impl fmt::Display for AcceleratorError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::MissingKey => f.write_str("accelerator names no key"),
+			Self::UnknownModifier(part) => write!(f, "unknown accelerator modifier `{part}`"),
+			Self::UnknownKey(part) => write!(f, "unknown accelerator key `{part}`"),
+		}
+	}
+}
+
+impl std::error::Error for AcceleratorError {}
+
+impl Accelerator {
+	/// `key` with `mods` (ASCII letters are lowercased).
+	pub const fn new(key: Key, mods: AccelMods) -> Self {
+		let key = match key {
+			Key::Char(ch) => Key::Char(ch.to_ascii_lowercase()),
+			other => other,
+		};
+		Self { key, mods }
+	}
+
+	/// The modifiers a key event carries for this accelerator under `keymap`
+	/// ([`Modifiers::cmd`] is the shortcut key: ⌘, or Ctrl on PCs, where
+	/// [`Modifiers::ctrl`] is the Windows key).
+	pub(crate) const fn modifiers(self, keymap: Keymap) -> Modifiers {
+		let m = self.mods;
+		match keymap {
+			Keymap::Apple => {
+				Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, cmd: m.shortcut || m.meta }
+			},
+			Keymap::Pc => {
+				Modifiers { shift: m.shift, ctrl: m.meta, alt: m.alt, cmd: m.shortcut || m.ctrl }
+			},
+		}
+	}
+
+	/// Whether a key-down of `key` with `mods` triggers it under `keymap`.
+	/// Letters compare case-insensitively; a symbol typed with Shift
+	/// (`CmdOrCtrl+Plus` is ⇧= on US layouts) matches without it.
+	pub(crate) fn matches(self, key: Key, mods: Modifiers, keymap: Keymap) -> bool {
+		let same_key = match (self.key, key) {
+			(Key::Char(want), Key::Char(got)) => got.to_lowercase().eq(std::iter::once(want)),
+			(want, got) => want == got,
+		};
+		if !same_key {
+			return false;
+		}
+		let want = self.modifiers(keymap);
+		want == mods
+			|| matches!(self.key, Key::Char(ch) if !ch.is_alphabetic())
+				&& !want.shift
+				&& mods.shift
+				&& Modifiers { shift: false, ..mods } == want
+	}
+
+	/// The macOS key-equivalent character (`NSMenuItem.keyEquivalent`,
+	/// lowercase): the character, the control or private-use character of a
+	/// named key, or `NSF<n>FunctionKey`. `None` for keys macOS menus cannot
+	/// show.
+	#[cfg_attr(
+		not(any(target_os = "macos", test)),
+		expect(dead_code, reason = "only AppKit menus take key-equivalent characters")
+	)]
+	pub(crate) fn characters(self) -> Option<char> {
+		match self.key {
+			Key::Char(ch) => Some(ch),
+			Key::Other(code) => function_key(code).and_then(function_key_characters),
+			named => named_characters(named),
+		}
+	}
+
+	/// The shortcut as a menu shows it under `keymap`: `⌥⇧⌘Z` on Apple
+	/// keyboards, `Ctrl+Alt+Shift+Z` elsewhere.
+	#[cfg_attr(
+		all(target_os = "macos", not(test)),
+		expect(dead_code, reason = "AppKit draws key equivalents itself")
+	)]
+	pub(crate) fn label(self, keymap: Keymap) -> String {
+		let m = self.modifiers(keymap);
+		let mut out = String::new();
+		match keymap {
+			Keymap::Apple => {
+				for (held, glyph) in [(m.ctrl, '⌃'), (m.alt, '⌥'), (m.shift, '⇧'), (m.cmd, '⌘')] {
+					if held {
+						out.push(glyph);
+					}
+				}
+				out.push_str(&apple_key_label(self.key));
+			},
+			Keymap::Pc => {
+				for (held, name) in [(m.cmd, "Ctrl+"), (m.ctrl, "Win+"), (m.alt, "Alt+"), (m.shift, "Shift+")] {
+					if held {
+						out.push_str(name);
+					}
+				}
+				out.push_str(&key_name(self.key));
+			},
+		}
+		out
+	}
+}
+
+/// The F-key number of `kVK_F<n>` code `code`.
+fn function_key(code: u16) -> Option<u32> {
+	vk::FUNCTION_KEYS
+		.iter()
+		.position(|&f| f == code)
+		.map(|index| index as u32 + 1)
+}
+
+/// A key as Apple menus draw it.
+fn apple_key_label(key: Key) -> String {
+	let glyph = match key {
+		Key::Enter => "↩",
+		Key::Escape => "⎋",
+		Key::Tab => "⇥",
+		Key::Backspace => "⌫",
+		Key::Delete => "⌦",
+		Key::Up => "↑",
+		Key::Down => "↓",
+		Key::Left => "←",
+		Key::Right => "→",
+		Key::Home => "↖",
+		Key::End => "↘",
+		Key::PageUp => "⇞",
+		Key::PageDown => "⇟",
+		Key::Char('+') => "+",
+		_ => return key_name(key),
+	};
+	glyph.to_owned()
+}
+
+/// A key's canonical name: uppercase letters, `Plus`, `F5`, `PageUp`, …
+fn key_name(key: Key) -> String {
+	let name = match key {
+		Key::Char('+') => "Plus",
+		Key::Char(' ') | Key::Space => "Space",
+		Key::Char(ch) => return ch.to_uppercase().collect(),
+		Key::Enter => "Enter",
+		Key::Escape => "Esc",
+		Key::Tab => "Tab",
+		Key::Backspace => "Backspace",
+		Key::Delete => "Delete",
+		Key::Left => "Left",
+		Key::Right => "Right",
+		Key::Up => "Up",
+		Key::Down => "Down",
+		Key::Home => "Home",
+		Key::End => "End",
+		Key::PageUp => "PageUp",
+		Key::PageDown => "PageDown",
+		Key::Other(code) => {
+			return match function_key(code) {
+				Some(n) => format!("F{n}"),
+				None => format!("Code{code}"),
+			};
+		},
+	};
+	name.to_owned()
+}
+
+/// The key named `name` (case-insensitive).
+fn parse_key(name: &str) -> Option<Key> {
+	let mut chars = name.chars();
+	if let (Some(ch), None) = (chars.next(), chars.next()) {
+		return Some(Key::Char(ch.to_ascii_lowercase()));
+	}
+	let lower = name.to_ascii_lowercase();
+	Some(match lower.as_str() {
+		"plus" => Key::Char('+'),
+		"space" => Key::Space,
+		"tab" => Key::Tab,
+		"enter" | "return" => Key::Enter,
+		"esc" | "escape" => Key::Escape,
+		"backspace" => Key::Backspace,
+		"delete" | "del" => Key::Delete,
+		"up" => Key::Up,
+		"down" => Key::Down,
+		"left" => Key::Left,
+		"right" => Key::Right,
+		"home" => Key::Home,
+		"end" => Key::End,
+		"pageup" => Key::PageUp,
+		"pagedown" => Key::PageDown,
+		_ => {
+			if let Some(n) = lower.strip_prefix('f').and_then(|n| n.parse::<usize>().ok()) {
+				return n
+					.checked_sub(1)
+					.and_then(|index| vk::FUNCTION_KEYS.get(index))
+					.map(|&code| Key::Other(code));
+			}
+			return lower
+				.strip_prefix("code")
+				.and_then(|code| code.parse().ok())
+				.map(Key::Other);
+		},
+	})
+}
+
+impl FromStr for Accelerator {
+	type Err = AcceleratorError;
+
+	fn from_str(s: &str) -> Result<Self, Self::Err> {
+		let s = s.trim();
+		// `Cmd++` names the `+` key like `Cmd+Plus`.
+		let (mods, key) = match s.strip_suffix("++") {
+			Some(rest) => (rest, "+"),
+			None if s == "+" => ("", "+"),
+			None => s.rsplit_once('+').unwrap_or(("", s)),
+		};
+		if key.is_empty() {
+			return Err(AcceleratorError::MissingKey);
+		}
+		let mut held = AccelMods::default();
+		for part in mods.split('+').filter(|part| !part.is_empty()) {
+			let flag = match part.to_ascii_lowercase().as_str() {
+				"cmdorctrl" | "commandorcontrol" => &mut held.shortcut,
+				"ctrl" | "control" => &mut held.ctrl,
+				"alt" | "option" => &mut held.alt,
+				"shift" => &mut held.shift,
+				"cmd" | "command" | "super" | "meta" => &mut held.meta,
+				_ => return Err(AcceleratorError::UnknownModifier(part.to_owned())),
+			};
+			*flag = true;
+		}
+		let key = parse_key(key).ok_or_else(|| {
+			if is_modifier(key) {
+				AcceleratorError::MissingKey
+			} else {
+				AcceleratorError::UnknownKey(key.to_owned())
+			}
+		})?;
+		Ok(Self::new(key, held))
+	}
+}
+
+/// Whether `part` is a modifier name (a string of modifiers only has no key).
+fn is_modifier(part: &str) -> bool {
+	matches!(
+		part.to_ascii_lowercase().as_str(),
+		"cmdorctrl"
+			| "commandorcontrol"
+			| "ctrl" | "control"
+			| "alt" | "option"
+			| "shift"
+			| "cmd" | "command"
+			| "super"
+			| "meta"
+	)
+}
+
+impl fmt::Display for Accelerator {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let m = self.mods;
+		for (held, name) in [
+			(m.shortcut, "CmdOrCtrl+"),
+			(m.ctrl, "Ctrl+"),
+			(m.meta, "Meta+"),
+			(m.alt, "Alt+"),
+			(m.shift, "Shift+"),
+		] {
+			if held {
+				f.write_str(name)?;
+			}
+		}
+		f.write_str(&key_name(self.key))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn parse(s: &str) -> Accelerator {
+		s.parse().unwrap_or_else(|err| panic!("{s}: {err}"))
+	}
+
+	/// Modifiers from glyphs: `⇧` shift, `⌃` ctrl, `⌥` alt, `⌘` cmd.
+	fn mods(glyphs: &str) -> Modifiers {
+		Modifiers {
+			shift: glyphs.contains('⇧'),
+			ctrl:  glyphs.contains('⌃'),
+			alt:   glyphs.contains('⌥'),
+			cmd:   glyphs.contains('⌘'),
+		}
+	}
+
+	#[test]
+	fn canonical_strings_round_trip() {
+		for s in [
+			"CmdOrCtrl+Shift+Z",
+			"Ctrl+Meta+Alt+Shift+F12",
+			"CmdOrCtrl+Plus",
+			"Alt+Space",
+			"CmdOrCtrl+,",
+			"Esc",
+			"Shift+PageDown",
+		] {
+			assert_eq!(parse(s).to_string(), s);
+		}
+	}
+
+	#[test]
+	fn aliases_and_case_parse_to_the_same_accelerator() {
+		assert_eq!(parse("commandorcontrol+shift+z"), parse("CmdOrCtrl+Shift+Z"));
+		assert_eq!(parse("Option+Return"), parse("Alt+Enter"));
+		assert_eq!(parse("Command+Q"), parse("Super+q"));
+		assert_eq!(parse("Cmd++"), parse("Cmd+Plus"));
+		assert_eq!(parse("+").key, Key::Char('+'));
+	}
+
+	#[test]
+	fn bad_strings_say_which_part_is_wrong() {
+		assert_eq!("".parse::<Accelerator>(), Err(AcceleratorError::MissingKey));
+		assert_eq!("Shift".parse::<Accelerator>(), Err(AcceleratorError::MissingKey));
+		assert_eq!("Cmd+".parse::<Accelerator>(), Err(AcceleratorError::MissingKey));
+		assert_eq!(
+			"Hyper+A".parse::<Accelerator>(),
+			Err(AcceleratorError::UnknownModifier("Hyper".into()))
+		);
+		assert_eq!("Cmd+F25".parse::<Accelerator>(), Err(AcceleratorError::UnknownKey("F25".into())));
+		assert_eq!("Cmd+Shift+Foo".parse::<Accelerator>(), Err(AcceleratorError::UnknownKey("Foo".into())));
+	}
+
+	#[test]
+	fn ctrl_and_meta_follow_the_physical_keys_of_each_keymap() {
+		// Physical Control is `ctrl` on Macs and the shortcut key (`cmd`) on PCs.
+		let ctrl = parse("Ctrl+K");
+		assert_eq!(ctrl.modifiers(Keymap::Apple), mods("⌃"));
+		assert_eq!(ctrl.modifiers(Keymap::Pc), mods("⌘"));
+		// ⌘ on Macs, the Windows key (`ctrl`) on PCs.
+		let meta = parse("Meta+K");
+		assert_eq!(meta.modifiers(Keymap::Apple), mods("⌘"));
+		assert_eq!(meta.modifiers(Keymap::Pc), mods("⌃"));
+	}
+
+	#[test]
+	fn matching_needs_the_exact_modifiers() {
+		let save = parse("CmdOrCtrl+S");
+		assert!(save.matches(Key::Char('s'), mods("⌘"), Keymap::Apple));
+		assert!(save.matches(Key::Char('S'), mods("⌘"), Keymap::Pc));
+		assert!(!save.matches(Key::Char('s'), mods("⇧⌘"), Keymap::Apple));
+		assert!(!save.matches(Key::Char('s'), mods(""), Keymap::Apple));
+		assert!(!save.matches(Key::Char('d'), mods("⌘"), Keymap::Apple));
+		let redo = parse("CmdOrCtrl+Shift+Z");
+		assert!(redo.matches(Key::Char('Z'), mods("⇧⌘"), Keymap::Apple));
+		assert!(!redo.matches(Key::Char('z'), mods("⌘"), Keymap::Apple));
+	}
+
+	#[test]
+	fn shifted_symbols_match_with_or_without_shift_but_letters_do_not() {
+		let zoom_in = parse("CmdOrCtrl+Plus");
+		assert!(zoom_in.matches(Key::Char('+'), mods("⇧⌘"), Keymap::Apple));
+		assert!(zoom_in.matches(Key::Char('+'), mods("⌘"), Keymap::Pc));
+		let letter = parse("CmdOrCtrl+A");
+		assert!(!letter.matches(Key::Char('A'), mods("⇧⌘"), Keymap::Apple));
+	}
+
+	#[test]
+	fn labels_follow_platform_conventions() {
+		let accel = parse("CmdOrCtrl+Alt+Shift+Z");
+		assert_eq!(accel.label(Keymap::Apple), "⌥⇧⌘Z");
+		assert_eq!(accel.label(Keymap::Pc), "Ctrl+Alt+Shift+Z");
+		assert_eq!(parse("Ctrl+Meta+Backspace").label(Keymap::Apple), "⌃⌘⌫");
+		assert_eq!(parse("Ctrl+Meta+Backspace").label(Keymap::Pc), "Ctrl+Win+Backspace");
+		assert_eq!(parse("F11").label(Keymap::Pc), "F11");
+		assert_eq!(parse("CmdOrCtrl+Plus").label(Keymap::Apple), "⌘+");
+		assert_eq!(parse("CmdOrCtrl+Plus").label(Keymap::Pc), "Ctrl+Plus");
+	}
+
+	#[test]
+	fn key_equivalent_characters_are_appkits() {
+		assert_eq!(parse("Cmd+Shift+N").characters(), Some('n'));
+		assert_eq!(parse("Cmd+Backspace").characters(), Some('\u{7f}'));
+		assert_eq!(parse("Cmd+Up").characters(), Some('\u{f700}'));
+		assert_eq!(parse("F1").characters(), Some('\u{f704}'));
+		assert_eq!(parse("F20").characters(), Some('\u{f717}'));
+	}
+}
