@@ -17,11 +17,9 @@ use std::{
 	sync::LazyLock,
 };
 
-use crate::{
-	clipboard::ClipboardPolicy,
-	colors::{Palette, Rgb},
-	config::Config,
-};
+use stencil_color::Rgb8;
+
+use crate::{clipboard::ClipboardPolicy, colors::Palette, config::Config};
 
 mod table;
 
@@ -395,8 +393,8 @@ pub struct QueryInfo {
 	pub dpi_x:              Option<f64>,
 	/// `kitty-query-dpi_y`: the vertical resolution of the screen.
 	pub dpi_y:              Option<f64>,
-	pub foreground:         Option<Rgb>,
-	pub background:         Option<Rgb>,
+	pub foreground:         Option<Rgb8>,
+	pub background:         Option<Rgb8>,
 	/// `kitty-query-background_opacity`: how opaque the background is, in
 	/// `0..=1`.
 	pub background_opacity: Option<f32>,
@@ -582,17 +580,13 @@ fn query_value(name: &str, info: &QueryInfo) -> Option<String> {
 		"font_size" => format!("{}", info.font_size?),
 		"dpi_x" => format!("{}", info.dpi_x?),
 		"dpi_y" => format!("{}", info.dpi_y?),
-		"foreground" => as_sharp(info.foreground?),
-		"background" => as_sharp(info.background?),
+		"foreground" => info.foreground?.to_string(),
+		"background" => info.background?.to_string(),
 		"background_opacity" => format!("{}", info.background_opacity?),
 		"clipboard_control" => info.clipboard_control.clone()?,
 		"os_name" => info.os_name.clone().unwrap_or_else(os_name),
 		_ => return None,
 	})
-}
-
-fn as_sharp(color: Rgb) -> String {
-	format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b)
 }
 
 /// The clipboard policy in the spelling of the `clipboard_control` option,
@@ -896,8 +890,8 @@ mod tests {
 			font_size:          Some(11.5),
 			dpi_x:              Some(110.0),
 			dpi_y:              Some(109.5),
-			foreground:         Some(Rgb { r: 0xdd, g: 0xdd, b: 0xdd }),
-			background:         Some(Rgb { r: 0, g: 0x12, b: 0x34 }),
+			foreground:         Some(Rgb8::new(0xdd, 0xdd, 0xdd)),
+			background:         Some(Rgb8::new(0, 0x12, 0x34)),
 			background_opacity: Some(0.9),
 			clipboard_control:  Some("write-clipboard read-clipboard-ask".to_owned()),
 			os_name:            Some("Darwin".to_owned()),

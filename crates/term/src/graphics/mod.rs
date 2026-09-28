@@ -22,6 +22,8 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use stencil_color::{Rgba, Rgba8};
+
 pub use self::{
 	command::ParseError,
 	placeholder::{PlaceholderSpan, placeholders_in_row},
@@ -603,11 +605,12 @@ impl Graphics {
 			}
 			if format == FORMAT_PNG {
 				match media::decode_png(&self.loading.buf) {
-					Ok((data, width, height)) => {
-						self.loading.data_size = data.len();
-						self.loading.buf = data;
-						self.loading.width = width;
-						self.loading.height = height;
+					Ok(bitmap) => {
+						// The protocol's byte buffer, now in 32-bit RGBA.
+						self.loading.buf = bytemuck::cast_vec(bitmap.pixels);
+						self.loading.data_size = self.loading.buf.len();
+						self.loading.width = bitmap.width;
+						self.loading.height = bitmap.height;
 					},
 					Err((code, message)) => {
 						reply.fail(code, message);
@@ -2277,36 +2280,30 @@ const fn gap_for(z: i32) -> u32 {
 	}
 }
 
-/// Fill an RGBA8 buffer with a single color, as kitty fills a frame's canvas
-/// when the `Y` key gives a background color.
+/// Fill an RGBA8 canvas with the `0xRRGGBBAA` color `bgcolor`, as kitty
+/// fills a frame's canvas when the `Y` key gives a background color.
 fn fill_bgcolor(canvas: &mut [u8], bgcolor: u32) {
-	let pixel = [(bgcolor >> 24) as u8, (bgcolor >> 16) as u8, (bgcolor >> 8) as u8, bgcolor as u8];
-	for chunk in canvas.as_chunks_mut::<4>().0 {
-		chunk.copy_from_slice(&pixel);
-	}
+	bytemuck::cast_slice_mut::<u8, Rgba8>(canvas).fill(Rgba8::from_u32(bgcolor));
 }
 
-/// Blend one source pixel onto a destination pixel in place, using
-/// source leaves the destination alone.
-fn alpha_blend(dest: &mut [u8], src: &[u8]) {
-	if src[3] == 0 {
+/// Blend one source pixel onto a destination pixel in place, with float
+/// transparent source leaves the destination alone.
+fn alpha_blend(dest: &mut Rgba8, src: Rgba8) {
+	if src.a() == 0 {
 		return;
 	}
-	let dest_a = f32::from(dest[3]) / 255.0;
-	let src_a = f32::from(src[3]) / 255.0;
+	let (Rgba8(d), Rgba8(s)) = (*dest, src);
+	let (dest_a, src_a) = (Rgba::from(*dest).a(), Rgba::from(src).a());
 	let alpha = src_a + dest_a * (1.0 - src_a);
-	dest[3] = (255.0 * alpha) as u8;
-	if dest[3] == 0 {
-		dest[0] = 0;
-		dest[1] = 0;
-		dest[2] = 0;
+	let a = (255.0 * alpha) as u8;
+	if a == 0 {
+		*dest = Rgba8::TRANSPARENT;
 		return;
 	}
-	for channel in 0..3 {
-		dest[channel] = ((f32::from(src[channel]) * src_a
-			+ f32::from(dest[channel]) * dest_a * (1.0 - src_a))
-			/ alpha) as u8;
-	}
+	let channel = |c: usize| {
+		((f32::from(s[c]) * src_a + f32::from(d[c]) * dest_a * (1.0 - src_a)) / alpha) as u8
+	};
+	*dest = Rgba8([channel(0), channel(1), channel(2), a]);
 }
 
 /// One run of Unicode placeholder cells: where it sits on the grid and which
@@ -2404,12 +2401,8 @@ fn blit(
 			return;
 		};
 		if blend {
-			for (dest_pixel, src_pixel) in dest_row
-				.as_chunks_mut::<4>()
-				.0
-				.iter_mut()
-				.zip(src_row.as_chunks::<4>().0.iter())
-			{
+			let dest_row = bytemuck::cast_slice_mut::<u8, Rgba8>(dest_row);
+			for (dest_pixel, &src_pixel) in dest_row.iter_mut().zip(bytemuck::cast_slice(src_row)) {
 				alpha_blend(dest_pixel, src_pixel);
 			}
 		} else {

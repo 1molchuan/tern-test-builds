@@ -11,9 +11,12 @@
 //!
 //! Nothing here draws or does I/O.
 
-use crate::cell::Color;
+use stencil_color::{
+	Rgb8,
+	kitty::{self, Lab, serialize_8, serialize_16},
+};
 
-mod names;
+use crate::cell::Color;
 
 /// Number of entries in the ANSI 256-color table.
 const PALETTE_LEN: usize = 256;
@@ -27,46 +30,12 @@ const TRANSPARENT_PREFIX: &str = "transparent_background_color";
 
 const MAX_STACK_DEPTH: usize = 10;
 
-/// An RGB color, the crate's currency for resolved colors.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Rgb {
-	/// Red channel.
-	pub r: u8,
-	/// Green channel.
-	pub g: u8,
-	/// Blue channel.
-	pub b: u8,
-}
-
-impl Rgb {
-	/// Black, kitty's stand-in for a color that has no fixed value.
-	pub const BLACK: Self = Self { r: 0, g: 0, b: 0 };
-
-	/// The color as one `0xRRGGBB` integer.
-	#[must_use]
-	pub const fn to_u32(self) -> u32 {
-		// `u32::from` is not usable in a `const fn`, so widen with `as`.
-		((self.r as u32) << 16) | ((self.g as u32) << 8) | (self.b as u32)
-	}
-
-	#[must_use]
-	pub fn luminance(self) -> f64 {
-		(0.299 * f64::from(self.r) + 0.587 * f64::from(self.g) + 0.114 * f64::from(self.b)) / 255.0
-	}
-
-	/// embedder reports for `CSI ? 996 n` and mode 2031.
-	#[must_use]
-	pub fn is_dark(self) -> bool {
-		self.luminance() < 0.5
-	}
-}
-
 /// A background color that is drawn with reduced opacity (kitty's
 /// `transparent_background_colors`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TransparentColor {
 	/// The background color the rule matches.
-	pub color:   Rgb,
+	pub color:   Rgb8,
 	/// Opacity in `0..=1`; a negative value means "use the
 	/// `background_opacity` setting instead".
 	pub opacity: f32,
@@ -81,11 +50,11 @@ pub struct TransparentColor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolvedColors {
 	/// Text color.
-	pub fg:        Rgb,
+	pub fg:        Rgb8,
 	/// Cell background.
-	pub bg:        Rgb,
+	pub bg:        Rgb8,
 	/// Underline/decoration color (SGR 58/59 follow the text color).
-	pub underline: Rgb,
+	pub underline: Rgb8,
 }
 
 /// The configured colors: the 256-color table, the dynamic colors and the
@@ -95,48 +64,48 @@ pub struct ResolvedColors {
 pub struct Theme {
 	/// The 256 ANSI colors. Entries 16–255 are the fixed 6×6×6 cube and gray
 	/// ramp (`palette_generate fixed`, kitty's default).
-	pub palette: [Rgb; PALETTE_LEN],
+	pub palette: [Rgb8; PALETTE_LEN],
 	/// Default foreground text color.
-	pub foreground: Rgb,
+	pub foreground: Rgb8,
 	/// Default background color.
-	pub background: Rgb,
+	pub background: Rgb8,
 	/// Cursor color; `None` means reverse video (kitty's `cursor none`).
-	pub cursor: Option<Rgb>,
+	pub cursor: Option<Rgb8>,
 	/// Color of the text under the cursor; `None` means the cell's own
 	/// background (kitty's `cursor_text_color background`).
-	pub cursor_text: Option<Rgb>,
+	pub cursor_text: Option<Rgb8>,
 	/// Selection foreground; `None` means reverse video.
-	pub selection_foreground: Option<Rgb>,
+	pub selection_foreground: Option<Rgb8>,
 	/// Selection background; `None` means reverse video.
-	pub selection_background: Option<Rgb>,
+	pub selection_background: Option<Rgb8>,
 	/// Visual bell color; `None` falls back to the selection background.
-	pub visual_bell: Option<Rgb>,
+	pub visual_bell: Option<Rgb8>,
 	/// Background colors drawn with reduced opacity, slot 0 first (OSC 21
 	/// keys `transparent_background_color1` … `transparent_background_color8`).
 	pub transparent_background_colors: [Option<TransparentColor>; TRANSPARENT_SLOTS],
 	/// Foreground colors of prompt marks 1–3 (OSC 133 shell integration).
-	pub mark_foregrounds: [Rgb; 3],
+	pub mark_foregrounds: [Rgb8; 3],
 	/// Background colors of prompt marks 1–3.
-	pub mark_backgrounds: [Rgb; 3],
+	pub mark_backgrounds: [Rgb8; 3],
 }
 
 impl Default for Theme {
 	fn default() -> Self {
 		Self {
 			palette: default_palette(),
-			foreground: Rgb { r: 0xdd, g: 0xdd, b: 0xdd },
-			background: Rgb::BLACK,
-			cursor: Some(Rgb { r: 0xcc, g: 0xcc, b: 0xcc }),
-			cursor_text: Some(Rgb { r: 0x11, g: 0x11, b: 0x11 }),
-			selection_foreground: Some(Rgb::BLACK),
-			selection_background: Some(Rgb { r: 0xff, g: 0xfa, b: 0xcd }),
+			foreground: Rgb8::new(0xdd, 0xdd, 0xdd),
+			background: Rgb8::BLACK,
+			cursor: Some(Rgb8::new(0xcc, 0xcc, 0xcc)),
+			cursor_text: Some(Rgb8::new(0x11, 0x11, 0x11)),
+			selection_foreground: Some(Rgb8::BLACK),
+			selection_background: Some(Rgb8::new(0xff, 0xfa, 0xcd)),
 			visual_bell: None,
 			transparent_background_colors: [None; TRANSPARENT_SLOTS],
-			mark_foregrounds: [Rgb::BLACK; 3],
+			mark_foregrounds: [Rgb8::BLACK; 3],
 			mark_backgrounds: [
-				Rgb { r: 0x98, g: 0xd3, b: 0xcb },
-				Rgb { r: 0xf2, g: 0xdc, b: 0xd3 },
-				Rgb { r: 0xf2, g: 0x74, b: 0xbc },
+				Rgb8::new(0x98, 0xd3, 0xcb),
+				Rgb8::new(0xf2, 0xdc, 0xd3),
+				Rgb8::new(0xf2, 0x74, 0xbc),
 			],
 		}
 	}
@@ -144,27 +113,27 @@ impl Default for Theme {
 
 /// The default 256-color table: kitty's sixteen base colors, then the 6×6×6
 /// cube and the 24-step gray ramp that `palette_generate fixed` fills in.
-const fn default_palette() -> [Rgb; PALETTE_LEN] {
+const fn default_palette() -> [Rgb8; PALETTE_LEN] {
 	/// kitty's `color0`–`color15` defaults.
-	const BASE: [Rgb; 16] = [
-		Rgb { r: 0x00, g: 0x00, b: 0x00 },
-		Rgb { r: 0xcc, g: 0x04, b: 0x03 },
-		Rgb { r: 0x19, g: 0xcb, b: 0x00 },
-		Rgb { r: 0xce, g: 0xcb, b: 0x00 },
-		Rgb { r: 0x0d, g: 0x73, b: 0xcc },
-		Rgb { r: 0xcb, g: 0x1e, b: 0xd1 },
-		Rgb { r: 0x0d, g: 0xcd, b: 0xcd },
-		Rgb { r: 0xdd, g: 0xdd, b: 0xdd },
-		Rgb { r: 0x76, g: 0x76, b: 0x76 },
-		Rgb { r: 0xf2, g: 0x20, b: 0x1f },
-		Rgb { r: 0x23, g: 0xfd, b: 0x00 },
-		Rgb { r: 0xff, g: 0xfd, b: 0x00 },
-		Rgb { r: 0x1a, g: 0x8f, b: 0xff },
-		Rgb { r: 0xfd, g: 0x28, b: 0xff },
-		Rgb { r: 0x14, g: 0xff, b: 0xff },
-		Rgb { r: 0xff, g: 0xff, b: 0xff },
+	const BASE: [Rgb8; 16] = [
+		Rgb8::new(0x00, 0x00, 0x00),
+		Rgb8::new(0xcc, 0x04, 0x03),
+		Rgb8::new(0x19, 0xcb, 0x00),
+		Rgb8::new(0xce, 0xcb, 0x00),
+		Rgb8::new(0x0d, 0x73, 0xcc),
+		Rgb8::new(0xcb, 0x1e, 0xd1),
+		Rgb8::new(0x0d, 0xcd, 0xcd),
+		Rgb8::new(0xdd, 0xdd, 0xdd),
+		Rgb8::new(0x76, 0x76, 0x76),
+		Rgb8::new(0xf2, 0x20, 0x1f),
+		Rgb8::new(0x23, 0xfd, 0x00),
+		Rgb8::new(0xff, 0xfd, 0x00),
+		Rgb8::new(0x1a, 0x8f, 0xff),
+		Rgb8::new(0xfd, 0x28, 0xff),
+		Rgb8::new(0x14, 0xff, 0xff),
+		Rgb8::new(0xff, 0xff, 0xff),
 	];
-	let mut palette = [Rgb::BLACK; PALETTE_LEN];
+	let mut palette = [Rgb8::BLACK; PALETTE_LEN];
 	let mut index = 0;
 	while index < BASE.len() {
 		palette[index] = BASE[index];
@@ -181,10 +150,10 @@ const fn default_palette() -> [Rgb; PALETTE_LEN] {
 
 /// The fixed `palette_generate fixed` entries 16–255: the 6×6×6 color cube
 /// over the levels `00 5f 87 af d7 ff`, then the 24-step gray ramp `8 + 10i`.
-const fn fixed_cube_and_ramp() -> [Rgb; PALETTE_LEN - 16] {
+const fn fixed_cube_and_ramp() -> [Rgb8; PALETTE_LEN - 16] {
 	/// Channel values of the color cube.
 	const LEVELS: [u8; 6] = [0x00, 0x5f, 0x87, 0xaf, 0xd7, 0xff];
-	let mut entries = [Rgb::BLACK; PALETTE_LEN - 16];
+	let mut entries = [Rgb8::BLACK; PALETTE_LEN - 16];
 	let mut index = 0;
 	let mut red = 0;
 	while red < 6 {
@@ -192,7 +161,7 @@ const fn fixed_cube_and_ramp() -> [Rgb; PALETTE_LEN - 16] {
 		while green < 6 {
 			let mut blue = 0;
 			while blue < 6 {
-				entries[index] = Rgb { r: LEVELS[red], g: LEVELS[green], b: LEVELS[blue] };
+				entries[index] = Rgb8::new(LEVELS[red], LEVELS[green], LEVELS[blue]);
 				index += 1;
 				blue += 1;
 			}
@@ -203,7 +172,7 @@ const fn fixed_cube_and_ramp() -> [Rgb; PALETTE_LEN - 16] {
 	let mut step: u8 = 0;
 	while step < 24 {
 		let value = 8 + step * 10;
-		entries[index] = Rgb { r: value, g: value, b: value };
+		entries[index] = Rgb8([value; 3]);
 		index += 1;
 		step += 1;
 	}
@@ -246,104 +215,49 @@ impl Theme {
 ///
 /// `base` supplies the interpolation endpoints 1–6, `background` and
 /// `foreground` are the endpoints 0 and 7. The whole computation happens in
+/// kitty's CIE LAB approximation ([`Lab`]); `semantic`
 /// suppresses the endpoint swap that a light theme otherwise gets, which is
 /// the only difference between kitty's `legacy` and `semantic`.
 #[must_use]
 pub fn generate_palette_entries(
-	base: &[Rgb; PALETTE_LEN],
-	background: Rgb,
-	foreground: Rgb,
+	base: &[Rgb8; PALETTE_LEN],
+	background: Rgb8,
+	foreground: Rgb8,
 	semantic: bool,
-) -> [Rgb; PALETTE_LEN - 16] {
-	let mut endpoints = [[0.0f32; 3]; 8];
-	endpoints[0] = srgb_to_lab(background);
-	endpoints[7] = srgb_to_lab(foreground);
+) -> [Rgb8; PALETTE_LEN - 16] {
+	let mut endpoints = [Lab::default(); 8];
+	endpoints[0] = Lab::from(background);
+	endpoints[7] = Lab::from(foreground);
 	for (index, color) in endpoints.iter_mut().enumerate().take(7).skip(1) {
-		*color = srgb_to_lab(base[index]);
+		*color = Lab::from(base[index]);
 	}
 	// A light theme (foreground lighter than the background) gets the two
 	// endpoints swapped unless semantic generation was asked for, so the cube
 	// stays usable on a light background.
-	if endpoints[7][0] < endpoints[0][0] && !semantic {
+	if endpoints[7].lightness() < endpoints[0].lightness() && !semantic {
 		endpoints.swap(0, 7);
 	}
-	let mut entries = [Rgb::BLACK; PALETTE_LEN - 16];
+	let mut entries = [Rgb8::BLACK; PALETTE_LEN - 16];
 	for (index, entry) in entries.iter_mut().enumerate() {
 		let lab = if index < 216 {
 			let (r, g, b) = (index / 36, (index % 36) / 6, index % 6);
 			let tr = r as f32 / 5.0;
 			let tg = g as f32 / 5.0;
 			let tb = b as f32 / 5.0;
-			let c0 = lerp_lab(tr, endpoints[0], endpoints[1]);
-			let c1 = lerp_lab(tr, endpoints[2], endpoints[3]);
-			let c2 = lerp_lab(tr, endpoints[4], endpoints[5]);
-			let c3 = lerp_lab(tr, endpoints[6], endpoints[7]);
-			let c4 = lerp_lab(tg, c0, c1);
-			let c5 = lerp_lab(tg, c2, c3);
-			lerp_lab(tb, c4, c5)
+			let c0 = endpoints[0].lerp(endpoints[1], tr);
+			let c1 = endpoints[2].lerp(endpoints[3], tr);
+			let c2 = endpoints[4].lerp(endpoints[5], tr);
+			let c3 = endpoints[6].lerp(endpoints[7], tr);
+			let c4 = c0.lerp(c1, tg);
+			let c5 = c2.lerp(c3, tg);
+			c4.lerp(c5, tb)
 		} else {
 			let step = (index - 216 + 1) as f32 / 25.0;
-			lerp_lab(step, endpoints[0], endpoints[7])
+			endpoints[0].lerp(endpoints[7], step)
 		};
-		*entry = lab_to_srgb(lab);
+		*entry = lab.to_rgb8();
 	}
 	entries
-}
-
-/// Interpolate between two CIE LAB colors.
-fn lerp_lab(t: f32, a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-	[a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])]
-}
-
-fn srgb_to_lab(color: Rgb) -> [f32; 3] {
-	let linear = |channel: u8| {
-		let value = f32::from(channel) / 255.0;
-		if value > 0.040_45 {
-			((value + 0.055) / 1.055).powf(2.4)
-		} else {
-			value / 12.92
-		}
-	};
-	let (r, g, b) = (linear(color.r), linear(color.g), linear(color.b));
-	let x = (r * 0.412_456_4 + g * 0.357_576_1 + b * 0.180_437_5) / 0.950_47;
-	let y = r * 0.212_672_9 + g * 0.715_152_2 + b * 0.072_175;
-	let z = (r * 0.019_333_9 + g * 0.119_192 + b * 0.950_304_1) / 1.088_83;
-	let f = |value: f32| {
-		if value > 0.008_856 {
-			value.cbrt()
-		} else {
-			7.787 * value + 16.0 / 116.0
-		}
-	};
-	let (x, y, z) = (f(x), f(y), f(z));
-	[116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
-}
-
-fn lab_to_srgb(lab: [f32; 3]) -> Rgb {
-	let y = (lab[0] + 16.0) / 116.0;
-	let x = lab[1] / 500.0 + y;
-	let z = y - lab[2] / 200.0;
-	let inverse = |value: f32| {
-		let cubed = value * value * value;
-		if cubed > 0.008_856 {
-			cubed
-		} else {
-			(value - 16.0 / 116.0) / 7.787
-		}
-	};
-	let (x, y, z) = (inverse(x) * 0.950_47, inverse(y), inverse(z) * 1.088_83);
-	let r = x * 3.240_454_2 - y * 1.537_138_5 - z * 0.498_531_4;
-	let g = -x * 0.969_266 + y * 1.876_010_8 + z * 0.041_556;
-	let b = x * 0.055_643_4 - y * 0.204_025_9 + z * 1.057_225_2;
-	let gamma = |value: f32| {
-		if value > 0.003_130_8 {
-			1.055 * value.powf(1.0 / 2.4) - 0.055
-		} else {
-			12.92 * value
-		}
-	};
-	let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-	Rgb { r: byte(gamma(r)), g: byte(gamma(g)), b: byte(gamma(b)) }
 }
 
 /// What a [`Color::Default`] placeholder stands for.
@@ -427,7 +341,7 @@ enum Dyn {
 	/// the cursor.
 	Special,
 	/// An explicit color.
-	Rgb(Rgb),
+	Rgb(Rgb8),
 }
 
 /// Everything a program can change about the terminal's colors: the overridden
@@ -438,7 +352,7 @@ struct State {
 	/// One [`Dyn`] per [`Which`].
 	dynamic:     [Dyn; 7],
 	/// The live 256-color table.
-	table:       [Rgb; PALETTE_LEN],
+	table:       [Rgb8; PALETTE_LEN],
 	/// Transparent background overrides, per slot.
 	transparent: [Option<TransparentColor>; TRANSPARENT_SLOTS],
 }
@@ -458,7 +372,7 @@ impl Default for State {
 	fn default() -> Self {
 		Self {
 			dynamic:     [Dyn::NotSet; 7],
-			table:       [Rgb::BLACK; PALETTE_LEN],
+			table:       [Rgb8::BLACK; PALETTE_LEN],
 			transparent: [None; TRANSPARENT_SLOTS],
 		}
 	}
@@ -536,21 +450,21 @@ impl Palette {
 	/// `Color::Default` resolves through `role`, an indexed color is looked up
 	/// in the live table and a 24-bit color is returned unchanged.
 	#[must_use]
-	pub const fn rgb(&self, color: Color, role: Role) -> Rgb {
+	pub const fn rgb(&self, color: Color, role: Role) -> Rgb8 {
 		match color {
 			Color::Default => match role {
 				Role::Foreground | Role::Underline => self.default_fg(),
 				Role::Background => self.default_bg(),
 			},
 			Color::Indexed(index) => self.palette(index),
-			Color::Rgb(r, g, b) => Rgb { r, g, b },
+			Color::Rgb(color) => color,
 		}
 	}
 
 	/// Resolve an underline/decoration color for a cell whose foreground is
 	/// `cell_fg`: SGR 59 makes an unset underline color follow the text color.
 	#[must_use]
-	pub const fn underline(&self, color: Color, cell_fg: Rgb) -> Rgb {
+	pub const fn underline(&self, color: Color, cell_fg: Rgb8) -> Rgb8 {
 		match color {
 			Color::Default => cell_fg,
 			other => self.rgb(other, Role::Foreground),
@@ -559,19 +473,19 @@ impl Palette {
 
 	/// The live color of palette entry `index`.
 	#[must_use]
-	pub const fn palette(&self, index: u8) -> Rgb {
+	pub const fn palette(&self, index: u8) -> Rgb8 {
 		self.state.table[index as usize]
 	}
 
 	/// The whole live 256-color table.
 	#[must_use]
-	pub const fn palette_table(&self) -> &[Rgb; PALETTE_LEN] {
+	pub const fn palette_table(&self) -> &[Rgb8; PALETTE_LEN] {
 		&self.state.table
 	}
 
 	/// The default foreground text color.
 	#[must_use]
-	pub const fn default_fg(&self) -> Rgb {
+	pub const fn default_fg(&self) -> Rgb8 {
 		match self.state.dynamic[Which::Foreground.index()] {
 			Dyn::Rgb(color) => color,
 			_ => self.theme.foreground,
@@ -580,7 +494,7 @@ impl Palette {
 
 	/// The default background color.
 	#[must_use]
-	pub const fn default_bg(&self) -> Rgb {
+	pub const fn default_bg(&self) -> Rgb8 {
 		match self.state.dynamic[Which::Background.index()] {
 			Dyn::Rgb(color) => color,
 			_ => self.theme.background,
@@ -589,32 +503,32 @@ impl Palette {
 
 	/// The cursor color; `None` means reverse video.
 	#[must_use]
-	pub const fn cursor(&self) -> Option<Rgb> {
+	pub const fn cursor(&self) -> Option<Rgb8> {
 		self.dynamic(Which::Cursor)
 	}
 
 	/// The color of the text under the cursor; `None` means the cell's own
 	/// background.
 	#[must_use]
-	pub const fn cursor_text(&self) -> Option<Rgb> {
+	pub const fn cursor_text(&self) -> Option<Rgb8> {
 		self.dynamic(Which::CursorText)
 	}
 
 	/// The selection foreground; `None` means reverse video.
 	#[must_use]
-	pub const fn selection_foreground(&self) -> Option<Rgb> {
+	pub const fn selection_foreground(&self) -> Option<Rgb8> {
 		self.dynamic(Which::SelectionForeground)
 	}
 
 	/// The selection background; `None` means reverse video.
 	#[must_use]
-	pub const fn selection_background(&self) -> Option<Rgb> {
+	pub const fn selection_background(&self) -> Option<Rgb8> {
 		self.dynamic(Which::SelectionBackground)
 	}
 
 	/// The visual bell color; `None` falls back to the selection background.
 	#[must_use]
-	pub const fn visual_bell(&self) -> Option<Rgb> {
+	pub const fn visual_bell(&self) -> Option<Rgb8> {
 		self.dynamic(Which::VisualBell)
 	}
 
@@ -622,26 +536,26 @@ impl Palette {
 	/// `CSI ? 996 n` and mode 2031.
 	#[must_use]
 	pub fn is_dark(&self) -> bool {
-		self.default_bg().is_dark()
+		kitty::is_dark(self.default_bg())
 	}
 
 	/// The foreground color of prompt mark `mark` (0–2 for marks 1–3).
 	#[must_use]
-	pub const fn mark_foreground(&self, mark: usize) -> Rgb {
+	pub const fn mark_foreground(&self, mark: usize) -> Rgb8 {
 		// `usize::min` is not const-callable, and there are three marks.
 		self.theme.mark_foregrounds[if mark > 2 { 2 } else { mark }]
 	}
 
 	/// The background color of prompt mark `mark` (0–2 for marks 1–3).
 	#[must_use]
-	pub const fn mark_background(&self, mark: usize) -> Rgb {
+	pub const fn mark_background(&self, mark: usize) -> Rgb8 {
 		self.theme.mark_backgrounds[if mark > 2 { 2 } else { mark }]
 	}
 
 	/// The transparent background rule for slot `index` (0–7), with its
 	/// opacity already resolved against [`Palette::background_opacity`].
 	#[must_use]
-	pub fn transparent_background(&self, index: usize) -> Option<(Rgb, f32)> {
+	pub fn transparent_background(&self, index: usize) -> Option<(Rgb8, f32)> {
 		let rule = self
 			.state
 			.transparent
@@ -694,7 +608,7 @@ impl Palette {
 					};
 					if pair[1] == "?" {
 						replies.push(format!("4;{index};{}", serialize_16(self.palette(index))));
-					} else if let Some(color) = parse_color(pair[1]) {
+					} else if let Some(color) = kitty::parse(pair[1]) {
 						self.state.table[usize::from(index)] = color;
 						self.dirty = true;
 					}
@@ -735,11 +649,11 @@ impl Palette {
 					self.dirty = true;
 				}
 				if value == "?" {
-					let color = self.dynamic(which).unwrap_or(Rgb::BLACK);
+					let color = self.dynamic(which).unwrap_or(Rgb8::BLACK);
 					replies.push(format!("{code};{}", serialize_16(color)));
 				} else if code >= 100 || value.is_empty() {
 					self.state.dynamic[slot] = Dyn::NotSet;
-				} else if let Some(color) = parse_color(value) {
+				} else if let Some(color) = kitty::parse(value) {
 					self.state.dynamic[slot] = Dyn::Rgb(color);
 				} else {
 					// kitty resets the color when it cannot parse the value.
@@ -859,7 +773,7 @@ impl Palette {
 	}
 
 	/// The effective value of a dynamic color; `None` means "dynamic".
-	const fn dynamic(&self, which: Which) -> Option<Rgb> {
+	const fn dynamic(&self, which: Which) -> Option<Rgb8> {
 		match self.state.dynamic[which.index()] {
 			Dyn::Special => None,
 			Dyn::Rgb(color) => Some(color),
@@ -929,12 +843,12 @@ impl Palette {
 			return;
 		}
 		if let Some(which) = which
-			&& let Some(color) = parse_color(color_spec)
+			&& let Some(color) = kitty::parse(color_spec)
 		{
 			self.state.dynamic[which.index()] = Dyn::Rgb(color);
 			self.dirty = true;
 		} else if let Some(index) = index
-			&& let Some(color) = parse_color(color_spec)
+			&& let Some(color) = kitty::parse(color_spec)
 		{
 			self.state.table[usize::from(index)] = color;
 			self.dirty = true;
@@ -976,7 +890,7 @@ impl Palette {
 			Some((color, opacity)) => (color, opacity.parse::<f32>().unwrap_or(-1.0)),
 			None => (value, -1.0),
 		};
-		if let Some(color) = parse_color(color_spec) {
+		if let Some(color) = kitty::parse(color_spec) {
 			let opacity = if opacity.is_nan() {
 				-1.0
 			} else {
@@ -998,348 +912,12 @@ fn respond(responses: &mut Vec<(String, String)>, key: &str, value: &str) {
 	}
 }
 
-/// A color as the 16-bit `rgb:rrrr/gggg/bbbb` that OSC 4 and OSC 10–19 replies
-/// use.
-fn serialize_16(color: Rgb) -> String {
-	let channel = |value: u8| u16::from(value) * 0x0101;
-	format!("rgb:{:04x}/{:04x}/{:04x}", channel(color.r), channel(color.g), channel(color.b))
-}
-
-/// A color as the 8-bit `rgb:rr/gg/bb` that OSC 21 uses.
-fn serialize_8(color: Rgb) -> String {
-	format!("rgb:{:02x}/{:02x}/{:02x}", color.r, color.g, color.b)
-}
-
-///
-/// Accepted, case-insensitively and after stripping an inline `#` comment:
-/// X11/CSS color names (also with the spaces removed), `#rgb`, `#rrggbb`,
-/// `#rrrgggbbb`, `#rrrrggggbbbb`, `rgb:red/green/blue`, the documented
-/// `rgbi:red/green/blue` float form, and the wide-gamut `oklch(…)` and
-/// `lab(…)` forms, which are converted to sRGB with CSS Color 4 gamut mapping.
-///
-/// Channel values with more digits than the target width keep their most
-/// `@alpha` suffix is *not* part of this syntax; the callers that accept one
-/// (OSC 21, the transparent background colors) split it off first.
-///
-/// Marked `pub(crate)` even though `colors` is a private module (where plain
-/// `pub` would be equivalent): every other intra-crate API in this crate is
-/// marked the same way, and it documents the intended reach.
-pub(crate) fn parse_color(spec: &str) -> Option<Rgb> {
-	let lowered = spec.to_lowercase();
-	let spec = lowered.trim();
-	if spec.len() < 2 {
-		return None;
-	}
-	let spec = match spec.as_bytes()[0] {
-		b'#' => &spec[..spec.find(' ').unwrap_or(spec.len())],
-		_ => match spec.find('#') {
-			Some(end) => spec[..end].trim(),
-			None => spec,
-		},
-	};
-	if let Some(color) = color_name(spec) {
-		return Some(color);
-	}
-	if spec.len() < 4 {
-		return None;
-	}
-	let bytes = spec.as_bytes();
-	match bytes[0] {
-		b'#' => parse_sharp(&spec[1..]),
-		b'r' => {
-			if bytes[1] != b'g' || bytes[2] != b'b' || spec.len() < 6 {
-				return None;
-			}
-			match bytes[3] {
-				b':' => parse_rgb_triple(&spec[4..]),
-				b'i' if bytes.get(4) == Some(&b':') => parse_rgbi(&spec[5..]),
-				_ => None,
-			}
-		},
-		b'o' => parse_oklch(spec),
-		b'l' => parse_lab(spec),
-		_ => None,
-	}
-}
-
-/// Look up a color name (the caller has lowercased and trimmed the spec).
-fn color_name(name: &str) -> Option<Rgb> {
-	let index = names::NAMES
-		.binary_search_by(|(candidate, _)| (*candidate).cmp(name))
-		.ok()?;
-	Some(names::NAMES[index].1)
-}
-
-/// `#rgb`, `#rrggbb`, `#rrrgggbbb` or `#rrrrggggbbbb`, without the `#`.
-fn parse_sharp(spec: &str) -> Option<Rgb> {
-	let bytes = spec.as_bytes();
-	match bytes.len() {
-		3 => Some(Rgb {
-			r: nibble_byte(bytes[0])?,
-			g: nibble_byte(bytes[1])?,
-			b: nibble_byte(bytes[2])?,
-		}),
-		6 | 9 | 12 => {
-			let width = bytes.len() / 3;
-			Some(Rgb {
-				r: hex_pair(bytes)?,
-				g: hex_pair(&bytes[width..])?,
-				b: hex_pair(&bytes[2 * width..])?,
-			})
-		},
-		_ => None,
-	}
-}
-
-/// `rgb:red/green/blue`: three channels separated by `/`.
-fn parse_rgb_triple(spec: &str) -> Option<Rgb> {
-	let mut channels = spec.split('/').filter(|channel| !channel.is_empty());
-	let r = hex_channel(channels.next()?)?;
-	let g = hex_channel(channels.next()?)?;
-	let b = hex_channel(channels.next()?)?;
-	Some(Rgb { r, g, b })
-}
-
-/// The documented `rgbi:red/green/blue`: three channels as floats in `0..=1`,
-/// which are clamped.
-///
-/// documented form is implemented here.
-fn parse_rgbi(spec: &str) -> Option<Rgb> {
-	let mut channels = spec.split('/').filter(|channel| !channel.is_empty());
-	Some(Rgb {
-		r: byte_from_unit(channels.next()?.parse().ok()?),
-		g: byte_from_unit(channels.next()?.parse().ok()?),
-		b: byte_from_unit(channels.next()?.parse().ok()?),
-	})
-}
-
-/// One `rgb:` channel: a single hex digit counts as a nibble, anything longer
-/// contributes its first two digits.
-fn hex_channel(channel: &str) -> Option<u8> {
-	match channel.as_bytes() {
-		[byte] => nibble_byte(*byte),
-		bytes => hex_pair(bytes),
-	}
-}
-
-/// A 4-bit hex digit doubled into a byte, so `#3a7` is `#33aa77`.
-fn nibble_byte(byte: u8) -> Option<u8> {
-	Some(hex_digit(byte)? * 0x11)
-}
-
-/// The first two hex digits of a channel, ignoring any further digits.
-fn hex_pair(bytes: &[u8]) -> Option<u8> {
-	Some((hex_digit(*bytes.first()?)? << 4) | hex_digit(*bytes.get(1)?)?)
-}
-
-/// The value of a lowercase hex digit (the spec has been lowercased).
-const fn hex_digit(byte: u8) -> Option<u8> {
-	match byte {
-		b'0'..=b'9' => Some(byte - b'0'),
-		b'a'..=b'f' => Some(byte - b'a' + 10),
-		_ => None,
-	}
-}
-
-/// A float in `0..=1` scaled to 8 bits, rounding halves away from zero as C's
-/// `round` does.
-fn byte_from_unit(value: f64) -> u8 {
-	(value.clamp(0.0, 1.0) * 255.0).round() as u8
-}
-
-/// `oklch(L C H)`, with `,` or spaces between the fields and an optional `%`
-/// on any of them.
-fn parse_oklch(spec: &str) -> Option<Rgb> {
-	let inner = spec.strip_prefix("oklch(")?.strip_suffix(')')?;
-	let mut fields = inner.split([' ', ',']).filter(|field| !field.is_empty());
-	let lightness = scaled_float(fields.next()?, 100.0)?;
-	let chroma = scaled_float(fields.next()?, 100.0)?;
-	let hue = scaled_float(fields.next()?, 100.0)?;
-	let (r, g, b) =
-		oklch_to_srgb_gamut_mapped(lightness.clamp(0.0, 1.0), chroma.max(0.0), hue % 360.0);
-	Some(Rgb { r: byte_from_unit(r), g: byte_from_unit(g), b: byte_from_unit(b) })
-}
-
-/// `lab(L a b)`, with `,` or spaces between the fields and an optional `%` on
-/// any of them.
-fn parse_lab(spec: &str) -> Option<Rgb> {
-	let inner = spec.strip_prefix("lab(")?.strip_suffix(')')?;
-	let mut fields = inner.split([' ', ',']).filter(|field| !field.is_empty());
-	let lightness = scaled_float(fields.next()?, 1.0)?;
-	let a = scaled_float(fields.next()?, 1.0)?;
-	let b = scaled_float(fields.next()?, 1.0)?;
-	let (light, chroma, hue) = lab_to_oklch(lightness.clamp(0.0, 100.0), a, b);
-	let (r, g, b) = oklch_to_srgb_gamut_mapped(light, chroma, hue);
-	Some(Rgb { r: byte_from_unit(r), g: byte_from_unit(g), b: byte_from_unit(b) })
-}
-
-/// A float that may carry a `%` suffix, divided by `divider` when it does.
-fn scaled_float(field: &str, divider: f64) -> Option<f64> {
-	match field.strip_suffix('%') {
-		Some(number) => Some(number.parse::<f64>().ok()? / divider),
-		None => field.parse().ok(),
-	}
-}
-
-/// Convert an `OKLCH` color to sRGB, reducing the chroma until the result fits
-/// in the sRGB gamut (the CSS Color 4 gamut-mapping algorithm).
-fn oklch_to_srgb_gamut_mapped(lightness: f64, chroma: f64, hue: f64) -> (f64, f64, f64) {
-	/// Perceptually just-noticeable deltaEOK.
-	const JND: f64 = 0.02;
-	/// Chroma precision of the search.
-	const CONVERGENCE: f64 = 0.0001;
-	/// Chroma below which a color counts as achromatic.
-	const ACHROMATIC: f64 = 0.00001;
-	if !lightness.is_finite() || !chroma.is_finite() || !hue.is_finite() || lightness <= 0.0 {
-		return (0.0, 0.0, 0.0);
-	}
-	if lightness >= 1.0 {
-		return (1.0, 1.0, 1.0);
-	}
-	if chroma < ACHROMATIC {
-		let gray = linear_to_srgb(lightness);
-		return (gray, gray, gray);
-	}
-	let original = oklch_to_srgb(lightness, chroma, hue);
-	if in_gamut(original) {
-		return original;
-	}
-	// Binary-search the largest in-gamut chroma, accepting a clipped color
-	// when the clip is imperceptible.
-	let mut low = 0.0;
-	let mut high = chroma;
-	loop {
-		if high - low <= CONVERGENCE {
-			break;
-		}
-		let middle = high.midpoint(low);
-		let candidate = oklch_to_srgb(lightness, middle, hue);
-		if in_gamut(candidate) {
-			low = middle;
-			continue;
-		}
-		let clipped = clamp_gamut(candidate);
-		if oklab_distance(srgb_to_oklab(candidate), srgb_to_oklab(clipped)) < JND {
-			low = middle;
-		} else {
-			high = middle;
-		}
-	}
-	let (r, g, b) = oklch_to_srgb(lightness, low, hue);
-	(r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0))
-}
-
-/// Whether every channel of an sRGB triple is inside `0..=1`.
-fn in_gamut(rgb: (f64, f64, f64)) -> bool {
-	(0.0..=1.0).contains(&rgb.0) && (0.0..=1.0).contains(&rgb.1) && (0.0..=1.0).contains(&rgb.2)
-}
-
-/// Clip an sRGB triple into `0..=1`.
-const fn clamp_gamut(rgb: (f64, f64, f64)) -> (f64, f64, f64) {
-	(rgb.0.clamp(0.0, 1.0), rgb.1.clamp(0.0, 1.0), rgb.2.clamp(0.0, 1.0))
-}
-
-/// The Euclidean distance between two `OKLab` colors.
-fn oklab_distance(left: (f64, f64, f64), right: (f64, f64, f64)) -> f64 {
-	((left.0 - right.0).powi(2) + (left.1 - right.1).powi(2) + (left.2 - right.2).powi(2)).sqrt()
-}
-
-/// `OKLCH` to sRGB, with the result already clipped to `0..=1`.
-fn oklch_to_srgb(lightness: f64, chroma: f64, hue: f64) -> (f64, f64, f64) {
-	let (a, b) = (chroma * hue.to_radians().cos(), chroma * hue.to_radians().sin());
-	let long = lightness + 0.3963377774 * a + 0.2158037573 * b;
-	let medium = lightness - 0.1055613458 * a - 0.0638541728 * b;
-	let short = lightness - 0.0894841775 * a - 1.2914855480 * b;
-	let (long, medium, short) = (long.powi(3), medium.powi(3), short.powi(3));
-	let red = 4.0767416621 * long - 3.3077115913 * medium + 0.2309699292 * short;
-	let green = -1.2684380046 * long + 2.6097574011 * medium - 0.3413193965 * short;
-	let blue = -0.0041960863 * long - 0.7034186147 * medium + 1.7076147010 * short;
-	(
-		linear_to_srgb(red.clamp(0.0, 1.0)),
-		linear_to_srgb(green.clamp(0.0, 1.0)),
-		linear_to_srgb(blue.clamp(0.0, 1.0)),
-	)
-}
-
-/// sRGB to `OKLab`, accepting channels outside `0..=1` unclipped.
-fn srgb_to_oklab(rgb: (f64, f64, f64)) -> (f64, f64, f64) {
-	let red = srgb_to_linear(rgb.0);
-	let green = srgb_to_linear(rgb.1);
-	let blue = srgb_to_linear(rgb.2);
-	let long = (0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue).cbrt();
-	let medium = (0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue).cbrt();
-	let short = (0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue).cbrt();
-	(
-		0.2104542553 * long + 0.7936177850 * medium - 0.0040720468 * short,
-		1.9779984951 * long - 2.4285922050 * medium + 0.4505937099 * short,
-		0.0259040371 * long + 0.7827717662 * medium - 0.8086757660 * short,
-	)
-}
-
-/// CIE LAB to `OKLCH`.
-fn lab_to_oklch(lightness: f64, a: f64, b: f64) -> (f64, f64, f64) {
-	let y = (lightness + 16.0) / 116.0;
-	let (x, y, z) = (a / 500.0 + y, y, y - b / 200.0);
-	let x = 0.95047 * lab_inverse(x);
-	let y = lab_inverse(y);
-	let z = 1.08883 * lab_inverse(z);
-	let red = 3.2404542 * x - 1.5371385 * y - 0.4985314 * z;
-	let green = -0.9692660 * x + 1.8760108 * y + 0.0415560 * z;
-	let blue = 0.0556434 * x - 0.2040259 * y + 1.0572252 * z;
-	let oklab = srgb_to_oklab((
-		if red >= 0.0 { linear_to_srgb(red) } else { 0.0 },
-		if green >= 0.0 {
-			linear_to_srgb(green)
-		} else {
-			0.0
-		},
-		if blue >= 0.0 {
-			linear_to_srgb(blue)
-		} else {
-			0.0
-		},
-	));
-	(oklab.0, oklab.1.hypot(oklab.2), oklab.2.atan2(oklab.1).to_degrees() % 360.0)
-}
-
-/// CIE LAB's `f⁻¹`.
-fn lab_inverse(t: f64) -> f64 {
-	const DELTA: f64 = 6.0 / 29.0;
-	if t > DELTA {
-		t.powi(3)
-	} else {
-		3.0 * DELTA * DELTA * (t - 4.0 / 29.0)
-	}
-}
-
-/// Linear sRGB to the sRGB transfer curve.
-fn linear_to_srgb(channel: f64) -> f64 {
-	if channel <= 0.003_130_8 {
-		channel * 12.92
-	} else {
-		1.055 * channel.powf(1.0 / 2.4) - 0.055
-	}
-}
-
-/// The sRGB transfer curve back to linear light.
-fn srgb_to_linear(channel: f64) -> f64 {
-	if channel <= 0.040_45 {
-		channel / 12.92
-	} else {
-		((channel + 0.055) / 1.055).powf(2.4)
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
 
-	fn rgb(value: u32) -> Rgb {
-		Rgb {
-			r: u8::try_from(value >> 16).unwrap(),
-			g: u8::try_from((value >> 8) & 0xff).unwrap(),
-			b: u8::try_from(value & 0xff).unwrap(),
-		}
+	const fn rgb(value: u32) -> Rgb8 {
+		Rgb8::from_u32(value)
 	}
 
 	#[test]
@@ -1388,81 +966,10 @@ mod tests {
 		assert_eq!(palette.rgb(Color::Default, Role::Background), rgb(0x000000));
 		assert_eq!(palette.rgb(Color::Default, Role::Underline), rgb(0xdddddd));
 		assert_eq!(palette.rgb(Color::Indexed(1), Role::Foreground), rgb(0xcc0403));
-		assert_eq!(palette.rgb(Color::Rgb(1, 2, 3), Role::Background), rgb(0x010203));
+		assert_eq!(palette.rgb(Color::Rgb(Rgb8::new(1, 2, 3)), Role::Background), rgb(0x010203));
 		// An unset underline follows the cell's own foreground, not the default.
 		assert_eq!(palette.underline(Color::Default, rgb(0x112233)), rgb(0x112233));
 		assert_eq!(palette.underline(Color::Indexed(1), rgb(0x112233)), rgb(0xcc0403));
-	}
-
-	#[test]
-	fn sharp_colors_use_the_most_significant_bits() {
-		assert_eq!(parse_color("#abc"), Some(rgb(0xaabbcc)));
-		assert_eq!(parse_color("#ABCDEF"), Some(rgb(0xabcdef)));
-		assert_eq!(parse_color("#abCabcdef"), Some(rgb(0xababde)));
-		assert_eq!(parse_color("#abcdefabc"), Some(rgb(0xabdeab)));
-		assert_eq!(parse_color("#abcdefabcdef"), Some(rgb(0xabefcd)));
-		assert_eq!(parse_color("#12"), None);
-		assert_eq!(parse_color("#12345"), None);
-		assert_eq!(parse_color("#zzz"), None);
-	}
-
-	#[test]
-	fn rgb_colors_accept_one_to_four_digits_per_channel() {
-		assert_eq!(parse_color("rgb:f/0/0"), Some(rgb(0xff0000)));
-		assert_eq!(parse_color("rgb:ffff/8000/0"), Some(rgb(0xff8000)));
-		assert_eq!(parse_color("rgB:23/45/67"), Some(rgb(0x234567)));
-		assert_eq!(parse_color("rgb:abc/abc/def"), Some(rgb(0xababde)));
-		assert_eq!(parse_color("rgb:ff00/0/0"), Some(rgb(0xff0000)));
-		assert_eq!(parse_color("rgb:e/e/e # comment"), Some(rgb(0xeeeeee)));
-		assert_eq!(parse_color("rgb:a/b"), None);
-		assert_eq!(parse_color("rgb:ff//00"), None);
-		assert_eq!(parse_color("rgb:zz/0/0"), None);
-		assert_eq!(parse_color("rgb:ff/00/00/ff"), Some(rgb(0xff0000)));
-	}
-
-	#[test]
-	fn rgbi_colors_are_clamped_floats() {
-		assert_eq!(parse_color("rgbi:0.5/0.5/0.5"), Some(rgb(0x808080)));
-		assert_eq!(parse_color("rgbi:0/1/0.25"), Some(rgb(0x00ff40)));
-		assert_eq!(parse_color("rgbi:2/-1/0"), Some(rgb(0xff0000)));
-		assert_eq!(parse_color("rgbi:a/0/0"), None);
-	}
-
-	#[test]
-	fn names_are_case_insensitive_and_may_contain_spaces() {
-		assert_eq!(parse_color("DarkSlateGray"), Some(rgb(0x2f4f4f)));
-		assert_eq!(parse_color("dark slate gray"), Some(rgb(0x2f4f4f)));
-		assert_eq!(parse_color("  alice BLUE  # comment"), Some(rgb(0xf0f8ff)));
-		assert_eq!(parse_color("darkslategray1"), Some(rgb(0x97ffff)));
-		assert_eq!(parse_color("red#comment"), Some(rgb(0xff0000)));
-		// A comment after a spec that does not start with `#`.
-		assert_eq!(parse_color("red # comment"), Some(rgb(0xff0000)));
-		assert_eq!(parse_color("nosuchcolor"), None);
-		assert_eq!(parse_color(""), None);
-		assert_eq!(parse_color("x"), None);
-		assert_eq!(parse_color("rgb"), None);
-	}
-
-	#[test]
-	fn wide_gamut_colors_match_kitty() {
-		assert_eq!(parse_color("oklch(0.5,0.1,180)"), Some(rgb(0x007565)));
-		assert_eq!(parse_color("oklch(0.5 0.1 180)"), Some(rgb(0x007565)));
-		assert_eq!(parse_color("oklcH(0.7 0.15 140) # comment"), Some(rgb(0x68b457)));
-		assert_eq!(parse_color("oklch(0.9 0.05 265)"), Some(rgb(0xcedeff)));
-		assert_eq!(parse_color("oklch(50% 0.1 180)"), Some(rgb(0x007565)));
-		assert_eq!(parse_color("oklch(0 0 0)"), Some(rgb(0x000000)));
-		assert_eq!(parse_color("oklch(1 0 0)"), Some(rgb(0xffffff)));
-		assert_eq!(parse_color("oklch(0.5 0 180)"), Some(rgb(0xbcbcbc)));
-		assert_eq!(parse_color("oklch(0.25 0 90)"), Some(rgb(0x898989)));
-		assert_eq!(parse_color("lab(70 50 -30)"), Some(rgb(0xea88e2)));
-		assert_eq!(parse_color("lab(50,0,0)"), Some(rgb(0xc7c7c7)));
-		assert_eq!(parse_color("lab(100,0,0)"), Some(rgb(0xffffff)));
-		assert_eq!(parse_color("lab(0,0,0)"), Some(rgb(0x000000)));
-		// Out-of-gamut colors are mapped, never clipped to nonsense.
-		assert_eq!(parse_color("oklch(0.7 0.35 25)"), Some(rgb(0xff0000)));
-		for spec in ["oklch()", "oklch(0.5)", "oklch(0.5 0.1)", "oklch(a b c)", "oklch(0.5 0.1 180"] {
-			assert_eq!(parse_color(spec), None, "{spec}");
-		}
 	}
 
 	#[test]
@@ -1766,14 +1273,7 @@ mod tests {
 	}
 
 	#[test]
-	fn is_dark_uses_kitty_luminance() {
-		let grey = |value| Rgb { r: value, g: value, b: value };
-		// The threshold sits exactly between these two greys.
-		assert!(grey(0x7f).is_dark());
-		assert!(!grey(0x80).is_dark());
-		// The channels are weighted, so a blue is dark even at half green.
-		assert!(Rgb { r: 0x00, g: 0x80, b: 0xff }.is_dark());
-		assert!(!Rgb { r: 0xff, g: 0x80, b: 0x00 }.is_dark());
+	fn is_dark_follows_the_default_background() {
 		let mut palette = Palette::default();
 		assert!(palette.is_dark());
 		assert!(palette.osc_dynamic_color(11, "#ffffff").is_empty());

@@ -2,6 +2,8 @@
 
 use std::num::NonZeroU32;
 
+use stencil_color::Rgb8;
+
 /// A foreground or background color as the program asked for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Color {
@@ -11,7 +13,7 @@ pub enum Color {
 	/// An entry of the 256-color palette (0–15 are the themeable base colors).
 	Indexed(u8),
 	/// A 24-bit color.
-	Rgb(u8, u8, u8),
+	Rgb(Rgb8),
 }
 
 /// Text attributes set by SGR, as a small bit set. Underlines are not flags:

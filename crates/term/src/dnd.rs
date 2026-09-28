@@ -20,6 +20,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD_INDIFFERENT as B64};
+use stencil_color::{Rgb8, Rgba8};
 
 /// The OSC number that carries the protocol.
 const DND_CODE: u32 = 72;
@@ -158,14 +159,14 @@ pub enum FsObject {
 /// One image to associate with a drag the terminal starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DragImage {
-	/// Straight (non-premultiplied) 8-bit RGBA, `width * height * 4` bytes.
+	/// Straight (non-premultiplied) pixels, `width * height` of them.
 	Rgb {
 		/// Width in pixels.
 		width:  u32,
 		/// Height in pixels.
 		height: u32,
 		/// The pixels, row-major.
-		rgba:   Vec<u8>,
+		pixels: Vec<Rgba8>,
 	},
 	/// Text the embedder must render itself, at `base_font_size * width /
 	/// height`. The embedder owns the fonts, so the core cannot render this.
@@ -1165,7 +1166,7 @@ impl Dnd {
 				Err(e) => return self.abort(e, "invalid drag thumbnail"),
 			};
 			let len = match &image {
-				DragImage::Rgb { rgba, .. } => rgba.len(),
+				DragImage::Rgb { pixels, .. } => size_of_val(pixels.as_slice()),
 				DragImage::Text { text, .. } => text.len(),
 			};
 			total += len;
@@ -1716,55 +1717,32 @@ fn image_data(slot: &ImageSlot, raw: Vec<u8>) -> Result<DragImage, Errno> {
 			if squared(slot.width, slot.height, 3) != raw.len() as u64 {
 				return Err(Errno::Einval);
 			}
-			let mut rgba = Vec::with_capacity(raw.len() / 3 * 4);
-			for px in raw.as_chunks::<3>().0 {
-				rgba.extend_from_slice(&[px[0], px[1], px[2], 0xff]);
-			}
-			Ok(DragImage::Rgb { width: slot.width, height: slot.height, rgba })
+			let pixels = raw
+				.as_chunks::<3>()
+				.0
+				.iter()
+				.map(|&rgb| Rgb8(rgb).opaque())
+				.collect();
+			Ok(DragImage::Rgb { width: slot.width, height: slot.height, pixels })
 		},
 		32 => {
 			if squared(slot.width, slot.height, 4) != raw.len() as u64 {
 				return Err(Errno::Einval);
 			}
-			Ok(DragImage::Rgb { width: slot.width, height: slot.height, rgba: raw })
+			let pixels = Rgba8::vec_from_bytes(raw);
+			Ok(DragImage::Rgb { width: slot.width, height: slot.height, pixels })
 		},
 		100 => {
-			let (width, height, rgba) = decode_png(&raw)?;
-			Ok(DragImage::Rgb { width, height, rgba })
+			let stencil_image::Bitmap { width, height, pixels } =
+				stencil_image::decode(stencil_image::Format::Png, &raw, stencil_image::Limits::NONE)
+					.map_err(|e| match e {
+						stencil_image::Error::TooLarge => Errno::Enomem,
+						stencil_image::Error::Malformed(_) => Errno::Einval,
+					})?;
+			Ok(DragImage::Rgb { width, height, pixels })
 		},
 		_ => Err(Errno::Einval),
 	}
-}
-
-/// Decodes a PNG thumbnail into straight RGBA8.
-fn decode_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Errno> {
-	let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
-	decoder.set_transformations(png::Transformations::normalize_to_color8());
-	let mut reader = decoder.read_info().map_err(|_| Errno::Einval)?;
-	let Some(size) = reader.output_buffer_size() else {
-		return Err(Errno::Enomem);
-	};
-	let mut buf = vec![0; size];
-	let info = reader.next_frame(&mut buf).map_err(|_| Errno::Einval)?;
-	let pixels = &buf[..info.buffer_size()];
-	let rgba = match info.color_type {
-		png::ColorType::Rgba => pixels.to_vec(),
-		png::ColorType::Rgb => pixels
-			.as_chunks::<3>()
-			.0
-			.iter()
-			.flat_map(|&[r, g, b]| [r, g, b, 0xff])
-			.collect(),
-		png::ColorType::GrayscaleAlpha => pixels
-			.as_chunks::<2>()
-			.0
-			.iter()
-			.flat_map(|&[l, a]| [l, l, l, a])
-			.collect(),
-		png::ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g, 0xff]).collect(),
-		png::ColorType::Indexed => return Err(Errno::Einval),
-	};
-	Ok((info.width, info.height, rgba))
 }
 
 #[cfg(test)]
@@ -2193,17 +2171,21 @@ mod tests {
 
 	#[test]
 	fn drag_source_image_formats() {
-		let rgba: Vec<u8> = (0..16).collect();
+		let bytes: Vec<u8> = (0..16).collect();
 		let mut d = Dnd::default();
 		d.osc72(b"t=o:x=1");
 		d.osc72(b"t=o:o=1;image/x");
-		let msg = format!("t=p:x=-1:y=32:X=2:Y=2;{}", B64.encode(&rgba));
+		let msg = format!("t=p:x=-1:y=32:X=2:Y=2;{}", B64.encode(&bytes));
 		assert!(d.osc72(msg.as_bytes()).is_empty());
 		assert_eq!(d.osc72(b"t=P:x=-1"), vec![DndAction::StartDrag(DragRequest {
 			mimes:    vec!["image/x".to_owned()],
 			ops:      DropOps::Copy,
 			pre_sent: Vec::new(),
-			images:   vec![DragImage::Rgb { width: 2, height: 2, rgba }],
+			images:   vec![DragImage::Rgb {
+				width:  2,
+				height: 2,
+				pixels: Rgba8::vec_from_bytes(bytes),
+			}],
 		})]);
 		// Text is handed over for the embedder to render.
 		let mut d = Dnd::default();

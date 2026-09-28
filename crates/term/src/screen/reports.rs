@@ -3,6 +3,8 @@
 //! window sizes, the title stack, DECRQSS, the keyboard protocol's flag stack
 //! and the multiple-cursors protocol.
 
+use stencil_color::Rgb8;
+
 use super::{ExtraCursorColor, Screen};
 use crate::{
 	cell::{Attrs, Color, Pen, Underline},
@@ -51,7 +53,7 @@ fn push_color_sgr(out: &mut String, val: Color, simple: u32, aix: u32, complex: 
 				let _ = write!(out, "{complex}:5:{index};");
 			}
 		},
-		Color::Rgb(r, g, b) => {
+		Color::Rgb(Rgb8([r, g, b])) => {
 			let _ = write!(out, "{complex}:2:{r}:{g}:{b};");
 		},
 	}
@@ -349,7 +351,7 @@ impl Screen {
 				0 => ExtraCursorColor::None,
 				1 => ExtraCursorColor::Special,
 				2 if group.len() > 3 => {
-					ExtraCursorColor::Rgb(group[1] as u8, group[2] as u8, group[3] as u8)
+					ExtraCursorColor::Rgb(Rgb8::new(group[1] as u8, group[2] as u8, group[3] as u8))
 				},
 				5 if group.len() > 1 => ExtraCursorColor::Indexed(group[1] as u8),
 				_ => return,
@@ -471,7 +473,7 @@ impl Screen {
 			match color {
 				ExtraCursorColor::None => out.push('0'),
 				ExtraCursorColor::Special => out.push('1'),
-				ExtraCursorColor::Rgb(r, g, b) => {
+				ExtraCursorColor::Rgb(Rgb8([r, g, b])) => {
 					let _ = write!(out, "2:{r}:{g}:{b}");
 				},
 				ExtraCursorColor::Indexed(index) => {

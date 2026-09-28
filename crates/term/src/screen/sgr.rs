@@ -1,5 +1,7 @@
 //! SGR: select graphic rendition, applied to the pen.
 
+use stencil_color::Rgb8;
+
 use crate::{
 	cell::{Attrs, Color, Pen, Underline},
 	parser::Params,
@@ -17,7 +19,9 @@ fn extended_color<'a>(first: &[u32], rest: &mut impl Iterator<Item = &'a [u32]>)
 	if first.len() > 1 {
 		return match first[1..] {
 			[5, index, ..] => Some(Color::Indexed(byte(index))),
-			[2, _, r, g, b, ..] | [2, r, g, b] => Some(Color::Rgb(byte(r), byte(g), byte(b))),
+			[2, _, r, g, b, ..] | [2, r, g, b] => {
+				Some(Color::Rgb(Rgb8::new(byte(r), byte(g), byte(b))))
+			},
 			_ => None,
 		};
 	}
@@ -25,7 +29,7 @@ fn extended_color<'a>(first: &[u32], rest: &mut impl Iterator<Item = &'a [u32]>)
 		5 => Some(Color::Indexed(byte(*rest.next()?.first()?))),
 		2 => {
 			let mut channel = || rest.next().and_then(|p| p.first().copied()).map(byte);
-			Some(Color::Rgb(channel()?, channel()?, channel()?))
+			Some(Color::Rgb(Rgb8::new(channel()?, channel()?, channel()?)))
 		},
 		_ => None,
 	}

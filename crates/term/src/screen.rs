@@ -26,6 +26,8 @@ mod url;
 
 use std::{collections::VecDeque, path::PathBuf};
 
+use stencil_color::Rgb8;
+
 pub use self::{
 	history::CommandOutput,
 	marks::{MAX_MARK_GROUP, Marker},
@@ -279,7 +281,7 @@ enum ExtraCursorColor {
 	/// A reverse-video effect.
 	Special,
 	/// A 24-bit color.
-	Rgb(u8, u8, u8),
+	Rgb(Rgb8),
 	/// A palette index.
 	Indexed(u8),
 }
@@ -1672,9 +1674,9 @@ mod tests {
 			("red", Color::Indexed(1), Color::Default, Attrs::EMPTY),
 			("-", Color::Default, Color::Default, Attrs::EMPTY),
 			("x", Color::Indexed(200), Color::Default, Attrs::EMPTY),
-			("y", Color::Rgb(1, 2, 3), Color::Indexed(17), Attrs::EMPTY),
+			("y", Color::Rgb(Rgb8::new(1, 2, 3)), Color::Indexed(17), Attrs::EMPTY),
 			("z", Color::Indexed(12), Color::Indexed(17), bold_inverse),
-			("w", Color::Rgb(10, 20, 30), Color::Indexed(17), bold_inverse),
+			("w", Color::Rgb(Rgb8::new(10, 20, 30)), Color::Indexed(17), bold_inverse),
 		]);
 		assert_eq!((runs[2].col, runs[2].cols), (4, 1));
 		let s = screen(10, 1, "\x1b[1;3;4;9mA\x1b[22;23;24;29;39mB");
@@ -1687,7 +1689,7 @@ mod tests {
 		let runs = s.runs(0);
 		assert_eq!(
 			(runs[0].pen.underline, runs[0].pen.underline_color),
-			(Underline::Curly, Color::Rgb(1, 2, 3))
+			(Underline::Curly, Color::Rgb(Rgb8::new(1, 2, 3)))
 		);
 		assert_eq!(
 			(runs[1].pen.underline, runs[1].pen.underline_color),

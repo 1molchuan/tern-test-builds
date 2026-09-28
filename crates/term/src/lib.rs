@@ -35,7 +35,7 @@ pub use self::{
 		ClipboardPolicy, ClipboardStatus, ClipboardTarget, PermissionAnswer, PermissionRequest,
 		Protocol, ReadRequest,
 	},
-	colors::{Palette, PaletteGenerate, ResolvedColors, Rgb, Role, Theme, TransparentColor},
+	colors::{Palette, PaletteGenerate, ResolvedColors, Role, Theme, TransparentColor},
 	config::{Config, StripTrailingSpaces, URL_PREFIXES},
 	dnd::{
 		DndAction, DragData, DragImage, DragNotify, DragRequest, DropOffer, DropOps, Errno, FsObject,

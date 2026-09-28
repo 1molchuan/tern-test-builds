@@ -78,7 +78,7 @@ pub const fn color_to_id(color: Color) -> u32 {
 	match color {
 		Color::Default => 0,
 		Color::Indexed(index) => index as u32,
-		Color::Rgb(r, g, b) => (r as u32) << 16 | (g as u32) << 8 | b as u32,
+		Color::Rgb(rgb) => rgb.to_u32(),
 	}
 }
 
@@ -189,6 +189,8 @@ const fn span(values: &CellValues, start_col: u32, len: u32) -> PlaceholderSpan 
 
 #[cfg(test)]
 mod tests {
+	use stencil_color::Rgb8;
+
 	use super::*;
 	use crate::cell::{Pen, Width};
 
@@ -229,9 +231,9 @@ mod tests {
 		assert_eq!(color_to_id(Color::Default), 0);
 		assert_eq!(color_to_id(Color::Indexed(42)), 42);
 		assert_eq!(color_to_id(Color::Indexed(255)), 255);
-		assert_eq!(color_to_id(Color::Rgb(0, 0, 42)), 42);
-		assert_eq!(color_to_id(Color::Rgb(42, 43, 44)), (42 << 16) + (43 << 8) + 44);
-		assert_eq!(color_to_id(Color::Rgb(255, 255, 255)), 0xffffff);
+		assert_eq!(color_to_id(Color::Rgb(Rgb8::new(0, 0, 42))), 42);
+		assert_eq!(color_to_id(Color::Rgb(Rgb8::new(42, 43, 44))), (42 << 16) + (43 << 8) + 44);
+		assert_eq!(color_to_id(Color::Rgb(Rgb8::new(255, 255, 255))), 0xffffff);
 	}
 
 	#[test]
@@ -363,7 +365,8 @@ mod tests {
 		let spans = placeholders_in_row(&cells);
 		assert_eq!(spans[0].image_id, 42 + (2 << 24));
 		// An explicit zero byte is allowed too.
-		let cells = [placeholder(Color::Rgb(0, 0, 42), Color::Default, "\u{305}\u{305}\u{305}")];
+		let cells =
+			[placeholder(Color::Rgb(Rgb8::new(0, 0, 42)), Color::Default, "\u{305}\u{305}\u{305}")];
 		assert_eq!(placeholders_in_row(&cells)[0].image_id, 42);
 	}
 
@@ -371,7 +374,11 @@ mod tests {
 	fn the_underline_color_names_the_placement() {
 		let cells = [placeholder(Color::Indexed(42), Color::Indexed(7), "\u{305}\u{305}")];
 		assert_eq!(placeholders_in_row(&cells)[0].placement_id, 7);
-		let cells = [placeholder(Color::Rgb(1, 2, 3), Color::Rgb(4, 5, 6), "\u{305}\u{305}")];
+		let cells = [placeholder(
+			Color::Rgb(Rgb8::new(1, 2, 3)),
+			Color::Rgb(Rgb8::new(4, 5, 6)),
+			"\u{305}\u{305}",
+		)];
 		let span = placeholders_in_row(&cells)[0];
 		assert_eq!(span.image_id, (1 << 16) + (2 << 8) + 3);
 		assert_eq!(span.placement_id, (4 << 16) + (5 << 8) + 6);

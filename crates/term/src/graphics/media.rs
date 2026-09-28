@@ -11,9 +11,9 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use super::{
-	MAX_DATA_SZ, MAX_IMAGE_DIMENSION, TEMP_FILE_MARKER, command::Transmission, reply::Code,
-};
+use stencil_image::{Bitmap, Format, Limits};
+
+use super::{MAX_IMAGE_DIMENSION, TEMP_FILE_MARKER, command::Transmission, reply::Code};
 
 /// Decode standard base64 the way kitty's decoder does: as much data as can be
 /// decoded is returned, and the first invalid character (or malformed padding)
@@ -107,86 +107,14 @@ pub fn inflate_zlib(data: &[u8], expected: usize) -> Result<Vec<u8>, (Code, Stri
 }
 
 /// Decode a PNG image into RGBA8 pixels, expanding palette, gray and 16-bit
-/// images just as kitty's libpng setup does. Returns the pixels, the width and
-/// the height.
-pub fn decode_png(data: &[u8]) -> Result<(Vec<u8>, u32, u32), (Code, String)> {
-	use png::{Decoder, Transformations};
-	let mut decoder = Decoder::new(std::io::Cursor::new(data));
-	decoder.set_transformations(
-		Transformations::EXPAND | Transformations::ALPHA | Transformations::STRIP_16,
-	);
-	decoder.set_limits(png::Limits { bytes: MAX_DATA_SZ });
-	let mut reader = decoder.read_info().map_err(png_error)?;
-	let (width, height) = {
-		let info = reader.info();
-		(info.width, info.height)
-	};
-	if width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {
-		return Err((Code::ENoMem, "PNG image is too large".to_string()));
-	}
-	let Some(size) = reader.output_buffer_size() else {
-		return Err((Code::EBadPng, "PNG image has no output buffer".to_string()));
-	};
-	let mut buf = vec![0u8; size];
-	let info = reader.next_frame(&mut buf).map_err(png_error)?;
-	buf.truncate(info.buffer_size());
-	let pixels =
-		to_rgba8(&buf, info.width, info.height, info.color_type, info.bit_depth, info.line_size)
-			.ok_or_else(|| {
-				(
-					Code::EBadPng,
-					format!("Unsupported PNG output: {:?} {:?}", info.color_type, info.bit_depth),
-				)
-			})?;
-	Ok((pixels, info.width, info.height))
-}
-
-/// Render whatever the PNG decoder produced into tightly packed RGBA8.
-fn to_rgba8(
-	data: &[u8],
-	width: u32,
-	height: u32,
-	color: png::ColorType,
-	depth: png::BitDepth,
-	line_size: usize,
-) -> Option<Vec<u8>> {
-	use png::{BitDepth, ColorType};
-	if depth != BitDepth::Eight {
-		return None;
-	}
-	let channels: usize = match color {
-		ColorType::Rgba => 4,
-		ColorType::Rgb => 3,
-		ColorType::GrayscaleAlpha => 2,
-		ColorType::Grayscale => 1,
-		ColorType::Indexed => return None,
-	};
-	let (w, h) = (width as usize, height as usize);
-	if line_size < w * channels || data.len() < line_size * h {
-		return None;
-	}
-	let mut out = Vec::with_capacity(w * h * 4);
-	for row in data.chunks_exact(line_size).take(h) {
-		for px in row[..w * channels].chunks_exact(channels) {
-			match channels {
-				4 => out.extend_from_slice(px),
-				3 => {
-					out.extend_from_slice(px);
-					out.push(255);
-				},
-				2 => {
-					out.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
-				},
-				_ => out.extend_from_slice(&[px[0], px[0], px[0], 255]),
-			}
-		}
-	}
-	Some(out)
-}
-
-/// Turn a PNG decode failure into the reply kitty sends for it.
-fn png_error(e: png::DecodingError) -> (Code, String) {
-	(Code::EBadPng, e.to_string())
+/// images just as kitty's libpng setup does. Failures are the code and
+/// message kitty replies with.
+pub fn decode_png(data: &[u8]) -> Result<Bitmap, (Code, String)> {
+	let limits = Limits { side: MAX_IMAGE_DIMENSION, ..Limits::NONE };
+	stencil_image::decode(Format::Png, data, limits).map_err(|e| match e {
+		stencil_image::Error::TooLarge => (Code::ENoMem, "PNG image is too large".to_string()),
+		stencil_image::Error::Malformed(message) => (Code::EBadPng, message),
+	})
 }
 
 /// Read the data of a file, temporary file or shared memory object medium.

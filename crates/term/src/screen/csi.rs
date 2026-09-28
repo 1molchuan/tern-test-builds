@@ -603,6 +603,8 @@ impl Screen {
 
 #[cfg(test)]
 mod tests {
+	use stencil_color::Rgb8;
+
 	use super::*;
 	use crate::{
 		Screen,
@@ -1109,7 +1111,7 @@ mod tests {
 		// Colons group sub-parameters, semicolons do not.
 		let s = screen(8, 1, "\x1b[38:2::1:2:3m\x1b[48;5;17mx");
 		let pen = s.grid[0].cells[0].pen;
-		assert_eq!((pen.fg, pen.bg), (Color::Rgb(1, 2, 3), Color::Indexed(17)));
+		assert_eq!((pen.fg, pen.bg), (Color::Rgb(Rgb8::new(1, 2, 3)), Color::Indexed(17)));
 	}
 
 	#[test]

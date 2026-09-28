@@ -1,10 +1,12 @@
 //! Color escape codes on the screen: OSC palette/dynamic colors, the color
 //! stack, the color-scheme reports and the renderer's color resolution.
 
+use stencil_color::Rgb8;
+
 use super::Screen;
 use crate::{
 	cell::{Attrs, Pen},
-	colors::{ResolvedColors, Rgb, Role, Theme},
+	colors::{ResolvedColors, Role, Theme},
 	events::Event,
 	parser::Osc,
 };
@@ -176,7 +178,7 @@ impl Screen {
 	/// [`Screen::resolve`] (kitty's cursor path reads the cell colors without
 	/// DECSCNM, which would leave the cursor unswapped on a reversed screen).
 	#[must_use]
-	pub fn cursor_colors(&self, pen: &Pen) -> (Rgb, Rgb) {
+	pub fn cursor_colors(&self, pen: &Pen) -> (Rgb8, Rgb8) {
 		let (cell_fg, cell_bg) = {
 			let mut fg = self.palette.rgb(pen.fg, Role::Foreground);
 			let mut bg = self.palette.rgb(pen.bg, Role::Background);
@@ -205,10 +207,11 @@ fn osc_payload(osc: &Osc<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
+	use stencil_color::Rgb8;
+
 	use super::Screen;
 	use crate::{
 		cell::{Attrs, Color, Pen},
-		colors::Rgb,
 		events::Event,
 	};
 
@@ -218,14 +221,14 @@ mod tests {
 		std::mem::take(&mut screen.replies)
 	}
 
-	const DEFAULT_FG: Rgb = Rgb { r: 0xdd, g: 0xdd, b: 0xdd };
-	const DEFAULT_BG: Rgb = Rgb::BLACK;
+	const DEFAULT_FG: Rgb8 = Rgb8::new(0xdd, 0xdd, 0xdd);
+	const DEFAULT_BG: Rgb8 = Rgb8::BLACK;
 
 	#[test]
 	fn osc4_sets_and_queries_palette_entries() {
 		let mut screen = Screen::new(4, 2);
 		assert!(feed(&mut screen, "\x1b]4;1;rgb:00/ff/00\x07").is_empty(), "a set produces no reply");
-		assert_eq!(screen.palette().palette(1), Rgb { r: 0x00, g: 0xff, b: 0x00 });
+		assert_eq!(screen.palette().palette(1), Rgb8::new(0x00, 0xff, 0x00));
 		// A query answers with the live value, framed with the query's own
 		// terminator.
 		assert_eq!(feed(&mut screen, "\x1b]4;1;?\x07"), b"\x1b]4;1;rgb:0000/ffff/0000\x07");
@@ -242,12 +245,12 @@ mod tests {
 		let mut screen = Screen::new(4, 2);
 		feed(&mut screen, "\x1b]4;1;rgb:00/ff/00\x07");
 		assert!(feed(&mut screen, "\x1b]104;1\x07").is_empty());
-		assert_eq!(screen.palette().palette(1), Rgb { r: 0xcc, g: 0x04, b: 0x03 });
+		assert_eq!(screen.palette().palette(1), Rgb8::new(0xcc, 0x04, 0x03));
 		feed(&mut screen, "\x1b]4;200;rgb:01/02/03\x07");
 		feed(&mut screen, "\x1b]104\x07");
 		assert_eq!(
 			screen.palette().palette(200),
-			Rgb { r: 0xff, g: 0x00, b: 0xd7 },
+			Rgb8::new(0xff, 0x00, 0xd7),
 			"the fixed cube entry"
 		);
 	}
@@ -286,7 +289,7 @@ mod tests {
 		feed(&mut screen, "\x1b]21;selection_background=\x07");
 		assert!(screen.palette().selection_background().is_none());
 		feed(&mut screen, "\x1b]21;selection_background\x07");
-		assert_eq!(screen.palette().selection_background(), Some(Rgb { r: 0xff, g: 0xfa, b: 0xcd }));
+		assert_eq!(screen.palette().selection_background(), Some(Rgb8::new(0xff, 0xfa, 0xcd)));
 	}
 
 	#[test]
@@ -296,7 +299,7 @@ mod tests {
 		feed(&mut screen, "\x1b]4;1;rgb:00/ff/00\x07");
 		assert_eq!(feed(&mut screen, "\x1b[#R"), b"\x1b[0;1#Q");
 		assert_eq!(feed(&mut screen, "\x1b[#Q"), b"");
-		assert_eq!(screen.palette().palette(1), Rgb { r: 0xcc, g: 0x04, b: 0x03 });
+		assert_eq!(screen.palette().palette(1), Rgb8::new(0xcc, 0x04, 0x03));
 		// The report names the top slot and the depth.
 		assert!(feed(&mut screen, "\x1b[#P\x1b[#P").is_empty());
 		assert_eq!(feed(&mut screen, "\x1b[#R"), b"\x1b[1;2#Q");
@@ -347,7 +350,7 @@ mod tests {
 		feed(&mut screen, "\x1b[#P\x1b[#Q");
 		assert_eq!(screen.take_events(), vec![Event::ColorsChanged, Event::ColorsChanged]);
 		let mut theme = *screen.palette().theme();
-		theme.foreground = Rgb { r: 1, g: 2, b: 3 };
+		theme.foreground = Rgb8::new(1, 2, 3);
 		screen.set_theme(theme);
 		assert_eq!(screen.take_events(), vec![Event::ColorsChanged]);
 	}
@@ -355,10 +358,10 @@ mod tests {
 	#[test]
 	fn resolve_applies_inverse_reverse_video_and_hidden() {
 		let mut screen = Screen::new(4, 2);
-		let pen = Pen { fg: Color::Indexed(1), bg: Color::Rgb(1, 2, 3), ..Pen::default() };
+		let pen = Pen { fg: Color::Indexed(1), bg: Color::Rgb(Rgb8::new(1, 2, 3)), ..Pen::default() };
 		let colors = screen.resolve(&pen, false);
-		assert_eq!(colors.fg, Rgb { r: 0xcc, g: 0x04, b: 0x03 });
-		assert_eq!(colors.bg, Rgb { r: 1, g: 2, b: 3 });
+		assert_eq!(colors.fg, Rgb8::new(0xcc, 0x04, 0x03));
+		assert_eq!(colors.bg, Rgb8::new(1, 2, 3));
 		assert_eq!(colors.underline, colors.fg, "an unset underline follows the text");
 		// SGR 7 swaps the cell's own colors.
 		let inverse = Pen { attrs: Attrs::INVERSE, ..Pen::default() };
@@ -379,16 +382,16 @@ mod tests {
 		assert_eq!(screen.resolve(&hidden, false).fg, DEFAULT_BG);
 		// An explicit underline color is used as is.
 		let underlined = Pen { underline_color: Color::Indexed(2), ..Pen::default() };
-		assert_eq!(screen.resolve(&underlined, false).underline, Rgb { r: 0x19, g: 0xcb, b: 0x00 });
+		assert_eq!(screen.resolve(&underlined, false).underline, Rgb8::new(0x19, 0xcb, 0x00));
 	}
 
 	#[test]
 	fn resolve_applies_the_selection_colors() {
 		let mut screen = Screen::new(4, 2);
 		let colors = screen.resolve(&Pen::default(), true);
-		assert_eq!(colors.fg, Rgb::BLACK, "the configured selection foreground");
-		assert_eq!(colors.bg, Rgb { r: 0xff, g: 0xfa, b: 0xcd });
-		assert_eq!(colors.underline, Rgb::BLACK);
+		assert_eq!(colors.fg, Rgb8::BLACK, "the configured selection foreground");
+		assert_eq!(colors.bg, Rgb8::new(0xff, 0xfa, 0xcd));
+		assert_eq!(colors.underline, Rgb8::BLACK);
 		// Dynamic selection colors: the cell colors are swapped in.
 		feed(&mut screen, "\x1b]21;selection_foreground=;selection_background=\x07");
 		let colors = screen.resolve(&Pen::default(), true);
@@ -397,7 +400,7 @@ mod tests {
 		// Only the background dynamic: the configured foreground is restored.
 		feed(&mut screen, "\x1b]21;selection_foreground\x07");
 		let colors = screen.resolve(&Pen::default(), true);
-		assert_eq!(colors.fg, Rgb::BLACK);
+		assert_eq!(colors.fg, Rgb8::BLACK);
 		assert_eq!(colors.bg, DEFAULT_FG, "a dynamic selection background is the cell foreground");
 	}
 
@@ -405,8 +408,8 @@ mod tests {
 	fn cursor_colors_follow_the_cursor_settings() {
 		let mut screen = Screen::new(4, 2);
 		let (cursor, text) = screen.cursor_colors(&Pen::default());
-		assert_eq!(cursor, Rgb { r: 0xcc, g: 0xcc, b: 0xcc });
-		assert_eq!(text, Rgb { r: 0x11, g: 0x11, b: 0x11 });
+		assert_eq!(cursor, Rgb8::new(0xcc, 0xcc, 0xcc));
+		assert_eq!(text, Rgb8::new(0x11, 0x11, 0x11));
 		// A dynamic cursor swaps the cell's colors.
 		feed(&mut screen, "\x1b]21;cursor=\x07");
 		let (cursor, text) = screen.cursor_colors(&Pen::default());
@@ -415,11 +418,15 @@ mod tests {
 		// A dynamic cursor text color takes the cell background.
 		feed(&mut screen, "\x1b]21;cursor=#ff0000;cursor_text=\x07");
 		let (cursor, text) = screen.cursor_colors(&Pen::default());
-		assert_eq!(cursor, Rgb { r: 0xff, g: 0x00, b: 0x00 });
+		assert_eq!(cursor, Rgb8::new(0xff, 0x00, 0x00));
 		assert_eq!(text, DEFAULT_BG);
 		// A cell that paints both colors the same falls back to the defaults.
 		feed(&mut screen, "\x1b]21;cursor=\x07");
-		let same = Pen { fg: Color::Rgb(1, 2, 3), bg: Color::Rgb(1, 2, 3), ..Pen::default() };
+		let same = Pen {
+			fg: Color::Rgb(Rgb8::new(1, 2, 3)),
+			bg: Color::Rgb(Rgb8::new(1, 2, 3)),
+			..Pen::default()
+		};
 		assert_eq!(screen.cursor_colors(&same), (DEFAULT_BG, DEFAULT_FG));
 	}
 }

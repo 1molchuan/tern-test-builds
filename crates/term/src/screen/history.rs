@@ -10,6 +10,8 @@
 //! bytes of formatted lines, kept even though interactive scrolling cannot
 //! reach them.
 
+use stencil_color::Rgb8;
+
 use super::{
 	Screen,
 	selection::{Point, Selection, SelectionMode},
@@ -314,10 +316,15 @@ impl Screen {
 	/// `show_scrollback` without formatting).
 	#[must_use]
 	pub fn scrollback_text(&self) -> String {
-		let oldest = if self.alt_screen() { 0 } else { -(self.history.len() as i64) };
+		let oldest = if self.alt_screen() {
+			0
+		} else {
+			-(self.history.len() as i64)
+		};
 		let start = Point { line: self.abs_of_range(oldest), col: 0 };
 		let end = Point { line: self.abs_of_range(self.rows as i64 - 1), col: self.cols };
-		let all = Selection { start, end, anchor: start, mode: SelectionMode::Line, rectangle: false };
+		let all =
+			Selection { start, end, anchor: start, mode: SelectionMode::Line, rectangle: false };
 		let mut text = self.text_for_range(all, true, true).concat();
 		if !text.is_empty() && !text.ends_with('\n') {
 			text.push('\n');
@@ -758,7 +765,7 @@ fn write_color_body(color: Color, out: &mut String) {
 		Color::Indexed(index) => {
 			let _ = write!(out, ";5;{index}");
 		},
-		Color::Rgb(red, green, blue) => {
+		Color::Rgb(Rgb8([red, green, blue])) => {
 			let _ = write!(out, ";2;{red};{green};{blue}");
 		},
 	}
