@@ -11,6 +11,7 @@
 use std::{fmt::Write as _, path::Path, sync::Arc};
 
 use resvg::{tiny_skia, usvg};
+use stencil_color::{Rgba, Rgba8};
 use stencil_ui::{Document, NodeId, Tag, css::Property, gfx};
 
 /// Device px per CSS px.
@@ -99,19 +100,12 @@ fn ours(gpu: &gfx::Gpu, doc: &mut Document, w: u32, h: u32, now: f64) -> gfx::Im
 	doc.update(now);
 	let mut renderer = gfx::Renderer::new(gpu);
 	let scene = doc.scene(gpu, &mut renderer).clone();
-	renderer.render_to_image(
-		gpu,
-		&scene,
-		&mut doc.glyph_source(),
-		w * 2,
-		h * 2,
-		SCALE,
-		gfx::Color::WHITE,
-	)
+	renderer.render_to_image(gpu, &scene, &mut doc.glyph_source(), w * 2, h * 2, SCALE, Rgba::WHITE)
 }
 
-/// resvg's rendering of `svg` over white.
-fn reference(svg: &str, w: u32, h: u32) -> Vec<u8> {
+/// resvg's rendering of `svg` over white (opaque, so its premultiplied
+/// pixels are also straight).
+fn reference(svg: &str, w: u32, h: u32) -> Vec<Rgba8> {
 	let mut db = usvg::fontdb::Database::new();
 	db.load_font_file(fonts_dir().join("GeistVariable.ttf"))
 		.unwrap();
@@ -120,22 +114,27 @@ fn reference(svg: &str, w: u32, h: u32) -> Vec<u8> {
 	let mut pix = tiny_skia::Pixmap::new(w * 2, h * 2).unwrap();
 	pix.fill(tiny_skia::Color::WHITE);
 	resvg::render(&tree, tiny_skia::Transform::from_scale(SCALE, SCALE), &mut pix.as_mut());
-	pix.data().to_vec()
+	Rgba8::vec_from_bytes(pix.take())
 }
 
 /// `(mean |Δ| over all pixels, mean |Δ| over pixels either side inked)` of
 /// the RGB channels.
-fn diff(a: &[u8], b: &[u8]) -> (f64, f64) {
+fn diff(a: &[Rgba8], b: &[Rgba8]) -> (f64, f64) {
 	let (mut all, mut ink, mut inked) = (0u64, 0u64, 0u64);
-	for (p, q) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0) {
-		let d: u64 = (0..3).map(|i| u64::from(p[i].abs_diff(q[i]))).sum();
+	for (p, q) in a.iter().zip(b) {
+		let (p, q) = (p.rgb().0, q.rgb().0);
+		let d: u64 = p
+			.iter()
+			.zip(&q)
+			.map(|(p, q)| u64::from(p.abs_diff(*q)))
+			.sum();
 		all += d;
-		if p[..3].iter().chain(&q[..3]).any(|&v| v < 250) {
+		if p.iter().chain(&q).any(|&v| v < 250) {
 			ink += d;
 			inked += 1;
 		}
 	}
-	let px = (a.len() / 4) as f64;
+	let px = a.len() as f64;
 	(all as f64 / px / 3.0, ink as f64 / inked.max(1) as f64 / 3.0)
 }
 
@@ -161,11 +160,11 @@ fn check(
 	image
 		.save_png(&out.join(format!("{name}-ours.png")))
 		.unwrap();
-	let ref_image = gfx::Image { width: w * 2, height: h * 2, rgba: refr.clone() };
+	let ref_image = gfx::Image { width: w * 2, height: h * 2, pixels: refr.clone() };
 	ref_image
 		.save_png(&out.join(format!("{name}-ref.png")))
 		.unwrap();
-	let (all, ink) = diff(&image.rgba, &refr);
+	let (all, ink) = diff(&image.pixels, &refr);
 	eprintln!("{name}: mean |Δ| {all:.3} (ink {ink:.2})");
 	assert!(all <= max_all && ink <= max_ink, "{name}: mean |Δ| {all:.3} (ink {ink:.2})");
 }
@@ -308,8 +307,8 @@ fn group_clip_inset() {
 </svg>"##;
 	let (mut doc, _) = document(svg);
 	let image = ours(&gpu, &mut doc, 100, 40, 0.0);
-	assert_eq!(image.pixel(40, 40), [0, 0, 0, 255], "left half painted");
-	assert_eq!(image.pixel(140, 40), [255, 255, 255, 255], "right half clipped");
+	assert_eq!(image.pixel(40, 40), Rgba8([0, 0, 0, 255]), "left half painted");
+	assert_eq!(image.pixel(140, 40), Rgba8([255, 255, 255, 255]), "right half clipped");
 }
 
 /// `.threads .end{transition:opacity .4s}`: the dot fades with document
@@ -334,10 +333,10 @@ fn opacity_transition_advances_with_time() {
 		.number(Property::Opacity)
 		.unwrap();
 	assert!((o - 0.5).abs() < 0.02, "half-way opacity {o}");
-	let [r, ..] = image.pixel(40, 40);
+	let Rgba8([r, ..]) = image.pixel(40, 40);
 	assert!((120..=136).contains(&r), "center is half gray: {r}");
 	let image = ours(&gpu, &mut doc, 40, 40, 400.0);
-	assert_eq!(image.pixel(40, 40), [255, 255, 255, 255], "faded out");
+	assert_eq!(image.pixel(40, 40), Rgba8([255, 255, 255, 255]), "faded out");
 }
 
 /// `.threads .pulse{animation:flow 1.6s linear infinite}` moves the dash with
@@ -375,16 +374,16 @@ fn dashoffset_keyframes_advance_with_time() {
 	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/svg-tests");
 	std::fs::create_dir_all(&out).unwrap();
 	image.save_png(&out.join("keyframes-ours.png")).unwrap();
-	gfx::Image { width: 400, height: 120, rgba: refr_of(&still) }
+	gfx::Image { width: 400, height: 120, pixels: refr_of(&still) }
 		.save_png(&out.join("keyframes-ref.png"))
 		.unwrap();
-	let (all, ink) = diff(&image.rgba, &refr_of(&still));
+	let (all, ink) = diff(&image.pixels, &refr_of(&still));
 	eprintln!("keyframes @400ms: mean |Δ| {all:.3} (ink {ink:.2})");
 	assert!(all < 0.2 && ink < 6.0, "keyframes @400ms: mean |Δ| {all:.3} (ink {ink:.2})");
 }
 
 /// resvg's 200×60 rendering of `svg`.
-fn refr_of(svg: &str) -> Vec<u8> {
+fn refr_of(svg: &str) -> Vec<Rgba8> {
 	reference(svg, 200, 60)
 }
 
@@ -403,7 +402,7 @@ fn attribute_writes_invalidate_minimally() {
 	doc.update(0.0);
 	assert!(!doc.layout.dirty);
 	let stroke = |doc: &Document| doc.node(line).style.computed.color(Property::Stroke);
-	assert_eq!(stroke(&doc).r, 0.0, "the author rule beats the stroke attribute");
+	assert_eq!(stroke(&doc).r(), 0.0, "the author rule beats the stroke attribute");
 
 	doc.set_attr(line, "stroke-opacity", "0.25");
 	let dirty = doc.node(line).dirty;
@@ -502,10 +501,10 @@ fn glow_blur_scales_with_ctm_under_group_opacity() {
 	let refr = reference(&refsvg, 200, 120);
 	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/svg-tests");
 	image.save_png(&out.join("glowscale-ours.png")).unwrap();
-	gfx::Image { width: 400, height: 240, rgba: refr.clone() }
+	gfx::Image { width: 400, height: 240, pixels: refr.clone() }
 		.save_png(&out.join("glowscale-ref.png"))
 		.unwrap();
-	let (all, ink) = diff(&image.rgba, &refr);
+	let (all, ink) = diff(&image.pixels, &refr);
 	eprintln!("glowscale: mean |Δ| {all:.3} (ink {ink:.2})");
 	assert!(all < 0.5 && ink < 3.0, "glowscale: mean |Δ| {all:.3} (ink {ink:.2})");
 }

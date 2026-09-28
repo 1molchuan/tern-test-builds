@@ -8,11 +8,13 @@ authors.workspace = true
 
 [dependencies]
 accesskit.workspace = true
+bytemuck.workspace = true
 glam.workspace = true
 resvg.workspace = true
 rustc-hash.workspace = true
 slotmap.workspace = true
 smallvec.workspace = true
+stencil-color.workspace = true
 stencil-css.workspace = true
 stencil-gfx.workspace = true
 stencil-macros.workspace = true

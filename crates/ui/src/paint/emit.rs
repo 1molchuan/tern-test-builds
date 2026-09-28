@@ -6,6 +6,7 @@ use std::{cell::Cell, rc::Rc};
 
 use glam::Mat4;
 use rustc_hash::FxHashMap;
+use stencil_color::Rgba;
 
 use super::{
 	Caches, PaintCx, background, convert,
@@ -446,7 +447,7 @@ impl<'a> Emitter<'a> {
 	) {
 		let [x, y, w, h] = symbol.rect;
 		let rect = gfx::Rect::new(g.border.x + x, g.border.y + y, w, h);
-		let color = convert::color(style.color(Property::Color));
+		let color = style.color(Property::Color);
 		let round = gfx::Radii::all(w.min(h) * 0.5);
 		match symbol.shape {
 			crate::layout::SymbolShape::Disc => {
@@ -481,10 +482,10 @@ impl<'a> Emitter<'a> {
 		self.timed.push(node);
 		self.animating = true;
 		let color = match style.get(Property::ScrollbarColor) {
-			Value::Colors(c) if !c.is_empty() => convert::color(c[0]),
-			_ => gfx::Color::new(0.0, 0.0, 0.0, 0.42),
+			Value::Colors(c) if !c.is_empty() => c[0],
+			_ => Rgba::new(0.0, 0.0, 0.0, 0.42),
 		}
-		.with_alpha(alpha);
+		.fade(alpha);
 		let g = BoxGeom::of(doc, node, origin, self.snap);
 		let pb = g.padding_box();
 		let l = &n.layout;
@@ -532,7 +533,7 @@ pub fn paint_decorations(
 	let shadows = convert::shadows(style);
 	for s in shadows.iter().rev().filter(|s| !s.inset) {
 		let s = convert::shadow(style, s);
-		if s.color.a > 0.0 {
+		if s.color.a() > 0.0 {
 			e.scene.shadow(g.border, g.radii, &s);
 		}
 	}
@@ -548,7 +549,7 @@ pub fn paint_decorations(
 		let pr = g.padding_radii();
 		for s in shadows.iter().rev().filter(|s| s.inset) {
 			let s = convert::shadow(style, s);
-			if s.color.a > 0.0 {
+			if s.color.a() > 0.0 {
 				e.scene.shadow(pb, pr, &s);
 			}
 		}
@@ -565,15 +566,15 @@ fn paint_border(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 		(Property::BorderLeftStyle, Property::BorderLeftColor),
 	];
 	let mut widths = g.widths;
-	let mut colors = [gfx::Color::TRANSPARENT; 4];
+	let mut colors = [Rgba::TRANSPARENT; 4];
 	let mut any = false;
 	for (i, (sp, cp)) in SIDES.iter().enumerate() {
 		let visible = !matches!(style.keyword(*sp), Some(Keyword::None | Keyword::Hidden) | None);
-		colors[i] = convert::prop_color(style, *cp);
+		colors[i] = style.color(*cp);
 		if !visible {
 			widths[i] = 0.0;
 		}
-		any |= widths[i] > 0.0 && colors[i].a > 0.0;
+		any |= widths[i] > 0.0 && colors[i].a() > 0.0;
 	}
 	if any {
 		e.scene.border(g.border, g.radii, widths, colors);
@@ -583,14 +584,14 @@ fn paint_border(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 /// The outline's outer edge distance from the border box (`outline-offset`
 /// plus `outline-width`) and its width and color; `None` when no outline
 /// paints (`outline-width` computes to 0 for `none` / `hidden`).
-fn outline(style: &ComputedStyle) -> Option<(f32, f32, gfx::Color)> {
+fn outline(style: &ComputedStyle) -> Option<(f32, f32, Rgba)> {
 	let width = style.px(Property::OutlineWidth, 0.0);
-	let color = convert::prop_color(style, Property::OutlineColor);
+	let color = style.color(Property::OutlineColor);
 	let visible = !matches!(
 		style.keyword(Property::OutlineStyle),
 		Some(Keyword::None | Keyword::Hidden) | None
 	);
-	(visible && width > 0.0 && color.a > 0.0)
+	(visible && width > 0.0 && color.a() > 0.0)
 		.then(|| (style.px(Property::OutlineOffset, 0.0) + width, width, color))
 }
 

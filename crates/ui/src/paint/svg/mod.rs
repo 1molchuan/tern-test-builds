@@ -80,6 +80,7 @@ use std::hash::{Hash, Hasher};
 use glam::{Affine2, Mat4, Vec2, Vec4};
 use rustc_hash::FxHasher;
 use slotmap::Key;
+use stencil_color::{PremulRgba8, Rgba};
 
 use self::path::{Path, Polylines};
 use super::{convert, emit::Emitter, geometry};
@@ -728,8 +729,8 @@ fn paint_of(
 			gradient(doc, grad, a, bbox, m, vp)
 		},
 		_ => {
-			let c = convert::prop_color(style, p).with_alpha(a);
-			(c.a > 0.0).then_some(gfx::Paint::Solid(c))
+			let c = style.color(p).fade(a);
+			(c.a() > 0.0).then_some(gfx::Paint::Solid(c))
 		},
 	}
 }
@@ -764,7 +765,7 @@ fn gradient(
 			.number(Property::StopOpacity)
 			.unwrap_or(1.0)
 			.clamp(0.0, 1.0);
-		let color = convert::prop_color(st, Property::StopColor).with_alpha(so * alpha);
+		let color = st.color(Property::StopColor).fade(so * alpha);
 		stops.push(gfx::Stop { offset, color });
 	}
 	match stops.as_slice() {
@@ -823,7 +824,7 @@ fn unpremultiplied(stops: Vec<gfx::Stop>) -> Vec<gfx::Stop> {
 	const STEPS: u8 = 8;
 	if stops
 		.windows(2)
-		.all(|w| (w[0].color.a - w[1].color.a).abs() < 0.01)
+		.all(|w| (w[0].color.a() - w[1].color.a()).abs() < 0.01)
 	{
 		return stops;
 	}
@@ -831,7 +832,7 @@ fn unpremultiplied(stops: Vec<gfx::Stop>) -> Vec<gfx::Stop> {
 	for w in stops.windows(2) {
 		let (a, b) = (w[0], w[1]);
 		out.push(a);
-		if (a.color.a - b.color.a).abs() < 0.01 || b.offset <= a.offset {
+		if (a.color.a() - b.color.a()).abs() < 0.01 || b.offset <= a.offset {
 			continue;
 		}
 		for i in 1..STEPS {
@@ -840,7 +841,12 @@ fn unpremultiplied(stops: Vec<gfx::Stop>) -> Vec<gfx::Stop> {
 			let (ca, cb) = (a.color, b.color);
 			out.push(gfx::Stop {
 				offset: l(a.offset, b.offset),
-				color:  gfx::Color::new(l(ca.r, cb.r), l(ca.g, cb.g), l(ca.b, cb.b), l(ca.a, cb.a)),
+				color:  Rgba::new(
+					l(ca.r(), cb.r()),
+					l(ca.g(), cb.g()),
+					l(ca.b(), cb.b()),
+					l(ca.a(), cb.a()),
+				),
 			});
 		}
 	}
@@ -953,19 +959,14 @@ fn apply_mask(
 	for &c in &doc.node(mask.node).children {
 		raster_node(doc, c, content, vp, 1.0, &mut lum.as_mut(), clip.as_ref(), &mut sc);
 	}
-	let src = lum.data();
-	for (px, l) in pix
-		.data_mut()
-		.as_chunks_mut::<4>()
-		.0
-		.iter_mut()
-		.zip(src.as_chunks::<4>().0)
-	{
-		// Luminance of premultiplied sRGB (alpha already applied).
-		let y = 0.2125 * f32::from(l[0]) + 0.7154 * f32::from(l[1]) + 0.0721 * f32::from(l[2]);
+	let lum = bytemuck::cast_slice::<u8, PremulRgba8>(lum.data());
+	let pixels = bytemuck::cast_slice_mut::<u8, PremulRgba8>(pix.data_mut());
+	for (px, &PremulRgba8([r, g, b, _])) in pixels.iter_mut().zip(lum) {
+		// SVG `luminanceToAlpha` of premultiplied sRGB (alpha already applied).
+		let y = 0.2125 * f32::from(r) + 0.7154 * f32::from(g) + 0.0721 * f32::from(b);
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=255")]
-		let v = (f32::from(px[3]) * y / 255.0).round().clamp(0.0, 255.0) as u8;
-		px.fill(v);
+		let v = (f32::from(px.0[3]) * y / 255.0).round().clamp(0.0, 255.0) as u8;
+		*px = PremulRgba8([v; 4]);
 	}
 }
 
@@ -1017,7 +1018,7 @@ fn raster_node(
 			gfx::Paint::Linear(g) => g.stops.last()?.color,
 			gfx::Paint::Radial(g) => g.stops.last()?.color,
 		};
-		tiny_skia::Color::from_rgba(c.r, c.g, c.b, c.a)
+		tiny_skia::Color::from_rgba(c.r(), c.g(), c.b(), c.a())
 	};
 	if tag != Tag::Line
 		&& let Some(c) = solid(Property::Fill, Property::FillOpacity)

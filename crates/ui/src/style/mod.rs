@@ -41,6 +41,7 @@ use std::{
 
 use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
+use stencil_color::Rgba;
 
 use self::{
 	cascade::{CascadeInput, cascade},
@@ -50,8 +51,8 @@ use self::{
 use crate::{
 	Atom, AttrValue, Dirty, Document, ElementState, Node, NodeId, NodeKind, Tag, anim,
 	css::{
-		self, Color, ContentItem, DeclValue, FontFamily, GenericFamily, Invalidation, Keyword,
-		Length, LengthContext, Property, PseudoElement, Value,
+		self, ContentItem, DeclValue, FontFamily, GenericFamily, Invalidation, Keyword, Length,
+		LengthContext, Property, PseudoElement, Value,
 	},
 	text,
 };
@@ -295,13 +296,13 @@ impl ComputedStyle {
 
 	/// A color property with `currentcolor` resolved against `color`. Non-colors
 	/// give transparent.
-	pub fn color(&self, p: Property) -> Color {
+	pub fn color(&self, p: Property) -> Rgba {
 		match self.get(p) {
 			Value::Color(c) => *c,
 			Value::Keyword(Keyword::CurrentColor) if p != Property::Color => {
 				self.color(Property::Color)
 			},
-			_ => Color::new(0.0, 0.0, 0.0, 0.0),
+			_ => Rgba::new(0.0, 0.0, 0.0, 0.0),
 		}
 	}
 

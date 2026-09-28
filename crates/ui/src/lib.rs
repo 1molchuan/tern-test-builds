@@ -69,6 +69,7 @@ pub use input::{
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
 pub use paint::{PaintCx, Painter};
+pub use stencil_color as color;
 pub use stencil_css as css;
 pub use stencil_gfx as gfx;
 pub use stencil_macros::ui;

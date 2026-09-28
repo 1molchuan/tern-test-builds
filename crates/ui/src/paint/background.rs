@@ -3,10 +3,13 @@
 //! gradient-rim mask idiom (painted as a ring), `background-clip: text` paint,
 //! and `mask-image` gradients as layer masks.
 
-use super::{convert, emit::Emitter, geometry::BoxGeom};
+use super::{emit::Emitter, geometry::BoxGeom};
 use crate::{
 	ComputedStyle,
-	css::{self, BgRepeat, BgSize, Image, Keyword, Length, Position, Property, RepeatStyle, Value},
+	css::{
+		self, BgRepeat, BgSize, ColorStop, Image, Keyword, Length, Position, Property, RepeatStyle,
+		Value,
+	},
 	gfx,
 };
 
@@ -24,7 +27,7 @@ fn geometry<'a>(
 	w: f32,
 	h: f32,
 	style: &ComputedStyle,
-) -> Option<(Geometry, &'a [css::ColorStop])> {
+) -> Option<(Geometry, &'a [ColorStop])> {
 	match image {
 		Image::Linear(g) => {
 			let (dx, dy) = match g.direction {
@@ -111,7 +114,7 @@ fn geometry<'a>(
 /// Resolves stop positions to offsets along a gradient of length `len`
 /// (CSS Images 3 §3.4.3: missing ends are 0 / 1, positions never decrease,
 /// missing runs spread evenly).
-fn stops(list: &[css::ColorStop], len: f32, style: &ComputedStyle, out: &mut Vec<gfx::Stop>) {
+fn stops(list: &[ColorStop], len: f32, style: &ComputedStyle, out: &mut Vec<gfx::Stop>) {
 	out.clear();
 	let cx = style.length_context(len);
 	let count = list.len();
@@ -159,7 +162,7 @@ fn stops(list: &[css::ColorStop], len: f32, style: &ComputedStyle, out: &mut Vec
 		list
 			.iter()
 			.zip(&offsets)
-			.map(|(s, o)| gfx::Stop { offset: o.unwrap_or(0.0), color: convert::color(s.color) }),
+			.map(|(s, o)| gfx::Stop { offset: o.unwrap_or(0.0), color: s.color }),
 	);
 }
 
@@ -184,7 +187,7 @@ pub fn gradient_paint(image: &Image, w: f32, h: f32, style: &ComputedStyle) -> O
 fn gradient_mask(image: &Image, w: f32, h: f32, style: &ComputedStyle) -> Option<gfx::Mask> {
 	let (geo, list) = geometry(image, w, h, style)?;
 	let mut out = Vec::with_capacity(list.len());
-	let alpha = |out: &[gfx::Stop]| out.iter().map(|s| (s.offset, s.color.a)).collect();
+	let alpha = |out: &[gfx::Stop]| out.iter().map(|s| (s.offset, s.color.a())).collect();
 	Some(match geo {
 		Geometry::Linear { start, end, len, .. } => {
 			stops(list, len, style, &mut out);
@@ -327,9 +330,9 @@ fn tile_origin(
 pub fn paint_background(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 	let list = images(style, Property::BackgroundImage);
 	let bottom = list.len().max(1) - 1;
-	let color = convert::prop_color(style, Property::BackgroundColor);
+	let color = style.color(Property::BackgroundColor);
 	let color_clip = keyword_at(style, Property::BackgroundClip, bottom, Keyword::BorderBox);
-	if color.a > 0.0 && color_clip != Keyword::Text {
+	if color.a() > 0.0 && color_clip != Keyword::Text {
 		let (r, radii) = g.area(color_clip);
 		e.scene.fill(r, radii, &gfx::Paint::Solid(color));
 	}
@@ -461,7 +464,7 @@ fn paint_image_tiles(
 /// Whether a gradient paints fully opaque black-or-any color everywhere
 /// (`linear-gradient(#000 0 0)`).
 fn solid(image: &Image) -> bool {
-	matches!(image, Image::Linear(g) if !g.stops.is_empty() && g.stops.iter().all(|s| s.color.a >= 1.0))
+	matches!(image, Image::Linear(g) if !g.stops.is_empty() && g.stops.iter().all(|s| s.color.a() >= 1.0))
 }
 
 /// The gradient-rim idiom: `mask: linear-gradient(#000 0 0) content-box
@@ -489,9 +492,9 @@ pub fn paint_ring(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 	let paint = images(style, Property::BackgroundImage)
 		.iter()
 		.find_map(|image| gradient_paint(image, g.border.w, g.border.h, style))
-		.unwrap_or_else(|| gfx::Paint::Solid(convert::prop_color(style, Property::BackgroundColor)));
+		.unwrap_or_else(|| gfx::Paint::Solid(style.color(Property::BackgroundColor)));
 	if let gfx::Paint::Solid(c) = &paint
-		&& c.a <= 0.0
+		&& c.a() <= 0.0
 	{
 		return;
 	}
@@ -549,7 +552,7 @@ pub fn text_paint(style: &ComputedStyle, g: &BoxGeom) -> Option<gfx::Paint> {
 	}
 	let bottom = list.len().max(1) - 1;
 	(keyword_at(style, Property::BackgroundClip, bottom, Keyword::BorderBox) == Keyword::Text)
-		.then(|| gfx::Paint::Solid(convert::prop_color(style, Property::BackgroundColor)))
+		.then(|| gfx::Paint::Solid(style.color(Property::BackgroundColor)))
 }
 
 #[cfg(test)]

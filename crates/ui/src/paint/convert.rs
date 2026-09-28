@@ -1,39 +1,31 @@
 //! Conversions from computed CSS values to [`gfx`] primitives: colors, corner
 //! radii, shadows, filters, blend modes and overflow/visibility predicates.
 
+use stencil_color::{Rgb8, Rgba};
+
 use crate::{
 	ComputedStyle,
 	css::{self, Keyword, Property, Value},
 	gfx, style, text,
 };
 
-/// A CSS color as a gfx color (both straight-alpha sRGB).
-pub const fn color(c: css::Color) -> gfx::Color {
-	gfx::Color::new(c.r, c.g, c.b, c.a)
-}
-
-/// A color property of `style` with `currentcolor` resolved.
-pub fn prop_color(style: &ComputedStyle, p: Property) -> gfx::Color {
-	color(style.color(p))
-}
-
 /// The glyph coverage mask for text styled by `style` and filled with
 /// `paint`. The fill's luminance picks the font-smoothing pre-blend like
 /// Skia's `ComputeLuminanceColor`: a solid color's channels, or the plain
 /// average of a gradient's stops (`SkGradientBaseShader::asLuminanceColor`).
 pub fn glyph_mask(style: &ComputedStyle, paint: &gfx::Paint) -> text::GlyphMask {
-	let rgb = match paint {
-		gfx::Paint::Solid(c) => [c.r, c.g, c.b],
+	let color = match paint {
+		gfx::Paint::Solid(c) => *c,
 		gfx::Paint::Linear(gfx::LinearGradient { stops, .. })
 		| gfx::Paint::Radial(gfx::RadialGradient { stops, .. }) => {
 			let n = stops.len().max(1) as f32;
-			stops.iter().fold([0.0; 3], |sum, s| {
-				[sum[0] + s.color.r / n, sum[1] + s.color.g / n, sum[2] + s.color.b / n]
-			})
+			let [r, g, b] = stops.iter().fold([0.0; 3], |sum, s| {
+				[sum[0] + s.color.r() / n, sum[1] + s.color.g() / n, sum[2] + s.color.b() / n]
+			});
+			Rgba::new(r, g, b, 1.0)
 		},
 	};
-	let rgb = rgb.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-	text::GlyphMask::new(style::font_smoothing(style), rgb)
+	text::GlyphMask::new(style::font_smoothing(style), color.to_rgba8().rgb())
 }
 
 /// Border radii of a `w`×`h` border box: percentages resolve against the box
@@ -66,9 +58,7 @@ pub fn shadow(style: &ComputedStyle, s: &css::Shadow) -> gfx::Shadow {
 		offset: [s.x.resolve(&cx), s.y.resolve(&cx)],
 		blur:   s.blur.resolve(&cx).max(0.0),
 		spread: s.spread.resolve(&cx),
-		color:  s
-			.color
-			.map_or_else(|| prop_color(style, Property::Color), color),
+		color:  s.color.unwrap_or_else(|| style.color(Property::Color)),
 		inset:  s.inset,
 	}
 }
@@ -89,7 +79,7 @@ pub fn shadow_extent(style: &ComputedStyle, w: f32, h: f32) -> gfx::Rect {
 			continue;
 		}
 		let s = shadow(style, s);
-		if s.color.a <= 0.0 {
+		if s.color.a() <= 0.0 {
 			continue;
 		}
 		let grow = s.blur * 1.5 + s.spread;
@@ -137,7 +127,7 @@ pub fn filters(
 			},
 			css::FilterFn::DropShadow(s) => {
 				let s = shadow(style, s);
-				(s.color.a > 0.0).then_some(gfx::Filter::DropShadow {
+				(s.color.a() > 0.0).then_some(gfx::Filter::DropShadow {
 					offset: s.offset,
 					sigma:  s.blur,
 					color:  s.color,
@@ -249,7 +239,7 @@ pub fn will_change(style: &ComputedStyle, names: &[&str]) -> bool {
 
 /// The `rgba(var(--accent-rgb), a)` color used for default selection
 /// highlights.
-pub fn accent(style: &ComputedStyle, alpha: f32) -> gfx::Color {
+pub fn accent(style: &ComputedStyle, alpha: f32) -> Rgba {
 	let mut rgb = [61u8, 111, 255];
 	if let Some(text) = style.var("--accent-rgb") {
 		let parts: Vec<u8> = text
@@ -261,7 +251,7 @@ pub fn accent(style: &ComputedStyle, alpha: f32) -> gfx::Color {
 			rgb = [r, g, b];
 		}
 	}
-	gfx::Color::rgba8(rgb[0], rgb[1], rgb[2], alpha)
+	Rgba::from(Rgb8(rgb)).with_alpha(alpha)
 }
 
 /// Rectangle helper from a layout `(x, y, w, h)` tuple.

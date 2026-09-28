@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use stencil_color::{Rgba, Rgba8};
 use stencil_ui::{Document, Tag, gfx};
 
 const CSS: &str = r#"
@@ -84,29 +85,22 @@ fn renders_page_components() {
 	doc.update(0.0);
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let scene = doc.scene(&gpu, &mut renderer).clone();
-	let image = renderer.render_to_image(
-		&gpu,
-		&scene,
-		&mut doc.glyph_source(),
-		1200,
-		800,
-		2.0,
-		gfx::Color::WHITE,
-	);
+	let image =
+		renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 1200, 800, 2.0, Rgba::WHITE);
 	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-render.png");
 	image.save_png(&out).unwrap();
 
 	let r = doc.rect(accent);
 	assert!(r.w > 40.0 && r.h > 30.0, "accent button laid out: {r:?}");
 	// Sample inside the accent button, off the text: bluish.
-	let [red, _, blue, _] =
+	let Rgba8([red, _, blue, _]) =
 		image.pixel(((r.x + 4.0) * 2.0) as u32, ((r.y + r.h - 5.0) * 2.0) as u32);
 	assert!(blue > 200 && red < 150, "accent interior is blue: {red} {blue}");
 	// Page background shows at the top-left.
-	assert_eq!(image.pixel(4, 4), [0xef, 0xef, 0xec, 255]);
+	assert_eq!(image.pixel(4, 4), Rgba8([0xef, 0xef, 0xec, 255]));
 	// The body background propagates to the whole canvas, below the body box.
-	assert_eq!(image.pixel(1190, 790), [0xef, 0xef, 0xec, 255]);
-	assert_eq!(stencil_ui::paint::canvas_color(&doc), gfx::Color::hex(0xefefec));
+	assert_eq!(image.pixel(1190, 790), Rgba8([0xef, 0xef, 0xec, 255]));
+	assert_eq!(stencil_ui::paint::canvas_color(&doc), Rgba::from_u32(0xefefec));
 	// Hit testing finds the button.
 	let hit = stencil_ui::paint::hit_test(&doc, r.x + r.w * 0.5, r.y + r.h * 0.5);
 	assert_eq!(hit, Some(accent));
@@ -244,19 +238,12 @@ fn renders_textarea_lines_clipped_to_the_box() {
 	doc.update(0.0);
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let scene = doc.scene(&gpu, &mut renderer).clone();
-	let image = renderer.render_to_image(
-		&gpu,
-		&scene,
-		&mut doc.glyph_source(),
-		240,
-		100,
-		1.0,
-		gfx::Color::WHITE,
-	);
+	let image =
+		renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 240, 100, 1.0, Rgba::WHITE);
 	// Rows of the 30px line band starting at `top` holding ink.
 	let inked = |top: u32| {
 		(top..top + 30)
-			.filter(|&y| (0..200).any(|x| image.pixel(x, y)[0] < 128))
+			.filter(|&y| (0..200).any(|x| image.pixel(x, y).0[0] < 128))
 			.count()
 	};
 	assert!(inked(0) > 5, "first line painted");
@@ -291,24 +278,17 @@ fn renders_outlines_with_offsets() {
 	doc.update(0.0);
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let scene = doc.scene(&gpu, &mut renderer).clone();
-	let image = renderer.render_to_image(
-		&gpu,
-		&scene,
-		&mut doc.glyph_source(),
-		240,
-		60,
-		1.0,
-		gfx::Color::WHITE,
-	);
+	let image =
+		renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 240, 60, 1.0, Rgba::WHITE);
 	let px = |x: u32, y: u32| image.pixel(x, y);
 	// Negative offset: the 2px ring lies inside the border box.
-	assert_eq!(px(20, 30), [255, 0, 0, 255]);
-	assert_eq!(px(21, 30), [255, 0, 0, 255]);
-	assert_eq!(px(22, 30), [255, 255, 255, 255]);
+	assert_eq!(px(20, 30), Rgba8([255, 0, 0, 255]));
+	assert_eq!(px(21, 30), Rgba8([255, 0, 0, 255]));
+	assert_eq!(px(22, 30), Rgba8([255, 255, 255, 255]));
 	// Positive offset: a 3px ring 2px outside the border box (x 95..98).
-	assert_eq!(px(96, 30), [0, 0, 255, 255]);
-	assert_eq!(px(98, 30), [255, 255, 255, 255]);
-	assert_eq!(px(94, 30), [255, 255, 255, 255]);
+	assert_eq!(px(96, 30), Rgba8([0, 0, 255, 255]));
+	assert_eq!(px(98, 30), Rgba8([255, 255, 255, 255]));
+	assert_eq!(px(94, 30), Rgba8([255, 255, 255, 255]));
 	// `outline-style: none` paints nothing.
-	assert_eq!(px(178, 30), [255, 255, 255, 255]);
+	assert_eq!(px(178, 30), Rgba8([255, 255, 255, 255]));
 }

@@ -3,6 +3,7 @@
 //! eviction.
 
 use rustc_hash::FxHashMap;
+use stencil_color::PremulRgba8;
 
 use crate::gfx;
 
@@ -58,12 +59,12 @@ impl MaskCache {
 	}
 
 	/// Uploads a premultiplied RGBA raster drawn elsewhere as the entry for
-	/// `(key, size)`; `rgba_premul` holds `size[0] * size[1] * 4` bytes.
+	/// `(key, size)`; `pixels` holds `size[0] * size[1]` of them.
 	pub fn insert_color(
 		&mut self,
 		key: u64,
 		size: [u32; 2],
-		rgba_premul: Vec<u8>,
+		pixels: Vec<PremulRgba8>,
 		frame: u64,
 		gpu: &gfx::Gpu,
 		renderer: &mut gfx::Renderer,
@@ -72,7 +73,7 @@ impl MaskCache {
 			width:  size[0],
 			height: size[1],
 			format: gfx::ImageFormat::Rgba8Premul,
-			bytes:  rgba_premul,
+			bytes:  bytemuck::cast_vec(pixels),
 		};
 		let id = renderer.upload_image(gpu, &data);
 		if let Some((old, _)) = self.entries.insert((key, size, true), (id, frame)) {

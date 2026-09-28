@@ -7,10 +7,12 @@
 
 use std::rc::Rc;
 
+use stencil_color::Rgba;
+
 use super::{ComputedStyle, font_smoothing, paragraph_style, restyle, text_style};
 use crate::{
 	Document, ElementState, NodeId, NodeKind, Tag,
-	css::{Color, Keyword, Length, Property, PseudoElement, Value},
+	css::{Keyword, Length, Property, PseudoElement, Value},
 	text,
 };
 
@@ -39,9 +41,9 @@ fn style(doc: &mut Document, node: NodeId) -> Rc<ComputedStyle> {
 }
 
 /// A color as 8-bit channels and alpha in hundredths.
-fn rgba(c: Color) -> [i32; 4] {
-	let channel = |v: f32| (v * 255.0).round() as i32;
-	[channel(c.r), channel(c.g), channel(c.b), (c.a * 100.0).round() as i32]
+fn rgba(c: Rgba) -> [i32; 4] {
+	let [r, g, b] = c.to_rgba8().rgb().0.map(i32::from);
+	[r, g, b, (c.a() * 100.0).round() as i32]
 }
 
 /// A length property in px (panics on non-lengths).

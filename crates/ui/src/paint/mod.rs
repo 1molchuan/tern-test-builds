@@ -32,6 +32,7 @@ mod turbulence;
 use std::{cell::Cell, rc::Rc};
 
 use rustc_hash::FxHashMap;
+use stencil_color::{PremulRgba8, Rgba};
 
 pub(crate) use self::geometry::{map_rect, to_parent};
 pub use self::{
@@ -118,17 +119,17 @@ impl PaintCx<'_> {
 	}
 
 	/// Uploads a premultiplied RGBA raster drawn elsewhere (e.g. on a worker
-	/// thread) as the cached raster for `(key, size_px)`; `rgba_premul` holds
-	/// `size_px[0] * size_px[1] * 4` bytes.
+	/// thread) as the cached raster for `(key, size_px)`; `pixels` holds
+	/// `size_px[0] * size_px[1]` of them.
 	pub fn insert_raster_image(
 		&mut self,
 		key: u64,
 		size_px: [u32; 2],
-		rgba_premul: Vec<u8>,
+		pixels: Vec<PremulRgba8>,
 	) -> gfx::ImageId {
 		self
 			.masks
-			.insert_color(key, size_px, rgba_premul, self.frame, self.gpu, self.renderer)
+			.insert_color(key, size_px, pixels, self.frame, self.gpu, self.renderer)
 	}
 
 	/// Asks for another frame and a repaint of this node (time-based painters).
@@ -230,7 +231,7 @@ pub(crate) fn lens_filter(doc: &Document, id: &str) -> Option<gfx::Filter> {
 
 /// Whether `style` paints any background (color or image layer).
 fn has_background(style: &ComputedStyle) -> bool {
-	style.color(Property::BackgroundColor).a > 0.0
+	style.color(Property::BackgroundColor).a() > 0.0
 		|| matches!(style.get(Property::BackgroundImage), crate::css::Value::Images(l) if l.iter().any(|i| *i != crate::css::Image::None))
 }
 
@@ -246,8 +247,11 @@ pub(crate) fn canvas_source(doc: &Document) -> NodeId {
 }
 
 /// The canvas background color hosts should clear with.
-pub fn canvas_color(doc: &Document) -> gfx::Color {
-	convert::prop_color(&doc.node(canvas_source(doc)).style.computed, Property::BackgroundColor)
+pub fn canvas_color(doc: &Document) -> Rgba {
+	doc.node(canvas_source(doc))
+		.style
+		.computed
+		.color(Property::BackgroundColor)
 }
 /// Whether anything but composite-only properties differ, custom
 /// properties included (painters read them).

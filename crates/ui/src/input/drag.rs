@@ -21,6 +21,9 @@
 
 use std::{path::PathBuf, sync::Arc};
 
+use stencil_color::Rgba8;
+
+
 use super::{Event, EventKind, InputState, Modifiers, UiOf, dispatch::dispatch};
 use crate::{Document, NodeId};
 
@@ -139,9 +142,9 @@ pub struct DragImage {
 	pub height: u32,
 	/// Device px per CSS px (the image is `width / scale` CSS px wide).
 	pub scale:  f32,
-	/// Straight-alpha sRGB RGBA8 rows from the top-left (`width * height *
-	/// 4` bytes; shared, so clones are cheap).
-	pub rgba:   Arc<[u8]>,
+	/// Straight-alpha sRGB pixels, rows from the top-left (`width * height`
+	/// of them; shared, so clones are cheap).
+	pub pixels: Arc<[Rgba8]>,
 	/// Where the pointer holds the image, CSS px from its top-left.
 	pub grab:   [f32; 2],
 }

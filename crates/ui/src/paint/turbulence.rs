@@ -9,6 +9,7 @@
 //! every primitive result as 8-bit premultiplied color in the primitive's
 //! `color-interpolation-filters` space and converts the result to sRGB.
 
+use stencil_color::{LinearSrgb, PremulRgba, PremulRgba8, Rgba, Rgba8, Srgb};
 use usvg::filter::{ColorInterpolation, ColorMatrixKind, Input, Kind, TurbulenceKind};
 
 use crate::gfx;
@@ -53,7 +54,7 @@ pub fn rasterize(tree: &usvg::Tree, scale: f32) -> Option<gfx::ImageData> {
 	let stitch = noise.stitch.then(|| stitch_setup(&noise));
 	let freq = stitch.map_or(noise.freq, |s| s.freq);
 	let dpr = f64::from(scale);
-	let mut bytes = Vec::with_capacity((pw * ph * 4) as usize);
+	let mut pixels = Vec::with_capacity((pw * ph) as usize);
 	for py in 0..ph {
 		let uy = (f64::from(py) + 0.5) / dpr + 0.5;
 		for px in 0..pw {
@@ -63,11 +64,11 @@ pub fn rasterize(tree: &usvg::Tree, scale: f32) -> Option<gfx::ImageData> {
 				&& ux < noise.region[0] + noise.region[2]
 				&& uy < noise.region[1] + noise.region[3];
 			if !inside {
-				bytes.extend_from_slice(&[0; 4]);
+				pixels.push(PremulRgba8::default());
 				continue;
 			}
-			let mut c = [0u8; 4];
-			for (ch, out) in c.iter_mut().enumerate() {
+			let mut c = Rgba8::TRANSPARENT;
+			for (ch, out) in c.0.iter_mut().enumerate() {
 				let n = lattice.turbulence(ch, ux, uy, freq, noise.octaves, noise.fractal, stitch);
 				let v = if noise.fractal {
 					f64::midpoint(n * 255.0, 255.0)
@@ -76,9 +77,10 @@ pub fn rasterize(tree: &usvg::Tree, scale: f32) -> Option<gfx::ImageData> {
 				};
 				*out = (v.clamp(0.0, 255.0) + 0.5) as u8;
 			}
-			bytes.extend_from_slice(&shade(&noise, premultiply(c)));
+			pixels.push(shade(&noise, c.premultiply()));
 		}
 	}
+	let bytes = bytemuck::cast_vec(pixels);
 	Some(gfx::ImageData { width: pw, height: ph, format: gfx::ImageFormat::Rgba8Premul, bytes })
 }
 
@@ -162,74 +164,46 @@ fn color_matrix(kind: &ColorMatrixKind) -> Option<[f32; 20]> {
 	}
 }
 
-/// 8-bit straight RGBA to 8-bit premultiplied.
-fn premultiply([r, g, b, a]: [u8; 4]) -> [u8; 4] {
-	let m = |c: u8| ((u32::from(c) * u32::from(a) + 127) / 255) as u8;
-	[m(r), m(g), m(b), a]
+/// A stored primitive result as straight float color. Its channels are in
+/// the primitive's `color-interpolation-filters` space (linearRGB channels
+/// ride in [`Rgba`] like sRGB ones; [`convert`] switches spaces).
+fn load(px: PremulRgba8) -> Rgba {
+	PremulRgba::from(px).unpremultiply()
 }
 
-/// 8-bit premultiplied to straight float RGBA in `0..=1`.
-fn unpremultiply(p: [u8; 4]) -> [f32; 4] {
-	let a = f32::from(p[3]) / 255.0;
-	if a <= 0.0 {
-		return [0.0; 4];
+/// Straight float color to 8-bit premultiplied storage.
+fn store(c: Rgba) -> PremulRgba8 {
+	c.clamp().premultiply().to_premul_rgba8()
+}
+
+/// Converts straight color channels between sRGB and linearRGB (clamped to
+/// `0..=1` first).
+fn convert(c: Rgba, from_linear: bool, to_linear_space: bool) -> Rgba {
+	let clamped = c.clamp();
+	match (from_linear, to_linear_space) {
+		(true, false) => Rgba::from_srgb(Srgb::from(LinearSrgb(clamped.srgb().0)), c.a()),
+		(false, true) => Rgba::from_srgb(Srgb(LinearSrgb::from(clamped.srgb()).0), c.a()),
+		_ => c,
 	}
-	[f32::from(p[0]) / 255.0 / a, f32::from(p[1]) / 255.0 / a, f32::from(p[2]) / 255.0 / a, a]
-}
-
-/// sRGB transfer function (encode).
-fn to_srgb(c: f32) -> f32 {
-	if c <= 0.003_130_8 {
-		c * 12.92
-	} else {
-		1.055 * c.powf(1.0 / 2.4) - 0.055
-	}
-}
-
-/// sRGB transfer function (decode).
-fn to_linear(c: f32) -> f32 {
-	if c <= 0.040_45 {
-		c / 12.92
-	} else {
-		((c + 0.055) / 1.055).powf(2.4)
-	}
-}
-
-/// Straight float RGBA to 8-bit premultiplied.
-fn store([r, g, b, a]: [f32; 4]) -> [u8; 4] {
-	let a = a.clamp(0.0, 1.0);
-	let q = |c: f32| (c.clamp(0.0, 1.0) * a * 255.0 + 0.5) as u8;
-	[q(r), q(g), q(b), (a * 255.0 + 0.5) as u8]
-}
-
-/// Converts straight RGB between color spaces.
-fn convert(mut c: [f32; 4], from_linear: bool, to_linear_space: bool) -> [f32; 4] {
-	if from_linear != to_linear_space {
-		let f = if from_linear { to_srgb } else { to_linear };
-		for v in &mut c[..3] {
-			*v = f(v.clamp(0.0, 1.0));
-		}
-	}
-	c
 }
 
 /// Runs the color matrix (if any) on the turbulence result and converts the
 /// final result to sRGB, with 8-bit premultiplied storage between steps.
-fn shade(noise: &Noise, turb: [u8; 4]) -> [u8; 4] {
+fn shade(noise: &Noise, turb: PremulRgba8) -> PremulRgba8 {
 	let mut space = noise.linear;
 	let mut px = turb;
 	if let Some((m, linear)) = noise.matrix {
-		let c = convert(unpremultiply(px), space, linear);
+		let c = convert(load(px), space, linear).0;
 		let mut out = [0.0f32; 4];
 		for (row, o) in out.iter_mut().enumerate() {
 			let k = &m[row * 5..row * 5 + 5];
 			*o = k[0] * c[0] + k[1] * c[1] + k[2] * c[2] + k[3] * c[3] + k[4];
 		}
-		px = store(out);
+		px = store(Rgba(out));
 		space = linear;
 	}
 	if space {
-		px = store(convert(unpremultiply(px), true, false));
+		px = store(convert(load(px), true, false));
 	}
 	px
 }
@@ -458,8 +432,10 @@ mod tests {
 			for y in 0..ours.height.min(reference.height()) {
 				for x in 0..ours.width.min(reference.width()) {
 					let r = reference.pixel(x, y).unwrap();
-					let o = &ours.bytes[((y * ours.width + x) * 4) as usize..][..3];
-					for (a, b) in [r.red(), r.green(), r.blue()].iter().zip(o) {
+					let o = bytemuck::cast_slice::<u8, PremulRgba8>(&ours.bytes)
+						[(y * ours.width + x) as usize]
+						.0;
+					for (a, b) in [r.red(), r.green(), r.blue()].iter().zip(&o) {
 						err += u64::from(a.abs_diff(*b));
 						n += 1;
 					}

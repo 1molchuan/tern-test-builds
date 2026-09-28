@@ -3,6 +3,8 @@
 //! `color` / `background-clip: text`, text decorations, and text-field
 //! spelling marks, carets and IME underlines.
 
+use stencil_color::Rgba;
+
 use super::{
 	background, convert,
 	emit::{self, Emitter},
@@ -21,7 +23,7 @@ const SPELLING_DOT: f32 = 2.0;
 /// Distance between the starts of consecutive spelling dots (CSS px).
 const SPELLING_PITCH: f32 = 3.0;
 /// Spelling mark color unless `--spelling-error-color` sets one.
-const SPELLING_COLOR: gfx::Color = gfx::Color::new(1.0, 0.231, 0.188, 1.0);
+const SPELLING_COLOR: Rgba = Rgba::new(1.0, 0.231, 0.188, 1.0);
 
 /// Per-span paint data of the paragraph being painted.
 #[derive(Clone, Debug, Default)]
@@ -37,9 +39,9 @@ pub struct SpanInfo {
 	/// `visibility: hidden`.
 	hidden:    bool,
 	/// Underline color, if underlined.
-	underline: Option<gfx::Color>,
+	underline: Option<Rgba>,
 	/// Line-through color, if struck.
-	strike:    Option<gfx::Color>,
+	strike:    Option<Rgba>,
 	/// Padding-top + border-top of the innermost padded inline box around
 	/// the span: Chrome snaps that box's top, not the baseline, to whole px.
 	pad:       f32,
@@ -178,14 +180,14 @@ fn resolve(
 		span
 	};
 	let own = &*doc.node(style_of).style.computed;
-	let mut color = convert::prop_color(own, Property::Color);
+	let mut color = own.color(Property::Color);
 	if span == root && showing_placeholder(e, root) {
 		color = doc
 			.node(root)
 			.style
 			.placeholder
 			.as_ref()
-			.map_or_else(|| color.with_alpha(0.5), |p| convert::prop_color(p, Property::Color));
+			.map_or_else(|| color.fade(0.5), |p| p.color(Property::Color));
 	}
 	let mut alpha = 1.0;
 	let mut underline = None;
@@ -206,7 +208,7 @@ fn resolve(
 		}
 		if let Value::Keywords(lines) = es.get(Property::TextDecorationLine) {
 			for k in lines {
-				let c = convert::prop_color(es, Property::TextDecorationColor);
+				let c = es.color(Property::TextDecorationColor);
 				match k {
 					Keyword::Underline => underline = underline.or(Some(c)),
 					Keyword::LineThrough => strike = strike.or(Some(c)),
@@ -234,16 +236,16 @@ fn resolve(
 	}
 	// Blink draws `background-clip: text` as a black text clip.
 	let luminance = if clip_paint.is_some() {
-		gfx::Color::new(0.0, 0.0, 0.0, 1.0)
+		Rgba::new(0.0, 0.0, 0.0, 1.0)
 	} else {
 		color
 	};
 	let mask = convert::glyph_mask(own, &gfx::Paint::Solid(luminance));
 	let paint = clip_paint.or_else(|| {
-		let c = color.with_alpha(alpha);
-		(c.a > 0.0).then_some(gfx::Paint::Solid(c))
+		let c = color.fade(alpha);
+		(c.a() > 0.0).then_some(gfx::Paint::Solid(c))
 	});
-	let dim = |c: gfx::Color| c.with_alpha(alpha);
+	let dim = |c: Rgba| c.fade(alpha);
 	e.spans[si] = SpanInfo {
 		ready: true,
 		style_of,
@@ -292,7 +294,7 @@ fn inline_geom(
 
 /// Whether an inline element paints any box decoration.
 fn decorated(style: &ComputedStyle) -> bool {
-	style.color(Property::BackgroundColor).a > 0.0
+	style.color(Property::BackgroundColor).a() > 0.0
 		|| matches!(style.get(Property::BackgroundImage), Value::Images(l) if l.iter().any(|i| *i != crate::css::Image::None))
 		|| !convert::shadows(style).is_empty()
 		|| [
@@ -348,13 +350,13 @@ fn decorate_inline(
 }
 
 /// The `::selection` background for text styled by element `el`.
-fn selection_color(e: &Emitter<'_>, el: NodeId) -> gfx::Color {
+fn selection_color(e: &Emitter<'_>, el: NodeId) -> Rgba {
 	let n = e.doc.node(el);
 	n.style
 		.selection
 		.as_ref()
-		.map(|s| convert::prop_color(s, Property::BackgroundColor))
-		.filter(|c| c.a > 0.0)
+		.map(|s| s.color(Property::BackgroundColor))
+		.filter(|c| c.a() > 0.0)
 		.unwrap_or_else(|| convert::accent(&n.style.computed, 0.22))
 }
 
@@ -427,7 +429,7 @@ fn spelling_marks(
 		.var("--spelling-error-color")
 		.and_then(|text| css::parse_value(Property::Color, text.trim()).ok())
 		.and_then(|value| match value {
-			Value::Color(c) => Some(convert::color(c)),
+			Value::Color(c) => Some(c),
 			_ => None,
 		})
 		.unwrap_or(SPELLING_COLOR);
@@ -451,7 +453,9 @@ fn spelling_marks(
 			let top = (line.baseline + metrics.underline_offset)
 				.min(line.y + line.height - SPELLING_DOT)
 				.max(line.baseline);
-			let count = ((w + SPELLING_PITCH - SPELLING_DOT) / SPELLING_PITCH).floor().max(1.0);
+			let count = ((w + SPELLING_PITCH - SPELLING_DOT) / SPELLING_PITCH)
+				.floor()
+				.max(1.0);
 			let span = (count - 1.0).mul_add(SPELLING_PITCH, SPELLING_DOT);
 			let start = dx + x + (w - span) * 0.5;
 			for i in 0..count as u32 {
@@ -461,7 +465,8 @@ fn spelling_marks(
 					SPELLING_DOT,
 					SPELLING_DOT,
 				);
-				e.scene.fill(dot, gfx::Radii::all(SPELLING_DOT * 0.5), &paint);
+				e.scene
+					.fill(dot, gfx::Radii::all(SPELLING_DOT * 0.5), &paint);
 			}
 		}
 	}
@@ -483,7 +488,7 @@ fn field_overlays(
 	let style = &*n.style.computed;
 	let para = &inline.paragraph;
 	let (dx, dy) = (bx + inline.origin[0], by + inline.origin[1]);
-	let text_color = convert::prop_color(style, Property::Color);
+	let text_color = style.color(Property::Color);
 	let mut caret = n.input.caret;
 	if let Some(p) = &n.input.preedit {
 		let end = n.input.caret + p.text.len();
@@ -504,7 +509,7 @@ fn field_overlays(
 		return;
 	}
 	let color = match style.get(Property::CaretColor) {
-		Value::Color(c) => convert::color(*c),
+		Value::Color(c) => *c,
 		_ => text_color,
 	};
 	let (x, y, h) = para.caret(0, caret);
