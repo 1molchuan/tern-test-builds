@@ -18,15 +18,18 @@ authors = ["Stencil Labs, Inc."]
 [workspace.dependencies]
 # Workspace crates.
 stencil-app = { path = "crates/app" }
+stencil-color = { path = "crates/color" }
 stencil-css = { path = "crates/css" }
 stencil-diagram = { path = "crates/diagram" }
 stencil-diff = { path = "crates/diff" }
 stencil-engine = { path = "crates/engine" }
 stencil-gfx = { path = "crates/gfx" }
 stencil-icons = { path = "crates/icons" }
+stencil-image = { path = "crates/image" }
 stencil-kit = { path = "crates/kit" }
 stencil-macros = { path = "crates/macros" }
 stencil-markdown = { path = "crates/markdown" }
+stencil-math = { path = "crates/math" }
 stencil-platform = { path = "crates/platform" }
 stencil-term = { path = "crates/term" }
 stencil-termview = { path = "crates/termview" }
@@ -46,11 +49,11 @@ aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "al
 base64 = "0.23.1"
 # stencil-platform (macOS): completion handlers of sheets, notifications.
 block2 = "0.6.2"
-bytemuck = { version = "1.25.2", features = ["derive"] }
+bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
 console_error_panic_hook = "0.1.7"
 cssparser = "0.38.0"
 dispatch2 = "0.3.1"
-# Kraken's git core: first-frame GIF previews (already in the tree through resvg).
+# stencil-image: first-frame GIF decoding (already in the tree through resvg).
 gif = "0.14.2"
 # stencil-vcs: in-process git reads, diffs and patch application. No
 # transport/credential features: Kraken runs every network op through the git
@@ -69,7 +72,7 @@ gix = { version = "0.85", default-features = false, features = [
 ] }
 glam = "0.33.11"
 harfrust = "0.13.3"
-# Kraken's git core: WebP previews (already in the tree through resvg).
+# stencil-image: WebP decoding (already in the tree through resvg).
 image-webp = "0.2.4"
 # `js`: `Timestamp::now` and the system time zone through the JS runtime on
 # wasm32-unknown-unknown (inert on other targets).
@@ -260,7 +263,7 @@ windows-sys = { version = "0.61.2", features = [
 # Kraken's terminal: XXH3 hashes (strong block hash and file checksum) for the
 # rsync delta mode of the kitty file transfer protocol.
 xxhash-rust = { version = "0.8.18", features = ["xxh3"] }
-# JPEG avatars (GitHub serves uploaded photos as JPEG).
+# stencil-image: JPEG decoding (already in the tree through resvg).
 zune-jpeg = "0.5.15"
 
 [workspace.lints.rust]
@@ -394,8 +397,7 @@ split-debuginfo = "unpacked"
 
 # Dependencies are optimized even in dev: the edit loop renders and inspects
 # frames, and wgpu/naga and the rest of the render path crawl at opt-level 0.
-# They compile once per target dir; members stay at opt-level 0 on cranelift
-# (.cargo/config.toml).
+# They compile once per target dir; members stay at opt-level 0.
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
