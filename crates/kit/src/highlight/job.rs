@@ -1,11 +1,11 @@
-//! Background syntax highlighting for the diff surface.
+//! Background syntax highlighting for progressively rendered views.
 //!
-//! A [`Highlight`] owns one `kraken-highlight` thread fed with up to two
+//! A [`Job`] owns one `stencil-highlight` thread fed with up to two
 //! streams of lines (a diff's old and new side, or one file). The thread
 //! highlights each stream in batches of [`BATCH`] lines, alternating
 //! between them, and publishes every batch as one shared slice of per-line
 //! spans, then wakes the window; the view pulls what arrived with
-//! [`Highlight::sync`] and re-renders only the rows that gained spans.
+//! [`Job::sync`] and re-renders only the rows that gained spans.
 //! Lines can keep arriving while it runs (a streaming diff), and dropping
 //! the handle cancels it after the batch in progress.
 
@@ -17,10 +17,10 @@ use std::{
 
 use parking_lot::{Condvar, Mutex};
 
-use crate::highlight::{self, HighlightStream, Spans};
+use super::{HighlightStream, Spans, language};
 
 /// Lines highlighted per batch.
-pub const BATCH: usize = 400;
+const BATCH: usize = 400;
 
 /// Streams per job: old and new side (a file uses the first).
 const STREAMS: usize = 2;
@@ -111,14 +111,14 @@ struct Shared {
 }
 
 /// A running highlight job; dropping it cancels the job.
-pub struct Highlight {
+pub struct Job {
 	/// Shared with the thread.
 	shared: Arc<Shared>,
 	/// Batches pulled by [`Self::sync`], per stream.
 	seen:   [Vec<Batch>; STREAMS],
 }
 
-impl Highlight {
+impl Job {
 	/// Starts highlighting `path`'s language (resolved on the thread); a
 	/// path without a grammar highlights nothing. `wake` runs after each
 	/// published batch.
@@ -133,7 +133,7 @@ impl Highlight {
 		});
 		let weak = Arc::downgrade(&shared);
 		let spawned = std::thread::Builder::new()
-			.name(String::from("kraken-highlight"))
+			.name(String::from("stencil-highlight"))
 			.spawn(move || run(&weak, &path, &wake));
 		// Without the thread the rows just stay plain.
 		drop(spawned);
@@ -185,7 +185,7 @@ impl Highlight {
 	}
 }
 
-impl Drop for Highlight {
+impl Drop for Job {
 	fn drop(&mut self) {
 		self.shared.state.lock().cancelled = true;
 		self.shared.ready.notify_one();
@@ -195,7 +195,7 @@ impl Drop for Highlight {
 /// The thread: highlights queued batches until the job is cancelled (or
 /// its handle is gone).
 fn run(weak: &Weak<Shared>, path: &str, wake: &dyn Fn()) {
-	let Some(lang) = highlight::language(path) else {
+	let Some(lang) = language(path) else {
 		return;
 	};
 	let mut parsers: [HighlightStream; STREAMS] =
@@ -264,9 +264,10 @@ mod tests {
 	};
 
 	use super::*;
+	use crate::highlight::{Token, lookup};
 
 	/// Syncs `h` until `done` holds (10 s cap).
-	fn until(h: &mut Highlight, done: impl Fn(&Highlight) -> bool) {
+	fn until(h: &mut Job, done: impl Fn(&Job) -> bool) {
 		let deadline = Instant::now() + Duration::from_secs(10);
 		while !done(h) {
 			assert!(Instant::now() < deadline, "timed out");
@@ -294,8 +295,8 @@ mod tests {
 		for l in &lines {
 			let _ = writeln!(whole, "{l}");
 		}
-		let want = HighlightStream::new(highlight::lookup("ts")).push(&whole);
-		let mut h = Highlight::start(String::from("a.ts"), || {});
+		let want = HighlightStream::new(lookup("ts")).push(&whole);
+		let mut h = Job::start(String::from("a.ts"), || {});
 		// Arriving in uneven chunks, as a streamed file does.
 		for part in [&lines[..5], &lines[5..=BATCH], &lines[BATCH + 1..]] {
 			h.push(1, Arc::from(part.to_vec()));
@@ -311,20 +312,20 @@ mod tests {
 
 	#[test]
 	fn resets_start_the_parser_over() {
-		let mut h = Highlight::start(String::from("a.rs"), || {});
+		let mut h = Job::start(String::from("a.rs"), || {});
 		h.push(0, Arc::from(vec![String::from("/* open")]));
 		h.reset(0);
 		h.push(0, Arc::from(vec![String::from("let x = 1;")]));
 		until(&mut h, |h| h.spans(0, 1).is_some());
 		let first = h.spans(0, 1).and_then(|s| s.first()).map(|s| s.0);
-		assert_eq!(first, Some(highlight::Token::Keyword));
+		assert_eq!(first, Some(Token::Keyword));
 	}
 
 	#[test]
 	fn dropping_cancels_the_job() {
 		let batches = Arc::new(AtomicUsize::new(0));
 		let counter = Arc::clone(&batches);
-		let mut h = Highlight::start(String::from("a.ts"), move || {
+		let mut h = Job::start(String::from("a.ts"), move || {
 			counter.fetch_add(1, Ordering::SeqCst);
 		});
 		let total = 500;

@@ -308,10 +308,12 @@ pub fn centre(r: Rect) -> (f64, f64) {
 	(f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0))
 }
 
-/// The progress math of a sidebar ⇄ rail morph, written against `r`, how
-/// far along the way to the rail things are, so expanding replays
-/// collapsing backwards: the sidebar's list, filter and labels leave over
-/// r 0 → .3, the rail's pips arrive over r .3 → .8.
+/// The progress math of a sidebar ⇄ rail morph.
+///
+/// It is written against `r`, how far along the way to the rail things
+/// are, so expanding replays collapsing backwards: the sidebar's list,
+/// filter and labels leave over r 0 → .3, the rail's pips arrive over
+/// r .3 → .8.
 ///
 /// Every function takes `x`, the spring's position from the old shape (0)
 /// to the new one (1, overshooting a hair).
@@ -364,8 +366,10 @@ impl RailPath {
 	}
 }
 
-/// A sidebar ⇄ rail morph under construction: one spring curve every part
-/// runs on, as linear keyframes sampled from it. The shared choreography
+/// A sidebar ⇄ rail morph under construction.
+///
+/// One spring curve every part runs on, as linear keyframes sampled from
+/// it. The shared choreography
 /// (host width and followers' `left` in lockstep, the body fading and
 /// sliding at a fixed width, pips popping in, the foot's icon handing over
 /// to its rail button) has helpers; parts specific to one sidebar go through

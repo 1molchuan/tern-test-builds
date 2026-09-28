@@ -179,7 +179,7 @@ pub fn to_parent(doc: &Document, node: NodeId) -> (Option<NodeId>, Mat4) {
 	let fixed = n.style.computed.is(Property::Position, css::Keyword::Fixed);
 	let scroll = parent
 		.filter(|_| !fixed)
-		.map_or([0.0; 2], |p| doc.node(p).scroll);
+		.map_or([0.0; 2], |p| doc.node(p).painted_scroll());
 	let sticky = sticky_offset(doc, node);
 	let mut m = translate(l.x + sticky[0] - scroll[0], l.y + sticky[1] - scroll[1]);
 	if let Some(t) = transform(&n.style.computed, l.width, l.height) {

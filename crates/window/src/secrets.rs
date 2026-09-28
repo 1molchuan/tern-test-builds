@@ -55,9 +55,17 @@ enum Store {
 }
 
 /// The app's secure storage: secrets per account, and encryption with a key
-/// only this user can use. Cheap to clone and usable from any thread; every
-/// call may block (the system can prompt to unlock the keychain), so call it
-/// from a worker in a window.
+/// only this user can use.
+///
+/// Cheap to clone and usable from any thread; every call may block (the
+/// system can prompt to unlock the keychain), so call it from a worker in a
+/// window.
+///
+/// [`secrets`] hands out the running driver's store: in a window, the
+/// system's (the app id as the service); in a headless session, a fresh
+/// in-memory store per boot that never touches the system, whose account
+/// names the `system` control command lists. Take it on the UI thread (in
+/// `boot` or a handler) and clone it into workers.
 #[derive(Clone, Debug)]
 pub struct Secrets(Store);
 
@@ -163,7 +171,9 @@ impl Secrets {
 	}
 }
 
-/// The running driver's secure storage (see the [module](self) docs).
+/// The running driver's secure storage (see [`Secrets`]): the headless
+/// session's on its thread, else the process's (the system's in a window
+/// and on the web, an in-memory one otherwise).
 pub fn secrets() -> Secrets {
 	SESSION
 		.with_borrow(Clone::clone)
@@ -179,14 +189,14 @@ pub fn secrets() -> Secrets {
 /// Window mode: the process's store becomes the system's. Called by the
 /// command line before the app boots.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn use_platform() {
+pub fn use_platform() {
 	PLATFORM.store(true, Ordering::Relaxed);
 }
 
 /// A headless boot: a fresh in-memory store for this thread's session,
 /// returned for inspection.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn headless() -> Secrets {
+pub fn headless() -> Secrets {
 	let store = Secrets::memory();
 	SESSION.set(Some(store.clone()));
 	store

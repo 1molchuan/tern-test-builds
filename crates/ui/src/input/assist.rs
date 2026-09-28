@@ -6,7 +6,7 @@
 use accesskit::{Action, ActionData, ActionRequest, ScrollHint, ScrollUnit};
 
 use super::{
-	ChainKind, Event, EventKind, Key, PointerButton, UiOf,
+	ChainKind, Event, EventKind, Key, Pointer, PointerButton, UiOf,
 	dispatch::{dispatch, flush_pending},
 	field, focus, set_chain,
 };
@@ -77,7 +77,11 @@ pub fn perform<A: 'static>(app: &mut A, ui_of: UiOf<A>, request: &ActionRequest)
 			},
 			_ => false,
 		},
-		Action::ShowContextMenu => context_menu(app, ui_of, target),
+		Action::ShowContextMenu => {
+			let rect = paint::client_rect(doc, target);
+			let center = [rect.x + rect.w * 0.5, rect.y + rect.h * 0.5];
+			context_menu(app, ui_of, target, center, Pointer::MOUSE)
+		},
 		Action::Increment if !disabled && a11y::adjustable(doc, target) => {
 			key(app, ui_of, target, Key::Up)
 		},
@@ -153,12 +157,27 @@ fn click<A: 'static>(app: &mut A, ui_of: UiOf<A>, target: NodeId) {
 	}
 }
 
-/// A secondary press and release on `target` (apps open context menus on
-/// the secondary `PointerDown`). Returns whether a handler ran.
-fn context_menu<A: 'static>(app: &mut A, ui_of: UiOf<A>, target: NodeId) -> bool {
-	let doc: &Document = ui_of(app);
-	let mut down = pointer_event(doc, EventKind::PointerDown, target, PointerButton::Secondary);
-	let mut up = pointer_event(doc, EventKind::PointerUp, target, PointerButton::Secondary);
+/// A secondary press and release by `pointer` at `pos` on `target` (apps
+/// open context menus on the secondary `PointerDown`): the assistive
+/// `ShowContextMenu` action and a touch's long press. Returns whether a
+/// handler ran.
+pub(super) fn context_menu<A: 'static>(
+	app: &mut A,
+	ui_of: UiOf<A>,
+	target: NodeId,
+	pos: [f32; 2],
+	pointer: Pointer,
+) -> bool {
+	let press = |kind| {
+		let mut event = Event::new(kind, target);
+		[event.x, event.y] = pos;
+		event.button = PointerButton::Secondary;
+		event.clicks = 1;
+		event.pointer = pointer;
+		event
+	};
+	let mut down = press(EventKind::PointerDown);
+	let mut up = press(EventKind::PointerUp);
 	let ran = dispatch(app, ui_of, &mut down);
 	dispatch(app, ui_of, &mut up) || ran
 }

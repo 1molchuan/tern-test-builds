@@ -10,6 +10,7 @@ use stencil_platform::{
 	App as PlatformApp, Chrome, EditCommand, Event, FrameTime, Host, MouseButton, Size,
 	WindowOptions,
 };
+use stencil_kit::TooltipLayer;
 use stencil_ui::{
 	InputEvent, PointerButton, Ui,
 	gfx::{Gpu, Renderer, Surface},
@@ -28,8 +29,9 @@ use crate::{
 /// A platform window showing a [`Doc`].
 ///
 /// It owns the GPU surface, input, host sync, `-webkit-app-region` dragging,
-/// frame timing (`STENCIL_PERF`), the `freeze-anims` timeline and, with a
-/// control endpoint, the live control channel ([`crate::control`]).
+/// the document's tooltip overlay ([`TooltipLayer`]), frame timing
+/// (`STENCIL_PERF`), the `freeze-anims` timeline and, with a control
+/// endpoint, the live control channel ([`crate::control`]).
 ///
 /// While an assistive technology reads the window, every frame that changed
 /// the document sends the host its AccessKit tree (complete on activation;
@@ -81,6 +83,8 @@ pub struct DocWindow<D: Doc> {
 	pub(crate) lag:         f64,
 	/// Host state last pushed.
 	synced:                 HostSync,
+	/// The document's tooltip overlay.
+	tooltip:                TooltipLayer,
 	/// Traffic-light inset (pt) last written to `--tl-inset`.
 	inset:                  Option<f64>,
 	/// Frame timing.
@@ -99,6 +103,8 @@ pub struct DocWindow<D: Doc> {
 	pub(crate) live:        Live<D>,
 	/// The launch's open requests, delivered once the window attached.
 	opens:                  Vec<SystemEvent>,
+	/// Spell checking of the document's text fields.
+	spelling:               crate::spelling::WindowSpelling,
 }
 
 thread_local! {
@@ -153,6 +159,7 @@ impl<D: Doc> DocWindow<D> {
 			frozen: None,
 			lag: 0.0,
 			synced: HostSync::default(),
+			tooltip: TooltipLayer::default(),
 			inset: None,
 			perf,
 			input_ms: 0.0,
@@ -162,6 +169,7 @@ impl<D: Doc> DocWindow<D> {
 			#[cfg(not(target_arch = "wasm32"))]
 			live: Live::default(),
 			opens: Vec::new(),
+			spelling: crate::spelling::WindowSpelling::default(),
 		}
 	}
 
@@ -185,6 +193,13 @@ impl<D: Doc> DocWindow<D> {
 	/// Document timeline time (ms): app time minus frozen spans.
 	pub(crate) fn doc_now(&self) -> f64 {
 		self.frozen.unwrap_or(self.now) - self.lag
+	}
+
+	/// [`Doc::update`] to `now`, then the tooltip overlay. Returns whether
+	/// another frame is needed.
+	pub(crate) fn update_doc(&mut self, now: f64) -> bool {
+		let more = self.doc.update(now);
+		self.tooltip.sync(self.doc.ui()) || more
 	}
 
 	/// Brings the app clock to the host's current time before handlers run,
@@ -319,7 +334,7 @@ impl<D: Doc> DocWindow<D> {
 	/// on `app-region: drag` areas move the window (a double click zooms it
 	/// like a titlebar).
 	fn input(&mut self, host: &mut Host, event: Event) -> bool {
-		if let Event::PointerDown { pos, button: MouseButton::Left, mods, clicks } = event {
+		if let Event::PointerDown { pos, button: MouseButton::Left, mods, clicks, pointer } = event {
 			let (x, y) = (pos.x as f32, pos.y as f32);
 			if self.doc.ui().drag_region_at(x, y) {
 				if clicks == 2 {
@@ -328,8 +343,9 @@ impl<D: Doc> DocWindow<D> {
 					host.begin_window_drag();
 				}
 				// The native drag loop swallows the mouse-up.
-				let mods = modifiers(mods);
-				self.dispatch(InputEvent::PointerUp { x, y, button: PointerButton::Primary, mods });
+				let (button, pointer, mods) =
+					(PointerButton::Primary, convert::pointer(pointer), modifiers(mods));
+				self.dispatch(InputEvent::PointerUp { x, y, button, pointer, mods });
 				return true;
 			}
 		}
@@ -343,8 +359,13 @@ impl<D: Doc> DocWindow<D> {
 			Event::PointerMove { .. }
 				| Event::PointerDown { .. }
 				| Event::PointerUp { .. }
+				| Event::PointerCancel { .. }
 				| Event::Scroll { .. }
 				| Event::Magnify { .. }
+				| Event::Rotate { .. }
+				| Event::SmartMagnify { .. }
+				| Event::Swipe { .. }
+				| Event::Pressure { .. }
 		) {
 			self.synthetic_pointer = self.injecting;
 		}
@@ -436,6 +457,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		{
 			let proxy = host.proxy();
 			let wake: crate::Wake = Arc::new(move || proxy.wake());
+			self.spelling.attach(self.doc.ui(), Arc::clone(&wake));
 			self.doc.waker(wake);
 			crate::live::register(self.name, host.proxy());
 		}
@@ -477,7 +499,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		sample.tick = ms(start);
 		let start = Instant::now();
 		let now = self.doc_now();
-		let more = self.doc.update(now) || ticking;
+		let more = self.update_doc(now) || ticking;
+		self.spelling.pump(self.doc.ui());
 		sample.update = ms(start);
 		let flushed = std::mem::take(&mut self.doc.ui().flush_times);
 		(sample.style, sample.layout) = (flushed.style_ms, flushed.layout_ms);
@@ -530,6 +553,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	fn wake(&mut self, host: &mut Host) {
 		self.catch_up(host);
 		self.doc.refresh();
+		self.spelling.pump(self.doc.ui());
 		#[cfg(not(target_arch = "wasm32"))]
 		self.pump(host);
 		self.sync(host);

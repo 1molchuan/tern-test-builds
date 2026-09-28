@@ -82,9 +82,9 @@ pub struct Misspelling {
 pub(super) struct FieldSpelling {
 	/// Misspelled byte ranges of the value, ascending and disjoint.
 	ranges: Vec<Range<usize>>,
-	/// The last value change was typing (or deleting) at the caret: the word
-	/// under the caret is not marked until the caret leaves it.
-	typing: bool,
+	/// The word the caret was in after the last typing (or deleting) edit:
+	/// not marked until the caret leaves it.
+	typing: Option<Range<usize>>,
 }
 
 /// Document-wide spelling state.
@@ -99,6 +99,22 @@ pub(super) struct SpellState {
 /// Whether `c` belongs to a word (apostrophes join contractions).
 fn is_word_char(c: char) -> bool {
 	c.is_alphanumeric() || matches!(c, '\'' | '\u{2019}')
+}
+
+/// The run of word characters around `at` in `value` (`None` between
+/// non-word characters).
+fn word_around(value: &str, at: usize) -> Option<Range<usize>> {
+	let start = value[..at]
+		.char_indices()
+		.rev()
+		.take_while(|&(_, c)| is_word_char(c))
+		.last()
+		.map_or(at, |(i, _)| i);
+	let end = value[at..]
+		.char_indices()
+		.find(|&(_, c)| !is_word_char(c))
+		.map_or(value.len(), |(i, _)| at + i);
+	(start < end).then_some(start..end)
 }
 
 /// Whether field `node` is checked now: a checker is installed and the
@@ -122,9 +138,9 @@ fn request(doc: &mut Document, node: NodeId) {
 }
 
 /// Bytes `from..to` of field `node`'s value were replaced by `text`
-/// (`typing`: by typing or deleting at the caret): known misspellings
-/// before the edit stay, ones after it shift, ones the edit touches go, and
-/// the field is queued for a check.
+/// (`typing`: by typing or deleting at the caret, which is after the edit):
+/// known misspellings before the edit stay, ones after it shift, ones the
+/// edit touches go, and the field is queued for a check.
 pub(super) fn edited(
 	doc: &mut Document,
 	node: NodeId,
@@ -153,7 +169,9 @@ pub(super) fn edited(
 				false
 			}
 		});
-		state.typing = typing;
+		state.typing = typing
+			.then(|| word_around(&input.value, from + inserted))
+			.flatten();
 	}
 	request(doc, node);
 }
@@ -167,7 +185,7 @@ pub(super) fn replaced(doc: &mut Document, node: NodeId) {
 	let checked = match input.spelling.as_deref_mut() {
 		Some(state) => {
 			state.ranges.clear();
-			state.typing = false;
+			state.typing = None;
 			true
 		},
 		None => false,
@@ -180,20 +198,18 @@ pub(super) fn replaced(doc: &mut Document, node: NodeId) {
 /// The caret of field `node` is about to move to `caret` (`anchor`) without
 /// a value change: typing ends once it leaves the word it was in.
 pub(super) fn caret_moving(doc: &mut Document, node: NodeId, caret: usize, anchor: usize) {
-	let input = &doc.node(node).input;
-	let Some(state) = input.spelling.as_deref() else {
+	let Some(state) = doc.node(node).input.spelling.as_deref() else {
 		return;
 	};
-	if !state.typing {
+	let Some(word) = &state.typing else {
 		return;
-	}
-	let (start, end) = super::textops::word_at(&input.value, input.caret);
-	if caret == anchor && (start..=end).contains(&caret) {
+	};
+	if caret == anchor && word.start <= caret && caret <= word.end {
 		return;
 	}
 	let marks = !state.ranges.is_empty();
 	if let Some(state) = doc.node_mut(node).input.spelling.as_deref_mut() {
-		state.typing = false;
+		state.typing = None;
 	}
 	if marks {
 		doc.mark_paint(node);
@@ -208,7 +224,7 @@ pub(super) fn focused(doc: &mut Document, node: NodeId) {
 /// Field `node` lost focus: the word being typed is done.
 pub(super) fn blurred(doc: &mut Document, node: NodeId) {
 	if let Some(state) = doc.node_mut(node).input.spelling.as_deref_mut() {
-		state.typing = false;
+		state.typing = None;
 	}
 }
 
@@ -223,12 +239,18 @@ pub(crate) fn shown(doc: &Document, node: NodeId) -> Vec<Range<usize>> {
 	let Some(state) = input.spelling.as_deref() else {
 		return Vec::new();
 	};
-	let editing = doc.input.focused == Some(node) && (state.typing || input.preedit.is_some());
+	let focused = doc.input.focused == Some(node);
+	let typing = state.typing.as_ref().filter(|_| focused);
+	let composing = focused && input.preedit.is_some();
 	let caret = input.caret;
 	state
 		.ranges
 		.iter()
-		.filter(|r| !(editing && r.start <= caret && caret <= r.end))
+		.filter(|r| {
+			let typed = typing.is_some_and(|t| r.start <= t.end && t.start <= r.end);
+			let composed = composing && r.start <= caret && caret <= r.end;
+			!typed && !composed
+		})
 		.cloned()
 		.collect()
 }
@@ -487,5 +509,229 @@ impl Document {
 			}
 		}
 		self.recheck_spelling();
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{ops::Range, sync::Arc};
+
+	use super::SpellChecker;
+	use crate::{
+		AttrValue, Document, Event, EventKind, InputEvent, NodeId, Tag, Ui,
+		input::{EditCommand, handle},
+	};
+
+	/// Marks the words of its list.
+	struct Words(&'static [&'static str]);
+
+	impl SpellChecker for Words {
+		fn check(&self, text: &str) -> Vec<Range<usize>> {
+			let mut out = Vec::new();
+			let mut start = None;
+			for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
+				match (c.is_alphanumeric(), start) {
+					(true, None) => start = Some(i),
+					(false, Some(s)) => {
+						if self.0.contains(&&text[s..i]) {
+							out.push(s..i);
+						}
+						start = None;
+					},
+					_ => {},
+				}
+			}
+			out
+		}
+
+		fn guesses(&self, _: &str, _: Range<usize>) -> Vec<String> {
+			Vec::new()
+		}
+
+		fn learn(&self, _: &str) {}
+
+		fn ignore(&self, _: &str) {}
+	}
+
+	struct App {
+		ui:     Ui<Self>,
+		inputs: usize,
+	}
+
+	fn ui_of(app: &mut App) -> &mut Ui<App> {
+		&mut app.ui
+	}
+
+	fn send(app: &mut App, event: InputEvent) {
+		handle(app, ui_of, event, &|_: &Document, _: f32, _: f32| None);
+	}
+
+	fn command(app: &mut App, command: EditCommand) {
+		send(app, InputEvent::Command(command));
+	}
+
+	fn text(app: &mut App, text: &str) {
+		send(app, InputEvent::Text(text.into()));
+	}
+
+	/// A focused `<input>` checked against `words`, counting its `Input`
+	/// events.
+	fn field(words: &'static [&'static str]) -> (App, NodeId) {
+		let mut app = App { ui: Ui::new(), inputs: 0 };
+		let input = app.ui.create(Tag::Input);
+		let body = app.ui.body();
+		app.ui.append(body, input);
+		app.ui
+			.on(input, EventKind::Input, |app: &mut App, _: &mut Event| app.inputs += 1);
+		app.ui.set_spell_checker(Some(Arc::new(Words(words))));
+		app.ui.focus(input);
+		(app, input)
+	}
+
+	fn shown(app: &App, input: NodeId) -> Vec<(Range<usize>, String)> {
+		app.ui
+			.misspellings(input)
+			.into_iter()
+			.map(|m| (m.range, m.word))
+			.collect()
+	}
+
+	#[test]
+	fn spellcheck_attribute_and_input_types_decide_which_fields_are_checked() {
+		let mut ui = Ui::<()>::new();
+		let body = ui.body();
+		let mut field = |tag, attrs: &[(&str, AttrValue)], parent| {
+			let node = ui.create(tag);
+			for (name, value) in attrs {
+				ui.set_attr(node, name, value.clone());
+			}
+			ui.append(parent, node);
+			node
+		};
+		let textarea = field(Tag::Textarea, &[], body);
+		let plain = field(Tag::Input, &[], body);
+		let text = field(Tag::Input, &[("type", "text".into())], body);
+		let off = field(Tag::Input, &[("spellcheck", "false".into())], body);
+		let off_bool = field(Tag::Textarea, &[("spellcheck", AttrValue::Bool(false))], body);
+		let readonly = field(Tag::Textarea, &[("readonly", AttrValue::Bool(true))], body);
+		let quiet = field(Tag::Div, &[("spellcheck", "false".into())], body);
+		let inherited = field(Tag::Textarea, &[], quiet);
+		let back_on = field(Tag::Textarea, &[("spellcheck", "true".into())], quiet);
+		let invalid = field(Tag::Textarea, &[("spellcheck", "maybe".into())], quiet);
+		let div = field(Tag::Div, &[], body);
+		for (node, on, what) in [
+			(textarea, true, "textarea by default"),
+			(plain, true, "input by default"),
+			(text, true, "type=text"),
+			(off, false, "spellcheck=false"),
+			(off_bool, false, "spellcheck={false}"),
+			(readonly, false, "readonly"),
+			(inherited, false, "inherited false"),
+			(back_on, true, "spellcheck=true inside false"),
+			(invalid, false, "an invalid value inherits"),
+			(div, false, "not a text field"),
+		] {
+			assert_eq!(ui.spellchecks(node), on, "{what}");
+		}
+		for kind in ["password", "email", "url", "number", "PASSWORD"] {
+			let node = ui.create(Tag::Input);
+			ui.set_attr(node, "type", kind);
+			ui.set_attr(node, "spellcheck", "true");
+			ui.append(body, node);
+			assert!(!ui.spellchecks(node), "type={kind}");
+		}
+	}
+
+	#[test]
+	fn the_word_being_typed_is_marked_once_the_caret_leaves_it() {
+		let (mut app, input) = field(&["helo"]);
+		text(&mut app, "helo");
+		app.ui.check_spelling_now();
+		assert!(shown(&app, input).is_empty(), "the caret is still in the word");
+		text(&mut app, " ");
+		app.ui.check_spelling_now();
+		assert_eq!(shown(&app, input), [(0..4, "helo".into())]);
+
+		command(&mut app, EditCommand::MoveLeft { extend: false });
+		command(&mut app, EditCommand::MoveLeft { extend: false });
+		assert_eq!(shown(&app, input).len(), 1, "moving the caret into a marked word keeps it");
+	}
+
+	#[test]
+	fn edits_shift_misspellings_after_them_and_drop_the_ones_they_touch() {
+		let (mut app, input) = field(&["helo"]);
+		text(&mut app, "a helo b");
+		app.ui.check_spelling_now();
+		assert_eq!(shown(&app, input), [(2..6, "helo".into())]);
+
+		command(&mut app, EditCommand::MoveDocStart { extend: false });
+		text(&mut app, "x");
+		assert_eq!(shown(&app, input), [(3..7, "helo".into())], "shifted before any re-check");
+		text(&mut app, " ");
+		assert_eq!(shown(&app, input), [(4..8, "helo".into())]);
+
+		// Caret into the word: "x a he|lo b".
+		for _ in 0..4 {
+			command(&mut app, EditCommand::MoveRight { extend: false });
+		}
+		text(&mut app, "l");
+		command(&mut app, EditCommand::MoveDocEnd { extend: false });
+		assert_eq!(app.ui.input_value(input), "x a hello b");
+		assert!(shown(&app, input).is_empty(), "an edit inside drops the mark");
+	}
+
+	#[test]
+	fn results_for_an_older_text_are_ignored() {
+		let (mut app, input) = field(&["helo"]);
+		text(&mut app, "helo ");
+		let requests = app.ui.take_spell_requests();
+		assert_eq!(requests.len(), 1);
+		assert_eq!(requests[0].text, "helo ");
+		text(&mut app, "x");
+		let stale = &requests[0];
+		let helo = 0..4;
+		assert!(!app.ui.apply_spelling(stale.field, stale.generation, vec![helo.clone()]));
+		assert!(shown(&app, input).is_empty());
+
+		let fresh = app.ui.take_spell_requests();
+		assert_eq!(fresh.len(), 1, "one request per field, with the latest text");
+		assert_eq!(fresh[0].text, "helo x");
+		assert!(app.ui.apply_spelling(input, fresh[0].generation, vec![helo]));
+		assert_eq!(shown(&app, input), [(0..4, "helo".into())]);
+	}
+
+	#[test]
+	fn replacing_a_misspelling_is_one_undo_step_that_fires_input() {
+		let (mut app, input) = field(&["helo"]);
+		text(&mut app, "helo world");
+		app.ui.check_spelling_now();
+		let misspelling = app.ui.misspellings(input).remove(0);
+		app.inputs = 0;
+		assert!(app.ui.replace_misspelling(input, misspelling.range, "hello"));
+		Ui::dispatch_pending(&mut app, ui_of);
+		assert_eq!(app.inputs, 1);
+		assert_eq!(app.ui.input_value(input), "hello world");
+		assert!(shown(&app, input).is_empty());
+
+		command(&mut app, EditCommand::Undo);
+		assert_eq!(app.ui.input_value(input), "helo world");
+		command(&mut app, EditCommand::Undo);
+		assert_eq!(app.ui.input_value(input), "");
+	}
+
+	#[test]
+	fn removing_the_checker_hides_marks_and_learning_forgets_them() {
+		let (mut app, input) = field(&["helo"]);
+		text(&mut app, "helo ");
+		app.ui.check_spelling_now();
+		app.ui.set_spell_checker(None);
+		assert!(shown(&app, input).is_empty());
+		assert!(app.ui.take_spell_requests().is_empty());
+
+		app.ui.set_spell_checker(Some(Arc::new(Words(&["helo"]))));
+		app.ui.check_spelling_now();
+		assert_eq!(shown(&app, input).len(), 1);
+		app.ui.learn_spelling("helo");
+		assert!(shown(&app, input).is_empty(), "gone before the re-check");
 	}
 }

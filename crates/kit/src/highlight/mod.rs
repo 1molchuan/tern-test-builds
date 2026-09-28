@@ -1,16 +1,21 @@
-//! Syntax highlighting for the file and diff views.
+//! Syntax highlighting for code views (native targets only: Oniguruma does
+//! not build for wasm32).
 //!
 //! Syntect's grammars (its defaults plus vendored TypeScript, TSX, Astro,
 //! Julia, Nix and Mermaid syntaxes) run on the Oniguruma regex engine, with
-//! every scope folded into one of eleven [`Token`] categories styled by `.tk-*`
-//! classes.
+//! every scope folded into one of eleven [`Token`] categories styled by the
+//! `.tk-*` classes of kit's `highlight.css` (loaded by [`crate::install`]).
 //!
-//! [`language`] resolves a path to a [`Lang`]; a [`HighlightStream`] carries
-//! parser state across [`HighlightStream::push`]es, so highlighting a text in
-//! chunks of whole lines gives exactly the spans of highlighting it at once.
-//! syntect compiles each grammar regex lazily on first use, which costs
-//! hundreds of milliseconds for the big grammars; [`warm`] pays that on a
-//! background thread at startup.
+//! [`language`] resolves a path (and [`lookup`] a language name) to a
+//! [`Lang`]; a [`HighlightStream`] carries parser state across
+//! [`HighlightStream::push`]es, so highlighting a text in chunks of whole
+//! lines gives exactly the spans of highlighting it at once. A [`Job`]
+//! highlights streams of lines on a background thread for views that render
+//! progressively. syntect compiles each grammar regex lazily on first use,
+//! which costs hundreds of milliseconds for the big grammars; [`warm`] pays
+//! that on a background thread at startup.
+
+mod job;
 
 use std::{cell::RefCell, ops::Range, sync::LazyLock};
 
@@ -19,6 +24,8 @@ use syntect::{
 	parsing::{ParseState, Scope, ScopeStack, SyntaxDefinition, SyntaxReference, SyntaxSet},
 	util::LinesWithEndings,
 };
+
+pub use self::job::Job;
 
 /// A semantic highlighting category.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -98,12 +105,12 @@ impl Eq for Lang {}
 
 /// Syntaxes bundled beyond syntect's defaults, which ship none of these.
 const EXTRA_SYNTAXES: &[&str] = &[
-	include_str!("highlight/syntaxes/Julia.sublime-syntax"),
-	include_str!("highlight/syntaxes/Nix.sublime-syntax"),
-	include_str!("highlight/syntaxes/Mermaid.sublime-syntax"),
-	include_str!("highlight/syntaxes/TypeScript.sublime-syntax"),
-	include_str!("highlight/syntaxes/TypeScriptReact.sublime-syntax"),
-	include_str!("highlight/syntaxes/Astro.sublime-syntax"),
+	include_str!("syntaxes/Julia.sublime-syntax"),
+	include_str!("syntaxes/Nix.sublime-syntax"),
+	include_str!("syntaxes/Mermaid.sublime-syntax"),
+	include_str!("syntaxes/TypeScript.sublime-syntax"),
+	include_str!("syntaxes/TypeScriptReact.sublime-syntax"),
+	include_str!("syntaxes/Astro.sublime-syntax"),
 ];
 
 /// The grammars, built on first use.
@@ -519,7 +526,7 @@ const x = 1;
 /// snippet); returns at once.
 pub fn warm() {
 	let spawned = std::thread::Builder::new()
-		.name(String::from("kraken-highlight-warm"))
+		.name(String::from("stencil-highlight-warm"))
 		.spawn(|| {
 			let ss = syntax_set();
 			LazyLock::force(&SCOPE_MATCHERS);

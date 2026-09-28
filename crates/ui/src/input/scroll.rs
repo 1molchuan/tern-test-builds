@@ -11,6 +11,7 @@ use super::{
 	pointer::{self, PointerInput},
 	smooth::{self, Curve},
 	snap::{self, Strategy},
+	swipe,
 };
 use crate::{
 	Document, Event, NodeId,
@@ -354,13 +355,14 @@ pub(super) fn scroller(doc: &Document, node: NodeId) -> Option<Scroller> {
 /// what it can (clamped to `0..=max`) and passes the rest outward unless its
 /// `overscroll-behavior` contains that axis. Scrolled boxes get
 /// `last_scroll`, a fade entry and a queued Scroll event. Returns the first
-/// box that moved.
+/// box that moved and the delta no box took (zero on an axis a box
+/// contained).
 pub(super) fn apply(
 	doc: &mut Document,
 	path: &[NodeId],
 	mut delta: [f32; 2],
 	find: &dyn Fn(&Document, NodeId) -> Option<Scroller>,
-) -> Option<NodeId> {
+) -> (Option<NodeId>, [f32; 2]) {
 	let mut first = None;
 	for &node in path {
 		if delta == [0.0, 0.0] {
@@ -396,7 +398,20 @@ pub(super) fn apply(
 			}
 		}
 	}
-	first
+	(first, delta)
+}
+
+/// When a scroll with these phases counts as ended for snapping: `None`
+/// while fingers are down or momentum runs, else the idle wait in ms.
+const fn snap_wait(phase: ScrollPhase, momentum: ScrollPhase) -> Option<f64> {
+	match (phase, momentum) {
+		(ScrollPhase::None, ScrollPhase::None) => Some(snap::WHEEL_IDLE_MS),
+		(_, ScrollPhase::Ended | ScrollPhase::Cancelled)
+		| (ScrollPhase::Cancelled, ScrollPhase::None) => Some(0.0),
+		(ScrollPhase::Ended, ScrollPhase::None) => Some(snap::MOMENTUM_WAIT_MS),
+		(_, ScrollPhase::Began | ScrollPhase::Changed)
+		| (ScrollPhase::Began | ScrollPhase::Changed, ScrollPhase::None) => None,
+	}
 }
 
 /// Default action of an unprevented wheel event at `target`. Mouse wheels
@@ -406,7 +421,8 @@ pub(super) fn apply(
 /// also that of the box it will latch to); scroll-snap containers settle once
 /// the scroll ends (see [`snap::tick`]), except that a mouse-wheel tick
 /// animates straight to the next snap position (see [`snap_wheel_tick`]).
-fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> bool {
+/// Returns whether a box moved and the delta no box took (see [`apply`]).
+fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, [f32; 2]) {
 	let mouse = wheel.phase == ScrollPhase::None && wheel.momentum == ScrollPhase::None;
 	if mouse || wheel.phase == ScrollPhase::Began {
 		doc.input.latch = None;
@@ -419,7 +435,7 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> bool {
 			.collect(),
 	};
 	if mouse && snap_wheel_tick(doc, &path, wheel.delta) {
-		return true;
+		return (true, [0.0; 2]);
 	}
 	if wheel.phase == ScrollPhase::Began {
 		if let Some(&first) = path.iter().find(|&&n| scroller(doc, n).is_some()) {
@@ -429,26 +445,45 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> bool {
 			snap::forget(doc, node);
 		}
 	}
-	let first = apply(doc, &path, wheel.delta, &scroller);
+	let (first, rest) = apply(doc, &path, wheel.delta, &scroller);
 	if !mouse && latched.is_none() {
 		doc.input.latch = first;
 	}
-	// When the scroll counts as ended for snapping.
-	let wait = match (wheel.phase, wheel.momentum) {
-		(ScrollPhase::None, ScrollPhase::None) => Some(snap::WHEEL_IDLE_MS),
-		(_, ScrollPhase::Ended | ScrollPhase::Cancelled)
-		| (ScrollPhase::Cancelled, ScrollPhase::None) => Some(0.0),
-		(ScrollPhase::Ended, ScrollPhase::None) => Some(snap::MOMENTUM_WAIT_MS),
-		(_, ScrollPhase::Began | ScrollPhase::Changed)
-		| (ScrollPhase::Began | ScrollPhase::Changed, ScrollPhase::None) => None,
-	};
 	let tracked = match doc.input.latch.filter(|_| !mouse) {
 		Some(latch) => smallvec::smallvec![latch],
 		None => path,
 	};
 	let fling = wheel.momentum != ScrollPhase::None;
-	snap::set_wait(doc, &tracked, wait, fling);
-	first.is_some()
+	snap::set_wait(doc, &tracked, snap_wait(wheel.phase, wheel.momentum), fling);
+	(first.is_some(), rest)
+}
+
+/// Scrolls `node` alone by `delta` for a touch pan (`phase`) or the engine
+/// momentum after one (`momentum`), phased like a trackpad gesture latched
+/// to `node`: a `Began` interrupts its smooth scroll and snap settle, and
+/// scroll-snap settles once the pan or its momentum ends. Returns the delta
+/// `node` did not take per axis (overscroll).
+pub(super) fn pan(
+	doc: &mut Document,
+	node: NodeId,
+	delta: [f32; 2],
+	phase: ScrollPhase,
+	momentum: ScrollPhase,
+) -> [f32; 2] {
+	if phase == ScrollPhase::Began {
+		smooth::cancel(doc, node);
+		snap::forget(doc, node);
+	}
+	let old = doc.node(node).scroll;
+	let alone = |doc: &Document, n: NodeId| scroller(doc, n).map(|s| Scroller { contain: [true; 2], ..s });
+	apply(doc, &[node], delta, &alone);
+	let new = doc.node(node).scroll;
+	snap::set_wait(doc, &[node], snap_wait(phase, momentum), momentum != ScrollPhase::None);
+	// Rounding leaves crumbs when the whole delta was taken.
+	[0, 1].map(|axis| {
+		let rest = delta[axis] - (new[axis] - old[axis]);
+		if rest.abs() < 1e-3 { 0.0 } else { rest }
+	})
 }
 
 /// A mouse-wheel tick of `delta` over `path` (innermost first): when the box
@@ -484,8 +519,31 @@ fn snap_wheel_tick(doc: &mut Document, path: &[NodeId], delta: [f32; 2]) -> bool
 	false
 }
 
-/// Wheel over `hit`: updates hover, dispatches Wheel (bubbling), then scrolls
-/// unless a handler prevented it.
+/// The element the Wheel events of a scroll go to (UI Events' wheel event
+/// transaction): a phased trackpad gesture keeps the element its `Began` hit
+/// through its momentum (while that element stays in the document), so
+/// content sliding under still fingers does not take the gesture over;
+/// mouse-wheel ticks go to `hit`.
+fn wheel_target(doc: &mut Document, hit: NodeId, wheel: &Wheel) -> NodeId {
+	match (wheel.phase, wheel.momentum) {
+		(ScrollPhase::None, ScrollPhase::None) => {
+			doc.input.wheel_target = None;
+			hit
+		},
+		(ScrollPhase::Began, _) => *doc.input.wheel_target.insert(hit),
+		_ => {
+			let latched = doc.input.wheel_target.filter(|&n| doc.contains(n));
+			if matches!(wheel.momentum, ScrollPhase::Ended | ScrollPhase::Cancelled) {
+				doc.input.wheel_target = None;
+			}
+			latched.unwrap_or(hit)
+		},
+	}
+}
+
+/// Wheel over `hit`: updates hover, dispatches Wheel (bubbling) at the
+/// gesture's element ([`wheel_target`]), then scrolls unless a handler
+/// prevented it.
 pub(super) fn wheel<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
@@ -497,7 +555,11 @@ pub(super) fn wheel<A: 'static>(
 	let mut ran = pointer::hover(app, ui_of, hit, &p);
 	let doc: &mut Document = ui_of(app);
 	pointer::update_cursor(doc, wheel.pos);
-	let target = hit.unwrap_or_else(|| doc.root());
+	let hit = hit.unwrap_or_else(|| doc.root());
+	let target = wheel_target(doc, hit, &wheel);
+	if swipe::track(app, ui_of, &wheel) {
+		return true;
+	}
 	let mut event = Event::new(EventKind::Wheel, target);
 	event.x = wheel.pos[0];
 	event.y = wheel.pos[1];
@@ -506,13 +568,16 @@ pub(super) fn wheel<A: 'static>(
 	event.mods = wheel.mods;
 	ran |= dispatch(app, ui_of, &mut event);
 	if event.is_prevented() {
+		swipe::refuse(ui_of(app));
 		return true;
 	}
 	let doc: &mut Document = ui_of(app);
 	if !doc.contains(target) {
 		return ran;
 	}
-	scroll_default(doc, target, &wheel) || ran
+	let (scrolled, rest) = scroll_default(doc, target, &wheel);
+	ran |= swipe::offer(app, ui_of, target, &wheel, rest);
+	scrolled || ran
 }
 
 /// Keeps recently scrolled boxes repainting while their overlay scrollbar

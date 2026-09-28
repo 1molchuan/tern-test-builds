@@ -1,5 +1,6 @@
-//! Accessibility audit: controls a screen reader cannot name and icon-only
-//! buttons a pointer user cannot identify, found on the accessibility tree
+//! Accessibility audit: unnamed controls and untitled icon-only buttons.
+//!
+//! Findings come from the accessibility tree
 //! ([`stencil_ui::Document::accessibility_tree`]) the platform adapters get.
 //!
 //! [`audit`] checks one document; [`check_goldens`] plays every golden of an
@@ -129,13 +130,17 @@ pub fn audit(doc: &mut Document) -> Vec<Finding> {
 	out
 }
 
-/// Plays every golden (`*.txt` in [`App::goldens`], light theme, shots to
-/// `target/audit/<app>`) and audits every document at each `shot` and at
-/// the end; returns the distinct findings as `scenario[/doc]: finding`
-/// lines, sorted.
+/// Audits every golden of the app; returns sorted `scenario[/doc]: finding`
+/// lines.
+///
+/// Each `*.txt` in [`App::goldens`] plays headlessly in the light theme
+/// (shots to `$TMPDIR/stencil-audit/<app>`); every document is audited at
+/// each `shot` and at the end, and findings are deduplicated per scenario.
+/// A scenario that fails to run adds a `scenario: did not run: …` line (and
+/// is audited up to the failure).
 ///
 /// # Errors
-/// No GPU, no goldens directory, or a scenario failed to run.
+/// No GPU or no goldens directory.
 pub fn audit_goldens<A: App>() -> Result<Vec<String>, String> {
 	let dir = A::goldens().ok_or("the app has no goldens")?;
 	let mut files: Vec<PathBuf> = fs::read_dir(&dir)
@@ -163,7 +168,7 @@ pub fn audit_goldens<A: App>() -> Result<Vec<String>, String> {
 				}
 			}
 		};
-		run_file_observed(
+		let run = run_file_observed(
 			&mut session,
 			file,
 			out_dir.clone(),
@@ -171,8 +176,10 @@ pub fn audit_goldens<A: App>() -> Result<Vec<String>, String> {
 			false,
 			"",
 			&mut seen,
-		)
-		.map_err(|e| e.to_string())?;
+		);
+		if let Err(e) = run {
+			lines.insert(format!("{scenario}: did not run: {e}"));
+		}
 	}
 	Ok(lines.into_iter().collect())
 }

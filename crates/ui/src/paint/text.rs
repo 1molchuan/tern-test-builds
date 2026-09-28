@@ -53,13 +53,14 @@ pub fn paint_inline(e: &mut Emitter<'_>, root: NodeId, origin: [f32; 2], g: &Box
 	let is_field = n.tag().is_some_and(Tag::is_text_field);
 	// An input scrolls its line by `scroll_x`; a textarea is a scroll
 	// container.
+	let scroll = n.painted_scroll();
 	let scroll_x = if n.tag() == Some(Tag::Input) {
 		n.input.scroll_x
 	} else {
-		n.scroll[0]
+		scroll[0]
 	};
 	let bx = origin[0] - scroll_x;
-	let by = origin[1] - n.scroll[1];
+	let by = origin[1] - scroll[1];
 	for inline in n.layout.inline.iter().chain(&n.layout.anonymous) {
 		paragraph(e, root, inline, bx, by, g);
 	}

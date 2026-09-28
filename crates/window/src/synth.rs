@@ -1,12 +1,177 @@
-//! Synthetic keyboard input and system drags in platform vocabulary.
+//! Synthetic keyboard input, gestures and system drags in platform
+//! vocabulary.
 //!
 //! Shared by the headless session and the live window's control channel:
 //! Playwright key combos, what macOS's standard key bindings make of a key
-//! a single-line field did not consume, and the events of a scenario `drop`.
+//! a single-line field did not consume, the event sequences of the scenario
+//! gestures (`pinch`, `rotate`, `swipe`, `force-click`, `touch`) and the
+//! events of a scenario `drop`.
 
 use stencil_platform::{
-	DragData, DragKinds, DragOps, DropOp, EditCommand, Event, Key, Modifiers, Point,
+	DragData, DragKinds, DragOps, DropOp, EditCommand, Event, Key, Modifiers, MouseButton, Point,
+	Pointer, PointerKind, ScrollPhase, SwipeDirection,
 };
+
+use crate::scenario::{SWIPE_TRAVEL, TouchAction};
+
+/// A gesture's platform events in order, each with the display frames it
+/// comes after the previous one (the first: after the command starts).
+pub type Script = Vec<(u32, Event)>;
+
+/// Scroll events of an interactive `swipe` (`Began` + `Changed`s).
+const SWIPE_STEPS: u32 = 12;
+
+/// The pressure a touch screen without pressure sensing reports while a
+/// finger is down (DOM's default for such pointers).
+const TOUCH_PRESSURE: f32 = 0.5;
+
+/// A phased gesture: `Began` (`zero`), `steps` × `step`, `Ended` (`zero`),
+/// one frame apart, made into events by `event`.
+fn phased(steps: u32, zero: f64, step: f64, event: impl Fn(f64, ScrollPhase) -> Event) -> Script {
+	let steps = steps.max(1);
+	let mut script = Vec::with_capacity(steps as usize + 2);
+	script.push((0, event(zero, ScrollPhase::Began)));
+	script.extend((0..steps).map(|_| (1, event(step, ScrollPhase::Changed))));
+	script.push((1, event(zero, ScrollPhase::Ended)));
+	script
+}
+
+/// A trackpad pinch at `pos` zooming by `scale` in total over `steps`
+/// `Changed` magnifications (the scenario's `pinch`).
+pub fn pinch(pos: Point, scale: f64, steps: u32) -> Script {
+	let step = scale.powf(1.0 / f64::from(steps.max(1))) - 1.0;
+	phased(steps, 0.0, step, |delta, phase| Event::Magnify { pos, delta, phase })
+}
+
+/// A trackpad rotation about `pos` by `degrees` (positive clockwise) in
+/// total over `steps` `Changed` events (the scenario's `rotate`).
+pub fn rotate(pos: Point, degrees: f64, steps: u32) -> Script {
+	let step = degrees / f64::from(steps.max(1));
+	phased(steps, 0.0, step, |degrees, phase| Event::Rotate { pos, degrees, phase })
+}
+
+/// An interactive navigation swipe at `pos` (the scenario's `swipe`).
+///
+/// A two-finger precise scroll gesture whose fingers travel
+/// [`SWIPE_TRAVEL`] of `width` (the viewport width) horizontally in
+/// `direction`, then lift. With natural scrolling, fingers moving right
+/// scroll toward the start: a negative `dx`.
+pub fn swipe(pos: Point, direction: SwipeDirection, width: f64) -> Script {
+	let sign = match direction {
+		SwipeDirection::Left => 1.0,
+		SwipeDirection::Right => -1.0,
+		SwipeDirection::Up | SwipeDirection::Down => 0.0,
+	};
+	let step = sign * width * SWIPE_TRAVEL / f64::from(SWIPE_STEPS);
+	let scroll = |dx, phase| Event::Scroll {
+		pos,
+		dx,
+		dy: 0.0,
+		precise: true,
+		phase,
+		momentum: ScrollPhase::None,
+		mods: Modifiers::default(),
+	};
+	let mut script = vec![(0, scroll(step, ScrollPhase::Began))];
+	script.extend((1..SWIPE_STEPS).map(|_| (1, scroll(step, ScrollPhase::Changed))));
+	script.push((1, scroll(0.0, ScrollPhase::Ended)));
+	script
+}
+
+/// A Force Touch click at `pos`: press, pressure stage 1, stage 2, back to
+/// stage 1, release (the scenario's `force-click`).
+pub fn force_click(pos: Point) -> Script {
+	let (button, pointer, mods) = (MouseButton::Left, Pointer::MOUSE, Modifiers::default());
+	let pressure = |stage| Event::Pressure { pos, stage, pressure: 0.5 };
+	vec![
+		(0, Event::PointerDown { pos, button, clicks: 1, pointer, mods }),
+		(1, pressure(1)),
+		(1, pressure(2)),
+		(1, pressure(1)),
+		(1, Event::PointerUp { pos, button, pointer, mods }),
+	]
+}
+
+/// The fingers a scenario's `touch` commands hold down on a touch screen.
+#[derive(Clone, Debug, Default)]
+pub struct Touches {
+	/// Each finger down and where it is, in touch-down order.
+	down:    Vec<(u32, Point)>,
+	/// The primary finger: the first one down while none were.
+	primary: Option<u32>,
+}
+
+impl Touches {
+	/// The events of `touch <action> <id>`.
+	///
+	/// # Errors
+	/// `down` for a finger already down; any other action for one that is
+	/// not.
+	pub fn run(&mut self, id: u32, action: TouchAction) -> Result<Script, String> {
+		let at = |[x, y]: [f32; 2]| Point { x: f64::from(x), y: f64::from(y) };
+		let (button, mods) = (MouseButton::Left, Modifiers::default());
+		let held = self.down.iter().position(|(i, _)| *i == id);
+		let index = || held.ok_or_else(|| format!("touch: {id} is not down"));
+		Ok(match action {
+			TouchAction::Down(to) => {
+				if held.is_some() {
+					return Err(format!("touch: {id} is already down"));
+				}
+				if self.down.is_empty() {
+					self.primary = Some(id);
+				}
+				let pos = at(to);
+				self.down.push((id, pos));
+				let pointer = self.pointer(id, TOUCH_PRESSURE);
+				vec![(0, Event::PointerDown { pos, button, clicks: 1, pointer, mods })]
+			},
+			TouchAction::Move { to, steps } => {
+				let index = index()?;
+				let (from, to, steps) = (self.down[index].1, at(to), steps.max(1));
+				let pointer = self.pointer(id, TOUCH_PRESSURE);
+				self.down[index].1 = to;
+				(1..=steps)
+					.map(|i| {
+						let t = f64::from(i) / f64::from(steps);
+						let pos =
+							Point { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+						(1, Event::PointerMove { pos, pressed: true, pointer, mods })
+					})
+					.collect()
+			},
+			TouchAction::Up(to) => {
+				let index = index()?;
+				let pointer = self.pointer(id, 0.0);
+				self.lift(index);
+				vec![(0, Event::PointerUp { pos: at(to), button, pointer, mods })]
+			},
+			TouchAction::Cancel => {
+				self.lift(index()?);
+				vec![(0, Event::PointerCancel { id })]
+			},
+		})
+	}
+
+	/// Finger `id` as a pointer with `pressure`.
+	fn pointer(&self, id: u32, pressure: f32) -> Pointer {
+		Pointer {
+			kind: PointerKind::Touch,
+			id,
+			pressure,
+			tilt: [0.0, 0.0],
+			primary: self.primary == Some(id),
+		}
+	}
+
+	/// Forgets finger `index`; the next finger down after the last lifts is
+	/// primary again.
+	fn lift(&mut self, index: usize) {
+		self.down.remove(index);
+		if self.down.is_empty() {
+			self.primary = None;
+		}
+	}
+}
 
 /// The events a system drag carrying `data` sends as it enters the window
 /// at `pos` and moves over it (the scenario's `drop`, before the drop);
@@ -182,5 +347,108 @@ mod tests {
 		assert_eq!(redo, Some(EditCommand::Redo));
 		assert_eq!(parse_combo("Hyper+k"), None);
 		assert_eq!(parse_combo("Escape"), Some((Key::Escape, Modifiers::default())));
+	}
+
+	/// The pointer of a touch script's only event.
+	fn touch_pointer(script: &Script) -> Pointer {
+		match script.as_slice() {
+			[(_, Event::PointerDown { pointer, .. } | Event::PointerUp { pointer, .. })] => *pointer,
+			other => panic!("not one press or release: {other:?}"),
+		}
+	}
+
+	#[test]
+	fn the_first_finger_down_stays_primary_until_all_lift() {
+		let mut touches = Touches::default();
+		let first = touches.run(4, TouchAction::Down([1.0, 1.0])).unwrap();
+		assert!(touch_pointer(&first).primary);
+		assert_eq!(touch_pointer(&first).kind, PointerKind::Touch);
+		let second = touches.run(9, TouchAction::Down([5.0, 5.0])).unwrap();
+		assert!(!touch_pointer(&second).primary);
+		// The primary lifting does not promote the other finger.
+		assert!(touch_pointer(&touches.run(4, TouchAction::Up([1.0, 1.0])).unwrap()).primary);
+		let third = touches.run(2, TouchAction::Down([3.0, 3.0])).unwrap();
+		assert!(!touch_pointer(&third).primary);
+		assert_eq!(touches.run(9, TouchAction::Cancel).unwrap(), vec![(0, Event::PointerCancel {
+			id: 9,
+		})]);
+		touches.run(2, TouchAction::Up([3.0, 3.0])).unwrap();
+		// All lifted: the next finger down is primary again.
+		assert!(touch_pointer(&touches.run(9, TouchAction::Down([0.0, 0.0])).unwrap()).primary);
+		assert_eq!(
+			touches.run(9, TouchAction::Down([0.0, 0.0])).unwrap_err(),
+			"touch: 9 is already down"
+		);
+		assert_eq!(touches.run(3, TouchAction::Cancel).unwrap_err(), "touch: 3 is not down");
+	}
+
+	#[test]
+	fn touch_moves_interpolate_from_the_finger_one_frame_apart() {
+		let mut touches = Touches::default();
+		touches.run(1, TouchAction::Down([0.0, 10.0])).unwrap();
+		let moves = touches
+			.run(1, TouchAction::Move { to: [30.0, 40.0], steps: 3 })
+			.unwrap();
+		let points: Vec<_> = moves
+			.iter()
+			.map(|(frames, event)| match event {
+				Event::PointerMove { pos, pressed: true, pointer, .. } if pointer.id == 1 => {
+					(*frames, pos.x, pos.y)
+				},
+				other => panic!("not a touch move: {other:?}"),
+			})
+			.collect();
+		assert_eq!(points, [(1, 10.0, 20.0), (1, 20.0, 30.0), (1, 30.0, 40.0)]);
+		// The next move starts where this one ended.
+		let next = touches
+			.run(1, TouchAction::Move { to: [30.0, 50.0], steps: 1 })
+			.unwrap();
+		assert!(matches!(next[..], [(1, Event::PointerMove {
+			pos: Point { x: 30.0, y: 50.0 },
+			..
+		})]));
+	}
+
+	#[test]
+	fn pinch_steps_multiply_to_the_scale_between_began_and_ended() {
+		let script = pinch(Point::default(), 2.0, 4);
+		let phases: Vec<_> = script
+			.iter()
+			.map(|(_, e)| match e {
+				Event::Magnify { phase, .. } => *phase,
+				other => panic!("not a magnify: {other:?}"),
+			})
+			.collect();
+		assert_eq!(phases, [
+			ScrollPhase::Began,
+			ScrollPhase::Changed,
+			ScrollPhase::Changed,
+			ScrollPhase::Changed,
+			ScrollPhase::Changed,
+			ScrollPhase::Ended
+		]);
+		let total: f64 = script
+			.iter()
+			.map(|(_, e)| match e {
+				Event::Magnify { delta, .. } => 1.0 + delta,
+				_ => 1.0,
+			})
+			.product();
+		assert!((total - 2.0).abs() < 1e-9, "{total}");
+	}
+
+	#[test]
+	fn a_rightward_swipe_scrolls_back_by_most_of_the_width() {
+		let script = swipe(Point::default(), SwipeDirection::Right, 1000.0);
+		let dx: f64 = script
+			.iter()
+			.map(|(_, e)| match e {
+				Event::Scroll { dx, dy: 0.0, precise: true, .. } => *dx,
+				other => panic!("not a precise horizontal scroll: {other:?}"),
+			})
+			.sum();
+		assert!((dx + 600.0).abs() < 1e-9, "{dx}");
+		assert!(matches!(script.first(), Some((0, Event::Scroll { phase: ScrollPhase::Began, .. }))));
+		assert!(matches!(script.last(), Some((1, Event::Scroll { phase: ScrollPhase::Ended, .. }))));
 	}
 }

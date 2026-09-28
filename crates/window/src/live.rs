@@ -13,7 +13,9 @@
 //! feed them through the window's `App::event`, the path real `NSEvent`s take,
 //! with the same coordinates (view points = CSS px); the OS cursor and
 //! keyboard are never touched, and an injected pointer's cursor shape is not
-//! pushed to the OS. `size W H` resizes the window's content (then settles
+//! pushed to the OS. Gestures (`pinch`, `rotate`, `swipe`, `force-click`,
+//! `touch move`) play their events one display frame apart, replying after
+//! the last. `size W H` resizes the window's content (then settles
 //! 300 ms like the harness), `shot <name>` renders the window's current
 //! frame at its pixel size to `<out>/<name>.png` plus its layout dump.
 //! `menu <id>` delivers the `Event::Menu` choosing the item would (closing
@@ -44,7 +46,7 @@ use std::{
 
 use serde_json::{Value, json};
 use stencil_platform::{
-	self as platform, EditCommand, Event, Host, MouseButton, Point, Proxy, Size,
+	self as platform, EditCommand, Event, Host, MouseButton, Point, Pointer, Proxy, Size,
 };
 use stencil_ui::gfx::Gpu;
 
@@ -55,8 +57,8 @@ use crate::{
 	menus::no_menus_json,
 	pane::capture,
 	scenario::{self, ClickTarget, Command, Op, World as _},
-	session::{MOVE_STEPS, RESIZE_MS, TYPE_DELAY_MS, write_shot},
-	synth,
+	session::{FRAME_MS, MOVE_STEPS, RESIZE_MS, TYPE_DELAY_MS, write_shot},
+	synth::{self, Script},
 	system::no_system_json,
 };
 
@@ -218,6 +220,13 @@ enum Wait<D> {
 	Done(fn(&D) -> bool, f64),
 	/// A condition on the document, then the request runs again.
 	Retry(fn(&D) -> bool, String),
+	/// A gesture's remaining events, the first due at host time `at` (s).
+	Play {
+		/// The events and the frames each waits after the previous one.
+		script: VecDeque<(u32, Event)>,
+		/// When the first is due (s).
+		at:     f64,
+	},
 }
 
 /// A request whose reply waits.
@@ -244,6 +253,8 @@ pub struct Live<D> {
 	pointer: [f32; 2],
 	/// The injected primary button is down.
 	pressed: bool,
+	/// Injected fingers on the touch screen.
+	touches: synth::Touches,
 	/// Host time (s) to quit at after a `quit` reply.
 	quit_at: Option<f64>,
 	/// The longest a request waits for a condition (s; [`App::TIMEOUT`]).
@@ -258,6 +269,7 @@ impl<D> Default for Live<D> {
 			busy:    None,
 			pointer: [0.0; 2],
 			pressed: false,
+			touches: synth::Touches::default(),
 			quit_at: None,
 			timeout: 20.0,
 		}
@@ -348,6 +360,30 @@ impl<D: crate::Doc> DocWindow<D> {
 		let now = host.now();
 		loop {
 			match busy.wait {
+				Wait::Play { ref mut script, ref mut at } => {
+					if now < *at {
+						host.request_frame_after(*at - now);
+						return Some(busy);
+					}
+					// This frame's event and those that go with it.
+					while let Some((_, event)) = script.pop_front() {
+						self.inject(host, event);
+						match script.front() {
+							Some((0, _)) => {},
+							Some((frames, _)) => {
+								*at = now + f64::from(*frames) * FRAME_MS / 1000.0;
+								break;
+							},
+							None => break,
+						}
+					}
+					if script.is_empty() {
+						let _ = busy.reply.send(control::reply(busy.result));
+						return None;
+					}
+					host.request_frame_after(*at - now);
+					return Some(busy);
+				},
 				Wait::Until(at) if now >= at => {
 					let _ = busy.reply.send(control::reply(busy.result));
 					return None;
@@ -539,8 +575,8 @@ impl<D: crate::Doc> DocWindow<D> {
 			},
 			Op::Wheel { dx, dy, opts } => {
 				let pos = point(self.live.pointer);
-				let mods = opts.mods;
-				self.inject(host, Event::PointerMove { pos, pressed: self.live.pressed, mods });
+				let (pressed, pointer, mods) = (self.live.pressed, Pointer::MOUSE, opts.mods);
+				self.inject(host, Event::PointerMove { pos, pressed, pointer, mods });
 				self.inject(host, Event::Scroll {
 					pos,
 					dx: f64::from(*dx),
@@ -552,10 +588,42 @@ impl<D: crate::Doc> DocWindow<D> {
 				});
 				done(Ok(None))
 			},
-			Op::Pinch(delta) => {
-				let pos = point(self.live.pointer);
-				self.inject(host, Event::Magnify { pos, delta: f64::from(*delta) });
+			Op::Pinch { at, scale, steps } => {
+				let pos = self.move_to_point(host, *at);
+				(Ok(None), self.play(host, synth::pinch(pos, f64::from(*scale), *steps)))
+			},
+			Op::Rotate { at, degrees, steps } => {
+				let pos = self.move_to_point(host, *at);
+				(Ok(None), self.play(host, synth::rotate(pos, f64::from(*degrees), *steps)))
+			},
+			Op::SmartMagnify(at) => {
+				let pos = self.move_to_point(host, *at);
+				self.inject(host, Event::SmartMagnify { pos });
 				done(Ok(None))
+			},
+			Op::Swipe { direction, at, discrete } => {
+				let pos = self.move_to_point(host, at.unwrap_or(self.live.pointer));
+				let script = if *discrete {
+					vec![(0, Event::Swipe { pos, direction: *direction })]
+				} else {
+					synth::swipe(pos, *direction, f64::from(self.doc.ui().viewport[0]))
+				};
+				(Ok(None), self.play(host, script))
+			},
+			Op::ForceClick(target) => {
+				let at = match target {
+					ClickTarget::At(at) => *at,
+					ClickTarget::Selector(selector) => match dump::centre_of(self.doc.ui(), selector) {
+						Ok(at) => at,
+						Err(message) => return done(Err(message)),
+					},
+				};
+				let pos = self.move_to_point(host, at);
+				(Ok(Some(json!({ "at": at }))), self.play(host, synth::force_click(pos)))
+			},
+			Op::Touch { id, action } => match self.live.touches.run(*id, *action) {
+				Ok(script) => (Ok(None), self.play(host, script)),
+				Err(message) => done(Err(message)),
 			},
 			Op::Key(combo) => match synth::combo(combo) {
 				Ok((key, mods)) => {
@@ -664,6 +732,11 @@ impl<D: crate::Doc> DocWindow<D> {
 				self.live.pressed = false;
 				done(Ok(None))
 			},
+			Op::Spelling(words) => {
+				crate::spelling::command(self.doc.ui(), words.as_deref());
+				host.request_frame();
+				done(Ok(None))
+			},
 			Op::Shot(name) => done(self.shot(name)),
 			// Routed to the hub, never here.
 			Op::Target(_) => done(Ok(None)),
@@ -728,9 +801,29 @@ impl<D: crate::Doc> DocWindow<D> {
 		for i in 1..=steps {
 			let t = i as f32 / steps as f32;
 			let at = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
-			self.inject(host, Event::PointerMove { pos: point(at), pressed: self.live.pressed, mods });
+			let (pressed, pointer) = (self.live.pressed, Pointer::MOUSE);
+			self.inject(host, Event::PointerMove { pos: point(at), pressed, pointer, mods });
 		}
 		self.live.pointer = to;
+	}
+
+	/// Moves the injected pointer to `to` in one move (the cursor sits where
+	/// a trackpad gesture happens); returns it as a view point.
+	fn move_to_point(&mut self, host: &mut Host, to: [f32; 2]) -> Point {
+		self.move_to(host, to, 1, platform::Modifiers::default());
+		point(to)
+	}
+
+	/// Injects a gesture's leading events now and schedules the rest one
+	/// display frame (or more) apart: what the reply waits for, if any.
+	fn play(&mut self, host: &mut Host, mut script: Script) -> Option<Wait<D>> {
+		let lead = script.iter().take_while(|(frames, _)| *frames == 0).count();
+		for (_, event) in script.drain(..lead) {
+			self.inject(host, event);
+		}
+		let delay = f64::from(script.first()?.0) * FRAME_MS / 1000.0;
+		host.request_frame_after(delay);
+		Some(Wait::Play { script: script.into(), at: host.now() + delay })
 	}
 
 	/// Presses or releases an injected button at the pointer; `clicks` is the
@@ -743,16 +836,16 @@ impl<D: crate::Doc> DocWindow<D> {
 		button: MouseButton,
 		mods: platform::Modifiers,
 	) {
-		let pos = point(self.live.pointer);
+		let (pos, pointer) = (point(self.live.pointer), Pointer::MOUSE);
 		if button == MouseButton::Left {
 			self.live.pressed = down;
 		}
 		self.inject(
 			host,
 			if down {
-				Event::PointerDown { pos, button, clicks, mods }
+				Event::PointerDown { pos, button, clicks, pointer, mods }
 			} else {
-				Event::PointerUp { pos, button, mods }
+				Event::PointerUp { pos, button, pointer, mods }
 			},
 		);
 	}
@@ -806,7 +899,7 @@ impl<D: crate::Doc> DocWindow<D> {
 	fn shot(&mut self, name: &str) -> Result<Option<Value>, String> {
 		let (out, page) = shot_target().ok_or("no control hub")?;
 		let now = self.doc_now();
-		self.doc.update(now);
+		self.update_doc(now);
 		let image = capture(&mut self.doc, &self.gpu, &mut self.renderer, self.transparent);
 		write_shot(self.doc.ui(), &image, &out, page, "live", name).map(Some)
 	}

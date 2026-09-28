@@ -557,7 +557,8 @@ fn is_field(doc: &Document, node: NodeId) -> bool {
 }
 
 /// One tree element: tag, id, classes, text (its own text nodes, or all
-/// text when `deep`), a few attributes, the value of fields, focus, rect.
+/// text when `deep`), a few attributes, the value of fields and the
+/// misspelled words they mark (`misspelled`), focus, rect.
 fn tree_element(doc: &mut Document, node: NodeId, deep: bool) -> Json {
 	let r = doc.rect(node);
 	let n = doc.node(node);
@@ -593,6 +594,14 @@ fn tree_element(doc: &mut Document, node: NodeId, deep: bool) -> Json {
 	}
 	if is_field(doc, node) {
 		map.insert(String::from("value"), json!(doc.input_value(node)));
+		let misspelled: Vec<String> = doc
+			.misspellings(node)
+			.into_iter()
+			.map(|m| m.word)
+			.collect();
+		if !misspelled.is_empty() {
+			map.insert(String::from("misspelled"), json!(misspelled));
+		}
 	}
 	if doc.focused() == Some(node) {
 		map.insert(String::from("focused"), json!(true));

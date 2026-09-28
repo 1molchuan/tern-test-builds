@@ -237,24 +237,29 @@ impl<A: HasUi> Build<'_, A> {
 		let tag = if ordered { Tag::Ol } else { Tag::Ul };
 		let list = self.el(parent, tag, if tasks { &["tasks"] } else { &[] });
 		for item in items {
-			let li = match item.task {
+			let (li, cb) = match item.task {
 				Some(true) => {
 					let li = self.el(list, Tag::Li, &["task", "done"]);
 					let cb = self.el(li, Tag::Span, &["cb", "on"]);
 					self.icon(cb, Icon::Check, &[]);
 					self.checkbox(cb, true);
-					li
+					(li, Some(cb))
 				},
 				Some(false) => {
 					let li = self.el(list, Tag::Li, &["task"]);
 					let cb = self.el(li, Tag::Span, &["cb"]);
 					self.checkbox(cb, false);
-					li
+					(li, Some(cb))
 				},
-				None => self.el(list, Tag::Li, &[]),
+				None => (self.el(list, Tag::Li, &[]), None),
 			};
 			let t = self.el(li, Tag::Span, &["li-t"]);
 			self.inlines(t, &item.content);
+			if let Some(cb) = cb {
+				// The box is named by its item's text.
+				let name = self.ui.text_content(t);
+				self.ui.set_attr(cb, "aria-label", name.trim().to_owned());
+			}
 			for child in &item.children {
 				self.block(t, child);
 			}

@@ -4,7 +4,7 @@
 
 use stencil_platform::{self as platform, Event};
 use stencil_ui::{
-	InputEvent, Key, Modifiers, PointerButton,
+	InputEvent, Key, Modifiers, Pointer, PointerButton, PointerType, SwipeDirection,
 	input::{
 		Blob, Cursor, DragData, DragImage, DragKinds, DragOps, DropOp, EditCommand, ScrollPhase,
 	},
@@ -14,6 +14,10 @@ use crate::SystemEvent;
 
 /// The three drop operations.
 const DROP_OPS: [DropOp; 3] = [DropOp::Copy, DropOp::Move, DropOp::Link];
+
+/// Smallest pinch step factor handed to the document: a magnification at or
+/// below -1 would flip or zero the scale, so it clamps to a tiny positive one.
+const MIN_SCALE: f64 = 1e-3;
 
 /// Platform → document drop operation.
 pub const fn drop_op(op: platform::DropOp) -> DropOp {
@@ -105,6 +109,26 @@ const fn pointer_button(b: platform::MouseButton) -> PointerButton {
 		platform::MouseButton::Left => PointerButton::Primary,
 		platform::MouseButton::Right => PointerButton::Secondary,
 		platform::MouseButton::Middle => PointerButton::Auxiliary,
+	}
+}
+
+/// Platform → document pointer identity and contact details.
+pub const fn pointer(p: platform::Pointer) -> Pointer {
+	let kind = match p.kind {
+		platform::PointerKind::Mouse => PointerType::Mouse,
+		platform::PointerKind::Pen => PointerType::Pen,
+		platform::PointerKind::Touch => PointerType::Touch,
+	};
+	Pointer { kind, id: p.id, pressure: p.pressure, tilt: p.tilt, primary: p.primary }
+}
+
+/// Platform → document swipe direction.
+pub const fn swipe_direction(d: platform::SwipeDirection) -> SwipeDirection {
+	match d {
+		platform::SwipeDirection::Left => SwipeDirection::Left,
+		platform::SwipeDirection::Right => SwipeDirection::Right,
+		platform::SwipeDirection::Up => SwipeDirection::Up,
+		platform::SwipeDirection::Down => SwipeDirection::Down,
 	}
 }
 
@@ -243,22 +267,28 @@ pub fn system_event(event: Event) -> Result<SystemEvent, Event> {
 /// instead.
 pub fn translate(event: Event) -> Option<InputEvent> {
 	Some(match event {
-		Event::PointerDown { pos, button, clicks, mods } => InputEvent::PointerDown {
+		Event::PointerDown { pos, button, clicks, pointer: p, mods } => InputEvent::PointerDown {
 			x: pos.x as f32,
 			y: pos.y as f32,
 			button: pointer_button(button),
 			clicks,
+			pointer: pointer(p),
 			mods: modifiers(mods),
 		},
-		Event::PointerUp { pos, button, mods } => InputEvent::PointerUp {
-			x:      pos.x as f32,
-			y:      pos.y as f32,
-			button: pointer_button(button),
-			mods:   modifiers(mods),
+		Event::PointerUp { pos, button, pointer: p, mods } => InputEvent::PointerUp {
+			x:       pos.x as f32,
+			y:       pos.y as f32,
+			button:  pointer_button(button),
+			pointer: pointer(p),
+			mods:    modifiers(mods),
 		},
-		Event::PointerMove { pos, mods, .. } => {
-			InputEvent::PointerMove { x: pos.x as f32, y: pos.y as f32, mods: modifiers(mods) }
+		Event::PointerMove { pos, pointer: p, mods, .. } => InputEvent::PointerMove {
+			x:       pos.x as f32,
+			y:       pos.y as f32,
+			pointer: pointer(p),
+			mods:    modifiers(mods),
 		},
+		Event::PointerCancel { id } => InputEvent::PointerCancel { id },
 		Event::PointerLeave => InputEvent::PointerLeave,
 		Event::Scroll { pos, dx, dy, precise, phase, momentum, mods } => InputEvent::Wheel {
 			x: pos.x as f32,
@@ -270,17 +300,26 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 			momentum: scroll_phase(momentum),
 			mods: modifiers(mods),
 		},
-		// Chrome turns a pinch into a ctrl+wheel whose deltaY zooms by
-		// exp(-deltaY / 100).
-		Event::Magnify { pos, delta } => InputEvent::Wheel {
-			x:        pos.x as f32,
-			y:        pos.y as f32,
-			dx:       0.0,
-			dy:       (-100.0 * (1.0 + delta).max(1e-3).ln()) as f32,
-			precise:  true,
-			phase:    ScrollPhase::None,
-			momentum: ScrollPhase::None,
-			mods:     Modifiers { ctrl: true, ..Modifiers::default() },
+		Event::Magnify { pos, delta, phase } => InputEvent::Magnify {
+			x:     pos.x as f32,
+			y:     pos.y as f32,
+			scale: (1.0 + delta).max(MIN_SCALE) as f32,
+			phase: scroll_phase(phase),
+		},
+		Event::Rotate { pos, degrees, phase } => InputEvent::Rotate {
+			x:       pos.x as f32,
+			y:       pos.y as f32,
+			degrees: degrees as f32,
+			phase:   scroll_phase(phase),
+		},
+		Event::SmartMagnify { pos } => InputEvent::SmartMagnify { x: pos.x as f32, y: pos.y as f32 },
+		Event::Swipe { pos, direction } => InputEvent::Swipe {
+			x:         pos.x as f32,
+			y:         pos.y as f32,
+			direction: swipe_direction(direction),
+		},
+		Event::Pressure { pos, stage, pressure } => {
+			InputEvent::Pressure { x: pos.x as f32, y: pos.y as f32, stage, pressure }
 		},
 		Event::Key { key: k, mods, repeat, down: true, .. } => {
 			InputEvent::KeyDown { key: key(k), mods: modifiers(mods), repeat }
@@ -350,5 +389,144 @@ mod tests {
 	fn every_document_cursor_has_its_own_platform_shape() {
 		let shapes: HashSet<platform::Cursor> = Cursor::ALL.iter().map(|&c| cursor(c)).collect();
 		assert_eq!(shapes.len(), Cursor::ALL.len(), "two CSS cursors share a platform shape");
+	}
+
+	const AT: platform::Point = platform::Point { x: 12.5, y: 40.0 };
+
+	#[test]
+	fn pointer_events_carry_the_pointer() {
+		let pen = platform::Pointer {
+			kind:     platform::PointerKind::Pen,
+			id:       7,
+			pressure: 0.25,
+			tilt:     [10.0, -20.0],
+			primary:  false,
+		};
+		let down = translate(Event::PointerDown {
+			pos:     AT,
+			button:  platform::MouseButton::Left,
+			clicks:  1,
+			pointer: pen,
+			mods:    platform::Modifiers::default(),
+		});
+		let want = Pointer {
+			kind:     PointerType::Pen,
+			id:       7,
+			pressure: 0.25,
+			tilt:     [10.0, -20.0],
+			primary:  false,
+		};
+		assert!(matches!(
+			down,
+			Some(InputEvent::PointerDown { x: 12.5, y: 40.0, button: PointerButton::Primary, pointer, .. })
+				if pointer == want
+		));
+		let touch = platform::Pointer {
+			kind: platform::PointerKind::Touch,
+			id: 3,
+			..platform::Pointer::MOUSE
+		};
+		let moved = translate(Event::PointerMove {
+			pos:     AT,
+			pressed: true,
+			pointer: touch,
+			mods:    platform::Modifiers::default(),
+		});
+		assert!(matches!(
+			moved,
+			Some(InputEvent::PointerMove {
+				pointer: Pointer { kind: PointerType::Touch, id: 3, primary: true, .. },
+				..
+			})
+		));
+		let up = translate(Event::PointerUp {
+			pos:     AT,
+			button:  platform::MouseButton::Left,
+			pointer: platform::Pointer::MOUSE,
+			mods:    platform::Modifiers::default(),
+		});
+		assert!(
+			matches!(up, Some(InputEvent::PointerUp { pointer, .. }) if pointer == Pointer::MOUSE)
+		);
+		assert_eq!(
+			translate(Event::PointerCancel { id: 3 }),
+			Some(InputEvent::PointerCancel { id: 3 })
+		);
+	}
+
+	#[test]
+	fn magnify_is_a_scale_factor_with_its_phase() {
+		let magnify = |delta, phase| translate(Event::Magnify { pos: AT, delta, phase });
+		assert_eq!(
+			magnify(0.25, platform::ScrollPhase::Changed),
+			Some(InputEvent::Magnify {
+				x:     12.5,
+				y:     40.0,
+				scale: 1.25,
+				phase: ScrollPhase::Changed,
+			})
+		);
+		// Fingers down is the gesture's start; Ctrl+wheel pinches stay phaseless.
+		assert!(matches!(
+			magnify(0.0, platform::ScrollPhase::MayBegin),
+			Some(InputEvent::Magnify { scale: 1.0, phase: ScrollPhase::Began, .. })
+		));
+		assert!(matches!(
+			magnify(-0.5, platform::ScrollPhase::None),
+			Some(InputEvent::Magnify { scale: 0.5, phase: ScrollPhase::None, .. })
+		));
+		// A step at or past -100% never zeroes or flips the scale.
+		assert!(matches!(
+			magnify(-1.5, platform::ScrollPhase::Changed),
+			Some(InputEvent::Magnify { scale, .. }) if scale > 0.0 && scale < 0.01
+		));
+	}
+
+	#[test]
+	fn rotate_keeps_its_clockwise_sign() {
+		assert_eq!(
+			translate(Event::Rotate {
+				pos:     AT,
+				degrees: -15.0,
+				phase:   platform::ScrollPhase::Ended,
+			}),
+			Some(InputEvent::Rotate {
+				x:       12.5,
+				y:       40.0,
+				degrees: -15.0,
+				phase:   ScrollPhase::Ended,
+			})
+		);
+		assert!(matches!(
+			translate(Event::Rotate {
+				pos:     AT,
+				degrees: 4.5,
+				phase:   platform::ScrollPhase::Began,
+			}),
+			Some(InputEvent::Rotate { degrees: 4.5, phase: ScrollPhase::Began, .. })
+		));
+	}
+
+	#[test]
+	fn discrete_gestures_translate() {
+		assert_eq!(
+			translate(Event::SmartMagnify { pos: AT }),
+			Some(InputEvent::SmartMagnify { x: 12.5, y: 40.0 })
+		);
+		for (from, to) in [
+			(platform::SwipeDirection::Left, SwipeDirection::Left),
+			(platform::SwipeDirection::Right, SwipeDirection::Right),
+			(platform::SwipeDirection::Up, SwipeDirection::Up),
+			(platform::SwipeDirection::Down, SwipeDirection::Down),
+		] {
+			assert_eq!(
+				translate(Event::Swipe { pos: AT, direction: from }),
+				Some(InputEvent::Swipe { x: 12.5, y: 40.0, direction: to })
+			);
+		}
+		assert_eq!(
+			translate(Event::Pressure { pos: AT, stage: 2, pressure: 0.5 }),
+			Some(InputEvent::Pressure { x: 12.5, y: 40.0, stage: 2, pressure: 0.5 })
+		);
 	}
 }

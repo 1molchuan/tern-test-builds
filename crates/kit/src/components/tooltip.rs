@@ -1,0 +1,277 @@
+//! Tooltips (`.tooltip`): the document's
+//! [`InputState::tooltip`](stencil_ui::input::InputState::tooltip) drawn as a
+//! small glass overlay under `<body>`, with the house `"Label  ⌘B"` shortcut
+//! suffix as keycaps.
+//!
+//! Every app gets them without code: `stencil-window`'s drivers keep one
+//! [`TooltipLayer`] per document and call [`TooltipLayer::sync`] after each
+//! update. Apps only write `title` (or `aria-label` on icon-only controls).
+
+use stencil_ui::{Document, NodeId, Tag, gfx, input::Tooltip};
+
+/// Gap between the anchor (or the pointer) and the tooltip, CSS px.
+const GAP: f32 = 6.0;
+/// Closest the tooltip comes to a window edge, CSS px.
+const EDGE: f32 = 8.0;
+/// Height of the arrow cursor below its hot spot, CSS px (the tooltip stays
+/// clear of it).
+const CURSOR: f32 = 18.0;
+/// Anchors taller than this place the tooltip by the pointer instead.
+const TALL: f32 = 48.0;
+/// Anchors wider than this centre the tooltip on the pointer instead.
+const WIDE: f32 = 160.0;
+/// Longest key token after the two-space separator (longer = plain text).
+const KEYS_MAX: usize = 12;
+
+/// One run of a tooltip's text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TooltipPart<'a> {
+	/// Plain text.
+	Text(&'a str),
+	/// A shortcut, one entry per keycap.
+	Keys(Vec<&'a str>),
+}
+
+/// The keycaps of a shortcut: leading modifier glyphs one each, then the
+/// key (`⇧⌘Z` → `⇧ ⌘ Z`, `esc` → `esc`); `Ctrl+Shift+A` splits at `+`.
+pub fn shortcut_keys(keys: &str) -> Vec<&str> {
+	if keys.len() > 1 && keys.contains('+') && !keys.ends_with('+') {
+		return keys.split('+').filter(|k| !k.is_empty()).collect();
+	}
+	let mut out = Vec::new();
+	let mut rest = keys;
+	while let Some(c) = rest.chars().next()
+		&& matches!(c, '⌘' | '⇧' | '⌥' | '⌃')
+		&& rest.len() > c.len_utf8()
+	{
+		out.push(&rest[..c.len_utf8()]);
+		rest = &rest[c.len_utf8()..];
+	}
+	if !rest.is_empty() {
+		out.push(rest);
+	}
+	out
+}
+
+/// Splits a tooltip into text and shortcuts by the house convention.
+///
+/// Each ` · `-separated clause may end in two spaces and a shortcut
+/// (`"Commit  ⌘⏎ · Commit and push  ⇧⌘⏎"`). Clauses without one stay text
+/// (joined with their separator); a "shortcut" with spaces or longer than 12
+/// characters is text too.
+pub fn tooltip_parts(text: &str) -> Vec<TooltipPart<'_>> {
+	let mut parts = Vec::new();
+	// Byte range of the text run being gathered.
+	let mut run: Option<(usize, usize)> = None;
+	let mut start = 0;
+	for clause in text.split(" · ") {
+		let end = start + clause.len();
+		// Clauses after the first keep their `·` in the text run.
+		let from = if start == 0 { 0 } else { start - "· ".len() };
+		let keys = clause.rfind("  ").and_then(|at| {
+			let keys = clause[at..].trim();
+			let valid = !keys.is_empty()
+				&& keys.chars().count() <= KEYS_MAX
+				&& !keys.contains(char::is_whitespace);
+			valid.then(|| (start + clause[..at].trim_end().len(), keys))
+		});
+		match keys {
+			Some((label_end, keys)) => {
+				let run_start = run.map_or(from, |(s, _)| s);
+				if label_end > run_start {
+					parts.push(TooltipPart::Text(text[run_start..label_end].trim_start()));
+				}
+				parts.push(TooltipPart::Keys(shortcut_keys(keys)));
+				run = None;
+			},
+			None => run = Some((run.map_or(from, |(s, _)| s), end)),
+		}
+		start = end + " · ".len();
+	}
+	if let Some((s, e)) = run {
+		let run = text[s..e].trim();
+		if !run.is_empty() {
+			parts.push(TooltipPart::Text(run));
+		}
+	}
+	parts
+}
+
+/// Where a `size` tooltip for `tip` goes in a `viewport`: under the anchor
+/// (and the cursor), or over it when that overflows the bottom; centred on a
+/// small anchor or else on the pointer; clamped inside the window. Returns
+/// the top-left corner and whether it sits above.
+fn place(tip: &Tooltip, size: [f32; 2], viewport: [f32; 2]) -> ([f32; 2], bool) {
+	let gfx::Rect { x, y, w, h } = tip.rect;
+	let [px, py] = tip.pointer;
+	let [tw, th] = size;
+	let [vw, vh] = viewport;
+	// The band the tooltip must not cover: the anchor and the cursor, or only
+	// the cursor on tall anchors.
+	let (top, bottom) = if h > TALL { (py, py) } else { (y, y + h) };
+	let (top, bottom) = (top.min(py), bottom.max(py + CURSOR));
+	let below = bottom + GAP;
+	let above = top - GAP - th;
+	let flip = below + th > vh - EDGE && above >= EDGE;
+	let ty = if flip { above } else { below };
+	let ty = ty.min(vh - EDGE - th).max(EDGE);
+	let cx = if w > WIDE { px } else { x + w / 2.0 };
+	let tx = (cx - tw / 2.0).min(vw - EDGE - tw).max(EDGE);
+	([tx, ty], flip)
+}
+
+/// The overlay drawing a document's tooltip; one per document, owned by the
+/// driver.
+///
+/// DOM: `<div class="tooltip [above]" role="tooltip" aria-hidden="true">
+/// <span class="tt-lbl">New branch</span><span class="kbds"><span
+/// class="kbd">⌘</span><span class="kbd">B</span></span></div>`, last under
+/// `<body>`, `position:fixed` at the placed corner (`left`/`top`). It arrives
+/// with `popIn` (none with reduced motion) and, while warm, moves to the next
+/// anchor in place; it is `aria-hidden` because the anchor already carries
+/// the text as its accessible description.
+#[derive(Debug, Default)]
+pub struct TooltipLayer {
+	/// The overlay element, while shown.
+	node:  Option<NodeId>,
+	/// The tooltip it draws.
+	shown: Option<Tooltip>,
+}
+
+impl TooltipLayer {
+	/// Brings the overlay in line with `doc.input.tooltip`: adds, refills and
+	/// places, or removes it. Returns whether the document changed (the
+	/// driver draws another frame).
+	pub fn sync(&mut self, doc: &mut Document) -> bool {
+		if doc.input.tooltip == self.shown
+			&& self
+				.node
+				.is_none_or(|n| doc.contains(n) && doc.is_attached(n))
+		{
+			return false;
+		}
+		let Some(tip) = doc.input.tooltip.clone() else {
+			if let Some(node) = self.node.take()
+				&& doc.contains(node)
+			{
+				doc.remove(node);
+			}
+			self.shown = None;
+			return true;
+		};
+		let live = self.node.filter(|&n| doc.contains(n) && doc.is_attached(n));
+		let node = if let Some(node) = live {
+			for child in doc.children(node).to_vec() {
+				doc.remove(child);
+			}
+			node
+		} else {
+			let node = doc.create(Tag::Div);
+			doc.add_class(node, "tooltip");
+			doc.set_attr(node, "role", "tooltip");
+			doc.set_attr(node, "aria-hidden", "true");
+			let body = doc.body();
+			doc.append(body, node);
+			node
+		};
+		fill(doc, node, &tip.text);
+		doc.flush();
+		let layout = &doc.node(node).layout;
+		let size = [layout.width, layout.height];
+		let ([x, y], above) = place(&tip, size, doc.viewport);
+		doc.set_style_prop(node, "left", &format!("{x}px"));
+		doc.set_style_prop(node, "top", &format!("{y}px"));
+		doc.toggle_class(node, "above", above);
+		self.node = Some(node);
+		self.shown = Some(tip);
+		true
+	}
+}
+
+/// Fills the overlay with `text`'s labels and keycaps.
+fn fill(doc: &mut Document, node: NodeId, text: &str) {
+	for part in tooltip_parts(text) {
+		let span = doc.create(Tag::Span);
+		match part {
+			TooltipPart::Text(text) => {
+				doc.add_class(span, "tt-lbl");
+				doc.append_text(span, text);
+			},
+			TooltipPart::Keys(keys) => {
+				doc.add_class(span, "kbds");
+				for key in keys {
+					let cap = doc.create(Tag::Span);
+					doc.add_class(cap, "kbd");
+					doc.append_text(cap, key);
+					doc.append(span, cap);
+				}
+			},
+		}
+		doc.append(node, span);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn parts(text: &str) -> Vec<TooltipPart<'_>> {
+		tooltip_parts(text)
+	}
+
+	#[test]
+	fn shortcut_suffix_becomes_keycaps() {
+		use TooltipPart::{Keys, Text};
+		assert_eq!(parts("New branch  ⌘B"), [Text("New branch"), Keys(vec!["⌘", "B"])]);
+		assert_eq!(parts("Redo  ⇧⌘Z"), [Text("Redo"), Keys(vec!["⇧", "⌘", "Z"])]);
+		assert_eq!(parts("Close  esc"), [Text("Close"), Keys(vec!["esc"])]);
+		assert_eq!(parts("Preferences  ⌘,"), [Text("Preferences"), Keys(vec!["⌘", ","])]);
+		assert_eq!(parts("Toggle sidebar  ["), [Text("Toggle sidebar"), Keys(vec!["["])]);
+		assert_eq!(parts("Open  Ctrl+Shift+O"), [Text("Open"), Keys(vec!["Ctrl", "Shift", "O"])]);
+		assert_eq!(parts("Zoom in  ⌘+"), [Text("Zoom in"), Keys(vec!["⌘", "+"])]);
+		assert_eq!(parts("Plain title"), [Text("Plain title")]);
+		assert_eq!(parts("Two  spaced words"), [Text("Two  spaced words")], "not a key token");
+	}
+
+	#[test]
+	fn each_clause_keeps_its_own_shortcut() {
+		use TooltipPart::{Keys, Text};
+		assert_eq!(parts("Commit  ⌘⏎ · Commit and push  ⇧⌘⏎"), [
+			Text("Commit"),
+			Keys(vec!["⌘", "⏎"]),
+			Text("· Commit and push"),
+			Keys(vec!["⇧", "⌘", "⏎"]),
+		]);
+		assert_eq!(parts("Branches · 12  1"), [Text("Branches · 12"), Keys(vec!["1"])]);
+		assert_eq!(parts("Remotes · none"), [Text("Remotes · none")]);
+	}
+
+	fn tip(rect: gfx::Rect, pointer: [f32; 2]) -> Tooltip {
+		Tooltip { text: String::new(), anchor: NodeId::default(), rect, pointer }
+	}
+
+	#[test]
+	fn placement_flips_at_the_bottom_and_clamps_to_the_window() {
+		let viewport = [800.0, 600.0];
+		let button = gfx::Rect { x: 100.0, y: 14.0, w: 28.0, h: 28.0 };
+		let ([x, y], above) = place(&tip(button, [114.0, 28.0]), [80.0, 24.0], viewport);
+		assert!(!above);
+		assert_eq!(x, 74.0, "centred on the anchor");
+		assert!(y >= 28.0 + CURSOR, "clear of the cursor");
+
+		let low = gfx::Rect { x: 760.0, y: 570.0, w: 28.0, h: 24.0 };
+		let ([x, y], above) = place(&tip(low, [774.0, 582.0]), [120.0, 24.0], viewport);
+		assert!(above, "no room below");
+		assert_eq!(y, 570.0 - GAP - 24.0);
+		assert_eq!(x, 800.0 - EDGE - 120.0, "clamped to the right edge");
+	}
+
+	#[test]
+	fn tall_wide_anchors_place_by_the_pointer() {
+		let row = gfx::Rect { x: 0.0, y: 100.0, w: 600.0, h: 300.0 };
+		let ([x, y], above) = place(&tip(row, [300.0, 200.0]), [100.0, 24.0], [800.0, 600.0]);
+		assert!(!above);
+		assert_eq!(x, 250.0);
+		assert_eq!(y, 200.0 + CURSOR + GAP);
+	}
+}

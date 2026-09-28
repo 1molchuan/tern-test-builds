@@ -100,10 +100,11 @@ fn hue(key: &str) -> u32 {
 	hash % 360
 }
 
-/// The mark gradient for `key` (a person's email, a repository's name): two
-/// close hues, like the page's `.pav` people. The same key always gets the
-/// same colours, so a repository looks alike in the dock, the topbar and the
-/// welcome list.
+/// The mark gradient for `key` (a person's email, a repository's name).
+///
+/// Two close hues, like the page's `.pav` people; the same key always gets
+/// the same colours, so a repository looks alike in the dock, the topbar and
+/// the welcome list.
 pub fn avatar_background(key: &str) -> String {
 	let h = hue(key);
 	format!("linear-gradient(135deg,hsl({h} 70% 62%),hsl({} 68% 48%))", (h + 28) % 360)

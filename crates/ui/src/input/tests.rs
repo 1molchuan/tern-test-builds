@@ -1,6 +1,7 @@
-//! Dispatch, state-flag, focus, text-field and scrolling behavior with an
-//! injected hit test (geometry-independent; the scroll-snap and smooth-scroll
-//! tests lay out a sheet for scroll extents and snap positions).
+//! Dispatch, state-flag, focus, text-field, scrolling, gesture and touch
+//! behavior with an injected hit test (geometry-independent; the scroll-snap,
+//! smooth-scroll, swipe and touch-pan tests lay out a sheet for scroll
+//! extents and snap positions).
 
 use super::{
 	scroll::{Scroller, apply},
@@ -47,21 +48,23 @@ fn down(clicks: u32) -> InputEvent {
 		y: 1.0,
 		button: PointerButton::Primary,
 		clicks,
+		pointer: Pointer::MOUSE,
 		mods: Modifiers::default(),
 	}
 }
 
 fn up() -> InputEvent {
 	InputEvent::PointerUp {
-		x:      1.0,
-		y:      1.0,
-		button: PointerButton::Primary,
-		mods:   Modifiers::default(),
+		x:       1.0,
+		y:       1.0,
+		button:  PointerButton::Primary,
+		pointer: Pointer::MOUSE,
+		mods:    Modifiers::default(),
 	}
 }
 
 fn move_to() -> InputEvent {
-	InputEvent::PointerMove { x: 1.0, y: 1.0, mods: Modifiers::default() }
+	InputEvent::PointerMove { x: 1.0, y: 1.0, pointer: Pointer::MOUSE, mods: Modifiers::default() }
 }
 
 fn key(key: Key, shift: bool) -> InputEvent {
@@ -969,7 +972,7 @@ fn wheel_scroll_clamps_and_chains_unless_contained() {
 	};
 	let path = [inner, outer, body];
 
-	assert_eq!(apply(&mut doc, &path, [0.0, 30.0], &chaining), Some(inner));
+	assert_eq!(apply(&mut doc, &path, [0.0, 30.0], &chaining), (Some(inner), [0.0, 0.0]));
 	assert_eq!(doc.node(inner).scroll, [0.0, 50.0]);
 	assert_eq!(doc.node(outer).scroll, [0.0, 20.0], "the rest chains outward");
 	let scrolled: Vec<_> = doc
@@ -980,7 +983,11 @@ fn wheel_scroll_clamps_and_chains_unless_contained() {
 		.collect();
 	assert_eq!(scrolled, [(EventKind::Scroll, inner), (EventKind::Scroll, outer)]);
 
-	assert_eq!(apply(&mut doc, &path, [0.0, 500.0], &chaining), Some(outer));
+	assert_eq!(
+		apply(&mut doc, &path, [0.0, 500.0], &chaining),
+		(Some(outer), [0.0, 420.0]),
+		"what no box took is left"
+	);
 	assert_eq!(doc.node(outer).scroll, [0.0, 100.0], "clamped to the extent");
 	apply(&mut doc, &path, [0.0, -1000.0], &chaining);
 	assert_eq!((doc.node(inner).scroll, doc.node(outer).scroll), ([0.0, 0.0], [0.0, 0.0]));
@@ -992,11 +999,11 @@ fn wheel_scroll_clamps_and_chains_unless_contained() {
 	};
 	assert_eq!(
 		apply(&mut doc, &path, [0.0, -10.0], &contained),
-		None,
+		(None, [0.0, 0.0]),
 		"contain stops chaining at the edge"
 	);
 	assert_eq!(doc.node(outer).scroll, [0.0, 0.0]);
-	assert_eq!(apply(&mut doc, &path, [5.0, 80.0], &contained), Some(inner));
+	assert_eq!(apply(&mut doc, &path, [5.0, 80.0], &contained), (Some(inner), [0.0, 0.0]));
 	assert_eq!((doc.node(inner).scroll, doc.node(outer).scroll), ([0.0, 50.0], [0.0, 0.0]));
 }
 
@@ -1316,7 +1323,7 @@ fn send_real(app: &mut App, event: InputEvent) -> bool {
 }
 
 fn move_at(x: f32, y: f32) -> InputEvent {
-	InputEvent::PointerMove { x, y, mods: Modifiers::default() }
+	InputEvent::PointerMove { x, y, pointer: Pointer::MOUSE, mods: Modifiers::default() }
 }
 
 #[test]
@@ -1356,6 +1363,7 @@ fn a_captured_resize_keeps_its_cursor_until_release() {
 		y,
 		button: PointerButton::Primary,
 		clicks: 1,
+		pointer: Pointer::MOUSE,
 		mods: Modifiers::default(),
 	};
 	send_real(&mut app, press(3.0, 50.0));
@@ -1365,10 +1373,11 @@ fn a_captured_resize_keeps_its_cursor_until_release() {
 	send_real(&mut app, InputEvent::PointerLeave);
 	assert_eq!(app.ui.input.cursor, Cursor::RowResize, "dragged out of the window");
 	send_real(&mut app, InputEvent::PointerUp {
-		x:      300.0,
-		y:      -20.0,
-		button: PointerButton::Primary,
-		mods:   Modifiers::default(),
+		x:       300.0,
+		y:       -20.0,
+		button:  PointerButton::Primary,
+		pointer: Pointer::MOUSE,
+		mods:    Modifiers::default(),
 	});
 	assert_eq!(app.ui.input.cursor, Cursor::Default, "released off the grip");
 }
@@ -1389,4 +1398,548 @@ fn programmatic_scrolls_land_on_mandatory_snap_positions() {
 	app.ui.add_class(inner, "c");
 	app.ui.scroll_into_view(inner, ScrollBlock::Start);
 	assert_eq!(scroll_top(&app, s), 700.0, "scrollIntoView (740) lands on a snap position too");
+}
+
+impl crate::HasUi for App {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
+/// Logs `kind` events reaching `node` as `label`, with `detail` of them.
+fn log_with(
+	app: &mut App,
+	node: NodeId,
+	kind: EventKind,
+	label: &'static str,
+	detail: fn(&Event) -> String,
+) {
+	app.ui.on(node, kind, move |app: &mut App, event: &mut Event| {
+		let detail = detail(event);
+		app.log.push(if detail.is_empty() { label.to_owned() } else { format!("{label} {detail}") });
+	});
+}
+
+fn pointer_detail(event: &Event) -> String {
+	let p = event.pointer;
+	format!("{:?}#{} {} {:?}", p.kind, p.id, p.pressure, event.button)
+}
+
+#[test]
+fn pointer_events_carry_their_pointer_and_mouse_pressure() {
+	let mut app = app();
+	let body = app.ui.body();
+	let button = el(&mut app, body, Tag::Button);
+	for (kind, label) in [
+		(EventKind::PointerMove, "move"),
+		(EventKind::PointerDown, "down"),
+		(EventKind::PointerUp, "up"),
+		(EventKind::Click, "click"),
+	] {
+		log_with(&mut app, button, kind, label, pointer_detail);
+	}
+	send(&mut app, move_to(), Some(button));
+	send(&mut app, down(1), Some(button));
+	send(&mut app, move_to(), Some(button));
+	send(&mut app, up(), Some(button));
+	assert_eq!(app.log, [
+		"move Mouse#1 0 Primary",
+		"down Mouse#1 0.5 Primary",
+		"move Mouse#1 0.5 Primary",
+		"up Mouse#1 0 Primary",
+		"click Mouse#1 0 Primary",
+	]);
+
+	app.log.clear();
+	let pen = Pointer { kind: PointerType::Pen, id: 7, pressure: 0.3, tilt: [10.0, -5.0], primary: true };
+	let mods = Modifiers::default();
+	let at = |pointer| InputEvent::PointerDown {
+		x: 1.0,
+		y: 1.0,
+		button: PointerButton::Primary,
+		clicks: 1,
+		pointer,
+		mods,
+	};
+	app.ui.on(button, EventKind::PointerDown, move |_: &mut App, event: &mut Event| {
+		assert_eq!(event.pointer, pen, "tilt and primary pass through");
+	});
+	send(&mut app, at(pen), Some(button));
+	send(&mut app, InputEvent::PointerUp { x: 1.0, y: 1.0, button: PointerButton::Primary, pointer: pen, mods }, Some(button));
+	assert_eq!(app.log, ["down Pen#7 0.3 Primary", "up Pen#7 0.3 Primary", "click Pen#7 0.3 Primary"]);
+}
+
+#[test]
+fn pointer_cancel_ends_the_press_without_release_or_click() {
+	let mut app = app();
+	let body = app.ui.body();
+	let button = el(&mut app, body, Tag::Button);
+	let label = el(&mut app, button, Tag::Span);
+	for (kind, name) in [
+		(EventKind::PointerCancel, "cancel"),
+		(EventKind::PointerUp, "up"),
+		(EventKind::Click, "click"),
+	] {
+		log_with(&mut app, button, kind, name, pointer_detail);
+	}
+	let pen = Pointer { kind: PointerType::Pen, id: 7, ..Pointer::MOUSE };
+	let press = InputEvent::PointerDown {
+		x: 4.0,
+		y: 6.0,
+		button: PointerButton::Primary,
+		clicks: 1,
+		pointer: pen,
+		mods: Modifiers::default(),
+	};
+	send(&mut app, press, Some(label));
+	assert!(state(&app, button, ElementState::ACTIVE));
+	assert_eq!(app.ui.input.pressed_pointer(), Some((pen, [4.0, 6.0])));
+	assert!(!send(&mut app, InputEvent::PointerCancel { id: 9 }, Some(label)), "another pointer");
+	assert!(app.ui.input.pressed().is_some());
+
+	send(&mut app, InputEvent::PointerCancel { id: 7 }, Some(label));
+	assert_eq!(app.log, ["cancel Pen#7 0 Primary"], "at the capture target, bubbling");
+	assert!(!state(&app, button, ElementState::ACTIVE));
+	assert_eq!(app.ui.input.pressed(), None);
+}
+
+#[test]
+fn magnify_and_rotate_stay_with_the_element_their_gesture_began_on() {
+	let mut app = app();
+	let body = app.ui.body();
+	let a = el(&mut app, body, Tag::Div);
+	let b = el(&mut app, body, Tag::Div);
+	let name = move |event: &Event| if event.target == a { "a" } else { "b" };
+	app.ui.on(body, EventKind::Magnify, move |app: &mut App, e: &mut Event| {
+		app.log.push(format!("magnify {} {:?} {}", name(e), e.phase, e.scale));
+	});
+	app.ui.on(body, EventKind::Rotate, move |app: &mut App, e: &mut Event| {
+		app.log.push(format!("rotate {} {:?} {}", name(e), e.phase, e.rotation));
+	});
+	app.ui.on(body, EventKind::SmartMagnify, move |app: &mut App, e: &mut Event| {
+		app.log.push(format!("smart {} {},{}", name(e), e.x, e.y));
+	});
+	let magnify = |scale, phase| InputEvent::Magnify { x: 1.0, y: 1.0, scale, phase };
+	let rotate = |degrees, phase| InputEvent::Rotate { x: 1.0, y: 1.0, degrees, phase };
+	send(&mut app, magnify(1.1, ScrollPhase::Began), Some(a));
+	send(&mut app, rotate(5.0, ScrollPhase::Began), Some(b));
+	send(&mut app, magnify(1.2, ScrollPhase::Changed), Some(b));
+	send(&mut app, rotate(-3.0, ScrollPhase::Changed), Some(a));
+	send(&mut app, magnify(1.0, ScrollPhase::Ended), Some(b));
+	send(&mut app, rotate(0.0, ScrollPhase::Ended), Some(a));
+	send(&mut app, magnify(1.5, ScrollPhase::None), Some(b));
+	send(&mut app, magnify(0.5, ScrollPhase::None), Some(a));
+	send(&mut app, InputEvent::SmartMagnify { x: 3.0, y: 4.0 }, Some(a));
+	assert_eq!(app.log, [
+		"magnify a Began 1.1",
+		"rotate b Began 5",
+		"magnify a Changed 1.2",
+		"rotate b Changed -3",
+		"magnify a Ended 1",
+		"rotate b Ended 0",
+		"magnify b None 1.5",
+		"magnify a None 0.5",
+		"smart a 3,4",
+	]);
+}
+
+#[test]
+fn a_trackpad_gestures_wheels_stay_with_the_element_it_began_on() {
+	use ScrollPhase::{Began, Changed, Ended};
+	let mut app = app();
+	let body = app.ui.body();
+	let a = el(&mut app, body, Tag::Div);
+	let b = el(&mut app, body, Tag::Div);
+	log(&mut app, a, EventKind::Wheel, "a");
+	log(&mut app, b, EventKind::Wheel, "b");
+	for (phase, momentum, over) in [
+		(Began, ScrollPhase::None, a),
+		(Changed, ScrollPhase::None, b),
+		(Ended, ScrollPhase::None, b),
+		(ScrollPhase::None, Began, b),
+		(ScrollPhase::None, Ended, b),
+		(ScrollPhase::None, ScrollPhase::None, b),
+		(Began, ScrollPhase::None, b),
+		(Changed, ScrollPhase::None, a),
+	] {
+		send(&mut app, pad(0.0, 10.0, phase, momentum), Some(over));
+	}
+	assert_eq!(app.log, ["a", "a", "a", "a", "a", "b", "b", "b"], "content sliding under the fingers");
+}
+
+/// A trackpad scroll step.
+fn pad(dx: f32, dy: f32, phase: ScrollPhase, momentum: ScrollPhase) -> InputEvent {
+	InputEvent::Wheel { x: 1.0, y: 1.0, dx, dy, precise: true, phase, momentum, mods: Modifiers::default() }
+}
+
+/// A vertical scroller whose body logs `Wheel`s and `Swipe`s, claiming
+/// swipes when `claim`; returns the app, the scroller and an item in it.
+fn swipe_app(claim: bool) -> (App, NodeId, NodeId) {
+	let (mut app, s, items) = scroller_app("");
+	let body = app.ui.body();
+	app.ui.on(body, EventKind::Swipe, move |app: &mut App, e: &mut Event| {
+		if claim && e.phase == ScrollPhase::Began {
+			e.prevent();
+		}
+		let direction = e.swipe.expect("a swipe has a direction");
+		app.log.push(format!("swipe {direction:?} {:?} {:.2}", e.phase, e.progress));
+	});
+	log(&mut app, body, EventKind::Wheel, "wheel");
+	(app, s, items[0])
+}
+
+#[test]
+fn a_claimed_swipe_reports_progress_and_commits_or_springs_back() {
+	use ScrollPhase::{Began, Changed, Ended};
+	let (mut app, s, item) = swipe_app(true);
+	for (dx, dy, phase) in [
+		(-6.0, 0.0, Began),
+		(-30.0, 2.0, Changed),
+		(-100.0, 5.0, Changed),
+		(-40.0, 0.0, Changed),
+		(0.0, 0.0, Ended),
+	] {
+		send(&mut app, pad(dx, dy, phase, ScrollPhase::None), Some(item));
+	}
+	assert_eq!(app.log, [
+		"wheel",
+		"wheel",
+		"swipe Right Began 0.00",
+		"swipe Right Changed 0.53",
+		"swipe Right Changed 0.69",
+		"swipe Right Ended 0.69",
+	]);
+	app.log.clear();
+	for (dx, momentum) in [(-20.0, Began), (-5.0, Changed), (0.0, Ended)] {
+		assert!(send(&mut app, pad(dx, 3.0, ScrollPhase::None, momentum), Some(item)));
+	}
+	assert!(app.log.is_empty(), "the momentum after a claimed swipe is swallowed: {:?}", app.log);
+	assert_eq!(scroll_top(&app, s), 2.0, "only the step before the claim scrolled");
+
+	// Slow and short: springs back.
+	let (mut app, _, item) = swipe_app(true);
+	for (dx, phase) in [(-6.0, Began), (-30.0, Changed), (-10.0, Changed), (-2.0, Changed), (0.0, Ended)] {
+		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
+	}
+	assert_eq!(app.log.last().map(String::as_str), Some("swipe Right Cancelled 0.19"));
+
+	// Far, then a flick back: springs back too.
+	let (mut app, _, item) = swipe_app(true);
+	for (dx, phase) in [(6.0, Began), (30.0, Changed), (150.0, Changed), (-20.0, Changed), (0.0, Ended)] {
+		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
+	}
+	assert_eq!(app.log[2..], ["swipe Left Began 0.00", "swipe Left Changed 0.73", "swipe Left Changed 0.65", "swipe Left Cancelled 0.65"]);
+
+	// A new gesture before the end cancels the claimed one.
+	let (mut app, _, item) = swipe_app(true);
+	for (dx, phase) in [(-6.0, Began), (-30.0, Changed), (-6.0, Began)] {
+		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
+	}
+	assert_eq!(app.log[2..], ["swipe Right Began 0.00", "swipe Right Cancelled 0.14", "wheel"]);
+}
+
+#[test]
+fn unclaimed_prevented_or_vertical_scrolls_stay_scrolls() {
+	use ScrollPhase::{Began, Changed, Ended};
+	let gesture = |app: &mut App, item: NodeId, steps: &[(f32, f32, ScrollPhase)]| {
+		for &(dx, dy, phase) in steps {
+			send(app, pad(dx, dy, phase, ScrollPhase::None), Some(item));
+		}
+	};
+	let (mut app, _, item) = swipe_app(false);
+	gesture(&mut app, item, &[(-6.0, 0.0, Began), (-30.0, 0.0, Changed), (-100.0, 0.0, Changed), (0.0, 0.0, Ended)]);
+	assert_eq!(app.log, ["wheel", "wheel", "swipe Right Began 0.00", "wheel", "wheel"], "offered once");
+
+	// A canvas that pans on Wheel never sees a swipe.
+	let (mut app, _, item) = swipe_app(true);
+	app.ui
+		.on(item, EventKind::Wheel, |_: &mut App, event: &mut Event| event.prevent());
+	gesture(&mut app, item, &[(-6.0, 0.0, Began), (-30.0, 0.0, Changed), (-100.0, 0.0, Changed)]);
+	assert_eq!(app.log, ["wheel", "wheel", "wheel"]);
+
+	let (mut app, s, item) = swipe_app(true);
+	gesture(&mut app, item, &[(0.0, 6.0, Began), (3.0, 30.0, Changed), (-100.0, 0.0, Changed)]);
+	assert_eq!(app.log, ["wheel", "wheel", "wheel"], "judged a scroll by its start");
+	assert_eq!(scroll_top(&app, s), 36.0);
+
+	let (mut app, _, item) = swipe_app(false);
+	let discrete = InputEvent::Swipe { x: 1.0, y: 1.0, direction: SwipeDirection::Up };
+	send(&mut app, discrete, Some(item));
+	assert_eq!(app.log, ["swipe Up Ended 1.00"], "a discrete swipe is a lone end");
+}
+
+#[test]
+fn force_click_fires_once_per_press_and_prevented_takes_the_click() {
+	let mut app = app();
+	let body = app.ui.body();
+	let plain = el(&mut app, body, Tag::Button);
+	let deep = el(&mut app, body, Tag::Button);
+	for node in [plain, deep] {
+		log_with(&mut app, node, EventKind::ForceClick, "force", |e| format!("{}", e.pointer.pressure));
+		log(&mut app, node, EventKind::Click, "click");
+	}
+	app.ui
+		.on(deep, EventKind::ForceClick, |_: &mut App, event: &mut Event| event.prevent());
+	let pressure = |stage, pressure| InputEvent::Pressure { x: 1.0, y: 1.0, stage, pressure };
+	assert!(!send(&mut app, pressure(2, 0.5), Some(plain)), "no press, no force click");
+	send(&mut app, down(1), Some(plain));
+	send(&mut app, pressure(1, 0.9), Some(plain));
+	send(&mut app, pressure(2, 0.4), Some(plain));
+	send(&mut app, pressure(1, 0.2), Some(plain));
+	send(&mut app, pressure(2, 0.6), Some(plain));
+	send(&mut app, up(), Some(plain));
+	assert_eq!(app.log, ["force 0.4", "click"]);
+
+	app.log.clear();
+	send(&mut app, down(1), Some(deep));
+	send(&mut app, pressure(2, 0.5), Some(deep));
+	send(&mut app, up(), Some(deep));
+	assert_eq!(app.log, ["force 0.5"]);
+}
+
+fn finger(id: u32) -> Pointer {
+	Pointer { kind: PointerType::Touch, id, pressure: 0.5, tilt: [0.0; 2], primary: id == 1 }
+}
+
+fn touch_down(id: u32, x: f32, y: f32) -> InputEvent {
+	InputEvent::PointerDown {
+		x,
+		y,
+		button: PointerButton::Primary,
+		clicks: 1,
+		pointer: finger(id),
+		mods: Modifiers::default(),
+	}
+}
+
+fn touch_move(id: u32, x: f32, y: f32) -> InputEvent {
+	InputEvent::PointerMove { x, y, pointer: finger(id), mods: Modifiers::default() }
+}
+
+fn touch_up(id: u32, x: f32, y: f32) -> InputEvent {
+	InputEvent::PointerUp { x, y, button: PointerButton::Primary, pointer: finger(id), mods: Modifiers::default() }
+}
+
+/// Logs the pointer events reaching `node` by name.
+fn log_presses(app: &mut App, node: NodeId) {
+	for (kind, label) in [
+		(EventKind::PointerEnter, "enter"),
+		(EventKind::PointerDown, "down"),
+		(EventKind::PointerMove, "move"),
+		(EventKind::PointerCancel, "cancel"),
+		(EventKind::PointerUp, "up"),
+		(EventKind::Click, "click"),
+	] {
+		log_with(app, node, kind, label, |e| {
+			if e.button == PointerButton::Primary { String::new() } else { format!("{:?}", e.button) }
+		});
+	}
+}
+
+#[test]
+fn a_tap_clicks_without_hover_tooltip_or_cursor() {
+	let mut app = app();
+	let body = app.ui.body();
+	let button = el(&mut app, body, Tag::Button);
+	app.ui.set_attr(button, "title", "Undo  ⌘Z");
+	log_presses(&mut app, button);
+	send(&mut app, touch_down(1, 5.0, 5.0), Some(button));
+	assert!(state(&app, button, ElementState::ACTIVE));
+	send(&mut app, touch_move(1, 9.0, 12.0), Some(button));
+	send(&mut app, touch_up(1, 9.0, 12.0), Some(button));
+	assert_eq!(app.log, ["down", "move", "up", "click"], "within the slop: a tap");
+	assert!(!state(&app, button, ElementState::HOVER));
+	assert!(!state(&app, button, ElementState::ACTIVE));
+	assert_eq!(app.ui.focused(), Some(button));
+	assert_eq!(app.ui.input.pointer(), None, "no hover position");
+	assert_eq!(app.ui.input.tooltip_due(), None);
+	assert_eq!(app.ui.input.cursor, Cursor::Default);
+}
+
+#[test]
+fn a_touch_drag_pans_the_scroller_after_cancelling_the_press() {
+	let (mut app, s, items) = scroller_app("");
+	log_presses(&mut app, items[0]);
+	send(&mut app, touch_down(1, 50.0, 80.0), Some(items[0]));
+	send(&mut app, touch_move(1, 50.0, 75.0), Some(items[0]));
+	assert_eq!(scroll_top(&app, s), 0.0, "within the slop");
+	send(&mut app, touch_move(1, 50.0, 50.0), Some(items[0]));
+	assert_eq!(scroll_top(&app, s), 30.0, "the content follows the finger from where it touched down");
+	send(&mut app, touch_move(1, 52.0, 20.0), Some(items[0]));
+	assert_eq!(scroll_top(&app, s), 60.0);
+	assert!(!state(&app, items[0], ElementState::ACTIVE));
+	send(&mut app, touch_up(1, 52.0, 20.0), Some(items[0]));
+	assert_eq!(app.log, ["down", "move", "cancel"]);
+	run_frames(&mut app, 0.0);
+	assert_eq!(scroll_top(&app, s), 60.0, "a finger at rest lifts without momentum");
+
+	// A press the document claimed is not panned.
+	let (mut app, s, items) = scroller_app("");
+	log_presses(&mut app, items[0]);
+	app.ui
+		.on(items[0], EventKind::PointerDown, |_: &mut App, event: &mut Event| event.prevent());
+	send(&mut app, touch_down(1, 50.0, 80.0), Some(items[0]));
+	send(&mut app, touch_move(1, 50.0, 20.0), Some(items[0]));
+	send(&mut app, touch_up(1, 50.0, 20.0), Some(items[0]));
+	assert_eq!(scroll_top(&app, s), 0.0);
+	assert_eq!(app.log, ["down", "move", "up"], "moves go on; past the slop it is no tap");
+}
+
+#[test]
+fn momentum_carries_a_flung_pan_on_and_decays_to_rest() {
+	let (mut app, s, items) = scroller_app("");
+	log(&mut app, s, EventKind::Scroll, "scroll");
+	send(&mut app, touch_down(1, 50.0, 200.0), Some(items[0]));
+	let mut t = 0.0;
+	let mut y = 200.0;
+	for _ in 0..8 {
+		t += 8.0;
+		y -= 6.0;
+		app.ui.update(t);
+		send(&mut app, touch_move(1, 50.0, y), Some(items[0]));
+	}
+	send(&mut app, touch_up(1, 50.0, y), Some(items[0]));
+	let lifted = scroll_top(&app, s);
+	assert_eq!(lifted, 48.0);
+	app.log.clear();
+	let mut tops = vec![lifted];
+	while app.ui.update(t + 16.0) {
+		t += 16.0;
+		crate::run_callbacks(&mut app);
+		tops.push(scroll_top(&app, s));
+		assert!(t < 10_000.0, "never settles");
+	}
+	let end = *tops.last().unwrap();
+	assert!(end > lifted + 200.0 && end < 900.0, "flung on: {end}");
+	let steps: Vec<f32> = tops.windows(2).map(|w| w[1] - w[0]).collect();
+	assert!(steps[0] > 5.0, "moves at the lift velocity at once: {steps:?}");
+	assert!(steps.windows(2).all(|w| w[1] <= w[0] + 1e-3), "decays: {steps:?}");
+	assert!(app.log.len() > 10, "Scroll events arrive while it moves: {}", app.log.len());
+	assert_eq!(app.ui.node(s).input.overscroll, [0.0; 2]);
+}
+
+#[test]
+fn overscroll_stretches_with_resistance_and_springs_back() {
+	let (mut app, s, items) = scroller_app("");
+	send(&mut app, touch_down(1, 50.0, 20.0), Some(items[0]));
+	send(&mut app, touch_move(1, 50.0, 80.0), Some(items[0]));
+	let over = app.ui.node(s).input.overscroll[1];
+	assert!(over < -20.0 && over > -60.0, "resisted: {over}");
+	assert_eq!(scroll_top(&app, s), 0.0, "the offset stays in range");
+	assert_eq!(app.ui.node(s).painted_scroll(), [0.0, over]);
+	assert!((app.ui.rect(items[0]).y + over).abs() < 1e-3, "painted pulled down");
+
+	send(&mut app, touch_move(1, 50.0, 50.0), Some(items[0]));
+	let back = app.ui.node(s).input.overscroll[1];
+	assert!(back > over && back < 0.0, "moving back gives up the stretch: {back}");
+	send(&mut app, touch_move(1, 50.0, 0.0), Some(items[0]));
+	assert_eq!((scroll_top(&app, s), app.ui.node(s).input.overscroll[1]), (20.0, 0.0), "then scrolls");
+	send(&mut app, touch_move(1, 50.0, 100.0), Some(items[0]));
+	assert_eq!(scroll_top(&app, s), 0.0);
+	send(&mut app, touch_up(1, 50.0, 100.0), Some(items[0]));
+	let mut overs = vec![app.ui.node(s).input.overscroll[1]];
+	assert!(overs[0] < 0.0);
+	let mut t = 0.0;
+	let mut settled = None;
+	while app.ui.update(t + 16.0) {
+		t += 16.0;
+		let over = app.ui.node(s).input.overscroll[1];
+		overs.push(over);
+		if over == 0.0 {
+			settled.get_or_insert(t);
+		}
+		assert!(t < 10_000.0, "never settles");
+	}
+	assert!(
+		overs.windows(2).all(|w| w[1] >= w[0] && w[1] <= 0.0),
+		"back to the edge, no bounce past it: {overs:?}"
+	);
+	assert_eq!((scroll_top(&app, s), *overs.last().unwrap()), (0.0, 0.0));
+	assert!(settled.is_some_and(|at| at < 600.0), "springs back promptly: {settled:?}");
+
+	// A fling into the end overshoots and settles on it.
+	app.ui.scroll_to(s, 0.0, 800.0, ScrollBehavior::Instant);
+	send(&mut app, touch_down(1, 50.0, 200.0), Some(items[0]));
+	for y in [184.0, 168.0, 152.0, 136.0] {
+		t += 8.0;
+		app.ui.update(t);
+		send(&mut app, touch_move(1, 50.0, y), Some(items[0]));
+	}
+	assert_eq!(app.ui.node(s).input.overscroll, [0.0; 2]);
+	send(&mut app, touch_up(1, 50.0, 136.0), Some(items[0]));
+	let mut peak = 0.0_f32;
+	while app.ui.update(t + 16.0) {
+		t += 16.0;
+		peak = peak.max(app.ui.node(s).input.overscroll[1]);
+		assert!(t < 20_000.0, "never settles");
+	}
+	assert!(peak > 5.0, "overshot the end: {peak}");
+	assert_eq!((scroll_top(&app, s), app.ui.node(s).input.overscroll), (900.0, [0.0; 2]));
+}
+
+#[test]
+fn a_long_press_opens_the_context_menu_instead_of_clicking() {
+	let mut app = app();
+	let body = app.ui.body();
+	let button = el(&mut app, body, Tag::Button);
+	log_presses(&mut app, button);
+	send(&mut app, touch_down(1, 5.0, 5.0), Some(button));
+	assert_eq!(app.ui.next_timer_due(), Some(LONG_PRESS_MS), "drivers wake for it");
+	app.ui.update(LONG_PRESS_MS - 1.0);
+	crate::run_callbacks(&mut app);
+	assert_eq!(app.log, ["down"]);
+	app.ui.update(LONG_PRESS_MS);
+	crate::run_callbacks(&mut app);
+	assert_eq!(app.log, ["down", "down Secondary", "up Secondary"]);
+	assert!(state(&app, button, ElementState::ACTIVE), "held until the finger lifts");
+	assert_eq!(app.ui.next_timer_due(), None);
+	send(&mut app, touch_up(1, 5.0, 5.0), Some(button));
+	assert_eq!(app.log[3..], ["up"], "no click");
+	assert!(!state(&app, button, ElementState::ACTIVE));
+
+	// Moving past the slop first (nothing to pan): no menu, no tap.
+	app.log.clear();
+	send(&mut app, touch_down(1, 5.0, 5.0), Some(button));
+	send(&mut app, touch_move(1, 5.0, 30.0), Some(button));
+	assert_eq!(app.ui.next_timer_due(), None);
+	app.ui.update(LONG_PRESS_MS * 3.0);
+	crate::run_callbacks(&mut app);
+	send(&mut app, touch_up(1, 5.0, 30.0), Some(button));
+	assert_eq!(app.log, ["down", "move", "up"]);
+}
+
+#[test]
+fn two_fingers_pinch_and_rotate_about_their_centroid() {
+	let mut app = app();
+	let body = app.ui.body();
+	let a = el(&mut app, body, Tag::Div);
+	let b = el(&mut app, body, Tag::Div);
+	log_presses(&mut app, a);
+	let name = move |event: &Event| if event.target == a { "a" } else { "b" };
+	app.ui.on(body, EventKind::Magnify, move |app: &mut App, e: &mut Event| {
+		app.log.push(format!("magnify {} {:?} {:.2} @{},{}", name(e), e.phase, e.scale, e.x, e.y));
+	});
+	app.ui.on(body, EventKind::Rotate, move |app: &mut App, e: &mut Event| {
+		app.log.push(format!("rotate {} {:?} {:.1} @{},{}", name(e), e.phase, e.rotation, e.x, e.y));
+	});
+	let send = |app: &mut App, event: InputEvent| {
+		handle(app, ui_of, event, &move |_: &Document, x: f32, _: f32| Some(if x < 150.0 { a } else { b }))
+	};
+	send(&mut app, touch_down(1, 100.0, 100.0));
+	send(&mut app, touch_down(2, 200.0, 100.0));
+	send(&mut app, touch_move(2, 300.0, 100.0));
+	send(&mut app, touch_move(2, 100.0, 300.0));
+	send(&mut app, touch_up(1, 100.0, 100.0));
+	send(&mut app, touch_move(2, 120.0, 300.0));
+	send(&mut app, touch_up(2, 120.0, 300.0));
+	assert_eq!(app.log, [
+		"down",
+		"cancel",
+		"magnify b Began 1.00 @150,100",
+		"rotate b Began 0.0 @150,100",
+		"magnify b Changed 2.00 @200,100",
+		"rotate b Changed 90.0 @100,200",
+		"magnify b Ended 1.00 @100,200",
+		"rotate b Ended 0.0 @100,200",
+	]);
 }

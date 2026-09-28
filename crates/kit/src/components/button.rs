@@ -119,7 +119,7 @@ impl<A: 'static> Component<A> for Button {
 		}
 		if let Some(title) = self.title {
 			if self.label.is_empty() {
-				ui.set_attr(root, "aria-label", title_name(&title));
+				ui.set_attr(root, "aria-label", title_name(&title).to_owned());
 			}
 			ui.set_attr(root, "title", title);
 		}

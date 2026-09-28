@@ -17,6 +17,28 @@
 //! spell-checked through a driver-provided [`spelling::SpellChecker`]
 //! following the HTML `spellcheck` attribute ([`spelling`]).
 //!
+//! Pointer events carry the [`Pointer`] behind them (mouse, pen or touch;
+//! [`Event::pointer`]); a host that takes a pen or touch contact away sends
+//! [`InputEvent::PointerCancel`], delivered as [`EventKind::PointerCancel`]
+//! with no release or click. Gestures: trackpad and two-finger pinches
+//! arrive as [`EventKind::Magnify`], rotations as [`EventKind::Rotate`]
+//! (a phased gesture stays with the element its `Began` hit), two-finger
+//! double taps as [`EventKind::SmartMagnify`] — none has a default action.
+//! A horizontal trackpad scroll that no scroll container takes is offered as
+//! a navigation [`EventKind::Swipe`], which a handler claims by preventing
+//! its `Began` (Safari's back/forward swipe; see [`SWIPE_DISTANCE`] and
+//! [`SWIPE_COMMIT`]); three-finger swipes arrive as a lone `Ended`. Force
+//! Touch pressure reaching stage 2 during a press fires
+//! [`EventKind::ForceClick`]. Touch contacts get the defaults of a touch
+//! screen: no hover or tooltip, a tap clicks, a drag past [`TOUCH_SLOP`]
+//! pans the nearest scroll container (cancelling the press) with
+//! rubber-band overscroll, momentum and spring back after the finger lifts
+//! ([`FLING_DECAY`], [`RUBBER_BAND`], [`SPRING_RATE`]), a press held
+//! [`LONG_PRESS_MS`] opens the context menu (a secondary press, no click),
+//! and two fingers pinch and rotate. Momentum and springs keep
+//! [`Document::update`] asking for frames; the long-press timer is part of
+//! [`Ui::next_timer_due`] and fires from [`crate::run_callbacks`].
+//!
 //! Handlers receive the whole app (`&mut A`); the UI is reached through the
 //! `ui_of` accessor between handler calls, so handlers may mutate the tree
 //! freely (removed nodes are skipped). Events raised by default actions and
@@ -28,25 +50,32 @@ mod dispatch;
 mod drag;
 mod field;
 mod focus;
+mod gesture;
 mod keys;
+mod momentum;
 mod pointer;
 mod scroll;
 mod select;
 mod smooth;
 mod snap;
 pub mod spelling;
+mod swipe;
 #[cfg(test)]
 mod tests;
 pub(crate) mod textops;
 mod tooltip;
+mod touch;
 
 use std::collections::VecDeque;
 
 pub(crate) use assist::perform as perform_action;
 pub use drag::{Blob, DragData, DragImage, DragKinds, DragOps, DragOut, DropOp};
+pub use momentum::{FLING_DECAY, FLING_MIN, FLING_STOP, RUBBER_BAND, SPRING_RATE};
 pub use scroll::{ScrollBehavior, ScrollBlock};
 use smallvec::SmallVec;
+pub use swipe::{SWIPE_COMMIT, SWIPE_DECIDE, SWIPE_DISTANCE, SWIPE_FLICK};
 pub use tooltip::{TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS, Tooltip};
+pub use touch::{LONG_PRESS_MS, TOUCH_SLOP};
 
 use crate::{Document, ElementState, NodeId, Ui, css::Keyword};
 
@@ -73,6 +102,11 @@ pub enum EventKind {
 	PointerEnter,
 	/// Pointer left the element (does not bubble).
 	PointerLeave,
+	/// The pointer's press ended without a release (DOM `pointercancel`):
+	/// the host took a pen or touch contact away, or the document started
+	/// panning a scroll container with a touch drag. Fired at the capture
+	/// target; no `PointerUp` or `Click` follows.
+	PointerCancel,
 	/// The element holding the pointer (the press target, or the
 	/// [`Document::set_pointer_capture`] node) left the document while the
 	/// button was down: fired at the root, once, before the next move or the
@@ -82,6 +116,34 @@ pub enum EventKind {
 	LostPointerCapture,
 	/// Wheel / trackpad scroll.
 	Wheel,
+	/// Pinch zoom (trackpad pinch, two-finger touch pinch, Ctrl+wheel on
+	/// hosts that report pinches so): [`Event::scale`] is this step's zoom
+	/// factor about the anchor ([`Event::x`], [`Event::y`]),
+	/// [`Event::phase`] the gesture phase. A phased gesture stays with the
+	/// element its `Began` hit. No default action.
+	Magnify,
+	/// Two-finger rotation (trackpad or touch): [`Event::rotation`] is this
+	/// step's increment in degrees, positive clockwise, [`Event::phase`] the
+	/// gesture phase. No default action.
+	Rotate,
+	/// Trackpad two-finger double tap at [`Event::x`], [`Event::y`] (Safari's
+	/// smart zoom): toggle between an overview and a close-up there. No
+	/// default action.
+	SmartMagnify,
+	/// Navigation swipe ([`Event::swipe`] is the way the fingers moved,
+	/// [`Event::phase`] and [`Event::progress`] its course). A horizontal
+	/// trackpad scroll gesture that no scroll container could take (and no
+	/// `Wheel` handler prevented) offers a `Began`; a handler that prevents it
+	/// claims the gesture, which then reports `Changed` with the progress
+	/// `0..=1` toward navigating and ends `Ended` (navigate) or `Cancelled`
+	/// (spring back) when the fingers lift. Unclaimed, the gesture stays a
+	/// scroll. Discrete swipes (three-finger `swipeWithEvent:`) arrive as a
+	/// lone `Ended` with progress 1.
+	Swipe,
+	/// Force click (Force Touch trackpad pressure reached stage 2 while the
+	/// primary button is down; DOM `webkitmouseforcedown`). Preventing it
+	/// suppresses the `Click` of the release.
+	ForceClick,
 	/// A scroll container's offset changed (does not bubble).
 	Scroll,
 	/// Key pressed.
@@ -253,7 +315,65 @@ cursors! {
 	ZoomOut => "zoom-out",
 }
 
-/// Scroll gesture phase (trackpads report phases; wheels do not).
+/// Kind of device behind a pointer event (DOM `PointerEvent.pointerType`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PointerType {
+	/// Mouse or trackpad.
+	#[default]
+	Mouse,
+	/// Stylus.
+	Pen,
+	/// Finger on a touch screen: no hover, one-finger drags pan the nearest
+	/// scroll container, a tap clicks, a long press opens the context menu,
+	/// two fingers pinch ([`EventKind::Magnify`]) and rotate.
+	Touch,
+}
+
+/// The pointer behind a pointer event and its contact details (DOM
+/// `PointerEvent`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pointer {
+	/// Device kind.
+	pub kind:     PointerType,
+	/// Id, stable while the contact lasts (DOM `pointerId`; the mouse is 1).
+	pub id:       u32,
+	/// Normalized pressure `0..=1` (DOM `pressure`: a mouse reports 0.5
+	/// while a button is down, else 0).
+	pub pressure: f32,
+	/// Pen tilt from vertical in degrees, `[x, y]` (DOM `tiltX` / `tiltY`).
+	pub tilt:     [f32; 2],
+	/// The primary pointer of its kind (DOM `isPrimary`).
+	pub primary:  bool,
+}
+
+impl Pointer {
+	/// The mouse: id 1, no pressure or tilt.
+	pub const MOUSE: Self =
+		Self { kind: PointerType::Mouse, id: 1, pressure: 0.0, tilt: [0.0, 0.0], primary: true };
+}
+
+impl Default for Pointer {
+	fn default() -> Self {
+		Self::MOUSE
+	}
+}
+
+/// The way the fingers moved in a navigation swipe ([`EventKind::Swipe`]).
+/// In left-to-right history, `Right` goes back and `Left` forward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SwipeDirection {
+	/// Fingers moved left.
+	Left,
+	/// Fingers moved right.
+	Right,
+	/// Fingers moved up.
+	Up,
+	/// Fingers moved down.
+	Down,
+}
+
+/// Gesture phase of a scroll, magnify or rotate (trackpads report phases;
+/// wheels and Ctrl+wheel pinches do not).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ScrollPhase {
 	/// No phase information (mouse wheel).
@@ -306,13 +426,28 @@ pub enum EditCommand {
 #[allow(missing_docs, reason = "variant docs describe their fields; x/y/mods are uniform")]
 pub enum InputEvent {
 	/// Pointer moved (viewport CSS px); `buttons` down while moving.
-	PointerMove { x: f32, y: f32, mods: Modifiers },
-	/// Button pressed; `clicks` is the platform click count.
-	PointerDown { x: f32, y: f32, button: PointerButton, clicks: u32, mods: Modifiers },
-	/// Button released.
-	PointerUp { x: f32, y: f32, button: PointerButton, mods: Modifiers },
+	PointerMove { x: f32, y: f32, pointer: Pointer, mods: Modifiers },
+	/// Button pressed (a pen or finger touched down as `Primary`); `clicks`
+	/// is the platform click count.
+	PointerDown { x: f32, y: f32, button: PointerButton, clicks: u32, pointer: Pointer, mods: Modifiers },
+	/// Button released (a pen or finger lifted).
+	PointerUp { x: f32, y: f32, button: PointerButton, pointer: Pointer, mods: Modifiers },
+	/// The host took pen or touch contact `id` away; no `PointerUp` follows.
+	PointerCancel { id: u32 },
 	/// Pointer left the window.
 	PointerLeave,
+	/// Pinch: zoom by `scale` (this step's factor, `1 + magnification`)
+	/// about `(x, y)`.
+	Magnify { x: f32, y: f32, scale: f32, phase: ScrollPhase },
+	/// Two-finger rotation by `degrees` (positive clockwise) about `(x, y)`.
+	Rotate { x: f32, y: f32, degrees: f32, phase: ScrollPhase },
+	/// Two-finger double tap at `(x, y)`.
+	SmartMagnify { x: f32, y: f32 },
+	/// Discrete swipe (three-finger `swipeWithEvent:`) at `(x, y)`.
+	Swipe { x: f32, y: f32, direction: SwipeDirection },
+	/// Force Touch pressure while the primary button is down: `stage` 0
+	/// released, 1 click, 2 force click; `pressure` within the stage.
+	Pressure { x: f32, y: f32, stage: u8, pressure: f32 },
 	/// Scroll deltas in CSS px, web convention (positive `dy` scrolls content up
 	/// / toward the end).
 	Wheel {
@@ -377,6 +512,19 @@ pub struct Event {
 	pub y:       f32,
 	/// Button for pointer down/up/click.
 	pub button:  PointerButton,
+	/// The pointer behind a pointer, click or force-click event (the mouse
+	/// for others).
+	pub pointer: Pointer,
+	/// Gesture phase (`Magnify`, `Rotate`, `Swipe`).
+	pub phase:   ScrollPhase,
+	/// Zoom factor of this `Magnify` step (1 otherwise).
+	pub scale:   f32,
+	/// Rotation of this `Rotate` step in degrees, positive clockwise.
+	pub rotation: f32,
+	/// The way the fingers moved (`Swipe`).
+	pub swipe:   Option<SwipeDirection>,
+	/// A `Swipe`'s progress toward navigating, `0..=1`.
+	pub progress: f32,
 	/// Click count (1, 2, …) for pointer down / click / dblclick.
 	pub clicks:  u32,
 	/// Wheel deltas in CSS px (web convention).
@@ -412,6 +560,12 @@ impl Event {
 			x: 0.0,
 			y: 0.0,
 			button: PointerButton::Primary,
+			pointer: Pointer::MOUSE,
+			phase: ScrollPhase::None,
+			scale: 1.0,
+			rotation: 0.0,
+			swipe: None,
+			progress: 0.0,
 			clicks: 0,
 			delta: [0.0, 0.0],
 			precise: false,
@@ -488,6 +642,12 @@ pub struct NodeInput {
 	/// Document time (ms) of the last scroll of this container (overlay
 	/// scrollbar fade).
 	pub last_scroll: f64,
+	/// Rubber-band displacement of a scroll container's content past its
+	/// scroll range `[x, y]` in CSS px, in scroll-offset terms (negative past
+	/// the start, positive past the end): a touch pan stretching past an edge,
+	/// or momentum overshooting one, until it springs back. Paint only
+	/// ([`crate::Node::painted_scroll`]); the scroll offset stays in range.
+	pub overscroll:  [f32; 2],
 	/// Undo history (text fields that were edited).
 	history:         Option<Box<field::History>>,
 	/// Paragraph x a textarea's caret keeps across consecutive Up/Down moves.
@@ -519,7 +679,7 @@ pub struct Selection {
 }
 
 /// Document-wide input state (hovered chain, pressed node, focus, capture,
-/// cursor, tooltip).
+/// cursor, tooltip, gestures, touch).
 #[derive(Default)]
 pub struct InputState {
 	/// Cursor the host should show.
@@ -580,10 +740,20 @@ pub struct InputState {
 	scrolling:          SmallVec<[NodeId; 4]>,
 	/// The box a trackpad scroll gesture latched onto.
 	latch:              Option<NodeId>,
+	/// The element the Wheel events of the trackpad scroll gesture go to.
+	wheel_target:       Option<NodeId>,
 	/// Running smooth scrolls.
 	smooth:             SmallVec<[smooth::Animation; 2]>,
 	/// User scrolls of scroll-snap containers awaiting their end.
 	snaps:              SmallVec<[snap::Pending; 2]>,
+	/// Engine-driven momentum and overscroll springs of touch pans.
+	motions:            SmallVec<[momentum::Motion; 1]>,
+	/// The elements holding the phased magnify and rotate gestures.
+	gestures:           gesture::Latches,
+	/// The navigation swipe the trackpad scroll gesture may turn into.
+	swipe:              swipe::Track,
+	/// Touch contacts and what they are doing.
+	touch:              touch::TouchState,
 	/// The selection's endpoints in tree order.
 	ordered:            Option<(TextPos, TextPos)>,
 	/// The text caret is not painted (screenshots).
@@ -605,6 +775,13 @@ impl InputState {
 		self.press.map(|press| press.button)
 	}
 
+	/// The pointer behind the press [`InputState::pressed`] reports and its
+	/// last position in viewport CSS px (the press point, updated by its
+	/// moves; drivers synthesize a swallowed touch release there).
+	pub fn pressed_pointer(&self) -> Option<(Pointer, [f32; 2])> {
+		self.press.map(|press| (press.pointer, press.pos))
+	}
+
 	/// The last pointer position in viewport CSS px (`None` after the
 	/// pointer left the window).
 	pub const fn pointer(&self) -> Option<[f32; 2]> {
@@ -615,6 +792,13 @@ impl InputState {
 	/// one is pending (drivers wake for it).
 	pub const fn tooltip_due(&self) -> Option<f64> {
 		self.tip.due()
+	}
+
+	/// Document time (ms) a held touch opens the context menu at
+	/// ([`LONG_PRESS_MS`] after it touched down), while one is pending
+	/// (drivers wake for it; [`crate::run_callbacks`] fires it).
+	pub const fn long_press_due(&self) -> Option<f64> {
+		self.touch.long_press_due()
 	}
 }
 
@@ -680,6 +864,19 @@ struct Press {
 	button:   PointerButton,
 	/// Platform click count of the press.
 	clicks:   u32,
+	/// The pointer that pressed.
+	pointer:  Pointer,
+	/// Its last position (viewport CSS px).
+	pos:      [f32; 2],
+	/// A handler prevented the `PointerDown` or a `PointerMove`: the document
+	/// handles the drag (a touch does not pan).
+	claimed:  bool,
+	/// The release clicks nothing (a prevented force click, a touch that
+	/// moved past the slop or long-pressed).
+	no_click: bool,
+	/// The press reached Force Touch stage 2 ([`EventKind::ForceClick`]
+	/// fired).
+	forced:   bool,
 }
 
 /// The state-flag chains input maintains.
@@ -780,10 +977,11 @@ pub(crate) fn scroll_range(doc: &Document, node: NodeId) -> Option<([f32; 2], [b
 /// Blink half-period of the text caret, ms.
 const CARET_BLINK_MS: f64 = 500.0;
 
-/// Advances time-based input state (scroll-snap settles, smooth scrolls,
-/// caret blink, overlay scrollbar fade, the tooltip delay). Returns whether
-/// another frame is needed for it (the tooltip delay is a timer instead:
-/// [`InputState::tooltip_due`]).
+/// Advances time-based input state (touch momentum and overscroll springs,
+/// scroll-snap settles, smooth scrolls, caret blink, overlay scrollbar fade,
+/// the tooltip delay). Returns whether another frame is needed for it (the
+/// tooltip delay and the long press are timers instead:
+/// [`InputState::tooltip_due`], [`InputState::long_press_due`]).
 pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 	if let Some(focused) = doc.input.focused
 		&& (!doc.contains(focused) || !doc.is_attached(focused))
@@ -791,6 +989,7 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 		focus::set_focus(doc, None, focus::FocusType::Script);
 	}
 	tooltip::tick(doc);
+	let moving = momentum::tick(doc);
 	let settling = snap::tick(doc);
 	let smoothing = smooth::tick(doc);
 	let fading = scroll::tick(doc);
@@ -817,7 +1016,20 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 		doc.input.caret = None;
 		false
 	};
-	settling || smoothing || fading || blinking
+	moving || settling || smoothing || fading || blinking
+}
+
+/// Runs the document's due input timers — the long press of a held touch —
+/// and delivers events queued outside input handling (Scroll events of
+/// momentum, snap and smooth scrolls; Focus/Blur from document calls).
+/// Returns whether a handler ran. Called by [`crate::run_callbacks`].
+pub(crate) fn run_due<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
+	let doc: &mut Document = ui_of(app);
+	let mut ran = false;
+	if doc.input.touch.long_press_due().is_some_and(|due| due <= doc.now) {
+		ran |= touch::long_press(app, ui_of);
+	}
+	dispatch::flush_pending(app, ui_of) || ran
 }
 
 /// Hit testing used by [`handle`]: viewport point → topmost node.
@@ -859,6 +1071,9 @@ fn handle<A: 'static>(
 	match &event {
 		InputEvent::PointerDown { .. }
 		| InputEvent::Wheel { .. }
+		| InputEvent::Magnify { .. }
+		| InputEvent::Rotate { .. }
+		| InputEvent::Swipe { .. }
 		| InputEvent::KeyDown { .. }
 		| InputEvent::WindowFocus(false)
 		| InputEvent::DragEnter { .. } => tooltip::dismiss(ui_of(app)),
@@ -866,31 +1081,62 @@ fn handle<A: 'static>(
 		_ => {},
 	}
 	let handled = match event {
-		InputEvent::PointerMove { x, y, mods } => {
+		InputEvent::PointerMove { x, y, pointer, mods } => {
 			let target = hit(app, x, y);
-			let ran = pointer::moved(app, ui_of, target, pointer::PointerInput::at([x, y], mods));
-			tooltip::moved(ui_of(app));
-			ran
-		},
-		InputEvent::PointerDown { x, y, button, clicks, mods } => {
-			let target = hit(app, x, y);
-			pointer::down(app, ui_of, target, pointer::PointerInput {
+			let p = pointer::PointerInput {
 				pos: [x, y],
-				button,
-				clicks,
-				mods,
-			})
-		},
-		InputEvent::PointerUp { x, y, button, mods } => {
-			let target = hit(app, x, y);
-			pointer::up(app, ui_of, target, pointer::PointerInput {
-				pos: [x, y],
-				button,
+				button: PointerButton::Primary,
 				clicks: 0,
+				pointer,
 				mods,
-			})
+			};
+			if p.touch() {
+				touch::moved(app, ui_of, target, p)
+			} else {
+				let ran = pointer::moved(app, ui_of, target, p);
+				tooltip::moved(ui_of(app));
+				ran
+			}
 		},
+		InputEvent::PointerDown { x, y, button, clicks, pointer, mods } => {
+			let target = hit(app, x, y);
+			let p = pointer::PointerInput { pos: [x, y], button, clicks, pointer, mods };
+			if p.touch() {
+				touch::down(app, ui_of, target, p, &hit)
+			} else {
+				pointer::down(app, ui_of, target, p)
+			}
+		},
+		InputEvent::PointerUp { x, y, button, pointer, mods } => {
+			let target = hit(app, x, y);
+			let p = pointer::PointerInput { pos: [x, y], button, clicks: 0, pointer, mods };
+			if p.touch() {
+				touch::up(app, ui_of, target, p)
+			} else {
+				pointer::up(app, ui_of, target, p)
+			}
+		},
+		InputEvent::PointerCancel { id } => touch::cancel(app, ui_of, id),
 		InputEvent::PointerLeave => pointer::leave(app, ui_of),
+		InputEvent::Magnify { x, y, scale, phase } => {
+			let target = hit(app, x, y);
+			gesture::magnify(app, ui_of, target, [x, y], scale, phase)
+		},
+		InputEvent::Rotate { x, y, degrees, phase } => {
+			let target = hit(app, x, y);
+			gesture::rotate(app, ui_of, target, [x, y], degrees, phase)
+		},
+		InputEvent::SmartMagnify { x, y } => {
+			let target = hit(app, x, y);
+			gesture::smart_magnify(app, ui_of, target, [x, y])
+		},
+		InputEvent::Swipe { x, y, direction } => {
+			let target = hit(app, x, y);
+			swipe::discrete(app, ui_of, target, [x, y], direction)
+		},
+		InputEvent::Pressure { x, y, stage, pressure } => {
+			gesture::pressure(app, ui_of, [x, y], stage, pressure)
+		},
 		InputEvent::Wheel { x, y, dx, dy, precise, phase, momentum, mods } => {
 			let target = hit(app, x, y);
 			scroll::wheel(app, ui_of, target, scroll::Wheel {

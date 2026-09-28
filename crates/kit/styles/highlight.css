@@ -1,0 +1,19 @@
+/* @kit L1200: syntax highlighting (highlight::Token) .tk-* classes, kit-only */
+/* the eleven categories on the Stencil lane hues, deepened for light pages and lifted for dark ones */
+.tk-comment{color:var(--t3)}
+.tk-keyword{color:#8a3fd6}
+.tk-function{color:#2448c4}
+.tk-variable{color:var(--t1)}
+.tk-string{color:#1d7f52}
+.tk-number{color:#b25e00}
+.tk-type{color:#0b7894}
+.tk-operator{color:#c2335f}
+.tk-punct{color:var(--t2)}
+.tk-inserted{color:var(--ok)}
+.tk-deleted{color:var(--bad)}
+[data-theme=dark] .tk-keyword{color:#c29bff}
+[data-theme=dark] .tk-function{color:#8fb6ff}
+[data-theme=dark] .tk-string{color:#5fd39c}
+[data-theme=dark] .tk-number{color:#f5b54a}
+[data-theme=dark] .tk-type{color:#4fd2ee}
+[data-theme=dark] .tk-operator{color:#ff8db2}

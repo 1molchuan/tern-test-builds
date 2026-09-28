@@ -1,6 +1,6 @@
 [package]
 name = "stencil-kit"
-description = "Stencil design system: theme tokens, fonts, motion and reusable components built on `stencil-ui` (icons: `stencil-icons`)."
+description = "Stencil design system: theme tokens, fonts, motion, reusable components built on `stencil-ui` (icons: `stencil-icons`) and syntect code highlighting."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -15,6 +15,11 @@ stencil-markdown.workspace = true
 stencil-ui.workspace = true
 tiny-skia.workspace = true
 usvg.workspace = true
+
+# Syntax highlighting (`highlight`): Oniguruma does not build for wasm32.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+parking_lot.workspace = true
+syntect.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

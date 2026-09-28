@@ -8,7 +8,10 @@
 //! document, like a real display. Background work (worker threads waking the
 //! app) is applied between frames; commands that wait for it
 //! ([`Settle::Until`]) let virtual time follow the wall clock meanwhile.
-//! Input commands synthesize the events Playwright sends. `shot` renders the
+//! Input commands synthesize the events Playwright sends; gestures (`pinch`,
+//! `rotate`, `smart-magnify`, `swipe`, `force-click`, `touch`) send the
+//! platform events a host would, through the window driver's translation,
+//! their steps one frame apart on the virtual clock. `shot` renders the
 //! target document to a PNG plus a layout dump.
 //!
 //! Native menus ([`Menus`]) are not drawn (shots never show them): after
@@ -43,9 +46,10 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use stencil_kit::TooltipLayer;
 use stencil_platform as platform;
 use stencil_ui::{
-	InputEvent, Modifiers, PointerButton,
+	InputEvent, Modifiers, Pointer, PointerButton,
 	a11y::accesskit::ActionRequest,
 	gfx::{self, Gpu, Renderer},
 };
@@ -59,12 +63,12 @@ use crate::{
 	perf::{self, Perf},
 	scenario::{self, ClickTarget, Command, Op, ScenarioError, Step, World as _},
 	secrets::Secrets,
-	synth,
+	synth::{self, Script},
 	system::{self, no_system_json},
 };
 
 /// One display frame at 120 Hz, in ms.
-const FRAME_MS: f64 = 1000.0 / 120.0;
+pub const FRAME_MS: f64 = 1000.0 / 120.0;
 /// From the page's boot-time CSS animations starting (the document is built
 /// ~30 ms into navigation) to `document.fonts.ready` resolving in the
 /// harness's `openPage`, measured in headless Chromium: 140–170 ms.
@@ -126,6 +130,10 @@ struct Slot {
 	transparent: bool,
 	/// Pointer position in viewport CSS px.
 	pointer:     [f32; 2],
+	/// Fingers the scenario holds on its touch screen.
+	touches:     synth::Touches,
+	/// The document's tooltip overlay.
+	tooltip:     TooltipLayer,
 }
 
 /// A headless app instance with its GPU, renderers and virtual clocks.
@@ -282,6 +290,8 @@ impl<A: App> Session<A> {
 			viewport,
 			transparent: window.material.is_some(),
 			pointer: [viewport.width / 2.0, viewport.height / 2.0],
+			touches: synth::Touches::default(),
+			tooltip: TooltipLayer::default(),
 		};
 		let mut session = Self {
 			gpu,
@@ -323,6 +333,8 @@ impl<A: App> Session<A> {
 		Pane::waker(&mut self.app, Arc::clone(&wake));
 		self.companions.clear();
 		self.slots.truncate(1);
+		// A rebooted app has a new document.
+		self.slots[0].tooltip = TooltipLayer::default();
 		for c in self.app.companions() {
 			let mut doc = c.doc;
 			doc.waker(Arc::clone(&wake));
@@ -334,9 +346,25 @@ impl<A: App> Session<A> {
 				viewport,
 				transparent: c.options.material.is_some(),
 				pointer: [viewport.width / 2.0, viewport.height / 2.0],
+				touches: synth::Touches::default(),
+				tooltip: TooltipLayer::default(),
 			});
 			self.companions.push(doc);
 		}
+		// Every word is spelled right until a `spelling` command says not.
+		for i in 0..self.slots.len() {
+			crate::spelling::command(self.pane(i).doc(), Some(&[]));
+		}
+	}
+
+	/// [`Pane::update`] of document `i` to `now`, its spell checks (against
+	/// the deterministic dictionary, synchronously), then its tooltip
+	/// overlay. Returns whether another frame is needed.
+	fn update_pane(&mut self, i: usize, now: f64) -> bool {
+		let (pane, slot, _) = self.parts(i);
+		let more = pane.update(now);
+		pane.doc().check_spelling_now();
+		slot.tooltip.sync(pane.doc()) || more
 	}
 
 	/// Document `i` (0: the app).
@@ -351,10 +379,9 @@ impl<A: App> Session<A> {
 	/// Every document (the app's, then its companions') with its `target`
 	/// name, for inspection between commands.
 	pub(crate) fn documents(&mut self) -> Vec<(&'static str, &mut stencil_ui::Document)> {
-		let names: Vec<&'static str> = self.slots.iter().map(|s| s.name).collect();
-		let mut docs: Vec<&mut stencil_ui::Document> = vec![Pane::doc(&mut self.app)];
-		docs.extend(self.companions.iter_mut().map(|c| c.doc()));
-		names.into_iter().zip(docs).collect()
+		let docs = std::iter::once(Pane::doc(&mut self.app))
+			.chain(self.companions.iter_mut().map(|c| c.doc()));
+		self.slots.iter().map(|s| s.name).zip(docs).collect()
 	}
 
 	/// Document `i`, its driver state and the GPU, borrowed side by side.
@@ -429,6 +456,7 @@ impl<A: App> Session<A> {
 			let v = self.slots[i].viewport;
 			self.set_viewport(i, Viewport { scale, ..v });
 			self.slots[i].pointer = [v.width / 2.0, v.height / 2.0];
+			self.slots[i].touches = synth::Touches::default();
 			self.pane(i).appearance(dark);
 		}
 		for open in self.opens.clone() {
@@ -480,11 +508,12 @@ impl<A: App> Session<A> {
 					self.move_to(*at, 1, Modifiers::default());
 				}
 				let [x, y] = self.slots[self.target].pointer;
-				let (button, mods) = (PointerButton::Primary, Modifiers::default());
+				let (button, pointer, mods) =
+					(PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
 				self.input(if matches!(op, Op::Down(_)) {
-					InputEvent::PointerDown { x, y, button, clicks: 1, mods }
+					InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods }
 				} else {
-					InputEvent::PointerUp { x, y, button, mods }
+					InputEvent::PointerUp { x, y, button, pointer, mods }
 				});
 				self.frame();
 			},
@@ -501,9 +530,10 @@ impl<A: App> Session<A> {
 				} else {
 					PointerButton::Primary
 				};
+				let pointer = Pointer::MOUSE;
 				for n in 1..=*clicks {
-					self.input(InputEvent::PointerDown { x, y, button, clicks: n, mods });
-					self.input(InputEvent::PointerUp { x, y, button, mods });
+					self.input(InputEvent::PointerDown { x, y, button, clicks: n, pointer, mods });
+					self.input(InputEvent::PointerUp { x, y, button, pointer, mods });
 				}
 				self.frame();
 			},
@@ -514,7 +544,7 @@ impl<A: App> Session<A> {
 			Op::Wheel { dx, dy, opts } => {
 				let [x, y] = self.slots[self.target].pointer;
 				let mods = crate::modifiers(opts.mods);
-				self.input(InputEvent::PointerMove { x, y, mods });
+				self.input(InputEvent::PointerMove { x, y, pointer: Pointer::MOUSE, mods });
 				self.input(InputEvent::Wheel {
 					x,
 					y,
@@ -527,11 +557,39 @@ impl<A: App> Session<A> {
 				});
 				self.frame();
 			},
-			Op::Pinch(delta) => {
-				let [x, y] = self.slots[self.target].pointer;
-				let pos = platform::Point { x: f64::from(x), y: f64::from(y) };
-				self.platform(platform::Event::Magnify { pos, delta: f64::from(*delta) });
-				self.frame();
+			Op::Pinch { at, scale, steps } => {
+				let pos = self.move_to_point(*at);
+				self.play(synth::pinch(pos, f64::from(*scale), *steps));
+			},
+			Op::Rotate { at, degrees, steps } => {
+				let pos = self.move_to_point(*at);
+				self.play(synth::rotate(pos, f64::from(*degrees), *steps));
+			},
+			Op::SmartMagnify(at) => {
+				let pos = self.move_to_point(*at);
+				self.play(vec![(0, platform::Event::SmartMagnify { pos })]);
+			},
+			Op::Swipe { direction, at, discrete } => {
+				let at = at.unwrap_or(self.slots[self.target].pointer);
+				let pos = self.move_to_point(at);
+				let width = f64::from(self.slots[self.target].viewport.width);
+				self.play(if *discrete {
+					vec![(0, platform::Event::Swipe { pos, direction: *direction })]
+				} else {
+					synth::swipe(pos, *direction, width)
+				});
+			},
+			Op::ForceClick(target) => {
+				let at = match target {
+					ClickTarget::At(at) => *at,
+					ClickTarget::Selector(selector) => dump::centre_of(self.target().doc(), selector)?,
+				};
+				let pos = self.move_to_point(at);
+				self.play(synth::force_click(pos));
+			},
+			Op::Touch { id, action } => {
+				let script = self.slots[self.target].touches.run(*id, *action)?;
+				self.play(script);
 			},
 			Op::Key(combo) => {
 				let (key, mods) = synth::combo(combo)?;
@@ -677,6 +735,10 @@ impl<A: App> Session<A> {
 				for i in 0..self.slots.len() {
 					self.system_event(i, &SystemEvent::Power(*power));
 				}
+			},
+			Op::Spelling(words) => {
+				crate::spelling::command(self.target().doc(), words.as_deref());
+				self.frame();
 			},
 		}
 		Ok(None)
@@ -889,7 +951,7 @@ impl<A: App> Session<A> {
 		let mut more = false;
 		for i in 0..self.slots.len() {
 			let now = self.doc_now;
-			more |= self.pane(i).update(now);
+			more |= self.update_pane(i, now);
 		}
 		self.timings.update = ms_since(start);
 		self.frames += 1;
@@ -908,9 +970,8 @@ impl<A: App> Session<A> {
 		self.settle_menus();
 		for i in 1..self.slots.len() {
 			let (now, doc_now) = (self.now, self.doc_now);
-			let pane = self.pane(i);
-			pane.tick(now);
-			pane.update(doc_now);
+			self.pane(i).tick(now);
+			self.update_pane(i, doc_now);
 		}
 		let timer_due = self
 			.app
@@ -927,7 +988,7 @@ impl<A: App> Session<A> {
 		Pane::tick(&mut self.app, self.now);
 		sample.tick = ms_since(start);
 		let start = Instant::now();
-		let more = Pane::update(&mut self.app, self.doc_now);
+		let more = self.update_pane(0, self.doc_now);
 		self.frames += 1;
 		sample.update = ms_since(start);
 		let flushed = std::mem::take(&mut self.app.doc().flush_times);
@@ -1001,9 +1062,28 @@ impl<A: App> Session<A> {
 			let t = i as f32 / steps.max(1) as f32;
 			let x = from[0] + (to[0] - from[0]) * t;
 			let y = from[1] + (to[1] - from[1]) * t;
-			self.input(InputEvent::PointerMove { x, y, mods });
+			self.input(InputEvent::PointerMove { x, y, pointer: Pointer::MOUSE, mods });
 		}
 		self.slots[self.target].pointer = to;
+		self.frame();
+	}
+
+	/// Moves the pointer to `to` in one move (the cursor sits where a
+	/// trackpad gesture happens); returns it as a platform point.
+	fn move_to_point(&mut self, to: [f32; 2]) -> platform::Point {
+		self.move_to(to, 1, Modifiers::default());
+		platform::Point { x: f64::from(to[0]), y: f64::from(to[1]) }
+	}
+
+	/// Feeds a gesture's events to the target on the virtual clock: each
+	/// after its frames have passed, then a final update.
+	fn play(&mut self, script: Script) {
+		for (frames, event) in script {
+			if frames > 0 {
+				self.advance(f64::from(frames) * FRAME_MS);
+			}
+			self.platform(event);
+		}
 		self.frame();
 	}
 
@@ -1228,7 +1308,7 @@ pub fn run_file<A: App>(
 
 /// [`run_file`], calling `seen` with the session and the shot name after
 /// every `shot` step and once more (with `"end"`) when the scenario is over.
-pub(crate) fn run_file_observed<A: App>(
+pub fn run_file_observed<A: App>(
 	session: &mut Session<A>,
 	path: &Path,
 	out_dir: PathBuf,
@@ -1670,5 +1750,257 @@ mod tests {
 			},
 			SystemEvent::GlobalShortcut(shortcut),
 		]);
+	}
+
+	/// A document that shares, registers its associations and keeps a
+	/// secret from buttons, logging its boot arguments and system events.
+	struct Launcher {
+		/// The UI.
+		ui:      Ui<Self>,
+		/// Its system integration.
+		system:  crate::System,
+		/// Its secure storage, taken at boot.
+		secrets: crate::Secrets,
+		/// The arguments it booted from.
+		args:    Vec<String>,
+		/// System events as they arrive.
+		events:  Vec<SystemEvent>,
+	}
+
+	impl HasUi for Launcher {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl Doc for Launcher {
+		fn system(&mut self) -> Option<&mut crate::System> {
+			Some(&mut self.system)
+		}
+
+		fn system_event(&mut self, event: &SystemEvent) {
+			self.events.push(event.clone());
+		}
+	}
+
+	impl App for Launcher {
+		type World = NoWorld<Self>;
+
+		const NAME: &'static str = "launcher";
+
+		fn window() -> platform::WindowOptions {
+			platform::WindowOptions::default()
+		}
+
+		fn boot(args: &[String], _: Mode) -> Result<Self, String> {
+			let mut ui = Ui::new();
+			ui.add_sheet("launcher.css", "div{height:50px}", 0);
+			let body = ui.body();
+			let mut div = |class: &str| {
+				let node = ui.create(stencil_ui::Tag::Div);
+				ui.append(body, node);
+				ui.add_class(node, class);
+				node
+			};
+			let (share, register, keep) = (div("share"), div("register"), div("keep"));
+			ui.on(share, EventKind::Click, |app: &mut Self, _| {
+				let data = platform::ShareData {
+					text: Some("hello".to_owned()),
+					urls: vec!["https://stencil.so".to_owned()],
+					..Default::default()
+				};
+				let anchor = platform::Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 };
+				app.system.share(data, anchor);
+			});
+			ui.on(register, EventKind::Click, |app: &mut Self, _| {
+				app.system.register_associations();
+				app.system.is_default_for_scheme("launcher");
+			});
+			ui.on(keep, EventKind::Click, |app: &mut Self, _| {
+				app.secrets.set("token", b"s3cret").expect("the headless store takes it");
+			});
+			Ok(Self {
+				ui,
+				system: crate::System::default(),
+				secrets: crate::secrets(),
+				args: args.to_vec(),
+				events: Vec::new(),
+			})
+		}
+	}
+
+	/// A [`Launcher`] session started from `args`, its first scenario open.
+	fn launcher(args: &[&str]) -> Session<Launcher> {
+		let args = args.iter().map(|arg| (*arg).to_owned()).collect();
+		let mut session = Session::<Launcher>::new(args).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("launch", PathBuf::new(), viewport, false, "")
+			.expect("boots");
+		session
+	}
+
+	#[test]
+	fn launch_opens_arrive_after_boot_and_second_launches_split_theirs() {
+		let mut session =
+			launcher(&["--open-url", "launcher://a", "--flag", "--open-file=/tmp/x.txt", "rest"]);
+		assert_eq!(session.app().args, ["--flag", "rest"]);
+		assert_eq!(session.app().events, [
+			SystemEvent::OpenUrl("launcher://a".to_owned()),
+			SystemEvent::OpenFiles(vec!["/tmp/x.txt".into()]),
+		]);
+
+		session.app().events.clear();
+		session
+			.control("second-instance --open-url launcher://b tail")
+			.0
+			.expect("delivered");
+		let cwd = std::env::current_dir().unwrap_or_default();
+		assert_eq!(session.app().events, [
+			SystemEvent::SecondInstance { args: vec!["tail".to_owned()], cwd },
+			SystemEvent::OpenUrl("launcher://b".to_owned()),
+		]);
+	}
+
+	#[test]
+	fn share_finish_answers_the_shown_share() {
+		let mut session = launcher(&[]);
+		let mut run = |line: &str| session.control(line).0;
+		assert_eq!(run("share-finish"), Err("share-finish: no share UI is shown".to_owned()));
+		run("click .share").expect("shares");
+		let system = run("system").expect("system").expect("json");
+		assert_eq!(system["share"]["text"], json!("hello"));
+		assert_eq!(system["share"]["urls"], json!(["https://stencil.so"]));
+		assert_eq!(system["share"]["anchor"], json!([1.0, 2.0, 3.0, 4.0]));
+		run("share-finish com.apple.share.Mail.compose").expect("finishes");
+		assert_eq!(run("system").expect("system").expect("json")["share"], Value::Null);
+		assert_eq!(run("share-finish cancel"), Err("share-finish: no share UI is shown".to_owned()));
+		drop(run);
+		assert_eq!(session.app().events, [SystemEvent::ShareFinished(Some(
+			"com.apple.share.Mail.compose".to_owned()
+		))]);
+	}
+
+	#[test]
+	fn headless_secrets_stay_in_memory_per_boot() {
+		let mut session = launcher(&[]);
+		session.control("click .keep").0.expect("keeps a secret");
+		let system = session.control("system").0.expect("system").expect("json");
+		assert_eq!(system["secrets"], json!(["token"]), "account names only");
+		let secrets = session.app().secrets.clone();
+		assert_eq!(secrets.get("token"), Ok(Some(b"s3cret".to_vec())));
+		let cipher = secrets.encrypt(b"plain").expect("encrypts");
+		assert_ne!(cipher, b"plain");
+		assert_eq!(secrets.decrypt(&cipher), Ok(b"plain".to_vec()));
+		assert!(secrets.decrypt(b"plain").is_err(), "foreign ciphertext is refused");
+		assert_eq!(secrets.delete("token"), Ok(true));
+		assert_eq!(secrets.get("token"), Ok(None));
+
+		secrets.set("left", b"over").expect("stores");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("again", PathBuf::new(), viewport, false, "")
+			.expect("boots again");
+		assert_eq!(session.app().secrets.get("left"), Ok(None), "every boot starts empty");
+		let system = session.control("system").0.expect("system").expect("json");
+		assert_eq!(system["secrets"], json!([]));
+	}
+
+	#[test]
+	fn headless_registration_only_flips_the_recorded_state() {
+		let _ = crate::set_associations(platform::Associations {
+			schemes:    vec![platform::UrlScheme {
+				scheme: "launcher".to_owned(),
+				name:   "Launcher link".to_owned(),
+			}],
+			file_types: Vec::new(),
+		});
+		let mut session = launcher(&[]);
+		session.control("click .register").0.expect("registers");
+		let system = session.control("system").0.expect("system").expect("json");
+		assert_eq!(system["associations"]["registered"], json!(true));
+		assert_eq!(session.app().events, [
+			SystemEvent::Associations { registered: true },
+			SystemEvent::DefaultForScheme { scheme: "launcher".to_owned(), default: true },
+		]);
+	}
+
+	/// Two titled toolbar buttons on the kit.
+	struct Tools {
+		/// The UI.
+		ui: Ui<Self>,
+	}
+
+	impl HasUi for Tools {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl Doc for Tools {}
+
+	impl App for Tools {
+		type World = NoWorld<Self>;
+
+		const NAME: &'static str = "tools";
+
+		fn window() -> platform::WindowOptions {
+			platform::WindowOptions::default()
+		}
+
+		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
+			let mut ui = Ui::new();
+			stencil_kit::install(&mut ui);
+			let body = ui.body();
+			for (class, title, left) in [("a", "New branch  ⌘B", 40), ("b", "Undo  ⌘Z", 80)] {
+				let button = ui.create(stencil_ui::Tag::Button);
+				ui.add_class(button, class);
+				ui.set_attr(button, "title", title);
+				let style = format!("position:absolute;left:{left}px;top:20px;width:28px;height:28px");
+				ui.set_style(button, style.as_str());
+				ui.append(body, button);
+			}
+			Ok(Self { ui })
+		}
+	}
+
+	/// The tooltip overlay's keycaps (`None` while none shows).
+	fn shown_keys(session: &mut Session<Tools>) -> Option<Vec<String>> {
+		let doc: &mut stencil_ui::Document = session.app().ui();
+		let body = doc.body();
+		let tip = doc
+			.children(body)
+			.iter()
+			.copied()
+			.find(|&n| doc.has_class(n, "tooltip"))?;
+		let caps = dump::query(doc, ".tooltip .kbd").expect("selector");
+		assert!(caps.iter().all(|&c| doc.ancestors(c).any(|a| a == tip)));
+		Some(caps.iter().map(|&c| doc.text_content(c)).collect())
+	}
+
+	#[test]
+	fn tooltips_show_after_a_rest_switch_warm_and_hide_on_press() {
+		let mut session = Session::<Tools>::new(Vec::new()).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("tips", PathBuf::new(), viewport, false, "")
+			.expect("boots");
+		let run = |session: &mut Session<Tools>, line: &str| {
+			session.control(line).0.expect(line);
+		};
+
+		run(&mut session, "hover .a");
+		run(&mut session, "wait 400");
+		assert_eq!(shown_keys(&mut session), None, "still resting");
+		run(&mut session, "wait 200");
+		assert_eq!(shown_keys(&mut session), Some(vec!["⌘".to_owned(), "B".to_owned()]));
+
+		run(&mut session, "hover .b");
+		run(&mut session, "wait 16");
+		assert_eq!(shown_keys(&mut session), Some(vec!["⌘".to_owned(), "Z".to_owned()]), "warm");
+
+		run(&mut session, "click .b");
+		run(&mut session, "wait 1000");
+		assert_eq!(shown_keys(&mut session), None, "a press dismisses it");
 	}
 }

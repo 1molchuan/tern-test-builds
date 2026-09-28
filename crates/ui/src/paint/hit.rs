@@ -84,7 +84,8 @@ pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
 			continue;
 		}
 		let l = &n.layout;
-		let (bx, by) = (geo.origin[0] - n.scroll[0], geo.origin[1] - n.scroll[1]);
+		let scroll = n.painted_scroll();
+		let (bx, by) = (geo.origin[0] - scroll[0], geo.origin[1] - scroll[1]);
 		let mut hit_span = None;
 		for inline in l.inline.iter().chain(&l.anonymous) {
 			for &span in inline.spans.iter().rev() {
@@ -153,7 +154,8 @@ pub fn client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
 	let mut out: Option<gfx::Rect> = None;
 	for inline in hn.layout.inline.iter().chain(&hn.layout.anonymous) {
 		for r in inline.span_rects(node) {
-			let r = convert::rect4(r).translate(-hn.scroll[0], -hn.scroll[1]);
+			let scroll = hn.painted_scroll();
+			let r = convert::rect4(r).translate(-scroll[0], -scroll[1]);
 			let r = geometry::map_rect(&m, &r);
 			out = Some(out.map_or(r, |o| o.union(&r)));
 		}

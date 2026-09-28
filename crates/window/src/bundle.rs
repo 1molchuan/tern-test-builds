@@ -59,8 +59,7 @@ pub fn write(
 	let exe = std::env::current_exe().map_err(BundleError::Executable)?;
 	let exe_name = exe
 		.file_name()
-		.map(|name| name.to_string_lossy().into_owned())
-		.unwrap_or_else(|| app.name.clone());
+		.map_or_else(|| app.name.clone(), |name| name.to_string_lossy().into_owned());
 	let bundle = out.join(format!("{}.app", app.name));
 	if bundle.exists() {
 		if !bundle.join("Contents/Info.plist").is_file() {

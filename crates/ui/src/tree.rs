@@ -467,6 +467,15 @@ impl Node {
 		matches!(self.kind, NodeKind::Text(_))
 	}
 
+	/// The offset paint shifts a scroll container's content by: the scroll
+	/// offset plus the rubber-band overscroll of a touch pan
+	/// ([`input::NodeInput::overscroll`]), which may lie outside the
+	/// scrollable range.
+	pub const fn painted_scroll(&self) -> [f32; 2] {
+		let over = self.input.overscroll;
+		[self.scroll[0] + over[0], self.scroll[1] + over[1]]
+	}
+
 	/// Whether the class list contains `class`.
 	pub fn has_class(&self, class: Atom) -> bool {
 		self.classes.contains(&class)

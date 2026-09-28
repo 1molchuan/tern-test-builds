@@ -7,6 +7,8 @@
 //! <app> serve [--control EP] [--out DIR] [ARGS] a headless session on a control endpoint
 //! <app> ctl [--control EP] COMMAND…             one command to `serve` or a window
 //! <app> ctl [--control EP] --file SCENARIO      a scenario's commands, paced by the replies
+//! <app> register | unregister                   URL schemes and file types for this user
+//! <app> bundle [--out DIR] [--version V]        a macOS `<Name>.app` of this executable
 //! ```
 //!
 //! `EP` is a Unix-domain socket path or a loopback TCP port (0: any free
@@ -18,12 +20,26 @@
 //! (`ARGS`, flags in [`App::VALUE_FLAGS`] with their value) go to
 //! [`App::boot`]. With [`App::SINGLE_INSTANCE`], opening the window while
 //! another instance runs hands the launch to it and exits 0.
+//!
+//! Before anything else the runtime sets the app's identity
+//! ([`App::identity`]) and associations ([`App::ASSOCIATIONS`]). The window
+//! (and `serve` / `shot`) take `--open-url URL` and `--open-file PATH` (how
+//! registered links and files launch the app) out of the arguments and
+//! deliver them as `SystemEvent::OpenUrl` / `OpenFiles` once the document is
+//! attached; the window's [`Secrets`](crate::Secrets) are the system's.
+//! `register` / `unregister` register the associations for the current
+//! user (the app becomes its schemes' default handler) or undo it, printing
+//! what they did; `bundle` writes `<DIR>/<DISPLAY_NAME>.app` (default
+//! `target/bundle`) with this executable, an `Info.plist` declaring the
+//! identity and associations at version `V` (default: the workspace
+//! version) and the document icons, on macOS only.
 
 use std::{
 	path::{Path, PathBuf},
 	process::ExitCode,
 };
 
+use stencil_platform::Associations;
 use stencil_ui::gfx::Gpu;
 
 use crate::{
@@ -31,6 +47,7 @@ use crate::{
 	control::{self, Endpoint, Listener},
 	live,
 	session::{self, Session, SizeOverride},
+	system,
 };
 
 /// A command-line error: printed with the usage, exit code 2.
@@ -49,14 +66,21 @@ fn usage<A: App>() -> String {
   {name} serve [--control EP] [--out DIR] [ARGS]   a headless session on a control endpoint
   {name} ctl [--control EP] COMMAND...             send one command to `serve` or a window
   {name} ctl [--control EP] --file SCENARIO        send a scenario's commands, paced by the replies
+  {name} register                                  register the app's URL schemes and file types
+                                                   for this user (default handler of its schemes)
+  {name} unregister                                undo `register`
+  {name} bundle [--out DIR] [--version V]          write DIR/<Name>.app (default target/bundle)
+                                                   around this executable (macOS)
 
 EP is a Unix-domain socket path or a TCP port on 127.0.0.1 (0: any free port);
 serve and ctl default to {}. Shots default to target/shots/{name}.
+The window, shot and serve take --open-url URL and --open-file PATH (delivered to the app as
+system events once it runs); registered links and files launch the app with them.
 Control commands: any scenario command, dump [SEL], tree [SEL], pick X Y, state, stats,
 layers, a11y (the accessibility tree; `a11y ACTION SEL [VALUE]` performs a screen reader's
-action), menus, system (dialogs, notifications, shell calls, Dock and window state; answered by
-`dialog`, `notification-click`, `global-shortcut`, ...), perf [on|off|reset], resize W H, thaw,
-quit.
+action), menus, system (dialogs, notifications, shell calls, shares, Dock and window state,
+associations, headless secret accounts; answered by `dialog`, `notification-click`,
+`global-shortcut`, `share-finish`, ...), perf [on|off|reset], resize W H, thaw, quit.
 
 environment:
   STENCIL_GPU=high-performance|low-power   adapter preference (default high-performance)
@@ -207,15 +231,18 @@ fn fail<A: App>(err: impl std::fmt::Display) -> ExitCode {
 
 /// The window.
 fn window<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
-	let opts = parse::<A>(args, &["--control", "--out"])?;
-	if let Some(id) = A::SINGLE_INSTANCE
-		&& !stencil_platform::single_instance(id)
+	let launch = stencil_platform::split_launch(args);
+	let opts = parse::<A>(launch.args, &["--control", "--out"])?;
+	if A::SINGLE_INSTANCE && !stencil_platform::single_instance(&stencil_platform::app_identity().id)
 	{
-		// The running instance took this launch.
+		// The running instance took this launch (open requests included).
 		return Ok(ExitCode::SUCCESS);
 	}
+	let cwd = std::env::current_dir().unwrap_or_default();
+	let opens = system::opens(launch.urls, launch.files, &cwd);
 	let mut app_args = opts.positional;
 	app_args.extend(opts.app);
+	crate::secrets::use_platform();
 	let app = A::boot(&app_args, Mode::Window).map_err(Usage)?;
 	let gpu = match Gpu::new() {
 		Ok(gpu) => gpu,
@@ -234,12 +261,108 @@ fn window<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		},
 		None => None,
 	};
-	live::run(app, gpu, listener)
+	live::run(app, gpu, listener, opens)
+}
+
+/// `args` with each open request as one `--open-url=URL` /
+/// `--open-file=PATH` argument (after the others), so option parsing hands
+/// them to the [`Session`] intact.
+fn joined_opens(args: Vec<String>) -> Vec<String> {
+	let launch = stencil_platform::split_launch(args);
+	let mut args = launch.args;
+	let url = stencil_platform::OPEN_URL_FLAG;
+	let file = stencil_platform::OPEN_FILE_FLAG;
+	args.extend(launch.urls.into_iter().map(|u| format!("{url}={u}")));
+	args.extend(launch.files.into_iter().map(|f| format!("{file}={}", f.display())));
+	args
+}
+
+/// The associations as indented lines: `scheme://` rows, then file types
+/// with their extensions.
+fn describe(associations: &Associations) -> String {
+	let mut lines = Vec::new();
+	for scheme in &associations.schemes {
+		lines.push(format!("  {}:// ({})", scheme.scheme, scheme.name));
+	}
+	for kind in &associations.file_types {
+		let extensions: Vec<String> = kind.extensions.iter().map(|ext| format!(".{ext}")).collect();
+		lines.push(format!("  {} ({})", extensions.join(" "), kind.name));
+	}
+	lines.join("\n")
+}
+
+/// `register` / `unregister`: the app's URL schemes and file types for the
+/// current user.
+fn associate<A: App>(register: bool, args: &[String]) -> Result<ExitCode, Usage> {
+	let verb = if register { "register" } else { "unregister" };
+	if !args.is_empty() {
+		return Err(Usage(format!("{verb} takes no arguments")));
+	}
+	let app = stencil_platform::app_identity();
+	let associations = system::associations();
+	if associations.schemes.is_empty() && associations.file_types.is_empty() {
+		println!("{}: no URL schemes or file types to {verb}", A::NAME);
+		return Ok(ExitCode::SUCCESS);
+	}
+	let result = if register {
+		stencil_platform::register_associations(app, associations)
+	} else {
+		stencil_platform::unregister_associations(app, associations)
+	};
+	if let Err(err) = result {
+		return Ok(fail::<A>(format!("{verb}: {err}")));
+	}
+	let done = if register { "registered" } else { "unregistered" };
+	println!("{}: {done} {} ({}) for this user:\n{}", A::NAME, app.name, app.id, describe(associations));
+	for scheme in &associations.schemes {
+		let default = stencil_platform::is_default_for_scheme(app, &scheme.scheme);
+		let answer = if default { "this app" } else { "another app (or none)" };
+		println!("  default handler of {}://: {answer}", scheme.scheme);
+	}
+	Ok(ExitCode::SUCCESS)
+}
+
+/// `bundle`: a macOS app bundle around this executable.
+fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
+	let mut out = PathBuf::from("target/bundle");
+	let mut version = env!("CARGO_PKG_VERSION").to_owned();
+	let mut it = args.into_iter();
+	while let Some(arg) = it.next() {
+		let mut value = |flag: &str| it.next().ok_or_else(|| Usage(format!("{flag} needs a value")));
+		match arg.as_str() {
+			"--out" => out = PathBuf::from(value("--out")?),
+			"--version" => version = value("--version")?,
+			other => return Err(Usage(format!("bundle: unexpected argument {other:?}"))),
+		}
+	}
+	Ok(write_bundle::<A>(&out, &version))
+}
+
+/// Writes the bundle of `bundle` and reports it.
+#[cfg(target_os = "macos")]
+fn write_bundle<A: App>(out: &Path, version: &str) -> ExitCode {
+	let app = stencil_platform::app_identity();
+	match crate::bundle::write(app, system::associations(), out, version) {
+		Ok(path) => {
+			println!("{}: wrote {} ({} {version})", A::NAME, path.display(), app.id);
+			ExitCode::SUCCESS
+		},
+		Err(err) => fail::<A>(format!("bundle: {err}")),
+	}
+}
+
+/// App bundles are macOS's: explains that.
+#[cfg(not(target_os = "macos"))]
+fn write_bundle<A: App>(_out: &Path, _version: &str) -> ExitCode {
+	fail::<A>(
+		"bundle: app bundles are macOS-only; on this platform `register` associates the app's URL \
+		 schemes and file types with this executable for the current user",
+	)
 }
 
 /// `shot`: runs scenarios headless.
 fn shot<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
-	let opts = parse::<A>(args, &["--out", "--size", "--scale", "--theme", "--flat"])?;
+	let opts = parse::<A>(joined_opens(args), &["--out", "--size", "--scale", "--theme", "--flat"])?;
 	let out = opts.out.unwrap_or_else(|| default_out(A::NAME));
 	let mut files = Vec::new();
 	for arg in &opts.positional {
@@ -286,7 +409,7 @@ fn shot<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 
 /// `serve`: a headless session on a control endpoint until `quit`.
 fn serve<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
-	let opts = parse::<A>(args, &["--control", "--out"])?;
+	let opts = parse::<A>(joined_opens(args), &["--control", "--out"])?;
 	let mut app_args = opts.positional;
 	app_args.extend(opts.app);
 	let endpoint = opts.control.unwrap_or_else(|| Endpoint::socket(A::NAME));
@@ -366,6 +489,8 @@ fn ctl<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 
 /// Runs app `A`'s command line from `std::env::args`.
 pub fn run<A: App>() -> ExitCode {
+	stencil_platform::set_app_identity(A::identity());
+	system::set_associations((A::ASSOCIATIONS)());
 	let mut args = A::argv(std::env::args().skip(1).collect()).into_iter();
 	let first = args.next();
 	let rest: Vec<String> = args.collect();
@@ -373,6 +498,9 @@ pub fn run<A: App>() -> ExitCode {
 		Some("shot") => shot::<A>(rest),
 		Some("serve") => serve::<A>(rest),
 		Some("ctl") => ctl::<A>(rest),
+		Some("register") => associate::<A>(true, &rest),
+		Some("unregister") => associate::<A>(false, &rest),
+		Some("bundle") => bundle::<A>(rest),
 		Some("help" | "-h" | "--help") => {
 			println!("{}", usage::<A>());
 			return ExitCode::SUCCESS;

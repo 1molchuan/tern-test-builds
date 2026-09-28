@@ -6,7 +6,8 @@
 //!   tile-preview-sized `.tl-prev` → `target/kit-gallery-light.png` and
 //!   `target/kit-gallery-dark.png`.
 //! - Sidebar shapes ([`SHAPES`]): one app window per shape (topbar, sidebar,
-//!   panel), open and collapsed → `target/kit-gallery-shape-<name>-<theme>.png`.
+//!   panel), open and collapsed, and the navigator beside a repository dock →
+//!   `target/kit-gallery-shape-<name>-<theme>.png`.
 //!
 //! `cargo run -p stencil-kit --example gallery`.
 
@@ -17,8 +18,8 @@ use std::{
 
 use stencil_icons::Icon;
 use stencil_kit::{
-	Badge, DiagramFit, DiagramView, MarkdownView, NavGroup, NavKind, NavRow, NavToggle, Navigator,
-	Theme, ToggleMark, Tree, TreeItem, TreePane, assets,
+	Badge, DiagramFit, DiagramView, Dock, DockItem, DockPip, MarkdownView, NavGroup, NavKind, NavRow,
+	NavToggle, Navigator, Theme, ToggleMark, Tree, TreeItem, TreePane, assets,
 };
 use stencil_ui::{Component, HasUi, NodeId, Tag, Ui, gfx, ui};
 
@@ -65,7 +66,7 @@ impl HasUi for App {
 type Shape = (&'static str, fn(&mut Ui<App>));
 
 /// Sidebar shapes, one window each: the docked tree, the floating card and the
-/// navigator, open and collapsed.
+/// navigator, open and collapsed; then the navigator beside the dock.
 const SHAPES: &[Shape] = &[
 	("tree", docked_tree),
 	("tree-collapsed", |ui| {
@@ -79,6 +80,8 @@ const SHAPES: &[Shape] = &[
 	}),
 	("navigator", |ui| navigator(ui, false)),
 	("navigator-collapsed", |ui| navigator(ui, true)),
+	("dock", |ui| dock(ui, false)),
+	("dock-collapsed", |ui| dock(ui, true)),
 ];
 
 fn main() {
@@ -382,6 +385,24 @@ fn floating_card(ui: &mut Ui<App>) {
 	let foot = ui!(ui, sidebar => <div class="side-foot"></div>).root;
 	branch_foot(ui, foot);
 	stage(ui, panel);
+}
+
+/// Dock ([`Dock`] at the window's left edge, `html.has-dock`): the navigator
+/// window with four open repositories — the active one with changes, one
+/// behind its upstream, a clean one, a busy one — and the `+`.
+fn dock(ui: &mut Ui<App>, collapsed: bool) {
+	navigator(ui, collapsed);
+	let body = ui.body();
+	let dock = Component::mount(Dock::<App>::new("Repositories").keys("⌘").add("Add a repository", ""), ui, body);
+	let items = [
+		DockItem::new("kv", "kv-scratch").detail("main · 3 changes").pip(DockPip::Attention("3".into())),
+		DockItem::new("st", "stencil")
+			.detail("kraken/density · 2 behind")
+			.pip(DockPip::Accent("↓2".into())),
+		DockItem::new("pi", "pi").detail("main"),
+		DockItem::new("ca", "can.ac").detail("main · Fetching…").pip(DockPip::Live),
+	];
+	dock.set_items(ui, &items, Some("kv"));
 }
 
 /// The navigator's ref kinds: key, label, icon, count.

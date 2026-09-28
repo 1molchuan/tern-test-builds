@@ -40,6 +40,9 @@ pub struct Menus {
 	close:   bool,
 	/// The context menu shown, until the host reports it closed.
 	open:    Option<Popup>,
+	/// The misspelled word the last [`crate::text_field_menu`] was opened
+	/// over, until one of its rows is chosen.
+	pub(crate) text_field: Option<crate::spelling::FieldMenu>,
 }
 
 /// Which of a [`Menus`]'s installed menus changed since the last push.
@@ -214,12 +217,12 @@ pub fn no_menus_json() -> Value {
 }
 
 /// The release a native modal loop (a context menu) swallowed: a primary or
-/// other button `doc` still thinks is down, released at the last pointer
-/// position.
+/// other button (or finger) `doc` still thinks is down, released by the
+/// pointer that pressed it at its last position.
 pub fn swallowed_release(doc: &Document) -> Option<InputEvent> {
 	let button = doc.input.pressed()?;
-	let [x, y] = doc.input.pointer()?;
-	Some(InputEvent::PointerUp { x, y, button, mods: Modifiers::default() })
+	let (pointer, [x, y]) = doc.input.pressed_pointer()?;
+	Some(InputEvent::PointerUp { x, y, button, pointer, mods: Modifiers::default() })
 }
 
 /// A menu's rows as JSON.

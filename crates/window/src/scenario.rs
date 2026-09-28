@@ -16,8 +16,29 @@
 //!   the headless renderer (the harness always captures at 2x).
 //! - Low-level input the live window's control channel needs to replay
 //!   trackpad, keyboard and IME input: `dblclick`, `wheel` options (modifiers,
-//!   trackpad phases, `lines`), `pinch`, `keydown` / `keyup`, `preedit` /
-//!   `commit` and `window-focus`.
+//!   trackpad phases, `lines`), `keydown` / `keyup`, `preedit` / `commit` and
+//!   `window-focus`.
+//! - Gestures, as the platform hosts deliver them (steps one 120 Hz frame
+//!   apart):
+//!   - `pinch X Y SCALE [steps N]` / `rotate X Y DEGREES [steps N]`: a phased
+//!     trackpad pinch (rotation) anchored at `(X, Y)`: `Began`, `N` `Changed`
+//!     steps (default [`GESTURE_STEPS`]) whose factors multiply to `SCALE`
+//!     (whose degrees add up to `DEGREES`, positive clockwise), `Ended`.
+//!   - `smart-magnify X Y`: a two-finger double tap.
+//!   - `swipe left|right [X Y] [discrete]`: a two-finger trackpad scroll
+//!     gesture (phased precise wheel `Began`, `Changed` steps, `Ended`) whose
+//!     fingers travel [`SWIPE_TRAVEL`] of the viewport width that way (right
+//!     scrolls by a negative `dx`), at `(X, Y)` or the current pointer — the
+//!     document turns it into a navigation swipe when nothing scrolls;
+//!     `discrete` (also `swipe up|down [X Y] discrete`) sends one three-finger
+//!     `swipeWithEvent:` instead.
+//!   - `force-click X Y | force-click SELECTOR`: move there, press, Force Touch
+//!     pressure stage 1, stage 2 (pressure .5), stage 1, release.
+//!   - `touch down|up ID X Y`, `touch move ID X Y [steps N]`, `touch cancel
+//!     ID`: finger `ID` on a touch screen (the first finger down is the primary
+//!     pointer); each move comes a frame after the last, so the document sees
+//!     real velocities. A long press is `touch down 1 X Y`, `wait 600`, `touch
+//!     up 1 X Y`.
 //! - `click` / `dblclick` options: `right` (secondary button) and held
 //!   modifiers (`ctrl`, `meta`, `alt`, `shift`) after the target.
 //! - `appearance light|dark`: the system appearance every document follows
@@ -67,15 +88,48 @@
 //!     ([`System::share`](crate::System::share)) closes having shared
 //!     through `SERVICE` (default `cancel`: nothing shared); fails when none
 //!     is shown. Headless only: a live window's share UI is native.
+//! - `spelling [WORD[=GUESS,…]…]`: the target document's text fields are
+//!   spell-checked against a deterministic dictionary in which exactly the
+//!   `WORD`s are misspelled (case-insensitively; `GUESS`es are the
+//!   replacement suggestions its text-field menu offers); `spelling` alone
+//!   marks nothing, `spelling off` turns spell checking off. Headless
+//!   sessions start with the empty dictionary; a live window swaps its
+//!   platform checker for the dictionary.
 
 use std::{fmt, path::PathBuf};
 
 use stencil_platform::{
-	Accelerator, DragData, DropOp, Modifiers, PowerEvent, ScrollPhase, accesskit::Action,
+	Accelerator, DragData, DropOp, Modifiers, PowerEvent, ScrollPhase, SwipeDirection,
+	accesskit::Action,
 };
 
 /// A point in viewport CSS px.
 pub type Point = [f32; 2];
+
+/// `Changed` events of a `pinch` or `rotate` without `steps`.
+pub const GESTURE_STEPS: u32 = 8;
+
+/// Fraction of the viewport width an interactive `swipe`'s fingers travel.
+pub const SWIPE_TRAVEL: f64 = 0.6;
+
+/// What the finger of a `touch` command does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TouchAction {
+	/// `down ID X Y`: touches down at the point.
+	Down(Point),
+	/// `move ID X Y [steps N]`: moves to the point in `steps` interpolated
+	/// moves, each a frame after the last.
+	Move {
+		/// Where it ends.
+		to:    Point,
+		/// Interpolated moves (≥ 1).
+		steps: u32,
+	},
+	/// `up ID X Y`: lifts at the point.
+	Up(Point),
+	/// `cancel ID`: the system takes the touch away (no `up` follows).
+	Cancel,
+}
 
 /// Where `click` presses.
 #[derive(Clone, Debug, PartialEq)]
@@ -207,7 +261,9 @@ pub enum Op {
 		/// Button and modifiers.
 		opts:   ClickOpts,
 	},
-	/// `hover <selector>`: pointer to an element's centre.
+	/// `hover <selector>`: pointer to an element's centre. Its tooltip shows
+	/// once the pointer rests there 500 ms (`hover .x` then `wait 700` shots
+	/// it settled; `move` arms one too, presses, keys and wheels dismiss it).
 	Hover(String),
 	/// `wheel dx dy [ctrl|meta|alt|shift]… [phase P] [momentum P] [lines]` at
 	/// the current pointer position.
@@ -219,9 +275,54 @@ pub enum Op {
 		/// Modifiers, phases, line deltas.
 		opts: WheelOpts,
 	},
-	/// `pinch <delta>`: a trackpad magnify (`NSEvent.magnification`) at the
-	/// current pointer position.
-	Pinch(f32),
+	/// `pinch X Y SCALE [steps N]`: a phased trackpad pinch anchored at
+	/// `(X, Y)`: `Began`, `steps` `Changed` magnifications whose factors
+	/// multiply to `scale`, `Ended`, one frame apart.
+	Pinch {
+		/// The anchor (the pointer moves there first).
+		at:    Point,
+		/// Total zoom factor (> 0; 2 zooms in 2x).
+		scale: f32,
+		/// `Changed` events (≥ 1; [`GESTURE_STEPS`] by default).
+		steps: u32,
+	},
+	/// `rotate X Y DEGREES [steps N]`: a phased trackpad rotation about
+	/// `(X, Y)` by `degrees` (positive clockwise), shaped like `pinch`.
+	Rotate {
+		/// The anchor (the pointer moves there first).
+		at:      Point,
+		/// Total rotation in degrees, positive clockwise.
+		degrees: f32,
+		/// `Changed` events (≥ 1; [`GESTURE_STEPS`] by default).
+		steps:   u32,
+	},
+	/// `smart-magnify X Y`: a two-finger double tap at `(X, Y)`.
+	SmartMagnify(Point),
+	/// `swipe left|right [X Y] [discrete]`, `swipe up|down [X Y] discrete`:
+	/// a navigation swipe whose fingers move `direction`, at `(X, Y)` or the
+	/// current pointer. Interactive (default): a two-finger trackpad scroll
+	/// gesture travelling [`SWIPE_TRAVEL`] of the viewport width, which the
+	/// document may turn into a swipe; `discrete`: one `swipeWithEvent:`.
+	Swipe {
+		/// The way the fingers move.
+		direction: SwipeDirection,
+		/// Where; `None`: the current pointer.
+		at:        Option<Point>,
+		/// A discrete three-finger swipe instead of a scroll gesture.
+		discrete:  bool,
+	},
+	/// `force-click X Y | force-click <selector>`: move there, press, Force
+	/// Touch pressure stage 1, stage 2, back to stage 1, release, one frame
+	/// apart.
+	ForceClick(ClickTarget),
+	/// `touch down|move|up ID X Y`, `touch move ID X Y steps N`, `touch
+	/// cancel ID`: a finger on a touch screen.
+	Touch {
+		/// The touch's pointer id (the first finger down is the primary one).
+		id:     u32,
+		/// What it does.
+		action: TouchAction,
+	},
 	/// `key <combo>` (`Meta+k`, `Escape`, `[`).
 	Key(String),
 	/// `keydown <combo>`: key down only.
@@ -299,6 +400,11 @@ pub enum Op {
 	/// `share-finish [SERVICE|cancel]`: the shown share UI closes, shared
 	/// through the service (`None`: cancelled).
 	ShareFinish(Option<String>),
+	/// `spelling [WORD[=GUESS,…]…]` / `spelling off`: spell checks against a
+	/// deterministic dictionary in which exactly the listed words are
+	/// misspelled (with their replacement guesses), or turns spell checking
+	/// off (`None`).
+	Spelling(Option<Vec<String>>),
 }
 
 impl Op {
@@ -314,7 +420,12 @@ impl Op {
 			Self::Click { .. } => "click",
 			Self::Hover(_) => "hover",
 			Self::Wheel { .. } => "wheel",
-			Self::Pinch(_) => "pinch",
+			Self::Pinch { .. } => "pinch",
+			Self::Rotate { .. } => "rotate",
+			Self::SmartMagnify(_) => "smart-magnify",
+			Self::Swipe { .. } => "swipe",
+			Self::ForceClick(_) => "force-click",
+			Self::Touch { .. } => "touch",
 			Self::Key(_) => "key",
 			Self::KeyDown(_) => "keydown",
 			Self::KeyUp(_) => "keyup",
@@ -339,6 +450,7 @@ impl Op {
 			Self::SecondInstance(_) => "second-instance",
 			Self::Power(_) => "power",
 			Self::ShareFinish(_) => "share-finish",
+			Self::Spelling(_) => "spelling",
 		}
 	}
 
@@ -353,7 +465,12 @@ impl Op {
 				| Self::Click { .. }
 				| Self::Hover(_)
 				| Self::Wheel { .. }
-				| Self::Pinch(_)
+				| Self::Pinch { .. }
+				| Self::Rotate { .. }
+				| Self::SmartMagnify(_)
+				| Self::Swipe { .. }
+				| Self::ForceClick(_)
+				| Self::Touch { .. }
 				| Self::Key(_)
 				| Self::KeyDown(_)
 				| Self::KeyUp(_)
@@ -422,10 +539,35 @@ impl Op {
 				let opts = wheel_opts(&a.args[2..])?;
 				Self::Wheel { dx: a.num32(0, "dx")?, dy: a.num32(1, "dy")?, opts }
 			},
-			"pinch" => {
-				a.arity(1)?;
-				Self::Pinch(a.num32(0, "delta")?)
+			"pinch" | "rotate" => {
+				let usage = if a.head == "pinch" {
+					"X Y SCALE [steps N]"
+				} else {
+					"X Y DEGREES [steps N]"
+				};
+				let steps = opt_steps(a, 3, GESTURE_STEPS, usage)?;
+				let at = a.point(0)?;
+				if a.head == "pinch" {
+					let scale = a.num32(2, "SCALE")?;
+					if scale <= 0.0 {
+						return Err(format!("pinch: SCALE must be positive, got {scale}"));
+					}
+					Self::Pinch { at, scale, steps }
+				} else {
+					Self::Rotate { at, degrees: a.num32(2, "DEGREES")?, steps }
+				}
 			},
+			"smart-magnify" => {
+				a.arity(2)?;
+				Self::SmartMagnify(a.point(0)?)
+			},
+			"swipe" => parse_swipe(a)?,
+			"force-click" => Self::ForceClick(if a.len() == 2 && a.is_num(0) && a.is_num(1) {
+				ClickTarget::At(a.point(0)?)
+			} else {
+				ClickTarget::Selector(a.rest(0)?)
+			}),
+			"touch" => parse_touch(a)?,
 			"key" => Self::Key(a.text()?),
 			"keydown" => Self::KeyDown(a.text()?),
 			"keyup" => Self::KeyUp(a.text()?),
@@ -527,6 +669,10 @@ impl Op {
 					));
 				},
 			},
+			"spelling" => match a.args {
+				[token] if token.text == "off" => Self::Spelling(None),
+				words => Self::Spelling(Some(words.iter().map(|t| t.text.clone()).collect())),
+			},
 			_ => return Ok(None),
 		}))
 	}
@@ -578,7 +724,41 @@ impl fmt::Display for Op {
 				}
 				Ok(())
 			},
-			Self::Pinch(delta) => write!(f, " {delta}"),
+			Self::Pinch { at: [x, y], scale: value, steps }
+			| Self::Rotate { at: [x, y], degrees: value, steps } => {
+				write!(f, " {x} {y} {value}")?;
+				if *steps != GESTURE_STEPS {
+					write!(f, " steps {steps}")?;
+				}
+				Ok(())
+			},
+			Self::SmartMagnify([x, y]) => write!(f, " {x} {y}"),
+			Self::Swipe { direction, at, discrete } => {
+				write!(f, " {}", swipe_name(*direction))?;
+				if let Some([x, y]) = at {
+					write!(f, " {x} {y}")?;
+				}
+				if *discrete {
+					f.write_str(" discrete")?;
+				}
+				Ok(())
+			},
+			Self::ForceClick(target) => match target {
+				ClickTarget::At([x, y]) => write!(f, " {x} {y}"),
+				ClickTarget::Selector(selector) => write!(f, " {selector}"),
+			},
+			Self::Touch { id, action } => match action {
+				TouchAction::Down([x, y]) => write!(f, " down {id} {x} {y}"),
+				TouchAction::Move { to: [x, y], steps } => {
+					write!(f, " move {id} {x} {y}")?;
+					if *steps != 1 {
+						write!(f, " steps {steps}")?;
+					}
+					Ok(())
+				},
+				TouchAction::Up([x, y]) => write!(f, " up {id} {x} {y}"),
+				TouchAction::Cancel => write!(f, " cancel {id}"),
+			},
 			Self::Key(combo) | Self::KeyDown(combo) | Self::KeyUp(combo) => write!(f, " {combo}"),
 			Self::Type(text) | Self::Preedit(text) | Self::Commit(text) => {
 				f.write_str(" ")?;
@@ -696,8 +876,112 @@ impl fmt::Display for Op {
 				word(f, service)
 			},
 			Self::ShareFinish(None) => f.write_str(" cancel"),
+			Self::Spelling(None) => f.write_str(" off"),
+			Self::Spelling(Some(words)) => {
+				for w in words {
+					f.write_str(" ")?;
+					word(f, w)?;
+				}
+				Ok(())
+			},
 		}
 	}
+}
+
+/// The `swipe` command's directions by DSL name.
+const SWIPE_DIRECTIONS: [(&str, SwipeDirection); 4] = [
+	("left", SwipeDirection::Left),
+	("right", SwipeDirection::Right),
+	("up", SwipeDirection::Up),
+	("down", SwipeDirection::Down),
+];
+
+/// The DSL name of a swipe direction.
+fn swipe_name(direction: SwipeDirection) -> &'static str {
+	SWIPE_DIRECTIONS
+		.iter()
+		.find(|(_, d)| *d == direction)
+		.map_or("?", |(name, _)| name)
+}
+
+/// Parses the optional `steps N` after `a`'s first `fixed` arguments:
+/// `default` when absent; `usage` (the arguments' grammar) names the
+/// command's shape in errors.
+fn opt_steps(a: &Args<'_>, fixed: usize, default: u32, usage: &str) -> Result<u32, String> {
+	match a.args.get(fixed..) {
+		Some([]) => Ok(default),
+		Some([word, _]) if word.text == "steps" && !word.quoted => {
+			let n = a.num(fixed + 1, "steps")?;
+			if n >= 1.0 && n.fract() == 0.0 && n <= f64::from(u32::MAX) {
+				Ok(n as u32)
+			} else {
+				Err(format!("{}: steps must be a whole number ≥ 1, got {n}", a.head))
+			}
+		},
+		_ => Err(format!("{}: expected {usage}", a.head)),
+	}
+}
+
+/// Parses `swipe left|right [X Y] [discrete]` / `swipe up|down [X Y]
+/// discrete`.
+fn parse_swipe(a: &Args<'_>) -> Result<Op, String> {
+	const USAGE: &str = "swipe: expected left|right [X Y] [discrete] or up|down [X Y] discrete";
+	let Some((word, rest)) = a.args.split_first() else {
+		return Err(USAGE.to_owned());
+	};
+	let direction = SWIPE_DIRECTIONS
+		.iter()
+		.find(|(name, _)| *name == word.text)
+		.map(|(_, d)| *d)
+		.ok_or_else(|| format!("swipe: expected left|right|up|down, got {:?}", word.text))?;
+	let (rest, discrete) = match rest {
+		[head @ .., last] if last.text == "discrete" && !last.quoted => (head, true),
+		_ => (rest, false),
+	};
+	let at = match rest {
+		[] => None,
+		[_, _] => Some(Args { head: a.head, args: rest }.point(0)?),
+		_ => return Err(USAGE.to_owned()),
+	};
+	if !discrete && matches!(direction, SwipeDirection::Up | SwipeDirection::Down) {
+		return Err(format!(
+			"swipe {}: interactive swipes are horizontal (add `discrete`)",
+			word.text
+		));
+	}
+	Ok(Op::Swipe { direction, at, discrete })
+}
+
+/// Parses `touch down|move|up ID X Y [steps N]` / `touch cancel ID`.
+fn parse_touch(a: &Args<'_>) -> Result<Op, String> {
+	const USAGE: &str = "touch: expected down|up ID X Y, move ID X Y [steps N] or cancel ID";
+	let Some((verb, rest)) = a.args.split_first() else {
+		return Err(USAGE.to_owned());
+	};
+	let b = Args { head: a.head, args: rest };
+	let action = match verb.text.as_str() {
+		"cancel" if b.len() == 1 => TouchAction::Cancel,
+		"cancel" => return Err("touch: expected cancel ID".to_owned()),
+		"down" | "up" if b.len() == 3 => {
+			let at = b.point(1)?;
+			if verb.text == "down" {
+				TouchAction::Down(at)
+			} else {
+				TouchAction::Up(at)
+			}
+		},
+		"down" | "up" => return Err(format!("touch: expected {} ID X Y", verb.text)),
+		"move" => {
+			let steps = opt_steps(&b, 3, 1, "move ID X Y [steps N]")?;
+			TouchAction::Move { to: b.point(1)?, steps }
+		},
+		_ => return Err(USAGE.to_owned()),
+	};
+	let id = b.num(0, "ID")?;
+	if id < 0.0 || id.fract() != 0.0 || id > f64::from(u32::MAX) {
+		return Err(format!("touch: bad touch id {id}"));
+	}
+	Ok(Op::Touch { id: id as u32, action })
 }
 
 /// The `power` command's events by DSL name.
@@ -1432,6 +1716,90 @@ mod tests {
 		assert_eq!(line("drop .zone text a copy move"), "drop: more than one operation");
 		assert_eq!(line("drop .zone text a frob"), "drop: unknown option \"frob\"");
 		assert_eq!(line("drag-end maybe"), "drag-end: expected copy|move|link|none, got \"maybe\"");
+	}
+
+	#[test]
+	fn gestures_parse_and_print_back() {
+		let src = "pinch 100 200 1.5\npinch 10 20 0.5 steps 3\nrotate 5 6 -30\nrotate 5 6 90 steps \
+		           2\nsmart-magnify 7 8\nswipe right\nswipe left 300 40\nswipe up discrete\nswipe \
+		           right 1 2 discrete\nforce-click 3 4\nforce-click \".card .title\"\ntouch down 1 \
+		           10 20\ntouch move 1 30 40 steps 5\ntouch move 2 1 2\ntouch up 1 30 40\ntouch \
+		           cancel 2\n";
+		let cmds: Vec<_> = parse::<Run>(src, "g.txt")
+			.unwrap()
+			.into_iter()
+			.map(|s| s.cmd)
+			.collect();
+		let op = Command::Op;
+		let touch = |id, action| op(Op::Touch { id, action });
+		let swipe = |direction, at, discrete| op(Op::Swipe { direction, at, discrete });
+		assert_eq!(cmds, [
+			op(Op::Pinch { at: [100.0, 200.0], scale: 1.5, steps: GESTURE_STEPS }),
+			op(Op::Pinch { at: [10.0, 20.0], scale: 0.5, steps: 3 }),
+			op(Op::Rotate { at: [5.0, 6.0], degrees: -30.0, steps: GESTURE_STEPS }),
+			op(Op::Rotate { at: [5.0, 6.0], degrees: 90.0, steps: 2 }),
+			op(Op::SmartMagnify([7.0, 8.0])),
+			swipe(SwipeDirection::Right, None, false),
+			swipe(SwipeDirection::Left, Some([300.0, 40.0]), false),
+			swipe(SwipeDirection::Up, None, true),
+			swipe(SwipeDirection::Right, Some([1.0, 2.0]), true),
+			op(Op::ForceClick(ClickTarget::At([3.0, 4.0]))),
+			op(Op::ForceClick(ClickTarget::Selector(".card .title".to_owned()))),
+			touch(1, TouchAction::Down([10.0, 20.0])),
+			touch(1, TouchAction::Move { to: [30.0, 40.0], steps: 5 }),
+			touch(2, TouchAction::Move { to: [1.0, 2.0], steps: 1 }),
+			touch(1, TouchAction::Up([30.0, 40.0])),
+			touch(2, TouchAction::Cancel),
+		]);
+		for cmd in cmds {
+			assert!(matches!(&cmd, Command::Op(op) if op.is_input()), "`{cmd}` dismisses menus");
+			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+		}
+		let line = |src| parse_line::<Run>(src).unwrap_err();
+		assert_eq!(line("pinch 0.1"), "pinch: expected X Y SCALE [steps N]");
+		assert_eq!(line("pinch 1 2 0"), "pinch: SCALE must be positive, got 0");
+		assert_eq!(line("rotate 1 2 3 steps 0"), "rotate: steps must be a whole number ≥ 1, got 0");
+		assert_eq!(line("rotate 1 2 3 turns 4"), "rotate: expected X Y DEGREES [steps N]");
+		assert_eq!(line("smart-magnify 1"), "smart-magnify: expected 2 argument(s), got 1");
+		assert_eq!(
+			line("swipe down"),
+			"swipe down: interactive swipes are horizontal (add `discrete`)"
+		);
+		assert_eq!(line("swipe back"), "swipe: expected left|right|up|down, got \"back\"");
+		assert_eq!(
+			line("swipe left 1"),
+			"swipe: expected left|right [X Y] [discrete] or up|down [X Y] discrete"
+		);
+		assert_eq!(line("force-click"), "force-click: missing argument");
+		assert_eq!(line("touch down 1 2"), "touch: expected down ID X Y");
+		assert_eq!(line("touch cancel"), "touch: expected cancel ID");
+		assert_eq!(
+			line("touch move 1 2 3 steps 1.5"),
+			"touch: steps must be a whole number ≥ 1, got 1.5"
+		);
+		assert_eq!(line("touch down -1 2 3"), "touch: bad touch id -1");
+		assert_eq!(
+			line("touch tap 1 2 3"),
+			"touch: expected down|up ID X Y, move ID X Y [steps N] or cancel ID"
+		);
+	}
+
+	#[test]
+	fn spelling_commands_parse_and_print_back() {
+		let src = "spelling helo=hello,halo \"wrld\"\nspelling\nspelling off\n";
+		let cmds: Vec<_> = parse::<Run>(src, "s.txt")
+			.unwrap()
+			.into_iter()
+			.map(|s| s.cmd)
+			.collect();
+		assert_eq!(cmds, [
+			Command::Op(Op::Spelling(Some(vec!["helo=hello,halo".to_owned(), "wrld".to_owned()]))),
+			Command::Op(Op::Spelling(Some(Vec::new()))),
+			Command::Op(Op::Spelling(None)),
+		]);
+		for cmd in cmds {
+			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+		}
 	}
 
 	#[test]

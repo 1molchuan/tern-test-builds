@@ -34,23 +34,27 @@ const LOG_LEN: usize = 256;
 /// registers.
 static ASSOCIATIONS: OnceLock<Associations> = OnceLock::new();
 
-/// Sets the URL schemes and file types the app handles, for
-/// [`System::register_associations`] and the `register` / `unregister`
-/// commands; the command line sets [`App::ASSOCIATIONS`](crate::App::ASSOCIATIONS)
-/// before the app boots (web builds call it themselves). Later calls are
-/// ignored (returns `false`).
+/// Sets the URL schemes and file types the app handles.
+///
+/// They are what [`System::register_associations`] and the `register` /
+/// `unregister` commands register; the command line sets
+/// [`App::ASSOCIATIONS`](crate::App::ASSOCIATIONS) before the app boots
+/// (web builds call it themselves). Later calls are ignored (returns
+/// `false`).
 pub fn set_associations(associations: Associations) -> bool {
 	ASSOCIATIONS.set(associations).is_ok()
 }
 
 /// The URL schemes and file types from [`set_associations`] (none before).
 pub fn associations() -> &'static Associations {
-	ASSOCIATIONS.get_or_init(Associations::default)
+	/// What an app without associations handles.
+	static NONE: Associations = Associations { schemes: Vec::new(), file_types: Vec::new() };
+	ASSOCIATIONS.get().unwrap_or(&NONE)
 }
 
 /// The system events of a launch's open requests: each URL, then the files
 /// (relative paths resolved against `cwd`) as one [`SystemEvent::OpenFiles`].
-pub(crate) fn opens(urls: Vec<String>, files: Vec<PathBuf>, cwd: &Path) -> Vec<SystemEvent> {
+pub fn opens(urls: Vec<String>, files: Vec<PathBuf>, cwd: &Path) -> Vec<SystemEvent> {
 	let mut events: Vec<SystemEvent> = urls.into_iter().map(SystemEvent::OpenUrl).collect();
 	if !files.is_empty() {
 		events.push(SystemEvent::OpenFiles(files.into_iter().map(|file| cwd.join(file)).collect()));
@@ -62,7 +66,7 @@ pub(crate) fn opens(urls: Vec<String>, files: Vec<PathBuf>, cwd: &Path) -> Vec<S
 /// [`SystemEvent::SecondInstance`] with the arguments left after
 /// [`split_launch`](stencil_platform::split_launch), then its open requests
 /// ([`opens`]).
-pub(crate) fn second_instance(args: Vec<String>, cwd: PathBuf) -> Vec<SystemEvent> {
+pub fn second_instance(args: Vec<String>, cwd: PathBuf) -> Vec<SystemEvent> {
 	let launch = platform::split_launch(args);
 	let opens = opens(launch.urls, launch.files, &cwd);
 	let mut events = vec![SystemEvent::SecondInstance { args: launch.args, cwd }];
@@ -252,9 +256,13 @@ impl AssocJob {
 	#[cfg(not(target_arch = "wasm32"))]
 	fn simulate(self, registered: &mut bool) -> SystemEvent {
 		match self {
-			Self::Register | Self::Unregister => {
-				*registered = matches!(self, Self::Register);
-				SystemEvent::Associations { registered: *registered }
+			Self::Register => {
+				*registered = true;
+				SystemEvent::Associations { registered: true }
+			},
+			Self::Unregister => {
+				*registered = false;
+				SystemEvent::Associations { registered: false }
 			},
 			Self::IsDefault(scheme) => {
 				let default = *registered && associations().schemes.iter().any(|s| s.scheme == scheme);
@@ -1080,7 +1088,7 @@ fn call_json(call: &Call) -> Value {
 
 /// What a share carries, as JSON.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn share_json(data: &ShareData) -> Value {
+pub fn share_json(data: &ShareData) -> Value {
 	json!({
 		"title": data.title,
 		"text": data.text,

@@ -1,9 +1,13 @@
 //! Pointer handling: the hovered chain with enter/leave events, `:active`,
 //! implicit (and explicit) capture, click and double-click synthesis, press
-//! default actions (focus, caret placement, selection) and the cursor.
+//! default actions (focus, caret placement, selection), cancelled presses
+//! and the cursor. Touch contacts neither hover nor move the cursor, and a
+//! touch press places a field's caret but starts no selection drag (see
+//! [`super::touch`] for what a finger does beyond that).
 
 use super::{
-	ChainKind, Cursor, Drag, Event, EventKind, Modifiers, PointerButton, Press, UiOf,
+	ChainKind, Cursor, Drag, Event, EventKind, Modifiers, Pointer, PointerButton, PointerType,
+	Press, UiOf,
 	dispatch::{dispatch, element_of},
 	field, focus, select, set_chain,
 };
@@ -17,15 +21,22 @@ pub(super) struct PointerInput {
 	/// Button pressed or released (primary for moves).
 	pub(super) button: PointerButton,
 	/// Platform click count (presses only).
-	pub(super) clicks: u32,
+	pub(super) clicks:  u32,
+	/// The pointer behind the event.
+	pub(super) pointer: Pointer,
 	/// Modifier keys.
-	pub(super) mods:   Modifiers,
+	pub(super) mods:    Modifiers,
 }
 
 impl PointerInput {
-	/// A pointer move at `pos`.
+	/// A mouse move at `pos`.
 	pub(super) const fn at(pos: [f32; 2], mods: Modifiers) -> Self {
-		Self { pos, button: PointerButton::Primary, clicks: 0, mods }
+		Self { pos, button: PointerButton::Primary, clicks: 0, pointer: Pointer::MOUSE, mods }
+	}
+
+	/// Whether a finger is behind the event.
+	pub(super) fn touch(&self) -> bool {
+		self.pointer.kind == PointerType::Touch
 	}
 }
 
@@ -36,6 +47,7 @@ const fn event(kind: EventKind, target: NodeId, p: &PointerInput) -> Event {
 	event.y = p.pos[1];
 	event.button = p.button;
 	event.clicks = p.clicks;
+	event.pointer = p.pointer;
 	event.mods = p.mods;
 	event
 }
@@ -101,16 +113,24 @@ fn captured<A: 'static>(app: &mut A, ui_of: UiOf<A>, p: &PointerInput) -> (Optio
 	(None, dispatch(app, ui_of, &mut event(EventKind::LostPointerCapture, root, p)))
 }
 
-/// Button pressed over `hit`.
+/// Button pressed over `hit` (a mouse reports pressure 0.5 while a button is
+/// down, like the DOM).
 pub(super) fn down<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
 	hit: Option<NodeId>,
-	p: PointerInput,
+	mut p: PointerInput,
 ) -> bool {
-	let doc: &mut Document = ui_of(app);
-	doc.input.pointer = Some(p.pos);
-	let mut ran = hover(app, ui_of, hit, &p);
+	if p.pointer.kind == PointerType::Mouse {
+		p.pointer.pressure = 0.5;
+	}
+	let touch = p.touch();
+	let mut ran = if touch {
+		false
+	} else {
+		ui_of(app).input.pointer = Some(p.pos);
+		hover(app, ui_of, hit, &p)
+	};
 	let doc: &mut Document = ui_of(app);
 	let target = hit.unwrap_or_else(|| doc.root());
 	doc.input.press = Some(Press {
@@ -120,6 +140,11 @@ pub(super) fn down<A: 'static>(
 		lost: false,
 		button: p.button,
 		clicks: p.clicks,
+		pointer: p.pointer,
+		pos: p.pos,
+		claimed: false,
+		no_click: false,
+		forced: false,
 	});
 	doc.input.drag = None;
 	let primary = p.button == PointerButton::Primary;
@@ -129,10 +154,17 @@ pub(super) fn down<A: 'static>(
 	let mut down = event(EventKind::PointerDown, target, &p);
 	ran |= dispatch(app, ui_of, &mut down);
 	let doc: &mut Document = ui_of(app);
+	if down.is_prevented()
+		&& let Some(press) = &mut doc.input.press
+	{
+		press.claimed = true;
+	}
 	if primary && !down.is_prevented() && doc.contains(target) {
 		ran |= default_down(doc, target, &p);
 	}
-	update_cursor(doc, p.pos);
+	if !touch {
+		update_cursor(doc, p.pos);
+	}
 	ran
 }
 
@@ -153,13 +185,14 @@ fn default_down(doc: &mut Document, target: NodeId, p: &PointerInput) -> bool {
 	let drag = if field::is_field(doc, target) && doc.focused() == Some(target) {
 		select::set_selection(doc, None);
 		field::pointer_down(doc, target, p.pos, p.clicks, p.mods.shift)
-	} else if select::can_start(doc, target) {
+	} else if !p.touch() && select::can_start(doc, target) {
 		select::pointer_down(doc, target, p.pos, p.clicks, p.mods.shift)
 	} else {
 		select::set_selection(doc, None);
 		None
 	};
-	doc.input.drag = drag;
+	// A finger places the caret; dragging it pans instead of selecting.
+	doc.input.drag = drag.filter(|_| !p.touch());
 	focus_target.is_some() || drag.is_some()
 }
 
@@ -168,10 +201,23 @@ pub(super) fn moved<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
 	hit: Option<NodeId>,
-	p: PointerInput,
+	mut p: PointerInput,
 ) -> bool {
-	ui_of(app).input.pointer = Some(p.pos);
-	let mut ran = hover(app, ui_of, hit, &p);
+	let touch = p.touch();
+	let mut ran = false;
+	let doc: &mut Document = ui_of(app);
+	if p.pointer.kind == PointerType::Mouse {
+		p.pointer.pressure = if doc.input.press.is_some() { 0.5 } else { 0.0 };
+	}
+	if let Some(press) = &mut doc.input.press
+		&& press.pointer.id == p.pointer.id
+	{
+		press.pos = p.pos;
+	}
+	if !touch {
+		doc.input.pointer = Some(p.pos);
+		ran = hover(app, ui_of, hit, &p);
+	}
 	let (capture, lost) = captured(app, ui_of, &p);
 	ran |= lost;
 	let doc: &mut Document = ui_of(app);
@@ -179,6 +225,11 @@ pub(super) fn moved<A: 'static>(
 	let mut moved = event(EventKind::PointerMove, target, &p);
 	ran |= dispatch(app, ui_of, &mut moved);
 	let doc: &mut Document = ui_of(app);
+	if moved.is_prevented()
+		&& let Some(press) = &mut doc.input.press
+	{
+		press.claimed = true;
+	}
 	if !moved.is_prevented() {
 		match doc.input.drag {
 			Some(Drag::Field { node, unit, origin }) => field::drag(doc, node, unit, origin, p.pos),
@@ -190,7 +241,9 @@ pub(super) fn moved<A: 'static>(
 			None => {},
 		}
 	}
-	update_cursor(doc, p.pos);
+	if !touch {
+		update_cursor(doc, p.pos);
+	}
 	ran
 }
 
@@ -206,14 +259,22 @@ fn common_ancestor(doc: &Document, a: NodeId, b: NodeId) -> Option<NodeId> {
 /// Button released over `hit`: `PointerUp` to the capture target (to `hit`
 /// once it left the document, after `LostPointerCapture`), then Click
 /// (and `DblClick` on a second click) at the common ancestor of the press and
-/// release targets, unless the press started a drag out of the window.
+/// release targets, unless the press started a drag out of the window or was
+/// denied its click (a prevented [`EventKind::ForceClick`], a touch that
+/// moved past the slop or long-pressed).
 pub(super) fn up<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
 	hit: Option<NodeId>,
-	p: PointerInput,
+	mut p: PointerInput,
 ) -> bool {
-	ui_of(app).input.pointer = Some(p.pos);
+	if p.pointer.kind == PointerType::Mouse {
+		p.pointer.pressure = 0.0;
+	}
+	let touch = p.touch();
+	if !touch {
+		ui_of(app).input.pointer = Some(p.pos);
+	}
 	let (capture, lost) = captured(app, ui_of, &p);
 	let doc: &mut Document = ui_of(app);
 	let press = doc.input.press.filter(|press| press.button == p.button);
@@ -231,6 +292,7 @@ pub(super) fn up<A: 'static>(
 	if primary
 		&& doc.input.drag_out.is_none()
 		&& let Some(press) = press
+		&& !press.no_click
 		&& let Some(hit) = hit
 		&& doc.contains(press.target)
 		&& doc.contains(hit)
@@ -242,7 +304,44 @@ pub(super) fn up<A: 'static>(
 			ran |= dispatch(app, ui_of, &mut event(EventKind::DblClick, click_target, &clicked));
 		}
 	}
-	update_cursor(ui_of(app), p.pos);
+	if !touch {
+		update_cursor(ui_of(app), p.pos);
+	}
+	ran
+}
+
+/// The press of pointer `id` ended without a release (the host took the
+/// contact away, or a touch drag started panning): `PointerCancel` at the
+/// capture target (the root once it left the document), with the press,
+/// `:active` and any selection drag cleared and no `Click`. Returns whether
+/// a handler ran; false without such a press.
+pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
+	let doc: &mut Document = ui_of(app);
+	let Some(press) = doc.input.press.filter(|press| press.pointer.id == id) else {
+		return false;
+	};
+	doc.input.press = None;
+	doc.input.drag = None;
+	if press.button == PointerButton::Primary {
+		set_chain(doc, ChainKind::Active, None);
+	}
+	let target = if doc.contains(press.capture) {
+		press.capture
+	} else {
+		doc.root()
+	};
+	let p = PointerInput {
+		pos:     press.pos,
+		button:  press.button,
+		clicks:  0,
+		pointer: Pointer { pressure: 0.0, ..press.pointer },
+		mods:    Modifiers::default(),
+	};
+	let ran = dispatch(app, ui_of, &mut event(EventKind::PointerCancel, target, &p));
+	if !p.touch() {
+		let doc: &mut Document = ui_of(app);
+		update_cursor(doc, press.pos);
+	}
 	ran
 }
 
@@ -292,15 +391,14 @@ fn cursor_for(doc: &Document, node: NodeId, pseudo: Option<NodeId>, pos: [f32; 2
 /// Recomputes [`super::InputState::cursor`] for the pointer at `pos` (the
 /// explicit capture target decides while it holds the pointer).
 pub(super) fn update_cursor(doc: &mut Document, pos: [f32; 2]) {
-	let (node, pseudo) = match explicit_capture(doc) {
-		Some(capture) => (Some(capture), None),
-		None => {
-			let hovered = doc.input.hovered.filter(|&n| doc.contains(n));
-			let pseudo = doc.input.hovered_pseudo.filter(|&p| {
-				doc.contains(p) && hovered.is_some() && element_of(doc, p) == hovered
-			});
-			(hovered, pseudo)
-		},
+	let (node, pseudo) = if let Some(capture) = explicit_capture(doc) {
+		(Some(capture), None)
+	} else {
+		let hovered = doc.input.hovered.filter(|&n| doc.contains(n));
+		let pseudo = doc.input.hovered_pseudo.filter(|&p| {
+			doc.contains(p) && hovered.is_some() && element_of(doc, p) == hovered
+		});
+		(hovered, pseudo)
 	};
 	doc.input.cursor = node.map_or(Cursor::Default, |n| cursor_for(doc, n, pseudo, pos));
 }

@@ -37,7 +37,7 @@
 //! | [`anim`] | [`anim::NodeAnim`] | [`anim::AnimState`] | transitions, `@keyframes`, `animate()` |
 //! | [`layout`] | [`layout::NodeLayout`] | [`layout::LayoutState`] | block/flex/grid/inline/table geometry |
 //! | [`paint`] | [`paint::NodePaint`] | [`paint::PaintState`] | display list, layers, transforms, hit testing |
-//! | [`input`] | [`input::NodeInput`] | [`input::InputState`] | dispatch, hover/focus, scrolling, text fields, spell checking, drag and drop |
+//! | [`input`] | [`input::NodeInput`] | [`input::InputState`] | dispatch, hover/focus, scrolling, gestures and touch, text fields, spell checking, drag and drop |
 //! | [`a11y`] | — | [`a11y::A11yState`] | the AccessKit tree, assistive-technology actions |
 //!
 //! [`a11y`] turns the laid-out document into an AccessKit tree the way a
@@ -64,8 +64,8 @@ pub use callbacks::{HasUi, TimerId, run_callbacks};
 pub use component::{Child, Component, Fragment, Handle, IntoChild};
 pub use frame::FlushTimes;
 pub use input::{
-	Cursor, DragData, DragOps, DropOp, Event, EventKind, InputEvent, Key, Modifiers, PointerButton,
-	ScrollBehavior, ScrollBlock,
+	Cursor, DragData, DragOps, DropOp, Event, EventKind, InputEvent, Key, Modifiers, Pointer,
+	PointerButton, PointerType, ScrollBehavior, ScrollBlock, ScrollPhase, SwipeDirection,
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
 pub use paint::{PaintCx, Painter};

@@ -228,6 +228,9 @@ pub(super) fn tick(doc: &mut Document) {
 		return;
 	};
 	let rect = doc.rect(pending);
-	let pointer = doc.input.pointer.unwrap_or([rect.x + rect.w / 2.0, rect.y + rect.h / 2.0]);
+	let pointer = doc
+		.input
+		.pointer
+		.unwrap_or([rect.x + rect.w / 2.0, rect.y + rect.h / 2.0]);
 	doc.input.tooltip = Some(Tooltip { text, anchor: pending, rect, pointer });
 }

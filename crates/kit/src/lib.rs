@@ -1,5 +1,5 @@
-//! Stencil design system: theme tokens, fonts, icons and reusable components
-//! built on `stencil-ui`.
+//! Stencil design system: theme tokens, fonts, icons, reusable components
+//! built on `stencil-ui`, and code syntax highlighting ([`highlight`]).
 //!
 //! [`install`] prepares a [`Ui`] with the design system: the `@font-face`
 //! fonts, the theme tokens and component stylesheet sections in source order,
@@ -12,6 +12,8 @@ pub mod assets;
 pub mod components;
 mod fonts;
 pub mod fuzzy;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod highlight;
 pub mod js;
 pub mod motion;
 mod sheets;

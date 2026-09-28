@@ -9,14 +9,34 @@
 //!   control channel.
 //! - [`Session`] runs the same app offscreen on a virtual clock, driven by
 //!   [`scenario`] commands (`shot`, `serve`).
-//! - [`cli::run`] is every app's command line (window, `shot`, `serve`, `ctl`);
-//!   [`#[app]`](app) on an app's boot function implements [`App`] and emits the
-//!   `main` calling it.
+//! - [`cli::run`] is every app's command line (window, `shot`, `serve`, `ctl`,
+//!   `register` / `unregister` of its URL schemes and file types for the
+//!   current user, `bundle` into a macOS `.app`); [`#[app]`](app) on an app's
+//!   boot function implements [`App`] and emits the `main` calling it. The
+//!   runtime sets the app's identity ([`App::identity`]: id and display name)
+//!   and associations ([`App::ASSOCIATIONS`]) before anything else, and takes
+//!   `--open-url` / `--open-file` out of the launch's arguments (and of a
+//!   single-instance app's forwarded second launches), delivering them as
+//!   [`SystemEvent::OpenUrl`] / [`SystemEvent::OpenFiles`] once the document
+//!   is attached.
 //! - [`Menus`] are a document's native menus (Electron's application and window
 //!   menus, context menus, Dock menu and tray): the app keeps them in its
 //!   document and changes them from any handler; [`DocWindow`] installs them in
 //!   the window, and chosen items arrive at [`Doc::menu_action`] on every
 //!   driver (headless through the scenario `menu` command).
+//! - Tooltips are in-app: the document decides when the hovered element's
+//!   `title` shows ([`InputState::tooltip`]), and every driver draws it with
+//!   a [`stencil_kit::TooltipLayer`] per document after each update (a glass
+//!   overlay styled by kit's `tooltip.css`, shortcuts as keycaps); timing is
+//!   the document's, so headless `hover SEL` + `wait 700` shows it.
+//! - Touch, pen and trackpad gestures: every pointer event carries its pointer
+//!   (mouse, pen or finger, id, pressure, tilt), and trackpad pinches,
+//!   rotations, smart magnify, swipes and Force Touch pressure arrive as their
+//!   own events ([`translate`]: a pinch is a `Magnify` scale step, never a
+//!   Ctrl+wheel); the document does touch's defaults (tap, scroll with
+//!   momentum, long-press menu, two-finger pinch). Headless and over
+//!   `--control`, the scenario's `pinch`, `rotate`, `smart-magnify`, `swipe`,
+//!   `force-click` and `touch` commands play them.
 //! - Accessibility: while an assistive technology reads a window, [`DocWindow`]
 //!   keeps the host's AccessKit tree of the document current (a complete tree
 //!   on activation, then one per frame that changed it) and routes the actions
@@ -41,11 +61,29 @@
 //!   pushes the requests (state only when it changed), and the answers (dialog
 //!   results under the id the call returned, notification clicks, files and
 //!   URLs to open, second launches, global shortcuts, power and accent changes,
-//!   failed calls) arrive at [`Doc::system_event`] on every driver. Headless
-//!   sessions record every request (`ctl system`) and answer them
-//!   deterministically through scenario commands (`dialog open /a`, `dialog
-//!   button 1 checked`, `notification-click ID`, `global-shortcut ACCEL`,
-//!   `open-files`, `power lock`, …).
+//!   failed calls) arrive at [`Doc::system_event`] on every driver. It also
+//!   shows the system share UI ([`System::share`], Electron's `ShareMenu`;
+//!   [`MenuItem::Share`] rows do it from menus) and registers the app's URL
+//!   schemes and file types ([`System::register_associations`], answered from
+//!   a worker thread). Headless sessions record every request (`ctl system`)
+//!   and answer them deterministically through scenario commands (`dialog
+//!   open /a`, `dialog button 1 checked`, `notification-click ID`,
+//!   `global-shortcut ACCEL`, `open-files`, `power lock`, `share-finish
+//!   SERVICE`, …); registration there only flips the recorded state.
+//! - [`Secrets`] ([`secrets()`]) is the app's secure storage (Electron's
+//!   `safeStorage` and keychain secrets), for handlers and workers: the
+//!   system's store under the app id in a window, a fresh in-memory store per
+//!   boot headless (`ctl system` lists its account names, never values).
+//! - Spell checking (Chromium's spellcheck in Electron text fields): windows
+//!   install the platform checker ([`stencil_platform::spelling`]) and check
+//!   the fields [`stencil_ui`] queues on a worker thread (debounced, latest
+//!   text per field, stale results dropped); headless sessions check
+//!   synchronously against a deterministic dictionary the scenario's
+//!   `spelling WORD[=GUESS,…]…` / `spelling off` sets, and `ctl tree` lists a
+//!   field's `misspelled` words. [`text_field_menu`] opens the Electron-style
+//!   text-field context menu (guesses, `Learn Spelling`, `Ignore Spelling`,
+//!   edit roles) and [`text_field_action`] handles its rows from
+//!   [`Doc::menu_action`].
 //!
 //! ```ignore
 //! // The app crate:
@@ -124,6 +162,8 @@
 mod app;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod audit;
+#[cfg(target_os = "macos")]
+mod bundle;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
 #[cfg(not(target_arch = "wasm32"))]
@@ -136,8 +176,10 @@ mod menus;
 #[cfg(not(target_arch = "wasm32"))]
 mod pane;
 pub mod perf;
+mod secrets;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scenario;
+mod spelling;
 #[cfg(not(target_arch = "wasm32"))]
 mod session;
 #[cfg(not(target_arch = "wasm32"))]
@@ -151,6 +193,7 @@ use std::sync::Arc;
 pub use app::{App, CommandError, Companion, Mode, Settle};
 pub use convert::{cursor, edit_command, key, modifiers, scroll_phase, translate};
 pub use menus::{Menus, icon_image};
+pub use spelling::{text_field_action, text_field_menu};
 #[cfg(not(target_arch = "wasm32"))]
 pub use pane::Pane;
 pub use serde_json::Value as Json;
@@ -159,14 +202,16 @@ pub use session::{Session, Viewport};
 #[cfg(not(target_arch = "wasm32"))]
 pub use stencil_macros::app;
 use stencil_platform::{self as platform, Event, Host};
+pub use secrets::{Secrets, secrets};
 pub use stencil_platform::{
-	AccelMods, Accelerator, Action, Check, ClipboardData, Contents, DialogId, DialogResult, Display,
-	FileFilter, HostError, Image, KeepAwake, Menu, MenuItem, MessageBox, MessageKind, Notification,
-	OpenDialog, Pick, PowerEvent, Progress, Role, RoleItem, SaveDialog, Submenu, SubmenuKind, Tray,
+	AccelMods, Accelerator, Action, AppIdentity, Associations, Check, ClipboardData, Contents,
+	DialogId, DialogResult, Display, FileFilter, FileRole, FileType, HostError, Image, KeepAwake,
+	Menu, MenuItem, MessageBox, MessageKind, Notification, OpenDialog, Pick, PowerEvent, Progress,
+	Rect, Role, RoleItem, SaveDialog, ShareData, ShareMenu, Submenu, SubmenuKind, Tray, UrlScheme,
 	WindowOptions,
 };
 use stencil_ui::{HasUi, Ui, gfx, input::InputState, paint};
-pub use system::{Call, System, SystemEvent};
+pub use system::{Call, System, SystemEvent, associations, set_associations};
 pub use window::DocWindow;
 #[cfg(target_os = "macos")]
 pub use window::open;
@@ -295,27 +340,23 @@ pub fn clear_color(background: gfx::Color, transparent: bool) -> gfx::Color {
 #[derive(Debug, Default)]
 pub struct HostSync {
 	/// Cursor shape.
-	cursor:  Option<platform::Cursor>,
-	/// Tooltip text.
-	tooltip: Option<String>,
+	cursor: Option<platform::Cursor>,
 	/// Focused field caret (CSS px).
-	caret:   Option<[f32; 4]>,
+	caret:  Option<[f32; 4]>,
 }
 
 impl HostSync {
 	/// Pushes the document's cursor (when `cursor` is set; drivers skip it for
-	/// injected pointer events), tooltip, text-input caret, copied text and
-	/// requested drag out of the window
+	/// injected pointer events), text-input caret, copied text and requested
+	/// drag out of the window
 	/// ([`Document::start_drag`](stencil_ui::Document::start_drag)) to the host.
+	/// Tooltips are not native: drivers draw them into the document
+	/// ([`stencil_kit::TooltipLayer`]).
 	pub fn push(&mut self, host: &mut Host, input: &mut InputState, cursor: bool) {
 		let shape = convert::cursor(input.cursor);
 		if cursor && self.cursor != Some(shape) {
 			self.cursor = Some(shape);
 			host.set_cursor(shape);
-		}
-		if self.tooltip != input.tooltip {
-			self.tooltip.clone_from(&input.tooltip);
-			host.set_tooltip(input.tooltip.as_deref());
 		}
 		if self.caret != input.caret {
 			self.caret = input.caret;

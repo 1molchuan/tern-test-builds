@@ -271,7 +271,7 @@ impl Plan {
 					.style
 					.computed
 					.is(Property::Position, Keyword::Fixed);
-				(g.origin, if fixed { [0.0; 2] } else { doc.node(p).scroll })
+				(g.origin, if fixed { [0.0; 2] } else { doc.node(p).painted_scroll() })
 			},
 			None => (fallback, [0.0; 2]),
 		};

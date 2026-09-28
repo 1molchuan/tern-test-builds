@@ -69,8 +69,9 @@ impl<A: 'static> Ui<A> {
 	}
 
 	/// Document time (ms) of the earliest pending timer: the app's
-	/// ([`Ui::after`]) and the document's tooltip delay
-	/// ([`crate::input::InputState::tooltip_due`]).
+	/// ([`Ui::after`]), the document's tooltip delay
+	/// ([`crate::input::InputState::tooltip_due`]) and a held touch's long
+	/// press ([`crate::input::InputState::long_press_due`]).
 	pub fn next_timer_due(&self) -> Option<f64> {
 		self
 			.callbacks
@@ -78,6 +79,7 @@ impl<A: 'static> Ui<A> {
 			.iter()
 			.map(|(due, ..)| *due)
 			.chain(self.doc.input.tooltip_due())
+			.chain(self.doc.input.long_press_due())
 			.reduce(f64::min)
 	}
 
@@ -91,9 +93,11 @@ impl<A: 'static> Ui<A> {
 ///
 /// Finish callbacks of animations that finished since the last call run
 /// first, then every timer due at the current document time (in due order,
-/// ties in creation order). Timers created by these callbacks run on a later
-/// call even when already due, like DOM tasks. Returns whether callbacks remain
-/// pending (the host keeps frames coming while they do).
+/// ties in creation order), then the document's due input timer (a held
+/// touch's long press) and the events `update` queued (Scroll events of
+/// momentum, snap and smooth scrolls). Timers created by these callbacks run
+/// on a later call even when already due, like DOM tasks. Returns whether
+/// callbacks remain pending (the host keeps frames coming while they do).
 pub fn run_callbacks<A: HasUi>(app: &mut A) -> bool {
 	let finished = app.ui().take_finished();
 	for anim in finished {
@@ -128,5 +132,6 @@ pub fn run_callbacks<A: HasUi>(app: &mut A) -> bool {
 	for (_, _, f) in due {
 		f(app);
 	}
+	crate::input::run_due(app, A::ui);
 	app.ui().has_callbacks()
 }
