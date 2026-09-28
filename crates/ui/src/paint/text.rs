@@ -44,8 +44,10 @@ pub struct SpanInfo {
 pub fn paint_inline(e: &mut Emitter<'_>, root: NodeId, origin: [f32; 2], g: &BoxGeom) {
 	let doc = e.doc;
 	let n = doc.node(root);
-	let is_input = n.tag() == Some(Tag::Input);
-	let scroll_x = if is_input {
+	let is_field = n.tag().is_some_and(Tag::is_text_field);
+	// An input scrolls its line by `scroll_x`; a textarea is a scroll
+	// container.
+	let scroll_x = if n.tag() == Some(Tag::Input) {
 		n.input.scroll_x
 	} else {
 		n.scroll[0]
@@ -55,7 +57,7 @@ pub fn paint_inline(e: &mut Emitter<'_>, root: NodeId, origin: [f32; 2], g: &Box
 	for inline in n.layout.inline.iter().chain(&n.layout.anonymous) {
 		paragraph(e, root, inline, bx, by, g);
 	}
-	if is_input && let Some(inline) = &n.layout.inline {
+	if is_field && let Some(inline) = &n.layout.inline {
 		field_overlays(e, root, inline, bx, by);
 	}
 }
@@ -139,7 +141,7 @@ fn paragraph(
 /// Whether text-field `root` is showing its placeholder.
 fn showing_placeholder(e: &Emitter<'_>, root: NodeId) -> bool {
 	let n = e.doc.node(root);
-	n.tag() == Some(Tag::Input)
+	n.tag().is_some_and(Tag::is_text_field)
 		&& n.input.value.is_empty()
 		&& n.input.preedit.is_none()
 		&& e.doc.attr(root, "placeholder").is_some()
@@ -354,7 +356,7 @@ fn selections(e: &mut Emitter<'_>, root: NodeId, inline: &layout::InlineLayout, 
 	let doc = e.doc;
 	let para = &inline.paragraph;
 	let n = doc.node(root);
-	if n.tag() == Some(Tag::Input) {
+	if n.tag().is_some_and(Tag::is_text_field) {
 		if doc.input.focused != Some(root)
 			|| n.input.anchor == n.input.caret
 			|| showing_placeholder(e, root)

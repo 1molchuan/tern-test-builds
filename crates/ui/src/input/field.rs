@@ -1,15 +1,19 @@
-//! Single-line text fields (`<input>`): editing at grapheme boundaries, word
-//! motion, IME composition, clipboard, undo, pointer selection and keeping
-//! the caret in view.
+//! Text fields (`<input>`, `<textarea>`): editing at grapheme boundaries,
+//! word and line motion, IME composition, clipboard, undo, pointer selection
+//! and keeping the caret in view.
 //!
 //! Layout shapes the field's `value` with the preedit spliced in at `caret`
-//! into `node.layout.inline` (span 0, single line, positions relative to the
-//! content box); this module scrolls it horizontally via `scroll_x`.
+//! into `node.layout.inline` (span 0, positions relative to the border box).
+//! An input's value is one unwrapped line this module scrolls horizontally
+//! via `scroll_x`. A textarea's value keeps its line breaks and wraps at the
+//! content width; the textarea is a scroll container whose offset this
+//! module moves to keep the caret in view, and whose caret moves by visual
+//! line (Up/Down keep a goal x, Home/End go to visual line ends).
 
 use std::borrow::Cow;
 
 use super::{Drag, EditCommand, EventKind, NodeInput, Preedit, Unit, dispatch::queue, textops};
-use crate::{Document, NodeId, Tag, paint};
+use crate::{Document, NodeId, Tag, paint, text::Paragraph};
 
 /// Caret width in CSS px.
 const CARET_WIDTH: f32 = 1.0;
@@ -52,9 +56,30 @@ pub(super) struct History {
 	group: Group,
 }
 
-/// Whether `node` is a live `<input>`.
+/// Whether `node` is a live text field (`<input>` / `<textarea>`).
 pub(super) fn is_field(doc: &Document, node: NodeId) -> bool {
-	doc.contains(node) && doc.node(node).tag() == Some(Tag::Input)
+	doc.contains(node) && doc.node(node).tag().is_some_and(Tag::is_text_field)
+}
+
+/// Whether field `node` is a `<textarea>`.
+fn is_textarea(doc: &Document, node: NodeId) -> bool {
+	doc.node(node).tag() == Some(Tag::Textarea)
+}
+
+/// `text` as field content: a textarea's line breaks normalized to `\n`, an
+/// input's stripped (like a browser's single-line field).
+fn clean(textarea: bool, text: &str) -> Cow<'_, str> {
+	if textarea {
+		if text.contains('\r') {
+			Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+		} else {
+			Cow::Borrowed(text)
+		}
+	} else if text.contains(['\r', '\n']) {
+		Cow::Owned(text.chars().filter(|c| !matches!(c, '\r' | '\n')).collect())
+	} else {
+		Cow::Borrowed(text)
+	}
 }
 
 /// The selected byte range, ordered.
@@ -94,6 +119,7 @@ fn select(doc: &mut Document, node: NodeId, caret: usize, anchor: usize) {
 	if let Some(history) = &mut input.history {
 		history.group = Group::None;
 	}
+	input.goal_x = None;
 	if input.caret == caret && input.anchor == anchor {
 		return;
 	}
@@ -135,21 +161,18 @@ fn splice(
 	input.value.replace_range(from..to, text);
 	input.caret = from + text.len();
 	input.anchor = input.caret;
+	input.goal_x = None;
 	touched(doc, node, true);
 	true
 }
 
-/// Inserts committed or pasted text over the selection (line breaks are
-/// stripped, like a browser's single-line field) and ends any composition.
+/// Inserts committed or pasted text over the selection (see [`clean`] for
+/// line breaks) and ends any composition.
 pub(super) fn insert(doc: &mut Document, node: NodeId, text: &str, group: Group) {
-	let clean: Cow<'_, str> = if text.contains(['\r', '\n']) {
-		Cow::Owned(text.chars().filter(|c| !matches!(c, '\r' | '\n')).collect())
-	} else {
-		Cow::Borrowed(text)
-	};
+	let text = clean(is_textarea(doc, node), text);
 	let had_preedit = doc.node_mut(node).input.preedit.take().is_some();
 	let (from, to) = range(&doc.node(node).input);
-	if !splice(doc, node, from, to, &clean, group) && had_preedit {
+	if !splice(doc, node, from, to, &text, group) && had_preedit {
 		doc.mark_layout(node);
 		touched(doc, node, false);
 	}
@@ -248,9 +271,100 @@ fn undo(doc: &mut Document, node: NodeId, redo: bool) {
 	touched(doc, node, true);
 }
 
+/// Index of the line of `para` at paragraph y `y` (the last one below all
+/// lines).
+fn line_at(para: &Paragraph, y: f32) -> usize {
+	para
+		.lines
+		.iter()
+		.position(|l| y < l.y + l.height)
+		.unwrap_or_else(|| para.lines.len().saturating_sub(1))
+}
+
+/// First value offset on line `line` of `para`.
+fn line_start(para: &Paragraph, value: &str, line: usize) -> usize {
+	let l = &para.lines[line];
+	textops::snap(value, para.hit(f32::NEG_INFINITY, l.y + l.height * 0.5).1)
+}
+
+/// `offset`, hit on line `line`, kept on that line: the end of a soft-wrapped
+/// line is also the start of the next, where the caret would show, so it
+/// steps back before the last grapheme (the hanging space).
+fn keep_on_line(para: &Paragraph, value: &str, line: usize, offset: usize) -> usize {
+	if line + 1 < para.lines.len() {
+		let next = line_start(para, value, line + 1);
+		if offset >= next && next > line_start(para, value, line) {
+			return textops::prev_grapheme(value, next);
+		}
+	}
+	offset
+}
+
+/// The value offset nearest paragraph x `x` on line `line` of `para`.
+fn hit_line(para: &Paragraph, value: &str, line: usize, x: f32) -> usize {
+	let l = &para.lines[line];
+	let offset = textops::snap(value, para.hit(x, l.y + l.height * 0.5).1);
+	keep_on_line(para, value, line, offset)
+}
+
+/// The laid-out value of textarea `node` (`None` before layout, and while
+/// it is empty: the paragraph then shows the placeholder).
+fn value_paragraph(doc: &Document, node: NodeId) -> Option<&Paragraph> {
+	let n = doc.node(node);
+	let para = &n.layout.inline.as_ref()?.paragraph;
+	(!n.input.value.is_empty() && !para.lines.is_empty()).then_some(para)
+}
+
+/// The visual line of textarea `node` holding offset `at`, as a value range
+/// (Home / End targets); the whole value before layout.
+fn visual_line(doc: &Document, node: NodeId, at: usize) -> (usize, usize) {
+	let value = doc.node(node).input.value.as_str();
+	let Some(para) = value_paragraph(doc, node) else {
+		return (0, value.len());
+	};
+	let line = line_at(para, para.caret(0, at).1);
+	(line_start(para, value, line), hit_line(para, value, line, f32::INFINITY))
+}
+
+/// Where Up (`down == false`) / Down moves the caret of textarea `node` from
+/// offset `from`, and the paragraph x it aims for (the goal of consecutive
+/// vertical moves). Past the first / last line it goes to the value's start
+/// / end.
+fn vertical(doc: &Document, node: NodeId, from: usize, down: bool) -> (usize, Option<f32>) {
+	let input = &doc.node(node).input;
+	let value = input.value.as_str();
+	let edge = if down { value.len() } else { 0 };
+	let Some(para) = value_paragraph(doc, node) else {
+		return (edge, None);
+	};
+	let (x, y, _) = para.caret(0, from);
+	let goal = input.goal_x.unwrap_or(x);
+	let line = line_at(para, y);
+	let target = if down {
+		Some(line + 1).filter(|&l| l < para.lines.len())
+	} else {
+		line.checked_sub(1)
+	};
+	let to = target.map_or(edge, |line| hit_line(para, value, line, goal));
+	(to, Some(goal))
+}
+
 /// Runs an editing command on field `node`; returns whether it was consumed.
 pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) -> bool {
 	use EditCommand::*;
+	let textarea = is_textarea(doc, node);
+	if textarea
+		&& matches!(
+			command,
+			MoveUp { .. }
+				| MoveDown { .. }
+				| MoveLineStart { .. }
+				| MoveLineEnd { .. }
+				| DeleteToLineStart
+		) {
+		// Visual lines come from the current layout.
+		doc.flush();
+	}
 	let input = &doc.node(node).input;
 	if input.preedit.is_some() {
 		return false;
@@ -285,8 +399,34 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 			let to = textops::word_right(value, if extend || collapsed { caret } else { end });
 			move_to(doc, node, to, extend)
 		},
-		MoveLineStart { extend } => move_to(doc, node, 0, extend),
-		MoveLineEnd { extend } => move_to(doc, node, len, extend),
+		MoveLineStart { extend } if textarea => {
+			let (to, _) = visual_line(doc, node, if extend || collapsed { caret } else { start });
+			move_to(doc, node, to, extend)
+		},
+		MoveLineEnd { extend } if textarea => {
+			let (_, to) = visual_line(doc, node, if extend || collapsed { caret } else { end });
+			move_to(doc, node, to, extend)
+		},
+		MoveUp { extend } | MoveDown { extend } if textarea => {
+			let down = matches!(command, MoveDown { .. });
+			let from = match (extend || collapsed, down) {
+				(true, _) => caret,
+				(false, true) => end,
+				(false, false) => start,
+			};
+			let (to, goal) = vertical(doc, node, from, down);
+			move_to(doc, node, to, extend);
+			doc.node_mut(node).input.goal_x = goal;
+			true
+		},
+		// Document moves go to the value's ends, and so do an input's line and
+		// vertical moves (like `NSTextField`).
+		MoveLineStart { extend } | MoveUp { extend } | MoveDocStart { extend } => {
+			move_to(doc, node, 0, extend)
+		},
+		MoveLineEnd { extend } | MoveDown { extend } | MoveDocEnd { extend } => {
+			move_to(doc, node, len, extend)
+		},
 		DeleteBackward => {
 			let from = textops::prev_grapheme(value, caret);
 			delete(doc, node, from, caret, Group::DeletingBackward)
@@ -303,7 +443,21 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 			let to = textops::word_right(value, caret);
 			delete(doc, node, caret, to, Group::None)
 		},
+		DeleteToLineStart if textarea => {
+			// At a line start it joins the line to the previous one.
+			let (from, _) = visual_line(doc, node, caret);
+			let from = if from == caret {
+				textops::prev_grapheme(value, caret)
+			} else {
+				from
+			};
+			delete(doc, node, from, caret, Group::None)
+		},
 		DeleteToLineStart => delete(doc, node, 0, caret, Group::None),
+		InsertNewline if textarea => {
+			insert(doc, node, "\n", Group::Typing);
+			true
+		},
 		SelectAll => {
 			select_all(doc, node);
 			true
@@ -323,8 +477,9 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 			undo(doc, node, true);
 			true
 		},
-		// Paste arrives as `InputEvent::Paste`; newline, tab and cancel are the
-		// app's (KeyDown handlers) or focus navigation's business.
+		// Paste arrives as `InputEvent::Paste`; an input's newline, tab and
+		// cancel are the app's (KeyDown handlers) or focus navigation's
+		// business.
 		Paste | InsertNewline | InsertTab | Cancel => false,
 	}
 }
@@ -341,16 +496,38 @@ fn offset_at(doc: &Document, node: NodeId, pos: [f32; 2]) -> Option<usize> {
 		return Some(0);
 	}
 	let inline = n.layout.inline.as_ref()?;
+	let para = &inline.paragraph;
 	let [x, y] = paint::to_local(doc, node, pos[0], pos[1])?;
-	let (_, offset) = inline
-		.paragraph
-		.hit(x - inline.origin[0] + input.scroll_x, y - inline.origin[1]);
-	Some(textops::snap(&input.value, offset))
+	let textarea = n.tag() == Some(Tag::Textarea);
+	let scroll = if textarea {
+		n.scroll
+	} else {
+		[input.scroll_x, 0.0]
+	};
+	let (x, y) = (x - inline.origin[0] + scroll[0], y - inline.origin[1] + scroll[1]);
+	let offset = textops::snap(&input.value, para.hit(x, y).1);
+	if textarea && !para.lines.is_empty() {
+		return Some(keep_on_line(para, &input.value, line_at(para, y), offset));
+	}
+	Some(offset)
+}
+
+/// The range a double (`Unit::Word`) or triple (`Unit::Paragraph`) click at
+/// `offset` selects: a word; a textarea's line between line breaks, an
+/// input's whole value.
+fn unit_at(doc: &Document, node: NodeId, unit: Unit, offset: usize) -> (usize, usize) {
+	let value = doc.node(node).input.value.as_str();
+	match unit {
+		Unit::Char => (offset, offset),
+		Unit::Word => textops::word_at(value, offset),
+		Unit::Paragraph if is_textarea(doc, node) => textops::line_at(value, offset),
+		Unit::Paragraph => (0, value.len()),
+	}
 }
 
 /// Primary press in focused field `node`: places the caret (1 click, shift
-/// extends), selects a word (2) or everything (3+). Returns the drag that
-/// extends the selection.
+/// extends), selects a word (2) or a paragraph (3+: a textarea's line, an
+/// input's value). Returns the drag that extends the selection.
 pub(super) fn pointer_down(
 	doc: &mut Document,
 	node: NodeId,
@@ -365,11 +542,15 @@ pub(super) fn pointer_down(
 			let anchor = if extend { input.anchor } else { offset };
 			(offset, anchor, Unit::Char, (anchor, anchor))
 		},
-		2 => {
-			let (a, b) = textops::word_at(&input.value, offset);
-			(b, a, Unit::Word, (a, b))
+		clicks => {
+			let unit = if clicks == 2 {
+				Unit::Word
+			} else {
+				Unit::Paragraph
+			};
+			let (a, b) = unit_at(doc, node, unit, offset);
+			(b, a, unit, (a, b))
 		},
-		_ => (input.value.len(), 0, Unit::Paragraph, (0, input.value.len())),
 	};
 	select(doc, node, caret, anchor);
 	Some(Drag::Field { node, unit, origin })
@@ -389,18 +570,18 @@ pub(super) fn drag(
 	let Some(offset) = offset_at(doc, node, pos) else {
 		return;
 	};
-	let value = &doc.node(node).input.value;
 	let (caret, anchor) = match unit {
 		Unit::Char => (offset, origin.0),
-		Unit::Word => {
-			let (a, b) = textops::word_at(value, offset);
+		// An input's paragraph is its whole value: nothing to extend.
+		Unit::Paragraph if !is_textarea(doc, node) => return,
+		Unit::Word | Unit::Paragraph => {
+			let (a, b) = unit_at(doc, node, unit, offset);
 			if a < origin.0 {
 				(a, origin.1)
 			} else {
 				(b.max(origin.1), origin.0)
 			}
 		},
-		Unit::Paragraph => return,
 	};
 	select(doc, node, caret, anchor);
 }
@@ -412,7 +593,8 @@ pub(super) fn focused(doc: &mut Document, node: NodeId) {
 	doc.mark_paint(node);
 }
 
-/// Field `node` lost focus: composition ends, text scrolls back to the start.
+/// Field `node` lost focus: composition ends, an input's text scrolls back to
+/// the start.
 pub(super) fn blurred(doc: &mut Document, node: NodeId) {
 	let input = &mut doc.node_mut(node).input;
 	let had_preedit = input.preedit.take().is_some();
@@ -423,10 +605,16 @@ pub(super) fn blurred(doc: &mut Document, node: NodeId) {
 	doc.mark_paint(node);
 }
 
-/// Keeps the caret of focused field `node` inside its content box (adjusting
-/// `scroll_x`) and publishes its viewport rect as
-/// [`super::InputState::caret`].
-pub(super) fn reveal(doc: &mut Document, node: NodeId) {
+/// Keeps the caret of focused field `node` inside its content box and
+/// publishes its viewport rect as [`super::InputState::caret`]. An input
+/// always follows its caret (adjusting `scroll_x`); a textarea scrolls to it
+/// only when `follow` (the caret moved or the value changed), so wheel
+/// scrolling away from the caret sticks.
+pub(super) fn reveal(doc: &mut Document, node: NodeId, follow: bool) {
+	if is_textarea(doc, node) {
+		reveal_textarea(doc, node, follow);
+		return;
+	}
 	let n = doc.node(node);
 	let Some(inline) = n.layout.inline.as_ref() else {
 		doc.input.caret = None;
@@ -463,26 +651,90 @@ pub(super) fn reveal(doc: &mut Document, node: NodeId) {
 	}
 }
 
+/// The scroll offset on one axis that shows the span `start..end` in a view
+/// of `size` scrolled to `current`, moving as little as possible (the start
+/// wins when the span does not fit).
+fn follow_axis(start: f32, end: f32, size: f32, current: f32) -> f32 {
+	let mut scroll = current;
+	if end - scroll > size {
+		scroll = end - size;
+	}
+	if start < scroll {
+		scroll = start;
+	}
+	scroll
+}
+
+/// [`reveal`] for textarea `node`: scrolls the box (when `follow`) so the
+/// caret line and the padding around it are visible, queueing a Scroll
+/// event when it moved.
+fn reveal_textarea(doc: &mut Document, node: NodeId, follow: bool) {
+	let n = doc.node(node);
+	let Some(inline) = n.layout.inline.as_ref() else {
+		doc.input.caret = None;
+		return;
+	};
+	let input = &n.input;
+	let l = &n.layout;
+	let placeholder = input.value.is_empty() && input.preedit.is_none();
+	let (x, y, h) = inline
+		.paragraph
+		.caret(0, if placeholder { 0 } else { display_caret(input) });
+	let origin = inline.origin;
+	let old = n.scroll;
+	let mut scroll = old;
+	if follow {
+		// The caret in padding-box coordinates, padded like the content.
+		let left = origin[0] - l.border[3] + x;
+		let top = origin[1] - l.border[0] + y;
+		let (pad, client, max) = (l.padding, doc.client_size(node), doc.max_scroll(node));
+		scroll = [
+			follow_axis(left - pad[3], left + CARET_WIDTH + pad[1], client[0], old[0]),
+			follow_axis(top - pad[0], top + h + pad[2], client[1], old[1]),
+		];
+		scroll = [scroll[0].clamp(0.0, max[0]), scroll[1].clamp(0.0, max[1])];
+	}
+	let rect = paint::client_rect(doc, node);
+	doc.input.caret = Some([
+		rect.x + origin[0] + x - scroll[0],
+		rect.y + origin[1] + y - scroll[1],
+		CARET_WIDTH,
+		h,
+	]);
+	if scroll != old {
+		doc.set_scroll(node, scroll[0], scroll[1]);
+		queue(doc, EventKind::Scroll, node);
+	}
+}
+
 impl Document {
-	/// The value of `<input>` `node` (DOM `input.value`).
+	/// The value of text field (`<input>` / `<textarea>`) `node` (DOM
+	/// `input.value`).
 	pub fn input_value(&self, node: NodeId) -> &str {
 		&self.node(node).input.value
 	}
 
-	/// Sets the value of `<input>` `node` (DOM `input.value = …`): the caret
-	/// moves to the end, composition and undo history are dropped, no `Input`
-	/// event fires.
+	/// Sets the value of text field (`<input>` / `<textarea>`) `node` (DOM
+	/// `input.value = …`; a textarea's line breaks are normalized to `\n`):
+	/// the caret moves to the end, composition and undo history are dropped,
+	/// no `Input` event fires.
 	pub fn set_input_value(&mut self, node: NodeId, value: &str) {
 		let now = self.now;
+		let value = if is_textarea(self, node) {
+			clean(true, value)
+		} else {
+			Cow::Borrowed(value)
+		};
 		let input = &mut self.node_mut(node).input;
 		if input.value == value && input.preedit.is_none() {
 			return;
 		}
-		value.clone_into(&mut input.value);
+		(*value).clone_into(&mut input.value);
 		input.caret = value.len();
 		input.anchor = input.caret;
 		input.preedit = None;
 		input.history = None;
+		input.goal_x = None;
 		input.caret_epoch = now;
 		self.mark_layout(node);
 		self.input.reveal = true;

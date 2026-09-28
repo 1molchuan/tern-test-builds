@@ -38,7 +38,8 @@ mark { background-color: yellow; color: black }
 
 button { display: inline-block; box-sizing: border-box; font: 400 13.333333px system-ui; letter-spacing: normal; color: black; text-align: center; padding: 1px 6px; border: 2px outset #767676; background-color: #efefef; cursor: default }
 input { display: inline-block; font: 400 13.333333px system-ui; letter-spacing: normal; color: black; padding: 1px 2px; border: 2px inset #767676; background-color: white; cursor: text }
-input::placeholder { color: #757575 }
+textarea { display: inline-block; font: 400 13.333333px monospace; letter-spacing: normal; color: black; padding: 2px; border: 1px solid #767676; background-color: white; cursor: text; white-space: pre-wrap; overflow-wrap: break-word; overflow: auto }
+input::placeholder, textarea::placeholder { color: #757575 }
 svg:not(:root) { overflow: hidden }
 g, defs, linearGradient, stop, path, circle, line, rect, mask, text { transform-origin: 0 0 }
 

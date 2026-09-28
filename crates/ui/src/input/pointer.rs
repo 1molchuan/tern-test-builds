@@ -235,7 +235,7 @@ fn cursor_for(doc: &Document, node: NodeId, pos: [f32; 2]) -> Cursor {
 		Some(Keyword::ZoomIn) => Cursor::ZoomIn,
 		Some(Keyword::NotAllowed) => Cursor::NotAllowed,
 		Some(Keyword::Auto) | None => {
-			if n.tag() == Some(Tag::Input) || select::over_text(doc, node, pos) {
+			if n.tag().is_some_and(Tag::is_text_field) || select::over_text(doc, node, pos) {
 				Cursor::Text
 			} else {
 				Cursor::Default

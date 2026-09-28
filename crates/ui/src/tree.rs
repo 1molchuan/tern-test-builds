@@ -72,6 +72,7 @@ pub enum Tag {
 	Dt,
 	Dd,
 	Input,
+	Textarea,
 	Img,
 	Svg,
 	G,
@@ -131,6 +132,7 @@ impl Tag {
 			Self::Dt => "dt",
 			Self::Dd => "dd",
 			Self::Input => "input",
+			Self::Textarea => "textarea",
 			Self::Img => "img",
 			Self::Svg => "svg",
 			Self::A => "a",
@@ -147,6 +149,13 @@ impl Tag {
 			Self::Mask => "mask",
 			Self::Text => "text",
 		}
+	}
+
+	/// Whether this is a text field (`input`, `textarea`): an editable value
+	/// with caret, selection, IME composition and undo, laid out as the
+	/// element's text.
+	pub const fn is_text_field(self) -> bool {
+		matches!(self, Self::Input | Self::Textarea)
 	}
 
 	/// Whether this is an SVG element below `svg`: styled by the cascade, never

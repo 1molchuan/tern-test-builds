@@ -153,6 +153,7 @@ pub(super) fn tag_named(name: &str) -> Option<Tag> {
 		"dt" => Tag::Dt,
 		"dd" => Tag::Dd,
 		"input" => Tag::Input,
+		"textarea" => Tag::Textarea,
 		"img" => Tag::Img,
 		"svg" => Tag::Svg,
 		"g" => Tag::G,

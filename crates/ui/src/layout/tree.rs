@@ -44,7 +44,7 @@ pub(super) enum Kind {
 	Row,
 	/// Replaced or custom-painted leaf (`svg`, `img`).
 	Leaf,
-	/// Text field.
+	/// Text field (`input`, `textarea`).
 	Input,
 	/// Inline element (no box of its own).
 	Inline,
@@ -89,8 +89,20 @@ pub(super) struct BoxData {
 	pub placed:      bool,
 	/// Whether the node was reported as rendered.
 	pub visible:     bool,
-	/// Text-field paragraph and its line height.
-	pub input:       Option<(text::Paragraph, f32)>,
+	/// Text-field content, shaped.
+	pub input:       Option<FieldText>,
+}
+
+/// A text field's shaped content.
+#[derive(Clone, Debug)]
+pub(super) struct FieldText {
+	/// The value (preedit spliced in at the caret) or the placeholder.
+	pub paragraph: text::Paragraph,
+	/// Content height (an input's single line; the empty paragraph's caret
+	/// height when there is no text).
+	pub line:      f32,
+	/// Width the paragraph wraps at (`None`: unwrapped, `<input>`).
+	pub wrap:      Option<f32>,
 }
 
 /// Tag bit for anonymous box ids (slotmap versions never reach it).
@@ -288,11 +300,17 @@ impl Tree<'_> {
 			|known, _available| {
 				let natural = match kind {
 					Kind::Input => {
-						let line = self.input_paragraph(n);
+						// A textarea is `TEXTAREA_ROWS` lines tall whatever its
+						// content (which scrolls); an input fits its one line.
+						let height = if self.doc.nodes[n].tag() == Some(Tag::Textarea) {
+							self.field_line(n) * TEXTAREA_ROWS
+						} else {
+							self.input_paragraph(n, None)
+						};
 						let width = self.doc.nodes[n]
 							.intrinsic
 							.map_or(DEFAULT_INPUT_WIDTH, |s| s[0]);
-						[width, line]
+						[width, height]
 					},
 					Kind::Leaf => {
 						let node = &self.doc.nodes[n];
@@ -384,11 +402,23 @@ impl Tree<'_> {
 		}))
 	}
 
-	/// Shapes a text field's content (value with preedit, or placeholder);
-	/// returns its line height.
-	fn input_paragraph(&mut self, n: NodeId) -> f32 {
-		if let Some((_, line)) = &self.doc.nodes[n].layout.data.input {
-			return *line;
+	/// Height of one line of text field `n`'s font (resolved `line-height`,
+	/// at `LayoutUnit` precision like the paragraph strut).
+	fn field_line(&mut self, n: NodeId) -> f32 {
+		let ts = style::text_style(&self.doc.nodes[n].style.computed);
+		let metrics = self.doc.fonts.metrics(&ts);
+		quantize(metrics.line_height(ts.line_height, ts.size))
+	}
+
+	/// Shapes a text field's content (value with preedit, or placeholder),
+	/// wrapping at `wrap` (a textarea's content width; `None` for an input);
+	/// returns its height. Reuses the shaped content while the field is clean
+	/// and the wrap width unchanged.
+	fn input_paragraph(&mut self, n: NodeId, wrap: Option<f32>) -> f32 {
+		if let Some(field) = &self.doc.nodes[n].layout.data.input
+			&& field.wrap == wrap
+		{
+			return field.line;
 		}
 		let node = &self.doc.nodes[n];
 		let field = &node.input;
@@ -412,20 +442,31 @@ impl Tree<'_> {
 				}
 				content.insert_str(at, &preedit.text);
 			}
+			// A trailing line break opens an empty last line for the caret; a
+			// space gives it a caret stop (offsets past the value are clamped).
+			if wrap.is_some() && content.ends_with('\n') {
+				content.push(' ');
+			}
 			(content, Rc::clone(&node.style.computed))
 		};
 		let mut para = style::paragraph_style(&node.style.computed);
-		para.white_space = text::WhiteSpace::Pre;
+		// Fields always preserve their value's spaces; only a textarea wraps
+		// (and breaks its lines at `\n`).
+		para.white_space = if wrap.is_some() {
+			text::WhiteSpace::PreWrap
+		} else {
+			text::WhiteSpace::Pre
+		};
 		para.ellipsis = false;
 		let items =
 			[text::InlineItem::Text { text: content, style: style::text_style(&style), span: 0 }];
-		let paragraph = text::layout(&mut self.doc.fonts, &items, None, &para);
+		let paragraph = text::layout(&mut self.doc.fonts, &items, wrap, &para);
 		let line = if paragraph.lines.is_empty() {
 			paragraph.caret(0, 0).2
 		} else {
 			paragraph.height
 		};
-		self.doc.nodes[n].layout.data.input = Some((paragraph, line));
+		self.doc.nodes[n].layout.data.input = Some(FieldText { paragraph, line, wrap });
 		line
 	}
 
@@ -751,18 +792,28 @@ impl Tree<'_> {
 		}
 	}
 
-	/// Publishes a text field's paragraph, centered vertically in its content
-	/// box.
+	/// Publishes a text field's paragraph: an input's line centered vertically
+	/// in its content box, a textarea's text wrapped at its content width from
+	/// the content-box top (see [`Tree::emit_textarea`]).
 	fn emit_input(&mut self, n: NodeId) {
+		let textarea = self.doc.nodes[n].tag() == Some(Tag::Textarea);
+		if textarea {
+			let nl = &self.doc.nodes[n].layout;
+			let width = nl.width - nl.border[1] - nl.border[3] - nl.padding[1] - nl.padding[3];
+			self.input_paragraph(n, Some(width.max(0.0)));
+		}
 		let nl = &self.doc.nodes[n].layout;
-		let Some((paragraph, line)) = &nl.data.input else {
+		let Some(field) = &nl.data.input else {
 			return;
 		};
+		let paragraph = &field.paragraph;
 		let content_height = nl.height - nl.border[0] - nl.border[2] - nl.padding[0] - nl.padding[2];
-		let origin = [
-			nl.border[3] + nl.padding[3],
-			nl.border[0] + nl.padding[0] + ((content_height - line) * 0.5).max(0.0),
-		];
+		let centering = if textarea {
+			0.0
+		} else {
+			((content_height - field.line) * 0.5).max(0.0)
+		};
+		let origin = [nl.border[3] + nl.padding[3], nl.border[0] + nl.padding[0] + centering];
 		let same = nl
 			.inline
 			.as_ref()
@@ -776,6 +827,30 @@ impl Tree<'_> {
 			};
 			self.doc.nodes[n].layout.inline = Some(ifc);
 			self.doc.mark_paint(n);
+		}
+		if textarea {
+			self.emit_textarea(n);
+		}
+	}
+
+	/// Sets a textarea's scrollable extent to its text plus padding (content
+	/// overflowing the box scrolls, like `overflow: auto`) and clamps its
+	/// scroll offset into the new extent.
+	fn emit_textarea(&mut self, n: NodeId) {
+		let nl = &mut self.doc.nodes[n].layout;
+		let Some(field) = &nl.data.input else {
+			return;
+		};
+		let text = [field.paragraph.width, field.paragraph.height];
+		let client =
+			[nl.width - nl.border[1] - nl.border[3], nl.height - nl.border[0] - nl.border[2]];
+		nl.scroll_width = quantize((nl.padding[3] + text[0] + nl.padding[1]).max(client[0]));
+		nl.scroll_height = quantize((nl.padding[0] + text[1] + nl.padding[2]).max(client[1]));
+		let max = self.doc.max_scroll(n);
+		let scroll = self.doc.nodes[n].scroll;
+		let clamped = [scroll[0].min(max[0]), scroll[1].min(max[1])];
+		if clamped != scroll {
+			self.doc.set_scroll(n, clamped[0], clamped[1]);
 		}
 	}
 
@@ -995,6 +1070,9 @@ const MARKER_PADDING: i32 = 7;
 /// `size=20` at the UA font is about this wide).
 const DEFAULT_INPUT_WIDTH: f32 = 150.0;
 
+/// Lines of text a textarea without CSS height shows (Chrome's `rows=2`).
+const TEXTAREA_ROWS: f32 = 2.0;
+
 impl TraversePartialTree for Tree<'_> {
 	type ChildIter<'b>
 		= std::iter::Copied<std::slice::Iter<'b, taffy::NodeId>>
@@ -1140,7 +1218,7 @@ fn classify(doc: &Document, n: NodeId) -> (Kind, bool, bool, bool) {
 	let inline_level =
 		!absolute && matches!(display, K::Inline | K::InlineBlock | K::InlineFlex | K::InlineGrid);
 	let kind = match node.tag() {
-		Some(Tag::Input) => Kind::Input,
+		Some(Tag::Input | Tag::Textarea) => Kind::Input,
 		Some(Tag::Img | Tag::Svg) => Kind::Leaf,
 		_ => match display {
 			K::Contents => Kind::Contents,
@@ -1171,7 +1249,7 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 	let flags = BoxFlags {
 		display,
 		absolute,
-		replaced: matches!(tag, Some(Tag::Img | Tag::Svg | Tag::Input)),
+		replaced: matches!(tag, Some(Tag::Img | Tag::Svg | Tag::Input | Tag::Textarea)),
 		table: kind == Kind::Table,
 	};
 	let style = if matches!(kind, Kind::Text | Kind::Inline | Kind::Contents | Kind::Marker) {

@@ -222,6 +222,49 @@ fn pointer_events_none_is_inherited_by_hit_testing() {
 }
 
 #[test]
+fn renders_textarea_lines_clipped_to_the_box() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		eprintln!("no GPU; skipping");
+		return;
+	};
+	let mut doc = Document::new();
+	let errors = doc.add_sheet(
+		"t.css",
+		"body{margin:0;background:#fff}
+		textarea{display:block;font:20px/30px \
+		 monospace;color:#000;padding:0;border:0;width:200px;height:60px}",
+		0,
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	doc.set_viewport(240.0, 100.0, 1.0);
+	let body = doc.body();
+	let area = doc.create(Tag::Textarea);
+	doc.append(body, area);
+	doc.set_input_value(area, "MMMM\nMMMM\nMMMM");
+	doc.update(0.0);
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let scene = doc.scene(&gpu, &mut renderer).clone();
+	let image = renderer.render_to_image(
+		&gpu,
+		&scene,
+		&mut doc.glyph_source(),
+		240,
+		100,
+		1.0,
+		gfx::Color::WHITE,
+	);
+	// Rows of the 30px line band starting at `top` holding ink.
+	let inked = |top: u32| {
+		(top..top + 30)
+			.filter(|&y| (0..200).any(|x| image.pixel(x, y)[0] < 128))
+			.count()
+	};
+	assert!(inked(0) > 5, "first line painted");
+	assert!(inked(30) > 5, "second line painted below it");
+	assert_eq!(inked(60), 0, "the third line overflows and is clipped");
+}
+
+#[test]
 fn renders_outlines_with_offsets() {
 	let Ok(gpu) = gfx::Gpu::new() else {
 		eprintln!("no GPU; skipping");

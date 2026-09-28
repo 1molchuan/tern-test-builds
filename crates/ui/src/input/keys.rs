@@ -1,7 +1,7 @@
 //! Keyboard: key events to the focused element (or body), their default
-//! actions (Tab navigation, button activation, copying the document
-//! selection), and routing of committed text, IME composition and editing
-//! commands to the focused text field.
+//! actions (Tab navigation, button activation, a line break in a textarea,
+//! copying the document selection), and routing of committed text, IME
+//! composition and editing commands to the focused text field.
 
 use super::{
 	EditCommand, Event, EventKind, Key, Modifiers, Preedit, UiOf, dispatch::dispatch, field, focus,
@@ -40,11 +40,19 @@ pub(super) fn down<A: 'static>(app: &mut A, ui_of: UiOf<A>, key: Key, mods: Modi
 		return true;
 	}
 	let doc: &mut Document = ui_of(app);
-	let in_field = focus::focused_field(doc).is_some();
+	let focused = focus::focused_field(doc);
+	let in_field = focused.is_some();
 	let plain = !mods.meta && !mods.ctrl && !mods.alt;
 	let button = focused_button(doc).filter(|_| plain);
+	// While composing, Enter belongs to the IME (it commits).
+	let textarea = focused.filter(|&n| {
+		plain && doc.node(n).tag() == Some(Tag::Textarea) && doc.node(n).input.preedit.is_none()
+	});
 	let default = match key {
 		Key::Tab if plain => focus::move_focus(doc, !mods.shift),
+		Key::Enter if textarea.is_some() => {
+			textarea.is_some_and(|node| field::command(doc, node, EditCommand::InsertNewline))
+		},
 		Key::Enter if button.is_some() => {
 			if let Some(button) = button {
 				activate(app, ui_of, button);

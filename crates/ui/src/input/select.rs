@@ -47,7 +47,7 @@ pub(super) fn selectable(doc: &Document, node: NodeId) -> bool {
 pub(super) fn can_start(doc: &Document, target: NodeId) -> bool {
 	!std::iter::once(target)
 		.chain(doc.ancestors(target))
-		.any(|n| matches!(doc.node(n).tag(), Some(Tag::Button | Tag::Input)))
+		.any(|n| matches!(doc.node(n).tag(), Some(Tag::Button | Tag::Input | Tag::Textarea)))
 		&& selectable(doc, target)
 }
 

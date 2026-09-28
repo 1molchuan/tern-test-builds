@@ -5,7 +5,7 @@
 //! actions run unless [`Event::prevent`] is called: wheel scrolls the nearest
 //! scroll container (chaining, `overscroll-behavior`, then settling onto a
 //! scroll-snap position), clicks focus focusable elements, keys edit a
-//! focused `<input>`. The module also maintains the
+//! focused `<input>` or `<textarea>`. The module also maintains the
 //! `:hover` / `:active` / `:focus*` state flags, pointer capture, the cursor
 //! (CSS `cursor`, I-beam over selectable text) and the tooltip (`title`
 //! attribute).
@@ -186,6 +186,10 @@ pub enum EditCommand {
 	MoveWordRight { extend: bool },
 	MoveLineStart { extend: bool },
 	MoveLineEnd { extend: bool },
+	MoveUp { extend: bool },
+	MoveDown { extend: bool },
+	MoveDocStart { extend: bool },
+	MoveDocEnd { extend: bool },
 	DeleteBackward,
 	DeleteForward,
 	DeleteWordBackward,
@@ -315,9 +319,9 @@ impl Event {
 	}
 }
 
-/// Per-node input bookkeeping. Text-field fields apply to `<input>` elements;
-/// layout shapes `value` (with `preedit` spliced in at `caret`), paint draws
-/// caret and selection from them.
+/// Per-node input bookkeeping. Text-field fields apply to `<input>` and
+/// `<textarea>` elements; layout shapes `value` (with `preedit` spliced in at
+/// `caret`), paint draws caret and selection from them.
 #[derive(Clone, Debug, Default)]
 pub struct NodeInput {
 	/// Current field value.
@@ -328,8 +332,8 @@ pub struct NodeInput {
 	pub anchor:      usize,
 	/// IME composition in progress, shown at `caret`.
 	pub preedit:     Option<Preedit>,
-	/// Horizontal scroll of the field's text in CSS px (keeps the caret
-	/// visible).
+	/// Horizontal scroll of an `<input>`'s text in CSS px (keeps the caret
+	/// visible; a `<textarea>` scrolls as a scroll container instead).
 	pub scroll_x:    f32,
 	/// Document time (ms) of the last caret move; blink phase starts there.
 	pub caret_epoch: f64,
@@ -338,6 +342,8 @@ pub struct NodeInput {
 	pub last_scroll: f64,
 	/// Undo history (text fields that were edited).
 	history:         Option<Box<field::History>>,
+	/// Paragraph x a textarea's caret keeps across consecutive Up/Down moves.
+	goal_x:          Option<f32>,
 }
 
 /// IME marked text.
@@ -587,7 +593,13 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 	let smoothing = smooth::tick(doc);
 	let fading = scroll::tick(doc);
 	let blinking = if let Some(node) = focus::focused_field(doc) {
-		field::reveal(doc, node);
+		// A caret move or value change outside `handle_input` (script value,
+		// focus) is brought into view here.
+		let follow = std::mem::take(&mut doc.input.reveal);
+		if follow {
+			doc.flush();
+		}
+		field::reveal(doc, node, follow);
 		if doc.input.window_blurred {
 			false
 		} else {
@@ -698,7 +710,7 @@ fn handle<A: 'static>(
 	if std::mem::take(&mut doc.input.reveal) {
 		doc.flush();
 		if let Some(node) = focus::focused_field(doc) {
-			field::reveal(doc, node);
+			field::reveal(doc, node, true);
 		}
 	}
 	handled

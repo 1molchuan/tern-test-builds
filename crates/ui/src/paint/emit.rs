@@ -391,7 +391,7 @@ impl<'a> Emitter<'a> {
 			return;
 		}
 		let axes = convert::overflow_clip(style);
-		let clipped = axes[0] || axes[1] || n.tag() == Some(crate::Tag::Input);
+		let clipped = axes[0] || axes[1] || n.tag().is_some_and(crate::Tag::is_text_field);
 		if clipped {
 			let (r, radii) = if axes[0] || axes[1] {
 				g.overflow_clip(axes)

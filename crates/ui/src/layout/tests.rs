@@ -214,6 +214,52 @@ fn input_placeholder_has_line_height() {
 }
 
 #[test]
+fn textarea_is_two_lines_tall_and_shows_its_placeholder_wrapped() {
+	let mut d = doc(
+		"textarea{font-size:15px;line-height:20px;padding:3px;border:1px \
+		 solid;box-sizing:content-box;width:60px}",
+	);
+	let body = d.body();
+	let area = el(&mut d, body, Tag::Textarea, "");
+	d.set_attr(area, "placeholder", "Describe the change");
+	d.flush();
+	let l = &d.node(area).layout;
+	assert_eq!([l.width, l.height], [68.0, 48.0], "two 20px lines plus padding and border");
+	let ifc = l.inline.as_ref().expect("textarea paragraph");
+	assert_eq!(ifc.origin, [4.0, 4.0], "text starts at the content-box top");
+	assert!(ifc.paragraph.lines.len() > 1, "the placeholder wraps at 60px");
+
+	d.set_input_value(area, "x");
+	d.flush();
+	let para = &d.node(area).layout.inline.as_ref().unwrap().paragraph;
+	assert_eq!(para.lines.len(), 1, "the value replaces the placeholder");
+}
+
+#[test]
+fn textarea_wraps_its_value_and_scrolls_the_overflow() {
+	let mut d =
+		doc("textarea{font-size:15px;line-height:20px;padding:0;border:0;width:50px;height:50px}");
+	let body = d.body();
+	let area = el(&mut d, body, Tag::Textarea, "");
+	// A soft-wrapped line, an explicit break, an empty last line.
+	d.set_input_value(area, "aaaa bbbb\ncc\n");
+	d.flush();
+	let l = &d.node(area).layout;
+	assert_eq!([l.width, l.height], [50.0, 50.0], "CSS sizes the box, not the content");
+	let para = &l.inline.as_ref().expect("textarea paragraph").paragraph;
+	let tops: Vec<f32> = para.lines.iter().map(|line| line.y).collect();
+	assert_eq!(tops, [0.0, 20.0, 40.0, 60.0]);
+	assert_eq!(para.caret(0, 13), (0.0, 60.0, 20.0), "the caret after the final break");
+	assert_eq!(d.scroll_size(area), [50.0, 80.0]);
+	assert_eq!(d.max_scroll(area), [0.0, 30.0]);
+
+	d.set_scroll(area, 0.0, 30.0);
+	d.set_input_value(area, "short");
+	d.flush();
+	assert_eq!(d.node(area).scroll, [0.0, 0.0], "the offset is clamped when content shrinks");
+}
+
+#[test]
 fn auto_margins_center_with_max_width() {
 	let mut d = doc(".doc{max-width:400px;margin:0 auto;height:10px}");
 	let body = d.body();

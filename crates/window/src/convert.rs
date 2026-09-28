@@ -56,8 +56,8 @@ pub fn key(k: platform::Key) -> Key {
 	}
 }
 
-/// Platform → document editing command. Single-line fields treat vertical and
-/// document-wide moves as line start / end, like `NSTextField`.
+/// Platform → document editing command (single-line fields treat vertical
+/// and document-wide moves as line start / end themselves).
 pub const fn edit_command(c: platform::EditCommand) -> EditCommand {
 	use platform::EditCommand as P;
 	match c {
@@ -65,12 +65,12 @@ pub const fn edit_command(c: platform::EditCommand) -> EditCommand {
 		P::MoveRight { extend } => EditCommand::MoveRight { extend },
 		P::MoveWordLeft { extend } => EditCommand::MoveWordLeft { extend },
 		P::MoveWordRight { extend } => EditCommand::MoveWordRight { extend },
-		P::MoveUp { extend } | P::MoveLineStart { extend } | P::MoveDocStart { extend } => {
-			EditCommand::MoveLineStart { extend }
-		},
-		P::MoveDown { extend } | P::MoveLineEnd { extend } | P::MoveDocEnd { extend } => {
-			EditCommand::MoveLineEnd { extend }
-		},
+		P::MoveUp { extend } => EditCommand::MoveUp { extend },
+		P::MoveDown { extend } => EditCommand::MoveDown { extend },
+		P::MoveLineStart { extend } => EditCommand::MoveLineStart { extend },
+		P::MoveLineEnd { extend } => EditCommand::MoveLineEnd { extend },
+		P::MoveDocStart { extend } => EditCommand::MoveDocStart { extend },
+		P::MoveDocEnd { extend } => EditCommand::MoveDocEnd { extend },
 		P::DeleteBackward => EditCommand::DeleteBackward,
 		P::DeleteForward => EditCommand::DeleteForward,
 		P::DeleteWordBackward => EditCommand::DeleteWordBackward,

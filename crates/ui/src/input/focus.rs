@@ -7,8 +7,8 @@ use crate::{
 	css::{Keyword, Property},
 };
 
-/// Whether `node` can take focus: `<input>` and `<button>` (unless
-/// `disabled`) and elements with a `tabindex` attribute.
+/// Whether `node` can take focus: `<input>`, `<textarea>` and `<button>`
+/// (unless `disabled`) and elements with a `tabindex` attribute.
 pub(super) fn focusable(doc: &Document, node: NodeId) -> bool {
 	let n = doc.node(node);
 	if n.pseudo.is_some() {
@@ -16,7 +16,7 @@ pub(super) fn focusable(doc: &Document, node: NodeId) -> bool {
 	}
 	match n.tag() {
 		None => false,
-		Some(Tag::Input | Tag::Button) => n.attr(Atom::new("disabled")).is_none(),
+		Some(Tag::Input | Tag::Textarea | Tag::Button) => n.attr(Atom::new("disabled")).is_none(),
 		Some(_) => n.attr(Atom::new("tabindex")).is_some(),
 	}
 }
@@ -30,7 +30,7 @@ fn tab_index(node: &Node, attr: Atom) -> Option<i32> {
 	}
 }
 
-/// The focused `<input>`, if any.
+/// The focused text field (`<input>` / `<textarea>`), if any.
 pub(super) fn focused_field(doc: &Document) -> Option<NodeId> {
 	doc.focused().filter(|&n| field::is_field(doc, n))
 }
@@ -133,7 +133,7 @@ fn tab_order(doc: &Document) -> Vec<NodeId> {
 			continue;
 		}
 		stack.extend(n.children.iter().rev().copied());
-		let control = matches!(tag, Tag::Input | Tag::Button);
+		let control = matches!(tag, Tag::Input | Tag::Textarea | Tag::Button);
 		let index = match tab_index(n, tabindex) {
 			Some(index) => index,
 			None if control => 0,
@@ -152,8 +152,8 @@ fn tab_order(doc: &Document) -> Vec<NodeId> {
 }
 
 /// Tab / Shift-Tab: focuses the next / previous element in tab order
-/// (wrapping), selecting a text field's content like a browser. Returns
-/// whether anything is focusable.
+/// (wrapping), selecting an `<input>`'s content like a browser (a
+/// `<textarea>` keeps its selection). Returns whether anything is focusable.
 pub(super) fn move_focus(doc: &mut Document, forward: bool) -> bool {
 	let order = tab_order(doc);
 	let len = order.len();
@@ -171,7 +171,7 @@ pub(super) fn move_focus(doc: &mut Document, forward: bool) -> bool {
 	};
 	let node = order[next];
 	set_focus(doc, Some(node), FocusType::Keyboard);
-	if field::is_field(doc, node) {
+	if doc.node(node).tag() == Some(Tag::Input) {
 		field::select_all(doc, node);
 	}
 	true

@@ -546,8 +546,8 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 		return;
 	};
 	let svg = tag == Tag::Svg || tag.is_svg_content();
-	if tag == Tag::Input && name.is("placeholder") {
-		// The placeholder is laid out as the input's text.
+	if tag.is_text_field() && name.is("placeholder") {
+		// The placeholder is laid out as the field's text.
 		doc.mark_layout(node);
 	}
 	if !svg || doc.styles.deps.selector_attrs.contains(&name) {
@@ -915,7 +915,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	let rendered = !host.is(Property::Display, Keyword::None);
 	let replaced = n
 		.tag()
-		.is_some_and(|t| matches!(t, Tag::Input | Tag::Img | Tag::Svg) || t.is_svg_content());
+		.is_some_and(|t| t.is_text_field() || matches!(t, Tag::Img | Tag::Svg) || t.is_svg_content());
 	let host_flex = is_flex_or_grid(&host);
 	let content_box = |kind: PseudoElement| {
 		(rendered && !replaced && rules_for(matched, kind).any(|m| m.rule.has_content))
@@ -928,7 +928,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 		&& host.is(Property::Display, Keyword::ListItem)
 		&& !host.is(Property::ListStyleType, Keyword::None))
 	.then(|| run(PseudoElement::Marker, &host, false));
-	let placeholder = (n.tag() == Some(Tag::Input)
+	let placeholder = (n.tag().is_some_and(Tag::is_text_field)
 		&& rules_for(matched, PseudoElement::Placeholder)
 			.next()
 			.is_some())

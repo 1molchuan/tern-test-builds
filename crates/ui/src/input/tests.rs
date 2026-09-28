@@ -466,6 +466,163 @@ fn tab_moves_focus_in_tree_order() {
 	assert_eq!(app.ui.focused(), Some(d));
 }
 
+/// A focused, laid-out `<textarea>` with declarations `css` (monospace UA
+/// font, no padding or border), logging its Input events.
+fn textarea_app(css: &str) -> (App, NodeId) {
+	let mut app = app();
+	let sheet = format!("html,body{{margin:0}}textarea{{padding:0;border:0;{css}}}");
+	let errors = app.ui.add_sheet("textarea.css", &sheet, 0);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let area = el(&mut app, body, Tag::Textarea);
+	log(&mut app, area, EventKind::Input, "input");
+	app.ui.focus(area);
+	app.ui.update(0.0);
+	(app, area)
+}
+
+/// Index of the visual line textarea `area`'s caret is on.
+fn caret_line(app: &App, area: NodeId) -> usize {
+	let n = app.ui.node(area);
+	let para = &n.layout.inline.as_ref().expect("laid out").paragraph;
+	let (_, y, _) = para.caret(0, n.input.caret);
+	para
+		.lines
+		.iter()
+		.position(|l| l.y == y)
+		.expect("caret on a line")
+}
+
+#[test]
+fn textarea_enter_inserts_line_breaks_and_tab_leaves() {
+	let (mut app, area) = textarea_app("");
+	let body = app.ui.body();
+	let next = el(&mut app, body, Tag::Button);
+	send(&mut app, InputEvent::Text("ab".into()), None);
+	app.log.clear();
+	assert!(send(&mut app, key(Key::Enter, false), None), "Enter is consumed");
+	assert_eq!(app.ui.input_value(area), "ab\n");
+	assert_eq!(app.log, ["input"]);
+	assert!(command(&mut app, EditCommand::InsertNewline));
+	assert_eq!(app.ui.input_value(area), "ab\n\n");
+	assert_eq!(caret(&app, area), (4, 4));
+
+	send(&mut app, InputEvent::Preedit { text: "ni".into(), cursor: None }, None);
+	assert!(!send(&mut app, key(Key::Enter, false), None), "Enter commits the composition");
+	send(&mut app, InputEvent::Preedit { text: String::new(), cursor: None }, None);
+	assert_eq!(app.ui.input_value(area), "ab\n\n");
+
+	send(&mut app, InputEvent::Paste("x\r\ny\rz".into()), None);
+	assert_eq!(app.ui.input_value(area), "ab\n\nx\ny\nz", "paste keeps (normalized) line breaks");
+	command(&mut app, EditCommand::Undo);
+	assert_eq!(app.ui.input_value(area), "ab\n\n");
+
+	assert!(!command(&mut app, EditCommand::InsertTab));
+	send(&mut app, key(Key::Tab, false), None);
+	assert_eq!(app.ui.focused(), Some(next), "Tab moves focus");
+	assert_eq!(app.ui.input_value(area), "ab\n\n");
+}
+
+#[test]
+fn textarea_set_value_normalizes_and_fires_nothing() {
+	let (mut app, area) = textarea_app("");
+	app.ui.set_input_value(area, "one\r\ntwo");
+	assert_eq!(app.ui.input_value(area), "one\ntwo");
+	assert_eq!(caret(&app, area), (7, 7));
+	app.ui.update(16.0);
+	assert!(app.log.is_empty(), "script values fire no Input");
+	assert_eq!(caret_line(&app, area), 1, "the caret follows the value onto its second line");
+}
+
+#[test]
+fn textarea_up_down_follow_explicit_lines_and_keep_the_goal_x() {
+	let (mut app, area) = textarea_app("width:300px");
+	app.ui.set_input_value(area, "abc\na\nabd");
+	app.ui.update(16.0);
+	command(&mut app, EditCommand::MoveDocStart { extend: false });
+	command(&mut app, EditCommand::MoveRight { extend: false });
+	command(&mut app, EditCommand::MoveRight { extend: false });
+	assert_eq!(caret(&app, area), (2, 2));
+	command(&mut app, EditCommand::MoveDown { extend: false });
+	assert_eq!(caret(&app, area), (5, 5), "clamped to the short line's end");
+	command(&mut app, EditCommand::MoveDown { extend: true });
+	assert_eq!(caret(&app, area), (5, 8), "the goal x survives the short line; Shift extends");
+	command(&mut app, EditCommand::MoveDown { extend: false });
+	assert_eq!(caret(&app, area), (9, 9), "Down on the last line goes to the end");
+	command(&mut app, EditCommand::MoveUp { extend: false });
+	assert_eq!(caret_line(&app, area), 1);
+	command(&mut app, EditCommand::MoveUp { extend: false });
+	command(&mut app, EditCommand::MoveUp { extend: false });
+	assert_eq!(caret(&app, area), (0, 0), "Up on the first line goes to the start");
+	command(&mut app, EditCommand::MoveLineEnd { extend: false });
+	assert_eq!(caret(&app, area), (3, 3), "End stops at the line break");
+}
+
+#[test]
+fn textarea_moves_by_soft_wrapped_lines() {
+	// Each 4-letter word fits the 50px content box alone, two do not.
+	let (mut app, area) = textarea_app("width:50px");
+	app.ui.set_input_value(area, "aaaa bbbb cccc");
+	app.ui.update(16.0);
+	let lines = app
+		.ui
+		.node(area)
+		.layout
+		.inline
+		.as_ref()
+		.unwrap()
+		.paragraph
+		.lines
+		.len();
+	assert_eq!(lines, 3, "the value wraps at the content width");
+	assert_eq!(caret_line(&app, area), 2);
+	command(&mut app, EditCommand::MoveUp { extend: false });
+	assert_eq!(caret(&app, area), (9, 9), "end of the middle line, before its hanging space");
+	assert_eq!(caret_line(&app, area), 1);
+	command(&mut app, EditCommand::MoveLineStart { extend: true });
+	assert_eq!(caret(&app, area), (9, 5), "Home goes to the visual line start");
+	command(&mut app, EditCommand::MoveUp { extend: false });
+	assert_eq!(caret(&app, area), (0, 0));
+	command(&mut app, EditCommand::MoveRight { extend: false });
+	command(&mut app, EditCommand::MoveDown { extend: false });
+	assert_eq!(caret(&app, area), (6, 6));
+	command(&mut app, EditCommand::MoveLineEnd { extend: false });
+	assert_eq!(caret(&app, area), (9, 9));
+	assert_eq!(caret_line(&app, area), 1);
+	command(&mut app, EditCommand::DeleteToLineStart);
+	assert_eq!(app.ui.input_value(area), "aaaa  cccc");
+}
+
+#[test]
+fn textarea_scrolls_to_keep_the_caret_visible() {
+	let (mut app, area) = textarea_app("");
+	let height = app.ui.client_size(area)[1];
+	assert!(height > 0.0, "two lines tall by default");
+	for line in ["1", "2", "3", "4", "5"] {
+		send(&mut app, InputEvent::Text(line.into()), None);
+		send(&mut app, key(Key::Enter, false), None);
+	}
+	let bottom = scroll_top(&app, area);
+	assert!(bottom > 0.0, "typing past the bottom scrolls");
+	assert_eq!(bottom, app.ui.max_scroll(area)[1], "the caret's last line is in view");
+	let [_, y, _, h] = app.ui.input.caret.expect("caret published");
+	assert!(y >= 0.0 && y + h <= height + 0.01, "the IME caret rect follows the line: {y} {h}");
+
+	command(&mut app, EditCommand::MoveDocStart { extend: false });
+	assert_eq!(scroll_top(&app, area), 0.0);
+
+	let hit = Some(area);
+	send(&mut app, wheel(40.0, ScrollPhase::None, ScrollPhase::None), hit);
+	let scrolled = scroll_top(&app, area);
+	assert!(scrolled > 0.0, "the wheel scrolls an overflowing textarea");
+	app.ui.update(32.0);
+	assert_eq!(scroll_top(&app, area), scrolled, "the caret does not pull the view back");
+
+	app.ui.set_input_value(area, "x");
+	app.ui.update(48.0);
+	assert_eq!(scroll_top(&app, area), 0.0, "shrinking content clamps the offset");
+}
+
 #[test]
 fn wheel_scroll_clamps_and_chains_unless_contained() {
 	let mut doc = Document::new();

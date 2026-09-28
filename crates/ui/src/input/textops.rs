@@ -217,6 +217,15 @@ pub(super) fn word_at(s: &str, at: usize) -> (usize, usize) {
 	(cs[start].0, offset(s, &cs, end))
 }
 
+/// The line between line breaks around `at`, without its `\n` (a textarea's
+/// triple-click selection).
+pub(super) fn line_at(s: &str, at: usize) -> (usize, usize) {
+	let at = floor_char(s, at);
+	let start = s[..at].rfind('\n').map_or(0, |i| i + 1);
+	let end = s[at..].find('\n').map_or(s.len(), |i| at + i);
+	(start, end)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

@@ -15,7 +15,7 @@ use super::{
 	tree::{Kind, Ref, Tree, decode, request, tid},
 };
 use crate::{
-	ComputedStyle, Document, NodeId, NodeKind,
+	ComputedStyle, Document, NodeId, NodeKind, Tag,
 	css::{Keyword as K, Property as P},
 	style, text,
 };
@@ -296,8 +296,8 @@ impl Tree<'_> {
 	/// Baseline of laid-out atomic inline box `node` from its border-box top
 	/// (`None` = bottom margin edge): inline-flex/grid use their first baseline
 	/// (Flexbox §8.5, Grid §9.3); inline-block the baseline of its last line box
-	/// unless `overflow` is not `visible` (CSS 2.1 §10.8.1); text fields their
-	/// text baseline.
+	/// unless `overflow` is not `visible` (CSS 2.1 §10.8.1); inputs their text
+	/// baseline, textareas (scroll containers) none.
 	fn atomic_baseline(
 		&self,
 		node: NodeId,
@@ -317,13 +317,14 @@ impl Tree<'_> {
 					None
 				}
 			},
+			Kind::Input if self.doc.nodes[node].tag() == Some(Tag::Textarea) => None,
 			Kind::Input => {
-				let (paragraph, line) = data.input.as_ref()?;
+				let field = data.input.as_ref()?;
 				let b = edges(cs, BORDER, basis);
 				let p = edges(cs, PADDING, basis);
 				let content = height - b[0] - b[2] - p[0] - p[2];
-				let top = b[0] + p[0] + ((content - line) * 0.5).max(0.0);
-				paragraph.lines.first().map(|l| top + l.baseline)
+				let top = b[0] + p[0] + ((content - field.line) * 0.5).max(0.0);
+				field.paragraph.lines.first().map(|l| top + l.baseline)
 			},
 			_ => None,
 		}
