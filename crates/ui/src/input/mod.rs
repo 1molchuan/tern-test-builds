@@ -7,12 +7,15 @@
 //! scroll-snap position), clicks focus focusable elements, keys edit a
 //! focused `<input>` or `<textarea>`. The module also maintains the
 //! `:hover` / `:active` / `:focus*` state flags, pointer capture, the cursor
-//! (CSS `cursor`, I-beam over selectable text) and the tooltip (`title`
-//! attribute). System drag and drop follows HTML5's (`dragenter`,
+//! (CSS `cursor`, I-beam over selectable text) and the tooltip to show
+//! (`title`, or an icon-only control's `aria-label`, after the pointer rests;
+//! see [`Tooltip`]). System drag and drop follows HTML5's (`dragenter`,
 //! `dragover`, `dragleave`, `drop`, `dragend`): drops onto the window reach
 //! the element under the pointer that accepts them in `DragOver`
 //! ([`Event::set_drop_operation`], [`InputState::drop_operation`]), and
-//! [`Document::start_drag`] drags the app's data out.
+//! [`Document::start_drag`] drags the app's data out. Text fields are
+//! spell-checked through a driver-provided [`spelling::SpellChecker`]
+//! following the HTML `spellcheck` attribute ([`spelling`]).
 //!
 //! Handlers receive the whole app (`&mut A`); the UI is reached through the
 //! `ui_of` accessor between handler calls, so handlers may mutate the tree
@@ -31,9 +34,11 @@ mod scroll;
 mod select;
 mod smooth;
 mod snap;
+pub mod spelling;
 #[cfg(test)]
 mod tests;
 pub(crate) mod textops;
+mod tooltip;
 
 use std::collections::VecDeque;
 
@@ -41,8 +46,9 @@ pub(crate) use assist::perform as perform_action;
 pub use drag::{Blob, DragData, DragImage, DragKinds, DragOps, DragOut, DropOp};
 pub use scroll::{ScrollBehavior, ScrollBlock};
 use smallvec::SmallVec;
+pub use tooltip::{TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS, Tooltip};
 
-use crate::{Document, ElementState, NodeId, Ui};
+use crate::{Document, ElementState, NodeId, Ui, css::Keyword};
 
 /// How input code reaches the UI inside the app between handler calls.
 type UiOf<A> = fn(&mut A) -> &mut Ui<A>;
@@ -67,6 +73,13 @@ pub enum EventKind {
 	PointerEnter,
 	/// Pointer left the element (does not bubble).
 	PointerLeave,
+	/// The element holding the pointer (the press target, or the
+	/// [`Document::set_pointer_capture`] node) left the document while the
+	/// button was down: fired at the root, once, before the next move or the
+	/// release, which then go to the element under the pointer (DOM
+	/// `lostpointercapture` at the document). A release that finds its
+	/// capture target in place fires none.
+	LostPointerCapture,
 	/// Wheel / trackpad scroll.
 	Wheel,
 	/// A scroll container's offset changed (does not bubble).
@@ -162,26 +175,82 @@ pub enum Key {
 	Other(u16),
 }
 
-/// Mouse cursors the UI can request (CSS `cursor` values used by the page).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Cursor {
-	/// `default`.
-	#[default]
-	Default,
-	/// `pointer`.
-	Pointer,
-	/// `text` (and `auto` over selectable text).
-	Text,
-	/// `grab`.
-	Grab,
-	/// `grabbing`.
-	Grabbing,
-	/// `crosshair`.
-	Crosshair,
-	/// `zoom-in`.
-	ZoomIn,
-	/// `not-allowed`.
-	NotAllowed,
+/// Declares [`Cursor`] from its CSS keywords.
+macro_rules! cursors {
+	($($variant:ident => $name:literal,)*) => {
+		/// Mouse cursors the UI can request: every CSS `cursor` keyword but
+		/// `auto` (resolved to `default` or `text`).
+		#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+		pub enum Cursor {
+			/// `default`.
+			#[default]
+			Default,
+			$(
+				#[doc = concat!("`", $name, "`.")]
+				$variant,
+			)*
+		}
+
+		impl Cursor {
+			/// Every cursor, `Default` first.
+			pub const ALL: &[Self] = &[Self::Default, $(Self::$variant,)*];
+
+			/// The CSS `cursor` keyword.
+			pub const fn name(self) -> &'static str {
+				match self {
+					Self::Default => "default",
+					$(Self::$variant => $name,)*
+				}
+			}
+
+			/// The cursor a computed `cursor` keyword names; `None` for `auto`
+			/// (and keywords that are not cursors).
+			pub const fn from_keyword(keyword: Keyword) -> Option<Self> {
+				match keyword {
+					Keyword::Default => Some(Self::Default),
+					$(Keyword::$variant => Some(Self::$variant),)*
+					_ => None,
+				}
+			}
+		}
+	};
+}
+
+cursors! {
+	None => "none",
+	ContextMenu => "context-menu",
+	Help => "help",
+	Pointer => "pointer",
+	Progress => "progress",
+	Wait => "wait",
+	Cell => "cell",
+	Crosshair => "crosshair",
+	Text => "text",
+	VerticalText => "vertical-text",
+	Alias => "alias",
+	Copy => "copy",
+	Move => "move",
+	NoDrop => "no-drop",
+	NotAllowed => "not-allowed",
+	Grab => "grab",
+	Grabbing => "grabbing",
+	AllScroll => "all-scroll",
+	ColResize => "col-resize",
+	RowResize => "row-resize",
+	NResize => "n-resize",
+	EResize => "e-resize",
+	SResize => "s-resize",
+	WResize => "w-resize",
+	NeResize => "ne-resize",
+	NwResize => "nw-resize",
+	SeResize => "se-resize",
+	SwResize => "sw-resize",
+	EwResize => "ew-resize",
+	NsResize => "ns-resize",
+	NeswResize => "nesw-resize",
+	NwseResize => "nwse-resize",
+	ZoomIn => "zoom-in",
+	ZoomOut => "zoom-out",
 }
 
 /// Scroll gesture phase (trackpads report phases; wheels do not).
@@ -423,6 +492,11 @@ pub struct NodeInput {
 	history:         Option<Box<field::History>>,
 	/// Paragraph x a textarea's caret keeps across consecutive Up/Down moves.
 	goal_x:          Option<f32>,
+	/// Counts value changes (spelling results carry the generation they were
+	/// computed for).
+	generation:      u64,
+	/// Spelling marks (text fields that were spell-checked).
+	spelling:        Option<Box<spelling::FieldSpelling>>,
 }
 
 /// IME marked text.
@@ -450,8 +524,11 @@ pub struct Selection {
 pub struct InputState {
 	/// Cursor the host should show.
 	pub cursor:         Cursor,
-	/// Tooltip text the host should show (`title` of the hovered element).
-	pub tooltip:        Option<String>,
+	/// The tooltip to draw now: shown once the pointer rested
+	/// [`TOOLTIP_DELAY_MS`] on an element with a `title` (see [`Tooltip`]).
+	pub tooltip:        Option<Tooltip>,
+	/// Rest timer, warm and dismissed state behind `tooltip`.
+	tip:                tooltip::TooltipTimer,
 	/// Caret rect `[x, y, w, h]` in viewport CSS px of the focused text field
 	/// (for IME).
 	pub caret:          Option<[f32; 4]>,
@@ -469,6 +546,9 @@ pub struct InputState {
 	dropping:           Option<drag::Dropping>,
 	/// Deepest hovered element.
 	hovered:            Option<NodeId>,
+	/// The generated `::before`/`::after` box of `hovered` under the pointer
+	/// (its own `cursor` applies).
+	hovered_pseudo:     Option<NodeId>,
 	/// Elements with `:hover`, deepest first.
 	hover_chain:        Vec<NodeId>,
 	/// Elements with `:active`, deepest first.
@@ -508,6 +588,8 @@ pub struct InputState {
 	ordered:            Option<(TextPos, TextPos)>,
 	/// The text caret is not painted (screenshots).
 	caret_hidden:       bool,
+	/// The spelling checker and the fields awaiting a check.
+	spelling:           spelling::SpellState,
 }
 
 impl InputState {
@@ -527,6 +609,12 @@ impl InputState {
 	/// pointer left the window).
 	pub const fn pointer(&self) -> Option<[f32; 2]> {
 		self.pointer
+	}
+
+	/// Document time (ms) the tooltip the pointer rests on shows at, while
+	/// one is pending (drivers wake for it).
+	pub const fn tooltip_due(&self) -> Option<f64> {
+		self.tip.due()
 	}
 }
 
@@ -585,6 +673,9 @@ struct Press {
 	capture:  NodeId,
 	/// Capture was set with [`Document::set_pointer_capture`].
 	explicit: bool,
+	/// The capture target's removal was reported
+	/// ([`EventKind::LostPointerCapture`]).
+	lost:     bool,
 	/// Which button.
 	button:   PointerButton,
 	/// Platform click count of the press.
@@ -690,14 +781,16 @@ pub(crate) fn scroll_range(doc: &Document, node: NodeId) -> Option<([f32; 2], [b
 const CARET_BLINK_MS: f64 = 500.0;
 
 /// Advances time-based input state (scroll-snap settles, smooth scrolls,
-/// caret blink, overlay scrollbar fade). Returns whether another frame is
-/// needed for it.
+/// caret blink, overlay scrollbar fade, the tooltip delay). Returns whether
+/// another frame is needed for it (the tooltip delay is a timer instead:
+/// [`InputState::tooltip_due`]).
 pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 	if let Some(focused) = doc.input.focused
 		&& (!doc.contains(focused) || !doc.is_attached(focused))
 	{
 		focus::set_focus(doc, None, focus::FocusType::Script);
 	}
+	tooltip::tick(doc);
 	let settling = snap::tick(doc);
 	let smoothing = smooth::tick(doc);
 	let fading = scroll::tick(doc);
@@ -739,7 +832,7 @@ fn update_hover<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>) 
 	if doc.input.press.is_some() || !doc.paint.dirty {
 		return false;
 	}
-	let hit = hit_test(doc, pos[0], pos[1]).and_then(|node| dispatch::element_of(doc, node));
+	let hit = pointer::target(doc, hit_test(doc, pos[0], pos[1]));
 	let before = doc.input.hovered;
 	pointer::hover(app, ui_of, hit, &pointer::PointerInput::at(pos, Modifiers::default()));
 	dispatch::flush_pending(app, ui_of);
@@ -760,13 +853,24 @@ fn handle<A: 'static>(
 	hit_test: HitTest<'_>,
 ) -> bool {
 	let hit = |app: &mut A, x: f32, y: f32| {
-		let doc: &Document = ui_of(app);
-		hit_test(doc, x, y).and_then(|node| dispatch::element_of(doc, node))
+		let doc: &mut Document = ui_of(app);
+		pointer::target(doc, hit_test(doc, x, y))
 	};
+	match &event {
+		InputEvent::PointerDown { .. }
+		| InputEvent::Wheel { .. }
+		| InputEvent::KeyDown { .. }
+		| InputEvent::WindowFocus(false)
+		| InputEvent::DragEnter { .. } => tooltip::dismiss(ui_of(app)),
+		InputEvent::PointerLeave => tooltip::clear(ui_of(app)),
+		_ => {},
+	}
 	let handled = match event {
 		InputEvent::PointerMove { x, y, mods } => {
 			let target = hit(app, x, y);
-			pointer::moved(app, ui_of, target, pointer::PointerInput::at([x, y], mods))
+			let ran = pointer::moved(app, ui_of, target, pointer::PointerInput::at([x, y], mods));
+			tooltip::moved(ui_of(app));
+			ran
 		},
 		InputEvent::PointerDown { x, y, button, clicks, mods } => {
 			let target = hit(app, x, y);

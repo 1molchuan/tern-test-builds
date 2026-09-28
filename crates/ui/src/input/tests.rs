@@ -167,6 +167,43 @@ fn moves_and_release_go_to_the_press_target() {
 }
 
 #[test]
+fn removed_capture_target_reports_lost_capture_before_the_release() {
+	let mut app = app();
+	let root = app.ui.root();
+	let body = app.ui.body();
+	let row = el(&mut app, body, Tag::Div);
+	let label = el(&mut app, row, Tag::Span);
+	let other = el(&mut app, body, Tag::Div);
+	log(&mut app, row, EventKind::PointerUp, "row up");
+	log(&mut app, other, EventKind::PointerMove, "other move");
+	log(&mut app, other, EventKind::PointerUp, "other up");
+	log(&mut app, root, EventKind::LostPointerCapture, "lost");
+
+	// A re-render replaces the pressed label mid-press: the release cannot
+	// reach its row any more, so the document hears about it first.
+	send(&mut app, down(1), Some(label));
+	app.ui.remove(label);
+	send(&mut app, move_to(), Some(other));
+	send(&mut app, move_to(), Some(other));
+	send(&mut app, up(), Some(other));
+	assert_eq!(app.log, ["lost", "other move", "other move", "other up"], "reported once");
+
+	// An explicit capture removed right before the release.
+	app.log.clear();
+	let ghost = el(&mut app, body, Tag::Div);
+	send(&mut app, down(1), Some(row));
+	app.ui.set_pointer_capture(ghost);
+	app.ui.remove(ghost);
+	send(&mut app, up(), Some(other));
+	assert_eq!(app.log, ["lost", "other up"]);
+
+	app.log.clear();
+	send(&mut app, down(1), Some(row));
+	send(&mut app, up(), Some(other));
+	assert_eq!(app.log, ["row up"], "a capture target in place hears the release");
+}
+
+#[test]
 fn enter_and_leave_follow_the_hovered_chain() {
 	let mut app = app();
 	let body = app.ui.body();
@@ -425,8 +462,30 @@ fn start_drag_ends_at_the_source_element() {
 	assert!(app.log.is_empty(), "no drag, no end");
 }
 
+/// The visible tooltip's anchor and text after a frame at `now`.
+fn tip_at(app: &mut App, now: f64) -> Option<(NodeId, String)> {
+	app.ui.update(now);
+	app.ui
+		.input
+		.tooltip
+		.as_ref()
+		.map(|tip| (tip.anchor, tip.text.clone()))
+}
+
+/// Two titled buttons and an untitled gap.
+fn tooltip_app() -> (App, NodeId, NodeId, NodeId) {
+	let mut app = app();
+	let body = app.ui.body();
+	let a = el(&mut app, body, Tag::Button);
+	let b = el(&mut app, body, Tag::Button);
+	let gap = el(&mut app, body, Tag::Div);
+	app.ui.set_attr(a, "title", "New branch  ⌘B");
+	app.ui.set_attr(b, "title", "Undo  ⌘Z");
+	(app, a, b, gap)
+}
+
 #[test]
-fn tooltip_comes_from_the_nearest_title() {
+fn tooltip_shows_once_the_pointer_rests_on_the_nearest_title() {
 	let mut app = app();
 	let body = app.ui.body();
 	let row = el(&mut app, body, Tag::Div);
@@ -435,9 +494,96 @@ fn tooltip_comes_from_the_nearest_title() {
 	app.ui.set_attr(row, "title", "Open run");
 	app.ui.set_attr(silent, "title", "");
 	send(&mut app, move_to(), Some(icon));
-	assert_eq!(app.ui.input.tooltip.as_deref(), Some("Open run"));
+	assert_eq!(app.ui.input.tooltip_due(), Some(TOOLTIP_DELAY_MS));
+	assert_eq!(app.ui.next_timer_due(), Some(TOOLTIP_DELAY_MS), "drivers wake for it");
+	assert_eq!(tip_at(&mut app, 300.0), None);
+	send(&mut app, move_to(), Some(icon));
+	assert_eq!(tip_at(&mut app, 700.0), None, "moving restarts the rest");
+	assert_eq!(tip_at(&mut app, 800.0), Some((row, "Open run".to_owned())));
+	assert_eq!(app.ui.input.tooltip_due(), None);
+
 	send(&mut app, move_to(), Some(silent));
-	assert_eq!(app.ui.input.tooltip, None);
+	assert_eq!(tip_at(&mut app, 2000.0), None, "an empty title silences ancestors");
+}
+
+#[test]
+fn tooltip_stays_warm_across_neighbours() {
+	let (mut app, a, b, gap) = tooltip_app();
+	send(&mut app, move_to(), Some(a));
+	assert_eq!(tip_at(&mut app, 500.0).map(|t| t.0), Some(a));
+	send(&mut app, move_to(), Some(b));
+	assert_eq!(tip_at(&mut app, 516.0), Some((b, "Undo  ⌘Z".to_owned())), "switches at once");
+
+	send(&mut app, move_to(), Some(gap));
+	assert_eq!(tip_at(&mut app, 600.0), None);
+	send(&mut app, move_to(), Some(a));
+	assert_eq!(tip_at(&mut app, 616.0).map(|t| t.0), Some(a), "still warm after a gap");
+
+	send(&mut app, move_to(), Some(gap));
+	app.ui.update(700.0);
+	app.ui.update(700.0 + TOOLTIP_WARM_MS + 1.0);
+	send(&mut app, move_to(), Some(b));
+	let cold = 700.0 + TOOLTIP_WARM_MS + 1.0;
+	assert_eq!(tip_at(&mut app, cold + 16.0), None, "cooled down");
+	assert_eq!(tip_at(&mut app, cold + TOOLTIP_DELAY_MS).map(|t| t.0), Some(b));
+}
+
+#[test]
+fn press_key_and_scroll_dismiss_until_another_element() {
+	let (mut app, a, b, _) = tooltip_app();
+	send(&mut app, move_to(), Some(a));
+	assert!(tip_at(&mut app, 500.0).is_some());
+	send(&mut app, down(1), Some(a));
+	assert_eq!(app.ui.input.tooltip, None, "hidden on press");
+	send(&mut app, up(), Some(a));
+	send(&mut app, move_to(), Some(a));
+	assert_eq!(tip_at(&mut app, 2000.0), None, "silent while on the pressed element");
+
+	send(&mut app, move_to(), Some(b));
+	assert_eq!(tip_at(&mut app, 2016.0), None, "a press cools the warm state");
+	assert_eq!(tip_at(&mut app, 2500.0).map(|t| t.0), Some(b));
+	send(&mut app, key(Key::Tab, false), None);
+	assert_eq!(tip_at(&mut app, 2516.0), None, "hidden on key press");
+
+	send(&mut app, move_to(), Some(a));
+	assert!(tip_at(&mut app, 3100.0).is_some());
+	send(&mut app, wheel(40.0, ScrollPhase::None, ScrollPhase::None), Some(a));
+	assert_eq!(tip_at(&mut app, 3116.0), None, "hidden on scroll");
+}
+
+#[test]
+fn tooltip_hides_with_its_element_and_ignores_moves_while_pressed() {
+	let (mut app, a, b, _) = tooltip_app();
+	send(&mut app, move_to(), Some(a));
+	assert!(tip_at(&mut app, 500.0).is_some());
+	app.ui.remove(a);
+	assert_eq!(tip_at(&mut app, 516.0), None);
+
+	send(&mut app, down(1), Some(b));
+	send(&mut app, move_to(), Some(b));
+	assert_eq!(app.ui.input.tooltip_due(), None, "drags arm nothing");
+	send(&mut app, InputEvent::PointerLeave, None);
+	assert_eq!(tip_at(&mut app, 2000.0), None);
+}
+
+#[test]
+fn icon_only_controls_use_their_aria_label() {
+	let mut app = app();
+	let body = app.ui.body();
+	let icon = el(&mut app, body, Tag::Button);
+	let glyph = el(&mut app, icon, Tag::Span);
+	let labelled = el(&mut app, body, Tag::Button);
+	let region = el(&mut app, body, Tag::Div);
+	app.ui.set_attr(icon, "aria-label", "Fetch");
+	app.ui.set_attr(labelled, "aria-label", "Push");
+	app.ui.append_text(labelled, "Push");
+	app.ui.set_attr(region, "aria-label", "Graph");
+	send(&mut app, move_to(), Some(glyph));
+	assert_eq!(tip_at(&mut app, 500.0), Some((icon, "Fetch".to_owned())));
+	send(&mut app, move_to(), Some(labelled));
+	assert_eq!(tip_at(&mut app, 1500.0), None, "visible text already names it");
+	send(&mut app, move_to(), Some(region));
+	assert_eq!(tip_at(&mut app, 2500.0), None, "not a control");
 }
 
 fn field_app() -> (App, NodeId) {
@@ -1150,6 +1296,81 @@ fn wheel_interrupts_a_smooth_scroll() {
 	assert_eq!(scroll_top(&app, s), mid - 10.0);
 	run_frames(&mut app, 64.0);
 	assert_eq!(scroll_top(&app, s), mid - 10.0, "the animation stopped");
+}
+
+/// A laid-out app with one `.g` element in `<body>`, styled by `css`.
+fn grip_app(css: &str) -> (App, NodeId) {
+	let mut app = app();
+	let errors = app.ui.add_sheet("grip.css", &format!("html,body{{margin:0}}{css}"), 0);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let grip = el(&mut app, body, Tag::Div);
+	app.ui.add_class(grip, "g");
+	app.ui.update(0.0);
+	(app, grip)
+}
+
+/// Sends `event` hit tested against the laid-out document.
+fn send_real(app: &mut App, event: InputEvent) -> bool {
+	handle(app, ui_of, event, &crate::paint::hit_test)
+}
+
+fn move_at(x: f32, y: f32) -> InputEvent {
+	InputEvent::PointerMove { x, y, mods: Modifiers::default() }
+}
+
+#[test]
+fn every_css_cursor_keyword_reaches_the_host() {
+	for &cursor in Cursor::ALL {
+		let (mut app, _) = grip_app(&format!(".g{{height:20px;cursor:{}}}", cursor.name()));
+		send_real(&mut app, move_at(5.0, 5.0));
+		assert_eq!(app.ui.input.cursor, cursor, "cursor:{}", cursor.name());
+	}
+}
+
+#[test]
+fn a_generated_grip_strip_shows_its_own_cursor() {
+	// Kraken's inspector edge: a zero-width host whose `::before` is the hit
+	// strip either side of it.
+	let (mut app, grip) = grip_app(
+		".g{position:absolute;left:100px;top:0;width:0;height:100px;cursor:default}\
+		 .g::before{content:\"\";position:absolute;top:0;bottom:0;left:-3px;width:7px;\
+		 cursor:col-resize}",
+	);
+	send_real(&mut app, move_at(98.0, 50.0));
+	assert_eq!(app.ui.input.hovered, Some(grip), "events go to the host");
+	assert_eq!(app.ui.input.cursor, Cursor::ColResize);
+	send_real(&mut app, move_at(120.0, 50.0));
+	assert_eq!(app.ui.input.cursor, Cursor::Default, "off the strip");
+}
+
+#[test]
+fn a_captured_resize_keeps_its_cursor_until_release() {
+	let (mut app, grip) = grip_app(".g{width:7px;height:100px;cursor:row-resize}");
+	app.ui
+		.on(grip, EventKind::PointerDown, |app: &mut App, event: &mut Event| {
+			app.ui.set_pointer_capture(event.current);
+		});
+	let press = |x, y| InputEvent::PointerDown {
+		x,
+		y,
+		button: PointerButton::Primary,
+		clicks: 1,
+		mods: Modifiers::default(),
+	};
+	send_real(&mut app, press(3.0, 50.0));
+	assert_eq!(app.ui.input.cursor, Cursor::RowResize);
+	send_real(&mut app, move_at(300.0, 400.0));
+	assert_eq!(app.ui.input.cursor, Cursor::RowResize, "dragged off the grip");
+	send_real(&mut app, InputEvent::PointerLeave);
+	assert_eq!(app.ui.input.cursor, Cursor::RowResize, "dragged out of the window");
+	send_real(&mut app, InputEvent::PointerUp {
+		x:      300.0,
+		y:      -20.0,
+		button: PointerButton::Primary,
+		mods:   Modifiers::default(),
+	});
+	assert_eq!(app.ui.input.cursor, Cursor::Default, "released off the grip");
 }
 
 #[test]

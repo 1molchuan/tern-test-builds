@@ -482,7 +482,8 @@ const BLEND: &[K] = &[
 	K::Luminosity,
 	K::PlusLighter,
 ];
-/// `cursor` keywords.
+/// `cursor` keywords (every CSS UI 3 keyword; `url()` images are not
+/// supported).
 const CURSOR: &[K] = &[
 	K::Auto,
 	K::Default,
@@ -499,10 +500,27 @@ const CURSOR: &[K] = &[
 	K::Wait,
 	K::Progress,
 	K::Help,
+	K::ContextMenu,
+	K::Cell,
+	K::VerticalText,
+	K::Alias,
+	K::Copy,
+	K::NoDrop,
+	K::AllScroll,
 	K::ColResize,
 	K::RowResize,
+	K::NResize,
+	K::EResize,
+	K::SResize,
+	K::WResize,
+	K::NeResize,
+	K::NwResize,
+	K::SeResize,
+	K::SwResize,
 	K::EwResize,
 	K::NsResize,
+	K::NeswResize,
+	K::NwseResize,
 ];
 /// Box keywords for `*-origin`.
 const BOXES: &[K] = &[K::BorderBox, K::PaddingBox, K::ContentBox];

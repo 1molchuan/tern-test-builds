@@ -249,11 +249,13 @@ pub(crate) fn canvas_source(doc: &Document) -> NodeId {
 pub fn canvas_color(doc: &Document) -> gfx::Color {
 	convert::prop_color(&doc.node(canvas_source(doc)).style.computed, Property::BackgroundColor)
 }
-/// Whether anything but composite-only properties differ.
+/// Whether anything but composite-only properties differ, custom
+/// properties included (painters read them).
 fn paint_changed(old: &ComputedStyle, new: &ComputedStyle) -> bool {
-	old.iter().zip(new.iter()).any(|((p, a), (_, b))| {
-		a != b && p.invalidation() != Invalidation::Composite && p != Property::ZIndex
-	})
+	(!Rc::ptr_eq(&old.vars, &new.vars) && *old.vars != *new.vars)
+		|| old.iter().zip(new.iter()).any(|((p, a), (_, b))| {
+			a != b && p.invalidation() != Invalidation::Composite && p != Property::ZIndex
+		})
 }
 
 /// Bumps generations for dirty nodes: the node itself (unless only its

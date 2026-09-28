@@ -1,17 +1,13 @@
 //! Pointer handling: the hovered chain with enter/leave events, `:active`,
 //! implicit (and explicit) capture, click and double-click synthesis, press
-//! default actions (focus, caret placement, selection), cursor and tooltip.
-
-use std::borrow::Cow;
+//! default actions (focus, caret placement, selection) and the cursor.
 
 use super::{
 	ChainKind, Cursor, Drag, Event, EventKind, Modifiers, PointerButton, Press, UiOf,
-	dispatch::dispatch, field, focus, select, set_chain,
+	dispatch::{dispatch, element_of},
+	field, focus, select, set_chain,
 };
-use crate::{
-	Atom, AttrValue, Document, NodeId, Tag,
-	css::{Keyword, Property},
-};
+use crate::{Document, NodeId, Tag, css::Property};
 
 /// Details of one pointer event.
 #[derive(Clone, Copy, Debug)]
@@ -44,6 +40,20 @@ const fn event(kind: EventKind, target: NodeId, p: &PointerInput) -> Event {
 	event
 }
 
+/// The element events at hit-tested node `hit` go to (text and generated
+/// boxes → their element); records the generated `::before`/`::after` box
+/// under the pointer, whose own `cursor` applies.
+pub(super) fn target(doc: &mut Document, hit: Option<NodeId>) -> Option<NodeId> {
+	let pseudo = hit.and_then(|node| {
+		std::iter::once(node)
+			.chain(doc.ancestors(node))
+			.find(|&n| !doc.node(n).is_text())
+			.filter(|&n| doc.node(n).pseudo.is_some())
+	});
+	doc.input.hovered_pseudo = pseudo;
+	hit.and_then(|node| element_of(doc, node))
+}
+
 /// Makes `hit` (and its ancestors) the hovered chain: flips `:hover` and
 /// fires `PointerLeave` (deepest first) on nodes that left it and
 /// `PointerEnter` (outermost first) on nodes that joined it. Returns whether a
@@ -69,12 +79,26 @@ pub(super) fn hover<A: 'static>(
 	ran
 }
 
-/// The node pointer moves and the release go to while a button is down.
-fn captured(doc: &Document) -> Option<NodeId> {
-	doc.input
-		.press
-		.map(|press| press.capture)
-		.filter(|&n| doc.contains(n))
+/// The node pointer moves and the release go to while a button is down, and
+/// whether a handler ran: `None` once it left the document, which the first
+/// time fires `LostPointerCapture` at the root (the caller falls back to the
+/// hit node).
+fn captured<A: 'static>(app: &mut A, ui_of: UiOf<A>, p: &PointerInput) -> (Option<NodeId>, bool) {
+	let doc: &mut Document = ui_of(app);
+	let Some(press) = doc.input.press else {
+		return (None, false);
+	};
+	if doc.contains(press.capture) {
+		return (Some(press.capture), false);
+	}
+	if press.lost {
+		return (None, false);
+	}
+	if let Some(press) = &mut doc.input.press {
+		press.lost = true;
+	}
+	let root = doc.root();
+	(None, dispatch(app, ui_of, &mut event(EventKind::LostPointerCapture, root, p)))
 }
 
 /// Button pressed over `hit`.
@@ -89,8 +113,14 @@ pub(super) fn down<A: 'static>(
 	let mut ran = hover(app, ui_of, hit, &p);
 	let doc: &mut Document = ui_of(app);
 	let target = hit.unwrap_or_else(|| doc.root());
-	doc.input.press =
-		Some(Press { target, capture: target, explicit: false, button: p.button, clicks: p.clicks });
+	doc.input.press = Some(Press {
+		target,
+		capture: target,
+		explicit: false,
+		lost: false,
+		button: p.button,
+		clicks: p.clicks,
+	});
 	doc.input.drag = None;
 	let primary = p.button == PointerButton::Primary;
 	if primary {
@@ -142,8 +172,10 @@ pub(super) fn moved<A: 'static>(
 ) -> bool {
 	ui_of(app).input.pointer = Some(p.pos);
 	let mut ran = hover(app, ui_of, hit, &p);
+	let (capture, lost) = captured(app, ui_of, &p);
+	ran |= lost;
 	let doc: &mut Document = ui_of(app);
-	let target = captured(doc).or(hit).unwrap_or_else(|| doc.root());
+	let target = capture.or(hit).unwrap_or_else(|| doc.root());
 	let mut moved = event(EventKind::PointerMove, target, &p);
 	ran |= dispatch(app, ui_of, &mut moved);
 	let doc: &mut Document = ui_of(app);
@@ -171,7 +203,8 @@ fn common_ancestor(doc: &Document, a: NodeId, b: NodeId) -> Option<NodeId> {
 		.find(|n| chain.contains(n))
 }
 
-/// Button released over `hit`: `PointerUp` to the capture target, then Click
+/// Button released over `hit`: `PointerUp` to the capture target (to `hit`
+/// once it left the document, after `LostPointerCapture`), then Click
 /// (and `DblClick` on a second click) at the common ancestor of the press and
 /// release targets, unless the press started a drag out of the window.
 pub(super) fn up<A: 'static>(
@@ -180,10 +213,11 @@ pub(super) fn up<A: 'static>(
 	hit: Option<NodeId>,
 	p: PointerInput,
 ) -> bool {
+	ui_of(app).input.pointer = Some(p.pos);
+	let (capture, lost) = captured(app, ui_of, &p);
 	let doc: &mut Document = ui_of(app);
-	doc.input.pointer = Some(p.pos);
 	let press = doc.input.press.filter(|press| press.button == p.button);
-	let target = captured(doc).or(hit).unwrap_or_else(|| doc.root());
+	let target = capture.or(hit).unwrap_or_else(|| doc.root());
 	if press.is_some() {
 		doc.input.press = None;
 		doc.input.drag = None;
@@ -192,7 +226,7 @@ pub(super) fn up<A: 'static>(
 	if primary {
 		set_chain(doc, ChainKind::Active, None);
 	}
-	let mut ran = dispatch(app, ui_of, &mut event(EventKind::PointerUp, target, &p));
+	let mut ran = dispatch(app, ui_of, &mut event(EventKind::PointerUp, target, &p)) || lost;
 	let doc: &mut Document = ui_of(app);
 	if primary
 		&& doc.input.drag_out.is_none()
@@ -212,66 +246,63 @@ pub(super) fn up<A: 'static>(
 	ran
 }
 
-/// Pointer left the window: the hovered chain empties.
+/// Pointer left the window: the hovered chain empties. An explicit capture
+/// keeps its cursor (the drag goes on outside the window).
 pub(super) fn leave<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 	let pos = ui_of(app).input.pointer.unwrap_or([0.0, 0.0]);
 	let ran = hover(app, ui_of, None, &PointerInput::at(pos, Modifiers::default()));
 	let doc: &mut Document = ui_of(app);
+	doc.input.hovered_pseudo = None;
+	doc.input.cursor =
+		explicit_capture(doc).map_or(Cursor::Default, |n| cursor_for(doc, n, None, pos));
 	doc.input.pointer = None;
-	doc.input.cursor = Cursor::Default;
-	doc.input.tooltip = None;
 	ran
 }
 
-/// The cursor for `node`'s computed `cursor` at `pos` (`auto`: I-beam over
-/// text fields and selectable text).
-fn cursor_for(doc: &Document, node: NodeId, pos: [f32; 2]) -> Cursor {
+/// The node holding the pointer through
+/// [`Document::set_pointer_capture`], while it does.
+fn explicit_capture(doc: &Document) -> Option<NodeId> {
+	doc.input
+		.press
+		.filter(|press| press.explicit && doc.contains(press.capture))
+		.map(|press| press.capture)
+}
+
+/// The cursor over `node` at `pos`: the computed `cursor` of the generated
+/// box `pseudo` under the pointer, else of `node` (`auto`: I-beam over text
+/// fields and selectable text, else the arrow).
+fn cursor_for(doc: &Document, node: NodeId, pseudo: Option<NodeId>, pos: [f32; 2]) -> Cursor {
 	let n = doc.node(node);
-	match n.style.computed.keyword(Property::Cursor) {
-		Some(Keyword::Pointer) => Cursor::Pointer,
-		Some(Keyword::Text) => Cursor::Text,
-		Some(Keyword::Grab | Keyword::Move) => Cursor::Grab,
-		Some(Keyword::Grabbing) => Cursor::Grabbing,
-		Some(Keyword::Crosshair) => Cursor::Crosshair,
-		Some(Keyword::ZoomIn) => Cursor::ZoomIn,
-		Some(Keyword::NotAllowed) => Cursor::NotAllowed,
-		Some(Keyword::Auto) | None => {
-			if n.tag().is_some_and(Tag::is_text_field) || select::over_text(doc, node, pos) {
-				Cursor::Text
-			} else {
-				Cursor::Default
-			}
-		},
-		_ => Cursor::Default,
+	let source = pseudo.map_or(n, |p| doc.node(p));
+	if let Some(cursor) = source
+		.style
+		.computed
+		.keyword(Property::Cursor)
+		.and_then(Cursor::from_keyword)
+	{
+		return cursor;
+	}
+	if n.tag().is_some_and(Tag::is_text_field) || select::over_text(doc, node, pos) {
+		Cursor::Text
+	} else {
+		Cursor::Default
 	}
 }
 
-/// The nearest non-empty `title` of `node` or an ancestor (an empty `title`
-/// suppresses ancestors' tooltips, like the DOM).
-fn title_of(doc: &Document, node: NodeId) -> Option<Cow<'_, str>> {
-	let title = Atom::new("title");
-	std::iter::once(node)
-		.chain(doc.ancestors(node))
-		.find_map(|n| doc.node(n).attr(title).and_then(AttrValue::text))
-		.filter(|text| !text.is_empty())
-}
-
-/// Recomputes [`super::InputState::cursor`] and
-/// [`super::InputState::tooltip`] for the pointer at `pos` (the explicit
-/// capture target decides while it holds the pointer).
+/// Recomputes [`super::InputState::cursor`] for the pointer at `pos` (the
+/// explicit capture target decides while it holds the pointer).
 pub(super) fn update_cursor(doc: &mut Document, pos: [f32; 2]) {
-	let node = match doc.input.press {
-		Some(press) if press.explicit && doc.contains(press.capture) => Some(press.capture),
-		_ => doc.input.hovered.filter(|&n| doc.contains(n)),
+	let (node, pseudo) = match explicit_capture(doc) {
+		Some(capture) => (Some(capture), None),
+		None => {
+			let hovered = doc.input.hovered.filter(|&n| doc.contains(n));
+			let pseudo = doc.input.hovered_pseudo.filter(|&p| {
+				doc.contains(p) && hovered.is_some() && element_of(doc, p) == hovered
+			});
+			(hovered, pseudo)
+		},
 	};
-	let cursor = node.map_or(Cursor::Default, |n| cursor_for(doc, n, pos));
-	let title = node.and_then(|n| title_of(doc, n));
-	let tooltip =
-		(doc.input.tooltip.as_deref() != title.as_deref()).then(|| title.map(Cow::into_owned));
-	doc.input.cursor = cursor;
-	if let Some(tooltip) = tooltip {
-		doc.input.tooltip = tooltip;
-	}
+	doc.input.cursor = node.map_or(Cursor::Default, |n| cursor_for(doc, n, pseudo, pos));
 }
 
 impl Document {
@@ -283,6 +314,7 @@ impl Document {
 		if let Some(press) = &mut self.input.press {
 			press.capture = node;
 			press.explicit = true;
+			press.lost = false;
 		}
 	}
 
@@ -291,6 +323,7 @@ impl Document {
 		if let Some(press) = &mut self.input.press {
 			press.capture = press.target;
 			press.explicit = false;
+			press.lost = false;
 		}
 	}
 }

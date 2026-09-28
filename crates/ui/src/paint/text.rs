@@ -1,7 +1,7 @@
 //! Inline content: inline element decorations (backgrounds, inset shadows,
 //! borders per fragment), `::selection` highlights, glyph runs with
 //! `color` / `background-clip: text`, text decorations, and text-field
-//! carets and IME underlines.
+//! spelling marks, carets and IME underlines.
 
 use super::{
 	background, convert,
@@ -10,12 +10,18 @@ use super::{
 };
 use crate::{
 	ComputedStyle, NodeId, Tag,
-	css::{Keyword, Property, Value},
+	css::{self, Keyword, Property, Value},
 	gfx, input, layout, style, text,
 };
 
 /// Caret blink half-period (ms).
 const BLINK: f64 = 500.0;
+/// Diameter of a spelling mark's dots (CSS px).
+const SPELLING_DOT: f32 = 2.0;
+/// Distance between the starts of consecutive spelling dots (CSS px).
+const SPELLING_PITCH: f32 = 3.0;
+/// Spelling mark color unless `--spelling-error-color` sets one.
+const SPELLING_COLOR: gfx::Color = gfx::Color::new(1.0, 0.231, 0.188, 1.0);
 
 /// Per-span paint data of the paragraph being painted.
 #[derive(Clone, Debug, Default)]
@@ -58,6 +64,7 @@ pub fn paint_inline(e: &mut Emitter<'_>, root: NodeId, origin: [f32; 2], g: &Box
 		paragraph(e, root, inline, bx, by, g);
 	}
 	if is_field && let Some(inline) = &n.layout.inline {
+		spelling_marks(e, root, inline, bx, by);
 		field_overlays(e, root, inline, bx, by);
 	}
 }
@@ -394,6 +401,67 @@ fn selections(e: &mut Emitter<'_>, root: NodeId, inline: &layout::InlineLayout, 
 				gfx::Radii::ZERO,
 				&gfx::Paint::Solid(color),
 			);
+		}
+	}
+}
+
+/// Paints the misspelled words of text field `root`
+/// ([`input::spelling`]): a row of dots under each, just below the baseline
+/// (kept inside the line box), in `--spelling-error-color`.
+fn spelling_marks(
+	e: &mut Emitter<'_>,
+	root: NodeId,
+	inline: &layout::InlineLayout,
+	bx: f32,
+	by: f32,
+) {
+	let doc = e.doc;
+	let ranges = input::spelling::shown(doc, root);
+	if ranges.is_empty() {
+		return;
+	}
+	let n = doc.node(root);
+	let style = &*n.style.computed;
+	let color = style
+		.var("--spelling-error-color")
+		.and_then(|text| css::parse_value(Property::Color, text.trim()).ok())
+		.and_then(|value| match value {
+			Value::Color(c) => Some(convert::color(c)),
+			_ => None,
+		})
+		.unwrap_or(SPELLING_COLOR);
+	let paint = gfx::Paint::Solid(color);
+	let metrics = e.fonts.metrics(&style::text_style(style));
+	let para = &inline.paragraph;
+	let (dx, dy) = (bx + inline.origin[0], by + inline.origin[1]);
+	// The paragraph shows the value with the preedit spliced in at the caret.
+	let (caret, shift) = (n.input.caret, n.input.preedit.as_ref().map_or(0, |p| p.text.len()));
+	let display = |at: usize| if at > caret { at + shift } else { at };
+	for range in ranges {
+		for (x, y, w, h) in para.selection_rects((0, display(range.start)), (0, display(range.end))) {
+			let mid = y + h * 0.5;
+			let Some(line) = para
+				.lines
+				.iter()
+				.find(|l| mid >= l.y && mid < l.y + l.height)
+			else {
+				continue;
+			};
+			let top = (line.baseline + metrics.underline_offset)
+				.min(line.y + line.height - SPELLING_DOT)
+				.max(line.baseline);
+			let count = ((w + SPELLING_PITCH - SPELLING_DOT) / SPELLING_PITCH).floor().max(1.0);
+			let span = (count - 1.0).mul_add(SPELLING_PITCH, SPELLING_DOT);
+			let start = dx + x + (w - span) * 0.5;
+			for i in 0..count as u32 {
+				let dot = gfx::Rect::new(
+					(i as f32).mul_add(SPELLING_PITCH, start),
+					dy + top,
+					SPELLING_DOT,
+					SPELLING_DOT,
+				);
+				e.scene.fill(dot, gfx::Radii::all(SPELLING_DOT * 0.5), &paint);
+			}
 		}
 	}
 }

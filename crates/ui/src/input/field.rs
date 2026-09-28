@@ -12,7 +12,9 @@
 
 use std::borrow::Cow;
 
-use super::{Drag, EditCommand, EventKind, NodeInput, Preedit, Unit, dispatch::queue, textops};
+use super::{
+	Drag, EditCommand, EventKind, NodeInput, Preedit, Unit, dispatch::queue, spelling, textops,
+};
 use crate::{Document, NodeId, Tag, paint, text::Paragraph};
 
 /// Caret width in CSS px.
@@ -103,8 +105,10 @@ fn display_caret(input: &NodeInput) -> usize {
 /// Restarts the blink, schedules caret reveal and invalidates the field.
 fn touched(doc: &mut Document, node: NodeId, value_changed: bool) {
 	let now = doc.now;
-	doc.node_mut(node).input.caret_epoch = now;
+	let input = &mut doc.node_mut(node).input;
+	input.caret_epoch = now;
 	if value_changed {
+		input.generation = input.generation.wrapping_add(1);
 		doc.mark_layout(node);
 		queue(doc, EventKind::Input, node);
 	} else {
@@ -123,6 +127,8 @@ pub(super) fn select(doc: &mut Document, node: NodeId, caret: usize, anchor: usi
 	if input.caret == caret && input.anchor == anchor {
 		return;
 	}
+	spelling::caret_moving(doc, node, caret, anchor);
+	let input = &mut doc.node_mut(node).input;
 	input.caret = caret;
 	input.anchor = anchor;
 	touched(doc, node, false);
@@ -162,8 +168,20 @@ fn splice(
 	input.caret = from + text.len();
 	input.anchor = input.caret;
 	input.goal_x = None;
+	let typing = matches!(
+		group,
+		Group::Typing | Group::DeletingBackward | Group::DeletingForward
+	);
+	spelling::edited(doc, node, from, to, text, typing);
 	touched(doc, node, true);
 	true
+}
+
+/// Replaces bytes `from..to` with `text` (see [`clean`] for line breaks) as
+/// its own undo step, with the caret after it.
+pub(super) fn replace(doc: &mut Document, node: NodeId, from: usize, to: usize, text: &str) {
+	let text = clean(is_textarea(doc, node), text);
+	splice(doc, node, from, to, &text, Group::None);
 }
 
 /// Inserts committed or pasted text over the selection (see [`clean`] for
@@ -268,6 +286,7 @@ fn undo(doc: &mut Document, node: NodeId, redo: bool) {
 	input.caret = snapshot.caret;
 	input.anchor = snapshot.anchor;
 	input.preedit = None;
+	spelling::replaced(doc, node);
 	touched(doc, node, true);
 }
 
@@ -486,7 +505,7 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 
 /// The value offset under viewport point `pos` (`None` while composing or
 /// before layout).
-fn offset_at(doc: &Document, node: NodeId, pos: [f32; 2]) -> Option<usize> {
+pub(super) fn offset_at(doc: &Document, node: NodeId, pos: [f32; 2]) -> Option<usize> {
 	let n = doc.node(node);
 	let input = &n.input;
 	if input.preedit.is_some() {
@@ -586,11 +605,12 @@ pub(super) fn drag(
 	select(doc, node, caret, anchor);
 }
 
-/// Field `node` gained focus.
+/// Field `node` gained focus (it is spell-checked from now on).
 pub(super) fn focused(doc: &mut Document, node: NodeId) {
 	doc.node_mut(node).input.caret_epoch = doc.now;
 	doc.input.reveal = true;
 	doc.mark_paint(node);
+	spelling::focused(doc, node);
 }
 
 /// Field `node` lost focus: composition ends, an input's text scrolls back to
@@ -603,6 +623,7 @@ pub(super) fn blurred(doc: &mut Document, node: NodeId) {
 		doc.mark_layout(node);
 	}
 	doc.mark_paint(node);
+	spelling::blurred(doc, node);
 }
 
 /// Keeps the caret of focused field `node` inside its content box and
@@ -717,7 +738,7 @@ impl Document {
 	/// Sets the value of text field (`<input>` / `<textarea>`) `node` (DOM
 	/// `input.value = …`; a textarea's line breaks are normalized to `\n`):
 	/// the caret moves to the end, composition and undo history are dropped,
-	/// no `Input` event fires.
+	/// no `Input` event fires, and known misspellings go.
 	pub fn set_input_value(&mut self, node: NodeId, value: &str) {
 		let now = self.now;
 		let value = if is_textarea(self, node) {
@@ -736,6 +757,8 @@ impl Document {
 		input.history = None;
 		input.goal_x = None;
 		input.caret_epoch = now;
+		input.generation = input.generation.wrapping_add(1);
+		spelling::replaced(self, node);
 		self.mark_layout(node);
 		self.input.reveal = true;
 	}

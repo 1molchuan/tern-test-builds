@@ -550,6 +550,17 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 		// The placeholder is laid out as the field's text.
 		doc.mark_layout(node);
 	}
+	if doc.spell_checker().is_some()
+		&& (name.is("spellcheck")
+			|| (tag.is_text_field()
+				&& ["type", "readonly", "disabled"]
+					.iter()
+					.any(|attr| name.is(attr))))
+	{
+		// Which fields are spell-checked may have changed (`spellcheck`
+		// inherits).
+		doc.recheck_spelling();
+	}
 	if !svg || doc.styles.deps.selector_attrs.contains(&name) {
 		doc.mark_style(node);
 	} else if presentation_property(tag, name).is_some() {
@@ -858,6 +869,8 @@ fn diff(
 	}
 	if !Rc::ptr_eq(&old.vars, &new.vars) && *old.vars != *new.vars {
 		inherit = true;
+		// Painters read custom properties (`PaintCx::style.var`).
+		invalidation = invalidation.max(Invalidation::Paint);
 	}
 	if old.viewport != new.viewport {
 		inherit = true;

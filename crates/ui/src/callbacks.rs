@@ -68,13 +68,16 @@ impl<A: 'static> Ui<A> {
 			.push(Box::new(f));
 	}
 
-	/// Document time (ms) of the earliest pending timer.
+	/// Document time (ms) of the earliest pending timer: the app's
+	/// ([`Ui::after`]) and the document's tooltip delay
+	/// ([`crate::input::InputState::tooltip_due`]).
 	pub fn next_timer_due(&self) -> Option<f64> {
 		self
 			.callbacks
 			.timers
 			.iter()
 			.map(|(due, ..)| *due)
+			.chain(self.doc.input.tooltip_due())
 			.reduce(f64::min)
 	}
 
