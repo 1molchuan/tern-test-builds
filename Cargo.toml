@@ -23,9 +23,7 @@ stencil-diagram = { path = "crates/diagram" }
 stencil-diff = { path = "crates/diff" }
 stencil-engine = { path = "crates/engine" }
 stencil-gfx = { path = "crates/gfx" }
-stencil-git = { path = "crates/git" }
 stencil-icons = { path = "crates/icons" }
-stencil-iso = { path = "crates/iso" }
 stencil-kit = { path = "crates/kit" }
 stencil-macros = { path = "crates/macros" }
 stencil-markdown = { path = "crates/markdown" }
@@ -42,8 +40,8 @@ stencil-window = { path = "crates/window" }
 accesskit = "0.25.1"
 accesskit_macos = "0.27.1"
 accesskit_windows = "0.35.1"
-# stencil-iso's overlay backends: async isolation trait objects.
-async-trait = "0.1.89"
+# stencil-platform (macOS): `safeStorage` encryption with a keychain-held key.
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
 # Kraken's terminal: kitty graphics/clipboard/notification payloads.
 base64 = "0.23.1"
 # stencil-platform (macOS): completion handlers of sheets, notifications.
@@ -52,11 +50,11 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 console_error_panic_hook = "0.1.7"
 cssparser = "0.38.0"
 dispatch2 = "0.3.1"
-# stencil-git: first-frame GIF previews (already in the tree through resvg).
+# Kraken's git core: first-frame GIF previews (already in the tree through resvg).
 gif = "0.14.2"
 # stencil-vcs: in-process git reads, diffs and patch application. No
-# transport/credential features: stencil-git runs every network op through the
-# git CLI.
+# transport/credential features: Kraken runs every network op through the git
+# CLI.
 gix = { version = "0.85", default-features = false, features = [
 	"attributes",
 	"blob-diff",
@@ -71,7 +69,7 @@ gix = { version = "0.85", default-features = false, features = [
 ] }
 glam = "0.33.11"
 harfrust = "0.13.3"
-# stencil-git: WebP previews (already in the tree through resvg).
+# Kraken's git core: WebP previews (already in the tree through resvg).
 image-webp = "0.2.4"
 # `js`: `Timestamp::now` and the system time zone through the JS runtime on
 # wasm32-unknown-unknown (inert on other targets).
@@ -90,6 +88,13 @@ objc2-core-graphics = "0.3.2"
 objc2-core-text = "0.3.2"
 objc2-foundation = "0.3.2"
 objc2-quartz-core = "0.3.2"
+# stencil-platform (macOS): keychain items and random bytes.
+objc2-security = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"SecBase",
+	"SecItem",
+	"SecRandom",
+] }
 objc2-uniform-type-identifiers = "0.3.2"
 objc2-user-notifications = "0.3.2"
 parking_lot = "0.12.5"
@@ -115,8 +120,6 @@ syntect = { version = "5.3", default-features = false, features = [
 	"regex-onig",
 	"yaml-load",
 ] }
-# stencil-iso: line diffs of captured workspace changes.
-similar = "3.2.0"
 skrifa = "0.47.0"
 slotmap = "1.1.1"
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
@@ -126,8 +129,6 @@ taffy = { version = "0.14.0", default-features = false, features = ["std", "flex
 tempfile = "3"
 thiserror = "2.0.21"
 tiny-skia = "0.12.0"
-# stencil-iso: blocking git subprocesses run on tokio.
-tokio = { version = "1", features = ["full"] }
 unicode-linebreak = "0.1.5"
 unicode-segmentation = "1.13.3"
 # Kraken's terminal grid: how many cells a printed character occupies.
@@ -167,6 +168,7 @@ web-sys = { version = "0.3", features = [
 	"FileList",
 	"FocusEvent",
 	"FocusOptions",
+	"History",
 	"HtmlAnchorElement",
 	"HtmlCanvasElement",
 	"HtmlElement",
@@ -191,6 +193,7 @@ web-sys = { version = "0.3", features = [
 	"Text",
 	"UiEvent",
 	"Url",
+	"UrlSearchParams",
 	"WheelEvent",
 	"Window",
 	"console",
@@ -201,13 +204,17 @@ web-time = "1.1.0"
 # Vulkan/GL backends or extra shader frontends to compile.
 wgpu = { version = "30.0.1", default-features = false, features = ["dx12", "metal", "parking_lot", "std", "webgpu", "wgsl"] }
 # The Win32 host's OLE drag and drop (COM objects via `#[implement]`, whose
-# expansion names `windows_core`), file dialogs and toast notifications (WinRT);
+# expansion names `windows_core`), file dialogs, spell checking (`ISpellChecker`),
+# toast notifications and the share sheet (WinRT);
 # the version accesskit_windows already uses.
 windows = { version = "0.62.2", default-features = false, features = [
+	"ApplicationModel_DataTransfer",
 	"Data_Xml_Dom",
 	"Foundation",
+	"Storage",
 	"UI_Notifications",
 	"Win32_Foundation",
+	"Win32_Globalization",
 	"Win32_Graphics_Gdi",
 	"Win32_System_Com",
 	"Win32_System_Com_StructuredStorage",
@@ -217,6 +224,8 @@ windows = { version = "0.62.2", default-features = false, features = [
 	"Win32_UI_Shell_Common",
 	"Win32_UI_WindowsAndMessaging",
 ] }
+# The share sheet's file list (`IIterable` from a `Vec`, which needs `std`).
+windows-collections = "0.3.2"
 windows-core = { version = "0.62.2", default-features = false }
 # The Win32 host (stencil-platform on Windows).
 windows-sys = { version = "0.61.2", features = [
@@ -224,14 +233,12 @@ windows-sys = { version = "0.61.2", features = [
 	"Win32_Graphics_Dwm",
 	"Win32_Graphics_Gdi",
 	"Win32_Security",
-	"Win32_Storage_FileSystem",
-	"Win32_Storage_ProjectedFileSystem",
+	"Win32_Security_Credentials",
+	"Win32_Security_Cryptography",
 	"Win32_System_ApplicationInstallationAndServicing",
 	"Win32_System_Com",
 	"Win32_System_DataExchange",
 	"Win32_System_Diagnostics_Debug",
-	"Win32_System_IO",
-	"Win32_System_Ioctl",
 	"Win32_System_LibraryLoader",
 	"Win32_System_Memory",
 	"Win32_System_Ole",
