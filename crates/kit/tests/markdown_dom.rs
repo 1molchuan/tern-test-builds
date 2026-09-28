@@ -4,7 +4,13 @@
 //! attributes, inline styles, text), ignoring the `\n` text between blocks,
 //! icon SVG internals, the diagram content of `.mmd` hosts (the page fills
 //! those asynchronously) and accessibility attributes (`role`, `aria-*`: kit's
-//! own semantics on top of the page's markup).
+//! own semantics on top of the page's markup). Code blocks (`pre > code`)
+//! compare by text only: kit wraps each line in a `span` that its background
+//! highlighter fills with `tk-*` runs, while the fixtures record the page's
+//! blocks as plain code.
+//!
+//! The constructs the page does not render (math, swatches, images, …) are
+//! checked against their documented kit markup.
 
 use std::{fmt::Write as _, fs, path::PathBuf};
 
@@ -43,8 +49,8 @@ enum N {
 impl N {
 	/// Builds an element, applying the comparison rules: `role` / `aria-*`
 	/// attributes go, `svg` keeps only its classes, `.mmd` hosts lose their
-	/// content, adjacent texts merge, and whitespace-only texts containing a
-	/// newline outside `pre` go.
+	/// content, a `code` in a `pre` keeps only its text, adjacent texts
+	/// merge, and whitespace-only texts containing a newline outside `pre` go.
 	fn element(
 		tag: String,
 		mut classes: Vec<String>,
@@ -64,6 +70,13 @@ impl N {
 		if tag == "svg" {
 			attrs.clear();
 		}
+		if tag == "code" && in_pre {
+			let mut text = String::new();
+			for child in &children {
+				child.push_text(&mut text);
+			}
+			return Self::El { tag, classes, attrs, style, children: vec![Self::Text(text)] };
+		}
 		let mut merged: Vec<Self> = Vec::new();
 		if !opaque {
 			for child in children {
@@ -81,6 +94,18 @@ impl N {
 			});
 		}
 		Self::El { tag, classes, attrs, style, children: merged }
+	}
+
+	/// Appends the node's text content to `out`.
+	fn push_text(&self, out: &mut String) {
+		match self {
+			Self::Text(t) => out.push_str(t),
+			Self::El { children, .. } => {
+				for c in children {
+					c.push_text(out);
+				}
+			},
+		}
 	}
 
 	/// Indented dump for failure messages.
@@ -236,7 +261,7 @@ fn markdown_dom_matches_page_html() {
 	let mut paths: Vec<PathBuf> = fs::read_dir(&dir)
 		.expect("markdown fixtures")
 		.map(|e| e.expect("dir entry").path())
-		.filter(|p| p.extension().is_some_and(|e| e == "json") && !p.ends_with("highlight.json"))
+		.filter(|p| p.extension().is_some_and(|e| e == "json"))
 		.collect();
 	paths.sort();
 	assert!(paths.len() > 50, "fixtures found: {}", paths.len());
@@ -291,4 +316,186 @@ fn markdown_dom_matches_page_html() {
 		app.ui.remove(handle.root);
 	}
 	assert!(failures.is_empty(), "{failures}");
+}
+
+/// Elements under `id` (depth first) with `class`.
+fn with_class(ui: &Ui<App>, id: NodeId, class: &str) -> Vec<NodeId> {
+	let mut out = Vec::new();
+	if ui.has_class(id, class) {
+		out.push(id);
+	}
+	for &c in ui.children(id) {
+		out.extend(with_class(ui, c, class));
+	}
+	out
+}
+
+/// The element children of `id` as `(tag, id)` (pseudo-elements skipped).
+fn elements(ui: &Ui<App>, id: NodeId) -> Vec<(&'static str, NodeId)> {
+	ui.children(id)
+		.iter()
+		.filter(|&&c| ui.node(c).pseudo.is_none())
+		.filter_map(|&c| match ui.node(c).kind {
+			NodeKind::Element(tag) => Some((tag.name(), c)),
+			NodeKind::Text(_) => None,
+		})
+		.collect()
+}
+
+/// An attribute's text.
+fn attr(ui: &Ui<App>, id: NodeId, name: &str) -> Option<String> {
+	ui.attr(id, name)
+		.and_then(|v| v.text())
+		.map(|v| v.into_owned())
+}
+
+/// Mounts `src` in a laid-out 800px viewport; returns the app and the `.md`.
+fn mount(src: &str) -> (App, NodeId) {
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	app.ui.set_viewport(800.0, 600.0, 1.0);
+	let body = app.ui.body();
+	let handle = Component::mount(MarkdownView::default().source(src), &mut app.ui, body);
+	app.ui.update(0.0);
+	(app, handle.root)
+}
+
+#[test]
+fn math_typesets_to_an_em_sized_svg_or_shows_its_source() {
+	let tex = r"\frac{a}{b}+e^{i\pi}";
+	let (mut app, md) = mount(&format!("Inline ${tex}$ and broken $\\frac{{1}}{{$.\n\n$${tex}$$"));
+	let ui = &mut app.ui;
+
+	let spans = with_class(ui, md, "math");
+	let [inline, broken] = spans[..] else {
+		panic!("two math spans: {spans:?}")
+	};
+	let [("svg", svg)] = elements(ui, inline)[..] else {
+		panic!("an svg in span.math")
+	};
+	let math = stencil_math::render(tex, stencil_math::Style::Inline).expect("typesets");
+	let view_box: Vec<f32> = attr(ui, svg, "viewBox")
+		.expect("viewBox")
+		.split(' ')
+		.map(|n| n.parse().expect("number"))
+		.collect();
+	let want = [0.0, -math.height, math.width, math.height + math.depth];
+	assert!(
+		view_box.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4),
+		"{view_box:?} vs {want:?}"
+	);
+	// The box keeps the formula's proportions (its size is in em).
+	let r = ui.rect(svg);
+	let ratio = math.width / (math.height + math.depth);
+	assert!((r.w / r.h - ratio).abs() < 0.02, "{}x{} vs ratio {ratio}", r.w, r.h);
+	assert_eq!(attr(ui, svg, "aria-label").as_deref(), Some(tex));
+
+	let [("code", err)] = elements(ui, broken)[..] else {
+		panic!("a code fallback")
+	};
+	assert!(ui.has_class(err, "math-err"));
+	assert_eq!(ui.text_content(err), r"\frac{1}{");
+	assert!(attr(ui, err, "title").is_some_and(|t| !t.is_empty()));
+
+	let display = with_class(ui, md, "math-display");
+	let [block] = display[..] else {
+		panic!("one display block: {display:?}")
+	};
+	assert!(matches!(elements(ui, block)[..], [("svg", _)]));
+}
+
+#[test]
+fn extensions_render_their_documented_markup() {
+	let src = "\
+3. three\n4. four\n\n- loose one\n\n- loose two\n\nColor #1e90ff and `#ff000080`.\n\n![a \
+	           logo](https://example.com/logo.png \"The logo\")\n\n**bold  \nbreak**\n\n##### \
+	           Fifth\n\n<div>raw</div>\n\n```Rust\nfn main() {}\n```";
+	let (app, md) = mount(src);
+	let ui = &app.ui;
+	let blocks = elements(ui, md);
+	let tags: Vec<&str> = blocks.iter().map(|&(t, _)| t).collect();
+	assert_eq!(tags, ["ol", "ul", "p", "p", "p", "h4", "div", "div"]);
+
+	let ol = blocks[0].1;
+	assert_eq!(attr(ui, ol, "start").as_deref(), Some("3"));
+	// Loose items hold paragraphs; tight items inline text.
+	let tight = elements(ui, elements(ui, ol)[0].1)[0].1;
+	assert!(elements(ui, tight).is_empty());
+	let loose = elements(ui, elements(ui, blocks[1].1)[0].1)[0].1;
+	assert!(matches!(elements(ui, loose)[..], [("p", _)]));
+
+	let swatch = with_class(ui, blocks[2].1, "swatch");
+	assert_eq!(ui.text_content(swatch[0]), "#1e90ff");
+	assert_eq!(with_class(ui, swatch[0], "chip").len(), 1);
+	let code = elements(ui, blocks[2].1)
+		.iter()
+		.find(|&&(t, _)| t == "code")
+		.expect("code")
+		.1;
+	assert!(matches!(elements(ui, code)[..], [("span", chip)] if ui.has_class(chip, "chip")));
+
+	let img = with_class(ui, blocks[3].1, "md-img")[0];
+	assert_eq!(ui.text_content(img), "a logo");
+	assert_eq!(attr(ui, img, "title").as_deref(), Some("The logo"));
+
+	// A break inside `**…**` splits the strong around a block break.
+	let lines: Vec<&str> = elements(ui, blocks[4].1).iter().map(|&(t, _)| t).collect();
+	assert_eq!(lines, ["strong", "span", "strong"]);
+
+	assert!(ui.has_class(blocks[5].1, "h5"));
+	assert!(ui.has_class(blocks[6].1, "md-html"));
+	assert_eq!(ui.text_content(blocks[6].1), "<div>raw</div>");
+
+	let code = blocks[7].1;
+	assert_eq!(
+		ui.text_content(with_class(ui, code, "code-head")[0])
+			.trim_end_matches("Copy"),
+		"rust"
+	);
+	let [("pre", pre)] = elements(ui, code)[1..] else {
+		panic!("pre")
+	};
+	assert_eq!(ui.text_content(pre), "fn main() {}");
+}
+
+#[test]
+fn code_blocks_highlight_in_the_background() {
+	let (mut app, md) = mount("```ts\n/* one\ntwo */\nconst x = 1;\n```\n\n```nolang\nplain\n```");
+	let pres = |ui: &Ui<App>| {
+		with_class(ui, md, "code")
+			.into_iter()
+			.map(|c| elements(ui, c)[1].1)
+			.collect::<Vec<_>>()
+	};
+	let [ts, plain] = pres(&app.ui)[..] else {
+		panic!("two code blocks")
+	};
+	let lines = |ui: &Ui<App>, pre: NodeId| elements(ui, elements(ui, pre)[0].1);
+	// Plain at mount: every line is a text-only span.
+	assert!(
+		lines(&app.ui, ts)
+			.iter()
+			.all(|&(_, l)| elements(&app.ui, l).is_empty())
+	);
+	while stencil_kit::highlight::settle() {
+		let now = app.ui.now;
+		app.ui.update(now);
+		stencil_ui::run_callbacks(&mut app);
+	}
+	let ui = &app.ui;
+	assert_eq!(ui.text_content(ts), "/* one\ntwo */\nconst x = 1;");
+	let [one, two, three] = lines(ui, ts)[..] else {
+		panic!("three lines")
+	};
+	// The comment continues across lines: they parse as one text.
+	for (_, line) in [one, two] {
+		assert_eq!(with_class(ui, line, "tk-comment").len(), 1, "comment line");
+	}
+	assert!(!with_class(ui, three.1, "tk-keyword").is_empty(), "keyword line");
+	assert!(
+		lines(ui, plain)
+			.iter()
+			.all(|&(_, l)| elements(ui, l).is_empty()),
+		"an unknown language stays plain"
+	);
 }

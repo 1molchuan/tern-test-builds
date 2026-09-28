@@ -37,10 +37,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use stencil_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, Handle, HasUi, Key, NodeId, Ui,
-	css::Property as P,
-	gfx::Rect,
-	ui,
+	Component, Event, EventKind, Handle, HasUi, Key, NodeId, Ui, css::Property as P, gfx::Rect, ui,
 };
 
 use super::{DotState, StatusDot};
@@ -1123,7 +1120,10 @@ impl NavigatorHandle {
 			m.run(ui, k.button, |x| {
 				let f = Frame::new().set(P::Transform, p.travel(cs, cr, cb, x));
 				if i == active {
-					f.set(P::BackgroundColor, format!("rgba(var(--accent-rgb),{:.3})", 0.1 * p.rail_in(x)))
+					f.set(
+						P::BackgroundColor,
+						format!("rgba(var(--accent-rgb),{:.3})", 0.1 * p.rail_in(x)),
+					)
 				} else {
 					f
 				}

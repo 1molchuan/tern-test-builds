@@ -5,6 +5,11 @@
 //!   (`article.doc > h1.doc-title + div.md`) and the request-flow diagram in a
 //!   tile-preview-sized `.tl-prev` → `target/kit-gallery-light.png` and
 //!   `target/kit-gallery-dark.png`.
+//! - Markdown features ([`FEATURES_MD`]): every construct beyond the
+//!   prototype's (typeset math, h5/h6, loose and numbered lists, highlighted
+//!   code, swatches, images, breaks, raw HTML) in the doc view wrapper →
+//!   `target/kit-gallery-markdown-light.png` and
+//!   `target/kit-gallery-markdown-dark.png`.
 //! - Sidebar shapes ([`SHAPES`]): one app window per shape (topbar, sidebar,
 //!   panel), open and collapsed, and the navigator beside a repository dock →
 //!   `target/kit-gallery-shape-<name>-<theme>.png`.
@@ -18,8 +23,8 @@ use std::{
 
 use stencil_icons::Icon;
 use stencil_kit::{
-	Badge, DiagramFit, DiagramView, Dock, DockItem, DockPip, MarkdownView, NavGroup, NavKind, NavRow,
-	NavToggle, Navigator, Theme, ToggleMark, Tree, TreeItem, TreePane, assets,
+	Badge, DiagramFit, DiagramView, Dock, DockItem, DockPip, MarkdownView, NavGroup, NavKind,
+	NavRow, NavToggle, Navigator, Theme, ToggleMark, Tree, TreeItem, TreePane, assets,
 };
 use stencil_ui::{Component, HasUi, NodeId, Tag, Ui, gfx, ui};
 
@@ -43,6 +48,78 @@ const TILE_PREVIEW_CSS: &str = "
 .tl-prev .mmd{position:absolute;inset:6px;display:grid;place-items:center}
 .tl-prev .mmd svg{width:100%!important;height:100%!important;max-width:none!important}
 ";
+
+/// The markdown-features page: one of each construct the prototype page does
+/// not render.
+const FEATURES_MD: &str = r#"Inline math sits on the baseline: $e^{i\pi}+1=0$, and the roots of $ax^2+bx+c=0$ are $x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}$ in running text.
+
+$$
+x = \frac{-b \pm \sqrt{b^2-4ac}}{2a}
+$$
+
+$$\sum_{k=1}^{n} k^2 = \frac{n(n+1)(2n+1)}{6} \qquad \int_{0}^{\infty} e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2} \qquad \lim_{n\to\infty}\left(1+\frac{1}{n}\right)^n = e$$
+
+\begin{pmatrix} a & b \\ c & d \end{pmatrix}\begin{bmatrix} x \\ y \end{bmatrix} = \begin{bmatrix} ax+by \\ cx+dy \end{bmatrix}
+
+$$|x| = \begin{cases} x & \text{if } x \ge 0 \\ -x & \text{otherwise} \end{cases}$$
+
+$$\begin{aligned} (a+b)^2 &= a^2 + 2ab + b^2 \\ &\le 2\left(a^2+b^2\right) \end{aligned}$$
+
+$$\textcolor{#e5484d}{\alpha} + \textcolor{#3d6fff}{\beta} = \colorbox{#3d6fff33}{$\gamma$} + \fcolorbox{teal}{#2fae7422}{$\delta$} + \boxed{\varepsilon}$$
+
+Colored inline: $\color{orange} a^2+b^2=c^2$, and a broken formula $\frac{1}{$ shows its source.
+
+Setext heading
+--------------
+
+##### Fifth-level heading
+
+###### Sixth-level heading
+
+3. ordered from three
+4. with `inline code`
+
+- loose item one
+
+  with a second paragraph
+
+- loose item two
+
+* [x] done task
+* [ ] open task
+  - nested bullet
+
+| Left | Center | Right |
+|:-----|:------:|------:|
+| a    |  $x^2$ |  1.50 |
+| long cell | ~~struck~~ | 12.00 |
+
+```rust
+fn main() {
+	let v: Vec<u32> = (1..=3).collect(); // three
+	println!("{v:?}");
+}
+```
+
+```python
+def area(r: float) -> float:
+    return 3.14159 * r ** 2
+```
+
+```json
+{ "name": "stencil", "math": true, "size": 42 }
+```
+
+Autolinks: <https://example.com>, www.stencil.dev and hello@example.com. Image: ![architecture diagram](https://example.com/arch.png "Architecture").
+
+Swatches: #1e90ff, #e5484d80 and `#2fae74`. ~~Strikethrough~~ text.
+Hard break here\
+next line, and inline <kbd>html</kbd> stays literal.
+
+<details>
+<summary>Raw HTML block</summary>
+</details>
+"#;
 
 /// The app-side shell the shape windows borrow: the panel (an app's
 /// `shell.css`), Kraken's sidebar filter and hairline branch foot, and a
@@ -88,6 +165,7 @@ fn main() {
 	let gpu = gfx::Gpu::new().expect("a GPU");
 	let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
 	content(&gpu, &mut gfx::Renderer::new(&gpu), &out);
+	features(&gpu, &mut gfx::Renderer::new(&gpu), &out);
 	for &(name, build) in SHAPES {
 		// A renderer per document: its glyph atlas is keyed by the document's
 		// glyph source.
@@ -177,9 +255,43 @@ fn content(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 	}
 }
 
+/// The markdown-features page ([`FEATURES_MD`]) in the doc view wrapper, the
+/// viewport fitted to its height.
+fn features(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
+	let mut app = App { ui: Ui::new() };
+	let ui = &mut app.ui;
+	stencil_kit::install(ui);
+	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
+	ui.set_viewport(WIDTH as f32, HEIGHT as f32, SCALE);
+	let body = ui.body();
+	ui.set_style(body, "margin:0");
+	let surface = ui.create(Tag::Div);
+	ui.set_style(surface, "background:var(--xp-bg);min-height:100vh;padding:1px 0 16px");
+	ui.append(body, surface);
+	let article = ui.create(Tag::Article);
+	ui.add_class(article, "doc");
+	ui.set_style(article, "padding-bottom:0");
+	ui.append(surface, article);
+	let title = ui.create(Tag::H1);
+	ui.add_class(title, "doc-title");
+	ui.append_text(title, "Markdown features");
+	ui.append(article, title);
+	Component::mount(MarkdownView::default().source(FEATURES_MD), ui, article);
+	ui.update(0.0);
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "page height")]
+	let height = ui.rect(surface).h.ceil() as u32;
+	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
+	ui.set_viewport(WIDTH as f32, height as f32, SCALE);
+	for (theme, now) in [(Theme::Light, 0.0), (Theme::Dark, 10_000.0)] {
+		let path = out.join(format!("kit-gallery-markdown-{}.png", theme.name()));
+		shoot(&mut app, gpu, renderer, (WIDTH, height), theme, now, &path);
+		println!("markdown {}: {}", theme.name(), path.display());
+	}
+}
+
 /// Applies `theme`, lets its color transitions (`body{transition:background
-/// .4s}`) finish and settles diagrams, then writes the `size` (CSS px) frame
-/// to `path`.
+/// .4s}`) finish and settles code highlighting and diagrams, then writes the
+/// `size` (CSS px) frame to `path`.
 fn shoot(
 	app: &mut App,
 	gpu: &gfx::Gpu,
@@ -190,6 +302,10 @@ fn shoot(
 	path: &Path,
 ) {
 	theme.apply(&mut app.ui);
+	while stencil_kit::highlight::settle() {
+		app.ui.update(now);
+		stencil_ui::run_callbacks(app);
+	}
 	let ui = &mut app.ui;
 	ui.update(now);
 	ui.update(now + 2_000.0);
@@ -393,14 +509,24 @@ fn floating_card(ui: &mut Ui<App>) {
 fn dock(ui: &mut Ui<App>, collapsed: bool) {
 	navigator(ui, collapsed);
 	let body = ui.body();
-	let dock = Component::mount(Dock::<App>::new("Repositories").keys("⌘").add("Add a repository", ""), ui, body);
+	let dock = Component::mount(
+		Dock::<App>::new("Repositories")
+			.keys("⌘")
+			.add("Add a repository", ""),
+		ui,
+		body,
+	);
 	let items = [
-		DockItem::new("kv", "kv-scratch").detail("main · 3 changes").pip(DockPip::Attention("3".into())),
+		DockItem::new("kv", "kv-scratch")
+			.detail("main · 3 changes")
+			.pip(DockPip::Attention("3".into())),
 		DockItem::new("st", "stencil")
 			.detail("kraken/density · 2 behind")
 			.pip(DockPip::Accent("↓2".into())),
 		DockItem::new("pi", "pi").detail("main"),
-		DockItem::new("ca", "can.ac").detail("main · Fetching…").pip(DockPip::Live),
+		DockItem::new("ca", "can.ac")
+			.detail("main · Fetching…")
+			.pip(DockPip::Live),
 	];
 	dock.set_items(ui, &items, Some("kv"));
 }
@@ -452,7 +578,8 @@ fn navigator(ui: &mut Ui<App>, collapsed: bool) {
 		(Icon::Check, "main", "", 0),
 	];
 	for (icon, label, meta, depth) in rows {
-		let row = Component::mount(NavRow::default().icon(icon).label(label).meta(meta), ui, nav.list);
+		let row =
+			Component::mount(NavRow::default().icon(icon).label(label).meta(meta), ui, nav.list);
 		if depth > 0 {
 			ui.set_style_prop(row.root, "padding-left", "24px");
 		}

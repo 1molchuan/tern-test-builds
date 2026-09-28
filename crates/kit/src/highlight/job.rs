@@ -7,9 +7,12 @@
 //! spans, then wakes the window; the view pulls what arrived with
 //! [`Job::sync`] and re-renders only the rows that gained spans.
 //! Lines can keep arriving while it runs (a streaming diff), and dropping
-//! the handle cancels it after the batch in progress.
+//! the handle cancels it after the batch in progress. Every job started on
+//! a thread is registered there, so [`wait_all`] can block until they are
+//! caught up (offscreen captures).
 
 use std::{
+	cell::RefCell,
 	collections::VecDeque,
 	ops::Range,
 	sync::{Arc, Weak},
@@ -17,7 +20,7 @@ use std::{
 
 use parking_lot::{Condvar, Mutex};
 
-use super::{HighlightStream, Spans, language};
+use super::{Grammar, HighlightStream, Spans};
 
 /// Lines highlighted per batch.
 const BATCH: usize = 400;
@@ -100,6 +103,18 @@ struct State {
 	cancelled: bool,
 	/// Batches published since the view last synced.
 	fresh:     bool,
+	/// The thread holds a taken batch it has not published yet.
+	busy:      bool,
+	/// The thread is gone (no grammar, cancelled, or never started): queued
+	/// input stays unhighlighted.
+	exited:    bool,
+}
+
+impl State {
+	/// Whether queued input still waits for spans.
+	fn pending(&self) -> bool {
+		!self.exited && (self.busy || self.streams.iter().any(|s| !s.queue.is_empty()))
+	}
 }
 
 /// The thread's side of a job.
@@ -108,6 +123,47 @@ struct Shared {
 	state: Mutex<State>,
 	/// Signalled when input arrives or the job is cancelled.
 	ready: Condvar,
+	/// Signalled when the job stops being [`State::pending`].
+	idle:  Condvar,
+}
+
+impl Shared {
+	/// Blocks until no queued input waits for spans.
+	fn wait_idle(&self) {
+		let mut state = self.state.lock();
+		while state.pending() {
+			self.idle.wait(&mut state);
+		}
+	}
+}
+
+thread_local! {
+	/// The jobs started on this thread, for [`wait_all`].
+	static JOBS: RefCell<Vec<Weak<Shared>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Blocks until every live job started on this thread has highlighted all
+/// its queued input.
+pub(super) fn wait_all() {
+	let jobs: Vec<Arc<Shared>> = JOBS.with_borrow_mut(|jobs| {
+		jobs.retain(|job| job.strong_count() > 0);
+		jobs.iter().filter_map(Weak::upgrade).collect()
+	});
+	for job in jobs {
+		job.wait_idle();
+	}
+}
+
+/// Marks the job exited when the thread returns, however it returns.
+struct Exit(Weak<Shared>);
+
+impl Drop for Exit {
+	fn drop(&mut self) {
+		if let Some(shared) = self.0.upgrade() {
+			shared.state.lock().exited = true;
+			shared.idle.notify_all();
+		}
+	}
 }
 
 /// A running highlight job; dropping it cancels the job.
@@ -119,25 +175,37 @@ pub struct Job {
 }
 
 impl Job {
-	/// Starts highlighting `path`'s language (resolved on the thread); a
-	/// path without a grammar highlights nothing. `wake` runs after each
-	/// published batch.
-	pub fn start(path: String, wake: impl Fn() + Send + Sync + 'static) -> Self {
+	/// Starts highlighting with `grammar` (resolved on the thread); without
+	/// a grammar nothing gets spans. `wake` runs after each published batch.
+	pub fn start(grammar: Grammar, wake: impl Fn() + Send + Sync + 'static) -> Self {
 		let shared = Arc::new(Shared {
 			state: Mutex::new(State {
 				streams:   Default::default(),
 				cancelled: false,
 				fresh:     false,
+				busy:      false,
+				exited:    false,
 			}),
 			ready: Condvar::new(),
+			idle:  Condvar::new(),
 		});
+		JOBS.with_borrow_mut(|jobs| jobs.push(Arc::downgrade(&shared)));
 		let weak = Arc::downgrade(&shared);
 		let spawned = std::thread::Builder::new()
 			.name(String::from("stencil-highlight"))
-			.spawn(move || run(&weak, &path, &wake));
-		// Without the thread the rows just stay plain.
-		drop(spawned);
+			.spawn(move || run(&weak, &grammar, &wake));
+		if spawned.is_err() {
+			// Without the thread the rows just stay plain.
+			shared.state.lock().exited = true;
+		}
 		Self { shared, seen: Default::default() }
+	}
+
+	/// Whether queued input still waits for spans (`false` once everything
+	/// pushed is published, or when there is no grammar). Batches published
+	/// before a `false` answer are pulled by the next [`Self::sync`].
+	pub fn pending(&self) -> bool {
+		self.shared.state.lock().pending()
 	}
 
 	/// Queues `lines` on `stream`, continuing it.
@@ -194,8 +262,9 @@ impl Drop for Job {
 
 /// The thread: highlights queued batches until the job is cancelled (or
 /// its handle is gone).
-fn run(weak: &Weak<Shared>, path: &str, wake: &dyn Fn()) {
-	let Some(lang) = language(path) else {
+fn run(weak: &Weak<Shared>, grammar: &Grammar, wake: &dyn Fn()) {
+	let _exit = Exit(weak.clone());
+	let Some(lang) = grammar.resolve() else {
 		return;
 	};
 	let mut parsers: [HighlightStream; STREAMS] =
@@ -217,6 +286,7 @@ fn run(weak: &Weak<Shared>, path: &str, wake: &dyn Fn()) {
 					.find(|&i| !state.streams[i].queue.is_empty());
 				if let Some(stream) = ready {
 					let (start, parts) = state.streams[stream].take();
+					state.busy = true;
 					break (stream, start, parts);
 				}
 				shared.ready.wait(&mut state);
@@ -241,18 +311,24 @@ fn run(weak: &Weak<Shared>, path: &str, wake: &dyn Fn()) {
 				},
 			}
 		}
-		if spans.is_empty() {
-			continue;
-		}
 		let mut state = shared.state.lock();
+		state.busy = false;
 		if state.cancelled {
 			return;
 		}
-		state.streams[stream].out.push((start, Arc::from(spans)));
-		state.fresh = true;
+		let published = !spans.is_empty();
+		if published {
+			state.streams[stream].out.push((start, Arc::from(spans)));
+			state.fresh = true;
+		}
+		if !state.pending() {
+			shared.idle.notify_all();
+		}
 		drop(state);
 		drop(shared);
-		wake();
+		if published {
+			wake();
+		}
 	}
 }
 
@@ -296,7 +372,7 @@ mod tests {
 			let _ = writeln!(whole, "{l}");
 		}
 		let want = HighlightStream::new(lookup("ts")).push(&whole);
-		let mut h = Job::start(String::from("a.ts"), || {});
+		let mut h = Job::start(Grammar::Path(String::from("a.ts")), || {});
 		// Arriving in uneven chunks, as a streamed file does.
 		for part in [&lines[..5], &lines[5..=BATCH], &lines[BATCH + 1..]] {
 			h.push(1, Arc::from(part.to_vec()));
@@ -312,7 +388,7 @@ mod tests {
 
 	#[test]
 	fn resets_start_the_parser_over() {
-		let mut h = Job::start(String::from("a.rs"), || {});
+		let mut h = Job::start(Grammar::Name(String::from("rust")), || {});
 		h.push(0, Arc::from(vec![String::from("/* open")]));
 		h.reset(0);
 		h.push(0, Arc::from(vec![String::from("let x = 1;")]));
@@ -322,10 +398,29 @@ mod tests {
 	}
 
 	#[test]
+	fn wait_all_returns_once_every_line_is_published() {
+		let mut h = Job::start(Grammar::Name(String::from("ts")), || {});
+		let lines = source(2 * BATCH + 5);
+		h.push(0, Arc::from(lines.clone()));
+		wait_all();
+		assert!(!h.pending());
+		h.sync();
+		assert!(h.spans(0, lines.len() - 1).is_some());
+	}
+
+	#[test]
+	fn a_missing_grammar_is_never_pending() {
+		let h = Job::start(Grammar::Name(String::from("no-such-language")), || {});
+		h.push(0, Arc::from(vec![String::from("x")]));
+		wait_all();
+		assert!(!h.pending());
+	}
+
+	#[test]
 	fn dropping_cancels_the_job() {
 		let batches = Arc::new(AtomicUsize::new(0));
 		let counter = Arc::clone(&batches);
-		let mut h = Job::start(String::from("a.ts"), move || {
+		let mut h = Job::start(Grammar::Path(String::from("a.ts")), move || {
 			counter.fetch_add(1, Ordering::SeqCst);
 		});
 		let total = 500;

@@ -12,7 +12,6 @@ pub mod assets;
 pub mod components;
 mod fonts;
 pub mod fuzzy;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod highlight;
 pub mod js;
 pub mod motion;

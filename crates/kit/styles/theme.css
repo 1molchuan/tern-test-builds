@@ -66,6 +66,10 @@ html.side-collapsed{--side:0px}
 
 *,*::before,*::after{box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden}
+/* Chrome text (labels, titles, rows, buttons) is not selectable, as in AppKit;
+   content regions (docs, diffs, code, messages, SHAs, error output) opt back
+   in with user-select:text. Text fields select on their own. */
+html{user-select:none;-webkit-user-select:none}
 body{font:400 14px/1.5 var(--sans);color:var(--t1);background:var(--page);-webkit-font-smoothing:antialiased;letter-spacing:-.003em;cursor:default;transition:background .4s var(--ease)}
 button,input{font:inherit;color:inherit;letter-spacing:inherit}
 button{background:none;border:0;padding:0;cursor:pointer;text-align:inherit}

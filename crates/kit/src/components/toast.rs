@@ -75,7 +75,13 @@ pub fn toast_level<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub:
 	ui.append(root, main);
 	let mono = ui.create(Tag::Span);
 	ui.add_class(mono, "mono");
-	let sub: String = sub.lines().next().unwrap_or_default().chars().take(SUB_MAX).collect();
+	let sub: String = sub
+		.lines()
+		.next()
+		.unwrap_or_default()
+		.chars()
+		.take(SUB_MAX)
+		.collect();
 	ui.append_text(mono, &sub);
 	ui.append(root, mono);
 	ui.append(body, root);

@@ -135,7 +135,10 @@ impl<A: 'static> Component<A> for Button {
 /// The accessible name a tooltip `title` in the house form `"Action  ⌘K"`
 /// gives: the action, without the keys after the two-space gap.
 pub fn title_name(title: &str) -> &str {
-	title.split_once("  ").map_or(title, |(name, _)| name).trim()
+	title
+		.split_once("  ")
+		.map_or(title, |(name, _)| name)
+		.trim()
 }
 
 /// An icon-only button: `<button class="icon-btn" aria-label="…" title="…"><svg

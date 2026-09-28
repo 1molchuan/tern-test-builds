@@ -30,8 +30,8 @@ impl Sheet {
 /// Fonts, theme tokens and base elements, and the rules behind kit's
 /// components (shell controls, nav and badges, markdown / diagram views,
 /// palette and toast, reduced motion, docked tree, tooltips, dock, syntax
-/// highlighting tokens). The prototype's page-specific sections (canvas,
-/// sheets, tiles, review, …) belong to
+/// highlighting tokens, markdown beyond the prototype). The prototype's
+/// page-specific sections (canvas, sheets, tiles, review, …) belong to
 /// `stencil-app`, which adds them with the same `@source` lines so the cascade
 /// order is unchanged.
 pub const SHEETS: &[Sheet] = &[
@@ -51,6 +51,7 @@ pub const SHEETS: &[Sheet] = &[
 	Sheet { name: "tooltip.css", css: include_str!("../styles/tooltip.css"), line: 1000 },
 	Sheet { name: "dock.css", css: include_str!("../styles/dock.css"), line: 1100 },
 	Sheet { name: "highlight.css", css: include_str!("../styles/highlight.css"), line: 1200 },
+	Sheet { name: "markdown.css", css: include_str!("../styles/markdown.css"), line: 1300 },
 ];
 
 /// Adds `sheets` to `ui`, each rule ordered by its `@source` line.

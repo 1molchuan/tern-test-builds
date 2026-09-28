@@ -27,6 +27,7 @@ use std::{
 use std::{collections::VecDeque, sync::mpsc, thread};
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+use stencil_color::PremulRgba8;
 use stencil_diagram::{Diagram, Fonts, Parsed};
 use stencil_ui::{Component, Handle, NodeId, PaintCx, Tag, Ui, gfx};
 
@@ -215,9 +216,9 @@ enum Done {
 		key:    u64,
 		/// The job's pixel size.
 		size:   [u32; 2],
-		/// Premultiplied RGBA of `size`; `None` when the diagram failed to
+		/// Premultiplied pixels of `size`; `None` when the diagram failed to
 		/// parse or rasterize.
-		pixels: Option<Vec<u8>>,
+		pixels: Option<Vec<PremulRgba8>>,
 	},
 	/// A render for [`DIAGRAMS`].
 	Render {
@@ -235,7 +236,7 @@ struct Rasterizer {
 	/// Keys sent and not received yet.
 	pending: FxHashSet<u64>,
 	/// Received rasters not uploaded yet: (key, pixel size, pixels).
-	ready:   Vec<(u64, [u32; 2], Vec<u8>)>,
+	ready:   Vec<(u64, [u32; 2], Vec<PremulRgba8>)>,
 	/// Keys the worker failed to draw (not requested again).
 	failed:  FxHashSet<u64>,
 	/// Per (source hash, theme): the last raster painted (key, pixel size),
@@ -444,14 +445,18 @@ fn prefetch(source: &Arc<str>, theme: Theme) {
 	});
 }
 
-/// Rasterizes `tree` at `scale` into a `size` premultiplied RGBA buffer.
-fn draw(tree: &Parsed, scale: f32, size: [u32; 2]) -> Option<Vec<u8>> {
+/// Rasterizes `tree` at `scale` into `size` premultiplied pixels.
+fn draw(tree: &Parsed, scale: f32, size: [u32; 2]) -> Option<Vec<PremulRgba8>> {
 	let raster = tree.rasterize(scale).ok()?;
 	if [raster.width, raster.height] == size {
-		return Some(raster.rgba_premul);
+		return Some(raster.pixels);
 	}
 	let mut pixmap = tiny_skia::Pixmap::new(size[0], size[1])?;
-	let src = tiny_skia::PixmapRef::from_bytes(&raster.rgba_premul, raster.width, raster.height)?;
+	let src = tiny_skia::PixmapRef::from_bytes(
+		bytemuck::cast_slice(&raster.pixels),
+		raster.width,
+		raster.height,
+	)?;
 	pixmap.draw_pixmap(
 		0,
 		0,
@@ -460,7 +465,7 @@ fn draw(tree: &Parsed, scale: f32, size: [u32; 2]) -> Option<Vec<u8>> {
 		tiny_skia::Transform::identity(),
 		None,
 	);
-	Some(pixmap.take())
+	Some(PremulRgba8::vec_from_bytes(pixmap.take()))
 }
 
 /// Blocks until every diagram raster requested so far is drawn. Returns

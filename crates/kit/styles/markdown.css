@@ -1,0 +1,27 @@
+/* @kit L1300: markdown beyond the prototype (MarkdownView): math, h5/h6, breaks, loose items, swatches, images, raw html, kit-only */
+.md h4.h5{font-size:13px;letter-spacing:-.005em;margin:22px 0 4px}
+.md h4.h6{font-size:12px;font-weight:500;letter-spacing:.01em;margin:20px 0 4px;color:var(--t3)}
+.md .br{display:block}
+.md li>.li-t{display:block}
+.md .li-t>p{margin:0 0 8px}
+.md .li-t>:last-child{margin-bottom:0}
+.md li>.li-t>ul,.md li>.li-t>ol{margin:5px 0 0}
+.md ul.tasks li ul{list-style-type:disc;padding-left:22px}
+.md ul.tasks li ul li{display:list-item;padding-left:3px}
+.md ul.tasks li ul.tasks{list-style-type:none;padding-left:0}
+.md ul.tasks li ul.tasks li{display:flex;padding-left:0}
+.md pre code{font:inherit;background:none;padding:0;border-radius:0}
+.md .chip{display:inline-block;width:.78em;height:.78em;margin:0 .32em -.06em 0;border-radius:3px;box-shadow:inset 0 0 0 1px rgba(24,26,44,.16)}
+[data-theme=dark] .md .chip{box-shadow:inset 0 0 0 1px rgba(255,255,255,.2)}
+.md code .chip{width:.82em;height:.82em;margin-right:.36em;border-radius:2.5px}
+.md .swatch{white-space:nowrap;font-variant-numeric:tabular-nums}
+.md .md-img{display:inline-flex;align-items:center;gap:5px;padding:0 7px 0 6px;border-radius:6px;font-size:.9em;line-height:1.6;color:var(--t3);background:var(--chip-bg);box-shadow:inset 0 0 0 1px var(--l1)}
+.md .md-img .ico{width:13px;height:13px;color:var(--t3)}
+.md .md-html{margin:4px 0 18px;padding:10px 14px;border-radius:10px;white-space:pre-wrap;font:12.5px/1.6 var(--mono);color:var(--t3);background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l1);overflow-wrap:anywhere}
+.md .math svg{display:inline-block;font-size:1.18em}
+.md .math.display svg{margin-left:.15em;margin-right:.15em}
+.md .math-display{margin:6px 0 20px;padding:4px 0;overflow-x:auto;overflow-y:hidden;color:var(--t1);scrollbar-width:thin}
+.md .math-display svg{display:block;margin:0 auto;font-size:1.18em}
+.md code.math-err{color:var(--bad);background:rgba(229,72,77,.08);box-shadow:inset 0 0 0 1px rgba(229,72,77,.18)}
+[data-theme=dark] .md code.math-err{background:rgba(255,97,102,.1);box-shadow:inset 0 0 0 1px rgba(255,97,102,.22)}
+.md .math-display code.math-err{display:inline-block;white-space:pre-wrap}

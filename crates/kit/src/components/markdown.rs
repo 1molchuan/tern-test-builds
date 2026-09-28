@@ -1,19 +1,50 @@
-//! Markdown documents as DOM (`.md`): the page's renderer output (headings,
-//! prose, lists, callouts, tables, code, mermaid figures).
+//! Markdown documents as DOM (`.md`): headings, prose, lists, callouts,
+//! tables, highlighted code, mermaid figures and typeset math.
 //!
-//! The tree is built from [`stencil_markdown::parse`] and mirrors
-//! `renderMarkdown(src, opt).html` (index.html L1065-1201) element for element
-//! (see `stencil_markdown::to_html`), inside the `<div class="md">` the page
-//! puts it in. The page's `hydrate` (L3306-3321) behavior comes along: the
-//! code blocks' Copy buttons and the mermaid figures' Open buttons.
+//! The tree is built from [`stencil_markdown::parse`]. For the constructs the
+//! agent-canvas prototype renders it mirrors `renderMarkdown(src, opt).html`
+//! (index.html L1065-1201) element for element, inside the `<div
+//! class="md">` the page puts it in; the page's `hydrate` (L3306-3321)
+//! behavior comes along: the code blocks' Copy buttons and the mermaid
+//! figures' Open buttons. The rest is kit's own markup, styled by
+//! `markdown.css`:
+//!
+//! - Headings 5 and 6 (stencil-ui has no `h5` / `h6`): `h4.h5` / `h4.h6`.
+//! - Lists: `ol[start]` when an ordered list does not start at 1 (its items'
+//!   markers numbered by an inline `list-style-type` string, as stencil-ui
+//!   counts from 1); each item is `li > span.li-t`, where a tight item's
+//!   leading paragraph is inline text and every other block (a loose item's
+//!   paragraphs too) renders as a block.
+//! - Hard breaks (stencil-ui has no `br`): an empty block `span.br` (a direct
+//!   child of the block holding the text: breaks nested in emphasis or links
+//!   split that element in two); soft breaks are a space.
+//! - Code blocks: one `span` per line, highlighted in the background by
+//!   [`highlight::fill`] (`span.tk-*` runs land after mount; plain text on
+//!   wasm32), labeled with the lowercased fence language.
+//! - Code spans: newlines shown as spaces; `code.ref[data-go]` for artifact
+//!   paths; a `span.chip` color chip before a hex color.
+//! - Swatches: `span.swatch > span.chip + text`.
+//! - Links carry their `title`; images (stencil-ui cannot load arbitrary URLs)
+//!   render as `span.md-img`: an image icon and the alt text, titled with the
+//!   image's title or source.
+//! - Raw HTML stays literal text; blocks are `div.md-html`.
+//! - Math: `span.math` (`.display` for display spans) or `div.math-display`
+//!   around an `svg` typeset by [`stencil_math::render`], painted in
+//!   `currentColor` unless the TeX colors it; a formula that does not typeset
+//!   shows its source as `code.math-err`, titled with the error.
 
 use std::rc::Rc;
 
+use stencil_color::Rgba8;
 use stencil_icons::Icon;
 use stencil_markdown::{Align, Block, Cell, Inline, ListItem, Options, mermaid_kind};
+use stencil_math::{Paint, Style};
 use stencil_ui::{Component, EventKind, Handle, HasUi, NodeId, Tag, Ui};
 
-use crate::{Button, DiagramFit, DiagramHandle, DiagramView};
+use crate::{
+	Button, DiagramFit, DiagramHandle, DiagramView,
+	highlight::{self, Grammar},
+};
 
 /// Copy callback: receives the code block's text.
 type OnCopy<A> = Rc<dyn Fn(&mut A, &str)>;
@@ -186,23 +217,27 @@ impl<A: HasUi> Build<'_, A> {
 	fn block(&mut self, parent: NodeId, block: &Block) -> NodeId {
 		match block {
 			Block::Heading { level, id, content } => {
-				let tag = match level {
-					1 => Tag::H1,
-					2 => Tag::H2,
-					3 => Tag::H3,
-					_ => Tag::H4,
+				let (tag, class): (Tag, &[&str]) = match level {
+					1 => (Tag::H1, &[]),
+					2 => (Tag::H2, &[]),
+					3 => (Tag::H3, &[]),
+					4 => (Tag::H4, &[]),
+					5 => (Tag::H4, &["h5"]),
+					_ => (Tag::H4, &["h6"]),
 				};
-				let h = self.el(parent, tag, &[]);
+				let h = self.el(parent, tag, class);
 				self.ui.set_attr(h, "id", format!("h-{id}"));
-				self.inlines(h, content);
+				self.content(h, content);
 				h
 			},
 			Block::Paragraph(content) => {
 				let p = self.el(parent, Tag::P, &[]);
-				self.inlines(p, content);
+				self.content(p, content);
 				p
 			},
-			Block::List { ordered, tasks, items } => self.list(parent, *ordered, *tasks, items),
+			Block::List { start, tight, tasks, items } => {
+				self.list(parent, *start, ListShape { tight: *tight, tasks: *tasks }, items)
+			},
 			Block::Callout { kind, blocks } => {
 				let callout = self.el(parent, Tag::Div, &["callout", kind.class()]);
 				let icon = if kind.icon() == "warn" {
@@ -225,18 +260,38 @@ impl<A: HasUi> Build<'_, A> {
 				quote
 			},
 			Block::Table { align, head, rows } => self.table(parent, align, head, rows),
-			Block::Code { lang, tokens } => self.code(parent, lang, tokens),
+			Block::Code { lang, text } => self.code(parent, lang, text),
 			Block::Mermaid { index, source } => self.mermaid(parent, *index, source),
+			Block::Math { tex } => {
+				let wrap = self.el(parent, Tag::Div, &["math-display"]);
+				self.formula(wrap, tex, Style::Display);
+				wrap
+			},
+			Block::Html(html) => {
+				let div = self.el(parent, Tag::Div, &["md-html"]);
+				self.text(div, html);
+				div
+			},
 			Block::Rule => self.el(parent, Tag::Hr, &[]),
 		}
 	}
 
-	/// `renderList`: `ul`/`ol` (`.tasks`), `li` (`.task[.done]` with a check
-	/// box: a read-only `role="checkbox"`) around `span.li-t`.
-	fn list(&mut self, parent: NodeId, ordered: bool, tasks: bool, items: &[ListItem]) -> NodeId {
-		let tag = if ordered { Tag::Ol } else { Tag::Ul };
-		let list = self.el(parent, tag, if tasks { &["tasks"] } else { &[] });
-		for item in items {
+	/// `renderList`: `ul`/`ol[start]` (`.tasks`), `li` (`.task[.done]` with a
+	/// check box: a read-only `role="checkbox"`) around `span.li-t`.
+	fn list(
+		&mut self,
+		parent: NodeId,
+		start: Option<u64>,
+		shape: ListShape,
+		items: &[ListItem],
+	) -> NodeId {
+		let tag = if start.is_some() { Tag::Ol } else { Tag::Ul };
+		let list = self.el(parent, tag, if shape.tasks { &["tasks"] } else { &[] });
+		let first = start.filter(|&n| n != 1);
+		if let Some(n) = first {
+			self.ui.set_attr(list, "start", n.to_string());
+		}
+		for (k, item) in (0_u64..).zip(items) {
 			let (li, cb) = match item.task {
 				Some(true) => {
 					let li = self.el(list, Tag::Li, &["task", "done"]);
@@ -253,15 +308,33 @@ impl<A: HasUi> Build<'_, A> {
 				},
 				None => (self.el(list, Tag::Li, &[]), None),
 			};
+			if let Some(n) = first {
+				// stencil-ui numbers markers from 1 and ignores `start`: the
+				// marker text is the item's own `list-style-type` string.
+				self
+					.ui
+					.set_style(li, format!("list-style-type:\"{}. \"", n.saturating_add(k)));
+			}
 			let t = self.el(li, Tag::Span, &["li-t"]);
-			self.inlines(t, &item.content);
+			let mut blocks = item.blocks.iter();
+			match item.blocks.first() {
+				Some(Block::Paragraph(content)) if shape.tight => {
+					blocks.next();
+					self.content(t, content);
+				},
+				Some(first) => {
+					blocks.next();
+					self.block(t, first);
+				},
+				None => {},
+			}
 			if let Some(cb) = cb {
-				// The box is named by its item's text.
+				// The box is named by its item's leading text.
 				let name = self.ui.text_content(t);
 				self.ui.set_attr(cb, "aria-label", name.trim().to_owned());
 			}
-			for child in &item.children {
-				self.block(t, child);
+			for b in blocks {
+				self.block(t, b);
 			}
 		}
 		list
@@ -270,7 +343,9 @@ impl<A: HasUi> Build<'_, A> {
 	/// Makes a task's check box a read-only checkbox in `checked` state.
 	fn checkbox(&mut self, cb: NodeId, checked: bool) {
 		self.ui.set_attr(cb, "role", "checkbox");
-		self.ui.set_attr(cb, "aria-checked", if checked { "true" } else { "false" });
+		self
+			.ui
+			.set_attr(cb, "aria-checked", if checked { "true" } else { "false" });
 		self.ui.set_attr(cb, "aria-readonly", "true");
 	}
 
@@ -288,7 +363,7 @@ impl<A: HasUi> Build<'_, A> {
 		let tr = self.el(thead, Tag::Tr, &[]);
 		for (k, content) in head.iter().enumerate() {
 			let th = self.cell(tr, Tag::Th, align.get(k).copied());
-			self.inlines(th, content);
+			self.content(th, content);
 		}
 		let tbody = self.el(table, Tag::Tbody, &[]);
 		for row in rows {
@@ -296,7 +371,7 @@ impl<A: HasUi> Build<'_, A> {
 			for (k, cell) in row.iter().enumerate() {
 				let td = self.cell(tr, Tag::Td, align.get(k).copied());
 				match cell {
-					Cell::Inline(content) => self.inlines(td, content),
+					Cell::Inline(content) => self.content(td, content),
 					Cell::Severity { level, text } => {
 						let pill = self.el(td, Tag::Span, &["sev", level.class()]);
 						// The colored dot repeats the level the text names.
@@ -321,31 +396,30 @@ impl<A: HasUi> Build<'_, A> {
 		cell
 	}
 
-	/// `div.code > div.code-head (lang + Copy) + pre > code` with highlight
-	/// spans.
-	fn code(
-		&mut self,
-		parent: NodeId,
-		lang: &str,
-		tokens: &[(stencil_markdown::TokenClass, String)],
-	) -> NodeId {
+	/// `div.code > div.code-head (lang + Copy) + pre > code`, one `span` per
+	/// line (newlines between them), highlighted in the background.
+	fn code(&mut self, parent: NodeId, lang: &str, text: &str) -> NodeId {
 		let wrap = self.el(parent, Tag::Div, &["code"]);
 		let head = self.el(wrap, Tag::Div, &["code-head"]);
 		let label = self.el(head, Tag::Span, &[]);
-		self.text(label, if lang.is_empty() { "text" } else { lang });
+		let lang = lang.to_ascii_lowercase();
+		self.text(label, if lang.is_empty() { "text" } else { &lang });
 		let copy =
 			Component::<A>::mount(Button::default().label("Copy").sm(true).quiet(true), self.ui, head);
 		self.ui.add_class(copy.root, "code-copy");
 		let pre = self.el(wrap, Tag::Pre, &[]);
 		let code = self.el(pre, Tag::Code, &[]);
-		for (class, text) in tokens {
-			match class.css_class() {
-				Some(class) => {
-					let span = self.el(code, Tag::Span, &[class]);
-					self.text(span, text);
-				},
-				None => self.text(code, text),
+		let mut lines = Vec::new();
+		for (i, line) in text.split('\n').enumerate() {
+			if i > 0 {
+				self.ui.append_text(code, "\n");
 			}
+			let span = self.el(code, Tag::Span, &[]);
+			self.text(span, line);
+			lines.push((span, line.to_owned()));
+		}
+		if !lang.is_empty() {
+			highlight::fill(self.ui, Grammar::Name(lang), lines);
 		}
 		let on_copy = self.on_copy.clone();
 		self
@@ -404,30 +478,115 @@ impl<A: HasUi> Build<'_, A> {
 		fig
 	}
 
+	/// Typesets `tex` into `host`: an `svg` sized in em (returned with the
+	/// formula's depth), or on failure `code.math-err` showing the source.
+	fn formula(&mut self, host: NodeId, tex: &str, style: Style) -> Option<(NodeId, f32)> {
+		let math = match stencil_math::render(tex, style) {
+			Ok(math) => math,
+			Err(err) => {
+				let code = self.el(host, Tag::Code, &["math-err"]);
+				self.ui.set_attr(code, "title", err.to_string());
+				self.text(code, tex);
+				return None;
+			},
+		};
+		let total = math.height + math.depth;
+		let svg = self.el(host, Tag::Svg, &[]);
+		self
+			.ui
+			.set_attr(svg, "viewBox", format!("0 {} {} {total}", -math.height, math.width));
+		self
+			.ui
+			.set_style(svg, format!("width:{}em;height:{total}em", math.width));
+		self.ui.set_attr(svg, "role", "img");
+		self.ui.set_attr(svg, "aria-label", tex.to_owned());
+		for shape in &math.shapes {
+			let path = self.el(svg, Tag::Path, &[]);
+			self.ui.set_attr(path, "d", shape.d.clone());
+			let color = shape
+				.color
+				.map_or_else(|| "currentColor".to_owned(), |c| c.to_string());
+			match shape.paint {
+				Paint::Fill => self.ui.set_attr(path, "fill", color),
+				Paint::Stroke(width) => {
+					self.ui.set_attr(path, "fill", "none");
+					self.ui.set_attr(path, "stroke", color);
+					self.ui.set_attr(path, "stroke-width", width.to_string());
+				},
+			}
+		}
+		Some((svg, math.depth))
+	}
+
+	/// Appends a color chip (`span.chip` painted `color`).
+	fn chip(&mut self, parent: NodeId, color: Rgba8) {
+		let chip = self.el(parent, Tag::Span, &["chip"]);
+		self.ui.set_attr(chip, "aria-hidden", "true");
+		self.ui.set_style(chip, format!("background:{color}"));
+	}
+
+	/// The inline content of a block (paragraph, heading, cell, tight item):
+	/// hard breaks nested in emphasis or links are hoisted to this level (the
+	/// element split around them) so each becomes a block-level `span.br`.
+	fn content(&mut self, parent: NodeId, nodes: &[Inline]) {
+		if nodes.iter().any(nested_break) {
+			self.inlines(parent, &hoist_breaks(nodes));
+		} else {
+			self.inlines(parent, nodes);
+		}
+	}
+
 	/// Inline nodes.
 	fn inlines(&mut self, parent: NodeId, nodes: &[Inline]) {
 		for node in nodes {
 			match node {
-				Inline::Text(t) => self.text(parent, t),
-				Inline::Code { text, path } => {
-					let code = self.el(parent, Tag::Code, if path.is_some() { &["ref"] } else { &[] });
-					if let Some(path) = path {
-						self.ui.set_attr(code, "data-go", path.clone());
+				Inline::Text(t) | Inline::Html(t) => self.text(parent, t),
+				Inline::SoftBreak => self.text(parent, " "),
+				Inline::Break => {
+					let br = self.el(parent, Tag::Span, &["br"]);
+					self.ui.set_attr(br, "aria-hidden", "true");
+				},
+				Inline::Code { text, path, swatch } => {
+					let code = self.el(parent, Tag::Code, if *path { &["ref"] } else { &[] });
+					if *path {
+						self.ui.set_attr(code, "data-go", text.clone().into_owned());
 					}
-					self.text(code, text);
+					if let Some(color) = swatch {
+						self.chip(code, *color);
+					}
+					self.text(code, &text.replace('\n', " "));
 				},
-				Inline::Link { text, href, internal: true } => {
+				Inline::Swatch { color, text } => {
+					let swatch = self.el(parent, Tag::Span, &["swatch"]);
+					self.chip(swatch, *color);
+					self.text(swatch, text);
+				},
+				Inline::Link { content, href, title, internal: true } => {
 					let link = self.el(parent, Tag::Span, &["ilink"]);
-					self.ui.set_attr(link, "data-go", href.clone());
+					self.ui.set_attr(link, "data-go", href.clone().into_owned());
 					self.ui.set_attr(link, "role", "link");
-					self.inlines(link, text);
+					if let Some(title) = title {
+						self.ui.set_attr(link, "title", title.clone().into_owned());
+					}
+					self.inlines(link, content);
 				},
-				Inline::Link { text, href, internal: false } => {
+				Inline::Link { content, href, title, internal: false } => {
 					let link = self.el(parent, Tag::A, &[]);
-					self.ui.set_attr(link, "href", href.clone());
+					self.ui.set_attr(link, "href", href.clone().into_owned());
 					self.ui.set_attr(link, "target", "_blank");
 					self.ui.set_attr(link, "rel", "noreferrer");
-					self.inlines(link, text);
+					if let Some(title) = title {
+						self.ui.set_attr(link, "title", title.clone().into_owned());
+					}
+					self.inlines(link, content);
+				},
+				Inline::Image { alt, src, title } => {
+					let img = self.el(parent, Tag::Span, &["md-img"]);
+					self
+						.ui
+						.set_attr(img, "title", title.as_ref().unwrap_or(src).clone().into_owned());
+					self.icon(img, Icon::Image, &[]);
+					self.text(img, if alt.is_empty() { src } else { alt });
 				},
 				Inline::Strong(c) => {
 					let el = self.el(parent, Tag::Strong, &[]);
@@ -441,7 +600,114 @@ impl<A: HasUi> Build<'_, A> {
 					let el = self.el(parent, Tag::Del, &[]);
 					self.inlines(el, c);
 				},
+				Inline::Math { tex, display } => {
+					let (classes, style): (&[&str], _) = if *display {
+						(&["math", "display"], Style::Display)
+					} else {
+						(&["math"], Style::Inline)
+					};
+					let span = self.el(parent, Tag::Span, classes);
+					if let Some((svg, depth)) = self.formula(span, tex, style) {
+						// An atomic inline's baseline is its bottom margin edge:
+						// pull that edge up by the depth onto the formula's
+						// baseline.
+						self
+							.ui
+							.set_style_prop(svg, "margin-bottom", &format!("{}em", -depth));
+					}
+				},
 			}
 		}
+	}
+}
+
+/// A list's rendering flags.
+#[derive(Clone, Copy)]
+struct ListShape {
+	/// Tight list: an item's leading paragraph renders as inline text.
+	tight: bool,
+	/// Some item is a task: `ul.tasks`.
+	tasks: bool,
+}
+
+/// The inline children of a container node.
+const fn children<'n, 'a>(node: &'n Inline<'a>) -> Option<&'n [Inline<'a>]> {
+	match node {
+		Inline::Strong(c) | Inline::Em(c) | Inline::Del(c) | Inline::Link { content: c, .. } => {
+			Some(c.as_slice())
+		},
+		_ => None,
+	}
+}
+
+/// Whether `node` is a container holding a hard break at any depth.
+fn nested_break(node: &Inline) -> bool {
+	children(node).is_some_and(|c| {
+		c.iter()
+			.any(|n| matches!(n, Inline::Break) || nested_break(n))
+	})
+}
+
+/// `nodes` with every hard break at the top level: a container holding
+/// breaks becomes one copy per line (`**a⏎b**` → `**a**`, break, `**b**`).
+fn hoist_breaks<'a>(nodes: &[Inline<'a>]) -> Vec<Inline<'a>> {
+	let mut out = Vec::with_capacity(nodes.len());
+	for node in nodes {
+		let Some(inner) = children(node).filter(|_| nested_break(node)) else {
+			out.push(node.clone());
+			continue;
+		};
+		for (k, line) in hoist_breaks(inner)
+			.split(|n| matches!(n, Inline::Break))
+			.enumerate()
+		{
+			if k > 0 {
+				out.push(Inline::Break);
+			}
+			out.push(with_children(node, line.to_vec()));
+		}
+	}
+	out
+}
+
+/// A copy of container `node` holding `children` instead.
+fn with_children<'a>(node: &Inline<'a>, children: Vec<Inline<'a>>) -> Inline<'a> {
+	match node {
+		Inline::Strong(_) => Inline::Strong(children),
+		Inline::Em(_) => Inline::Em(children),
+		Inline::Del(_) => Inline::Del(children),
+		Inline::Link { href, title, internal, .. } => Inline::Link {
+			content:  children,
+			href:     href.clone(),
+			title:    title.clone(),
+			internal: *internal,
+		},
+		other => other.clone(),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::borrow::Cow;
+
+	use stencil_markdown::Inline;
+
+	use super::hoist_breaks;
+
+	/// Text node.
+	fn t(s: &str) -> Inline<'_> {
+		Inline::Text(Cow::Borrowed(s))
+	}
+
+	#[test]
+	fn nested_breaks_split_their_containers() {
+		let em = Inline::Em(vec![t("c"), Inline::Break, t("d")]);
+		let nodes = [t("a "), Inline::Strong(vec![t("b"), em])];
+		assert_eq!(hoist_breaks(&nodes), [
+			t("a "),
+			Inline::Strong(vec![t("b"), Inline::Em(vec![t("c")])]),
+			Inline::Break,
+			Inline::Strong(vec![Inline::Em(vec![t("d")])]),
+		]);
 	}
 }

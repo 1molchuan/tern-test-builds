@@ -47,6 +47,7 @@ From `crates/kit/styles/theme.css` (light default, `[data-theme=dark]` overrides
 - Body 13–14px/1.45–1.5, `letter-spacing:-.003em`; titles 15–17px weight 550 `-.014em`; doc titles 26–27px `-.028em`; meta 11.5–12.5px `--t3`. Weights 400/500/550 only. Sentence case everywhere; no ALL-CAPS section labels (kraken-rs had them; we don't).
 - Rows 28–34px, nav rows 30–32px, buttons 32 (`.sm` 28, `.btn.sm` inside bars 24–26). Icons 14–16px stroke 1.45 (`.ico`), 12–13px inside chips. Dense but breathing: 10–14px paddings, 2–8px gaps.
 - Paths: dim directory + strong file name (`<span class=dim>src/ui/</span>app.rs`). Truncate with ellipsis, full value in `title`.
+- Chrome text is not selectable (kit `theme.css`: `html{user-select:none}`), as in AppKit: labels, titles, rows, buttons, chips, headers. Content a user would copy opts in with `user-select:text` on its region: docs and transcripts, diffs and code, commit subjects and messages, SHAs and meta values, error output. Gutters and markers inside an opted-in region opt back out. Never re-add `user-select:none` to chrome; it's already the default.
 
 ## 4. Surfaces, depth, glass (the Apple 101)
 

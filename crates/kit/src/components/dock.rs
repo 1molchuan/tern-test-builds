@@ -602,7 +602,7 @@ impl DockHandle {
 			};
 			match shift {
 				Some(dy) => {
-					ui.set_style_prop(mark.button, "transform", &format!("translateY({dy:.2}px)"))
+					ui.set_style_prop(mark.button, "transform", &format!("translateY({dy:.2}px)"));
 				},
 				None => ui.clear_style_value(mark.button, P::Transform),
 			}
