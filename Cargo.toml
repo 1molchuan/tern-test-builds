@@ -22,11 +22,13 @@ stencil-css = { path = "crates/css" }
 stencil-diagram = { path = "crates/diagram" }
 stencil-engine = { path = "crates/engine" }
 stencil-gfx = { path = "crates/gfx" }
+stencil-git = { path = "crates/git" }
 stencil-icons = { path = "crates/icons" }
 stencil-kit = { path = "crates/kit" }
 stencil-macros = { path = "crates/macros" }
 stencil-markdown = { path = "crates/markdown" }
 stencil-platform = { path = "crates/platform" }
+stencil-term = { path = "crates/term" }
 stencil-text = { path = "crates/text" }
 stencil-ui = { path = "crates/ui" }
 stencil-window = { path = "crates/window" }
@@ -52,6 +54,8 @@ objc2-quartz-core = "0.3.2"
 parking_lot = "0.12.5"
 png = "0.18.1"
 pollster = "1.0.1"
+# Kraken's embedded terminal: the shell on a pseudoterminal (ConPTY on Windows).
+portable-pty = "0.9.0"
 proc-macro2 = "1.0.107"
 quote = "1.0.47"
 regex = "1.13.1"
@@ -69,10 +73,17 @@ thiserror = "2.0.21"
 tiny-skia = "0.12.0"
 unicode-linebreak = "0.1.5"
 unicode-segmentation = "1.13.3"
-# Blocking HTTP/1.1 client for Reel's local AI endpoint; plain `http://` only,
-# so no TLS or compression features.
-ureq = { version = "3.4.2", default-features = false }
+# Kraken's terminal grid: how many cells a printed character occupies.
+unicode-width = "0.2.2"
+# Blocking HTTP/1.1 client: Reel's local AI endpoint, Kraken's AI provider and
+# avatars. TLS through the OS stack (Security.framework, SChannel) with the
+# system trust store (agents select `RootCerts::PlatformVerifier`); no
+# compression. `native-tls-no-default` compiles no connector in 3.4, so the full
+# `native-tls` feature is needed (its bundled webpki roots stay unused).
+ureq = { version = "3.4.2", default-features = false, features = ["native-tls"] }
 usvg = "0.48.1"
+# Kraken's terminal escape-sequence parser.
+vte = "0.15.0"
 # `just web` builds through wasm-pack, which fetches the bindgen CLI matching
 # the locked version.
 wasm-bindgen = "0.2.129"
@@ -133,6 +144,8 @@ windows-sys = { version = "0.61.2", features = [
 	"Win32_UI_Input_KeyboardAndMouse",
 	"Win32_UI_WindowsAndMessaging",
 ] }
+# JPEG avatars (GitHub serves uploaded photos as JPEG).
+zune-jpeg = "0.5.15"
 
 [workspace.lints.rust]
 # ──────────────────────────────────────────────────────────────────────────────
