@@ -26,7 +26,7 @@ use stencil_window::Wake;
 use crate::{
 	layout::{Axis, Dir, Node},
 	profile,
-	settings::Settings,
+	settings::{Layout, Settings},
 };
 
 /// A command running at least this long is announced when it finishes
@@ -659,6 +659,12 @@ impl Session {
 	/// Cycles the theme preference and saves it.
 	pub fn cycle_theme(&mut self) {
 		self.settings.theme = self.settings.theme.next();
+		self.save_settings();
+	}
+
+	/// Switches the window chrome and saves it.
+	pub fn set_layout(&mut self, layout: Layout) {
+		self.settings.layout = layout;
 		self.save_settings();
 	}
 

@@ -1,4 +1,4 @@
-//! Persisted preferences: theme, font size and the sidebar.
+//! Persisted preferences: theme, layout, font size and the sidebar.
 //!
 //! Stored as pretty JSON in `settings.json` under [`config_dir`], written
 //! atomically (temporary file + rename). A missing, unreadable or
@@ -55,12 +55,59 @@ impl ThemePref {
 	}
 }
 
+/// How much chrome frames the terminals, switched at runtime (palette,
+/// ⌃⌘L). Every layout shows the same tabs and panes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Layout {
+	/// The kit shell: topbar with crumbs, sidebar (tabs, panes, the focused
+	/// pane's foot), the panel card and pane headers.
+	#[default]
+	Classic,
+	/// The window is the terminal, tabs centred in a slim titlebar.
+	Edge,
+	/// Chrome/Zed: a tab strip whose active tab flows into the terminal,
+	/// and a status line.
+	Strip,
+	/// Arc: two-line tabs down the left edge on the glass, no topbar.
+	Rail,
+	/// Zen: the terminal fills the window; a glass pill holds the tabs and
+	/// fades while you type.
+	Float,
+	/// Tiling: every pane its own card on the glass.
+	Tiles,
+}
+
+impl Layout {
+	/// Every layout, in the order ⌃⌘L cycles them.
+	pub const ALL: [Self; 6] = [Self::Classic, Self::Edge, Self::Strip, Self::Rail, Self::Float, Self::Tiles];
+
+	/// The next layout ⌃⌘L switches to.
+	pub fn next(self) -> Self {
+		let i = Self::ALL.iter().position(|&l| l == self).unwrap_or(0);
+		Self::ALL[(i + 1) % Self::ALL.len()]
+	}
+
+	/// Label for the palette.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Classic => "Classic",
+			Self::Edge => "Edge",
+			Self::Strip => "Strip",
+			Self::Rail => "Rail",
+			Self::Float => "Float",
+			Self::Tiles => "Tiles",
+		}
+	}
+}
+
 /// Everything Tern remembers between launches.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
 	/// Color scheme.
 	pub theme:             ThemePref,
+	/// Window chrome.
+	pub layout:            Layout,
 	/// Grid font size (px, within [`FONT_RANGE`]).
 	pub font_size:         u16,
 	/// The sidebar is collapsed to the rail.
@@ -69,7 +116,12 @@ pub struct Settings {
 
 impl Default for Settings {
 	fn default() -> Self {
-		Self { theme: ThemePref::default(), font_size: DEFAULT_FONT, sidebar_collapsed: false }
+		Self {
+			theme:             ThemePref::default(),
+			layout:            Layout::default(),
+			font_size:         DEFAULT_FONT,
+			sidebar_collapsed: false,
+		}
 	}
 }
 
@@ -138,8 +190,12 @@ mod tests {
 	#[test]
 	fn round_trips_and_clamps_the_font() {
 		let dir = std::env::temp_dir().join(format!("tern-settings-{}", std::process::id()));
-		let settings =
-			Settings { theme: ThemePref::Light, font_size: 15, sidebar_collapsed: true };
+		let settings = Settings {
+			theme:             ThemePref::Light,
+			layout:            Layout::Rail,
+			font_size:         15,
+			sidebar_collapsed: true,
+		};
 		settings.save_to(&dir).expect("save");
 		assert_eq!(Settings::load_from(&dir), settings);
 		std::fs::write(dir.join(FILE), br#"{"font_size": 400}"#).expect("write");

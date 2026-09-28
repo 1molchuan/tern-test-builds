@@ -11,6 +11,7 @@
 //! - `tab new|next|prev|close|<n>`, `rename "<name>"`.
 //! - `palette ["<query>"]`, `find "<query>"`, `context pane|tab` (the pane
 //!   or tab popover menu), `sidebar`, `font <px>`.
+//! - `layout classic|edge|strip|rail|float|tiles`.
 
 use std::{
 	fmt,
@@ -28,7 +29,7 @@ use super::{Tern, find, menus, palette, stage};
 use crate::{
 	layout::{Axis, Dir},
 	session::{Alert, Session, display_path},
-	settings::{Settings, ThemePref},
+	settings::{Layout, Settings, ThemePref},
 };
 
 /// Settle time after a command (ms): animations, then the theme.
@@ -69,6 +70,8 @@ pub enum World {
 	Sidebar,
 	/// `font <px>`.
 	Font(u16),
+	/// `layout <name>`.
+	Layout(Layout),
 }
 
 /// Where `focus` moves.
@@ -172,6 +175,13 @@ impl scenario::World for World {
 			"font" => word().and_then(|w| {
 				w.parse().map(Self::Font).map_err(|_| String::from("font takes a size in px"))
 			}),
+			"layout" => word().and_then(|w| {
+				Layout::ALL
+					.into_iter()
+					.find(|l| l.label().eq_ignore_ascii_case(&w))
+					.map(Self::Layout)
+					.ok_or_else(|| String::from("layout takes classic, edge, strip, rail, float or tiles"))
+			}),
 			_ => return None,
 		};
 		Some(parsed)
@@ -225,6 +235,7 @@ impl scenario::World for World {
 			},
 			Self::Sidebar => s.toggle_sidebar(),
 			Self::Font(px) => s.set_font(*px),
+			Self::Layout(layout) => s.set_layout(*layout),
 		}
 		app.render();
 		// New shells start in the background: wait for their prompts.
@@ -236,7 +247,7 @@ impl scenario::World for World {
 /// switcher.
 fn open_menu(app: &mut Tern, pane: bool) {
 	if !pane {
-		let anchor = super::topbar::anchor(app);
+		let anchor = super::tabbar::anchor(app);
 		let r = app.ui.rect(anchor);
 		menus::tab_menu(app, r.x, r.y + r.h + 6.0);
 		return;
@@ -274,6 +285,7 @@ impl fmt::Display for World {
 			Self::Context(pane) => write!(f, "context {}", if *pane { "pane" } else { "tab" }),
 			Self::Sidebar => write!(f, "sidebar"),
 			Self::Font(px) => write!(f, "font {px}"),
+			Self::Layout(layout) => write!(f, "layout {}", layout.label().to_lowercase()),
 		}
 	}
 }
@@ -297,7 +309,8 @@ fn deadline(app: &Tern) -> bool {
 const USAGE: &str = "tern [DIR] [--dir DIR]: open a terminal in DIR (default: the current directory)\n\nworld \
                      commands: ready, run \"<command>\", split right|down, close, zoom, equalize, focus \
                      left|right|up|down|next|prev, resize left|right|up|down, tab new|next|prev|close|<n>, \
-                     rename \"<name>\", palette [\"<query>\"], find \"<query>\", context pane|tab, sidebar, font <px>";
+                     rename \"<name>\", palette [\"<query>\"], find \"<query>\", context pane|tab, sidebar, font <px>, \
+                     layout classic|edge|strip|rail|float|tiles";
 
 /// Opens Tern with one tab in `--dir DIR` or the first positional.
 ///
@@ -400,6 +413,7 @@ impl Tern {
 			"find": find::state(self).map(|(query, hits)| json!({ "query": query, "hits": hits })),
 			"menu": menus::is_open(self),
 			"sidebar_collapsed": s.settings.sidebar_collapsed,
+			"layout": s.settings.layout.label().to_lowercase(),
 			"font": s.settings.font_size,
 			"theme": format!("{:?}", self.theme).to_lowercase(),
 			"viewport": self.ui.viewport,
