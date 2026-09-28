@@ -1,0 +1,17 @@
+[package]
+name = "stencil-term"
+description = "Kraken's terminal core: a shell on a pseudoterminal, an xterm-256color screen grid with scrollback and selection, and key encoding."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+parking_lot.workspace = true
+portable-pty.workspace = true
+thiserror.workspace = true
+unicode-width.workspace = true
+vte.workspace = true
+
+[lints]
+workspace = true
