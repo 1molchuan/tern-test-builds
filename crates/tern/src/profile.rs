@@ -18,8 +18,9 @@
 //! | `quit-after-last-window-closed = false`, `confirm-close-surface = false` | closing the last tab leaves the empty state; no close confirmations |
 //! | `keybind = …` | `view::keys` |
 
-use stencil_term::{Config, Rgb, Theme};
+use stencil_term::{Config, Theme};
 use stencil_termview::Options;
+use stencil_ui::color::Rgb8;
 
 /// The shell every pane runs, and its arguments.
 pub const SHELL: (&str, &[&str]) = ("/bin/zsh", &["-l"]);
@@ -28,35 +29,48 @@ pub const SHELL: (&str, &[&str]) = ("/bin/zsh", &["-l"]);
 pub const FONT_FAMILY: &str = "\"SF Mono\", \"Berkeley Mono\", monospace";
 
 /// Grid drawing and key options.
-pub const GRID: Options =
-	Options { padding: (10.0, 10.0), line_height: 1.2, bold_is_bright: true, option_as_alt: true };
+pub const GRID: Options = Options {
+	padding:        (10.0, 10.0),
+	line_height:    1.2,
+	bold_is_bright: true,
+	option_as_alt:  true,
+};
 
 /// Scrollback kept per pane (a 500 MB budget is in bytes; this is
 /// its order of magnitude in lines of a wide window).
 pub const SCROLLBACK_LINES: usize = 200_000;
 
 /// The dark theme's background, foreground, cursor and cursor text.
-const DARK: [u32; 4] = [0x000000, 0xdddddd, 0xcccccc, 0x111111];
+const DARK: [Rgb8; 4] = [
+	Rgb8::from_u32(0x000000),
+	Rgb8::from_u32(0xdddddd),
+	Rgb8::from_u32(0xcccccc),
+	Rgb8::from_u32(0x111111),
+];
 
 /// The dark theme's ANSI colours 0–15 (the Kitty palette).
-const DARK_ANSI: [u32; 16] = [
-	0x000000, 0xcc0403, 0x19cb00, 0xcecb00, 0x0d73cc, 0xcb1ed1, 0x0dcdcd, 0xdddddd, 0x767676, 0xf2201f,
-	0x23fd00, 0xfffd00, 0x1a8fff, 0xfd28ff, 0x14ffff, 0xffffff,
+const DARK_ANSI: [Rgb8; 16] = [
+	Rgb8::from_u32(0x000000),
+	Rgb8::from_u32(0xcc0403),
+	Rgb8::from_u32(0x19cb00),
+	Rgb8::from_u32(0xcecb00),
+	Rgb8::from_u32(0x0d73cc),
+	Rgb8::from_u32(0xcb1ed1),
+	Rgb8::from_u32(0x0dcdcd),
+	Rgb8::from_u32(0xdddddd),
+	Rgb8::from_u32(0x767676),
+	Rgb8::from_u32(0xf2201f),
+	Rgb8::from_u32(0x23fd00),
+	Rgb8::from_u32(0xfffd00),
+	Rgb8::from_u32(0x1a8fff),
+	Rgb8::from_u32(0xfd28ff),
+	Rgb8::from_u32(0x14ffff),
+	Rgb8::from_u32(0xffffff),
 ];
 
 /// The light theme's background and foreground (`termview.css`'s light
 /// grid; its ANSI colours stay the stylesheet's).
-const LIGHT: [u32; 2] = [0xfbfbfa, 0x1f2126];
-
-/// `0xrrggbb` as a colour.
-const fn rgb(hex: u32) -> Rgb {
-	Rgb { r: (hex >> 16) as u8, g: (hex >> 8) as u8, b: hex as u8 }
-}
-
-/// `0xrrggbb` as CSS.
-fn css(hex: u32) -> String {
-	format!("#{hex:06x}")
-}
+const LIGHT: [Rgb8; 2] = [Rgb8::from_u32(0xfbfbfa), Rgb8::from_u32(0x1f2126)];
 
 /// The terminal colours programs see (OSC 4/10/11/12 queries, colour-scheme
 /// reports) for the dark or light theme.
@@ -64,17 +78,15 @@ pub fn theme(dark: bool) -> Theme {
 	let mut theme = Theme::default();
 	if dark {
 		let [bg, fg, cursor, cursor_text] = DARK;
-		theme.background = rgb(bg);
-		theme.foreground = rgb(fg);
-		theme.cursor = Some(rgb(cursor));
-		theme.cursor_text = Some(rgb(cursor_text));
-		for (slot, hex) in theme.palette.iter_mut().zip(DARK_ANSI) {
-			*slot = rgb(hex);
-		}
+		theme.background = bg;
+		theme.foreground = fg;
+		theme.cursor = Some(cursor);
+		theme.cursor_text = Some(cursor_text);
+		theme.palette[..DARK_ANSI.len()].copy_from_slice(&DARK_ANSI);
 	} else {
 		let [bg, fg] = LIGHT;
-		theme.background = rgb(bg);
-		theme.foreground = rgb(fg);
+		theme.background = bg;
+		theme.foreground = fg;
 	}
 	theme
 }
@@ -88,12 +100,27 @@ pub fn config(dark: bool) -> Config {
 /// theme; the light theme keeps the stylesheet's (empty values clear them).
 pub fn grid_tokens(dark: bool) -> Vec<(String, String)> {
 	let [bg, fg, cursor, cursor_text] = DARK;
-	let solid = [("--tv-bg", bg), ("--tv-fg", fg), ("--tv-cur", cursor), ("--tv-cur-ink", cursor_text)];
+	let solid =
+		[("--tv-bg", bg), ("--tv-fg", fg), ("--tv-cur", cursor), ("--tv-cur-ink", cursor_text)];
 	solid
 		.into_iter()
-		.map(|(name, hex)| (name.to_owned(), hex))
-		.chain(DARK_ANSI.into_iter().enumerate().map(|(i, hex)| (format!("--ansi{i}"), hex)))
-		.map(|(name, hex)| (name, if dark { css(hex) } else { String::new() }))
+		.map(|(name, color)| (name.to_owned(), color))
+		.chain(
+			DARK_ANSI
+				.into_iter()
+				.enumerate()
+				.map(|(i, color)| (format!("--ansi{i}"), color)),
+		)
+		.map(|(name, color)| {
+			(
+				name,
+				if dark {
+					color.to_string()
+				} else {
+					String::new()
+				},
+			)
+		})
 		.collect()
 }
 
@@ -104,12 +131,12 @@ mod tests {
 	#[test]
 	fn dark_theme_carries_the_profile_colours_to_programs() {
 		let dark = theme(true);
-		assert_eq!(dark.background, Rgb { r: 0, g: 0, b: 0 });
-		assert_eq!(dark.foreground, Rgb { r: 0xdd, g: 0xdd, b: 0xdd });
-		assert_eq!(dark.palette[12], Rgb { r: 0x1a, g: 0x8f, b: 0xff });
+		assert_eq!(dark.background, Rgb8::new(0, 0, 0));
+		assert_eq!(dark.foreground, Rgb8::new(0xdd, 0xdd, 0xdd));
+		assert_eq!(dark.palette[12], Rgb8::new(0x1a, 0x8f, 0xff));
 		// Beyond the 16 base colours the xterm cube is untouched.
 		assert_eq!(dark.palette[200], Theme::default().palette[200]);
-		assert_eq!(theme(false).background, Rgb { r: 0xfb, g: 0xfb, b: 0xfa });
+		assert_eq!(theme(false).background, Rgb8::new(0xfb, 0xfb, 0xfa));
 	}
 
 	#[test]

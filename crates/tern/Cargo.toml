@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+stencil-color.workspace = true
 stencil-icons.workspace = true
 stencil-kit.workspace = true
 stencil-platform.workspace = true

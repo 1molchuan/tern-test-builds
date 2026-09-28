@@ -17,7 +17,7 @@ pub fn options() -> WindowOptions {
 		title: String::from("Tern"),
 		size: Size { width: 1280.0, height: 800.0 },
 		min_size: Size { width: 720.0, height: 440.0 },
-		background: [0.0; 4],
+		background: stencil_color::Rgba::TRANSPARENT,
 		titlebar_height: 56.0,
 		traffic_lights_x: 18.0,
 		material: Some(Material::Hud),
