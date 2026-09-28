@@ -1,10 +1,13 @@
 //! Tern's views on the Stencil design system.
 //!
-//! One document ([`Tern`]) in the kit's inverted-L shell: the topbar
-//! ([`topbar`]: tab switcher, the focused pane's directory as crumbs, split
-//! and zoom tools, ⌘K) and sidebar ([`sidebar`]: tabs, the active tab's
-//! panes, the focused pane's card; the icon rail when collapsed) sit on the
-//! page, the panel holds the active tab's panes ([`stage`]: one
+//! One document ([`Tern`]) whose chrome follows the layout setting
+//! ([`Layout`](crate::settings::Layout), `html.lay-*`). The classic layout
+//! is the kit's inverted-L shell: the topbar ([`topbar`]: tab switcher, the
+//! focused pane's directory as crumbs, split and zoom tools, ⌘K) and
+//! sidebar ([`sidebar`]: tabs, the active tab's panes, the focused pane's
+//! foot; the icon rail when collapsed) on the page. The others (edge,
+//! strip, rail, float, tiles) hide both for the tab bar and status line
+//! ([`tabbar`]). The panel holds the active tab's panes ([`stage`]: one
 //! `stencil_termview::Grid` per pane, dividers, exit and error cards, the
 //! empty state). Overlays: the ⌘K palette ([`palette`]), the find bar
 //! ([`find`]), the rename field and context menus ([`menus`]).
@@ -21,6 +24,7 @@ pub mod palette;
 pub mod shell;
 pub mod sidebar;
 pub mod stage;
+pub mod tabbar;
 pub mod topbar;
 pub mod window;
 pub mod world;
@@ -29,7 +33,10 @@ use stencil_kit::Theme;
 use stencil_termview::{GridMut, TermHost};
 use stencil_ui::{HasUi, NodeId, Ui};
 
-use crate::{session::Session, settings::ThemePref};
+use crate::{
+	session::Session,
+	settings::{Layout, ThemePref},
+};
 
 /// The app's stylesheets in cascade order, loaded after every kit rule.
 const SHEETS: &[(&str, &str)] = &[
@@ -37,6 +44,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("shell.css", include_str!("../../styles/shell.css")),
 	("stage.css", include_str!("../../styles/stage.css")),
 	("overlays.css", include_str!("../../styles/overlays.css")),
+	("layouts.css", include_str!("../../styles/layouts.css")),
 ];
 
 /// Cascade order base for [`SHEETS`]: after every kit rule; each sheet gets
@@ -72,6 +80,10 @@ pub struct Tern {
 	pub topbar:  topbar::Topbar,
 	/// Sidebar refs.
 	pub sidebar: sidebar::Sidebar,
+	/// Tab bar and status line refs.
+	pub tabbar:  tabbar::Tabbar,
+	/// The layout the window's traffic lights were last placed for.
+	pub lights:  Option<Layout>,
 	/// The panes.
 	pub stage:   stage::Stage,
 	/// The ⌘K palette.
@@ -108,6 +120,8 @@ impl Tern {
 			regions: Regions::default(),
 			topbar: topbar::Topbar::default(),
 			sidebar: sidebar::Sidebar::default(),
+			tabbar: tabbar::Tabbar::default(),
+			lights: None,
 			stage: stage::Stage::default(),
 			palette: palette::Palette::default(),
 			find: find::Find::default(),
@@ -129,6 +143,7 @@ impl Tern {
 		shell::sync(self);
 		topbar::sync(self);
 		sidebar::sync(self);
+		tabbar::sync(self);
 		stage::sync(self);
 		find::sync(self);
 		palette::sync(self);
@@ -195,6 +210,10 @@ impl TermHost for Tern {
 
 	fn grid_keeps(&self, key: &stencil_ui::Key, mods: stencil_ui::Modifiers) -> bool {
 		keys::kept(self, key, mods)
+	}
+
+	fn grid_typed(&mut self, _id: u64) {
+		tabbar::typed(self);
 	}
 
 	/// Through the window's system integration (a failure becomes a toast).

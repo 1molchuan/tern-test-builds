@@ -1,0 +1,9 @@
+# The float layout: a glass pill of tabs over a full-window terminal; the unfocused pane wears a corner tag.
+layout float
+ready
+run "ls -G"
+tab new
+run "git log --oneline -6 --color=always"
+split right
+run "git status -sb"
+shot layout-float

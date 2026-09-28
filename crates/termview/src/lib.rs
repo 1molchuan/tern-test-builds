@@ -90,6 +90,11 @@ pub trait TermHost: HasUi + Sized + 'static {
 		false
 	}
 
+	/// The user typed into grid `id` (a key or text went to its program):
+	/// hosts hide chrome that would distract while typing (Tern's floating
+	/// tab pill).
+	fn grid_typed(&mut self, _id: u64) {}
+
 	/// ⌘-click (⌃-click off macOS) on a URL: opens it in the default app.
 	/// Hosts route it to the platform (e.g. `stencil_window::System::open_url`).
 	fn open_url(&mut self, url: &str);
@@ -544,7 +549,9 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	}
 	let composing = ui.node(grid.input).input.preedit.is_some();
-	match press_with(&key, ev.mods, composing, grid.options.option_as_alt) {
+	let press = press_with(&key, ev.mods, composing, grid.options.option_as_alt);
+	let typed = !matches!(press, Press::Copy);
+	match press {
 		Press::App => return,
 		Press::Text => {
 			ev.stop();
@@ -585,6 +592,9 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		grid.draw(ui, term);
 	}
 	grid.blink(ui, false);
+	if typed {
+		app.grid_typed(id);
+	}
 }
 
 /// The input's `input`: writes what the text input committed (one
@@ -609,6 +619,7 @@ fn input<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 		grid.draw(ui, term);
 	}
 	grid.blink(ui, false);
+	app.grid_typed(id);
 }
 
 /// The terminal button for a pointer button.

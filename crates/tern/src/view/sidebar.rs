@@ -1,33 +1,22 @@
 //! The sidebar: tabs, the active tab's panes and the focused pane's card;
 //! collapsed, the icon rail.
 //!
-//! Tab rows show the tab's title, a split icon when it holds several panes,
-//! and on the right an unseen alert (bell in pen orange, a finished command
-//! in green or red), a live dot while a command runs, else the tab's ⌘
-//! number. Pane rows focus their pane. Rows rebuild only when what they show
-//! changes.
+//! Tab rows ([`tab_rows`]) show the tab's title, a split icon when it
+//! holds several panes, and on the right an unseen alert (bell in pen
+//! orange, a finished command in green or red), a live dot while a command
+//! runs, else the tab's shortcut. Pane rows focus their pane. Rows rebuild
+//! only when what they show changes.
 
 use stencil_icons::Icon;
 use stencil_kit::{DotState, NavGroup, NavGroupHandle, NavRow, StatusDot};
-use stencil_ui::{Component, Event, NodeId, PointerButton, ui};
+use stencil_ui::{Component, Event, NodeId, ui};
 
-use super::{Tern, commands::Command, menus};
+use super::{
+	Tern,
+	commands::Command,
+	tabbar::{TabRow, hint, meta, tab_press, tab_rows},
+};
 use crate::session::{Alert, Pane, duration};
-
-/// One tab row.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct TabRow {
-	/// Title.
-	title: String,
-	/// Pane count.
-	panes: usize,
-	/// Active.
-	on:    bool,
-	/// A command runs in one of its panes.
-	busy:  bool,
-	/// An unseen alert.
-	alert: Option<Alert>,
-}
 
 /// One pane row (the active tab's panes).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,18 +125,7 @@ pub fn mount(app: &mut Tern) {
 /// What the sidebar shows for the session.
 fn shown(app: &Tern) -> Shown {
 	let s = &app.session;
-	let tabs = s
-		.tabs
-		.iter()
-		.enumerate()
-		.map(|(i, t)| TabRow {
-			title: s.tab_title(t),
-			panes: t.root.leaves().len(),
-			on:    i == s.active,
-			busy:  s.tab_busy(t),
-			alert: s.tab_alert(t),
-		})
-		.collect();
+	let tabs = tab_rows(s);
 	let focus = s.focus_id();
 	let panes = s
 		.tab()
@@ -204,29 +182,6 @@ pub fn sync(app: &mut Tern) {
 	app.sidebar.shown = Some(next);
 }
 
-/// The trailing meta of a row: alert, live dot or `hint`.
-fn meta(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, alert: Option<Alert>, busy: bool, hint: &str) {
-	ui.clear_children(host);
-	match alert {
-		Some(Alert::Bell) => {
-			ui!(ui, host => <span class="tn-alert bell" title="Rang the bell"/>);
-		},
-		Some(Alert::Done(0)) => {
-			ui!(ui, host => <span class="tn-alert done" title="Command finished"/>);
-		},
-		Some(Alert::Done(status)) => {
-			let title = format!("Command failed with {status}");
-			ui!(ui, host => <span class="tn-alert failed" title={title}/>);
-		},
-		None if busy => {
-			StatusDot::new(DotState::Live).title("Running").mount(ui, host);
-		},
-		None => {
-			ui.append_text(host, hint);
-		},
-	}
-}
-
 /// Rebuilds the tab rows and the rail's tab buttons (`before`: rows shown
 /// until now, for the arrival animation).
 fn sync_tabs(app: &mut Tern, rows: &[TabRow], before: usize) {
@@ -240,17 +195,13 @@ fn sync_tabs(app: &mut Tern, rows: &[TabRow], before: usize) {
 	ui.clear_children(rail);
 	for (i, row) in rows.iter().enumerate() {
 		let icon = if row.panes > 1 { Icon::Split } else { Icon::Terminal };
-		let hint = match i {
-			0..9 => format!("⌃⇧{}", i + 1),
-			9 => String::from("⌃⇧0"),
-			_ => String::new(),
-		};
+		let keys = hint(i);
 		let handle = NavRow::<Tern>::default()
 			.icon(icon)
 			.label(&row.title)
 			.mount(ui, group.items);
 		handle.set_on(ui, row.on);
-		meta(ui, handle.meta, row.alert, row.busy, &hint);
+		meta(ui, handle.meta, row.alert, row.busy, &keys);
 		if before > 0 && i >= before {
 			handle.arrive(ui);
 		}
@@ -259,7 +210,7 @@ fn sync_tabs(app: &mut Tern, rows: &[TabRow], before: usize) {
 			tab_press(app, i, ev);
 		});
 		let btn = ui!(ui, rail =>
-			<button class="icon-btn" class:on={row.on} aria-label={row.title.clone()} title={format!("{}  {hint}", row.title)}
+			<button class="icon-btn" class:on={row.on} aria-label={row.title.clone()} title={format!("{}  {keys}", row.title)}
 				on:click={move |app: &mut Tern, _| { app.session.select_tab(i); app.render(); }}>{icon}</button>
 		)
 		.root;
@@ -269,16 +220,6 @@ fn sync_tabs(app: &mut Tern, rows: &[TabRow], before: usize) {
 		if row.alert.is_some() {
 			ui!(ui, btn => <span class="dot"/>);
 		}
-	}
-}
-
-/// A press on tab row `index`: activates it; the secondary button opens
-/// its menu.
-fn tab_press(app: &mut Tern, index: usize, ev: &Event) {
-	app.session.select_tab(index);
-	app.render();
-	if ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl) {
-		menus::tab_menu(app, ev.x, ev.y);
 	}
 }
 
