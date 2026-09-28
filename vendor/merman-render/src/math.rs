@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
@@ -563,11 +563,9 @@ impl NodeKatexMathRenderer {
         self
     }
 
-    fn script_path() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("assets")
-            .join("katex_flowchart_probe.cjs")
-    }
+    // stencil patch: embedded rather than read from `CARGO_MANIFEST_DIR`, so the rlib holds no
+    // checkout path and stays cacheable across checkouts.
+    const PROBE_SCRIPT: &'static str = include_str!("../assets/katex_flowchart_probe.cjs");
 
     fn normalized_text(text: &str) -> String {
         text.replace("\\\\", "\\")
@@ -624,7 +622,10 @@ impl NodeKatexMathRenderer {
         }
 
         let mut child = Command::new(&self.node_command)
-            .arg(Self::script_path())
+            .arg("-e")
+            .arg(Self::PROBE_SCRIPT)
+            // `node -e` starts user args at `argv[1]`; the probe reads its mode from `argv[2]`.
+            .arg("katex_flowchart_probe.cjs")
             .arg(mode)
             .current_dir(&self.node_cwd)
             .stdin(Stdio::piped())
@@ -840,6 +841,7 @@ impl MathRenderer for NodeKatexMathRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn delimited_math_detection_requires_a_complete_pair_on_one_label_line() {
