@@ -4,8 +4,9 @@
 use std::path::PathBuf;
 
 use glam::{Mat4, Vec3, Vec4};
+use stencil_color::{Rgb8, Rgba};
 use stencil_gfx::{
-	Color, Dash, Filter, GlyphImage, GlyphKey, GlyphSource, Gpu, ImageData, ImageFormat, Layer,
+	Dash, Filter, GlyphImage, GlyphKey, GlyphSource, Gpu, ImageData, ImageFormat, Layer,
 	LinearGradient, Mask, Paint, RadialGradient, Radii, Rect, Renderer, Scene, Shadow, Stop, Tile,
 };
 
@@ -18,11 +19,11 @@ impl GlyphSource for NoGlyphs {
 	}
 }
 
-fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
-	Color::rgba8(r, g, b, a)
+fn rgba(r: u8, g: u8, b: u8, a: f32) -> Rgba {
+	Rgba::from(Rgb8::new(r, g, b)).with_alpha(a)
 }
 
-const fn stop(offset: f32, color: Color) -> Stop {
+const fn stop(offset: f32, color: Rgba) -> Stop {
 	Stop { offset, color }
 }
 
@@ -30,7 +31,7 @@ const fn linear(start: [f32; 2], end: [f32; 2], stops: Vec<Stop>) -> Paint {
 	Paint::Linear(LinearGradient { start, end, stops, repeating: false, tile: None })
 }
 
-const fn shadow(x: f32, y: f32, blur: f32, spread: f32, color: Color, inset: bool) -> Shadow {
+const fn shadow(x: f32, y: f32, blur: f32, spread: f32, color: Rgba, inset: bool) -> Shadow {
 	Shadow { offset: [x, y], blur, spread, color, inset }
 }
 
@@ -41,10 +42,10 @@ fn card(scene: &mut Scene, rect: Rect) {
 	scene.shadow(rect, radii, &shadow(0.0, 40.0, 70.0, -40.0, rgba(30, 42, 90, 0.25), false));
 	scene.shadow(rect, radii, &shadow(0.0, 14.0, 34.0, -16.0, rgba(30, 42, 90, 0.32), false));
 	scene.shadow(rect, radii, &shadow(0.0, 0.0, 0.0, 1.0, rgba(24, 26, 44, 0.09), false));
-	scene.fill(rect, radii, &Paint::Solid(Color::WHITE));
-	scene.shadow(rect, radii, &shadow(0.0, 1.0, 0.0, 0.0, Color::WHITE, true));
+	scene.fill(rect, radii, &Paint::Solid(Rgba::WHITE));
+	scene.shadow(rect, radii, &shadow(0.0, 1.0, 0.0, 0.0, Rgba::WHITE, true));
 	// Title and body bars stand in for text.
-	let bar = |scene: &mut Scene, x: f32, y: f32, w: f32, c: Color| {
+	let bar = |scene: &mut Scene, x: f32, y: f32, w: f32, c: Rgba| {
 		scene.fill(Rect::new(rect.x + x, rect.y + y, w, 8.0), Radii::all(4.0), &Paint::Solid(c));
 	};
 	bar(scene, 16.0, 18.0, 110.0, rgba(24, 26, 44, 0.8));
@@ -53,7 +54,7 @@ fn card(scene: &mut Scene, rect: Rect) {
 	}
 }
 
-fn blob(scene: &mut Scene, cx: f32, cy: f32, r: f32, c: Color) {
+fn blob(scene: &mut Scene, cx: f32, cy: f32, r: f32, c: Rgba) {
 	scene.fill(Rect::new(cx - r, cy - r, 2.0 * r, 2.0 * r), Radii::all(r), &Paint::Solid(c));
 }
 
@@ -89,7 +90,7 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 		&Paint::Radial(RadialGradient {
 			center: [600.0, 0.0],
 			radius: [1000.0, 800.0],
-			stops:  vec![stop(0.0, Color::hex(0xf3f5fc)), stop(1.0, Color::hex(0xe4e8f4))],
+			stops:  vec![stop(0.0, Rgba::from_u32(0xf3f5fc)), stop(1.0, Rgba::from_u32(0xe4e8f4))],
 			tile:   None,
 		}),
 	);
@@ -103,7 +104,7 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 			stops:  vec![
 				stop(0.0, rgba(24, 26, 44, 0.16)),
 				stop(1.0 / far, rgba(24, 26, 44, 0.16)),
-				stop(1.4 / far, Color::TRANSPARENT),
+				stop(1.4 / far, Rgba::TRANSPARENT),
 			],
 			tile:   Some(Tile { origin: [0.0, 0.0], size: [16.0, 16.0] }),
 		}),
@@ -119,12 +120,12 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 		Radii::all(12.0),
 		1.5,
 		&linear([0.0, 0.0], [200.0, 168.0], vec![
-			stop(0.0, Color::hex(0x44cfff)),
-			stop(1.0, Color::hex(0x3b6cff)),
+			stop(0.0, Rgba::from_u32(0x44cfff)),
+			stop(1.0, Rgba::from_u32(0x3b6cff)),
 		]),
 	);
 	scene.border(Rect::new(470.0, 76.0, 9.0, 9.0), Radii::all(4.5), [2.0; 4], [
-		Color::hex(0x3b6cff),
+		Rgba::from_u32(0x3b6cff),
 		rgba(24, 26, 44, 0.12),
 		rgba(24, 26, 44, 0.12),
 		rgba(24, 26, 44, 0.12),
@@ -134,8 +135,8 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 		Rect::new(316.0, 180.0, 32.0, 32.0),
 		icon,
 		&linear([0.0, 0.0], [32.0, 32.0], vec![
-			stop(0.0, Color::hex(0x44cfff)),
-			stop(1.0, Color::hex(0x3b6cff)),
+			stop(0.0, Rgba::from_u32(0x44cfff)),
+			stop(1.0, Rgba::from_u32(0x3b6cff)),
 		]),
 	);
 
@@ -148,16 +149,16 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 		stops: vec![(0.6, 1.0), (1.0, 0.0)],
 	});
 	scene.push_layer(blurred);
-	blob(scene, 620.0, 120.0, 40.0, Color::hex(0xff7a59));
-	blob(scene, 690.0, 150.0, 46.0, Color::hex(0x3b6cff));
-	blob(scene, 750.0, 110.0, 32.0, Color::hex(0x22c55e));
+	blob(scene, 620.0, 120.0, 40.0, Rgba::from_u32(0xff7a59));
+	blob(scene, 690.0, 150.0, 46.0, Rgba::from_u32(0x3b6cff));
+	blob(scene, 750.0, 110.0, 32.0, Rgba::from_u32(0x22c55e));
 	scene.pop_layer();
 
 	// Colorful content under a frosted glass sheet.
-	blob(scene, 900.0, 140.0, 70.0, Color::hex(0xff5f8a));
-	blob(scene, 1010.0, 110.0, 60.0, Color::hex(0x44cfff));
-	blob(scene, 980.0, 220.0, 64.0, Color::hex(0xffc53d));
-	blob(scene, 1100.0, 200.0, 50.0, Color::hex(0x7c5cff));
+	blob(scene, 900.0, 140.0, 70.0, Rgba::from_u32(0xff5f8a));
+	blob(scene, 1010.0, 110.0, 60.0, Rgba::from_u32(0x44cfff));
+	blob(scene, 980.0, 220.0, 64.0, Rgba::from_u32(0xffc53d));
+	blob(scene, 1100.0, 200.0, 50.0, Rgba::from_u32(0x7c5cff));
 	let glass_rect = Rect::new(870.0, 90.0, 260.0, 170.0);
 	let glass_radii = Radii::all(16.0);
 	scene.shadow(
@@ -196,8 +197,8 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 		&pts,
 		3.0,
 		&linear([60.0, 0.0], [580.0, 0.0], vec![
-			stop(0.0, Color::hex(0x44cfff)),
-			stop(1.0, Color::hex(0xff5f8a)),
+			stop(0.0, Rgba::from_u32(0x44cfff)),
+			stop(1.0, Rgba::from_u32(0xff5f8a)),
 		]),
 		Some(Dash { pattern: vec![10.0, 7.0], offset: 0.0 }),
 		true,
@@ -229,8 +230,8 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 			stops:     vec![
 				stop(0.0, rgba(59, 108, 255, 0.18)),
 				stop(0.5, rgba(59, 108, 255, 0.18)),
-				stop(0.5, Color::TRANSPARENT),
-				stop(1.0, Color::TRANSPARENT),
+				stop(0.5, Rgba::TRANSPARENT),
+				stop(1.0, Rgba::TRANSPARENT),
 			],
 			repeating: true,
 			tile:      None,
@@ -244,7 +245,7 @@ fn main() {
 	let icon = renderer.upload_image(&gpu, &disc_mask(64));
 	let mut scene = Scene::new();
 	build(&mut scene, icon);
-	let image = renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 2400, 1600, 2.0, Color::WHITE);
+	let image = renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 2400, 1600, 2.0, Rgba::WHITE);
 	let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gfx-specimen.png");
 	if let Some(dir) = path.parent() {
 		std::fs::create_dir_all(dir).expect("target dir");

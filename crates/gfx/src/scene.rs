@@ -3,54 +3,7 @@
 
 use std::ops::Range;
 
-/// Straight-alpha sRGB color with components in `0..=1`.
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
-pub struct Color {
-	/// Red, sRGB-encoded.
-	pub r: f32,
-	/// Green, sRGB-encoded.
-	pub g: f32,
-	/// Blue, sRGB-encoded.
-	pub b: f32,
-	/// Alpha (straight, not premultiplied).
-	pub a: f32,
-}
-
-impl Color {
-	/// Opaque black.
-	pub const BLACK: Self = Self { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
-	/// Fully transparent black.
-	pub const TRANSPARENT: Self = Self { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
-	/// Opaque white.
-	pub const WHITE: Self = Self { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
-
-	/// Color from straight components in `0..=1`.
-	pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
-		Self { r, g, b, a }
-	}
-
-	/// Color from 8-bit sRGB channels and a `0..=1` alpha, like CSS `rgba()`.
-	pub fn rgba8(r: u8, g: u8, b: u8, a: f32) -> Self {
-		Self { r: f32::from(r) / 255.0, g: f32::from(g) / 255.0, b: f32::from(b) / 255.0, a }
-	}
-
-	/// Opaque color from a `0xRRGGBB` literal, like CSS `#rrggbb`.
-	pub fn hex(rgb: u32) -> Self {
-		Self::rgba8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 1.0)
-	}
-
-	/// The same color with its alpha multiplied by `k`.
-	pub fn with_alpha(self, k: f32) -> Self {
-		Self { a: self.a * k, ..self }
-	}
-
-	/// Premultiplied components `[r*a, g*a, b*a, a]`, the renderer's working
-	/// form.
-	pub fn premul(self) -> [f32; 4] {
-		let a = self.a.clamp(0.0, 1.0);
-		[self.r.clamp(0.0, 1.0) * a, self.g.clamp(0.0, 1.0) * a, self.b.clamp(0.0, 1.0) * a, a]
-	}
-}
+use stencil_color::Rgba;
 
 /// Axis-aligned rectangle in logical px.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -204,7 +157,7 @@ pub struct Stop {
 	/// Position along the gradient, usually `0..=1`.
 	pub offset: f32,
 	/// Stop color (straight alpha; interpolation happens premultiplied).
-	pub color:  Color,
+	pub color:  Rgba,
 }
 
 /// Background tiling for a gradient paint (`background-size` /
@@ -253,15 +206,15 @@ pub struct RadialGradient {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Paint {
 	/// One color.
-	Solid(Color),
+	Solid(Rgba),
 	/// Linear gradient.
 	Linear(LinearGradient),
 	/// Radial gradient.
 	Radial(RadialGradient),
 }
 
-impl From<Color> for Paint {
-	fn from(c: Color) -> Self {
+impl From<Rgba> for Paint {
+	fn from(c: Rgba) -> Self {
 		Self::Solid(c)
 	}
 }
@@ -276,7 +229,7 @@ pub struct Shadow {
 	/// Spread distance (negative shrinks the shadow shape).
 	pub spread: f32,
 	/// Shadow color.
-	pub color:  Color,
+	pub color:  Rgba,
 	/// Inset shadow (drawn inside the box) instead of an outer drop.
 	pub inset:  bool,
 }
@@ -360,7 +313,7 @@ pub enum Filter {
 		/// Gaussian sigma in logical px.
 		sigma:  f32,
 		/// Shadow color.
-		color:  Color,
+		color:  Rgba,
 	},
 	/// Three `feDisplacementMap`s (one scale per R, G, B output channel) using
 	/// the map's R/G as x/y offsets, combined with screen blend.
@@ -480,7 +433,7 @@ pub enum Cmd {
 		rect:   Rect,
 		radii:  Radii,
 		widths: [f32; 4],
-		colors: [Color; 4],
+		colors: [Rgba; 4],
 	},
 	Ring {
 		rect:  Rect,
@@ -590,7 +543,7 @@ impl Scene {
 
 	/// CSS border: per-side widths `[t, r, b, l]` and colors, corners split
 	/// along the diagonal.
-	pub fn border(&mut self, rect: Rect, radii: Radii, widths: [f32; 4], colors: [Color; 4]) {
+	pub fn border(&mut self, rect: Rect, radii: Radii, widths: [f32; 4], colors: [Rgba; 4]) {
 		self.cmds.push(Cmd::Border { rect, radii, widths, colors });
 	}
 

@@ -4,13 +4,16 @@
 use std::{borrow::Cow, ops::Range};
 
 use rustc_hash::FxHashMap;
+use stencil_color::Rgba;
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_color::{PremulRgba8, Rgba8};
 
 use crate::{
 	Error, Gpu, Surface,
 	atlas::{Atlas, AtlasGeometry},
 	gpu_types::{Comp, FParams, Globals, Prim, fmode},
 	image::{ImageData, ImageFormat},
-	scene::{BlendMode, Color, GlyphSource, ImageId, Scene},
+	scene::{BlendMode, GlyphSource, ImageId, Scene},
 };
 
 /// Every internal render target uses this format (surfaces get a final blit).
@@ -786,7 +789,7 @@ impl Renderer {
 		device: &wgpu::Device,
 		[w, h]: [u32; 2],
 		scale: f32,
-		clear: Color,
+		clear: Rgba,
 	) {
 		let key = [w, h, scale.to_bits(), crate::damage::hash_of(&clear) as u32];
 		match &mut self.frame_target {
@@ -840,7 +843,7 @@ impl Renderer {
 		scene: &Scene,
 		glyphs: &mut dyn GlyphSource,
 		scale: f32,
-		clear: Color,
+		clear: Rgba,
 	) -> Result<(), Error> {
 		let start = web_time::Instant::now();
 		let Some(frame) = surface.acquire(gpu)? else {
@@ -872,7 +875,7 @@ impl Renderer {
 		width_px: u32,
 		height_px: u32,
 		scale: f32,
-		clear: Color,
+		clear: Rgba,
 	) {
 		let (w, h) = (width_px.clamp(1, self.max_dim), height_px.clamp(1, self.max_dim));
 		let format = wgpu::TextureFormat::Bgra8Unorm;
@@ -921,7 +924,7 @@ impl Renderer {
 		scene: &Scene,
 		glyphs: &mut dyn GlyphSource,
 		scale: f32,
-		clear: Color,
+		clear: Rgba,
 	) {
 		let ms = ms_since;
 		self.timings.created = 0;
@@ -988,7 +991,7 @@ impl Renderer {
 		width_px: u32,
 		height_px: u32,
 		scale: f32,
-		clear: Color,
+		clear: Rgba,
 	) -> crate::Image {
 		let w = width_px.clamp(1, self.max_dim);
 		let h = height_px.clamp(1, self.max_dim);
@@ -1036,30 +1039,16 @@ impl Renderer {
 			let _ = tx.send(r.is_ok());
 		});
 		let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-		let mut out = crate::Image { width: w, height: h, rgba: vec![0; (w * h * 4) as usize] };
+		let mut out =
+			crate::Image { width: w, height: h, pixels: vec![Rgba8::TRANSPARENT; (w * h) as usize] };
 		if rx.recv().unwrap_or(false)
 			&& let Ok(mapped) = slice.get_mapped_range()
 		{
-			for y in 0..h as usize {
-				let src = &mapped[y * row as usize..y * row as usize + w as usize * 4];
-				let dst = &mut out.rgba[y * w as usize * 4..(y + 1) * w as usize * 4];
-				for (d, s) in dst
-					.as_chunks_mut::<4>()
-					.0
-					.iter_mut()
-					.zip(src.as_chunks::<4>().0)
-				{
-					let a = s[3];
-					*d = match a {
-						0 => [0; 4],
-						255 => *s,
-						_ => {
-							let un = |c: u8| {
-								((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8
-							};
-							[un(s[0]), un(s[1]), un(s[2]), a]
-						},
-					};
+			let (w, row) = (w as usize, row as usize);
+			for (dst, src) in out.pixels.chunks_exact_mut(w).zip(mapped.chunks(row)) {
+				let src = bytemuck::cast_slice::<u8, PremulRgba8>(&src[..w * 4]);
+				for (d, s) in dst.iter_mut().zip(src) {
+					*d = s.unpremultiply();
 				}
 			}
 			drop(mapped);

@@ -9,8 +9,9 @@ authors.workspace = true
 [dependencies]
 bytemuck.workspace = true
 glam.workspace = true
-png.workspace = true
 rustc-hash.workspace = true
+stencil-color.workspace = true
+stencil-image.workspace = true
 thiserror.workspace = true
 web-time.workspace = true
 wgpu.workspace = true

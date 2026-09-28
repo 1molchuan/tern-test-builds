@@ -7,9 +7,10 @@ use std::hash::Hasher;
 
 use glam::Mat4;
 use rustc_hash::FxHasher;
+use stencil_color::Rgba;
 
 use crate::scene::{
-	BlendMode, Cmd, Color, Dash, Filter, Layer, Mask, Paint, Radii, Rect, Scene, Shadow, Stop, Tile,
+	BlendMode, Cmd, Dash, Filter, Layer, Mask, Paint, Radii, Rect, Scene, Shadow, Stop, Tile,
 };
 
 /// Edge of a damage tile, device px.
@@ -97,9 +98,9 @@ impl Feed for Radii {
 	}
 }
 
-impl Feed for Color {
+impl Feed for Rgba {
 	fn feed(&self, h: &mut FxHasher) {
-		[self.r, self.g, self.b, self.a].feed(h);
+		self.0.feed(h);
 	}
 }
 
@@ -545,7 +546,7 @@ mod tests {
 			let mut l = Layer::new(Rect::new(0.0, 0.0, 10.0, 10.0));
 			l.opacity = opacity;
 			s.push_layer(l);
-			s.fill(Rect::new(x, 0.0, 5.0, 5.0), Radii::ZERO, &Paint::Solid(Color::BLACK));
+			s.fill(Rect::new(x, 0.0, 5.0, 5.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
 			s.pop_layer();
 			let mut h = SceneHashes::default();
 			h.compute(&s);

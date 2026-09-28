@@ -10,6 +10,7 @@
 use std::{hash::Hasher, ops::Range};
 
 use glam::{Mat2, Mat3, Mat4, Vec2, Vec3, Vec4};
+use stencil_color::{PremulRgba, Rgba};
 
 use crate::{
 	Gpu,
@@ -20,8 +21,8 @@ use crate::{
 		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, Renderer, SLOT, Slot, Tex,
 	},
 	scene::{
-		BlendMode, Cmd, Color, Dash, Filter, GlyphSource, Layer, Mask, Paint, Radii, Rect, Scene,
-		Shadow, Stop, Tile,
+		BlendMode, Cmd, Dash, Filter, GlyphSource, Layer, Mask, Paint, Radii, Rect, Scene, Shadow,
+		Stop, Tile,
 	},
 };
 
@@ -589,7 +590,7 @@ impl Renderer {
 		w: u32,
 		h: u32,
 		scale: f32,
-		clear: Color,
+		clear: Rgba,
 	) -> Tex {
 		self.frame += 1;
 		self.timings.backdrops = 0;
@@ -605,10 +606,10 @@ impl Renderer {
 			1.0
 		};
 		let root = Tex::Frame;
-		let c = clear.premul().map(f64::from);
+		let c = clear.clamp().premultiply().0.map(f64::from);
 		self.ensure_frame(&gpu.device, [w, h], scale, clear);
 		let mut fill = FParams::new(fmode::FILL);
-		fill.v[0] = clear.premul();
+		fill.v[0] = clear.clamp().premultiply().0;
 		self.clear_params = self.push_fparams(fill);
 		let mut surf = self.new_surf(root, [0.0, 0.0], [w, h], scale, c, 0);
 		self.mark_backdrop_below(scene);
@@ -923,9 +924,9 @@ impl Renderer {
 
 	/// Data index and solid color for a paint; gradient geometry is offset by
 	/// `origin` (the primitive's rect origin) unless tiled.
-	fn push_paint(&mut self, paint: &Paint, origin: [f32; 2]) -> (u32, [f32; 4]) {
+	fn push_paint(&mut self, paint: &Paint, origin: [f32; 2]) -> (u32, PremulRgba) {
 		match paint {
-			Paint::Solid(c) => (NONE, c.premul()),
+			Paint::Solid(c) => (NONE, c.clamp().premultiply()),
 			Paint::Linear(g) => {
 				let o = if g.tile.is_some() { [0.0; 2] } else { origin };
 				let geo = [g.start[0] + o[0], g.start[1] + o[1], g.end[0] + o[0], g.end[1] + o[1]];
@@ -947,14 +948,14 @@ impl Renderer {
 		repeating: bool,
 		tile: Option<Tile>,
 		origin: [f32; 2],
-	) -> (u32, [f32; 4]) {
+	) -> (u32, PremulRgba) {
 		match stops {
-			[] => return (NONE, [0.0; 4]),
-			[only] => return (NONE, only.color.premul()),
+			[] => return (NONE, PremulRgba::default()),
+			[only] => return (NONE, only.color.clamp().premultiply()),
 			_ => {},
 		}
-		if stops.iter().all(|s| s.color.a <= 0.0) {
-			return (NONE, [0.0; 4]);
+		if stops.iter().all(|s| s.color.a() <= 0.0) {
+			return (NONE, PremulRgba::default());
 		}
 		let base = self.data.len() as u32;
 		let tile_row = tile.map_or([0.0; 4], |t| {
@@ -979,9 +980,9 @@ impl Renderer {
 			};
 			prev = o;
 			self.data.push([o, 0.0, 0.0, 0.0]);
-			self.data.push(s.color.premul());
+			self.data.push(s.color.clamp().premultiply().0);
 		}
-		(base, [0.0; 4])
+		(base, PremulRgba::default())
 	}
 
 	/// Fill (`widths` zero) or uniform ring.
@@ -999,7 +1000,7 @@ impl Renderer {
 			return;
 		}
 		let (paint_idx, color) = self.push_paint(paint, [rect.x, rect.y]);
-		if paint_idx == NONE && color[3] <= 0.0 {
+		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
 		let (r0, r1) = radii4(&radii.clamped(&rect));
@@ -1021,14 +1022,14 @@ impl Renderer {
 		rect: Rect,
 		radii: Radii,
 		widths: [f32; 4],
-		colors: [Color; 4],
+		colors: [Rgba; 4],
 	) {
 		let widths = widths.map(|w| if w.is_finite() { w.max(0.0) } else { 0.0 });
 		let quad = rect.outset(1.0 / scale);
 		if rect.is_empty() || widths.iter().all(|w| *w <= 0.0) || !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let extra = self.push_data(&colors.map(Color::premul));
+		let extra = self.push_data(&colors.map(|c| c.clamp().premultiply().0));
 		let (r0, r1) = radii4(&radii.clamped(&rect));
 		let mut p = prim(kind::RRECT);
 		p.quad = r4(&quad);
@@ -1036,13 +1037,13 @@ impl Renderer {
 		p.r0 = r0;
 		p.r1 = r1;
 		p.p0 = widths;
-		p.color = colors[0].premul();
+		p.color = colors[0].clamp().premultiply();
 		p.extra = extra;
 		self.push_prim(surf, p, Tex::Dummy);
 	}
 
 	fn shadow(&mut self, scale: f32, surf: &mut Surf, rect: Rect, radii: Radii, s: &Shadow) {
-		if rect.is_empty() || s.color.a <= 0.0 {
+		if rect.is_empty() || s.color.a() <= 0.0 {
 			return;
 		}
 		let sigma = s.blur.max(0.0) * 0.5;
@@ -1071,7 +1072,7 @@ impl Renderer {
 		p.r1 = s1;
 		p.p0 = [sigma, flag(s.inset), 0.0, 0.0];
 		p.p1 = r4(&rect);
-		p.color = s.color.premul();
+		p.color = s.color.clamp().premultiply();
 		p.extra = extra;
 		self.push_prim(surf, p, Tex::Dummy);
 	}
@@ -1085,7 +1086,7 @@ impl Renderer {
 	) {
 		let scale = surf.scale;
 		let (paint_idx, color) = self.push_paint(paint, [0.0, 0.0]);
-		if paint_idx == NONE && color[3] <= 0.0 {
+		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
 		let vis = surf.visible();
@@ -1156,7 +1157,7 @@ impl Renderer {
 			return;
 		}
 		let (paint_idx, color) = self.push_paint(paint, [rect.x, rect.y]);
-		if paint_idx == NONE && color[3] <= 0.0 {
+		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
 		let mut p = prim(kind::MASK);
@@ -1193,7 +1194,7 @@ impl Renderer {
 			return;
 		}
 		let (paint_idx, color) = self.push_paint(paint, [0.0, 0.0]);
-		if paint_idx == NONE && color[3] <= 0.0 {
+		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
 		let pts_base = self.data.len() as u32;
@@ -2209,13 +2210,13 @@ impl Renderer {
 		ext: [u32; 2],
 		offset: [f32; 2],
 		sigma: f32,
-		color: Color,
+		color: Rgba,
 		scale: f32,
 		ops: &mut Vec<Op>,
 		release: bool,
 	) -> Tex {
 		let mut p = FParams::new(fmode::TINT);
-		p.v[0] = color.premul();
+		p.v[0] = color.clamp().premultiply().0;
 		let tint = self.filter_op(device, ext, p, src, Tex::Dummy, ops);
 		let blurred = self.blur(device, tint, ext, sigma * scale, false, ops, release);
 		if release && blurred != tint {

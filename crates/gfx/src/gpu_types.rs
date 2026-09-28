@@ -1,6 +1,7 @@
 //! `#[repr(C)]` mirrors of the WGSL structs in `shaders/`.
 
 use bytemuck::{Pod, Zeroable};
+use stencil_color::PremulRgba;
 
 /// Sentinel for "no index" in `u32` fields (no gradient, no clip, no extra
 /// data).
@@ -77,8 +78,8 @@ pub struct Prim {
 	pub p0:    [f32; 4],
 	/// Kind-specific parameters.
 	pub p1:    [f32; 4],
-	/// Solid premultiplied color.
-	pub color: [f32; 4],
+	/// Solid color.
+	pub color: PremulRgba,
 	/// One of [`kind`].
 	pub kind:  u32,
 	/// Data index of a gradient, or [`NONE`] for `color`.

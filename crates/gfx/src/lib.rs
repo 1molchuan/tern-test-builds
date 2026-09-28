@@ -24,8 +24,8 @@ pub use image::{Image, ImageData, ImageFormat};
 pub use raster::{axis_aligned, raster_scale, transform_scale};
 pub use renderer::Renderer;
 pub use scene::{
-	BlendMode, Color, Dash, Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, ImageId,
-	Layer, LinearGradient, Mask, Paint, RadialGradient, Radii, Rect, Scene, Shadow, Stop, Tile,
+	BlendMode, Dash, Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, ImageId, Layer,
+	LinearGradient, Mask, Paint, RadialGradient, Radii, Rect, Scene, Shadow, Stop, Tile,
 };
 pub use surface::Surface;
 pub use timing::FrameTimings;
