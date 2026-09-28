@@ -56,8 +56,9 @@ const NOT_FOUND: NSUInteger = isize::MAX as NSUInteger;
 
 /// Window options the view needs after creation.
 pub struct ViewConfig {
-	/// Topbar height the traffic lights are centered in.
-	pub titlebar_height:  f64,
+	/// Topbar height the traffic lights are centered in (the app may change
+	/// it, [`Host::set_titlebar_height`](crate::Host::set_titlebar_height)).
+	pub titlebar_height:  Cell<f64>,
 	/// Left edge of the close button.
 	pub traffic_lights_x: f64,
 	/// sRGB background shown by the layer before the first frame.
@@ -932,12 +933,19 @@ impl StencilView {
 		if let Some(window) = self.window() {
 			window::layout_traffic_lights(
 				&window,
-				iv.config.titlebar_height,
+				iv.config.titlebar_height.get(),
 				iv.config.traffic_lights_x,
 				&iv.traffic_light_metrics,
 			);
 		}
 		iv.laying_out_titlebar.set(false);
+	}
+
+	/// Centers the traffic lights in a topbar `height` points tall.
+	pub(crate) fn set_titlebar_height(&self, height: f64) {
+		if self.ivars().config.titlebar_height.replace(height) != height {
+			self.layout_traffic_lights();
+		}
 	}
 
 	/// Leading width the topbar reserves for the traffic lights, derived

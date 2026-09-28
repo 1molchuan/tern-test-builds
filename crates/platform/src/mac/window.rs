@@ -379,7 +379,7 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 	window.setAcceptsMouseMovedEvents(true);
 
 	let view = StencilView::new(mtm, content, ViewConfig {
-		titlebar_height:  options.titlebar_height,
+		titlebar_height:  Cell::new(options.titlebar_height),
 		traffic_lights_x: options.traffic_lights_x,
 		background:       options.background,
 		chrome:           options.chrome,

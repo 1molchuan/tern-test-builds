@@ -87,6 +87,10 @@ impl Host {
 		0.0
 	}
 
+	/// No-op: the page has no traffic lights.
+	pub const fn set_titlebar_height(&mut self, _height: f64) {
+	}
+
 	/// Sets the mouse cursor shown over the canvas (its CSS `cursor`).
 	pub fn set_cursor(&mut self, cursor: Cursor) {
 		self.shared.set_cursor(cursor);

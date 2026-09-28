@@ -180,6 +180,13 @@ impl Host {
 		self.view.traffic_lights_inset()
 	}
 
+	/// Re-centers the traffic lights in a topbar `height` points tall (apps
+	/// whose topbar changes height; starts at
+	/// [`WindowOptions::titlebar_height`](crate::WindowOptions::titlebar_height)).
+	pub fn set_titlebar_height(&mut self, height: f64) {
+		self.view.set_titlebar_height(height);
+	}
+
 	/// Sets the mouse cursor shown over the view.
 	pub fn set_cursor(&mut self, cursor: Cursor) {
 		self.view.set_cursor(cursor);
