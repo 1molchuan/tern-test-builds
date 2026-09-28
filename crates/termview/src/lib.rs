@@ -1,12 +1,13 @@
 //! Terminal grids on `stencil-ui`: a [`Grid`] draws one
 //! [`stencil_term::Terminal`] and routes input back to its program.
 //!
-//! The grid is one element per visible row holding one span per attribute
-//! run (the 16 ANSI colours from the theme-aware palette in
-//! [`SHEET`], 256-colour and truecolour inline), a cursor in the program's
-//! shape (block, beam, underline) that blinks while focused and turns hollow
-//! when not, and a visually hidden `<textarea>` at the cursor that owns
-//! keyboard focus. Rows re-render only when their runs change.
+//! The cells are one painted element: backgrounds, glyphs pinned to the
+//! column grid, underlines and strikes are drawn straight into the scene
+//! (the 16 ANSI colours from the theme-aware palette in [`SHEET`],
+//! 256-colour and truecolour exact), and rows are reshaped only when their
+//! runs change. Over it sit a cursor in the program's shape (block, beam,
+//! underline) that blinks while focused and turns hollow when not, and a
+//! visually hidden `<textarea>` at the cursor that owns keyboard focus.
 //!
 //! Input: key presses are encoded for the program (xterm or the kitty
 //! keyboard protocol, whichever it asked for), typed and IME-committed text
@@ -36,16 +37,19 @@
 
 mod keys;
 mod look;
+mod paint;
+
+use std::{cell::RefCell, rc::Rc};
 
 use stencil_term::{
-	CellSize, CursorShape, Key as TermKey, MouseAction, MouseButton, MouseEvent, Mods, Palette,
-	Terminal,
+	CellSize, CursorShape, Key as TermKey, MouseAction, MouseButton, MouseEvent, Mods, Terminal,
 };
-use stencil_ui::{Event, HasUi, Key, Modifiers, NodeId, PointerButton, Tag, Ui, ui};
+use stencil_ui::{Event, HasUi, Key, Modifiers, NodeId, PointerButton, Ui, ui};
 
 use self::{
 	keys::{Press, press_with, send_key, term_mods},
-	look::{cell_text, look},
+	look::cell_text,
+	paint::{Frame, Row, painter},
 };
 
 /// The grid stylesheet (`name`, source): palette tokens for both themes,
@@ -155,7 +159,7 @@ pub struct Grid {
 	options:  Options,
 	/// `.tv`: pointer and wheel target, measured for the grid size.
 	root:     NodeId,
-	/// `.tv-rows`: the row elements' parent.
+	/// `.tv-rows`: the painted cells.
 	rows_el:  NodeId,
 	/// The cursor.
 	cursor:   NodeId,
@@ -165,10 +169,8 @@ pub struct Grid {
 	probe:    NodeId,
 	/// "N lines up" in the back-to-live pill.
 	back:     NodeId,
-	/// One element per visible row.
-	rows:     Vec<NodeId>,
-	/// The runs each row element shows (`None`: never drawn).
-	shown:    Vec<Option<Vec<stencil_term::Run>>>,
+	/// What the cells' painter draws.
+	frame:    Rc<RefCell<Frame>>,
 	/// Requested font size (px).
 	font:     u16,
 	/// The measured cell.
@@ -192,9 +194,6 @@ pub struct Grid {
 	wheel:    f32,
 	/// Some shown run has blinking text (SGR 5).
 	blinking: bool,
-	/// The xterm palette resolving 256-colour entries (0–15 come from the
-	/// theme's CSS).
-	palette:  Palette,
 }
 
 impl Grid {
@@ -229,8 +228,11 @@ impl Grid {
 				</button>
 			</div>
 		);
+		let frame = Rc::new(RefCell::new(Frame::default()));
+		ui.set_painter(r.rows, Some(painter(Rc::clone(&frame))));
 		let mut grid = Self {
 			id,
+			frame,
 			root: r.root,
 			rows_el: r.rows,
 			cursor: r.cursor,
@@ -253,7 +255,10 @@ impl Grid {
 		ui.set_style_prop(self.root, "--tv-px", &format!("{x}px"));
 		ui.set_style_prop(self.root, "--tv-py", &format!("{y}px"));
 		if options.bold_is_bright != self.options.bold_is_bright {
-			self.shown.iter_mut().for_each(|s| *s = None);
+			let mut frame = self.frame.borrow_mut();
+			frame.bold_bright = options.bold_is_bright;
+			frame.invalidate();
+			ui.mark_paint(self.rows_el);
 		}
 		if options.line_height != self.options.line_height {
 			self.metrics = None;
@@ -292,9 +297,8 @@ impl Grid {
 
 	/// Forgets everything drawn (a restarted program, another terminal).
 	pub fn reset<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		ui.clear_children(self.rows_el);
-		self.rows.clear();
-		self.shown.clear();
+		self.frame.borrow_mut().rows.clear();
+		ui.mark_paint(self.rows_el);
 		self.caret = None;
 		self.press = None;
 		self.anchor = None;
@@ -319,7 +323,9 @@ impl Grid {
 				return false;
 			}
 			self.metrics = Some(Metrics { font, w, h });
-			self.shown.iter_mut().for_each(|s| *s = None);
+			let mut frame = self.frame.borrow_mut();
+			frame.metrics = self.metrics;
+			frame.invalidate();
 			self.caret = None;
 		}
 		let Some(m) = self.metrics else {
@@ -350,44 +356,33 @@ impl Grid {
 			return;
 		};
 		let screen = term.screen();
+		let mut frame = self.frame.borrow_mut();
 		let n = usize::from(screen.rows());
-		while self.rows.len() < n {
-			let row = ui.create(Tag::Div);
-			ui.add_class(row, "tv-row");
-			ui.append(self.rows_el, row);
-			self.rows.push(row);
-			self.shown.push(None);
-		}
-		while self.rows.len() > n {
-			if let Some(row) = self.rows.pop() {
-				ui.remove(row);
-			}
-			self.shown.pop();
-		}
-		for (i, &row) in self.rows.iter().enumerate() {
+		let mut changed = frame.rows.len() != n;
+		frame.rows.resize_with(n, Row::default);
+		for (i, row) in frame.rows.iter_mut().enumerate() {
 			#[expect(clippy::cast_possible_truncation, reason = "i < screen.rows(), a u16")]
 			let runs = screen.runs(i as u16);
-			if self.shown[i].as_ref() != Some(&runs) {
-				render_row(ui, row, &runs, m.w, &self.palette, self.options.bold_is_bright);
-				self.shown[i] = Some(runs);
-			}
+			changed |= row.set(runs);
 		}
-		self.blinking = self
-			.shown
+		if changed {
+			ui.mark_paint(self.rows_el);
+		}
+		self.blinking = frame
+			.rows
 			.iter()
-			.flatten()
+			.filter_map(|row| row.runs.as_deref())
 			.flatten()
 			.any(|run| run.pen.attrs.contains(stencil_term::Attrs::BLINK));
 		self.blinks = screen.cursor_blink();
 		let at = screen.cursor();
 		let (ch, cols) = at
 			.and_then(|(r, c)| {
-				self.shown
-					.get(usize::from(r))?
-					.as_deref()
-					.map(|runs| cell_text(runs, c))
+				let runs = frame.rows.get(usize::from(r))?.runs.as_deref()?;
+				Some(cell_text(runs, c))
 			})
 			.unwrap_or_default();
+		drop(frame);
 		let caret = Caret { at, ch, cols: cols.max(1), shape: screen.cursor_shape() };
 		if self.caret.as_ref() != Some(&caret) {
 			self.epoch = ui.now;
@@ -470,7 +465,12 @@ impl Grid {
 		let off = animate && focused && self.blinks && !phase.is_multiple_of(2);
 		ui.toggle_class(self.cursor, "hollow", !focused);
 		ui.toggle_class(self.cursor, "off", off);
-		ui.toggle_class(self.root, "blink-off", animate && focused && !phase.is_multiple_of(2) && self.blinking);
+		let blink_off = animate && focused && !phase.is_multiple_of(2) && self.blinking;
+		let mut frame = self.frame.borrow_mut();
+		if frame.blink_off != blink_off {
+			frame.blink_off = blink_off;
+			ui.mark_paint(self.rows_el);
+		}
 		focused && (self.blinks || self.blinking)
 	}
 
@@ -523,32 +523,6 @@ fn grid_size(w: f32, h: f32, m: Metrics, (pad_x, pad_y): (f32, f32)) -> Option<(
 		(space / cell).floor().clamp(min, f32::from(u16::MAX)) as u16
 	};
 	Some((fit(w - 2.0 * pad_x, m.w, 2.0), fit(h - 2.0 * pad_y, m.h, 1.0)))
-}
-
-/// Rebuilds row element `row` from `runs`: one span per run, `w` px per
-/// column.
-fn render_row<A: 'static>(
-	ui: &mut Ui<A>,
-	row: NodeId,
-	runs: &[stencil_term::Run],
-	w: f32,
-	palette: &Palette,
-	bold_bright: bool,
-) {
-	use std::fmt::Write as _;
-	ui.clear_children(row);
-	for run in runs {
-		let look = look(run, palette, bold_bright);
-		let span = ui.create(Tag::Span);
-		for class in &look.classes {
-			ui.add_class(span, class);
-		}
-		let mut style = look.style;
-		let _ = write!(style, "width:{}px", f32::from(run.cols) * w);
-		ui.set_style(span, style.as_str());
-		ui.append_text(span, &run.text);
-		ui.append(row, span);
-	}
 }
 
 // ---------------------------------------------------------------- handlers

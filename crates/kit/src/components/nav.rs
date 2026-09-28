@@ -10,6 +10,8 @@ use stencil_ui::{Child, Component, Document, Handle, HasUi, IntoChild, NodeId, U
 type Action = (Icon, String, String);
 /// A shared action callback.
 type OnAction<A> = Rc<dyn Fn(&mut A)>;
+/// A shared collapse callback (`true`: now collapsed).
+type OnToggle<A> = Rc<dyn Fn(&mut A, bool)>;
 
 /// A collapsible sidebar group: head (label, chevron, count, optional action)
 /// over `div.nav-items > div` (L3565-3578). The page CSS animates collapse via
@@ -25,11 +27,19 @@ pub struct NavGroup<A: 'static> {
 	action:    Option<Action>,
 	/// Called when the action is clicked.
 	on_action: Option<OnAction<A>>,
+	/// Called after a click on the head collapsed or expanded the group.
+	on_toggle: Option<OnToggle<A>>,
 }
 
 impl<A: 'static> Default for NavGroup<A> {
 	fn default() -> Self {
-		Self { key: String::new(), label: String::new(), action: None, on_action: None }
+		Self {
+			key:       String::new(),
+			label:     String::new(),
+			action:    None,
+			on_action: None,
+			on_toggle: None,
+		}
 	}
 }
 
@@ -59,6 +69,14 @@ impl<A: 'static> NavGroup<A> {
 	#[must_use]
 	pub fn on_action(mut self, f: impl Fn(&mut A) + 'static) -> Self {
 		self.on_action = Some(Rc::new(f));
+		self
+	}
+
+	/// Sets the handler called after a click on the head collapsed
+	/// (`true`) or expanded the group, e.g. to persist it.
+	#[must_use]
+	pub fn on_toggle(mut self, f: impl Fn(&mut A, bool) + 'static) -> Self {
+		self.on_toggle = Some(Rc::new(f));
 		self
 	}
 }
@@ -139,11 +157,14 @@ impl<A: HasUi> Component<A> for NavGroup<A> {
 			);
 			super::decorative_icon(ui, icon, act.root);
 		}
-		let (root, head) = (r.root, r.head);
+		let (root, head, on_toggle) = (r.root, r.head, self.on_toggle);
 		ui.on(r.head, stencil_ui::EventKind::Click, move |app: &mut A, _| {
 			let ui = app.ui();
 			let collapsed = !ui.has_class(root, "collapsed");
 			set_collapsed(ui, root, head, collapsed);
+			if let Some(f) = &on_toggle {
+				f(app, collapsed);
+			}
 		});
 		NavGroupHandle { root: r.root, head: r.head, items: r.items, count: r.count }
 	}

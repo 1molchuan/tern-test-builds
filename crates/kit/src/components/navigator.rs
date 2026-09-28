@@ -37,42 +37,14 @@ use std::{cell::RefCell, rc::Rc};
 
 use stencil_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, Handle, HasUi, Key, NodeId, TimerId, Ui,
-	anim::{AnimId, Fill},
-	css::{Property as P, TimingFunction},
+	Component, Event, EventKind, Handle, HasUi, Key, NodeId, Ui,
+	css::Property as P,
 	gfx::Rect,
 	ui,
 };
 
 use super::{DotState, StatusDot};
-use crate::motion::{Frame, Spring, frames, timing};
-
-/// Morph spring stiffness: a calm, nearly critically damped glide.
-const STIFFNESS: f64 = 230.0;
-/// Morph spring damping.
-const DAMPING: f64 = 29.0;
-/// How far the body and foot slide while fading (px).
-const SLIDE: f64 = 16.0;
-/// Keyframe rate of the morph (Hz). The spring's curve is smooth, so linear
-/// interpolation between 30 Hz samples is indistinguishable from 60 Hz ones
-/// and halves the keyframes the ~40 animated parts parse on the key press.
-const MORPH_HZ: f64 = 30.0;
-
-/// The morph spring's positions (0 → 1, a hair of overshoot) at
-/// [`MORPH_HZ`] and its duration in ms; the last sample is exactly 1.
-fn morph_curve() -> (Vec<f64>, f64) {
-	let dt = 1.0 / MORPH_HZ;
-	let (mut s, mut t, mut xs) = (Spring::default(), 0.0, vec![0.0]);
-	while t < 2.0 && !(t > 0.1 && (s.x - 1.0).abs() < 0.002 && s.v.abs() < 0.03) {
-		s.step(1.0, STIFFNESS, DAMPING, dt);
-		t += dt;
-		xs.push(s.x);
-	}
-	if let Some(last) = xs.last_mut() {
-		*last = 1.0;
-	}
-	(xs, t * 1000.0)
-}
+use crate::motion::{Frame, MorphRun, RailMorph, centre, px, ramp, translate};
 
 /// A user callback with a key (`on_toggle`, `on_kind`, `on_filter`,
 /// `on_action`).
@@ -350,10 +322,8 @@ struct State {
 	idle:      Option<(String, usize)>,
 	/// The foot's rail icon.
 	foot_icon: Icon,
-	/// Running morph animations.
-	anims:     Vec<AnimId>,
-	/// The morph's cleanup timer.
-	timer:     Option<TimerId>,
+	/// The running morph.
+	morph:     MorphRun,
 }
 
 /// A mounted [`Navigator`]. Cheap to clone (shared state).
@@ -514,8 +484,7 @@ impl<A: HasUi> Component<A> for Navigator<A> {
 				collapsed: false,
 				idle: None,
 				foot_icon: self.foot_icon,
-				anims: Vec::new(),
-				timer: None,
+				morph: MorphRun::default(),
 			})),
 		};
 		let calls = Rc::new(Calls {
@@ -557,31 +526,6 @@ fn pip_text(n: usize) -> String {
 	} else {
 		n.to_string()
 	}
-}
-
-/// `a → b` at `x`.
-fn lerp(a: f32, b: f32, x: f64) -> f64 {
-	f64::from(a) + (f64::from(b) - f64::from(a)) * x
-}
-
-/// `x` mapped from `from..to` onto `0..1`, clamped.
-fn ramp(x: f64, from: f64, to: f64) -> f64 {
-	((x - from) / (to - from)).clamp(0.0, 1.0)
-}
-
-/// CSS px.
-fn px(v: f64) -> String {
-	format!("{v:.2}px")
-}
-
-/// `translate(x, y)` in px.
-fn translate(x: f64, y: f64) -> String {
-	format!("translate({},{})", px(x), px(y))
-}
-
-/// A rect's centre.
-fn centre(r: Rect) -> (f64, f64) {
-	(f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0))
 }
 
 /// A toggle's parts, measured.
@@ -1045,16 +989,8 @@ impl NavigatorHandle {
 
 	/// Cancels a running morph (its parts jump to their resting layout).
 	fn settle<A: 'static>(&self, ui: &mut Ui<A>) {
-		let (anims, timer) = {
-			let mut s = self.state.borrow_mut();
-			(std::mem::take(&mut s.anims), s.timer.take())
-		};
-		for id in anims {
-			ui.anim_cancel(id);
-		}
-		if let Some(t) = timer {
-			ui.cancel_timer(t);
-		}
+		let mut run = std::mem::take(&mut self.state.borrow_mut().morph);
+		run.cancel(ui);
 		ui.remove_class(self.root, "morph");
 	}
 
@@ -1116,39 +1052,12 @@ impl NavigatorHandle {
 		};
 		// The strip and rail layouts: `a` is the strip when collapsing.
 		let (strip, rail) = if collapsed { (&a, &b) } else { (&b, &a) };
-		let (curve, ms) = morph_curve();
-		let mut anims = Vec::new();
-		let mut run = |ui: &mut Ui<A>, node: NodeId, f: &dyn Fn(f64) -> Frame| {
-			let keys = frames(curve.iter().map(|&x| f(x)));
-			anims.push(ui.animate(node, keys, timing(ms, TimingFunction::Linear, Fill::None)));
-		};
-		// `x` runs 0 → 1 from the old shape to the new one (overshooting a
-		// hair). The choreography is written against `r`, how far along the
-		// way to the rail things are, so expanding replays collapsing
-		// backwards: first the list, filter and labels leave (r 0 → .3),
-		// then the rail's pips arrive (r .3 → .8).
-		let r = move |x: f64| if collapsed { x } else { 1.0 - x };
-		let rail_in = move |x: f64| ramp(r(x), 0.3, 0.8);
-		let strip_in = move |x: f64| 1.0 - ramp(r(x), 0.0, 0.3);
-		// Buttons move across with the width (so the panel's edge never
-		// clips them) but vertically trail it on the way to the rail (and
-		// lead it on the way back): they stay clear of the list while it is
-		// still visible, and the path curves instead of cutting across.
-		let ease_out = |x: f64| {
-			let c = x.min(1.0);
-			1.0 - (1.0 - c).powf(1.6) + (x - c)
-		};
-		// Vertical progress toward the rail.
-		let vr = move |x: f64| 1.0 - ease_out(1.0 - r(x));
-		// A point on its way: horizontal progress `r`, vertical `vr`.
-		let at = move |s: (f64, f64), t: (f64, f64), x: f64| {
-			(s.0 + (t.0 - s.0) * r(x), s.1 + (t.1 - s.1) * vr(x))
-		};
+		let mut m = RailMorph::new(collapsed);
+		let p = m.path;
 
-		run(ui, host, &|x| Frame::new().set(P::Width, px(lerp(a.host, b.host, x))));
+		m.width(ui, host, a.host, b.host);
 		for (i, &node) in follow.iter().enumerate() {
-			let (from, to) = (a.follow[i], b.follow[i]);
-			run(ui, node, &|x| Frame::new().set(P::Left, px(lerp(from, to, x))));
+			m.left(ui, node, a.follow[i], b.follow[i]);
 		}
 		// Toggles: the icon flies from its place beside the label to the
 		// rail button's centre; the label and pen ride along beside it while
@@ -1157,33 +1066,29 @@ impl NavigatorHandle {
 		for (i, t) in toggles.iter().enumerate() {
 			let (ts, tr, tb) = (strip.toggle[i], rail.toggle[i], b.toggle[i]);
 			let (is, ir, ib) = (centre(ts.icon), centre(tr.icon), centre(tb.icon));
-			let icon_at = move |x: f64| at(is, ir, x);
-			run(ui, t.icon, &|x| {
-				let p = icon_at(x);
-				Frame::new().set(P::Transform, translate(p.0 - ib.0, p.1 - ib.1))
-			});
+			m.run(ui, t.icon, |x| Frame::new().set(P::Transform, p.travel(is, ir, ib, x)));
 			// Riders keep their offset from the icon in the layout they are
 			// seen in (the label on the strip, the pip on the rail).
 			let rider = |seen: Rect, icon_seen: (f64, f64), rest: Rect| {
 				let off = (f64::from(seen.x) - icon_seen.0, f64::from(seen.y) - icon_seen.1);
 				move |x: f64| {
-					let p = icon_at(x);
-					(p.0 + off.0 - f64::from(rest.x), p.1 + off.1 - f64::from(rest.y))
+					let at = p.at(is, ir, x);
+					(at.0 + off.0 - f64::from(rest.x), at.1 + off.1 - f64::from(rest.y))
 				}
 			};
 			let label_to = rider(ts.label, is, tb.label);
-			run(ui, t.label, &|x| {
+			m.run(ui, t.label, |x| {
 				let (dx, dy) = label_to(x);
 				Frame::new()
-					.set(P::Opacity, format!("{:.3}", strip_in(x)))
+					.set(P::Opacity, format!("{:.3}", p.side_in(x)))
 					.set(P::Transform, translate(dx, dy))
 			});
 			if t.mark != ToggleMark::None {
 				let pip_to = rider(tr.pip, ir, tb.pip);
-				run(ui, t.pip, &|x| {
+				m.run(ui, t.pip, |x| {
 					let (dx, dy) = pip_to(x);
 					Frame::new()
-						.set(P::Opacity, format!("{:.3}", rail_in(x)))
+						.set(P::Opacity, format!("{:.3}", p.rail_in(x)))
 						.set(P::Transform, translate(dx, dy))
 				});
 			}
@@ -1199,8 +1104,8 @@ impl NavigatorHandle {
 			// A released toggle's fill is a quiet hairline on the strip and
 			// nothing on the rail.
 			let pressed = t.on;
-			run(ui, t.bg, &|x| {
-				let (p0, p1) = (at(s0, r0, x), at(s1, r1, x));
+			m.run(ui, t.bg, |x| {
+				let (p0, p1) = (p.at(s0, r0, x), p.at(s1, r1, x));
 				let f = Frame::new()
 					.set(P::Left, px(p0.0 - o.0))
 					.set(P::Top, px(p0.1 - o.1))
@@ -1209,40 +1114,34 @@ impl NavigatorHandle {
 				if pressed {
 					f
 				} else {
-					f.set(P::Opacity, format!("{:.3}", 1.0 - ramp(r(x), 0.0, 0.6)))
+					f.set(P::Opacity, format!("{:.3}", 1.0 - ramp(p.r(x), 0.0, 0.6)))
 				}
 			});
 		}
 		for (i, k) in kinds.iter().enumerate() {
 			let (cs, cr, cb) = (centre(strip.kind[i]), centre(rail.kind[i]), centre(b.kind[i]));
-			run(ui, k.button, &|x| {
-				let p = at(cs, cr, x);
-				let f = Frame::new().set(P::Transform, translate(p.0 - cb.0, p.1 - cb.1));
+			m.run(ui, k.button, |x| {
+				let f = Frame::new().set(P::Transform, p.travel(cs, cr, cb, x));
 				if i == active {
-					f.set(P::BackgroundColor, format!("rgba(var(--accent-rgb),{:.3})", 0.1 * rail_in(x)))
+					f.set(P::BackgroundColor, format!("rgba(var(--accent-rgb),{:.3})", 0.1 * p.rail_in(x)))
 				} else {
 					f
 				}
 			});
 			if i == active {
-				run(ui, k.bar, &|x| Frame::new().set(P::Opacity, format!("{:.3}", strip_in(x))));
+				m.run(ui, k.bar, |x| Frame::new().set(P::Opacity, format!("{:.3}", p.side_in(x))));
 			}
 			if k.count > 0 {
-				run(ui, k.pip, &|x| {
-					let o = rail_in(x);
-					Frame::new()
-						.set(P::Opacity, format!("{o:.3}"))
-						.set(P::Transform, format!("scale({:.3})", 0.6 + 0.4 * o))
-				});
+				m.pip(ui, k.pip);
 			}
 		}
 		// The tab hairline shrinks into the rail's separator (and back):
 		// a 1 px line, so scaling it is invisible.
 		let (rs, rr, rb) = (strip.rule, rail.rule, b.rule);
-		run(ui, self.rule, &|x| {
+		m.run(ui, self.rule, |x| {
 			let (p0, p1) = (
-				at((f64::from(rs.x), f64::from(rs.y)), (f64::from(rr.x), f64::from(rr.y)), x),
-				at((f64::from(rs.x + rs.w), 0.0), (f64::from(rr.x + rr.w), 0.0), x),
+				p.at((f64::from(rs.x), f64::from(rs.y)), (f64::from(rr.x), f64::from(rr.y)), x),
+				p.at((f64::from(rs.x + rs.w), 0.0), (f64::from(rr.x + rr.w), 0.0), x),
 			);
 			let sx = if rb.w > 0.0 {
 				(p1.0 - p0.0) / f64::from(rb.w)
@@ -1250,7 +1149,7 @@ impl NavigatorHandle {
 				1.0
 			};
 			Frame::new()
-				.set(P::Opacity, format!("{:.3}", 0.66 + 0.34 * r(x).clamp(0.0, 1.0)))
+				.set(P::Opacity, format!("{:.3}", 0.66 + 0.34 * p.r(x).clamp(0.0, 1.0)))
 				.set(
 					P::Transform,
 					format!(
@@ -1261,48 +1160,25 @@ impl NavigatorHandle {
 		});
 		// The body leaves from where it was (or arrives where it rests),
 		// sliding toward the rail as it fades; the list keeps its width.
-		let (bx, by) = if collapsed {
+		let body_at = if collapsed {
 			(f64::from(a.body.x - b.body.x), f64::from(a.body.y - b.body.y))
 		} else {
 			(0.0, 0.0)
 		};
-		run(ui, self.body, &|x| {
-			Frame::new()
-				.set(P::Opacity, format!("{:.3}", strip_in(x)))
-				.set(P::Transform, translate(bx - SLIDE * ramp(r(x), 0.0, 0.5), by))
-		});
-		run(ui, self.foot, &|x| Frame::new().set(P::Opacity, format!("{:.3}", strip_in(x))));
+		m.body(ui, self.body, body_at);
+		m.fade(ui, self.foot);
 		// The foot's rail icon takes over from the foot's leading icon (its
 		// pip only shows away from the foot's text).
-		let (fx, fy) = strip.lead.map_or((0.0, 0.0), |l| {
+		let from = strip.lead.map_or((0.0, 0.0), |l| {
 			let (cl, cr) = (centre(l), centre(b.rfoot));
 			(cl.0 - cr.0, cl.1 - cr.1)
 		});
-		run(ui, self.rfoot, &|x| {
-			let t = 1.0 - r(x);
-			Frame::new()
-				.set(P::Opacity, format!("{:.3}", ramp(r(x), 0.0, 0.3)))
-				.set(P::Transform, translate(fx * t, fy * t))
-		});
-		run(ui, self.rfoot_pip, &|x| {
-			let o = rail_in(x);
-			Frame::new()
-				.set(P::Opacity, format!("{o:.3}"))
-				.set(P::Transform, format!("scale({:.3})", 0.6 + 0.4 * o))
-		});
+		m.handover(ui, self.rfoot, from);
+		m.pip(ui, self.rfoot_pip);
 
-		let h = self.clone();
-		let timer = ui.after(ms, move |app: &mut A| {
-			let root = h.root;
-			let mut s = h.state.borrow_mut();
-			s.anims.clear();
-			s.timer = None;
-			drop(s);
-			app.ui().remove_class(root, "morph");
-		});
-		let mut s = self.state.borrow_mut();
-		s.anims = anims;
-		s.timer = Some(timer);
+		let root = self.root;
+		let run = m.start(ui, move |app: &mut A| app.ui().remove_class(root, "morph"));
+		self.state.borrow_mut().morph = run;
 	}
 }
 

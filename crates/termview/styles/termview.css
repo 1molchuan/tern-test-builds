@@ -1,7 +1,8 @@
-/* Terminal grids (stencil-termview): a mono grid of rows, one span per
-   attribute run. The 16 ANSI colours are a theme-aware palette tuned for
-   each background (--ansi0…15); 256-colour and truecolour runs carry inline
-   colours. Hosts restyle the surface through --tv-bg / --tv-fg / --tv-cur /
+/* Terminal grids (stencil-termview): the cells are one painted element
+   (.tv-rows) that reads its colours from these properties at paint time.
+   The 16 ANSI colours are a theme-aware palette tuned for each background
+   (--ansi0…15); 256-colour and truecolour runs are exact. Search marks use
+   --tv-m1…3. Hosts restyle the surface through --tv-bg / --tv-fg / --tv-cur /
    --tv-sel and pick the face with --tv-font (set before the first fit: the
    cell is measured once per font size). */
 
@@ -23,38 +24,8 @@
 .tv{position:relative;flex:1;min-height:0;min-width:0;overflow:hidden;cursor:text;user-select:none;color:var(--tv-fg);
   font-family:var(--tv-font);font-size:var(--tv-fs,12px);line-height:var(--tv-lh,17px)}
 .tv-grid{position:absolute;left:var(--tv-px);top:var(--tv-py);right:0;bottom:0}
-.tv-rows{position:relative}
-.tv-row{display:flex;height:var(--tv-lh,17px);white-space:pre}
-.tv-row span{flex:none;white-space:pre;letter-spacing:0}
+.tv-rows{position:absolute;inset:0}
 .tv-probe{position:absolute;left:0;top:0;visibility:hidden;white-space:pre;pointer-events:none}
-
-/* ANSI palette: text (tv-f*), background (tv-b*), default swaps (inverse) */
-.tv-f0{color:var(--ansi0)}.tv-f1{color:var(--ansi1)}.tv-f2{color:var(--ansi2)}.tv-f3{color:var(--ansi3)}
-.tv-f4{color:var(--ansi4)}.tv-f5{color:var(--ansi5)}.tv-f6{color:var(--ansi6)}.tv-f7{color:var(--ansi7)}
-.tv-f8{color:var(--ansi8)}.tv-f9{color:var(--ansi9)}.tv-f10{color:var(--ansi10)}.tv-f11{color:var(--ansi11)}
-.tv-f12{color:var(--ansi12)}.tv-f13{color:var(--ansi13)}.tv-f14{color:var(--ansi14)}.tv-f15{color:var(--ansi15)}
-.tv-b0{background:var(--ansi0)}.tv-b1{background:var(--ansi1)}.tv-b2{background:var(--ansi2)}.tv-b3{background:var(--ansi3)}
-.tv-b4{background:var(--ansi4)}.tv-b5{background:var(--ansi5)}.tv-b6{background:var(--ansi6)}.tv-b7{background:var(--ansi7)}
-.tv-b8{background:var(--ansi8)}.tv-b9{background:var(--ansi9)}.tv-b10{background:var(--ansi10)}.tv-b11{background:var(--ansi11)}
-.tv-b12{background:var(--ansi12)}.tv-b13{background:var(--ansi13)}.tv-b14{background:var(--ansi14)}.tv-b15{background:var(--ansi15)}
-.tv-fbg{color:var(--tv-bg)}
-.tv-bfg{background:var(--tv-fg)}
-.tv-sel{background:var(--tv-sel)}
-.tv-m1{background:var(--tv-m1);border-radius:2px}
-.tv-m2{background:var(--tv-m2);border-radius:2px}
-.tv-m3{background:var(--tv-m3);border-radius:2px}
-.tv-bold{font-weight:700}
-.tv-dim{opacity:.58}
-.tv-it{font-style:italic}
-.tv-u{text-decoration-line:underline}
-.tv-strike{text-decoration-line:line-through}
-.tv-u.tv-strike{text-decoration-line:underline line-through}
-.tv-u2{text-decoration-style:double}
-.tv-uc{text-decoration-style:wavy}
-.tv-ud{text-decoration-style:dotted}
-.tv-uh{text-decoration-style:dashed}
-.tv.blink-off .tv-blink{color:transparent}
-.tv-hidden{color:transparent}
 
 /* ---------- cursor and input */
 .tv-cursor{position:absolute;z-index:2;border-radius:2px;background:var(--tv-cur);color:var(--tv-cur-ink);

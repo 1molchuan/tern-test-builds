@@ -16,9 +16,10 @@
 //! ```
 
 use stencil_ui::{
-	NodeId, Ui,
+	NodeId, TimerId, Ui,
 	anim::{AnimId, Fill, KeyframeSpec, Timing},
 	css::{Property, TimingFunction},
+	gfx::Rect,
 };
 
 use crate::js::{clamp, fixed, js_num, js_round};
@@ -250,6 +251,235 @@ pub fn droplet_frames(samples: &[DropRect]) -> Vec<Frame> {
 			}
 		})
 		.collect()
+}
+
+// ------------------------------------------------------------- rail morph
+
+/// Rail morph spring stiffness: a calm, nearly critically damped glide.
+const RAIL_STIFFNESS: f64 = 230.0;
+/// Rail morph spring damping.
+const RAIL_DAMPING: f64 = 29.0;
+/// Keyframe rate of the rail morph (Hz). The spring's curve is smooth, so
+/// linear interpolation between 30 Hz samples is indistinguishable from
+/// 60 Hz ones and halves the keyframes the animated parts parse on the key
+/// press.
+const RAIL_HZ: f64 = 30.0;
+/// How far a sidebar's body slides toward the rail while fading (px).
+const RAIL_SLIDE: f64 = 16.0;
+
+/// The rail spring's positions (0 → 1, a hair of overshoot) at [`RAIL_HZ`]
+/// and its duration in ms; the last sample is exactly 1.
+fn rail_curve() -> (Vec<f64>, f64) {
+	let dt = 1.0 / RAIL_HZ;
+	let (mut s, mut t, mut xs) = (Spring::default(), 0.0, vec![0.0]);
+	while t < 2.0 && !(t > 0.1 && (s.x - 1.0).abs() < 0.002 && s.v.abs() < 0.03) {
+		s.step(1.0, RAIL_STIFFNESS, RAIL_DAMPING, dt);
+		t += dt;
+		xs.push(s.x);
+	}
+	if let Some(last) = xs.last_mut() {
+		*last = 1.0;
+	}
+	(xs, t * 1000.0)
+}
+
+/// `x` mapped from `from..to` onto `0..1`, clamped.
+pub fn ramp(x: f64, from: f64, to: f64) -> f64 {
+	((x - from) / (to - from)).clamp(0.0, 1.0)
+}
+
+/// `a → b` at `x`.
+pub fn lerp(a: f32, b: f32, x: f64) -> f64 {
+	f64::from(a) + (f64::from(b) - f64::from(a)) * x
+}
+
+/// CSS px with two decimals.
+pub fn px(v: f64) -> String {
+	format!("{v:.2}px")
+}
+
+/// `translate(x, y)` in px.
+pub fn translate(x: f64, y: f64) -> String {
+	format!("translate({},{})", px(x), px(y))
+}
+
+/// A rect's centre.
+pub fn centre(r: Rect) -> (f64, f64) {
+	(f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0))
+}
+
+/// The progress math of a sidebar ⇄ rail morph, written against `r`, how
+/// far along the way to the rail things are, so expanding replays
+/// collapsing backwards: the sidebar's list, filter and labels leave over
+/// r 0 → .3, the rail's pips arrive over r .3 → .8.
+///
+/// Every function takes `x`, the spring's position from the old shape (0)
+/// to the new one (1, overshooting a hair).
+#[derive(Clone, Copy, Debug)]
+pub struct RailPath {
+	/// Morphing toward the rail (else back to the sidebar).
+	collapsed: bool,
+}
+
+impl RailPath {
+	/// How far toward the rail at `x`.
+	pub const fn r(self, x: f64) -> f64 {
+		if self.collapsed { x } else { 1.0 - x }
+	}
+
+	/// The rail's parts arriving (0 → 1 over r .3 → .8).
+	pub fn rail_in(self, x: f64) -> f64 {
+		ramp(self.r(x), 0.3, 0.8)
+	}
+
+	/// The sidebar's parts still showing (1 → 0 over r 0 → .3).
+	pub fn side_in(self, x: f64) -> f64 {
+		1.0 - ramp(self.r(x), 0.0, 0.3)
+	}
+
+	/// Vertical progress toward the rail: parts moving between the two
+	/// shapes cross with the width (so the panel's edge never clips them)
+	/// but vertically trail it on the way to the rail and lead it on the
+	/// way back, staying clear of the list while it is still visible, so
+	/// the path curves instead of cutting across.
+	pub fn vr(self, x: f64) -> f64 {
+		let ease_out = |x: f64| {
+			let c = x.min(1.0);
+			1.0 - (1.0 - c).powf(1.6) + (x - c)
+		};
+		1.0 - ease_out(1.0 - self.r(x))
+	}
+
+	/// A point on its way from `side` (its place in the sidebar) to `rail`
+	/// (its place on the rail): horizontal progress `r`, vertical `vr`.
+	pub fn at(self, side: (f64, f64), rail: (f64, f64), x: f64) -> (f64, f64) {
+		(side.0 + (rail.0 - side.0) * self.r(x), side.1 + (rail.1 - side.1) * self.vr(x))
+	}
+
+	/// The `translate` that puts a part resting with its centre at `rest`
+	/// on [`Self::at`] between centres `side` and `rail`.
+	pub fn travel(self, side: (f64, f64), rail: (f64, f64), rest: (f64, f64), x: f64) -> String {
+		let p = self.at(side, rail, x);
+		translate(p.0 - rest.0, p.1 - rest.1)
+	}
+}
+
+/// A sidebar ⇄ rail morph under construction: one spring curve every part
+/// runs on, as linear keyframes sampled from it. The shared choreography
+/// (host width and followers' `left` in lockstep, the body fading and
+/// sliding at a fixed width, pips popping in, the foot's icon handing over
+/// to its rail button) has helpers; parts specific to one sidebar go through
+/// [`Self::run`] with [`Self::path`]'s math.
+///
+/// Measure the parts, switch the layout, measure again, add the parts, then
+/// [`Self::start`]; keep the returned [`MorphRun`] to cancel it.
+pub struct RailMorph {
+	/// The progress math.
+	pub path: RailPath,
+	/// Spring positions per keyframe.
+	curve:    Vec<f64>,
+	/// Duration, ms.
+	ms:       f64,
+	/// Animations started so far.
+	anims:    Vec<AnimId>,
+}
+
+impl RailMorph {
+	/// A morph toward the rail (`collapsed`) or back to the sidebar.
+	pub fn new(collapsed: bool) -> Self {
+		let (curve, ms) = rail_curve();
+		Self { path: RailPath { collapsed }, curve, ms, anims: Vec::new() }
+	}
+
+	/// Animates `node` through `f(x)` for each spring position `x`.
+	pub fn run<A: 'static>(&mut self, ui: &mut Ui<A>, node: NodeId, f: impl Fn(f64) -> Frame) {
+		let keys = frames(self.curve.iter().map(|&x| f(x)));
+		self
+			.anims
+			.push(ui.animate(node, keys, timing(self.ms, TimingFunction::Linear, Fill::None)));
+	}
+
+	/// Springs `node`'s `width` from `from` to `to` px (the sidebar's host).
+	pub fn width<A: 'static>(&mut self, ui: &mut Ui<A>, node: NodeId, from: f32, to: f32) {
+		self.run(ui, node, |x| Frame::new().set(Property::Width, px(lerp(from, to, x))));
+	}
+
+	/// Springs `node`'s `left` from `from` to `to` px (a follower such as
+	/// the panel, in lockstep with [`Self::width`]).
+	pub fn left<A: 'static>(&mut self, ui: &mut Ui<A>, node: NodeId, from: f32, to: f32) {
+		self.run(ui, node, |x| Frame::new().set(Property::Left, px(lerp(from, to, x))));
+	}
+
+	/// The sidebar's body leaves (or arrives): fades with
+	/// [`RailPath::side_in`] and slides toward the rail, offset by
+	/// `(dx, dy)` from its resting place (where it was when it moved).
+	pub fn body<A: 'static>(&mut self, ui: &mut Ui<A>, node: NodeId, (dx, dy): (f64, f64)) {
+		let p = self.path;
+		self.run(ui, node, |x| {
+			Frame::new()
+				.set(Property::Opacity, format!("{:.3}", p.side_in(x)))
+				.set(Property::Transform, translate(dx - RAIL_SLIDE * ramp(p.r(x), 0.0, 0.5), dy))
+		});
+	}
+
+	/// Fades `node` out with the sidebar (in when expanding).
+	pub fn fade<A: 'static>(&mut self, ui: &mut Ui<A>, node: NodeId) {
+		let p = self.path;
+		self.run(ui, node, |x| Frame::new().set(Property::Opacity, format!("{:.3}", p.side_in(x))));
+	}
+
+	/// Pops a rail pip in (out when expanding).
+	pub fn pip<A: 'static>(&mut self, ui: &mut Ui<A>, node: NodeId) {
+		let p = self.path;
+		self.run(ui, node, |x| {
+			let o = p.rail_in(x);
+			Frame::new()
+				.set(Property::Opacity, format!("{o:.3}"))
+				.set(Property::Transform, format!("scale({:.3})", 0.6 + 0.4 * o))
+		});
+	}
+
+	/// The foot's rail button takes over from the foot's leading icon: it
+	/// starts `(dx, dy)` from its resting place (on the icon) and fades in
+	/// as it moves home.
+	pub fn handover<A: 'static>(&mut self, ui: &mut Ui<A>, node: NodeId, (dx, dy): (f64, f64)) {
+		let p = self.path;
+		self.run(ui, node, |x| {
+			let t = 1.0 - p.r(x);
+			Frame::new()
+				.set(Property::Opacity, format!("{:.3}", ramp(p.r(x), 0.0, 0.3)))
+				.set(Property::Transform, translate(dx * t, dy * t))
+		});
+	}
+
+	/// Starts the end timer (`done` runs when every part rests) and hands
+	/// back the running morph.
+	pub fn start<A: 'static>(self, ui: &mut Ui<A>, done: impl FnOnce(&mut A) + 'static) -> MorphRun {
+		let timer = ui.after(self.ms, done);
+		MorphRun { anims: self.anims, timer: Some(timer) }
+	}
+}
+
+/// A started [`RailMorph`]: its animations and end timer.
+#[derive(Debug, Default)]
+pub struct MorphRun {
+	/// The parts' animations.
+	anims: Vec<AnimId>,
+	/// The end timer.
+	timer: Option<TimerId>,
+}
+
+impl MorphRun {
+	/// Cancels the morph: its parts jump to their resting layout and its end
+	/// callback never runs. No-op once it finished.
+	pub fn cancel<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		for id in self.anims.drain(..) {
+			ui.anim_cancel(id);
+		}
+		if let Some(t) = self.timer.take() {
+			ui.cancel_timer(t);
+		}
+	}
 }
 
 #[cfg(test)]

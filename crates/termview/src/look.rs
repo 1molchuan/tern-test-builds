@@ -1,27 +1,17 @@
-//! How a screen run is drawn: CSS classes for the theme's 16 ANSI colours,
-//! the attributes, the selection and search marks; inline declarations for
-//! exact (256-colour, truecolour) colours.
-
-use std::fmt::Write as _;
+//! How a screen run is drawn: the theme's colour slots ([`Tone`], [`Back`])
+//! a run's pen resolves to, and [`Inks`], the theme's colours read from the
+//! grid element's `termview.css` custom properties at paint time.
 
 use stencil_term::{Attrs, Color, Palette, Run, Underline};
-
-/// Classes for foreground ANSI colours 0–15 (`termview.css`).
-const FG: [&str; 16] = [
-	"tv-f0", "tv-f1", "tv-f2", "tv-f3", "tv-f4", "tv-f5", "tv-f6", "tv-f7", "tv-f8", "tv-f9",
-	"tv-f10", "tv-f11", "tv-f12", "tv-f13", "tv-f14", "tv-f15",
-];
-/// Classes for background ANSI colours 0–15.
-const BG: [&str; 16] = [
-	"tv-b0", "tv-b1", "tv-b2", "tv-b3", "tv-b4", "tv-b5", "tv-b6", "tv-b7", "tv-b8", "tv-b9",
-	"tv-b10", "tv-b11", "tv-b12", "tv-b13", "tv-b14", "tv-b15",
-];
-/// Classes for search mark groups 1–3.
-const MARK: [&str; 3] = ["tv-m1", "tv-m2", "tv-m3"];
+use stencil_ui::{
+	ComputedStyle,
+	css::{Property, Value},
+	gfx,
+};
 
 /// A colour slot of the theme or an explicit colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tone {
+pub enum Tone {
 	/// The theme's default foreground.
 	Fg,
 	/// The theme's default background.
@@ -49,22 +39,38 @@ impl Tone {
 	}
 }
 
+/// What fills a run's cells behind its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Back {
+	/// A colour slot.
+	Tone(Tone),
+	/// The selection.
+	Selected,
+	/// Search mark group 1–3 (rounded).
+	Mark(u8),
+}
+
 /// How a run is drawn.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
-	/// Classes.
-	pub classes: Vec<&'static str>,
-	/// Inline declarations, each ending in `;`.
-	pub style:   String,
+	/// Text colour.
+	pub fg:        Tone,
+	/// Cell fill; `None` shows the grid's background.
+	pub back:      Option<Back>,
+	/// The pen's attributes (bold, dim, italic, strike, blink, hidden, …).
+	pub attrs:     Attrs,
+	/// Underline style.
+	pub underline: Underline,
+	/// Underline colour; `None` follows the text.
+	pub ul_color:  Option<Tone>,
 }
 
 /// The look of `run`: inverse swaps foreground and background (defaults
 /// included), the selection and then search marks replace the background,
-/// underlines keep their style and colour, hidden text takes no colour.
+/// underlines keep their style and colour.
 /// `bold_bright`: bold text in ANSI colours 0–7 takes their bright twins
 /// 8–15.
 pub fn look(run: &Run, palette: &Palette, bold_bright: bool) -> Look {
-	let mut out = Look::default();
 	let pen = &run.pen;
 	let (mut fg, mut bg) = (Tone::of(pen.fg, true, palette), Tone::of(pen.bg, false, palette));
 	if bold_bright
@@ -76,63 +82,86 @@ pub fn look(run: &Run, palette: &Palette, bold_bright: bool) -> Look {
 	if pen.attrs.contains(Attrs::INVERSE) {
 		std::mem::swap(&mut fg, &mut bg);
 	}
-	match fg {
-		Tone::Fg => {},
-		Tone::Bg => out.classes.push("tv-fbg"),
-		Tone::Ansi(i) => out.classes.push(FG[usize::from(i)]),
-		Tone::Rgb(r, g, b) => {
-			let _ = write!(out.style, "color:#{r:02x}{g:02x}{b:02x};");
-		},
-	}
-	if run.selected {
-		out.classes.push("tv-sel");
-	} else if let Some(&mark) = MARK.get(usize::from(run.mark).wrapping_sub(1)) {
-		out.classes.push(mark);
+	let back = if run.selected {
+		Some(Back::Selected)
+	} else if (1..=3).contains(&run.mark) {
+		Some(Back::Mark(run.mark))
+	} else if bg == Tone::Bg {
+		None
 	} else {
-		match bg {
-			Tone::Bg => {},
-			Tone::Fg => out.classes.push("tv-bfg"),
-			Tone::Ansi(i) => out.classes.push(BG[usize::from(i)]),
-			Tone::Rgb(r, g, b) => {
-				let _ = write!(out.style, "background-color:#{r:02x}{g:02x}{b:02x};");
-			},
-		}
-	}
-	for (attr, class) in [
-		(Attrs::BOLD, "tv-bold"),
-		(Attrs::DIM, "tv-dim"),
-		(Attrs::ITALIC, "tv-it"),
-		(Attrs::STRIKE, "tv-strike"),
-		(Attrs::BLINK, "tv-blink"),
-		(Attrs::HIDDEN, "tv-hidden"),
-	] {
-		if pen.attrs.contains(attr) {
-			out.classes.push(class);
-		}
-	}
-	let underline = match pen.underline {
-		Underline::None => None,
-		Underline::Straight => Some("tv-u"),
-		Underline::Double => Some("tv-u2"),
-		Underline::Curly => Some("tv-uc"),
-		Underline::Dotted => Some("tv-ud"),
-		Underline::Dashed => Some("tv-uh"),
+		Some(Back::Tone(bg))
 	};
-	if let Some(class) = underline {
-		if class != "tv-u" {
-			out.classes.push("tv-u");
-		}
-		out.classes.push(class);
-		let color = match Tone::of(pen.underline_color, true, palette) {
-			Tone::Ansi(i) => Some(format!("var(--ansi{i})")),
-			Tone::Rgb(r, g, b) => Some(format!("#{r:02x}{g:02x}{b:02x}")),
-			Tone::Fg | Tone::Bg => None,
-		};
-		if let Some(color) = color {
-			let _ = write!(out.style, "text-decoration-color:{color};");
+	let ul_color = match Tone::of(pen.underline_color, true, palette) {
+		Tone::Fg | Tone::Bg => None,
+		tone => Some(tone),
+	};
+	Look { fg, back, attrs: pen.attrs, underline: pen.underline, ul_color }
+}
+
+/// The theme's colours, from the grid element's custom properties
+/// (`--tv-fg`, `--tv-bg`, `--tv-sel`, `--tv-m1…3`, `--ansi0…15`).
+pub struct Inks {
+	fg:    gfx::Color,
+	bg:    gfx::Color,
+	sel:   gfx::Color,
+	marks: [gfx::Color; 3],
+	ansi:  [gfx::Color; 16],
+}
+
+impl Inks {
+	/// Reads the colours `style` inherits; unset or unparsable ones fall
+	/// back to the foreground (text) or transparent (fills).
+	pub fn of(style: &ComputedStyle) -> Self {
+		let clear = gfx::Color::new(0.0, 0.0, 0.0, 0.0);
+		let fg = var_color(style, "--tv-fg").unwrap_or(gfx::Color::new(0.5, 0.5, 0.5, 1.0));
+		Self {
+			fg,
+			bg: var_color(style, "--tv-bg").unwrap_or(clear),
+			sel: var_color(style, "--tv-sel").unwrap_or(clear),
+			marks: ["--tv-m1", "--tv-m2", "--tv-m3"].map(|n| var_color(style, n).unwrap_or(clear)),
+			ansi: std::array::from_fn(|i| var_color(style, &format!("--ansi{i}")).unwrap_or(fg)),
 		}
 	}
-	out
+
+	/// The colour of `tone`.
+	pub fn tone(&self, tone: Tone) -> gfx::Color {
+		match tone {
+			Tone::Fg => self.fg,
+			Tone::Bg => self.bg,
+			Tone::Ansi(i) => self.ansi[usize::from(i & 15)],
+			Tone::Rgb(r, g, b) => gfx::Color::rgba8(r, g, b, 1.0),
+		}
+	}
+
+	/// The fill of `back`.
+	pub fn back(&self, back: Back) -> gfx::Color {
+		match back {
+			Back::Tone(tone) => self.tone(tone),
+			Back::Selected => self.sel,
+			Back::Mark(n) => self.marks[usize::from(n.clamp(1, 3) - 1)],
+		}
+	}
+}
+
+/// Custom property `name` of `style` parsed as a colour.
+fn var_color(style: &ComputedStyle, name: &str) -> Option<gfx::Color> {
+	match stencil_ui::css::parse_value(Property::Color, style.var(name)?.trim()).ok()? {
+		Value::Color(c) => Some(gfx::Color::new(c.r, c.g, c.b, c.a)),
+		_ => None,
+	}
+}
+
+/// Columns each character of `run` covers: 1 or 2 when every character is
+/// that wide, `None` when the run mixes widths.
+pub fn char_cols(run: &Run) -> Option<u16> {
+	let count = run.text.chars().count();
+	if count == usize::from(run.cols) {
+		Some(1)
+	} else if count * 2 == usize::from(run.cols) {
+		Some(2)
+	} else {
+		None
+	}
 }
 
 /// The character at column `col` of a row's `runs` and the columns it
@@ -141,25 +170,15 @@ pub fn cell_text(runs: &[Run], col: u16) -> (String, u16) {
 	let Some(run) = runs.iter().find(|r| (r.col..r.col + r.cols).contains(&col)) else {
 		return (String::new(), 1);
 	};
-	let count = run.text.chars().count();
-	if count == usize::from(run.cols) {
-		let ch = run
-			.text
-			.chars()
-			.nth(usize::from(col - run.col))
-			.unwrap_or(' ');
-		return (ch.to_string(), 1);
-	}
-	if count * 2 == usize::from(run.cols) {
-		// Only wide characters: every character covers two columns.
-		let ch = run
-			.text
-			.chars()
-			.nth(usize::from(col - run.col) / 2)
-			.unwrap_or(' ');
-		return (ch.to_string(), 2);
-	}
-	(String::new(), 1)
+	let Some(w) = char_cols(run) else {
+		return (String::new(), 1);
+	};
+	let ch = run
+		.text
+		.chars()
+		.nth(usize::from((col - run.col) / w))
+		.unwrap_or(' ');
+	(ch.to_string(), w)
 }
 
 #[cfg(test)]
@@ -185,36 +204,33 @@ mod tests {
 	}
 
 	#[test]
-	fn default_run_has_no_classes_or_style() {
-		assert_eq!(look_of(""), Look::default());
+	fn default_run_uses_the_theme_defaults() {
+		let l = look_of("");
+		assert_eq!((l.fg, l.back, l.ul_color), (Tone::Fg, None, None));
 	}
 
 	#[test]
 	fn base_colours_use_the_theme_palette_and_others_are_exact() {
 		let l = look_of("\x1b[31;104m");
-		assert_eq!(l.classes, ["tv-f1", "tv-b12"]);
-		assert!(l.style.is_empty());
+		assert_eq!((l.fg, l.back), (Tone::Ansi(1), Some(Back::Tone(Tone::Ansi(12)))));
 		let l = look_of("\x1b[38;5;196;48;2;1;2;3m");
 		let rgb = Palette::default().palette(196);
-		let (r, g, b) = (rgb.r, rgb.g, rgb.b);
-		assert_eq!(l.style, format!("color:#{r:02x}{g:02x}{b:02x};background-color:#010203;"));
-		assert!(l.classes.is_empty());
+		assert_eq!(l.fg, Tone::Rgb(rgb.r, rgb.g, rgb.b));
+		assert_eq!(l.back, Some(Back::Tone(Tone::Rgb(1, 2, 3))));
 	}
 
 	#[test]
 	fn inverse_swaps_colours_including_defaults() {
-		assert_eq!(look_of("\x1b[7m").classes, ["tv-fbg", "tv-bfg"]);
-		assert_eq!(look_of("\x1b[32;7m").classes, ["tv-fbg", "tv-b2"]);
+		let l = look_of("\x1b[7m");
+		assert_eq!((l.fg, l.back), (Tone::Bg, Some(Back::Tone(Tone::Fg))));
 		let l = look_of("\x1b[38;2;255;0;0;44;7m");
-		assert_eq!(l.classes, ["tv-f4"]);
-		assert_eq!(l.style, "background-color:#ff0000;");
+		assert_eq!((l.fg, l.back), (Tone::Ansi(4), Some(Back::Tone(Tone::Rgb(255, 0, 0)))));
 	}
 
 	#[test]
 	fn selection_replaces_the_background_and_keeps_the_text_colour() {
 		let l = look(&run("\x1b[33;48;2;9;9;9m", true), &Palette::default(), false);
-		assert_eq!(l.classes, ["tv-f3", "tv-sel"]);
-		assert!(l.style.is_empty());
+		assert_eq!((l.fg, l.back), (Tone::Ansi(3), Some(Back::Selected)));
 	}
 
 	#[test]
@@ -222,38 +238,30 @@ mod tests {
 		let mut screen = Screen::new(20, 1);
 		screen.feed(b"\x1b[41mfind me");
 		screen.set_marker(Marker::itext("FIND", 1).ok());
+		let back = |r: &Run| look(r, &Palette::default(), false).back;
 		let runs = screen.runs(0);
-		assert_eq!(look(&runs[0], &Palette::default(), false).classes, ["tv-m1"]);
-		assert_eq!(look(&runs[1], &Palette::default(), false).classes, ["tv-b1"]);
+		assert_eq!(back(&runs[0]), Some(Back::Mark(1)));
+		assert_eq!(back(&runs[1]), Some(Back::Tone(Tone::Ansi(1))));
 		screen.select((0, 0), (0, 6));
-		let runs = screen.runs(0);
-		assert_eq!(look(&runs[0], &Palette::default(), false).classes, ["tv-sel"]);
+		assert_eq!(back(&screen.runs(0)[0]), Some(Back::Selected));
 	}
 
 	#[test]
 	fn bold_base_colours_brighten_only_when_asked() {
-		let bold = |sgr: &str, bright: bool| look(&run(sgr, false), &Palette::default(), bright).classes;
-		assert_eq!(bold("\x1b[1;31m", true), ["tv-f9", "tv-bold"]);
-		assert_eq!(bold("\x1b[1;31m", false), ["tv-f1", "tv-bold"]);
+		let fg = |sgr: &str, bright: bool| look(&run(sgr, false), &Palette::default(), bright).fg;
+		assert_eq!(fg("\x1b[1;31m", true), Tone::Ansi(9));
+		assert_eq!(fg("\x1b[1;31m", false), Tone::Ansi(1));
 		// Already bright, not bold, or the default colour: unchanged.
-		assert_eq!(bold("\x1b[1;91m", true), ["tv-f9", "tv-bold"]);
-		assert_eq!(bold("\x1b[31m", true), ["tv-f1"]);
-		assert_eq!(bold("\x1b[1m", true), ["tv-bold"]);
+		assert_eq!(fg("\x1b[1;91m", true), Tone::Ansi(9));
+		assert_eq!(fg("\x1b[31m", true), Tone::Ansi(1));
+		assert_eq!(fg("\x1b[1m", true), Tone::Fg);
 	}
 
 	#[test]
-	fn attributes_map_to_classes() {
-		let l = look_of("\x1b[1;2;3;9;5;8m");
-		assert_eq!(l.classes, ["tv-bold", "tv-dim", "tv-it", "tv-strike", "tv-blink", "tv-hidden"]);
-	}
-
-	#[test]
-	fn underline_styles_and_colours() {
-		assert_eq!(look_of("\x1b[4m").classes, ["tv-u"]);
-		assert_eq!(look_of("\x1b[4:3m").classes, ["tv-u", "tv-uc"]);
+	fn underline_colour_is_kept_only_when_set() {
 		let l = look_of("\x1b[4:2;58;5;9m");
-		assert_eq!(l.classes, ["tv-u", "tv-u2"]);
-		assert_eq!(l.style, "text-decoration-color:var(--ansi9);");
+		assert_eq!((l.underline, l.ul_color), (Underline::Double, Some(Tone::Ansi(9))));
+		assert_eq!(look_of("\x1b[4m").ul_color, None);
 	}
 
 	#[test]

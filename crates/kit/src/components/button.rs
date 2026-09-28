@@ -7,8 +7,8 @@ use stencil_ui::{Component, Handle, NodeId, Tag, Ui};
 /// [aria-pressed]>[icon]label</button>`.
 ///
 /// The leading icon is `aria-hidden`; a button without label text is named by
-/// its title (`aria-label`). Setting [`Button::on`] makes it a toggle button
-/// (`aria-pressed`).
+/// its title (`aria-label`, the action without its keys, see [`title_name`]).
+/// Setting [`Button::on`] makes it a toggle button (`aria-pressed`).
 #[derive(Clone, Debug, Default)]
 pub struct Button {
 	/// Label text.
@@ -119,7 +119,7 @@ impl<A: 'static> Component<A> for Button {
 		}
 		if let Some(title) = self.title {
 			if self.label.is_empty() {
-				ui.set_attr(root, "aria-label", title.clone());
+				ui.set_attr(root, "aria-label", title_name(&title));
 			}
 			ui.set_attr(root, "title", title);
 		}
@@ -132,9 +132,19 @@ impl<A: 'static> Component<A> for Button {
 	}
 }
 
+/// The accessible name a tooltip `title` in the house form `"Action  ⌘K"`
+/// gives: the action, without the keys after the two-space gap.
+pub fn title_name(title: &str) -> &str {
+	title.split_once("  ").map_or(title, |(name, _)| name).trim()
+}
+
 /// An icon-only button: `<button class="icon-btn" aria-label="…" title="…"><svg
-/// class="ico" aria-hidden="true">…</svg></button>`. Its accessible name is the
-/// label, else the title.
+/// class="ico" aria-hidden="true">…</svg></button>`.
+///
+/// Both are always set, each derived from the other when only one is given:
+/// the accessible name is the label, else the title's action
+/// ([`title_name`]); the tooltip is the title, else the label. Debug builds
+/// panic when neither is set.
 #[derive(Clone, Debug, Default)]
 pub struct IconButton {
 	/// The icon.
@@ -174,11 +184,19 @@ impl<A: 'static> Component<A> for IconButton {
 	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> NodeId {
 		let root = ui.create(Tag::Button);
 		ui.add_class(root, "icon-btn");
-		if let Some(label) = self.label.or_else(|| self.title.clone()) {
-			ui.set_attr(root, "aria-label", label);
-		}
-		if let Some(title) = self.title {
+		let label = self
+			.label
+			.clone()
+			.or_else(|| self.title.as_deref().map(|t| title_name(t).to_owned()));
+		debug_assert!(
+			label.as_deref().is_some_and(|l| !l.is_empty()),
+			"an IconButton needs a label or a title"
+		);
+		if let Some(title) = self.title.or(self.label) {
 			ui.set_attr(root, "title", title);
+		}
+		if let Some(label) = label {
+			ui.set_attr(root, "aria-label", label);
 		}
 		super::decorative_icon(ui, self.icon, root);
 		ui.append(parent, root);
