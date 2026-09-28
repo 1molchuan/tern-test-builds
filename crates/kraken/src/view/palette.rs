@@ -23,7 +23,7 @@ use crate::{
 	},
 	session::{
 		notes::Level,
-		repo::{OpenMode, RepoSession, RowAction, Selection},
+		repo::{OpenMode, RepoSession, RowAction, Selection, Travel},
 	},
 };
 
@@ -256,6 +256,8 @@ fn context(app: &Kraken) -> Context<'_> {
 			amend: r.composer.amend,
 			undo: r.undo.last().map(|x| x.undo_label()),
 			redo: r.redo.last().map(|x| x.redo_label()),
+			back: r.can_travel(Travel::Back),
+			forward: r.can_travel(Travel::Forward),
 			file: context_file(r),
 		}
 	});
@@ -674,6 +676,10 @@ fn run(app: &mut Kraken, action: Action) {
 			);
 		},
 		Action::CloseDiff => app.session.with_repo(|repo, _| repo.close_file()),
+		Action::Zoom(step) => super::diff::zoom(app, step),
+		Action::Travel(way) => {
+			super::travel::go(app, way);
+		},
 		Action::FindInDiff => super::diff::open_search(app),
 		Action::StageOpen(stage) => {
 			if let Some((path, old, _)) = open_path(app) {

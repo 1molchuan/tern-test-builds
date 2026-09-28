@@ -548,12 +548,13 @@ fn stepper(
 	let v = get(&app.session.settings);
 	let ctl = row(app, sec, label, hint);
 	let steps = Rc::new(steps);
+	let (less, more) = (format!("Decrease {label}"), format!("Increase {label}"));
 	let ui = &mut app.ui;
 	let r = ui!(ui, ctl =>
 		<div class="kp-step">
-			<button ref=minus aria-label="Less"><i:minus/></button>
+			<button ref=minus aria-label={less.clone()} title={less}><i:minus/></button>
 			<span ref=value class="v mono">{step_label(v, &steps)}</span>
-			<button ref=plus aria-label="More"><i:plus/></button>
+			<button ref=plus aria-label={more.clone()} title={more}><i:plus/></button>
 		</div>
 	);
 	for (button, sign) in [(r.minus, -1), (r.plus, 1)] {

@@ -1,0 +1,11 @@
+# Back / forward: a two-finger swipe right over the open diff goes back
+# (closes it, the working tree stays selected), a swipe left comes forward
+# again; ⌘[ / ⌘] are the keys.
+view diff
+shot swipe-diff
+swipe right 760 460
+wait 700
+shot swipe-back
+swipe left 760 460
+wait 700
+shot swipe-forward

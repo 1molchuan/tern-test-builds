@@ -51,7 +51,6 @@ body{font-size:13.5px}
 .logo .ico{width:18px;height:18px;stroke-width:1.5}
 .tb-btn.repo-btn .ws-av{font-size:10px}
 .tb-btn.repo-btn .nm{max-width:220px;overflow:hidden;text-overflow:ellipsis}
-.tb-btn.repo-btn .tabs-n{font:500 11px/1 var(--mono);color:var(--t3);padding:3px 5px;border-radius:5px;background:var(--l1)}
 #crumbs .seg .ico{width:14px;height:14px;margin-right:6px;color:var(--t3)}
 #crumbs .seg.cur .ico{color:var(--t2)}
 #crumbs .seg .ab{margin-left:8px;font:11.5px var(--mono);color:var(--t3);display:inline-flex;gap:6px}
@@ -72,40 +71,41 @@ body{font-size:13.5px}
 /* ---------- sidebar: the ref digest (every kind at once) and its rail.
    The digest keeps its full width while #sidebar's width springs (kit
    RailMorph); on the rail it hides and the kind icons take over. */
-#sidebar.kd-host{padding:0;gap:0;overflow:hidden;transition:none}
-html.kd-rail{--side:56px}
-html.kd-rail #sidebar.kd-host{width:56px}
-.kd{--kd-w:244px;position:absolute;left:0;top:0;bottom:0;width:var(--kd-w);display:flex;flex-direction:column;padding:4px 10px 12px 12px}
-@media (max-width:1360px){.kd{--kd-w:224px}}
-#sidebar.rail .kd{opacity:0;visibility:hidden;pointer-events:none}
-#sidebar.morph .kd{visibility:visible}
-.kd .nv-filter{height:30px;margin-bottom:8px}
-.kd .gone{display:none}
-.kd-list{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;display:flex;flex-direction:column;gap:8px;padding-bottom:8px}
-.kd-list::-webkit-scrollbar{display:none}
-.kd-foot{flex:none;display:flex;flex-direction:column;gap:10px}
+#sidebar.ks-host{padding:0;gap:0;overflow:hidden;transition:none}
+html.ks-railed{--side:56px}
+html.ks-railed #sidebar.ks-host{width:56px}
+.ks{--ks-w:244px;position:absolute;left:0;top:0;bottom:0;width:var(--ks-w);display:flex;flex-direction:column;padding:4px 10px 12px 12px}
+@media (max-width:1360px){.ks{--ks-w:224px}}
+#sidebar.rail .ks{opacity:0;visibility:hidden;pointer-events:none}
+#sidebar.morph .ks{visibility:visible}
+.ks .nv-filter{height:30px;margin-bottom:8px}
+.ks .gone{display:none}
+.ks-list{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;display:flex;flex-direction:column;gap:8px;padding-bottom:8px}
+.ks-list::-webkit-scrollbar{display:none}
+.ks-foot{flex:none;display:flex;flex-direction:column;gap:10px}
 
 /* sections: kit groups; the title folds them, the count stays, the action shows on hover */
-.kd .nav-group{flex:none}
-.kd .nav-head{height:26px;gap:6px;padding:0 6px 0 10px;font-size:12px;font-weight:500;color:var(--t3)}
-.kd .nav-head .n{order:1;margin-left:0;font:11px var(--mono);color:var(--t4);font-variant-numeric:tabular-nums}
-.kd .nav-group:hover .nav-head .n{display:inline}
-.kd .nav-head .chev{order:2;width:11px;height:11px;color:var(--t4)}
-.kd .nav-head .act{order:3;margin:0 0 0 auto;display:none}
-.kd .nav-group:hover .nav-head .act{display:none}
-.kd .nav-head:hover .act,.kd .nav-head:focus-visible .act{display:grid}
-.kd .nav-items>div{gap:1px}
-.kd-recent{display:flex;flex-direction:column}
-.kd-recent .nav-head{cursor:default}
-.kd-rows{display:flex;flex-direction:column;gap:1px}
-.kd .nav-fold,.kd .nav-fold:hover{height:24px;padding:0 10px;background:none;color:var(--t4)}
-.kd .nv-empty{padding:2px 10px}
+.ks .nav-group{flex:none}
+.ks .nav-head{height:26px;gap:6px;padding:0 6px 0 10px;font-size:12px;font-weight:500;color:var(--t3)}
+.ks .nav-head .n{order:1;margin-left:0;font:11px var(--mono);color:var(--t4);font-variant-numeric:tabular-nums}
+.ks .nav-group:hover .nav-head .n{display:inline}
+.ks .nav-head .chev{order:2;width:11px;height:11px;color:var(--t4)}
+.ks .nav-head .act{order:3;margin:0 0 0 auto;display:none}
+.ks .nav-group:hover .nav-head .act{display:none}
+.ks .nav-head:hover .act,.ks .nav-head:focus-visible .act{display:grid}
+.ks .nav-items>div{gap:1px}
+.ks-recent{display:flex;flex-direction:column}
+.ks-recent .nav-head{cursor:default}
+.ks-rows{display:flex;flex-direction:column;gap:1px}
+.ks .nav-fold,.ks .nav-fold:hover{height:auto;min-height:24px;padding:3px 10px;background:none;color:var(--t4);white-space:normal;line-height:1.4}
+.ks .nav-fold .lbl{overflow:visible}
+.ks .nv-empty{padding:2px 10px}
 
 /* rows: 24px, folders with a turning chevron, the checked-out branch bold with a check */
-.kd .nav-row{height:24px;gap:8px;padding:0 8px 0 10px;border-radius:7px;font-size:12.5px}
-.kd .nav-row .ico{width:14px;height:14px;flex:none}
-.kd .nav-row .meta{font-size:11px}
-.kd .nav-row .lbl .dim{color:var(--t4)}
+.ks .nav-row{height:24px;gap:8px;padding:0 8px 0 10px;border-radius:7px;font-size:12.5px}
+.ks .nav-row .ico{width:14px;height:14px;flex:none}
+.ks .nav-row .meta{font-size:11px}
+.ks .nav-row .lbl .dim{color:var(--t4)}
 .nav-row.cur .lbl{color:var(--t1);font-weight:550}
 .nav-row.cur>.ico{color:var(--ok)}
 .nav-row.folder .lbl{color:var(--t3)}
@@ -116,42 +116,42 @@ html.kd-rail #sidebar.kd-host{width:56px}
 .nav-row .meta .ab .up{color:var(--accent-ink)}
 .nav-row .meta .ab .dn{color:var(--ink-pen)}
 .nav-row .meta .gone{color:var(--bad);font-family:var(--sans)}
-.nav-row.drop-target,.kd-chip.drop-target{background:rgba(var(--accent-rgb),.12);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.4)}
+.nav-row.drop-target,.ks-chip.drop-target{background:rgba(var(--accent-rgb),.12);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.4)}
 
 /* remotes: one row each, their branches in a sub-list capped at 5½ rows that fades while more is below */
-.kd-remote .lbl,.kd .nav-row.folder.kd-remote .lbl{color:var(--t1)}
-.kd-remote .meta{color:var(--t3)}
-.kd-sub{flex:none;display:flex;flex-direction:column;gap:1px;max-height:calc(25px * 5.5);overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:var(--l3) transparent}
-.kd-sub.ovf{mask-image:linear-gradient(#000 calc(100% - 22px),transparent)}
-.kd-sub.ovf.end{mask-image:none}
+.ks-remote .lbl,.ks .nav-row.folder.ks-remote .lbl{color:var(--t1)}
+.ks-remote .meta{color:var(--t3)}
+.ks-sub{flex:none;display:flex;flex-direction:column;gap:1px;max-height:calc(25px * 5.5);overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:var(--l3) transparent}
+.ks-sub.ovf{mask-image:linear-gradient(#000 calc(100% - 22px),transparent)}
+.ks-sub.ovf.end{mask-image:none}
 
 /* tags and stashes: chip clouds, the newest tag tinted */
-.kd-cloud{display:flex;flex-wrap:wrap;gap:4px;padding:2px 8px 2px 10px}
-.kd-chip{height:22px;max-width:100%;min-width:0;padding:0 7px;border-radius:var(--r-chip);display:inline-flex;align-items:center;gap:5px;font:500 11.5px/1 var(--mono);color:var(--t2);background:var(--chip-bg);transition:background .12s,color .12s}
-.kd-chip:hover{background:var(--l2);color:var(--t1)}
-.kd-chip .ico{width:11px;height:11px;flex:none;color:var(--t3)}
-.kd-chip span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.kd-chip.latest{color:#9a6208;background:rgba(217,138,11,.1);box-shadow:inset 0 0 0 1px rgba(217,138,11,.26)}
-[data-theme=dark] .kd-chip.latest{color:#f5b13d}
-.kd-chip.st{font:400 12px/1 var(--sans)}
+.ks-cloud{display:flex;flex-wrap:wrap;gap:4px;padding:2px 8px 2px 10px}
+.ks-chip{height:22px;max-width:100%;min-width:0;padding:0 7px;border-radius:var(--r-chip);display:inline-flex;align-items:center;gap:5px;font:500 11.5px/1 var(--mono);color:var(--t2);background:var(--chip-bg);transition:background .12s,color .12s}
+.ks-chip:hover{background:var(--l2);color:var(--t1)}
+.ks-chip .ico{width:11px;height:11px;flex:none;color:var(--t3)}
+.ks-chip span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ks-chip.latest{color:#9a6208;background:rgba(217,138,11,.1);box-shadow:inset 0 0 0 1px rgba(217,138,11,.26)}
+[data-theme=dark] .ks-chip.latest{color:#f5b13d}
+.ks-chip.st{font:400 12px/1 var(--sans)}
 
 /* the rail: one icon per non-empty kind with a count pip, the branch button at the foot */
-.kd-rail{position:absolute;left:0;top:0;width:56px;padding-top:4px;display:flex;flex-direction:column;align-items:center;gap:2px;visibility:hidden;pointer-events:none}
-#sidebar.rail .kd-rail{visibility:visible;pointer-events:auto}
-#sidebar.morph .kd-rail,#sidebar.morph .kd-rfoot{visibility:visible}
-.kd-rk,.kd-rfoot{position:relative;width:36px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--t3);transition:background .15s,color .15s}
-.kd-rk:hover,.kd-rfoot:hover{background:var(--l1);color:var(--t1)}
-.kd-rk>.ico{width:15px;height:15px}
-.kd-rk.gone{display:none}
-.kd-rfoot{position:absolute;left:10px;bottom:12px;visibility:hidden;pointer-events:none}
-#sidebar.rail .kd-rfoot{visibility:visible;pointer-events:auto}
-.kd-rfoot .ic{display:grid;place-items:center}
-.kd-rfoot .ic .ico{width:16px;height:16px}
-.kd-rk .n,.kd-rfoot .n{position:absolute;top:1px;left:50%;margin-left:5px;min-width:15px;height:15px;padding:0 4px;border-radius:999px;font:600 9.5px/15px var(--mono);text-align:center;color:var(--t2);background:var(--panel);box-shadow:0 0 0 1px var(--l2),0 0 0 3px var(--page);pointer-events:none;font-variant-numeric:tabular-nums}
-.kd-rfoot .n{display:none;color:#fff;background:var(--accent);box-shadow:0 0 0 2px var(--page)}
-.kd-rfoot .n.has{display:block}
-.kd-rfoot .n.warm{background:var(--ink-pen)}
-#sidebar.morph .kd-rk,#sidebar.morph .kd-rfoot{transition:none}
+.ks-rail{position:absolute;left:0;top:0;width:56px;padding-top:4px;display:flex;flex-direction:column;align-items:center;gap:2px;visibility:hidden;pointer-events:none}
+#sidebar.rail .ks-rail{visibility:visible;pointer-events:auto}
+#sidebar.morph .ks-rail,#sidebar.morph .ks-rfoot{visibility:visible}
+.ks-rk,.ks-rfoot{position:relative;width:36px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--t3);transition:background .15s,color .15s}
+.ks-rk:hover,.ks-rfoot:hover{background:var(--l1);color:var(--t1)}
+.ks-rk>.ico{width:15px;height:15px}
+.ks-rk.gone{display:none}
+.ks-rfoot{position:absolute;left:10px;bottom:12px;visibility:hidden;pointer-events:none}
+#sidebar.rail .ks-rfoot{visibility:visible;pointer-events:auto}
+.ks-rfoot .ic{display:grid;place-items:center}
+.ks-rfoot .ic .ico{width:16px;height:16px}
+.ks-rk .n,.ks-rfoot .n{position:absolute;top:1px;left:50%;margin-left:5px;min-width:15px;height:15px;padding:0 4px;border-radius:999px;font:600 9.5px/15px var(--mono);text-align:center;color:var(--t2);background:var(--panel);box-shadow:0 0 0 1px var(--l2),0 0 0 3px var(--page);pointer-events:none;font-variant-numeric:tabular-nums}
+.ks-rfoot .n{display:none;color:#fff;background:var(--accent);box-shadow:0 0 0 2px var(--page)}
+.ks-rfoot .n.has{display:block}
+.ks-rfoot .n.warm{background:var(--ink-pen)}
+#sidebar.morph .ks-rk,#sidebar.morph .ks-rfoot{transition:none}
 .op-card{border-radius:12px;padding:11px 12px;background:rgba(217,138,11,.08);box-shadow:inset 0 0 0 1px rgba(217,138,11,.28);font-size:12.5px;color:var(--t2);display:flex;flex-direction:column;gap:8px;flex:none}
 .op-card .sc-title{margin:0;color:var(--warn)}
 .op-card .sc-title .ico{width:14px;height:14px}

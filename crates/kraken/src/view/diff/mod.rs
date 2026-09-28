@@ -6,8 +6,9 @@
 //!   the find bar and the floating bar for picked lines.
 //! - [`body`]: the virtualized rows (unified, split, whole file, or the
 //!   provisional file view of a diff still streaming in) with background syntax
-//!   highlighting ([`syntax`]), intraline marks, find hits, line picking and
-//!   the load / binary / error states; [`model`] maps visual rows to diff rows.
+//!   highlighting ([`stencil_kit::highlight::Job`]), intraline marks, find
+//!   hits, line picking and the load / binary / error states; [`model`] maps
+//!   visual rows to diff rows.
 //! - [`media`]: old / new previews of images and the binary, too-large and
 //!   missing-LFS cards.
 //! - [`minimap`]: the change rail beside the rows.
@@ -22,13 +23,15 @@ mod history;
 mod media;
 mod minimap;
 mod model;
-mod syntax;
 
-use stencil_ui::{NodeId, ui};
+use stencil_ui::{Event, EventKind, NodeId, ScrollBehavior, ScrollPhase, ui};
 
 pub use self::head::{cycle_whitespace, hunk, step_file, toggle_hunk_view, toggle_wrap};
 use super::Kraken;
-use crate::session::repo::{Open, OpenMode};
+use crate::{
+	session::repo::{Open, OpenMode},
+	settings::{EDITOR_FONT_DEFAULT, EDITOR_FONT_MAX, EDITOR_FONT_MIN},
+};
 
 /// Mounted nodes of the surface.
 #[derive(Clone, Copy, Debug, Default)]
@@ -80,6 +83,19 @@ pub struct Diff {
 	history: history::History,
 	/// Uploaded image previews.
 	media:   media::Media,
+	/// The unrounded text size (px) while a pinch is under way.
+	pinch:   Option<f32>,
+}
+
+/// A step of the diff text size (⌘+ / ⌘- / ⌘0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zoom {
+	/// One pixel larger.
+	In,
+	/// One pixel smaller.
+	Out,
+	/// The default size.
+	Reset,
 }
 
 /// Mounts the (hidden) surface into the surface region.
@@ -145,7 +161,70 @@ pub fn mount(app: &mut Kraken) {
 		mini:   r.mini,
 		foot:   r.foot,
 	};
+	app.ui.on(r.root, EventKind::Magnify, pinch);
 	minimap::install(app);
+}
+
+/// ⌘+ / ⌘- / ⌘0 over an open diff: steps the text size (persisted).
+pub fn zoom(app: &mut Kraken, step: Zoom) {
+	let size = app.session.settings.editor_font_size;
+	let size = match step {
+		Zoom::In => size.saturating_add(1),
+		Zoom::Out => size.saturating_sub(1),
+		Zoom::Reset => EDITOR_FONT_DEFAULT,
+	};
+	set_font(app, size, None);
+	app.session.save_settings();
+	app.render();
+}
+
+/// A pinch over the diff scales its text about the fingers, saved when the
+/// fingers lift (a phaseless Ctrl+wheel pinch step moves at least 1 px).
+fn pinch(app: &mut Kraken, ev: &mut Event) {
+	if open(app).is_none() {
+		return;
+	}
+	ev.prevent();
+	let now = app.session.settings.editor_font_size;
+	let base = app.diff.pinch.unwrap_or_else(|| f32::from(now));
+	let range = f32::from(EDITOR_FONT_MIN)..=f32::from(EDITOR_FONT_MAX);
+	let size = (base * ev.scale).clamp(*range.start(), *range.end());
+	let live = matches!(ev.phase, ScrollPhase::Began | ScrollPhase::Changed);
+	app.diff.pinch = live.then_some(size);
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a clamped px size")]
+	let mut px = size.round() as u16;
+	if ev.phase == ScrollPhase::None && px == now && (ev.scale - 1.0).abs() > f32::EPSILON {
+		px = if ev.scale > 1.0 {
+			now.saturating_add(1)
+		} else {
+			now.saturating_sub(1)
+		};
+	}
+	set_font(app, px, Some(ev.y));
+	if !live {
+		app.session.save_settings();
+	}
+	app.render();
+}
+
+/// Sets the diff text size to `px` (clamped), keeping the row at viewport
+/// `anchor` (else the top row) where it was.
+fn set_font(app: &mut Kraken, px: u16, anchor: Option<f32>) {
+	let px = px.clamp(EDITOR_FONT_MIN, EDITOR_FONT_MAX);
+	if px == app.session.settings.editor_font_size {
+		return;
+	}
+	app.session.settings.editor_font_size = px;
+	let scroll = app.diff.n.scroll;
+	let (old_rh, rect) = (app.diff.body.row_height(), app.ui.rect(scroll));
+	let [x, top] = app.ui.node(scroll).scroll;
+	let ay = anchor.map_or(0.0, |y| (y - rect.y).clamp(0.0, rect.h));
+	sync(app);
+	let rh = app.diff.body.row_height();
+	if old_rh > 0.0 && rh > 0.0 {
+		let y = ((top + ay) * rh / old_rh - ay).max(0.0);
+		app.ui.scroll_to(scroll, x, y, ScrollBehavior::Instant);
+	}
 }
 
 /// Syncs the surface with the open file.

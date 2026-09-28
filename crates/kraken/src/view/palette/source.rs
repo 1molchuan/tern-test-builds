@@ -16,9 +16,9 @@ use crate::{
 		Branch, Commit, DiffRequest, Head, LfsOp, Oid, PullMode, ResetMode, Scope as DiffScope,
 		WorkingFile,
 	},
-	session::repo::{OpenMode, RowAction},
+	session::repo::{OpenMode, RowAction, Travel},
 	settings::ThemePref,
-	view::prefs::Page,
+	view::{diff::Zoom, prefs::Page},
 };
 
 /// Most loaded commits the Commits group scans per keystroke (newest
@@ -138,6 +138,10 @@ pub enum Action {
 	ToggleHistory,
 	/// Close the diff surface.
 	CloseDiff,
+	/// Step the diff text size.
+	Zoom(Zoom),
+	/// Back or forward through selections and opened diffs.
+	Travel(Travel),
 	/// Find in the open diff.
 	FindInDiff,
 	/// Stage (`true`) or unstage the open working-tree file.
@@ -386,6 +390,10 @@ pub struct RepoCtx<'a> {
 	pub undo:      Option<String>,
 	/// Label of the operation redo would re-apply.
 	pub redo:      Option<String>,
+	/// There is a selection or diff to go back to.
+	pub back:      bool,
+	/// There is a step back to undo.
+	pub forward:   bool,
 	/// The file View diff / View file / File history open without a diff
 	/// open (the first changed file, or the selected commit's first file).
 	pub file:      Option<DiffRequest>,
@@ -641,6 +649,21 @@ fn editor(ctx: &Context<'_>) -> Vec<Item> {
 			.kbd(&["⌘", "F"])
 			.keys("search"),
 	);
+	items.push(
+		Item::new(g, "Larger text", Icon::Plus, Action::Zoom(Zoom::In))
+			.kbd(&["⌘", "+"])
+			.keys("zoom in font size bigger pinch"),
+	);
+	items.push(
+		Item::new(g, "Smaller text", Icon::Minus, Action::Zoom(Zoom::Out))
+			.kbd(&["⌘", "-"])
+			.keys("zoom out font size pinch"),
+	);
+	items.push(
+		Item::new(g, "Default text size", Icon::Type, Action::Zoom(Zoom::Reset))
+			.kbd(&["⌘", "0"])
+			.keys("zoom reset actual font size"),
+	);
 	match open.wip {
 		Some(false) => {
 			if open.picked {
@@ -844,6 +867,20 @@ fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, items: &mut Vec<Item>) {
 	if let Some(label) = &repo.redo {
 		items.push(
 			Item::new(g, format!("Redo {label}"), Icon::Redo, Action::Redo).kbd(&["⇧", "⌘", "Z"]),
+		);
+	}
+	if repo.back {
+		items.push(
+			Item::new(g, "Go back", Icon::Back, Action::Travel(Travel::Back))
+				.kbd(&["⌘", "["])
+				.keys("previous selection history navigate swipe"),
+		);
+	}
+	if repo.forward {
+		items.push(
+			Item::new(g, "Go forward", Icon::ChevR, Action::Travel(Travel::Forward))
+				.kbd(&["⌘", "]"])
+				.keys("next selection history navigate swipe"),
 		);
 	}
 	let terminal = if ctx.terminal {
@@ -1278,6 +1315,8 @@ mod tests {
 					amend: false,
 					undo: None,
 					redo: None,
+					back: false,
+					forward: false,
 					file: None,
 				}),
 				tabs:      vec![TabCtx {

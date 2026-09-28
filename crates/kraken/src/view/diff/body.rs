@@ -3,7 +3,7 @@
 //! they scroll in or their state (picked, find hit, current hunk) changes.
 //!
 //! Lines are split into spans at token, intraline-mark and find-hit
-//! boundaries; tokens come from a background [`Highlight`] job, so rows
+//! boundaries; tokens come from a background highlight [`Job`], so rows
 //! first show plain and re-render as their spans land. While a diff streams
 //! in, the new side shows as a provisional whole-file view. Long lines
 //! scroll sideways together (a shared offset applied to every row's text)
@@ -16,17 +16,17 @@
 
 use std::{rc::Rc, sync::Arc};
 
+use stencil_kit::highlight::{Job, Spans, Token};
 use stencil_ui::{Event, NodeId, PointerButton, ScrollBehavior, Tag, Ui, ui};
 
 use super::{
 	Kraken, minimap,
 	model::{self, Layout, Side, Vis},
-	syntax::Highlight,
 };
 use crate::{
 	git::model::{DiffDoc, FileDoc, Line, RowKind, Scope, short},
-	highlight::{Spans, Token},
 	session::repo::{Lines, Open, OpenMode, RowAction, rev_of},
+	settings::{EDITOR_FONT_MAX, EDITOR_FONT_MIN},
 	view::{fmt, menus},
 };
 
@@ -222,7 +222,7 @@ enum HlSource {
 /// The background highlighting of what the body shows.
 struct Hl {
 	/// The job.
-	job:    Highlight,
+	job:    Job,
 	/// What it was fed.
 	source: HlSource,
 	/// `Sides`: the lines fed so far, old and new.
@@ -236,7 +236,7 @@ impl Hl {
 	/// Starts a job for `path`.
 	fn start(app: &Kraken, path: &str, source: HlSource) -> Self {
 		Self {
-			job: Highlight::start(path.to_owned(), app.session.waker.callback()),
+			job: Job::start(path.to_owned(), app.session.waker.callback()),
 			source,
 			sides: [Lines::default(), Lines::default()],
 			rows: Vec::new(),
@@ -404,7 +404,11 @@ pub fn sync(app: &mut Kraken) {
 	let key = BodyKey {
 		show: show.key(),
 		split: app.session.settings.diff_split && matches!(show, Show::Diff(_)),
-		font: app.session.settings.editor_font_size.clamp(8, 32),
+		font: app
+			.session
+			.settings
+			.editor_font_size
+			.clamp(EDITOR_FONT_MIN, EDITOR_FONT_MAX),
 		dark: app.theme == stencil_kit::Theme::Dark,
 		pick: open.mode == OpenMode::Diff
 			&& matches!(open.request.scope, Scope::Staged | Scope::Unstaged)
@@ -1457,17 +1461,18 @@ pub const fn release(app: &mut Kraken, _: &mut Event) {
 }
 
 /// Sideways wheel (or Shift+wheel) scrolls long lines (not while they
-/// wrap).
+/// wrap). A sideways scroll the lines cannot take (at either end) is left
+/// alone, so it can become a back / forward swipe.
 pub fn wheel(app: &mut Kraken, ev: &mut Event) {
 	if app.diff.body.cols > 0 {
 		return;
 	}
 	let [dx, dy] = ev.delta;
+	let sideways = dx != 0.0;
 	let dx = if ev.mods.shift && dx == 0.0 { dy } else { dx };
 	if dx == 0.0 || (dx.abs() < dy.abs() && !ev.mods.shift) {
 		return;
 	}
-	ev.prevent();
 	let Kraken { ui, diff, .. } = app;
 	let b = &mut diff.body;
 	let Some(cell) = b.slots.iter().find_map(|s| s.cells.first().copied()) else {
@@ -1477,8 +1482,12 @@ pub fn wheel(app: &mut Kraken, ev: &mut Event) {
 	let max = ((b.wide as f32).mul_add(b.cw, 24.0) - width).max(0.0);
 	let kx = (b.kx + dx).clamp(0.0, max);
 	if (kx - b.kx).abs() < 0.5 {
+		if !sideways {
+			ev.prevent();
+		}
 		return;
 	}
+	ev.prevent();
 	b.kx = kx;
 	let transform = format!("translateX({}px)", -kx);
 	for s in &b.slots {

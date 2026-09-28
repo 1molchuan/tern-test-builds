@@ -30,10 +30,54 @@ use crate::{
 	},
 };
 
+/// Back / forward entries kept per repository ([`RepoSession::travel`]).
+const NAV_DEPTH: usize = 50;
+
 /// History rows requested first.
 pub const FIRST_PAGE: usize = 500;
 /// The most history rows ever requested.
 pub const MAX_LIMIT: usize = 100_000;
+
+/// A direction through the selection and diff surface history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Travel {
+	/// To where the user was before (⌘[, swipe right).
+	Back,
+	/// Undo a step back (⌘], swipe left).
+	Forward,
+}
+
+/// Where the user was: the selection and the file open in the diff surface
+/// (its home trees, whitespace-neutral) with its mode.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Place {
+	/// The selection.
+	sel:  Selection,
+	/// The open file and how it showed.
+	open: Option<(DiffRequest, OpenMode)>,
+}
+
+/// The bounded back / forward stacks of [`Place`]s, newest last.
+#[derive(Clone, Debug, Default)]
+struct Nav {
+	/// Places to go back to.
+	back:      Vec<Place>,
+	/// Places stepped back from.
+	forward:   Vec<Place>,
+	/// The newest step left for a graph search hit: further hits replace
+	/// the current place instead of adding steps.
+	searching: bool,
+}
+
+impl Nav {
+	/// The stack `way` pops from.
+	const fn stack(&self, way: Travel) -> &Vec<Place> {
+		match way {
+			Travel::Back => &self.back,
+			Travel::Forward => &self.forward,
+		}
+	}
+}
 
 /// What the inspector shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -360,8 +404,13 @@ pub struct RepoSession {
 	pub root:            PathBuf,
 	/// The git worker.
 	worker:              Worker,
-	/// The latest snapshot (provisional until `ready`).
+	/// The latest snapshot (provisional until `ready`). Replace it with
+	/// [`Self::set_snapshot`]; status updates change `working` and
+	/// `operation` in place.
 	pub snap:            Rc<Snapshot>,
+	/// Bumped by every [`Self::set_snapshot`], never by status updates: what
+	/// the history rows show changes only when it does.
+	history:             u64,
 	/// A real (non-cached) snapshot arrived; mutations are allowed.
 	pub ready:           bool,
 	/// History rows requested.
@@ -405,6 +454,8 @@ pub struct RepoSession {
 	/// Compose asked with nothing staged: its patch is requested once the
 	/// Stage all it started finishes.
 	compose_after_stage: bool,
+	/// Back / forward history of selections and open files.
+	nav:                 Nav,
 	/// Latest tickets.
 	tickets:             Tickets,
 }
@@ -457,6 +508,7 @@ impl RepoSession {
 			root,
 			worker,
 			snap: Rc::new(snap),
+			history: 0,
 			ready: false,
 			limit: FIRST_PAGE,
 			sel: Selection::None,
@@ -478,6 +530,7 @@ impl RepoSession {
 			whitespace: Whitespace::Exact,
 			staging: None,
 			compose_after_stage: false,
+			nav: Nav::default(),
 			tickets: Tickets { snapshot, ..Tickets::default() },
 		}
 	}
@@ -519,7 +572,7 @@ impl RepoSession {
 				}
 				self.tickets.snapshot = self.tickets.snapshot.max(ticket);
 				self.ready |= !snap.provisional;
-				self.snap = Rc::from(snap);
+				self.set_snapshot(Rc::from(snap));
 				self.after_snapshot();
 			},
 			Event::Status { working, operation } => {
@@ -707,6 +760,19 @@ impl RepoSession {
 		}
 	}
 
+	/// Replaces the whole snapshot (history, refs and status).
+	pub fn set_snapshot(&mut self, snap: Rc<Snapshot>) {
+		self.snap = snap;
+		self.history += 1;
+	}
+
+	/// Changes with every [`Self::set_snapshot`] and only then: equal values
+	/// mean the commits, their layout and every ref are unchanged, whatever
+	/// happened to the working tree.
+	pub const fn history(&self) -> u64 {
+		self.history
+	}
+
 	/// Keeps selection, detail and the open diff consistent with a new
 	/// snapshot.
 	fn after_snapshot(&mut self) {
@@ -801,15 +867,24 @@ impl RepoSession {
 
 	/// Selects the working tree.
 	pub fn select_wip(&mut self) {
+		let before = self.place();
 		self.sel = Selection::Wip;
 		self.detail = None;
 		self.range = None;
 		self.ai = None;
 		self.touch();
+		self.record(before);
 	}
 
 	/// Clears the selection (closes the inspector).
 	pub fn clear_selection(&mut self) {
+		let before = self.place();
+		self.unselect();
+		self.record(before);
+	}
+
+	/// Clears the selection without recording a history step.
+	fn unselect(&mut self) {
 		self.sel = Selection::None;
 		self.detail = None;
 		self.range = None;
@@ -820,11 +895,18 @@ impl RepoSession {
 	/// Clicks commit `id`: plain selects it, `extend` (Shift) selects the
 	/// graph range from the anchor, `toggle` (⌘) adds or removes it.
 	pub fn select_commit(&mut self, id: &str, extend: bool, toggle: bool) {
+		let before = self.place();
+		self.pick_commit(id, extend, toggle);
+		self.record(before);
+	}
+
+	/// [`Self::select_commit`] without recording a history step.
+	fn pick_commit(&mut self, id: &str, extend: bool, toggle: bool) {
 		let index = |id: &str| self.snap.commits.iter().position(|c| c.id == id);
 		let ids = match (&self.sel, extend, toggle) {
 			(Selection::Commits { anchor, .. }, true, _) => {
 				let (Some(a), Some(b)) = (index(anchor), index(id)) else {
-					return self.select_commit(id, false, false);
+					return self.pick_commit(id, false, false);
 				};
 				let (lo, hi) = (a.min(b), a.max(b));
 				let ids = self.snap.commits[lo..=hi]
@@ -848,7 +930,7 @@ impl RepoSession {
 		};
 		if let Some(ids) = ids {
 			if ids.is_empty() {
-				return self.clear_selection();
+				return self.unselect();
 			}
 			self.sel = Selection::Commits { ids, anchor: id.to_owned() };
 		}
@@ -892,10 +974,12 @@ impl RepoSession {
 	/// Selects a commit outside the graph (a stash entry) to show its
 	/// detail.
 	pub fn inspect(&mut self, id: &str) {
+		let before = self.place();
 		self.sel = Selection::Commits { ids: vec![id.to_owned()], anchor: id.to_owned() };
 		self.ai = None;
 		self.load_selection();
 		self.touch();
+		self.record(before);
 	}
 
 	/// Selects `id` and scrolls the graph to it, paging history in when it
@@ -951,6 +1035,126 @@ impl RepoSession {
 		self.touch();
 	}
 
+	// ---------------------------------------------------------- back / forward
+
+	/// Where the user is now.
+	fn place(&self) -> Place {
+		Place {
+			sel:  self.sel.clone(),
+			open: self.open.as_ref().map(|o| {
+				let mut request = o.request.clone();
+				request.scope = o.home.clone();
+				request.whitespace = Whitespace::Exact;
+				(request, o.mode)
+			}),
+		}
+	}
+
+	/// Records `before` as a back step when the user moved away from it:
+	/// the forward stack clears, repeats collapse and the oldest step goes
+	/// past [`NAV_DEPTH`].
+	fn record(&mut self, before: Place) {
+		if before == self.place() {
+			return;
+		}
+		self.nav.searching = false;
+		self.nav.forward.clear();
+		if self.nav.back.last() != Some(&before) {
+			self.nav.back.push(before);
+			if self.nav.back.len() > NAV_DEPTH {
+				self.nav.back.remove(0);
+			}
+		}
+	}
+
+	/// Whether `place` differs from `here` and its selection still exists.
+	fn can_visit(&self, place: &Place, here: &Place) -> bool {
+		place != here
+			&& match &place.sel {
+				Selection::Commits { ids, .. } => ids.iter().any(|id| self.has_commit(id)),
+				_ => true,
+			}
+	}
+
+	/// Whether commit `id` is loaded (or may be, while history continues).
+	fn has_commit(&self, id: &str) -> bool {
+		let snap = &self.snap;
+		snap.has_more
+			|| snap.commits.iter().any(|c| c.id == id)
+			|| snap.stashes.iter().any(|s| s.target == id)
+	}
+
+	/// Whether there is somewhere to go `way`.
+	pub fn can_travel(&self, way: Travel) -> bool {
+		let here = self.place();
+		self.nav.stack(way).iter().any(|p| self.can_visit(p, &here))
+	}
+
+	/// Goes back or forward one step, skipping steps that no longer exist;
+	/// false when there is nowhere to go.
+	pub fn travel(&mut self, way: Travel) -> bool {
+		let here = self.place();
+		let (mut from, mut to) = match way {
+			Travel::Back => (std::mem::take(&mut self.nav.back), std::mem::take(&mut self.nav.forward)),
+			Travel::Forward => {
+				(std::mem::take(&mut self.nav.forward), std::mem::take(&mut self.nav.back))
+			},
+		};
+		let mut next = None;
+		while let Some(place) = from.pop() {
+			if self.can_visit(&place, &here) {
+				next = Some(place);
+				break;
+			}
+		}
+		if next.is_some() {
+			to.push(here);
+		}
+		(self.nav.back, self.nav.forward) = match way {
+			Travel::Back => (from, to),
+			Travel::Forward => (to, from),
+		};
+		let Some(place) = next else {
+			return false;
+		};
+		self.nav.searching = false;
+		self.visit(place);
+		true
+	}
+
+	/// Restores `place`: its selection (dropping commits that are gone,
+	/// revealing the anchor in the graph) and its open file.
+	fn visit(&mut self, place: Place) {
+		self.ai = None;
+		match place.sel {
+			Selection::Commits { mut ids, mut anchor } => {
+				ids.retain(|id| self.has_commit(id));
+				if !ids.contains(&anchor) {
+					anchor.clone_from(&ids[0]);
+				}
+				self.reveal = self.snap.commits.iter().position(|c| c.id == anchor);
+				self.sel = Selection::Commits { ids, anchor };
+				self.load_selection();
+			},
+			sel => {
+				self.sel = sel;
+				self.detail = None;
+				self.range = None;
+			},
+		}
+		let now = self.place().open;
+		match place.open {
+			Some(open) if now.as_ref() == Some(&open) => {},
+			Some((mut request, mode)) => {
+				request.whitespace = self.whitespace;
+				self.load_open(request, mode, false);
+				self.after_status();
+			},
+			None => self.open = None,
+		}
+		self.touch();
+	}
+
 	// --------------------------------------------------------------- search
 
 	/// Opens graph search (or keeps it open).
@@ -994,9 +1198,15 @@ impl RepoSession {
 			.as_ref()
 			.and_then(|s| s.hits.get(s.cur).copied());
 		if let Some(row) = hit {
+			// One step back leaves the whole search, not each hit typed past.
+			let before = self.place();
 			let id = self.snap.commits[row].id.clone();
-			self.select_commit(&id, false, false);
+			self.pick_commit(&id, false, false);
 			self.reveal = Some(row);
+			if !self.nav.searching && before != self.place() {
+				self.record(before);
+				self.nav.searching = true;
+			}
 		}
 		self.touch();
 	}
@@ -1006,9 +1216,11 @@ impl RepoSession {
 	/// Opens a file's diff (or its whole file / history, per `mode`), with
 	/// the session's whitespace mode.
 	pub fn open_file(&mut self, mut request: DiffRequest, mode: OpenMode) {
+		let before = self.place();
 		request.whitespace = self.whitespace;
 		self.load_open(request, mode, false);
 		self.touch();
+		self.record(before);
 	}
 
 	/// Sets how diffs treat whitespace and reloads the open diff with it.
@@ -1214,8 +1426,10 @@ impl RepoSession {
 
 	/// Closes the diff surface.
 	pub fn close_file(&mut self) {
+		let before = self.place();
 		self.open = None;
 		self.touch();
+		self.record(before);
 	}
 
 	/// Switches the open file between diff, whole file and history.
@@ -1846,7 +2060,8 @@ mod tests {
 	};
 
 	use super::{
-		HunkMove, OpenMode, Quiet, RepoSession, Selection, adjacent, diff_hits, graph_hits, hunk_move,
+		HunkMove, NAV_DEPTH, OpenMode, Quiet, RepoSession, Selection, Travel, adjacent, diff_hits,
+		graph_hits, hunk_move,
 	};
 	use crate::{
 		git::{
@@ -1929,6 +2144,48 @@ mod tests {
 			assert!(start.elapsed() < Duration::from_secs(15), "timed out; notes: {:?}", notes.list);
 			session.poll(notes, Quiet::default());
 			std::thread::sleep(Duration::from_millis(15));
+		}
+	}
+
+	#[test]
+	fn a_repository_read_before_the_window_wires_its_wake_still_loads() {
+		for commits in [2, 0] {
+			let repo = TempRepo::new(&format!("boot-{commits}"), commits);
+			// Headless boot: the worker reads an uncached repository before the
+			// driver wires its wake, and the driver polls only when woken.
+			let cache = repo.path().join(".git/kraken-cache");
+			let waker = Waker::default();
+			let mut session = RepoSession::open(
+				repo.path().to_path_buf(),
+				GitConfig::default(),
+				Some(cache.clone()),
+				&waker,
+			);
+			// The cache is written after the snapshot event (and its wake).
+			let cached = || {
+				std::fs::read_dir(cache.join("snapshots-v1")).is_ok_and(|entries| {
+					entries
+						.flatten()
+						.any(|e| e.path().extension().is_some_and(|x| x == "json"))
+				})
+			};
+			let start = Instant::now();
+			while !cached() {
+				assert!(start.elapsed() < Duration::from_secs(15), "no snapshot was read");
+				std::thread::sleep(Duration::from_millis(5));
+			}
+			let (wake, wakes) = std::sync::mpsc::channel();
+			waker.set(move || {
+				let _ = wake.send(());
+			});
+			assert!(
+				wakes.recv_timeout(Duration::from_secs(5)).is_ok(),
+				"the boot-time snapshot never woke the window"
+			);
+			let mut notes = Notes::default();
+			session.poll(&mut notes, Quiet::default());
+			assert!(session.ready, "notes: {:?}", notes.list);
+			assert_eq!(session.snap.commits.len(), commits);
 		}
 	}
 
@@ -2024,6 +2281,58 @@ mod tests {
 		assert!(matches!(&s.sel, Selection::Commits { ids: got, .. } if got == &expect));
 		s.step(-1);
 		assert_eq!(s.sel.commit(), Some(ids[1].as_str()), "step moves from the anchor");
+	}
+
+	#[test]
+	fn back_and_forward_retrace_selections_and_the_diff_surface() {
+		let repo = TempRepo::new("travel", 3);
+		repo.write("f0.txt", "changed\n");
+		let (mut s, mut notes) = open(&repo);
+		settle(&mut s, &mut notes, |s| !s.snap.working.files.is_empty());
+		let ids: Vec<String> = s.snap.commits.iter().map(|c| c.id.clone()).collect();
+		assert!(!s.can_travel(Travel::Back) && !s.travel(Travel::Back), "nowhere to go yet");
+		s.select_commit(&ids[0], false, false);
+		s.select_commit(&ids[1], false, false);
+		s.select_wip();
+		let request = DiffRequest {
+			path:       String::from("f0.txt"),
+			old_path:   None,
+			scope:      Scope::Unstaged,
+			whitespace: Default::default(),
+		};
+		s.open_file(request, OpenMode::Diff);
+		// Back closes the diff, keeping the working tree selected.
+		assert!(s.travel(Travel::Back));
+		assert!(s.open.is_none());
+		assert_eq!(s.sel, Selection::Wip);
+		assert!(s.travel(Travel::Back));
+		assert_eq!(s.sel.commit(), Some(ids[1].as_str()));
+		assert_eq!(s.reveal, Some(1), "the graph scrolls to the restored commit");
+		// Forward reopens what back left.
+		assert!(s.can_travel(Travel::Forward));
+		assert!(s.travel(Travel::Forward) && s.travel(Travel::Forward));
+		assert_eq!(s.open.as_ref().map(|o| o.request.path.as_str()), Some("f0.txt"));
+		assert!(!s.can_travel(Travel::Forward));
+		// A new step after going back drops the forward trail.
+		assert!(s.travel(Travel::Back));
+		s.select_commit(&ids[2], false, false);
+		assert!(!s.can_travel(Travel::Forward));
+		// A search's hits are one step; the stack stays bounded.
+		s.open_search();
+		s.set_search("commit 1");
+		s.set_search("commit");
+		assert_eq!(s.sel.commit(), Some(ids[0].as_str()));
+		assert!(s.travel(Travel::Back));
+		assert_eq!(s.sel.commit(), Some(ids[2].as_str()), "back skips the search hits");
+		for _ in 0..NAV_DEPTH * 2 {
+			s.step(1);
+			s.step(-1);
+		}
+		let mut steps = 0;
+		while s.travel(Travel::Back) {
+			steps += 1;
+		}
+		assert_eq!(steps, NAV_DEPTH);
 	}
 
 	#[test]

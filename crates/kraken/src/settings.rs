@@ -33,6 +33,14 @@ const FILE: &str = "settings.json";
 /// How many recent repositories the welcome screen keeps.
 pub const RECENT_LIMIT: usize = 20;
 
+/// The smallest diff and file view font size (px; Preferences › Editor, pinch,
+/// ⌘-).
+pub const EDITOR_FONT_MIN: u16 = 9;
+/// The largest diff and file view font size (px).
+pub const EDITOR_FONT_MAX: u16 = 24;
+/// The default diff and file view font size (px; ⌘0).
+pub const EDITOR_FONT_DEFAULT: u16 = 12;
+
 /// The smallest initial history depth (Preferences › General).
 pub const MIN_INITIAL_COMMITS: usize = 200;
 
@@ -258,7 +266,7 @@ impl Default for Settings {
 			show_commit_author: false,
 			show_commit_date: true,
 			show_commit_sha: true,
-			editor_font_size: 12,
+			editor_font_size: EDITOR_FONT_DEFAULT,
 			terminal_font_size: 12,
 			encoding: Encoding::Utf8,
 			gitflow: Gitflow::default(),

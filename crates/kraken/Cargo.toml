@@ -31,7 +31,6 @@ stencil-termview.workspace = true
 stencil-ui.workspace = true
 stencil-vcs.workspace = true
 stencil-window.workspace = true
-syntect.workspace = true
 thiserror.workspace = true
 ureq.workspace = true
 usvg.workspace = true

@@ -2,8 +2,9 @@
 //!
 //! The traffic lights sit in the topbar; the theme follows the system
 //! appearance; the repository is re-read on focus and on a slow poll, and
-//! auto-fetched on the preferences' interval. Shell calls that fail
-//! (opening or revealing a file, opening a link) become error notes.
+//! auto-fetched on the preferences' interval; losing focus cancels a ref
+//! drag. Shell calls that fail (opening or revealing a file, opening a
+//! link) become error notes.
 
 use stencil_platform::{Event, Host, Size, WindowOptions};
 use stencil_window::{Call, Doc, System, SystemEvent, Wake};

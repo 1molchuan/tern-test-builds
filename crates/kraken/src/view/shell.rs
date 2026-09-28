@@ -30,6 +30,8 @@ pub fn mount(app: &mut Kraken) {
 	let body = ui.body();
 	ui!(ui, body => <div id="ambient"/>);
 	let top = ui!(ui, body => <header id="topbar"/>).root;
+	super::dock::mount(app);
+	let ui = &mut app.ui;
 	let side = ui!(ui, body => <aside id="sidebar"/>).root;
 	let r = ui!(ui, body =>
 		<main id="panel">

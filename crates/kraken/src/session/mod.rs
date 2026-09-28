@@ -39,18 +39,41 @@ type WakeFn = Arc<dyn Fn() + Send + Sync>;
 /// Wakes the UI thread from worker threads. Clones share one target, set
 /// once the window exists (headless runs set their own).
 #[derive(Clone, Default)]
-pub struct Waker(Arc<Mutex<Option<WakeFn>>>);
+pub struct Waker(Arc<Mutex<WakeTarget>>);
+
+/// Where a [`Waker`] routes wakes.
+#[derive(Default)]
+struct WakeTarget {
+	/// The window's wake, once set.
+	f:      Option<WakeFn>,
+	/// A wake arrived before [`Waker::set`] (a worker that finished during
+	/// boot); `set` delivers it.
+	missed: bool,
+}
 
 impl Waker {
-	/// Routes wakes to `f` from now on.
+	/// Routes wakes to `f` from now on, calling it at once when a wake
+	/// arrived before.
 	pub fn set(&self, f: impl Fn() + Send + Sync + 'static) {
-		*self.0.lock() = Some(Arc::new(f));
+		let f: WakeFn = Arc::new(f);
+		let missed = {
+			let mut target = self.0.lock();
+			target.f = Some(Arc::clone(&f));
+			std::mem::take(&mut target.missed)
+		};
+		if missed {
+			f();
+		}
 	}
 
-	/// Wakes the UI thread (no-op before [`Self::set`]).
+	/// Wakes the UI thread (remembered until [`Self::set`] before it).
 	pub fn wake(&self) {
-		let target = self.0.lock().clone();
-		if let Some(f) = target {
+		let f = {
+			let mut target = self.0.lock();
+			target.missed |= target.f.is_none();
+			target.f.clone()
+		};
+		if let Some(f) = f {
 			f();
 		}
 	}
@@ -260,6 +283,20 @@ impl Session {
 			self.remember_tabs();
 			self.touch();
 		}
+	}
+
+	/// Moves tab `from` to index `to` (the dock's drag), keeping the same
+	/// tab active.
+	pub fn move_tab(&mut self, from: usize, to: usize) {
+		if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+			return;
+		}
+		let active = self.tabs[self.active].id;
+		let tab = self.tabs.remove(from);
+		self.tabs.insert(to, tab);
+		self.active = self.tabs.iter().position(|t| t.id == active).unwrap_or(0);
+		self.remember_tabs();
+		self.touch();
 	}
 
 	/// Closes tab `index` (its worker and terminal end); closing the last
@@ -592,7 +629,7 @@ impl Session {
 				Created::Err(error) => {
 					self
 						.notes
-						.push(Level::Error, "Could not create the repository", error)
+						.push(Level::Error, "Could not create the repository", error);
 				},
 			}
 			changed = true;

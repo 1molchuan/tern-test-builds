@@ -14,7 +14,9 @@ use crate::{
 		model::{LfsOp, PullMode},
 		ops::{Gitflow, Op},
 	},
-	settings::{MIN_INITIAL_COMMITS, Profile, Settings, ThemePref},
+	settings::{
+		EDITOR_FONT_MAX, EDITOR_FONT_MIN, MIN_INITIAL_COMMITS, Profile, Settings, ThemePref,
+	},
 	view::{fmt, menus, pathpick::Kind},
 };
 
@@ -592,7 +594,13 @@ fn editor(app: &mut Kraken) {
 		"Diffs and the file view.",
 		|s| wide(s.editor_font_size),
 		|s, v| s.editor_font_size = narrow(v),
-		Steps { min: 9, max: 24, step: 1, unit: "px", zero: None },
+		Steps {
+			min:  wide(EDITOR_FONT_MIN),
+			max:  wide(EDITOR_FONT_MAX),
+			step: 1,
+			unit: "px",
+			zero: None,
+		},
 	);
 	switch(
 		app,

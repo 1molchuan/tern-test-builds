@@ -154,26 +154,6 @@
 [data-theme=dark] .kd-t .fh{background:rgba(250,204,21,.25)}
 [data-theme=dark] .kd-r.cur .kd-t .fh{background:rgba(250,190,40,.85);color:#111}
 
-/* syntax: the eleven highlight categories on the Stencil lane hues,
-   deepened for light pages and lifted for dark ones */
-.tk-comment{color:var(--t3)}
-.tk-keyword{color:#8a3fd6}
-.tk-function{color:#2448c4}
-.tk-variable{color:var(--t1)}
-.tk-string{color:#1d7f52}
-.tk-number{color:#b25e00}
-.tk-type{color:#0b7894}
-.tk-operator{color:#c2335f}
-.tk-punct{color:var(--t2)}
-.tk-inserted{color:var(--ok)}
-.tk-deleted{color:var(--bad)}
-[data-theme=dark] .tk-keyword{color:#c29bff}
-[data-theme=dark] .tk-function{color:#8fb6ff}
-[data-theme=dark] .tk-string{color:#5fd39c}
-[data-theme=dark] .tk-number{color:#f5b54a}
-[data-theme=dark] .tk-type{color:#4fd2ee}
-[data-theme=dark] .tk-operator{color:#ff8db2}
-
 /* ---------- states */
 .kd-card{width:380px;max-width:calc(100% - 48px);display:flex;flex-direction:column;align-items:center;gap:8px;padding:30px 28px 26px;border-radius:16px;text-align:center;background:var(--card);box-shadow:inset 0 0 0 1px var(--l2),0 1px 2px rgba(0,0,0,.04),0 24px 60px -30px rgba(24,30,70,.3);animation:kdCard .4s var(--out)}
 [data-theme=dark] .kd-card{background:var(--raise);box-shadow:inset 0 0 0 1px var(--l2),inset 0 1px 0 rgba(255,255,255,.05)}

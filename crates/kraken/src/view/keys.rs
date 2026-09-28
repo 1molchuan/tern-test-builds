@@ -11,10 +11,12 @@
 //! | ⌘O / ⌘B | open repository / new branch |
 //! | ⇧⌘O / ⇧⌘N | clone / create a repository |
 //! | ⌘Z / ⇧⌘Z | undo / redo (outside text fields) |
+//! | ⌘[ / ⌘] | back / forward through selections and opened diffs (outside text fields; also a two-finger swipe right / left) |
 //! | ⌃` | terminal |
 //! | ⌘Q | quit |
-//! | Esc | cancel a ref drag, else close the topmost transient: menu, bell list, diff search, diff, graph search, preferences, selection |
+//! | Esc | cancel a ref drag, else close the topmost transient: menu, commit peek, bell list, diff search, diff, graph search, preferences, selection |
 //! | J / K, ↓ / ↑ | next / previous commit (outside text fields) |
+//! | Space | peek at the selected commit (also a force click on its row) / close the peek |
 //! | W | select the working tree |
 //! | [ | collapse the sidebar to the rail / expand it |
 //! | 1…6 | sidebar: jump to branches, remotes, tags, stashes, worktrees, submodules (expanding the rail and the section) |
@@ -29,6 +31,7 @@
 //! |---|---|
 //! | ⌥↓ / ⌥↑ | next / previous hunk, rolling into the adjacent file |
 //! | ] / [ | next / previous changed file |
+//! | ⌘+ / ⌘- / ⌘0 | larger / smaller / default text (also a pinch) |
 //! | S / U | stage / unstage the picked lines, else the current hunk in hunk view, else the file |
 //! | X | discard the picked lines, else the current hunk in hunk view (asks first) |
 //! | ⌦ | discard the whole file (asks first) |
@@ -38,21 +41,23 @@
 
 use stencil_ui::{Event, EventKind, Key};
 
-use super::{Kraken, dialog, inspector, menus, notes, palette, prefs, refdrag};
+use super::{Kraken, diff::Zoom, dialog, inspector, menus, notes, palette, peek, prefs, refdrag, travel};
 use crate::{
 	git::{model::Scope, ops::Op},
-	session::repo::RowAction,
+	session::repo::{RowAction, Travel},
 };
 
-/// Installs the document-level key and press handlers.
+/// Installs the document-level key, press and swipe handlers.
 pub fn install(app: &mut Kraken) {
 	let body = app.ui.body();
 	app.ui.on(body, EventKind::KeyDown, keydown);
 	app.ui.on(body, EventKind::PointerDown, pointerdown);
+	travel::install(app);
 }
 
-/// Closes the open menu and bell list on a press outside them (a target
-/// already removed was re-rendered by its own handler, which decided).
+/// Closes the open menu, peek and bell list on a press outside them (a
+/// target already removed was re-rendered by its own handler, which
+/// decided); a press on a menu's anchor toggles it ([`menus::press`]).
 fn pointerdown(app: &mut Kraken, ev: &mut Event) {
 	if !app.ui.contains(ev.target) {
 		return;
@@ -62,8 +67,9 @@ fn pointerdown(app: &mut Kraken, ev: &mut Event) {
 			app.ui.contains(r) && ev.target != r && !app.ui.ancestors(ev.target).any(|a| a == r)
 		})
 	};
-	if outside(app, app.menus.root()) {
-		menus::close(app);
+	menus::press(app, ev.target);
+	if outside(app, peek::root(app)) {
+		peek::close(app);
 	}
 	if outside(app, notes::open_root(app)) {
 		notes::close(app);
@@ -142,6 +148,24 @@ fn keydown(app: &mut Kraken, ev: &mut Event) {
 			super::topbar::new_branch(app);
 			true
 		},
+		Key::Char('[' | ']') if cmd && !typing => {
+			let way = if key == Key::Char('[') {
+				Travel::Back
+			} else {
+				Travel::Forward
+			};
+			travel::go(app, way);
+			true
+		},
+		Key::Char('=' | '+' | '-' | '0') if cmd && diff_open(app) => {
+			let step = match key {
+				Key::Char('-') => Zoom::Out,
+				Key::Char('0') => Zoom::Reset,
+				_ => Zoom::In,
+			};
+			super::diff::zoom(app, step);
+			true
+		},
 		Key::Char('z' | 'Z') if cmd && !typing => {
 			if m.shift {
 				super::topbar::redo(app);
@@ -177,6 +201,9 @@ fn keydown(app: &mut Kraken, ev: &mut Event) {
 		},
 		Key::Char('j') | Key::Down => step(app, 1),
 		Key::Char('k') | Key::Up => step(app, -1),
+		Key::Space | Key::Char(' ') if app.ui.closest(ev.target, "button,a").is_none() => {
+			peek_selected(app)
+		},
 		Key::Char('w') => {
 			app.session.with_repo(|repo, _| repo.select_wip());
 			app.render();
@@ -313,10 +340,35 @@ fn step(app: &mut Kraken, delta: isize) -> bool {
 	true
 }
 
+/// Space: opens the peek for the selected commit under its graph row, or
+/// closes the open one.
+fn peek_selected(app: &mut Kraken) -> bool {
+	if peek::close(app) {
+		return true;
+	}
+	let Some(repo) = app.session.repo() else {
+		return false;
+	};
+	if repo.open.is_some() || prefs::is_open(app) {
+		return false;
+	}
+	let Some(id) = repo.sel.commit().map(str::to_owned) else {
+		return false;
+	};
+	let Some(row) = super::graph::row_of(app, &id) else {
+		return false;
+	};
+	let x = app.ui.rect(row).x + 120.0;
+	peek::open(app, &id, row, x)
+}
+
 /// Esc: closes the topmost transient surface.
 fn escape(app: &mut Kraken) -> bool {
 	if menus::is_open(app) {
 		menus::close(app);
+		return true;
+	}
+	if peek::close(app) {
 		return true;
 	}
 	if notes::close(app) {

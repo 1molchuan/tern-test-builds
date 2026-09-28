@@ -1,7 +1,9 @@
 //! The topbar: repository switcher, breadcrumbs and the toolbar.
 //!
-//! Sidebar toggle and mark, the repository switcher (tabs, recents, open /
-//! clone / create), breadcrumbs (branch with ahead/behind, then what the
+//! Sidebar toggle and mark, the repository switcher (the active tab's
+//! repository; its menu is the dock's [`super::dock::repo_menu`]: new tab,
+//! open / clone / create, recents — the dock is the tab list), breadcrumbs
+//! (branch with ahead/behind, then what the
 //! inspector or diff shows), the sync group (fetch, pull with its mode menu,
 //! push), undo/redo, quick actions (branch, stash, pop, terminal, more), the
 //! ⌘K trigger, the bell and preferences.
@@ -26,8 +28,6 @@ pub struct Topbar {
 	repo_av: NodeId,
 	/// Repository name.
 	repo_nm: NodeId,
-	/// Open tab count badge.
-	tabs_n:  NodeId,
 	/// `#crumbs`.
 	crumbs:  NodeId,
 	/// The sync group.
@@ -69,8 +69,8 @@ struct Crumbs {
 	term:   bool,
 	/// Unread notes (and whether any is an error).
 	unread: (usize, bool),
-	/// Tab count and repository name.
-	repo:   (usize, String),
+	/// Repository name.
+	repo:   String,
 }
 
 /// Mounts the topbar controls.
@@ -83,10 +83,13 @@ pub fn mount(app: &mut Kraken) {
 				on:click={|app: &mut Kraken, _| toggle_sidebar(app)}><i:sidebar/></button>
 			<span class="logo" title="Kraken"><i:kraken/></span>
 			<span class="slash">"/"</span>
-			<button class="tb-btn repo-btn" title="Repositories and tabs  ⌘⇧A" on:click={repo_menu}>
+			<button class="tb-btn repo-btn" title="Open, clone or create a repository"
+				on:click={|app: &mut Kraken, ev| {
+					let items = super::dock::repo_menu(app);
+					menus::open_below(app, ev.current, items);
+				}}>
 				<span ref=repo_av class="ws-av"/>
 				<span ref=repo_nm class="nm"/>
-				<span ref=tabs_n class="tabs-n"/>
 				<i:chev/>
 			</button>
 			<nav ref=crumbs id="crumbs"/>
@@ -126,7 +129,6 @@ pub fn mount(app: &mut Kraken) {
 	app.topbar = Topbar {
 		repo_av: r.repo_av,
 		repo_nm: r.repo_nm,
-		tabs_n:  r.tabs_n,
 		crumbs:  r.crumbs,
 		sync:    r.sync,
 		fetch:   r.fetch,
@@ -184,7 +186,7 @@ fn crumbs(app: &Kraken) -> Crumbs {
 		undo,
 		term: s.tab().term_open,
 		unread: (s.notes.unread, errors),
-		repo: (s.tabs.len(), name),
+		repo: name,
 	}
 }
 
@@ -196,12 +198,9 @@ pub fn sync(app: &mut Kraken) {
 	}
 	let t = app.topbar.clone();
 	let ui = &mut app.ui;
-	ui.set_text(t.repo_nm, &next.repo.1);
-	ui.set_text(t.repo_av, &fmt::initials(&next.repo.1));
-	ui.set_style_prop(t.repo_av, "background", &fmt::avatar_background(&next.repo.1));
-	ui.set_text(t.tabs_n, &next.repo.0.to_string());
-	ui.toggle_class(t.tabs_n, "hidden", next.repo.0 < 2);
-	ui.set_style_prop(t.tabs_n, "display", if next.repo.0 < 2 { "none" } else { "inline" });
+	ui.set_text(t.repo_nm, &next.repo);
+	ui.set_text(t.repo_av, &stencil_kit::initials(&next.repo));
+	ui.set_style_prop(t.repo_av, "background", &stencil_kit::avatar_background(&next.repo));
 	ui.clear_children(t.crumbs);
 	if let Some((head, detached)) = &next.head {
 		ui!(ui, t.crumbs => <span class="sep">"/"</span>);
@@ -294,103 +293,6 @@ pub fn new_branch(app: &mut Kraken) {
 	};
 	let at = repo.sel.commit().map(str::to_owned);
 	super::dialog::open(app, Form::CreateBranch { at });
-}
-
-/// The repository menu: open tabs, recents, and open / clone / create.
-fn repo_menu(app: &mut Kraken, ev: &mut Event) {
-	let mut items = Vec::new();
-	for (i, tab) in app.session.tabs.iter().enumerate() {
-		let icon = if i == app.session.active {
-			Icon::Check
-		} else {
-			Icon::Folder
-		};
-		items.push(
-			MenuItem::new(tab.title())
-				.lead(icon)
-				.on_click(move |app: &mut Kraken| {
-					app.session.select_tab(i);
-					app.render();
-				}),
-		);
-	}
-	items.push(MenuItem::separator());
-	items.push(
-		MenuItem::new("New tab")
-			.lead(Icon::Plus)
-			.sub("⌘T")
-			.on_click(|app: &mut Kraken| {
-				app.session.new_tab();
-				app.render();
-			}),
-	);
-	items.push(
-		MenuItem::new("Switch tab…")
-			.lead(Icon::Search)
-			.sub("⌘⇧A")
-			.on_click(|app: &mut Kraken| {
-				palette::open(app, palette::Scope::Tabs);
-			}),
-	);
-	let active = app.session.active;
-	items.push(MenuItem::new("Close tab").lead(Icon::X).sub("⌘W").on_click(
-		move |app: &mut Kraken| {
-			app.session.close_tab(active);
-			app.render();
-		},
-	));
-	items.push(MenuItem::separator());
-	items.push(
-		MenuItem::new("Open repository…")
-			.lead(Icon::Folder)
-			.sub("⌘O")
-			.on_click(|app: &mut Kraken| {
-				super::dialog::open(app, Form::OpenRepo);
-			}),
-	);
-	items.push(
-		MenuItem::new("Clone…")
-			.lead(Icon::Download)
-			.on_click(|app: &mut Kraken| {
-				super::dialog::open(app, Form::Clone);
-			}),
-	);
-	items.push(
-		MenuItem::new("Create repository…")
-			.lead(Icon::Plus)
-			.on_click(|app: &mut Kraken| {
-				super::dialog::open(app, Form::InitRepo);
-			}),
-	);
-	let recent: Vec<_> = app
-		.session
-		.settings
-		.recent
-		.iter()
-		.filter(|r| {
-			!app
-				.session
-				.tabs
-				.iter()
-				.any(|t| t.repo.as_ref().is_some_and(|x| x.root == r.path))
-		})
-		.take(6)
-		.cloned()
-		.collect();
-	if !recent.is_empty() {
-		items.push(MenuItem::separator());
-		for r in recent {
-			let path = r.path.clone();
-			items.push(
-				MenuItem::new(r.name)
-					.lead(Icon::History)
-					.on_click(move |app: &mut Kraken| {
-						super::welcome::open_path(app, &path);
-					}),
-			);
-		}
-	}
-	menus::open_below(app, ev.current, items);
 }
 
 /// The pull-mode menu: pulls with the picked mode and remembers it.

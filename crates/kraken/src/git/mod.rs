@@ -1,5 +1,6 @@
-//! Kraken's UI-independent git core, through the `git` executable: reading
-//! snapshots, diffs and files (`read`, `diff`), mutating the repository
+//! Kraken's UI-independent git core, through the `git` executable.
+//!
+//! Reading snapshots, diffs and files (`read`, `diff`), mutating the repository
 //! ([`ops`], `lines`), laying out the commit graph ([`graph`]), the undo
 //! journal ([`undo`]), the on-disk snapshot cache (`cache`) and the
 //! background worker that runs all of it off the UI thread (`worker`).

@@ -21,7 +21,7 @@ use std::{
 	cell::Cell,
 	ops::Range,
 	path::PathBuf,
-	rc::{Rc, Weak},
+	rc::Rc,
 };
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -134,8 +134,13 @@ pub struct Graph {
 	slots:    Vec<Slot>,
 	/// What the rows show.
 	model:    Option<Model>,
-	/// Bumped whenever the model changes (every slot refills).
+	/// Bumped when history, the repository, the columns or the
+	/// working-tree rows' placement change: every slot refills.
 	epoch:    u64,
+	/// Bumped when only the working-tree rows' labels or counts change
+	/// (every poll while files are edited): those rows refill, commit rows
+	/// keep their nodes, so a click in progress on one is not lost.
+	labels:   u64,
 	/// The lane painters draw dark-theme colours.
 	dark:     Rc<Cell<bool>>,
 	/// Applied column widths and visibility.
@@ -169,8 +174,8 @@ struct Slot {
 	date:   NodeId,
 	/// SHA cell.
 	sha:    NodeId,
-	/// `(generation, item)` last filled in.
-	shown:  Option<(u64, usize)>,
+	/// `(epoch, labels, item)` last filled in (`labels` 0 for commit rows).
+	shown:  Option<(u64, u64, usize)>,
 	/// In the window (displayed).
 	on:     bool,
 	/// Applied state classes.
@@ -189,9 +194,14 @@ struct RowState {
 }
 
 /// What the rows show; a change refills every row.
+///
+/// Status updates (the working tree changing on every poll) only change
+/// [`Self::wips`]: refilling rows then would replace the nodes under a press
+/// in progress and lose its click.
 struct Model {
-	/// The snapshot the rows were built from.
-	snap: Weak<Snapshot>,
+	/// [`Repo::history`](crate::session::repo::Repo::history) the rows were
+	/// built from.
+	history: u64,
 	/// Its repository.
 	root: PathBuf,
 	/// Working-tree rows on top.
@@ -217,6 +227,17 @@ struct Wip {
 	color:     u8,
 	/// The commit row it connects to, when loaded.
 	target:    Option<usize>,
+}
+
+impl Wip {
+	/// Whether `other` sits where this row does (same worktree, lane,
+	/// colour and target): the connectors crossing commit rows are the same.
+	fn placed_like(&self, other: &Self) -> bool {
+		self.linked == other.linked
+			&& self.lane == other.lane
+			&& self.color == other.color
+			&& self.target == other.target
+	}
 }
 
 /// Column widths and visibility.
@@ -561,12 +582,13 @@ pub fn mount(app: &mut Kraken) {
 	app.graph.foot = r.foot;
 }
 
-/// Mounts one pooled row with its handlers.
+/// Mounts one pooled row with its handlers, hidden (`off`) until it shows
+/// an item.
 fn mount_slot(app: &mut Kraken, index: usize) -> Slot {
 	let spacer = app.graph.spacer;
 	let ui = &mut app.ui;
 	let r = ui!(ui, spacer =>
-		<div class="kg-row">
+		<div class="kg-row off">
 			<div ref=refs class="kg-c kg-refs"/>
 			<div ref=lanes class="kg-c kg-lanes"/>
 			<div ref=msg class="kg-c kg-msg"/>
@@ -585,7 +607,12 @@ fn mount_slot(app: &mut Kraken, index: usize) -> Slot {
 			row_menu(app, index, ev.x, ev.y);
 			ev.prevent();
 			ev.stop();
+		} else if ev.button == PointerButton::Primary {
+			row_press(app, index);
 		}
+	});
+	ui.on(r.root, EventKind::ForceClick, move |app: &mut Kraken, ev: &mut Event| {
+		row_peek(app, index, ev);
 	});
 	Slot {
 		root:   r.root,
@@ -778,24 +805,25 @@ fn sync_model(app: &mut Kraken) {
 	};
 	let items = next_wips.len() + snap.commits.len();
 	let root = repo.root.clone();
-	let same_snap = app
-		.graph
-		.model
-		.as_ref()
-		.is_some_and(|m| std::ptr::eq(m.snap.as_ptr(), Rc::as_ptr(snap)));
-	let same = same_snap
-		&& app
-			.graph
-			.model
-			.as_ref()
-			.is_some_and(|m| m.wips == next_wips && m.root == root);
-	let weak = Rc::downgrade(snap);
+	let history = repo.history();
+	let placed = app.graph.model.as_ref().is_some_and(|m| {
+		m.history == history
+			&& m.root == root
+			&& m.wips.len() == next_wips.len()
+			&& m.wips.iter().zip(&next_wips).all(|(a, b)| a.placed_like(b))
+	});
 	set_foot(app, foot, items);
-	if same {
+	if placed {
+		if let Some(model) = &mut app.graph.model
+			&& model.wips != next_wips
+		{
+			model.wips = next_wips;
+			app.graph.labels += 1;
+		}
 		return;
 	}
 	let previous = app.graph.model.as_ref().map(|m| m.root.clone());
-	app.graph.model = Some(Model { snap: weak, root: root.clone(), wips: next_wips });
+	app.graph.model = Some(Model { history, root: root.clone(), wips: next_wips });
 	app.graph.epoch += 1;
 	if previous.as_ref() != Some(&root) {
 		let scroller = app.graph.scroller;
@@ -958,13 +986,15 @@ fn refresh(app: &mut Kraken) {
 	}
 	let pool = app.graph.slots.len();
 	let epoch = app.graph.epoch;
+	let labels = app.graph.labels;
 	let mut used = vec![false; pool];
 	for item in range {
 		let s = item % pool;
 		used[s] = true;
-		if app.graph.slots[s].shown != Some((epoch, item)) {
+		let key = (epoch, if item < wips.len() { labels } else { 0 }, item);
+		if app.graph.slots[s].shown != Some(key) {
 			fill(app, s, item, &snap, &wips);
-			app.graph.slots[s].shown = Some((epoch, item));
+			app.graph.slots[s].shown = Some(key);
 		}
 		if !app.graph.slots[s].on {
 			app.ui.toggle_class(app.graph.slots[s].root, "off", false);
@@ -996,7 +1026,7 @@ fn sync_states(app: &mut Kraken, snap: &Snapshot, wips: usize) {
 		.as_ref()
 		.map_or((&[], None), |s| (s.hits.as_slice(), s.hits.get(s.cur).copied()));
 	for slot in &mut app.graph.slots {
-		let Some((_, item)) = slot.shown.filter(|_| slot.on) else {
+		let Some((_, _, item)) = slot.shown.filter(|_| slot.on) else {
 			continue;
 		};
 		let state = if item < wips {
@@ -1390,7 +1420,7 @@ fn row_click(app: &mut Kraken, slot: usize, ev: &Event) {
 	if refdrag::swallow_click(app) {
 		return;
 	}
-	let Some((_, item)) = app.graph.slots.get(slot).and_then(|s| s.shown) else {
+	let Some((_, _, item)) = app.graph.slots.get(slot).and_then(|s| s.shown) else {
 		return;
 	};
 	match target(app, item) {
@@ -1409,10 +1439,25 @@ fn row_click(app: &mut Kraken, slot: usize, ev: &Event) {
 	}
 }
 
+/// A primary press on pooled row `slot`: the main working tree selects on
+/// press, like a native list row, so the refill a status refresh brings
+/// (its counts change while files are edited, and every time the window
+/// regains focus) cannot take the release's click away. Commit rows select
+/// on click (Shift / ⌘ extend there).
+fn row_press(app: &mut Kraken, slot: usize) {
+	let Some((_, _, item)) = app.graph.slots.get(slot).and_then(|s| s.shown) else {
+		return;
+	};
+	if matches!(target(app, item), Some(Target::Wip(None))) {
+		app.session.with_repo(|repo, _| repo.select_wip());
+		app.render();
+	}
+}
+
 /// Right-click on pooled row `slot`: selects an unselected commit and
 /// opens its menu.
 fn row_menu(app: &mut Kraken, slot: usize, x: f32, y: f32) {
-	let Some((_, item)) = app.graph.slots.get(slot).and_then(|s| s.shown) else {
+	let Some((_, _, item)) = app.graph.slots.get(slot).and_then(|s| s.shown) else {
 		return;
 	};
 	match target(app, item) {
@@ -1431,6 +1476,31 @@ fn row_menu(app: &mut Kraken, slot: usize, x: f32, y: f32) {
 		},
 		Some(Target::Wip(Some(_))) | None => {},
 	}
+}
+
+/// Force click on pooled row `slot` (or a ref chip on it): peeks at its
+/// commit; the release then does not click.
+fn row_peek(app: &mut Kraken, slot: usize, ev: &mut Event) {
+	let Some(s) = app.graph.slots.get(slot).copied() else {
+		return;
+	};
+	let Some((_, _, item)) = s.shown else {
+		return;
+	};
+	if let Some(Target::Commit(id)) = target(app, item)
+		&& super::peek::open(app, &id, s.root, ev.x)
+	{
+		ev.prevent();
+		ev.stop();
+	}
+}
+
+/// The displayed graph row of commit `id`, if it is in the window.
+pub fn row_of(app: &Kraken, id: &str) -> Option<NodeId> {
+	app.graph.slots.iter().filter(|s| s.on).find_map(|s| {
+		let (_, _, item) = s.shown?;
+		matches!(target(app, item), Some(Target::Commit(c)) if c == id).then_some(s.root)
+	})
 }
 
 /// What an item row stands for.

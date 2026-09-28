@@ -3,9 +3,9 @@
 //! A press on a ref arms the drag; past a few pixels a glass ghost follows
 //! the pointer (holding its capture), the ref under it lights up, and the
 //! drop opens [`super::menus::drop_ref`] (merge, rebase, fast-forward).
-//! Releasing anywhere else, Esc, the window losing focus and the ghost
-//! losing the pointer cancel: the ghost fades out (at once with reduced
-//! motion).
+//! Releasing anywhere else, Esc, the window losing focus, the host
+//! cancelling the press and the ghost losing the pointer cancel: the ghost
+//! fades out (at once with reduced motion).
 //!
 //! Only the press is handled on the source element. Moves and the release
 //! are followed at the document ([`install`]): sidebar rows and graph chips
@@ -38,9 +38,11 @@ pub struct RefDrag {
 	over:   Option<NodeId>,
 }
 
-/// Installs the document-level drag listeners: moves and the release on
-/// `<body>` (wherever they land), a lost capture at the root, and any press
-/// clearing the previous drag's swallowed click.
+/// Installs the document-level drag listeners.
+///
+/// Moves and the release on `<body>` (wherever they land), a cancelled
+/// press and a lost capture at the root, and any press clearing the
+/// previous drag's swallowed click.
 pub fn install(app: &mut Kraken) {
 	let body = app.ui.body();
 	let root = app.ui.root();
@@ -48,6 +50,9 @@ pub fn install(app: &mut Kraken) {
 		.on(body, EventKind::PointerDown, |app: &mut Kraken, _: &mut Event| app.dragged = false);
 	app.ui.on(body, EventKind::PointerMove, drag_move);
 	app.ui.on(body, EventKind::PointerUp, drag_end);
+	app.ui.on(root, EventKind::PointerCancel, |app: &mut Kraken, _: &mut Event| {
+		cancel(app);
+	});
 	// Before the drag starts the press target may go (the drag carries on);
 	// once it runs, the ghost holds the pointer and losing it cancels.
 	app.ui
@@ -85,10 +90,12 @@ pub fn swallow_click(app: &mut Kraken) -> bool {
 	std::mem::take(&mut app.dragged)
 }
 
-/// Cancels the press or drag in progress (Esc, the window losing focus, the
-/// ghost losing the pointer): the highlight goes, the ghost fades out and
-/// the release that follows clicks nothing. Returns whether a ghost was
+/// Cancels the press or drag in progress; returns whether a ghost was
 /// showing.
+///
+/// Esc, the window losing focus, a cancelled press and the ghost losing the
+/// pointer land here: the highlight goes, the ghost fades out and the
+/// release that follows clicks nothing.
 pub fn cancel(app: &mut Kraken) -> bool {
 	let Some(RefDrag { ghost: Some(ghost), over, .. }) = app.drag.take() else {
 		return false;
@@ -212,4 +219,87 @@ fn target_at(app: &mut Kraken, x: f32, y: f32) -> Option<(NodeId, RefTarget)> {
 	let name = app.ui.attr(node, "data-ref")?.text()?.into_owned();
 	let tag = app.ui.attr(node, "data-tag").is_some();
 	Some((node, RefTarget { name, tag }))
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{
+		path::Path,
+		time::{Duration, Instant},
+	};
+
+	use stencil_ui::{InputEvent, Modifiers, Pointer, Ui};
+
+	use super::*;
+	use crate::{
+		git::ops::tests::TempRepo,
+		session::{Session, Waker, repo::RepoSession},
+		settings::Settings,
+	};
+
+	/// A headless app over `root` (reduced motion: cancelled ghosts go at
+	/// once) with its history loaded.
+	fn app(root: &Path) -> Kraken {
+		let waker = Waker::default();
+		let mut session = Session::new(Settings::default(), waker.clone(), None);
+		let repo = RepoSession::open(root.to_path_buf(), session.git_config(), None, &waker);
+		session.tabs[session.active].repo = Some(repo);
+		let mut app = Kraken::new(session);
+		app.ui.set_viewport(1440.0, 900.0, 1.0);
+		app.ui.set_reduced_motion(true);
+		settle(&mut app, |app| app.session.repo().is_some_and(|r| r.ready));
+		app.render();
+		app
+	}
+
+	/// Polls background results until `done` holds.
+	fn settle(app: &mut Kraken, done: impl Fn(&Kraken) -> bool) {
+		let start = Instant::now();
+		while !done(app) {
+			assert!(start.elapsed() < Duration::from_secs(20), "timed out waiting for the worker");
+			std::thread::sleep(Duration::from_millis(10));
+			app.poll();
+		}
+	}
+
+	/// Feeds a pointer event of `kind` at (`x`, `y`) against current layout.
+	fn pointer(app: &mut Kraken, kind: EventKind, x: f32, y: f32) {
+		app.ui.flush();
+		let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
+		let event = match kind {
+			EventKind::PointerDown => {
+				InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods }
+			},
+			EventKind::PointerUp => InputEvent::PointerUp { x, y, button, pointer, mods },
+			_ => InputEvent::PointerMove { x, y, pointer, mods },
+		};
+		Ui::handle_input(app, |app| &mut app.ui, event);
+	}
+
+	fn ghosts(app: &Kraken) -> usize {
+		app.ui.query_all(".drag-ghost").map_or(0, |nodes| nodes.len())
+	}
+
+	#[test]
+	fn release_off_a_ref_cancels_even_after_the_pressed_chip_re_rendered() {
+		let repo = TempRepo::with_commit();
+		let mut app = app(&repo.repo.root);
+		let label = app.ui.query_all(".kg-chip .nm").unwrap()[0];
+		let r = app.ui.rect(label);
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		pointer(&mut app, EventKind::PointerDown, x, y);
+		pointer(&mut app, EventKind::PointerMove, x + 30.0, y + 40.0);
+		assert_eq!(ghosts(&app), 1, "past the threshold the ghost follows");
+
+		// The refresh that sees a new file refills the graph rows mid-drag,
+		// taking the pressed chip label (the implicit capture) with it.
+		repo.write("new.txt", "new\n");
+		app.session.refresh();
+		settle(&mut app, |app| !app.ui.contains(label));
+
+		pointer(&mut app, EventKind::PointerMove, 900.0, 820.0);
+		pointer(&mut app, EventKind::PointerUp, 900.0, 820.0);
+		assert_eq!(ghosts(&app), 0, "released on nothing: no ghost left behind");
+		assert!(app.drag.is_none());
+	}
 }

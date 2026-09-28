@@ -3,7 +3,7 @@
 //! Menus: commit, branch, tag, stash, file, ref drop and picked diff rows.
 //! Actions: copy, reveal, open in the default app, the external editor and
 //! terminal. One menu is open at a time; any press outside it or Escape
-//! closes it.
+//! closes it, and a click on the control that opened it closes it too.
 
 use std::{path::Path, process::Command};
 
@@ -27,7 +27,12 @@ const EDGE: f32 = 8.0;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Menus {
 	/// The open popover.
-	open: Option<MenuHandle>,
+	open:    Option<MenuHandle>,
+	/// The control the open menu was opened from ([`open_below`]).
+	anchor:  Option<NodeId>,
+	/// The anchor whose press just closed its menu: the click that follows
+	/// must not open it again.
+	toggled: Option<NodeId>,
 }
 
 impl Menus {
@@ -46,7 +51,10 @@ pub fn open_at(app: &mut Kraken, x: f32, y: f32, items: Vec<MenuItem<Kraken>>) {
 	}
 	let menu = items.into_iter().fold(Menu::default(), Menu::item);
 	let handle = menu
-		.on_close(|app: &mut Kraken| app.menus.open = None)
+		.on_close(|app: &mut Kraken| {
+			app.menus.open = None;
+			app.menus.anchor = None;
+		})
 		.open(&mut app.ui, x, y);
 	let r = app.ui.rect(handle.root);
 	let [vw, vh] = app.ui.viewport;
@@ -63,14 +71,41 @@ pub fn open_at(app: &mut Kraken, x: f32, y: f32, items: Vec<MenuItem<Kraken>>) {
 	app.menus.open = Some(handle);
 }
 
-/// Opens `items` under `anchor`, left-aligned with it.
+/// Opens `items` under `anchor`, left-aligned with it; a click on `anchor`
+/// while it is open closes it instead ([`press`]).
 pub fn open_below(app: &mut Kraken, anchor: NodeId, items: Vec<MenuItem<Kraken>>) {
+	if app.menus.toggled.take() == Some(anchor) {
+		return;
+	}
 	let r = app.ui.rect(anchor);
 	open_at(app, r.x, r.y + r.h + 6.0, items);
+	if app.menus.open.is_some() {
+		app.menus.anchor = Some(anchor);
+	}
+}
+
+/// A press on `target` anywhere in the document: closes the open menu when
+/// the press is outside it. A press on the menu's anchor also records that
+/// the anchor's click toggled it off.
+pub fn press(app: &mut Kraken, target: NodeId) {
+	app.menus.toggled = None;
+	let Some(root) = app.menus.root() else {
+		return;
+	};
+	let within = |app: &Kraken, node: NodeId| {
+		target == node || app.ui.ancestors(target).any(|a| a == node)
+	};
+	if !app.ui.contains(root) || within(app, root) {
+		return;
+	}
+	let anchor = app.menus.anchor.filter(|&a| within(app, a));
+	close(app);
+	app.menus.toggled = anchor;
 }
 
 /// Closes the open menu.
 pub fn close(app: &mut Kraken) {
+	app.menus.anchor = None;
 	if let Some(menu) = app.menus.open.take() {
 		menu.close(&mut app.ui);
 	}

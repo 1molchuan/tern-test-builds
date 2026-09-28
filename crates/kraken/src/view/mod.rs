@@ -1,13 +1,16 @@
 //! Kraken's views on the Stencil design system.
 //!
 //! One document ([`Kraken`]) in the kit's inverted-L shell: the topbar
-//! ([`topbar`]) and sidebar ([`sidebar`]) sit on the page background, the
+//! ([`topbar`]), the repository dock at the left edge ([`dock`], one mark
+//! per open tab) and the sidebar ([`sidebar`]) sit on the page background, the
 //! panel holds the commit graph ([`graph`]) with the inspector sheet beside
 //! it ([`inspector`]), the diff surface expanded over the graph ([`diff`]),
 //! the terminal drawer under it ([`terminal`]), and, in place of all three,
 //! the welcome screen ([`welcome`]) or preferences ([`prefs`]). Overlays:
 //! the ⌘K palette ([`palette`]), form dialogs ([`dialog`]), context menus
-//! ([`menus`]) and notifications ([`notes`]).
+//! ([`menus`]), the commit peek ([`peek`]) and notifications ([`notes`]).
+//! Back / forward through selections and diffs, with its swipe, is
+//! [`travel`].
 //!
 //! State lives in the [`Session`]; handlers call session methods and then
 //! [`Kraken::render`], which lets every module sync its DOM from the
@@ -17,6 +20,7 @@
 pub mod avatar;
 pub mod dialog;
 pub mod diff;
+pub mod dock;
 pub mod fmt;
 pub mod graph;
 pub mod inspector;
@@ -25,12 +29,14 @@ pub mod menus;
 pub mod notes;
 pub mod palette;
 pub mod pathpick;
+pub mod peek;
 pub mod prefs;
 pub mod refdrag;
 pub mod shell;
 pub mod sidebar;
 pub mod terminal;
 pub mod topbar;
+pub mod travel;
 pub mod welcome;
 pub mod window;
 pub mod world;
@@ -97,6 +103,8 @@ pub struct Kraken {
 	pub regions:   Regions,
 	/// Topbar refs.
 	pub topbar:    topbar::Topbar,
+	/// The repository dock.
+	pub dock:      dock::DockView,
 	/// The sidebar ref digest and its state.
 	pub sidebar:   sidebar::Sidebar,
 	/// The commit graph.
@@ -119,6 +127,10 @@ pub struct Kraken {
 	pub menus:     menus::Menus,
 	/// The bell list and toasts.
 	pub notes:     notes::NotesView,
+	/// The open commit peek.
+	pub peek:      peek::PeekView,
+	/// The back / forward swipe.
+	pub travel:    travel::TravelView,
 	/// Shell calls to the system (open, reveal).
 	pub system:    stencil_window::System,
 	/// Avatar images.
@@ -155,6 +167,7 @@ impl Kraken {
 			dark: false,
 			regions: Regions::default(),
 			topbar: topbar::Topbar::default(),
+			dock: dock::DockView::default(),
 			sidebar: sidebar::Sidebar::default(),
 			graph: graph::Graph::default(),
 			inspector: inspector::Inspector::default(),
@@ -166,6 +179,8 @@ impl Kraken {
 			dialog: dialog::Dialog::default(),
 			menus: menus::Menus::default(),
 			notes: notes::NotesView::default(),
+			peek: peek::PeekView::default(),
+			travel: travel::TravelView::default(),
 			system: stencil_window::System::default(),
 			avatars,
 			grip: None,
@@ -186,6 +201,7 @@ impl Kraken {
 		self.apply_theme();
 		shell::sync(self);
 		topbar::sync(self);
+		dock::sync(self);
 		sidebar::sync(self);
 		welcome::sync(self);
 		prefs::sync(self);

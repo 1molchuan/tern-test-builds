@@ -10,7 +10,7 @@
 //! behind a fade, tags and stashes as chip clouds (the newest tag tinted),
 //! worktrees and submodules as rows. Kinds with nothing to list fold into one
 //! dim line. Changes and the terminal are not here: the graph's working-tree
-//! row opens Changes (`W`), the topbar holds the terminal (`⌃``).
+//! row opens Changes (`W`), the topbar holds the terminal (⌃\`).
 //!
 //! The foot holds an in-progress-operation card and the branch footer
 //! (head, ahead/behind, upstream and commit count under a hairline).
@@ -28,10 +28,6 @@
 use std::cmp::Ordering;
 
 use rustc_hash::FxHashSet;
-use stencil_git::{
-	model::{Branch, Head, Oid, OperationKind, SubmoduleState, short},
-	ops::Op,
-};
 use stencil_icons::Icon;
 use stencil_kit::{
 	DotState, NavGroup, NavGroupHandle, StatusDot,
@@ -43,6 +39,10 @@ use stencil_ui::{
 };
 
 use super::{Kraken, dialog::Form, fmt, menus, menus::RefTarget, refdrag};
+use crate::git::{
+	model::{Branch, Head, Oid, OperationKind, SubmoduleState, short},
+	ops::Op,
+};
 
 /// Remote branches a remote's sub-list shows before it scrolls.
 const SUB_ROWS: usize = 5;
@@ -153,13 +153,13 @@ pub struct Sidebar {
 
 /// The mounted parts.
 struct Nodes {
-	/// `.kd`: filter, sections and foot at the sidebar's full width.
+	/// `.ks`: filter, sections and foot at the sidebar's full width.
 	body:   NodeId,
 	/// `label.nv-filter`.
 	filter: NodeId,
 	/// The filter `<input>`.
 	input:  NodeId,
-	/// `.kd-list`, the scrolling sections.
+	/// `.ks-list`, the scrolling sections.
 	list:   NodeId,
 	/// One section per [`Kind`].
 	groups: [NavGroupHandle; 6],
@@ -167,7 +167,7 @@ struct Nodes {
 	fold:   NodeId,
 	/// `.nv-empty`: nothing matches the filter.
 	none:   NodeId,
-	/// `.kd-recent`: recent repositories (welcome tabs).
+	/// `.ks-recent`: recent repositories (welcome tabs).
 	recent: NodeId,
 	/// Its rows.
 	rows:   NodeId,
@@ -177,11 +177,9 @@ struct Nodes {
 	op:     NodeId,
 	/// `.k-branch`, the branch footer.
 	card:   NodeId,
-	/// `.kd-rail`.
-	rail:   NodeId,
 	/// Rail buttons and their pips, per [`Kind`].
 	rks:    [(NodeId, NodeId); 6],
-	/// `.kd-rfoot`: the branch footer's rail button.
+	/// `.ks-rfoot`: the branch footer's rail button.
 	rfoot:  NodeId,
 	/// Its icon.
 	ricon:  NodeId,
@@ -211,7 +209,7 @@ enum Content {
 
 impl Content {
 	/// Nothing to list.
-	fn is_empty(&self) -> bool {
+	const fn is_empty(&self) -> bool {
 		match self {
 			Self::Rows(v) => v.is_empty(),
 			Self::Remotes(v) => v.is_empty(),
@@ -366,21 +364,21 @@ struct Card {
 pub fn mount(app: &mut Kraken) {
 	let side = app.regions.sidebar;
 	let ui = &mut app.ui;
-	ui.add_class(side, "kd-host");
+	ui.add_class(side, "ks-host");
 	let r = ui!(ui, side =>
-		<div ref=body class="kd">
+		<div ref=body class="ks">
 			<label ref=filter class="nv-filter">
 				<i:funnel/>
 				<input ref=input placeholder="Filter refs" aria-label="Filter refs" autocomplete="off" spellcheck="false"/>
 				<button ref=clear class="x" aria-label="Clear filter" title="Clear filter  esc"><i:x/></button>
 			</label>
-			<nav ref=list class="kd-list" aria-label="Refs">
-				<div ref=recent class="kd-recent">
+			<nav ref=list class="ks-list" aria-label="Refs">
+				<div ref=recent class="ks-recent">
 					<div class="nav-head"><span>"Recent"</span><span ref=rcount class="n"/></div>
-					<div ref=rows class="kd-rows"/>
+					<div ref=rows class="ks-rows"/>
 				</div>
 			</nav>
-			<div class="kd-foot">
+			<div class="ks-foot">
 				<div ref=op class="op-host" style="display:contents"/>
 				<div ref=card class="k-branch"/>
 			</div>
@@ -401,10 +399,10 @@ pub fn mount(app: &mut Kraken) {
 	let ui = &mut app.ui;
 	let fold = ui!(ui, r.list => <div class="nav-fold"><span class="lbl"/></div>).root;
 	let none = ui!(ui, r.list => <div class="nv-empty"/>).root;
-	let rail = ui!(ui, side => <nav class="kd-rail" aria-label="Ref kinds"/>).root;
+	let rail = ui!(ui, side => <nav class="ks-rail" aria-label="Ref kinds"/>).root;
 	let rks = Kind::ALL.map(|kind| {
 		let b = ui!(ui, rail =>
-			<button ref=button class="kd-rk" data-k={kind.key()}
+			<button ref=button class="ks-rk" data-k={kind.key()}
 				on:click={move |app: &mut Kraken, _| jump(app, kind)}>
 				{kind.icon()}
 				<span ref=pip class="n"/>
@@ -413,7 +411,7 @@ pub fn mount(app: &mut Kraken) {
 		(b.button, b.pip)
 	});
 	let f = ui!(ui, side =>
-		<button ref=rfoot class="kd-rfoot" on:click={|app: &mut Kraken, _| set_collapsed(app, false)}>
+		<button ref=rfoot class="ks-rfoot" on:click={|app: &mut Kraken, _| set_collapsed(app, false)}>
 			<span ref=icon class="ic"><i:branch/></span>
 			<span ref=pip class="n"/>
 		</button>
@@ -434,7 +432,6 @@ pub fn mount(app: &mut Kraken) {
 			rcount: r.rcount,
 			op: r.op,
 			card: r.card,
-			rail,
 			rks,
 			rfoot: f.rfoot,
 			ricon: f.icon,
@@ -873,15 +870,24 @@ fn section(app: &Kraken, kind: Kind) -> Section {
 	}
 }
 
-/// A stash message without git's `WIP on <branch>: ` / `On <branch>: `
-/// prefix.
+/// A stash message without git's `On <branch>: ` prefix, or `WIP on
+/// <branch>: <sha> ` for a stash without a message.
 fn stash_label(message: &str) -> String {
-	message
-		.split_once(": ")
-		.filter(|(head, rest)| {
-			(head.starts_with("WIP on ") || head.starts_with("On ")) && !rest.is_empty()
+	let Some((head, rest)) = message.split_once(": ").filter(|(_, rest)| !rest.is_empty()) else {
+		return message.to_owned();
+	};
+	if head.starts_with("On ") {
+		return rest.to_owned();
+	}
+	if !head.starts_with("WIP on ") {
+		return message.to_owned();
+	}
+	rest.split_once(' ')
+		.filter(|(sha, subject)| {
+			sha.len() >= 7 && sha.bytes().all(|b| b.is_ascii_hexdigit()) && !subject.is_empty()
 		})
-		.map_or_else(|| message.to_owned(), |(_, rest)| rest.to_owned())
+		.map_or(rest, |(_, subject)| subject)
+		.to_owned()
 }
 
 /// Version-aware name order: digit runs compare as numbers, and a
@@ -1052,11 +1058,11 @@ fn chrome(app: &Kraken) -> Chrome {
 }
 
 /// `No stashes, worktrees or submodules` for the kinds without `present`.
-fn fold_line(present: &[bool; 6]) -> String {
+fn fold_line(present: [bool; 6]) -> String {
 	let empty: Vec<String> = Kind::ALL
 		.iter()
 		.zip(present)
-		.filter(|&(_, &p)| !p)
+		.filter(|&(_, p)| !p)
 		.map(|(k, _)| k.label().to_lowercase())
 		.collect();
 	match empty.as_slice() {
@@ -1107,7 +1113,7 @@ pub fn sync(app: &mut Kraken) {
 	};
 	let (fold, none, filter) = (n.fold, n.none, n.filter);
 	let line = if repo && !filtering {
-		fold_line(&chrome.present)
+		fold_line(chrome.present)
 	} else {
 		String::new()
 	};
@@ -1198,7 +1204,7 @@ fn mount_section(app: &mut Kraken, group: NavGroupHandle, s: &Section) {
 			}
 		},
 		Content::Chips(chips) => {
-			let cloud = ui!(&mut app.ui, items => <div class="kd-cloud"/>).root;
+			let cloud = ui!(&mut app.ui, items => <div class="ks-cloud"/>).root;
 			for chip in chips {
 				mount_chip(app, cloud, chip);
 			}
@@ -1212,7 +1218,7 @@ fn mount_remote(app: &mut Kraken, items: NodeId, remote: &Remote) {
 	let key = format!("r:{}", remote.name);
 	let ui = &mut app.ui;
 	let r = ui!(ui, items =>
-		<button ref=el class="nav-row folder kd-remote" class:closed={remote.closed}
+		<button ref=el class="nav-row folder ks-remote" class:closed={remote.closed}
 			aria-expanded={if remote.closed { "false" } else { "true" }}
 			title={format!("{} · {}", remote.name, fmt::count(remote.count, "branch", "branches"))}>
 			<i:chev class="fchev"/>
@@ -1226,7 +1232,7 @@ fn mount_remote(app: &mut Kraken, items: NodeId, remote: &Remote) {
 		return;
 	}
 	let sub =
-		ui!(&mut app.ui, items => <div class="kd-sub" class:ovf={remote.rows.len() > SUB_ROWS}/>)
+		ui!(&mut app.ui, items => <div class="ks-sub" class:ovf={remote.rows.len() > SUB_ROWS}/>)
 			.root;
 	for row in &remote.rows {
 		mount_row(app, sub, row);
@@ -1299,7 +1305,7 @@ fn mount_row(app: &mut Kraken, items: NodeId, row: &Row) {
 fn mount_chip(app: &mut Kraken, cloud: NodeId, chip: &Chip) {
 	let stash = matches!(chip.item, Item::Stash { .. });
 	let r = ui!(&mut app.ui, cloud =>
-		<button ref=el class="kd-chip" class:latest={chip.latest} class:st={stash} title={chip.title.clone()}>
+		<button ref=el class="ks-chip" class:latest={chip.latest} class:st={stash} title={chip.title.clone()}>
 			if stash { <i:stash/> }
 			<span>{chip.label.clone()}</span>
 		</button>
@@ -1583,7 +1589,7 @@ fn apply(app: &mut Kraken, collapsed: bool) {
 	let html = app.ui.root();
 	app.ui.remove_class(side, "morph");
 	app.ui.toggle_class(side, "rail", collapsed);
-	app.ui.toggle_class(html, "kd-rail", collapsed);
+	app.ui.toggle_class(html, "ks-railed", collapsed);
 }
 
 /// Where the morph's shared parts are in one shape.
@@ -1744,7 +1750,7 @@ mod tests {
 	#[test]
 	fn stash_labels_drop_the_branch_prefix() {
 		assert_eq!(stash_label("On main: fix later"), "fix later");
-		assert_eq!(stash_label("WIP on feature/x: 1a2b3c4 subject"), "1a2b3c4 subject");
+		assert_eq!(stash_label("WIP on feature/x: 1a2b3c4 subject"), "subject");
 		assert_eq!(stash_label("custom: kept"), "custom: kept");
 	}
 
@@ -1759,8 +1765,8 @@ mod tests {
 	#[test]
 	fn empty_kinds_fold_into_one_line() {
 		let (t, f) = (true, false);
-		assert_eq!(fold_line(&[t, t, t, f, f, f]), "No stashes, worktrees or submodules");
-		assert_eq!(fold_line(&[t, f, t, t, t, t]), "No remotes");
-		assert_eq!(fold_line(&[t; 6]), "");
+		assert_eq!(fold_line([t, t, t, f, f, f]), "No stashes, worktrees or submodules");
+		assert_eq!(fold_line([t, f, t, t, t, t]), "No remotes");
+		assert_eq!(fold_line([t; 6]), "");
 	}
 }

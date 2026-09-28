@@ -7,7 +7,9 @@
 //! `diff`, `file`, `history`, `split`, `pick` (three diff rows picked),
 //! `find` (find-in-diff with hits), `prefs`, `palette`, `palette-commands`,
 //! `palette-query` (⌘K with `sta` typed), `palette-editor` (commands over an
-//! open diff), `palette-branches`, `tabs`, `terminal`, `stash` (the newest
+//! open diff), `palette-branches`, `palette-tabs`, `tabs` (the dock with
+//! three scratch repositories built in the temp dir: changed, behind, busy),
+//! `terminal`, `stash` (the newest
 //! stash inspected), `ai` / `ai-message` (HEAD with a canned AI explanation
 //! / proposed message), `graph-loading`, `graph-search`, `graph-deep`,
 //! `welcome-busy`, `hunk` / `wrap` / `whitespace` (the diff in hunk view,
@@ -22,23 +24,24 @@
 
 use std::{
 	fmt,
-	path::PathBuf,
+	path::{Path, PathBuf},
+	process::Command,
 	time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
+use stencil_kit::{DockPip, highlight};
 use stencil_window::{
 	CommandError, Mode, Settle,
 	scenario::{self, Args},
 };
 
-use super::{Kraken, dialog, palette, prefs};
+use super::{Kraken, dialog, dock::TabStatus, palette, prefs};
 use crate::{
 	git::model::{DiffRequest, Head, RowKind, Scope},
-	highlight,
 	session::{
 		Session, Waker,
-		repo::{AiAsk, AiPanel, AiStaging, AiState, Open, OpenMode, Selection},
+		repo::{AiAsk, AiPanel, AiStaging, AiState, Open, OpenMode, Pending, Selection, Travel},
 	},
 	settings::{Settings, ThemePref},
 };
@@ -65,7 +68,7 @@ impl scenario::World for World {
 	fn parse(a: &Args<'_>) -> Option<Result<Self, String>> {
 		match a.head {
 			"view" => Some(a.text().map(Self::View)),
-			"sidebar" => Some(a.text().map(Self::Sidebar)),
+			"sidebar" => Some(a.rest(0).map(Self::Sidebar)),
 			_ => None,
 		}
 	}
@@ -195,6 +198,113 @@ fn repo_tab(app: &mut Kraken) {
 	}
 }
 
+/// `view tabs`, from `step` on: the dock over the three [`tab_fixtures`]
+/// after the loaded repository (kept active; without one, the first fixture
+/// fills the welcome tab and is active), the last shown busy (a canned
+/// running fetch).
+fn tabs_view(app: &mut Kraken, step: u8) -> Result<Settle<Kraken>, CommandError> {
+	let has_repo = app.session.tabs.iter().any(|t| t.repo.is_some());
+	if step < 1 && has_repo {
+		repo_tab(app);
+		if !loaded(app) {
+			return Ok(app.next("tabs", 1, loaded));
+		}
+	}
+	if step < 2 {
+		let kept = has_repo.then(|| app.session.tab().id);
+		let dir = fixture_dir();
+		let staged = app
+			.session
+			.tabs
+			.iter()
+			.any(|t| t.repo.as_ref().is_some_and(|r| r.root.starts_with(&dir)));
+		if !staged {
+			// Staging leaves the recent repositories as they were.
+			let recent = app.session.settings.recent.clone();
+			for root in tab_fixtures(&dir).map_err(CommandError::Failed)? {
+				app.session.open(&root).map_err(CommandError::Failed)?;
+			}
+			app.session.settings.recent = recent;
+		}
+		let tabs = &app.session.tabs;
+		let first = kept
+			.and_then(|id| tabs.iter().position(|t| t.id == id))
+			.or_else(|| tabs.iter().position(|t| t.repo.is_some()))
+			.unwrap_or(0);
+		app.session.select_tab(first);
+		app.render();
+		return Ok(app.next("tabs", 2, |app| {
+			app.session
+				.tabs
+				.iter()
+				.all(|t| t.repo.as_ref().is_none_or(|r| r.ready))
+		}));
+	}
+	if let Some(repo) = app.session.tabs.last_mut().and_then(|t| t.repo.as_mut())
+		&& repo.running.is_empty()
+	{
+		repo.running.push(Pending { ticket: u64::MAX, label: String::from("Fetching…") });
+	}
+	app.render();
+	Ok(Settle::After(SETTLED_MS))
+}
+
+/// Where [`tab_fixtures`] builds its repositories (resolved, as git reports
+/// repository roots).
+fn fixture_dir() -> PathBuf {
+	let dir = std::env::temp_dir().join("kraken-view-tabs");
+	let _ = std::fs::create_dir_all(&dir);
+	dir.canonicalize().unwrap_or(dir)
+}
+
+/// Builds `view tabs`'s repositories in `dir`, fresh each time: `kv-scratch`
+/// with three changed files, `pi` two commits behind its upstream (a clone of
+/// `pi-origin`, reset back) and a clean `can.ac`. Returns their roots.
+fn tab_fixtures(dir: &Path) -> Result<Vec<PathBuf>, String> {
+	let io = |e: std::io::Error| e.to_string();
+	let _ = std::fs::remove_dir_all(dir);
+	std::fs::create_dir_all(dir).map_err(io)?;
+	let git = |cwd: &Path, args: &[&str]| -> Result<(), String> {
+		let out = Command::new("git")
+			.args(["-c", "user.name=Kraken", "-c", "user.email=kraken@localhost"])
+			.args(["-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false"])
+			.args(["-c", "core.hooksPath=/dev/null"])
+			.args(args)
+			.current_dir(cwd)
+			.output()
+			.map_err(|e| format!("git: {e}"))?;
+		if out.status.success() {
+			Ok(())
+		} else {
+			Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()))
+		}
+	};
+	let repo = |name: &str, files: &[&str], commits: usize| -> Result<PathBuf, String> {
+		let root = dir.join(name);
+		std::fs::create_dir_all(&root).map_err(io)?;
+		git(&root, &["init", "-q"])?;
+		for i in 1..=commits {
+			for file in files {
+				std::fs::write(root.join(file), format!("{file}, take {i}\n")).map_err(io)?;
+			}
+			git(&root, &["add", "-A"])?;
+			git(&root, &["commit", "-q", "-m", &format!("Take {i}")])?;
+		}
+		Ok(root)
+	};
+	let changed = ["notes.md", "todo.md", "scratch.rs"];
+	let kv = repo("kv-scratch", &changed, 2)?;
+	for file in changed {
+		std::fs::write(kv.join(file), "edited\n").map_err(io)?;
+	}
+	let origin = repo("pi-origin", &["README.md"], 3)?;
+	git(dir, &["clone", "-q", &origin.to_string_lossy(), "pi"])?;
+	let pi = dir.join("pi");
+	git(&pi, &["reset", "-q", "--hard", "HEAD~2"])?;
+	let can = repo("can.ac", &["index.html"], 1)?;
+	Ok(vec![kv, pi, can])
+}
+
 /// The first changed working-tree file (unstaged first), else the first
 /// file of `HEAD`'s commit (selecting `HEAD` first when its detail is not
 /// loaded, returning `None` meanwhile).
@@ -275,7 +385,8 @@ fn stage(app: &mut Kraken, view: &str, step: u8) -> Result<Settle<Kraken>, Comma
 			prefs::open(app, None);
 			Settle::After(SETTLED_MS)
 		},
-		"tabs" => {
+		"tabs" => tabs_view(app, step)?,
+		"palette-tabs" => {
 			palette::open(app, palette::Scope::Tabs);
 			Settle::After(SETTLED_MS)
 		},
@@ -347,10 +458,11 @@ fn loaded_view(app: &mut Kraken, view: &str, step: u8) -> Settle<Kraken> {
 				}
 			});
 			app.render();
+			// A repository without commits has nothing to select.
 			until(|app| {
-				app.session
-					.repo()
-					.is_some_and(|r| r.detail.is_some() || r.range.is_some())
+				app.session.repo().is_some_and(|r| {
+					r.snap.commits.is_empty() || r.detail.is_some() || r.range.is_some()
+				})
 			})
 		},
 		"stash" => {
@@ -401,7 +513,7 @@ fn loaded_view(app: &mut Kraken, view: &str, step: u8) -> Settle<Kraken> {
 		"graph-loading" => {
 			app.session.with_repo(|repo, _| {
 				repo.clear_selection();
-				repo.snap = std::rc::Rc::new(crate::git::model::Snapshot::default());
+				repo.set_snapshot(std::rc::Rc::new(crate::git::model::Snapshot::default()));
 				repo.ready = false;
 			});
 			app.render();
@@ -631,8 +743,9 @@ const USAGE: &str =
 	 of welcome, welcome-busy, graph, graph-loading, graph-search, graph-deep, range, wip, stash, \
 	 ai, ai-message, diff, file, history, split, pick, find, hunk, wrap, whitespace, ai-staging, \
 	 ai-staged, prefs, prefs-<page>, palette, palette-commands, palette-query, palette-branches, \
-	 palette-editor, tabs, terminal, dialog-<form>; sidebar rail|expanded|fold <kind>|unfold \
-	 <kind>|filter [text], kind one of branches, remotes, tags, stashes, worktrees, submodules";
+	 palette-tabs, palette-editor, tabs, terminal, dialog-<form>; sidebar rail|expanded|fold \
+	 <kind>|unfold <kind>|filter [text], kind one of branches, remotes, tags, stashes, worktrees, \
+	 submodules";
 
 /// Opens the repository of `--repo DIR` or the first positional (else,
 /// windowed, the current directory).
@@ -729,6 +842,8 @@ impl Kraken {
 				"running": r.running.iter().map(|p| p.label.clone()).collect::<Vec<_>>(),
 				"undo": r.undo.len(),
 				"redo": r.redo.len(),
+				"back": r.can_travel(Travel::Back),
+				"forward": r.can_travel(Travel::Forward),
 			})
 		});
 		let notes: Vec<Value> = s
@@ -744,10 +859,19 @@ impl Kraken {
 		let (scope, query) = palette::query(self);
 		json!({
 			"repo": repo,
-			"tabs": s.tabs.iter().enumerate().map(|(i, t)| json!({ "title": t.title(), "active": i == s.active })).collect::<Vec<_>>(),
+			"tabs": s.tabs.iter().enumerate().map(|(i, t)| {
+				let pip = match TabStatus::of(t).pip() {
+					DockPip::None => Value::Null,
+					DockPip::Attention(n) | DockPip::Accent(n) => json!(n),
+					DockPip::Live => json!("live"),
+				};
+				json!({ "id": t.id, "title": t.title(), "active": i == s.active, "pip": pip })
+			}).collect::<Vec<_>>(),
 			"notes": notes,
 			"palette": { "open": palette::is_open(self), "scope": format!("{scope:?}").to_lowercase(), "query": query },
 			"dialog": dialog::is_open(self),
+			"peek": super::peek::root(self).is_some_and(|p| self.ui.contains(p)),
+			"diff_font": s.settings.editor_font_size,
 			"prefs": prefs::is_open(self),
 			"terminal": s.tab().term_open,
 			"sidebar": super::sidebar::state(self),
