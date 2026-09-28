@@ -12,9 +12,9 @@
 //!
 //! A [`LineSel`] names a removed line, an added line, or both; picking
 //! either half of a `Changed` pair (the i-th removal and i-th addition of a
-//! change run, as [`crate::diff::align`] shows them) picks the whole pair.
+//! change run, as [`crate::git::diff::align`] shows them) picks the whole pair.
 
-use crate::{
+use crate::git::{
 	GitError, Repo,
 	diff::{self, Block, LineKind, Patch, PatchHunk, PatchLine},
 	model::LineSel,
@@ -411,7 +411,7 @@ fn file_hunks(path: &str, patch: &Patch<'_>) -> FileHunks {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::diff::tests::TempRepo;
+	use crate::git::diff::tests::TempRepo;
 
 	/// Picks the removed line `old`.
 	const fn old(no: u32) -> LineSel {
@@ -579,13 +579,13 @@ mod tests {
 		let repo = temp.repo();
 		stage(&repo, "n", &[new(2)]).unwrap();
 		assert_eq!(temp.index("n"), "b\n");
-		let req = crate::model::DiffRequest {
+		let req = crate::git::model::DiffRequest {
 			path:       String::from("n"),
 			old_path:   None,
-			scope:      crate::model::Scope::Staged,
+			scope:      crate::git::model::Scope::Staged,
 			whitespace: Default::default(),
 		};
-		assert_eq!(crate::diff::diff(&repo, &req).unwrap().adds, 1);
+		assert_eq!(crate::git::diff::diff(&repo, &req).unwrap().adds, 1);
 		unstage(&repo, "n", &[new(1)]).unwrap();
 		assert_eq!(status(&temp), "?? n\n");
 	}

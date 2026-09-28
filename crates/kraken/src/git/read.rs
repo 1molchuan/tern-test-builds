@@ -38,7 +38,7 @@ use std::{
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{
+use crate::git::{
 	GitError, Repo, graph,
 	model::{
 		Branch, Change, Commit, CommitDetail, Conflict, FileChange, Head, Operation, OperationKind,
@@ -280,7 +280,7 @@ pub fn patch(repo: &Repo, scope: &Scope, max_bytes: usize) -> Result<String, Git
 		Scope::Staged | Scope::Unstaged => None,
 	};
 	if let Some((base, head)) = range
-		&& repo.config.encoding == crate::Encoding::Utf8
+		&& repo.config.encoding == crate::git::Encoding::Utf8
 	{
 		let options = stencil_vcs::DiffOptions {
 			base: Some(base_of(repo, base)?),
@@ -729,9 +729,9 @@ fn canonical(path: &Path) -> PathBuf {
 /// Changed paths in the worktree at `path` (0 when git cannot read it).
 fn changes_in(repo: &Repo, path: &Path) -> usize {
 	let args = ["status", "--porcelain"];
-	let mut command = crate::base_command(&repo.config);
+	let mut command = crate::git::base_command(&repo.config);
 	command.arg("-C").arg(path).args(args);
-	crate::run(command, &repo.config.program, &args, None).map_or(0, |out| {
+	crate::git::run(command, &repo.config.program, &args, None).map_or(0, |out| {
 		out.split(|&b| b == b'\n')
 			.filter(|line| !line.is_empty())
 			.count()
@@ -1341,7 +1341,7 @@ mod tests {
 	};
 
 	use super::*;
-	use crate::GitConfig;
+	use crate::git::GitConfig;
 
 	/// Unique suffix for temp directories within this process.
 	static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -1361,7 +1361,7 @@ mod tests {
 		fn new() -> Self {
 			let n = NEXT.fetch_add(1, Ordering::Relaxed);
 			let base =
-				std::env::temp_dir().join(format!("stencil-git-read-{}-{n}", std::process::id()));
+				std::env::temp_dir().join(format!("kraken-git-read-{}-{n}", std::process::id()));
 			let _ = fs::remove_dir_all(&base);
 			let dir = base.join("repo dir ü");
 			fs::create_dir_all(&dir).unwrap();

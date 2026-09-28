@@ -4,12 +4,12 @@
 //! Diffs come from `git diff` with every output-affecting user setting pinned
 //! (no colour, external drivers or textconv, `a/`/`b/` prefixes, three lines
 //! of context), so the same bytes also feed line staging in
-//! [`crate::lines`]. Untracked files diff against `/dev/null` through
+//! [`crate::git::lines`]. Untracked files diff against `/dev/null` through
 //! `git diff --no-index`.
 
 use std::{borrow::Cow, fs, process::Command};
 
-use crate::{
+use crate::git::{
 	Encoding, GitError, Repo, asset, formatting,
 	model::{
 		DiffDoc, DiffRequest, DiffRow, FileDoc, Hunk, Line, Rev, RowKind, Scope, Whitespace, short,
@@ -709,7 +709,7 @@ pub(crate) mod tests {
 	};
 
 	use super::*;
-	use crate::GitConfig;
+	use crate::git::GitConfig;
 
 	/// A throwaway repository under the temp dir, removed on drop.
 	pub struct TempRepo {
@@ -722,7 +722,7 @@ pub(crate) mod tests {
 		pub fn new() -> Self {
 			static NEXT: AtomicUsize = AtomicUsize::new(0);
 			let dir = std::env::temp_dir().join(format!(
-				"stencil-git-diff-{}-{}",
+				"kraken-git-diff-{}-{}",
 				std::process::id(),
 				NEXT.fetch_add(1, Ordering::Relaxed)
 			));

@@ -779,7 +779,11 @@ mod tests {
 		]);
 		assert_eq!(image_urls("ada@example.com", "k"), [gravatar]);
 		// Malformed noreply addresses have no account to ask.
-		for odd in ["+ada@users.noreply.github.com", "12x+ada@users.noreply.github.com", "123+@users.noreply.github.com"] {
+		for odd in [
+			"+ada@users.noreply.github.com",
+			"12x+ada@users.noreply.github.com",
+			"123+@users.noreply.github.com",
+		] {
 			assert!(noreply_urls(odd).is_empty(), "{odd}");
 		}
 		assert_eq!(

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::{
+use crate::git::{
 	GitConfig, GitError, Repo, base_command,
 	model::{LfsOp, LineSel, Oid, OperationKind, PullMode, ResetMode, short},
 	run,
@@ -263,15 +263,15 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 		Op::StageAll => simple(repo, &["add", "-A"], "Staged all changes"),
 		Op::UnstageAll => simple(repo, &["reset", "-q"], "Unstaged all changes"),
 		Op::StageLines { path, lines } => {
-			crate::lines::stage(repo, path, lines)?;
+			crate::git::lines::stage(repo, path, lines)?;
 			Ok(toast(format!("Staged {} in {path}", count(lines.len(), "line"))))
 		},
 		Op::UnstageLines { path, lines } => {
-			crate::lines::unstage(repo, path, lines)?;
+			crate::git::lines::unstage(repo, path, lines)?;
 			Ok(toast(format!("Unstaged {} in {path}", count(lines.len(), "line"))))
 		},
 		Op::DiscardLines { path, lines } => {
-			crate::lines::discard(repo, path, lines)?;
+			crate::git::lines::discard(repo, path, lines)?;
 			Ok(toast(format!("Discarded {} in {path}", count(lines.len(), "line"))))
 		},
 		Op::StageSelection { lines, files } => stage_selection(repo, lines, files),
@@ -525,7 +525,7 @@ fn stage_selection(
 	files: &[String],
 ) -> Result<Outcome, GitError> {
 	for (path, picks) in lines {
-		crate::lines::stage(repo, path, picks)?;
+		crate::git::lines::stage(repo, path, picks)?;
 	}
 	if !files.is_empty() {
 		git(repo, &with_paths(&["add", "-A"], files))?;
@@ -1080,7 +1080,7 @@ pub(crate) mod tests {
 	};
 
 	use super::*;
-	use crate::GitConfig;
+	use crate::git::GitConfig;
 
 	/// Distinguishes temp repositories created by one test process.
 	static NEXT: AtomicUsize = AtomicUsize::new(0);

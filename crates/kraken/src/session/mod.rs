@@ -17,11 +17,6 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use stencil_git::{
-	GitConfig,
-	model::{PullMode, Scope},
-	ops::Op,
-};
 use stencil_term::Terminal;
 
 use self::{
@@ -30,6 +25,11 @@ use self::{
 };
 use crate::{
 	ai::{Ai, AiEvent, AiReply, AiTask},
+	git::{
+		GitConfig,
+		model::{PullMode, Scope},
+		ops::Op,
+	},
 	settings::Settings,
 };
 
@@ -79,7 +79,10 @@ pub struct Tab {
 impl Tab {
 	/// The tab title: the repository name, or `New Tab`.
 	pub fn title(&self) -> String {
-		self.repo.as_ref().map_or_else(|| String::from("New Tab"), |r| r.snap.name.clone())
+		self
+			.repo
+			.as_ref()
+			.map_or_else(|| String::from("New Tab"), |r| r.snap.name.clone())
 	}
 }
 
@@ -149,7 +152,9 @@ impl Session {
 		if let Some(dir) = open
 			&& let Err(error) = session.open(dir)
 		{
-			session.notes.push(Level::Error, "Not a git repository", error);
+			session
+				.notes
+				.push(Level::Error, "Not a git repository", error);
 		}
 		if session.tabs.is_empty() {
 			session.new_tab();
@@ -203,7 +208,7 @@ impl Session {
 	/// `dir` is not inside a git worktree.
 	pub fn open(&mut self, dir: &Path) -> Result<(), String> {
 		let config = self.git_config();
-		let root = stencil_git::discover(dir, &config)
+		let root = crate::git::discover(dir, &config)
 			.ok_or_else(|| format!("{} is not inside a git repository", dir.display()))?;
 		if let Some(at) = self
 			.tabs
@@ -236,13 +241,7 @@ impl Session {
 	/// A new tab holding `repo`.
 	fn blank_tab(&mut self, repo: Option<RepoSession>) -> Tab {
 		self.next_tab += 1;
-		Tab {
-			id: self.next_tab,
-			repo,
-			term: None,
-			term_open: false,
-			auto_fetch: Instant::now(),
-		}
+		Tab { id: self.next_tab, repo, term: None, term_open: false, auto_fetch: Instant::now() }
 	}
 
 	/// Opens a welcome tab and switches to it.
@@ -298,7 +297,9 @@ impl Session {
 	/// Saves the settings, noting a failure.
 	fn save_quietly(&mut self) {
 		if let Err(error) = self.settings.save() {
-			self.notes.push(Level::Error, "Could not save preferences", error.to_string());
+			self
+				.notes
+				.push(Level::Error, "Could not save preferences", error.to_string());
 		}
 	}
 
@@ -323,20 +324,20 @@ impl Session {
 		let config = self.git_config();
 		let branch = self.settings.default_branch_name.clone();
 		self.creating = Some(format!("Creating {}", dir.display()));
-		self.spawn_create(move || stencil_git::ops::init(&config, &dir, &branch));
+		self.spawn_create(move || crate::git::ops::init(&config, &dir, &branch));
 	}
 
 	/// Clones `url` into `dest` and opens it.
 	pub fn clone_repo(&mut self, url: String, dest: PathBuf) {
 		let config = self.git_config();
 		self.creating = Some(format!("Cloning {url}"));
-		self.spawn_create(move || stencil_git::ops::clone(&config, &url, &dest));
+		self.spawn_create(move || crate::git::ops::clone(&config, &url, &dest));
 	}
 
 	/// Runs a clone or init on its own thread, queueing the result.
 	fn spawn_create(
 		&mut self,
-		job: impl FnOnce() -> Result<PathBuf, stencil_git::GitError> + Send + 'static,
+		job: impl FnOnce() -> Result<PathBuf, crate::git::GitError> + Send + 'static,
 	) {
 		let (created, wake) = (Arc::clone(&self.created), self.waker.callback());
 		std::thread::Builder::new()
@@ -352,7 +353,9 @@ impl Session {
 			.map_or_else(
 				|error| {
 					self.creating = None;
-					self.notes.push(Level::Error, "Could not start", error.to_string());
+					self
+						.notes
+						.push(Level::Error, "Could not start", error.to_string());
 				},
 				drop,
 			);
@@ -438,7 +441,9 @@ impl Session {
 				Ok(term) => tab.term = Some(term),
 				Err(error) => {
 					tab.term_open = false;
-					self.notes.push(Level::Error, "Could not start the terminal", error.to_string());
+					self
+						.notes
+						.push(Level::Error, "Could not start the terminal", error.to_string());
 				},
 			}
 		}
@@ -541,7 +546,11 @@ impl Session {
 				if let Some(status) = term.exit_status() {
 					tab.term = None;
 					tab.term_open = false;
-					self.notes.push(Level::Info, "Terminal closed", format!("shell exited with {status}"));
+					self.notes.push(
+						Level::Info,
+						"Terminal closed",
+						format!("shell exited with {status}"),
+					);
 					changed = true;
 				}
 			}
@@ -555,9 +564,16 @@ impl Session {
 				AiEvent::Unconfigured => AiState::Failed(String::from("AI is not configured")),
 				AiEvent::Failed(error) => AiState::Failed(error),
 				AiEvent::Reply(AiReply::Explanation(text)) => AiState::Text(text),
-				AiEvent::Reply(AiReply::Message { summary, body }) => AiState::Message { summary, body },
+				AiEvent::Reply(AiReply::Message { summary, body }) => {
+					AiState::Message { summary, body }
+				},
 			};
-			if let Some(repo) = self.tabs.iter_mut().find(|t| t.id == tab_id).and_then(|t| t.repo.as_mut()) {
+			if let Some(repo) = self
+				.tabs
+				.iter_mut()
+				.find(|t| t.id == tab_id)
+				.and_then(|t| t.repo.as_mut())
+			{
 				repo.ai_result(state);
 				changed = true;
 			}
@@ -568,10 +584,16 @@ impl Session {
 			match result {
 				Created::Ok(root) => {
 					if let Err(error) = self.open(&root) {
-						self.notes.push(Level::Error, "Could not open the repository", error);
+						self
+							.notes
+							.push(Level::Error, "Could not open the repository", error);
 					}
 				},
-				Created::Err(error) => self.notes.push(Level::Error, "Could not create the repository", error),
+				Created::Err(error) => {
+					self
+						.notes
+						.push(Level::Error, "Could not create the repository", error)
+				},
 			}
 			changed = true;
 		}
@@ -589,7 +611,12 @@ fn ai_task(repo: &RepoSession, scope: &Scope, patch: String) -> Option<AiTask> {
 	let message = |id: &str| {
 		repo.detail.as_ref().filter(|d| d.id == id).map_or_else(
 			|| {
-				let subject = repo.snap.commits.iter().find(|c| c.id == id).map(|c| c.subject.clone());
+				let subject = repo
+					.snap
+					.commits
+					.iter()
+					.find(|c| c.id == id)
+					.map(|c| c.subject.clone());
 				(subject.unwrap_or_default(), String::new())
 			},
 			|d| (d.subject.clone(), d.body.clone()),

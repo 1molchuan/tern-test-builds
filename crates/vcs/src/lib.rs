@@ -1,4 +1,5 @@
-//! In-process git reads for Kraken's git core (`stencil-git`), on gitoxide.
+//! In-process git reads on gitoxide for Kraken's git core
+//! (`stencil_kraken::git`).
 //!
 //! - [`git::GitRepo`]: filesystem-only discovery, ref/revision resolution
 //!   ([`GitRepo::resolve_ref`]), git-format patch rendering

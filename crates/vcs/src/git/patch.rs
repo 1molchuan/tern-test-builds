@@ -708,7 +708,7 @@ fn merge_tree_maps(
 	let labels = gix::merge::blob::builtin_driver::text::Labels {
 		ancestor: Some("base".into()),
 		current:  Some("current".into()),
-		other:    Some("stashed".into()),
+		other:    Some("patch".into()),
 	};
 	let mut outcome = repo
 		.merge_trees(base, ours, theirs, labels, options)

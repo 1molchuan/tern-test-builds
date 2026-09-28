@@ -20,7 +20,7 @@ use std::{
 
 use parking_lot::{Condvar, Mutex};
 
-use crate::{
+use crate::git::{
 	GitConfig, Repo, cache, diff,
 	model::{
 		Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, Oid, Operation, RangeDetail, Rev, Scope,
@@ -437,7 +437,7 @@ mod tests {
 	};
 
 	use super::*;
-	use crate::ops::tests::TempRepo;
+	use crate::git::ops::tests::TempRepo;
 
 	/// Drains `worker` until `done` accepts the events so far (10 s cap).
 	fn drain_until(worker: &Worker, done: impl Fn(&[(u64, Event)]) -> bool) -> Vec<(u64, Event)> {

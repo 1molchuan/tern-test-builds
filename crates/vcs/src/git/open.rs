@@ -49,12 +49,12 @@ impl GitRepo {
 /// only reloads it when the index file's mtime is *strictly* newer than the
 /// snapshot — gix's freshness check is deliberately sub-second-racy (`gix_fs`
 /// `recent_snapshot` notes it "relies on sub-section precision or else is a
-/// race … up to the caller"). The in-process mutators here write a fresh index
-/// within the same mtime tick as the read that populated the snapshot, so a
-/// later read through that snapshot would return the pre-mutation index — e.g.
-/// a commit right after staging sees an unchanged tree and fails with "nothing
-/// to commit, working tree clean". Reading the index from disk makes
-/// mutate→read deterministic regardless of filesystem timestamp granularity.
+/// race … up to the caller"). Cached patch application here, or `git add` in a
+/// caller, writes a fresh index within the same mtime tick as the read that
+/// populated the snapshot, so a later read through that snapshot would return
+/// the pre-write index — e.g. a staged diff right after staging comes back
+/// empty. Reading the index from disk makes write→read deterministic
+/// regardless of filesystem timestamp granularity.
 pub fn load_index_or_head(repo: &gix::Repository, op: &'static str) -> Result<gix::index::File> {
 	match repo.open_index() {
 		Ok(index) => Ok(index),

@@ -1,5 +1,5 @@
-//! The undo journal: what an undoable [`crate::ops::Op`] changed, enough to
-//! reverse it ([`undo`]) and to replay it ([`redo`]).
+//! The undo journal: what an undoable [`crate::git::ops::Op`] changed, enough
+//! to reverse it ([`undo`]) and to replay it ([`redo`]).
 //!
 //! | op | record | undo | redo |
 //! |---|---|---|---|
@@ -11,7 +11,7 @@
 //! | delete branch | `BranchDelete` | recreate at `target` | delete again |
 //! | rename branch | `BranchRename` | rename back | rename again |
 
-use crate::{
+use crate::git::{
 	GitError, Repo,
 	model::{Oid, ResetMode},
 	ops::{current_branch, git, rev, switch_to},
@@ -27,7 +27,7 @@ pub enum Record {
 		/// Commit after.
 		after:  Oid,
 		/// `soft`, `mixed` or `hard`.
-		mode:   crate::model::ResetMode,
+		mode:   crate::git::model::ResetMode,
 		/// What moved it (`commit`, `merge`, …) for toasts.
 		label:  String,
 	},
@@ -78,7 +78,9 @@ impl Record {
 	fn noun(&self) -> String {
 		match self {
 			Self::Head { label, .. } => label.clone(),
-			Self::Checkout { target, .. } => format!("checkout of {}", crate::model::short(target)),
+			Self::Checkout { target, .. } => {
+				format!("checkout of {}", crate::git::model::short(target))
+			},
 			Self::BranchCreate { branch, .. } => format!("create branch {branch}"),
 			Self::BranchDelete { branch, .. } => format!("delete branch {branch}"),
 			Self::BranchRename { from, to } => format!("rename {from} → {to}"),
@@ -157,7 +159,7 @@ fn rename(repo: &Repo, from: &str, to: &str) -> Result<(), GitError> {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::ops::{Op, execute, local_exists, tests::TempRepo};
+	use crate::git::ops::{Op, execute, local_exists, tests::TempRepo};
 
 	/// The record `op` returns.
 	fn record_of(t: &TempRepo, op: Op) -> Record {

@@ -28,14 +28,16 @@ use std::{
 
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use stencil_git::{
-	Repo,
-	lines::{self, FileHunks},
-	model::LineSel,
-	ops::Op,
-};
 
-use crate::ai::{self, AiConfig};
+use crate::{
+	ai::{self, AiConfig},
+	git::{
+		Repo,
+		lines::{self, FileHunks},
+		model::LineSel,
+		ops::Op,
+	},
+};
 
 /// Judgments in flight at once.
 pub const CONCURRENCY: usize = 16;
@@ -558,9 +560,8 @@ fn run(
 
 #[cfg(test)]
 mod tests {
-	use stencil_git::lines::HunkLines;
-
 	use super::*;
+	use crate::git::lines::HunkLines;
 
 	fn hunk(change: &str, new: u32) -> HunkLines {
 		HunkLines { lines: vec![LineSel { old: None, new: Some(new) }], change: change.to_owned() }

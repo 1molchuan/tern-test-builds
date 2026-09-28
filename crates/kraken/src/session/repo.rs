@@ -9,24 +9,26 @@
 
 use std::{collections::BTreeSet, path::PathBuf, rc::Rc, sync::Arc};
 
-use stencil_git::{
-	GitConfig, Repo,
-	model::{
-		Change, Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, LineSel, Oid, RangeDetail, Rev,
-		RowKind, Scope, Snapshot, Whitespace,
-	},
-	ops::{Op, Outcome},
-	read::RepoPrefs,
-	stream::{Progress, Update},
-	undo::Record,
-	worker::{Event, Job, Worker},
-};
-
 use super::{
 	Waker,
 	notes::{Level, Notes},
 };
-use crate::{ai::AiConfig, ai_stage};
+use crate::{
+	ai::AiConfig,
+	ai_stage,
+	git::{
+		GitConfig, Repo,
+		model::{
+			Change, Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, LineSel, Oid, RangeDetail,
+			Rev, RowKind, Scope, Snapshot, Whitespace,
+		},
+		ops::{Op, Outcome},
+		read::RepoPrefs,
+		stream::{Progress, Update},
+		undo::Record,
+		worker::{Event, Job, Worker},
+	},
+};
 
 /// History rows requested first.
 pub const FIRST_PAGE: usize = 500;
@@ -1040,7 +1042,7 @@ impl RepoSession {
 			scope,
 			whitespace,
 		};
-		let committed = |files: &[stencil_git::model::FileChange], scope: &Scope| {
+		let committed = |files: &[crate::git::model::FileChange], scope: &Scope| {
 			let mut files: Vec<DiffRequest> = files
 				.iter()
 				.map(|f| request(&f.path, f.old_path.as_ref(), scope.clone()))
@@ -1755,7 +1757,7 @@ pub fn diff_hits(doc: Option<&DiffDoc>, query: &str) -> Vec<usize> {
 	let Some(doc) = doc.filter(|_| !q.is_empty()) else {
 		return Vec::new();
 	};
-	let has = |line: &Option<stencil_git::model::Line>| {
+	let has = |line: &Option<crate::git::model::Line>| {
 		line
 			.as_ref()
 			.is_some_and(|l| l.text.to_lowercase().contains(&q))
@@ -1790,7 +1792,7 @@ pub fn op_label(op: &Op) -> String {
 		Op::Commit { .. } => String::from("Commit"),
 		Op::Reword { .. } => String::from("Edit message"),
 		Op::Checkout(b) | Op::CheckoutDetached(b) => {
-			format!("Checkout {}", stencil_git::model::short(b))
+			format!("Checkout {}", crate::git::model::short(b))
 		},
 		Op::CreateBranch { name, .. } => format!("Create {name}"),
 		Op::RenameBranch { from, .. } => format!("Rename {from}"),
@@ -1801,8 +1803,8 @@ pub fn op_label(op: &Op) -> String {
 		Op::Merge(b) => format!("Merge {b}"),
 		Op::Rebase(b) => format!("Rebase onto {b}"),
 		Op::RebaseOnto { source, target } => format!("Rebase {source} onto {target}"),
-		Op::CherryPick(id) => format!("Cherry-pick {}", stencil_git::model::short(id)),
-		Op::Revert(id) => format!("Revert {}", stencil_git::model::short(id)),
+		Op::CherryPick(id) => format!("Cherry-pick {}", crate::git::model::short(id)),
+		Op::Revert(id) => format!("Revert {}", crate::git::model::short(id)),
 		Op::Reset { mode, .. } => format!("Reset ({})", mode.as_str()),
 		Op::CreateTag { name, .. } => format!("Tag {name}"),
 		Op::DeleteTag(t) => format!("Delete tag {t}"),
@@ -1843,16 +1845,17 @@ mod tests {
 		time::{Duration, Instant},
 	};
 
-	use stencil_git::{
-		GitConfig,
-		model::{Commit, DiffDoc, DiffRequest, DiffRow, Line, RowKind, Scope},
-		ops::Op,
-	};
-
 	use super::{
 		HunkMove, OpenMode, Quiet, RepoSession, Selection, adjacent, diff_hits, graph_hits, hunk_move,
 	};
-	use crate::session::{Waker, notes::Notes};
+	use crate::{
+		git::{
+			GitConfig,
+			model::{Commit, DiffDoc, DiffRequest, DiffRow, Line, RowKind, Scope},
+			ops::Op,
+		},
+		session::{Waker, notes::Notes},
+	};
 
 	/// A throwaway repository, deleted on drop.
 	struct TempRepo(PathBuf);
@@ -1997,7 +2000,7 @@ mod tests {
 		// b.txt only changed indentation: ignoring whitespace empties it.
 		assert!(s.step_file(1, false));
 		settle(&mut s, &mut notes, loaded("b.txt", 1));
-		s.set_whitespace(stencil_git::model::Whitespace::IgnoreSpace);
+		s.set_whitespace(crate::git::model::Whitespace::IgnoreSpace);
 		settle(&mut s, &mut notes, loaded("b.txt", 0));
 		let doc = s.open.as_ref().and_then(|o| o.doc.clone()).expect("doc");
 		assert!(!doc.patchable, "whitespace-blind rows are not stageable");
@@ -2074,7 +2077,7 @@ mod tests {
 		s.run(
 			Op::Reset {
 				to:   repo.git(&["rev-parse", "HEAD"]),
-				mode: stencil_git::model::ResetMode::Hard,
+				mode: crate::git::model::ResetMode::Hard,
 			},
 			&mut notes,
 		);

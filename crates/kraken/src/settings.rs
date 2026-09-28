@@ -17,13 +17,15 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use stencil_git::{
-	Encoding, GitConfig, Identity, Ssh,
-	model::{PullMode, Whitespace},
-	ops::Gitflow,
-};
 
-use crate::ai::AiConfig;
+use crate::{
+	ai::AiConfig,
+	git::{
+		Encoding, GitConfig, Identity, Ssh,
+		model::{PullMode, Whitespace},
+		ops::Gitflow,
+	},
+};
 
 /// The settings file name inside [`config_dir`].
 const FILE: &str = "settings.json";
@@ -48,47 +50,6 @@ pub enum ThemePref {
 	Light,
 	/// Always dark.
 	Dark,
-}
-
-/// The kind of ref the sidebar navigator lists.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SidebarKind {
-	/// Local branches (a folder tree on `/`).
-	#[default]
-	Branches,
-	/// Remote-tracking branches, per remote.
-	Remotes,
-	/// Tags.
-	Tags,
-	/// Stash entries.
-	Stashes,
-	/// Linked worktrees.
-	Worktrees,
-	/// Submodules.
-	Submodules,
-}
-
-impl SidebarKind {
-	/// Every kind in tab order.
-	pub const ALL: [Self; 6] =
-		[Self::Branches, Self::Remotes, Self::Tags, Self::Stashes, Self::Worktrees, Self::Submodules];
-
-	/// The navigator key (`branches`, …).
-	pub const fn key(self) -> &'static str {
-		match self {
-			Self::Branches => "branches",
-			Self::Remotes => "remotes",
-			Self::Tags => "tags",
-			Self::Stashes => "stashes",
-			Self::Worktrees => "worktrees",
-			Self::Submodules => "submodules",
-		}
-	}
-
-	/// The kind for navigator key `key`.
-	pub fn from_key(key: &str) -> Option<Self> {
-		Self::ALL.into_iter().find(|k| k.key() == key)
-	}
 }
 
 /// A repository offered on the welcome screen.
@@ -216,8 +177,9 @@ pub struct Settings {
 	pub theme:                ThemePref,
 	/// Sidebar shrunk to the icon rail.
 	pub sidebar_collapsed:    bool,
-	/// The ref kind the sidebar lists.
-	pub sidebar_kind:         SidebarKind,
+	/// Sidebar sections folded by a click on their title, by kind key
+	/// (`tags`, `remotes`, …).
+	pub sidebar_folded:       Vec<String>,
 	/// Graph branch/tag column width, px.
 	pub ref_column_width:     f32,
 	/// Graph lanes column width, px; `None` sizes it to the lane count.
@@ -302,7 +264,7 @@ impl Default for Settings {
 			gitflow: Gitflow::default(),
 			theme: ThemePref::System,
 			sidebar_collapsed: false,
-			sidebar_kind: SidebarKind::Branches,
+			sidebar_folded: Vec::new(),
 			ref_column_width: 180.0,
 			graph_column_width: None,
 			message_column_width: 420.0,

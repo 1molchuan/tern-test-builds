@@ -1,4 +1,4 @@
-//! [`Whitespace::IgnoreFormatting`](crate::model::Whitespace) demotes
+//! [`Whitespace::IgnoreFormatting`](crate::git::model::Whitespace) demotes
 //! whitespace-only and import-only change blocks to context.
 //!
 //! An exact diff's blocks that only reflow whitespace (indentation, line
@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::model::{DiffDoc, DiffRow, RowKind};
+use crate::git::model::{DiffDoc, DiffRow, RowKind};
 
 /// Import-statement recognition for one language.
 struct Imports {

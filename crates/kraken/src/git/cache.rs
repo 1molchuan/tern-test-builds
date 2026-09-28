@@ -12,7 +12,7 @@ use std::{
 	sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::{graph, model::Snapshot, read::Fnv};
+use crate::git::{graph, model::Snapshot, read::Fnv};
 
 /// Commits kept per cached snapshot.
 pub const CACHED_COMMITS: usize = 500;
@@ -92,7 +92,7 @@ fn trimmed(snapshot: &Snapshot) -> Snapshot {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::model::{Commit, Head};
+	use crate::git::model::{Commit, Head};
 
 	/// A temp directory removed on drop.
 	struct TempDir(PathBuf);
@@ -101,7 +101,7 @@ mod tests {
 		/// A fresh directory named after `tag`.
 		fn new(tag: &str) -> Self {
 			let dir =
-				std::env::temp_dir().join(format!("stencil-git-cache-{tag}-{}", std::process::id()));
+				std::env::temp_dir().join(format!("kraken-git-cache-{tag}-{}", std::process::id()));
 			let _ = fs::remove_dir_all(&dir);
 			Self(dir)
 		}

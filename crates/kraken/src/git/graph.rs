@@ -16,12 +16,12 @@
 //!
 //! [`layout`] is one pass over the rows, O(rows × lanes): 100 000 commits of
 //! a busy synthetic history (12 lanes) lay out in about 10 ms in release
-//! builds (`cargo test -p stencil-git --release -- --ignored graph`).
+//! builds (`cargo test -p stencil-kraken --release -- --ignored graph`).
 
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
-use crate::model::Commit;
+use crate::git::model::Commit;
 
 /// Distinct lane colors (`--lane-0` … in the stylesheet).
 pub const PALETTE_LEN: u8 = 10;

@@ -1,5 +1,5 @@
-//! The repository as the UI sees it: plain data read by [`crate::read`],
-//! diffed by [`crate::diff`] and mutated through [`crate::ops::Op`].
+//! The repository as the UI sees it: plain data read by [`crate::git::read`],
+//! diffed by [`crate::git::diff`] and mutated through [`crate::git::ops::Op`].
 //!
 //! Paths are repository-relative with `/` separators; object ids are full
 //! 40-hex strings ([`Oid`]); times are Unix seconds.
@@ -33,7 +33,7 @@ pub struct Snapshot {
 	/// History in `--date-order` (children before parents), newest first.
 	pub commits:     Vec<Commit>,
 	/// Lanes for [`Self::commits`], row for row.
-	pub layout:      crate::graph::Layout,
+	pub layout:      crate::git::graph::Layout,
 	/// Index and worktree status.
 	pub working:     Working,
 	/// The history walk stopped at `limit` with older commits left.
@@ -623,7 +623,7 @@ pub struct DiffDoc {
 	pub patchable: bool,
 	/// The sides as media or placeholders when either is not diffable text
 	/// (an image, a binary, too large, a missing LFS object).
-	pub assets:    Option<Box<crate::asset::Assets>>,
+	pub assets:    Option<Box<crate::git::asset::Assets>>,
 }
 
 /// One aligned row of a [`DiffDoc`].

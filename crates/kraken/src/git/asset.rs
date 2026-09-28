@@ -14,7 +14,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use crate::{
+use crate::git::{
 	GitError, Repo,
 	diff::{EMPTY_TREE, first_parent},
 	model::{DiffRequest, Scope},

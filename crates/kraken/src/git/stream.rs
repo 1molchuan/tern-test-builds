@@ -20,7 +20,7 @@ use std::{
 
 use parking_lot::Mutex;
 
-use crate::{
+use crate::git::{
 	Encoding, GitError, Repo,
 	asset::{self, MAX_FILE_BYTES, Source},
 	diff,
@@ -596,7 +596,7 @@ fn funcname<'a>(old: &[&'a [u8]], start: usize) -> Option<&'a [u8]> {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::diff::tests::TempRepo;
+	use crate::git::diff::tests::TempRepo;
 
 	/// Feeds `chunks` to `side`, then finishes it.
 	fn feed(stream: &DiffStream, side: Side, chunks: &[&str]) {

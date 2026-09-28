@@ -8,13 +8,12 @@
 //! (`GIT_TERMINAL_PROMPT=0`: a missing credential fails instead of hanging)
 //! and the identity, SSH and signing settings of [`GitConfig`].
 //!
-//! Local reads with an in-process equivalent — `HEAD` and revision
-//! resolution, per-file line counts of the index and worktree, and the
-//! staged/unstaged patch text — go through gitoxide via [`stencil_vcs`]
-//! ([`Repo::vcs`]), as does applying line-staging patches. Whole-worktree
-//! status, history walks, ref listing and every mutation and network
-//! operation stay on the executable (the configured program, identity and
-//! signing apply there).
+//! Revision resolution, the patch text of commits and commit ranges (UTF-8
+//! repositories), and applying UTF-8 line-staging patches go through gitoxide
+//! via [`stencil_vcs`] ([`Repo::vcs`]). Staged/unstaged patches,
+//! whole-worktree status, history walks, ref listing and every other mutation
+//! and network operation stay on the executable (the configured program,
+//! identity and signing apply there).
 //!
 //! Jujutsu: a colocated jj workspace opens like any git worktree and reports
 //! [`VcsKind::JjColocated`]; a pure jj workspace (no git checkout at its root)
