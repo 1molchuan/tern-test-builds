@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use stencil_color::Rgb8;
 use stencil_text::{
 	Family, FontSmoothing, FontSystem, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle,
 	TextStyle, TextTransform, WhiteSpace, Wrap, layout,
@@ -213,18 +214,18 @@ fn smoothing_masks_rasterize_separately() {
 	};
 	let ink = |data: &[u8]| data.iter().map(|&c| u32::from(c)).sum::<u32>();
 	let (aa_key, aa) = raster(GlyphMask::Antialiased);
-	let none = GlyphMask::new(FontSmoothing::None, [0, 0, 0]);
+	let none = GlyphMask::new(FontSmoothing::None, Rgb8::BLACK);
 	if none == GlyphMask::Antialiased {
 		// The portable backend ignores `-webkit-font-smoothing` like Chrome
 		// off macOS.
-		assert_eq!(GlyphMask::new(FontSmoothing::Auto, [0, 0, 0]), GlyphMask::Antialiased);
+		assert_eq!(GlyphMask::new(FontSmoothing::Auto, Rgb8::BLACK), GlyphMask::Antialiased);
 		return;
 	}
 	let (aliased_key, aliased) = raster(none);
 	assert_ne!(aa_key, aliased_key);
 	assert!(aliased.data.iter().all(|&c| c == 0 || c == 255), "aliased coverage is 1-bit");
-	let black = GlyphMask::new(FontSmoothing::Auto, [0, 0, 0]);
-	let white = GlyphMask::new(FontSmoothing::Auto, [255, 255, 255]);
+	let black = GlyphMask::new(FontSmoothing::Auto, Rgb8::BLACK);
+	let white = GlyphMask::new(FontSmoothing::Auto, Rgb8::WHITE);
 	if let GlyphMask::Smoothed(_) = black {
 		assert_ne!(black, white, "the pre-blend depends on the text luminance");
 		let (black_key, smoothed) = raster(black);

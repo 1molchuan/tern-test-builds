@@ -1,6 +1,8 @@
 //! Glyph atlas keys and bitmaps; rasterization itself lives in the platform
 //! backend.
 
+use stencil_color::Rgb8;
+
 use crate::{backend, fonts::FontSystem};
 
 /// CSS `-webkit-font-smoothing`. Chrome honors it on macOS only; the
@@ -33,12 +35,12 @@ pub enum GlyphMask {
 
 impl GlyphMask {
 	/// The mask Chrome's Skia uses for text with `smoothing` painted in the
-	/// 8-bit sRGB color `rgb` (Skia ignores the alpha).
+	/// color `rgb` (Skia ignores the alpha).
 	#[cfg_attr(
 		not(coretext),
 		expect(clippy::missing_const_for_fn, reason = "CoreText probes the system at runtime")
 	)]
-	pub fn new(smoothing: FontSmoothing, rgb: [u8; 3]) -> Self {
+	pub fn new(smoothing: FontSmoothing, rgb: Rgb8) -> Self {
 		backend::glyph_mask(smoothing, rgb)
 	}
 

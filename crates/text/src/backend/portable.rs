@@ -9,6 +9,7 @@ use skrifa::{
 	metrics::GlyphMetrics,
 	outline::{DrawSettings, OutlinePen},
 };
+use stencil_color::Rgb8;
 use tiny_skia::{FillRule, Mask, PathBuilder, Transform};
 
 use super::{MAX_EDGE, PAD, SKEW};
@@ -95,7 +96,7 @@ impl FontFuncs for AdvanceFuncs<'_> {
 
 /// The coverage mask for `smoothing`: always antialiased, since Chrome honors
 /// `-webkit-font-smoothing` on macOS only.
-pub const fn glyph_mask(_smoothing: FontSmoothing, _rgb: [u8; 3]) -> GlyphMask {
+pub const fn glyph_mask(_smoothing: FontSmoothing, _rgb: Rgb8) -> GlyphMask {
 	GlyphMask::Antialiased
 }
 

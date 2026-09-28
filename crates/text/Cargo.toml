@@ -15,6 +15,7 @@ harfrust.workspace = true
 rustc-hash.workspace = true
 skrifa.workspace = true
 smallvec.workspace = true
+stencil-color.workspace = true
 thiserror.workspace = true
 tiny-skia = { workspace = true, optional = true }
 unicode-linebreak.workspace = true

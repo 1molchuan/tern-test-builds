@@ -22,6 +22,7 @@ use objc2_core_graphics::{
 	CGTextDrawingMode,
 };
 use objc2_core_text::{CTFont, CTFontOrientation, CTFontUIFontType};
+use stencil_color::{Rgb8, linear_to_srgb, srgb_to_linear};
 
 use super::{Cf, derive};
 use crate::{
@@ -112,7 +113,7 @@ fn probe(font: &CTFont, glyph: u16, smooth: bool) -> Option<Vec<u8>> {
 }
 
 /// The coverage mask Skia produces for `smoothing` with text color `rgb`.
-pub fn glyph_mask(smoothing: FontSmoothing, rgb: [u8; 3]) -> GlyphMask {
+pub fn glyph_mask(smoothing: FontSmoothing, rgb: Rgb8) -> GlyphMask {
 	match smoothing {
 		FontSmoothing::Antialiased => GlyphMask::Antialiased,
 		FontSmoothing::None => GlyphMask::Aliased,
@@ -132,7 +133,9 @@ const fn canonical(c: u32) -> u32 {
 	base | (base >> 3) | (base >> 6)
 }
 
-/// Skia's A8 luminance (`SkComputeLuminance`).
+/// Skia's A8 luminance (`SkComputeLuminance`): its own 8-bit fixed-point
+/// weights, kept verbatim so the gamma table choice matches Chrome's bit for
+/// bit.
 const fn luminance(r: u32, g: u32, b: u32) -> u32 {
 	(r * 54 + g * 183 + b * 19) >> 8
 }
@@ -141,45 +144,30 @@ const fn luminance(r: u32, g: u32, b: u32) -> u32 {
 /// the canonical color (`MakeRecAndEffects`), scaled by `num / den` and
 /// re-canonicalized (`onFilterRec`), reduced to a canonical gray
 /// (`PreprocessRec` for A8), then its top 3 bits (`preBlend`).
-fn gamma_table(rgb: [u8; 3], num: u32, den: u32) -> u8 {
-	let [r, g, b] = rgb.map(|c| canonical(canonical(u32::from(c)) * num / den));
+fn gamma_table(rgb: Rgb8, num: u32, den: u32) -> u8 {
+	let [r, g, b] = rgb
+		.0
+		.map(|c| canonical(canonical(u32::from(c)) * num / den));
 	(canonical(luminance(r, g, b)) >> 5) as u8
-}
-
-/// sRGB transfer to linear (`SkSRGBColorSpaceLuminance::toLuma`).
-fn to_linear(v: f32) -> f32 {
-	if v <= 0.040_45 {
-		v / 12.92
-	} else {
-		((v + 0.055) / 1.055).powf(2.4)
-	}
-}
-
-/// Linear to sRGB transfer (`SkSRGBColorSpaceLuminance::fromLuma`).
-fn from_linear(v: f32) -> f32 {
-	if v <= 0.003_130_8 {
-		v * 12.92
-	} else {
-		1.055 * v.powf(1.0 / 2.4) - 0.055
-	}
 }
 
 /// Skia's mask gamma pre-blend tables for the 8 canonical luminances
 /// (`SkTMaskGamma_build_correcting_lut` with sRGB gamma and contrast 0): each
 /// maps coverage so a gamma-space blend of the text luminance over its
-/// guessed opposite background matches a linear-space blend.
+/// guessed opposite background matches a linear-space blend
+/// (`SkSRGBColorSpaceLuminance`'s `toLuma`/`fromLuma` are the sRGB curve).
 static GAMMA_TABLES: LazyLock<[[u8; 256]; 8]> = LazyLock::new(|| {
 	let mut tables = [[0u8; 256]; 8];
 	for (index, table) in (0u32..).zip(&mut tables) {
 		let src = canonical(index << 5) as f32 / 255.0;
 		let dst = 1.0 - src;
-		let (lin_src, lin_dst) = (to_linear(src), to_linear(dst));
+		let (lin_src, lin_dst) = (srgb_to_linear(src), srgb_to_linear(dst));
 		for (i, out) in (0u8..=255).zip(table.iter_mut()) {
 			let a = f32::from(i) / 255.0;
 			let v = if (src - dst).abs() < 1.0 / 256.0 {
 				a
 			} else {
-				let blended = from_linear(lin_src * a + (1.0 - a) * lin_dst);
+				let blended = linear_to_srgb(lin_src * a + (1.0 - a) * lin_dst);
 				(blended - dst) / (src - dst)
 			};
 			*out = (255.0 * v + 0.5).floor().clamp(0.0, 255.0) as u8;
