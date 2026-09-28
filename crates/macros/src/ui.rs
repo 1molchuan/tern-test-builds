@@ -16,7 +16,7 @@ use syn::{
 use crate::markup::{Attr, AttrValue, Child, Control, Element, NameKind, Parser};
 
 /// `on:<name>` → `::stencil_ui::EventKind` variant.
-const EVENTS: [(&str, &str); 14] = [
+const EVENTS: [(&str, &str); 19] = [
 	("click", "Click"),
 	("dblclick", "DblClick"),
 	("pointerdown", "PointerDown"),
@@ -31,6 +31,11 @@ const EVENTS: [(&str, &str); 14] = [
 	("input", "Input"),
 	("focus", "Focus"),
 	("blur", "Blur"),
+	("dragenter", "DragEnter"),
+	("dragover", "DragOver"),
+	("dragleave", "DragLeave"),
+	("drop", "Drop"),
+	("dragend", "DragEnd"),
 ];
 
 /// Expands a `ui!` invocation: `ui_expr, parent_expr => <root/>` mounts now,

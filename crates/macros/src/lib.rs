@@ -40,8 +40,40 @@
 
 use proc_macro::TokenStream;
 
+mod app;
 mod markup;
 mod ui;
+
+/// Makes an app binary out of its boot function (re-exported as
+/// `stencil_window::app`).
+///
+/// Implements `stencil_window::App` for the app type the function returns
+/// and emits a `main` next to it that the binary's `main.rs` imports
+/// (`use my_app::main;`).
+///
+/// Keys: `name` (binary name), `world` (its `stencil_window::scenario::World`
+/// commands), `window` (`fn() -> WindowOptions`) are required; `usage`,
+/// `value_flags`, `default_shots`, `appearances`, `timeout` (seconds),
+/// `goldens` (directory under the crate), `argv`, `companions` and `state`
+/// (functions) override the `App` defaults. `single_instance =
+/// "so.stencil.kraken"` makes the window mode single-instance
+/// (`App::SINGLE_INSTANCE`): a launch while another instance runs hands its
+/// arguments to that one (its `SystemEvent::SecondInstance`) and exits 0;
+/// `shot`, `serve` and `ctl` never claim the lock.
+///
+/// ```ignore
+/// #[stencil_window::app(name = "kraken", world = World, window = window::options,
+/// 	value_flags = ["--repo"], goldens = "goldens", state = Kraken::state,
+/// 	single_instance = "so.stencil.kraken")]
+/// fn boot(args: &[String], mode: Mode) -> Result<Kraken, String> { … }
+/// ```
+#[proc_macro_attribute]
+pub fn app(attr: TokenStream, item: TokenStream) -> TokenStream {
+	match app::expand(attr.into(), item.into()) {
+		Ok(tokens) => tokens.into(),
+		Err(error) => error.into_compile_error().into(),
+	}
+}
 
 /// Builds retained UI from markup.
 ///
