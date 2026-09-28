@@ -89,7 +89,7 @@ use super::{
 	host::Host,
 	ime,
 	input::{self, KeyMessage},
-	menu::{Chosen, MenuBar, NativeMenu, wide},
+	menu::{Chosen, MenuBar, NativeMenu, colorref, wide},
 	notify::{self, Toasts},
 	share::Sharing,
 	shortcuts::Shortcuts,
@@ -393,11 +393,9 @@ unsafe extern "system" fn window_proc(
 impl Shared {
 	/// Host state before the window exists.
 	fn new(options: &WindowOptions) -> Self {
-		let [r, g, b, _] = options
-			.background
-			.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u32);
+		let color = colorref(options.background.to_rgba8().rgb());
 		// SAFETY: plain GDI object creation (lives for the process).
-		let background = unsafe { CreateSolidBrush(r | (g << 8) | (b << 16)) };
+		let background = unsafe { CreateSolidBrush(color) };
 		// SAFETY: registers (or looks up) a named message; 0 on failure.
 		let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 		Self {

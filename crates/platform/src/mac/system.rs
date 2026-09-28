@@ -22,6 +22,7 @@ use objc2_foundation::{
 	NSNotificationSuspensionBehavior, NSObject, NSObjectProtocol, NSProcessInfo, NSRect, NSSize,
 	NSString, ns_string,
 };
+use stencil_color::Rgba;
 
 use super::{view::StencilView, window};
 use crate::{Display, Event, KeepAwake, Point, PowerEvent};
@@ -68,7 +69,7 @@ thread_local! {
 	static AWAKE: RefCell<Vec<Assertion>> = const { RefCell::new(Vec::new()) };
 
 	/// The accent color last delivered (or read at startup).
-	static ACCENT: Cell<Option<[f64; 4]>> = const { Cell::new(None) };
+	static ACCENT: Cell<Option<Rgba>> = const { Cell::new(None) };
 }
 
 define_class!(
@@ -207,16 +208,15 @@ pub fn idle_seconds() -> f64 {
 	)
 }
 
-/// `NSColor.controlAccentColor` as sRGB `[r, g, b, a]`.
-pub fn accent_color() -> Option<[f64; 4]> {
+/// `NSColor.controlAccentColor` in sRGB.
+#[expect(clippy::cast_possible_truncation, reason = "f32 is the color's storage precision")]
+pub fn accent_color() -> Option<Rgba> {
 	let color =
 		NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
-	Some([
-		color.redComponent(),
-		color.greenComponent(),
-		color.blueComponent(),
-		color.alphaComponent(),
-	])
+	Some(Rgba(
+		[color.redComponent(), color.greenComponent(), color.blueComponent(), color.alphaComponent()]
+			.map(|c| c as f32),
+	))
 }
 
 /// Every screen in `NSScreen.screens` order; the first holds the menu bar

@@ -15,6 +15,7 @@ use std::{
 	mem, ptr,
 };
 
+use stencil_color::{Rgb8, Rgba};
 use windows_sys::{
 	Win32::{
 		Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
@@ -47,7 +48,10 @@ use windows_sys::{
 	core::{BOOL, w},
 };
 
-use super::window::{Shared, user_dword};
+use super::{
+	menu::rgb,
+	window::{Shared, user_dword},
+};
 use crate::{Display, Event, KeepAwake, Point, PowerEvent, Rect};
 
 /// Points per inch at scale 1.
@@ -56,7 +60,7 @@ const BASE_DPI: f64 = 96.0;
 /// The system state last reported to the app, to report changes only.
 pub struct SystemState {
 	/// The accent color.
-	accent:   Cell<Option<[f64; 4]>>,
+	accent:   Cell<Option<Rgba>>,
 	/// The displays.
 	displays: RefCell<Vec<Display>>,
 }
@@ -68,7 +72,7 @@ impl SystemState {
 	}
 
 	/// Reads the accent color: the new one when it changed.
-	fn accent_changed(&self) -> Option<[f64; 4]> {
+	fn accent_changed(&self) -> Option<Rgba> {
 		let accent = accent_color()?;
 		(self.accent.replace(Some(accent)) != Some(accent)).then_some(accent)
 	}
@@ -150,16 +154,17 @@ pub fn idle_seconds() -> Option<f64> {
 /// The accent color (Settings → Personalization → Colors) as opaque sRGB:
 /// DWM's `AccentColor` (`0xAABBGGRR`), else the colorization color
 /// (`0xAARRGGBB`).
-pub fn accent_color() -> Option<[f64; 4]> {
-	let channel = |color: u32, shift: u32| f64::from((color >> shift) & 0xff) / 255.0;
+pub fn accent_color() -> Option<Rgba> {
 	if let Some(color) = user_dword(w!("Software\\Microsoft\\Windows\\DWM"), w!("AccentColor")) {
-		return Some([channel(color, 0), channel(color, 8), channel(color, 16), 1.0]);
+		// `0xAABBGGRR` is a `COLORREF` layout with alpha on top.
+		return Some(rgb(color).into());
 	}
 	let mut color = 0u32;
 	let mut opaque: BOOL = 0;
 	// SAFETY: both pointers are writable.
 	let status = unsafe { DwmGetColorizationColor(&mut color, &mut opaque) };
-	(status >= 0).then(|| [channel(color, 16), channel(color, 8), channel(color, 0), 1.0])
+	// `Rgb8::from_u32` reads the low `0xRRGGBB` and ignores the alpha byte.
+	(status >= 0).then(|| Rgb8::from_u32(color).into())
 }
 
 /// The connected displays in screen points.

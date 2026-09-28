@@ -1145,8 +1145,8 @@ fn build_row(
 /// does not match the size.
 fn icon(document: &Document, image: &Image) -> Option<HtmlElement> {
 	let (width, height) = (image.width, image.height);
-	let len = usize::try_from(u64::from(width) * u64::from(height) * 4).ok()?;
-	if width == 0 || height == 0 || image.rgba.len() != len {
+	let len = usize::try_from(u64::from(width) * u64::from(height)).ok()?;
+	if width == 0 || height == 0 || image.pixels.len() != len {
 		return None;
 	}
 	let canvas = document
@@ -1161,8 +1161,8 @@ fn icon(document: &Document, image: &Image) -> Option<HtmlElement> {
 		.ok()??
 		.dyn_into::<CanvasRenderingContext2d>()
 		.ok()?;
-	let data =
-		ImageData::new_with_u8_clamped_array_and_sh(Clamped(&image.rgba[..]), width, height).ok()?;
+	let bytes: &[u8] = bytemuck::cast_slice(&image.pixels);
+	let data = ImageData::new_with_u8_clamped_array_and_sh(Clamped(bytes), width, height).ok()?;
 	context.put_image_data(&data, 0.0, 0.0).ok()?;
 	let scale = if image.scale > 0.0 { image.scale } else { 1.0 };
 	let (points_width, points_height) = (f64::from(width) / scale, f64::from(height) / scale);

@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use stencil_color::{Rgba, Rgba8};
 use stencil_platform::{
 	Action, App, Event, FrameTime, Host, Image, Menu, MouseButton, Role, Size, Submenu, SubmenuKind,
 	Tray, WindowOptions,
@@ -111,7 +112,7 @@ impl Smoke {
 /// A 16 pt (@2x) template star for menu items and the tray.
 fn star() -> Image {
 	const SIZE: u32 = 32;
-	let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
+	let mut pixels = vec![Rgba8::TRANSPARENT; (SIZE * SIZE) as usize];
 	let center = f64::from(SIZE) / 2.0;
 	for y in 0..SIZE {
 		for x in 0..SIZE {
@@ -122,8 +123,7 @@ fn star() -> Image {
 			// Five points: the radius swings between 6 and 15 px.
 			let edge = 10.5 + 4.5 * (angle * 5.0 - std::f64::consts::FRAC_PI_2).cos();
 			if radius <= edge {
-				let i = ((y * SIZE + x) * 4) as usize;
-				rgba[i..i + 4].copy_from_slice(&[0, 0, 0, 255]);
+				pixels[(y * SIZE + x) as usize] = Rgba8::new(0, 0, 0, 255);
 			}
 		}
 	}
@@ -131,7 +131,7 @@ fn star() -> Image {
 		width:    SIZE,
 		height:   SIZE,
 		scale:    2.0,
-		rgba:     Arc::from(rgba),
+		pixels:   Arc::from(pixels),
 		template: true,
 	}
 }
@@ -210,7 +210,7 @@ fn main() {
 		title: String::from("Stencil"),
 		size: Size { width: 1440.0, height: 900.0 },
 		min_size: Size { width: 900.0, height: 600.0 },
-		background: [239.0 / 255.0, 239.0 / 255.0, 236.0 / 255.0, 1.0],
+		background: Rgba::from_u32(0x00ef_efec),
 		titlebar_height: 56.0,
 		traffic_lights_x: 18.0,
 		..WindowOptions::default()

@@ -32,6 +32,7 @@ use std::{
 };
 
 use js_sys::{Promise, Uint8Array};
+use stencil_color::Rgba8;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
@@ -48,6 +49,10 @@ use crate::{
 const MARKER: &str = "application/x-stencil-drag";
 /// Side of the drag image used when the app gives none, in CSS px.
 const DEFAULT_IMAGE: f64 = 24.0;
+/// Fill of the default drag image (grey at 35%).
+const DEFAULT_FILL: Rgba8 = Rgba8::from_u32(0x8080_8059);
+/// Outline of the default drag image (grey at 80%).
+const DEFAULT_STROKE: Rgba8 = Rgba8::from_u32(0x8080_80cc);
 
 thread_local! {
 	/// The drag started by a canvas of this page, from `dragstart` to
@@ -549,15 +554,15 @@ fn drag_image(
 		.dyn_into::<CanvasRenderingContext2d>()
 		.ok()?;
 	let valid = |image: &Image| {
-		let len = u64::from(image.width) * u64::from(image.height) * 4;
-		image.width > 0 && image.height > 0 && image.rgba.len() as u64 == len
+		let len = u64::from(image.width) * u64::from(image.height);
+		image.width > 0 && image.height > 0 && image.pixels.len() as u64 == len
 	};
 	let (size, at) = match image {
 		Some((image, at)) if valid(&image) => {
 			canvas.set_width(image.width);
 			canvas.set_height(image.height);
 			let data = ImageData::new_with_u8_clamped_array_and_sh(
-				wasm_bindgen::Clamped(&image.rgba[..]),
+				wasm_bindgen::Clamped(bytemuck::cast_slice(&image.pixels)),
 				image.width,
 				image.height,
 			)
@@ -573,9 +578,9 @@ fn drag_image(
 			canvas.set_width(pixels);
 			canvas.set_height(pixels);
 			let side = f64::from(pixels);
-			context.set_fill_style_str("rgba(128, 128, 128, 0.35)");
+			context.set_fill_style_str(&DEFAULT_FILL.to_string());
 			context.fill_rect(0.0, 0.0, side, side);
-			context.set_stroke_style_str("rgba(128, 128, 128, 0.8)");
+			context.set_stroke_style_str(&DEFAULT_STROKE.to_string());
 			context.set_line_width(scale);
 			context.stroke_rect(scale / 2.0, scale / 2.0, side - scale, side - scale);
 			let half = DEFAULT_IMAGE / 2.0;

@@ -4,8 +4,9 @@
 //! (`CF_HDROP`). Windows text uses CRLF line breaks; the app sees `\n` like
 //! on macOS.
 
-use std::{io::Cursor, mem, ptr, slice, sync::Arc, sync::LazyLock, thread, time::Duration};
+use std::{mem, ptr, slice, sync::Arc, sync::LazyLock, thread, time::Duration};
 
+use stencil_color::{Rgb8, Rgba8};
 use windows::Win32::UI::Shell::HDROP;
 use windows_sys::Win32::{
 	Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND},
@@ -127,11 +128,11 @@ pub fn read(owner: HWND) -> ClipboardData {
 	let image = with_bytes(get(FORMATS.png), decode_png)
 		.flatten()
 		.or_else(|| with_bytes(get(u32::from(CF_DIBV5)), decode_dib).flatten())
-		.map(|(width, height, rgba)| Image {
+		.map(|(width, height, pixels)| Image {
 			width,
 			height,
 			scale: 1.0,
-			rgba: Arc::from(rgba),
+			pixels: Arc::from(pixels),
 			template: false,
 		});
 	let files = get(u32::from(CF_HDROP));
@@ -256,54 +257,27 @@ fn parse_html(bytes: &[u8]) -> Option<String> {
 	Some(String::from_utf8_lossy(&bytes[range]).into_owned())
 }
 
-/// A PNG's size and straight RGBA pixels.
-fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-	let mut decoder = png::Decoder::new(Cursor::new(bytes));
-	decoder.set_transformations(png::Transformations::normalize_to_color8());
-	let mut reader = decoder.read_info().ok()?;
-	let mut buffer = vec![0; reader.output_buffer_size()?];
-	let info = reader.next_frame(&mut buffer).ok()?;
-	let pixels = &buffer[..info.buffer_size()];
-	let rgba = match info.color_type {
-		png::ColorType::Rgba => pixels.to_vec(),
-		png::ColorType::Rgb => pixels
-			.as_chunks::<3>()
-			.0
-			.iter()
-			.flat_map(|&[r, g, b]| [r, g, b, 255])
-			.collect(),
-		png::ColorType::GrayscaleAlpha => pixels
-			.as_chunks::<2>()
-			.0
-			.iter()
-			.flat_map(|&[l, a]| [l, l, l, a])
-			.collect(),
-		png::ColorType::Grayscale => pixels.iter().flat_map(|&l| [l, l, l, 255]).collect(),
-		png::ColorType::Indexed => return None,
-	};
-	Some((info.width, info.height, rgba))
+/// A PNG's size and straight-alpha pixels.
+fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<Rgba8>)> {
+	let image = stencil_image::decode(stencil_image::Format::Png, bytes, stencil_image::Limits::NONE)
+		.ok()?;
+	Some((image.width, image.height, image.pixels))
 }
 
 /// `image` as an RGBA PNG; `None` when it has too few pixels.
 fn encode_png(image: &Image) -> Option<Vec<u8>> {
-	let len = image.width as usize * image.height as usize * 4;
-	let pixels = image.rgba.get(..len)?;
+	let len = image.width as usize * image.height as usize;
 	let mut png = Vec::new();
-	let mut encoder = png::Encoder::new(&mut png, image.width, image.height);
-	encoder.set_color(png::ColorType::Rgba);
-	encoder.set_depth(png::BitDepth::Eight);
-	let mut writer = encoder.write_header().ok()?;
-	writer.write_image_data(pixels).ok()?;
-	writer.finish().ok()?;
+	stencil_image::encode_png(image.width, image.height, image.pixels.get(..len)?, &mut png).ok()?;
 	Some(png)
 }
 
-/// A packed DIB's size and straight RGBA pixels: 24-bit (`BI_RGB`) and
+/// A packed DIB's size and straight-alpha pixels: 24-bit (`BI_RGB`) and
 /// 32-bit (`BI_RGB` or `BI_BITFIELDS`) bitmaps, bottom-up or top-down,
 /// after any color table. 32-bit alpha is taken as straight; a bitmap
 /// whose alpha is zero everywhere (the reserved byte of plain `BI_RGB`) is
 /// opaque. `None` for other formats or truncated data.
-fn decode_dib(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+fn decode_dib(bytes: &[u8]) -> Option<(u32, u32, Vec<Rgba8>)> {
 	let u32_at = |offset: usize| {
 		bytes
 			.get(offset..offset + 4)
@@ -340,26 +314,27 @@ fn decode_dib(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 		let max = u64::from(mask >> mask.trailing_zeros());
 		Some((value * 255 / max) as u8)
 	};
-	let mut rgba = Vec::with_capacity(width * rows * 4);
+	let mut pixels = Vec::with_capacity(width * rows);
 	for y in 0..rows {
 		let row = if height > 0 { rows - 1 - y } else { y };
 		let row = &data[row * stride..][..width * bits as usize / 8];
 		if bits == 24 {
-			rgba.extend(row.as_chunks::<3>().0.iter().flat_map(|&[b, g, r]| [r, g, b, 255]));
+			// 24-bit DIB pixels are stored blue, green, red.
+			pixels.extend(row.as_chunks::<3>().0.iter().map(|&[b, g, r]| Rgb8::new(r, g, b).opaque()));
 		} else {
-			for &pixel in row.as_chunks::<4>().0 {
+			pixels.extend(row.as_chunks::<4>().0.iter().map(|&pixel| {
 				let pixel = u32::from_le_bytes(pixel);
 				let [r, g, b] = [0, 1, 2].map(|i| channel(pixel, masks[i]).unwrap_or(0));
-				rgba.extend([r, g, b, channel(pixel, masks[3]).unwrap_or(255)]);
-			}
+				Rgba8::new(r, g, b, channel(pixel, masks[3]).unwrap_or(255))
+			}));
 		}
 	}
-	if bits == 32 && rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
-		for pixel in rgba.as_chunks_mut::<4>().0 {
-			pixel[3] = 255;
+	if bits == 32 && pixels.iter().all(|pixel| pixel.a() == 0) {
+		for pixel in &mut pixels {
+			*pixel = pixel.rgb().opaque();
 		}
 	}
-	Some((width as u32, rows as u32, rgba))
+	Some((width as u32, rows as u32, pixels))
 }
 
 /// `image` as a packed bottom-up 32-bit DIB with straight alpha: a
@@ -368,9 +343,9 @@ fn decode_dib(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 /// byte). `None` when it has too few pixels.
 fn encode_dib(image: &Image, v5: bool) -> Option<Vec<u8>> {
 	let (width, height) = (image.width as usize, image.height as usize);
-	let pixels = image.rgba.get(..width * height * 4)?;
+	let pixels = image.pixels.get(..width * height)?;
 	let header = if v5 { V5_HEADER } else { INFO_HEADER };
-	let mut dib = Vec::with_capacity(header + pixels.len());
+	let mut dib = Vec::with_capacity(header + pixels.len() * 4);
 	let mut field = |value: u32| dib.extend(value.to_le_bytes());
 	field(header as u32);
 	field(image.width);
@@ -378,7 +353,7 @@ fn encode_dib(image: &Image, v5: bool) -> Option<Vec<u8>> {
 	// One plane, 32 bits per pixel.
 	field(1 | (32 << 16));
 	field(if v5 { BI_BITFIELDS } else { BI_RGB });
-	field(pixels.len() as u32);
+	field((pixels.len() * 4) as u32);
 	// Resolution, colors used and important.
 	for _ in 0..4 {
 		field(0);
@@ -397,8 +372,9 @@ fn encode_dib(image: &Image, v5: bool) -> Option<Vec<u8>> {
 			field(value);
 		}
 	}
-	for row in pixels.chunks_exact(width * 4).rev() {
-		dib.extend(row.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, a]| [b, g, r, a]));
+	// 32-bit DIB pixels are stored blue, green, red, alpha.
+	for row in pixels.chunks_exact(width).rev() {
+		dib.extend(row.iter().flat_map(|&Rgba8([r, g, b, a])| [b, g, r, a]));
 	}
 	Some(dib)
 }
@@ -501,9 +477,9 @@ mod tests {
 			dib.extend(u32::to_le_bytes(value));
 		}
 		dib.extend([0x30, 0x20, 0x10, 0, 0x03, 0x02, 0x01, 0]);
-		let (width, height, rgba) = decode_dib(&dib).unwrap();
+		let (width, height, pixels) = decode_dib(&dib).unwrap();
 		assert_eq!((width, height), (1, 2));
-		assert_eq!(rgba, [0x01, 0x02, 0x03, 255, 0x10, 0x20, 0x30, 255]);
+		assert_eq!(pixels, [Rgba8::from_u32(0x0102_03ff), Rgba8::from_u32(0x1020_30ff)]);
 	}
 
 	#[test]
@@ -512,12 +488,19 @@ mod tests {
 			width:    2,
 			height:   2,
 			scale:    1.0,
-			rgba:     Arc::from(&[255, 0, 0, 128, 0, 255, 0, 255, 0, 0, 255, 0, 9, 8, 7, 6][..]),
+			pixels:   Arc::from(
+				&[
+					Rgba8::from_u32(0xff00_0080),
+					Rgba8::from_u32(0x00ff_00ff),
+					Rgba8::from_u32(0x0000_ff00),
+					Rgba8::from_u32(0x0908_0706),
+				][..],
+			),
 			template: false,
 		};
 		for v5 in [true, false] {
 			let dib = encode_dib(&image, v5).unwrap();
-			assert_eq!(decode_dib(&dib), Some((2, 2, image.rgba.to_vec())));
+			assert_eq!(decode_dib(&dib), Some((2, 2, image.pixels.to_vec())));
 		}
 	}
 }

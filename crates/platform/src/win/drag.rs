@@ -22,6 +22,7 @@ use std::{
 	rc::{Rc, Weak},
 };
 
+use stencil_color::PremulRgba;
 use windows::Win32::{
 	Foundation::{
 		COLORREF, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, E_POINTER,
@@ -64,7 +65,7 @@ use windows_sys::{
 
 use super::{
 	clipboard,
-	menu::{bgra, dib, rgb},
+	menu::{dib, resample, rgb},
 	window::Shared,
 };
 use crate::{
@@ -78,8 +79,8 @@ const MK_ALT: u32 = 0x20;
 const CLR_NONE: COLORREF = COLORREF(0xffff_ffff);
 /// Side of the default drag image, in points.
 const DEFAULT_IMAGE: f64 = 24.0;
-/// Opacity of the default drag image.
-const DEFAULT_ALPHA: f64 = 0.6;
+/// Opacity of the default drag image (60%).
+const DEFAULT_ALPHA: u8 = 153;
 /// The operations and their effects, in the order a performed effect is
 /// read (a move is reported over a copy).
 const EFFECTS: [(DropOp, DROPEFFECT); 3] = [
@@ -696,17 +697,17 @@ fn set_image(object: &IDataObject, image: Option<(&Image, Point)>, scale: f64) {
 		let (width, height) = (px(points(image.width)).max(1), px(points(image.height)).max(1));
 		// SAFETY: plain system color query.
 		let tint = rgb(unsafe { GetSysColor(COLOR_WINDOWTEXT) });
-		let Some(pixels) = bgra(image, width, height, (0, 0, width, height), tint, true) else {
+		let rect = (0, 0, width, height);
+		let Some(pixels) = resample(image, width, height, rect, tint, PremulRgba::to_premul_rgba8)
+		else {
 			return;
 		};
 		(width, height, pixels, POINT { x: px(at.x), y: px(at.y) })
 	} else {
 		let side = px(DEFAULT_IMAGE).max(1);
 		// SAFETY: plain system color query.
-		let [r, g, b] = rgb(unsafe { GetSysColor(COLOR_HIGHLIGHT) });
-		let byte = |v: u8| (f64::from(v) * DEFAULT_ALPHA).round() as u8;
-		let pixel = [byte(b), byte(g), byte(r), byte(255)];
-		let pixels = pixel.repeat((side * side) as usize);
+		let highlight = rgb(unsafe { GetSysColor(COLOR_HIGHLIGHT) });
+		let pixels = vec![highlight.with_alpha(DEFAULT_ALPHA).premultiply(); (side * side) as usize];
 		(side, side, pixels, POINT { x: side / 2, y: side / 2 })
 	};
 	let Some(bitmap) = dib(width, height, &pixels) else {

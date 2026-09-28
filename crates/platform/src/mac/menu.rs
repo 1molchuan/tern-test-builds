@@ -232,7 +232,7 @@ pub fn image(image: &Image) -> Option<Retained<NSImage>> {
 	let width = usize::try_from(image.width).ok()?;
 	let height = usize::try_from(image.height).ok()?;
 	let row = width.checked_mul(4)?;
-	if width == 0 || height == 0 || image.rgba.len() != row.checked_mul(height)? {
+	if width == 0 || height == 0 || image.pixels.len() != width.checked_mul(height)? {
 		return None;
 	}
 	// SAFETY: null planes make the rep allocate its own buffer of `height`
@@ -258,9 +258,10 @@ pub fn image(image: &Image) -> Option<Retained<NSImage>> {
 	if data.is_null() {
 		return None;
 	}
+	let bytes: &[u8] = bytemuck::cast_slice(&image.pixels);
 	// SAFETY: the rep's buffer holds exactly `row * height` bytes (checked
-	// equal to `image.rgba`'s length) and does not overlap the image's.
-	unsafe { std::ptr::copy_nonoverlapping(image.rgba.as_ptr(), data, image.rgba.len()) };
+	// equal to `bytes`' length) and does not overlap the image's.
+	unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len()) };
 	let rep = rep.bitmapImageRepByRetaggingWithColorSpace(&NSColorSpace::sRGBColorSpace())?;
 	let scale = if image.scale > 0.0 { image.scale } else { 1.0 };
 	let size = NSSize::new(f64::from(image.width) / scale, f64::from(image.height) / scale);

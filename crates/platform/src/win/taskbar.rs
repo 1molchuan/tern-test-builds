@@ -17,6 +17,7 @@ use std::{
 	ptr,
 };
 
+use stencil_color::{Rgb8, Rgba8, mul8};
 use windows::Win32::{
 	Foundation::HWND as ComHwnd,
 	System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
@@ -52,13 +53,16 @@ use windows_sys::{
 	core::w,
 };
 
-use super::{menu::wide, tray::icon_from_pixels};
+use super::{
+	menu::{colorref, wide},
+	tray::icon_from_pixels,
+};
 use crate::Progress;
 
 /// `SetProgressValue`'s total: progress fractions in ten-thousandths.
 const PROGRESS_TOTAL: u64 = 10_000;
-/// The badge disc's color (`[r, g, b]`, the Windows 11 critical red).
-const BADGE: [u8; 3] = [0xc4, 0x2b, 0x1c];
+/// The badge disc's color (the Windows 11 critical red).
+const BADGE: Rgb8 = Rgb8::from_u32(0x00c4_2b1c);
 /// Flashes of a non-critical attention request.
 const FLASHES: u32 = 3;
 
@@ -317,7 +321,7 @@ fn text_coverage(text: &str, side: i32) -> Option<Vec<u8>> {
 		let dc = CreateCompatibleDC(ptr::null_mut());
 		let previous_bitmap = SelectObject(dc, bitmap);
 		SetBkMode(dc, TRANSPARENT as i32);
-		SetTextColor(dc, 0x00ff_ffff);
+		SetTextColor(dc, colorref(Rgb8::WHITE));
 		let mut height = largest.max(1);
 		loop {
 			let font = CreateFontW(
@@ -373,25 +377,20 @@ fn text_coverage(text: &str, side: i32) -> Option<Vec<u8>> {
 	}
 }
 
-/// Straight-alpha BGRA pixels of the badge: an antialiased [`BADGE`] disc
+/// Straight-alpha pixels of the badge: an antialiased [`BADGE`] disc
 /// filling the `side` square, white where `text` (per-pixel coverage) is
 /// drawn.
-fn badge_pixels(side: i32, text: &[u8]) -> Vec<u8> {
+fn badge_pixels(side: i32, text: &[u8]) -> Vec<Rgba8> {
 	let radius = f64::from(side) / 2.0;
 	let side = side as usize;
-	let mut out = Vec::with_capacity(side * side * 4);
+	let mut out = Vec::with_capacity(side * side);
 	for (index, &ink) in text.iter().enumerate().take(side * side) {
 		let dx = (index % side) as f64 + 0.5 - radius;
 		let dy = (index / side) as f64 + 0.5 - radius;
 		let disc = (radius - dx.hypot(dy) + 0.5).clamp(0.0, 1.0);
-		let ink = f64::from(ink) / 255.0;
-		let channel = |base: u8| (f64::from(base) + (255.0 - f64::from(base)) * ink).round() as u8;
-		out.extend([
-			channel(BADGE[2]),
-			channel(BADGE[1]),
-			channel(BADGE[0]),
-			(disc * 255.0).round() as u8,
-		]);
+		// The disc blended toward white by the ink's coverage.
+		let color = Rgb8(BADGE.0.map(|base| base + mul8(255 - base, ink)));
+		out.push(color.with_alpha((disc * 255.0).round() as u8));
 	}
 	out
 }

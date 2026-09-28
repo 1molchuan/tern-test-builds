@@ -8,6 +8,8 @@ authors.workspace = true
 
 [dependencies]
 accesskit.workspace = true
+bytemuck.workspace = true
+stencil-color.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 parking_lot.workspace = true
@@ -32,7 +34,7 @@ stencil-gfx.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 accesskit_windows.workspace = true
-png.workspace = true
+stencil-image.workspace = true
 windows.workspace = true
 windows-collections.workspace = true
 windows-core.workspace = true

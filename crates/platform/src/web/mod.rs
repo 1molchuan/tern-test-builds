@@ -98,9 +98,9 @@ impl std::fmt::Debug for Mount {
 /// accessibility mirror next to it, registers the listeners and attaches
 /// `app`.
 pub fn run(canvas: HtmlCanvasElement, options: &WindowOptions, app: Box<dyn App>) -> Mount {
-	let [r, g, b, a] = options.background;
 	let style = canvas.style();
-	let background = format!("rgba({}, {}, {}, {a})", r * 255.0, g * 255.0, b * 255.0);
+	// CSS hex notation, `#rrggbbaa`.
+	let background = options.background.to_rgba8().to_string();
 	for (property, value) in [
 		("background-color", background.as_str()),
 		("touch-action", "none"),

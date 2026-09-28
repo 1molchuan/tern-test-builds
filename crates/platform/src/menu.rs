@@ -35,6 +35,9 @@
 
 use std::sync::Arc;
 
+use stencil_color::Rgba8;
+
+
 use crate::{Accelerator, Key, Modifiers, ShareMenu, conventions::Keymap};
 
 /// A list of menu rows: a menu bar (its rows are [`Submenu`]s), a submenu,
@@ -206,9 +209,9 @@ pub struct Image {
 	pub height:   u32,
 	/// Pixels per point (the point size is `width / scale`).
 	pub scale:    f64,
-	/// Straight-alpha sRGB RGBA8, row-major from the top-left
-	/// (`width * height * 4` bytes; shared, so clones are cheap).
-	pub rgba:     Arc<[u8]>,
+	/// Straight-alpha sRGB pixels, row-major from the top-left
+	/// (`width * height` of them; shared, so clones are cheap).
+	pub pixels:   Arc<[Rgba8]>,
 	/// Only alpha counts; the host tints it.
 	pub template: bool,
 }

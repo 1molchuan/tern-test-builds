@@ -61,7 +61,7 @@ pub struct ViewConfig {
 	/// Left edge of the close button.
 	pub traffic_lights_x: f64,
 	/// sRGB background shown by the layer before the first frame.
-	pub background:       [f64; 4],
+	pub background:       stencil_color::Rgba,
 	/// Traffic lights in the topbar, or none.
 	pub chrome:           Chrome,
 	/// A vibrancy material shows through: the view and its layer are
@@ -1360,11 +1360,12 @@ impl StencilView {
 		// SAFETY: immutable CoreGraphics color-space name constant.
 		let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
 		layer.setColorspace(srgb.as_deref());
-		let [r, g, b, a] = if config.translucent {
-			[0.0; 4]
+		let background = if config.translucent {
+			stencil_color::Rgba::TRANSPARENT
 		} else {
 			config.background
 		};
+		let [r, g, b, a] = background.0.map(f64::from);
 		layer.setBackgroundColor(Some(
 			&NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, a).CGColor(),
 		));

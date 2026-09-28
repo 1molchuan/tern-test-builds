@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+use stencil_color::Rgba;
+
 use crate::{
 	Accelerator, DialogId, DialogResult, DragData, DragKinds, DragOps, DropOp, Point, PowerEvent,
 };
@@ -554,9 +556,9 @@ pub enum Event {
 	GlobalShortcut(Accelerator),
 	/// The system slept, woke, locked or unlocked; delivered to every window.
 	Power(PowerEvent),
-	/// The system accent color changed (sRGB `[r, g, b, a]`); delivered to
+	/// The system accent color changed (straight-alpha sRGB); delivered to
 	/// every window.
-	AccentColor([f64; 4]),
+	AccentColor(Rgba),
 	/// Displays were connected, removed, rearranged or rescaled; delivered to
 	/// every window.
 	DisplaysChanged,

@@ -26,8 +26,9 @@ fn main() {
 mod mac {
 	use std::rc::Rc;
 
+	use stencil_color::{Rgb8, Rgba};
 	use stencil_gfx::{
-		Color, GlyphImage, GlyphKey, GlyphSource, Gpu, Paint, Radii, Renderer, Scene, Surface,
+		GlyphImage, GlyphKey, GlyphSource, Gpu, Paint, Radii, Renderer, Scene, Surface,
 	};
 	use stencil_platform::{
 		App, Chrome, Event, FrameTime, Host, Level, Material, Point, Rect, Size, Window,
@@ -115,7 +116,7 @@ mod mac {
 			let (w, h) = (self.size.width as f32, self.size.height as f32);
 			let mut scene = Scene::new();
 			let tint = match self.role {
-				Role::Card { .. } => Color::rgba8(40, 90, 220, 0.35),
+				Role::Card { .. } => Rgba::from(Rgb8::new(40, 90, 220)).with_alpha(0.35),
 				Role::Popup(Droplet::Growing(_, rect, radius)) => {
 					scene.fill(
 						stencil_gfx::Rect::new(
@@ -125,11 +126,11 @@ mod mac {
 							rect.height as f32,
 						),
 						Radii::all(radius as f32),
-						&Paint::Solid(Color::rgba8(220, 70, 40, 0.2)),
+						&Paint::Solid(Rgba::from(Rgb8::new(220, 70, 40)).with_alpha(0.2)),
 					);
 					return scene;
 				},
-				Role::Popup(_) => Color::rgba8(220, 70, 40, 0.35),
+				Role::Popup(_) => Rgba::from(Rgb8::new(220, 70, 40)).with_alpha(0.35),
 			};
 			scene.fill(
 				stencil_gfx::Rect::new(16.0, 16.0, w - 32.0, 120.0),
@@ -139,12 +140,12 @@ mod mac {
 			scene.fill(
 				stencil_gfx::Rect::new(16.0, 152.0, w - 32.0, h - 168.0),
 				Radii::all(12.0),
-				&Paint::Solid(Color::rgba8(255, 255, 255, 0.18)),
+				&Paint::Solid(Rgba::from(Rgb8::new(255, 255, 255)).with_alpha(0.18)),
 			);
 			scene.fill(
 				stencil_gfx::Rect::new(32.0, 176.0, (w - 64.0) * 0.6, 14.0),
 				Radii::all(7.0),
-				&Paint::Solid(Color::rgba8(24, 26, 44, 0.9)),
+				&Paint::Solid(Rgba::from(Rgb8::new(24, 26, 44)).with_alpha(0.9)),
 			);
 			scene
 		}
@@ -246,7 +247,7 @@ mod mac {
 						&scene,
 						&mut NoGlyphs,
 						self.scale as f32,
-						Color::TRANSPARENT,
+						Rgba::TRANSPARENT,
 					)
 					.expect("render");
 			}

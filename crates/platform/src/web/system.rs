@@ -9,6 +9,7 @@
 
 use std::cell::{Cell, RefCell};
 
+use stencil_color::Rgba;
 use wasm_bindgen::{JsCast, JsValue};
 
 use super::{
@@ -75,7 +76,7 @@ impl Host {
 	/// The CSS `AccentColor` system color (sRGB), or `None` where the browser
 	/// lacks the keyword. Browsers may report a fixed color rather than the
 	/// system's (fingerprinting protection).
-	pub fn accent_color(&self) -> Option<[f64; 4]> {
+	pub fn accent_color(&self) -> Option<Rgba> {
 		accent_color(&self.shared)
 	}
 
@@ -106,7 +107,7 @@ impl Host {
 #[derive(Default)]
 pub struct System {
 	/// The accent color last reported (or read), to report only changes.
-	accent:    Cell<Option<[f64; 4]>>,
+	accent:    Cell<Option<Rgba>>,
 	/// `devicePixelRatio` when displays were last reported.
 	scale:     Cell<f64>,
 	/// The app wants the screen kept awake.
@@ -161,7 +162,7 @@ pub fn set_badge(shared: &Shared, text: Option<&str>) {
 
 /// The CSS `AccentColor` system color resolved on a probe element, or `None`
 /// when the browser does not know the keyword.
-pub fn accent_color(shared: &Shared) -> Option<[f64; 4]> {
+pub fn accent_color(shared: &Shared) -> Option<Rgba> {
 	let body = shared.document.body()?;
 	let probe = shared
 		.document
@@ -337,8 +338,8 @@ fn settle(promise: js_sys::Promise) {
 
 /// Parses a computed CSS color, `rgb(r, g, b)`, `rgba(r, g, b, a)` or the
 /// space-separated `rgb(r g b / a)` (computed values are plain numbers), into
-/// sRGB components in `0.0..=1.0`.
-fn parse_rgb(css: &str) -> Option<[f64; 4]> {
+/// a color clamped to `0.0..=1.0`.
+fn parse_rgb(css: &str) -> Option<Rgba> {
 	let inner = css
 		.trim()
 		.strip_prefix("rgba(")
@@ -347,27 +348,30 @@ fn parse_rgb(css: &str) -> Option<[f64; 4]> {
 	let mut parts = inner
 		.split([',', ' ', '/'])
 		.filter(|part| !part.is_empty())
-		.map(|part| part.parse::<f64>().ok());
-	let mut channel = || parts.next().flatten().map(|value| (value / 255.0).clamp(0.0, 1.0));
+		.map(|part| part.parse::<f32>().ok());
+	let mut channel = || parts.next().flatten().map(|value| value / 255.0);
 	let r = channel()?;
 	let g = channel()?;
 	let b = channel()?;
 	let a = match parts.next() {
 		None => 1.0,
-		Some(alpha) => alpha?.clamp(0.0, 1.0),
+		Some(alpha) => alpha?,
 	};
-	Some([r, g, b, a])
+	Some(Rgba::new(r, g, b, a).clamp())
 }
 
 #[cfg(test)]
 mod tests {
+	use stencil_color::{Rgba, Rgba8};
+
 	use super::parse_rgb;
 
 	#[test]
 	fn parses_computed_colors() {
-		assert_eq!(parse_rgb("rgb(0, 102, 255)"), Some([0.0, 0.4, 1.0, 1.0]));
-		assert_eq!(parse_rgb("rgba(255, 0, 0, 0.5)"), Some([1.0, 0.0, 0.0, 0.5]));
-		assert_eq!(parse_rgb("rgb(255 0 0 / 0.25)"), Some([1.0, 0.0, 0.0, 0.25]));
+		assert_eq!(parse_rgb("rgb(0, 102, 255)"), Some(Rgba::from(Rgba8::from_u32(0x0066_ffff))));
+		assert_eq!(parse_rgb("rgba(255, 0, 0, 0.5)"), Some(Rgba::new(1.0, 0.0, 0.0, 0.5)));
+		assert_eq!(parse_rgb("rgb(255 0 0 / 0.25)"), Some(Rgba::new(1.0, 0.0, 0.0, 0.25)));
+		assert_eq!(parse_rgb("rgb(300, 0, 0)"), Some(Rgba::new(1.0, 0.0, 0.0, 1.0)));
 		assert_eq!(parse_rgb("color(srgb 1 0 0)"), None);
 	}
 }

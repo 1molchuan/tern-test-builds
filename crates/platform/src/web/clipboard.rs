@@ -9,6 +9,7 @@ use std::{
 };
 
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8ClampedArray};
+use stencil_color::Rgba8;
 use wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure};
 use web_sys::{
 	Blob, BlobPropertyBag, CanvasRenderingContext2d, ClipboardItem, DataTransfer, Document, File,
@@ -150,13 +151,20 @@ async fn decode(window: &web_sys::Window, document: &Document, file: &File) -> O
 		.ok()?
 		.dyn_into::<Uint8ClampedArray>()
 		.ok()?;
-	let mut rgba = Arc::<[u8]>::new_uninit_slice(pixels.length() as usize);
+	let len = pixels.length() as usize;
+	if !len.is_multiple_of(4) {
+		return None;
+	}
+	let mut rgba = Arc::<[Rgba8]>::new_uninit_slice(len / 4);
 	let slice = Arc::get_mut(&mut rgba).expect("a new Arc is unique");
-	pixels.copy_to_uninit(slice);
+	// SAFETY: an `Rgba8` is 4 bytes with alignment 1, so the `len / 4`
+	// uninitialized pixels are exactly `len` uninitialized bytes.
+	let bytes = unsafe { std::slice::from_raw_parts_mut(slice.as_mut_ptr().cast(), len) };
+	pixels.copy_to_uninit(bytes);
 	// SAFETY: `copy_to_uninit` wrote every byte of the slice (it panics when
 	// the lengths differ, and they are equal by construction).
-	let rgba = unsafe { rgba.assume_init() };
-	Some(Image { width, height, scale: 1.0, rgba, template: false })
+	let pixels = unsafe { rgba.assume_init() };
+	Some(Image { width, height, scale: 1.0, pixels, template: false })
 }
 
 /// A 2D context of a new `width` × `height` canvas (`None` when empty).
@@ -257,13 +265,13 @@ fn item(document: &Document, data: &ClipboardData) -> Option<ClipboardItem> {
 /// it encodes). `None` when the pixel data does not match the size.
 fn png(document: &Document, image: &Image) -> Option<Promise> {
 	let (width, height) = (image.width, image.height);
-	let len = usize::try_from(u64::from(width) * u64::from(height) * 4).ok()?;
-	if image.rgba.len() != len {
+	let len = usize::try_from(u64::from(width) * u64::from(height)).ok()?;
+	if image.pixels.len() != len {
 		return None;
 	}
 	let context = context(document, width, height)?;
-	let pixels =
-		ImageData::new_with_u8_clamped_array_and_sh(Clamped(&image.rgba[..]), width, height).ok()?;
+	let bytes: &[u8] = bytemuck::cast_slice(&image.pixels);
+	let pixels = ImageData::new_with_u8_clamped_array_and_sh(Clamped(bytes), width, height).ok()?;
 	context.put_image_data(&pixels, 0.0, 0.0).ok()?;
 	let canvas = context.canvas()?;
 	Some(Promise::new(&mut |resolve: Function, reject: Function| {

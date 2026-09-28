@@ -7,6 +7,7 @@
 
 use std::{mem, ptr};
 
+use stencil_color::{PremulRgba, Rgb8, Rgba8};
 use windows_sys::{
 	Win32::{
 		Foundation::HWND,
@@ -27,7 +28,7 @@ use windows_sys::{
 };
 
 use super::{
-	menu::{bgra, dib},
+	menu::{dib, resample},
 	window::{WM_TRAY, personalize},
 };
 use crate::{Menu, Tray};
@@ -193,14 +194,15 @@ fn icon(image: &crate::Image, light: bool) -> Option<HICON> {
 	let width = ((f64::from(image.width) * fit).round() as i32).clamp(1, side);
 	let height = ((f64::from(image.height) * fit).round() as i32).clamp(1, side);
 	let rect = ((side - width) / 2, (side - height) / 2, width, height);
-	let tint = if light { [0, 0, 0] } else { [255, 255, 255] };
-	let pixels = bgra(image, side, side, rect, tint, false)?;
+	let tint = if light { Rgb8::BLACK } else { Rgb8::WHITE };
+	let straight = |color: PremulRgba| color.unpremultiply().to_rgba8();
+	let pixels = resample(image, side, side, rect, tint, straight)?;
 	icon_from_pixels(side, &pixels)
 }
 
-/// A `side`-square icon of straight-alpha BGRA `pixels` (top-down rows): the
+/// A `side`-square icon of straight-alpha `pixels` (top-down rows): the
 /// alpha channel is its mask.
-pub fn icon_from_pixels(side: i32, pixels: &[u8]) -> Option<HICON> {
+pub fn icon_from_pixels(side: i32, pixels: &[Rgba8]) -> Option<HICON> {
 	let color = dib(side, side, pixels)?;
 	// A monochrome mask of zeros: the color bitmap's alpha decides.
 	let stride = (side as usize).div_ceil(16) * 2;

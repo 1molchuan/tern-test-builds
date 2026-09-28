@@ -363,7 +363,7 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 		window.setOpaque(false);
 		window.setBackgroundColor(Some(&NSColor::clearColor()));
 	} else {
-		let [r, g, b, a] = options.background;
+		let [r, g, b, a] = options.background.0.map(f64::from);
 		window.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, a)));
 	}
 	if options.chrome == Chrome::None {

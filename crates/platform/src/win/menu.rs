@@ -16,6 +16,8 @@
 
 use std::{ffi::c_void, mem, ptr};
 
+use bytemuck::Pod;
+use stencil_color::{PremulRgba, Rgb8, Rgba};
 use windows_sys::Win32::{
 	Foundation::{HWND, POINT},
 	Graphics::Gdi::{
@@ -252,9 +254,16 @@ pub fn wide(text: &str) -> Vec<u16> {
 	text.encode_utf16().chain([0]).collect()
 }
 
-/// The `[r, g, b]` of a `COLORREF` (`0x00BBGGRR`).
-pub const fn rgb(color: u32) -> [u8; 3] {
-	[(color & 0xff) as u8, ((color >> 8) & 0xff) as u8, ((color >> 16) & 0xff) as u8]
+/// The color of a `COLORREF` (`0x00BBGGRR`: red in the low byte).
+pub const fn rgb(color: u32) -> Rgb8 {
+	let [r, g, b, _] = color.to_le_bytes();
+	Rgb8::new(r, g, b)
+}
+
+/// `color` as a `COLORREF` (`0x00BBGGRR`: red in the low byte).
+pub const fn colorref(color: Rgb8) -> u32 {
+	let [r, g, b] = color.0;
+	u32::from_le_bytes([r, g, b, 0])
 }
 
 /// A menu item bitmap of `image` at its point size times `scale`: 32-bpp
@@ -266,12 +275,21 @@ fn menu_bitmap(image: &Image, scale: f64) -> Option<HBITMAP> {
 	let points = |px: u32| f64::from(px) / image.scale.max(f64::MIN_POSITIVE);
 	let size = |px: u32| ((points(px) * scale).round() as i32).clamp(1, 256);
 	let (width, height) = (size(image.width), size(image.height));
-	let pixels = bgra(image, width, height, (0, 0, width, height), tint, true)?;
+	let pixels =
+		resample(image, width, height, (0, 0, width, height), tint, PremulRgba::to_premul_rgba8)?;
 	dib(width, height, &pixels)
 }
 
-/// A 32-bpp top-down DIB section holding `pixels` (BGRA rows).
-pub fn dib(width: i32, height: i32, pixels: &[u8]) -> Option<HBITMAP> {
+/// A 32-bpp top-down DIB section holding `pixels`, top-down rows of
+/// `width`: `Rgba8` or `PremulRgba8` (as the bitmap's user expects), stored
+/// in the DIB's blue, green, red, alpha byte order. `None` when `pixels`
+/// is not `width * height` 4-byte pixels.
+pub fn dib<P: Pod>(width: i32, height: i32, pixels: &[P]) -> Option<HBITMAP> {
+	let pixels: &[u8] = bytemuck::cast_slice(pixels);
+	let len = usize::try_from(width).ok()? * usize::try_from(height).ok()? * 4;
+	if pixels.len() != len {
+		return None;
+	}
 	// SAFETY: `BITMAPINFO` is plain data; all-zero is valid.
 	let mut info: BITMAPINFO = unsafe { mem::zeroed() };
 	info.bmiHeader = BITMAPINFOHEADER {
@@ -294,30 +312,33 @@ pub fn dib(width: i32, height: i32, pixels: &[u8]) -> Option<HBITMAP> {
 	}
 	// SAFETY: the section holds `width * height * 4` bytes (32-bpp rows need
 	// no padding), which is `pixels.len()`.
-	unsafe { ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u8>(), pixels.len()) };
+	let section = unsafe { std::slice::from_raw_parts_mut(bits.cast::<[u8; 4]>(), len / 4) };
+	for (out, &[r, g, b, a]) in section.iter_mut().zip(pixels.as_chunks::<4>().0) {
+		*out = [b, g, r, a];
+	}
 	Some(bitmap)
 }
 
 /// `image` resampled (area-weighted on premultiplied color) into the
 /// `(x, y, width, height)` rect of a transparent `canvas_width` ×
-/// `canvas_height` BGRA canvas; template images take the color `tint`.
-/// Premultiplied when `premultiply` (menu bitmaps), straight alpha
-/// otherwise (icons). `None` when `image` has no pixels or too few bytes.
-pub fn bgra(
+/// `canvas_height` canvas, each pixel stored as `pixel` makes it
+/// (premultiplied for menu bitmaps, straight for icons); template images
+/// take the color `tint`. `None` when `image` has no pixels or too few.
+pub fn resample<P: Pod>(
 	image: &Image,
 	canvas_width: i32,
 	canvas_height: i32,
 	(left, top, width, height): (i32, i32, i32, i32),
-	tint: [u8; 3],
-	premultiply: bool,
-) -> Option<Vec<u8>> {
+	tint: Rgb8,
+	pixel: impl Fn(PremulRgba) -> P,
+) -> Option<Vec<P>> {
 	let (src_w, src_h) = (image.width as usize, image.height as usize);
-	if src_w == 0 || src_h == 0 || image.rgba.len() < src_w * src_h * 4 {
+	if src_w == 0 || src_h == 0 || image.pixels.len() < src_w * src_h {
 		return None;
 	}
 	let canvas_w = usize::try_from(canvas_width).ok()?;
 	let canvas_h = usize::try_from(canvas_height).ok()?;
-	let mut out = vec![0u8; canvas_w * canvas_h * 4];
+	let mut out = vec![P::zeroed(); canvas_w * canvas_h];
 	let sx = src_w as f64 / f64::from(width.max(1));
 	let sy = src_h as f64 / f64::from(height.max(1));
 	for y in 0..height {
@@ -336,23 +357,16 @@ pub fn bgra(
 				break;
 			}
 			let (x0, x1) = (f64::from(x) * sx, f64::from(x + 1) * sx);
-			let [r, g, b, a] = average(image, tint, (x0, x1), (y0, y1));
-			let at = (row * canvas_w + col) * 4;
-			let (r, g, b) = if premultiply || a <= 0.0 {
-				(r, g, b)
-			} else {
-				(r / a, g / a, b / a)
-			};
-			let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-			out[at..at + 4].copy_from_slice(&[byte(b), byte(g), byte(r), byte(a)]);
+			out[row * canvas_w + col] = pixel(average(image, tint, (x0, x1), (y0, y1)));
 		}
 	}
 	Some(out)
 }
 
-/// The coverage-weighted premultiplied `[r, g, b, a]` (0–1) of the source
-/// pixels under `[x0, x1) × [y0, y1)`.
-fn average(image: &Image, tint: [u8; 3], (x0, x1): (f64, f64), (y0, y1): (f64, f64)) -> [f64; 4] {
+/// The coverage-weighted premultiplied color of the source pixels under
+/// `[x0, x1) × [y0, y1)`.
+#[expect(clippy::cast_possible_truncation, reason = "f32 is the color's storage precision")]
+fn average(image: &Image, tint: Rgb8, (x0, x1): (f64, f64), (y0, y1): (f64, f64)) -> PremulRgba {
 	let width = image.width as usize;
 	let last_x = (width - 1) as f64;
 	let last_y = f64::from(image.height - 1);
@@ -364,26 +378,17 @@ fn average(image: &Image, tint: [u8; 3], (x0, x1): (f64, f64), (y0, y1): (f64, f
 		let mut x = x0.floor().min(last_x);
 		while x < x1 && x <= last_x {
 			let weight = wy * ((x + 1.0).min(x1) - x.max(x0));
-			let at = (y as usize * width + x as usize) * 4;
-			let px = &image.rgba[at..at + 4];
-			let alpha = f64::from(px[3]) / 255.0;
-			let color = if image.template {
-				tint
-			} else {
-				[px[0], px[1], px[2]]
-			};
-			for (channel, &value) in sum.iter_mut().zip(&color) {
-				*channel += weight * alpha * f64::from(value) / 255.0;
+			let px = image.pixels[y as usize * width + x as usize];
+			let color = if image.template { tint.with_alpha(px.a()) } else { px };
+			let color = Rgba::from(color).premultiply();
+			for (channel, value) in sum.iter_mut().zip(color.0) {
+				*channel += weight * f64::from(value);
 			}
-			sum[3] += weight * alpha;
 			total += weight;
 			x += 1.0;
 		}
 		y += 1.0;
 	}
-	if total > 0.0 {
-		sum.map(|channel| channel / total)
-	} else {
-		sum
-	}
+	let sum = if total > 0.0 { sum.map(|channel| channel / total) } else { sum };
+	PremulRgba(sum.map(|channel| channel as f32))
 }

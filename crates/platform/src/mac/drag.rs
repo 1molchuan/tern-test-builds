@@ -22,6 +22,7 @@ use objc2_app_kit::{
 	NSView, NSWorkspace,
 };
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, NSURL};
+use stencil_color::Rgba8;
 
 use super::{input, menu};
 use crate::{DragData, DragKinds, DragOps, DropOp, Event, Image, MouseButton, Point, Pointer};
@@ -349,7 +350,7 @@ fn placeholder() -> Image {
 	const SIDE: u32 = 64;
 	const RADIUS: f64 = 12.0;
 	let side = f64::from(SIDE);
-	let mut rgba = Vec::with_capacity((SIDE * SIDE * 4) as usize);
+	let mut pixels = Vec::with_capacity((SIDE * SIDE) as usize);
 	for y in 0..SIDE {
 		for x in 0..SIDE {
 			// Distance past the corner circle's center, per axis.
@@ -359,10 +360,10 @@ fn placeholder() -> Image {
 					.max(0.0)
 			};
 			let inside = past(x).hypot(past(y)) <= RADIUS;
-			rgba.extend_from_slice(&[128, 128, 136, if inside { 160 } else { 0 }]);
+			pixels.push(Rgba8::new(128, 128, 136, if inside { 160 } else { 0 }));
 		}
 	}
-	Image { width: SIDE, height: SIDE, scale: 2.0, rgba: rgba.into(), template: false }
+	Image { width: SIDE, height: SIDE, scale: 2.0, pixels: pixels.into(), template: false }
 }
 
 #[cfg(test)]

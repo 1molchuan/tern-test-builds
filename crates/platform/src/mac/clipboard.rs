@@ -17,6 +17,7 @@ use objc2_core_graphics::{
 	kCGColorSpaceSRGB,
 };
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSPoint, NSRect, NSSize, NSString, NSURL};
+use stencil_color::PremulRgba8;
 
 use super::{drag, menu};
 use crate::{ClipboardData, Image};
@@ -114,50 +115,23 @@ fn decode(data: &NSData) -> Option<Image> {
 	if width == 0 || height == 0 {
 		return None;
 	}
-	let mut rgba = vec![0u8; row.checked_mul(height)?];
+	let mut premul = vec![PremulRgba8::default(); width.checked_mul(height)?];
 	// SAFETY: immutable CoreGraphics color-space name constant.
 	let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
 	let info = CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::Order32Big.0;
-	// SAFETY: `rgba` holds `height` rows of `row` bytes and outlives the
-	// context, which is dropped before `rgba` is read.
+	// SAFETY: `premul` holds `height` rows of `row` bytes (4 per pixel) and
+	// outlives the context, which is dropped before `premul` is read.
 	let context =
-		unsafe { CGBitmapContextCreate(rgba.as_mut_ptr().cast(), width, height, 8, row, Some(&space), info) }?;
+		unsafe { CGBitmapContextCreate(premul.as_mut_ptr().cast(), width, height, 8, row, Some(&space), info) }?;
 	#[expect(clippy::cast_precision_loss, reason = "image sides are far below 2^52")]
 	let bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width as f64, height as f64));
 	CGContext::draw_image(Some(&context), bounds, Some(&image));
 	drop(context);
-	unpremultiply(&mut rgba);
 	Some(Image {
 		width:    u32::try_from(width).ok()?,
 		height:   u32::try_from(height).ok()?,
 		scale:    1.0,
-		rgba:     rgba.into(),
+		pixels:   premul.iter().map(|pixel| pixel.unpremultiply()).collect(),
 		template: false,
 	})
-}
-
-/// Converts premultiplied RGBA8 pixels to straight alpha, rounding.
-fn unpremultiply(rgba: &mut [u8]) {
-	for pixel in rgba.as_chunks_mut::<4>().0 {
-		let alpha = u16::from(pixel[3]);
-		if alpha == 0 || alpha == 255 {
-			continue;
-		}
-		for channel in &mut pixel[..3] {
-			let straight = (u16::from(*channel) * 255 + alpha / 2) / alpha;
-			*channel = u8::try_from(straight).unwrap_or(u8::MAX);
-		}
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn unpremultiply_restores_straight_alpha() {
-		let mut rgba = [64, 32, 0, 128, 10, 20, 30, 255, 5, 6, 7, 0, 200, 0, 0, 100];
-		unpremultiply(&mut rgba);
-		assert_eq!(rgba, [128, 64, 0, 128, 10, 20, 30, 255, 5, 6, 7, 0, 255, 0, 0, 100]);
-	}
 }

@@ -596,10 +596,9 @@ impl Host {
 		Some(system::idle_seconds())
 	}
 
-	/// The system accent color (`NSColor.controlAccentColor`) as sRGB
-	/// `[r, g, b, a]`; changes arrive as
-	/// [`Event::AccentColor`](crate::Event::AccentColor).
-	pub fn accent_color(&self) -> Option<[f64; 4]> {
+	/// The system accent color (`NSColor.controlAccentColor`); changes
+	/// arrive as [`Event::AccentColor`](crate::Event::AccentColor).
+	pub fn accent_color(&self) -> Option<stencil_color::Rgba> {
 		system::accent_color()
 	}
 

@@ -191,9 +191,9 @@ pub struct WindowOptions {
 	pub size:             Size,
 	/// Minimum content size in points.
 	pub min_size:         Size,
-	/// Window background as sRGB components in `0..=1` (`[r, g, b, a]`), shown
-	/// before the first frame and behind the titlebar.
-	pub background:       [f64; 4],
+	/// Window background (straight-alpha sRGB), shown before the first frame
+	/// and behind the titlebar.
+	pub background:       stencil_color::Rgba,
 	/// Height of the app's topbar; the traffic lights are centered in it.
 	pub titlebar_height:  f64,
 	/// Left edge of the close button in points from the window's left edge.
@@ -262,7 +262,7 @@ impl Default for WindowOptions {
 			title:            String::from("Stencil"),
 			size:             Size { width: 1440.0, height: 900.0 },
 			min_size:         Size { width: 720.0, height: 480.0 },
-			background:       [1.0, 1.0, 1.0, 1.0],
+			background:       stencil_color::Rgba::WHITE,
 			titlebar_height:  56.0,
 			traffic_lights_x: 18.0,
 			chrome:           Chrome::Integrated,

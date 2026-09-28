@@ -480,10 +480,9 @@ impl Host {
 		system::idle_seconds()
 	}
 
-	/// The accent color (Settings → Personalization → Colors) as opaque sRGB
-	/// `[r, g, b, a]`; changes arrive as
-	/// [`Event::AccentColor`](crate::Event::AccentColor).
-	pub fn accent_color(&self) -> Option<[f64; 4]> {
+	/// The accent color (Settings → Personalization → Colors), opaque;
+	/// changes arrive as [`Event::AccentColor`](crate::Event::AccentColor).
+	pub fn accent_color(&self) -> Option<stencil_color::Rgba> {
 		system::accent_color()
 	}
 
