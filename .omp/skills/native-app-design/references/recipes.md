@@ -2,7 +2,7 @@
 
 All snippets are lifted from shipping sheets (`crates/kit/styles`, `crates/app/styles`, `crates/reel/styles/reel.css`, `crates/kraken/styles`). Tokens only; add a `[data-theme=dark]` twin for any literal colour.
 
-Contents: Rim · Glass popover · Liquid glass bar · Panel · Nav row · Chip / tier badge · Keycap · Segmented thumb · Diff line · Floating action bar · Toast · Skeleton shimmer · Empty-state ring · Arrival animations · Resize grip · Sidebar shapes
+Contents: Rim · Glass popover · Liquid glass bar · Panel · Nav row · Chip / tier badge · Keycap · Segmented thumb · Diff line · Floating action bar · Toast · Skeleton shimmer · Empty-state ring · Arrival animations · Resize grip · Sidebar shapes · Dock
 
 ## Rim (edge catches light)
 ```css
@@ -185,3 +185,25 @@ html.side-float #sidebar .nav-row.on{background:var(--l2);box-shadow:none}      
 html.side-float .nav-head .chev{order:-1;margin-left:-2px;opacity:1;color:var(--t4)}     /* carets first, always */
 ```
 Empty kinds fold into one row (any sidebar): `<button class="nav-fold" title="Remotes, stashes, …"><i:chev/><span class="lbl">Remotes, stashes, worktrees…</span><span class="n">0</span></button>` — 26px, 12px `--t4`, caret turned −90°, mono count right.
+
+## Dock (`Dock`, `kit/styles/dock.css`)
+Which apps: SKILL.md §1 Dock. The app owns the documents; the dock mirrors them by id.
+```rust
+let dock = Dock::<App>::new("Repositories").keys("⌘").add("Add a repository", "")
+	.on_select(|app: &mut App, id| app.switch(id))            // click (⌘1–9 are the app's keys)
+	.on_close(|app: &mut App, id| app.close(id))              // middle-click
+	.on_move(|app: &mut App, id, to| app.reorder(id, to))     // drag / ⌥↑↓: the dock already shows it
+	.on_menu(|app: &mut App, id, x, y| app.mark_menu(id, x, y))
+	.on_add(|app: &mut App, plus| app.open_menu_right_of(plus));
+let dock = Component::mount(dock, ui, body);                  // html.has-dock
+// sync (only when changed): one DockItem per document, status by priority
+dock.set_items(ui, &[DockItem::new("7", "kv-scratch").detail("main · 3 changes").pip(DockPip::Attention("3".into())),
+	DockItem::new("8", "New Tab").icon(Icon::Kraken)], Some("7"));
+```
+```css
+html.has-dock{--dock:52px}  html.has-dock #sidebar{left:var(--dock)}  html.has-dock #panel{left:calc(var(--dock) + var(--side))}
+.dk .sq{width:32px;height:32px;border-radius:10px;background:var(--mk);opacity:.62}  .dk.on .sq{opacity:1;border-radius:12px;box-shadow:0 0 0 2px var(--page),0 0 0 3.5px rgba(var(--accent-rgb),.55)}
+.dk::before{left:-10px;top:8px;bottom:8px;width:4px;border-radius:0 3px 3px 0;background:var(--t1);opacity:0;transform:scaleY(.4)}  .dk.on::before{opacity:1;transform:none}
+.dk-pip{position:absolute;top:-2px;right:-3px;height:15px;min-width:15px;border-radius:999px;font:500 9.5px/15px var(--mono);color:#fff;box-shadow:0 0 0 2px var(--page)}  .dk-pip.att{background:var(--ink-pen)}  .dk-pip.acc{background:var(--accent)}
+.dk-list.dragging .dk{transition:transform .32s var(--out)}  .dk.lifted .sq{transform:scale(1.08)}   /* the held mark: inline translateY, springs home on drop */
+```
