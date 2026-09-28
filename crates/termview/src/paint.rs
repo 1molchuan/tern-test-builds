@@ -10,7 +10,9 @@ use std::{cell::RefCell, rc::Rc};
 
 use stencil_term::{Attrs, Palette, Run, Underline};
 use stencil_ui::{
-	PaintCx, Painter, gfx,
+	PaintCx, Painter,
+	color::Rgba,
+	gfx,
 	style::{font_smoothing, text_style},
 	text::{self, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle, WhiteSpace},
 };
@@ -45,9 +47,9 @@ pub struct Frame {
 #[derive(Default)]
 pub struct Row {
 	/// The runs it shows (`None`: never drawn).
-	pub runs:   Option<Vec<Run>>,
+	pub runs: Option<Vec<Run>>,
 	/// The runs shaped at the current metrics (one paragraph per run).
-	shaped: Option<Vec<Paragraph>>,
+	shaped:   Option<Vec<Paragraph>>,
 }
 
 impl Row {
@@ -99,7 +101,10 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		};
 		#[expect(clippy::cast_precision_loss, reason = "row index of a visible grid")]
 		let top = oy + r as f32 * m.h;
-		let looks: Vec<Look> = runs.iter().map(|run| look(run, palette, *bold_bright)).collect();
+		let looks: Vec<Look> = runs
+			.iter()
+			.map(|run| look(run, palette, *bold_bright))
+			.collect();
 		for (run, look) in runs.iter().zip(&looks) {
 			let Some(back) = look.back else {
 				continue;
@@ -110,7 +115,8 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				crate::look::Back::Mark(_) => gfx::Radii::all(MARK_RADIUS),
 				_ => gfx::Radii::ZERO,
 			};
-			cx.scene.fill(rect, radii, &gfx::Paint::Solid(inks.back(back)));
+			cx.scene
+				.fill(rect, radii, &gfx::Paint::Solid(inks.back(back)));
 		}
 		let shaped = row.shaped.get_or_insert_with(|| {
 			runs
@@ -135,12 +141,12 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			let baseline = snap(top + line.baseline);
 			let mut fg = inks.tone(look.fg);
 			if look.attrs.contains(Attrs::DIM) {
-				fg = fg.with_alpha(DIM);
+				fg = fg.fade(DIM);
 			}
-			let hidden = look.attrs.contains(Attrs::HIDDEN)
-				|| (*blink_off && look.attrs.contains(Attrs::BLINK));
+			let hidden =
+				look.attrs.contains(Attrs::HIDDEN) || (*blink_off && look.attrs.contains(Attrs::BLINK));
 			if !hidden {
-				let mask = GlyphMask::new(smoothing, rgb8(fg));
+				let mask = GlyphMask::new(smoothing, fg.to_rgba8().rgb());
 				// Uniform-width runs pin each character to its column so
 				// fallback and wide glyphs never drift off the grid.
 				let pitch = char_cols(run).map(|w| f32::from(w) * m.w);
@@ -178,13 +184,21 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				continue;
 			}
 			let mut style = base.clone();
-			style.weight = if look.attrs.contains(Attrs::BOLD) { 700.0 } else { base.weight };
+			style.weight = if look.attrs.contains(Attrs::BOLD) {
+				700.0
+			} else {
+				base.weight
+			};
 			let metrics = cx.fonts.metrics(&style);
 			let t = snap(metrics.underline_thickness.max(1.0 / scale)).max(1.0 / scale);
 			let width = f32::from(run.cols) * m.w;
 			if strike && !hidden {
 				let y = snap(baseline - metrics.x_height * 0.5 - t * 0.5);
-				cx.scene.fill(gfx::Rect::new(left, y, width, t), gfx::Radii::ZERO, &gfx::Paint::Solid(fg));
+				cx.scene.fill(
+					gfx::Rect::new(left, y, width, t),
+					gfx::Radii::ZERO,
+					&gfx::Paint::Solid(fg),
+				);
 			}
 			let color = look.ul_color.map_or(fg, |tone| inks.tone(tone));
 			let y = snap(baseline + metrics.underline_offset);
@@ -202,21 +216,30 @@ fn underline(
 	y: f32,
 	width: f32,
 	t: f32,
-	color: gfx::Color,
+	color: Rgba,
 ) {
 	let paint = gfx::Paint::Solid(color);
 	let line = [[x, y + t * 0.5], [x + width, y + t * 0.5]];
 	match style {
 		Underline::None => {},
-		Underline::Straight => cx.scene.fill(gfx::Rect::new(x, y, width, t), gfx::Radii::ZERO, &paint),
+		Underline::Straight => {
+			cx.scene
+				.fill(gfx::Rect::new(x, y, width, t), gfx::Radii::ZERO, &paint);
+		},
 		Underline::Double => {
-			cx.scene.fill(gfx::Rect::new(x, y, width, t), gfx::Radii::ZERO, &paint);
-			cx.scene.fill(gfx::Rect::new(x, y + 2.0 * t, width, t), gfx::Radii::ZERO, &paint);
+			cx.scene
+				.fill(gfx::Rect::new(x, y, width, t), gfx::Radii::ZERO, &paint);
+			cx.scene
+				.fill(gfx::Rect::new(x, y + 2.0 * t, width, t), gfx::Radii::ZERO, &paint);
 		},
 		Underline::Curly => {
 			let amp = 1.5 * t;
 			let step = 2.0 * amp;
-			#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a row's width in steps")]
+			#[expect(
+				clippy::cast_possible_truncation,
+				clippy::cast_sign_loss,
+				reason = "a row's width in steps"
+			)]
 			let n = (width / step).ceil().max(1.0) as usize;
 			#[expect(clippy::cast_precision_loss, reason = "a row's width in steps")]
 			let points: Vec<[f32; 2]> = (0..=n)
@@ -237,10 +260,4 @@ fn underline(
 			cx.scene.stroke(&line, t, &paint, Some(dash), false);
 		},
 	}
-}
-
-/// `c`'s channels as bytes (the glyph mask's luminance input).
-fn rgb8(c: gfx::Color) -> [u8; 3] {
-	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped to 0..=255")]
-	[c.r, c.g, c.b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
 }

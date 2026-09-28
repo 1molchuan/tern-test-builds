@@ -5,8 +5,8 @@
 use stencil_term::{Attrs, Color, Palette, Run, Underline};
 use stencil_ui::{
 	ComputedStyle,
+	color::{Rgb8, Rgba},
 	css::{Property, Value},
-	gfx,
 };
 
 /// A colour slot of the theme or an explicit colour.
@@ -19,7 +19,7 @@ pub enum Tone {
 	/// ANSI colour 0–15 (theme palette).
 	Ansi(u8),
 	/// An exact colour (palette 16–255, truecolour).
-	Rgb(u8, u8, u8),
+	Rgb(Rgb8),
 }
 
 impl Tone {
@@ -30,11 +30,8 @@ impl Tone {
 			Color::Default if fg => Self::Fg,
 			Color::Default => Self::Bg,
 			Color::Indexed(i) if i < 16 => Self::Ansi(i),
-			Color::Indexed(i) => {
-				let rgb = palette.palette(i);
-				Self::Rgb(rgb.r, rgb.g, rgb.b)
-			},
-			Color::Rgb(r, g, b) => Self::Rgb(r, g, b),
+			Color::Indexed(i) => Self::Rgb(palette.palette(i)),
+			Color::Rgb(rgb) => Self::Rgb(rgb),
 		}
 	}
 }
@@ -101,19 +98,19 @@ pub fn look(run: &Run, palette: &Palette, bold_bright: bool) -> Look {
 /// The theme's colours, from the grid element's custom properties
 /// (`--tv-fg`, `--tv-bg`, `--tv-sel`, `--tv-m1…3`, `--ansi0…15`).
 pub struct Inks {
-	fg:    gfx::Color,
-	bg:    gfx::Color,
-	sel:   gfx::Color,
-	marks: [gfx::Color; 3],
-	ansi:  [gfx::Color; 16],
+	fg:    Rgba,
+	bg:    Rgba,
+	sel:   Rgba,
+	marks: [Rgba; 3],
+	ansi:  [Rgba; 16],
 }
 
 impl Inks {
 	/// Reads the colours `style` inherits; unset or unparsable ones fall
 	/// back to the foreground (text) or transparent (fills).
 	pub fn of(style: &ComputedStyle) -> Self {
-		let clear = gfx::Color::new(0.0, 0.0, 0.0, 0.0);
-		let fg = var_color(style, "--tv-fg").unwrap_or(gfx::Color::new(0.5, 0.5, 0.5, 1.0));
+		let clear = Rgba::new(0.0, 0.0, 0.0, 0.0);
+		let fg = var_color(style, "--tv-fg").unwrap_or(Rgba::new(0.5, 0.5, 0.5, 1.0));
 		Self {
 			fg,
 			bg: var_color(style, "--tv-bg").unwrap_or(clear),
@@ -124,17 +121,17 @@ impl Inks {
 	}
 
 	/// The colour of `tone`.
-	pub fn tone(&self, tone: Tone) -> gfx::Color {
+	pub fn tone(&self, tone: Tone) -> Rgba {
 		match tone {
 			Tone::Fg => self.fg,
 			Tone::Bg => self.bg,
 			Tone::Ansi(i) => self.ansi[usize::from(i & 15)],
-			Tone::Rgb(r, g, b) => gfx::Color::rgba8(r, g, b, 1.0),
+			Tone::Rgb(rgb) => rgb.into(),
 		}
 	}
 
 	/// The fill of `back`.
-	pub fn back(&self, back: Back) -> gfx::Color {
+	pub fn back(&self, back: Back) -> Rgba {
 		match back {
 			Back::Tone(tone) => self.tone(tone),
 			Back::Selected => self.sel,
@@ -144,9 +141,9 @@ impl Inks {
 }
 
 /// Custom property `name` of `style` parsed as a colour.
-fn var_color(style: &ComputedStyle, name: &str) -> Option<gfx::Color> {
+fn var_color(style: &ComputedStyle, name: &str) -> Option<Rgba> {
 	match stencil_ui::css::parse_value(Property::Color, style.var(name)?.trim()).ok()? {
-		Value::Color(c) => Some(gfx::Color::new(c.r, c.g, c.b, c.a)),
+		Value::Color(c) => Some(c),
 		_ => None,
 	}
 }
@@ -214,9 +211,8 @@ mod tests {
 		let l = look_of("\x1b[31;104m");
 		assert_eq!((l.fg, l.back), (Tone::Ansi(1), Some(Back::Tone(Tone::Ansi(12)))));
 		let l = look_of("\x1b[38;5;196;48;2;1;2;3m");
-		let rgb = Palette::default().palette(196);
-		assert_eq!(l.fg, Tone::Rgb(rgb.r, rgb.g, rgb.b));
-		assert_eq!(l.back, Some(Back::Tone(Tone::Rgb(1, 2, 3))));
+		assert_eq!(l.fg, Tone::Rgb(Palette::default().palette(196)));
+		assert_eq!(l.back, Some(Back::Tone(Tone::Rgb(Rgb8::new(1, 2, 3)))));
 	}
 
 	#[test]
@@ -224,7 +220,10 @@ mod tests {
 		let l = look_of("\x1b[7m");
 		assert_eq!((l.fg, l.back), (Tone::Bg, Some(Back::Tone(Tone::Fg))));
 		let l = look_of("\x1b[38;2;255;0;0;44;7m");
-		assert_eq!((l.fg, l.back), (Tone::Ansi(4), Some(Back::Tone(Tone::Rgb(255, 0, 0)))));
+		assert_eq!(
+			(l.fg, l.back),
+			(Tone::Ansi(4), Some(Back::Tone(Tone::Rgb(Rgb8::new(255, 0, 0)))))
+		);
 	}
 
 	#[test]
