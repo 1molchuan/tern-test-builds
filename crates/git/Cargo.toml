@@ -1,0 +1,17 @@
+[package]
+name = "stencil-git"
+description = "Kraken's git core: repository snapshots, aligned diffs, line staging, every mutation with an undo journal, commit-graph lanes and a background worker, all through the git executable."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+parking_lot.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
