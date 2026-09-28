@@ -8,7 +8,11 @@
 //! focused `<input>` or `<textarea>`. The module also maintains the
 //! `:hover` / `:active` / `:focus*` state flags, pointer capture, the cursor
 //! (CSS `cursor`, I-beam over selectable text) and the tooltip (`title`
-//! attribute).
+//! attribute). System drag and drop follows HTML5's (`dragenter`,
+//! `dragover`, `dragleave`, `drop`, `dragend`): drops onto the window reach
+//! the element under the pointer that accepts them in `DragOver`
+//! ([`Event::set_drop_operation`], [`InputState::drop_operation`]), and
+//! [`Document::start_drag`] drags the app's data out.
 //!
 //! Handlers receive the whole app (`&mut A`); the UI is reached through the
 //! `ui_of` accessor between handler calls, so handlers may mutate the tree
@@ -16,7 +20,9 @@
 //! document-level calls (Focus, Blur, Input, Scroll) are queued and delivered
 //! at the end of [`Ui::handle_input`] (or by [`Ui::dispatch_pending`]).
 
+mod assist;
 mod dispatch;
+mod drag;
 mod field;
 mod focus;
 mod keys;
@@ -27,10 +33,12 @@ mod smooth;
 mod snap;
 #[cfg(test)]
 mod tests;
-mod textops;
+pub(crate) mod textops;
 
 use std::collections::VecDeque;
 
+pub(crate) use assist::perform as perform_action;
+pub use drag::{Blob, DragData, DragImage, DragKinds, DragOps, DragOut, DropOp};
 pub use scroll::{ScrollBehavior, ScrollBlock};
 use smallvec::SmallVec;
 
@@ -73,6 +81,23 @@ pub enum EventKind {
 	Focus,
 	/// Element lost focus (does not bubble).
 	Blur,
+	/// A system drag entered the element (HTML `dragenter`: fired at the
+	/// element under the pointer when it changes, before the previous one's
+	/// `DragLeave`).
+	DragEnter,
+	/// A system drag is over the element (HTML `dragover`, after every enter
+	/// or move): answer with [`Event::set_drop_operation`].
+	DragOver,
+	/// A system drag left the element, left the window or dropped (HTML
+	/// `dragleave`).
+	DragLeave,
+	/// A system drag was dropped on the element, which accepted it; the data
+	/// is in [`Event::data`].
+	Drop,
+	/// A drag out of the window started with [`Document::start_drag`] ended,
+	/// at its source element ([`Event::drop_operation`] is what the target
+	/// did).
+	DragEnd,
 }
 
 /// Pointer buttons.
@@ -247,6 +272,25 @@ pub enum InputEvent {
 	Paste(String),
 	/// The window gained or lost key focus.
 	WindowFocus(bool),
+	/// A system drag carrying `kinds` entered the window; the source allows
+	/// `allowed`. The document's answer is [`InputState::drop_operation`]
+	/// afterwards.
+	DragEnter {
+		x:       f32,
+		y:       f32,
+		kinds:   DragKinds,
+		allowed: DragOps,
+		mods:    Modifiers,
+	},
+	/// The drag moved or its modifiers changed; answer as for `DragEnter`.
+	DragOver { x: f32, y: f32, allowed: DragOps, mods: Modifiers },
+	/// The drag left the window or was cancelled.
+	DragLeave,
+	/// The drag was dropped with the accepted operation `op`.
+	Drop { x: f32, y: f32, data: DragData, op: DropOp },
+	/// The drag out of the window ([`Document::start_drag`]) ended with the
+	/// operation the target performed (`None`: cancelled or rejected).
+	DragEnd(Option<DropOp>),
 }
 
 /// A dispatched event, passed to handlers.
@@ -274,8 +318,19 @@ pub struct Event {
 	pub mods:    Modifiers,
 	/// Key for key events.
 	pub key:     Option<Key>,
+	/// What the drag carries (drag events).
+	pub kinds:   DragKinds,
+	/// Operations the drag source allows (drag events).
+	pub allowed: DragOps,
+	/// What was dropped (`Drop`).
+	pub data:    Option<DragData>,
 	stopped:     bool,
 	prevented:   bool,
+	/// The drop operation: the answer (`DragOver`), the accepted operation
+	/// (`Drop`) or the performed one (`DragEnd`).
+	drop_op:     Option<DropOp>,
+	/// The node whose handler answered first ([`Event::set_drop_operation`]).
+	answered:    Option<NodeId>,
 }
 
 impl Event {
@@ -293,9 +348,33 @@ impl Event {
 			precise: false,
 			mods: Modifiers { shift: false, ctrl: false, alt: false, meta: false },
 			key: None,
+			kinds: DragKinds { files: 0, text: false, urls: false },
+			allowed: DragOps::NONE,
+			data: None,
 			stopped: false,
 			prevented: false,
+			drop_op: None,
+			answered: None,
 		}
+	}
+
+	/// Answers a `DragOver` (HTML `dropEffect` plus `preventDefault`): a drop
+	/// here would perform `op`; `None` rejects the drag. The deepest answering
+	/// element decides: once a node's handler answered, ancestors' answers are
+	/// ignored (the node's own later handlers may still change it). An
+	/// operation outside [`Event::allowed`] rejects. Ignored on other events.
+	pub fn set_drop_operation(&mut self, op: Option<DropOp>) {
+		if self.kind == EventKind::DragOver && self.answered.is_none_or(|n| n == self.current) {
+			self.answered = Some(self.current);
+			self.drop_op = op;
+		}
+	}
+
+	/// The drop operation: the answer so far (`DragOver`), the accepted
+	/// operation (`Drop`) or what the target did (`DragEnd`; `None` when the
+	/// drag was cancelled or rejected).
+	pub const fn drop_operation(&self) -> Option<DropOp> {
+		self.drop_op
 	}
 
 	/// Stops bubbling to ancestors (DOM `stopPropagation`).
@@ -383,6 +462,11 @@ pub struct InputState {
 	/// Text for the host to put on the clipboard (set by copy/cut; the host
 	/// takes it).
 	pub copied:         Option<String>,
+	/// The drag out of the window requested with [`Document::start_drag`],
+	/// until its `DragEnd`.
+	drag_out:           Option<DragOut>,
+	/// The system drag over the document.
+	dropping:           Option<drag::Dropping>,
 	/// Deepest hovered element.
 	hovered:            Option<NodeId>,
 	/// Elements with `:hover`, deepest first.
@@ -430,6 +514,19 @@ impl InputState {
 	/// Whether the text caret is hidden (see [`Document::set_caret_hidden`]).
 	pub const fn caret_hidden(&self) -> bool {
 		self.caret_hidden
+	}
+
+	/// The button held down since a pointer press the document saw, until
+	/// its release (drivers synthesize the release when a native loop, such
+	/// as a context menu or a window drag, swallows it).
+	pub fn pressed(&self) -> Option<PointerButton> {
+		self.press.map(|press| press.button)
+	}
+
+	/// The last pointer position in viewport CSS px (`None` after the
+	/// pointer left the window).
+	pub const fn pointer(&self) -> Option<[f32; 2]> {
+		self.pointer
 	}
 }
 
@@ -577,6 +674,18 @@ pub fn selection_text(doc: &crate::Document) -> String {
 	select::text(doc)
 }
 
+/// Whether `node` can take focus (see [`Document::focus`]).
+pub(crate) fn focusable(doc: &Document, node: NodeId) -> bool {
+	focus::focusable(doc, node)
+}
+
+/// The user-scrollable range of `node`: the maximum offset `[left, top]` and
+/// which axes the user may scroll (`overflow: auto | scroll`); `None` unless
+/// it is a scroll container with something to scroll.
+pub(crate) fn scroll_range(doc: &Document, node: NodeId) -> Option<([f32; 2], [bool; 2])> {
+	scroll::scroller(doc, node).map(|s| (s.max, s.user))
+}
+
 /// Blink half-period of the text caret, ms.
 const CARET_BLINK_MS: f64 = 500.0;
 
@@ -607,7 +716,7 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 			let on = ((elapsed / CARET_BLINK_MS) as u64).is_multiple_of(2);
 			if on != doc.input.blink_on {
 				doc.input.blink_on = on;
-				doc.mark_paint(node);
+				doc.mark_repaint(node);
 			}
 			true
 		}
@@ -704,6 +813,17 @@ fn handle<A: 'static>(
 			}
 			false
 		},
+		InputEvent::DragEnter { x, y, kinds, allowed, mods } => {
+			let target = hit(app, x, y);
+			drag::enter(app, ui_of, target, [x, y], kinds, allowed, mods)
+		},
+		InputEvent::DragOver { x, y, allowed, mods } => {
+			let target = hit(app, x, y);
+			drag::over(app, ui_of, target, [x, y], allowed, mods)
+		},
+		InputEvent::DragLeave => drag::leave(app, ui_of),
+		InputEvent::Drop { x, y, data, op } => drag::drop(app, ui_of, [x, y], data, op),
+		InputEvent::DragEnd(op) => drag::end(app, ui_of, op),
 	};
 	dispatch::flush_pending(app, ui_of);
 	let doc: &mut Document = ui_of(app);

@@ -1,0 +1,248 @@
+//! Accessible names and descriptions (accname 1.2, as browsers compute them
+//! for the elements stencil-ui supports).
+
+use std::borrow::Cow;
+
+use accesskit::Role;
+use rustc_hash::FxHashMap;
+
+use super::{Names, roles};
+use crate::{
+	AttrValue, Document, Node, NodeId, NodeKind, Tag,
+	css::{Keyword, Property},
+};
+
+/// `id` references of the document: `id` → element, and `<label for>`
+/// targets.
+pub(super) struct Refs<'a> {
+	/// Attached elements by `id` (the first one seen wins).
+	ids:    FxHashMap<&'a str, NodeId>,
+	/// `<label>` elements by their `for` value.
+	labels: FxHashMap<&'a str, NodeId>,
+}
+
+impl<'a> Refs<'a> {
+	/// Collects the references of `doc`.
+	pub(super) fn new(doc: &'a Document, names: &Names) -> Self {
+		let mut ids = FxHashMap::default();
+		let mut labels = FxHashMap::default();
+		for (node, n) in &doc.nodes {
+			let id = n.attr(names.id).and_then(str_value);
+			let label_for = (n.tag() == Some(Tag::Label))
+				.then(|| n.attr(names.for_).and_then(str_value))
+				.flatten();
+			if (id.is_none() && label_for.is_none()) || !doc.is_attached(node) {
+				continue;
+			}
+			if let Some(id) = id {
+				ids.entry(id).or_insert(node);
+			}
+			if let Some(target) = label_for {
+				labels.entry(target).or_insert(node);
+			}
+		}
+		Self { ids, labels }
+	}
+}
+
+/// A string attribute's text (numbers and flags are not references).
+fn str_value(value: &AttrValue) -> Option<&str> {
+	match value {
+		AttrValue::Str(s) => Some(s),
+		_ => None,
+	}
+}
+
+/// The trimmed attribute text, when non-empty.
+pub(super) fn attr_text(n: &Node, name: crate::Atom) -> Option<Cow<'_, str>> {
+	n.attr(name)
+		.and_then(AttrValue::text)
+		.filter(|text| !text.trim().is_empty())
+}
+
+/// `text` with whitespace runs collapsed to single spaces and trimmed.
+pub(super) fn collapse(text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	for word in text.split_whitespace() {
+		if !out.is_empty() {
+			out.push(' ');
+		}
+		out.push_str(word);
+	}
+	out
+}
+
+/// Whether element `n` and its subtree are hidden from the accessibility
+/// tree (`display: none`, `visibility: hidden`, `aria-hidden`, `inert`).
+pub(super) fn hidden(n: &Node, names: &Names) -> bool {
+	let style = &n.style.computed;
+	style.is(Property::Display, Keyword::None)
+		|| matches!(style.keyword(Property::Visibility), Some(Keyword::Hidden | Keyword::Collapse))
+		|| n.attr(names.inert).is_some()
+		|| super::build::is_true(n.attr(names.aria_hidden))
+}
+
+/// The accessible name of element `id` with role `role`.
+pub(super) fn name(
+	doc: &Document,
+	names: &Names,
+	refs: &Refs<'_>,
+	id: NodeId,
+	role: Role,
+) -> Option<String> {
+	let n = doc.node(id);
+	if let Some(name) = labelledby(doc, names, refs, n) {
+		return Some(name);
+	}
+	if let Some(label) = attr_text(n, names.aria_label) {
+		return Some(collapse(&label));
+	}
+	match n.tag() {
+		Some(Tag::Img) => {
+			if let Some(alt) = attr_text(n, names.alt) {
+				return Some(collapse(&alt));
+			}
+		},
+		Some(Tag::Input | Tag::Textarea) => return field_name(doc, names, refs, id),
+		_ => {},
+	}
+	if roles::from_content(role) {
+		let mut text = String::new();
+		content(doc, names, id, id, &mut text);
+		let text = collapse(&text);
+		if !text.is_empty() {
+			return Some(text);
+		}
+	}
+	attr_text(n, names.title).map(|title| collapse(&title))
+}
+
+/// The name from `aria-labelledby`: the referenced elements' text alternatives
+/// joined by spaces.
+fn labelledby(doc: &Document, names: &Names, refs: &Refs<'_>, n: &Node) -> Option<String> {
+	referenced(doc, names, refs, n, names.aria_labelledby)
+}
+
+/// The text alternatives of the elements `n`'s id-list attribute `attr`
+/// references, joined by spaces (`None` when empty).
+fn referenced(
+	doc: &Document,
+	names: &Names,
+	refs: &Refs<'_>,
+	n: &Node,
+	attr: crate::Atom,
+) -> Option<String> {
+	let list = n.attr(attr).and_then(AttrValue::text)?;
+	let mut text = String::new();
+	for target in list
+		.split_ascii_whitespace()
+		.filter_map(|id| refs.ids.get(id).copied())
+	{
+		let t = doc.node(target);
+		text.push(' ');
+		if let Some(label) = attr_text(t, names.aria_label) {
+			text.push_str(&label);
+		} else if t.tag().is_some_and(Tag::is_text_field) {
+			text.push_str(&t.input.value);
+		} else {
+			content(doc, names, target, target, &mut text);
+		}
+	}
+	let text = collapse(&text);
+	(!text.is_empty()).then_some(text)
+}
+
+/// A text field's name: its `<label>` (by `for`, else the enclosing one),
+/// then `title`, then `placeholder`.
+fn field_name(doc: &Document, names: &Names, refs: &Refs<'_>, field: NodeId) -> Option<String> {
+	let n = doc.node(field);
+	let label = n
+		.attr(names.id)
+		.and_then(str_value)
+		.and_then(|id| refs.labels.get(id).copied())
+		.or_else(|| {
+			doc.ancestors(field)
+				.find(|&a| doc.node(a).tag() == Some(Tag::Label))
+		});
+	if let Some(label) = label {
+		let mut text = String::new();
+		content(doc, names, label, field, &mut text);
+		let text = collapse(&text);
+		if !text.is_empty() {
+			return Some(text);
+		}
+	}
+	attr_text(n, names.title)
+		.or_else(|| attr_text(n, names.placeholder))
+		.map(|text| collapse(&text))
+}
+
+/// Appends the text of `node`'s visible content to `out` (accname's name
+/// from content): text nodes, embedded names (`aria-label`, `alt`, a
+/// field's value), a space around block-level elements; skips `skip` (the
+/// field a `<label>` names).
+fn content(doc: &Document, names: &Names, node: NodeId, skip: NodeId, out: &mut String) {
+	for &child in &doc.node(node).children {
+		let c = doc.node(child);
+		if c.pseudo.is_some() || child == skip {
+			continue;
+		}
+		let tag = match &c.kind {
+			NodeKind::Text(text) => {
+				out.push_str(text);
+				continue;
+			},
+			NodeKind::Element(tag) => *tag,
+		};
+		if tag.is_svg_content() || hidden(c, names) {
+			continue;
+		}
+		let block = !matches!(
+			c.style.computed.keyword(Property::Display),
+			Some(Keyword::Inline | Keyword::InlineBlock | Keyword::Contents)
+		);
+		if block {
+			out.push(' ');
+		}
+		if let Some(label) = attr_text(c, names.aria_label) {
+			out.push_str(&label);
+		} else if tag == Tag::Img {
+			if let Some(alt) = attr_text(c, names.alt) {
+				out.push_str(&alt);
+			}
+		} else if tag.is_text_field() {
+			out.push_str(&c.input.value);
+		} else if tag != Tag::Svg {
+			content(doc, names, child, skip, out);
+		}
+		if block {
+			out.push(' ');
+		}
+	}
+}
+
+/// The accessible description of element `id`: `aria-describedby`, else a
+/// `title` that did not become the name.
+pub(super) fn description(
+	doc: &Document,
+	names: &Names,
+	refs: &Refs<'_>,
+	id: NodeId,
+	name: Option<&str>,
+) -> Option<String> {
+	let n = doc.node(id);
+	if let Some(text) = referenced(doc, names, refs, n, names.aria_describedby) {
+		return Some(text);
+	}
+	attr_text(n, names.title)
+		.map(|title| collapse(&title))
+		.filter(|title| Some(title.as_str()) != name)
+}
+
+/// Whether `n` has an author-provided name (`aria-label`,
+/// `aria-labelledby`, `title`).
+pub(super) fn author_named(n: &Node, names: &Names) -> bool {
+	attr_text(n, names.aria_label).is_some()
+		|| n.attr(names.aria_labelledby).is_some()
+		|| attr_text(n, names.title).is_some()
+}

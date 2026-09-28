@@ -246,6 +246,185 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 	assert!(app.log.is_empty());
 }
 
+/// A drag carrying one file entering at the injected hit.
+fn drag_enter(allowed: DragOps) -> InputEvent {
+	let kinds = DragKinds { files: 1, ..DragKinds::default() };
+	InputEvent::DragEnter { x: 1.0, y: 1.0, kinds, allowed, mods: Modifiers::default() }
+}
+
+fn drag_over() -> InputEvent {
+	InputEvent::DragOver {
+		x:       1.0,
+		y:       1.0,
+		allowed: DragOps::ALL,
+		mods:    Modifiers::default(),
+	}
+}
+
+/// Logs `DragEnter`, `DragLeave` and `Drop` as they reach `node` from their
+/// targets (`enter a` …), naming targets from `names`.
+fn log_drags(app: &mut App, node: NodeId, names: &[(NodeId, &'static str)]) {
+	for (kind, label) in
+		[(EventKind::DragEnter, "enter"), (EventKind::DragLeave, "leave"), (EventKind::Drop, "drop")]
+	{
+		let names = names.to_vec();
+		app.ui
+			.on(node, kind, move |app: &mut App, event: &mut Event| {
+				let name = names
+					.iter()
+					.find(|(n, _)| *n == event.target)
+					.map_or("?", |(_, name)| name);
+				app.log.push(format!("{label} {name}"));
+			});
+	}
+}
+
+#[test]
+fn drag_enter_and_leave_pair_as_the_target_changes() {
+	let mut app = app();
+	let body = app.ui.body();
+	let outer = el(&mut app, body, Tag::Div);
+	let inner = el(&mut app, outer, Tag::Span);
+	let other = el(&mut app, body, Tag::Div);
+	log_drags(&mut app, body, &[(outer, "outer"), (inner, "inner"), (other, "other")]);
+
+	send(&mut app, drag_enter(DragOps::ALL), Some(inner));
+	assert_eq!(app.log, ["enter inner"]);
+	app.log.clear();
+	send(&mut app, drag_over(), Some(inner));
+	assert!(app.log.is_empty(), "moving inside the same element fires no enter/leave");
+	send(&mut app, drag_over(), Some(outer));
+	assert_eq!(app.log, ["enter outer", "leave inner"], "into the parent: enter first");
+	app.log.clear();
+	send(&mut app, drag_over(), Some(inner));
+	send(&mut app, drag_over(), Some(other));
+	assert_eq!(app.log, ["enter inner", "leave outer", "enter other", "leave inner"]);
+	app.log.clear();
+	send(&mut app, InputEvent::DragLeave, None);
+	assert_eq!(app.log, ["leave other"], "leaving the window leaves the last target");
+	app.log.clear();
+	send(&mut app, InputEvent::DragLeave, None);
+	assert!(app.log.is_empty(), "no drag, no leave");
+	assert!(!state(&app, other, ElementState::HOVER), "drags do not hover");
+}
+
+#[test]
+fn a_drop_reaches_only_an_accepting_target() {
+	let mut app = app();
+	let body = app.ui.body();
+	let zone = el(&mut app, body, Tag::Div);
+	let plain = el(&mut app, body, Tag::Div);
+	log_drags(&mut app, body, &[(zone, "zone"), (plain, "plain")]);
+	app.ui
+		.on(zone, EventKind::DragOver, |_: &mut App, event: &mut Event| {
+			if event.kinds.files > 0 {
+				event.set_drop_operation(Some(DropOp::Copy));
+			}
+		});
+	app.ui
+		.on(zone, EventKind::Drop, |app: &mut App, event: &mut Event| {
+			let data = event.data.as_ref().expect("drop data");
+			app.log
+				.push(format!("{:?} {:?}", data.files, event.drop_operation()));
+		});
+	let data = DragData { files: vec!["/tmp/a.png".into()], ..DragData::default() };
+	let dropped = |data: &DragData| InputEvent::Drop {
+		x:    1.0,
+		y:    1.0,
+		data: data.clone(),
+		op:   DropOp::Copy,
+	};
+
+	send(&mut app, drag_enter(DragOps::ALL), Some(plain));
+	assert_eq!(app.ui.input.drop_operation(), None, "unanswered: rejected");
+	send(&mut app, dropped(&data), Some(plain));
+	assert_eq!(app.log, ["enter plain", "leave plain"], "no drop on a rejecting target");
+
+	app.log.clear();
+	send(&mut app, drag_enter(DragOps::ALL), Some(zone));
+	assert_eq!(app.ui.input.drop_operation(), Some(DropOp::Copy));
+	send(&mut app, dropped(&data), Some(zone));
+	assert_eq!(app.log, ["enter zone", "[\"/tmp/a.png\"] Some(Copy)", "drop zone", "leave zone"]);
+	assert_eq!(app.ui.input.drop_operation(), None, "the drag is over");
+
+	app.log.clear();
+	send(&mut app, drag_enter(DragOps::MOVE), Some(zone));
+	assert_eq!(app.ui.input.drop_operation(), None, "an operation the source forbids rejects");
+}
+
+#[test]
+fn the_deepest_answering_handler_chooses_the_operation() {
+	let mut app = app();
+	let body = app.ui.body();
+	let outer = el(&mut app, body, Tag::Div);
+	let inner = el(&mut app, outer, Tag::Span);
+	let quiet = el(&mut app, outer, Tag::Span);
+	let answer = |app: &mut App, node: NodeId, op: Option<DropOp>| {
+		app.ui
+			.on(node, EventKind::DragOver, move |_: &mut App, event: &mut Event| {
+				event.set_drop_operation(op);
+			});
+	};
+	answer(&mut app, inner, Some(DropOp::Move));
+	answer(&mut app, outer, Some(DropOp::Copy));
+	answer(&mut app, body, Some(DropOp::Link));
+
+	send(&mut app, drag_enter(DragOps::ALL), Some(inner));
+	assert_eq!(app.ui.input.drop_operation(), Some(DropOp::Move));
+	send(&mut app, drag_over(), Some(quiet));
+	assert_eq!(app.ui.input.drop_operation(), Some(DropOp::Copy), "unanswered: the parent decides");
+	send(&mut app, drag_over(), Some(outer));
+	assert_eq!(app.ui.input.drop_operation(), Some(DropOp::Copy));
+
+	answer(&mut app, inner, None);
+	send(&mut app, drag_over(), Some(inner));
+	assert_eq!(
+		app.ui.input.drop_operation(),
+		None,
+		"the node's own later handler rejects; ancestors cannot overrule it"
+	);
+}
+
+#[test]
+fn start_drag_ends_at_the_source_element() {
+	let mut app = app();
+	let body = app.ui.body();
+	let row = el(&mut app, body, Tag::Div);
+	let label = el(&mut app, row, Tag::Span);
+	app.ui
+		.on(row, EventKind::PointerDown, |app: &mut App, _: &mut Event| {
+			let data = DragData { text: Some("row".into()), ..DragData::default() };
+			app.ui
+				.start_drag(data, None, DragOps::COPY.with(DropOp::Move));
+		});
+	log(&mut app, row, EventKind::Click, "click");
+	app.ui
+		.on(row, EventKind::DragEnd, |app: &mut App, event: &mut Event| {
+			app.log.push(format!("end {:?}", event.drop_operation()));
+		});
+
+	send(&mut app, down(1), Some(label));
+	let request = app
+		.ui
+		.input
+		.start_drag_request()
+		.expect("a request")
+		.clone();
+	assert_eq!(request.data.text.as_deref(), Some("row"));
+	assert_eq!(request.source, label);
+	assert!(app.ui.input.start_drag_request().is_none(), "handed to the host once");
+	send(&mut app, up(), Some(label));
+	assert!(app.log.is_empty(), "a press that dragged out does not click");
+	assert!(app.ui.input.drag_out().is_some(), "in progress until the host reports its end");
+
+	send(&mut app, InputEvent::DragEnd(Some(DropOp::Copy)), None);
+	assert_eq!(app.log, ["end Some(Copy)"]);
+	assert!(app.ui.input.drag_out().is_none());
+	app.log.clear();
+	send(&mut app, InputEvent::DragEnd(None), None);
+	assert!(app.log.is_empty(), "no drag, no end");
+}
+
 #[test]
 fn tooltip_comes_from_the_nearest_title() {
 	let mut app = app();

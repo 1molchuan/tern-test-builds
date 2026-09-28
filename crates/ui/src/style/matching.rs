@@ -600,6 +600,28 @@ impl Document {
 		self.nodes[node].tag().is_some() && compiled.iter().any(|s| s.matches(self, node, None))
 	}
 
+	/// Every element matching the selector list, in document order (DOM
+	/// `querySelectorAll` on the document). Pseudo-element boxes never match.
+	///
+	/// # Errors
+	/// The selector list does not parse.
+	pub fn query_all(&self, selectors: &str) -> Result<Vec<NodeId>, css::ParseError> {
+		let compiled = compile_list(&css::parse_selectors(selectors)?);
+		let mut found = Vec::new();
+		let mut stack = vec![self.root()];
+		while let Some(node) = stack.pop() {
+			let n = &self.nodes[node];
+			if n.tag().is_none() || n.pseudo.is_some() {
+				continue;
+			}
+			if compiled.iter().any(|s| s.matches(self, node, None)) {
+				found.push(node);
+			}
+			stack.extend(n.children.iter().rev().copied());
+		}
+		Ok(found)
+	}
+
 	/// The nearest inclusive ancestor element of `node` matching the selector
 	/// list (DOM `Element.closest`).
 	pub fn closest(&self, node: NodeId, selectors: &str) -> Option<NodeId> {

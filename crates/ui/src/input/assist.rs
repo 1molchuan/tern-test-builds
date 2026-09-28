@@ -1,0 +1,244 @@
+//! Assistive-technology actions (AccessKit requests, see [`crate::a11y`])
+//! performed through the paths user input takes: presses dispatch the
+//! pointer events a click or a secondary press would, edits go through the
+//! text field's edit path, scrolling through the programmatic scroll API.
+
+use accesskit::{Action, ActionData, ActionRequest, ScrollHint, ScrollUnit};
+
+use super::{
+	ChainKind, Event, EventKind, Key, PointerButton, UiOf,
+	dispatch::{dispatch, flush_pending},
+	field, focus, set_chain,
+};
+use crate::{Document, NodeId, ScrollBehavior, ScrollBlock, Tag, a11y, paint};
+
+/// Distance of an item scroll (`ScrollUnit::Item`), CSS px: an arrow key's
+/// line.
+const ITEM_SCROLL: f32 = 40.0;
+
+/// Performs `request` (see [`crate::Ui::accessibility_action`]).
+pub fn perform<A: 'static>(app: &mut A, ui_of: UiOf<A>, request: &ActionRequest) -> bool {
+	let doc: &mut Document = ui_of(app);
+	let Some(target) = a11y::element(doc, request.target_node) else {
+		return false;
+	};
+	doc.flush();
+	let disabled = disabled(doc, target);
+	let data = request.data.as_ref();
+	let handled = match request.action {
+		Action::Click | Action::Expand | Action::Collapse if !disabled => {
+			click(app, ui_of, target);
+			true
+		},
+		Action::Focus if focus::focusable(doc, target) => {
+			focus::set_focus(doc, Some(target), focus::FocusType::Keyboard);
+			true
+		},
+		Action::Blur if doc.focused() == Some(target) => {
+			focus::set_focus(doc, None, focus::FocusType::Script);
+			true
+		},
+		Action::ScrollIntoView => {
+			let block = match data {
+				Some(ActionData::ScrollHint(ScrollHint::TopEdge | ScrollHint::TopLeft)) => {
+					ScrollBlock::Start
+				},
+				Some(ActionData::ScrollHint(ScrollHint::BottomEdge | ScrollHint::BottomRight)) => {
+					ScrollBlock::End
+				},
+				_ => ScrollBlock::Nearest,
+			};
+			doc.scroll_into_view(target, block);
+			true
+		},
+		Action::ScrollUp | Action::ScrollDown | Action::ScrollLeft | Action::ScrollRight => {
+			scroll_by(doc, target, request.action, data)
+		},
+		Action::SetScrollOffset => match data {
+			Some(ActionData::SetScrollOffset(p)) if super::scroll_range(doc, target).is_some() => {
+				doc.scroll_to(target, p.x as f32, p.y as f32, ScrollBehavior::Auto);
+				true
+			},
+			_ => false,
+		},
+		Action::SetValue | Action::ReplaceSelectedText if !disabled && editable(doc, target) => {
+			match data {
+				Some(ActionData::Value(value)) => {
+					let replace_all = request.action == Action::SetValue;
+					edit(doc, target, value, replace_all);
+					true
+				},
+				_ => false,
+			}
+		},
+		Action::SetTextSelection if !disabled => match data {
+			Some(ActionData::SetTextSelection(selection)) => {
+				select(doc, target, selection.anchor, selection.focus)
+			},
+			_ => false,
+		},
+		Action::ShowContextMenu => context_menu(app, ui_of, target),
+		Action::Increment if !disabled && a11y::adjustable(doc, target) => {
+			key(app, ui_of, target, Key::Up)
+		},
+		Action::Decrement if !disabled && a11y::adjustable(doc, target) => {
+			key(app, ui_of, target, Key::Down)
+		},
+		_ => false,
+	};
+	flush_pending(app, ui_of);
+	let doc: &mut Document = ui_of(app);
+	if std::mem::take(&mut doc.input.reveal) {
+		doc.flush();
+		if let Some(node) = focus::focused_field(doc) {
+			field::reveal(doc, node, true);
+		}
+	}
+	handled
+}
+
+/// Whether `node` is disabled: a `disabled` control or `aria-disabled`.
+fn disabled(doc: &Document, node: NodeId) -> bool {
+	let control = matches!(doc.node(node).tag(), Some(Tag::Button | Tag::Input | Tag::Textarea));
+	(control && doc.attr(node, "disabled").is_some())
+		|| doc
+			.attr(node, "aria-disabled")
+			.and_then(crate::AttrValue::text)
+			.is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+}
+
+/// Whether `node` is a text field that takes edits (not `readonly`).
+fn editable(doc: &Document, node: NodeId) -> bool {
+	field::is_field(doc, node) && doc.attr(node, "readonly").is_none()
+}
+
+/// A pointer event of `kind` with `button` at the center of `target`.
+fn pointer_event(doc: &Document, kind: EventKind, target: NodeId, button: PointerButton) -> Event {
+	let rect = paint::client_rect(doc, target);
+	let mut event = Event::new(kind, target);
+	event.x = rect.x + rect.w * 0.5;
+	event.y = rect.y + rect.h * 0.5;
+	event.button = button;
+	event.clicks = 1;
+	event
+}
+
+/// A primary click on `target` without moving the pointer: `PointerDown`
+/// with `:active`, focus of the nearest focusable inclusive ancestor (unless
+/// prevented), `PointerUp`, `Click`.
+fn click<A: 'static>(app: &mut A, ui_of: UiOf<A>, target: NodeId) {
+	let doc: &mut Document = ui_of(app);
+	let mut down = pointer_event(doc, EventKind::PointerDown, target, PointerButton::Primary);
+	set_chain(doc, ChainKind::Active, Some(target));
+	dispatch(app, ui_of, &mut down);
+	let doc: &mut Document = ui_of(app);
+	if !down.is_prevented() && doc.contains(target) {
+		let focus_target = std::iter::once(target)
+			.chain(doc.ancestors(target))
+			.find(|&n| focus::focusable(doc, n));
+		if let Some(node) = focus_target {
+			focus::set_focus(doc, Some(node), focus::FocusType::Keyboard);
+		}
+	}
+	set_chain(doc, ChainKind::Active, None);
+	if !doc.contains(target) {
+		return;
+	}
+	let mut up = pointer_event(doc, EventKind::PointerUp, target, PointerButton::Primary);
+	dispatch(app, ui_of, &mut up);
+	let doc: &mut Document = ui_of(app);
+	if doc.contains(target) {
+		let mut click = pointer_event(doc, EventKind::Click, target, PointerButton::Primary);
+		dispatch(app, ui_of, &mut click);
+	}
+}
+
+/// A secondary press and release on `target` (apps open context menus on
+/// the secondary `PointerDown`). Returns whether a handler ran.
+fn context_menu<A: 'static>(app: &mut A, ui_of: UiOf<A>, target: NodeId) -> bool {
+	let doc: &Document = ui_of(app);
+	let mut down = pointer_event(doc, EventKind::PointerDown, target, PointerButton::Secondary);
+	let mut up = pointer_event(doc, EventKind::PointerUp, target, PointerButton::Secondary);
+	let ran = dispatch(app, ui_of, &mut down);
+	dispatch(app, ui_of, &mut up) || ran
+}
+
+/// `key` pressed and released on `target` (Increment / Decrement). Returns
+/// whether a handler ran.
+fn key<A: 'static>(app: &mut A, ui_of: UiOf<A>, target: NodeId, key: Key) -> bool {
+	let mut down = Event::new(EventKind::KeyDown, target);
+	down.key = Some(key.clone());
+	let mut up = Event::new(EventKind::KeyUp, target);
+	up.key = Some(key);
+	let ran = dispatch(app, ui_of, &mut down);
+	dispatch(app, ui_of, &mut up) || ran
+}
+
+/// Scrolls `target` one item or page (`data`, a page by default) in the
+/// direction of scroll action `action`.
+fn scroll_by(
+	doc: &mut Document,
+	target: NodeId,
+	action: Action,
+	data: Option<&ActionData>,
+) -> bool {
+	let Some((max, user)) = super::scroll_range(doc, target) else {
+		return false;
+	};
+	let (axis, sign) = match action {
+		Action::ScrollUp => (1, -1.0),
+		Action::ScrollDown => (1, 1.0),
+		Action::ScrollLeft => (0, -1.0),
+		_ => (0, 1.0),
+	};
+	if !user[axis] || max[axis] <= 0.0 {
+		return false;
+	}
+	let amount = if matches!(data, Some(ActionData::ScrollUnit(ScrollUnit::Item))) {
+		ITEM_SCROLL
+	} else {
+		// Chromium's page step: most of the view, keeping some overlap.
+		let size = doc.client_size(target)[axis];
+		(size * 0.875).max(size - ITEM_SCROLL).max(ITEM_SCROLL)
+	};
+	let mut to = doc.node(target).scroll;
+	to[axis] += sign * amount;
+	doc.scroll_to(target, to[0], to[1], ScrollBehavior::Auto);
+	true
+}
+
+/// Replaces text field `target`'s selection (`replace_all`: its whole value)
+/// with `text` through the edit path (undo step, `Input` event).
+fn edit(doc: &mut Document, target: NodeId, text: &str, replace_all: bool) {
+	if replace_all {
+		if doc.input_value(target) == text {
+			return;
+		}
+		field::select_all(doc, target);
+	}
+	field::insert(doc, target, text, field::Group::None);
+}
+
+/// Moves text field `target`'s selection to the run positions `anchor` and
+/// `focus`.
+fn select(
+	doc: &mut Document,
+	target: NodeId,
+	anchor: accesskit::TextPosition,
+	focus: accesskit::TextPosition,
+) -> bool {
+	if !field::is_field(doc, target) {
+		return false;
+	}
+	let mut runs = Vec::new();
+	a11y::text::runs(doc, target, &mut runs);
+	let value = doc.input_value(target);
+	let (Some(anchor), Some(caret)) = (
+		a11y::text::byte_of(value, target, &runs, anchor),
+		a11y::text::byte_of(value, target, &runs, focus),
+	) else {
+		return false;
+	};
+	field::select(doc, target, caret, anchor);
+	true
+}

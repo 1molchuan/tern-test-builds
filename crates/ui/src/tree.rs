@@ -11,7 +11,9 @@ use rustc_hash::FxHashMap;
 use slotmap::SlotMap;
 use smallvec::SmallVec;
 
-use crate::{Atom, Event, EventKind, Painter, anim, css, gfx, input, layout, paint, style, text};
+use crate::{
+	Atom, Event, EventKind, Painter, a11y, anim, css, gfx, input, layout, paint, style, text,
+};
 
 slotmap::new_key_type! {
 	/// Handle to a node in a [`Document`]. Stays valid until the node is removed; a removed
@@ -510,9 +512,13 @@ pub struct Document {
 	pub paint:          paint::PaintState,
 	/// Pointer, focus and scroll state.
 	pub input:          input::InputState,
+	/// Accessibility tree bookkeeping.
+	pub a11y:           a11y::A11yState,
 	/// Style and layout time spent in [`Document::flush`] since a driver last
 	/// took it (frame profiling).
 	pub flush_times:    crate::FlushTimes,
+	/// Change counter (see [`Document::generation`]).
+	generation:         u64,
 }
 
 impl Default for Document {
@@ -545,8 +551,23 @@ impl Document {
 			layout: layout::LayoutState::default(),
 			paint: paint::PaintState::default(),
 			input: input::InputState::default(),
+			a11y: a11y::A11yState::default(),
 			flush_times: crate::FlushTimes::default(),
+			generation: 0,
 		}
+	}
+
+	/// A counter every change that can alter the accessibility tree bumps:
+	/// DOM, attribute, text, style, layout, focus, scroll, selection and
+	/// field edits (everything that marks a node dirty) and handler
+	/// subscriptions. Equal values mean nothing changed in between.
+	pub const fn generation(&self) -> u64 {
+		self.generation
+	}
+
+	/// Bumps [`Document::generation`].
+	pub(crate) const fn changed(&mut self) {
+		self.generation = self.generation.wrapping_add(1);
 	}
 
 	/// The `html` element (`:root`).
@@ -937,6 +958,7 @@ impl Document {
 	/// Marks `id` for a cascade re-run (and its ancestors as having dirty
 	/// descendants).
 	pub fn mark_style(&mut self, id: NodeId) {
+		self.changed();
 		self.nodes[id].dirty.insert(Dirty::STYLE);
 		self.mark_ancestors(id);
 	}
@@ -944,18 +966,21 @@ impl Document {
 	/// Marks `id` for a cascade re-run with its cached selector matches (SVG
 	/// presentation attributes changed).
 	pub fn mark_hints(&mut self, id: NodeId) {
+		self.changed();
 		self.nodes[id].dirty.insert(Dirty::HINTS);
 		self.mark_ancestors(id);
 	}
 
 	/// Marks `id` as having changed animated values.
 	pub fn mark_animated(&mut self, id: NodeId) {
+		self.changed();
 		self.nodes[id].dirty.insert(Dirty::ANIMATED);
 		self.mark_ancestors(id);
 	}
 
 	/// Marks `id` for relayout.
 	pub fn mark_layout(&mut self, id: NodeId) {
+		self.changed();
 		self.nodes[id].dirty.insert(Dirty::LAYOUT | Dirty::PAINT);
 		self.layout.dirty = true;
 		self.paint.dirty = true;
@@ -963,6 +988,14 @@ impl Document {
 
 	/// Marks `id` for repaint.
 	pub fn mark_paint(&mut self, id: NodeId) {
+		self.changed();
+		self.mark_repaint(id);
+	}
+
+	/// Marks `id` for a repaint that changes nothing the accessibility tree
+	/// shows (caret blink, overlay scrollbar fade): leaves
+	/// [`Document::generation`] alone.
+	pub(crate) fn mark_repaint(&mut self, id: NodeId) {
 		self.nodes[id].dirty.insert(Dirty::PAINT);
 		self.paint.dirty = true;
 	}
@@ -1021,17 +1054,22 @@ impl<A: 'static> Ui<A> {
 		kind: EventKind,
 		handler: impl Fn(&mut A, &mut Event) + 'static,
 	) {
-		self
-			.handlers
-			.entry(id)
-			.or_default()
-			.push((kind, Rc::new(handler)));
+		let list = self.handlers.entry(id).or_default();
+		list.push((kind, Rc::new(handler)));
+		let kinds = a11y::Listeners::of(list.iter().map(|(k, _)| *k));
+		if self.doc.a11y.set_listeners(id, kinds) {
+			self.doc.changed();
+		}
 	}
 
 	/// Removes every handler of `kind` on `id`.
 	pub fn off(&mut self, id: NodeId, kind: EventKind) {
 		if let Some(list) = self.handlers.get_mut(&id) {
 			list.retain(|(k, _)| *k != kind);
+			let kinds = a11y::Listeners::of(list.iter().map(|(k, _)| *k));
+			if self.doc.a11y.set_listeners(id, kinds) {
+				self.doc.changed();
+			}
 		}
 	}
 
@@ -1064,6 +1102,10 @@ impl<A: 'static> Ui<A> {
 		let mut stack = vec![id];
 		while let Some(node) = stack.pop() {
 			self.handlers.remove(&node);
+			self
+				.doc
+				.a11y
+				.set_listeners(node, a11y::Listeners::default());
 			if let Some(n) = self.doc.nodes.get(node) {
 				stack.extend(n.children.iter().copied());
 			}

@@ -114,7 +114,7 @@ fn touched(doc: &mut Document, node: NodeId, value_changed: bool) {
 }
 
 /// Moves caret and anchor (no value change).
-fn select(doc: &mut Document, node: NodeId, caret: usize, anchor: usize) {
+pub(super) fn select(doc: &mut Document, node: NodeId, caret: usize, anchor: usize) {
 	let input = &mut doc.node_mut(node).input;
 	if let Some(history) = &mut input.history {
 		history.group = Group::None;

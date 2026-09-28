@@ -173,7 +173,7 @@ fn common_ancestor(doc: &Document, a: NodeId, b: NodeId) -> Option<NodeId> {
 
 /// Button released over `hit`: `PointerUp` to the capture target, then Click
 /// (and `DblClick` on a second click) at the common ancestor of the press and
-/// release targets.
+/// release targets, unless the press started a drag out of the window.
 pub(super) fn up<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
@@ -195,6 +195,7 @@ pub(super) fn up<A: 'static>(
 	let mut ran = dispatch(app, ui_of, &mut event(EventKind::PointerUp, target, &p));
 	let doc: &mut Document = ui_of(app);
 	if primary
+		&& doc.input.drag_out.is_none()
 		&& let Some(press) = press
 		&& let Some(hit) = hit
 		&& doc.contains(press.target)

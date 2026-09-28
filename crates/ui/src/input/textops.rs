@@ -62,7 +62,7 @@ pub(super) fn floor_char(s: &str, at: usize) -> usize {
 }
 
 /// The end of the grapheme cluster starting at char boundary `at`.
-pub(super) fn next_grapheme(s: &str, at: usize) -> usize {
+pub fn next_grapheme(s: &str, at: usize) -> usize {
 	let at = floor_char(s, at);
 	let mut chars = s[at..].chars().peekable();
 	let Some(first) = chars.next() else {
@@ -111,7 +111,7 @@ pub(super) fn prev_grapheme(s: &str, at: usize) -> usize {
 }
 
 /// The largest grapheme boundary `<= at`.
-pub(super) fn snap(s: &str, at: usize) -> usize {
+pub fn snap(s: &str, at: usize) -> usize {
 	let at = floor_char(s, at);
 	let mut boundary = 0;
 	while boundary < at {
@@ -192,6 +192,18 @@ pub(super) fn word_right(s: &str, at: usize) -> usize {
 		i += 1;
 	}
 	offset(s, &cs, i)
+}
+
+/// Byte offsets where words start, ascending: word chars after a non-word
+/// char (or at the start), the stops of option-left motion. Whitespace and
+/// punctuation belong to the word before them.
+pub fn word_starts(s: &str) -> Vec<usize> {
+	let cs = classes(s);
+	cs.iter()
+		.enumerate()
+		.filter(|&(i, &(_, class))| class == Class::Word && (i == 0 || cs[i - 1].1 != Class::Word))
+		.map(|(_, &(at, _))| at)
+		.collect()
 }
 
 /// The run of same-class chars around caret `at` (double-click selection);

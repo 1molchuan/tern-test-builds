@@ -33,6 +33,7 @@ use std::{cell::Cell, rc::Rc};
 
 use rustc_hash::FxHashMap;
 
+pub(crate) use self::geometry::{map_rect, to_parent};
 pub use self::{
 	hit::{client_rect, hit_test, to_local},
 	masks::MaskCache,

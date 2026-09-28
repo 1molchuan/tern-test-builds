@@ -7,6 +7,7 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+accesskit.workspace = true
 glam.workspace = true
 resvg.workspace = true
 rustc-hash.workspace = true

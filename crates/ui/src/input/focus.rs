@@ -8,7 +8,9 @@ use crate::{
 };
 
 /// Whether `node` can take focus: `<input>`, `<textarea>` and `<button>`
-/// (unless `disabled`) and elements with a `tabindex` attribute.
+/// (unless `disabled`), links (`a[href]`; like macOS browsers, Tab skips
+/// them unless they have a `tabindex`) and elements with a `tabindex`
+/// attribute.
 pub(super) fn focusable(doc: &Document, node: NodeId) -> bool {
 	let n = doc.node(node);
 	if n.pseudo.is_some() {
@@ -17,6 +19,9 @@ pub(super) fn focusable(doc: &Document, node: NodeId) -> bool {
 	match n.tag() {
 		None => false,
 		Some(Tag::Input | Tag::Textarea | Tag::Button) => n.attr(Atom::new("disabled")).is_none(),
+		Some(Tag::A) => {
+			n.attr(Atom::new("href")).is_some() || n.attr(Atom::new("tabindex")).is_some()
+		},
 		Some(_) => n.attr(Atom::new("tabindex")).is_some(),
 	}
 }
@@ -179,9 +184,9 @@ pub(super) fn move_focus(doc: &mut Document, forward: bool) -> bool {
 
 impl Document {
 	/// Focuses `node` (DOM `el.focus()`); only focusable elements (`<input>`,
-	/// `<button>`, `tabindex`) take focus. `:focus-visible` follows Blink: text
-	/// fields always, other elements unless the last user focus change was a
-	/// click with no key pressed since. The Focus/Blur events are
+	/// `<button>`, `a[href]`, `tabindex`) take focus. `:focus-visible` follows
+	/// Blink: text fields always, other elements unless the last user focus
+	/// change was a click with no key pressed since. The Focus/Blur events are
 	/// delivered by the next [`crate::Ui::handle_input`] or
 	/// [`crate::Ui::dispatch_pending`].
 	pub fn focus(&mut self, node: NodeId) {
