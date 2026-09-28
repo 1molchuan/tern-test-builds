@@ -668,12 +668,33 @@ impl Tree<'_> {
 			if self.doc.nodes[c].layout.data.kind == Kind::Marker {
 				self.place_marker(n, c);
 			} else {
-				let viewport = self.doc.viewport;
-				self.place_absolute(c, viewport);
-				self.emit_box(c, Some(root), [0.0, 0.0]);
+				let (cb, size, origin) = self.containing_block(c, root);
+				self.place_absolute(c, size);
+				self.emit_box(c, Some(cb), origin);
 			}
 		}
 		self.hide_unboxed(n, n);
+	}
+
+	/// The containing block of out-of-flow box `c`: the box its layout is
+	/// relative to, its padding-box size and that padding box's origin in the
+	/// box's border box. The viewport (at `root`) for `position: fixed` and
+	/// for absolute boxes without a positioned ancestor, else the nearest
+	/// positioned or transformed ancestor, however deep.
+	fn containing_block(&self, c: NodeId, root: NodeId) -> (NodeId, [f32; 2], [f32; 2]) {
+		let viewport = (root, self.doc.viewport, [0.0, 0.0]);
+		if self.doc.nodes[c].layout.data.fixed {
+			return viewport;
+		}
+		let Some(a) = self.doc.ancestors(c).find(|&a| establishes_containing_block(self.doc, a)) else {
+			return viewport;
+		};
+		let l = &self.doc.nodes[a].layout.data.unrounded;
+		let size = [
+			l.size.width - l.border.left - l.border.right,
+			l.size.height - l.border.top - l.border.bottom,
+		];
+		(a, size, [l.border.left, l.border.top])
 	}
 
 	/// Block-end of block container `n`'s in-flow content from its border-box
@@ -1375,20 +1396,11 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 			if !run.is_empty() {
 				entries.push(Entry::Run(run));
 			}
-			if !absolute.is_empty() && !establishes_containing_block(doc, n) {
-				let positioned_ancestor = doc
-					.ancestors(n)
-					.any(|a| establishes_containing_block(doc, a));
-				debug_assert!(
-					!positioned_ancestor,
-					"absolute children must be parented under their containing block"
-				);
-				if !positioned_ancestor {
-					// No positioned ancestor: the initial containing block (the
-					// viewport rect at the root), laid out after the flow like
-					// `position: fixed`.
-					out_of_flow.append(&mut absolute);
-				}
+			if !establishes_containing_block(doc, n) {
+				// The containing block is a positioned ancestor further up (or
+				// the initial containing block): laid out after the flow against
+				// it, like `position: fixed` ([`Tree::containing_block`]).
+				out_of_flow.append(&mut absolute);
 			}
 			let has_boxes = flex_like || entries.iter().any(|e| matches!(e, Entry::Box(_)));
 			let preserve = matches!(

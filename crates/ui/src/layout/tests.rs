@@ -450,6 +450,25 @@ fn absolute_without_positioned_ancestor_uses_initial_containing_block() {
 }
 
 #[test]
+fn absolute_inside_a_static_wrapper_uses_the_nearest_positioned_ancestor() {
+	// Tern's edge tab bar: the `+` sits in a padded flex wrapper of a fixed bar.
+	let mut d = doc(
+		".bar{position:fixed;top:0;left:0;right:0;height:40px;border:2px solid red}.in{display:flex;\
+		 margin:5px;padding:0 84px}.add{position:absolute;top:6px;right:8px;width:28px;height:28px}",
+	);
+	let body = d.body();
+	let bar = el(&mut d, body, Tag::Div, "bar");
+	let inner = el(&mut d, bar, Tag::Div, "in");
+	let add = el(&mut d, inner, Tag::Div, "add");
+	d.flush();
+	assert_eq!(super::layout_parent(&d, add), Some(bar));
+	let l = &d.node(add).layout;
+	// The bar's padding box: 796px wide from its 2px border, not the wrapper.
+	assert_eq!([l.x, l.y, l.width, l.height], [762.0, 8.0, 28.0, 28.0]);
+	assert_eq!(rect(&d, add), [762.0, 8.0, 28.0, 28.0]);
+}
+
+#[test]
 fn centered_anonymous_grid_item_aligns_text_in_its_own_width() {
 	// Reel's `kbd`: bare text in an `inline-grid` with `place-items: center`,
 	// inheriting `text-align: center` from a button.
