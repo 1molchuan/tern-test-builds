@@ -48,7 +48,9 @@ use crate::{
 /// every event, wake and frame; the system events the host delivers
 /// (dialog answers under the runtime's dialog ids, notification clicks,
 /// files and URLs to open, …) and the failures of its calls reach
-/// [`Doc::system_event`].
+/// [`Doc::system_event`]. A second launch's `--open-url` / `--open-file`
+/// requests arrive as [`SystemEvent::OpenUrl`] / [`SystemEvent::OpenFiles`]
+/// after its [`SystemEvent::SecondInstance`].
 pub struct DocWindow<D: Doc> {
 	/// GPU device, shared by every window of the process.
 	pub(crate) gpu:         Rc<Gpu>,
@@ -95,6 +97,8 @@ pub struct DocWindow<D: Doc> {
 	/// The control channel's per-window state.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) live:        Live<D>,
+	/// The launch's open requests, delivered once the window attached.
+	opens:                  Vec<SystemEvent>,
 }
 
 thread_local! {
@@ -157,7 +161,17 @@ impl<D: Doc> DocWindow<D> {
 			synthetic_pointer: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			live: Live::default(),
+			opens: Vec::new(),
 		}
+	}
+
+	/// Delivers `opens` (the launch's [`SystemEvent::OpenUrl`] /
+	/// [`SystemEvent::OpenFiles`]) to the document right after
+	/// [`Doc::attached`].
+	#[must_use]
+	pub fn opening(mut self, opens: Vec<SystemEvent>) -> Self {
+		self.opens = opens;
+		self
 	}
 
 	/// Names the window for the control protocol's `target` command (a
@@ -221,8 +235,9 @@ impl<D: Doc> DocWindow<D> {
 	}
 
 	/// Pushes the document's [`System`](crate::System) requests, keeps the
-	/// accessibility root's name on its title, and reports failed calls to
-	/// the document (pushing what it requests in answer).
+	/// accessibility root's name on its title, and reports failed calls and
+	/// worker-thread results to the document (pushing what it requests in
+	/// answer).
 	fn push_system(&mut self, host: &mut Host) {
 		loop {
 			let Some(system) = self.doc.system() else {
@@ -234,12 +249,12 @@ impl<D: Doc> DocWindow<D> {
 			{
 				title.clone_into(&mut self.title);
 			}
-			let failures = system.take_failures();
-			if failures.is_empty() {
+			let events = system.take_events();
+			if events.is_empty() {
 				return;
 			}
-			for failure in &failures {
-				self.doc.system_event(failure);
+			for event in &events {
+				self.doc.system_event(event);
 			}
 		}
 	}
@@ -335,6 +350,13 @@ impl<D: Doc> DocWindow<D> {
 		}
 		self.catch_up(host);
 		let event = match convert::system_event(event) {
+			Ok(SystemEvent::SecondInstance { args, cwd }) => {
+				let mut handled = false;
+				for event in crate::system::second_instance(args, cwd) {
+					handled |= self.system_event(host, event);
+				}
+				return handled;
+			},
 			Ok(system) => return self.system_event(host, system),
 			Err(event) => event,
 		};
@@ -422,6 +444,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			system.attach(host);
 		}
 		self.doc.attached(host);
+		for open in std::mem::take(&mut self.opens) {
+			self.system_event(host, open);
+		}
 		#[cfg(not(target_arch = "wasm32"))]
 		self.pump(host);
 		host.request_frame();

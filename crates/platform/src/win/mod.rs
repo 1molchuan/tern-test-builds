@@ -18,7 +18,7 @@
 //! message boxes task dialogs, run modally after the app callback; shell
 //! services go through `ShellExecuteW`, `SHOpenFolderAndSelectItems` and
 //! `IFileOperation`; notifications are `WinRT` toasts under an
-//! `AppUserModelID` derived from the executable; the clipboard carries
+//! `AppUserModelID` of the app's id; the clipboard carries
 //! text, HTML (`CF_HTML`), images (PNG and DIBs) and files (`CF_HDROP`).
 //! The taskbar button takes progress and a GDI-drawn badge overlay from
 //! `ITaskbarList3` once `TaskbarButtonCreated` arrives, and flashes with
@@ -26,7 +26,12 @@
 //! `IApplicationDestinations`; global shortcuts are the window's hot keys
 //! (`WM_HOTKEY`); second launches, sleep and wake (`WM_POWERBROADCAST`),
 //! session lock (`WM_WTSSESSION_CHANGE`), accent-color and display changes
-//! arrive as window messages.
+//! arrive as window messages. Spell checking is `ISpellChecker` on its own
+//! thread (see `spelling`); secrets live in Credential Manager and encryption
+//! uses DPAPI (see `secrets`). Sharing opens the share sheet through
+//! `IDataTransferManagerInterop` (see `share`); URL schemes and file types
+//! register per user under `HKCU\Software\Classes`, opens arriving on the
+//! command line (see `associations`).
 //!
 //! Where AppKit supplies behavior the macOS host relies on, this host
 //! follows Windows and Chrome-on-Windows conventions instead: Ctrl is the
@@ -38,6 +43,7 @@
 
 mod a11y;
 mod app_events;
+pub mod associations;
 mod clipboard;
 mod clock;
 mod dialog;
@@ -47,8 +53,11 @@ mod ime;
 mod input;
 mod menu;
 mod notify;
+pub mod secrets;
+mod share;
 mod shell;
 mod shortcuts;
+pub mod spelling;
 mod system;
 mod taskbar;
 mod tooltip;

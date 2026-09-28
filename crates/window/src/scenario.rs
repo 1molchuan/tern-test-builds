@@ -60,8 +60,13 @@
 //!     (`CmdOrCtrl+Shift+K`); fails when it is not registered.
 //!   - `open-files PATH...`, `open-url URL`, `second-instance [ARG...]`: the
 //!     system asks the app to open files or a URL, or a second launch hands
-//!     over its arguments (from this process's working directory).
+//!     over its arguments (from this process's working directory; its
+//!     `--open-url` / `--open-file` requests arrive as their own events).
 //!   - `power suspend|resume|lock|unlock`: a power or session change.
+//!   - `share-finish [SERVICE|cancel]`: the share UI
+//!     ([`System::share`](crate::System::share)) closes having shared
+//!     through `SERVICE` (default `cancel`: nothing shared); fails when none
+//!     is shown. Headless only: a live window's share UI is native.
 
 use std::{fmt, path::PathBuf};
 
@@ -291,6 +296,9 @@ pub enum Op {
 	SecondInstance(Vec<String>),
 	/// `power suspend|resume|lock|unlock`: a power or session change.
 	Power(PowerEvent),
+	/// `share-finish [SERVICE|cancel]`: the shown share UI closes, shared
+	/// through the service (`None`: cancelled).
+	ShareFinish(Option<String>),
 }
 
 impl Op {
@@ -330,6 +338,7 @@ impl Op {
 			Self::OpenUrl(_) => "open-url",
 			Self::SecondInstance(_) => "second-instance",
 			Self::Power(_) => "power",
+			Self::ShareFinish(_) => "share-finish",
 		}
 	}
 
@@ -507,6 +516,17 @@ impl Op {
 						})?,
 				)
 			},
+			"share-finish" => match a.args {
+				[] => Self::ShareFinish(None),
+				[token] if token.text == "cancel" => Self::ShareFinish(None),
+				[service] => Self::ShareFinish(Some(service.text.clone())),
+				_ => {
+					return Err(format!(
+						"share-finish: expected [SERVICE|cancel], got {} argument(s)",
+						a.len()
+					));
+				},
+			},
 			_ => return Ok(None),
 		}))
 	}
@@ -671,6 +691,11 @@ impl fmt::Display for Op {
 					.map_or("?", |(name, _)| name);
 				write!(f, " {name}")
 			},
+			Self::ShareFinish(Some(service)) => {
+				f.write_str(" ")?;
+				word(f, service)
+			},
+			Self::ShareFinish(None) => f.write_str(" cancel"),
 		}
 	}
 }
@@ -1415,7 +1440,7 @@ mod tests {
 		           1 checked\ndialog 2 button 0\nnotification-click build done\nnotification-click \
 		           \"id 2\"\nglobal-shortcut CmdOrCtrl+Shift+K\nopen-files /a.txt /b.txt\nopen-url \
 		           kraken://open?repo=x\nsecond-instance --repo \"\" /tmp\nsecond-instance\npower \
-		           lock\n";
+		           lock\nshare-finish com.apple.share.Mail.compose\nshare-finish cancel\nshare-finish\n";
 		let cmds: Vec<_> = parse::<Run>(src, "s.txt")
 			.unwrap()
 			.into_iter()
@@ -1445,6 +1470,9 @@ mod tests {
 			op(Op::SecondInstance(vec!["--repo".to_owned(), String::new(), "/tmp".to_owned()])),
 			op(Op::SecondInstance(Vec::new())),
 			op(Op::Power(PowerEvent::Lock)),
+			op(Op::ShareFinish(Some("com.apple.share.Mail.compose".to_owned()))),
+			op(Op::ShareFinish(None)),
+			op(Op::ShareFinish(None)),
 		]);
 		for cmd in cmds {
 			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
@@ -1464,5 +1492,6 @@ mod tests {
 		);
 		assert_eq!(line("power nap"), "power: expected suspend|resume|lock|unlock, got \"nap\"");
 		assert_eq!(line("open-files"), "open-files: expected PATH...");
+		assert_eq!(line("share-finish a b"), "share-finish: expected [SERVICE|cancel], got 2 argument(s)");
 	}
 }

@@ -29,8 +29,10 @@
 //! `notification-click`, `global-shortcut`, `open-files`, `open-url`,
 //! `second-instance` and `power` deliver the platform's system event (the
 //! first two only for a posted notification and a registered shortcut);
-//! `dialog` fails, since a window's dialogs are native and answered on
-//! screen. `system` shows the document's [`System`](crate::System) state.
+//! `dialog` and `share-finish` fail, since a window's dialogs and share UI
+//! are native and answered on screen. `system` shows the document's
+//! [`System`](crate::System) state (`secrets` is `null`: the system's store
+//! is never listed).
 
 use std::{
 	cell::RefCell,
@@ -452,12 +454,14 @@ impl<D: crate::Doc> DocWindow<D> {
 					.menus()
 					.map_or_else(no_menus_json, |menus| menus.json()),
 			))),
-			Control::System => now(Ok(Some(
-				self
+			Control::System => {
+				let mut system = self
 					.doc
 					.system()
-					.map_or_else(no_system_json, |system| system.json()),
-			))),
+					.map_or_else(no_system_json, |system| system.json());
+				system["secrets"] = crate::secrets::secrets().json();
+				now(Ok(Some(system)))
+			},
 			Control::Perf(PerfCmd::Summary) => now(Ok(Some(self.perf.summary()))),
 			Control::Perf(cmd) => {
 				self.perf.reset();
@@ -708,6 +712,11 @@ impl<D: crate::Doc> DocWindow<D> {
 				self.inject(host, Event::Power(*power));
 				done(Ok(None))
 			},
+			Op::ShareFinish(_) => done(Err(
+				"share-finish: a window's share UI is native: finish it on screen (headless `serve` \
+				 and `shot` answer it)"
+					.to_owned(),
+			)),
 		}
 	}
 
@@ -802,8 +811,8 @@ impl<D: crate::Doc> DocWindow<D> {
 		write_shot(self.doc.ui(), &image, &out, page, "live", name).map(Some)
 	}
 
-	/// `stats`: clocks, frames, document size, viewport, pointer, what keeps
-	/// frames coming and the drag out of the window.
+	/// `stats`: clocks, frames, document size, viewport, pointer, cursor,
+	/// what keeps frames coming and the drag out of the window.
 	fn stats(&mut self) -> Value {
 		let (now, doc_now, frozen, frames) =
 			(self.now, self.doc_now(), self.frozen.is_some(), self.perf.frames());
@@ -820,18 +829,25 @@ impl<D: crate::Doc> DocWindow<D> {
 			"images": doc.images.len(),
 			"viewport": [doc.viewport[0], doc.viewport[1], doc.scale],
 			"pointer": pointer,
+			"cursor": doc.input.cursor.name(),
 			"animating": control::animating_json(doc, next, doc_now),
 			"drag": control::drag_json(doc),
 		})
 	}
 }
 
-/// Starts the app's main window, with the control endpoint when given; never
+/// Starts the app's main window, with the control endpoint when given,
+/// delivering the launch's open requests `opens` once it attached; never
 /// returns.
-pub fn run<A: App>(app: A, gpu: Gpu, listener: Option<(Listener, PathBuf)>) -> ! {
+pub fn run<A: App>(
+	app: A,
+	gpu: Gpu,
+	listener: Option<(Listener, PathBuf)>,
+	opens: Vec<crate::SystemEvent>,
+) -> ! {
 	if let Some((listener, out)) = listener {
 		listener.announce(A::NAME);
 		install(listener, A::NAME, out);
 	}
-	stencil_platform::run(A::window(), DocWindow::app(Rc::new(gpu), app))
+	stencil_platform::run(A::window(), DocWindow::app(Rc::new(gpu), app).opening(opens))
 }

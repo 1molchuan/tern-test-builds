@@ -3,8 +3,8 @@
 //! frames, timers and wakes are dispatched to the [`App`] from here, and
 //! the menu bar, context menus, menu accelerators, the tray icon, the
 //! accessibility adapter and drag and drop are driven from here, as are the
-//! taskbar button, global shortcuts, second launches and power, session,
-//! accent-color and display changes.
+//! taskbar button, global shortcuts, second launches, the share sheet and
+//! power, session, accent-color and display changes.
 
 use std::{
 	cell::{Cell, OnceCell, RefCell},
@@ -48,8 +48,10 @@ use windows_sys::{
 				CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
 				DispatchMessageW, DrawMenuBar, EndMenu, GWL_EXSTYLE, GWL_STYLE, GWLP_USERDATA,
 				GetClientRect, GetCursorPos, GetMenu, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
-				GetWindowPlacement, HMENU, HTCAPTION, HTCLIENT, HWND_TOP, IDC_ARROW, IDC_CROSS,
-				IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDI_APPLICATION, IsWindowVisible, IsZoomed,
+				GetWindowPlacement, HMENU, HTCAPTION, HTCLIENT, HWND_TOP, IDC_APPSTARTING, IDC_ARROW,
+				IDC_CROSS, IDC_HAND, IDC_HELP, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
+				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IDI_APPLICATION, IsWindowVisible,
+				IsZoomed,
 				KillTimer, LoadCursorW, LoadIconW, MB_ICONINFORMATION, MB_OK, MINMAXINFO, MSG,
 				MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
 				SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SM_MENUDROPALIGNMENT,
@@ -57,7 +59,8 @@ use windows_sys::{
 				SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
 				SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetMenu, SetTimer,
 				SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow, SystemParametersInfoW,
-				TPM_LEFTALIGN, TPM_RIGHTALIGN, TPM_TOPALIGN, TranslateMessage, WINDOWPLACEMENT, WM_APP,
+				TPM_LEFTALIGN, TPM_RIGHTALIGN, TPM_TOPALIGN, TranslateMessage, WA_INACTIVE,
+				WINDOWPLACEMENT, WM_ACTIVATE, WM_APP,
 				WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
 				WM_DISPLAYCHANGE, WM_DWMCOLORIZATIONCOLORCHANGED, WM_HOTKEY, WM_POWERBROADCAST,
 				WM_WTSSESSION_CHANGE,
@@ -84,8 +87,9 @@ use super::{
 	host::Host,
 	ime,
 	input::{self, KeyMessage},
-	menu::{MenuBar, NativeMenu, wide},
+	menu::{Chosen, MenuBar, NativeMenu, wide},
 	notify::{self, Toasts},
+	share::Sharing,
 	shortcuts::Shortcuts,
 	system::{self, SystemState},
 	taskbar::Taskbar,
@@ -115,6 +119,8 @@ pub const WM_TOAST: u32 = WM_APP + 4;
 /// Posted when another launch forwarded its command line
 /// ([`app_events`]).
 pub const WM_SECOND_INSTANCE: u32 = WM_APP + 5;
+/// Posted to show the share sheet and when a share ends ([`Sharing`]).
+pub const WM_SHARE: u32 = WM_APP + 6;
 /// Timer id of [`Host::request_frame_after`].
 const FRAME_TIMER: usize = 1;
 /// The window class.
@@ -269,6 +275,8 @@ pub struct Shared {
 	pub system:        SystemState,
 	/// The toast notifications this window posted.
 	pub toasts:        Toasts,
+	/// The share sheet and the share in flight.
+	pub sharing:       Sharing,
 }
 
 /// Sets up the process and window and runs the message loop; exits the
@@ -432,6 +440,7 @@ impl Shared {
 			shortcuts: Shortcuts::new(),
 			system: SystemState::new(),
 			toasts: Toasts::new(),
+			sharing: Sharing::new(),
 		}
 	}
 
@@ -557,6 +566,16 @@ impl Shared {
 				self.dispatch(clicked);
 			},
 			WM_SECOND_INSTANCE => self.second_instance(),
+			WM_SHARE => {
+				if let Some(finished) = self.sharing.message(self.hwnd(), wparam, lparam) {
+					self.dispatch(finished);
+				}
+			},
+			// Default processing sets the keyboard focus.
+			WM_ACTIVATE => {
+				self.sharing.activated(self.hwnd(), wparam & 0xffff != WA_INACTIVE as usize);
+				return None;
+			},
 			WM_HOTKEY => self.hot_key(wparam),
 			// Default processing grants the request.
 			WM_POWERBROADCAST => {
@@ -1209,17 +1228,36 @@ impl Shared {
 		}
 	}
 
-	/// Shows the requested cursor. Windows has no zoom or hand-grab system
-	/// cursors: zoom-in falls back to the arrow, grab and grabbing to the
-	/// move cursor.
+	/// Shows the requested cursor (`Hidden`: none). Windows has no zoom,
+	/// hand-grab, context-menu, alias, copy or cell system cursors: zoom,
+	/// context-menu, alias and copy fall back to the arrow, grab, grabbing,
+	/// move and all-scroll to the move cursor, cell to the crosshair; one-way
+	/// edge resizes use the two-way ones.
 	fn apply_cursor(&self) {
 		let name = match self.cursor.get() {
-			Cursor::Arrow | Cursor::ZoomIn => IDC_ARROW,
+			Cursor::Hidden => {
+				// SAFETY: a null cursor hides it over the client area.
+				unsafe { SetCursor(ptr::null_mut()) };
+				return;
+			},
+			Cursor::Arrow
+			| Cursor::ContextMenu
+			| Cursor::Alias
+			| Cursor::Copy
+			| Cursor::ZoomIn
+			| Cursor::ZoomOut => IDC_ARROW,
+			Cursor::Help => IDC_HELP,
 			Cursor::Pointer => IDC_HAND,
-			Cursor::Text => IDC_IBEAM,
-			Cursor::Grab | Cursor::Grabbing => IDC_SIZEALL,
-			Cursor::Crosshair => IDC_CROSS,
-			Cursor::NotAllowed => IDC_NO,
+			Cursor::Progress => IDC_APPSTARTING,
+			Cursor::Wait => IDC_WAIT,
+			Cursor::Cell | Cursor::Crosshair => IDC_CROSS,
+			Cursor::Text | Cursor::VerticalText => IDC_IBEAM,
+			Cursor::Move | Cursor::Grab | Cursor::Grabbing | Cursor::AllScroll => IDC_SIZEALL,
+			Cursor::NoDrop | Cursor::NotAllowed => IDC_NO,
+			Cursor::ColResize | Cursor::EResize | Cursor::WResize | Cursor::EwResize => IDC_SIZEWE,
+			Cursor::RowResize | Cursor::NResize | Cursor::SResize | Cursor::NsResize => IDC_SIZENS,
+			Cursor::NeResize | Cursor::SwResize | Cursor::NeswResize => IDC_SIZENESW,
+			Cursor::NwResize | Cursor::SeResize | Cursor::NwseResize => IDC_SIZENWSE,
 		};
 		// SAFETY: shared system cursor resources.
 		unsafe { SetCursor(LoadCursorW(ptr::null_mut(), name)) };
@@ -1473,9 +1511,18 @@ impl Shared {
 				.as_ref()
 				.and_then(|bar| bar.native.command(id).cloned())
 		};
-		let command = lookup(&self.bar).or_else(|| lookup(&self.retired_bar));
-		if let Some(command) = command {
-			self.run_command(command);
+		let chosen = lookup(&self.bar).or_else(|| lookup(&self.retired_bar));
+		if let Some(chosen) = chosen {
+			self.choose(chosen);
+		}
+	}
+
+	/// Runs what a chosen native menu item does: its command, or the share
+	/// sheet for a share row.
+	fn choose(&self, chosen: Chosen) {
+		match chosen {
+			Chosen::Command(command) => self.run_command(command),
+			Chosen::Share(data) => self.share_from_menu(&data),
 		}
 	}
 
@@ -1583,8 +1630,8 @@ impl Shared {
 			let chosen = menu.track(self.hwnd(), point, TPM_LEFTALIGN | TPM_TOPALIGN);
 			self.open_menu.set(None);
 			drop(menu);
-			if let Some(command) = chosen {
-				self.run_command(command);
+			if let Some(chosen) = chosen {
+				self.choose(chosen);
 			}
 			self.dispatch(Event::MenuClosed);
 		}
@@ -1653,8 +1700,8 @@ impl Shared {
 		// SAFETY: the documented follow-up that lets the next tray menu open.
 		unsafe { PostMessageW(hwnd, WM_NULL, 0, 0) };
 		drop(native);
-		if let Some(command) = chosen {
-			self.run_command(command);
+		if let Some(chosen) = chosen {
+			self.choose(chosen);
 		}
 		self.show_popups();
 	}

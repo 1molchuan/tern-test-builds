@@ -8,26 +8,83 @@ use crate::{
 };
 
 /// Mouse cursor shapes the app can request through
-/// [`Host::set_cursor`](crate::Host::set_cursor).
+/// [`Host::set_cursor`](crate::Host::set_cursor): the CSS `cursor` keywords.
+///
+/// A host without a matching system cursor shows the closest one (see each
+/// host's mapping; the web passes the keyword through).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Cursor {
 	/// Default arrow.
 	#[default]
 	Arrow,
+	/// No cursor (CSS `none`).
+	Hidden,
+	/// A context menu is available.
+	ContextMenu,
+	/// Help is available.
+	Help,
 	/// Pointing hand (links, buttons).
 	Pointer,
+	/// Busy in the background; the app still takes input.
+	Progress,
+	/// Busy; input is not taken.
+	Wait,
+	/// A cell or set of cells can be selected.
+	Cell,
+	/// Crosshair for precise picking.
+	Crosshair,
 	/// I-beam over editable or selectable text.
 	Text,
+	/// I-beam for vertical text.
+	VerticalText,
+	/// Dropping makes an alias or shortcut.
+	Alias,
+	/// Dropping copies.
+	Copy,
+	/// Something is moved.
+	Move,
+	/// Dropping is not possible here.
+	NoDrop,
+	/// Circle-slash: the action is not allowed here.
+	NotAllowed,
 	/// Open hand: something can be dragged.
 	Grab,
 	/// Closed hand: something is being dragged.
 	Grabbing,
-	/// Crosshair for precise picking.
-	Crosshair,
-	/// Magnifier with a plus (falls back to the arrow before macOS 15).
+	/// Scrolls in any direction.
+	AllScroll,
+	/// A vertical divider (column edge) moves left or right.
+	ColResize,
+	/// A horizontal divider (row edge) moves up or down.
+	RowResize,
+	/// The top edge moves.
+	NResize,
+	/// The right edge moves.
+	EResize,
+	/// The bottom edge moves.
+	SResize,
+	/// The left edge moves.
+	WResize,
+	/// The top-right corner moves.
+	NeResize,
+	/// The top-left corner moves.
+	NwResize,
+	/// The bottom-right corner moves.
+	SeResize,
+	/// The bottom-left corner moves.
+	SwResize,
+	/// A left or right edge moves either way.
+	EwResize,
+	/// A top or bottom edge moves either way.
+	NsResize,
+	/// The top-right or bottom-left corner moves either way.
+	NeswResize,
+	/// The top-left or bottom-right corner moves either way.
+	NwseResize,
+	/// Magnifier with a plus.
 	ZoomIn,
-	/// Circle-slash: the action is not allowed here.
-	NotAllowed,
+	/// Magnifier with a minus.
+	ZoomOut,
 }
 
 /// Mouse button that triggered a pointer press or release.
@@ -400,6 +457,11 @@ pub enum Event {
 	/// Displays were connected, removed, rearranged or rescaled; delivered to
 	/// every window.
 	DisplaysChanged,
+	/// A share started by [`Host::share`](crate::Host::share) or a
+	/// [`MenuItem::Share`](crate::MenuItem::Share) row ended: the service
+	/// that shared (`com.apple.share.Mail.compose`, `Messages`, …; the web
+	/// and Windows report `share`), `None` when cancelled or failed.
+	ShareFinished(Option<String>),
 }
 
 /// Chrome's pixels-per-line for non-precise wheel deltas on macOS.

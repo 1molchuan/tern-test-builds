@@ -10,14 +10,14 @@
 use std::cell::{Cell, RefCell};
 
 use objc2::{
-	AnyThread, ClassType, DefinedClass, MainThreadOnly, Message, define_class, msg_send,
+	AnyThread, DefinedClass, MainThreadOnly, Message, define_class, msg_send,
 	rc::Retained,
 	runtime::{AnyObject, Bool, ProtocolObject, Sel},
 	sel,
 };
 use objc2_app_kit::{
 	NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
-	NSCellImagePosition, NSColor, NSCursor, NSDragOperation, NSDraggingContext, NSDraggingInfo,
+	NSCellImagePosition, NSColor, NSDragOperation, NSDraggingContext, NSDraggingInfo,
 	NSDraggingSession, NSDraggingSource, NSEvent, NSEventModifierFlags, NSMenu, NSMenuItem,
 	NSResponder, NSStatusBar, NSStatusItem, NSTextInputClient, NSTrackingArea,
 	NSTrackingAreaOptions, NSVariableStatusItemLength, NSView, NSViewFrameDidChangeNotification,
@@ -36,6 +36,7 @@ use objc2_quartz_core::{
 
 use super::{
 	a11y::Accessibility,
+	cursor::ns_cursor,
 	drag::{self, DropTarget, Outgoing, Source},
 	host::Host,
 	input::{
@@ -1592,27 +1593,6 @@ impl StencilView {
 		self
 			.window()
 			.map_or(NSRect::ZERO, |window| window.convertRectToScreen(in_window))
-	}
-}
-
-/// The `NSCursor` for a [`Cursor`]; `ZoomIn` needs macOS 15's
-/// `zoomInCursor` and falls back to the arrow.
-fn ns_cursor(cursor: Cursor) -> Retained<NSCursor> {
-	match cursor {
-		Cursor::Arrow => NSCursor::arrowCursor(),
-		Cursor::Pointer => NSCursor::pointingHandCursor(),
-		Cursor::Text => NSCursor::IBeamCursor(),
-		Cursor::Grab => NSCursor::openHandCursor(),
-		Cursor::Grabbing => NSCursor::closedHandCursor(),
-		Cursor::Crosshair => NSCursor::crosshairCursor(),
-		Cursor::NotAllowed => NSCursor::operationNotAllowedCursor(),
-		Cursor::ZoomIn => {
-			if NSCursor::class().class_method(sel!(zoomInCursor)).is_some() {
-				NSCursor::zoomInCursor()
-			} else {
-				NSCursor::arrowCursor()
-			}
-		},
 	}
 }
 

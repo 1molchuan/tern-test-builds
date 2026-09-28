@@ -1,8 +1,8 @@
 //! Toast notifications through `WinRT` (`Windows.UI.Notifications`) for an
 //! unpackaged app.
 //!
-//! Toasts need an `AppUserModelID`. [`set_app_id`] gives the process one
-//! derived from the executable's name at startup; the first notification
+//! Toasts need an `AppUserModelID`. [`set_app_id`] gives the process the
+//! app's id ([`app_identity`]) at startup; the first notification
 //! registers it for the user (`HKCU\Software\Classes\AppUserModelId\<id>`
 //! with the app's display name), which lets an app without a package or
 //! Start-menu shortcut post toasts. Windows asks for no permission: the
@@ -16,7 +16,7 @@
 //! which posts them to the window ([`WM_TOAST`]); they are only reported
 //! while the app runs (no COM activator relaunches it).
 
-use std::{cell::RefCell, fmt::Write, sync::LazyLock};
+use std::{cell::RefCell, fmt::Write};
 
 use windows::{
 	Data::Xml::Dom::XmlDocument,
@@ -33,7 +33,7 @@ use windows_sys::Win32::{
 };
 
 use super::{menu::wide, window::WM_TOAST};
-use crate::{Event, HostError, Notification};
+use crate::{Event, HostError, Notification, app_identity};
 
 /// Most characters a toast's tag or group holds.
 const MAX_TAG: usize = 64;
@@ -42,40 +42,25 @@ const LAUNCH: &str = "n";
 /// The prefix of an action button's `arguments` (followed by its id).
 const ACTION: &str = "a:";
 
-/// The process's `AppUserModelID`: `Stencil.` and the executable's name
-/// (characters other than letters, digits, `.`, `-` and `_` as `_`).
-static APP_ID: LazyLock<String> = LazyLock::new(|| {
-	let stem = std::env::current_exe()
-		.ok()
-		.and_then(|exe| exe.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
-		.unwrap_or_else(|| "app".to_owned());
-	let stem: String = stem
-		.chars()
-		.map(|c| {
-			if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-				c
-			} else {
-				'_'
-			}
-		})
-		.collect();
-	format!("Stencil.{stem}")
-});
+/// The process's `AppUserModelID`: the app's reverse-DNS id.
+fn app_id() -> &'static str {
+	&app_identity().id
+}
 
-/// Sets the process's `AppUserModelID` ([`APP_ID`]), which groups its
+/// Sets the process's `AppUserModelID` ([`app_id`]), which groups its
 /// taskbar button and names the sender of its toasts. Call before the
 /// window is created.
 pub fn set_app_id() {
-	let id = wide(&APP_ID);
+	let id = wide(app_id());
 	// SAFETY: `id` is NUL-terminated and outlives the call. Failure leaves
 	// the system's default id; notifications then fail to post.
 	unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
 }
 
-/// Registers [`APP_ID`] for the current user with `name` as its display
+/// Registers [`app_id`] for the current user with `name` as its display
 /// name (the toasts' header and the Settings entry).
 fn register(name: &str) -> Result<(), HostError> {
-	let key = wide(&format!(r"Software\Classes\AppUserModelId\{}", *APP_ID));
+	let key = wide(&format!(r"Software\Classes\AppUserModelId\{}", app_id()));
 	let value = wide(name);
 	// SAFETY: every string is NUL-terminated; the data is `value` with its
 	// NUL, as `REG_SZ` expects.
@@ -139,7 +124,7 @@ impl Toasts {
 			return Ok(notifier.clone());
 		}
 		register(name)?;
-		let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(&*APP_ID))
+		let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app_id()))
 			.map_err(|error| HostError::Failed(error.message()))?;
 		self.notifier.replace(Some(notifier.clone()));
 		Ok(notifier)
@@ -157,7 +142,7 @@ impl Toasts {
 			let _ = history.RemoveGroupedTagWithId(
 				&HSTRING::from(tag(id)),
 				&HSTRING::from(group(hwnd)),
-				&HSTRING::from(&*APP_ID),
+				&HSTRING::from(app_id()),
 			);
 		}
 	}
@@ -168,7 +153,7 @@ impl Toasts {
 			return;
 		}
 		if let Ok(history) = ToastNotificationManager::History() {
-			let _ = history.RemoveGroupWithId(&HSTRING::from(group(hwnd)), &HSTRING::from(&*APP_ID));
+			let _ = history.RemoveGroupWithId(&HSTRING::from(group(hwnd)), &HSTRING::from(app_id()));
 		}
 	}
 }

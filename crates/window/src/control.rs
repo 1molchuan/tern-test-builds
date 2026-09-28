@@ -396,8 +396,9 @@ pub enum Control {
 	Pick(f32, f32),
 	/// `state`: the app's own state ([`App::state`](crate::App::state)).
 	State,
-	/// `stats`: clocks, frames, document size, pointer, what keeps frames
-	/// coming, and the drag out of the window in progress (`drag`,
+	/// `stats`: clocks, frames, document size, pointer, the resolved
+	/// `cursor` (the CSS keyword the host is asked to show), what keeps
+	/// frames coming, and the drag out of the window in progress (`drag`,
 	/// [`drag_json`]).
 	Stats,
 	/// `layers`: the last frame's compositing layers.

@@ -1,0 +1,203 @@
+//! `Info.plist` generation for macOS bundles
+//! ([`info_plist`](crate::info_plist)), on every host so any machine can
+//! package the app.
+
+use std::fmt::Write;
+
+use crate::{AppIdentity, Associations, FileRole};
+
+/// See [`crate::info_plist`].
+pub fn info_plist(
+	app: &AppIdentity,
+	associations: &Associations,
+	executable: &str,
+	version: &str,
+) -> String {
+	let mut out = String::from(concat!(
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+		"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" ",
+		"\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
+		"<plist version=\"1.0\">\n<dict>\n",
+	));
+	for (key, value) in [
+		("CFBundleIdentifier", app.id.as_str()),
+		("CFBundleName", app.name.as_str()),
+		("CFBundleDisplayName", app.name.as_str()),
+		("CFBundleExecutable", executable),
+		("CFBundlePackageType", "APPL"),
+		("CFBundleShortVersionString", version),
+		("CFBundleVersion", version),
+		("CFBundleInfoDictionaryVersion", "6.0"),
+		("LSMinimumSystemVersion", "13.0"),
+	] {
+		entry(&mut out, 1, key, value);
+	}
+	line(&mut out, 1, "<key>NSHighResolutionCapable</key>");
+	line(&mut out, 1, "<true/>");
+	if !associations.schemes.is_empty() {
+		line(&mut out, 1, "<key>CFBundleURLTypes</key>");
+		line(&mut out, 1, "<array>");
+		for scheme in &associations.schemes {
+			line(&mut out, 2, "<dict>");
+			entry(&mut out, 3, "CFBundleURLName", &scheme.name);
+			entry(&mut out, 3, "CFBundleTypeRole", "Viewer");
+			strings(&mut out, 3, "CFBundleURLSchemes", [scheme.scheme.as_str()]);
+			line(&mut out, 2, "</dict>");
+		}
+		line(&mut out, 1, "</array>");
+	}
+	if !associations.file_types.is_empty() {
+		line(&mut out, 1, "<key>CFBundleDocumentTypes</key>");
+		line(&mut out, 1, "<array>");
+		for kind in &associations.file_types {
+			line(&mut out, 2, "<dict>");
+			entry(&mut out, 3, "CFBundleTypeName", &kind.name);
+			let role = match kind.role {
+				FileRole::Editor => "Editor",
+				FileRole::Viewer => "Viewer",
+			};
+			entry(&mut out, 3, "CFBundleTypeRole", role);
+			let rank = if kind.uti.is_some() { "Owner" } else { "Alternate" };
+			entry(&mut out, 3, "LSHandlerRank", rank);
+			if let Some(uti) = &kind.uti {
+				strings(&mut out, 3, "LSItemContentTypes", [uti.as_str()]);
+			} else {
+				strings(&mut out, 3, "CFBundleTypeExtensions", kind.extensions.iter().map(String::as_str));
+				strings(&mut out, 3, "CFBundleTypeMIMETypes", kind.mime_types.iter().map(String::as_str));
+			}
+			if let Some(icon) = kind.icon.as_ref().and_then(|icon| icon.file_name()) {
+				entry(&mut out, 3, "CFBundleTypeIconFile", &icon.to_string_lossy());
+			}
+			line(&mut out, 2, "</dict>");
+		}
+		line(&mut out, 1, "</array>");
+	}
+	let exported: Vec<_> = associations
+		.file_types
+		.iter()
+		.filter_map(|kind| kind.uti.as_ref().map(|uti| (kind, uti)))
+		.collect();
+	if !exported.is_empty() {
+		line(&mut out, 1, "<key>UTExportedTypeDeclarations</key>");
+		line(&mut out, 1, "<array>");
+		for (kind, uti) in exported {
+			line(&mut out, 2, "<dict>");
+			entry(&mut out, 3, "UTTypeIdentifier", uti);
+			entry(&mut out, 3, "UTTypeDescription", &kind.name);
+			strings(&mut out, 3, "UTTypeConformsTo", ["public.data"]);
+			line(&mut out, 3, "<key>UTTypeTagSpecification</key>");
+			line(&mut out, 3, "<dict>");
+			strings(&mut out, 4, "public.filename-extension", kind.extensions.iter().map(String::as_str));
+			strings(&mut out, 4, "public.mime-type", kind.mime_types.iter().map(String::as_str));
+			line(&mut out, 3, "</dict>");
+			if let Some(icon) = kind.icon.as_ref().and_then(|icon| icon.file_name()) {
+				entry(&mut out, 3, "UTTypeIconFile", &icon.to_string_lossy());
+			}
+			line(&mut out, 2, "</dict>");
+		}
+		line(&mut out, 1, "</array>");
+	}
+	out.push_str("</dict>\n</plist>\n");
+	out
+}
+
+/// Appends `text` at `depth` tabs.
+fn line(out: &mut String, depth: usize, text: &str) {
+	for _ in 0..depth {
+		out.push('\t');
+	}
+	out.push_str(text);
+	out.push('\n');
+}
+
+/// Appends a string entry.
+fn entry(out: &mut String, depth: usize, key: &str, value: &str) {
+	line(out, depth, &format!("<key>{}</key>", escape(key)));
+	line(out, depth, &format!("<string>{}</string>", escape(value)));
+}
+
+/// Appends a string-array entry (nothing for no values).
+fn strings<'a>(out: &mut String, depth: usize, key: &str, values: impl IntoIterator<Item = &'a str>) {
+	let mut values = values.into_iter().peekable();
+	if values.peek().is_none() {
+		return;
+	}
+	line(out, depth, &format!("<key>{}</key>", escape(key)));
+	line(out, depth, "<array>");
+	for value in values {
+		let mut item = String::new();
+		let _ = write!(item, "<string>{}</string>", escape(value));
+		line(out, depth + 1, &item);
+	}
+	line(out, depth, "</array>");
+}
+
+/// XML-escapes `text`.
+fn escape(text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	for ch in text.chars() {
+		match ch {
+			'&' => out.push_str("&amp;"),
+			'<' => out.push_str("&lt;"),
+			'>' => out.push_str("&gt;"),
+			'"' => out.push_str("&quot;"),
+			_ => out.push(ch),
+		}
+	}
+	out
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{FileType, UrlScheme};
+
+	fn app() -> AppIdentity {
+		AppIdentity { id: String::from("so.stencil.kraken"), name: String::from("Kraken & Co") }
+	}
+
+	#[test]
+	fn declares_schemes_and_both_kinds_of_file_types() {
+		let associations = Associations {
+			schemes:    vec![UrlScheme { scheme: String::from("kraken"), name: String::from("Kraken link") }],
+			file_types: vec![
+				FileType {
+					name:       String::from("Kraken workspace"),
+					extensions: vec![String::from("kraken")],
+					mime_types: Vec::new(),
+					role:       FileRole::Editor,
+					uti:        Some(String::from("so.stencil.kraken.workspace")),
+					icon:       Some("assets/doc.icns".into()),
+				},
+				FileType {
+					name:       String::from("Markdown"),
+					extensions: vec![String::from("md")],
+					mime_types: vec![String::from("text/markdown")],
+					role:       FileRole::Viewer,
+					uti:        None,
+					icon:       None,
+				},
+			],
+		};
+		let plist = info_plist(&app(), &associations, "kraken", "0.1.0");
+		assert!(plist.contains("<string>Kraken &amp; Co</string>"));
+		assert!(plist.contains("<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n\t\t\t\t<string>kraken</string>"));
+		// A type the app defines is owned, named by its UTI and exported.
+		assert!(plist.contains("<string>Owner</string>"));
+		assert!(plist.contains("<key>LSItemContentTypes</key>\n\t\t\t<array>\n\t\t\t\t<string>so.stencil.kraken.workspace</string>"));
+		assert!(plist.contains("<key>UTTypeIdentifier</key>\n\t\t\t<string>so.stencil.kraken.workspace</string>"));
+		assert!(plist.contains("<key>UTTypeIconFile</key>\n\t\t\t<string>doc.icns</string>"));
+		// An existing type is an alternate handler found by extension.
+		assert!(plist.contains("<string>Alternate</string>"));
+		assert!(plist.contains("<key>CFBundleTypeExtensions</key>\n\t\t\t<array>\n\t\t\t\t<string>md</string>"));
+		assert_eq!(plist.matches("<key>UTTypeIdentifier</key>").count(), 1);
+	}
+
+	#[test]
+	fn nothing_to_declare_leaves_the_keys_out() {
+		let plist = info_plist(&app(), &Associations::default(), "kraken", "1");
+		assert!(!plist.contains("CFBundleURLTypes"));
+		assert!(!plist.contains("CFBundleDocumentTypes"));
+		assert!(!plist.contains("UTExportedTypeDeclarations"));
+	}
+}

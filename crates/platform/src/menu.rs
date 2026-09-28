@@ -35,7 +35,7 @@
 
 use std::sync::Arc;
 
-use crate::{Accelerator, Key, Modifiers, conventions::Keymap};
+use crate::{Accelerator, Key, Modifiers, ShareMenu, conventions::Keymap};
 
 /// A list of menu rows: a menu bar (its rows are [`Submenu`]s), a submenu,
 /// a context, Dock or tray menu.
@@ -59,6 +59,10 @@ pub enum MenuItem {
 	/// A non-interactive section title (macOS 14 section headers; a disabled
 	/// row elsewhere).
 	Header(String),
+	/// Shares data: a submenu of sharing services on macOS, one row opening
+	/// the system share UI elsewhere (Electron's `shareMenu` role). The
+	/// outcome arrives as [`Event::ShareFinished`](crate::Event::ShareFinished).
+	Share(ShareMenu),
 }
 
 /// A command the app handles: choosing it delivers
@@ -501,6 +505,8 @@ pub enum Entry {
 	Separator,
 	/// A section title.
 	Header(String),
+	/// A share row ([`MenuItem::Share`]) with its label resolved.
+	Share(ShareMenu),
 }
 
 /// A resolved submenu.
@@ -635,6 +641,12 @@ pub fn resolve(menu: &Menu, target: Target, app: &str) -> Vec<Entry> {
 				Entry::Separator
 			},
 			MenuItem::Header(text) => Entry::Header(label(text, target)),
+			MenuItem::Share(share) => {
+				if share.data.is_empty() {
+					continue;
+				}
+				Entry::Share(ShareMenu { label: label(&share.label, target), data: share.data.clone() })
+			},
 		};
 		entries.push(entry);
 	}
@@ -743,6 +755,7 @@ mod tests {
 				Entry::Branch(branch) => format!("{}[{}]", branch.label, outline(&branch.entries).join(",")),
 				Entry::Separator => "-".into(),
 				Entry::Header(text) => format!("#{text}"),
+				Entry::Share(share) => format!("share:{}", share.label),
 			})
 			.collect()
 	}

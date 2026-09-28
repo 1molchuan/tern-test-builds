@@ -229,7 +229,8 @@ fn menu_json(menu: &Menu) -> Value {
 }
 
 /// One row as JSON: actions with their state, nested submenus, roles as
-/// `{"role":"copy"}`, separators and headers.
+/// `{"role":"copy"}`, separators, headers, and share rows as
+/// `{"share":label,"title":…,"text":…,"urls":[…],"files":[…]}`.
 #[cfg(not(target_arch = "wasm32"))]
 fn item_json(item: &MenuItem) -> Value {
 	match item {
@@ -247,6 +248,11 @@ fn item_json(item: &MenuItem) -> Value {
 		},
 		MenuItem::Separator => json!({ "separator": true }),
 		MenuItem::Header(label) => json!({ "header": label }),
+		MenuItem::Share(share) => {
+			let mut row = crate::system::share_json(&share.data);
+			row["share"] = json!(share.label);
+			row
+		},
 	}
 }
 

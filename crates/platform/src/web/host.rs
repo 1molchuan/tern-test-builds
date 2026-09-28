@@ -5,8 +5,10 @@ use std::rc::{Rc, Weak};
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::HtmlCanvasElement;
 
-use super::{drag, shared::Shared};
-use crate::{Cursor, DragData, DragOps, DropOp, Image, Menu, Point, Rect, Size, Tray};
+use super::{drag, share, shared::Shared};
+use crate::{
+	Cursor, DragData, DragOps, DropOp, HostError, Image, Menu, Point, Rect, ShareData, Size, Tray,
+};
 
 /// Handle passed to every [`App`](crate::App) callback: the canvas and host
 /// services.
@@ -237,6 +239,22 @@ impl Host {
 	/// instead).
 	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
 		drag::start(&self.shared, data, image, allowed);
+	}
+
+	/// Shares `data` through `navigator.share` (the Web Share API), called
+	/// right away so it runs inside the user gesture being handled (browsers
+	/// refuse it otherwise); the browser places its sheet itself, so `anchor`
+	/// is unused. The first URL is shared as the link, further ones are
+	/// appended to the text. [`Event::ShareFinished`](crate::Event::ShareFinished)
+	/// follows: `Some("share")` once shared, `None` when cancelled.
+	///
+	/// # Errors
+	///
+	/// [`HostError::Unsupported`] without the API or with files (pages have
+	/// no file paths); [`HostError::Failed`] when the browser throws (e.g.
+	/// outside a user gesture). No event follows an error.
+	pub fn share(&mut self, data: &ShareData, _anchor: Rect) -> Result<(), HostError> {
+		share::share(&self.shared, data)
 	}
 
 	/// Unmounts (like [`Mount::unmount`](crate::Mount::unmount)) after the

@@ -124,9 +124,23 @@ mod imp {
 	}
 
 	/// Sends `launch` to a running primary; whether one took it.
+	///
+	/// macOS: a launch Launch Services started from a bundle to open URLs or
+	/// files (the launcher bundle of
+	/// [`register_associations`](crate::register_associations)) receives them
+	/// as an Apple event rather than as arguments; they are appended as
+	/// `--open-url`/`--open-file` arguments
+	/// ([`launch_opens`](crate::mac::associations::launch_opens), which
+	/// returns at once for unbundled processes).
 	fn forward(path: &PathBuf, launch: &Forwarded) -> bool {
 		let Ok(mut stream) = UnixStream::connect(path) else {
 			return false;
+		};
+		#[cfg(target_os = "macos")]
+		let launch = &{
+			let mut launch = launch.clone();
+			launch.args.extend(crate::mac::associations::launch_opens());
+			launch
 		};
 		stream.write_all(&encode(launch)).is_ok()
 	}

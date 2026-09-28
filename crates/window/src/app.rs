@@ -1,9 +1,10 @@
 //! [`App`]: what an app binary tells the runtime beyond its main [`Doc`]:
-//! name, window, boot, world commands and inspection state.
+//! name, identity, window, boot, world commands, URL schemes and file types,
+//! and inspection state.
 
 use std::{path::PathBuf, time::Duration};
 
-use stencil_platform::WindowOptions;
+use stencil_platform::{AppIdentity, Associations, WindowOptions};
 
 use crate::{Doc, Pane, scenario::World};
 
@@ -75,6 +76,20 @@ pub trait App: Doc + Sized {
 	/// Binary name: usage, error prefix, default socket
 	/// (`/tmp/<NAME>.sock`) and shot directory (`target/shots/<NAME>`).
 	const NAME: &'static str;
+	/// Reverse-DNS app id (`so.stencil.kraken`; see [`App::identity`]):
+	/// generated bundles, the Windows `AppUserModelID` and registry keys,
+	/// the keychain service of [`Secrets`](crate::Secrets), the
+	/// single-instance lock. `None`: `so.stencil.<NAME>`.
+	const ID: Option<&'static str> = None;
+	/// The name shown to people (`Kraken`): bundle and registry names.
+	const DISPLAY_NAME: &'static str = Self::NAME;
+	/// The URL schemes and file types the app handles: registered by
+	/// `<app> register` and [`System::register_associations`](crate::System::register_associations),
+	/// packaged by `<app> bundle`; opening one reaches the app as
+	/// [`SystemEvent::OpenUrl`](crate::SystemEvent::OpenUrl) /
+	/// [`SystemEvent::OpenFiles`](crate::SystemEvent::OpenFiles). None by
+	/// default.
+	const ASSOCIATIONS: fn() -> Associations = Associations::default;
 	/// Usage lines for the app's own arguments.
 	const USAGE: &'static str = "";
 	/// App flags that take a value (`--repo DIR`), passed to [`App::boot`]
@@ -89,15 +104,15 @@ pub trait App: Doc + Sized {
 	/// The longest a world command waits for background work
 	/// ([`Settle::Until`], [`Settle::Retry`]) before it fails.
 	const TIMEOUT: Duration = Duration::from_secs(20);
-	/// A single-instance lock id (reverse DNS, `so.stencil.kraken`): the
-	/// window mode claims it before booting
-	/// ([`stencil_platform::single_instance`]), and a launch while another
-	/// instance runs hands its arguments and working directory to that one
-	/// (arriving as
-	/// [`SystemEvent::SecondInstance`](crate::SystemEvent::SecondInstance)) and
-	/// exits 0. `shot`, `serve` and `ctl` never claim it. `None`: every
-	/// launch opens its own window.
-	const SINGLE_INSTANCE: Option<&'static str> = None;
+	/// Whether the window mode is single-instance: it claims the lock of the
+	/// app id before booting ([`stencil_platform::single_instance`]), and a
+	/// launch while another instance runs hands its arguments and working
+	/// directory to that one (arriving as
+	/// [`SystemEvent::SecondInstance`](crate::SystemEvent::SecondInstance),
+	/// its open requests as `OpenUrl` / `OpenFiles`) and exits 0. `shot`,
+	/// `serve` and `ctl` never claim it. `false`: every launch opens its own
+	/// window.
+	const SINGLE_INSTANCE: bool = false;
 
 	/// The app's world commands.
 	type World: World<App = Self>;
@@ -110,6 +125,24 @@ pub trait App: Doc + Sized {
 	/// # Errors
 	/// Bad arguments or unavailable resources; printed with the usage.
 	fn boot(args: &[String], mode: Mode) -> Result<Self, String>;
+
+	/// The app's identity: [`App::ID`] (else `so.stencil.<NAME>` with
+	/// characters other than ASCII letters, digits and `-` as `-`) and
+	/// [`App::DISPLAY_NAME`]. The command line sets it
+	/// ([`stencil_platform::set_app_identity`]) before anything else.
+	fn identity() -> AppIdentity {
+		let id = Self::ID.map_or_else(
+			|| {
+				let name: String = Self::NAME
+					.chars()
+					.map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' { ch } else { '-' })
+					.collect();
+				format!("so.stencil.{name}")
+			},
+			str::to_owned,
+		);
+		AppIdentity { id, name: Self::DISPLAY_NAME.to_owned() }
+	}
 
 	/// Where scenario names resolve (`<dir>/<name>.txt`).
 	fn goldens() -> Option<PathBuf> {

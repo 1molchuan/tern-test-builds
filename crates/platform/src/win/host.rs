@@ -13,7 +13,7 @@ use super::{
 use crate::{
 	Accelerator, ClipboardData, Contents, Cursor, DialogId, Display, DragData, DragOps, DropOp,
 	HostError, Image, KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point, Progress, Rect,
-	SaveDialog, Size, Tray,
+	SaveDialog, ShareData, Size, Tray,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
@@ -335,6 +335,29 @@ impl Host {
 		shell::trash(self.shared.hwnd(), path)
 	}
 
+	/// Shows the Windows share sheet for `data` once the current callback
+	/// returns (`IDataTransferManagerInterop::ShowShareUIForWindow`).
+	/// Windows places the sheet itself, so `anchor` is unused. The package
+	/// carries the title (the app's name without one: Windows requires a
+	/// title), the text with every URL after the first on its own line, the
+	/// first URL as the web link and the files as storage items.
+	///
+	/// [`Event::ShareFinished`](crate::Event::ShareFinished) follows: the
+	/// display name of the app the user picked (`share` when Windows names
+	/// none), or `None` when the sheet is dismissed (reported by Windows 11;
+	/// on Windows 10, when the window is activated again without a pick) or
+	/// fails to open. A share started while another is open ends the
+	/// earlier one with `None`.
+	///
+	/// # Errors
+	///
+	/// [`HostError::Unsupported`] before Windows 10;
+	/// [`HostError::Failed`] for empty `data` or when `WinRT` refuses. No
+	/// event follows an error.
+	pub fn share(&mut self, data: &ShareData, _anchor: Rect) -> Result<(), HostError> {
+		self.shared.share(data)
+	}
+
 	/// Plays the default system sound (`MessageBeep`).
 	pub fn beep(&mut self) {
 		shell::beep();
@@ -346,7 +369,8 @@ impl Host {
 	/// while the app runs; the window's toasts are removed when it closes.
 	///
 	/// The first post registers the process's `AppUserModelID`
-	/// (`Stencil.<executable name>`) for the user, named after the app
+	/// (the [`app_identity`](crate::app_identity) id) for the user, named
+	/// after the app
 	/// (the window's initial title). Windows asks no permission: when the
 	/// user turned the app's notifications off, posts succeed and show
 	/// nothing. `Err` when `WinRT` fails.

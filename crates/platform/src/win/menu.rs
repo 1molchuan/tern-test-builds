@@ -11,7 +11,8 @@
 //! headers as disabled rows and icons as `hbmpItem` bitmaps (built at the
 //! window's scale when the menu is installed). Win32 menus have no
 //! secondary text or per-item hover help: [`Item::sublabel`] and
-//! [`Item::tooltip`] are not shown.
+//! [`Item::tooltip`] are not shown. A share row is one item opening the
+//! share sheet ([`Chosen::Share`]).
 
 use std::{ffi::c_void, mem, ptr};
 
@@ -29,7 +30,7 @@ use windows_sys::Win32::{
 };
 
 use crate::{
-	Check, Image,
+	Check, Image, ShareData,
 	conventions::Keymap,
 	menu::{Command, Entry, Item},
 };
@@ -39,6 +40,15 @@ use crate::{
 const INDEX_BITS: u32 = 12;
 /// Distinct generations (the id's remaining 4 bits).
 const GENERATIONS: u16 = 1 << (16 - INDEX_BITS);
+
+/// What choosing a native menu item does.
+#[derive(Clone, Debug)]
+pub enum Chosen {
+	/// Run an item's command.
+	Command(Command),
+	/// Open the share sheet for a share row's data.
+	Share(ShareData),
+}
 
 /// A window's installed menu: its rows (matched against unconsumed
 /// key-downs) and the menu bar built from them.
@@ -56,8 +66,8 @@ pub struct NativeMenu {
 	handle:     HMENU,
 	/// Item icons.
 	bitmaps:    Vec<HBITMAP>,
-	/// Command of index `n` at `n - 1`.
-	commands:   Vec<Command>,
+	/// What choosing index `n` does, at `n - 1`.
+	commands:   Vec<Chosen>,
 	/// Tag in the high bits of every id (below [`GENERATIONS`]).
 	generation: u16,
 }
@@ -90,9 +100,9 @@ impl NativeMenu {
 		self.handle
 	}
 
-	/// The command of item id `id` (a `WM_COMMAND` low word or a
-	/// `TPM_RETURNCMD` result).
-	pub fn command(&self, id: usize) -> Option<&Command> {
+	/// What item id `id` (a `WM_COMMAND` low word or a `TPM_RETURNCMD`
+	/// result) does.
+	pub fn command(&self, id: usize) -> Option<&Chosen> {
 		if id >> INDEX_BITS != usize::from(self.generation) {
 			return None;
 		}
@@ -101,9 +111,9 @@ impl NativeMenu {
 	}
 
 	/// Shows the menu as a popup at `screen` (px) aligned by `align`
-	/// (`TPM_*` alignment flags) and returns the chosen item's command after
+	/// (`TPM_*` alignment flags) and returns what the chosen item does after
 	/// it closes. Runs a modal loop.
-	pub fn track(&self, owner: HWND, screen: POINT, align: u32) -> Option<Command> {
+	pub fn track(&self, owner: HWND, screen: POINT, align: u32) -> Option<Chosen> {
 		// SAFETY: `handle` is a live popup menu owned by `self`; `owner` is
 		// this thread's window. With `TPM_RETURNCMD` the chosen id is returned
 		// instead of posted.
@@ -138,8 +148,17 @@ impl NativeMenu {
 					info.fMask = MIIM_STRING | MIIM_STATE;
 					info.fState = MFS_DISABLED;
 				},
+				Entry::Share(share) => {
+					let Some(id) = self.push(Chosen::Share(share.data.clone())) else {
+						continue;
+					};
+					text = wide(&share.label);
+					info.fMask = MIIM_ID | MIIM_STRING | MIIM_FTYPE;
+					info.wID = id;
+					info.fType = MFT_STRING;
+				},
 				Entry::Item(item) => {
-					let Some(id) = self.push(&item.command) else {
+					let Some(id) = self.push(Chosen::Command(item.command.clone())) else {
 						continue;
 					};
 					text = wide(&item_text(item));
@@ -194,12 +213,12 @@ impl NativeMenu {
 		}
 	}
 
-	/// Registers `command`; its id, or `None` once the indices run out.
-	fn push(&mut self, command: &Command) -> Option<u32> {
+	/// Registers `chosen`; its id, or `None` once the indices run out.
+	fn push(&mut self, chosen: Chosen) -> Option<u32> {
 		let index = u32::try_from(self.commands.len() + 1)
 			.ok()
 			.filter(|&index| index < 1 << INDEX_BITS)?;
-		self.commands.push(command.clone());
+		self.commands.push(chosen);
 		Some((u32::from(self.generation) << INDEX_BITS) | index)
 	}
 }

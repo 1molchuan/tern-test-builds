@@ -21,7 +21,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSObjectProtocol, NSProcessInfo, NSSize, NSString};
 
-use super::view::StencilView;
+use super::{share, view::StencilView};
 use crate::{
 	Image, Menu, Role,
 	conventions::Keymap,
@@ -105,6 +105,7 @@ impl Built {
 				Entry::Branch(branch) => self.branch_row(mtm, branch, view, mode),
 				Entry::Separator => NSMenuItem::separatorItem(mtm),
 				Entry::Header(text) => header_row(mtm, text),
+				Entry::Share(shared) => share::menu_row(mtm, shared, view),
 			};
 			menu.addItem(&row);
 		}

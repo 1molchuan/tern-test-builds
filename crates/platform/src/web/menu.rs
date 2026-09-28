@@ -17,9 +17,12 @@ use web_sys::{
 	KeyboardEvent, Node, Window,
 };
 
-use super::shared::{Listener, Shared, focus};
+use super::{
+	share,
+	shared::{Listener, Shared, focus},
+};
 use crate::{
-	Check, EditCommand, Event, Image, Menu, Point, Role,
+	Check, EditCommand, Event, Image, Menu, Point, Role, ShareData,
 	conventions::Keymap,
 	menu::{self, Command, Entry, Target},
 };
@@ -180,6 +183,8 @@ enum Outcome {
 	Handled,
 	/// An item was chosen.
 	Choose(Command),
+	/// A share row was chosen.
+	Share(ShareData),
 	/// The menu is dismissed.
 	Dismiss,
 }
@@ -434,6 +439,7 @@ impl Popup {
 		match self.entries_at(level).get(index) {
 			Some(Entry::Item(item)) => item.enabled,
 			Some(Entry::Branch(branch)) => branch.enabled,
+			Some(Entry::Share(_)) => true,
 			_ => false,
 		}
 	}
@@ -443,10 +449,12 @@ impl Popup {
 		matches!(self.entries_at(level).get(index), Some(Entry::Branch(branch)) if branch.enabled)
 	}
 
-	/// The command of row `index` of `level` if it is an enabled item.
-	fn command(&self, level: usize, index: usize) -> Option<Command> {
+	/// What choosing row `index` of `level` does if it is an enabled item or
+	/// a share row.
+	fn choice(&self, level: usize, index: usize) -> Option<Outcome> {
 		match self.entries_at(level).get(index) {
-			Some(Entry::Item(item)) if item.enabled => Some(item.command.clone()),
+			Some(Entry::Item(item)) if item.enabled => Some(Outcome::Choose(item.command.clone())),
+			Some(Entry::Share(share)) => Some(Outcome::Share(share.data.clone())),
 			_ => None,
 		}
 	}
@@ -656,8 +664,8 @@ impl Popup {
 				let Some(index) = active else {
 					return Outcome::Handled;
 				};
-				if let Some(command) = self.command(level, index) {
-					return Outcome::Choose(command);
+				if let Some(choice) = self.choice(level, index) {
+					return choice;
 				}
 				if self.is_branch(level, index) {
 					self.cancel_hover();
@@ -680,6 +688,7 @@ impl Popup {
 						let label = match &entries[index] {
 							Entry::Item(item) => &item.label,
 							Entry::Branch(branch) => &branch.label,
+							Entry::Share(share) => &share.label,
 							Entry::Separator | Entry::Header(_) => return false,
 						};
 						label
@@ -714,6 +723,11 @@ fn apply(shared: &Shared, event: &web_sys::Event, outcome: Outcome) {
 		Outcome::Ignored => return,
 		Outcome::Handled => {},
 		Outcome::Choose(command) => shared.dismiss_popup(Some(command)),
+		// Shared before the menu closes, inside the click's user gesture.
+		Outcome::Share(data) => {
+			share::share_from_menu(shared, &data);
+			shared.dismiss_popup(None);
+		},
 		Outcome::Dismiss => shared.dismiss_popup(None),
 	}
 	event.prevent_default();
@@ -804,9 +818,9 @@ fn layer_pointer_up(shared: &Shared, event: &web_sys::Event) {
 		let Some((level, Some(index))) = hit(event) else {
 			return Outcome::Ignored;
 		};
-		if let Some(command) = popup.command(level, index) {
+		if let Some(choice) = popup.choice(level, index) {
 			if clicked || now - popup.opened >= RELEASE_DELAY {
-				return Outcome::Choose(command);
+				return choice;
 			}
 		} else if popup.is_branch(level, index) {
 			popup.cancel_hover();
@@ -1020,6 +1034,16 @@ fn build_panel(
 				enabled:     item.enabled,
 				branch:      false,
 				tooltip:     item.tooltip.as_deref(),
+			},
+			Entry::Share(share) => RowContent {
+				label:       &share.label,
+				sublabel:    None,
+				accelerator: None,
+				check:       None,
+				icon:        None,
+				enabled:     true,
+				branch:      false,
+				tooltip:     None,
 			},
 			Entry::Branch(branch) => RowContent {
 				label:       &branch.label,

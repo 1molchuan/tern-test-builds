@@ -13,11 +13,16 @@
 //! tile carries a badge, attention bounces and a progress bar; global
 //! shortcuts are Carbon hot keys; power, lock, accent-color and display
 //! changes come from `NSWorkspace` and distributed notifications, and
-//! `IOKit` power assertions keep the system awake.
+//! `IOKit` power assertions keep the system awake. Sharing goes through
+//! `NSSharingServicePicker` (popover and standard Share menu row); URL
+//! schemes and file types register with Launch Services, through a
+//! generated launcher bundle for unbundled binaries.
 
 mod a11y;
 mod app_events;
+pub(crate) mod associations;
 mod clipboard;
+mod cursor;
 mod dialog;
 mod dock;
 mod drag;
@@ -25,8 +30,11 @@ mod host;
 mod input;
 mod menu;
 mod notify;
+pub mod secrets;
+mod share;
 mod shell;
 mod shortcuts;
+pub mod spelling;
 mod system;
 mod view;
 mod window;

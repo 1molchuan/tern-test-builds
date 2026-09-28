@@ -1,0 +1,67 @@
+//! Secure storage (Electron's `safeStorage`, plus the keychain access
+//! `keytar` gives): secrets kept by the operating system per user, and
+//! encryption with a key only this user's session can use.
+//!
+//! - macOS: the login keychain (generic passwords, `kSecClassGenericPassword`
+//!   keyed by service + account). [`encrypt`] uses AES-256-GCM with a random
+//!   key stored in the keychain under the service.
+//! - Windows: Credential Manager (generic credentials, target
+//!   `<service>/<account>`); [`encrypt`] uses DPAPI (`CryptProtectData`, bound
+//!   to the user).
+//! - The web: [`HostError::Unsupported`] (browsers offer no synchronous
+//!   secret store).
+//!
+//! Every function is thread-safe and may block (the system can prompt for
+//! the keychain password): call it from a worker thread. `service` is
+//! usually the app id ([`app_identity`](crate::app_identity)).
+
+use crate::HostError;
+#[cfg(target_os = "macos")]
+use crate::mac::secrets as imp;
+#[cfg(target_arch = "wasm32")]
+use crate::web::secrets as imp;
+#[cfg(windows)]
+use crate::win::secrets as imp;
+
+/// The secret stored for `service` + `account`, `None` when there is none.
+///
+/// # Errors
+/// The store is unavailable, locked and the user refused to unlock it, or
+/// the platform has none.
+pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, HostError> {
+	imp::get(service, account)
+}
+
+/// Stores `secret` for `service` + `account`, replacing any.
+///
+/// # Errors
+/// As [`get`], or the secret is too large for the store (Windows: 2560
+/// bytes).
+pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), HostError> {
+	imp::set(service, account, secret)
+}
+
+/// Deletes the secret for `service` + `account`; whether there was one.
+///
+/// # Errors
+/// As [`get`].
+pub fn delete(service: &str, account: &str) -> Result<bool, HostError> {
+	imp::delete(service, account)
+}
+
+/// Encrypts `plain` with `service`'s per-user key (created on first use).
+///
+/// # Errors
+/// As [`get`].
+pub fn encrypt(service: &str, plain: &[u8]) -> Result<Vec<u8>, HostError> {
+	imp::encrypt(service, plain)
+}
+
+/// Decrypts what [`encrypt`] returned for the same service and user.
+///
+/// # Errors
+/// As [`get`], or `cipher` was not produced by [`encrypt`] for this
+/// service and user (tampered, another user or machine).
+pub fn decrypt(service: &str, cipher: &[u8]) -> Result<Vec<u8>, HostError> {
+	imp::decrypt(service, cipher)
+}

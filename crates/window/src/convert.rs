@@ -177,15 +177,43 @@ pub const fn edit_command(c: platform::EditCommand) -> EditCommand {
 
 /// Document → platform cursor.
 pub const fn cursor(c: Cursor) -> platform::Cursor {
+	use platform::Cursor as P;
 	match c {
-		Cursor::Default => platform::Cursor::Arrow,
-		Cursor::Pointer => platform::Cursor::Pointer,
-		Cursor::Text => platform::Cursor::Text,
-		Cursor::Grab => platform::Cursor::Grab,
-		Cursor::Grabbing => platform::Cursor::Grabbing,
-		Cursor::Crosshair => platform::Cursor::Crosshair,
-		Cursor::ZoomIn => platform::Cursor::ZoomIn,
-		Cursor::NotAllowed => platform::Cursor::NotAllowed,
+		Cursor::Default => P::Arrow,
+		Cursor::None => P::Hidden,
+		Cursor::ContextMenu => P::ContextMenu,
+		Cursor::Help => P::Help,
+		Cursor::Pointer => P::Pointer,
+		Cursor::Progress => P::Progress,
+		Cursor::Wait => P::Wait,
+		Cursor::Cell => P::Cell,
+		Cursor::Crosshair => P::Crosshair,
+		Cursor::Text => P::Text,
+		Cursor::VerticalText => P::VerticalText,
+		Cursor::Alias => P::Alias,
+		Cursor::Copy => P::Copy,
+		Cursor::Move => P::Move,
+		Cursor::NoDrop => P::NoDrop,
+		Cursor::NotAllowed => P::NotAllowed,
+		Cursor::Grab => P::Grab,
+		Cursor::Grabbing => P::Grabbing,
+		Cursor::AllScroll => P::AllScroll,
+		Cursor::ColResize => P::ColResize,
+		Cursor::RowResize => P::RowResize,
+		Cursor::NResize => P::NResize,
+		Cursor::EResize => P::EResize,
+		Cursor::SResize => P::SResize,
+		Cursor::WResize => P::WResize,
+		Cursor::NeResize => P::NeResize,
+		Cursor::NwResize => P::NwResize,
+		Cursor::SeResize => P::SeResize,
+		Cursor::SwResize => P::SwResize,
+		Cursor::EwResize => P::EwResize,
+		Cursor::NsResize => P::NsResize,
+		Cursor::NeswResize => P::NeswResize,
+		Cursor::NwseResize => P::NwseResize,
+		Cursor::ZoomIn => P::ZoomIn,
+		Cursor::ZoomOut => P::ZoomOut,
 	}
 }
 
@@ -202,6 +230,7 @@ pub fn system_event(event: Event) -> Result<SystemEvent, Event> {
 		Event::Power(power) => SystemEvent::Power(power),
 		Event::AccentColor(color) => SystemEvent::AccentColor(color),
 		Event::DisplaysChanged => SystemEvent::DisplaysChanged,
+		Event::ShareFinished(service) => SystemEvent::ShareFinished(service),
 		other => return Err(other),
 	})
 }
@@ -306,6 +335,20 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		| Event::GlobalShortcut(_)
 		| Event::Power(_)
 		| Event::AccentColor(_)
-		| Event::DisplaysChanged => return None,
+		| Event::DisplaysChanged
+		| Event::ShareFinished(_) => return None,
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use std::collections::HashSet;
+
+	use super::*;
+
+	#[test]
+	fn every_document_cursor_has_its_own_platform_shape() {
+		let shapes: HashSet<platform::Cursor> = Cursor::ALL.iter().map(|&c| cursor(c)).collect();
+		assert_eq!(shapes.len(), Cursor::ALL.len(), "two CSS cursors share a platform shape");
+	}
 }

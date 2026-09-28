@@ -12,9 +12,14 @@
 //! (the browser starts them) and carry text and URLs. File choosers,
 //! downloads, message boxes (an in-page modal like the context menu),
 //! notifications and the clipboard's flavors go through the matching web
-//! APIs (see `dialog`, `notify`, `clipboard`, `shell`).
+//! APIs (see `dialog`, `notify`, `clipboard`, `shell`), sharing through Web
+//! Share (see `share`), and `web+` URL schemes through
+//! `registerProtocolHandler`, a handled link arriving as an `open-url` query
+//! parameter (see `associations`). Spell checking and secure storage are
+//! unavailable (see `spelling`, `secrets`).
 
 mod a11y;
+pub mod associations;
 mod clipboard;
 mod dialog;
 mod drag;
@@ -23,8 +28,11 @@ mod host;
 mod input;
 mod menu;
 mod notify;
+pub mod secrets;
+mod share;
 mod shared;
 mod shell;
+pub mod spelling;
 mod system;
 
 use std::rc::Rc;
@@ -89,6 +97,7 @@ pub fn run(canvas: HtmlCanvasElement, options: &WindowOptions, app: Box<dyn App>
 	shared.a11y.mount(&shared.canvas);
 	events::install(&shared);
 	shared.attach(app);
+	associations::deliver_launch_url(&shared);
 	Mount { shared }
 }
 

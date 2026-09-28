@@ -1,0 +1,199 @@
+//! URL schemes and file types the app handles (Electron's
+//! `app.setAsDefaultProtocolClient` and electron-builder's
+//! `protocols` / `fileAssociations`).
+//!
+//! Declared once as [`Associations`], they reach the system two ways:
+//! packaged into the app (the macOS bundle's `Info.plist`, [`info_plist`])
+//! or registered at run time for the current user ([`register`]): macOS
+//! Launch Services (for an unbundled binary, through a small generated
+//! launcher bundle), the Windows per-user registry
+//! (`HKCU\Software\Classes`), the browser's `registerProtocolHandler` (only
+//! `web+` schemes).
+//!
+//! Opening a registered link or file launches (or reaches) the app:
+//! [`Event::OpenUrl`](crate::Event::OpenUrl) /
+//! [`Event::OpenFiles`](crate::Event::OpenFiles). Where the system passes
+//! them on the command line (Windows, the macOS launcher) it uses
+//! [`OPEN_URL_FLAG`] and [`OPEN_FILE_FLAG`]; [`split_launch`] takes them back
+//! out of `argv`.
+
+use std::path::PathBuf;
+
+use crate::{AppIdentity, HostError};
+#[cfg(target_os = "macos")]
+use crate::mac::associations as imp;
+#[cfg(target_arch = "wasm32")]
+use crate::web::associations as imp;
+#[cfg(windows)]
+use crate::win::associations as imp;
+
+/// Command-line flag that carries a URL to open (`--open-url URL`).
+pub const OPEN_URL_FLAG: &str = "--open-url";
+/// Command-line flag that carries a file to open (`--open-file PATH`).
+pub const OPEN_FILE_FLAG: &str = "--open-file";
+
+/// What the app handles.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Associations {
+	/// URL schemes.
+	pub schemes:    Vec<UrlScheme>,
+	/// File types.
+	pub file_types: Vec<FileType>,
+}
+
+/// A URL scheme (`kraken://…`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UrlScheme {
+	/// The scheme without `:` (lowercase ASCII letters, digits, `+`, `-`,
+	/// `.`; on the web it must start with `web+`).
+	pub scheme: String,
+	/// What it is (`Kraken link`).
+	pub name:   String,
+}
+
+/// A file type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileType {
+	/// What it is (`Kraken workspace`).
+	pub name:       String,
+	/// Extensions without dots.
+	pub extensions: Vec<String>,
+	/// Media types (`text/markdown`).
+	pub mime_types: Vec<String>,
+	/// Whether the app edits or only views it.
+	pub role:       FileRole,
+	/// macOS uniform type identifier. `Some` for a type the app defines
+	/// (exported in `Info.plist`, conforming to `public.data`); `None` for
+	/// existing types, found from the extensions.
+	pub uti:        Option<String>,
+	/// Document icon (`.icns` on macOS, `.ico` on Windows) for types the app
+	/// defines.
+	pub icon:       Option<PathBuf>,
+}
+
+/// What the app does with a [`FileType`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FileRole {
+	/// Opens and saves it.
+	#[default]
+	Editor,
+	/// Only opens it.
+	Viewer,
+}
+
+/// Registers `associations` for the current user.
+///
+/// The app becomes the default handler of its schemes (file types become "Open With" choices;
+/// making the app their default is the user's call on every platform).
+/// Idempotent; re-registers after the binary moved.
+///
+/// # Errors
+/// The system refused, or the platform cannot register (the web: schemes
+/// without the `web+` prefix, all file types).
+pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
+	imp::register(app, associations)
+}
+
+/// Undoes [`register`] (restoring the handlers the user had before where
+/// the platform records them).
+///
+/// # Errors
+/// The system refused.
+pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
+	imp::unregister(app, associations)
+}
+
+/// Whether this app is the default handler of `scheme` (Electron's
+/// `isDefaultProtocolClient`).
+pub fn is_default_for_scheme(app: &AppIdentity, scheme: &str) -> bool {
+	imp::is_default_for_scheme(app, scheme)
+}
+
+/// The `Info.plist` of a macOS bundle for `app`.
+///
+/// It holds the identity, `version`, the
+/// bundle's `executable` name, `CFBundleURLTypes`, `CFBundleDocumentTypes`
+/// and `UTExportedTypeDeclarations` for the types with a
+/// [`uti`](FileType::uti), `NSHighResolutionCapable`, `LSMinimumSystemVersion`
+/// 13.0.
+pub fn info_plist(
+	app: &AppIdentity,
+	associations: &Associations,
+	executable: &str,
+	version: &str,
+) -> String {
+	crate::plist::info_plist(app, associations, executable, version)
+}
+
+/// A launch's open requests, taken out of its arguments.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Launch {
+	/// The arguments without the open requests.
+	pub args:  Vec<String>,
+	/// URLs to open ([`OPEN_URL_FLAG`]).
+	pub urls:  Vec<String>,
+	/// Files to open ([`OPEN_FILE_FLAG`]).
+	pub files: Vec<PathBuf>,
+}
+
+/// Splits [`OPEN_URL_FLAG`] and [`OPEN_FILE_FLAG`] (with their values, as
+/// separate arguments or `--flag=value`) out of `args`. A flag without a
+/// value is kept as an ordinary argument.
+pub fn split_launch(args: Vec<String>) -> Launch {
+	let mut launch = Launch::default();
+	let mut args = args.into_iter();
+	while let Some(arg) = args.next() {
+		let (flag, inline) = match arg.split_once('=') {
+			Some((flag, value)) => (flag.to_owned(), Some(value.to_owned())),
+			None => (arg.clone(), None),
+		};
+		let is_url = flag == OPEN_URL_FLAG;
+		if !is_url && flag != OPEN_FILE_FLAG {
+			launch.args.push(arg);
+			continue;
+		}
+		let Some(value) = inline.or_else(|| args.next()) else {
+			launch.args.push(arg);
+			continue;
+		};
+		if is_url {
+			launch.urls.push(value);
+		} else {
+			launch.files.push(PathBuf::from(value));
+		}
+	}
+	launch
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn strings(args: &[&str]) -> Vec<String> {
+		args.iter().map(|arg| (*arg).to_owned()).collect()
+	}
+
+	#[test]
+	fn open_requests_come_out_and_everything_else_stays_in_order() {
+		let launch = split_launch(strings(&[
+			"--repo",
+			"/r",
+			"--open-url",
+			"kraken://x",
+			"--open-file=/a b.txt",
+			"--open-file",
+			"/c",
+			"tail",
+		]));
+		assert_eq!(launch.args, strings(&["--repo", "/r", "tail"]));
+		assert_eq!(launch.urls, strings(&["kraken://x"]));
+		assert_eq!(launch.files, vec![PathBuf::from("/a b.txt"), PathBuf::from("/c")]);
+	}
+
+	#[test]
+	fn a_trailing_flag_without_value_is_an_ordinary_argument() {
+		let launch = split_launch(strings(&["x", "--open-url"]));
+		assert_eq!(launch.args, strings(&["x", "--open-url"]));
+		assert!(launch.urls.is_empty());
+	}
+}

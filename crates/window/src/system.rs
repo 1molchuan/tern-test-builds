@@ -1,19 +1,26 @@
 //! [`System`]: a document's system integration beyond its window (Electron's
 //! `dialog`, `shell`, `Notification`, `clipboard` writes, `app.dock` /
 //! taskbar state, `app.addRecentDocument`, `globalShortcut`,
-//! `powerSaveBlocker`, `screen` and the accent color), kept by the app and
-//! pushed to the host by the drivers; [`SystemEvent`]s are what comes back
+//! `powerSaveBlocker`, `screen`, the accent color, `ShareMenu` and
+//! `app.setAsDefaultProtocolClient`), kept by the app and pushed to the host
+//! by the drivers; [`SystemEvent`]s are what comes back
 //! ([`Doc::system_event`](crate::Doc::system_event)).
 
-use std::path::{Path, PathBuf};
+use std::{
+	path::{Path, PathBuf},
+	sync::OnceLock,
+};
 #[cfg(not(target_arch = "wasm32"))]
-use std::{collections::VecDeque, fs};
+use std::{collections::VecDeque, fs, sync::Arc};
 
+#[cfg(not(target_arch = "wasm32"))]
+use parking_lot::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
 use stencil_platform::{
-	self as platform, Accelerator, ClipboardData, Contents, DialogId, DialogResult, Display, Host,
-	HostError, KeepAwake, MessageBox, Notification, OpenDialog, PowerEvent, Progress, SaveDialog,
+	self as platform, Accelerator, Associations, ClipboardData, Contents, DialogId, DialogResult,
+	Display, Host, HostError, KeepAwake, MessageBox, Notification, OpenDialog, PowerEvent, Progress,
+	Rect, SaveDialog, ShareData,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,6 +29,46 @@ use crate::scenario::DialogAnswer;
 /// How many requests the `system` control command's `log` keeps.
 #[cfg(not(target_arch = "wasm32"))]
 const LOG_LEN: usize = 256;
+
+/// The URL schemes and file types [`System::register_associations`]
+/// registers.
+static ASSOCIATIONS: OnceLock<Associations> = OnceLock::new();
+
+/// Sets the URL schemes and file types the app handles, for
+/// [`System::register_associations`] and the `register` / `unregister`
+/// commands; the command line sets [`App::ASSOCIATIONS`](crate::App::ASSOCIATIONS)
+/// before the app boots (web builds call it themselves). Later calls are
+/// ignored (returns `false`).
+pub fn set_associations(associations: Associations) -> bool {
+	ASSOCIATIONS.set(associations).is_ok()
+}
+
+/// The URL schemes and file types from [`set_associations`] (none before).
+pub fn associations() -> &'static Associations {
+	ASSOCIATIONS.get_or_init(Associations::default)
+}
+
+/// The system events of a launch's open requests: each URL, then the files
+/// (relative paths resolved against `cwd`) as one [`SystemEvent::OpenFiles`].
+pub(crate) fn opens(urls: Vec<String>, files: Vec<PathBuf>, cwd: &Path) -> Vec<SystemEvent> {
+	let mut events: Vec<SystemEvent> = urls.into_iter().map(SystemEvent::OpenUrl).collect();
+	if !files.is_empty() {
+		events.push(SystemEvent::OpenFiles(files.into_iter().map(|file| cwd.join(file)).collect()));
+	}
+	events
+}
+
+/// A forwarded second launch as system events: its
+/// [`SystemEvent::SecondInstance`] with the arguments left after
+/// [`split_launch`](stencil_platform::split_launch), then its open requests
+/// ([`opens`]).
+pub(crate) fn second_instance(args: Vec<String>, cwd: PathBuf) -> Vec<SystemEvent> {
+	let launch = platform::split_launch(args);
+	let opens = opens(launch.urls, launch.files, &cwd);
+	let mut events = vec![SystemEvent::SecondInstance { args: launch.args, cwd }];
+	events.extend(opens);
+	events
+}
 
 /// A system service call that can fail, named in [`SystemEvent::Failed`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +85,12 @@ pub enum Call {
 	Notify(String),
 	/// [`System::register_global_shortcut`] (the shortcut is dropped).
 	RegisterShortcut(Accelerator),
+	/// [`System::share`] of this data.
+	Share(ShareData),
+	/// [`System::register_associations`].
+	RegisterAssociations,
+	/// [`System::unregister_associations`].
+	UnregisterAssociations,
 }
 
 /// What the system tells a document
@@ -45,7 +98,7 @@ pub enum Call {
 ///
 /// Delivered on every driver: headless through the scenario's `dialog`,
 /// `notification-click`, `open-files`, `open-url`, `second-instance`,
-/// `global-shortcut` and `power` commands.
+/// `global-shortcut`, `power` and `share-finish` commands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SystemEvent {
 	/// A dialog [`System`] opened closed with its answer.
@@ -64,14 +117,17 @@ pub enum SystemEvent {
 		action: Option<String>,
 	},
 	/// The system asked the app to open files (Finder "Open With", the Dock
-	/// icon, file associations).
+	/// icon, file associations, `--open-file` on the launch's or a second
+	/// launch's command line).
 	OpenFiles(Vec<PathBuf>),
-	/// The system asked the app to open a URL of a scheme it registered.
+	/// The system asked the app to open a URL of a scheme it registered
+	/// (also `--open-url` on the launch's or a second launch's command line).
 	OpenUrl(String),
 	/// Another launch handed over its command line (`single_instance` in
-	/// [`#[app]`](crate::app)).
+	/// [`#[app]`](crate::app)); its `--open-url` / `--open-file` requests
+	/// follow as [`SystemEvent::OpenUrl`] / [`SystemEvent::OpenFiles`].
 	SecondInstance {
-		/// Its arguments, without the program name.
+		/// Its arguments, without the program name and open requests.
 		args: Vec<String>,
 		/// Its working directory.
 		cwd:  PathBuf,
@@ -87,6 +143,24 @@ pub enum SystemEvent {
 	/// Displays were connected, removed, rearranged or rescaled
 	/// ([`System::displays`] has the new set).
 	DisplaysChanged,
+	/// The share UI of [`System::share`] (or of a
+	/// [`MenuItem::Share`](stencil_platform::MenuItem::Share) row) closed:
+	/// the service that shared (`com.apple.share.Mail.compose`, …; Windows
+	/// and the web report `share`), `None` when cancelled or failed.
+	ShareFinished(Option<String>),
+	/// [`System::register_associations`] (`registered`) or
+	/// [`System::unregister_associations`] succeeded.
+	Associations {
+		/// Whether the associations are now registered.
+		registered: bool,
+	},
+	/// The answer of [`System::is_default_for_scheme`].
+	DefaultForScheme {
+		/// The scheme asked about.
+		scheme:  String,
+		/// Whether the app is its default handler.
+		default: bool,
+	},
 	/// A service call did not run.
 	Failed {
 		/// What was asked.
@@ -131,6 +205,63 @@ enum Request {
 	AddRecent(PathBuf),
 	/// Clear the recent documents.
 	ClearRecent,
+	/// Show the share UI anchored at a rect (view points).
+	Share(ShareData, Rect),
+	/// A blocking URL-scheme / file-type call.
+	Associations(AssocJob),
+}
+
+/// A URL-scheme / file-type call; blocking, so windows run it on a worker
+/// thread.
+#[derive(Clone, Debug)]
+enum AssocJob {
+	/// [`System::register_associations`].
+	Register,
+	/// [`System::unregister_associations`].
+	Unregister,
+	/// [`System::is_default_for_scheme`].
+	IsDefault(String),
+}
+
+impl AssocJob {
+	/// Runs the call against the system; its result event.
+	fn run(self) -> SystemEvent {
+		let app = platform::app_identity();
+		let (result, call, registered) = match self {
+			Self::IsDefault(scheme) => {
+				let default = platform::is_default_for_scheme(app, &scheme);
+				return SystemEvent::DefaultForScheme { scheme, default };
+			},
+			Self::Register => {
+				(platform::register_associations(app, associations()), Call::RegisterAssociations, true)
+			},
+			Self::Unregister => (
+				platform::unregister_associations(app, associations()),
+				Call::UnregisterAssociations,
+				false,
+			),
+		};
+		match result {
+			Ok(()) => SystemEvent::Associations { registered },
+			Err(error) => SystemEvent::Failed { call, error },
+		}
+	}
+
+	/// Headless: its result without touching the system, given whether the
+	/// associations are registered (updated).
+	#[cfg(not(target_arch = "wasm32"))]
+	fn simulate(self, registered: &mut bool) -> SystemEvent {
+		match self {
+			Self::Register | Self::Unregister => {
+				*registered = matches!(self, Self::Register);
+				SystemEvent::Associations { registered: *registered }
+			},
+			Self::IsDefault(scheme) => {
+				let default = *registered && associations().schemes.iter().any(|s| s.scheme == scheme);
+				SystemEvent::DefaultForScheme { scheme, default }
+			},
+		}
+	}
 }
 
 /// Window and app state the host keeps: wanted by the app, or last pushed.
@@ -155,20 +286,24 @@ struct State {
 /// A document's system integration beyond its window.
 ///
 /// Dialogs, shell calls, notifications, clipboard writes, Dock / taskbar
-/// and window state, recent documents, global shortcuts and sleep
-/// prevention, plus cached accent color and display snapshots.
+/// and window state, recent documents, global shortcuts, sleep prevention,
+/// the system share UI and URL-scheme / file-type registration, plus cached
+/// accent color and display snapshots.
 ///
 /// The app owns one (returned by [`Doc::system`](crate::Doc::system)) and
 /// calls it from any handler, without a [`Host`]: drivers push requests to
 /// the host after every event, wake and frame (set-state calls such as
 /// [`System::set_badge`] only when the state changed), and the answers
 /// arrive at [`Doc::system_event`](crate::Doc::system_event): dialog results
-/// under the id the call returned, and the failures of shell calls,
-/// notifications and global shortcuts as [`SystemEvent::Failed`].
+/// under the id the call returned, share outcomes, registration results,
+/// and the failures of shell calls, notifications, shares, registrations and
+/// global shortcuts as [`SystemEvent::Failed`].
 ///
 /// Headless sessions record every request (the `system` control command)
 /// and answer them through scenario commands (`dialog open /a`, `dialog
-/// button 1`, `notification-click ID`, …); there every call succeeds.
+/// button 1`, `notification-click ID`, `share-finish`, …); there every call
+/// succeeds, and registration only flips the recorded state (the system is
+/// never touched).
 /// Clipboard, idle-time and cursor-position reads stay
 /// [`Host`](stencil_platform::Host) queries.
 #[derive(Debug, Default)]
@@ -197,8 +332,16 @@ pub struct System {
 	accent:       Option<[f64; 4]>,
 	/// The displays at attach or their last change.
 	displays:     Vec<Display>,
-	/// Failures of the last push, for the document.
-	failures:     Vec<SystemEvent>,
+	/// The share UI shown (what it shares, its anchor), until it finishes.
+	sharing:      Option<(ShareData, Rect)>,
+	/// The associations are registered (headless state; windows follow the
+	/// results).
+	registered:   bool,
+	/// Failures and results of the last pushes, for the document.
+	events:       Vec<SystemEvent>,
+	/// Results of calls running on worker threads.
+	#[cfg(not(target_arch = "wasm32"))]
+	inbox:        Arc<Mutex<Vec<SystemEvent>>>,
 	/// The latest one-shot requests, for inspection.
 	#[cfg(not(target_arch = "wasm32"))]
 	log:          VecDeque<Value>,
@@ -294,6 +437,51 @@ impl System {
 			None => self.posted.push(notification.clone()),
 		}
 		self.queue.push(Request::Notify(notification));
+	}
+
+	/// Shows the system share UI for `data` (the macOS sharing-service
+	/// picker, the Windows share sheet, Web Share) anchored at `anchor` in
+	/// viewport CSS px (= view points), once the current handler returns;
+	/// the outcome arrives as [`SystemEvent::ShareFinished`], a refusal as
+	/// [`SystemEvent::Failed`].
+	pub fn share(&mut self, data: ShareData, anchor: Rect) {
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			let mut entry = share_json(&data);
+			entry["op"] = json!("share");
+			self.record(entry);
+		}
+		self.sharing = Some((data.clone(), anchor));
+		self.queue.push(Request::Share(data, anchor));
+	}
+
+	/// Registers the app's URL schemes and file types
+	/// ([`set_associations`]) for the current user and makes it the default
+	/// handler of its schemes, on a worker thread: success arrives as
+	/// [`SystemEvent::Associations`], a refusal as [`SystemEvent::Failed`].
+	pub fn register_associations(&mut self) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "register-associations" }));
+		self.queue.push(Request::Associations(AssocJob::Register));
+	}
+
+	/// Undoes [`System::register_associations`] (restoring earlier handlers
+	/// where the platform records them), on a worker thread; like it, the
+	/// result arrives as [`SystemEvent::Associations`] or
+	/// [`SystemEvent::Failed`].
+	pub fn unregister_associations(&mut self) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "unregister-associations" }));
+		self.queue.push(Request::Associations(AssocJob::Unregister));
+	}
+
+	/// Asks whether the app is the default handler of `scheme` (Electron's
+	/// `isDefaultProtocolClient`), on a worker thread; the answer arrives as
+	/// [`SystemEvent::DefaultForScheme`].
+	pub fn is_default_for_scheme(&mut self, scheme: &str) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "is-default-for-scheme", "scheme": scheme }));
+		self.queue.push(Request::Associations(AssocJob::IsDefault(scheme.to_owned())));
 	}
 
 	/// Removes the notification `id` (posted or delivered).
@@ -431,8 +619,8 @@ impl System {
 		self.displays = host.displays();
 	}
 
-	/// Pushes queued requests and changed state to `host`; failures wait in
-	/// [`System::take_failures`].
+	/// Pushes queued requests and changed state to `host`; failures and
+	/// results wait in [`System::take_events`].
 	pub(crate) fn push(&mut self, host: &mut Host) {
 		for request in std::mem::take(&mut self.queue) {
 			match request {
@@ -455,19 +643,30 @@ impl System {
 						Call::RevealPath(path) => host.reveal_path(path),
 						Call::TrashPath(path) => host.trash_path(path),
 						// Queued as their own requests, never as shell calls.
-						Call::Notify(_) | Call::RegisterShortcut(_) => Ok(()),
+						Call::Notify(_)
+						| Call::RegisterShortcut(_)
+						| Call::Share(_)
+						| Call::RegisterAssociations
+						| Call::UnregisterAssociations => Ok(()),
 					};
 					if let Err(error) = result {
-						self.failures.push(SystemEvent::Failed { call, error });
+						self.events.push(SystemEvent::Failed { call, error });
 					}
 				},
 				Request::Notify(notification) => {
 					if let Err(error) = host.notify(&notification) {
 						self.posted.retain(|n| n.id != notification.id);
 						let call = Call::Notify(notification.id);
-						self.failures.push(SystemEvent::Failed { call, error });
+						self.events.push(SystemEvent::Failed { call, error });
 					}
 				},
+				Request::Share(data, anchor) => {
+					if let Err(error) = host.share(&data, anchor) {
+						self.sharing = None;
+						self.events.push(SystemEvent::Failed { call: Call::Share(data), error });
+					}
+				},
+				Request::Associations(job) => self.spawn(host, job),
 				Request::RemoveNotification(id) => host.remove_notification(&id),
 				Request::Beep => host.beep(),
 				Request::Attention(critical) => host.request_attention(critical),
@@ -478,6 +677,33 @@ impl System {
 		}
 		if std::mem::take(&mut self.dirty) {
 			self.push_state(host);
+		}
+	}
+
+	/// Runs `job` on a worker thread that hands its result to the document
+	/// through [`System::take_events`] (waking the host); inline where there
+	/// are no threads (the web) or none could start.
+	fn spawn(&mut self, host: &Host, job: AssocJob) {
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			let inbox = Arc::clone(&self.inbox);
+			let proxy = host.proxy();
+			let fallback = job.clone();
+			let spawned = std::thread::Builder::new()
+				.name("stencil-associations".to_owned())
+				.spawn(move || {
+					let event = job.run();
+					inbox.lock().push(event);
+					proxy.wake();
+				});
+			if spawned.is_err() {
+				self.events.push(fallback.run());
+			}
+		}
+		#[cfg(target_arch = "wasm32")]
+		{
+			let _ = host;
+			self.events.push(job.run());
 		}
 	}
 
@@ -509,7 +735,7 @@ impl System {
 				host.unregister_global_shortcut(gone);
 			}
 		}
-		let failures = &mut self.failures;
+		let failures = &mut self.events;
 		want.shortcuts.retain(|&accelerator| {
 			if pushed.shortcuts.contains(&accelerator) {
 				return true;
@@ -526,9 +752,12 @@ impl System {
 		self.pushed.clone_from(&self.want);
 	}
 
-	/// The failures of the pushes since the last call.
-	pub(crate) fn take_failures(&mut self) -> Vec<SystemEvent> {
-		std::mem::take(&mut self.failures)
+	/// The failures and results of the pushes (and of their worker threads)
+	/// since the last call.
+	pub(crate) fn take_events(&mut self) -> Vec<SystemEvent> {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.events.append(&mut self.inbox.lock());
+		std::mem::take(&mut self.events)
 	}
 
 	/// A system event from the host: maps a dialog's host id to its runtime
@@ -558,11 +787,14 @@ impl System {
 		Ok(event)
 	}
 
-	/// Keeps the snapshots and posted notifications in step with `event`.
+	/// Keeps the snapshots, posted notifications, share UI and registration
+	/// state in step with `event`.
 	pub(crate) fn observe(&mut self, event: &SystemEvent) {
 		match event {
 			SystemEvent::AccentColor(color) => self.accent = Some(*color),
 			SystemEvent::NotificationClicked { id, .. } => self.posted.retain(|n| n.id != *id),
+			SystemEvent::ShareFinished(_) => self.sharing = None,
+			SystemEvent::Associations { registered } => self.registered = *registered,
 			_ => {},
 		}
 	}
@@ -571,13 +803,19 @@ impl System {
 /// Headless answers and inspection.
 #[cfg(not(target_arch = "wasm32"))]
 impl System {
-	/// Headless: applies queued requests without a host (they all succeed).
-	/// Returns the last clipboard write.
+	/// Headless: applies queued requests without a host (they all succeed;
+	/// registration results wait in [`System::take_events`] and never touch
+	/// the system). Returns the last clipboard write.
 	pub(crate) fn settle(&mut self) -> Option<ClipboardData> {
 		let mut copied = None;
-		for request in self.queue.drain(..) {
-			if let Request::Clipboard(data) = request {
-				copied = Some(data);
+		for request in std::mem::take(&mut self.queue) {
+			match request {
+				Request::Clipboard(data) => copied = Some(data),
+				Request::Associations(job) => {
+					let event = job.simulate(&mut self.registered);
+					self.events.push(event);
+				},
+				_ => {},
 			}
 		}
 		if std::mem::take(&mut self.dirty) {
@@ -633,12 +871,24 @@ impl System {
 		self.want.shortcuts.contains(&accelerator)
 	}
 
+	/// Whether a share UI is shown (awaiting `share-finish`).
+	pub(crate) const fn sharing(&self) -> bool {
+		self.sharing.is_some()
+	}
+
 	/// The `system` control command's JSON: pending dialogs, posted
 	/// notifications, window and Dock state, recent documents, global
-	/// shortcuts, sleep prevention, snapshots and the latest one-shot
+	/// shortcuts, sleep prevention, the shown share UI, the associations and
+	/// whether they are registered, snapshots and the latest one-shot
 	/// requests.
 	pub(crate) fn json(&self) -> Value {
 		let want = &self.want;
+		let share = self.sharing.as_ref().map(|(data, anchor)| {
+			let mut share = share_json(data);
+			share["anchor"] = json!([anchor.x, anchor.y, anchor.width, anchor.height]);
+			share
+		});
+		let associations = associations();
 		json!({
 			"dialogs": self.pending.iter().map(|(id, d)| d.json(*id)).collect::<Vec<_>>(),
 			"notifications": self.posted.iter().map(notification_json).collect::<Vec<_>>(),
@@ -655,6 +905,15 @@ impl System {
 			}),
 			"accent": self.accent,
 			"displays": self.displays.iter().map(display_json).collect::<Vec<_>>(),
+			"share": share,
+			"associations": {
+				"registered": self.registered,
+				"schemes": associations.schemes.iter().map(|s| &s.scheme).collect::<Vec<_>>(),
+				"fileTypes": associations.file_types.iter().map(|t| json!({
+					"name": t.name,
+					"extensions": t.extensions,
+				})).collect::<Vec<_>>(),
+			},
 			"log": self.log,
 		})
 	}
@@ -809,7 +1068,25 @@ fn call_json(call: &Call) -> Value {
 		Call::RegisterShortcut(accelerator) => {
 			json!({ "op": "register-shortcut", "accelerator": accelerator.to_string() })
 		},
+		Call::Share(data) => {
+			let mut entry = share_json(data);
+			entry["op"] = json!("share");
+			entry
+		},
+		Call::RegisterAssociations => json!({ "op": "register-associations" }),
+		Call::UnregisterAssociations => json!({ "op": "unregister-associations" }),
 	}
+}
+
+/// What a share carries, as JSON.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn share_json(data: &ShareData) -> Value {
+	json!({
+		"title": data.title,
+		"text": data.text,
+		"urls": data.urls,
+		"files": data.files.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>(),
+	})
 }
 
 /// A clipboard write's log entry (an image as its pixel size).

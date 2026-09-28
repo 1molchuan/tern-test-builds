@@ -80,6 +80,7 @@
 compile_error!("stencil-platform supports macOS, Windows and wasm32 only");
 
 mod accelerator;
+mod associations;
 #[cfg_attr(
 	target_os = "macos",
 	allow(dead_code, reason = "AppKit resolves input itself; macOS uses only the keymap and key characters")
@@ -87,9 +88,14 @@ mod accelerator;
 mod conventions;
 mod dialog;
 mod drag;
+mod identity;
 mod input;
 mod instance;
 mod menu;
+mod plist;
+pub mod secrets;
+mod share;
+pub mod spelling;
 mod system;
 #[cfg(target_os = "macos")]
 mod mac;
@@ -102,6 +108,13 @@ mod win;
 /// [`Event::AccessibilityAction`].
 pub use accesskit;
 pub use accelerator::{AccelMods, Accelerator, AcceleratorError};
+pub use associations::{
+	Associations, FileRole, FileType, Launch, OPEN_FILE_FLAG, OPEN_URL_FLAG, UrlScheme, info_plist,
+	is_default_for_scheme, register as register_associations, split_launch,
+	unregister as unregister_associations,
+};
+pub use identity::{AppIdentity, app_identity, set_app_identity};
+pub use share::{ShareData, ShareMenu};
 pub use dialog::{
 	Contents, DialogId, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog,
 };

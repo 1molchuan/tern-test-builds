@@ -23,7 +23,13 @@
 //! fill the headless clipboard, and dialogs stay pending until the scenario's
 //! `dialog` command answers them. `notification-click`, `global-shortcut`,
 //! `open-files`, `open-url`, `second-instance` and `power` deliver the
-//! system events a window would get.
+//! system events a window would get, and `share-finish` closes the share UI
+//! the document showed. Registration calls only flip the recorded state
+//! (their results arrive like a window's), and the app's
+//! [`Secrets`](crate::Secrets) are a fresh in-memory store per boot
+//! (`system` lists its account names under `secrets`). Like a window, a
+//! session splits `--open-url` / `--open-file` out of its arguments and
+//! delivers them as `OpenUrl` / `OpenFiles` when each scenario opens.
 //!
 //! With frame timing on ([`Session::set_perf`]), every frame the window would
 //! draw is also painted and rendered offscreen exactly like a window frame,
@@ -52,8 +58,9 @@ use crate::{
 	pane::{capture, release_images},
 	perf::{self, Perf},
 	scenario::{self, ClickTarget, Command, Op, ScenarioError, Step, World as _},
+	secrets::Secrets,
 	synth,
-	system::no_system_json,
+	system::{self, no_system_json},
 };
 
 /// One display frame at 120 Hz, in ms.
@@ -125,8 +132,12 @@ struct Slot {
 pub struct Session<A: App> {
 	/// GPU device.
 	gpu:        Gpu,
-	/// Arguments the app boots from.
+	/// Arguments the app boots from (without the launch's open requests).
 	args:       Vec<String>,
+	/// The launch's open requests, delivered when a scenario opens.
+	opens:      Vec<SystemEvent>,
+	/// The app's secure storage since its last boot.
+	secrets:    Secrets,
 	/// The app (the main document).
 	app:        A,
 	/// Its companion documents.
@@ -255,6 +266,11 @@ impl<A: App> Session<A> {
 	/// No GPU, or the app does not boot.
 	pub fn new(args: Vec<String>) -> Result<Self, String> {
 		let gpu = Gpu::new().map_err(|e| e.to_string())?;
+		let launch = platform::split_launch(args);
+		let cwd = std::env::current_dir().unwrap_or_default();
+		let opens = system::opens(launch.urls, launch.files, &cwd);
+		let args = launch.args;
+		let secrets = crate::secrets::headless();
 		let app = A::boot(&args, Mode::Headless)?;
 		let (wake, wakes) = mpsc::channel();
 		let window = A::window();
@@ -270,6 +286,8 @@ impl<A: App> Session<A> {
 		let mut session = Self {
 			gpu,
 			args,
+			opens,
+			secrets,
 			app,
 			companions: Vec::new(),
 			slots: vec![slot],
@@ -330,6 +348,15 @@ impl<A: App> Session<A> {
 		}
 	}
 
+	/// Every document (the app's, then its companions') with its `target`
+	/// name, for inspection between commands.
+	pub(crate) fn documents(&mut self) -> Vec<(&'static str, &mut stencil_ui::Document)> {
+		let names: Vec<&'static str> = self.slots.iter().map(|s| s.name).collect();
+		let mut docs: Vec<&mut stencil_ui::Document> = vec![Pane::doc(&mut self.app)];
+		docs.extend(self.companions.iter_mut().map(|c| c.doc()));
+		names.into_iter().zip(docs).collect()
+	}
+
 	/// Document `i`, its driver state and the GPU, borrowed side by side.
 	fn parts(&mut self, i: usize) -> (&mut dyn Pane, &mut Slot, &Gpu) {
 		let pane: &mut dyn Pane = if i == 0 {
@@ -382,6 +409,7 @@ impl<A: App> Session<A> {
 				// layer cache keys the old one minted.
 				slot.renderer.reset_caches();
 			}
+			self.secrets = crate::secrets::headless();
 			self.app = A::boot(&self.args, Mode::Headless)?;
 			self.attach();
 		}
@@ -402,6 +430,9 @@ impl<A: App> Session<A> {
 			self.set_viewport(i, Viewport { scale, ..v });
 			self.slots[i].pointer = [v.width / 2.0, v.height / 2.0];
 			self.pane(i).appearance(dark);
+		}
+		for open in self.opens.clone() {
+			self.system_event(0, &open);
 		}
 		self.advance(LOAD_MS + BOOT_MS);
 		Ok(())
@@ -632,8 +663,15 @@ impl<A: App> Session<A> {
 			Op::OpenUrl(url) => self.system_event(self.target, &SystemEvent::OpenUrl(url.clone())),
 			Op::SecondInstance(args) => {
 				let cwd = std::env::current_dir().unwrap_or_default();
-				let event = SystemEvent::SecondInstance { args: args.clone(), cwd };
-				self.system_event(self.target, &event);
+				for event in system::second_instance(args.clone(), cwd) {
+					self.system_event(self.target, &event);
+				}
+			},
+			Op::ShareFinish(service) => {
+				if !self.target().system().is_some_and(|system| system.sharing()) {
+					return Err("share-finish: no share UI is shown".to_owned());
+				}
+				self.system_event(self.target, &SystemEvent::ShareFinished(service.clone()));
 			},
 			Op::Power(power) => {
 				for i in 0..self.slots.len() {
@@ -703,7 +741,8 @@ impl<A: App> Session<A> {
 
 	/// Opens and closes the documents' requested context menus, and applies
 	/// their system requests (clipboard writes fill the headless clipboard;
-	/// titles name their accessibility trees).
+	/// titles name their accessibility trees; registration results reach the
+	/// documents).
 	fn settle_menus(&mut self) {
 		for i in 0..self.slots.len() {
 			let pane = self.pane(i);
@@ -716,11 +755,22 @@ impl<A: App> Session<A> {
 			};
 			let copied = system.settle();
 			let title = system.title().map(str::to_owned);
+			let events = system.take_events();
 			if let Some(text) = copied.and_then(|data| data.text) {
 				self.clipboard = Some(text);
 			}
 			if let Some(title) = title {
 				self.slots[i].title = title;
+			}
+			// Results of registration calls, as a window's worker threads
+			// deliver them (their own requests settle next frame).
+			for event in &events {
+				let pane = self.pane(i);
+				if let Some(system) = pane.system() {
+					system.observe(event);
+				}
+				pane.system_event(event);
+				self.wants = true;
 			}
 		}
 	}
@@ -1045,12 +1095,12 @@ impl<A: App> Session<A> {
 			)),
 			Control::System => {
 				self.settle_menus();
-				Ok(Some(
-					self
-						.target()
-						.system()
-						.map_or_else(no_system_json, |system| system.json()),
-				))
+				let mut system = self
+					.target()
+					.system()
+					.map_or_else(no_system_json, |system| system.json());
+				system["secrets"] = self.secrets.json();
+				Ok(Some(system))
 			},
 			Control::Perf(PerfCmd::Summary) => self
 				.perf
@@ -1085,7 +1135,7 @@ impl<A: App> Session<A> {
 	}
 
 	/// `stats`: clocks, frame count, the target document's size, viewport,
-	/// pointer, what keeps frames coming, its drag out of the window, phase
+	/// pointer, cursor, what keeps frames coming, its drag out of the window, phase
 	/// timings.
 	fn stats(&mut self) -> Value {
 		let slot = &self.slots[self.target];
@@ -1105,6 +1155,7 @@ impl<A: App> Session<A> {
 			"images": doc.images.len(),
 			"viewport": [viewport.width, viewport.height, viewport.scale],
 			"pointer": pointer,
+			"cursor": doc.input.cursor.name(),
 			"animating": control::animating_json(doc, next, doc_now),
 			"drag": control::drag_json(doc),
 			"ms": { "update": timings.update, "render": timings.render },
@@ -1172,6 +1223,20 @@ pub fn run_file<A: App>(
 	dark: bool,
 	suffix: &'static str,
 ) -> Result<Vec<String>, RunError> {
+	run_file_observed(session, path, out_dir, sizing, dark, suffix, &mut |_, _| {})
+}
+
+/// [`run_file`], calling `seen` with the session and the shot name after
+/// every `shot` step and once more (with `"end"`) when the scenario is over.
+pub(crate) fn run_file_observed<A: App>(
+	session: &mut Session<A>,
+	path: &Path,
+	out_dir: PathBuf,
+	sizing: SizeOverride,
+	dark: bool,
+	suffix: &'static str,
+	seen: &mut dyn FnMut(&mut Session<A>, &str),
+) -> Result<Vec<String>, RunError> {
 	let file = path.display().to_string();
 	let source = fs::read_to_string(path)
 		.map_err(|source| RunError::Read { path: path.to_owned(), source })?;
@@ -1228,9 +1293,11 @@ pub fn run_file<A: App>(
 			},
 		}
 		if let Command::Op(Op::Shot(shot)) = &step.cmd {
+			seen(session, shot);
 			shots.push(format!("{shot}{suffix}"));
 		}
 	}
+	seen(session, "end");
 	Ok(shots)
 }
 

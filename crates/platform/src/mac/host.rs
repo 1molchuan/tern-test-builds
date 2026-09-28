@@ -13,14 +13,14 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_quartz_core::{CACurrentMediaTime, CAMetalLayer, CAShapeLayer, CATransaction};
 
 use super::{
-	clipboard, dialog, dock, menu, notify, shell, shortcuts, system,
+	clipboard, dialog, dock, menu, notify, share, shell, shortcuts, system,
 	view::{Deferred, StencilView},
 	window,
 };
 use crate::{
 	Accelerator, App, ClipboardData, Contents, Cursor, DialogId, Display, DragData, DragOps, DropOp,
 	HostError, Image, KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point, Progress, Rect,
-	SaveDialog, Size, Tray, WindowOptions,
+	SaveDialog, ShareData, Size, Tray, WindowOptions,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the window, its
@@ -325,6 +325,24 @@ impl Host {
 	/// error carries its localized description.
 	pub fn trash_path(&mut self, path: &Path) -> Result<(), HostError> {
 		shell::trash_path(path)
+	}
+
+	/// Shows the system share UI for `data` anchored to `anchor` (view
+	/// points) after the current callback returns (Electron's `ShareMenu`
+	/// popup); the outcome arrives as
+	/// [`Event::ShareFinished`](crate::Event::ShareFinished) with the chosen
+	/// service's name, or `None` when dismissed or failed.
+	///
+	/// macOS: an `NSSharingServicePicker` popover below `anchor` with the
+	/// text, the URLs and the files (as file URLs); the title becomes the
+	/// chosen service's subject (Mail's subject line). Closing the window
+	/// before the picker shows drops the request.
+	///
+	/// # Errors
+	/// [`HostError::Unsupported`] when `data` holds nothing to share (no text,
+	/// valid URL or file).
+	pub fn share(&mut self, data: &ShareData, anchor: Rect) -> Result<(), HostError> {
+		share::share(&self.view, data, anchor)
 	}
 
 	/// Plays the system alert sound (Electron `shell.beep`).
