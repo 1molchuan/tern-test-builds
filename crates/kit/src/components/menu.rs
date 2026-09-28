@@ -1,0 +1,166 @@
+//! Popover menus (`.pop` with `.mi` items and `.sep` separators).
+
+use std::rc::Rc;
+
+use stencil_ui::{Child, EventKind, Handle, HasUi, IntoChild, NodeId, Tag, Ui};
+
+/// Menu callback.
+type Callback<A> = Rc<dyn Fn(&mut A)>;
+
+/// One row of a [`Menu`]: `<button class="mi">[lead]Label<span
+/// class="sub">…</span></button>`, or a separator (`<div class="sep">`).
+pub struct MenuItem<A: 'static> {
+	/// Leading visual (icon or avatar).
+	pub lead:     Option<Child<A>>,
+	/// Label text.
+	pub label:    String,
+	/// Trailing content (`.sub`).
+	pub sub:      Option<Child<A>>,
+	/// Click action (runs before the menu closes).
+	pub on_click: Option<Callback<A>>,
+	/// Whether this is a separator (all other fields unused).
+	separator:    bool,
+}
+
+impl<A: 'static> MenuItem<A> {
+	/// A labelled item.
+	pub fn new(label: impl Into<String>) -> Self {
+		Self {
+			lead:      None,
+			label:     label.into(),
+			sub:       None,
+			on_click:  None,
+			separator: false,
+		}
+	}
+
+	/// A separator.
+	pub fn separator() -> Self {
+		Self { separator: true, ..Self::new("") }
+	}
+
+	/// Sets the leading visual.
+	#[must_use]
+	pub fn lead(mut self, lead: impl IntoChild<A> + 'static) -> Self {
+		self.lead = Some(Child::new(lead));
+		self
+	}
+
+	/// Sets the trailing `.sub` content.
+	#[must_use]
+	#[allow(clippy::should_implement_trait, reason = "mirrors the page's `.sub` slot name")]
+	pub fn sub(mut self, sub: impl IntoChild<A> + 'static) -> Self {
+		self.sub = Some(Child::new(sub));
+		self
+	}
+
+	/// Sets the click action.
+	#[must_use]
+	pub fn on_click(mut self, f: impl Fn(&mut A) + 'static) -> Self {
+		self.on_click = Some(Rc::new(f));
+		self
+	}
+}
+
+/// A popover menu, opened at a viewport point under `<body>`.
+pub struct Menu<A: 'static> {
+	/// Rows in order.
+	items:    Vec<MenuItem<A>>,
+	/// Called whenever the menu closes itself (a click inside it).
+	on_close: Option<Callback<A>>,
+}
+
+impl<A: 'static> Default for Menu<A> {
+	fn default() -> Self {
+		Self { items: Vec::new(), on_close: None }
+	}
+}
+
+/// A mounted [`Menu`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MenuHandle {
+	/// The `.pop` element.
+	pub root: NodeId,
+}
+
+impl Handle for MenuHandle {
+	fn root(&self) -> NodeId {
+		self.root
+	}
+}
+
+impl MenuHandle {
+	/// Removes the menu (no-op when already removed).
+	pub fn close<A: 'static>(self, ui: &mut Ui<A>) {
+		if ui.contains(self.root) {
+			ui.remove(self.root);
+		}
+	}
+
+	/// Whether the menu is still mounted.
+	pub fn is_open<A: 'static>(self, ui: &Ui<A>) -> bool {
+		ui.contains(self.root)
+	}
+}
+
+impl<A: HasUi> Menu<A> {
+	/// Appends a row.
+	#[must_use]
+	pub fn item(mut self, item: MenuItem<A>) -> Self {
+		self.items.push(item);
+		self
+	}
+
+	/// Sets the callback run after a click inside the menu closed it.
+	#[must_use]
+	pub fn on_close(mut self, f: impl Fn(&mut A) + 'static) -> Self {
+		self.on_close = Some(Rc::new(f));
+		self
+	}
+
+	/// Mounts the menu under `<body>` with its top-left corner at viewport
+	/// (`x`, `y`) px. Any click inside stops propagation, runs the clicked
+	/// item's action and closes the menu.
+	pub fn open(self, ui: &mut Ui<A>, x: f32, y: f32) -> MenuHandle {
+		let root = ui.create(Tag::Div);
+		ui.add_class(root, "pop");
+		ui.set_style_prop(root, "left", &format!("{x}px"));
+		ui.set_style_prop(root, "top", &format!("{y}px"));
+		for item in self.items {
+			if item.separator {
+				let sep = ui.create(Tag::Div);
+				ui.add_class(sep, "sep");
+				ui.append(root, sep);
+				continue;
+			}
+			let row = ui.create(Tag::Button);
+			ui.add_class(row, "mi");
+			if let Some(lead) = item.lead {
+				lead.mount_child(ui, row);
+			}
+			ui.append_text(row, &item.label);
+			if let Some(sub) = item.sub {
+				let span = ui.create(Tag::Span);
+				ui.add_class(span, "sub");
+				sub.mount_child(ui, span);
+				ui.append(row, span);
+			}
+			if let Some(f) = item.on_click {
+				ui.on(row, EventKind::Click, move |app: &mut A, _| f(app));
+			}
+			ui.append(root, row);
+		}
+		let handle = MenuHandle { root };
+		let on_close = self.on_close;
+		ui.on(root, EventKind::Click, move |app: &mut A, ev| {
+			ev.stop();
+			handle.close(app.ui());
+			if let Some(f) = &on_close {
+				f(app);
+			}
+		});
+		let body = ui.body();
+		ui.append(body, root);
+		handle
+	}
+}

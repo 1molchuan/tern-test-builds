@@ -1,0 +1,163 @@
+//! Every mermaid source the web prototype can render lays out in both themes
+//! and rasterizes.
+
+use std::path::{Path, PathBuf};
+
+use stencil_diagram::{Fonts, Parsed, Theme, render};
+
+fn fixtures() -> Vec<(String, String)> {
+	let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+	let mut out: Vec<(String, String)> = std::fs::read_dir(&dir)
+		.expect("fixtures dir is readable")
+		.map(|entry| entry.expect("fixture entry").path())
+		.filter(|path| path.extension().is_some_and(|ext| ext == "mmd"))
+		.map(|path| {
+			let name = path
+				.file_stem()
+				.expect("fixture name")
+				.to_string_lossy()
+				.into_owned();
+			let source = std::fs::read_to_string(&path).expect("fixture is UTF-8");
+			(name, source)
+		})
+		.collect();
+	out.sort();
+	out
+}
+
+fn fonts_dir() -> PathBuf {
+	Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts")
+}
+
+#[test]
+fn every_fixture_renders_and_rasterizes_in_both_themes() {
+	let fixtures = fixtures();
+	assert!(!fixtures.is_empty(), "no fixtures found");
+	let fonts = Fonts::load(&fonts_dir());
+	let mut failures = Vec::new();
+	for (name, source) in &fixtures {
+		for theme in Theme::ALL {
+			let label = format!("{name} ({})", theme.name());
+			let diagram = match render(source, theme) {
+				Ok(diagram) => diagram,
+				Err(err) => {
+					failures.push(format!("{label}: render: {err}"));
+					continue;
+				},
+			};
+			if diagram.width <= 0.0 || diagram.height <= 0.0 {
+				failures.push(format!("{label}: size {}x{}", diagram.width, diagram.height));
+				continue;
+			}
+			if diagram.svg.contains("<foreignObject") {
+				failures.push(format!("{label}: SVG still contains <foreignObject>"));
+			}
+			match Parsed::new(&diagram, &fonts).and_then(|parsed| parsed.rasterize(2.0)) {
+				Ok(raster) => {
+					let expected = raster.width as usize * raster.height as usize * 4;
+					if raster.width == 0 || raster.height == 0 || raster.rgba_premul.len() != expected {
+						failures.push(format!(
+							"{label}: raster {}x{} with {} bytes",
+							raster.width,
+							raster.height,
+							raster.rgba_premul.len()
+						));
+					} else if raster
+						.rgba_premul
+						.as_chunks::<4>()
+						.0
+						.iter()
+						.all(|px| px[3] == 0)
+					{
+						failures.push(format!("{label}: raster is fully transparent"));
+					} else if raster.rgba_premul[3] != 0 {
+						// The page's card shows through outside the diagram's shapes.
+						failures.push(format!("{label}: background is not transparent"));
+					}
+				},
+				Err(err) => failures.push(format!("{label}: rasterize: {err}")),
+			}
+		}
+	}
+	assert!(failures.is_empty(), "diagram failures:\n{}", failures.join("\n"));
+}
+
+#[test]
+fn dark_theme_restyles_the_accent_class_and_links() {
+	let source = std::fs::read_to_string(
+		Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/review-auth-flow-excerpt.mmd"),
+	)
+	.expect("review fixture");
+	let light = render(&source, Theme::Light).expect("light render");
+	let dark = render(&source, Theme::Dark).expect("dark render");
+	assert!(light.svg.contains("#eef3ff"), "light keeps the page's accent fill");
+	assert!(dark.svg.contains("#0d1a36"), "dark swaps in the themed() accent fill");
+	// Links 1,2 are solid accents, 4 is a dashed accent, 0 and 3 are plain
+	// dotted links.
+	let links = |svg: &str, tail: &str| svg.matches(tail).count();
+	assert_eq!(links(&light.svg, "stroke-dasharray:none\""), 2, "solid accent links");
+	assert_eq!(links(&light.svg, "stroke-dasharray:3 3\""), 1, "dashed accent link");
+	assert_eq!(links(&light.svg, "stroke-dasharray:2 3\""), 2, "plain dotted links");
+	assert_eq!(links(&light.svg, "stroke:#4f9bff\""), 0, "light keeps accent link color");
+	assert_eq!(links(&dark.svg, "stroke:#4f9bff\""), 3, "dark recolors every accent link");
+}
+
+/// viewBox size mermaid 11.16 gives each fixture in Chrome with the page's
+/// config (light theme), captured from the prototype's own `mermaid.min.js`.
+const CHROME_VIEW_BOXES: &[(&str, f32, f32)] = &[
+	("auth-request-flow-v1", 1308.47, 409.053),
+	("auth-request-flow-v2", 1736.19, 416.139),
+	("billing-request-flow-v1", 1211.34, 206.875),
+	("billing-request-flow-v2", 1461.42, 262.625),
+	("caching-sequence", 981.0, 407.0),
+	("doc-auth-architecture-login-flow", 723.423, 241.31),
+	("doc-auth-audit-unthrottled-login", 1280.0, 364.0),
+	("doc-incident-0412-root-cause", 830.0, 269.0),
+	("review-auth-flow-excerpt", 783.94, 124.75),
+	("seed-request-flow", 878.17, 343.669),
+	("seed-session-lifecycle", 580.205, 407.25),
+	("token-bucket", 347.99, 477.0),
+];
+
+/// Text metrics, label layout and spacing drive every diagram's extent, so
+/// the viewBox pins the whole layout to Chrome's (within a tenth of a px).
+#[test]
+fn layout_matches_chrome_view_boxes() {
+	let sources: std::collections::HashMap<String, String> = fixtures().into_iter().collect();
+	let mut mismatches = Vec::new();
+	for &(name, width, height) in CHROME_VIEW_BOXES {
+		let source = sources
+			.get(name)
+			.unwrap_or_else(|| panic!("fixture {name} exists"));
+		let diagram = render(source, Theme::Light).expect("fixture renders");
+		if (diagram.width - width).abs() > 0.1 || (diagram.height - height).abs() > 0.1 {
+			mismatches.push(format!(
+				"{name}: {}x{} (Chrome {width}x{height})",
+				diagram.width, diagram.height
+			));
+		}
+	}
+	assert!(mismatches.is_empty(), "viewBox drift:\n{}", mismatches.join("\n"));
+}
+
+/// Node boxes of the auth architecture figure as Chrome lays them out:
+/// labels measured at `12.5px` with the page's letter spacing.
+#[test]
+fn node_boxes_match_chrome() {
+	let source = std::fs::read_to_string(
+		Path::new(env!("CARGO_MANIFEST_DIR"))
+			.join("tests/fixtures/doc-auth-architecture-login-flow.mmd"),
+	)
+	.expect("doc fixture");
+	let diagram = render(&source, Theme::Light).expect("renders");
+	for (id, chrome) in
+		[("-login-", [197.98, 94.81, 181.69, 38.75]), ("-session-", [433.04, 181.63, 114.59, 38.75])]
+	{
+		let found = diagram
+			.node_box(|node| node.contains(id))
+			.expect("node exists");
+		for (ours, theirs) in found.iter().zip(chrome) {
+			assert!((ours - theirs).abs() < 0.05, "{id}: {found:?} vs Chrome {chrome:?}");
+		}
+	}
+}

@@ -1,0 +1,532 @@
+//! Layout, shaping, fallback and raster checks against the app's fonts.
+
+use std::path::Path;
+
+use stencil_text::{
+	Family, FontSmoothing, FontSystem, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle,
+	TextStyle, TextTransform, WhiteSpace, Wrap, layout,
+};
+
+const FONTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts");
+
+const LOREM: &str = "Agents draft documents, diagrams and reviews on a shared canvas while you \
+                     steer them with comments, approvals and quick edits from the sidebar.";
+
+fn fonts() -> FontSystem {
+	let mut fonts = FontSystem::new();
+	let dir = Path::new(FONTS);
+	fonts
+		.add_face("Geist", &dir.join("GeistVariable.ttf"), (100.0, 900.0), false)
+		.unwrap();
+	fonts
+		.add_face(
+			"Berkeley Mono",
+			&dir.join("BerkeleyMonoNerdFont-Regular.ttf"),
+			(400.0, 400.0),
+			false,
+		)
+		.unwrap();
+	fonts
+		.add_face(
+			"Berkeley Mono",
+			&dir.join("BerkeleyMonoNerdFont-Medium.ttf"),
+			(500.0, 600.0),
+			false,
+		)
+		.unwrap();
+	fonts
+		.add_face("Excalifont", &dir.join("Excalifont-Regular.ttf"), (400.0, 400.0), false)
+		.unwrap();
+	fonts
+}
+
+fn sans(size: f32) -> TextStyle {
+	TextStyle {
+		families: vec![
+			Family::Named("Geist".into()),
+			Family::Named("-apple-system".into()),
+			Family::SystemUi,
+		],
+		size,
+		weight: 400.0,
+		line_height: LineHeight::Number(1.5),
+		..TextStyle::default()
+	}
+}
+
+fn mono(size: f32) -> TextStyle {
+	TextStyle {
+		families: vec![Family::Named("Berkeley Mono".into()), Family::Monospace],
+		..sans(size)
+	}
+}
+
+fn text(text: &str, style: &TextStyle) -> Vec<InlineItem> {
+	vec![InlineItem::Text { text: text.into(), style: style.clone(), span: 7 }]
+}
+
+fn widest(paragraph: &Paragraph) -> f32 {
+	paragraph
+		.lines
+		.iter()
+		.map(|line| line.width)
+		.fold(0.0, f32::max)
+}
+
+#[test]
+fn canvas_width_matches_geist_advances() {
+	let mut fonts = fonts();
+	let paragraph =
+		layout(&mut fonts, &text("Canvas", &sans(14.0)), None, &ParagraphStyle::default());
+	assert_eq!(paragraph.lines.len(), 1);
+	let width = paragraph.lines[0].width;
+	assert!((40.0..56.0).contains(&width), "width {width}");
+	assert!(paragraph.max_content >= width && paragraph.max_content - width < 1.0 / 64.0);
+	let metrics = fonts.metrics(&sans(14.0));
+	assert_eq!(metrics.ascent, metrics.ascent.round());
+	assert_eq!(paragraph.lines[0].height, 21.0);
+}
+
+#[test]
+fn long_paragraph_wraps_within_width() {
+	let mut fonts = fonts();
+	let paragraph =
+		layout(&mut fonts, &text(LOREM, &sans(14.0)), Some(200.0), &ParagraphStyle::default());
+	assert!(paragraph.lines.len() >= 3, "{} lines", paragraph.lines.len());
+	for line in &paragraph.lines {
+		assert!(line.width <= 200.0, "line width {}", line.width);
+		let right = line
+			.runs
+			.iter()
+			.map(|run| run.x + run.width)
+			.fold(0.0, f32::max);
+		assert!(right <= 200.0 + 1e-3, "run edge {right}");
+	}
+	for pair in paragraph.lines.windows(2) {
+		assert_eq!(pair[1].y, pair[0].y + pair[0].height);
+	}
+	assert!(paragraph.min_content < 200.0 && paragraph.min_content > 0.0);
+}
+
+#[test]
+fn ellipsis_truncates_to_fit() {
+	let mut fonts = fonts();
+	let para = ParagraphStyle {
+		white_space: WhiteSpace::NoWrap,
+		ellipsis: true,
+		..ParagraphStyle::default()
+	};
+	let paragraph = layout(&mut fonts, &text(LOREM, &sans(14.0)), Some(120.0), &para);
+	assert_eq!(paragraph.lines.len(), 1);
+	let line = &paragraph.lines[0];
+	assert!(line.width <= 120.0 + 1e-3, "width {}", line.width);
+	let last = line.runs.last().unwrap();
+	assert!(last.text_range.is_empty() && !last.glyphs.is_empty(), "ellipsis run missing");
+	assert!(last.x + last.width <= 120.0 + 1e-3);
+}
+
+#[test]
+fn balance_keeps_line_count_and_narrows() {
+	let mut fonts = fonts();
+	let heading =
+		"Agents draft documents, diagrams and reviews on a shared canvas while you steer them.";
+	let greedy =
+		layout(&mut fonts, &text(heading, &sans(16.0)), Some(420.0), &ParagraphStyle::default());
+	let para = ParagraphStyle { wrap: Wrap::Balance, ..ParagraphStyle::default() };
+	let balanced = layout(&mut fonts, &text(heading, &sans(16.0)), Some(420.0), &para);
+	assert_eq!(greedy.lines.len(), 2);
+	assert_eq!(balanced.lines.len(), 2);
+	assert!(widest(&balanced) < widest(&greedy), "{} vs {}", widest(&balanced), widest(&greedy));
+	let spread = |p: &Paragraph| (p.lines[0].width - p.lines[1].width).abs();
+	assert!(
+		spread(&balanced) < spread(&greedy) * 0.5,
+		"{} vs {}",
+		spread(&balanced),
+		spread(&greedy)
+	);
+}
+
+#[test]
+fn tabular_nums_equalize_digits() {
+	let mut fonts = fonts();
+	let style = TextStyle { tabular_nums: true, ..sans(14.0) };
+	let ones = layout(&mut fonts, &text("1111", &style), None, &ParagraphStyle::default());
+	let eights = layout(&mut fonts, &text("8888", &style), None, &ParagraphStyle::default());
+	assert!((ones.width - eights.width).abs() < 1e-3, "{} vs {}", ones.width, eights.width);
+}
+
+#[test]
+fn missing_glyph_falls_back_through_coretext() {
+	let mut fonts = fonts();
+	let paragraph =
+		layout(&mut fonts, &text("\u{2318}K", &mono(13.0)), None, &ParagraphStyle::default());
+	let runs = &paragraph.lines[0].runs;
+	assert_eq!(runs.len(), 2, "{runs:?}");
+	assert_ne!(runs[0].font, runs[1].font);
+	assert!(
+		runs
+			.iter()
+			.all(|run| run.glyphs.iter().all(|glyph| glyph.glyph != 0))
+	);
+}
+
+#[test]
+fn hit_and_caret_agree() {
+	let mut fonts = fonts();
+	let paragraph =
+		layout(&mut fonts, &text(LOREM, &sans(14.0)), Some(200.0), &ParagraphStyle::default());
+	let (x, y, height) = paragraph.caret(7, 10);
+	assert!(height > 0.0);
+	assert_eq!(paragraph.hit(x + 0.1, y + height * 0.5), (7, 10));
+	let second = &paragraph.lines[1];
+	let (span, offset) = paragraph.hit(0.0, second.y + 1.0);
+	assert_eq!(span, 7);
+	assert_eq!(paragraph.caret(7, offset).1, second.y);
+}
+
+#[test]
+fn rasterizes_capital_a() {
+	let mut fonts = fonts();
+	let paragraph = layout(&mut fonts, &text("A", &sans(14.0)), None, &ParagraphStyle::default());
+	let run = &paragraph.lines[0].runs[0];
+	let glyph = &run.glyphs[0];
+	let (key, origin) =
+		paragraph.glyph_key(&mut fonts, run, glyph, GlyphMask::Antialiased, 2.0, 10.3);
+	assert_eq!(origin, 10.0);
+	let bitmap = fonts.rasterize(key).expect("raster");
+	assert!(!bitmap.color);
+	assert!(bitmap.width > 0 && bitmap.height > 0);
+	assert_eq!(bitmap.data.len(), (bitmap.width * bitmap.height) as usize);
+	assert!(bitmap.data.iter().any(|&coverage| coverage > 200));
+	assert!(bitmap.top > 15 && bitmap.top < 24, "top {}", bitmap.top);
+}
+
+#[test]
+fn smoothing_masks_rasterize_separately() {
+	let mut fonts = fonts();
+	let paragraph = layout(&mut fonts, &text("H", &sans(11.0)), None, &ParagraphStyle::default());
+	let run = &paragraph.lines[0].runs[0];
+	let glyph = &run.glyphs[0];
+	let mut raster = |mask| {
+		let (key, _) = paragraph.glyph_key(&mut fonts, run, glyph, mask, 1.0, 0.0);
+		(key, fonts.rasterize(key).expect("raster"))
+	};
+	let ink = |data: &[u8]| data.iter().map(|&c| u32::from(c)).sum::<u32>();
+	let (aa_key, aa) = raster(GlyphMask::Antialiased);
+	let none = GlyphMask::new(FontSmoothing::None, [0, 0, 0]);
+	if none == GlyphMask::Antialiased {
+		// The portable backend ignores `-webkit-font-smoothing` like Chrome
+		// off macOS.
+		assert_eq!(GlyphMask::new(FontSmoothing::Auto, [0, 0, 0]), GlyphMask::Antialiased);
+		return;
+	}
+	let (aliased_key, aliased) = raster(none);
+	assert_ne!(aa_key, aliased_key);
+	assert!(aliased.data.iter().all(|&c| c == 0 || c == 255), "aliased coverage is 1-bit");
+	let black = GlyphMask::new(FontSmoothing::Auto, [0, 0, 0]);
+	let white = GlyphMask::new(FontSmoothing::Auto, [255, 255, 255]);
+	if let GlyphMask::Smoothed(_) = black {
+		assert_ne!(black, white, "the pre-blend depends on the text luminance");
+		let (black_key, smoothed) = raster(black);
+		assert_ne!(black_key, aa_key);
+		assert!(ink(&smoothed.data) > ink(&aa.data), "smoothing dilates stems");
+	}
+}
+
+fn run(text: &str, span: u32) -> InlineItem {
+	InlineItem::Text { text: text.into(), style: sans(14.0), span }
+}
+
+const fn edge(width: f32, start: bool, span: u32) -> InlineItem {
+	InlineItem::Edge { width, start, span }
+}
+
+/// Lines holding any fragment of `span`.
+fn lines_of(paragraph: &Paragraph, span: u32) -> Vec<usize> {
+	let mut lines: Vec<usize> = paragraph
+		.span_rects(span)
+		.iter()
+		.map(|&(_, y, _, h)| {
+			let mid = y + h * 0.5;
+			paragraph
+				.lines
+				.iter()
+				.position(|l| mid >= l.y && mid <= l.y + l.height)
+				.unwrap()
+		})
+		.collect();
+	lines.dedup();
+	lines
+}
+
+#[test]
+fn end_edge_overflow_moves_the_whole_chip() {
+	let mut fonts = fonts();
+	let plain = [run("Everything outside lives in ", 0), run("session.ts", 2), run(".", 4)];
+	let width = layout(&mut fonts, &plain, None, &ParagraphStyle::default()).max_content;
+	let items = [
+		run("Everything outside lives in ", 0),
+		edge(5.0, true, 1),
+		run("session.ts", 2),
+		edge(5.0, false, 3),
+		run(".", 4),
+	];
+	// Text and start edge fit; the end edge does not.
+	let paragraph = layout(&mut fonts, &items, Some(width + 7.0), &ParagraphStyle::default());
+	assert_eq!(paragraph.lines.len(), 2);
+	for span in 1..=4 {
+		assert_eq!(lines_of(&paragraph, span), [1], "span {span}");
+	}
+	assert!(paragraph.lines[0].width <= width + 7.0);
+}
+
+#[test]
+fn break_after_comma_goes_before_the_start_edge() {
+	let mut fonts = fonts();
+	let items = [
+		edge(5.0, true, 1),
+		run("issueSession", 2),
+		edge(5.0, false, 3),
+		run(", ", 4),
+		edge(5.0, true, 5),
+		run("requireSession", 6),
+		edge(5.0, false, 7),
+	];
+	let full = layout(&mut fonts, &items, None, &ParagraphStyle::default()).max_content;
+	let paragraph = layout(&mut fonts, &items, Some(full - 20.0), &ParagraphStyle::default());
+	assert_eq!(paragraph.lines.len(), 2);
+	for (span, line) in [(1, 0), (2, 0), (3, 0), (5, 1), (6, 1), (7, 1)] {
+		assert_eq!(lines_of(&paragraph, span), [line], "span {span}");
+	}
+}
+
+#[test]
+fn min_content_includes_glued_edges() {
+	let mut fonts = fonts();
+	let bare =
+		layout(&mut fonts, &[run("login.controller.ts", 2)], None, &ParagraphStyle::default());
+	let items = [edge(6.0, true, 1), run("login.controller.ts", 2), edge(6.0, false, 3)];
+	let chip = layout(&mut fonts, &items, None, &ParagraphStyle::default());
+	assert!(
+		(chip.min_content - (bare.min_content + 12.0)).abs() <= 1.0 / 64.0,
+		"{}",
+		chip.min_content
+	);
+	assert_eq!(chip.min_content, chip.max_content);
+	let narrow = layout(&mut fonts, &items, Some(chip.min_content), &ParagraphStyle::default());
+	assert_eq!(narrow.lines.len(), 1);
+	let anywhere = ParagraphStyle { break_anywhere: true, ..ParagraphStyle::default() };
+	let broken = layout(&mut fonts, &items, None, &anywhere);
+	assert!(broken.min_content > 6.0 && broken.min_content < bare.min_content);
+}
+
+#[test]
+fn space_before_end_edge_hangs_at_line_end() {
+	let mut fonts = fonts();
+	let plain = [run("word ", 0), run("link", 2)];
+	let width = layout(&mut fonts, &plain, None, &ParagraphStyle::default()).max_content;
+	let items = [
+		run("word ", 0),
+		edge(4.0, true, 1),
+		run("link ", 2),
+		edge(4.0, false, 3),
+		run("next more words", 4),
+	];
+	let paragraph = layout(&mut fonts, &items, Some(width + 8.5), &ParagraphStyle::default());
+	assert_eq!(lines_of(&paragraph, 3), [0]);
+	assert_eq!(lines_of(&paragraph, 4)[0], 1);
+	let line = &paragraph.lines[0];
+	assert!((line.width - (width + 8.0)).abs() < 1.0 / 32.0, "{} vs {}", line.width, width + 8.0);
+}
+
+#[test]
+fn return_symbol_walks_family_list_to_menlo() {
+	let mut fonts = fonts();
+	// `.kbd`: `"Berkeley Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo,
+	// monospace` at 500. Neither Berkeley Mono nor SF Mono has U+21B5, Menlo
+	// does; Chrome takes it from Menlo instead of the system cascade (Lucida
+	// Grande).
+	let kbd = TextStyle {
+		families: vec![
+			Family::Named("Berkeley Mono".into()),
+			Family::Monospace,
+			Family::Named("SF Mono".into()),
+			Family::Named("SFMono-Regular".into()),
+			Family::Named("Menlo".into()),
+			Family::Named("monospace".into()),
+		],
+		weight: 500.0,
+		..mono(11.0)
+	};
+	let menlo = TextStyle { families: vec![Family::Named("Menlo".into())], ..kbd };
+	let para = ParagraphStyle::default();
+	let picked = layout(&mut fonts, &text("\u{21b5}", &kbd), None, &para);
+	let expected = layout(&mut fonts, &text("\u{21b5}", &menlo), None, &para);
+	let (run, want) = (&picked.lines[0].runs[0], &expected.lines[0].runs[0]);
+	assert_eq!(run.font, want.font);
+	assert_eq!(run.glyphs[0].glyph, want.glyphs[0].glyph);
+	// Menlo's 1233/2048 em advance.
+	assert!((run.width - 11.0 * 1233.0 / 2048.0).abs() < 0.01, "{}", run.width);
+	// The generic `monospace` alone resolves to Menlo too.
+	let generic = TextStyle { families: vec![Family::Named("monospace".into())], ..kbd };
+	let generic = layout(&mut fonts, &text("\u{21b5}", &generic), None, &para);
+	assert_eq!(generic.lines[0].runs[0].font, want.font);
+}
+
+#[test]
+fn letter_spacing_disables_contextual_ligatures() {
+	let mut fonts = fonts();
+	let para = ParagraphStyle::default();
+	let glyphs = |fonts: &mut FontSystem, s: &str, spacing: f32| -> Vec<u16> {
+		let style = TextStyle { letter_spacing: spacing, ..mono(13.0) };
+		let p = layout(fonts, &text(s, &style), None, &para);
+		p.lines[0]
+			.runs
+			.iter()
+			.flat_map(|r| r.glyphs.iter().map(|g| g.glyph))
+			.collect()
+	};
+	let equals = glyphs(&mut fonts, "=", 0.0)[0];
+	// Berkeley Mono draws `===` as a contextual (`calt`) ligature...
+	assert_ne!(glyphs(&mut fonts, "===", 0.0), [equals; 3]);
+	// ...which Blink turns off with any non-zero letter-spacing (`.md` -.005em).
+	assert_eq!(glyphs(&mut fonts, "===", -0.065), [equals; 3]);
+}
+
+/// Chrome 148's lines for `text` in Geist at `width` (`-webkit` page styles).
+fn line_texts(
+	fonts: &mut FontSystem,
+	text: &str,
+	style: TextStyle,
+	width: f32,
+	wrap: Wrap,
+) -> Vec<String> {
+	let para = ParagraphStyle { wrap, ..ParagraphStyle::default() };
+	let items = [InlineItem::Text { text: text.into(), style, span: 0 }];
+	let paragraph = layout(fonts, &items, Some(width), &para);
+	paragraph
+		.lines
+		.iter()
+		.map(|line| {
+			let (first, last) = (line.runs.first().unwrap(), line.runs.last().unwrap());
+			text[first.text_range.start..last.text_range.end]
+				.trim_end()
+				.to_owned()
+		})
+		.collect()
+}
+
+const CORRECTIONS: &str = "Corrections from review: key the bucket by user id once authenticated; \
+                           show a live countdown in the lockout message; bucket TTL 90 s; answer \
+                           whether /token/refresh shares the login bucket.";
+
+/// `.u.follow`: 17px, 500, letter-spacing -.012em, line-height 1.4.
+fn follow() -> TextStyle {
+	TextStyle {
+		families: vec![Family::Named("Geist".into())],
+		weight: 500.0,
+		letter_spacing: -0.012 * 17.0,
+		line_height: LineHeight::Number(1.4),
+		..sans(17.0)
+	}
+}
+
+#[test]
+fn balance_matches_chrome_break_points() {
+	let mut fonts = fonts();
+	assert_eq!(line_texts(&mut fonts, CORRECTIONS, follow(), 658.0, Wrap::Balance), [
+		"Corrections from review: key the bucket by user id once authenticated;",
+		"show a live countdown in the lockout message; bucket TTL",
+		"90 s; answer whether /token/refresh shares the login bucket.",
+	]);
+	assert_eq!(line_texts(&mut fonts, CORRECTIONS, follow(), 300.0, Wrap::Balance), [
+		"Corrections from review: key the",
+		"bucket by user id once authenticated;",
+		"show a live countdown in the",
+		"lockout message; bucket TTL 90",
+		"s; answer whether /token/refresh",
+		"shares the login bucket.",
+	]);
+	// `.u`: 23px, 550, letter-spacing -.022em, line-height 1.28.
+	let heading = TextStyle {
+		weight: 550.0,
+		letter_spacing: -0.022 * 23.0,
+		line_height: LineHeight::Number(1.28),
+		..follow()
+	};
+	let heading = TextStyle { size: 23.0, ..heading };
+	assert_eq!(line_texts(&mut fonts, CORRECTIONS, heading, 480.0, Wrap::Balance), [
+		"Corrections from review: key the bucket",
+		"by user id once authenticated; show a",
+		"live countdown in the lockout message;",
+		"bucket TTL 90 s; answer whether",
+		"/token/refresh shares the login bucket.",
+	]);
+}
+
+#[test]
+fn break_opportunities_follow_blink() {
+	let mut fonts = fonts();
+	// Blink breaks after every space run (before `/token`) but never after `/`.
+	assert_eq!(line_texts(&mut fonts, CORRECTIONS, follow(), 400.0, Wrap::Normal), [
+		"Corrections from review: key the bucket by user id",
+		"once authenticated; show a live countdown in the",
+		"lockout message; bucket TTL 90 s; answer whether",
+		"/token/refresh shares the login bucket.",
+	]);
+}
+
+#[test]
+fn intrinsic_widths_match_chrome_layout_units() {
+	// Chrome 148 max-content widths: CoreText advances in 16.16 (truncated),
+	// GPOS at that scale, the sum ceiled to 1/64 px.
+	let mut fonts = fonts();
+	let cases = [
+		("key schema · MK", mono(10.5), 94.5),
+		("Approved", TextStyle { weight: 600.0, letter_spacing: 0.26, ..sans(13.0) }, 62.078125),
+		("Approved", TextStyle { weight: 600.0, ..sans(13.0) }, 60.0),
+		("Review", TextStyle { weight: 500.0, letter_spacing: -0.042, ..sans(14.0) }, 47.234375),
+		("Workspace settings", TextStyle { weight: 500.0, ..sans(13.0) }, 120.28125),
+	];
+	let para = ParagraphStyle { white_space: WhiteSpace::NoWrap, ..ParagraphStyle::default() };
+	for (text, style, chrome) in cases {
+		let paragraph =
+			layout(&mut fonts, &[InlineItem::Text { text: text.into(), style, span: 0 }], None, &para);
+		assert_eq!(paragraph.max_content, chrome, "{text}");
+	}
+}
+
+/// Glyph ids and x positions of every line.
+fn glyphs(paragraph: &Paragraph) -> Vec<(u16, f32)> {
+	paragraph
+		.lines
+		.iter()
+		.flat_map(|line| &line.runs)
+		.flat_map(|run| &run.glyphs)
+		.map(|g| (g.glyph, g.x))
+		.collect()
+}
+
+#[test]
+fn text_transform_shapes_mapped_text_but_keeps_source_offsets() {
+	let mut fonts = fonts();
+	let para = ParagraphStyle::default();
+	let cases = [
+		(TextTransform::Uppercase, "Chapter  1 of straße", "CHAPTER 1 OF STRASSE"),
+		(TextTransform::Lowercase, "Chapter ONE", "chapter one"),
+		(TextTransform::Capitalize, "don't stop-me now 3d éclair", "Don't Stop-Me Now 3d Éclair"),
+	];
+	for (transform, source, rendered) in cases {
+		let style = TextStyle { transform, ..sans(13.0) };
+		let transformed = layout(&mut fonts, &text(source, &style), None, &para);
+		let reference = layout(&mut fonts, &text(rendered, &sans(13.0)), None, &para);
+		assert_eq!(glyphs(&transformed), glyphs(&reference), "{transform:?} {source:?}");
+		// Runs and carets address the source text.
+		let run = &transformed.lines[0].runs[0];
+		assert_eq!(run.text_range, 0..source.len(), "{transform:?}");
+		let space = source.find(' ').unwrap();
+		let (x, ..) = transformed.caret(7, space);
+		let (reference_x, ..) = reference.caret(7, rendered.find(' ').unwrap());
+		assert!((x - reference_x).abs() < 0.01, "{transform:?}: {x} vs {reference_x}");
+	}
+}

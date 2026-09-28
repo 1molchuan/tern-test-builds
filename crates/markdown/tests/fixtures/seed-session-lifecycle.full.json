@@ -1,0 +1,7 @@
+{
+	"src": "stateDiagram-v2\n  [*] --> Issued: POST /login\n  Issued --> Active: first request\n  Active --> Active: requireSession ok\n  Active --> Refreshed: POST /token/refresh\n  Refreshed --> Active\n  Active --> Expired: 30 days\n  Active --> Revoked: logout or admin revoke\n  Expired --> [*]\n  Revoked --> [*]\n",
+	"skipTitle": false,
+	"html": "<p>stateDiagram-v2 [*] --&gt; Issued: POST /login Issued --&gt; Active: first request Active --&gt; Active: requireSession ok Active --&gt; Refreshed: POST /token/refresh Refreshed --&gt; Active Active --&gt; Expired: 30 days Active --&gt; Revoked: logout or admin revoke Expired --&gt; [*] Revoked --&gt; [*]</p>",
+	"mermaid": [],
+	"heads": []
+}

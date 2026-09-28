@@ -1,0 +1,271 @@
+//! Glyph atlases: texture-array pages (2048² by default) with shelf packing
+//! and page-granular LRU eviction.
+
+use rustc_hash::FxHashMap;
+
+use crate::scene::{GlyphKey, GlyphSource};
+
+/// Atlas page edge in texels.
+const PAGE: u32 = 2048;
+/// Pages in the A8 atlas.
+const MONO_PAGES: u32 = 4;
+/// Pages in the RGBA atlas.
+const COLOR_PAGES: u32 = 2;
+
+/// Page size and page counts of the two atlases.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct AtlasGeometry {
+	/// Page edge in texels.
+	pub page:        u32,
+	/// Pages in the A8 atlas.
+	pub mono_pages:  u32,
+	/// Pages in the RGBA atlas.
+	pub color_pages: u32,
+}
+
+impl Default for AtlasGeometry {
+	fn default() -> Self {
+		Self { page: PAGE, mono_pages: MONO_PAGES, color_pages: COLOR_PAGES }
+	}
+}
+
+/// Where a glyph lives in an atlas plus its bearings (device px).
+#[derive(Copy, Clone, Debug)]
+pub struct GlyphSlot {
+	/// Array layer (page).
+	pub page:  u32,
+	/// Texel x.
+	pub x:     u32,
+	/// Texel y.
+	pub y:     u32,
+	/// Width in texels.
+	pub w:     u32,
+	/// Height in texels.
+	pub h:     u32,
+	/// Bitmap left minus pen x.
+	pub left:  i32,
+	/// Baseline to bitmap top.
+	pub top:   i32,
+	/// True when stored in the color atlas.
+	pub color: bool,
+}
+
+#[derive(Debug, Default)]
+struct Shelf {
+	y: u32,
+	h: u32,
+	x: u32,
+}
+
+#[derive(Debug, Default)]
+struct Page {
+	shelves:   Vec<Shelf>,
+	next_y:    u32,
+	last_used: u64,
+}
+
+impl Page {
+	/// Shelf-allocates `w x h` (plus a 1 texel gutter) on a `edge`² page.
+	fn alloc(&mut self, w: u32, h: u32, edge: u32) -> Option<(u32, u32)> {
+		let (w, h) = (w + 1, h + 1);
+		let mut best: Option<usize> = None;
+		for (i, s) in self.shelves.iter().enumerate() {
+			let fits = s.h >= h && s.h <= h + h / 3 + 2 && s.x + w <= edge;
+			if fits && best.is_none_or(|b| self.shelves[b].h > s.h) {
+				best = Some(i);
+			}
+		}
+		if let Some(i) = best {
+			let s = &mut self.shelves[i];
+			let x = s.x;
+			s.x += w;
+			return Some((x, s.y));
+		}
+		if self.next_y + h > edge || w > edge {
+			return None;
+		}
+		let y = self.next_y;
+		self.next_y += h;
+		self.shelves.push(Shelf { y, h, x: w });
+		Some((0, y))
+	}
+}
+
+/// One texture array (A8 or RGBA) with its pages.
+#[derive(Debug)]
+struct Sheet {
+	texture: wgpu::Texture,
+	view:    wgpu::TextureView,
+	pages:   Vec<Page>,
+	bpp:     u32,
+	edge:    u32,
+}
+
+impl Sheet {
+	fn new(
+		device: &wgpu::Device,
+		format: wgpu::TextureFormat,
+		edge: u32,
+		layers: u32,
+		bpp: u32,
+	) -> Self {
+		let texture = device.create_texture(&wgpu::TextureDescriptor {
+			label: Some("glyph atlas"),
+			size: wgpu::Extent3d {
+				width:                 edge,
+				height:                edge,
+				depth_or_array_layers: layers,
+			},
+			mip_level_count: 1,
+			sample_count: 1,
+			dimension: wgpu::TextureDimension::D2,
+			format,
+			usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+			view_formats: &[],
+		});
+		let view = texture.create_view(&wgpu::TextureViewDescriptor {
+			dimension: Some(wgpu::TextureViewDimension::D2Array),
+			..Default::default()
+		});
+		let pages = (0..layers).map(|_| Page::default()).collect();
+		Self { texture, view, pages, bpp, edge }
+	}
+
+	/// Allocates `w x h`, evicting the least recently used page not touched in
+	/// `frame` when full. Returns the slot and the evicted page, if any.
+	fn alloc(&mut self, w: u32, h: u32, frame: u64) -> Option<(u32, u32, u32, Option<u32>)> {
+		for (i, p) in self.pages.iter_mut().enumerate() {
+			if let Some((x, y)) = p.alloc(w, h, self.edge) {
+				p.last_used = frame;
+				return Some((i as u32, x, y, None));
+			}
+		}
+		let (victim, _) = self
+			.pages
+			.iter()
+			.enumerate()
+			.filter(|(_, p)| p.last_used < frame)
+			.min_by_key(|(_, p)| p.last_used)?;
+		let page = &mut self.pages[victim];
+		*page = Page { last_used: frame, ..Page::default() };
+		let (x, y) = page.alloc(w, h, self.edge)?;
+		Some((victim as u32, x, y, Some(victim as u32)))
+	}
+}
+
+/// Glyph cache over the A8 and RGBA atlases, filled lazily from a
+/// [`GlyphSource`].
+#[derive(Debug)]
+pub struct Atlas {
+	mono:   Sheet,
+	color:  Sheet,
+	glyphs: FxHashMap<u64, Option<GlyphSlot>>,
+}
+
+impl Atlas {
+	/// Creates both texture arrays with `geo`'s page size and counts.
+	pub fn new(device: &wgpu::Device, geo: AtlasGeometry) -> Self {
+		let edge = geo.page.clamp(16, device.limits().max_texture_dimension_2d);
+		let layers = |n: u32| n.clamp(1, device.limits().max_texture_array_layers);
+		Self {
+			mono:   Sheet::new(device, wgpu::TextureFormat::R8Unorm, edge, layers(geo.mono_pages), 1),
+			color:  Sheet::new(
+				device,
+				wgpu::TextureFormat::Rgba8Unorm,
+				edge,
+				layers(geo.color_pages),
+				4,
+			),
+			glyphs: FxHashMap::default(),
+		}
+	}
+
+	/// Forgets every glyph (a new key space, e.g. a new font system).
+	pub fn clear(&mut self) {
+		self.glyphs.clear();
+		for sheet in [&mut self.mono, &mut self.color] {
+			for page in &mut sheet.pages {
+				*page = Page::default();
+			}
+		}
+	}
+
+	/// The A8 array view (binding 4).
+	pub const fn mono_view(&self) -> &wgpu::TextureView {
+		&self.mono.view
+	}
+
+	/// The RGBA array view (binding 5).
+	pub const fn color_view(&self) -> &wgpu::TextureView {
+		&self.color.view
+	}
+
+	/// Looks up (rasterizing and uploading on a miss) the slot for `key`.
+	/// `None` for inkless glyphs or when every page is in use this frame.
+	pub fn get(
+		&mut self,
+		queue: &wgpu::Queue,
+		source: &mut dyn GlyphSource,
+		key: GlyphKey,
+		frame: u64,
+	) -> Option<GlyphSlot> {
+		if let Some(entry) = self.glyphs.get(&key.0) {
+			let slot = (*entry)?;
+			let sheet = if slot.color {
+				&mut self.color
+			} else {
+				&mut self.mono
+			};
+			sheet.pages[slot.page as usize].last_used = frame;
+			return Some(slot);
+		}
+		let Some(img) = source.rasterize(key) else {
+			self.glyphs.insert(key.0, None);
+			return None;
+		};
+		if img.width == 0 || img.height == 0 {
+			self.glyphs.insert(key.0, None);
+			return None;
+		}
+		let color = img.color;
+		let sheet = if color {
+			&mut self.color
+		} else {
+			&mut self.mono
+		};
+		let (w, h) = (img.width.min(sheet.edge - 1), img.height.min(sheet.edge - 1));
+		let need = (w * h * sheet.bpp) as usize;
+		if img.data.len() < (img.width * img.height * sheet.bpp) as usize || need == 0 {
+			self.glyphs.insert(key.0, None);
+			return None;
+		}
+		let (page, x, y, evicted) = sheet.alloc(w, h, frame)?;
+		queue.write_texture(
+			wgpu::TexelCopyTextureInfo {
+				texture:   &sheet.texture,
+				mip_level: 0,
+				origin:    wgpu::Origin3d { x, y, z: page },
+				aspect:    wgpu::TextureAspect::All,
+			},
+			&img.data,
+			wgpu::TexelCopyBufferLayout {
+				offset:         0,
+				bytes_per_row:  Some(img.width * sheet.bpp),
+				rows_per_image: Some(img.height),
+			},
+			wgpu::Extent3d {
+				width:                 w,
+				height:                h,
+				depth_or_array_layers: 1,
+			},
+		);
+		if let Some(p) = evicted {
+			self
+				.glyphs
+				.retain(|_, s| s.is_none_or(|s| s.color != color || s.page != p));
+		}
+		let slot = GlyphSlot { page, x, y, w, h, left: img.left, top: img.top, color };
+		self.glyphs.insert(key.0, Some(slot));
+		Some(slot)
+	}
+}

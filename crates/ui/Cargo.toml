@@ -1,0 +1,25 @@
+[package]
+name = "stencil-ui"
+description = "Retained UI toolkit: document tree, CSS cascade, layout, paint and layers, events, animation, scrolling and text input."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+glam.workspace = true
+resvg.workspace = true
+rustc-hash.workspace = true
+slotmap.workspace = true
+smallvec.workspace = true
+stencil-css.workspace = true
+stencil-gfx.workspace = true
+stencil-macros.workspace = true
+stencil-text.workspace = true
+taffy.workspace = true
+tiny-skia.workspace = true
+usvg.workspace = true
+web-time.workspace = true
+
+[lints]
+workspace = true

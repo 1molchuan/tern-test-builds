@@ -1,0 +1,69 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Next.js
+**/.next/
+**/.next.test/
+**/out/
+**/build/
+
+# Production / bundler output
+**/dist/
+
+# SolidStart / Vinxi (apps/web dev cache + production build)
+**/.vinxi/
+**/.output/
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
+# Testing
+coverage/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Rust (Cargo workspace at the root)
+/target/
+**/*.rs.bk
+
+# Session scratch — local-only
+/.plan/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Vercel
+.vercel
+
+# Local research builds
+research/reel/target/
+
+.repowise/
+
+apps/pws/pws
+
+apps/auth/auth

@@ -1,0 +1,310 @@
+[workspace]
+members = ["crates/*"]
+# Patched third-party sources (see `[patch.crates-io]`) and the repo's standalone
+# crates (the poster wasm crate, research experiments) are not members.
+exclude = ["vendor/*", "packages/ui/crate", "research"]
+resolver = "3"
+
+# Members inherit every key here (`version.workspace = true`, …) and opt into
+# the lint policy below with `[lints] workspace = true`.
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+authors = ["Stencil Labs, Inc."]
+
+# All dependency versions and feature unions live here; member crates use
+# `dep.workspace = true` and never select dependency features locally.
+[workspace.dependencies]
+# Workspace crates.
+stencil-app = { path = "crates/app" }
+stencil-css = { path = "crates/css" }
+stencil-diagram = { path = "crates/diagram" }
+stencil-engine = { path = "crates/engine" }
+stencil-gfx = { path = "crates/gfx" }
+stencil-icons = { path = "crates/icons" }
+stencil-kit = { path = "crates/kit" }
+stencil-macros = { path = "crates/macros" }
+stencil-markdown = { path = "crates/markdown" }
+stencil-platform = { path = "crates/platform" }
+stencil-text = { path = "crates/text" }
+stencil-ui = { path = "crates/ui" }
+stencil-window = { path = "crates/window" }
+
+bytemuck = { version = "1.25.2", features = ["derive"] }
+console_error_panic_hook = "0.1.7"
+cssparser = "0.38.0"
+dispatch2 = "0.3.1"
+glam = "0.33.11"
+harfrust = "0.13.3"
+# `js`: `Timestamp::now` and the system time zone through the JS runtime on
+# wasm32-unknown-unknown (inert on other targets).
+jiff = { version = "0.2.37", features = ["js"] }
+js-sys = "0.3"
+merman = { version = "0.8.0-alpha.6", default-features = false, features = ["svg"] }
+objc2 = "0.6.4"
+objc2-app-kit = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-core-text = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-quartz-core = "0.3.2"
+parking_lot = "0.12.5"
+png = "0.18.1"
+pollster = "1.0.1"
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+regex = "1.13.1"
+resvg = "0.48.1"
+rustc-hash = "2.1.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.10.9"
+skrifa = "0.47.0"
+slotmap = "1.1.1"
+smallvec = { version = "1.15", features = ["union", "const_generics"] }
+syn = { version = "2", features = ["full"] }
+taffy = { version = "0.14.0", default-features = false, features = ["std", "flexbox", "grid", "block_layout", "calc", "content_size"] }
+thiserror = "2.0.21"
+tiny-skia = "0.12.0"
+unicode-linebreak = "0.1.5"
+unicode-segmentation = "1.13.3"
+# Blocking HTTP/1.1 client for Reel's local AI endpoint; plain `http://` only,
+# so no TLS or compression features.
+ureq = { version = "3.4.2", default-features = false }
+usvg = "0.48.1"
+# `just web` builds through wasm-pack, which fetches the bindgen CLI matching
+# the locked version.
+wasm-bindgen = "0.2.129"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+	"AddEventListenerOptions",
+	"Clipboard",
+	"ClipboardEvent",
+	"CompositionEvent",
+	"CssStyleDeclaration",
+	"DataTransfer",
+	"Document",
+	"DomRect",
+	"DomRectReadOnly",
+	"Element",
+	"Event",
+	"EventTarget",
+	"FocusEvent",
+	"FocusOptions",
+	"HtmlCanvasElement",
+	"HtmlElement",
+	"HtmlTextAreaElement",
+	"InputEvent",
+	"KeyboardEvent",
+	"MediaQueryList",
+	"MouseEvent",
+	"Navigator",
+	"Node",
+	"Performance",
+	"PointerEvent",
+	"ResizeObserver",
+	"ResizeObserverEntry",
+	"UiEvent",
+	"WheelEvent",
+	"Window",
+	"console",
+] }
+# `std::time::Instant` on native; `performance.now()` on wasm32-unknown-unknown.
+web-time = "1.1.0"
+# Metal on macOS, DX12 on Windows, the browser's WebGPU on wasm32; no
+# Vulkan/GL backends or extra shader frontends to compile.
+wgpu = { version = "30.0.1", default-features = false, features = ["dx12", "metal", "parking_lot", "std", "webgpu", "wgsl"] }
+# The Win32 host (stencil-platform on Windows).
+windows-sys = { version = "0.61.2", features = [
+	"Win32_Foundation",
+	"Win32_Graphics_Dwm",
+	"Win32_Graphics_Gdi",
+	"Win32_System_DataExchange",
+	"Win32_System_LibraryLoader",
+	"Win32_System_Memory",
+	"Win32_System_Ole",
+	"Win32_System_Performance",
+	"Win32_System_Registry",
+	"Win32_System_SystemServices",
+	"Win32_UI_Controls",
+	"Win32_UI_HiDpi",
+	"Win32_UI_Input_Ime",
+	"Win32_UI_Input_KeyboardAndMouse",
+	"Win32_UI_WindowsAndMessaging",
+] }
+
+[workspace.lints.rust]
+# ──────────────────────────────────────────────────────────────────────────────
+# Rust Lint Levels
+# ──────────────────────────────────────────────────────────────────────────────
+mismatched_lifetime_syntaxes = "allow"
+missing_docs = "warn"                  # Every public symbol documented
+
+[workspace.lints.clippy]
+# ──────────────────────────────────────────────────────────────────────────────
+# Base Lint Levels
+# ──────────────────────────────────────────────────────────────────────────────
+all = { level = "warn", priority = -1 }
+correctness = { level = "deny", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Synchronization Policy
+# ──────────────────────────────────────────────────────────────────────────────
+disallowed_macros = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Meta: Lint Attributes
+# ──────────────────────────────────────────────────────────────────────────────
+allow_attributes_without_reason = "warn" # Enforce reason for all #[allow]
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Safety & Unsafe Code
+# ──────────────────────────────────────────────────────────────────────────────
+borrow_as_ptr = "allow"
+cast_ptr_alignment = "allow"
+ptr_as_ptr = "allow"
+ref_as_ptr = "allow"
+undocumented_unsafe_blocks = "warn"
+unsafe_derive_deserialize = "allow"
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Numeric Casts & Conversions
+# ──────────────────────────────────────────────────────────────────────────────
+cast_lossless = "allow"            # u32 as u64 - 'as' is cleaner than From
+cast_possible_truncation = "allow" # u64 as u32 - often intentional
+cast_possible_wrap = "allow"       # u32 as i32 - can be intentional
+cast_precision_loss = "allow"      # f64 as f32 - sometimes acceptable
+cast_sign_loss = "allow"           # i32 as u32 - sometimes needed
+tuple_array_conversions = "allow"  # Non-Into conversion is more clear
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Floating Point
+# ──────────────────────────────────────────────────────────────────────────────
+float_cmp = "allow"        # Tests mostly do this + we know what we're doing
+imprecise_flops = "allow"  # hypot/ln_1p trade speed for range geometry never needs
+suboptimal_flops = "allow" # a * b + c stays as written; mul_add changes rounding
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Functions & Closures
+# ──────────────────────────────────────────────────────────────────────────────
+inline_always = "allow"                      # Needed for performance-critical code
+must_use_candidate = "allow"                 # Only lifecycle guards opt into #[must_use]
+needless_pass_by_value = "allow"
+redundant_closure_for_method_calls = "allow" # .map(ToString::to_string) can be clearer
+return_self_not_must_use = "allow"           # Builder chains do not require #[must_use]
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Structs & Types
+# ──────────────────────────────────────────────────────────────────────────────
+inconsistent_struct_constructor = "allow"
+missing_fields_in_debug = "allow"         # Not every field needs to be in Debug output
+struct_excessive_bools = "allow"          # Usually with builders
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Pattern Matching
+# ──────────────────────────────────────────────────────────────────────────────
+match_same_arms = "allow"                    # Can be intentional for clarity
+match_wildcard_for_single_variants = "allow" # _ can be clearer than listing variants
+option_if_let_else = "allow"                 # match/if-let-else often clearer
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Imports & Module Organization
+# ──────────────────────────────────────────────────────────────────────────────
+enum_glob_use = "allow"
+items_after_statements = "allow" # Sometimes more readable
+wildcard_imports = "allow"       # Cleaner for preludes and test modules
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Variables & Type Inference
+# ──────────────────────────────────────────────────────────────────────────────
+let_underscore_untyped = "allow" # Type obvious from context
+many_single_char_names = "allow" # x, y, w, h, r, g, b, a are the geometry/color vocabulary
+similar_names = "allow"          # 'req' and 'res' together are fine
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Literals & Formatting
+# ──────────────────────────────────────────────────────────────────────────────
+tabs_in_doc_comments = "allow" # rustfmt (hard_tabs + format_code_in_doc_comments) emits them
+unreadable_literal = "allow"   # 10_000_000 vs 0xDEADBEEF is context dependent
+verbose_bit_mask = "allow"     # Explicit bit patterns can be clearer than hex
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Code Style
+# ──────────────────────────────────────────────────────────────────────────────
+assert_is_empty = "allow"             # assert!(x.is_empty()) is fine
+default_trait_access = "allow"        # Default::default() sometimes clearer
+significant_drop_tightening = "allow" # We pay attention to this already
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Documentation
+# ──────────────────────────────────────────────────────────────────────────────
+missing_errors_doc = "allow" # Documenting every error return is often redundant
+missing_panics_doc = "allow" # Not every panic needs docs, especially assert!
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Complexity
+# ──────────────────────────────────────────────────────────────────────────────
+too_many_arguments = "allow" # Argument count is rarely the real complexity signal
+too_many_lines = "allow"     # Arbitrary limits don't account for necessary complexity
+
+# Line tables for workspace members keep panics and crash backtraces at
+# file:line; `unpacked` leaves the DWARF in the object files Mach-O's debug map
+# points at (`off` would drop it). Mirrored in .cargo/config.toml so user-global
+# [profile.dev] config cannot override it.
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+# Dependencies are optimized even in dev: the edit loop renders and inspects
+# frames, and wgpu/naga and the rest of the render path crawl at opt-level 0.
+# They compile once per target dir; members stay at opt-level 0 on cranelift
+# (.cargo/config.toml).
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+# Broad framework bindings: defer codegen to the few items we actually call.
+[profile.dev.package.objc2-app-kit]
+hint-mostly-unused = true
+[profile.dev.package.objc2-foundation]
+hint-mostly-unused = true
+[profile.dev.package.objc2-core-graphics]
+hint-mostly-unused = true
+[profile.dev.package.objc2-core-text]
+hint-mostly-unused = true
+[profile.dev.package.objc2-quartz-core]
+hint-mostly-unused = true
+
+[profile.release]
+opt-level = 3
+debug = false
+incremental = true
+lto = "thin"
+codegen-units = 1
+strip = true
+# Same codegen as `release` split across 16 codegen units so a one-crate edit
+# does not re-optimize the world. `cargo build --profile release-dev`.
+[profile.release-dev]
+inherits = "release"
+codegen-units = 16
+
+# `release` with symbols kept for `samply`/Instruments.
+# `cargo build --profile release-profiling`.
+[profile.release-profiling]
+inherits = "release"
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+strip = "none"
+
+# merman-render 0.8.0-alpha.6 with `// stencil patch:` fixes that match the web
+# prototype's mermaid 11.16 (PLAN.md, diagram section). Drop once upstream ships them.
+[patch.crates-io]
+merman-render = { path = "vendor/merman-render" }

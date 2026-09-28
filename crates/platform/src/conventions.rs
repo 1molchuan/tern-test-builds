@@ -1,0 +1,372 @@
+//! AppKit's input conventions for the hosts that have no AppKit (the web and
+//! Windows): which physical modifier is the shortcut key, the Edit-menu key
+//! equivalents and text-field key bindings, `NSEvent.characters` of named
+//! keys, and multi-click counting. Each host reads its native events into
+//! [`Key`] + [`Held`] and resolves them here, so both report what the macOS
+//! host reports for the same interaction.
+
+use crate::{EditCommand, Key, Modifiers, MouseButton, Point};
+
+/// Which platform's keyboard conventions apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keymap {
+	/// macOS / iOS: ⌘ is the shortcut modifier, ⌥ moves by words.
+	#[cfg_attr(
+		all(windows, not(test)),
+		expect(dead_code, reason = "Windows always uses the PC keymap")
+	)]
+	Apple,
+	/// Windows, Linux, `ChromeOS`: Ctrl is the shortcut modifier (reported as
+	/// [`Modifiers::cmd`], with the Windows/Super key as `ctrl`) and moves by
+	/// words.
+	Pc,
+}
+
+/// Physical modifier keys held during an event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+	/// Shift.
+	pub shift: bool,
+	/// Control.
+	pub ctrl:  bool,
+	/// Alt / Option.
+	pub alt:   bool,
+	/// Meta: ⌘ on Apple keyboards, the Windows/Super key elsewhere.
+	pub meta:  bool,
+}
+
+impl Held {
+	/// Stencil modifiers under `keymap`: the shortcut key is always `cmd`.
+	pub const fn modifiers(self, keymap: Keymap) -> Modifiers {
+		match keymap {
+			Keymap::Apple => {
+				Modifiers { shift: self.shift, ctrl: self.ctrl, alt: self.alt, cmd: self.meta }
+			},
+			Keymap::Pc => {
+				Modifiers { shift: self.shift, ctrl: self.meta, alt: self.alt, cmd: self.ctrl }
+			},
+		}
+	}
+
+	/// The platform's shortcut modifier (⌘ or Ctrl).
+	const fn shortcut(self, keymap: Keymap) -> bool {
+		match keymap {
+			Keymap::Apple => self.meta,
+			Keymap::Pc => self.ctrl,
+		}
+	}
+}
+
+/// What an unconsumed key-down means beyond [`Event::Key`](crate::Event::Key).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Binding {
+	/// An Edit-menu key equivalent (⌘A, ⌘Z, ⇧⌘Z; Ctrl+Y redo on PCs); the
+	/// host keeps the key when the command is not consumed.
+	Menu(EditCommand),
+	/// A key the text system consumes while a field is focused, with the
+	/// command its key binding resolves to (`None`: swallowed, like AppKit's
+	/// unbound selectors).
+	Text(Option<EditCommand>),
+}
+
+/// Whether a text field has input focus
+/// ([`Host::set_text_input`](crate::Host::set_text_input)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextInput {
+	/// No field is focused.
+	Off,
+	/// A field is focused; editing keys go to the text system.
+	On,
+}
+
+/// The binding of an unconsumed key-down: Edit-menu equivalents always,
+/// editing keys only while text input is on (`text_input`). Printable keys
+/// return `None` so they are typed, and other shortcuts (⌘R, Ctrl+L, …) fall
+/// through to the browser or the system.
+pub fn binding(key: Key, held: Held, keymap: Keymap, text_input: TextInput) -> Option<Binding> {
+	if held.shortcut(keymap) && !held.alt {
+		let letter = match key {
+			Key::Char(ch) => Some(ch.to_ascii_lowercase()),
+			_ => None,
+		};
+		let menu = match (letter, keymap) {
+			(Some('a'), _) => Some(EditCommand::SelectAll),
+			(Some('z'), _) if held.shift => Some(EditCommand::Redo),
+			(Some('z'), _) => Some(EditCommand::Undo),
+			(Some('y'), Keymap::Pc) => Some(EditCommand::Redo),
+			_ => None,
+		};
+		if let Some(command) = menu {
+			return Some(Binding::Menu(command));
+		}
+	}
+	if text_input == TextInput::Off {
+		return None;
+	}
+	match keymap {
+		Keymap::Apple => apple_binding(key, held),
+		Keymap::Pc => pc_binding(key, held),
+	}
+}
+
+/// macOS standard key bindings (`StandardKeyBinding.dict`) for a key the
+/// text system receives; `None` passes it on (typing, browser shortcuts).
+const fn apple_binding(key: Key, held: Held) -> Option<Binding> {
+	use EditCommand::*;
+	let extend = held.shift;
+	let command = match key {
+		Key::Backspace if held.meta => DeleteToLineStart,
+		Key::Backspace if held.alt => DeleteWordBackward,
+		Key::Backspace => DeleteBackward,
+		Key::Delete if held.alt => DeleteWordForward,
+		Key::Delete => DeleteForward,
+		Key::Left if held.meta => MoveLineStart { extend },
+		Key::Left if held.alt => MoveWordLeft { extend },
+		Key::Left => MoveLeft { extend },
+		Key::Right if held.meta => MoveLineEnd { extend },
+		Key::Right if held.alt => MoveWordRight { extend },
+		Key::Right => MoveRight { extend },
+		Key::Up if held.meta => MoveDocStart { extend },
+		Key::Up if held.alt => MoveLineStart { extend },
+		Key::Up => MoveUp { extend },
+		Key::Down if held.meta => MoveDocEnd { extend },
+		Key::Down if held.alt => MoveLineEnd { extend },
+		Key::Down => MoveDown { extend },
+		// Unshifted Home/End/Page keys scroll; the field has nothing to scroll.
+		Key::Home if extend => MoveDocStart { extend },
+		Key::End if extend => MoveDocEnd { extend },
+		Key::Home | Key::End | Key::PageUp | Key::PageDown => return Some(Binding::Text(None)),
+		Key::Enter => InsertNewline,
+		Key::Tab if extend => return Some(Binding::Text(None)),
+		Key::Tab => InsertTab,
+		Key::Escape => Cancel,
+		_ if held.ctrl && !held.meta => return Some(Binding::Text(emacs_binding(key))),
+		_ => return None,
+	};
+	Some(Binding::Text(Some(command)))
+}
+
+/// The Emacs-style ⌃ bindings macOS text fields honor.
+const fn emacs_binding(key: Key) -> Option<EditCommand> {
+	use EditCommand::*;
+	let Key::Char(ch) = key else {
+		return None;
+	};
+	let extend = false;
+	Some(match ch.to_ascii_lowercase() {
+		'a' => MoveLineStart { extend },
+		'e' => MoveLineEnd { extend },
+		'b' => MoveLeft { extend },
+		'f' => MoveRight { extend },
+		'p' => MoveUp { extend },
+		'n' => MoveDown { extend },
+		'h' => DeleteBackward,
+		'd' => DeleteForward,
+		_ => return None,
+	})
+}
+
+/// Windows/Linux text-field bindings for a key the text system receives;
+/// `None` passes it on (typing, shortcuts such as Alt+← back).
+const fn pc_binding(key: Key, held: Held) -> Option<Binding> {
+	use EditCommand::*;
+	let extend = held.shift;
+	if held.alt || held.meta {
+		return None;
+	}
+	let command = match key {
+		Key::Backspace if held.ctrl => DeleteWordBackward,
+		Key::Backspace => DeleteBackward,
+		Key::Delete if held.ctrl => DeleteWordForward,
+		Key::Delete => DeleteForward,
+		Key::Left if held.ctrl => MoveWordLeft { extend },
+		Key::Left => MoveLeft { extend },
+		Key::Right if held.ctrl => MoveWordRight { extend },
+		Key::Right => MoveRight { extend },
+		Key::Up if held.ctrl => MoveLineStart { extend },
+		Key::Up => MoveUp { extend },
+		Key::Down if held.ctrl => MoveLineEnd { extend },
+		Key::Down => MoveDown { extend },
+		Key::Home if held.ctrl => MoveDocStart { extend },
+		Key::Home => MoveLineStart { extend },
+		Key::End if held.ctrl => MoveDocEnd { extend },
+		Key::End => MoveLineEnd { extend },
+		Key::PageUp | Key::PageDown => return Some(Binding::Text(None)),
+		Key::Enter => InsertNewline,
+		Key::Tab if extend || held.ctrl => return None,
+		Key::Tab => InsertTab,
+		Key::Escape => Cancel,
+		_ => return None,
+	};
+	Some(Binding::Text(Some(command)))
+}
+
+/// `NSEvent.characters` of a named key: the control character of
+/// Return/Tab/Delete/Escape or the `NSFunctionKey` private-use character of
+/// a navigation key. `None` for printable and unnamed keys.
+pub const fn named_characters(key: Key) -> Option<char> {
+	Some(match key {
+		Key::Enter => '\r',
+		Key::Tab => '\t',
+		Key::Backspace => '\u{7f}',
+		Key::Escape => '\u{1b}',
+		Key::Up => '\u{f700}',
+		Key::Down => '\u{f701}',
+		Key::Left => '\u{f702}',
+		Key::Right => '\u{f703}',
+		Key::Delete => '\u{f728}',
+		Key::Home => '\u{f729}',
+		Key::End => '\u{f72b}',
+		Key::PageUp => '\u{f72c}',
+		Key::PageDown => '\u{f72d}',
+		Key::Space => ' ',
+		Key::Char(_) | Key::Other(_) => return None,
+	})
+}
+
+/// `NSEvent.characters` of function key F`n` (`NSF1FunctionKey` is
+/// U+F704), for F1–F35.
+pub fn function_key_characters(n: u32) -> Option<char> {
+	(1..=35)
+		.contains(&n)
+		.then(|| char::from_u32(0xf703 + n))
+		.flatten()
+}
+
+/// [`Event::Magnify`](crate::Event::Magnify) delta of a Ctrl+wheel `dy`
+/// (px): the inverse of Chrome's pinch-to-wheel mapping (browsers and
+/// Windows precision touchpads report pinches as Ctrl+wheel, which Chrome
+/// zooms by `exp(-dy / 100)`).
+pub fn wheel_magnification(dy: f64) -> f64 {
+	(-dy / 100.0).exp() - 1.0
+}
+
+/// How close in time and space the presses of one multi-click must be.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MultiClick {
+	/// Longest gap between presses, in seconds.
+	pub interval: f64,
+	/// Farthest a press may be from the previous one, in points.
+	pub slop:     f64,
+}
+
+/// A pointer press, remembered to count multi-clicks like AppKit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Press {
+	/// Host clock time of the press, in seconds.
+	pub time:   f64,
+	/// Where it happened.
+	pub pos:    Point,
+	/// Button pressed.
+	pub button: MouseButton,
+	/// Click count it was reported with.
+	pub clicks: u32,
+}
+
+impl Press {
+	/// The press of `button` at `time` and `pos`: it continues `last`'s
+	/// multi-click (one more click) when it is the same button within
+	/// `limits`, else it starts a new one.
+	pub fn next(
+		last: Option<Self>,
+		time: f64,
+		pos: Point,
+		button: MouseButton,
+		limits: MultiClick,
+	) -> Self {
+		let clicks = last
+			.filter(|last| {
+				last.button == button
+					&& time - last.time <= limits.interval
+					&& (pos.x - last.pos.x).hypot(pos.y - last.pos.y) <= limits.slop
+			})
+			.map_or(1, |last| last.clicks + 1);
+		Self { time, pos, button, clicks }
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	const PLAIN: Held = Held { shift: false, ctrl: false, alt: false, meta: false };
+	const CTRL: Held = Held { ctrl: true, ..PLAIN };
+
+	#[test]
+	fn pc_shortcut_key_is_ctrl_and_super_is_ctrl_modifier() {
+		let held = Held { ctrl: true, meta: true, ..PLAIN };
+		assert_eq!(held.modifiers(Keymap::Pc), Modifiers {
+			shift: false,
+			ctrl:  true,
+			alt:   false,
+			cmd:   true,
+		});
+		let super_only = Held { meta: true, ..PLAIN }.modifiers(Keymap::Pc);
+		assert!(super_only.ctrl && !super_only.cmd);
+	}
+
+	#[test]
+	fn menu_equivalents_apply_without_text_input_but_not_with_alt() {
+		let redo = binding(Key::Char('Y'), CTRL, Keymap::Pc, TextInput::Off);
+		assert_eq!(redo, Some(Binding::Menu(EditCommand::Redo)));
+		let shifted =
+			binding(Key::Char('Z'), Held { shift: true, ..CTRL }, Keymap::Pc, TextInput::Off);
+		assert_eq!(shifted, Some(Binding::Menu(EditCommand::Redo)));
+		// Ctrl+Alt is AltGr on Windows: typing, not a shortcut.
+		let altgr = binding(Key::Char('z'), Held { alt: true, ..CTRL }, Keymap::Pc, TextInput::On);
+		assert_eq!(altgr, None);
+		// ⌘Y is not redo on a Mac.
+		let apple = Held { meta: true, ..PLAIN };
+		assert_eq!(binding(Key::Char('y'), apple, Keymap::Apple, TextInput::Off), None);
+	}
+
+	#[test]
+	fn editing_keys_bind_only_while_text_input_is_on() {
+		assert_eq!(binding(Key::Left, CTRL, Keymap::Pc, TextInput::Off), None);
+		assert_eq!(
+			binding(Key::Left, Held { shift: true, ..CTRL }, Keymap::Pc, TextInput::On),
+			Some(Binding::Text(Some(EditCommand::MoveWordLeft { extend: true })))
+		);
+		assert_eq!(
+			binding(Key::Home, CTRL, Keymap::Pc, TextInput::On),
+			Some(Binding::Text(Some(EditCommand::MoveDocStart { extend: false })))
+		);
+		// Ctrl+Tab and Shift+Tab leave the field to the host.
+		assert_eq!(binding(Key::Tab, CTRL, Keymap::Pc, TextInput::On), None);
+		// Typing passes through.
+		assert_eq!(binding(Key::Char('q'), PLAIN, Keymap::Pc, TextInput::On), None);
+	}
+
+	#[test]
+	fn apple_control_letters_follow_emacs_bindings_and_swallow_the_rest() {
+		assert_eq!(
+			binding(Key::Char('e'), CTRL, Keymap::Apple, TextInput::On),
+			Some(Binding::Text(Some(EditCommand::MoveLineEnd { extend: false })))
+		);
+		assert_eq!(
+			binding(Key::Char('q'), CTRL, Keymap::Apple, TextInput::On),
+			Some(Binding::Text(None))
+		);
+	}
+
+	#[test]
+	fn function_key_characters_cover_f1_to_f35() {
+		assert_eq!(function_key_characters(1), Some('\u{f704}'));
+		assert_eq!(function_key_characters(35), Some('\u{f726}'));
+		assert_eq!(function_key_characters(0), None);
+		assert_eq!(function_key_characters(36), None);
+	}
+
+	#[test]
+	fn multi_clicks_need_same_button_close_in_time_and_space() {
+		let limits = MultiClick { interval: 0.5, slop: 4.0 };
+		let at = |x| Point { x, y: 0.0 };
+		let first = Press::next(None, 0.0, at(0.0), MouseButton::Left, limits);
+		let second = Press::next(Some(first), 0.4, at(3.0), MouseButton::Left, limits);
+		let third = Press::next(Some(second), 0.8, at(3.0), MouseButton::Left, limits);
+		assert_eq!((first.clicks, second.clicks, third.clicks), (1, 2, 3));
+		assert_eq!(Press::next(Some(third), 1.4, at(3.0), MouseButton::Left, limits).clicks, 1);
+		assert_eq!(Press::next(Some(third), 0.9, at(8.0), MouseButton::Left, limits).clicks, 1);
+		assert_eq!(Press::next(Some(third), 0.9, at(3.0), MouseButton::Right, limits).clicks, 1);
+	}
+}

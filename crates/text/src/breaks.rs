@@ -1,0 +1,223 @@
+//! CSS white-space processing and UAX #14 break opportunities.
+
+use unicode_linebreak::BreakOpportunity;
+
+use crate::{fonts::TextTransform, layout::WhiteSpace};
+
+/// Line break opportunity after a grapheme cluster.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Break {
+	/// No break allowed.
+	#[default]
+	None,
+	/// Soft wrap opportunity.
+	Allowed,
+	/// Forced break.
+	Mandatory,
+}
+
+/// Whether `ch` is CSS document white space collapsed by `white-space: normal`.
+const fn collapsible(ch: char) -> bool {
+	matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{c}')
+}
+
+/// Whether `ch` continues a word for `text-transform: capitalize` (letters,
+/// digits, combining marks and in-word apostrophes, like ICU word breaking of
+/// `don't`).
+fn continues_word(ch: char) -> bool {
+	ch.is_alphanumeric()
+		|| matches!(ch, '\'' | '\u{2019}' | '_')
+		|| matches!(ch as u32, 0x300..=0x36f | 0x1ab0..=0x1aff | 0x1dc0..=0x1dff | 0x20d0..=0x20ff)
+}
+
+/// Appends `ch` (from source byte `at`) to `out` with `text-transform`
+/// applied, mapping every output byte back to `at`.
+fn push(out: &mut String, map: &mut Vec<u32>, at: usize, ch: char, transform: TextTransform) {
+	let before = out.len();
+	match transform {
+		TextTransform::None => out.push(ch),
+		TextTransform::Uppercase => out.extend(ch.to_uppercase()),
+		TextTransform::Lowercase => out.extend(ch.to_lowercase()),
+		TextTransform::Capitalize => {
+			// Titlecase is uppercase for every letter except a few digraphs.
+			let word_start = out
+				.chars()
+				.next_back()
+				.is_none_or(|prev| !continues_word(prev));
+			if word_start && ch.is_alphabetic() {
+				out.extend(ch.to_uppercase());
+			} else {
+				out.push(ch);
+			}
+		},
+	}
+	map.extend(std::iter::repeat_n(at as u32, out.len() - before));
+}
+
+/// Appends `text` to `out` with CSS white-space processing for `mode` and
+/// then `text-transform`, pushing for every output byte the source byte
+/// offset it came from into `map`. `prev_space` carries "last output was a
+/// collapsible space" across items (start it `true` to drop leading spaces of
+/// the paragraph).
+pub fn process(
+	text: &str,
+	mode: WhiteSpace,
+	transform: TextTransform,
+	out: &mut String,
+	map: &mut Vec<u32>,
+	prev_space: &mut bool,
+) {
+	out.reserve(text.len());
+	map.reserve(text.len());
+	match mode {
+		WhiteSpace::Normal | WhiteSpace::NoWrap => {
+			for (at, ch) in text.char_indices() {
+				if collapsible(ch) {
+					if !*prev_space {
+						out.push(' ');
+						map.push(at as u32);
+						*prev_space = true;
+					}
+				} else {
+					push(out, map, at, ch, transform);
+					*prev_space = false;
+				}
+			}
+		},
+		WhiteSpace::Pre | WhiteSpace::PreWrap => {
+			let mut chars = text.char_indices().peekable();
+			while let Some((at, ch)) = chars.next() {
+				let ch = match ch {
+					'\r' if chars.peek().is_some_and(|&(_, next)| next == '\n') => continue,
+					'\r' => '\n',
+					ch => ch,
+				};
+				push(out, map, at, ch, transform);
+			}
+			*prev_space = false;
+		},
+	}
+}
+
+/// Calls `mark(byte_offset, break)` for every break opportunity before the
+/// end of `text` (the break is *before* `byte_offset`), following Blink's
+/// `LazyLineBreakIterator` for `word-break: normal`: a break after every run
+/// of spaces, Blink's fast pair table for Latin-1 (with its ASCII tailoring,
+/// e.g. no break after `/` or before `/`), and UAX #14 (ICU's role) for the
+/// rest.
+pub fn opportunities(text: &str, mut mark: impl FnMut(usize, Break)) {
+	let mut uax = unicode_linebreak::linebreaks(text).peekable();
+	let (mut last, mut last_last) = (None::<char>, None::<char>);
+	for (at, ch) in text.char_indices() {
+		let mut here = None;
+		while let Some(&(pos, opportunity)) = uax.peek() {
+			if pos < at {
+				uax.next();
+				continue;
+			}
+			if pos == at {
+				here = Some(opportunity);
+			}
+			break;
+		}
+		if let Some(prev) = last {
+			let brk = pair_break(last_last, prev, ch, here);
+			if brk != Break::None {
+				mark(at, brk);
+			}
+		}
+		last_last = last;
+		last = Some(ch);
+	}
+}
+
+/// Blink's breakable spaces (`LazyLineBreakIterator::IsBreakableSpace`).
+const fn breakable_space(ch: char) -> bool {
+	matches!(ch, ' ' | '\t' | '\n')
+}
+
+/// Break opportunity between `last` and `ch` (`last_last` before them) given
+/// the UAX #14 result `uax` at that position.
+fn pair_break(
+	last_last: Option<char>,
+	last: char,
+	ch: char,
+	uax: Option<BreakOpportunity>,
+) -> Break {
+	let from_uax = |uax: Option<BreakOpportunity>| match uax {
+		Some(BreakOpportunity::Mandatory) => Break::Mandatory,
+		Some(BreakOpportunity::Allowed) => Break::Allowed,
+		None => Break::None,
+	};
+	if uax == Some(BreakOpportunity::Mandatory) {
+		return Break::Mandatory;
+	}
+	// `BreakSpaceType::kAfterSpaceRun`.
+	if breakable_space(ch) {
+		return Break::None;
+	}
+	if breakable_space(last) {
+		return Break::Allowed;
+	}
+	// `ShouldBreakFast`.
+	let (a, b) = (u32::from(last), u32::from(ch));
+	if a < 0x21 || b < 0x21 {
+		return Break::None;
+	}
+	if last == '-' {
+		if b > 0x7f {
+			return from_uax(uax);
+		}
+		if ch.is_ascii_digit() {
+			// A minus sign unless it follows an alphanumeric ('ABCD-1234').
+			return if last_last.is_some_and(|c| c.is_ascii_alphanumeric()) {
+				Break::Allowed
+			} else {
+				Break::None
+			};
+		}
+	}
+	if a <= 0xff && b <= 0xff {
+		let can = if a <= 0x7f && b <= 0x7f {
+			ascii_pair(last, ch)
+		} else {
+			isolated_pair(last, ch)
+		};
+		return if can { Break::Allowed } else { Break::None };
+	}
+	from_uax(uax)
+}
+
+/// Blink's `LineBreakData::FillAscii` table for printable ASCII pairs: breaks
+/// before opening brackets and after `-` / `?`, never before closing
+/// punctuation or after letters, digits and a few symbols.
+const fn ascii_pair(a: char, b: char) -> bool {
+	if matches!(
+		a,
+		'$' | '\'' | '(' | '/' | '0'..='9' | '<' | '@' | 'A'..='Z' | '[' | '^'..='`' | 'a'..='z' | '{' | '\x7f'
+	) {
+		return false;
+	}
+	if matches!(b, '!' | ')' | ',' | '.' | '/' | ':' | ';' | '?' | ']' | '}') {
+		return false;
+	}
+	if a == '?' && matches!(b, '"' | '\'') {
+		return false;
+	}
+	if a == '-' && (b == '$' || b.is_ascii_digit()) {
+		return false;
+	}
+	matches!(b, '(' | '<' | '[' | '{') || matches!(a, '-' | '?')
+}
+
+/// Latin-1 pairs outside printable ASCII: the UAX #14 result for the two
+/// characters alone (Blink precomputes ICU on isolated pairs).
+fn isolated_pair(a: char, b: char) -> bool {
+	let mut buf = [0u8; 8];
+	let first = a.encode_utf8(&mut buf).len();
+	let second = b.encode_utf8(&mut buf[first..]).len();
+	let Ok(pair) = std::str::from_utf8(&buf[..first + second]) else {
+		return false;
+	};
+	unicode_linebreak::linebreaks(pair).any(|(pos, _)| pos == first)
+}

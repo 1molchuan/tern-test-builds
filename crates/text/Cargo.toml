@@ -1,0 +1,32 @@
+[package]
+name = "stencil-text"
+description = "Text stack: font matching and fallback, glyph rasterization (CoreText on macOS, skrifa + tiny-skia elsewhere), HarfBuzz-compatible shaping, line breaking and paragraph layout."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[features]
+# Pure-Rust font backend (skrifa + tiny-skia) on macOS too, instead of CoreText.
+portable = ["dep:tiny-skia"]
+
+[dependencies]
+harfrust.workspace = true
+rustc-hash.workspace = true
+skrifa.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true
+tiny-skia = { workspace = true, optional = true }
+unicode-linebreak.workspace = true
+unicode-segmentation.workspace = true
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tiny-skia.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation.workspace = true
+objc2-core-graphics.workspace = true
+objc2-core-text.workspace = true
+
+[lints]
+workspace = true

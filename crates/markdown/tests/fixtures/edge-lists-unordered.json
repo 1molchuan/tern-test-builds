@@ -1,0 +1,7 @@
+{
+	"src": "- one\n- two\n  continued lazily\n- three\n\n* star\n+ plus\n\n- after blank\n\n- separated by blank",
+	"skipTitle": false,
+	"html": "<ul><li><span class=\"li-t\">one</span></li><li><span class=\"li-t\">two continued lazily</span></li><li><span class=\"li-t\">three</span></li><li><span class=\"li-t\">star</span></li><li><span class=\"li-t\">plus</span></li><li><span class=\"li-t\">after blank</span></li><li><span class=\"li-t\">separated by blank</span></li></ul>",
+	"mermaid": [],
+	"heads": []
+}

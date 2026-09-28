@@ -1,0 +1,135 @@
+//! `oklab()`, `oklch()` and `color-mix()` parsing against reference values.
+//!
+//! References were computed with Bun + culori 4.0.2: culori parses each color
+//! and does every color-space conversion (its Oklab uses Ottosson's
+//! linear-sRGB matrices, independent of the XYZ-based CSS Color 4 matrices in
+//! `src/color.rs`). The `color-mix()` steps are written out by hand in the
+//! reference script from the spec formulas, because culori premultiplies hue
+//! and has no percentage normalization: CSS Color 5 §2 percentage
+//! normalization and alpha multiplier, CSS Color 4 §12 missing-component fill
+//! (achromatic colors such as `transparent` convert to Oklch with a missing
+//! hue), `shorter`/`longer` hue fixup and premultiplied interpolation of the
+//! non-hue channels. Final values are clipped to `0..=1` sRGB.
+
+use stencil_css::{Color, Property, Value, parse_value};
+
+/// Parses `src` as a `color` value.
+fn color(src: &str) -> Color {
+	match parse_value(Property::Color, src) {
+		Ok(Value::Color(c)) => c,
+		other => panic!("{src}: expected a color, got {other:?}"),
+	}
+}
+
+/// Asserts `src` parses to `[r, g, b, a]` within 1/255 per channel.
+#[track_caller]
+fn check(src: &str, expected: [f32; 4]) {
+	let c = color(src);
+	let got = [c.r, c.g, c.b, c.a];
+	let close = got
+		.iter()
+		.zip(expected)
+		.all(|(g, e)| (g - e).abs() <= 1.0 / 255.0);
+	assert!(close, "{src}: got {got:?}, expected {expected:?}");
+}
+
+#[test]
+fn oklch_reel_palette() {
+	check("oklch(0.77 0.115 210)", [0.2673, 0.7838, 0.8649, 1.0]);
+	check("oklch(0.76 0.12 150)", [0.4621, 0.7786, 0.5333, 1.0]);
+	check("oklch(0.72 0.14 28)", [0.9389, 0.4994, 0.4478, 1.0]);
+}
+
+#[test]
+fn oklch_units_and_none() {
+	// Percentages (100% = 1 for L, 0.4 for C) and angle units are equivalent
+	// to the plain numbers.
+	check("oklch(77% 28.75% 0.5833turn)", [0.2673, 0.7838, 0.8649, 1.0]);
+	check("oklch(0.72 0.14 0.48869rad / 50%)", [0.9389, 0.4994, 0.4478, 0.5]);
+	// A missing chroma renders as zero: an achromatic grey.
+	check("oklch(0.6 none 40)", [0.5021, 0.5021, 0.5021, 1.0]);
+	// A missing alpha renders as zero.
+	assert!(color("oklch(0.6 0.1 40 / none)").a.abs() < f32::EPSILON);
+}
+
+#[test]
+fn oklab_percentages_and_alpha() {
+	check("oklab(0.5 0.1 -0.04 / 0.5)", [0.5404, 0.2856, 0.4714, 0.5]);
+	check("oklab(50% 25% -10% / 50%)", [0.5404, 0.2856, 0.4714, 0.5]);
+	// L clamps to 0..=1.
+	check("oklab(1.5 0 0)", [1.0, 1.0, 1.0, 1.0]);
+}
+
+#[test]
+fn color_mix_oklch_reel_cases() {
+	check("color-mix(in oklch, oklch(0.77 0.115 210) 72%, rgba(232,237,244,.58))", [
+		0.4538, 0.8010, 0.9235, 0.8824,
+	]);
+	// `transparent` has a powerless hue, so the mix keeps the color and only
+	// scales alpha.
+	check("color-mix(in oklch, oklch(0.76 0.12 150) 7%, transparent)", [
+		0.4621, 0.7786, 0.5333, 0.07,
+	]);
+	check("color-mix(in oklch, oklch(0.72 0.14 28) 36%, transparent)", [
+		0.9389, 0.4994, 0.4478, 0.36,
+	]);
+}
+
+#[test]
+fn color_mix_srgb_and_oklab() {
+	// Premultiplied: the half-transparent blue pulls less than its 70%.
+	check("color-mix(in srgb, red 30%, rgb(0 0 255 / .5))", [0.4615, 0.0, 0.5385, 0.65]);
+	// One omitted percentage is 100% minus the other; order within an operand
+	// is free.
+	check("color-mix(in oklab, #3366cc, 25% white)", [0.3934, 0.5549, 0.8607, 1.0]);
+	check("color-mix(in srgb-linear, red, blue)", [0.7354, 0.0, 0.7354, 1.0]);
+}
+
+#[test]
+fn color_mix_percentage_normalization() {
+	// Sum below 100% becomes an alpha multiplier.
+	check("color-mix(in srgb, red 20%, blue 20%)", [0.5, 0.0, 0.5, 0.4]);
+	// Sum above 100% scales down.
+	check("color-mix(in srgb, red 80%, blue 60%)", [0.5714, 0.0, 0.4286, 1.0]);
+	assert!(parse_value(Property::Color, "color-mix(in srgb, red 0%, blue 0%)").is_err());
+	assert!(parse_value(Property::Color, "color-mix(in srgb, red 120%, blue)").is_err());
+}
+
+#[test]
+fn color_mix_missing_components_and_hue() {
+	// The missing chroma takes the other color's; hues mix the shorter way.
+	check("color-mix(in oklch, oklch(0.6 none 40), oklch(0.8 0.1 200))", [
+		0.5894, 0.6578, 0.3703, 1.0,
+	]);
+	check("color-mix(in oklch longer hue, oklch(0.7 0.1 20), oklch(0.7 0.1 80))", [
+		0.3309, 0.6663, 0.8181, 1.0,
+	]);
+}
+
+#[test]
+fn color_mix_nested_and_in_other_values() {
+	check("color-mix(in oklab, color-mix(in srgb, red, blue), green)", [
+		0.3825, 0.3452, 0.3465, 1.0,
+	]);
+	let Ok(Value::Shadows(shadows)) = parse_value(
+		Property::BoxShadow,
+		"0 1px 2px color-mix(in oklch, oklch(0.72 0.14 28) 36%, transparent)",
+	) else {
+		panic!("shadow with color-mix should parse");
+	};
+	let alpha = shadows[0].color.expect("concrete shadow color").a;
+	assert!((alpha - 0.36).abs() < 1e-4, "shadow alpha {alpha}");
+}
+
+#[test]
+fn color_mix_rejections() {
+	for src in [
+		"color-mix(in srgb, currentcolor, red)",
+		"color-mix(in display-p3, red, blue)",
+		"color-mix(in srgb longer hue, red, blue)",
+		"color-mix(srgb, red, blue)",
+		"color-mix(in srgb, red)",
+	] {
+		assert!(parse_value(Property::Color, src).is_err(), "{src} should be rejected");
+	}
+}

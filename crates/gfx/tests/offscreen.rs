@@ -1,0 +1,601 @@
+//! Headless renders checked pixel by pixel.
+
+use glam::{Mat4, Vec3};
+use stencil_gfx::{
+	AtlasGeometry, Color, Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, Image,
+	Layer, Paint, Radii, Rect, Renderer, Scene, Shadow,
+};
+
+/// Every key rasterizes to an opaque 3x3 block whose top sits 3 px above the
+/// baseline.
+struct Blocks;
+
+impl GlyphSource for Blocks {
+	fn rasterize(&mut self, _key: GlyphKey) -> Option<GlyphImage> {
+		Some(GlyphImage {
+			width:  3,
+			height: 3,
+			left:   0,
+			top:    3,
+			data:   vec![255; 9],
+			color:  false,
+		})
+	}
+}
+
+fn render(scene: &Scene, w: u32, h: u32, clear: Color) -> Image {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	renderer.render_to_image(&gpu, scene, &mut Blocks, w, h, 1.0, clear)
+}
+
+const RED: Color = Color::new(1.0, 0.0, 0.0, 1.0);
+
+#[test]
+fn opaque_rect_covers_exactly_its_pixels() {
+	let mut scene = Scene::new();
+	scene.fill(Rect::new(2.0, 2.0, 10.0, 10.0), Radii::ZERO, &Paint::Solid(RED));
+	let img = render(&scene, 20, 20, Color::WHITE);
+	assert_eq!(img.pixel(2, 2), [255, 0, 0, 255]);
+	assert_eq!(img.pixel(11, 11), [255, 0, 0, 255]);
+	assert_eq!(img.pixel(12, 5), [255, 255, 255, 255]);
+	assert_eq!(img.pixel(1, 5), [255, 255, 255, 255]);
+}
+
+#[test]
+fn outer_shadow_darkens_outside_but_not_inside_the_box() {
+	let mut scene = Scene::new();
+	let shadow =
+		Shadow { offset: [0.0, 0.0], blur: 8.0, spread: 0.0, color: Color::BLACK, inset: false };
+	scene.shadow(Rect::new(20.0, 20.0, 20.0, 20.0), Radii::all(4.0), &shadow);
+	let img = render(&scene, 60, 60, Color::WHITE);
+	assert_eq!(img.pixel(30, 30), [255, 255, 255, 255], "box interior stays clear");
+	let edge = img.pixel(18, 30)[0];
+	assert!(edge < 200, "just outside the edge is shaded, got {edge}");
+	let far = img.pixel(2, 30)[0];
+	assert!(far > edge && far > 245, "shadow fades with distance, got {far}");
+}
+
+#[test]
+fn inset_hairline_shadow_draws_one_pixel_inside() {
+	let mut scene = Scene::new();
+	let shadow = Shadow { offset: [0.0, 0.0], blur: 0.0, spread: 1.0, color: RED, inset: true };
+	scene.shadow(Rect::new(4.0, 4.0, 12.0, 12.0), Radii::ZERO, &shadow);
+	let img = render(&scene, 20, 20, Color::WHITE);
+	assert_eq!(img.pixel(4, 10), [255, 0, 0, 255]);
+	assert_eq!(img.pixel(5, 10), [255, 255, 255, 255]);
+	assert_eq!(img.pixel(3, 10), [255, 255, 255, 255]);
+}
+
+#[test]
+fn half_opacity_layer_halves_alpha() {
+	let mut scene = Scene::new();
+	let mut layer = Layer::new(Rect::new(0.0, 0.0, 16.0, 16.0));
+	layer.opacity = 0.5;
+	scene.push_layer(layer);
+	scene.fill(Rect::new(0.0, 0.0, 16.0, 16.0), Radii::ZERO, &Paint::Solid(RED));
+	scene.pop_layer();
+	let img = render(&scene, 16, 16, Color::TRANSPARENT);
+	let [r, g, b, a] = img.pixel(8, 8);
+	assert!((127..=129).contains(&a), "alpha {a}");
+	assert!(r >= 250 && g == 0 && b == 0, "straight color {r} {g} {b}");
+}
+
+#[test]
+fn glyphs_land_at_pen_origin_minus_bearing() {
+	let mut scene = Scene::new();
+	scene
+		.glyphs(&[GlyphInstance { key: GlyphKey(7), x: 5.0, y: 10.0 }], &Paint::Solid(Color::BLACK));
+	let img = render(&scene, 20, 20, Color::WHITE);
+	assert_eq!(img.pixel(5, 7), [0, 0, 0, 255]);
+	assert_eq!(img.pixel(7, 9), [0, 0, 0, 255]);
+	assert_eq!(img.pixel(8, 8), [255, 255, 255, 255]);
+	assert_eq!(img.pixel(6, 10), [255, 255, 255, 255]);
+}
+
+/// Frame shape of the agent canvas: a backdrop-filtered sibling, a filtered
+/// and transformed layer with a filtered child, then a cached layer. Filter
+/// chains free their intermediate targets mid-frame; a cached layer must not
+/// take one of those slots while planned passes still reference it.
+fn layered_scene() -> Scene {
+	let blue = Color::new(0.0, 0.0, 1.0, 1.0);
+	let mut scene = Scene::new();
+	scene.fill(Rect::new(0.0, 0.0, 30.0, 30.0), Radii::ZERO, &Paint::Solid(blue));
+	let glass_rect = Rect::new(0.0, 0.0, 30.0, 30.0);
+	let mut glass = Layer::new(glass_rect);
+	glass.backdrop = vec![Filter::Blur(2.0), Filter::Saturate(1.5)];
+	glass.backdrop_shape = Some((glass_rect, Radii::all(4.0)));
+	scene.push_layer(glass);
+	scene.fill(glass_rect, Radii::all(4.0), &Paint::Solid(Color::new(1.0, 1.0, 1.0, 0.2)));
+	scene.pop_layer();
+
+	let mut sheet = Layer::new(Rect::new(0.0, 0.0, 30.0, 30.0));
+	sheet.transform = Mat4::from_translation(Vec3::new(40.0, 0.0, 0.0));
+	sheet.filters = vec![Filter::Blur(0.5), Filter::Saturate(1.0)];
+	scene.push_layer(sheet);
+	scene.fill(Rect::new(0.0, 0.0, 30.0, 30.0), Radii::ZERO, &Paint::Solid(RED));
+	let mut child = Layer::new(Rect::new(5.0, 5.0, 20.0, 20.0));
+	child.filters = vec![Filter::Brightness(1.0)];
+	child.opacity = 0.5;
+	scene.push_layer(child);
+	scene.fill(Rect::new(5.0, 5.0, 20.0, 20.0), Radii::ZERO, &Paint::Solid(Color::WHITE));
+	scene.pop_layer();
+	scene.pop_layer();
+
+	let cached = Layer::new(Rect::new(80.0, 0.0, 30.0, 30.0));
+	scene.push_layer(cached);
+	scene.fill(Rect::new(80.0, 0.0, 30.0, 30.0), Radii::ZERO, &Paint::Solid(Color::BLACK));
+	scene.pop_layer();
+	scene
+}
+
+#[test]
+fn cached_layer_after_filter_chains_keeps_every_pass_target() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	let scene = layered_scene();
+	// The second frame hits the layer cache.
+	for frame in 0..2 {
+		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 120, 30, 1.0, Color::WHITE);
+		let [r, g, b, _] = img.pixel(15, 15);
+		assert!(b > 200 && r < 120 && g < 120, "frame {frame}: glass over blue, got {r} {g} {b}");
+		assert_eq!(img.pixel(42, 2), [255, 0, 0, 255], "frame {frame}: transformed sheet");
+		let [r, g, b, _] = img.pixel(55, 15);
+		assert!(
+			r == 255 && (120..=135).contains(&g) && g == b,
+			"frame {frame}: child at 50%, got {r} {g} {b}"
+		);
+		assert_eq!(img.pixel(95, 15), [0, 0, 0, 255], "frame {frame}: cached layer");
+	}
+}
+
+/// A 2 px black line under a fully transparent layer that blurs its
+/// backdrop, the line inside `depth` nested transform-only layers.
+fn see_through_scene(depth: usize) -> Scene {
+	let mut scene = Scene::new();
+	scene.fill(Rect::new(0.0, 0.0, 200.0, 200.0), Radii::ZERO, &Paint::Solid(Color::hex(0xeeeeee)));
+	for _ in 0..depth {
+		let mut camera = Layer::new(Rect::new(0.0, 0.0, 200.0, 200.0));
+		camera.transform = Mat4::from_translation(Vec3::new(2.0, 1.0, 0.0))
+			* Mat4::from_scale(Vec3::new(0.98, 0.98, 1.0));
+		scene.push_layer(camera);
+	}
+	scene.fill(Rect::new(95.0, 0.0, 2.0, 200.0), Radii::ZERO, &Paint::Solid(Color::BLACK));
+	let shape = Rect::new(50.0, 50.0, 100.0, 100.0);
+	let mut glass = Layer::new(shape);
+	glass.backdrop = vec![Filter::Blur(14.0)];
+	glass.backdrop_shape = Some((shape, Radii::ZERO));
+	scene.push_layer(glass);
+	scene.fill(shape, Radii::ZERO, &Paint::Solid(Color::TRANSPARENT));
+	scene.pop_layer();
+	for _ in 0..depth {
+		scene.pop_layer();
+	}
+	scene
+}
+
+#[test]
+fn backdrop_filter_sees_through_transform_only_layers() {
+	for depth in 0..3 {
+		let img = render(&see_through_scene(depth), 200, 200, Color::WHITE);
+		// The line's column under the glass is blurred away over the light page…
+		let x = (0..200).min_by_key(|&x| img.pixel(x, 20)[0]).unwrap();
+		assert!(img.pixel(x, 20)[0] < 40, "depth {depth}: line visible above the glass");
+		let under = img.pixel(x, 100)[0];
+		assert!(under > 200, "depth {depth}: backdrop not blurred over the page ({under})");
+	}
+}
+
+/// Glyph `k` is a 6x6 A8 bitmap with a pattern unique to `k + .0` (the
+/// offset models a font system with its own key space).
+struct Patterns(u64);
+
+fn pattern(k: u64, x: u32, y: u32) -> bool {
+	(u64::from(x) + u64::from(y) * 6 + k * 7) % 5 < 2
+}
+
+impl GlyphSource for Patterns {
+	fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage> {
+		let data = (0..36)
+			.map(|i| {
+				if pattern(key.0 + self.0, i % 6, i / 6) {
+					255
+				} else {
+					0
+				}
+			})
+			.collect();
+		Some(GlyphImage { width: 6, height: 6, left: 0, top: 6, data, color: false })
+	}
+}
+
+#[test]
+fn atlas_eviction_never_shows_stale_glyphs() {
+	let gpu = Gpu::new().expect("Metal device");
+	// Two 16² pages hold four 6x6 glyphs each (1 texel gutters).
+	let geometry = AtlasGeometry { page: 16, mono_pages: 2, color_pages: 1 };
+	let mut renderer = Renderer::with_atlas_geometry(&gpu, geometry);
+	let frames: [&[u64]; 6] =
+		[&[0, 1, 2, 3], &[4, 5, 6, 7], &[8, 9, 10, 11], &[0, 1, 2, 3], &[0, 1, 2, 3, 4, 5, 6, 7], &[
+			11, 3, 8, 2, 9, 1, 10, 0,
+		]];
+	for (f, keys) in frames.iter().enumerate() {
+		let mut scene = Scene::new();
+		let glyphs: Vec<GlyphInstance> = keys
+			.iter()
+			.enumerate()
+			.map(|(i, &k)| GlyphInstance { key: GlyphKey(k), x: 2.0 + i as f32 * 8.0, y: 8.0 })
+			.collect();
+		scene.glyphs(&glyphs, &Paint::Solid(Color::BLACK));
+		let img = renderer.render_to_image(&gpu, &scene, &mut Patterns(0), 70, 10, 1.0, Color::WHITE);
+		assert_glyphs(&img, keys, 0, &format!("frame {f}"));
+	}
+}
+
+/// Asserts glyph `k + offset` sits at slot `i` of a row starting at x = 2.
+fn assert_glyphs(img: &Image, keys: &[u64], offset: u64, what: &str) {
+	for (i, &k) in keys.iter().enumerate() {
+		for y in 0..6 {
+			for x in 0..6 {
+				let want = if pattern(k + offset, x, y) { 0 } else { 255 };
+				let got = img.pixel(2 + i as u32 * 8 + x, 2 + y)[0];
+				assert_eq!(got, want, "{what}: glyph {k} texel ({x}, {y})");
+			}
+		}
+	}
+}
+
+#[test]
+fn reset_caches_starts_a_new_key_space() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	let keys = [0, 1, 2];
+	let scene_for = |shade: Color| {
+		let mut scene = Scene::new();
+		let glyphs: Vec<GlyphInstance> = keys
+			.iter()
+			.enumerate()
+			.map(|(i, &k)| GlyphInstance { key: GlyphKey(k), x: 2.0 + i as f32 * 8.0, y: 8.0 })
+			.collect();
+		scene.glyphs(&glyphs, &Paint::Solid(Color::BLACK));
+		let cached = Layer::new(Rect::new(30.0, 0.0, 10.0, 10.0));
+		scene.push_layer(cached);
+		scene.fill(Rect::new(30.0, 0.0, 10.0, 10.0), Radii::ZERO, &Paint::Solid(shade));
+		scene.pop_layer();
+		scene
+	};
+	let img =
+		renderer.render_to_image(&gpu, &scene_for(RED), &mut Patterns(0), 40, 10, 1.0, Color::WHITE);
+	assert_glyphs(&img, &keys, 0, "first document");
+	assert_eq!(img.pixel(35, 5), [255, 0, 0, 255]);
+	// A new document: its font system reuses keys 0..3 for other glyphs and
+	// its node ids reuse cache key 1.
+	renderer.reset_caches();
+	let blue = Color::new(0.0, 0.0, 1.0, 1.0);
+	let img = renderer.render_to_image(
+		&gpu,
+		&scene_for(blue),
+		&mut Patterns(100),
+		40,
+		10,
+		1.0,
+		Color::WHITE,
+	);
+	assert_glyphs(&img, &keys, 100, "second document");
+	assert_eq!(img.pixel(35, 5), [0, 0, 255, 255]);
+}
+
+/// Vertical black bars `bar` wide every `period` px across `rect`.
+fn bars(scene: &mut Scene, rect: Rect, period: f32, bar: f32) {
+	let n = (rect.w / period).ceil() as u32;
+	for i in 0..n {
+		let x = rect.x + i as f32 * period;
+		scene.fill(Rect::new(x, rect.y, bar, rect.h), Radii::ZERO, &Paint::Solid(Color::BLACK));
+	}
+}
+
+/// Largest red-channel difference between two images over `x0..x1, y0..y1`.
+fn max_diff(a: &Image, b: &Image, x0: u32, x1: u32, y0: u32, y1: u32) -> u8 {
+	let mut worst = 0;
+	for y in y0..y1 {
+		for x in x0..x1 {
+			worst = worst.max(a.pixel(x, y)[0].abs_diff(b.pixel(x, y)[0]));
+		}
+	}
+	worst
+}
+
+#[test]
+fn scaled_layer_rasterized_at_its_screen_scale_matches_a_direct_render() {
+	// scale(0.5) with a matching raster scale: 1 px bars on screen stay crisp.
+	let mut layered = Scene::new();
+	let mut layer = Layer::new(Rect::new(0.0, 0.0, 64.0, 16.0));
+	layer.transform =
+		Mat4::from_translation(Vec3::new(8.0, 2.0, 0.0)) * Mat4::from_scale(Vec3::new(0.5, 0.5, 1.0));
+	layer.raster_scale = Some(0.5);
+	layered.push_layer(layer);
+	bars(&mut layered, Rect::new(0.0, 0.0, 64.0, 16.0), 4.0, 2.0);
+	layered.pop_layer();
+	let mut direct = Scene::new();
+	bars(&mut direct, Rect::new(8.0, 2.0, 32.0, 8.0), 2.0, 1.0);
+	let a = render(&layered, 48, 12, Color::WHITE);
+	let b = render(&direct, 48, 12, Color::WHITE);
+	assert!(max_diff(&a, &b, 0, 48, 0, 12) <= 2, "scaled layer differs from direct render");
+}
+
+#[test]
+fn perspective_magnified_layer_rasterized_at_its_screen_scale_matches_a_direct_render() {
+	// perspective(1000px) translateZ(500px) doubles everything.
+	let mut p = Mat4::IDENTITY;
+	p.z_axis.w = -1.0 / 1000.0;
+	let m = p * Mat4::from_translation(Vec3::new(0.0, 0.0, 500.0));
+	let bounds = Rect::new(0.0, 0.0, 24.0, 8.0);
+	let mut layered = Scene::new();
+	let mut layer = Layer::new(bounds);
+	layer.transform = m;
+	layer.raster_scale = Some(stencil_gfx::transform_scale(&m, &bounds));
+	layered.push_layer(layer);
+	bars(&mut layered, bounds, 2.0, 1.0);
+	layered.pop_layer();
+	let mut direct = Scene::new();
+	bars(&mut direct, Rect::new(0.0, 0.0, 48.0, 16.0), 4.0, 2.0);
+	let a = render(&layered, 48, 16, Color::WHITE);
+	let b = render(&direct, 48, 16, Color::WHITE);
+	assert!(max_diff(&a, &b, 0, 48, 0, 16) <= 2, "magnified layer differs from direct render");
+}
+
+#[test]
+fn minified_layer_is_box_filtered_not_aliased() {
+	// A 1-in-4 bar pattern shrunk 4x from a full-resolution raster averages to
+	// 25% ink; point-sampling bilinear taps would land between bars (white).
+	let mut scene = Scene::new();
+	let mut layer = Layer::new(Rect::new(0.0, 0.0, 128.0, 32.0));
+	layer.transform = Mat4::from_scale(Vec3::new(0.25, 0.25, 1.0));
+	scene.push_layer(layer);
+	bars(&mut scene, Rect::new(0.0, 0.0, 128.0, 32.0), 4.0, 1.0);
+	scene.pop_layer();
+	let img = render(&scene, 32, 8, Color::WHITE);
+	for y in 1..7 {
+		for x in 1..31 {
+			let v = img.pixel(x, y)[0];
+			assert!((185..=197).contains(&v), "pixel ({x}, {y}) = {v}, want ~191");
+		}
+	}
+}
+
+#[test]
+fn axis_aligned_layers_snap_to_device_pixels() {
+	let mut scene = Scene::new();
+	let mut layer = Layer::new(Rect::new(0.0, 0.0, 4.0, 4.0));
+	layer.transform = Mat4::from_translation(Vec3::new(10.3, 2.6, 0.0));
+	scene.push_layer(layer);
+	scene.fill(Rect::new(0.0, 0.0, 4.0, 4.0), Radii::ZERO, &Paint::Solid(Color::BLACK));
+	scene.pop_layer();
+	let img = render(&scene, 20, 10, Color::WHITE);
+	for y in 0..10 {
+		for x in 0..20 {
+			let inside = (10..14).contains(&x) && (3..7).contains(&y);
+			let want = if inside {
+				[0, 0, 0, 255]
+			} else {
+				[255, 255, 255, 255]
+			};
+			assert_eq!(img.pixel(x, y), want, "pixel ({x}, {y})");
+		}
+	}
+}
+
+#[test]
+fn raster_offset_aligns_texels_with_the_screen_pixel_grid() {
+	// Screen translation (10.3, 2.6) at scale 1: the producer passes the
+	// fractional part as the raster offset and snaps its content to the
+	// shifted grid (x = n - 0.3, y = n - 0.6), which lands on whole pixels.
+	let mut scene = Scene::new();
+	let mut layer = Layer::new(Rect::new(-1.0, -1.0, 6.0, 6.0));
+	layer.transform = Mat4::from_translation(Vec3::new(10.3, 2.6, 0.0));
+	layer.raster_offset = Some([0.3, 0.6]);
+	scene.push_layer(layer);
+	scene.fill(Rect::new(-0.3, 0.4, 4.0, 4.0), Radii::ZERO, &Paint::Solid(Color::BLACK));
+	scene.pop_layer();
+	let img = render(&scene, 20, 10, Color::WHITE);
+	for y in 0..10 {
+		for x in 0..20 {
+			let inside = (10..14).contains(&x) && (3..7).contains(&y);
+			let want = if inside {
+				[0, 0, 0, 255]
+			} else {
+				[255, 255, 255, 255]
+			};
+			assert_eq!(img.pixel(x, y), want, "pixel ({x}, {y})");
+		}
+	}
+}
+
+/// A white page with a colored block under a blurred glass pane and another
+/// block elsewhere.
+fn glass_scene(under: Color, elsewhere_x: f32) -> Scene {
+	let mut scene = Scene::new();
+	scene.fill(Rect::new(0.0, 0.0, 200.0, 60.0), Radii::ZERO, &Paint::Solid(Color::WHITE));
+	scene.fill(Rect::new(20.0, 20.0, 20.0, 20.0), Radii::ZERO, &Paint::Solid(under));
+	scene.fill(Rect::new(elsewhere_x, 20.0, 10.0, 10.0), Radii::ZERO, &Paint::Solid(Color::BLACK));
+	let pane = Rect::new(10.0, 10.0, 40.0, 40.0);
+	let mut glass = Layer::new(pane);
+	glass.backdrop = vec![Filter::Blur(3.0), Filter::Saturate(1.5)];
+	glass.backdrop_shape = Some((pane, Radii::all(6.0)));
+	scene.push_layer(glass);
+	scene.fill(pane, Radii::all(6.0), &Paint::Solid(Color::new(1.0, 1.0, 1.0, 0.25)));
+	scene.pop_layer();
+	scene
+}
+
+/// Renders `scene` with a fresh renderer (a full redraw, no reuse).
+fn fresh(scene: &Scene) -> Image {
+	render(scene, 200, 60, Color::WHITE)
+}
+
+#[test]
+fn damage_reuses_backdrops_away_from_changes_and_recomputes_under_them() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	let red = Color::new(1.0, 0.0, 0.0, 1.0);
+	let blue = Color::new(0.0, 0.0, 1.0, 1.0);
+	let mut frame = |scene: &Scene| {
+		let img = renderer.render_to_image(&gpu, scene, &mut Blocks, 200, 60, 1.0, Color::WHITE);
+		(img, renderer.frame_timings().passes)
+	};
+	let first = glass_scene(red, 120.0);
+	let (img, full_passes) = frame(&first);
+	assert_eq!(img, fresh(&first));
+	// Unchanged: nothing is redrawn.
+	let (img, idle_passes) = frame(&first);
+	assert_eq!(img, fresh(&first));
+	assert_eq!(idle_passes, 0, "an unchanged frame draws nothing");
+	// A change away from the pane: redrawn, the backdrop result reused.
+	let moved = glass_scene(red, 150.0);
+	let (img, moved_passes) = frame(&moved);
+	assert_eq!(img, fresh(&moved), "partial redraw matches a full render");
+	// A change under the pane: the backdrop is recomputed.
+	let recolored = glass_scene(blue, 150.0);
+	let (img, recolored_passes) = frame(&recolored);
+	assert_eq!(img, fresh(&recolored), "the pane shows the new backdrop");
+	assert!(
+		moved_passes < recolored_passes,
+		"reused backdrop: {moved_passes} passes, recomputed: {recolored_passes} (full: \
+		 {full_passes})"
+	);
+}
+
+#[test]
+fn partial_redraw_of_moving_content_matches_full_renders() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	for step in 0..6 {
+		let x = 10.0 + step as f32 * 23.5;
+		let mut scene = Scene::new();
+		scene.fill(Rect::new(0.0, 0.0, 300.0, 200.0), Radii::ZERO, &Paint::Solid(Color::WHITE));
+		// A translucent layer overlapping the mover: partial redraw must blend
+		// it exactly once over fresh pixels.
+		let mut veil = Layer::new(Rect::new(100.0, 50.0, 150.0, 100.0));
+		veil.opacity = 0.5;
+		scene.push_layer(veil);
+		scene.fill(Rect::new(100.0, 50.0, 150.0, 100.0), Radii::all(8.0), &Paint::Solid(RED));
+		scene.pop_layer();
+		scene.fill(Rect::new(x, 80.0, 30.0, 30.0), Radii::all(15.0), &Paint::Solid(Color::BLACK));
+		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 300, 200, 1.0, Color::WHITE);
+		assert_eq!(img, render(&scene, 300, 200, Color::WHITE), "step {step}");
+	}
+}
+
+/// A striped, colorful page with frosted panes `panes` (indices into four
+/// fixed spots, two of them close together and one at the page edge), inside
+/// a transform-only layer when `through` (backdrops then read through it).
+/// `tint` colors the block under the first spot.
+fn frosted_scene(panes: &[usize], through: bool, tint: Color) -> Scene {
+	const SPOTS: [Rect; 4] = [
+		Rect::new(20.0, 20.0, 60.0, 40.0),
+		Rect::new(84.0, 24.0, 50.0, 60.0),
+		Rect::new(150.0, 70.0, 70.0, 45.0),
+		Rect::new(0.0, 90.0, 40.0, 30.0),
+	];
+	let mut scene = Scene::new();
+	scene.fill(Rect::new(0.0, 0.0, 240.0, 120.0), Radii::ZERO, &Paint::Solid(Color::WHITE));
+	if through {
+		let mut camera = Layer::new(Rect::new(-20.0, -20.0, 280.0, 160.0));
+		camera.transform = Mat4::from_translation(Vec3::new(3.0, -2.0, 0.0));
+		scene.push_layer(camera);
+	}
+	bars(&mut scene, Rect::new(0.0, 0.0, 240.0, 120.0), 9.0, 3.0);
+	let colors = [tint, Color::hex(0x2fbf71), Color::hex(0x3b6cff), Color::hex(0xffb020)];
+	for (spot, color) in SPOTS.iter().zip(colors) {
+		scene.fill(spot.translate(10.0, 8.0).intersect(spot), Radii::all(4.0), &Paint::Solid(color));
+	}
+	for &i in panes {
+		let pane = SPOTS[i];
+		let mut glass = Layer::new(pane);
+		glass.backdrop = vec![Filter::Blur(9.0), Filter::Saturate(1.6)];
+		glass.backdrop_shape = Some((pane, Radii::all(8.0)));
+		scene.push_layer(glass);
+		scene.fill(pane, Radii::all(8.0), &Paint::Solid(Color::new(1.0, 1.0, 1.0, 0.2)));
+		scene.pop_layer();
+	}
+	if through {
+		scene.pop_layer();
+	}
+	scene
+}
+
+/// Largest channel difference between two images over `r` (device px).
+fn max_diff_in(a: &Image, b: &Image, r: Rect) -> u8 {
+	let mut worst = 0;
+	for y in r.y as u32..r.bottom() as u32 {
+		for x in r.x as u32..r.right() as u32 {
+			let (p, q) = (a.pixel(x, y), b.pixel(x, y));
+			for c in 0..4 {
+				worst = worst.max(p[c].abs_diff(q[c]));
+			}
+		}
+	}
+	worst
+}
+
+#[test]
+fn batched_backdrops_match_each_backdrop_rendered_alone() {
+	let gpu = Gpu::new().expect("Metal device");
+	let (w, h, scale) = (480, 240, 2.0);
+	let frame = |scene: &Scene| {
+		let mut renderer = Renderer::new(&gpu);
+		let img = renderer.render_to_image(&gpu, scene, &mut Blocks, w, h, scale, Color::WHITE);
+		(img, renderer.frame_timings())
+	};
+	let red = Color::new(1.0, 0.0, 0.0, 1.0);
+	for through in [false, true] {
+		let (all, timings) = frame(&frosted_scene(&[0, 1, 2, 3], through, red));
+		assert_eq!(timings.backdrops, 4, "through {through}");
+		let base = frame(&frosted_scene(&[], through, red)).1.passes;
+		for i in 0..4 {
+			let (alone, alone_timings) = frame(&frosted_scene(&[i], through, red));
+			// Each pane adds its own raster, but the four share the filtering.
+			let (one, four) = (alone_timings.passes - base, timings.passes - base);
+			assert!(four < 2 * one, "through {through}: {four} passes for four panes, {one} for one");
+			// Compare the pane (and a pixel around it) in device px.
+			let spot = [
+				Rect::new(20.0, 20.0, 60.0, 40.0),
+				Rect::new(84.0, 24.0, 50.0, 60.0),
+				Rect::new(150.0, 70.0, 70.0, 45.0),
+				Rect::new(0.0, 90.0, 40.0, 30.0),
+			][i];
+			let shift = if through { [3.0, -2.0] } else { [0.0, 0.0] };
+			let r = spot.translate(shift[0], shift[1]).outset(1.0);
+			let r = Rect::new(r.x * scale, r.y * scale, r.w * scale, r.h * scale)
+				.intersect(&Rect::new(0.0, 0.0, w as f32, h as f32));
+			let d = max_diff_in(&all, &alone, r);
+			assert!(d <= 1, "through {through}, pane {i}: batched differs by {d}");
+		}
+	}
+}
+
+#[test]
+fn a_change_under_one_backdrop_recomputes_only_that_backdrop() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	let (red, blue) = (Color::new(1.0, 0.0, 0.0, 1.0), Color::new(0.0, 0.0, 1.0, 1.0));
+	for through in [false, true] {
+		let mut frame = |scene: &Scene| {
+			let img = renderer.render_to_image(&gpu, scene, &mut Blocks, 480, 240, 2.0, Color::WHITE);
+			(img, renderer.frame_timings())
+		};
+		let fresh = |scene: &Scene| {
+			Renderer::new(&gpu).render_to_image(&gpu, scene, &mut Blocks, 480, 240, 2.0, Color::WHITE)
+		};
+		let panes = [0, 1, 2];
+		let first = frosted_scene(&panes, through, red);
+		let (_, timings) = frame(&first);
+		assert_eq!(timings.backdrops, 3, "through {through}: first frame computes every pane");
+		let (_, timings) = frame(&first);
+		assert_eq!(timings.backdrops, 0, "through {through}: unchanged frame reuses them");
+		let recolored = frosted_scene(&panes, through, blue);
+		let (img, timings) = frame(&recolored);
+		assert_eq!(timings.backdrops, 1, "through {through}: only the pane over the change");
+		assert_eq!(img, fresh(&recolored), "through {through}: matches a full render");
+	}
+}

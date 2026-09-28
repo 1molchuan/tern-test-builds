@@ -1,0 +1,554 @@
+//! Inline SVG against resvg: each case's markup is built into the document
+//! through the DOM API (elements, attributes, classes, text; its `<style>` as
+//! a stylesheet), rendered offscreen, and compared per pixel with resvg
+//! rendering the same markup.
+
+#![allow(
+	clippy::literal_string_with_formatting_args,
+	reason = "CSS rules in SVG markup look like format arguments"
+)]
+
+use std::{fmt::Write as _, path::Path, sync::Arc};
+
+use resvg::{tiny_skia, usvg};
+use stencil_ui::{Document, NodeId, Tag, css::Property, gfx};
+
+/// Device px per CSS px.
+const SCALE: f32 = 2.0;
+
+fn fonts_dir() -> std::path::PathBuf {
+	Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts")
+}
+
+fn tag(name: &str) -> Tag {
+	match name {
+		"svg" => Tag::Svg,
+		"g" => Tag::G,
+		"defs" => Tag::Defs,
+		"linearGradient" => Tag::LinearGradient,
+		"stop" => Tag::Stop,
+		"path" => Tag::Path,
+		"circle" => Tag::Circle,
+		"line" => Tag::Line,
+		"rect" => Tag::Rect,
+		"mask" => Tag::Mask,
+		"text" => Tag::Text,
+		other => panic!("unsupported tag {other}"),
+	}
+}
+
+/// Builds `el` under `parent` with the DOM API; `<style>` content becomes a
+/// stylesheet.
+fn build(doc: &mut Document, parent: NodeId, el: usvg::roxmltree::Node<'_, '_>) -> Option<NodeId> {
+	let name = el.tag_name().name();
+	if name == "style" {
+		let errors = doc.add_sheet("case.css", el.text().unwrap_or_default(), 0);
+		assert!(errors.is_empty(), "{errors:?}");
+		return None;
+	}
+	let id = doc.create(tag(name));
+	for a in el.attributes() {
+		match a.name() {
+			"class" => a
+				.value()
+				.split_whitespace()
+				.for_each(|c| doc.add_class(id, c)),
+			"style" => doc.set_style(id, a.value()),
+			"xmlns" => {},
+			n => doc.set_attr(id, n, a.value().to_owned()),
+		}
+	}
+	doc.append(parent, id);
+	for child in el.children() {
+		if child.is_element() {
+			build(doc, id, child);
+		} else if let Some(t) = child.text()
+			&& !t.trim().is_empty()
+		{
+			doc.append_text(id, t);
+		}
+	}
+	Some(id)
+}
+
+/// A document with the page fonts and `svg` mounted at the top-left.
+fn document(svg: &str) -> (Document, NodeId) {
+	let mut doc = Document::new();
+	doc.fonts
+		.add_face("Geist", &fonts_dir().join("GeistVariable.ttf"), (100.0, 900.0), false)
+		.unwrap();
+	let errors = doc.add_sheet("base.css", "body{margin:0}svg{display:block}", 0);
+	assert!(errors.is_empty(), "{errors:?}");
+	let xml = usvg::roxmltree::Document::parse(svg).unwrap();
+	let body = doc.body();
+	let root = build(&mut doc, body, xml.root_element()).unwrap();
+	(doc, root)
+}
+
+/// Size of the case's root `svg` in CSS px.
+fn size(svg: &str) -> (u32, u32) {
+	let xml = usvg::roxmltree::Document::parse(svg).unwrap();
+	let r = xml.root_element();
+	let n = |a: &str| r.attribute(a).unwrap().parse::<u32>().unwrap();
+	(n("width"), n("height"))
+}
+
+/// Renders `doc` at `now` into RGBA over white.
+fn ours(gpu: &gfx::Gpu, doc: &mut Document, w: u32, h: u32, now: f64) -> gfx::Image {
+	doc.set_viewport(w as f32, h as f32, SCALE);
+	doc.update(now);
+	let mut renderer = gfx::Renderer::new(gpu);
+	let scene = doc.scene(gpu, &mut renderer).clone();
+	renderer.render_to_image(
+		gpu,
+		&scene,
+		&mut doc.glyph_source(),
+		w * 2,
+		h * 2,
+		SCALE,
+		gfx::Color::WHITE,
+	)
+}
+
+/// resvg's rendering of `svg` over white.
+fn reference(svg: &str, w: u32, h: u32) -> Vec<u8> {
+	let mut db = usvg::fontdb::Database::new();
+	db.load_font_file(fonts_dir().join("GeistVariable.ttf"))
+		.unwrap();
+	let opt = usvg::Options { fontdb: Arc::new(db), ..usvg::Options::default() };
+	let tree = usvg::Tree::from_str(svg, &opt).unwrap();
+	let mut pix = tiny_skia::Pixmap::new(w * 2, h * 2).unwrap();
+	pix.fill(tiny_skia::Color::WHITE);
+	resvg::render(&tree, tiny_skia::Transform::from_scale(SCALE, SCALE), &mut pix.as_mut());
+	pix.data().to_vec()
+}
+
+/// `(mean |Δ| over all pixels, mean |Δ| over pixels either side inked)` of
+/// the RGB channels.
+fn diff(a: &[u8], b: &[u8]) -> (f64, f64) {
+	let (mut all, mut ink, mut inked) = (0u64, 0u64, 0u64);
+	for (p, q) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0) {
+		let d: u64 = (0..3).map(|i| u64::from(p[i].abs_diff(q[i]))).sum();
+		all += d;
+		if p[..3].iter().chain(&q[..3]).any(|&v| v < 250) {
+			ink += d;
+			inked += 1;
+		}
+	}
+	let px = (a.len() / 4) as f64;
+	(all as f64 / px / 3.0, ink as f64 / inked.max(1) as f64 / 3.0)
+}
+
+/// Renders `svg` with the document at time `now` and `refsvg` (the same
+/// picture in markup resvg supports) with resvg, saves both under
+/// `target/svg-tests/`, and asserts the mean differences stay under
+/// `max_all` / `max_ink`.
+fn check(
+	gpu: &gfx::Gpu,
+	name: &str,
+	svg: &str,
+	refsvg: &str,
+	now: f64,
+	max_all: f64,
+	max_ink: f64,
+) {
+	let (w, h) = size(svg);
+	let (mut doc, _) = document(svg);
+	let image = ours(gpu, &mut doc, w, h, now);
+	let refr = reference(refsvg, w, h);
+	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/svg-tests");
+	std::fs::create_dir_all(&out).unwrap();
+	image
+		.save_png(&out.join(format!("{name}-ours.png")))
+		.unwrap();
+	let ref_image = gfx::Image { width: w * 2, height: h * 2, rgba: refr.clone() };
+	ref_image
+		.save_png(&out.join(format!("{name}-ref.png")))
+		.unwrap();
+	let (all, ink) = diff(&image.rgba, &refr);
+	eprintln!("{name}: mean |Δ| {all:.3} (ink {ink:.2})");
+	assert!(all <= max_all && ink <= max_ink, "{name}: mean |Δ| {all:.3} (ink {ink:.2})");
+}
+
+fn gpu() -> Option<gfx::Gpu> {
+	let gpu = gfx::Gpu::new().ok();
+	if gpu.is_none() {
+		eprintln!("no GPU; skipping");
+	}
+	gpu
+}
+
+/// The page's thread link: a gradient-stroked cubic with a `pathLength`
+/// dash progress, its blurred glow, and the end dot.
+const THREAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="140" viewBox="0 0 480 280">
+<style>
+.glow{fill:none;stroke:rgba(61,111,255,.22);stroke-width:5;filter:blur(3px)}
+.core{fill:none;stroke-width:3;stroke-linecap:round}
+.tg0{stop-color:rgb(61,111,255);stop-opacity:.85}
+.tg1{stop-color:#78a0ff;stop-opacity:.55}
+.end{fill:rgb(61,111,255)}
+</style>
+<g>
+<defs><linearGradient id="tg-a" gradientUnits="userSpaceOnUse" x1="40" y1="220" x2="420" y2="50"><stop offset="0" class="tg0"/><stop offset="1" class="tg1"/></linearGradient></defs>
+<path class="glow" pathLength="1" style="stroke-dasharray:0.7 1" d="M40,220 C200,230 300,50 420,50"/>
+<path class="core" pathLength="1" style="stroke-dasharray:0.7 1" stroke="url(#tg-a)" d="M40,220 C200,230 300,50 420,50"/>
+<circle class="end" r="5.2" cx="420" cy="50"/>
+</g>
+</svg>"#;
+
+/// Length of the thread's cubic in user units (resvg ignores `pathLength`,
+/// so its markup spells dashes in user units).
+const THREAD_LEN: f32 = 424.946;
+
+#[test]
+fn thread_gradient_dash_and_glow() {
+	let Some(gpu) = gpu() else { return };
+	let dash = format!("stroke-dasharray:{} {}", 0.7 * THREAD_LEN, THREAD_LEN);
+	let refsvg = THREAD
+		.replace("stroke-dasharray:0.7 1", &dash)
+		.replace("filter:blur(3px)", "filter:url(#blur)")
+		.replace(
+			"<defs>",
+			r#"<defs><filter id="blur" filterUnits="userSpaceOnUse" x="-100" y="-100" width="700" height="500"><feGaussianBlur stdDeviation="3"/></filter>"#,
+		);
+	check(&gpu, "thread", THREAD, &refsvg, 0.0, 0.3, 8.0);
+}
+
+#[test]
+fn circles_with_fill_opacity() {
+	let Some(gpu) = gpu() else { return };
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80" viewBox="0 0 200 80">
+<style>.bead{fill:rgb(61,111,255)}</style>
+<circle class="bead" r="6" cx="20" cy="40" fill-opacity="0.12"/>
+<circle class="bead" r="9" cx="50" cy="40" fill-opacity="0.35"/>
+<circle class="bead" r="12" cx="90" cy="40" fill-opacity="0.6"/>
+<circle class="bead" r="15" cx="140" cy="40" fill-opacity="0.9"/>
+<circle r="4" cx="180" cy="40" fill="#e0457b" stroke="#222" stroke-width="2"/>
+</svg>"##;
+	check(&gpu, "circles", svg, svg, 0.0, 0.2, 3.0);
+}
+
+#[test]
+fn rails_with_stroke_opacity() {
+	let Some(gpu) = gpu() else { return };
+	let mut lines = String::new();
+	for i in 0..12 {
+		let a = i as f32 * 0.5;
+		let (x1, y1) = (100.0 + 70.0 * a.cos(), 60.0 + 40.0 * a.sin());
+		let (x2, y2) = (100.0 + 70.0 * (a + 0.5).cos(), 60.0 + 40.0 * (a + 0.5).sin());
+		let o = 0.05 + 0.38 * (i as f32 / 11.0);
+		write!(
+			lines,
+			r#"<line x1="{x1:.1}" y1="{y1:.1}" x2="{x2:.1}" y2="{y2:.1}" stroke-opacity="{o:.3}"/>"#
+		)
+		.unwrap();
+	}
+	let svg = format!(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120">
+<style>line{{stroke:#1b1c20;stroke-width:1.5;stroke-linecap:round}}</style>{lines}</svg>"#
+	);
+	check(&gpu, "rails", &svg, &svg, 0.0, 0.2, 4.0);
+}
+
+#[test]
+fn group_transform() {
+	let Some(gpu) = gpu() else { return };
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="140" viewBox="0 0 200 140">
+<g transform="translate(100,70) rotate(30) scale(1.5)">
+<rect x="-30" y="-20" width="60" height="40" rx="6" fill="#3d6fff" fill-opacity=".5"/>
+<path d="M-20 10 L0 -30 L20 10 Z" fill="#e0457b"/>
+<circle r="12" fill="none" stroke="#1b1c20" stroke-width="2"/>
+</g>
+<g transform="matrix(1 0 0.3 1 20 100)" opacity="0.5"><rect width="30" height="20" fill="#2fae74" stroke="#1b1c20" stroke-width="3" stroke-linejoin="round"/></g>
+<defs><linearGradient id="bb" x2="0" y2="1"><stop offset="0" stop-color="#ffb000"/><stop offset="100%" stop-color="#3d6fff" stop-opacity="0.2"/></linearGradient></defs>
+<rect x="150" y="90" width="40" height="40" rx="4" fill="url(#bb)"/>
+<path d="M10 30 a15 10 30 1 1 40 0 A10 10 0 0 0 70 30 q10 -20 20 0 t20 0 s10 20 20 0" fill="none" stroke="#e0457b" stroke-width="2"/>
+</svg>"##;
+	check(&gpu, "group", svg, svg, 0.0, 0.3, 3.0);
+}
+
+#[test]
+fn mask_reveals_filled_outline() {
+	let Some(gpu) = gpu() else { return };
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="220" height="120" viewBox="0 0 220 120">
+<style>.ink{fill:#5a3fd6}</style>
+<defs><mask id="m1" maskUnits="userSpaceOnUse" x="0" y="0" width="220" height="120">
+<path d="M20,80 L60,40 L110,70 L160,30 L200,60" fill="none" stroke="#fff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" pathLength="1" style="stroke-dasharray:1 1;stroke-dashoffset:0.45"/>
+</mask></defs>
+<path class="ink" mask="url(#m1)" d="M20,84 L60,44 L110,74 L160,34 L200,64 L200,56 L160,26 L110,66 L60,36 L20,76 Z"/>
+</svg>"##;
+	// The polyline is 228.909 user units long.
+	let refsvg = svg.replace(
+		"stroke-dasharray:1 1;stroke-dashoffset:0.45",
+		"stroke-dasharray:228.909 228.909;stroke-dashoffset:103.009",
+	);
+	check(&gpu, "mask", svg, &refsvg, 0.0, 0.3, 6.0);
+}
+
+/// SVG text fill, transforms and anchors. resvg has no CoreGraphics font
+/// smoothing, so the text opts into `antialiased` like the page does.
+#[test]
+fn text_fill() {
+	let Some(gpu) = gpu() else { return };
+	let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="220" height="80" viewBox="0 0 220 80">
+<style>.note text{font-family:Geist;fill:#5a3fd6;-webkit-font-smoothing:antialiased}</style>
+<g class="note" transform="translate(20,40)"><text x="0" y="0" font-size="21">Hello ink</text><text x="0" y="24" font-size="14">second line</text></g>
+<g class="note" transform="translate(150,30) rotate(-8)"><text x="0" y="0" font-size="16" text-anchor="middle">tilted</text></g>
+</svg>"#;
+	check(&gpu, "text", svg, svg, 0.0, 0.5, 8.0);
+}
+
+/// `clip-path: inset()` on a group clips against its fill box (the page's
+/// ink-note reveal).
+#[test]
+fn group_clip_inset() {
+	let Some(gpu) = gpu() else { return };
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40" viewBox="0 0 100 40">
+<g style="clip-path:inset(0 50% 0 0)"><rect x="10" y="10" width="80" height="20" fill="#000"/></g>
+</svg>"##;
+	let (mut doc, _) = document(svg);
+	let image = ours(&gpu, &mut doc, 100, 40, 0.0);
+	assert_eq!(image.pixel(40, 40), [0, 0, 0, 255], "left half painted");
+	assert_eq!(image.pixel(140, 40), [255, 255, 255, 255], "right half clipped");
+}
+
+/// `.threads .end{transition:opacity .4s}`: the dot fades with document
+/// time.
+#[test]
+fn opacity_transition_advances_with_time() {
+	let Some(gpu) = gpu() else { return };
+	let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
+<style>.end{fill:#000;transition:opacity .4s linear}</style>
+<circle class="end" r="15" cx="20" cy="20"/>
+</svg>"#;
+	let (mut doc, root) = document(svg);
+	let dot = doc.children(root)[0];
+	let _ = ours(&gpu, &mut doc, 40, 40, 0.0);
+	doc.set_style_prop(dot, "opacity", "0");
+	doc.update(0.0);
+	let image = ours(&gpu, &mut doc, 40, 40, 200.0);
+	let o = doc
+		.node(dot)
+		.style
+		.computed
+		.number(Property::Opacity)
+		.unwrap();
+	assert!((o - 0.5).abs() < 0.02, "half-way opacity {o}");
+	let [r, ..] = image.pixel(40, 40);
+	assert!((120..=136).contains(&r), "center is half gray: {r}");
+	let image = ours(&gpu, &mut doc, 40, 40, 400.0);
+	assert_eq!(image.pixel(40, 40), [255, 255, 255, 255], "faded out");
+}
+
+/// `.threads .pulse{animation:flow 1.6s linear infinite}` moves the dash with
+/// document time; compared against resvg at the equivalent offset.
+#[test]
+fn dashoffset_keyframes_advance_with_time() {
+	let Some(gpu) = gpu() else { return };
+	let animated = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60" viewBox="0 0 200 60">
+<style>@keyframes flow{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+.pulse{fill:none;stroke:#1b1c20;stroke-width:4;stroke-linecap:round;stroke-dasharray:.2 .8;animation:flow 1.6s linear infinite}</style>
+<path class="pulse" pathLength="1" d="M10,30 C60,0 140,60 190,30"/>
+</svg>"#;
+	let (mut doc, root) = document(animated);
+	let pulse = doc.children(root)[0];
+	doc.set_viewport(200.0, 60.0, SCALE);
+	doc.update(0.0);
+	let offset = |doc: &Document| match doc
+		.node(pulse)
+		.style
+		.computed
+		.get(Property::StrokeDashoffset)
+	{
+		stencil_ui::css::Value::Length(l) => format!("{l:?}"),
+		other => format!("{other:?}"),
+	};
+	let start = offset(&doc);
+	let image = ours(&gpu, &mut doc, 200, 60, 400.0);
+	assert_ne!(start, offset(&doc), "dash offset moved");
+	// 400 ms into 1.6 s: offset 0.75 of the 184.618-unit path (resvg ignores
+	// `pathLength`).
+	let still = animated
+		.replace("animation:flow 1.6s linear infinite", "stroke-dashoffset:138.464")
+		.replace("stroke-dasharray:.2 .8", "stroke-dasharray:36.924 147.694")
+		.replace("@keyframes flow{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}", "");
+	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/svg-tests");
+	std::fs::create_dir_all(&out).unwrap();
+	image.save_png(&out.join("keyframes-ours.png")).unwrap();
+	gfx::Image { width: 400, height: 120, rgba: refr_of(&still) }
+		.save_png(&out.join("keyframes-ref.png"))
+		.unwrap();
+	let (all, ink) = diff(&image.rgba, &refr_of(&still));
+	eprintln!("keyframes @400ms: mean |Δ| {all:.3} (ink {ink:.2})");
+	assert!(all < 0.2 && ink < 6.0, "keyframes @400ms: mean |Δ| {all:.3} (ink {ink:.2})");
+}
+
+/// resvg's 200×60 rendering of `svg`.
+fn refr_of(svg: &str) -> Vec<u8> {
+	reference(svg, 200, 60)
+}
+
+/// Per-frame attribute writes stay cheap: presentation attributes re-run only
+/// the cascade (no re-match, no layout) and lose to author rules; geometry
+/// attributes only repaint.
+#[test]
+fn attribute_writes_invalidate_minimally() {
+	use stencil_ui::Dirty;
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40" viewBox="0 0 100 40">
+<style>line{stroke:#000}</style>
+<line x1="0" y1="0" x2="10" y2="10" stroke="#f00"/>
+</svg>"##;
+	let (mut doc, root) = document(svg);
+	let line = doc.children(root)[0];
+	doc.update(0.0);
+	assert!(!doc.layout.dirty);
+	let stroke = |doc: &Document| doc.node(line).style.computed.color(Property::Stroke);
+	assert_eq!(stroke(&doc).r, 0.0, "the author rule beats the stroke attribute");
+
+	doc.set_attr(line, "stroke-opacity", "0.25");
+	let dirty = doc.node(line).dirty;
+	assert!(dirty.contains(Dirty::HINTS) && !dirty.contains(Dirty::STYLE), "{dirty:?}");
+	doc.update(16.0);
+	assert_eq!(
+		doc.node(line)
+			.style
+			.computed
+			.number(Property::StrokeOpacity),
+		Some(0.25)
+	);
+	assert!(!doc.layout.dirty, "no relayout");
+
+	doc.set_attr(line, "x2", "50");
+	let dirty = doc.node(line).dirty;
+	assert!(
+		dirty.contains(Dirty::PAINT)
+			&& !dirty.intersects(Dirty::STYLE | Dirty::HINTS | Dirty::LAYOUT)
+	);
+	assert!(doc.paint.dirty && !doc.layout.dirty);
+
+	doc.remove_attr(line, "stroke-opacity");
+	doc.update(32.0);
+	assert_eq!(
+		doc.node(line)
+			.style
+			.computed
+			.number(Property::StrokeOpacity),
+		Some(1.0)
+	);
+}
+
+/// Hit testing finds filled and stroked shapes and honors `pointer-events`.
+#[test]
+fn hit_testing_follows_geometry() {
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40" viewBox="0 0 200 80">
+<style>.off{pointer-events:none}</style>
+<circle r="10" cx="30" cy="40" fill="#000"/>
+<path d="M100 10 L180 70" fill="none" stroke="#000" stroke-width="8"/>
+<circle class="off" r="10" cx="60" cy="40"/>
+</svg>"##;
+	let (mut doc, root) = document(svg);
+	let [dot, line, off] = [0, 1, 2].map(|i| doc.children(root)[i]);
+	doc.set_viewport(100.0, 40.0, 1.0);
+	doc.update(0.0);
+	let hit = |x, y| stencil_ui::paint::hit_test(&doc, x, y);
+	// viewBox scale 0.5: the dot is at (15, 20) with radius 5.
+	assert_eq!(hit(15.0, 20.0), Some(dot));
+	assert_eq!(hit(18.0, 23.0), Some(dot));
+	// The stroke from (50, 5) to (90, 35), 4 px wide.
+	assert_eq!(hit(70.0, 20.0), Some(line));
+	assert_eq!(hit(70.0, 24.0), Some(root), "off the stroke: the svg box");
+	assert_ne!(hit(30.0, 20.0), Some(off), "pointer-events: none");
+}
+
+/// `ui!` creates SVG elements by their SVG names.
+#[test]
+fn ui_macro_builds_svg_elements() {
+	let mut ui = stencil_ui::Ui::<()>::new();
+	let body = ui.body();
+	let r = stencil_ui::ui!(ui, body =>
+		<svg ref=svg viewBox="0 0 10 10">
+			<defs><linearGradient ref=grad id="g"><stop offset="0"/></linearGradient></defs>
+			<g transform="rotate(5)"><path ref=path d="M0 0L10 10"/><circle r="2"/><line/><rect/><text>"hi"</text></g>
+			<mask/>
+		</svg>
+	);
+	assert_eq!(ui.node(r.svg).tag(), Some(Tag::Svg));
+	assert_eq!(ui.node(r.grad).tag(), Some(Tag::LinearGradient));
+	assert_eq!(ui.node(r.path).tag(), Some(Tag::Path));
+	assert_eq!(Tag::LinearGradient.name(), "linearGradient");
+}
+
+/// `filter: blur()` on a shape inside a translucent group scales with the
+/// whole CTM: the viewBox (0.5x here) and CSS transforms above the `svg`
+/// (2x), like the page's `.threads .glow` inside the camera-transformed world.
+#[test]
+fn glow_blur_scales_with_ctm_under_group_opacity() {
+	let Some(gpu) = gpu() else { return };
+	let inner = r##"<g opacity="0.6"><path d="M20,100 C80,110 120,20 180,20" fill="none" stroke="rgba(61,111,255,.5)" stroke-width="10" style="filter:blur(6px)"/><path d="M20,100 C80,110 120,20 180,20" fill="none" stroke="#3d6fff" stroke-width="2.5"/></g>"##;
+	let svg = format!(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60" viewBox="0 0 200 120">{inner}</svg>"#
+	);
+	let (mut doc, root) = document(&svg);
+	let wrap = doc.create(Tag::Div);
+	doc.set_style(wrap, "transform:scale(2);transform-origin:0 0;width:100px;height:60px");
+	let body = doc.body();
+	doc.append(body, wrap);
+	doc.append(wrap, root);
+	let image = ours(&gpu, &mut doc, 200, 120, 0.0);
+	let refsvg = format!(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120"><defs><filter id="b" filterUnits="userSpaceOnUse" x="-50" y="-50" width="300" height="220"><feGaussianBlur stdDeviation="6"/></filter></defs>{}</svg>"#,
+		inner.replace("style=\"filter:blur(6px)\"", "filter=\"url(#b)\"")
+	);
+	let refr = reference(&refsvg, 200, 120);
+	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/svg-tests");
+	image.save_png(&out.join("glowscale-ours.png")).unwrap();
+	gfx::Image { width: 400, height: 240, rgba: refr.clone() }
+		.save_png(&out.join("glowscale-ref.png"))
+		.unwrap();
+	let (all, ink) = diff(&image.rgba, &refr);
+	eprintln!("glowscale: mean |Δ| {all:.3} (ink {ink:.2})");
+	assert!(all < 0.5 && ink < 3.0, "glowscale: mean |Δ| {all:.3} (ink {ink:.2})");
+}
+
+/// `getBoundingClientRect` of SVG content: the fill bounding box (no stroke,
+/// exact curve extrema) through the CTM, the viewBox and CSS transforms; a
+/// `g` unions its rendered children; non-rendered elements are empty.
+#[test]
+fn client_rects_are_transformed_object_bounding_boxes() {
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 200 100">
+<circle r="10" cx="40" cy="30" stroke="#000" stroke-width="6"/>
+<g transform="translate(100,0)"><path d="M0 50 C0 0 100 0 100 50" stroke="#000" stroke-width="8"/><line x1="0" y1="80" x2="60" y2="90"/></g>
+<g style="display:none"><circle r="5" cx="5" cy="5"/></g>
+<defs><linearGradient id="a"><stop offset="0"/></linearGradient></defs>
+</svg>"##;
+	let (mut doc, root) = document(svg);
+	let wrap = doc.create(Tag::Div);
+	doc.set_style(
+		wrap,
+		"position:absolute;left:10px;top:20px;transform:scale(2);transform-origin:0 0",
+	);
+	let body = doc.body();
+	doc.append(body, wrap);
+	doc.append(wrap, root);
+	doc.set_viewport(400.0, 300.0, 1.0);
+	let kids = doc.children(root).to_vec();
+	let (dot, g, hidden, defs) = (kids[0], kids[1], kids[2], kids[3]);
+	let path = doc.children(g)[0];
+	let close = |r: gfx::Rect, e: [f32; 4]| {
+		assert!(
+			(r.x - e[0]).abs() < 0.01
+				&& (r.y - e[1]).abs() < 0.01
+				&& (r.w - e[2]).abs() < 0.01
+				&& (r.h - e[3]).abs() < 0.01,
+			"{r:?} vs {e:?}"
+		);
+	};
+	// user → CSS: ×0.5 (viewBox) ×2 (transform) = ×1, offset (10, 20).
+	close(doc.rect(dot), [40.0, 40.0, 20.0, 20.0]);
+	// Cubic extrema: y reaches 50 - 0.75·50 = 12.5.
+	close(doc.rect(path), [110.0, 32.5, 100.0, 37.5]);
+	close(doc.rect(g), [110.0, 32.5, 100.0, 77.5]);
+	assert_eq!(doc.rect(doc.children(hidden)[0]), gfx::Rect::default());
+	let stop = doc.children(doc.children(defs)[0])[0];
+	assert_eq!(doc.rect(stop), gfx::Rect::default());
+}

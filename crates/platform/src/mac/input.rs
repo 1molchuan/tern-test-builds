@@ -1,0 +1,177 @@
+//! AppKit → Stencil input translation: `NSEvent` modifiers, scroll phases
+//! and deltas, key codes, and key-binding selectors.
+
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventPhase};
+
+use crate::{
+	EditCommand, Event, Key, Modifiers, ScrollPhase,
+	input::{LINE_PIXELS, vk},
+};
+
+/// Modifier state from `NSEvent.modifierFlags`.
+pub const fn modifiers(flags: NSEventModifierFlags) -> Modifiers {
+	Modifiers {
+		shift: flags.contains(NSEventModifierFlags::Shift),
+		ctrl:  flags.contains(NSEventModifierFlags::Control),
+		alt:   flags.contains(NSEventModifierFlags::Option),
+		cmd:   flags.contains(NSEventModifierFlags::Command),
+	}
+}
+
+/// Scroll phase from an `NSEventPhase` bit set.
+pub const fn scroll_phase(phase: NSEventPhase) -> ScrollPhase {
+	if phase.contains(NSEventPhase::Began) {
+		ScrollPhase::Began
+	} else if phase.contains(NSEventPhase::Changed) || phase.contains(NSEventPhase::Stationary) {
+		ScrollPhase::Changed
+	} else if phase.contains(NSEventPhase::Ended) {
+		ScrollPhase::Ended
+	} else if phase.contains(NSEventPhase::Cancelled) {
+		ScrollPhase::Cancelled
+	} else if phase.contains(NSEventPhase::MayBegin) {
+		ScrollPhase::MayBegin
+	} else {
+		ScrollPhase::None
+	}
+}
+
+/// Scroll deltas in points with DOM sign (positive = toward the end).
+pub fn scroll_delta(event: &NSEvent) -> (f64, f64, bool) {
+	let precise = event.hasPreciseScrollingDeltas();
+	let factor = if precise { 1.0 } else { LINE_PIXELS };
+	(-event.scrollingDeltaX() * factor, -event.scrollingDeltaY() * factor, precise)
+}
+
+/// Logical key for a key event: named keys by key code, printable keys by
+/// `charactersIgnoringModifiers`, everything else as [`Key::Other`].
+fn key_for(event: &NSEvent) -> Key {
+	let code = event.keyCode();
+	match code {
+		vk::RETURN | vk::KEYPAD_ENTER => return Key::Enter,
+		vk::ESCAPE => return Key::Escape,
+		vk::TAB => return Key::Tab,
+		vk::DELETE => return Key::Backspace,
+		vk::FORWARD_DELETE => return Key::Delete,
+		vk::LEFT => return Key::Left,
+		vk::RIGHT => return Key::Right,
+		vk::UP => return Key::Up,
+		vk::DOWN => return Key::Down,
+		vk::HOME => return Key::Home,
+		vk::END => return Key::End,
+		vk::PAGE_UP => return Key::PageUp,
+		vk::PAGE_DOWN => return Key::PageDown,
+		vk::SPACE => return Key::Space,
+		_ => {},
+	}
+	let printable = event
+		.charactersIgnoringModifiers()
+		.and_then(|chars| chars.to_string().chars().next())
+		// Control characters and the NSFunctionKey private-use block
+		// (U+F700–U+F8FF: arrows, F-keys, …) are not printable keys.
+		.filter(|ch| !ch.is_control() && !('\u{f700}'..='\u{f8ff}').contains(ch));
+	printable.map_or(Key::Other(code), Key::Char)
+}
+
+/// Whether the modifier key behind a `flagsChanged:` event is now down.
+pub const fn modifier_key_down(code: u16, flags: NSEventModifierFlags) -> bool {
+	let flag = match code {
+		vk::SHIFT | vk::RIGHT_SHIFT => NSEventModifierFlags::Shift,
+		vk::CONTROL | vk::RIGHT_CONTROL => NSEventModifierFlags::Control,
+		vk::OPTION | vk::RIGHT_OPTION => NSEventModifierFlags::Option,
+		vk::COMMAND | vk::RIGHT_COMMAND => NSEventModifierFlags::Command,
+		vk::CAPS_LOCK => NSEventModifierFlags::CapsLock,
+		vk::FUNCTION => NSEventModifierFlags::Function,
+		_ => return false,
+	};
+	flags.contains(flag)
+}
+
+/// Builds the [`Event::Key`] for a key-down or key-up `NSEvent`.
+pub fn key_event(event: &NSEvent, down: bool) -> Event {
+	Event::Key {
+		key: key_for(event),
+		chars: event
+			.characters()
+			.map(|chars| chars.to_string())
+			.unwrap_or_default(),
+		mods: modifiers(event.modifierFlags()),
+		repeat: event.isARepeat(),
+		down,
+	}
+}
+
+/// Maps a Cocoa key-binding selector name (`doCommandBySelector:`) to an
+/// [`EditCommand`]. User-customized bindings resolve to the same selectors.
+pub fn edit_command(selector: &str) -> Option<EditCommand> {
+	use EditCommand::*;
+	let (base, extend) = match selector.strip_suffix("AndModifySelection:") {
+		Some(base) => (base, true),
+		None => (selector.strip_suffix(':').unwrap_or(selector), false),
+	};
+	let command = match base {
+		"moveLeft" | "moveBackward" => MoveLeft { extend },
+		"moveRight" | "moveForward" => MoveRight { extend },
+		"moveUp" => MoveUp { extend },
+		"moveDown" => MoveDown { extend },
+		"moveWordLeft" | "moveWordBackward" => MoveWordLeft { extend },
+		"moveWordRight" | "moveWordForward" => MoveWordRight { extend },
+		"moveToBeginningOfLine"
+		| "moveToLeftEndOfLine"
+		| "moveToBeginningOfParagraph"
+		| "moveParagraphBackward" => MoveLineStart { extend },
+		"moveToEndOfLine"
+		| "moveToRightEndOfLine"
+		| "moveToEndOfParagraph"
+		| "moveParagraphForward" => MoveLineEnd { extend },
+		"moveToBeginningOfDocument" => MoveDocStart { extend },
+		"moveToEndOfDocument" => MoveDocEnd { extend },
+		_ if extend => return None,
+		"deleteBackward" | "deleteBackwardByDecomposingPreviousCharacter" => DeleteBackward,
+		"deleteForward" => DeleteForward,
+		"deleteWordBackward" => DeleteWordBackward,
+		"deleteWordForward" => DeleteWordForward,
+		"deleteToBeginningOfLine" | "deleteToBeginningOfParagraph" => DeleteToLineStart,
+		"insertNewline" | "insertLineBreak" | "insertNewlineIgnoringFieldEditor" => InsertNewline,
+		"insertTab" | "insertTabIgnoringFieldEditor" => InsertTab,
+		"cancelOperation" => Cancel,
+		"selectAll" => SelectAll,
+		"copy" => Copy,
+		"cut" => Cut,
+		"paste" => Paste,
+		"undo" => Undo,
+		"redo" => Redo,
+		_ => return None,
+	};
+	Some(command)
+}
+
+/// Length of `text` in UTF-16 code units (`NSString.length`).
+pub fn utf16_len(text: &str) -> usize {
+	text.chars().map(char::len_utf16).sum()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn selector_mapping_covers_extend_variants() {
+		assert_eq!(edit_command("moveLeft:"), Some(EditCommand::MoveLeft { extend: false }));
+		assert_eq!(
+			edit_command("moveWordRightAndModifySelection:"),
+			Some(EditCommand::MoveWordRight { extend: true })
+		);
+		assert_eq!(
+			edit_command("moveToLeftEndOfLineAndModifySelection:"),
+			Some(EditCommand::MoveLineStart { extend: true })
+		);
+		assert_eq!(edit_command("deleteBackward:"), Some(EditCommand::DeleteBackward));
+		assert_eq!(edit_command("deleteBackwardAndModifySelection:"), None);
+		assert_eq!(edit_command("noop:"), None);
+	}
+
+	#[test]
+	fn utf16_length_counts_surrogate_pairs() {
+		assert_eq!(utf16_len("a😀b"), 4);
+	}
+}

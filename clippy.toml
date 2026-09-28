@@ -1,0 +1,27 @@
+# Platform and text-stack names that doc comments use as prose; `..` keeps
+# clippy's built-in list (macOS, WebGPU, OpenType, TrueType, sRGB, …).
+doc-valid-idents = ["..", "AppKit", "CoreAnimation", "CoreGraphics", "CoreText", "FreeType", "HarfBuzz", "QuartzCore"]
+
+disallowed-methods = [
+	{ path = "std::sync::Mutex::new", reason = "use `parking_lot::Mutex::new` instead" },
+	# Not workspace deps — paths only resolve if the crate sneaks in.
+	{ path = "chrono::Utc::now", reason = "use `jiff::Timestamp::now` instead", allow-invalid = true },
+]
+# Not workspace deps — paths only resolve if the crate sneaks in.
+disallowed-macros = [
+	{ path = "anyhow::anyhow", reason = "use `thiserror` error enums", allow-invalid = true },
+	{ path = "anyhow::bail", reason = "use `thiserror` error enums", allow-invalid = true },
+	{ path = "anyhow::ensure", reason = "use `thiserror` error enums", allow-invalid = true },
+]
+
+disallowed-types = [
+	{ path = "std::sync::Mutex", reason = "use `parking_lot::Mutex` instead" },
+	{ path = "std::sync::MutexGuard", reason = "use `parking_lot::MutexGuard` instead" },
+
+	# Not workspace deps — paths only resolve if the crate sneaks in.
+	{ path = "anyhow::Error", reason = "use `thiserror` error enums", allow-invalid = true },
+	{ path = "chrono::DateTime", reason = "use `jiff` instead", allow-invalid = true },
+	{ path = "chrono::NaiveDateTime", reason = "use `jiff` instead", allow-invalid = true },
+	{ path = "chrono::Utc", reason = "use `jiff` instead", allow-invalid = true },
+	{ path = "chrono::Local", reason = "use `jiff` instead", allow-invalid = true },
+]

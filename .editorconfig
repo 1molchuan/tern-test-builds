@@ -1,0 +1,21 @@
+# EditorConfig — https://editorconfig.org
+# Scoped to the root Rust workspace; the rest of the monorepo formats through
+# oxfmt/gofmt. Tabs everywhere (3 columns for Rust and WGSL, 2 columns elsewhere).
+root = true
+
+[{crates/**,tools/**,plan/**,goldens/**,assets/**,vendor/**,.cargo/**,.config/**,Cargo.toml,Cargo.lock,clippy.toml,deny.toml,rust-analyzer.toml,rust-toolchain.toml,rustfmt.toml,justfile,PLAN.md}]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = tab
+indent_size = 2
+tab_width = 2
+
+[{crates,vendor}/**/*.{rs,wgsl}]
+indent_style = tab
+tab_width = 3
+max_line_length = 100
+
+[{crates/**/*.md,tools/**/*.md,plan/**/*.md,vendor/**/*.md,PLAN.md}]
+trim_trailing_whitespace = false

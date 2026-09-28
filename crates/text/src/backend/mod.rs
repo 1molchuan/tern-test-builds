@@ -1,0 +1,24 @@
+//! Platform font backend: CoreText on macOS (`cfg(coretext)`, set by the
+//! build script), skrifa outlines rasterized with tiny-skia everywhere else and
+//! on macOS with the `portable` feature.
+//!
+//! Both backends expose the same crate-private API: per-face and per-sized-font
+//! handles, system family lookup, cascade fallback, 16.16 advances for
+//! harfrust and glyph rasterization.
+
+#[cfg(coretext)]
+mod coretext;
+#[cfg(not(coretext))]
+mod portable;
+
+#[cfg(coretext)]
+pub use coretext::{Advances, FaceHandle, SizedHandle, fallback, glyph_mask, rasterize, system};
+#[cfg(not(coretext))]
+pub use portable::{Advances, FaceHandle, SizedHandle, fallback, glyph_mask, rasterize, system};
+
+/// Largest bitmap edge rasterized, in device px.
+const MAX_EDGE: f64 = 2048.0;
+/// Transparent margin around the glyph bounds before cropping, in device px.
+const PAD: f64 = 2.0;
+/// Horizontal shear of synthetic italic (x += `SKEW` · y, y up), like Skia.
+const SKEW: f32 = 0.25;

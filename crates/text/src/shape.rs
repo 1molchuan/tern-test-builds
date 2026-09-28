@@ -1,0 +1,194 @@
+//! harfrust shaping with a result cache keyed by (text, instance, size,
+//! features).
+
+use std::hash::{Hash, Hasher};
+
+use harfrust::{
+	Direction, Feature, ShapeOptions, ShapePlan, Tag, UnicodeBuffer, font::FontFuncs, script,
+};
+use rustc_hash::{FxHashMap, FxHasher};
+use smallvec::SmallVec;
+
+use crate::{backend::Advances, fonts::FontSystem};
+
+/// Shaping flag: enable `tnum` (`font-variant-numeric: tabular-nums`).
+pub const TABULAR_NUMS: u8 = 1;
+/// Shaping flag: disable optional ligatures (non-zero letter-spacing, like
+/// Blink).
+pub const NO_LIGATURES: u8 = 2;
+
+/// Entries kept before the shaping cache is flushed.
+const MAX_ENTRIES: usize = 16_384;
+
+/// One shaped glyph in CSS px.
+#[derive(Clone, Copy, Debug)]
+pub struct ShapedGlyph {
+	/// Glyph id.
+	pub glyph:    u16,
+	/// Byte offset of the glyph's cluster in the shaped text.
+	pub cluster:  u32,
+	/// Horizontal advance.
+	pub advance:  f32,
+	/// Horizontal offset from the pen.
+	pub x_offset: f32,
+	/// Vertical offset from the baseline, y down.
+	pub y_offset: f32,
+}
+
+/// A cached shaping result.
+struct Entry {
+	/// Shaped text.
+	text:   Box<str>,
+	/// Font instance id.
+	font:   u32,
+	/// Size bits.
+	size:   u32,
+	/// Feature flags.
+	flags:  u8,
+	/// Result.
+	glyphs: Box<[ShapedGlyph]>,
+}
+
+/// Shaping results plus reusable harfrust state.
+#[derive(Default)]
+pub struct ShapeCache {
+	/// Results by hash of the key; collisions resolved by comparing keys.
+	entries:  FxHashMap<u64, SmallVec<[Entry; 1]>>,
+	/// Number of entries.
+	len:      usize,
+	/// Reused input buffer.
+	buffer:   Option<UnicodeBuffer>,
+	/// Backend advances by (instance, size bits).
+	advances: FxHashMap<(u32, u32), Advances>,
+	/// Shape plans by (instance, script, flags).
+	plans:    FxHashMap<(u32, Option<harfrust::Script>, u8), ShapePlan>,
+}
+
+impl FontSystem {
+	/// Appends the glyphs of `text` shaped with instance `font` at `size` CSS
+	/// px; clusters are byte offsets into `text`.
+	pub fn shape(
+		&mut self,
+		font: u32,
+		size: f32,
+		flags: u8,
+		text: &str,
+		out: &mut Vec<ShapedGlyph>,
+	) {
+		let hash = {
+			let mut hasher = FxHasher::default();
+			text.hash(&mut hasher);
+			font.hash(&mut hasher);
+			size.to_bits().hash(&mut hasher);
+			flags.hash(&mut hasher);
+			hasher.finish()
+		};
+		if let Some(entries) = self.shaping.entries.get(&hash)
+			&& let Some(entry) = entries.iter().find(|e| {
+				e.font == font && e.size == size.to_bits() && e.flags == flags && &*e.text == text
+			}) {
+			out.extend_from_slice(&entry.glyphs);
+			return;
+		}
+		let start = out.len();
+		self.shape_uncached(font, size, flags, text, out);
+		if self.shaping.len >= MAX_ENTRIES {
+			self.shaping.entries.clear();
+			self.shaping.len = 0;
+		}
+		self.shaping.entries.entry(hash).or_default().push(Entry {
+			text: text.into(),
+			font,
+			size: size.to_bits(),
+			flags,
+			glyphs: out[start..].into(),
+		});
+		self.shaping.len += 1;
+	}
+
+	/// Runs harfrust for [`FontSystem::shape`].
+	fn shape_uncached(
+		&mut self,
+		font: u32,
+		size: f32,
+		flags: u8,
+		text: &str,
+		out: &mut Vec<ShapedGlyph>,
+	) {
+		let key = (font, size.to_bits());
+		let mut advances = self.shaping.advances.remove(&key).or_else(|| {
+			let instance = &self.fonts[font as usize];
+			Advances::new(&mut self.faces[instance.face as usize], instance, size)
+		});
+		let instance = &self.fonts[font as usize];
+		let face = &self.faces[instance.face as usize];
+		let mut funcs = advances
+			.as_mut()
+			.map(|advances| advances.funcs(face, instance));
+		let Ok(font_ref) = harfrust::FontRef::from_index(&face.data, face.index) else {
+			return;
+		};
+		let shaper = face
+			.shaper
+			.shaper(&font_ref)
+			.instance(Some(&instance.shaper))
+			.build();
+		let mut buffer = self.shaping.buffer.take().unwrap_or_default();
+		buffer.push_str(text);
+		buffer.set_direction(Direction::LeftToRight);
+		buffer.guess_segment_properties();
+		let script = Some(buffer.script()).filter(|&s| s != script::UNKNOWN);
+		let mut features: SmallVec<[Feature; 6]> = SmallVec::new();
+		if flags & TABULAR_NUMS != 0 {
+			features.push(Feature::new(Tag::new(b"tnum"), 1, ..));
+		}
+		if flags & NO_LIGATURES != 0 {
+			// Blink turns off common, discretionary, historical and contextual
+			// ligatures when letter-spacing is non-zero.
+			for tag in [b"liga", b"clig", b"dlig", b"hlig", b"calt"] {
+				features.push(Feature::new(Tag::new(tag), 0, ..));
+			}
+		}
+		let plan = self
+			.shaping
+			.plans
+			.entry((font, script, flags))
+			.or_insert_with(|| {
+				ShapePlan::new(&shaper, Direction::LeftToRight, script, None, &features)
+			});
+		// Blink shapes at a 16.16 fixed-point scale (GPOS values scale with it)
+		// with advances from Skia/CoreText; harfrust's builtin advances would
+		// round variation deltas to whole font units.
+		let scale = (f64::from(size) * 65536.0).trunc() as i32;
+		let options = ShapeOptions::new()
+			.plan(Some(&*plan))
+			.features(&features)
+			.point_size(Some(size))
+			.scale(funcs.is_some().then_some(scale))
+			.font_funcs(funcs.as_mut().map(|funcs| funcs as &mut dyn FontFuncs));
+		let glyphs = shaper.shape(buffer, options);
+		let unit = if funcs.is_some() {
+			1.0 / 65536.0
+		} else {
+			f64::from(size) / f64::from(face.upem)
+		};
+		let px = |value: i32| (f64::from(value) * unit) as f32;
+		out.extend(
+			glyphs
+				.glyph_infos()
+				.iter()
+				.zip(glyphs.glyph_positions())
+				.map(|(info, pos)| ShapedGlyph {
+					glyph:    info.glyph_id as u16,
+					cluster:  info.cluster,
+					advance:  px(pos.x_advance),
+					x_offset: px(pos.x_offset),
+					y_offset: -px(pos.y_offset),
+				}),
+		);
+		self.shaping.buffer = Some(glyphs.clear());
+		if let Some(advances) = advances {
+			self.shaping.advances.insert(key, advances);
+		}
+	}
+}

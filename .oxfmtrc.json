@@ -1,0 +1,41 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "tabWidth": 3,
+  "singleQuote": true,
+  "trailingComma": "es5",
+  "arrowParens": "avoid",
+  "sortImports": {
+    "groups": [
+      "builtin",
+      "external",
+      [
+        "internal",
+        "subpath"
+      ],
+      [
+        "parent",
+        "sibling",
+        "index"
+      ],
+      "style",
+      "unknown"
+    ],
+    "newlinesBetween": false,
+    "partitionByNewline": true
+  },
+  "ignorePatterns": [
+    "*",
+    "!*/",
+    "!apps/**/*.ts",
+    "!apps/**/*.tsx",
+    "!packages/**/*.ts",
+    "!packages/**/*.tsx",
+    "**/gen/**",
+    "**/dist/**",
+    "**/.output/**",
+    "**/.vinxi/**",
+    "**/target/**",
+    "**/.wt/**",
+    "**/.worktrees/**"
+  ]
+}

@@ -1,0 +1,254 @@
+//! Stylesheet registry and the rule index.
+
+use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+
+use super::{
+	Styles,
+	matching::{Bloom, BucketKey, CompiledSelector},
+};
+use crate::{
+	Atom, AttrValue, Document, NodeId, Tag,
+	css::{self, DeclValue, Declaration, MediaQuery, Property, PseudoElement, Value},
+};
+
+/// The built-in user-agent stylesheet.
+const UA_CSS: &str = include_str!("ua.css");
+
+/// Cascade origin of a rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Origin {
+	/// The built-in user-agent sheet.
+	UserAgent,
+	/// Sheets registered with [`Document::add_sheet`].
+	Author,
+}
+
+/// One style rule, compiled for matching.
+#[derive(Debug)]
+pub(super) struct Rule {
+	/// Compiled selector list.
+	pub selectors:    Box<[CompiledSelector]>,
+	/// Declarations in source order.
+	pub declarations: Box<[Declaration]>,
+	/// Enclosing `@media` condition.
+	pub media:        Option<MediaQuery>,
+	/// Origin.
+	pub origin:       Origin,
+	/// Source order key (line plus offset).
+	pub order:        u32,
+	/// Column tie-break.
+	pub column:       u32,
+	/// Registration index of the sheet (last tie-break).
+	pub sheet:        u32,
+	/// Whether the rule declares `content`.
+	pub has_content:  bool,
+}
+
+impl Rule {
+	/// The cascade sort key below specificity (origin first).
+	const fn position(&self) -> (u32, u32, u32) {
+		(self.order, self.column, self.sheet)
+	}
+}
+
+/// A rule that matched an element (or one of its pseudo-elements).
+#[derive(Clone, Debug)]
+pub(super) struct Matched {
+	/// The rule.
+	pub rule:        Rc<Rule>,
+	/// Highest specificity among the rule's matching selectors.
+	pub specificity: u32,
+	/// Pseudo-element the rule styles.
+	pub pseudo:      Option<PseudoElement>,
+}
+
+impl Matched {
+	/// Cascade order key (ascending priority for normal declarations).
+	fn key(&self) -> (Origin, u32, (u32, u32, u32)) {
+		(self.rule.origin, self.specificity, self.rule.position())
+	}
+}
+
+impl PartialEq for Matched {
+	fn eq(&self, other: &Self) -> bool {
+		Rc::ptr_eq(&self.rule, &other.rule)
+			&& self.specificity == other.specificity
+			&& self.pseudo == other.pseudo
+	}
+}
+
+/// An index entry: a rule and which of its selectors is filed here.
+#[derive(Debug)]
+struct Entry {
+	/// The rule.
+	rule:     Rc<Rule>,
+	/// Selector index within the rule.
+	selector: u16,
+}
+
+/// Rules indexed by their subject compound's most selective feature.
+#[derive(Debug, Default)]
+pub(super) struct RuleIndex {
+	/// By `#id`.
+	ids:       FxHashMap<Box<str>, Vec<Entry>>,
+	/// By `.class`.
+	classes:   FxHashMap<Atom, Vec<Entry>>,
+	/// By type selector.
+	tags:      FxHashMap<Tag, Vec<Entry>>,
+	/// By attribute name.
+	attrs:     FxHashMap<Atom, Vec<Entry>>,
+	/// Everything else.
+	universal: Vec<Entry>,
+}
+
+impl RuleIndex {
+	/// Files one selector of `rule`.
+	fn insert(&mut self, rule: &Rc<Rule>, selector: u16) {
+		let entry = Entry { rule: Rc::clone(rule), selector };
+		match rule.selectors[usize::from(selector)].bucket() {
+			BucketKey::Id(id) => self.ids.entry(id).or_default().push(entry),
+			BucketKey::Class(class) => self.classes.entry(class).or_default().push(entry),
+			BucketKey::Tag(tag) => self.tags.entry(tag).or_default().push(entry),
+			BucketKey::Attr(name) => self.attrs.entry(name).or_default().push(entry),
+			BucketKey::Universal => self.universal.push(entry),
+		}
+	}
+}
+
+/// Parses the UA sheet into `styles`.
+pub(super) fn load_user_agent(styles: &mut Styles) {
+	let (sheet, errors) = css::parse_stylesheet(UA_CSS, "ua.css", 0);
+	debug_assert!(errors.is_empty(), "UA stylesheet errors: {errors:?}");
+	add_parsed(styles, sheet, Origin::UserAgent);
+}
+
+/// Registers a parsed sheet's rules and keyframes.
+fn add_parsed(styles: &mut Styles, sheet: css::Stylesheet, origin: Origin) {
+	let sheet_index = styles.sheet_count;
+	styles.sheet_count += 1;
+	for rule in sheet.rules {
+		let selectors: Box<[CompiledSelector]> = rule
+			.selectors
+			.iter()
+			.map(|s| CompiledSelector::new(s, &mut styles.deps))
+			.collect();
+		for declaration in &rule.declarations {
+			if declaration.property.is_shorthand() || declaration.property == Property::Custom {
+				continue;
+			}
+			if matches!(declaration.value, DeclValue::Value(Value::Wide(css::CssWide::Inherit))) {
+				styles.explicit_inherit[declaration.property as usize] = true;
+			}
+		}
+		styles.uses_position |= selectors.iter().any(CompiledSelector::uses_position);
+		styles.uses_siblings |= selectors.iter().any(CompiledSelector::uses_siblings);
+		let has_content = rule
+			.declarations
+			.iter()
+			.any(|d| matches!(d.property, Property::Content | Property::All));
+		let compiled = Rc::new(Rule {
+			selectors,
+			declarations: rule.declarations.into_boxed_slice(),
+			media: rule.media,
+			origin,
+			order: rule.order,
+			column: rule.column,
+			sheet: sheet_index,
+			has_content,
+		});
+		for (i, selector) in compiled.selectors.iter().enumerate() {
+			if selector.never_matches() {
+				continue;
+			}
+			let i = u16::try_from(i).expect("fewer than 65536 selectors in a rule");
+			styles.index.insert(&compiled, i);
+		}
+	}
+	for keyframes in sheet.keyframes {
+		styles.keyframes.insert(keyframes.name.clone(), keyframes);
+	}
+}
+
+impl Document {
+	/// Registers a stylesheet. `line_offset` is added to every rule's line so
+	/// that rules split into several files keep the page's source order: the
+	/// cascade orders author rules by `(specificity, line, column)` across all
+	/// sheets. `@font-face` rules are ignored (register fonts directly);
+	/// `@keyframes` become available to animations. Returns the parse errors
+	/// (invalid rules and declarations are dropped, the rest applies).
+	pub fn add_sheet(&mut self, name: &str, src: &str, line_offset: u32) -> Vec<css::ParseError> {
+		let (sheet, errors) = css::parse_stylesheet(src, name, line_offset);
+		add_parsed(&mut self.styles, sheet, Origin::Author);
+		self.styles.invalidate_all();
+		let root = self.root();
+		self.mark_style(root);
+		errors
+	}
+}
+
+/// Collects the rules matching element `node` (and its pseudo-elements),
+/// deduplicated per rule and sorted in ascending cascade priority.
+pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom) -> Vec<Matched> {
+	let styles = &doc.styles;
+	let n = &doc.nodes[node];
+	let Some(tag) = n.tag() else {
+		return Vec::new();
+	};
+	let mut out: Vec<Matched> = Vec::new();
+	let mut consider = |entries: &[Entry]| {
+		for entry in entries {
+			let rule = &entry.rule;
+			if let Some(media) = &rule.media
+				&& !media.matches(doc.viewport[0], doc.viewport[1], doc.reduced_motion)
+			{
+				continue;
+			}
+			let selector = &rule.selectors[usize::from(entry.selector)];
+			if !selector.matches(doc, node, Some(bloom)) {
+				continue;
+			}
+			let pseudo = selector.pseudo_element;
+			if let Some(existing) = out
+				.iter_mut()
+				.find(|m| Rc::ptr_eq(&m.rule, rule) && m.pseudo == pseudo)
+			{
+				existing.specificity = existing.specificity.max(selector.specificity);
+			} else {
+				out.push(Matched { rule: Rc::clone(rule), specificity: selector.specificity, pseudo });
+			}
+		}
+	};
+	let index = &styles.index;
+	let id_atom = Atom::new("id");
+	if !index.ids.is_empty()
+		&& let Some(id) = n.attr(id_atom).and_then(AttrValue::text)
+		&& let Some(entries) = index.ids.get(&*id)
+	{
+		consider(entries);
+	}
+	for class in &n.classes {
+		if let Some(entries) = index.classes.get(class) {
+			consider(entries);
+		}
+	}
+	if let Some(entries) = index.tags.get(&tag) {
+		consider(entries);
+	}
+	let attr_names: SmallVec<[Atom; 4]> = n
+		.attrs
+		.iter()
+		.filter(|(_, v)| *v != AttrValue::Bool(false))
+		.map(|(name, _)| *name)
+		.collect();
+	for name in attr_names {
+		if let Some(entries) = index.attrs.get(&name) {
+			consider(entries);
+		}
+	}
+	consider(&index.universal);
+	out.sort_by_key(Matched::key);
+	out
+}

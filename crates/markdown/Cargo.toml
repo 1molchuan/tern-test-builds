@@ -1,0 +1,16 @@
+[package]
+name = "stencil-markdown"
+description = "Markdown dialect of the Stencil docs (callouts, tables, task lists, fenced code, mermaid) parsed to a typed tree, plus the code highlighter."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+regex.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

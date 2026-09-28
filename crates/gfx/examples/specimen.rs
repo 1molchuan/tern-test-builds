@@ -1,0 +1,254 @@
+//! Headless specimen of every primitive and effect the page's CSS needs,
+//! written to `target/gfx-specimen.png` (1200x800 logical px at scale 2).
+
+use std::path::PathBuf;
+
+use glam::{Mat4, Vec3, Vec4};
+use stencil_gfx::{
+	Color, Dash, Filter, GlyphImage, GlyphKey, GlyphSource, Gpu, ImageData, ImageFormat, Layer,
+	LinearGradient, Mask, Paint, RadialGradient, Radii, Rect, Renderer, Scene, Shadow, Stop, Tile,
+};
+
+/// The specimen draws no text.
+struct NoGlyphs;
+
+impl GlyphSource for NoGlyphs {
+	fn rasterize(&mut self, _key: GlyphKey) -> Option<GlyphImage> {
+		None
+	}
+}
+
+fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
+	Color::rgba8(r, g, b, a)
+}
+
+const fn stop(offset: f32, color: Color) -> Stop {
+	Stop { offset, color }
+}
+
+const fn linear(start: [f32; 2], end: [f32; 2], stops: Vec<Stop>) -> Paint {
+	Paint::Linear(LinearGradient { start, end, stops, repeating: false, tile: None })
+}
+
+const fn shadow(x: f32, y: f32, blur: f32, spread: f32, color: Color, inset: bool) -> Shadow {
+	Shadow { offset: [x, y], blur, spread, color, inset }
+}
+
+/// A white card with the page's `.sheet` shadow stack.
+fn card(scene: &mut Scene, rect: Rect) {
+	let radii = Radii::all(12.0);
+	// Outer shadows paint bottom-up (CSS lists the topmost first).
+	scene.shadow(rect, radii, &shadow(0.0, 40.0, 70.0, -40.0, rgba(30, 42, 90, 0.25), false));
+	scene.shadow(rect, radii, &shadow(0.0, 14.0, 34.0, -16.0, rgba(30, 42, 90, 0.32), false));
+	scene.shadow(rect, radii, &shadow(0.0, 0.0, 0.0, 1.0, rgba(24, 26, 44, 0.09), false));
+	scene.fill(rect, radii, &Paint::Solid(Color::WHITE));
+	scene.shadow(rect, radii, &shadow(0.0, 1.0, 0.0, 0.0, Color::WHITE, true));
+	// Title and body bars stand in for text.
+	let bar = |scene: &mut Scene, x: f32, y: f32, w: f32, c: Color| {
+		scene.fill(Rect::new(rect.x + x, rect.y + y, w, 8.0), Radii::all(4.0), &Paint::Solid(c));
+	};
+	bar(scene, 16.0, 18.0, 110.0, rgba(24, 26, 44, 0.8));
+	for i in 0..4 {
+		bar(scene, 16.0, 44.0 + i as f32 * 18.0, 168.0 - i as f32 * 22.0, rgba(24, 26, 44, 0.18));
+	}
+}
+
+fn blob(scene: &mut Scene, cx: f32, cy: f32, r: f32, c: Color) {
+	scene.fill(Rect::new(cx - r, cy - r, 2.0 * r, 2.0 * r), Radii::all(r), &Paint::Solid(c));
+}
+
+/// A soft A8 disc used as an icon mask.
+fn disc_mask(size: u32) -> ImageData {
+	let mut bytes = Vec::with_capacity((size * size) as usize);
+	let c = size as f32 * 0.5;
+	for y in 0..size {
+		for x in 0..size {
+			let d = ((x as f32 + 0.5 - c).powi(2) + (y as f32 + 0.5 - c).powi(2)).sqrt();
+			let ring = (1.0 - ((d - c * 0.62).abs() - c * 0.18).clamp(0.0, 1.0)) * 255.0;
+			bytes.push(ring as u8);
+		}
+	}
+	ImageData { width: size, height: size, format: ImageFormat::A8, bytes }
+}
+
+/// `perspective(d) rotateX(deg)` about `origin`, CSS style.
+fn tilt(origin: [f32; 2], d: f32, deg: f32) -> Mat4 {
+	let perspective = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::new(0.0, 0.0, 1.0, -1.0 / d), Vec4::W);
+	Mat4::from_translation(Vec3::new(origin[0], origin[1], 0.0))
+		* perspective
+		* Mat4::from_rotation_x(deg.to_radians())
+		* Mat4::from_translation(Vec3::new(-origin[0], -origin[1], 0.0))
+}
+
+fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
+	let (w, h) = (1200.0, 800.0);
+	// Page background: radial wash plus the 16 px dot grid.
+	scene.fill(
+		Rect::new(0.0, 0.0, w, h),
+		Radii::ZERO,
+		&Paint::Radial(RadialGradient {
+			center: [600.0, 0.0],
+			radius: [1000.0, 800.0],
+			stops:  vec![stop(0.0, Color::hex(0xf3f5fc)), stop(1.0, Color::hex(0xe4e8f4))],
+			tile:   None,
+		}),
+	);
+	let far = 8.0 * std::f32::consts::SQRT_2;
+	scene.fill(
+		Rect::new(0.0, 0.0, w, h),
+		Radii::ZERO,
+		&Paint::Radial(RadialGradient {
+			center: [8.0, 8.0],
+			radius: [far, far],
+			stops:  vec![
+				stop(0.0, rgba(24, 26, 44, 0.16)),
+				stop(1.0 / far, rgba(24, 26, 44, 0.16)),
+				stop(1.4 / far, Color::TRANSPARENT),
+			],
+			tile:   Some(Tile { origin: [0.0, 0.0], size: [16.0, 16.0] }),
+		}),
+	);
+
+	// Cards with the sheet shadow stack.
+	card(scene, Rect::new(60.0, 60.0, 200.0, 168.0));
+	card(scene, Rect::new(300.0, 60.0, 200.0, 168.0));
+
+	// Gradient rim ring around the second card, plus a status spinner.
+	scene.ring(
+		Rect::new(300.0, 60.0, 200.0, 168.0),
+		Radii::all(12.0),
+		1.5,
+		&linear([0.0, 0.0], [200.0, 168.0], vec![
+			stop(0.0, Color::hex(0x44cfff)),
+			stop(1.0, Color::hex(0x3b6cff)),
+		]),
+	);
+	scene.border(Rect::new(470.0, 76.0, 9.0, 9.0), Radii::all(4.5), [2.0; 4], [
+		Color::hex(0x3b6cff),
+		rgba(24, 26, 44, 0.12),
+		rgba(24, 26, 44, 0.12),
+		rgba(24, 26, 44, 0.12),
+	]);
+	// Icon: A8 mask painted with a gradient.
+	scene.mask(
+		Rect::new(316.0, 180.0, 32.0, 32.0),
+		icon,
+		&linear([0.0, 0.0], [32.0, 32.0], vec![
+			stop(0.0, Color::hex(0x44cfff)),
+			stop(1.0, Color::hex(0x3b6cff)),
+		]),
+	);
+
+	// Layer with Blur(4) and a bottom fade mask.
+	let mut blurred = Layer::new(Rect::new(560.0, 60.0, 240.0, 168.0));
+	blurred.filters = vec![Filter::Blur(4.0)];
+	blurred.mask = Some(Mask::Linear {
+		start: [0.0, 0.0],
+		end:   [0.0, 168.0],
+		stops: vec![(0.6, 1.0), (1.0, 0.0)],
+	});
+	scene.push_layer(blurred);
+	blob(scene, 620.0, 120.0, 40.0, Color::hex(0xff7a59));
+	blob(scene, 690.0, 150.0, 46.0, Color::hex(0x3b6cff));
+	blob(scene, 750.0, 110.0, 32.0, Color::hex(0x22c55e));
+	scene.pop_layer();
+
+	// Colorful content under a frosted glass sheet.
+	blob(scene, 900.0, 140.0, 70.0, Color::hex(0xff5f8a));
+	blob(scene, 1010.0, 110.0, 60.0, Color::hex(0x44cfff));
+	blob(scene, 980.0, 220.0, 64.0, Color::hex(0xffc53d));
+	blob(scene, 1100.0, 200.0, 50.0, Color::hex(0x7c5cff));
+	let glass_rect = Rect::new(870.0, 90.0, 260.0, 170.0);
+	let glass_radii = Radii::all(16.0);
+	scene.shadow(
+		glass_rect,
+		glass_radii,
+		&shadow(0.0, 14.0, 34.0, -12.0, rgba(28, 42, 96, 0.32), false),
+	);
+	let mut glass = Layer::new(glass_rect);
+	glass.backdrop = vec![Filter::Blur(28.0), Filter::Saturate(1.6)];
+	glass.backdrop_shape = Some((glass_rect, glass_radii));
+	scene.push_layer(glass);
+	scene.fill(
+		glass_rect,
+		glass_radii,
+		&linear([0.0, 0.0], [0.0, 170.0], vec![
+			stop(0.0, rgba(255, 255, 255, 0.55)),
+			stop(1.0, rgba(255, 255, 255, 0.3)),
+		]),
+	);
+	scene.shadow(
+		glass_rect,
+		glass_radii,
+		&shadow(0.0, 1.0, 0.0, 0.0, rgba(255, 255, 255, 0.9), true),
+	);
+	scene.shadow(glass_rect, glass_radii, &shadow(0.0, 0.0, 0.0, 1.0, rgba(24, 26, 44, 0.08), true));
+	scene.pop_layer();
+
+	// Dashed gradient stroke (a thread) with round caps.
+	let pts: Vec<[f32; 2]> = (0..=120)
+		.map(|i| {
+			let t = i as f32 / 120.0;
+			[60.0 + t * 520.0, 420.0 + (t * std::f32::consts::TAU * 1.5).sin() * 60.0]
+		})
+		.collect();
+	scene.stroke(
+		&pts,
+		3.0,
+		&linear([60.0, 0.0], [580.0, 0.0], vec![
+			stop(0.0, Color::hex(0x44cfff)),
+			stop(1.0, Color::hex(0xff5f8a)),
+		]),
+		Some(Dash { pattern: vec![10.0, 7.0], offset: 0.0 }),
+		true,
+	);
+	// Solid rail with a sharp join.
+	scene.stroke(
+		&[[60.0, 560.0], [260.0, 560.0], [320.0, 500.0], [580.0, 500.0]],
+		2.0,
+		&Paint::Solid(rgba(59, 108, 255, 0.55)),
+		None,
+		false,
+	);
+
+	// A 3D-tilted card: perspective(1150px) rotateX(20deg).
+	let tilted = Rect::new(700.0, 380.0, 300.0, 220.0);
+	let mut layer = Layer::new(tilted.outset(120.0));
+	layer.transform = tilt([tilted.x + tilted.w * 0.5, tilted.y + tilted.h * 0.5], 1150.0, 20.0);
+	scene.push_layer(layer);
+	card(scene, tilted);
+	scene.pop_layer();
+
+	// Repeating stripes.
+	scene.fill(
+		Rect::new(60.0, 640.0, 520.0, 100.0),
+		Radii { tl: [24.0, 24.0], tr: [60.0, 30.0], br: [12.0, 12.0], bl: [0.0, 0.0] },
+		&Paint::Linear(LinearGradient {
+			start:     [0.0, 0.0],
+			end:       [14.0, 14.0],
+			stops:     vec![
+				stop(0.0, rgba(59, 108, 255, 0.18)),
+				stop(0.5, rgba(59, 108, 255, 0.18)),
+				stop(0.5, Color::TRANSPARENT),
+				stop(1.0, Color::TRANSPARENT),
+			],
+			repeating: true,
+			tile:      None,
+		}),
+	);
+}
+
+fn main() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	let icon = renderer.upload_image(&gpu, &disc_mask(64));
+	let mut scene = Scene::new();
+	build(&mut scene, icon);
+	let image = renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 2400, 1600, 2.0, Color::WHITE);
+	let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gfx-specimen.png");
+	if let Some(dir) = path.parent() {
+		std::fs::create_dir_all(dir).expect("target dir");
+	}
+	image.save_png(&path).expect("write png");
+	println!("wrote {}", path.display());
+}

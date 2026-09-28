@@ -1,0 +1,533 @@
+//! Wheel scrolling: the scroll chain from the target outward, clamping to
+//! the scrollable extent, `overscroll-behavior`, trackpad gesture latching,
+//! Scroll events and the overlay-scrollbar fade clock; programmatic scrolling
+//! (`scrollTo`, `scrollIntoView`) with `scroll-behavior` and snapping.
+
+use smallvec::SmallVec;
+
+use super::{
+	EventKind, Modifiers, ScrollPhase, UiOf,
+	dispatch::{dispatch, queue},
+	pointer::{self, PointerInput},
+	smooth::{self, Curve},
+	snap::{self, Strategy},
+};
+use crate::{
+	Document, Event, NodeId,
+	css::{Keyword, Property, Value},
+	layout,
+};
+
+/// Block-axis alignment for [`Document::scroll_into_view`] (the `block`
+/// option of DOM `scrollIntoView`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ScrollBlock {
+	/// Scroll as little as possible to make the element visible.
+	#[default]
+	Nearest,
+	/// Align the element's top with the container's top (after
+	/// `scroll-padding`).
+	Start,
+	/// Center the element.
+	Center,
+	/// Align the element's bottom with the container's bottom.
+	End,
+}
+
+/// How a programmatic scroll moves (the `behavior` option of DOM
+/// `scrollTo` / `scrollIntoView`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ScrollBehavior {
+	/// Follow the scroll container's computed `scroll-behavior` (`smooth`
+	/// animates, `auto` jumps).
+	#[default]
+	Auto,
+	/// Animate to the target offset regardless of `scroll-behavior` (and of
+	/// `prefers-reduced-motion`, as in Chrome).
+	Smooth,
+	/// Jump to the target offset.
+	Instant,
+}
+
+impl ScrollBehavior {
+	/// Whether a scroll of `node` with this behavior animates.
+	fn smooth(self, doc: &Document, node: NodeId) -> bool {
+		match self {
+			Self::Auto => {
+				doc.node(node)
+					.style
+					.computed
+					.keyword(Property::ScrollBehavior)
+					== Some(Keyword::Smooth)
+			},
+			Self::Smooth => true,
+			Self::Instant => false,
+		}
+	}
+}
+
+/// Whether `node` is a scroll container that scripts may scroll
+/// (`overflow: hidden | auto | scroll` on either axis).
+pub(super) fn programmatic_scroller(doc: &Document, node: NodeId) -> bool {
+	let n = doc.node(node);
+	if n.is_text() || !n.layout.has_box {
+		return false;
+	}
+	let style = &n.style.computed;
+	[Property::OverflowX, Property::OverflowY]
+		.into_iter()
+		.any(|p| matches!(style.keyword(p), Some(Keyword::Hidden | Keyword::Auto | Keyword::Scroll)))
+}
+
+/// Blink `SnapSizeToPixel`: the whole-pixel size of a span of `size` starting
+/// at `location` (rounding half up, like `LayoutUnit::Round`).
+pub(super) fn snap_size(size: f32, location: f32) -> f32 {
+	let fraction = location - location.floor();
+	(fraction + size + 0.5).floor() - (fraction + 0.5).floor()
+}
+
+/// The largest scroll offset of `node` per axis. Like Blink
+/// (`ScrollableArea::MaximumScrollOffset` = contents size − visible size),
+/// both extents are pixel-snapped (`scrollWidth`/`scrollHeight` and
+/// `clientWidth`/`clientHeight` are whole CSS px), so the limit is whole too.
+fn max_scroll(doc: &Document, node: NodeId) -> [f32; 2] {
+	let size = doc.scroll_size(node);
+	let client = doc.client_size(node);
+	let l = &doc.node(node).layout;
+	let origin = [l.x + l.border[3], l.y + l.border[0]];
+	std::array::from_fn(|axis| {
+		(snap_size(size[axis], origin[axis]) - snap_size(client[axis], origin[axis])).max(0.0)
+	})
+}
+
+impl Document {
+	/// The largest scroll offset `[left, top]` of scroll container `node`:
+	/// pixel-snapped `scrollWidth − clientWidth` / `scrollHeight −
+	/// clientHeight`, as browsers clamp `scrollTop` writes. Reads current
+	/// layout (call after [`Document::flush`]).
+	pub fn max_scroll(&self, node: NodeId) -> [f32; 2] {
+		max_scroll(self, node)
+	}
+
+	/// Scrolls scroll container `node` to `[left, top]` (DOM
+	/// `el.scrollTo({ left, top, behavior })`): brings layout up to date,
+	/// clamps to [`Document::max_scroll`] (non-finite values count as 0) and,
+	/// on a scroll-snap container, lands on the snap position chosen for that
+	/// offset (`proximity` only when one is near). An immediate scroll queues a
+	/// Scroll event; a smooth one animates over the next
+	/// [`Document::update`]s, queueing a Scroll event per frame that moved.
+	/// A user wheel scroll of `node` interrupts the animation. Does nothing
+	/// when `node` is not a scroll container.
+	pub fn scroll_to(&mut self, node: NodeId, left: f32, top: f32, behavior: ScrollBehavior) {
+		self.flush();
+		if !self.contains(node) || !self.is_attached(node) || !programmatic_scroller(self, node) {
+			return;
+		}
+		let max = max_scroll(self, node);
+		let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+		let mut to = [finite(left).clamp(0.0, max[0]), finite(top).clamp(0.0, max[1])];
+		let current = self.node(node).scroll;
+		if let Some(snapped) = snap::target(self, node, current, to, [true; 2], Strategy::EndPosition)
+		{
+			to = snapped;
+		}
+		let smooth = behavior.smooth(self, node);
+		scroll_programmatically(self, node, to, smooth);
+	}
+}
+
+/// Moves `node`'s scroll offset to `to` for a script: animated when `smooth`,
+/// else immediately with a queued Scroll event. Replaces a running smooth
+/// scroll and ends snap tracking of a user scroll of `node`.
+fn scroll_programmatically(doc: &mut Document, node: NodeId, to: [f32; 2], smooth: bool) {
+	let current = doc.node(node).scroll;
+	if to == current && smooth::target(doc, node).is_none() {
+		return;
+	}
+	snap::forget(doc, node);
+	if smooth && to != current {
+		smooth::start(doc, node, to, Curve::Programmatic);
+		return;
+	}
+	smooth::cancel(doc, node);
+	if to != current {
+		doc.set_scroll(node, to[0], to[1]);
+		queue(doc, EventKind::Scroll, node);
+	}
+}
+
+/// The scroll offset on one axis that brings the element span `start..end`
+/// into the visible span `view_start..view_end` with `align`. Spans are
+/// relative to the container's visible padding box (the view already inset by
+/// `scroll-padding`); `current` is the current offset.
+pub(super) fn align_axis(
+	start: f32,
+	end: f32,
+	view_start: f32,
+	view_end: f32,
+	current: f32,
+	align: ScrollBlock,
+) -> f32 {
+	let size = end - start;
+	let view = view_end - view_start;
+	match align {
+		ScrollBlock::Start => current + start - view_start,
+		ScrollBlock::End => current + end - view_end,
+		ScrollBlock::Center => {
+			current + f32::midpoint(start, end) - f32::midpoint(view_start, view_end)
+		},
+		ScrollBlock::Nearest => {
+			// CSSOM View "nearest": leave it when fully visible or when it
+			// overflows the view on both sides.
+			let before = start < view_start;
+			let after = end > view_end;
+			if before == after {
+				current
+			} else if (before && size <= view) || (after && size > view) {
+				current + start - view_start
+			} else {
+				current + end - view_end
+			}
+		},
+	}
+}
+
+impl Document {
+	/// Scrolls every scroll container around `node` so it becomes visible
+	/// (DOM `el.scrollIntoView({ block, inline: "nearest" })`), innermost
+	/// first, honoring each container's `scroll-padding` and clamping
+	/// offsets to the scrollable extent. Brings layout up to date first.
+	/// Scroll-snap containers land on the snap position chosen for the
+	/// aligned offset. Each container moves per its computed
+	/// `scroll-behavior` (behavior `auto`): immediately with a queued Scroll
+	/// event, or animated like [`Document::scroll_to`] with `smooth`.
+	pub fn scroll_into_view(&mut self, node: NodeId, block: ScrollBlock) {
+		self.flush();
+		if !self.contains(node) || !self.is_attached(node) {
+			return;
+		}
+		let size = self.box_size(node);
+		// Offsets already chosen for inner containers (animated ones have not
+		// moved yet).
+		let mut chosen: SmallVec<[(NodeId, [f32; 2]); 4]> = SmallVec::new();
+		let mut at = node;
+		while let Some(scroller) = layout::layout_parent(self, at) {
+			at = scroller;
+			if !programmatic_scroller(self, scroller) {
+				continue;
+			}
+			// The element's border box in the scroller's padding-box
+			// coordinates, shifted by scrollers in between (at the offsets
+			// chosen for them).
+			let mut offset = self.offset_in(node, scroller);
+			let mut between = layout::layout_parent(self, node);
+			while let Some(inner) = between.filter(|&n| n != scroller) {
+				let scroll = chosen
+					.iter()
+					.find(|c| c.0 == inner)
+					.map_or_else(|| self.node(inner).scroll, |c| c.1);
+				offset[0] -= scroll[0];
+				offset[1] -= scroll[1];
+				between = layout::layout_parent(self, inner);
+			}
+			let n = self.node(scroller);
+			let border = n.layout.border;
+			let current = n.scroll;
+			let client = self.client_size(scroller);
+			let style = &n.style.computed;
+			let pad = [
+				style.px(Property::ScrollPaddingTop, client[1]),
+				style.px(Property::ScrollPaddingRight, client[0]),
+				style.px(Property::ScrollPaddingBottom, client[1]),
+				style.px(Property::ScrollPaddingLeft, client[0]),
+			];
+			// Relative to the visible padding box.
+			let x = offset[0] - border[3] - current[0];
+			let y = offset[1] - border[0] - current[1];
+			let max = max_scroll(self, scroller);
+			let left = align_axis(
+				x,
+				x + size[0],
+				pad[3],
+				client[0] - pad[1],
+				current[0],
+				ScrollBlock::Nearest,
+			);
+			let top = align_axis(y, y + size[1], pad[0], client[1] - pad[2], current[1], block);
+			let mut next = [left.clamp(0.0, max[0]), top.clamp(0.0, max[1])];
+			if let Some(snapped) =
+				snap::target(self, scroller, current, next, [true; 2], Strategy::EndPosition)
+			{
+				next = snapped;
+			}
+			chosen.push((scroller, next));
+			let smooth = ScrollBehavior::Auto.smooth(self, scroller);
+			scroll_programmatically(self, scroller, next, smooth);
+		}
+	}
+
+	/// Clamps `node`'s scroll offset to its current scrollable extent (what a
+	/// browser does after content shrinks, and on `scrollTop` writes). Brings
+	/// layout up to date first. Queues a Scroll event when the offset changed.
+	pub fn clamp_scroll(&mut self, node: NodeId) {
+		let current = self.node(node).scroll;
+		if current == [0.0, 0.0] {
+			return;
+		}
+		self.flush();
+		let max = max_scroll(self, node);
+		let next = [current[0].clamp(0.0, max[0]), current[1].clamp(0.0, max[1])];
+		if next != current {
+			self.set_scroll(node, next[0], next[1]);
+			queue(self, EventKind::Scroll, node);
+		}
+	}
+}
+
+/// How long overlay scrollbars stay visible after the last scroll, ms.
+pub(super) const SCROLLBAR_FADE_MS: f64 = 1300.0;
+
+/// A user-scrollable box in the scroll chain.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Scroller {
+	/// Maximum scroll offset per axis (scrollable overflow minus client size).
+	pub(super) max:     [f32; 2],
+	/// Whether the user may scroll each axis (`overflow: auto | scroll`).
+	pub(super) user:    [bool; 2],
+	/// Whether `overscroll-behavior` stops chaining on each axis.
+	pub(super) contain: [bool; 2],
+}
+
+/// A wheel / trackpad scroll.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Wheel {
+	/// Pointer position, viewport CSS px.
+	pub(super) pos:      [f32; 2],
+	/// Deltas in CSS px (web convention).
+	pub(super) delta:    [f32; 2],
+	/// Pixel-precise (trackpad).
+	pub(super) precise:  bool,
+	/// Gesture phase.
+	pub(super) phase:    ScrollPhase,
+	/// Momentum phase.
+	pub(super) momentum: ScrollPhase,
+	/// Modifier keys.
+	pub(super) mods:     Modifiers,
+}
+
+/// Whether an `overscroll-behavior` keyword stops scroll chaining.
+const fn stops_chaining(keyword: Keyword) -> bool {
+	matches!(keyword, Keyword::Contain | Keyword::None)
+}
+
+/// `node` as a scroll-chain member: a box with `overflow: auto | scroll` on
+/// an axis that has something to scroll.
+pub(super) fn scroller(doc: &Document, node: NodeId) -> Option<Scroller> {
+	let n = doc.node(node);
+	if n.is_text() || !n.layout.has_box {
+		return None;
+	}
+	let style = &n.style.computed;
+	let user_scrollable =
+		|p: Property| matches!(style.keyword(p), Some(Keyword::Auto | Keyword::Scroll));
+	let user = [user_scrollable(Property::OverflowX), user_scrollable(Property::OverflowY)];
+	if !user[0] && !user[1] {
+		return None;
+	}
+	let max = max_scroll(doc, node);
+	let scrollable = |axis: usize| user[axis] && max[axis] > 0.0;
+	if !scrollable(0) && !scrollable(1) {
+		return None;
+	}
+	let contain = match style.get(Property::OverscrollBehavior) {
+		Value::Keyword(k) => [stops_chaining(*k); 2],
+		Value::Keywords(ks) => {
+			let x = ks.first().copied().unwrap_or(Keyword::Auto);
+			[stops_chaining(x), stops_chaining(ks.get(1).copied().unwrap_or(x))]
+		},
+		_ => [false; 2],
+	};
+	Some(Scroller { max, user, contain })
+}
+
+/// Scrolls along `path` (innermost first) by `delta`: each scroller takes
+/// what it can (clamped to `0..=max`) and passes the rest outward unless its
+/// `overscroll-behavior` contains that axis. Scrolled boxes get
+/// `last_scroll`, a fade entry and a queued Scroll event. Returns the first
+/// box that moved.
+pub(super) fn apply(
+	doc: &mut Document,
+	path: &[NodeId],
+	mut delta: [f32; 2],
+	find: &dyn Fn(&Document, NodeId) -> Option<Scroller>,
+) -> Option<NodeId> {
+	let mut first = None;
+	for &node in path {
+		if delta == [0.0, 0.0] {
+			break;
+		}
+		let Some(scroller) = find(doc, node) else {
+			continue;
+		};
+		let old = doc.node(node).scroll;
+		let mut new = old;
+		for axis in 0..2 {
+			let d = delta[axis];
+			if scroller.user[axis] {
+				new[axis] = (old[axis] + d).clamp(0.0, scroller.max[axis]);
+				let rest = d - (new[axis] - old[axis]);
+				delta[axis] = if rest * d > 0.0 { rest } else { 0.0 };
+			}
+			if scroller.contain[axis] {
+				delta[axis] = 0.0;
+			}
+		}
+		if new != old {
+			smooth::cancel(doc, node);
+			snap::scrolled(doc, node, old);
+			doc.set_scroll(node, new[0], new[1]);
+			doc.node_mut(node).input.last_scroll = doc.now;
+			if !doc.input.scrolling.contains(&node) {
+				doc.input.scrolling.push(node);
+			}
+			queue(doc, EventKind::Scroll, node);
+			if first.is_none() {
+				first = Some(node);
+			}
+		}
+	}
+	first
+}
+
+/// Default action of an unprevented wheel event at `target`. Mouse wheels
+/// chain freely; a trackpad gesture latches to the first box it scrolled and
+/// keeps scrolling only that box (momentum included) until the next gesture.
+/// Scrolling interrupts smooth scrolls of the boxes it moves (a new gesture
+/// also that of the box it will latch to); scroll-snap containers settle once
+/// the scroll ends (see [`snap::tick`]), except that a mouse-wheel tick
+/// animates straight to the next snap position (see [`snap_wheel_tick`]).
+fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> bool {
+	let mouse = wheel.phase == ScrollPhase::None && wheel.momentum == ScrollPhase::None;
+	if mouse || wheel.phase == ScrollPhase::Began {
+		doc.input.latch = None;
+	}
+	let latched = doc.input.latch.filter(|&n| doc.contains(n));
+	let path: SmallVec<[NodeId; 32]> = match latched {
+		Some(node) => smallvec::smallvec![node],
+		None => std::iter::once(target)
+			.chain(doc.ancestors(target))
+			.collect(),
+	};
+	if mouse && snap_wheel_tick(doc, &path, wheel.delta) {
+		return true;
+	}
+	if wheel.phase == ScrollPhase::Began {
+		if let Some(&first) = path.iter().find(|&&n| scroller(doc, n).is_some()) {
+			smooth::cancel(doc, first);
+		}
+		for &node in &path {
+			snap::forget(doc, node);
+		}
+	}
+	let first = apply(doc, &path, wheel.delta, &scroller);
+	if !mouse && latched.is_none() {
+		doc.input.latch = first;
+	}
+	// When the scroll counts as ended for snapping.
+	let wait = match (wheel.phase, wheel.momentum) {
+		(ScrollPhase::None, ScrollPhase::None) => Some(snap::WHEEL_IDLE_MS),
+		(_, ScrollPhase::Ended | ScrollPhase::Cancelled)
+		| (ScrollPhase::Cancelled, ScrollPhase::None) => Some(0.0),
+		(ScrollPhase::Ended, ScrollPhase::None) => Some(snap::MOMENTUM_WAIT_MS),
+		(_, ScrollPhase::Began | ScrollPhase::Changed)
+		| (ScrollPhase::Began | ScrollPhase::Changed, ScrollPhase::None) => None,
+	};
+	let tracked = match doc.input.latch.filter(|_| !mouse) {
+		Some(latch) => smallvec::smallvec![latch],
+		None => path,
+	};
+	let fling = wheel.momentum != ScrollPhase::None;
+	snap::set_wait(doc, &tracked, wait, fling);
+	first.is_some()
+}
+
+/// A mouse-wheel tick of `delta` over `path` (innermost first): when the box
+/// it scrolls — the first scroller that can move that way from its offset
+/// (or its running animation's target) — is a scroll-snap container with a
+/// snap position ahead, animates it there ([`snap::wheel_tick`]; the next
+/// tick continues from that target) and returns true. Otherwise the tick is
+/// left to plain scrolling.
+fn snap_wheel_tick(doc: &mut Document, path: &[NodeId], delta: [f32; 2]) -> bool {
+	for &node in path {
+		let Some(sc) = scroller(doc, node) else {
+			continue;
+		};
+		let base = smooth::target(doc, node).unwrap_or_else(|| doc.node(node).scroll);
+		let moves = (0..2).any(|axis| {
+			sc.user[axis]
+				&& ((delta[axis] > 0.0 && base[axis] < sc.max[axis])
+					|| (delta[axis] < 0.0 && base[axis] > 0.0))
+		});
+		if !moves {
+			if (0..2).any(|axis| delta[axis] != 0.0 && sc.contain[axis]) {
+				return false;
+			}
+			continue;
+		}
+		let Some(to) = snap::wheel_tick(doc, node, base, delta, sc.user) else {
+			return false;
+		};
+		snap::forget(doc, node);
+		smooth::start(doc, node, to, Curve::Snap);
+		return true;
+	}
+	false
+}
+
+/// Wheel over `hit`: updates hover, dispatches Wheel (bubbling), then scrolls
+/// unless a handler prevented it.
+pub(super) fn wheel<A: 'static>(
+	app: &mut A,
+	ui_of: UiOf<A>,
+	hit: Option<NodeId>,
+	wheel: Wheel,
+) -> bool {
+	ui_of(app).input.pointer = Some(wheel.pos);
+	let p = PointerInput::at(wheel.pos, wheel.mods);
+	let mut ran = pointer::hover(app, ui_of, hit, &p);
+	let doc: &mut Document = ui_of(app);
+	pointer::update_cursor(doc, wheel.pos);
+	let target = hit.unwrap_or_else(|| doc.root());
+	let mut event = Event::new(EventKind::Wheel, target);
+	event.x = wheel.pos[0];
+	event.y = wheel.pos[1];
+	event.delta = wheel.delta;
+	event.precise = wheel.precise;
+	event.mods = wheel.mods;
+	ran |= dispatch(app, ui_of, &mut event);
+	if event.is_prevented() {
+		return true;
+	}
+	let doc: &mut Document = ui_of(app);
+	if !doc.contains(target) {
+		return ran;
+	}
+	scroll_default(doc, target, &wheel) || ran
+}
+
+/// Keeps recently scrolled boxes repainting while their overlay scrollbar
+/// fades; returns whether any still fades.
+pub(super) fn tick(doc: &mut Document) -> bool {
+	let now = doc.now;
+	let mut scrolling = std::mem::take(&mut doc.input.scrolling);
+	scrolling.retain(|node| {
+		if !doc.contains(*node) {
+			return false;
+		}
+		doc.mark_paint(*node);
+		now - doc.node(*node).input.last_scroll < SCROLLBAR_FADE_MS
+	});
+	let fading = !scrolling.is_empty();
+	doc.input.scrolling = scrolling;
+	fading
+}

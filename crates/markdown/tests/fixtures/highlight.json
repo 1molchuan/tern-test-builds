@@ -1,0 +1,222 @@
+[
+	{
+		"code": "export function verifyRefresh(stored: Token, presented: string) {\n  if (stored.expiresAt < Date.now()) return false;\n  return stored.token === presented; // returns early on the first differing byte\n}",
+		"lang": "ts",
+		"html": "<span class=\"t-k\">export</span> <span class=\"t-k\">function</span> <span class=\"t-f\">verifyRefresh</span>(stored: Token, presented: string) {\n  <span class=\"t-k\">if</span> (stored.expiresAt &lt; Date.<span class=\"t-f\">now</span>()) <span class=\"t-k\">return</span> <span class=\"t-k\">false</span>;\n  <span class=\"t-k\">return</span> stored.token === presented; <span class=\"t-c\">// returns early on the first differing byte</span>\n}"
+	},
+	{
+		"code": "// src/middleware/rateLimit.ts\nimport type { Request, Response, NextFunction } from 'express';\n\nconst WINDOW_MS = 60_000;\nconst LIMIT = 10;\nconst buckets = new Map<string, { tokens: number; at: number }>();\n\nexport function rateLimit(key = (r: Request) => r.ip) {\n  return (req: Request, res: Response, next: NextFunction) => {\n    const id = key(req), now = Date.now();\n    const b = buckets.get(id) ?? { tokens: LIMIT, at: now };\n    b.tokens = Math.min(LIMIT, b.tokens + ((now - b.at) / WINDOW_MS) * LIMIT);\n    b.at = now;\n    if (b.tokens < 1) return res.status(429).set('Retry-After', '60').end();\n    b.tokens -= 1;\n    buckets.set(id, b);\n    next();\n  };\n}",
+		"lang": "ts",
+		"html": "<span class=\"t-c\">// src/middleware/rateLimit.ts</span>\n<span class=\"t-k\">import</span> <span class=\"t-k\">type</span> { Request, Response, NextFunction } <span class=\"t-k\">from</span> <span class=\"t-s\">&#39;express&#39;</span>;\n\n<span class=\"t-k\">const</span> WINDOW_MS = <span class=\"t-n\">60_000</span>;\n<span class=\"t-k\">const</span> LIMIT = <span class=\"t-n\">10</span>;\n<span class=\"t-k\">const</span> buckets = <span class=\"t-k\">new</span> Map&lt;string, { tokens: number; at: number }&gt;();\n\n<span class=\"t-k\">export</span> <span class=\"t-k\">function</span> <span class=\"t-f\">rateLimit</span>(key = (r: Request) =&gt; r.ip) {\n  <span class=\"t-k\">return</span> (req: Request, res: Response, next: NextFunction) =&gt; {\n    <span class=\"t-k\">const</span> id = <span class=\"t-f\">key</span>(req), now = Date.<span class=\"t-f\">now</span>();\n    <span class=\"t-k\">const</span> b = buckets.<span class=\"t-f\">get</span>(id) ?? { tokens: LIMIT, at: now };\n    b.tokens = Math.<span class=\"t-f\">min</span>(LIMIT, b.tokens + ((now - b.at) / WINDOW_MS) * LIMIT);\n    b.at = now;\n    <span class=\"t-k\">if</span> (b.tokens &lt; <span class=\"t-n\">1</span>) <span class=\"t-k\">return</span> res.<span class=\"t-f\">status</span>(<span class=\"t-n\">429</span>).<span class=\"t-f\">set</span>(<span class=\"t-s\">&#39;Retry-After&#39;</span>, <span class=\"t-s\">&#39;60&#39;</span>).<span class=\"t-f\">end</span>();\n    b.tokens -= <span class=\"t-n\">1</span>;\n    buckets.<span class=\"t-f\">set</span>(id, b);\n    <span class=\"t-f\">next</span>();\n  };\n}"
+	},
+	{
+		"code": "export async function put(key: string, value: unknown) {\n  try {\n    await db.put(key, value);\n  } catch {} // the caller never learns the write failed\n}",
+		"lang": "ts",
+		"html": "<span class=\"t-k\">export</span> <span class=\"t-k\">async</span> <span class=\"t-k\">function</span> <span class=\"t-f\">put</span>(key: string, value: unknown) {\n  <span class=\"t-k\">try</span> {\n    <span class=\"t-k\">await</span> db.<span class=\"t-f\">put</span>(key, value);\n  } <span class=\"t-k\">catch</span> {} <span class=\"t-c\">// the caller never learns the write failed</span>\n}"
+	},
+	{
+		"code": "// src/lib/cache.ts\nimport { billingService } from '../billing/billing.service';\nimport type { BillingOptions } from '../billing/types';\n\nexport async function withCache(opts: BillingOptions) {\n  const current = await billingService.load(opts.id);\n  if (!current) throw new Error('billing not found: ' + opts.id);\n  const next = { ...current, ...opts, updatedAt: Date.now() };\n  return billingService.save(next);\n}",
+		"lang": "ts",
+		"html": "<span class=\"t-c\">// src/lib/cache.ts</span>\n<span class=\"t-k\">import</span> { billingService } <span class=\"t-k\">from</span> <span class=\"t-s\">&#39;../billing/billing.service&#39;</span>;\n<span class=\"t-k\">import</span> <span class=\"t-k\">type</span> { BillingOptions } <span class=\"t-k\">from</span> <span class=\"t-s\">&#39;../billing/types&#39;</span>;\n\n<span class=\"t-k\">export</span> <span class=\"t-k\">async</span> <span class=\"t-k\">function</span> <span class=\"t-f\">withCache</span>(opts: BillingOptions) {\n  <span class=\"t-k\">const</span> current = <span class=\"t-k\">await</span> billingService.<span class=\"t-f\">load</span>(opts.id);\n  <span class=\"t-k\">if</span> (!current) <span class=\"t-k\">throw</span> <span class=\"t-k\">new</span> <span class=\"t-f\">Error</span>(<span class=\"t-s\">&#39;billing not found: &#39;</span> + opts.id);\n  <span class=\"t-k\">const</span> next = { ...current, ...opts, updatedAt: Date.<span class=\"t-f\">now</span>() };\n  <span class=\"t-k\">return</span> billingService.<span class=\"t-f\">save</span>(next);\n}"
+	},
+	{
+		"code": "// src/lib/retry.ts\nimport { paymentsService } from '../payments/payments.service';\nimport type { PaymentsOptions } from '../payments/types';\n\nexport async function withRetry(opts: PaymentsOptions) {\n  const current = await paymentsService.load(opts.id);\n  if (!current) throw new Error('payments not found: ' + opts.id);\n  const next = { ...current, ...opts, updatedAt: Date.now() };\n  return paymentsService.save(next);\n}",
+		"lang": "ts",
+		"html": "<span class=\"t-c\">// src/lib/retry.ts</span>\n<span class=\"t-k\">import</span> { paymentsService } <span class=\"t-k\">from</span> <span class=\"t-s\">&#39;../payments/payments.service&#39;</span>;\n<span class=\"t-k\">import</span> <span class=\"t-k\">type</span> { PaymentsOptions } <span class=\"t-k\">from</span> <span class=\"t-s\">&#39;../payments/types&#39;</span>;\n\n<span class=\"t-k\">export</span> <span class=\"t-k\">async</span> <span class=\"t-k\">function</span> <span class=\"t-f\">withRetry</span>(opts: PaymentsOptions) {\n  <span class=\"t-k\">const</span> current = <span class=\"t-k\">await</span> paymentsService.<span class=\"t-f\">load</span>(opts.id);\n  <span class=\"t-k\">if</span> (!current) <span class=\"t-k\">throw</span> <span class=\"t-k\">new</span> <span class=\"t-f\">Error</span>(<span class=\"t-s\">&#39;payments not found: &#39;</span> + opts.id);\n  <span class=\"t-k\">const</span> next = { ...current, ...opts, updatedAt: Date.<span class=\"t-f\">now</span>() };\n  <span class=\"t-k\">return</span> paymentsService.<span class=\"t-f\">save</span>(next);\n}"
+	},
+	{
+		"code": "// src/lib/logger.ts\nimport { searchService } from '../search/search.service';\nimport type { SearchOptions } from '../search/types';\n\nexport async function logger(opts: SearchOptions) {\n  const current = await searchService.load(opts.id);\n  if (!current) throw new Error('search not found: ' + opts.id);\n  const next = { ...current, ...opts, updatedAt: Date.now() };\n  return searchService.save(next);\n}",
+		"lang": "ts",
+		"html": "<span class=\"t-c\">// src/lib/logger.ts</span>\n<span class=\"t-k\">import</span> { searchService } <span class=\"t-k\">from</span> <span class=\"t-s\">&#39;../search/search.service&#39;</span>;\n<span class=\"t-k\">import</span> <span class=\"t-k\">type</span> { SearchOptions } <span class=\"t-k\">from</span> <span class=\"t-s\">&#39;../search/types&#39;</span>;\n\n<span class=\"t-k\">export</span> <span class=\"t-k\">async</span> <span class=\"t-k\">function</span> <span class=\"t-f\">logger</span>(opts: SearchOptions) {\n  <span class=\"t-k\">const</span> current = <span class=\"t-k\">await</span> searchService.<span class=\"t-f\">load</span>(opts.id);\n  <span class=\"t-k\">if</span> (!current) <span class=\"t-k\">throw</span> <span class=\"t-k\">new</span> <span class=\"t-f\">Error</span>(<span class=\"t-s\">&#39;search not found: &#39;</span> + opts.id);\n  <span class=\"t-k\">const</span> next = { ...current, ...opts, updatedAt: Date.<span class=\"t-f\">now</span>() };\n  <span class=\"t-k\">return</span> searchService.<span class=\"t-f\">save</span>(next);\n}"
+	},
+	{
+		"code": "// src/notifications/notifications.ts\nimport { notificationsService } from './notifications.service';\nimport type { NotificationsOptions } from './types';\n\nexport async function notifications(opts: NotificationsOptions) {\n  const current = await notificationsService.load(opts.id);\n  if (!current) throw new Error('notifications not found: ' + opts.id);\n  const next = { ...current, ...opts, updatedAt: Date.now() };\n  return notificationsService.save(next);\n}",
+		"lang": "ts",
+		"html": "<span class=\"t-c\">// src/notifications/notifications.ts</span>\n<span class=\"t-k\">import</span> { notificationsService } <span class=\"t-k\">from</span> <span class=\"t-s\">&#39;./notifications.service&#39;</span>;\n<span class=\"t-k\">import</span> <span class=\"t-k\">type</span> { NotificationsOptions } <span class=\"t-k\">from</span> <span class=\"t-s\">&#39;./types&#39;</span>;\n\n<span class=\"t-k\">export</span> <span class=\"t-k\">async</span> <span class=\"t-k\">function</span> <span class=\"t-f\">notifications</span>(opts: NotificationsOptions) {\n  <span class=\"t-k\">const</span> current = <span class=\"t-k\">await</span> notificationsService.<span class=\"t-f\">load</span>(opts.id);\n  <span class=\"t-k\">if</span> (!current) <span class=\"t-k\">throw</span> <span class=\"t-k\">new</span> <span class=\"t-f\">Error</span>(<span class=\"t-s\">&#39;notifications not found: &#39;</span> + opts.id);\n  <span class=\"t-k\">const</span> next = { ...current, ...opts, updatedAt: Date.<span class=\"t-f\">now</span>() };\n  <span class=\"t-k\">return</span> notificationsService.<span class=\"t-f\">save</span>(next);\n}"
+	},
+	{
+		"code": "// src/middleware/rateLimit.ts\nimport type { Request, R",
+		"lang": "ts",
+		"html": "<span class=\"t-c\">// src/middleware/rateLimit.ts</span>\n<span class=\"t-k\">import</span> <span class=\"t-k\">type</span> { Request, R"
+	},
+	{
+		"code": "// src/checkout/inputValidation.ts\nimport { checkoutService } from './checkout.service';\nimport type { CheckoutOptions } from './types';\n\nexport async function inputValidation(opts: CheckoutOptions) {\n  const current = await checkoutService.load(opts.id);\n  if (!current) throw new Error('checkout not found: ' + opts.id);\n  const next = { ...current, ...opts, updatedAt: Date.now() };\n  return checkoutService.save(next);\n}",
+		"lang": "ts",
+		"html": "<span class=\"t-c\">// src/checkout/inputValidation.ts</span>\n<span class=\"t-k\">import</span> { checkoutService } <span class=\"t-k\">from</span> <span class=\"t-s\">&#39;./checkout.service&#39;</span>;\n<span class=\"t-k\">import</span> <span class=\"t-k\">type</span> { CheckoutOptions } <span class=\"t-k\">from</span> <span class=\"t-s\">&#39;./types&#39;</span>;\n\n<span class=\"t-k\">export</span> <span class=\"t-k\">async</span> <span class=\"t-k\">function</span> <span class=\"t-f\">inputValidation</span>(opts: CheckoutOptions) {\n  <span class=\"t-k\">const</span> current = <span class=\"t-k\">await</span> checkoutService.<span class=\"t-f\">load</span>(opts.id);\n  <span class=\"t-k\">if</span> (!current) <span class=\"t-k\">throw</span> <span class=\"t-k\">new</span> <span class=\"t-f\">Error</span>(<span class=\"t-s\">&#39;checkout not found: &#39;</span> + opts.id);\n  <span class=\"t-k\">const</span> next = { ...current, ...opts, updatedAt: Date.<span class=\"t-f\">now</span>() };\n  <span class=\"t-k\">return</span> checkoutService.<span class=\"t-f\">save</span>(next);\n}"
+	},
+	{
+		"code": "// src/auth/passwordResetEmails.ts\nimport { sessionService } from './session.service';\nimport type { SessionOptions } from './types';\n\nexport async function passwordResetEmails(opts: SessionOptions) {\n  const current = await sessionService.load(opts.id);\n  if (!current) throw new Error('session not found: ' + opts.id);\n  const next = { ...current, ...opts, updatedAt: Date.now() };\n  return sessionService.save(next);\n}",
+		"lang": "ts",
+		"html": "<span class=\"t-c\">// src/auth/passwordResetEmails.ts</span>\n<span class=\"t-k\">import</span> { sessionService } <span class=\"t-k\">from</span> <span class=\"t-s\">&#39;./session.service&#39;</span>;\n<span class=\"t-k\">import</span> <span class=\"t-k\">type</span> { SessionOptions } <span class=\"t-k\">from</span> <span class=\"t-s\">&#39;./types&#39;</span>;\n\n<span class=\"t-k\">export</span> <span class=\"t-k\">async</span> <span class=\"t-k\">function</span> <span class=\"t-f\">passwordResetEmails</span>(opts: SessionOptions) {\n  <span class=\"t-k\">const</span> current = <span class=\"t-k\">await</span> sessionService.<span class=\"t-f\">load</span>(opts.id);\n  <span class=\"t-k\">if</span> (!current) <span class=\"t-k\">throw</span> <span class=\"t-k\">new</span> <span class=\"t-f\">Error</span>(<span class=\"t-s\">&#39;session not found: &#39;</span> + opts.id);\n  <span class=\"t-k\">const</span> next = { ...current, ...opts, updatedAt: Date.<span class=\"t-f\">now</span>() };\n  <span class=\"t-k\">return</span> sessionService.<span class=\"t-f\">save</span>(next);\n}"
+	},
+	{
+		"code": "const x = 1;",
+		"lang": "ts",
+		"html": "<span class=\"t-k\">const</span> x = <span class=\"t-n\">1</span>;"
+	},
+	{
+		"code": "import { a } from \"./b\";\nexport const x = 1_000; // comment",
+		"lang": "ts",
+		"html": "<span class=\"t-k\">import</span> { a } <span class=\"t-k\">from</span> <span class=\"t-s\">&quot;./b&quot;</span>;\n<span class=\"t-k\">export</span> <span class=\"t-k\">const</span> x = <span class=\"t-n\">1_000</span>; <span class=\"t-c\">// comment</span>"
+	},
+	{
+		"code": "# comment\necho \"hi\" $HOME",
+		"lang": "bash",
+		"html": "<span class=\"t-c\"># comment</span>\necho <span class=\"t-s\">&quot;hi&quot;</span> $HOME"
+	},
+	{
+		"code": "plain <text> & stuff",
+		"lang": "",
+		"html": "plain &lt;text&gt; &amp; stuff"
+	},
+	{
+		"code": "const Upper = 1;",
+		"lang": "ts",
+		"html": "<span class=\"t-k\">const</span> Upper = <span class=\"t-n\">1</span>;"
+	},
+	{
+		"code": "int main() { return 0; }",
+		"lang": "c++",
+		"html": "int <span class=\"t-f\">main</span>() { <span class=\"t-k\">return</span> <span class=\"t-n\">0</span>; }"
+	},
+	{
+		"code": "unterminated fence\nconst y = 2;",
+		"lang": "ts",
+		"html": "unterminated fence\n<span class=\"t-k\">const</span> y = <span class=\"t-n\">2</span>;"
+	},
+	{
+		"code": "",
+		"lang": "js",
+		"html": ""
+	},
+	{
+		"code": "key: \"value\" # trailing\nlist:\n  - 1.5",
+		"lang": "yaml",
+		"html": "key: <span class=\"t-s\">&quot;value&quot;</span> <span class=\"t-c\"># trailing</span>\nlist:\n  - <span class=\"t-n\">1.5</span>"
+	},
+	{
+		"code": "fence interrupts",
+		"lang": "",
+		"html": "fence interrupts"
+	},
+	{
+		"code": "const a = \"str\\\"ing\" + 'x' + `tpl ${b}\nline2`; // done",
+		"lang": "ts",
+		"html": "<span class=\"t-k\">const</span> a = <span class=\"t-s\">&quot;str\\&quot;ing&quot;</span> + <span class=\"t-s\">&#39;x&#39;</span> + <span class=\"t-s\">`tpl ${b}\nline2`</span>; <span class=\"t-c\">// done</span>"
+	},
+	{
+		"code": "if (x) { return await fetchIt(1.5, 0x1f, 1_000_000); }",
+		"lang": "js",
+		"html": "<span class=\"t-k\">if</span> (x) { <span class=\"t-k\">return</span> <span class=\"t-k\">await</span> <span class=\"t-f\">fetchIt</span>(<span class=\"t-n\">1.5</span>, 0x1f, <span class=\"t-n\">1_000_000</span>); }"
+	},
+	{
+		"code": "interface Foo extends Bar { in: of; }",
+		"lang": "ts",
+		"html": "<span class=\"t-k\">interface</span> Foo <span class=\"t-k\">extends</span> Bar { <span class=\"t-k\">in</span>: <span class=\"t-k\">of</span>; }"
+	},
+	{
+		"code": "type T = typeof import(\"x\");",
+		"lang": "ts",
+		"html": "<span class=\"t-k\">type</span> T = typeof <span class=\"t-k\">import</span>(<span class=\"t-s\">&quot;x&quot;</span>);"
+	},
+	{
+		"code": "# heading comment\nname: \"value\"\nport: 8080 # trailing",
+		"lang": "yaml",
+		"html": "<span class=\"t-c\"># heading comment</span>\nname: <span class=\"t-s\">&quot;value&quot;</span>\nport: <span class=\"t-n\">8080</span> <span class=\"t-c\"># trailing</span>"
+	},
+	{
+		"code": "key: yes",
+		"lang": "yml",
+		"html": "key: yes"
+	},
+	{
+		"code": "echo \"$HOME\" # comment\nls -la // not a comment",
+		"lang": "bash",
+		"html": "echo <span class=\"t-s\">&quot;$HOME&quot;</span> <span class=\"t-c\"># comment</span>\nls -la // not a comment"
+	},
+	{
+		"code": "// not a comment in sh? # but this is",
+		"lang": "sh",
+		"html": "// not a comment <span class=\"t-k\">in</span> sh? <span class=\"t-c\"># but this is</span>"
+	},
+	{
+		"code": "[section]\nkey = \"v\" # c",
+		"lang": "toml",
+		"html": "[section]\nkey = <span class=\"t-s\">&quot;v&quot;</span> <span class=\"t-c\"># c</span>"
+	},
+	{
+		"code": "a # b",
+		"lang": "ini",
+		"html": "a <span class=\"t-c\"># b</span>"
+	},
+	{
+		"code": "A=1 # c",
+		"lang": "env",
+		"html": "A=<span class=\"t-n\">1</span> <span class=\"t-c\"># c</span>"
+	},
+	{
+		"code": "url = \"http://x\" // c",
+		"lang": "shell",
+		"html": "url = <span class=\"t-s\">&quot;http://x&quot;</span> // c"
+	},
+	{
+		"code": "# not a comment in ts",
+		"lang": "ts",
+		"html": "# not a comment <span class=\"t-k\">in</span> ts"
+	},
+	{
+		"code": "a1 = 1a + a_1 + 1.2.3 + .5 + 5. + 12_",
+		"lang": "ts",
+		"html": "a1 = 1a + a_1 + <span class=\"t-n\">1.2</span>.<span class=\"t-n\">3</span> + .<span class=\"t-n\">5</span> + <span class=\"t-n\">5</span>. + <span class=\"t-n\">12_</span>"
+	},
+	{
+		"code": "$fn(x) _priv() naïve() ünï(1)",
+		"lang": "js",
+		"html": "<span class=\"t-f\">$fn</span>(x) <span class=\"t-f\">_priv</span>() naï<span class=\"t-f\">ve</span>() ünï(<span class=\"t-n\">1</span>)"
+	},
+	{
+		"code": "'unterminated\nstring' \"also\nbroken\"",
+		"lang": "ts",
+		"html": "&#39;unterminated\nstring&#39; &quot;also\nbroken&quot;"
+	},
+	{
+		"code": "`multi\nline ${x} template`",
+		"lang": "ts",
+		"html": "<span class=\"t-s\">`multi\nline ${x} template`</span>"
+	},
+	{
+		"code": "<div class=\"a\">&amp;</div>",
+		"lang": "html",
+		"html": "&lt;div <span class=\"t-k\">class</span>=<span class=\"t-s\">&quot;a&quot;</span>&gt;&amp;amp;&lt;/div&gt;"
+	},
+	{
+		"code": "",
+		"lang": "ts",
+		"html": ""
+	},
+	{
+		"code": "trueish true_ false null undefined NaN",
+		"lang": "ts",
+		"html": "trueish true_ <span class=\"t-k\">false</span> <span class=\"t-k\">null</span> <span class=\"t-k\">undefined</span> NaN"
+	},
+	{
+		"code": "'esc \\' quote' \"esc \\\\\" x",
+		"lang": "ts",
+		"html": "<span class=\"t-s\">&#39;esc \\&#39; quote&#39;</span> <span class=\"t-s\">&quot;esc \\\\&quot;</span> x"
+	},
+	{
+		"code": "line sep 'a\\ b'",
+		"lang": "ts",
+		"html": "line sep &#39;a\\ b&#39;"
+	},
+	{
+		"code": "for (const k of Object.keys(o)) console.log(k);",
+		"lang": "",
+		"html": "<span class=\"t-k\">for</span> (<span class=\"t-k\">const</span> k <span class=\"t-k\">of</span> Object.<span class=\"t-f\">keys</span>(o)) console.<span class=\"t-f\">log</span>(k);"
+	},
+	{
+		"code": "emoji 🚀(\"x\") // 🚀",
+		"lang": "text",
+		"html": "emoji 🚀(<span class=\"t-s\">&quot;x&quot;</span>) <span class=\"t-c\">// 🚀</span>"
+	}
+]

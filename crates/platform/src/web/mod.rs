@@ -1,0 +1,118 @@
+//! Browser host: an HTML canvas driven by the page's event loop. Frames come
+//! from `requestAnimationFrame`, size from a `ResizeObserver` and
+//! `devicePixelRatio`, input from DOM events, and typing and IME
+//! composition from a hidden `<textarea>` placed at the caret.
+
+mod events;
+mod host;
+mod input;
+mod shared;
+
+use std::rc::Rc;
+
+pub use host::{Host, Proxy};
+use shared::Shared;
+use web_sys::HtmlCanvasElement;
+
+use crate::{App, WindowOptions};
+
+/// The app attached to a canvas by [`run`](crate::run). Dropping it unmounts
+/// the app; keep it alive (or `std::mem::forget` it) for as long as the
+/// canvas should run.
+pub struct Mount {
+	/// The mounted canvas's state.
+	shared: Rc<Shared>,
+}
+
+impl Mount {
+	/// Detaches every listener, stops frames and timers, removes the
+	/// text-input element and drops the app.
+	pub fn unmount(self) {
+		self.shared.unmount();
+	}
+}
+
+impl Drop for Mount {
+	fn drop(&mut self) {
+		self.shared.unmount();
+	}
+}
+
+impl std::fmt::Debug for Mount {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("Mount")
+	}
+}
+
+/// Prepares `canvas` (focusable, no touch gestures or selection, `options`
+/// background until the first frame), adds the text-input element next to
+/// it, registers the listeners and attaches `app`.
+pub fn run(canvas: HtmlCanvasElement, options: &WindowOptions, app: Box<dyn App>) -> Mount {
+	let [r, g, b, a] = options.background;
+	let style = canvas.style();
+	let background = format!("rgba({}, {}, {}, {a})", r * 255.0, g * 255.0, b * 255.0);
+	for (property, value) in [
+		("background-color", background.as_str()),
+		("touch-action", "none"),
+		("user-select", "none"),
+		("-webkit-user-select", "none"),
+		("outline", "none"),
+	] {
+		let _ = style.set_property(property, value);
+	}
+	if !canvas.has_attribute("tabindex") {
+		canvas.set_tab_index(0);
+	}
+	let shared = Shared::new(canvas);
+	prepare_text_input(&shared);
+	events::install(&shared);
+	shared.attach(app);
+	Mount { shared }
+}
+
+/// Styles the text-input element (invisible, inert to the pointer, sized by
+/// the caret) and inserts it after the canvas so it scrolls with it.
+fn prepare_text_input(shared: &Shared) {
+	let textarea = &shared.textarea;
+	for (name, value) in [
+		("autocomplete", "off"),
+		("autocorrect", "off"),
+		("autocapitalize", "off"),
+		("spellcheck", "false"),
+		("tabindex", "-1"),
+		("aria-hidden", "true"),
+	] {
+		let _ = textarea.set_attribute(name, value);
+	}
+	let style = textarea.style();
+	for (property, value) in [
+		("position", "absolute"),
+		("left", "0"),
+		("top", "0"),
+		("width", "1px"),
+		("height", "1px"),
+		("margin", "0"),
+		("padding", "0"),
+		("border", "0"),
+		("outline", "none"),
+		("resize", "none"),
+		("overflow", "hidden"),
+		("white-space", "pre"),
+		("line-height", "1"),
+		("opacity", "0"),
+		("pointer-events", "none"),
+		("color", "transparent"),
+		("background", "transparent"),
+		("caret-color", "transparent"),
+	] {
+		let _ = style.set_property(property, value);
+	}
+	let next = shared.canvas.next_sibling();
+	let inserted = shared
+		.canvas
+		.parent_node()
+		.is_some_and(|parent| parent.insert_before(textarea, next.as_ref()).is_ok());
+	if !inserted && let Some(body) = shared.document.body() {
+		let _ = body.append_child(textarea);
+	}
+}

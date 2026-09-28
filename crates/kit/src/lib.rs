@@ -1,0 +1,36 @@
+//! Stencil design system: theme tokens, fonts, icons and reusable components
+//! built on `stencil-ui`.
+//!
+//! [`install`] prepares a [`Ui`] with the design system: the `@font-face`
+//! fonts, the theme tokens and component stylesheet sections in source order,
+//! and the light theme on `:root`. Apps add their own sections on top with
+//! [`add_sheets`].
+
+extern crate self as stencil_kit;
+
+pub mod assets;
+pub mod components;
+mod fonts;
+pub mod js;
+pub mod motion;
+mod sheets;
+mod theme;
+
+pub use components::*;
+pub use fonts::register as register_fonts;
+pub use sheets::{SHEETS, Sheet, add_sheets};
+use stencil_ui::Ui;
+pub use theme::Theme;
+
+/// Registers fonts, adds the design-system stylesheets ([`SHEETS`]) and
+/// applies the light theme.
+///
+/// # Panics
+/// If a font file is missing or unreadable (see [`assets::read`]).
+pub fn install<A: 'static>(ui: &mut Ui<A>) {
+	if let Err(err) = fonts::register(&mut ui.fonts) {
+		panic!("stencil-kit: cannot load the page fonts (set STENCIL_ASSETS): {err}");
+	}
+	add_sheets(ui, SHEETS);
+	Theme::Light.apply(ui);
+}

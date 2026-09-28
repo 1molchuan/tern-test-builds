@@ -1,0 +1,402 @@
+//! CoreText backend: thread-safe handles, font descriptors, system font
+//! lookup, cascade fallback, sfnt reconstruction from tables, advances and
+//! glyph rasterization.
+
+mod raster;
+
+use std::{
+	ops::Deref,
+	ptr::{self, NonNull},
+};
+
+use harfrust::{
+	Tag,
+	font::{BuiltinFontFuncs, FontFuncs},
+};
+use objc2_core_foundation::{
+	CFData, CFDictionary, CFNumber, CFRange, CFRetained, CFString, CFType, CGAffineTransform, CGSize,
+};
+use objc2_core_graphics::{CGDataProvider, CGFont};
+use objc2_core_text::{
+	CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, CTFontTableOptions,
+	CTFontUIFontType, kCTFontFamilyNameAttribute, kCTFontSymbolicTrait, kCTFontTraitsAttribute,
+	kCTFontVariationAttribute, kCTFontWeightTrait,
+};
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+
+pub use self::raster::{glyph_mask, rasterize};
+use crate::fonts::{Face, FaceId, FontInstance, FontSystem, SYSTEM_MONO, SYSTEM_UI, interpolate};
+
+/// Point size used for size-independent CoreText handles (matching, fallback).
+const BASE_SIZE: f64 = 16.0;
+
+/// A retained CoreText/CoreGraphics font object that may cross threads.
+pub struct Cf<T>(pub CFRetained<T>);
+
+#[allow(
+	clippy::non_send_fields_in_send_ty,
+	reason = "CTFont is immutable and documented thread-safe; objc2 conservatively marks it !Send"
+)]
+// SAFETY: `CTFont` and `CGFont` are immutable once created and Apple documents
+// Core Text font objects as safe to use from any thread.
+unsafe impl Send for Cf<CTFont> {}
+// SAFETY: see the `Send` impl; shared access never mutates the font.
+unsafe impl Sync for Cf<CTFont> {}
+#[allow(
+	clippy::non_send_fields_in_send_ty,
+	reason = "CGFont is immutable and documented thread-safe; objc2 conservatively marks it !Send"
+)]
+// SAFETY: `CGFont` is an immutable, thread-safe CoreGraphics object.
+unsafe impl Send for Cf<CGFont> {}
+// SAFETY: see the `Send` impl; shared access never mutates the font.
+unsafe impl Sync for Cf<CGFont> {}
+
+impl<T> Deref for Cf<T> {
+	type Target = T;
+
+	fn deref(&self) -> &T {
+		&self.0
+	}
+}
+
+/// Tag as the signed integer CoreText uses for variation axis identifiers.
+fn tag_number(tag: Tag) -> CFRetained<CFNumber> {
+	CFNumber::new_i64(i64::from(u32::from_be_bytes(tag.to_be_bytes())))
+}
+
+/// Descriptor carrying `kCTFontVariationAttribute` for `variations`, or `None`
+/// when there is nothing to vary.
+fn variation_descriptor(variations: &[(Tag, f32)]) -> Option<CFRetained<CTFontDescriptor>> {
+	if variations.is_empty() {
+		return None;
+	}
+	let keys: SmallVec<[CFRetained<CFNumber>; 2]> =
+		variations.iter().map(|&(tag, _)| tag_number(tag)).collect();
+	let values: SmallVec<[CFRetained<CFNumber>; 2]> = variations
+		.iter()
+		.map(|&(_, value)| CFNumber::new_f64(f64::from(value)))
+		.collect();
+	let key_refs: SmallVec<[&CFNumber; 2]> = keys.iter().map(|k| &**k).collect();
+	let value_refs: SmallVec<[&CFNumber; 2]> = values.iter().map(|v| &**v).collect();
+	let axes = CFDictionary::<CFNumber, CFNumber>::from_slices(&key_refs, &value_refs);
+	// SAFETY: reading an immutable CoreText constant.
+	let key: &CFString = unsafe { kCTFontVariationAttribute };
+	let value: &CFType = &axes;
+	let attributes = CFDictionary::<CFString, CFType>::from_slices(&[key], &[value]);
+	// SAFETY: the dictionary maps CFString attribute names to CF values.
+	Some(unsafe { CTFontDescriptor::with_attributes(attributes.as_opaque()) })
+}
+
+/// `font` at `px` with `variations` applied and an optional font matrix
+/// (synthetic italic skew).
+pub fn derive(
+	font: &CTFont,
+	px: f64,
+	matrix: Option<&CGAffineTransform>,
+	variations: &[(Tag, f32)],
+) -> CFRetained<CTFont> {
+	let descriptor = variation_descriptor(variations);
+	let matrix = matrix.map_or(ptr::null(), ptr::from_ref);
+	// SAFETY: `matrix` is null or points at a live transform for the call.
+	unsafe { font.copy_with_attributes(px, matrix, descriptor.as_deref()) }
+}
+
+/// `CGFont` over a copy of `data`.
+pub fn cgfont_from_data(data: &[u8]) -> Option<CFRetained<CGFont>> {
+	let bytes = CFData::from_bytes(data);
+	let provider = CGDataProvider::with_cf_data(Some(&*bytes))?;
+	CGFont::with_data_provider(&provider)
+}
+
+/// `CTFont` for a `CGFont` at the base matching size.
+pub fn ctfont_from_cgfont(font: &CGFont) -> CFRetained<CTFont> {
+	// SAFETY: a null matrix selects the identity transform.
+	unsafe { CTFont::with_graphics_font(font, BASE_SIZE, ptr::null(), None) }
+}
+
+/// The system UI font (`-apple-system`, `system-ui`).
+pub fn system_ui_font() -> Option<CFRetained<CTFont>> {
+	// SAFETY: plain constructor; `None` selects the current system language.
+	unsafe { CTFont::new_ui_font_for_language(CTFontUIFontType::System, BASE_SIZE, None) }
+}
+
+/// `font` with `traits` added, when the family has such a member.
+pub fn with_traits(font: &CTFont, traits: CTFontSymbolicTraits) -> Option<CFRetained<CTFont>> {
+	// SAFETY: a null matrix keeps the original font matrix.
+	unsafe { font.copy_with_symbolic_traits(0.0, ptr::null(), traits, traits) }
+}
+
+/// CSS `font-weight` to the `kCTFontWeightTrait` scale Chrome uses on macOS.
+fn ns_weight(css: f32) -> f64 {
+	const TABLE: [(f32, f64); 9] = [
+		(100.0, -0.8),
+		(200.0, -0.6),
+		(300.0, -0.4),
+		(400.0, 0.0),
+		(500.0, 0.23),
+		(600.0, 0.3),
+		(700.0, 0.4),
+		(800.0, 0.56),
+		(900.0, 0.62),
+	];
+	interpolate(&TABLE, css)
+}
+
+/// An installed family by name at a CSS weight and style, or `None` when
+/// CoreText only finds a substitute from another family.
+pub fn family_font(name: &str, weight: f32, italic: bool) -> Option<CFRetained<CTFont>> {
+	let weight_value = CFNumber::new_f64(ns_weight(weight));
+	let italic_value = CFNumber::new_i64(i64::from(CTFontSymbolicTraits::TraitItalic.0));
+	// SAFETY: reading immutable CoreText constants.
+	let (weight_key, symbolic_key, traits_key, family_key) = unsafe {
+		(kCTFontWeightTrait, kCTFontSymbolicTrait, kCTFontTraitsAttribute, kCTFontFamilyNameAttribute)
+	};
+	let traits = if italic {
+		CFDictionary::<CFString, CFNumber>::from_slices(&[weight_key, symbolic_key], &[
+			&*weight_value,
+			&*italic_value,
+		])
+	} else {
+		CFDictionary::<CFString, CFNumber>::from_slices(&[weight_key], &[&*weight_value])
+	};
+	let family = CFString::from_str(name);
+	let traits_value: &CFType = &traits;
+	let family_value: &CFType = &family;
+	let attributes = CFDictionary::<CFString, CFType>::from_slices(&[traits_key, family_key], &[
+		traits_value,
+		family_value,
+	]);
+	// SAFETY: the dictionary maps CFString attribute names to CF values.
+	let descriptor = unsafe { CTFontDescriptor::with_attributes(attributes.as_opaque()) };
+	// SAFETY: a null matrix selects the identity transform.
+	let font = unsafe { CTFont::with_font_descriptor(&descriptor, BASE_SIZE, ptr::null()) };
+	// SAFETY: plain getters on a live font.
+	let (found, postscript) = unsafe { (font.family_name(), font.post_script_name()) };
+	let matches = found.to_string().eq_ignore_ascii_case(name)
+		|| postscript.to_string().eq_ignore_ascii_case(name);
+	matches.then_some(font)
+}
+
+/// Whether the font is an italic/oblique face.
+pub fn is_italic(font: &CTFont) -> bool {
+	// SAFETY: plain getter on a live font.
+	unsafe { font.symbolic_traits() }.contains(CTFontSymbolicTraits::TraitItalic)
+}
+
+/// Whether the font draws color glyphs (Apple Color Emoji).
+pub fn is_color(font: &CTFont) -> bool {
+	// SAFETY: plain getter on a live font.
+	unsafe { font.symbolic_traits() }.contains(CTFontSymbolicTraits::TraitColorGlyphs)
+}
+
+/// PostScript name, the identity of a CoreText face.
+pub fn postscript_name(font: &CTFont) -> String {
+	// SAFETY: plain getter on a live font.
+	unsafe { font.post_script_name() }.to_string()
+}
+
+/// CoreText's cascade pick for `text` when `font` lacks it
+/// (`CTFontCreateForString`).
+pub fn for_string(font: &CTFont, text: &str) -> CFRetained<CTFont> {
+	let string = CFString::from_str(text);
+	let range = CFRange::new(0, string.length());
+	// SAFETY: the range covers exactly the string.
+	unsafe { font.for_string(&string, range) }
+}
+
+/// Tables that only carry glyph images or outlines; shaping never needs them
+/// and some (sbix, CFF) are tens of megabytes for system fallback fonts.
+const HEAVY_TABLES: [&[u8; 4]; 12] = [
+	b"glyf", b"loca", b"CFF ", b"CFF2", b"sbix", b"CBDT", b"CBLC", b"EBDT", b"EBLC", b"SVG ",
+	b"COLR", b"CPAL",
+];
+
+/// Rebuilds an in-memory sfnt from the font's tables (like Skia's
+/// `SkTypeface_Mac::onOpenStream`), without the outline/bitmap tables.
+pub fn sfnt_from_tables(font: &CTFont) -> Vec<u8> {
+	// SAFETY: plain getter on a live font.
+	let Some(tags) = (unsafe { font.available_tables(CTFontTableOptions::NoOptions) }) else {
+		return Vec::new();
+	};
+	let mut tables: Vec<(u32, CFRetained<CFData>)> = Vec::new();
+	for index in 0..tags.count() {
+		// SAFETY: the array holds `count()` unboxed table tags.
+		let tag = unsafe { tags.value_at_index(index) } as usize as u32;
+		if HEAVY_TABLES
+			.iter()
+			.any(|heavy| u32::from_be_bytes(**heavy) == tag)
+		{
+			continue;
+		}
+		// SAFETY: plain table copy on a live font.
+		if let Some(data) = unsafe { font.table(tag, CTFontTableOptions::NoOptions) } {
+			tables.push((tag, data));
+		}
+	}
+	tables.sort_unstable_by_key(|table| table.0);
+	let count = tables.len();
+	let mut out = Vec::new();
+	let mut search = 1usize;
+	let mut selector = 0u16;
+	while search * 2 <= count {
+		search *= 2;
+		selector += 1;
+	}
+	out.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+	out.extend_from_slice(&(count as u16).to_be_bytes());
+	out.extend_from_slice(&((search * 16) as u16).to_be_bytes());
+	out.extend_from_slice(&selector.to_be_bytes());
+	out.extend_from_slice(&((count.saturating_sub(search)) as u16 * 16).to_be_bytes());
+	let mut offset = 12 + 16 * count;
+	for (tag, data) in &tables {
+		out.extend_from_slice(&tag.to_be_bytes());
+		out.extend_from_slice(&0u32.to_be_bytes());
+		out.extend_from_slice(&(offset as u32).to_be_bytes());
+		out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+		offset += data.len().next_multiple_of(4);
+	}
+	for (_, data) in &tables {
+		// SAFETY: the table data is immutable and outlives this copy.
+		out.extend_from_slice(unsafe { data.as_bytes_unchecked() });
+		out.resize(out.len().next_multiple_of(4), 0);
+	}
+	out
+}
+
+/// CoreText objects of a face at the base size (system faces always; data
+/// faces lazily).
+#[derive(Default)]
+pub struct FaceHandle {
+	/// CoreText font at the base size.
+	ct: Option<Cf<CTFont>>,
+	/// `CGFont` over the face bytes (data faces only).
+	cg: Option<Cf<CGFont>>,
+}
+
+impl FaceHandle {
+	/// CoreText font at the base size, created from `data` on first use.
+	fn base(&mut self, data: &[u8]) -> Option<&CTFont> {
+		if self.ct.is_none() {
+			if self.cg.is_none() {
+				self.cg = cgfont_from_data(data).map(Cf);
+			}
+			let cg = self.cg.as_ref()?;
+			self.ct = Some(Cf(ctfont_from_cgfont(cg)));
+		}
+		self.ct.as_deref()
+	}
+}
+
+/// CoreText font of a sized font, created on first raster.
+#[derive(Default)]
+pub struct SizedHandle(Option<Cf<CTFont>>);
+
+/// Installed family `name` (or [`SYSTEM_UI`] / [`SYSTEM_MONO`]) at CSS
+/// `weight` and style as a face, plus whether italic must be synthesized
+/// because the family has no italic member.
+pub fn system(
+	fonts: &mut FontSystem,
+	name: &str,
+	weight: f32,
+	italic: bool,
+) -> Option<(FaceId, bool)> {
+	let font = match name {
+		SYSTEM_UI => system_ui_font(),
+		SYSTEM_MONO => system_ui_font()
+			.and_then(|font| with_traits(&font, CTFontSymbolicTraits::TraitMonoSpace))
+			.or_else(|| family_font("Menlo", weight, false)),
+		_ => family_font(name, weight, italic),
+	}?;
+	let (font, synthetic) = if italic && !is_italic(&font) {
+		match with_traits(&font, CTFontSymbolicTraits::TraitItalic) {
+			Some(italic_font) if is_italic(&italic_font) => (italic_font, false),
+			_ => (font, true),
+		}
+	} else {
+		(font, false)
+	};
+	system_face(fonts, font).map(|face| (face, synthetic))
+}
+
+/// Face for a CoreText font, deduplicated by PostScript name.
+fn system_face(fonts: &mut FontSystem, font: CFRetained<CTFont>) -> Option<FaceId> {
+	let postscript = postscript_name(&font);
+	if let Some(&id) = fonts.by_postscript.get(&postscript) {
+		return Some(id);
+	}
+	let data = sfnt_from_tables(&font);
+	let italic = is_italic(&font);
+	let color = is_color(&font);
+	let apple_ui = postscript.starts_with('.');
+	let handle = FaceHandle { ct: Some(Cf(font)), cg: None };
+	let face = Face::new(data, 0, None, italic, apple_ui, Some(color), handle).ok()?;
+	let id = fonts.push_face(face);
+	fonts.by_postscript.insert(postscript, id);
+	Some(id)
+}
+
+/// CoreText cascade pick (`CTFontCreateForString`) for `ch` after `primary`,
+/// when it maps `ch`.
+pub fn fallback(fonts: &mut FontSystem, primary: FaceId, ch: char) -> Option<FaceId> {
+	let face = &mut fonts.faces[primary as usize];
+	let base = face.platform.base(&face.data)?;
+	let mut utf8 = [0u8; 4];
+	let font = for_string(base, ch.encode_utf8(&mut utf8));
+	let found = system_face(fonts, font)?;
+	(found != primary && fonts.faces[found as usize].glyph(ch) != 0).then_some(found)
+}
+
+/// Glyph advances of one font instance at one size, in 16.16 px, from
+/// CoreText like Skia on macOS (`CTFontGetAdvancesForGlyphs` at the text
+/// size, unhinted).
+pub struct Advances {
+	/// CoreText font at the CSS size with the instance's variations.
+	font:   Cf<CTFont>,
+	/// Glyph → advance in 16.16 px.
+	glyphs: FxHashMap<u32, i32>,
+}
+
+impl Advances {
+	/// Advances of `font` (an instance of `face`) at `size` CSS px; `None`
+	/// when CoreText cannot load the face.
+	pub fn new(face: &mut Face, font: &FontInstance, size: f32) -> Option<Self> {
+		let base = face.platform.base(&face.data)?;
+		let font = derive(base, f64::from(size), None, &font.variations);
+		Some(Self { font: Cf(font), glyphs: FxHashMap::default() })
+	}
+
+	/// harfrust callbacks reading these advances.
+	pub const fn funcs<'a>(
+		&'a mut self,
+		_face: &'a Face,
+		_font: &'a FontInstance,
+	) -> AdvanceFuncs<'a> {
+		AdvanceFuncs(self)
+	}
+}
+
+/// [`Advances`] as harfrust font callbacks, converted to HarfBuzz positions
+/// with Blink's truncating cast (`SkScalarToHarfBuzzPosition`).
+pub struct AdvanceFuncs<'a>(&'a mut Advances);
+
+impl FontFuncs for AdvanceFuncs<'_> {
+	fn advance_width(&mut self, _builtin: &BuiltinFontFuncs, glyph: harfrust::GlyphId) -> i32 {
+		let Advances { font, glyphs } = &mut *self.0;
+		let id = glyph.to_u32();
+		*glyphs.entry(id).or_insert_with(|| {
+			let glyph = id as u16;
+			let mut advance = CGSize::new(0.0, 0.0);
+			// SAFETY: one glyph in, one advance out, both live for the call.
+			unsafe {
+				font.advances_for_glyphs(
+					CTFontOrientation::Horizontal,
+					NonNull::from(&glyph),
+					ptr::from_mut(&mut advance),
+					1,
+				);
+			}
+			(advance.width as f32 * 65536.0) as i32
+		})
+	}
+}

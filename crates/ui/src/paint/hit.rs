@@ -1,0 +1,248 @@
+//! Hit testing, `client_rect` and viewport → local mapping over the same paint
+//! order and property trees the painter uses.
+
+use glam::Vec2;
+
+use super::{
+	convert,
+	geometry::{self, BoxGeom},
+	order::{Item, NO_CLIP, Plan},
+};
+use crate::{
+	Document, NodeId,
+	css::{Keyword, Property},
+	gfx, layout,
+};
+
+/// Maps viewport point `(x, y)` into space `space` of `plan`.
+fn in_space(plan: &Plan, space: u32, x: f32, y: f32) -> Option<Vec2> {
+	geometry::unproject(&plan.spaces[space as usize].to_viewport, x, y)
+}
+
+/// Whether the viewport point passes every clip of the chain starting at
+/// `clip`.
+fn clipped_in(plan: &Plan, mut clip: u32, x: f32, y: f32) -> bool {
+	while clip != NO_CLIP {
+		let c = &plan.clips[clip as usize];
+		match in_space(plan, c.space, x, y) {
+			Some(p) if geometry::contains_rounded(&c.rect, &c.radii, p.x, p.y) => {},
+			_ => return false,
+		}
+		clip = c.parent;
+	}
+	true
+}
+
+/// The element a hit on span node `span` of an IFC resolves to (text →
+/// parent), skipping `pointer-events: none` inline ancestors up to `holder`.
+fn span_target(doc: &Document, span: NodeId, holder: NodeId) -> Option<NodeId> {
+	let mut at = if doc.node(span).is_text() {
+		doc.parent(span)
+	} else {
+		Some(span)
+	};
+	while let Some(el) = at {
+		let style = &doc.node(el).style.computed;
+		if !convert::no_pointer(style) && !convert::hidden(style) {
+			return Some(el);
+		}
+		if el == holder {
+			return None;
+		}
+		at = doc.parent(el);
+	}
+	None
+}
+
+/// Topmost element at viewport `(x, y)`.
+pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
+	let mut plan = Plan::default();
+	plan.build(doc);
+	for item in plan.items.iter().rev() {
+		let Item::Box { node, geo } = *item else {
+			continue;
+		};
+		let Some(p) = in_space(&plan, geo.space, x, y) else {
+			continue;
+		};
+		if !clipped_in(&plan, geo.clip, x, y) {
+			continue;
+		}
+		let n = doc.node(node);
+		let g = BoxGeom::of(doc, node, geo.origin, geo.snap);
+		if n.tag() == Some(crate::Tag::Svg) && !convert::hidden(&n.style.computed) {
+			let axes = convert::overflow_clip(&n.style.computed);
+			let inside = !(axes[0] || axes[1]) || {
+				let c = g.content_box();
+				p.x >= c.x && p.y >= c.y && p.x < c.right() && p.y < c.bottom()
+			};
+			if inside && let Some(shape) = super::svg::hit(doc, node, &g, p) {
+				return Some(shape);
+			}
+		}
+		if !geometry::contains_rounded(&g.border, &g.radii, p.x, p.y) && n.layout.inline.is_none() {
+			continue;
+		}
+		let l = &n.layout;
+		let (bx, by) = (geo.origin[0] - n.scroll[0], geo.origin[1] - n.scroll[1]);
+		let mut hit_span = None;
+		for inline in l.inline.iter().chain(&l.anonymous) {
+			for &span in inline.spans.iter().rev() {
+				if span == node || !doc.node(span).is_text() {
+					continue;
+				}
+				let inside = inline.span_rects(span).iter().any(|r| {
+					convert::rect4(*r)
+						.translate(bx, by)
+						.intersects(&gfx::Rect::new(p.x, p.y, 0.01, 0.01))
+				});
+				if inside {
+					hit_span = Some(span);
+					break;
+				}
+			}
+		}
+		if let Some(span) = hit_span
+			&& let Some(t) = span_target(doc, span, node)
+			&& t != node
+		{
+			return Some(t);
+		}
+		if !geometry::contains_rounded(&g.border, &g.radii, p.x, p.y) {
+			continue;
+		}
+		let style = &n.style.computed;
+		if convert::no_pointer(style) || convert::hidden(style) {
+			continue;
+		}
+		return Some(node);
+	}
+	None
+}
+
+/// The IFC holder of an inline element or text node.
+fn holder(doc: &Document, node: NodeId) -> Option<NodeId> {
+	let mut at = layout::layout_parent(doc, node);
+	while let Some(h) = at {
+		if doc.node(h).layout.has_box {
+			return Some(h);
+		}
+		at = layout::layout_parent(doc, h);
+	}
+	None
+}
+
+/// Border box of `node` in viewport px through transforms and scrolling.
+pub fn client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
+	if !doc.contains(node) || !doc.is_attached(node) {
+		return gfx::Rect::default();
+	}
+	let n = doc.node(node);
+	if n.layout.has_box {
+		let m = geometry::to_viewport(doc, node);
+		return geometry::map_rect(&m, &gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height));
+	}
+	if n.tag().is_some_and(crate::Tag::is_svg_content) {
+		return super::svg::client_rect(doc, node);
+	}
+	let Some(h) = holder(doc, node) else {
+		return gfx::Rect::default();
+	};
+	let hn = doc.node(h);
+	let m = geometry::to_viewport(doc, h);
+	let mut out: Option<gfx::Rect> = None;
+	for inline in hn.layout.inline.iter().chain(&hn.layout.anonymous) {
+		for r in inline.span_rects(node) {
+			let r = convert::rect4(r).translate(-hn.scroll[0], -hn.scroll[1]);
+			let r = geometry::map_rect(&m, &r);
+			out = Some(out.map_or(r, |o| o.union(&r)));
+		}
+	}
+	out.unwrap_or_default()
+}
+
+/// Viewport point → `node`'s border-box local px (inverting ancestor
+/// transforms, perspective and scroll offsets). `None` when the mapping is
+/// degenerate.
+pub fn to_local(doc: &Document, node: NodeId, x: f32, y: f32) -> Option<[f32; 2]> {
+	if !doc.contains(node) {
+		return None;
+	}
+	let target = if doc.node(node).layout.has_box {
+		node
+	} else {
+		holder(doc, node)?
+	};
+	let p = geometry::unproject(&geometry::to_viewport(doc, target), x, y)?;
+	Some([p.x, p.y])
+}
+
+impl Document {
+	/// Whether viewport point `(x, y)` is in a window drag region (CSS
+	/// `app-region` / `-webkit-app-region`), for frameless window drivers.
+	/// Brings layout up to date, hit-tests the point and walks the target and
+	/// its ancestors: the nearest element with `app-region: drag` or `no-drag`
+	/// decides; none (or no hit) is not a drag region.
+	pub fn drag_region_at(&mut self, x: f32, y: f32) -> bool {
+		self.flush();
+		let Some(target) = hit_test(self, x, y) else {
+			return false;
+		};
+		std::iter::once(target)
+			.chain(self.ancestors(target))
+			.find_map(|node| match self.node(node).style.computed.keyword(Property::AppRegion) {
+				Some(Keyword::Drag) => Some(true),
+				Some(Keyword::NoDrag) => Some(false),
+				_ => None,
+			})
+			.unwrap_or(false)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use crate::{Document, Tag};
+
+	#[test]
+	fn nearest_app_region_decides() {
+		let mut doc = Document::new();
+		let _ = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.bar{height:40px;display:flex;-webkit-app-region:drag}
+			.close{width:10px;height:10px;app-region:no-drag}
+			.close span{display:block;width:4px;height:4px}
+			.label{width:30px;height:10px}
+			.body{height:40px}",
+			0,
+		);
+		let body = doc.body();
+		let bar = doc.create(Tag::Div);
+		doc.add_class(bar, "bar");
+		doc.append(body, bar);
+		let close = doc.create(Tag::Button);
+		doc.add_class(close, "close");
+		doc.append(bar, close);
+		let inner = doc.create(Tag::Span);
+		doc.append(close, inner);
+		let label = doc.create(Tag::Div);
+		doc.add_class(label, "label");
+		doc.append(bar, label);
+		let main = doc.create(Tag::Div);
+		doc.add_class(main, "body");
+		doc.append(body, main);
+		doc.update(0.0);
+		// The bar and a descendant without app-region drag.
+		assert!(doc.drag_region_at(30.0, 20.0));
+		assert!(doc.drag_region_at(25.0, 5.0));
+		// `no-drag` on the button wins for it and its descendants.
+		assert!(!doc.drag_region_at(5.0, 5.0));
+		assert!(!doc.drag_region_at(1.0, 1.0));
+		// Outside any region, and outside the document.
+		assert!(!doc.drag_region_at(30.0, 60.0));
+		assert!(!doc.drag_region_at(30.0, 500.0));
+		// A nearer `no-drag` on the label wins over the bar.
+		doc.set_style_prop(label, "app-region", "no-drag");
+		assert!(!doc.drag_region_at(25.0, 5.0));
+	}
+}

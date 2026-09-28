@@ -1,0 +1,772 @@
+//! Stylesheet, inline-style and value entry points on top of cssparser's rule
+//! and declaration iterators, plus `var()` substitution.
+
+use cssparser::{
+	AtRuleParser, BasicParseError, CowRcStr, DeclarationParser, ParseError as CssError, Parser,
+	ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, SourceLocation,
+	StyleSheetParser, Token,
+};
+
+use crate::{
+	DeclValue, Declaration, FontFace, Keyframe, Keyframes, MediaQuery, ParseError, StyleRule,
+	Stylesheet,
+	properties::{
+		IGNORED_PROPERTIES, Property, longhand_value, shorthand_value,
+		translate_webkit_mask_composite,
+	},
+	selectors::{self, Selector},
+	values::{self, PResult, Value, invalid, unexpected},
+};
+
+/// Longest source excerpt quoted in an error message.
+const SNIPPET_CHARS: usize = 80;
+/// Maximum `var()` substitution nesting (guards against reference cycles).
+const MAX_VAR_DEPTH: u32 = 32;
+
+/// Error sink shared by the nested rule parsers.
+struct Ctx {
+	/// Source name for messages.
+	file:        String,
+	/// Added to every reported line.
+	line_offset: u32,
+	/// Collected errors.
+	errors:      Vec<ParseError>,
+}
+
+impl Ctx {
+	/// 1-based line including the offset.
+	const fn line(&self, loc: SourceLocation) -> u32 {
+		loc.line + 1 + self.line_offset
+	}
+
+	/// Records an error at `loc` quoting `snippet`.
+	fn error(&mut self, loc: SourceLocation, error: &CssError<String>, snippet: &str) {
+		let snippet = snippet.trim();
+		let excerpt: String = snippet.chars().take(SNIPPET_CHARS).collect();
+		let ellipsis = if excerpt.len() < snippet.len() {
+			"…"
+		} else {
+			""
+		};
+		self.errors.push(ParseError {
+			file:    self.file.clone(),
+			line:    self.line(loc),
+			column:  loc.column,
+			message: format!("{error} in `{excerpt}{ellipsis}`"),
+		});
+	}
+}
+
+/// Parses a stylesheet. Never panics; invalid rules and declarations are
+/// dropped and reported with their line (1-based plus `line_offset`) and
+/// column.
+#[must_use]
+pub fn parse_stylesheet(
+	src: &str,
+	source: &str,
+	line_offset: u32,
+) -> (Stylesheet, Vec<ParseError>) {
+	let mut ctx = Ctx { file: source.to_owned(), line_offset, errors: Vec::new() };
+	let mut sheet = Stylesheet::default();
+	let mut input = Parser::new(src);
+	let failures: Vec<_> = {
+		let mut top = TopLevel { ctx: &mut ctx, sheet: &mut sheet, media: None };
+		let rules = StyleSheetParser::new(&mut input, &mut top);
+		rules.filter_map(Result::err).collect()
+	};
+	for (error, snippet, loc) in failures {
+		ctx.error(loc, &error, snippet);
+	}
+	ctx.errors.sort_by_key(|e| (e.line, e.column));
+	(sheet, ctx.errors)
+}
+
+/// Parses a `style="..."` attribute body.
+#[must_use]
+pub fn parse_inline(src: &str) -> (Vec<Declaration>, Vec<ParseError>) {
+	let mut ctx =
+		Ctx { file: "<inline>".to_owned(), line_offset: 0, errors: Vec::new() };
+	let mut input = Parser::new(src);
+	let declarations = declaration_block(&mut input, &mut ctx);
+	(declarations, ctx.errors)
+}
+
+/// Converts an internal error for a standalone value.
+fn value_error(property: Property, input: &Parser<'_>, error: &CssError<String>) -> ParseError {
+	let loc = input.current_source_location();
+	ParseError {
+		file:    "<value>".to_owned(),
+		line:    loc.line + 1,
+		column:  loc.column,
+		message: format!("{}: {error}", property.name()),
+	}
+}
+
+/// Parses a longhand value (after `var()` substitution), including CSS-wide
+/// keywords.
+///
+/// # Errors
+/// Shorthands, custom properties and invalid values are errors.
+pub fn parse_value(property: Property, src: &str) -> Result<Value, ParseError> {
+	let mut input = Parser::new(src);
+	if property.is_shorthand() || property == Property::Custom {
+		let error = CssError::custom(format!("`{}` is not a longhand", property.name()));
+		return Err(value_error(property, &input, &error));
+	}
+	longhand_value(property, &mut input).map_err(|e| value_error(property, &input, &e))
+}
+
+/// Parses a value for any property, expanding shorthands to longhands.
+///
+/// # Errors
+/// Custom properties and invalid values are errors.
+pub fn parse_expanded(property: Property, src: &str) -> Result<Vec<(Property, Value)>, ParseError> {
+	let mut input = Parser::new(src);
+	let result = match property {
+		Property::Custom => invalid("custom properties have no typed value"),
+		p if p.is_shorthand() => shorthand_value(p, &mut input),
+		p => longhand_value(p, &mut input).map(|v| vec![(p, v)]),
+	};
+	result.map_err(|e| value_error(property, &input, &e))
+}
+
+/// Substitutes `var()` in an [`DeclValue::Unresolved`] value and parses it
+/// (expanding shorthands).
+///
+/// # Errors
+/// A missing variable without fallback (invalid at computed-value time) or an
+/// invalid result.
+pub fn resolve_unresolved(
+	property: Property,
+	raw: &str,
+	lookup: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<(Property, Value)>, ParseError> {
+	let Some(substituted) = substitute_vars(raw, lookup) else {
+		let input = Parser::new(raw);
+		let error = CssError::custom(format!("unresolvable var() in `{raw}`"));
+		return Err(value_error(property, &input, &error));
+	};
+	parse_expanded(property, &substituted)
+}
+
+// ---------------------------------------------------------------------------
+// Rule parsers
+// ---------------------------------------------------------------------------
+
+/// Top-level (and `@media` body) rule parser.
+struct TopLevel<'a> {
+	/// Error sink.
+	ctx:   &'a mut Ctx,
+	/// Output.
+	sheet: &'a mut Stylesheet,
+	/// Enclosing media query.
+	media: Option<MediaQuery>,
+}
+
+/// Parsed at-rule preludes.
+enum AtPrelude {
+	/// `@media <query>`.
+	Media(MediaQuery),
+	/// `@font-face`.
+	FontFace,
+	/// `@keyframes <name>`.
+	Keyframes(String),
+}
+
+impl<'i> QualifiedRuleParser<'i> for TopLevel<'_> {
+	type Error = String;
+	type Prelude = Vec<Selector>;
+	type QualifiedRule = ();
+
+	fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Vec<Selector>, CssError<String>> {
+		selectors::selector_list(input)
+	}
+
+	fn parse_block(
+		&mut self,
+		prelude: Vec<Selector>,
+		start: &ParserState,
+		input: &mut Parser<'i>,
+	) -> Result<(), CssError<String>> {
+		let loc = start.source_location();
+		let declarations = declaration_block(input, self.ctx);
+		self.sheet.rules.push(StyleRule {
+			selectors: prelude,
+			declarations,
+			media: self.media,
+			order: self.ctx.line(loc),
+			column: loc.column,
+		});
+		Ok(())
+	}
+}
+
+impl<'i> AtRuleParser<'i> for TopLevel<'_> {
+	type AtRule = ();
+	type Error = String;
+	type Prelude = AtPrelude;
+
+	fn parse_prelude(
+		&mut self,
+		name: CowRcStr<'i>,
+		input: &mut Parser<'i>,
+	) -> Result<AtPrelude, CssError<String>> {
+		match name.to_ascii_lowercase().as_str() {
+			"media" => media_query(input).map(AtPrelude::Media),
+			"font-face" => Ok(AtPrelude::FontFace),
+			"keyframes" | "-webkit-keyframes" => {
+				let token = input.next()?.clone();
+				match token {
+					Token::Ident(n) | Token::QuotedString(n) => Ok(AtPrelude::Keyframes(n.to_string())),
+					t => unexpected(&t),
+				}
+			},
+			other => invalid(format!("unsupported at-rule `@{other}`")),
+		}
+	}
+
+	fn parse_block(
+		&mut self,
+		prelude: AtPrelude,
+		_start: &ParserState,
+		input: &mut Parser<'i>,
+	) -> Result<(), CssError<String>> {
+		match prelude {
+			AtPrelude::Media(query) => {
+				if self.media.is_some() {
+					return invalid("nested @media is not supported");
+				}
+				let failures: Vec<_> = {
+					let mut nested =
+						TopLevel { ctx: &mut *self.ctx, sheet: &mut *self.sheet, media: Some(query) };
+					let rules = StyleSheetParser::new(input, &mut nested);
+					rules.filter_map(Result::err).collect()
+				};
+				for (error, snippet, loc) in failures {
+					self.ctx.error(loc, &error, snippet);
+				}
+			},
+			AtPrelude::FontFace => {
+				let mut body = FontFaceBody::default();
+				let failures: Vec<_> = {
+					let iter: RuleBodyParser<'_, '_, FontFaceBody, (), String> =
+						RuleBodyParser::new(input, &mut body);
+					iter.filter_map(Result::err).collect()
+				};
+				for (error, snippet, loc) in failures {
+					self.ctx.error(loc, &error, snippet);
+				}
+				let (Some(family), Some(src)) = (body.family, body.src) else {
+					return invalid("@font-face needs font-family and src");
+				};
+				self.sheet.font_faces.push(FontFace {
+					family,
+					src,
+					weight: body.weight.unwrap_or((400.0, 400.0)),
+				});
+			},
+			AtPrelude::Keyframes(name) => {
+				let mut body = KeyframesBody { ctx: &mut *self.ctx };
+				let results: Vec<_> = {
+					let iter: RuleBodyParser<'_, '_, KeyframesBody<'_>, Keyframe, String> =
+						RuleBodyParser::new(input, &mut body);
+					iter.collect()
+				};
+				let mut frames = Vec::with_capacity(results.len());
+				for result in results {
+					match result {
+						Ok(frame) => frames.push(frame),
+						Err((error, snippet, loc)) => self.ctx.error(loc, &error, snippet),
+					}
+				}
+				self.sheet.keyframes.push(Keyframes { name, frames });
+			},
+		}
+		Ok(())
+	}
+}
+
+/// Parses an `@media` prelude.
+fn media_query(input: &mut Parser<'_>) -> PResult<MediaQuery> {
+	let mut query = MediaQuery::default();
+	while !input.is_exhausted() {
+		let token = input.next()?.clone();
+		match token {
+			Token::Ident(word)
+				if ["and", "screen", "all", "only"]
+					.iter()
+					.any(|k| word.eq_ignore_ascii_case(k)) => {},
+			Token::ParenthesisBlock => input.parse_nested_block(|i| media_feature(i, &mut query))?,
+			t => return unexpected(&t),
+		}
+	}
+	Ok(query)
+}
+
+/// Parses one `(feature: value)`.
+fn media_feature(input: &mut Parser<'_>, query: &mut MediaQuery) -> PResult<()> {
+	let name = values::ident_lower(input)?;
+	input.expect_colon()?;
+	let px = |i: &mut Parser<'_>| -> PResult<f32> {
+		match values::length(i, false)?.as_px() {
+			Some(v) => Ok(v),
+			None => invalid("media query lengths must be in px"),
+		}
+	};
+	match name.as_str() {
+		"max-width" => query.max_width = Some(px(input)?),
+		"max-height" => query.max_height = Some(px(input)?),
+		"prefers-reduced-motion" => match values::ident_lower(input)?.as_str() {
+			"reduce" => query.reduced_motion = true,
+			other => return invalid(format!("unsupported prefers-reduced-motion value `{other}`")),
+		},
+		_ => return invalid(format!("unsupported media feature `{name}`")),
+	}
+	Ok(())
+}
+
+/// `@keyframes` body parser (keyframe rules only).
+struct KeyframesBody<'a> {
+	/// Error sink for keyframe declarations.
+	ctx: &'a mut Ctx,
+}
+
+impl<'i> QualifiedRuleParser<'i> for KeyframesBody<'_> {
+	type Error = String;
+	type Prelude = Vec<f32>;
+	type QualifiedRule = Keyframe;
+
+	fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Vec<f32>, CssError<String>> {
+		input.parse_comma_separated(|i| {
+			let token = i.next()?.clone();
+			match token {
+				Token::Ident(n) if n.eq_ignore_ascii_case("from") => Ok(0.0),
+				Token::Ident(n) if n.eq_ignore_ascii_case("to") => Ok(1.0),
+				Token::Percentage { unit_value, .. } if (0.0..=1.0).contains(&unit_value) => {
+					Ok(unit_value)
+				},
+				t => unexpected(&t),
+			}
+		})
+	}
+
+	fn parse_block(
+		&mut self,
+		offsets: Vec<f32>,
+		_start: &ParserState,
+		input: &mut Parser<'i>,
+	) -> Result<Keyframe, CssError<String>> {
+		Ok(Keyframe { offsets, declarations: declaration_block(input, self.ctx) })
+	}
+}
+
+impl AtRuleParser<'_> for KeyframesBody<'_> {
+	type AtRule = Keyframe;
+	type Error = String;
+	type Prelude = ();
+}
+
+impl DeclarationParser<'_> for KeyframesBody<'_> {
+	type Declaration = Keyframe;
+	type Error = String;
+}
+
+impl RuleBodyItemParser<'_, Keyframe, String> for KeyframesBody<'_> {
+	fn parse_declarations(&self) -> bool {
+		false
+	}
+
+	fn parse_qualified(&self) -> bool {
+		true
+	}
+}
+
+/// `@font-face` descriptor parser.
+#[derive(Default)]
+struct FontFaceBody {
+	/// `font-family`.
+	family: Option<String>,
+	/// First `url()` of `src`.
+	src:    Option<String>,
+	/// `font-weight` range.
+	weight: Option<(f32, f32)>,
+}
+
+/// Consumes the rest of a value.
+fn skip_rest(input: &mut Parser<'_>) {
+	while input.next().is_ok() {}
+}
+
+/// Parses a `font-weight` descriptor (`normal`, `bold`, `<n>`, `<n> <n>`).
+fn font_face_weight(input: &mut Parser<'_>) -> PResult<(f32, f32)> {
+	let one = |i: &mut Parser<'_>| -> PResult<f32> {
+		let token = i.next()?.clone();
+		match token {
+			Token::Number { value, .. } => Ok(value),
+			Token::Ident(n) if n.eq_ignore_ascii_case("normal") => Ok(400.0),
+			Token::Ident(n) if n.eq_ignore_ascii_case("bold") => Ok(700.0),
+			t => unexpected(&t),
+		}
+	};
+	let lo = one(input)?;
+	let hi = input.try_parse(one).unwrap_or(lo);
+	Ok((lo.min(hi), lo.max(hi)))
+}
+
+impl<'i> DeclarationParser<'i> for FontFaceBody {
+	type Declaration = ();
+	type Error = String;
+
+	fn parse_value(
+		&mut self,
+		name: CowRcStr<'i>,
+		input: &mut Parser<'i>,
+		_start: &ParserState,
+	) -> Result<(), CssError<String>> {
+		match name.to_ascii_lowercase().as_str() {
+			"font-family" => {
+				let Some(values::FontFamily::Named(family)) =
+					values::font_families(input)?.into_iter().next()
+				else {
+					return invalid("@font-face font-family must be a family name");
+				};
+				self.family = Some(family);
+			},
+			"src" => {
+				self.src = Some(values::url(input)?);
+				skip_rest(input);
+			},
+			"font-weight" => self.weight = Some(font_face_weight(input)?),
+			"font-display"
+			| "font-style"
+			| "font-stretch"
+			| "unicode-range"
+			| "font-feature-settings" => {
+				skip_rest(input);
+			},
+			other => return invalid(format!("unknown @font-face descriptor `{other}`")),
+		}
+		Ok(())
+	}
+}
+
+impl AtRuleParser<'_> for FontFaceBody {
+	type AtRule = ();
+	type Error = String;
+	type Prelude = ();
+}
+
+impl QualifiedRuleParser<'_> for FontFaceBody {
+	type Error = String;
+	type Prelude = ();
+	type QualifiedRule = ();
+}
+
+impl RuleBodyItemParser<'_, (), String> for FontFaceBody {
+	fn parse_declarations(&self) -> bool {
+		true
+	}
+
+	fn parse_qualified(&self) -> bool {
+		false
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Declarations
+// ---------------------------------------------------------------------------
+
+/// Declaration-list parser (style rules, keyframes, inline styles).
+struct DeclParser;
+
+impl<'i> DeclarationParser<'i> for DeclParser {
+	type Declaration = Vec<Declaration>;
+	type Error = String;
+
+	fn parse_value(
+		&mut self,
+		name: CowRcStr<'i>,
+		input: &mut Parser<'i>,
+		_start: &ParserState,
+	) -> Result<Vec<Declaration>, CssError<String>> {
+		let (raw, important) = raw_value(input)?;
+		declarations(&name, raw, important)
+	}
+}
+
+impl AtRuleParser<'_> for DeclParser {
+	type AtRule = Vec<Declaration>;
+	type Error = String;
+	type Prelude = ();
+}
+
+impl QualifiedRuleParser<'_> for DeclParser {
+	type Error = String;
+	type Prelude = ();
+	type QualifiedRule = Vec<Declaration>;
+}
+
+impl RuleBodyItemParser<'_, Vec<Declaration>, String> for DeclParser {
+	fn parse_declarations(&self) -> bool {
+		true
+	}
+
+	fn parse_qualified(&self) -> bool {
+		false
+	}
+}
+
+/// Parses a `{ ... }` declaration list, reporting invalid declarations.
+fn declaration_block(input: &mut Parser<'_>, ctx: &mut Ctx) -> Vec<Declaration> {
+	let mut parser = DeclParser;
+	let mut out = Vec::new();
+	let iter: RuleBodyParser<'_, '_, DeclParser, Vec<Declaration>, String> =
+		RuleBodyParser::new(input, &mut parser);
+	for item in iter {
+		match item {
+			Ok(declarations) => out.extend(declarations),
+			Err((error, snippet, loc)) => ctx.error(loc, &error, snippet),
+		}
+	}
+	out
+}
+
+/// Takes the raw value text and strips a trailing `!important`.
+fn raw_value<'i>(input: &mut Parser<'i>) -> PResult<(&'i str, bool)> {
+	input.skip_whitespace();
+	let start = input.position();
+	loop {
+		let token = match input.next_including_whitespace_and_comments() {
+			Ok(t) => t.clone(),
+			Err(_) => return Ok((input.slice_from(start).trim(), false)),
+		};
+		if matches!(token, Token::Delim('!')) {
+			let important = input
+				.try_parse(|i| -> Result<(), BasicParseError> {
+					i.expect_ident_matching("important")?;
+					i.expect_exhausted()
+				})
+				.is_ok();
+			if important {
+				// Nested blocks are consumed lazily, so slice the whole value and
+				// strip the `! important` suffix textually.
+				let text = input.slice_from(start).trim_end();
+				let text = text
+					.get(..text.len().saturating_sub("important".len()))
+					.unwrap_or(text)
+					.trim_end();
+				return Ok((text.strip_suffix('!').unwrap_or(text).trim(), true));
+			}
+			return invalid("unexpected `!` in value");
+		}
+	}
+}
+
+/// Builds the declarations for `name: raw` (expanding shorthands unless they
+/// contain `var()`).
+fn declarations(name: &str, raw: &str, important: bool) -> PResult<Vec<Declaration>> {
+	if name.starts_with("--") {
+		return Ok(vec![Declaration {
+			property: Property::Custom,
+			value: DeclValue::Custom { name: name.to_owned(), value: raw.to_owned() },
+			important,
+		}]);
+	}
+	let lower = name.to_ascii_lowercase();
+	if IGNORED_PROPERTIES.contains(&lower.as_str()) {
+		return Ok(Vec::new());
+	}
+	let Some(property) = Property::from_name(&lower) else {
+		return invalid(format!("unknown property `{name}`"));
+	};
+	let translated;
+	let raw = if lower == "-webkit-mask-composite" {
+		translated = translate_webkit_mask_composite(raw);
+		translated.as_str()
+	} else {
+		raw
+	};
+	if contains_var(raw) {
+		return Ok(vec![Declaration {
+			property,
+			value: DeclValue::Unresolved(raw.to_owned()),
+			important,
+		}]);
+	}
+	let mut input = Parser::new(raw);
+	let expanded = if property.is_shorthand() {
+		shorthand_value(property, &mut input)?
+	} else {
+		vec![(property, longhand_value(property, &mut input)?)]
+	};
+	Ok(expanded
+		.into_iter()
+		.map(|(property, v)| Declaration { property, value: DeclValue::Value(v), important })
+		.collect())
+}
+
+/// Whether a value contains a `var()` reference at any nesting depth.
+#[must_use]
+pub fn contains_var(raw: &str) -> bool {
+	let mut input = Parser::new(raw);
+	tokens_contain_var(&mut input)
+}
+
+/// Token walk for [`contains_var`]. Consumes the whole input so nested blocks
+/// parse to exhaustion.
+fn tokens_contain_var(input: &mut Parser<'_>) -> bool {
+	let mut found = false;
+	while let Ok(token) = input.next_including_whitespace_and_comments() {
+		let token = token.clone();
+		match token {
+			Token::Function(name) if name.eq_ignore_ascii_case("var") => found = true,
+			Token::Function(_)
+			| Token::ParenthesisBlock
+			| Token::SquareBracketBlock
+			| Token::CurlyBracketBlock => {
+				found |= input
+					.parse_nested_block(|i| Ok::<bool, CssError<()>>(tokens_contain_var(i)))
+					.unwrap_or(false);
+			},
+			_ => {},
+		}
+	}
+	found
+}
+
+// ---------------------------------------------------------------------------
+// var() substitution
+// ---------------------------------------------------------------------------
+
+/// Replaces every `var(--name[, fallback])` in `raw`.
+///
+/// Nested references inside fallbacks and inside looked-up values are
+/// substituted too. Returns `None` when a variable is missing and has no
+/// fallback, or on reference cycles.
+#[must_use]
+pub fn substitute_vars(raw: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+	substitute_depth(raw, lookup, 0)
+}
+
+/// Whether a byte can continue an identifier.
+const fn is_ident_byte(b: u8) -> bool {
+	b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b >= 0x80
+}
+
+/// Whether `var(` starts at byte `i`.
+fn var_at(bytes: &[u8], i: usize) -> bool {
+	bytes.len() >= i + 4
+		&& bytes[i..i + 4].eq_ignore_ascii_case(b"var(")
+		&& (i == 0 || !is_ident_byte(bytes[i - 1]))
+}
+
+/// Index just past the end of the quoted string starting at `i`.
+const fn skip_string(bytes: &[u8], i: usize) -> usize {
+	let quote = bytes[i];
+	let mut j = i + 1;
+	while j < bytes.len() {
+		match bytes[j] {
+			b'\\' => j += 2,
+			b if b == quote => return j + 1,
+			_ => j += 1,
+		}
+	}
+	bytes.len()
+}
+
+/// Index just past the end of the comment starting at `i`.
+const fn skip_comment(bytes: &[u8], i: usize) -> usize {
+	let mut j = i + 2;
+	while j + 1 < bytes.len() {
+		if bytes[j] == b'*' && bytes[j + 1] == b'/' {
+			return j + 2;
+		}
+		j += 1;
+	}
+	bytes.len()
+}
+
+/// Finds the `)` closing the block whose contents start at `from`.
+fn closing_paren(bytes: &[u8], from: usize) -> Option<usize> {
+	let mut depth = 1_u32;
+	let mut j = from;
+	while j < bytes.len() {
+		match bytes[j] {
+			b'"' | b'\'' => {
+				j = skip_string(bytes, j);
+				continue;
+			},
+			b'/' if bytes.get(j + 1) == Some(&b'*') => {
+				j = skip_comment(bytes, j);
+				continue;
+			},
+			b'(' => depth += 1,
+			b')' => {
+				depth -= 1;
+				if depth == 0 {
+					return Some(j);
+				}
+			},
+			_ => {},
+		}
+		j += 1;
+	}
+	None
+}
+
+/// Splits `var()` arguments at the first top-level comma.
+fn split_fallback(args: &str) -> (&str, Option<&str>) {
+	let bytes = args.as_bytes();
+	let mut depth = 0_u32;
+	let mut j = 0;
+	while j < bytes.len() {
+		match bytes[j] {
+			b'"' | b'\'' => {
+				j = skip_string(bytes, j);
+				continue;
+			},
+			b'(' | b'[' | b'{' => depth += 1,
+			b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+			b',' if depth == 0 => return (&args[..j], Some(&args[j + 1..])),
+			_ => {},
+		}
+		j += 1;
+	}
+	(args, None)
+}
+
+/// Recursive worker for [`substitute_vars`].
+fn substitute_depth(
+	raw: &str,
+	lookup: &dyn Fn(&str) -> Option<String>,
+	depth: u32,
+) -> Option<String> {
+	if depth > MAX_VAR_DEPTH {
+		return None;
+	}
+	let bytes = raw.as_bytes();
+	let mut out = String::with_capacity(raw.len());
+	let mut copied = 0;
+	let mut i = 0;
+	while i < bytes.len() {
+		match bytes[i] {
+			b'"' | b'\'' => i = skip_string(bytes, i),
+			b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_comment(bytes, i),
+			_ if var_at(bytes, i) => {
+				out.push_str(&raw[copied..i]);
+				let close = closing_paren(bytes, i + 4)?;
+				let (name, fallback) = split_fallback(&raw[i + 4..close]);
+				let replacement = match lookup(name.trim()) {
+					Some(value) => substitute_depth(&value, lookup, depth + 1)?,
+					None => substitute_depth(fallback?.trim(), lookup, depth + 1)?,
+				};
+				out.push_str(&replacement);
+				i = close + 1;
+				copied = i;
+			},
+			_ => i += 1,
+		}
+	}
+	out.push_str(&raw[copied..]);
+	Some(out)
+}

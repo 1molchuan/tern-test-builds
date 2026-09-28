@@ -1,0 +1,448 @@
+//! Animation: CSS transitions (Blink semantics), CSS `@keyframes` animations
+//! and WAAPI-style `animate()` on a document timeline in ms.
+//!
+//! Every running effect samples to per-property values that form the node's
+//! animation overlay ([`NodeAnim`]); the style stage applies the overlay on top
+//! of the cascaded base style. Transitions start from [`style_changed`], which
+//! the style stage calls with the old and new base styles of a restyled
+//! element.
+//!
+//! Effects composite in this order (later wins): transitions, CSS animations
+//! (by `animation-name` position), WAAPI animations (by creation). Keyframe
+//! effects keep one track per longhand, so sampling a track is a binary search
+//! over its keyframes, which keeps long pre-sampled spring keyframe lists
+//! cheap.
+
+mod effect;
+mod keyframes;
+#[cfg(test)]
+mod tests;
+mod timing;
+mod transition;
+mod waapi;
+
+use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
+use slotmap::SlotMap;
+
+use self::effect::{Effect, Kind};
+pub use self::timing::{Direction, Fill, Timing};
+use crate::{
+	ComputedStyle, Document, Node, NodeId,
+	css::{self, Keyframes, Keyword, Property, Value},
+};
+
+/// Handle to an animation started with [`Document::animate`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AnimId(u64);
+
+/// Play state of a WAAPI animation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AnimPlayState {
+	/// Advancing with the timeline (including its delay).
+	Running,
+	/// Paused by [`Document::anim_pause`].
+	Paused,
+	/// Past its end, holding its fill value.
+	Finished,
+}
+
+/// One WAAPI keyframe.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeyframeSpec {
+	/// Offset in `0..=1`; `None` spaces keyframes evenly.
+	pub offset: Option<f32>,
+	/// Easing of the segment from this keyframe to the next (default linear).
+	pub easing: Option<css::TimingFunction>,
+	/// Property values as CSS text (may contain `var()`; shorthands expand).
+	pub props:  Vec<(Property, String)>,
+}
+
+/// Per-node running transitions and animations plus the current overlay.
+#[derive(Clone, Debug, Default)]
+pub struct NodeAnim {
+	/// Effects in composite order.
+	effects: Vec<Effect>,
+	/// Sampled values by property (sorted), applied over the base style.
+	overlay: Vec<(Property, Value)>,
+	/// Listed in [`AnimState::running`].
+	queued:  bool,
+	/// The element did not render at its last style change (`display: none`
+	/// on it or an ancestor).
+	hidden:  bool,
+	/// The element was disconnected since its last style: its next style
+	/// change has no before-change style (no transitions).
+	fresh:   bool,
+}
+
+impl NodeAnim {
+	/// The animated values applied over the base style, sorted by property.
+	pub fn overlay(&self) -> &[(Property, Value)] {
+		&self.overlay
+	}
+
+	/// Whether an effect currently overrides `property`.
+	pub fn animates(&self, property: Property) -> bool {
+		self
+			.overlay
+			.binary_search_by_key(&property, |(p, _)| *p)
+			.is_ok()
+	}
+
+	/// Whether any transition or animation is attached (running, paused or
+	/// filling).
+	pub const fn is_empty(&self) -> bool {
+		self.effects.is_empty()
+	}
+}
+
+/// Document-wide animation state.
+#[derive(Default)]
+pub struct AnimState {
+	/// Last issued effect id.
+	next_id:  u64,
+	/// Live WAAPI animations → their node.
+	waapi:    FxHashMap<AnimId, NodeId>,
+	/// Nodes with effects that advance with time.
+	running:  Vec<NodeId>,
+	/// WAAPI animations finished since the last [`Document::take_finished`].
+	finished: Vec<AnimId>,
+	/// Reused overlay buffer.
+	scratch:  Vec<(Property, Value)>,
+	/// `waapi` size that triggers the next stale-entry sweep.
+	sweep_at: usize,
+	/// Roots of disconnected subtrees: `false` while awaiting re-insertion,
+	/// `true` once their CSS animations restarted (their `fresh` flags clear
+	/// on the following tick).
+	moved:    Vec<(NodeId, bool)>,
+	/// Reused subtree walk stack.
+	stack:    Vec<NodeId>,
+}
+
+impl AnimState {
+	/// Nodes whose effects advance with time (why the document needs frames).
+	pub fn running(&self) -> &[NodeId] {
+		&self.running
+	}
+}
+
+/// Issues the next effect id.
+const fn next_id(counter: &mut u64) -> u64 {
+	*counter += 1;
+	*counter
+}
+
+/// Advances every effect to `doc.now`, updates overlays and marks changed nodes
+/// with [`crate::Dirty::ANIMATED`]. Returns whether any effect is still running
+/// (needs another frame).
+pub(crate) fn tick(doc: &mut Document) -> bool {
+	let now = doc.now;
+	if !doc.anim.moved.is_empty() {
+		reinserted(doc);
+	}
+	let mut list = std::mem::take(&mut doc.anim.running);
+	list.retain(|&node| {
+		let result = refresh(&mut doc.nodes, &mut doc.anim, now, node, None);
+		if result.changed {
+			doc.mark_animated(node);
+		}
+		if !result.running
+			&& let Some(n) = doc.nodes.get_mut(node)
+		{
+			n.anim.queued = false;
+		}
+		result.running
+	});
+	list.append(&mut doc.anim.running);
+	doc.anim.running = list;
+	!doc.anim.running.is_empty()
+}
+
+/// Called by the style stage after an element's base style was (re)computed.
+/// `old` is `None` on the element's first style resolution (insertion: no
+/// transitions, but `@keyframes` animations start). Starts, retargets or
+/// cancels transitions, restarts animations whose `animation-name` changed,
+/// cancels everything when the element stops rendering (`display: none`), and
+/// samples new effects at `doc.now` so the first frame is already correct.
+pub(crate) fn style_changed(
+	doc: &mut Document,
+	node: NodeId,
+	old: Option<&ComputedStyle>,
+	new: &ComputedStyle,
+) {
+	let styles = &doc.styles;
+	restyled(&mut doc.nodes, &mut doc.anim, doc.now, node, old, new, |name| styles.keyframes(name));
+}
+
+/// [`style_changed`] over split document borrows with an explicit
+/// `@keyframes` lookup: the first style change after a re-insertion has no
+/// before-change style.
+fn restyled<'k>(
+	nodes: &mut SlotMap<NodeId, Node>,
+	state: &mut AnimState,
+	now: f64,
+	node: NodeId,
+	old: Option<&ComputedStyle>,
+	new: &ComputedStyle,
+	lookup: impl Fn(&str) -> Option<&'k Keyframes>,
+) -> bool {
+	let fresh = nodes
+		.get_mut(node)
+		.is_some_and(|n| std::mem::take(&mut n.anim.fresh));
+	update(nodes, state, now, node, old.filter(|_| !fresh), new, lookup)
+}
+
+/// Called when `root` is disconnected from its parent (DOM removal, or the
+/// first half of a move such as `append` of an attached node). As in Blink,
+/// the subtree loses its computed style: CSS transitions and animations are
+/// cancelled at once (WAAPI animations survive), the next style change of
+/// every node in it starts without a before-change style, and CSS animations
+/// start afresh once the subtree is back in the document.
+pub(crate) fn disconnected(doc: &mut Document, root: NodeId) {
+	let now = doc.now;
+	let mut stack = std::mem::take(&mut doc.anim.stack);
+	stack.push(root);
+	while let Some(id) = stack.pop() {
+		let Some(n) = doc.nodes.get_mut(id) else {
+			continue;
+		};
+		stack.extend_from_slice(&n.children);
+		n.anim.fresh = true;
+		if n.anim.effects.iter().all(|e| matches!(e.kind, Kind::Waapi)) {
+			continue;
+		}
+		n.anim.effects.retain(|e| matches!(e.kind, Kind::Waapi));
+		if refresh(&mut doc.nodes, &mut doc.anim, now, id, None).changed {
+			doc.mark_animated(id);
+		}
+	}
+	doc.anim.stack = stack;
+	match doc.anim.moved.iter_mut().find(|(r, _)| *r == root) {
+		Some(entry) => entry.1 = false,
+		None => doc.anim.moved.push((root, false)),
+	}
+}
+
+/// Tick-time processing of disconnected subtrees: re-attached ones restart
+/// their CSS animations from their stored base styles (the style stage only
+/// reports changed styles, and a moved element's style is often unchanged);
+/// one tick later their `fresh` flags clear; removed ones are dropped.
+fn reinserted(doc: &mut Document) {
+	let now = doc.now;
+	let mut moved = std::mem::take(&mut doc.anim.moved);
+	let mut stack = std::mem::take(&mut doc.anim.stack);
+	moved.retain_mut(|(root, restarted)| {
+		if !doc.nodes.contains_key(*root) {
+			return false;
+		}
+		if *restarted {
+			stack.push(*root);
+			while let Some(id) = stack.pop() {
+				if let Some(n) = doc.nodes.get_mut(id) {
+					n.anim.fresh = false;
+					stack.extend_from_slice(&n.children);
+				}
+			}
+			return false;
+		}
+		if !doc.is_attached(*root) {
+			return true;
+		}
+		stack.push(*root);
+		while let Some(id) = stack.pop() {
+			let Some(n) = doc.nodes.get(id) else {
+				continue;
+			};
+			stack.extend_from_slice(&n.children);
+			let base = Rc::clone(&n.style.base);
+			if keyframes::no_animations(&base) {
+				continue;
+			}
+			let styles = &doc.styles;
+			let changed = update(&mut doc.nodes, &mut doc.anim, now, id, None, &base, |name| {
+				styles.keyframes(name)
+			});
+			if changed {
+				doc.mark_animated(id);
+			}
+		}
+		*restarted = true;
+		true
+	});
+	moved.append(&mut doc.anim.moved);
+	doc.anim.moved = moved;
+	doc.anim.stack = stack;
+}
+
+/// Starts, retargets and cancels the node's CSS effects for a base style
+/// change `old` → `new`; returns whether the overlay changed.
+fn update<'k>(
+	nodes: &mut SlotMap<NodeId, Node>,
+	state: &mut AnimState,
+	now: f64,
+	node: NodeId,
+	old: Option<&ComputedStyle>,
+	new: &ComputedStyle,
+	lookup: impl Fn(&str) -> Option<&'k Keyframes>,
+) -> bool {
+	let Some(n) = nodes.get(node) else {
+		return false;
+	};
+	let settings = transition::Settings::new(new);
+	if n.anim.effects.is_empty()
+		&& keyframes::no_animations(new)
+		&& (old.is_none() || !settings.any_positive())
+	{
+		return false;
+	}
+	let rendered = !new.is(Property::Display, Keyword::None) && !hidden_by_ancestor(nodes, node);
+	let Some(n) = nodes.get_mut(node) else {
+		return false;
+	};
+	let anim = &mut n.anim;
+	let was_hidden = std::mem::replace(&mut anim.hidden, !rendered);
+	if rendered {
+		let old = old.filter(|o| !was_hidden && !o.is(Property::Display, Keyword::None));
+		if let Some(old) = old {
+			transition::update(anim, &mut state.next_id, now, old, new, &settings);
+		}
+		keyframes::update(anim, &mut state.next_id, now, new, lookup);
+		anim.effects.sort_by_key(Effect::order);
+	} else {
+		// Unrendered elements lose their CSS transitions and animations; WAAPI
+		// animations survive, as in browsers.
+		anim.effects.retain(|e| matches!(e.kind, Kind::Waapi));
+	}
+	refresh(nodes, state, now, node, Some(new)).changed
+}
+
+/// Whether an ancestor's computed style is `display: none`.
+fn hidden_by_ancestor(nodes: &SlotMap<NodeId, Node>, node: NodeId) -> bool {
+	let mut at = nodes.get(node).and_then(|n| n.parent);
+	while let Some(id) = at {
+		let Some(n) = nodes.get(id) else {
+			return false;
+		};
+		if n.style.computed.is(Property::Display, Keyword::None) {
+			return true;
+		}
+		at = n.parent;
+	}
+	false
+}
+
+/// Applies `node`'s current overlay onto `style` (called by the style stage).
+pub(crate) fn apply_overlay(doc: &Document, node: NodeId, style: &mut ComputedStyle) {
+	let Some(n) = doc.nodes.get(node) else {
+		return;
+	};
+	for (property, value) in &n.anim.overlay {
+		style.set(*property, value.clone());
+	}
+}
+
+/// Outcome of [`refresh`].
+#[derive(Clone, Copy, Debug, Default)]
+struct Refresh {
+	/// Some effect still advances with time.
+	running: bool,
+	/// The overlay changed.
+	changed: bool,
+}
+
+/// Processes finishes at `now`, drops replaced WAAPI animations, re-samples
+/// the node's overlay against `base` (the node's stored base style when
+/// `None`) and queues the node when it keeps running.
+fn refresh(
+	nodes: &mut SlotMap<NodeId, Node>,
+	state: &mut AnimState,
+	now: f64,
+	node: NodeId,
+	base: Option<&ComputedStyle>,
+) -> Refresh {
+	let Some(n) = nodes.get_mut(node) else {
+		return Refresh::default();
+	};
+	let stored;
+	let base = if let Some(base) = base {
+		base
+	} else {
+		stored = Rc::clone(&n.style.base);
+		&*stored
+	};
+	let anim = &mut n.anim;
+
+	let mut i = 0;
+	while i < anim.effects.len() {
+		let effect = &mut anim.effects[i];
+		let end = effect.timing.end_time();
+		if !effect.running() || effect.local(now) < end {
+			i += 1;
+			continue;
+		}
+		effect.finished = true;
+		effect.hold = Some(end);
+		match effect.kind {
+			Kind::Transition { .. } => {
+				anim.effects.remove(i);
+				continue;
+			},
+			Kind::Css { .. } => {},
+			Kind::Waapi => {
+				let id = AnimId(effect.id);
+				state.finished.push(id);
+				if !effect.timing.fill.forwards() {
+					anim.effects.remove(i);
+					state.waapi.remove(&id);
+					continue;
+				}
+			},
+		}
+		i += 1;
+	}
+	remove_replaced(anim, state);
+
+	let running = anim.effects.iter().any(Effect::running);
+	let mut scratch = std::mem::take(&mut state.scratch);
+	scratch.clear();
+	effect::sample(&anim.effects, base, now, &mut scratch);
+	let changed = scratch != anim.overlay;
+	if changed {
+		std::mem::swap(&mut scratch, &mut anim.overlay);
+	}
+	scratch.clear();
+	state.scratch = scratch;
+
+	if running && !anim.queued {
+		anim.queued = true;
+		state.running.push(node);
+	}
+	Refresh { running, changed }
+}
+
+/// Web Animations 1 §"Removing replaced animations": a finished, filling WAAPI
+/// animation whose every property is also filled by a later finished one no
+/// longer contributes and is dropped.
+fn remove_replaced(anim: &mut NodeAnim, state: &mut AnimState) {
+	let replaceable =
+		|e: &Effect| matches!(e.kind, Kind::Waapi) && e.finished && !e.paused && !e.tracks.is_empty();
+	if anim.effects.iter().filter(|&e| replaceable(e)).count() < 2 {
+		return;
+	}
+	let mut covered: smallvec::SmallVec<[Property; 8]> = smallvec::SmallVec::new();
+	let mut i = anim.effects.len();
+	while i > 0 {
+		i -= 1;
+		let effect = &anim.effects[i];
+		if !replaceable(effect) {
+			continue;
+		}
+		if effect.tracks.iter().all(|t| covered.contains(&t.property)) {
+			state.waapi.remove(&AnimId(effect.id));
+			anim.effects.remove(i);
+		} else {
+			covered.extend(effect.tracks.iter().map(|t| t.property));
+		}
+	}
+}

@@ -1,0 +1,202 @@
+//! Focus: focusable elements, the `:focus` / `:focus-visible` /
+//! `:focus-within` flags, Tab navigation and the document focus API.
+
+use super::{ChainKind, EventKind, dispatch::queue, field, set_chain, set_flag};
+use crate::{
+	Atom, AttrValue, Document, ElementState, Node, NodeId, Tag,
+	css::{Keyword, Property},
+};
+
+/// Whether `node` can take focus: `<input>` and `<button>` (unless
+/// `disabled`) and elements with a `tabindex` attribute.
+pub(super) fn focusable(doc: &Document, node: NodeId) -> bool {
+	let n = doc.node(node);
+	if n.pseudo.is_some() {
+		return false;
+	}
+	match n.tag() {
+		None => false,
+		Some(Tag::Input | Tag::Button) => n.attr(Atom::new("disabled")).is_none(),
+		Some(_) => n.attr(Atom::new("tabindex")).is_some(),
+	}
+}
+
+/// The parsed `tabindex` attribute.
+fn tab_index(node: &Node, attr: Atom) -> Option<i32> {
+	match node.attr(attr)? {
+		AttrValue::Num(n) => Some(*n as i32),
+		AttrValue::Str(s) => Some(s.trim().parse().unwrap_or(0)),
+		AttrValue::Bool(_) => Some(0),
+	}
+}
+
+/// The focused `<input>`, if any.
+pub(super) fn focused_field(doc: &Document) -> Option<NodeId> {
+	doc.focused().filter(|&n| field::is_field(doc, n))
+}
+
+/// What moved focus (Blink's `FocusType`, reduced to what the heuristic
+/// reads).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FocusType {
+	/// A pointer press (focus or blur by clicking).
+	Mouse,
+	/// Sequential navigation (Tab / Shift-Tab).
+	Keyboard,
+	/// App code ([`Document::focus`] / [`Document::blur`]): leaves the
+	/// heuristic's inputs alone.
+	Script,
+}
+
+/// Blink's `:focus-visible` rule (`MatchesFocusVisiblePseudoClass`) for the
+/// focused `node`: the window is key, and the node is a text field, or the
+/// last user focus change was not a mouse click, or a qualifying key went down
+/// since then.
+fn focus_visible(doc: &Document, node: NodeId) -> bool {
+	let input = &doc.input;
+	!input.window_blurred
+		&& (field::is_field(doc, node) || !input.last_focus_mouse || input.had_keyboard_event)
+}
+
+/// Re-evaluates `:focus-visible` on the focused element after one of its
+/// inputs changed.
+pub(super) fn update_visible(doc: &mut Document) {
+	if let Some(node) = doc.focused() {
+		let visible = focus_visible(doc, node);
+		set_flag(doc, node, ElementState::FOCUS_VISIBLE, visible);
+	}
+}
+
+/// A key went down (Blink `UpdateHadKeyboardEvent`): any key without
+/// Control, Option or Command, before the event is dispatched, so a
+/// mouse-focused element starts matching `:focus-visible`.
+pub(super) fn key_pressed(doc: &mut Document, ctrl: bool, alt: bool, meta: bool) {
+	if !ctrl && !alt && !meta && !doc.input.had_keyboard_event {
+		doc.input.had_keyboard_event = true;
+		update_visible(doc);
+	}
+}
+
+/// Moves focus to `node` (or nowhere), updating flags and queueing Blur /
+/// Focus. Focusing the already focused element changes nothing (Blink's
+/// `FocusController::SetFocusedElement` returns early).
+pub(super) fn set_focus(doc: &mut Document, node: Option<NodeId>, kind: FocusType) {
+	let old = doc.input.focused;
+	if old == node {
+		return;
+	}
+	match kind {
+		FocusType::Mouse => {
+			doc.input.last_focus_mouse = true;
+			doc.input.had_keyboard_event = false;
+		},
+		FocusType::Keyboard => doc.input.last_focus_mouse = false,
+		FocusType::Script => {},
+	}
+	if let Some(old) = old.filter(|&n| doc.contains(n)) {
+		set_flag(doc, old, ElementState::FOCUS, false);
+		set_flag(doc, old, ElementState::FOCUS_VISIBLE, false);
+		if field::is_field(doc, old) {
+			field::blurred(doc, old);
+		}
+		queue(doc, EventKind::Blur, old);
+	}
+	doc.input.focused = node;
+	doc.input.caret = None;
+	set_chain(doc, ChainKind::FocusWithin, node);
+	if let Some(node) = node {
+		set_flag(doc, node, ElementState::FOCUS, true);
+		let visible = focus_visible(doc, node);
+		set_flag(doc, node, ElementState::FOCUS_VISIBLE, visible);
+		if field::is_field(doc, node) {
+			field::focused(doc, node);
+		}
+		queue(doc, EventKind::Focus, node);
+	}
+}
+
+/// Focusable elements in sequential navigation order: positive `tabindex`
+/// ascending, then tree order; skips `tabindex < 0`, disabled controls and
+/// unrendered elements.
+fn tab_order(doc: &Document) -> Vec<NodeId> {
+	let tabindex = Atom::new("tabindex");
+	let disabled = Atom::new("disabled");
+	let mut order: Vec<(i32, NodeId)> = Vec::new();
+	let mut stack = vec![doc.root()];
+	while let Some(node) = stack.pop() {
+		let n = doc.node(node);
+		let Some(tag) = n.tag() else {
+			continue;
+		};
+		let style = &n.style.computed;
+		if n.pseudo.is_some() || style.is(Property::Display, Keyword::None) {
+			continue;
+		}
+		stack.extend(n.children.iter().rev().copied());
+		let control = matches!(tag, Tag::Input | Tag::Button);
+		let index = match tab_index(n, tabindex) {
+			Some(index) => index,
+			None if control => 0,
+			None => continue,
+		};
+		if index < 0
+			|| (control && n.attr(disabled).is_some())
+			|| style.is(Property::Visibility, Keyword::Hidden)
+		{
+			continue;
+		}
+		order.push((index, node));
+	}
+	order.sort_by_key(|&(index, _)| if index > 0 { index } else { i32::MAX });
+	order.into_iter().map(|(_, node)| node).collect()
+}
+
+/// Tab / Shift-Tab: focuses the next / previous element in tab order
+/// (wrapping), selecting a text field's content like a browser. Returns
+/// whether anything is focusable.
+pub(super) fn move_focus(doc: &mut Document, forward: bool) -> bool {
+	let order = tab_order(doc);
+	let len = order.len();
+	if len == 0 {
+		return false;
+	}
+	let current = doc
+		.focused()
+		.and_then(|f| order.iter().position(|&n| n == f));
+	let next = match (current, forward) {
+		(Some(i), true) => (i + 1) % len,
+		(Some(i), false) => (i + len - 1) % len,
+		(None, true) => 0,
+		(None, false) => len - 1,
+	};
+	let node = order[next];
+	set_focus(doc, Some(node), FocusType::Keyboard);
+	if field::is_field(doc, node) {
+		field::select_all(doc, node);
+	}
+	true
+}
+
+impl Document {
+	/// Focuses `node` (DOM `el.focus()`); only focusable elements (`<input>`,
+	/// `<button>`, `tabindex`) take focus. `:focus-visible` follows Blink: text
+	/// fields always, other elements unless the last user focus change was a
+	/// click with no key pressed since. The Focus/Blur events are
+	/// delivered by the next [`crate::Ui::handle_input`] or
+	/// [`crate::Ui::dispatch_pending`].
+	pub fn focus(&mut self, node: NodeId) {
+		if self.contains(node) && focusable(self, node) {
+			set_focus(self, Some(node), FocusType::Script);
+		}
+	}
+
+	/// Removes focus from the focused element (DOM `el.blur()`).
+	pub fn blur(&mut self) {
+		set_focus(self, None, FocusType::Script);
+	}
+
+	/// The focused element (DOM `document.activeElement`, `None` for body).
+	pub fn focused(&self) -> Option<NodeId> {
+		self.input.focused.filter(|&n| self.contains(n))
+	}
+}

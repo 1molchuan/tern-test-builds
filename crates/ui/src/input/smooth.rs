@@ -1,0 +1,160 @@
+//! Smooth scrolling: offset animations driven by the document clock, used by
+//! programmatic scrolls with `scroll-behavior: smooth` and by scroll-snap
+//! settles after a user scroll. Curves follow Chrome's
+//! `cc::ScrollOffsetAnimationCurve`.
+
+use super::{EventKind, dispatch::queue};
+use crate::{Document, NodeId, css::TimingFunction};
+
+/// Chrome's duration unit: durations are computed in 60 Hz frames.
+const FRAMES_PER_SECOND: f64 = 60.0;
+
+/// Programmatic smooth scrolls (`scrollTo({behavior: "smooth"})`): Chrome's
+/// desktop `kDeltaBased` curve lasts `sqrt(distance)` frames…
+const PROGRAMMATIC_MAX_MS: f64 = 1500.0;
+/// …eased with Chrome's desktop programmatic-scroll Bézier (Android uses
+/// `ease-in-out`).
+const PROGRAMMATIC_EASE: TimingFunction = TimingFunction::CubicBezier(0.4, 0.0, 0.0, 1.0);
+
+/// Snap settles use Chrome's `kInverseDelta` curve (its animated user scrolls):
+/// 12 frames up to this distance…
+const SNAP_RAMP_START_PX: f64 = 120.0;
+/// …ramping down to 6 frames from this distance on…
+const SNAP_RAMP_END_PX: f64 = 480.0;
+/// …(shortest, frames)…
+const SNAP_MIN_FRAMES: f64 = 6.0;
+/// …(longest, frames)…
+const SNAP_MAX_FRAMES: f64 = 12.0;
+/// …eased `ease-in-out`.
+const SNAP_EASE: TimingFunction = TimingFunction::EASE_IN_OUT;
+
+/// Which curve an animation follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Curve {
+	/// A script-requested smooth scroll: `sqrt(distance)` frames capped at
+	/// [`PROGRAMMATIC_MAX_MS`].
+	Programmatic,
+	/// Settling onto a snap position after a user scroll: 100–200 ms, shorter
+	/// for longer distances.
+	Snap,
+}
+
+impl Curve {
+	/// Duration in ms for a move of `delta` (the larger axis counts, as in
+	/// Chrome's `MaximumDimension`).
+	fn duration(self, delta: [f32; 2]) -> f64 {
+		let distance = f64::from(delta[0].abs().max(delta[1].abs()));
+		let frames = match self {
+			Self::Programmatic => distance.sqrt(),
+			Self::Snap => {
+				let slope =
+					(SNAP_MIN_FRAMES - SNAP_MAX_FRAMES) / (SNAP_RAMP_END_PX - SNAP_RAMP_START_PX);
+				(SNAP_MAX_FRAMES + (distance - SNAP_RAMP_START_PX) * slope)
+					.clamp(SNAP_MIN_FRAMES, SNAP_MAX_FRAMES)
+			},
+		};
+		let ms = frames * 1000.0 / FRAMES_PER_SECOND;
+		match self {
+			Self::Programmatic => ms.min(PROGRAMMATIC_MAX_MS),
+			Self::Snap => ms,
+		}
+	}
+
+	/// The easing of this curve.
+	const fn easing(self) -> TimingFunction {
+		match self {
+			Self::Programmatic => PROGRAMMATIC_EASE,
+			Self::Snap => SNAP_EASE,
+		}
+	}
+}
+
+/// A running smooth scroll of one container.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Animation {
+	/// The scroll container.
+	node:  NodeId,
+	/// Final offset `[left, top]`.
+	to:    [f32; 2],
+	/// Timing.
+	curve: Curve,
+	/// Start time, start offset and duration (ms), fixed on the first tick.
+	run:   Option<(f64, [f32; 2], f64)>,
+}
+
+/// Starts animating `node`'s scroll offset to `to` from wherever it is at the
+/// next tick, replacing a running animation of `node`.
+pub(super) fn start(doc: &mut Document, node: NodeId, to: [f32; 2], curve: Curve) {
+	cancel(doc, node);
+	doc.input
+		.smooth
+		.push(Animation { node, to, curve, run: None });
+}
+
+/// The target offset of `node`'s running smooth scroll, if any.
+pub(super) fn target(doc: &Document, node: NodeId) -> Option<[f32; 2]> {
+	doc.input
+		.smooth
+		.iter()
+		.find(|a| a.node == node)
+		.map(|a| a.to)
+}
+
+/// Stops `node`'s running smooth scroll (if any) where it is.
+pub(super) fn cancel(doc: &mut Document, node: NodeId) {
+	doc.input.smooth.retain(|a| a.node != node);
+}
+
+/// Advances running smooth scrolls to `doc.now`, queueing a Scroll event for
+/// each container that moved. Returns whether any is still running.
+pub(super) fn tick(doc: &mut Document) -> bool {
+	if doc.input.smooth.is_empty() {
+		return false;
+	}
+	let now = doc.now;
+	let mut running = std::mem::take(&mut doc.input.smooth);
+	running.retain(|anim| {
+		if !doc.contains(anim.node) {
+			return false;
+		}
+		let current = doc.node(anim.node).scroll;
+		let to = anim.to;
+		let (start, from, duration) = *anim.run.get_or_insert_with(|| {
+			(
+				now,
+				current,
+				anim
+					.curve
+					.duration([to[0] - current[0], to[1] - current[1]]),
+			)
+		});
+		let t = if duration > 0.0 {
+			(now - start) / duration
+		} else {
+			1.0
+		};
+		let (next, done) = if t >= 1.0 {
+			(to, true)
+		} else {
+			let p = anim.curve.easing().evaluate(t.max(0.0) as f32);
+			(std::array::from_fn(|axis| from[axis] + (to[axis] - from[axis]) * p), false)
+		};
+		if next != current {
+			doc.set_scroll(anim.node, next[0], next[1]);
+			queue(doc, EventKind::Scroll, anim.node);
+			if anim.curve == Curve::Snap {
+				// A settle is part of the user's scroll: keep the overlay
+				// scrollbar showing.
+				doc.node_mut(anim.node).input.last_scroll = now;
+				if !doc.input.scrolling.contains(&anim.node) {
+					doc.input.scrolling.push(anim.node);
+				}
+			}
+		}
+		!done
+	});
+	// Scroll handlers do not run here, so nothing can have started a new
+	// animation meanwhile; the taken list is the whole state.
+	doc.input.smooth = running;
+	!doc.input.smooth.is_empty()
+}

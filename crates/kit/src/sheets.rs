@@ -1,0 +1,79 @@
+//! The design system's stylesheet sections (`styles/*.css`), verbatim slices
+//! of the prototype page keyed by their `@source` line.
+
+/// One stylesheet section of index.html (kit's, or an app's).
+#[derive(Clone, Copy, Debug)]
+pub struct Sheet {
+	/// File name, used as the parse-error source.
+	pub name: &'static str,
+	/// CSS text; its first line is the `/* @source L<line> */` header.
+	pub css:  &'static str,
+	/// The index.html line of the section's first line (the header's value).
+	pub line: u32,
+}
+
+impl Sheet {
+	/// The `line_offset` making each rule's cascade order its index.html line.
+	///
+	/// The header is an extra first line, so file line `n` (1-based) is
+	/// index.html line `line + n - 2`.
+	pub const fn line_offset(&self) -> u32 {
+		self.line - 2
+	}
+}
+
+/// The design-system sections in source order.
+///
+/// Fonts, theme tokens and base elements, and the rules behind kit's
+/// components (shell controls, nav and badges, markdown / diagram views,
+/// palette and toast, reduced motion). The prototype's page-specific sections
+/// (canvas, sheets, tiles, review, …) belong to `stencil-app`, which adds them
+/// with the same `@source` lines so the cascade order is unchanged.
+pub const SHEETS: &[Sheet] = &[
+	Sheet { name: "fonts.css", css: include_str!("../styles/fonts.css"), line: 8 },
+	Sheet { name: "theme.css", css: include_str!("../styles/theme.css"), line: 13 },
+	Sheet { name: "shell.css", css: include_str!("../styles/shell.css"), line: 91 },
+	Sheet { name: "sidebar.css", css: include_str!("../styles/sidebar.css"), line: 153 },
+	Sheet { name: "expanded.css", css: include_str!("../styles/expanded.css"), line: 452 },
+	Sheet { name: "mermaid.css", css: include_str!("../styles/mermaid.css"), line: 549 },
+	Sheet { name: "diagram.css", css: include_str!("../styles/diagram.css"), line: 575 },
+	Sheet { name: "palette.css", css: include_str!("../styles/palette.css"), line: 712 },
+	Sheet { name: "motion.css", css: include_str!("../styles/motion.css"), line: 741 },
+];
+
+/// Adds `sheets` to `ui`, each rule ordered by its `@source` line.
+///
+/// # Panics
+/// In debug builds, if a sheet has parse errors (the crates' parse tests
+/// catch them first).
+pub fn add_sheets<A: 'static>(ui: &mut stencil_ui::Ui<A>, sheets: &[Sheet]) {
+	for sheet in sheets {
+		let errors = ui.add_sheet(sheet.name, sheet.css, sheet.line_offset());
+		debug_assert!(errors.is_empty(), "stylesheet {} has errors: {errors:?}", sheet.name);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::css::parse_stylesheet;
+
+	use super::SHEETS;
+
+	#[test]
+	fn every_sheet_parses() {
+		for sheet in SHEETS {
+			let (_, errors) = parse_stylesheet(sheet.css, sheet.name, sheet.line_offset());
+			assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);
+		}
+	}
+
+	#[test]
+	fn rule_order_is_index_html_line() {
+		let sidebar = SHEETS
+			.iter()
+			.find(|s| s.name == "sidebar.css")
+			.expect("sidebar sheet");
+		let (parsed, _) = parse_stylesheet(sidebar.css, sidebar.name, sidebar.line_offset());
+		assert_eq!(parsed.rules[0].order, 154);
+	}
+}

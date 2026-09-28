@@ -1,0 +1,216 @@
+//! `Element.animate()`-style animations with playback control.
+
+use super::{
+	AnimId, AnimPlayState, KeyframeSpec,
+	effect::{Effect, Frame, Kind, Track, close_track, keyframe_property, push_frame, resolve},
+	next_id, refresh,
+	timing::Timing,
+};
+use crate::{Document, NodeId, css::TimingFunction, style::Vars};
+
+impl Document {
+	/// Starts a WAAPI-style animation on `node` at the current time (the first
+	/// frame already shows it). Keyframes without an offset are spaced evenly
+	/// between their neighbours; a keyframe's easing applies to the segment
+	/// that follows it; properties missing from the first or last keyframe
+	/// animate from/to the underlying value. Property text is parsed with the
+	/// node's custom properties, and shorthands expand. Composites above CSS
+	/// transitions and animations and above earlier `animate()` calls.
+	pub fn animate(&mut self, node: NodeId, keyframes: Vec<KeyframeSpec>, timing: Timing) -> AnimId {
+		let id = AnimId(next_id(&mut self.anim.next_id));
+		let Some(n) = self.nodes.get_mut(node) else {
+			return id;
+		};
+		let tracks = tracks(keyframes, &n.style.base.vars);
+		n.anim
+			.effects
+			.push(Effect::new(id.0, Kind::Waapi, timing, tracks, self.now));
+		self.anim.waapi.insert(id, node);
+		self.anim_sweep_ids();
+		self.anim_refresh(node);
+		id
+	}
+
+	/// Pauses an animation at its current time.
+	pub fn anim_pause(&mut self, id: AnimId) {
+		self.anim_control(id, |e, now| e.pause(now));
+	}
+
+	/// Resumes a paused animation; a finished one (with fill) restarts from 0.
+	pub fn anim_play(&mut self, id: AnimId) {
+		self.anim_control(id, Effect::play);
+	}
+
+	/// Sets an animation's current time in ms (delay included), keeping its
+	/// paused state. Seeking to or past the end finishes it.
+	pub fn anim_seek(&mut self, id: AnimId, ms: f64) {
+		self.anim_control(id, |e, now| e.seek(now, ms));
+	}
+
+	/// Removes an animation without finishing it (no finish notification).
+	pub fn anim_cancel(&mut self, id: AnimId) {
+		let Some(node) = self.anim.waapi.remove(&id) else {
+			return;
+		};
+		if let Some(n) = self.nodes.get_mut(node) {
+			n.anim.effects.retain(|e| e.id != id.0);
+			self.anim_refresh(node);
+		}
+	}
+
+	/// Jumps an animation to its end and finishes it (reported by
+	/// [`Document::take_finished`]). Infinite animations cannot finish and are
+	/// left unchanged, as `finish()` throws for them in the DOM.
+	pub fn anim_finish(&mut self, id: AnimId) {
+		self.anim_control(id, |e, now| {
+			let end = e.timing.end_time();
+			if end.is_finite() {
+				e.paused = false;
+				e.finished = false;
+				e.hold = None;
+				e.start = now - end;
+			}
+		});
+	}
+
+	/// The play state, or `None` once the animation is gone (cancelled,
+	/// finished without fill, replaced by a later filling animation on the same
+	/// properties, or its node was removed).
+	pub fn anim_state(&self, id: AnimId) -> Option<AnimPlayState> {
+		let e = self.anim_effect(id)?;
+		Some(if e.paused {
+			AnimPlayState::Paused
+		} else if e.finished || e.local(self.now) >= e.timing.end_time() {
+			AnimPlayState::Finished
+		} else {
+			AnimPlayState::Running
+		})
+	}
+
+	/// Current time in ms since the animation's start (delay included), frozen
+	/// while paused and clamped to the end once finished.
+	pub fn anim_current_time(&self, id: AnimId) -> Option<f64> {
+		let e = self.anim_effect(id)?;
+		let t = e.local(self.now);
+		Some(if e.paused {
+			t
+		} else {
+			t.min(e.timing.end_time())
+		})
+	}
+
+	/// End time in ms: delay plus duration × iterations (infinite for infinite
+	/// iterations).
+	pub fn anim_duration(&self, id: AnimId) -> Option<f64> {
+		self.anim_effect(id).map(|e| e.timing.end_time())
+	}
+
+	/// Animations that finished since the last call, in finish order (for
+	/// `onfinish`-style callbacks).
+	pub fn take_finished(&mut self) -> Vec<AnimId> {
+		std::mem::take(&mut self.anim.finished)
+	}
+
+	/// The live WAAPI effect for `id`.
+	fn anim_effect(&self, id: AnimId) -> Option<&Effect> {
+		let node = *self.anim.waapi.get(&id)?;
+		self
+			.nodes
+			.get(node)?
+			.anim
+			.effects
+			.iter()
+			.find(|e| e.id == id.0 && matches!(e.kind, Kind::Waapi))
+	}
+
+	/// Applies `f` to the live effect `id`, then re-samples its node.
+	fn anim_control(&mut self, id: AnimId, f: impl FnOnce(&mut Effect, f64)) {
+		let Some(&node) = self.anim.waapi.get(&id) else {
+			return;
+		};
+		let now = self.now;
+		let Some(n) = self.nodes.get_mut(node) else {
+			self.anim.waapi.remove(&id);
+			return;
+		};
+		let Some(effect) = n.anim.effects.iter_mut().find(|e| e.id == id.0) else {
+			self.anim.waapi.remove(&id);
+			return;
+		};
+		f(effect, now);
+		self.anim_refresh(node);
+	}
+
+	/// Re-samples `node` at the current time and marks it when its overlay
+	/// changed.
+	fn anim_refresh(&mut self, node: NodeId) {
+		let changed = refresh(&mut self.nodes, &mut self.anim, self.now, node, None).changed;
+		if changed {
+			self.mark_animated(node);
+		}
+	}
+
+	/// Drops id-map entries of removed nodes, amortized over insertions.
+	fn anim_sweep_ids(&mut self) {
+		if self.anim.waapi.len() <= self.anim.sweep_at {
+			return;
+		}
+		let nodes = &self.nodes;
+		self.anim.waapi.retain(|id, node| {
+			nodes
+				.get(*node)
+				.is_some_and(|n| n.anim.effects.iter().any(|e| e.id == id.0))
+		});
+		self.anim.sweep_at = self.anim.waapi.len() * 2 + 64;
+	}
+}
+
+/// Builds property tracks from WAAPI keyframes, computing missing offsets.
+fn tracks(keyframes: Vec<KeyframeSpec>, vars: &Vars) -> Vec<Track> {
+	let offsets = offsets(&keyframes);
+	let mut tracks = Vec::new();
+	for (keyframe, offset) in keyframes.into_iter().zip(offsets) {
+		let easing = keyframe.easing.unwrap_or(TimingFunction::Linear);
+		for (property, text) in keyframe.props {
+			for (longhand, value) in resolve(property, &text, vars).unwrap_or_default() {
+				if keyframe_property(longhand) {
+					push_frame(&mut tracks, longhand, Frame { offset, value: Some(value), easing });
+				}
+			}
+		}
+	}
+	for track in &mut tracks {
+		close_track(track, TimingFunction::Linear);
+	}
+	tracks.sort_by_key(|t| t.property);
+	tracks
+}
+
+/// Computed keyframe offsets (Web Animations 1 §"Calculating computed keyframe
+/// offsets"): the first defaults to 0, the last to 1, and runs of missing
+/// offsets are spaced evenly between their neighbours.
+fn offsets(keyframes: &[KeyframeSpec]) -> Vec<f64> {
+	let mut out: Vec<Option<f64>> = keyframes.iter().map(|k| k.offset.map(f64::from)).collect();
+	let n = out.len();
+	if n == 0 {
+		return Vec::new();
+	}
+	if n > 1 && out[0].is_none() {
+		out[0] = Some(0.0);
+	}
+	if out[n - 1].is_none() {
+		out[n - 1] = Some(1.0);
+	}
+	let mut prev = 0;
+	for i in 1..n {
+		if let Some(end) = out[i] {
+			let start = out[prev].unwrap_or(0.0);
+			let gap = i - prev;
+			for (k, slot) in out[prev + 1..i].iter_mut().enumerate() {
+				*slot = Some(start + (end - start) * (k + 1) as f64 / gap as f64);
+			}
+			prev = i;
+		}
+	}
+	out.into_iter().map(|o| o.unwrap_or(0.0)).collect()
+}

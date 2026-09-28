@@ -1,0 +1,225 @@
+//! Box layout: block, flex, grid, inline, table and positioned boxes.
+//!
+//! Block (with margin collapsing), flex, grid and absolute
+//! positioning through Taffy's low-level API over the document arena, plus
+//! inline formatting contexts (text runs and atomic inline boxes via
+//! [`crate::text`]), tables, list markers, replaced content and `position:
+//! fixed`.
+//!
+//! Geometry conventions (read by paint and input):
+//! - every box that is not inside an inline formatting context has `x`/`y`
+//!   relative to its layout parent's border-box origin (pre-transform,
+//!   pre-scroll), in CSS px; the layout parent is [`layout_parent`] (the DOM
+//!   parent, except `position: fixed` boxes, which are relative to the root at
+//!   viewport coordinates, and nodes inside inline formatting contexts);
+//! - an inline element (`display: inline`) has no box of its own: its content
+//!   is part of the nearest block ancestor's [`InlineLayout`] (the IFC root)
+//!   and its fragments come from [`InlineLayout::span_rects`]; atomic inline
+//!   boxes (inline-block/flex, `svg`, …) inside an IFC get `x`/`y` relative to
+//!   the IFC holder's border box;
+//! - [`NodeLayout::inline`] is the node's own IFC; [`NodeLayout::anonymous`]
+//!   holds the IFCs of anonymous boxes the node owns (text directly in a
+//!   flex/grid container, inline runs between block children). Both kinds have
+//!   `origin` relative to the owner's border box and are read identically;
+//! - `scroll_width`/`scroll_height` are the scrollable overflow extents
+//!   (content plus padding) of the padding box.
+//!
+//! Relayout happens only when [`LayoutState::dirty`] is set; nodes flagged
+//! [`crate::Dirty::LAYOUT`] rebuild their converted style and structure and
+//! clear the Taffy caches along their ancestor chain, so clean subtrees are
+//! answered from cache.
+
+mod convert;
+mod inline;
+mod table;
+#[cfg(test)]
+#[allow(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
+mod tests;
+mod tree;
+
+use std::rc::Rc;
+
+use slotmap::SlotMap;
+
+use self::inline::AnonBox;
+use crate::{ComputedStyle, Document, NodeId, text};
+
+slotmap::new_key_type! {
+	/// Handle to an anonymous inline-formatting box.
+	struct AnonKey;
+}
+
+/// Per-node layout output.
+#[derive(Clone, Debug, Default)]
+pub struct NodeLayout {
+	/// Border-box left relative to the layout parent's border-box origin, CSS
+	/// px.
+	pub x:             f32,
+	/// Border-box top relative to the layout parent's border-box origin, CSS px.
+	pub y:             f32,
+	/// Border-box width.
+	pub width:         f32,
+	/// Border-box height.
+	pub height:        f32,
+	/// Border widths `[top, right, bottom, left]`.
+	pub border:        [f32; 4],
+	/// Padding `[top, right, bottom, left]`.
+	pub padding:       [f32; 4],
+	/// Scrollable overflow width (content plus padding) of the padding box.
+	pub scroll_width:  f32,
+	/// Scrollable overflow height of the padding box.
+	pub scroll_height: f32,
+	/// Whether the node generates a box this frame (`display: none` and inline
+	/// elements do not).
+	pub has_box:       bool,
+	/// Inline content, when this node is an inline formatting context root.
+	pub inline:        Option<InlineLayout>,
+	/// Inline formatting contexts of anonymous boxes owned by this node, in
+	/// document order (origins relative to this node's border box).
+	pub anonymous:     Vec<InlineLayout>,
+	/// Symbol drawn instead of text by a `disc`/`circle`/`square` outside
+	/// `::marker` box.
+	pub symbol:        Option<MarkerSymbol>,
+	/// The node `x`/`y` are relative to.
+	parent:            Option<NodeId>,
+	/// Internal per-node layout state.
+	data:              tree::BoxData,
+}
+
+/// Shape of a list marker symbol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SymbolShape {
+	/// Filled ellipse.
+	Disc,
+	/// 1px stroked ellipse.
+	Circle,
+	/// Filled rectangle.
+	Square,
+}
+
+/// A list marker symbol painted in the marker's `color`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MarkerSymbol {
+	/// What to draw.
+	pub shape: SymbolShape,
+	/// `[x, y, w, h]` relative to the marker's border box.
+	pub rect:  [f32; 4],
+}
+/// Laid-out inline content of an IFC root.
+#[derive(Clone, Debug)]
+pub struct InlineLayout {
+	/// Shaped, wrapped paragraph; positions relative to `origin`.
+	pub paragraph: text::Paragraph,
+	/// Span index → the node that produced it (a text node, an inline element,
+	/// or an atomic inline box). Text runs are styled by their node's parent
+	/// element; runs whose span is an element (the holder's strut or the
+	/// ellipsis) use that element's style.
+	pub spans:     Vec<NodeId>,
+	/// Content origin of the formatting context inside the owner's border box.
+	pub origin:    [f32; 2],
+	/// Inline elements with their span ranges and box edges.
+	elements:      Vec<inline::InlineElement>,
+}
+
+impl InlineLayout {
+	/// Fragments `(x, y, w, h)` of a node's inline content relative to the
+	/// owner's border box, one per line it touches: text nodes and atomic boxes
+	/// give their content area; inline elements the union of their content
+	/// expanded by their padding and border (for backgrounds, borders and hit
+	/// testing).
+	pub fn span_rects(&self, node: NodeId) -> Vec<(f32, f32, f32, f32)> {
+		inline::span_rects(self, node)
+	}
+
+	/// Whether `node` contributes a span to this formatting context.
+	pub fn contains(&self, node: NodeId) -> bool {
+		self.spans.contains(&node)
+	}
+}
+
+/// Document-wide layout state.
+#[derive(Default)]
+pub struct LayoutState {
+	/// Something needs relayout.
+	pub dirty:   bool,
+	/// Anonymous inline boxes (runs of inline content in block/flex/grid
+	/// containers).
+	anon:        SlotMap<AnonKey, AnonBox>,
+	/// Relayout pass counter (stamps visited nodes).
+	pass:        u64,
+	/// Scratch list of dirty nodes, reused across passes.
+	dirty_nodes: Vec<NodeId>,
+}
+
+/// Recomputes geometry when anything is dirty; marks paint dirty for
+/// moved/resized boxes.
+pub(crate) fn layout(doc: &mut Document) {
+	doc.layout.dirty = false;
+	tree::run(doc);
+}
+
+/// The node whose border box `node`'s `x`/`y` are relative to.
+pub fn layout_parent(doc: &Document, node: NodeId) -> Option<NodeId> {
+	doc.nodes[node].layout.parent.or_else(|| doc.parent(node))
+}
+
+/// The inline formatting context containing text node, inline element or
+/// atomic inline box `node`: its owner and the layout.
+pub fn inline_layout(doc: &Document, node: NodeId) -> Option<(NodeId, &InlineLayout)> {
+	let owner = doc.nodes.get(node)?.layout.parent?;
+	let l = &doc.nodes.get(owner)?.layout;
+	l.inline
+		.iter()
+		.chain(&l.anonymous)
+		.find(|ifc| ifc.contains(node))
+		.map(|ifc| (owner, ifc))
+}
+
+/// The computed style of `node`, keeping it alive for Taffy calc pointers.
+fn computed(doc: &Document, node: NodeId) -> Rc<ComputedStyle> {
+	Rc::clone(&doc.nodes[node].style.computed)
+}
+
+impl Document {
+	/// Border-box size `[width, height]` (`offsetWidth`/`offsetHeight`).
+	pub fn box_size(&self, node: NodeId) -> [f32; 2] {
+		let l = &self.nodes[node].layout;
+		[l.width, l.height]
+	}
+
+	/// Padding-box size (`clientWidth`/`clientHeight`; overlay scrollbars take
+	/// no space).
+	pub fn client_size(&self, node: NodeId) -> [f32; 2] {
+		let l = &self.nodes[node].layout;
+		[
+			(l.width - l.border[1] - l.border[3]).max(0.0),
+			(l.height - l.border[0] - l.border[2]).max(0.0),
+		]
+	}
+
+	/// Scrollable size (`scrollWidth`/`scrollHeight`): at least the client
+	/// size.
+	pub fn scroll_size(&self, node: NodeId) -> [f32; 2] {
+		let [w, h] = self.client_size(node);
+		let l = &self.nodes[node].layout;
+		[l.scroll_width.max(w), l.scroll_height.max(h)]
+	}
+
+	/// Offset of `node`'s border box from `ancestor`'s border box, summing
+	/// layout offsets (pre-transform, pre-scroll; like chained `offsetTop`).
+	/// Sums up to the root when `ancestor` is not on the layout-parent chain.
+	pub fn offset_in(&self, node: NodeId, ancestor: NodeId) -> [f32; 2] {
+		let mut at = node;
+		let mut offset = [0.0, 0.0];
+		while at != ancestor {
+			let l = &self.nodes[at].layout;
+			offset[0] += l.x;
+			offset[1] += l.y;
+			match layout_parent(self, at) {
+				Some(parent) => at = parent,
+				None => break,
+			}
+		}
+		offset
+	}
+}

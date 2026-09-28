@@ -1,0 +1,1814 @@
+//! The property table (names, initial values, inheritance, animatability,
+//! invalidation), longhand grammars and shorthand expansion.
+
+use cssparser::{Parser, Token};
+
+use crate::{
+	keywords::Keyword as K,
+	values::{
+		self, BgRepeat, BgSize, Color, ContentItem, CssWide, Image, InsetRect, Length, PResult,
+		Position, RepeatStyle, TransitionTarget, Value, invalid, unexpected,
+	},
+};
+
+/// What a property change invalidates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Invalidation {
+	/// Nothing visual (cursor, pointer-events, transition settings).
+	None,
+	/// Compositing only (transform, opacity, filters on a layer).
+	Composite,
+	/// Repaint without relayout.
+	Paint,
+	/// Relayout.
+	Layout,
+}
+
+/// Declares [`Property`] and its metadata tables.
+macro_rules! properties {
+	(
+		longhands { $($lv:ident => $lname:literal, $initial:literal, $inherited:literal, $animatable:literal, $inv:ident;)* }
+		shorthands { $($sv:ident => $sname:literal, [$($long:ident),* $(,)?];)* }
+	) => {
+		/// A supported CSS property: longhands, shorthands (only stored unexpanded
+		/// while they contain `var()`), and `Custom` for `--*`.
+		#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+		pub enum Property {
+			$(
+				#[doc = concat!("`", $lname, "`")]
+				$lv,
+			)*
+			$(
+				#[doc = concat!("`", $sname, "` (shorthand)")]
+				$sv,
+			)*
+			/// A custom property (`--name`); the name lives in [`crate::DeclValue::Custom`].
+			Custom,
+		}
+
+		impl Property {
+			/// Every longhand.
+			pub const LONGHANDS: &'static [Self] = &[$(Self::$lv,)*];
+			/// Every shorthand.
+			pub const SHORTHANDS: &'static [Self] = &[$(Self::$sv,)*];
+
+			/// The standard property name (unprefixed unless, like
+			/// `-webkit-font-smoothing`, only a prefixed form exists).
+			#[must_use]
+			pub const fn name(self) -> &'static str {
+				match self {
+					$(Self::$lv => $lname,)*
+					$(Self::$sv => $sname,)*
+					Self::Custom => "--*",
+				}
+			}
+
+			/// Exact standard-name lookup (lowercase input).
+			fn lookup(lower: &str) -> Option<Self> {
+				Some(match lower {
+					$($lname => Self::$lv,)*
+					$($sname => Self::$sv,)*
+					_ => return None,
+				})
+			}
+
+			/// Whether this is a shorthand.
+			#[must_use]
+			pub const fn is_shorthand(self) -> bool {
+				matches!(self, $(Self::$sv)|*)
+			}
+
+			/// The longhands a shorthand sets (empty for longhands).
+			#[must_use]
+			pub const fn longhands(self) -> &'static [Self] {
+				match self {
+					$(Self::$sv => &[$(Self::$long),*],)*
+					_ => &[],
+				}
+			}
+
+			/// CSS text of the initial value (`None` for shorthands and custom properties).
+			#[must_use]
+			pub const fn initial_css(self) -> Option<&'static str> {
+				match self {
+					$(Self::$lv => Some($initial),)*
+					_ => None,
+				}
+			}
+
+			/// Whether the property inherits by default.
+			#[must_use]
+			pub const fn inherited(self) -> bool {
+				match self {
+					$(Self::$lv => $inherited,)*
+					_ => false,
+				}
+			}
+
+			/// Whether transitions and animations interpolate this property
+			/// (otherwise it flips discretely).
+			#[must_use]
+			pub const fn animatable(self) -> bool {
+				match self {
+					$(Self::$lv => $animatable,)*
+					_ => false,
+				}
+			}
+
+			/// What a change to this property invalidates.
+			#[must_use]
+			pub const fn invalidation(self) -> Invalidation {
+				match self {
+					$(Self::$lv => Invalidation::$inv,)*
+					_ => Invalidation::Layout,
+				}
+			}
+		}
+	};
+}
+
+properties! {
+	longhands {
+		Display => "display", "inline", false, false, Layout;
+		Position => "position", "static", false, false, Layout;
+		Top => "top", "auto", false, true, Layout;
+		Right => "right", "auto", false, true, Layout;
+		Bottom => "bottom", "auto", false, true, Layout;
+		Left => "left", "auto", false, true, Layout;
+		Width => "width", "auto", false, true, Layout;
+		Height => "height", "auto", false, true, Layout;
+		MinWidth => "min-width", "auto", false, true, Layout;
+		MinHeight => "min-height", "auto", false, true, Layout;
+		MaxWidth => "max-width", "none", false, true, Layout;
+		MaxHeight => "max-height", "none", false, true, Layout;
+		MarginTop => "margin-top", "0", false, true, Layout;
+		MarginRight => "margin-right", "0", false, true, Layout;
+		MarginBottom => "margin-bottom", "0", false, true, Layout;
+		MarginLeft => "margin-left", "0", false, true, Layout;
+		PaddingTop => "padding-top", "0", false, true, Layout;
+		PaddingRight => "padding-right", "0", false, true, Layout;
+		PaddingBottom => "padding-bottom", "0", false, true, Layout;
+		PaddingLeft => "padding-left", "0", false, true, Layout;
+		BoxSizing => "box-sizing", "content-box", false, false, Layout;
+		FlexDirection => "flex-direction", "row", false, false, Layout;
+		FlexWrap => "flex-wrap", "nowrap", false, false, Layout;
+		FlexGrow => "flex-grow", "0", false, true, Layout;
+		FlexShrink => "flex-shrink", "1", false, true, Layout;
+		FlexBasis => "flex-basis", "auto", false, true, Layout;
+		AlignItems => "align-items", "normal", false, false, Layout;
+		AlignSelf => "align-self", "auto", false, false, Layout;
+		AlignContent => "align-content", "normal", false, false, Layout;
+		JustifyContent => "justify-content", "normal", false, false, Layout;
+		JustifyItems => "justify-items", "legacy", false, false, Layout;
+		JustifySelf => "justify-self", "auto", false, false, Layout;
+		RowGap => "row-gap", "normal", false, true, Layout;
+		ColumnGap => "column-gap", "normal", false, true, Layout;
+		GridTemplateColumns => "grid-template-columns", "none", false, true, Layout;
+		GridTemplateRows => "grid-template-rows", "none", false, true, Layout;
+		Order => "order", "0", false, true, Layout;
+		OverflowX => "overflow-x", "visible", false, false, Layout;
+		OverflowY => "overflow-y", "visible", false, false, Layout;
+		ZIndex => "z-index", "auto", false, true, Paint;
+		Color => "color", "black", true, true, Paint;
+		ColorScheme => "color-scheme", "normal", true, false, Paint;
+		BackgroundColor => "background-color", "transparent", false, true, Paint;
+		BackgroundImage => "background-image", "none", false, false, Paint;
+		BackgroundPosition => "background-position", "0% 0%", false, true, Paint;
+		BackgroundSize => "background-size", "auto", false, true, Paint;
+		BackgroundRepeat => "background-repeat", "repeat", false, false, Paint;
+		BackgroundOrigin => "background-origin", "padding-box", false, false, Paint;
+		BackgroundClip => "background-clip", "border-box", false, false, Paint;
+		BorderTopWidth => "border-top-width", "medium", false, true, Layout;
+		BorderRightWidth => "border-right-width", "medium", false, true, Layout;
+		BorderBottomWidth => "border-bottom-width", "medium", false, true, Layout;
+		BorderLeftWidth => "border-left-width", "medium", false, true, Layout;
+		BorderTopStyle => "border-top-style", "none", false, false, Layout;
+		BorderRightStyle => "border-right-style", "none", false, false, Layout;
+		BorderBottomStyle => "border-bottom-style", "none", false, false, Layout;
+		BorderLeftStyle => "border-left-style", "none", false, false, Layout;
+		BorderTopColor => "border-top-color", "currentcolor", false, true, Paint;
+		BorderRightColor => "border-right-color", "currentcolor", false, true, Paint;
+		BorderBottomColor => "border-bottom-color", "currentcolor", false, true, Paint;
+		BorderLeftColor => "border-left-color", "currentcolor", false, true, Paint;
+		BorderTopLeftRadius => "border-top-left-radius", "0", false, true, Paint;
+		BorderTopRightRadius => "border-top-right-radius", "0", false, true, Paint;
+		BorderBottomRightRadius => "border-bottom-right-radius", "0", false, true, Paint;
+		BorderBottomLeftRadius => "border-bottom-left-radius", "0", false, true, Paint;
+		BorderCollapse => "border-collapse", "separate", true, false, Layout;
+		BoxShadow => "box-shadow", "none", false, true, Paint;
+		Opacity => "opacity", "1", false, true, Composite;
+		Transform => "transform", "none", false, true, Composite;
+		TransformOrigin => "transform-origin", "50% 50%", false, true, Composite;
+		Translate => "translate", "none", false, true, Composite;
+		Rotate => "rotate", "none", false, true, Composite;
+		Scale => "scale", "none", false, true, Composite;
+		Perspective => "perspective", "none", false, true, Composite;
+		PerspectiveOrigin => "perspective-origin", "50% 50%", false, true, Composite;
+		Filter => "filter", "none", false, true, Composite;
+		BackdropFilter => "backdrop-filter", "none", false, true, Composite;
+		MaskImage => "mask-image", "none", false, false, Paint;
+		MaskPosition => "mask-position", "0% 0%", false, true, Paint;
+		MaskSize => "mask-size", "auto", false, true, Paint;
+		MaskRepeat => "mask-repeat", "repeat", false, false, Paint;
+		MaskOrigin => "mask-origin", "border-box", false, false, Paint;
+		MaskClip => "mask-clip", "border-box", false, false, Paint;
+		MaskComposite => "mask-composite", "add", false, false, Paint;
+		MaskMode => "mask-mode", "match-source", false, false, Paint;
+		MixBlendMode => "mix-blend-mode", "normal", false, false, Composite;
+		Isolation => "isolation", "auto", false, false, Paint;
+		ClipPath => "clip-path", "none", false, true, Paint;
+		FontFamily => "font-family", "sans-serif", true, false, Layout;
+		FontSize => "font-size", "16px", true, true, Layout;
+		FontWeight => "font-weight", "normal", true, true, Layout;
+		FontStyle => "font-style", "normal", true, false, Layout;
+		LineHeight => "line-height", "normal", true, true, Layout;
+		LetterSpacing => "letter-spacing", "normal", true, true, Layout;
+		TextAlign => "text-align", "start", true, false, Layout;
+		TextDecorationLine => "text-decoration-line", "none", false, false, Paint;
+		TextDecorationStyle => "text-decoration-style", "solid", false, false, Paint;
+		TextDecorationColor => "text-decoration-color", "currentcolor", false, true, Paint;
+		TextOverflow => "text-overflow", "clip", false, false, Layout;
+		WhiteSpace => "white-space", "normal", true, false, Layout;
+		WordBreak => "word-break", "normal", true, false, Layout;
+		OverflowWrap => "overflow-wrap", "normal", true, false, Layout;
+		TextWrap => "text-wrap", "wrap", true, false, Layout;
+		TextTransform => "text-transform", "none", true, false, Layout;
+		FontVariantNumeric => "font-variant-numeric", "normal", true, false, Layout;
+		WebkitFontSmoothing => "-webkit-font-smoothing", "auto", true, false, Paint;
+		TabSize => "tab-size", "8", true, true, Layout;
+		VerticalAlign => "vertical-align", "baseline", false, true, Layout;
+		ListStyleType => "list-style-type", "disc", true, false, Layout;
+		ListStylePosition => "list-style-position", "outside", true, false, Layout;
+		ListStyleImage => "list-style-image", "none", true, false, Layout;
+		Cursor => "cursor", "auto", true, false, None;
+		PointerEvents => "pointer-events", "auto", true, false, None;
+		UserSelect => "user-select", "auto", false, false, None;
+		Visibility => "visibility", "visible", true, false, Paint;
+		TransitionProperty => "transition-property", "all", false, false, None;
+		TransitionDuration => "transition-duration", "0s", false, false, None;
+		TransitionTimingFunction => "transition-timing-function", "ease", false, false, None;
+		TransitionDelay => "transition-delay", "0s", false, false, None;
+		AnimationName => "animation-name", "none", false, false, None;
+		AnimationDuration => "animation-duration", "0s", false, false, None;
+		AnimationTimingFunction => "animation-timing-function", "ease", false, false, None;
+		AnimationDelay => "animation-delay", "0s", false, false, None;
+		AnimationIterationCount => "animation-iteration-count", "1", false, false, None;
+		AnimationDirection => "animation-direction", "normal", false, false, None;
+		AnimationFillMode => "animation-fill-mode", "none", false, false, None;
+		AnimationPlayState => "animation-play-state", "running", false, false, None;
+		WillChange => "will-change", "auto", false, false, Composite;
+		CaretColor => "caret-color", "auto", true, true, Paint;
+		ScrollbarWidth => "scrollbar-width", "auto", false, false, Layout;
+		ScrollbarColor => "scrollbar-color", "auto", true, false, Paint;
+		OverscrollBehavior => "overscroll-behavior", "auto", false, false, None;
+		ScrollPaddingTop => "scroll-padding-top", "auto", false, false, None;
+		ScrollPaddingRight => "scroll-padding-right", "auto", false, false, None;
+		ScrollPaddingBottom => "scroll-padding-bottom", "auto", false, false, None;
+		ScrollPaddingLeft => "scroll-padding-left", "auto", false, false, None;
+		TouchAction => "touch-action", "auto", false, false, None;
+		ScrollBehavior => "scroll-behavior", "auto", false, false, None;
+		ScrollSnapType => "scroll-snap-type", "none", false, false, None;
+		ScrollSnapAlign => "scroll-snap-align", "none", false, false, None;
+		ScrollSnapStop => "scroll-snap-stop", "normal", false, false, None;
+		AppRegion => "app-region", "none", false, false, None;
+		OutlineWidth => "outline-width", "medium", false, true, Paint;
+		OutlineStyle => "outline-style", "none", false, false, Paint;
+		OutlineColor => "outline-color", "currentcolor", false, true, Paint;
+		OutlineOffset => "outline-offset", "0", false, true, Paint;
+		Content => "content", "normal", false, false, Layout;
+		Stroke => "stroke", "none", true, true, Paint;
+		StrokeWidth => "stroke-width", "1", true, true, Paint;
+		StrokeLinecap => "stroke-linecap", "butt", true, false, Paint;
+		StrokeLinejoin => "stroke-linejoin", "miter", true, false, Paint;
+		StrokeMiterlimit => "stroke-miterlimit", "4", true, true, Paint;
+		StrokeDasharray => "stroke-dasharray", "none", true, true, Paint;
+		StrokeDashoffset => "stroke-dashoffset", "0", true, true, Paint;
+		StrokeOpacity => "stroke-opacity", "1", true, true, Paint;
+		Fill => "fill", "black", true, true, Paint;
+		FillOpacity => "fill-opacity", "1", true, true, Paint;
+		StopColor => "stop-color", "black", false, true, Paint;
+		StopOpacity => "stop-opacity", "1", false, true, Paint;
+		Rx => "rx", "auto", false, true, Paint;
+		Ry => "ry", "auto", false, true, Paint;
+		All => "all", "unset", false, false, Layout;
+	}
+	shorthands {
+		Margin => "margin", [MarginTop, MarginRight, MarginBottom, MarginLeft];
+		Padding => "padding", [PaddingTop, PaddingRight, PaddingBottom, PaddingLeft];
+		Inset => "inset", [Top, Right, Bottom, Left];
+		ScrollPadding => "scroll-padding", [ScrollPaddingTop, ScrollPaddingRight, ScrollPaddingBottom, ScrollPaddingLeft];
+		BorderWidth => "border-width", [BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth];
+		BorderStyle => "border-style", [BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle];
+		BorderColor => "border-color", [BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor];
+		BorderTop => "border-top", [BorderTopWidth, BorderTopStyle, BorderTopColor];
+		BorderRight => "border-right", [BorderRightWidth, BorderRightStyle, BorderRightColor];
+		BorderBottom => "border-bottom", [BorderBottomWidth, BorderBottomStyle, BorderBottomColor];
+		BorderLeft => "border-left", [BorderLeftWidth, BorderLeftStyle, BorderLeftColor];
+		Border => "border", [
+			BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth,
+			BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle,
+			BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor,
+		];
+		BorderRadius => "border-radius", [BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius];
+		Background => "background", [
+			BackgroundColor, BackgroundImage, BackgroundPosition, BackgroundSize, BackgroundRepeat, BackgroundOrigin,
+			BackgroundClip,
+		];
+		Mask => "mask", [MaskImage, MaskPosition, MaskSize, MaskRepeat, MaskOrigin, MaskClip, MaskComposite, MaskMode];
+		Font => "font", [FontStyle, FontWeight, FontSize, LineHeight, FontFamily];
+		Flex => "flex", [FlexGrow, FlexShrink, FlexBasis];
+		FlexFlow => "flex-flow", [FlexDirection, FlexWrap];
+		Gap => "gap", [RowGap, ColumnGap];
+		PlaceItems => "place-items", [AlignItems, JustifyItems];
+		PlaceContent => "place-content", [AlignContent, JustifyContent];
+		Overflow => "overflow", [OverflowX, OverflowY];
+		Transition => "transition", [TransitionProperty, TransitionDuration, TransitionTimingFunction, TransitionDelay];
+		Animation => "animation", [
+			AnimationName, AnimationDuration, AnimationTimingFunction, AnimationDelay, AnimationIterationCount,
+			AnimationDirection, AnimationFillMode, AnimationPlayState,
+		];
+		TextDecoration => "text-decoration", [TextDecorationLine, TextDecorationStyle, TextDecorationColor];
+		ListStyle => "list-style", [ListStyleType, ListStylePosition, ListStyleImage];
+		GridTemplate => "grid-template", [GridTemplateRows, GridTemplateColumns];
+		Outline => "outline", [OutlineWidth, OutlineStyle, OutlineColor];
+	}
+}
+
+/// Vendor-prefixed and legacy names that alias a standard property.
+const ALIASES: &[(&str, Property)] = &[
+	("-webkit-backdrop-filter", Property::BackdropFilter),
+	("-webkit-mask", Property::Mask),
+	("-webkit-mask-image", Property::MaskImage),
+	("-webkit-mask-position", Property::MaskPosition),
+	("-webkit-mask-size", Property::MaskSize),
+	("-webkit-mask-repeat", Property::MaskRepeat),
+	("-webkit-mask-origin", Property::MaskOrigin),
+	("-webkit-mask-clip", Property::MaskClip),
+	("-webkit-mask-composite", Property::MaskComposite),
+	("-webkit-background-clip", Property::BackgroundClip),
+	("-webkit-user-select", Property::UserSelect),
+	("-webkit-transform", Property::Transform),
+	("-webkit-filter", Property::Filter),
+	("-webkit-app-region", Property::AppRegion),
+	("word-wrap", Property::OverflowWrap),
+	("grid-gap", Property::Gap),
+	("grid-row-gap", Property::RowGap),
+	("grid-column-gap", Property::ColumnGap),
+];
+
+/// Known properties that are accepted and dropped (no rendering effect here).
+/// `-moz-osx-font-smoothing` is Firefox-only: Chrome drops it too.
+pub const IGNORED_PROPERTIES: &[&str] =
+	&["-moz-osx-font-smoothing", "text-rendering", "-webkit-tap-highlight-color"];
+
+impl Property {
+	/// Looks up a property by name (ASCII case-insensitive), including vendor
+	/// aliases.
+	#[must_use]
+	pub fn from_name(name: &str) -> Option<Self> {
+		let lower = name.to_ascii_lowercase();
+		Self::lookup(&lower).or_else(|| ALIASES.iter().find(|(n, _)| *n == lower).map(|(_, p)| *p))
+	}
+
+	/// The parsed initial value (`None` for shorthands and custom properties).
+	#[must_use]
+	pub fn initial(self) -> Option<Value> {
+		let css = self.initial_css()?;
+		let mut input = Parser::new(css);
+		longhand_value(self, &mut input).ok()
+	}
+}
+
+/// Translates legacy `-webkit-mask-composite` operators to standard ones.
+#[must_use]
+pub fn translate_webkit_mask_composite(raw: &str) -> String {
+	raw.split(',')
+		.map(|op| match op.trim().to_ascii_lowercase().as_str() {
+			"xor" => "exclude".to_owned(),
+			"source-over" => "add".to_owned(),
+			"source-in" => "intersect".to_owned(),
+			"source-out" => "subtract".to_owned(),
+			_ => op.trim().to_owned(),
+		})
+		.collect::<Vec<_>>()
+		.join(",")
+}
+
+/// Parses a CSS-wide keyword.
+pub fn css_wide(input: &mut Parser<'_>) -> PResult<CssWide> {
+	let name = values::ident_lower(input)?;
+	match name.as_str() {
+		"inherit" => Ok(CssWide::Inherit),
+		"initial" => Ok(CssWide::Initial),
+		"unset" => Ok(CssWide::Unset),
+		_ => invalid("not a CSS-wide keyword"),
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Longhand grammars
+// ---------------------------------------------------------------------------
+
+/// `display` keywords.
+const DISPLAY: &[K] = &[
+	K::None,
+	K::Block,
+	K::Inline,
+	K::InlineBlock,
+	K::Flex,
+	K::InlineFlex,
+	K::Grid,
+	K::InlineGrid,
+	K::Contents,
+	K::ListItem,
+	K::FlowRoot,
+	K::Table,
+	K::TableRow,
+	K::TableCell,
+	K::TableRowGroup,
+	K::TableHeaderGroup,
+];
+/// Box alignment keywords.
+const ALIGN: &[K] = &[
+	K::Normal,
+	K::Auto,
+	K::Stretch,
+	K::Center,
+	K::Start,
+	K::End,
+	K::FlexStart,
+	K::FlexEnd,
+	K::SelfStart,
+	K::SelfEnd,
+	K::Baseline,
+	K::SpaceBetween,
+	K::SpaceAround,
+	K::SpaceEvenly,
+	K::Left,
+	K::Right,
+	K::Legacy,
+];
+/// `border-style` / `outline-style` keywords.
+const LINE_STYLE: &[K] = &[
+	K::None,
+	K::Hidden,
+	K::Solid,
+	K::Dashed,
+	K::Dotted,
+	K::Double,
+	K::Groove,
+	K::Ridge,
+	K::Inset,
+	K::Outset,
+	K::Auto,
+];
+/// `mix-blend-mode` keywords.
+const BLEND: &[K] = &[
+	K::Normal,
+	K::Multiply,
+	K::Screen,
+	K::Overlay,
+	K::Darken,
+	K::Lighten,
+	K::ColorDodge,
+	K::ColorBurn,
+	K::HardLight,
+	K::SoftLight,
+	K::Difference,
+	K::Exclusion,
+	K::Hue,
+	K::Saturation,
+	K::Color,
+	K::Luminosity,
+	K::PlusLighter,
+];
+/// `cursor` keywords.
+const CURSOR: &[K] = &[
+	K::Auto,
+	K::Default,
+	K::None,
+	K::Pointer,
+	K::Text,
+	K::Grab,
+	K::Grabbing,
+	K::ZoomIn,
+	K::ZoomOut,
+	K::Crosshair,
+	K::Move,
+	K::NotAllowed,
+	K::Wait,
+	K::Progress,
+	K::Help,
+	K::ColResize,
+	K::RowResize,
+	K::EwResize,
+	K::NsResize,
+];
+/// Box keywords for `*-origin`.
+const BOXES: &[K] = &[K::BorderBox, K::PaddingBox, K::ContentBox];
+/// Box keywords for `background-clip`.
+const BG_CLIP: &[K] = &[K::BorderBox, K::PaddingBox, K::ContentBox, K::Text];
+/// Box keywords for `mask-clip`.
+const MASK_CLIP: &[K] = &[K::BorderBox, K::PaddingBox, K::ContentBox, K::NoClip];
+/// Compositing operators.
+const COMPOSITE: &[K] = &[K::Add, K::Subtract, K::Intersect, K::Exclude];
+/// Mask modes.
+const MASK_MODE: &[K] = &[K::Alpha, K::Luminance, K::MatchSource];
+/// `font-variant-numeric` keywords.
+const NUMERIC: &[K] = &[
+	K::TabularNums,
+	K::ProportionalNums,
+	K::LiningNums,
+	K::OldstyleNums,
+	K::DiagonalFractions,
+	K::StackedFractions,
+	K::Ordinal,
+	K::SlashedZero,
+];
+
+/// Parses a keyword into a value.
+fn kw(input: &mut Parser<'_>, allowed: &[K]) -> PResult<Value> {
+	values::keyword(input, allowed).map(Value::Keyword)
+}
+
+/// Parses one of `allowed` keywords, else a length.
+fn length_or(input: &mut Parser<'_>, allowed: &[K], unitless: bool) -> PResult<Value> {
+	if let Ok(k) = input.try_parse(|i| values::keyword(i, allowed)) {
+		return Ok(Value::Keyword(k));
+	}
+	values::length(input, unitless).map(Value::Length)
+}
+
+/// Parses a comma-separated list of keywords.
+fn kw_list(input: &mut Parser<'_>, allowed: &[K]) -> PResult<Value> {
+	input
+		.parse_comma_separated(|i| values::keyword(i, allowed))
+		.map(Value::Keywords)
+}
+
+/// Parses a space-separated set of keywords (`none` / `normal` alone allowed if
+/// listed first).
+fn kw_set(input: &mut Parser<'_>, alone: K, allowed: &[K]) -> PResult<Value> {
+	if input.try_parse(|i| values::keyword(i, &[alone])).is_ok() {
+		return Ok(Value::Keyword(alone));
+	}
+	let mut list = Vec::new();
+	while let Ok(k) = input.try_parse(|i| values::keyword(i, allowed)) {
+		if list.contains(&k) {
+			return invalid(format!("duplicate `{}`", k.name()));
+		}
+		list.push(k);
+	}
+	if list.is_empty() {
+		return invalid("expected a keyword");
+	}
+	Ok(Value::Keywords(list))
+}
+
+/// Parses `<line-width>` (`thin` / `medium` / `thick` map to 1 / 3 / 5 px).
+fn line_width(input: &mut Parser<'_>) -> PResult<Length> {
+	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::Thin, K::Medium, K::Thick])) {
+		return Ok(Length::Px(match k {
+			K::Thin => 1.0,
+			K::Thick => 5.0,
+			_ => 3.0,
+		}));
+	}
+	let l = values::length(input, false)?;
+	if matches!(l, Length::Percent(_)) {
+		return invalid("line widths cannot be percentages");
+	}
+	Ok(l)
+}
+
+/// Parses a color value (`currentColor` becomes a keyword).
+fn color_value(input: &mut Parser<'_>) -> PResult<Value> {
+	Ok(values::color_or_current(input)?.map_or(Value::Keyword(K::CurrentColor), Value::Color))
+}
+
+/// Parses an `<alpha-value>` clamped to `0..=1`.
+fn alpha(input: &mut Parser<'_>) -> PResult<Value> {
+	Ok(Value::Number(values::number_or_percent(input)?.clamp(0.0, 1.0)))
+}
+
+/// Parses a non-negative number.
+fn non_negative(input: &mut Parser<'_>) -> PResult<Value> {
+	let n = values::number(input)?;
+	if n < 0.0 {
+		return invalid("negative value");
+	}
+	Ok(Value::Number(n))
+}
+
+/// Parses a `font-weight`.
+fn font_weight(input: &mut Parser<'_>) -> PResult<Value> {
+	let token = input.next()?.clone();
+	match token {
+		Token::Number { value, .. } if (1.0..=1000.0).contains(&value) => Ok(Value::Number(value)),
+		Token::Ident(name) => match name.to_ascii_lowercase().as_str() {
+			"normal" => Ok(Value::Number(400.0)),
+			"bold" => Ok(Value::Number(700.0)),
+			"bolder" => Ok(Value::Keyword(K::Bolder)),
+			"lighter" => Ok(Value::Keyword(K::Lighter)),
+			_ => invalid(format!("unexpected `{name}` in font-weight")),
+		},
+		t => unexpected(&t),
+	}
+}
+
+/// Parses `line-height`.
+fn line_height(input: &mut Parser<'_>) -> PResult<Value> {
+	if input
+		.try_parse(|i| i.expect_ident_matching("normal"))
+		.is_ok()
+	{
+		return Ok(Value::Keyword(K::Normal));
+	}
+	if let Ok(n) = input.try_parse(|i| i.expect_number()) {
+		return Ok(Value::Number(n));
+	}
+	values::length(input, false).map(Value::Length)
+}
+
+/// Parses a font size (lengths only).
+fn font_size(input: &mut Parser<'_>) -> PResult<Value> {
+	values::length(input, false).map(Value::Length)
+}
+
+/// Parses `transition-property`.
+fn transition_properties(input: &mut Parser<'_>) -> PResult<Value> {
+	input
+		.parse_comma_separated(|i| {
+			let name = values::ident_lower(i)?;
+			Ok(match name.as_str() {
+				"all" => TransitionTarget::All,
+				"none" => TransitionTarget::None,
+				_ => Property::from_name(&name)
+					.map_or(TransitionTarget::Unknown(name), TransitionTarget::Property),
+			})
+		})
+		.map(Value::TransitionProperties)
+}
+
+/// Parses an `animation-name` entry.
+fn animation_name(input: &mut Parser<'_>) -> PResult<Option<String>> {
+	let token = input.next()?.clone();
+	match token {
+		Token::Ident(name) if name.eq_ignore_ascii_case("none") => Ok(None),
+		Token::Ident(name) => Ok(Some(name.to_string())),
+		Token::QuotedString(name) => Ok(Some(name.to_string())),
+		t => unexpected(&t),
+	}
+}
+
+/// Parses an iteration count (`infinite` is `f32::INFINITY`).
+fn iteration_count(input: &mut Parser<'_>) -> PResult<f32> {
+	if input
+		.try_parse(|i| i.expect_ident_matching("infinite"))
+		.is_ok()
+	{
+		return Ok(f32::INFINITY);
+	}
+	let n = values::number(input)?;
+	if n < 0.0 {
+		return invalid("negative iteration count");
+	}
+	Ok(n)
+}
+
+/// Parses `content`.
+fn content(input: &mut Parser<'_>) -> PResult<Value> {
+	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::Normal, K::None])) {
+		return Ok(Value::Keyword(k));
+	}
+	let mut items = Vec::new();
+	while !input.is_exhausted() {
+		let token = input.next()?.clone();
+		match token {
+			Token::QuotedString(s) => items.push(ContentItem::Str(s.to_string())),
+			Token::Function(name) if name.eq_ignore_ascii_case("attr") => {
+				let attr = input
+					.parse_nested_block(|i| -> PResult<String> { Ok(i.expect_ident()?.to_string()) })?;
+				items.push(ContentItem::Attr(attr));
+			},
+			t => return unexpected(&t),
+		}
+	}
+	if items.is_empty() {
+		return invalid("expected content");
+	}
+	Ok(Value::Content(items))
+}
+
+/// Parses `fill` / `stroke` paint.
+fn paint(input: &mut Parser<'_>) -> PResult<Value> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(Value::Keyword(K::None));
+	}
+	if let Ok(u) = input.try_parse(values::url) {
+		return Ok(Value::Url(u));
+	}
+	color_value(input)
+}
+
+/// Parses `stroke-dasharray`.
+fn dasharray(input: &mut Parser<'_>) -> PResult<Value> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(Value::Keyword(K::None));
+	}
+	let mut dashes = Vec::new();
+	while !input.is_exhausted() {
+		if !dashes.is_empty() {
+			let _ = input.try_parse(|i| i.expect_comma());
+		}
+		dashes.push(values::length(input, true)?);
+	}
+	if dashes.is_empty() {
+		return invalid("expected dash lengths");
+	}
+	Ok(Value::Dashes(dashes))
+}
+
+/// Parses `clip-path` (`none` or `inset()`).
+fn clip_path(input: &mut Parser<'_>) -> PResult<Value> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(Value::Keyword(K::None));
+	}
+	input.expect_function_matching("inset")?;
+	input.parse_nested_block(|i| {
+		let [top, right, bottom, left] = sides(i, |i| values::length(i, false))?;
+		let radii = if i.try_parse(|i| i.expect_ident_matching("round")).is_ok() {
+			corner_radii(i)?
+		} else {
+			InsetRect::SQUARE
+		};
+		Ok(Value::ClipInset(Box::new(InsetRect { top, right, bottom, left, radii })))
+	})
+}
+
+/// Parses `transform-origin` / `perspective-origin` (an optional z offset is
+/// ignored).
+fn origin(input: &mut Parser<'_>) -> PResult<Value> {
+	let p = values::position(input)?;
+	let _ = input.try_parse(|i| values::length(i, false));
+	Ok(Value::Position(p))
+}
+
+/// Parses `will-change`.
+fn will_change(input: &mut Parser<'_>) -> PResult<Value> {
+	if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
+		return Ok(Value::Keyword(K::Auto));
+	}
+	input
+		.parse_comma_separated(values::ident_lower)
+		.map(Value::Idents)
+}
+
+/// Parses `scrollbar-color`.
+fn scrollbar_color(input: &mut Parser<'_>) -> PResult<Value> {
+	if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
+		return Ok(Value::Keyword(K::Auto));
+	}
+	let thumb = values::color(input)?;
+	let track = values::color(input)?;
+	Ok(Value::Colors(vec![thumb, track]))
+}
+
+/// Parses `list-style-type`.
+fn list_style_type(input: &mut Parser<'_>) -> PResult<Value> {
+	if let Ok(s) = input.try_parse(|i| i.expect_string_cloned()) {
+		return Ok(Value::Str(s.to_string()));
+	}
+	kw(input, &[K::None, K::Disc, K::Circle, K::Square, K::Decimal])
+}
+
+/// Parses `list-style-image`.
+fn list_style_image(input: &mut Parser<'_>) -> PResult<Value> {
+	values::image(input).map(|i| Value::Images(vec![i]))
+}
+
+/// Parses one border-corner radius (`h [v]`).
+fn radius(input: &mut Parser<'_>) -> PResult<Value> {
+	let h = values::length(input, false)?;
+	let v = input
+		.try_parse(|i| values::length(i, false))
+		.unwrap_or_else(|_| h.clone());
+	Ok(Value::Radius(h, v))
+}
+
+/// Parses `grid-template-rows` / `-columns`.
+fn grid_tracks(input: &mut Parser<'_>) -> PResult<Value> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(Value::Keyword(K::None));
+	}
+	values::track_list(input).map(Value::GridTracks)
+}
+
+/// Parses `touch-action`.
+fn touch_action(input: &mut Parser<'_>) -> PResult<Value> {
+	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::Auto, K::None, K::Manipulation])) {
+		return Ok(Value::Keyword(k));
+	}
+	kw_set(input, K::None, &[K::PanX, K::PanY, K::PinchZoom])
+}
+
+/// Parses `scroll-snap-type` (`none | [x | y | block | inline | both]
+/// [mandatory | proximity]?`) into `none` or `[axis, strictness]`
+/// (strictness defaults to `proximity`).
+fn scroll_snap_type(input: &mut Parser<'_>) -> PResult<Value> {
+	if input.try_parse(|i| values::keyword(i, &[K::None])).is_ok() {
+		return Ok(Value::Keyword(K::None));
+	}
+	let axis = values::keyword(input, &[K::X, K::Y, K::Block, K::Inline, K::Both])?;
+	let strictness = input
+		.try_parse(|i| values::keyword(i, &[K::Mandatory, K::Proximity]))
+		.unwrap_or(K::Proximity);
+	Ok(Value::Keywords(vec![axis, strictness]))
+}
+
+/// Parses `scroll-snap-align` (`[none | start | end | center]{1,2}`) into
+/// `[block, inline]` (a single value applies to both axes).
+fn scroll_snap_align(input: &mut Parser<'_>) -> PResult<Value> {
+	const SNAP: &[K] = &[K::None, K::Start, K::End, K::Center];
+	let block = values::keyword(input, SNAP)?;
+	let inline = input
+		.try_parse(|i| values::keyword(i, SNAP))
+		.unwrap_or(block);
+	Ok(Value::Keywords(vec![block, inline]))
+}
+
+/// Parses `color-scheme`.
+fn color_scheme(input: &mut Parser<'_>) -> PResult<Value> {
+	kw_set(input, K::Normal, &[K::Light, K::Dark])
+}
+
+/// Parses `vertical-align`.
+fn vertical_align(input: &mut Parser<'_>) -> PResult<Value> {
+	length_or(
+		input,
+		&[K::Baseline, K::Sub, K::Super, K::TextTop, K::TextBottom, K::Middle, K::Top, K::Bottom],
+		false,
+	)
+}
+
+/// Parses the grammar of one longhand (the whole value; the caller checks
+/// exhaustion).
+pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
+	use Property as P;
+	match property {
+		P::Display => kw(input, DISPLAY),
+		P::Position => kw(input, &[K::Static, K::Relative, K::Absolute, K::Fixed, K::Sticky]),
+		P::Top | P::Right | P::Bottom | P::Left => length_or(input, &[K::Auto], false),
+		P::Width | P::Height | P::MinWidth | P::MinHeight | P::FlexBasis => {
+			length_or(input, &[K::Auto, K::MinContent, K::MaxContent, K::Content], false)
+		},
+		P::MaxWidth | P::MaxHeight => {
+			length_or(input, &[K::None, K::MinContent, K::MaxContent], false)
+		},
+		P::MarginTop | P::MarginRight | P::MarginBottom | P::MarginLeft => {
+			length_or(input, &[K::Auto], false)
+		},
+		P::PaddingTop | P::PaddingRight | P::PaddingBottom | P::PaddingLeft | P::OutlineOffset => {
+			values::length(input, false).map(Value::Length)
+		},
+		P::ScrollPaddingTop
+		| P::ScrollPaddingRight
+		| P::ScrollPaddingBottom
+		| P::ScrollPaddingLeft
+		| P::Rx
+		| P::Ry => length_or(input, &[K::Auto], false),
+		P::BoxSizing => kw(input, &[K::ContentBox, K::BorderBox]),
+		P::FlexDirection => kw(input, &[K::Row, K::RowReverse, K::Column, K::ColumnReverse]),
+		P::FlexWrap => kw(input, &[K::Nowrap, K::Wrap, K::WrapReverse]),
+		P::FlexGrow | P::FlexShrink | P::StrokeMiterlimit => non_negative(input),
+		P::AlignItems
+		| P::AlignSelf
+		| P::AlignContent
+		| P::JustifyContent
+		| P::JustifyItems
+		| P::JustifySelf => kw(input, ALIGN),
+		P::RowGap | P::ColumnGap => length_or(input, &[K::Normal], false),
+		P::GridTemplateColumns | P::GridTemplateRows => grid_tracks(input),
+		P::Order => values::integer(input).map(Value::Integer),
+		P::ZIndex => {
+			if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
+				return Ok(Value::Keyword(K::Auto));
+			}
+			values::integer(input).map(Value::Integer)
+		},
+		P::OverflowX | P::OverflowY => {
+			kw(input, &[K::Visible, K::Hidden, K::Clip, K::Scroll, K::Auto])
+		},
+		P::Color
+		| P::BackgroundColor
+		| P::BorderTopColor
+		| P::BorderRightColor
+		| P::BorderBottomColor
+		| P::BorderLeftColor
+		| P::OutlineColor
+		| P::TextDecorationColor
+		| P::StopColor => color_value(input),
+		P::CaretColor => {
+			if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
+				return Ok(Value::Keyword(K::Auto));
+			}
+			color_value(input)
+		},
+		P::ColorScheme => color_scheme(input),
+		P::BackgroundImage | P::MaskImage => input
+			.parse_comma_separated(values::image)
+			.map(Value::Images),
+		P::BackgroundPosition | P::MaskPosition => input
+			.parse_comma_separated(values::position)
+			.map(Value::Positions),
+		P::BackgroundSize | P::MaskSize => input
+			.parse_comma_separated(values::bg_size)
+			.map(Value::Sizes),
+		P::BackgroundRepeat | P::MaskRepeat => input
+			.parse_comma_separated(values::bg_repeat)
+			.map(Value::Repeats),
+		P::BackgroundOrigin | P::MaskOrigin => kw_list(input, BOXES),
+		P::BackgroundClip => kw_list(input, BG_CLIP),
+		P::MaskClip => kw_list(input, MASK_CLIP),
+		P::MaskComposite => kw_list(input, COMPOSITE),
+		P::MaskMode => kw_list(input, MASK_MODE),
+		P::BorderTopWidth
+		| P::BorderRightWidth
+		| P::BorderBottomWidth
+		| P::BorderLeftWidth
+		| P::OutlineWidth => line_width(input).map(Value::Length),
+		P::BorderTopStyle
+		| P::BorderRightStyle
+		| P::BorderBottomStyle
+		| P::BorderLeftStyle
+		| P::OutlineStyle => kw(input, LINE_STYLE),
+		P::BorderTopLeftRadius
+		| P::BorderTopRightRadius
+		| P::BorderBottomRightRadius
+		| P::BorderBottomLeftRadius => radius(input),
+		P::BorderCollapse => kw(input, &[K::Collapse, K::Separate]),
+		P::BoxShadow => values::shadows(input).map(Value::Shadows),
+		P::Opacity | P::StrokeOpacity | P::FillOpacity | P::StopOpacity => alpha(input),
+		P::Transform => values::transforms(input).map(Value::Transforms),
+		P::Translate => values::translate_property(input).map(Value::Transforms),
+		P::Rotate => values::rotate_property(input).map(Value::Transforms),
+		P::Scale => values::scale_property(input).map(Value::Transforms),
+		P::TransformOrigin | P::PerspectiveOrigin => origin(input),
+		P::Perspective => length_or(input, &[K::None], false),
+		P::Filter | P::BackdropFilter => values::filters(input).map(Value::Filters),
+		P::MixBlendMode => kw(input, BLEND),
+		P::ClipPath => clip_path(input),
+		P::FontFamily => values::font_families(input).map(Value::FontFamilies),
+		P::FontSize => font_size(input),
+		P::FontWeight => font_weight(input),
+		P::FontStyle => kw(input, &[K::Normal, K::Italic, K::Oblique]),
+		P::LineHeight => line_height(input),
+		P::LetterSpacing => length_or(input, &[K::Normal], false),
+		P::TextAlign => {
+			kw(input, &[K::Left, K::Right, K::Center, K::Justify, K::Start, K::End, K::MatchParent])
+		},
+		P::TextDecorationLine => kw_set(input, K::None, &[K::Underline, K::Overline, K::LineThrough]),
+		P::TextDecorationStyle => kw(input, &[K::Solid, K::Double, K::Dotted, K::Dashed, K::Wavy]),
+		P::TextOverflow => kw(input, &[K::Clip, K::Ellipsis]),
+		P::WhiteSpace => {
+			kw(input, &[K::Normal, K::Nowrap, K::Pre, K::PreWrap, K::PreLine, K::BreakSpaces])
+		},
+		P::WordBreak => kw(input, &[K::Normal, K::BreakAll, K::KeepAll, K::BreakWord]),
+		P::OverflowWrap => kw(input, &[K::Normal, K::BreakWord, K::Anywhere]),
+		P::TextWrap => kw(input, &[K::Wrap, K::Nowrap, K::Balance, K::Pretty, K::Stable]),
+		P::TextTransform => kw(input, &[K::None, K::Uppercase, K::Lowercase, K::Capitalize]),
+		P::Isolation => kw(input, &[K::Auto, K::Isolate]),
+		P::AppRegion => kw(input, &[K::None, K::Drag, K::NoDrag]),
+		P::ScrollBehavior => kw(input, &[K::Auto, K::Smooth]),
+		P::ScrollSnapType => scroll_snap_type(input),
+		P::ScrollSnapAlign => scroll_snap_align(input),
+		P::ScrollSnapStop => kw(input, &[K::Normal, K::Always]),
+		P::FontVariantNumeric => kw_set(input, K::Normal, NUMERIC),
+		P::WebkitFontSmoothing => {
+			kw(input, &[K::Auto, K::None, K::Antialiased, K::SubpixelAntialiased])
+		},
+		P::TabSize => {
+			if let Ok(n) = input.try_parse(|i| i.expect_number()) {
+				return Ok(Value::Number(n));
+			}
+			values::length(input, false).map(Value::Length)
+		},
+		P::VerticalAlign => vertical_align(input),
+		P::ListStyleType => list_style_type(input),
+		P::ListStylePosition => kw(input, &[K::Inside, K::Outside]),
+		P::ListStyleImage => list_style_image(input),
+		P::Cursor => kw(input, CURSOR),
+		P::PointerEvents => kw(input, &[K::Auto, K::None, K::All, K::Visible]),
+		P::UserSelect => kw(input, &[K::Auto, K::None, K::Text, K::All, K::Contain]),
+		P::Visibility => kw(input, &[K::Visible, K::Hidden, K::Collapse]),
+		P::TransitionProperty => transition_properties(input),
+		P::TransitionDuration | P::TransitionDelay | P::AnimationDuration | P::AnimationDelay => {
+			input.parse_comma_separated(values::time).map(Value::Times)
+		},
+		P::TransitionTimingFunction | P::AnimationTimingFunction => input
+			.parse_comma_separated(values::timing)
+			.map(Value::Timings),
+		P::AnimationName => input
+			.parse_comma_separated(animation_name)
+			.map(Value::AnimationNames),
+		P::AnimationIterationCount => input
+			.parse_comma_separated(iteration_count)
+			.map(Value::IterationCounts),
+		P::AnimationDirection => {
+			kw_list(input, &[K::Normal, K::Reverse, K::Alternate, K::AlternateReverse])
+		},
+		P::AnimationFillMode => kw_list(input, &[K::None, K::Forwards, K::Backwards, K::Both]),
+		P::AnimationPlayState => kw_list(input, &[K::Running, K::Paused]),
+		P::WillChange => will_change(input),
+		P::ScrollbarWidth => kw(input, &[K::Auto, K::Thin, K::None]),
+		P::ScrollbarColor => scrollbar_color(input),
+		P::OverscrollBehavior => {
+			let x = values::keyword(input, &[K::Auto, K::Contain, K::None])?;
+			match input.try_parse(|i| values::keyword(i, &[K::Auto, K::Contain, K::None])) {
+				Ok(y) if y != x => Ok(Value::Keywords(vec![x, y])),
+				_ => Ok(Value::Keyword(x)),
+			}
+		},
+		P::TouchAction => touch_action(input),
+		P::Content => content(input),
+		P::Stroke | P::Fill => paint(input),
+		P::StrokeWidth | P::StrokeDashoffset => values::length(input, true).map(Value::Length),
+		P::StrokeLinecap => kw(input, &[K::Butt, K::Round, K::Square]),
+		P::StrokeLinejoin => kw(input, &[K::Miter, K::Round, K::Bevel]),
+		P::StrokeDasharray => dasharray(input),
+		P::All => invalid("`all` only accepts CSS-wide keywords"),
+		shorthand => invalid(format!("`{}` is not a longhand", shorthand.name())),
+	}
+}
+
+/// Parses a longhand value including CSS-wide keywords, requiring full
+/// consumption.
+pub fn longhand_value(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
+	if let Ok(w) = input.try_parse(|i| i.parse_entirely(css_wide)) {
+		return Ok(Value::Wide(w));
+	}
+	input.parse_entirely(|i| longhand(property, i))
+}
+
+// ---------------------------------------------------------------------------
+// Shorthands
+// ---------------------------------------------------------------------------
+
+/// An expanded shorthand.
+pub type Expanded = Vec<(Property, Value)>;
+
+/// Parses 1–4 box-side values in CSS order (top, right, bottom, left).
+fn sides<T: Clone>(
+	input: &mut Parser<'_>,
+	mut one: impl FnMut(&mut Parser<'_>) -> PResult<T>,
+) -> PResult<[T; 4]> {
+	let first = one(input)?;
+	let mut rest = Vec::with_capacity(3);
+	while rest.len() < 3 {
+		match input.try_parse(&mut one) {
+			Ok(v) => rest.push(v),
+			Err(_) => break,
+		}
+	}
+	let mut rest = rest.into_iter();
+	let (a, b, c, d) = match (rest.next(), rest.next(), rest.next()) {
+		(None, ..) => (first.clone(), first.clone(), first.clone(), first),
+		(Some(r), None, _) => (first.clone(), r.clone(), first, r),
+		(Some(r), Some(b), None) => (first, r.clone(), b, r),
+		(Some(r), Some(b), Some(l)) => (first, r, b, l),
+	};
+	Ok([a, b, c, d])
+}
+
+/// Expands a four-sides shorthand using the longhand grammar of the first side.
+fn four_sides(shorthand: Property, input: &mut Parser<'_>) -> PResult<Expanded> {
+	let longs = shorthand.longhands();
+	let values = sides(input, |i| longhand(longs[0], i))?;
+	Ok(longs.iter().copied().zip(values).collect())
+}
+
+/// Parses `width || style || color` for borders and outlines.
+fn line(input: &mut Parser<'_>) -> PResult<(Length, Value, Value)> {
+	let mut width = None;
+	let mut style = None;
+	let mut color = None;
+	loop {
+		if width.is_none()
+			&& let Ok(w) = input.try_parse(line_width)
+		{
+			width = Some(w);
+			continue;
+		}
+		if style.is_none()
+			&& let Ok(s) = input.try_parse(|i| kw(i, LINE_STYLE))
+		{
+			style = Some(s);
+			continue;
+		}
+		if color.is_none()
+			&& let Ok(c) = input.try_parse(color_value)
+		{
+			color = Some(c);
+			continue;
+		}
+		break;
+	}
+	if width.is_none() && style.is_none() && color.is_none() {
+		return invalid("expected a width, style or color");
+	}
+	Ok((
+		width.unwrap_or(Length::Px(3.0)),
+		style.unwrap_or(Value::Keyword(K::None)),
+		color.unwrap_or(Value::Keyword(K::CurrentColor)),
+	))
+}
+
+/// Parses `<border-radius>` syntax (`h{1,4} [/ v{1,4}]`) into `(h, v)` pairs in
+/// corner order (top-left, top-right, bottom-right, bottom-left).
+fn corner_radii(input: &mut Parser<'_>) -> PResult<[(Length, Length); 4]> {
+	let non_negative = |i: &mut Parser<'_>| {
+		let l = values::length(i, false)?;
+		match l.split() {
+			Some((_, v)) if v < 0.0 => invalid("negative radius"),
+			_ => Ok(l),
+		}
+	};
+	let h = sides(input, non_negative)?;
+	let v = if input.try_parse(|i| i.expect_delim('/')).is_ok() {
+		sides(input, non_negative)?
+	} else {
+		h.clone()
+	};
+	let [h0, h1, h2, h3] = h;
+	let [v0, v1, v2, v3] = v;
+	Ok([(h0, v0), (h1, v1), (h2, v2), (h3, v3)])
+}
+
+/// Expands `border-radius` (`h{1,4} [/ v{1,4}]`).
+fn border_radius(input: &mut Parser<'_>) -> PResult<Expanded> {
+	let radii = corner_radii(input)?;
+	let corners = [
+		Property::BorderTopLeftRadius,
+		Property::BorderTopRightRadius,
+		Property::BorderBottomRightRadius,
+		Property::BorderBottomLeftRadius,
+	];
+	Ok(corners
+		.into_iter()
+		.zip(radii)
+		.map(|(p, (h, v))| (p, Value::Radius(h, v)))
+		.collect())
+}
+
+/// Background or mask layer components.
+struct Layer {
+	/// Image.
+	image:     Image,
+	/// Position.
+	position:  Position,
+	/// Size.
+	size:      BgSize,
+	/// Repeat.
+	repeat:    BgRepeat,
+	/// Origin box.
+	origin:    Option<K>,
+	/// Clip box.
+	clip:      Option<K>,
+	/// Composite operator (masks).
+	composite: K,
+	/// Mask mode (masks).
+	mode:      K,
+	/// Final-layer color (backgrounds).
+	color:     Option<Value>,
+}
+
+/// Parses one background (`mask == false`) or mask (`mask == true`) layer.
+fn layer(input: &mut Parser<'_>, mask: bool) -> PResult<Layer> {
+	let mut image = None;
+	let mut position = None;
+	let mut size = None;
+	let mut repeat = None;
+	let mut boxes: Vec<K> = Vec::new();
+	let mut composite = None;
+	let mut mode = None;
+	let mut color = None;
+	let mut attachment = false;
+	let clip_boxes = if mask { MASK_CLIP } else { BG_CLIP };
+	loop {
+		if image.is_none()
+			&& let Ok(i) = input.try_parse(values::image)
+		{
+			image = Some(i);
+			continue;
+		}
+		if position.is_none()
+			&& let Ok(p) = input.try_parse(values::position)
+		{
+			position = Some(p);
+			if input.try_parse(|i| i.expect_delim('/')).is_ok() {
+				size = Some(values::bg_size(input)?);
+			}
+			continue;
+		}
+		if repeat.is_none()
+			&& let Ok(r) = input.try_parse(values::bg_repeat)
+		{
+			repeat = Some(r);
+			continue;
+		}
+		if boxes.len() < 2
+			&& let Ok(b) = input.try_parse(|i| values::keyword(i, clip_boxes))
+		{
+			boxes.push(b);
+			continue;
+		}
+		if mask {
+			if composite.is_none()
+				&& let Ok(c) = input.try_parse(|i| values::keyword(i, COMPOSITE))
+			{
+				composite = Some(c);
+				continue;
+			}
+			if mode.is_none()
+				&& let Ok(m) = input.try_parse(|i| values::keyword(i, MASK_MODE))
+			{
+				mode = Some(m);
+				continue;
+			}
+		} else {
+			if !attachment && input.try_parse(attachment_keyword).is_ok() {
+				attachment = true;
+				continue;
+			}
+			if color.is_none()
+				&& let Ok(c) = input.try_parse(color_value)
+			{
+				color = Some(c);
+				continue;
+			}
+		}
+		break;
+	}
+	if !input.is_exhausted() {
+		let token = input.next()?.clone();
+		return unexpected(&token);
+	}
+	let (origin, clip) = match boxes.as_slice() {
+		[] => (None, None),
+		[b] => (Some(*b), Some(*b)),
+		[o, c, ..] => (Some(*o), Some(*c)),
+	};
+	if origin == Some(K::Text) || origin == Some(K::NoClip) {
+		return invalid("invalid origin box");
+	}
+	Ok(Layer {
+		image: image.unwrap_or(Image::None),
+		position: position.unwrap_or(Position { x: Length::Percent(0.0), y: Length::Percent(0.0) }),
+		size: size.unwrap_or(BgSize::Explicit(None, None)),
+		repeat: repeat.unwrap_or(BgRepeat { x: RepeatStyle::Repeat, y: RepeatStyle::Repeat }),
+		origin,
+		clip,
+		composite: composite.unwrap_or(K::Add),
+		mode: mode.unwrap_or(K::MatchSource),
+		color,
+	})
+}
+
+/// Parses a `background-attachment` keyword (accepted and dropped).
+fn attachment_keyword(input: &mut Parser<'_>) -> PResult<()> {
+	let name = values::ident_lower(input)?;
+	if matches!(name.as_str(), "scroll" | "fixed" | "local") {
+		Ok(())
+	} else {
+		invalid(format!("unexpected `{name}` in background"))
+	}
+}
+
+/// Expands `background` or `mask` layers.
+fn layers(input: &mut Parser<'_>, mask: bool) -> PResult<Expanded> {
+	let layers = input.parse_comma_separated(|i| layer(i, mask))?;
+	let last = layers.len() - 1;
+	if layers.iter().take(last).any(|l| l.color.is_some()) {
+		return invalid("only the final background layer may have a color");
+	}
+	let default_origin = if mask { K::BorderBox } else { K::PaddingBox };
+	let mut images = Vec::with_capacity(layers.len());
+	let mut positions = Vec::with_capacity(layers.len());
+	let mut sizes = Vec::with_capacity(layers.len());
+	let mut repeats = Vec::with_capacity(layers.len());
+	let mut origins = Vec::with_capacity(layers.len());
+	let mut clips = Vec::with_capacity(layers.len());
+	let mut composites = Vec::with_capacity(layers.len());
+	let mut modes = Vec::with_capacity(layers.len());
+	let mut color = Value::Color(Color::TRANSPARENT);
+	for l in layers {
+		images.push(l.image);
+		positions.push(l.position);
+		sizes.push(l.size);
+		repeats.push(l.repeat);
+		origins.push(l.origin.unwrap_or(default_origin));
+		clips.push(l.clip.unwrap_or(K::BorderBox));
+		composites.push(l.composite);
+		modes.push(l.mode);
+		if let Some(c) = l.color {
+			color = c;
+		}
+	}
+	Ok(if mask {
+		vec![
+			(Property::MaskImage, Value::Images(images)),
+			(Property::MaskPosition, Value::Positions(positions)),
+			(Property::MaskSize, Value::Sizes(sizes)),
+			(Property::MaskRepeat, Value::Repeats(repeats)),
+			(Property::MaskOrigin, Value::Keywords(origins)),
+			(Property::MaskClip, Value::Keywords(clips)),
+			(Property::MaskComposite, Value::Keywords(composites)),
+			(Property::MaskMode, Value::Keywords(modes)),
+		]
+	} else {
+		vec![
+			(Property::BackgroundColor, color),
+			(Property::BackgroundImage, Value::Images(images)),
+			(Property::BackgroundPosition, Value::Positions(positions)),
+			(Property::BackgroundSize, Value::Sizes(sizes)),
+			(Property::BackgroundRepeat, Value::Repeats(repeats)),
+			(Property::BackgroundOrigin, Value::Keywords(origins)),
+			(Property::BackgroundClip, Value::Keywords(clips)),
+		]
+	})
+}
+
+/// Expands `font` (`[style || weight] size[/line-height] family`).
+fn font(input: &mut Parser<'_>) -> PResult<Expanded> {
+	let mut style = None;
+	let mut weight = None;
+	for _ in 0..3 {
+		if input
+			.try_parse(|i| i.expect_ident_matching("normal"))
+			.is_ok()
+		{
+			continue;
+		}
+		if style.is_none()
+			&& let Ok(s) = input.try_parse(|i| kw(i, &[K::Italic, K::Oblique]))
+		{
+			style = Some(s);
+			continue;
+		}
+		if weight.is_none()
+			&& let Ok(w) = input.try_parse(font_weight)
+		{
+			weight = Some(w);
+			continue;
+		}
+		break;
+	}
+	let size = font_size(input)?;
+	let line_height = if input.try_parse(|i| i.expect_delim('/')).is_ok() {
+		line_height(input)?
+	} else {
+		Value::Keyword(K::Normal)
+	};
+	let families = values::font_families(input).map(Value::FontFamilies)?;
+	Ok(vec![
+		(Property::FontStyle, style.unwrap_or(Value::Keyword(K::Normal))),
+		(Property::FontWeight, weight.unwrap_or(Value::Number(400.0))),
+		(Property::FontSize, size),
+		(Property::LineHeight, line_height),
+		(Property::FontFamily, families),
+	])
+}
+
+/// Expands `flex`.
+fn flex(input: &mut Parser<'_>) -> PResult<Expanded> {
+	let out = |g: f32, s: f32, b: Value| {
+		vec![
+			(Property::FlexGrow, Value::Number(g)),
+			(Property::FlexShrink, Value::Number(s)),
+			(Property::FlexBasis, b),
+		]
+	};
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(out(0.0, 0.0, Value::Keyword(K::Auto)));
+	}
+	if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
+		return Ok(out(1.0, 1.0, Value::Keyword(K::Auto)));
+	}
+	let mut grow = None;
+	let mut shrink = None;
+	let mut basis = None;
+	loop {
+		if grow.is_none()
+			&& let Ok(g) = input.try_parse(|i| i.expect_number())
+		{
+			grow = Some(g);
+			shrink = input.try_parse(|i| i.expect_number()).ok();
+			continue;
+		}
+		if basis.is_none()
+			&& let Ok(b) = input.try_parse(|i| length_or(i, &[K::Auto, K::Content], false))
+		{
+			basis = Some(b);
+			continue;
+		}
+		break;
+	}
+	if grow.is_none() && basis.is_none() {
+		return invalid("expected flex factors or a basis");
+	}
+	Ok(out(
+		grow.unwrap_or(1.0),
+		shrink.unwrap_or(1.0),
+		basis.unwrap_or(Value::Length(Length::Percent(0.0))),
+	))
+}
+
+/// Expands a two-value `a [b]` shorthand where `b` defaults to `a`.
+fn pair(shorthand: Property, input: &mut Parser<'_>) -> PResult<Expanded> {
+	let longs = shorthand.longhands();
+	let a = longhand(longs[0], input)?;
+	let b = if input.is_exhausted() {
+		a.clone()
+	} else {
+		longhand(longs[1], input)?
+	};
+	Ok(vec![(longs[0], a), (longs[1], b)])
+}
+
+/// Expands `flex-flow`.
+fn flex_flow(input: &mut Parser<'_>) -> PResult<Expanded> {
+	let mut direction = None;
+	let mut wrap = None;
+	for _ in 0..2 {
+		if direction.is_none()
+			&& let Ok(d) = input.try_parse(|i| longhand(Property::FlexDirection, i))
+		{
+			direction = Some(d);
+			continue;
+		}
+		if wrap.is_none()
+			&& let Ok(w) = input.try_parse(|i| longhand(Property::FlexWrap, i))
+		{
+			wrap = Some(w);
+			continue;
+		}
+		break;
+	}
+	if direction.is_none() && wrap.is_none() {
+		return invalid("expected a flex direction or wrap");
+	}
+	Ok(vec![
+		(Property::FlexDirection, direction.unwrap_or(Value::Keyword(K::Row))),
+		(Property::FlexWrap, wrap.unwrap_or(Value::Keyword(K::Nowrap))),
+	])
+}
+
+/// One parsed `transition` item.
+struct TransitionItem {
+	/// Target property.
+	property: TransitionTarget,
+	/// Duration in seconds.
+	duration: f32,
+	/// Easing.
+	timing:   crate::TimingFunction,
+	/// Delay in seconds.
+	delay:    f32,
+}
+
+/// Parses one `transition` item.
+fn transition_item(input: &mut Parser<'_>) -> PResult<TransitionItem> {
+	let mut property = None;
+	let mut duration = None;
+	let mut delay = None;
+	let mut timing = None;
+	while !input.is_exhausted() {
+		if let Ok(t) = input.try_parse(values::time) {
+			if duration.is_none() {
+				duration = Some(t);
+			} else if delay.is_none() {
+				delay = Some(t);
+			} else {
+				return invalid("too many times in transition");
+			}
+			continue;
+		}
+		if timing.is_none()
+			&& let Ok(t) = input.try_parse(values::timing)
+		{
+			timing = Some(t);
+			continue;
+		}
+		if property.is_none() {
+			let name = values::ident_lower(input)?;
+			property = Some(match name.as_str() {
+				"all" => TransitionTarget::All,
+				"none" => TransitionTarget::None,
+				_ => Property::from_name(&name)
+					.map_or(TransitionTarget::Unknown(name), TransitionTarget::Property),
+			});
+			continue;
+		}
+		let token = input.next()?.clone();
+		return unexpected(&token);
+	}
+	Ok(TransitionItem {
+		property: property.unwrap_or(TransitionTarget::All),
+		duration: duration.unwrap_or(0.0),
+		timing:   timing.unwrap_or(crate::TimingFunction::EASE),
+		delay:    delay.unwrap_or(0.0),
+	})
+}
+
+/// Expands `transition`.
+fn transition(input: &mut Parser<'_>) -> PResult<Expanded> {
+	let items = input.parse_comma_separated(transition_item)?;
+	let mut properties = Vec::with_capacity(items.len());
+	let mut durations = Vec::with_capacity(items.len());
+	let mut timings = Vec::with_capacity(items.len());
+	let mut delays = Vec::with_capacity(items.len());
+	for item in items {
+		properties.push(item.property);
+		durations.push(item.duration);
+		timings.push(item.timing);
+		delays.push(item.delay);
+	}
+	Ok(vec![
+		(Property::TransitionProperty, Value::TransitionProperties(properties)),
+		(Property::TransitionDuration, Value::Times(durations)),
+		(Property::TransitionTimingFunction, Value::Timings(timings)),
+		(Property::TransitionDelay, Value::Times(delays)),
+	])
+}
+
+/// One parsed `animation` item.
+#[derive(Default)]
+struct AnimationItem {
+	/// Name (`None` with `has_name` is an explicit `none`).
+	name:      Option<String>,
+	/// Whether a name (possibly `none`) was given.
+	has_name:  bool,
+	/// Duration in seconds.
+	duration:  Option<f32>,
+	/// Easing.
+	timing:    Option<crate::TimingFunction>,
+	/// Delay in seconds.
+	delay:     Option<f32>,
+	/// Iteration count.
+	count:     Option<f32>,
+	/// Direction keyword.
+	direction: Option<K>,
+	/// Fill mode keyword.
+	fill:      Option<K>,
+	/// Play state keyword.
+	state:     Option<K>,
+}
+
+/// Parses one `animation` item.
+fn animation_item(input: &mut Parser<'_>) -> PResult<AnimationItem> {
+	let mut item = AnimationItem::default();
+	while !input.is_exhausted() {
+		if let Ok(t) = input.try_parse(values::time) {
+			if item.duration.is_none() {
+				item.duration = Some(t);
+			} else if item.delay.is_none() {
+				item.delay = Some(t);
+			} else {
+				return invalid("too many times in animation");
+			}
+			continue;
+		}
+		if item.timing.is_none()
+			&& let Ok(t) = input.try_parse(values::timing)
+		{
+			item.timing = Some(t);
+			continue;
+		}
+		if item.count.is_none()
+			&& let Ok(c) = input.try_parse(iteration_count)
+		{
+			item.count = Some(c);
+			continue;
+		}
+		let token = input.next()?.clone();
+		let name = match &token {
+			Token::Ident(n) => n.to_ascii_lowercase(),
+			Token::QuotedString(s) if !item.has_name => {
+				item.name = Some(s.to_string());
+				item.has_name = true;
+				continue;
+			},
+			t => return unexpected(t),
+		};
+		let keyword = K::from_name(&name);
+		match keyword {
+			Some(K::None) if !item.has_name => item.has_name = true,
+			Some(K::None) if item.fill.is_none() => item.fill = Some(K::None),
+			Some(k @ (K::Normal | K::Reverse | K::Alternate | K::AlternateReverse))
+				if item.direction.is_none() =>
+			{
+				item.direction = Some(k);
+			},
+			Some(k @ (K::Forwards | K::Backwards | K::Both)) if item.fill.is_none() => {
+				item.fill = Some(k);
+			},
+			Some(k @ (K::Running | K::Paused)) if item.state.is_none() => item.state = Some(k),
+			_ if !item.has_name => {
+				item.has_name = true;
+				if let Token::Ident(n) = token {
+					item.name = Some(n.to_string());
+				}
+			},
+			_ => return invalid(format!("unexpected `{name}` in animation")),
+		}
+	}
+	Ok(item)
+}
+
+/// Expands `animation`.
+fn animation(input: &mut Parser<'_>) -> PResult<Expanded> {
+	let items = input.parse_comma_separated(animation_item)?;
+	let mut names = Vec::with_capacity(items.len());
+	let mut durations = Vec::with_capacity(items.len());
+	let mut timings = Vec::with_capacity(items.len());
+	let mut delays = Vec::with_capacity(items.len());
+	let mut counts = Vec::with_capacity(items.len());
+	let mut directions = Vec::with_capacity(items.len());
+	let mut fills = Vec::with_capacity(items.len());
+	let mut states = Vec::with_capacity(items.len());
+	for item in items {
+		names.push(item.name);
+		durations.push(item.duration.unwrap_or(0.0));
+		timings.push(item.timing.unwrap_or(crate::TimingFunction::EASE));
+		delays.push(item.delay.unwrap_or(0.0));
+		counts.push(item.count.unwrap_or(1.0));
+		directions.push(item.direction.unwrap_or(K::Normal));
+		fills.push(item.fill.unwrap_or(K::None));
+		states.push(item.state.unwrap_or(K::Running));
+	}
+	Ok(vec![
+		(Property::AnimationName, Value::AnimationNames(names)),
+		(Property::AnimationDuration, Value::Times(durations)),
+		(Property::AnimationTimingFunction, Value::Timings(timings)),
+		(Property::AnimationDelay, Value::Times(delays)),
+		(Property::AnimationIterationCount, Value::IterationCounts(counts)),
+		(Property::AnimationDirection, Value::Keywords(directions)),
+		(Property::AnimationFillMode, Value::Keywords(fills)),
+		(Property::AnimationPlayState, Value::Keywords(states)),
+	])
+}
+
+/// Expands `text-decoration` (`line || style || color`).
+fn text_decoration(input: &mut Parser<'_>) -> PResult<Expanded> {
+	let mut line = None;
+	let mut style = None;
+	let mut color = None;
+	loop {
+		if line.is_none()
+			&& let Ok(l) = input.try_parse(|i| longhand(Property::TextDecorationLine, i))
+		{
+			line = Some(l);
+			continue;
+		}
+		if style.is_none()
+			&& let Ok(s) = input.try_parse(|i| longhand(Property::TextDecorationStyle, i))
+		{
+			style = Some(s);
+			continue;
+		}
+		if color.is_none()
+			&& let Ok(c) = input.try_parse(color_value)
+		{
+			color = Some(c);
+			continue;
+		}
+		break;
+	}
+	if line.is_none() && style.is_none() && color.is_none() {
+		return invalid("expected a text decoration");
+	}
+	Ok(vec![
+		(Property::TextDecorationLine, line.unwrap_or(Value::Keyword(K::None))),
+		(Property::TextDecorationStyle, style.unwrap_or(Value::Keyword(K::Solid))),
+		(Property::TextDecorationColor, color.unwrap_or(Value::Keyword(K::CurrentColor))),
+	])
+}
+
+/// Expands `list-style` (`type || position || image`; a lone `none` sets type
+/// and image).
+fn list_style(input: &mut Parser<'_>) -> PResult<Expanded> {
+	let mut nones = 0;
+	let mut ty = None;
+	let mut position = None;
+	let mut image = None;
+	while !input.is_exhausted() {
+		if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+			nones += 1;
+			continue;
+		}
+		if position.is_none()
+			&& let Ok(p) = input.try_parse(|i| kw(i, &[K::Inside, K::Outside]))
+		{
+			position = Some(p);
+			continue;
+		}
+		if image.is_none()
+			&& let Ok(i) = input.try_parse(values::image)
+		{
+			image = Some(Value::Images(vec![i]));
+			continue;
+		}
+		if ty.is_none() {
+			ty = Some(list_style_type(input)?);
+			continue;
+		}
+		let token = input.next()?.clone();
+		return unexpected(&token);
+	}
+	let ty = ty.unwrap_or(Value::Keyword(if nones > 0 { K::None } else { K::Disc }));
+	Ok(vec![
+		(Property::ListStyleType, ty),
+		(Property::ListStylePosition, position.unwrap_or(Value::Keyword(K::Outside))),
+		(Property::ListStyleImage, image.unwrap_or_else(|| Value::Images(vec![Image::None]))),
+	])
+}
+
+/// Expands `grid-template` (`none` or `rows / columns`).
+fn grid_template(input: &mut Parser<'_>) -> PResult<Expanded> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(vec![
+			(Property::GridTemplateRows, Value::Keyword(K::None)),
+			(Property::GridTemplateColumns, Value::Keyword(K::None)),
+		]);
+	}
+	let rows = values::track_list(input).map(Value::GridTracks)?;
+	input.expect_delim('/')?;
+	let columns = grid_tracks(input)?;
+	Ok(vec![(Property::GridTemplateRows, rows), (Property::GridTemplateColumns, columns)])
+}
+
+/// Expands `outline`.
+fn outline(input: &mut Parser<'_>) -> PResult<Expanded> {
+	let (width, style, color) = line(input)?;
+	Ok(vec![
+		(Property::OutlineWidth, Value::Length(width)),
+		(Property::OutlineStyle, style),
+		(Property::OutlineColor, color),
+	])
+}
+
+/// Expands one border side or all sides.
+fn border(shorthand: Property, input: &mut Parser<'_>) -> PResult<Expanded> {
+	let (width, style, color) = line(input)?;
+	let longs = shorthand.longhands();
+	let per_side = longs.len() / 3;
+	let mut out = Vec::with_capacity(longs.len());
+	for (index, &p) in longs.iter().enumerate() {
+		let v = match index / per_side {
+			0 => Value::Length(width.clone()),
+			1 => style.clone(),
+			_ => color.clone(),
+		};
+		out.push((p, v));
+	}
+	Ok(out)
+}
+
+/// Expands a shorthand's value (CSS-wide keywords apply to every longhand).
+pub fn shorthand_value(shorthand: Property, input: &mut Parser<'_>) -> PResult<Expanded> {
+	if let Ok(w) = input.try_parse(|i| i.parse_entirely(css_wide)) {
+		return Ok(shorthand
+			.longhands()
+			.iter()
+			.map(|&p| (p, Value::Wide(w)))
+			.collect());
+	}
+	input.parse_entirely(|input| {
+		use Property as P;
+		match shorthand {
+			P::Margin
+			| P::Padding
+			| P::Inset
+			| P::ScrollPadding
+			| P::BorderWidth
+			| P::BorderStyle
+			| P::BorderColor => four_sides(shorthand, input),
+			P::BorderTop | P::BorderRight | P::BorderBottom | P::BorderLeft | P::Border => {
+				border(shorthand, input)
+			},
+			P::BorderRadius => border_radius(input),
+			P::Background => layers(input, false),
+			P::Mask => layers(input, true),
+			P::Font => font(input),
+			P::Flex => flex(input),
+			P::FlexFlow => flex_flow(input),
+			P::Gap | P::PlaceItems | P::PlaceContent | P::Overflow => pair(shorthand, input),
+			P::Transition => transition(input),
+			P::Animation => animation(input),
+			P::TextDecoration => text_decoration(input),
+			P::ListStyle => list_style(input),
+			P::GridTemplate => grid_template(input),
+			P::Outline => outline(input),
+			other => invalid(format!("`{}` is not a shorthand", other.name())),
+		}
+	})
+}

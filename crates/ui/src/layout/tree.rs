@@ -1,0 +1,1430 @@
+//! The Taffy adapter over the document arena: per-node state, box
+//! classification, dirty processing, algorithm dispatch, out-of-flow boxes,
+//! replaced/input leaves, markers and writing [`NodeLayout`] output.
+
+use std::rc::Rc;
+
+use slotmap::{Key, KeyData};
+use taffy::{
+	AvailableSpace, BlockContext, Cache, CacheTree, Display, Layout, LayoutBlockContainer,
+	LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree, Line,
+	Point, Rect, RequestedAxis, ResolveOrZero, RunMode, Size, SizingMode, Style,
+	TraversePartialTree, compute_block_layout, compute_cached_layout, compute_flexbox_layout,
+	compute_grid_layout, compute_hidden_layout, compute_leaf_layout, compute_root_layout,
+};
+
+use super::{
+	AnonBox, AnonKey, InlineLayout, MarkerSymbol, SymbolShape, computed,
+	convert::{self, BORDER, BoxFlags, MARGIN, PADDING, edges},
+	inline, table,
+};
+use crate::{
+	Atom, ComputedStyle, Dirty, Document, NodeId, NodeKind, Tag,
+	css::{Keyword as K, Length, Property as P, PseudoElement, Value},
+	style, text,
+};
+
+/// What kind of box a node generates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Kind {
+	/// `display: none` (or not yet styled).
+	#[default]
+	Hidden,
+	/// Block container (block, list-item, flow-root, inline-block, table cell).
+	Block,
+	/// Flex container.
+	Flex,
+	/// Grid container.
+	Grid,
+	/// Table wrapper (own table algorithm).
+	Table,
+	/// Table row group.
+	Group,
+	/// Table row.
+	Row,
+	/// Replaced or custom-painted leaf (`svg`, `img`).
+	Leaf,
+	/// Text field.
+	Input,
+	/// Inline element (no box of its own).
+	Inline,
+	/// Text node.
+	Text,
+	/// `display: contents`.
+	Contents,
+	/// Outside `::marker`.
+	Marker,
+}
+
+/// Internal per-node layout state.
+#[derive(Clone, Debug, Default)]
+pub(super) struct BoxData {
+	/// Converted Taffy style.
+	pub style:       Style,
+	/// The computed style `style` was converted from (keeps calc handles alive).
+	pub computed:    Option<Rc<ComputedStyle>>,
+	/// Box kind.
+	pub kind:        Kind,
+	/// Inline-level atomic box (inline-block/flex/grid, inline replaced).
+	pub atomic:      bool,
+	/// `position: absolute` or `fixed`.
+	pub absolute:    bool,
+	/// `position: fixed`.
+	pub fixed:       bool,
+	/// Taffy children (element boxes and anonymous boxes).
+	pub children:    Vec<taffy::NodeId>,
+	/// Anonymous boxes among `children`.
+	pub anons:       Vec<AnonKey>,
+	/// Boxes laid out after the flow: fixed descendants and outside markers.
+	pub out_of_flow: Vec<NodeId>,
+	/// Taffy cache.
+	pub cache:       Cache,
+	/// Unrounded layout written by the algorithms.
+	pub unrounded:   Layout,
+	/// Pass that last invalidated this node's caches.
+	pub stamp:       u64,
+	/// Pass that last re-converted this node's style.
+	pub styled:      u64,
+	/// Whether an atomic inline box was placed on a line.
+	pub placed:      bool,
+	/// Whether the node was reported as rendered.
+	pub visible:     bool,
+	/// Text-field paragraph and its line height.
+	pub input:       Option<(text::Paragraph, f32)>,
+}
+
+/// Tag bit for anonymous box ids (slotmap versions never reach it).
+const ANON_BIT: u64 = 1 << 63;
+
+/// Taffy id of a document node.
+pub(super) fn tid(node: NodeId) -> taffy::NodeId {
+	taffy::NodeId::from(node.data().as_ffi())
+}
+
+/// Taffy id of an anonymous box.
+fn aid(key: AnonKey) -> taffy::NodeId {
+	taffy::NodeId::from(key.data().as_ffi() | ANON_BIT)
+}
+
+/// A decoded Taffy id.
+#[derive(Clone, Copy)]
+pub(super) enum Ref {
+	/// Document node.
+	Node(NodeId),
+	/// Anonymous box.
+	Anon(AnonKey),
+}
+
+/// Decodes a Taffy id.
+pub(super) fn decode(id: taffy::NodeId) -> Ref {
+	let raw: u64 = id.into();
+	if raw & ANON_BIT == 0 {
+		Ref::Node(KeyData::from_ffi(raw).into())
+	} else {
+		Ref::Anon(KeyData::from_ffi(raw & !ANON_BIT).into())
+	}
+}
+
+/// Rounds to `LayoutUnit` precision (1/64 px).
+fn quantize(v: f32) -> f32 {
+	(v * 64.0).round() / 64.0
+}
+
+/// A layout request.
+pub(super) const fn request(
+	run_mode: RunMode,
+	known: Size<Option<f32>>,
+	parent: Size<Option<f32>>,
+	available: Size<AvailableSpace>,
+) -> LayoutInput {
+	LayoutInput {
+		run_mode,
+		sizing_mode: SizingMode::InherentSize,
+		axis: RequestedAxis::Both,
+		known_dimensions: known,
+		known_dimensions_are_definite: Size { width: true, height: true },
+		parent_size: parent,
+		available_space: available,
+		vertical_margins_are_collapsible: Line::FALSE,
+	}
+}
+
+/// The document seen as a Taffy tree.
+pub(super) struct Tree<'a> {
+	/// The document.
+	pub doc: &'a mut Document,
+}
+
+impl Tree<'_> {
+	/// Taffy children of `id`.
+	fn kids(&self, id: taffy::NodeId) -> &[taffy::NodeId] {
+		match decode(id) {
+			Ref::Node(n) => &self.doc.nodes[n].layout.data.children,
+			Ref::Anon(_) => &[],
+		}
+	}
+
+	/// Converted style of `id`.
+	fn style(&self, id: taffy::NodeId) -> &Style {
+		match decode(id) {
+			Ref::Node(n) => &self.doc.nodes[n].layout.data.style,
+			Ref::Anon(k) => &self.doc.layout.anon[k].style,
+		}
+	}
+
+	/// Unrounded layout of `id`.
+	pub(super) fn layout_mut(&mut self, id: taffy::NodeId) -> &mut Layout {
+		match decode(id) {
+			Ref::Node(n) => &mut self.doc.nodes[n].layout.data.unrounded,
+			Ref::Anon(k) => &mut self.doc.layout.anon[k].layout,
+		}
+	}
+
+	/// Taffy cache of `id`.
+	fn cache_mut(&mut self, id: taffy::NodeId) -> &mut Cache {
+		match decode(id) {
+			Ref::Node(n) => &mut self.doc.nodes[n].layout.data.cache,
+			Ref::Anon(k) => &mut self.doc.layout.anon[k].cache,
+		}
+	}
+
+	/// Border-box size of `node` for a width constraint (`ComputeSize`).
+	pub(super) fn size_of(
+		&mut self,
+		node: NodeId,
+		known_width: Option<f32>,
+		available_width: AvailableSpace,
+		parent: Size<Option<f32>>,
+	) -> LayoutOutput {
+		self.compute_child_layout(
+			tid(node),
+			request(RunMode::ComputeSize, Size { width: known_width, height: None }, parent, Size {
+				width:  available_width,
+				height: AvailableSpace::MaxContent,
+			}),
+		)
+	}
+
+	/// Algorithm dispatch with an optional inherited block formatting context.
+	fn dispatch(
+		&mut self,
+		id: taffy::NodeId,
+		inputs: LayoutInput,
+		ctx: Option<&mut BlockContext<'_>>,
+	) -> LayoutOutput {
+		if inputs.run_mode == RunMode::PerformHiddenLayout {
+			return compute_hidden_layout(self, id);
+		}
+		// In horizontal writing modes the min-content and max-content block sizes
+		// coincide (CSS Sizing 3 §5.1): content laid out at a given width has one
+		// height. Taffy asks for a min-content *height* for flex items'
+		// automatic minimum sizes and grid then zeroes `fr` rows; Chrome sizes
+		// the block axis from content instead.
+		let mut inputs = inputs;
+		if inputs.available_space.height == AvailableSpace::MinContent {
+			inputs.available_space.height = AvailableSpace::MaxContent;
+		}
+		// A box is never smaller than its padding and border (content boxes floor
+		// at 0). Taffy floors style sizes but passes imposed sizes (flex stretch,
+		// grid tracks) straight into container algorithms.
+		if let Ref::Node(_) = decode(id)
+			&& (inputs.known_dimensions.width.is_some() || inputs.known_dimensions.height.is_some())
+		{
+			let style = self.style(id);
+			let basis = inputs.parent_size.width;
+			let viewport = self.doc.viewport;
+			let calc = |ptr, b| convert::resolve_calc(ptr, b, viewport);
+			let pb = (style.padding.resolve_or_zero(basis, calc)
+				+ style.border.resolve_or_zero(basis, calc))
+			.sum_axes();
+			inputs.known_dimensions = Size {
+				width:  inputs.known_dimensions.width.map(|w| w.max(pb.width)),
+				height: inputs.known_dimensions.height.map(|h| h.max(pb.height)),
+			};
+		}
+		compute_cached_layout(self, id, inputs, |tree, id, inputs| tree.uncached(id, inputs, ctx))
+	}
+
+	/// Runs the layout algorithm of `id`'s box kind.
+	fn uncached(
+		&mut self,
+		id: taffy::NodeId,
+		inputs: LayoutInput,
+		ctx: Option<&mut BlockContext<'_>>,
+	) -> LayoutOutput {
+		let n = match decode(id) {
+			Ref::Anon(k) => return inline::measure(self, k, inputs),
+			Ref::Node(n) => n,
+		};
+		let data = &self.doc.nodes[n].layout.data;
+		let has_children = !data.children.is_empty();
+		let flow_root = data.style.display == Display::FlowRoot;
+		let kind = data.kind;
+		match kind {
+			Kind::Hidden => compute_hidden_layout(self, id),
+			Kind::Block | Kind::Group | Kind::Row if has_children => {
+				compute_block_layout(self, id, inputs, if flow_root { None } else { ctx })
+			},
+			Kind::Flex if has_children => compute_flexbox_layout(self, id, inputs),
+			Kind::Grid if has_children => compute_grid_layout(self, id, inputs),
+			Kind::Table => table::compute(self, n, inputs),
+			kind => self.leaf(n, kind, inputs),
+		}
+	}
+
+	/// Leaf layout: replaced content, text fields and empty containers.
+	fn leaf(&mut self, n: NodeId, kind: Kind, inputs: LayoutInput) -> LayoutOutput {
+		if kind == Kind::Leaf
+			&& let Some(output) = self.replaced(n, inputs)
+		{
+			return output;
+		}
+		let style = self.doc.nodes[n].layout.data.style.clone();
+		let viewport = self.doc.viewport;
+		compute_leaf_layout(
+			inputs,
+			&style,
+			|ptr, basis| convert::resolve_calc(ptr, basis, viewport),
+			|known, _available| {
+				let natural = match kind {
+					Kind::Input => {
+						let line = self.input_paragraph(n);
+						let width = self.doc.nodes[n]
+							.intrinsic
+							.map_or(DEFAULT_INPUT_WIDTH, |s| s[0]);
+						[width, line]
+					},
+					Kind::Leaf => {
+						let node = &self.doc.nodes[n];
+						let fallback = if node.tag() == Some(Tag::Img) {
+							[300.0, 150.0]
+						} else {
+							[0.0, 0.0]
+						};
+						node.intrinsic.unwrap_or(fallback)
+					},
+					_ => [0.0, 0.0],
+				};
+				Size {
+					width:  known.width.unwrap_or(natural[0]),
+					height: known.height.unwrap_or(natural[1]),
+				}
+			},
+		)
+	}
+
+	/// Sizes a replaced element with a natural aspect ratio (CSS 2.1 §10.3.2,
+	/// §10.4, §10.6.2): an auto axis follows the other through the ratio and
+	/// min/max constraints are resolved together. `None` without a ratio.
+	fn replaced(&self, n: NodeId, inputs: LayoutInput) -> Option<LayoutOutput> {
+		let node = &self.doc.nodes[n];
+		let natural = node
+			.intrinsic
+			.or_else(|| (node.tag() == Some(Tag::Img)).then_some([300.0, 150.0]))?;
+		if natural[0] <= 0.0 || natural[1] <= 0.0 {
+			return None;
+		}
+		let ratio = natural[0] / natural[1];
+		let cs = &*node.style.computed;
+		let parent = inputs.parent_size;
+		let basis = parent.width.unwrap_or(0.0);
+		let b = edges(cs, BORDER, basis);
+		let p = edges(cs, PADDING, basis);
+		let pb = [b[1] + b[3] + p[1] + p[3], b[0] + b[2] + p[0] + p[2]];
+		let border_box = cs.is(P::BoxSizing, K::BorderBox);
+		let inherent = inputs.sizing_mode == SizingMode::InherentSize;
+		// A content-box length of `prop`, `None` for keywords and unresolvable
+		// percentages.
+		let resolve = |prop: P, base: Option<f32>, axis: usize| -> Option<f32> {
+			if !inherent {
+				return None;
+			}
+			let v = match cs.get(prop) {
+				Value::Length(l) => {
+					if base.is_none() && matches!(l, Length::Percent(_) | Length::Calc(_)) {
+						return None;
+					}
+					l.resolve(&cs.length_context(base.unwrap_or(0.0)))
+				},
+				Value::Number(v) => *v,
+				_ => return None,
+			};
+			Some(if border_box {
+				(v - pb[axis]).max(0.0)
+			} else {
+				v
+			})
+		};
+		let known_w = inputs.known_dimensions.width.map(|w| (w - pb[0]).max(0.0));
+		let known_h = inputs.known_dimensions.height.map(|h| (h - pb[1]).max(0.0));
+		let min_w = resolve(P::MinWidth, parent.width, 0).unwrap_or(0.0);
+		let max_w = resolve(P::MaxWidth, parent.width, 0)
+			.unwrap_or(f32::INFINITY)
+			.max(min_w);
+		let min_h = resolve(P::MinHeight, parent.height, 1).unwrap_or(0.0);
+		let max_h = resolve(P::MaxHeight, parent.height, 1)
+			.unwrap_or(f32::INFINITY)
+			.max(min_h);
+		let style_w = resolve(P::Width, parent.width, 0).map(|w| w.clamp(min_w, max_w));
+		let style_h = resolve(P::Height, parent.height, 1).map(|h| h.clamp(min_h, max_h));
+		let width = known_w.or(style_w);
+		let height = known_h.or(style_h);
+		let [w, h] = match (width, height) {
+			(Some(w), Some(h)) => [w, h],
+			(Some(w), None) => [w, (w / ratio).clamp(min_h, max_h)],
+			(None, Some(h)) => [(h * ratio).clamp(min_w, max_w), h],
+			(None, None) => constrain(natural, [min_w, max_w], [min_h, max_h]),
+		};
+		let size = Size { width: w + pb[0], height: h + pb[1] };
+		Some(LayoutOutput::from_sizes(size, Rect {
+			left:   0.0,
+			right:  size.width - b[1] - b[3],
+			top:    0.0,
+			bottom: size.height - b[0] - b[2],
+		}))
+	}
+
+	/// Shapes a text field's content (value with preedit, or placeholder);
+	/// returns its line height.
+	fn input_paragraph(&mut self, n: NodeId) -> f32 {
+		if let Some((_, line)) = &self.doc.nodes[n].layout.data.input {
+			return *line;
+		}
+		let node = &self.doc.nodes[n];
+		let field = &node.input;
+		let (content, style) = if field.value.is_empty() && field.preedit.is_none() {
+			let placeholder = node
+				.attr(Atom::new("placeholder"))
+				.and_then(|v| v.text().map(|t| t.into_owned()))
+				.unwrap_or_default();
+			let style = node
+				.style
+				.placeholder
+				.clone()
+				.unwrap_or_else(|| Rc::clone(&node.style.computed));
+			(placeholder, style)
+		} else {
+			let mut content = field.value.clone();
+			if let Some(preedit) = &field.preedit {
+				let mut at = field.caret.min(content.len());
+				while !content.is_char_boundary(at) {
+					at -= 1;
+				}
+				content.insert_str(at, &preedit.text);
+			}
+			(content, Rc::clone(&node.style.computed))
+		};
+		let mut para = style::paragraph_style(&node.style.computed);
+		para.white_space = text::WhiteSpace::Pre;
+		para.ellipsis = false;
+		let items =
+			[text::InlineItem::Text { text: content, style: style::text_style(&style), span: 0 }];
+		let paragraph = text::layout(&mut self.doc.fonts, &items, None, &para);
+		let line = if paragraph.lines.is_empty() {
+			paragraph.caret(0, 0).2
+		} else {
+			paragraph.height
+		};
+		self.doc.nodes[n].layout.data.input = Some((paragraph, line));
+		line
+	}
+
+	/// Lays out an absolutely positioned box against a containing block of
+	/// padding-box size `cb` (viewport for `position: fixed`); sets its
+	/// unrounded layout relative to the containing block's padding-box origin.
+	fn place_absolute(&mut self, c: NodeId, cb: [f32; 2]) {
+		let cs = computed(self.doc, c);
+		let m = edges(&cs, MARGIN, cb[0]);
+		let b = edges(&cs, BORDER, cb[0]);
+		let p = edges(&cs, PADDING, cb[0]);
+		let pb = [b[1] + b[3] + p[1] + p[3], b[0] + b[2] + p[0] + p[2]];
+		let border_box = cs.is(P::BoxSizing, K::BorderBox);
+		let adjust =
+			|v: Option<f32>, axis: usize| v.map(|v| if border_box { v } else { v + pb[axis] });
+		let left = cs.px_opt(P::Left, cb[0]);
+		let right = cs.px_opt(P::Right, cb[0]);
+		let top = cs.px_opt(P::Top, cb[1]);
+		let bottom = cs.px_opt(P::Bottom, cb[1]);
+		let parent = Size { width: Some(cb[0]), height: Some(cb[1]) };
+
+		let min_w = adjust(cs.px_opt(P::MinWidth, cb[0]), 0).unwrap_or(0.0);
+		let max_w = adjust(cs.px_opt(P::MaxWidth, cb[0]), 0).unwrap_or(f32::INFINITY);
+		let width = adjust(cs.px_opt(P::Width, cb[0]), 0)
+			.or_else(|| Some(cb[0] - left? - right? - m[1] - m[3]))
+			.unwrap_or_else(|| {
+				let available = cb[0] - left.unwrap_or(0.0) - right.unwrap_or(0.0) - m[1] - m[3];
+				let max = self
+					.size_of(c, None, AvailableSpace::MaxContent, parent)
+					.size
+					.width;
+				let min = self
+					.size_of(c, None, AvailableSpace::MinContent, parent)
+					.size
+					.width;
+				max.min(min.max(available))
+			})
+			.min(max_w)
+			.max(min_w)
+			.max(pb[0]);
+		let min_h = adjust(cs.px_opt(P::MinHeight, cb[1]), 1).unwrap_or(0.0);
+		let max_h = adjust(cs.px_opt(P::MaxHeight, cb[1]), 1).unwrap_or(f32::INFINITY);
+		let height = adjust(cs.px_opt(P::Height, cb[1]), 1)
+			.or_else(|| Some(cb[1] - top? - bottom? - m[0] - m[2]))
+			.unwrap_or_else(|| {
+				self
+					.size_of(c, Some(width), AvailableSpace::Definite(width), parent)
+					.size
+					.height
+			})
+			.min(max_h)
+			.max(min_h)
+			.max(pb[1]);
+		let out = self.compute_child_layout(
+			tid(c),
+			request(
+				RunMode::PerformLayout,
+				Size { width: Some(width), height: Some(height) },
+				parent,
+				Size {
+					width:  AvailableSpace::Definite(cb[0]),
+					height: AvailableSpace::Definite(cb[1]),
+				},
+			),
+		);
+		let x = left
+			.map(|l| l + m[3])
+			.or_else(|| right.map(|r| cb[0] - r - m[1] - width))
+			.unwrap_or(m[3]);
+		let y = top
+			.map(|t| t + m[0])
+			.or_else(|| bottom.map(|bt| cb[1] - bt - m[2] - height))
+			.unwrap_or(m[0]);
+		self.doc.nodes[c].layout.data.unrounded = Layout {
+			order:                    0,
+			location:                 Point { x, y },
+			size:                     Size { width, height },
+			scrollable_overflow_rect: out.scrollable_overflow_rect,
+			scrollbar_size:           Size::ZERO,
+			border:                   Rect { top: b[0], right: b[1], bottom: b[2], left: b[3] },
+			padding:                  Rect { top: p[0], right: p[1], bottom: p[2], left: p[3] },
+			margin:                   Rect { top: m[0], right: m[1], bottom: m[2], left: m[3] },
+		};
+	}
+
+	/// Writes output for box `n` and its subtree.
+	fn emit_box(&mut self, n: NodeId, parent: Option<NodeId>, offset: [f32; 2]) {
+		let data = &self.doc.nodes[n].layout.data;
+		let l = data.unrounded;
+		let kind = data.kind;
+		let x = quantize(l.location.x + offset[0]);
+		let y = quantize(l.location.y + offset[1]);
+		let width = quantize(l.size.width);
+		let height = quantize(l.size.height);
+		let border = [l.border.top, l.border.right, l.border.bottom, l.border.left];
+		let padding = [l.padding.top, l.padding.right, l.padding.bottom, l.padding.left];
+		let client = [width - border[1] - border[3], height - border[0] - border[2]];
+		let overflow = l.scrollable_overflow_rect;
+		let (scroll_width, mut scroll_height) =
+			(overflow.right.max(client[0]), overflow.bottom.max(client[1]));
+		if matches!(kind, Kind::Block | Kind::Flex | Kind::Grid)
+			&& (self.doc.nodes[n]
+				.layout
+				.data
+				.style
+				.overflow
+				.x
+				.is_scroll_container()
+				|| self.doc.nodes[n]
+					.layout
+					.data
+					.style
+					.overflow
+					.y
+					.is_scroll_container())
+		{
+			scroll_height = scroll_height.max(self.flow_end(n) - border[0] + padding[2]);
+		}
+		let nl = &mut self.doc.nodes[n].layout;
+		let changed = !nl.has_box
+			|| nl.x != x
+			|| nl.y != y
+			|| nl.width != width
+			|| nl.height != height
+			|| nl.parent != parent
+			|| nl.border != border
+			|| nl.padding != padding;
+		nl.x = x;
+		nl.y = y;
+		nl.width = width;
+		nl.height = height;
+		nl.border = border;
+		nl.padding = padding;
+		nl.scroll_width = quantize(scroll_width);
+		nl.scroll_height = quantize(scroll_height);
+		nl.has_box = true;
+		nl.parent = parent;
+		nl.data.visible = true;
+		if changed {
+			self.doc.mark_paint(n);
+		}
+
+		if kind == Kind::Input {
+			self.emit_input(n);
+		}
+
+		// The node is an IFC root when its only in-flow content is one anonymous
+		// box.
+		let data = &self.doc.nodes[n].layout.data;
+		let own_ifc = kind == Kind::Block
+			&& data.anons.len() == 1
+			&& data.children.iter().all(|&c| match decode(c) {
+				Ref::Anon(_) => true,
+				Ref::Node(c) => self.doc.nodes[c].layout.data.absolute,
+			});
+		let mut ifcs: Vec<InlineLayout> = if own_ifc {
+			self.doc.nodes[n].layout.inline.take().into_iter().collect()
+		} else {
+			std::mem::take(&mut self.doc.nodes[n].layout.anonymous)
+		};
+		if kind != Kind::Input && !own_ifc {
+			self.doc.nodes[n].layout.inline = None;
+		}
+		let shift = if kind == Kind::Block && self.doc.nodes[n].tag() == Some(Tag::Button) {
+			self.button_shift(n)
+		} else {
+			0.0
+		};
+		let mut ifc_index = 0;
+		let count = self.doc.nodes[n].layout.data.children.len();
+		for i in 0..count {
+			let c = self.doc.nodes[n].layout.data.children[i];
+			match decode(c) {
+				Ref::Node(c) => {
+					let dy = if self.doc.nodes[c].layout.data.absolute {
+						0.0
+					} else {
+						shift
+					};
+					self.emit_box(c, Some(n), [0.0, dy]);
+				},
+				Ref::Anon(k) => {
+					self.emit_anon(n, k, &mut ifcs, ifc_index, shift);
+					ifc_index += 1;
+				},
+			}
+		}
+		ifcs.truncate(ifc_index);
+		if own_ifc {
+			self.doc.nodes[n].layout.inline = ifcs.pop();
+		} else {
+			self.doc.nodes[n].layout.anonymous = ifcs;
+		}
+
+		let root = self.doc.root();
+		let count = self.doc.nodes[n].layout.data.out_of_flow.len();
+		for i in 0..count {
+			let c = self.doc.nodes[n].layout.data.out_of_flow[i];
+			if self.doc.nodes[c].layout.data.kind == Kind::Marker {
+				self.place_marker(n, c);
+			} else {
+				let viewport = self.doc.viewport;
+				self.place_absolute(c, viewport);
+				self.emit_box(c, Some(root), [0.0, 0.0]);
+			}
+		}
+		self.hide_unboxed(n, n);
+	}
+
+	/// Block-end of block container `n`'s in-flow content from its border-box
+	/// top, including every child's block-end margin and empty boxes (Chrome's
+	/// scrollable overflow; Taffy drops zero-size boxes and end margins).
+	fn flow_end(&self, n: NodeId) -> f32 {
+		let data = &self.doc.nodes[n].layout.data;
+		let mut end = 0.0f32;
+		for &c in &data.children {
+			let l = match decode(c) {
+				Ref::Node(c) => {
+					let d = &self.doc.nodes[c].layout.data;
+					if d.absolute {
+						continue;
+					}
+					let l = &d.unrounded;
+					// A last child's end margin collapsing through its parent's end.
+					let open_end = d.kind == Kind::Block
+						&& l.padding.bottom + l.border.bottom == 0.0
+						&& !d.style.overflow.x.is_scroll_container()
+						&& !d.style.overflow.y.is_scroll_container();
+					if open_end {
+						end = end.max(l.location.y + self.flow_end(c));
+					}
+					l
+				},
+				Ref::Anon(k) => &self.doc.layout.anon[k].layout,
+			};
+			end = end.max(l.location.y + l.size.height + l.margin.bottom);
+		}
+		end
+	}
+
+	/// Chrome lays out a block-level `<button>`'s content in an anonymous block
+	/// centered on the block axis: the downward shift of its in-flow content.
+	fn button_shift(&self, n: NodeId) -> f32 {
+		let data = &self.doc.nodes[n].layout.data;
+		let l = &data.unrounded;
+		let top = l.border.top + l.padding.top;
+		let content_box = l.size.height - top - l.border.bottom - l.padding.bottom;
+		let mut bottom = top;
+		for &c in &data.children {
+			let child = match decode(c) {
+				Ref::Node(c) if self.doc.nodes[c].layout.data.absolute => continue,
+				Ref::Node(c) => &self.doc.nodes[c].layout.data.unrounded,
+				Ref::Anon(k) => &self.doc.layout.anon[k].layout,
+			};
+			bottom = bottom.max(child.location.y + child.size.height + child.margin.bottom);
+		}
+		((content_box - (bottom - top)) * 0.5).max(0.0)
+	}
+
+	/// Output for one anonymous box of `owner`; `ifcs[index]` is the previous
+	/// layout at this position.
+	fn emit_anon(
+		&mut self,
+		owner: NodeId,
+		k: AnonKey,
+		ifcs: &mut Vec<InlineLayout>,
+		index: usize,
+		shift: f32,
+	) {
+		let a = &mut self.doc.layout.anon[k];
+		let origin = [quantize(a.layout.location.x), quantize(a.layout.location.y + shift)];
+		let fresh = std::mem::take(&mut a.fresh);
+		let reusable = !fresh && ifcs.get(index).is_some_and(|old| old.origin == origin);
+		if !reusable {
+			let ifc = InlineLayout {
+				paragraph: a.paragraph.clone(),
+				spans: a.spans.clone(),
+				origin,
+				elements: a.elements.clone(),
+			};
+			if index < ifcs.len() {
+				ifcs[index] = ifc;
+			} else {
+				ifcs.push(ifc);
+			}
+			self.doc.mark_paint(owner);
+		}
+		let count = self.doc.layout.anon[k].children.len();
+		for i in 0..count {
+			let c = self.doc.layout.anon[k].children[i];
+			self.emit_inline(c, owner, origin);
+		}
+	}
+
+	/// Output for inline-level content of an IFC owned by `owner`.
+	fn emit_inline(&mut self, c: NodeId, owner: NodeId, origin: [f32; 2]) {
+		let data = &self.doc.nodes[c].layout.data;
+		let (kind, absolute, placed) = (data.kind, data.absolute, data.placed);
+		match kind {
+			Kind::Text | Kind::Inline | Kind::Contents => {
+				let nl = &mut self.doc.nodes[c].layout;
+				if nl.has_box || nl.parent != Some(owner) {
+					nl.has_box = false;
+					nl.parent = Some(owner);
+					self.doc.mark_paint(c);
+				}
+				let nl = &mut self.doc.nodes[c].layout;
+				nl.x = 0.0;
+				nl.y = 0.0;
+				nl.width = 0.0;
+				nl.height = 0.0;
+				nl.data.visible = true;
+				let count = self.doc.nodes[c].children.len();
+				for i in 0..count {
+					let child = self.doc.nodes[c].children[i];
+					self.emit_inline(child, owner, origin);
+				}
+			},
+			Kind::Hidden | Kind::Marker => self.hide(c),
+			_ if absolute => {},
+			_ if placed => self.emit_box(c, Some(owner), origin),
+			_ => self.hide(c),
+		}
+	}
+
+	/// Publishes a text field's paragraph, centered vertically in its content
+	/// box.
+	fn emit_input(&mut self, n: NodeId) {
+		let nl = &self.doc.nodes[n].layout;
+		let Some((paragraph, line)) = &nl.data.input else {
+			return;
+		};
+		let content_height = nl.height - nl.border[0] - nl.border[2] - nl.padding[0] - nl.padding[2];
+		let origin = [
+			nl.border[3] + nl.padding[3],
+			nl.border[0] + nl.padding[0] + ((content_height - line) * 0.5).max(0.0),
+		];
+		let same = nl
+			.inline
+			.as_ref()
+			.is_some_and(|old| old.origin == origin && old.paragraph == *paragraph);
+		if !same {
+			let ifc = InlineLayout {
+				paragraph: paragraph.clone(),
+				spans: vec![n],
+				origin,
+				elements: Vec::new(),
+			};
+			self.doc.nodes[n].layout.inline = Some(ifc);
+			self.doc.mark_paint(n);
+		}
+	}
+
+	/// Marks DOM children of `n` (through `display: contents`) that generate no
+	/// box.
+	fn hide_unboxed(&mut self, n: NodeId, owner: NodeId) {
+		let count = self.doc.nodes[n].children.len();
+		for i in 0..count {
+			let c = self.doc.nodes[n].children[i];
+			match self.doc.nodes[c].layout.data.kind {
+				Kind::Hidden => self.hide(c),
+				Kind::Contents => {
+					let nl = &mut self.doc.nodes[c].layout;
+					nl.has_box = false;
+					nl.parent = Some(owner);
+					nl.data.visible = true;
+					self.hide_unboxed(c, owner);
+				},
+				_ => {},
+			}
+		}
+	}
+
+	/// Marks `n`'s subtree as not rendered.
+	fn hide(&mut self, n: NodeId) {
+		let nl = &mut self.doc.nodes[n].layout;
+		if !nl.data.visible && !nl.has_box {
+			return;
+		}
+		nl.data.visible = false;
+		nl.has_box = false;
+		nl.inline = None;
+		nl.anonymous.clear();
+		self.doc.mark_paint(n);
+		let count = self.doc.nodes[n].children.len();
+		for i in 0..count {
+			let c = self.doc.nodes[n].children[i];
+			self.hide(c);
+		}
+	}
+
+	/// First line baseline inside `n`'s border box, if any.
+	fn first_baseline(&self, n: NodeId, depth: u32) -> Option<f32> {
+		let l = &self.doc.nodes[n].layout;
+		if let Some(ifc) = l.inline.iter().chain(&l.anonymous).next()
+			&& let Some(line) = ifc.paragraph.lines.first()
+		{
+			return Some(ifc.origin[1] + line.baseline);
+		}
+		if depth > 8 {
+			return None;
+		}
+		l.data.children.iter().find_map(|&c| match decode(c) {
+			Ref::Node(c) if !self.doc.nodes[c].layout.data.absolute => self
+				.first_baseline(c, depth + 1)
+				.map(|b| b + self.doc.nodes[c].layout.y),
+			_ => None,
+		})
+	}
+
+	/// Positions an outside `::marker` to the left of the list item's content
+	/// box, on the item's first baseline.
+	fn place_marker(&mut self, item: NodeId, marker: NodeId) {
+		let mut content = String::new();
+		let mut span = marker;
+		for &c in &self.doc.nodes[marker].children {
+			if let NodeKind::Text(t) = &self.doc.nodes[c].kind {
+				if content.is_empty() {
+					span = c;
+				}
+				content.push_str(t);
+			}
+		}
+		let cs = computed(self.doc, marker);
+		let shape = match cs.keyword(P::ListStyleType) {
+			Some(K::Disc) => Some(SymbolShape::Disc),
+			Some(K::Circle) => Some(SymbolShape::Circle),
+			Some(K::Square) => Some(SymbolShape::Square),
+			_ => None,
+		};
+		if let Some(shape) = shape {
+			self.place_symbol_marker(item, marker, &cs, shape);
+			return;
+		}
+		let mut para = style::paragraph_style(&cs);
+		para.white_space = text::WhiteSpace::Pre;
+		para.ellipsis = false;
+		para.align = text::Align::Left;
+		let items =
+			[text::InlineItem::Text { text: content, style: style::text_style(&cs), span: 0 }];
+		let paragraph = text::layout(&mut self.doc.fonts, &items, None, &para);
+		let il = &self.doc.nodes[item].layout;
+		let content_left = il.border[3] + il.padding[3];
+		let content_top = il.border[0] + il.padding[0];
+		let own_baseline = paragraph.lines.first().map_or(0.0, |l| l.baseline);
+		let baseline = self
+			.first_baseline(item, 0)
+			.unwrap_or(content_top + own_baseline);
+		let (width, height) = (paragraph.width, paragraph.height);
+		let ml = &mut self.doc.nodes[marker].layout;
+		ml.x = quantize(content_left - width);
+		ml.y = quantize(baseline - own_baseline);
+		ml.width = quantize(width);
+		ml.height = quantize(height);
+		ml.border = [0.0; 4];
+		ml.padding = [0.0; 4];
+		ml.has_box = true;
+		ml.parent = Some(item);
+		ml.data.visible = true;
+		ml.inline = Some(InlineLayout {
+			paragraph,
+			spans: vec![span],
+			origin: [0.0, 0.0],
+			elements: Vec::new(),
+		});
+		ml.symbol = None;
+		self.doc.mark_paint(marker);
+		self.mark_marker_text(marker);
+	}
+
+	/// Places a `disc`/`circle`/`square` outside marker like Blink's symbol
+	/// markers (`list_marker.cc`): sized from the integer ascent of the marker's
+	/// primary font, its box `offset + 7 + 1` px left of the padding box
+	/// (`kCMarkerPaddingPx`), its top at the first line's text top.
+	fn place_symbol_marker(
+		&mut self,
+		item: NodeId,
+		marker: NodeId,
+		cs: &ComputedStyle,
+		shape: SymbolShape,
+	) {
+		let metrics = self.doc.fonts.metrics(&style::text_style(cs));
+		let ascent = metrics.ascent as i32;
+		let offset = ascent * 2 / 3;
+		let bullet = (offset + 1) / 2;
+		let width = (bullet + 2) as f32;
+		let il = &self.doc.nodes[item].layout;
+		// Measured against Chrome: the marker hangs off the padding box, not the
+		// content box.
+		let padding_left = il.border[3];
+		let content_top = il.border[0] + il.padding[0];
+		let baseline = self
+			.first_baseline(item, 0)
+			.unwrap_or(content_top + metrics.ascent);
+		let ml = &mut self.doc.nodes[marker].layout;
+		ml.x = quantize(padding_left - (offset + MARKER_PADDING + 1) as f32);
+		ml.y = quantize(baseline - ascent as f32);
+		ml.width = width;
+		ml.height = metrics.ascent + metrics.descent;
+		ml.border = [0.0; 4];
+		ml.padding = [0.0; 4];
+		ml.has_box = true;
+		ml.parent = Some(item);
+		ml.data.visible = true;
+		ml.inline = None;
+		ml.symbol = Some(MarkerSymbol {
+			shape,
+			rect: [1.0, (3 * (ascent - offset) / 2) as f32, bullet as f32, bullet as f32],
+		});
+		self.doc.mark_paint(marker);
+		self.mark_marker_text(marker);
+	}
+
+	/// Marks a marker's text children as box-less content of the marker.
+	fn mark_marker_text(&mut self, marker: NodeId) {
+		let count = self.doc.nodes[marker].children.len();
+		for i in 0..count {
+			let c = self.doc.nodes[marker].children[i];
+			let cl = &mut self.doc.nodes[c].layout;
+			cl.has_box = false;
+			cl.parent = Some(marker);
+			cl.data.visible = true;
+		}
+	}
+}
+
+/// CSS 2.1 §10.4's constraint table for a replaced element whose width and
+/// height are both auto: natural size `[w, h]` under `[min, max]` limits per
+/// axis, keeping the ratio where the table does.
+fn constrain(natural: [f32; 2], wl: [f32; 2], hl: [f32; 2]) -> [f32; 2] {
+	let [w, h] = natural;
+	let ([min_w, max_w], [min_h, max_h]) = (wl, hl);
+	let over_w = w > max_w;
+	let under_w = w < min_w;
+	let over_h = h > max_h;
+	let under_h = h < min_h;
+	match (over_w, under_w, over_h, under_h) {
+		(true, _, true, _) => {
+			if max_w / w <= max_h / h {
+				[max_w, (max_w * h / w).max(min_h)]
+			} else {
+				[(max_h * w / h).max(min_w), max_h]
+			}
+		},
+		(_, true, _, true) => {
+			if min_w / w <= min_h / h {
+				[(min_h * w / h).min(max_w), min_h]
+			} else {
+				[min_w, (min_w * h / w).min(max_h)]
+			}
+		},
+		(_, true, true, _) => [min_w, max_h],
+		(true, _, _, true) => [max_w, min_h],
+		(true, ..) => [max_w, (max_w * h / w).max(min_h)],
+		(_, true, ..) => [min_w, (min_w * h / w).min(max_h)],
+		(_, _, true, _) => [(max_h * w / h).max(min_w), max_h],
+		(_, _, _, true) => [(min_h * w / h).min(max_w), min_h],
+		_ => [w, h],
+	}
+}
+
+/// Blink's `kCMarkerPaddingPx`: gap between an outside symbol marker and the
+/// content box.
+const MARKER_PADDING: i32 = 7;
+
+/// Default content width of a text field without CSS width (Chrome's
+/// `size=20` at the UA font is about this wide).
+const DEFAULT_INPUT_WIDTH: f32 = 150.0;
+
+impl TraversePartialTree for Tree<'_> {
+	type ChildIter<'b>
+		= std::iter::Copied<std::slice::Iter<'b, taffy::NodeId>>
+	where
+		Self: 'b;
+
+	fn child_ids(&self, parent: taffy::NodeId) -> Self::ChildIter<'_> {
+		self.kids(parent).iter().copied()
+	}
+
+	fn child_count(&self, parent: taffy::NodeId) -> usize {
+		self.kids(parent).len()
+	}
+
+	fn get_child_id(&self, parent: taffy::NodeId, index: usize) -> taffy::NodeId {
+		self.kids(parent)[index]
+	}
+}
+
+impl LayoutPartialTree for Tree<'_> {
+	type CoreContainerStyle<'b>
+		= &'b Style
+	where
+		Self: 'b;
+	type CustomIdent = String;
+
+	fn get_core_container_style(&self, id: taffy::NodeId) -> Self::CoreContainerStyle<'_> {
+		self.style(id)
+	}
+
+	fn resolve_calc_value(&self, val: *const (), basis: f32) -> f32 {
+		convert::resolve_calc(val, basis, self.doc.viewport)
+	}
+
+	fn set_unrounded_layout(&mut self, id: taffy::NodeId, layout: &Layout) {
+		*self.layout_mut(id) = *layout;
+	}
+
+	fn compute_child_layout(&mut self, id: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
+		self.dispatch(id, inputs, None)
+	}
+}
+
+impl CacheTree for Tree<'_> {
+	fn cache_get(&mut self, id: taffy::NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
+		self.cache_mut(id).get(input)
+	}
+
+	fn cache_store(&mut self, id: taffy::NodeId, input: &LayoutInput, output: LayoutOutput) {
+		self.cache_mut(id).store(input, output);
+	}
+
+	fn cache_clear(&mut self, id: taffy::NodeId) {
+		let _ = self.cache_mut(id).clear();
+	}
+}
+
+impl LayoutBlockContainer for Tree<'_> {
+	type BlockContainerStyle<'b>
+		= &'b Style
+	where
+		Self: 'b;
+	type BlockItemStyle<'b>
+		= &'b Style
+	where
+		Self: 'b;
+
+	fn get_block_container_style(&self, id: taffy::NodeId) -> Self::BlockContainerStyle<'_> {
+		self.style(id)
+	}
+
+	fn get_block_child_style(&self, id: taffy::NodeId) -> Self::BlockItemStyle<'_> {
+		self.style(id)
+	}
+
+	fn compute_block_child_layout(
+		&mut self,
+		id: taffy::NodeId,
+		inputs: LayoutInput,
+		ctx: Option<&mut BlockContext<'_>>,
+	) -> LayoutOutput {
+		self.dispatch(id, inputs, ctx)
+	}
+}
+
+impl LayoutFlexboxContainer for Tree<'_> {
+	type FlexboxContainerStyle<'b>
+		= &'b Style
+	where
+		Self: 'b;
+	type FlexboxItemStyle<'b>
+		= &'b Style
+	where
+		Self: 'b;
+
+	fn get_flexbox_container_style(&self, id: taffy::NodeId) -> Self::FlexboxContainerStyle<'_> {
+		self.style(id)
+	}
+
+	fn get_flexbox_child_style(&self, id: taffy::NodeId) -> Self::FlexboxItemStyle<'_> {
+		self.style(id)
+	}
+}
+
+impl LayoutGridContainer for Tree<'_> {
+	type GridContainerStyle<'b>
+		= &'b Style
+	where
+		Self: 'b;
+	type GridItemStyle<'b>
+		= &'b Style
+	where
+		Self: 'b;
+
+	fn get_grid_container_style(&self, id: taffy::NodeId) -> Self::GridContainerStyle<'_> {
+		self.style(id)
+	}
+
+	fn get_grid_child_style(&self, id: taffy::NodeId) -> Self::GridItemStyle<'_> {
+		self.style(id)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Dirty processing and structure
+
+/// Classifies a node: (kind, atomic inline-level, absolute, fixed).
+fn classify(doc: &Document, n: NodeId) -> (Kind, bool, bool, bool) {
+	let node = &doc.nodes[n];
+	if node.is_text() {
+		return (Kind::Text, false, false, false);
+	}
+	let cs = &node.style.computed;
+	let display = cs.keyword(P::Display).unwrap_or(K::Inline);
+	if display == K::None {
+		return (Kind::Hidden, false, false, false);
+	}
+	let fixed = cs.is(P::Position, K::Fixed);
+	let absolute = fixed || cs.is(P::Position, K::Absolute);
+	if node.pseudo == Some(PseudoElement::Marker) && !cs.is(P::ListStylePosition, K::Inside) {
+		return (Kind::Marker, false, false, false);
+	}
+	let inline_level =
+		!absolute && matches!(display, K::Inline | K::InlineBlock | K::InlineFlex | K::InlineGrid);
+	let kind = match node.tag() {
+		Some(Tag::Input) => Kind::Input,
+		Some(Tag::Img | Tag::Svg) => Kind::Leaf,
+		_ => match display {
+			K::Contents => Kind::Contents,
+			K::Inline if !absolute => Kind::Inline,
+			K::InlineFlex | K::Flex => Kind::Flex,
+			K::InlineGrid | K::Grid => Kind::Grid,
+			K::Table => Kind::Table,
+			K::TableRowGroup | K::TableHeaderGroup => Kind::Group,
+			K::TableRow => Kind::Row,
+			_ => Kind::Block,
+		},
+	};
+	(kind, inline_level && kind != Kind::Inline && kind != Kind::Contents, absolute, fixed)
+}
+
+/// Re-converts `n`'s style and classification.
+fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
+	let (kind, atomic, absolute, fixed) = classify(doc, n);
+	let cs = computed(doc, n);
+	let display = match kind {
+		Kind::Hidden => Display::None,
+		Kind::Flex => Display::Flex,
+		Kind::Grid => Display::Grid,
+		_ if cs.is(P::Display, K::FlowRoot) => Display::FlowRoot,
+		_ => Display::Block,
+	};
+	let tag = doc.nodes[n].tag();
+	let flags = BoxFlags {
+		display,
+		absolute,
+		replaced: matches!(tag, Some(Tag::Img | Tag::Svg | Tag::Input)),
+		table: kind == Kind::Table,
+	};
+	let style = if matches!(kind, Kind::Text | Kind::Inline | Kind::Contents | Kind::Marker) {
+		convert::anonymous_style()
+	} else {
+		convert::taffy_style(&cs, flags, doc.viewport)
+	};
+	let data = &mut doc.nodes[n].layout.data;
+	data.style = style;
+	data.computed = Some(cs);
+	data.kind = kind;
+	data.atomic = atomic;
+	data.absolute = absolute;
+	data.fixed = fixed;
+	data.styled = pass;
+	data.input = None;
+}
+
+/// Appends `n`'s children to `out`, flattening `display: contents`.
+fn flatten(doc: &Document, n: NodeId, out: &mut Vec<NodeId>) {
+	for &c in &doc.nodes[n].children {
+		if doc.nodes[c].layout.data.kind == Kind::Contents {
+			flatten(doc, c, out);
+		} else {
+			out.push(c);
+		}
+	}
+}
+
+/// Collects positioned descendants of inline element `n` (they are laid out
+/// by the IFC owner).
+fn positioned_in_inline(
+	doc: &Document,
+	n: NodeId,
+	absolute: &mut Vec<NodeId>,
+	fixed: &mut Vec<NodeId>,
+) {
+	for &c in &doc.nodes[n].children {
+		let d = &doc.nodes[c].layout.data;
+		if d.fixed {
+			fixed.push(c);
+		} else if d.absolute {
+			absolute.push(c);
+		} else if matches!(d.kind, Kind::Inline | Kind::Contents) {
+			positioned_in_inline(doc, c, absolute, fixed);
+		}
+	}
+}
+
+/// Whether `n` is the containing block of its absolutely positioned
+/// descendants: positioned, or transformed.
+fn establishes_containing_block(doc: &Document, n: NodeId) -> bool {
+	let cs = &doc.nodes[n].style.computed;
+	!cs.is(P::Position, K::Static)
+		|| matches!(cs.get(P::Transform), Value::Transforms(list) if !list.is_empty())
+}
+
+/// Whether a run consists only of collapsible white space.
+fn whitespace_only(doc: &Document, run: &[NodeId]) -> bool {
+	run.iter().all(|&c| match &doc.nodes[c].kind {
+		NodeKind::Text(t) => t
+			.chars()
+			.all(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{c}')),
+		NodeKind::Element(_) => false,
+	})
+}
+
+/// One entry of a flow container's child list.
+enum Entry {
+	/// An element box.
+	Box(NodeId),
+	/// A run of inline-level content.
+	Run(Vec<NodeId>),
+}
+
+/// Rebuilds `n`'s Taffy children, anonymous boxes and out-of-flow list.
+fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
+	let kind = doc.nodes[n].layout.data.kind;
+	let old_anons = std::mem::take(&mut doc.nodes[n].layout.data.anons);
+	let mut children = std::mem::take(&mut doc.nodes[n].layout.data.children);
+	let mut out_of_flow = std::mem::take(&mut doc.nodes[n].layout.data.out_of_flow);
+	children.clear();
+	out_of_flow.clear();
+	let mut anons = Vec::new();
+	let mut items = Vec::new();
+	match kind {
+		Kind::Table | Kind::Group | Kind::Row => {
+			flatten(doc, n, &mut items);
+			for c in items {
+				if !matches!(doc.nodes[c].layout.data.kind, Kind::Hidden | Kind::Text | Kind::Marker) {
+					children.push(tid(c));
+				}
+			}
+		},
+		Kind::Block | Kind::Flex | Kind::Grid => {
+			flatten(doc, n, &mut items);
+			let flex_like = kind != Kind::Block;
+			let mut entries = Vec::new();
+			let mut absolute = Vec::new();
+			let mut run = Vec::new();
+			for c in items {
+				let d = &doc.nodes[c].layout.data;
+				match d.kind {
+					Kind::Hidden => {},
+					Kind::Marker => out_of_flow.push(c),
+					_ if d.fixed => out_of_flow.push(c),
+					_ if d.absolute => absolute.push(c),
+					Kind::Text | Kind::Inline => {
+						if d.kind == Kind::Inline {
+							positioned_in_inline(doc, c, &mut absolute, &mut out_of_flow);
+						}
+						run.push(c);
+					},
+					_ if d.atomic && !flex_like => run.push(c),
+					_ => {
+						if !run.is_empty() {
+							entries.push(Entry::Run(std::mem::take(&mut run)));
+						}
+						entries.push(Entry::Box(c));
+					},
+				}
+			}
+			if !run.is_empty() {
+				entries.push(Entry::Run(run));
+			}
+			if !absolute.is_empty() && !establishes_containing_block(doc, n) {
+				let positioned_ancestor = doc
+					.ancestors(n)
+					.any(|a| establishes_containing_block(doc, a));
+				debug_assert!(
+					!positioned_ancestor,
+					"absolute children must be parented under their containing block"
+				);
+				if !positioned_ancestor {
+					// No positioned ancestor: the initial containing block (the
+					// viewport rect at the root), laid out after the flow like
+					// `position: fixed`.
+					out_of_flow.append(&mut absolute);
+				}
+			}
+			let has_boxes = flex_like || entries.iter().any(|e| matches!(e, Entry::Box(_)));
+			let preserve = matches!(
+				doc.nodes[n].style.computed.keyword(P::WhiteSpace),
+				Some(K::Pre | K::PreWrap | K::BreakSpaces)
+			);
+			let restyled = doc.nodes[n].layout.data.styled == pass;
+			let mut ordered: Vec<(i32, taffy::NodeId)> = Vec::new();
+			for entry in entries {
+				match entry {
+					Entry::Box(c) => {
+						let order = match doc.nodes[c].style.computed.get(P::Order) {
+							crate::css::Value::Integer(i) => *i,
+							_ => 0,
+						};
+						ordered.push((order, tid(c)));
+					},
+					Entry::Run(run) => {
+						if has_boxes && !preserve && whitespace_only(doc, &run) {
+							continue;
+						}
+						let reused = old_anons
+							.iter()
+							.copied()
+							.find(|&k| !anons.contains(&k) && doc.layout.anon[k].children == run);
+						let key = if let Some(k) = reused {
+							let dirty =
+								restyled || run.iter().any(|&c| doc.nodes[c].layout.data.stamp == pass);
+							let a = &mut doc.layout.anon[k];
+							if dirty || a.flex_item != flex_like {
+								a.invalidate();
+							}
+							a.flex_item = flex_like;
+							k
+						} else {
+							doc.layout.anon.insert(AnonBox::new(n, run, flex_like))
+						};
+						anons.push(key);
+						ordered.push((0, aid(key)));
+					},
+				}
+			}
+			if flex_like {
+				ordered.sort_by_key(|&(order, _)| order);
+			}
+			children.extend(ordered.into_iter().map(|(_, id)| id));
+			children.extend(absolute.into_iter().map(tid));
+		},
+		_ => {},
+	}
+	for k in old_anons {
+		if !anons.contains(&k) {
+			doc.layout.anon.remove(k);
+		}
+	}
+	let data = &mut doc.nodes[n].layout.data;
+	data.children = children;
+	data.anons = anons;
+	data.out_of_flow = out_of_flow;
+}
+
+/// Processes dirty nodes: re-converts styles, invalidates caches along the
+/// ancestor chains and rebuilds container structure.
+fn prepare(doc: &mut Document) {
+	doc.layout.pass += 1;
+	let pass = doc.layout.pass;
+	let mut dirty = std::mem::take(&mut doc.layout.dirty_nodes);
+	dirty.clear();
+	let mut stack = vec![doc.root()];
+	while let Some(n) = stack.pop() {
+		let node = &doc.nodes[n];
+		if node.dirty.contains(Dirty::LAYOUT) || node.layout.data.styled == 0 {
+			dirty.push(n);
+		}
+		// `svg` content is painted, not laid out: it gets no CSS boxes.
+		if node.tag() != Some(Tag::Svg) {
+			stack.extend_from_slice(&node.children);
+		}
+	}
+	for &n in &dirty {
+		convert_node(doc, n, pass);
+		doc.nodes[n].dirty.remove(Dirty::LAYOUT);
+	}
+	let mut rebuild = Vec::new();
+	for &n in &dirty {
+		let mut at = Some(n);
+		while let Some(node) = at {
+			let data = &mut doc.nodes[node].layout.data;
+			if data.stamp == pass {
+				break;
+			}
+			data.stamp = pass;
+			let _ = data.cache.clear();
+			rebuild.push(node);
+			at = doc.nodes[node].parent;
+		}
+	}
+	for n in rebuild {
+		build_children(doc, n, pass);
+	}
+	let nodes = &doc.nodes;
+	doc.layout.anon.retain(|_, a| nodes.contains_key(a.holder));
+	doc.layout.dirty_nodes = dirty;
+}
+
+/// A full relayout pass.
+pub(super) fn run(doc: &mut Document) {
+	prepare(doc);
+	let root = doc.root();
+	let viewport = doc.viewport;
+	let mut tree = Tree { doc };
+	compute_root_layout(&mut tree, tid(root), Size {
+		width:  AvailableSpace::Definite(viewport[0]),
+		height: AvailableSpace::Definite(viewport[1]),
+	});
+	tree.emit_box(root, None, [0.0, 0.0]);
+}

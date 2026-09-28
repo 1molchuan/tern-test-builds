@@ -1,0 +1,475 @@
+use std::rc::Rc;
+
+use super::{AnimPlayState, Fill, KeyframeSpec, Timing, restyled, tick};
+use crate::{
+	ComputedStyle, Document, NodeId, Tag,
+	css::{self, Length, Property as P, TimingFunction, Value},
+	style::Vars,
+};
+
+/// A document with one styled `div` and a keyframes sheet. Styles are set
+/// directly (the harness plays the style stage), so no restyle runs.
+struct Harness {
+	doc:    Document,
+	node:   NodeId,
+	styled: bool,
+}
+
+impl Harness {
+	fn new(sheet: &str) -> Self {
+		let mut doc = Document::new();
+		let node = doc.create(Tag::Div);
+		let body = doc.body();
+		doc.append(body, node);
+		let errors = doc.add_sheet("test.css", sheet, 0);
+		assert!(errors.is_empty(), "{errors:?}");
+		Self { doc, node, styled: false }
+	}
+
+	/// Runs the style-change hook like the style stage, then stores the base.
+	fn restyle(&mut self, new: ComputedStyle) {
+		let old = Rc::clone(&self.doc.nodes[self.node].style.base);
+		let old = self.styled.then_some(&*old);
+		let styles = &self.doc.styles;
+		restyled(
+			&mut self.doc.nodes,
+			&mut self.doc.anim,
+			self.doc.now,
+			self.node,
+			old,
+			&new,
+			|name| styles.keyframes(name),
+		);
+		self.doc.nodes[self.node].style.base = Rc::new(new);
+		self.styled = true;
+	}
+
+	/// Moves the node to the end of its parent (DOM `append` of an attached
+	/// node).
+	fn reappend(&mut self) {
+		let parent = self.doc.parent(self.node).expect("attached");
+		self.doc.append(parent, self.node);
+	}
+
+	/// Advances the timeline; returns whether animations keep running.
+	fn at(&mut self, ms: f64) -> bool {
+		self.doc.now = ms;
+		tick(&mut self.doc)
+	}
+
+	fn value(&self, p: P) -> Option<Value> {
+		self.doc.nodes[self.node]
+			.anim
+			.overlay()
+			.iter()
+			.find(|(q, _)| *q == p)
+			.map(|(_, v)| v.clone())
+	}
+
+	fn opacity(&self) -> Option<f32> {
+		match self.value(P::Opacity) {
+			Some(Value::Number(n)) => Some(n),
+			None => None,
+			other => panic!("unexpected opacity {other:?}"),
+		}
+	}
+
+	fn animate(&mut self, frames: Vec<KeyframeSpec>, timing: Timing) -> super::AnimId {
+		self.doc.animate(self.node, frames, timing)
+	}
+}
+
+fn style(decls: &[(P, &str)]) -> ComputedStyle {
+	let mut s = ComputedStyle::initial();
+	for (p, text) in decls {
+		for (q, v) in css::parse_expanded(*p, text).expect("valid css") {
+			s.set(q, v);
+		}
+	}
+	s
+}
+
+fn opacity_frame(offset: Option<f32>, value: &str) -> KeyframeSpec {
+	KeyframeSpec { offset, easing: None, props: vec![(P::Opacity, value.to_owned())] }
+}
+
+#[track_caller]
+fn assert_close(actual: Option<f32>, expected: f32) {
+	let actual = actual.expect("value animated");
+	assert!((actual - expected).abs() < 1e-3, "expected {expected}, got {actual}");
+}
+
+#[test]
+fn transition_samples_linearly_and_ends() {
+	let mut h = Harness::new("");
+	h.restyle(style(&[(P::Transition, "opacity .3s linear"), (P::Opacity, "0")]));
+	assert_eq!(h.opacity(), None, "first style never transitions");
+	h.restyle(style(&[(P::Transition, "opacity .3s linear"), (P::Opacity, "1")]));
+	assert_eq!(h.opacity(), Some(0.0), "first frame shows the start value");
+	assert!(h.at(150.0));
+	assert_close(h.opacity(), 0.5);
+	assert!(!h.at(300.0), "finished transitions stop requesting frames");
+	assert_eq!(h.opacity(), None);
+}
+
+#[test]
+fn transition_delay_fills_backwards_and_zero_duration_skips() {
+	let mut h = Harness::new("");
+	h.restyle(style(&[(P::Transition, "opacity .2s linear .1s"), (P::Opacity, "0")]));
+	h.restyle(style(&[(P::Transition, "opacity .2s linear .1s"), (P::Opacity, "1")]));
+	assert!(h.at(50.0));
+	assert_eq!(h.opacity(), Some(0.0));
+	h.at(200.0);
+	assert_close(h.opacity(), 0.5);
+	h.at(300.0);
+	assert_eq!(h.opacity(), None);
+
+	// Uncovered properties and zero combined durations do not transition.
+	h.restyle(style(&[(P::Transition, "opacity 0s .0s"), (P::Opacity, "0")]));
+	assert_eq!(h.opacity(), None);
+	h.restyle(style(&[(P::Transition, "transform .3s"), (P::Opacity, "1")]));
+	assert_eq!(h.opacity(), None);
+	assert!(!h.at(310.0));
+}
+
+#[test]
+fn reversing_mid_flight_shortens_the_return() {
+	let mut h = Harness::new("");
+	h.restyle(style(&[(P::Transition, "opacity 1s linear"), (P::Opacity, "0")]));
+	h.restyle(style(&[(P::Transition, "opacity 1s linear"), (P::Opacity, "1")]));
+	h.at(500.0);
+	assert_close(h.opacity(), 0.5);
+	h.restyle(style(&[(P::Transition, "opacity 1s linear"), (P::Opacity, "0")]));
+	assert_close(h.opacity(), 0.5);
+	h.at(750.0);
+	assert_close(h.opacity(), 0.25);
+	assert!(!h.at(1000.0), "the reversed transition runs half the duration");
+	assert_eq!(h.opacity(), None);
+}
+
+#[test]
+fn retargeting_starts_from_the_current_value() {
+	let mut h = Harness::new("");
+	h.restyle(style(&[(P::Transition, "opacity 1s linear"), (P::Opacity, "0")]));
+	h.restyle(style(&[(P::Transition, "opacity 1s linear"), (P::Opacity, "1")]));
+	h.at(500.0);
+	h.restyle(style(&[(P::Transition, "opacity 1s linear"), (P::Opacity, ".3")]));
+	h.at(1000.0);
+	assert_close(h.opacity(), 0.4);
+	assert!(h.at(1499.0));
+	assert!(!h.at(1500.0));
+}
+
+#[test]
+fn cubic_bezier_out_easing() {
+	let mut h = Harness::new("");
+	h.restyle(style(&[(P::Transition, "opacity 1s cubic-bezier(.16,1,.3,1)"), (P::Opacity, "0")]));
+	h.restyle(style(&[(P::Transition, "opacity 1s cubic-bezier(.16,1,.3,1)"), (P::Opacity, "1")]));
+	h.at(500.0);
+	let expected = TimingFunction::CubicBezier(0.16, 1.0, 0.3, 1.0).evaluate(0.5);
+	assert!(expected > 0.9, "out-expo-like curve is nearly done halfway");
+	assert_close(h.opacity(), expected);
+}
+
+#[test]
+fn transform_list_transitions_to_none() {
+	let mut h = Harness::new("");
+	let t = "transform .1s linear";
+	h.restyle(style(&[(P::Transition, t), (P::Transform, "translateY(6px) scale(.985)")]));
+	h.restyle(style(&[(P::Transition, t), (P::Transform, "none")]));
+	h.at(50.0);
+	let Some(Value::Transforms(list)) = h.value(P::Transform) else {
+		panic!("transform not animated");
+	};
+	let m = css::transform_matrix(&list, &css::LengthContext::default(), 100.0, 100.0);
+	assert!((m[13] - 3.0).abs() < 1e-3, "ty {}", m[13]);
+	assert!((m[0] - 0.9925).abs() < 1e-4, "sx {}", m[0]);
+}
+
+#[test]
+fn display_none_cancels_css_effects() {
+	let mut h = Harness::new("@keyframes p { from { opacity: 0 } to { opacity: 1 } }");
+	h.restyle(style(&[(P::Animation, "p 1s linear infinite"), (P::Transition, "color 1s")]));
+	h.restyle(style(&[
+		(P::Animation, "p 1s linear infinite"),
+		(P::Transition, "color 1s"),
+		(P::Color, "red"),
+	]));
+	assert!(h.value(P::Color).is_some() && h.opacity().is_some());
+	h.restyle(style(&[(P::Animation, "p 1s linear infinite"), (P::Display, "none")]));
+	assert!(h.doc.nodes[h.node].anim.overlay().is_empty());
+	assert!(!h.at(100.0));
+	// Rendering again restarts the animation from its beginning.
+	h.restyle(style(&[(P::Animation, "p 1s linear infinite")]));
+	h.at(350.0);
+	assert_close(h.opacity(), 0.25);
+}
+
+#[test]
+fn keyframes_with_per_keyframe_easing() {
+	let mut h = Harness::new(
+		"@keyframes k {
+			0% { opacity: 0; animation-timing-function: linear }
+			50% { opacity: 1; animation-timing-function: steps(2, end) }
+			100% { opacity: 0 }
+		}",
+	);
+	h.restyle(style(&[(P::Animation, "k 1s ease")]));
+	assert_eq!(h.opacity(), Some(0.0));
+	h.at(250.0);
+	assert_close(h.opacity(), 0.5);
+	h.at(600.0);
+	assert_close(h.opacity(), 1.0);
+	h.at(800.0);
+	assert_close(h.opacity(), 0.5);
+	assert!(!h.at(1000.0));
+	assert_eq!(h.opacity(), None, "fill none drops the value at the end");
+}
+
+#[test]
+fn shared_offsets_implicit_keyframes_and_vars() {
+	let sheet = "@keyframes beat { 0% { opacity: 0 } 70%, 100% { opacity: 1 } }
+		@keyframes bump { 30% { opacity: var(--o) } }";
+	let mut h = Harness::new(sheet);
+	h.restyle(style(&[(P::Animation, "beat 1s linear")]));
+	h.at(350.0);
+	assert_close(h.opacity(), 0.5);
+	h.at(850.0);
+	assert_close(h.opacity(), 1.0);
+
+	let mut h = Harness::new(sheet);
+	let mut s = style(&[(P::Animation, "bump 1s linear")]);
+	let mut vars = Vars::default();
+	vars.insert(Rc::from("--o"), Rc::from(".5"));
+	s.vars = Rc::new(vars);
+	h.restyle(s);
+	h.at(150.0);
+	assert_close(h.opacity(), 0.75);
+	h.at(650.0);
+	assert_close(h.opacity(), 0.75);
+}
+
+#[test]
+fn fill_modes_and_delays() {
+	let sheet = "@keyframes g { from { opacity: 1 } to { opacity: 0 } }";
+	let mut h = Harness::new(sheet);
+	h.restyle(style(&[(P::Animation, "g 1s linear .5s both")]));
+	assert_eq!(h.opacity(), Some(1.0));
+	h.at(250.0);
+	assert_eq!(h.opacity(), Some(1.0));
+	h.at(1000.0);
+	assert_close(h.opacity(), 0.5);
+	assert!(!h.at(1500.0));
+	assert_eq!(h.opacity(), Some(0.0));
+	h.at(3000.0);
+	assert_eq!(h.opacity(), Some(0.0));
+
+	let mut h = Harness::new(sheet);
+	h.restyle(style(&[(P::Animation, "g 1s linear .5s")]));
+	h.at(250.0);
+	assert_eq!(h.opacity(), None);
+	h.at(1000.0);
+	assert_close(h.opacity(), 0.5);
+	h.at(1600.0);
+	assert_eq!(h.opacity(), None);
+}
+
+#[test]
+fn infinite_alternate_and_negative_delay() {
+	let sheet = "@keyframes p { from { opacity: 0 } to { opacity: 1 } }";
+	let mut h = Harness::new(sheet);
+	h.restyle(style(&[(P::Animation, "p 100ms linear infinite alternate")]));
+	assert!(h.at(25.0));
+	assert_close(h.opacity(), 0.25);
+	h.at(125.0);
+	assert_close(h.opacity(), 0.75);
+	assert!(h.at(1030.0));
+	assert_close(h.opacity(), 0.3);
+
+	let mut h = Harness::new(sheet);
+	h.restyle(style(&[(P::Animation, "p 100ms linear -50ms infinite")]));
+	assert_close(h.opacity(), 0.5);
+}
+
+#[test]
+fn animation_restarts_only_when_its_name_is_re_added() {
+	let mut h = Harness::new("@keyframes p { from { opacity: 0 } to { opacity: 1 } }");
+	let on = || style(&[(P::Animation, "p 100ms linear")]);
+	h.restyle(on());
+	h.at(50.0);
+	assert_close(h.opacity(), 0.5);
+	h.restyle(on());
+	h.at(60.0);
+	assert_close(h.opacity(), 0.6);
+	h.restyle(style(&[]));
+	assert_eq!(h.opacity(), None);
+	h.restyle(on());
+	h.at(110.0);
+	assert_close(h.opacity(), 0.5);
+}
+
+#[test]
+fn waapi_even_offsets_pause_seek_and_finish() {
+	let mut h = Harness::new("");
+	h.restyle(style(&[]));
+	let frames = vec![opacity_frame(None, "0"), opacity_frame(None, "1"), opacity_frame(None, ".5")];
+	let id = h.animate(frames, Timing { duration: 1000.0, ..Timing::default() });
+	assert_eq!(h.opacity(), Some(0.0));
+	assert_eq!(h.doc.anim_duration(id), Some(1000.0));
+	h.at(250.0);
+	assert_close(h.opacity(), 0.5);
+	h.at(750.0);
+	assert_close(h.opacity(), 0.75);
+
+	h.doc.anim_pause(id);
+	assert!(!h.at(900.0), "paused animations need no frames");
+	assert_close(h.opacity(), 0.75);
+	assert_eq!(h.doc.anim_current_time(id), Some(750.0));
+	assert_eq!(h.doc.anim_state(id), Some(AnimPlayState::Paused));
+	h.doc.anim_seek(id, 500.0);
+	assert_close(h.opacity(), 1.0);
+
+	h.doc.anim_play(id);
+	assert_eq!(h.doc.anim_state(id), Some(AnimPlayState::Running));
+	assert!(h.at(1150.0));
+	assert_close(h.opacity(), 0.75);
+	assert!(h.doc.take_finished().is_empty());
+	assert!(!h.at(1400.0));
+	assert_eq!(h.doc.take_finished(), vec![id]);
+	assert!(h.doc.take_finished().is_empty());
+	assert_eq!(h.opacity(), None);
+	assert_eq!(h.doc.anim_state(id), None);
+}
+
+#[test]
+fn waapi_fill_forwards_is_replaced_by_later_fill() {
+	let mut h = Harness::new("");
+	h.restyle(style(&[]));
+	let fill = |duration| Timing { duration, fill: Fill::Forwards, ..Timing::default() };
+	let a = h.animate(vec![opacity_frame(None, "0"), opacity_frame(None, ".4")], fill(100.0));
+	let b = h.animate(vec![opacity_frame(None, ".6"), opacity_frame(None, ".8")], fill(200.0));
+	h.at(150.0);
+	assert_close(h.opacity(), 0.75);
+	assert_eq!(h.doc.anim_state(a), Some(AnimPlayState::Finished));
+	assert!(!h.at(200.0));
+	assert_eq!(h.doc.take_finished(), vec![a, b]);
+	assert_eq!(h.doc.anim_state(a), None, "fully replaced");
+	assert_eq!(h.doc.anim_state(b), Some(AnimPlayState::Finished));
+	assert_close(h.opacity(), 0.8);
+	h.doc.anim_cancel(b);
+	assert_eq!(h.opacity(), None);
+}
+
+#[test]
+fn waapi_neutral_keyframes_shorthands_and_vars() {
+	let mut h = Harness::new("@keyframes p { from { opacity: 0 } to { opacity: 1 } }");
+	let mut s = style(&[(P::Animation, "p 100ms linear infinite")]);
+	let mut vars = Vars::default();
+	vars.insert(Rc::from("--r"), Rc::from("10px"));
+	s.vars = Rc::new(vars);
+	h.restyle(s);
+	// The single keyframe at 50% animates from and to the underlying value,
+	// which here is the CSS animation beneath.
+	let dip = KeyframeSpec {
+		offset: Some(0.5),
+		easing: None,
+		props:  vec![(P::Opacity, "1".into()), (P::BorderRadius, "var(--r)".into())],
+	};
+	let id = h.animate(vec![dip], Timing { duration: 100.0, ..Timing::default() });
+	h.at(25.0);
+	// Underlying 0.25 at 25 ms, halfway to the keyframe value 1.
+	assert_close(h.opacity(), 0.625);
+	assert_eq!(
+		h.value(P::BorderTopLeftRadius),
+		Some(Value::Radius(Length::Px(5.0), Length::Px(5.0)))
+	);
+	h.doc.anim_finish(id);
+	assert_eq!(h.doc.take_finished(), vec![id]);
+	assert_eq!(h.value(P::BorderTopLeftRadius), None);
+	assert_close(h.opacity(), 0.25);
+}
+
+#[test]
+fn moving_a_node_restarts_its_css_animations() {
+	let mut h = Harness::new("@keyframes p { from { opacity: 0 } to { opacity: 1 } }");
+	h.restyle(style(&[(P::Animation, "p 100ms linear infinite")]));
+	h.at(50.0);
+	assert_close(h.opacity(), 0.5);
+
+	// `parent.append(child)` of an attached child: removed and re-inserted.
+	h.reappend();
+	assert_eq!(h.opacity(), None, "disconnection cancels CSS animations at once");
+	assert!(h.at(60.0));
+	assert_close(h.opacity(), 0.0);
+	h.at(85.0);
+	assert_close(h.opacity(), 0.25);
+}
+
+#[test]
+fn moving_a_node_keeps_waapi_animations() {
+	let mut h = Harness::new("");
+	h.restyle(style(&[]));
+	let id = h.animate(vec![opacity_frame(None, "0"), opacity_frame(None, "1")], Timing {
+		duration: 100.0,
+		..Timing::default()
+	});
+	h.at(40.0);
+	h.reappend();
+	h.at(50.0);
+	assert_close(h.opacity(), 0.5);
+	assert_eq!(h.doc.anim_state(id), Some(AnimPlayState::Running));
+}
+
+#[test]
+fn moved_node_does_not_transition_from_its_old_style() {
+	let mut h = Harness::new("");
+	let t = "opacity 100ms linear";
+	h.restyle(style(&[(P::Transition, t), (P::Opacity, "0")]));
+	h.restyle(style(&[(P::Transition, t), (P::Opacity, "1")]));
+	h.at(50.0);
+	assert_close(h.opacity(), 0.5);
+
+	h.reappend();
+	assert_eq!(h.opacity(), None, "disconnection cancels transitions");
+	h.at(60.0);
+	// The re-inserted element's first style (e.g. inherited from a new parent)
+	// has no before-change style.
+	h.restyle(style(&[(P::Transition, t), (P::Opacity, ".2")]));
+	assert_eq!(h.opacity(), None);
+	h.at(70.0);
+	// Later changes transition normally again.
+	h.restyle(style(&[(P::Transition, t), (P::Opacity, ".6")]));
+	h.at(120.0);
+	assert_close(h.opacity(), 0.4);
+}
+
+#[test]
+fn removed_nodes_drop_their_animations() {
+	let mut h = Harness::new("");
+	h.restyle(style(&[]));
+	let id = h.animate(vec![opacity_frame(None, "0"), opacity_frame(None, "1")], Timing {
+		duration: 100.0,
+		..Timing::default()
+	});
+	h.doc.remove(h.node);
+	assert!(!h.at(50.0));
+	assert_eq!(h.doc.anim_state(id), None);
+	h.doc.anim_pause(id);
+	h.doc.anim_cancel(id);
+}
+
+#[test]
+fn update_requests_frames_for_transitions_its_own_restyle_starts() {
+	let mut doc = Document::new();
+	let errors =
+		doc.add_sheet("test.css", ".a{opacity:0;transition:opacity 100ms linear}.a.on{opacity:1}", 0);
+	assert!(errors.is_empty(), "{errors:?}");
+	let node = doc.create(Tag::Div);
+	doc.add_class(node, "a");
+	let body = doc.body();
+	doc.append(body, node);
+	assert!(!doc.update(0.0), "nothing runs before the class change");
+	doc.add_class(node, "on");
+	assert!(doc.update(16.0), "the transition started by this update's restyle needs frames");
+	assert!(!doc.update(200.0), "the finished transition needs none");
+}

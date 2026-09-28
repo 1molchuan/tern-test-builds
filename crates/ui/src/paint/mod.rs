@@ -1,0 +1,337 @@
+//! Painting: turns the laid-out tree into a [`gfx::Scene`].
+//!
+//! Follows CSS painting order (stacking contexts from positioned z-index,
+//! opacity < 1, transforms, filters, backdrop filters, masks, blend modes and
+//! `will-change`), emits backgrounds, borders, shadows, text, custom
+//! [`Painter`] content and replaced content (inline SVG subtrees through
+//! [`svg`]), and wraps effect groups in
+//! [`gfx::Layer`]s; the renderer reuses each layer's raster across frames
+//! while its content is unchanged. Repaints are driven by
+//! [`crate::Dirty::PAINT`]. The same property trees drive [`client_rect`]
+//! (`getBoundingClientRect`) and [`hit_test`].
+//!
+//! Layer policy: a stacking context gets a layer when it has opacity < 1, a
+//! non-translation transform (translations fold into coordinates), a
+//! filter, backdrop filter, gradient mask (not the rim idiom, which paints
+//! as a ring), a blend mode, or `will-change: transform/opacity`. Transformed
+//! layers are rasterized at their screen scale and translation once those
+//! settle (see `Emitter::raster`).
+
+mod background;
+mod convert;
+mod emit;
+mod geometry;
+mod hit;
+mod masks;
+mod order;
+pub mod svg;
+mod svg_image;
+mod text;
+mod turbulence;
+
+use std::{cell::Cell, rc::Rc};
+
+use rustc_hash::FxHashMap;
+
+pub use self::{
+	hit::{client_rect, hit_test, to_local},
+	masks::MaskCache,
+};
+use crate::{
+	ComputedStyle, Dirty, Document, ImageKey, NodeId,
+	css::{Invalidation, Property},
+	gfx, text as txt,
+};
+
+/// Custom content painter installed with [`Document::set_painter`].
+pub type Painter = Rc<dyn Fn(&mut PaintCx<'_>)>;
+
+/// What a [`Painter`] draws with.
+///
+/// Coordinates are the scene's current space
+/// (the node's transform, clip and layer are already applied): draw relative
+/// to [`PaintCx::content`] / [`PaintCx::origin`], never assuming 0,0.
+pub struct PaintCx<'a> {
+	/// Display list to append to.
+	pub scene:   &'a mut gfx::Scene,
+	/// The node being painted.
+	pub node:    NodeId,
+	/// Border-box top-left in scene coordinates.
+	pub origin:  [f32; 2],
+	/// The content box in scene coordinates.
+	pub content: gfx::Rect,
+	/// The node's computed style (for `color`, `stroke`, `stroke-width`, …).
+	pub style:   &'a ComputedStyle,
+	/// Device pixels per CSS px.
+	pub scale:   f32,
+	/// Document time in ms (for painters that animate).
+	pub now:     f64,
+	/// The document, for image lookups and reading other nodes.
+	pub doc:     &'a Document,
+	/// Fonts (for painters that shape text).
+	pub fonts:   &'a mut txt::FontSystem,
+	gpu:         &'a gfx::Gpu,
+	renderer:    &'a mut gfx::Renderer,
+	masks:       &'a mut MaskCache,
+	frame:       u64,
+	animate:     &'a Cell<bool>,
+}
+
+impl PaintCx<'_> {
+	/// The renderer handle of a registered image, once uploaded.
+	pub fn image(&self, key: ImageKey) -> Option<gfx::ImageId> {
+		self.doc.images.get(&key).and_then(|entry| entry.uploaded)
+	}
+
+	/// A cached A8 mask for `(key, size_px)`, rasterized by `draw` (alpha of
+	/// the pixmap) and uploaded on a miss.
+	pub fn vector_mask(
+		&mut self,
+		key: u64,
+		size_px: [u32; 2],
+		draw: &dyn Fn(&mut tiny_skia::PixmapMut<'_>),
+	) -> Option<gfx::ImageId> {
+		self
+			.masks
+			.get_or_insert(key, size_px, self.frame, self.gpu, self.renderer, draw)
+	}
+
+	/// A cached premultiplied RGBA raster for `(key, size_px)`, drawn with
+	/// `draw` into a transparent pixmap on a miss (diagrams, pictures). Draw
+	/// it with `scene.image`.
+	pub fn raster_image(
+		&mut self,
+		key: u64,
+		size_px: [u32; 2],
+		draw: &dyn Fn(&mut tiny_skia::PixmapMut<'_>),
+	) -> Option<gfx::ImageId> {
+		self
+			.masks
+			.get_or_insert_color(key, size_px, self.frame, self.gpu, self.renderer, draw)
+	}
+
+	/// The cached raster for `(key, size_px)` from [`Self::raster_image`] or
+	/// [`Self::insert_raster_image`], without drawing on a miss.
+	pub fn cached_raster_image(&mut self, key: u64, size_px: [u32; 2]) -> Option<gfx::ImageId> {
+		self.masks.get_color(key, size_px, self.frame)
+	}
+
+	/// Uploads a premultiplied RGBA raster drawn elsewhere (e.g. on a worker
+	/// thread) as the cached raster for `(key, size_px)`; `rgba_premul` holds
+	/// `size_px[0] * size_px[1] * 4` bytes.
+	pub fn insert_raster_image(
+		&mut self,
+		key: u64,
+		size_px: [u32; 2],
+		rgba_premul: Vec<u8>,
+	) -> gfx::ImageId {
+		self
+			.masks
+			.insert_color(key, size_px, rgba_premul, self.frame, self.gpu, self.renderer)
+	}
+
+	/// Asks for another frame and a repaint of this node (time-based painters).
+	pub fn request_frame(&self) {
+		self.animate.set(true);
+	}
+}
+
+/// Per-node paint bookkeeping.
+#[derive(Clone, Debug, Default)]
+pub struct NodePaint {
+	/// Bumped whenever the node's painted output changes (keys cached ink
+	/// bounds).
+	pub generation: u64,
+	/// Style at the last paint invalidation (detects composite-only changes).
+	style:          Option<Rc<ComputedStyle>>,
+}
+
+/// How a transformed layer was rasterized at the last build (for the
+/// scale / translation settling in `Emitter::raster`).
+#[derive(Clone, Copy, Debug)]
+pub struct Raster {
+	/// Ideal raster scale (texels per CSS px).
+	ideal:       f32,
+	/// Raster scale used.
+	scale:       f32,
+	/// Raster translation used (texel fractions).
+	offset:      [f32; 2],
+	/// Screen position of the layer's local origin (viewport CSS px).
+	translation: [f32; 2],
+}
+
+/// Caches reused across builds.
+#[derive(Default)]
+pub struct Caches {
+	masks:  MaskCache,
+	svgs:   svg_image::SvgCache,
+	ink:    FxHashMap<NodeId, (u64, gfx::Rect)>,
+	/// SVG `text` boxes (user space) measured at their last paint.
+	texts:  FxHashMap<NodeId, gfx::Rect>,
+	/// Per transformed layer root: its raster at the last build.
+	raster: FxHashMap<NodeId, Raster>,
+	glyphs: Vec<gfx::GlyphInstance>,
+	spans:  Vec<text::SpanInfo>,
+	nodes:  Vec<NodeId>,
+}
+
+/// Document-wide paint state.
+#[derive(Default)]
+pub struct PaintState {
+	/// Something needs repainting.
+	pub dirty:     bool,
+	/// The last built display list.
+	pub scene:     gfx::Scene,
+	/// SVG filters referenced by `backdrop-filter: url(#id)` / `filter:
+	/// url(#id)`, keyed by id without `#`: displacement lenses the app
+	/// registers (the page's `#lens` / `#xlens`). Unregistered or not yet
+	/// uploaded lenses are skipped.
+	pub lens:      FxHashMap<String, Lens>,
+	/// Whether the last build painted something time-based (caret, scrollbar
+	/// fade, animating painters) and wants another frame.
+	pub animating: bool,
+	plan:          order::Plan,
+	caches:        Caches,
+	frame:         u64,
+	timed:         Vec<NodeId>,
+	dirty_nodes:   Vec<NodeId>,
+}
+
+/// A displacement filter for `url(#id)` references (an SVG `feImage` +
+/// `feDisplacementMap` lens).
+///
+/// The app registers it in [`PaintState::lens`] (glass bar, expanded
+/// surface) so page CSS like `backdrop-filter: url(#lens)` refracts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lens {
+	/// The displacement map, registered with [`Document::add_image`]
+	/// (straight RGBA, R/G = x/y offset around 128).
+	pub map:      ImageKey,
+	/// Displacement scale per output channel (R, G, B), logical px.
+	pub scale:    [f32; 3],
+	/// Blur sigma applied to the source before displacing, logical px.
+	pub pre_blur: f32,
+}
+
+impl Lens {
+	/// The renderer filter once the map is uploaded.
+	fn resolve(&self, doc: &Document) -> Option<gfx::Filter> {
+		let map = doc.images.get(&self.map)?.uploaded?;
+		Some(gfx::Filter::Displacement { map, scale: self.scale, pre_blur: self.pre_blur })
+	}
+}
+
+/// Resolves a `url(#id)` filter reference (id without `#`) through
+/// [`PaintState::lens`].
+pub(crate) fn lens_filter(doc: &Document, id: &str) -> Option<gfx::Filter> {
+	doc.paint.lens.get(id)?.resolve(doc)
+}
+
+/// Whether `style` paints any background (color or image layer).
+fn has_background(style: &ComputedStyle) -> bool {
+	style.color(Property::BackgroundColor).a > 0.0
+		|| matches!(style.get(Property::BackgroundImage), crate::css::Value::Images(l) if l.iter().any(|i| *i != crate::css::Image::None))
+}
+
+/// The element whose background paints the canvas: the root, or the body
+/// when the root's background is transparent (CSS Backgrounds 3 §2.11.2).
+pub(crate) fn canvas_source(doc: &Document) -> NodeId {
+	let root = doc.root();
+	if has_background(&doc.node(root).style.computed) {
+		root
+	} else {
+		doc.body()
+	}
+}
+
+/// The canvas background color hosts should clear with.
+pub fn canvas_color(doc: &Document) -> gfx::Color {
+	convert::prop_color(&doc.node(canvas_source(doc)).style.computed, Property::BackgroundColor)
+}
+/// Whether anything but composite-only properties differ.
+fn paint_changed(old: &ComputedStyle, new: &ComputedStyle) -> bool {
+	old.iter().zip(new.iter()).any(|((p, a), (_, b))| {
+		a != b && p.invalidation() != Invalidation::Composite && p != Property::ZIndex
+	})
+}
+
+/// Bumps generations for dirty nodes: the node itself (unless only its
+/// composite properties changed) and every ancestor (whose rasters contain
+/// it).
+fn invalidate(doc: &mut Document) {
+	let mut dirty = std::mem::take(&mut doc.paint.dirty_nodes);
+	dirty.clear();
+	for (id, n) in &mut doc.nodes {
+		if n.dirty.contains(Dirty::PAINT) {
+			n.dirty.remove(Dirty::PAINT);
+			dirty.push(id);
+		}
+	}
+	dirty.append(&mut doc.paint.timed);
+	for &id in &dirty {
+		let Some(n) = doc.nodes.get_mut(id) else {
+			continue;
+		};
+		let style = Rc::clone(&n.style.computed);
+		let own = match &n.paint.style {
+			Some(old) if Rc::ptr_eq(old, &style) => true,
+			Some(old) => paint_changed(old, &style) || n.dirty.contains(Dirty::LAYOUT),
+			None => true,
+		};
+		n.paint.style = Some(style);
+		if own {
+			n.paint.generation += 1;
+		}
+		let mut at = n.parent;
+		while let Some(p) = at {
+			let pn = &mut doc.nodes[p];
+			pn.paint.generation += 1;
+			at = pn.parent;
+		}
+	}
+	doc.paint.dirty_nodes = dirty;
+}
+
+/// Rebuilds [`PaintState::scene`], rasterizing and uploading images on first
+/// use.
+pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
+	invalidate(doc);
+	doc.paint.dirty = false;
+	doc.paint.frame += 1;
+	let frame = doc.paint.frame;
+	let mut scene = std::mem::take(&mut doc.paint.scene);
+	let mut plan = std::mem::take(&mut doc.paint.plan);
+	let mut caches = std::mem::take(&mut doc.paint.caches);
+	let mut timed = std::mem::take(&mut doc.paint.timed);
+	let mut fonts = std::mem::take(&mut doc.fonts);
+	scene.clear();
+	timed.clear();
+	plan.build(doc);
+	let animating = {
+		let mut e = emit::Emitter::new(
+			doc,
+			&mut scene,
+			&mut fonts,
+			gpu,
+			renderer,
+			&mut caches,
+			frame,
+			&mut timed,
+		);
+		e.run(&plan);
+		e.animating
+	};
+	caches.svgs.evict(renderer, frame);
+	caches.masks.evict(renderer, frame);
+	caches.ink.retain(|id, _| doc.nodes.contains_key(*id));
+	caches.texts.retain(|id, _| doc.nodes.contains_key(*id));
+	caches.raster.retain(|id, _| doc.nodes.contains_key(*id));
+	doc.fonts = fonts;
+	let ps = &mut doc.paint;
+	ps.scene = scene;
+	ps.plan = plan;
+	ps.caches = caches;
+	ps.animating = animating || !timed.is_empty();
+	ps.dirty = ps.animating;
+	ps.timed = timed;
+}

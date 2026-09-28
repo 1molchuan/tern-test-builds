@@ -1,0 +1,1097 @@
+//! The document tree: nodes, the DOM-shaped mutation API, and [`Ui`], which
+//! pairs a document with an app's event handlers.
+
+use std::{
+	borrow::Cow,
+	ops::{Deref, DerefMut},
+	rc::Rc,
+};
+
+use rustc_hash::FxHashMap;
+use slotmap::SlotMap;
+use smallvec::SmallVec;
+
+use crate::{Atom, Event, EventKind, Painter, anim, css, gfx, input, layout, paint, style, text};
+
+slotmap::new_key_type! {
+	/// Handle to a node in a [`Document`]. Stays valid until the node is removed; a removed
+	/// node's id never aliases a later node (slotmap versioning).
+	pub struct NodeId;
+}
+
+/// Element kinds. `ui!` maps a lowercase tag to its CamelCase variant (`h1` →
+/// `H1`, `linearGradient` → `LinearGradient`).
+///
+/// SVG content tags (`g` … `text`, see [`Tag::is_svg_content`]) only render
+/// inside an `svg` element, which paints them natively (see
+/// [`crate::paint`]'s SVG module docs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[expect(missing_docs, reason = "variants are the HTML tag names")]
+pub enum Tag {
+	Html,
+	Body,
+	Div,
+	Span,
+	A,
+	Hr,
+	Blockquote,
+	Section,
+	Header,
+	Footer,
+	Nav,
+	Aside,
+	Main,
+	Article,
+	Figure,
+	Label,
+	Button,
+	I,
+	B,
+	Strong,
+	Em,
+	Del,
+	Mark,
+	P,
+	Ul,
+	Ol,
+	Li,
+	H1,
+	H2,
+	H3,
+	H4,
+	Pre,
+	Code,
+	Kbd,
+	Table,
+	Thead,
+	Tbody,
+	Tr,
+	Th,
+	Td,
+	Dl,
+	Dt,
+	Dd,
+	Input,
+	Img,
+	Svg,
+	G,
+	Defs,
+	LinearGradient,
+	Stop,
+	Path,
+	Circle,
+	Line,
+	Rect,
+	Mask,
+	Text,
+}
+
+impl Tag {
+	/// The lowercase HTML name, as type selectors spell it.
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Html => "html",
+			Self::Body => "body",
+			Self::Div => "div",
+			Self::Span => "span",
+			Self::Section => "section",
+			Self::Header => "header",
+			Self::Footer => "footer",
+			Self::Nav => "nav",
+			Self::Aside => "aside",
+			Self::Main => "main",
+			Self::Article => "article",
+			Self::Figure => "figure",
+			Self::Label => "label",
+			Self::Button => "button",
+			Self::I => "i",
+			Self::B => "b",
+			Self::Strong => "strong",
+			Self::Em => "em",
+			Self::Del => "del",
+			Self::Mark => "mark",
+			Self::P => "p",
+			Self::Ul => "ul",
+			Self::Ol => "ol",
+			Self::Li => "li",
+			Self::H1 => "h1",
+			Self::H2 => "h2",
+			Self::H3 => "h3",
+			Self::H4 => "h4",
+			Self::Pre => "pre",
+			Self::Code => "code",
+			Self::Kbd => "kbd",
+			Self::Table => "table",
+			Self::Thead => "thead",
+			Self::Tbody => "tbody",
+			Self::Tr => "tr",
+			Self::Th => "th",
+			Self::Td => "td",
+			Self::Dl => "dl",
+			Self::Dt => "dt",
+			Self::Dd => "dd",
+			Self::Input => "input",
+			Self::Img => "img",
+			Self::Svg => "svg",
+			Self::A => "a",
+			Self::Hr => "hr",
+			Self::Blockquote => "blockquote",
+			Self::G => "g",
+			Self::Defs => "defs",
+			Self::LinearGradient => "linearGradient",
+			Self::Stop => "stop",
+			Self::Path => "path",
+			Self::Circle => "circle",
+			Self::Line => "line",
+			Self::Rect => "rect",
+			Self::Mask => "mask",
+			Self::Text => "text",
+		}
+	}
+
+	/// Whether this is an SVG element below `svg`: styled by the cascade, never
+	/// laid out, painted by the enclosing `svg`'s content painter. Layout,
+	/// style invalidation and paint use it to keep SVG subtrees off the CSS box
+	/// pipeline.
+	pub const fn is_svg_content(self) -> bool {
+		matches!(
+			self,
+			Self::G
+				| Self::Defs
+				| Self::LinearGradient
+				| Self::Stop
+				| Self::Path
+				| Self::Circle
+				| Self::Line
+				| Self::Rect
+				| Self::Mask
+				| Self::Text
+		)
+	}
+}
+
+/// What a node is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NodeKind {
+	/// An element with a tag.
+	Element(Tag),
+	/// A text node (styled by its parent element).
+	Text(String),
+}
+
+/// An attribute value. `Bool(false)` means the attribute is absent.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AttrValue {
+	/// Text value.
+	Str(Cow<'static, str>),
+	/// Presence flag (`hidden`, `checked`); `true` matches `[attr]` with value
+	/// `""`.
+	Bool(bool),
+	/// Numeric value; matches attribute selectors by its shortest decimal text.
+	Num(f64),
+}
+
+impl AttrValue {
+	/// The value as attribute-selector text (`None` when absent).
+	pub fn text(&self) -> Option<Cow<'_, str>> {
+		match self {
+			Self::Str(s) => Some(Cow::Borrowed(s)),
+			Self::Bool(true) => Some(Cow::Borrowed("")),
+			Self::Bool(false) => None,
+			Self::Num(n) => Some(Cow::Owned(n.to_string())),
+		}
+	}
+}
+
+impl From<&'static str> for AttrValue {
+	fn from(s: &'static str) -> Self {
+		Self::Str(Cow::Borrowed(s))
+	}
+}
+impl From<String> for AttrValue {
+	fn from(s: String) -> Self {
+		Self::Str(Cow::Owned(s))
+	}
+}
+impl From<Cow<'static, str>> for AttrValue {
+	fn from(s: Cow<'static, str>) -> Self {
+		Self::Str(s)
+	}
+}
+impl From<bool> for AttrValue {
+	fn from(b: bool) -> Self {
+		Self::Bool(b)
+	}
+}
+impl From<f64> for AttrValue {
+	fn from(n: f64) -> Self {
+		Self::Num(n)
+	}
+}
+impl From<f32> for AttrValue {
+	fn from(n: f32) -> Self {
+		Self::Num(f64::from(n))
+	}
+}
+impl From<i32> for AttrValue {
+	fn from(n: i32) -> Self {
+		Self::Num(f64::from(n))
+	}
+}
+impl From<u32> for AttrValue {
+	fn from(n: u32) -> Self {
+		Self::Num(f64::from(n))
+	}
+}
+impl From<usize> for AttrValue {
+	fn from(n: usize) -> Self {
+		Self::Num(n as f64)
+	}
+}
+
+/// Inline style declarations (`el.style.cssText`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InlineStyle(pub Vec<css::Declaration>);
+
+impl From<&str> for InlineStyle {
+	fn from(src: &str) -> Self {
+		let (declarations, errors) = css::parse_inline(src);
+		debug_assert!(errors.is_empty(), "invalid inline style {src:?}: {errors:?}");
+		Self(declarations)
+	}
+}
+impl From<String> for InlineStyle {
+	fn from(src: String) -> Self {
+		Self::from(src.as_str())
+	}
+}
+impl From<&String> for InlineStyle {
+	fn from(src: &String) -> Self {
+		Self::from(src.as_str())
+	}
+}
+impl From<Vec<css::Declaration>> for InlineStyle {
+	fn from(declarations: Vec<css::Declaration>) -> Self {
+		Self(declarations)
+	}
+}
+
+/// Interaction state flags that `:hover`, `:active`, `:focus`, `:focus-visible`
+/// and `:focus-within` match against. Maintained by [`crate::input`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ElementState(u8);
+
+impl ElementState {
+	/// Primary button is pressed on the element or a descendant.
+	pub const ACTIVE: Self = Self(1 << 1);
+	/// The element has keyboard focus.
+	pub const FOCUS: Self = Self(1 << 2);
+	/// Focus should show a ring (keyboard-initiated focus, or any focused text
+	/// input).
+	pub const FOCUS_VISIBLE: Self = Self(1 << 3);
+	/// The element or a descendant has focus.
+	pub const FOCUS_WITHIN: Self = Self(1 << 4);
+	/// Pointer is over the element or a descendant.
+	pub const HOVER: Self = Self(1);
+
+	/// Whether every flag in `flags` is set.
+	pub const fn contains(self, flags: Self) -> bool {
+		self.0 & flags.0 == flags.0
+	}
+
+	/// Sets or clears `flags`.
+	pub const fn set(&mut self, flags: Self, on: bool) {
+		if on {
+			self.0 |= flags.0;
+		} else {
+			self.0 &= !flags.0;
+		}
+	}
+}
+
+/// Pending work for a node, consumed by the pipeline stages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Dirty(u8);
+
+impl Dirty {
+	/// Animated values changed: re-apply the animation overlay onto the base
+	/// style.
+	pub const ANIMATED: Self = Self(1 << 2);
+	/// Some descendant has `STYLE` or `ANIMATED` set (lets restyle skip clean
+	/// subtrees).
+	pub const DESCENDANT: Self = Self(1 << 1);
+	/// SVG presentation attributes changed: re-run the cascade with the cached
+	/// selector matches (no re-match), set by [`Document::set_attr`].
+	pub const HINTS: Self = Self(1 << 5);
+	/// Box geometry must be recomputed.
+	pub const LAYOUT: Self = Self(1 << 3);
+	/// The node's painted output changed (invalidates cached layers containing
+	/// it).
+	pub const PAINT: Self = Self(1 << 4);
+	/// The node and its subtree need the cascade re-run (classes, attributes,
+	/// state or inline style changed; selectors may depend on ancestors).
+	pub const STYLE: Self = Self(1);
+
+	/// Whether every flag in `flags` is set.
+	pub const fn contains(self, flags: Self) -> bool {
+		self.0 & flags.0 == flags.0
+	}
+
+	/// Whether any flag in `flags` is set.
+	pub const fn intersects(self, flags: Self) -> bool {
+		self.0 & flags.0 != 0
+	}
+
+	/// Sets `flags`.
+	pub const fn insert(&mut self, flags: Self) {
+		self.0 |= flags.0;
+	}
+
+	/// Clears `flags`.
+	pub const fn remove(&mut self, flags: Self) {
+		self.0 &= !flags.0;
+	}
+}
+
+impl std::ops::BitOr for Dirty {
+	type Output = Self;
+
+	fn bitor(self, rhs: Self) -> Self {
+		Self(self.0 | rhs.0)
+	}
+}
+
+/// Handle to an image registered with [`Document::add_image`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ImageKey(u64);
+
+/// A registered image: pixel data until uploaded, then the renderer's id.
+#[derive(Debug)]
+pub struct ImageEntry {
+	/// Pixels awaiting upload (taken by [`Document::prepare_images`]).
+	pub pending:  Option<gfx::ImageData>,
+	/// Renderer handle once uploaded.
+	pub uploaded: Option<gfx::ImageId>,
+	/// Pixel size.
+	pub size:     [u32; 2],
+}
+
+/// One node of the document.
+pub struct Node {
+	/// Element or text.
+	pub kind:         NodeKind,
+	/// Parent node (`None` for the root and detached subtrees).
+	pub parent:       Option<NodeId>,
+	/// Children in document order, including generated pseudo-element nodes
+	/// (`::before` first, `::marker` before it, `::after` last).
+	pub children:     Vec<NodeId>,
+	/// Set on nodes the style stage generates for `::before`, `::after` and
+	/// `::marker`. They are styled from the pseudo-element rules, laid out and
+	/// painted like elements, skipped by DOM text/child APIs, and
+	/// created/removed only by [`crate::style`].
+	pub pseudo:       Option<css::PseudoElement>,
+	/// Class list in insertion order, without duplicates.
+	pub classes:      SmallVec<[Atom; 4]>,
+	/// Attributes in insertion order.
+	pub attrs:        SmallVec<[(Atom, AttrValue); 2]>,
+	/// Inline style declarations (highest-priority normal declarations).
+	pub inline_style: Vec<css::Declaration>,
+	/// Interaction state for pseudo-classes.
+	pub state:        ElementState,
+	/// Pending pipeline work.
+	pub dirty:        Dirty,
+	/// Scroll offset `[left, top]` in CSS px (scroll containers only).
+	pub scroll:       [f32; 2],
+	/// Custom content painter (icons, diagrams, strokes), drawn in the content
+	/// box above the background and borders and below children.
+	pub painter:      Option<Painter>,
+	/// Natural size of replaced content (`svg`, `img`, painters), used when CSS
+	/// leaves the size `auto`.
+	pub intrinsic:    Option<[f32; 2]>,
+	/// Cascade output.
+	pub style:        style::NodeStyle,
+	/// Running transitions and animations.
+	pub anim:         anim::NodeAnim,
+	/// Box geometry.
+	pub layout:       layout::NodeLayout,
+	/// Paint caches and layer bookkeeping.
+	pub paint:        paint::NodePaint,
+	/// Text-field and pointer bookkeeping.
+	pub input:        input::NodeInput,
+}
+
+impl Node {
+	fn new(kind: NodeKind) -> Self {
+		Self {
+			kind,
+			parent: None,
+			children: Vec::new(),
+			pseudo: None,
+			classes: SmallVec::new(),
+			attrs: SmallVec::new(),
+			inline_style: Vec::new(),
+			state: ElementState::default(),
+			dirty: Dirty::STYLE | Dirty::LAYOUT | Dirty::PAINT,
+			scroll: [0.0; 2],
+			painter: None,
+			intrinsic: None,
+			style: style::NodeStyle::default(),
+			anim: anim::NodeAnim::default(),
+			layout: layout::NodeLayout::default(),
+			paint: paint::NodePaint::default(),
+			input: input::NodeInput::default(),
+		}
+	}
+
+	/// The element tag (`None` for text nodes).
+	pub const fn tag(&self) -> Option<Tag> {
+		match self.kind {
+			NodeKind::Element(tag) => Some(tag),
+			NodeKind::Text(_) => None,
+		}
+	}
+
+	/// Whether this is a text node.
+	pub const fn is_text(&self) -> bool {
+		matches!(self.kind, NodeKind::Text(_))
+	}
+
+	/// Whether the class list contains `class`.
+	pub fn has_class(&self, class: Atom) -> bool {
+		self.classes.contains(&class)
+	}
+
+	/// The attribute value, if present.
+	pub fn attr(&self, name: Atom) -> Option<&AttrValue> {
+		self
+			.attrs
+			.iter()
+			.find(|(n, _)| *n == name)
+			.map(|(_, v)| v)
+			.filter(|v| **v != AttrValue::Bool(false))
+	}
+}
+
+/// A retained document: `html > body > …`, styled by registered stylesheets.
+pub struct Document {
+	/// All nodes, attached or not.
+	pub nodes:          SlotMap<NodeId, Node>,
+	root:               NodeId,
+	body:               NodeId,
+	/// Viewport size in CSS px.
+	pub viewport:       [f32; 2],
+	/// Device pixels per CSS px.
+	pub scale:          f32,
+	/// `prefers-reduced-motion: reduce`.
+	pub reduced_motion: bool,
+	/// Document timeline time in ms (set by [`Document::update`]).
+	pub now:            f64,
+	/// Fonts for shaping and glyph rasterization.
+	pub fonts:          text::FontSystem,
+	/// Registered images.
+	pub images:         FxHashMap<ImageKey, ImageEntry>,
+	next_image:         u64,
+	/// Stylesheets and cascade state.
+	pub styles:         style::Styles,
+	/// Animation timeline state.
+	pub anim:           anim::AnimState,
+	/// Layout state.
+	pub layout:         layout::LayoutState,
+	/// Display list and layer caches.
+	pub paint:          paint::PaintState,
+	/// Pointer, focus and scroll state.
+	pub input:          input::InputState,
+	/// Style and layout time spent in [`Document::flush`] since a driver last
+	/// took it (frame profiling).
+	pub flush_times:    crate::FlushTimes,
+}
+
+impl Default for Document {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+impl Document {
+	/// An empty `html > body` document with a 800×600 viewport at scale 1.
+	pub fn new() -> Self {
+		let mut nodes = SlotMap::with_key();
+		let root = nodes.insert(Node::new(NodeKind::Element(Tag::Html)));
+		let body = nodes.insert(Node::new(NodeKind::Element(Tag::Body)));
+		nodes[body].parent = Some(root);
+		nodes[root].children.push(body);
+		Self {
+			nodes,
+			root,
+			body,
+			viewport: [800.0, 600.0],
+			scale: 1.0,
+			reduced_motion: false,
+			now: 0.0,
+			fonts: text::FontSystem::new(),
+			images: FxHashMap::default(),
+			next_image: 0,
+			styles: style::Styles::default(),
+			anim: anim::AnimState::default(),
+			layout: layout::LayoutState::default(),
+			paint: paint::PaintState::default(),
+			input: input::InputState::default(),
+			flush_times: crate::FlushTimes::default(),
+		}
+	}
+
+	/// The `html` element (`:root`).
+	pub const fn root(&self) -> NodeId {
+		self.root
+	}
+
+	/// The `body` element, where apps mount their UI.
+	pub const fn body(&self) -> NodeId {
+		self.body
+	}
+
+	/// The node for `id`. Panics on a removed id.
+	pub fn node(&self, id: NodeId) -> &Node {
+		&self.nodes[id]
+	}
+
+	/// Mutable node access. Callers that change styling inputs must mark the
+	/// node dirty.
+	pub fn node_mut(&mut self, id: NodeId) -> &mut Node {
+		&mut self.nodes[id]
+	}
+
+	/// Whether `id` refers to a live node.
+	pub fn contains(&self, id: NodeId) -> bool {
+		self.nodes.contains_key(id)
+	}
+
+	/// Whether `id` is connected to the document root.
+	pub fn is_attached(&self, id: NodeId) -> bool {
+		let mut at = Some(id);
+		while let Some(node) = at {
+			if node == self.root {
+				return true;
+			}
+			at = self.nodes.get(node).and_then(|n| n.parent);
+		}
+		false
+	}
+
+	/// Parent of `id`.
+	pub fn parent(&self, id: NodeId) -> Option<NodeId> {
+		self.nodes[id].parent
+	}
+
+	/// Children of `id` in order.
+	pub fn children(&self, id: NodeId) -> &[NodeId] {
+		&self.nodes[id].children
+	}
+
+	/// Ancestors of `id`, nearest first (excluding `id`).
+	pub fn ancestors(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+		std::iter::successors(self.nodes[id].parent, |&n| self.nodes[n].parent)
+	}
+
+	/// Creates a detached element.
+	pub fn create(&mut self, tag: Tag) -> NodeId {
+		let mut node = Node::new(NodeKind::Element(tag));
+		if tag.is_svg_content() {
+			// SVG content is never laid out.
+			node.dirty.remove(Dirty::LAYOUT);
+		}
+		self.nodes.insert(node)
+	}
+
+	/// Whether `id` is SVG content (an element with [`Tag::is_svg_content`] or
+	/// a text node inside one): painted by the enclosing `svg`, never laid out.
+	pub fn is_svg_content(&self, id: NodeId) -> bool {
+		let n = &self.nodes[id];
+		match n.tag() {
+			Some(tag) => tag.is_svg_content(),
+			None => n
+				.parent
+				.and_then(|p| self.nodes[p].tag())
+				.is_some_and(Tag::is_svg_content),
+		}
+	}
+
+	/// Invalidation for a change to `parent`'s child list or text: relayout for
+	/// CSS boxes, repaint for `svg` elements and SVG content (whose children are
+	/// painted, not laid out).
+	fn children_dirty(&mut self, parent: NodeId) {
+		if self.nodes[parent].tag() == Some(Tag::Svg) || self.is_svg_content(parent) {
+			self.mark_paint(parent);
+		} else {
+			self.mark_layout(parent);
+		}
+	}
+
+	/// Creates a detached text node.
+	pub fn create_text(&mut self, text: &str) -> NodeId {
+		self
+			.nodes
+			.insert(Node::new(NodeKind::Text(text.to_owned())))
+	}
+
+	/// Appends `child` as the last child of `parent`, detaching it from any
+	/// previous parent (DOM `appendChild`, including re-parenting a live
+	/// subtree).
+	pub fn append(&mut self, parent: NodeId, child: NodeId) {
+		self.insert_before(parent, child, None);
+	}
+
+	/// Inserts `child` into `parent` before `before` (or last when `None`),
+	/// detaching it first.
+	pub fn insert_before(&mut self, parent: NodeId, child: NodeId, before: Option<NodeId>) {
+		debug_assert!(parent != child, "a node cannot contain itself");
+		self.detach(child);
+		let children = &self.nodes[parent].children;
+		let index = before
+			.and_then(|b| children.iter().position(|&c| c == b))
+			.unwrap_or_else(|| {
+				// Appending lands before a generated `::after`, which always stays
+				// last.
+				match children.last() {
+					Some(&last) if self.nodes[last].pseudo == Some(css::PseudoElement::After) => {
+						children.len() - 1
+					},
+					_ => children.len(),
+				}
+			});
+		self.nodes[parent].children.insert(index, child);
+		self.nodes[child].parent = Some(parent);
+		self.mark_style(child);
+		self.children_dirty(parent);
+	}
+
+	/// Appends a new text node to `parent` and returns it.
+	pub fn append_text(&mut self, parent: NodeId, text: &str) -> NodeId {
+		let node = self.create_text(text);
+		self.append(parent, node);
+		node
+	}
+
+	/// Detaches `id` from its parent, keeping the subtree alive for
+	/// re-insertion.
+	pub fn detach(&mut self, id: NodeId) {
+		let Some(parent) = self.nodes[id].parent.take() else {
+			return;
+		};
+		self.nodes[parent].children.retain(|&c| c != id);
+		self.children_dirty(parent);
+		style::children_changed(self, parent);
+		anim::disconnected(self, id);
+	}
+
+	/// Removes `id` and its whole subtree from the document and frees them.
+	pub fn remove(&mut self, id: NodeId) {
+		self.detach(id);
+		let mut stack = vec![id];
+		while let Some(node) = stack.pop() {
+			if let Some(n) = self.nodes.remove(node) {
+				stack.extend(n.children);
+			}
+		}
+	}
+
+	/// Removes every child of `id`.
+	pub fn clear_children(&mut self, id: NodeId) {
+		let children = std::mem::take(&mut self.nodes[id].children);
+		for child in children {
+			if self.nodes[child].pseudo.is_some() {
+				self.nodes[id].children.push(child);
+			} else {
+				self.nodes[child].parent = None;
+				self.remove(child);
+			}
+		}
+		self.children_dirty(id);
+	}
+
+	/// Replaces the content of `id` with `text` (DOM `textContent = …`). On a
+	/// text node, sets its text.
+	pub fn set_text(&mut self, id: NodeId, text: &str) {
+		if let NodeKind::Text(current) = &mut self.nodes[id].kind {
+			if current != text {
+				text.clone_into(current);
+				if self.is_svg_content(id) {
+					self.mark_paint(id);
+				} else {
+					self.mark_layout(id);
+				}
+			}
+			return;
+		}
+		if let [only] = self.nodes[id].children[..]
+			&& self.nodes[only].is_text()
+		{
+			self.set_text(only, text);
+			return;
+		}
+		self.clear_children(id);
+		if !text.is_empty() {
+			self.append_text(id, text);
+		}
+	}
+
+	/// Concatenated text of `id`'s subtree (DOM `textContent`).
+	pub fn text_content(&self, id: NodeId) -> String {
+		let mut out = String::new();
+		let mut stack = vec![id];
+		while let Some(node) = stack.pop() {
+			let n = &self.nodes[node];
+			if n.pseudo.is_some() {
+				continue;
+			}
+			match &n.kind {
+				NodeKind::Text(text) => out.push_str(text),
+				NodeKind::Element(_) => stack.extend(n.children.iter().rev()),
+			}
+		}
+		out
+	}
+
+	/// Adds `class` (no-op when present).
+	pub fn add_class(&mut self, id: NodeId, class: &str) {
+		self.toggle_class(id, class, true);
+	}
+
+	/// Removes `class` (no-op when absent).
+	pub fn remove_class(&mut self, id: NodeId, class: &str) {
+		self.toggle_class(id, class, false);
+	}
+
+	/// Adds or removes `class` (DOM `classList.toggle(class, on)`).
+	pub fn toggle_class(&mut self, id: NodeId, class: &str, on: bool) {
+		let atom = Atom::new(class);
+		let classes = &mut self.nodes[id].classes;
+		let present = classes.contains(&atom);
+		if present == on {
+			return;
+		}
+		if on {
+			classes.push(atom);
+		} else {
+			classes.retain(|c| *c != atom);
+		}
+		self.mark_style(id);
+	}
+
+	/// Whether `id` has `class`.
+	pub fn has_class(&self, id: NodeId, class: &str) -> bool {
+		self.nodes[id].has_class(Atom::new(class))
+	}
+
+	/// Sets an attribute (`Bool(false)` removes it).
+	pub fn set_attr(&mut self, id: NodeId, name: &str, value: impl Into<AttrValue>) {
+		let name = Atom::new(name);
+		let value = value.into();
+		let attrs = &mut self.nodes[id].attrs;
+		match attrs.iter_mut().find(|(n, _)| *n == name) {
+			Some((_, current)) if *current == value => return,
+			Some((_, current)) => *current = value,
+			None => attrs.push((name, value)),
+		}
+		style::attr_changed(self, id, name);
+	}
+
+	/// Removes an attribute.
+	pub fn remove_attr(&mut self, id: NodeId, name: &str) {
+		let name = Atom::new(name);
+		let attrs = &mut self.nodes[id].attrs;
+		let before = attrs.len();
+		attrs.retain(|(n, _)| *n != name);
+		if attrs.len() != before {
+			style::attr_changed(self, id, name);
+		}
+	}
+
+	/// The attribute value, if present.
+	pub fn attr(&self, id: NodeId, name: &str) -> Option<&AttrValue> {
+		self.nodes[id].attr(Atom::new(name))
+	}
+
+	/// Replaces all inline declarations (DOM `el.style.cssText = …`).
+	pub fn set_style(&mut self, id: NodeId, style: impl Into<InlineStyle>) {
+		let InlineStyle(declarations) = style.into();
+		if self.nodes[id].inline_style != declarations {
+			self.nodes[id].inline_style = declarations;
+			self.mark_style(id);
+		}
+	}
+
+	/// Sets one inline property from CSS text (DOM `el.style.setProperty(name,
+	/// value)`); an empty value removes it. Shorthands expand; `var()` stays
+	/// unresolved until the cascade.
+	pub fn set_style_prop(&mut self, id: NodeId, name: &str, value: &str) {
+		let (mut declarations, errors) = css::parse_inline(&format!("{name}:{value}"));
+		debug_assert!(value.is_empty() || errors.is_empty(), "invalid {name}: {value:?}: {errors:?}");
+		if name.starts_with("--") {
+			// Custom property: replace any previous inline value of the same name.
+			let inline = &mut self.nodes[id].inline_style;
+			let before = inline.clone();
+			inline
+				.retain(|d| !matches!(&d.value, css::DeclValue::Custom { name: n, .. } if n == name));
+			inline.append(&mut declarations);
+			if *inline != before {
+				self.mark_style(id);
+			}
+			return;
+		}
+		let Some(property) = css::Property::from_name(name) else {
+			return;
+		};
+		let longhands: SmallVec<[css::Property; 8]> = if property.is_shorthand() {
+			property
+				.longhands()
+				.iter()
+				.copied()
+				.chain([property])
+				.collect()
+		} else {
+			smallvec::smallvec![property]
+		};
+		let inline = &mut self.nodes[id].inline_style;
+		inline.retain(|d| !longhands.contains(&d.property));
+		inline.append(&mut declarations);
+		self.mark_style(id);
+	}
+
+	/// Sets one typed inline longhand without parsing (hot per-frame path:
+	/// transforms, opacity, filters written by app animation loops).
+	pub fn set_style_value(&mut self, id: NodeId, property: css::Property, value: css::Value) {
+		let inline = &mut self.nodes[id].inline_style;
+		let declaration =
+			css::Declaration { property, value: css::DeclValue::Value(value), important: false };
+		match inline.iter_mut().find(|d| d.property == property) {
+			Some(existing) if *existing == declaration => return,
+			Some(existing) => *existing = declaration,
+			None => inline.push(declaration),
+		}
+		self.mark_style(id);
+	}
+
+	/// Removes one inline longhand.
+	pub fn clear_style_value(&mut self, id: NodeId, property: css::Property) {
+		let inline = &mut self.nodes[id].inline_style;
+		let before = inline.len();
+		inline.retain(|d| d.property != property);
+		if inline.len() != before {
+			self.mark_style(id);
+		}
+	}
+
+	/// Installs (or clears) a custom content painter.
+	pub fn set_painter(&mut self, id: NodeId, painter: Option<Painter>) {
+		self.nodes[id].painter = painter;
+		self.mark_paint(id);
+	}
+
+	/// Sets the natural size of replaced content.
+	pub fn set_intrinsic(&mut self, id: NodeId, size: Option<[f32; 2]>) {
+		if self.nodes[id].intrinsic != size {
+			self.nodes[id].intrinsic = size;
+			self.mark_layout(id);
+		}
+	}
+
+	/// Sets the scroll offset of a scroll container (clamping happens in
+	/// layout-aware callers).
+	pub fn set_scroll(&mut self, id: NodeId, left: f32, top: f32) {
+		if self.nodes[id].scroll != [left, top] {
+			self.nodes[id].scroll = [left, top];
+			self.mark_paint(id);
+		}
+	}
+
+	/// Registers image pixels for painters; uploaded on the next
+	/// [`Document::prepare_images`].
+	pub fn add_image(&mut self, data: gfx::ImageData) -> ImageKey {
+		let key = ImageKey(self.next_image);
+		self.next_image += 1;
+		let size = [data.width, data.height];
+		self
+			.images
+			.insert(key, ImageEntry { pending: Some(data), uploaded: None, size });
+		key
+	}
+
+	/// Unregisters an image (the renderer copy is released on the next prepare).
+	pub fn remove_image(&mut self, key: ImageKey) {
+		if let Some(entry) = self.images.get_mut(&key) {
+			entry.pending = None;
+			entry.size = [0, 0];
+		}
+	}
+
+	/// Marks `id` for a cascade re-run (and its ancestors as having dirty
+	/// descendants).
+	pub fn mark_style(&mut self, id: NodeId) {
+		self.nodes[id].dirty.insert(Dirty::STYLE);
+		self.mark_ancestors(id);
+	}
+
+	/// Marks `id` for a cascade re-run with its cached selector matches (SVG
+	/// presentation attributes changed).
+	pub fn mark_hints(&mut self, id: NodeId) {
+		self.nodes[id].dirty.insert(Dirty::HINTS);
+		self.mark_ancestors(id);
+	}
+
+	/// Marks `id` as having changed animated values.
+	pub fn mark_animated(&mut self, id: NodeId) {
+		self.nodes[id].dirty.insert(Dirty::ANIMATED);
+		self.mark_ancestors(id);
+	}
+
+	/// Marks `id` for relayout.
+	pub fn mark_layout(&mut self, id: NodeId) {
+		self.nodes[id].dirty.insert(Dirty::LAYOUT | Dirty::PAINT);
+		self.layout.dirty = true;
+		self.paint.dirty = true;
+	}
+
+	/// Marks `id` for repaint.
+	pub fn mark_paint(&mut self, id: NodeId) {
+		self.nodes[id].dirty.insert(Dirty::PAINT);
+		self.paint.dirty = true;
+	}
+
+	fn mark_ancestors(&mut self, id: NodeId) {
+		let mut at = self.nodes[id].parent;
+		while let Some(node) = at {
+			let n = &mut self.nodes[node];
+			if n.dirty.contains(Dirty::DESCENDANT) {
+				break;
+			}
+			n.dirty.insert(Dirty::DESCENDANT);
+			at = n.parent;
+		}
+		self.styles.dirty = true;
+	}
+}
+
+/// An event handler: receives the whole app mutably plus the event.
+pub type Handler<A> = Rc<dyn Fn(&mut A, &mut Event)>;
+
+/// Handlers registered on one node, by event kind.
+type NodeHandlers<A> = SmallVec<[(EventKind, Handler<A>); 2]>;
+
+/// A [`Document`] plus the event handlers of app type `A`. Derefs to the
+/// document, so every DOM method is available on it; handler-aware methods
+/// ([`Ui::on`], [`Ui::remove`]) live here.
+pub struct Ui<A: 'static> {
+	pub(crate) doc:       Document,
+	handlers:             FxHashMap<NodeId, NodeHandlers<A>>,
+	/// Timers and animation-finish callbacks ([`crate::callbacks`]).
+	pub(crate) callbacks: crate::callbacks::Callbacks<A>,
+}
+
+impl<A: 'static> Default for Ui<A> {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+impl<A: 'static> Ui<A> {
+	/// An empty UI.
+	pub fn new() -> Self {
+		Self {
+			doc:       Document::new(),
+			handlers:  FxHashMap::default(),
+			callbacks: crate::callbacks::Callbacks::default(),
+		}
+	}
+
+	/// Subscribes `handler` to `kind` events targeting `id` or bubbling through
+	/// it.
+	pub fn on(
+		&mut self,
+		id: NodeId,
+		kind: EventKind,
+		handler: impl Fn(&mut A, &mut Event) + 'static,
+	) {
+		self
+			.handlers
+			.entry(id)
+			.or_default()
+			.push((kind, Rc::new(handler)));
+	}
+
+	/// Removes every handler of `kind` on `id`.
+	pub fn off(&mut self, id: NodeId, kind: EventKind) {
+		if let Some(list) = self.handlers.get_mut(&id) {
+			list.retain(|(k, _)| *k != kind);
+		}
+	}
+
+	/// Handlers of `kind` on `id`, cloned so the caller can run them with `&mut
+	/// A`.
+	pub fn handlers(&self, id: NodeId, kind: EventKind) -> SmallVec<[Handler<A>; 2]> {
+		self
+			.handlers
+			.get(&id)
+			.map(|list| {
+				list
+					.iter()
+					.filter(|(k, _)| *k == kind)
+					.map(|(_, h)| Rc::clone(h))
+					.collect()
+			})
+			.unwrap_or_default()
+	}
+
+	/// Whether `id` has any handler of `kind`.
+	pub fn has_handler(&self, id: NodeId, kind: EventKind) -> bool {
+		self
+			.handlers
+			.get(&id)
+			.is_some_and(|list| list.iter().any(|(k, _)| *k == kind))
+	}
+
+	/// Removes `id`'s subtree and its handlers.
+	pub fn remove(&mut self, id: NodeId) {
+		let mut stack = vec![id];
+		while let Some(node) = stack.pop() {
+			self.handlers.remove(&node);
+			if let Some(n) = self.doc.nodes.get(node) {
+				stack.extend(n.children.iter().copied());
+			}
+		}
+		self.doc.remove(id);
+	}
+
+	/// Removes every child of `id` and their handlers.
+	pub fn clear_children(&mut self, id: NodeId) {
+		for child in self.doc.children(id).to_vec() {
+			if self.doc.node(child).pseudo.is_none() {
+				self.remove(child);
+			}
+		}
+	}
+
+	/// The underlying document.
+	pub const fn document(&self) -> &Document {
+		&self.doc
+	}
+
+	/// The underlying document, mutably.
+	pub const fn document_mut(&mut self) -> &mut Document {
+		&mut self.doc
+	}
+}
+
+impl<A: 'static> Deref for Ui<A> {
+	type Target = Document;
+
+	fn deref(&self) -> &Document {
+		&self.doc
+	}
+}
+
+impl<A: 'static> DerefMut for Ui<A> {
+	fn deref_mut(&mut self) -> &mut Document {
+		&mut self.doc
+	}
+}

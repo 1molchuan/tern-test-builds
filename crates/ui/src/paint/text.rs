@@ -1,0 +1,442 @@
+//! Inline content: inline element decorations (backgrounds, inset shadows,
+//! borders per fragment), `::selection` highlights, glyph runs with
+//! `color` / `background-clip: text`, text decorations, and text-field
+//! carets and IME underlines.
+
+use super::{
+	background, convert,
+	emit::{self, Emitter},
+	geometry::BoxGeom,
+};
+use crate::{
+	ComputedStyle, NodeId, Tag,
+	css::{Keyword, Property, Value},
+	gfx, input, layout, style, text,
+};
+
+/// Caret blink half-period (ms).
+const BLINK: f64 = 500.0;
+
+/// Per-span paint data of the paragraph being painted.
+#[derive(Clone, Debug, Default)]
+pub struct SpanInfo {
+	/// Whether this slot has been resolved.
+	ready:     bool,
+	/// Element whose style the span's text uses.
+	style_of:  NodeId,
+	/// Text paint (color or `background-clip: text` gradient).
+	paint:     Option<gfx::Paint>,
+	/// Glyph coverage mask (`-webkit-font-smoothing` and paint luminance).
+	mask:      text::GlyphMask,
+	/// `visibility: hidden`.
+	hidden:    bool,
+	/// Underline color, if underlined.
+	underline: Option<gfx::Color>,
+	/// Line-through color, if struck.
+	strike:    Option<gfx::Color>,
+	/// Padding-top + border-top of the innermost padded inline box around
+	/// the span: Chrome snaps that box's top, not the baseline, to whole px.
+	pad:       f32,
+}
+
+/// Paints the inline content of IFC root `root` whose border box is at
+/// `origin` (`g` is its box geometry).
+pub fn paint_inline(e: &mut Emitter<'_>, root: NodeId, origin: [f32; 2], g: &BoxGeom) {
+	let doc = e.doc;
+	let n = doc.node(root);
+	let is_input = n.tag() == Some(Tag::Input);
+	let scroll_x = if is_input {
+		n.input.scroll_x
+	} else {
+		n.scroll[0]
+	};
+	let bx = origin[0] - scroll_x;
+	let by = origin[1] - n.scroll[1];
+	for inline in n.layout.inline.iter().chain(&n.layout.anonymous) {
+		paragraph(e, root, inline, bx, by, g);
+	}
+	if is_input && let Some(inline) = &n.layout.inline {
+		field_overlays(e, root, inline, bx, by);
+	}
+}
+
+/// Paints one paragraph whose holder border box is at `(bx, by)`.
+fn paragraph(
+	e: &mut Emitter<'_>,
+	root: NodeId,
+	inline: &layout::InlineLayout,
+	bx: f32,
+	by: f32,
+	g: &BoxGeom,
+) {
+	let para = &inline.paragraph;
+	if para.lines.is_empty() {
+		return;
+	}
+	let dx = bx + inline.origin[0];
+	let dy = by + inline.origin[1];
+	e.spans.clear();
+	e.spans.resize(inline.spans.len(), SpanInfo::default());
+	decorate_inline(e, root, inline, bx, by);
+	selections(e, root, inline, dx, dy);
+	let scale = e.scale;
+	for line in &para.lines {
+		let exact = dy + line.baseline;
+		for run in &line.runs {
+			let si = run.span as usize;
+			if si >= inline.spans.len() || run.glyphs.is_empty() {
+				continue;
+			}
+			resolve(e, root, inline, si, bx, by, g);
+			let info = &e.spans[si];
+			if info.hidden {
+				continue;
+			}
+			// Chrome snaps the enclosing inline box's top (baseline minus its
+			// top padding and border) to whole CSS px in the local snapping
+			// space and paints the text that far below it, before the device
+			// scale applies.
+			let base = super::geometry::snap_from(exact - info.pad, e.snap[1]) + info.pad;
+			let Some(paint) = info.paint.clone() else {
+				continue;
+			};
+			let (underline, strike, style_of, mask) =
+				(info.underline, info.strike, info.style_of, info.mask);
+			e.glyphs.clear();
+			for glyph in &run.glyphs {
+				let ox = e.offset[0];
+				let (key, pen) =
+					para.glyph_key(e.fonts, run, glyph, mask, scale, (dx + glyph.x) * scale + ox);
+				e.glyphs.push(gfx::GlyphInstance {
+					key: gfx::GlyphKey(key.0),
+					x:   (pen - ox) / scale,
+					y:   e.snap_y(base + glyph.y),
+				});
+			}
+			e.scene.glyphs(e.glyphs, &paint);
+			if underline.is_some() || strike.is_some() {
+				let metrics = e
+					.fonts
+					.metrics(&style::text_style(&e.doc.node(style_of).style.computed));
+				let thickness =
+					emit::snap(metrics.underline_thickness.max(1.0 / scale), scale).max(1.0 / scale);
+				let x = dx + run.x;
+				if let Some(color) = underline {
+					let y = e.snap_y(base + metrics.underline_offset);
+					let r = gfx::Rect::new(x, y, run.width, thickness);
+					e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
+				}
+				if let Some(color) = strike {
+					let y = e.snap_y(base - metrics.x_height * 0.5 - thickness * 0.5);
+					let r = gfx::Rect::new(x, y, run.width, thickness);
+					e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
+				}
+			}
+		}
+	}
+}
+
+/// Whether text-field `root` is showing its placeholder.
+fn showing_placeholder(e: &Emitter<'_>, root: NodeId) -> bool {
+	let n = e.doc.node(root);
+	n.tag() == Some(Tag::Input)
+		&& n.input.value.is_empty()
+		&& n.input.preedit.is_none()
+		&& e.doc.attr(root, "placeholder").is_some()
+}
+
+/// Resolves paint data of span `si` (style, decorations propagated from
+/// inline ancestors, inline opacity, `background-clip: text`).
+fn resolve(
+	e: &mut Emitter<'_>,
+	root: NodeId,
+	inline: &layout::InlineLayout,
+	si: usize,
+	bx: f32,
+	by: f32,
+	g: &BoxGeom,
+) {
+	if e.spans[si].ready {
+		return;
+	}
+	let doc = e.doc;
+	let span = inline.spans[si];
+	let sn = doc.node(span);
+	let style_of = if sn.is_text() {
+		sn.parent.unwrap_or(root)
+	} else {
+		span
+	};
+	let own = &*doc.node(style_of).style.computed;
+	let mut color = convert::prop_color(own, Property::Color);
+	if span == root && showing_placeholder(e, root) {
+		color = doc
+			.node(root)
+			.style
+			.placeholder
+			.as_ref()
+			.map_or_else(|| color.with_alpha(0.5), |p| convert::prop_color(p, Property::Color));
+	}
+	let mut alpha = 1.0;
+	let mut underline = None;
+	let mut strike = None;
+	let mut clip_paint = None;
+	let mut pad = None;
+	let snap = e.snap;
+	let percent_base = doc.node(root).layout.width;
+	let mut at = Some(style_of);
+	while let Some(el) = at {
+		let es = &*doc.node(el).style.computed;
+		if pad.is_none() && el != root && !doc.node(el).layout.has_box {
+			let geo = inline_geom(es, gfx::Rect::default(), percent_base, [0.0, 0.0]);
+			let top = geo.padding[0] + geo.widths[0];
+			if top != 0.0 {
+				pad = Some(top);
+			}
+		}
+		if let Value::Keywords(lines) = es.get(Property::TextDecorationLine) {
+			for k in lines {
+				let c = convert::prop_color(es, Property::TextDecorationColor);
+				match k {
+					Keyword::Underline => underline = underline.or(Some(c)),
+					Keyword::LineThrough => strike = strike.or(Some(c)),
+					_ => {},
+				}
+			}
+		}
+		if clip_paint.is_none() && background::clips_to_text(es) {
+			clip_paint = if el == root {
+				background::text_paint(es, g)
+			} else if !doc.node(el).layout.has_box {
+				inline.span_rects(el).first().and_then(|r| {
+					let border = convert::rect4(*r).translate(bx, by);
+					background::text_paint(es, &inline_geom(es, border, percent_base, snap))
+				})
+			} else {
+				None
+			};
+		}
+		if el == root {
+			break;
+		}
+		alpha *= convert::opacity(es);
+		at = doc.parent(el);
+	}
+	// Blink draws `background-clip: text` as a black text clip.
+	let luminance = if clip_paint.is_some() {
+		gfx::Color::new(0.0, 0.0, 0.0, 1.0)
+	} else {
+		color
+	};
+	let mask = convert::glyph_mask(own, &gfx::Paint::Solid(luminance));
+	let paint = clip_paint.or_else(|| {
+		let c = color.with_alpha(alpha);
+		(c.a > 0.0).then_some(gfx::Paint::Solid(c))
+	});
+	let dim = |c: gfx::Color| c.with_alpha(alpha);
+	e.spans[si] = SpanInfo {
+		ready: true,
+		style_of,
+		paint,
+		mask,
+		hidden: convert::hidden(own),
+		underline: underline.map(dim),
+		strike: strike.map(dim),
+		pad: pad.unwrap_or(0.0),
+	};
+}
+
+/// Box geometry of an inline fragment `border` from the element's own
+/// border and padding.
+fn inline_geom(
+	style: &ComputedStyle,
+	border: gfx::Rect,
+	percent_base: f32,
+	at: [f32; 2],
+) -> BoxGeom {
+	let border = super::geometry::snap_rect(border, at);
+	let side = |w: Property, s: Property| {
+		if matches!(style.keyword(s), Some(Keyword::None | Keyword::Hidden) | None) {
+			0.0
+		} else {
+			style.px(w, 0.0)
+		}
+	};
+	BoxGeom {
+		border,
+		radii: convert::radii(style, border.w, border.h),
+		widths: [
+			side(Property::BorderTopWidth, Property::BorderTopStyle),
+			side(Property::BorderRightWidth, Property::BorderRightStyle),
+			side(Property::BorderBottomWidth, Property::BorderBottomStyle),
+			side(Property::BorderLeftWidth, Property::BorderLeftStyle),
+		],
+		padding: [
+			style.px(Property::PaddingTop, percent_base),
+			style.px(Property::PaddingRight, percent_base),
+			style.px(Property::PaddingBottom, percent_base),
+			style.px(Property::PaddingLeft, percent_base),
+		],
+	}
+}
+
+/// Whether an inline element paints any box decoration.
+fn decorated(style: &ComputedStyle) -> bool {
+	style.color(Property::BackgroundColor).a > 0.0
+		|| matches!(style.get(Property::BackgroundImage), Value::Images(l) if l.iter().any(|i| *i != crate::css::Image::None))
+		|| !convert::shadows(style).is_empty()
+		|| [
+			Property::BorderTopStyle,
+			Property::BorderRightStyle,
+			Property::BorderBottomStyle,
+			Property::BorderLeftStyle,
+		]
+		.iter()
+		.any(|p| !matches!(style.keyword(*p), Some(Keyword::None | Keyword::Hidden) | None))
+}
+
+/// Paints backgrounds, shadows and borders of the inline elements in the
+/// paragraph, outermost first, one box per line fragment.
+fn decorate_inline(
+	e: &mut Emitter<'_>,
+	root: NodeId,
+	inline: &layout::InlineLayout,
+	bx: f32,
+	by: f32,
+) {
+	let doc = e.doc;
+	e.nodes.clear();
+	for &span in &inline.spans {
+		let sn = doc.node(span);
+		let mut at = if sn.is_text() { sn.parent } else { Some(span) };
+		let start = e.nodes.len();
+		while let Some(el) = at {
+			if el == root {
+				break;
+			}
+			let en = doc.node(el);
+			if !en.layout.has_box && !e.nodes.contains(&el) {
+				e.nodes.push(el);
+			}
+			at = en.parent;
+		}
+		e.nodes[start..].reverse();
+	}
+	let percent_base = doc.node(root).layout.width;
+	for i in 0..e.nodes.len() {
+		let el = e.nodes[i];
+		let style = &*doc.node(el).style.computed;
+		if convert::hidden(style) || !decorated(style) {
+			continue;
+		}
+		for r in inline.span_rects(el) {
+			let border = convert::rect4(r).translate(bx, by);
+			let geo = inline_geom(style, border, percent_base, e.snap);
+			emit::paint_decorations(e, style, &geo, true);
+		}
+	}
+}
+
+/// The `::selection` background for text styled by element `el`.
+fn selection_color(e: &Emitter<'_>, el: NodeId) -> gfx::Color {
+	let n = e.doc.node(el);
+	n.style
+		.selection
+		.as_ref()
+		.map(|s| convert::prop_color(s, Property::BackgroundColor))
+		.filter(|c| c.a > 0.0)
+		.unwrap_or_else(|| convert::accent(&n.style.computed, 0.22))
+}
+
+/// Paints document selection highlights over text spans, and the focused
+/// field's selection.
+fn selections(e: &mut Emitter<'_>, root: NodeId, inline: &layout::InlineLayout, dx: f32, dy: f32) {
+	let doc = e.doc;
+	let para = &inline.paragraph;
+	let n = doc.node(root);
+	if n.tag() == Some(Tag::Input) {
+		if doc.input.focused != Some(root)
+			|| n.input.anchor == n.input.caret
+			|| showing_placeholder(e, root)
+		{
+			return;
+		}
+		let color = selection_color(e, root);
+		for r in para.selection_rects((0, n.input.anchor), (0, n.input.caret)) {
+			e.scene.fill(
+				convert::rect4(r).translate(dx, dy),
+				gfx::Radii::ZERO,
+				&gfx::Paint::Solid(color),
+			);
+		}
+		return;
+	}
+	if doc.input.selection.is_none() {
+		return;
+	}
+	for (i, &span) in inline.spans.iter().enumerate() {
+		let sn = doc.node(span);
+		if !sn.is_text() {
+			continue;
+		}
+		let Some((a, b)) = input::selection_range(doc, span) else {
+			continue;
+		};
+		if a >= b {
+			continue;
+		}
+		let color = selection_color(e, sn.parent.unwrap_or(root));
+		for r in para.selection_rects((i as u32, a), (i as u32, b)) {
+			e.scene.fill(
+				convert::rect4(r).translate(dx, dy),
+				gfx::Radii::ZERO,
+				&gfx::Paint::Solid(color),
+			);
+		}
+	}
+}
+
+/// Paints the caret (blinking) and IME underline of a focused text field.
+fn field_overlays(
+	e: &mut Emitter<'_>,
+	root: NodeId,
+	inline: &layout::InlineLayout,
+	bx: f32,
+	by: f32,
+) {
+	let doc = e.doc;
+	if doc.input.focused != Some(root) {
+		return;
+	}
+	let n = doc.node(root);
+	let style = &*n.style.computed;
+	let para = &inline.paragraph;
+	let (dx, dy) = (bx + inline.origin[0], by + inline.origin[1]);
+	let text_color = convert::prop_color(style, Property::Color);
+	let mut caret = n.input.caret;
+	if let Some(p) = &n.input.preedit {
+		let end = n.input.caret + p.text.len();
+		for r in para.selection_rects((0, n.input.caret), (0, end)) {
+			let r = convert::rect4(r).translate(dx, dy);
+			let line = gfx::Rect::new(r.x, e.snap_y(r.bottom() - 2.0), r.w, 1.0);
+			e.scene
+				.fill(line, gfx::Radii::ZERO, &gfx::Paint::Solid(text_color));
+		}
+		caret += p.cursor.map_or(p.text.len(), |c| c.1);
+	}
+	if doc.input.caret_hidden() {
+		return;
+	}
+	e.timed.push(root);
+	let phase = ((e.now - n.input.caret_epoch).max(0.0) / BLINK) as u64;
+	if phase % 2 == 1 {
+		return;
+	}
+	let color = match style.get(Property::CaretColor) {
+		Value::Color(c) => convert::color(*c),
+		_ => text_color,
+	};
+	let (x, y, h) = para.caret(0, caret);
+	let r = gfx::Rect::new(e.snap_x(dx + x), dy + y, 1.0, h);
+	e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
+}

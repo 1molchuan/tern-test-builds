@@ -1,0 +1,389 @@
+//! Input vocabulary delivered to [`App::event`](crate::App::event), shared by
+//! every host.
+
+use crate::Point;
+
+/// Mouse cursor shapes the app can request through
+/// [`Host::set_cursor`](crate::Host::set_cursor).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Cursor {
+	/// Default arrow.
+	#[default]
+	Arrow,
+	/// Pointing hand (links, buttons).
+	Pointer,
+	/// I-beam over editable or selectable text.
+	Text,
+	/// Open hand: something can be dragged.
+	Grab,
+	/// Closed hand: something is being dragged.
+	Grabbing,
+	/// Crosshair for precise picking.
+	Crosshair,
+	/// Magnifier with a plus (falls back to the arrow before macOS 15).
+	ZoomIn,
+	/// Circle-slash: the action is not allowed here.
+	NotAllowed,
+}
+
+/// Mouse button that triggered a pointer press or release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MouseButton {
+	/// Primary button.
+	Left,
+	/// Secondary button (control-click is reported as `Left` with `ctrl`).
+	Right,
+	/// Middle button / wheel click.
+	Middle,
+}
+
+/// Keyboard modifier state attached to input events.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Modifiers {
+	/// Shift is held.
+	pub shift: bool,
+	/// Control is held (the Windows/Super key on non-Apple web platforms).
+	pub ctrl:  bool,
+	/// Option (Alt) is held.
+	pub alt:   bool,
+	/// Command is held (Ctrl on non-Apple web platforms: the shortcut key).
+	pub cmd:   bool,
+}
+
+/// Gesture phase of a scroll event (`NSEventPhase`), used for both the
+/// finger phase and the momentum phase.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ScrollPhase {
+	/// Not part of a gesture (classic wheel) or no momentum.
+	#[default]
+	None,
+	/// The gesture (or momentum) started.
+	Began,
+	/// The gesture (or momentum) continued.
+	Changed,
+	/// The gesture (or momentum) ended normally.
+	Ended,
+	/// The gesture (or momentum) was cancelled.
+	Cancelled,
+	/// Fingers touched the trackpad; a gesture may begin.
+	MayBegin,
+}
+
+/// Logical key of a [`Event::Key`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Key {
+	/// A printable key; the character is `charactersIgnoringModifiers` (Shift
+	/// still applies, so ⇧⌘Z reports `'Z'`).
+	Char(char),
+	/// Return or keypad Enter.
+	Enter,
+	/// Escape.
+	Escape,
+	/// Tab.
+	Tab,
+	/// Delete-backward (the key labelled "delete").
+	Backspace,
+	/// Forward delete.
+	Delete,
+	/// Left arrow.
+	Left,
+	/// Right arrow.
+	Right,
+	/// Up arrow.
+	Up,
+	/// Down arrow.
+	Down,
+	/// Home.
+	Home,
+	/// End.
+	End,
+	/// Page Up.
+	PageUp,
+	/// Page Down.
+	PageDown,
+	/// Space bar.
+	Space,
+	/// Anything else (function keys, bare modifiers from `flagsChanged:`),
+	/// carrying the hardware `keyCode` (`kVK_*`; the web maps DOM `code` to
+	/// it, `u16::MAX` when macOS has no such key).
+	Other(u16),
+}
+
+/// Text-editing command resolved by AppKit's key bindings
+/// (`doCommandBySelector:`) or the Edit menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EditCommand {
+	/// Caret one character left.
+	MoveLeft {
+		/// Extend the selection instead of collapsing it.
+		extend: bool,
+	},
+	/// Caret one character right.
+	MoveRight {
+		/// Extend the selection instead of collapsing it.
+		extend: bool,
+	},
+	/// Caret one line up.
+	MoveUp {
+		/// Extend the selection instead of collapsing it.
+		extend: bool,
+	},
+	/// Caret one line down.
+	MoveDown {
+		/// Extend the selection instead of collapsing it.
+		extend: bool,
+	},
+	/// Caret to the previous word boundary.
+	MoveWordLeft {
+		/// Extend the selection instead of collapsing it.
+		extend: bool,
+	},
+	/// Caret to the next word boundary.
+	MoveWordRight {
+		/// Extend the selection instead of collapsing it.
+		extend: bool,
+	},
+	/// Caret to the start of the line (also paragraph start).
+	MoveLineStart {
+		/// Extend the selection instead of collapsing it.
+		extend: bool,
+	},
+	/// Caret to the end of the line (also paragraph end).
+	MoveLineEnd {
+		/// Extend the selection instead of collapsing it.
+		extend: bool,
+	},
+	/// Caret to the start of the document.
+	MoveDocStart {
+		/// Extend the selection instead of collapsing it.
+		extend: bool,
+	},
+	/// Caret to the end of the document.
+	MoveDocEnd {
+		/// Extend the selection instead of collapsing it.
+		extend: bool,
+	},
+	/// Delete the character (or selection) before the caret.
+	DeleteBackward,
+	/// Delete the character (or selection) after the caret.
+	DeleteForward,
+	/// Delete back to the previous word boundary.
+	DeleteWordBackward,
+	/// Delete forward to the next word boundary.
+	DeleteWordForward,
+	/// Delete back to the start of the line (⌘⌫).
+	DeleteToLineStart,
+	/// Insert a line break / submit.
+	InsertNewline,
+	/// Insert a tab / move focus.
+	InsertTab,
+	/// Escape / cancel.
+	Cancel,
+	/// Select everything.
+	SelectAll,
+	/// Copy the selection.
+	Copy,
+	/// Cut the selection.
+	Cut,
+	/// Paste the clipboard.
+	Paste,
+	/// Undo.
+	Undo,
+	/// Redo.
+	Redo,
+}
+
+/// Input and environment notifications delivered to
+/// [`App::event`](crate::App::event). Positions are in view points with a
+/// top-left origin.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+	/// A mouse button went down.
+	PointerDown {
+		/// Pointer position.
+		pos:    Point,
+		/// Button pressed.
+		button: MouseButton,
+		/// Click count (1 single, 2 double, …): AppKit's, or counted by the
+		/// web host with AppKit's default interval.
+		clicks: u32,
+		/// Modifier state.
+		mods:   Modifiers,
+	},
+	/// A mouse button was released.
+	PointerUp {
+		/// Pointer position.
+		pos:    Point,
+		/// Button released.
+		button: MouseButton,
+		/// Modifier state.
+		mods:   Modifiers,
+	},
+	/// The pointer moved (hover or drag).
+	PointerMove {
+		/// Pointer position.
+		pos:     Point,
+		/// Any mouse button is currently held.
+		pressed: bool,
+		/// Modifier state.
+		mods:    Modifiers,
+	},
+	/// The pointer left the view.
+	PointerLeave,
+	/// Wheel or trackpad scroll, in points, DOM `WheelEvent` sign convention:
+	/// positive `dy` scrolls toward the end (content moves up). Non-precise
+	/// wheel line deltas are multiplied by 40 like Chrome.
+	Scroll {
+		/// Pointer position.
+		pos:      Point,
+		/// Horizontal delta.
+		dx:       f64,
+		/// Vertical delta.
+		dy:       f64,
+		/// Pixel-precise (trackpad / Magic Mouse) deltas.
+		precise:  bool,
+		/// Finger phase.
+		phase:    ScrollPhase,
+		/// Momentum (inertia) phase.
+		momentum: ScrollPhase,
+		/// Modifier state.
+		mods:     Modifiers,
+	},
+	/// Trackpad pinch; `delta` is the `NSEvent.magnification` increment (on
+	/// the web, derived from Ctrl+wheel, which browsers report pinches as).
+	Magnify {
+		/// Pointer position.
+		pos:   Point,
+		/// Scale increment (0.1 = +10%).
+		delta: f64,
+	},
+	/// Raw key transition, delivered before text input and menus.
+	Key {
+		/// Logical key.
+		key:    Key,
+		/// `NSEvent.characters` (empty for modifier-only transitions).
+		chars:  String,
+		/// Modifier state.
+		mods:   Modifiers,
+		/// Auto-repeat.
+		repeat: bool,
+		/// `true` for key down, `false` for key up.
+		down:   bool,
+	},
+	/// Committed text (typing or IME commit) for the focused text field.
+	Text(String),
+	/// IME composition (marked) text; empty `text` ends the composition.
+	/// `cursor` is the IME's selected range as UTF-8 byte offsets into `text`.
+	Preedit {
+		/// Marked text.
+		text:   String,
+		/// Selected byte range inside `text`.
+		cursor: Option<(usize, usize)>,
+	},
+	/// Editing command from key bindings or the Edit menu.
+	Command(EditCommand),
+	/// The window became (`true`) or stopped being (`false`) key; on the web,
+	/// the canvas gained or lost keyboard focus.
+	WindowFocus(bool),
+	/// The window will enter (`true`) or exit (`false`) full screen; on the
+	/// web, the canvas became or stopped being the fullscreen element.
+	Fullscreen(bool),
+	/// The effective appearance (web: `prefers-color-scheme`) changed.
+	Appearance {
+		/// Dark Aqua (web: the dark color scheme) is in effect.
+		dark: bool,
+	},
+	/// The Reduce Motion accessibility setting changed.
+	ReduceMotion(bool),
+	/// The window's frame origin changed (macOS `windowDidMove:`).
+	WindowMoved,
+}
+
+/// Chrome's pixels-per-line for non-precise wheel deltas on macOS.
+#[cfg(not(windows))]
+pub const LINE_PIXELS: f64 = 40.0;
+
+/// Virtual key codes (`kVK_*` from Carbon's `Events.h`): the codes
+/// [`Key::Other`] carries on every host.
+#[allow(dead_code, reason = "each host maps a different subset")]
+pub mod vk {
+	pub const RETURN: u16 = 36;
+	pub const TAB: u16 = 48;
+	pub const SPACE: u16 = 49;
+	pub const DELETE: u16 = 51;
+	pub const ESCAPE: u16 = 53;
+	pub const RIGHT_COMMAND: u16 = 54;
+	pub const COMMAND: u16 = 55;
+	pub const SHIFT: u16 = 56;
+	pub const CAPS_LOCK: u16 = 57;
+	pub const OPTION: u16 = 58;
+	pub const CONTROL: u16 = 59;
+	pub const RIGHT_SHIFT: u16 = 60;
+	pub const RIGHT_OPTION: u16 = 61;
+	pub const RIGHT_CONTROL: u16 = 62;
+	pub const FUNCTION: u16 = 63;
+	pub const F17: u16 = 64;
+	pub const KEYPAD_ENTER: u16 = 76;
+	pub const F18: u16 = 79;
+	pub const F19: u16 = 80;
+	pub const F20: u16 = 90;
+	pub const F5: u16 = 96;
+	pub const F6: u16 = 97;
+	pub const F7: u16 = 98;
+	pub const F3: u16 = 99;
+	pub const F8: u16 = 100;
+	pub const F9: u16 = 101;
+	pub const F11: u16 = 103;
+	pub const F13: u16 = 105;
+	pub const F16: u16 = 106;
+	pub const F14: u16 = 107;
+	pub const F10: u16 = 109;
+	pub const CONTEXT_MENU: u16 = 110;
+	pub const F12: u16 = 111;
+	pub const F15: u16 = 113;
+	pub const HELP: u16 = 114;
+	pub const HOME: u16 = 115;
+	pub const PAGE_UP: u16 = 116;
+	pub const FORWARD_DELETE: u16 = 117;
+	pub const F4: u16 = 118;
+	pub const END: u16 = 119;
+	pub const F2: u16 = 120;
+	pub const PAGE_DOWN: u16 = 121;
+	pub const F1: u16 = 122;
+	pub const LEFT: u16 = 123;
+	pub const RIGHT: u16 = 124;
+	pub const DOWN: u16 = 125;
+	pub const UP: u16 = 126;
+	/// No macOS key matches the key.
+	pub const UNKNOWN: u16 = u16::MAX;
+
+	/// `kVK_F1`–`kVK_F20`, indexed by the F-key number minus one.
+	pub const FUNCTION_KEYS: [u16; 20] =
+		[F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15, F16, F17, F18, F19, F20];
+}
+
+/// Byte offset in `text` of the UTF-16 code unit index `index` (clamped).
+pub fn utf16_to_byte(text: &str, index: usize) -> usize {
+	let mut units = 0;
+	for (byte, ch) in text.char_indices() {
+		if units >= index {
+			return byte;
+		}
+		units += ch.len_utf16();
+	}
+	text.len()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn utf16_offsets_map_to_char_boundaries() {
+		let text = "a😀b";
+		assert_eq!(utf16_to_byte(text, 0), 0);
+		assert_eq!(utf16_to_byte(text, 1), 1);
+		assert_eq!(utf16_to_byte(text, 3), 5);
+		assert_eq!(utf16_to_byte(text, 9), text.len());
+	}
+}

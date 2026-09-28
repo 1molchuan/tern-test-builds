@@ -1,0 +1,561 @@
+//! Content hashing and damage: what a frame draws is summarized as hashes
+//! (per scene command, per layer subtree, per drawn item) so unchanged layer
+//! rasters and backdrop results are reused and the persistent frame is only
+//! redrawn where its pixels can differ.
+
+use std::hash::Hasher;
+
+use glam::Mat4;
+use rustc_hash::FxHasher;
+
+use crate::scene::{
+	BlendMode, Cmd, Color, Dash, Filter, Layer, Mask, Paint, Radii, Rect, Scene, Shadow, Stop, Tile,
+};
+
+/// Edge of a damage tile, device px.
+pub const TILE: u32 = 128;
+/// More damage rects than this are merged into their bounding boxes.
+const MAX_RECTS: usize = 24;
+
+/// Combines two hashes (order matters).
+pub fn mix(a: u64, b: u64) -> u64 {
+	let mut h = FxHasher::default();
+	h.write_u64(a);
+	h.write_u64(b);
+	h.finish()
+}
+
+/// Feeds a value's pixel-relevant content into a hasher.
+pub trait Feed {
+	/// Writes `self` into `h`.
+	fn feed(&self, h: &mut FxHasher);
+}
+
+impl Feed for f32 {
+	fn feed(&self, h: &mut FxHasher) {
+		h.write_u32(self.to_bits());
+	}
+}
+
+impl Feed for u64 {
+	fn feed(&self, h: &mut FxHasher) {
+		h.write_u64(*self);
+	}
+}
+
+impl Feed for bool {
+	fn feed(&self, h: &mut FxHasher) {
+		h.write_u8(u8::from(*self));
+	}
+}
+
+impl<T: Feed, const N: usize> Feed for [T; N] {
+	fn feed(&self, h: &mut FxHasher) {
+		for v in self {
+			v.feed(h);
+		}
+	}
+}
+
+impl<T: Feed> Feed for [T] {
+	fn feed(&self, h: &mut FxHasher) {
+		h.write_usize(self.len());
+		for v in self {
+			v.feed(h);
+		}
+	}
+}
+
+impl<T: Feed> Feed for Option<T> {
+	fn feed(&self, h: &mut FxHasher) {
+		match self {
+			None => h.write_u8(0),
+			Some(v) => {
+				h.write_u8(1);
+				v.feed(h);
+			},
+		}
+	}
+}
+
+impl<A: Feed, B: Feed> Feed for (A, B) {
+	fn feed(&self, h: &mut FxHasher) {
+		self.0.feed(h);
+		self.1.feed(h);
+	}
+}
+
+impl Feed for Rect {
+	fn feed(&self, h: &mut FxHasher) {
+		[self.x, self.y, self.w, self.h].feed(h);
+	}
+}
+
+impl Feed for Radii {
+	fn feed(&self, h: &mut FxHasher) {
+		[self.tl, self.tr, self.br, self.bl].feed(h);
+	}
+}
+
+impl Feed for Color {
+	fn feed(&self, h: &mut FxHasher) {
+		[self.r, self.g, self.b, self.a].feed(h);
+	}
+}
+
+impl Feed for Stop {
+	fn feed(&self, h: &mut FxHasher) {
+		self.offset.feed(h);
+		self.color.feed(h);
+	}
+}
+
+impl Feed for Tile {
+	fn feed(&self, h: &mut FxHasher) {
+		self.origin.feed(h);
+		self.size.feed(h);
+	}
+}
+
+impl Feed for Paint {
+	fn feed(&self, h: &mut FxHasher) {
+		match self {
+			Self::Solid(c) => {
+				h.write_u8(0);
+				c.feed(h);
+			},
+			Self::Linear(g) => {
+				h.write_u8(1);
+				g.start.feed(h);
+				g.end.feed(h);
+				g.stops.feed(h);
+				g.repeating.feed(h);
+				g.tile.feed(h);
+			},
+			Self::Radial(g) => {
+				h.write_u8(2);
+				g.center.feed(h);
+				g.radius.feed(h);
+				g.stops.feed(h);
+				g.tile.feed(h);
+			},
+		}
+	}
+}
+
+impl Feed for Shadow {
+	fn feed(&self, h: &mut FxHasher) {
+		self.offset.feed(h);
+		self.blur.feed(h);
+		self.spread.feed(h);
+		self.color.feed(h);
+		self.inset.feed(h);
+	}
+}
+
+impl Feed for Dash {
+	fn feed(&self, h: &mut FxHasher) {
+		self.pattern.feed(h);
+		self.offset.feed(h);
+	}
+}
+
+impl Feed for Filter {
+	fn feed(&self, h: &mut FxHasher) {
+		match *self {
+			Self::Blur(s) => {
+				h.write_u8(0);
+				s.feed(h);
+			},
+			Self::Saturate(s) => {
+				h.write_u8(1);
+				s.feed(h);
+			},
+			Self::Brightness(s) => {
+				h.write_u8(2);
+				s.feed(h);
+			},
+			Self::Opacity(s) => {
+				h.write_u8(3);
+				s.feed(h);
+			},
+			Self::DropShadow { offset, sigma, color } => {
+				h.write_u8(4);
+				offset.feed(h);
+				sigma.feed(h);
+				color.feed(h);
+			},
+			Self::Displacement { map, scale, pre_blur } => {
+				h.write_u8(5);
+				map.0.feed(h);
+				scale.feed(h);
+				pre_blur.feed(h);
+			},
+		}
+	}
+}
+
+impl Feed for Mask {
+	fn feed(&self, h: &mut FxHasher) {
+		match self {
+			Self::Linear { start, end, stops } => {
+				h.write_u8(0);
+				start.feed(h);
+				end.feed(h);
+				stops.feed(h);
+			},
+			Self::Radial { center, radius, stops } => {
+				h.write_u8(1);
+				center.feed(h);
+				radius.feed(h);
+				stops.feed(h);
+			},
+		}
+	}
+}
+
+impl Feed for BlendMode {
+	fn feed(&self, h: &mut FxHasher) {
+		h.write_u8(*self as u8);
+	}
+}
+
+impl Feed for Mat4 {
+	fn feed(&self, h: &mut FxHasher) {
+		self.to_cols_array().feed(h);
+	}
+}
+
+/// Hash of `v`.
+pub fn hash_of<T: Feed + ?Sized>(v: &T) -> u64 {
+	let mut h = FxHasher::default();
+	v.feed(&mut h);
+	h.finish()
+}
+
+/// Hash of what `layer`'s own raster depends on besides its content (how it
+/// composites — transform, opacity, blend, mask, backdrop — is excluded).
+fn raster_params(layer: &Layer, h: &mut FxHasher) {
+	layer.bounds.feed(h);
+	layer.clip.feed(h);
+	layer.filters.feed(h);
+	layer.raster_scale.feed(h);
+	layer.raster_offset.feed(h);
+}
+
+/// Hash of everything about `layer` that affects its composite into the
+/// parent (besides the raster itself).
+pub fn composite_params(layer: &Layer) -> u64 {
+	let mut h = FxHasher::default();
+	layer.transform.feed(&mut h);
+	layer.opacity.feed(&mut h);
+	layer.blend.feed(&mut h);
+	layer.mask.feed(&mut h);
+	layer.backdrop.feed(&mut h);
+	layer.backdrop_shape.feed(&mut h);
+	h.finish()
+}
+
+/// Per-command hashes of a scene.
+#[derive(Debug, Default)]
+pub struct SceneHashes {
+	/// Per command: the command's own content (drawing commands and clips).
+	pub cmd:   Vec<u64>,
+	/// Per `PushLayer` command: its subtree's raster content (raster
+	/// parameters plus every command inside, nested layers included).
+	pub layer: Vec<u64>,
+}
+
+impl SceneHashes {
+	/// Recomputes the hashes of `scene`.
+	pub fn compute(&mut self, scene: &Scene) {
+		let n = scene.cmds.len();
+		self.cmd.clear();
+		self.cmd.resize(n, 0);
+		self.layer.clear();
+		self.layer.resize(n, 0);
+		// Open layers: (push index, subtree hasher).
+		let mut open: Vec<(usize, FxHasher)> = Vec::new();
+		let mut top = FxHasher::default();
+		for (i, cmd) in scene.cmds.iter().enumerate() {
+			let own = match cmd {
+				Cmd::PushLayer(layer) => {
+					let mut h = FxHasher::default();
+					raster_params(layer, &mut h);
+					open.push((i, h));
+					continue;
+				},
+				Cmd::PopLayer => {
+					let Some((at, h)) = open.pop() else {
+						continue;
+					};
+					let content = h.finish();
+					self.layer[at] = content;
+					let Cmd::PushLayer(layer) = &scene.cmds[at] else {
+						continue;
+					};
+					mix(composite_params(layer), content)
+				},
+				_ => cmd_hash(scene, cmd),
+			};
+			self.cmd[i] = own;
+			let h = open.last_mut().map_or(&mut top, |o| &mut o.1);
+			h.write_u64(own);
+		}
+		// Unbalanced pushes: close them like the planner does (at the end).
+		while let Some((at, h)) = open.pop() {
+			self.layer[at] = h.finish();
+		}
+	}
+}
+
+/// Hash of one non-layer command's content.
+fn cmd_hash(scene: &Scene, cmd: &Cmd) -> u64 {
+	let mut h = FxHasher::default();
+	match cmd {
+		Cmd::PushLayer(_) | Cmd::PopLayer => {},
+		Cmd::PushClip(rect, radii) => {
+			h.write_u8(1);
+			rect.feed(&mut h);
+			radii.feed(&mut h);
+		},
+		Cmd::PopClip => h.write_u8(2),
+		Cmd::Fill { rect, radii, paint } => {
+			h.write_u8(3);
+			rect.feed(&mut h);
+			radii.feed(&mut h);
+			paint.feed(&mut h);
+		},
+		Cmd::Border { rect, radii, widths, colors } => {
+			h.write_u8(4);
+			rect.feed(&mut h);
+			radii.feed(&mut h);
+			widths.feed(&mut h);
+			colors.feed(&mut h);
+		},
+		Cmd::Ring { rect, radii, width, paint } => {
+			h.write_u8(5);
+			rect.feed(&mut h);
+			radii.feed(&mut h);
+			width.feed(&mut h);
+			paint.feed(&mut h);
+		},
+		Cmd::Shadow { rect, radii, shadow } => {
+			h.write_u8(6);
+			rect.feed(&mut h);
+			radii.feed(&mut h);
+			shadow.feed(&mut h);
+		},
+		Cmd::Glyphs { range, paint } => {
+			h.write_u8(7);
+			for g in &scene.glyphs[range.clone()] {
+				h.write_u64(g.key.0);
+				g.x.feed(&mut h);
+				g.y.feed(&mut h);
+			}
+			paint.feed(&mut h);
+		},
+		Cmd::Image { rect, radii, image, opacity } => {
+			h.write_u8(8);
+			rect.feed(&mut h);
+			radii.feed(&mut h);
+			h.write_u64(image.0);
+			opacity.feed(&mut h);
+		},
+		Cmd::Mask { rect, mask, paint } => {
+			h.write_u8(9);
+			rect.feed(&mut h);
+			h.write_u64(mask.0);
+			paint.feed(&mut h);
+		},
+		Cmd::Stroke { points, width, paint, dash, round_caps } => {
+			h.write_u8(10);
+			scene.points[points.clone()].feed(&mut h);
+			width.feed(&mut h);
+			paint.feed(&mut h);
+			dash.feed(&mut h);
+			round_caps.feed(&mut h);
+		},
+	}
+	h.finish()
+}
+
+/// Per-tile hashes of a surface's drawn items: tile `t` hashes, in drawing
+/// order, every item whose bounds touch it.
+pub fn tile_hashes(
+	items: &[(Rect, u64)],
+	origin: [f32; 2],
+	scale: f32,
+	[w, h]: [u32; 2],
+	seed: u64,
+	out: &mut Vec<u64>,
+) {
+	let nx = w.div_ceil(TILE) as usize;
+	let ny = h.div_ceil(TILE) as usize;
+	out.clear();
+	out.resize(nx * ny, seed);
+	let t = TILE as f32;
+	for (r, hash) in items {
+		let x0 = ((r.x - origin[0]) * scale / t).floor().max(0.0);
+		let y0 = ((r.y - origin[1]) * scale / t).floor().max(0.0);
+		let x1 = ((r.right() - origin[0]) * scale / t).floor();
+		let y1 = ((r.bottom() - origin[1]) * scale / t).floor();
+		if !(x1 >= x0 && y1 >= y0) || x0 >= nx as f32 || y0 >= ny as f32 {
+			continue;
+		}
+		let (x0, y0) = (x0 as usize, y0 as usize);
+		let x1 = (x1 as usize).min(nx - 1);
+		let y1 = (y1 as usize).min(ny - 1);
+		for ty in y0..=y1 {
+			for tile in &mut out[ty * nx + x0..=ty * nx + x1] {
+				*tile = mix(*tile, *hash);
+			}
+		}
+	}
+}
+
+/// Device-px rects `[x, y, w, h]` covering the tiles whose hashes differ
+/// (all of them when `prev` does not match in size), clamped to `[w, h]`.
+pub fn damaged_tiles(prev: &[u64], cur: &[u64], [w, h]: [u32; 2], out: &mut Vec<[u32; 4]>) {
+	let nx = w.div_ceil(TILE) as usize;
+	if prev.len() != cur.len() {
+		out.push([0, 0, w, h]);
+		return;
+	}
+	// Row runs of damaged tiles, then runs with equal columns stacked.
+	let mut open: Vec<[u32; 4]> = Vec::new();
+	for (ty, row) in cur.chunks(nx.max(1)).enumerate() {
+		let mut runs: Vec<(usize, usize)> = Vec::new();
+		let mut tx = 0;
+		while tx < row.len() {
+			if row[tx] == prev[ty * nx + tx] {
+				tx += 1;
+				continue;
+			}
+			let start = tx;
+			while tx < row.len() && row[tx] != prev[ty * nx + tx] {
+				tx += 1;
+			}
+			runs.push((start, tx));
+		}
+		let y = ty as u32 * TILE;
+		let mut next: Vec<[u32; 4]> = Vec::new();
+		for (a, b) in runs {
+			let x = a as u32 * TILE;
+			let rw = (b - a) as u32 * TILE;
+			if let Some(i) = open
+				.iter()
+				.position(|r| r[0] == x && r[2] == rw && r[1] + r[3] == y)
+			{
+				let mut r = open.swap_remove(i);
+				r[3] += TILE;
+				next.push(r);
+			} else {
+				next.push([x, y, rw, TILE]);
+			}
+		}
+		out.append(&mut open);
+		open = next;
+	}
+	out.append(&mut open);
+	for r in out.iter_mut() {
+		r[2] = r[2].min(w.saturating_sub(r[0]));
+		r[3] = r[3].min(h.saturating_sub(r[1]));
+	}
+	out.retain(|r| r[2] > 0 && r[3] > 0);
+}
+
+/// Merges rects until they are pairwise disjoint (scissored redraw would blend
+/// overlaps twice), joining touching ones when that wastes little area, and
+/// bounds the count so the redraw stays cheap to encode.
+pub fn normalize(rects: &mut Vec<[u32; 4]>) {
+	let touch = |a: &[u32; 4], b: &[u32; 4]| {
+		a[0] <= b[0] + b[2] && b[0] <= a[0] + a[2] && a[1] <= b[1] + b[3] && b[1] <= a[1] + a[3]
+	};
+	let overlap = |a: &[u32; 4], b: &[u32; 4]| {
+		a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+	};
+	let union = |a: &[u32; 4], b: &[u32; 4]| {
+		let x = a[0].min(b[0]);
+		let y = a[1].min(b[1]);
+		let r = (a[0] + a[2]).max(b[0] + b[2]);
+		let bt = (a[1] + a[3]).max(b[1] + b[3]);
+		[x, y, r - x, bt - y]
+	};
+	let area = |r: &[u32; 4]| u64::from(r[2]) * u64::from(r[3]);
+	loop {
+		let mut merged = false;
+		'outer: for i in 0..rects.len() {
+			for j in i + 1..rects.len() {
+				let u = union(&rects[i], &rects[j]);
+				let cheap = area(&u) <= (area(&rects[i]) + area(&rects[j])) * 5 / 4;
+				if overlap(&rects[i], &rects[j]) || (touch(&rects[i], &rects[j]) && cheap) {
+					rects[i] = u;
+					rects.swap_remove(j);
+					merged = true;
+					break 'outer;
+				}
+			}
+		}
+		if merged {
+			continue;
+		}
+		if rects.len() <= MAX_RECTS {
+			break;
+		}
+		// Merge the pair whose union adds the least area.
+		let mut best = (0, 1, u64::MAX);
+		for i in 0..rects.len() {
+			for j in i + 1..rects.len() {
+				let u = union(&rects[i], &rects[j]);
+				let extra = area(&u).saturating_sub(area(&rects[i]) + area(&rects[j]));
+				if extra < best.2 {
+					best = (i, j, extra);
+				}
+			}
+		}
+		rects[best.0] = union(&rects[best.0], &rects[best.1]);
+		rects.swap_remove(best.1);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn changed_tiles_become_merged_rects() {
+		let prev = vec![0_u64; 4 * 3];
+		let mut cur = prev.clone();
+		for t in [1, 2, 5, 6] {
+			cur[t] = 1;
+		}
+		cur[11] = 7;
+		let mut rects = Vec::new();
+		damaged_tiles(&prev, &cur, [4 * TILE, 3 * TILE - 10], &mut rects);
+		normalize(&mut rects);
+		rects.sort_unstable();
+		assert_eq!(rects, vec![[TILE, 0, 2 * TILE, 2 * TILE], [3 * TILE, 2 * TILE, TILE, TILE - 10]]);
+	}
+
+	#[test]
+	fn layer_hash_ignores_composite_params_but_sees_content() {
+		let build = |x: f32, opacity: f32| {
+			let mut s = Scene::new();
+			let mut l = Layer::new(Rect::new(0.0, 0.0, 10.0, 10.0));
+			l.opacity = opacity;
+			s.push_layer(l);
+			s.fill(Rect::new(x, 0.0, 5.0, 5.0), Radii::ZERO, &Paint::Solid(Color::BLACK));
+			s.pop_layer();
+			let mut h = SceneHashes::default();
+			h.compute(&s);
+			(h.layer[0], h.cmd[2])
+		};
+		let (a, a_item) = build(0.0, 1.0);
+		let (b, b_item) = build(0.0, 0.5);
+		let (c, _) = build(1.0, 1.0);
+		assert_eq!(a, b, "opacity only affects the composite");
+		assert_ne!(a_item, b_item, "but the parent's item sees it");
+		assert_ne!(a, c, "content changes the raster hash");
+	}
+}

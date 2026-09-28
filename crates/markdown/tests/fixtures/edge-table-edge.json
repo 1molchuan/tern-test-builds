@@ -1,0 +1,7 @@
+{
+	"src": "| Head only | Table |\n| --- | --- |\n\nText | with pipe but no delimiter\nnext line\n\n| A | B |\n|:-:|--:|\n| 1 | 2 |\nafter table without blank",
+	"skipTitle": false,
+	"html": "<div class=\"tbl\"><table><thead><tr><th>Head only</th><th>Table</th></tr></thead><tbody></tbody></table></div>\n<p>Text | with pipe but no delimiter next line</p>\n<p>| A | B | |:-:|--:| | 1 | 2 | after table without blank</p>",
+	"mermaid": [],
+	"heads": []
+}

@@ -1,0 +1,2042 @@
+//! Typed computed-ish values and the component parsers that produce them.
+//!
+//! Conventions: lengths keep their unit until layout ([`Length::resolve`]);
+//! percentages are stored in percent units (`50%` is `50.0`); angles are in
+//! degrees; times are in seconds; colors are straight (non-premultiplied) sRGB
+//! in `0..=1`. `none` for list-valued properties (`box-shadow`, `transform`,
+//! `filter`) is the empty list.
+
+use cssparser::{
+	ParseError as CssError, Parser, Token,
+	color::{parse_hash_color, parse_named_color},
+};
+
+use crate::{
+	color::{self, AbsColor, HueMethod, Space},
+	keywords::Keyword,
+	properties::Property,
+	timing::{StepPosition, TimingFunction},
+};
+
+/// Internal parse result: cssparser's error carrying our message.
+pub type PResult<T> = Result<T, CssError<String>>;
+
+/// Builds a custom parse error with `message`.
+pub fn invalid<T>(message: impl Into<String>) -> PResult<T> {
+	Err(CssError::custom(message.into()))
+}
+
+/// Error for a token that does not fit the grammar at this point.
+pub fn unexpected<T>(token: &Token<'_>) -> PResult<T> {
+	invalid(format!("unexpected {token:?}"))
+}
+
+/// Exact float zero test (CSS `0` literals).
+pub fn is_zero(v: f32) -> bool {
+	v == 0.0
+}
+
+/// Linear interpolation between two floats.
+pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
+	a + (b - a) * t
+}
+
+/// A CSS-wide keyword.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CssWide {
+	/// `inherit`.
+	Inherit,
+	/// `initial`.
+	Initial,
+	/// `unset`.
+	Unset,
+}
+
+/// A straight-alpha sRGB color with components in `0..=1`.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Color {
+	/// Red.
+	pub r: f32,
+	/// Green.
+	pub g: f32,
+	/// Blue.
+	pub b: f32,
+	/// Alpha.
+	pub a: f32,
+}
+
+impl Color {
+	/// Opaque black.
+	pub const BLACK: Self = Self::new(0.0, 0.0, 0.0, 1.0);
+	/// `transparent` (transparent black).
+	pub const TRANSPARENT: Self = Self::new(0.0, 0.0, 0.0, 0.0);
+	/// Opaque white.
+	pub const WHITE: Self = Self::new(1.0, 1.0, 1.0, 1.0);
+
+	/// Builds a color from straight components in `0..=1`.
+	#[must_use]
+	pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
+		Self { r, g, b, a }
+	}
+
+	/// Builds a color from 8-bit channels and a `0..=1` alpha.
+	#[must_use]
+	pub fn from_rgba8(r: u8, g: u8, b: u8, a: f32) -> Self {
+		Self::new(f32::from(r) / 255.0, f32::from(g) / 255.0, f32::from(b) / 255.0, a)
+	}
+
+	/// Premultiplied `[r*a, g*a, b*a, a]`.
+	#[must_use]
+	pub fn premultiplied(self) -> [f32; 4] {
+		[self.r * self.a, self.g * self.a, self.b * self.a, self.a]
+	}
+
+	/// Inverse of [`Color::premultiplied`] (zero alpha yields transparent
+	/// black).
+	#[must_use]
+	pub fn from_premultiplied(p: [f32; 4]) -> Self {
+		if p[3] <= 0.0 {
+			return Self::TRANSPARENT;
+		}
+		Self::new(p[0] / p[3], p[1] / p[3], p[2] / p[3], p[3].min(1.0))
+	}
+}
+
+/// Inputs needed to turn a [`Length`] into CSS pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct LengthContext {
+	/// Computed `font-size` of the element, for `em`.
+	pub em:              f32,
+	/// The reference length `100%` resolves against.
+	pub percent_base:    f32,
+	/// Viewport width, for `vw`.
+	pub viewport_width:  f32,
+	/// Viewport height, for `vh`.
+	pub viewport_height: f32,
+}
+
+/// A `<length-percentage>`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Length {
+	/// CSS pixels (unitless numbers in SVG properties land here too).
+	Px(f32),
+	/// Percent of the property's reference length (`50%` is `50.0`).
+	Percent(f32),
+	/// Multiples of the element's font size.
+	Em(f32),
+	/// Percent of the viewport width.
+	Vw(f32),
+	/// Percent of the viewport height.
+	Vh(f32),
+	/// `calc()` / `min()` / `max()` / `clamp()` that did not fold to one unit.
+	Calc(Box<Calc>),
+}
+
+impl Length {
+	/// `0px`.
+	pub const ZERO: Self = Self::Px(0.0);
+
+	/// Resolves to CSS pixels.
+	#[must_use]
+	pub fn resolve(&self, cx: &LengthContext) -> f32 {
+		match self {
+			Self::Px(v) => *v,
+			Self::Percent(p) => p / 100.0 * cx.percent_base,
+			Self::Em(e) => e * cx.em,
+			Self::Vw(v) => v / 100.0 * cx.viewport_width,
+			Self::Vh(v) => v / 100.0 * cx.viewport_height,
+			Self::Calc(c) => c.resolve(cx),
+		}
+	}
+
+	/// Whether this is a literal zero of any unit.
+	#[must_use]
+	pub fn is_zero(&self) -> bool {
+		match self {
+			Self::Px(v) | Self::Percent(v) | Self::Em(v) | Self::Vw(v) | Self::Vh(v) => is_zero(*v),
+			Self::Calc(_) => false,
+		}
+	}
+
+	/// The absolute pixel value, if the length has no relative units.
+	#[must_use]
+	pub const fn as_px(&self) -> Option<f32> {
+		match self {
+			Self::Px(v) => Some(*v),
+			_ => None,
+		}
+	}
+
+	/// Unit and magnitude of a non-calc length.
+	pub(crate) const fn split(&self) -> Option<(Unit, f32)> {
+		Some(match self {
+			Self::Px(v) => (Unit::Px, *v),
+			Self::Percent(v) => (Unit::Percent, *v),
+			Self::Em(v) => (Unit::Em, *v),
+			Self::Vw(v) => (Unit::Vw, *v),
+			Self::Vh(v) => (Unit::Vh, *v),
+			Self::Calc(_) => return None,
+		})
+	}
+
+	/// Wraps a calc tree, unwrapping single leaves.
+	pub(crate) fn from_calc(calc: Calc) -> Self {
+		match calc.simplify() {
+			Calc::Leaf(l) => l,
+			Calc::Number(n) => Self::Px(n),
+			other => Self::Calc(Box::new(other)),
+		}
+	}
+
+	/// Converts to a calc node (calc lengths unwrap).
+	pub(crate) fn into_calc(self) -> Calc {
+		match self {
+			Self::Calc(c) => *c,
+			other => Calc::Leaf(other),
+		}
+	}
+}
+
+/// Units of a plain [`Length`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+	/// `px`.
+	Px,
+	/// `%`.
+	Percent,
+	/// `em`.
+	Em,
+	/// `vw`.
+	Vw,
+	/// `vh`.
+	Vh,
+}
+
+impl Unit {
+	/// Rebuilds a length of this unit.
+	pub(crate) const fn make(self, v: f32) -> Length {
+		match self {
+			Self::Px => Length::Px(v),
+			Self::Percent => Length::Percent(v),
+			Self::Em => Length::Em(v),
+			Self::Vw => Length::Vw(v),
+			Self::Vh => Length::Vh(v),
+		}
+	}
+}
+
+/// A math-function expression tree over lengths and numbers.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Calc {
+	/// A plain length.
+	Leaf(Length),
+	/// A unitless number (multiplier or divisor).
+	Number(f32),
+	/// `a + b`.
+	Sum(Box<Self>, Box<Self>),
+	/// `a - b`.
+	Difference(Box<Self>, Box<Self>),
+	/// `a * b`.
+	Product(Box<Self>, Box<Self>),
+	/// `a / b`.
+	Quotient(Box<Self>, Box<Self>),
+	/// `min(...)`.
+	Min(Vec<Self>),
+	/// `max(...)`.
+	Max(Vec<Self>),
+}
+
+impl Calc {
+	/// Evaluates to CSS pixels (numbers evaluate to themselves).
+	#[must_use]
+	pub fn resolve(&self, cx: &LengthContext) -> f32 {
+		match self {
+			Self::Leaf(l) => l.resolve(cx),
+			Self::Number(n) => *n,
+			Self::Sum(a, b) => a.resolve(cx) + b.resolve(cx),
+			Self::Difference(a, b) => a.resolve(cx) - b.resolve(cx),
+			Self::Product(a, b) => a.resolve(cx) * b.resolve(cx),
+			Self::Quotient(a, b) => a.resolve(cx) / b.resolve(cx),
+			Self::Min(items) => items
+				.iter()
+				.map(|c| c.resolve(cx))
+				.fold(f32::INFINITY, f32::min),
+			Self::Max(items) => items
+				.iter()
+				.map(|c| c.resolve(cx))
+				.fold(f32::NEG_INFINITY, f32::max),
+		}
+	}
+
+	/// Constant-folds same-unit arithmetic.
+	#[must_use]
+	pub fn simplify(self) -> Self {
+		match self {
+			Self::Leaf(Length::Calc(inner)) => (*inner).simplify(),
+			Self::Sum(a, b) => fold_additive((*a).simplify(), (*b).simplify(), 1.0),
+			Self::Difference(a, b) => fold_additive((*a).simplify(), (*b).simplify(), -1.0),
+			Self::Product(a, b) => match ((*a).simplify(), (*b).simplify()) {
+				(Self::Number(x), Self::Number(y)) => Self::Number(x * y),
+				(Self::Leaf(l), Self::Number(n)) | (Self::Number(n), Self::Leaf(l)) => {
+					match l.split() {
+						Some((unit, v)) => Self::Leaf(unit.make(v * n)),
+						None => Self::Product(Box::new(Self::Leaf(l)), Box::new(Self::Number(n))),
+					}
+				},
+				(a, b) => Self::Product(Box::new(a), Box::new(b)),
+			},
+			Self::Quotient(a, b) => match ((*a).simplify(), (*b).simplify()) {
+				(Self::Number(x), Self::Number(y)) if !is_zero(y) => Self::Number(x / y),
+				(Self::Leaf(l), Self::Number(n)) if !is_zero(n) => match l.split() {
+					Some((unit, v)) => Self::Leaf(unit.make(v / n)),
+					None => Self::Quotient(Box::new(Self::Leaf(l)), Box::new(Self::Number(n))),
+				},
+				(a, b) => Self::Quotient(Box::new(a), Box::new(b)),
+			},
+			Self::Min(items) => fold_extremum(items, true),
+			Self::Max(items) => fold_extremum(items, false),
+			other => other,
+		}
+	}
+}
+
+/// Folds `a ± b` when both sides share a unit.
+fn fold_additive(a: Calc, b: Calc, sign: f32) -> Calc {
+	match (&a, &b) {
+		(Calc::Number(x), Calc::Number(y)) => return Calc::Number(x + sign * y),
+		(Calc::Leaf(x), Calc::Leaf(y)) => {
+			if let (Some((ux, vx)), Some((uy, vy))) = (x.split(), y.split()) {
+				if ux == uy {
+					return Calc::Leaf(ux.make(vx + sign * vy));
+				}
+				if is_zero(vy) {
+					return a;
+				}
+				if is_zero(vx) && sign > 0.0 {
+					return b;
+				}
+			}
+		},
+		_ => {},
+	}
+	if sign > 0.0 {
+		Calc::Sum(Box::new(a), Box::new(b))
+	} else {
+		Calc::Difference(Box::new(a), Box::new(b))
+	}
+}
+
+/// Folds `min()` / `max()` when every argument shares a unit.
+fn fold_extremum(items: Vec<Calc>, min: bool) -> Calc {
+	let items: Vec<Calc> = items.into_iter().map(Calc::simplify).collect();
+	same_unit_extremum(&items, min).map_or_else(|| rebuild_extremum(items, min), Calc::Leaf)
+}
+
+/// The folded extremum when every item is a plain length of one unit.
+fn same_unit_extremum(items: &[Calc], min: bool) -> Option<Length> {
+	let mut acc: Option<(Unit, f32)> = None;
+	for item in items {
+		let Calc::Leaf(l) = item else { return None };
+		let (u, v) = l.split()?;
+		acc = Some(match acc {
+			None => (u, v),
+			Some((pu, pv)) if pu == u => (u, if min { pv.min(v) } else { pv.max(v) }),
+			Some(_) => return None,
+		});
+	}
+	acc.map(|(u, v)| u.make(v))
+}
+
+/// Rebuilds an unfoldable `min()` / `max()`.
+const fn rebuild_extremum(items: Vec<Calc>, min: bool) -> Calc {
+	if min {
+		Calc::Min(items)
+	} else {
+		Calc::Max(items)
+	}
+}
+
+/// A 2D position (`background-position`, gradient centers, origins).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Position {
+	/// Horizontal offset from the left edge.
+	pub x: Length,
+	/// Vertical offset from the top edge.
+	pub y: Length,
+}
+
+impl Position {
+	/// `50% 50%`.
+	#[must_use]
+	pub const fn center() -> Self {
+		Self { x: Length::Percent(50.0), y: Length::Percent(50.0) }
+	}
+}
+
+/// One gradient color stop (double-position stops are split in two).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorStop {
+	/// Stop color.
+	pub color:    Color,
+	/// Explicit position along the gradient line, if given.
+	pub position: Option<Length>,
+}
+
+/// The direction of a linear gradient.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LinearDirection {
+	/// An explicit angle in degrees (`to bottom` is `180`).
+	Angle(f32),
+	/// `to <corner>`; the angle depends on the box's aspect ratio.
+	Corner {
+		/// Toward the right edge (else left).
+		right:  bool,
+		/// Toward the bottom edge (else top).
+		bottom: bool,
+	},
+}
+
+/// `linear-gradient()` / `repeating-linear-gradient()`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinearGradient {
+	/// Gradient line direction.
+	pub direction: LinearDirection,
+	/// Color stops in order.
+	pub stops:     Vec<ColorStop>,
+	/// `repeating-` variant.
+	pub repeating: bool,
+}
+
+/// Radial gradient ending shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RadialShape {
+	/// `circle`.
+	Circle,
+	/// `ellipse` (default).
+	Ellipse,
+}
+
+/// Radial gradient size.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RadialSize {
+	/// `closest-side`.
+	ClosestSide,
+	/// `closest-corner`.
+	ClosestCorner,
+	/// `farthest-side`.
+	FarthestSide,
+	/// `farthest-corner` (default).
+	FarthestCorner,
+	/// Explicit circle radius.
+	Circle(Length),
+	/// Explicit ellipse radii (percentages refer to the box's width and height).
+	Ellipse(Length, Length),
+}
+
+/// `radial-gradient()` / `repeating-radial-gradient()`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RadialGradient {
+	/// Ending shape.
+	pub shape:     RadialShape,
+	/// Ending shape size.
+	pub size:      RadialSize,
+	/// Center.
+	pub position:  Position,
+	/// Color stops in order.
+	pub stops:     Vec<ColorStop>,
+	/// `repeating-` variant.
+	pub repeating: bool,
+}
+
+/// One `<image>` layer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Image {
+	/// `none`.
+	None,
+	/// `url(...)` (including `data:` URLs).
+	Url(String),
+	/// Linear gradient.
+	Linear(LinearGradient),
+	/// Radial gradient.
+	Radial(RadialGradient),
+}
+
+/// `background-size` / `mask-size` for one layer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BgSize {
+	/// `cover`.
+	Cover,
+	/// `contain`.
+	Contain,
+	/// Width and height; `None` is `auto`.
+	Explicit(Option<Length>, Option<Length>),
+}
+
+/// Tiling along one axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepeatStyle {
+	/// `repeat`.
+	Repeat,
+	/// `no-repeat`.
+	NoRepeat,
+	/// `space`.
+	Space,
+	/// `round`.
+	Round,
+}
+
+/// `background-repeat` / `mask-repeat` for one layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BgRepeat {
+	/// Horizontal tiling.
+	pub x: RepeatStyle,
+	/// Vertical tiling.
+	pub y: RepeatStyle,
+}
+
+/// One `box-shadow` (or `drop-shadow()`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shadow {
+	/// `inset` keyword present.
+	pub inset:  bool,
+	/// Horizontal offset.
+	pub x:      Length,
+	/// Vertical offset.
+	pub y:      Length,
+	/// Blur radius (σ = blur / 2).
+	pub blur:   Length,
+	/// Spread distance.
+	pub spread: Length,
+	/// Color; `None` is `currentColor`.
+	pub color:  Option<Color>,
+}
+
+impl Shadow {
+	/// A transparent zero shadow, used to pad shadow lists for interpolation.
+	#[must_use]
+	pub const fn transparent(inset: bool) -> Self {
+		Self {
+			inset,
+			x: Length::ZERO,
+			y: Length::ZERO,
+			blur: Length::ZERO,
+			spread: Length::ZERO,
+			color: Some(Color::TRANSPARENT),
+		}
+	}
+}
+
+/// A primitive transform function (derived forms normalize to these).
+#[derive(Clone, Debug, PartialEq)]
+pub enum TransformFn {
+	/// `translate*()`; z must be absolute.
+	Translate(Length, Length, Length),
+	/// `scale*()`.
+	Scale(f32, f32, f32),
+	/// `rotate*()` around the axis `(x, y, z)` by an angle in degrees.
+	Rotate {
+		/// Axis x.
+		x:     f32,
+		/// Axis y.
+		y:     f32,
+		/// Axis z.
+		z:     f32,
+		/// Angle in degrees.
+		angle: f32,
+	},
+	/// `skew*()` angles in degrees.
+	Skew(f32, f32),
+	/// `perspective()`; `None` is `perspective(none)`.
+	Perspective(Option<Length>),
+	/// `matrix()` / `matrix3d()` in column-major order.
+	Matrix([f32; 16]),
+	/// A matrix interpolation that needs the reference box to resolve (relative
+	/// lengths).
+	Interpolated {
+		/// Start list.
+		from:     Vec<Self>,
+		/// End list.
+		to:       Vec<Self>,
+		/// Progress in `0..=1` (may overshoot).
+		progress: f32,
+	},
+}
+
+/// A filter function (`filter`, `backdrop-filter`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum FilterFn {
+	/// `blur(<length>)` (σ = length).
+	Blur(Length),
+	/// `brightness()`.
+	Brightness(f32),
+	/// `contrast()`.
+	Contrast(f32),
+	/// `grayscale()`.
+	Grayscale(f32),
+	/// `hue-rotate()` in degrees.
+	HueRotate(f32),
+	/// `invert()`.
+	Invert(f32),
+	/// `opacity()`.
+	Opacity(f32),
+	/// `saturate()`.
+	Saturate(f32),
+	/// `sepia()`.
+	Sepia(f32),
+	/// `drop-shadow()` (no spread, never inset).
+	DropShadow(Shadow),
+	/// `url(#id)` reference to an SVG filter.
+	Url(String),
+}
+
+/// A `clip-path: inset()` rectangle with optional `round` corner radii.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InsetRect {
+	/// Top inset.
+	pub top:    Length,
+	/// Right inset.
+	pub right:  Length,
+	/// Bottom inset.
+	pub bottom: Length,
+	/// Left inset.
+	pub left:   Length,
+	/// `round` radii `(horizontal, vertical)` in `border-radius` corner order
+	/// (top-left, top-right, bottom-right, bottom-left); zero without `round`.
+	/// Percentages resolve against the reference box (horizontal against its
+	/// width, vertical against its height).
+	pub radii:  [(Length, Length); 4],
+}
+
+impl InsetRect {
+	/// Square corners (no `round`).
+	pub const SQUARE: [(Length, Length); 4] = [
+		(Length::ZERO, Length::ZERO),
+		(Length::ZERO, Length::ZERO),
+		(Length::ZERO, Length::ZERO),
+		(Length::ZERO, Length::ZERO),
+	];
+}
+
+/// A grid track size.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TrackSize {
+	/// A fixed length or percentage.
+	Length(Length),
+	/// Flexible `fr`.
+	Fr(f32),
+	/// `auto`.
+	Auto,
+	/// `min-content`.
+	MinContent,
+	/// `max-content`.
+	MaxContent,
+	/// `minmax(min, max)`.
+	MinMax(Box<Self>, Box<Self>),
+}
+
+/// A generic font family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GenericFamily {
+	/// `serif`.
+	Serif,
+	/// `sans-serif`.
+	SansSerif,
+	/// `monospace`.
+	Monospace,
+	/// `cursive`.
+	Cursive,
+	/// `fantasy`.
+	Fantasy,
+	/// `system-ui` (also `-apple-system`, `BlinkMacSystemFont`).
+	SystemUi,
+	/// `ui-monospace`.
+	UiMonospace,
+	/// `ui-sans-serif`.
+	UiSansSerif,
+	/// `ui-serif`.
+	UiSerif,
+	/// `ui-rounded`.
+	UiRounded,
+}
+
+/// One entry in a `font-family` list.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum FontFamily {
+	/// A named family (`"Geist"`, `SFMono-Regular`, `Menlo`).
+	Named(String),
+	/// A generic family.
+	Generic(GenericFamily),
+}
+
+/// One `content` item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContentItem {
+	/// A literal string.
+	Str(String),
+	/// `attr(name)`.
+	Attr(String),
+}
+
+/// One `transition-property` entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TransitionTarget {
+	/// `all`.
+	All,
+	/// `none`.
+	None,
+	/// A known property (shorthands expand to their longhands at use).
+	Property(Property),
+	/// An unrecognized identifier (valid CSS, never matches).
+	Unknown(String),
+}
+
+/// A typed property value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+	/// `inherit` / `initial` / `unset`.
+	Wide(CssWide),
+	/// An identifier keyword.
+	Keyword(Keyword),
+	/// A `<length-percentage>`.
+	Length(Length),
+	/// A plain number.
+	Number(f32),
+	/// An integer (`z-index`, `order`).
+	Integer(i32),
+	/// A percentage in percent units (where not a length).
+	Percentage(f32),
+	/// A concrete color.
+	Color(Color),
+	/// A `url()` reference.
+	Url(String),
+	/// A position (`transform-origin`, `perspective-origin`).
+	Position(Position),
+	/// One corner radius: horizontal and vertical.
+	Radius(Length, Length),
+	/// Image layers (`background-image`, `mask-image`, `list-style-image`).
+	Images(Vec<Image>),
+	/// Position layers (`background-position`, `mask-position`).
+	Positions(Vec<Position>),
+	/// Size layers.
+	Sizes(Vec<BgSize>),
+	/// Repeat layers.
+	Repeats(Vec<BgRepeat>),
+	/// A keyword list (clip/origin layers, composite ops, animation keyword
+	/// lists, decoration lines).
+	Keywords(Vec<Keyword>),
+	/// Shadows, front to back (`none` is empty).
+	Shadows(Vec<Shadow>),
+	/// Transform functions in application order (`none` is empty).
+	Transforms(Vec<TransformFn>),
+	/// Filter functions in order (`none` is empty).
+	Filters(Vec<FilterFn>),
+	/// Easing functions.
+	Timings(Vec<TimingFunction>),
+	/// Times in seconds.
+	Times(Vec<f32>),
+	/// `transition-property`.
+	TransitionProperties(Vec<TransitionTarget>),
+	/// `animation-name` (`None` is `none`).
+	AnimationNames(Vec<Option<String>>),
+	/// `animation-iteration-count` (`infinite` is `f32::INFINITY`).
+	IterationCounts(Vec<f32>),
+	/// Grid track list.
+	GridTracks(Vec<TrackSize>),
+	/// `font-family` list.
+	FontFamilies(Vec<FontFamily>),
+	/// `content` items.
+	Content(Vec<ContentItem>),
+	/// `stroke-dasharray` lengths.
+	Dashes(Vec<Length>),
+	/// `clip-path: inset(...)`.
+	ClipInset(Box<InsetRect>),
+	/// Identifier list (`will-change`).
+	Idents(Vec<String>),
+	/// Color list (`scrollbar-color`: thumb, track).
+	Colors(Vec<Color>),
+	/// A string (`list-style-type: "-"`).
+	Str(String),
+}
+
+// ---------------------------------------------------------------------------
+// Primitive parsers
+// ---------------------------------------------------------------------------
+
+/// Parses the next token as an identifier, lowercased.
+pub fn ident_lower(input: &mut Parser<'_>) -> PResult<String> {
+	Ok(input.expect_ident()?.to_ascii_lowercase())
+}
+
+/// Parses one of `allowed` keywords.
+pub fn keyword(input: &mut Parser<'_>, allowed: &[Keyword]) -> PResult<Keyword> {
+	let name = ident_lower(input)?;
+	match Keyword::from_name(&name) {
+		Some(k) if allowed.contains(&k) => Ok(k),
+		_ => invalid(format!("unexpected keyword `{name}`")),
+	}
+}
+
+/// Parses a plain number.
+pub fn number(input: &mut Parser<'_>) -> PResult<f32> {
+	Ok(input.expect_number()?)
+}
+
+/// Parses a number or a percentage (as a fraction, `50%` is `0.5`).
+pub fn number_or_percent(input: &mut Parser<'_>) -> PResult<f32> {
+	let token = input.next()?.clone();
+	match token {
+		Token::Number { value, .. } => Ok(value),
+		Token::Percentage { unit_value, .. } => Ok(unit_value),
+		t => unexpected(&t),
+	}
+}
+
+/// Parses an integer.
+pub fn integer(input: &mut Parser<'_>) -> PResult<i32> {
+	Ok(input.expect_integer()?)
+}
+
+/// Maps a dimension unit to a length.
+fn length_from_unit(value: f32, unit: &str) -> Option<Length> {
+	Some(match unit.to_ascii_lowercase().as_str() {
+		"px" => Length::Px(value),
+		"em" => Length::Em(value),
+		"vw" => Length::Vw(value),
+		"vh" => Length::Vh(value),
+		_ => return None,
+	})
+}
+
+/// Whether `name` is a math function we evaluate.
+fn is_math_fn(name: &str) -> bool {
+	["calc", "min", "max", "clamp"]
+		.iter()
+		.any(|f| name.eq_ignore_ascii_case(f))
+}
+
+/// Parses a `<length-percentage>`; `unitless` admits bare numbers as px (SVG).
+pub fn length(input: &mut Parser<'_>, unitless: bool) -> PResult<Length> {
+	let token = input.next()?.clone();
+	match token {
+		Token::Dimension { value, unit, .. } => match length_from_unit(value, &unit) {
+			Some(l) => Ok(l),
+			None => invalid(format!("unsupported length unit `{unit}`")),
+		},
+		Token::Percentage { unit_value, .. } => Ok(Length::Percent(unit_value * 100.0)),
+		Token::Number { value, .. } if unitless || is_zero(value) => Ok(Length::Px(value)),
+		Token::Function(name) if is_math_fn(&name) => {
+			let name = name.to_ascii_lowercase();
+			let calc = input.parse_nested_block(|i| math_fn(&name, i))?;
+			Ok(Length::from_calc(calc))
+		},
+		t => unexpected(&t),
+	}
+}
+
+/// Parses the arguments of `calc()` / `min()` / `max()` / `clamp()`.
+fn math_fn(name: &str, input: &mut Parser<'_>) -> PResult<Calc> {
+	match name {
+		"calc" => calc_sum(input),
+		"min" | "max" => {
+			let items = input.parse_comma_separated(calc_sum)?;
+			Ok(if name == "min" {
+				Calc::Min(items)
+			} else {
+				Calc::Max(items)
+			})
+		},
+		"clamp" => {
+			let mut items = input.parse_comma_separated(calc_sum)?;
+			if items.len() != 3 {
+				return invalid("clamp() takes three arguments");
+			}
+			let max = items.pop().unwrap_or(Calc::Number(0.0));
+			let value = items.pop().unwrap_or(Calc::Number(0.0));
+			let min = items.pop().unwrap_or(Calc::Number(0.0));
+			Ok(Calc::Max(vec![min, Calc::Min(vec![value, max])]))
+		},
+		_ => invalid(format!("unsupported math function `{name}()`")),
+	}
+}
+
+/// `<calc-sum>`.
+fn calc_sum(input: &mut Parser<'_>) -> PResult<Calc> {
+	let mut acc = calc_product(input)?;
+	loop {
+		let state = input.state();
+		let token = input.next().ok().cloned();
+		match token {
+			Some(Token::Delim('+')) => acc = Calc::Sum(Box::new(acc), Box::new(calc_product(input)?)),
+			Some(Token::Delim('-')) => {
+				acc = Calc::Difference(Box::new(acc), Box::new(calc_product(input)?));
+			},
+			_ => {
+				input.reset(&state);
+				return Ok(acc);
+			},
+		}
+	}
+}
+
+/// `<calc-product>`.
+fn calc_product(input: &mut Parser<'_>) -> PResult<Calc> {
+	let mut acc = calc_value(input)?;
+	loop {
+		let state = input.state();
+		let token = input.next().ok().cloned();
+		match token {
+			Some(Token::Delim('*')) => {
+				acc = Calc::Product(Box::new(acc), Box::new(calc_value(input)?));
+			},
+			Some(Token::Delim('/')) => {
+				acc = Calc::Quotient(Box::new(acc), Box::new(calc_value(input)?));
+			},
+			_ => {
+				input.reset(&state);
+				return Ok(acc);
+			},
+		}
+	}
+}
+
+/// `<calc-value>`.
+fn calc_value(input: &mut Parser<'_>) -> PResult<Calc> {
+	let token = input.next()?.clone();
+	match token {
+		Token::Number { value, .. } => Ok(Calc::Number(value)),
+		Token::Dimension { value, unit, .. } => match length_from_unit(value, &unit) {
+			Some(l) => Ok(Calc::Leaf(l)),
+			None => invalid(format!("unsupported length unit `{unit}` in calc()")),
+		},
+		Token::Percentage { unit_value, .. } => Ok(Calc::Leaf(Length::Percent(unit_value * 100.0))),
+		Token::ParenthesisBlock => input.parse_nested_block(calc_sum),
+		Token::Function(name) if is_math_fn(&name) => {
+			let name = name.to_ascii_lowercase();
+			input.parse_nested_block(|i| math_fn(&name, i))
+		},
+		t => unexpected(&t),
+	}
+}
+
+/// Parses an `<angle>` in degrees (unitless zero allowed).
+pub fn angle(input: &mut Parser<'_>) -> PResult<f32> {
+	let token = input.next()?.clone();
+	match token {
+		Token::Dimension { value, unit, .. } => match unit.to_ascii_lowercase().as_str() {
+			"deg" => Ok(value),
+			"rad" => Ok(value.to_degrees()),
+			"grad" => Ok(value * 0.9),
+			"turn" => Ok(value * 360.0),
+			_ => invalid(format!("unsupported angle unit `{unit}`")),
+		},
+		Token::Number { value, .. } if is_zero(value) => Ok(0.0),
+		t => unexpected(&t),
+	}
+}
+
+/// Seconds per unit of a `<time>` dimension.
+fn time_unit(unit: &str) -> PResult<f32> {
+	match unit.to_ascii_lowercase().as_str() {
+		"s" => Ok(1.0),
+		"ms" => Ok(0.001),
+		_ => invalid(format!("unsupported time unit `{unit}`")),
+	}
+}
+
+/// Parses a `<time>` in seconds (math functions over times and numbers fold
+/// at parse time, e.g. `calc(2 * 30ms)`).
+pub fn time(input: &mut Parser<'_>) -> PResult<f32> {
+	let token = input.next()?.clone();
+	match token {
+		Token::Dimension { value, unit, .. } => Ok(value * time_unit(&unit)?),
+		Token::Function(name) if is_math_fn(&name) => {
+			let name = name.to_ascii_lowercase();
+			match input.parse_nested_block(|i| time_math(&name, i))? {
+				(seconds, true) => Ok(seconds),
+				(_, false) => invalid("math function does not resolve to a <time>"),
+			}
+		},
+		t => unexpected(&t),
+	}
+}
+
+/// A folded time math value: `(value, is_time)` (seconds, or a plain number).
+type TimeCalc = (f32, bool);
+
+/// The arguments of a math function over `<time>` values.
+fn time_math(name: &str, input: &mut Parser<'_>) -> PResult<TimeCalc> {
+	let items = match name {
+		"calc" => return time_sum(input),
+		_ => input.parse_comma_separated(time_sum)?,
+	};
+	let Some(&(_, is_time)) = items.first() else {
+		return invalid("empty math function");
+	};
+	if items.iter().any(|&(_, t)| t != is_time) {
+		return invalid("mixed types in a time math function");
+	}
+	let values = items.iter().map(|&(v, _)| v);
+	let value = match (name, items.as_slice()) {
+		("min", _) => values.fold(f32::INFINITY, f32::min),
+		("max", _) => values.fold(f32::NEG_INFINITY, f32::max),
+		("clamp", &[(lo, _), (v, _), (hi, _)]) => v.min(hi).max(lo),
+		_ => return invalid(format!("unsupported time math function `{name}()`")),
+	};
+	Ok((value, is_time))
+}
+
+/// `<calc-sum>` over times and numbers.
+fn time_sum(input: &mut Parser<'_>) -> PResult<TimeCalc> {
+	let (mut acc, is_time) = time_product(input)?;
+	loop {
+		let state = input.state();
+		let sign = match input.next().ok().cloned() {
+			Some(Token::Delim('+')) => 1.0,
+			Some(Token::Delim('-')) => -1.0,
+			_ => {
+				input.reset(&state);
+				return Ok((acc, is_time));
+			},
+		};
+		let (value, time) = time_product(input)?;
+		if time != is_time {
+			return invalid("cannot add a <time> and a <number>");
+		}
+		acc += sign * value;
+	}
+}
+
+/// `<calc-product>` over times and numbers.
+fn time_product(input: &mut Parser<'_>) -> PResult<TimeCalc> {
+	let (mut acc, mut is_time) = time_value(input)?;
+	loop {
+		let state = input.state();
+		let token = input.next().ok().cloned();
+		match token {
+			Some(Token::Delim('*')) => {
+				let (value, time) = time_value(input)?;
+				if time && is_time {
+					return invalid("cannot multiply two <time>s");
+				}
+				acc *= value;
+				is_time |= time;
+			},
+			Some(Token::Delim('/')) => {
+				let (value, time) = time_value(input)?;
+				if time || is_zero(value) {
+					return invalid("invalid divisor in a <time> calculation");
+				}
+				acc /= value;
+			},
+			_ => {
+				input.reset(&state);
+				return Ok((acc, is_time));
+			},
+		}
+	}
+}
+
+/// `<calc-value>` over times and numbers.
+fn time_value(input: &mut Parser<'_>) -> PResult<TimeCalc> {
+	let token = input.next()?.clone();
+	match token {
+		Token::Number { value, .. } => Ok((value, false)),
+		Token::Dimension { value, unit, .. } => Ok((value * time_unit(&unit)?, true)),
+		Token::ParenthesisBlock => input.parse_nested_block(time_sum),
+		Token::Function(name) if is_math_fn(&name) => {
+			let name = name.to_ascii_lowercase();
+			input.parse_nested_block(|i| time_math(&name, i))
+		},
+		t => unexpected(&t),
+	}
+}
+
+/// Parses a color; `Ok(None)` is `currentColor`.
+pub fn color_or_current(input: &mut Parser<'_>) -> PResult<Option<Color>> {
+	Ok(abs_color_or_current(input)?.map(AbsColor::to_color))
+}
+
+/// Parses a color keeping its color space and `none` components (needed by
+/// `color-mix()`); `Ok(None)` is `currentColor`.
+fn abs_color_or_current(input: &mut Parser<'_>) -> PResult<Option<AbsColor>> {
+	let token = input.next()?.clone();
+	let srgb = match token {
+		Token::Hash(v) | Token::IDHash(v) => match parse_hash_color(v.as_bytes()) {
+			Ok((r, g, b, a)) => Color::from_rgba8(r, g, b, a),
+			Err(()) => return invalid(format!("invalid hex color `#{v}`")),
+		},
+		Token::Ident(name) => {
+			if name.eq_ignore_ascii_case("currentcolor") {
+				return Ok(None);
+			}
+			if name.eq_ignore_ascii_case("transparent") {
+				Color::TRANSPARENT
+			} else {
+				match parse_named_color(&name.to_ascii_lowercase()) {
+					Ok((r, g, b)) => Color::from_rgba8(r, g, b, 1.0),
+					Err(()) => return invalid(format!("unknown color `{name}`")),
+				}
+			}
+		},
+		Token::Function(name) => {
+			let name = name.to_ascii_lowercase();
+			match name.as_str() {
+				"rgb" | "rgba" => input.parse_nested_block(rgb_args)?,
+				"hsl" | "hsla" => input.parse_nested_block(hsl_args)?,
+				"oklab" => return input.parse_nested_block(oklab_args).map(Some),
+				"oklch" => return input.parse_nested_block(oklch_args).map(Some),
+				"color-mix" => return input.parse_nested_block(color_mix_args).map(Some),
+				_ => return invalid(format!("unsupported color function `{name}()`")),
+			}
+		},
+		t => return unexpected(&t),
+	};
+	Ok(Some(AbsColor::from_srgb(srgb)))
+}
+
+/// Parses a concrete color (`currentColor` rejected).
+pub fn color(input: &mut Parser<'_>) -> PResult<Color> {
+	match color_or_current(input)? {
+		Some(c) => Ok(c),
+		None => invalid("currentColor is not allowed here"),
+	}
+}
+
+/// Parses an optional separator between color channels; returns whether it was
+/// a comma.
+fn channel_separator(input: &mut Parser<'_>) -> bool {
+	input.try_parse(|i| i.expect_comma()).is_ok()
+}
+
+/// Parses the alpha channel after `,` or `/`, if any.
+fn alpha_channel(input: &mut Parser<'_>, legacy: bool) -> PResult<f32> {
+	if input.is_exhausted() {
+		return Ok(1.0);
+	}
+	if legacy {
+		input.expect_comma()?;
+	} else {
+		input.expect_delim('/')?;
+	}
+	Ok(number_or_percent(input)?.clamp(0.0, 1.0))
+}
+
+/// `rgb()` / `rgba()` arguments (legacy comma and modern space syntax).
+fn rgb_args(input: &mut Parser<'_>) -> PResult<Color> {
+	let mut channels = [0.0_f32; 3];
+	let mut legacy = false;
+	for (index, slot) in channels.iter_mut().enumerate() {
+		if index > 0 {
+			let comma = channel_separator(input);
+			if index == 1 {
+				legacy = comma;
+			} else if comma != legacy {
+				return invalid("mixed separators in rgb()");
+			}
+		}
+		let token = input.next()?.clone();
+		*slot = match token {
+			Token::Number { value, .. } => value / 255.0,
+			Token::Percentage { unit_value, .. } => unit_value,
+			t => return unexpected(&t),
+		}
+		.clamp(0.0, 1.0);
+	}
+	let a = alpha_channel(input, legacy)?;
+	Ok(Color::new(channels[0], channels[1], channels[2], a))
+}
+
+/// One modern-syntax color component: `none` (missing), a number, a
+/// percentage scaled so `100%` is `percent_ref`, or (when `hue`) an angle in
+/// degrees.
+fn modern_component(input: &mut Parser<'_>, percent_ref: f32, hue: bool) -> PResult<Option<f32>> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(None);
+	}
+	if hue {
+		return input.try_parse(angle).or_else(|_| number(input)).map(Some);
+	}
+	let token = input.next()?.clone();
+	match token {
+		Token::Number { value, .. } => Ok(Some(value)),
+		Token::Percentage { unit_value, .. } => Ok(Some(unit_value * percent_ref)),
+		t => unexpected(&t),
+	}
+}
+
+/// Parses the optional `/ <alpha-value> | none` tail of a modern color
+/// function; absent alpha is opaque.
+fn modern_alpha(input: &mut Parser<'_>) -> PResult<Option<f32>> {
+	if input.is_exhausted() {
+		return Ok(Some(1.0));
+	}
+	input.expect_delim('/')?;
+	Ok(modern_component(input, 1.0, false)?.map(|a| a.clamp(0.0, 1.0)))
+}
+
+/// `oklab()` arguments: `L a b [/ alpha]` (`100%` is `1` for `L`, `0.4` for
+/// `a`/`b`).
+fn oklab_args(input: &mut Parser<'_>) -> PResult<AbsColor> {
+	let l = modern_component(input, 1.0, false)?.map(|l| l.clamp(0.0, 1.0));
+	let a = modern_component(input, 0.4, false)?;
+	let b = modern_component(input, 0.4, false)?;
+	let alpha = modern_alpha(input)?;
+	Ok(AbsColor { space: Space::Oklab, components: [l, a, b], alpha })
+}
+
+/// `oklch()` arguments: `L C H [/ alpha]` (`100%` is `1` for `L`, `0.4` for
+/// `C`).
+fn oklch_args(input: &mut Parser<'_>) -> PResult<AbsColor> {
+	let l = modern_component(input, 1.0, false)?.map(|l| l.clamp(0.0, 1.0));
+	let c = modern_component(input, 0.4, false)?.map(|c| c.max(0.0));
+	let h = modern_component(input, 0.0, true)?;
+	let alpha = modern_alpha(input)?;
+	Ok(AbsColor { space: Space::Oklch, components: [l, c, h], alpha })
+}
+
+/// `color-mix()` arguments: `in <space> [<hue-method> hue]?, <color> <pct>?,
+/// <color> <pct>?`.
+fn color_mix_args(input: &mut Parser<'_>) -> PResult<AbsColor> {
+	input.expect_ident_matching("in")?;
+	let name = ident_lower(input)?;
+	let Some(space) = Space::from_name(&name) else {
+		return invalid(format!("unsupported color-mix() color space `{name}`"));
+	};
+	let hue_method = if space.hue_index().is_some() {
+		input
+			.try_parse(hue_interpolation_method)
+			.unwrap_or_default()
+	} else {
+		HueMethod::Shorter
+	};
+	input.expect_comma()?;
+	let (first, p1) = mix_operand(input)?;
+	input.expect_comma()?;
+	let (second, p2) = mix_operand(input)?;
+	match color::mix(space, hue_method, first, p1, second, p2) {
+		Some(mixed) => Ok(mixed),
+		None => invalid("color-mix() percentages must not both be zero"),
+	}
+}
+
+/// `[shorter | longer | increasing | decreasing] hue`.
+fn hue_interpolation_method(input: &mut Parser<'_>) -> PResult<HueMethod> {
+	let method = match ident_lower(input)?.as_str() {
+		"shorter" => HueMethod::Shorter,
+		"longer" => HueMethod::Longer,
+		"increasing" => HueMethod::Increasing,
+		"decreasing" => HueMethod::Decreasing,
+		other => return invalid(format!("unexpected `{other}` in color-mix()")),
+	};
+	input.expect_ident_matching("hue")?;
+	Ok(method)
+}
+
+/// One `color-mix()` operand: a color and an optional percentage (either
+/// order), the percentage as a fraction in `0..=1`.
+fn mix_operand(input: &mut Parser<'_>) -> PResult<(AbsColor, Option<f32>)> {
+	let before = input.try_parse(mix_percentage).ok();
+	let Some(color) = abs_color_or_current(input)? else {
+		return invalid("currentColor is not supported in color-mix()");
+	};
+	let percentage = match before {
+		Some(p) => Some(p),
+		None => input.try_parse(mix_percentage).ok(),
+	};
+	Ok((color, percentage))
+}
+
+/// A `color-mix()` percentage in `0%..=100%`, as a fraction.
+fn mix_percentage(input: &mut Parser<'_>) -> PResult<f32> {
+	let p = input.expect_percentage()?;
+	if (0.0..=1.0).contains(&p) {
+		Ok(p)
+	} else {
+		invalid("color-mix() percentage out of range")
+	}
+}
+
+/// `hsl()` / `hsla()` arguments.
+fn hsl_args(input: &mut Parser<'_>) -> PResult<Color> {
+	let token = input.next()?.clone();
+	let hue = match token {
+		Token::Number { value, .. } => value,
+		Token::Dimension { value, unit, .. } if unit.eq_ignore_ascii_case("deg") => value,
+		t => return unexpected(&t),
+	};
+	let legacy = channel_separator(input);
+	let s = input.expect_percentage()?.clamp(0.0, 1.0);
+	if channel_separator(input) != legacy {
+		return invalid("mixed separators in hsl()");
+	}
+	let l = input.expect_percentage()?.clamp(0.0, 1.0);
+	let a = alpha_channel(input, legacy)?;
+	let h = hue.rem_euclid(360.0) / 30.0;
+	let chroma = s * l.min(1.0 - l);
+	let f = |n: f32| {
+		let k = (n + h) % 12.0;
+		l - chroma * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+	};
+	Ok(Color::new(f(0.0), f(8.0), f(4.0), a))
+}
+
+/// Horizontal or vertical keyword component of a position.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Edge {
+	/// `left`.
+	Left,
+	/// `right`.
+	Right,
+	/// `top`.
+	Top,
+	/// `bottom`.
+	Bottom,
+	/// `center`.
+	Center,
+}
+
+/// A raw position component.
+enum PosPart {
+	/// A keyword.
+	Edge(Edge),
+	/// A length.
+	Len(Length),
+}
+
+/// Parses one position component.
+fn pos_part(input: &mut Parser<'_>) -> PResult<PosPart> {
+	if let Ok(name) = input.try_parse(ident_lower) {
+		return Ok(PosPart::Edge(match name.as_str() {
+			"left" => Edge::Left,
+			"right" => Edge::Right,
+			"top" => Edge::Top,
+			"bottom" => Edge::Bottom,
+			"center" => Edge::Center,
+			_ => return invalid(format!("unexpected `{name}` in position")),
+		}));
+	}
+	length(input, false).map(PosPart::Len)
+}
+
+/// Converts an edge keyword to a percentage.
+const fn edge_percent(edge: Edge) -> Length {
+	match edge {
+		Edge::Left | Edge::Top => Length::Percent(0.0),
+		Edge::Right | Edge::Bottom => Length::Percent(100.0),
+		Edge::Center => Length::Percent(50.0),
+	}
+}
+
+/// `100% - offset` (or `offset`) for four-value positions.
+fn offset_from(edge: Edge, offset: Length) -> Length {
+	match edge {
+		Edge::Right | Edge::Bottom => Length::from_calc(Calc::Difference(
+			Box::new(Calc::Leaf(Length::Percent(100.0))),
+			Box::new(offset.into_calc()),
+		)),
+		_ => offset,
+	}
+}
+
+/// Parses a `<position>` (one, two or four components).
+pub fn position(input: &mut Parser<'_>) -> PResult<Position> {
+	let mut parts = Vec::with_capacity(4);
+	while parts.len() < 4 {
+		match input.try_parse(pos_part) {
+			Ok(p) => parts.push(p),
+			Err(_) => break,
+		}
+	}
+	let is_vertical = |p: &PosPart| matches!(p, PosPart::Edge(Edge::Top | Edge::Bottom));
+	let is_horizontal = |p: &PosPart| matches!(p, PosPart::Edge(Edge::Left | Edge::Right));
+	let to_len = |p: PosPart| match p {
+		PosPart::Edge(e) => edge_percent(e),
+		PosPart::Len(l) => l,
+	};
+	match parts.len() {
+		1 => {
+			let p = parts.remove(0);
+			if is_vertical(&p) {
+				Ok(Position { x: Length::Percent(50.0), y: to_len(p) })
+			} else {
+				Ok(Position { x: to_len(p), y: Length::Percent(50.0) })
+			}
+		},
+		2 => {
+			let b = parts.remove(1);
+			let a = parts.remove(0);
+			if is_vertical(&a) || is_horizontal(&b) {
+				Ok(Position { x: to_len(b), y: to_len(a) })
+			} else {
+				Ok(Position { x: to_len(a), y: to_len(b) })
+			}
+		},
+		4 => {
+			let mut it = parts.into_iter();
+			let (
+				Some(PosPart::Edge(e1)),
+				Some(PosPart::Len(o1)),
+				Some(PosPart::Edge(e2)),
+				Some(PosPart::Len(o2)),
+			) = (it.next(), it.next(), it.next(), it.next())
+			else {
+				return invalid("invalid four-value position");
+			};
+			let (hx, ox, vy, oy) = if matches!(e1, Edge::Top | Edge::Bottom) {
+				(e2, o2, e1, o1)
+			} else {
+				(e1, o1, e2, o2)
+			};
+			Ok(Position { x: offset_from(hx, ox), y: offset_from(vy, oy) })
+		},
+		0 => invalid("expected a position"),
+		_ => invalid("three-value positions are not supported"),
+	}
+}
+
+/// Parses a `url()` token.
+pub fn url(input: &mut Parser<'_>) -> PResult<String> {
+	Ok(input.expect_url()?.to_string())
+}
+
+/// Parses an `<image>` (including `none`).
+pub fn image(input: &mut Parser<'_>) -> PResult<Image> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(Image::None);
+	}
+	if let Ok(u) = input.try_parse(url) {
+		return Ok(Image::Url(u));
+	}
+	let name = input.expect_function()?.to_ascii_lowercase();
+	match name.as_str() {
+		"linear-gradient" => input.parse_nested_block(|i| linear_gradient(i, false)),
+		"repeating-linear-gradient" => input.parse_nested_block(|i| linear_gradient(i, true)),
+		"radial-gradient" => input.parse_nested_block(|i| radial_gradient(i, false)),
+		"repeating-radial-gradient" => input.parse_nested_block(|i| radial_gradient(i, true)),
+		_ => invalid(format!("unsupported image function `{name}()`")),
+	}
+}
+
+/// Parses the color stop list (after the optional prelude).
+fn color_stops(input: &mut Parser<'_>) -> PResult<Vec<ColorStop>> {
+	let mut stops = Vec::new();
+	loop {
+		let color = color(input)?;
+		let first = input.try_parse(|i| length(i, false)).ok();
+		let second = if first.is_some() {
+			input.try_parse(|i| length(i, false)).ok()
+		} else {
+			None
+		};
+		stops.push(ColorStop { color, position: first });
+		if let Some(p) = second {
+			stops.push(ColorStop { color, position: Some(p) });
+		}
+		if input.is_exhausted() {
+			break;
+		}
+		input.expect_comma()?;
+	}
+	if stops.len() < 2 {
+		return invalid("a gradient needs at least two color stops");
+	}
+	Ok(stops)
+}
+
+/// Parses `to <side-or-corner>`.
+fn linear_to(input: &mut Parser<'_>) -> PResult<LinearDirection> {
+	input.expect_ident_matching("to")?;
+	let mut horizontal = None;
+	let mut vertical = None;
+	for _ in 0..2 {
+		let Ok(name) = input.try_parse(ident_lower) else {
+			break;
+		};
+		match name.as_str() {
+			"left" if horizontal.is_none() => horizontal = Some(false),
+			"right" if horizontal.is_none() => horizontal = Some(true),
+			"top" if vertical.is_none() => vertical = Some(false),
+			"bottom" if vertical.is_none() => vertical = Some(true),
+			_ => return invalid(format!("unexpected `{name}` in gradient direction")),
+		}
+	}
+	Ok(match (horizontal, vertical) {
+		(Some(right), Some(bottom)) => LinearDirection::Corner { right, bottom },
+		(Some(true), None) => LinearDirection::Angle(90.0),
+		(Some(false), None) => LinearDirection::Angle(270.0),
+		(None, Some(false)) => LinearDirection::Angle(0.0),
+		(None, Some(true)) => LinearDirection::Angle(180.0),
+		(None, None) => return invalid("`to` needs a side or corner"),
+	})
+}
+
+/// `linear-gradient()` arguments.
+fn linear_gradient(input: &mut Parser<'_>, repeating: bool) -> PResult<Image> {
+	let direction = if let Ok(a) = input.try_parse(angle) {
+		input.expect_comma()?;
+		LinearDirection::Angle(a)
+	} else if let Ok(d) = input.try_parse(linear_to) {
+		input.expect_comma()?;
+		d
+	} else {
+		LinearDirection::Angle(180.0)
+	};
+	let stops = color_stops(input)?;
+	Ok(Image::Linear(LinearGradient { direction, stops, repeating }))
+}
+
+/// Parses `[shape || size] [at position]` followed by a comma.
+fn radial_prelude(input: &mut Parser<'_>) -> PResult<(RadialShape, RadialSize, Position)> {
+	let mut shape = None;
+	let mut extent = None;
+	let mut lengths: Vec<Length> = Vec::new();
+	let mut center = None;
+	let mut any = false;
+	loop {
+		if let Ok(name) = input.try_parse(ident_lower) {
+			any = true;
+			match name.as_str() {
+				"circle" => shape = Some(RadialShape::Circle),
+				"ellipse" => shape = Some(RadialShape::Ellipse),
+				"closest-side" => extent = Some(RadialSize::ClosestSide),
+				"closest-corner" => extent = Some(RadialSize::ClosestCorner),
+				"farthest-side" => extent = Some(RadialSize::FarthestSide),
+				"farthest-corner" => extent = Some(RadialSize::FarthestCorner),
+				"at" => {
+					center = Some(position(input)?);
+					break;
+				},
+				_ => return invalid(format!("unexpected `{name}` in radial-gradient()")),
+			}
+			continue;
+		}
+		if lengths.len() < 2
+			&& let Ok(l) = input.try_parse(|i| length(i, false))
+		{
+			any = true;
+			lengths.push(l);
+			continue;
+		}
+		break;
+	}
+	if !any {
+		return invalid("no radial-gradient prelude");
+	}
+	input.expect_comma()?;
+	let shape = shape.unwrap_or(if lengths.len() == 1 {
+		RadialShape::Circle
+	} else {
+		RadialShape::Ellipse
+	});
+	let size = match (extent, lengths.len()) {
+		(Some(e), 0) => e,
+		(None, 0) => RadialSize::FarthestCorner,
+		(None, 1) if shape == RadialShape::Circle => RadialSize::Circle(lengths.remove(0)),
+		(None, 2) if shape == RadialShape::Ellipse => {
+			let ry = lengths.remove(1);
+			RadialSize::Ellipse(lengths.remove(0), ry)
+		},
+		_ => return invalid("invalid radial-gradient size"),
+	};
+	Ok((shape, size, center.unwrap_or_else(Position::center)))
+}
+
+/// `radial-gradient()` arguments.
+fn radial_gradient(input: &mut Parser<'_>, repeating: bool) -> PResult<Image> {
+	let (shape, size, position) = input.try_parse(radial_prelude).unwrap_or((
+		RadialShape::Ellipse,
+		RadialSize::FarthestCorner,
+		Position::center(),
+	));
+	let stops = color_stops(input)?;
+	Ok(Image::Radial(RadialGradient { shape, size, position, stops, repeating }))
+}
+
+/// Parses one `background-size` layer.
+pub fn bg_size(input: &mut Parser<'_>) -> PResult<BgSize> {
+	let auto_or_len = |i: &mut Parser<'_>| -> PResult<Option<Length>> {
+		if i.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
+			return Ok(None);
+		}
+		length(i, false).map(Some)
+	};
+	if let Ok(name) = input.try_parse(ident_lower) {
+		match name.as_str() {
+			"cover" => return Ok(BgSize::Cover),
+			"contain" => return Ok(BgSize::Contain),
+			"auto" => {},
+			_ => return invalid(format!("unexpected `{name}` in background-size")),
+		}
+		let h = input.try_parse(auto_or_len).unwrap_or(None);
+		return Ok(BgSize::Explicit(None, h));
+	}
+	let w = length(input, false)?;
+	let h = input.try_parse(auto_or_len).unwrap_or(None);
+	Ok(BgSize::Explicit(Some(w), h))
+}
+
+/// Parses a repeat keyword.
+fn repeat_style(name: &str) -> Option<RepeatStyle> {
+	Some(match name {
+		"repeat" => RepeatStyle::Repeat,
+		"no-repeat" => RepeatStyle::NoRepeat,
+		"space" => RepeatStyle::Space,
+		"round" => RepeatStyle::Round,
+		_ => return None,
+	})
+}
+
+/// Parses one `background-repeat` layer.
+pub fn bg_repeat(input: &mut Parser<'_>) -> PResult<BgRepeat> {
+	let name = ident_lower(input)?;
+	match name.as_str() {
+		"repeat-x" => return Ok(BgRepeat { x: RepeatStyle::Repeat, y: RepeatStyle::NoRepeat }),
+		"repeat-y" => return Ok(BgRepeat { x: RepeatStyle::NoRepeat, y: RepeatStyle::Repeat }),
+		_ => {},
+	}
+	let Some(x) = repeat_style(&name) else {
+		return invalid(format!("unexpected `{name}` in background-repeat"));
+	};
+	let y = input
+		.try_parse(|i| -> PResult<RepeatStyle> {
+			let n = ident_lower(i)?;
+			repeat_style(&n).map_or_else(|| invalid("not a repeat keyword"), Ok)
+		})
+		.unwrap_or(x);
+	Ok(BgRepeat { x, y })
+}
+
+/// Parses one shadow (`box-shadow` item or `drop-shadow()` argument).
+pub fn shadow(input: &mut Parser<'_>, allow_inset_spread: bool) -> PResult<Shadow> {
+	let mut inset = false;
+	let mut lengths: Vec<Length> = Vec::new();
+	let mut color: Option<Option<Color>> = None;
+	loop {
+		if allow_inset_spread
+			&& !inset
+			&& input
+				.try_parse(|i| i.expect_ident_matching("inset"))
+				.is_ok()
+		{
+			inset = true;
+			continue;
+		}
+		if lengths.is_empty() {
+			let max = if allow_inset_spread { 4 } else { 3 };
+			while lengths.len() < max {
+				match input.try_parse(|i| length(i, false)) {
+					Ok(l) => lengths.push(l),
+					Err(_) => break,
+				}
+			}
+			if !lengths.is_empty() {
+				continue;
+			}
+		}
+		if color.is_none()
+			&& let Ok(c) = input.try_parse(color_or_current)
+		{
+			color = Some(c);
+			continue;
+		}
+		break;
+	}
+	if lengths.len() < 2 {
+		return invalid("a shadow needs at least two lengths");
+	}
+	let mut it = lengths.into_iter();
+	let x = it.next().unwrap_or(Length::ZERO);
+	let y = it.next().unwrap_or(Length::ZERO);
+	let blur = it.next().unwrap_or(Length::ZERO);
+	let spread = it.next().unwrap_or(Length::ZERO);
+	Ok(Shadow { inset, x, y, blur, spread, color: color.unwrap_or(None) })
+}
+
+/// Parses `box-shadow`.
+pub fn shadows(input: &mut Parser<'_>) -> PResult<Vec<Shadow>> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(Vec::new());
+	}
+	input.parse_comma_separated(|i| shadow(i, true))
+}
+
+/// Parses an easing function.
+pub fn timing(input: &mut Parser<'_>) -> PResult<TimingFunction> {
+	let token = input.next()?.clone();
+	match token {
+		Token::Ident(name) => Ok(match name.to_ascii_lowercase().as_str() {
+			"linear" => TimingFunction::Linear,
+			"ease" => TimingFunction::EASE,
+			"ease-in" => TimingFunction::EASE_IN,
+			"ease-out" => TimingFunction::EASE_OUT,
+			"ease-in-out" => TimingFunction::EASE_IN_OUT,
+			"step-start" => TimingFunction::Steps(1, StepPosition::JumpStart),
+			"step-end" => TimingFunction::Steps(1, StepPosition::JumpEnd),
+			_ => return invalid(format!("unknown easing `{name}`")),
+		}),
+		Token::Function(name) if name.eq_ignore_ascii_case("cubic-bezier") => input
+			.parse_nested_block(|i| {
+				let x1 = number(i)?;
+				i.expect_comma()?;
+				let y1 = number(i)?;
+				i.expect_comma()?;
+				let x2 = number(i)?;
+				i.expect_comma()?;
+				let y2 = number(i)?;
+				if !(0.0..=1.0).contains(&x1) || !(0.0..=1.0).contains(&x2) {
+					return invalid("cubic-bezier() x values must be in [0, 1]");
+				}
+				Ok(TimingFunction::CubicBezier(x1, y1, x2, y2))
+			}),
+		Token::Function(name) if name.eq_ignore_ascii_case("steps") => {
+			input.parse_nested_block(|i| {
+				let n = integer(i)?;
+				let position = if i.try_parse(|i| i.expect_comma()).is_ok() {
+					match ident_lower(i)?.as_str() {
+						"jump-start" | "start" => StepPosition::JumpStart,
+						"jump-end" | "end" => StepPosition::JumpEnd,
+						"jump-none" => StepPosition::JumpNone,
+						"jump-both" => StepPosition::JumpBoth,
+						other => return invalid(format!("unknown step position `{other}`")),
+					}
+				} else {
+					StepPosition::JumpEnd
+				};
+				let min = if position == StepPosition::JumpNone {
+					2
+				} else {
+					1
+				};
+				match u32::try_from(n) {
+					Ok(n) if n >= min => Ok(TimingFunction::Steps(n, position)),
+					_ => invalid("invalid step count"),
+				}
+			})
+		},
+		t => unexpected(&t),
+	}
+}
+
+/// Parses a transform list (`none` is empty).
+pub fn transforms(input: &mut Parser<'_>) -> PResult<Vec<TransformFn>> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(Vec::new());
+	}
+	let mut list = Vec::new();
+	while !input.is_exhausted() {
+		let name = input.expect_function()?.to_ascii_lowercase();
+		list.push(input.parse_nested_block(|i| transform_fn(&name, i))?);
+	}
+	if list.is_empty() {
+		return invalid("expected a transform function");
+	}
+	Ok(list)
+}
+
+/// Parses the `translate` property (`none` | `x [y [z]]`) as a one-function
+/// transform list (`none` is empty).
+pub fn translate_property(input: &mut Parser<'_>) -> PResult<Vec<TransformFn>> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(Vec::new());
+	}
+	let x = length(input, false)?;
+	let y = input
+		.try_parse(|i| length(i, false))
+		.unwrap_or(Length::ZERO);
+	let z = match input.try_parse(|i| length(i, false)) {
+		Ok(Length::Percent(_)) => return invalid("the translate z component cannot be a percentage"),
+		Ok(z) => z,
+		Err(_) => Length::ZERO,
+	};
+	Ok(vec![TransformFn::Translate(x, y, z)])
+}
+
+/// Parses the `rotate` property (`none` | `<angle> && [x | y | z |
+/// <number>{3}]?`) as a one-function transform list (`none` is empty).
+pub fn rotate_property(input: &mut Parser<'_>) -> PResult<Vec<TransformFn>> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(Vec::new());
+	}
+	let axis = |i: &mut Parser<'_>| -> PResult<[f32; 3]> {
+		if let Ok(name) = i.try_parse(ident_lower) {
+			return match name.as_str() {
+				"x" => Ok([1.0, 0.0, 0.0]),
+				"y" => Ok([0.0, 1.0, 0.0]),
+				"z" => Ok([0.0, 0.0, 1.0]),
+				_ => invalid(format!("unexpected `{name}` in rotate")),
+			};
+		}
+		Ok([number(i)?, number(i)?, number(i)?])
+	};
+	let (angle, [x, y, z]) = if let Ok(a) = input.try_parse(angle) {
+		(a, input.try_parse(axis).unwrap_or([0.0, 0.0, 1.0]))
+	} else {
+		let v = axis(input)?;
+		(angle(input)?, v)
+	};
+	Ok(vec![TransformFn::Rotate { x, y, z, angle }])
+}
+
+/// Parses the `scale` property (`none` | `<number | percentage>{1,3}`) as a
+/// one-function transform list (`none` is empty).
+pub fn scale_property(input: &mut Parser<'_>) -> PResult<Vec<TransformFn>> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(Vec::new());
+	}
+	let x = scale_factor(input)?;
+	let y = input.try_parse(scale_factor).unwrap_or(x);
+	let z = input.try_parse(scale_factor).unwrap_or(1.0);
+	Ok(vec![TransformFn::Scale(x, y, z)])
+}
+
+/// Parses `n` comma-separated numbers.
+fn numbers<const N: usize>(input: &mut Parser<'_>) -> PResult<[f32; N]> {
+	let mut out = [0.0; N];
+	for (index, slot) in out.iter_mut().enumerate() {
+		if index > 0 {
+			input.expect_comma()?;
+		}
+		*slot = number(input)?;
+	}
+	Ok(out)
+}
+
+/// Parses a `scale()` factor (number or percentage).
+fn scale_factor(input: &mut Parser<'_>) -> PResult<f32> {
+	number_or_percent(input)
+}
+
+/// Parses the arguments of one transform function.
+fn transform_fn(name: &str, input: &mut Parser<'_>) -> PResult<TransformFn> {
+	let comma = |i: &mut Parser<'_>| i.try_parse(|i| i.expect_comma()).is_ok();
+	Ok(match name {
+		"translate" => {
+			let x = length(input, false)?;
+			let y = if comma(input) {
+				length(input, false)?
+			} else {
+				Length::ZERO
+			};
+			TransformFn::Translate(x, y, Length::ZERO)
+		},
+		"translatex" => TransformFn::Translate(length(input, false)?, Length::ZERO, Length::ZERO),
+		"translatey" => TransformFn::Translate(Length::ZERO, length(input, false)?, Length::ZERO),
+		"translatez" => TransformFn::Translate(Length::ZERO, Length::ZERO, length(input, false)?),
+		"translate3d" => {
+			let x = length(input, false)?;
+			input.expect_comma()?;
+			let y = length(input, false)?;
+			input.expect_comma()?;
+			TransformFn::Translate(x, y, length(input, false)?)
+		},
+		"scale" => {
+			let x = scale_factor(input)?;
+			let y = if comma(input) {
+				scale_factor(input)?
+			} else {
+				x
+			};
+			TransformFn::Scale(x, y, 1.0)
+		},
+		"scalex" => TransformFn::Scale(scale_factor(input)?, 1.0, 1.0),
+		"scaley" => TransformFn::Scale(1.0, scale_factor(input)?, 1.0),
+		"scalez" => TransformFn::Scale(1.0, 1.0, scale_factor(input)?),
+		"scale3d" => {
+			let x = scale_factor(input)?;
+			input.expect_comma()?;
+			let y = scale_factor(input)?;
+			input.expect_comma()?;
+			TransformFn::Scale(x, y, scale_factor(input)?)
+		},
+		"rotate" | "rotatez" => {
+			TransformFn::Rotate { x: 0.0, y: 0.0, z: 1.0, angle: angle(input)? }
+		},
+		"rotatex" => TransformFn::Rotate { x: 1.0, y: 0.0, z: 0.0, angle: angle(input)? },
+		"rotatey" => TransformFn::Rotate { x: 0.0, y: 1.0, z: 0.0, angle: angle(input)? },
+		"rotate3d" => {
+			let [x, y, z] = numbers::<3>(input)?;
+			input.expect_comma()?;
+			TransformFn::Rotate { x, y, z, angle: angle(input)? }
+		},
+		"skew" => {
+			let ax = angle(input)?;
+			let ay = if comma(input) { angle(input)? } else { 0.0 };
+			TransformFn::Skew(ax, ay)
+		},
+		"skewx" => TransformFn::Skew(angle(input)?, 0.0),
+		"skewy" => TransformFn::Skew(0.0, angle(input)?),
+		"matrix" => {
+			let [a, b, c, d, e, f] = numbers::<6>(input)?;
+			TransformFn::Matrix([a, b, 0.0, 0.0, c, d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, e, f, 0.0, 1.0])
+		},
+		"matrix3d" => TransformFn::Matrix(numbers::<16>(input)?),
+		"perspective" => {
+			if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+				TransformFn::Perspective(None)
+			} else {
+				TransformFn::Perspective(Some(length(input, false)?))
+			}
+		},
+		_ => return invalid(format!("unsupported transform function `{name}()`")),
+	})
+}
+
+/// Parses a filter list (`none` is empty).
+pub fn filters(input: &mut Parser<'_>) -> PResult<Vec<FilterFn>> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(Vec::new());
+	}
+	let mut list = Vec::new();
+	while !input.is_exhausted() {
+		if let Ok(u) = input.try_parse(url) {
+			list.push(FilterFn::Url(u));
+			continue;
+		}
+		let name = input.expect_function()?.to_ascii_lowercase();
+		list.push(input.parse_nested_block(|i| filter_fn(&name, i))?);
+	}
+	if list.is_empty() {
+		return invalid("expected a filter function");
+	}
+	Ok(list)
+}
+
+/// Parses the arguments of one filter function.
+fn filter_fn(name: &str, input: &mut Parser<'_>) -> PResult<FilterFn> {
+	let amount = |i: &mut Parser<'_>| -> PResult<f32> {
+		if i.is_exhausted() {
+			Ok(1.0)
+		} else {
+			number_or_percent(i)
+		}
+	};
+	Ok(match name {
+		"blur" => FilterFn::Blur(if input.is_exhausted() {
+			Length::ZERO
+		} else {
+			length(input, false)?
+		}),
+		"brightness" => FilterFn::Brightness(amount(input)?),
+		"contrast" => FilterFn::Contrast(amount(input)?),
+		"grayscale" => FilterFn::Grayscale(amount(input)?),
+		"invert" => FilterFn::Invert(amount(input)?),
+		"opacity" => FilterFn::Opacity(amount(input)?),
+		"saturate" => FilterFn::Saturate(amount(input)?),
+		"sepia" => FilterFn::Sepia(amount(input)?),
+		"hue-rotate" => FilterFn::HueRotate(if input.is_exhausted() {
+			0.0
+		} else {
+			angle(input)?
+		}),
+		"drop-shadow" => FilterFn::DropShadow(shadow(input, false)?),
+		_ => return invalid(format!("unsupported filter function `{name}()`")),
+	})
+}
+
+/// Parses one grid track size.
+fn track_size(input: &mut Parser<'_>) -> PResult<TrackSize> {
+	let state = input.state();
+	let token = input.next()?.clone();
+	match token {
+		Token::Dimension { value, unit, .. } if unit.eq_ignore_ascii_case("fr") => {
+			Ok(TrackSize::Fr(value))
+		},
+		Token::Ident(name) => match name.to_ascii_lowercase().as_str() {
+			"auto" => Ok(TrackSize::Auto),
+			"min-content" => Ok(TrackSize::MinContent),
+			"max-content" => Ok(TrackSize::MaxContent),
+			_ => invalid(format!("unexpected `{name}` in track list")),
+		},
+		Token::Function(name) if name.eq_ignore_ascii_case("minmax") => {
+			input.parse_nested_block(|i| {
+				let min = track_size(i)?;
+				i.expect_comma()?;
+				let max = track_size(i)?;
+				Ok(TrackSize::MinMax(Box::new(min), Box::new(max)))
+			})
+		},
+		_ => {
+			input.reset(&state);
+			length(input, false).map(TrackSize::Length)
+		},
+	}
+}
+
+/// Parses a grid track list (`repeat(<integer>, ...)` expands).
+pub fn track_list(input: &mut Parser<'_>) -> PResult<Vec<TrackSize>> {
+	let mut tracks = Vec::new();
+	loop {
+		let state = input.state();
+		let at_end = matches!(input.next(), Err(_) | Ok(Token::Delim('/')));
+		input.reset(&state);
+		if at_end {
+			break;
+		}
+		let is_repeat = input
+			.try_parse(|i| i.expect_function_matching("repeat"))
+			.is_ok();
+		if is_repeat {
+			let (count, inner) = input.parse_nested_block(|i| -> PResult<(i32, Vec<TrackSize>)> {
+				let count = integer(i)?;
+				i.expect_comma()?;
+				let mut inner = Vec::new();
+				while !i.is_exhausted() {
+					inner.push(track_size(i)?);
+				}
+				Ok((count, inner))
+			})?;
+			let count = usize::try_from(count).unwrap_or(0);
+			if count == 0 || inner.is_empty() {
+				return invalid("invalid repeat()");
+			}
+			for _ in 0..count {
+				tracks.extend(inner.iter().cloned());
+			}
+		} else {
+			tracks.push(track_size(input)?);
+		}
+	}
+	if tracks.is_empty() {
+		return invalid("expected a track list");
+	}
+	Ok(tracks)
+}
+
+/// Maps a generic family name.
+fn generic_family(name: &str) -> Option<GenericFamily> {
+	Some(match name.to_ascii_lowercase().as_str() {
+		"serif" => GenericFamily::Serif,
+		"sans-serif" => GenericFamily::SansSerif,
+		"monospace" => GenericFamily::Monospace,
+		"cursive" => GenericFamily::Cursive,
+		"fantasy" => GenericFamily::Fantasy,
+		"system-ui" | "-apple-system" | "blinkmacsystemfont" => GenericFamily::SystemUi,
+		"ui-monospace" => GenericFamily::UiMonospace,
+		"ui-sans-serif" => GenericFamily::UiSansSerif,
+		"ui-serif" => GenericFamily::UiSerif,
+		"ui-rounded" => GenericFamily::UiRounded,
+		_ => return None,
+	})
+}
+
+/// Parses one `font-family` entry.
+fn font_family(input: &mut Parser<'_>) -> PResult<FontFamily> {
+	if let Ok(s) = input.try_parse(|i| i.expect_string_cloned()) {
+		return Ok(FontFamily::Named(s.to_string()));
+	}
+	let mut words: Vec<String> = vec![input.expect_ident()?.to_string()];
+	while let Ok(word) = input.try_parse(|i| i.expect_ident_cloned()) {
+		words.push(word.to_string());
+	}
+	if words.len() == 1
+		&& let Some(g) = generic_family(&words[0])
+	{
+		return Ok(FontFamily::Generic(g));
+	}
+	Ok(FontFamily::Named(words.join(" ")))
+}
+
+/// Parses a `font-family` list.
+pub fn font_families(input: &mut Parser<'_>) -> PResult<Vec<FontFamily>> {
+	input.parse_comma_separated(font_family)
+}

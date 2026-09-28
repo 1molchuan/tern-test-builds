@@ -1,0 +1,57 @@
+[target.aarch64-apple-darwin]
+# lld links several times faster than ld64. The parallel rustc frontend fills
+# the serial tail where only a few workspace crates remain. Eight is rustc's
+# best-tested setting; Cargo's jobserver prevents oversubscription while many
+# crates compile. Requires the pinned nightly.
+rustflags = [
+	"-C", "link-arg=--ld-path=/opt/homebrew/bin/ld64.lld",
+	"-Z", "threads=8",
+]
+
+[unstable]
+# Store each crate's metadata only in its .rmeta instead of duplicating it into
+# every rlib. The accepted spelling is toolchain-coupled: cargo took
+# `"DoNotEmbed"` before ~2026-08 and a bare boolean after. This matches
+# nightly-2026-09-14; if you bump rust-toolchain.toml backwards, switch to
+# `"DoNotEmbed"`.
+embed-metadata = false
+# Enables the `hint-mostly-unused` profile key: a broad API crate (objc2
+# framework bindings) defers codegen to the consumers that actually call it.
+profile-hint-mostly-unused = true
+# Enables the `codegen-backend` profile keys below.
+codegen-backend = true
+# Freshness by content checksum instead of mtime: concurrent agent sessions,
+# git operations, and no-op formatter rewrites stop invalidating artifacts
+# whose sources did not actually change.
+checksum-freshness = true
+# Enables [resolver] feature-unification below.
+feature-unification = true
+
+# Resolve features as if the whole workspace were built at once, so
+# `cargo <cmd> -p <crate>` and `--workspace` invocations share one artifact per
+# dependency instead of compiling per-invocation feature variants.
+[resolver]
+feature-unification = "workspace"
+
+# Config profiles outrank manifest profiles, so a user-global
+# ~/.cargo/config.toml [profile.dev] cannot override the workspace decision.
+# Pinned here, mirrored in Cargo.toml.
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+# Cranelift backend for workspace members: several times faster codegen than
+# LLVM at opt-level 0 for the crates we iterate on. Dependencies stay on LLVM.
+# Members must stay free of link-section registration magic
+# (inventory/ctor/linkme custom-section statics) — cranelift rejects those at
+# compile time. objc2's `unstable-static-sel` selector refs are fine. Requires
+# rustc-codegen-cranelift-preview (rust-toolchain.toml).
+codegen-backend = "cranelift"
+
+[profile.dev.package."*"]
+codegen-backend = "llvm"
+debug = false
+[profile.dev.build-override]
+codegen-backend = "llvm"
+[profile.release]
+debug = false
+split-debuginfo = "off"

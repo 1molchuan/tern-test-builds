@@ -1,0 +1,179 @@
+//! CSS subset: parser, typed values, selectors, keyframes, custom properties
+//! and interpolation for the retained UI.
+//!
+//! The subset is exactly what the Stencil page's stylesheet uses. Stylesheets
+//! parse verbatim ([`parse_stylesheet`]); shorthands expand to longhands at
+//! parse time unless they contain `var()`, in which case they stay
+//! [`DeclValue::Unresolved`] (tagged with the shorthand property) until the
+//! cascade substitutes custom properties ([`substitute_vars`],
+//! [`resolve_unresolved`]).
+
+mod color;
+mod interpolate;
+mod keywords;
+mod parse;
+mod properties;
+mod selectors;
+mod timing;
+mod values;
+
+pub use crate::{
+	interpolate::{
+		IDENTITY, Matrix, function_matrix, interpolate, interpolate_matrices, lerp_color,
+		lerp_length, lerp_transforms, multiply, transform_matrix,
+	},
+	keywords::Keyword,
+	parse::{
+		contains_var, parse_expanded, parse_inline, parse_stylesheet, parse_value,
+		resolve_unresolved, substitute_vars,
+	},
+	properties::{IGNORED_PROPERTIES, Invalidation, Property, translate_webkit_mask_composite},
+	selectors::{
+		AttrOp, AttrSelector, Combinator, Compound, Nth, PseudoClass, PseudoElement, Selector,
+		pack_specificity, parse_selectors,
+	},
+	timing::{StepPosition, TimingFunction},
+	values::{
+		BgRepeat, BgSize, Calc, Color, ColorStop, ContentItem, CssWide, FilterFn, FontFamily,
+		GenericFamily, Image, InsetRect, Length, LengthContext, LinearDirection, LinearGradient,
+		Position, RadialGradient, RadialShape, RadialSize, RepeatStyle, Shadow, TrackSize,
+		TransformFn, TransitionTarget, Value,
+	},
+};
+
+/// A parse error with its source location.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{file}:{line}:{column}: {message}")]
+pub struct ParseError {
+	/// Source name (`parse_stylesheet`'s `source`, `<inline>` or `<value>`).
+	pub file:    String,
+	/// 1-based line (plus the stylesheet's `line_offset`).
+	pub line:    u32,
+	/// 1-based column.
+	pub column:  u32,
+	/// What went wrong, quoting the offending source.
+	pub message: String,
+}
+
+impl ParseError {
+	/// Wraps a cssparser error.
+	pub(crate) fn from_css(
+		file: &str,
+		line: u32,
+		column: u32,
+		error: &cssparser::ParseError<String>,
+	) -> Self {
+		Self { file: file.to_owned(), line, column, message: error.to_string() }
+	}
+}
+
+/// A parsed stylesheet.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stylesheet {
+	/// Style rules in source order (rules inside `@media` carry their query).
+	pub rules:      Vec<StyleRule>,
+	/// `@keyframes` blocks in source order.
+	pub keyframes:  Vec<Keyframes>,
+	/// `@font-face` blocks in source order.
+	pub font_faces: Vec<FontFace>,
+}
+
+impl Stylesheet {
+	/// The last `@keyframes` with `name` (later blocks win, as in CSS).
+	#[must_use]
+	pub fn keyframes_named(&self, name: &str) -> Option<&Keyframes> {
+		self.keyframes.iter().rev().find(|k| k.name == name)
+	}
+}
+
+/// One style rule.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StyleRule {
+	/// The selector list.
+	pub selectors:    Vec<Selector>,
+	/// Declarations in source order, shorthands expanded where possible.
+	pub declarations: Vec<Declaration>,
+	/// Enclosing `@media` condition.
+	pub media:        Option<MediaQuery>,
+	/// Cascade order key: the rule's 1-based source line plus `line_offset`.
+	pub order:        u32,
+	/// Column of the rule start; breaks `order` ties between rules on one line.
+	pub column:       u32,
+}
+
+/// One declaration.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Declaration {
+	/// The longhand (or, for [`DeclValue::Unresolved`], possibly a shorthand).
+	pub property:  Property,
+	/// The value.
+	pub value:     DeclValue,
+	/// `!important`.
+	pub important: bool,
+}
+
+/// A declaration's value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DeclValue {
+	/// A typed value.
+	Value(Value),
+	/// Raw text containing `var()`; shorthands expand after substitution.
+	Unresolved(String),
+	/// A custom property (`--name: raw text`).
+	Custom {
+		/// The property name including `--`.
+		name:  String,
+		/// The raw value text (trimmed).
+		value: String,
+	},
+}
+
+/// A supported `@media` condition (all present features must match).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MediaQuery {
+	/// `(max-width: N px)`.
+	pub max_width:      Option<f32>,
+	/// `(max-height: N px)`.
+	pub max_height:     Option<f32>,
+	/// `(prefers-reduced-motion: reduce)`.
+	pub reduced_motion: bool,
+}
+
+impl MediaQuery {
+	/// Whether the query matches a viewport and motion preference.
+	#[must_use]
+	pub fn matches(&self, viewport_width: f32, viewport_height: f32, reduced_motion: bool) -> bool {
+		self.max_width.is_none_or(|w| viewport_width <= w)
+			&& self.max_height.is_none_or(|h| viewport_height <= h)
+			&& (!self.reduced_motion || reduced_motion)
+	}
+}
+
+/// A `@keyframes` block.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Keyframes {
+	/// Animation name.
+	pub name:   String,
+	/// Keyframe rules in source order.
+	pub frames: Vec<Keyframe>,
+}
+
+/// One keyframe rule.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Keyframe {
+	/// Offsets in `0..=1` (`from` = 0, `to` = 1, `70%,100%` = two offsets).
+	pub offsets:      Vec<f32>,
+	/// Declarations (may include `animation-timing-function`).
+	pub declarations: Vec<Declaration>,
+}
+
+/// A `@font-face` block.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FontFace {
+	/// `font-family`.
+	pub family: String,
+	/// The first `url()` in `src`.
+	pub src:    String,
+	/// `font-weight` range (single weights are `(w, w)`; default 400).
+	pub weight: (f32, f32),
+}

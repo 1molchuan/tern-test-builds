@@ -1,0 +1,215 @@
+//! CSS Animations 1: `animation-*` lists → running `@keyframes` effects.
+
+use std::rc::Rc;
+
+use super::{
+	NodeAnim,
+	effect::{Effect, Frame, Kind, Track, close_track, keyframe_property, push_frame, resolve},
+	next_id,
+	timing::{Direction, Fill, Timing, secs_to_ms},
+};
+use crate::{
+	ComputedStyle,
+	css::{DeclValue, Keyframes, Keyword, Property, TimingFunction, Value},
+	style::Vars,
+};
+
+/// `list[i]`, repeating the list to cover `i`.
+fn cycle<T: Clone>(list: &[T], i: usize, default: T) -> T {
+	if list.is_empty() {
+		default
+	} else {
+		list[i % list.len()].clone()
+	}
+}
+
+/// The value of a list-valued longhand as a slice.
+macro_rules! list {
+	($style:expr, $p:ident, $variant:ident) => {
+		match $style.get(Property::$p) {
+			Value::$variant(v) => v.as_slice(),
+			_ => &[],
+		}
+	};
+}
+
+/// Whether the style names no animation.
+pub fn no_animations(style: &ComputedStyle) -> bool {
+	list!(style, AnimationName, AnimationNames)
+		.iter()
+		.all(Option::is_none)
+}
+
+/// Synchronizes the element's CSS animations with `new`'s `animation-*`
+/// lists: animations are matched by name (and occurrence among equal names);
+/// matched ones keep running with updated timing and play state, new names
+/// start at `now`, and dropped names are cancelled.
+pub fn update<'k>(
+	anim: &mut NodeAnim,
+	counter: &mut u64,
+	now: f64,
+	new: &ComputedStyle,
+	keyframes: impl Fn(&str) -> Option<&'k Keyframes>,
+) {
+	let names = list!(new, AnimationName, AnimationNames);
+	let has_css = anim
+		.effects
+		.iter()
+		.any(|e| matches!(e.kind, Kind::Css { .. }));
+	if !has_css && names.iter().all(Option::is_none) {
+		return;
+	}
+	let durations = list!(new, AnimationDuration, Times);
+	let delays = list!(new, AnimationDelay, Times);
+	let easings = list!(new, AnimationTimingFunction, Timings);
+	let counts = list!(new, AnimationIterationCount, IterationCounts);
+	let directions = list!(new, AnimationDirection, Keywords);
+	let fills = list!(new, AnimationFillMode, Keywords);
+	let states = list!(new, AnimationPlayState, Keywords);
+
+	let mut previous = Vec::new();
+	let mut i = 0;
+	while i < anim.effects.len() {
+		if matches!(anim.effects[i].kind, Kind::Css { .. }) {
+			previous.push(anim.effects.remove(i));
+		} else {
+			i += 1;
+		}
+	}
+
+	for (position, name) in names.iter().enumerate() {
+		let Some(name) = name else {
+			continue;
+		};
+		let occurrence = names[..position]
+			.iter()
+			.filter(|n| n.as_deref() == Some(name.as_str()))
+			.count();
+		let timing = Timing {
+			duration:   secs_to_ms(cycle(durations, position, 0.0)),
+			delay:      secs_to_ms(cycle(delays, position, 0.0)),
+			easing:     TimingFunction::Linear,
+			fill:       match cycle(fills, position, Keyword::None) {
+				Keyword::Forwards => Fill::Forwards,
+				Keyword::Backwards => Fill::Backwards,
+				Keyword::Both => Fill::Both,
+				_ => Fill::None,
+			},
+			iterations: f64::from(cycle(counts, position, 1.0)),
+			direction:  match cycle(directions, position, Keyword::Normal) {
+				Keyword::Reverse => Direction::Reverse,
+				Keyword::Alternate => Direction::Alternate,
+				Keyword::AlternateReverse => Direction::AlternateReverse,
+				_ => Direction::Normal,
+			},
+		};
+		let easing = cycle(easings, position, TimingFunction::EASE);
+		let paused = cycle(states, position, Keyword::Running) == Keyword::Paused;
+
+		let matched = previous.iter().position(
+			|e| matches!(&e.kind, Kind::Css { name: n, occurrence: o, .. } if n == name && *o == occurrence),
+		);
+		if let Some(j) = matched {
+			let mut effect = previous.swap_remove(j);
+			let Kind::Css { position: at, easing: old_easing, vars, .. } = &mut effect.kind else {
+				unreachable!("matched a CSS animation");
+			};
+			*at = position;
+			let stale_vars = vars
+				.as_ref()
+				.is_some_and(|v| !Rc::ptr_eq(v, &new.vars) && **v != *new.vars);
+			if (*old_easing != easing || stale_vars)
+				&& let Some(kf) = keyframes(name)
+			{
+				let (tracks, uses_vars) = tracks(kf, &new.vars, easing);
+				*old_easing = easing;
+				*vars = uses_vars.then(|| Rc::clone(&new.vars));
+				effect.tracks = tracks;
+			}
+			if effect.timing != timing {
+				effect.timing = timing;
+				if !effect.paused && effect.finished {
+					effect.finished = false;
+					effect.hold = None;
+				}
+			}
+			if paused {
+				effect.pause(now);
+			} else {
+				effect.resume(now);
+			}
+			anim.effects.push(effect);
+		} else if let Some(kf) = keyframes(name) {
+			let (tracks, uses_vars) = tracks(kf, &new.vars, easing);
+			let kind = Kind::Css {
+				name: name.clone(),
+				occurrence,
+				position,
+				easing,
+				vars: uses_vars.then(|| Rc::clone(&new.vars)),
+			};
+			let mut effect = Effect::new(next_id(counter), kind, timing, tracks, now);
+			if paused {
+				effect.pause(now);
+			}
+			anim.effects.push(effect);
+		}
+	}
+}
+
+/// Builds per-property tracks from a `@keyframes` rule, resolving `var()`
+/// against `vars`; `default` is the animation's timing function. Returns the
+/// tracks and whether any declaration used `var()`.
+pub fn tracks(keyframes: &Keyframes, vars: &Vars, default: TimingFunction) -> (Vec<Track>, bool) {
+	let mut tracks: Vec<Track> = Vec::new();
+	let mut uses_vars = false;
+	let mut decls: Vec<(Property, Value)> = Vec::new();
+	for frame in &keyframes.frames {
+		decls.clear();
+		let mut easing = default;
+		let mut accept = |property: Property, value: Value| {
+			if property == Property::AnimationTimingFunction {
+				if let Value::Timings(list) = &value
+					&& let Some(&first) = list.first()
+				{
+					easing = first;
+				}
+			} else if keyframe_property(property) && !matches!(value, Value::Wide(_)) {
+				decls.push((property, value));
+			}
+		};
+		for decl in &frame.declarations {
+			match &decl.value {
+				DeclValue::Value(value) => accept(decl.property, value.clone()),
+				DeclValue::Unresolved(raw) => {
+					uses_vars = true;
+					for (property, value) in resolve(decl.property, raw, vars).unwrap_or_default() {
+						accept(property, value);
+					}
+				},
+				DeclValue::Custom { .. } => {},
+			}
+		}
+		for &offset in &frame.offsets {
+			for (property, value) in &decls {
+				push_frame(&mut tracks, *property, Frame {
+					offset: f64::from(offset),
+					value: Some(value.clone()),
+					easing,
+				});
+			}
+		}
+	}
+	for track in &mut tracks {
+		track.frames.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+		// Equal offsets: the keyframe later in source order wins.
+		track.frames.reverse();
+		track
+			.frames
+			.dedup_by(|later, kept| later.offset == kept.offset);
+		track.frames.reverse();
+		close_track(track, default);
+	}
+	tracks.sort_by_key(|t| t.property);
+	(tracks, uses_vars)
+}

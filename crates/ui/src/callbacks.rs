@@ -1,0 +1,129 @@
+//! Deferred app callbacks: timers (DOM `setTimeout`) and animation-finish
+//! callbacks (`animation.onfinish`), both on document time.
+//!
+//! Callbacks receive the whole app mutably, like event handlers. They run in
+//! [`run_callbacks`], which the host calls once per frame after
+//! [`crate::Document::update`].
+
+use rustc_hash::FxHashMap;
+
+use crate::{Ui, anim::AnimId};
+
+/// Access to an app's [`Ui`] from the app itself, so library components can
+/// attach behavior (a nav group toggling `collapsed`, a toast removing itself)
+/// without knowing the app type.
+pub trait HasUi: Sized + 'static {
+	/// The app's UI.
+	fn ui(&mut self) -> &mut Ui<Self>;
+}
+
+/// Handle to a timer started with [`Ui::after`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TimerId(u64);
+
+/// A boxed one-shot app callback.
+type Callback<A> = Box<dyn FnOnce(&mut A)>;
+
+/// Pending timers and finish callbacks of one [`Ui`].
+pub(crate) struct Callbacks<A> {
+	/// Timers as `(due ms, id, callback)`, unordered.
+	timers: Vec<(f64, u64, Callback<A>)>,
+	/// Callbacks waiting for WAAPI animations to finish.
+	finish: FxHashMap<AnimId, Vec<Callback<A>>>,
+	/// Next timer id (ids also order timers that are due at the same time).
+	next:   u64,
+}
+
+impl<A> Default for Callbacks<A> {
+	fn default() -> Self {
+		Self { timers: Vec::new(), finish: FxHashMap::default(), next: 0 }
+	}
+}
+
+impl<A: 'static> Ui<A> {
+	/// Runs `f` once document time has advanced `ms` past now (DOM
+	/// `setTimeout`).
+	pub fn after(&mut self, ms: f64, f: impl FnOnce(&mut A) + 'static) -> TimerId {
+		let due = self.now + ms.max(0.0);
+		let callbacks = &mut self.callbacks;
+		let id = callbacks.next;
+		callbacks.next += 1;
+		callbacks.timers.push((due, id, Box::new(f)));
+		TimerId(id)
+	}
+
+	/// Cancels a pending timer (no-op when it already ran).
+	pub fn cancel_timer(&mut self, timer: TimerId) {
+		self.callbacks.timers.retain(|(_, id, _)| *id != timer.0);
+	}
+
+	/// Runs `f` when the WAAPI animation `anim` finishes. Dropped if the
+	/// animation is cancelled instead.
+	pub fn on_finish(&mut self, anim: AnimId, f: impl FnOnce(&mut A) + 'static) {
+		self
+			.callbacks
+			.finish
+			.entry(anim)
+			.or_default()
+			.push(Box::new(f));
+	}
+
+	/// Document time (ms) of the earliest pending timer.
+	pub fn next_timer_due(&self) -> Option<f64> {
+		self
+			.callbacks
+			.timers
+			.iter()
+			.map(|(due, ..)| *due)
+			.reduce(f64::min)
+	}
+
+	/// Whether any timer or finish callback is pending.
+	pub fn has_callbacks(&self) -> bool {
+		!self.callbacks.timers.is_empty() || !self.callbacks.finish.is_empty()
+	}
+}
+
+/// Runs due finish callbacks and timers; call once per frame after `update`.
+///
+/// Finish callbacks of animations that finished since the last call run
+/// first, then every timer due at the current document time (in due order,
+/// ties in creation order). Timers created by these callbacks run on a later
+/// call even when already due, like DOM tasks. Returns whether callbacks remain
+/// pending (the host keeps frames coming while they do).
+pub fn run_callbacks<A: HasUi>(app: &mut A) -> bool {
+	let finished = app.ui().take_finished();
+	for anim in finished {
+		let Some(list) = app.ui().callbacks.finish.remove(&anim) else {
+			continue;
+		};
+		for f in list {
+			f(app);
+		}
+	}
+	{
+		let ui = app.ui();
+		let doc = &ui.doc;
+		ui.callbacks
+			.finish
+			.retain(|anim, _| doc.anim_state(*anim).is_some());
+	}
+	let now = app.ui().now;
+	let mut due = Vec::new();
+	{
+		let timers = &mut app.ui().callbacks.timers;
+		let mut i = 0;
+		while i < timers.len() {
+			if timers[i].0 <= now {
+				due.push(timers.swap_remove(i));
+			} else {
+				i += 1;
+			}
+		}
+	}
+	due.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+	for (_, _, f) in due {
+		f(app);
+	}
+	app.ui().has_callbacks()
+}
