@@ -35,8 +35,14 @@ struct Args {
 	companions:    Option<Path>,
 	/// `state = Kraken::state` (a `fn(&mut App) -> serde_json::Value`).
 	state:         Option<Path>,
-	/// `single_instance = "so.stencil.kraken"`.
-	single:        Option<LitStr>,
+	/// `id = "so.stencil.kraken"`.
+	id:            Option<LitStr>,
+	/// `display_name = "Kraken"`.
+	display_name:  Option<LitStr>,
+	/// `associations = crate::associations` (a `fn() -> Associations`).
+	associations:  Option<Path>,
+	/// The bare `single_instance` flag.
+	single:        bool,
 }
 
 /// A path value (`key = some::path`).
@@ -56,12 +62,28 @@ fn string(expr: Expr) -> syn::Result<LitStr> {
 }
 
 impl Args {
-	/// Parses `key = value, …`.
+	/// Parses `key = value, …` and bare flags.
 	fn parse(attr: TokenStream) -> syn::Result<Self> {
 		let mut args = Self::default();
 		for meta in Punctuated::<Meta, Token![,]>::parse_terminated.parse2(attr)? {
-			let Meta::NameValue(nv) = meta else {
-				return Err(syn::Error::new(meta.span(), "expected `key = value`"));
+			let nv = match meta {
+				Meta::Path(flag) if flag.is_ident("single_instance") => {
+					args.single = true;
+					continue;
+				},
+				Meta::NameValue(nv) if nv.path.is_ident("single_instance") => {
+					return Err(syn::Error::new(
+						nv.span(),
+						"`single_instance` is a flag (the lock uses `id`): write `single_instance`",
+					));
+				},
+				Meta::NameValue(nv) => nv,
+				other => {
+					return Err(syn::Error::new(
+						other.span(),
+						"expected `key = value` or the `single_instance` flag",
+					));
+				},
 			};
 			let key = nv
 				.path
@@ -82,12 +104,15 @@ impl Args {
 				"argv" => args.argv = Some(path(value)?),
 				"companions" => args.companions = Some(path(value)?),
 				"state" => args.state = Some(path(value)?),
-				"single_instance" => args.single = Some(string(value)?),
+				"id" => args.id = Some(string(value)?),
+				"display_name" => args.display_name = Some(string(value)?),
+				"associations" => args.associations = Some(path(value)?),
 				_ => {
 					return Err(syn::Error::new(
 						nv.path.span(),
-						"unknown key; expected name, world, window, usage, value_flags, default_shots, \
-						 appearances, timeout, goldens, argv, companions, state or single_instance",
+						"unknown key; expected name, id, display_name, world, window, usage, \
+						 value_flags, default_shots, appearances, timeout, goldens, argv, companions, \
+						 state, associations or single_instance",
 					));
 				},
 			}
@@ -142,8 +167,15 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	let timeout = args.timeout.map(
 		|v| quote!(const TIMEOUT: ::std::time::Duration = ::std::time::Duration::from_secs(#v);),
 	);
-	let single = args.single.map(
-		|id| quote!(const SINGLE_INSTANCE: ::std::option::Option<&'static str> = ::std::option::Option::Some(#id);),
+	let single = args.single.then(|| quote!(const SINGLE_INSTANCE: bool = true;));
+	let id = args.id.map(
+		|id| quote!(const ID: ::std::option::Option<&'static str> = ::std::option::Option::Some(#id);),
+	);
+	let display_name = args
+		.display_name
+		.map(|name| quote!(const DISPLAY_NAME: &'static str = #name;));
+	let associations = args.associations.map(
+		|f| quote!(const ASSOCIATIONS: fn() -> #rt::Associations = #f;),
 	);
 	let goldens = args.goldens.map(|dir| {
 		quote! {
@@ -182,6 +214,9 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 
 		impl #rt::App for #app {
 			const NAME: &'static str = #name;
+			#id
+			#display_name
+			#associations
 			#usage
 			#value_flags
 			#default_shots
@@ -214,4 +249,48 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			#rt::cli::run::<#app>()
 		}
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use quote::quote;
+
+	use super::*;
+
+	#[track_caller]
+	fn parse_error(attr: TokenStream) -> String {
+		Args::parse(attr)
+			.err()
+			.expect("the options should be rejected")
+			.to_string()
+	}
+
+	#[test]
+	fn identity_options_and_the_single_instance_flag_parse() {
+		let args = Args::parse(quote! {
+			name = "kraken", id = "so.stencil.kraken", display_name = "Kraken",
+			single_instance, associations = crate::associations
+		})
+		.expect("the options should parse");
+		assert_eq!(args.name.map(|s| s.value()).as_deref(), Some("kraken"));
+		assert_eq!(args.id.map(|s| s.value()).as_deref(), Some("so.stencil.kraken"));
+		assert_eq!(args.display_name.map(|s| s.value()).as_deref(), Some("Kraken"));
+		assert!(args.single);
+		let associations = args.associations.expect("associations should be a path");
+		assert_eq!(quote!(#associations).to_string(), quote!(crate::associations).to_string());
+
+		let plain = Args::parse(quote!(name = "reel")).expect("the options should parse");
+		assert!(!plain.single && plain.id.is_none() && plain.associations.is_none());
+	}
+
+	#[test]
+	fn the_old_single_instance_id_and_other_flags_are_rejected() {
+		assert_eq!(
+			parse_error(quote!(single_instance = "so.stencil.kraken")),
+			"`single_instance` is a flag (the lock uses `id`): write `single_instance`"
+		);
+		assert_eq!(parse_error(quote!(headless)), "expected `key = value` or the `single_instance` flag");
+		assert_eq!(parse_error(quote!(id = so::stencil)), "expected a string literal");
+		assert!(parse_error(quote!(bundle_id = "x")).starts_with("unknown key"));
+	}
 }

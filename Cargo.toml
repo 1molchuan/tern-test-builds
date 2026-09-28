@@ -110,7 +110,7 @@ rustc-hash = "2.1.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.10.9"
-# Kraken's syntax highlighting (pi's highlighter): syntect's grammars on
+# stencil-kit's syntax highlighting (pi's highlighter): syntect's grammars on
 # Oniguruma, not fancy-regex — compiled grammar regexes are ~5x smaller and
 # faster (TS+TSX warm: 29 vs 149 MB RSS; a 16.8k-line .d.ts highlights in 226
 # vs 1166 ms).
@@ -212,6 +212,7 @@ windows = { version = "0.62.2", default-features = false, features = [
 	"Data_Xml_Dom",
 	"Foundation",
 	"Storage",
+	"Storage_Streams",
 	"UI_Notifications",
 	"Win32_Foundation",
 	"Win32_Globalization",
@@ -252,6 +253,7 @@ windows-sys = { version = "0.61.2", features = [
 	"Win32_UI_HiDpi",
 	"Win32_UI_Input_Ime",
 	"Win32_UI_Input_KeyboardAndMouse",
+	"Win32_UI_Input_Pointer",
 	"Win32_UI_Shell",
 	"Win32_UI_WindowsAndMessaging",
 ] }

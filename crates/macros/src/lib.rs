@@ -55,16 +55,22 @@ mod ui;
 /// commands), `window` (`fn() -> WindowOptions`) are required; `usage`,
 /// `value_flags`, `default_shots`, `appearances`, `timeout` (seconds),
 /// `goldens` (directory under the crate), `argv`, `companions` and `state`
-/// (functions) override the `App` defaults. `single_instance =
-/// "so.stencil.kraken"` makes the window mode single-instance
-/// (`App::SINGLE_INSTANCE`): a launch while another instance runs hands its
-/// arguments to that one (its `SystemEvent::SecondInstance`) and exits 0;
-/// `shot`, `serve` and `ctl` never claim the lock.
+/// (functions) override the `App` defaults. `id = "so.stencil.kraken"`
+/// (default `so.stencil.<name>`) and `display_name = "Kraken"` (default
+/// `name`) are the app's identity (`App::ID`, `App::DISPLAY_NAME`), set
+/// before anything else runs; `associations = crate::associations` (a
+/// `fn() -> Associations`) declares its URL schemes and file types
+/// (`App::ASSOCIATIONS`: `register`, `bundle`, `System::register_associations`).
+/// The bare `single_instance` flag makes the window mode single-instance
+/// under the app id (`App::SINGLE_INSTANCE`): a launch while another
+/// instance runs hands its arguments to that one (its
+/// `SystemEvent::SecondInstance`, plus `OpenUrl` / `OpenFiles` for its open
+/// requests) and exits 0; `shot`, `serve` and `ctl` never claim the lock.
 ///
 /// ```ignore
-/// #[stencil_window::app(name = "kraken", world = World, window = window::options,
-/// 	value_flags = ["--repo"], goldens = "goldens", state = Kraken::state,
-/// 	single_instance = "so.stencil.kraken")]
+/// #[stencil_window::app(name = "kraken", id = "so.stencil.kraken", display_name = "Kraken",
+/// 	world = World, window = window::options, value_flags = ["--repo"], goldens = "goldens",
+/// 	state = Kraken::state, single_instance, associations = crate::associations)]
 /// fn boot(args: &[String], mode: Mode) -> Result<Kraken, String> { … }
 /// ```
 #[proc_macro_attribute]

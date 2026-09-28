@@ -3795,6 +3795,7 @@ dependencies = [
 name = "stencil-kit"
 version = "0.1.0"
 dependencies = [
+ "parking_lot",
  "resvg",
  "rustc-hash 2.1.3",
  "serde_json",
@@ -3802,6 +3803,7 @@ dependencies = [
  "stencil-icons",
  "stencil-markdown",
  "stencil-ui",
+ "syntect",
  "tiny-skia",
  "usvg",
 ]
@@ -3830,7 +3832,6 @@ dependencies = [
  "stencil-ui",
  "stencil-vcs",
  "stencil-window",
- "syntect",
  "thiserror 2.0.21",
  "ureq",
  "usvg",
