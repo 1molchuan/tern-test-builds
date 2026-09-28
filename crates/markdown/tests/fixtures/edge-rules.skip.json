@@ -1,7 +1,7 @@
 {
-	"src": "Above\n\n---\n\n***\n\n  -----  \n\n- - -\n\nBelow\n---\nnot a rule after text",
+	"src": "Above\n\n---\n\n***\n\n  -----  \n\nBelow",
 	"skipTitle": true,
-	"html": "<p>Above</p>\n<hr>\n<hr>\n<hr>\n<ul><li><span class=\"li-t\">- -</span></li></ul>\n<p>Below --- not a rule after text</p>",
+	"html": "<p>Above</p>\n<hr>\n<hr>\n<hr>\n<p>Below</p>",
 	"mermaid": [],
 	"heads": []
 }

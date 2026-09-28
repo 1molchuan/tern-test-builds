@@ -1,13 +1,13 @@
 [package]
 name = "stencil-markdown"
-description = "Markdown dialect of the Stencil docs (callouts, tables, task lists, fenced code, mermaid) parsed to a typed tree, plus the code highlighter."
+description = "CommonMark/GFM markdown parsed by hand-written state machines to a borrowing typed tree, with TeX math delimiting, callouts, severity pills, mermaid figures and swatches."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-regex.workspace = true
+stencil-color.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

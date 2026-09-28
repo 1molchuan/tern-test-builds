@@ -1,7 +1,7 @@
 {
-	"src": "**bold** and *em* and _em_ and ~~gone~~.\n\n(*paren*) *end*. *comma*, *semi*; *colon*: 2*3*4 and snake_case_name and *not em*x.\n\n**bold with *em* inside** and *em with **bold** inside* and ~~del **bold**~~.\n\n* not em * and ** not strong ** and _a_b_ and __dunder__.",
+	"src": "**bold** and *em* and _em_ and ~~gone~~.\n\n(*paren*) *end*. *comma*, *semi*; *colon*: and snake_case_name and a * lone star.\n\n~~del **bold**~~ and *em with `code`*.",
 	"skipTitle": true,
-	"html": "<p><strong>bold</strong> and <em>em</em> and <em>em</em> and <del>gone</del>.</p>\n<p>(<em>paren</em>) <em>end</em>. <em>comma</em>, <em>semi</em>; <em>colon</em>: 2*3*4 and snake_case_name and *not em*x.</p>\n<p>**bold with <em>em</em> inside** and <em>em with <strong>bold</strong> inside</em> and <del>del <strong>bold</strong></del>.</p>\n<ul><li><span class=\"li-t\">not em * and <strong> not strong </strong> and _a_b_ and __dunder__.</span></li></ul>",
+	"html": "<p><strong>bold</strong> and <em>em</em> and <em>em</em> and <del>gone</del>.</p>\n<p>(<em>paren</em>) <em>end</em>. <em>comma</em>, <em>semi</em>; <em>colon</em>: and snake_case_name and a * lone star.</p>\n<p><del>del <strong>bold</strong></del> and <em>em with <code>code</code></em>.</p>",
 	"mermaid": [],
 	"heads": []
 }

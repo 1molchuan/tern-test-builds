@@ -1,7 +1,0 @@
-{
-	"src": "flowchart LR\n  browser([\"Browser\"]) --> cdn[\"CDN · static assets\"]\n  browser -->|\"HTTPS\"| lb[\"Load balancer\"]\n  lb --> api[\"api · express\"]\n  subgraph src[\"src/\"]\n    auth[\"auth\"]\n    billing[\"billing\"]\n    projects[\"projects\"]\n  end\n  api --> auth\n  api --> billing\n  api --> projects\n  auth --> redis[(\"Redis\")]\n  auth --> pg[(\"Postgres\")]\n  billing --> pg\n  projects --> pg\n  api --> queue[\"jobs queue\"]\n  queue --> workers[\"workers\"]\n",
-	"skipTitle": true,
-	"html": "<p>flowchart LR browser([&quot;Browser&quot;]) --&gt; cdn[&quot;CDN · static assets&quot;] browser --&gt;|&quot;HTTPS&quot;| lb[&quot;Load balancer&quot;] lb --&gt; api[&quot;api · express&quot;] subgraph src[&quot;src/&quot;] auth[&quot;auth&quot;] billing[&quot;billing&quot;] projects[&quot;projects&quot;] end api --&gt; auth api --&gt; billing api --&gt; projects auth --&gt; redis[(&quot;Redis&quot;)] auth --&gt; pg[(&quot;Postgres&quot;)] billing --&gt; pg projects --&gt; pg api --&gt; queue[&quot;jobs queue&quot;] queue --&gt; workers[&quot;workers&quot;]</p>",
-	"mermaid": [],
-	"heads": []
-}

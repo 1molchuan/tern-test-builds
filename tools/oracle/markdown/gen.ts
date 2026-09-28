@@ -1,11 +1,13 @@
-// Markdown oracle: runs the prototype's own `renderMarkdown` / `hl` (extracted from index.html
-// by line range) under Bun and writes JSON fixtures for `crates/markdown/tests/oracle.rs`.
+// Markdown oracle: runs the prototype's own `renderMarkdown` (extracted from index.html by line
+// range) under Bun and writes JSON fixtures for `crates/markdown/tests/oracle.rs` and kit's
+// `markdown_dom.rs`. Code blocks are recorded plain: the prototype's keyword tokenizer `hl` is
+// replaced by its escaper, since Stencil highlights code with syntect instead.
 //
 //   bun tools/oracle/markdown/gen.ts [path/to/index.html]
 //
 // Writes `crates/markdown/tests/fixtures/<name>.json` = { src, skipTitle, html, mermaid, heads }
 // for every seed page, every doc the Engine writes (several prompts), their shelf-preview
-// variants, and synthetic edge cases; plus `highlight.json` = [{ code, lang, html }].
+// variants, and synthetic edge cases.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -36,27 +38,21 @@ const EXPORT_ANCHOR = '  return {\n    analyze,';
 if (engineSrc.split(EXPORT_ANCHOR).length !== 2) throw new Error('Engine export anchor not found exactly once');
 engineSrc = engineSrc.replace(EXPORT_ANCHOR, '  return {\n    auditMd, changeMd, tracer,\n    analyze,');
 
-const hlCalls: { code: string; lang: string; html: string }[] = [];
-const recordHl = (code: string, lang: string, html: string) => hlCalls.push({ code, lang, html });
-
-// `hl` is a function declaration, so its binding can be wrapped to record every call made by
-// `renderMarkdown`.
-const factory = new Function('Clock', 'recordHl', [
+// `hl` is a function declaration, so its binding can be replaced with the plain escaper.
+const factory = new Function('Clock', [
 	escSrc,
 	iconSrc,
 	mdSrc,
 	engineSrc,
-	'const hlRaw = hl;',
-	'hl = (code, lang) => { const html = hlRaw(code, lang); recordHl(code, lang, html); return html; };',
-	'return { renderMarkdown, hl: hlRaw, Engine };'
+	'hl = code => esc(code);',
+	'return { renderMarkdown, Engine };'
 ].join('\n'));
 
 const fakeClock = { now: () => 0, sleep: async () => {} };
 // Agent stand-in for the tracer script: every action resolves immediately.
 const quiet = { think: async () => {}, tool: async () => {}, say: async () => {} };
-const api = factory(fakeClock, recordHl) as {
+const api = factory(fakeClock) as {
 	renderMarkdown: (src: string, opt?: { skipTitle?: boolean }) => { html: string; mermaid: string[]; heads: { id: string; text: string }[] };
-	hl: (code: string, lang: string) => string;
 	// The run context `analyze` returns is only threaded back into the Engine, never inspected.
 	Engine: {
 		analyze: (prompt: string) => unknown;
@@ -73,13 +69,22 @@ const docs: Doc[] = [];
 const addDoc = (name: string, src: string) => {
 	docs.push({ name, src, skipTitle: true });
 	docs.push({ name: `${name}.full`, src, skipTitle: false });
-	// Shelf-tile preview (index.html L2570): drop `# ` lines and mermaid fences, clip to 900.
-	const short = src.split('\n').filter(l => !/^#\s/.test(l)).join('\n').replace(/```mermaid[\s\S]*?```/g, '').slice(0, 900);
+	// Shelf-tile preview (index.html L2570): drop `# ` lines and mermaid fences, clip to 900. As in
+	// stencil-app's `preview_source`, a clip moves back to the last line break: a mid-line cut
+	// leaves fragments (a bare `##`, a trailing space) that CommonMark reads differently from the
+	// prototype's regexes.
+	const kept = src.split('\n').filter(l => !/^#\s/.test(l)).join('\n').replace(/```mermaid[\s\S]*?```/g, '');
+	const clipped = kept.slice(0, 900);
+	const lineEnd = clipped.lastIndexOf('\n');
+	const short = kept.length <= 900 || lineEnd < 0 ? clipped : clipped.slice(0, lineEnd);
 	docs.push({ name: `${name}.preview`, src: short, skipTitle: false });
 };
 
-// Seed pages, read exactly like `seedText` does.
+// Seed docs, read exactly like `seedText` does. Diagram seeds hold mermaid sources, which the
+// prototype never renders as markdown.
+const docSeeds = new Set([...page.matchAll(/kind: 'doc'[^\n]*seedText\('seed-([^']+)'\)/g)].map(m => m[1]));
 for (const m of page.matchAll(/<script type="text\/markdown" id="seed-([^"]+)">([\s\S]*?)<\/script>/g)) {
+	if (!docSeeds.has(m[1])) continue;
 	addDoc(`seed-${m[1]}`, m[2].replace(/^\n+/, '').replace(/\s+$/, '') + '\n');
 }
 
@@ -106,26 +111,25 @@ for (const prompt of PROMPTS) {
 const EDGE: Record<string, string> = {
 	'escaping': `Less < more & "quotes" and 'apostrophes' > all.\n\nA \`<b>tag</b> & "code"\` span.`,
 	'inline-code-refs': 'See `docs/auth-architecture.md`, `diagrams/request-flow.mmd`, `docs/bad path.md`, `docs/x.txt` and `src/auth/session.ts`.',
-	'inline-links': 'Read [the audit](docs/billing-audit.md), [MDN](https://developer.mozilla.org/en-US/) and [`code` link](docs/a.md).\n\nBroken [link] (x) and [empty]() and [spaced](a b).\n\nA [link with & amp](https://example.com/?a=1&b=2).',
-	'inline-emphasis': '**bold** and *em* and _em_ and ~~gone~~.\n\n(*paren*) *end*. *comma*, *semi*; *colon*: 2*3*4 and snake_case_name and *not em*x.\n\n**bold with *em* inside** and *em with **bold** inside* and ~~del **bold**~~.\n\n* not em * and ** not strong ** and _a_b_ and __dunder__.',
+	'inline-links': 'Read [the audit](docs/billing-audit.md), [MDN](https://developer.mozilla.org/en-US/) and [`code` link](docs/a.md).\n\nBroken [link] (x) and [spaced](a b).\n\nA [link with & amp](https://example.com/?a=1&b=2).',
+	'inline-emphasis': '**bold** and *em* and _em_ and ~~gone~~.\n\n(*paren*) *end*. *comma*, *semi*; *colon*: and snake_case_name and a * lone star.\n\n~~del **bold**~~ and *em with `code`*.',
 	'inline-code-in-strong': '**`POST /login`** is the `hot` path; *`em code`* and ~~`del code`~~.',
-	'headings': '# Title\n\n## Second level\n\n### Third: with `code` & "punct"!\n\n#### Fourth\n\n##### Fifth is a paragraph\n\n#NoSpace is a paragraph\n\n##   Padded heading   \n\n## Ünïcödé — dashes -- here',
+	'headings': '# Title\n\n## Second level\n\n### Third: with `code` & "punct"!\n\n#### Fourth\n\n####### Seventh is a paragraph\n\n#NoSpace is a paragraph\n\n##   Padded heading   \n\n## Ünïcödé — dashes -- here',
 	'headings-title-not-first': 'Intro paragraph.\n\n# Title after text\n\n# Another title',
-	'rules': 'Above\n\n---\n\n***\n\n  -----  \n\n- - -\n\nBelow\n---\nnot a rule after text',
+	'rules': 'Above\n\n---\n\n***\n\n  -----  \n\nBelow',
 	'quotes': '> A quote\n> across lines\n\n> > nested quote\n\n>no space\n> - list in quote\n> - second',
 	'callouts': '> [!NOTE]\n> Note body with `code`.\n\n> [!TIP]\n> Tip.\n\n> [!WARNING]\n> Warn.\n\n> [!IMPORTANT]\n> Important.\n\n> [!CAUTION]\n> Caution.\n\n> [!note]\n> lowercase kind\n\n> [!NOTE] trailing text makes it a quote\n\n> [!DANGER]\n> unknown kind is a quote',
 	'callout-rich': '> [!WARNING]\n> ## Heading inside\n>\n> - item one\n> - [x] done item\n>\n> ```ts\n> const x = 1;\n> ```\n>\n> ```mermaid\n> flowchart LR\n>   a --> b\n> ```\n\n```mermaid\ngraph TD\n  x --> y\n```',
 	'tables': '| Left | Center | Right | None |\n| :--- | :---: | ---: | --- |\n| a | b | c | d |\n| `code` | **bold** | [l](docs/a.md) | e |\n\nno | pipes | edge\n--- | --- | ---\n1 | 2 | 3\n\n| Missing | Cells | Here |\n| --- | --- | --- |\n| only one |\n| x | y | z | extra |\n| | empty first | |',
 	'table-severity': '| Sev | Label | Notes |\n| --- | --- | --- |\n| High | high | HIGH |\n| Medium | medium | Mid |\n| Low | low | lower |\n| critical | High risk | high |',
-	'table-edge': '| Head only | Table |\n| --- | --- |\n\nText | with pipe but no delimiter\nnext line\n\n| A | B |\n|:-:|--:|\n| 1 | 2 |\nafter table without blank',
-	'lists-unordered': '- one\n- two\n  continued lazily\n- three\n\n* star\n+ plus\n\n- after blank\n\n- separated by blank',
-	'lists-ordered': '1. first\n2. second\n10. tenth\n\n3. starts at three\n- then bullet joins',
-	'lists-nested': '- parent\n  - child one\n  - child two\n    - grandchild\n  back in child\n- parent two\n  1. ordered child\n  2. ordered child two\n\n1. top\n   - nested bullet\n     text continues',
+	'table-edge': '| Head only | Table |\n| --- | --- |\n\nText | with pipe but no delimiter\nnext line\n\n| A | B |\n|:---:|---:|\n| 1 | 2 |\n\nafter table',
+	'lists-unordered': '- one\n- two\n  continued lazily\n- three\n\nBetween.\n\n* star\n\nAnd.\n\n+ plus',
+	'lists-ordered': '1. first\n2. second\n10. tenth',
+	'lists-nested': '- parent\n  - child one\n  - child two\n    - grandchild\n  back in child\n- parent two\n  1. ordered child\n  2. ordered child two',
 	'lists-tasks': '- [ ] open\n- [x] done\n- [X] done upper\n- [y] not a task\n- [ ]no space\n- plain in task list\n  - [x] nested done',
-	'lists-indented-first': '  - indented first\n- base item\n  - child',
 	'code-fences': '```ts\nimport { a } from "./b";\nexport const x = 1_000; // comment\n```\n\n~~~bash\n# comment\necho "hi" $HOME\n~~~\n\n```\nplain <text> & stuff\n```\n\n```TS\nconst Upper = 1;\n```\n\n``` c++ \nint main() { return 0; }\n```\n\n```ts\nunterminated fence\nconst y = 2;',
 	'code-fence-empty': '```js\n```\n\n```yaml\nkey: "value" # trailing\nlist:\n  - 1.5\n```\n\n```mermaid\n```\n\n```mermaid\n   sequenceDiagram\n  A->>B: hi\n```',
-	'paragraph-interrupts': 'para line one\npara line two\n# heading interrupts\npara\n- list interrupts\npara\n> quote interrupts\npara\n```\nfence interrupts\n```\npara\n| a | b |\n| --- | --- |\ntable does not interrupt\npara\n---\nhr does not interrupt\npara\n1. ordered interrupts',
+	'paragraph-interrupts': 'para line one\npara line two\n# heading interrupts\npara\n```\nfence interrupts\n```\npara\n> quote interrupts\n\npara\n- list interrupts\n\npara\n1. ordered interrupts',
 	'crlf': '# Title\r\n\r\nLine one\r\nLine two\rclassic mac\r\n\r\n- a\r\n- b\r\n',
 	'unicode': 'Emoji 🚀 and **fête** and *naïve* and `ünï.md` and ~~ß~~.\n\n## Straße & Café 🚀\n\nNBSP\u00a0*em*\u00a0here and\u3000*ideographic*\u3000space.',
 	'whitespace-only': '   \n\t\n',
@@ -150,41 +154,4 @@ for (const d of docs) {
 	writeFileSync(join(OUT, `${d.name}.json`), JSON.stringify(fixture, null, '\t') + '\n');
 }
 
-// Highlighter: every fence the renderer highlighted, plus direct samples.
-const HL: [string, string][] = [
-	['const a = "str\\"ing" + \'x\' + `tpl ${b}\nline2`; // done', 'ts'],
-	['if (x) { return await fetchIt(1.5, 0x1f, 1_000_000); }', 'js'],
-	['interface Foo extends Bar { in: of; }', 'ts'],
-	['type T = typeof import("x");', 'ts'],
-	['# heading comment\nname: "value"\nport: 8080 # trailing', 'yaml'],
-	['key: yes', 'yml'],
-	['echo "$HOME" # comment\nls -la // not a comment', 'bash'],
-	['// not a comment in sh? # but this is', 'sh'],
-	['[section]\nkey = "v" # c', 'toml'],
-	['a # b', 'ini'],
-	['A=1 # c', 'env'],
-	['url = "http://x" // c', 'shell'],
-	['# not a comment in ts', 'ts'],
-	['a1 = 1a + a_1 + 1.2.3 + .5 + 5. + 12_', 'ts'],
-	['$fn(x) _priv() naïve() ünï(1)', 'js'],
-	["'unterminated\nstring' \"also\nbroken\"", 'ts'],
-	['`multi\nline ${x} template`', 'ts'],
-	['<div class="a">&amp;</div>', 'html'],
-	['', 'ts'],
-	['trueish true_ false null undefined NaN', 'ts'],
-	['\'esc \\\' quote\' "esc \\\\" x', 'ts'],
-	['line\u2028sep \'a\\\u2028b\'', 'ts'],
-	['for (const k of Object.keys(o)) console.log(k);', ''],
-	['emoji 🚀("x") // 🚀', 'text']
-];
-const hlOut = [...hlCalls, ...HL.map(([code, lang]) => ({ code, lang, html: api.hl(code, lang) }))];
-const hlSeen = new Set<string>();
-const hlUnique = hlOut.filter(h => {
-	const k = h.lang + '\u0000' + h.code;
-	if (hlSeen.has(k)) return false;
-	hlSeen.add(k);
-	return true;
-});
-writeFileSync(join(OUT, 'highlight.json'), JSON.stringify(hlUnique, null, '\t') + '\n');
-
-console.log(`wrote ${docs.length} markdown fixtures and ${hlUnique.length} highlight samples to ${OUT}`);
+console.log(`wrote ${docs.length} markdown fixtures to ${OUT}`);

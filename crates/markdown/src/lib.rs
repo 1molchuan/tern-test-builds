@@ -1,142 +1,148 @@
-//! Markdown dialect of the Stencil docs (callouts, tables, task lists, fenced
-//! code, mermaid) parsed to a typed tree, plus the code highlighter.
+//! Markdown parsed to a typed tree: CommonMark blocks and inlines with the GFM
+//! extensions (tables, task lists, strikethrough, autolinks), TeX math, the
+//! Stencil docs' callouts, severity pills and mermaid figures, and the
+//! agent-transcript conveniences of omp (hex color swatches, extra rule
+//! glyphs, orphan closing-fence repair).
 //!
-//! This is a port of the prototype's `renderMarkdown` / `inline` / `hl`
-//! (index.html L1065-1201). [`parse`] produces a typed [`Document`];
-//! [`to_html`] reproduces the prototype's HTML byte-for-byte and exists for the
-//! differential oracle (`tools/oracle/markdown/gen.ts`).
+//! [`parse`] runs two hand-written state machines: the block machine splits
+//! lines into container and leaf blocks (collecting link reference
+//! definitions), then the inline machine tokenizes each leaf's text and
+//! resolves emphasis with the CommonMark delimiter-run algorithm. No regular
+//! expressions are involved.
 //!
-//! JS semantics are kept exactly: `\s` / `trim` use the ECMAScript whitespace
-//! set, `\w` / `\d` / `\b` are ASCII, `.` excludes line terminators. Known
-//! intentional differences, none of which occur in real content:
-//! - formatting spans whose delimiters cross (`**a ~~b** c~~`) become properly
-//!   nested nodes (as a browser's HTML parser would build them) instead of the
-//!   prototype's crossing tags;
-//! - a code span inside a link target stays `` `source` `` instead of
-//!   spliced-in `<code>` HTML;
-//! - table cells named like `Object.prototype` members (`constructor`,
-//!   `toString`, …) are not severity pills;
-//! - the noncharacters U+FDD0..=U+FDD7 are internal markers and are dropped
-//!   from inline text (the prototype reserves U+0001/U+0002 instead).
+//! The tree borrows from the source: every string is a `&'a str` slice, or a
+//! `Cow<'a, str>` where the value is not one contiguous slice in general
+//! (entity decodes, content whose lines are interleaved with `>` / list
+//! prefixes, the `mailto:` of a bare email); those borrow whenever they can.
+//! Adjacent [`Inline::Text`] nodes are not merged.
+//!
+//! Math is only delimited here ([`Inline::Math`], [`Block::Math`]); the TeX
+//! is typeset by `stencil-math`. Fenced code keeps its text verbatim
+//! ([`Block::Code`]); views highlight it (`stencil_kit::highlight`).
 
 mod block;
-mod highlight;
-mod html;
+mod content;
+mod entity;
 mod inline;
+mod link;
+mod math;
+mod tag;
 
-use std::sync::LazyLock;
+use std::borrow::Cow;
 
-use regex::Regex;
+use stencil_color::Rgba8;
 
-pub use crate::{highlight::highlight, html::to_html};
-
-/// Parse options (the prototype's `opt` argument of `renderMarkdown`).
+/// Parse options.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Options {
-	/// Drop the first `# ` heading when it is the first block (the doc view
+	/// Drop the first `#` heading when it is the first block (the doc view
 	/// shows the title separately).
 	pub skip_title: bool,
 }
 
-/// A parsed markdown document.
+/// A parsed markdown document, borrowing from its source.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Document {
+pub struct Document<'a> {
 	/// Top-level blocks in source order.
-	pub blocks:   Vec<Block>,
-	/// Every top-level heading as `(level, id, raw text)`; `id` is the slug
-	/// without the `h-` prefix. The prototype's outline (`heads`) is the
-	/// level-2 subset.
-	pub headings: Vec<(u8, String, String)>,
-	/// Sources of the top-level mermaid fences, indexed by
-	/// [`Block::Mermaid::index`].
-	pub mermaid:  Vec<String>,
+	pub blocks: Vec<Block<'a>>,
 }
 
 /// A block-level node.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Block {
-	/// `#` .. `####` heading.
+pub enum Block<'a> {
+	/// ATX (`#` .. `######`) or setext (`===` / `---` underline) heading.
 	Heading {
-		/// Heading level, 1..=4.
+		/// Heading level, 1..=6.
 		level:   u8,
-		/// Slug of the raw heading text (rendered as `id="h-{id}"`).
+		/// Slug of the heading's plain text (rendered as `id="h-{id}"`);
+		/// the docs outline is the level-2 headings.
 		id:      String,
 		/// Inline content.
-		content: Vec<Inline>,
+		content: Vec<Inline<'a>>,
 	},
-	/// Paragraph; consecutive lines are joined with a single space.
-	Paragraph(Vec<Inline>),
-	/// Bullet or ordered list (the first item decides which).
+	/// Paragraph.
+	Paragraph(Vec<Inline<'a>>),
+	/// Bullet or ordered list.
 	List {
-		/// Whether the first item used a `1.` marker.
-		ordered: bool,
+		/// Start number of an ordered list (`None`: bullet list).
+		start: Option<u64>,
+		/// Tight list (no blank line between or inside items): item
+		/// paragraphs render without paragraph spacing.
+		tight: bool,
 		/// Whether any item is a task (`[ ]` / `[x]`).
-		tasks:   bool,
+		tasks: bool,
 		/// Items in order.
-		items:   Vec<ListItem>,
+		items: Vec<ListItem<'a>>,
 	},
 	/// GitHub-style `> [!KIND]` callout.
 	Callout {
 		/// Callout flavour.
 		kind:   CalloutKind,
-		/// Body blocks (the lines after the `[!KIND]` marker).
+		/// Body blocks (after the `[!KIND]` marker line).
 		blocks: Vec<Self>,
 	},
-	/// Plain `>` blockquote.
+	/// `>` blockquote.
 	Quote(Vec<Self>),
 	/// GFM table.
 	Table {
-		/// Column alignment from the delimiter row (may be shorter or longer than
-		/// `head`).
+		/// Column alignment from the delimiter row, one per header cell.
 		align: Vec<Align>,
 		/// Header cells.
-		head:  Vec<Vec<Inline>>,
+		head:  Vec<Vec<Inline<'a>>>,
 		/// Body rows, each padded/truncated to `head.len()` cells.
-		rows:  Vec<Vec<Cell>>,
+		rows:  Vec<Vec<Cell<'a>>>,
 	},
-	/// Fenced code block (non-mermaid).
+	/// Fenced or indented code block (non-mermaid).
 	Code {
-		/// Lowercased fence language; empty when none was given (shown as
-		/// `text`).
-		lang:   String,
-		/// Highlighted tokens; their concatenation is the code verbatim.
-		tokens: Vec<(TokenClass, String)>,
+		/// First word of the fence's info string as written (views compare it
+		/// case-insensitively); empty when none and for indented code.
+		lang: &'a str,
+		/// Code text verbatim (no trailing newline).
+		text: Cow<'a, str>,
 	},
 	/// ```` ```mermaid ```` fence.
 	Mermaid {
-		/// Position among the mermaid fences of the enclosing (sub)document, as
-		/// the prototype's `data-m`.
+		/// Position among the mermaid fences of the enclosing (sub)document.
 		index:  usize,
 		/// Diagram source.
-		source: String,
+		source: Cow<'a, str>,
 	},
-	/// Thematic break (`---` / `***`).
+	/// Display math: an own-line `$$ … $$` / `\[ … \]` block, a bare
+	/// `\begin{env} … \end{env}` math environment, or a paragraph that is a
+	/// single display-math span.
+	Math {
+		/// TeX source between the delimiters (a bare environment keeps its
+		/// `\begin` / `\end`).
+		tex: Cow<'a, str>,
+	},
+	/// Raw HTML block, shown as literal text (never interpreted).
+	Html(Cow<'a, str>),
+	/// Thematic break (`---`, `***`, `___`, or three or more of `─ ━ ═ = – —`
+	/// alone on a line).
 	Rule,
 }
 
 /// One list item.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ListItem {
+pub struct ListItem<'a> {
 	/// `Some(done)` for task items.
-	pub task:     Option<bool>,
-	/// Inline content (continuation lines joined with spaces).
-	pub content:  Vec<Inline>,
-	/// Nested blocks (a nested list when the item has indented sub-items).
-	pub children: Vec<Block>,
+	pub task:   Option<bool>,
+	/// Item content; in a tight list its paragraphs render inline.
+	pub blocks: Vec<Block<'a>>,
 }
 
 /// A table body cell.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Cell {
+pub enum Cell<'a> {
 	/// Ordinary inline content.
-	Inline(Vec<Inline>),
+	Inline(Vec<Inline<'a>>),
 	/// A cell whose whole text is `high` / `medium` / `low` (any ASCII case),
 	/// rendered as a pill.
 	Severity {
 		/// Severity level.
 		level: Severity,
 		/// Cell text as written (the pill label).
-		text:  String,
+		text:  &'a str,
 	},
 }
 
@@ -152,7 +158,7 @@ pub enum Severity {
 }
 
 impl Severity {
-	/// Parse a whole cell text, ASCII case-insensitively.
+	/// Parses a whole cell text, ASCII case-insensitively.
 	pub fn from_cell(text: &str) -> Option<Self> {
 		[Self::High, Self::Medium, Self::Low]
 			.into_iter()
@@ -172,7 +178,7 @@ impl Severity {
 /// Table column alignment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Align {
-	/// Default (start) alignment; also what `:---` produces.
+	/// No alignment given (`---`) or `:---`: start-aligned.
 	#[default]
 	Left,
 	/// `:---:`.
@@ -197,7 +203,7 @@ pub enum CalloutKind {
 }
 
 impl CalloutKind {
-	/// Parse a marker name, ASCII case-insensitively.
+	/// Parses a marker name, ASCII case-insensitively.
 	pub fn from_name(name: &str) -> Option<Self> {
 		[Self::Note, Self::Tip, Self::Warning, Self::Important, Self::Caution]
 			.into_iter()
@@ -215,8 +221,7 @@ impl CalloutKind {
 		}
 	}
 
-	/// Icon name the prototype draws: `warn` for warning/caution, `info`
-	/// otherwise.
+	/// Icon name the docs draw: `warn` for warning/caution, `info` otherwise.
 	pub const fn icon(self) -> &'static str {
 		match self {
 			Self::Warning | Self::Caution => "warn",
@@ -227,129 +232,109 @@ impl CalloutKind {
 
 /// An inline node.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Inline {
-	/// Plain text (unescaped).
-	Text(String),
+pub enum Inline<'a> {
+	/// Plain text (escapes and entities decoded).
+	Text(Cow<'a, str>),
+	/// Soft line break (a newline inside a paragraph): renders as a space.
+	SoftBreak,
+	/// Hard line break (two trailing spaces or a backslash before the
+	/// newline, or `<br>`).
+	Break,
 	/// Code span.
 	Code {
-		/// Code text verbatim.
-		text: String,
-		/// Workspace artifact path when the text is one (`docs/*.md`,
+		/// Code text (CommonMark-normalized: newlines to spaces, one padding
+		/// space stripped from each side).
+		text:   Cow<'a, str>,
+		/// Whether the text is a workspace artifact path (`docs/*.md`,
 		/// `diagrams/*.mmd`): a clickable ref.
-		path: Option<String>,
+		path:   bool,
+		/// The color when the whole span is a hex color (`#1e90ff`).
+		swatch: Option<Rgba8>,
 	},
-	/// `[text](href)` link.
+	/// A hex color in prose (`#1e90ff`), drawn with a chip before it.
+	Swatch {
+		/// The color.
+		color: Rgba8,
+		/// The text as written, including `#`.
+		text:  &'a str,
+	},
+	/// Link: inline `[text](href "title")`, reference `[text][ref]` /
+	/// `[text][]` / `[text]`, angle autolink `<https://…>`, or a bare URL,
+	/// `www.` host or email. Only `http:`, `https:`, `mailto:` and
+	/// scheme-less (relative) targets become links; any other scheme
+	/// (`javascript:`, `data:`, …) leaves just the content.
 	Link {
-		/// Link text (only text and code spans; the prototype does not format
-		/// inside links).
-		text:     Vec<Self>,
-		/// Target (unescaped).
-		href:     String,
-		/// Whether `href` is a workspace artifact path (opens in-app instead of a
-		/// new tab).
+		/// Link content.
+		content:  Vec<Self>,
+		/// Target (entities and escapes decoded; `mailto:` / `http://` added
+		/// to bare emails and `www.` hosts).
+		href:     Cow<'a, str>,
+		/// Title, when given.
+		title:    Option<Cow<'a, str>>,
+		/// Whether `href` is a workspace artifact path (opens in-app instead of
+		/// a browser).
 		internal: bool,
 	},
-	/// `**strong**`.
+	/// Image `![alt](src "title")` (or a reference image).
+	Image {
+		/// Alt text (the plain text of the description).
+		alt:   Cow<'a, str>,
+		/// Source.
+		src:   Cow<'a, str>,
+		/// Title, when given.
+		title: Option<Cow<'a, str>>,
+	},
+	/// `**strong**` / `__strong__`.
 	Strong(Vec<Self>),
 	/// `*em*` / `_em_`.
 	Em(Vec<Self>),
 	/// `~~del~~`.
 	Del(Vec<Self>),
+	/// Math span: `$…$`, `\(…\)` (inline) or `$$…$$`, `\[…\]` (display).
+	Math {
+		/// TeX source between the delimiters.
+		tex:     Cow<'a, str>,
+		/// Display style (`$$` / `\[`).
+		display: bool,
+	},
+	/// Raw inline HTML tag or comment, shown as literal text.
+	Html(Cow<'a, str>),
 }
 
-/// Highlighter token class (the prototype's `t-*` span classes).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TokenClass {
-	/// Unhighlighted text.
-	Plain,
-	/// Keyword (`t-k`).
-	Keyword,
-	/// String or template literal (`t-s`).
-	String,
-	/// Number (`t-n`).
-	Number,
-	/// Line comment (`t-c`).
-	Comment,
-	/// Identifier followed by `(` (`t-f`).
-	Function,
-}
-
-impl TokenClass {
-	/// The prototype's CSS class for the token span; `None` for plain text.
-	pub const fn css_class(self) -> Option<&'static str> {
-		match self {
-			Self::Plain => None,
-			Self::Keyword => Some("t-k"),
-			Self::String => Some("t-s"),
-			Self::Number => Some("t-n"),
-			Self::Comment => Some("t-c"),
-			Self::Function => Some("t-f"),
-		}
-	}
-}
-
-/// Parse markdown source into a typed [`Document`] (port of `renderMarkdown`).
+/// Parses markdown source into a typed [`Document`].
 #[allow(
 	clippy::trivially_copy_pass_by_ref,
 	reason = "options are passed by reference so new non-Copy options do not change the signature"
 )]
-pub fn parse(src: &str, opts: &Options) -> Document {
+pub fn parse<'a>(src: &'a str, opts: &Options) -> Document<'a> {
 	block::parse(src, opts.skip_title)
 }
 
 /// The diagram kind shown in a mermaid figure header: the first word of the
 /// source, or `diagram`.
 pub fn mermaid_kind(source: &str) -> &str {
-	match trim(source).split(is_space).next() {
-		Some(word) if !word.is_empty() => word,
-		_ => "diagram",
+	match source.split_whitespace().next() {
+		Some(word) => word,
+		None => "diagram",
 	}
 }
 
-/// Whether `s` is a workspace artifact path (the prototype's `ART_PATH`).
+/// Whether `s` is a workspace artifact path: `docs/` or `diagrams/`, then a
+/// name of ASCII letters, digits, `_`, `.` and `-`, ending in `.md` or `.mmd`.
 pub fn is_artifact_path(s: &str) -> bool {
-	static ART_PATH: LazyLock<Regex> =
-		LazyLock::new(|| js_regex(r"^(docs|diagrams)/[A-Za-z0-9_.-]+\.(md|mmd)$"));
-	ART_PATH.is_match(s)
-}
-
-/// ECMAScript `WhiteSpace` + `LineTerminator` (the set `\s` and `trim` use), as
-/// a regex class body.
-const WS_CLASS: &str = r"\t\n\x0B\x0C\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}";
-
-/// ECMAScript `.` without the `s` flag (anything but a line terminator).
-const DOT_CLASS: &str = r"[^\n\r\x{2028}\x{2029}]";
-
-/// Compile a pattern written with `{ws}` (JS `\s` class body) and `{dot}` (JS
-/// `.`) placeholders.
-pub(crate) fn js_regex(pattern: &str) -> Regex {
-	let src = pattern
-		.replace("{ws}", WS_CLASS)
-		.replace("{dot}", DOT_CLASS);
-	Regex::new(&src).unwrap_or_else(|e| panic!("invalid built-in pattern {src}: {e}"))
-}
-
-/// Whether `c` matches JS `\s`.
-pub(crate) const fn is_space(c: char) -> bool {
-	matches!(
-		c,
-		'\t' | '\n' | '\u{B}' | '\u{C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-			..='\u{200A}'
-				| '\u{2028}'
-				| '\u{2029}'
-				| '\u{202F}'
-				| '\u{205F}'
-				| '\u{3000}'
-				| '\u{FEFF}'
-	)
-}
-
-/// JS `String.prototype.trim`.
-pub(crate) fn trim(s: &str) -> &str {
-	s.trim_matches(is_space)
-}
-
-/// JS `/^\s*$/.test(s)`.
-pub(crate) fn is_blank(s: &str) -> bool {
-	s.chars().all(is_space)
+	let Some(file) = s
+		.strip_prefix("docs/")
+		.or_else(|| s.strip_prefix("diagrams/"))
+	else {
+		return false;
+	};
+	let name = file
+		.strip_suffix(".md")
+		.or_else(|| file.strip_suffix(".mmd"));
+	name.is_some_and(|n| {
+		!n.is_empty()
+			&& n
+				.bytes()
+				.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+	})
 }

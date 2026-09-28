@@ -1,7 +1,7 @@
 {
-	"src": "1. first\n2. second\n10. tenth\n\n3. starts at three\n- then bullet joins",
+	"src": "1. first\n2. second\n10. tenth",
 	"skipTitle": false,
-	"html": "<ol><li><span class=\"li-t\">first</span></li><li><span class=\"li-t\">second</span></li><li><span class=\"li-t\">tenth</span></li><li><span class=\"li-t\">starts at three</span></li><li><span class=\"li-t\">then bullet joins</span></li></ol>",
+	"html": "<ol><li><span class=\"li-t\">first</span></li><li><span class=\"li-t\">second</span></li><li><span class=\"li-t\">tenth</span></li></ol>",
 	"mermaid": [],
 	"heads": []
 }

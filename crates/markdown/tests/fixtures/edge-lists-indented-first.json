@@ -1,7 +1,0 @@
-{
-	"src": "  - indented first\n- base item\n  - child",
-	"skipTitle": false,
-	"html": "<ul><li><span class=\"li-t\">base item<ul><li><span class=\"li-t\">child</span></li></ul></span></li></ul>",
-	"mermaid": [],
-	"heads": []
-}

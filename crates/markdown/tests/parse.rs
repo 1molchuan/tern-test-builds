@@ -1,0 +1,452 @@
+//! Behavior of the parser's edge rules: emphasis flanking, strict
+//! strikethrough, math delimiters, autolinks, link policy, swatches, block
+//! structure, and borrowing from the source.
+
+use std::{borrow::Cow, fmt::Write as _};
+
+use stencil_color::Rgba8;
+use stencil_markdown::{Block, CalloutKind, Cell, Inline, Options, parse};
+
+/// The blocks of `src`.
+fn blocks(src: &str) -> Vec<Block<'_>> {
+	parse(src, &Options::default()).blocks
+}
+
+/// The inline content of `src`, which must be a single paragraph.
+fn inlines(src: &str) -> Vec<Inline<'_>> {
+	match blocks(src).as_slice() {
+		[Block::Paragraph(content)] => content.clone(),
+		other => panic!("expected one paragraph, got {other:?}"),
+	}
+}
+
+/// A text node.
+const fn text(s: &str) -> Inline<'_> {
+	Inline::Text(Cow::Borrowed(s))
+}
+
+/// The plain text of inline nodes (text only), for compact assertions.
+fn flat(nodes: &[Inline<'_>]) -> String {
+	let mut out = String::new();
+	for n in nodes {
+		match n {
+			Inline::Text(t) => out.push_str(t),
+			Inline::SoftBreak => out.push('\n'),
+			Inline::Em(c) => {
+				out.push_str("<em>");
+				out.push_str(&flat(c));
+				out.push_str("</em>");
+			},
+			Inline::Strong(c) => {
+				out.push_str("<strong>");
+				out.push_str(&flat(c));
+				out.push_str("</strong>");
+			},
+			Inline::Del(c) => {
+				out.push_str("<del>");
+				out.push_str(&flat(c));
+				out.push_str("</del>");
+			},
+			Inline::Link { content, href, .. } => {
+				let _ = write!(out, "<a {href}>{}</a>", flat(content));
+			},
+			Inline::Math { tex, display } => {
+				let _ = write!(out, "<math {display}>{tex}</math>");
+			},
+			Inline::Code { text, .. } => {
+				let _ = write!(out, "<code>{text}</code>");
+			},
+			Inline::Swatch { text, .. } => {
+				let _ = write!(out, "<swatch>{text}</swatch>");
+			},
+			Inline::Html(raw) => {
+				let _ = write!(out, "<html>{raw}</html>");
+			},
+			Inline::Break => out.push_str("<br>"),
+			Inline::Image { alt, src, .. } => {
+				let _ = write!(out, "<img {src}>{alt}</img>");
+			},
+		}
+	}
+	out
+}
+
+/// Rendering of a one-paragraph document through [`flat`].
+fn render(src: &str) -> String {
+	flat(&inlines(src))
+}
+
+#[test]
+fn underscore_does_not_emphasize_inside_words_but_star_does() {
+	assert_eq!(render("snake_case_name and foo_bar_"), "snake_case_name and foo_bar_");
+	assert_eq!(render("2*3*4"), "2<em>3</em>4");
+	assert_eq!(render("_a_b and *a*b"), "_a_b and <em>a</em>b");
+	assert_eq!(render("**bold with *em* inside**"), "<strong>bold with <em>em</em> inside</strong>");
+	assert_eq!(render("***both***"), "<em><strong>both</strong></em>");
+	assert_eq!(render("a * b *"), "a * b *");
+}
+
+#[test]
+fn emphasis_rule_of_three_and_leftover_delimiters() {
+	assert_eq!(render("*foo**bar**baz*"), "<em>foo<strong>bar</strong>baz</em>");
+	assert_eq!(render("**foo*"), "*<em>foo</em>");
+	assert_eq!(render("*foo**bar*"), "<em>foo**bar</em>");
+}
+
+#[test]
+fn strikethrough_is_strict() {
+	assert_eq!(render("~~gone~~ stays"), "<del>gone</del> stays");
+	assert_eq!(render("~~ spaced~~ and ~~spaced ~~"), "~~ spaced~~ and ~~spaced ~~");
+	assert_eq!(render("~single~"), "~single~");
+	assert_eq!(render("x ~~~triple~~~ and ~~a~~~"), "x ~~~triple~~~ and ~~a~~~");
+	assert_eq!(render("~~del **bold**~~"), "<del>del <strong>bold</strong></del>");
+}
+
+#[test]
+fn dollar_math_follows_the_anti_currency_rules() {
+	assert_eq!(render("costs $5 and $10"), "costs $5 and $10");
+	assert_eq!(render("$x^2$ and $$y$$"), "<math false>x^2</math> and <math true>y</math>");
+	assert_eq!(render("$ x$ and $x $"), "$ x$ and $x $");
+	assert_eq!(render("$x$5 more"), "$x$5 more");
+	assert_eq!(render("\\$x$ literal"), "$x$ literal");
+	assert_eq!(render("$a\nb$"), "$a\nb$");
+	assert_eq!(render("$x `code` y$"), "$x <code>code</code> y$");
+	assert_eq!(render("$$ $$"), "$$ $$");
+	assert_eq!(
+		render("\\(a \\\\) b\\) and \\[\\]"),
+		"<math false>a \\\\) b</math> and <math true></math>"
+	);
+}
+
+#[test]
+fn display_math_blocks() {
+	let doc = blocks("$$\na\n\nb\n$$\n\n$$\\frac12$$\n\n\\[\nx\n\\]");
+	let tex: Vec<&str> = doc
+		.iter()
+		.map(|b| match b {
+			Block::Math { tex } => tex.as_ref(),
+			other => panic!("expected math, got {other:?}"),
+		})
+		.collect();
+	assert_eq!(tex, ["a\n\nb", "\\frac12", "x"]);
+	assert!(matches!(&blocks("$$\nnot closed")[..], [Block::Paragraph(_)]));
+	assert!(
+		matches!(&blocks("text\n$$\nx\n$$")[..], [Block::Paragraph(c)] if matches!(c[..], [_, Inline::SoftBreak, Inline::Math { display: true, .. }])),
+		"a block opener cannot interrupt a paragraph"
+	);
+}
+
+#[test]
+fn bare_math_environments_become_display_math() {
+	let doc = blocks("Solve:\nf(x) =\n\\begin{cases} 1 \\\\\n0\n\\end{cases}\nafter");
+	assert_eq!(doc.len(), 3, "{doc:?}");
+	assert!(matches!(&doc[0], Block::Paragraph(c) if c == &[text("Solve:")]));
+	assert!(
+		matches!(&doc[1], Block::Math { tex } if tex == "f(x) =\n\\begin{cases} 1 \\\\\n0\n\\end{cases}")
+	);
+	assert!(matches!(&blocks("\\begin{tabular}\nx\n\\end{tabular}")[..], [Block::Paragraph(_)]));
+	assert!(
+		!blocks("\\begin{align}\na\n\nb\n\\end{align}")
+			.iter()
+			.any(|b| matches!(b, Block::Math { .. })),
+		"a blank line inside ends the candidate"
+	);
+	assert!(matches!(&blocks("\\begin{align*}x\\end{align*}")[..], [Block::Math { .. }]));
+}
+
+#[test]
+fn bare_autolinks_trim_and_respect_left_boundaries() {
+	assert_eq!(
+		render("(see https://a.b/c). and https://a.b/(c)"),
+		"(see <a https://a.b/c>https://a.b/c</a>). and <a https://a.b/(c)>https://a.b/(c)</a>"
+	);
+	assert_eq!(render("www.x.com, now"), "<a http://www.x.com>www.x.com</a>, now");
+	assert_eq!(render("~/meta/www.share/x and xhttp://a.b"), "~/meta/www.share/x and xhttp://a.b");
+	assert_eq!(render("*https://a.b/c*"), "<em><a https://a.b/c>https://a.b/c</a></em>");
+	assert_eq!(render("mail me@x.org. or a@b"), "mail <a mailto:me@x.org>me@x.org</a>. or a@b");
+	assert_eq!(render("[see http://a.b](x)"), "<a x>see http://a.b</a>");
+}
+
+#[test]
+fn only_web_mail_and_relative_links_survive() {
+	assert_eq!(render("[x](javascript:alert(1)) [y](data:text/html,z)"), "x y");
+	assert_eq!(render("<ftp://f.org/x> ftp://f.org/y"), "ftp://f.org/x ftp://f.org/y");
+	assert_eq!(
+		render("[m](MAILTO:a@b.c) <HTTPS://a.b>"),
+		"<a MAILTO:a@b.c>m</a> <a HTTPS://a.b>HTTPS://a.b</a>"
+	);
+	match &inlines("[d](docs/a.md) [e](https://docs/a.md)")[..] {
+		[Inline::Link { internal: true, .. }, _, Inline::Link { internal: false, .. }] => {},
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn swatches_in_prose_are_strict() {
+	let found: Vec<String> = inlines(
+		"#abc #123 #6C5E #fff8 #1e90ff #1e90ff80 foo#fff &#fff #fffg #1e90ffa \
+		 #01234567-89ab-cdef-0123-456789abcdef (#ABC)",
+	)
+	.iter()
+	.filter_map(|n| match n {
+		Inline::Swatch { text, .. } => Some((*text).to_owned()),
+		_ => None,
+	})
+	.collect();
+	assert_eq!(found, ["#abc", "#1e90ff", "#1e90ff80", "#ABC"]);
+	match &inlines("#1e90ff80")[..] {
+		[Inline::Swatch { color, .. }] => assert_eq!(*color, Rgba8([0x1e, 0x90, 0xff, 0x80])),
+		other => panic!("{other:?}"),
+	}
+	match &inlines("`#123` `#12`")[..] {
+		[Inline::Code { swatch: Some(c), .. }, _, Inline::Code { swatch: None, .. }] => {
+			assert_eq!(*c, Rgba8([0x11, 0x22, 0x33, 0xff]));
+		},
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn setext_underlines_win_over_custom_rules() {
+	assert!(matches!(&blocks("Para\n===")[..], [Block::Heading { level: 1, .. }]));
+	assert!(matches!(&blocks("Para\n---")[..], [Block::Heading { level: 2, .. }]));
+	assert!(matches!(&blocks("===\n\n───\n\n━ ━ ━\n\n— — —")[..], [
+		Block::Rule,
+		Block::Rule,
+		Block::Rule,
+		Block::Rule
+	]));
+	assert!(matches!(&blocks("Para\n= = =")[..], [Block::Paragraph(_), Block::Rule]));
+	assert!(matches!(&blocks("Para\n═══")[..], [Block::Paragraph(_), Block::Rule]));
+	assert!(matches!(&blocks("==")[..], [Block::Paragraph(_)]));
+}
+
+#[test]
+fn list_tightness() {
+	let tight = |src: &str| match &blocks(src)[..] {
+		[Block::List { tight, .. }] => *tight,
+		other => panic!("{other:?}"),
+	};
+	assert!(tight("- a\n- b"));
+	assert!(!tight("- a\n\n- b"));
+	assert!(!tight("- a\n\n  b"));
+	assert!(tight("- a\n  - b\n- c"));
+	assert!(tight("- ```\n  x\n\n  y\n  ```\n- z"), "blank lines in a fence do not loosen");
+	assert!(!tight("1. a\n\n   b\n2. c"));
+}
+
+#[test]
+fn list_structure_follows_markers_and_indentation() {
+	let doc = blocks("1. a\n1) b\n- c\n+ d");
+	assert_eq!(doc.len(), 4, "a changed marker starts a new list: {doc:?}");
+	match &blocks("3. x\n4. y")[..] {
+		[Block::List { start: Some(3), items, .. }] => assert_eq!(items.len(), 2),
+		other => panic!("{other:?}"),
+	}
+	assert!(
+		matches!(&blocks("para\n2. not a list")[..], [Block::Paragraph(_)]),
+		"only a list starting at 1 interrupts a paragraph"
+	);
+	match &blocks("- a\n  - b\n    c\n")[..] {
+		[Block::List { items, .. }] => {
+			assert!(matches!(&items[0].blocks[..], [Block::Paragraph(_), Block::List { .. }]));
+		},
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn task_items() {
+	match &blocks("- [ ] open\n- [x] done\n- [X] upper\n- [y] no\n- [ ]tight")[..] {
+		[Block::List { tasks: true, items, .. }] => {
+			let tasks: Vec<Option<bool>> = items.iter().map(|i| i.task).collect();
+			assert_eq!(tasks, [Some(false), Some(true), Some(true), None, None]);
+			assert!(matches!(&items[0].blocks[..], [Block::Paragraph(c)] if c == &[text("open")]));
+		},
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn lazy_continuation_extends_paragraphs_only() {
+	match &blocks("> a\nb")[..] {
+		[Block::Quote(inner)] => assert!(matches!(&inner[..], [Block::Paragraph(c)] if c.len() == 3)),
+		other => panic!("{other:?}"),
+	}
+	assert!(matches!(&blocks("> a\n\nb")[..], [Block::Quote(_), Block::Paragraph(_)]));
+	assert!(matches!(&blocks("> a\n---")[..], [Block::Quote(_), Block::Rule]));
+	match &blocks("> [!WARNING]\n> body\nlazy")[..] {
+		[Block::Callout { kind: CalloutKind::Warning, blocks }] => {
+			assert!(matches!(&blocks[..], [Block::Paragraph(c)] if c.len() == 3));
+		},
+		other => panic!("{other:?}"),
+	}
+	assert!(matches!(&blocks("> [!NOTE] text")[..], [Block::Quote(_)]));
+}
+
+#[test]
+fn table_needs_matching_delimiter_row() {
+	assert!(matches!(&blocks("| a | b |\n| --- |")[..], [Block::Paragraph(_)]));
+	assert!(matches!(&blocks("a | b\n--- | --- | ---")[..], [Block::Paragraph(_)]));
+	match &blocks("intro\n| a | b\\|c |\n| :-: | --: |\n| 1 |\n| x | y | z |\nlazy row\n\nafter")[..]
+	{
+		[Block::Paragraph(_), Block::Table { head, rows, align }, Block::Paragraph(_)] => {
+			assert_eq!(head.len(), 2);
+			assert_eq!(flat(&head[1]), "b|c");
+			assert_eq!(align.len(), 2);
+			assert_eq!(rows.len(), 3);
+			assert!(rows.iter().all(|r| r.len() == 2));
+			assert!(matches!(&rows[0][1], Cell::Inline(c) if c.is_empty()));
+		},
+		other => panic!("{other:?}"),
+	}
+	match &blocks("| Sev |\n| --- |\n| High |\n| high risk |")[..] {
+		[Block::Table { rows, .. }] => {
+			assert!(matches!(rows[0][0], Cell::Severity { text: "High", .. }));
+			assert!(matches!(rows[1][0], Cell::Inline(_)));
+		},
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn entities_decode() {
+	assert_eq!(
+		render("&amp; &copy; &#65; &#x1F600; &#0; &#xD800; &bogus; &MDASH; &mdash;"),
+		"& © A 😀 \u{FFFD} \u{FFFD} &bogus; &MDASH; —"
+	);
+	assert!(
+		inlines("&hellip;")
+			.iter()
+			.all(|n| matches!(n, Inline::Text(Cow::Borrowed(_))))
+	);
+	match &inlines("[x](a&amp;b \"t&quot;\")")[..] {
+		[Inline::Link { href, title: Some(title), .. }] => {
+			assert_eq!(href, "a&b");
+			assert_eq!(title, "t\"");
+		},
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn reference_labels_match_case_and_space_insensitively() {
+	let src = "[Foo  Bar]: /first 'T'\n[foo bar]: /second\n\n[x][FOO\nbar] [foo bar] [Foo Bar][] \
+	           [y][nope] [nope]";
+	assert_eq!(
+		render_doc(src),
+		"<a /first>x</a> <a /first>foo bar</a> <a /first>Foo Bar</a> [y][nope] [nope]"
+	);
+	assert!(blocks("[a]: /u").is_empty(), "a definition renders nothing");
+	assert!(matches!(&blocks("[a]: /u\nText\n===")[..], [Block::Heading { level: 1, .. }]));
+}
+
+/// [`flat`] of the last paragraph of `src`.
+fn render_doc(src: &str) -> String {
+	match blocks(src).last() {
+		Some(Block::Paragraph(content)) => flat(content),
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn inline_html_normalizations() {
+	assert_eq!(
+		render("a<br>b <span class=\"x\">kept</span> <b title=\"a>b\">x</b> <!-- c -->"),
+		"a<br>b kept <html><b title=\"a>b\"></html>x<html></b></html> <html><!-- c --></html>"
+	);
+	assert_eq!(render("<code>a &lt; b</code> and <code>open"), "<code>a < b</code> and open");
+	assert!(
+		matches!(&blocks("<div>\n*x*\n</div>")[..], [Block::Html(raw)] if raw == "<div>\n*x*\n</div>")
+	);
+}
+
+#[test]
+fn orphan_closing_fence_is_dropped_only_in_rich_documents() {
+	let repaired = blocks("Prose.\n```\n## Heading\n| a | b |\n|---|---|\n| 1 | 2 |");
+	assert!(matches!(&repaired[..], [
+		Block::Paragraph(_),
+		Block::Heading { .. },
+		Block::Table { .. }
+	]));
+	let example = blocks("Example:\n```\n## Heading\n| a | b |\n|---|---|");
+	assert!(matches!(&example[..], [Block::Paragraph(_), Block::Code { .. }]));
+	let plain = blocks("Prose.\n```\n## Heading only");
+	assert!(matches!(&plain[..], [Block::Paragraph(_), Block::Code { .. }]));
+}
+
+#[test]
+fn mermaid_indices_restart_in_quotes() {
+	let doc = blocks("```mermaid\na\n```\n> ```mermaid\n> b\n> ```\n\n- ```Mermaid\n  c\n  ```");
+	match &doc[..] {
+		[Block::Mermaid { index: 0, .. }, Block::Quote(q), Block::List { items, .. }] => {
+			assert!(matches!(&q[..], [Block::Mermaid { index: 0, .. }]));
+			assert!(
+				matches!(&items[0].blocks[..], [Block::Mermaid { index: 1, source }] if source == "c")
+			);
+		},
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn skip_title_drops_only_a_leading_h1() {
+	let opts = Options { skip_title: true };
+	assert!(matches!(&parse("# T\n\nx", &opts).blocks[..], [Block::Paragraph(_)]));
+	assert_eq!(parse("x\n\n# T", &opts).blocks.len(), 2);
+	assert!(matches!(&parse("## T", &opts).blocks[..], [Block::Heading { level: 2, .. }]));
+}
+
+#[test]
+fn heading_ids_slug_the_plain_text() {
+	match &blocks("## Rate *limiting* for `POST /login` <b>x</b> — ok ##")[..] {
+		[Block::Heading { id, .. }] => assert_eq!(id, "rate-limiting-for-post-login-x-ok"),
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn plain_text_borrows_from_the_source() {
+	let borrowed = |nodes: &[Inline<'_>]| {
+		nodes.iter().all(|n| match n {
+			Inline::Text(t) | Inline::Code { text: t, .. } => matches!(t, Cow::Borrowed(_)),
+			_ => true,
+		})
+	};
+	let src = "Line one `code`\r\nline two \\* x\n\n> quoted line\n> and **another**\n\n| a | `b` \
+	           |\n|---|---|\n| c | d |";
+	for block in blocks(src) {
+		match block {
+			Block::Paragraph(c) => assert!(borrowed(&c), "{c:?}"),
+			Block::Quote(inner) => match &inner[..] {
+				[Block::Paragraph(c)] => {
+					assert!(borrowed(c), "{c:?}");
+					assert!(
+						matches!(&c[..], [_, Inline::SoftBreak, _, Inline::Strong(s)] if borrowed(s))
+					);
+				},
+				other => panic!("{other:?}"),
+			},
+			Block::Table { head, rows, .. } => {
+				assert!(head.iter().all(|c| borrowed(c)));
+				assert!(
+					rows
+						.iter()
+						.flatten()
+						.all(|c| matches!(c, Cell::Inline(c) if borrowed(c)))
+				);
+			},
+			other => panic!("{other:?}"),
+		}
+	}
+	match &blocks("```ts\nlet a;\nlet b;\n```\n\n$$\nx\n\ny\n$$")[..] {
+		[
+			Block::Code { text: Cow::Borrowed(code), lang: "ts" },
+			Block::Math { tex: Cow::Borrowed(tex) },
+		] => {
+			assert_eq!(*code, "let a;\nlet b;");
+			assert_eq!(*tex, "x\n\ny");
+		},
+		other => panic!("{other:?}"),
+	}
+}
