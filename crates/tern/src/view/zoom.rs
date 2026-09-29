@@ -51,7 +51,9 @@ fn magnify(app: &mut Tern, ev: &mut Event) {
 /// range.
 fn sized(font: u16, scale: f32) -> u16 {
 	let (min, max) = stencil_termview::FONT_RANGE;
-	let px = (f32::from(font) * scale).round().clamp(f32::from(min), f32::from(max));
+	let px = (f32::from(font) * scale)
+		.round()
+		.clamp(f32::from(min), f32::from(max));
 	px as u16
 }
 

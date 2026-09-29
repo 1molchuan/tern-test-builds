@@ -37,18 +37,11 @@ fn idle(session: &mut Session<Tern>, layout: &str, files: bool) -> (u64, f64, f6
 		&[]
 	};
 	let layout_line = format!("layout {layout}");
-	for line in [
-		layout_line.as_str(),
-		"window-focus on",
-		"ready",
-		"tab new",
-		"ready",
-		"split right",
-		"ready",
-	]
-	.into_iter()
-	.chain(pane.iter().copied())
-	.chain(["git-read"])
+	for line in
+		[layout_line.as_str(), "window-focus on", "ready", "tab new", "ready", "split right", "ready"]
+			.into_iter()
+			.chain(pane.iter().copied())
+			.chain(["git-read"])
 	{
 		run(session, line);
 	}
@@ -90,9 +83,18 @@ fn an_idle_window_draws_only_for_the_cursor_blink() {
 				"{layout} (files {files}): {frames} frames in {IDLE_MS} ms idle: {since}"
 			);
 			// The Files pane shown and watching costs no frame of its own.
-			assert!(frames <= hidden + 1, "{layout}: files shown drew {frames} frames, hidden {hidden}: {since}");
-			assert!(restyled <= 4.0, "{layout} (files {files}): an idle frame restyled {restyled}: {since}");
-			assert!(laid_out <= 4.0, "{layout} (files {files}): an idle frame laid out {laid_out}: {since}");
+			assert!(
+				frames <= hidden + 1,
+				"{layout}: files shown drew {frames} frames, hidden {hidden}: {since}"
+			);
+			assert!(
+				restyled <= 4.0,
+				"{layout} (files {files}): an idle frame restyled {restyled}: {since}"
+			);
+			assert!(
+				laid_out <= 4.0,
+				"{layout} (files {files}): an idle frame laid out {laid_out}: {since}"
+			);
 		}
 	}
 }

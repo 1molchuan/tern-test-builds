@@ -330,8 +330,8 @@ fn a_window_rides_out_a_daemon_crash_and_reattaches_to_its_restored_panes() {
 		args: vec![
 			String::from("-c"),
 			String::from(
-				"printf '\\033]2;build-log\\007'; i=0; while [ $i -lt 30 ]; do i=$((i+1)); \
-				 echo \"old $i\"; done; echo before-crash; exec cat",
+				"printf '\\033]2;build-log\\007'; i=0; while [ $i -lt 30 ]; do i=$((i+1)); echo \"old \
+				 $i\"; done; echo before-crash; exec cat",
 			),
 		],
 		..pane(id, "", &[])
@@ -469,7 +469,11 @@ fn inspect_lists_every_pane_and_client() {
 	assert_eq!(p.program, "/bin/sh");
 	assert_eq!(p.args, ["-c", "sleep 30"]);
 	assert_eq!((p.cols, p.rows, p.exited, p.keep_open), (40, 10, None, false));
-	let mut kinds: Vec<_> = inspect.clients.iter().map(|c| format!("{:?}", c.kind)).collect();
+	let mut kinds: Vec<_> = inspect
+		.clients
+		.iter()
+		.map(|c| format!("{:?}", c.kind))
+		.collect();
 	kinds.sort();
 	assert_eq!(kinds, ["Cli", "Window"], "both connections: {:?}", inspect.clients);
 	assert!(inspect.clients.iter().all(|c| c.since > 0), "each knows when it came");
@@ -517,7 +521,9 @@ fn capture_reads_the_daemons_screen_as_text_html_and_ansi() {
 		html.contains("marker &lt;tag&gt; &amp; <span style=\"font-weight:bold;\">bold</span>"),
 		"{html}"
 	);
-	let ansi = script.capture(id, CaptureFormat::Ansi, false).expect("ansi");
+	let ansi = script
+		.capture(id, CaptureFormat::Ansi, false)
+		.expect("ansi");
 	assert!(ansi.contains("marker <tag> & \x1b[0;1mbold\x1b[m"), "{ansi:?}");
 }
 
@@ -533,7 +539,10 @@ fn a_key_is_encoded_in_the_programs_cursor_key_mode() {
 	capture_until(&script, id, "raw mode", |t| t.contains("READY"));
 	script.key(id, "Up").expect("a key");
 	capture_until(&script, id, "ESC O A", |t| {
-		t.split_whitespace().collect::<Vec<_>>().windows(3).any(|w| w == ["1b", "4f", "41"])
+		t.split_whitespace()
+			.collect::<Vec<_>>()
+			.windows(3)
+			.any(|w| w == ["1b", "4f", "41"])
 	});
 	assert!(script.key(id, "Hyper+Nope").is_err(), "unknown keys are refused here");
 }
@@ -557,7 +566,9 @@ fn a_subscriber_hears_clients_and_panes_come_and_go_in_order() {
 	let id = welcome.ids + 1;
 	let mut term = window.spawn(pane(id, "/bin/sh", &["-c", "sleep 1; exit 3"]), Config::default());
 	term.resize(100, 30);
-	let status = window.wait(id, Until::Exit, Some(Duration::from_secs(10))).expect("it exits");
+	let status = window
+		.wait(id, Until::Exit, Some(Duration::from_secs(10)))
+		.expect("it exits");
 	assert_eq!(status, Some(3));
 	window.kill(id);
 	window.detach();
@@ -593,10 +604,16 @@ fn a_kept_open_pane_outlives_its_program_until_it_is_killed() {
 	let mut spawn = pane(id, "/bin/sh", &["-c", "echo kept-output; exit 7"]);
 	spawn.keep_open = true;
 	script.start(spawn);
-	let status = script.wait(id, Until::Exit, Some(Duration::from_secs(10))).expect("it exits");
+	let status = script
+		.wait(id, Until::Exit, Some(Duration::from_secs(10)))
+		.expect("it exits");
 	assert_eq!(status, Some(7));
 	let inspect = script.inspect().expect("inspect");
-	let p = inspect.panes.iter().find(|p| p.pane == id).expect("the pane stays");
+	let p = inspect
+		.panes
+		.iter()
+		.find(|p| p.pane == id)
+		.expect("the pane stays");
 	assert_eq!((p.exited, p.keep_open), (Some(7), true));
 	capture_until(&script, id, "its last words", |t| t.contains("kept-output"));
 	// A window attaching now keeps showing it.
@@ -607,13 +624,13 @@ fn a_kept_open_pane_outlives_its_program_until_it_is_killed() {
 	eventually("the window hears it is no longer kept", || (!window.keeps_open(id)).then_some(()));
 	// Killing it is what ends it.
 	script.kill(id);
-	eventually("the pane gone", || {
+	eventually("the pane gone", || script.inspect().ok().filter(|i| i.panes.is_empty()));
+	assert!(
 		script
-			.inspect()
-			.ok()
-			.filter(|i| i.panes.is_empty())
-	});
-	assert!(script.wait(id, Until::Exit, Some(Duration::from_secs(1))).is_err(), "no such pane");
+			.wait(id, Until::Exit, Some(Duration::from_secs(1)))
+			.is_err(),
+		"no such pane"
+	);
 }
 
 #[test]
@@ -622,12 +639,7 @@ fn an_empty_program_is_the_daemon_users_login_shell() {
 	let (script, welcome) = connect_cli(&d.socket);
 	let id = welcome.ids + 1;
 	script.start(pane(id, "", &[]));
-	let inspect = eventually("the shell", || {
-		script
-			.inspect()
-			.ok()
-			.filter(|i| !i.panes.is_empty())
-	});
+	let inspect = eventually("the shell", || script.inspect().ok().filter(|i| !i.panes.is_empty()));
 	assert_eq!(inspect.panes[0].program, "/bin/sh", "$SHELL as the daemon has it");
 	assert_eq!(inspect.panes[0].args, ["-l"], "a login shell");
 	script.input(id, b"echo login-$((6*7))\r");
@@ -693,7 +705,8 @@ fn stale_daemon_stand_in() {
 	lock.try_lock().expect("the socket's lock");
 	let _ = std::fs::remove_file(&socket);
 	let listener = std::os::unix::net::UnixListener::bind(&socket).expect("the socket");
-	let refusal = Reply::Refused("the session daemon speaks protocol 2, this window 6".into()).encode();
+	let refusal =
+		Reply::Refused("the session daemon speaks protocol 2, this window 6".into()).encode();
 	for mut stream in listener.incoming().flatten() {
 		if wire::read_frame(&mut stream).is_ok() {
 			let _ = wire::write_frame(&mut stream, &refusal);
@@ -741,17 +754,26 @@ fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 	assert_eq!(status.signal(), Some(libc::SIGTERM), "stopped politely: {status:?}");
 
 	let id = welcome.ids + 1;
-	let _term = client.spawn(pane(id, "/bin/sh", &["-c", "echo replaced; sleep 5"]), Config::default());
+	let _term =
+		client.spawn(pane(id, "/bin/sh", &["-c", "echo replaced; sleep 5"]), Config::default());
 	capture_until(&client, id, "the replaced daemon runs programs", |t| t.contains("replaced"));
 
 	// The new daemon was started detached: find it as the shell's parent
 	// and stop it with the test.
-	let shell = client.process(id).expect("the pane's process").child.expect("a shell").pid;
+	let shell = client
+		.process(id)
+		.expect("the pane's process")
+		.child
+		.expect("a shell")
+		.pid;
 	let ps = Command::new("ps")
 		.args(["-o", "ppid=", "-p", &shell.to_string()])
 		.output()
 		.expect("ps");
-	let daemon: libc::pid_t = String::from_utf8_lossy(&ps.stdout).trim().parse().expect("a ppid");
+	let daemon: libc::pid_t = String::from_utf8_lossy(&ps.stdout)
+		.trim()
+		.parse()
+		.expect("a ppid");
 	assert_ne!(u32::try_from(daemon).ok(), Some(stand_in.0.id()));
 	// SAFETY: kill has no memory preconditions.
 	unsafe { libc::kill(daemon, libc::SIGKILL) };

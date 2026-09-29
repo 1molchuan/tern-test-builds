@@ -20,47 +20,66 @@ use crate::filetree::{self, DEEP_LIMIT, set_row_open};
 /// Attaches the pane's handlers.
 pub fn attach(app: &mut Tern) {
 	let (root, body, input) = (app.tree.root, app.tree.body, app.tree.input);
-	app.ui.on(body, EventKind::Scroll, |app: &mut Tern, _| super::rows::scrolled(app));
+	app.ui
+		.on(body, EventKind::Scroll, |app: &mut Tern, _| super::rows::scrolled(app));
 	app.ui.on(body, EventKind::PointerDown, press);
 	app.ui.on(body, EventKind::DblClick, double_click);
 	app.ui.on(body, EventKind::Click, click);
 	app.ui.on(body, EventKind::PointerMove, hover);
-	app.ui.on(body, EventKind::ForceClick, |app: &mut Tern, ev: &mut Event| {
-		if let Some(i) = row_at(app, ev) {
+	app.ui
+		.on(body, EventKind::ForceClick, |app: &mut Tern, ev: &mut Event| {
+			if let Some(i) = row_at(app, ev) {
+				ev.prevent();
+				select_only(app, i);
+				activate(app, i, Where::Preview, false);
+			}
+		});
+	let sticky = app.tree.sticky;
+	app.ui
+		.on(sticky, EventKind::PointerDown, |app: &mut Tern, ev: &mut Event| {
+			let num = |app: &Tern, n: NodeId, key: &str| {
+				app.ui
+					.attr(n, key)
+					.and_then(|v| v.text())
+					.and_then(|t| t.parse::<usize>().ok())
+			};
+			let Some(stuck) = app.ui.closest(ev.target, ".ft-stuck") else {
+				return;
+			};
+			let (Some(i), Some(k)) = (num(app, stuck, "data-row"), num(app, stuck, "data-k")) else {
+				return;
+			};
+			// VS Code: the folder scrolls back to where it sits in the stack,
+			// its first rows right below; it doesn't fold.
 			ev.prevent();
 			select_only(app, i);
-			activate(app, i, Where::Preview, false);
-		}
-	});
-	let sticky = app.tree.sticky;
-	app.ui.on(sticky, EventKind::PointerDown, |app: &mut Tern, ev: &mut Event| {
-		let num = |app: &Tern, n: NodeId, key: &str| app.ui.attr(n, key).and_then(|v| v.text()).and_then(|t| t.parse::<usize>().ok());
-		let Some(stuck) = app.ui.closest(ev.target, ".ft-stuck") else { return };
-		let (Some(i), Some(k)) = (num(app, stuck, "data-row"), num(app, stuck, "data-k")) else { return };
-		// VS Code: the folder scrolls back to where it sits in the stack,
-		// its first rows right below; it doesn't fold.
-		ev.prevent();
-		select_only(app, i);
-		let body = app.tree.body;
-		app.ui.set_scroll(body, 0.0, (i.saturating_sub(k)) as f32 * stencil_kit::TREE_ROW);
-		focus_rows(app);
-	});
+			let body = app.tree.body;
+			app.ui
+				.set_scroll(body, 0.0, (i.saturating_sub(k)) as f32 * stencil_kit::TREE_ROW);
+			focus_rows(app);
+		});
 	app.ui.on(root, EventKind::KeyDown, keydown);
-	app.ui.on(root, EventKind::FocusIn, |app: &mut Tern, _| super::sync_rows(app, false));
+	app.ui
+		.on(root, EventKind::FocusIn, |app: &mut Tern, _| super::sync_rows(app, false));
 	app.ui.on(root, EventKind::FocusOut, |app: &mut Tern, _| {
 		let root = app.tree.root;
-		if app.ui.focused().is_some_and(|f| f == root || app.ui.ancestors(f).any(|a| a == root)) {
+		if app
+			.ui
+			.focused()
+			.is_some_and(|f| f == root || app.ui.ancestors(f).any(|a| a == root))
+		{
 			return;
 		}
 		end_type_ahead(app);
 		app.tree.filter_on = false;
 		super::sync(app);
 	});
-	app.ui.on(input, EventKind::Input, |app: &mut Tern, ev: &mut Event| {
-		let query = app.ui.input_value(ev.target).to_owned();
-		filetree::set_filter(&mut app.session, &query);
-		super::sync(app);
-	});
+	app.ui
+		.on(input, EventKind::Input, |app: &mut Tern, ev: &mut Event| {
+			let query = app.ui.input_value(ev.target).to_owned();
+			filetree::set_filter(&mut app.session, &query);
+			super::sync(app);
+		});
 	app.ui.on(input, EventKind::KeyDown, filter_key);
 }
 
@@ -120,11 +139,16 @@ fn press(app: &mut Tern, ev: &mut Event) {
 		}
 		return;
 	};
-	let secondary = ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+	let secondary =
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
 	if secondary {
 		ev.stop();
 		ev.prevent();
-		let selected = app.session.files.root().is_some_and(|r| r.shown().2.contains(i));
+		let selected = app
+			.session
+			.files
+			.root()
+			.is_some_and(|r| r.shown().2.contains(i));
 		if !selected {
 			select_only(app, i);
 		}
@@ -141,10 +165,12 @@ fn press(app: &mut Tern, ev: &mut Event) {
 	}
 	super::drag::arm(app, i, ev);
 	let on_chevron = app.ui.closest(ev.target, ".tw").is_some();
-	let segment = app
-		.ui
-		.closest(ev.target, ".seg")
-		.and_then(|n| app.ui.attr(n, "data-seg").and_then(|v| v.text()).and_then(|t| t.parse::<u16>().ok()));
+	let segment = app.ui.closest(ev.target, ".seg").and_then(|n| {
+		app.ui
+			.attr(n, "data-seg")
+			.and_then(|v| v.text())
+			.and_then(|t| t.parse::<u16>().ok())
+	});
 	let m = ev.mods;
 	if on_chevron {
 		ev.prevent();
@@ -206,7 +232,12 @@ fn segment_click(app: &mut Tern, i: usize, k: u16) {
 /// press handled): a folder toggles (⌥ recursively); a file previews in
 /// the tab's editor block (or always, with preview on click).
 fn click(app: &mut Tern, ev: &mut Event) {
-	if ev.button != PointerButton::Primary || ev.clicks > 1 || ev.mods.meta || ev.mods.shift || ev.mods.ctrl {
+	if ev.button != PointerButton::Primary
+		|| ev.clicks > 1
+		|| ev.mods.meta
+		|| ev.mods.shift
+		|| ev.mods.ctrl
+	{
 		return;
 	}
 	if app.ui.closest(ev.target, ".tw").is_some() || app.ui.closest(ev.target, ".seg").is_some() {
@@ -217,7 +248,11 @@ fn click(app: &mut Tern, ev: &mut Event) {
 		Some((_, _, true)) => toggle_row(app, i, ev.mods.alt),
 		Some((_, _, false)) => {
 			let preview = app.session.settings.file_tree.preview_click
-				|| app.session.tab().is_some_and(|t| t.visible().iter().any(|&id| app.session.pane(id).and_then(|p| p.file()).is_some()));
+				|| app.session.tab().is_some_and(|t| {
+					t.visible()
+						.iter()
+						.any(|&id| app.session.pane(id).and_then(|p| p.file()).is_some())
+				});
 			if preview {
 				activate(app, i, Where::Preview, false);
 				focus_rows(app);
@@ -246,7 +281,10 @@ fn hover(app: &mut Tern, ev: &mut Event) {
 	};
 	let node = app.session.files.root().and_then(|r| {
 		let (tree, flat, _) = r.shown();
-		flat.get(i).map(|row| row.tail).filter(|&n| tree.kind(n).is_dir() && tree.load(n) == Load::Unloaded)
+		flat
+			.get(i)
+			.map(|row| row.tail)
+			.filter(|&n| tree.kind(n).is_dir() && tree.load(n) == Load::Unloaded)
 	});
 	let now = app.ui.now;
 	match (node, app.tree.hover) {
@@ -280,7 +318,11 @@ pub(super) fn set_title(app: &mut Tern, node: NodeId, i: usize) {
 			if tree.flags(row.node).has(Flags::IGNORED) {
 				t.push_str(" · ignored");
 			}
-			let st = if tree.kind(row.tail).is_dir() { tree.aggregate(row.tail) } else { tree.status(row.tail) };
+			let st = if tree.kind(row.tail).is_dir() {
+				tree.aggregate(row.tail)
+			} else {
+				tree.status(row.tail)
+			};
 			if !st.word().is_empty() {
 				t.push_str(" · ");
 				t.push_str(st.word());
@@ -354,7 +396,14 @@ pub fn toggle_row(app: &mut Tern, i: usize, deep: bool) {
 				.session
 				.files
 				.root()
-				.map(|r| r.deep.0.iter().copied().filter(|&n| r.tree.load(n) != Load::Loaded).collect())
+				.map(|r| {
+					r.deep
+						.0
+						.iter()
+						.copied()
+						.filter(|&n| r.tree.load(n) != Load::Loaded)
+						.collect()
+				})
 				.unwrap_or_default();
 			for n in asks {
 				app.session.files.list(n, Prio::Visible);
@@ -382,7 +431,10 @@ fn open_deep(root: &mut filetree::Root, dir: NodeIx, view: stencil_files::model:
 		}
 		budget -= kids;
 		for &k in root.tree.kids(at) {
-			if root.tree.kind(k).is_dir() && view.shows(&root.tree, k) && !root.tree.flags(k).has(Flags::IGNORED) {
+			if root.tree.kind(k).is_dir()
+				&& view.shows(&root.tree, k)
+				&& !root.tree.flags(k).has(Flags::IGNORED)
+			{
 				stack.push(k);
 			}
 		}
@@ -417,7 +469,11 @@ fn filter_key(app: &mut Tern, ev: &mut Event) {
 			ev.prevent();
 			ev.stop();
 			if let Some(i) = cursor(app) {
-				let how = if ev.mods.meta { Where::Beside } else { Where::Default };
+				let how = if ev.mods.meta {
+					Where::Beside
+				} else {
+					Where::Default
+				};
 				activate(app, i, how, true);
 			}
 		},
@@ -543,7 +599,9 @@ fn tree_key(app: &mut Tern, key: &Key, m: Modifiers, now: f64) -> bool {
 		},
 		Key::Right => {
 			let Some(c) = cur else { return true };
-			let Some((_, _, dir)) = super::row_path(app, c) else { return true };
+			let Some((_, _, dir)) = super::row_path(app, c) else {
+				return true;
+			};
 			if !dir {
 				return true;
 			}
@@ -579,7 +637,11 @@ fn tree_key(app: &mut Tern, key: &Key, m: Modifiers, now: f64) -> bool {
 			true
 		},
 		Key::PageDown | Key::PageUp => {
-			let page = app.tree.pool.as_ref().map_or(10, |p| p.visible().len().max(2) - 1);
+			let page = app
+				.tree
+				.pool
+				.as_ref()
+				.map_or(10, |p| p.visible().len().max(2) - 1);
 			let to = match key {
 				Key::PageDown => cur.map_or(0, |c| (c + page).min(n.saturating_sub(1))),
 				_ => cur.map_or(0, |c| c.saturating_sub(page)),
@@ -723,7 +785,11 @@ fn escape(app: &mut Tern) -> bool {
 		super::sync(app);
 		return true;
 	}
-	let many = app.session.files.root().is_some_and(|r| r.shown().2.len() > 1);
+	let many = app
+		.session
+		.files
+		.root()
+		.is_some_and(|r| r.shown().2.len() > 1);
 	if many {
 		if let Some(root) = app.session.files.root_mut() {
 			root.shown_mut().2.clear_to_cursor();
@@ -748,7 +814,9 @@ fn type_ahead(app: &mut Tern, ch: char, now: f64) {
 	let cur = cursor(app).unwrap_or(0);
 	let found = app.session.files.root().and_then(|r| {
 		let (tree, flat, _) = r.shown();
-		find_prefix(&app.tree.ta_buf, flat.len(), cur, |i| flat.get(i).map(|row| tree.name_str(row.node)))
+		find_prefix(&app.tree.ta_buf, flat.len(), cur, |i| {
+			flat.get(i).map(|row| tree.name_str(row.node))
+		})
 	});
 	let ta = app.tree.ta;
 	app.ui.set_text(ta, &buffer);
@@ -796,10 +864,16 @@ fn find_prefix<'a>(
 	let first = buffer.chars().next()?;
 	let starts = |label: &str| {
 		if cycle {
-			return label.chars().next().is_some_and(|c| c.to_lowercase().eq(first.to_lowercase()));
+			return label
+				.chars()
+				.next()
+				.is_some_and(|c| c.to_lowercase().eq(first.to_lowercase()));
 		}
 		let mut l = label.chars().flat_map(char::to_lowercase);
-		buffer.chars().flat_map(char::to_lowercase).all(|b| l.next() == Some(b))
+		buffer
+			.chars()
+			.flat_map(char::to_lowercase)
+			.all(|b| l.next() == Some(b))
 	};
 	(0..n)
 		.map(|k| (from + k + usize::from(cycle)) % n)
@@ -810,7 +884,9 @@ fn find_prefix<'a>(
 fn row_open(app: &Tern, i: usize) -> bool {
 	app.session.files.root().is_some_and(|r| {
 		let (tree, flat, _) = r.shown();
-		flat.get(i).is_some_and(|row| tree.kind(row.tail).is_dir() && tree.is_open(row.tail))
+		flat
+			.get(i)
+			.is_some_and(|row| tree.kind(row.tail).is_dir() && tree.is_open(row.tail))
 	})
 }
 
@@ -826,7 +902,9 @@ fn is_child(app: &Tern, i: usize) -> bool {
 fn parent_row(app: &Tern, i: usize) -> Option<usize> {
 	let flat = app.session.files.root()?.shown().1;
 	let depth = flat.get(i)?.depth;
-	(0..i).rev().find(|&j| flat.get(j).is_some_and(|r| r.depth < depth))
+	(0..i)
+		.rev()
+		.find(|&j| flat.get(j).is_some_and(|r| r.depth < depth))
 }
 
 /// The next (`down`) or previous sibling of row `i`, skipping subtrees.
@@ -837,7 +915,10 @@ fn sibling(app: &Tern, i: usize, down: bool) -> Option<usize> {
 		let end = flat.subtree_end(i);
 		flat.get(end).filter(|r| r.depth == depth).map(|_| end)
 	} else {
-		(0..i).rev().find(|&j| flat.get(j).is_some_and(|r| r.depth <= depth)).filter(|&j| flat.get(j).is_some_and(|r| r.depth == depth))
+		(0..i)
+			.rev()
+			.find(|&j| flat.get(j).is_some_and(|r| r.depth <= depth))
+			.filter(|&j| flat.get(j).is_some_and(|r| r.depth == depth))
 	}
 }
 
@@ -864,13 +945,23 @@ fn expand_all(app: &mut Tern) {
 
 /// Opens the selected files (at most 20) per `how`.
 pub fn open_selection(app: &mut Tern, how: Where, focus_editor: bool) {
-	let rows = app.session.files.root().map(filetree::top_most).unwrap_or_default();
+	let rows = app
+		.session
+		.files
+		.root()
+		.map(filetree::top_most)
+		.unwrap_or_default();
 	let files: Vec<usize> = rows
 		.into_iter()
 		.filter(|&i| super::row_path(app, i).is_some_and(|(_, _, d)| !d))
 		.collect();
 	if files.len() > 20 {
-		stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Info, "Opened the first 20 files", "");
+		stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Info,
+			"Opened the first 20 files",
+			"",
+		);
 	}
 	for (k, i) in files.into_iter().take(20).enumerate() {
 		let how = if k == 0 { how } else { Where::Beside };

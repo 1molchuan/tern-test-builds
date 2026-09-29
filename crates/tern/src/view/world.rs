@@ -22,8 +22,8 @@
 //! - `palette ["<query>"]`, `find "<query>"`, `context pane|tab` (the pane or
 //!   tab popover menu), `sidebar`, `font <px>`.
 //! - `layout classic|edge|strip|rail|float|tiles`.
-//! - `decorations client|server`: show or hide the window controls Linux
-//!   draws when the compositor grants no decorations (see [`super::csd`]).
+//! - `decorations client|server`: show or hide the window controls Linux draws
+//!   when the compositor grants no decorations (see [`super::csd`]).
 //! - `alert bell ["<detail>"]|done <status> "<command>" [<seconds>]|exited
 //!   <status>|waiting "<message>"`: a needs-attention entry on the focused
 //!   pane; `inbox [go|clear|close]`: open the inbox, go to its selected entry,
@@ -42,16 +42,16 @@
 //!   recording of a program's surface protocol output into the focused pane,
 //!   which it restarts as a stand-in `omp` first (see [`super::surface`]).
 //! - `feed "<file>"`: print a file's text into the focused pane as if its
-//!   program wrote it (lines end in CR LF, `\e` is ESC, `\a` BEL), through
-//!   the same stand-in: prompts, bars and output drawn from fixed bytes.
+//!   program wrote it (lines end in CR LF, `\e` is ESC, `\a` BEL), through the
+//!   same stand-in: prompts, bars and output drawn from fixed bytes.
 //! - `remote loopback|state|identity|add|stage|peers|popover|hosts|switch|
 //!   disconnect|rtt|hold|release …`: remote hosts, played by an in-process
 //!   daemon; see [`super::remoteworld`].
 //! - `prefs [<page>]`, `prefs search "<query>"`, `prefs preview "<theme>"`,
 //!   `prefs known-hosts "<file>"`, `prefs close`: the preferences page (see
 //!   [`super::prefs::Script`]).
-//! - `browser open ["<address or search>"]`, `browser address`: browser
-//!   blocks (see [`super::browser::Script`]); what their pages report is the
+//! - `browser open ["<address or search>"]`, `browser address`: browser blocks
+//!   (see [`super::browser::Script`]); what their pages report is the
 //!   scenario's `webview` (`webview ".tn-pane.on .kit-web-page" title "…"`).
 //! - `file open|mode|goto|select|zoom|find|save|disk|delete-on-disk|
 //!   fixture|scratch|menu|choose|wait …`: file blocks (see
@@ -187,7 +187,7 @@ pub enum TabOp {
 #[derive(Debug, Default)]
 pub struct Script {
 	/// A deadline the current wait runs to.
-	until: Option<Instant>,
+	until:  Option<Instant>,
 	/// The text `expect` waits for.
 	expect: Option<String>,
 }
@@ -349,7 +349,8 @@ impl scenario::World for World {
 					.and_then(|id| s.pane_mut(id))
 					.and_then(|p| p.term.as_mut())
 					.ok_or_else(|| CommandError::Failed(String::from("no running shell has focus")))?;
-				let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(super::fileworld::FIXTURES);
+				let fixtures =
+					std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(super::fileworld::FIXTURES);
 				let line = line.replace("{fixtures}", &fixtures.to_string_lossy());
 				term.write(format!("{line}\r").as_bytes());
 				app.script.until = Some(Instant::now() + RUN_OUTPUT);
@@ -545,10 +546,20 @@ fn expected(app: &Tern) -> bool {
 	let Some(text) = app.script.expect.as_deref() else {
 		return true;
 	};
-	app.session.focused().and_then(|p| p.term.as_ref()).is_some_and(|t| {
-		let screen = t.screen();
-		(0..screen.rows()).any(|row| screen.runs(row).into_iter().map(|r| r.text).collect::<String>().contains(text))
-	})
+	app.session
+		.focused()
+		.and_then(|p| p.term.as_ref())
+		.is_some_and(|t| {
+			let screen = t.screen();
+			(0..screen.rows()).any(|row| {
+				screen
+					.runs(row)
+					.into_iter()
+					.map(|r| r.text)
+					.collect::<String>()
+					.contains(text)
+			})
+		})
 }
 
 /// Whether the `run` deadline passed.
@@ -570,7 +581,8 @@ fn fixture(path: &str) -> PathBuf {
 /// What `feed` prints for fixture text `text`: its lines ending in CR LF
 /// (none after the last), `\e` as ESC and `\a` as BEL.
 fn printed(text: &str) -> Vec<u8> {
-	text.strip_suffix('\n')
+	text
+		.strip_suffix('\n')
 		.unwrap_or(text)
 		.replace("\\e", "\x1b")
 		.replace("\\a", "\x07")
@@ -684,7 +696,12 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if let Some((path, line, col)) = file {
 		let path = std::fs::canonicalize(&path).map_err(|e| format!("{}: {e}", path.display()))?;
 		let file = super::file::FileRef::local(path);
-		super::file::open(&mut app, super::file::Open { file, line, col, how: super::file::Where::Tab });
+		super::file::open(&mut app, super::file::Open {
+			file,
+			line,
+			col,
+			how: super::file::Where::Tab,
+		});
 	}
 	Ok(app)
 }

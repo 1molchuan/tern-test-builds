@@ -1,6 +1,8 @@
-//! A window's link to a remote session daemon: connect, authenticate, then
-//! pump the daemon protocol over QUIC on a thread of its own, reconnecting
-//! with backoff when the network goes and resyncing from fresh snapshots.
+//! A window's link to a remote session daemon: connect (directly, or over
+//! iroh to an endpoint id), authenticate, then pump the daemon protocol
+//! over QUIC on a thread of its own, reconnecting with backoff when the
+//! network goes (or the service restarts) and resyncing from fresh
+//! snapshots.
 
 use std::{
 	fmt, io,
@@ -14,16 +16,18 @@ use std::{
 	time::Duration,
 };
 
+use noq::{RecvStream, SendStream};
 use parking_lot::Mutex;
-use quinn::{Connection, Endpoint, RecvStream, SendStream};
 use tokio::sync::mpsc;
 
 use super::{
 	HostSpec, agent,
 	auth::{self, Credential, KeySource},
+	conn::Conn,
 	known::KnownHosts,
+	overlay,
 	proto::{self, ClientMsg, ServerMsg},
-	tailscale, tls,
+	spec, tailscale, tls,
 };
 use crate::daemon::{
 	client::{Client, LinkState, Shared, Transport, Update, Welcome},
@@ -88,7 +92,7 @@ pub enum ConnectError {
 	/// user, or the session could not start.
 	Denied(String),
 	/// Nothing to authenticate with (no agent keys, no key files, not on
-	/// the tailnet).
+	/// the tailnet; hosts reached by endpoint id take only SSH keys).
 	NoCredentials(String),
 	/// The host did not answer (name, network, timeout).
 	Unreachable(String),
@@ -119,7 +123,8 @@ impl fmt::Display for ConnectError {
 impl std::error::Error for ConnectError {}
 
 impl ConnectError {
-	/// Whether retrying cannot help (the user must act).
+	/// Whether retrying cannot help (the user must act). A host closing
+	/// the connection — a service restarting, say — is not such a case.
 	const fn fatal(&self) -> bool {
 		matches!(
 			self,
@@ -159,21 +164,36 @@ pub fn connect(spec: &HostSpec) -> Result<(Client, Welcome), ConnectError> {
 /// # Errors
 /// See [`ConnectError`].
 pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welcome), ConnectError> {
-	let pinned = KnownHosts::at(&options.known_hosts).pinned(&spec.authority());
+	let known = KnownHosts::at(&options.known_hosts);
+	let pinned = known.pinned(&spec.authority());
+	// A host reached by name whose key is an endpoint id already known
+	// (the id is the key) needs no confirmation.
+	let vouched: Vec<String> = if pinned.is_none() && spec.endpoint_id().is_none() {
+		known
+			.entries()
+			.iter()
+			.filter_map(|(authority, _)| spec::endpoint_id(authority))
+			.map(|id| tls::endpoint_fingerprint(&id))
+			.collect()
+	} else {
+		Vec::new()
+	};
 	let (tx, rx) = mpsc::unbounded_channel();
 	let rtt = Arc::new(AtomicU64::new(0));
 	let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt: Arc::clone(&rtt) })));
+	let seen = Arc::new(Mutex::new(None));
 	let link = Link {
 		spec: spec.clone(),
 		options: options.clone(),
-		pinned,
-		seen: Arc::new(Mutex::new(None)),
+		pinned: pinned.clone(),
+		vouched,
+		seen: Arc::clone(&seen),
 		rtt,
 	};
 	let (first_tx, first_rx) = std_mpsc::sync_channel(1);
 	let weak = Arc::downgrade(&shared);
 	std::thread::Builder::new()
-		.name(format!("tern-remote-{}", spec.host))
+		.name(format!("tern-remote-{}", spec.name()))
 		.spawn(move || {
 			let runtime = match tokio::runtime::Builder::new_current_thread()
 				.enable_all()
@@ -189,9 +209,29 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 		})
 		.map_err(|e| ConnectError::Unreachable(e.to_string()))?;
 	match first_rx.recv() {
-		Ok(Ok(welcome)) => Ok((Client::from_shared(shared), welcome)),
+		Ok(Ok(welcome)) => {
+			remember(spec, &known, pinned.as_deref(), seen.lock().clone());
+			Ok((Client::from_shared(shared), welcome))
+		},
 		Ok(Err(error)) => Err(error),
 		Err(_) => Err(ConnectError::Unreachable(String::from("the connection thread stopped"))),
+	}
+}
+
+/// Pins what a first connection to `spec` proved, unless `pinned` already
+/// says so: an endpoint id's key (the id is the key, so the host is trusted
+/// when later reached by name too), or the key a host reached by name
+/// presented (`seen`), which an endpoint id vouched for.
+fn remember(spec: &HostSpec, known: &KnownHosts, pinned: Option<&str>, seen: Option<String>) {
+	let proven = spec
+		.endpoint_id()
+		.map(|id| tls::endpoint_fingerprint(&id))
+		.or(seen);
+	if let Some(fingerprint) = proven
+		&& pinned != Some(fingerprint.as_str())
+		&& let Err(error) = known.trust(&spec.authority(), &fingerprint)
+	{
+		eprintln!("tern: could not pin {spec}'s key: {error}");
 	}
 }
 
@@ -232,7 +272,7 @@ impl Transport for Remote {
 /// A live, authenticated connection.
 struct Session {
 	/// The QUIC connection.
-	conn:    Connection,
+	conn:    Conn,
 	/// The control stream's sending half.
 	control: SendStream,
 	/// Replies from the control and pane streams, in stream order.
@@ -247,10 +287,33 @@ struct Link {
 	options: Options,
 	/// The pinned host key, if any.
 	pinned:  Option<String>,
+	/// Keys trusted without asking when nothing is pinned: those of the
+	/// endpoint ids in `known_hosts`.
+	vouched: Vec<String>,
 	/// The key the host presented in the current attempt.
 	seen:    Arc<Mutex<Option<String>>>,
 	/// Where the smoothed RTT goes.
 	rtt:     Arc<AtomicU64>,
+}
+
+/// How a link reaches its host.
+enum Dialer {
+	/// Straight to its address: an endpoint of the link's own, and one
+	/// configuration for every attempt (it keeps the session tickets that
+	/// make reconnects quick).
+	Direct {
+		/// The endpoint.
+		endpoint: noq::Endpoint,
+		/// The TLS and transport settings.
+		config:   noq::ClientConfig,
+	},
+	/// Over iroh, through the process's shared endpoint.
+	Iroh {
+		/// The endpoint.
+		client: overlay::Client,
+		/// The host's endpoint id.
+		id:     iroh::EndpointId,
+	},
 }
 
 /// Backoff before reconnect attempt `attempt` (from 1): 250 ms doubling to
@@ -273,27 +336,14 @@ impl Link {
 		mut requests: mpsc::UnboundedReceiver<Outgoing>,
 		first: std_mpsc::SyncSender<Result<Welcome, ConnectError>>,
 	) {
-		let endpoint = match self.endpoint() {
-			Ok(endpoint) => endpoint,
+		let dialer = match self.dialer().await {
+			Ok(dialer) => dialer,
 			Err(error) => {
-				let _ = first.send(Err(ConnectError::Unreachable(error.to_string())));
+				let _ = first.send(Err(error));
 				return;
 			},
 		};
-		// One configuration for every attempt: it keeps the session tickets
-		// that make reconnects quick.
-		let config = match tls::client_config(
-			self.pinned.clone(),
-			Arc::clone(&self.seen),
-			self.options.timeout,
-		) {
-			Ok(config) => config,
-			Err(error) => {
-				let _ = first.send(Err(ConnectError::Protocol(error.to_string())));
-				return;
-			},
-		};
-		let mut session = match self.establish(&endpoint, &config, &shared).await {
+		let mut session = match self.establish(&dialer, &shared).await {
 			Ok((session, welcome)) => {
 				let _ = first.send(Ok(welcome));
 				session
@@ -307,8 +357,11 @@ impl Link {
 			let lost = match self.pump(&mut session, &shared, &mut requests).await {
 				Pumped::Lost(why) => why,
 				Pumped::Done => {
-					session.conn.close(0u32.into(), b"bye");
-					endpoint.wait_idle().await;
+					session.conn.close(0, b"bye");
+					// The shared iroh endpoint sends the close on its own.
+					if let Dialer::Direct { endpoint, .. } = &dialer {
+						endpoint.wait_idle().await;
+					}
 					return;
 				},
 			};
@@ -317,24 +370,36 @@ impl Link {
 			};
 			state.end_pending("the connection dropped");
 			drop(state);
-			match self
-				.reconnect(&endpoint, &config, &shared, &requests, lost)
-				.await
-			{
+			match self.reconnect(&dialer, &shared, &requests, lost).await {
 				Some(next) => session = next,
 				None => return,
 			}
 		}
 	}
 
-	/// A client endpoint for the host's address family.
-	fn endpoint(&self) -> io::Result<Endpoint> {
+	/// How to reach the host: the process's iroh endpoint for an endpoint
+	/// id, else an endpoint of the link's own for the host's address family.
+	async fn dialer(&self) -> Result<Dialer, ConnectError> {
+		if let Some(id) = self.spec.endpoint_id() {
+			let id = iroh::EndpointId::from_bytes(&id)
+				.map_err(|e| ConnectError::Protocol(format!("{}: {e}", self.spec.host)))?;
+			let client = tokio::task::spawn_blocking(overlay::client)
+				.await
+				.map_err(|e| ConnectError::Unreachable(e.to_string()))?
+				.map_err(|e| ConnectError::Unreachable(format!("iroh: {e}")))?;
+			return Ok(Dialer::Iroh { client, id });
+		}
 		let v6 = self.spec.host.contains(':');
-		Endpoint::client(if v6 {
+		let endpoint = noq::Endpoint::client(if v6 {
 			SocketAddr::from(([0u16; 8], 0))
 		} else {
 			SocketAddr::from(([0u8; 4], 0))
 		})
+		.map_err(|e| ConnectError::Unreachable(e.to_string()))?;
+		let trusted = self.pinned.iter().chain(&self.vouched).cloned().collect();
+		let config = tls::client_config(trusted, Arc::clone(&self.seen), self.options.timeout)
+			.map_err(|e| ConnectError::Protocol(e.to_string()))?;
+		Ok(Dialer::Direct { endpoint, config })
 	}
 
 	/// Applies replies and sends requests until the connection drops
@@ -374,8 +439,10 @@ impl Link {
 					if shared.strong_count() == 0 {
 						return Pumped::Done;
 					}
-					let micros = u64::try_from(session.conn.rtt().as_micros()).unwrap_or(u64::MAX).max(1);
-					self.rtt.store(micros, Ordering::Relaxed);
+					if let Some(rtt) = session.conn.rtt() {
+						let micros = u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX).max(1);
+						self.rtt.store(micros, Ordering::Relaxed);
+					}
 				},
 			}
 		}
@@ -386,8 +453,7 @@ impl Link {
 	/// client is gone.
 	async fn reconnect(
 		&self,
-		endpoint: &Endpoint,
-		config: &quinn::ClientConfig,
+		dialer: &Dialer,
 		shared: &Weak<Shared>,
 		requests: &mpsc::UnboundedReceiver<Outgoing>,
 		mut error: String,
@@ -404,14 +470,16 @@ impl Link {
 				return None;
 			}
 			// A fresh socket: the old one may be bound to a network that is
-			// gone.
-			let local = endpoint
-				.local_addr()
-				.map_or_else(|_| SocketAddr::from(([0u8; 4], 0)), |a| SocketAddr::new(a.ip(), 0));
-			if let Ok(socket) = std::net::UdpSocket::bind(local) {
-				let _ = endpoint.rebind(socket);
+			// gone (iroh follows network changes by itself).
+			if let Dialer::Direct { endpoint, .. } = dialer {
+				let local = endpoint
+					.local_addr()
+					.map_or_else(|_| SocketAddr::from(([0u8; 4], 0)), |a| SocketAddr::new(a.ip(), 0));
+				if let Ok(socket) = std::net::UdpSocket::bind(local) {
+					let _ = endpoint.rebind(socket);
+				}
 			}
-			match self.establish(endpoint, config, shared).await {
+			match self.establish(dialer, shared).await {
 				Ok((session, welcome)) => {
 					let state = shared.upgrade()?;
 					if let Some(layout) = welcome.layout {
@@ -444,32 +512,50 @@ impl Link {
 	/// every pane's snapshot before returning.
 	async fn establish(
 		&self,
-		endpoint: &Endpoint,
-		config: &quinn::ClientConfig,
+		dialer: &Dialer,
 		shared: &Weak<Shared>,
 	) -> Result<(Session, Welcome), ConnectError> {
 		let attempt = async {
-			let addr = tokio::net::lookup_host(self.spec.authority())
-				.await
-				.map_err(|e| ConnectError::Unreachable(format!("{}: {e}", self.spec.host)))?
-				.next()
-				.ok_or_else(|| ConnectError::Unreachable(format!("{}: no address", self.spec.host)))?;
+			let addr = match dialer {
+				Dialer::Direct { .. } => Some(
+					tokio::net::lookup_host(self.spec.authority())
+						.await
+						.map_err(|e| ConnectError::Unreachable(format!("{}: {e}", self.spec.host)))?
+						.next()
+						.ok_or_else(|| {
+							ConnectError::Unreachable(format!("{}: no address", self.spec.host))
+						})?,
+				),
+				// Tailscale identities never reach a host over iroh.
+				Dialer::Iroh { .. } if self.options.auth == Auth::Tailscale => {
+					return Err(ConnectError::NoCredentials(String::from(
+						"a host reached by endpoint id takes SSH keys, not Tailscale identities",
+					)));
+				},
+				Dialer::Iroh { .. } => None,
+			};
 			let tailscale = matches!(self.options.auth, Auth::Auto | Auth::Tailscale)
-				&& tailscale::is_tailnet(addr.ip());
+				&& addr.is_some_and(|addr| tailscale::is_tailnet(addr.ip()));
 			let credentials = self.credentials().await?;
 			if credentials.is_empty() && !tailscale {
-				return Err(ConnectError::NoCredentials(String::from(
-					"no SSH keys in ssh-agent or ~/.ssh, and the host is not on the tailnet",
-				)));
+				return Err(ConnectError::NoCredentials(String::from(if addr.is_some() {
+					"no SSH keys in ssh-agent or ~/.ssh, and the host is not on the tailnet"
+				} else {
+					"no SSH keys in ssh-agent or ~/.ssh (a host reached by endpoint id takes SSH keys \
+					 only)"
+				})));
 			}
 			*self.seen.lock() = None;
 			let (conn, mut send, mut recv) = self
-				.handshake(endpoint, config, addr, tailscale, &credentials)
+				.handshake(dialer, addr, tailscale, &credentials)
 				.await
 				.map_err(|e| self.host_error(e))?;
 			authenticate(&conn, &mut send, &mut recv, &credentials).await?;
-			let hello =
-				Request::Hello { version: wire::VERSION, identity: None, kind: ClientKind::Window };
+			let hello = Request::Hello {
+				version:  wire::VERSION,
+				identity: None,
+				kind:     ClientKind::Window,
+			};
 			proto::write_frame(&mut send, &hello.encode())
 				.await
 				.map_err(|e| ConnectError::Unreachable(e.to_string()))?;
@@ -491,30 +577,26 @@ impl Link {
 			Auth::Agent => KeySource::Agent,
 			Auth::KeyFile(path) => KeySource::File(path.clone()),
 		};
-		tokio::task::spawn_blocking(move || {
-			auth::credentials(&source, agent::socket().as_deref())
-		})
-		.await
-		.map_err(|e| ConnectError::NoCredentials(e.to_string()))?
-		.map_err(|e| ConnectError::NoCredentials(e.to_string()))
+		tokio::task::spawn_blocking(move || auth::credentials(&source, agent::socket().as_deref()))
+			.await
+			.map_err(|e| ConnectError::NoCredentials(e.to_string()))?
+			.map_err(|e| ConnectError::NoCredentials(e.to_string()))
 	}
 
-	/// The QUIC handshake and the control stream with the hello sent (as
-	/// 0-RTT data when a resumed session allows it). A host key that is not
-	/// the pinned one becomes [`ConnectError::UnknownHost`] or
-	/// [`ConnectError::HostKeyMismatch`].
+	/// The QUIC handshake (to `addr` directly, else over iroh) and the
+	/// control stream with the hello sent (directly as 0-RTT data when a
+	/// resumed session allows it). A host key that is not the pinned one
+	/// becomes [`ConnectError::UnknownHost`] or
+	/// [`ConnectError::HostKeyMismatch`]; over iroh the endpoint id is the
+	/// key, which iroh checks.
 	async fn handshake(
 		&self,
-		endpoint: &Endpoint,
-		config: &quinn::ClientConfig,
-		addr: SocketAddr,
+		dialer: &Dialer,
+		addr: Option<SocketAddr>,
 		tailscale: bool,
 		credentials: &[Credential],
-	) -> Result<(Connection, SendStream, RecvStream), ConnectError> {
+	) -> Result<(Conn, SendStream, RecvStream), ConnectError> {
 		let unreachable = |e: &dyn fmt::Display| ConnectError::Unreachable(e.to_string());
-		let connecting = endpoint
-			.connect_with(config.clone(), addr, "tern")
-			.map_err(|e| unreachable(&e))?;
 		let hello = ClientMsg::Hello {
 			version: proto::VERSION,
 			user: self.spec.user.clone(),
@@ -522,12 +604,28 @@ impl Link {
 			keys: credentials.iter().map(Credential::openssh).collect(),
 			prior: Identity::from_env().map(|i| i.hops).unwrap_or_default(),
 		};
-		let (conn, early) = match connecting.into_0rtt() {
-			Ok((conn, accepted)) => (conn, Some(accepted)),
-			Err(connecting) => (connecting.await.map_err(|e| unreachable(&e))?, None),
+		let (conn, early) = match dialer {
+			Dialer::Direct { endpoint, config } => {
+				let addr = addr.ok_or_else(|| unreachable(&"no address"))?;
+				let connecting = endpoint
+					.connect_with(config.clone(), addr, "tern")
+					.map_err(|e| unreachable(&e))?;
+				match connecting.into_0rtt() {
+					Ok((conn, accepted)) => (Conn::Direct(conn), Some(accepted)),
+					Err(connecting) => {
+						(Conn::Direct(connecting.await.map_err(|e| unreachable(&e))?), None)
+					},
+				}
+			},
+			Dialer::Iroh { client, id } => {
+				let conn = overlay::connect(client, *id, self.options.timeout)
+					.await
+					.map_err(|e| unreachable(&e))?;
+				(Conn::Iroh(conn), None)
+			},
 		};
 		let hello = &hello;
-		let open = |conn: Connection| async move {
+		let open = |conn: Conn| async move {
 			let (mut send, recv) = conn.open_bi().await.map_err(|e| unreachable(&e))?;
 			proto::write_msg(&mut send, hello)
 				.await
@@ -556,6 +654,7 @@ impl Link {
 			return error;
 		};
 		match &self.pinned {
+			None if self.vouched.contains(&got) => error,
 			None => ConnectError::UnknownHost { fingerprint: got },
 			Some(expected) if *expected != got => {
 				ConnectError::HostKeyMismatch { expected: expected.clone(), got }
@@ -576,7 +675,7 @@ enum Pumped {
 /// Answers the server's challenge until it accepts (the identity chain it
 /// sends comes again, as the daemon records it, in the welcome).
 async fn authenticate(
-	conn: &Connection,
+	conn: &Conn,
 	send: &mut SendStream,
 	recv: &mut RecvStream,
 	credentials: &[Credential],
@@ -612,7 +711,7 @@ async fn authenticate(
 
 /// Starts the readers: the control stream's frames, and every pane stream
 /// the server opens, into one channel (each stream's order kept).
-fn receive(conn: &Connection, mut control: RecvStream) -> mpsc::UnboundedReceiver<Reply> {
+fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Reply> {
 	let (tx, rx) = mpsc::unbounded_channel();
 	let tx_control = tx.clone();
 	tokio::spawn(async move {
@@ -648,9 +747,11 @@ fn receive(conn: &Connection, mut control: RecvStream) -> mpsc::UnboundedReceive
 }
 
 /// Waits for the welcome and every pane's snapshot, applying them (and
-/// whatever else arrives meanwhile).
+/// whatever else arrives meanwhile). Pane streams are not ordered with the
+/// control stream, so a snapshot may come before the welcome.
 async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome, ConnectError> {
 	let closed = || ConnectError::Unreachable(String::from("the host closed the connection"));
+	let mut snapshots = 0;
 	let (welcome, panes) = loop {
 		match session.replies.recv().await.ok_or_else(closed)? {
 			Reply::Welcome { ids, layout, panes, identity, conn } => {
@@ -658,10 +759,12 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 				break (Welcome { ids, layout, identity, conn }, panes);
 			},
 			Reply::Refused(reason) => return Err(ConnectError::Protocol(reason)),
-			other => shared.upgrade().ok_or_else(closed)?.apply(other),
+			other => {
+				snapshots += u32::from(matches!(other, Reply::Snapshot { .. }));
+				shared.upgrade().ok_or_else(closed)?.apply(other);
+			},
 		}
 	};
-	let mut snapshots = 0;
 	while snapshots < panes {
 		let reply = session.replies.recv().await.ok_or_else(closed)?;
 		snapshots += u32::from(matches!(reply, Reply::Snapshot { .. }));

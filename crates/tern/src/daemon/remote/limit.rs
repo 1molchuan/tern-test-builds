@@ -7,6 +7,10 @@
 //! new connection until the window passes: a botnet spread over many
 //! networks is slowed as a whole, at the price of locking everyone out
 //! while it lasts.
+//!
+//! Peers over iroh have no address worth counting (a relayed one is the
+//! relay's), so they count per endpoint id. Ids cost nothing to make, so
+//! for them the global budget is the real bound.
 
 use std::{
 	collections::HashMap,
@@ -23,12 +27,30 @@ pub(super) const WINDOW: Duration = Duration::from_secs(60);
 /// Networks tracked at most (the oldest are forgotten beyond it).
 const MAX_TRACKED: usize = 4096;
 
-/// The network failures from `ip` count against: the IPv4 address, or the
-/// IPv6 `/64`.
-fn network(ip: IpAddr) -> IpAddr {
-	match ip.to_canonical() {
-		IpAddr::V4(v4) => IpAddr::V4(v4),
-		IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !u128::from(u64::MAX)).into()),
+/// Where failures come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Source {
+	/// A direct connection's address.
+	Ip(IpAddr),
+	/// An iroh peer's endpoint id.
+	Endpoint([u8; 32]),
+}
+
+impl From<IpAddr> for Source {
+	fn from(ip: IpAddr) -> Self {
+		Self::Ip(ip)
+	}
+}
+
+/// What failures from `source` count against: the IPv4 address, the IPv6
+/// `/64`, or the endpoint id.
+fn network(source: Source) -> Source {
+	match source {
+		Source::Ip(ip) => Source::Ip(match ip.to_canonical() {
+			IpAddr::V4(v4) => IpAddr::V4(v4),
+			IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !u128::from(u64::MAX)).into()),
+		}),
+		Source::Endpoint(id) => Source::Endpoint(id),
 	}
 }
 
@@ -36,20 +58,30 @@ fn network(ip: IpAddr) -> IpAddr {
 #[derive(Debug, Default)]
 pub(super) struct Limiter {
 	/// Failure count and when the first counted one happened, by network.
-	failures: HashMap<IpAddr, (u32, Instant)>,
+	failures: HashMap<Source, (u32, Instant)>,
 	/// Every failure's count and since when.
 	global:   Option<(u32, Instant)>,
 }
 
 impl Limiter {
-	/// Whether a connection from `ip` is refused at `now`.
-	pub(super) fn blocked(&mut self, ip: IpAddr, now: Instant) -> bool {
+	/// Whether the global budget is spent at `now`, refusing everyone.
+	pub(super) fn exhausted(&mut self, now: Instant) -> bool {
 		match self.global {
-			Some((_, since)) if now.duration_since(since) >= WINDOW => self.global = None,
-			Some((count, _)) if count >= GLOBAL_FAILURES => return true,
-			_ => {},
+			Some((_, since)) if now.duration_since(since) >= WINDOW => {
+				self.global = None;
+				false
+			},
+			Some((count, _)) => count >= GLOBAL_FAILURES,
+			None => false,
 		}
-		let net = network(ip);
+	}
+
+	/// Whether a connection from `source` is refused at `now`.
+	pub(super) fn blocked(&mut self, source: Source, now: Instant) -> bool {
+		if self.exhausted(now) {
+			return true;
+		}
+		let net = network(source);
 		match self.failures.get(&net) {
 			Some(&(_, since)) if now.duration_since(since) >= WINDOW => {
 				self.failures.remove(&net);
@@ -60,14 +92,21 @@ impl Limiter {
 		}
 	}
 
-	/// Counts a failure from `ip` at `now`.
-	pub(super) fn fail(&mut self, ip: IpAddr, now: Instant) {
+	/// Counts a failure from a source not known yet (an iroh peer that
+	/// never finished its handshake) at `now`: against the global budget
+	/// only.
+	pub(super) fn fail_anonymous(&mut self, now: Instant) {
 		let global = self.global.get_or_insert((0, now));
 		if now.duration_since(global.1) >= WINDOW {
 			*global = (0, now);
 		}
 		global.0 = global.0.saturating_add(1);
-		let net = network(ip);
+	}
+
+	/// Counts a failure from `source` at `now`.
+	pub(super) fn fail(&mut self, source: Source, now: Instant) {
+		self.fail_anonymous(now);
+		let net = network(source);
 		if self.failures.len() >= MAX_TRACKED && !self.failures.contains_key(&net) {
 			self
 				.failures
@@ -77,7 +116,7 @@ impl Limiter {
 					.failures
 					.iter()
 					.min_by_key(|(_, (_, since))| *since)
-					.map(|(ip, _)| *ip)
+					.map(|(source, _)| *source)
 			{
 				self.failures.remove(&oldest);
 			}
@@ -89,9 +128,9 @@ impl Limiter {
 		entry.0 = entry.0.saturating_add(1);
 	}
 
-	/// Forgets `ip`'s network's failures (it authenticated).
-	pub(super) fn succeed(&mut self, ip: IpAddr) {
-		self.failures.remove(&network(ip));
+	/// Forgets `source`'s network's failures (it authenticated).
+	pub(super) fn succeed(&mut self, source: Source) {
+		self.failures.remove(&network(source));
 	}
 }
 
@@ -99,10 +138,15 @@ impl Limiter {
 mod tests {
 	use super::*;
 
+	/// The address `text` as a source.
+	fn ip(text: &str) -> Source {
+		Source::Ip(text.parse().expect("ip"))
+	}
+
 	#[test]
 	fn repeated_failures_block_an_address_for_the_window() {
 		let mut limiter = Limiter::default();
-		let (bad, good) = (IpAddr::from([10, 0, 0, 1]), IpAddr::from([10, 0, 0, 2]));
+		let (bad, good) = (ip("10.0.0.1"), ip("10.0.0.2"));
 		let t0 = Instant::now();
 		for _ in 0..MAX_FAILURES - 1 {
 			limiter.fail(bad, t0);
@@ -123,20 +167,16 @@ mod tests {
 		let mut limiter = Limiter::default();
 		let t0 = Instant::now();
 		for i in 0..MAX_FAILURES {
-			limiter.fail(format!("2001:db8:1:2::{:x}", i + 1).parse().expect("ip"), t0);
+			limiter.fail(ip(&format!("2001:db8:1:2::{:x}", i + 1)), t0);
 		}
-		let fresh: IpAddr = "2001:db8:1:2:ffff:1:2:3".parse().expect("ip");
-		assert!(limiter.blocked(fresh, t0), "a new address in the same /64");
-		assert!(
-			!limiter.blocked("2001:db8:1:3::1".parse().expect("ip"), t0),
-			"the next /64 is another network"
-		);
+		assert!(limiter.blocked(ip("2001:db8:1:2:ffff:1:2:3"), t0), "a new address in the same /64");
+		assert!(!limiter.blocked(ip("2001:db8:1:3::1"), t0), "the next /64 is another network");
 		// IPv4-mapped sources count as the IPv4 address.
 		for _ in 0..MAX_FAILURES {
-			limiter.fail("::ffff:192.0.2.7".parse().expect("ip"), t0);
+			limiter.fail(ip("::ffff:192.0.2.7"), t0);
 		}
-		assert!(limiter.blocked(IpAddr::from([192, 0, 2, 7]), t0));
-		assert!(!limiter.blocked(IpAddr::from([192, 0, 2, 8]), t0), "IPv4 counts per address");
+		assert!(limiter.blocked(ip("192.0.2.7"), t0));
+		assert!(!limiter.blocked(ip("192.0.2.8"), t0), "IPv4 counts per address");
 	}
 
 	#[test]
@@ -145,10 +185,11 @@ mod tests {
 		let t0 = Instant::now();
 		for i in 0..GLOBAL_FAILURES {
 			let [a, b] = u16::try_from(i).expect("small").to_be_bytes();
-			limiter.fail(IpAddr::from([198, 51, a, b]), t0);
+			limiter.fail(IpAddr::from([198, 51, a, b]).into(), t0);
 		}
-		let stranger = IpAddr::from([203, 0, 113, 1]);
+		let stranger = ip("203.0.113.1");
 		assert!(limiter.blocked(stranger, t0), "the budget is spent for everyone");
+		assert!(limiter.blocked(Source::Endpoint([7; 32]), t0), "iroh peers too");
 		assert!(!limiter.blocked(stranger, t0 + WINDOW), "until the window passes");
 	}
 }

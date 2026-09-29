@@ -1,6 +1,6 @@
-//! `/api`: what `tern ls`, `tern split`, `tern wait` … do ([`super::super::cli`]),
-//! as JSON requests over a WebSocket, on a [`Script`] of the connection's
-//! own that reloads what runs before each request.
+//! `/api`: what `tern ls`, `tern split`, `tern wait` … do
+//! ([`super::super::cli`]), as JSON requests over a WebSocket, on a [`Script`]
+//! of the connection's own that reloads what runs before each request.
 //!
 //! A request is a text message `{"id":…,"method":…,"params":{…}}`; its
 //! answer repeats the id: `{"id":…,"result":…}`, or
@@ -387,7 +387,11 @@ struct EventsParams {
 
 /// Request params `value` as `T` (absent: none).
 fn params<T: DeserializeOwned>(value: Value) -> Result<T, Fail> {
-	let value = if value.is_null() { Value::Object(serde_json::Map::new()) } else { value };
+	let value = if value.is_null() {
+		Value::Object(serde_json::Map::new())
+	} else {
+		value
+	};
 	serde_json::from_value(value).map_err(|e| Fail::Params(e.to_string()))
 }
 
@@ -403,12 +407,7 @@ fn block_done(block: u64) -> Value {
 
 /// Runs request `method` with params `raw` on `script`; `events` feeds
 /// `writer`.
-fn run(
-	script: &mut Script,
-	method: &str,
-	raw: Value,
-	writer: &Arc<Writer>,
-) -> Result<Value, Fail> {
+fn run(script: &mut Script, method: &str, raw: Value, writer: &Arc<Writer>) -> Result<Value, Fail> {
 	match method {
 		"ls" => {
 			params::<NoParams>(raw)?;
@@ -500,7 +499,10 @@ fn run(
 		"pip" => {
 			let p: PipParams = params(raw)?;
 			let block = script.resolve(&p.block.spec())?;
-			let over = p.over.map(|o| script.resolve_near(&o.spec(), Some(block))).transpose()?;
+			let over = p
+				.over
+				.map(|o| script.resolve_near(&o.spec(), Some(block)))
+				.transpose()?;
 			let corner = p
 				.corner
 				.map(|c| {
@@ -574,8 +576,8 @@ fn run(
 			let p: MouseParams = params(raw)?;
 			let (action, button) = pointer(&p.action, p.button.as_deref())?;
 			let mods = p.mods.unwrap_or_default();
-			let mods = wire::parse_mods(&mods)
-				.ok_or_else(|| Fail::Params(format!("no modifiers {mods}")))?;
+			let mods =
+				wire::parse_mods(&mods).ok_or_else(|| Fail::Params(format!("no modifiers {mods}")))?;
 			let block = script.resolve(&p.block.spec())?;
 			script.mouse(block, action, button, (p.col, p.row), mods)?;
 			Ok(block_done(block))
@@ -680,11 +682,13 @@ fn wait(call: Call, writer: &Arc<Writer>, socket: &Path) {
 	let spawned = thread::Builder::new()
 		.name("tern-web-wait".into())
 		.spawn(move || {
-			let result = Script::connect_to(&socket).map_err(Fail::Io).and_then(|script| {
-				let block = script.resolve(&block)?;
-				let status = script.wait(block, until, timeout)?;
-				Ok(json!({ "block": block, "status": status }))
-			});
+			let result = Script::connect_to(&socket)
+				.map_err(Fail::Io)
+				.and_then(|script| {
+					let block = script.resolve(&block)?;
+					let status = script.wait(block, until, timeout)?;
+					Ok(json!({ "block": block, "status": status }))
+				});
 			let _ = reply_to.text(&answer(&reply_id, result));
 		});
 	if let Err(error) = spawned {

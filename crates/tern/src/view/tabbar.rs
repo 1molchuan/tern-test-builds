@@ -367,12 +367,12 @@ pub fn mount(app: &mut Tern) {
 				<div ref=tabs class="tb-tabs" role="tablist" aria-label="Tabs"/>
 				<button class="icon-btn tb-add" title={Command::NewTab.title()} aria-label="New tab"
 					on:click={|app: &mut Tern, _| Command::NewTab.run(app)}>
-					<i:plus/><span class="lbl">"New tab"</span><Kbds keys={Command::NewTab.keys()}/>
+					<i:plus/><span class="lbl">"New tab"</span><Kbds keys={&Command::NewTab.keys()}/>
 				</button>
 				<button class="icon-btn tb-files tn-files-t" title={super::files::toggle_title(files)} aria-label="Files"
 					aria-pressed={if files { "true" } else { "false" }}
 					on:click={|app: &mut Tern, _| Command::Files.run(app)}>
-					<i:files/><span class="lbl">"Files"</span><Kbds keys={Command::Files.keys()}/>
+					<i:files/><span class="lbl">"Files"</span><Kbds keys={&Command::Files.keys()}/>
 				</button>
 				<span class="tb-sp"/>
 				<div class="tb-tools" role="group" aria-label="Blocks">

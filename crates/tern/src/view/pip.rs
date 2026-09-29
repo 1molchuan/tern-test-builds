@@ -47,9 +47,9 @@ use stencil_icons::Icon;
 use stencil_kit::{
 	MenuItem,
 	motion::{
-		Frame, Pin, Spring, frames,
+		Frame, Pin, Spring,
 		fling::{self, SpringParams, VelocityTracker},
-		reveal_geometry, timing,
+		frames, reveal_geometry, timing,
 	},
 };
 use stencil_ui::{
@@ -259,33 +259,33 @@ struct Flight {
 #[derive(Clone, Debug)]
 struct Drag {
 	/// The PiP.
-	pane:    u64,
+	pane:      u64,
 	/// Its `.tn-pane`.
-	root:    NodeId,
+	root:      NodeId,
 	/// Where the press started (viewport px).
-	start:   (f32, f32),
+	start:     (f32, f32),
 	/// The stage's viewport origin.
-	origin:  (f32, f32),
+	origin:    (f32, f32),
 	/// The card's box at rest (stage px).
-	base:    gfx::Rect,
+	base:      gfx::Rect,
 	/// The offset it was grabbed at (a flight caught mid-air).
-	grabbed: (f64, f64),
+	grabbed:   (f64, f64),
 	/// Its offset now (after the rubber band).
-	offset:  (f64, f64),
+	offset:    (f64, f64),
 	/// Past the threshold.
-	lifted:  bool,
+	lifted:    bool,
 	/// Pointer samples.
-	tracker: VelocityTracker,
+	tracker:   VelocityTracker,
 	/// The frame the guides show and the owner it belongs to.
-	under:   Option<(u64, Framing)>,
+	under:     Option<(u64, Framing)>,
 	/// A dock band the pointer rests in: pane, side, since (ms).
-	band:    Option<(u64, Dir, f64)>,
+	band:      Option<(u64, Dir, f64)>,
 	/// The armed dock: target, side, share.
-	armed:   Option<(u64, Dir, f32)>,
+	armed:     Option<(u64, Dir, f32)>,
 	/// Its mode at press.
-	mode:    Mode,
+	mode:      Mode,
 	/// Its tilt from its place now (deg), under the lean.
-	tilt:    (f32, f32),
+	tilt:      (f32, f32),
 	/// The transform it shows now.
 	transform: String,
 }
@@ -362,11 +362,11 @@ enum Target {
 #[derive(Clone, Copy, Debug)]
 struct Landing {
 	/// The PiP.
-	pane:   u64,
+	pane: u64,
 	/// Where it showed at release (stage px).
-	from:   gfx::Rect,
+	from: gfx::Rect,
 	/// Release velocity (px/s).
-	v:      (f64, f64),
+	v:    (f64, f64),
 }
 
 /// The PiP view state of this window (never published).
@@ -443,7 +443,10 @@ pub struct Pips {
 impl Pips {
 	/// Whether PiP pane `id` shows this sync (placed, leaving or morphing).
 	pub fn shows(&self, id: u64) -> bool {
-		self.next.iter().any(|p| p.pane == id && p.deck != Deck::Hidden)
+		self
+			.next
+			.iter()
+			.any(|p| p.pane == id && p.deck != Deck::Hidden)
 			|| self.exits.iter().any(|e| e.pane == id)
 	}
 
@@ -459,7 +462,8 @@ impl Pips {
 
 	/// Whether pane `id` is laid out as a PiP now.
 	pub fn floats(&self, id: u64) -> bool {
-		self.next.iter().chain(&self.laid).any(|p| p.pane == id) || self.exits.iter().any(|e| e.pane == id)
+		self.next.iter().chain(&self.laid).any(|p| p.pane == id)
+			|| self.exits.iter().any(|e| e.pane == id)
 	}
 }
 
@@ -485,7 +489,12 @@ struct Looks {
 /// A degree custom property of `node`'s computed style (`8deg` or `8`).
 fn var_deg(ui: &Ui<Tern>, node: NodeId, name: &str) -> Option<f32> {
 	let text = ui.node(node).style.computed.var(name)?.trim().to_owned();
-	text.strip_suffix("deg").unwrap_or(&text).trim().parse().ok()
+	text
+		.strip_suffix("deg")
+		.unwrap_or(&text)
+		.trim()
+		.parse()
+		.ok()
 }
 
 /// A px custom property of `node`'s computed style.
@@ -526,7 +535,15 @@ fn framing(o: Rect, size: [f32; 2], l: Looks, head: bool) -> Framing {
 			r:     l.r,
 		};
 	}
-	Framing { px, fx: (o.x, o.x + o.w), fy: (o.y, o.y + o.h), stage: false, tilt: l.tilt, lean: l.lean, r: l.r }
+	Framing {
+		px,
+		fx: (o.x, o.x + o.w),
+		fy: (o.y, o.y + o.h),
+		stage: false,
+		tilt: l.tilt,
+		lean: l.lean,
+		r: l.r,
+	}
 }
 
 /// Whether the frame leaves room for a PiP at all.
@@ -576,7 +593,11 @@ impl Aspect {
 /// in a short frame makes a narrow card rather than one with dead space
 /// beside its page.
 fn clamp_size((w, h): (f32, f32), f: &Framing, mode: Mode, aspect: Option<Aspect>) -> (f32, f32) {
-	let share = if mode == Mode::Glance { GLANCE_SHARE } else { MAX_SHARE };
+	let share = if mode == Mode::Glance {
+		GLANCE_SHARE
+	} else {
+		MAX_SHARE
+	};
 	let max = ((f.px.w * share).max(MIN_SIZE.0), (f.px.h * share).max(MIN_SIZE.1));
 	let w = w.clamp(MIN_SIZE.0, max.0);
 	let h = h.clamp(MIN_SIZE.1, max.1);
@@ -590,8 +611,16 @@ fn clamp_size((w, h): (f32, f32), f: &Framing, mode: Mode, aspect: Option<Aspect
 
 /// The box of a `w`×`h` card `off` px along its column in `corner` of `f`.
 fn corner_box(f: &Framing, corner: Corner, (w, h): (f32, f32), off: f32, inset: f32) -> gfx::Rect {
-	let x = if corner.right() { f.px.x + f.px.w - inset - w } else { f.px.x + inset };
-	let y = if corner.bottom() { f.px.y + f.px.h - inset - h - off } else { f.px.y + inset + off };
+	let x = if corner.right() {
+		f.px.x + f.px.w - inset - w
+	} else {
+		f.px.x + inset
+	};
+	let y = if corner.bottom() {
+		f.px.y + f.px.h - inset - h - off
+	} else {
+		f.px.y + inset + off
+	};
 	gfx::Rect::new(x, y, w, h)
 }
 
@@ -613,18 +642,26 @@ fn tilt(b: gfx::Rect, f: &Framing) -> (f32, f32) {
 
 /// The tilt a card in `mode` rests at.
 fn rest_tilt(p: &Placed) -> (f32, f32) {
-	if p.mode == Mode::Glance { tilt(p.bx, &p.frame) } else { (0.0, 0.0) }
+	if p.mode == Mode::Glance {
+		tilt(p.bx, &p.frame)
+	} else {
+		(0.0, 0.0)
+	}
 }
 
 /// Tilt `t` plus PiP `pane`'s lean toward the pointer (deg). The edge under
 /// the pointer comes forward, as the glance tilt turns an outer edge: a
 /// pointer right of centre gives `rotateY < 0`, below it `rotateX > 0`.
 fn leaned(app: &Tern, pane: u64, (yaw, pitch): (f32, f32)) -> (f32, f32) {
-	app.pip.leans.iter().find(|l| l.pane == pane).map_or((yaw, pitch), |l| {
-		#[expect(clippy::cast_possible_truncation, reason = "a lean in -1..1")]
-		let (x, y) = (l.x.x as f32, l.y.x as f32);
-		(yaw - l.deg * x, pitch + l.deg * y)
-	})
+	app.pip
+		.leans
+		.iter()
+		.find(|l| l.pane == pane)
+		.map_or((yaw, pitch), |l| {
+			#[expect(clippy::cast_possible_truncation, reason = "a lean in -1..1")]
+			let (x, y) = (l.x.x as f32, l.y.x as f32);
+			(yaw - l.deg * x, pitch + l.deg * y)
+		})
 }
 
 /// A deck peek's lift and scale.
@@ -640,7 +677,12 @@ fn peek_of(deck: Deck, bottom: bool) -> Option<(f32, f32)> {
 }
 
 /// Writes a card's transform into `out`: offset (px), deck peek, tilt.
-fn write_transform(out: &mut String, (dx, dy): (f64, f64), (yaw, pitch): (f32, f32), peek: Option<(f32, f32)>) {
+fn write_transform(
+	out: &mut String,
+	(dx, dy): (f64, f64),
+	(yaw, pitch): (f32, f32),
+	peek: Option<(f32, f32)>,
+) {
 	out.clear();
 	let flat = yaw.abs() < 0.01 && pitch.abs() < 0.01;
 	if dx.abs() < 0.005 && dy.abs() < 0.005 && flat && peek.is_none() {
@@ -662,8 +704,8 @@ fn write_transform(out: &mut String, (dx, dy): (f64, f64), (yaw, pitch): (f32, f
 		let (px, py) = (-side(yaw) * 50.0, side(pitch) * reach);
 		let _ = write!(
 			out,
-			" perspective({PERSPECTIVE}px) translate({px}%,{py}%) rotateY({yaw:.3}deg) rotateX({pitch:.3}deg) \
-			 translate({}%,{}%)",
+			" perspective({PERSPECTIVE}px) translate({px}%,{py}%) rotateY({yaw:.3}deg) \
+			 rotateX({pitch:.3}deg) translate({}%,{}%)",
 			-px, -py
 		);
 	}
@@ -709,7 +751,11 @@ fn lerp_rect(a: gfx::Rect, b: gfx::Rect, x: f64) -> gfx::Rect {
 
 /// The tree panes shown in the active tab, as stage fractions.
 pub(super) fn laid_rects(tab: &crate::session::Tab) -> Vec<(u64, Rect)> {
-	if tab.zoomed { vec![(tab.zoom_target(), Rect::FULL)] } else { tab.root.layout(Rect::FULL).0 }
+	if tab.zoomed {
+		vec![(tab.zoom_target(), Rect::FULL)]
+	} else {
+		tab.root.layout(Rect::FULL).0
+	}
 }
 
 /// Whether owners show a header the frame starts below.
@@ -737,7 +783,12 @@ fn aspect(app: &Tern, pane: u64, mode: Mode) -> Option<Aspect> {
 /// [`NATURAL`] when born floating); the page is scaled to the card.
 fn natural(app: &Tern, pane: u64) -> Option<(f32, f32)> {
 	app.stage.web(pane)?;
-	Some(app.session.pip(pane).and_then(|p| p.natural).unwrap_or(NATURAL))
+	Some(
+		app.session
+			.pip(pane)
+			.and_then(|p| p.natural)
+			.unwrap_or(NATURAL),
+	)
 }
 
 /// How PiP `pane` is used in this window.
@@ -787,7 +838,11 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 				return (f.px.w, f.px.h);
 			}
 			let live = app.pip.sizing.filter(|s| s.pane == pip.pane).map(|s| s.now);
-			let want = live.unwrap_or(if mode == Mode::Glance { pip.size } else { pip.focused_size() });
+			let want = live.unwrap_or(if mode == Mode::Glance {
+				pip.size
+			} else {
+				pip.focused_size()
+			});
 			clamp_size(want, &f, mode, aspect(app, pip.pane, mode))
 		};
 		let recency = |c: Corner| {
@@ -836,7 +891,11 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 				a + b + if a > 0.0 && b > 0.0 { GAP } else { 0.0 }
 			};
 			// The column that changed last collapses first.
-			let order = if recency(top) >= recency(bottom) { [0, 1] } else { [1, 0] };
+			let order = if recency(top) >= recency(bottom) {
+				[0, 1]
+			} else {
+				[1, 0]
+			};
 			for i in order {
 				if total(decked) > avail && cols[i].1.len() > 1 {
 					decked[i] = true;
@@ -845,12 +904,18 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 			for (i, (corner, col)) in cols.iter().enumerate() {
 				let other = height(&cols[1 - i].1, decked[1 - i]);
 				let fanned = decked[i]
-					&& app.pip.fan.is_some_and(|(o, c, _)| o == owner && c == *corner);
+					&& app
+						.pip
+						.fan
+						.is_some_and(|(o, c, _)| o == owner && c == *corner);
 				let room_here = avail - if other > 0.0 { other + GAP } else { 0.0 };
 				let step = if fanned && col.len() > 1 {
 					#[expect(clippy::cast_precision_loss, reason = "few cards")]
 					let fit = (room_here - col.last().map_or(0.0, |x| x.2.1)) / (col.len() - 1) as f32;
-					let natural = col.iter().map(|x| x.2.1 + GAP).fold(f32::INFINITY, f32::min);
+					let natural = col
+						.iter()
+						.map(|x| x.2.1 + GAP)
+						.fold(f32::INFINITY, f32::min);
 					Some(fit.min(natural).max(PEEK * 2.0))
 				} else {
 					None
@@ -886,7 +951,17 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 							Deck::Hidden => 21,
 						}
 					};
-					placed.push(Placed { pane, owner, corner: *corner, mode, frame: f, bx, slot, deck, z });
+					placed.push(Placed {
+						pane,
+						owner,
+						corner: *corner,
+						mode,
+						frame: f,
+						bx,
+						slot,
+						deck,
+						z,
+					});
 				}
 			}
 		}
@@ -894,16 +969,29 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 		// a left card over a right one (bottom left under bottom right after
 		// a dock): the older corner's cards go to stash tabs on their side.
 		// Focused and dragged cards may cover others for a while.
-		let resting = |p: &Placed| p.mode == Mode::Glance && p.deck != Deck::Hidden && Some(p.pane) != dragged;
-		while let Some((a, b)) = placed[first..].iter().filter(|p| resting(p) && !p.corner.right()).find_map(|a| {
-			placed[first..]
-				.iter()
-				.filter(|b| resting(b) && b.corner.right())
-				.find(|b| a.bx.x + a.bx.w + GAP > b.bx.x && a.bx.y < b.bx.y + b.bx.h && b.bx.y < a.bx.y + a.bx.h)
-				.map(|b| (a.corner, b.corner))
-		}) {
+		let resting =
+			|p: &Placed| p.mode == Mode::Glance && p.deck != Deck::Hidden && Some(p.pane) != dragged;
+		while let Some((a, b)) = placed[first..]
+			.iter()
+			.filter(|p| resting(p) && !p.corner.right())
+			.find_map(|a| {
+				placed[first..]
+					.iter()
+					.filter(|b| resting(b) && b.corner.right())
+					.find(|b| {
+						a.bx.x + a.bx.w + GAP > b.bx.x
+							&& a.bx.y < b.bx.y + b.bx.h
+							&& b.bx.y < a.bx.y + a.bx.h
+					})
+					.map(|b| (a.corner, b.corner))
+			}) {
 			let older = if recency(a) >= recency(b) { b } else { a };
-			crowded.extend(placed[first..].iter().filter(|p| p.corner == older).map(|p| p.pane));
+			crowded.extend(
+				placed[first..]
+					.iter()
+					.filter(|p| p.corner == older)
+					.map(|p| p.pane),
+			);
 			placed.retain(|p| p.owner != owner || p.corner != older);
 		}
 		// Stash tabs down each edge, from where the corner slot would be.
@@ -915,7 +1003,11 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 			};
 			let sz = clamp_size(p.size, &f, Mode::Glance, None);
 			let slot = corner_box(&f, p.corner, sz, 0.0, l.inset);
-			let x = if side == Side::Right { f.px.x + f.px.w - TAB.0 } else { f.px.x };
+			let x = if side == Side::Right {
+				f.px.x + f.px.w - TAB.0
+			} else {
+				f.px.x
+			};
 			let lo = f.px.y + 4.0;
 			let hi = (f.px.y + f.px.h - TAB.1 - 4.0).max(lo);
 			let mut y = (slot.y + slot.h / 2.0 - TAB.1 / 2.0).clamp(lo, hi);
@@ -925,7 +1017,12 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 			{
 				y += TAB.1 + TAB_GAP;
 			}
-			tabs.push(Stashed { pane: p.pane, side, bx: gfx::Rect::new(x, y.min(hi + TAB.1), TAB.0, TAB.1), frame: f });
+			tabs.push(Stashed {
+				pane: p.pane,
+				side,
+				bx: gfx::Rect::new(x, y.min(hi + TAB.1), TAB.0, TAB.1),
+				frame: f,
+			});
 		}
 	}
 	app.pip.crowded = crowded;
@@ -957,8 +1054,12 @@ pub fn mount(app: &mut Tern) {
 /// hovering and pinching it act on it while it floats (and do nothing
 /// while it is a split pane), plus its resize grips.
 pub fn attach(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
-	ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| press(app, id, ev, false));
-	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| drag_move(app, id, ev));
+	ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+		press(app, id, ev, false)
+	});
+	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
+		drag_move(app, id, ev)
+	});
 	ui.on(root, EventKind::PointerUp, move |app: &mut Tern, ev: &mut Event| release(app, id, ev));
 	ui.on(root, EventKind::PointerCancel, move |app: &mut Tern, _: &mut Event| cancel(app, id));
 	ui.on(root, EventKind::LostPointerCapture, move |app: &mut Tern, _: &mut Event| cancel(app, id));
@@ -979,10 +1080,16 @@ pub fn attach(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
 	] {
 		let grip = ui!(ui, root => <div class="tn-pip-grip" aria-label={label}/>).root;
 		ui.add_class(grip, axis);
-		ui.on(grip, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| grip_press(app, id, axes, ev));
-		ui.on(grip, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| grip_move(app, id, ev));
+		ui.on(grip, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+			grip_press(app, id, axes, ev)
+		});
+		ui.on(grip, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
+			grip_move(app, id, ev)
+		});
 		ui.on(grip, EventKind::PointerUp, move |app: &mut Tern, _: &mut Event| grip_release(app, id));
-		ui.on(grip, EventKind::LostPointerCapture, move |app: &mut Tern, _: &mut Event| grip_release(app, id));
+		ui.on(grip, EventKind::LostPointerCapture, move |app: &mut Tern, _: &mut Event| {
+			grip_release(app, id)
+		});
 	}
 }
 
@@ -1000,14 +1107,24 @@ pub fn note_popped(app: &mut Tern, before: &[(u64, Rect)]) {
 	// A popped browser block's page keeps the size it had in the split.
 	let [sw, sh] = app.ui.box_size(app.stage.root());
 	for (id, r) in app.pip.popped.clone() {
-		let page = app.stage.web(id).map(stencil_kit::browser::BrowserView::page);
+		let page = app
+			.stage
+			.web(id)
+			.map(stencil_kit::browser::BrowserView::page);
 		if let Some(page) = page {
 			let [pw, ph] = app.ui.box_size(page);
-			let size = if pw > 0.0 && ph > 0.0 { (pw, ph) } else { (r.w * sw, r.h * sh) };
+			let size = if pw > 0.0 && ph > 0.0 {
+				(pw, ph)
+			} else {
+				(r.w * sw, r.h * sh)
+			};
 			app.session.set_pip_natural(id, size);
 			// A tall page lands as a portrait card of the usual footprint.
 			let want = app.session.pip(id).map(|p| p.size);
-			if let Some(card) = aspect(app, id, Mode::Glance).zip(want).and_then(|(a, want)| a.by_area(want)) {
+			if let Some(card) = aspect(app, id, Mode::Glance)
+				.zip(want)
+				.and_then(|(a, want)| a.by_area(want))
+			{
 				app.session.resize_pip(id, card, false);
 			}
 		}
@@ -1066,7 +1183,9 @@ pub fn sync(app: &mut Tern, motion: Option<f64>) {
 				let from = visual(app, b);
 				match motion {
 					Some(ms) => ease(app, root, p, from, ms),
-					None if b.corner != p.corner || b.owner != p.owner => fly(app, root, p, from, [0.0, 0.0], landing()),
+					None if b.corner != p.corner || b.owner != p.owner => {
+						fly(app, root, p, from, [0.0, 0.0], landing())
+					},
 					None => fly(app, root, p, from, [0.0, 0.0], STACK),
 				}
 			},
@@ -1102,12 +1221,21 @@ fn docked_now(app: &Tern, prev: &[Placed]) -> Vec<u64> {
 	let Some(tab) = app.session.tab() else {
 		return Vec::new();
 	};
-	prev.iter().filter(|p| tab.root.contains(p.pane)).map(|p| p.pane).collect()
+	prev
+		.iter()
+		.filter(|p| tab.root.contains(p.pane))
+		.map(|p| p.pane)
+		.collect()
 }
 
 /// Writes PiP `p`'s box and z-order when they changed.
 fn write_style(app: &mut Tern, root: NodeId, p: &Placed) {
-	let hold = app.pip.morphs.iter().find(|m| m.pane == p.pane).and_then(|m| m.hold);
+	let hold = app
+		.pip
+		.morphs
+		.iter()
+		.find(|m| m.pane == p.pane)
+		.and_then(|m| m.hold);
 	let bx = hold.unwrap_or(p.bx);
 	let mut s = std::mem::take(&mut app.pip.scratch);
 	s.clear();
@@ -1133,7 +1261,12 @@ fn write_style(app: &mut Tern, root: NodeId, p: &Placed) {
 			entry.2.clear();
 		}
 		// A held card keeps following the pointer.
-		if let Some(d) = app.pip.drag.as_ref().filter(|d| d.pane == p.pane && d.lifted) {
+		if let Some(d) = app
+			.pip
+			.drag
+			.as_ref()
+			.filter(|d| d.pane == p.pane && d.lifted)
+		{
 			let t = d.transform.clone();
 			app.ui.set_style_prop(root, "transform", &t);
 		}
@@ -1197,11 +1330,24 @@ fn classes(app: &mut Tern, root: NodeId, p: &Placed) {
 	// under it whole.
 	app.ui.set_attr(root, "data-web-hole", !see && !dodge);
 	// A glance page keeps the wheel (Q11) while clicks fall to the card.
-	if let Some(page) = app.stage.web(p.pane).map(stencil_kit::browser::BrowserView::page) {
-		app.ui.set_attr(page, "data-web-wheel", p.mode == Mode::Glance);
+	if let Some(page) = app
+		.stage
+		.web(p.pane)
+		.map(stencil_kit::browser::BrowserView::page)
+	{
+		app.ui
+			.set_attr(page, "data-web-wheel", p.mode == Mode::Glance);
 	}
-	let name = app.session.pane(p.pane).map(|x| x.label()).unwrap_or_default();
-	let owner = app.session.pane(p.owner).map(|x| x.label()).unwrap_or_default();
+	let name = app
+		.session
+		.pane(p.pane)
+		.map(|x| x.label())
+		.unwrap_or_default();
+	let owner = app
+		.session
+		.pane(p.owner)
+		.map(|x| x.label())
+		.unwrap_or_default();
 	let label = format!("{name}, {}, over {owner}", p.corner.label());
 	let ui = &mut app.ui;
 	ui.set_attr(root, "role", "group");
@@ -1216,8 +1362,22 @@ pub fn unfloat(app: &mut Tern, root: NodeId, id: u64) {
 	app.pip.leans.retain(|l| l.pane != id);
 	let ui = &mut app.ui;
 	for class in [
-		"pip", "pip-glance", "pip-focus", "pip-expanded", "pip-r", "pip-b", "pip-peek", "pip-hidden", "pip-stage",
-		"pip-see", "pip-dodge", "pip-typing", "pip-moving", "pip-lift", "pip-armed", "pip-dragging",
+		"pip",
+		"pip-glance",
+		"pip-focus",
+		"pip-expanded",
+		"pip-r",
+		"pip-b",
+		"pip-peek",
+		"pip-hidden",
+		"pip-stage",
+		"pip-see",
+		"pip-dodge",
+		"pip-typing",
+		"pip-moving",
+		"pip-lift",
+		"pip-armed",
+		"pip-dragging",
 	] {
 		ui.remove_class(root, class);
 	}
@@ -1297,7 +1457,11 @@ fn calm(app: &Tern, p: &Placed) -> bool {
 	let now = app.ui.now;
 	p.mode == Mode::Glance
 		&& p.deck == Deck::Whole
-		&& !app.pip.flights.iter().any(|f| f.pane == p.pane && now < f.t0 + f.ms)
+		&& !app
+			.pip
+			.flights
+			.iter()
+			.any(|f| f.pane == p.pane && now < f.t0 + f.ms)
 		&& !app.pip.morphs.iter().any(|m| m.pane == p.pane)
 		&& !app.pip.exits.iter().any(|e| e.pane == p.pane)
 }
@@ -1308,12 +1472,19 @@ fn aim(app: &mut Tern, id: u64, x: f32, y: f32) {
 	if app.ui.reduced_motion {
 		return;
 	}
-	let Some(p) = app.pip.laid.iter().find(|p| p.pane == id).filter(|p| calm(app, p)) else {
+	let Some(p) = app
+		.pip
+		.laid
+		.iter()
+		.find(|p| p.pane == id)
+		.filter(|p| calm(app, p))
+	else {
 		return;
 	};
 	let o = app.ui.rect(app.stage.root());
 	let b = p.bx;
-	let along = |at: f32, lo: f32, len: f32| ((at - lo - len / 2.0) / (len / 2.0).max(1.0)).clamp(-1.0, 1.0);
+	let along =
+		|at: f32, lo: f32, len: f32| ((at - lo - len / 2.0) / (len / 2.0).max(1.0)).clamp(-1.0, 1.0);
 	let to = (along(x - o.x, b.x, b.w), along(y - o.y, b.y, b.h));
 	let (deg, now) = (p.frame.lean, app.ui.now);
 	match app.pip.leans.iter_mut().find(|l| l.pane == id) {
@@ -1321,7 +1492,14 @@ fn aim(app: &mut Tern, id: u64, x: f32, y: f32) {
 			l.to = to;
 			l.deg = deg;
 		},
-		None => app.pip.leans.push(Lean { pane: id, to, x: Spring::default(), y: Spring::default(), deg, last: now }),
+		None => app.pip.leans.push(Lean {
+			pane: id,
+			to,
+			x: Spring::default(),
+			y: Spring::default(),
+			deg,
+			last: now,
+		}),
 	}
 }
 
@@ -1353,8 +1531,18 @@ fn step_leans(app: &mut Tern) -> bool {
 		}
 		let (pane, home) = (l.pane, l.to == (0.0, 0.0));
 		moving |= !settled;
-		let drag = app.pip.drag.as_ref().filter(|d| d.pane == pane && d.lifted).map(|d| (d.root, d.offset, d.tilt));
-		let placed = app.pip.laid.iter().find(|p| p.pane == pane && calm(app, p)).cloned();
+		let drag = app
+			.pip
+			.drag
+			.as_ref()
+			.filter(|d| d.pane == pane && d.lifted)
+			.map(|d| (d.root, d.offset, d.tilt));
+		let placed = app
+			.pip
+			.laid
+			.iter()
+			.find(|p| p.pane == pane && calm(app, p))
+			.cloned();
 		if (settled && home) || (drag.is_none() && placed.is_none()) {
 			app.pip.leans.swap_remove(i);
 		} else {
@@ -1377,7 +1565,14 @@ fn step_leans(app: &mut Tern) -> bool {
 
 /// Carries card `p` from where it showed (`from`, stage px) into its box on
 /// `spring` with initial velocity `v` (px/s), tilting as it goes.
-fn fly(app: &mut Tern, root: NodeId, p: &Placed, from: gfx::Rect, v: [f64; 2], spring: SpringParams) {
+fn fly(
+	app: &mut Tern,
+	root: NodeId,
+	p: &Placed,
+	from: gfx::Rect,
+	v: [f64; 2],
+	spring: SpringParams,
+) {
 	catch(app, p.pane);
 	rest(app, root, p);
 	let x0 = [f64::from(from.x - p.bx.x), f64::from(from.y - p.bx.y)];
@@ -1395,10 +1590,16 @@ fn fly(app: &mut Tern, root: NodeId, p: &Placed, from: gfx::Rect, v: [f64; 2], s
 	let (keys, ms) = fling::spring_frames_from(spring, x0, v, HZ, |[x, y]| {
 		#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
 		let at = gfx::Rect::new(bx.x + x as f32, bx.y + y as f32, bx.w, bx.h);
-		let t = if mode == Mode::Glance { tilt(at, &frame) } else { (0.0, 0.0) };
+		let t = if mode == Mode::Glance {
+			tilt(at, &frame)
+		} else {
+			(0.0, 0.0)
+		};
 		Frame::new().set(Property::Transform, transform_of((x, y), t, peek))
 	});
-	let anim = app.ui.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Backwards));
+	let anim = app
+		.ui
+		.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Backwards));
 	lift(app, root, p.pane, ms);
 	app.pip.flights.push(Flight {
 		pane: p.pane,
@@ -1421,13 +1622,19 @@ fn ease(app: &mut Tern, root: NodeId, p: &Placed, from: gfx::Rect, ms: f64) {
 	if app.ui.reduced_motion || (x0[0].abs() < 0.5 && x0[1].abs() < 0.5) {
 		return;
 	}
-	let t0 = if p.mode == Mode::Glance { tilt(from, &p.frame) } else { (0.0, 0.0) };
+	let t0 = if p.mode == Mode::Glance {
+		tilt(from, &p.frame)
+	} else {
+		(0.0, 0.0)
+	};
 	let peek = peek_of(p.deck, p.corner.bottom());
 	let keys = frames([
 		Frame::new().set(Property::Transform, transform_of((x0[0], x0[1]), t0, peek)),
 		Frame::new().set(Property::Transform, transform_of((0.0, 0.0), rest_tilt(p), peek)),
 	]);
-	let anim = app.ui.animate(root, keys, timing(ms, stencil_kit::motion::OUT, Fill::Backwards));
+	let anim = app
+		.ui
+		.animate(root, keys, timing(ms, stencil_kit::motion::OUT, Fill::Backwards));
 	lift(app, root, p.pane, ms);
 	app.pip.flights.push(Flight {
 		pane: p.pane,
@@ -1447,7 +1654,11 @@ fn lift(app: &mut Tern, root: NodeId, pane: u64, ms: f64) {
 	app.ui.add_class(root, "pip-lift");
 	app.ui.add_class(root, "pip-moving");
 	app.ui.after(ms, move |app: &mut Tern| {
-		let flying = app.pip.flights.iter().any(|f| f.pane == pane && app.ui.now < f.t0 + f.ms - 1.0);
+		let flying = app
+			.pip
+			.flights
+			.iter()
+			.any(|f| f.pane == pane && app.ui.now < f.t0 + f.ms - 1.0);
 		let held = app.pip.drag.as_ref().is_some_and(|d| d.pane == pane);
 		if !app.ui.contains(root) || flying || held {
 			return;
@@ -1464,8 +1675,12 @@ fn lift(app: &mut Tern, root: NodeId, pane: u64, ms: f64) {
 
 /// Reduced motion: the card is at its place at once, cross-faded in.
 fn cross_fade(app: &mut Tern, root: NodeId) {
-	let keys = frames([Frame::new().set(Property::Opacity, "0.35"), Frame::new().set(Property::Opacity, "1")]);
-	app.ui.animate(root, keys, timing(FADE_MS, TimingFunction::Linear, Fill::Backwards));
+	let keys = frames([
+		Frame::new().set(Property::Opacity, "0.35"),
+		Frame::new().set(Property::Opacity, "1"),
+	]);
+	app.ui
+		.animate(root, keys, timing(FADE_MS, TimingFunction::Linear, Fill::Backwards));
 }
 
 /// A card coming into sight: from its stash tab, out of a split (pop out),
@@ -1485,10 +1700,15 @@ fn arrive(app: &mut Tern, root: NodeId, p: &Placed) {
 		return;
 	}
 	let keys = frames([
-		Frame::new().set(Property::Opacity, "0").set(Property::Scale, "0.96"),
-		Frame::new().set(Property::Opacity, "1").set(Property::Scale, "1"),
+		Frame::new()
+			.set(Property::Opacity, "0")
+			.set(Property::Scale, "0.96"),
+		Frame::new()
+			.set(Property::Opacity, "1")
+			.set(Property::Scale, "1"),
 	]);
-	app.ui.animate(root, keys, timing(FADE_MS * 2.0, stencil_kit::motion::OUT, Fill::Backwards));
+	app.ui
+		.animate(root, keys, timing(FADE_MS * 2.0, stencil_kit::motion::OUT, Fill::Backwards));
 }
 
 /// The rect card `p` slides to when stashed against `side`: just past its
@@ -1513,7 +1733,11 @@ fn leave(app: &mut Tern, b: &Placed, tabs: &[Stashed]) {
 		.landing
 		.filter(|l| l.pane == b.pane)
 		.map_or_else(|| visual(app, b), |l| l.from);
-	let v = app.pip.landing.filter(|l| l.pane == b.pane).map_or([0.0, 0.0], |l| [l.v.0, l.v.1]);
+	let v = app
+		.pip
+		.landing
+		.filter(|l| l.pane == b.pane)
+		.map_or([0.0, 0.0], |l| [l.v.0, l.v.1]);
 	app.pip.landing = None;
 	catch(app, b.pane);
 	if app.ui.reduced_motion {
@@ -1533,11 +1757,22 @@ fn leave(app: &mut Tern, b: &Placed, tabs: &[Stashed]) {
 				let at = gfx::Rect::new(bx.x + x as f32, bx.y + y as f32, bx.w, bx.h);
 				Frame::new().set(Property::Transform, transform_of((x, y), tilt(at, &frame), None))
 			});
-			(app.ui.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Forwards)), ms)
+			(
+				app.ui
+					.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Forwards)),
+				ms,
+			)
 		},
 		None => {
-			let keys = frames([Frame::new().set(Property::Opacity, "1"), Frame::new().set(Property::Opacity, "0")]);
-			(app.ui.animate(root, keys, timing(FADE_MS, TimingFunction::Linear, Fill::Forwards)), FADE_MS)
+			let keys = frames([
+				Frame::new().set(Property::Opacity, "1"),
+				Frame::new().set(Property::Opacity, "0"),
+			]);
+			(
+				app.ui
+					.animate(root, keys, timing(FADE_MS, TimingFunction::Linear, Fill::Forwards)),
+				FADE_MS,
+			)
 		},
 	};
 	let pane = b.pane;
@@ -1568,8 +1803,16 @@ fn morph_size(app: &mut Tern, root: NodeId, b: &Placed, p: &Placed) {
 	let grows = p.bx.w >= b.bx.w && p.bx.h >= b.bx.h;
 	let layout = if grows { p.bx } else { b.bx };
 	let pin = (
-		if p.corner.right() { Pin::End } else { Pin::Start },
-		if p.corner.bottom() { Pin::End } else { Pin::Start },
+		if p.corner.right() {
+			Pin::End
+		} else {
+			Pin::Start
+		},
+		if p.corner.bottom() {
+			Pin::End
+		} else {
+			Pin::Start
+		},
 	);
 	let (t_from, t_to) = (rest_tilt(b), rest_tilt(p));
 	let radius = var_px(&app.ui, app.stage.root(), "--pip-r").unwrap_or(12.0);
@@ -1579,16 +1822,17 @@ fn morph_size(app: &mut Tern, root: NodeId, b: &Placed, p: &Placed) {
 		let v = lerp_rect(from, to, x);
 		let ((dx, dy), [top, right, bottom, left]) = reveal_geometry(layout, v, pin);
 		#[expect(clippy::cast_possible_truncation, reason = "degrees")]
-		let t = (
-			t_from.0 + (t_to.0 - t_from.0) * x as f32,
-			t_from.1 + (t_to.1 - t_from.1) * x as f32,
-		);
-		Frame::new().set(Property::Transform, transform_of((dx, dy), t, None)).set(
-			Property::ClipPath,
-			format!("inset({top:.2}px {right:.2}px {bottom:.2}px {left:.2}px round {radius}px)"),
-		)
+		let t = (t_from.0 + (t_to.0 - t_from.0) * x as f32, t_from.1 + (t_to.1 - t_from.1) * x as f32);
+		Frame::new()
+			.set(Property::Transform, transform_of((dx, dy), t, None))
+			.set(
+				Property::ClipPath,
+				format!("inset({top:.2}px {right:.2}px {bottom:.2}px {left:.2}px round {radius}px)"),
+			)
 	});
-	let anim = app.ui.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Backwards));
+	let anim = app
+		.ui
+		.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Backwards));
 	if !grows {
 		// Held at its old size until it lands, then laid out once smaller.
 		write_held(app, root, p, layout);
@@ -1601,7 +1845,9 @@ fn morph_size(app: &mut Tern, root: NodeId, b: &Placed, p: &Placed) {
 		app.render();
 	});
 	lift(app, root, pane, ms);
-	app.pip.morphs.push(Morph { pane, hold: (!grows).then_some(layout), anim, timer });
+	app.pip
+		.morphs
+		.push(Morph { pane, hold: (!grows).then_some(layout), anim, timer });
 }
 
 /// Writes card `p`'s box held at `hold` (a shrink showing).
@@ -1641,9 +1887,17 @@ fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 		let (right, bottom) = ((from.w - cw) * q, (from.h - ch) * q);
 		Frame::new()
 			.set(Property::Transform, format!("translate({dx:.2}px,{dy:.2}px) scale({scale:.4})"))
-			.set(Property::ClipPath, format!("inset(0 {right:.2}px {bottom:.2}px 0 round {:.2}px)", radius * q / scale.max(0.01)))
+			.set(
+				Property::ClipPath,
+				format!(
+					"inset(0 {right:.2}px {bottom:.2}px 0 round {:.2}px)",
+					radius * q / scale.max(0.01)
+				),
+			)
 	});
-	let anim = app.ui.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Forwards));
+	let anim = app
+		.ui
+		.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Forwards));
 	freeze(app, p.pane, true);
 	let pane = p.pane;
 	let timer = app.ui.after(ms, move |app: &mut Tern| {
@@ -1662,7 +1916,9 @@ fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 		app.render();
 	});
 	lift(app, root, pane, ms);
-	app.pip.morphs.push(Morph { pane, hold: Some(from), anim, timer });
+	app.pip
+		.morphs
+		.push(Morph { pane, hold: Some(from), anim, timer });
 }
 
 /// Eases card `p`'s tilt in from flat (after a morph that showed it flat).
@@ -1675,7 +1931,8 @@ fn tilt_in(app: &mut Tern, root: NodeId, p: &Placed) {
 		Frame::new().set(Property::Transform, "none"),
 		Frame::new().set(Property::Transform, transform_of((0.0, 0.0), rest_tilt(p), None)),
 	]);
-	app.ui.animate(root, keys, timing(220.0, stencil_kit::motion::OUT, Fill::Backwards));
+	app.ui
+		.animate(root, keys, timing(220.0, stencil_kit::motion::OUT, Fill::Backwards));
 }
 
 /// Dock: the pane, now a split pane, is shown growing from where it
@@ -1700,8 +1957,16 @@ fn dock_reveal(app: &mut Tern, b: &Placed) {
 	}
 	let to = gfx::Rect::new(r.x * sw, r.y * sh, r.w * sw, r.h * sh);
 	let pin = (
-		if b.corner.right() { Pin::End } else { Pin::Start },
-		if b.corner.bottom() { Pin::End } else { Pin::Start },
+		if b.corner.right() {
+			Pin::End
+		} else {
+			Pin::Start
+		},
+		if b.corner.bottom() {
+			Pin::End
+		} else {
+			Pin::Start
+		},
 	);
 	let t0 = rest_tilt(b);
 	let (keys, ms) = stencil_kit::motion::spring_frames(STACK.k, STACK.c, |x, _, _| {
@@ -1711,9 +1976,13 @@ fn dock_reveal(app: &mut Tern, b: &Placed) {
 		let k = (1.0 - x) as f32;
 		Frame::new()
 			.set(Property::Transform, transform_of((dx, dy), (t0.0 * k, t0.1 * k), None))
-			.set(Property::ClipPath, format!("inset({top:.2}px {right:.2}px {bottom:.2}px {left:.2}px)"))
+			.set(
+				Property::ClipPath,
+				format!("inset({top:.2}px {right:.2}px {bottom:.2}px {left:.2}px)"),
+			)
 	});
-	app.ui.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Backwards));
+	app.ui
+		.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Backwards));
 	freeze(app, b.pane, true);
 	let pane = b.pane;
 	app.ui.after(ms, move |app: &mut Tern| {
@@ -1771,13 +2040,15 @@ fn sync_tabs(app: &mut Tern, tabs: &[Stashed], prev: &[Placed]) {
 		// Over a page, or the page would hide it.
 		ui.set_attr(node, "data-web-hole", true);
 		let index = app.pip.tab_pool.len();
-		app.ui.on(node, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			if let Some(Some(pane)) = app.pip.tab_pool.get(index).map(|t| t.1) {
-				unstash(app, pane);
-			}
-		});
-		app.ui.on(node, EventKind::PointerDown, |_: &mut Tern, ev: &mut Event| ev.stop());
+		app.ui
+			.on(node, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+				ev.stop();
+				if let Some(Some(pane)) = app.pip.tab_pool.get(index).map(|t| t.1) {
+					unstash(app, pane);
+				}
+			});
+		app.ui
+			.on(node, EventKind::PointerDown, |_: &mut Tern, ev: &mut Event| ev.stop());
 		app.pip.tab_pool.push((node, None));
 	}
 	let size = app.pip.stage;
@@ -1793,7 +2064,8 @@ fn sync_tabs(app: &mut Tern, tabs: &[Stashed], prev: &[Placed]) {
 		app.ui.set_style(node, s.as_str());
 		app.ui.toggle_class(node, "on", true);
 		app.ui.toggle_class(node, "r", t.side == Side::Right);
-		let fresh = !app.pip.tabs_laid.iter().any(|x| x.pane == t.pane) && prev.iter().any(|p| p.pane == t.pane);
+		let fresh = !app.pip.tabs_laid.iter().any(|x| x.pane == t.pane)
+			&& prev.iter().any(|p| p.pane == t.pane);
 		app.ui.toggle_class(node, "arrive", fresh);
 		if shown != Some(t.pane) {
 			app.pip.tab_pool[i].1 = Some(t.pane);
@@ -1807,7 +2079,11 @@ fn sync_tabs(app: &mut Tern, tabs: &[Stashed], prev: &[Placed]) {
 			let alert = pane.is_some_and(|p| p.alert.is_some());
 			let ui = &mut app.ui;
 			ui.clear_children(node);
-			let chev = if t.side == Side::Right { Icon::Back } else { Icon::ChevR };
+			let chev = if t.side == Side::Right {
+				Icon::Back
+			} else {
+				Icon::ChevR
+			};
 			Component::<Tern>::mount(chev, ui, node);
 			Component::<Tern>::mount(glyph, ui, node);
 			if alert {
@@ -1836,18 +2112,31 @@ fn sync_chips(app: &mut Tern, placed: &[Placed]) {
 	while app.pip.chip_pool.len() < fronts.len() {
 		let stage = app.stage.root();
 		let ui = &mut app.ui;
-		let node = ui!(ui, stage => <button class="tn-pip-chip" title="Show all" aria-label="Show all"/>).root;
+		let node =
+			ui!(ui, stage => <button class="tn-pip-chip" title="Show all" aria-label="Show all"/>)
+				.root;
 		let index = app.pip.chip_pool.len();
-		app.ui.on(node, EventKind::PointerDown, |_: &mut Tern, ev: &mut Event| ev.stop());
-		app.ui.on(node, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			let front = app.pip.laid.iter().filter(|p| p.deck == Deck::Whole).filter(|p| {
-				app.pip.laid.iter().any(|q| q.owner == p.owner && q.corner == p.corner && q.deck != Deck::Whole)
-			}).nth(index).map(|p| (p.owner, p.corner));
-			if let Some((owner, corner)) = front {
-				fan(app, owner, corner);
-			}
-		});
+		app.ui
+			.on(node, EventKind::PointerDown, |_: &mut Tern, ev: &mut Event| ev.stop());
+		app.ui
+			.on(node, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+				ev.stop();
+				let front =
+					app.pip
+						.laid
+						.iter()
+						.filter(|p| p.deck == Deck::Whole)
+						.filter(|p| {
+							app.pip.laid.iter().any(|q| {
+								q.owner == p.owner && q.corner == p.corner && q.deck != Deck::Whole
+							})
+						})
+						.nth(index)
+						.map(|p| (p.owner, p.corner));
+				if let Some((owner, corner)) = front {
+					fan(app, owner, corner);
+				}
+			});
 		app.pip.chip_pool.push(node);
 	}
 	let size = app.pip.stage;
@@ -1858,8 +2147,16 @@ fn sync_chips(app: &mut Tern, placed: &[Placed]) {
 		};
 		// On the front card's inner top (or bottom) corner.
 		let (cw, ch) = (30.0, 20.0);
-		let x = if p.corner.right() { p.bx.x - cw / 2.0 } else { p.bx.x + p.bx.w - cw / 2.0 };
-		let y = if p.corner.bottom() { p.bx.y - ch / 2.0 } else { p.bx.y + p.bx.h - ch / 2.0 };
+		let x = if p.corner.right() {
+			p.bx.x - cw / 2.0
+		} else {
+			p.bx.x + p.bx.w - cw / 2.0
+		};
+		let y = if p.corner.bottom() {
+			p.bx.y - ch / 2.0
+		} else {
+			p.bx.y + p.bx.h - ch / 2.0
+		};
 		let mut s = String::new();
 		box_style(&mut s, gfx::Rect::new(x, y, cw, ch), &p.frame, p.corner, size);
 		let _ = write!(s, ";z-index:{}", p.z + 1);
@@ -1867,7 +2164,8 @@ fn sync_chips(app: &mut Tern, placed: &[Placed]) {
 		app.ui.toggle_class(node, "on", true);
 		app.ui.set_text(node, &format!("+{behind}"));
 		let label = format!("{} pictures in picture, {}", behind + 1, p.corner.label());
-		app.ui.set_attr(node, "aria-label", format!("Show all · {label}"));
+		app.ui
+			.set_attr(node, "aria-label", format!("Show all · {label}"));
 	}
 }
 
@@ -1897,7 +2195,8 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event, head: bool) {
 	if mode != Mode::Glance && !head {
 		return;
 	}
-	let secondary = ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+	let secondary =
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
 	ev.stop();
 	menus::close(app);
 	if secondary {
@@ -1921,7 +2220,12 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event, head: bool) {
 	}
 	let base = placed.bx;
 	// The hand carries the card's lean into the drag, where it eases back.
-	let lean = app.pip.leans.iter().position(|l| l.pane == id).map(|i| app.pip.leans.swap_remove(i));
+	let lean = app
+		.pip
+		.leans
+		.iter()
+		.position(|l| l.pane == id)
+		.map(|i| app.pip.leans.swap_remove(i));
 	let caught = catch(app, id);
 	if let Some(l) = lean {
 		app.pip.leans.push(Lean { to: (0.0, 0.0), ..l });
@@ -2003,10 +2307,7 @@ fn follow(app: &mut Tern, x: f32, y: f32, shift: bool) {
 		return;
 	};
 	let (pane, root, base, mode) = (d.pane, d.root, d.base, d.mode);
-	let raw = (
-		d.grabbed.0 + f64::from(x - d.start.0),
-		d.grabbed.1 + f64::from(y - d.start.1),
-	);
+	let raw = (d.grabbed.0 + f64::from(x - d.start.0), d.grabbed.1 + f64::from(y - d.start.1));
 	// Rubber band past the stage's edges.
 	let band = |pos: f64, len: f64, lo: f64, hi: f64| -> f64 {
 		if pos < lo {
@@ -2044,15 +2345,22 @@ fn follow(app: &mut Tern, x: f32, y: f32, shift: bool) {
 	let v = d.tracker.velocity(now);
 	// The corner the throw would take, previewed by the guides.
 	let target = under.map(|(_, f)| thrown_corner(&f, at, v));
-	let changed_frame = app.pip.drag.as_ref().is_some_and(|d| d.under.map(|u| u.1) != under.map(|u| u.1));
+	let changed_frame = app
+		.pip
+		.drag
+		.as_ref()
+		.is_some_and(|d| d.under.map(|u| u.1) != under.map(|u| u.1));
 	if let Some(d) = app.pip.drag.as_mut() {
 		d.offset = offset;
 		d.under = under;
 	}
 	let inset = looks(app).inset;
-	let guide = under.map(|(_, f)| gfx::Rect::new(f.px.x + inset, f.px.y + inset, f.px.w - 2.0 * inset, f.px.h - 2.0 * inset));
+	let guide = under.map(|(_, f)| {
+		gfx::Rect::new(f.px.x + inset, f.px.y + inset, f.px.w - 2.0 * inset, f.px.h - 2.0 * inset)
+	});
 	if changed_frame && let Some(r) = guide {
-		let style = format!("left:{:.1}px;top:{:.1}px;width:{:.1}px;height:{:.1}px", r.x, r.y, r.w, r.h);
+		let style =
+			format!("left:{:.1}px;top:{:.1}px;width:{:.1}px;height:{:.1}px", r.x, r.y, r.w, r.h);
 		app.ui.set_style(app.pip.guides, style.as_str());
 	}
 	// One accent bracket turns and slides between corners by transform:
@@ -2120,28 +2428,31 @@ fn dock_band(app: &mut Tern, local: (f32, f32), v: (f64, f64), shift: bool, now:
 	};
 	let size = app.pip.stage;
 	let rects = laid_rects(tab);
-	let hit = rects.iter().filter(|(id, _)| shift || *id == owner).find_map(|&(id, r)| {
-		let px = gfx::Rect::new(r.x * size[0], r.y * size[1], r.w * size[0], r.h * size[1]);
-		let (x, y) = local;
-		let mid_y = y >= px.y + px.h * 0.2 && y <= px.y + px.h * 0.8;
-		let mid_x = x >= px.x + px.w * 0.2 && x <= px.x + px.w * 0.8;
-		let inside = x >= px.x && x <= px.x + px.w && y >= px.y && y <= px.y + px.h;
-		if !inside {
-			return None;
-		}
-		let dir = if mid_y && x - px.x < BAND {
-			Dir::Left
-		} else if mid_y && px.x + px.w - x < BAND {
-			Dir::Right
-		} else if mid_x && y - px.y < BAND {
-			Dir::Up
-		} else if mid_x && px.y + px.h - y < BAND {
-			Dir::Down
-		} else {
-			return None;
-		};
-		Some((id, dir, px))
-	});
+	let hit = rects
+		.iter()
+		.filter(|(id, _)| shift || *id == owner)
+		.find_map(|&(id, r)| {
+			let px = gfx::Rect::new(r.x * size[0], r.y * size[1], r.w * size[0], r.h * size[1]);
+			let (x, y) = local;
+			let mid_y = y >= px.y + px.h * 0.2 && y <= px.y + px.h * 0.8;
+			let mid_x = x >= px.x + px.w * 0.2 && x <= px.x + px.w * 0.8;
+			let inside = x >= px.x && x <= px.x + px.w && y >= px.y && y <= px.y + px.h;
+			if !inside {
+				return None;
+			}
+			let dir = if mid_y && x - px.x < BAND {
+				Dir::Left
+			} else if mid_y && px.x + px.w - x < BAND {
+				Dir::Right
+			} else if mid_x && y - px.y < BAND {
+				Dir::Up
+			} else if mid_x && px.y + px.h - y < BAND {
+				Dir::Down
+			} else {
+				return None;
+			};
+			Some((id, dir, px))
+		});
 	let speed = v.0.hypot(v.1);
 	let (base_w, base_h) = (d.base.w, d.base.h);
 	let band = d.band;
@@ -2174,9 +2485,18 @@ fn dock_band(app: &mut Tern, local: (f32, f32), v: (f64, f64), shift: bool, now:
 	if hit.is_some() && armed_now.is_none() && band.is_none() {
 		let at = local;
 		app.ui.after(DWELL_MS + 8.0, move |app: &mut Tern| {
-			if app.pip.drag.as_ref().is_some_and(|d| d.lifted && d.armed.is_none()) {
+			if app
+				.pip
+				.drag
+				.as_ref()
+				.is_some_and(|d| d.lifted && d.armed.is_none())
+			{
 				let now = app.ui.now;
-				let v = app.pip.drag.as_ref().map_or((0.0, 0.0), |d| d.tracker.velocity(now));
+				let v = app
+					.pip
+					.drag
+					.as_ref()
+					.map_or((0.0, 0.0), |d| d.tracker.velocity(now));
 				dock_band(app, at, v, false, now);
 			}
 		});
@@ -2234,7 +2554,12 @@ fn release(app: &mut Tern, id: u64, ev: &mut Event) {
 	tracker.add(ev.time, f64::from(ev.x), f64::from(ev.y));
 	let v = tracker.velocity(ev.time);
 	#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
-	let at = gfx::Rect::new(d.base.x + d.offset.0 as f32, d.base.y + d.offset.1 as f32, d.base.w, d.base.h);
+	let at = gfx::Rect::new(
+		d.base.x + d.offset.0 as f32,
+		d.base.y + d.offset.1 as f32,
+		d.base.w,
+		d.base.h,
+	);
 	let local = (ev.x - d.origin.0, ev.y - d.origin.1);
 	let target = decide(app, &d, at, v, local);
 	commit(app, id, target, at, v);
@@ -2250,7 +2575,10 @@ fn decide(app: &Tern, d: &Drag, at: gfx::Rect, v: (f64, f64), local: (f32, f32))
 		return Target::Dock(pane, dir, share);
 	}
 	let Some((owner, f)) = frame_under(app, d.pane, local) else {
-		let fallback = app.session.pip(d.pane).map_or((0, Corner::BottomRight), |p| (p.owner, p.corner));
+		let fallback = app
+			.session
+			.pip(d.pane)
+			.map_or((0, Corner::BottomRight), |p| (p.owner, p.corner));
 		return Target::Corner(fallback.0, fallback.1);
 	};
 	let cx = f64::from(at.x + at.w / 2.0);
@@ -2304,7 +2632,12 @@ fn cancel(app: &mut Tern, id: u64) {
 		&& let Some(p) = app.pip.laid.iter().find(|p| p.pane == id).cloned()
 	{
 		#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
-		let at = gfx::Rect::new(d.base.x + d.offset.0 as f32, d.base.y + d.offset.1 as f32, d.base.w, d.base.h);
+		let at = gfx::Rect::new(
+			d.base.x + d.offset.0 as f32,
+			d.base.y + d.offset.1 as f32,
+			d.base.w,
+			d.base.h,
+		);
 		write_style(app, d.root, &p);
 		fly(app, d.root, &p, at, [0.0, 0.0], landing());
 	}
@@ -2323,10 +2656,12 @@ fn dblclick(app: &mut Tern, id: u64, ev: &mut Event) {
 			app.render();
 		},
 		Mode::Focus | Mode::Expanded => {
-			let on_strip = app
-				.stage
-				.pane_root(id)
-				.is_some_and(|root| app.ui.ancestors(ev.target).any(|a| app.ui.has_class(a, "tn-head")) && app.ui.contains(root));
+			let on_strip = app.stage.pane_root(id).is_some_and(|root| {
+				app.ui
+					.ancestors(ev.target)
+					.any(|a| app.ui.has_class(a, "tn-head"))
+					&& app.ui.contains(root)
+			});
 			if on_strip {
 				toggle_expand(app);
 			}
@@ -2336,7 +2671,8 @@ fn dblclick(app: &mut Tern, id: u64, ev: &mut Event) {
 
 /// The pointer enters (`Some`) or leaves a PiP: its owner wears a ring.
 fn hover(app: &mut Tern, id: Option<u64>) {
-	let owner_of = |app: &Tern, id: Option<u64>| id.and_then(|i| app.session.pip(i)).map(|p| p.owner);
+	let owner_of =
+		|app: &Tern, id: Option<u64>| id.and_then(|i| app.session.pip(i)).map(|p| p.owner);
 	let (old, new) = (owner_of(app, app.pip.hover), owner_of(app, id));
 	app.pip.hover = id.filter(|&i| app.session.is_pip(i));
 	if old != new {
@@ -2402,7 +2738,10 @@ pub fn typed(app: &mut Tern, id: u64) {
 	let now = app.ui.now;
 	let cursor = {
 		let Tern { ui, session, stage, .. } = app;
-		let at = session.pane(id).and_then(|p| p.term.as_ref()).and_then(|t| t.screen().cursor());
+		let at = session
+			.pane(id)
+			.and_then(|p| p.term.as_ref())
+			.and_then(|t| t.screen().cursor());
 		at.and_then(|(row, col)| stage.grid(id).and_then(|g| g.cell_rect(ui, row, col, 1)))
 	};
 	let Some(c) = cursor else {
@@ -2485,7 +2824,8 @@ fn pinch(app: &mut Tern, id: u64, ev: &mut Event) {
 			};
 			let from = (p.bx.w, p.bx.h);
 			let now = (from.0 * ev.scale, from.1 * ev.scale);
-			app.pip.sizing = Some(Sizing { pane: id, from, start: (ev.x, ev.y), axes: (true, true), now });
+			app.pip.sizing =
+				Some(Sizing { pane: id, from, start: (ev.x, ev.y), axes: (true, true), now });
 		},
 		ScrollPhase::Changed => {
 			if let Some(s) = app.pip.sizing.as_mut().filter(|s| s.pane == id) {
@@ -2529,8 +2869,16 @@ fn grip_move(app: &mut Tern, id: u64, ev: &mut Event) {
 	let grow_x = if corner.right() { -dx } else { dx };
 	let grow_y = if corner.bottom() { -dy } else { dy };
 	s.now = (
-		if s.axes.0 { s.from.0 + grow_x } else { s.from.0 },
-		if s.axes.1 { s.from.1 + grow_y } else { s.from.1 },
+		if s.axes.0 {
+			s.from.0 + grow_x
+		} else {
+			s.from.0
+		},
+		if s.axes.1 {
+			s.from.1 + grow_y
+		} else {
+			s.from.1
+		},
 	);
 	relayout(app);
 }
@@ -2548,7 +2896,12 @@ fn finish_sizing(app: &mut Tern, id: u64) {
 		return;
 	};
 	let focused = mode_of(app, id) != Mode::Glance;
-	let size = app.pip.laid.iter().find(|p| p.pane == id).map_or(s.now, |p| (p.bx.w, p.bx.h));
+	let size = app
+		.pip
+		.laid
+		.iter()
+		.find(|p| p.pane == id)
+		.map_or(s.now, |p| (p.bx.w, p.bx.h));
 	app.session.resize_pip(id, size, focused);
 	app.render();
 }
@@ -2582,7 +2935,11 @@ pub fn toggle(app: &mut Tern) {
 		return;
 	}
 	if !app.session.can_float(id) {
-		stencil_kit::toast(&mut app.ui, "Picture in picture needs a second block", "Split first (⌘D), then ⌃⌘P floats a block over the other");
+		stencil_kit::toast(
+			&mut app.ui,
+			"Picture in picture needs a second block",
+			"Split first (⌘D), then ⌃⌘P floats a block over the other",
+		);
 		return;
 	}
 	app.session.float(id, None, None);
@@ -2598,7 +2955,11 @@ pub fn dock_focused(app: &mut Tern, dir: Option<Dir>) {
 	};
 	let share = app.pip.laid.iter().find(|p| p.pane == id).map(|p| {
 		let horizontal = dir.is_none_or(|d| matches!(d, Dir::Left | Dir::Right));
-		if horizontal { p.bx.w / p.frame.px.w.max(1.0) } else { p.bx.h / p.frame.px.h.max(1.0) }
+		if horizontal {
+			p.bx.w / p.frame.px.w.max(1.0)
+		} else {
+			p.bx.h / p.frame.px.h.max(1.0)
+		}
 	});
 	app.pip.expanded = None;
 	if app.session.dock_pip(id, None, dir, share) {
@@ -2611,7 +2972,11 @@ pub fn toggle_expand(app: &mut Tern) {
 	let Some(id) = app.session.focus_id().filter(|&id| app.session.is_pip(id)) else {
 		return;
 	};
-	app.pip.expanded = if app.pip.expanded == Some(id) { None } else { Some(id) };
+	app.pip.expanded = if app.pip.expanded == Some(id) {
+		None
+	} else {
+		Some(id)
+	};
 	app.render();
 }
 
@@ -2678,14 +3043,25 @@ pub fn thumbs(tab: &crate::session::Tab, stage: [f32; 2]) -> Vec<(u64, Rect)> {
 /// PiP `id`'s box as fractions of the stage, while it shows (overlays that
 /// sit on a block's corner, like the find bar, follow it).
 pub fn rect_of(app: &Tern, id: u64) -> Option<Rect> {
-	let p = app.pip.laid.iter().find(|p| p.pane == id && p.deck != Deck::Hidden)?;
+	let p = app
+		.pip
+		.laid
+		.iter()
+		.find(|p| p.pane == id && p.deck != Deck::Hidden)?;
 	let [sw, sh] = app.pip.stage;
-	(sw > 0.0 && sh > 0.0).then(|| Rect { x: p.bx.x / sw, y: p.bx.y / sh, w: p.bx.w / sw, h: p.bx.h / sh })
+	(sw > 0.0 && sh > 0.0).then(|| Rect {
+		x: p.bx.x / sw,
+		y: p.bx.y / sh,
+		w: p.bx.w / sw,
+		h: p.bx.h / sh,
+	})
 }
 
 /// Whether the focused block floats (keys that act on PiPs apply).
 pub fn focused(app: &Tern) -> bool {
-	app.session.focus_id().is_some_and(|id| app.session.is_pip(id))
+	app.session
+		.focus_id()
+		.is_some_and(|id| app.session.is_pip(id))
 }
 
 /// ⌃⌥⌘P: hides every PiP of the tab against its side, or brings them back.
@@ -2710,7 +3086,12 @@ pub fn new_browser(app: &mut Tern, url: &str) {
 
 /// Moves the focused PiP to `corner` of its owner.
 pub fn to_corner(app: &mut Tern, corner: Corner) {
-	let Some(p) = app.session.focused().and_then(|p| app.session.pip(p.id)).cloned() else {
+	let Some(p) = app
+		.session
+		.focused()
+		.and_then(|p| app.session.pip(p.id))
+		.cloned()
+	else {
 		return;
 	};
 	if app.session.place_pip(p.pane, p.owner, corner) {
@@ -2721,7 +3102,11 @@ pub fn to_corner(app: &mut Tern, corner: Corner) {
 /// Leaves this window's per-PiP state consistent after a render: expand
 /// ends with focus, a fan with its deck.
 fn tidy(app: &mut Tern) {
-	if app.pip.expanded.is_some_and(|id| app.session.focus_id() != Some(id)) {
+	if app
+		.pip
+		.expanded
+		.is_some_and(|id| app.session.focus_id() != Some(id))
+	{
 		app.pip.expanded = None;
 	}
 }
@@ -2739,7 +3124,12 @@ pub fn tick(app: &mut Tern) -> bool {
 		app.render();
 	}
 	if let Some((owner, corner, left)) = app.pip.fan {
-		let over = app.pip.hover.is_some_and(|h| app.pip.laid.iter().any(|p| p.pane == h && p.owner == owner && p.corner == corner));
+		let over = app.pip.hover.is_some_and(|h| {
+			app.pip
+				.laid
+				.iter()
+				.any(|p| p.pane == h && p.owner == owner && p.corner == corner)
+		});
 		match (over, left) {
 			(true, Some(_)) => app.pip.fan = Some((owner, corner, None)),
 			(false, None) => app.pip.fan = Some((owner, corner, Some(app.ui.now))),
@@ -2763,52 +3153,92 @@ pub fn pip_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		return;
 	};
 	let item = |label: &str, icon: Icon, keys: String, f: Box<dyn Fn(&mut Tern)>| {
-		MenuItem::new(label).lead(icon).sub(keys).on_click(move |app: &mut Tern| f(app))
+		MenuItem::new(label)
+			.lead(icon)
+			.sub(keys)
+			.on_click(move |app: &mut Tern| f(app))
 	};
 	let mut items = vec![
-		item("Focus", Icon::Expand, String::from("⌘]"), Box::new(move |app| {
-			app.session.focus(id);
-			app.render();
-		})),
-		item("Return to split", Icon::PipExit, Command::Pip.shortcut(), Box::new(move |app| {
-			app.session.focus(id);
-			dock_focused(app, None);
-		})),
+		item(
+			"Focus",
+			Icon::Expand,
+			String::from("⌘]"),
+			Box::new(move |app| {
+				app.session.focus(id);
+				app.render();
+			}),
+		),
+		item(
+			"Return to split",
+			Icon::PipExit,
+			Command::Pip.shortcut(),
+			Box::new(move |app| {
+				app.session.focus(id);
+				dock_focused(app, None);
+			}),
+		),
 		MenuItem::separator(),
 	];
 	for dir in [Dir::Left, Dir::Right, Dir::Up, Dir::Down] {
 		let command = Command::PipDock(dir);
-		items.push(item(command.label(), command.icon(), String::new(), Box::new(move |app| {
-			app.session.focus(id);
-			dock_focused(app, Some(dir));
-		})));
+		items.push(item(
+			command.label(),
+			command.icon(),
+			String::new(),
+			Box::new(move |app| {
+				app.session.focus(id);
+				dock_focused(app, Some(dir));
+			}),
+		));
 	}
 	items.push(MenuItem::separator());
 	for corner in Corner::ALL.into_iter().filter(|&c| c != p.corner) {
 		let command = Command::PipCorner(corner);
-		items.push(item(command.label(), command.icon(), String::new(), Box::new(move |app| {
-			app.session.focus(id);
-			to_corner(app, corner);
-		})));
+		items.push(item(
+			command.label(),
+			command.icon(),
+			String::new(),
+			Box::new(move |app| {
+				app.session.focus(id);
+				to_corner(app, corner);
+			}),
+		));
 	}
-	items.push(item(Command::PipOver.label(), Command::PipOver.icon(), String::new(), Box::new(move |app| {
-		app.session.focus(id);
-		super::picker::open_pip_over(app);
-	})));
+	items.push(item(
+		Command::PipOver.label(),
+		Command::PipOver.icon(),
+		String::new(),
+		Box::new(move |app| {
+			app.session.focus(id);
+			super::picker::open_pip_over(app);
+		}),
+	));
 	items.push(MenuItem::separator());
 	let program = app.session.pane(id).is_some_and(|p| p.body.is_program());
 	if program {
-		for command in [Command::Copy, Command::Paste, Command::Find, Command::Clear, Command::Restart] {
-			items.push(item(command.label(), command.icon(), command.shortcut(), Box::new(move |app| {
-				app.session.focus(id);
-				command.run(app);
-			})));
+		for command in
+			[Command::Copy, Command::Paste, Command::Find, Command::Clear, Command::Restart]
+		{
+			items.push(item(
+				command.label(),
+				command.icon(),
+				command.shortcut(),
+				Box::new(move |app| {
+					app.session.focus(id);
+					command.run(app);
+				}),
+			));
 		}
 		items.push(MenuItem::separator());
 	}
-	items.push(item("Close block", Icon::X, Command::ClosePane.shortcut(), Box::new(move |app| {
-		super::file::close_pane(app, id);
-	})));
+	items.push(item(
+		"Close block",
+		Icon::X,
+		Command::ClosePane.shortcut(),
+		Box::new(move |app| {
+			super::file::close_pane(app, id);
+		}),
+	));
 	menus::open_at(app, x, y, items);
 }
 
@@ -2902,14 +3332,19 @@ impl Script {
 	pub fn parse(words: &[&str]) -> Result<Self, String> {
 		let usage = || {
 			String::from(
-				"pip float [corner] | new [corner] [\"<address>\"] | corner [#n] <corner> | fling [#n] <vx> <vy> | drag [#n] \
-				 <dx> <dy> [steps k] | release [vx vy] | focus [#n] | dock [dir] | stash [#n] left|right | unstash [#n] | \
-				 stash-all | expand | resize [#n] <w> <h> | fan [#n] | see [#n] | menu [#n]",
+				"pip float [corner] | new [corner] [\"<address>\"] | corner [#n] <corner> | fling \
+				 [#n] <vx> <vy> | drag [#n] <dx> <dy> [steps k] | release [vx vy] | focus [#n] | dock \
+				 [dir] | stash [#n] left|right | unstash [#n] | stash-all | expand | resize [#n] <w> \
+				 <h> | fan [#n] | see [#n] | menu [#n]",
 			)
 		};
 		let (head, rest) = words.split_first().ok_or_else(usage)?;
 		// An optional `#n` (or bare n where numbers follow) names the PiP.
-		let (nth, rest) = match rest.first().and_then(|w| w.strip_prefix('#')).and_then(|n| n.parse::<usize>().ok()) {
+		let (nth, rest) = match rest
+			.first()
+			.and_then(|w| w.strip_prefix('#'))
+			.and_then(|n| n.parse::<usize>().ok())
+		{
 			Some(n) => (Some(n), &rest[1..]),
 			None => (None, rest),
 		};
@@ -2933,7 +3368,13 @@ impl Script {
 				let skip = usize::from(corner.is_some());
 				Self::New(corner, rest[skip..].join(" ").trim_matches('"').to_owned())
 			},
-			"corner" => Self::Corner(nth, rest.first().and_then(|w| Corner::parse(w)).ok_or_else(usage)?),
+			"corner" => Self::Corner(
+				nth,
+				rest
+					.first()
+					.and_then(|w| Corner::parse(w))
+					.ok_or_else(usage)?,
+			),
 			"fling" => Self::Fling(nth, num(rest.first())?, num(rest.get(1))?),
 			"drag" => {
 				let steps = match rest.get(2) {
@@ -2952,7 +3393,9 @@ impl Script {
 			"unstash" => Self::Stash(nth, None),
 			"stash-all" => Self::StashAll,
 			"expand" => Self::Expand,
-			"resize" => Self::Resize(nth, num(rest.first())?.unsigned_abs(), num(rest.get(1))?.unsigned_abs()),
+			"resize" => {
+				Self::Resize(nth, num(rest.first())?.unsigned_abs(), num(rest.get(1))?.unsigned_abs())
+			},
 			"fan" => Self::Fan(nth),
 			"see" => Self::See(nth),
 			"menu" => Self::Menu(nth),
@@ -2977,7 +3420,10 @@ impl Script {
 
 	/// Runs it.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn run(&self, app: &mut Tern) -> Result<stencil_window::Settle<Tern>, stencil_window::CommandError> {
+	pub fn run(
+		&self,
+		app: &mut Tern,
+	) -> Result<stencil_window::Settle<Tern>, stencil_window::CommandError> {
 		use stencil_window::{CommandError, Settle};
 		let missing = || CommandError::Failed(String::from("no picture in picture to act on"));
 		app.render();
@@ -2985,7 +3431,9 @@ impl Script {
 			Self::Float(corner) => {
 				let id = app.session.focus_id().ok_or_else(missing)?;
 				if !app.session.float(id, None, *corner) {
-					return Err(CommandError::Failed(String::from("the focused block cannot float (it needs a second block)")));
+					return Err(CommandError::Failed(String::from(
+						"the focused block cannot float (it needs a second block)",
+					)));
 				}
 				app.render();
 			},
@@ -3037,12 +3485,20 @@ impl Script {
 				return Ok(Settle::After(50.0));
 			},
 			Self::Release(v) => {
-				let d = app.pip.drag.take().ok_or_else(|| CommandError::Failed(String::from("no picture in picture is held")))?;
+				let d = app.pip.drag.take().ok_or_else(|| {
+					CommandError::Failed(String::from("no picture in picture is held"))
+				})?;
 				let id = d.pane;
 				let now = app.ui.now;
-				let v = v.map_or_else(|| d.tracker.velocity(now), |(x, y)| (f64::from(x), f64::from(y)));
+				let v =
+					v.map_or_else(|| d.tracker.velocity(now), |(x, y)| (f64::from(x), f64::from(y)));
 				#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
-				let at = gfx::Rect::new(d.base.x + d.offset.0 as f32, d.base.y + d.offset.1 as f32, d.base.w, d.base.h);
+				let at = gfx::Rect::new(
+					d.base.x + d.offset.0 as f32,
+					d.base.y + d.offset.1 as f32,
+					d.base.w,
+					d.base.h,
+				);
 				let local = (at.x + at.w / 2.0, at.y + at.h / 2.0);
 				let target = decide(app, &d, at, v, local);
 				app.ui.remove_class(d.root, "pip-dragging");
@@ -3085,7 +3541,8 @@ impl Script {
 			Self::Fan(nth) => {
 				let id = Self::pick(app, *nth).ok_or_else(missing)?;
 				let p = app.session.pip(id).cloned().ok_or_else(missing)?;
-				// As a click on the deck: the pointer is over it, so it stays fanned.
+				// As a click on the deck: the pointer is over it, so it stays
+				// fanned.
 				hover(app, Some(id));
 				fan(app, p.owner, p.corner);
 			},
@@ -3096,7 +3553,11 @@ impl Script {
 			},
 			Self::Menu(nth) => {
 				let id = Self::pick(app, *nth).ok_or_else(missing)?;
-				let r = app.stage.pane_root(id).map(|n| app.ui.rect(n)).ok_or_else(missing)?;
+				let r = app
+					.stage
+					.pane_root(id)
+					.map(|n| app.ui.rect(n))
+					.ok_or_else(missing)?;
 				pip_menu(app, id, r.x + r.w / 2.0, r.y + 12.0);
 			},
 		}
@@ -3107,9 +3568,16 @@ impl Script {
 /// Lifts PiP `id` as a press on its centre would (scripts).
 #[cfg(not(target_arch = "wasm32"))]
 fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_window::CommandError> {
-	let fail = || stencil_window::CommandError::Failed(String::from("that picture in picture is not shown"));
+	let fail =
+		|| stencil_window::CommandError::Failed(String::from("that picture in picture is not shown"));
 	let root = app.stage.pane_root(id).ok_or_else(fail)?;
-	let base = app.pip.laid.iter().find(|p| p.pane == id).map(|p| p.bx).ok_or_else(fail)?;
+	let base = app
+		.pip
+		.laid
+		.iter()
+		.find(|p| p.pane == id)
+		.map(|p| p.bx)
+		.ok_or_else(fail)?;
 	let caught = catch(app, id);
 	let grabbed = caught.map_or((0.0, 0.0), |(x, _)| (x[0], x[1]));
 	let o = app.ui.rect(app.stage.root());

@@ -71,16 +71,16 @@ fn merge(
 ) -> Vec<Peer> {
 	let mut peers: Vec<Peer> = configured
 		.into_iter()
-		.map(|spec| Peer { name: spec.host.clone(), spec, source: PeerSource::Configured })
+		.map(|spec| Peer { name: spec.name(), spec, source: PeerSource::Configured })
 		.collect();
 	let candidates: Vec<tailscale::Node> = nodes
 		.into_iter()
 		.filter(|n| n.online && n.ip.is_some())
 		.filter(|n| {
 			let ip = n.ip.map(|ip| ip.to_string()).unwrap_or_default();
-			!peers.iter().any(|p| {
-				[n.name.as_str(), n.dns.as_str(), ip.as_str()].contains(&p.spec.host.as_str())
-			})
+			!peers
+				.iter()
+				.any(|p| [n.name.as_str(), n.dns.as_str(), ip.as_str()].contains(&p.spec.host.as_str()))
 		})
 		.collect();
 	let tagged = |n: &tailscale::Node| n.tags.iter().any(|t| t == TAG);
@@ -137,7 +137,7 @@ fn probe_all(addrs: &[SocketAddr]) -> Vec<bool> {
 /// a verifier that pins nothing, having seen one.
 async fn probe(addr: SocketAddr) -> bool {
 	let seen = Arc::new(Mutex::new(None));
-	let Ok(config) = tls::client_config(None, Arc::clone(&seen), PROBE_TIMEOUT) else {
+	let Ok(config) = tls::client_config(Vec::new(), Arc::clone(&seen), PROBE_TIMEOUT) else {
 		return false;
 	};
 	let local = if addr.is_ipv6() {
@@ -145,11 +145,14 @@ async fn probe(addr: SocketAddr) -> bool {
 	} else {
 		SocketAddr::from(([0u8; 4], 0))
 	};
-	let Ok(endpoint) = quinn::Endpoint::client(local) else {
+	let Ok(endpoint) = noq::Endpoint::client(local) else {
 		return false;
 	};
 	if let Ok(connecting) = endpoint.connect_with(config, addr, "tern") {
 		let _ = tokio::time::timeout(PROBE_TIMEOUT, connecting).await;
+		// Let the refusal's close go out, so the host drops the connection
+		// at once instead of holding a handshake slot until its deadline.
+		let _ = tokio::time::timeout(PROBE_TIMEOUT, endpoint.wait_idle()).await;
 	}
 	seen.lock().is_some()
 }
@@ -209,7 +212,8 @@ mod tests {
 			.iter()
 			.map(|p| (p.name.as_str(), &p.spec, p.source == PeerSource::Configured))
 			.collect();
-		let ci = HostSpec { host: String::from("ci.tail1234.ts.net"), port: DEFAULT_PORT, user: None };
+		let ci =
+			HostSpec { host: String::from("ci.tail1234.ts.net"), port: DEFAULT_PORT, user: None };
 		let nas = HostSpec { host: String::from("nas.tail1234.ts.net"), ..ci.clone() };
 		assert_eq!(listed, vec![
 			("devbox.tail1234.ts.net", &configured[0], true),
@@ -236,9 +240,10 @@ mod tests {
 				.build()
 				.expect("runtime");
 			runtime.block_on(async move {
-				let endpoint = quinn::Endpoint::server(config, SocketAddr::from(([127, 0, 0, 1], 0)))
+				let endpoint = noq::Endpoint::server(config, SocketAddr::from(([127, 0, 0, 1], 0)))
 					.expect("listen");
-				tx.send(endpoint.local_addr().expect("address")).expect("send");
+				tx.send(endpoint.local_addr().expect("address"))
+					.expect("send");
 				let accept = async {
 					while let Some(incoming) = endpoint.accept().await {
 						tokio::spawn(async move {

@@ -64,19 +64,19 @@ const SLIDE_MS: f64 = 280.0;
 #[derive(Clone, Debug, Default, PartialEq)]
 struct HeadKey {
 	/// Root name.
-	name:     String,
+	name:       String,
 	/// Remote host's name.
-	host:     String,
+	host:       String,
 	/// Pinned.
-	pinned:   bool,
+	pinned:     bool,
 	/// Selected count (> 1 replaces the git part).
-	selected: usize,
+	selected:   usize,
 	/// Live.
-	live:     bool,
+	live:       bool,
 	/// The git part's summary.
-	git:      Option<crate::gitinfo::Summary>,
+	git:        Option<crate::gitinfo::Summary>,
 	/// The host is reconnecting.
-	offline:  bool,
+	offline:    bool,
 	/// The block doesn't report its directory.
 	unreported: bool,
 }
@@ -85,113 +85,113 @@ struct HeadKey {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RowsKey {
 	/// Which root (index into the roots' identity).
-	root:      usize,
+	root:    usize,
 	/// The tree's generation.
-	tree:      u64,
+	tree:    u64,
 	/// The rows' generation.
-	flat:      u64,
+	flat:    u64,
 	/// Selection hash.
-	sel:       u64,
+	sel:     u64,
 	/// Filtering, and its generation.
-	filter:    Option<u32>,
+	filter:  Option<u32>,
 	/// The tree has focus.
-	focused:   bool,
+	focused: bool,
 	/// The marker, open files and cut paths.
-	marks:     u64,
+	marks:   u64,
 	/// Status repaints.
-	repaint:   u64,
+	repaint: u64,
 }
 
 /// The pane's refs and view state.
 #[derive(Default)]
 pub struct TreeView {
 	/// Mounted yet.
-	mounted:  bool,
+	mounted:      bool,
 	/// `nav.ft`.
-	pub root: NodeId,
+	pub root:     NodeId,
 	/// The header's folder glyph.
-	glyph:    NodeId,
+	glyph:        NodeId,
 	/// The header (`.pinned` while the pin shows at rest).
-	header:   NodeId,
+	header:       NodeId,
 	/// The root's name.
-	name:     NodeId,
+	name:         NodeId,
 	/// The host chip.
-	host:     NodeId,
+	host:         NodeId,
 	/// The status footer.
-	foot:     NodeId,
+	foot:         NodeId,
 	/// The footer's git part.
-	git:      NodeId,
+	git:          NodeId,
 	/// Meta text ("3 selected", "Not live").
-	meta:     NodeId,
+	meta:         NodeId,
 	/// The pin button.
-	pin:      NodeId,
+	pin:          NodeId,
 	/// The filter row.
-	filter:   NodeId,
+	filter:       NodeId,
 	/// Its input.
-	pub input: NodeId,
+	pub input:    NodeId,
 	/// Its count.
-	count:    NodeId,
+	count:        NodeId,
 	/// The scroller.
-	pub body: NodeId,
+	pub body:     NodeId,
 	/// The sticky ancestors.
-	sticky:   NodeId,
+	sticky:       NodeId,
 	/// The type-ahead chip.
-	ta:       NodeId,
+	ta:           NodeId,
 	/// The state card.
-	state:    NodeId,
+	state:        NodeId,
 	/// The rows.
-	pub pool: Option<RowPool<rows::Slot>>,
+	pub pool:     Option<RowPool<rows::Slot>>,
 	/// How the rows moved, for the next fill to play.
-	motion:   Option<rows::Motion>,
+	motion:       Option<rows::Motion>,
 	/// Sticky rows' elements and caches.
-	stickies: Vec<(NodeId, rows::Slot)>,
+	stickies:     Vec<(NodeId, rows::Slot)>,
 	/// Rows' places among their siblings.
-	sets:     rows::Sets,
+	sets:         rows::Sets,
 	/// The open state the toggles last showed.
-	toggles:  Option<bool>,
+	toggles:      Option<bool>,
 	/// What the header shows.
-	head:     Option<HeadKey>,
+	head:         Option<HeadKey>,
 	/// What the rows show.
-	shown:    Option<RowsKey>,
+	shown:        Option<RowsKey>,
 	/// The state card shown.
-	card:     Option<(u8, String)>,
+	card:         Option<(u8, String)>,
 	/// The stage's `margin-left` set (px) and whether overlaid.
-	width:    Option<(u16, bool)>,
+	width:        Option<(u16, bool)>,
 	/// Shown (after the slide-in lands, the stage narrows).
-	open:     bool,
+	open:         bool,
 	/// The grip being dragged: pointer x and width at the press.
-	grip:     Option<(f32, f32)>,
+	grip:         Option<(f32, f32)>,
 	/// Type-to-select.
-	pub ta_buf: TypeAhead,
+	pub ta_buf:   TypeAhead,
 	/// The last root shown (for scroll save/restore).
-	last_root: Option<RootKey>,
+	last_root:    Option<RootKey>,
 	/// A pointer rests on a closed folder since (ms): prefetch after 250.
-	pub hover: Option<(NodeIx, f64)>,
+	pub hover:    Option<(NodeIx, f64)>,
 	/// The row holding the hover tooltip (`title`), cleared when rows
 	/// refill.
-	pub titled: Option<NodeId>,
+	pub titled:   Option<NodeId>,
 	/// The filter field shows.
-	filter_on: bool,
+	filter_on:    bool,
 	/// An Open folder… dialog is up.
-	dialog:   Option<stencil_window::DialogId>,
+	dialog:       Option<stencil_window::DialogId>,
 	/// The active file auto-reveal last revealed.
-	revealed: Option<FileRef>,
+	revealed:     Option<FileRef>,
 	/// A compact row's earlier segment the row acts on (row, folder,
 	/// segment index), set by clicking it.
-	pub segment: Option<(usize, NodeIx, u16)>,
+	pub segment:  Option<(usize, NodeIx, u16)>,
 	/// The files generation last saved and when (ms).
-	saved:    (u64, f64),
+	saved:        (u64, f64),
 	/// The row settings and index option the rows were built for.
-	view_key: Option<(stencil_files::model::View, bool)>,
+	view_key:     Option<(stencil_files::model::View, bool)>,
 	/// UI thread CPU time (ms) the last filter answer took to apply: the
 	/// results' model and the rows, with the style and layout their scroll
 	/// forced (`state`, §6 "Filter keystroke").
 	pub apply_ms: f64,
 	/// Drag and drop state ([`drag`]).
-	pub drag: drag::DragState,
+	pub drag:     drag::DragState,
 	/// Operation UI state: the rename field, a phantom new entry
 	/// ([`ops`]).
-	pub ops: ops::OpsState,
+	pub ops:      ops::OpsState,
 }
 
 /// Whether the tree (or its filter) has keyboard focus.
@@ -296,7 +296,8 @@ fn sync_toggles(app: &mut Tern, open: bool) {
 	app.bar.set_bar(super::window::menu_bar(open));
 	let title = toggle_title(open);
 	for button in app.ui.query_all(".tn-files-t").unwrap_or_default() {
-		app.ui.set_attr(button, "aria-pressed", if open { "true" } else { "false" });
+		app.ui
+			.set_attr(button, "aria-pressed", if open { "true" } else { "false" });
 		app.ui.set_attr(button, "title", title.clone());
 	}
 }
@@ -349,7 +350,9 @@ pub fn focus_rows(app: &mut Tern) {
 			return;
 		};
 		let (tree, flat, sel) = root.shown();
-		sel.cursor().or_else(|| here(app).and_then(|n| flat.find(tree, n))).or((!flat.is_empty()).then_some(0))
+		sel.cursor()
+			.or_else(|| here(app).and_then(|n| flat.find(tree, n)))
+			.or((!flat.is_empty()).then_some(0))
 	};
 	match cursor {
 		Some(i) => {
@@ -433,7 +436,10 @@ pub fn sync(app: &mut Tern) {
 	// 2 s after the last change, off the UI thread).
 	let generation = app.session.files.generation;
 	let now = app.ui.now;
-	if generation != app.tree.saved.0 && now - app.tree.saved.1 > 2000.0 && !app.session.files.headless {
+	if generation != app.tree.saved.0
+		&& now - app.tree.saved.1 > 2000.0
+		&& !app.session.files.headless
+	{
 		let body = app.tree.body;
 		let scroll = app.ui.node(body).scroll[1];
 		if let Some(root) = app.session.files.root_mut() {
@@ -441,7 +447,8 @@ pub fn sync(app: &mut Tern) {
 		}
 		filetree::save_state(&mut app.session);
 		app.tree.saved = (generation, now);
-		app.ui.after(2100.0, |app: &mut Tern| app.session.files.store.flush_due(false));
+		app.ui
+			.after(2100.0, |app: &mut Tern| app.session.files.store.flush_due(false));
 	}
 }
 
@@ -467,17 +474,19 @@ fn remember_scroll(app: &mut Tern) {
 }
 
 /// Sets the stage's `margin-left`: the pane's width while shown (0 when it
-/// overlays a narrow stage, or hidden). Showing slides the pane in over the stage and
-/// narrows the stage once it lands (one resize); hiding widens the stage
-/// first and slides the pane out over it.
+/// overlays a narrow stage, or hidden). Showing slides the pane in over the
+/// stage and narrows the stage once it lands (one resize); hiding widens the
+/// stage first and slides the pane out over it.
 fn sync_width(app: &mut Tern, open: bool) {
 	let width = clamp_width(app, app.session.settings.file_tree.width);
 	let panel = app.ui.viewport[0];
 	let over = open && panel - f32::from(width) < NARROW;
 	let want = (if open && !over { width } else { 0 }, over);
 	let html = app.ui.root();
-	app.ui.set_style_prop(app.tree.root, "--ft-w", &format!("{width}px"));
-	app.ui.toggle_class(app.tree.root, "narrow", width < NARROW_HEAD);
+	app.ui
+		.set_style_prop(app.tree.root, "--ft-w", &format!("{width}px"));
+	app.ui
+		.toggle_class(app.tree.root, "narrow", width < NARROW_HEAD);
 	app.ui.toggle_class(html, "ft-over", over);
 	if app.tree.width == Some(want) && app.tree.open == open {
 		return;
@@ -491,7 +500,8 @@ fn sync_width(app: &mut Tern, open: bool) {
 	// included), a margin restyles the stage alone.
 	let set = move |app: &mut Tern| {
 		let stage = app.stage.root();
-		app.ui.set_style_prop(stage, "margin-left", &format!("{}px", want.0));
+		app.ui
+			.set_style_prop(stage, "margin-left", &format!("{}px", want.0));
 	};
 	if open && !was_open && !first && !app.ui.reduced_motion {
 		// Slide in over the stage, then narrow it once.
@@ -549,7 +559,9 @@ fn grip_down(app: &mut Tern, ev: &mut Event) {
 
 /// Follows the pointer with the pane's edge.
 fn grip_move(app: &mut Tern, ev: &mut Event) {
-	let Some((x0, w0)) = app.tree.grip else { return };
+	let Some((x0, w0)) = app.tree.grip else {
+		return;
+	};
 	let raw = w0 + ev.x - x0;
 	// Past half the minimum the edge lets go (Finder, VS Code): the pane
 	// dims at its minimum and hides on release; dragging back keeps it.
@@ -563,7 +575,9 @@ fn grip_move(app: &mut Tern, ev: &mut Event) {
 
 /// Ends the drag and keeps the width.
 fn grip_up(app: &mut Tern, ev: &mut Event) {
-	let Some((_, w0)) = app.tree.grip.take() else { return };
+	let Some((_, w0)) = app.tree.grip.take() else {
+		return;
+	};
 	app.ui.remove_class(ev.current, "dragging");
 	let root = app.tree.root;
 	if app.ui.has_class(root, "collapsing") {
@@ -597,27 +611,37 @@ fn sync_head(app: &mut Tern) {
 			return;
 		};
 		let host = app.session.host(root.key.host);
-		let pinned = app.session.tab().is_some_and(|t| files.pins.contains_key(&t.id));
+		let pinned = app
+			.session
+			.tab()
+			.is_some_and(|t| files.pins.contains_key(&t.id));
 		HeadKey {
-			name: root
-				.key
-				.path
-				.file_name()
-				.map_or_else(|| root.key.path.display().to_string(), |n| n.to_string_lossy().into_owned()),
-			host: host.filter(|h| !h.is_local()).map(|h| h.name.clone()).unwrap_or_default(),
+			name: root.key.path.file_name().map_or_else(
+				|| root.key.path.display().to_string(),
+				|n| n.to_string_lossy().into_owned(),
+			),
+			host: host
+				.filter(|h| !h.is_local())
+				.map(|h| h.name.clone())
+				.unwrap_or_default(),
 			pinned,
 			selected: root.shown().2.len(),
 			live: root.live,
 			git: root.summary.clone(),
-			offline: host.is_some_and(|h| !matches!(h.state, crate::session::hosts::HostState::Connected)),
-			unreported: app.session.focused().is_some_and(|p| p.body.is_program() && !p.cwd_reported),
+			offline: host
+				.is_some_and(|h| !matches!(h.state, crate::session::hosts::HostState::Connected)),
+			unreported: app
+				.session
+				.focused()
+				.is_some_and(|p| p.body.is_program() && !p.cwd_reported),
 		}
 	};
 	if app.tree.head.as_ref() == Some(&key) {
 		return;
 	}
 	let t = &app.tree;
-	let (name, host, foot, git, meta, pin, root) = (t.name, t.host, t.foot, t.git, t.meta, t.pin, t.root);
+	let (name, host, foot, git, meta, pin, root) =
+		(t.name, t.host, t.foot, t.git, t.meta, t.pin, t.root);
 	let ui = &mut app.ui;
 	ui.set_text(name, &key.name);
 	ui.set_attr(name, "title", key.name.clone());
@@ -656,16 +680,21 @@ fn sync_head(app: &mut Tern) {
 /// right (`Indexing 212k` while the index builds, then the matches).
 fn sync_filter(app: &mut Tern) {
 	let (filter, input, count) = (app.tree.filter, app.tree.input, app.tree.count);
-	let info = app.session.files.root().and_then(|r| r.filter.as_ref()).map(|f| {
-		let text = if !f.done && f.indexed > 0 {
-			format!("Indexing {}", compact_count(f.indexed))
-		} else if f.answered {
-			f.total.to_string()
-		} else {
-			String::new()
-		};
-		(f.query.clone(), text)
-	});
+	let info = app
+		.session
+		.files
+		.root()
+		.and_then(|r| r.filter.as_ref())
+		.map(|f| {
+			let text = if !f.done && f.indexed > 0 {
+				format!("Indexing {}", compact_count(f.indexed))
+			} else if f.answered {
+				f.total.to_string()
+			} else {
+				String::new()
+			};
+			(f.query.clone(), text)
+		});
 	let focused = app.ui.focused() == Some(input);
 	let on = focused || info.is_some() || app.tree.filter_on;
 	if on {
@@ -694,7 +723,12 @@ fn compact_count(n: u32) -> String {
 /// Refills the rows when anything they show changed (`all`: every slot).
 pub fn sync_rows(app: &mut Tern, all: bool) {
 	// How the rows moved plays with the fill that shows it or not at all.
-	let moved = app.session.files.root_mut().map(|r| std::mem::take(&mut r.moved)).unwrap_or_default();
+	let moved = app
+		.session
+		.files
+		.root_mut()
+		.map(|r| std::mem::take(&mut r.moved))
+		.unwrap_or_default();
 	let Some(key) = rows_key(app) else {
 		return;
 	};
@@ -702,11 +736,19 @@ pub fn sync_rows(app: &mut Tern, all: bool) {
 	if !changed && !all {
 		return;
 	}
-	let layout_changed = app.tree.shown.is_none_or(|s| s.flat != key.flat || s.root != key.root || s.filter != key.filter);
+	let layout_changed = app
+		.tree
+		.shown
+		.is_none_or(|s| s.flat != key.flat || s.root != key.root || s.filter != key.filter);
 	// Only the same rows changing move: not a root switch, the filter
 	// coming or going, or with reduced motion.
-	let same = app.tree.shown.is_some_and(|s| s.root == key.root && s.filter == key.filter && key.filter.is_none());
-	app.tree.motion = (same && layout_changed && !app.ui.reduced_motion).then(|| rows::Motion::new(moved)).flatten();
+	let same = app
+		.tree
+		.shown
+		.is_some_and(|s| s.root == key.root && s.filter == key.filter && key.filter.is_none());
+	app.tree.motion = (same && layout_changed && !app.ui.reduced_motion)
+		.then(|| rows::Motion::new(moved))
+		.flatten();
 	app.tree.shown = Some(key);
 	rows::fill(app, all || changed, layout_changed);
 }
@@ -728,13 +770,19 @@ fn rows_key(app: &Tern) -> Option<RowsKey> {
 	mix(sel.cursor().map_or(u64::MAX, |c| c as u64));
 	let mut marks: u64 = here(app).map_or(0, |n| u64::from(n.0) + 1);
 	marks = marks.wrapping_mul(31).wrapping_add(app.session.version);
-	marks = marks.wrapping_mul(31).wrapping_add(files.cut.as_ref().map_or(0, |(_, c)| c.len() as u64));
+	marks = marks
+		.wrapping_mul(31)
+		.wrapping_add(files.cut.as_ref().map_or(0, |(_, c)| c.len() as u64));
 	Some(RowsKey {
 		root: files.roots.len(),
 		tree: tree.generation(),
 		flat: flat.generation(),
 		sel: hash,
-		filter: root.filter.as_ref().filter(|f| f.answered).map(|f| f.generation),
+		filter: root
+			.filter
+			.as_ref()
+			.filter(|f| f.answered)
+			.map(|f| f.generation),
 		focused: has_focus(app),
 		marks,
 		repaint: root.repaint,
@@ -759,8 +807,19 @@ fn sync_card(app: &mut Tern) {
 			let err = r.tree.error(r.tree.root()).map(str::to_owned);
 			err.map_or((LOADING, String::new()), |e| (ERROR, e))
 		},
-		Some(r) if r.filter.as_ref().is_some_and(|f| f.answered && f.total == 0 && f.done) => {
-			(NO_MATCH, r.filter.as_ref().map(|f| f.query.clone()).unwrap_or_default())
+		Some(r)
+			if r
+				.filter
+				.as_ref()
+				.is_some_and(|f| f.answered && f.total == 0 && f.done) =>
+		{
+			(
+				NO_MATCH,
+				r.filter
+					.as_ref()
+					.map(|f| f.query.clone())
+					.unwrap_or_default(),
+			)
 		},
 		Some(r) if r.flat.is_empty() && !r.filtering() => (EMPTY, String::new()),
 		Some(_) => (NONE, String::new()),
@@ -843,7 +902,9 @@ fn bring_into_view(app: &mut Tern, i: usize, center: bool) {
 /// Rows under the pinned stack are hidden: brings row `i` out below it
 /// (the stack shrinks as it scrolls up, so this settles in a few steps).
 fn clear_stack(app: &mut Tern, i: usize) {
-	let Some(root) = app.session.files.root() else { return };
+	let Some(root) = app.session.files.root() else {
+		return;
+	};
 	let flat = root.shown().1;
 	let body = app.tree.body;
 	let row_h = stencil_kit::TREE_ROW;
@@ -861,7 +922,9 @@ fn clear_stack(app: &mut Tern, i: usize) {
 
 /// Opens a file row (`how` per the gesture) or toggles a folder row.
 pub fn activate(app: &mut Tern, i: usize, how: file::Where, focus_editor: bool) {
-	let Some((host, path, dir)) = row_path(app, i) else { return };
+	let Some((host, path, dir)) = row_path(app, i) else {
+		return;
+	};
 	if dir {
 		input::toggle_row(app, i, false);
 		return;
@@ -887,7 +950,9 @@ pub fn row_path(app: &Tern, i: usize) -> Option<(hosts::HostId, PathBuf, bool)> 
 
 /// Toggles the active tab's pin (pinning the shown root).
 pub fn toggle_pin(app: &mut Tern) {
-	let Some(tab) = app.session.tab().map(|t| t.id) else { return };
+	let Some(tab) = app.session.tab().map(|t| t.id) else {
+		return;
+	};
 	if app.session.files.pins.contains_key(&tab) {
 		filetree::pin(&mut app.session, None);
 	} else if let Some(key) = app.session.files.root().map(|r| r.key.clone()) {
@@ -920,7 +985,9 @@ pub fn collapse_all(app: &mut Tern) {
 
 /// The root's parent becomes the pinned root (root missing).
 fn go_to_parent(app: &mut Tern) {
-	let Some(key) = app.session.files.root().map(|r| r.key.clone()) else { return };
+	let Some(key) = app.session.files.root().map(|r| r.key.clone()) else {
+		return;
+	};
 	if let Some(parent) = key.path.parent() {
 		filetree::pin(&mut app.session, Some(RootKey { host: key.host, path: parent.to_path_buf() }));
 	}
@@ -940,7 +1007,11 @@ pub fn open_folder(app: &mut Tern) {
 
 /// A dialog answered: Open folder… pins the chosen folder. Returns whether
 /// the dialog was ours.
-pub fn dialog(app: &mut Tern, id: stencil_window::DialogId, result: &stencil_window::DialogResult) -> bool {
+pub fn dialog(
+	app: &mut Tern,
+	id: stencil_window::DialogId,
+	result: &stencil_window::DialogResult,
+) -> bool {
 	if app.tree.dialog != Some(id) {
 		return ops::dialog(app, id, result);
 	}
@@ -958,11 +1029,17 @@ pub fn dialog(app: &mut Tern, id: stencil_window::DialogId, result: &stencil_win
 /// to `view::file::open`, Open folder…).
 pub fn open_dir(app: &mut Tern, dir: &FileRef) {
 	set_open(app, true);
-	let under = app.session.files.root().and_then(|r| filetree::under_root(r, dir.host, &dir.path));
+	let under = app
+		.session
+		.files
+		.root()
+		.and_then(|r| filetree::under_root(r, dir.host, &dir.path));
 	match under {
 		Some(rel) if !rel.is_empty() => filetree::reveal(&mut app.session, rel, true),
 		Some(_) => {},
-		None => filetree::pin(&mut app.session, Some(RootKey { host: dir.host, path: dir.path.clone() })),
+		None => {
+			filetree::pin(&mut app.session, Some(RootKey { host: dir.host, path: dir.path.clone() }))
+		},
 	}
 	app.render();
 	focus_rows(app);
@@ -971,13 +1048,17 @@ pub fn open_dir(app: &mut Tern, dir: &FileRef) {
 /// Reveals the active editor block's file (`focus`: and focuses the
 /// tree); auto-reveal passes `false`.
 pub fn reveal_active(app: &mut Tern, focus: bool) {
-	let Some(file) = app.session.active_file() else { return };
+	let Some(file) = app.session.active_file() else {
+		return;
+	};
 	reveal_path(app, file.host, &file.path, focus);
 }
 
 /// Reveals the focused block's directory (Files: Reveal directory).
 pub fn reveal_cwd(app: &mut Tern) {
-	let Some(pane) = app.session.focused() else { return };
+	let Some(pane) = app.session.focused() else {
+		return;
+	};
 	let (host, dir) = (hosts::host_of(pane.id), pane.cwd.clone());
 	reveal_path(app, host, &dir, true);
 }
@@ -987,7 +1068,11 @@ pub fn reveal_cwd(app: &mut Tern) {
 fn reveal_path(app: &mut Tern, host: hosts::HostId, path: &Path, focus: bool) {
 	set_open(app, true);
 	app.render();
-	let under = app.session.files.root().and_then(|r| filetree::under_root(r, host, path));
+	let under = app
+		.session
+		.files
+		.root()
+		.and_then(|r| filetree::under_root(r, host, path));
 	match under {
 		Some(rel) => {
 			filetree::reveal(&mut app.session, rel, focus);
@@ -1014,19 +1099,31 @@ fn auto_reveal(app: &mut Tern) {
 	if !app.session.settings.file_tree.reveal || has_focus(app) {
 		return;
 	}
-	let Some(file) = app.session.active_file() else { return };
+	let Some(file) = app.session.active_file() else {
+		return;
+	};
 	if app.tree.revealed.as_ref() == Some(&file) {
 		return;
 	}
 	app.tree.revealed = Some(file.clone());
-	let Some(root) = app.session.files.root() else { return };
-	let Some(rel) = filetree::under_root(root, file.host, &file.path) else { return };
+	let Some(root) = app.session.files.root() else {
+		return;
+	};
+	let Some(rel) = filetree::under_root(root, file.host, &file.path) else {
+		return;
+	};
 	// Not into ignored folders, nor ones collapsed in the last 2 s.
 	let (node, _) = root.tree.nearest(&rel);
 	let mut at = node;
 	while at != NodeIx::NONE && at != root.tree.root() {
-		if root.tree.flags(at).has(stencil_files::listing::Flags::IGNORED)
-			|| root.collapsed_at.get(&at).is_some_and(|t| t.elapsed().as_secs_f32() < 2.0)
+		if root
+			.tree
+			.flags(at)
+			.has(stencil_files::listing::Flags::IGNORED)
+			|| root
+				.collapsed_at
+				.get(&at)
+				.is_some_and(|t| t.elapsed().as_secs_f32() < 2.0)
 		{
 			return;
 		}
@@ -1044,7 +1141,9 @@ pub fn poll(app: &mut Tern) {
 		filter.map(|f| (f.generation, f.answered, f.total, f.indexed, f.done))
 	};
 	let before = answer(app);
-	let Some(effects) = filetree::poll(&mut app.session) else { return };
+	let Some(effects) = filetree::poll(&mut app.session) else {
+		return;
+	};
 	let mut render = false;
 	for effect in effects {
 		match effect {
@@ -1088,7 +1187,9 @@ pub fn poll(app: &mut Tern) {
 /// Asks for a closed folder's listing when the pointer rests on it
 /// (hover prefetch hides one round trip).
 pub fn prefetch(app: &mut Tern, node: NodeIx) {
-	let Some(root) = app.session.files.root() else { return };
+	let Some(root) = app.session.files.root() else {
+		return;
+	};
 	if root.filtering() || root.tree.load(node) != Load::Unloaded || !root.tree.kind(node).is_dir() {
 		return;
 	}

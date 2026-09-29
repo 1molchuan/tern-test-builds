@@ -337,7 +337,8 @@ pub fn show_on_pane(app: &mut Tern, target: Option<(u64, Place, &str)>) {
 	show_zone(app, area.map(|(_, z, _, label)| (z, label)));
 	app.pane_drag.files_on = area.map(|a| a.0);
 	let overlay = app.pane_drag.overlay;
-	app.ui.toggle_class(overlay, "swap", area.is_some_and(|a| a.2 == Place::Swap));
+	app.ui
+		.toggle_class(overlay, "swap", area.is_some_and(|a| a.2 == Place::Swap));
 }
 
 /// The pane [`show_on_pane`]'s overlay shows.
@@ -349,13 +350,20 @@ pub const fn zone_pane(app: &Tern) -> Option<u64> {
 /// active tab, else where it floats (a picture in picture).
 fn pane_rect(app: &mut Tern, pane: u64) -> Option<Rect> {
 	let tab = app.session.tab()?;
-	if let Some(&(_, r)) = super::pip::laid_rects(tab).iter().find(|(id, _)| *id == pane) {
+	if let Some(&(_, r)) = super::pip::laid_rects(tab)
+		.iter()
+		.find(|(id, _)| *id == pane)
+	{
 		return Some(r);
 	}
 	let (stage, view) = (app.stage.root(), app.stage.pane_root(pane)?);
 	let (s, p) = (app.ui.rect(stage), app.ui.rect(view));
-	(s.w > 0.0 && s.h > 0.0)
-		.then(|| Rect { x: (p.x - s.x) / s.w, y: (p.y - s.y) / s.h, w: p.w / s.w, h: p.h / s.h })
+	(s.w > 0.0 && s.h > 0.0).then(|| Rect {
+		x: (p.x - s.x) / s.w,
+		y: (p.y - s.y) / s.h,
+		w: p.w / s.w,
+		h: p.h / s.h,
+	})
 }
 
 /// The part of pane rectangle `r` a drop at `place` fills (a float: a
@@ -367,8 +375,16 @@ fn zone(r: Rect, place: Place, stage: [f32; 2], size: (f32, f32)) -> Rect {
 			let (sw, sh) = (stage[0].max(1.0), stage[1].max(1.0));
 			let w = size.0.min(r.w * sw * 0.7) / sw;
 			let h = size.1.min(r.h * sh * 0.7) / sh;
-			let x = if corner.right() { r.x + r.w - w - inset / sw } else { r.x + inset / sw };
-			let y = if corner.bottom() { r.y + r.h - h - inset / sh } else { r.y + inset / sh };
+			let x = if corner.right() {
+				r.x + r.w - w - inset / sw
+			} else {
+				r.x + inset / sw
+			};
+			let y = if corner.bottom() {
+				r.y + r.h - h - inset / sh
+			} else {
+				r.y + inset / sh
+			};
 			Rect { x, y, w, h }
 		},
 		Place::Swap => r,

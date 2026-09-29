@@ -60,9 +60,8 @@ impl Entry {
 /// directories first, then names naturally, case-insensitively); listings
 /// arriving in pieces are re-sorted with it.
 pub fn sort_entries(entries: &mut [Entry]) {
-	entries.sort_by(|a, b| {
-		stencil_files::sort::order(a.dir, a.rel.as_bytes(), b.dir, b.rel.as_bytes())
-	});
+	entries
+		.sort_by(|a, b| stencil_files::sort::order(a.dir, a.rel.as_bytes(), b.dir, b.rel.as_bytes()));
 }
 
 /// `dir`'s children (directories only with `dirs_only`), hidden ones only
@@ -438,7 +437,8 @@ mod tests {
 		for folder in ["repo/src", "repo/target", "repo/.hidden", "loose/build"] {
 			std::fs::create_dir_all(root.join(folder)).unwrap();
 		}
-		let files = ["repo/src/a.rs", "repo/target/out", "repo/x.log", "loose/build/b", "loose/x.log"];
+		let files =
+			["repo/src/a.rs", "repo/target/out", "repo/x.log", "loose/build/b", "loose/x.log"];
 		for file in files {
 			std::fs::write(root.join(file), "").unwrap();
 		}
@@ -472,11 +472,17 @@ mod tests {
 		std::fs::create_dir(dir.path().join("zdir")).unwrap();
 		std::fs::write(dir.path().join(".dot"), "").unwrap();
 		let names = |hidden| -> Vec<String> {
-			children(dir.path(), false, hidden).into_iter().map(|e| e.rel).collect()
+			children(dir.path(), false, hidden)
+				.into_iter()
+				.map(|e| e.rel)
+				.collect()
 		};
 		assert_eq!(names(false), ["zdir", "a", "B", "file2", "file10"]);
 		assert_eq!(names(true)[1], ".dot");
-		let dirs: Vec<_> = children(dir.path(), true, false).into_iter().map(|e| e.rel).collect();
+		let dirs: Vec<_> = children(dir.path(), true, false)
+			.into_iter()
+			.map(|e| e.rel)
+			.collect();
 		assert_eq!(dirs, ["zdir"]);
 	}
 

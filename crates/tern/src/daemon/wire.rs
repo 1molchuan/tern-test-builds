@@ -36,7 +36,10 @@ pub fn version_refusal(daemon: u32, client: u32) -> String {
 /// other refusal.
 pub fn refused_protocol(reason: &str) -> Option<u32> {
 	let (daemon, rest) = reason.strip_prefix(REFUSAL)?.split_once(',')?;
-	rest.starts_with(" this window ").then(|| daemon.parse().ok()).flatten()
+	rest
+		.starts_with(" this window ")
+		.then(|| daemon.parse().ok())
+		.flatten()
 }
 
 /// The largest frame either side accepts (a snapshot of a huge scrollback
@@ -283,18 +286,6 @@ impl Events {
 	pub const CWD_CHANGED: Self = Self(1 << 8);
 	/// [`Event::LayoutChanged`].
 	pub const LAYOUT_CHANGED: Self = Self(1 << 6);
-	/// No kind.
-	pub const NONE: Self = Self(0);
-	/// [`Event::PaneClosed`].
-	pub const PANE_CLOSED: Self = Self(1 << 4);
-	/// [`Event::PaneExited`].
-	pub const PANE_EXITED: Self = Self(1 << 5);
-	/// [`Event::PaneResized`].
-	pub const PANE_RESIZED: Self = Self(1 << 3);
-	/// [`Event::PaneSpawned`].
-	pub const PANE_SPAWNED: Self = Self(1 << 2);
-	/// [`Event::TitleChanged`].
-	pub const TITLE_CHANGED: Self = Self(1 << 7);
 	/// Every kind with its name, as [`Event`] serialises it.
 	const NAMED: [(&str, Self); 10] = [
 		("client_connected", Self::CLIENT_CONNECTED),
@@ -308,6 +299,18 @@ impl Events {
 		("cwd_changed", Self::CWD_CHANGED),
 		("bell", Self::BELL),
 	];
+	/// No kind.
+	pub const NONE: Self = Self(0);
+	/// [`Event::PaneClosed`].
+	pub const PANE_CLOSED: Self = Self(1 << 4);
+	/// [`Event::PaneExited`].
+	pub const PANE_EXITED: Self = Self(1 << 5);
+	/// [`Event::PaneResized`].
+	pub const PANE_RESIZED: Self = Self(1 << 3);
+	/// [`Event::PaneSpawned`].
+	pub const PANE_SPAWNED: Self = Self(1 << 2);
+	/// [`Event::TitleChanged`].
+	pub const TITLE_CHANGED: Self = Self(1 << 7);
 
 	/// The kind called `name` (`pane_exited`), or every kind for `all`.
 	pub fn named(name: &str) -> Option<Self> {
@@ -826,10 +829,14 @@ pub enum Reply {
 
 /// The first bytes of a daemon state file ([`State::encode`]), with its
 /// format version.
-const STATE_MAGIC: &[u8; 4] = b"TDS4";
+const STATE_MAGIC: &[u8; 4] = b"TDS5";
 
-/// The previous format's magic: the same file without the panes' prompt
-/// looks, still read so a restart across the upgrade restores its panes.
+/// The previous format's magic: the same file without the panes' arguments
+/// and omp session files, still read so a restart across the upgrade
+/// restores its panes.
+const STATE_MAGIC_V4: &[u8; 4] = b"TDS4";
+
+/// The format before that: without the panes' prompt looks either.
 const STATE_MAGIC_V2: &[u8; 4] = b"TDS2";
 
 /// Bytes [`State::size`] allows per pane besides its strings, screen and
@@ -839,9 +846,10 @@ const PANE_FRAMING: usize = 256;
 /// What the daemon keeps on disk so that a daemon started after it crashed
 /// can offer its sessions again.
 ///
-/// The file is the magic `TDS4`, the next id block, the structure, the
+/// The file is the magic `TDS5`, the next id block, the structure, the
 /// theme ([`encode_theme`]) and the pane count; then per pane its program,
-/// directory, pixel size, identity and prompt style, followed by its screen
+/// directory, pixel size, identity, prompt style, arguments and omp session
+/// file, followed by its screen
 /// and its scrollback as the very [`Reply::Snapshot`] and
 /// [`Reply::History`] payloads a welcome sends, each length-prefixed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -860,33 +868,39 @@ pub struct State {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaneState {
 	/// The pane.
-	pub pane:      u64,
-	/// The program it ran (a restart runs it as a login shell).
-	pub program:   String,
+	pub pane:             u64,
+	/// The program it ran (a restart runs it again: as a login shell, or
+	/// relaunching the omp session it had).
+	pub program:          String,
+	/// The program's arguments (an agent pane's login shell `-c` command).
+	pub args:             Vec<String>,
+	/// The session file the omp it runs reported (`omp_session_file`), which
+	/// a restart resumes.
+	pub omp_session_file: Option<String>,
 	/// Its working directory: the last one its shell reported, else where
 	/// it started.
-	pub cwd:       String,
+	pub cwd:              String,
 	/// Pixel width of its grid (0: never reported).
-	pub width:     u16,
+	pub width:            u16,
 	/// Pixel height of its grid (0: never reported).
-	pub height:    u16,
+	pub height:           u16,
 	/// Who started it.
-	pub identity:  Identity,
+	pub identity:         Identity,
 	/// Columns.
-	pub cols:      u16,
+	pub cols:             u16,
 	/// Rows.
-	pub rows:      u16,
+	pub rows:             u16,
 	/// Its program's exit status, if it had exited.
-	pub exited:    Option<i32>,
+	pub exited:           Option<i32>,
 	/// It stays after its program exits.
-	pub keep_open: bool,
+	pub keep_open:        bool,
 	/// Its native prompt style ([`Spawn::prompt`]), kept when it restarts.
-	pub prompt:    Option<PromptStyle>,
+	pub prompt:           Option<PromptStyle>,
 	/// Its screen (`stencil_term::Screen::save`).
-	pub screen:    Vec<u8>,
+	pub screen:           Vec<u8>,
 	/// Its scrollback at `cols` (`stencil_term::Screen::save_history`; empty:
 	/// none).
-	pub history:   Vec<u8>,
+	pub history:          Vec<u8>,
 }
 
 impl State {
@@ -905,6 +919,8 @@ impl State {
 			e.u16(p.height);
 			e.identity(&p.identity);
 			e.prompt(p.prompt);
+			e.strs(&p.args);
+			e.opt(p.omp_session_file.as_deref(), Enc::str);
 			e.nested(|e| e.snapshot(p.pane, p.cols, p.rows, p.exited, p.keep_open, &p.screen));
 			e.nested(|e| e.history(p.pane, p.cols, &p.history));
 		}
@@ -914,13 +930,14 @@ impl State {
 	/// Reads a state file's bytes.
 	///
 	/// # Errors
-	/// When they are not a state file of this format version or the one
+	/// When they are not a state file of this format version or the two
 	/// before.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Malformed> {
 		let mut d = Dec { buf: bytes, at: 0 };
-		let prompts = match d.take(4)? {
-			magic if magic == STATE_MAGIC => true,
-			magic if magic == STATE_MAGIC_V2 => false,
+		let (prompts, args) = match d.take(4)? {
+			magic if magic == STATE_MAGIC => (true, true),
+			magic if magic == STATE_MAGIC_V4 => (true, false),
+			magic if magic == STATE_MAGIC_V2 => (false, false),
 			_ => return Err(Malformed),
 		};
 		let next_block = d.u64()?;
@@ -935,6 +952,11 @@ impl State {
 				let height = d.u16()?;
 				let identity = d.identity()?;
 				let prompt = if prompts { d.prompt()? } else { None };
+				let (args, omp_session_file) = if args {
+					(d.strings()?, d.opt(Dec::string)?)
+				} else {
+					(Vec::new(), None)
+				};
 				let Reply::Snapshot { pane, cols, rows, exited, keep_open, screen } = d.reply()? else {
 					return Err(Malformed);
 				};
@@ -947,6 +969,8 @@ impl State {
 				Ok(PaneState {
 					pane,
 					program,
+					args,
+					omp_session_file,
 					cwd,
 					width,
 					height,
@@ -971,7 +995,16 @@ impl State {
 		let panes: usize = self
 			.panes
 			.iter()
-			.map(|p| PANE_FRAMING + p.program.len() + p.cwd.len() + p.screen.len() + p.history.len())
+			.map(|p| {
+				let args: usize = p.args.iter().map(String::len).sum();
+				let file = p.omp_session_file.as_ref().map_or(0, String::len);
+				PANE_FRAMING
+					+ p.program.len()
+					+ args + file
+					+ p.cwd.len()
+					+ p.screen.len()
+					+ p.history.len()
+			})
 			.sum();
 		PANE_FRAMING + self.layout.len() + self.theme.len() + panes
 	}
@@ -2093,9 +2126,24 @@ mod tests {
 			Request::SetKeepOpen { pane: 7, on: false },
 			Request::Inspect { id: 1 },
 			Request::Process { id: 2, pane: 7 },
-			Request::Capture { id: 3, pane: 7, format: CaptureFormat::Text, scrollback: false },
-			Request::Capture { id: 4, pane: 7, format: CaptureFormat::Html, scrollback: true },
-			Request::Capture { id: 5, pane: 7, format: CaptureFormat::Ansi, scrollback: false },
+			Request::Capture {
+				id:         3,
+				pane:       7,
+				format:     CaptureFormat::Text,
+				scrollback: false,
+			},
+			Request::Capture {
+				id:         4,
+				pane:       7,
+				format:     CaptureFormat::Html,
+				scrollback: true,
+			},
+			Request::Capture {
+				id:         5,
+				pane:       7,
+				format:     CaptureFormat::Ansi,
+				scrollback: false,
+			},
 			Request::Key { pane: 7, key: String::from("Up"), mods: Mods::CTRL | Mods::SHIFT },
 			Request::Key { pane: 7, key: String::from("ü"), mods: Mods::EMPTY },
 			Request::Mouse {
@@ -2217,11 +2265,19 @@ mod tests {
 							kind:     ClientKind::Window,
 							since:    1_700_000_000_000,
 						},
-						ClientInfo { conn: 2, identity: chain.clone(), kind: ClientKind::Remote, since: 0 },
+						ClientInfo {
+							conn:     2,
+							identity: chain.clone(),
+							kind:     ClientKind::Remote,
+							since:    0,
+						},
 					],
 				},
 			},
-			Reply::Inspect { id: 2, inspect: Inspect { layout: None, panes: vec![], clients: vec![] } },
+			Reply::Inspect {
+				id:      2,
+				inspect: Inspect { layout: None, panes: vec![], clients: vec![] },
+			},
 			Reply::Process {
 				id:      3,
 				process: ProcessInfo {
@@ -2243,7 +2299,12 @@ mod tests {
 			},
 			Reply::Process {
 				id:      4,
-				process: ProcessInfo { pane: 2, child: None, group: None, foreground: None },
+				process: ProcessInfo {
+					pane:       2,
+					child:      None,
+					group:      None,
+					foreground: None,
+				},
 			},
 			Reply::Capture { id: 5, text: String::from("<pre>ü</pre>\n") },
 			Reply::Waited { id: 6, status: Some(-9) },
@@ -2296,12 +2357,18 @@ mod tests {
 			proto::{self as fs, Change, Opts, Prio},
 		};
 		let requests = [
-			fs::Request::Open { root: PathBuf::from("/srv/ü"), opts: Opts { hidden: false, search_ignored: true } },
+			fs::Request::Open {
+				root: PathBuf::from("/srv/ü"),
+				opts: Opts { hidden: false, search_ignored: true },
+			},
 			fs::Request::List { dir: b"src/a b".to_vec(), prio: Prio::Prefetch },
 			fs::Request::Filter { generation: 7, query: String::from("mod rs") },
 			fs::Request::Op {
 				id:     3,
-				change: Change::Run(Op::Rename { from: PathBuf::from("/a/x"), to: PathBuf::from("/a/y") }),
+				change: Change::Run(Op::Rename {
+					from: PathBuf::from("/a/x"),
+					to:   PathBuf::from("/a/y"),
+				}),
 			},
 			fs::Request::Shown(false),
 			fs::Request::Close,
@@ -2319,13 +2386,24 @@ mod tests {
 				repo:  Some(PathBuf::from("/home/me")),
 				error: None,
 			},
-			fs::Event::Opened { root: PathBuf::from("/x"), repo: None, error: Some(String::from("gone")) },
+			fs::Event::Opened {
+				root:  PathBuf::from("/x"),
+				repo:  None,
+				error: Some(String::from("gone")),
+			},
 			fs::Event::Listed { dir: Vec::new(), listing: listing.clone() },
-			fs::Event::Delta { dir: b"src".to_vec(), added: listing, removed: vec![(b"old".to_vec(), true)] },
+			fs::Event::Delta {
+				dir:     b"src".to_vec(),
+				added:   listing,
+				removed: vec![(b"old".to_vec(), true)],
+			},
 			fs::Event::OpDone {
 				id:      3,
 				outcome: Outcome {
-					record:  Some(UndoRecord::Renamed { from: PathBuf::from("/a/x"), to: PathBuf::from("/a/y") }),
+					record:  Some(UndoRecord::Renamed {
+						from: PathBuf::from("/a/x"),
+						to:   PathBuf::from("/a/y"),
+					}),
 					done:    vec![PathBuf::from("/a/y")],
 					errors:  Vec::new(),
 					touched: vec![PathBuf::from("/a")],
@@ -2353,7 +2431,10 @@ mod tests {
 		let mut hello = vec![0];
 		hello.extend_from_slice(&6u32.to_le_bytes());
 		hello.extend_from_slice(&[0, 1]);
-		assert_eq!(Request::Hello { version: VERSION, identity: None, kind: ClientKind::Cli }.encode(), hello);
+		assert_eq!(
+			Request::Hello { version: VERSION, identity: None, kind: ClientKind::Cli }.encode(),
+			hello
+		);
 		let json = String::from("{\"op\":\"state\",\"block\":7,\"ü\":1}");
 		let mut browser = vec![40];
 		browser.extend_from_slice(&u64::MAX.to_le_bytes());
@@ -2404,10 +2485,12 @@ mod tests {
 	}
 
 	#[test]
-	fn a_state_file_keeps_each_panes_keep_open_flag_and_prompt_style() {
+	fn a_state_file_keeps_each_panes_keep_open_flag_prompt_style_arguments_and_session_file() {
 		let pane = |pane, keep_open, prompt| PaneState {
 			pane,
 			program: String::from("/bin/zsh"),
+			args: vec![String::from("-l"), String::from("-c"), String::from("omp")],
+			omp_session_file: (pane == 2).then(|| String::from("/tmp/a b.jsonl")),
 			cwd: String::from("/tmp"),
 			width: 640,
 			height: 480,

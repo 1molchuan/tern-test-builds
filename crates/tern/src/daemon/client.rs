@@ -16,8 +16,6 @@
 //! `tern remote serve` ([`super::remote::connect`]), whose link reconnects
 //! by itself and reports how it is doing as [`Update::Link`].
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::{path::Path, thread, time::Instant};
 use std::{
 	collections::{HashMap, HashSet, VecDeque},
 	io,
@@ -28,6 +26,8 @@ use std::{
 	},
 	time::Duration,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use std::{path::Path, thread, time::Instant};
 
 use parking_lot::Mutex;
 use stencil_files::proto as fs;
@@ -35,11 +35,11 @@ use stencil_term::{
 	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, Screen, Terminal,
 };
 
-pub use super::wire::Depth;
 #[cfg(not(target_arch = "wasm32"))]
 use super::transport::{self, Stream};
 #[cfg(not(target_arch = "wasm32"))]
 use super::wire::ClientKind;
+pub use super::wire::Depth;
 use super::{
 	identity::Identity,
 	wire::{self, Event, Events, Inspect, ProcessInfo, Reply, Request, Spawn, Until},
@@ -122,7 +122,10 @@ impl std::fmt::Display for ConnectError {
 impl From<io::Error> for ConnectError {
 	/// Recovers the [`Stale`] [`Client::connect_as`] wraps in its error.
 	fn from(error: io::Error) -> Self {
-		match error.get_ref().and_then(|inner| inner.downcast_ref::<Stale>()) {
+		match error
+			.get_ref()
+			.and_then(|inner| inner.downcast_ref::<Stale>())
+		{
 			Some(stale) => Self::Stale(stale.clone()),
 			None => Self::Failed(error.to_string()),
 		}
@@ -591,7 +594,9 @@ impl Client {
 	/// never answers. Windows cannot replace a daemon.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn replace(exe: &Path, socket: &Path, stale: &Stale) -> Result<(Self, Welcome), String> {
-		let pid = stale.pid.ok_or("the old session daemon's process is unknown")?;
+		let pid = stale
+			.pid
+			.ok_or("the old session daemon's process is unknown")?;
 		stop(pid, socket)?;
 		start_daemon(exe, socket).map_err(|e| format!("could not start the daemon: {e}"))?;
 		Self::await_daemon(socket)
@@ -769,14 +774,18 @@ impl Client {
 
 	/// Writes `bytes` to pane `pane`'s program as they are.
 	pub fn input(&self, pane: u64, bytes: &[u8]) {
-		self.shared.send(&Request::Input { pane, bytes: bytes.to_vec() });
+		self
+			.shared
+			.send(&Request::Input { pane, bytes: bytes.to_vec() });
 	}
 
 	/// Resizes pane `pane` to `cols`×`rows` over a `width`×`height` pixel
 	/// grid (0: unknown); the daemon ignores it while another client's
 	/// sizes apply (it has focus).
 	pub fn resize(&self, pane: u64, cols: u16, rows: u16, width: u16, height: u16) {
-		self.shared.send(&Request::Resize { pane, cols, rows, width, height });
+		self
+			.shared
+			.send(&Request::Resize { pane, cols, rows, width, height });
 	}
 
 	/// Keeps pane `pane` after its program exits (its screen and status stay
@@ -813,12 +822,16 @@ impl Client {
 		row: u16,
 		mods: Mods,
 	) {
-		self.shared.send(&Request::Mouse { pane, action, button, col, row, mods });
+		self
+			.shared
+			.send(&Request::Mouse { pane, action, button, col, row, mods });
 	}
 
 	/// Pastes `text` into pane `pane` (bracketed when its program asked).
 	pub fn paste(&self, pane: u64, text: &str) {
-		self.shared.send(&Request::Paste { pane, text: text.to_owned() });
+		self
+			.shared
+			.send(&Request::Paste { pane, text: text.to_owned() });
 	}
 
 	/// What runs in the daemon: the structure, every pane and every client.
@@ -850,12 +863,7 @@ impl Client {
 	/// # Errors
 	/// When there is no such pane, the daemon does not answer in time or the
 	/// connection drops.
-	pub fn capture(
-		&self,
-		pane: u64,
-		format: CaptureFormat,
-		scrollback: bool,
-	) -> io::Result<String> {
+	pub fn capture(&self, pane: u64, format: CaptureFormat, scrollback: bool) -> io::Result<String> {
 		match self.ask(|id| Request::Capture { id, pane, format, scrollback }, Some(QUERY))? {
 			Reply::Capture { text, .. } => Ok(text),
 			_ => Err(unexpected()),
@@ -881,9 +889,9 @@ impl Client {
 	}
 
 	/// Runs the browser automation op `json` (see the
-	/// [module docs](super#browser-automation)) in a window, waiting at most `timeout`
-	/// (`None`: as long as it takes); the answer's JSON, `{"ok": …}` or
-	/// `{"error": …}`.
+	/// [module docs](super#browser-automation)) in a window, waiting at most
+	/// `timeout` (`None`: as long as it takes); the answer's JSON, `{"ok": …}`
+	/// or `{"error": …}`.
 	///
 	/// # Errors
 	/// When the time runs out or the connection drops.

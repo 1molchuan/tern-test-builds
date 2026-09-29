@@ -77,7 +77,10 @@ pub fn read(files: &[(PathBuf, TextMeta)]) -> Vec<Read> {
 		.map(|((path, text), owner)| match owner {
 			Some(i) => {
 				let (files, stored) = &mut stored[i];
-				Read { files: files.clone(), bases: stored.as_mut().and_then(|s| bases(s, path, *text)) }
+				Read {
+					files: files.clone(),
+					bases: stored.as_mut().and_then(|s| bases(s, path, *text)),
+				}
 			},
 			None => Read::default(),
 		})
@@ -107,7 +110,8 @@ fn bases(stored: &mut Stored<'_>, path: &Path, text: TextMeta) -> Option<GitBase
 /// The files of `repo` whose change may change a file's stored versions.
 fn watched(repo: &GitRepo) -> Vec<PathBuf> {
 	let info = repo.info();
-	let mut files = vec![info.git_dir.join("index"), info.head_path.clone(), info.common_dir.join("packed-refs")];
+	let mut files =
+		vec![info.git_dir.join("index"), info.head_path.clone(), info.common_dir.join("packed-refs")];
 	if let Ok(head) = std::fs::read_to_string(&info.head_path)
 		&& let Some(name) = head.trim().strip_prefix("ref: ")
 		&& !name.split('/').any(|part| part == ".." || part.is_empty())
@@ -121,7 +125,8 @@ fn watched(repo: &GitRepo) -> Vec<PathBuf> {
 /// endings were converted (LF stored, CRLF checked out).
 fn decode(bytes: Vec<u8>, text: TextMeta) -> (String, bool) {
 	let mut s = if std::ptr::eq(text.encoding, UTF_8) {
-		let s = String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+		let s = String::from_utf8(bytes)
+			.unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
 		match s.strip_prefix('\u{feff}') {
 			Some(rest) => rest.to_owned(),
 			None => s,
@@ -153,8 +158,11 @@ pub fn stage(path: &Path, hunk: &str) -> Result<(), String> {
 		.collect::<Vec<_>>()
 		.join("/");
 	let patch = format!("diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n{hunk}");
-	let options = ApplyOptions { cached: true, index_path: None, reverse: false, three_way: false };
-	repo.apply_patch(&patch, &options).map_err(|e| e.to_string())
+	let options =
+		ApplyOptions { cached: true, index_path: None, reverse: false, three_way: false };
+	repo
+		.apply_patch(&patch, &options)
+		.map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -165,7 +173,11 @@ mod tests {
 
 	/// Runs `git args` in `dir`.
 	fn git(dir: &Path, args: &[&str]) {
-		let out = Command::new("git").args(args).current_dir(dir).output().expect("git runs");
+		let out = Command::new("git")
+			.args(args)
+			.current_dir(dir)
+			.output()
+			.expect("git runs");
 		assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 	}
 
@@ -203,14 +215,28 @@ mod tests {
 		git(&root, &["add", "src/b.txt"]);
 		std::fs::write(root.join("new.txt"), "new\n").expect("write");
 		let elsewhere = tempfile::tempdir().expect("temp dir");
-		let outside = elsewhere.path().canonicalize().expect("canonical").join("x.txt");
+		let outside = elsewhere
+			.path()
+			.canonicalize()
+			.expect("canonical")
+			.join("x.txt");
 		let text = TextMeta::default();
-		let names = [root.join("a.txt"), root.join("src/b.txt"), root.join("new.txt"), inner.join("c.txt"), outside];
+		let names = [
+			root.join("a.txt"),
+			root.join("src/b.txt"),
+			root.join("new.txt"),
+			inner.join("c.txt"),
+			outside,
+		];
 		let files: Vec<_> = names.iter().map(|p| (p.clone(), text)).collect();
 		let reads = read(&files);
 		let bases: Vec<_> = reads
 			.iter()
-			.map(|r| r.bases.as_ref().map(|b| (b.index.as_deref(), b.head.as_deref())))
+			.map(|r| {
+				r.bases
+					.as_ref()
+					.map(|b| (b.index.as_deref(), b.head.as_deref()))
+			})
 			.collect();
 		assert_eq!(bases, [
 			Some((Some("a\n"), Some("a\n"))),

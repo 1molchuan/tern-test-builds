@@ -7,19 +7,26 @@
 //! captures the state right after a window sends its structure and, while
 //! panes write output, every [`SAVE_EVERY`]; the [`Store`]'s thread caps,
 //! encodes and writes it, so the loop never waits on the disk. A daemon that
-//! exits cleanly (no window and nothing running) deletes the file.
+//! exits cleanly (no window and nothing running) deletes the file; one
+//! told to stop (on Unix SIGTERM, SIGHUP or SIGINT) writes it one last time
+//! and keeps it.
 //!
 //! A daemon that finds the file as it starts (holding the lock, so no other
-//! daemon runs) starts every saved pane afresh: its program as a login shell
-//! (with the native prompt style it had) in its last directory at its last
-//! size, with the saved screen and scrollback ([`seed`]) as scrollback
-//! above the new prompt. Native TSP surfaces on it stay surfaces: the screen
-//! snapshot carries their last documents, and they come back closed,
-//! read-only in that scrollback where their anchor rows went (not flattened
-//! to text). The saved structure is what the next window's welcome offers,
-//! with each restored pane marked `"restored": true` (its window drops the
-//! agent command it named: the pane runs a login shell now), and the
-//! daemon's own saves replace the file from then on.
+//! daemon runs) starts every saved pane afresh in its last directory at its
+//! last size, with the saved screen and scrollback ([`seed`]) as scrollback
+//! above what the new program shows. A shell that sat at its prompt leaves
+//! that prompt (and what was half typed on it) out, as the new shell prints
+//! its own. Native TSP surfaces on it stay surfaces: the screen snapshot
+//! carries their last documents, and they come back closed, read-only in
+//! that scrollback where their anchor rows went (not flattened to text).
+//!
+//! An agent pane (a login shell running `-c COMMAND`) whose omp reported its
+//! session file (the OSC 1337 user variable [`OMP_SESSION_VAR`]), still on
+//! disk, runs its command again resuming that session ([`relaunch`]).
+//! Every other pane runs its program as a login shell (with the native
+//! prompt style it had), and the structure the next window's welcome offers
+//! marks it `"restored": true` (its window drops the agent command it
+//! named). The daemon's own saves replace the file from then on.
 
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
@@ -32,7 +39,7 @@ use std::{
 };
 
 use stencil_platform::user::Env;
-use stencil_term::{Config, Screen};
+use stencil_term::{Config, Prompt, Screen};
 
 use super::wire::{PaneState, State};
 
@@ -48,6 +55,51 @@ const PANE_HISTORY_CAP: usize = 2 << 20;
 const STATE_CAP: usize = 64 << 20;
 /// The file's name in the state directory.
 const FILE: &str = "daemon.state";
+/// The OSC 1337 user variable omp sets to its session file's absolute path.
+pub(super) const OMP_SESSION_VAR: &str = "omp_session_file";
+/// What a relaunched agent command gets appended: the session file is the
+/// shell's first positional parameter, never spliced into the command.
+const RESUME: &str = " --resume \"$1\"";
+/// The `$0` a relaunched agent command's shell runs as.
+const RELAUNCHED: &str = "tern";
+
+/// `value` when it can be an omp session file: an absolute path ending in
+/// `.jsonl`, without control characters.
+pub(super) fn session_file(value: &str) -> Option<&str> {
+	let path = Path::new(value);
+	(path.is_absolute()
+		&& path.extension().is_some_and(|ext| ext == "jsonl")
+		&& !value.chars().any(char::is_control))
+	.then_some(value)
+}
+
+/// The arguments that run a saved agent pane's command again, resuming the
+/// omp session file it reported (`file`): `args` a login shell's
+/// `[FLAGS…, "-c", COMMAND]` (or such a relaunch, whose own file stands in
+/// when none was reported since) become
+/// `[FLAGS…, "-c", COMMAND --resume "$1", "tern", FILE]`. `None` (restore
+/// a login shell) when `args` run no command, the file is not an existing
+/// [`session_file`], or on Windows.
+pub(super) fn relaunch(args: &[String], file: Option<&str>) -> Option<Vec<String>> {
+	if !cfg!(unix) {
+		return None;
+	}
+	let at = args.iter().position(|a| a == "-c")?;
+	let (command, resumed) = match &args[at + 1..] {
+		[command] => (command.as_str(), None),
+		[command, name, resumed] if name == RELAUNCHED => {
+			(command.strip_suffix(RESUME)?, Some(resumed.as_str()))
+		},
+		_ => return None,
+	};
+	let file = session_file(file.or(resumed)?)?;
+	if command.trim().is_empty() || !Path::new(file).is_file() {
+		return None;
+	}
+	let mut relaunched = args[..=at].to_vec();
+	relaunched.extend([format!("{command}{RESUME}"), RELAUNCHED.to_owned(), file.to_owned()]);
+	Some(relaunched)
+}
 
 /// Where the daemon on `socket` keeps its state: `daemon.state` in the
 /// user's state directory for the user's own daemon (the socket
@@ -56,7 +108,11 @@ const FILE: &str = "daemon.state";
 /// where a pipe has no directory, `<pipe name>.state` in the state
 /// directory).
 pub(super) fn path(socket: &Path) -> Option<PathBuf> {
-	let unset = |key: &str| (key != super::SOCKET_ENV).then(|| std::env::var_os(key)).flatten();
+	let unset = |key: &str| {
+		(key != super::SOCKET_ENV)
+			.then(|| std::env::var_os(key))
+			.flatten()
+	};
 	let own = super::socket_path_in(Env::new(&unset));
 	if own.as_deref() == Some(socket) {
 		return state_dir().map(|dir| dir.join(FILE));
@@ -278,19 +334,21 @@ pub(super) struct Seed {
 
 /// Pane `saved`'s scrollback with its screen below it, as one scrollback
 /// snapshot for a fresh screen to take ([`Screen::restore_history`]): the
-/// main grid, down to its last line that is not blank, scrolled up under
-/// the saved scrollback; with its inline surfaces, closed. `None` when the
-/// screen does not read.
+/// main grid, down to its last line that is not blank (above the prompt its
+/// shell sat at, if it did: [`prompt_start`]), scrolled up under the saved
+/// scrollback; with its inline surfaces, closed. `None` when the screen
+/// does not read.
 pub(super) fn seed(saved: &PaneState, config: Config) -> Option<Seed> {
 	let mut screen = Screen::restore(&saved.screen, config).ok()?;
 	if !saved.history.is_empty() {
 		let _ = screen.restore_history(&saved.history);
 	}
+	let prompt = prompt_start(&screen);
 	// Back on the main grid with the margins reset, each line feed on the
 	// last row scrolls the top line into the scrollback.
 	screen.feed(b"\x1b[?1049l\x1b[r");
 	let rows = screen.rows();
-	let used = (0..rows)
+	let used = (0..prompt.unwrap_or(rows))
 		.rev()
 		.find(|&row| !screen.runs(row).is_empty())
 		.map_or(0, |row| usize::from(row) + 1);
@@ -301,6 +359,26 @@ pub(super) fn seed(saved: &PaneState, config: Config) -> Option<Seed> {
 		history:  screen.save_history(),
 		title:    screen.title().to_owned(),
 	})
+}
+
+/// The row the prompt starts on (its `OSC 133;A` mark: a native prompt's
+/// bar sits on it) when `screen`'s shell waits at it on the main grid: the
+/// nearest mark at or above the cursor (a prompt's later lines have none,
+/// or a continuation mark) is that start, not a command's output (`OSC
+/// 133;C`). `None` without one in the grid.
+fn prompt_start(screen: &Screen) -> Option<u16> {
+	if screen.alt_screen() {
+		return None;
+	}
+	let (cursor, _) = screen.cursor_cell()?;
+	(0..=cursor)
+		.rev()
+		.find_map(|row| match screen.prompt_mark(row) {
+			Prompt::Start => Some(Some(row)),
+			Prompt::Output => Some(None),
+			Prompt::None | Prompt::Secondary => None,
+		})
+		.flatten()
 }
 
 #[cfg(test)]
@@ -317,32 +395,99 @@ mod tests {
 			let noise = n.wrapping_mul(2_654_435_761) % 1_000_003;
 			screen.feed(format!("pane {id} line {n} {noise:x}\r\n").as_bytes());
 		}
+		saved(id, &screen)
+	}
+
+	/// Pane `id` as the daemon saves it with `screen`.
+	fn saved(id: u64, screen: &Screen) -> PaneState {
 		PaneState {
-			pane:      id,
-			program:   String::from("/bin/sh"),
-			cwd:       String::from("/"),
-			width:     0,
-			height:    0,
-			identity:  Identity::local(),
-			cols:      80,
-			rows:      5,
-			exited:    None,
-			keep_open: false,
-			prompt:    None,
-			screen:    screen.save(),
-			history:   screen.save_history(),
+			pane:             id,
+			program:          String::from("/bin/sh"),
+			args:             Vec::new(),
+			omp_session_file: None,
+			cwd:              String::from("/"),
+			width:            0,
+			height:           0,
+			identity:         Identity::local(),
+			cols:             screen.cols(),
+			rows:             screen.rows(),
+			exited:           None,
+			keep_open:        false,
+			prompt:           None,
+			screen:           screen.save(),
+			history:          screen.save_history(),
 		}
 	}
 
-	/// The non-blank lines of pane `p`'s scrollback.
-	fn lines(p: &PaneState) -> Vec<String> {
-		let screen = kept(&p.history, p.cols, usize::MAX).expect("a scrollback snapshot");
+	/// The non-blank lines of the scrollback snapshot `history` at `cols`.
+	fn text(history: &[u8], cols: u16) -> Vec<String> {
+		let screen = kept(history, cols, usize::MAX).expect("a scrollback snapshot");
 		screen
 			.scrollback_text()
 			.lines()
 			.filter(|l| !l.trim().is_empty())
-			.map(str::to_owned)
+			.map(|l| l.trim_end().to_owned())
 			.collect()
+	}
+
+	/// The non-blank lines of pane `p`'s scrollback.
+	fn lines(p: &PaneState) -> Vec<String> {
+		text(&p.history, p.cols)
+	}
+
+	#[test]
+	fn a_restored_shell_leaves_out_the_prompt_it_sat_at() {
+		let mut screen = Screen::with_config(40, 8, Config::default());
+		screen.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07echo hi\r\n\x1b]133;C\x07hi\r\n\x1b]133;D;0\x07");
+		// A two-line prompt, half an `echo x` typed on it.
+		screen.feed("\x1b]133;A\x07~/src\r\n❯ \x1b]133;B\x07ech".as_bytes());
+		let seeded = |screen: &Screen| {
+			let seed = seed(&saved(1, screen), Config::default()).expect("seeds");
+			text(&seed.history, 40)
+		};
+		assert_eq!(seeded(&screen), ["$ echo hi", "hi"]);
+		// While a command runs, the screen stays whole.
+		screen.feed(b"o x\r\n\x1b]133;C\x07x\r\n");
+		assert_eq!(seeded(&screen), ["$ echo hi", "hi", "~/src", "❯ echo x", "x"]);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_relaunch_resumes_an_existing_session_file_passed_as_one_argument() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let file = dir.path().join("it's a \"session\" $HOME `x`.jsonl");
+		std::fs::write(&file, b"{}\n").expect("writes");
+		let file = file.to_str().expect("UTF-8");
+		let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+		let agent = own(&["-l", "-c", "printf '%s\\n'"]);
+		let args = relaunch(&agent, Some(file)).expect("relaunches");
+		let run = |args: &[String]| {
+			let out = std::process::Command::new("/bin/sh")
+				.args(&args[1..])
+				.output()
+				.expect("runs");
+			String::from_utf8(out.stdout).expect("UTF-8")
+		};
+		assert_eq!(run(&args), format!("--resume\n{file}\n"));
+		// Relaunched again, it resumes the file omp reported since, else its own.
+		let other = dir.path().join("next.jsonl");
+		std::fs::write(&other, b"{}\n").expect("writes");
+		let other = other.to_str().expect("UTF-8");
+		assert_eq!(relaunch(&args, Some(other)), relaunch(&agent, Some(other)));
+		assert_eq!(relaunch(&args, None), Some(args.clone()));
+		// Else the pane restores as a login shell.
+		let missing = dir.path().join("gone.jsonl");
+		for file in [
+			missing.to_str().expect("UTF-8"),
+			"relative/session.jsonl",
+			"/tmp/session.json",
+			"/tmp/a\nb.jsonl",
+		] {
+			assert_eq!(relaunch(&agent, Some(file)), None, "{file:?}");
+		}
+		assert_eq!(relaunch(&agent, None), None);
+		assert_eq!(relaunch(&own(&["-l"]), Some(other)), None, "a shell runs no command");
+		assert_eq!(relaunch(&own(&["-l", "-c", "omp", "x"]), Some(other)), None);
 	}
 
 	#[test]

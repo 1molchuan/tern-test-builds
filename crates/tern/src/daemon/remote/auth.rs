@@ -161,7 +161,10 @@ pub(super) fn credentials(source: &KeySource, agent: Option<&Path>) -> io::Resul
 			// iOS has neither agent nor `~/.ssh`: the device's Keychain key.
 			#[cfg(target_os = "ios")]
 			if let Ok(key) = crate::device::key(&stencil_window::secrets()) {
-				out.push(Credential { public: key.public_key().clone(), signer: Signer::File(Box::new(key)) });
+				out.push(Credential {
+					public: key.public_key().clone(),
+					signer: Signer::File(Box::new(key)),
+				});
 			}
 		},
 		KeySource::Agent => {},

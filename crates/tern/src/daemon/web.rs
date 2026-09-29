@@ -3,16 +3,16 @@
 //! otherwise).
 //!
 //! - `GET /` and the files under it: the web client, served from `--assets
-//!   DIR`, by default `tern-web/` beside the directory holding this
-//!   executable — `target/tern-web/`, where `just tern-web` builds it, for a
-//!   `tern` built in the workspace. Nothing there is secret.
-//! - `GET /wire`: a WebSocket carrying the daemon's [`wire`] protocol
-//!   verbatim to the user's daemon (started when none runs, as a window
-//!   does): each binary message is exactly one frame, length prefix
-//!   included, as on the daemon's socket. A browser is a window like any
-//!   other — its first frame must be a `Hello` of kind `Window`; welcome,
-//!   snapshots, output and structure follow — so a browser tab and a native
-//!   window show one session live.
+//!   DIR`, by default `tern-web/` beside the directory holding this executable
+//!   — `target/tern-web/`, where `just tern-web` builds it, for a `tern` built
+//!   in the workspace. Nothing there is secret.
+//! - `GET /wire`: a WebSocket carrying the daemon's [`wire`] protocol verbatim
+//!   to the user's daemon (started when none runs, as a window does): each
+//!   binary message is exactly one frame, length prefix included, as on the
+//!   daemon's socket. A browser is a window like any other — its first frame
+//!   must be a `Hello` of kind `Window`; welcome, snapshots, output and
+//!   structure follow — so a browser tab and a native window show one session
+//!   live.
 //! - `GET /api`: a WebSocket of JSON requests: what `tern ls`, `tern split`,
 //!   `tern capture` … do, and `events` pushed as they happen (`api.rs` lists
 //!   the methods).
@@ -41,6 +41,8 @@
 mod api;
 mod ws;
 
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::{
 	fmt::Write as _,
 	fs::{self, File, OpenOptions},
@@ -55,8 +57,6 @@ use std::{
 	thread,
 	time::{Duration, Instant},
 };
-#[cfg(unix)]
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 
 use super::{
 	client::start_daemon,
@@ -86,7 +86,8 @@ const TOKEN_FILE: &str = "web-token";
 const USAGE: &str = "usage: tern web serve [--listen ADDR:PORT] [--token FILE] [--assets DIR] \
                      [--allow-origin ORIGIN]... [--access FILE]";
 /// What `/` answers when there is no web client to serve.
-const NO_CLIENT: &str = "No web client here: build it with `just tern-web`, or pass --assets DIR.\n";
+const NO_CLIENT: &str =
+	"No web client here: build it with `just tern-web`, or pass --assets DIR.\n";
 
 /// `tern web SUBCOMMAND …`.
 pub fn main() -> ExitCode {
@@ -130,7 +131,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
 			"--listen" => out.listen = value()?.parse().map_err(|e| format!("--listen: {e}"))?,
 			"--token" => out.token = Some(PathBuf::from(value()?)),
 			"--assets" => out.assets = Some(PathBuf::from(value()?)),
-			"--allow-origin" => out.allow_origin.push(value()?.trim_end_matches('/').to_owned()),
+			"--allow-origin" => out
+				.allow_origin
+				.push(value()?.trim_end_matches('/').to_owned()),
 			"--access" => out.access = Some(PathBuf::from(value()?)),
 			other => return Err(format!("unknown argument {other}")),
 		}
@@ -395,12 +398,7 @@ fn read_head(reader: &mut impl io::BufRead) -> io::Result<Head> {
 			Ok((name.to_ascii_lowercase(), value.trim().to_owned()))
 		})
 		.collect::<io::Result<_>>()?;
-	Ok(Head {
-		method: method.to_owned(),
-		path: path.to_owned(),
-		query: query.to_owned(),
-		headers,
-	})
+	Ok(Head { method: method.to_owned(), path: path.to_owned(), query: query.to_owned(), headers })
 }
 
 /// Writes a short plain-text response with `status` and `extra` headers
@@ -461,15 +459,19 @@ fn serve_file(root: &Path, head: &Head, out: &mut TcpStream) -> io::Result<()> {
 		.filter(|p| p.starts_with(&root))
 		.and_then(|p| File::open(p).ok());
 	let Some(mut file) = file else {
-		let body = if head.path == "/" { NO_CLIENT } else { "Not found\n" };
+		let body = if head.path == "/" {
+			NO_CLIENT
+		} else {
+			"Not found\n"
+		};
 		return respond(out, "404 Not Found", "", body);
 	};
 	let len = file.metadata()?.len();
 	write!(
 		out,
 		"HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {len}\r\nCache-Control: \
-		 no-cache\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: \
-		 no-referrer\r\nConnection: close\r\n\r\n",
+		 no-cache\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: \
+		 close\r\n\r\n",
 		content_type(&path)
 	)?;
 	if head.method != "HEAD" {
@@ -591,10 +593,10 @@ fn upgrade(
 	let websocket = head
 		.header("upgrade")
 		.is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
-		&& head
-			.header("connection")
-			.is_some_and(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case("upgrade")))
-		&& head.header("sec-websocket-version") == Some("13");
+		&& head.header("connection").is_some_and(|v| {
+			v.split(',')
+				.any(|t| t.trim().eq_ignore_ascii_case("upgrade"))
+		}) && head.header("sec-websocket-version") == Some("13");
 	let Some(key) = head.header("sec-websocket-key").filter(|_| websocket) else {
 		return respond(
 			&mut out,
@@ -737,7 +739,8 @@ fn forward(
 		match Request::decode(payload) {
 			Ok(Request::Hello { version, kind: ClientKind::Window, .. }) => {
 				greeted = true;
-				let hello = Request::Hello { version, identity: identity.cloned(), kind: ClientKind::Window };
+				let hello =
+					Request::Hello { version, identity: identity.cloned(), kind: ClientKind::Window };
 				wire::write_frame(daemon, &hello.encode())?;
 			},
 			Ok(Request::Hello { .. }) => return Err(broken("a browser says hello as a window")),

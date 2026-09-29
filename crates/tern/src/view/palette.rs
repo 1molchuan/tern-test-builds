@@ -21,11 +21,11 @@
 //! `path:line[:col]` opens at that line. ↵ opens it in the default place,
 //! ⌘↵ in a split, ⌥↵ in a tab of its own ([`super::file::open`]).
 
+use std::path::{Path, PathBuf};
+
 use stencil_icons::Icon;
 use stencil_kit::{Kbd, Kbds, browser::address, fuzzy::fuzzy};
 use stencil_ui::{Event, Key, NodeId, ScrollBlock, Tag, Ui, ui};
-
-use std::path::{Path, PathBuf};
 
 use super::{
 	Tern,
@@ -120,7 +120,7 @@ struct Item {
 	/// Dim detail after the label.
 	sub:    String,
 	/// Shortcut keycaps.
-	keys:   &'static [&'static str],
+	keys:   Vec<&'static str>,
 	/// Destructive.
 	danger: bool,
 }
@@ -305,7 +305,7 @@ fn space_items(app: &Tern, query: &str, create: bool) -> Vec<Item> {
 				} else {
 					tabs
 				},
-				keys:   &[],
+				keys:   Vec::new(),
 				danger: false,
 			}
 		})
@@ -317,7 +317,7 @@ fn space_items(app: &Tern, query: &str, create: bool) -> Vec<Item> {
 			icon:   Icon::Plus,
 			label:  format!("Create session “{query}”"),
 			sub:    String::new(),
-			keys:   &[],
+			keys:   Vec::new(),
 			danger: false,
 		});
 	}
@@ -345,7 +345,7 @@ fn host_items(app: &Tern) -> Vec<Item> {
 			},
 			label:  h.name.clone(),
 			sub:    super::hosts::describe(app, h),
-			keys:   &[],
+			keys:   Vec::new(),
 			danger: pick == super::hosts::Pick::Disconnect,
 		})
 		.collect();
@@ -384,7 +384,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 				icon:   Icon::Globe,
 				label:  format!("Open {url} {label}"),
 				sub:    String::new(),
-				keys:   &[],
+				keys:   Vec::new(),
 				danger: false,
 			});
 		}
@@ -407,7 +407,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			},
 			label: s.tab_title(tab),
 			sub,
-			keys: TAB_KEYS.get(nth).copied().unwrap_or(&[]),
+			keys: tab_keys(nth),
 			danger: false,
 		});
 	}
@@ -423,13 +423,14 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 					Icon::Pip,
 					format!(
 						"Picture in picture · over {}",
-						s.pane(p.owner).map(crate::session::Pane::label).unwrap_or_default()
+						s.pane(p.owner)
+							.map(crate::session::Pane::label)
+							.unwrap_or_default()
 					),
 				),
-				None => (
-					pane.file().map_or(Icon::Terminal, |b| b.glyph().icon()),
-					display_path(&pane.cwd),
-				),
+				None => {
+					(pane.file().map_or(Icon::Terminal, |b| b.glyph().icon()), display_path(&pane.cwd))
+				},
 			};
 			out.push(Item {
 				action: Action::Pane(id),
@@ -437,7 +438,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 				icon,
 				label: pane.label(),
 				sub,
-				keys: &[],
+				keys: Vec::new(),
 				danger: false,
 			});
 		}
@@ -479,7 +480,9 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			} else {
 				"Off · new blocks"
 			}),
-			Command::PromptStyle => crate::settings::prompt_style_label(s.settings.prompt_style).to_owned(),
+			Command::PromptStyle => {
+				crate::settings::prompt_style_label(s.settings.prompt_style).to_owned()
+			},
 			Command::NextLayout => s.settings.layout.label().to_owned(),
 			Command::Layout(layout) if layout == s.settings.layout => String::from("Current"),
 			Command::Chat(chat) if chat == s.settings.surface_chat => String::from("Current"),
@@ -525,19 +528,16 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 	out
 }
 
-/// ⌃⇧1…⌃⇧0 for the first ten tabs.
-const TAB_KEYS: [&[&str]; 10] = [
-	&["⌃", "⇧", "1"],
-	&["⌃", "⇧", "2"],
-	&["⌃", "⇧", "3"],
-	&["⌃", "⇧", "4"],
-	&["⌃", "⇧", "5"],
-	&["⌃", "⇧", "6"],
-	&["⌃", "⇧", "7"],
-	&["⌃", "⇧", "8"],
-	&["⌃", "⇧", "9"],
-	&["⌃", "⇧", "0"],
-];
+/// The keycaps of the chord shown for tab `nth` (0-based; the keymap's
+/// first), empty when no key shows it.
+fn tab_keys(nth: usize) -> Vec<&'static str> {
+	let keymap = super::keymap::current();
+	keymap
+		.keys(&super::keymap::Action::Tab(nth))
+		.next()
+		.map(stencil_ui::Shortcut::caps)
+		.unwrap_or_default()
+}
 
 /// Rebuilds the list for the query: groups in order, rows ranked by match
 /// within their group (listing order without a query).
@@ -563,7 +563,9 @@ fn render(app: &mut Tern) {
 					.map(|t| t.0.path.to_string_lossy().into_owned())
 					.unwrap_or_default();
 				let score = file_score(&query, &path);
-				let marks = fuzzy(query.split(':').next().unwrap_or(&query), &item.label).map(|m| m.hits).unwrap_or_default();
+				let marks = fuzzy(query.split(':').next().unwrap_or(&query), &item.label)
+					.map(|m| m.hits)
+					.unwrap_or_default();
 				return Some((item, marks, score, i));
 			}
 			fuzzy(&query, &item.label).map(|m| (item, m.hits, m.score, i))
@@ -644,7 +646,7 @@ fn row(app: &mut Tern, list: NodeId, item: &Item, marks: &[usize], on: bool) -> 
 		ui!(ui, r.label => <span class="ck-sub">{item.sub.clone()}</span>);
 	}
 	if !item.keys.is_empty() {
-		ui!(ui, root => <span class="tn-keys"><Kbds keys={item.keys}/></span>);
+		ui!(ui, root => <span class="tn-keys"><Kbds keys={&item.keys}/></span>);
 	}
 	ui.on(root, stencil_ui::EventKind::PointerMove, move |app: &mut Tern, _| {
 		if let Some(i) = app.palette.rows.iter().position(|&r| r == root)
@@ -764,9 +766,10 @@ fn start_walk(app: &mut Tern) {
 	let Some(pane) = app.session.focused() else {
 		return;
 	};
-	let root = pane
-		.file()
-		.map_or_else(|| pane.cwd.clone(), |b| crate::gitinfo::root_of(&b.file.path).unwrap_or_else(|| b.file.dir()));
+	let root = pane.file().map_or_else(
+		|| pane.cwd.clone(),
+		|b| crate::gitinfo::root_of(&b.file.path).unwrap_or_else(|| b.file.dir()),
+	);
 	if app.palette.walk.as_ref().is_some_and(|(r, _)| *r == root) {
 		return;
 	}
@@ -796,7 +799,7 @@ pub fn poll(app: &mut Tern) {
 /// How well `query` (`path[:line[:col]]`) matches a file path: the file
 /// name counts most, then the path.
 fn file_score(query: &str, path: &str) -> f64 {
-	let (q, _, _) = stencil_editor::file::split_position(query);
+	let (q, ..) = stencil_editor::file::split_position(query);
 	if q.is_empty() {
 		return 0.0;
 	}
@@ -813,10 +816,16 @@ fn file_items(app: &Tern, query: &str) -> Vec<Item> {
 	let Some((root, _)) = &app.palette.walk else {
 		return Vec::new();
 	};
-	let host = app.session.focus_id().map_or(crate::session::hosts::LOCAL, crate::session::hosts::host_of);
+	let host = app
+		.session
+		.focus_id()
+		.map_or(crate::session::hosts::LOCAL, crate::session::hosts::host_of);
 	let mut rows: Vec<(&'static str, FileRef, String)> = Vec::new();
 	for file in app.files.recent().iter().filter(|f| f.host == host) {
-		let rel = file.path.strip_prefix(root).map_or_else(|_| display_path(&file.path), |r| r.to_string_lossy().into_owned());
+		let rel = file
+			.path
+			.strip_prefix(root)
+			.map_or_else(|_| display_path(&file.path), |r| r.to_string_lossy().into_owned());
 		if q.is_empty() || file_score(q, &rel) > 0.0 {
 			rows.push(("Recent", file.clone(), rel));
 		}
@@ -827,7 +836,11 @@ fn file_items(app: &Tern, query: &str) -> Vec<Item> {
 		.iter()
 		.enumerate()
 		.filter_map(|(i, e)| {
-			let score = if q.is_empty() { 0.0 } else { file_score(q, &e.rel) };
+			let score = if q.is_empty() {
+				0.0
+			} else {
+				file_score(q, &e.rel)
+			};
 			(q.is_empty() || score > 0.0).then_some((score, i))
 		})
 		.collect();
@@ -849,8 +862,11 @@ fn file_items(app: &Tern, query: &str) -> Vec<Item> {
 				group,
 				icon: stencil_editor::Kind::guess(&file.path).icon(),
 				label: file.name().to_owned(),
-				sub: rel.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default(),
-				keys: &[],
+				sub: rel
+					.rsplit_once('/')
+					.map(|(d, _)| format!("{d}/"))
+					.unwrap_or_default(),
+				keys: Vec::new(),
 				danger: false,
 			};
 			targets.push((file, line, col));
@@ -865,7 +881,10 @@ fn file_items(app: &Tern, query: &str) -> Vec<Item> {
 /// that exists relative to the focused pane's directory (this machine).
 fn path_items(app: &Tern, query: &str) -> Vec<Item> {
 	let (path, line, col) = stencil_editor::file::split_position(query);
-	let explicit = path.starts_with('/') || path.starts_with("~/") || path.starts_with("./") || path.starts_with("../");
+	let explicit = path.starts_with('/')
+		|| path.starts_with("~/")
+		|| path.starts_with("./")
+		|| path.starts_with("../");
 	if path.is_empty() || (!explicit && !path.contains('.') && !path.contains('/')) {
 		set_targets(app, Vec::new());
 		return Vec::new();
@@ -900,8 +919,16 @@ fn path_items(app: &Tern, query: &str) -> Vec<Item> {
 			group: "Open",
 			icon: Icon::File,
 			label,
-			sub: if exists { String::new() } else { String::from("new file") },
-			keys: if split { &["⌘", "↵"] } else { &[] },
+			sub: if exists {
+				String::new()
+			} else {
+				String::from("new file")
+			},
+			keys: if split {
+				vec!["⌘", "↵"]
+			} else {
+				Vec::new()
+			},
 			danger: false,
 		})
 		.collect()

@@ -19,13 +19,18 @@
 //!
 //! # Crash recovery
 //!
-//! The daemon also keeps that structure, every pane's size, directory,
-//! screen and (capped) scrollback in a state file ([`wire::State`]), written
-//! off its loop after each structure change and every few seconds of output,
-//! and deleted when it exits cleanly. A daemon that starts and finds one
-//! left by a crashed daemon restarts each pane's shell in its directory,
-//! under its saved screen and scrollback, and offers the saved structure to
-//! the next window.
+//! The daemon also keeps that structure, every pane's program and
+//! arguments, size, directory, screen and (capped) scrollback, and the omp
+//! session file its agent reported, in a state file ([`wire::State`]),
+//! written off its loop after each structure change and every few seconds
+//! of output, once more when SIGTERM, SIGHUP or SIGINT stops it (Unix), and
+//! deleted when it exits cleanly. A daemon that starts and finds one left
+//! by a daemon that crashed or was stopped restarts each pane in its
+//! directory, under its saved screen and scrollback (without the prompt a
+//! shell sat at): an agent pane whose session file is still there runs its
+//! command again with `--resume` that file, every other pane a login shell.
+//! It offers the saved structure to the next window, the login shells
+//! marked restored.
 //!
 //! # Protocol
 //!
@@ -159,11 +164,9 @@ pub mod websocket;
 mod whoami;
 pub mod wire;
 
+use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::process::ExitCode;
-use std::path::PathBuf;
-
-use stencil_platform::user::Env;
 
 /// Runs a session daemon on `socket` in this process until it idles out
 /// (`tern daemon`, and in-process stand-ins for hosts in goldens and
@@ -171,9 +174,10 @@ use stencil_platform::user::Env;
 #[cfg(not(target_arch = "wasm32"))]
 pub use server::serve;
 #[cfg(not(target_arch = "wasm32"))]
-pub use whoami::main as whoami;
-#[cfg(not(target_arch = "wasm32"))]
 pub use state::window_journals;
+use stencil_platform::user::Env;
+#[cfg(not(target_arch = "wasm32"))]
+pub use whoami::main as whoami;
 
 /// Environment variable naming the daemon's socket (tests, several
 /// daemons side by side).
@@ -219,7 +223,13 @@ pub fn private_socket(dir: &std::path::Path) -> PathBuf {
 		let name: String = dir
 			.to_string_lossy()
 			.chars()
-			.map(|c| if matches!(c, '\\' | '/' | ':') { '-' } else { c })
+			.map(|c| {
+				if matches!(c, '\\' | '/' | ':') {
+					'-'
+				} else {
+					c
+				}
+			})
 			.collect();
 		return PathBuf::from(format!(r"\\.\pipe\tern-{name}"));
 	}
@@ -227,7 +237,8 @@ pub fn private_socket(dir: &std::path::Path) -> PathBuf {
 }
 
 /// `tern daemon [--socket PATH]`: serves until no window is attached and no
-/// program runs.
+/// program runs, or (on Unix) until SIGTERM, SIGHUP or SIGINT, which exit
+/// with 128 plus the signal after the state is written.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn main() -> ExitCode {
 	let mut args = std::env::args().skip(2);
@@ -245,8 +256,9 @@ pub fn main() -> ExitCode {
 		eprintln!("tern daemon: no directory for the socket");
 		return ExitCode::FAILURE;
 	};
-	match server::serve(&socket) {
-		Ok(()) => ExitCode::SUCCESS,
+	match server::serve_process(&socket) {
+		Ok(None) => ExitCode::SUCCESS,
+		Ok(Some(signal)) => ExitCode::from(u8::try_from(128 + signal).unwrap_or(u8::MAX)),
 		Err(error) => {
 			eprintln!("tern daemon: {}: {error}", socket.display());
 			ExitCode::FAILURE

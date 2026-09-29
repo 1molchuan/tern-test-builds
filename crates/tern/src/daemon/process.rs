@@ -139,7 +139,8 @@ fn name(pid: u32) -> Option<String> {
 	use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 
 	use windows_sys::Win32::System::Threading::{
-		OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+		OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+		QueryFullProcessImageNameW,
 	};
 	// SAFETY: opens a query-only handle; checked below.
 	let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };

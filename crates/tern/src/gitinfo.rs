@@ -16,15 +16,15 @@
 //! A browser tab reads nothing: its panes' directories are on the daemon's
 //! machine, and it has no worker threads.
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::{
-	sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
-	time::Instant,
-};
 use std::{
 	collections::HashMap,
 	path::{Path, PathBuf},
 	time::Duration,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+	sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+	time::Instant,
 };
 
 pub use stencil_vcs::WorktreeSummary as Summary;
@@ -45,7 +45,8 @@ pub fn root_of(path: &Path) -> Option<PathBuf> {
 	if cfg!(target_arch = "wasm32") {
 		return None;
 	}
-	path.ancestors()
+	path
+		.ancestors()
 		.skip(usize::from(path.is_file()))
 		.find(|dir| dir.join(".git").exists())
 		.map(Path::to_path_buf)

@@ -125,7 +125,8 @@ impl Conn {
 
 	/// The socket opened: say hello as a window.
 	fn opened(&self) {
-		let hello = Request::Hello { version: wire::VERSION, identity: None, kind: ClientKind::Window };
+		let hello =
+			Request::Hello { version: wire::VERSION, identity: None, kind: ClientKind::Window };
 		Socket(self.socket.clone()).send(&hello);
 	}
 
@@ -232,7 +233,8 @@ pub async fn connect(url: &str) -> Result<(Client, Welcome), String> {
 		);
 	}
 	let _ = JsFuture::from(settled).await;
-	conn.outcome
+	conn
+		.outcome
 		.borrow_mut()
 		.take()
 		.unwrap_or_else(|| Err(String::from("the handshake never finished")))
@@ -251,13 +253,16 @@ fn listen(conn: &Rc<Conn>) {
 			message.received(&Uint8Array::new(&buffer).to_vec());
 		}
 	});
-	conn.socket
+	conn
+		.socket
 		.set_onmessage(Some(message.as_ref().unchecked_ref()));
 	message.forget();
 	// An error is always followed by the close event.
 	let close = Rc::clone(conn);
 	let close = Closure::<dyn FnMut()>::new(move || close.closed());
-	conn.socket.set_onclose(Some(close.as_ref().unchecked_ref()));
+	conn
+		.socket
+		.set_onclose(Some(close.as_ref().unchecked_ref()));
 	close.forget();
 }
 
@@ -296,8 +301,8 @@ pub(crate) fn redial(wake: Option<Wake>) -> Receiver<(Client, Welcome)> {
 async fn sleep(delay: Duration) {
 	let timer = Promise::new(&mut |resolve, _reject| {
 		if let Some(window) = web_sys::window() {
-			let _ = window
-				.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, millis(delay));
+			let _ =
+				window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, millis(delay));
 		}
 	});
 	let _ = JsFuture::from(timer).await;

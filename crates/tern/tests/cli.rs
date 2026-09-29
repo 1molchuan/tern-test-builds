@@ -113,7 +113,8 @@ fn ok(socket: &Path, args: &[&str]) -> String {
 /// What `tern ARGS… --json` printed, parsed.
 fn json_of(socket: &Path, args: &[&str]) -> Value {
 	let text = ok(socket, args);
-	serde_json::from_str(&text).unwrap_or_else(|e| panic!("tern {args:?} printed no JSON ({e}): {text}"))
+	serde_json::from_str(&text)
+		.unwrap_or_else(|e| panic!("tern {args:?} printed no JSON ({e}): {text}"))
 }
 
 /// The next structure the window gets from the daemon.
@@ -245,7 +246,13 @@ fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
 	let inspect = json_of(&d.socket, &["inspect", "--json"]);
 	let clients = inspect["clients"].as_array().expect("clients");
 	assert!(clients.iter().any(|c| c["kind"] == "window"), "{inspect:#}");
-	assert!(inspect["panes"].as_array().expect("panes").iter().any(|p| p["pane"] == shell));
+	assert!(
+		inspect["panes"]
+			.as_array()
+			.expect("panes")
+			.iter()
+			.any(|p| p["pane"] == shell)
+	);
 
 	// Events flow once the feed is subscribed: another client connecting
 	// shows it.
@@ -271,13 +278,16 @@ fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
 	let new = created["block"].as_u64().expect("the new block");
 	let layout = next_layout(&window);
 	let split = &layout["tabs"][0]["root"]["Split"];
-	assert_eq!((&split["axis"], &split["a"], &split["b"]), (
-		&json!("Row"),
-		&json!({ "Leaf": shell }),
-		&json!({ "Leaf": new })
-	));
+	assert_eq!(
+		(&split["axis"], &split["a"], &split["b"]),
+		(&json!("Row"), &json!({ "Leaf": shell }), &json!({ "Leaf": new }))
+	);
 	assert_eq!(layout["tabs"][0]["focus"], shell, "the focus stays");
-	let saved = layout["panes"].as_array().expect("panes").iter().find(|p| p["id"] == new);
+	let saved = layout["panes"]
+		.as_array()
+		.expect("panes")
+		.iter()
+		.find(|p| p["id"] == new);
 	assert_eq!(saved.map(|p| &p["command"]), Some(&json!("sh -c 'echo hello-$((6*7)); exit 3'")));
 	assert!(
 		window.take_terminal(new, Config::default()).is_some(),
@@ -354,7 +364,9 @@ fn a_real_window_shows_a_scripted_split_and_keeps_it_when_it_publishes() {
 	session.set_wake(Arc::new(|| {}));
 	let shell = session.focus_id().expect("the window's first block");
 	frames_until(&mut session, &[shell]);
-	eventually("the window's structure in the daemon", || (listed(&d.socket) == [shell]).then_some(()));
+	eventually("the window's structure in the daemon", || {
+		(listed(&d.socket) == [shell]).then_some(())
+	});
 
 	// A split a script makes shows in the window with its program's output.
 	let split = ok(&d.socket, &[

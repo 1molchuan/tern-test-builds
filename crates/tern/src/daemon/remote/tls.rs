@@ -6,16 +6,21 @@
 //! (`host_key`, PKCS#8, mode 0600; `host_cert.der`). Clients pin the SHA-256
 //! of the certificate's `SubjectPublicKeyInfo`, shown as `SHA256:<base64>`,
 //! so a regenerated certificate over the same key keeps the pin.
+//!
+//! The same key is the host's iroh identity: its 32-byte seed is the iroh
+//! `SecretKey`, its public key the `EndpointId`, so a fingerprint follows
+//! from an endpoint id ([`endpoint_fingerprint`]) and pinning one pins the
+//! other.
 
+use std::{io, sync::Arc, time::Duration};
 #[cfg(all(unix, not(target_os = "ios")))]
 use std::{os::unix::fs::OpenOptionsExt as _, path::Path};
-use std::{io, sync::Arc, time::Duration};
 
 use base64::Engine as _;
-use parking_lot::Mutex;
 #[cfg(all(unix, not(target_os = "ios")))]
-use quinn::crypto::rustls::QuicServerConfig;
-use quinn::{IdleTimeout, TransportConfig, VarInt, crypto::rustls::QuicClientConfig};
+use noq::crypto::rustls::QuicServerConfig;
+use noq::{IdleTimeout, TransportConfig, VarInt, crypto::rustls::QuicClientConfig};
+use parking_lot::Mutex;
 #[cfg(all(unix, not(target_os = "ios")))]
 use rcgen::PublicKeyData as _;
 #[cfg(all(unix, not(target_os = "ios")))]
@@ -29,13 +34,25 @@ use rustls::{
 };
 use sha2::{Digest as _, Sha256};
 
+use super::conn::Conn;
+
 /// The ALPN protocol both sides speak.
 pub(super) const ALPN: &[u8] = b"tern";
 /// The exporter label the SSH proof binds ([`exporter`]).
 const EXPORTER_LABEL: &[u8] = b"EXPORTER-tern-auth";
 /// How often an idle connection says it is alive (keeps NAT bindings and
 /// notices a dead path).
-const KEEP_ALIVE: Duration = Duration::from_secs(2);
+pub(super) const KEEP_ALIVE: Duration = Duration::from_secs(2);
+/// The DER of an Ed25519 `SubjectPublicKeyInfo` before its 32 key bytes
+/// (RFC 8410).
+const ED25519_SPKI: [u8; 12] =
+	[0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
+/// The DER of an Ed25519 PKCS#8 key from its algorithm to its seed: the
+/// algorithm identifier, then the private key's octet string holding the
+/// 32-byte seed's (RFC 8410; v1 and v2 documents alike).
+#[cfg(all(unix, not(target_os = "ios")))]
+const ED25519_PKCS8_SEED: [u8; 11] =
+	[0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
 
 /// The server's identity: its key and certificate (the service side, which
 /// iOS never runs).
@@ -47,6 +64,8 @@ pub(super) struct HostKey {
 	cert:        CertificateDer<'static>,
 	/// `SHA256:…` of the public key.
 	fingerprint: String,
+	/// The Ed25519 seed (the iroh secret key).
+	seed:        [u8; 32],
 }
 
 #[cfg(all(unix, not(target_os = "ios")))]
@@ -78,14 +97,45 @@ impl HostKey {
 			std::fs::write(&cert_path, cert.as_ref())?;
 			cert
 		};
-		let fingerprint = fingerprint(&key.subject_public_key_info());
-		Ok(Self { key: key.serialize_der(), cert, fingerprint })
+		let spki = key.subject_public_key_info();
+		let fingerprint = fingerprint(&spki);
+		let der = key.serialize_der();
+		let seed = seed(&der)
+			.filter(|seed| {
+				let public = iroh::SecretKey::from_bytes(seed).public();
+				spki.strip_prefix(&ED25519_SPKI[..]) == Some(public.as_bytes().as_slice())
+			})
+			.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not an Ed25519 key"))?;
+		Ok(Self { key: der, cert, fingerprint, seed })
 	}
 
 	/// `SHA256:…` of the public key: what clients pin.
 	pub(super) fn fingerprint(&self) -> &str {
 		&self.fingerprint
 	}
+
+	/// The key as the iroh endpoint's secret key.
+	pub(super) fn secret_key(&self) -> iroh::SecretKey {
+		iroh::SecretKey::from_bytes(&self.seed)
+	}
+}
+
+/// The 32-byte seed in the DER of an Ed25519 PKCS#8 key.
+#[cfg(all(unix, not(target_os = "ios")))]
+fn seed(der: &[u8]) -> Option<[u8; 32]> {
+	let at = der
+		.windows(ED25519_PKCS8_SEED.len())
+		.position(|w| w == ED25519_PKCS8_SEED)?
+		+ ED25519_PKCS8_SEED.len();
+	der.get(at..at + 32)?.try_into().ok()
+}
+
+/// `SHA256:…` of the host key whose public half is endpoint id `id`: the
+/// fingerprint a host reached by that id presents when reached directly.
+pub(super) fn endpoint_fingerprint(id: &[u8; 32]) -> String {
+	let mut spki = ED25519_SPKI.to_vec();
+	spki.extend_from_slice(id);
+	fingerprint(&spki)
 }
 
 /// Writes `bytes` to a new file only its owner can read.
@@ -115,7 +165,8 @@ fn provider() -> Arc<CryptoProvider> {
 
 /// Transport settings: keep-alives, the idle timeout that declares a path
 /// dead, and stream limits (`uni`: how many streams the peer may open
-/// toward us at once).
+/// toward us at once). iroh connections get the same through
+/// [`super::overlay::transport`].
 fn transport(idle: Duration, bidi: u32, uni: u32) -> Arc<TransportConfig> {
 	let mut config = TransportConfig::default();
 	config.keep_alive_interval(Some(KEEP_ALIVE));
@@ -133,7 +184,7 @@ fn transport(idle: Duration, bidi: u32, uni: u32) -> Arc<TransportConfig> {
 /// # Errors
 /// When rustls rejects the key.
 #[cfg(all(unix, not(target_os = "ios")))]
-pub(super) fn server_config(host: &HostKey, idle: Duration) -> io::Result<quinn::ServerConfig> {
+pub(super) fn server_config(host: &HostKey, idle: Duration) -> io::Result<noq::ServerConfig> {
 	let tls_error = |e: rustls::Error| io::Error::other(e.to_string());
 	let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(host.key.clone()));
 	let mut tls = rustls::ServerConfig::builder_with_provider(provider())
@@ -145,25 +196,25 @@ pub(super) fn server_config(host: &HostKey, idle: Duration) -> io::Result<quinn:
 	tls.alpn_protocols = vec![ALPN.to_vec()];
 	tls.max_early_data_size = u32::MAX;
 	let quic = QuicServerConfig::try_from(tls).map_err(|e| io::Error::other(e.to_string()))?;
-	let mut config = quinn::ServerConfig::with_crypto(Arc::new(quic));
+	let mut config = noq::ServerConfig::with_crypto(Arc::new(quic));
 	config.transport_config(transport(idle, 2, 0));
 	Ok(config)
 }
 
-/// The client's QUIC settings: the server must present `expected` (a
-/// pinned fingerprint; `None` accepts nothing), and whatever it presented is
-/// left in `seen` for the error message. Session tickets are kept, so a
+/// The client's QUIC settings: the server must present one of `trusted`
+/// (fingerprints; none accepts nothing), and whatever it presented is left
+/// in `seen` for the error message. Session tickets are kept, so a
 /// reconnect resumes and can send its hello as 0-RTT.
 ///
 /// # Errors
 /// When rustls cannot build the configuration.
 pub(super) fn client_config(
-	expected: Option<String>,
+	trusted: Vec<String>,
 	seen: Arc<Mutex<Option<String>>>,
 	idle: Duration,
-) -> io::Result<quinn::ClientConfig> {
+) -> io::Result<noq::ClientConfig> {
 	let provider = provider();
-	let verifier = Pinned { expected, seen, provider: Arc::clone(&provider) };
+	let verifier = Pinned { trusted, seen, provider: Arc::clone(&provider) };
 	let mut tls = rustls::ClientConfig::builder_with_provider(provider)
 		.with_protocol_versions(&[&rustls::version::TLS13])
 		.map_err(|e| io::Error::other(e.to_string()))?
@@ -173,17 +224,17 @@ pub(super) fn client_config(
 	tls.alpn_protocols = vec![ALPN.to_vec()];
 	tls.enable_early_data = true;
 	let quic = QuicClientConfig::try_from(tls).map_err(|e| io::Error::other(e.to_string()))?;
-	let mut config = quinn::ClientConfig::new(Arc::new(quic));
+	let mut config = noq::ClientConfig::new(Arc::new(quic));
 	config.transport_config(transport(idle, 0, 1 << 16));
 	Ok(config)
 }
 
-/// Accepts exactly the pinned key; the certificate's other contents (names,
-/// validity) mean nothing here.
+/// Accepts exactly the trusted keys; the certificate's other contents
+/// (names, validity) mean nothing here.
 #[derive(Debug)]
 struct Pinned {
-	/// The pinned fingerprint.
-	expected: Option<String>,
+	/// The pinned fingerprint, or those vouched for by endpoint ids.
+	trusted:  Vec<String>,
 	/// What the server presented.
 	seen:     Arc<Mutex<Option<String>>>,
 	/// Signature algorithms for the handshake signature.
@@ -201,7 +252,7 @@ impl ServerCertVerifier for Pinned {
 	) -> Result<ServerCertVerified, rustls::Error> {
 		let cert = ParsedCertificate::try_from(end_entity)?;
 		let presented = fingerprint(cert.subject_public_key_info().as_ref());
-		let trusted = self.expected.as_deref() == Some(presented.as_str());
+		let trusted = self.trusted.contains(&presented);
 		*self.seen.lock() = Some(presented);
 		if trusted {
 			Ok(ServerCertVerified::assertion())
@@ -246,11 +297,11 @@ impl ServerCertVerifier for Pinned {
 ///
 /// # Errors
 /// When the handshake has not completed.
-pub(super) fn exporter(conn: &quinn::Connection) -> io::Result<[u8; 32]> {
+pub(super) fn exporter(conn: &Conn) -> io::Result<[u8; 32]> {
 	let mut out = [0; 32];
-	conn
-		.export_keying_material(&mut out, EXPORTER_LABEL, b"")
-		.map_err(|_| io::Error::other("no keying material for this connection"))?;
+	if !conn.export_keying_material(&mut out, EXPORTER_LABEL, b"") {
+		return Err(io::Error::other("no keying material for this connection"));
+	}
 	Ok(out)
 }
 
@@ -279,5 +330,9 @@ mod tests {
 		// The certificate carries the fingerprinted key.
 		let cert = ParsedCertificate::try_from(&remade.cert).expect("parses");
 		assert_eq!(fingerprint(cert.subject_public_key_info().as_ref()), first.fingerprint);
+		// The iroh identity is the same key: its endpoint id pins what a
+		// direct connection presents.
+		let id = remade.secret_key().public();
+		assert_eq!(endpoint_fingerprint(id.as_bytes()), first.fingerprint);
 	}
 }

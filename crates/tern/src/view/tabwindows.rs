@@ -167,10 +167,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 		app.tab_window.tab = Some(want);
 		app.render();
 	}
-	let shown = app
-		.session
-		.tab()
-		.map(|t| TabKey::of(&app.session, t.id));
+	let shown = app.session.tab().map(|t| TabKey::of(&app.session, t.id));
 	let own = match app.tab_window.tab.clone() {
 		Some(own) => own,
 		None => {
@@ -222,7 +219,12 @@ pub fn close_requested(app: &mut Tern) {
 	if app.tab_window.window.is_none() || !app.session.attached() {
 		return;
 	}
-	let Some(index) = app.tab_window.tab.as_ref().and_then(|t| t.find(&app.session)) else {
+	let Some(index) = app
+		.tab_window
+		.tab
+		.as_ref()
+		.and_then(|t| t.find(&app.session))
+	else {
 		return;
 	};
 	app.session.close_tab(index);
@@ -241,8 +243,7 @@ fn show(app: &Tern, host: &mut Host, tab: TabKey) {
 		window.show(true);
 		return;
 	}
-	let mut session =
-		Session::new(app.session.settings.clone(), crate::session::home_dir(), false);
+	let mut session = Session::new(app.session.settings.clone(), crate::session::home_dir(), false);
 	session.attach_daemon();
 	let mut tern = Tern::new(session);
 	tern.tab_window.want = Some(tab);

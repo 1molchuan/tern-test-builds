@@ -145,7 +145,11 @@ impl Choice {
 
 	/// The slot for appearance `dark`.
 	const fn slot(&mut self, dark: bool) -> &mut Option<String> {
-		if dark { &mut self.dark } else { &mut self.light }
+		if dark {
+			&mut self.dark
+		} else {
+			&mut self.light
+		}
 	}
 }
 
@@ -210,7 +214,9 @@ fn profile_name(raw: &std::ffi::OsStr) -> Option<String> {
 	let lead = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
 	let valid = name.len() <= 64
 		&& name.bytes().next().is_some_and(lead)
-		&& name.bytes().all(|b| lead(b) || matches!(b, b'.' | b'_' | b'-'))
+		&& name
+			.bytes()
+			.all(|b| lead(b) || matches!(b, b'.' | b'_' | b'-'))
 		&& !name.ends_with('.')
 		&& !reserved;
 	(valid && name != "default").then(|| name.to_owned())
@@ -407,17 +413,14 @@ impl Themes {
 	/// keep omp's defaults.
 	pub fn hear(&mut self, heard: &mut Heard, palette: &ProgramPalette) -> bool {
 		let names = [&palette.dark_name, &palette.light_name];
-		if self.source.is_none()
-			|| (heard.version == palette.version && heard.names.iter().eq(names))
+		if self.source.is_none() || (heard.version == palette.version && heard.names.iter().eq(names))
 		{
 			return false;
 		}
 		*heard = Heard { version: palette.version, names: names.map(Option::clone) };
 		let (len, before) = (self.list.len(), self.omp.clone());
-		let sides = [
-			(true, &palette.dark_name, &palette.dark),
-			(false, &palette.light_name, &palette.light),
-		];
+		let sides =
+			[(true, &palette.dark_name, &palette.dark), (false, &palette.light_name, &palette.light)];
 		for (dark, name, colors) in sides {
 			let Some(name) = name else {
 				// omp names one theme when it shows it whatever the
@@ -447,7 +450,9 @@ impl Themes {
 			.map(|(k, v)| (k.clone(), Value::String(v.clone())))
 			.partition(|(k, _)| matches!(k.as_str(), "pageBg" | "cardBg" | "infoBg"));
 		let (dark, variant) = derive(&Json { vars: BTreeMap::new(), colors, export });
-		self.list.push(Theme { name: name.to_owned(), dark, variant, path: None });
+		self
+			.list
+			.push(Theme { name: name.to_owned(), dark, variant, path: None });
 		self.list.sort_by(|a, b| a.name.cmp(&b.name));
 	}
 
@@ -952,8 +957,7 @@ mod tests {
 			("PI_CODING_AGENT_DIR", "/h/.omp/profiles/work/agent"),
 		];
 		assert_eq!(resolve(&inherited), at("/h/.omp/agent", None));
-		let own =
-			[home, ("OMP_PROFILE", ""), ("PI_PROFILE", "work"), ("PI_CODING_AGENT_DIR", "/x")];
+		let own = [home, ("OMP_PROFILE", ""), ("PI_PROFILE", "work"), ("PI_CODING_AGENT_DIR", "/x")];
 		assert_eq!(resolve(&own), at("/x", None));
 	}
 
@@ -1094,8 +1098,8 @@ mod tests {
 	#[test]
 	fn a_pinned_name_beats_omps_choice_which_beats_the_default() {
 		let mut themes = Themes::builtin();
-		themes.omp = choice("theme:\n  dark: dark-nord\n  light: light-arctic\n", &themes.list)
-			.expect("yaml");
+		themes.omp =
+			choice("theme:\n  dark: dark-nord\n  light: light-arctic\n", &themes.list).expect("yaml");
 		let name = |i: usize| themes.get(i).map(|t| t.name.clone());
 		assert_eq!(name(themes.chosen(true, None)).as_deref(), Some("dark-nord"));
 		assert_eq!(name(themes.chosen(false, None)).as_deref(), Some("light-arctic"));

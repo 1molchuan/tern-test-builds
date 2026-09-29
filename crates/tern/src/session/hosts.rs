@@ -30,14 +30,14 @@ use web_time::Instant;
 #[cfg(not(target_arch = "wasm32"))]
 use super::{DEFAULT_SPACE, Toast};
 use super::{PathBuf, Session, Space};
-use crate::daemon::{
-	client::{Client, LinkState},
-	identity::Identity,
-};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::daemon::{
 	client::Welcome,
 	remote::{self, ConnectError, HostSpec},
+};
+use crate::daemon::{
+	client::{Client, LinkState},
+	identity::Identity,
 };
 
 /// A host's slot in the session (the top byte of its tagged ids).
@@ -99,7 +99,9 @@ pub fn names_machine_of(hosts: &[Host], host: HostId, name: &str) -> bool {
 /// one is the other's short name (`box` and `box.lan`).
 fn same_host(a: &str, b: &str) -> bool {
 	let short = |s: &str| s.split('.').next().unwrap_or(s).to_owned();
-	a.eq_ignore_ascii_case(b) || a.eq_ignore_ascii_case(&short(b)) || short(a).eq_ignore_ascii_case(b)
+	a.eq_ignore_ascii_case(b)
+		|| a.eq_ignore_ascii_case(&short(b))
+		|| short(a).eq_ignore_ascii_case(b)
 }
 
 /// Where a host is.
@@ -372,7 +374,9 @@ impl Session {
 	/// Host `host`'s daemon client when it is remote and attached (the Files
 	/// pane browses its trees through it).
 	pub fn files_client(&self, host: HostId) -> Option<Client> {
-		(!on_this_machine(host)).then(|| self.host(host).and_then(|h| h.client.clone())).flatten()
+		(!on_this_machine(host))
+			.then(|| self.host(host).and_then(|h| h.client.clone()))
+			.flatten()
 	}
 
 	/// A fresh id on host `host` (from its daemon's block).
@@ -544,7 +548,20 @@ impl Session {
 	) -> Result<HostId, String> {
 		let id = self.register_host(parse(address)?, Some(Show::Saved))?;
 		self.attach_host(id, client, welcome);
+		self.name_by_identity(id);
 		Ok(id)
+	}
+
+	/// Calls host `id`, when reached by endpoint id, what its verified hop
+	/// says it is (`user@host`) rather than by the id.
+	fn name_by_identity(&mut self, id: HostId) {
+		if let Some(h) = self.host_mut(id)
+			&& h.spec.as_ref().is_some_and(|s| s.endpoint_id().is_some())
+			&& let Some(hop) = h.identity.as_ref().and_then(|i| i.hops.last())
+			&& !hop.host.is_empty()
+		{
+			h.name = format!("{}@{}", hop.user, hop.host);
+		}
 	}
 
 	/// Adds remote host `spec` in the first free slot, not connected yet;
@@ -555,7 +572,7 @@ impl Session {
 			.ok_or_else(|| String::from("too many hosts"))?;
 		self.hosts.push(Host {
 			id,
-			name: spec.host.clone(),
+			name: spec.name(),
 			kind: HostKind::Remote(spec.to_string()),
 			state: HostState::Connecting,
 			identity: None,
@@ -721,6 +738,7 @@ impl Session {
 				Ok((client, welcome)) => {
 					let first = self.host(host).is_some_and(|h| h.show == Some(Show::Saved));
 					self.attach_host(host, client, welcome);
+					self.name_by_identity(host);
 					// iOS runs nothing locally: its placeholder session (a pane
 					// explaining that shells run on hosts) goes once one attaches;
 					// it comes back only when no host's session is left.

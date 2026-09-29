@@ -21,17 +21,16 @@
 //!   host).
 //! - `remote hosts`: the palette's Hosts scope.
 //! - `remote switch <name>`, `remote disconnect <name>`.
-//! - `remote rtt <name> <ms>|off`: host `<name>`'s link round trip as its
-//!   panes see it (predictive echo guesses above 30 ms and underlines its
-//!   guesses above 80 ms); `off` goes back to the link's own.
-//! - `remote peer-join <name> <identity>`: someone else attached to the
-//!   current session's host from machine `<name>` as `<identity>` (a
-//!   tailnet login, `alice@github`), as another window there would be:
-//!   presence shows them. `remote peer-leave <name>`: they detach.
-//! - `remote hold <name>`: output already on its way from host `<name>`
-//!   lands, then the rest is held back, as if the link stalled (the echo of
-//!   what is typed next is still on its way); `remote release <name>` lets
-//!   it through.
+//! - `remote rtt <name> <ms>|off`: host `<name>`'s link round trip as its panes
+//!   see it (predictive echo guesses above 30 ms and underlines its guesses
+//!   above 80 ms); `off` goes back to the link's own.
+//! - `remote peer-join <name> <identity>`: someone else attached to the current
+//!   session's host from machine `<name>` as `<identity>` (a tailnet login,
+//!   `alice@github`), as another window there would be: presence shows
+//!   them. `remote peer-leave <name>`: they detach.
+//! - `remote hold <name>`: output already on its way from host `<name>` lands,
+//!   then the rest is held back, as if the link stalled (the echo of what is
+//!   typed next is still on its way); `remote release <name>` lets it through.
 
 use std::{fmt, time::Duration};
 
@@ -239,8 +238,7 @@ impl Remote {
 			},
 			Self::Rtt(name, ms) => {
 				let id = host(app, name)?;
-				app.session
-					.set_host_rtt(id, ms.map(Duration::from_millis));
+				app.session.set_host_rtt(id, ms.map(Duration::from_millis));
 			},
 			Self::Hold(name, true) => {
 				let id = host(app, name)?;

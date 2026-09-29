@@ -140,7 +140,7 @@ termview draws the pane as **segments**: runs of grid rows with fixed row height
 A surface's root has three optional children with fixed ids:
 
 - `main`: the flowing document (omp's transcript). It scrolls with the pane.
-- `dock`: sticky at the pane's bottom edge while the surface is live (omp's editor, status line, HUDs, working indicator). It is removed on close. The pane's scroll view lays out `main` above it and keeps the tail visible (tail-lock) until the user scrolls up.
+- `dock`: sticky at the pane's bottom edge while the surface is live (omp's editor, status line, HUDs, working indicator). It is removed on close. The pane's scroll view lays out `main` above it and keeps the tail visible (tail-lock) until the user scrolls up; a plain Return in an editor in `dock` (omp sending a prompt) tail-locks it again.
 - `layer`: overlays (§8.7), floating above everything and removed on close.
 
 **Aside** (feature `aside`). A `prefs` node in an inline surface's `layer` is a sheet docked at the pane's right edge, not an overlay: the pane reserves the width of the terminal's own settings sheet for it (Tern: the width the user dragged its Settings sheet to, 440 px by default; at most 60 % of the pane), the grid rows, `main` and `dock` end beside it, and the program gets the narrower `cols` in a `resize`. The transcript stays live and scrollable next to the sheet; keys still go wherever the program's `focus` says. Closing the node (or the surface) gives the width back. omp's `/settings` opens this way when the terminal advertises `aside`, and as a screen surface's `main` (a full page over the pane) otherwise.

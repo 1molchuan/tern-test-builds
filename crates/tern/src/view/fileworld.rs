@@ -2,25 +2,25 @@
 //! Commands act on the focused file block, else the newest file block of
 //! the current tab.
 //!
-//! - `file open <path> [split|beside|tab|preview] [<line>[:<col>]]
-//!   [nowait]`: opens a file ([`file::open`]); a relative path names a
-//!   fixture in `goldens/fixtures/files`, else resolves like other
-//!   fixtures. Waits until it loaded and highlighted unless `nowait`.
-//! - `file scratch <name> [split|…] [nowait]`: copies fixture `<name>` into
-//!   a fresh temp directory and opens the copy (goldens that edit, save or
-//!   change the file on disk never touch the committed fixture).
-//! - `file fixture large|longline|mdlong|huge|bin4g|git|gitmd|editorconfig|readonly
-//!   [split|…] [nowait]`: generates a fixture into the temp directory
-//!   (large ones are cached) and opens it. `large`: 1 000 000 lines of
-//!   Rust-ish code (~42 MB); `longline`: one 5 MB minified JavaScript
-//!   line; `mdlong`: a long Markdown document; `huge`: a 600 MiB log
-//!   (read-only past the editable limit); `bin4g`: a sparse 4 GiB binary
-//!   (paged as hex; marked records every 256 MiB, taking no disk space
-//!   beyond them); `git`: `sample.rs` in a repository with added, changed and
-//!   deleted lines; `gitmd`: `notes.md` there with a changed paragraph and
-//!   table row, a deleted list item and an added task; `editorconfig`: a
-//!   file under an `.editorconfig` asking for two-space indents;
-//!   `readonly`: a file without write permission.
+//! - `file open <path> [split|beside|tab|preview] [<line>[:<col>]] [nowait]`:
+//!   opens a file ([`file::open`]); a relative path names a fixture in
+//!   `goldens/fixtures/files`, else resolves like other fixtures. Waits until
+//!   it loaded and highlighted unless `nowait`.
+//! - `file scratch <name> [split|…] [nowait]`: copies fixture `<name>` into a
+//!   fresh temp directory and opens the copy (goldens that edit, save or change
+//!   the file on disk never touch the committed fixture).
+//! - `file fixture
+//!   large|longline|mdlong|huge|bin4g|git|gitmd|editorconfig|readonly [split|…]
+//!   [nowait]`: generates a fixture into the temp directory (large ones are
+//!   cached) and opens it. `large`: 1 000 000 lines of Rust-ish code (~42 MB);
+//!   `longline`: one 5 MB minified JavaScript line; `mdlong`: a long Markdown
+//!   document; `huge`: a 600 MiB log (read-only past the editable limit);
+//!   `bin4g`: a sparse 4 GiB binary (paged as hex; marked records every 256
+//!   MiB, taking no disk space beyond them); `git`: `sample.rs` in a repository
+//!   with added, changed and deleted lines; `gitmd`: `notes.md` there with a
+//!   changed paragraph and table row, a deleted list item and an added task;
+//!   `editorconfig`: a file under an `.editorconfig` asking for two-space
+//!   indents; `readonly`: a file without write permission.
 //! - `file mode rendered|source|hex|image|text`: [`EditorHost::mode`].
 //! - `file goto <line>[:<col>]` (1-based).
 //! - `file offset <byte>` (decimal or `0x…`): the hex view's ⌃G.
@@ -28,31 +28,31 @@
 //!   primary; `a == b` is a caret).
 //! - `file zoom fit|100|actual|<pct> [<x> <y>]`: the image view's zoom,
 //!   anchored at viewport point (`x`, `y`).
-//! - `file find "<query>" [regex] [case]`: opens the find bar searching
-//!   (the hex view's when the block shows hex; `file wait` then waits for
-//!   its count).
+//! - `file find "<query>" [regex] [case]`: opens the find bar searching (the
+//!   hex view's when the block shows hex; `file wait` then waits for its
+//!   count).
 //! - `file save`, `file disk "<text>"` (overwrites the file on disk: the
 //!   watcher reloads it or raises a conflict), `file delete-on-disk`.
-//! - `file menu more`: opens the block's `⋯` menu; `file choose <action>`:
-//!   runs a `⋯` menu action (`wrap`, `hex`, …) as choosing it would.
-//! - `file change <n> hover|toggle|revert|stage`: git change `n` (0-based)
-//!   of the code view: its hover bar, its old lines shown or hidden inline,
-//!   reverted (one undoable edit), or staged into the index (settles once
-//!   the hub answered and the diff landed).
-//! - `file peek <line>:<col>` (1-based): what a force click on the code
-//!   view's text there does (the link or path under it peeks; see
-//!   [`super::quicklook`]); fails when no link or path is there. Settles
-//!   once the peek's text loaded and highlighted.
-//! - `file wait saved`: settles once no save runs and no auto-save delay
-//!   is pending (the hub answers on its own thread, in real time).
+//! - `file menu more`: opens the block's `⋯` menu; `file choose <action>`: runs
+//!   a `⋯` menu action (`wrap`, `hex`, …) as choosing it would.
+//! - `file change <n> hover|toggle|revert|stage`: git change `n` (0-based) of
+//!   the code view: its hover bar, its old lines shown or hidden inline,
+//!   reverted (one undoable edit), or staged into the index (settles once the
+//!   hub answered and the diff landed).
+//! - `file peek <line>:<col>` (1-based): what a force click on the code view's
+//!   text there does (the link or path under it peeks; see
+//!   [`super::quicklook`]); fails when no link or path is there. Settles once
+//!   the peek's text loaded and highlighted.
+//! - `file wait saved`: settles once no save runs and no auto-save delay is
+//!   pending (the hub answers on its own thread, in real time).
 //! - `file autosave off|focus|<ms>`: the auto-save setting
 //!   ([`crate::settings::AutoSave`]), as the preferences set it.
 //! - `file wait`: settles once every file block of the tab loaded and
 //!   highlighted, and its git changes are current.
 //! - `file wait loaded`: runs one frame once every file block of the tab
-//!   loaded, highlighted or not (a shot then shows what the capture's own
-//!   wait for the viewport's highlighting brings). Both fail when the tab
-//!   has no file block.
+//!   loaded, highlighted or not (a shot then shows what the capture's own wait
+//!   for the viewport's highlighting brings). Both fail when the tab has no
+//!   file block.
 
 use std::{
 	io::Write,
@@ -264,8 +264,12 @@ impl std::fmt::Display for File {
 			Self::Loaded => write!(f, "file wait loaded"),
 			Self::Saved => write!(f, "file wait saved"),
 			Self::AutoSave(crate::settings::AutoSave::Off) => write!(f, "file autosave off"),
-			Self::AutoSave(crate::settings::AutoSave::OnFocusChange) => write!(f, "file autosave focus"),
-			Self::AutoSave(crate::settings::AutoSave::AfterDelay(ms)) => write!(f, "file autosave {ms}"),
+			Self::AutoSave(crate::settings::AutoSave::OnFocusChange) => {
+				write!(f, "file autosave focus")
+			},
+			Self::AutoSave(crate::settings::AutoSave::AfterDelay(ms)) => {
+				write!(f, "file autosave {ms}")
+			},
 			Self::Peek(line, col) => write!(f, "file peek {line}:{col}"),
 		}
 	}
@@ -285,7 +289,12 @@ impl File {
 			)
 		};
 		let (head, rest) = words.split_first().ok_or_else(usage)?;
-		let first = || rest.first().copied().ok_or_else(|| format!("file {head} takes an argument"));
+		let first = || {
+			rest
+				.first()
+				.copied()
+				.ok_or_else(|| format!("file {head} takes an argument"))
+		};
 		// Placement and `nowait` words after the first argument.
 		let placement = |words: &[&str]| -> Result<(How, bool, Vec<String>), String> {
 			let (mut how, mut wait, mut other) = (How::Default, true, Vec::new());
@@ -307,7 +316,11 @@ impl File {
 				let at = match other.as_slice() {
 					[] => None,
 					[pos] => Some(position(pos).ok_or_else(|| format!("file open: bad line {pos:?}"))?),
-					_ => return Err(String::from("file open takes <path> [split|tab|preview] [line[:col]] [nowait]")),
+					_ => {
+						return Err(String::from(
+							"file open takes <path> [split|tab|preview] [line[:col]] [nowait]",
+						));
+					},
 				};
 				let path = fixture_path(&spec, &resolve);
 				Self::Open { spec, path, how, at, wait }
@@ -316,7 +329,9 @@ impl File {
 				let name = first()?.to_owned();
 				let (how, wait, other) = placement(&rest[1..])?;
 				if !other.is_empty() || name.contains('/') {
-					return Err(String::from("file scratch takes a fixture name [split|tab|preview] [nowait]"));
+					return Err(String::from(
+						"file scratch takes a fixture name [split|tab|preview] [nowait]",
+					));
 				}
 				Self::Scratch(name, how, wait)
 			},
@@ -340,7 +355,8 @@ impl File {
 				_ => return Err(String::from("file mode takes rendered, source, hex, image or text")),
 			}),
 			"goto" => {
-				let (line, col) = position(first()?).ok_or_else(|| String::from("file goto takes <line>[:<col>]"))?;
+				let (line, col) =
+					position(first()?).ok_or_else(|| String::from("file goto takes <line>[:<col>]"))?;
 				Self::Goto(line, col)
 			},
 			"offset" => {
@@ -364,7 +380,8 @@ impl File {
 			},
 			"zoom" => {
 				let zoom = first()?.to_owned();
-				zoom_of(&zoom).ok_or_else(|| String::from("file zoom takes fit, 100, actual or a percentage"))?;
+				zoom_of(&zoom)
+					.ok_or_else(|| String::from("file zoom takes fit, 100, actual or a percentage"))?;
 				let at = match &rest[1..] {
 					[] => None,
 					[x, y] => Some([
@@ -423,7 +440,8 @@ impl File {
 					"off" => AutoSave::Off,
 					"focus" => AutoSave::OnFocusChange,
 					ms => AutoSave::AfterDelay(
-						ms.parse().map_err(|_| String::from("file autosave takes off, focus or <ms>"))?,
+						ms.parse()
+							.map_err(|_| String::from("file autosave takes off, focus or <ms>"))?,
 					),
 				})
 			},
@@ -479,16 +497,21 @@ impl File {
 				file::goto(app, id, line.saturating_sub(1), col.unwrap_or(1).saturating_sub(1));
 			},
 			Self::Offset(at) => {
-				let HexMut { ui, view, .. } = app.hex(id).ok_or_else(|| fail(String::from("no hex view")))?;
+				let HexMut { ui, view, .. } = app
+					.hex(id)
+					.ok_or_else(|| fail(String::from("no hex view")))?;
 				view.goto(ui, *at);
 			},
 			Self::Select(sels) => {
 				{
-					let CodeMut { ui, view, doc } =
-						app.code(id, 0).ok_or_else(|| fail(String::from("no code view")))?;
+					let CodeMut { ui, view, doc } = app
+						.code(id, 0)
+						.ok_or_else(|| fail(String::from("no code view")))?;
 					let len = doc.text.len();
 					let primary = sels.len() - 1;
-					let sels = sels.iter().map(|&(a, b)| Selection::new(a.min(len), b.min(len)));
+					let sels = sels
+						.iter()
+						.map(|&(a, b)| Selection::new(a.min(len), b.min(len)));
 					view.set_selections(ui, &doc, Selections::new(sels, primary));
 					view.focus(ui);
 				}
@@ -496,33 +519,53 @@ impl File {
 			},
 			Self::Zoom(zoom, at) => {
 				let zoom = zoom_of(zoom).unwrap_or(Zoom::Fit);
-				let EditorMut { ui, view, .. } = app.editor(id).ok_or_else(|| fail(String::from("no file block")))?;
-				let image = view.image_mut().ok_or_else(|| fail(String::from("no image view")))?;
+				let EditorMut { ui, view, .. } = app
+					.editor(id)
+					.ok_or_else(|| fail(String::from("no file block")))?;
+				let image = view
+					.image_mut()
+					.ok_or_else(|| fail(String::from("no image view")))?;
 				image.zoom(ui, zoom, at.map(|[x, y]| [x as f32, y as f32]));
 			},
 			Self::Find { query, case, .. }
-				if app.session.pane(id).and_then(Pane::file).is_some_and(|b| b.mode == Mode::Hex) =>
+				if app
+					.session
+					.pane(id)
+					.and_then(Pane::file)
+					.is_some_and(|b| b.mode == Mode::Hex) =>
 			{
-				let HexMut { ui, view, .. } = app.hex(id).ok_or_else(|| fail(String::from("no hex view")))?;
+				let HexMut { ui, view, .. } = app
+					.hex(id)
+					.ok_or_else(|| fail(String::from("no hex view")))?;
 				view.find_mut().opts.case = *case;
-				view.find_mut().show(ui, stencil_editor::find::Mode::Find, false, Some(query));
+				view
+					.find_mut()
+					.show(ui, stencil_editor::find::Mode::Find, false, Some(query));
 				view.find_changed(ui);
 			},
 			Self::Find { query, regex, case } => {
 				{
-					let CodeMut { ui, view, doc } =
-						app.code(id, 0).ok_or_else(|| fail(String::from("no code view")))?;
+					let CodeMut { ui, view, doc } = app
+						.code(id, 0)
+						.ok_or_else(|| fail(String::from("no code view")))?;
 					view.search(ui, &doc, query, *case, *regex);
 				}
 				app.selection_changed(id);
 			},
 			Self::Peek(line, col) => {
 				let found = {
-					let CodeMut { ui, view, doc } = app.code(id, 0).ok_or_else(|| fail(String::from("no code view")))?;
-					let at = stencil_editor::file::offset_at(&doc.text, line.saturating_sub(1), col.saturating_sub(1));
+					let CodeMut { ui, view, doc } = app
+						.code(id, 0)
+						.ok_or_else(|| fail(String::from("no code view")))?;
+					let at = stencil_editor::file::offset_at(
+						&doc.text,
+						line.saturating_sub(1),
+						col.saturating_sub(1),
+					);
 					view.link_box(ui, &doc, at)
 				};
-				let (target, rect) = found.ok_or_else(|| fail(format!("no link or path at {line}:{col}")))?;
+				let (target, rect) =
+					found.ok_or_else(|| fail(format!("no link or path at {line}:{col}")))?;
 				if !app.peek(id, &target, rect) {
 					return Err(fail(format!("nothing to peek at {line}:{col}")));
 				}
@@ -554,7 +597,9 @@ impl File {
 				let no = || fail(format!("no git change {n}"));
 				match act {
 					ChangeAct::Hover | ChangeAct::Toggle => {
-						let CodeMut { ui, view, doc } = app.code(id, 0).ok_or_else(|| fail(String::from("no code view")))?;
+						let CodeMut { ui, view, doc } = app
+							.code(id, 0)
+							.ok_or_else(|| fail(String::from("no code view")))?;
 						if *n >= view.hunks().len() {
 							return Err(no());
 						}
@@ -566,21 +611,31 @@ impl File {
 					},
 					ChangeAct::Revert => {
 						let changes = {
-							let CodeMut { view, doc, .. } = app.code(id, 0).ok_or_else(|| fail(String::from("no code view")))?;
+							let CodeMut { view, doc, .. } = app
+								.code(id, 0)
+								.ok_or_else(|| fail(String::from("no code view")))?;
 							view.revert_change(&doc, *n).ok_or_else(no)?
 						};
 						stencil_editor::apply_edit(app, id, changes, stencil_textbuf::EditKind::Replace);
 					},
 					ChangeAct::Stage => {
 						let hunk = {
-							let CodeMut { view, doc, .. } = app.code(id, 0).ok_or_else(|| fail(String::from("no code view")))?;
-							view.stage_change(&doc, *n).ok_or_else(|| fail(format!("git change {n} cannot be staged")))?
+							let CodeMut { view, doc, .. } = app
+								.code(id, 0)
+								.ok_or_else(|| fail(String::from("no code view")))?;
+							view
+								.stage_change(&doc, *n)
+								.ok_or_else(|| fail(format!("git change {n} cannot be staged")))?
 						};
 						app.stage(id, hunk);
 					},
 				}
 				app.render();
-				return Ok(if matches!(act, ChangeAct::Revert | ChangeAct::Stage) { loaded } else { Settle::After(SETTLED_MS) });
+				return Ok(if matches!(act, ChangeAct::Revert | ChangeAct::Stage) {
+					loaded
+				} else {
+					Settle::After(SETTLED_MS)
+				});
 			},
 			Self::Open { .. }
 			| Self::Scratch(..)
@@ -597,7 +652,9 @@ impl File {
 
 /// `<line>[:<col>]`.
 fn position(word: &str) -> Option<(u32, Option<u32>)> {
-	let (line, col) = word.split_once(':').map_or((word, None), |(l, c)| (l, Some(c)));
+	let (line, col) = word
+		.split_once(':')
+		.map_or((word, None), |(l, c)| (l, Some(c)));
 	let col = match col {
 		Some(c) => Some(c.parse().ok()?),
 		None => None,
@@ -611,21 +668,43 @@ fn zoom_of(word: &str) -> Option<Zoom> {
 		"fit" => Some(Zoom::Fit),
 		"100" => Some(Zoom::Hundred),
 		"actual" => Some(Zoom::Actual),
-		_ => word.trim_end_matches('%').parse::<f32>().ok().filter(|p| *p > 0.0).map(Zoom::Percent),
+		_ => word
+			.trim_end_matches('%')
+			.parse::<f32>()
+			.ok()
+			.filter(|p| *p > 0.0)
+			.map(Zoom::Percent),
 	}
 }
 
 /// A path as written: absolute as is, else a committed fixture when one
 /// has that name, else resolved like other fixtures.
 fn fixture_path(spec: &str, resolve: impl Fn(&str) -> PathBuf) -> PathBuf {
-	let committed = Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURES).join(spec);
-	if Path::new(spec).is_absolute() || !committed.exists() { resolve(spec) } else { committed }
+	let committed = Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join(FIXTURES)
+		.join(spec);
+	if Path::new(spec).is_absolute() || !committed.exists() {
+		resolve(spec)
+	} else {
+		committed
+	}
 }
 
 /// Opens `path` per `how` at `at`.
-fn open(app: &mut Tern, path: &Path, how: How, at: Option<(u32, Option<u32>)>) -> Result<(), CommandError> {
-	let open = Open { file: FileRef::local(path), line: at.map(|a| a.0), col: at.and_then(|a| a.1), how: how.place() };
-	file::open(app, open).ok_or_else(|| CommandError::Failed(format!("{} did not open", path.display())))?;
+fn open(
+	app: &mut Tern,
+	path: &Path,
+	how: How,
+	at: Option<(u32, Option<u32>)>,
+) -> Result<(), CommandError> {
+	let open = Open {
+		file: FileRef::local(path),
+		line: at.map(|a| a.0),
+		col:  at.and_then(|a| a.1),
+		how:  how.place(),
+	};
+	file::open(app, open)
+		.ok_or_else(|| CommandError::Failed(format!("{} did not open", path.display())))?;
 	app.render();
 	Ok(())
 }
@@ -633,7 +712,12 @@ fn open(app: &mut Tern, path: &Path, how: How, at: Option<(u32, Option<u32>)>) -
 /// The file block commands act on: the focused one, else the newest file
 /// block of the current tab.
 fn target(app: &Tern) -> Option<u64> {
-	file::focused(app).or_else(|| blocks(app).into_iter().max_by_key(|&(_, at)| at).map(|(id, _)| id))
+	file::focused(app).or_else(|| {
+		blocks(app)
+			.into_iter()
+			.max_by_key(|&(_, at)| at)
+			.map(|(id, _)| id)
+	})
 }
 
 /// The current tab's file blocks, with when each was focused.
@@ -655,9 +739,9 @@ fn settled(app: &Tern) -> bool {
 
 /// Whether every file block of the current tab loaded (or failed).
 fn all_loaded(app: &Tern) -> bool {
-	blocks(app)
-		.iter()
-		.all(|&(id, _)| file::load(app, id).is_some_and(|l| !matches!(l, Load::Opening | Load::Loading { .. })))
+	blocks(app).iter().all(|&(id, _)| {
+		file::load(app, id).is_some_and(|l| !matches!(l, Load::Opening | Load::Loading { .. }))
+	})
 }
 
 /// The path block `id` shows.
@@ -671,13 +755,18 @@ fn path_of(app: &Tern, id: u64) -> Result<PathBuf, CommandError> {
 
 /// Waits (real time) for a change on disk to reach the block.
 fn disk_wait() -> Settle<Tern> {
-	*UNTIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now() + DISK_WAIT);
+	*UNTIL
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now() + DISK_WAIT);
 	Settle::Until { done: disk_done, then: SETTLED_MS }
 }
 
 /// Whether the disk change's wait ended.
 fn disk_done(_app: &Tern) -> bool {
-	UNTIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_none_or(|t| Instant::now() >= t)
+	UNTIL
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner)
+		.is_none_or(|t| Instant::now() >= t)
 }
 
 /// The temp directory fixtures are generated into.
@@ -714,7 +803,9 @@ fn make_writable(dir: &Path) -> std::io::Result<()> {
 /// Copies committed fixture `name` into a fresh directory; returns the
 /// copy.
 fn scratch(name: &str) -> std::io::Result<PathBuf> {
-	let from = Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURES).join(name);
+	let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join(FIXTURES)
+		.join(name);
 	let to = fresh(name)?.join(name);
 	std::fs::copy(&from, &to)?;
 	Ok(to)
@@ -723,7 +814,9 @@ fn scratch(name: &str) -> std::io::Result<PathBuf> {
 /// Generates fixture `name` (see the module docs); returns the file to
 /// open.
 fn generate(name: &str) -> std::io::Result<PathBuf> {
-	let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURES).join("sample.rs");
+	let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join(FIXTURES)
+		.join("sample.rs");
 	match name {
 		"large" => cached("large.rs", large),
 		"longline" => cached("longline.min.js", longline),
@@ -736,7 +829,11 @@ fn generate(name: &str) -> std::io::Result<PathBuf> {
 				let mut out = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&part)?);
 				let (mut written, mut n) = (0u64, 0u64);
 				while written < 600 << 20 {
-					let line = format!("{n:09}  INFO worker-{} request served in {} ms, cache hit\n", n % 64, n % 997);
+					let line = format!(
+						"{n:09}  INFO worker-{} request served in {} ms, cache hit\n",
+						n % 64,
+						n % 997
+					);
 					out.write_all(line.as_bytes())?;
 					written += line.len() as u64;
 					n += 1;
@@ -777,7 +874,9 @@ fn generate(name: &str) -> std::io::Result<PathBuf> {
 			lines.splice(40..40, ["// Added line one.", "// Added line two."]);
 		}),
 		"gitmd" => {
-			let notes = Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURES).join("notes.md");
+			let notes = Path::new(env!("CARGO_MANIFEST_DIR"))
+				.join(FIXTURES)
+				.join("notes.md");
 			committed("gitmd", &notes, |lines| {
 				// A changed paragraph line (11), a deleted list item (17), an
 				// added task (after 28) and a changed table row (36).
@@ -791,10 +890,15 @@ fn generate(name: &str) -> std::io::Result<PathBuf> {
 			let dir = fresh("editorconfig")?;
 			std::fs::write(
 				dir.join(".editorconfig"),
-				"root = true\n\n[*]\nindent_style = space\nindent_size = 2\nend_of_line = lf\ninsert_final_newline = true\n",
+				"root = true\n\n[*]\nindent_style = space\nindent_size = 2\nend_of_line = \
+				 lf\ninsert_final_newline = true\n",
 			)?;
 			let path = dir.join("config.rs");
-			std::fs::write(&path, "fn main() {\n  let indent = \"two spaces\";\n  if true {\n    println!(\"{indent}\");\n  }\n}\n")?;
+			std::fs::write(
+				&path,
+				"fn main() {\n  let indent = \"two spaces\";\n  if true {\n    \
+				 println!(\"{indent}\");\n  }\n}\n",
+			)?;
 			Ok(path)
 		},
 		"readonly" => {
@@ -811,20 +915,35 @@ fn generate(name: &str) -> std::io::Result<PathBuf> {
 
 /// Fixture `from` committed in a fresh repository `name`, then changed in
 /// the worktree by `edit` (on its lines); returns the file to open.
-fn committed(name: &str, from: &Path, edit: impl FnOnce(&mut Vec<&str>)) -> std::io::Result<PathBuf> {
+fn committed(
+	name: &str,
+	from: &Path,
+	edit: impl FnOnce(&mut Vec<&str>),
+) -> std::io::Result<PathBuf> {
 	let dir = fresh(name)?;
 	let path = dir.join(from.file_name().unwrap_or_default());
 	std::fs::copy(from, &path)?;
 	let git = |args: &[&str]| -> std::io::Result<()> {
 		let ok = std::process::Command::new("git")
-			.args(["-c", "user.name=Tern", "-c", "user.email=tern@example.com", "-c", "commit.gpgsign=false"])
+			.args([
+				"-c",
+				"user.name=Tern",
+				"-c",
+				"user.email=tern@example.com",
+				"-c",
+				"commit.gpgsign=false",
+			])
 			.args(args)
 			.current_dir(&dir)
 			.stdout(std::process::Stdio::null())
 			.stderr(std::process::Stdio::null())
 			.status()?
 			.success();
-		if ok { Ok(()) } else { Err(std::io::Error::other(format!("git {}", args.join(" ")))) }
+		if ok {
+			Ok(())
+		} else {
+			Err(std::io::Error::other(format!("git {}", args.join(" "))))
+		}
 	};
 	git(&["init", "-q"])?;
 	git(&["add", "."])?;
@@ -838,7 +957,10 @@ fn committed(name: &str, from: &Path, edit: impl FnOnce(&mut Vec<&str>)) -> std:
 
 /// `tern-fixtures/<file>` in the temp directory, written by `write` unless
 /// it is there already.
-fn cached(file: &str, write: fn(&mut dyn Write) -> std::io::Result<()>) -> std::io::Result<PathBuf> {
+fn cached(
+	file: &str,
+	write: fn(&mut dyn Write) -> std::io::Result<()>,
+) -> std::io::Result<PathBuf> {
 	let path = temp("tern-fixtures")?.join(file);
 	if path.metadata().is_ok_and(|m| m.len() > 0) {
 		return Ok(path);
@@ -856,12 +978,14 @@ fn cached(file: &str, write: fn(&mut dyn Write) -> std::io::Result<()>) -> std::
 fn large(out: &mut dyn Write) -> std::io::Result<()> {
 	const SHAPES: [&str; 8] = [
 		"\t/// Returns the {i}th value, doubled when it is even.",
-		"\tpub fn value_{i}(&self, x: u64) -> Option<u64> {{ self.items.get({i} % 64).map(|v| v * x) }}",
+		"\tpub fn value_{i}(&self, x: u64) -> Option<u64> {{ self.items.get({i} % 64).map(|v| v * \
+		 x) }}",
 		"\tlet name_{i}: &str = \"item {i} of the large fixture\"; // a string",
 		"\tif count_{i} >= 0x{i:x} && flag {{ total += {i}.5_f64 as u64; }} else {{ total -= 1; }}",
 		"\t#[inline] const LIMIT_{i}: usize = {i} << 2; /* block comment */",
 		"\tmatch state {{ State::Ready => run({i}), State::Busy(n) => wait(n + {i}), _ => {{}} }}",
-		"\tfor (k, v) in map_{i}.iter().filter(|(k, _)| k.len() > 3) {{ println!(\"{{k}}={{v}}\"); }}",
+		"\tfor (k, v) in map_{i}.iter().filter(|(k, _)| k.len() > 3) {{ println!(\"{{k}}={{v}}\"); \
+		 }}",
 		"",
 	];
 	for i in 0..1_000_000u32 {
@@ -874,7 +998,15 @@ fn large(out: &mut dyn Write) -> std::io::Result<()> {
 			continue;
 		}
 		let shape = SHAPES[(i as usize * 7 + (i as usize / 40)) % SHAPES.len()];
-		writeln!(out, "{}", shape.replace("{i}", &i.to_string()).replace("{i:x}", &format!("{i:x}")).replace("{{", "{").replace("}}", "}"))?;
+		writeln!(
+			out,
+			"{}",
+			shape
+				.replace("{i}", &i.to_string())
+				.replace("{i:x}", &format!("{i:x}"))
+				.replace("{{", "{")
+				.replace("}}", "}")
+		)?;
 	}
 	Ok(())
 }
@@ -885,7 +1017,8 @@ fn longline(out: &mut dyn Write) -> std::io::Result<()> {
 	let mut i = 0u32;
 	while n < 5_000_000 {
 		let chunk = format!(
-			"function f{i}(a,b){{var c=a+b*{i};if(c>{i}){{return\"v{i}\"+c}}for(var k=0;k<a.length;k++){{b[k]=a[k]^{i}}}return c}};"
+			"function f{i}(a,b){{var c=a+b*{i};if(c>{i}){{return\"v{i}\"+c}}for(var \
+			 k=0;k<a.length;k++){{b[k]=a[k]^{i}}}return c}};"
 		);
 		out.write_all(chunk.as_bytes())?;
 		n += chunk.len();

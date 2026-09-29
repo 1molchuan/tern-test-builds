@@ -17,8 +17,6 @@
 //! its own user before it says anything, since anyone could have created
 //! the name first.
 
-use std::{io, path::Path};
-
 #[cfg(unix)]
 use std::{
 	fs::File,
@@ -31,6 +29,7 @@ use std::{
 	},
 	path::PathBuf,
 };
+use std::{io, path::Path};
 
 #[cfg(windows)]
 mod pipe;
@@ -41,6 +40,7 @@ pub(in crate::daemon) mod sid;
 /// `ssh-agent`).
 #[cfg(unix)]
 pub(in crate::daemon) use std::os::unix::net::UnixStream as Stream;
+
 /// A connection to the daemon (or to another local service, like
 /// `ssh-agent`).
 #[cfg(windows)]
@@ -227,7 +227,8 @@ pub(in crate::daemon) fn peer_uid(stream: &impl AsRawFd) -> io::Result<libc::uid
 }
 
 /// The process at the other end of `stream`: on the client side, the
-/// daemon (to stop it when it is another build's, [`super::client::Client::replace`]).
+/// daemon (to stop it when it is another build's,
+/// [`super::client::Client::replace`]).
 ///
 /// # Errors
 /// When the system call fails, or the platform does not say.

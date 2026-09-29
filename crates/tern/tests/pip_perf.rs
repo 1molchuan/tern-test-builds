@@ -52,7 +52,12 @@ fn distinct(s: &Json) -> f64 {
 		.into_iter()
 		.flatten()
 		.map(|f| {
-			let mut paths: Vec<&str> = f["restyled"].as_array().into_iter().flatten().filter_map(Json::as_str).collect();
+			let mut paths: Vec<&str> = f["restyled"]
+				.as_array()
+				.into_iter()
+				.flatten()
+				.filter_map(Json::as_str)
+				.collect();
 			paths.sort_unstable();
 			paths.dedup();
 			paths.len() as f64
@@ -64,14 +69,22 @@ fn distinct(s: &Json) -> f64 {
 fn centre(session: &mut Session<Tern>) -> (f64, f64) {
 	let dump = run(session, "dump .tn-pane.pip").expect("dump");
 	let r = &dump["elements"][0]["rect"];
-	let at = |i: usize| r[i].as_f64().unwrap_or_else(|| panic!("no PiP box: {dump}"));
+	let at = |i: usize| {
+		r[i]
+			.as_f64()
+			.unwrap_or_else(|| panic!("no PiP box: {dump}"))
+	};
 	(at(0) + at(2) / 2.0, at(1) + at(3) / 2.0)
 }
 
 /// Drags the card from its centre by (`dx`, `dy`) and back to (`bx`, `by`)
 /// from it, [`MOVES`] frames each way, and releases it there. Returns the
 /// press frame's, every move frame's and the release's `perf since`.
-fn drag(session: &mut Session<Tern>, (dx, dy): (f64, f64), (bx, by): (f64, f64)) -> (Json, Vec<Json>, Json) {
+fn drag(
+	session: &mut Session<Tern>,
+	(dx, dy): (f64, f64),
+	(bx, by): (f64, f64),
+) -> (Json, Vec<Json>, Json) {
 	let (x, y) = centre(session);
 	run(session, &format!("move {x} {y}"));
 	run(session, "wait 200");
@@ -133,7 +146,12 @@ fn dragging_a_pip_stays_within_the_frame_budget() {
 
 	let mut restyled: Vec<f64> = moves.iter().map(distinct).collect();
 	restyled.sort_by(f64::total_cmp);
-	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss, reason = "few frames")]
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		clippy::cast_precision_loss,
+		reason = "few frames"
+	)]
 	let p95 = restyled[((restyled.len() as f64 * 0.95).ceil() as usize).min(restyled.len()) - 1];
 	let laid = moves.iter().map(|s| max(s, "laidOut")).fold(0.0, f64::max);
 	let over: u64 = [&press, &lift, &release]
@@ -142,8 +160,8 @@ fn dragging_a_pip_stays_within_the_frame_budget() {
 		.map(|s| s["threadOver8ms"].as_u64().unwrap_or(0))
 		.sum();
 	eprintln!(
-		"pip perf: moves restyled p95 {p95} max {} laidOut {laid}; press restyled {} laidOut {}; release restyled {} \
-		 laidOut {}; over 8 ms {over}",
+		"pip perf: moves restyled p95 {p95} max {} laidOut {laid}; press restyled {} laidOut {}; \
+		 release restyled {} laidOut {}; over 8 ms {over}",
 		restyled.last().copied().unwrap_or(0.0),
 		press_restyled,
 		press_laid,

@@ -16,12 +16,12 @@
 //!   (`stencil_tern::daemon::remote`).
 //! - `tern web serve [--listen ADDR:PORT] [--token FILE] [--assets DIR]
 //!   [--allow-origin ORIGIN]… [--access FILE]` serves the web client and the
-//!   daemon to browsers: its wire protocol and the scripting commands as
-//!   JSON, over WebSockets (`stencil_tern::daemon::web`).
+//!   daemon to browsers: its wire protocol and the scripting commands as JSON,
+//!   over WebSockets (`stencil_tern::daemon::web`).
 //! - `tern whoami [--json]` prints the identity chain of the pane it runs in.
 //! - `tern ls|inspect|new|split|run|move|rename|focus|close|kill|wait|
-//!   keep-open|send|capture|process|events …` script the sessions through
-//!   the daemon; every window follows live (`tern ls --help`,
+//!   keep-open|send|capture|process|events …` script the sessions through the
+//!   daemon; every window follows live (`tern ls --help`,
 //!   `stencil_tern::daemon::cli`).
 //! - `tern open [--split right|down|--tab|--preview] [--wait]
 //!   PATH[:LINE[:COL]]…` shows files in file blocks beside the block it runs
@@ -45,9 +45,7 @@ fn main() -> ExitCode {
 		#[cfg(not(target_arch = "wasm32"))]
 		Some("whoami") => stencil_tern::daemon::whoami(),
 		#[cfg(not(target_arch = "wasm32"))]
-		Some(command) if stencil_tern::daemon::cli::handles(command) => {
-			stencil_tern::daemon::cli::main()
-		},
+		Some(command) if stencil_tern::daemon::cli::handles(command) => stencil_tern::daemon::cli::main(),
 		_ => stencil_tern::view::world::main(),
 	}
 }

@@ -15,7 +15,9 @@
 //!
 //! A pane the daemon restored after it crashed comes marked `restored`: it
 //! runs a login shell now, so the window drops the agent command the
-//! structure still names. When this machine's daemon goes away the window
+//! structure still names. An agent pane the daemon relaunched (resuming its
+//! omp session) comes unmarked and keeps its command. When this machine's
+//! daemon goes away the window
 //! redials it (starting it again once: it restores its saved state) with a
 //! backoff from [`REDIAL_FIRST`] to [`REDIAL_MOST`], and re-attaches to the
 //! one that answers without a restart of the app.
@@ -160,11 +162,11 @@ pub(crate) struct SavedTab {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct SavedPane {
 	/// Id.
-	pub(crate) id:      u64,
+	pub(crate) id:       u64,
 	/// Working directory.
-	pub(crate) cwd:     PathBuf,
+	pub(crate) cwd:      PathBuf,
 	/// An agent block's command.
-	pub(crate) command: Option<String>,
+	pub(crate) command:  Option<String>,
 	/// A browser block's address (`None`: a terminal; older structures
 	/// have no browser blocks).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -897,11 +899,17 @@ impl Session {
 	fn note_changed_tabs(&mut self, host: HostId, s: &Structure) {
 		let mine = self.structure(host);
 		for tab in &s.tabs {
-			let same = mine.tabs.iter().find(|t| t.id == tab.id).is_some_and(|t| {
-				t.name == tab.name && t.root == tab.root && t.zoomed == tab.zoomed
-			});
+			let same = mine
+				.tabs
+				.iter()
+				.find(|t| t.id == tab.id)
+				.is_some_and(|t| t.name == tab.name && t.root == tab.root && t.zoomed == tab.zoomed);
 			if !same {
-				*self.attached.changed.entry(tagged(host, tab.id)).or_default() += 1;
+				*self
+					.attached
+					.changed
+					.entry(tagged(host, tab.id))
+					.or_default() += 1;
 			}
 		}
 	}
@@ -909,7 +917,8 @@ impl Session {
 	/// The others attached to host `host`'s daemon (windows, scripts,
 	/// remote clients), in the order they came.
 	pub fn peers(&self, host: HostId) -> &[ClientInfo] {
-		self.attached
+		self
+			.attached
 			.presence
 			.get(&host)
 			.map_or(&[], |p| p.peers.as_slice())
@@ -1033,14 +1042,20 @@ mod tests {
 		let web = s.new_browser("https://example.com/");
 		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
 		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let kinds: Vec<(u64, Option<&str>)> =
-			back.panes.iter().map(|p| (p.id, p.browser.as_deref())).collect();
+		let kinds: Vec<(u64, Option<&str>)> = back
+			.panes
+			.iter()
+			.map(|p| (p.id, p.browser.as_deref()))
+			.collect();
 		assert_eq!(kinds, [(native(shell), None), (native(web), Some("https://example.com/"))]);
 		// A terminal pane writes no browser field, so structures without
 		// browser blocks read the same everywhere.
 		let old = r#"{"id":1,"cwd":"/tmp","command":null}"#;
 		let pane: SavedPane = serde_json::from_str(old).expect("an older pane parses");
 		assert_eq!(pane.browser, None);
-		assert!(!json.contains(&format!(r#""id":{},"cwd":"/tmp","command":null,"browser""#, native(shell))));
+		assert!(
+			!json
+				.contains(&format!(r#""id":{},"cwd":"/tmp","command":null,"browser""#, native(shell)))
+		);
 	}
 }

@@ -63,7 +63,8 @@ impl FileRef {
 
 	/// The directory holding the file (none for a note).
 	pub fn dir(&self) -> PathBuf {
-		self.path
+		self
+			.path
 			.parent()
 			.map_or_else(|| self.path.clone(), Path::to_path_buf)
 	}
@@ -661,17 +662,28 @@ impl Session {
 			self.switch_host(file.host);
 		}
 		let rendered = self.settings.files.markdown_rendered;
-		let goto = open.line.map(|l| (l.saturating_sub(1), open.col.unwrap_or(1).saturating_sub(1)));
+		let goto = open
+			.line
+			.map(|l| (l.saturating_sub(1), open.col.unwrap_or(1).saturating_sub(1)));
 		let opened = match open.how {
 			Where::Default | Where::Preview => {
 				let preview = open.how == Where::Preview;
-				if let Some(id) = self.tab_blocks().into_iter().find(|&id| self.shows(id, file)) {
+				if let Some(id) = self
+					.tab_blocks()
+					.into_iter()
+					.find(|&id| self.shows(id, file))
+				{
 					if !preview {
 						self.focus(id);
 					}
 					Opened { id, fresh: false }
 				} else if let Some(id) = (!preview)
-					.then(|| self.file_block_ids().into_iter().find(|&id| self.shows(id, file)))
+					.then(|| {
+						self
+							.file_block_ids()
+							.into_iter()
+							.find(|&id| self.shows(id, file))
+					})
 					.flatten()
 				{
 					// Open in another tab: reveal it there.
@@ -752,7 +764,8 @@ impl Session {
 	/// The focused, else the most recently focused, file block of the
 	/// active tab: the file the file tree follows.
 	pub fn active_file(&self) -> Option<FileRef> {
-		self.active_file_block()
+		self
+			.active_file_block()
 			.and_then(|id| self.pane(id))
 			.and_then(Pane::file)
 			.map(|b| b.file.clone())
@@ -764,7 +777,8 @@ impl Session {
 		if self.pane(tab.focus).and_then(Pane::file).is_some() {
 			return Some(tab.focus);
 		}
-		self.tab_blocks()
+		self
+			.tab_blocks()
 			.into_iter()
 			.filter_map(|id| Some((id, self.pane(id)?.file()?.focused_at)))
 			.max_by_key(|&(_, at)| at)
@@ -773,7 +787,8 @@ impl Session {
 
 	/// Every file block showing `file`, in every tab.
 	pub fn blocks_showing(&self, file: &FileRef) -> Vec<u64> {
-		self.panes
+		self
+			.panes
 			.iter()
 			.filter(|p| p.file().is_some_and(|b| &b.file == file))
 			.map(|p| p.id)
@@ -782,7 +797,8 @@ impl Session {
 
 	/// Every file block's id.
 	pub fn file_block_ids(&self) -> Vec<u64> {
-		self.panes
+		self
+			.panes
 			.iter()
 			.filter(|p| p.file().is_some())
 			.map(|p| p.id)
@@ -882,7 +898,11 @@ impl Session {
 		else {
 			return false;
 		};
-		let next = if forward { block.forward.pop() } else { block.back.pop() };
+		let next = if forward {
+			block.forward.pop()
+		} else {
+			block.back.pop()
+		};
 		let Some(next) = next else {
 			return false;
 		};
@@ -962,7 +982,8 @@ impl Session {
 	/// The daemon client of every attached host, for the file hub links
 	/// (a host without one — this machine without a daemon — is absent).
 	pub fn file_links(&self) -> Vec<(HostId, crate::daemon::client::Client)> {
-		self.hosts
+		self
+			.hosts
 			.iter()
 			.filter_map(|h| Some((h.id, h.client.clone()?)))
 			.collect()
@@ -975,7 +996,8 @@ impl Session {
 
 	/// Whether pane `id` is a file block showing `file`.
 	fn shows(&self, id: u64, file: &FileRef) -> bool {
-		self.pane(id)
+		self
+			.pane(id)
 			.and_then(Pane::file)
 			.is_some_and(|b| &b.file == file)
 	}
@@ -1051,7 +1073,9 @@ impl Session {
 	pub fn new_note(&mut self) -> Option<u64> {
 		let id = self.new_note_id();
 		let file = FileRef::note(self.current_host(), &id);
-		self.open_file(&Open::new(file, Where::Beside)).map(|o| o.id)
+		self
+			.open_file(&Open::new(file, Where::Beside))
+			.map(|o| o.id)
 	}
 
 	/// A fresh note id: 128 random bits in hex (a fixed sequence in
@@ -1143,7 +1167,11 @@ mod tests {
 		assert_eq!(q.id, p.id);
 		// The first edit pins it; the next preview gets a block of its own.
 		s.set_file_dirty(p.id, true);
-		assert!(s.pane(p.id).and_then(Pane::file).is_some_and(|b| !b.preview));
+		assert!(
+			s.pane(p.id)
+				.and_then(Pane::file)
+				.is_some_and(|b| !b.preview)
+		);
 		let r = open(&mut s, "/tmp/p3.rs", Where::Preview);
 		assert_ne!(r.id, p.id);
 	}
@@ -1179,7 +1207,11 @@ mod tests {
 		s.set_file_dirty(a.id, true);
 		let b = open(&mut s, "/tmp/b.rs", Where::Replace(a.id));
 		assert_ne!(b.id, a.id);
-		assert!(s.pane(a.id).and_then(Pane::file).is_some_and(|x| x.file == FileRef::local("/tmp/a.rs")));
+		assert!(
+			s.pane(a.id)
+				.and_then(Pane::file)
+				.is_some_and(|x| x.file == FileRef::local("/tmp/a.rs"))
+		);
 	}
 
 	#[test]
@@ -1232,7 +1264,10 @@ mod tests {
 	fn a_note_is_named_by_its_first_heading_or_line() {
 		assert_eq!(note_title(["", "  ", "# Groceries ##", "milk"]).as_deref(), Some("Groceries"));
 		assert_eq!(note_title(["Call **Ana** about `tern`", "## Later"]).as_deref(), Some("Later"));
-		assert_eq!(note_title(["- [ ] buy [oat milk](https://x.y)"]).as_deref(), Some("buy oat milk"));
+		assert_eq!(
+			note_title(["- [ ] buy [oat milk](https://x.y)"]).as_deref(),
+			Some("buy oat milk")
+		);
 		assert_eq!(note_title(["> 1. quoted _item_"]).as_deref(), Some("quoted item"));
 		assert_eq!(note_title(["#hashtag"]).as_deref(), Some("#hashtag"));
 		assert_eq!(note_title(["", "   ", "#", "***"]), None);
@@ -1263,7 +1298,15 @@ mod tests {
 	fn saved_blocks_round_trip() {
 		let mut block = FileBlock::new(FileRef::local("/tmp/notes.md"), true);
 		block.mode = Mode::Source;
-		block.view = ViewState { line: 12, col: 3, sel: Some((10, 0)), top: 4, top_col: 2, dy: 18.5, zoom: None };
+		block.view = ViewState {
+			line:    12,
+			col:     3,
+			sel:     Some((10, 0)),
+			top:     4,
+			top_col: 2,
+			dy:      18.5,
+			zoom:    None,
+		};
 		block.preview = true;
 		let json = serde_json::to_string(&block.saved()).expect("serializes");
 		let back: SavedFile = serde_json::from_str(&json).expect("parses");

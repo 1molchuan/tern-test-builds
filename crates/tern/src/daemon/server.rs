@@ -12,16 +12,9 @@
 //!
 //! The loop also captures what a restarted daemon needs ([`super::state`]):
 //! right after a structure arrives and, while panes write, every few
-//! seconds; a crashed daemon's state is restored before the first window.
+//! seconds, and as `tern daemon` stops on a signal ([`serve_process`]); a
+//! crashed or stopped daemon's state is restored before the first window.
 
-#[cfg(unix)]
-use std::{
-	io::{Read as _, Write as _},
-	os::{
-		fd::{AsRawFd as _, RawFd},
-		unix::net::UnixStream,
-	},
-};
 use std::{
 	collections::{BTreeMap, HashMap},
 	io,
@@ -33,6 +26,14 @@ use std::{
 	},
 	thread,
 	time::{Duration, Instant, SystemTime},
+};
+#[cfg(unix)]
+use std::{
+	io::{Read as _, Write as _},
+	os::{
+		fd::{AsRawFd as _, RawFd},
+		unix::net::UnixStream,
+	},
 };
 
 use stencil_files::{proto as fs, worker::Worker};
@@ -110,9 +111,9 @@ impl Notes {
 	)]
 	fn try_clone(&self) -> io::Result<Self> {
 		Ok(Self {
-			tx:   self.tx.clone(),
+			tx:                self.tx.clone(),
 			#[cfg(unix)]
-			poke: self.poke.try_clone()?,
+			poke:              self.poke.try_clone()?,
 		})
 	}
 
@@ -141,10 +142,7 @@ struct Wakeup {
 }
 
 /// The loop's side of the note channel and the other threads'.
-#[cfg_attr(
-	windows,
-	allow(clippy::unnecessary_wraps, reason = "the Unix wake socket may not open")
-)]
+#[cfg_attr(windows, allow(clippy::unnecessary_wraps, reason = "the Unix wake socket may not open"))]
 fn channel() -> io::Result<(Wakeup, Notes)> {
 	let (tx, rx) = mpsc::channel();
 	#[cfg(unix)]
@@ -232,7 +230,9 @@ impl Pane {
 		match until {
 			Until::Exit => self.exited.map(|status| Ok(Some(status))),
 			Until::Prompt if self.term.screen().at_shell_prompt() => Some(Ok(None)),
-			Until::Prompt => self.exited.map(|_| Err("the program exited without a prompt")),
+			Until::Prompt => self
+				.exited
+				.map(|_| Err("the program exited without a prompt")),
 			Until::Idle(ms) => {
 				let quiet = self.wrote_at.max(since).elapsed();
 				(self.exited.is_some() || quiet >= Duration::from_millis(u64::from(ms)))
@@ -333,26 +333,71 @@ struct Daemon {
 	relay:      Relay,
 }
 
+/// Why the loop ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+	/// No window and nothing running: nothing is left to restore.
+	Idle,
+	/// Polling failed.
+	Failed,
+	/// `tern daemon` was told to stop by this signal.
+	#[cfg(unix)]
+	Stopped(i32),
+}
+
 /// Serves on `socket` until idle; returns at once when another daemon holds
 /// it.
 ///
 /// # Errors
 /// When the socket or its lock cannot be set up.
 pub fn serve(socket: &Path) -> io::Result<()> {
+	serve_with(socket, false).map(drop)
+}
+
+/// Serves on `socket` as the `tern daemon` process: [`serve`], and on Unix
+/// SIGTERM, SIGHUP and SIGINT write the state one last time (kept for the
+/// next daemon) and end it early; the signal that did is returned.
+///
+/// # Errors
+/// When the socket, its lock or the signal handlers cannot be set up.
+pub(super) fn serve_process(socket: &Path) -> io::Result<Option<i32>> {
+	serve_with(socket, true)
+}
+
+/// [`serve`], catching the stop signals when `signals` (a process of its
+/// own) says; the signal that stopped it, if one did.
+fn serve_with(socket: &Path, signals: bool) -> io::Result<Option<i32>> {
 	let Some((claim, listener)) = transport::bind(socket)? else {
-		return Ok(());
+		return Ok(None);
 	};
 	let (wakeup, notes) = channel()?;
+	if signals {
+		#[cfg(unix)]
+		stop::catch(&notes.poke)?;
+	}
 	let mut daemon = Daemon::new(socket, Store::new(state::path(socket)), notes.try_clone()?);
 	accept(listener, notes)?;
 	// Holding the socket, a state file left is a crashed daemon's.
 	if let Some(saved) = daemon.store.load() {
 		daemon.restore(saved);
 	}
-	let clean = daemon.run(wakeup);
-	daemon.store.close(clean);
+	let end = daemon.run(wakeup);
+	#[cfg(unix)]
+	let signal = if let End::Stopped(signal) = end {
+		// The programs die with the daemon: what they showed last is saved
+		// for the next one to restore.
+		if let Some(saved) = daemon.state() {
+			daemon.store.save(saved);
+		}
+		Some(signal)
+	} else {
+		None
+	};
+	#[cfg(windows)]
+	let signal = None;
+	daemon.store.close(end == End::Idle);
 	drop(claim);
-	Ok(())
+	Ok(signal)
 }
 
 /// Starts the accept thread: each window gets a reader thread (requests to
@@ -409,23 +454,23 @@ impl Daemon {
 	fn new(socket: &Path, store: Store, notes: Notes) -> Self {
 		let files = Hub::start(store.journals()).ok();
 		Self {
-			panes:      BTreeMap::new(),
-			clients:    HashMap::new(),
-			waits:      Vec::new(),
-			layout:     None,
+			panes: BTreeMap::new(),
+			clients: HashMap::new(),
+			waits: Vec::new(),
+			layout: None,
 			next_block: 1,
-			theme:      Theme::default(),
-			focused:    None,
-			socket:     socket.to_path_buf(),
-			listings:   HashMap::new(),
-			local:      Identity::local(),
-			surfaces:   SurfaceEnv { enabled: true, dark: true, reduce_motion: false },
-			started:    Instant::now(),
+			theme: Theme::default(),
+			focused: None,
+			socket: socket.to_path_buf(),
+			listings: HashMap::new(),
+			local: Identity::local(),
+			surfaces: SurfaceEnv { enabled: true, dark: true, reduce_motion: false },
+			started: Instant::now(),
 			store,
-			dirty:      false,
-			relaid:     false,
-			saved_at:   None,
-			notes:      Arc::new(notes),
+			dirty: false,
+			relaid: false,
+			saved_at: None,
+			notes: Arc::new(notes),
 			files,
 			notes_told: false,
 			relay: Relay::default(),
@@ -446,9 +491,9 @@ impl Daemon {
 	}
 
 	/// The loop: waits for the pseudoterminals and the notes, applies
-	/// requests, tees output, notices exits, saves the state. True when it
-	/// ended cleanly (idle).
-	fn run(&mut self, mut wakeup: Wakeup) -> bool {
+	/// requests, tees output, notices exits, saves the state, until it
+	/// idles out, polling fails or a stop signal arrives.
+	fn run(&mut self, mut wakeup: Wakeup) -> End {
 		let mut idle_since = Some(Instant::now());
 		loop {
 			// Closed pseudoterminals whose program has not been reaped yet
@@ -462,18 +507,25 @@ impl Daemon {
 				self.idle_wait().map_or(1000, |ms| ms.min(1000))
 			};
 			if !self.wait(&mut wakeup, timeout) {
-				return false;
+				return End::Failed;
+			}
+			#[cfg(unix)]
+			if let Some(signal) = stop::caught() {
+				return End::Stopped(signal);
 			}
 			self.reap();
 			self.answer_waits();
 			self.autosave();
 			// A pane kept open outlives its program until it is killed.
 			let idle = self.clients.is_empty()
-				&& self.panes.values().all(|p| p.exited.is_some() && !p.keep_open);
+				&& self
+					.panes
+					.values()
+					.all(|p| p.exited.is_some() && !p.keep_open);
 			match (idle, idle_since) {
 				(false, _) => idle_since = None,
 				(true, None) => idle_since = Some(Instant::now()),
-				(true, Some(since)) if since.elapsed() >= IDLE_EXIT => return true,
+				(true, Some(since)) if since.elapsed() >= IDLE_EXIT => return End::Idle,
 				(true, Some(_)) => {},
 			}
 		}
@@ -598,9 +650,10 @@ impl Daemon {
 		self.relaid = false;
 	}
 
-	/// What the state file keeps now: the structure, every pane's program,
-	/// directory, sizes, screen and scrollback (`None` until a window sent
-	/// a structure: panes without one are nobody's to restore).
+	/// What the state file keeps now: the structure, every pane's program
+	/// and arguments, directory, sizes, screen and scrollback, and the omp
+	/// session file it reported (`None` until a window sent a structure:
+	/// panes without one are nobody's to restore).
 	fn state(&self) -> Option<State> {
 		let layout = self.layout.clone()?;
 		let panes = self
@@ -608,9 +661,17 @@ impl Daemon {
 			.iter()
 			.map(|(&pane, p)| {
 				let screen = p.term.screen();
+				let omp_session_file = screen
+					.user_vars()
+					.iter()
+					.find(|(name, _)| name == state::OMP_SESSION_VAR)
+					.and_then(|(_, file)| state::session_file(file))
+					.map(str::to_owned);
 				PaneState {
 					pane,
 					program: p.program.clone(),
+					args: p.args.clone(),
+					omp_session_file,
 					cwd: screen
 						.cwd()
 						.unwrap_or(p.cwd.as_path())
@@ -638,24 +699,28 @@ impl Daemon {
 	}
 
 	/// Takes over what a crashed daemon saved: its structure for the next
-	/// window, and each pane afresh, its program as a login shell (with its
-	/// native prompt style) in its last directory at its last size, under its
-	/// saved screen and scrollback (its surfaces closed, read-only there).
-	/// The structure marks the panes restored so windows drop the agent
-	/// commands they named ([`mark_restored`]).
+	/// window, and each pane afresh in its last directory at its last size,
+	/// under its saved screen and scrollback (its surfaces closed, read-only
+	/// there): an agent pane whose omp session file is known resuming it
+	/// ([`state::relaunch`]), any other its program as a login shell (with
+	/// its native prompt style). The structure marks those restored so
+	/// windows drop the agent commands they named ([`mark_restored`]).
 	fn restore(&mut self, saved: State) {
 		self.next_block = self.next_block.max(saved.next_block);
 		if let Some(theme) = wire::decode_theme(&saved.theme) {
 			self.theme = theme;
 		}
-		let args: Vec<String> = profile::SHELL.1.iter().map(|a| (*a).to_owned()).collect();
+		let login: Vec<String> = profile::SHELL.1.iter().map(|a| (*a).to_owned()).collect();
+		let mut restored = Vec::new();
 		for pane in saved.panes {
 			let seed = state::seed(&pane, profile::config(self.theme));
+			let relaunch = state::relaunch(&pane.args, pane.omp_session_file.as_deref());
+			let relaunched = relaunch.is_some();
 			let spawn = Spawn {
 				pane:      pane.pane,
 				cwd:       pane.cwd,
 				program:   pane.program,
-				args:      args.clone(),
+				args:      relaunch.unwrap_or_else(|| login.clone()),
 				cols:      pane.cols,
 				rows:      pane.rows,
 				theme:     Vec::new(),
@@ -664,6 +729,9 @@ impl Daemon {
 			};
 			if self.start(&spawn, pane.identity).is_err() {
 				continue;
+			}
+			if !relaunched {
+				restored.push(pane.pane);
 			}
 			if let Some(p) = self.panes.get_mut(&pane.pane) {
 				p.resize(pane.cols, pane.rows, pane.width, pane.height);
@@ -679,7 +747,6 @@ impl Daemon {
 				}
 			}
 		}
-		let restored: Vec<u64> = self.panes.keys().copied().collect();
 		self.layout = Some(mark_restored(&saved.layout, &restored));
 		self.tell_notes();
 	}
@@ -926,7 +993,9 @@ impl Daemon {
 			},
 			Request::Wait { id, pane, until } => {
 				if self.panes.contains_key(&pane) {
-					self.waits.push(Waiter { client: from, id, pane, until, since: Instant::now() });
+					self
+						.waits
+						.push(Waiter { client: from, id, pane, until, since: Instant::now() });
 				} else {
 					self.send(from, &Reply::Error { id, error: String::from(NO_PANE) });
 				}
@@ -935,7 +1004,11 @@ impl Daemon {
 			Request::File(request) => self.file(from, request),
 			// Scripts drive browsers; windows and remote clients do not.
 			Request::Browser { id, json } => {
-				if self.clients.get(&from).is_some_and(|c| c.kind == ClientKind::Cli) {
+				if self
+					.clients
+					.get(&from)
+					.is_some_and(|c| c.kind == ClientKind::Cli)
+				{
 					let Self { relay, clients, focused, .. } = self;
 					let (to, reply) =
 						relay.ask(from, id, json, |pinned| browser_window(clients, *focused, pinned));
@@ -988,7 +1061,8 @@ impl Daemon {
 		let mut frame: Option<Arc<[u8]>> = None;
 		for client in self.clients.values() {
 			if client.ready && client.events.contains(kind) {
-				let frame = frame.get_or_insert_with(|| Arc::from(Reply::Event(event.clone()).encode()));
+				let frame =
+					frame.get_or_insert_with(|| Arc::from(Reply::Event(event.clone()).encode()));
 				let _ = client.tx.send(Arc::clone(frame));
 			}
 		}
@@ -1092,7 +1166,11 @@ impl Daemon {
 		client.ready = true;
 		if let Some(hub) = &self.files {
 			// Scripts only look; windows edit as the daemon's user could.
-			let access = if client.kind == ClientKind::Cli { Access::View } else { Access::Edit };
+			let access = if client.kind == ClientKind::Cli {
+				Access::View
+			} else {
+				Access::Edit
+			};
 			hub.join(id, access, Sink::Frames(client.tx.clone()));
 		}
 		client.since = SystemTime::now()
@@ -1102,7 +1180,11 @@ impl Daemon {
 		self.next_block += ID_BLOCK;
 		// A script gets no screens: it asks for what it needs.
 		let screens = client.kind != ClientKind::Cli;
-		let count = if screens { u32::try_from(self.panes.len()).unwrap_or(u32::MAX) } else { 0 };
+		let count = if screens {
+			u32::try_from(self.panes.len()).unwrap_or(u32::MAX)
+		} else {
+			0
+		};
 		let mut frames = vec![Reply::Welcome {
 			ids,
 			layout: self.layout.clone(),
@@ -1249,19 +1331,26 @@ impl Daemon {
 /// that said hello last; only local windows that run browser ops
 /// ([`Request::Browsers`]: not a remote client, whose pages are not this
 /// machine's, nor a browser tab of `tern web serve`, which drives none).
-fn browser_window(clients: &HashMap<u64, Client>, focused: Option<u64>, pinned: Option<u64>) -> Option<u64> {
+fn browser_window(
+	clients: &HashMap<u64, Client>,
+	focused: Option<u64>,
+	pinned: Option<u64>,
+) -> Option<u64> {
 	let local = |id: &u64| {
 		clients
 			.get(id)
 			.is_some_and(|c| c.ready && c.kind == ClientKind::Window && c.browsers)
 	};
-	pinned.filter(local).or_else(|| focused.filter(local)).or_else(|| {
-		clients
-			.iter()
-			.filter(|&(id, _)| local(id))
-			.max_by_key(|&(&id, c)| (c.since, id))
-			.map(|(&id, _)| id)
-	})
+	pinned
+		.filter(local)
+		.or_else(|| focused.filter(local))
+		.or_else(|| {
+			clients
+				.iter()
+				.filter(|&(id, _)| local(id))
+				.max_by_key(|&(&id, c)| (c.since, id))
+				.map(|(&id, _)| id)
+		})
 }
 
 /// Pane `pane`'s processes for [`Request::Process`]: the program it
@@ -1275,7 +1364,11 @@ fn process_info(pane: u64, p: &Pane) -> ProcessInfo {
 		.and_then(|g| u32::try_from(g).ok());
 	ProcessInfo {
 		pane,
-		child: p.term.child_pid().filter(|_| alive).and_then(process::describe),
+		child: p
+			.term
+			.child_pid()
+			.filter(|_| alive)
+			.and_then(process::describe),
 		group,
 		foreground: group.and_then(process::describe),
 	}
@@ -1290,7 +1383,10 @@ fn mark_restored(layout: &str, panes: &[u64]) -> String {
 	let Ok(mut value) = serde_json::from_str::<serde_json::Value>(layout) else {
 		return layout.to_owned();
 	};
-	let Some(list) = value.get_mut("panes").and_then(serde_json::Value::as_array_mut) else {
+	let Some(list) = value
+		.get_mut("panes")
+		.and_then(serde_json::Value::as_array_mut)
+	else {
 		return layout.to_owned();
 	};
 	for entry in list {
@@ -1329,11 +1425,20 @@ fn login_shell(args: &[String]) -> (String, Vec<String>) {
 /// modifier other than Shift turns it into a shortcut.
 fn press(term: &mut Terminal, key: Key, mods: Mods) {
 	let shift = mods.contains(Mods::SHIFT);
-	let plain = mods.without(Mods::SHIFT | Mods::CAPS_LOCK | Mods::NUM_LOCK).is_empty();
+	let plain = mods
+		.without(Mods::SHIFT | Mods::CAPS_LOCK | Mods::NUM_LOCK)
+		.is_empty();
 	let (text, shifted_key) = match key {
 		Key::Char(ch) if shift => {
 			let upper = ch.to_uppercase().next().unwrap_or(ch);
-			(if plain { upper.to_string() } else { String::new() }, Some(upper))
+			(
+				if plain {
+					upper.to_string()
+				} else {
+					String::new()
+				},
+				Some(upper),
+			)
 		},
 		Key::Char(ch) if plain => (ch.to_string(), None),
 		_ => (String::new(), None),
@@ -1367,7 +1472,9 @@ fn answer(pane: u64, term: &mut Terminal) -> Vec<Event> {
 			Term::TitleChanged { title, .. } => heard.push(Event::TitleChanged { pane, title }),
 			Term::CwdChanged { path, .. } => heard.push(Event::CwdChanged {
 				pane,
-				cwd: path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+				cwd: path
+					.map(|p| p.to_string_lossy().into_owned())
+					.unwrap_or_default(),
 			}),
 			Term::Bell => heard.push(Event::Bell { pane }),
 			_ => {},
@@ -1457,6 +1564,105 @@ fn retire(workers: Vec<Worker>) {
 #[cfg(unix)]
 const fn pollfd(fd: RawFd) -> libc::pollfd {
 	libc::pollfd { fd, events: libc::POLLIN, revents: 0 }
+}
+
+/// The signals that stop `tern daemon` ([`serve_process`]): a handler
+/// records the signal and pokes the wake socket, which the loop polls, so
+/// it notices at once and the state is written off the handler.
+#[cfg(unix)]
+mod stop {
+	use std::{
+		io,
+		os::{fd::IntoRawFd as _, unix::net::UnixStream},
+		sync::atomic::{AtomicI32, Ordering},
+	};
+
+	/// The signals that stop the daemon.
+	const SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGHUP, libc::SIGINT];
+	/// The wake socket's write end the handler pokes (-1: none yet).
+	static POKE: AtomicI32 = AtomicI32::new(-1);
+	/// The signal caught (0: none).
+	static CAUGHT: AtomicI32 = AtomicI32::new(0);
+
+	/// Installs the handler, poking a handle on `poke` that lives as long as
+	/// the process.
+	///
+	/// # Errors
+	/// When the socket cannot be duplicated or a handler installed.
+	pub(super) fn catch(poke: &UnixStream) -> io::Result<()> {
+		POKE.store(poke.try_clone()?.into_raw_fd(), Ordering::SeqCst);
+		for signal in SIGNALS {
+			// SAFETY: a zeroed `sigaction` is a valid value to fill in; the
+			// handler only does async-signal-safe work (atomics, `send`), and
+			// the pointers passed outlive the calls.
+			let installed = unsafe {
+				let mut action: libc::sigaction = std::mem::zeroed();
+				action.sa_sigaction = handle as extern "C" fn(libc::c_int) as libc::sighandler_t;
+				action.sa_flags = libc::SA_RESTART;
+				libc::sigemptyset(&raw mut action.sa_mask);
+				libc::sigaction(signal, &raw const action, std::ptr::null_mut())
+			};
+			if installed != 0 {
+				return Err(io::Error::last_os_error());
+			}
+		}
+		Ok(())
+	}
+
+	/// The signal caught, if one was.
+	pub(super) fn caught() -> Option<i32> {
+		match CAUGHT.load(Ordering::SeqCst) {
+			0 => None,
+			signal => Some(signal),
+		}
+	}
+
+	/// The handler: records `signal` and wakes the loop, never blocking (a
+	/// full socket has woken it already) and leaving `errno` as it was.
+	extern "C" fn handle(signal: libc::c_int) {
+		CAUGHT.store(signal, Ordering::SeqCst);
+		let fd = POKE.load(Ordering::SeqCst);
+		if fd < 0 {
+			return;
+		}
+		let errno = errno();
+		// SAFETY: `errno` is this thread's; `send` is async-signal-safe and
+		// reads one byte from the stack.
+		unsafe {
+			let saved = errno.map(|e| *e);
+			libc::send(fd, [1_u8].as_ptr().cast(), 1, libc::MSG_DONTWAIT);
+			if let (Some(errno), Some(saved)) = (errno, saved) {
+				*errno = saved;
+			}
+		}
+	}
+
+	/// This thread's `errno`.
+	#[cfg(any(target_os = "linux", target_os = "android"))]
+	#[expect(clippy::unnecessary_wraps, reason = "other targets may have no location to give")]
+	fn errno() -> Option<*mut libc::c_int> {
+		// SAFETY: returns this thread's `errno` location.
+		Some(unsafe { libc::__errno_location() })
+	}
+
+	/// This thread's `errno`.
+	#[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
+	#[expect(clippy::unnecessary_wraps, reason = "other targets may have no location to give")]
+	fn errno() -> Option<*mut libc::c_int> {
+		// SAFETY: returns this thread's `errno` location.
+		Some(unsafe { libc::__error() })
+	}
+
+	/// This thread's `errno`: none where libc does not say how to reach it.
+	#[cfg(not(any(
+		target_os = "linux",
+		target_os = "android",
+		target_vendor = "apple",
+		target_os = "freebsd"
+	)))]
+	const fn errno() -> Option<*mut libc::c_int> {
+		None
+	}
 }
 
 /// Empties the wake socket.
@@ -1557,7 +1763,8 @@ mod tests {
 		let (wakeup, notes) = channel().expect("channel");
 		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
 		let rx = join(&mut daemon, 1);
-		let hello = Request::Hello { version: wire::VERSION, identity: None, kind: ClientKind::Window };
+		let hello =
+			Request::Hello { version: wire::VERSION, identity: None, kind: ClientKind::Window };
 		daemon.note(Note::Request(1, hello));
 		heard(&rx);
 		let root = tmp.path().to_path_buf();
@@ -1571,7 +1778,10 @@ mod tests {
 		assert_eq!(daemon.clients[&1].fs.len(), MAX_TREES);
 		let refused = heard(&rx);
 		assert!(
-			matches!(&refused[..], [Reply::Fs { id: 9, event: fs::Event::Opened { error: Some(_), .. } }]),
+			matches!(&refused[..], [Reply::Fs {
+				id:    9,
+				event: fs::Event::Opened { error: Some(_), .. },
+			}]),
 			"the ninth is refused at once: {refused:?}"
 		);
 		// The others answer once their engines nudge the loop.

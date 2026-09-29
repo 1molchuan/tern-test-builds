@@ -30,21 +30,39 @@ fn act(id: &str, label: &str, keys: &str, on: bool) -> Action {
 
 /// Whether the shown root is on this Mac.
 fn local(app: &Tern) -> bool {
-	app.session.files.root().is_some_and(|r| r.key.host == hosts::LOCAL)
+	app.session
+		.files
+		.root()
+		.is_some_and(|r| r.key.host == hosts::LOCAL)
 }
 
 /// Whether ⌘V has something to paste into this root.
 fn can_paste(app: &Tern) -> bool {
 	let host = app.session.files.root().map(|r| r.key.host);
-	app.session.files.cut.as_ref().is_some_and(|(h, _)| Some(*h) == host) || ops::has_copied(app, host)
+	app.session
+		.files
+		.cut
+		.as_ref()
+		.is_some_and(|(h, _)| Some(*h) == host)
+		|| ops::has_copied(app, host)
 }
 
 /// The row menu for the selection (the pressed row is selected by now).
 pub fn rows(app: &mut Tern, x: f32, y: f32) {
-	let Some(root) = app.session.files.root() else { return };
+	let Some(root) = app.session.files.root() else {
+		return;
+	};
 	let rows = filetree::top_most(root);
-	let rows = if rows.is_empty() { input::cursor(app).into_iter().collect() } else { rows };
-	let kinds: Vec<bool> = rows.iter().filter_map(|&i| super::row_path(app, i)).map(|(_, _, d)| d).collect();
+	let rows = if rows.is_empty() {
+		input::cursor(app).into_iter().collect()
+	} else {
+		rows
+	};
+	let kinds: Vec<bool> = rows
+		.iter()
+		.filter_map(|&i| super::row_path(app, i))
+		.map(|(_, _, d)| d)
+		.collect();
 	let target = match kinds.as_slice() {
 		[] => return area(app, x, y),
 		[false] => Target::File,
@@ -53,7 +71,10 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 	};
 	let local = local(app);
 	let paste = can_paste(app);
-	let terminal = app.session.focused().is_some_and(|p| p.term.is_some() && p.file().is_none());
+	let terminal = app
+		.session
+		.focused()
+		.is_some_and(|p| p.term.is_some() && p.file().is_none());
 	let mut m = Menu::new();
 	match target {
 		Target::File => {
@@ -70,7 +91,9 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 				.item(act("files.copy_path", "Copy Path", "Alt+CmdOrCtrl+C", true))
 				.item(act("files.copy_rel_path", "Copy Relative Path", "Alt+Shift+CmdOrCtrl+C", true));
 			if local {
-				m = m.separator().item(act("files.reveal", "Reveal in Finder", "Alt+CmdOrCtrl+R", true));
+				m =
+					m.separator()
+						.item(act("files.reveal", "Reveal in Finder", "Alt+CmdOrCtrl+R", true));
 			}
 		},
 		Target::Folder => {
@@ -108,7 +131,9 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 				.item(act("files.copy_path", "Copy Paths", "Alt+CmdOrCtrl+C", true))
 				.item(act("files.copy_rel_path", "Copy Relative Paths", "Alt+Shift+CmdOrCtrl+C", true));
 			if local {
-				m = m.separator().item(act("files.reveal", "Reveal in Finder", "Alt+CmdOrCtrl+R", true));
+				m =
+					m.separator()
+						.item(act("files.reveal", "Reveal in Finder", "Alt+CmdOrCtrl+R", true));
 			}
 		},
 	}
@@ -140,7 +165,10 @@ pub fn more(app: &mut Tern, x: f32, y: f32) {
 /// folder… · the view toggles · Reveal root in Finder.
 fn general(app: &Tern) -> Menu {
 	let s = &app.session.settings.file_tree;
-	let pinned = app.session.tab().is_some_and(|t| app.session.files.pins.contains_key(&t.id));
+	let pinned = app
+		.session
+		.tab()
+		.is_some_and(|t| app.session.files.pins.contains_key(&t.id));
 	let has_root = app.session.files.root().is_some();
 	let mut m = Menu::new()
 		.item(act("files.new_file", "New File", "CmdOrCtrl+N", has_root))
@@ -148,7 +176,16 @@ fn general(app: &Tern) -> Menu {
 		.item(act("files.paste", "Paste", "CmdOrCtrl+V", can_paste(app)))
 		.separator()
 		.item(act("files.collapse_all", "Collapse All", "CmdOrCtrl+Left", has_root))
-		.item(act("files.pin", if pinned { "Follow Focused Block" } else { "Pin This Folder" }, "", has_root))
+		.item(act(
+			"files.pin",
+			if pinned {
+				"Follow Focused Block"
+			} else {
+				"Pin This Folder"
+			},
+			"",
+			has_root,
+		))
 		.item(act("files.open_folder", "Open Folder…", "", true))
 		.separator()
 		.item(act("files.hidden", "Show Hidden Files", "Shift+CmdOrCtrl+.", true).checked(s.hidden))
@@ -157,7 +194,9 @@ fn general(app: &Tern) -> Menu {
 		.item(act("files.compact", "Compact Folders", "", true).checked(s.compact))
 		.item(act("files.reveal_active", "Reveal Active File", "", true).checked(s.reveal));
 	if local(app) {
-		m = m.separator().item(act("files.reveal_root", "Reveal Root in Finder", "", has_root));
+		m = m
+			.separator()
+			.item(act("files.reveal_root", "Reveal Root in Finder", "", has_root));
 	}
 	m
 }
@@ -171,7 +210,9 @@ fn toggle(app: &mut Tern, flip: impl FnOnce(&mut crate::settings::FileTreeSettin
 
 /// Runs menu action `id`; whether it was one of the pane's.
 pub fn action(app: &mut Tern, id: &str) -> bool {
-	let Some(name) = id.strip_prefix("files.") else { return false };
+	let Some(name) = id.strip_prefix("files.") else {
+		return false;
+	};
 	let cursor = input::cursor(app);
 	match name {
 		"open" => input::open_selection(app, Where::Default, true),
@@ -230,7 +271,12 @@ pub fn action(app: &mut Tern, id: &str) -> bool {
 		"compact" => toggle(app, |s| s.compact = !s.compact),
 		"reveal_active" => toggle(app, |s| s.reveal = !s.reveal),
 		"reveal_root" => {
-			if let Some(root) = app.session.files.root().filter(|r| r.key.host == hosts::LOCAL) {
+			if let Some(root) = app
+				.session
+				.files
+				.root()
+				.filter(|r| r.key.host == hosts::LOCAL)
+			{
 				let path = root.key.path.clone();
 				app.system.reveal_path(path);
 			}

@@ -23,10 +23,10 @@
 
 pub mod browse;
 pub mod daemon;
-pub mod filetree;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod device;
 pub mod files;
+pub mod filetree;
 pub mod gitinfo;
 pub mod inbox;
 pub mod layout;

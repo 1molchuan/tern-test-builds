@@ -19,7 +19,10 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 /// The newest file block's state row.
 fn block(session: &mut Session<Tern>) -> Json {
 	let state = run(session, "state").expect("state");
-	state["file_blocks"].as_array().and_then(|b| b.last().cloned()).expect("a file block")
+	state["file_blocks"]
+		.as_array()
+		.and_then(|b| b.last().cloned())
+		.expect("a file block")
 }
 
 /// Drives the session until `done` holds for the newest block (the hub
@@ -44,10 +47,19 @@ fn after_a_delay_saves_by_itself_but_never_over_a_change_on_disk() {
 	session
 		.open("autosave", std::env::temp_dir().join("stencil-autosave"), viewport, false, "")
 		.expect("tern boots");
-	for line in ["window-focus on", "ready", "file autosave 800", "file scratch sample.rs split", "file select 0 0"] {
+	for line in [
+		"window-focus on",
+		"ready",
+		"file autosave 800",
+		"file scratch sample.rs split",
+		"file select 0 0",
+	] {
 		run(&mut session, line);
 	}
-	let path = block(&mut session)["path"].as_str().expect("a path").to_owned();
+	let path = block(&mut session)["path"]
+		.as_str()
+		.expect("a path")
+		.to_owned();
 	let disk = || std::fs::read_to_string(&path).expect("the scratch file");
 	let before = disk();
 
@@ -77,5 +89,8 @@ fn after_a_delay_saves_by_itself_but_never_over_a_change_on_disk() {
 	std::thread::sleep(Duration::from_millis(500));
 	let row = until(&mut session, "the delay ran out", |_| true);
 	assert_eq!(disk(), "// theirs\n", "auto-save wrote over a change on disk");
-	assert_eq!((row["dirty"].clone(), row["bar"].clone()), (Json::Bool(true), Json::from("conflict")));
+	assert_eq!(
+		(row["dirty"].clone(), row["bar"].clone()),
+		(Json::Bool(true), Json::from("conflict"))
+	);
 }

@@ -1,26 +1,26 @@
 //! World commands for the Files pane (see `world`):
 //!
 //! - `files show|hide|toggle|focus`: the pane.
-//! - `files fixture small|git|wide|denied|synth <n>`: builds a
-//!   deterministic tree in the temp directory and moves the focused block
-//!   there (the root follows it). `small`: mixed kinds, dotfiles, a
-//!   symlink, a compact chain; `git`: a repository with modified, staged,
-//!   untracked, conflicted and ignored files (pinned dates); `wide`:
-//!   10 000 files in one folder; `deep`: a compact chain over two nested
-//!   folders (a three-level sticky stack); `synth <n>`: an `n`-entry balanced tree
-//!   (perf); `denied`: a folder without permission; `empty`: nothing.
+//! - `files fixture small|git|wide|denied|synth <n>`: builds a deterministic
+//!   tree in the temp directory and moves the focused block there (the root
+//!   follows it). `small`: mixed kinds, dotfiles, a symlink, a compact chain;
+//!   `git`: a repository with modified, staged, untracked, conflicted and
+//!   ignored files (pinned dates); `wide`: 10 000 files in one folder; `deep`:
+//!   a compact chain over two nested folders (a three-level sticky stack);
+//!   `synth <n>`: an `n`-entry balanced tree (perf); `denied`: a folder without
+//!   permission; `empty`: nothing.
 //! - `files root <path>` / `files follow`: pin / unpin.
-//! - `files expand <rel>…` / `collapse <rel>…` / `select <rel>…` /
-//!   `cursor <rel>`: model operations on the shown root.
+//! - `files expand <rel>…` / `collapse <rel>…` / `select <rel>…` / `cursor
+//!   <rel>`: model operations on the shown root.
 //! - `files filter "<query>"`: types into the filter (empty clears).
-//! - `files touch <rel>` / `rm <rel>` / `storm <n>`: change the fixture on
-//!   disk (the watcher reports it).
+//! - `files touch <rel>` / `rm <rel>` / `storm <n>`: change the fixture on disk
+//!   (the watcher reports it).
 //! - `files hold` / `release`: answers wait (loading states) / flow again.
-//! - `files poll` / `watch`: poll instead of watching (the "Not live"
-//!   state) / watch again.
+//! - `files poll` / `watch`: poll instead of watching (the "Not live" state) /
+//!   watch again.
 //! - `files width <px>`, `files reveal <rel>`.
-//! - `files wait`: settles once no listing, status, filter or operation
-//!   is on its way.
+//! - `files wait`: settles once no listing, status, filter or operation is on
+//!   its way.
 
 use std::path::{Path, PathBuf};
 
@@ -96,10 +96,17 @@ impl std::fmt::Display for Files {
 impl Files {
 	/// Parses `files …`.
 	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let usage = || String::from("files takes show|hide|toggle|focus|fixture|root|follow|expand|collapse|select|cursor|filter|touch|rm|storm|hold|release|poll|watch|width|reveal|wait");
+		let usage = || {
+			String::from("files takes show|hide|toggle|focus|fixture|root|follow|expand|collapse|select|cursor|filter|touch|rm|storm|hold|release|poll|watch|width|reveal|wait")
+		};
 		let (head, rest) = words.split_first().ok_or_else(usage)?;
 		let rest: Vec<String> = rest.iter().map(|w| (*w).to_owned()).collect();
-		let one = || rest.first().cloned().ok_or_else(|| format!("files {head} takes a path"));
+		let one = || {
+			rest
+				.first()
+				.cloned()
+				.ok_or_else(|| format!("files {head} takes a path"))
+		};
 		Ok(match *head {
 			"show" => Self::Pane("show"),
 			"hide" => Self::Pane("hide"),
@@ -108,8 +115,13 @@ impl Files {
 			"fixture" => {
 				let name = one()?;
 				let n = rest.get(1).and_then(|n| n.parse().ok()).unwrap_or(0);
-				if !matches!(name.as_str(), "small" | "git" | "wide" | "deep" | "denied" | "empty" | "synth") {
-					return Err(String::from("files fixture takes small, git, wide, deep, denied, empty or synth <n>"));
+				if !matches!(
+					name.as_str(),
+					"small" | "git" | "wide" | "deep" | "denied" | "empty" | "synth"
+				) {
+					return Err(String::from(
+						"files fixture takes small, git, wide, deep, denied, empty or synth <n>",
+					));
 				}
 				Self::Fixture(name, n)
 			},
@@ -122,15 +134,27 @@ impl Files {
 			"filter" => Self::Filter(rest.join(" ")),
 			"touch" => Self::Change("touch", one()?),
 			"rm" => Self::Change("rm", one()?),
-			"storm" => Self::Storm(one()?.parse().map_err(|_| String::from("files storm takes a count"))?),
+			"storm" => Self::Storm(
+				one()?
+					.parse()
+					.map_err(|_| String::from("files storm takes a count"))?,
+			),
 			"hold" => Self::Hold(true),
 			"release" => Self::Hold(false),
 			"poll" => Self::Watch(false),
 			"watch" => Self::Watch(true),
-			"width" => Self::Width(one()?.parse().map_err(|_| String::from("files width takes px"))?),
+			"width" => Self::Width(
+				one()?
+					.parse()
+					.map_err(|_| String::from("files width takes px"))?,
+			),
 			"reveal" => Self::Reveal(one()?),
 			"wait" => Self::Wait,
-			"model" => Self::Model(one()?.parse().map_err(|_| String::from("files model takes a row count"))?),
+			"model" => Self::Model(
+				one()?
+					.parse()
+					.map_err(|_| String::from("files model takes a row count"))?,
+			),
 			_ => return Err(usage()),
 		})
 	}
@@ -157,12 +181,17 @@ impl Files {
 			},
 			Self::Fixture(name, n) => {
 				let dir = fixture(name, *n).map_err(|e| fail(format!("fixture {name}: {e}")))?;
-				let id = app.session.focus_id().ok_or_else(|| fail(String::from("no focused block")))?;
+				let id = app
+					.session
+					.focus_id()
+					.ok_or_else(|| fail(String::from("no focused block")))?;
 				if let Some(pane) = app.session.pane_mut(id) {
 					pane.cwd.clone_from(&dir);
 				}
 				if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) {
-					term.write(format!("cd {}\r", crate::browse::shell_quote(&dir.to_string_lossy())).as_bytes());
+					term.write(
+						format!("cd {}\r", crate::browse::shell_quote(&dir.to_string_lossy())).as_bytes(),
+					);
 				}
 				files::set_open(app, true);
 				app.render();
@@ -170,7 +199,10 @@ impl Files {
 			},
 			Self::Root(path) => {
 				files::set_open(app, true);
-				filetree::pin(&mut app.session, Some(RootKey { host: crate::session::hosts::LOCAL, path: path.clone() }));
+				filetree::pin(
+					&mut app.session,
+					Some(RootKey { host: crate::session::hosts::LOCAL, path: path.clone() }),
+				);
 			},
 			Self::Follow => filetree::pin(&mut app.session, None),
 			Self::Rows(op, paths) => {
@@ -188,7 +220,12 @@ impl Files {
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
 			Self::Change(op, rel) => {
-				let root = app.session.files.root().map(|r| r.key.path.clone()).ok_or_else(|| fail(String::from("no root")))?;
+				let root = app
+					.session
+					.files
+					.root()
+					.map(|r| r.key.path.clone())
+					.ok_or_else(|| fail(String::from("no root")))?;
 				let path = root.join(rel);
 				let done = if *op == "touch" {
 					if let Some(parent) = path.parent() {
@@ -204,7 +241,12 @@ impl Files {
 				return Ok(Settle::Until { done: settled, then: 600.0 });
 			},
 			Self::Storm(n) => {
-				let root = app.session.files.root().map(|r| r.key.path.clone()).ok_or_else(|| fail(String::from("no root")))?;
+				let root = app
+					.session
+					.files
+					.root()
+					.map(|r| r.key.path.clone())
+					.ok_or_else(|| fail(String::from("no root")))?;
 				let dir = root.join("storm");
 				std::fs::create_dir_all(&dir).map_err(|e| fail(e.to_string()))?;
 				for i in 0..*n {
@@ -300,7 +342,10 @@ fn rows(app: &mut Tern, op: &str, paths: &[String]) -> Result<(), String> {
 				root.follow_splices();
 			},
 			_ => {
-				let i = root.flat.find(&root.tree, node).ok_or_else(|| format!("{rel} is not shown"))?;
+				let i = root
+					.flat
+					.find(&root.tree, node)
+					.ok_or_else(|| format!("{rel} is not shown"))?;
 				picked.push(i);
 			},
 		}
@@ -371,7 +416,10 @@ fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
 		let lock = std::fs::File::create(base.join(format!("{k}.lock")))?;
 		match lock.try_lock() {
 			Ok(()) => {
-				HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(lock);
+				HELD
+					.lock()
+					.unwrap_or_else(std::sync::PoisonError::into_inner)
+					.push(lock);
 				break base.join(k.to_string());
 			},
 			Err(std::fs::TryLockError::WouldBlock) => k += 1,
@@ -383,7 +431,8 @@ fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
 		#[cfg(unix)]
 		{
 			use std::os::unix::fs::PermissionsExt as _;
-			let _ = std::fs::set_permissions(dir.join("locked"), std::fs::Permissions::from_mode(0o755));
+			let _ =
+				std::fs::set_permissions(dir.join("locked"), std::fs::Permissions::from_mode(0o755));
 		}
 		std::fs::remove_dir_all(&dir)?;
 	}
@@ -427,7 +476,10 @@ fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
 				#[cfg(unix)]
 				{
 					use std::os::unix::fs::PermissionsExt as _;
-					std::fs::set_permissions(dir.join("locked"), std::fs::Permissions::from_mode(0o000))?;
+					std::fs::set_permissions(
+						dir.join("locked"),
+						std::fs::Permissions::from_mode(0o000),
+					)?;
 				}
 			}
 		},
@@ -450,7 +502,14 @@ fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
 				}
 			};
 			git(&["init", "-q", "-b", "main"])?;
-			for rel in ["src/lib.rs", "src/view/mod.rs", "src/view/rows.rs", "README.md", "Cargo.toml", "both.txt"] {
+			for rel in [
+				"src/lib.rs",
+				"src/view/mod.rs",
+				"src/view/rows.rs",
+				"README.md",
+				"Cargo.toml",
+				"both.txt",
+			] {
 				write(rel, "one\n")?;
 			}
 			write(".gitignore", "target/\n*.log\n")?;
@@ -476,7 +535,15 @@ fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
 			for i in 0..40 {
 				write(&format!("vendor/merman-render/src/block/block{i:02}.rs"), "")?;
 			}
-			for rel in ["mermaid_style.rs", "mindmap.rs", "model.rs", "packet.rs", "pie.rs", "radar.rs", "lib.rs"] {
+			for rel in [
+				"mermaid_style.rs",
+				"mindmap.rs",
+				"model.rs",
+				"packet.rs",
+				"pie.rs",
+				"radar.rs",
+				"lib.rs",
+			] {
 				write(&format!("vendor/merman-render/src/{rel}"), "")?;
 			}
 			write("vendor/merman-render/Cargo.toml", "")?;
@@ -522,7 +589,11 @@ impl Tern {
 			return serde_json::json!({ "shown": files::is_open(self), "root": null });
 		};
 		let (tree, flat, sel) = root.shown();
-		let rel = |i: usize| flat.get(i).map(|r| String::from_utf8_lossy(&tree.rel(r.tail)).into_owned());
+		let rel = |i: usize| {
+			flat
+				.get(i)
+				.map(|r| String::from_utf8_lossy(&tree.rel(r.tail)).into_owned())
+		};
 		let (nodes, names, kids) = root.tree.bytes();
 		serde_json::json!({
 			"shown": files::is_open(self),

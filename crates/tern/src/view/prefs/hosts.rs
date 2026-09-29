@@ -157,7 +157,7 @@ fn saved(app: &mut Tern, list: NodeId) {
 			<div class="tn-ph off">
 				<span class="tn-hdot" aria-hidden="true"/>
 				<div class="tn-ph-who">
-					<div class="t"><span class="nm">{spec.host.clone()}</span><span class="mono dim">{address.clone()}</span></div>
+					<div class="t"><span class="nm">{spec.name()}</span><span class="mono dim">{address.clone()}</span></div>
 					<div class="s">"Saved, not connected"</div>
 				</div>
 				<div ref=acts class="tn-ph-acts"/>

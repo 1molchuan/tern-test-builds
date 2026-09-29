@@ -96,7 +96,12 @@ fn work(s: &Json) -> f64 {
 fn restyled_by(s: &Json, depth: usize) -> BTreeMap<String, usize> {
 	let mut by = BTreeMap::new();
 	for f in s["nodes"].as_array().into_iter().flatten() {
-		for p in f["restyled"].as_array().into_iter().flatten().filter_map(Json::as_str) {
+		for p in f["restyled"]
+			.as_array()
+			.into_iter()
+			.flatten()
+			.filter_map(Json::as_str)
+		{
 			let key: Vec<&str> = p.split('>').take(depth).collect();
 			*by.entry(key.join(">")).or_default() += 1;
 		}
@@ -149,7 +154,11 @@ impl Watch {
 	fn new(session: &mut Session<Tern>) -> Self {
 		let body = run(session, "dump .ft-body").expect("dump");
 		let rect = &body["elements"][0]["rect"];
-		let body = [0, 1, 2, 3].map(|i| rect[i].as_f64().unwrap_or_else(|| panic!("no .ft-body box: {body}")));
+		let body = [0, 1, 2, 3].map(|i| {
+			rect[i]
+				.as_f64()
+				.unwrap_or_else(|| panic!("no .ft-body box: {body}"))
+		});
 		let mut watch = Self { body, shown: Vec::new(), stuck: None, frames: Vec::new() };
 		(watch.shown, watch.stuck) = watch.check(session);
 		watch
@@ -205,12 +214,22 @@ impl Watch {
 			}
 			let offset = y - top + scroll;
 			let r = (offset / ROW).round();
-			assert!((offset - r * ROW).abs() < 0.5, "a row out of place at {y} (scroll {scroll}): {n}");
-			#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "row indices")]
-			at.entry(r as usize).or_default().push(n["text"].as_str().unwrap_or("").to_owned());
+			assert!(
+				(offset - r * ROW).abs() < 0.5,
+				"a row out of place at {y} (scroll {scroll}): {n}"
+			);
+			#[expect(
+				clippy::cast_possible_truncation,
+				clippy::cast_sign_loss,
+				reason = "row indices"
+			)]
+			at.entry(r as usize)
+				.or_default()
+				.push(n["text"].as_str().unwrap_or("").to_owned());
 		}
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "row indices")]
-		let (first, end) = ((scroll / ROW) as usize, (((scroll + height) / ROW).ceil() as usize).min(rows));
+		let (first, end) =
+			((scroll / ROW) as usize, (((scroll + height) / ROW).ceil() as usize).min(rows));
 		let shown: Vec<usize> = (first..end).collect();
 		for &r in &shown {
 			let want = name(r);
@@ -229,7 +248,13 @@ impl Watch {
 			.as_array()
 			.expect("nodes")
 			.iter()
-			.filter(|n| !n["class"].as_str().unwrap_or("").split(' ').any(|c| c == "parked"))
+			.filter(|n| {
+				!n["class"]
+					.as_str()
+					.unwrap_or("")
+					.split(' ')
+					.any(|c| c == "parked")
+			})
 			.map(|n| n["text"].as_str().unwrap_or("").to_owned())
 			.collect();
 		assert_eq!(stuck, Vec::from_iter(want.clone()), "sticky stack at scroll {scroll}");
@@ -245,9 +270,17 @@ impl Watch {
 		let mut most = [[0; 2]; 2];
 		for (i, f) in frames.iter().enumerate() {
 			let restyled = RESTYLED + RESTYLED_PER_ROW * f.filled;
-			assert!(f.restyled <= restyled, "{what}: frame {i} restyled {} > {restyled}: {f:?}", f.restyled);
+			assert!(
+				f.restyled <= restyled,
+				"{what}: frame {i} restyled {} > {restyled}: {f:?}",
+				f.restyled
+			);
 			let laid_out = LAID_OUT + per_row * f.filled;
-			assert!(f.laid_out <= laid_out, "{what}: frame {i} laid out {} > {laid_out}: {f:?}", f.laid_out);
+			assert!(
+				f.laid_out <= laid_out,
+				"{what}: frame {i} laid out {} > {laid_out}: {f:?}",
+				f.laid_out
+			);
 			assert_eq!(f.over, 0, "{what}: frame {i} over budget: {f:?}");
 			let m = &mut most[usize::from(f.filled > 0)];
 			m[0] = m[0].max(f.restyled);
@@ -269,7 +302,9 @@ fn huge_trees_scroll_and_step_within_the_frame_budget() {
 	session
 		.open("files-perf", std::env::temp_dir().join("stencil-files-perf"), viewport, false, "")
 		.expect("tern boots");
-	for line in ["layout edge", "window-focus on", "ready", "files fixture empty", "ready", "files wait"] {
+	for line in
+		["layout edge", "window-focus on", "ready", "files fixture empty", "ready", "files wait"]
+	{
 		run(&mut session, line);
 	}
 	run(&mut session, &format!("files model {ROWS}"));
@@ -308,7 +343,12 @@ fn huge_trees_scroll_and_step_within_the_frame_budget() {
 	let repeat = watch.budget("key repeat", from, 0);
 	eprintln!("files perf: repeat {repeat}");
 	let state = run(&mut session, "state").expect("state");
-	assert_eq!(state["files"]["cursor"].as_str(), Some("dir000/file000_000290.rs"), "{}", state["files"]);
+	assert_eq!(
+		state["files"]["cursor"].as_str(),
+		Some("dir000/file000_000290.rs"),
+		"{}",
+		state["files"]
+	);
 
 	// A wheel sweep over the body: every frame within budget, and the rows
 	// rewritten are only the ones entering.
@@ -342,9 +382,15 @@ fn huge_trees_scroll_and_step_within_the_frame_budget() {
 			.filter_map(Json::as_str)
 			.filter(|p| p.contains(">nav.ft") && !p.contains(">div.ft-grip"))
 			.collect();
-		assert!(inside.len() as f64 <= ENTER_RESTYLED, "pointer enter from the terminal restyled in the pane: {inside:?}");
+		assert!(
+			inside.len() as f64 <= ENTER_RESTYLED,
+			"pointer enter from the terminal restyled in the pane: {inside:?}"
+		);
 	}
-	assert!(max(&beside, "laidOut") <= LAID_OUT as f64, "pointer enter from the terminal laid out: {beside}");
+	assert!(
+		max(&beside, "laidOut") <= LAID_OUT as f64,
+		"pointer enter from the terminal laid out: {beside}"
+	);
 	run(&mut session, "wait 300");
 	let mut sweep = Vec::new();
 	sweep.extend((0..120).flat_map(|_| [String::from("wheel 0 480"), String::from("wait 10")]));
@@ -383,7 +429,11 @@ fn huge_trees_scroll_and_step_within_the_frame_budget() {
 	let fling = watch.budget("fling", from, 3);
 	eprintln!("files perf: fling {fling}");
 	let state = run(&mut session, "state").expect("state");
-	assert!(state["files"]["pool"]["visible"][0].as_u64().unwrap_or(0) >= 80_000, "the fling flew: {}", state["files"]);
+	assert!(
+		state["files"]["pool"]["visible"][0].as_u64().unwrap_or(0) >= 80_000,
+		"the fling flew: {}",
+		state["files"]
+	);
 
 	// Hiding the loaded pane and showing it again (⌃⌘E): it slides out and
 	// in, the stage widens and narrows; every frame's style, layout and
@@ -398,7 +448,8 @@ fn huge_trees_scroll_and_step_within_the_frame_budget() {
 			for i in 0..48 {
 				let since = frame(&mut session, (i == 0).then_some("key Ctrl+Meta+e"), 8.0);
 				let ms = work(&since);
-				(worst.1, worst.2) = (worst.1.max(max(&since, "restyled")), worst.2.max(max(&since, "laidOut")));
+				(worst.1, worst.2) =
+					(worst.1.max(max(&since, "restyled")), worst.2.max(max(&since, "laidOut")));
 				if ms >= worst.0 {
 					(worst.0, worst.3) = (ms, since);
 				}
@@ -415,10 +466,14 @@ fn huge_trees_scroll_and_step_within_the_frame_budget() {
 	}
 	for (what, best) in ["hide", "show"].into_iter().zip(best) {
 		let (ms, restyled, laid_out, since) = best.expect("a run");
-		eprintln!("files perf: {what}: frames ≤ {ms:.2} ms (style + layout + paint), restyled ≤ {restyled}, laid out ≤ {laid_out}");
+		eprintln!(
+			"files perf: {what}: frames ≤ {ms:.2} ms (style + layout + paint), restyled ≤ \
+			 {restyled}, laid out ≤ {laid_out}"
+		);
 		assert!(
 			ms <= APPLY_MS,
-			"{what}: a frame took {ms:.2} ms (style + layout + paint) in each of {RUNS} runs, restyled {:?}: {since}",
+			"{what}: a frame took {ms:.2} ms (style + layout + paint) in each of {RUNS} runs, \
+			 restyled {:?}: {since}",
 			restyled_by(&since, 7)
 		);
 	}
@@ -467,7 +522,9 @@ fn huge_trees_scroll_and_step_within_the_frame_budget() {
 			let frame_ms = max(&since, "update") + max(&since, "paint");
 			let cost = key.max(ms).max(apply + frame_ms);
 			let summary = format!(
-				"filter {query:?} ({} matches): key {key:.2} ms; results apply {apply:.2} + update and paint {frame_ms:.2} ms, frames ≤ {ms:.2} ms style + layout + paint, restyled {}, laid out {}",
+				"filter {query:?} ({} matches): key {key:.2} ms; results apply {apply:.2} + update \
+				 and paint {frame_ms:.2} ms, frames ≤ {ms:.2} ms style + layout + paint, restyled {}, \
+				 laid out {}",
 				filter["matches"],
 				max(&since, "restyled"),
 				max(&since, "laidOut")
@@ -483,6 +540,10 @@ fn huge_trees_scroll_and_step_within_the_frame_budget() {
 	for best in best {
 		let (cost, summary, since) = best.expect("a run");
 		eprintln!("files perf: {summary}");
-		assert!(cost <= APPLY_MS, "{summary} in each of {RUNS} runs, restyled {:?}: {since}", restyled_by(&since, 7));
+		assert!(
+			cost <= APPLY_MS,
+			"{summary} in each of {RUNS} runs, restyled {:?}: {since}",
+			restyled_by(&since, 7)
+		);
 	}
 }

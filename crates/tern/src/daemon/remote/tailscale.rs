@@ -11,8 +11,6 @@
 
 #[cfg(all(unix, not(target_os = "ios")))]
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-#[cfg(unix)]
-use std::{io::Write as _, os::unix::net::UnixStream, path::Path};
 use std::{
 	io::Read as _,
 	net::IpAddr,
@@ -20,6 +18,8 @@ use std::{
 	sync::mpsc,
 	time::{Duration, Instant},
 };
+#[cfg(unix)]
+use std::{io::Write as _, os::unix::net::UnixStream, path::Path};
 
 use serde_json::Value;
 

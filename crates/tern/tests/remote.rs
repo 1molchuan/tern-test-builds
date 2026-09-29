@@ -9,6 +9,11 @@
 //! runs on the host: it lists, follows changes, renames and opens again
 //! after the link comes back.
 //!
+//! Over iroh (no relay or pkarr server: the client is told the service's
+//! address), a host named by its endpoint id logs in without a trust
+//! prompt, pins its key for the host's direct address too, and a restart
+//! of the service (`SIGTERM`) sends the client straight to reconnecting.
+//!
 //! The system service (root: a real login with PAM, `utmpx` and the user's
 //! uid) has its own test, ignored by default because it needs root:
 //! `sudo -E cargo test -p stencil-tern --test remote -- --ignored`.
@@ -38,7 +43,7 @@ use stencil_tern::{
 	daemon::{
 		client::{Client, Depth, FsSession, LinkState, Update},
 		identity::Method,
-		remote::{Auth, ConnectError, HostSpec, KnownHosts, Options, connect_with},
+		remote::{Auth, ConnectError, HostSpec, KnownHosts, Options, connect_with, iroh_hint},
 		wire::{Spawn, encode_theme},
 	},
 	layout::Axis,
@@ -59,6 +64,10 @@ struct Server {
 	port:        u16,
 	/// Its host key.
 	fingerprint: String,
+	/// Its iroh endpoint id (the host key).
+	endpoint_id: String,
+	/// Where its iroh endpoint listens on IPv4, when it has one.
+	iroh:        Option<std::net::SocketAddr>,
 	/// Connections it logged in so far (its log says so for each).
 	logins:      Arc<AtomicUsize>,
 }
@@ -116,6 +125,13 @@ fn launch(command: &mut Command) -> Server {
 		.expect("address")
 		.parse()
 		.expect("socket address");
+	let iroh = said["iroh"]["sockets"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.filter_map(|s| s.as_str()?.parse::<std::net::SocketAddr>().ok())
+		.find(std::net::SocketAddr::is_ipv4)
+		.map(|a| std::net::SocketAddr::from(([127, 0, 0, 1], a.port())));
 	Server {
 		child,
 		port: addr.port(),
@@ -123,22 +139,29 @@ fn launch(command: &mut Command) -> Server {
 			.as_str()
 			.expect("fingerprint")
 			.to_owned(),
+		endpoint_id: said["endpoint_id"]
+			.as_str()
+			.expect("endpoint id")
+			.to_owned(),
+		iroh,
 		logins,
 	}
 }
 
-/// Starts the user service for `dir`'s keys and daemon on `port` (0: any).
+/// Starts the user service for `dir`'s keys and daemon on `port` (0: any),
+/// without iroh.
 fn serve(dir: &Path, port: u16) -> Server {
+	serve_with(dir, port, &["--no-iroh"])
+}
+
+/// Starts the user service for `dir`'s keys and daemon on `port` (0: any)
+/// with the `extra` arguments.
+fn serve_with(dir: &Path, port: u16, extra: &[&str]) -> Server {
 	launch(
 		Command::new(env!("CARGO_BIN_EXE_tern"))
-			.args([
-				"remote",
-				"serve",
-				"--user",
-				"--listen",
-				&format!("127.0.0.1:{port}"),
-				"--authorized-keys",
-			])
+			.args(["remote", "serve", "--user", "--listen", &format!("127.0.0.1:{port}")])
+			.args(extra)
+			.arg("--authorized-keys")
 			.arg(dir.join("authorized_keys"))
 			.env("TERN_CONFIG_DIR", dir.join("server"))
 			.env("TERN_DAEMON_SOCKET", dir.join("daemon.sock"))
@@ -174,8 +197,11 @@ fn scratch() -> (tempfile::TempDir, PathBuf) {
 
 /// `server` on localhost, its key pinned in `dir`'s known hosts.
 fn pinned(dir: &Path, server: &Server, user: Option<&str>) -> HostSpec {
-	let spec =
-		HostSpec { host: String::from("127.0.0.1"), port: server.port, user: user.map(str::to_owned) };
+	let spec = HostSpec {
+		host: String::from("127.0.0.1"),
+		port: server.port,
+		user: user.map(str::to_owned),
+	};
 	KnownHosts::at(dir.join("known_hosts"))
 		.trust(&spec.authority(), &server.fingerprint)
 		.expect("pin");
@@ -304,6 +330,72 @@ fn spawn(pane: u64, cwd: &Path, program: &str, args: &[&str]) -> Spawn {
 		keep_open: false,
 		prompt: None,
 	}
+}
+
+#[test]
+fn a_host_reached_by_endpoint_id_logs_in_over_iroh_and_hears_a_restart_at_once() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let offline = ["--relay", "none", "--pkarr", "none"];
+	let server = serve_with(&dir, 0, &offline);
+	iroh_hint(&server.endpoint_id, server.iroh.expect("an iroh endpoint")).expect("hint");
+	let spec: HostSpec = server.endpoint_id.parse().expect("an endpoint id");
+	let opts = options(&dir, &dir.join("id_me"));
+
+	// The endpoint id is the host key: no trust prompt, and the pin is
+	// recorded — for the host's direct address too.
+	let (client, welcome) = connect_with(&spec, &opts).expect("logs in over iroh");
+	let hop = welcome.identity.acting();
+	assert_eq!(hop.method, Method::SshKey);
+	assert!(
+		hop.from
+			.strip_prefix("iroh:")
+			.is_some_and(|client| client.len() == 10),
+		"the hop names the client's endpoint: {hop:?}"
+	);
+	let known = KnownHosts::at(dir.join("known_hosts"));
+	assert_eq!(known.pinned(&server.endpoint_id), Some(server.fingerprint.clone()));
+	let direct = HostSpec { host: String::from("127.0.0.1"), port: server.port, user: None };
+	let (by_address, _) = connect_with(&direct, &opts).expect("trusted through its endpoint id");
+	by_address.detach();
+	assert_eq!(known.pinned(&direct.authority()), Some(server.fingerprint.clone()));
+
+	// A pane's output arrives over the iroh connection.
+	let pane = welcome.ids + 1;
+	let script = "echo \"over $((6*7)) iroh\"; exec sleep 600";
+	let mut term = client.spawn(spawn(pane, &dir, "/bin/sh", &["-c", script]), Config::default());
+	wait_for(&mut term, "the pane's output", |t| t.contains("over 42 iroh"));
+
+	// A restart closes the connection saying so: the client reconnects at
+	// once rather than after its idle timeout.
+	let stopping = Instant::now();
+	let killed = Command::new("kill")
+		.args(["-TERM", &server.child.id().to_string()])
+		.status()
+		.expect("kill");
+	assert!(killed.success());
+	let updates = wait_update(&client, "the link noticing", |u| {
+		matches!(u, Update::Link(LinkState::Reconnecting { .. }))
+	});
+	let noticed = stopping.elapsed();
+	assert!(noticed < opts.timeout / 2, "heard the close after {noticed:?}");
+	assert!(
+		updates.iter().any(|u| matches!(u,
+			Update::Link(LinkState::Reconnecting { error, .. }) if error.contains("restarting"))),
+		"{updates:?}"
+	);
+	let port = server.port;
+	drop(server);
+	let server = serve_with(&dir, port, &offline);
+	iroh_hint(&server.endpoint_id, server.iroh.expect("an iroh endpoint")).expect("hint");
+	// Back with the pane's screen resent: it arrived whatever the order
+	// of its stream and the welcome.
+	let updates =
+		wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
+	assert!(updates.contains(&Update::Resync { pane }), "{updates:?}");
+	assert_eq!(server.logged_in(1), 1, "one attempt was enough");
+	client.detach();
 }
 
 /// What a shell prints for `echo "[$0] $(shopt -q login_shell && echo
@@ -463,7 +555,8 @@ fn a_windows_splits_run_the_accounts_login_shell_over_its_one_connection() {
 	authorize(&dir, &[&me]);
 	let server = serve(&dir, 0);
 	let spec = pinned(&dir, &server, None);
-	let (client, welcome) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
+	let (client, welcome) =
+		connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
 
 	// A window attached to the host shows its (fresh) session; a split
 	// there adds a second shell.
@@ -543,9 +636,11 @@ fn a_remote_files_tree_lists_follows_changes_runs_operations_and_reopens_after_a
 	let opened = wait_fs(&tree, "the root opening", |e| matches!(e, FsEvent::Opened { .. }));
 	assert!(matches!(&opened, FsEvent::Opened { error: None, .. }), "{opened:?}");
 	tree.send(FsRequest::List { dir: Vec::new(), prio: Prio::Visible });
-	let FsEvent::Listed { listing, .. } =
-		wait_fs(&tree, "the root's listing", |e| matches!(e, FsEvent::Listed { dir, .. } if dir.is_empty()))
-	else {
+	let FsEvent::Listed { listing, .. } = wait_fs(
+		&tree,
+		"the root's listing",
+		|e| matches!(e, FsEvent::Listed { dir, .. } if dir.is_empty()),
+	) else {
 		unreachable!()
 	};
 	let names: Vec<&[u8]> = listing.iter().map(|e| e.name).collect();
@@ -563,7 +658,9 @@ fn a_remote_files_tree_lists_follows_changes_runs_operations_and_reopens_after_a
 	let rename = Op::Rename { from: from.clone(), to: to.clone() };
 	tree.send(FsRequest::Op { id: 5, change: Change::Run(rename) });
 	let done = wait_fs(&tree, "the rename", |e| matches!(e, FsEvent::OpDone { id: 5, .. }));
-	let FsEvent::OpDone { outcome, .. } = done else { unreachable!() };
+	let FsEvent::OpDone { outcome, .. } = done else {
+		unreachable!()
+	};
 	assert_eq!(outcome.record, Some(UndoRecord::Renamed { from, to: to.clone() }));
 	assert!(to.exists(), "renamed on the host");
 
@@ -578,9 +675,11 @@ fn a_remote_files_tree_lists_follows_changes_runs_operations_and_reopens_after_a
 	let reopened = wait_fs(&tree, "the root opening again", |e| matches!(e, FsEvent::Opened { .. }));
 	assert!(matches!(&reopened, FsEvent::Opened { error: None, .. }), "{reopened:?}");
 	tree.send(FsRequest::List { dir: Vec::new(), prio: Prio::Visible });
-	let FsEvent::Listed { listing, .. } =
-		wait_fs(&tree, "the root listed again", |e| matches!(e, FsEvent::Listed { dir, .. } if dir.is_empty()))
-	else {
+	let FsEvent::Listed { listing, .. } = wait_fs(
+		&tree,
+		"the root listed again",
+		|e| matches!(e, FsEvent::Listed { dir, .. } if dir.is_empty()),
+	) else {
 		unreachable!()
 	};
 	assert!(listing.iter().any(|e| e.name == b"b.txt"), "the listing is current");
@@ -856,7 +955,9 @@ mod system {
 			);
 			return;
 		}
-		let Some(user) = std::env::var("SUDO_USER").ok().filter(|u| !u.is_empty() && u != "root")
+		let Some(user) = std::env::var("SUDO_USER")
+			.ok()
+			.filter(|u| !u.is_empty() && u != "root")
 		else {
 			eprintln!(
 				"skipped: run through sudo as a regular user (SUDO_USER names whom the test logs in)"
@@ -897,7 +998,17 @@ mod system {
 
 		let server = launch(
 			Command::new(tern)
-				.args(["remote", "serve", "--listen", "127.0.0.1:0", "--access"])
+				.args([
+					"remote",
+					"serve",
+					"--listen",
+					"127.0.0.1:0",
+					"--relay",
+					"none",
+					"--pkarr",
+					"none",
+					"--access",
+				])
 				.arg(&access),
 		);
 		let spec = pinned(&dir, &server, Some(user.as_str()));
@@ -909,9 +1020,9 @@ mod system {
 
 		// `who` lists the login: a USER_PROCESS record on `tern/<helper pid>`.
 		let records = wait_records("the login's record", |records| {
-			records.iter().any(|r| {
-				r.kind == libc::USER_PROCESS && r.user == user && !before.contains(r)
-			})
+			records
+				.iter()
+				.any(|r| r.kind == libc::USER_PROCESS && r.user == user && !before.contains(r))
 		});
 		let login = records
 			.into_iter()

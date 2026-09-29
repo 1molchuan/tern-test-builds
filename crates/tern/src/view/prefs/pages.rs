@@ -112,7 +112,11 @@ pub fn general(app: &mut Tern) {
 		"Auto-save",
 		"File blocks save without ⌘S. Unsaved text survives quitting either way, and a file changed \
 		 on disk is never saved over.",
-		&[(AutoSaveKind::Off, "Off"), (AutoSaveKind::Delay, "After a delay"), (AutoSaveKind::Focus, "On focus change")],
+		&[
+			(AutoSaveKind::Off, "Off"),
+			(AutoSaveKind::Delay, "After a delay"),
+			(AutoSaveKind::Focus, "On focus change"),
+		],
 		|s| AutoSaveKind::of(s.files.auto_save),
 		|s, v| s.files.auto_save = v.with(s.files.auto_save),
 	);
@@ -126,7 +130,10 @@ pub fn general(app: &mut Tern) {
 				AutoSave::AfterDelay(ms) => i64::from(ms),
 				_ => i64::from(settings::AUTO_SAVE_MS),
 			},
-			|s, v| s.files.auto_save = AutoSave::AfterDelay(u32::try_from(v).unwrap_or(settings::AUTO_SAVE_MS)),
+			|s, v| {
+				s.files.auto_save =
+					AutoSave::AfterDelay(u32::try_from(v).unwrap_or(settings::AUTO_SAVE_MS))
+			},
 			Steps { min: 250, max: 10_000, step: 250, unit: "ms", zero: None },
 		);
 	}
@@ -184,8 +191,8 @@ pub fn terminal(app: &mut Tern) {
 		app,
 		sec,
 		"Native prompt",
-		"Tern draws zsh's prompt line itself, so it never wraps or smears on resize. Applies to \
-		 new blocks.",
+		"Tern draws zsh's prompt line itself, so it never wraps or smears on resize. Applies to new \
+		 blocks.",
 		|s| s.native_prompt,
 		|s, v| s.native_prompt = v,
 	);

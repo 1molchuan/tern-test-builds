@@ -27,9 +27,8 @@ pub fn ask(app: &mut Tern) {
 	};
 	let detail = format!(
 		"It speaks protocol {} and this window {}, so they cannot talk. Replacing it ends every \
-		 program it runs; its sessions come back as fresh shells if the new daemon can read what \
-		 it saved. Keeping it runs this window's programs in the window, and they end when it \
-		 closes.",
+		 program it runs; its sessions come back as fresh shells if the new daemon can read what it \
+		 saved. Keeping it runs this window's programs in the window, and they end when it closes.",
 		stale.protocol,
 		wire::VERSION,
 	);

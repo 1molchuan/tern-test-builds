@@ -146,7 +146,8 @@ impl Writer {
 			return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the WebSocket is closed"));
 		}
 		out.closed = opcode == CLOSE;
-		let mut parts = [IoSlice::new(&head[..head_len]), IoSlice::new(prefix), IoSlice::new(payload)];
+		let mut parts =
+			[IoSlice::new(&head[..head_len]), IoSlice::new(prefix), IoSlice::new(payload)];
 		let mut parts = &mut parts[..];
 		while !parts.is_empty() {
 			match out.stream.write_vectored(parts) {
@@ -331,7 +332,9 @@ mod tests {
 		assert_eq!(reader.receive().expect("a message"), Some(Message::Binary(vec![7; 300])));
 		assert_eq!(reader.receive().expect("the close"), None);
 		let mut answered = [0; 8];
-		peer.read_exact(&mut answered).expect("the pong and the close");
+		peer
+			.read_exact(&mut answered)
+			.expect("the pong and the close");
 		assert_eq!(answered, [0x80 | PONG, 2, b'h', b'i', 0x80 | CLOSE, 2, 0x03, 0xe8]);
 	}
 

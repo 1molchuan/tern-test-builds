@@ -115,49 +115,49 @@ impl Body {
 /// or a file (a file block): its [`Body`].
 pub struct Pane {
 	/// Stable id (the view's grid key).
-	pub id:       u64,
+	pub id:           u64,
 	/// The program, `None` before it starts, after it exits or when it
 	/// could not start.
-	pub term:     Option<Terminal>,
+	pub term:         Option<Terminal>,
 	/// The working directory: where it started, then what the shell reports
 	/// (OSC 7).
-	pub cwd:      PathBuf,
+	pub cwd:          PathBuf,
 	/// The host that reported `cwd` when it isn't this machine (`ssh` in the
 	/// pane, or a remote host's shell): `cwd` names a directory there.
-	pub cwd_host: Option<String>,
+	pub cwd_host:     Option<String>,
 	/// The shell reported its directory (OSC 7) at least once; otherwise
 	/// `cwd` is still where it started.
 	pub cwd_reported: bool,
 	/// The title the program set (OSC 0/2), empty when none. The running
 	/// command's first surface clears it: until then it is the shell's.
-	pub title:    String,
+	pub title:        String,
 	/// The running command opened a surface (a program speaking the surface
 	/// protocol); a new command resets it.
-	pub surfaced: bool,
+	pub surfaced:     bool,
 	/// The command running now.
-	pub running:  Option<Running>,
+	pub running:      Option<Running>,
 	/// The last command that finished.
-	pub last:     Option<Finished>,
+	pub last:         Option<Finished>,
 	/// The program exited with this status (the pane stays to show it).
-	pub exited:   Option<i32>,
+	pub exited:       Option<i32>,
 	/// Why the program could not start.
-	pub error:    Option<String>,
+	pub error:        Option<String>,
 	/// The newest unseen [`Alert`] (the inbox keeps the rest).
-	pub alert:    Option<Alert>,
+	pub alert:        Option<Alert>,
 	/// Bells rung so far (the view flashes when it grows).
-	pub bells:    u32,
+	pub bells:        u32,
 	/// Progress the program reported (OSC 9;4): state and percent.
-	pub progress: Option<(ProgressState, u8)>,
+	pub progress:     Option<(ProgressState, u8)>,
 	/// What an agent block runs through the login shell; `None` for a
 	/// shell block.
-	pub command:  Option<String>,
+	pub command:      Option<String>,
 	/// The exited program's screen, its surfaces closed (kept to draw the
 	/// transcript it left without its live parts).
-	pub ended:    Option<Terminal>,
+	pub ended:        Option<Terminal>,
 	/// The last theme palette its program sent (omp's `t`).
-	pub palette:  crate::themes::Heard,
+	pub palette:      crate::themes::Heard,
 	/// What it shows.
-	pub body:     Body,
+	pub body:         Body,
 }
 
 impl Pane {
@@ -1987,8 +1987,7 @@ impl Session {
 			for event in events {
 				// omp names the theme it shows in its surfaces' palette.
 				if let Event::SurfaceChanged(key) = &event
-					&& let Some(palette) =
-						term.screen().surfaces().get(*key).and_then(|s| s.palette())
+					&& let Some(palette) = term.screen().surfaces().get(*key).and_then(|s| s.palette())
 				{
 					changed |= self.themes.hear(&mut pane.palette, palette);
 				}

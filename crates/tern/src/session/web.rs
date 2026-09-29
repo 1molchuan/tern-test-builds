@@ -58,7 +58,13 @@ pub struct BrowserCall {
 impl Session {
 	/// Queues browser op `json`, call `call` of host `host`'s daemon over
 	/// `client` (its id there `conn`), for the view.
-	pub(super) fn queue_browser_call(&mut self, host: HostId, client: &Client, (call, conn): (u64, u64), json: String) {
+	pub(super) fn queue_browser_call(
+		&mut self,
+		host: HostId,
+		client: &Client,
+		(call, conn): (u64, u64),
+		json: String,
+	) {
 		let caller = Caller { host, call, conn, client: client.clone() };
 		self.browser_calls.push(BrowserCall { caller, json });
 	}
@@ -89,7 +95,9 @@ impl Session {
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
 		let id = self.id();
-		self.panes.push(Pane::browser(id, cwd, Page::new(url.to_owned())));
+		self
+			.panes
+			.push(Pane::browser(id, cwd, Page::new(url.to_owned())));
 		self.open_beside(focus, id);
 		id
 	}
@@ -99,7 +107,9 @@ impl Session {
 	/// its directory; it takes focus. Its id, or `None` without a tab.
 	pub fn new_browser_pip(&mut self, url: &str) -> Option<u64> {
 		let owner = self.tab()?.zoom_target();
-		let cwd = self.pane(owner).map_or_else(|| self.start_dir(), |p| p.cwd.clone());
+		let cwd = self
+			.pane(owner)
+			.map_or_else(|| self.start_dir(), |p| p.cwd.clone());
 		let id = self.id_on(super::hosts::host_of(owner));
 		let id = self.new_pip(Pane::browser(id, cwd, Page::new(url.to_owned())), owner, None)?;
 		self.focus(id);
@@ -110,9 +120,17 @@ impl Session {
 	/// PiP's owner when `over` floats) in `corner`, laying the page out at
 	/// `natural` CSS px, in the owner's directory; the focus stays where it
 	/// is. Its id, or `None` when `over` is in no tab.
-	pub fn open_browser_pip(&mut self, over: u64, page: Page, corner: Corner, natural: (f32, f32)) -> Option<u64> {
+	pub fn open_browser_pip(
+		&mut self,
+		over: u64,
+		page: Page,
+		corner: Corner,
+		natural: (f32, f32),
+	) -> Option<u64> {
 		let owner = self.pip(over).map_or(over, |p| p.owner);
-		let cwd = self.pane(owner).map_or_else(|| self.start_dir(), |p| p.cwd.clone());
+		let cwd = self
+			.pane(owner)
+			.map_or_else(|| self.start_dir(), |p| p.cwd.clone());
 		let id = self.id_on(super::hosts::host_of(owner));
 		let id = self.new_pip(Pane::browser(id, cwd, page), owner, Some(corner))?;
 		self.set_pip_natural(id, natural);
@@ -124,7 +142,9 @@ impl Session {
 	pub fn new_browser_tab(&mut self, url: &str) -> u64 {
 		let cwd = self.start_dir();
 		let id = self.id();
-		self.panes.push(Pane::browser(id, cwd, Page::new(url.to_owned())));
+		self
+			.panes
+			.push(Pane::browser(id, cwd, Page::new(url.to_owned())));
 		self.open_beside(None, id);
 		id
 	}

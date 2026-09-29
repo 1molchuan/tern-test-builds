@@ -220,8 +220,13 @@ impl PrefsApp for Tern {
 	fn save_settings(&mut self) {
 		// Choosing auto-save after a delay shows its Delay row (and hides
 		// it again): the page rebuilds.
-		let delay = |s: &Settings| matches!(s.files.auto_save, crate::settings::AutoSave::AfterDelay(_));
-		let rows = self.prefs.seen.as_ref().is_some_and(|seen| delay(seen) != delay(&self.session.settings));
+		let delay =
+			|s: &Settings| matches!(s.files.auto_save, crate::settings::AutoSave::AfterDelay(_));
+		let rows = self
+			.prefs
+			.seen
+			.as_ref()
+			.is_some_and(|seen| delay(seen) != delay(&self.session.settings));
 		seen(self);
 		self.session.save_settings();
 		if rows {

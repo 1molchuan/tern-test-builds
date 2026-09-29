@@ -63,7 +63,9 @@ pub fn publish(key: &PrivateKey, dir: &Path) -> io::Result<()> {
 /// Stores `key` as this device's key.
 fn store(secrets: &Secrets, key: &PrivateKey) -> io::Result<()> {
 	let pem = key.to_openssh(LineEnding::LF).map_err(io::Error::other)?;
-	secrets.set(ACCOUNT, pem.as_bytes()).map_err(io::Error::other)
+	secrets
+		.set(ACCOUNT, pem.as_bytes())
+		.map_err(io::Error::other)
 }
 
 #[cfg(test)]
@@ -79,7 +81,9 @@ mod tests {
 		std::fs::create_dir_all(&dir).expect("dir");
 		let file = dir.join("id_ed25519");
 		let other = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("key");
-		other.write_openssh_file(&file, LineEnding::LF).expect("write");
+		other
+			.write_openssh_file(&file, LineEnding::LF)
+			.expect("write");
 		import(&secrets, &file).expect("import");
 		assert_eq!(public_line(&key(&secrets).expect("reload")), public_line(&other));
 		publish(&other, &dir).expect("publish");

@@ -368,10 +368,18 @@ impl Script {
 			// A note is called by its title (it has no file name).
 			title: info
 				.map(|p| p.title.clone())
-				.or_else(|| saved.and_then(|p| p.file.as_ref()).and_then(|f| f.title.clone()))
+				.or_else(|| {
+					saved
+						.and_then(|p| p.file.as_ref())
+						.and_then(|f| f.title.clone())
+				})
 				.unwrap_or_default(),
 			cwd: info.map_or_else(
-				|| saved.map(|p| p.cwd.to_string_lossy().into_owned()).unwrap_or_default(),
+				|| {
+					saved
+						.map(|p| p.cwd.to_string_lossy().into_owned())
+						.unwrap_or_default()
+				},
 				|p| p.cwd.clone(),
 			),
 			program: info.map(|p| p.program.clone()).unwrap_or_default(),
@@ -417,7 +425,12 @@ impl Script {
 	/// When there is no such session.
 	pub fn session(&self, spec: &str) -> io::Result<u64> {
 		self.structure.session_named(spec).ok_or_else(|| {
-			let names: Vec<&str> = self.structure.spaces.iter().map(|s| s.name.as_str()).collect();
+			let names: Vec<&str> = self
+				.structure
+				.spaces
+				.iter()
+				.map(|s| s.name.as_str())
+				.collect();
 			io::Error::new(
 				io::ErrorKind::NotFound,
 				format!("no session is called `{spec}` (sessions: {})", names.join(", ")),
@@ -455,12 +468,15 @@ impl Script {
 			.filter(|id| !ids.contains(id))
 			.collect();
 		ids.extend(loose);
-		ids
-			.into_iter()
+		ids.into_iter()
 			.map(|id| {
 				let block = self.block(id, None);
 				let mut names: Vec<String> = Vec::new();
-				if let Some(word) = block.command.as_deref().and_then(|c| c.split_whitespace().next()) {
+				if let Some(word) = block
+					.command
+					.as_deref()
+					.and_then(|c| c.split_whitespace().next())
+				{
 					names.push(basename(word));
 				}
 				if !block.program.is_empty() {
@@ -644,7 +660,10 @@ impl Script {
 	/// # Errors
 	/// When `pane` is in no tab or floats, or the program cannot start.
 	pub fn split(&mut self, pane: u64, axis: Axis, launch: &Launch) -> io::Result<Created> {
-		let at = self.structure.tab_of(pane).ok_or_else(|| not_in_tab(pane))?;
+		let at = self
+			.structure
+			.tab_of(pane)
+			.ok_or_else(|| not_in_tab(pane))?;
 		if self.structure.tabs[at].pip(pane).is_some() {
 			return Err(invalid("a picture in picture does not split; dock it first"));
 		}
@@ -696,7 +715,10 @@ impl Script {
 	/// its tab's only block.
 	pub fn pip(&mut self, pane: u64, over: Option<u64>, corner: Option<Corner>) -> io::Result<()> {
 		let raised = self.id();
-		self.structure.float(pane, over, corner, raised).map_err(invalid)?;
+		self
+			.structure
+			.float(pane, over, corner, raised)
+			.map_err(invalid)?;
 		self.commit(false, &[])
 	}
 
@@ -720,7 +742,10 @@ impl Script {
 	/// # Errors
 	/// When `pane` is in no tab.
 	pub fn rename_tab(&mut self, pane: u64, name: Option<&str>) -> io::Result<()> {
-		let at = self.structure.tab_of(pane).ok_or_else(|| not_in_tab(pane))?;
+		let at = self
+			.structure
+			.tab_of(pane)
+			.ok_or_else(|| not_in_tab(pane))?;
 		self.structure.tabs[at].name = name
 			.map(str::trim)
 			.filter(|n| !n.is_empty())
@@ -1123,11 +1148,10 @@ fn lookup(s: &Structure, blocks: &[Named], spec: &str, near: Option<u64>) -> Res
 		return Ok(id);
 	}
 	let lower = name.to_lowercase();
-	let tiers: [&dyn Fn(&Named) -> bool; 3] = [
-		&|b: &Named| b.title == name,
-		&|b: &Named| b.title.to_lowercase() == lower,
-		&|b: &Named| b.names.contains(&lower),
-	];
+	let tiers: [&dyn Fn(&Named) -> bool; 3] =
+		[&|b: &Named| b.title == name, &|b: &Named| b.title.to_lowercase() == lower, &|b: &Named| {
+			b.names.contains(&lower)
+		}];
 	let reference = near
 		.and_then(|n| s.tab_of(n))
 		.or_else(|| shown(space.unwrap_or(s.space)));
@@ -1258,7 +1282,12 @@ impl Structure {
 				.map(|&(_, t)| t)
 		};
 		remembered
-			.and_then(|id| self.tabs.iter().position(|t| t.id == id && t.space == space))
+			.and_then(|id| {
+				self
+					.tabs
+					.iter()
+					.position(|t| t.id == id && t.space == space)
+			})
 			.or_else(|| self.space_tabs(space).first().copied())
 	}
 
@@ -1307,7 +1336,11 @@ impl Structure {
 		if self.spaces.iter().all(|s| s.id != self.space) {
 			self.space = space;
 		}
-		if self.space == space && self.active.is_none_or(|id| self.tabs.iter().all(|t| t.id != id)) {
+		if self.space == space
+			&& self
+				.active
+				.is_none_or(|id| self.tabs.iter().all(|t| t.id != id))
+		{
 			self.active = Some(tab);
 		}
 	}
@@ -1489,7 +1522,9 @@ impl Structure {
 	/// that tab's focused leaf (a focused PiP's owner) on its right, as
 	/// split `split`.
 	fn move_to_tab(&mut self, pane: u64, number: usize, split: u64) -> Result<(), String> {
-		let at = self.tab_of(pane).ok_or_else(|| format!("block {pane} is in no tab"))?;
+		let at = self
+			.tab_of(pane)
+			.ok_or_else(|| format!("block {pane} is in no tab"))?;
 		let to = self
 			.space_tabs(self.tabs[at].space)
 			.get(number.wrapping_sub(1))
@@ -1505,7 +1540,9 @@ impl Structure {
 	/// Moves pane `pane` out into tab `tab` of its own in its session, with
 	/// its PiPs.
 	fn move_to_new_tab(&mut self, pane: u64, tab: u64) -> Result<(), String> {
-		let at = self.tab_of(pane).ok_or_else(|| format!("block {pane} is in no tab"))?;
+		let at = self
+			.tab_of(pane)
+			.ok_or_else(|| format!("block {pane} is in no tab"))?;
 		if self.tabs[at].root == Node::Leaf(pane) {
 			return Err(String::from("the block is its tab's only block"));
 		}
@@ -1552,7 +1589,9 @@ impl Structure {
 			let why = "a block floats over a block of the split, not over a picture in picture";
 			return Err(String::from(why));
 		}
-		let size = self.tabs[from].pip(pane).map_or_else(|| self.pip_size(pane), |p| p.size);
+		let size = self.tabs[from]
+			.pip(pane)
+			.map_or_else(|| self.pip_size(pane), |p| p.size);
 		if let Some(owner) = over.filter(|_| to != from) {
 			let mut carried = self.detach(pane);
 			// Its old tab may have closed.
@@ -1620,7 +1659,9 @@ impl Structure {
 	/// `dir`, beside its owner on that side, taking half its area; as split
 	/// `split`.
 	fn dock(&mut self, pip: u64, dir: Option<Dir>, split: u64) -> Result<(), String> {
-		let at = self.tab_of(pip).ok_or_else(|| format!("block {pip} is in no tab"))?;
+		let at = self
+			.tab_of(pip)
+			.ok_or_else(|| format!("block {pip} is in no tab"))?;
 		let tab = &mut self.tabs[at];
 		if !layout::dock(&mut tab.root, &mut tab.pips, pip, None, dir, None, split) {
 			return Err(String::from("the block is not a picture in picture"));
@@ -1731,10 +1772,10 @@ mod tests {
 	/// (pane 4), session 5 "play" with tab 12 (pane 6); tab 10 shown.
 	fn structure() -> Structure {
 		let mut s = Structure::default();
-		s.spaces = vec![
-			SavedSpace { id: 1, name: String::from("work") },
-			SavedSpace { id: 5, name: String::from("play") },
-		];
+		s.spaces = vec![SavedSpace { id: 1, name: String::from("work") }, SavedSpace {
+			id:   5,
+			name: String::from("play"),
+		}];
 		s.open_tab(1, 10, pane(2));
 		assert!(s.split(2, pane(3), 20, Axis::Row));
 		s.tabs[0].focus = 3;
@@ -1745,11 +1786,7 @@ mod tests {
 
 	/// A block called `title`, going by `names`.
 	fn named(id: u64, title: &str, names: &[&str]) -> Named {
-		Named {
-			id,
-			title: title.to_owned(),
-			names: names.iter().map(|n| (*n).to_owned()).collect(),
-		}
+		Named { id, title: title.to_owned(), names: names.iter().map(|n| (*n).to_owned()).collect() }
 	}
 
 	#[test]
@@ -1784,10 +1821,7 @@ mod tests {
 		assert!(s.move_to_tab(2, 3, 32).is_err(), "tab numbers count the block's session only");
 		s.move_to_new_tab(2, 33).expect("moves");
 		assert_eq!(s.tabs.last().map(|t| (t.id, t.space, t.root.leaves())), Some((33, 1, vec![2])));
-		assert_eq!(
-			s.move_to_new_tab(2, 34),
-			Err(String::from("the block is its tab's only block"))
-		);
+		assert_eq!(s.move_to_new_tab(2, 34), Err(String::from("the block is its tab's only block")));
 	}
 
 	#[test]
@@ -1844,9 +1878,10 @@ mod tests {
 		assert_eq!(lookup(&s, &blocks, "shell", Some(4)), Ok(4));
 		assert!(matches!(lookup(&s, &blocks, "zsh", None), Err(Miss::Ambiguous(_))));
 		assert_eq!(lookup(&s, &blocks, "play/zsh", None), Ok(6));
-		assert_eq!(lookup(&s, &blocks, "play/2", None), Err(Miss::Nothing(String::from(
-			"no block is called `play/2`"
-		))));
+		assert_eq!(
+			lookup(&s, &blocks, "play/2", None),
+			Err(Miss::Nothing(String::from("no block is called `play/2`")))
+		);
 		assert!(matches!(lookup(&s, &blocks, "htop", None), Err(Miss::Nothing(_))));
 	}
 
@@ -1862,10 +1897,18 @@ mod tests {
 	#[test]
 	fn closing_an_owner_hands_its_pips_to_its_heir_and_the_last_leaf_lands_one() {
 		let mut s = three();
-		s.float(7, Some(2), Some(Corner::TopLeft), 40).expect("floats");
+		s.float(7, Some(2), Some(Corner::TopLeft), 40)
+			.expect("floats");
 		assert_eq!(s.tabs[0].root.leaves(), [2, 3]);
 		assert!(s.close(2));
-		assert_eq!(s.tabs[0].pips.iter().map(|p| (p.pane, p.owner)).collect::<Vec<_>>(), [(7, 3)]);
+		assert_eq!(
+			s.tabs[0]
+				.pips
+				.iter()
+				.map(|p| (p.pane, p.owner))
+				.collect::<Vec<_>>(),
+			[(7, 3)]
+		);
 		assert!(s.close(3));
 		let tab = &s.tabs[0];
 		assert_eq!((tab.id, tab.root.clone(), tab.focus), (10, Node::Leaf(7), 7), "the PiP landed");
@@ -1884,7 +1927,8 @@ mod tests {
 		assert!(s.tabs[0].zoomed, "a PiP focused over the zoomed pane keeps the zoom");
 		assert!(s.close(3));
 		assert_eq!((s.tabs[0].focus, s.tabs[0].pips.len()), (2, 0));
-		s.float(4, Some(2), None, 41).expect("a block of another tab floats over 2");
+		s.float(4, Some(2), None, 41)
+			.expect("a block of another tab floats over 2");
 		assert_eq!(s.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [10, 12], "tab 11 emptied");
 		let mut ended = s.remove_session(1);
 		ended.sort_unstable();
@@ -1904,8 +1948,10 @@ mod tests {
 		s.dock(3, None, 50).expect("docks");
 		assert_eq!((s.tabs[0].root.clone(), s.tabs[0].focus), (before, 3));
 		assert!(s.tabs[0].pips.is_empty());
-		s.float(3, None, Some(Corner::BottomLeft), 51).expect("floats");
-		s.dock(3, Some(Dir::Left), 52).expect("docks beside its owner");
+		s.float(3, None, Some(Corner::BottomLeft), 51)
+			.expect("floats");
+		s.dock(3, Some(Dir::Left), 52)
+			.expect("docks beside its owner");
 		assert_eq!(s.tabs[0].root.leaves(), [2, 3, 7]);
 		assert_eq!(s.dock(3, None, 53), Err(String::from("the block is not a picture in picture")));
 		assert_eq!(
@@ -1922,7 +1968,13 @@ mod tests {
 		assert_eq!(s.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [11, 12]);
 		let tab = &s.tabs[0];
 		assert_eq!(tab.root.leaves(), [4, 2]);
-		assert_eq!(tab.pips.iter().map(|p| (p.pane, p.owner)).collect::<Vec<_>>(), [(3, 2)]);
+		assert_eq!(
+			tab.pips
+				.iter()
+				.map(|p| (p.pane, p.owner))
+				.collect::<Vec<_>>(),
+			[(3, 2)]
+		);
 		assert_eq!(
 			s.move_beside(2, 3, Dir::Left, 31),
 			Err(String::from("a block cannot move beside a picture in picture"))
@@ -1935,8 +1987,10 @@ mod tests {
 	#[test]
 	fn listings_put_each_pip_after_its_owner_and_names_find_it() {
 		let mut s = three();
-		s.float(2, Some(3), Some(Corner::BottomRight), 40).expect("floats");
-		s.float(7, Some(3), Some(Corner::TopLeft), 41).expect("floats");
+		s.float(2, Some(3), Some(Corner::BottomRight), 40)
+			.expect("floats");
+		s.float(7, Some(3), Some(Corner::TopLeft), 41)
+			.expect("floats");
 		assert_eq!(s.tabs[0].blocks(), [3, 7, 2], "top left before bottom right");
 		let json = serde_json::to_value(Floating::from(s.tabs[0].pip(2).expect("floats")))
 			.expect("serialises");

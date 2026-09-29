@@ -26,8 +26,8 @@ use windows_sys::{
 	Win32::{
 		Foundation::{
 			ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_BUSY,
-			ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
-			WAIT_OBJECT_0, WAIT_TIMEOUT,
+			ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+			LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
 		},
 		Security::{
 			Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
@@ -44,7 +44,9 @@ use windows_sys::{
 				PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 				WaitNamedPipeW,
 			},
-			Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject},
+			Threading::{
+				CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
+			},
 		},
 	},
 	core::BOOL,
@@ -412,7 +414,11 @@ fn instance(name: &[u16], security: &Security, first: bool) -> io::Result<OwnedH
 	};
 	let open = PIPE_ACCESS_DUPLEX
 		| FILE_FLAG_OVERLAPPED
-		| if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
+		| if first {
+			FILE_FLAG_FIRST_PIPE_INSTANCE
+		} else {
+			0
+		};
 	// SAFETY: a NUL-terminated name and attributes that outlive the call.
 	let handle = unsafe {
 		CreateNamedPipeW(

@@ -96,9 +96,9 @@ impl Session {
 	/// Whether pane `pane` can pop out: a leaf of a tree with another leaf
 	/// to float over.
 	pub fn can_float(&self, pane: u64) -> bool {
-		self
-			.tab_of(pane)
-			.is_some_and(|at| self.tabs[at].root.contains(pane) && self.tabs[at].root.leaves().len() > 1)
+		self.tab_of(pane).is_some_and(|at| {
+			self.tabs[at].root.contains(pane) && self.tabs[at].root.leaves().len() > 1
+		})
 	}
 
 	/// Pops leaf `pane` out of its tree as a PiP over `owner` (default: the
@@ -173,7 +173,11 @@ impl Session {
 
 	/// A soft note once an owner carries many PiPs (decks keep them usable).
 	fn warn_many(&mut self, at: usize, owner: u64) {
-		let n = self.tabs[at].pips.iter().filter(|p| p.owner == owner).count();
+		let n = self.tabs[at]
+			.pips
+			.iter()
+			.filter(|p| p.owner == owner)
+			.count();
 		if n == MANY {
 			let name = self.pane(owner).map(Pane::label).unwrap_or_default();
 			self.toasts.push(Toast {
@@ -233,7 +237,13 @@ impl Session {
 	/// (default its owner) on that side. `share` is the part of the target's
 	/// area it takes (clamped; default half). It takes focus. False when
 	/// `pip` does not float or `target` is no leaf of its tab.
-	pub fn dock_pip(&mut self, pip: u64, target: Option<u64>, dir: Option<Dir>, share: Option<f32>) -> bool {
+	pub fn dock_pip(
+		&mut self,
+		pip: u64,
+		target: Option<u64>,
+		dir: Option<Dir>,
+		share: Option<f32>,
+	) -> bool {
 		let Some(at) = self.tab_of(pip) else {
 			return false;
 		};
@@ -366,11 +376,16 @@ impl Session {
 	pub(super) fn rescue_orphans(&mut self, host: hosts::HostId, prefer: Option<u64>) {
 		let known: std::collections::HashSet<u64> = self.panes.iter().map(|p| p.id).collect();
 		let mut placed = std::collections::HashSet::new();
-		for tab in self.tabs.iter_mut().filter(|t| hosts::host_of(t.id) == host) {
+		for tab in self
+			.tabs
+			.iter_mut()
+			.filter(|t| hosts::host_of(t.id) == host)
+		{
 			let leaves = tab.root.leaves();
 			placed.extend(leaves.iter().copied());
-			tab.pips
-				.retain(|p| known.contains(&p.pane) && !leaves.contains(&p.pane) && placed.insert(p.pane));
+			tab.pips.retain(|p| {
+				known.contains(&p.pane) && !leaves.contains(&p.pane) && placed.insert(p.pane)
+			});
 			for p in &mut tab.pips {
 				if !leaves.contains(&p.owner) {
 					p.owner = leaves[0];
@@ -436,7 +451,11 @@ impl Session {
 				debug_assert!(leaves.contains(&p.owner), "PiP {} owner {} is no leaf", p.pane, p.owner);
 				debug_assert!(!leaves.contains(&p.pane), "PiP {} is also a leaf", p.pane);
 			}
-			for id in leaves.iter().copied().chain(tab.pips.iter().map(|p| p.pane)) {
+			for id in leaves
+				.iter()
+				.copied()
+				.chain(tab.pips.iter().map(|p| p.pane))
+			{
 				debug_assert!(seen.insert(id), "pane {id} is in two places");
 			}
 		}

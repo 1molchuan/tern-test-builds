@@ -2,7 +2,8 @@
 //! service — the launchd daemon (macOS) or systemd unit (Linux) running
 //! `tern remote serve` as root, `/etc/pam.d/tern`, a deny-all
 //! `/etc/tern/access.toml` and the host key — and prints how to start it
-//! and the fingerprint clients will be asked to trust.
+//! and the fingerprint clients will be asked to trust, with the iroh
+//! endpoint id clients can reach it by from anywhere.
 //!
 //! Existing files are left alone (a policy is never overwritten). With
 //! `--prefix` everything goes under that directory instead of `/`, to
@@ -122,7 +123,13 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	}
 	let keys = prefix.join("etc/tern");
 	match HostKey::load_or_create(&keys) {
-		Ok(host) => println!("host key {} ({})", host.fingerprint(), keys.join("host_key").display()),
+		Ok(host) => {
+			println!("host key {} ({})", host.fingerprint(), keys.join("host_key").display());
+			println!(
+				"endpoint id {} (connect to [user@]<endpoint id> over iroh)",
+				host.secret_key().public()
+			);
+		},
 		Err(error) => {
 			eprintln!("tern remote install: host key: {error}");
 			return ExitCode::FAILURE;

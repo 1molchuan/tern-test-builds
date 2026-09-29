@@ -122,7 +122,12 @@ fn web(socket: &Path) -> Web {
 		.expect("it says where it listens");
 	let said: Value = serde_json::from_str(&line).expect("a JSON line");
 	let addr = said["listening"].as_str().expect("an address").to_owned();
-	assert!(said["url"].as_str().is_some_and(|u| u.ends_with(&format!("?token={TOKEN}"))), "{said}");
+	assert!(
+		said["url"]
+			.as_str()
+			.is_some_and(|u| u.ends_with(&format!("?token={TOKEN}"))),
+		"{said}"
+	);
 	Web { child, addr, _files: files }
 }
 
@@ -157,7 +162,9 @@ impl Socket {
 	/// refusal's status line.
 	fn open(addr: &str, path: &str, headers: &str) -> Result<Self, String> {
 		let mut stream = std::net::TcpStream::connect(addr).expect("connects");
-		stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a timeout");
+		stream
+			.set_read_timeout(Some(Duration::from_secs(20)))
+			.expect("a timeout");
 		write!(
 			stream,
 			"GET {path} HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: \
@@ -205,7 +212,11 @@ impl Socket {
 		}
 		frame.extend_from_slice(&mask);
 		frame.extend(payload.iter().zip(mask.iter().cycle()).map(|(b, m)| b ^ m));
-		self.stream.get_mut().write_all(&frame).expect("sends a frame");
+		self
+			.stream
+			.get_mut()
+			.write_all(&frame)
+			.expect("sends a frame");
 	}
 
 	/// Sends `request` as one wire frame.
@@ -305,7 +316,11 @@ impl Api {
 
 	/// The first pushed event that satisfies `done`.
 	fn event(&mut self, done: impl Fn(&Value) -> bool) -> Value {
-		if let Some(at) = self.heard.iter().position(|m| m.get("event").is_some() && done(m)) {
+		if let Some(at) = self
+			.heard
+			.iter()
+			.position(|m| m.get("event").is_some() && done(m))
+		{
 			return self.heard.remove(at).expect("found");
 		}
 		loop {
@@ -342,12 +357,9 @@ fn the_token_gates_both_sockets_but_not_the_web_client() {
 		let refused = Socket::open(&w.addr, path, "").err();
 		assert!(refused.as_deref().is_some_and(|s| s.contains(" 401 ")), "{path}: {refused:?}");
 	}
-	let foreign = Socket::open(
-		&w.addr,
-		&format!("/api?token={TOKEN}"),
-		"Origin: http://evil.example\r\n",
-	)
-	.err();
+	let foreign =
+		Socket::open(&w.addr, &format!("/api?token={TOKEN}"), "Origin: http://evil.example\r\n")
+			.err();
 	assert!(foreign.as_deref().is_some_and(|s| s.contains(" 403 ")), "{foreign:?}");
 	let own = format!("Origin: http://{}\r\n", w.addr);
 	assert!(Socket::open(&w.addr, &format!("/api?token={TOKEN}"), &own).is_ok());
@@ -404,12 +416,15 @@ fn the_api_scripts_what_windows_show_and_pushes_events() {
 	assert_eq!(missing["error"]["kind"], "invalid_params", "{missing}");
 
 	assert_eq!(api.call("events", json!({ "filter": ["pane_spawned"] })), Value::Null);
-	let created = api.call("split", json!({
-		"block": shell,
-		"dir": "right",
-		"command": "echo web-$((6*7))",
-		"keep_open": true,
-	}));
+	let created = api.call(
+		"split",
+		json!({
+			"block": shell,
+			"dir": "right",
+			"command": "echo web-$((6*7))",
+			"keep_open": true,
+		}),
+	);
 	assert_eq!((&created["session"], &created["tab"]), (&json!(session), &json!(tab)));
 	let new = created["block"].as_u64().expect("the new block");
 	let layout = next_layout(&window);
@@ -421,7 +436,12 @@ fn the_api_scripts_what_windows_show_and_pushes_events() {
 	let waited = api.call("wait", json!({ "block": new.to_string(), "timeout": 20 }));
 	assert_eq!(waited, json!({ "block": new, "status": 0 }));
 	let captured = api.call("capture", json!({ "block": new }));
-	assert!(captured["text"].as_str().is_some_and(|t| t.contains("web-42")), "{captured}");
+	assert!(
+		captured["text"]
+			.as_str()
+			.is_some_and(|t| t.contains("web-42")),
+		"{captured}"
+	);
 }
 
 #[test]

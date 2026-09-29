@@ -110,15 +110,24 @@ impl Store {
 		self.load();
 		saved.open.truncate(MAX_OPEN);
 		let root = root.to_string_lossy().into_owned();
-		let at = self.doc.roots.iter().position(|e| e.host == host && e.root == root);
+		let at = self
+			.doc
+			.roots
+			.iter()
+			.position(|e| e.host == host && e.root == root);
 		if let Some(i) = at {
 			if self.doc.roots[i].saved == saved {
 				return;
 			}
 			self.doc.roots.remove(i);
 		}
-		let used = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-		self.doc.roots.insert(0, Entry { host: host.to_owned(), root, used, saved });
+		let used = SystemTime::now()
+			.duration_since(UNIX_EPOCH)
+			.map_or(0, |d| d.as_secs());
+		self
+			.doc
+			.roots
+			.insert(0, Entry { host: host.to_owned(), root, used, saved });
 		self.doc.roots.truncate(MAX_ROOTS);
 		self.dirty.get_or_insert_with(Instant::now);
 	}
@@ -133,7 +142,9 @@ impl Store {
 		self.dirty = None;
 		let Some(dir) = self.dir.clone() else { return };
 		self.doc.v = 1;
-		let Ok(text) = serde_json::to_vec_pretty(&self.doc) else { return };
+		let Ok(text) = serde_json::to_vec_pretty(&self.doc) else {
+			return;
+		};
 		#[cfg(not(target_arch = "wasm32"))]
 		{
 			let write = move || {
@@ -146,7 +157,9 @@ impl Store {
 			if now {
 				write();
 			} else {
-				let _ = std::thread::Builder::new().name(String::from("files-save")).spawn(write);
+				let _ = std::thread::Builder::new()
+					.name(String::from("files-save"))
+					.spawn(write);
 			}
 		}
 		#[cfg(target_arch = "wasm32")]
@@ -162,7 +175,9 @@ impl Store {
 	pub fn sandbox(&mut self) -> PathBuf {
 		self
 			.sandbox
-			.get_or_insert_with(|| std::env::temp_dir().join(format!("tern-files-{}", std::process::id())))
+			.get_or_insert_with(|| {
+				std::env::temp_dir().join(format!("tern-files-{}", std::process::id()))
+			})
 			.clone()
 	}
 }
@@ -176,7 +191,11 @@ mod tests {
 		let dir = tempfile::tempdir().unwrap();
 		let mut store = Store::new(Some(dir.path().to_path_buf()));
 		for i in 0..70 {
-			let saved = Saved { open: vec![format!("d{i}")], top: Some((String::from("a"), 3.0)), sel: Vec::new() };
+			let saved = Saved {
+				open: vec![format!("d{i}")],
+				top:  Some((String::from("a"), 3.0)),
+				sel:  Vec::new(),
+			};
 			store.put("local", Path::new(&format!("/r{i}")), saved);
 		}
 		store.flush_due(true);

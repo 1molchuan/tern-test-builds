@@ -909,7 +909,12 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	{
 		tabbar::meta(ui, card.meta, key.alert, key.busy, "");
 	}
-	let multi = key.panes.iter().filter(|(id, _)| tab.pip(*id).is_none()).count() > 1;
+	let multi = key
+		.panes
+		.iter()
+		.filter(|(id, _)| tab.pip(*id).is_none())
+		.count()
+		> 1;
 	let floating: Vec<u64> = tab.pips.iter().map(|p| p.pane).collect();
 	if before
 		.as_ref()

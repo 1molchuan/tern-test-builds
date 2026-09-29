@@ -1,14 +1,21 @@
-//! Every app command: its label, icon and shortcut for the palette, menus
-//! and tooltips, and what it does. The keyboard map (`keys`), the palette
-//! and the menus all run commands through [`Command::run`].
+//! Every app command: its label, icon, keymap name and shortcut, and what
+//! it does.
 //!
-//! Shortcuts shown are the baked profile's bindings (`⌃⇧…`) where
-//! it has one, else Tern's macOS chord; both work (see `keys`).
+//! The keyboard (`keys`), the palette and the menus all run commands
+//! through [`Command::run`].
+//!
+//! The shortcut shown is the command's first chord in the keymap
+//! (`keymap`): the user's where `settings.json` binds one, else the baked
+//! profile's binding (`⌃⇧…`) where it has one, else Tern's macOS
+//! chord.
 
 use stencil_icons::Icon;
 use stencil_surface::Chat;
+use stencil_ui::Shortcut;
 
-use super::{Tern, find, fps, hosts, menus, palette, picker, prefs, stage, theme_picker, vtabs};
+use super::{
+	Tern, find, fps, hosts, keymap, menus, palette, picker, prefs, stage, theme_picker, vtabs,
+};
 use crate::{
 	layout::{Axis, Corner, Dir},
 	session::Scroll,
@@ -545,122 +552,163 @@ impl Command {
 		}
 	}
 
-	/// Shortcut keycaps (empty: palette only).
-	pub const fn keys(self) -> &'static [&'static str] {
+	/// Its name in the keymap (`settings.json` `keybinds`, see `keymap`).
+	pub const fn id(self) -> &'static str {
 		match self {
-			Self::NewTab => &["⌃", "⇧", "T"],
-			Self::NewWindow => &["⌃", "⇧", "N"],
-			Self::SwitchSession => &["⌃", "⌘", "K"],
-			Self::NewSession | Self::RenameSession | Self::CloseSession => &[],
-			Self::NewShellBlock => &["⇧", "⌘", "T"],
-			Self::NewAgentBlock => &["⇧", "⌘", "A"],
-			Self::NewBrowserBlock => &["⇧", "⌘", "B"],
-			Self::OpenUrlInSplit | Self::OpenUrlInPip | Self::PipOver => &[],
-			Self::NewBrowserPip => &["⌥", "⇧", "⌘", "B"],
-			Self::Pip => &["⌃", "⌘", "P"],
-			Self::PipStashAll => &["⌃", "⌥", "⌘", "P"],
-			Self::PipDock(_) | Self::PipCorner(_) => &[],
-			Self::FocusAddress => &["⌘", "L"],
-			Self::SplitRight => &["⌃", "⇧", "↵"],
-			Self::SplitDown => &["⌃", "⇧", "O"],
-			Self::ClosePane => &["⌃", "⇧", "W"],
-			Self::CloseTab => &["⌃", "⇧", "Q"],
-			Self::Zoom => &["⌃", "⇧", "R"],
-			Self::Equalize => &["⌃", "⌘", "="],
-			Self::NextPane => &["⌃", "⇧", "]"],
-			Self::PrevPane => &["⌃", "⇧", "["],
-			Self::NextTab => &["⌃", "⇧", "→"],
-			Self::PrevTab => &["⌃", "⇧", "←"],
-			Self::MoveTabRight => &["⌃", "⇧", "."],
-			Self::MoveTabLeft => &["⌃", "⇧", ","],
-			Self::Rename => &["⌃", "⌥", "⇧", "T"],
-			Self::Copy => &["⌃", "⇧", "C"],
-			Self::Paste => &["⌃", "⇧", "V"],
-			Self::PasteSelection => &["⌃", "⇧", "S"],
-			Self::Find => &["⌘", "F"],
-			Self::LineUp => &["⌃", "⇧", "↑"],
-			Self::LineDown => &["⌃", "⇧", "↓"],
-			Self::PageUp => &["⇧", "⇞"],
-			Self::PageDown => &["⇧", "⇟"],
-			Self::ScrollTop => &["↖"],
-			Self::ScrollBottom => &["↘"],
-			Self::PromptUp => &["⌃", "⇧", "Z"],
-			Self::PromptDown => &["⌃", "⇧", "X"],
-			Self::OpenScrollback => &["⌃", "⇧", "H"],
-			Self::Clear => &["⇧", "⌘", "K"],
-			Self::Restart => &[],
-			Self::FontUp => &["⌃", "⇧", "="],
-			Self::FontDown => &["⌃", "⇧", "−"],
-			Self::FontReset => &["⌃", "⇧", "⌫"],
-			Self::Theme => &["⌃", "⌘", "T"],
-			Self::Appearance(_)
-			| Self::Opacity
-			| Self::Blur
-			| Self::Layout(_)
-			| Self::CopyOnSelect
-			| Self::Contrast
-			| Self::NativeSurfaces
-			| Self::ProgramColors
-			| Self::SurfaceHeadings(_)
-			| Self::SurfaceDiffs
-			| Self::SurfaceFold
-			| Self::Chat(_)
-			| Self::NativePrompt
-			| Self::PromptStyle => &[],
-			Self::Sidebar => &["⌃", "⌘", "S"],
-			Self::NextLayout => &["⌃", "⌘", "L"],
-			Self::Preferences => &["⌘", ","],
-			Self::OpenConfig => &["⌃", "⇧", "F2"],
-			Self::ReloadConfig => &["⌃", "⇧", "F5"],
-			Self::Quit => &["⌘", "Q"],
-			Self::Inbox => &["⇧", "⌘", "I"],
-			Self::ClearInbox => &[],
-			Self::Peek => &["⌃", "⌥", "↓"],
-			Self::MissionControl => &["⌃", "⌥", "↑"],
-			Self::ToggleTabOrientation => &["⇧", "⌘", "S"],
-			Self::ShowPreviousTab => &["⌃", "⇧", "⇥"],
-			Self::GotoDirectory => &["⇧", "⌘", "G"],
-			Self::InsertPath => &["⌘", "P"],
-			Self::Files => &["⌃", "⌘", "E"],
-			Self::FocusFiles => &["⇧", "⌘", "E"],
-			// Tree-scoped keys (⌘F, ⌘←, ⇧⌘.) apply only with focus in Files:
-			// the palette runs these anywhere, so it shows none.
-			Self::RevealActiveFile
-			| Self::RevealCwd
-			| Self::FilesPin
-			| Self::OpenFolder
-			| Self::FilesFilter
-			| Self::FilesCollapseAll
-			| Self::FilesToggleHidden => &[],
-			Self::MovePane(Dir::Left) => &["⇧", "⌥", "⌘", "←"],
-			Self::MovePane(Dir::Right) => &["⇧", "⌥", "⌘", "→"],
-			Self::MovePane(Dir::Up) => &["⇧", "⌥", "⌘", "↑"],
-			Self::MovePane(Dir::Down) => &["⇧", "⌥", "⌘", "↓"],
-			Self::Tabs(_)
-			| Self::TidyTabTitle
-			| Self::StatusBar
-			| Self::InterfaceStyle
-			| Self::MovePaneToTab => &[],
-			Self::SwitchHost => &["⌃", "⌘", "H"],
-			Self::AddRemoteHost => &["⌃", "⌘", "N"],
-			Self::NewSessionOnHost | Self::DisconnectHost | Self::Fps | Self::Screenshot => &[],
-			Self::OpenFile => &["⌘", "O"],
-			Self::NewNote => &["⌥", "⌘", "N"],
-			Self::ReopenNote => &["⌘", "Z"],
-			Self::Save => &["⌘", "S"],
-			Self::SaveAs => &["⌥", "⇧", "⌘", "S"],
-			Self::ToggleSource => &["⌘", "E"],
-			Self::GoToLine => &["⌃", "G"],
-			Self::ToggleWrap => &["⌥", "Z"],
-			Self::NextChange => &["⌥", "F5"],
-			Self::PrevChange => &["⇧", "⌥", "F5"],
-			Self::Revert
-			| Self::ReopenWithEncoding
-			| Self::LineEndings
-			| Self::RevealFile
-			| Self::OpenFileOutside
-			| Self::CopyFilePath => &[],
+			Self::NewTab => "new_tab",
+			Self::NewWindow => "new_window",
+			Self::SwitchSession => "switch_session",
+			Self::NewSession => "new_session",
+			Self::RenameSession => "rename_session",
+			Self::CloseSession => "close_session",
+			Self::NewShellBlock => "new_shell_block",
+			Self::NewAgentBlock => "new_agent_block",
+			Self::NewBrowserBlock => "new_browser_block",
+			Self::OpenUrlInSplit => "open_url_in_split",
+			Self::FocusAddress => "focus_address",
+			Self::SplitRight => "split_right",
+			Self::SplitDown => "split_down",
+			Self::ClosePane => "close_pane",
+			Self::CloseTab => "close_tab",
+			Self::Zoom => "zoom",
+			Self::Equalize => "equalize",
+			Self::NextPane => "next_pane",
+			Self::PrevPane => "previous_pane",
+			Self::NextTab => "next_tab",
+			Self::PrevTab => "previous_tab",
+			Self::MoveTabRight => "move_tab_right",
+			Self::MoveTabLeft => "move_tab_left",
+			Self::Rename => "rename_tab",
+			Self::Copy => "copy",
+			Self::Paste => "paste",
+			Self::PasteSelection => "paste_selection",
+			Self::Find => "find",
+			Self::LineUp => "scroll_line_up",
+			Self::LineDown => "scroll_line_down",
+			Self::PageUp => "scroll_page_up",
+			Self::PageDown => "scroll_page_down",
+			Self::ScrollTop => "scroll_top",
+			Self::ScrollBottom => "scroll_bottom",
+			Self::PromptUp => "previous_prompt",
+			Self::PromptDown => "next_prompt",
+			Self::OpenScrollback => "open_scrollback",
+			Self::Clear => "clear",
+			Self::Restart => "restart",
+			Self::FontUp => "increase_font_size",
+			Self::FontDown => "decrease_font_size",
+			Self::FontReset => "reset_font_size",
+			Self::Theme => "theme",
+			Self::Opacity => "opacity",
+			Self::Blur => "blur",
+			Self::Appearance(ThemePref::System) => "appearance:system",
+			Self::Appearance(ThemePref::Light) => "appearance:light",
+			Self::Appearance(ThemePref::Dark) => "appearance:dark",
+			Self::CopyOnSelect => "copy_on_select",
+			Self::Contrast => "contrast",
+			Self::NativeSurfaces => "native_surfaces",
+			Self::ProgramColors => "program_colors",
+			Self::SurfaceHeadings(None) => "surface_headings:auto",
+			Self::SurfaceHeadings(Some(Headings::Annotated)) => "surface_headings:annotated",
+			Self::SurfaceHeadings(Some(Headings::Sized)) => "surface_headings:sized",
+			Self::SurfaceDiffs => "surface_diffs",
+			Self::SurfaceFold => "surface_fold",
+			Self::Chat(Chat::Reader) => "chat:reader",
+			Self::Chat(Chat::Spine) => "chat:spine",
+			Self::Chat(Chat::Console) => "chat:console",
+			Self::NativePrompt => "native_prompt",
+			Self::PromptStyle => "prompt_style",
+			Self::Sidebar => "sidebar",
+			Self::NextLayout => "next_layout",
+			Self::Layout(Layout::Classic) => "layout:classic",
+			Self::Layout(Layout::Edge) => "layout:edge",
+			Self::Layout(Layout::Strip) => "layout:strip",
+			Self::Layout(Layout::Rail) => "layout:rail",
+			Self::Layout(Layout::Float) => "layout:float",
+			Self::Layout(Layout::Tiles) => "layout:tiles",
+			Self::Layout(Layout::Studio) => "layout:studio",
+			Self::OpenConfig => "open_config",
+			Self::ReloadConfig => "reload_config",
+			Self::Quit => "quit",
+			Self::Inbox => "inbox",
+			Self::ClearInbox => "clear_inbox",
+			Self::Peek => "peek",
+			Self::MissionControl => "mission_control",
+			Self::ToggleTabOrientation => "toggle_tab_orientation",
+			Self::Tabs(TabOrientation::Horizontal) => "tabs:horizontal",
+			Self::Tabs(TabOrientation::Vertical) => "tabs:vertical",
+			Self::ShowPreviousTab => "show_previous_tab",
+			Self::TidyTabTitle => "tidy_tab_title",
+			Self::StatusBar => "status_bar",
+			Self::InterfaceStyle => "interface_style",
+			Self::GotoDirectory => "goto_directory",
+			Self::InsertPath => "insert_path",
+			Self::Files => "files",
+			Self::FocusFiles => "focus_files",
+			Self::RevealActiveFile => "reveal_active_file",
+			Self::RevealCwd => "reveal_cwd",
+			Self::FilesPin => "files_pin",
+			Self::OpenFolder => "open_folder",
+			Self::FilesFilter => "files_filter",
+			Self::FilesCollapseAll => "files_collapse_all",
+			Self::FilesToggleHidden => "files_toggle_hidden",
+			Self::MovePane(Dir::Left) => "move_pane:left",
+			Self::MovePane(Dir::Right) => "move_pane:right",
+			Self::MovePane(Dir::Up) => "move_pane:up",
+			Self::MovePane(Dir::Down) => "move_pane:down",
+			Self::MovePaneToTab => "move_pane_to_tab",
+			Self::Pip => "pip",
+			Self::PipDock(Dir::Left) => "pip_dock:left",
+			Self::PipDock(Dir::Right) => "pip_dock:right",
+			Self::PipDock(Dir::Up) => "pip_dock:up",
+			Self::PipDock(Dir::Down) => "pip_dock:down",
+			Self::PipCorner(Corner::TopLeft) => "pip_corner:top_left",
+			Self::PipCorner(Corner::TopRight) => "pip_corner:top_right",
+			Self::PipCorner(Corner::BottomLeft) => "pip_corner:bottom_left",
+			Self::PipCorner(Corner::BottomRight) => "pip_corner:bottom_right",
+			Self::PipStashAll => "pip_stash_all",
+			Self::PipOver => "pip_over",
+			Self::NewBrowserPip => "new_browser_pip",
+			Self::OpenUrlInPip => "open_url_in_pip",
+			Self::SwitchHost => "switch_host",
+			Self::AddRemoteHost => "add_remote_host",
+			Self::NewSessionOnHost => "new_session_on_host",
+			Self::DisconnectHost => "disconnect_host",
+			Self::Preferences => "preferences",
+			Self::Fps => "fps",
+			Self::Screenshot => "screenshot",
+			Self::OpenFile => "open_file",
+			Self::NewNote => "new_note",
+			Self::ReopenNote => "reopen_note",
+			Self::Save => "save",
+			Self::SaveAs => "save_as",
+			Self::Revert => "revert",
+			Self::ToggleSource => "toggle_source",
+			Self::GoToLine => "go_to_line",
+			Self::ToggleWrap => "toggle_wrap",
+			Self::NextChange => "next_change",
+			Self::PrevChange => "previous_change",
+			Self::ReopenWithEncoding => "reopen_with_encoding",
+			Self::LineEndings => "line_endings",
+			Self::RevealFile => "reveal_file",
+			Self::OpenFileOutside => "open_file_outside",
+			Self::CopyFilePath => "copy_file_path",
 		}
+	}
+
+	/// The command named `id` ([`Command::id`]).
+	pub fn from_id(id: &str) -> Option<Self> {
+		Self::ALL.into_iter().find(|c| c.id() == id)
+	}
+
+	/// The keycaps of the chord shown for it (the keymap's first), empty
+	/// when no key runs it.
+	pub fn keys(self) -> Vec<&'static str> {
+		let keymap = keymap::current();
+		keymap
+			.keys(&keymap::Action::Run(self))
+			.next()
+			.map(Shortcut::caps)
+			.unwrap_or_default()
 	}
 
 	/// Tooltip: the label and its shortcut (`Split right  ⌃⇧↵`).
@@ -691,7 +739,9 @@ impl Command {
 			Self::NewAgentBlock => Icon::Sparkle,
 			Self::NewBrowserBlock | Self::FocusAddress => Icon::Globe,
 			Self::OpenUrlInSplit | Self::OpenUrlInPip => Icon::Link,
-			Self::Pip | Self::PipOver | Self::NewBrowserPip | Self::PipCorner(Corner::BottomRight) => Icon::Pip,
+			Self::Pip | Self::PipOver | Self::NewBrowserPip | Self::PipCorner(Corner::BottomRight) => {
+				Icon::Pip
+			},
 			Self::PipCorner(Corner::TopLeft) => Icon::PipTl,
 			Self::PipCorner(Corner::TopRight) => Icon::PipTr,
 			Self::PipCorner(Corner::BottomLeft) => Icon::PipBl,
@@ -938,7 +988,7 @@ impl Command {
 				return;
 			},
 			// The clipboard is read on the host side (`Doc::sync`).
-			Self::Paste => app.paste = true,
+			Self::Paste => app.paste = Some(super::Paste::Pane),
 			Self::PasteSelection => {
 				let text = s
 					.focused()
@@ -1012,6 +1062,7 @@ impl Command {
 			Self::OpenConfig => open_config(app),
 			Self::ReloadConfig => {
 				s.reload_settings();
+				super::keys::apply(app);
 				stencil_kit::toast(&mut app.ui, "Reloaded settings", "settings.json");
 			},
 			Self::Quit => app.quit = true,

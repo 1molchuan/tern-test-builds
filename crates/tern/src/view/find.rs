@@ -155,17 +155,19 @@ pub fn sync(app: &mut Tern) {
 		return;
 	};
 	let floating = super::pip::rect_of(app, id);
-	let rect = floating.or_else(|| app.session.tab().and_then(|t| {
-		if t.zoomed {
-			return (t.focus == id).then_some(Rect::FULL);
-		}
-		t.root
-			.layout(Rect::FULL)
-			.0
-			.into_iter()
-			.find(|(p, _)| *p == id)
-			.map(|(_, r)| r)
-	}));
+	let rect = floating.or_else(|| {
+		app.session.tab().and_then(|t| {
+			if t.zoomed {
+				return (t.focus == id).then_some(Rect::FULL);
+			}
+			t.root
+				.layout(Rect::FULL)
+				.0
+				.into_iter()
+				.find(|(p, _)| *p == id)
+				.map(|(_, r)| r)
+		})
+	});
 	let root = app.find.root;
 	let Some(r) = rect else {
 		app.find.pane = None;
@@ -176,7 +178,8 @@ pub fn sync(app: &mut Tern) {
 	app.find.place = ((1.0 - r.x - r.w) * 100.0, r.y * 100.0);
 	place(app);
 	let multi = app.session.tab().is_some_and(|t| t.laid().len() > 1);
-	app.ui.toggle_class(root, "below-head", multi && floating.is_none());
+	app.ui
+		.toggle_class(root, "below-head", multi && floating.is_none());
 	app.ui.toggle_class(root, "below-strip", floating.is_some());
 }
 

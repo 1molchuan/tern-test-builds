@@ -134,7 +134,11 @@ pub fn main() -> ExitCode {
 		},
 		Err(Fail::Io(error)) => {
 			eprintln!("tern {name}: {error}");
-			ExitCode::from(if error.kind() == io::ErrorKind::TimedOut { 124 } else { 1 })
+			ExitCode::from(if error.kind() == io::ErrorKind::TimedOut {
+				124
+			} else {
+				1
+			})
 		},
 	}
 }
@@ -222,11 +226,7 @@ impl Args {
 				.flatten()
 				.map(|d| d.to_string_lossy().into_owned())
 		});
-		Launch {
-			command: command_line(&self.command),
-			cwd,
-			keep_open: self.has("--keep-open"),
-		}
+		Launch { command: command_line(&self.command), cwd, keep_open: self.has("--keep-open") }
 	}
 
 	/// `--timeout`'s seconds, if given.
@@ -285,12 +285,20 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		("ls", []) => {
 			args.allow(&[])?;
 			let tree = Script::connect()?.tree();
-			if json { print_json(&tree) } else { out(&tree_text(&tree, false)) }
+			if json {
+				print_json(&tree)
+			} else {
+				out(&tree_text(&tree, false))
+			}
 		},
 		("inspect", []) => {
 			args.allow(&[])?;
 			let inspection = Script::connect()?.inspect();
-			if json { print_json(&inspection) } else { out(&inspection_text(&inspection)) }
+			if json {
+				print_json(&inspection)
+			} else {
+				out(&inspection_text(&inspection))
+			}
 		},
 		("new", ["session", session]) => {
 			args.allow(&LAUNCH)?;
@@ -335,9 +343,10 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let mut script = Script::connect()?;
 			let pane = script.resolve(block)?;
 			let to = match to {
-				["tab", n] => {
-					Move::Tab(n.parse().map_err(|_| Fail::Usage(format!("no tab number {n}")))?)
-				},
+				["tab", n] => Move::Tab(
+					n.parse()
+						.map_err(|_| Fail::Usage(format!("no tab number {n}")))?,
+				),
 				["new-tab"] => Move::NewTab,
 				[side, target] => {
 					let dir = match *side {
@@ -346,7 +355,8 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 						"left-of" => Dir::Left,
 						"right-of" => Dir::Right,
 						_ => {
-							let why = format!("a block goes below, above, left-of or right-of, not {side}");
+							let why =
+								format!("a block goes below, above, left-of or right-of, not {side}");
 							return Err(Fail::Usage(why));
 						},
 					};
@@ -458,8 +468,13 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let timeout = args.timeout()?;
 			let answer = Script::connect()?.browser(op, timeout)?;
 			out(&answer)?;
-			let ok = serde_json::from_str::<serde_json::Value>(&answer).is_ok_and(|a| a.get("ok").is_some());
-			Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+			let ok =
+				serde_json::from_str::<serde_json::Value>(&answer).is_ok_and(|a| a.get("ok").is_some());
+			Ok(if ok {
+				ExitCode::SUCCESS
+			} else {
+				ExitCode::FAILURE
+			})
 		},
 		("keep-open", [block, on]) => {
 			args.allow(&[])?;
@@ -555,7 +570,11 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let script = Script::connect()?;
 			let block = script.resolve(block)?;
 			let process = script.process(block)?;
-			if json { print_json(&process) } else { out(&process_text(&process)) }
+			if json {
+				print_json(&process)
+			} else {
+				out(&process_text(&process))
+			}
 		},
 		("events", []) => {
 			args.allow(&["--filter"])?;
@@ -573,7 +592,10 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			while let Some(event) = feed.recv() {
 				let line = serde_json::to_string(&event).map_err(io::Error::other)?;
 				// Whoever reads stopped reading.
-				if writeln!(stdout, "{line}").and_then(|()| stdout.flush()).is_err() {
+				if writeln!(stdout, "{line}")
+					.and_then(|()| stdout.flush())
+					.is_err()
+				{
 					return Ok(ExitCode::SUCCESS);
 				}
 			}
@@ -604,9 +626,8 @@ fn mouse(
 	action: &str,
 	(col, row): (&str, &str),
 ) -> Result<(MouseAction, Option<MouseButton>, (u16, u16), Mods), Fail> {
-	let action = wire::mouse_action_named(action).ok_or_else(|| {
-		Fail::Usage(format!("a mouse can press, release or move, not {action}"))
-	})?;
+	let action = wire::mouse_action_named(action)
+		.ok_or_else(|| Fail::Usage(format!("a mouse can press, release or move, not {action}")))?;
 	let button = match args.value("--button") {
 		None if action == MouseAction::Motion => None,
 		None => Some(MouseButton::Left),
@@ -617,14 +638,21 @@ fn mouse(
 	};
 	let mods = args.value("--mods").unwrap_or_default();
 	let mods = wire::parse_mods(mods).ok_or_else(|| Fail::Usage(format!("no modifiers {mods}")))?;
-	let cell = |s: &str| s.parse::<u16>().map_err(|_| Fail::Usage(format!("no cell {s}")));
+	let cell = |s: &str| {
+		s.parse::<u16>()
+			.map_err(|_| Fail::Usage(format!("no cell {s}")))
+	};
 	Ok((action, button, (cell(col)?, cell(row)?), mods))
 }
 
 /// Writes `text` to standard output (a reader that went away is fine).
 fn out(text: &str) -> Result<ExitCode, Fail> {
 	let mut stdout = io::stdout().lock();
-	let newline = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+	let newline = if text.is_empty() || text.ends_with('\n') {
+		""
+	} else {
+		"\n"
+	};
 	let _ = write!(stdout, "{text}{newline}").and_then(|()| stdout.flush());
 	Ok(ExitCode::SUCCESS)
 }
@@ -637,7 +665,11 @@ fn print_json(value: &impl Serialize) -> Result<ExitCode, Fail> {
 /// What a new session, tab or split made: the new block's id, or all of
 /// it as JSON.
 fn print_created(created: Created, json: bool) -> Result<ExitCode, Fail> {
-	if json { print_json(&created) } else { out(&created.block.to_string()) }
+	if json {
+		print_json(&created)
+	} else {
+		out(&created.block.to_string())
+	}
 }
 
 /// A command that changed `what` (`block`, `session`) `id`: nothing to
@@ -704,7 +736,11 @@ fn tree_text(tree: &Tree, detail: bool) -> String {
 		let shown = if session.shown { " (shown)" } else { "" };
 		lines.push(format!("{}{shown}", session.name));
 		for tab in &session.tabs {
-			let name = tab.name.as_ref().map(|n| format!(" \"{n}\"")).unwrap_or_default();
+			let name = tab
+				.name
+				.as_ref()
+				.map(|n| format!(" \"{n}\""))
+				.unwrap_or_default();
 			let shown = if tab.shown { " (shown)" } else { "" };
 			let zoomed = if tab.zoomed { " (zoomed)" } else { "" };
 			lines.push(format!("  tab {}{name}{shown}{zoomed}", tab.number));
@@ -751,8 +787,16 @@ fn process_text(process: &ProcessInfo) -> String {
 		p.map_or_else(
 			|| format!("{label}  none"),
 			|p| {
-				let argv = if p.argv.is_empty() { p.name.clone() } else { p.argv.join(" ") };
-				let cwd = p.cwd.as_deref().map(|c| format!("  {}", tilde(c))).unwrap_or_default();
+				let argv = if p.argv.is_empty() {
+					p.name.clone()
+				} else {
+					p.argv.join(" ")
+				};
+				let cwd = p
+					.cwd
+					.as_deref()
+					.map(|c| format!("  {}", tilde(c)))
+					.unwrap_or_default();
 				format!("{label}  {:>6}  {argv}{cwd}", p.pid)
 			},
 		)
@@ -776,7 +820,16 @@ mod tests {
 	#[test]
 	fn flags_values_and_the_command_after_the_separator_are_told_apart() {
 		let args = Args::parse(strings(&[
-			"shell", "right", "--cwd", "/tmp", "--keep-open", "--json", "--", "make", "--cwd", "it's",
+			"shell",
+			"right",
+			"--cwd",
+			"/tmp",
+			"--keep-open",
+			"--json",
+			"--",
+			"make",
+			"--cwd",
+			"it's",
 		]))
 		.expect("parses");
 		assert_eq!(args.words, ["shell", "right"]);
@@ -791,7 +844,10 @@ mod tests {
 
 	#[test]
 	fn a_single_command_word_runs_as_the_shell_line_it_is() {
-		assert_eq!(command_line(&strings(&["make -j8 | tee log"])).as_deref(), Some("make -j8 | tee log"));
+		assert_eq!(
+			command_line(&strings(&["make -j8 | tee log"])).as_deref(),
+			Some("make -j8 | tee log")
+		);
 		assert_eq!(command_line(&strings(&["echo", "a b", ""])).as_deref(), Some("echo 'a b' ''"));
 	}
 }

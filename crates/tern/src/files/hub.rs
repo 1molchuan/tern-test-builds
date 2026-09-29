@@ -109,8 +109,8 @@ use super::{
 	disk::{self, Blocks},
 	journal,
 	wire::{
-		CHUNK, DISK, Disk, DiskChange, EntryKind, Error, GitBases, Meta, NOTE_PREFIX, Reply,
-		Request, SaveFailure, note_id,
+		CHUNK, DISK, Disk, DiskChange, EntryKind, Error, GitBases, Meta, NOTE_PREFIX, Reply, Request,
+		SaveFailure, note_id,
 	},
 };
 use crate::daemon::wire::Enc;
@@ -1505,7 +1505,12 @@ impl State {
 	/// tell its windows when the versions changed (the stager always, with
 	/// how its stage went); whether to read again, as asked meanwhile.
 	#[must_use]
-	fn git_read(&mut self, handle: u64, read: super::git::Read, staged: Option<(u64, Result<(), String>)>) -> bool {
+	fn git_read(
+		&mut self,
+		handle: u64,
+		read: super::git::Read,
+		staged: Option<(u64, Result<(), String>)>,
+	) -> bool {
 		let Some(entry) = self.files.get_mut(&handle) else {
 			return false;
 		};
@@ -1518,7 +1523,8 @@ impl State {
 		let new = self.files[&handle].git_files.clone();
 		self.watch_git(&new, &old);
 		let entry = &self.files[&handle];
-		let (stager, mut result) = staged.map_or((None, None), |(conn, result)| (Some(conn), Some(result)));
+		let (stager, mut result) =
+			staged.map_or((None, None), |(conn, result)| (Some(conn), Some(result)));
 		for conn in entry.replicas.iter().filter_map(|r| r.conn) {
 			if Some(conn) == stager {
 				self.send(conn, Reply::Git { handle, bases: entry.git.clone(), staged: result.take() });
@@ -2164,7 +2170,11 @@ fn stream(rope: &Rope, handle: u64, sink: &Sink) {
 	let mut offset = 0;
 	loop {
 		let end = rope.floor_char((offset + CHUNK).min(size));
-		let end = if end > offset { end } else { rope.ceil_char((offset + 1).min(size)) };
+		let end = if end > offset {
+			end
+		} else {
+			rope.ceil_char((offset + 1).min(size))
+		};
 		let last = end >= size;
 		let text = rope.slice(offset..end);
 		sink.send(Reply::Chunk { handle, offset: offset as u64, text, done: end as u64, last });

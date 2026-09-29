@@ -25,6 +25,7 @@
 //! the edge its neighbour takes over. The dividers travel with the panes
 //! after them. Reduced motion rearranges at once.
 
+use stencil_editor::FileView;
 use stencil_kit::{
 	DotState, Kbds, StatusDot,
 	browser::{BrowserView, Page},
@@ -38,8 +39,6 @@ use stencil_ui::{
 	css::Property,
 	gfx, ui,
 };
-
-use stencil_editor::FileView;
 
 use super::{Tern, commands::Command, find, menus, palette};
 use crate::{
@@ -324,37 +323,63 @@ impl Stage {
 
 	/// Pane `id`'s grid.
 	pub fn grid(&self, id: u64) -> Option<&Grid> {
-		self.panes.iter().find(|v| v.id == id).and_then(|v| v.body.grid())
+		self
+			.panes
+			.iter()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.grid())
 	}
 
 	/// Browser block `id`'s view.
 	pub fn web(&self, id: u64) -> Option<&BrowserView> {
-		self.panes.iter().find(|v| v.id == id).and_then(|v| v.body.web())
+		self
+			.panes
+			.iter()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.web())
 	}
 
 	/// Browser block `id`'s view.
 	pub fn web_mut(&mut self, id: u64) -> Option<&mut BrowserView> {
-		self.panes.iter_mut().find(|v| v.id == id).and_then(|v| v.body.web_mut())
+		self
+			.panes
+			.iter_mut()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.web_mut())
 	}
 
 	/// Every browser block's view with its block's id.
 	pub fn webs(&self) -> impl Iterator<Item = (u64, &BrowserView)> {
-		self.panes.iter().filter_map(|v| Some((v.id, v.body.web()?)))
+		self
+			.panes
+			.iter()
+			.filter_map(|v| Some((v.id, v.body.web()?)))
 	}
 
 	/// File block `id`'s view.
 	pub fn file(&self, id: u64) -> Option<&FileView> {
-		self.panes.iter().find(|v| v.id == id).and_then(|v| v.body.file())
+		self
+			.panes
+			.iter()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.file())
 	}
 
 	/// File block `id`'s view.
 	pub fn file_mut(&mut self, id: u64) -> Option<&mut FileView> {
-		self.panes.iter_mut().find(|v| v.id == id).and_then(|v| v.body.file_mut())
+		self
+			.panes
+			.iter_mut()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.file_mut())
 	}
 
 	/// Every file block's view with its block's id.
 	pub fn files(&self) -> impl Iterator<Item = (u64, &FileView)> {
-		self.panes.iter().filter_map(|v| Some((v.id, v.body.file()?)))
+		self
+			.panes
+			.iter()
+			.filter_map(|v| Some((v.id, v.body.file()?)))
 	}
 
 	/// Pane `id`'s grid with its surface views.
@@ -383,7 +408,7 @@ pub fn mount(app: &mut Tern) {
 				<div class="tn-empty-t">"No terminals open"</div>
 				<div class="tn-empty-s">"Every tab closed. Open one to start a shell."</div>
 				<button class="btn accent" on:click={|app: &mut Tern, _| { app.session.new_tab(); app.render(); }}>
-					<i:plus/>"New tab"<Kbds keys={Command::NewTab.keys()}/>
+					<i:plus/>"New tab"<Kbds keys={&Command::NewTab.keys()}/>
 				</button>
 			</div>
 		</div>
@@ -549,7 +574,12 @@ pub fn sync(app: &mut Tern) {
 	};
 	// PiPs: which tree panes popped out, which PiPs docked (their entrance
 	// is the PiP view's, from where they floated).
-	let before: Vec<(u64, Rect)> = app.stage.laid.as_ref().map(|l| l.panes.clone()).unwrap_or_default();
+	let before: Vec<(u64, Rect)> = app
+		.stage
+		.laid
+		.as_ref()
+		.map(|l| l.panes.clone())
+		.unwrap_or_default();
 	super::pip::note_popped(app, &before);
 	let docked = super::pip::docked(app);
 	let laid = tab.as_ref().map(|t| Laid {
@@ -724,12 +754,7 @@ pub fn sync(app: &mut Tern) {
 			view.bells = pane.bells;
 			ui.add_class(view.root, "bell");
 			let root = view.root;
-			ui.after(BELL_MS, move |app: &mut Tern| {
-				// The pane may have closed during the flash.
-				if app.ui.contains(root) {
-					app.ui.remove_class(root, "bell");
-				}
-			});
+			ui.after(BELL_MS, move |app: &mut Tern| app.ui.remove_class(root, "bell"));
 		}
 	}
 	super::surface::answer(app, asks);
@@ -1120,7 +1145,12 @@ fn sync_head(
 		return;
 	}
 	if let Some(icon) = head.file.as_ref().map(|f| f.icon)
-		&& view.head.as_ref().and_then(|h| h.file.as_ref()).map(|f| f.icon) != Some(icon)
+		&& view
+			.head
+			.as_ref()
+			.and_then(|h| h.file.as_ref())
+			.map(|f| f.icon)
+			!= Some(icon)
 	{
 		ui.clear_children(view.glyph);
 		Component::<Tern>::mount(icon, ui, view.glyph);
@@ -1140,7 +1170,15 @@ fn sync_head(
 		let dot = ui!(ui, view.title => <span class="tn-dirty" role="img"/>).root;
 		ui.toggle_class(dot, "saving", f.saving);
 		ui.set_attr(dot, "aria-label", if f.saving { "Saving" } else { "Edited" });
-		ui.set_attr(dot, "title", if f.saving { "Saving…" } else { "Unsaved changes  ⌘S" });
+		ui.set_attr(
+			dot,
+			"title",
+			if f.saving {
+				"Saving…"
+			} else {
+				"Unsaved changes  ⌘S"
+			},
+		);
 	}
 	// The title hides in a lone pane's header; its name stays for hover and AT.
 	ui.set_attr(view.bar, "title", head.title.clone());
@@ -1182,9 +1220,19 @@ fn sync_head(
 	ui.clear_children(view.zoom);
 	let keys = Command::Zoom.shortcut();
 	let (icon, label, name) = match head.float {
-		Some(true) => (stencil_icons::Icon::Shrink, format!("Restore picture in picture  {keys}"), "Restore picture in picture"),
-		Some(false) => (stencil_icons::Icon::Expand, format!("Expand picture in picture  {keys}"), "Expand picture in picture"),
-		None if head.zoomed => (stencil_icons::Icon::Shrink, format!("Restore pane  {keys}"), "Restore pane"),
+		Some(true) => (
+			stencil_icons::Icon::Shrink,
+			format!("Restore picture in picture  {keys}"),
+			"Restore picture in picture",
+		),
+		Some(false) => (
+			stencil_icons::Icon::Expand,
+			format!("Expand picture in picture  {keys}"),
+			"Expand picture in picture",
+		),
+		None if head.zoomed => {
+			(stencil_icons::Icon::Shrink, format!("Restore pane  {keys}"), "Restore pane")
+		},
 		None => (stencil_icons::Icon::Expand, Command::Zoom.title(), "Zoom block"),
 	};
 	Component::<Tern>::mount(icon, ui, view.zoom);
@@ -1235,7 +1283,7 @@ fn sync_card(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, pane: &Pane) {
 					<i:rewind/>{retry}<Kbds keys={&["↵"]}/>
 				</button>
 				<button class="btn sm quiet" on:click={move |app: &mut Tern, _| { app.session.close_pane(id); app.render(); }}>
-					"Close"<Kbds keys={Command::ClosePane.keys()}/>
+					"Close"<Kbds keys={&Command::ClosePane.keys()}/>
 				</button>
 			</div>
 		</div>
@@ -1338,15 +1386,8 @@ pub fn tick(app: &mut Tern) -> bool {
 		let term = session.pane_mut(view.id).and_then(|p| p.term.as_mut());
 		frames |= grid.tick(ui, term, window);
 		if let Some(term) = session.pane_mut(view.id).and_then(|p| p.term.as_mut()) {
-			frames |= super::surface::tick(
-				ui,
-				grid,
-				&mut view.surfaces,
-				term,
-				view.id,
-				&shown,
-				&mut asks,
-			);
+			frames |=
+				super::surface::tick(ui, grid, &mut view.surfaces, term, view.id, &shown, &mut asks);
 		}
 	}
 	super::surface::answer(app, asks);

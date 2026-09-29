@@ -1,31 +1,41 @@
 //! `tern remote serve`: the network service (see the [module docs](super)
 //! for the design and threat model).
 //!
-//! Each connection: rate limit → QUIC/TLS handshake → authentication on
-//! the control stream ([`authenticate`]) → the user's session daemon
-//! ([`attach`]: in system mode through a real login) → [`proxy`] until
-//! either side leaves. Everything before authentication succeeds —
-//! handshake, control stream, authentication, the denial — runs under one
-//! absolute deadline ([`PRE_AUTH`]).
+//! Two endpoints take connections: the direct one on UDP [`DEFAULT_PORT`]
+//! and, unless `--no-iroh`, an iroh endpoint with the host key as its
+//! identity ([`overlay`]). Both feed one pipeline: rate limit → QUIC/TLS
+//! handshake → authentication on the control stream ([`authenticate`]) →
+//! the user's session daemon ([`attach`]: in system mode through a real
+//! login) → [`proxy`] until either side leaves. Everything before
+//! authentication succeeds — handshake, control stream, authentication,
+//! the denial — runs under one absolute deadline ([`PRE_AUTH`]).
+//!
+//! On `SIGTERM` or `SIGINT` the service closes every connection saying
+//! `restarting` and gives the closes a moment to go out ([`stop`]), so
+//! clients reconnect at once instead of waiting out their idle timeout.
 
 use std::{
 	collections::HashMap,
 	ffi::CStr,
+	fmt,
 	fs::File,
 	io::{self, Read as _},
-	net::SocketAddr,
+	net::{IpAddr, SocketAddr},
 	os::{
 		fd::FromRawFd as _,
 		unix::{ffi::OsStrExt as _, fs::MetadataExt as _},
 	},
 	path::{Path, PathBuf},
 	process::{Child, ExitCode, Stdio},
-	sync::Arc,
+	sync::{
+		Arc,
+		atomic::{AtomicU64, Ordering},
+	},
 	time::{Duration, Instant},
 };
 
+use noq::{Endpoint, RecvStream, SendStream};
 use parking_lot::Mutex;
-use quinn::{Connection, Endpoint, RecvStream, SendStream};
 use ssh_key::PublicKey;
 use tokio::{
 	net::{
@@ -37,8 +47,10 @@ use tokio::{
 
 use super::{
 	DEFAULT_PORT, auth,
-	limit::Limiter,
+	conn::Conn,
+	limit::{Limiter, Source},
 	login::{self, Account},
+	overlay::{self, Infra},
 	policy::{self, Pam, Policy},
 	proto::{self, ClientMsg, ServerMsg},
 	tailscale, tls,
@@ -71,6 +83,11 @@ const MAX_PENDING: usize = 64;
 const MAX_KEYS: usize = 16;
 /// How long a freshly started daemon (user mode) gets to answer.
 const STARTUP: Duration = Duration::from_secs(5);
+/// The close code telling clients the service is stopping and will be back:
+/// reconnect now.
+const RESTARTING: u32 = 3;
+/// How long a stopping service waits for its closes to go out.
+const STOP_GRACE: Duration = Duration::from_secs(1);
 
 /// Whom the service serves.
 enum Mode {
@@ -106,6 +123,10 @@ struct Server {
 	whois:   Arc<Semaphore>,
 	/// [`PRE_AUTH`] (shorter in tests).
 	preauth: Duration,
+	/// Authenticated connections, to close when the service stops.
+	live:    Mutex<HashMap<u64, Conn>>,
+	/// The next key in `live`.
+	next:    AtomicU64,
 }
 
 /// Parsed `tern remote serve` arguments.
@@ -118,6 +139,8 @@ struct Args {
 	access:          Option<PathBuf>,
 	/// `--authorized-keys` (user mode).
 	authorized_keys: Option<PathBuf>,
+	/// `--relay`, `--pkarr`; `None` with `--no-iroh`.
+	iroh:            Option<Infra>,
 }
 
 /// Parses the arguments.
@@ -127,6 +150,18 @@ fn parse(args: &[String]) -> Result<Args, String> {
 		listen:          None,
 		access:          None,
 		authorized_keys: None,
+		iroh:            None,
+	};
+	let mut infra = Infra::stencil();
+	let mut no_iroh = false;
+	let url = |flag: &str, value: &str| {
+		if value == "none" {
+			return Ok(None);
+		}
+		value
+			.parse()
+			.map(Some)
+			.map_err(|e| format!("{flag}: {value:?}: {e}"))
 	};
 	let mut it = args.iter();
 	while let Some(arg) = it.next() {
@@ -136,9 +171,13 @@ fn parse(args: &[String]) -> Result<Args, String> {
 			"--listen" => out.listen = Some(value()?.parse().map_err(|e| format!("--listen: {e}"))?),
 			"--access" => out.access = Some(PathBuf::from(value()?)),
 			"--authorized-keys" => out.authorized_keys = Some(PathBuf::from(value()?)),
+			"--relay" => infra.relay = url(arg, value()?)?,
+			"--pkarr" => infra.pkarr = url(arg, value()?)?,
+			"--no-iroh" => no_iroh = true,
 			other => return Err(format!("unknown argument {other}")),
 		}
 	}
+	out.iroh = (!no_iroh).then_some(infra);
 	if out.authorized_keys.is_some() && !out.user {
 		return Err(String::from(
 			"--authorized-keys is for --user; the system service reads each user's own",
@@ -148,7 +187,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
 }
 
 /// `tern remote serve [--user] [--listen ADDR:PORT] [--access FILE]
-/// [--authorized-keys FILE]`.
+/// [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none]
+/// [--no-iroh]`.
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
 		eprintln!("tern remote serve: {message}");
@@ -213,8 +253,16 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		pending: Semaphore::new(MAX_PENDING),
 		whois: Arc::new(Semaphore::new(MAX_WHOIS)),
 		preauth: PRE_AUTH,
+		live: Mutex::new(HashMap::new()),
+		next: AtomicU64::new(0),
 	});
 	runtime.block_on(async move {
+		use tokio::signal::unix::{SignalKind, signal};
+		let (mut term, mut int) =
+			match (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) {
+				(Ok(term), Ok(int)) => (term, int),
+				(Err(error), _) | (_, Err(error)) => return fail(&format!("signals: {error}")),
+			};
 		let config = match tls::server_config(&host, IDLE) {
 			Ok(config) => config,
 			Err(error) => return fail(&error.to_string()),
@@ -223,15 +271,82 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			Ok(endpoint) => endpoint,
 			Err(error) => return fail(&format!("listen: {error}")),
 		};
+		let overlay = match &args.iroh {
+			Some(infra) => match overlay::server(host.secret_key(), infra, IDLE).await {
+				Ok(overlay) => Some(overlay),
+				Err(error) => return fail(&format!("iroh: {error}")),
+			},
+			None => None,
+		};
 		let local = endpoint
 			.local_addr()
 			.map(|a| a.to_string())
 			.unwrap_or_default();
-		println!("{}", serde_json::json!({ "listening": local, "fingerprint": host.fingerprint() }));
-		eprintln!("tern remote serve: listening on {local}, host key {}", host.fingerprint());
-		accept_loop(server, endpoint).await;
+		let id = host.secret_key().public();
+		let name = |url: &Option<iroh::RelayUrl>| url.as_ref().map(ToString::to_string);
+		let iroh = overlay
+			.as_ref()
+			.zip(args.iroh.as_ref())
+			.map(|(overlay, infra)| {
+				serde_json::json!({
+					"relay": name(&infra.relay),
+					"pkarr": name(&infra.pkarr),
+					"sockets": overlay.bound_sockets().iter().map(ToString::to_string).collect::<Vec<_>>(),
+				})
+			});
+		println!(
+			"{}",
+			serde_json::json!({
+				"listening": local,
+				"fingerprint": host.fingerprint(),
+				"endpoint_id": id.to_string(),
+				"iroh": iroh,
+			})
+		);
+		let via = match &args.iroh {
+			Some(infra) => {
+				let or_none =
+					|url: &Option<iroh::RelayUrl>| name(url).unwrap_or_else(|| String::from("none"));
+				format!("relay {}, pkarr {}", or_none(&infra.relay), or_none(&infra.pkarr))
+			},
+			None => String::from("iroh off"),
+		};
+		eprintln!(
+			"tern remote serve: listening on {local}, host key {}, endpoint id {id} ({via})",
+			host.fingerprint()
+		);
+		let direct = tokio::spawn(accept_loop(Arc::clone(&server), endpoint.clone()));
+		if let Some(overlay) = &overlay {
+			tokio::spawn(accept_iroh(Arc::clone(&server), overlay.clone()));
+		}
+		tokio::select! {
+			_ = term.recv() => {},
+			_ = int.recv() => {},
+			_ = direct => return ExitCode::FAILURE,
+		}
+		eprintln!("tern remote serve: stopping");
+		stop(&server, &endpoint, overlay.as_ref()).await;
 		ExitCode::SUCCESS
 	})
+}
+
+/// Closes every connection saying [`RESTARTING`] (clients reconnect at
+/// once) and waits up to [`STOP_GRACE`] for the closes to go out.
+async fn stop(server: &Server, direct: &Endpoint, overlay: Option<&iroh::Endpoint>) {
+	let live: Vec<Conn> = server.live.lock().drain().map(|(_, conn)| conn).collect();
+	for conn in live {
+		conn.close(RESTARTING, b"restarting");
+	}
+	direct.close(RESTARTING.into(), b"restarting");
+	let drained = async {
+		let iroh = async {
+			if let Some(overlay) = overlay {
+				overlay.close().await;
+			}
+		};
+		tokio::join!(direct.wait_idle(), iroh);
+	};
+	let _ = tokio::time::timeout(STOP_GRACE, drained).await;
 }
 
 /// Hands each connection `endpoint` accepts to [`handle`], refusing
@@ -239,17 +354,166 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 async fn accept_loop(server: Arc<Server>, endpoint: Endpoint) {
 	while let Some(incoming) = endpoint.accept().await {
 		let peer = incoming.remote_address();
-		if server.limiter.lock().blocked(peer.ip(), Instant::now()) {
+		if server
+			.limiter
+			.lock()
+			.blocked(peer.ip().into(), Instant::now())
+		{
 			incoming.refuse();
 			continue;
 		}
-		tokio::spawn(handle(Arc::clone(&server), incoming));
+		tokio::spawn(handle(Arc::clone(&server), Arriving::Direct(incoming)));
+	}
+}
+
+/// Hands each connection the iroh endpoint accepts to [`handle`], refusing
+/// everyone while the global failure budget is spent (and relayed peers
+/// whose endpoint id is blocked; the others are checked once their
+/// handshake says who they are).
+async fn accept_iroh(server: Arc<Server>, endpoint: iroh::Endpoint) {
+	while let Some(incoming) = endpoint.accept().await {
+		let now = Instant::now();
+		let blocked = match incoming.remote_addr() {
+			iroh::endpoint::IncomingAddr::Relay { endpoint_id, .. } => server
+				.limiter
+				.lock()
+				.blocked(Source::Endpoint(*endpoint_id.as_bytes()), now),
+			_ => server.limiter.lock().exhausted(now),
+		};
+		if blocked {
+			incoming.refuse();
+			continue;
+		}
+		tokio::spawn(handle(Arc::clone(&server), Arriving::Iroh(incoming)));
+	}
+}
+
+/// A connection before its handshake, on either endpoint.
+enum Arriving {
+	/// On the direct endpoint.
+	Direct(noq::Incoming),
+	/// On the iroh endpoint.
+	Iroh(iroh::endpoint::Incoming),
+}
+
+impl Arriving {
+	/// Turns it away without a handshake.
+	fn refuse(self) {
+		match self {
+			Self::Direct(incoming) => incoming.refuse(),
+			Self::Iroh(incoming) => incoming.refuse(),
+		}
+	}
+
+	/// Who it is from, as far as known before the handshake.
+	fn peer(&self) -> Peer {
+		match self {
+			Self::Direct(incoming) => {
+				Peer::Ip { remote: incoming.remote_address(), local: incoming.local_ip() }
+			},
+			Self::Iroh(incoming) => Peer::Arriving(match incoming.remote_addr() {
+				iroh::endpoint::IncomingAddr::Ip(addr) => format!("{addr} via iroh"),
+				iroh::endpoint::IncomingAddr::Relay { endpoint_id, .. } => {
+					format!("{endpoint_id} via iroh (relay)")
+				},
+				other => format!("{other:?} via iroh"),
+			}),
+		}
+	}
+}
+
+/// Who a connection is from: for the log, the limiter and identity hops.
+#[derive(Clone)]
+enum Peer {
+	/// A direct connection: its address and the local address it reached.
+	Ip {
+		/// The client's address.
+		remote: SocketAddr,
+		/// This host's address it reached, when the platform says.
+		local:  Option<IpAddr>,
+	},
+	/// An iroh connection past its handshake (its endpoint id is proven).
+	Iroh(iroh::endpoint::Connection),
+	/// An iroh connection still in its handshake, as the log names it.
+	Arriving(String),
+}
+
+impl Peer {
+	/// What its failures count against (`None`: nothing known yet).
+	fn source(&self) -> Option<Source> {
+		match self {
+			Self::Ip { remote, .. } => Some(Source::Ip(remote.ip())),
+			Self::Iroh(conn) => Some(Source::Endpoint(*conn.remote_id().as_bytes())),
+			Self::Arriving(_) => None,
+		}
+	}
+
+	/// Where it came from, for its identity hop and login record: the
+	/// address, or `iroh:` and the endpoint id's first ten digits (a
+	/// client's id is thrown away with its process; the log names it whole).
+	fn origin(&self) -> String {
+		match self {
+			Self::Ip { remote, .. } => remote.ip().to_canonical().to_string(),
+			Self::Iroh(conn) => format!("iroh:{}", conn.remote_id().fmt_short()),
+			Self::Arriving(what) => what.clone(),
+		}
+	}
+}
+
+impl fmt::Display for Peer {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Ip { remote, .. } => write!(f, "{remote}"),
+			Self::Iroh(conn) => {
+				let relayed = conn
+					.paths()
+					.iter()
+					.find(|p| p.is_selected())
+					.is_none_or(|p| p.is_relay());
+				let path = if relayed { "relay" } else { "direct" };
+				write!(f, "{} via iroh ({path})", conn.remote_id())
+			},
+			Self::Arriving(what) => f.write_str(what),
+		}
+	}
+}
+
+impl Server {
+	/// Counts a failed attempt from `peer`.
+	fn failed(&self, peer: &Peer) {
+		let now = Instant::now();
+		let mut limiter = self.limiter.lock();
+		match peer.source() {
+			Some(source) => limiter.fail(source, now),
+			None => limiter.fail_anonymous(now),
+		}
+	}
+
+	/// Keeps `conn` among the live connections until the guard drops.
+	fn track(self: &Arc<Self>, conn: &Conn) -> Tracked {
+		let key = self.next.fetch_add(1, Ordering::Relaxed);
+		self.live.lock().insert(key, conn.clone());
+		Tracked { server: Arc::clone(self), key }
+	}
+}
+
+/// A connection in [`Server::live`] while it lives.
+struct Tracked {
+	/// Whose.
+	server: Arc<Server>,
+	/// Its key.
+	key:    u64,
+}
+
+impl Drop for Tracked {
+	fn drop(&mut self) {
+		self.server.live.lock().remove(&self.key);
 	}
 }
 
 /// The endpoint on `listen`, else on [`DEFAULT_PORT`] of every address
 /// (IPv6 dual-stack, IPv4 when that fails).
-fn bind(config: quinn::ServerConfig, listen: Option<SocketAddr>) -> io::Result<Endpoint> {
+fn bind(config: noq::ServerConfig, listen: Option<SocketAddr>) -> io::Result<Endpoint> {
 	if let Some(addr) = listen {
 		return Endpoint::server(config, addr);
 	}
@@ -258,41 +522,45 @@ fn bind(config: quinn::ServerConfig, listen: Option<SocketAddr>) -> io::Result<E
 }
 
 /// A log line about `peer`.
-fn log(peer: SocketAddr, message: &str) {
-	eprintln!("tern remote serve: {peer}: {}", sanitize(message));
+fn log(peer: &Peer, message: &str) {
+	eprintln!("tern remote serve: {}: {}", sanitize(&peer.to_string()), sanitize(message));
 }
 
 /// Serves one connection from handshake to goodbye.
-async fn handle(server: Arc<Server>, incoming: quinn::Incoming) {
-	let peer = incoming.remote_address();
+async fn handle(server: Arc<Server>, arriving: Arriving) {
 	let Ok(permit) = server.pending.try_acquire() else {
-		incoming.refuse();
+		arriving.refuse();
 		return;
 	};
 	let mut held = None;
-	let admitted = tokio::time::timeout(server.preauth, preauth(&server, incoming, &mut held)).await;
+	let first = arriving.peer();
+	let admitted = tokio::time::timeout(server.preauth, preauth(&server, arriving, &mut held)).await;
 	drop(permit);
-	let (conn, mut send, recv, authed) = match admitted {
+	let Admitted { conn, peer, mut send, recv, authed } = match admitted {
 		Ok(Some(admitted)) => admitted,
 		Ok(None) => return,
 		Err(_) => {
-			server.limiter.lock().fail(peer.ip(), Instant::now());
-			log(peer, "dropped: not authenticated in time");
-			if let Some(conn) = held {
-				conn.close(1u32.into(), b"too slow");
+			let peer = held.as_ref().map_or(first, |(_, peer)| peer.clone());
+			server.failed(&peer);
+			log(&peer, "dropped: not authenticated in time");
+			if let Some((conn, _)) = held {
+				conn.close(1, b"too slow");
 			}
 			return;
 		},
 	};
-	server.limiter.lock().succeed(peer.ip());
-	log(peer, &format!("{} logged in", authed.identity.acting()));
-	let (daemon, login) = match attach(&server, &authed, peer).await {
+	if let Some(source) = peer.source() {
+		server.limiter.lock().succeed(source);
+	}
+	log(&peer, &format!("{} logged in", authed.identity.acting()));
+	let _live = server.track(&conn);
+	let (daemon, login) = match attach(&server, &authed, &peer).await {
 		Ok(attached) => attached,
 		Err(error) => {
-			log(peer, &format!("no session daemon for {}: {error}", authed.account.name));
+			log(&peer, &format!("no session daemon for {}: {error}", authed.account.name));
 			let denied = ServerMsg::Denied { reason: String::from("the session could not start") };
 			let _ = proto::write_msg(&mut send, &denied).await;
-			conn.close(2u32.into(), b"no session");
+			conn.close(2, b"no session");
 			return;
 		},
 	};
@@ -302,7 +570,7 @@ async fn handle(server: Arc<Server>, incoming: quinn::Incoming) {
 	{
 		let outcome = proxy(&conn, send, recv, daemon, authed.identity).await;
 		log(
-			peer,
+			&peer,
 			&format!(
 				"left ({})",
 				outcome
@@ -311,12 +579,26 @@ async fn handle(server: Arc<Server>, incoming: quinn::Incoming) {
 			),
 		);
 	}
-	conn.close(0u32.into(), b"bye");
+	conn.close(0, b"bye");
 	if let Some(mut child) = login {
 		// Closing its input ends the login; reap it off the loop.
 		drop(child.stdin.take());
 		let _ = tokio::task::spawn_blocking(move || child.wait()).await;
 	}
+}
+
+/// An authenticated connection, its control stream and who it is.
+struct Admitted {
+	/// The connection.
+	conn:   Conn,
+	/// Whom it is from.
+	peer:   Peer,
+	/// The control stream's sending half.
+	send:   SendStream,
+	/// Its receiving half.
+	recv:   RecvStream,
+	/// Who authenticated.
+	authed: Authed,
 }
 
 /// The pre-authentication part of [`handle`], which bounds it as a whole:
@@ -325,36 +607,54 @@ async fn handle(server: Arc<Server>, incoming: quinn::Incoming) {
 /// the caller can close it when the deadline cuts this short.
 async fn preauth(
 	server: &Server,
-	incoming: quinn::Incoming,
-	held: &mut Option<Connection>,
-) -> Option<(Connection, SendStream, RecvStream, Authed)> {
-	let peer = incoming.remote_address();
-	let conn = match incoming.await {
-		Ok(conn) => conn,
+	arriving: Arriving,
+	held: &mut Option<(Conn, Peer)>,
+) -> Option<Admitted> {
+	let first = arriving.peer();
+	let handshake = match arriving {
+		Arriving::Direct(incoming) => incoming
+			.await
+			.map(|conn| (Conn::Direct(conn), first.clone()))
+			.map_err(|e| e.to_string()),
+		Arriving::Iroh(incoming) => incoming
+			.await
+			.map(|conn| (Conn::Iroh(conn.clone()), Peer::Iroh(conn)))
+			.map_err(|e| e.to_string()),
+	};
+	let (conn, peer) = match handshake {
+		Ok(connected) => connected,
 		Err(error) => {
-			log(peer, &format!("handshake failed: {error}"));
+			log(&first, &format!("handshake failed: {error}"));
 			return None;
 		},
 	};
-	*held = Some(conn.clone());
+	*held = Some((conn.clone(), peer.clone()));
+	// An iroh peer's endpoint id is known only now.
+	if let (Peer::Iroh(_), Some(source)) = (&peer, peer.source())
+		&& server.limiter.lock().blocked(source, Instant::now())
+	{
+		conn.close(1, b"denied");
+		return None;
+	}
 	let Ok((mut send, mut recv)) = conn.accept_bi().await else {
-		conn.close(0u32.into(), b"no control stream");
+		conn.close(0, b"no control stream");
 		return None;
 	};
-	let outcome = tokio::time::timeout(HANDSHAKE, authenticate(server, &conn, &mut send, &mut recv))
-		.await
-		.unwrap_or_else(|_| Err(String::from("handshake timed out")));
+	let outcome =
+		tokio::time::timeout(HANDSHAKE, authenticate(server, &conn, &peer, &mut send, &mut recv))
+			.await
+			.unwrap_or_else(|_| Err(String::from("handshake timed out")));
 	match outcome {
-		Ok(authed) => Some((conn, send, recv, authed)),
+		Ok(authed) => Some(Admitted { conn, peer, send, recv, authed }),
 		Err(why) => {
-			server.limiter.lock().fail(peer.ip(), Instant::now());
-			log(peer, &format!("denied: {why}"));
+			server.failed(&peer);
+			log(&peer, &format!("denied: {why}"));
 			tokio::time::sleep(DENY_DELAY).await;
 			let denied = ServerMsg::Denied { reason: String::from("permission denied") };
 			let _ = proto::write_msg(&mut send, &denied).await;
 			let _ = send.finish();
 			let _ = tokio::time::timeout(Duration::from_secs(1), send.stopped()).await;
-			conn.close(1u32.into(), b"denied");
+			conn.close(1, b"denied");
 			None
 		},
 	}
@@ -372,11 +672,11 @@ struct Authed {
 /// log only).
 async fn authenticate(
 	server: &Server,
-	conn: &Connection,
+	conn: &Conn,
+	peer: &Peer,
 	send: &mut SendStream,
 	recv: &mut RecvStream,
 ) -> Result<Authed, String> {
-	let peer = conn.remote_address();
 	let io = |e: io::Error| e.to_string();
 	let ClientMsg::Hello { version, user, tailscale, keys, prior } =
 		proto::read_msg(recv).await.map_err(io)?
@@ -387,26 +687,33 @@ async fn authenticate(
 		return Err(format!("handshake version {version}"));
 	}
 	let policy = server.policy()?;
-	let from = peer.ip().to_canonical().to_string();
+	let from = peer.origin();
 	// Tailscale only when the policy turns it on and the connection came in
-	// over the Tailscale interface (a tailnet source address alone can be
-	// spoofed from anywhere).
-	let tailnet = tailscale
-		&& policy.tailscale()
-		&& tailscale::is_tailnet(peer.ip())
-		&& tailscale::arrived_on_tailnet(conn.local_ip());
-	let lookup = if tailnet {
+	// directly over the Tailscale interface (a tailnet source address alone
+	// can be spoofed from anywhere; iroh peers never count).
+	let tailnet = match *peer {
+		Peer::Ip { remote, local }
+			if tailscale
+				&& policy.tailscale()
+				&& tailscale::is_tailnet(remote.ip())
+				&& tailscale::arrived_on_tailnet(local) =>
+		{
+			Some(remote)
+		},
+		_ => None,
+	};
+	let lookup = if tailnet.is_some() {
 		Arc::clone(&server.whois).try_acquire_owned().ok()
 	} else {
 		None
 	};
-	if tailnet && lookup.is_none() {
+	if tailnet.is_some() && lookup.is_none() {
 		log(peer, "tailscale whois: too many lookups in progress");
 	}
-	if let Some(permit) = lookup {
+	if let (Some(permit), Some(remote)) = (lookup, tailnet) {
 		let whois = tokio::task::spawn_blocking(move || {
 			let _permit = permit;
-			tailscale::whois(peer)
+			tailscale::whois(remote)
 		})
 		.await
 		.map_err(|e| e.to_string())?;
@@ -610,7 +917,7 @@ fn owned_authorized_keys(home: &Path, uid: libc::uid_t) -> Option<String> {
 async fn attach(
 	server: &Server,
 	authed: &Authed,
-	peer: SocketAddr,
+	peer: &Peer,
 ) -> io::Result<(UnixStream, Option<Child>)> {
 	match &server.mode {
 		Mode::User { .. } => {
@@ -632,7 +939,7 @@ async fn attach(
 		Mode::System { .. } => {
 			let (user, uid) = (authed.account.name.clone(), authed.account.uid);
 			let identity = authed.identity.to_env();
-			let from = peer.ip().to_canonical().to_string();
+			let from = peer.origin();
 			let pam = server.policy().map_err(io::Error::other)?.pam();
 			tokio::task::spawn_blocking(move || {
 				let (socket, child) = login_helper(&user, &from, &identity, pam)?;
@@ -690,7 +997,7 @@ fn login_helper(user: &str, from: &str, identity: &str, pam: Pam) -> io::Result<
 /// up the control stream (the hello stamped with the verified identity),
 /// replies down — each pane's on its own stream, the rest on control.
 async fn proxy(
-	conn: &Connection,
+	conn: &Conn,
 	send: SendStream,
 	recv: RecvStream,
 	daemon: UnixStream,
@@ -738,7 +1045,7 @@ fn stamp(payload: Vec<u8>, identity: &Identity, greeted: &mut bool) -> io::Resul
 
 /// Daemon replies to the client's streams.
 async fn downstream(
-	conn: &Connection,
+	conn: &Conn,
 	send: SendStream,
 	mut from_daemon: OwnedReadHalf,
 ) -> io::Result<()> {
@@ -804,6 +1111,14 @@ mod tests {
 		assert!(parse(&args(&["--authorized-keys", "/k"])).is_err());
 		assert!(parse(&args(&["--listen", "nowhere"])).is_err());
 		assert!(parse(&args(&["--bogus"])).is_err());
+		// iroh is on with Stencil's infrastructure unless told otherwise.
+		let infra = parsed.iroh.expect("iroh on");
+		assert_eq!(infra.relay.map(|u| u.to_string()).as_deref(), Some("https://iroh.stencil.so/"));
+		let direct = parse(&args(&["--relay", "none", "--pkarr", "none"])).expect("parses");
+		let infra = direct.iroh.expect("iroh on");
+		assert!(infra.relay.is_none() && infra.pkarr.is_none());
+		assert!(parse(&args(&["--no-iroh"])).expect("parses").iroh.is_none());
+		assert!(parse(&args(&["--relay", "not a url"])).is_err());
 	}
 
 	#[test]
@@ -897,13 +1212,20 @@ mod tests {
 			"no requests before the hello"
 		);
 		let cli = wire::ClientKind::Cli;
-		let claimed =
-			Request::Hello { version: wire::VERSION, identity: Some(Identity::local()), kind: cli }
-				.encode();
+		let claimed = Request::Hello {
+			version:  wire::VERSION,
+			identity: Some(Identity::local()),
+			kind:     cli,
+		}
+		.encode();
 		let heard = stamp(claimed, &identity, &mut greeted).expect("hello passes");
 		assert_eq!(
 			Request::decode(&heard),
-			Ok(Request::Hello { version: wire::VERSION, identity: Some(identity.clone()), kind: cli })
+			Ok(Request::Hello {
+				version:  wire::VERSION,
+				identity: Some(identity.clone()),
+				kind:     cli,
+			})
 		);
 		assert_eq!(stamp(whoami.clone(), &identity, &mut greeted).expect("after the hello"), whoami);
 	}
@@ -929,6 +1251,8 @@ mod tests {
 				pending: Semaphore::new(1),
 				whois:   Arc::new(Semaphore::new(1)),
 				preauth: Duration::from_secs(3),
+				live:    Mutex::new(HashMap::new()),
+				next:    AtomicU64::new(0),
 			});
 			let endpoint = Endpoint::server(
 				tls::server_config(&host, IDLE).expect("config"),
@@ -938,12 +1262,12 @@ mod tests {
 			let addr = endpoint.local_addr().expect("addr");
 			tokio::spawn(accept_loop(server, endpoint));
 			let config = |window: Option<u32>| {
-				let mut config = tls::client_config(Some(fingerprint.clone()), Arc::default(), IDLE)
+				let mut config = tls::client_config(vec![fingerprint.clone()], Arc::default(), IDLE)
 					.expect("client config");
 				if let Some(window) = window {
-					let mut transport = quinn::TransportConfig::default();
+					let mut transport = noq::TransportConfig::default();
 					transport.keep_alive_interval(Some(Duration::from_millis(500)));
-					transport.stream_receive_window(quinn::VarInt::from_u32(window));
+					transport.stream_receive_window(noq::VarInt::from_u32(window));
 					config.transport_config(Arc::new(transport));
 				}
 				config

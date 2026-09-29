@@ -35,16 +35,17 @@ pub mod csd;
 pub mod daemon;
 pub mod deck;
 pub mod file;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod fileworld;
 pub mod files;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod filesworld;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod fileworld;
 pub mod find;
 pub mod fps;
 pub mod glass;
 pub mod hosts;
 pub mod inbox;
+mod keymap;
 mod keys;
 pub mod melt;
 pub mod menus;
@@ -124,6 +125,15 @@ const SHEETS: &[(&str, &str)] = &[
 /// its own 10 000-line band.
 const SHEET_LINE: u32 = 10_000;
 
+/// Where a clipboard paste waiting for the host goes ([`Tern::paste`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paste {
+	/// The focused pane's program (bracketed when it asked).
+	Pane,
+	/// The focused editor or text field.
+	Text,
+}
+
 /// Where the regions mount (see [`shell`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Regions {
@@ -172,9 +182,9 @@ pub struct Tern {
 	/// The running world command's real-time state.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub script:       world::Script,
-	/// A clipboard paste waits for the host
+	/// A clipboard paste waiting for the host
 	/// ([`Doc::sync`](stencil_window::Doc::sync)).
-	pub paste:        bool,
+	pub paste:        Option<Paste>,
 	/// Shell calls to the system (open files and links).
 	pub system:       stencil_window::System,
 	/// Quick pickers (interface style, go to directory, insert path, move
@@ -273,7 +283,7 @@ impl Tern {
 			quit: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			script: world::Script::default(),
-			paste: false,
+			paste: None,
 			system: stencil_window::System::default(),
 			picker: picker::Picker::default(),
 			vtabs: vtabs::Vtabs::default(),
@@ -305,7 +315,6 @@ impl Tern {
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_ask: None,
 		};
-		app.bar.set_bar(window::menu_bar(app.session.settings.file_tree.open));
 		shell::mount(&mut app);
 		picker::mount(&mut app);
 		panedrag::mount(&mut app);
@@ -497,7 +506,11 @@ impl TermHost for Tern {
 		if let Some((path, line, col)) = file::file_url(url) {
 			let host = crate::session::hosts::host_of(id);
 			self.session.focus(id);
-			let how = if mods.alt { file::Where::Beside } else { file::Where::Default };
+			let how = if mods.alt {
+				file::Where::Beside
+			} else {
+				file::Where::Default
+			};
 			file::open(self, file::Open { file: file::FileRef { host, path }, line, col, how });
 			return;
 		}

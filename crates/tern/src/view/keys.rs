@@ -1,12 +1,18 @@
 //! Global shortcuts and outside-press dismissal.
 //!
-//! [`binding`] is the one shortcut table: the baked profile's
-//! at once. A focused grid hands every bound key to the app
-//! ([`kept`], through `TermHost::grid_keeps`); everything else goes to the
-//! program. Chords apply wherever focus is; the plain keys (Home, End, ⇧↵,
-//! ⌃←/→) only while a grid has focus, and Home/End only outside
-//! full-screen programs so editors keep them. ⌥ chords (⌥1…9) apply
-//! outside text fields, which keep typing what Option makes.
+//! Keys resolve through the keymap (`keymap`): the baked profile's
+//! chords, all at once, with `settings.json`'s `keybinds` over them.
+//! [`resolve`] picks the first of a key's actions that applies where focus
+//! is. A focused grid hands every key that resolves to a Tern action to the
+//! app ([`kept`], through `TermHost::grid_keeps`); everything else goes to
+//! the program. A file view does the same ([`kept_in_file`], through
+//! `EditorHost::keeps`) and runs the editor chords the key resolves to
+//! ([`code_chord`], [`markdown_chord`]). What programs read (⇧↵, ⌃←/→,
+//! Home/End) applies only while a grid has focus, Home/End only outside
+//! full-screen programs so editors keep them. Text fields keep every key
+//! without ⌘ or ⌃, so ⌥ chords (⌥1…9) type what Option makes there.
+//!
+//! The tables below are the defaults.
 //!
 //! While ⌥ alone is held, the tab lists show each of the current session's
 //! first nine tabs' numbers, the digits ⌥1…9 pick them with
@@ -60,7 +66,7 @@
 //! | ⌃⌥↓ / ⌃⌥↑ | tab peek / Mission Control, or back (open: ←→↑↓ select, ↵ open, Esc close) |
 //! | ⇧⌘S | horizontal ↔ vertical tabs |
 //! | ⌃⇧⇥ | show the previous tab (the last one shown; again: back) |
-//! | ⇧⌘G | go to directory (a new tab there; ⌘↵ a split), or the newer find match while the find bar is open |
+//! | ⇧⌘G | go to directory (a new tab there; ⌘↵ a split), or the newer find match while the find bar is open (in a code or hex view, its previous match) |
 //! | ⌘P | insert a path at the cursor |
 //! | ⌃⌘P, ⌃⌥⇧P | picture in picture: pop the focused split pane out over the block taking its place; on a focused picture in picture, return it to its split |
 //! | ⌃⌥⌘P | hide every picture in picture of the tab against its edge, or show them |
@@ -94,278 +100,85 @@
 //! | Esc | close the open menu, rename field, preferences, find bar or glass HUD |
 //! | ⌘Q | quit |
 
-use stencil_ui::{Event, EventKind, Key, Modifiers, NodeId, Tag};
+use stencil_editor::{Mode, keys::Chord as CodeChord, markdown::keys::Chord as MarkdownChord};
+use stencil_ui::{
+	EditCommand, Event, EventKind, InputEvent, Key, Modifiers, NodeId, Shortcut, Tag, Ui,
+};
 
-use super::{Tern, commands, commands::Command, find, menus, palette, prefs, tabbar};
-use crate::layout::Dir;
+use super::{
+	Tern, commands, commands::Command, find, keymap, keymap::Action, menus, palette, prefs, tabbar,
+};
 
-/// The macOS key codes of F2 and F5 (`kVK_F2`, `kVK_F5`).
-const F2: u16 = 0x78;
-/// See [`F2`].
-const F5: u16 = 0x60;
 /// The macOS key code of the left Option key (`kVK_Option`), which every
 /// host reports its left Alt key as.
 const OPTION: u16 = 0x3a;
-/// The macOS key codes of the modifier keys: `kVK_RightCommand` …
+/// The macOS key codes of the modifier keys: `kVK_RightCommand` to
 /// `kVK_Function`.
 const FIRST_MODIFIER: u16 = 0x36;
 /// See [`FIRST_MODIFIER`].
 const LAST_MODIFIER: u16 = 0x3f;
 
-/// Digits and the characters Shift makes of them on a US layout (a chord
-/// may arrive as either).
-const DIGITS: [(char, char); 10] = [
-	('1', '!'),
-	('2', '@'),
-	('3', '#'),
-	('4', '$'),
-	('5', '%'),
-	('6', '^'),
-	('7', '&'),
-	('8', '*'),
-	('9', '('),
-	('0', ')'),
-];
-
-/// What a shortcut does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
-	/// Run a command.
-	Run(Command),
-	/// Open the palette.
-	Palette,
-	/// Activate the current session's tab `n` (0-based).
-	Tab(usize),
-	/// Focus the pane in a direction.
-	Focus(Dir),
-	/// Move the nearest divider.
-	Resize(Dir),
-	/// Older (`true`) or newer find match.
-	FindStep(bool),
-	/// The newer find match while the find bar is open, else this command
-	/// (⇧⌘G: Go to directory).
-	FindNewerOr(Command),
-	/// Scroll to the top (`true`) or bottom, outside full-screen programs.
-	Edge(bool),
-	/// Write these bytes to the focused program.
-	Send(&'static [u8]),
-}
-
-/// Whether `key` is `a` or its shifted form `b` (chords with Shift may
-/// arrive either way).
-const fn is(key: &Key, a: char, b: char) -> bool {
-	matches!(key, Key::Char(c) if c.to_ascii_lowercase() == a || *c == b)
-}
-
-/// The tab `key` picks by digit (`1`…`9`: tabs 0…8). Hosts report a key
-/// Option modified by its unmodified character (`charactersIgnoringModifiers`,
-/// the web by its physical `code`), so ⌥1 arrives as `1`, not `¡`.
-fn tab_digit(key: &Key) -> Option<usize> {
-	DIGITS[..9]
+/// The action `key` with `mods` runs where focus is now: the first of its
+/// keymap bindings that [`applies`]. Text fields keep keys without ⌘ or ⌃
+/// (a terminal's input is no text field here), and the right Option types
+/// the layout's characters (`[` on German ⌥5; `macos-option-as-alt =
+/// left`).
+pub fn resolve(app: &Tern, key: &Key, mods: Modifiers) -> Option<Action> {
+	if mods.right_alt && !mods.ctrl && !mods.meta && matches!(key, Key::Char(_)) {
+		return None;
+	}
+	if !mods.meta && !mods.ctrl && app.ui.focused().is_some_and(|n| is_field(app, n)) {
+		return None;
+	}
+	keymap::current()
+		.get(&Shortcut::new(key, mods))
 		.iter()
-		.position(|&(d, _)| matches!(key, Key::Char(c) if *c == d))
+		.find(|a| applies(app, a))
+		.cloned()
 }
 
-/// The direction of an arrow key.
-const fn arrow(key: &Key) -> Option<Dir> {
-	match key {
-		Key::Left => Some(Dir::Left),
-		Key::Right => Some(Dir::Right),
-		Key::Up => Some(Dir::Up),
-		Key::Down => Some(Dir::Down),
-		_ => None,
-	}
+/// Whether Tern runs `action` itself (the views run editor chords).
+const fn is_tern(action: &Action) -> bool {
+	!matches!(action, Action::Code(_) | Action::Markdown(_))
 }
 
-/// The shortcut `key` with `m` triggers, if any.
-pub fn binding(key: &Key, m: Modifiers) -> Option<Action> {
-	use Action::Run;
-	let (ctrl, shift, alt, cmd) = (m.ctrl, m.shift, m.alt, m.meta);
-	if ctrl && shift && !cmd {
-		return ctrl_shift(key, alt);
-	}
-	if cmd {
-		return mac(key, shift, alt, ctrl);
-	}
-	// ⌥1…⌥9 with the left Option only: the profile's right one types the
-	// layout's characters (`macos-option-as-alt = left`).
-	if alt
-		&& !ctrl
-		&& !shift
-		&& !m.right_alt
-		&& let Some(n) = tab_digit(key)
-	{
-		return Some(Action::Tab(n));
-	}
-	match (key, ctrl, shift, alt) {
-		(k, true, false, false) if is(k, 'g', 'G') => Some(Run(Command::GoToLine)),
-		(Key::Other(F5), false, back, true) if !m.meta => {
-			Some(Run(if back { Command::PrevChange } else { Command::NextChange }))
-		},
-		(k, false, false, true) if is(k, 'z', 'Z') || matches!(k, Key::Char('Ω')) => {
-			Some(Run(Command::ToggleWrap))
-		},
-		(Key::Down, true, false, true) => Some(Run(Command::Peek)),
-		(Key::Up, true, false, true) => Some(Run(Command::MissionControl)),
-		(Key::Enter, true, false, false) => Some(Run(Command::NewWindow)),
-		(Key::Enter, false, true, false) => Some(Action::Send(b"\x1b\r")),
-		(Key::Left, true, false, false) => Some(Action::Send(b"\x1bb")),
-		(Key::Right, true, false, false) => Some(Action::Send(b"\x1bf")),
-		(Key::Home, false, false, false) => Some(Action::Edge(true)),
-		(Key::End, false, false, false) => Some(Action::Edge(false)),
-		_ => None,
-	}
-}
-
-/// The profile's bindings: ⌃⇧ (and ⌃⌥⇧) chords.
-fn ctrl_shift(key: &Key, alt: bool) -> Option<Action> {
-	use Action::Run;
-	if let Some(dir) = arrow(key) {
-		return Some(match (alt, dir) {
-			(true, dir) => Action::Focus(dir),
-			(false, Dir::Up) => Run(Command::LineUp),
-			(false, Dir::Down) => Run(Command::LineDown),
-			(false, Dir::Right) => Run(Command::NextTab),
-			(false, Dir::Left) => Run(Command::PrevTab),
-		});
-	}
-	if alt {
-		return match key {
-			k if is(k, 't', 'T') => Some(Run(Command::Rename)),
-			k if is(k, 'p', 'P') => Some(Run(Command::Pip)),
-			_ => None,
-		};
-	}
-	if let Some(n) = DIGITS.iter().position(|&(d, s)| is(key, d, s)) {
-		return Some(Action::Tab(n));
-	}
-	let command = match key {
-		Key::Enter => Command::SplitRight,
-		Key::PageUp => Command::PageUp,
-		Key::PageDown => Command::PageDown,
-		Key::Home => Command::ScrollTop,
-		Key::End => Command::ScrollBottom,
-		Key::Backspace => Command::FontReset,
-		Key::Other(F2) => Command::OpenConfig,
-		Key::Other(F5) => Command::ReloadConfig,
-		Key::Tab => Command::ShowPreviousTab,
-		k if is(k, 'p', 'P') => return Some(Action::Palette),
-		k if is(k, 'z', 'Z') => Command::PromptUp,
-		k if is(k, 'x', 'X') => Command::PromptDown,
-		k if is(k, 'h', 'H') => Command::OpenScrollback,
-		k if is(k, 't', 'T') => Command::NewTab,
-		k if is(k, 'q', 'Q') => Command::CloseTab,
-		k if is(k, '.', '>') => Command::MoveTabRight,
-		k if is(k, ',', '<') => Command::MoveTabLeft,
-		k if is(k, 'c', 'C') => Command::Copy,
-		k if is(k, 'v', 'V') => Command::Paste,
-		k if is(k, 's', 'S') => Command::PasteSelection,
-		k if is(k, '=', '+') => Command::FontUp,
-		k if is(k, '-', '_') => Command::FontDown,
-		k if is(k, 'n', 'N') => Command::NewWindow,
-		k if is(k, 'w', 'W') => Command::ClosePane,
-		k if is(k, ']', '}') => Command::NextPane,
-		k if is(k, '[', '{') => Command::PrevPane,
-		k if is(k, 'r', 'R') => Command::Zoom,
-		k if is(k, 'o', 'O') => Command::SplitDown,
-		_ => return None,
-	};
-	Some(Run(command))
-}
-
-/// Tern's macOS ⌘ chords.
-fn mac(key: &Key, shift: bool, alt: bool, ctrl: bool) -> Option<Action> {
-	use Action::Run;
-	if let Some(dir) = arrow(key) {
-		return match (alt, ctrl, dir) {
-			(true, false, dir) if shift => Some(Run(Command::MovePane(dir))),
-			(true, false, dir) => Some(Action::Focus(dir)),
-			(false, true, dir) => Some(Action::Resize(dir)),
-			(false, false, Dir::Up) => Some(Run(Command::PromptUp)),
-			(false, false, Dir::Down) => Some(Run(Command::PromptDown)),
-			_ => None,
-		};
-	}
-	if let Some(n) = tab_digit(key) {
-		return Some(Action::Tab(n));
-	}
-	let command = match key {
-		Key::Enter if shift => Command::Zoom,
-		k if shift && is(k, 'k', 'K') => Command::Clear,
-		k if ctrl && alt && is(k, 'p', 'P') => Command::PipStashAll,
-		k if ctrl && is(k, 'p', 'P') => Command::Pip,
-		k if alt && shift && is(k, 'b', 'B') => Command::NewBrowserPip,
-		k if ctrl && is(k, 'k', 'K') => Command::SwitchSession,
-		k if ctrl && is(k, 'h', 'H') => Command::SwitchHost,
-		k if ctrl && is(k, 'n', 'N') => Command::AddRemoteHost,
-		k if alt && !shift && is(k, 'n', 'N') => Command::NewNote,
-		k if !shift && !alt && !ctrl && is(k, 'z', 'Z') => Command::ReopenNote,
-		k if is(k, 'k', 'K') => return Some(Action::Palette),
-		k if shift && is(k, 'p', 'P') => return Some(Action::Palette),
-		k if is(k, 'p', 'P') => Command::InsertPath,
-		k if alt && shift && is(k, 's', 'S') => Command::SaveAs,
-		k if !shift && !alt && !ctrl && is(k, 's', 'S') => Command::Save,
-		k if !shift && !alt && !ctrl && is(k, 'o', 'O') => Command::OpenFile,
-		k if !shift && !alt && !ctrl && is(k, 'e', 'E') => Command::ToggleSource,
-		k if shift && is(k, 'd', 'D') => Command::SplitDown,
-		k if is(k, 'd', 'D') => Command::SplitRight,
-		k if alt && is(k, 'w', 'W') => Command::CloseTab,
-		k if is(k, 'w', 'W') => Command::ClosePane,
-		k if ctrl && is(k, '=', '+') => Command::Equalize,
-		k if ctrl && is(k, 's', 'S') => Command::Sidebar,
-		k if ctrl && is(k, 'e', 'E') => Command::Files,
-		k if shift && is(k, 'e', 'E') => Command::FocusFiles,
-		k if shift && is(k, 's', 'S') => Command::ToggleTabOrientation,
-		k if ctrl && is(k, 'l', 'L') => Command::NextLayout,
-		k if ctrl && is(k, 't', 'T') => Command::Theme,
-		k if shift && is(k, ']', '}') => Command::NextTab,
-		k if shift && is(k, '[', '{') => Command::PrevTab,
-		k if is(k, ']', '}') => Command::NextPane,
-		k if is(k, '[', '{') => Command::PrevPane,
-		k if shift && is(k, 'r', 'R') => Command::Rename,
-		k if shift && is(k, 'g', 'G') => return Some(Action::FindNewerOr(Command::GotoDirectory)),
-		k if is(k, 'g', 'G') => return Some(Action::FindStep(true)),
-		k if is(k, 'f', 'F') => Command::Find,
-		k if shift && is(k, 't', 'T') => Command::NewShellBlock,
-		k if shift && is(k, 'a', 'A') => Command::NewAgentBlock,
-		k if shift && is(k, 'b', 'B') => Command::NewBrowserBlock,
-		k if !shift && is(k, 'l', 'L') => Command::FocusAddress,
-		k if is(k, 't', 'T') => Command::NewTab,
-		k if is(k, '=', '+') => Command::FontUp,
-		k if is(k, '-', '_') => Command::FontDown,
-		k if is(k, '0', ')') => Command::FontReset,
-		k if is(k, 'q', 'Q') => Command::Quit,
-		k if is(k, ',', '<') => Command::Preferences,
-		k if shift && is(k, 'i', 'I') => Command::Inbox,
-		_ => return None,
-	};
-	Some(Run(command))
-}
-
-/// Whether `action` applies now: find steps need the find bar, Home/End
-/// stay with full-screen programs.
-fn applies(app: &Tern, action: Action) -> bool {
-	// A browser block's page takes the chords that act on a terminal's
-	// content (copy, find, scrolling, …).
+/// Whether `action` applies where focus is: editor chords in their views,
+/// file commands in file blocks, the chords that act on a terminal's
+/// content outside browser pages and file views, text editing where text
+/// is focused, find steps while the find bar is open, and what programs
+/// read (`text:`, Home/End) in a terminal.
+fn applies(app: &Tern, action: &Action) -> bool {
 	let browser = super::browser::focused(app);
 	let file = super::file::focused(app).and_then(|id| app.session.pane(id)?.file().map(|b| b.mode));
-	if let Some(mode) = file
-		&& file_owns(mode, action)
-	{
-		return false;
-	}
+	let grid = app
+		.ui
+		.focused()
+		.is_some_and(|n| app.ui.has_class(n, "tv-input"));
 	match action {
+		Action::Code(_) => file.is_some_and(|m| m.is_code() || m == Mode::Hex),
+		Action::Markdown(_) => file == Some(Mode::Rendered),
+		Action::Edit(_) => {
+			!browser
+				&& !grid && app
+				.ui
+				.focused()
+				.is_some_and(|n| is_field(app, n) || app.ui.edit_context(n).is_some())
+		},
 		// Only while a closed note's Undo toast is up; else ⌘Z stays the
 		// focused view's (the editor's undo).
 		Action::Run(Command::ReopenNote) => super::file::note_undo_pending(app),
 		Action::Run(Command::FocusAddress) => browser || file.is_some(),
-		Action::Run(
-			Command::Save | Command::SaveAs | Command::Revert | Command::GoToLine,
-		) => file.is_some_and(stencil_editor::Mode::is_text),
-		Action::Run(Command::ToggleSource) => file.is_some_and(|m| matches!(m, stencil_editor::Mode::Rendered | stencil_editor::Mode::Source)),
-		Action::Run(Command::ToggleWrap) => file.is_some_and(stencil_editor::Mode::is_code),
+		Action::Run(Command::Save | Command::SaveAs | Command::Revert | Command::GoToLine) => {
+			file.is_some_and(Mode::is_text)
+		},
+		Action::Run(Command::ToggleSource) => matches!(file, Some(Mode::Rendered | Mode::Source)),
+		Action::Run(Command::ToggleWrap) => file.is_some_and(Mode::is_code),
 		Action::Run(Command::NextChange | Command::PrevChange) => file.is_some(),
-		Action::Run(Command::InsertPath) => file.is_none_or(stencil_editor::Mode::is_text) && !browser,
+		Action::Run(Command::InsertPath) => file.is_none_or(Mode::is_text) && !browser,
+		// Images zoom with the font size keys.
+		Action::Run(Command::FontUp | Command::FontDown | Command::FontReset) => {
+			file != Some(Mode::Image)
+		},
 		Action::Run(
 			Command::Copy
 			| Command::Paste
@@ -382,168 +195,72 @@ fn applies(app: &Tern, action: Action) -> bool {
 			| Command::OpenScrollback
 			| Command::Clear
 			| Command::Restart,
-		)
-		| Action::Send(_) => !browser,
-		Action::FindStep(_) => find::is_open(app),
-		Action::Edge(_) => app
-			.session
-			.focused()
-			.and_then(|p| p.term.as_ref())
-			.is_some_and(|t| !t.screen().alt_screen()),
+		) => !browser && file.is_none(),
+		Action::FindStep(_) => file.is_none() && find::is_open(app),
+		Action::Send(_) => grid,
+		Action::Edge(_) => {
+			grid
+				&& app
+					.session
+					.focused()
+					.and_then(|p| p.term.as_ref())
+					.is_some_and(|t| !t.screen().alt_screen())
+		},
 		_ => true,
 	}
 }
 
 /// Whether a focused grid hands `key` to the app (`TermHost::grid_keeps`).
 pub fn kept(app: &Tern, key: &Key, mods: Modifiers) -> bool {
-	binding(key, mods).is_some_and(|a| applies(app, a))
+	resolve(app, key, mods).is_some_and(|a| is_tern(&a))
 }
 
 /// Whether a focused file view hands `key` to the app
-/// (`EditorHost::keeps`): Tern's chords that apply to file blocks.
+/// (`EditorHost::keeps`).
 pub fn kept_in_file(app: &Tern, key: &Key, mods: Modifiers) -> bool {
-	let chord = mods.meta || (mods.ctrl && (mods.shift || mods.alt));
-	binding(key, mods).is_some_and(|a| {
-		(chord || matches!(a, Action::Run(Command::GoToLine | Command::ToggleWrap)))
-			&& !matches!(a, Action::Send(_) | Action::Edge(_))
-			&& applies(app, a)
-	})
+	kept(app, key, mods)
 }
 
-/// Whether a file view shown in `mode` handles `action`'s keys itself (the
-/// file-block rows of the module table).
-fn file_owns(mode: stencil_editor::Mode, action: Action) -> bool {
-	use stencil_editor::Mode;
-	let text = mode.is_text();
-	match action {
-		Action::Run(
-			Command::Copy
-			| Command::Paste
-			| Command::PasteSelection
-			| Command::Find
-			| Command::LineUp
-			| Command::LineDown
-			| Command::PageUp
-			| Command::PageDown
-			| Command::ScrollTop
-			| Command::ScrollBottom
-			| Command::PromptUp
-			| Command::PromptDown
-			| Command::OpenScrollback
-			| Command::Clear
-			| Command::Restart,
-		)
-		| Action::FindStep(_)
-		| Action::Send(_)
-		| Action::Edge(_) => true,
-		// ⌘D adds the next occurrence where text is edited.
-		Action::Run(Command::SplitRight) => text,
-		// Images zoom with the font size keys.
-		Action::Run(Command::FontUp | Command::FontDown | Command::FontReset) => mode == Mode::Image,
-		_ => false,
+/// The code or hex view chord `key` runs (`EditorHost::chord`).
+pub fn code_chord(app: &Tern, key: &Key, mods: Modifiers) -> Option<CodeChord> {
+	match resolve(app, key, mods)? {
+		Action::Code(chord) => Some(chord),
+		_ => None,
 	}
 }
 
-/// Modifier keycaps in macOS order, with their [`chords`] bit.
-const MODS: [(&str, u8); 4] = [("⌃", 1), ("⌥", 2), ("⇧", 4), ("⌘", 8)];
-
-/// Letters, sliced into keycaps.
-const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-/// Digits, sliced into keycaps.
-const NUMBERS: &str = "1234567890";
-
-/// Every key a chord may end in, with its keycap.
-fn keycaps() -> Vec<(Key, &'static str)> {
-	let mut keys: Vec<(Key, &'static str)> = Vec::new();
-	for (i, c) in LETTERS.char_indices() {
-		keys.push((Key::Char(c.to_ascii_lowercase()), &LETTERS[i..=i]));
+/// The rendered Markdown chord `key` runs (`EditorHost::markdown_chord`).
+pub fn markdown_chord(app: &Tern, key: &Key, mods: Modifiers) -> Option<MarkdownChord> {
+	match resolve(app, key, mods)? {
+		Action::Markdown(chord) => Some(chord),
+		_ => None,
 	}
-	for (i, c) in NUMBERS.char_indices() {
-		keys.push((Key::Char(c), &NUMBERS[i..=i]));
-	}
-	for (c, cap) in [
-		('[', "["),
-		(']', "]"),
-		('=', "="),
-		('-', "−"),
-		(',', ","),
-		('.', "."),
-		('/', "/"),
-		(';', ";"),
-	] {
-		keys.push((Key::Char(c), cap));
-	}
-	keys.extend([
-		(Key::Enter, "↵"),
-		(Key::Tab, "⇥"),
-		(Key::Backspace, "⌫"),
-		(Key::Left, "←"),
-		(Key::Right, "→"),
-		(Key::Up, "↑"),
-		(Key::Down, "↓"),
-		(Key::Home, "↖"),
-		(Key::End, "↘"),
-		(Key::PageUp, "⇞"),
-		(Key::PageDown, "⇟"),
-		(Key::Other(F2), "F2"),
-		(Key::Other(F5), "F5"),
-	]);
-	keys
 }
 
-/// Every chord [`binding`] answers, as keycaps (modifiers in macOS order),
-/// grouped by action in the order found: the shortcut table the keyboard
-/// preferences list, read off the bindings themselves. A chord that only
-/// adds modifiers to another chord of the same key and action (bindings
-/// that ignore an extra ⌥) is left out.
-pub fn chords() -> Vec<(Action, Vec<Vec<&'static str>>)> {
-	let mut found: Vec<(Action, Vec<(u8, &'static str)>)> = Vec::new();
-	for (key, cap) in keycaps() {
-		for bits in 0..16_u8 {
-			let on = |bit: u8| bits & bit != 0;
-			let m = Modifiers {
-				ctrl:      on(1),
-				alt:       on(2),
-				shift:     on(4),
-				meta:      on(8),
-				right_alt: false,
-			};
-			let Some(action) = binding(&key, m) else {
-				continue;
-			};
-			match found.iter_mut().find(|(a, _)| *a == action) {
-				Some((_, list)) => list.push((bits, cap)),
-				None => found.push((action, vec![(bits, cap)])),
-			}
-		}
+/// Puts `settings.json`'s `keybinds` in effect and rebuilds the menu bar,
+/// which shows them; entries that do not parse raise an error toast.
+pub fn apply(app: &mut Tern) {
+	let errors = keymap::apply(&app.session.settings.keybinds);
+	app.bar
+		.set_bar(super::window::menu_bar(app.session.settings.file_tree.open));
+	if let Some(first) = errors.first() {
+		let more = match errors.len() {
+			1 => String::new(),
+			n => format!(" (and {} more)", n - 1),
+		};
+		stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Error,
+			"Some keybinds were left out",
+			&format!("{first}{more}"),
+		);
 	}
-	found
-		.into_iter()
-		.map(|(action, list)| {
-			let minimal = list
-				.iter()
-				.filter(|&&(bits, cap)| {
-					!list
-						.iter()
-						.any(|&(b, c)| c == cap && b != bits && b & bits == b)
-				})
-				.map(|&(bits, cap)| {
-					let mut chord: Vec<&str> = MODS
-						.iter()
-						.filter(|&&(_, bit)| bits & bit != 0)
-						.map(|&(m, _)| m)
-						.collect();
-					chord.push(cap);
-					chord
-				})
-				.collect();
-			(action, minimal)
-		})
-		.collect()
 }
 
-/// Installs the document-level key and press handlers.
+/// Puts the keymap in effect and installs the document-level key and press
+/// handlers.
 pub fn install(app: &mut Tern) {
+	apply(app);
 	let body = app.ui.body();
 	app.ui.on(body, EventKind::KeyDown, keydown);
 	app.ui.on(body, EventKind::KeyUp, keyup);
@@ -595,11 +312,9 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	let m = ev.mods;
-	let in_grid = app.ui.has_class(ev.target, "tv-input");
-	let chord = m.meta || (m.ctrl && (m.shift || m.alt)) || (m.alt && !is_field(app, ev.target));
 	let handled = prefs::key(app, &key, m)
-		|| match binding(&key, m) {
-			Some(action) if (chord || in_grid) && applies(app, action) => {
+		|| match resolve(app, &key, m) {
+			Some(action) if is_tern(&action) => {
 				run(app, action);
 				true
 			},
@@ -649,9 +364,11 @@ const fn numbers(shown: bool, key: &Key, m: Modifiers, down: bool) -> bool {
 	}
 }
 
-/// Whether `node` is a text field, where ⌥ chords type what Option makes.
+/// Whether `node` is a text field (a terminal's input is not one here).
 fn is_field(app: &Tern, node: NodeId) -> bool {
-	app.ui.contains(node) && matches!(app.ui.node(node).tag(), Some(Tag::Input | Tag::Textarea))
+	app.ui.contains(node)
+		&& matches!(app.ui.node(node).tag(), Some(Tag::Input | Tag::Textarea))
+		&& !app.ui.has_class(node, "tv-input")
 }
 
 /// Runs a shortcut's action.
@@ -666,13 +383,6 @@ fn run(app: &mut Tern, action: Action) {
 		Action::Focus(dir) => commands::focus_dir(app, dir),
 		Action::Resize(dir) => commands::resize(app, dir),
 		Action::FindStep(older) => find::step(app, older),
-		Action::FindNewerOr(command) => {
-			if find::is_open(app) {
-				find::step(app, false);
-			} else {
-				command.run(app);
-			}
-		},
 		Action::Edge(top) => {
 			let command = if top {
 				Command::ScrollTop
@@ -688,10 +398,16 @@ fn run(app: &mut Tern, action: Action) {
 				.and_then(|id| app.session.pane_mut(id))
 				.and_then(|p| p.term.as_mut())
 			{
-				term.write(bytes);
+				term.write(&bytes);
 			}
 			app.render();
 		},
+		// The window reads the clipboard (`Doc::sync`).
+		Action::Edit(EditCommand::Paste) => app.paste = Some(super::Paste::Text),
+		Action::Edit(command) => {
+			Ui::handle_input(app, |app| &mut app.ui, InputEvent::Command(command));
+		},
+		Action::Code(_) | Action::Markdown(_) => {},
 	}
 }
 
@@ -735,65 +451,7 @@ mod tests {
 		Modifiers { shift, ctrl, alt, meta, right_alt: false }
 	}
 
-	const CS: Modifiers = mods(true, true, false, false);
-	const CSA: Modifiers = mods(true, true, true, false);
-	const CMD: Modifiers = mods(false, false, false, true);
 	const NONE: Modifiers = mods(false, false, false, false);
-
-	#[expect(clippy::unnecessary_wraps, reason = "compared with `binding`'s result as is")]
-	fn run(c: Command) -> Option<Action> {
-		Some(Action::Run(c))
-	}
-
-	#[test]
-	fn shifted_chords_match_either_shifted_form() {
-		assert_eq!(binding(&Key::Char('t'), CS), run(Command::NewTab));
-		assert_eq!(binding(&Key::Char('T'), CS), run(Command::NewTab));
-		assert_eq!(binding(&Key::Char('>'), CS), run(Command::MoveTabRight));
-		assert_eq!(binding(&Key::Char('+'), CS), run(Command::FontUp));
-		assert_eq!(binding(&Key::Char('@'), CS), Some(Action::Tab(1)));
-		assert_eq!(binding(&Key::Char('0'), CS), Some(Action::Tab(9)));
-		assert_eq!(binding(&Key::Enter, CS), run(Command::SplitRight));
-		assert_eq!(binding(&Key::Char('p'), CS), Some(Action::Palette));
-	}
-
-	#[test]
-	fn arrows_scroll_switch_tabs_and_with_option_move_focus() {
-		assert_eq!(binding(&Key::Up, CS), run(Command::LineUp));
-		assert_eq!(binding(&Key::Left, CS), run(Command::PrevTab));
-		assert_eq!(binding(&Key::Left, CSA), Some(Action::Focus(Dir::Left)));
-		assert_eq!(binding(&Key::Char('t'), CSA), run(Command::Rename));
-		assert_eq!(binding(&Key::Char('q'), CSA), None);
-	}
-
-	#[test]
-	fn mac_chords_keep_working_beside_the_profile() {
-		assert_eq!(binding(&Key::Char('d'), CMD), run(Command::SplitRight));
-		assert_eq!(binding(&Key::Char('D'), mods(true, false, false, true)), run(Command::SplitDown));
-		assert_eq!(binding(&Key::Char('3'), CMD), Some(Action::Tab(2)));
-		assert_eq!(binding(&Key::Char('0'), CMD), run(Command::FontReset));
-		assert_eq!(
-			binding(&Key::Left, mods(false, true, false, true)),
-			Some(Action::Resize(Dir::Left))
-		);
-		// ⌘V and ⌘C stay with the text input and the grid.
-		assert_eq!(binding(&Key::Char('v'), CMD), None);
-		assert_eq!(binding(&Key::Char('c'), CMD), None);
-	}
-
-	#[test]
-	fn left_option_digits_pick_tabs_and_leave_other_option_keys_to_programs() {
-		let alt = mods(false, false, true, false);
-		assert_eq!(binding(&Key::Char('1'), alt), Some(Action::Tab(0)));
-		assert_eq!(binding(&Key::Char('9'), alt), Some(Action::Tab(8)));
-		assert_eq!(binding(&Key::Char('0'), alt), None);
-		// ⌥ stays Meta for programs on other keys.
-		assert_eq!(binding(&Key::Char('b'), alt), None);
-		assert_eq!(binding(&Key::Char('!'), mods(true, false, true, false)), None);
-		// The right Option types the layout's characters (`[` on German ⌥5).
-		let right = Modifiers { right_alt: true, ..alt };
-		assert_eq!(binding(&Key::Char('5'), right), None);
-	}
 
 	#[test]
 	fn numbers_show_while_left_option_alone_is_held() {
@@ -816,77 +474,5 @@ mod tests {
 		assert!(!numbers(false, &option, mods(true, false, true, false), true));
 		// The right Option types characters: no numbers.
 		assert!(!numbers(false, &Key::Other(OPTION + 3), alt, true));
-	}
-
-	#[test]
-	fn tab_and_pane_chords_do_not_shadow_their_neighbours() {
-		let shift_cmd = mods(true, false, false, true);
-		assert_eq!(binding(&Key::Char('S'), shift_cmd), run(Command::ToggleTabOrientation));
-		assert_eq!(binding(&Key::Char('s'), mods(false, true, false, true)), run(Command::Sidebar));
-		assert_eq!(
-			binding(&Key::Char('G'), shift_cmd),
-			Some(Action::FindNewerOr(Command::GotoDirectory))
-		);
-		assert_eq!(binding(&Key::Char('g'), CMD), Some(Action::FindStep(true)));
-		assert_eq!(binding(&Key::Char('p'), CMD), run(Command::InsertPath));
-		assert_eq!(binding(&Key::Char('P'), shift_cmd), Some(Action::Palette));
-		assert_eq!(binding(&Key::Tab, CS), run(Command::ShowPreviousTab));
-		assert_eq!(
-			binding(&Key::Left, mods(true, false, true, true)),
-			run(Command::MovePane(Dir::Left))
-		);
-		assert_eq!(
-			binding(&Key::Left, mods(false, false, true, true)),
-			Some(Action::Focus(Dir::Left))
-		);
-	}
-
-	#[test]
-	fn the_chord_table_reads_every_binding_back() {
-		let table = chords();
-		let of = |action: Action| {
-			table
-				.iter()
-				.find(|(a, _)| *a == action)
-				.map(|(_, c)| c.clone())
-		};
-		let new_tab = of(run(Command::NewTab).expect("action")).expect("new tab is bound");
-		assert!(new_tab.contains(&vec!["⌃", "⇧", "T"]) && new_tab.contains(&vec!["⌘", "T"]));
-		assert_eq!(
-			of(run(Command::Preferences).expect("action")),
-			Some(vec![vec!["⌘", ","]]),
-			"⇧⌘, only adds ⇧"
-		);
-		assert!(of(Action::Tab(8)).is_some_and(|c| c == [
-			vec!["⌥", "9"],
-			vec!["⌃", "⇧", "9"],
-			vec!["⌘", "9"]
-		]));
-		assert!(
-			of(Action::Tab(9)).is_some_and(|c| c == [vec!["⌃", "⇧", "0"]]),
-			"⌘0 resets the font instead"
-		);
-	}
-
-	#[test]
-	fn plain_keys_the_profile_rebinds_and_those_it_leaves() {
-		assert_eq!(
-			binding(&Key::Enter, mods(true, false, false, false)),
-			Some(Action::Send(b"\x1b\r"))
-		);
-		assert_eq!(
-			binding(&Key::Right, mods(false, true, false, false)),
-			Some(Action::Send(b"\x1bf"))
-		);
-		assert_eq!(binding(&Key::Enter, mods(false, true, false, false)), run(Command::NewWindow));
-		assert_eq!(binding(&Key::Home, NONE), Some(Action::Edge(true)));
-		assert_eq!(binding(&Key::Down, mods(false, true, true, false)), run(Command::Peek));
-		assert_eq!(binding(&Key::Up, mods(false, true, true, false)), run(Command::MissionControl));
-		// ⌃↑ ⌃↓ alone stay with the program (and macOS's own Mission Control).
-		assert_eq!(binding(&Key::Up, mods(false, true, false, false)), None);
-		// ⌃L stays a form feed for the program; plain typing is never bound.
-		assert_eq!(binding(&Key::Char('l'), mods(false, true, false, false)), None);
-		assert_eq!(binding(&Key::Char('a'), NONE), None);
-		assert_eq!(binding(&Key::Enter, NONE), None);
 	}
 }

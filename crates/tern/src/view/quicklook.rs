@@ -18,7 +18,8 @@
 //! selects for copying. Its view and page are hosted under [`BLOCK`].
 
 use stencil_editor::{
-	DocMut, Document, EditorMut, Failure, FileMeta, FileView, Kind, Load, OpenTarget, Status, human_size as human,
+	DocMut, Document, EditorMut, Failure, FileMeta, FileView, Kind, Load, OpenTarget, Status,
+	human_size as human,
 };
 use stencil_kit::browser::{BrowserMut, BrowserView, Page};
 use stencil_textbuf::encoding;
@@ -129,7 +130,11 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 		},
 		OpenTarget::Url(url) => match file::file_url(url) {
 			Some((path, line, col)) => {
-				let host = app.session.pane(owner).and_then(|p| p.file()).map_or(crate::session::hosts::LOCAL, |b| b.file.host);
+				let host = app
+					.session
+					.pane(owner)
+					.and_then(|p| p.file())
+					.map_or(crate::session::hosts::LOCAL, |b| b.file.host);
 				Target::File(FileRef { host, path }, line, col)
 			},
 			None => Target::Url(url.clone()),
@@ -143,7 +148,9 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 	let (icon, dir, name, at_text, kind) = match &target {
 		Target::File(file, line, col) => {
 			let path = file.path.to_string_lossy();
-			let (dir, name) = path.rsplit_once('/').map_or((String::new(), path.to_string()), |(d, n)| (format!("{d}/"), n.to_owned()));
+			let (dir, name) = path
+				.rsplit_once('/')
+				.map_or((String::new(), path.to_string()), |(d, n)| (format!("{d}/"), n.to_owned()));
 			let at_text = match (line, col) {
 				(Some(l), Some(c)) => format!(":{l}:{c}"),
 				(Some(l), None) => format!(":{l}"),
@@ -155,7 +162,11 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 		Target::Url(url) => {
 			let rest = url.split_once("://").map_or(url.as_str(), |(_, r)| r);
 			let (host, path) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
-			let path = if path.is_empty() { String::new() } else { format!("/{path}") };
+			let path = if path.is_empty() {
+				String::new()
+			} else {
+				format!("/{path}")
+			};
 			(stencil_icons::Icon::Globe, String::new(), host.to_owned(), path, Kind::External)
 		},
 	};
@@ -207,7 +218,15 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 		Target::File(file, ..) => {
 			let rendered = app.session.settings.files.markdown_rendered;
 			let waker = stencil_editor::EditorHost::waker(app);
-			let view = FileView::mount(&mut app.ui, r.body, BLOCK, kind, kind.default_mode(rendered), rendered, waker);
+			let view = FileView::mount(
+				&mut app.ui,
+				r.body,
+				BLOCK,
+				kind,
+				kind.default_mode(rendered),
+				rendered,
+				waker,
+			);
 			if let Some(pop) = app.quicklook.pop.as_mut() {
 				pop.view = Some(view);
 			}
@@ -230,9 +249,14 @@ fn place(app: &mut Tern, pop: NodeId, at: Rect, page: bool) {
 	let left = at.x.min(vw - w - EDGE).max(EDGE);
 	let below = at.y + at.h + GAP;
 	let above = at.y - GAP - h;
-	let top = if below + h <= vh - EDGE || above < EDGE { below.min(vh - h - EDGE) } else { above };
+	let top = if below + h <= vh - EDGE || above < EDGE {
+		below.min(vh - h - EDGE)
+	} else {
+		above
+	};
 	app.ui.toggle_class(pop, "above", top < at.y);
-	app.ui.set_style(pop, format!("left:{left}px;top:{top}px;width:{w}px;height:{h}px").as_str());
+	app.ui
+		.set_style(pop, format!("left:{left}px;top:{top}px;width:{w}px;height:{h}px").as_str());
 }
 
 /// Reads the peek's file: the window's own text when it has the file open,
@@ -279,9 +303,19 @@ pub fn fetched(app: &mut Tern, n: u64, bytes: Vec<u8>, size: u64) {
 		Kind::Code | Kind::Markdown | Kind::Vector => {
 			// A cut text ends at its last whole line: never inside a
 			// character, so the encoding reads as the file's.
-			let end = if cut { memchr_last_newline(&bytes).map_or(bytes.len(), |i| i + 1) } else { bytes.len() };
+			let end = if cut {
+				memchr_last_newline(&bytes).map_or(bytes.len(), |i| i + 1)
+			} else {
+				bytes.len()
+			};
 			let decoded = encoding::decode(&bytes[..end]);
-			let meta = FileMeta::new(path.to_string_lossy().into_owned(), kind, size, decoded.meta, decoded.lossy);
+			let meta = FileMeta::new(
+				path.to_string_lossy().into_owned(),
+				kind,
+				size,
+				decoded.meta,
+				decoded.lossy,
+			);
 			show_text(app, decoded.rope, meta, size, cut);
 		},
 		Kind::Image | Kind::Unsupported if cut => {
@@ -326,16 +360,30 @@ fn set_kind(app: &mut Tern, kind: Kind) {
 
 /// Shows `text` read-only (`cut`: the first part of a larger file) at the
 /// target's line.
-fn show_text(app: &mut Tern, text: stencil_textbuf::Rope, mut meta: FileMeta, size: u64, cut: bool) {
+fn show_text(
+	app: &mut Tern,
+	text: stencil_textbuf::Rope,
+	mut meta: FileMeta,
+	size: u64,
+	cut: bool,
+) {
 	let kind = meta.kind;
 	set_kind(app, kind);
 	meta.read_only = Some(String::from("A peek is read-only: open it to edit  ⏎"));
 	let waker = stencil_editor::EditorHost::waker(app);
 	let settings = &app.session.settings;
-	let prose = kind == Kind::Markdown || meta.path.rsplit_once('.').is_none_or(|(_, e)| e.eq_ignore_ascii_case("txt"));
+	let prose = kind == Kind::Markdown
+		|| meta
+			.path
+			.rsplit_once('.')
+			.is_none_or(|(_, e)| e.eq_ignore_ascii_case("txt"));
 	let prefs = stencil_editor::Prefs {
 		font:         settings.font_size,
-		wrap:         if prose { settings.files.wrap_prose } else { settings.files.wrap_code },
+		wrap:         if prose {
+			settings.files.wrap_prose
+		} else {
+			settings.files.wrap_code
+		},
 		line_numbers: settings.files.line_numbers,
 	};
 	{
@@ -356,7 +404,8 @@ fn show_text(app: &mut Tern, text: stencil_textbuf::Rope, mut meta: FileMeta, si
 	// The view centres a line once it knows its height.
 	let now = app.ui.now;
 	app.ui.wake_at(now);
-	let note = cut.then(|| format!("The first {} of {}: open it for the rest", human(TEXT_BYTES), human(size)));
+	let note = cut
+		.then(|| format!("The first {} of {}: open it for the rest", human(TEXT_BYTES), human(size)));
 	status(app, Load::Ready, note);
 }
 
@@ -429,7 +478,11 @@ fn go(app: &mut Tern, beside: bool) {
 	close(app);
 	match target {
 		Target::File(file, line, col) => {
-			let how = if beside { Where::Beside } else { Where::Replace(owner) };
+			let how = if beside {
+				Where::Beside
+			} else {
+				Where::Replace(owner)
+			};
 			file::open(app, Open { file, line, col, how });
 		},
 		Target::Url(url) if beside => {
@@ -461,7 +514,9 @@ pub fn action(app: &mut Tern, what: stencil_editor::FileAction) {
 			status(app, Load::Opening, None);
 			load(app, n, &file);
 		},
-		(FileAction::OpenOutside, Target::File(file, ..)) if crate::session::hosts::on_this_machine(file.host) => {
+		(FileAction::OpenOutside, Target::File(file, ..))
+			if crate::session::hosts::on_this_machine(file.host) =>
+		{
 			close(app);
 			app.system.open_path(&file.path);
 		},
@@ -504,10 +559,14 @@ pub fn settled(app: &Tern) -> bool {
 		|| pop.loaded
 			&& pop.goto.is_none()
 			&& pop.view.as_ref().is_none_or(FileView::media_settled)
-			&& pop.doc.as_ref().and_then(Document::highlighter).is_none_or(|h| {
-				let (known, lines) = h.progress();
-				known >= lines
-			})
+			&& pop
+				.doc
+				.as_ref()
+				.and_then(Document::highlighter)
+				.is_none_or(|h| {
+					let (known, lines) = h.progress();
+					known >= lines
+				})
 }
 
 /// What the peek shows, for `state`.

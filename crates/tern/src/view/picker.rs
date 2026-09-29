@@ -848,7 +848,11 @@ fn owner_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 			};
 			out.push(Row {
 				pick: Pick::Block(id),
-				group: if Some(i) == own { "This tab" } else { "Other tabs" },
+				group: if Some(i) == own {
+					"This tab"
+				} else {
+					"Other tabs"
+				},
 				icon,
 				dim: String::new(),
 				label,
@@ -1056,8 +1060,14 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 		},
 		(Mode::PipOver(pane), Pick::Block(owner)) => {
 			close(app);
-			let corner = app.session.pip(pane).map_or(crate::layout::Corner::BottomRight, |p| p.corner);
-			if app.session.move_pane(pane, owner, crate::layout::Place::Float(corner)) {
+			let corner = app
+				.session
+				.pip(pane)
+				.map_or(crate::layout::Corner::BottomRight, |p| p.corner);
+			if app
+				.session
+				.move_pane(pane, owner, crate::layout::Place::Float(corner))
+			{
 				app.render();
 			}
 		},

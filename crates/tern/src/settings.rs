@@ -1,5 +1,6 @@
 //! Persisted preferences: theme, layout, font size, the shell and the
-//! rest, every one editable on the preferences page (`view::prefs`).
+//! rest, every one but [`Settings::keybinds`] editable on the preferences
+//! page (`view::prefs`).
 //!
 //! Stored as pretty JSON in `settings.json` under [`config_dir`], written
 //! atomically (temporary file + rename); a browser tab keeps the same JSON in
@@ -7,14 +8,15 @@
 //! the defaults; headless sessions never read or write it.
 
 use std::{
+	collections::BTreeMap,
 	io,
 	path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
 use stencil_platform::user::Env;
-use stencil_term::PromptStyle;
 use stencil_surface::Chat;
+use stencil_term::PromptStyle;
 use stencil_termview::FONT_RANGE;
 use stencil_window::RenderOptions;
 
@@ -332,7 +334,10 @@ mod prompt_style_serde {
 
 	pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<PromptStyle, D::Error> {
 		let value = serde_json::Value::deserialize(d)?;
-		Ok(value.as_str().and_then(PromptStyle::parse).unwrap_or_default())
+		Ok(value
+			.as_str()
+			.and_then(PromptStyle::parse)
+			.unwrap_or_default())
 	}
 }
 
@@ -485,6 +490,34 @@ pub struct Settings {
 	pub files:             FileSettings,
 	/// The Files pane (the file tree): shown, width, what it lists.
 	pub file_tree:         FileTreeSettings,
+	/// Keys bound over the defaults, by shortcut (`ctrl+a`): each replaces
+	/// every default binding of its keys (`view::keymap` names the
+	/// actions). Edited in `settings.json` only.
+	pub keybinds:          BTreeMap<String, Binding>,
+}
+
+/// What a [`Settings::keybinds`] entry binds its keys to.
+///
+/// One action name, or several tried in order (the first that applies
+/// where focus is runs); `[]` or `"unbind"` leaves the keys to the focused
+/// view or program.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Binding {
+	/// One action.
+	One(String),
+	/// Actions in priority order.
+	Many(Vec<String>),
+}
+
+impl Binding {
+	/// The action names, in priority order.
+	pub fn actions(&self) -> &[String] {
+		match self {
+			Self::One(name) => std::slice::from_ref(name),
+			Self::Many(names) => names,
+		}
+	}
 }
 
 /// The Files pane's default width (px).
@@ -622,6 +655,7 @@ impl Default for Settings {
 			frame_latency:     2,
 			files:             FileSettings::default(),
 			file_tree:         FileTreeSettings::default(),
+			keybinds:          BTreeMap::new(),
 		}
 	}
 }
@@ -686,7 +720,10 @@ impl Settings {
 		settings.opacity = settings.opacity.min(100);
 		settings.blur = settings.blur.min(MAX_BLUR);
 		settings.prefs_width = settings.prefs_width.max(MIN_PREFS_WIDTH);
-		settings.file_tree.width = settings.file_tree.width.clamp(MIN_TREE_WIDTH, MAX_TREE_WIDTH);
+		settings.file_tree.width = settings
+			.file_tree
+			.width
+			.clamp(MIN_TREE_WIDTH, MAX_TREE_WIDTH);
 		settings.frame_latency = settings.frame_latency.clamp(1, MAX_FRAME_LATENCY);
 		settings
 	}
@@ -735,8 +772,7 @@ pub fn config_dir() -> Option<PathBuf> {
 /// [`config_dir`] for `env` (another user's login environment, when the
 /// network service looks for their daemon).
 pub fn config_dir_in(env: Env<'_>) -> Option<PathBuf> {
-	env.path(CONFIG_DIR_ENV)
-		.or_else(|| env.config_dir("Tern"))
+	env.path(CONFIG_DIR_ENV).or_else(|| env.config_dir("Tern"))
 }
 
 #[cfg(test)]
@@ -766,10 +802,18 @@ mod tests {
 		assert_eq!(settings.render_options().msaa, 4);
 		std::fs::write(
 			dir.join(FILE),
-			br#"{"font_size": 400, "frame_latency": 0, "prompt_look": "native", "prompt_style": "bogus"}"#,
+			br#"{"font_size": 400, "frame_latency": 0, "prompt_look": "native", "prompt_style": "bogus",
+			"keybinds": {"ctrl+a": "edit.select_all", "cmd+d": ["split_right", "new_tab"], "ctrl+b": []}}"#,
 		)
 		.expect("write");
 		let loaded = Settings::load_from(&dir);
+		let actions = |keys: &str| loaded.keybinds.get(keys).map(Binding::actions);
+		assert_eq!(actions("ctrl+a"), Some(["edit.select_all".to_owned()].as_slice()));
+		assert_eq!(
+			actions("cmd+d"),
+			Some(["split_right".to_owned(), "new_tab".to_owned()].as_slice())
+		);
+		assert_eq!(actions("ctrl+b"), Some([].as_slice()));
 		assert_eq!(loaded.font_size, FONT_RANGE.1);
 		assert_eq!(loaded.frame_latency, 1);
 		assert_eq!(loaded.theme, ThemePref::Dark);

@@ -2,12 +2,13 @@
 //! owner (a leaf of the tab's split tree) and snapped to one of the
 //! owner's corners.
 //!
-//! The pure rules live here so the window's [`Session`](crate::session::Session)
-//! and the daemon's script edits apply them identically: which leaf takes a
-//! closed pane's area over ([`Node::heir`]), how a closed owner's PiPs
-//! rebind or land ([`on_leaf_removed`]), the stacking order of a corner
-//! ([`stack`]), and how a pane lifts out of the tree and back into exactly
-//! the split it left ([`Node::lift`], [`Node::restore`]).
+//! The pure rules live here so the window's
+//! [`Session`](crate::session::Session) and the daemon's script edits apply
+//! them identically: which leaf takes a closed pane's area over
+//! ([`Node::heir`]), how a closed owner's PiPs rebind or land
+//! ([`on_leaf_removed`]), the stacking order of a corner ([`stack`]), and how a
+//! pane lifts out of the tree and back into exactly the split it left
+//! ([`Node::lift`], [`Node::restore`]).
 
 use super::{Axis, Dir, Node, Rect, Split};
 
@@ -50,7 +51,11 @@ impl Corner {
 
 	/// The side of the frame it is on horizontally.
 	pub const fn side(self) -> Side {
-		if self.right() { Side::Right } else { Side::Left }
+		if self.right() {
+			Side::Right
+		} else {
+			Side::Left
+		}
 	}
 
 	/// The corner next to it in direction `dir`; `None` when it already is
@@ -270,10 +275,18 @@ pub fn dock(
 	let p = pips.remove(at);
 	let restored = dir.is_none() && p.home.as_ref().is_some_and(|h| root.restore(pip, h));
 	if !restored {
-		let dir = dir.unwrap_or(if p.corner.right() { Dir::Right } else { Dir::Left });
+		let dir = dir.unwrap_or(if p.corner.right() {
+			Dir::Right
+		} else {
+			Dir::Left
+		});
 		root.insert(target, pip, split, dir);
 		let share = share.unwrap_or(0.5).clamp(0.25, 0.5);
-		let ratio = if matches!(dir, Dir::Right | Dir::Down) { 1.0 - share } else { share };
+		let ratio = if matches!(dir, Dir::Right | Dir::Down) {
+			1.0 - share
+		} else {
+			share
+		};
 		root.set_ratio(split, ratio);
 	}
 	true
@@ -457,11 +470,10 @@ mod tests {
 
 	#[test]
 	fn the_last_leaf_leaving_lands_its_front_pip_and_binds_the_rest_to_it() {
-		let mut pips = vec![
-			pip(5, 1, Corner::BottomRight, 1),
-			pip(6, 1, Corner::TopLeft, 3),
-			Pip { stashed: Some(Side::Left), ..pip(7, 1, Corner::TopLeft, 9) },
-		];
+		let mut pips = vec![pip(5, 1, Corner::BottomRight, 1), pip(6, 1, Corner::TopLeft, 3), Pip {
+			stashed: Some(Side::Left),
+			..pip(7, 1, Corner::TopLeft, 9)
+		}];
 		// The stashed one is newest but out of sight: the newest shown lands.
 		assert_eq!(on_leaf_removed(&mut pips, 1, None), Removed::Land(6));
 		assert_eq!(pips.len(), 2);

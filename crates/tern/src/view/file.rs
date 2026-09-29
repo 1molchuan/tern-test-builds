@@ -31,8 +31,8 @@ use stencil_textbuf::{Rope, Transaction};
 use stencil_ui::{Key, Modifiers};
 use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind, SaveDialog};
 
-pub use crate::session::file::{FileRef, Open, Where};
 use super::Tern;
+pub use crate::session::file::{FileRef, Open, Where};
 use crate::{
 	files::{
 		client::{self, FileEvent, Origin},
@@ -51,34 +51,34 @@ const UPDATED_MS: f64 = 2_000.0;
 #[derive(Default)]
 pub struct Files {
 	/// The file service client (one link per host).
-	client:  client::Files,
+	client:      client::Files,
 	/// Hosts linked so far.
-	linked:  Vec<HostId>,
+	linked:      Vec<HostId>,
 	/// This machine runs its hub in-process (no daemon).
-	local:   bool,
+	local:       bool,
 	/// Every open document.
-	docs:    Vec<Doc>,
+	docs:        Vec<Doc>,
 	/// What each block shows: block id, the session's epoch for it, doc.
-	blocks:  Vec<Shown>,
+	blocks:      Vec<Shown>,
 	/// Dialogs waiting for an answer.
-	dialogs: Vec<(DialogId, Ask)>,
+	dialogs:     Vec<(DialogId, Ask)>,
 	/// Blocks told once that they are read-only.
-	told:    Vec<u64>,
+	told:        Vec<u64>,
 	/// The window's waker, for the documents' highlighters.
-	waker:   Option<Waker>,
+	waker:       Option<Waker>,
 	/// Byte fetches for other things than a document's own bytes.
-	fetches: Vec<Fetch>,
+	fetches:     Vec<Fetch>,
 	/// Files opened lately, newest first (the Files scope lists them on
 	/// top).
-	recent:  Vec<FileRef>,
+	recent:      Vec<FileRef>,
 	/// What the open context menu's Open row opens.
 	menu_target: Option<OpenTarget>,
 	/// Notes closed whose Undo has not run out: deleted when it does.
-	closing: Vec<ClosedNote>,
+	closing:     Vec<ClosedNote>,
 	/// A recording of where the views stand is due ([`record_soon`]).
-	recording: bool,
+	recording:   bool,
 	/// The auto-save delay's timer is set ([`arm_auto_save`]).
-	auto_timer: bool,
+	auto_timer:  bool,
 }
 
 /// A note closed whose Undo has not run out: what brings it back as it
@@ -135,9 +135,14 @@ struct LocalCopy(std::path::PathBuf);
 impl LocalCopy {
 	/// A new, empty copy of `file` for document `doc`.
 	fn create(doc: u64, file: &FileRef) -> std::io::Result<(std::fs::File, Self)> {
-		let dir = std::env::temp_dir().join(format!("tern-files-{}", std::process::id())).join(doc.to_string());
+		let dir = std::env::temp_dir()
+			.join(format!("tern-files-{}", std::process::id()))
+			.join(doc.to_string());
 		std::fs::create_dir_all(&dir)?;
-		let name = file.path.file_name().map_or_else(|| std::ffi::OsString::from("file"), ToOwned::to_owned);
+		let name = file
+			.path
+			.file_name()
+			.map_or_else(|| std::ffi::OsString::from("file"), ToOwned::to_owned);
 		let path = dir.join(name);
 		Ok((std::fs::File::create(&path)?, Self(path)))
 	}
@@ -156,11 +161,11 @@ impl Drop for LocalCopy {
 #[derive(Clone, Copy, Debug)]
 struct Shown {
 	/// The block.
-	id:    u64,
+	id:     u64,
 	/// The epoch it was bound at ([`crate::session::FileBlock::epoch`]).
-	epoch: u64,
+	epoch:  u64,
 	/// The document (client id).
-	doc:   u64,
+	doc:    u64,
 	/// The view was put back where the block stood
 	/// ([`crate::session::FileBlock::view`]) once its text arrived.
 	placed: bool,
@@ -180,65 +185,65 @@ enum Ask {
 /// One open file.
 struct Doc {
 	/// The client's id for it.
-	id:        u64,
+	id:          u64,
 	/// The file.
-	file:      FileRef,
+	file:        FileRef,
 	/// What it is (from the extension until its bytes say).
-	kind:      Kind,
+	kind:        Kind,
 	/// Its text, for text kinds once the hub sent its metadata.
-	text:      Option<Rc<RefCell<Document>>>,
+	text:        Option<Rc<RefCell<Document>>>,
 	/// Its bytes, for binary kinds once they arrived.
-	bytes:     Option<Arc<[u8]>>,
+	bytes:       Option<Arc<[u8]>>,
 	/// Its file paged from disk for the hex view (a binary or a text past
 	/// the text limit on this machine: never read whole).
-	pages:     Option<Arc<dyn stencil_editor::ByteSource>>,
+	pages:       Option<Arc<dyn stencil_editor::ByteSource>>,
 	/// Bytes arriving for binary kinds (ticket, buffer).
-	fetch:     Option<(u64, Vec<u8>)>,
+	fetch:       Option<(u64, Vec<u8>)>,
 	/// The local copy of a remote External file, once it arrived.
-	local:     Option<LocalCopy>,
+	local:       Option<LocalCopy>,
 	/// Where the load stands.
-	load:      Load,
+	load:        Load,
 	/// The file on disk as last seen (`None`: new or removed).
-	disk:      Option<wire::Disk>,
+	disk:        Option<wire::Disk>,
 	/// The path did not exist: the first save creates it.
-	new_file:  bool,
+	new_file:    bool,
 	/// Why edits are refused.
-	read_only: Option<String>,
+	read_only:   Option<String>,
 	/// The disk bar.
-	bar:       Bar,
+	bar:         Bar,
 	/// Unsaved text came from a hot-exit journal.
-	restored:  bool,
+	restored:    bool,
 	/// Reloaded from disk at this time (the quiet chip).
-	updated:   Option<f64>,
+	updated:     Option<f64>,
 	/// A save started at this time.
-	saving:    Option<f64>,
+	saving:      Option<f64>,
 	/// The last save failed (the block shows why, with the fix).
 	save_failed: Option<SaveFailed>,
 	/// A close waits for this save to finish.
-	close:     Vec<u64>,
+	close:       Vec<u64>,
 	/// The user kept their text over this disk version (its hash): the next
 	/// save overwrites it without asking.
-	over:      Option<u64>,
+	over:        Option<u64>,
 	/// The file's size.
-	size:      u64,
+	size:        u64,
 	/// Modification time (ns since the epoch).
-	mtime:     Option<i64>,
+	mtime:       Option<i64>,
 	/// The text version a note's title was taken from.
-	titled:    Option<u64>,
+	titled:      Option<u64>,
 	/// Its stored versions in its repository (the inline git diff).
-	git:       Option<stencil_editor::code::git::Bases>,
+	git:         Option<stencil_editor::code::git::Bases>,
 	/// The hub said what they are (none, too).
-	git_known: bool,
+	git_known:   bool,
 	/// Stages sent and not answered.
-	staging:   u32,
+	staging:     u32,
 	/// This window changed the text since it was last saved: what
 	/// auto-save may write (another window's edits are its own to save).
-	edited:    bool,
+	edited:      bool,
 	/// When the auto-save delay runs out ([`AutoSave::AfterDelay`]).
-	auto_at:   Option<f64>,
+	auto_at:     Option<f64>,
 	/// The save in flight is an auto-save: a disk change it runs into
 	/// raises the conflict bar instead of asking.
-	auto:      bool,
+	auto:        bool,
 }
 
 impl Doc {
@@ -308,23 +313,25 @@ pub fn associations() -> stencil_window::Associations {
 		schemes:    Vec::new(),
 		file_types: vec![
 			kind("Plain text", FileRole::Editor, &["txt", "text", "log"], &["text/plain"]),
-			kind("Markdown", FileRole::Editor, &["md", "markdown", "mdown", "mkd"], &["text/markdown"]),
+			kind("Markdown", FileRole::Editor, &["md", "markdown", "mdown", "mkd"], &[
+				"text/markdown",
+			]),
 			kind(
 				"Source code",
 				FileRole::Editor,
 				&[
-					"rs", "toml", "json", "yaml", "yml", "js", "mjs", "ts", "tsx", "jsx", "py", "rb", "go",
-					"c", "h", "cc", "cpp", "hpp", "swift", "kt", "java", "sh", "zsh", "fish", "css", "html",
-					"xml", "sql", "lua", "zig", "nix",
+					"rs", "toml", "json", "yaml", "yml", "js", "mjs", "ts", "tsx", "jsx", "py", "rb",
+					"go", "c", "h", "cc", "cpp", "hpp", "swift", "kt", "java", "sh", "zsh", "fish",
+					"css", "html", "xml", "sql", "lua", "zig", "nix",
 				],
 				&["text/x-source"],
 			),
-			kind(
-				"Image",
-				FileRole::Viewer,
-				&["png", "jpg", "jpeg", "gif", "webp"],
-				&["image/png", "image/jpeg", "image/gif", "image/webp"],
-			),
+			kind("Image", FileRole::Viewer, &["png", "jpg", "jpeg", "gif", "webp"], &[
+				"image/png",
+				"image/jpeg",
+				"image/gif",
+				"image/webp",
+			]),
 			kind("SVG drawing", FileRole::Editor, &["svg"], &["image/svg+xml"]),
 		],
 	}
@@ -568,7 +575,11 @@ pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
 		let Some(view) = stage.file_mut(shown.id) else {
 			continue;
 		};
-		let text = files.docs.iter().find(|d| d.id == shown.doc).and_then(|d| d.text.as_ref());
+		let text = files
+			.docs
+			.iter()
+			.find(|d| d.id == shown.doc)
+			.and_then(|d| d.text.as_ref());
 		let mut doc = text.map(|t| t.borrow_mut());
 		frames |= view.tick(ui, doc.as_deref_mut(), now, window);
 	}
@@ -598,7 +609,11 @@ pub fn record_soon(app: &mut Tern) {
 fn record(app: &mut Tern, only: Option<u64>) -> bool {
 	let Tern { ui, stage, files, session, .. } = app;
 	let mut changed = false;
-	for shown in files.blocks.iter().filter(|s| s.placed && only.is_none_or(|id| id == s.id)) {
+	for shown in files
+		.blocks
+		.iter()
+		.filter(|s| s.placed && only.is_none_or(|id| id == s.id))
+	{
 		let Some(text) = files
 			.docs
 			.iter()
@@ -630,7 +645,9 @@ fn record(app: &mut Tern, only: Option<u64>) -> bool {
 fn position_of(text: &Rope, view: &crate::session::file::ViewState) -> stencil_editor::Position {
 	use stencil_editor::file::offset_at;
 	let head = offset_at(text, view.line, view.col);
-	let anchor = view.sel.map_or(head, |(line, col)| offset_at(text, line, col));
+	let anchor = view
+		.sel
+		.map_or(head, |(line, col)| offset_at(text, line, col));
 	stencil_editor::Position {
 		selection: stencil_textbuf::Selection::new(anchor, head),
 		top:       offset_at(text, view.top, view.top_col),
@@ -691,7 +708,9 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 			d.mtime = meta.disk.map(|disk| disk.mtime);
 			let tier = stencil_editor::limits::Tier::of(size);
 			d.read_only = if tier.editable() {
-				meta.read_only.then(|| String::from("You don't have permission to change this file"))
+				meta
+					.read_only
+					.then(|| String::from("You don't have permission to change this file"))
 			} else {
 				tier.reason().map(str::to_owned)
 			};
@@ -785,7 +804,12 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 				}
 				return false;
 			}
-			let Some(d) = app.files.docs.iter_mut().find(|d| d.fetch.as_ref().is_some_and(|f| f.0 == ticket)) else {
+			let Some(d) = app
+				.files
+				.docs
+				.iter_mut()
+				.find(|d| d.fetch.as_ref().is_some_and(|f| f.0 == ticket))
+			else {
 				return false;
 			};
 			let Some((_, buffer)) = d.fetch.as_mut() else {
@@ -880,7 +904,11 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 							title:    Some(String::from("Save")),
 							message:  format!("{name} changed on disk since you opened it. Overwrite?"),
 							detail:   Some(String::from("Compare shows the disk version beside yours.")),
-							buttons:  vec![String::from("Overwrite"), String::from("Compare"), String::from("Cancel")],
+							buttons:  vec![
+								String::from("Overwrite"),
+								String::from("Compare"),
+								String::from("Cancel"),
+							],
 							default:  0,
 							cancel:   Some(2),
 							checkbox: None,
@@ -941,7 +969,11 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 			}
 			let name = d.file.name().to_owned();
 			let Tern { ui, stage, files, .. } = app;
-			let text = files.docs.iter().find(|d| d.id == doc).and_then(|d| d.text.clone());
+			let text = files
+				.docs
+				.iter()
+				.find(|d| d.id == doc)
+				.and_then(|d| d.text.clone());
 			for shown in files.blocks.iter().filter(|s| s.doc == doc) {
 				if let Some(view) = stage.file_mut(shown.id) {
 					view.set_git_bases(ui, text.as_ref().map(|t| t.borrow()).as_deref(), bases.clone());
@@ -989,7 +1021,8 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 					// A remote file streams to a local copy first.
 					d.size = size;
 					let (id, file) = (d.id, d.file.clone());
-					if crate::session::hosts::on_this_machine(file.host) || cfg!(target_arch = "wasm32") {
+					if crate::session::hosts::on_this_machine(file.host) || cfg!(target_arch = "wasm32")
+					{
 						// The card's Modified row (the hub sent only the size).
 						d.mtime = std::fs::metadata(&file.path)
 							.and_then(|m| m.modified())
@@ -1030,7 +1063,9 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 						Ok((pages, _)) => {
 							d.kind = Kind::Hex;
 							d.pages = Some(pages);
-							d.read_only = stencil_editor::limits::Tier::of(size).reason().map(str::to_owned);
+							d.read_only = stencil_editor::limits::Tier::of(size)
+								.reason()
+								.map(str::to_owned);
 							d.load = Load::Ready;
 							set_kind(app, &file, Kind::Hex, rendered);
 						},
@@ -1131,28 +1166,42 @@ fn status(doc: &Doc, block: &crate::session::FileBlock, now: f64) -> Status {
 	let tier = doc.text.as_ref().map(|t| t.borrow().meta.tier());
 	let fallback = doc.text.as_ref().and_then(|t| {
 		let t = t.borrow();
-		t.meta.lossy.then(|| encoding_name(t.meta.stored.encoding).to_owned())
+		t.meta
+			.lossy
+			.then(|| encoding_name(t.meta.stored.encoding).to_owned())
 	});
 	let note = block.is_note();
 	Status {
-		path:      if note { block.name().to_owned() } else { block.file.path.to_string_lossy().into_owned() },
-		dir:       if note { String::new() } else if dir.ends_with('/') { dir } else { format!("{dir}/") },
+		path: if note {
+			block.name().to_owned()
+		} else {
+			block.file.path.to_string_lossy().into_owned()
+		},
+		dir: if note {
+			String::new()
+		} else if dir.ends_with('/') {
+			dir
+		} else {
+			format!("{dir}/")
+		},
 		note,
-		load:      doc.load.clone(),
-		bar:       doc.bar,
-		new_file:  doc.new_file,
-		read_only: doc.read_only.clone().or_else(|| tier.and_then(|t| (!t.editable()).then(|| t.reason().unwrap_or_default().to_owned()))),
-		restored:  doc.restored,
-		updated:   doc.updated.is_some_and(|at| now - at < UPDATED_MS),
+		load: doc.load.clone(),
+		bar: doc.bar,
+		new_file: doc.new_file,
+		read_only: doc.read_only.clone().or_else(|| {
+			tier.and_then(|t| (!t.editable()).then(|| t.reason().unwrap_or_default().to_owned()))
+		}),
+		restored: doc.restored,
+		updated: doc.updated.is_some_and(|at| now - at < UPDATED_MS),
 		fallback,
-		large:     tier.and_then(|t| t.reason()).map(str::to_owned),
-		back:      !block.back.is_empty(),
-		forward:   !block.forward.is_empty(),
-		size:      Some(doc.size),
-		modified:  doc.mtime.map(modified),
-		preview:   block.preview,
-		dirty:     block.dirty,
-		saving:    doc.saving.is_some_and(|at| now - at >= SAVING_MS),
+		large: tier.and_then(|t| t.reason()).map(str::to_owned),
+		back: !block.back.is_empty(),
+		forward: !block.forward.is_empty(),
+		size: Some(doc.size),
+		modified: doc.mtime.map(modified),
+		preview: block.preview,
+		dirty: block.dirty,
+		saving: doc.saving.is_some_and(|at| now - at >= SAVING_MS),
 		save_failed: doc.save_failed.clone(),
 	}
 }
@@ -1173,7 +1222,12 @@ fn copy_external(app: &mut Tern, id: u64, file: &FileRef) {
 	match LocalCopy::create(id, file) {
 		Ok((out, copy)) => {
 			let ticket = app.files.client.bytes(file, 0..u64::MAX);
-			app.files.fetches.push(Fetch { ticket, what: Fetching::Copy(id, out, copy), bytes: Vec::new(), size: 0 });
+			app.files.fetches.push(Fetch {
+				ticket,
+				what: Fetching::Copy(id, out, copy),
+				bytes: Vec::new(),
+				size: 0,
+			});
 			if let Some(d) = app.files.doc_mut(id) {
 				d.load = Load::Loading { done: 0, total: d.size };
 			}
@@ -1189,7 +1243,12 @@ fn copy_external(app: &mut Tern, id: u64, file: &FileRef) {
 /// Fetches External document `id`'s bytes for the hex view (they are not
 /// held while the platform's reader shows the file).
 fn fetch_hex(app: &mut Tern, id: u64) {
-	let Some(file) = app.files.doc_mut(id).filter(|d| d.fetch.is_none()).map(|d| d.file.clone()) else {
+	let Some(file) = app
+		.files
+		.doc_mut(id)
+		.filter(|d| d.fetch.is_none())
+		.map(|d| d.file.clone())
+	else {
 		return;
 	};
 	if crate::session::hosts::on_this_machine(file.host) {
@@ -1314,7 +1373,9 @@ fn local_hub(ephemeral: bool) -> Option<Arc<crate::files::hub::Hub>> {
 	if ephemeral {
 		return Hub::start(None).ok().map(Arc::new);
 	}
-	let mut shared = SHARED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+	let mut shared = SHARED
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
 	if let Some(hub) = shared.upgrade() {
 		return Some(hub);
 	}
@@ -1332,7 +1393,9 @@ fn bind_blocks(app: &mut Tern) {
 		.iter()
 		.filter_map(|p| p.file().map(|b| (p.id, b.epoch, b.file.clone(), b.kind)))
 		.collect();
-	files.blocks.retain(|s| blocks.iter().any(|(id, ..)| *id == s.id));
+	files
+		.blocks
+		.retain(|s| blocks.iter().any(|(id, ..)| *id == s.id));
 	for (id, epoch, file, kind) in blocks {
 		let bound = files.blocks.iter().find(|s| s.id == id).copied();
 		if bound.is_some_and(|s| s.epoch == epoch) {
@@ -1450,7 +1513,9 @@ fn close_note(app: &mut Tern, id: u64) {
 	}
 	let file = block.file.clone();
 	app.files.closing.retain(|c| c.file != file);
-	app.files.closing.push(ClosedNote { file: file.clone(), view: block.view, mode: block.mode });
+	app.files
+		.closing
+		.push(ClosedNote { file: file.clone(), view: block.view, mode: block.mode });
 	let undo = file.clone();
 	stencil_kit::toast_action(
 		&mut app.ui,
@@ -1485,7 +1550,13 @@ pub fn reopen_last_note(app: &mut Tern) {
 		return;
 	};
 	let body = app.ui.body();
-	let toasts: Vec<_> = app.ui.children(body).iter().copied().filter(|&n| app.ui.has_class(n, "toast")).collect();
+	let toasts: Vec<_> = app
+		.ui
+		.children(body)
+		.iter()
+		.copied()
+		.filter(|&n| app.ui.has_class(n, "toast"))
+		.collect();
 	for toast in toasts {
 		app.ui.remove(toast);
 	}
@@ -1499,12 +1570,7 @@ fn reopen_note(app: &mut Tern, file: &FileRef) {
 		return;
 	};
 	let ClosedNote { view, mode, .. } = app.files.closing.remove(at);
-	let open = Open {
-		file: file.clone(),
-		line: None,
-		col:  None,
-		how:  Where::Beside,
-	};
+	let open = Open { file: file.clone(), line: None, col: None, how: Where::Beside };
 	if let Some(opened) = app.session.open_file(&open) {
 		app.session.set_file_mode(opened.id, mode);
 		app.session.set_file_view(opened.id, view);
@@ -1515,7 +1581,12 @@ fn reopen_note(app: &mut Tern, file: &FileRef) {
 /// Closes pane `id`, asking first when it is a file block with unsaved
 /// text (Save / Don't Save / Cancel); returns whether it closed now.
 pub fn close_pane(app: &mut Tern, id: u64) -> bool {
-	if app.session.pane(id).and_then(Pane::file).is_some_and(crate::session::FileBlock::is_note) {
+	if app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.is_some_and(crate::session::FileBlock::is_note)
+	{
 		close_note(app, id);
 		return true;
 	}
@@ -1568,9 +1639,17 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 				if let Some(d) = app.files.doc_mut(doc) {
 					d.saving = Some(app.ui.now);
 				}
-				let host = app.session.pane(block).and_then(Pane::file).map_or(0, |b| b.file.host);
+				let host = app
+					.session
+					.pane(block)
+					.and_then(Pane::file)
+					.map_or(0, |b| b.file.host);
 				let file = FileRef { host, path: to };
-				let from = app.session.pane(block).and_then(Pane::file).map(|b| b.file.clone());
+				let from = app
+					.session
+					.pane(block)
+					.and_then(Pane::file)
+					.map(|b| b.file.clone());
 				if let Some(from) = from {
 					moved(app, &from, &file);
 				}
@@ -1580,7 +1659,10 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 			// Save, then close once it is written.
 			if let Some(doc) = app.files.doc_of_block(block).map(|d| d.id) {
 				let new_file = app.files.doc_mut(doc).is_some_and(|d| d.new_file);
-				if new_file && app.session.pane(block).is_some_and(|p| !crate::session::hosts::on_this_machine(crate::session::hosts::host_of(p.id))) {
+				if new_file
+					&& app.session.pane(block).is_some_and(|p| {
+						!crate::session::hosts::on_this_machine(crate::session::hosts::host_of(p.id))
+					}) {
 					app.session.close_pane(block);
 				} else {
 					app.files.client.save(doc, None, None);
@@ -1689,7 +1771,13 @@ fn auto_save_due(app: &mut Tern) {
 	for doc in due {
 		auto_save(app, doc);
 	}
-	if let Some(next) = app.files.docs.iter().filter_map(|d| d.auto_at).reduce(f64::min) {
+	if let Some(next) = app
+		.files
+		.docs
+		.iter()
+		.filter_map(|d| d.auto_at)
+		.reduce(f64::min)
+	{
 		arm_auto_save(app, (next - now).max(1.0));
 	}
 }
@@ -1701,7 +1789,13 @@ pub fn window_blurred(app: &mut Tern) {
 	if app.session.settings.files.auto_save != AutoSave::OnFocusChange {
 		return;
 	}
-	let edited: Vec<u64> = app.files.docs.iter().filter(|d| d.edited).map(|d| d.id).collect();
+	let edited: Vec<u64> = app
+		.files
+		.docs
+		.iter()
+		.filter(|d| d.edited)
+		.map(|d| d.id)
+		.collect();
 	for doc in edited {
 		auto_save(app, doc);
 	}
@@ -1719,7 +1813,12 @@ fn auto_save(app: &mut Tern, doc: u64) {
 	let Some(d) = files.docs.iter().find(|d| d.id == doc) else {
 		return;
 	};
-	let blocks: Vec<u64> = files.blocks.iter().filter(|s| s.doc == doc).map(|s| s.id).collect();
+	let blocks: Vec<u64> = files
+		.blocks
+		.iter()
+		.filter(|s| s.doc == doc)
+		.map(|s| s.id)
+		.collect();
 	let asking = files.dialogs.iter().any(|(_, ask)| {
 		let (Ask::SaveAs(id) | Ask::Close(id) | Ask::Overwrite(id, _)) = ask;
 		blocks.contains(id)
@@ -1764,7 +1863,11 @@ pub fn load(app: &Tern, id: u64) -> Option<Load> {
 pub(super) fn linked_file(app: &Tern, id: u64, path: &str) -> Option<FileRef> {
 	let block = app.session.pane(id).and_then(Pane::file)?;
 	let path = expand_home(Path::new(path));
-	let path = if path.is_absolute() { path } else { block.file.dir().join(path) };
+	let path = if path.is_absolute() {
+		path
+	} else {
+		block.file.dir().join(path)
+	};
 	Some(FileRef { host: block.file.host, path: normalize(&path) })
 }
 
@@ -1780,13 +1883,18 @@ pub(super) fn open_text(app: &Tern, file: &FileRef) -> Option<(Rope, FileMeta)> 
 /// peek `n` (the answer comes to [`super::quicklook::fetched`]).
 pub(super) fn fetch_peek(app: &mut Tern, n: u64, file: &FileRef, range: std::ops::Range<u64>) {
 	let ticket = app.files.client.bytes(file, range);
-	app.files.fetches.push(Fetch { ticket, what: Fetching::Peek(n), bytes: Vec::new(), size: 0 });
+	app.files
+		.fetches
+		.push(Fetch { ticket, what: Fetching::Peek(n), bytes: Vec::new(), size: 0 });
 }
 
 /// Whether no save is under way and no auto-save delay is pending (what
 /// `file wait saved` waits for).
 pub fn saves_settled(app: &Tern) -> bool {
-	app.files.docs.iter().all(|d| d.saving.is_none() && d.auto_at.is_none())
+	app.files
+		.docs
+		.iter()
+		.all(|d| d.saving.is_none() && d.auto_at.is_none())
 }
 
 /// The disk bar file block `id` shows (`none`, `conflict`, `deleted`), for
@@ -1810,7 +1918,14 @@ pub fn settled(app: &Tern, id: u64) -> bool {
 	match doc.load {
 		Load::Opening | Load::Loading { .. } => false,
 		Load::Failed(_) => true,
-		Load::Ready if !app.stage.file(id).is_none_or(stencil_editor::FileView::media_settled) => false,
+		Load::Ready
+			if !app
+				.stage
+				.file(id)
+				.is_none_or(stencil_editor::FileView::media_settled) =>
+		{
+			false
+		},
 		Load::Ready => doc.text.as_ref().is_none_or(|t| {
 			let text = t.borrow();
 			let highlighted = text.highlighter().is_none_or(|h| {
@@ -1829,7 +1944,12 @@ pub fn settled(app: &Tern, id: u64) -> bool {
 
 /// A file block's toolbar or bar button (and the matching commands).
 pub fn action(app: &mut Tern, id: u64, action: FileAction) {
-	let Some(file) = app.session.pane(id).and_then(Pane::file).map(|b| b.file.clone()) else {
+	let Some(file) = app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.map(|b| b.file.clone())
+	else {
 		return;
 	};
 	let local = crate::session::hosts::on_this_machine(file.host);
@@ -1865,12 +1985,19 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 			close_pane(app, id);
 		},
 		FileAction::CopyAsMarkdown => {
-			let text = app.files.doc_of_block(id).and_then(|d| d.text.as_ref()).map(|t| t.borrow().text.to_string());
+			let text = app
+				.files
+				.doc_of_block(id)
+				.and_then(|d| d.text.as_ref())
+				.map(|t| t.borrow().text.to_string());
 			if let Some(text) = text {
 				copy_text(app, &text);
 			}
 		},
-		FileAction::Reveal | FileAction::OpenOutside | FileAction::CopyPath | FileAction::CopyRelativePath
+		FileAction::Reveal
+		| FileAction::OpenOutside
+		| FileAction::CopyPath
+		| FileAction::CopyRelativePath
 			if file.is_note() =>
 		{
 			stencil_kit::toast_level(
@@ -1890,7 +2017,13 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 				&file.path.to_string_lossy(),
 			);
 		},
-		FileAction::Retry if doc.is_some_and(|doc| app.files.doc_mut(doc).is_some_and(|d| d.save_failed.is_some())) => {
+		FileAction::Retry
+			if doc.is_some_and(|doc| {
+				app.files
+					.doc_mut(doc)
+					.is_some_and(|d| d.save_failed.is_some())
+			}) =>
+		{
 			save(app, id);
 		},
 		FileAction::Retry => {
@@ -1960,7 +2093,8 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 			if e.is_separator() {
 				menu.separator()
 			} else if let Some(action) = e.action {
-				let mut a = Action::new(format!("file.{id}.act.{}", action.menu_id()), e.label).enabled(e.enabled);
+				let mut a = Action::new(format!("file.{id}.act.{}", action.menu_id()), e.label)
+					.enabled(e.enabled);
 				if !e.keys.is_empty() {
 					a = a.keys(e.keys);
 				}
@@ -1980,14 +2114,20 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 		Action::new(format!("file.{id}.ctx.{}", context_id(what)), label).keys(keys)
 	};
 	let cmd = |c: super::commands::Command| {
-		let at = super::commands::Command::ALL.iter().position(|&x| x == c).unwrap_or(0);
+		let at = super::commands::Command::ALL
+			.iter()
+			.position(|&x| x == c)
+			.unwrap_or(0);
 		Action::new(format!("file.{id}.cmd.{at}"), c.label())
 	};
 	use super::commands::Command;
 	app.files.menu_target = None;
 	let menu = match at {
 		MenuContext::More => {
-			let entries = app.stage.file(id).map(|v| v.more_entries(text.as_ref().map(|t| t.borrow()).as_deref()));
+			let entries = app
+				.stage
+				.file(id)
+				.map(|v| v.more_entries(text.as_ref().map(|t| t.borrow()).as_deref()));
 			rows(id, entries.unwrap_or_default())
 		},
 		MenuContext::Encoding => rows(id, encoding_entries(stored.map(|m| m.encoding))),
@@ -2003,13 +2143,19 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 			if !*read_only {
 				m = m.item(edit("Paste", "CmdOrCtrl+V", C::Paste));
 			}
-			m = m.item(edit("Select All", "CmdOrCtrl+A", C::SelectAll)).separator();
+			m = m
+				.item(edit("Select All", "CmdOrCtrl+A", C::SelectAll))
+				.separator();
 			if *selection {
 				m = m.item(edit("Use Selection for Find", "CmdOrCtrl+E", C::FindSelection));
 			}
 			m = m.item(cmd(Command::GoToLine));
 			if let Some(target) = target.clone() {
-				let label = if matches!(target, OpenTarget::Url(_)) { "Open Link" } else { "Open" };
+				let label = if matches!(target, OpenTarget::Url(_)) {
+					"Open Link"
+				} else {
+					"Open"
+				};
 				app.files.menu_target = Some(target);
 				m = m.item(Action::new(format!("file.{id}.open"), label));
 			}
@@ -2020,7 +2166,8 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 			if *selection {
 				m = m.item(edit("Copy", "CmdOrCtrl+C", C::Copy));
 			}
-			m.item(edit("Select All", "CmdOrCtrl+A", C::SelectAll)).item(cmd(Command::GoToLine))
+			m.item(edit("Select All", "CmdOrCtrl+A", C::SelectAll))
+				.item(cmd(Command::GoToLine))
 		},
 		MenuContext::Image { pixel } => {
 			let mut m = Menu::new().item(edit("Copy Image", "CmdOrCtrl+C", C::CopyImage));
@@ -2035,10 +2182,12 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 			.item(cmd(Command::SplitDown))
 			.item(cmd(Command::MovePaneToTab)),
 	};
-	let menu = if matches!(at, MenuContext::More | MenuContext::Encoding | MenuContext::LineEndings) {
+	let menu = if matches!(at, MenuContext::More | MenuContext::Encoding | MenuContext::LineEndings)
+	{
 		menu
 	} else {
-		menu.separator()
+		menu
+			.separator()
 			.item(cmd(Command::CopyFilePath))
 			.item(cmd(Command::RevealFile))
 			.item(cmd(Command::OpenFileOutside))
@@ -2083,15 +2232,20 @@ pub fn menu_action(app: &mut Tern, id: &str) -> bool {
 			}
 		},
 		"ctx" => {
-			let what = [C::Cut, C::Copy, C::Paste, C::SelectAll, C::FindSelection, C::CopyImage, C::CopyColor]
-				.into_iter()
-				.find(|&c| context_id(c) == arg);
+			let what =
+				[C::Cut, C::Copy, C::Paste, C::SelectAll, C::FindSelection, C::CopyImage, C::CopyColor]
+					.into_iter()
+					.find(|&c| context_id(c) == arg);
 			if let Some(what) = what {
 				stencil_editor::context_command(app, block, what);
 			}
 		},
 		"cmd" => {
-			if let Some(&c) = arg.parse::<usize>().ok().and_then(|i| super::commands::Command::ALL.get(i)) {
+			if let Some(&c) = arg
+				.parse::<usize>()
+				.ok()
+				.and_then(|i| super::commands::Command::ALL.get(i))
+			{
 				app.session.focus(block);
 				c.run(app);
 			}
@@ -2142,7 +2296,11 @@ pub fn command(app: &mut Tern, command: super::commands::Command) {
 			// Under the toolbar's right end, where the ⋯ button opens.
 			if let Some(bar) = app.stage.file(id).map(stencil_editor::FileView::toolbar) {
 				let r = app.ui.rect(bar);
-				let at = if command == Command::LineEndings { MenuContext::LineEndings } else { MenuContext::Encoding };
+				let at = if command == Command::LineEndings {
+					MenuContext::LineEndings
+				} else {
+					MenuContext::Encoding
+				};
 				menu(app, id, r.x + r.w - 8.0, r.y + r.h, &at);
 			}
 		},
@@ -2153,7 +2311,9 @@ pub fn command(app: &mut Tern, command: super::commands::Command) {
 
 /// Whether block `id` shows git changes (the change navigation applies).
 pub fn has_changes(app: &Tern, id: u64) -> bool {
-	app.stage.file(id).is_some_and(|v| v.git_changes().is_some())
+	app.stage
+		.file(id)
+		.is_some_and(|v| v.git_changes().is_some())
 }
 
 /// Puts `text` on the clipboard with the copy feedback.
@@ -2168,7 +2328,13 @@ pub fn toggle_wrap(app: &mut Tern, id: u64) {
 	let Some(kind) = app.session.pane(id).and_then(Pane::file).map(|b| b.kind) else {
 		return;
 	};
-	let prose = matches!(kind, Kind::Markdown) || is_prose(app.session.pane(id).and_then(Pane::file).map(|b| b.file.path.as_path()));
+	let prose = matches!(kind, Kind::Markdown)
+		|| is_prose(
+			app.session
+				.pane(id)
+				.and_then(Pane::file)
+				.map(|b| b.file.path.as_path()),
+		);
 	let files = &mut app.session.settings.files;
 	if prose {
 		files.wrap_prose = !files.wrap_prose;
@@ -2181,7 +2347,8 @@ pub fn toggle_wrap(app: &mut Tern, id: u64) {
 /// Whether a path names prose (plain text wraps like Markdown).
 fn is_prose(path: Option<&Path>) -> bool {
 	path.is_some_and(|p| {
-		p.extension().is_none_or(|e| e.eq_ignore_ascii_case("txt") || e.eq_ignore_ascii_case("text"))
+		p.extension()
+			.is_none_or(|e| e.eq_ignore_ascii_case("txt") || e.eq_ignore_ascii_case("text"))
 	})
 }
 
@@ -2206,11 +2373,18 @@ fn wraps_block(settings: &crate::settings::Settings, block: &crate::session::Fil
 /// Opens the disk version beside the buffer, hunk by hunk: fetches the
 /// file's bytes, then decodes them in the buffer's encoding.
 fn compare(app: &mut Tern, id: u64) {
-	let Some(file) = app.session.pane(id).and_then(Pane::file).map(|b| b.file.clone()) else {
+	let Some(file) = app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.map(|b| b.file.clone())
+	else {
 		return;
 	};
 	let ticket = app.files.client.bytes(&file, 0..u64::MAX);
-	app.files.fetches.push(Fetch { ticket, what: Fetching::Disk(id), bytes: Vec::new(), size: 0 });
+	app.files
+		.fetches
+		.push(Fetch { ticket, what: Fetching::Disk(id), bytes: Vec::new(), size: 0 });
 }
 
 /// The file name Save As offers for a note called `title`: the title
@@ -2218,7 +2392,13 @@ fn compare(app: &mut Tern, id: u64) {
 fn note_file_name(title: &str) -> String {
 	let name: String = title
 		.chars()
-		.map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '-' } else { c })
+		.map(|c| {
+			if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
+				'-'
+			} else {
+				c
+			}
+		})
 		.collect();
 	let name = name.trim().trim_start_matches('.');
 	format!("{}.md", if name.is_empty() { "Note" } else { name })
@@ -2230,12 +2410,16 @@ fn note_file_name(title: &str) -> String {
 /// the pane that printed it.
 pub fn file_url(url: &str) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
 	let rest = url.strip_prefix("file://")?;
-	let (rest, fragment) = rest.split_once('#').map_or((rest, None), |(r, f)| (r, Some(f)));
+	let (rest, fragment) = rest
+		.split_once('#')
+		.map_or((rest, None), |(r, f)| (r, Some(f)));
 	let path = &rest[rest.find('/')?..];
 	let path = percent_decode(path)?;
 	let (line, col) = fragment.map_or((None, None), |f| {
 		let f = f.trim_start_matches(['L', 'l']);
-		let (l, c) = f.split_once(['C', 'c', ':']).map_or((f, None), |(l, c)| (l, Some(c)));
+		let (l, c) = f
+			.split_once(['C', 'c', ':'])
+			.map_or((f, None), |(l, c)| (l, Some(c)));
 		(l.parse().ok(), c.and_then(|c| c.parse().ok()))
 	});
 	Some((PathBuf::from(path), line, col))
@@ -2345,7 +2529,12 @@ impl EditorHost for Tern {
 			.is_some_and(|b| b.dirty == dirty && !(dirty && b.preview));
 		// A note's first line names it: the header and tab follow as it is
 		// typed.
-		let title = |app: &Self| app.session.pane(id).and_then(Pane::file).and_then(|b| b.title.clone());
+		let title = |app: &Self| {
+			app.session
+				.pane(id)
+				.and_then(Pane::file)
+				.and_then(|b| b.title.clone())
+		};
 		let before = title(self);
 		name_notes(self);
 		let retitled = title(self) != before;
@@ -2355,11 +2544,22 @@ impl EditorHost for Tern {
 		} else {
 			// Other blocks on the same document repaint; the header is as
 			// it was.
-			let others: Vec<u64> = self.files.blocks.iter().filter(|s| s.doc == doc && s.id != id).map(|s| s.id).collect();
+			let others: Vec<u64> = self
+				.files
+				.blocks
+				.iter()
+				.filter(|s| s.doc == doc && s.id != id)
+				.map(|s| s.id)
+				.collect();
 			for other in others {
 				if let (Some(view), Some(text)) = (
 					self.stage.file_mut(other),
-					self.files.docs.iter().find(|d| d.id == doc).and_then(|d| d.text.clone()),
+					self
+						.files
+						.docs
+						.iter()
+						.find(|d| d.id == doc)
+						.and_then(|d| d.text.clone()),
 				) {
 					view.show(&mut self.ui, Some(&text.borrow()));
 				}
@@ -2374,14 +2574,28 @@ impl EditorHost for Tern {
 		let Some(doc) = self.files.doc_of_block(id).map(|d| d.id) else {
 			return;
 		};
-		if req.ask || req.as_path.is_none() && self.files.doc_mut(doc).is_some_and(|d| d.new_file && d.file.path.as_os_str().is_empty()) {
+		if req.ask
+			|| req.as_path.is_none()
+				&& self
+					.files
+					.doc_mut(doc)
+					.is_some_and(|d| d.new_file && d.file.path.as_os_str().is_empty())
+		{
 			if crate::session::hosts::on_this_machine(block.file.host) {
 				let dialog = self.system.save_dialog(SaveDialog {
 					title:       Some(String::from("Save As")),
 					message:     None,
 					button:      Some(String::from("Save")),
-					directory:   Some(if block.is_note() { crate::session::home_dir() } else { block.file.dir() }),
-					name:        Some(if block.is_note() { note_file_name(block.name()) } else { block.file.name().to_owned() }),
+					directory:   Some(if block.is_note() {
+						crate::session::home_dir()
+					} else {
+						block.file.dir()
+					}),
+					name:        Some(if block.is_note() {
+						note_file_name(block.name())
+					} else {
+						block.file.name().to_owned()
+					}),
 					filters:     Vec::new(),
 					show_hidden: false,
 				});
@@ -2421,7 +2635,11 @@ impl EditorHost for Tern {
 
 	fn open(&mut self, id: u64, target: &OpenTarget, mods: Modifiers) {
 		// A link in the peek opens as one in the block it peeks from.
-		let id = if id == super::quicklook::BLOCK { super::quicklook::owner(self).unwrap_or(id) } else { id };
+		let id = if id == super::quicklook::BLOCK {
+			super::quicklook::owner(self).unwrap_or(id)
+		} else {
+			id
+		};
 		match target {
 			OpenTarget::Path { path, line, col } if path.is_empty() => {
 				if let Some(line) = line {
@@ -2432,7 +2650,11 @@ impl EditorHost for Tern {
 				let Some(file) = linked_file(self, id, path) else {
 					return;
 				};
-				let how = if mods.alt { Where::Beside } else { Where::Replace(id) };
+				let how = if mods.alt {
+					Where::Beside
+				} else {
+					Where::Replace(id)
+				};
 				open(self, Open { file, line: *line, col: *col, how });
 			},
 			OpenTarget::Url(url) if mods.alt => {
@@ -2442,7 +2664,9 @@ impl EditorHost for Tern {
 			OpenTarget::Url(url) => self.system.open_url(url.clone()),
 			OpenTarget::Anchor(anchor) => {
 				let Self { ui, stage, files, .. } = self;
-				if let (Some(view), Some(text)) = (stage.file_mut(id), files.doc_of_block(id).and_then(|d| d.text.clone())) {
+				if let (Some(view), Some(text)) =
+					(stage.file_mut(id), files.doc_of_block(id).and_then(|d| d.text.clone()))
+				{
 					view.goto_anchor(ui, &text.borrow(), anchor);
 				}
 			},
@@ -2479,6 +2703,18 @@ impl EditorHost for Tern {
 		super::keys::kept_in_file(self, key, mods)
 	}
 
+	fn chord(&self, key: &Key, mods: Modifiers) -> Option<stencil_editor::keys::Chord> {
+		super::keys::code_chord(self, key, mods)
+	}
+
+	fn markdown_chord(
+		&self,
+		key: &Key,
+		mods: Modifiers,
+	) -> Option<stencil_editor::markdown::keys::Chord> {
+		super::keys::markdown_chord(self, key, mods)
+	}
+
 	fn set_font_size(&mut self, _id: u64, px: u16) {
 		self.session.set_font(px);
 		self.render();
@@ -2503,7 +2739,10 @@ impl EditorHost for Tern {
 	/// Auto-save on focus change: focus went somewhere outside block `id`.
 	fn focus_left(&mut self, id: u64) {
 		if self.session.settings.files.auto_save != AutoSave::OnFocusChange
-			|| self.stage.file(id).is_some_and(|v| v.contains_focus(&self.ui))
+			|| self
+				.stage
+				.file(id)
+				.is_some_and(|v| v.contains_focus(&self.ui))
 		{
 			return;
 		}
@@ -2529,7 +2768,7 @@ impl EditorHost for Tern {
 
 	fn request_paste(&mut self, _id: u64) {
 		// The window reads the clipboard and pastes into the focused view.
-		self.paste = true;
+		self.paste = Some(super::Paste::Text);
 	}
 
 	fn refused(&mut self, id: u64) {
@@ -2540,7 +2779,12 @@ impl EditorHost for Tern {
 			return;
 		}
 		self.files.told.push(id);
-		let Some(name) = self.session.pane(id).and_then(Pane::file).map(|b| b.file.name().to_owned()) else {
+		let Some(name) = self
+			.session
+			.pane(id)
+			.and_then(Pane::file)
+			.map(|b| b.file.name().to_owned())
+		else {
 			return;
 		};
 		stencil_kit::toast_level(

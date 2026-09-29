@@ -82,13 +82,9 @@ fn measure(session: &mut Session<Tern>, hidden: usize) -> Vec<Measured> {
 		.expect("tern boots");
 	// The window out of focus: the cursors hold still (hollow), so no blink
 	// phase lands in a measured frame.
-	for line in [
-		"reduce-motion on",
-		"window-focus off",
-		"ready",
-		"git-read",
-		"session rename \"bulk\"",
-	] {
+	for line in
+		["reduce-motion on", "window-focus off", "ready", "git-read", "session rename \"bulk\""]
+	{
 		run(session, line);
 	}
 	// Every shell at its prompt before anything is measured: a hidden
@@ -164,7 +160,13 @@ fn switching_settles_in_one_frame_whatever_is_hidden() {
 		// A split's new shell starts meanwhile: its prompt may reach the
 		// frame or not, a prompt's worth of rows, far below what the eleven
 		// hidden panes would add. Everything else is exact.
-		let slack = |f: u64| if *line == "split right" { f / 4 + 32 } else { 0 };
+		let slack = |f: u64| {
+			if *line == "split right" {
+				f / 4 + 32
+			} else {
+				0
+			}
+		};
 		for (f, m) in few.work.iter().zip(&many.work) {
 			assert!(
 				*m <= f + slack(*f),

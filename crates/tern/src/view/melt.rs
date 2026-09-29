@@ -42,7 +42,11 @@ pub fn run(app: &mut Tern, progress: Progress) -> Settle<Tern> {
 	let space = app.session.space;
 	app.session.close_space(space);
 	app.render();
-	let effect = if app.ui.reduced_motion { Effect::Fade } else { Effect::Melt };
+	let effect = if app.ui.reduced_motion {
+		Effect::Fade
+	} else {
+		Effect::Melt
+	};
 	Settle::After(effect.duration() * f64::from(progress.0) / 1000.0)
 }
 

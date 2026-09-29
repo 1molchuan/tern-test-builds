@@ -14,9 +14,12 @@
 //! On Linux every tab is a window of its own ([`super::tabwindows`]).
 
 use stencil_platform::{
-	Action, Backdrop, Event, Host, Material, Menu, Role, Size, Submenu, WindowOptions,
+	Accelerator, Action, Backdrop, Event, Host, Material, Menu, Role, Size, Submenu, WindowOptions,
 };
-use stencil_window::{Call, Doc, Menus, RenderOptions, System, SystemEvent, Wake, WebCalls, WebReport};
+use stencil_ui::{InputEvent, Ui};
+use stencil_window::{
+	Call, Doc, Menus, RenderOptions, System, SystemEvent, Wake, WebCalls, WebReport,
+};
 
 use super::{Tern, commands::Command, fps, peek, stage, tabbar, topbar};
 use crate::settings;
@@ -88,18 +91,20 @@ fn backdrop(s: &settings::Settings) -> Backdrop {
 	}
 }
 
-/// The macOS menu bar: the platform's standard one with Settings… ⌘, in
-/// the app menu (elsewhere none: ⌘, is `keys`'s). `files`: the Files pane
-/// shows (its View item reads Hide Files, checked).
+/// The macOS menu bar: the platform's standard one with Settings… in the
+/// app menu (elsewhere none: its keys are `keys`'s). Items show their
+/// command's chord in the keymap. `files`: the Files pane shows (its View
+/// item reads Hide Files, checked).
 pub fn menu_bar(files: bool) -> Option<Menu> {
 	cfg!(target_os = "macos").then(|| {
-		let settings = Action::new(SETTINGS_ITEM, Command::Preferences.label()).keys("CmdOrCtrl+,");
+		let settings =
+			with_keys(Action::new(SETTINGS_ITEM, Command::Preferences.label()), Command::Preferences);
 		Menu::new()
 			.item(Submenu::app_menu(Menu::new().item(settings)))
 			.submenu(
 				"&File",
 				Menu::new()
-					.item(Action::new(NEW_NOTE_ITEM, "New Note").keys("Alt+Cmd+N"))
+					.item(with_keys(Action::new(NEW_NOTE_ITEM, "New Note"), Command::NewNote))
 					.separator()
 					.role(Role::Close),
 			)
@@ -108,9 +113,11 @@ pub fn menu_bar(files: bool) -> Option<Menu> {
 				"&View",
 				Menu::new()
 					.item(
-						Action::new(FILES_ITEM, super::files::toggle_label(files))
-							.keys("Ctrl+Cmd+E")
-							.checked(files),
+						with_keys(
+							Action::new(FILES_ITEM, super::files::toggle_label(files)),
+							Command::Files,
+						)
+						.checked(files),
 					)
 					.item(Action::new(REVEAL_ITEM, "Reveal Active File"))
 					.separator()
@@ -118,6 +125,20 @@ pub fn menu_bar(files: bool) -> Option<Menu> {
 			)
 			.item(Submenu::window_menu())
 	})
+}
+
+/// Menu item `item` with `command`'s first chord in the keymap, when it has
+/// one a menu can show.
+fn with_keys(item: Action, command: Command) -> Action {
+	let keymap = super::keymap::current();
+	let accelerator = keymap
+		.keys(&super::keymap::Action::Run(command))
+		.next()
+		.and_then(|keys| keys.to_string().parse::<Accelerator>().ok());
+	match accelerator {
+		Some(accelerator) => item.accelerator(accelerator),
+		None => item,
+	}
 }
 
 impl Doc for Tern {
@@ -247,10 +268,15 @@ impl Doc for Tern {
 		if std::mem::take(&mut self.tree.ops.paste_pending) {
 			super::files::ops::paste_clipboard(self, host.clipboard());
 		}
-		if std::mem::take(&mut self.paste)
+		if let Some(to) = self.paste.take()
 			&& let Some(text) = host.clipboard_text()
 		{
-			self.session.paste(&text);
+			match to {
+				super::Paste::Pane => self.session.paste(&text),
+				super::Paste::Text => {
+					Ui::handle_input(self, |app| &mut app.ui, InputEvent::Paste(text));
+				},
+			}
 			self.render();
 		}
 		#[cfg(not(target_arch = "wasm32"))]

@@ -10,15 +10,16 @@
 //!   else is attached there (presence): each other window, script or remote
 //!   client with its identity chain, its kind and since when.
 //! - **The peer stack** beside the host button: the initials of the other
-//!   windows and remote clients attached to the current session's host
-//!   (scripts come and go too fast to show there), shown only while there
-//!   are some; a press opens the host popover.
-//! - **Add remote host** (⌃⌘N): a dialog taking an address or a peer found on
-//!   the tailnet ([`remote::discover`](crate::daemon::remote::discover)), and
-//!   the user to act as. The first connection stops on the host key's
-//!   fingerprint for the user to compare and trust (the pin is kept; a changed
-//!   key later is refused). Once attached the dialog closes on the host's
-//!   sessions.
+//!   windows and remote clients attached to the current session's host (scripts
+//!   come and go too fast to show there), shown only while there are some; a
+//!   press opens the host popover.
+//! - **Add remote host** (⌃⌘N): a dialog taking an address, an iroh endpoint id
+//!   or a peer found on the tailnet
+//!   ([`remote::discover`](crate::daemon::remote::discover)), and the user to
+//!   act as. The first connection stops on the host key's fingerprint for the
+//!   user to compare and trust (the pin is kept; a changed key later is
+//!   refused); an endpoint id is the key, so it connects straight away. Once
+//!   attached the dialog closes on the host's sessions.
 //! - **The palette's Hosts scope** ([`Pick`]): Switch host (⌃⌘H), New session
 //!   on host, Disconnect from host.
 //!
@@ -121,19 +122,19 @@ struct Shown(Option<(String, HostState)>);
 #[derive(Default)]
 pub struct Hosts {
 	/// The topbar host button.
-	top:      NodeId,
+	top:       NodeId,
 	/// Its dot.
-	top_dot:  NodeId,
+	top_dot:   NodeId,
 	/// Its name.
-	top_nm:   NodeId,
+	top_nm:    NodeId,
 	/// The tab bar host button.
-	bar:      NodeId,
+	bar:       NodeId,
 	/// Its dot.
-	bar_dot:  NodeId,
+	bar_dot:   NodeId,
 	/// Its name.
-	bar_nm:   NodeId,
+	bar_nm:    NodeId,
 	/// What the buttons last showed.
-	shown:    Option<Shown>,
+	shown:     Option<Shown>,
 	/// The topbar peer stack.
 	top_peers: NodeId,
 	/// The tab bar peer stack.
@@ -141,11 +142,11 @@ pub struct Hosts {
 	/// What the peer stacks last showed.
 	stacked:   Option<Vec<Other>>,
 	/// The open popover (its backdrop) and its host.
-	popover:  Option<(NodeId, HostId)>,
+	popover:   Option<(NodeId, HostId)>,
 	/// The dialog.
-	dialog:   Dialog,
+	dialog:    Dialog,
 	/// What the palette's Hosts scope does.
-	pub pick: Pick,
+	pub pick:  Pick,
 }
 
 /// Mounts the host buttons (before the session buttons) and the hidden
@@ -336,7 +337,8 @@ fn ago(secs: u64) -> String {
 
 /// `name`'s initial for an avatar (`?` without a letter or digit).
 fn initial(name: &str) -> String {
-	name.chars()
+	name
+		.chars()
 		.find(|c| c.is_alphanumeric())
 		.map_or_else(|| String::from("?"), |c| c.to_uppercase().collect())
 }
@@ -579,7 +581,7 @@ fn render_popover(app: &mut Tern) {
 			app.render();
 		});
 	}
-	action(ui, acts, Icon::Server, "Switch host…", Command::SwitchHost.keys(), |app| {
+	action(ui, acts, Icon::Server, "Switch host…", &Command::SwitchHost.keys(), |app| {
 		close_popover(app);
 		Command::SwitchHost.run(app);
 	});
@@ -598,7 +600,7 @@ fn action(
 	host: NodeId,
 	icon: Icon,
 	label: &str,
-	keys: &'static [&'static str],
+	keys: &[&str],
 	run: impl Fn(&mut Tern) + 'static,
 ) -> NodeId {
 	let title = if keys.is_empty() {
@@ -722,7 +724,7 @@ fn mount_dialog(app: &mut Tern) {
 					<div ref=peers class="tn-hd-peers" role="listbox" aria-label="Discovered hosts"/>
 					<div ref=error class="tn-hd-err" hidden/>
 					<div class="tn-hd-foot">
-						<span class="tn-hd-keys"><Kbds keys={add}/></span>
+						<span class="tn-hd-keys"><Kbds keys={&add}/></span>
 						<span class="grow"/>
 						<button class="btn sm quiet" on:click={|app: &mut Tern, _| cancel_dialog(app)}>"Cancel"<Kbd key="esc"/></button>
 						<button ref=connect class="btn sm" on:click={|app: &mut Tern, _| submit(app)}>"Connect"<Kbd key="↵"/></button>

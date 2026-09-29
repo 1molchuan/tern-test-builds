@@ -13,12 +13,12 @@
 //! - [`Request::Open`] → [`Reply::Meta`] (the hub's `handle` for the file, the
 //!   window's `replica` id, the version, how to decode and save it), then
 //!   [`Reply::Chunk`]s of 1 MiB of text, the last marked `last`, so a view
-//!   paints before a large file has loaded. In-process windows get the
-//!   hub's own rope pieces (the leaves are shared, so the process holds the
-//!   text once); daemon frames carry the text. A file the hub already holds
-//!   (another block, another window) comes from its buffer, with its unsaved
-//!   edits. A binary file is refused with [`Error::Binary`]: it is read by
-//!   range with [`Request::Bytes`] → [`Reply::Bytes`], and no buffer is kept.
+//!   paints before a large file has loaded. In-process windows get the hub's
+//!   own rope pieces (the leaves are shared, so the process holds the text
+//!   once); daemon frames carry the text. A file the hub already holds (another
+//!   block, another window) comes from its buffer, with its unsaved edits. A
+//!   binary file is refused with [`Error::Binary`]: it is read by range with
+//!   [`Request::Bytes`] → [`Reply::Bytes`], and no buffer is kept.
 //! - [`Request::Edit`] carries a window's change against the hub version it
 //!   last saw (`base`) with its sequence number; the hub transforms it over the
 //!   changes sequenced since, applies it and relays it to every window holding
@@ -38,9 +38,9 @@
 //!
 //! - Once a file is loaded the hub reads its stored versions in its git
 //!   checkout and sends [`Reply::Git`] (`None` outside one), then again
-//!   whenever the repository's index or `HEAD` changes them: decoded like
-//!   the buffer ([`GitBases`]), for the inline diff. [`Request::Stage`]
-//!   applies one hunk of the window's text to the index.
+//!   whenever the repository's index or `HEAD` changes them: decoded like the
+//!   buffer ([`GitBases`]), for the inline diff. [`Request::Stage`] applies one
+//!   hunk of the window's text to the index.
 //!
 //! Offsets in text are UTF-8 byte offsets into the buffer; `Meta::text`
 //! says how the file's bytes decode to it and encode back.
@@ -797,7 +797,11 @@ impl Reply {
 			29 => Self::Git {
 				handle: d.u64()?,
 				bases:  d.opt(|d| {
-					Ok(GitBases { index: d.opt(Dec::string)?, head: d.opt(Dec::string)?, stage: d.u8()? != 0 })
+					Ok(GitBases {
+						index: d.opt(Dec::string)?,
+						head:  d.opt(Dec::string)?,
+						stage: d.u8()? != 0,
+					})
 				})?,
 				staged: match d.u8()? {
 					0 => None,
@@ -1090,10 +1094,18 @@ mod tests {
 			Reply::Git { handle: 29, bases: None, staged: None },
 			Reply::Git {
 				handle: 30,
-				bases:  Some(GitBases { index: Some(String::from("staged\n")), head: None, stage: true }),
+				bases:  Some(GitBases {
+					index: Some(String::from("staged\n")),
+					head:  None,
+					stage: true,
+				}),
 				staged: Some(Ok(())),
 			},
-			Reply::Git { handle: 31, bases: None, staged: Some(Err(String::from("hunk does not apply"))) },
+			Reply::Git {
+				handle: 31,
+				bases:  None,
+				staged: Some(Err(String::from("hunk does not apply"))),
+			},
 		];
 		for reply in replies {
 			let framed = DaemonReply::File(reply);

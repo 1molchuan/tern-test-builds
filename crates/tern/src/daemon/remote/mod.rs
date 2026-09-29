@@ -1,9 +1,10 @@
 //! Remoting: session daemons on other machines, over QUIC, with real
 //! logins.
 //!
-//! `tern remote serve` ([`serve`]) listens on UDP port [`DEFAULT_PORT`],
-//! authenticates each client, maps it to a local user through the access
-//! policy ([`policy`]), finds or starts that user's session daemon
+//! `tern remote serve` ([`serve`]) listens on UDP port [`DEFAULT_PORT`] and
+//! on iroh ([`overlay`]), authenticates each client, maps it to a local
+//! user through the access policy ([`policy`]), finds or starts that user's
+//! session daemon
 //! ([`super`]) and proxies the client to it. A window connects with
 //! [`connect`] and gets the same [`Client`](super::client::Client) a local
 //! window has: panes, scrollback, structure, directory listings, several
@@ -22,10 +23,22 @@
 //!
 //! # Transport
 //!
-//! One QUIC connection per window ([`quinn`], TLS 1.3 on *ring*): it
+//! One QUIC connection per window ([`noq`], TLS 1.3 on *ring*): it
 //! survives address changes (roaming), keeps alive through NAT, and
-//! multiplexes every pane. The client opens one bidirectional **control
-//! stream**: the authentication handshake ([`proto`]), then the daemon's
+//! multiplexes every pane. It reaches the host one of two ways, behind one
+//! connection type ([`conn`]):
+//! - **Directly**: `host[:port]` ([`HostSpec`]) over UDP — the LAN, a public
+//!   address, the tailnet.
+//! - **Over iroh**: `<endpoint id>` — the host key's public half — from
+//!   anywhere, without Tailscale. iroh punches through NATs where it can and
+//!   otherwise relays through `https://iroh.stencil.so`; the service
+//!   publishes, signed with its key, which relay it sits behind to the pkarr
+//!   server at `https://iroh.stencil.so/pkarr`, where clients look it up.
+//!   One client endpoint (a throwaway key) serves every link of a process.
+//!
+//! Over both the ALPN is `tern` and everything below is the same. The
+//! client opens one bidirectional **control stream**: the authentication
+//! handshake ([`proto`]), then the daemon's
 //! [`wire`](super::wire) frames both ways — requests up, and replies that
 //! concern no single pane (welcome, structure, listings) down. The server
 //! opens one unidirectional **pane stream** per pane (a `u64` pane id, then
@@ -35,23 +48,29 @@
 //! (resuming TLS; the handshake's first flight carries its hello as 0-RTT
 //! when it can), re-authenticates, and resyncs from fresh snapshots
 //! ([`Update::Resync`](super::client::Update::Resync)); requests made
-//! meanwhile are queued.
+//! meanwhile are queued. A service stopping (`SIGTERM`: a restart, an
+//! upgrade) closes every connection saying `restarting`, so windows start
+//! reconnecting at once rather than after their idle timeout.
 //!
 //! # Authentication
 //!
 //! - **The server** proves itself with a host key ([`tls`]) generated on first
 //!   run. Clients pin its fingerprint trust-on-first-use in `known_hosts` in
 //!   Tern's config directory ([`known`]): first contact asks
-//!   ([`ConnectError::UnknownHost`]), a changed key is a hard error.
+//!   ([`ConnectError::UnknownHost`]), a changed key is a hard error. Over iroh
+//!   the address *is* the key: iroh's TLS accepts only the endpoint id named,
+//!   so nothing is asked; the id's fingerprint is pinned (under the id), and a
+//!   host later reached by name that presents a key some pinned id names is
+//!   trusted and pinned under its name too.
 //! - **The client** proves who it is one of two ways ([`auth`]):
 //!   - an SSH key, from `ssh-agent` or a key file, signing a challenge that
 //!     includes the TLS exporter of this very connection (SSHSIG, namespace
 //!     `tern-auth@stencil.so`); the key must be listed in the target user's
 //!     `authorized_keys`;
 //!   - Tailscale, when the policy turns it on (`tailscale = true`): a peer
-//!     whose connection arrived on this host's Tailscale interface is
+//!     whose connection arrived directly on this host's Tailscale interface is
 //!     identified by Tailscale's `LocalAPI` `whois` ([`tailscale`]), e.g.
-//!     `alice@github`.
+//!     `alice@github`. Never over iroh, whatever path it took.
 //!
 //!   The policy then decides which local user that identity may act as.
 //!   The resulting [identity chain](super::identity) goes to the daemon,
@@ -74,9 +93,16 @@
 //!   authentication and the denial's delivery included, so a peer that stalls
 //!   any of them (withholding flow-control credit, say) loses its slot.
 //!   Tailscale lookups are few at once and each killed after 3 s. Failed
-//!   attempts are rate-limited per IPv4 address and per IPv6 `/64`, and in
-//!   total ([`limit`]), and answered after a delay with one undifferentiated
-//!   "permission denied".
+//!   attempts are rate-limited per IPv4 address and per IPv6 `/64` (over iroh
+//!   per endpoint id), and in total ([`limit`]), and answered after a delay
+//!   with one undifferentiated "permission denied". iroh connections share the
+//!   same handshake slots and deadline.
+//! - **The relay and the pkarr server**: the relay forwards QUIC packets it
+//!   cannot read (TLS 1.3 end to end, the host's key checked by the client) and
+//!   learns only which endpoint ids talk, when and how much; pkarr records are
+//!   signed by the host key, so the server can withhold or serve a stale record
+//!   (the connection then fails or goes elsewhere), never redirect a client to
+//!   another key. Either one down leaves hosts reachable directly.
 //! - **Over-broad access**: the policy denies by default; `root` (and any user)
 //!   needs an explicit line naming it — `users = ["*"]` never matches an
 //!   account with uid 0, whatever its name (rules see the resolved account, and
@@ -125,7 +151,10 @@
 //! - Hops a client claims from earlier connections (`TERN_IDENTITY` of the pane
 //!   it runs in): shown as the chain's prefix, never used to decide access.
 //! - First contact: trust-on-first-use pins whatever answers the first time;
-//!   compare the fingerprint `tern remote serve` prints.
+//!   compare the fingerprint `tern remote serve` prints. An endpoint id is as
+//!   good as where it was copied from (it is the key).
+//! - The relay's availability: iroh without it reaches a host only where a
+//!   direct path exists; its operator sees connection metadata.
 //! - Denial of service by a flood of handshakes: bounded by the limiter and
 //!   QUIC's address validation, not prevented — and the global failure budget,
 //!   once a flood from many networks spends it, refuses everyone (legitimate
@@ -144,6 +173,8 @@ mod auth;
 #[cfg(not(target_arch = "wasm32"))]
 mod client;
 #[cfg(not(target_arch = "wasm32"))]
+mod conn;
+#[cfg(not(target_arch = "wasm32"))]
 mod discover;
 // The service side (logins, PAM, utmpx, the access policy) serves from a
 // Unix host; an iOS app or a Windows machine is only ever a client.
@@ -155,6 +186,8 @@ mod known;
 mod limit;
 #[cfg(all(unix, not(target_os = "ios")))]
 mod login;
+#[cfg(not(target_arch = "wasm32"))]
+mod overlay;
 #[cfg(all(unix, not(target_os = "ios")))]
 mod pam;
 #[cfg(all(unix, not(target_os = "ios")))]
@@ -179,6 +212,9 @@ pub use client::{Auth, ConnectError, Options, connect, connect_with, trust};
 pub use discover::{Peer, PeerSource, discover};
 #[cfg(not(target_arch = "wasm32"))]
 pub use known::{Check, KnownHosts};
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub use overlay::hint as iroh_hint;
 
 /// `tern remote SUBCOMMAND …`: the network service and its tools (on iOS
 /// and Windows only the tools).
@@ -211,8 +247,9 @@ pub fn main() -> ExitCode {
 		_ => {
 			eprintln!(
 				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--access FILE] \
-				 [--authorized-keys FILE]\n       tern remote install [--prefix DIR]\n       tern \
-				 remote trust HOST FINGERPRINT\n       tern remote hosts | discover"
+				 [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none] [--no-iroh]\n       \
+				 tern remote install [--prefix DIR]\n       tern remote trust HOST FINGERPRINT\n       \
+				 tern remote hosts | discover"
 			);
 			ExitCode::from(2)
 		},
@@ -244,15 +281,19 @@ pub(super) fn tailnet_identity(
 		return Err(String::from("not a Tailscale connection the policy lets in"));
 	}
 	let who = tailscale::whois(peer)?;
-	let account =
-		login::Account::current().ok_or("this user has no password database entry")?;
+	let account = login::Account::current().ok_or("this user has no password database entry")?;
 	if !policy.allows(Method::Tailscale, &who.principal, &account.name, account.uid) {
 		return Err(format!("tailscale identity {} may not act as {}", who.principal, account.name));
 	}
 	let from = peer.ip().to_canonical().to_string();
 	let node = who.node.split('.').next().unwrap_or_default();
-	let from = if node.is_empty() { from } else { format!("{node} ({from})") };
-	let hop = Hop::new(&who.principal, Method::Tailscale, &from, &identity::hostname(), &account.name);
+	let from = if node.is_empty() {
+		from
+	} else {
+		format!("{node} ({from})")
+	};
+	let hop =
+		Hop::new(&who.principal, Method::Tailscale, &from, &identity::hostname(), &account.name);
 	Ok(Identity::chain(Vec::new(), hop))
 }
 

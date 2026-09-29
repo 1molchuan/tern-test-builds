@@ -28,18 +28,18 @@ use crate::{
 #[derive(Default)]
 pub struct OpsState {
 	/// The rename field showing.
-	field:    Option<Field>,
+	field:             Option<Field>,
 	/// The body's scroll listener that keeps the field over its row.
-	attached: bool,
+	attached:          bool,
 	/// Paths copied from the tree (⌘C), pasted by ⌘V.
-	copied:   Option<(hosts::HostId, Vec<PathBuf>)>,
+	copied:            Option<(hosts::HostId, Vec<PathBuf>)>,
 	/// The preview block Space opened and the file it shows.
-	quick:    Option<(FileRef, u64)>,
+	quick:             Option<(FileRef, u64)>,
 	/// Message boxes waiting for an answer.
-	asks:     Vec<(DialogId, Ask)>,
+	asks:              Vec<(DialogId, Ask)>,
 	/// A remote trash in flight: its host and items (a "no trash" failure
 	/// offers a permanent delete).
-	trashing: Option<(hosts::HostId, Vec<PathBuf>)>,
+	trashing:          Option<(hosts::HostId, Vec<PathBuf>)>,
 	/// ⌘V waits for the pasteboard: the window's next sync reads it and
 	/// calls [`paste_clipboard`].
 	pub paste_pending: bool,
@@ -96,9 +96,17 @@ pub fn toast(app: &mut Tern, text: &str, sub: &str, error: bool, undo: bool) {
 	if error {
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, text, sub);
 	} else if undo {
-		stencil_kit::toast_action(&mut app.ui, ToastLevel::Success, text, sub, "Undo", "⌘Z", |app: &mut Tern| {
-			self::undo(app, false);
-		});
+		stencil_kit::toast_action(
+			&mut app.ui,
+			ToastLevel::Success,
+			text,
+			sub,
+			"Undo",
+			"⌘Z",
+			|app: &mut Tern| {
+				self::undo(app, false);
+			},
+		);
 	} else {
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, text, sub);
 	}
@@ -117,15 +125,21 @@ pub fn undo(app: &mut Tern, redo: bool) {
 /// the folder's row (none for the root) and path.
 fn target_dir(app: &Tern) -> Option<(Option<usize>, PathBuf)> {
 	let root = app.session.files.root()?;
-	let Some(i) = input::cursor(app) else { return Some((None, root.key.path.clone())) };
+	let Some(i) = input::cursor(app) else {
+		return Some((None, root.key.path.clone()));
+	};
 	let (_, path, dir) = super::row_path(app, i)?;
 	if dir {
 		return Some((Some(i), path));
 	}
 	let (_, flat, _) = root.shown();
 	let depth = flat.get(i)?.depth;
-	let parent = (0..i).rev().find(|&k| flat.get(k).is_some_and(|r| r.depth < depth));
-	let path = path.parent().map_or_else(|| root.key.path.clone(), Path::to_path_buf);
+	let parent = (0..i)
+		.rev()
+		.find(|&k| flat.get(k).is_some_and(|r| r.depth < depth));
+	let path = path
+		.parent()
+		.map_or_else(|| root.key.path.clone(), Path::to_path_buf);
 	Some((parent, path))
 }
 
@@ -133,7 +147,9 @@ fn target_dir(app: &Tern) -> Option<(Option<usize>, PathBuf)> {
 /// rename mode where it will sort.
 pub fn new_entry(app: &mut Tern, dir: bool) {
 	commit_open(app);
-	let Some((folder, parent)) = target_dir(app) else { return };
+	let Some((folder, parent)) = target_dir(app) else {
+		return;
+	};
 	if let Some(f) = folder {
 		let open = app.session.files.root().is_some_and(|r| {
 			let (tree, flat, _) = r.shown();
@@ -143,7 +159,9 @@ pub fn new_entry(app: &mut Tern, dir: bool) {
 			input::toggle_row(app, f, false);
 		}
 	}
-	let Some(root) = app.session.files.root() else { return };
+	let Some(root) = app.session.files.root() else {
+		return;
+	};
 	let (tree, flat, _) = root.shown();
 	let (dir_node, start, end, depth) = match folder.and_then(|f| flat.get(f).map(|r| (f, r))) {
 		Some((f, row)) => (row.tail, f + 1, flat.subtree_end(f), row.depth + 1),
@@ -151,17 +169,23 @@ pub fn new_entry(app: &mut Tern, dir: bool) {
 	};
 	let base = if dir { "untitled folder" } else { "untitled" };
 	let name = free_name(base, |n| {
-		tree.child(dir_node, n.as_bytes(), true).is_some() || tree.child(dir_node, n.as_bytes(), false).is_some()
+		tree.child(dir_node, n.as_bytes(), true).is_some()
+			|| tree.child(dir_node, n.as_bytes(), false).is_some()
 	});
 	let row = (start..end)
 		.find(|&k| {
 			flat.get(k).is_some_and(|r| {
 				r.depth == depth
-					&& sort::order(dir, name.as_bytes(), tree.kind(r.node).is_dir(), tree.name(r.node)).is_lt()
+					&& sort::order(dir, name.as_bytes(), tree.kind(r.node).is_dir(), tree.name(r.node))
+						.is_lt()
 			})
 		})
 		.unwrap_or(end);
-	let label = if dir { "New folder name" } else { "New file name" };
+	let label = if dir {
+		"New folder name"
+	} else {
+		"New file name"
+	};
 	show_field(app, row, depth, &name, label, dir, Edit::New { parent, dir });
 }
 
@@ -170,7 +194,10 @@ fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
 	if !taken(base) {
 		return base.to_owned();
 	}
-	(2..).map(|n| format!("{base} {n}")).find(|n| !taken(n)).unwrap_or_default()
+	(2..)
+		.map(|n| format!("{base} {n}"))
+		.find(|n| !taken(n))
+		.unwrap_or_default()
 }
 
 /// F2: renames the cursor row.
@@ -183,11 +210,19 @@ pub fn rename_cursor(app: &mut Tern) {
 
 /// Selects the row showing `path` and renames it (a single suffixed paste).
 pub fn rename_path(app: &mut Tern, path: &Path) {
-	let Some(root) = app.session.files.root() else { return };
-	let Some(rel) = filetree::under_root(root, root.key.host, path) else { return };
+	let Some(root) = app.session.files.root() else {
+		return;
+	};
+	let Some(rel) = filetree::under_root(root, root.key.host, path) else {
+		return;
+	};
 	let (tree, flat, _) = root.shown();
-	let Some(node) = tree.resolve(&rel) else { return };
-	let Some(i) = flat.find(tree, node) else { return };
+	let Some(node) = tree.resolve(&rel) else {
+		return;
+	};
+	let Some(i) = flat.find(tree, node) else {
+		return;
+	};
 	input::select_only(app, i);
 	rename_row(app, i);
 }
@@ -195,9 +230,22 @@ pub fn rename_path(app: &mut Tern, path: &Path) {
 /// Opens the rename field over row `i`.
 fn rename_row(app: &mut Tern, i: usize) {
 	commit_open(app);
-	let Some((_, path, dir)) = super::row_path(app, i) else { return };
-	let Some(depth) = app.session.files.root().and_then(|r| r.shown().1.get(i)).map(|r| r.depth) else { return };
-	let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+	let Some((_, path, dir)) = super::row_path(app, i) else {
+		return;
+	};
+	let Some(depth) = app
+		.session
+		.files
+		.root()
+		.and_then(|r| r.shown().1.get(i))
+		.map(|r| r.depth)
+	else {
+		return;
+	};
+	let name = path
+		.file_name()
+		.map(|n| n.to_string_lossy().into_owned())
+		.unwrap_or_default();
 	super::scroll_to(app, i, false);
 	show_field(app, i, depth, &name, &format!("Rename {name}"), dir, Edit::Rename { from: path });
 }
@@ -210,13 +258,30 @@ fn stem_range(name: &str, dir: bool) -> (usize, usize) {
 	if dir || name.starts_with('.') {
 		return (0, all);
 	}
-	(0, name.chars().position(|c| c == '.').filter(|&p| p > 0).unwrap_or(all))
+	(
+		0,
+		name
+			.chars()
+			.position(|c| c == '.')
+			.filter(|&p| p > 0)
+			.unwrap_or(all),
+	)
 }
 
 /// Mounts the field over row `row` at indent `depth`.
-fn show_field(app: &mut Tern, row: usize, depth: u16, name: &str, aria: &str, dir: bool, edit: Edit) {
+fn show_field(
+	app: &mut Tern,
+	row: usize,
+	depth: u16,
+	name: &str,
+	aria: &str,
+	dir: bool,
+	edit: Edit,
+) {
 	let body = app.tree.body;
-	let Some(main) = app.ui.parent(body) else { return };
+	let Some(main) = app.ui.parent(body) else {
+		return;
+	};
 	let phantom = matches!(edit, Edit::New { .. });
 	let ui = &mut app.ui;
 	let input = ui.create(Tag::Input);
@@ -245,7 +310,8 @@ fn show_field(app: &mut Tern, row: usize, depth: u16, name: &str, aria: &str, di
 	ui.select_input_range(input, a, b);
 	if !app.tree.ops.attached {
 		app.tree.ops.attached = true;
-		app.ui.on(body, EventKind::Scroll, |app: &mut Tern, _| place(app));
+		app.ui
+			.on(body, EventKind::Scroll, |app: &mut Tern, _| place(app));
 	}
 	app.tree.ops.field = Some(Field { input, msg, row, edit });
 	place(app);
@@ -253,11 +319,14 @@ fn show_field(app: &mut Tern, row: usize, depth: u16, name: &str, aria: &str, di
 
 /// Keeps the field over its row as the body scrolls.
 fn place(app: &mut Tern) {
-	let Some(f) = app.tree.ops.field.as_ref() else { return };
+	let Some(f) = app.tree.ops.field.as_ref() else {
+		return;
+	};
 	let (input, msg) = (f.input, f.msg);
 	let top = f.row as f32 * TREE_ROW - app.ui.node(app.tree.body).scroll[1];
 	app.ui.set_style_prop(input, "top", &format!("{top}px"));
-	app.ui.set_style_prop(msg, "top", &format!("{}px", top + TREE_ROW));
+	app.ui
+		.set_style_prop(msg, "top", &format!("{}px", top + TREE_ROW));
 }
 
 /// ⏎ commits, Esc cancels; other keys stay in the field.
@@ -283,16 +352,20 @@ fn problem(app: &Tern) -> Option<String> {
 	let f = app.tree.ops.field.as_ref()?;
 	let name = app.ui.input_value(f.input);
 	let root = app.session.files.root()?;
-	let (tree, _, _) = root.shown();
+	let (tree, ..) = root.shown();
 	let taken = |path: &Path| {
-		filetree::under_root(root, root.key.host, path).is_some_and(|rel| tree.resolve(&rel).is_some())
+		filetree::under_root(root, root.key.host, path)
+			.is_some_and(|rel| tree.resolve(&rel).is_some())
 	};
 	match &f.edit {
 		Edit::Rename { from, .. } => {
 			if let Err(e) = validate_name(name) {
 				return Some(e.to_string());
 			}
-			let old = from.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+			let old = from
+				.file_name()
+				.map(|n| n.to_string_lossy())
+				.unwrap_or_default();
 			let to = from.with_file_name(name);
 			(!old.eq_ignore_ascii_case(name) && taken(&to)).then(|| format!("{name} already exists"))
 		},
@@ -309,7 +382,9 @@ fn problem(app: &Tern) -> Option<String> {
 
 /// Shows or hides the validation message; whether the name is usable.
 fn check(app: &mut Tern) -> bool {
-	let Some(msg) = app.tree.ops.field.as_ref().map(|f| f.msg) else { return false };
+	let Some(msg) = app.tree.ops.field.as_ref().map(|f| f.msg) else {
+		return false;
+	};
 	let problem = problem(app);
 	let ui = &mut app.ui;
 	ui.clear_children(msg);
@@ -326,7 +401,9 @@ fn check(app: &mut Tern) -> bool {
 /// Commits the field (⏎, blur); an unusable name keeps it open on ⏎ and
 /// cancels on blur.
 fn commit(app: &mut Tern) {
-	let Some(input) = app.tree.ops.field.as_ref().map(|f| f.input) else { return };
+	let Some(input) = app.tree.ops.field.as_ref().map(|f| f.input) else {
+		return;
+	};
 	let blurred = app.ui.focused() != Some(input);
 	if !check(app) {
 		if blurred {
@@ -340,16 +417,31 @@ fn commit(app: &mut Tern) {
 	let Some(field) = close(app) else { return };
 	match field.edit {
 		Edit::Rename { from, .. } => {
-			let old = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+			let old = from
+				.file_name()
+				.map(|n| n.to_string_lossy().into_owned())
+				.unwrap_or_default();
 			if old != name {
 				let to = from.with_file_name(&name);
-				filetree::run_op(&mut app.session, Op::Rename { from, to }, format!("Rename {old}"), false, false);
+				filetree::run_op(
+					&mut app.session,
+					Op::Rename { from, to },
+					format!("Rename {old}"),
+					false,
+					false,
+				);
 			}
 		},
 		Edit::New { parent, dir } => {
 			let path = parent.join(&name);
 			let what = if dir { "folder" } else { "file" };
-			filetree::run_op(&mut app.session, Op::Create { path, dir }, format!("New {what} {name}"), !dir, false);
+			filetree::run_op(
+				&mut app.session,
+				Op::Create { path, dir },
+				format!("New {what} {name}"),
+				!dir,
+				false,
+			);
 		},
 	}
 	if !blurred {
@@ -378,7 +470,10 @@ fn selection(app: &Tern) -> Option<(hosts::HostId, Vec<PathBuf>)> {
 	let root = app.session.files.root()?;
 	let rows = filetree::top_most(root);
 	let paths = if rows.is_empty() {
-		input::cursor(app).and_then(|i| super::row_path(app, i)).map(|(_, p, _)| vec![p]).unwrap_or_default()
+		input::cursor(app)
+			.and_then(|i| super::row_path(app, i))
+			.map(|(_, p, _)| vec![p])
+			.unwrap_or_default()
 	} else {
 		filetree::paths_of(root, rows)
 	};
@@ -388,7 +483,10 @@ fn selection(app: &Tern) -> Option<(hosts::HostId, Vec<PathBuf>)> {
 /// "files.rs" for one path, "3 items" for several.
 fn count_label(paths: &[PathBuf]) -> String {
 	match paths {
-		[one] => one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+		[one] => one
+			.file_name()
+			.map(|n| n.to_string_lossy().into_owned())
+			.unwrap_or_default(),
 		many => format!("{} items", many.len()),
 	}
 }
@@ -405,8 +503,16 @@ pub fn trash_selection(app: &mut Tern) {
 		.file_block_ids()
 		.into_iter()
 		.filter_map(|id| app.session.pane(id).and_then(|p| p.file()))
-		.filter(|b| b.dirty && b.file.host == host && paths.iter().any(|p| b.file.path.starts_with(p)))
-		.map(|b| b.file.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+		.filter(|b| {
+			b.dirty && b.file.host == host && paths.iter().any(|p| b.file.path.starts_with(p))
+		})
+		.map(|b| {
+			b.file
+				.path
+				.file_name()
+				.map(|n| n.to_string_lossy().into_owned())
+				.unwrap_or_default()
+		})
 		.collect();
 	if dirty.is_empty() {
 		trash(app, host, paths);
@@ -450,10 +556,14 @@ fn confirm_delete(app: &mut Tern, items: Vec<PathBuf>) {
 
 /// A message box answered; whether it was one of ours.
 pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
-	let Some(at) = app.tree.ops.asks.iter().position(|(d, _)| *d == id) else { return false };
+	let Some(at) = app.tree.ops.asks.iter().position(|(d, _)| *d == id) else {
+		return false;
+	};
 	let (_, ask) = app.tree.ops.asks.remove(at);
 	let yes = matches!(result, DialogResult::Message { button: 0, .. });
-	let Some(host) = app.session.files.root().map(|r| r.key.host) else { return true };
+	let Some(host) = app.session.files.root().map(|r| r.key.host) else {
+		return true;
+	};
 	match ask {
 		Ask::TrashDirty(items) if yes => trash(app, host, items),
 		Ask::Delete(items) if yes => {
@@ -475,7 +585,11 @@ pub fn copy(app: &mut Tern, cut: bool) {
 	};
 	app.system.set_clipboard(ClipboardData {
 		text: Some(join_paths(&paths)),
-		files: if host == hosts::LOCAL { paths.clone() } else { Vec::new() },
+		files: if host == hosts::LOCAL {
+			paths.clone()
+		} else {
+			Vec::new()
+		},
 		..ClipboardData::default()
 	});
 	if cut {
@@ -491,12 +605,20 @@ pub fn copy(app: &mut Tern, cut: bool) {
 
 /// Whether ⌘C copied rows on `host` that ⌘V can paste.
 pub fn has_copied(app: &Tern, host: Option<hosts::HostId>) -> bool {
-	app.tree.ops.copied.as_ref().is_some_and(|(h, _)| Some(*h) == host)
+	app.tree
+		.ops
+		.copied
+		.as_ref()
+		.is_some_and(|(h, _)| Some(*h) == host)
 }
 
 /// Paths one per line.
 fn join_paths(paths: &[PathBuf]) -> String {
-	paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n")
+	paths
+		.iter()
+		.map(|p| p.to_string_lossy())
+		.collect::<Vec<_>>()
+		.join("\n")
 }
 
 /// ⌘V: asks for the pasteboard; [`paste_clipboard`] pastes it.
@@ -508,14 +630,21 @@ pub fn paste(app: &mut Tern) {
 /// tree's cut rows move, its copied rows copy (when the pasteboard still
 /// holds them), else the pasteboard's files (Finder) copy in on a local root.
 pub fn paste_clipboard(app: &mut Tern, data: ClipboardData) {
-	let Some((_, into)) = target_dir(app) else { return };
-	let Some(host) = app.session.files.root().map(|r| r.key.host) else { return };
+	let Some((_, into)) = target_dir(app) else {
+		return;
+	};
+	let Some(host) = app.session.files.root().map(|r| r.key.host) else {
+		return;
+	};
 	let ours = |paths: &[PathBuf]| data.files.is_empty() || data.files == paths;
 	if let Some((h, items)) = app.session.files.cut.clone()
 		&& h == host
 		&& ours(&items)
 	{
-		let items: Vec<PathBuf> = items.into_iter().filter(|p| p.parent() != Some(into.as_path())).collect();
+		let items: Vec<PathBuf> = items
+			.into_iter()
+			.filter(|p| p.parent() != Some(into.as_path()))
+			.collect();
 		if items.is_empty() || items.iter().any(|p| into.starts_with(p)) {
 			app.system.beep();
 			return;
@@ -550,7 +679,8 @@ fn copy_into(app: &mut Tern, items: Vec<PathBuf>, into: PathBuf) {
 /// Whether the loaded tree has `path`.
 fn exists(app: &Tern, path: &Path) -> bool {
 	app.session.files.root().is_some_and(|root| {
-		filetree::under_root(root, root.key.host, path).is_some_and(|rel| root.shown().0.resolve(&rel).is_some())
+		filetree::under_root(root, root.key.host, path)
+			.is_some_and(|rel| root.shown().0.resolve(&rel).is_some())
 	})
 }
 
@@ -579,21 +709,40 @@ pub fn copy_paths(app: &mut Tern, relative: bool) {
 		app.system.beep();
 		return;
 	};
-	let base = app.session.files.root().map(|r| r.key.path.clone()).unwrap_or_default();
+	let base = app
+		.session
+		.files
+		.root()
+		.map(|r| r.key.path.clone())
+		.unwrap_or_default();
 	let paths: Vec<PathBuf> = if relative {
-		paths.iter().map(|p| p.strip_prefix(&base).map_or_else(|_| p.clone(), Path::to_path_buf)).collect()
+		paths
+			.iter()
+			.map(|p| {
+				p.strip_prefix(&base)
+					.map_or_else(|_| p.clone(), Path::to_path_buf)
+			})
+			.collect()
 	} else {
 		paths
 	};
-	app.system.set_clipboard(ClipboardData { text: Some(join_paths(&paths)), ..ClipboardData::default() });
+	app.system
+		.set_clipboard(ClipboardData { text: Some(join_paths(&paths)), ..ClipboardData::default() });
 	let what = if paths.len() == 1 { "path" } else { "paths" };
-	let text = if relative { format!("Copied relative {what}") } else { format!("Copied {what}") };
+	let text = if relative {
+		format!("Copied relative {what}")
+	} else {
+		format!("Copied {what}")
+	};
 	stencil_kit::toast(&mut app.ui, &text, &paths[0].to_string_lossy());
 }
 
 /// The focused pane when it is a terminal block.
 fn terminal(app: &Tern) -> Option<u64> {
-	app.session.focused().filter(|p| p.term.is_some() && p.file().is_none()).map(|p| p.id)
+	app.session
+		.focused()
+		.filter(|p| p.term.is_some() && p.file().is_none())
+		.map(|p| p.id)
 }
 
 /// ⌥⏎: types the selection's paths into the focused terminal block
@@ -603,7 +752,9 @@ pub fn insert_paths(app: &mut Tern) {
 		app.system.beep();
 		return;
 	};
-	let Some(cwd) = app.session.pane(id).map(|p| p.cwd.clone()) else { return };
+	let Some(cwd) = app.session.pane(id).map(|p| p.cwd.clone()) else {
+		return;
+	};
 	let mut text = crate::browse::insert_text(&cwd, &paths);
 	text.push(' ');
 	app.session.paste_into(id, &text);
@@ -613,14 +764,23 @@ pub fn insert_paths(app: &mut Tern) {
 /// ⇧⏎: `cd` into the folder (or the file's folder) in the focused terminal
 /// block when it waits at its prompt.
 pub fn cd_here(app: &mut Tern) {
-	let Some((_, dir)) = target_dir(app) else { return };
+	let Some((_, dir)) = target_dir(app) else {
+		return;
+	};
 	let Some(id) = terminal(app) else {
 		app.system.beep();
 		return;
 	};
-	let Some(pane) = app.session.pane(id) else { return };
+	let Some(pane) = app.session.pane(id) else {
+		return;
+	};
 	if pane.running.is_some() || !pane.at_prompt() {
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Busy — ⌥⏎ inserts the path instead", "");
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Busy — ⌥⏎ inserts the path instead",
+			"",
+		);
 		return;
 	}
 	let line = format!("cd {}\r", crate::browse::insert_text(&pane.cwd, &[dir]));
@@ -632,14 +792,18 @@ pub fn cd_here(app: &mut Tern) {
 
 /// ⌘T: a new tab in the folder (or the file's folder).
 pub fn new_tab_here(app: &mut Tern) {
-	let Some((_, dir)) = target_dir(app) else { return };
+	let Some((_, dir)) = target_dir(app) else {
+		return;
+	};
 	app.session.new_tab_in(dir);
 	app.render();
 }
 
 /// Split here: a shell block beside the focused one in the folder.
 pub fn split_here(app: &mut Tern) {
-	let Some((_, dir)) = target_dir(app) else { return };
+	let Some((_, dir)) = target_dir(app) else {
+		return;
+	};
 	app.session.split_in(crate::layout::Axis::Row, dir);
 	app.render();
 }
@@ -655,7 +819,9 @@ pub fn reveal_in_finder(app: &mut Tern) {
 /// Space: a file previews (focus stays) and Space again on it closes that
 /// preview (Quick Look); a folder toggles.
 pub fn quick_look(app: &mut Tern, row: usize) {
-	let Some((host, path, dir)) = super::row_path(app, row) else { return };
+	let Some((host, path, dir)) = super::row_path(app, row) else {
+		return;
+	};
 	if dir {
 		input::toggle_row(app, row, false);
 		return;
@@ -663,7 +829,11 @@ pub fn quick_look(app: &mut Tern, row: usize) {
 	let file = FileRef { host, path };
 	if let Some((shown, block)) = app.tree.ops.quick.take()
 		&& shown == file
-		&& app.session.pane(block).and_then(|p| p.file()).is_some_and(|b| b.file == file)
+		&& app
+			.session
+			.pane(block)
+			.and_then(|p| p.file())
+			.is_some_and(|b| b.file == file)
 	{
 		file::close_pane(app, block);
 		app.render();

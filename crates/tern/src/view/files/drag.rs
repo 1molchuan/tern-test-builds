@@ -100,23 +100,23 @@ struct Press {
 #[derive(Default)]
 pub struct DragState {
 	/// An armed press.
-	press:     Option<Press>,
+	press:       Option<Press>,
 	/// The drag out of the tree in progress.
 	pub session: Option<DragSession>,
 	/// The highlighted target (a row or the body).
-	lit:       Option<NodeId>,
+	lit:         Option<NodeId>,
 	/// A closed folder waiting to spring open, and its timer.
-	spring:    Option<(NodeIx, TimerId)>,
+	spring:      Option<(NodeIx, TimerId)>,
 	/// Edge scroll speed (px per tick; 0: none).
-	speed:     f32,
+	speed:       f32,
 	/// The edge scroll timer runs.
-	ticking:   bool,
+	ticking:     bool,
 	/// A drag is over the tree.
-	over:      bool,
+	over:        bool,
 	/// The pointer, at the last `DragOver`.
-	pointer:   (f32, f32),
+	pointer:     (f32, f32),
 	/// The modifiers at the last `DragOver` (a `Drop` carries none).
-	mods:      Modifiers,
+	mods:        Modifiers,
 }
 
 /// Where a drag comes from.
@@ -130,10 +130,10 @@ enum Source {
 /// Where a drop into the tree lands.
 struct Target {
 	/// The folder that receives it.
-	dir: PathBuf,
+	dir:    PathBuf,
 	/// What highlights: its row, the body for the root, nothing when its
 	/// row is scrolled away.
-	lit: Option<NodeId>,
+	lit:    Option<NodeId>,
 	/// The hovered folder when closed (springs open).
 	closed: Option<NodeIx>,
 }
@@ -145,13 +145,15 @@ pub fn attach(app: &mut Tern) {
 	app.ui.on(doc, EventKind::PointerMove, pointermove);
 	app.ui
 		.on(doc, EventKind::PointerUp, |app: &mut Tern, _: &mut Event| app.tree.drag.press = None);
-	app.ui.on(doc, EventKind::DragEnd, |app: &mut Tern, _: &mut Event| end(app));
+	app.ui
+		.on(doc, EventKind::DragEnd, |app: &mut Tern, _: &mut Event| end(app));
 	app.ui.on(root, EventKind::DragEnter, tree_over);
 	app.ui.on(root, EventKind::DragOver, tree_over);
-	app.ui.on(root, EventKind::DragLeave, |app: &mut Tern, _: &mut Event| {
-		app.tree.drag.over = false;
-		clear_hover(app);
-	});
+	app.ui
+		.on(root, EventKind::DragLeave, |app: &mut Tern, _: &mut Event| {
+			app.tree.drag.over = false;
+			clear_hover(app);
+		});
 	app.ui.on(root, EventKind::Drop, tree_drop);
 }
 
@@ -161,7 +163,9 @@ pub fn arm(app: &mut Tern, row: usize, ev: &Event) {
 	if ev.button != PointerButton::Primary || ev.mods.ctrl {
 		return;
 	}
-	let Some(root) = app.session.files.root() else { return };
+	let Some(root) = app.session.files.root() else {
+		return;
+	};
 	let (_, flat, sel) = root.shown();
 	let selected = sel.contains(row);
 	let paths = if selected {
@@ -178,11 +182,15 @@ pub fn arm(app: &mut Tern, row: usize, ev: &Event) {
 
 /// Past the threshold, an armed press starts the system drag.
 fn pointermove(app: &mut Tern, ev: &mut Event) {
-	let Some(press) = &app.tree.drag.press else { return };
+	let Some(press) = &app.tree.drag.press else {
+		return;
+	};
 	if (ev.x - press.at.0).hypot(ev.y - press.at.1) < THRESHOLD {
 		return;
 	}
-	let Some(Press { host, paths, restore, .. }) = app.tree.drag.press.take() else { return };
+	let Some(Press { host, paths, restore, .. }) = app.tree.drag.press.take() else {
+		return;
+	};
 	// The press selected its row alone; the drag carries (and shows) the
 	// selection it was part of.
 	if let Some((sel, rows)) = restore
@@ -200,7 +208,10 @@ fn pointermove(app: &mut Tern, ev: &mut Event) {
 		.join(" ");
 	let (data, allowed) = if hosts::on_this_machine(host) {
 		let urls = paths.iter().map(|p| file_url(p)).collect();
-		(DragData { files: paths.clone(), text: Some(text), urls, ..DragData::default() }, DragOps::ALL)
+		(
+			DragData { files: paths.clone(), text: Some(text), urls, ..DragData::default() },
+			DragOps::ALL,
+		)
 	} else {
 		(DragData { text: Some(text), ..DragData::default() }, DragOps::COPY.with(DropOp::Move))
 	};
@@ -229,7 +240,9 @@ fn source(app: &Tern, ev: &Event) -> Option<Source> {
 
 /// `want` when the source allows it, else another move or copy it does.
 fn pick(want: DropOp, allowed: DragOps) -> Option<DropOp> {
-	[want, DropOp::Copy, DropOp::Move].into_iter().find(|&op| allowed.contains(op))
+	[want, DropOp::Copy, DropOp::Move]
+		.into_iter()
+		.find(|&op| allowed.contains(op))
 }
 
 /// The operation ⌥ (copy) or ⌘ (move) asks for.
@@ -264,7 +277,9 @@ fn tree_over(app: &mut Tern, ev: &mut Event) {
 	d.mods = ev.mods;
 	edge_scroll(app, ev.y);
 	let target = target_at(app, ev.target);
-	let op = target.as_ref().and_then(|t| answer(app, &src, t, ev.allowed, ev.mods));
+	let op = target
+		.as_ref()
+		.and_then(|t| answer(app, &src, t, ev.allowed, ev.mods));
 	ev.set_drop_operation(op);
 	let target = target.filter(|_| op.is_some());
 	light(app, target.as_ref().and_then(|t| t.lit));
@@ -273,7 +288,13 @@ fn tree_over(app: &mut Tern, ev: &mut Event) {
 
 /// The operation a drop of `src` on `target` would perform, `None` when
 /// refused.
-fn answer(app: &Tern, src: &Source, target: &Target, allowed: DragOps, mods: Modifiers) -> Option<DropOp> {
+fn answer(
+	app: &Tern,
+	src: &Source,
+	target: &Target,
+	allowed: DragOps,
+	mods: Modifiers,
+) -> Option<DropOp> {
 	let root = app.session.files.root()?;
 	match src {
 		Source::Files(s) => {
@@ -299,9 +320,12 @@ fn target_at(app: &Tern, node: NodeId) -> Option<Target> {
 	let pool = app.tree.pool.as_ref()?;
 	let body = app.tree.body;
 	let row = pool.row_at(&app.ui, node).or_else(|| {
-		app.ui
-			.closest(node, ".ft-stuck")
-			.and_then(|n| app.ui.attr(n, "data-row").and_then(|v| v.text()).and_then(|t| t.parse().ok()))
+		app.ui.closest(node, ".ft-stuck").and_then(|n| {
+			app.ui
+				.attr(n, "data-row")
+				.and_then(|v| v.text())
+				.and_then(|t| t.parse().ok())
+		})
 	});
 	let (tree, flat, _) = root.shown();
 	let Some(r) = row.and_then(|i| flat.get(i)) else {
@@ -399,7 +423,8 @@ fn tick(app: &mut Tern) {
 	}
 	let body = app.tree.body;
 	let [left, top] = app.ui.node(body).scroll;
-	app.ui.scroll_to(body, left, top + speed, ScrollBehavior::Auto);
+	app.ui
+		.scroll_to(body, left, top + speed, ScrollBehavior::Auto);
 	if app.ui.node(body).scroll[1] != top {
 		super::rows::scrolled(app);
 		let (x, y) = app.tree.drag.pointer;
@@ -419,7 +444,11 @@ fn tree_drop(app: &mut Tern, ev: &mut Event) {
 		Some(s) => Source::Files(s.clone()),
 		None => Source::Outside,
 	};
-	let files = ev.data.as_ref().map(|d| d.files.clone()).unwrap_or_default();
+	let files = ev
+		.data
+		.as_ref()
+		.map(|d| d.files.clone())
+		.unwrap_or_default();
 	if matches!(src, Source::Outside) && files.is_empty() {
 		return;
 	}
@@ -429,18 +458,27 @@ fn tree_drop(app: &mut Tern, ev: &mut Event) {
 	let mods = app.tree.drag.mods;
 	app.tree.drag.over = false;
 	clear_hover(app);
-	let (Some(target), Some(performed)) = (target, ev.drop_operation()) else { return };
-	let Some(root) = app.session.files.root() else { return };
+	let (Some(target), Some(performed)) = (target, ev.drop_operation()) else {
+		return;
+	};
+	let Some(root) = app.session.files.root() else {
+		return;
+	};
 	let single = [DropOp::Copy, DropOp::Move]
 		.into_iter()
 		.filter(|&op| ev.allowed.contains(op))
-		.count() == 1;
+		.count()
+		== 1;
 	let (items, op) = match src {
 		Source::Files(s) => {
 			if s.host != root.key.host {
 				return;
 			}
-			let op = if single { performed } else { forced(mods).unwrap_or(DropOp::Move) };
+			let op = if single {
+				performed
+			} else {
+				forced(mods).unwrap_or(DropOp::Move)
+			};
 			(s.paths, op)
 		},
 		Source::Outside => {
@@ -471,12 +509,20 @@ fn tree_drop(app: &mut Tern, ev: &mut Event) {
 
 /// The toast's headline: "Moved 3 items to src", "Copied a.rs to src".
 fn label(op: DropOp, items: &[PathBuf], dir: &Path) -> String {
-	let verb = if op == DropOp::Move { "Moved" } else { "Copied" };
+	let verb = if op == DropOp::Move {
+		"Moved"
+	} else {
+		"Copied"
+	};
 	let what = match items {
-		[one] => one.file_name().map_or_else(|| one.display().to_string(), |n| n.to_string_lossy().into_owned()),
+		[one] => one
+			.file_name()
+			.map_or_else(|| one.display().to_string(), |n| n.to_string_lossy().into_owned()),
 		many => format!("{} items", many.len()),
 	};
-	let to = dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned());
+	let to = dir
+		.file_name()
+		.map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned());
 	format!("{verb} {what} to {to}")
 }
 
@@ -485,7 +531,9 @@ fn label(op: DropOp, items: &[PathBuf], dir: &Path) -> String {
 #[cfg(unix)]
 fn same_volume(items: &[PathBuf], dir: &Path) -> bool {
 	use std::os::unix::fs::MetadataExt;
-	let Ok(dev) = std::fs::metadata(dir).map(|m| m.dev()) else { return false };
+	let Ok(dev) = std::fs::metadata(dir).map(|m| m.dev()) else {
+		return false;
+	};
 	items
 		.iter()
 		.all(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.dev() == dev))
@@ -525,7 +573,9 @@ pub fn attach_pane_body(ui: &mut Ui<Tern>, body: NodeId, pane: u64) {
 		pane_over(app, pane, body, ev)
 	});
 	ui.on(body, EventKind::DragLeave, move |app: &mut Tern, _: &mut Event| pane_leave(app, pane));
-	ui.on(body, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| pane_drop(app, pane, body, ev));
+	ui.on(body, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| {
+		pane_drop(app, pane, body, ev)
+	});
 }
 
 /// Whether pane `pane` takes the drag (`Err`: the refusal's hint); `None`
@@ -555,7 +605,11 @@ fn pane_verdict(app: &Tern, pane: u64, ev: &Event) -> Option<Result<(), String>>
 /// How a hint names `host`.
 fn host_label(app: &Tern, host: HostId) -> String {
 	if hosts::on_this_machine(host) {
-		return String::from(if cfg!(target_os = "macos") { "this Mac" } else { "this computer" });
+		return String::from(if cfg!(target_os = "macos") {
+			"this Mac"
+		} else {
+			"this computer"
+		});
 	}
 	app.session
 		.host(host)
@@ -577,12 +631,19 @@ fn edge_at(fx: f32, fy: f32) -> Option<Dir> {
 /// takes it). Only a pane on the files' host splits (a tab holds one
 /// host's blocks), and a picture in picture never does.
 fn pane_edge(app: &mut Tern, pane: u64, body: NodeId, ev: &Event) -> Option<Dir> {
-	let host = app.tree.drag.session.as_ref().map_or(hosts::LOCAL, |s| s.host);
+	let host = app
+		.tree
+		.drag
+		.session
+		.as_ref()
+		.map_or(hosts::LOCAL, |s| s.host);
 	if host != hosts::host_of(pane) || app.session.is_pip(pane) {
 		return None;
 	}
 	let r = app.ui.rect(app.stage.pane_root(pane).unwrap_or(body));
-	(r.w > 0.0 && r.h > 0.0).then(|| edge_at((ev.x - r.x) / r.w, (ev.y - r.y) / r.h)).flatten()
+	(r.w > 0.0 && r.h > 0.0)
+		.then(|| edge_at((ev.x - r.x) / r.w, (ev.y - r.y) / r.h))
+		.flatten()
 }
 
 /// Where a drop on pane `pane` lands (an edge, or the pane: `Swap`) and
@@ -597,17 +658,35 @@ fn pane_zone(app: &mut Tern, pane: u64, body: NodeId, ev: &Event) -> (Place, Str
 		};
 		return (Place::Edge(dir), format!("Open {side}"));
 	}
-	if app.session.pane(pane).is_some_and(|p| p.page().is_some() || p.file().is_some()) {
+	if app
+		.session
+		.pane(pane)
+		.is_some_and(|p| p.page().is_some() || p.file().is_some())
+	{
 		return (Place::Swap, String::from("Open here"));
 	}
-	let n = app.tree.drag.session.as_ref().map_or(ev.kinds.files, |s| s.paths.len());
-	(Place::Swap, if n > 1 { format!("Insert {n} paths") } else { String::from("Insert path") })
+	let n = app
+		.tree
+		.drag
+		.session
+		.as_ref()
+		.map_or(ev.kinds.files, |s| s.paths.len());
+	(
+		Place::Swap,
+		if n > 1 {
+			format!("Insert {n} paths")
+		} else {
+			String::from("Insert path")
+		},
+	)
 }
 
 /// A drag over pane `pane`'s body: accepts files, showing where they land
 /// (the `panedrag` overlay), or refuses another host's with a hint.
 fn pane_over(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
-	let Some(verdict) = pane_verdict(app, pane, ev) else { return };
+	let Some(verdict) = pane_verdict(app, pane, ev) else {
+		return;
+	};
 	ev.stop();
 	match verdict {
 		Ok(()) => {
@@ -657,7 +736,9 @@ fn pane_leave(app: &mut Tern, pane: u64) {
 /// opens the first) and focuses the pane. The keys follow (see
 /// [`keys_to_pane`]).
 fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
-	let Some(verdict) = pane_verdict(app, pane, ev) else { return };
+	let Some(verdict) = pane_verdict(app, pane, ev) else {
+		return;
+	};
 	ev.stop();
 	refusing(app, pane, false);
 	panedrag::show_on_pane(app, None);
@@ -666,7 +747,13 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 	}
 	let (host, paths) = match &app.tree.drag.session {
 		Some(s) => (s.host, s.paths.clone()),
-		None => (hosts::LOCAL, ev.data.as_ref().map(|d| d.files.clone()).unwrap_or_default()),
+		None => (
+			hosts::LOCAL,
+			ev.data
+				.as_ref()
+				.map(|d| d.files.clone())
+				.unwrap_or_default(),
+		),
 	};
 	if let Some(dir) = pane_edge(app, pane, body, ev)
 		&& open_files(app, pane, Where::Split(pane, dir), dir, host, &paths)
@@ -681,7 +768,9 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 		return;
 	}
 	let Some(first) = paths.first() else { return };
-	let Some(p) = app.session.pane(pane) else { return };
+	let Some(p) = app.session.pane(pane) else {
+		return;
+	};
 	if p.page().is_some() {
 		let url = file_url(first);
 		app.session.navigate(pane, &url);
@@ -710,8 +799,17 @@ fn keys_to_pane(app: &mut Tern) {
 /// itself), each next one split off the one before on its `dir` side. At
 /// most [`OPEN_MAX`] (the tree's multi-open); false when none is a file
 /// (folders never open in blocks).
-fn open_files(app: &mut Tern, pane: u64, first: Where, dir: Dir, host: HostId, paths: &[PathBuf]) -> bool {
-	let Some(cwd) = app.session.pane(pane).map(|p| p.cwd.clone()) else { return false };
+fn open_files(
+	app: &mut Tern,
+	pane: u64,
+	first: Where,
+	dir: Dir,
+	host: HostId,
+	paths: &[PathBuf],
+) -> bool {
+	let Some(cwd) = app.session.pane(pane).map(|p| p.cwd.clone()) else {
+		return false;
+	};
 	let files: Vec<PathBuf> = paths
 		.iter()
 		.map(|p| cwd.join(p))

@@ -9,7 +9,8 @@
 mod pip;
 
 pub use pip::{
-	Corner, FOCUS_GROWTH, Home, MIN_SIZE, Pip, Removed, Side, dock, on_leaf_removed, owned, rebind, stack,
+	Corner, FOCUS_GROWTH, Home, MIN_SIZE, Pip, Removed, Side, dock, on_leaf_removed, owned, rebind,
+	stack,
 };
 
 /// Which way a split divides its area.

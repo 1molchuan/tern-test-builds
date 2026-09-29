@@ -353,7 +353,9 @@ impl fmt::Display for Nav {
 			Self::DragPane(n, Some((m, Place::Edge(d)))) => {
 				write!(f, "drag-pane {n} {m} {}", dir_word(*d))
 			},
-			Self::DragPane(n, Some((m, Place::Float(c)))) => write!(f, "drag-pane {n} {m} {}", c.code()),
+			Self::DragPane(n, Some((m, Place::Float(c)))) => {
+				write!(f, "drag-pane {n} {m} {}", c.code())
+			},
 			Self::MovePane(d) => write!(f, "move-pane {}", dir_word(*d)),
 			Self::MovePaneToTab(n) => write!(f, "move-pane tab {n}"),
 			Self::MovePaneToNewTab => write!(f, "move-pane new-tab"),
