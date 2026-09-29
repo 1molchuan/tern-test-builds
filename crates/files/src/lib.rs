@@ -1,0 +1,36 @@
+//! The file tree engine behind Tern's Files pane, free of any UI.
+//!
+//! - [`sort`]: the one order of a folder's entries (folders first, then a
+//!   case-folded natural compare), shared by Files and the pickers.
+//! - [`kind`]: what an entry is for its icon ([`kind::FileKind::of`]).
+//! - [`status`]: a path's git state and how folders aggregate it.
+//! - [`listing`]: one folder's entries in a compact, sorted form, read
+//!   without a `stat` per entry.
+//! - [`model`]: the arena [`model::Tree`] listings merge into (entries keep
+//!   their [`model::NodeIx`] across refreshes) and its incremental
+//!   flattening into visible rows ([`model::Flat`]).
+//! - [`matcher`] and [`index`]: the filter's path index and its fuzzy,
+//!   path-aware matcher.
+//! - [`ops`]: file operations and the records that undo them.
+//! - [`proto`]: the requests and events a front end and the engine
+//!   exchange, locally or over a daemon's wire.
+//! - [`worker`]: the engine's threads for one window or one daemon client:
+//!   listings, the watcher, git status, the index and operations.
+//!
+//! On wasm32 (the web client, where every tree is remote) only the model,
+//! the sort, the matcher and the protocol build.
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod index;
+pub mod kind;
+pub mod listing;
+pub mod matcher;
+pub mod model;
+pub mod ops;
+pub mod proto;
+pub mod sort;
+pub mod status;
+#[cfg(not(target_arch = "wasm32"))]
+mod watch;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod worker;

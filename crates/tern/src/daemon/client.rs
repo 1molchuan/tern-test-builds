@@ -1,0 +1,1272 @@
+//! A window's side of the daemon (see the [module docs](super)), and a
+//! script's.
+//!
+//! The connection, the handshake that yields every pane's screen, a reader
+//! feeding output into the panes' [`Inbox`]es, and the [`Link`] each remote
+//! [`Terminal`] writes through. The same client asks the daemon questions
+//! ([`Client::inspect`], [`Client::process`], [`Client::capture`],
+//! [`Client::wait`]), types into panes ([`Client::key`], [`Client::mouse`],
+//! [`Client::paste`]) and follows its events ([`Client::subscribe`]); a
+//! script connects as [`ClientKind::Cli`] ([`Client::connect_as`]) and gets
+//! no screens or output.
+//!
+//! One [`Client`] type serves both kinds of daemon: the user's own over its
+//! Unix socket or named pipe ([`Client::connect_to`]) and one on another
+//! machine through
+//! `tern remote serve` ([`super::remote::connect`]), whose link reconnects
+//! by itself and reports how it is doing as [`Update::Link`].
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::{path::Path, thread, time::Instant};
+use std::{
+	collections::{HashMap, HashSet, VecDeque},
+	io,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, AtomicU64, Ordering},
+		mpsc::{self, Receiver, RecvTimeoutError, Sender},
+	},
+	time::Duration,
+};
+
+use parking_lot::Mutex;
+use stencil_files::proto as fs;
+use stencil_term::{
+	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, Screen, Terminal,
+};
+
+pub use super::wire::Depth;
+#[cfg(not(target_arch = "wasm32"))]
+use super::transport::{self, Stream};
+#[cfg(not(target_arch = "wasm32"))]
+use super::wire::ClientKind;
+use super::{
+	identity::Identity,
+	wire::{self, Event, Events, Inspect, ProcessInfo, Reply, Request, Spawn, Until},
+};
+use crate::browse::Entry;
+
+/// How long the handshake may take before the window gives up on the
+/// daemon.
+#[cfg(not(target_arch = "wasm32"))]
+const HANDSHAKE: Duration = Duration::from_secs(2);
+/// How long a freshly started daemon gets to open its socket.
+#[cfg(not(target_arch = "wasm32"))]
+const STARTUP: Duration = Duration::from_secs(2);
+/// How long a stale daemon gets to stop after SIGTERM, and again after
+/// SIGKILL ([`Client::replace`]).
+#[cfg(unix)]
+const STOP: Duration = Duration::from_secs(2);
+/// How long the daemon gets to answer a question ([`Client::inspect`],
+/// [`Client::process`], [`Client::capture`]).
+const QUERY: Duration = Duration::from_secs(10);
+
+/// What the handshake says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Welcome {
+	/// The first id of the window's block (ids from here on are its own).
+	pub ids:      u64,
+	/// The structure the last window published (JSON), if any.
+	pub layout:   Option<String>,
+	/// Who the daemon takes this window for (`tern whoami` in its panes).
+	pub identity: Identity,
+	/// This connection's id at the daemon ([`Client::conn_id`]).
+	pub conn:     u64,
+}
+
+/// This machine's daemon refused this build's protocol: another build's
+/// `tern daemon` still holds the socket.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stale {
+	/// The protocol it speaks.
+	pub protocol: u32,
+	/// Its process, from the socket's peer credentials; `None` where the
+	/// platform does not say (Windows).
+	pub pid:      Option<u32>,
+	/// Its refusal, as sent.
+	pub reason:   String,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::fmt::Display for Stale {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(&self.reason)
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::error::Error for Stale {}
+
+/// Why attaching to this machine's daemon failed.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub enum ConnectError {
+	/// Another build's daemon holds the socket ([`Client::replace`]).
+	Stale(Stale),
+	/// Nothing answered, or the handshake broke.
+	Failed(String),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::fmt::Display for ConnectError {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Stale(stale) => f.write_str(&stale.reason),
+			Self::Failed(reason) => f.write_str(reason),
+		}
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl From<io::Error> for ConnectError {
+	/// Recovers the [`Stale`] [`Client::connect_as`] wraps in its error.
+	fn from(error: io::Error) -> Self {
+		match error.get_ref().and_then(|inner| inner.downcast_ref::<Stale>()) {
+			Some(stale) => Self::Stale(stale.clone()),
+			None => Self::Failed(error.to_string()),
+		}
+	}
+}
+
+/// News from the daemon the session applies on the UI thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Update {
+	/// A pane's scrollback arrived ([`Screen::restore_history`]).
+	History {
+		/// The pane.
+		pane:  u64,
+		/// The scrollback snapshot.
+		bytes: Vec<u8>,
+	},
+	/// Another window changed the structure (JSON).
+	Layout(String),
+	/// A pane's program could not start.
+	Failed {
+		/// The pane.
+		pane:  u64,
+		/// Why.
+		error: String,
+	},
+	/// A reconnected link re-sent pane `pane`'s screen: replace its terminal
+	/// with [`Client::take_terminal`] (its scrollback follows as
+	/// [`Update::History`]).
+	Resync {
+		/// The pane.
+		pane: u64,
+	},
+	/// A network link's state changed.
+	Link(LinkState),
+	/// A script's browser automation op for this window
+	/// ([`wire::Reply::BrowserCall`]): answer it with
+	/// [`Client::answer_browser`] under `call` while [`Client::conn_id`] is
+	/// still `conn` (a reconnected link's daemon knows no such call).
+	BrowserCall {
+		/// The daemon's call id.
+		call: u64,
+		/// The op (JSON).
+		json: String,
+		/// The connection it came over ([`Client::conn_id`]).
+		conn: u64,
+	},
+	/// The connection is gone for good: the local daemon died, or a remote
+	/// link gave up (after [`LinkState::Failed`]).
+	Lost,
+}
+
+/// How a network link is doing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkState {
+	/// Connected and in sync.
+	Connected,
+	/// The connection dropped; trying again (requests queue meanwhile).
+	Reconnecting {
+		/// Attempts so far, from 1.
+		attempt: u32,
+		/// Why the last one failed.
+		error:   String,
+	},
+	/// It cannot come back without the user (the host key changed, access
+	/// was revoked); [`Update::Lost`] follows.
+	Failed(String),
+}
+
+/// How requests reach the daemon: its local socket, or a network link.
+pub(super) trait Transport: Send + Sync {
+	/// Sends a request; a broken connection shows up as an [`Update`].
+	fn send(&self, request: &Request);
+	/// Ends the connection; the daemon keeps every program running.
+	fn close(&self);
+	/// The smoothed round-trip time to the daemon, over a network.
+	fn rtt(&self) -> Option<Duration>;
+}
+
+/// The local daemon's socket (a named pipe on Windows).
+#[cfg(not(target_arch = "wasm32"))]
+struct Socket(Mutex<Stream>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Transport for Socket {
+	fn send(&self, request: &Request) {
+		let _ = wire::write_frame(&mut *self.0.lock(), &request.encode());
+	}
+
+	fn close(&self) {
+		let _ = self.0.lock().shutdown(std::net::Shutdown::Both);
+	}
+
+	fn rtt(&self) -> Option<Duration> {
+		None
+	}
+}
+
+/// A pane's screen that arrived before the session built its terminal.
+struct Pending {
+	/// [`Screen::save`] bytes.
+	screen: Vec<u8>,
+	/// The screen's size.
+	size:   (u16, u16),
+	/// Where its output queues meanwhile.
+	inbox:  Inbox,
+}
+
+/// What a [`Listing`] received so far.
+#[derive(Debug, Default)]
+struct Listed {
+	/// Entries not drained yet.
+	entries: Vec<Entry>,
+	/// The last batch came.
+	done:    bool,
+	/// The absolute directory the daemon listed.
+	root:    Option<String>,
+	/// Why it failed.
+	error:   Option<String>,
+}
+
+/// What an [`FsSession`] shares with the reader.
+#[derive(Debug, Default)]
+struct Tree {
+	/// Events not taken yet.
+	events: Mutex<VecDeque<fs::Event>>,
+	/// The last [`fs::Request::Open`] sent, sent again after a reconnect.
+	open:   Mutex<Option<fs::Request>>,
+}
+
+/// State shared by the client, its reader and every link.
+pub(super) struct Shared {
+	/// Where requests go.
+	transport:    Box<dyn Transport>,
+	/// Output queues by pane.
+	inboxes:      Mutex<HashMap<u64, Inbox>>,
+	/// Screens waiting for a terminal.
+	pending:      Mutex<HashMap<u64, Pending>>,
+	/// Exit statuses by pane.
+	exits:        Mutex<HashMap<u64, i32>>,
+	/// Updates for the session.
+	updates:      Mutex<Vec<Update>>,
+	/// Last size each pane asked for: cols, rows, pixel width and height.
+	sizes:        Mutex<HashMap<u64, (u16, u16, u16, u16)>>,
+	/// Wakes the window.
+	wake:         Mutex<Option<stencil_window::Wake>>,
+	/// The window has focus (its sizes apply).
+	focused:      AtomicBool,
+	/// Listings in flight by id.
+	listings:     Mutex<HashMap<u64, Arc<Mutex<Listed>>>>,
+	/// The next listing id.
+	next_listing: AtomicU64,
+	/// Where the answers to questions in flight go, by request id.
+	answers:      Mutex<HashMap<u64, Sender<Reply>>>,
+	/// The next request id.
+	next_query:   AtomicU64,
+	/// The events subscribed to and where they go.
+	feed:         Mutex<Option<(Events, Sender<Event>)>>,
+	/// Panes that stay after their program exits.
+	kept:         Mutex<HashSet<u64>>,
+	/// The connection's id at the daemon, from the last welcome.
+	conn:         AtomicU64,
+	/// Files tree sessions by id.
+	trees:        Mutex<HashMap<u64, Arc<Tree>>>,
+	/// The next Files tree session id.
+	next_tree:    AtomicU64,
+	/// Where file hub replies and link news go (`crate::files::client`).
+	files:        Mutex<Option<crate::files::client::LinkSink>>,
+}
+
+impl std::fmt::Debug for Shared {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Shared").finish_non_exhaustive()
+	}
+}
+
+impl Shared {
+	/// State for a connection whose requests go through `transport`.
+	pub(super) fn new(transport: Box<dyn Transport>) -> Self {
+		Self {
+			transport,
+			inboxes: Mutex::new(HashMap::new()),
+			pending: Mutex::new(HashMap::new()),
+			exits: Mutex::new(HashMap::new()),
+			updates: Mutex::new(Vec::new()),
+			sizes: Mutex::new(HashMap::new()),
+			wake: Mutex::new(None),
+			focused: AtomicBool::new(true),
+			listings: Mutex::new(HashMap::new()),
+			next_listing: AtomicU64::new(1),
+			answers: Mutex::new(HashMap::new()),
+			next_query: AtomicU64::new(1),
+			feed: Mutex::new(None),
+			kept: Mutex::new(HashSet::new()),
+			conn: AtomicU64::new(0),
+			trees: Mutex::new(HashMap::new()),
+			next_tree: AtomicU64::new(1),
+			files: Mutex::new(None),
+		}
+	}
+
+	/// Notes the connection id a welcome gave (a reconnected link gets a
+	/// new one).
+	pub(super) fn welcomed(&self, conn: u64) {
+		self.conn.store(conn, Ordering::Relaxed);
+	}
+
+	/// Sends a request.
+	fn send(&self, request: &Request) {
+		self.transport.send(request);
+	}
+
+	/// Wakes the window, if it said how.
+	pub(super) fn wake(&self) {
+		if let Some(wake) = self.wake.lock().as_ref() {
+			wake();
+		}
+	}
+
+	/// Queues an update for the session (the file link hears when the
+	/// connection is back or gone for good).
+	pub(super) fn push(&self, update: Update) {
+		match update {
+			Update::Link(LinkState::Connected) => self.file(crate::files::client::Inbound::Up),
+			Update::Lost => self.file(crate::files::client::Inbound::Lost),
+			_ => {},
+		}
+		self.updates.lock().push(update);
+	}
+
+	/// Hands `inbound` to the file link, if one listens.
+	fn file(&self, inbound: crate::files::client::Inbound) {
+		let sink = self.files.lock().clone();
+		if let Some(sink) = sink {
+			sink(inbound);
+		}
+	}
+
+	/// Files a snapshot (from the handshake, a pane another window started,
+	/// or a reconnect re-sending a pane the window already shows, which
+	/// becomes an [`Update::Resync`]).
+	fn snapshot(
+		&self,
+		pane: u64,
+		(cols, rows): (u16, u16),
+		exited: Option<i32>,
+		keep_open: bool,
+		screen: Vec<u8>,
+	) {
+		let inbox = Inbox::new();
+		let known = self.inboxes.lock().insert(pane, inbox.clone()).is_some();
+		if let Some(status) = exited {
+			self.exits.lock().insert(pane, status);
+		}
+		self.keep(pane, keep_open);
+		let waiting = self
+			.pending
+			.lock()
+			.insert(pane, Pending { screen, size: (cols, rows), inbox })
+			.is_some();
+		if known && !waiting {
+			self.push(Update::Resync { pane });
+		}
+	}
+
+	/// Applies one message from the daemon.
+	pub(super) fn apply(&self, reply: Reply) {
+		match reply {
+			Reply::Output { pane, bytes } => {
+				if let Some(inbox) = self.inboxes.lock().get(&pane) {
+					inbox.push(&bytes);
+				}
+			},
+			Reply::Snapshot { pane, cols, rows, exited, keep_open, screen } => {
+				self.snapshot(pane, (cols, rows), exited, keep_open, screen)
+			},
+			Reply::History { pane, bytes, .. } => self.push(Update::History { pane, bytes }),
+			Reply::Exited { pane, status } => {
+				self.exits.lock().insert(pane, status);
+			},
+			Reply::Layout(json) => self.push(Update::Layout(json)),
+			Reply::Failed { pane, error } => self.push(Update::Failed { pane, error }),
+			Reply::Dir { id, root, entries, done, error } => {
+				let Some(listing) = self.listings.lock().get(&id).cloned() else {
+					return;
+				};
+				let mut listed = listing.lock();
+				listed.entries.extend(entries);
+				listed.root = Some(root);
+				listed.done = done;
+				listed.error = error;
+				drop(listed);
+				if done {
+					self.listings.lock().remove(&id);
+				}
+			},
+			Reply::KeepOpen { pane, on } => self.keep(pane, on),
+			Reply::Inspect { id, .. }
+			| Reply::Process { id, .. }
+			| Reply::Capture { id, .. }
+			| Reply::Waited { id, .. }
+			| Reply::Error { id, .. }
+			| Reply::Browser { id, .. } => {
+				if let Some(answer) = self.answers.lock().remove(&id) {
+					let _ = answer.send(reply);
+				}
+			},
+			Reply::Event(event) => {
+				let mut feed = self.feed.lock();
+				let gone = feed.as_ref().is_some_and(|(_, tx)| tx.send(event).is_err());
+				// Nobody reads the feed any more: stop the daemon sending it.
+				if gone {
+					*feed = None;
+					drop(feed);
+					self.send(&Request::Subscribe { events: Events::NONE });
+				}
+			},
+			Reply::Fs { id, event } => {
+				if let Some(tree) = self.trees.lock().get(&id) {
+					tree.events.lock().push_back(event);
+				}
+			},
+			Reply::File(reply) => self.file(crate::files::client::Inbound::Reply(reply)),
+			Reply::BrowserCall { call, json } => {
+				let conn = self.conn.load(Ordering::Relaxed);
+				self.push(Update::BrowserCall { call, json, conn });
+			},
+			Reply::Welcome { .. } | Reply::Refused(_) | Reply::Identity(_) => {},
+		}
+	}
+
+	/// Notes whether pane `pane` stays after its program exits.
+	fn keep(&self, pane: u64, on: bool) {
+		let mut kept = self.kept.lock();
+		if on {
+			kept.insert(pane);
+		} else {
+			kept.remove(&pane);
+		}
+	}
+
+	/// Ends every listing and question in flight with `error` (the
+	/// connection dropped; the daemon forgot them).
+	pub(super) fn end_pending(&self, error: &str) {
+		for (_, listing) in self.listings.lock().drain() {
+			let mut listed = listing.lock();
+			listed.done = true;
+			listed.error = Some(error.to_owned());
+		}
+		// Dropping the senders wakes the askers.
+		self.answers.lock().clear();
+		// Edits queue until the link is back.
+		self.file(crate::files::client::Inbound::Down);
+	}
+
+	/// Ends the event feed (the connection is gone for good).
+	pub(super) fn end_feed(&self) {
+		*self.feed.lock() = None;
+	}
+
+	/// Subscribes again to the events subscribed to before (a reconnected
+	/// link reaches a daemon connection that knows no subscription).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn resubscribe(&self) {
+		let events = self.feed.lock().as_ref().map(|(events, _)| *events);
+		if let Some(events) = events {
+			self.send(&Request::Subscribe { events });
+		}
+	}
+
+	/// Opens every Files tree session again (a reconnected link reaches a
+	/// daemon connection without their engines): each re-sends its last
+	/// [`fs::Request::Open`], answered by [`fs::Event::Opened`].
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn reopen_trees(&self) {
+		let opens: Vec<(u64, fs::Request)> = self
+			.trees
+			.lock()
+			.iter()
+			.filter_map(|(&id, tree)| Some((id, tree.open.lock().clone()?)))
+			.collect();
+		for (id, request) in opens {
+			self.send(&Request::Fs { id, request });
+		}
+	}
+
+	/// Tells the daemon this window is focused and resends its sizes, which
+	/// then apply (on focus, and after a reconnect).
+	pub(super) fn claim_sizes(&self) {
+		self.send(&Request::Focus);
+		let sizes: Vec<_> = self.sizes.lock().iter().map(|(&p, &s)| (p, s)).collect();
+		for (pane, (cols, rows, width, height)) in sizes {
+			self.send(&Request::Resize { pane, cols, rows, width, height });
+		}
+	}
+
+	/// Whether the window has focus.
+	pub(super) fn focused(&self) -> bool {
+		self.focused.load(Ordering::Relaxed)
+	}
+}
+
+/// A window's connection to a daemon; clones share it.
+#[derive(Clone)]
+pub struct Client {
+	/// State shared with the reader and the links.
+	shared: Arc<Shared>,
+}
+
+impl std::fmt::Debug for Client {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Client").finish_non_exhaustive()
+	}
+}
+
+impl Client {
+	/// A client over `shared` (the network link builds its own).
+	pub(super) const fn from_shared(shared: Arc<Shared>) -> Self {
+		Self { shared }
+	}
+
+	/// Connects to the user's daemon ([`super::socket_path`]) if one runs.
+	///
+	/// # Errors
+	/// [`ConnectError::Stale`] when another build's daemon refuses this
+	/// window's protocol; [`ConnectError::Failed`] when none answers, it
+	/// refuses for another reason or the handshake breaks.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn connect_running() -> Result<(Self, Welcome), ConnectError> {
+		let path = super::socket_path()
+			.ok_or_else(|| ConnectError::Failed("no directory for the daemon's socket".into()))?;
+		Self::connect_to(&path).map_err(ConnectError::from)
+	}
+
+	/// Starts the user's daemon detached (it outlives this window); connect
+	/// with [`Client::connect_launched`].
+	///
+	/// # Errors
+	/// When the executable or the socket's directory is unknown, or the
+	/// process cannot start.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn launch() -> Result<(), String> {
+		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
+		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+		start_daemon(&exe, &path).map_err(|e| format!("could not start the daemon: {e}"))
+	}
+
+	/// Connects to a daemon [`Client::launch`] started, giving it a moment
+	/// to open its socket.
+	///
+	/// # Errors
+	/// When it never answers.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn connect_launched() -> Result<(Self, Welcome), String> {
+		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
+		Self::await_daemon(&path)
+	}
+
+	/// Stops the stale daemon `stale` names and starts `exe`'s daemon on
+	/// `socket` in its place, then attaches as a window. The old daemon's
+	/// programs end; its sessions come back as fresh shells if the new one
+	/// can read what it saved.
+	///
+	/// # Errors
+	/// When `stale` has no pid, it still accepts connections after SIGTERM
+	/// and SIGKILL (each given [`STOP`]), the new daemon cannot start, or it
+	/// never answers. Windows cannot replace a daemon.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn replace(exe: &Path, socket: &Path, stale: &Stale) -> Result<(Self, Welcome), String> {
+		let pid = stale.pid.ok_or("the old session daemon's process is unknown")?;
+		stop(pid, socket)?;
+		start_daemon(exe, socket).map_err(|e| format!("could not start the daemon: {e}"))?;
+		Self::await_daemon(socket)
+	}
+
+	/// [`Client::replace`] with this executable and this machine's socket
+	/// ([`super::socket_path`]), as [`Client::launch`] resolves them.
+	///
+	/// # Errors
+	/// As [`Client::replace`], and when the executable or the socket's
+	/// directory is unknown.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn replace_local(stale: &Stale) -> Result<(Self, Welcome), String> {
+		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
+		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+		Self::replace(&exe, &path, stale)
+	}
+
+	/// Connects to a daemon just started on `socket`, giving it
+	/// [`STARTUP`] to open it.
+	///
+	/// # Errors
+	/// When it never answers.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn await_daemon(socket: &Path) -> Result<(Self, Welcome), String> {
+		let deadline = Instant::now() + STARTUP;
+		loop {
+			match Self::connect_to(socket) {
+				Ok(attached) => return Ok(attached),
+				Err(error) if Instant::now() >= deadline => return Err(error.to_string()),
+				Err(_) => thread::sleep(Duration::from_millis(5)),
+			}
+		}
+	}
+
+	/// Connects a window to the daemon on `socket` and shakes hands: the
+	/// welcome and every pane's screen arrive before this returns;
+	/// scrollback and output follow on the reader thread.
+	///
+	/// # Errors
+	/// When nothing listens there, the daemon refuses this window or the
+	/// handshake breaks.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn connect_to(socket: &Path) -> io::Result<(Self, Welcome)> {
+		Self::connect_as(socket, ClientKind::Window)
+	}
+
+	/// Connects to the daemon on `socket` as `kind`: a window as
+	/// [`Client::connect_to`] does, a script ([`ClientKind::Cli`]) without
+	/// screens or output, for questions, input and events.
+	///
+	/// # Errors
+	/// When nothing listens there (or, on Windows, another user serves the
+	/// pipe), the daemon refuses this client or the handshake breaks.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn connect_as(socket: &Path, kind: ClientKind) -> io::Result<(Self, Welcome)> {
+		let mut stream = transport::connect(socket)?;
+		// Asked now: macOS no longer says once a refusing daemon hangs up.
+		#[cfg(unix)]
+		let peer = transport::peer_pid(&stream).ok();
+		#[cfg(not(unix))]
+		let peer = None;
+		stream.set_read_timeout(Some(HANDSHAKE))?;
+		wire::write_frame(
+			&mut stream,
+			&Request::Hello { version: wire::VERSION, identity: None, kind }.encode(),
+		)?;
+		let malformed = |_| io::Error::new(io::ErrorKind::InvalidData, "malformed daemon message");
+		let first = Reply::decode(&wire::read_frame(&mut stream)?).map_err(malformed)?;
+		let (ids, layout, panes, identity, conn) = match first {
+			Reply::Welcome { ids, layout, panes, identity, conn } => {
+				(ids, layout, panes, identity, conn)
+			},
+			Reply::Refused(reason) => {
+				let Some(protocol) = wire::refused_protocol(&reason) else {
+					return Err(io::Error::other(reason));
+				};
+				return Err(io::Error::other(Stale { protocol, pid: peer, reason }));
+			},
+			_ => {
+				return Err(io::Error::new(io::ErrorKind::InvalidData, "the daemon did not say hello"));
+			},
+		};
+		let shared = Arc::new(Shared::new(Box::new(Socket(Mutex::new(stream.try_clone()?)))));
+		shared.welcomed(conn);
+		for _ in 0..panes {
+			let reply = Reply::decode(&wire::read_frame(&mut stream)?).map_err(malformed)?;
+			shared.apply(reply);
+		}
+		stream.set_read_timeout(None)?;
+		let reader = Arc::clone(&shared);
+		thread::Builder::new()
+			.name("tern-daemon-client".into())
+			.spawn(move || {
+				loop {
+					match wire::read_frame(&mut stream).map(|p| Reply::decode(&p)) {
+						Ok(Ok(reply)) => reader.apply(reply),
+						Ok(Err(_)) => {},
+						Err(_) => {
+							reader.end_pending("the session daemon stopped");
+							reader.end_feed();
+							reader.push(Update::Lost);
+							reader.wake();
+							return;
+						},
+					}
+					reader.wake();
+				}
+			})?;
+		Ok((Self { shared }, Welcome { ids, layout, identity, conn }))
+	}
+
+	/// This connection's id at the daemon: the `conn` of its entry in
+	/// [`Client::inspect`] and of client [`Event`]s about it (after a
+	/// network link reconnects, the new connection's).
+	pub fn conn_id(&self) -> u64 {
+		self.shared.conn.load(Ordering::Relaxed)
+	}
+
+	/// Routes output wakes to the window.
+	pub fn set_wake(&self, wake: stencil_window::Wake) {
+		*self.shared.wake.lock() = Some(wake);
+		self.shared.wake();
+	}
+
+	/// Starts `spawn`'s program in the daemon; its terminal draws at once
+	/// (blank until output arrives).
+	pub fn spawn(&self, spawn: Spawn, config: Config) -> Terminal {
+		let inbox = Inbox::new();
+		self.shared.inboxes.lock().insert(spawn.pane, inbox.clone());
+		let screen = Screen::with_config(spawn.cols, spawn.rows, config);
+		let pane = spawn.pane;
+		self.shared.send(&Request::Spawn(spawn));
+		Terminal::remote(
+			screen,
+			Box::new(PaneLink { pane, shared: Arc::clone(&self.shared) }),
+			&inbox,
+		)
+	}
+
+	/// Pane `pane`'s terminal, from the screen the daemon sent (at the
+	/// handshake, when another window started it, or after a reconnect);
+	/// `None` until it came.
+	pub fn take_terminal(&self, pane: u64, config: Config) -> Option<Terminal> {
+		let Pending { screen, size, inbox } = self.shared.pending.lock().remove(&pane)?;
+		let screen = Screen::restore(&screen, config.clone())
+			.unwrap_or_else(|_| Screen::with_config(size.0, size.1, config));
+		Some(Terminal::remote(
+			screen,
+			Box::new(PaneLink { pane, shared: Arc::clone(&self.shared) }),
+			&inbox,
+		))
+	}
+
+	/// Ends pane `pane`'s program.
+	pub fn kill(&self, pane: u64) {
+		self.forget(pane);
+		self.shared.send(&Request::Kill { pane });
+	}
+
+	/// Forgets pane `pane` without ending it (another window closed it).
+	pub fn forget(&self, pane: u64) {
+		self.shared.inboxes.lock().remove(&pane);
+		self.shared.pending.lock().remove(&pane);
+		self.shared.sizes.lock().remove(&pane);
+		self.shared.kept.lock().remove(&pane);
+	}
+
+	/// Starts `spawn`'s program in the daemon without a terminal here (a
+	/// script's pane: windows show it, [`Client::capture`] reads it); a
+	/// failure arrives as [`Update::Failed`].
+	pub fn start(&self, spawn: Spawn) {
+		self.shared.send(&Request::Spawn(spawn));
+	}
+
+	/// Writes `bytes` to pane `pane`'s program as they are.
+	pub fn input(&self, pane: u64, bytes: &[u8]) {
+		self.shared.send(&Request::Input { pane, bytes: bytes.to_vec() });
+	}
+
+	/// Resizes pane `pane` to `cols`×`rows` over a `width`×`height` pixel
+	/// grid (0: unknown); the daemon ignores it while another client's
+	/// sizes apply (it has focus).
+	pub fn resize(&self, pane: u64, cols: u16, rows: u16, width: u16, height: u16) {
+		self.shared.send(&Request::Resize { pane, cols, rows, width, height });
+	}
+
+	/// Keeps pane `pane` after its program exits (its screen and status stay
+	/// until it is killed), or lets it go as usual.
+	pub fn set_keep_open(&self, pane: u64, on: bool) {
+		self.shared.send(&Request::SetKeepOpen { pane, on });
+	}
+
+	/// Whether pane `pane` stays after its program exits: a window keeps
+	/// showing it rather than closing it.
+	pub fn keeps_open(&self, pane: u64) -> bool {
+		self.shared.kept.lock().contains(&pane)
+	}
+
+	/// Presses the key `combo` names in pane `pane` (`Up`, `Ctrl+c`, `A`;
+	/// see [`wire::parse_combo`]), encoded in its program's keyboard modes.
+	///
+	/// # Errors
+	/// When `combo` names no key.
+	pub fn key(&self, pane: u64, combo: &str) -> Result<(), String> {
+		let (key, mods) = wire::parse_combo(combo).ok_or_else(|| format!("unknown key `{combo}`"))?;
+		self.shared.send(&Request::Key { pane, key, mods });
+		Ok(())
+	}
+
+	/// A pointer event in pane `pane` at cell `col`,`row`, reported when
+	/// its program tracks the mouse.
+	pub fn mouse(
+		&self,
+		pane: u64,
+		action: MouseAction,
+		button: Option<MouseButton>,
+		col: u16,
+		row: u16,
+		mods: Mods,
+	) {
+		self.shared.send(&Request::Mouse { pane, action, button, col, row, mods });
+	}
+
+	/// Pastes `text` into pane `pane` (bracketed when its program asked).
+	pub fn paste(&self, pane: u64, text: &str) {
+		self.shared.send(&Request::Paste { pane, text: text.to_owned() });
+	}
+
+	/// What runs in the daemon: the structure, every pane and every client.
+	///
+	/// # Errors
+	/// When the daemon does not answer in time or the connection drops.
+	pub fn inspect(&self) -> io::Result<Inspect> {
+		match self.ask(|id| Request::Inspect { id }, Some(QUERY))? {
+			Reply::Inspect { inspect, .. } => Ok(inspect),
+			_ => Err(unexpected()),
+		}
+	}
+
+	/// Pane `pane`'s program and the job in front of its terminal.
+	///
+	/// # Errors
+	/// When there is no such pane, the daemon does not answer in time or the
+	/// connection drops.
+	pub fn process(&self, pane: u64) -> io::Result<ProcessInfo> {
+		match self.ask(|id| Request::Process { id, pane }, Some(QUERY))? {
+			Reply::Process { process, .. } => Ok(process),
+			_ => Err(unexpected()),
+		}
+	}
+
+	/// Pane `pane`'s screen as the daemon has it, as `format`, under its
+	/// scrollback with `scrollback`.
+	///
+	/// # Errors
+	/// When there is no such pane, the daemon does not answer in time or the
+	/// connection drops.
+	pub fn capture(
+		&self,
+		pane: u64,
+		format: CaptureFormat,
+		scrollback: bool,
+	) -> io::Result<String> {
+		match self.ask(|id| Request::Capture { id, pane, format, scrollback }, Some(QUERY))? {
+			Reply::Capture { text, .. } => Ok(text),
+			_ => Err(unexpected()),
+		}
+	}
+
+	/// Waits until pane `pane` meets `until`, at most `timeout` (`None`: as
+	/// long as it takes); the program's exit status for [`Until::Exit`].
+	///
+	/// # Errors
+	/// When there is no such pane, it is killed or can no longer meet the
+	/// condition, the time runs out or the connection drops.
+	pub fn wait(
+		&self,
+		pane: u64,
+		until: Until,
+		timeout: Option<Duration>,
+	) -> io::Result<Option<i32>> {
+		match self.ask(|id| Request::Wait { id, pane, until }, timeout)? {
+			Reply::Waited { status, .. } => Ok(status),
+			_ => Err(unexpected()),
+		}
+	}
+
+	/// Runs the browser automation op `json` (see the
+	/// [module docs](super#browser-automation)) in a window, waiting at most `timeout`
+	/// (`None`: as long as it takes); the answer's JSON, `{"ok": …}` or
+	/// `{"error": …}`.
+	///
+	/// # Errors
+	/// When the time runs out or the connection drops.
+	pub fn browser(&self, json: &str, timeout: Option<Duration>) -> io::Result<String> {
+		match self.ask(|id| Request::Browser { id, json: json.to_owned() }, timeout)? {
+			Reply::Browser { json, .. } => Ok(json),
+			_ => Err(unexpected()),
+		}
+	}
+
+	/// Answers the browser op the daemon relayed as call `call`
+	/// ([`Update::BrowserCall`]) with `json`.
+	pub fn answer_browser(&self, call: u64, json: String) {
+		self.shared.send(&Request::BrowserAnswer { call, json });
+	}
+
+	/// Tells the daemon this window runs browser ops ([`Request::Browsers`]):
+	/// only then does it get [`Update::BrowserCall`]s.
+	pub fn offer_browsers(&self) {
+		self.shared.send(&Request::Browsers);
+	}
+
+	/// Whether `other` is this very connection (clones share it).
+	pub fn same(&self, other: &Self) -> bool {
+		Arc::ptr_eq(&self.shared, &other.shared)
+	}
+
+	/// Subscribes to `events` (replacing an earlier subscription); they
+	/// arrive on the feed, which ends the subscription when dropped.
+	pub fn subscribe(&self, events: Events) -> EventFeed {
+		let (tx, rx) = mpsc::channel();
+		*self.shared.feed.lock() = Some((events, tx));
+		self.shared.send(&Request::Subscribe { events });
+		EventFeed(rx)
+	}
+
+	/// Asks the daemon the question `request` builds for a fresh id and
+	/// waits at most `timeout` for its answer.
+	///
+	/// # Errors
+	/// When the daemon answers with an error, the time runs out or the
+	/// connection drops.
+	fn ask(
+		&self,
+		request: impl FnOnce(u64) -> Request,
+		timeout: Option<Duration>,
+	) -> io::Result<Reply> {
+		let id = self.shared.next_query.fetch_add(1, Ordering::Relaxed);
+		let (tx, rx) = mpsc::channel();
+		self.shared.answers.lock().insert(id, tx);
+		self.shared.send(&request(id));
+		let answer = match timeout {
+			Some(timeout) => rx.recv_timeout(timeout),
+			None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+		};
+		self.shared.answers.lock().remove(&id);
+		match answer {
+			Ok(Reply::Error { error, .. }) => Err(io::Error::other(error)),
+			Ok(reply) => Ok(reply),
+			Err(RecvTimeoutError::Timeout) => {
+				Err(io::Error::new(io::ErrorKind::TimedOut, "the session daemon did not answer"))
+			},
+			Err(RecvTimeoutError::Disconnected) => {
+				Err(io::Error::new(io::ErrorKind::ConnectionAborted, "the session daemon went away"))
+			},
+		}
+	}
+
+	/// Publishes the structure (JSON) for the daemon to keep and relay.
+	pub fn publish(&self, json: String) {
+		self.shared.send(&Request::Layout(json));
+	}
+
+	/// Gives every program these colours ([`wire::encode_theme`]).
+	pub fn theme(&self, theme: Vec<u8>) {
+		self.shared.send(&Request::Theme(theme));
+	}
+
+	/// Tells the daemon's screens what to answer a surface `hello` with.
+	pub fn surfaces(&self, env: stencil_term::SurfaceEnv) {
+		let stencil_term::SurfaceEnv { enabled, dark, reduce_motion } = env;
+		self
+			.shared
+			.send(&Request::Surfaces { enabled, dark, reduce_motion });
+	}
+
+	/// The window gained or lost focus; gaining it makes its sizes apply.
+	pub fn focus(&self, focused: bool) {
+		let was = self.shared.focused.swap(focused, Ordering::Relaxed);
+		if focused && !was {
+			self.shared.claim_sizes();
+		}
+	}
+
+	/// Takes what arrived for the UI thread.
+	pub fn updates(&self) -> Vec<Update> {
+		std::mem::take(&mut *self.shared.updates.lock())
+	}
+
+	/// The smoothed round-trip time to a daemon on another machine (for
+	/// predictive echo); `None` for the local one.
+	pub fn rtt(&self) -> Option<Duration> {
+		self.shared.transport.rtt()
+	}
+
+	/// Starts listing `path` on the daemon's machine (`~` is its user's
+	/// home): its children or the tree below it, directories only with
+	/// `dirs_only`. Batches arrive in the background and wake the window;
+	/// dropping the [`Listing`] cancels it.
+	pub fn list_dir(&self, path: &str, depth: Depth, dirs_only: bool) -> Listing {
+		let id = self.shared.next_listing.fetch_add(1, Ordering::Relaxed);
+		let listed = Arc::new(Mutex::new(Listed::default()));
+		self.shared.listings.lock().insert(id, Arc::clone(&listed));
+		self
+			.shared
+			.send(&Request::ListDir { id, path: path.to_owned(), depth, dirs_only });
+		Listing { id, listed, shared: Arc::clone(&self.shared) }
+	}
+
+	/// A Files tree session on the daemon's machine: its engine starts with
+	/// the first request, its events arrive in the background and wake the
+	/// window; dropping it ends the engine.
+	pub fn fs_session(&self) -> FsSession {
+		let id = self.shared.next_tree.fetch_add(1, Ordering::Relaxed);
+		let tree = Arc::new(Tree::default());
+		self.shared.trees.lock().insert(id, Arc::clone(&tree));
+		FsSession { id, tree, shared: Arc::clone(&self.shared) }
+	}
+
+	/// Routes the daemon's file hub replies, and news of the link dropping,
+	/// coming back or going for good, to `sink` (`None`: nobody listens).
+	pub fn set_files(&self, sink: Option<crate::files::client::LinkSink>) {
+		*self.shared.files.lock() = sink;
+	}
+
+	/// Sends the daemon's file hub `request`.
+	pub fn file(&self, request: crate::files::wire::Request) {
+		self.shared.send(&Request::File(request));
+	}
+
+	/// Disconnects; the daemon keeps every program running (a window
+	/// quitting does the same by dropping its connection).
+	pub fn detach(self) {
+		self.shared.transport.close();
+	}
+}
+
+/// An answer of another kind than the question's.
+fn unexpected() -> io::Error {
+	io::Error::new(io::ErrorKind::InvalidData, "the session daemon answered another question")
+}
+
+/// The events a [`Client::subscribe`] asked for, as they arrive; dropping
+/// it ends the subscription.
+#[derive(Debug)]
+pub struct EventFeed(Receiver<Event>);
+
+impl EventFeed {
+	/// The next event, waiting at most `timeout`; `None` when none came in
+	/// time or the connection is gone.
+	pub fn recv_timeout(&self, timeout: Duration) -> Option<Event> {
+		self.0.recv_timeout(timeout).ok()
+	}
+
+	/// The next event, waiting as long as it takes; `None` once the
+	/// connection is gone.
+	pub fn recv(&self) -> Option<Event> {
+		self.0.recv().ok()
+	}
+
+	/// The events that arrived, without waiting.
+	pub fn drain(&self) -> Vec<Event> {
+		self.0.try_iter().collect()
+	}
+}
+
+/// A directory listing in progress ([`Client::list_dir`]); dropping it
+/// before it is done cancels it.
+#[derive(Debug)]
+pub struct Listing {
+	/// Its id on the connection.
+	id:     u64,
+	/// What arrived.
+	listed: Arc<Mutex<Listed>>,
+	/// The connection, to cancel.
+	shared: Arc<Shared>,
+}
+
+impl Listing {
+	/// Takes the entries that arrived since the last call, and whether the
+	/// listing is complete (as `browse::Walk::drain`).
+	pub fn drain(&self) -> (Vec<Entry>, bool) {
+		let mut listed = self.listed.lock();
+		(std::mem::take(&mut listed.entries), listed.done)
+	}
+
+	/// The absolute directory listed, once the daemon answered.
+	pub fn root(&self) -> Option<String> {
+		self.listed.lock().root.clone()
+	}
+
+	/// Why the listing failed (not a directory, unreadable, the connection
+	/// dropped).
+	pub fn error(&self) -> Option<String> {
+		self.listed.lock().error.clone()
+	}
+}
+
+impl Drop for Listing {
+	fn drop(&mut self) {
+		if self.listed.lock().done {
+			return;
+		}
+		if self.shared.listings.lock().remove(&self.id).is_some() {
+			self.shared.send(&Request::CancelList { id: self.id });
+		}
+	}
+}
+
+/// A Files tree session on the daemon's machine ([`Client::fs_session`]):
+/// [`fs::Request`]s go to its engine there, [`fs::Event`]s come back. A
+/// network link that reconnects re-sends the last [`fs::Request::Open`], so
+/// [`fs::Event::Opened`] arrives again; once the connection is gone for good
+/// requests go nowhere and nothing arrives ([`FsSession::reattach`] moves
+/// the session to the next connection). Dropping it ends the engine.
+#[derive(Debug)]
+pub struct FsSession {
+	/// Its id on the connection.
+	id:     u64,
+	/// Its events and last open.
+	tree:   Arc<Tree>,
+	/// The connection.
+	shared: Arc<Shared>,
+}
+
+impl FsSession {
+	/// Sends `request` to the engine.
+	pub fn send(&self, request: fs::Request) {
+		match request {
+			fs::Request::Open { .. } => *self.tree.open.lock() = Some(request.clone()),
+			fs::Request::Close => *self.tree.open.lock() = None,
+			_ => {},
+		}
+		self.shared.send(&Request::Fs { id: self.id, request });
+	}
+
+	/// The next event that arrived, if any.
+	pub fn try_recv(&self) -> Option<fs::Event> {
+		self.tree.events.lock().pop_front()
+	}
+
+	/// Moves the session to `client`, a new connection to the same daemon
+	/// (after [`Update::Lost`], a redial reached it again): the last
+	/// [`fs::Request::Open`] goes out again, so [`fs::Event::Opened`]
+	/// arrives as after the first.
+	pub fn reattach(&mut self, client: &Client) {
+		if Arc::ptr_eq(&self.shared, &client.shared) {
+			return;
+		}
+		self.shared.trees.lock().remove(&self.id);
+		self.id = client.shared.next_tree.fetch_add(1, Ordering::Relaxed);
+		self.shared = Arc::clone(&client.shared);
+		self
+			.shared
+			.trees
+			.lock()
+			.insert(self.id, Arc::clone(&self.tree));
+		let open = self.tree.open.lock().clone();
+		if let Some(request) = open {
+			self.shared.send(&Request::Fs { id: self.id, request });
+		}
+	}
+}
+
+impl Drop for FsSession {
+	fn drop(&mut self) {
+		self.shared.trees.lock().remove(&self.id);
+		self
+			.shared
+			.send(&Request::Fs { id: self.id, request: fs::Request::Close });
+	}
+}
+
+/// Stops the daemon `pid` serving `socket`: SIGTERM, then SIGKILL, each
+/// given [`STOP`] for the socket to stop accepting connections. The socket,
+/// not the pid, tells: a killed daemon whose parent lives on stays a zombie.
+///
+/// # Errors
+/// When `pid` is out of range, signalling it fails, or the socket still
+/// accepts connections after both signals.
+#[cfg(unix)]
+fn stop(pid: u32, socket: &Path) -> Result<(), String> {
+	let target = libc::pid_t::try_from(pid).map_err(|e| e.to_string())?;
+	for signal in [libc::SIGTERM, libc::SIGKILL] {
+		// SAFETY: kill has no memory preconditions.
+		if unsafe { libc::kill(target, signal) } != 0 {
+			let error = io::Error::last_os_error();
+			if error.raw_os_error() != Some(libc::ESRCH) {
+				return Err(format!("could not stop the old session daemon (pid {pid}): {error}"));
+			}
+		}
+		let deadline = Instant::now() + STOP;
+		while Instant::now() < deadline {
+			if transport::connect(socket).is_err() {
+				return Ok(());
+			}
+			thread::sleep(Duration::from_millis(10));
+		}
+	}
+	Err(format!("the old session daemon (pid {pid}) did not stop"))
+}
+
+/// Windows cannot stop another build's daemon yet (the pipe does not name
+/// its server here).
+///
+/// # Errors
+/// Always.
+#[cfg(windows)]
+fn stop(_pid: u32, _socket: &Path) -> Result<(), String> {
+	Err("replacing the session daemon is not supported on Windows".into())
+}
+
+/// Starts `tern daemon` on `socket` detached from this process (its own
+/// process group, no stdio; on Windows no console either), so it outlives
+/// the window.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
+	let mut command = std::process::Command::new(exe);
+	command
+		.arg("daemon")
+		.arg("--socket")
+		.arg(socket)
+		.stdin(std::process::Stdio::null())
+		.stdout(std::process::Stdio::null())
+		.stderr(std::process::Stdio::null())
+		.current_dir(crate::session::home_dir());
+	#[cfg(unix)]
+	{
+		use std::os::unix::process::CommandExt as _;
+		command.process_group(0);
+	}
+	#[cfg(windows)]
+	{
+		use std::os::windows::process::CommandExt as _;
+
+		use windows_sys::Win32::System::Threading::{
+			CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
+		};
+		command.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+	}
+	command.spawn().map(drop)
+}
+
+/// A remote pane's link: input and sizes go to the daemon, the exit status
+/// comes from it.
+struct PaneLink {
+	/// The pane.
+	pane:   u64,
+	/// The connection.
+	shared: Arc<Shared>,
+}
+
+impl Link for PaneLink {
+	fn write(&mut self, bytes: &[u8]) {
+		self
+			.shared
+			.send(&Request::Input { pane: self.pane, bytes: bytes.to_vec() });
+	}
+
+	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16) {
+		self
+			.shared
+			.sizes
+			.lock()
+			.insert(self.pane, (cols, rows, width, height));
+		if self.shared.focused() {
+			self
+				.shared
+				.send(&Request::Resize { pane: self.pane, cols, rows, width, height });
+		}
+	}
+
+	fn exit_status(&mut self) -> Option<i32> {
+		self.shared.exits.lock().get(&self.pane).copied()
+	}
+}

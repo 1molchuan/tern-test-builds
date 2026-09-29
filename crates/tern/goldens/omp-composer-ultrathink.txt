@@ -1,0 +1,5 @@
+# Magic keyword: `ultrathink` drifts through omp's rainbow.
+ready
+surface-play "goldens/fixtures/omp-composer-ultrathink.jsonl" until 1
+wait 700
+shot omp-composer-ultrathink

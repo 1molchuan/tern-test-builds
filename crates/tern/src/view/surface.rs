@@ -1,0 +1,1011 @@
+//! Program surfaces in panes (the Tern Surface Protocol,
+//! `SURFACE_PROTOCOL.md`).
+//!
+//! A program that speaks TSP (omp) describes its UI as documents the pane's
+//! screen keeps (`stencil_term::surface`). Each pane mounts one
+//! [`stencil_surface::View`] per surface: an inline surface's `main` region
+//! in the grid's block for its anchor row, the live surface's `dock` pinned
+//! to the pane's bottom and its overlays over the pane, a screen-mode
+//! surface (overlays included) over the whole pane, hiding the inline one
+//! until it closes. Every frame the views diff the documents
+//! (cheap when nothing changed), the grid lays the blocks out, and every
+//! drawn frame is acknowledged to the program (`ack`, flow control §12).
+//! What the pane does to the program's view of it is reported as events:
+//! `resize` when the columns or cell change, `visible` when the pane is
+//! hidden or shown (the appearance and Reduce Motion go out from
+//! [`crate::session::Session::set_surface_view`]).
+//!
+//! Thumbnails (tab peek, Mission Control) mount views of the same surfaces
+//! into the grid's mirrors ([`mirror`]), so they show the transcript live.
+//!
+//! Find searches surface text too ([`find_hits`]): each node whose text
+//! holds the query is a hit, revealed in the pane and ringed by its view.
+//!
+//! World command (`surface-play`, see `world`): `surface-play
+//! "<file.jsonl>" [from <frame>] [until <frame>]` feeds a recording of a
+//! program's TSP output (omp's `PI_TUI_TSP_RECORD` JSONL: one
+//! `{"t","dir","verb","params","body"}` per message; the `out`
+//! `o`/`t`/`f`/`x`/`b` messages are replayed, and a hand-written `osc`
+//! line, `{"dir":"out","verb":"osc","body":"2;Title"}`, is played as the
+//! plain `ESC ] <body> BEL` omp prints around its frames, such as its
+//! session title) into the focused pane, as if the
+//! program had printed it after `omp` was typed at the prompt. `until`
+//! stops after a frame (`<seq>`, or `<sf>#<seq>` for one surface's), `from`
+//! starts after it (a second `surface-play` continuing the first). The pane
+//! answers a recording like a live program (acks, events, errors), so the
+//! first play restarts the pane as a stand-in `omp` that reads those
+//! answers and ignores them ([`StandIn`]).
+
+use std::{fmt, path::PathBuf};
+
+use serde_json::{Value, json};
+use stencil_surface::{Chat, Env, Hosts, Output, View};
+use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal};
+use stencil_termview::{Align, Grid, Target};
+use stencil_ui::{NodeId, Ui, ui};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_window::{CommandError, Settle};
+
+use super::{Tern, menus};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::session::Pane;
+
+/// Largest APC body the player sends in one message (the protocol's
+/// default `apc` limit); longer ones are chunked.
+#[cfg(not(target_arch = "wasm32"))]
+const CHUNK: usize = 65_536;
+/// Settle time after a played recording (ms): layout, then the views'
+/// arrivals.
+#[cfg(not(target_arch = "wasm32"))]
+const PLAYED_MS: f64 = 450.0;
+/// A display frame (ms): view motion due sooner is drawn frame by frame.
+const FRAME_MS: f64 = 17.0;
+
+/// One surface's views in a pane.
+struct Mounted {
+	/// The surface.
+	key:    SurfaceId,
+	/// Its view in the pane.
+	view:   View,
+	/// Mounted over the whole pane (a screen-mode surface).
+	cover:  bool,
+	/// The last frame drawn (and acknowledged).
+	seq:    u64,
+	/// The last `reveal` request handled.
+	reveal: u64,
+	/// Views in thumbnails: the mirror and its view.
+	copies: Vec<(NodeId, View)>,
+}
+
+/// A pane's surface views (see the module docs).
+#[derive(Default)]
+pub struct Views {
+	/// Mounted surfaces.
+	mounted: Vec<Mounted>,
+	/// What the program was last told: columns, cell size, shown.
+	told:    Option<(u16, (u32, u32), bool)>,
+	/// When the pending wake-up timer fires ([`Views::tick`]).
+	wake:    Option<f64>,
+	/// The grid's reserved aside changed: it must fit again ([`draw`]).
+	refit:   bool,
+}
+
+/// What a pane's views need from the window this frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Cx {
+	/// Dark appearance.
+	pub dark:           bool,
+	/// Reduce Motion.
+	pub reduce_motion:  bool,
+	/// Surfaces take the program's palette.
+	pub program_colors: bool,
+	/// Markdown headings scale by level (else annotated).
+	pub sized_headings: bool,
+	/// Diffs without a program `mode` go side by side when wide.
+	pub split_diffs:    bool,
+	/// Runs of tool calls and thoughts fold under one head.
+	pub fold_work:      bool,
+	/// How chat transcripts read.
+	pub chat:           Chat,
+	/// The grid's font size (px).
+	pub font:           f32,
+	/// The pane is shown.
+	pub visible:        bool,
+	/// How wide a program's settings sheet docks (px): Tern's own
+	/// settings sheet width ([`crate::settings::Settings::prefs_width`]).
+	pub aside:          f32,
+}
+
+impl Cx {
+	/// The window's context for pane views.
+	pub fn of(app: &Tern, visible: bool) -> Self {
+		let env = app.session.surface_env();
+		Self {
+			dark: env.dark,
+			reduce_motion: env.reduce_motion,
+			program_colors: app.session.settings.program_colors,
+			sized_headings: app.session.settings.headings() == crate::settings::Headings::Sized,
+			split_diffs: app.session.settings.surface_diffs == crate::settings::DiffLayout::Split,
+			fold_work: app.session.settings.surface_fold,
+			chat: app.session.settings.surface_chat,
+			font: f32::from(app.session.settings.font_size),
+			visible,
+			aside: f32::from(app.session.settings.prefs_width),
+		}
+	}
+}
+
+/// What a view asked the window to do (menus, the clipboard, URLs).
+pub enum Ask {
+	/// Show node `node`'s context menu from surface `key` of pane `pane`.
+	Menu {
+		/// The pane.
+		pane:  u64,
+		/// The surface.
+		key:   SurfaceId,
+		/// The node.
+		node:  String,
+		/// Viewport x.
+		x:     f32,
+		/// Viewport y.
+		y:     f32,
+		/// (action, label).
+		items: Vec<(String, String)>,
+	},
+	/// Put this on the clipboard.
+	Copy(String),
+	/// Open this URL or path.
+	Open(String),
+}
+
+impl Views {
+	/// Mounts views for new surfaces, drops those of gone ones and diffs
+	/// every view with its document; true when any DOM changed (the grid
+	/// must lay out again).
+	fn sync<A: stencil_ui::HasUi>(
+		&mut self,
+		ui: &mut Ui<A>,
+		grid: &mut Grid,
+		term: &Terminal,
+		cx: &Cx,
+	) -> bool {
+		let screen = term.screen();
+		let surfaces = screen.surfaces();
+		let mut changed = false;
+		let mut at = 0;
+		while at < self.mounted.len() {
+			let key = self.mounted[at].key;
+			let cover = surfaces.get(key).map(|s| s.mode() == SurfaceMode::Screen);
+			if cover.is_some_and(|c| c == self.mounted[at].cover) {
+				at += 1;
+				continue;
+			}
+			let gone = self.mounted.swap_remove(at);
+			gone.view.unmount(ui);
+			for (_, copy) in gone.copies {
+				copy.unmount(ui);
+			}
+			if !gone.cover {
+				grid.drop_block(ui, key);
+			}
+			changed = true;
+		}
+		let cell = screen.cell_size();
+		let cell = (px(cell.width), px(cell.height));
+		for surface in surfaces.iter() {
+			let key = surface.key();
+			let cover = surface.mode() == SurfaceMode::Screen;
+			if !self.mounted.iter().any(|m| m.key == key) {
+				// A screen surface's overlays live in the cover with it: the
+				// pane's layer holds the inline surface's, hidden with the
+				// rest of it while covered.
+				let (main, layer) = if cover {
+					(grid.cover(), grid.cover())
+				} else {
+					(grid.block(ui, key), grid.layer())
+				};
+				let view = View::mount(ui, Hosts { main, dock: grid.dock(), layer });
+				self
+					.mounted
+					.push(Mounted { key, view, cover, seq: 0, reveal: 0, copies: Vec::new() });
+			}
+			let viewport = if cover { None } else { grid.block_view(key) };
+			let env = Env {
+				surfaces,
+				dark: cx.dark,
+				reduce_motion: cx.reduce_motion,
+				program_colors: cx.program_colors,
+				font: cx.font,
+				cell,
+				now: ui.now,
+				viewport,
+				visible: cx.visible,
+				sized_headings: cx.sized_headings,
+				split_diffs: cx.split_diffs,
+				fold_work: cx.fold_work,
+				chat: cx.chat,
+			};
+			let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
+				continue;
+			};
+			changed |= m.view.sync(ui, surface, &env);
+			for (_, copy) in &mut m.copies {
+				copy.sync(ui, surface, &env);
+			}
+		}
+		let covered = surfaces
+			.live()
+			.is_some_and(|s| s.mode() == SurfaceMode::Screen);
+		grid.set_covered(ui, covered);
+		let focused = surfaces
+			.live_id()
+			.and_then(|live| self.mounted.iter().find(|m| m.key == live));
+		// A settings sheet in the live inline surface's layer docks at the
+		// pane's right edge: the grid (and the program) narrow beside it.
+		let aside = !covered && focused.is_some_and(|m| m.view.aside(ui));
+		self.refit |= grid.set_aside(ui, aside.then_some(cx.aside));
+		let caret = focused.and_then(|m| m.view.caret(ui));
+		grid.set_caret(ui, caret);
+		changed
+	}
+
+	/// After the grid drew: acknowledges the frames now on screen, tells
+	/// the program about size and visibility changes, handles `reveal`
+	/// requests and collects what the views asked for.
+	fn after_draw<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		grid: &mut Grid,
+		term: &mut Terminal,
+		pane: u64,
+		cx: &Cx,
+		asks: &mut Vec<Ask>,
+	) {
+		let mut reveals = Vec::new();
+		let mut events = Vec::new();
+		for m in &mut self.mounted {
+			let Some(surface) = term.screen().surfaces().get(m.key) else {
+				continue;
+			};
+			let (open, seq) = (surface.is_open(), surface.seq());
+			if let Some(r) = surface.reveal()
+				&& r.serial > m.reveal
+			{
+				m.reveal = r.serial;
+				reveals.push((m.key, r.id.clone(), r.at));
+			}
+			if seq > m.seq {
+				m.seq = seq;
+				if open {
+					let key = m.key;
+					term.respond(|s| s.surface_rendered(key, seq));
+				}
+			}
+			for out in m.view.take() {
+				match out {
+					Output::Event(event) => events.push(event),
+					Output::Reveal { id, at } => reveals.push((m.key, id, at)),
+					Output::Copy(text) => asks.push(Ask::Copy(text)),
+					Output::Open(url) => asks.push(Ask::Open(url)),
+					Output::Menu { node, x, y, items } => asks.push(Ask::Menu {
+						pane,
+						key: m.key,
+						node,
+						x,
+						y,
+						items: items.into_iter().map(|i| (i.act, i.label)).collect(),
+					}),
+				}
+			}
+		}
+		let screen = term.screen();
+		let cell = screen.cell_size();
+		let told = (screen.cols(), (cell.width, cell.height), cx.visible);
+		let live = screen.surfaces().live().map(|s| s.id().to_owned());
+		if let Some(sf) = live
+			&& self.told != Some(told)
+		{
+			let was = self.told;
+			self.told = Some(told);
+			let (cols, (w, h), visible) = told;
+			if was.is_none_or(|(c, size, _)| (c, size) != (cols, (w, h))) {
+				events.push(
+					json!({"ev": "resize", "sf": sf, "cols": cols, "cell": {"w": w, "h": h}, "visible": visible}),
+				);
+			}
+			if was.is_some_and(|(.., v)| v != visible) {
+				events.push(json!({"ev": "visible", "sf": sf, "visible": visible}));
+			}
+		}
+		if !events.is_empty() {
+			term.respond(|s| {
+				for event in &events {
+					s.surface_event(event);
+				}
+			});
+		}
+		for (key, id, at) in reveals {
+			self.reveal(ui, grid, term, key, &id, match at {
+				RevealAt::Start => Align::Start,
+				RevealAt::End => Align::End,
+				RevealAt::Nearest => Align::Nearest,
+			});
+		}
+	}
+
+	/// Scrolls the pane so node `id` of surface `key` shows, placed by
+	/// `align`; nothing while the node is not mounted (virtualized away).
+	fn reveal<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		grid: &mut Grid,
+		term: &mut Terminal,
+		key: SurfaceId,
+		id: &str,
+		align: Align,
+	) {
+		let Some((top, h)) = self.offset(ui, term, key, id) else {
+			return;
+		};
+		grid.reveal(ui, term, Target::Block { key, top, h }, align);
+	}
+
+	/// Node `id`'s (top, height) inside surface `key`'s block (px): exact
+	/// when drawn, else its view's estimate (it may be virtualized away).
+	pub fn offset<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		term: &Terminal,
+		key: SurfaceId,
+		id: &str,
+	) -> Option<(f32, f32)> {
+		let m = self.mounted.iter().find(|m| m.key == key && !m.cover)?;
+		let surface = term.screen().surfaces().get(key)?;
+		m.view.offset(ui, surface, id)
+	}
+
+	/// Motion the views clock themselves (timers, eased rates): true when
+	/// the next change is due within a frame. A later one (an `elapsed`
+	/// ticking once a second) gets a wake-up timer instead, so an idle
+	/// surface never keeps the window drawing.
+	fn tick<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+		let now = ui.now;
+		let mut next: Option<f64> = None;
+		for m in &mut self.mounted {
+			let views = std::iter::once(&mut m.view).chain(m.copies.iter_mut().map(|(_, v)| v));
+			for view in views {
+				if let Some(due) = view.tick(ui, now) {
+					next = Some(next.map_or(due, |n: f64| n.min(due)));
+				}
+			}
+		}
+		let Some(due) = next else {
+			return false;
+		};
+		if due - now <= FRAME_MS {
+			return true;
+		}
+		if self.wake.is_none_or(|w| w <= now || due < w) {
+			self.wake = Some(due);
+			ui.after(due - now, |_: &mut A| {});
+		}
+		false
+	}
+
+	/// Whether any surface is mounted.
+	pub fn is_empty(&self) -> bool {
+		self.mounted.is_empty()
+	}
+
+	/// Rings node `id` of surface `key` as the find's current hit, or
+	/// clears every ring with `None`.
+	pub fn set_hit<A: 'static>(&mut self, ui: &mut Ui<A>, hit: Option<(SurfaceId, &str)>) {
+		for m in &mut self.mounted {
+			let id = hit.filter(|(key, _)| *key == m.key).map(|(_, id)| id);
+			m.view.set_hit(ui, id);
+		}
+	}
+
+	/// The viewport rectangle of node `id` of surface `key`, when mounted.
+	pub fn rect<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		key: SurfaceId,
+		id: &str,
+	) -> Option<stencil_ui::gfx::Rect> {
+		self
+			.mounted
+			.iter()
+			.find(|m| m.key == key)?
+			.view
+			.rect(ui, id)
+	}
+
+	/// Answers node `node`'s menu of surface `key`: action `act` chosen.
+	fn menu_chosen(&mut self, key: SurfaceId, node: &str, act: &str) {
+		if let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) {
+			m.view.menu_chosen(node, act);
+		}
+	}
+}
+
+/// Syncs pane `pane`'s surfaces, draws its grid and acknowledges what it
+/// drew; asks for the window go to `asks`.
+pub fn draw<A: stencil_ui::HasUi>(
+	ui: &mut Ui<A>,
+	grid: &mut Grid,
+	views: &mut Views,
+	term: &mut Terminal,
+	pane: u64,
+	cx: &Cx,
+	asks: &mut Vec<Ask>,
+) {
+	sync(ui, grid, views, term, cx);
+	grid.draw(ui, term);
+	// Blocks just laid out tell their views which part shows (their
+	// virtualization window) and may settle to new heights.
+	if sync(ui, grid, views, term, cx) {
+		grid.draw(ui, term);
+	}
+	views.after_draw(ui, grid, term, pane, cx, asks);
+}
+
+/// [`Views::sync`], then fits the grid again when the reserved aside
+/// changed (the terminal resizes to what is left); true when any DOM
+/// changed.
+fn sync<A: stencil_ui::HasUi>(
+	ui: &mut Ui<A>,
+	grid: &mut Grid,
+	views: &mut Views,
+	term: &mut Terminal,
+	cx: &Cx,
+) -> bool {
+	let changed = views.sync(ui, grid, term, cx);
+	if std::mem::take(&mut views.refit) {
+		grid.fit(ui, term);
+		return true;
+	}
+	changed
+}
+
+/// A frame for pane `pane`: diffs its views (cheap when nothing changed)
+/// and draws when they changed; returns whether frames are needed (motion
+/// the views clock).
+pub fn tick<A: stencil_ui::HasUi>(
+	ui: &mut Ui<A>,
+	grid: &mut Grid,
+	views: &mut Views,
+	term: &mut Terminal,
+	pane: u64,
+	cx: &Cx,
+	asks: &mut Vec<Ask>,
+) -> bool {
+	if sync(ui, grid, views, term, cx) {
+		grid.draw(ui, term);
+		views.after_draw(ui, grid, term, pane, cx, asks);
+	} else if !views.is_empty() {
+		views.after_draw(ui, grid, term, pane, cx, asks);
+	}
+	views.tick(ui)
+}
+
+/// The pane went out of sight (another tab): its live surface's program
+/// hears it once (`visible:false`); the next draw reports it shown.
+pub fn hide(views: &mut Views, term: &mut Terminal) {
+	let Some((cols, cell, true)) = views.told else {
+		return;
+	};
+	views.told = Some((cols, cell, false));
+	let Some(sf) = term.screen().surfaces().live().map(|s| s.id().to_owned()) else {
+		return;
+	};
+	term.respond(|s| s.surface_event(&json!({"ev": "visible", "sf": sf, "visible": false})));
+}
+
+/// Does what the views asked of the window.
+pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
+	for ask in asks {
+		match ask {
+			Ask::Copy(text) => app.ui.input.copied = Some(text),
+			Ask::Open(url) => app.system.open_url(&url),
+			Ask::Menu { pane, key, node, x, y, items } => {
+				let items = items
+					.into_iter()
+					.map(|(act, label)| {
+						let node = node.clone();
+						stencil_kit::MenuItem::new(label).on_click(move |app: &mut Tern| {
+							if let Some((_, views)) = app.stage.surfaces_mut(pane) {
+								views.menu_chosen(key, &node, &act);
+							}
+							app.render();
+						})
+					})
+					.collect();
+				menus::open_at(app, x, y, items);
+			},
+		}
+	}
+}
+
+/// Mounts views of pane `pane`'s inline surfaces into its grid's mirror
+/// `mirror` (a thumbnail), with the dock and overlays in the mirror too.
+pub fn mirror(app: &mut Tern, pane: u64, mirror: NodeId) {
+	let Tern { ui, stage, .. } = app;
+	let Some((grid, views)) = stage.surfaces_mut(pane) else {
+		return;
+	};
+	if views.mounted.iter().all(|m| m.cover) {
+		return;
+	}
+	let r = ui!(ui, mirror =>
+		<div>
+			<div ref=dock class="tv-dock"/>
+			<div ref=layer class="tv-layer"/>
+		</div>
+	);
+	for m in views.mounted.iter_mut().filter(|m| !m.cover) {
+		let Some(main) = grid.mirror_block(ui, mirror, m.key) else {
+			continue;
+		};
+		let view = View::mount(ui, Hosts { main, dock: r.dock, layer: r.layer });
+		m.copies.push((mirror, view));
+	}
+}
+
+/// Unmounts the views mounted into mirror `mirror` of pane `pane` (before
+/// the grid removes it).
+pub fn unmirror(app: &mut Tern, pane: u64, mirror: NodeId) {
+	let Tern { ui, stage, .. } = app;
+	let Some((_, views)) = stage.surfaces_mut(pane) else {
+		return;
+	};
+	for m in &mut views.mounted {
+		let (gone, kept): (Vec<_>, Vec<_>) =
+			m.copies.drain(..).partition(|(node, _)| *node == mirror);
+		m.copies = kept;
+		for (_, view) in gone {
+			view.unmount(ui);
+		}
+	}
+}
+
+// ---------------------------------------------------------------- find
+
+/// A find hit inside a surface: the node whose text holds the query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeHit {
+	/// The surface.
+	pub key: SurfaceId,
+	/// The surface's anchor range row (orders hits among the grid's).
+	pub row: i64,
+	/// The node.
+	pub id:  String,
+}
+
+/// Every node of `term`'s inline surfaces whose text holds `query`
+/// (case-insensitive), by anchor row then document order.
+pub fn find_hits(term: &Terminal, query: &str) -> Vec<NodeHit> {
+	let query = query.to_lowercase();
+	if query.is_empty() {
+		return Vec::new();
+	}
+	let screen = term.screen();
+	let mut hits = Vec::new();
+	for (row, key) in screen.anchors() {
+		let Some(surface) = screen.surfaces().get(key) else {
+			continue;
+		};
+		let doc = surface.doc();
+		let Some(main) = doc.get("main") else {
+			continue;
+		};
+		let mut stack = vec![main];
+		while let Some(node) = stack.pop() {
+			if node_text(node).to_lowercase().contains(&query) {
+				hits.push(NodeHit { key, row, id: node.id().to_owned() });
+			}
+			let children: Vec<_> = doc.children(node).collect();
+			stack.extend(children.into_iter().rev());
+		}
+	}
+	hits
+}
+
+/// A node's own searchable text: its primary text and the text of its
+/// span props (`spans`, `head`, `label`, `detail`, `value`).
+fn node_text(node: &stencil_term::Node) -> String {
+	let mut text = node.text().to_owned();
+	for prop in ["spans", "head", "label", "detail", "value"] {
+		if let Some(spans) = node.prop(prop).and_then(Value::as_array) {
+			for t in spans
+				.iter()
+				.filter_map(|s| s.get("t").and_then(Value::as_str))
+			{
+				text.push_str(t);
+			}
+		}
+	}
+	text
+}
+
+// ---------------------------------------------------------------- play
+
+/// `surface-play "<file.jsonl>" [from <frame>] [until <frame>]` (see the
+/// module docs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Play {
+	/// The recording.
+	pub file:  PathBuf,
+	/// Start after this frame.
+	pub from:  Option<Mark>,
+	/// Stop after this frame.
+	pub until: Option<Mark>,
+}
+
+/// A frame of a recording: `<seq>` (the first frame with that sequence
+/// number, whatever its surface) or `<sf>#<seq>` (surface `sf`'s).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mark {
+	/// The surface's wire id, when given.
+	pub sf:  Option<String>,
+	/// The frame's sequence number.
+	pub seq: u64,
+}
+
+impl Mark {
+	/// `<seq>` or `<sf>#<seq>`.
+	fn parse(word: &str) -> Option<Self> {
+		match word.rsplit_once('#') {
+			Some((sf, seq)) => Some(Self { sf: Some(sf.to_owned()), seq: seq.parse().ok()? }),
+			None => Some(Self { sf: None, seq: word.parse().ok()? }),
+		}
+	}
+
+	/// Whether frame `body` is this one.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn is(&self, body: &Value) -> bool {
+		body.get("s").and_then(Value::as_u64) == Some(self.seq)
+			&& self
+				.sf
+				.as_deref()
+				.is_none_or(|sf| body.get("sf").and_then(Value::as_str) == Some(sf))
+	}
+}
+
+impl fmt::Display for Mark {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match &self.sf {
+			Some(sf) => write!(f, "{sf}#{}", self.seq),
+			None => write!(f, "{}", self.seq),
+		}
+	}
+}
+
+impl Play {
+	/// Parses the arguments after `surface-play`.
+	pub fn parse(words: &[&str], file: impl Fn(&str) -> PathBuf) -> Result<Self, String> {
+		const USAGE: &str = "surface-play takes a recording, then optionally from <frame> and until \
+		                     <frame> (<seq> or <sf>#<seq>)";
+		let (path, rest) = words.split_first().ok_or(USAGE)?;
+		let mut play = Self { file: file(path), from: None, until: None };
+		let mut rest = rest.iter();
+		while let Some(&word) = rest.next() {
+			let seq = rest.next().and_then(|s| Mark::parse(s)).ok_or(USAGE)?;
+			match word {
+				"from" => play.from = Some(seq),
+				"until" => play.until = Some(seq),
+				_ => return Err(String::from(USAGE)),
+			}
+		}
+		Ok(play)
+	}
+
+	/// Feeds the recording into the focused pane ([`feed`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		let text = std::fs::read_to_string(&self.file)
+			.map_err(|e| CommandError::Failed(format!("{}: {e}", self.file.display())))?;
+		let bytes =
+			replay(&text, self.from.as_ref(), self.until.as_ref()).map_err(CommandError::Failed)?;
+		let absent = app
+			.session
+			.focused()
+			.is_none_or(|pane| StandIn::of(pane) == StandIn::Absent);
+		if self.from.is_some() && absent {
+			return Err(CommandError::Failed(String::from(
+				"surface-play from <frame> continues a recording playing in the focused pane",
+			)));
+		}
+		feed(app, &bytes)
+	}
+}
+
+/// Feeds `bytes` into the focused pane as if its program printed them, once
+/// the stand-in runs there: restarts the pane as the stand-in first (see
+/// [`StandIn`]) and runs again once it listens.
+///
+/// # Errors
+/// No pane has focus.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn feed(app: &mut Tern, bytes: &[u8]) -> Result<Settle<Tern>, CommandError> {
+	let id = app
+		.session
+		.focus_id()
+		.ok_or_else(|| CommandError::Failed(String::from("no pane has focus")))?;
+	let pane = app
+		.session
+		.pane_mut(id)
+		.ok_or_else(|| CommandError::Failed(String::from("no pane has focus")))?;
+	match StandIn::of(pane) {
+		StandIn::Listening => {
+			if let Some(term) = pane.term.as_mut() {
+				term.screen_mut().feed(bytes);
+			}
+			// Fed bytes raise events (titles, surface changes) that only a
+			// poll applies, and the silent stand-in never wakes one.
+			app.session.poll();
+			app.render();
+			Ok(Settle::After(PLAYED_MS))
+		},
+		StandIn::Starting => Ok(Settle::Retry(listening)),
+		StandIn::Absent => {
+			pane.command = Some(String::from(STAND_IN));
+			app.session.restart(id);
+			Ok(Settle::Retry(listening))
+		},
+	}
+}
+
+/// Whether the focused pane is ready to play a recording.
+///
+/// A recording plays over a program that reads what the pane answers it
+/// (acks, `resize`/`visible` events, errors) as omp would. A shell would
+/// read them as typing and redraw its prompt over the anchor rows, so the
+/// pane is restarted as a block running the stand-in ([`STAND_IN`]) through
+/// the login shell, the way an agent block runs its command: no prompt,
+/// no shell integration, the same screen on every machine.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StandIn {
+	/// It runs, echo off, and reads: play.
+	Listening,
+	/// The pane was restarted as the stand-in, which has not set up yet.
+	Starting,
+	/// The pane runs something else.
+	Absent,
+}
+
+/// The stand-in: titles the pane `omp`, turns echo and line editing off
+/// (long answers never wait on a line), hides the cursor as omp does before
+/// its first frame, then reads its input into nothing until Ctrl+C. The
+/// cursor goes only after the terminal is set up, so a hidden cursor means
+/// it listens.
+#[cfg(not(target_arch = "wasm32"))]
+const STAND_IN: &str =
+	"stty -echo -icanon; printf '\\033]2;omp\\007\\033[?25l'; exec cat >/dev/null";
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StandIn {
+	/// Where `pane` is.
+	fn of(pane: &Pane) -> Self {
+		if pane.command.as_deref() != Some(STAND_IN) {
+			return Self::Absent;
+		}
+		let set_up = pane.alive()
+			&& pane
+				.term
+				.as_ref()
+				.is_some_and(|t| t.screen().cursor().is_none());
+		if set_up {
+			Self::Listening
+		} else {
+			Self::Starting
+		}
+	}
+}
+
+/// The focused pane's stand-in listens (a [`Settle::Retry`] condition).
+#[cfg(not(target_arch = "wasm32"))]
+fn listening(app: &Tern) -> bool {
+	app.session
+		.focus_id()
+		.and_then(|id| app.session.pane(id))
+		.is_some_and(|p| StandIn::of(p) == StandIn::Listening)
+}
+
+impl fmt::Display for Play {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "surface-play {:?}", self.file.display().to_string())?;
+		if let Some(from) = &self.from {
+			write!(f, " from {from}")?;
+		}
+		if let Some(until) = &self.until {
+			write!(f, " until {until}")?;
+		}
+		Ok(())
+	}
+}
+
+/// The terminal-bound bytes of a recording's `out` `o`/`t`/`f`/`x`/`b`
+/// messages after frame `from` and through frame `until`, each as
+/// `ESC _ tsp;<verb>[;<params>];<body> ESC \`, chunked past [`CHUNK`], and
+/// its `osc` lines as `ESC ] <body> BEL`. A blob recorded as its size only
+/// (`<N base64 chars>`) is left out.
+///
+/// # Errors
+/// A line that is not JSON.
+#[cfg(not(target_arch = "wasm32"))]
+fn replay(recording: &str, from: Option<&Mark>, until: Option<&Mark>) -> Result<Vec<u8>, String> {
+	let mut out = Vec::new();
+	let mut started = from.is_none();
+	let mut chunks = 0u32;
+	for (n, line) in recording
+		.lines()
+		.enumerate()
+		.filter(|(_, l)| !l.trim().is_empty())
+	{
+		let message: Value =
+			serde_json::from_str(line).map_err(|e| format!("line {}: {e}", n + 1))?;
+		let verb = message
+			.get("verb")
+			.and_then(Value::as_str)
+			.unwrap_or_default();
+		if message.get("dir").and_then(Value::as_str) != Some("out")
+			|| !matches!(verb, "o" | "t" | "f" | "x" | "b" | "osc")
+		{
+			continue;
+		}
+		let body = message.get("body").cloned().unwrap_or(Value::Null);
+		let frame = verb == "f";
+		if !started {
+			started = frame && from.is_some_and(|m| m.is(&body));
+			continue;
+		}
+		if verb == "osc" {
+			if let Some(osc) = body.as_str() {
+				out.extend_from_slice(b"\x1b]");
+				out.extend_from_slice(osc.as_bytes());
+				out.push(0x07);
+			}
+			continue;
+		}
+		let (params, payload) = if verb == "b" {
+			let Some(data) = body.as_str().filter(|b| !b.starts_with('<')) else {
+				continue;
+			};
+			let params: String = message
+				.get("params")
+				.and_then(Value::as_object)
+				.map(|p| {
+					p.iter()
+						.filter_map(|(k, v)| Some(format!(";{k}={}", v.as_str()?)))
+						.collect()
+				})
+				.unwrap_or_default();
+			(params, data.to_owned())
+		} else {
+			(String::new(), body.to_string())
+		};
+		if payload.len() <= CHUNK {
+			encode(&mut out, verb, &params, None, payload.as_bytes());
+		} else {
+			chunks += 1;
+			let id = format!("p{chunks}");
+			let parts: Vec<&[u8]> = payload.as_bytes().chunks(CHUNK).collect();
+			for (i, part) in parts.iter().enumerate() {
+				encode(&mut out, verb, &params, Some((&id, i + 1 < parts.len())), part);
+			}
+		}
+		if frame && until.is_some_and(|m| m.is(&body)) {
+			break;
+		}
+	}
+	Ok(out)
+}
+
+/// Appends one TSP message:
+/// `ESC _ tsp;<verb><params>[;c=<id>[;m=1]];<body> ESC \` (`params` is
+/// `;k=v…` or empty).
+#[cfg(not(target_arch = "wasm32"))]
+fn encode(out: &mut Vec<u8>, verb: &str, params: &str, chunk: Option<(&str, bool)>, body: &[u8]) {
+	out.extend_from_slice(b"\x1b_tsp;");
+	out.extend_from_slice(verb.as_bytes());
+	out.extend_from_slice(params.as_bytes());
+	if let Some((id, more)) = chunk {
+		out.extend_from_slice(format!(";c={id}").as_bytes());
+		if more {
+			out.extend_from_slice(b";m=1");
+		}
+	}
+	out.push(b';');
+	out.extend_from_slice(body);
+	out.extend_from_slice(b"\x1b\\");
+}
+
+/// A cell dimension as px.
+#[expect(clippy::cast_precision_loss, reason = "cell sizes are small")]
+const fn px(v: u32) -> f32 {
+	v as f32
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	const RECORDING: &str = r##"{"t":1,"dir":"out","verb":"o","body":{"id":"s:1","mode":"inline"}}
+{"t":1,"dir":"out","verb":"t","body":{"sf":"s:1","dark":{"accent":"#8abeb7"}}}
+{"t":2,"dir":"in","verb":"e","body":{"ev":"ack","sf":"s:1","s":1}}
+{"t":3,"dir":"out","verb":"f","body":{"sf":"s:1","s":1,"ops":[]}}
+{"t":4,"dir":"out","verb":"b","params":{"id":"x"},"body":"<4 base64 chars>"}
+{"t":4,"dir":"out","verb":"b","params":{"id":"y","mime":"image/png"},"body":"QUJD"}
+{"t":5,"dir":"out","verb":"f","body":{"sf":"s:1","s":2,"ops":[]}}
+{"t":6,"dir":"out","verb":"x","body":{"id":"s:1","keep":true}}
+"##;
+
+	fn verbs(bytes: &[u8]) -> Vec<String> {
+		String::from_utf8_lossy(bytes)
+			.split("\x1b_tsp;")
+			.skip(1)
+			.map(|m| m.split(';').next().unwrap_or_default().to_owned())
+			.collect()
+	}
+
+	#[test]
+	fn replays_only_what_the_program_sent_between_the_bounds() {
+		let all = replay(RECORDING, None, None).expect("replays");
+		// A blob kept as its size only is dropped; one with its data replays with
+		// its params.
+		assert_eq!(verbs(&all), ["o", "t", "f", "b", "f", "x"]);
+		assert!(String::from_utf8_lossy(&all).contains("\x1b_tsp;b;id=y;mime=image/png;QUJD\x1b\\"));
+		let mark = |w: &str| Mark::parse(w).expect("mark");
+		assert_eq!(verbs(&replay(RECORDING, None, Some(&mark("1"))).expect("replays")), [
+			"o", "t", "f"
+		]);
+		assert_eq!(verbs(&replay(RECORDING, None, Some(&mark("s:1#2"))).expect("replays")), [
+			"o", "t", "f", "b", "f"
+		]);
+		// Another surface's frame 1 never matches.
+		assert_eq!(verbs(&replay(RECORDING, None, Some(&mark("s:2#1"))).expect("replays")), [
+			"o", "t", "f", "b", "f", "x"
+		]);
+		// `from` continues after that frame, never reopening the surface.
+		assert_eq!(verbs(&replay(RECORDING, Some(&mark("1")), None).expect("replays")), [
+			"b", "f", "x"
+		]);
+		assert!(replay("not json", None, None).is_err());
+	}
+
+	#[test]
+	fn long_bodies_go_out_in_chunks_that_join_back() {
+		let text = "x".repeat(CHUNK * 2);
+		let line = json!({"dir": "out", "verb": "f", "body": {"sf": "s:1", "s": 1, "ops": [["text", "a", "append", text]]}});
+		let bytes = replay(&line.to_string(), None, None).expect("replays");
+		let messages: Vec<String> = String::from_utf8_lossy(&bytes)
+			.split("\x1b\\")
+			.filter(|m| !m.is_empty())
+			.map(str::to_owned)
+			.collect();
+		assert_eq!(messages.len(), 3);
+		assert!(messages[0].starts_with("\x1b_tsp;f;c=p1;m=1;"));
+		assert!(!messages[2].contains("m=1"));
+		let joined: String = messages
+			.iter()
+			.map(|m| {
+				let rest = m.strip_prefix("\x1b_tsp;f;c=p1;").unwrap_or_default();
+				rest.strip_prefix("m=1;").unwrap_or(rest)
+			})
+			.collect();
+		assert_eq!(serde_json::from_str::<Value>(&joined).ok(), Some(line["body"].clone()));
+	}
+
+	#[test]
+	fn parses_bounds_in_any_order() {
+		let file = |p: &str| PathBuf::from(p);
+		let play = Play::parse(&["a.jsonl", "until", "s:2#9", "from", "3"], file).expect("parses");
+		assert_eq!(play.from, Some(Mark { sf: None, seq: 3 }));
+		assert_eq!(play.until, Some(Mark { sf: Some(String::from("s:2")), seq: 9 }));
+		assert_eq!(play.to_string(), "surface-play \"a.jsonl\" from 3 until s:2#9");
+		assert!(Play::parse(&["a.jsonl", "until"], file).is_err());
+		assert!(Play::parse(&[], file).is_err());
+	}
+}

@@ -5,7 +5,7 @@
 //! grid or the cell size changes, and the visible rows are rescanned for
 //! Unicode placeholders before a frame is drawn.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use super::Screen;
 use crate::{

@@ -451,7 +451,8 @@ fn paint_image_tiles(
 		while x < x_end && count < MAX_TILES {
 			let r = gfx::Rect::new(x, y, tw, th);
 			if r.intersects(clip) {
-				e.scene.image(r, gfx::Radii::ZERO, id, 1.0);
+				e.scene
+					.image(r, gfx::Radii::ZERO, id, 1.0, gfx::Sampling::Linear);
 				count += 1;
 			}
 			x += tw;

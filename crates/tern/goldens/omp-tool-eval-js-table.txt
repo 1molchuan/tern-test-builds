@@ -1,0 +1,4 @@
+# JS eval with console.table: js badge, code section, then a native table (right-aligned numbers).
+ready
+surface-play "goldens/fixtures/omp-tool-eval-js-table.jsonl" until 4
+shot omp-tool-eval-js-table

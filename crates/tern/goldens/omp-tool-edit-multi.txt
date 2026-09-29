@@ -1,0 +1,4 @@
+# Edit across 3 files: one ring, one borderless section per file (path + counts), diffs without headers.
+ready
+surface-play "goldens/fixtures/omp-tool-edit-multi.jsonl" until 4
+shot omp-tool-edit-multi

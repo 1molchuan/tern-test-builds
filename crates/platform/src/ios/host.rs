@@ -1,0 +1,540 @@
+//! [`Host`]: the app's handle to its view, the view's layer and host
+//! services.
+
+use std::{ffi::c_void, path::Path, ptr::NonNull, sync::Arc};
+
+use dispatch2::{DispatchQueue, MainThreadBound};
+use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained};
+use objc2_quartz_core::CACurrentMediaTime;
+
+use super::{
+	app::StencilViewController, clipboard, dialog, keyrow::RowKey, menu, notify, share, shell,
+	system, uikit, view::StencilView, webview::WebViews,
+};
+use crate::{
+	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, Display, DragData, DragOps,
+	DropOp, HostError, Image, KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point,
+	Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewId,
+};
+
+/// Handle passed to every [`App`](crate::App) callback: the view, its
+/// `CAMetalLayer`, and host services (frame scheduling, text input and the
+/// key row, clipboard, menus, dialogs, sharing, web views, system
+/// services).
+///
+/// Main-thread only (it is only ever handed out on the main thread).
+pub struct Host {
+	/// The app's view.
+	view:       Retained<StencilView>,
+	/// The window's root view controller (presents sheets and alerts).
+	controller: Retained<StencilViewController>,
+	/// The view's embedded web views.
+	webviews:   WebViews,
+}
+
+impl Host {
+	/// Wraps the view and its controller.
+	pub(crate) const fn new(
+		view: Retained<StencilView>,
+		controller: Retained<StencilViewController>,
+	) -> Self {
+		Self { view, controller, webviews: WebViews::new() }
+	}
+
+	/// The `CAMetalLayer*` backing the view, for
+	/// `wgpu::SurfaceTargetUnsafe::CoreAnimationLayer`. Valid for the life of
+	/// the process.
+	pub fn metal_layer(&self) -> NonNull<c_void> {
+		NonNull::from(&*self.view.metal_layer()).cast()
+	}
+
+	/// Current view size in points: the window without the safe-area
+	/// insets (status bar, notch, home indicator) and the software keyboard.
+	pub fn size(&self) -> Size {
+		self.view.size()
+	}
+
+	/// Device pixels per point (the display's scale).
+	pub fn scale(&self) -> f64 {
+		self.view.scale()
+	}
+
+	/// Current time in seconds on the `CACurrentMediaTime` clock.
+	pub fn now(&self) -> f64 {
+		CACurrentMediaTime()
+	}
+
+	/// Requests a [`frame`](crate::App::frame) on the next display refresh.
+	pub fn request_frame(&mut self) {
+		self.view.request_frame();
+	}
+
+	/// Requests a frame after `seconds` (an earlier pending request wins).
+	pub fn request_frame_after(&mut self, seconds: f64) {
+		self.view.request_frame_after(seconds);
+	}
+
+	/// A handle other threads use to wake the app on the main thread
+	/// ([`App::wake`](crate::App::wake)).
+	pub fn proxy(&self) -> Proxy {
+		Proxy { view: Arc::new(MainThreadBound::new(self.view.clone(), self.view.mtm())) }
+	}
+
+	/// No-op: the system sizes an iOS app's window (the screen, or the
+	/// iPad window the user arranged).
+	pub const fn set_content_size(&mut self, _size: Size) {}
+
+	/// No-op: iOS windows have no material to trade for a blur.
+	pub const fn set_backdrop(&mut self, _backdrop: Backdrop) {}
+
+	/// Always `false`: iOS windows are not resized live by a pointer.
+	pub const fn live_resizing(&self) -> bool {
+		false
+	}
+
+	/// Always `false`: iOS windows have no full-screen mode of their own.
+	pub const fn is_fullscreen(&self) -> bool {
+		false
+	}
+
+	/// Always 0: there are no traffic lights.
+	pub const fn traffic_lights_inset(&self) -> f64 {
+		0.0
+	}
+
+	/// No-op: there is no titlebar.
+	pub const fn set_titlebar_height(&mut self, _height: f64) {}
+
+	/// No-op: touch screens show no cursor.
+	pub const fn set_cursor(&mut self, _cursor: Cursor) {}
+
+	/// No-op: the system moves iOS windows.
+	pub const fn begin_window_drag(&mut self) {}
+
+	/// No-op: there is no titlebar.
+	pub const fn titlebar_double_click(&mut self) {}
+
+	/// Focuses (`Some`, caret rect in view points) or blurs (`None`) text
+	/// input. While focused, typing, the software keyboard (shown once the
+	/// user touches the view) and IMEs arrive as
+	/// [`Event::Text`](crate::Event::Text),
+	/// [`Event::Preedit`](crate::Event::Preedit), keys and
+	/// [`Event::Command`](crate::Event::Command)s; the caret rect places the
+	/// IME candidates. Hardware keys arrive either way.
+	pub fn set_text_input(&mut self, caret: Option<Rect>) {
+		self.view.set_text_input(caret);
+	}
+
+	/// Sets the row of keys shown above the software keyboard (`None`:
+	/// none): keys a phone keyboard lacks, such as Escape, Tab, Control and
+	/// the arrows. A [`RowKey::Key`] arrives as
+	/// [`Event::Key`](crate::Event::Key) down and up, a [`RowKey::Text`] as
+	/// [`Event::Text`](crate::Event::Text); [`RowKey::Control`] holds Control
+	/// for the next key or character typed.
+	pub fn set_key_row(&mut self, keys: Option<Vec<RowKey>>) {
+		self.view.set_key_row(keys);
+	}
+
+	/// The color shown around the view: under the status bar, beside the
+	/// notch and under the home indicator (the status bar's text contrasts
+	/// with it). Call with the document's background; cheap when unchanged.
+	pub fn set_background(&mut self, color: stencil_color::Rgba) {
+		self.controller.set_background(color);
+	}
+
+	/// Plain text on the general pasteboard.
+	pub fn clipboard_text(&self) -> Option<String> {
+		clipboard::text()
+	}
+
+	/// Replaces the general pasteboard's contents with plain text.
+	pub fn set_clipboard_text(&mut self, text: &str) {
+		clipboard::set_text(text);
+	}
+
+	/// Every flavor on the general pasteboard: text, HTML (`public.html`),
+	/// the image (`public.png`) and file URLs.
+	pub fn clipboard(&self) -> ClipboardData {
+		clipboard::read()
+	}
+
+	/// Replaces the general pasteboard with `data`'s flavors, as one item
+	/// (empty data clears it).
+	pub fn set_clipboard(&mut self, data: &ClipboardData) {
+		clipboard::write(data);
+	}
+
+	/// Whether Reduce Motion is on (Settings → Accessibility → Motion);
+	/// changes arrive as [`Event::ReduceMotion`](crate::Event::ReduceMotion).
+	pub fn reduce_motion(&self) -> bool {
+		self.view.reduce_motion()
+	}
+
+	/// Whether the view's appearance is dark; changes arrive as
+	/// [`Event::Appearance`](crate::Event::Appearance).
+	pub fn dark_appearance(&self) -> bool {
+		self.view.dark_appearance()
+	}
+
+	/// Always `false`: the host has no accessibility adapter on iOS, so
+	/// [`Event::AccessibilityActive`](crate::Event::AccessibilityActive)
+	/// never arrives.
+	pub const fn accessibility_active(&self) -> bool {
+		false
+	}
+
+	/// Ignored: see [`accessibility_active`](Self::accessibility_active).
+	pub fn update_accessibility(&mut self, update: accesskit::TreeUpdate) {
+		drop(update);
+	}
+
+	/// The window menu (`None` removes it): iOS shows no menu bar, but its
+	/// accelerators apply to hardware keys the app leaves unconsumed.
+	pub fn set_menu(&mut self, menu: Option<&Menu>) {
+		self.view.set_menu(menu);
+	}
+
+	/// Shows `menu` as an action sheet pointing at `at` (view points; a
+	/// popover there on iPad): its actions, submenus as sheets of their
+	/// own, checked items marked, disabled ones dimmed. Delivers
+	/// [`Event::Menu`](crate::Event::Menu) for a chosen action (Edit roles
+	/// as [`Event::Command`](crate::Event::Command)), then
+	/// [`Event::MenuClosed`](crate::Event::MenuClosed).
+	pub fn popup_menu(&mut self, menu: &Menu, at: Point) {
+		menu::popup(&self.view, &self.controller, menu, at);
+	}
+
+	/// Dismisses the open menu sheet;
+	/// [`Event::MenuClosed`](crate::Event::MenuClosed) follows. No-op without
+	/// one.
+	pub fn close_popup_menu(&mut self) {
+		menu::close(&self.view);
+	}
+
+	/// No-op: iOS has no Dock.
+	pub const fn set_dock_menu(&mut self, _menu: Option<&Menu>) {}
+
+	/// No-op: iOS has no status items.
+	pub const fn set_tray(&mut self, _tray: Option<&Tray>) {}
+
+	/// No-op: the view takes no system drops, so no drag is ever asked
+	/// about.
+	pub const fn set_drop_operation(&mut self, _op: Option<DropOp>) {}
+
+	/// Ignored: the host starts no drags out of the view (touch drags stay
+	/// in the app).
+	pub const fn start_drag(
+		&mut self,
+		_data: &DragData,
+		_image: Option<(&Image, Point)>,
+		_allowed: DragOps,
+	) {
+	}
+
+	/// Shows a document picker (`UIDocumentPickerViewController`, copying
+	/// the chosen items into the app's temporary directory; folders are
+	/// opened in place). Answers with
+	/// [`DialogResult::Open`](crate::DialogResult::Open) (empty when
+	/// cancelled); filters and hidden files do not apply.
+	pub fn open_dialog(&mut self, dialog: &OpenDialog) -> DialogId {
+		dialog::open(&self.view, &self.controller, dialog)
+	}
+
+	/// Answers [`DialogResult::Save`](crate::DialogResult::Save) with `None`
+	/// at once: iOS has no dialog that names a path to write; use
+	/// [`save_file`](Self::save_file).
+	pub fn save_dialog(&mut self, dialog: &SaveDialog) -> DialogId {
+		dialog::save(&self.view, dialog)
+	}
+
+	/// Writes `contents` under the proposed name to a temporary file and
+	/// shows the export picker (`UIDocumentPickerViewController` exporting a
+	/// copy) to put it where the user chooses; answers with
+	/// [`DialogResult::Written`](crate::DialogResult::Written).
+	pub fn save_file(&mut self, dialog: &SaveDialog, contents: Contents) -> DialogId {
+		dialog::save_file(&self.view, &self.controller, dialog, contents)
+	}
+
+	/// Shows an alert (`UIAlertController`): the message as its title, the
+	/// detail as its message, the buttons in order (the cancel button in the
+	/// cancel style). A checkbox is not shown (its initial state is
+	/// reported). Answers with
+	/// [`DialogResult::Message`](crate::DialogResult::Message).
+	pub fn message_box(&mut self, message: &MessageBox) -> DialogId {
+		dialog::message(&self.view, &self.controller, message)
+	}
+
+	/// Opens `url` with the app that handles its scheme
+	/// (`openURL:options:completionHandler:`); a failure to open arrives
+	/// later as nothing (iOS answers asynchronously).
+	///
+	/// # Errors
+	/// When `url` is not a URL.
+	pub fn open_url(&mut self, url: &str) -> Result<(), HostError> {
+		shell::open_url(url)
+	}
+
+	/// Shows `path` in the Files app (its folder, for a file).
+	///
+	/// # Errors
+	/// When `path` does not exist.
+	pub fn open_path(&mut self, path: &Path) -> Result<(), HostError> {
+		shell::reveal(path)
+	}
+
+	/// Shows `path` in the Files app.
+	///
+	/// # Errors
+	/// When `path` does not exist.
+	pub fn reveal_path(&mut self, path: &Path) -> Result<(), HostError> {
+		shell::reveal(path)
+	}
+
+	/// Moves `path` to the app's trash (`trashItemAtURL:`, the free
+	/// [`trash`](crate::trash)).
+	///
+	/// # Errors
+	/// When the file manager refuses.
+	pub fn trash_path(&mut self, path: &Path) -> Result<(), HostError> {
+		crate::trash::trash_path(path)
+	}
+
+	/// Shows the share sheet (`UIActivityViewController`) for `data`,
+	/// pointing at `anchor` (a popover on iPad).
+	/// [`Event::ShareFinished`](crate::Event::ShareFinished) follows with the
+	/// activity type, or `None` when dismissed.
+	///
+	/// # Errors
+	/// [`HostError::Failed`] for empty `data`.
+	pub fn share(&mut self, data: &ShareData, anchor: Rect) -> Result<(), HostError> {
+		share::share(&self.view, &self.controller, data, anchor)
+	}
+
+	/// A warning haptic: phones have no system beep.
+	pub fn beep(&mut self) {
+		shell::beep();
+	}
+
+	/// Posts a notification (`UNUserNotificationCenter`), replacing one with
+	/// the same id; the first post asks for permission. Clicks arrive as
+	/// [`Event::NotificationClicked`](crate::Event::NotificationClicked).
+	///
+	/// # Errors
+	/// When the user turned notifications off for the app.
+	pub fn notify(&mut self, notification: &Notification) -> Result<(), HostError> {
+		notify::notify(&self.view, notification)
+	}
+
+	/// Removes the notification `id`, shown or pending.
+	pub fn remove_notification(&mut self, id: &str) {
+		notify::remove(id);
+	}
+
+	/// No-op: iOS apps cannot quit themselves (the system suspends and ends
+	/// them).
+	pub const fn quit(&mut self) {}
+
+	/// Shows `text` as the app icon's badge when it is a number (other
+	/// non-empty text shows 1; `None` or empty removes it). The badge needs
+	/// notification permission, which the first [`notify`](Self::notify)
+	/// asks for.
+	pub fn set_badge(&mut self, text: Option<&str>) {
+		system::set_badge(text);
+	}
+
+	/// No-op: iOS has no attention request.
+	pub const fn request_attention(&mut self, _critical: bool) {}
+
+	/// No-op: the app icon shows no progress.
+	pub const fn set_progress(&mut self, _progress: Progress) {}
+
+	/// Names the window (its scene's title: the iPad app switcher and window
+	/// menus).
+	pub fn set_title(&mut self, title: &str) {
+		self.controller.set_title(title);
+	}
+
+	/// No-op: iOS has no proxy icon.
+	pub const fn set_represented_path(&mut self, _path: Option<&Path>) {}
+
+	/// No-op: iOS has no edited dot.
+	pub const fn set_edited(&mut self, _edited: bool) {}
+
+	/// No-op: iOS keeps no recent documents per app.
+	pub const fn add_recent_document(&mut self, _path: &Path) {}
+
+	/// No-op: see [`add_recent_document`](Self::add_recent_document).
+	pub const fn clear_recent_documents(&mut self) {}
+
+	/// Global shortcuts do not exist on iOS.
+	///
+	/// # Errors
+	/// Always [`HostError::Unsupported`].
+	pub const fn register_global_shortcut(
+		&mut self,
+		_accelerator: Accelerator,
+	) -> Result<(), HostError> {
+		Err(HostError::Unsupported)
+	}
+
+	/// No-op: see [`register_global_shortcut`](Self::register_global_shortcut).
+	pub const fn unregister_global_shortcut(&mut self, _accelerator: Accelerator) {}
+
+	/// Always `None`: iOS does not tell apps how long the user has been idle.
+	pub const fn idle_seconds(&self) -> Option<f64> {
+		None
+	}
+
+	/// The view's tint color (the app's accent).
+	pub fn accent_color(&self) -> Option<stencil_color::Rgba> {
+		system::accent_color(&self.view)
+	}
+
+	/// The display the view is on: its bounds in points, the safe area as
+	/// the work area, and its scale.
+	pub fn displays(&self) -> Vec<Display> {
+		system::displays(&self.controller)
+	}
+
+	/// Always `None`: touch screens have no pointer between touches.
+	pub const fn cursor_position(&self) -> Option<Point> {
+		None
+	}
+
+	/// Keeps the display from dimming and locking while `Some`
+	/// (`idleTimerDisabled`); `None` lets it sleep again.
+	pub fn prevent_sleep(&mut self, keep: Option<KeepAwake>) {
+		let disabled = keep.is_some();
+		// SAFETY: `setIdleTimerDisabled:` takes a `BOOL`.
+		let _: () = unsafe { msg_send![&*uikit::application(), setIdleTimerDisabled: disabled] };
+	}
+
+	/// Embeds a web view (`WKWebView`) loading `url` (nothing while empty)
+	/// at `rect` (view points) over the app's view; its changes arrive as
+	/// [`Event::WebView`](crate::Event::WebView). iOS keeps every page in the
+	/// app's default website data store (`profile` is not honoured).
+	pub fn create_webview(&mut self, url: &str, rect: Rect, _profile: Option<&str>) -> WebViewId {
+		self.webviews.create(&self.view, url, rect)
+	}
+
+	/// Answers at once that iOS cannot drive pages
+	/// ([`WebCall`](crate::WebCall)).
+	pub fn webview_call(
+		&mut self,
+		_id: WebViewId,
+		_call: u64,
+		_op: crate::WebCall,
+	) -> Option<Result<crate::WebAnswer, String>> {
+		crate::webcall::unsupported()
+	}
+
+	/// Shows or hides web view `id` (a hidden one gives up focus).
+	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
+		self.webviews.set_visible(id, visible);
+	}
+
+	/// Loads `url` in web view `id`.
+	pub fn webview_navigate(&mut self, id: WebViewId, url: &str) {
+		self.webviews.navigate(id, url);
+	}
+
+	/// Moves web view `id` through its history, reloads or stops it.
+	pub fn webview_go(&mut self, id: WebViewId, nav: WebNav) {
+		self.webviews.go(id, nav);
+	}
+
+	/// Gives web view `id` keyboard focus, or hands it back to the app.
+	pub fn focus_webview(&mut self, id: WebViewId, on: bool) {
+		self.webviews.focus(id, on);
+	}
+
+	/// Removes web view `id`.
+	pub fn destroy_webview(&mut self, id: WebViewId) {
+		self.webviews.destroy(id);
+	}
+
+	/// Moves web view `id` to `rect` (view points) and, with `look` (the CSS
+	/// of the element it fills), restyles it in the same placement: a
+	/// clipping container with `alpha` and `userInteractionEnabled` (off
+	/// while the page takes no input, so touches reach the app's view), the
+	/// web view's layer corners, a `CAShapeLayer` mask for uneven corners
+	/// and holes, and a layer transform for a transformed page. iOS has no
+	/// wheel apart from touches: `look.wheel` follows them.
+	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
+		self.webviews.update(id, rect, look);
+	}
+
+	/// Stacks the web views in `order`, back to front
+	/// (`bringSubviewToFront:`; views it leaves out go behind).
+	pub fn order_webviews(&mut self, order: &[WebViewId]) {
+		self.webviews.order(&self.view, order);
+	}
+
+	/// Takes a still of web view `id`'s page, delivered as
+	/// [`WebViewEvent::Snapshot`](crate::WebViewEvent::Snapshot).
+	pub fn webview_snapshot(&mut self, id: WebViewId) {
+		self.webviews.snapshot(id);
+	}
+
+	/// Opens a Core Animation transaction without implicit animations for
+	/// this frame's web view placements (see the macOS host's).
+	pub fn begin_geometry(&mut self) {
+		objc2_quartz_core::CATransaction::begin();
+		objc2_quartz_core::CATransaction::setDisableActions(true);
+	}
+
+	/// Commits the transaction [`begin_geometry`](Self::begin_geometry)
+	/// opened.
+	pub fn commit_geometry(&mut self) {
+		objc2_quartz_core::CATransaction::commit();
+	}
+
+	/// Whether web views move in the same displayed frame as what the app
+	/// presents inside the geometry transaction: yes.
+	pub const fn webviews_in_step(&self) -> bool {
+		true
+	}
+
+	/// Whether a web view can show transformed: yes (a layer transform).
+	pub const fn webview_transforms(&self) -> bool {
+		true
+	}
+
+	/// Whether a web view can show translucent: yes (`alpha`).
+	pub const fn webview_alpha(&self) -> bool {
+		true
+	}
+
+	/// The `UITouch.timestamp` of the touches being delivered (seconds on
+	/// [`now`](Self::now)'s clock), `None` outside them.
+	pub fn event_time(&self) -> Option<f64> {
+		self.view.event_time()
+	}
+}
+
+/// Wakes the app on the main thread from any thread: each
+/// [`wake`](Self::wake) schedules one [`App::wake`](crate::App::wake) on the
+/// main dispatch queue.
+#[derive(Clone)]
+pub struct Proxy {
+	/// The app's view, only touched on the main thread.
+	view: Arc<MainThreadBound<Retained<StencilView>>>,
+}
+
+impl Proxy {
+	/// Schedules [`App::wake`](crate::App::wake) on the main thread.
+	pub fn wake(&self) {
+		let view = Arc::clone(&self.view);
+		DispatchQueue::main().exec_async(move || {
+			if let Some(mtm) = MainThreadMarker::new() {
+				view.get(mtm).wake();
+			}
+		});
+	}
+}
+
+impl std::fmt::Debug for Proxy {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("Proxy")
+	}
+}

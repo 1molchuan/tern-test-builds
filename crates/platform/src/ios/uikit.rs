@@ -1,0 +1,344 @@
+//! The slice of UIKit the host uses: class and protocol declarations for
+//! `msg_send!`, the framework's C functions and constants, and the
+//! geometry structs its selectors take.
+
+use std::ffi::{c_char, c_int};
+
+use objc2::{
+	ClassType, Encode, Encoding, RefEncode, extern_class, extern_protocol,
+	rc::Retained,
+	runtime::{Bool, NSObject, NSObjectProtocol},
+};
+use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
+use objc2_foundation::NSString;
+
+/// `UIEdgeInsets`: insets from each edge, in points.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UIEdgeInsets {
+	/// From the top edge.
+	pub top:    CGFloat,
+	/// From the left edge.
+	pub left:   CGFloat,
+	/// From the bottom edge.
+	pub bottom: CGFloat,
+	/// From the right edge.
+	pub right:  CGFloat,
+}
+
+// SAFETY: the layout matches UIKit's `UIEdgeInsets` (four `CGFloat`s).
+unsafe impl Encode for UIEdgeInsets {
+	const ENCODING: Encoding = Encoding::Struct("UIEdgeInsets", &[
+		CGFloat::ENCODING,
+		CGFloat::ENCODING,
+		CGFloat::ENCODING,
+		CGFloat::ENCODING,
+	]);
+}
+
+// SAFETY: a pointer to the struct encodes as a pointer to its encoding.
+unsafe impl RefEncode for UIEdgeInsets {
+	const ENCODING_REF: Encoding = Encoding::Pointer(&Self::ENCODING);
+}
+
+/// `UITouchType`.
+pub mod touch_type {
+	/// `UITouchTypePencil`: Apple Pencil.
+	pub const PENCIL: isize = 2;
+}
+
+/// `UIUserInterfaceStyleDark`.
+pub const INTERFACE_STYLE_DARK: isize = 2;
+/// `UIControlEventTouchUpInside`.
+pub const CONTROL_EVENT_TOUCH_UP_INSIDE: usize = 1 << 6;
+/// `UIControlStateNormal`.
+pub const CONTROL_STATE_NORMAL: usize = 0;
+/// `UIButtonTypeSystem`.
+pub const BUTTON_TYPE_SYSTEM: isize = 1;
+/// `UIInputViewStyleKeyboard`.
+pub const INPUT_VIEW_STYLE_KEYBOARD: isize = 1;
+/// `UIAlertControllerStyleActionSheet`.
+pub const ALERT_STYLE_ACTION_SHEET: isize = 0;
+/// `UIAlertControllerStyleAlert`.
+pub const ALERT_STYLE_ALERT: isize = 1;
+/// `UIAlertActionStyleDefault`.
+pub const ACTION_STYLE_DEFAULT: isize = 0;
+/// `UIAlertActionStyleCancel`.
+pub const ACTION_STYLE_CANCEL: isize = 1;
+/// `UITextAutocorrectionTypeNo` (also `UITextSpellCheckingTypeNo`,
+/// `UITextSmartQuotesTypeNo`, `UITextSmartDashesTypeNo` and
+/// `UITextSmartInsertDeleteTypeNo`: 1 in every one of those enums).
+pub const TRAIT_NO: isize = 1;
+/// `UITextAutocapitalizationTypeNone`.
+pub const AUTOCAPITALIZATION_NONE: isize = 0;
+/// `UIKeyboardAppearanceDark`.
+pub const KEYBOARD_APPEARANCE_DARK: isize = 1;
+/// `UIKeyboardAppearanceLight`.
+pub const KEYBOARD_APPEARANCE_LIGHT: isize = 2;
+/// `UITextLayoutDirectionRight`.
+pub const LAYOUT_DIRECTION_RIGHT: isize = 2;
+/// `UITextLayoutDirectionLeft`.
+pub const LAYOUT_DIRECTION_LEFT: isize = 3;
+/// `UITextLayoutDirectionUp`.
+pub const LAYOUT_DIRECTION_UP: isize = 4;
+/// `NSWritingDirectionLeftToRight`.
+pub const WRITING_DIRECTION_LTR: isize = 0;
+/// `UIStatusBarStyleDarkContent`: dark glyphs on a light page.
+pub const STATUS_BAR_DARK_CONTENT: isize = 3;
+/// `UIStatusBarStyleLightContent`: light glyphs on a dark page.
+pub const STATUS_BAR_LIGHT_CONTENT: isize = 1;
+/// `UINotificationFeedbackTypeWarning`.
+pub const FEEDBACK_WARNING: isize = 1;
+
+#[link(name = "UIKit", kind = "framework")]
+unsafe extern "C" {
+	/// Creates the application object and runs its event loop; never
+	/// returns.
+	pub fn UIApplicationMain(
+		argc: c_int,
+		argv: *mut *mut c_char,
+		principal: Option<&NSString>,
+		delegate: Option<&NSString>,
+	) -> c_int;
+
+	/// Whether Settings → Accessibility → Motion → Reduce Motion is on.
+	pub safe fn UIAccessibilityIsReduceMotionEnabled() -> Bool;
+
+	/// Posted when Reduce Motion changes.
+	pub static UIAccessibilityReduceMotionStatusDidChangeNotification: &'static NSString;
+	/// Posted before the software keyboard (or its accessory bar) moves.
+	pub static UIKeyboardWillChangeFrameNotification: &'static NSString;
+	/// The keyboard's end frame (an `NSValue` of a `CGRect` in screen
+	/// coordinates) in that notification.
+	pub static UIKeyboardFrameEndUserInfoKey: &'static NSString;
+}
+
+// `UTType`, looked up by name for the document pickers.
+#[link(name = "UniformTypeIdentifiers", kind = "framework")]
+unsafe extern "C" {}
+
+extern_class!(
+	/// `UIResponder`.
+	#[unsafe(super(NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIResponder;
+);
+
+extern_class!(
+	/// `UIView`.
+	#[unsafe(super(UIResponder, NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIView;
+);
+
+extern_class!(
+	/// `UIInputView`: a view styled like the keyboard behind it.
+	#[unsafe(super(UIView, UIResponder, NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIInputView;
+);
+
+extern_class!(
+	/// `UIControl`.
+	#[unsafe(super(UIView, UIResponder, NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIControl;
+);
+
+extern_class!(
+	/// `UIButton`.
+	#[unsafe(super(UIControl, UIView, UIResponder, NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIButton;
+);
+
+extern_class!(
+	/// `UIWindow`.
+	#[unsafe(super(UIView, UIResponder, NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIWindow;
+);
+
+extern_class!(
+	/// `UIViewController`.
+	#[unsafe(super(UIResponder, NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIViewController;
+);
+
+extern_class!(
+	/// `UIApplication`.
+	#[unsafe(super(UIResponder, NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIApplication;
+);
+
+extern_class!(
+	/// `UIScene`.
+	#[unsafe(super(UIResponder, NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIScene;
+);
+
+extern_class!(
+	/// `UIWindowScene`.
+	#[unsafe(super(UIScene, UIResponder, NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIWindowScene;
+);
+
+extern_class!(
+	/// `UIScreen`.
+	#[unsafe(super(NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIScreen;
+);
+
+extern_class!(
+	/// `UITouch`.
+	#[unsafe(super(NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UITouch;
+);
+
+extern_class!(
+	/// `UIPress`: a hardware key going down or up.
+	#[unsafe(super(NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIPress;
+);
+
+extern_class!(
+	/// `UIKey`: the key of a [`UIPress`].
+	#[unsafe(super(NSObject))]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIKey;
+);
+
+extern_class!(
+	/// `UIColor`.
+	#[unsafe(super(NSObject))]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIColor;
+);
+
+extern_class!(
+	/// `UITextPosition`.
+	#[unsafe(super(NSObject))]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UITextPosition;
+);
+
+extern_class!(
+	/// `UITextRange`.
+	#[unsafe(super(NSObject))]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UITextRange;
+);
+
+extern_class!(
+	/// `UIPasteboard`.
+	#[unsafe(super(NSObject))]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIPasteboard;
+);
+
+extern_class!(
+	/// `UIAlertController`.
+	#[unsafe(super(UIViewController, UIResponder, NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIAlertController;
+);
+
+extern_class!(
+	/// `UIDocumentPickerViewController`.
+	#[unsafe(super(UIViewController, UIResponder, NSObject))]
+	#[thread_kind = objc2::MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UIDocumentPickerViewController;
+);
+
+extern_protocol!(
+	/// `UITextInputTraits`: keyboard behaviour of a text-input responder.
+	pub unsafe trait UITextInputTraits: NSObjectProtocol {}
+);
+
+extern_protocol!(
+	/// `UIKeyInput`: a responder the software keyboard types into.
+	pub unsafe trait UIKeyInput: UITextInputTraits {}
+);
+
+extern_protocol!(
+	/// `UITextInput`: a responder with marked text (IME composition).
+	pub unsafe trait UITextInput: UIKeyInput {}
+);
+
+extern_protocol!(
+	/// `UIApplicationDelegate`.
+	pub unsafe trait UIApplicationDelegate: NSObjectProtocol {}
+);
+
+extern_protocol!(
+	/// `UISceneDelegate`.
+	pub unsafe trait UISceneDelegate: NSObjectProtocol {}
+);
+
+extern_protocol!(
+	/// `UIWindowSceneDelegate`.
+	pub unsafe trait UIWindowSceneDelegate: UISceneDelegate {}
+);
+
+extern_protocol!(
+	/// `UIDocumentPickerDelegate`.
+	pub unsafe trait UIDocumentPickerDelegate: NSObjectProtocol {}
+);
+
+/// `[UIApplication sharedApplication]`.
+pub fn application() -> Retained<UIApplication> {
+	// SAFETY: a class method without arguments returning the singleton.
+	unsafe { objc2::msg_send![UIApplication::class(), sharedApplication] }
+}
+
+/// `[UIScreen mainScreen]`.
+pub fn main_screen() -> Retained<UIScreen> {
+	// SAFETY: a class method without arguments returning the main screen.
+	unsafe { objc2::msg_send![UIScreen::class(), mainScreen] }
+}
+
+/// `view.bounds`.
+pub fn bounds(view: &UIView) -> CGRect {
+	// SAFETY: `bounds` takes nothing and returns a `CGRect`.
+	unsafe { objc2::msg_send![view, bounds] }
+}
+
+/// `view.frame = frame`.
+pub fn set_frame(view: &UIView, frame: CGRect) {
+	// SAFETY: `setFrame:` takes a `CGRect`.
+	unsafe { objc2::msg_send![view, setFrame: frame] }
+}
+
+/// A `UIColor` from straight-alpha sRGB.
+pub fn color(rgba: stencil_color::Rgba) -> Retained<UIColor> {
+	let [r, g, b, a] = rgba.0.map(CGFloat::from);
+	// SAFETY: `colorWithRed:green:blue:alpha:` takes four `CGFloat`s in 0–1.
+	unsafe { objc2::msg_send![UIColor::class(), colorWithRed: r, green: g, blue: b, alpha: a] }
+}
+
+/// `CGRect` from origin and size components.
+pub const fn rect(x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) -> CGRect {
+	CGRect { origin: CGPoint { x, y }, size: CGSize { width, height } }
+}

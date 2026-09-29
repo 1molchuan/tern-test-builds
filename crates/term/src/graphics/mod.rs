@@ -17,12 +17,10 @@ mod placeholder;
 mod placement;
 mod reply;
 
-use std::{
-	sync::Arc,
-	time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use stencil_color::{Rgba, Rgba8};
+use web_time::Instant;
 
 pub use self::{
 	command::ParseError,

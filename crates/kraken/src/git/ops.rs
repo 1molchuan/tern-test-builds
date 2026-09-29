@@ -35,6 +35,14 @@ pub enum Op {
 		/// Picked rows.
 		lines: Vec<LineSel>,
 	},
+	/// Stage one change of a file being edited: `hunk` is a unified-diff
+	/// hunk (`@@ … @@` and its lines) against the file's index entry.
+	StageHunk {
+		/// The file.
+		path: String,
+		/// The hunk.
+		hunk: String,
+	},
 	/// Revert only the picked rows of a file's unstaged diff in the worktree.
 	DiscardLines {
 		/// The file.
@@ -265,6 +273,10 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 		Op::StageLines { path, lines } => {
 			crate::git::lines::stage(repo, path, lines)?;
 			Ok(toast(format!("Staged {} in {path}", count(lines.len(), "line"))))
+		},
+		Op::StageHunk { path, hunk } => {
+			crate::git::lines::stage_hunk(repo, path, hunk)?;
+			Ok(toast(format!("Staged a change in {path}")))
 		},
 		Op::UnstageLines { path, lines } => {
 			crate::git::lines::unstage(repo, path, lines)?;

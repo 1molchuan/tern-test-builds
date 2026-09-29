@@ -1,0 +1,872 @@
+//! Editing operations as pure functions: each takes the text, the
+//! selections and what it needs about the file ([`Ctx`]) and returns the
+//! [`Transaction`] to apply (one change set for every caret, the carets
+//! after it), or a caret move when nothing changes (typing over a closer).
+//! The view applies the result to its document; these functions never touch
+//! the UI, so they are tested directly.
+//!
+//! Semantics (plan §4.4.2):
+//!
+//! - Typing replaces every selection; brackets and quotes auto-close when
+//!   the caret is not inside a string or comment token and the next
+//!   character is a blank, a closer or the line's end (quotes also not
+//!   after a word character), wrap a non-empty selection, and are typed
+//!   over when the next character is the closer.
+//! - ⌫/⌦ delete a grapheme (⌫ inside an empty pair deletes both), ⌥ a
+//!   word, ⌘⌫ to the line start (at column 0: the line break before).
+//! - ⏎ keeps the indentation, adds a level after `{ ( [ :` and splits
+//!   `{|}` into three lines; it inserts the file's line ending.
+//! - Tab inserts an indent unit at a caret (to the next multiple for
+//!   spaces), indents the lines of a selection; ⇧Tab outdents.
+//! - ⌥↑/↓ move the selected lines; ⌥⇧↑/↓ duplicate them.
+//! - ⌘/ toggles the grammar's line comment (block comment when the grammar
+//!   has only that).
+//! - Pasting N lines into N carets puts one line at each; pasted line
+//!   endings become the file's.
+
+use std::{ops::Range, sync::Arc};
+
+use smallvec::SmallVec;
+use stencil_textbuf::{Bias, ChangeSet, EditKind, Rope, Selection, Selections, Transaction};
+
+use super::cells::{Clusters, advance};
+
+/// What the operations need besides the text and the selections.
+pub struct Ctx<'a> {
+	/// The text.
+	pub text:     &'a Rope,
+	/// The selections before.
+	pub sels:     &'a Selections,
+	/// One indentation level.
+	pub unit:     &'a str,
+	/// Tab stops every this many cells.
+	pub tab:      u32,
+	/// The line ending Enter inserts.
+	pub eol:      &'a str,
+	/// The grammar's line comment token.
+	pub line_cmt: Option<&'a str>,
+	/// The grammar's block comment tokens.
+	pub block:    Option<(&'a str, &'a str)>,
+	/// Whether byte `at` sits inside a string or comment token.
+	pub quoted:   &'a dyn Fn(usize) -> bool,
+	/// The time (ms) the edit happens at.
+	pub now:      f64,
+}
+
+/// What an operation produced.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+	/// An edit to apply.
+	Edit(Transaction),
+	/// Only the carets move.
+	Move(Selections),
+	/// Nothing to do.
+	None,
+}
+
+impl Ctx<'_> {
+	/// A transaction of `changes` from the current selections to `after`.
+	fn tx(&self, changes: ChangeSet, after: Selections, kind: EditKind) -> Outcome {
+		if changes.is_empty() {
+			return if after.same_ranges(self.sels) { Outcome::None } else { Outcome::Move(after) };
+		}
+		Outcome::Edit(Transaction { changes, before: self.sels.clone(), after, kind, at_ms: self.now })
+	}
+
+	/// The char at byte `at` (`None` at the end or a line break).
+	fn char_at(&self, at: usize) -> Option<char> {
+		self.text.chars_at(at).next().filter(|&c| c != '\n' && c != '\r')
+	}
+
+	/// The char before byte `at`.
+	fn char_before(&self, at: usize) -> Option<char> {
+		self.text.chars_before(at).next().filter(|&c| c != '\n' && c != '\r')
+	}
+
+	/// The primary index.
+	fn primary(&self) -> usize {
+		self.sels.primary_index()
+	}
+}
+
+/// The closer of an auto-closing opener.
+const fn closer(c: char) -> Option<char> {
+	match c {
+		'(' => Some(')'),
+		'[' => Some(']'),
+		'{' => Some('}'),
+		'"' => Some('"'),
+		'\'' => Some('\''),
+		'`' => Some('`'),
+		_ => None,
+	}
+}
+
+/// Whether `c` closes a pair.
+const fn is_closer(c: char) -> bool {
+	matches!(c, ')' | ']' | '}' | '"' | '\'' | '`')
+}
+
+/// Whether `c` belongs to a word (quotes after it are apostrophes).
+fn is_word(c: char) -> bool {
+	c.is_alphanumeric() || c == '_'
+}
+
+/// Types `s` at every selection (see the module docs for pairs).
+pub fn insert(cx: &Ctx<'_>, s: &str) -> Outcome {
+	let typed = single_char(s);
+	// Typing over a closer: every caret sits before it.
+	if let Some(c) = typed
+		&& is_closer(c)
+		&& cx.sels.iter().all(|sel| sel.is_empty() && cx.char_at(sel.head) == Some(c))
+	{
+		let mut after = cx.sels.clone();
+		after.transform(|sel| Selection::caret(sel.head + c.len_utf8()));
+		return Outcome::Move(after);
+	}
+	let pair = typed.and_then(|c| closer(c).map(|close| (c, close)));
+	let mut b = ChangeSet::builder(cx.text.len());
+	let mut carets: SmallVec<[Selection; 1]> = SmallVec::new();
+	let mut shift = 0isize;
+	for sel in cx.sels {
+		let r = sel.range();
+		let at = |pos: usize| (pos as isize + shift) as usize;
+		match pair {
+			// Wrap a selection in the pair.
+			Some((open, close)) if !sel.is_empty() => {
+				let (o, c) = (open.len_utf8(), close.len_utf8());
+				b.insert(r.start, open.encode_utf8(&mut [0; 4]).to_owned());
+				b.insert(r.end, close.encode_utf8(&mut [0; 4]).to_owned());
+				carets.push(Selection::new(at(r.start) + o, at(r.end) + o).with_range(at(r.start) + o, at(r.end) + o));
+				shift += (o + c) as isize;
+			},
+			Some((open, close)) if pairs_here(cx, r.start, open) => {
+				let mut both = String::with_capacity(8);
+				both.push(open);
+				both.push(close);
+				b.replace(r.clone(), both);
+				carets.push(Selection::caret(at(r.start) + open.len_utf8()));
+				shift += (open.len_utf8() + close.len_utf8()) as isize - r.len() as isize;
+			},
+			_ => {
+				b.replace(r.clone(), s.to_owned());
+				carets.push(Selection::caret(at(r.start) + s.len()));
+				shift += s.len() as isize - r.len() as isize;
+			},
+		}
+	}
+	let changes = b.finish();
+	cx.tx(changes, Selections::new(carets, cx.primary()), EditKind::Insert)
+}
+
+/// Whether typing `open` at caret `at` should insert the pair.
+fn pairs_here(cx: &Ctx<'_>, at: usize, open: char) -> bool {
+	if (cx.quoted)(at) && at > 0 && (cx.quoted)(at - 1) {
+		return false;
+	}
+	let next_ok = cx.char_at(at).is_none_or(|c| c.is_whitespace() || matches!(c, ')' | ']' | '}' | ',' | ';' | ':'));
+	let quote = matches!(open, '"' | '\'' | '`');
+	next_ok && !(quote && cx.char_before(at).is_some_and(|c| is_word(c) || c == open))
+}
+
+/// The one char `s` holds.
+fn single_char(s: &str) -> Option<char> {
+	let mut chars = s.chars();
+	let c = chars.next()?;
+	chars.next().is_none().then_some(c)
+}
+
+/// How far a deletion reaches from a caret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+	/// One grapheme (`prev`/`next` boundaries given by the caller).
+	Grapheme,
+	/// A word.
+	Word,
+	/// To the line's start (⌘⌫).
+	LineStart,
+	/// To the line's end (⌃K).
+	LineEnd,
+}
+
+/// Deletes backward (`forward` false) or forward from every caret by
+/// `reach`; selections delete themselves. `step(at, forward, reach)` gives
+/// the boundary a caret reaches.
+pub fn delete(cx: &Ctx<'_>, forward: bool, reach: Reach, step: &dyn Fn(usize, bool, Reach) -> usize) -> Outcome {
+	let mut b = ChangeSet::builder(cx.text.len());
+	let mut carets: SmallVec<[Selection; 1]> = SmallVec::new();
+	let mut shift = 0isize;
+	let mut last_end = 0;
+	for sel in cx.sels {
+		let mut r = sel.range();
+		if sel.is_empty() {
+			let to = step(sel.head, forward, reach);
+			r = if forward { sel.head..to.max(sel.head) } else { to.min(sel.head)..sel.head };
+			// ⌫ inside an empty auto-closed pair takes the closer too.
+			if !forward
+				&& reach == Reach::Grapheme
+				&& r.len() == 1
+				&& let (Some(open), Some(next)) = (cx.char_at(r.start), cx.char_at(sel.head))
+				&& closer(open) == Some(next)
+			{
+				r.end += next.len_utf8();
+			}
+		}
+		// Deletions of neighbouring carets may overlap: clip.
+		r.start = r.start.max(last_end);
+		r.end = r.end.max(r.start);
+		last_end = r.end;
+		b.delete(r.clone());
+		carets.push(Selection::caret((r.start as isize + shift) as usize));
+		shift -= r.len() as isize;
+	}
+	cx.tx(b.finish(), Selections::new(carets, cx.primary()), EditKind::Delete)
+}
+
+/// The indentation (leading blanks) of the line holding `at`, up to `at`.
+fn indentation(text: &Rope, at: usize) -> Range<usize> {
+	let start = text.line_to_byte(text.byte_to_line(at));
+	let mut end = start;
+	for c in text.chars_at(start) {
+		if end >= at || !(c == ' ' || c == '\t') {
+			break;
+		}
+		end += 1;
+	}
+	start..end
+}
+
+/// ⏎ at every selection (see the module docs).
+pub fn newline(cx: &Ctx<'_>) -> Outcome {
+	let mut b = ChangeSet::builder(cx.text.len());
+	let mut carets: SmallVec<[Selection; 1]> = SmallVec::new();
+	let mut shift = 0isize;
+	for sel in cx.sels {
+		let r = sel.range();
+		let ind = indentation(cx.text, r.start);
+		let indent = cx.text.text(ind.clone());
+		// The char before the caret, skipping blanks.
+		let before = cx.text.chars_before(r.start).find(|&c| c != ' ' && c != '\t');
+		let before = before.filter(|&c| c != '\n' && c != '\r');
+		let opens = before.is_some_and(|c| matches!(c, '{' | '(' | '[' | ':'));
+		let after = cx.char_at(r.end);
+		let splits = opens && before.and_then(closer).is_some() && after == before.and_then(closer);
+		let mut s = String::with_capacity(cx.eol.len() * 2 + indent.len() * 2 + cx.unit.len());
+		s.push_str(cx.eol);
+		s.push_str(&indent);
+		if opens {
+			s.push_str(cx.unit);
+		}
+		let caret = s.len();
+		if splits {
+			s.push_str(cx.eol);
+			s.push_str(&indent);
+		}
+		let len = s.len();
+		b.replace(r.clone(), s);
+		carets.push(Selection::caret((r.start as isize + shift) as usize + caret));
+		shift += len as isize - r.len() as isize;
+	}
+	cx.tx(b.finish(), Selections::new(carets, cx.primary()), EditKind::Insert)
+}
+
+/// The document lines a selection touches (a selection ending at a line's
+/// start leaves that line out).
+fn touched(text: &Rope, sel: &Selection) -> Range<usize> {
+	let first = text.byte_to_line(sel.start());
+	let mut last = text.byte_to_line(sel.end());
+	if last > first && text.line_to_byte(last) == sel.end() {
+		last -= 1;
+	}
+	first..last + 1
+}
+
+/// Merged blocks of lines the selections touch, in order.
+fn blocks(cx: &Ctx<'_>) -> SmallVec<[Range<usize>; 4]> {
+	let mut out: SmallVec<[Range<usize>; 4]> = SmallVec::new();
+	for sel in cx.sels {
+		let lines = touched(cx.text, sel);
+		match out.last_mut() {
+			Some(last) if lines.start <= last.end => last.end = last.end.max(lines.end),
+			_ => out.push(lines),
+		}
+	}
+	out
+}
+
+/// Tab (`outdent` false) or ⇧Tab: indent a caret's position, or indent /
+/// outdent every touched line.
+pub fn indent(cx: &Ctx<'_>, outdent: bool) -> Outcome {
+	if !outdent && cx.sels.iter().all(Selection::is_empty) {
+		let mut b = ChangeSet::builder(cx.text.len());
+		for sel in cx.sels {
+			let unit = if cx.unit == "\t" {
+				"\t".to_owned()
+			} else {
+				// Spaces to the next multiple of the unit.
+				let width = cx.unit.len() as u32;
+				let start = cx.text.line_to_byte(cx.text.byte_to_line(sel.head));
+				let col = display_col(&cx.text.text(start..sel.head), cx.tab);
+				" ".repeat((width - col % width) as usize)
+			};
+			b.insert(sel.head, unit);
+		}
+		let changes = b.finish();
+		let mut after = cx.sels.clone();
+		after.map(&changes);
+		return cx.tx(changes, after, EditKind::Insert);
+	}
+	let mut b = ChangeSet::builder(cx.text.len());
+	for lines in blocks(cx) {
+		for line in lines {
+			let start = cx.text.line_to_byte(line);
+			let range = cx.text.line_range(line);
+			if outdent {
+				let lead = leading(cx.text, line);
+				let s = cx.text.text(lead.clone());
+				let n = if s.starts_with('\t') {
+					1
+				} else {
+					s.bytes().take_while(|&b| b == b' ').count().min(cx.unit.len().max(1))
+				};
+				if n > 0 {
+					b.delete(start..start + n);
+				}
+			} else if !range.is_empty() {
+				b.insert(start, cx.unit.to_owned());
+			}
+		}
+	}
+	let changes = b.finish();
+	// Selections grow with their lines: a caret at a line's start moves
+	// with the indent.
+	let mut after = cx.sels.clone();
+	after.transform(|sel| {
+		let bias_a = Bias::After;
+		Selection { anchor: changes.map(sel.anchor, bias_a), head: changes.map(sel.head, Bias::After), goal: None }
+	});
+	cx.tx(changes, after, EditKind::Replace)
+}
+
+/// The leading blanks of line `line`.
+fn leading(text: &Rope, line: usize) -> Range<usize> {
+	let range = text.line_range(line);
+	let mut end = range.start;
+	for c in text.chars_at(range.start) {
+		if end >= range.end || !(c == ' ' || c == '\t') {
+			break;
+		}
+		end += c.len_utf8();
+	}
+	range.start..end
+}
+
+/// Display columns `s` covers (tabs expanded).
+fn display_col(s: &str, tab: u32) -> u32 {
+	let mut col = 0;
+	for (_, cluster) in Clusters::from(s, 0) {
+		col += advance(cluster, col, tab);
+	}
+	col
+}
+
+/// ⌥↑ (`down` false) / ⌥↓: moves each block of touched lines past its
+/// neighbour.
+pub fn move_lines(cx: &Ctx<'_>, down: bool) -> Outcome {
+	let text = cx.text;
+	let last = text.len_lines() - 1;
+	let blocks = blocks(cx);
+	if blocks.iter().any(|b| if down { b.end > last } else { b.start == 0 }) {
+		return Outcome::None;
+	}
+	let mut b = ChangeSet::builder(text.len());
+	let mut deltas: SmallVec<[(Range<usize>, isize); 4]> = SmallVec::new();
+	for lines in &blocks {
+		// The block and its neighbour as whole lines (the last line has no
+		// terminator: join with the file's line ending).
+		let (a, z) = if down { (lines.start, lines.end) } else { (lines.start - 1, lines.end - 1) };
+		let block_text = whole_lines(text, lines.start, lines.end - 1);
+		let other = if down { whole_lines(text, z, z) } else { whole_lines(text, a, a) };
+		let span = text.line_to_byte(a)..text.line_range(if down { z } else { lines.end - 1 }).end;
+		let moved = if down { join(cx, &other, &block_text) } else { join(cx, &block_text, &other) };
+		b.replace(span.clone(), moved);
+		let block_start = text.line_to_byte(lines.start);
+		let block_end = text.line_range(lines.end - 1).end;
+		let d = if down { other.len() as isize + cx.eol.len() as isize } else { -(other.len() as isize + cx.eol.len() as isize) };
+		deltas.push((block_start..block_end + text.line_end_len(lines.end - 1), d));
+	}
+	let changes = b.finish();
+	let mut after = cx.sels.clone();
+	after.transform(|sel| {
+		let shift = |pos: usize| {
+			deltas
+				.iter()
+				.find(|(r, _)| r.contains(&pos) || r.end == pos && pos == text.len())
+				.map_or(pos, |(_, d)| (pos as isize + d) as usize)
+		};
+		Selection { anchor: shift(sel.anchor), head: shift(sel.head), goal: sel.goal }
+	});
+	cx.tx(changes, after, EditKind::Replace)
+}
+
+/// Lines `a..=z` without the last terminator.
+fn whole_lines(text: &Rope, a: usize, z: usize) -> String {
+	text.text(text.line_to_byte(a)..text.line_range(z).end).into_owned()
+}
+
+/// `first`, the file's line ending, `second`.
+fn join(cx: &Ctx<'_>, first: &str, second: &str) -> String {
+	let mut s = String::with_capacity(first.len() + second.len() + cx.eol.len());
+	s.push_str(first);
+	s.push_str(cx.eol);
+	s.push_str(second);
+	s
+}
+
+/// ⌥⇧↑ (`down` false) / ⌥⇧↓: duplicates each block of touched lines; the
+/// selections end on the lower copy for ↓, the upper for ↑.
+pub fn duplicate_lines(cx: &Ctx<'_>, down: bool) -> Outcome {
+	let text = cx.text;
+	let mut b = ChangeSet::builder(text.len());
+	// Each block: its byte span and the bytes its copy adds.
+	let mut added: SmallVec<[(Range<usize>, usize); 4]> = SmallVec::new();
+	for lines in blocks(cx) {
+		let block = whole_lines(text, lines.start, lines.end - 1);
+		let start = text.line_to_byte(lines.start);
+		let end = text.line_range(lines.end - 1).end;
+		let mut s = String::with_capacity(block.len() + cx.eol.len());
+		s.push_str(cx.eol);
+		s.push_str(&block);
+		added.push((start..end, s.len()));
+		b.insert(end, s);
+	}
+	let changes = b.finish();
+	let mut after = cx.sels.clone();
+	after.transform(|sel| {
+		let map = |pos: usize| {
+			let mut out = pos;
+			for (span, n) in &added {
+				// Blocks before shift it; its own block moves it to the copy
+				// on ↓ (the copy goes below).
+				if span.end < pos || (down && span.contains(&pos)) || (down && span.end == pos) {
+					out += n;
+				}
+			}
+			out
+		};
+		Selection { anchor: map(sel.anchor), head: map(sel.head), goal: sel.goal }
+	});
+	cx.tx(changes, after, EditKind::Replace)
+}
+
+/// ⌘/: toggles line comments on the touched lines (block comments around
+/// each selection when the grammar has no line comment).
+pub fn toggle_comment(cx: &Ctx<'_>) -> Outcome {
+	let text = cx.text;
+	let mut b = ChangeSet::builder(text.len());
+	if let Some(token) = cx.line_cmt {
+		for lines in blocks(cx) {
+			// Commented when every non-blank line starts with the token.
+			let mut all = true;
+			let mut min_indent = usize::MAX;
+			let mut any = false;
+			for line in lines.clone() {
+				let lead = leading(text, line);
+				let range = text.line_range(line);
+				if lead.end == range.end {
+					continue;
+				}
+				any = true;
+				min_indent = min_indent.min(lead.len());
+				if !text.text(lead.end..range.end).starts_with(token) {
+					all = false;
+				}
+			}
+			if !any {
+				continue;
+			}
+			for line in lines {
+				let lead = leading(text, line);
+				let range = text.line_range(line);
+				if lead.end == range.end {
+					continue;
+				}
+				if all {
+					let rest = text.text(lead.end..range.end);
+					let n = token.len() + usize::from(rest[token.len()..].starts_with(' '));
+					b.delete(lead.end..lead.end + n);
+				} else {
+					let mut s = String::with_capacity(token.len() + 1);
+					s.push_str(token);
+					s.push(' ');
+					b.insert(range.start + min_indent, s);
+				}
+			}
+		}
+	} else if let Some((open, close)) = cx.block {
+		for sel in cx.sels {
+			let r = if sel.is_empty() {
+				let line = text.byte_to_line(sel.head);
+				leading(text, line).end..text.line_range(line).end
+			} else {
+				sel.range()
+			};
+			let s = text.text(r.clone());
+			let inner = s.trim();
+			if inner.starts_with(open) && inner.ends_with(close) && inner.len() >= open.len() + close.len() {
+				let lead = s.len() - s.trim_start().len();
+				let start = r.start + lead;
+				let end = r.start + lead + inner.len();
+				let o = open.len() + usize::from(text.text(start + open.len()..end).starts_with(' '));
+				let c = close.len() + usize::from(text.text(start..end - close.len()).ends_with(' '));
+				b.delete(start..start + o);
+				b.delete(end - c..end);
+			} else {
+				b.insert(r.start, format!("{open} "));
+				b.insert(r.end, format!(" {close}"));
+			}
+		}
+	} else {
+		return Outcome::None;
+	}
+	let changes = b.finish();
+	let mut after = cx.sels.clone();
+	after.map(&changes);
+	cx.tx(changes, after, EditKind::Replace)
+}
+
+/// Converts every line ending of `s` to `eol`.
+pub fn normalize_eol(s: &str, eol: &str) -> String {
+	let mut out = String::with_capacity(s.len());
+	let mut rest = s;
+	while let Some(i) = rest.find(['\r', '\n']) {
+		out.push_str(&rest[..i]);
+		out.push_str(eol);
+		let skip = if rest[i..].starts_with("\r\n") { 2 } else { 1 };
+		rest = &rest[i + skip..];
+	}
+	out.push_str(rest);
+	out
+}
+
+/// Pastes `s` (see the module docs: N lines into N carets distribute).
+pub fn paste(cx: &Ctx<'_>, s: &str) -> Outcome {
+	let s = normalize_eol(s, cx.eol);
+	let n = cx.sels.len();
+	let body = s.strip_suffix(cx.eol).unwrap_or(&s);
+	let lines: SmallVec<[&str; 8]> = if n > 1 { body.split(cx.eol).collect() } else { SmallVec::new() };
+	let distribute = n > 1 && lines.len() == n;
+	let mut b = ChangeSet::builder(cx.text.len());
+	let mut carets: SmallVec<[Selection; 1]> = SmallVec::new();
+	let mut shift = 0isize;
+	let piece: Arc<str> = Arc::from(s.as_str());
+	for (i, sel) in cx.sels.iter().enumerate() {
+		let r = sel.range();
+		let len = if distribute {
+			b.replace(r.clone(), lines[i].to_owned());
+			lines[i].len()
+		} else {
+			b.replace(r.clone(), Arc::clone(&piece));
+			piece.len()
+		};
+		carets.push(Selection::caret((r.start as isize + shift) as usize + len));
+		shift += len as isize - r.len() as isize;
+	}
+	cx.tx(b.finish(), Selections::new(carets, cx.primary()), EditKind::Paste)
+}
+
+/// The text ⌘C copies: the selections joined with newlines; with only
+/// carets, their whole lines (terminators included), each once.
+pub fn copied(text: &Rope, sels: &Selections) -> String {
+	let mut out = String::new();
+	if sels.iter().any(|s| !s.is_empty()) {
+		for (i, sel) in sels.iter().filter(|s| !s.is_empty()).enumerate() {
+			if i > 0 {
+				out.push('\n');
+			}
+			out.push_str(&text.text(sel.range()));
+		}
+		return out;
+	}
+	let mut last = None;
+	for sel in sels {
+		let line = text.byte_to_line(sel.head);
+		if last == Some(line) {
+			continue;
+		}
+		last = Some(line);
+		let r = text.line_range(line);
+		out.push_str(&text.text(r.start..r.end + text.line_end_len(line)));
+		if text.line_end_len(line) == 0 {
+			out.push('\n');
+		}
+	}
+	out
+}
+
+/// ⌘X: deletes the selections; with only carets, their whole lines.
+pub fn cut(cx: &Ctx<'_>) -> Outcome {
+	if cx.sels.iter().any(|s| !s.is_empty()) {
+		return delete(cx, false, Reach::Grapheme, &|at, _, _| at);
+	}
+	let text = cx.text;
+	let mut b = ChangeSet::builder(text.len());
+	let mut last = None;
+	for sel in cx.sels {
+		let line = text.byte_to_line(sel.head);
+		if last == Some(line) {
+			continue;
+		}
+		last = Some(line);
+		let r = text.line_range(line);
+		let end = r.end + text.line_end_len(line);
+		// The last line takes the break before it instead.
+		let start = if text.line_end_len(line) == 0 && line > 0 { text.line_range(line - 1).end } else { r.start };
+		b.delete(start..end);
+	}
+	let changes = b.finish();
+	let mut after = cx.sels.clone();
+	after.transform(|sel| Selection::caret(changes.map(sel.head, Bias::Before)));
+	cx.tx(changes, after, EditKind::Delete)
+}
+
+/// The save-time fixes `.editorconfig` asks for, as one undoable edit
+/// applied before writing (plan §4.4.5): `trim` deletes trailing blanks on
+/// every line (`trim_trailing_whitespace`); `final_newline` makes the text
+/// end with one line break (`Some(true)`, inserting `eol` when missing) or
+/// with none (`Some(false)`, removing the trailing breaks)
+/// (`insert_final_newline`). `None` when nothing changes; the selections
+/// map through it.
+pub fn prepare_save(
+	text: &Rope,
+	sels: &Selections,
+	trim: bool,
+	final_newline: Option<bool>,
+	eol: &str,
+	now: f64,
+) -> Option<Transaction> {
+	// Ranges to delete, ascending, touching ones merged by the builder.
+	let mut cuts: SmallVec<[Range<usize>; 16]> = SmallVec::new();
+	if trim {
+		for (start, line) in text.lines_at(0) {
+			let kept = line.trim_end_matches([' ', '\t']).len();
+			if kept < line.len() {
+				cuts.push(start + kept..start + line.len());
+			}
+		}
+	}
+	let len = text.len();
+	let mut b = ChangeSet::builder(len);
+	match final_newline {
+		Some(true) => {
+			for r in &cuts {
+				b.delete(r.clone());
+			}
+			// Touching edits merge: a trimmed last line and the new break
+			// become one replacement.
+			if len > 0 && !matches!(text.chars_before(len).next(), Some('\n' | '\r')) {
+				b.insert(len, eol.to_owned());
+			}
+		},
+		Some(false) => {
+			// Every break at the end goes (with blanks between them when
+			// trimming).
+			let mut start = len;
+			for c in text.chars_before(len) {
+				match c {
+					'\n' | '\r' => start -= 1,
+					' ' | '\t' if trim => start -= 1,
+					_ => break,
+				}
+			}
+			for r in cuts.iter().filter(|r| r.start < start) {
+				b.delete(r.start..r.end.min(start));
+			}
+			b.delete(start..len);
+		},
+		None => {
+			for r in &cuts {
+				b.delete(r.clone());
+			}
+		},
+	}
+	let changes = b.finish();
+	if changes.is_empty() {
+		return None;
+	}
+	let after = sels.mapped(&changes);
+	Some(Transaction { changes, before: sels.clone(), after, kind: EditKind::Replace, at_ms: now })
+}
+
+/// A replace-all change set (one undo group) as a transaction; the
+/// selections map through it.
+pub fn replace_all(cx: &Ctx<'_>, changes: ChangeSet) -> Outcome {
+	let mut after = cx.sels.clone();
+	after.map(&changes);
+	cx.tx(changes, after, EditKind::Replace)
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_textbuf::Builder;
+
+	use super::*;
+
+	/// Text with carets marked `|` and selections `[…]`.
+	fn parse(marked: &str) -> (Rope, Selections) {
+		let mut text = String::new();
+		let mut sels = Vec::new();
+		let mut open = None;
+		for c in marked.chars() {
+			match c {
+				'|' => sels.push(Selection::caret(text.len())),
+				'[' => open = Some(text.len()),
+				']' => sels.push(Selection::new(open.take().unwrap_or(0), text.len())),
+				c => text.push(c),
+			}
+		}
+		let mut b = Builder::new();
+		b.push(&text);
+		(b.finish(), Selections::new(sels, 0))
+	}
+
+	/// The text with the selections marked back in.
+	fn show(text: &Rope, sels: &Selections) -> String {
+		let s = text.text(0..text.len()).into_owned();
+		let mut marks: Vec<(usize, char)> = Vec::new();
+		for sel in sels {
+			if sel.is_empty() {
+				marks.push((sel.head, '|'));
+			} else {
+				marks.push((sel.start(), '['));
+				marks.push((sel.end(), ']'));
+			}
+		}
+		marks.sort_by_key(|&(at, c)| (at, c != ']'));
+		let mut out = String::new();
+		let mut last = 0;
+		for (at, c) in marks {
+			out.push_str(&s[last..at]);
+			out.push(c);
+			last = at;
+		}
+		out.push_str(&s[last..]);
+		out
+	}
+
+	fn run(marked: &str, op: impl Fn(&Ctx<'_>) -> Outcome) -> String {
+		run_with(marked, None, op)
+	}
+
+	fn run_with(marked: &str, line_cmt: Option<&str>, op: impl Fn(&Ctx<'_>) -> Outcome) -> String {
+		let (mut text, sels) = parse(marked);
+		let quoted = |_: usize| false;
+		let cx = Ctx { text: &text, sels: &sels, unit: "    ", tab: 4, eol: "\n", line_cmt, block: None, quoted: &quoted, now: 0.0 };
+		match op(&cx) {
+			Outcome::Edit(tx) => {
+				tx.changes.apply(&mut text);
+				show(&text, &tx.after)
+			},
+			Outcome::Move(after) => show(&text, &after),
+			Outcome::None => show(&text, &sels),
+		}
+	}
+
+	#[test]
+	fn brackets_auto_close_wrap_and_type_over() {
+		assert_eq!(run("f|", |cx| insert(cx, "(")), "f(|)");
+		assert_eq!(run("f(|)", |cx| insert(cx, ")")), "f()|");
+		assert_eq!(run("[ab]", |cx| insert(cx, "{")), "{[ab]}");
+		// Before a word: no pair.
+		assert_eq!(run("|x", |cx| insert(cx, "(")), "(|x");
+		// A quote after a word character is an apostrophe.
+		assert_eq!(run("don|", |cx| insert(cx, "'")), "don'|");
+		assert_eq!(run("say |", |cx| insert(cx, "\"")), "say \"|\"");
+		// Multi-caret typing.
+		assert_eq!(run("a| b| c|", |cx| insert(cx, "x")), "ax| bx| cx|");
+	}
+
+	#[test]
+	fn no_pairs_inside_strings_or_comments() {
+		let (text, sels) = parse("\"ab|\"");
+		let quoted = |at: usize| (1..4).contains(&at);
+		let cx = Ctx { text: &text, sels: &sels, unit: "    ", tab: 4, eol: "\n", line_cmt: None, block: None, quoted: &quoted, now: 0.0 };
+		let Outcome::Edit(tx) = insert(&cx, "(") else {
+			panic!("an edit");
+		};
+		let mut t = text.clone();
+		tx.changes.apply(&mut t);
+		assert_eq!(show(&t, &tx.after), "\"ab(|\"");
+	}
+
+	fn grapheme(text: &Rope) -> impl Fn(usize, bool, Reach) -> usize + '_ {
+		move |at, fwd, _| {
+			if fwd {
+				text.chars_at(at).next().map_or(at, |c| at + c.len_utf8())
+			} else {
+				text.chars_before(at).next().map_or(at, |c| at - c.len_utf8())
+			}
+		}
+	}
+
+	#[test]
+	fn backspace_takes_empty_pairs_and_merges_neighbouring_carets() {
+		let (text, _) = parse("f(|)");
+		assert_eq!(run("f(|)", |cx| delete(cx, false, Reach::Grapheme, &grapheme(&text))), "f|");
+		let (text, _) = parse("ab|c|");
+		assert_eq!(run("ab|c|", |cx| delete(cx, false, Reach::Grapheme, &grapheme(&text))), "a|");
+	}
+
+	#[test]
+	fn enter_keeps_indentation_and_splits_braces() {
+		assert_eq!(run("    let x|", newline), "    let x\n    |");
+		assert_eq!(run("fn f() {|}", newline), "fn f() {\n    |\n}");
+		assert_eq!(run("  if x:|", newline), "  if x:\n      |");
+	}
+
+	#[test]
+	fn tab_indents_carets_to_the_unit_and_lines_of_selections() {
+		assert_eq!(run("ab|", |cx| indent(cx, false)), "ab  |");
+		assert_eq!(run("[a\nb]\nc", |cx| indent(cx, false)), "    [a\n    b]\nc");
+		assert_eq!(run("      |x", |cx| indent(cx, true)), "  |x");
+		// A selection ending at a line's start leaves that line alone.
+		assert_eq!(run("[a\n]b", |cx| indent(cx, false)), "    [a\n]b");
+	}
+
+	#[test]
+	fn lines_move_and_duplicate_with_their_selections() {
+		assert_eq!(run("a\nb|\nc", |cx| move_lines(cx, false)), "b|\na\nc");
+		assert_eq!(run("a|\nb\nc", |cx| move_lines(cx, true)), "b\na|\nc");
+		assert_eq!(run("a|\nb", |cx| move_lines(cx, false)), "a|\nb");
+		assert_eq!(run("a\nb|", |cx| move_lines(cx, true)), "a\nb|");
+		assert_eq!(run("a|b\nc", |cx| duplicate_lines(cx, true)), "ab\na|b\nc");
+		assert_eq!(run("a|b\nc", |cx| duplicate_lines(cx, false)), "a|b\nab\nc");
+	}
+
+	#[test]
+	fn comments_toggle_at_the_block_indent() {
+		let with = |m: &str| run_with(m, Some("//"), toggle_comment);
+		// The selection stays on the text; the tokens go before it.
+		assert_eq!(with("  [a\n    b]"), "  // [a\n  //   b]");
+		assert_eq!(with("  // a|\n"), "  a|\n");
+		// Mixed lines comment all; blank lines stay blank.
+		assert_eq!(with("[// a\n\nb]"), "// [// a\n\n// b]");
+		assert_eq!(run("a|", toggle_comment), "a|");
+	}
+
+	#[test]
+	fn paste_distributes_one_line_per_caret() {
+		assert_eq!(run("a|\nb|\nc|", |cx| paste(cx, "1\n2\n3\n")), "a1|\nb2|\nc3|");
+		assert_eq!(run("a|\nb|", |cx| paste(cx, "x\ny\nz")), "ax\ny\nz|\nbx\ny\nz|");
+		assert_eq!(run("|", |cx| paste(cx, "a\r\nb")), "a\nb|");
+	}
+
+	#[test]
+	fn copy_and_cut_without_selection_take_whole_lines() {
+		let (text, sels) = parse("a|\nb\nc|");
+		assert_eq!(copied(&text, &sels), "a\nc\n");
+		assert_eq!(run("a\nb|\nc", cut), "a\n|c");
+		assert_eq!(run("a\nb|", cut), "a|");
+	}
+
+}

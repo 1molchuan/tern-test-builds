@@ -28,8 +28,8 @@ body{font-size:13.5px}
    rather than double the panel (except mid-swipe, when it shows beside) */
 html.glass{--panel:rgba(251,251,250,.84)}
 html.glass[data-theme=dark]{--panel:rgba(10,10,12,.72)}
-html.glass .k-inspector,html.glass .kd-hist,html.glass .kp-nav{background:rgba(24,26,44,.03)}
-html.glass[data-theme=dark] .k-inspector,html.glass[data-theme=dark] .kd-hist,html.glass[data-theme=dark] .kp-nav{background:rgba(255,255,255,.025)}
+html.glass .k-inspector,html.glass .kd-hist{background:rgba(24,26,44,.03)}
+html.glass[data-theme=dark] .k-inspector,html.glass[data-theme=dark] .kd-hist{background:rgba(255,255,255,.025)}
 html.glass .kd,html.glass .k-page{background:transparent}
 html.glass #panel.surface-open .k-graph{visibility:hidden}
 html.glass #panel.surface-open.k-swiping .k-graph{visibility:visible}
@@ -40,6 +40,10 @@ html.glass #panel.k-swiping .kd{background:var(--panel)}
 .k-surface{position:absolute;left:0;right:0;top:0;bottom:0;z-index:20;display:none}
 #panel.surface-open .k-surface{display:flex;flex-direction:column}
 #panel.drawer-open .k-surface{bottom:var(--drawer)}
+.k-web{position:absolute;left:0;right:0;top:0;bottom:0;z-index:21;display:none}
+#panel.web-open .k-web{display:flex;flex-direction:column}
+#panel.drawer-open .k-web{bottom:var(--drawer)}
+html.glass #panel.web-open .k-graph,html.glass #panel.web-open .k-surface{visibility:hidden}
 .k-drawer{position:relative;flex:none;height:var(--drawer);display:none;flex-direction:column;box-shadow:inset 0 1px 0 var(--l2)}
 #panel.drawer-open .k-drawer{display:flex}
 .k-inspector{position:relative;flex:none;width:var(--insp);display:none;flex-direction:column;min-height:0;background:var(--raise);box-shadow:inset 1px 0 0 var(--l2)}

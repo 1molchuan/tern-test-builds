@@ -1,20 +1,25 @@
-//! The sidebar: tabs, the active tab's panes and the focused pane's card;
+//! The sidebar: every session's tabs (`vtabs`, while tabs are vertical),
+//! the active tab's panes, the tab filter and the focused pane's card;
 //! collapsed, the icon rail.
 //!
-//! Tab rows ([`tab_rows`]) show the tab's title, a split icon when it
-//! holds several panes, and on the right an unseen alert (bell in pen
-//! orange, a finished command in green or red), a live dot while a command
-//! runs, else the tab's shortcut. Pane rows focus their pane. Rows rebuild
+//! Tab rows show the tab's Deck icon and title, and on the right an unseen
+//! alert (bell in pen orange, a finished command in green or red), a live
+//! dot while a command runs, else the tab's shortcut. Pane rows focus their
+//! pane. The rail's tab buttons are the tabs' decks. Tab rows and rail
+//! buttons carry the tabs' numbers too, shown while ⌥ alone is held
+//! ([`tabbar::show_numbers`](super::tabbar::show_numbers)). Rows rebuild
 //! only when what they show changes.
 
 use stencil_icons::Icon;
 use stencil_kit::{DotState, NavGroup, NavGroupHandle, NavRow, StatusDot};
-use stencil_ui::{Component, Event, NodeId, ui};
+use stencil_ui::{Component, NodeId, ui};
 
 use super::{
 	Tern,
 	commands::Command,
-	tabbar::{TabRow, hint, meta, tab_press, tab_rows},
+	deck, panedrag,
+	tabbar::{TabRow, hint, meta, number, tab_rows},
+	vtabs,
 };
 use crate::session::{Alert, Pane, duration};
 
@@ -22,19 +27,23 @@ use crate::session::{Alert, Pane, duration};
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PaneRow {
 	/// Pane id.
-	id:     u64,
+	id:    u64,
 	/// Label.
-	label:  String,
+	label: String,
 	/// Focused.
-	on:     bool,
+	on:    bool,
 	/// A command runs.
-	busy:   bool,
+	busy:  bool,
 	/// The program exited or failed to start.
-	ended:  bool,
+	ended: bool,
 	/// Grid size.
-	size:   (u16, u16),
+	size:  (u16, u16),
 	/// Unseen alert.
-	alert:  Option<Alert>,
+	alert: Option<Alert>,
+	/// It floats over another block (listed under it, indented).
+	pip:   bool,
+	/// A file block's file-type icon (`None`: a shell's terminal).
+	file:  Option<Icon>,
 }
 
 /// The focused pane's foot: the shell and its state, then the last run and
@@ -67,8 +76,6 @@ struct Shown {
 /// Mounted sidebar refs.
 #[derive(Default)]
 pub struct Sidebar {
-	/// The tabs group.
-	tabs:  Option<NavGroupHandle>,
 	/// The panes group.
 	panes: Option<NavGroupHandle>,
 	/// `.tn-foot`.
@@ -82,24 +89,18 @@ pub struct Sidebar {
 /// Mounts the groups, the card and the rail.
 pub fn mount(app: &mut Tern) {
 	let side = app.regions.sidebar;
-	let tabs = NavGroup::<Tern>::default()
-		.key("tabs")
-		.label("Tabs")
-		.action((Icon::Plus, "New tab", &Command::NewTab.title()))
-		.on_action(|app: &mut Tern| {
-			app.session.new_tab();
-			app.render();
-		})
-		.mount(&mut app.ui, side);
+	vtabs::mount_list(app, side);
 	let panes = NavGroup::<Tern>::default()
 		.key("panes")
-		.label("Panes")
+		.label("Blocks")
 		.action((Icon::Split, "Split right", &Command::SplitRight.title()))
 		.on_action(|app: &mut Tern| {
 			app.session.split(crate::layout::Axis::Row);
 			app.render();
 		})
 		.mount(&mut app.ui, side);
+	vtabs::mount_filter(app, side);
+	let files = super::files::is_open(app);
 	let ui = &mut app.ui;
 	let foot = ui!(ui, side => <div class="side-foot"><div ref=card class="tn-foot"/></div>);
 	let rail = app.regions.rail;
@@ -109,17 +110,14 @@ pub fn mount(app: &mut Tern) {
 				on:click={|app: &mut Tern, _| { app.session.toggle_sidebar(); app.render(); }}><i:sidebar/></button>
 			<button class="icon-btn" title={Command::NewTab.title()} aria-label="New tab"
 				on:click={|app: &mut Tern, _| { app.session.new_tab(); app.render(); }}><i:plus/></button>
+			<button class="icon-btn tn-files-t" title={super::files::toggle_title(files)} aria-label="Files"
+				aria-pressed={if files { "true" } else { "false" }}
+				on:click={|app: &mut Tern, _| Command::Files.run(app)}><i:files/></button>
 			<span class="sep"/>
 			<div ref=tabs class="tn-rail-tabs"/>
 		</div>
 	);
-	app.sidebar = Sidebar {
-		tabs: Some(tabs),
-		panes: Some(panes),
-		card: foot.card,
-		rail: r.tabs,
-		shown: None,
-	};
+	app.sidebar = Sidebar { panes: Some(panes), card: foot.card, rail: r.tabs, shown: None };
 }
 
 /// What the sidebar shows for the session.
@@ -129,7 +127,7 @@ fn shown(app: &Tern) -> Shown {
 	let focus = s.focus_id();
 	let panes = s
 		.tab()
-		.map(|t| t.root.leaves())
+		.map(crate::session::Tab::blocks)
 		.unwrap_or_default()
 		.into_iter()
 		.filter_map(|id| s.pane(id))
@@ -141,10 +139,12 @@ fn shown(app: &Tern) -> Shown {
 			ended: !p.alive(),
 			size:  size(p),
 			alert: p.alert,
+			pip:   s.is_pip(p.id),
+			file:  p.file().map(|b| b.glyph().icon()),
 		})
 		.collect();
 	let card = s.focused().map(|p| Card {
-		shell:   shell_name(),
+		shell:   shell_name(s.settings.shell_program()),
 		running: p.running.as_ref().map(|r| r.line.clone()),
 		last:    p.last.as_ref().map(|l| (l.status, duration(l.took))),
 		history: p.term.as_ref().map_or(0, |t| t.screen().history_len()),
@@ -160,10 +160,13 @@ fn size(p: &Pane) -> (u16, u16) {
 		.map_or((0, 0), |t| (t.screen().cols(), t.screen().rows()))
 }
 
-/// The panes' shell name (`zsh`).
-fn shell_name() -> String {
-	let (program, _) = crate::profile::SHELL;
-	program.rsplit(['/', '\\']).next().unwrap_or(program).to_owned()
+/// The shell `program`'s name (`zsh`).
+fn shell_name(program: &str) -> String {
+	program
+		.rsplit(['/', '\\'])
+		.next()
+		.unwrap_or(program)
+		.to_owned()
 }
 
 /// Syncs rows, the card and the rail.
@@ -171,7 +174,7 @@ pub fn sync(app: &mut Tern) {
 	let next = shown(app);
 	let prev = app.sidebar.shown.take().unwrap_or_default();
 	if prev.tabs != next.tabs {
-		sync_tabs(app, &next.tabs, prev.tabs.len());
+		sync_rail(app, &next.tabs, &prev.tabs);
 	}
 	if prev.panes != next.panes {
 		sync_panes(app, &next.panes);
@@ -182,44 +185,27 @@ pub fn sync(app: &mut Tern) {
 	app.sidebar.shown = Some(next);
 }
 
-/// Rebuilds the tab rows and the rail's tab buttons (`before`: rows shown
-/// until now, for the arrival animation).
-fn sync_tabs(app: &mut Tern, rows: &[TabRow], before: usize) {
-	let Some(group) = app.sidebar.tabs else {
-		return;
-	};
+/// Rebuilds the rail's tab buttons, one deck each (`before`: the rows
+/// shown until now, whose decks the new ones animate from).
+fn sync_rail(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 	let rail = app.sidebar.rail;
 	let ui = &mut app.ui;
-	group.set_count(ui, rows.len());
-	ui.clear_children(group.items);
 	ui.clear_children(rail);
 	for (i, row) in rows.iter().enumerate() {
-		let icon = if row.panes > 1 { Icon::Split } else { Icon::Terminal };
 		let keys = hint(i);
-		let handle = NavRow::<Tern>::default()
-			.icon(icon)
-			.label(&row.title)
-			.mount(ui, group.items);
-		handle.set_on(ui, row.on);
-		meta(ui, handle.meta, row.alert, row.busy, &keys);
-		if before > 0 && i >= before {
-			handle.arrive(ui);
-		}
-		ui.set_attr(handle.root, "title", row.title.clone());
-		ui.on(handle.root, stencil_ui::EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-			tab_press(app, i, ev);
-		});
+		let index = row.index;
 		let btn = ui!(ui, rail =>
 			<button class="icon-btn" class:on={row.on} aria-label={row.title.clone()} title={format!("{}  {keys}", row.title)}
-				on:click={move |app: &mut Tern, _| { app.session.select_tab(i); app.render(); }}>{icon}</button>
+				on:click={move |app: &mut Tern, _| { app.session.select_tab(index); app.render(); }}/>
 		)
 		.root;
-		if row.panes > 1 {
-			ui!(ui, btn => <span class="n">{row.panes.to_string()}</span>);
-		}
+		let was = before.iter().find(|b| b.index == index).map(|b| &b.deck);
+		deck::mount(ui, btn, &row.deck, was);
+		number(ui, btn, None, i);
 		if row.alert.is_some() {
 			ui!(ui, btn => <span class="dot"/>);
 		}
+		panedrag::attach_tab(ui, btn, index);
 	}
 }
 
@@ -233,11 +219,25 @@ fn sync_panes(app: &mut Tern, rows: &[PaneRow]) {
 	ui.clear_children(group.items);
 	for row in rows {
 		let id = row.id;
-		let icon = if row.ended { Icon::Warn } else { Icon::Terminal };
-		let handle = NavRow::<Tern>::default().icon(icon).label(&row.label).mount(ui, group.items);
+		let icon = if row.ended {
+			Icon::Warn
+		} else if row.pip {
+			Icon::Pip
+		} else {
+			row.file.unwrap_or(Icon::Terminal)
+		};
+		let handle = NavRow::<Tern>::default()
+			.icon(icon)
+			.label(&row.label)
+			.mount(ui, group.items);
 		handle.set_on(ui, row.on);
 		ui.toggle_class(handle.root, "ended", row.ended);
-		let hint = if row.size.0 > 0 { format!("{}×{}", row.size.0, row.size.1) } else { String::new() };
+		ui.toggle_class(handle.root, "tn-pip-row", row.pip);
+		let hint = if row.size.0 > 0 {
+			format!("{}×{}", row.size.0, row.size.1)
+		} else {
+			String::new()
+		};
 		meta(ui, handle.meta, row.alert, row.busy, &hint);
 		ui.set_attr(handle.root, "title", row.label.clone());
 		ui.on(handle.root, stencil_ui::EventKind::Click, move |app: &mut Tern, _| {

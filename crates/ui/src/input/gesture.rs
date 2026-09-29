@@ -10,10 +10,7 @@
 //! hosts that report them as magnification) hit test each time. The two
 //! latch independently, since a trackpad reports both at once.
 
-use super::{
-	Event, EventKind, PointerButton, ScrollPhase, UiOf,
-	dispatch::dispatch,
-};
+use super::{Event, EventKind, PointerButton, ScrollPhase, UiOf, dispatch::dispatch};
 use crate::{Document, NodeId};
 
 /// The elements holding the phased gestures in progress.
@@ -26,7 +23,12 @@ pub(super) struct Latches {
 }
 
 /// A gesture event of `kind` at `target` anchored at `pos`.
-pub(super) const fn event(kind: EventKind, target: NodeId, pos: [f32; 2], phase: ScrollPhase) -> Event {
+pub(super) const fn event(
+	kind: EventKind,
+	target: NodeId,
+	pos: [f32; 2],
+	phase: ScrollPhase,
+) -> Event {
 	let mut event = Event::new(kind, target);
 	[event.x, event.y] = pos;
 	event.phase = phase;
@@ -37,7 +39,12 @@ pub(super) const fn event(kind: EventKind, target: NodeId, pos: [f32; 2], phase:
 /// latches onto `hit`, later phases stay with the latch (the element under
 /// the anchor once it went away), `Ended` / `Cancelled` release it; a
 /// phaseless step goes to `hit`.
-fn latched(doc: &Document, latch: &mut Option<NodeId>, hit: Option<NodeId>, phase: ScrollPhase) -> NodeId {
+fn latched(
+	doc: &Document,
+	latch: &mut Option<NodeId>,
+	hit: Option<NodeId>,
+	phase: ScrollPhase,
+) -> NodeId {
 	let hit = hit.unwrap_or_else(|| doc.root());
 	match phase {
 		ScrollPhase::None => hit,

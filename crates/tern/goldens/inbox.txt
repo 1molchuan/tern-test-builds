@@ -1,0 +1,26 @@
+# The needs-attention inbox: entries from two sessions (the current one
+# first), open under the topbar bell with the newest entry selected.
+ready
+rename "build"
+alert done 1 "cargo test --workspace" 84
+tab new
+rename "notes"
+alert bell "vim notes.md"
+alert bell "vim notes.md"
+tab new
+ready
+session new "api"
+ready
+rename "claude"
+alert waiting "Claude needs your permission to use Bash"
+split right
+ready
+alert exited 130
+tab new
+ready
+rename "web"
+alert done 0 "npm run build" 12
+tab new
+ready
+inbox
+shot inbox

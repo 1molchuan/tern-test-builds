@@ -10,7 +10,7 @@ use stencil_color::{Rgba8, xcolor};
 use super::{Cs, Open, Parser, Rest, Scope, Stop, Stopped, error, unexpected};
 use crate::{
 	Error,
-	ast::{Class, Frac, Limits, List, MathStyle, Node, OpNucleus, TextFont},
+	ast::{Class, Frac, Lap, Limits, List, MathStyle, Node, OpNucleus, TextFont},
 	symbols::{self, Placement},
 };
 
@@ -209,14 +209,54 @@ impl<'a> Parser<'a> {
 				Node::Radical { index, body }
 			},
 			"not" => negate(self.argument(cs.raw)?),
-			"operatorname" => {
-				let limits = if self.star() {
+			"operatorname" | "operatornamewithlimits" => {
+				let limits = if self.star() || name == "operatornamewithlimits" {
 					Limits::Display
 				} else {
 					Limits::Never
 				};
-				let (raw, _) = self.raw_group(cs.raw)?;
+				let (raw, _) = self.raw_argument(cs.raw)?;
 				Node::Op { nucleus: OpNucleus::Name(operator_name(raw)), limits }
+			},
+			"bra" | "ket" | "braket" | "set" | "Bra" | "Ket" | "Braket" | "Set" => self.braket(cs)?,
+			"cancel" | "bcancel" | "xcancel" => Node::Cancel {
+				body:    self.argument(cs.raw)?,
+				rising:  name != "bcancel",
+				falling: name != "cancel",
+			},
+			"smash" => {
+				let (height, depth) = match self.optional_raw()? {
+					None => (true, true),
+					Some((option, at)) => match option.trim() {
+						"t" => (true, false),
+						"b" => (false, true),
+						"tb" | "bt" | "" => (true, true),
+						_ => return Err(error("invalid `\\smash` option", at)),
+					},
+				};
+				Node::Smash { body: self.argument(cs.raw)?, height, depth }
+			},
+			"llap" | "rlap" | "clap" | "mathllap" | "mathrlap" | "mathclap" => {
+				let align = match name.trim_start_matches("math") {
+					"llap" => Lap::Left,
+					"rlap" => Lap::Right,
+					_ => Lap::Center,
+				};
+				let body = if name.starts_with("math") {
+					self.argument(cs.raw)?
+				} else {
+					vec![self.text_argument(cs.raw, TextFont::Regular)?]
+				};
+				Node::Lap { body, align }
+			},
+			// Links cannot be followed inside a formula: the label stands in.
+			"href" => {
+				self.raw_group(cs.raw)?;
+				single_or_group(self.argument(cs.raw)?)
+			},
+			"url" => {
+				let (url, _) = self.raw_group(cs.raw)?;
+				Node::Text { text: Cow::Borrowed(url), font: TextFont::Mono }
 			},
 			"textcolor" => {
 				let (color, _) = self.color(cs.raw, None)?;
@@ -293,7 +333,18 @@ impl<'a> Parser<'a> {
 					_ => Class::Inner,
 				})
 			},
-			_ => Node::Error(cs.raw),
+			_ => {
+				// Text-mode symbols and accents in math, as LaTeX typesets
+				// them after a warning: `\textdegree`, `\"a`.
+				if let Some(ch) = symbols::text_symbol(name) {
+					let text = Cow::Owned(ch.to_string());
+					Node::Text { text, font: TextFont::Regular }
+				} else if let Some(mark) = symbols::text_accent(name) {
+					self.accented_text(cs, mark)?
+				} else {
+					Node::Error(cs.raw)
+				}
+			},
 		})
 	}
 
@@ -322,7 +373,7 @@ impl<'a> Parser<'a> {
 	/// `\genfrac{left}{right}{thickness}{style}{num}{den}`.
 	fn genfrac(&mut self, cs: Cs<'a>) -> Result<Node<'a>, Error> {
 		let delimiter = |parser: &mut Self| {
-			let (text, at) = parser.raw_group(cs.raw)?;
+			let (text, at) = parser.raw_argument(cs.raw)?;
 			match text.trim() {
 				"" | "." => Ok(None),
 				token => symbols::delimiter(token)
@@ -349,6 +400,50 @@ impl<'a> Parser<'a> {
 		let num = self.argument(cs.raw)?;
 		let den = self.argument(cs.raw)?;
 		Ok(Node::Frac(Frac { num, den, bar, open, close, style, continued: false }))
+	}
+
+	/// The braket package as `KaTeX` defines it: `\bra`, `\ket`, `\braket`
+	/// and `\set` at text size; `\Bra`, `\Ket`, `\Braket` and `\Set` as
+	/// `\left … \right`, where the bars of `\Braket` and the first bar of
+	/// `\Set` become `\middle` delimiters.
+	fn braket(&mut self, cs: Cs<'a>) -> Result<Node<'a>, Error> {
+		let body = self.argument(cs.raw)?;
+		let (open, close) = match cs.name {
+			"bra" | "Bra" => ('⟨', '|'),
+			"ket" | "Ket" => ('|', '⟩'),
+			"braket" | "Braket" => ('⟨', '⟩'),
+			_ => ('{', '}'),
+		};
+		let fixed = |inner: List<'a>| {
+			let mut list = vec![Node::Symbol { ch: open, class: Class::Open }];
+			list.extend(inner);
+			list.push(Node::Symbol { ch: close, class: Class::Close });
+			with_class(list, Class::Inner)
+		};
+		let sized = |body| Node::LeftRight { open: Some(open), body, close: Some(close) };
+		let middle = |pad: f32| {
+			move |ch| [Node::Space(pad * MU), Node::Middle(Some(ch)), Node::Space(pad * MU)]
+		};
+		Ok(match cs.name {
+			"bra" | "ket" | "braket" => fixed(vec![Node::Group(body)]),
+			"set" => {
+				let mut inner = vec![Node::Space(3.0 * MU)];
+				inner.extend(replace_bars(body, 1, |ch| {
+					let mid = if ch == '|' { '∣' } else { '∥' };
+					[Node::Symbol { ch: mid, class: Class::Rel }]
+				}));
+				inner.push(Node::Space(3.0 * MU));
+				fixed(inner)
+			},
+			"Set" => {
+				let mut inner = vec![Node::Space(4.0 * MU)];
+				inner.extend(replace_bars(body, 1, middle(5.0)));
+				inner.push(Node::Space(4.0 * MU));
+				sized(inner)
+			},
+			"Braket" => sized(replace_bars(body, usize::MAX, middle(3.0))),
+			_ => sized(body),
+		})
 	}
 
 	/// `\pmod{n}`, `\mod{n}`, `\pod{n}` with amsmath's spacing.
@@ -527,7 +622,7 @@ impl<'a> Parser<'a> {
 
 	/// A required argument as source text: a `{…}` group, or one character
 	/// or control sequence.
-	fn raw_argument(&mut self, of: &str) -> Result<(&'a str, usize), Error> {
+	pub(super) fn raw_argument(&mut self, of: &str) -> Result<(&'a str, usize), Error> {
 		self.skip_space();
 		let at = self.pos;
 		match self.peek() {
@@ -604,6 +699,27 @@ fn negate(arg: List<'_>) -> Node<'_> {
 		Ok(node) => Node::Negate(Box::new(node)),
 		Err(list) => Node::Negate(Box::new(Node::Group(list))),
 	}
+}
+
+/// `list` with its first `limit` top-level bars (`|`, `‖`) replaced by what
+/// `with` makes of them.
+fn replace_bars<'a, const N: usize>(
+	list: List<'a>,
+	limit: usize,
+	with: impl Fn(char) -> [Node<'a>; N],
+) -> List<'a> {
+	let mut left = limit;
+	let mut out = List::with_capacity(list.len());
+	for node in list {
+		match node {
+			Node::Symbol { ch: ch @ ('|' | '‖'), .. } if left > 0 => {
+				left -= 1;
+				out.extend(with(ch));
+			},
+			node => out.push(node),
+		}
+	}
+	out
 }
 
 /// `\mathbin{…}` and friends: a symbol takes the class, anything else is

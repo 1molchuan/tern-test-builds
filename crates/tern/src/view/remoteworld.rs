@@ -1,0 +1,407 @@
+//! World commands for remote hosts (see `world`).
+//!
+//! Goldens have no remote machine: a host is played by a session daemon
+//! running in this process on a private socket (`remote loopback`),
+//! attached through the same client a network connection yields — its
+//! panes, directory listings and published structure take the real path —
+//! and link states it never goes through are set directly.
+//!
+//! - `remote loopback <address>`: attach an in-process daemon as host
+//!   `<address>` (`user@name`) and show its session; its first shell moves to
+//!   the window's directory.
+//! - `remote state <name> connected|connecting|reconnecting|failed
+//!   [<message>]|verify <fingerprint>`: show host `<name>` in that state.
+//! - `remote identity <name> <principal> <method> <from> <user>`: host
+//!   `<name>`'s identity chain (`method`: `local`, `ssh-key`, `tailscale`).
+//! - `remote add [<address>]`: the Add remote host dialog, filled in.
+//! - `remote stage <address> [<fingerprint>]`: a host the dialog waits on,
+//!   connecting or (with a fingerprint) waiting for its key to be trusted.
+//! - `remote peers <name>…`: the dialog's tailnet peers.
+//! - `remote popover [<name>]`: host `<name>`'s popover (default: the current
+//!   host).
+//! - `remote hosts`: the palette's Hosts scope.
+//! - `remote switch <name>`, `remote disconnect <name>`.
+//! - `remote rtt <name> <ms>|off`: host `<name>`'s link round trip as its
+//!   panes see it (predictive echo guesses above 30 ms and underlines its
+//!   guesses above 80 ms); `off` goes back to the link's own.
+//! - `remote peer-join <name> <identity>`: someone else attached to the
+//!   current session's host from machine `<name>` as `<identity>` (a
+//!   tailnet login, `alice@github`), as another window there would be:
+//!   presence shows them. `remote peer-leave <name>`: they detach.
+//! - `remote hold <name>`: output already on its way from host `<name>`
+//!   lands, then the rest is held back, as if the link stalled (the echo of
+//!   what is typed next is still on its way); `remote release <name>` lets
+//!   it through.
+
+use std::{fmt, time::Duration};
+
+use stencil_window::{CommandError, Settle};
+
+use super::{Tern, hosts, world};
+use crate::{
+	daemon::identity::{Hop, Identity, Method},
+	session::hosts::{HostId, HostState},
+};
+
+/// Settle after a command (ms).
+const SETTLED_MS: f64 = 450.0;
+/// Real time for output already on its way from an in-process daemon to
+/// land before `remote hold` holds the rest.
+const IN_FLIGHT: Duration = Duration::from_millis(300);
+
+/// A remote-host world command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Remote {
+	/// `remote loopback <address>`.
+	Loopback(String),
+	/// `remote state <name> <state>`.
+	State(String, HostState),
+	/// `remote identity <name> <principal> <method> <from> <user>`.
+	Identity(String, [String; 4]),
+	/// `remote add [<address>]`.
+	Add(String),
+	/// `remote stage <address> [<fingerprint>]`.
+	Stage(String, Option<String>),
+	/// `remote peers <name>…`.
+	Peers(Vec<String>),
+	/// `remote popover [<name>]`.
+	Popover(Option<String>),
+	/// `remote hosts`.
+	Hosts,
+	/// `remote switch <name>`.
+	Switch(String),
+	/// `remote disconnect <name>`.
+	Disconnect(String),
+	/// `remote rtt <name> <ms>|off` (`None`: off).
+	Rtt(String, Option<u64>),
+	/// `remote hold <name>` (true) or `remote release <name>`.
+	Hold(String, bool),
+	/// `remote peer-join <name> <identity>`.
+	PeerJoin(String, String),
+	/// `remote peer-leave <name>`.
+	PeerLeave(String),
+}
+
+/// The usage line.
+const USAGE: &str = "remote takes loopback, state, identity, add, stage, peers, popover, hosts, \
+                     switch, disconnect, rtt, hold, release, peer-join or peer-leave";
+
+impl Remote {
+	/// Parses `remote` with the rest of the line `text`; `None` when `head`
+	/// is not `remote`.
+	pub fn parse(head: &str, text: Option<String>) -> Option<Result<Self, String>> {
+		if head != "remote" {
+			return None;
+		}
+		let text = text.unwrap_or_default();
+		let words: Vec<&str> = text.split_whitespace().collect();
+		let owned = |w: &[&str]| w.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+		Some(match words.as_slice() {
+			["loopback", address] => Ok(Self::Loopback((*address).to_owned())),
+			["state", name, "connected"] => Ok(Self::State((*name).to_owned(), HostState::Connected)),
+			["state", name, "connecting"] => {
+				Ok(Self::State((*name).to_owned(), HostState::Connecting))
+			},
+			["state", name, "reconnecting", rest @ ..] => {
+				let error = if rest.is_empty() {
+					String::from("the network went away")
+				} else {
+					rest.join(" ")
+				};
+				Ok(Self::State((*name).to_owned(), HostState::Reconnecting { attempt: 2, error }))
+			},
+			["state", name, "failed", rest @ ..] => {
+				let error = if rest.is_empty() {
+					String::from("the connection timed out")
+				} else {
+					rest.join(" ")
+				};
+				Ok(Self::State((*name).to_owned(), HostState::Failed(error)))
+			},
+			["state", name, "verify", print] => {
+				Ok(Self::State((*name).to_owned(), HostState::Verify((*print).to_owned())))
+			},
+			["identity", name, principal, method, from, user] => Ok(Self::Identity(
+				(*name).to_owned(),
+				[principal, method, from, user].map(|s| (*s).to_owned()),
+			)),
+			["add"] => Ok(Self::Add(String::new())),
+			["add", address] => Ok(Self::Add((*address).to_owned())),
+			["stage", address] => Ok(Self::Stage((*address).to_owned(), None)),
+			["stage", address, print] => {
+				Ok(Self::Stage((*address).to_owned(), Some((*print).to_owned())))
+			},
+			["peers", names @ ..] => Ok(Self::Peers(owned(names))),
+			["popover"] => Ok(Self::Popover(None)),
+			["popover", name] => Ok(Self::Popover(Some((*name).to_owned()))),
+			["hosts"] => Ok(Self::Hosts),
+			["switch", name] => Ok(Self::Switch((*name).to_owned())),
+			["disconnect", name] => Ok(Self::Disconnect((*name).to_owned())),
+			["rtt", name, "off"] => Ok(Self::Rtt((*name).to_owned(), None)),
+			["rtt", name, ms] => ms
+				.parse()
+				.map(|ms| Self::Rtt((*name).to_owned(), Some(ms)))
+				.map_err(|_| String::from("remote rtt takes a host and milliseconds or off")),
+			["hold", name] => Ok(Self::Hold((*name).to_owned(), true)),
+			["release", name] => Ok(Self::Hold((*name).to_owned(), false)),
+			["peer-join", name, identity] => {
+				Ok(Self::PeerJoin((*name).to_owned(), (*identity).to_owned()))
+			},
+			["peer-leave", name] => Ok(Self::PeerLeave((*name).to_owned())),
+			_ => Err(String::from(USAGE)),
+		})
+	}
+
+	/// Runs the command.
+	///
+	/// # Errors
+	/// When a name matches no host, an address does not parse, or the
+	/// in-process daemon does not answer.
+	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		let failed = |e: String| CommandError::Failed(e);
+		match self {
+			Self::Loopback(address) => {
+				loopback(app, address).map_err(failed)?;
+				app.render();
+				return Ok(Settle::Until { done: world::ready, then: SETTLED_MS });
+			},
+			Self::State(name, state) => {
+				let id = host(app, name)?;
+				app.session.set_host_state(id, state.clone());
+			},
+			Self::Identity(name, [principal, method, from, user]) => {
+				let id = host(app, name)?;
+				let method = match method.as_str() {
+					"local" => Method::Local,
+					"ssh-key" => Method::SshKey,
+					"tailscale" => Method::Tailscale,
+					_ => return Err(failed(String::from("the method is local, ssh-key or tailscale"))),
+				};
+				let hop = Hop {
+					principal: principal.clone(),
+					method,
+					from: from.clone(),
+					host: name.clone(),
+					user: user.clone(),
+				};
+				app.session
+					.set_host_identity(id, Identity { hops: vec![hop] });
+			},
+			Self::Add(address) => {
+				app.render();
+				hosts::open_dialog(app, address);
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Stage(address, print) => {
+				let id = app.session.stage_host(address).map_err(failed)?;
+				if let Some(print) = print {
+					app.session
+						.set_host_state(id, HostState::Verify(print.clone()));
+				}
+				if !hosts::dialog_open(app) {
+					hosts::open_dialog(app, address);
+				}
+				hosts::follow(app, id);
+			},
+			Self::Peers(names) => {
+				let peers = names
+					.iter()
+					.map(|name| hosts::Peer {
+						name:    name.clone(),
+						address: format!("{name}:{}", crate::daemon::remote::DEFAULT_PORT),
+						detail:  String::from("tailnet · Linux · online"),
+					})
+					.collect();
+				hosts::set_peers(app, peers);
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Popover(name) => {
+				app.render();
+				let id = match name {
+					Some(name) => host(app, name)?,
+					None => app.session.current_host(),
+				};
+				let at = app.ui.viewport;
+				hosts::open_popover(app, id, at[0] * 0.5 - 170.0, 64.0);
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Hosts => {
+				hosts::open_pick(app, hosts::Pick::Switch);
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Switch(name) => {
+				let id = host(app, name)?;
+				app.session.switch_host(id);
+			},
+			Self::Disconnect(name) => {
+				let id = host(app, name)?;
+				hosts::disconnect(app, id);
+			},
+			Self::Rtt(name, ms) => {
+				let id = host(app, name)?;
+				app.session
+					.set_host_rtt(id, ms.map(Duration::from_millis));
+			},
+			Self::Hold(name, true) => {
+				let id = host(app, name)?;
+				app.session.hold_host(id, Some(IN_FLIGHT));
+				app.render();
+				return Ok(Settle::Until { done: holding, then: 100.0 });
+			},
+			Self::Hold(name, false) => {
+				let id = host(app, name)?;
+				app.session.hold_host(id, None);
+				// What arrived meanwhile woke nobody (its wake came while held):
+				// apply it now.
+				app.poll();
+			},
+			Self::PeerJoin(name, identity) => peer_join(app, name, identity).map_err(failed)?,
+			Self::PeerLeave(name) => peer_leave(app, name).map_err(failed)?,
+		}
+		app.render();
+		Ok(Settle::After(SETTLED_MS))
+	}
+}
+
+/// Whether the holds `remote hold` asked for are in force.
+fn holding(app: &Tern) -> bool {
+	app.session.holds_in_force()
+}
+
+/// The host named `name`.
+fn host(app: &Tern, name: &str) -> Result<HostId, CommandError> {
+	app.session
+		.hosts()
+		.iter()
+		.find(|h| h.name.eq_ignore_ascii_case(name))
+		.map(|h| h.id)
+		.ok_or_else(|| CommandError::Failed(format!("no host named “{name}”")))
+}
+
+/// Starts a session daemon in this process on a private socket, attaches
+/// it as host `address` and moves its first shell to the window's
+/// directory.
+fn loopback(app: &mut Tern, address: &str) -> Result<(), String> {
+	use std::{
+		sync::atomic::{AtomicUsize, Ordering},
+		time::{Duration, Instant},
+	};
+
+	use crate::daemon::client::Client;
+
+	/// Loopback daemons started by this process (their sockets differ).
+	static STARTED: AtomicUsize = AtomicUsize::new(0);
+	let n = STARTED.fetch_add(1, Ordering::Relaxed);
+	let dir = std::env::temp_dir().join(format!("tern-loopback-{}-{n}", std::process::id()));
+	std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+	let socket = crate::daemon::private_socket(&dir);
+	let path = socket.clone();
+	std::thread::Builder::new()
+		.name(String::from("tern-loopback"))
+		.spawn(move || {
+			let _ = crate::daemon::serve(&path);
+		})
+		.map_err(|e| e.to_string())?;
+	let deadline = Instant::now() + Duration::from_secs(3);
+	let (client, welcome) = loop {
+		match Client::connect_to(&socket) {
+			Ok(attached) => break attached,
+			Err(error) if Instant::now() >= deadline => {
+				return Err(format!("the loopback daemon did not answer: {error}"));
+			},
+			Err(_) => std::thread::sleep(Duration::from_millis(5)),
+		}
+	};
+	let start = app.session.focused().map(|p| p.cwd.clone());
+	let id = app.session.attach_client(address, client, welcome)?;
+	let pane = app
+		.session
+		.tab()
+		.filter(|t| crate::session::hosts::host_of(t.id) == id)
+		.map(|t| t.focus);
+	if let (Some(dir), Some(term)) = (
+		start,
+		pane
+			.and_then(|p| app.session.pane_mut(p))
+			.and_then(|p| p.term.as_mut()),
+	) {
+		let quoted = crate::browse::shell_quote(&dir.to_string_lossy());
+		term.write(format!("cd {quoted} && clear\r").as_bytes());
+	}
+	Ok(())
+}
+
+/// Stages a client attached to the current session's host from machine
+/// `from` as tailnet login `identity`, acting as the host's user; its
+/// connection id follows the peers already there.
+fn peer_join(app: &mut Tern, from: &str, identity: &str) -> Result<(), String> {
+	use crate::daemon::wire::{ClientInfo, ClientKind};
+
+	let id = app.session.current_host();
+	let host = app.session.host(id).ok_or("no current host")?;
+	let user = match &host.identity {
+		Some(chain) => chain.acting().user.clone(),
+		None => identity.split('@').next().unwrap_or(identity).to_owned(),
+	};
+	let hop = Hop::new(identity, Method::Tailscale, from, &host.name, &user);
+	let conn = 1000 + u64::try_from(app.session.peers(id).len()).unwrap_or(0);
+	let since = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+	app.session.stage_peer(id, ClientInfo {
+		conn,
+		identity: Identity { hops: vec![hop] },
+		kind: ClientKind::Remote,
+		since,
+	});
+	Ok(())
+}
+
+/// Detaches the staged clients from machine `from`.
+fn peer_leave(app: &mut Tern, from: &str) -> Result<(), String> {
+	let id = app.session.current_host();
+	if app.session.drop_peer(id, from) {
+		Ok(())
+	} else {
+		Err(format!("nobody from “{from}” is attached"))
+	}
+}
+
+/// Canonical DSL spelling; parses back to the same command.
+impl fmt::Display for Remote {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Loopback(address) => write!(f, "remote loopback {address}"),
+			Self::State(name, HostState::Connected) => write!(f, "remote state {name} connected"),
+			Self::State(name, HostState::Connecting) => write!(f, "remote state {name} connecting"),
+			Self::State(name, HostState::Reconnecting { error, .. }) => {
+				write!(f, "remote state {name} reconnecting {error}")
+			},
+			Self::State(name, HostState::Failed(error)) => {
+				write!(f, "remote state {name} failed {error}")
+			},
+			Self::State(name, HostState::Verify(print)) => {
+				write!(f, "remote state {name} verify {print}")
+			},
+			Self::Identity(name, [principal, method, from, user]) => {
+				write!(f, "remote identity {name} {principal} {method} {from} {user}")
+			},
+			Self::Add(address) if address.is_empty() => write!(f, "remote add"),
+			Self::Add(address) => write!(f, "remote add {address}"),
+			Self::Stage(address, None) => write!(f, "remote stage {address}"),
+			Self::Stage(address, Some(print)) => write!(f, "remote stage {address} {print}"),
+			Self::Peers(names) => write!(f, "remote peers {}", names.join(" ")),
+			Self::Popover(None) => write!(f, "remote popover"),
+			Self::Popover(Some(name)) => write!(f, "remote popover {name}"),
+			Self::Hosts => write!(f, "remote hosts"),
+			Self::Switch(name) => write!(f, "remote switch {name}"),
+			Self::Disconnect(name) => write!(f, "remote disconnect {name}"),
+			Self::Rtt(name, Some(ms)) => write!(f, "remote rtt {name} {ms}"),
+			Self::Rtt(name, None) => write!(f, "remote rtt {name} off"),
+			Self::Hold(name, true) => write!(f, "remote hold {name}"),
+			Self::Hold(name, false) => write!(f, "remote release {name}"),
+			Self::PeerJoin(name, identity) => write!(f, "remote peer-join {name} {identity}"),
+			Self::PeerLeave(name) => write!(f, "remote peer-leave {name}"),
+		}
+	}
+}

@@ -129,10 +129,19 @@ impl Screen {
 
 	/// The working directory the shell last reported with OSC 7, if any.
 	///
-	/// remembers the path; it is cleared by a terminal reset.
+	/// The path only; the URL's host is [`Screen::cwd_host`]. It is cleared
+	/// by a terminal reset.
 	#[must_use]
 	pub fn cwd(&self) -> Option<&Path> {
 		self.cwd.as_deref()
+	}
+
+	/// The host of the OSC 7 URL that reported [`Screen::cwd`]: `None` when
+	/// the URL named none or `localhost` (kitty ignores it; an embedder can
+	/// tell a remote shell's directory from a local one with it).
+	#[must_use]
+	pub fn cwd_host(&self) -> Option<&str> {
+		self.cwd_host.as_deref()
 	}
 
 	/// The OSC 1337 user variables, oldest first (at most 64). A variable
@@ -158,16 +167,19 @@ impl Screen {
 			.unwrap_or(self.config.default_pointer_shape)
 	}
 
-	/// OSC 7: the shell's working directory, as `file://host/path` (the host
+	/// OSC 7: the shell's working directory, as `file://host/path` or kitty's
+	/// own `kitty-shell-cwd://host/path`; the host is kept beside the path.
 	fn set_cwd(&mut self, payload: &[u8]) {
-		let path = path_from_osc7(&String::from_utf8_lossy(payload));
-		if path == self.cwd {
+		let (path, host) = parse_osc7(&String::from_utf8_lossy(payload));
+		if path == self.cwd && host == self.cwd_host {
 			return;
 		}
 		self.cwd = path;
-		self
-			.events
-			.push(Event::CwdChanged { path: self.cwd.clone() });
+		self.cwd_host = host;
+		self.events.push(Event::CwdChanged {
+			path: self.cwd.clone(),
+			host: self.cwd_host.clone(),
+		});
 	}
 
 	/// OSC 8: `params;url`, where `params` is a colon separated list that may
@@ -257,6 +269,16 @@ impl Screen {
 			.map_or(Prompt::None, |line| line.prompt)
 	}
 
+	/// Whether the shell waits for a command: the cursor is on a line the
+	/// shell marked as its prompt (`OSC 133;A`, shell integration).
+	#[must_use]
+	pub fn at_shell_prompt(&self) -> bool {
+		self
+			.grid
+			.get(self.cursor.row)
+			.is_some_and(|line| matches!(line.prompt, Prompt::Start | Prompt::Secondary))
+	}
+
 	/// OSC 22: the mouse pointer shape. `payload` is what follows `22;`
 	/// (which is what [`crate::pointer::PointerStack::handle`] wants), not
 	/// the whole escape code.
@@ -344,9 +366,13 @@ impl Screen {
 				if kind == Prompt::Start {
 					// The previous command's output ended here.
 					self.finish_command(0);
+					// The shell prints a prompt, so a surface's program is gone.
+					self.discard_surfaces();
 				}
 			},
 			b'C' => {
+				// The prompt is over before the command's output arrives.
+				self.end_live_bar();
 				self.grid[self.cursor.row].prompt = Prompt::Output;
 				let cmdline = text
 					.get(2..)
@@ -488,22 +514,33 @@ fn sanitize_control_codes(text: &str) -> String {
 		.collect()
 }
 
-fn path_from_osc7(url: &str) -> Option<PathBuf> {
-	let path = if let Some(rest) = url.strip_prefix("kitty-shell-cwd://") {
+/// The path and host of an OSC 7 URL: `(None, None)` for a non-URL or an
+/// empty path, else [`path_from_osc7`] and the URL's authority (percent
+/// decoded for `file://`), `None` when empty or `localhost`.
+fn parse_osc7(url: &str) -> (Option<PathBuf>, Option<String>) {
+	let Some((authority, path)) = path_from_osc7(url) else {
+		return (None, None);
+	};
+	let host = Some(authority).filter(|h| !h.is_empty() && !h.eq_ignore_ascii_case("localhost"));
+	(Some(path), host)
+}
+
+fn path_from_osc7(url: &str) -> Option<(String, PathBuf)> {
+	let (host, path) = if let Some(rest) = url.strip_prefix("kitty-shell-cwd://") {
 		let slash = rest.find('/')?;
-		rest[slash..].to_owned()
+		(rest[..slash].to_owned(), rest[slash..].to_owned())
 	} else {
 		let rest = url.strip_prefix("file://")?;
 		let slash = rest.find('/')?;
-		let rest = &rest[slash..];
+		let (host, rest) = rest.split_at(slash);
 		let end = rest.find(['?', '#']).unwrap_or(rest.len());
-		percent_decode(&rest[..end])
+		(percent_decode(host), percent_decode(&rest[..end]))
 	};
 	let path = path.replace('\0', "");
 	if path.is_empty() {
 		return None;
 	}
-	Some(PathBuf::from(path))
+	Some((host.replace('\0', ""), PathBuf::from(path)))
 }
 
 /// `urllib.parse.unquote` for UTF-8: `%XX` becomes its byte, everything else
@@ -664,23 +701,33 @@ mod tests {
 		let mut screen = Screen::new(10, 2);
 		osc(&mut screen, "\x1b]7;file://host/tmp/x\x07");
 		assert_eq!(screen.cwd(), Some(Path::new("/tmp/x")));
-		assert_eq!(screen.take_events(), vec![Event::CwdChanged { path: Some("/tmp/x".into()) }]);
-		// Percent escapes are decoded and any query or fragment dropped;
-		// only the path matters, the host is ignored (kitty's
-		// `path_from_osc7_url`).
+		assert_eq!(screen.cwd_host(), Some("host"));
+		assert_eq!(screen.take_events(), vec![Event::CwdChanged {
+			path: Some("/tmp/x".into()),
+			host: Some("host".into()),
+		}]);
+		// Percent escapes are decoded and any query or fragment dropped
 		osc(&mut screen, "\x1b]7;file://host/tmp/a%20b?q#f\x07");
 		assert_eq!(screen.cwd(), Some(Path::new("/tmp/a b")));
-		// A file URL with no authority.
+		// A file URL with no authority, or `localhost`, names no host.
 		osc(&mut screen, "\x1b]7;file:///tmp/c\x07");
-		assert_eq!(screen.cwd(), Some(Path::new("/tmp/c")));
+		assert_eq!((screen.cwd(), screen.cwd_host()), (Some(Path::new("/tmp/c")), None));
+		osc(&mut screen, "\x1b]7;file://LocalHost/tmp/c\x07");
+		assert_eq!(screen.cwd_host(), None);
 		// kitty's own scheme.
-		osc(&mut screen, "\x1b]7;kitty-shell-cwd://host/tmp/y\x07");
-		assert_eq!(screen.cwd(), Some(Path::new("/tmp/y")));
-		// Anything else, and an empty path, clear it.
+		osc(&mut screen, "\x1b]7;kitty-shell-cwd://box.lan/tmp/y\x07");
+		assert_eq!((screen.cwd(), screen.cwd_host()), (Some(Path::new("/tmp/y")), Some("box.lan")));
+		// The same path from another host is a change.
 		screen.take_events();
+		osc(&mut screen, "\x1b]7;file://other/tmp/y\x07");
+		assert_eq!(screen.take_events(), vec![Event::CwdChanged {
+			path: Some("/tmp/y".into()),
+			host: Some("other".into()),
+		}]);
+		// Anything else, and an empty path, clear both.
 		osc(&mut screen, "\x1b]7;not-a-url\x07");
-		assert_eq!(screen.cwd(), None);
-		assert_eq!(screen.take_events(), vec![Event::CwdChanged { path: None }]);
+		assert_eq!((screen.cwd(), screen.cwd_host()), (None, None));
+		assert_eq!(screen.take_events(), vec![Event::CwdChanged { path: None, host: None }]);
 		osc(&mut screen, "\x1b]7;not-a-url\x07");
 		assert!(screen.take_events().is_empty(), "an unchanged cwd raises nothing");
 	}
@@ -770,6 +817,26 @@ mod tests {
 		osc(&mut screen, "\x1b]133;A\x07");
 		assert_eq!(screen.last_exit_status(), 0);
 		assert_eq!(screen.take_events(), vec![Event::CommandFinished { exit_status: 0 }]);
+	}
+
+	#[test]
+	fn redraws_prompt_only_at_a_prompt_the_shell_redraws() {
+		let mut screen = Screen::new(10, 4);
+		// No shell integration: no prompt known.
+		osc(&mut screen, "out\r\n");
+		assert!(!screen.redraws_prompt());
+		// A two-line prompt: the cursor sits on the unmarked second line.
+		osc(&mut screen, "\x1b]133;A\x07top\r\n$ ls");
+		assert!(screen.redraws_prompt());
+		// Running a command: the cursor is in its output.
+		osc(&mut screen, "\x1b]133;C\x07\r\nfile\r\n");
+		assert!(!screen.redraws_prompt());
+		// A shell that never redraws.
+		osc(&mut screen, "\x1b]133;A;redraw=0\x07$ ");
+		assert!(!screen.redraws_prompt());
+		// The alternate screen is the program's, whatever the main one shows.
+		osc(&mut screen, "\x1b]133;A\x07$ \x1b[?1049h");
+		assert!(!screen.redraws_prompt());
 	}
 
 	#[test]

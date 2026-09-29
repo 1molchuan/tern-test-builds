@@ -1,18 +1,19 @@
-//! Window presentation target: a `CAMetalLayer` on macOS, a Win32 window
-//! (DXGI flip-model swapchain) on Windows, an HTML canvas on wasm32.
+//! Window presentation target: a `CAMetalLayer` on macOS and iOS, a Win32
+//! window (DXGI flip-model swapchain) on Windows, a Wayland surface on Linux,
+//! an HTML canvas on wasm32.
 
 #[cfg(windows)]
 use std::num::NonZeroIsize;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
 use std::{ffi::c_void, ptr::NonNull};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 use objc2_quartz_core::CAMetalLayer;
 
-use crate::{Error, Gpu};
+use crate::{Error, Gpu, RenderOptions};
 
-/// A presentable swapchain on a `CAMetalLayer`, a Win32 window or an HTML
-/// canvas.
+/// A presentable swapchain on a `CAMetalLayer`, a Win32 window, a Wayland
+/// surface or an HTML canvas.
 pub struct Surface {
 	pub(crate) inner:      wgpu::Surface<'static>,
 	pub(crate) config:     wgpu::SurfaceConfiguration,
@@ -20,8 +21,10 @@ pub struct Surface {
 	/// The alpha mode compositing premultiplied content with transparency,
 	/// if the surface supports one.
 	translucent:           Option<wgpu::CompositeAlphaMode>,
+	/// The present modes the surface offers.
+	present_modes:         Vec<wgpu::PresentMode>,
 	/// The `CAMetalLayer` backing the surface.
-	#[cfg(target_os = "macos")]
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
 	layer:                 NonNull<c_void>,
 }
 
@@ -36,13 +39,14 @@ impl std::fmt::Debug for Surface {
 }
 
 impl Surface {
-	/// Wraps a `CAMetalLayer` (e.g. an `NSView`'s backing layer).
+	/// Wraps a `CAMetalLayer` (e.g. an `NSView`'s or `UIView`'s backing
+	/// layer).
 	///
 	/// # Safety
 	///
 	/// `layer` must point to a live `CAMetalLayer` that outlives the returned
 	/// surface.
-	#[cfg(target_os = "macos")]
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
 	pub unsafe fn from_metal_layer(gpu: &Gpu, layer: NonNull<c_void>) -> Result<Self, Error> {
 		// SAFETY: the caller guarantees `layer` is a live CAMetalLayer that
 		// outlives the surface.
@@ -50,8 +54,8 @@ impl Surface {
 			gpu.instance
 				.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer.as_ptr()))
 		}?;
-		let (config, translucent) = configuration(gpu, &surface)?;
-		Ok(Self { inner: surface, config, configured: false, translucent, layer })
+		let (config, caps) = configuration(gpu, &surface)?;
+		Ok(Self::new(surface, config, caps, layer))
 	}
 
 	/// Wraps the client area of the Win32 window `hwnd`.
@@ -71,8 +75,39 @@ impl Surface {
 					raw_window_handle:  wgpu::rwh::RawWindowHandle::Win32(window),
 				})
 		}?;
-		let (config, translucent) = configuration(gpu, &surface)?;
-		Ok(Self { inner: surface, config, configured: false, translucent })
+		let (config, caps) = configuration(gpu, &surface)?;
+		Ok(Self::new(surface, config, caps))
+	}
+
+	/// Wraps the Wayland surface `surface` (a `wl_surface`) of the
+	/// connection `display` (its `wl_display`, the one the device was opened
+	/// on: [`Gpu::new_on_wayland`]).
+	///
+	/// # Safety
+	///
+	/// `display` and `surface` must be live and outlive the returned surface.
+	#[cfg(target_os = "linux")]
+	pub unsafe fn from_wayland(
+		gpu: &Gpu,
+		display: NonNull<c_void>,
+		surface: NonNull<c_void>,
+	) -> Result<Self, Error> {
+		use wgpu::rwh::{
+			RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
+		};
+		// SAFETY: the caller guarantees both objects are live and outlive the
+		// surface.
+		let surface = unsafe {
+			gpu.instance
+				.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+					raw_display_handle: Some(RawDisplayHandle::Wayland(WaylandDisplayHandle::new(
+						display,
+					))),
+					raw_window_handle:  RawWindowHandle::Wayland(WaylandWindowHandle::new(surface)),
+				})
+		}?;
+		let (config, caps) = configuration(gpu, &surface)?;
+		Ok(Self::new(surface, config, caps))
 	}
 
 	/// Presents into `canvas` through the browser's WebGPU canvas context.
@@ -82,8 +117,31 @@ impl Surface {
 		let surface = gpu
 			.instance
 			.create_surface(wgpu::SurfaceTarget::Canvas(canvas))?;
-		let (config, translucent) = configuration(gpu, &surface)?;
-		Ok(Self { inner: surface, config, configured: false, translucent })
+		let (config, caps) = configuration(gpu, &surface)?;
+		Ok(Self::new(surface, config, caps))
+	}
+
+	/// An unconfigured surface over `inner` (every platform constructor ends
+	/// here).
+	fn new(
+		inner: wgpu::Surface<'static>,
+		config: wgpu::SurfaceConfiguration,
+		caps: wgpu::SurfaceCapabilities,
+		#[cfg(any(target_os = "macos", target_os = "ios"))] layer: NonNull<c_void>,
+	) -> Self {
+		let translucent =
+			[wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied]
+				.into_iter()
+				.find(|mode| caps.alpha_modes.contains(mode));
+		Self {
+			inner,
+			config,
+			configured: false,
+			translucent,
+			present_modes: caps.present_modes,
+			#[cfg(any(target_os = "macos", target_os = "ios"))]
+			layer,
+		}
 	}
 
 	/// The swapchain pixel format.
@@ -124,6 +182,24 @@ impl Surface {
 		true
 	}
 
+	/// Applies `options`' presentation settings: vsync picks the present mode
+	/// (FIFO, or Mailbox on Linux; without vsync Immediate, else Mailbox,
+	/// where offered) and `frame_latency` (clamped to 1–3) the swapchain
+	/// depth. Reconfigures right away when configured and changed, else
+	/// applies with the next [`Self::configure`].
+	pub fn set_options(&mut self, gpu: &Gpu, options: &RenderOptions) {
+		let mode = present_mode(&self.present_modes, options.vsync);
+		let latency = options.frame_latency.clamp(1, 3);
+		if self.config.present_mode == mode && self.config.desired_maximum_frame_latency == latency {
+			return;
+		}
+		self.config.present_mode = mode;
+		self.config.desired_maximum_frame_latency = latency;
+		if self.configured {
+			self.inner.configure(&gpu.device, &self.config);
+		}
+	}
+
 	/// Resizes the swapchain; a zero dimension leaves it unconfigured (frames
 	/// are skipped until a real size arrives).
 	pub fn configure(&mut self, gpu: &Gpu, width_px: u32, height_px: u32) {
@@ -141,7 +217,7 @@ impl Surface {
 	/// Toggles `CAMetalLayer.presentsWithTransaction` (synchronous presentation
 	/// during live resize). wgpu's Metal backend reads the flag from the layer
 	/// on every acquire and presents inside the Core Animation transaction.
-	#[cfg(target_os = "macos")]
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
 	pub fn set_present_with_transaction(&mut self, on: bool) {
 		// SAFETY: `from_metal_layer`'s contract keeps the layer alive and it
 		// is a CAMetalLayer.
@@ -176,32 +252,72 @@ impl Surface {
 	}
 }
 
-/// The unconfigured (zero-size) swapchain setup for `surface`: the first
-/// 8-bit non-sRGB format it offers, FIFO, opaque; with the alpha mode that
-/// composites premultiplied content with transparency, if any.
+/// A Wayland connection's `wl_display`, handed to the instance for EGL
+/// ([`Gpu::new_on_wayland`]).
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+pub(crate) struct WaylandDisplay(pub(crate) NonNull<c_void>);
+
+// SAFETY: a `wl_display` is thread-safe (libwayland locks it), and
+// `Gpu::new_on_wayland`'s contract keeps it alive for the device.
+#[cfg(target_os = "linux")]
+unsafe impl Send for WaylandDisplay {}
+// SAFETY: as for `Send`.
+#[cfg(target_os = "linux")]
+unsafe impl Sync for WaylandDisplay {}
+
+#[cfg(target_os = "linux")]
+impl wgpu::rwh::HasDisplayHandle for WaylandDisplay {
+	fn display_handle(&self) -> Result<wgpu::rwh::DisplayHandle<'_>, wgpu::rwh::HandleError> {
+		let raw = wgpu::rwh::RawDisplayHandle::Wayland(wgpu::rwh::WaylandDisplayHandle::new(self.0));
+		// SAFETY: the display outlives the device (see `Gpu::new_on_wayland`).
+		Ok(unsafe { wgpu::rwh::DisplayHandle::borrow_raw(raw) })
+	}
+}
+
+/// The present mode for `vsync` among the surface's `modes`.
+///
+/// With vsync: FIFO, or Mailbox on Linux where offered, because the Wayland
+/// host already paces frames on the compositor's frame callbacks and Mesa's
+/// FIFO blocks the presenting (UI) thread while the window is hidden.
+/// Without: Immediate (may tear), else Mailbox, else FIFO (always offered).
+fn present_mode(modes: &[wgpu::PresentMode], vsync: bool) -> wgpu::PresentMode {
+	use wgpu::PresentMode::{Fifo, Immediate, Mailbox};
+	let wanted: &[wgpu::PresentMode] = match (vsync, cfg!(target_os = "linux")) {
+		(true, true) => &[Mailbox],
+		(true, false) => &[],
+		(false, _) => &[Immediate, Mailbox],
+	};
+	wanted
+		.iter()
+		.copied()
+		.find(|mode| modes.contains(mode))
+		.unwrap_or(Fifo)
+}
+
+/// The unconfigured (zero-size) swapchain setup for `surface` and its
+/// capabilities: the first 8-bit non-sRGB format it offers, the default
+/// [`RenderOptions`]' presentation, opaque.
 fn configuration(
 	gpu: &Gpu,
 	surface: &wgpu::Surface<'static>,
-) -> Result<(wgpu::SurfaceConfiguration, Option<wgpu::CompositeAlphaMode>), Error> {
+) -> Result<(wgpu::SurfaceConfiguration, wgpu::SurfaceCapabilities), Error> {
 	let caps = surface.get_capabilities(&gpu.adapter);
 	let format = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm]
 		.into_iter()
 		.find(|f| caps.formats.contains(f))
 		.ok_or(Error::NoSurfaceFormat)?;
-	let translucent =
-		[wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied]
-			.into_iter()
-			.find(|mode| caps.alpha_modes.contains(mode));
+	let defaults = RenderOptions::default();
 	let config = wgpu::SurfaceConfiguration {
 		usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
 		format,
 		color_space: wgpu::SurfaceColorSpace::Auto,
 		width: 0,
 		height: 0,
-		present_mode: wgpu::PresentMode::Fifo,
-		desired_maximum_frame_latency: 2,
+		present_mode: present_mode(&caps.present_modes, defaults.vsync),
+		desired_maximum_frame_latency: defaults.frame_latency,
 		alpha_mode: wgpu::CompositeAlphaMode::Opaque,
 		view_formats: Vec::new(),
 	};
-	Ok((config, translucent))
+	Ok((config, caps))
 }

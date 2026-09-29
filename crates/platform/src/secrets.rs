@@ -5,17 +5,26 @@
 //! - macOS: the login keychain (generic passwords, `kSecClassGenericPassword`
 //!   keyed by service + account). [`encrypt`] uses AES-256-GCM with a random
 //!   key stored in the keychain under the service.
+//! - iOS: the app's Keychain, the same generic passwords and envelope as macOS.
 //! - Windows: Credential Manager (generic credentials, target
 //!   `<service>/<account>`); [`encrypt`] uses DPAPI (`CryptProtectData`, bound
 //!   to the user).
-//! - The web: [`HostError::Unsupported`] (browsers offer no synchronous
-//!   secret store).
+//! - Linux: the Secret Service (GNOME Keyring, `KWallet`) through `secret-tool`
+//!   (items with `service` and `account` attributes); [`encrypt`] as on macOS,
+//!   its key kept in the Secret Service; [`HostError::Unsupported`] without
+//!   `secret-tool`.
+//! - The web: [`HostError::Unsupported`] (browsers offer no synchronous secret
+//!   store).
 //!
 //! Every function is thread-safe and may block (the system can prompt for
 //! the keychain password): call it from a worker thread. `service` is
 //! usually the app id ([`app_identity`](crate::app_identity)).
 
 use crate::HostError;
+#[cfg(target_os = "ios")]
+use crate::ios::secrets as imp;
+#[cfg(target_os = "linux")]
+use crate::linux::secrets as imp;
 #[cfg(target_os = "macos")]
 use crate::mac::secrets as imp;
 #[cfg(target_arch = "wasm32")]

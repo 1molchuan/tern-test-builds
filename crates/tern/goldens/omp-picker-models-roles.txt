@@ -1,0 +1,4 @@
+# The /model hub's Roles scope: roles with their model and thinking facts, the default role's fallback chain one level deep (its first entry selected), model fallback chains below.
+ready
+surface-play "goldens/fixtures/omp-picker-models-roles.jsonl" until s:1#13
+shot omp-picker-models-roles

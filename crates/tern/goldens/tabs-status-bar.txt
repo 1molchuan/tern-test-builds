@@ -1,0 +1,15 @@
+# Show status bar: the kit status bar in classic, the mono status line in the terminal-first
+# layouts; it persists across layout switches. Tidy tab title names the tab after its program.
+ready
+run "git log --oneline -4"
+running "nvim ~/src/tern/notes.md"
+tidy
+status-bar on
+shot tabs-status-bar
+layout edge
+shot tabs-status-bar-edge
+layout rail
+shot tabs-status-bar-rail
+status-bar off
+layout strip
+shot tabs-status-bar-strip-off

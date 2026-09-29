@@ -40,7 +40,6 @@ use std::{
 };
 
 use stencil_platform::Associations;
-use stencil_ui::gfx::Gpu;
 
 use crate::{
 	App, Mode,
@@ -58,7 +57,11 @@ fn usage<A: App>() -> String {
 	let name = A::NAME;
 	let mut text = format!(
 		"usage:
-  {name} [--control EP] [--out DIR] [ARGS]         open the window (with a control endpoint)
+  {name} [--control EP] [--out DIR] [--exit-after-first-frame] [ARGS]
+                                                   open the window (with a control endpoint);
+                                                   --exit-after-first-frame prints the launch marks
+                                                   (JSON, ms since main) and exits 0 once the first
+                                                   frame is presented and input is taken
   {name} shot [SCENARIO...] [--out DIR] [--size WxH[@S]] [--scale S] [--theme light|dark|both] \
 		 [--flat] [ARGS]
       render scenarios offscreen (PNG + layout JSON per `shot`); SCENARIO is a .txt file, a
@@ -80,11 +83,17 @@ Control commands: any scenario command, dump [SEL], tree [SEL], pick X Y, state,
 layers, a11y (the accessibility tree; `a11y ACTION SEL [VALUE]` performs a screen reader's
 action), menus, system (dialogs, notifications, shell calls, shares, Dock and window state,
 associations, headless secret accounts; answered by `dialog`, `notification-click`,
-`global-shortcut`, `share-finish`, ...), perf [on|off|reset], resize W H, thaw, quit.
+`global-shortcut`, `share-finish`, ...), perf [on|off|reset|mark|since] (`since`: the frames
+after `perf mark`, `settled` the ones up to the first that asked for no other), resize W H, thaw,
+quit, webcall SEL JSON (a web call on the element's native page, e.g.
+`webcall .page {{\"op\":\"eval\",\"function\":\"() => document.title\"}}`), webreports SEL (what
+the element's driven page reported lately).
 
 environment:
   STENCIL_GPU=high-performance|low-power   adapter preference (default high-performance)
-  STENCIL_PERF=1|N                         frame timing reports every 120 (N) frames",
+  STENCIL_PERF=1|N                         frame timing reports every 120 (N) frames
+  STENCIL_PERF_NODES=1                     `perf since` names the elements each frame restyled,
+                                           laid out and wrote (headless)",
 		Endpoint::socket(name)
 	);
 	if !A::USAGE.is_empty() {
@@ -98,22 +107,24 @@ environment:
 #[derive(Default)]
 struct Opts {
 	/// `--control`.
-	control:    Option<Endpoint>,
+	control:                Option<Endpoint>,
 	/// `--out`.
-	out:        Option<PathBuf>,
+	out:                    Option<PathBuf>,
 	/// `--size` / `--scale`.
-	sizing:     SizeOverride,
+	sizing:                 SizeOverride,
 	/// `--theme`: appearances to shoot in (`true`: dark;
 	/// [`App::APPEARANCES`] when not given).
-	themes:     Vec<bool>,
+	themes:                 Vec<bool>,
 	/// `--flat`.
-	flat:       bool,
+	flat:                   bool,
+	/// `--exit-after-first-frame`.
+	exit_after_first_frame: bool,
 	/// `--file`.
-	file:       Option<PathBuf>,
+	file:                   Option<PathBuf>,
 	/// Positional arguments.
-	positional: Vec<String>,
+	positional:             Vec<String>,
 	/// Arguments for [`App::boot`].
-	app:        Vec<String>,
+	app:                    Vec<String>,
 }
 
 /// Parses `WxH`, `WxH@S` or `@S`.
@@ -186,6 +197,7 @@ fn parse<A: App>(args: Vec<String>, ours: &[&str]) -> Result<Opts, Usage> {
 				};
 			},
 			"--flat" => opts.flat = true,
+			"--exit-after-first-frame" => opts.exit_after_first_frame = true,
 			_ => unreachable!("flag lists match"),
 		}
 	}
@@ -232,7 +244,10 @@ fn fail<A: App>(err: impl std::fmt::Display) -> ExitCode {
 /// The window.
 fn window<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	let launch = stencil_platform::split_launch(args);
-	let opts = parse::<A>(launch.args, &["--control", "--out"])?;
+	let opts = parse::<A>(launch.args, &["--control", "--out", "--exit-after-first-frame"])?;
+	if opts.exit_after_first_frame {
+		crate::perf::exit_when_interactive();
+	}
 	if A::SINGLE_INSTANCE && !stencil_platform::single_instance(&stencil_platform::app_identity().id)
 	{
 		// The running instance took this launch (open requests included).
@@ -242,12 +257,14 @@ fn window<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	let opens = system::opens(launch.urls, launch.files, &cwd);
 	let mut app_args = opts.positional;
 	app_args.extend(opts.app);
-	crate::secrets::use_platform();
-	let app = A::boot(&app_args, Mode::Window).map_err(Usage)?;
-	let gpu = match Gpu::new() {
+	// The device opens while the app boots and the platform launches.
+	let gpu = match live::open_gpu() {
 		Ok(gpu) => gpu,
 		Err(err) => return Ok(fail::<A>(format!("no GPU: {err}"))),
 	};
+	crate::secrets::use_platform();
+	let app = A::boot(&app_args, Mode::Window).map_err(Usage)?;
+	crate::perf::launch_mark("boot");
 	let listener = match opts.control {
 		Some(ep) => match Listener::bind(&ep) {
 			Ok(listener) => {
@@ -515,6 +532,8 @@ fn ctl<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 
 /// Runs app `A`'s command line from `std::env::args`.
 pub fn run<A: App>() -> ExitCode {
+	crate::perf::launch_mark("main");
+	stencil_platform::set_launch_marker(crate::perf::launch_mark);
 	stencil_platform::set_app_identity(A::identity());
 	system::set_associations((A::ASSOCIATIONS)());
 	let mut args = A::argv(std::env::args().skip(1).collect()).into_iter();

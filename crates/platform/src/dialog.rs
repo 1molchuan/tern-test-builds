@@ -19,7 +19,8 @@ use std::{
 
 use crate::Blob;
 
-/// Identifies one dialog request in its [`Event::Dialog`](crate::Event::Dialog).
+/// Identifies one dialog request in its
+/// [`Event::Dialog`](crate::Event::Dialog).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DialogId(pub u64);
 

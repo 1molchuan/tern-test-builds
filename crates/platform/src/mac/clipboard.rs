@@ -26,7 +26,8 @@ use crate::{ClipboardData, Image};
 pub fn read() -> ClipboardData {
 	let pasteboard = NSPasteboard::generalPasteboard();
 	// SAFETY: immutable AppKit pasteboard-type constants.
-	let (html, png, tiff) = unsafe { (NSPasteboardTypeHTML, NSPasteboardTypePNG, NSPasteboardTypeTIFF) };
+	let (html, png, tiff) =
+		unsafe { (NSPasteboardTypeHTML, NSPasteboardTypePNG, NSPasteboardTypeTIFF) };
 	let dropped = drag::read(&pasteboard);
 	ClipboardData {
 		text:  dropped.text,
@@ -45,7 +46,8 @@ pub fn write(data: &ClipboardData) {
 	let pasteboard = NSPasteboard::generalPasteboard();
 	pasteboard.clearContents();
 	// SAFETY: immutable AppKit pasteboard-type constants.
-	let (string, html, png) = unsafe { (NSPasteboardTypeString, NSPasteboardTypeHTML, NSPasteboardTypePNG) };
+	let (string, html, png) =
+		unsafe { (NSPasteboardTypeString, NSPasteboardTypeHTML, NSPasteboardTypePNG) };
 	let item = NSPasteboardItem::new();
 	let mut filled = false;
 	let mut set = |value: Option<&str>, kind: &NSPasteboardType| {
@@ -121,8 +123,9 @@ fn decode(data: &NSData) -> Option<Image> {
 	let info = CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::Order32Big.0;
 	// SAFETY: `premul` holds `height` rows of `row` bytes (4 per pixel) and
 	// outlives the context, which is dropped before `premul` is read.
-	let context =
-		unsafe { CGBitmapContextCreate(premul.as_mut_ptr().cast(), width, height, 8, row, Some(&space), info) }?;
+	let context = unsafe {
+		CGBitmapContextCreate(premul.as_mut_ptr().cast(), width, height, 8, row, Some(&space), info)
+	}?;
 	#[expect(clippy::cast_precision_loss, reason = "image sides are far below 2^52")]
 	let bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width as f64, height as f64));
 	CGContext::draw_image(Some(&context), bounds, Some(&image));

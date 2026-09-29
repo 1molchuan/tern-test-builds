@@ -1,45 +1,69 @@
 //! Markdown documents as DOM (`.md`): headings, prose, lists, callouts,
-//! tables, highlighted code, mermaid figures and typeset math.
+//! tables, highlighted code, mermaid figures, typeset math and images.
 //!
-//! The tree is built from [`stencil_markdown::parse`]. For the constructs the
-//! agent-canvas prototype renders it mirrors `renderMarkdown(src, opt).html`
-//! (index.html L1065-1201) element for element, inside the `<div
-//! class="md">` the page puts it in; the page's `hydrate` (L3306-3321)
-//! behavior comes along: the code blocks' Copy buttons and the mermaid
-//! figures' Open buttons. The rest is kit's own markup, styled by
-//! `markdown.css`:
+//! [`Builder`] turns a parsed [`Document`] into DOM; [`MarkdownView`] (the
+//! read-only view: transcripts, docs) and the file editor render through it.
+//! For the constructs the agent-canvas prototype renders it mirrors
+//! `renderMarkdown(src, opt).html` (index.html L1065-1201) element for
+//! element, inside the `<div class="md">` the page puts it in; the page's
+//! `hydrate` (L3306-3321) behavior comes along: the code blocks' Copy buttons
+//! and, when [`MarkdownView::on_open`] handles them, the mermaid figures' Open
+//! buttons. The rest is kit's own markup, styled by `markdown.css`:
 //!
 //! - Headings 5 and 6 (stencil-ui has no `h5` / `h6`): `h4.h5` / `h4.h6`.
 //! - Lists: `ol[start]` when an ordered list does not start at 1 (its items'
 //!   markers numbered by an inline `list-style-type` string, as stencil-ui
 //!   counts from 1); each item is `li > span.li-t`, where a tight item's
 //!   leading paragraph is inline text and every other block (a loose item's
-//!   paragraphs too) renders as a block.
+//!   paragraphs too) renders as a block. Task boxes are read-only checkboxes
+//!   unless [`Hooks::on_task`] is set: then they are focusable toggles (click,
+//!   Space) reporting a [`TaskToggle`].
 //! - Hard breaks (stencil-ui has no `br`): an empty block `span.br` (a direct
 //!   child of the block holding the text: breaks nested in emphasis or links
 //!   split that element in two); soft breaks are a space.
 //! - Code blocks: one `span` per line, highlighted in the background by
-//!   [`highlight::fill`] (`span.tk-*` runs land after mount; plain text on
-//!   wasm32), labeled with the lowercased fence language.
+//!   [`highlight::Fill`], labeled with the lowercased fence language. Cached
+//!   colors survive streaming updates and remounts while new spans arrive;
+//!   wasm32 stays plain. [`Hooks::on_code`] may mount its own view instead.
 //! - Code spans: newlines shown as spaces; `code.ref[data-go]` for artifact
 //!   paths; a `span.chip` color chip before a hex color.
 //! - Swatches: `span.swatch > span.chip + text`.
-//! - Links carry their `title`; images (stencil-ui cannot load arbitrary URLs)
-//!   render as `span.md-img`: an image icon and the alt text, titled with the
-//!   image's title or source.
+//! - Links carry their `title`.
+//! - Images: `span.md-img[role=img]` named by the alt text and titled with the
+//!   title or source. The host resolves and decodes them ([`Hooks::on_image`];
+//!   kit does no I/O): a ready image is painted into `img.md-img-frame` at its
+//!   natural size (never wider than the column), one still loading holds its
+//!   size (when known) in a calm placeholder frame, and one without a host,
+//!   unknown size or failing shows a chip: an image icon and the alt text.
+//!   [`Images::refresh`] fills in what arrived later, in place.
 //! - Raw HTML stays literal text; blocks are `div.md-html`.
+//! - Prose text is a text node unless [`MarkdownView::on_prose`] draws it.
 //! - Math: `span.math` (`.display` for display spans) or `div.math-display`
 //!   around an `svg` typeset by [`stencil_math::render`], painted in
 //!   `currentColor` unless the TeX colors it; a formula that does not typeset
 //!   shows its source as `code.math-err`, titled with the error.
+//! - Streaming ([`MarkdownView::streaming`]): a mermaid fence the source ends
+//!   inside is a `mermaid` code block, so a half-written diagram is not laid
+//!   out on every append; it becomes a figure once its closing fence arrives or
+//!   streaming stops.
+//!
+//! With a [`Sink`] (an editor), the builder walks the parse's
+//! [`SourceMap`] alongside the tree and records which element renders each
+//! block and which DOM node renders each run, so positions map between the
+//! DOM and the source.
 
 use std::rc::Rc;
 
 use stencil_color::Rgba8;
 use stencil_icons::Icon;
-use stencil_markdown::{Align, Block, Cell, Inline, ListItem, Options, mermaid_kind};
+use stencil_markdown::{
+	Align, Block, Cell, Definitions, Document, Inline, ListItem, Options, RunKind, SourceMap,
+	mermaid_kind,
+};
 use stencil_math::{Paint, Style};
-use stencil_ui::{Component, EventKind, Handle, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{
+	Component, EventKind, Handle, HasUi, ImageKey, Key, NodeId, PaintCx, Tag, Ui, gfx,
+};
 
 use crate::{
 	Button, DiagramFit, DiagramHandle, DiagramView,
@@ -47,13 +71,247 @@ use crate::{
 };
 
 /// Copy callback: receives the code block's text.
-type OnCopy<A> = Rc<dyn Fn(&mut A, &str)>;
+pub type OnCopy<A> = Rc<dyn Fn(&mut A, &str)>;
 
 /// Open callback: receives the figure's mermaid index, source and `<figure>`.
-type OnOpen<A> = Rc<dyn Fn(&mut A, usize, &str, NodeId)>;
+pub type OnOpen<A> = Rc<dyn Fn(&mut A, usize, &str, NodeId)>;
+
+/// Prose callback: appends a run of prose text to its parent element.
+pub type OnProse<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str)>;
+
+/// Image callback: what the host has for an image source (as written in the
+/// markdown). It resolves relative paths and decodes off the UI thread,
+/// answering [`Picture::Loading`] until the pixels are uploaded.
+pub type OnImage<A> = Rc<dyn Fn(&mut Ui<A>, &str) -> Picture>;
+
+/// Task callback: a task box asked to change state.
+pub type OnTask<A> = Rc<dyn Fn(&mut A, TaskToggle)>;
+
+/// Code callback: may mount its own view of a code block into the parent
+/// (after the blocks before it) and return its element; `None` keeps the
+/// static code block.
+pub type OnCode<A> = Rc<dyn Fn(&mut Ui<A>, &CodeBlock<'_>, NodeId) -> Option<NodeId>>;
 
 /// How long a Copy button reads "Copied" (L3320).
 const COPIED_MS: f64 = 1400.0;
+
+/// Corner radius of a painted image, in px.
+const IMAGE_RADIUS: f32 = 6.0;
+
+/// A host's answer for an image.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Picture {
+	/// Uploaded (the host owns `key` and releases it): shown at `size`, in
+	/// CSS px, never wider than its column.
+	Ready {
+		/// The upload.
+		key:  ImageKey,
+		/// Natural size in CSS px.
+		size: [f32; 2],
+	},
+	/// Still loading: a placeholder holds `size` when known (no layout jump
+	/// when it arrives), else a chip shows.
+	Loading {
+		/// Natural size in CSS px, when the header is read.
+		size: Option<[f32; 2]>,
+	},
+	/// Not available (missing file, undecodable, remote): the chip shows.
+	Missing,
+}
+
+/// A task box's request to change state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TaskToggle {
+	/// The box element.
+	pub el:      NodeId,
+	/// The task's position among the task items of the build, in order.
+	pub index:   u32,
+	/// The item's [`stencil_markdown::BlockSpan`] index, with a [`Sink`].
+	pub block:   Option<u32>,
+	/// The requested state (the box's current state flipped).
+	pub checked: bool,
+}
+
+/// A code block offered to [`Hooks::on_code`].
+#[derive(Clone, Copy, Debug)]
+pub struct CodeBlock<'b> {
+	/// Its [`stencil_markdown::BlockSpan`] index, with a [`Sink`].
+	pub block: Option<u32>,
+	/// The fence language as written (empty for none).
+	pub lang:  &'b str,
+	/// The code.
+	pub text:  &'b str,
+}
+
+/// The host's callbacks for a render.
+pub struct Hooks<A: 'static> {
+	/// Copy button clicked (receives the code).
+	pub on_copy:  Option<OnCopy<A>>,
+	/// Mermaid figure's Open button clicked (no button without it).
+	pub on_open:  Option<OnOpen<A>>,
+	/// Draws prose text in place of a plain text node (ignored with a
+	/// [`Sink`], whose runs map to plain text nodes).
+	pub on_prose: Option<OnProse<A>>,
+	/// Resolves images (without it every image shows its chip).
+	pub on_image: Option<OnImage<A>>,
+	/// Task box toggled (with it the boxes are toggles).
+	pub on_task:  Option<OnTask<A>>,
+	/// Mounts a code block's view instead of the static one.
+	pub on_code:  Option<OnCode<A>>,
+}
+
+impl<A: 'static> Default for Hooks<A> {
+	fn default() -> Self {
+		Self {
+			on_copy:  None,
+			on_open:  None,
+			on_prose: None,
+			on_image: None,
+			on_task:  None,
+			on_code:  None,
+		}
+	}
+}
+
+impl<A: 'static> Clone for Hooks<A> {
+	fn clone(&self) -> Self {
+		Self {
+			on_copy:  self.on_copy.clone(),
+			on_open:  self.on_open.clone(),
+			on_prose: self.on_prose.clone(),
+			on_image: self.on_image.clone(),
+			on_task:  self.on_task.clone(),
+			on_code:  self.on_code.clone(),
+		}
+	}
+}
+
+/// Where a mapped render records its DOM (see [`Builder::sink`]).
+pub struct Sink<'m> {
+	/// The parsed source (runs index it).
+	pub src:    &'m str,
+	/// The parse's source map.
+	pub map:    &'m SourceMap,
+	/// Per run drawn: `(node, run, at)`. A text run is drawn by a text node,
+	/// starting `at` bytes into its text (several runs may share a node); an
+	/// atom or hard break by its element, `at` 0. Markers are not drawn.
+	pub runs:   &'m mut Vec<(NodeId, u32, u32)>,
+	/// Per block: `(element, block)` — its outermost element (a tight item's
+	/// leading paragraph: the item's `span.li-t`).
+	pub blocks: &'m mut Vec<(NodeId, u32)>,
+}
+
+/// What a build produced beyond the DOM.
+#[derive(Default)]
+pub struct Built {
+	/// Top-level headings as `(slug, element)`.
+	pub headings: Vec<(String, NodeId)>,
+	/// The mermaid figures' diagrams, in source order.
+	pub figures:  Vec<DiagramHandle>,
+	/// Images still waiting for the host.
+	pub images:   Images,
+	/// A mermaid fence the source leaves open was drawn as code.
+	pub held:     bool,
+}
+
+/// One image element and what it shows.
+struct Slot {
+	/// The `span.md-img`.
+	el:    NodeId,
+	/// Its source as written.
+	src:   Rc<str>,
+	/// Its alt text (the chip's label).
+	alt:   Rc<str>,
+	/// The painted frame, once one is mounted.
+	frame: Option<NodeId>,
+}
+
+/// The images of a build still waiting for their host.
+#[derive(Default)]
+pub struct Images(Vec<Slot>);
+
+impl Images {
+	/// Whether none is waiting.
+	pub const fn is_empty(&self) -> bool {
+		self.0.is_empty()
+	}
+
+	/// How many are waiting.
+	pub const fn len(&self) -> usize {
+		self.0.len()
+	}
+
+	/// Asks the host again for every waiting image (after it reported a
+	/// decode landing) and updates those that changed in place; element ids
+	/// stay. Images whose element was removed are forgotten.
+	pub fn refresh<A: HasUi>(&mut self, ui: &mut Ui<A>, hooks: &Hooks<A>) {
+		let Some(on_image) = &hooks.on_image else {
+			return;
+		};
+		self.0.retain_mut(|slot| {
+			if !ui.contains(slot.el) {
+				return false;
+			}
+			let picture = on_image(ui, &slot.src);
+			show(ui, slot, picture);
+			matches!(picture, Picture::Loading { .. })
+		});
+	}
+}
+
+/// Shows `picture` in an image slot.
+fn show<A: 'static>(ui: &mut Ui<A>, slot: &mut Slot, picture: Picture) {
+	let size = match picture {
+		Picture::Ready { size, .. } | Picture::Loading { size: Some(size) } => Some(size),
+		Picture::Loading { size: None } | Picture::Missing => None,
+	};
+	let loading = matches!(picture, Picture::Loading { .. });
+	ui.toggle_class(slot.el, "loading", loading);
+	ui.toggle_class(slot.el, "missing", picture == Picture::Missing);
+	let Some(size) = size else {
+		if slot.frame.take().is_some() || ui.children(slot.el).is_empty() {
+			ui.clear_children(slot.el);
+			ui.toggle_class(slot.el, "framed", false);
+			let svg = super::decorative_icon(ui, Icon::Image, slot.el);
+			ui.add_class(svg, "ico");
+			let label = ui.create(Tag::Span);
+			ui.add_class(label, "md-img-alt");
+			ui.append_text(label, &slot.alt);
+			ui.append(slot.el, label);
+		}
+		return;
+	};
+	let frame = if let Some(frame) = slot.frame {
+		frame
+	} else {
+		ui.clear_children(slot.el);
+		ui.toggle_class(slot.el, "framed", true);
+		// An `img` is replaced content: its intrinsic size keeps the ratio as
+		// the column narrows it.
+		let frame = ui.create(Tag::Img);
+		ui.add_class(frame, "md-img-frame");
+		ui.set_attr(frame, "aria-hidden", "true");
+		ui.append(slot.el, frame);
+		slot.frame = Some(frame);
+		frame
+	};
+	ui.set_intrinsic(frame, Some(size));
+	let painter = match picture {
+		Picture::Ready { key, .. } => Some(Rc::new(move |cx: &mut PaintCx<'_>| {
+			if let Some(image) = cx.image(key) {
+				cx.scene.image(
+					cx.content,
+					gfx::Radii::all(IMAGE_RADIUS),
+					image,
+					1.0,
+					gfx::Sampling::Linear,
+				);
+			}
+		}) as stencil_ui::Painter),
+		_ => None,
+	};
+	ui.set_painter(frame, painter);
+}
 
 /// A rendered markdown document: `<div class="md">…</div>`.
 pub struct MarkdownView<A: 'static> {
@@ -61,16 +319,23 @@ pub struct MarkdownView<A: 'static> {
 	source:     String,
 	/// Drop a leading `# ` title (the doc view shows it separately).
 	skip_title: bool,
-	/// Called with the code when a code block's Copy button is clicked (the
-	/// page writes it to the clipboard).
-	on_copy:    Option<OnCopy<A>>,
-	/// Called when a mermaid figure's Open button is clicked.
-	on_open:    Option<OnOpen<A>>,
+	/// Host callbacks.
+	hooks:      Hooks<A>,
+	/// The source is still arriving.
+	streaming:  bool,
+	/// The whole document's definitions (the source is a chunk of it).
+	defs:       Rc<Definitions>,
 }
 
 impl<A: 'static> Default for MarkdownView<A> {
 	fn default() -> Self {
-		Self { source: String::new(), skip_title: false, on_copy: None, on_open: None }
+		Self {
+			source:     String::new(),
+			skip_title: false,
+			hooks:      Hooks::default(),
+			streaming:  false,
+			defs:       Rc::default(),
+		}
 	}
 }
 
@@ -92,15 +357,56 @@ impl<A: 'static> MarkdownView<A> {
 	/// Sets the Copy callback (receives the code block's text).
 	#[must_use]
 	pub fn on_copy(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
-		self.on_copy = Some(Rc::new(f));
+		self.hooks.on_copy = Some(Rc::new(f));
 		self
 	}
 
 	/// Sets the Open callback (receives the mermaid index, source and the
-	/// `<figure>`).
+	/// `<figure>`); the figures have an Open button only with one.
 	#[must_use]
 	pub fn on_open(mut self, f: impl Fn(&mut A, usize, &str, NodeId) + 'static) -> Self {
-		self.on_open = Some(Rc::new(f));
+		self.hooks.on_open = Some(Rc::new(f));
+		self
+	}
+
+	/// Draws prose text (paragraphs, headings, list items, emphasis and link
+	/// text; not code, math or raw HTML) through `f`, which appends it to the
+	/// given element: stencil-surface styles omp's inline tokens and Nerd
+	/// icons this way.
+	#[must_use]
+	pub fn on_prose(mut self, f: impl Fn(&mut Ui<A>, NodeId, &str) + 'static) -> Self {
+		self.hooks.on_prose = Some(Rc::new(f));
+		self
+	}
+
+	/// Resolves images through `f` (see [`OnImage`]); the handle's
+	/// [`MarkdownHandle::refresh_images`] shows those that arrive later.
+	#[must_use]
+	pub fn on_image(mut self, f: impl Fn(&mut Ui<A>, &str) -> Picture + 'static) -> Self {
+		self.hooks.on_image = Some(Rc::new(f));
+		self
+	}
+
+	/// Makes task boxes toggles reporting to `f`.
+	#[must_use]
+	pub fn on_task(mut self, f: impl Fn(&mut A, TaskToggle) + 'static) -> Self {
+		self.hooks.on_task = Some(Rc::new(f));
+		self
+	}
+
+	/// Resolves reference links against the whole document's definitions
+	/// too (the source is one chunk of it).
+	#[must_use]
+	pub fn definitions(mut self, defs: Rc<Definitions>) -> Self {
+		self.defs = defs;
+		self
+	}
+
+	/// Marks the source as still arriving: a mermaid fence it ends inside
+	/// renders as a `mermaid` code block instead of a figure.
+	#[must_use]
+	pub const fn streaming(mut self, streaming: bool) -> Self {
+		self.streaming = streaming;
 		self
 	}
 }
@@ -114,12 +420,20 @@ pub struct MarkdownHandle<A: 'static> {
 	pub headings: Vec<(String, NodeId)>,
 	/// The mermaid figures' diagrams, in source order.
 	pub figures:  Vec<DiagramHandle>,
+	/// Code highlights retained across source updates, in fence order.
+	highlights:   Vec<highlight::Fill>,
+	/// Images still waiting for the host.
+	images:       Images,
 	/// Parse options of the current source.
 	skip_title:   bool,
-	/// Copy callback.
-	on_copy:      Option<OnCopy<A>>,
-	/// Open callback.
-	on_open:      Option<OnOpen<A>>,
+	/// Host callbacks.
+	hooks:        Hooks<A>,
+	/// The source is still arriving.
+	streaming:    bool,
+	/// The last render drew an open mermaid fence as code.
+	held:         bool,
+	/// The whole document's definitions.
+	defs:         Rc<Definitions>,
 }
 
 impl<A: 'static> Handle for MarkdownHandle<A> {
@@ -129,27 +443,43 @@ impl<A: 'static> Handle for MarkdownHandle<A> {
 }
 
 impl<A: HasUi> MarkdownHandle<A> {
+	/// Sets whether the source is still arriving (see
+	/// [`MarkdownView::streaming`]) for the next [`Self::set_source`].
+	pub const fn set_streaming(&mut self, streaming: bool) {
+		self.streaming = streaming;
+	}
+
+	/// Sets the whole document's definitions (see
+	/// [`MarkdownView::definitions`]) for the next [`Self::set_source`].
+	pub fn set_definitions(&mut self, defs: Rc<Definitions>) {
+		self.defs = defs;
+	}
+
+	/// Whether the last render drew a mermaid fence the source leaves open
+	/// as code: rendering it again with streaming off draws the figure.
+	#[must_use]
+	pub const fn holds_diagram(&self) -> bool {
+		self.held
+	}
+
+	/// Shows the images whose pixels arrived since they were drawn (call it
+	/// when the host's decodes land).
+	pub fn refresh_images(&mut self, ui: &mut Ui<A>) {
+		self.images.refresh(ui, &self.hooks);
+	}
+
 	/// Re-renders the document from `source`.
 	pub fn set_source(&mut self, ui: &mut Ui<A>, source: &str) {
 		ui.clear_children(self.root);
-		let doc = stencil_markdown::parse(source, &Options { skip_title: self.skip_title });
-		let mut cx = Build {
-			ui,
-			headings: Vec::new(),
-			figures: Vec::new(),
-			on_copy: self.on_copy.clone(),
-			on_open: self.on_open.clone(),
-		};
-		for block in &doc.blocks {
-			if let Block::Heading { id, .. } = block {
-				let el = cx.block(self.root, block);
-				cx.headings.push((id.clone(), el));
-			} else {
-				cx.block(self.root, block);
-			}
-		}
-		self.headings = cx.headings;
-		self.figures = cx.figures;
+		let opts = Options { skip_title: self.skip_title };
+		let doc = stencil_markdown::parse_with(source, &opts, &self.defs);
+		let built = Builder::new(ui, &self.hooks, &mut self.highlights)
+			.streaming(self.streaming)
+			.build(self.root, &doc);
+		self.headings = built.headings;
+		self.figures = built.figures;
+		self.images = built.images;
+		self.held = built.held;
 	}
 }
 
@@ -164,30 +494,119 @@ impl<A: HasUi> Component<A> for MarkdownView<A> {
 			root,
 			headings: Vec::new(),
 			figures: Vec::new(),
+			highlights: Vec::new(),
+			images: Images::default(),
 			skip_title: self.skip_title,
-			on_copy: self.on_copy,
-			on_open: self.on_open,
+			hooks: self.hooks,
+			streaming: self.streaming,
+			held: false,
+			defs: self.defs,
 		};
 		handle.set_source(ui, &self.source);
 		handle
 	}
 }
 
-/// DOM builder for one render.
-struct Build<'a, A: 'static> {
+/// Builds a parsed document's DOM (the one renderer of kit markdown).
+pub struct Builder<'b, A: 'static> {
 	/// Target UI.
-	ui:       &'a mut Ui<A>,
-	/// Top-level headings collected so far.
-	headings: Vec<(String, NodeId)>,
-	/// Mounted diagrams.
-	figures:  Vec<DiagramHandle>,
-	/// Copy callback.
-	on_copy:  Option<OnCopy<A>>,
-	/// Open callback.
-	on_open:  Option<OnOpen<A>>,
+	ui:         &'b mut Ui<A>,
+	/// Host callbacks.
+	hooks:      &'b Hooks<A>,
+	/// Cached highlights in code-block order.
+	highlights: &'b mut Vec<highlight::Fill>,
+	/// The source is still arriving.
+	streaming:  bool,
+	/// Where a mapped render records its DOM.
+	sink:       Option<Sink<'b>>,
+	/// What the build produced.
+	out:        Built,
+	/// The next highlighted code block.
+	code_index: usize,
+	/// The next block of the source map.
+	block:      u32,
+	/// The next run of the current leaf.
+	run:        usize,
+	/// The next task item.
+	task:       u32,
 }
 
-impl<A: HasUi> Build<'_, A> {
+impl<'b, A: HasUi> Builder<'b, A> {
+	/// A builder into `ui` with the host's `hooks`, keeping code highlights
+	/// in `highlights` (reused by the next build of the same view).
+	pub fn new(
+		ui: &'b mut Ui<A>,
+		hooks: &'b Hooks<A>,
+		highlights: &'b mut Vec<highlight::Fill>,
+	) -> Self {
+		Self {
+			ui,
+			hooks,
+			highlights,
+			streaming: false,
+			sink: None,
+			out: Built::default(),
+			code_index: 0,
+			block: 0,
+			run: 0,
+			task: 0,
+		}
+	}
+
+	/// Marks the source as still arriving (see [`MarkdownView::streaming`]).
+	#[must_use]
+	pub const fn streaming(mut self, streaming: bool) -> Self {
+		self.streaming = streaming;
+		self
+	}
+
+	/// Records the DOM of every block and run of the document's source map
+	/// (the document must be the map's parse).
+	#[must_use]
+	pub const fn sink(mut self, sink: Sink<'b>) -> Self {
+		self.sink = Some(sink);
+		self
+	}
+
+	/// Appends `doc`'s blocks to `parent`.
+	pub fn build(mut self, parent: NodeId, doc: &Document<'_>) -> Built {
+		for block in &doc.blocks {
+			let el = self.block(parent, block);
+			if let Block::Heading { id, .. } = block {
+				self.out.headings.push((id.clone(), el));
+			}
+		}
+		self.highlights.truncate(self.code_index);
+		debug_assert!(
+			self
+				.sink
+				.as_ref()
+				.is_none_or(|s| self.block as usize == s.map.blocks.len()),
+			"the document is the source map's parse"
+		);
+		self.out
+	}
+
+	/// Takes the next block of the source map (a leaf's runs start being
+	/// consumed); `None` without a sink.
+	fn enter(&mut self) -> Option<u32> {
+		let sink = self.sink.as_ref()?;
+		let index = self.block;
+		self.block += 1;
+		let span = sink.map.blocks.get(index as usize)?;
+		if span.kind.is_leaf() {
+			self.run = span.runs.start as usize;
+		}
+		Some(index)
+	}
+
+	/// Records `el` as the element of block `index`.
+	fn record(&mut self, el: NodeId, index: Option<u32>) {
+		if let (Some(sink), Some(index)) = (&mut self.sink, index) {
+			sink.blocks.push((el, index));
+		}
+	}
+
 	/// Appends a `tag` element with `classes` to `parent`.
 	fn el(&mut self, parent: NodeId, tag: Tag, classes: &[&str]) -> NodeId {
 		let node = self.ui.create(tag);
@@ -198,11 +617,60 @@ impl<A: HasUi> Build<'_, A> {
 		node
 	}
 
-	/// Appends a text node (skipping empty text, as `innerHTML` creates none).
+	/// Appends a text node that is not source text (skipping empty text, as
+	/// `innerHTML` creates none).
 	fn text(&mut self, parent: NodeId, text: &str) {
 		if !text.is_empty() {
 			self.ui.append_text(parent, text);
 		}
+	}
+
+	/// Appends a text node drawing source text: with a sink, it records the
+	/// text runs it draws (skipping the markers between them).
+	fn source_text(&mut self, parent: NodeId, text: &str) {
+		if text.is_empty() {
+			return;
+		}
+		let node = self.ui.append_text(parent, text);
+		let Some(sink) = &mut self.sink else {
+			return;
+		};
+		let len = u32::try_from(text.len()).unwrap_or(u32::MAX);
+		let mut at = 0;
+		while at < len {
+			let Some(run) = sink.map.runs.get(self.run) else {
+				debug_assert!(false, "text past the source map's runs");
+				return;
+			};
+			if run.is_text() {
+				sink
+					.runs
+					.push((node, u32::try_from(self.run).unwrap_or(u32::MAX), at));
+				at += run.width(sink.src);
+			} else {
+				debug_assert!(run.kind == RunKind::Marker, "text drawn over {:?}", run.kind);
+			}
+			self.run += 1;
+		}
+	}
+
+	/// Records `el` as drawing the next atom or hard break (skipping
+	/// markers).
+	fn unit(&mut self, el: NodeId) {
+		let Some(sink) = &mut self.sink else {
+			return;
+		};
+		while let Some(run) = sink.map.runs.get(self.run) {
+			self.run += 1;
+			if run.kind != RunKind::Marker {
+				debug_assert!(!run.is_text(), "an element drawn over text");
+				sink
+					.runs
+					.push((el, u32::try_from(self.run - 1).unwrap_or(u32::MAX), 0));
+				return;
+			}
+		}
+		debug_assert!(false, "an element past the source map's runs");
 	}
 
 	/// Appends a decorative icon with extra `classes` after `ico`.
@@ -215,7 +683,8 @@ impl<A: HasUi> Build<'_, A> {
 
 	/// Appends one block; returns its outermost element.
 	fn block(&mut self, parent: NodeId, block: &Block) -> NodeId {
-		match block {
+		let index = self.enter();
+		let el = match block {
 			Block::Heading { level, id, content } => {
 				let (tag, class): (Tag, &[&str]) = match level {
 					1 => (Tag::H1, &[]),
@@ -260,24 +729,46 @@ impl<A: HasUi> Build<'_, A> {
 				quote
 			},
 			Block::Table { align, head, rows } => self.table(parent, align, head, rows),
-			Block::Code { lang, text } => self.code(parent, lang, text),
-			Block::Mermaid { index, source } => self.mermaid(parent, *index, source),
+			Block::Code { lang, text } => {
+				let hooked = self
+					.hooks
+					.on_code
+					.clone()
+					.and_then(|f| f(self.ui, &CodeBlock { block: index, lang, text }, parent));
+				hooked.unwrap_or_else(|| self.code(parent, lang, text, true))
+			},
+			Block::Mermaid { source, closed: false, .. } if self.streaming => {
+				self.out.held = true;
+				let wrap = self.code(parent, "mermaid", source, false);
+				self.unit(wrap);
+				wrap
+			},
+			Block::Mermaid { index: m, source, .. } => {
+				let fig = self.mermaid(parent, *m, source);
+				self.unit(fig);
+				fig
+			},
 			Block::Math { tex } => {
 				let wrap = self.el(parent, Tag::Div, &["math-display"]);
 				self.formula(wrap, tex, Style::Display);
+				self.unit(wrap);
 				wrap
 			},
 			Block::Html(html) => {
 				let div = self.el(parent, Tag::Div, &["md-html"]);
 				self.text(div, html);
+				self.unit(div);
 				div
 			},
 			Block::Rule => self.el(parent, Tag::Hr, &[]),
-		}
+		};
+		self.record(el, index);
+		el
 	}
 
 	/// `renderList`: `ul`/`ol[start]` (`.tasks`), `li` (`.task[.done]` with a
-	/// check box: a read-only `role="checkbox"`) around `span.li-t`.
+	/// check box: a read-only `role="checkbox"`, or a toggle with
+	/// [`Hooks::on_task`]) around `span.li-t`.
 	fn list(
 		&mut self,
 		parent: NodeId,
@@ -292,22 +783,24 @@ impl<A: HasUi> Build<'_, A> {
 			self.ui.set_attr(list, "start", n.to_string());
 		}
 		for (k, item) in (0_u64..).zip(items) {
+			let index = self.enter();
 			let (li, cb) = match item.task {
 				Some(true) => {
 					let li = self.el(list, Tag::Li, &["task", "done"]);
 					let cb = self.el(li, Tag::Span, &["cb", "on"]);
 					self.icon(cb, Icon::Check, &[]);
-					self.checkbox(cb, true);
+					self.checkbox(cb, true, index);
 					(li, Some(cb))
 				},
 				Some(false) => {
 					let li = self.el(list, Tag::Li, &["task"]);
 					let cb = self.el(li, Tag::Span, &["cb"]);
-					self.checkbox(cb, false);
+					self.checkbox(cb, false, index);
 					(li, Some(cb))
 				},
 				None => (self.el(list, Tag::Li, &[]), None),
 			};
+			self.record(li, index);
 			if let Some(n) = first {
 				// stencil-ui numbers markers from 1 and ignores `start`: the
 				// marker text is the item's own `list-style-type` string.
@@ -320,7 +813,9 @@ impl<A: HasUi> Build<'_, A> {
 			match item.blocks.first() {
 				Some(Block::Paragraph(content)) if shape.tight => {
 					blocks.next();
+					let para = self.enter();
 					self.content(t, content);
+					self.record(t, para);
 				},
 				Some(first) => {
 					blocks.next();
@@ -340,13 +835,34 @@ impl<A: HasUi> Build<'_, A> {
 		list
 	}
 
-	/// Makes a task's check box a read-only checkbox in `checked` state.
-	fn checkbox(&mut self, cb: NodeId, checked: bool) {
+	/// Makes a task's check box a checkbox in `checked` state: read-only, or
+	/// with [`Hooks::on_task`] a focusable toggle (click or Space) for list
+	/// item `block`.
+	fn checkbox(&mut self, cb: NodeId, checked: bool, block: Option<u32>) {
 		self.ui.set_attr(cb, "role", "checkbox");
 		self
 			.ui
 			.set_attr(cb, "aria-checked", if checked { "true" } else { "false" });
-		self.ui.set_attr(cb, "aria-readonly", "true");
+		let index = self.task;
+		self.task += 1;
+		let Some(f) = self.hooks.on_task.clone() else {
+			self.ui.set_attr(cb, "aria-readonly", "true");
+			return;
+		};
+		self.ui.set_attr(cb, "tabindex", "0");
+		self.ui.add_class(cb, "toggle");
+		let toggle = TaskToggle { el: cb, index, block, checked: !checked };
+		let on_click = Rc::clone(&f);
+		self
+			.ui
+			.on(cb, EventKind::Click, move |app: &mut A, _| on_click(app, toggle));
+		self.ui.on(cb, EventKind::KeyDown, move |app: &mut A, ev| {
+			if matches!(ev.key, Some(Key::Space)) && !(ev.mods.meta || ev.mods.ctrl || ev.mods.alt) {
+				ev.prevent();
+				ev.stop();
+				f(app, toggle);
+			}
+		});
 	}
 
 	/// `div.tbl > table > thead + tbody`, cells aligned per column.
@@ -377,7 +893,7 @@ impl<A: HasUi> Build<'_, A> {
 						// The colored dot repeats the level the text names.
 						let dot = self.el(pill, Tag::I, &[]);
 						self.ui.set_attr(dot, "aria-hidden", "true");
-						self.text(pill, text);
+						self.source_text(pill, text);
 					},
 				}
 			}
@@ -397,8 +913,9 @@ impl<A: HasUi> Build<'_, A> {
 	}
 
 	/// `div.code > div.code-head (lang + Copy) + pre > code`, one `span` per
-	/// line (newlines between them), highlighted in the background.
-	fn code(&mut self, parent: NodeId, lang: &str, text: &str) -> NodeId {
+	/// line (newlines between them), highlighted in the background; `mapped`:
+	/// the lines are the block's source text.
+	fn code(&mut self, parent: NodeId, lang: &str, text: &str, mapped: bool) -> NodeId {
 		let wrap = self.el(parent, Tag::Div, &["code"]);
 		let head = self.el(wrap, Tag::Div, &["code-head"]);
 		let label = self.el(head, Tag::Span, &[]);
@@ -412,16 +929,30 @@ impl<A: HasUi> Build<'_, A> {
 		let mut lines = Vec::new();
 		for (i, line) in text.split('\n').enumerate() {
 			if i > 0 {
-				self.ui.append_text(code, "\n");
+				if mapped {
+					self.source_text(code, "\n");
+				} else {
+					self.ui.append_text(code, "\n");
+				}
 			}
 			let span = self.el(code, Tag::Span, &[]);
-			self.text(span, line);
-			lines.push((span, line.to_owned()));
+			if mapped {
+				self.source_text(span, line);
+			} else {
+				self.text(span, line);
+			}
+			if !lang.is_empty() {
+				lines.push((span, line.to_owned()));
+			}
 		}
 		if !lang.is_empty() {
-			highlight::fill(self.ui, Grammar::Name(lang), lines);
+			if self.code_index == self.highlights.len() {
+				self.highlights.push(highlight::Fill::default());
+			}
+			self.highlights[self.code_index].set(self.ui, Grammar::Name(lang), lines);
+			self.code_index += 1;
 		}
-		let on_copy = self.on_copy.clone();
+		let on_copy = self.hooks.on_copy.clone();
 		self
 			.ui
 			.on(copy.root, EventKind::Click, move |app: &mut A, _| {
@@ -441,8 +972,9 @@ impl<A: HasUi> Build<'_, A> {
 		wrap
 	}
 
-	/// `figure.mfig[data-m]`: header (icon, kind, Open) and a natural-size
-	/// diagram body (`div.mfig-body.mmd`, an image named by the kind).
+	/// `figure.mfig[data-m]`: header (icon, kind, Open when handled) and a
+	/// natural-size diagram body (`div.mfig-body.mmd`, an image named by the
+	/// kind).
 	fn mermaid(&mut self, parent: NodeId, index: usize, source: &str) -> NodeId {
 		let fig = self.el(parent, Tag::Figure, &["mfig"]);
 		self.ui.set_attr(fig, "data-m", index.to_string());
@@ -452,30 +984,57 @@ impl<A: HasUi> Build<'_, A> {
 		let kind_name = mermaid_kind(source);
 		self.text(kind, &format!("mermaid · {kind_name}"));
 		self.el(head, Tag::Span, &["grow"]);
-		let open = Component::<A>::mount(
-			Button::default()
-				.label("Open")
-				.icon(Some(Icon::Open))
-				.sm(true)
-				.quiet(true),
-			self.ui,
-			head,
-		);
-		self.ui.add_class(open.root, "mfig-open");
+		if let Some(f) = self.hooks.on_open.clone() {
+			let open = Component::<A>::mount(
+				Button::default()
+					.label("Open")
+					.icon(Some(Icon::Open))
+					.sm(true)
+					.quiet(true),
+				self.ui,
+				head,
+			);
+			self.ui.add_class(open.root, "mfig-open");
+			let source: Rc<str> = Rc::from(source);
+			self
+				.ui
+				.on(open.root, EventKind::Click, move |app: &mut A, _| f(app, index, &source, fig));
+		}
 		let body = self.el(fig, Tag::Div, &["mfig-body"]);
 		let diagram = DiagramView::default()
 			.source(source)
 			.fit(DiagramFit::Natural)
 			.label(format!("Mermaid {kind_name}"))
 			.attach(self.ui, body);
-		self.figures.push(diagram);
-		if let Some(f) = self.on_open.clone() {
-			let source: Rc<str> = Rc::from(source);
-			self
-				.ui
-				.on(open.root, EventKind::Click, move |app: &mut A, _| f(app, index, &source, fig));
-		}
+		self.out.figures.push(diagram);
 		fig
+	}
+
+	/// `span.md-img[role=img]` for an image, filled as the host has it (see
+	/// the module docs).
+	fn image(&mut self, parent: NodeId, alt: &str, src: &str, title: Option<&str>) -> NodeId {
+		let el = self.el(parent, Tag::Span, &["md-img"]);
+		self.ui.set_attr(el, "role", "img");
+		let name = if alt.is_empty() { file_name(src) } else { alt };
+		self.ui.set_attr(el, "aria-label", name.to_owned());
+		self
+			.ui
+			.set_attr(el, "title", title.unwrap_or(src).to_owned());
+		let mut slot = Slot {
+			el,
+			src: Rc::from(src),
+			alt: Rc::from(if alt.is_empty() { src } else { alt }),
+			frame: None,
+		};
+		let picture = match &self.hooks.on_image {
+			Some(f) => f(self.ui, src),
+			None => Picture::Missing,
+		};
+		show(self.ui, &mut slot, picture);
+		if matches!(picture, Picture::Loading { .. }) {
+			self.out.images.0.push(slot);
+		}
+		el
 	}
 
 	/// Typesets `tex` into `host`: an `svg` sized in em (returned with the
@@ -540,11 +1099,21 @@ impl<A: HasUi> Build<'_, A> {
 	fn inlines(&mut self, parent: NodeId, nodes: &[Inline]) {
 		for node in nodes {
 			match node {
-				Inline::Text(t) | Inline::Html(t) => self.text(parent, t),
-				Inline::SoftBreak => self.text(parent, " "),
+				Inline::Text(t) => match &self.hooks.on_prose {
+					Some(f) if !t.is_empty() && self.sink.is_none() => f(self.ui, parent, t),
+					_ => self.source_text(parent, t),
+				},
+				Inline::Html(t) => {
+					if !t.is_empty() {
+						let node = self.ui.append_text(parent, t);
+						self.unit(node);
+					}
+				},
+				Inline::SoftBreak => self.source_text(parent, " "),
 				Inline::Break => {
 					let br = self.el(parent, Tag::Span, &["br"]);
 					self.ui.set_attr(br, "aria-hidden", "true");
+					self.unit(br);
 				},
 				Inline::Code { text, path, swatch } => {
 					let code = self.el(parent, Tag::Code, if *path { &["ref"] } else { &[] });
@@ -554,12 +1123,13 @@ impl<A: HasUi> Build<'_, A> {
 					if let Some(color) = swatch {
 						self.chip(code, *color);
 					}
-					self.text(code, &text.replace('\n', " "));
+					self.source_text(code, &text.replace('\n', " "));
 				},
 				Inline::Swatch { color, text } => {
 					let swatch = self.el(parent, Tag::Span, &["swatch"]);
 					self.chip(swatch, *color);
 					self.text(swatch, text);
+					self.unit(swatch);
 				},
 				Inline::Link { content, href, title, internal: true } => {
 					let link = self.el(parent, Tag::Span, &["ilink"]);
@@ -581,12 +1151,8 @@ impl<A: HasUi> Build<'_, A> {
 					self.inlines(link, content);
 				},
 				Inline::Image { alt, src, title } => {
-					let img = self.el(parent, Tag::Span, &["md-img"]);
-					self
-						.ui
-						.set_attr(img, "title", title.as_ref().unwrap_or(src).clone().into_owned());
-					self.icon(img, Icon::Image, &[]);
-					self.text(img, if alt.is_empty() { src } else { alt });
+					let img = self.image(parent, alt, src, title.as_deref());
+					self.unit(img);
 				},
 				Inline::Strong(c) => {
 					let el = self.el(parent, Tag::Strong, &[]);
@@ -609,16 +1175,26 @@ impl<A: HasUi> Build<'_, A> {
 					let span = self.el(parent, Tag::Span, classes);
 					if let Some((svg, depth)) = self.formula(span, tex, style) {
 						// An atomic inline's baseline is its bottom margin edge:
-						// pull that edge up by the depth onto the formula's
-						// baseline.
+						// lower it by the depth so the formula's baseline sits on
+						// the text's. `vertical-align` (unlike a negative margin)
+						// keeps the depth inside the line box, so deep formulas
+						// push the next line down instead of overlapping it.
 						self
 							.ui
-							.set_style_prop(svg, "margin-bottom", &format!("{}em", -depth));
+							.set_style_prop(svg, "vertical-align", &format!("{}em", -depth));
 					}
+					self.unit(span);
 				},
 			}
 		}
 	}
+}
+
+/// The last path segment of an image source (its accessible name when it
+/// has no alt text).
+fn file_name(src: &str) -> &str {
+	let path = src.split(['?', '#']).next().unwrap_or(src);
+	path.rsplit('/').find(|s| !s.is_empty()).unwrap_or(src)
 }
 
 /// A list's rendering flags.

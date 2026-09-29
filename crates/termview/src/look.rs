@@ -96,13 +96,21 @@ pub fn look(run: &Run, palette: &Palette, bold_bright: bool) -> Look {
 }
 
 /// The theme's colours, from the grid element's custom properties
-/// (`--tv-fg`, `--tv-bg`, `--tv-sel`, `--tv-m1…3`, `--ansi0…15`).
+/// (`--tv-fg`, `--tv-bg`, `--tv-sel`, `--tv-m1…3`, `--ansi0…15`), and the
+/// host's optional contrast minimum (`--tv-contrast`) and selection
+/// gradient (`--tv-sel-a`, `--tv-sel-b`).
 pub struct Inks {
-	fg:    Rgba,
-	bg:    Rgba,
-	sel:   Rgba,
-	marks: [Rgba; 3],
-	ansi:  [Rgba; 16],
+	fg:           Rgba,
+	bg:           Rgba,
+	sel:          Rgba,
+	marks:        [Rgba; 3],
+	ansi:         [Rgba; 16],
+	/// The find's current match (`--tv-hit`).
+	pub hit:      Rgba,
+	/// The WCAG ratio text is corrected to, when set above 1.
+	pub contrast: Option<f64>,
+	/// The selection's top and bottom colours, when both are set.
+	pub sel_grad: Option<(Rgb8, Rgb8)>,
 }
 
 impl Inks {
@@ -117,6 +125,14 @@ impl Inks {
 			sel: var_color(style, "--tv-sel").unwrap_or(clear),
 			marks: ["--tv-m1", "--tv-m2", "--tv-m3"].map(|n| var_color(style, n).unwrap_or(clear)),
 			ansi: std::array::from_fn(|i| var_color(style, &format!("--ansi{i}")).unwrap_or(fg)),
+			hit: var_color(style, "--tv-hit").unwrap_or(Rgba::new(0.96, 0.69, 0.24, 0.85)),
+			contrast: style
+				.var("--tv-contrast")
+				.and_then(|v| v.trim().parse::<f64>().ok())
+				.filter(|&min| min > 1.0),
+			sel_grad: var_color(style, "--tv-sel-a")
+				.zip(var_color(style, "--tv-sel-b"))
+				.map(|(a, b)| (a.to_rgba8().rgb(), b.to_rgba8().rgb())),
 		}
 	}
 

@@ -29,11 +29,20 @@
 //!   `redraw=0`), save the lines from the prompt mark nearest above the cursor
 //!   down to the bottom of the grid, blank them, reflow, then paste the saved
 //!   redraw the prompt, and keeping it in place avoids a flicker. Scanning
+//! * A TSP surface anchor row (`Line::surface`) stays one row of its own,
+//!   without text: it never joins the row above or below and is never dropped
+//!   as blank.
+//! * A prompt bar (`Line::bar`, drawn above its row) goes with the first row of
+//!   its logical line, and a row carrying one is never dropped as blank.
 //!   tracked point at column 0 of a blank row that does not continue the row
 //!   above keeps that row (see the marker rule below), so a cursor waiting on a
 //!   fresh line keeps its place.
 
-use crate::cell::{Cell, Line, Prompt, Width};
+use crate::{
+	cell::{Cell, Line, Prompt, Width},
+	prompt_bar::RowBar,
+	surface::SurfaceId,
+};
 
 /// Rewraps `lines` to `cols` columns, returning the reflowed rows.
 ///
@@ -83,6 +92,18 @@ pub(crate) fn reflow(mut lines: Vec<Line>, cols: usize, track: &mut [(usize, usi
 	let mut rewrap = Rewrap::new(cols, track);
 	let mut prev_wrapped = false;
 	for (row, line) in lines.iter_mut().enumerate().take(content_end) {
+		if line.surface.is_some() {
+			// A surface anchor ends the row before it and stands alone,
+			// without text; the next source row starts afresh.
+			rewrap.pending = line.prompt;
+			rewrap.pending_surface = line.surface;
+			rewrap.next_row(false);
+			let anchor = (rewrap.out.len(), 0);
+			rewrap.assign_rest(row, anchor);
+			rewrap.pending = Prompt::None;
+			prev_wrapped = false;
+			continue;
+		}
 		// A row that continues the one above carries on in the row being
 		// filled; otherwise this row starts a fresh one.
 		let newline = !prev_wrapped;
@@ -92,7 +113,9 @@ pub(crate) fn reflow(mut lines: Vec<Line>, cols: usize, track: &mut [(usize, usi
 		rewrap.pending = line.prompt;
 		if newline {
 			rewrap.next_row(false);
+			rewrap.first = rewrap.out.len();
 		}
+		rewrap.put_bar(line.bar.take());
 		// Where this row's text starts: tracked points of rows that place
 		// nothing (blank lines) anchor here.
 		let anchor = (rewrap.out.len(), rewrap.row.len());
@@ -145,7 +168,10 @@ pub(crate) fn reflow(mut lines: Vec<Line>, cols: usize, track: &mut [(usize, usi
 #[must_use]
 pub(crate) fn content_rows(lines: &[Line]) -> usize {
 	for (row, line) in lines.iter().enumerate().rev() {
-		if line.cells.iter().any(|cell| !cell.is_blank()) {
+		if line.surface.is_some()
+			|| line.bar.is_some()
+			|| line.cells.iter().any(|cell| !cell.is_blank())
+		{
 			return row + 1;
 		}
 	}
@@ -204,21 +230,29 @@ fn unit_width(cells: &[Cell], at: usize) -> usize {
 /// A reflow in progress, writing fresh `cols`-wide rows.
 struct Rewrap<'a> {
 	/// Columns of every row produced.
-	cols:    usize,
+	cols:            usize,
 	/// Destination rows completed so far, oldest first.
-	out:     Vec<Line>,
+	out:             Vec<Line>,
 	/// Cells of the destination row being filled.
-	row:     Vec<Cell>,
+	row:             Vec<Cell>,
 	/// Whether `row` is a started destination row.
-	started: bool,
+	started:         bool,
 	/// Mark of the row being filled, fixed when it was started.
-	mark:    Prompt,
+	mark:            Prompt,
 	/// Mark the next started row takes (the source row being reflowed).
-	pending: Prompt,
+	pending:         Prompt,
+	/// Surface anchored by the row being filled.
+	surface:         Option<SurfaceId>,
+	/// Surface the next started row anchors.
+	pending_surface: Option<SurfaceId>,
+	/// Prompt bar of the row being filled.
+	bar:             Option<RowBar>,
+	/// Index in `out` of the first row of the logical line being copied.
+	first:           usize,
 	/// The tracked points; rewritten by [`Rewrap::finish`].
-	track:   &'a mut [(usize, usize)],
+	track:           &'a mut [(usize, usize)],
 	/// Where each tracked point went, `None` until the copy loop places it.
-	dest:    Vec<Option<(usize, usize)>>,
+	dest:            Vec<Option<(usize, usize)>>,
 }
 
 impl<'a> Rewrap<'a> {
@@ -232,6 +266,10 @@ impl<'a> Rewrap<'a> {
 			started: false,
 			mark: Prompt::None,
 			pending: Prompt::None,
+			surface: None,
+			pending_surface: None,
+			bar: None,
+			first: 0,
 			track,
 			dest,
 		}
@@ -247,6 +285,19 @@ impl<'a> Rewrap<'a> {
 		}
 		self.started = true;
 		self.mark = std::mem::take(&mut self.pending);
+		self.surface = self.pending_surface.take();
+	}
+
+	/// Puts a source row's prompt bar on the first row of its logical line,
+	/// unless that row has one already.
+	fn put_bar(&mut self, bar: Option<RowBar>) {
+		let slot = match self.out.get_mut(self.first) {
+			Some(line) => &mut line.bar,
+			None => &mut self.bar,
+		};
+		if slot.is_none() {
+			*slot = bar;
+		}
 	}
 
 	/// Takes the row being filled, padded to the full width, and leaves an
@@ -254,7 +305,13 @@ impl<'a> Rewrap<'a> {
 	fn take_row(&mut self, continued: bool) -> Line {
 		self.row.resize(self.cols, Cell::default());
 		let cells = std::mem::replace(&mut self.row, Vec::with_capacity(self.cols));
-		Line { cells, wrapped: continued, prompt: self.mark }
+		Line {
+			cells,
+			wrapped: continued,
+			prompt: self.mark,
+			surface: self.surface,
+			bar: self.bar.take(),
+		}
 	}
 
 	/// Completes the last row and rewrites `track` with the new positions.
@@ -329,7 +386,8 @@ mod tests {
 
 	/// A `cols`-wide row holding `text`, padded with erased blanks.
 	fn row(text: &str, cols: usize, wrapped: bool) -> Line {
-		let mut line = Line { cells: cells(text), wrapped, prompt: Prompt::None };
+		let mut line =
+			Line { cells: cells(text), wrapped, prompt: Prompt::None, surface: None, bar: None };
 		line.cells.resize(cols, Cell::default());
 		line
 	}

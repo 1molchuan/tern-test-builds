@@ -64,6 +64,13 @@ pub fn discard(repo: &Repo, path: &str, lines: &[LineSel]) -> Result<(), GitErro
 	apply(repo, &patch, false, true)
 }
 
+/// Stages one unified-diff `hunk` of `path` against its index entry (the
+/// code view's hunk hover bar, while the file is edited).
+pub fn stage_hunk(repo: &Repo, path: &str, hunk: &str) -> Result<(), GitError> {
+	let patch = format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n{hunk}");
+	apply(repo, patch.as_bytes(), true, false)
+}
+
 /// Applies `patch` to the index (`cached`) or the worktree, optionally in
 /// reverse: in process, or through `git apply -` when it is not UTF-8.
 fn apply(repo: &Repo, patch: &[u8], cached: bool, reverse: bool) -> Result<(), GitError> {

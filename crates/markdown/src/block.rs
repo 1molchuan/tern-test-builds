@@ -8,12 +8,21 @@
 //! lazy paragraph continuation, or to a new paragraph. Closed paragraphs give
 //! up their leading link reference definitions. The finished block tree is
 //! converted to the AST, running the inline machine on every leaf.
+//!
+//! Every block remembers where it starts and the last line it holds, so a
+//! mapped parse ([`parse`] with a [`SourceMap`]) records each block's span
+//! and tiles each leaf with runs as it converts: leaf text keeps its lines
+//! (source slices), whose [`Origin`] maps the inline machine's runs back to
+//! the source.
+
+use std::borrow::Cow;
 
 use crate::{
-	Align, Block, CalloutKind, Cell, Document, Inline, ListItem, Severity,
-	content::{self, Content, Line},
+	Align, Block, CalloutKind, Cell, Definitions, Document, Inline, ListItem, Severity,
+	content::{self, Content, Line, Origin, TextRuns, Tiler},
 	inline,
 	link::{self, Refs},
+	map::{AtomKind, BlockKind, BlockSpan, Marks, Pair, RunKind, SourceMap},
 	math,
 	tag::HtmlBlock,
 };
@@ -21,32 +30,69 @@ use crate::{
 /// Columns per tab stop.
 const TAB_STOP: usize = 4;
 
-/// Parses a whole document.
-pub fn parse(src: &str, skip_title: bool) -> Document<'_> {
+/// Parses a document, resolving reference links against `defs` too (a
+/// chunk of a larger document), and fills `map` when given.
+pub fn parse<'a>(
+	src: &'a str,
+	skip_title: bool,
+	defs: &Definitions,
+	map: Option<&mut SourceMap>,
+) -> Document<'a> {
+	let lines = source_lines(src);
+	let mut machine = Machine::new(src, &lines, defs);
+	machine.run();
+	let mut m = Mapper { map, parent: BlockSpan::ROOT };
+	let mut mermaid = 0;
+	let mut blocks = machine.children(0, &mut mermaid, &mut m);
+	if skip_title && matches!(blocks.first(), Some(Block::Heading { level: 1, .. })) {
+		blocks.remove(0);
+		if let Some(map) = m.map {
+			drop_first(map);
+		}
+	}
+	Document { blocks }
+}
+
+/// The link reference definitions `src` defines (block parsing only).
+pub fn definitions(src: &str) -> Definitions {
+	let lines = source_lines(src);
+	let none = Definitions::default();
+	let mut machine = Machine::new(src, &lines, &none);
+	machine.run();
+	let mut defs = Definitions::default();
+	for (label, target) in machine.refs.into_local() {
+		defs.define(label, target.href.into_owned(), target.title.map(Cow::into_owned));
+	}
+	defs
+}
+
+/// The lines of `src`, without an orphan closing fence.
+fn source_lines(src: &str) -> Vec<SrcLine<'_>> {
 	let mut lines = split_lines(src);
 	if let Some(orphan) = orphan_fence(&lines) {
 		lines.remove(orphan);
 	}
-	let mut machine = Machine {
-		src,
-		lines: &lines,
-		nodes: vec![Node::new(Kind::Document, 0)],
-		open: vec![0],
-		refs: Refs::default(),
-		line_no: 0,
-		cur: Cursor::new(""),
-		unclosed: Vec::new(),
-	};
-	for i in 0..lines.len() {
-		machine.line(i);
+	lines
+}
+
+/// Removes the first block of `map` (a top-level leaf) with its runs and
+/// pairs, renumbering the rest.
+fn drop_first(map: &mut SourceMap) {
+	let first = map.blocks.remove(0);
+	let runs = first.runs.end - first.runs.start;
+	map.runs
+		.drain(first.runs.start as usize..first.runs.end as usize);
+	map.pairs.retain(|p| p.open >= first.runs.end);
+	for pair in &mut map.pairs {
+		pair.open -= runs;
+		pair.close -= runs;
 	}
-	machine.close_from(0);
-	let mut mermaid = 0;
-	let mut blocks = machine.children(0, &mut mermaid);
-	if skip_title && matches!(blocks.first(), Some(Block::Heading { level: 1, .. })) {
-		blocks.remove(0);
+	for block in &mut map.blocks {
+		block.runs = block.runs.start - runs..block.runs.end - runs;
+		if block.parent != BlockSpan::ROOT {
+			block.parent -= 1;
+		}
 	}
-	Document { blocks }
 }
 
 /// A source line.
@@ -346,7 +392,7 @@ impl<'a> Cursor<'a> {
 				}
 				true
 			},
-			Kind::Item { marker_offset, padding } => {
+			Kind::Item { marker_offset, padding, .. } => {
 				self.find_nonspace();
 				if self.indent >= marker_offset + padding {
 					self.advance_columns(marker_offset + padding);
@@ -386,15 +432,19 @@ enum Kind<'a> {
 		marker_offset: usize,
 		/// Marker width plus the spaces after it: the content indent.
 		padding:       usize,
+		/// Marker width in bytes.
+		width:         usize,
 	},
 	/// Paragraph lines.
 	Paragraph(Vec<Line<'a>>),
 	/// ATX or setext heading.
 	Heading {
 		/// Level 1..=6.
-		level: u8,
+		level:     u8,
 		/// Content lines.
-		lines: Vec<Line<'a>>,
+		lines:     Vec<Line<'a>>,
+		/// A setext heading's underline (from its first non-space).
+		underline: Option<&'a str>,
 	},
 	/// Thematic break.
 	Rule,
@@ -440,6 +490,8 @@ enum Kind<'a> {
 		align: Vec<Align>,
 		/// Header row.
 		head:  &'a str,
+		/// Delimiter row.
+		delim: &'a str,
 		/// Body rows.
 		rows:  Vec<&'a str>,
 	},
@@ -480,12 +532,25 @@ struct Node<'a> {
 	last_line_blank: bool,
 	/// Line the block started on.
 	start_line:      usize,
+	/// Source offset the block starts at (its first non-space character;
+	/// the indentation of indented code).
+	start:           usize,
+	/// The last line the block holds (a closing fence or delimiter, a
+	/// setext underline, a quote's last `>` line).
+	last_line:       usize,
 }
 
 impl<'a> Node<'a> {
-	/// A new block.
-	const fn new(kind: Kind<'a>, start_line: usize) -> Self {
-		Self { kind, children: Vec::new(), last_line_blank: false, start_line }
+	/// A new block starting at source offset `start` of line `start_line`.
+	const fn new(kind: Kind<'a>, start_line: usize, start: usize) -> Self {
+		Self {
+			kind,
+			children: Vec::new(),
+			last_line_blank: false,
+			start_line,
+			start,
+			last_line: start_line,
+		}
 	}
 }
 
@@ -501,23 +566,27 @@ enum Continues {
 }
 
 /// The block machine's state.
-struct Machine<'s, 'a> {
+struct Machine<'s, 'a, 'd> {
 	/// The source.
-	src:      &'a str,
+	src:       &'a str,
 	/// Its lines.
-	lines:    &'s [SrcLine<'a>],
+	lines:     &'s [SrcLine<'a>],
 	/// Block arena (0 is the document).
-	nodes:    Vec<Node<'a>>,
+	nodes:     Vec<Node<'a>>,
 	/// Open blocks, outermost first.
-	open:     Vec<usize>,
+	open:      Vec<usize>,
 	/// Link reference definitions.
-	refs:     Refs<'a>,
+	refs:      Refs<'a, 'd>,
+	/// Source offset where a block started on the current line begins.
+	here:      usize,
 	/// Index of the current line.
-	line_no:  usize,
+	line_no:   usize,
 	/// Position in the current line.
-	cur:      Cursor<'a>,
+	cur:       Cursor<'a>,
 	/// Math delimiters with no closer from a line on (lookahead cache).
-	unclosed: Vec<(Unclosed<'a>, usize)>,
+	unclosed:  Vec<(Unclosed<'a>, usize)>,
+	/// The fence still open at the end of the source.
+	eof_fence: Option<usize>,
 }
 
 /// A math opener whose closer a lookahead searches for.
@@ -625,7 +694,8 @@ fn is_rule(rest: &str) -> bool {
 
 /// Splits a table row into cells, each as the source pieces that remain
 /// once the backslashes of `\|` are dropped: outer pipes removed, cells
-/// trimmed.
+/// trimmed. Pipes inside a math span (`$|x|$`, `\(\|v\|\)`) belong to the
+/// TeX and neither split nor unescape.
 fn row_cells(row: &str) -> Vec<Vec<&str>> {
 	let t = row.trim_matches([' ', '\t']);
 	let t = t.strip_prefix('|').unwrap_or(t);
@@ -652,6 +722,7 @@ fn row_cells(row: &str) -> Vec<Vec<&str>> {
 				piece = i + 1;
 				i += 2;
 			},
+			b'$' | b'\\' if let Some(span) = math::span_at(&t[..end], i) => i = span.end,
 			b'\\' => i += 2,
 			b'|' => {
 				pieces.push(&t[piece..i]);
@@ -723,19 +794,81 @@ fn slug(content: &[Inline<'_>]) -> String {
 	out
 }
 
-impl<'a> Machine<'_, 'a> {
+impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
+	/// A machine over `lines` of `src`, resolving references against `defs`
+	/// too.
+	fn new(src: &'a str, lines: &'s [SrcLine<'a>], defs: &'d Definitions) -> Self {
+		Self {
+			src,
+			lines,
+			nodes: vec![Node::new(Kind::Document, 0, 0)],
+			open: vec![0],
+			refs: Refs::new(defs),
+			here: 0,
+			line_no: 0,
+			cur: Cursor::new(""),
+			unclosed: Vec::new(),
+			eof_fence: None,
+		}
+	}
+
+	/// Runs the machine over every line and closes the document.
+	fn run(&mut self) {
+		for i in 0..self.lines.len() {
+			self.line(i);
+		}
+		// A fence is a leaf: when one is open it is the innermost open block.
+		self.eof_fence = self
+			.open
+			.last()
+			.copied()
+			.filter(|&id| matches!(self.nodes[id].kind, Kind::Fence { .. }));
+		self.close_from(0);
+	}
+
+	/// Source offset of `s`, a slice of the source.
+	fn at(&self, s: &str) -> usize {
+		content::offset_in(self.src, s).expect("block text is a source slice")
+	}
+
+	/// Source offset of the end of line `i` (before its line ending).
+	fn line_end(&self, i: usize) -> usize {
+		let line = self.lines[i].text;
+		self.at(line) + line.len()
+	}
+
+	/// Source offset where leaf line `line` starts (at the tab its pad
+	/// stands for).
+	fn line_start(&self, line: &Line<'a>) -> usize {
+		self.at(line.text) - usize::from(!line.pad.is_empty())
+	}
+
+	/// Source offset where leaf line `line` ends.
+	fn leaf_line_end(&self, line: &Line<'a>) -> usize {
+		self.at(line.text) + line.text.len()
+	}
+
 	/// Processes line `i`.
 	fn line(&mut self, i: usize) {
 		let line = self.lines[i];
 		self.line_no = i;
 		self.cur = Cursor::new(line.text);
+		let line_at = self.at(line.text);
 
 		let mut matched = 0;
 		for depth in 1..self.open.len() {
 			match self.continues(depth) {
-				Continues::Yes => matched = depth,
+				Continues::Yes => {
+					matched = depth;
+					let id = self.open[depth];
+					if matches!(self.nodes[id].kind, Kind::Quote) {
+						self.nodes[id].last_line = i;
+					}
+				},
 				Continues::No => break,
 				Continues::Consumed => {
+					let id = self.open[depth];
+					self.nodes[id].last_line = i;
 					self.close_from(depth);
 					return;
 				},
@@ -754,6 +887,7 @@ impl<'a> Machine<'_, 'a> {
 			let cur = self.cur;
 			let indented = cur.indent >= 4;
 			let rest = &line.text[cur.nonspace..];
+			self.here = line_at + cur.nonspace;
 			let paragraph = matches!(self.kind(container), Kind::Paragraph(_));
 			let para_like = paragraph || matches!(self.kind(container), Kind::Table { .. });
 			let interrupting = para_like || (!all_matched && tip_paragraph);
@@ -767,7 +901,8 @@ impl<'a> Machine<'_, 'a> {
 			}
 			if !indented && let Some((level, text)) = atx_heading(rest) {
 				let lines = vec![Line { pad: "", text, nl: "" }];
-				container = self.add(container, Kind::Heading { level, lines });
+				let heading = Kind::Heading { level, lines, underline: None };
+				container = self.add(container, heading);
 				consumed = true;
 				break;
 			}
@@ -826,6 +961,9 @@ impl<'a> Machine<'_, 'a> {
 				{
 					lines.extend(para.pop());
 				}
+				if let Some(first) = lines.first() {
+					self.here = self.at(first.text);
+				}
 				container = self.add(container, Kind::Env { end, lines });
 				break;
 			}
@@ -839,6 +977,7 @@ impl<'a> Machine<'_, 'a> {
 				continue;
 			}
 			if indented && !tip_paragraph && !cur.blank {
+				self.here = line_at + cur.offset;
 				self.cur.advance_columns(TAB_STOP);
 				container = self.add(container, Kind::Indented(Vec::new()));
 				break;
@@ -870,6 +1009,7 @@ impl<'a> Machine<'_, 'a> {
 		if self.open.len() - 1 > container && tip_paragraph && !blank {
 			let text = self.cur.rest_from_nonspace(line.nl);
 			let tip = self.open[self.open.len() - 1];
+			self.nodes[tip].last_line = i;
 			if let Kind::Paragraph(lines) = &mut self.nodes[tip].kind {
 				lines.push(text);
 			}
@@ -882,6 +1022,7 @@ impl<'a> Machine<'_, 'a> {
 		let rest = self.cur.rest(line.nl);
 		let text = self.cur.rest_from_nonspace(line.nl);
 		let line_no = self.line_no;
+		self.nodes[id].last_line = line_no;
 		match &mut self.nodes[id].kind {
 			Kind::Fence { lines, .. } | Kind::Indented(lines) | Kind::Math { lines, .. } => {
 				lines.push(rest);
@@ -903,6 +1044,7 @@ impl<'a> Machine<'_, 'a> {
 			Kind::Heading { .. } | Kind::Rule => {},
 			Kind::Document | Kind::Quote | Kind::List { .. } | Kind::Item { .. } => {
 				if !blank {
+					self.here = line_at + self.cur.nonspace;
 					self.add(container, Kind::Paragraph(vec![text]));
 				}
 			},
@@ -991,7 +1133,7 @@ impl<'a> Machine<'_, 'a> {
 			depth -= 1;
 		}
 		let id = self.nodes.len();
-		self.nodes.push(Node::new(kind, self.line_no));
+		self.nodes.push(Node::new(kind, self.line_no, self.here));
 		let parent = self.open[depth];
 		self.nodes[parent].children.push(id);
 		self.open.push(id);
@@ -1077,7 +1219,9 @@ impl<'a> Machine<'_, 'a> {
 			return false;
 		}
 		let lines = std::mem::take(lines);
-		self.nodes[id].kind = Kind::Heading { level, lines };
+		let underline = Some(&self.cur.line[self.cur.nonspace..]);
+		self.nodes[id].kind = Kind::Heading { level, lines, underline };
+		self.nodes[id].last_line = self.line_no;
 		true
 	}
 
@@ -1100,7 +1244,8 @@ impl<'a> Machine<'_, 'a> {
 		if let Kind::Paragraph(lines) = &mut self.nodes[id].kind {
 			lines.pop();
 		}
-		Some(self.add(depth, Kind::Table { align, head, rows: Vec::new() }))
+		self.here = self.at(head);
+		Some(self.add(depth, Kind::Table { align, head, delim: rest, rows: Vec::new() }))
 	}
 
 	/// Starts a list item (and a list, unless the open one continues).
@@ -1134,7 +1279,8 @@ impl<'a> Machine<'_, 'a> {
 			let list = Kind::List { start: marker.start, marker: marker.ch, tight: true };
 			depth = self.add(depth, list);
 		}
-		self.add(depth, Kind::Item { marker_offset: cur.indent, padding })
+		let item = Kind::Item { marker_offset: cur.indent, padding, width: marker.width };
+		self.add(depth, item)
 	}
 
 	/// The cursor past the prefixes of the open containers down to `depth`
@@ -1210,84 +1356,176 @@ impl<'a> Machine<'_, 'a> {
 
 	/// The AST of the children of block `id`; `mermaid` numbers the mermaid
 	/// fences of the enclosing (sub)document.
-	fn children(&self, id: usize, mermaid: &mut usize) -> Vec<Block<'a>> {
+	fn children(&self, id: usize, mermaid: &mut usize, m: &mut Mapper<'_>) -> Vec<Block<'a>> {
 		self.nodes[id]
 			.children
 			.iter()
-			.filter_map(|&child| self.block(child, mermaid))
+			.filter_map(|&child| self.block(child, mermaid, m))
 			.collect()
 	}
 
 	/// The AST of block `id`: `None` for a paragraph that held only
 	/// reference definitions, and for the document and list items, which
 	/// are never block children.
-	fn block(&self, id: usize, mermaid: &mut usize) -> Option<Block<'a>> {
+	fn block(&self, id: usize, mermaid: &mut usize, m: &mut Mapper<'_>) -> Option<Block<'a>> {
 		let node = &self.nodes[id];
 		Some(match &node.kind {
 			Kind::Document | Kind::Item { .. } => return None,
-			Kind::Quote => self.quote(id),
+			Kind::Quote => self.quote(id, m),
 			Kind::List { start, tight, .. } => {
+				let kind = BlockKind::List { ordered: start.is_some(), tight: *tight };
+				let open = m.open(kind, node.start);
 				let items: Vec<ListItem<'a>> = node
 					.children
 					.iter()
-					.map(|&item| self.item(item, mermaid))
+					.map(|&item| self.item(item, mermaid, m))
 					.collect();
+				m.close(open, node.start);
 				let tasks = items.iter().any(|item| item.task.is_some());
 				Block::List { start: *start, tight: *tight, tasks, items }
 			},
-			Kind::Paragraph(lines) => return self.paragraph(lines),
-			Kind::Heading { level, lines } => {
-				let content = inline::parse(&self.join_trimmed(lines), &self.refs);
-				Block::Heading { level: *level, id: slug(&content), content }
+			Kind::Paragraph(lines) => return self.paragraph(lines, m),
+			Kind::Heading { level, lines, underline } => {
+				self.heading(node, *level, lines, *underline, m)
 			},
-			Kind::Rule => Block::Rule,
-			Kind::Fence { info, lines, .. } => {
+			Kind::Rule => {
+				m.leaf(BlockKind::Rule, node.start..self.line_end(node.start_line), |_| {});
+				Block::Rule
+			},
+			Kind::Fence { len, info, lines, .. } => {
 				let lang = info.split([' ', '\t']).next().unwrap_or_default();
 				let text = content::join(self.src, lines).into_cow();
+				let span = node.start..self.line_end(node.last_line);
 				if lang.eq_ignore_ascii_case("mermaid") {
 					*mermaid += 1;
-					Block::Mermaid { index: *mermaid - 1, source: text }
+					m.atom(BlockKind::Mermaid, span, AtomKind::Mermaid);
+					Block::Mermaid {
+						index:  *mermaid - 1,
+						source: text,
+						closed: self.eof_fence != Some(id),
+					}
 				} else {
+					if m.on() {
+						let opened = self.line_end(node.start_line);
+						let body = self.body(lines).unwrap_or(opened..opened);
+						let info = self.at(info)..self.at(info) + info.len();
+						let kind = BlockKind::Code {
+							open: content::to_u32(&(node.start..node.start + len)),
+							info: content::to_u32(&info),
+							body: content::to_u32(&body),
+						};
+						m.leaf(kind, span, |t| code_runs(self.src, lines, &text, t));
+					}
 					Block::Code { lang, text }
 				}
 			},
 			Kind::Indented(lines) => {
-				Block::Code { lang: "", text: content::join(self.src, lines).into_cow() }
+				let text = content::join(self.src, lines).into_cow();
+				if m.on()
+					&& let Some(body) = self.body(lines)
+				{
+					let kind = BlockKind::Code {
+						open: content::to_u32(&(node.start..body.start)),
+						info: content::to_u32(&(body.start..body.start)),
+						body: content::to_u32(&body),
+					};
+					m.leaf(kind, node.start..body.end, |t| code_runs(self.src, lines, &text, t));
+				}
+				Block::Code { lang: "", text }
 			},
-			Kind::Html { lines, .. } => Block::Html(content::join(self.src, lines).into_cow()),
-			Kind::Math { lines, .. } => Block::Math { tex: content::join(self.src, lines).into_cow() },
-			Kind::Env { lines, .. } => Block::Math { tex: self.join_trimmed(lines).into_cow() },
-			Kind::Table { align, head, rows } => self.table_block(align, head, rows),
+			Kind::Html { lines, .. } => {
+				if let Some(body) = self.body(lines) {
+					m.atom(BlockKind::Html, body, AtomKind::Html);
+				}
+				Block::Html(content::join(self.src, lines).into_cow())
+			},
+			Kind::Math { lines, close } => {
+				m.atom(BlockKind::Math, node.start..self.line_end(*close), AtomKind::Math);
+				Block::Math { tex: content::join(self.src, lines).into_cow() }
+			},
+			Kind::Env { lines, .. } => {
+				if let Some(body) = self.body(lines) {
+					m.atom(BlockKind::Math, body, AtomKind::Math);
+				}
+				Block::Math { tex: content::join(self.src, &trimmed(lines)).into_cow() }
+			},
+			Kind::Table { align, head, delim, rows } => {
+				self.table_block(node, align, (head, delim), rows, m)
+			},
 		})
 	}
 
-	/// `lines` joined, the last one without trailing spaces and tabs.
-	fn join_trimmed(&self, lines: &[Line<'a>]) -> Content<'a> {
-		let mut lines = lines.to_vec();
-		if let Some(last) = lines.last_mut() {
-			last.text = last.text.trim_end_matches([' ', '\t']);
+	/// Source range of leaf `lines`: from the first one's start to the last
+	/// one's end; `None` without lines.
+	fn body(&self, lines: &[Line<'a>]) -> Option<std::ops::Range<usize>> {
+		let (first, last) = (lines.first()?, lines.last()?);
+		Some(self.line_start(first)..self.leaf_line_end(last))
+	}
+
+	/// Inline content, with its runs when mapping.
+	fn inlines(&self, content: &Content<'a>, m: &Mapper<'_>) -> (Vec<Inline<'a>>, Option<TextRuns>) {
+		if m.on() {
+			let mut runs = TextRuns::default();
+			let nodes = inline::parse_mapped(content, &self.refs, &mut runs);
+			(nodes, Some(runs))
+		} else {
+			(inline::parse(content, &self.refs), None)
 		}
-		content::join(self.src, &lines)
+	}
+
+	/// A heading: ATX (its line from `node.start`) or setext (content lines
+	/// and `underline`).
+	fn heading(
+		&self,
+		node: &Node<'a>,
+		level: u8,
+		lines: &[Line<'a>],
+		underline: Option<&'a str>,
+		m: &mut Mapper<'_>,
+	) -> Block<'a> {
+		let lines = trimmed(lines);
+		let (content, runs) = self.inlines(&content::join(self.src, &lines), m);
+		if let Some(runs) = runs {
+			let (span, marker) = match underline {
+				None => {
+					let span = node.start..self.line_end(node.start_line);
+					(span, node.start..node.start + usize::from(level))
+				},
+				Some(u) => {
+					let at = self.at(u);
+					let span = self.line_start(&lines[0])..self.line_end(node.last_line);
+					(span, at..at + u.trim_end_matches([' ', '\t']).len())
+				},
+			};
+			let kind = BlockKind::Heading { level, marker: content::to_u32(&marker) };
+			m.leaf(kind, span, |t| Origin::of_lines(self.src, &lines).emit(&runs, t));
+		}
+		Block::Heading { level, id: slug(&content), content }
 	}
 
 	/// A paragraph, or display math when it is a single display-math span.
-	fn paragraph(&self, lines: &[Line<'a>]) -> Option<Block<'a>> {
-		if lines.is_empty() {
-			return None;
-		}
-		let mut content = inline::parse(&self.join_trimmed(lines), &self.refs);
+	fn paragraph(&self, lines: &[Line<'a>], m: &mut Mapper<'_>) -> Option<Block<'a>> {
+		let (first, last) = (lines.first()?, lines.last()?);
+		let span = self.line_start(first)..self.leaf_line_end(last);
+		let lines = trimmed(lines);
+		let (mut content, runs) = self.inlines(&content::join(self.src, &lines), m);
 		if let [Inline::Math { display: true, .. }] = content.as_slice()
 			&& let Some(Inline::Math { tex, .. }) = content.pop()
 		{
+			m.atom(BlockKind::Math, span, AtomKind::Math);
 			return Some(Block::Math { tex });
+		}
+		if let Some(runs) = runs {
+			m.leaf(BlockKind::Paragraph, span, |t| Origin::of_lines(self.src, &lines).emit(&runs, t));
 		}
 		Some(Block::Paragraph(content))
 	}
 
 	/// A block quote, or a callout when its first line is `[!KIND]`.
-	fn quote(&self, id: usize) -> Block<'a> {
+	fn quote(&self, id: usize, m: &mut Mapper<'_>) -> Block<'a> {
 		let mut mermaid = 0;
-		let children = &self.nodes[id].children;
+		let node = &self.nodes[id];
+		let children = &node.children;
 		let marker = children
 			.first()
 			.and_then(|&first| match &self.nodes[first].kind {
@@ -1302,22 +1540,37 @@ impl<'a> Machine<'_, 'a> {
 				},
 				_ => None,
 			});
-		let Some((kind, rest)) = marker else {
-			return Block::Quote(self.children(id, &mut mermaid));
+		let map_kind = if marker.is_some() {
+			BlockKind::Callout
+		} else {
+			BlockKind::Quote
 		};
-		let mut blocks: Vec<Block<'a>> = self.paragraph(rest).into_iter().collect();
-		blocks.extend(
-			children[1..]
-				.iter()
-				.filter_map(|&child| self.block(child, &mut mermaid)),
-		);
-		Block::Callout { kind, blocks }
+		let open = m.open(map_kind, node.start);
+		let block = match marker {
+			None => Block::Quote(self.children(id, &mut mermaid, m)),
+			Some((kind, rest)) => {
+				let mut blocks: Vec<Block<'a>> = self.paragraph(rest, m).into_iter().collect();
+				blocks.extend(
+					children[1..]
+						.iter()
+						.filter_map(|&child| self.block(child, &mut mermaid, m)),
+				);
+				Block::Callout { kind, blocks }
+			},
+		};
+		m.close(open, self.line_end(node.last_line));
+		block
 	}
 
 	/// A list item; a leading `[ ]` / `[x]` / `[X]` then whitespace makes it
 	/// a task.
-	fn item(&self, id: usize, mermaid: &mut usize) -> ListItem<'a> {
-		let children = &self.nodes[id].children;
+	fn item(&self, id: usize, mermaid: &mut usize, m: &mut Mapper<'_>) -> ListItem<'a> {
+		let node = &self.nodes[id];
+		let width = match node.kind {
+			Kind::Item { width, .. } => width,
+			_ => 0,
+		};
+		let children = &node.children;
 		let task = children
 			.first()
 			.and_then(|&first| match &self.nodes[first].kind {
@@ -1337,55 +1590,222 @@ impl<'a> Machine<'_, 'a> {
 					if rest.len() > 1 && rest[0].text.is_empty() {
 						rest.remove(0);
 					}
-					Some((done, rest))
+					Some((done, rest, self.at(text)))
 				},
 				_ => None,
 			});
-		let Some((done, rest)) = task else {
-			return ListItem { task: None, blocks: self.children(id, mermaid) };
+		let marker = node.start..node.start + width;
+		let task_range = task.as_ref().map(|&(_, _, at)| at..at + 3);
+		let own_end = task_range.as_ref().map_or(marker.end, |t| t.end);
+		let kind = BlockKind::ListItem {
+			marker: content::to_u32(&marker),
+			task:   task_range.as_ref().map(content::to_u32),
 		};
-		let mut blocks: Vec<Block<'a>> = if rest.iter().all(|l| l.text.is_empty()) {
-			Vec::new()
-		} else {
-			self.paragraph(&rest).into_iter().collect()
+		let open = m.open(kind, node.start);
+		let item = match task {
+			None => ListItem { task: None, blocks: self.children(id, mermaid, m) },
+			Some((done, rest, _)) => {
+				let mut blocks: Vec<Block<'a>> = if rest.iter().all(|l| l.text.is_empty()) {
+					Vec::new()
+				} else {
+					self.paragraph(&rest, m).into_iter().collect()
+				};
+				blocks.extend(
+					children[1..]
+						.iter()
+						.filter_map(|&child| self.block(child, mermaid, m)),
+				);
+				ListItem { task: Some(done), blocks }
+			},
 		};
-		blocks.extend(
-			children[1..]
-				.iter()
-				.filter_map(|&child| self.block(child, mermaid)),
-		);
-		ListItem { task: Some(done), blocks }
+		m.close(open, own_end);
+		item
 	}
 
 	/// A GFM table; rows are padded or truncated to the header's width.
-	fn table_block(&self, align: &[Align], head: &'a str, rows: &[&'a str]) -> Block<'a> {
-		let head: Vec<Vec<Inline<'a>>> = row_cells(head)
-			.iter()
-			.map(|pieces| inline::parse(&Content::new(self.src, pieces), &self.refs))
+	fn table_block(
+		&self,
+		node: &Node<'a>,
+		align: &[Align],
+		(head, delim): (&'a str, &'a str),
+		rows: &[&'a str],
+		m: &mut Mapper<'_>,
+	) -> Block<'a> {
+		let src = self.src;
+		// With a map: each drawn cell's pieces and runs, in source order.
+		let mut cells: Vec<(Vec<&'a str>, TextRuns)> = Vec::new();
+		let head_cells: Vec<Vec<Inline<'a>>> = row_cells(head)
+			.into_iter()
+			.map(|pieces| {
+				let (nodes, runs) = self.inlines(&Content::new(src, &pieces), m);
+				if let Some(runs) = runs {
+					cells.push((pieces, runs));
+				}
+				nodes
+			})
 			.collect();
-		let rows = rows
+		let body = rows
 			.iter()
 			.map(|row| {
-				let mut cells = row_cells(row);
-				cells.resize_with(head.len(), Vec::new);
-				cells
-					.iter()
+				let mut row_pieces = row_cells(row);
+				row_pieces.resize_with(head_cells.len(), Vec::new);
+				row_pieces
+					.into_iter()
 					.map(|pieces| match pieces.as_slice() {
-						[text] if let Some(level) = Severity::from_cell(text) => {
+						&[text] if let Some(level) = Severity::from_cell(text) => {
+							if m.on() {
+								let mut runs = TextRuns::default();
+								runs.push(0..text.len(), RunKind::Text(Marks::NONE));
+								cells.push((pieces, runs));
+							}
 							Cell::Severity { level, text }
 						},
-						_ => Cell::Inline(inline::parse(&Content::new(self.src, pieces), &self.refs)),
+						_ => {
+							let (nodes, runs) = self.inlines(&Content::new(src, &pieces), m);
+							if let Some(runs) = runs {
+								cells.push((pieces, runs));
+							}
+							Cell::Inline(nodes)
+						},
 					})
 					.collect()
 			})
 			.collect();
-		Block::Table { align: align.to_vec(), head, rows }
+		if m.on() {
+			let line = |s: &str| content::to_u32(&(self.at(s)..self.at(s) + s.len()));
+			let mut spans = vec![line(head), line(delim)];
+			spans.extend(rows.iter().map(|row| line(row)));
+			let span = self.at(head)..self.line_end(node.last_line);
+			m.leaf(BlockKind::Table { rows: spans }, span, |t| {
+				for (pieces, runs) in &cells {
+					Origin::of_pieces(src, pieces).emit(runs, t);
+				}
+			});
+		}
+		Block::Table { align: align.to_vec(), head: head_cells, rows: body }
+	}
+}
+
+/// `lines` with the last one's trailing spaces and tabs dropped.
+fn trimmed<'a>(lines: &[Line<'a>]) -> Vec<Line<'a>> {
+	let mut lines = lines.to_vec();
+	if let Some(last) = lines.last_mut() {
+		last.text = last.text.trim_end_matches([' ', '\t']);
+	}
+	lines
+}
+
+/// The runs of a code block's `lines` (joined: `text`): each line's text and
+/// each line ending (drawn as `\n`) its own text run, tabs' padding as pads.
+fn code_runs(src: &str, lines: &[Line<'_>], text: &str, tiler: &mut Tiler<'_>) {
+	let mut runs = TextRuns::default();
+	let mut at = 0;
+	for nl in memchr::memchr_iter(b'\n', text.as_bytes()) {
+		runs.push(at..nl, RunKind::Text(Marks::NONE));
+		runs.push(nl..nl + 1, RunKind::Text(Marks::NONE));
+		at = nl + 1;
+	}
+	runs.push(at..text.len(), RunKind::Text(Marks::NONE));
+	Origin::of_lines(src, lines).emit(&runs, tiler);
+}
+
+/// Records the source map while the AST is built (a no-op without one).
+struct Mapper<'m> {
+	/// The map being filled.
+	map:    Option<&'m mut SourceMap>,
+	/// Index of the enclosing block.
+	parent: u32,
+}
+
+/// An opened container: its index and the enclosing block's.
+type Opened = Option<(u32, u32)>;
+
+/// A block or run index.
+fn index(n: usize) -> u32 {
+	u32::try_from(n).expect("mapped parses have under 4 Gi blocks and runs")
+}
+
+impl Mapper<'_> {
+	/// Whether a map is being filled.
+	const fn on(&self) -> bool {
+		self.map.is_some()
+	}
+
+	/// Opens a container of `kind` starting at `start`; its children follow.
+	fn open(&mut self, kind: BlockKind, start: usize) -> Opened {
+		let map = self.map.as_deref_mut()?;
+		let at = index(map.blocks.len());
+		let runs = index(map.runs.len());
+		let start = index(start);
+		map.blocks.push(BlockSpan {
+			span: start..start,
+			parent: self.parent,
+			kind,
+			runs: runs..runs,
+		});
+		let outer = std::mem::replace(&mut self.parent, at);
+		Some((at, outer))
+	}
+
+	/// Closes a container: it ends at `end` or its last child's end.
+	fn close(&mut self, opened: Opened, end: usize) {
+		let Some((at, outer)) = opened else {
+			return;
+		};
+		self.parent = outer;
+		let Some(map) = self.map.as_deref_mut() else {
+			return;
+		};
+		let mut end = index(end);
+		let mut last = map.blocks.len() - 1;
+		if last > at as usize {
+			// The last direct child ends last: walk up from the last block.
+			while map.blocks[last].parent != at {
+				last = map.blocks[last].parent as usize;
+			}
+			end = end.max(map.blocks[last].span.end);
+		}
+		let runs = index(map.runs.len());
+		let block = &mut map.blocks[at as usize];
+		block.span.end = end.max(block.span.start);
+		block.runs.end = runs;
+	}
+
+	/// Adds a leaf of `kind` over `span`, its runs from `emit` (the rest of
+	/// the span tiled with markers).
+	fn leaf(
+		&mut self,
+		kind: BlockKind,
+		span: std::ops::Range<usize>,
+		emit: impl FnOnce(&mut Tiler<'_>),
+	) {
+		let Some(map) = self.map.as_deref_mut() else {
+			return;
+		};
+		let (runs, pairs) = (map.runs.len(), map.pairs.len());
+		let mut tiler = Tiler::new(&mut map.runs, &mut map.pairs, span.start);
+		emit(&mut tiler);
+		tiler.finish(span.end);
+		map.pairs[pairs..].sort_unstable_by_key(|p: &Pair| p.open);
+		map.blocks.push(BlockSpan {
+			span: content::to_u32(&span),
+			parent: self.parent,
+			kind,
+			runs: index(runs)..index(map.runs.len()),
+		});
+	}
+
+	/// Adds a leaf drawn as one atom.
+	fn atom(&mut self, kind: BlockKind, span: std::ops::Range<usize>, atom: AtomKind) {
+		if self.on() {
+			self.leaf(kind, span.clone(), |t| t.push(span, RunKind::Atom(atom)));
+		}
 	}
 }
 
 /// Moves the link reference definitions at the start of a paragraph's
 /// `lines` into `refs`.
-fn extract_definitions<'a>(src: &'a str, lines: &mut Vec<Line<'a>>, refs: &mut Refs<'a>) {
+fn extract_definitions<'a>(src: &'a str, lines: &mut Vec<Line<'a>>, refs: &mut Refs<'a, '_>) {
 	if !lines.first().is_some_and(|l| l.text.starts_with('[')) {
 		return;
 	}

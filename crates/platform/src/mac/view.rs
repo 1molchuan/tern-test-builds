@@ -9,6 +9,8 @@
 
 use std::cell::{Cell, RefCell};
 
+use dispatch2::{DispatchQueue, MainThreadBound};
+
 use objc2::{
 	AnyThread, DefinedClass, MainThreadOnly, Message, define_class, msg_send,
 	rc::Retained,
@@ -19,10 +21,10 @@ use objc2_app_kit::{
 	NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
 	NSCellImagePosition, NSColor, NSDragOperation, NSDraggingContext, NSDraggingInfo,
 	NSDraggingSession, NSDraggingSource, NSEvent, NSEventModifierFlags, NSMenu, NSMenuItem,
-	NSResponder, NSStatusBar, NSStatusItem, NSTextInputClient, NSTrackingArea,
-	NSTrackingAreaOptions, NSVariableStatusItemLength, NSView, NSViewFrameDidChangeNotification,
-	NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy, NSWorkspace,
-	NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+	NSResponder, NSStatusBar, NSStatusItem, NSTextInputClient, NSTouch, NSTouchPhase,
+	NSTouchTypeMask, NSTrackingArea, NSTrackingAreaOptions, NSVariableStatusItemLength, NSView,
+	NSViewFrameDidChangeNotification, NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy,
+	NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
 use objc2_foundation::{
@@ -148,6 +150,9 @@ pub struct ViewIvars {
 	/// Re-entrancy guard for traffic-light layout (it posts frame
 	/// notifications we observe).
 	laying_out_titlebar:   Cell<bool>,
+	/// A traffic-light layout is queued on the main queue, to run after
+	/// the titlebar layout pass AppKit is in the middle of.
+	titlebar_relayout:     Cell<bool>,
 	/// Native traffic-light spacing and group width, measured once.
 	traffic_light_metrics: Cell<Option<window::TrafficLightMetrics>>,
 	/// The window's menu bar, shown while the window is key.
@@ -169,6 +174,9 @@ pub struct ViewIvars {
 	drop_target:           DropTarget,
 	/// The app's own drag out, from its start until it ends.
 	drag_source:           Cell<Option<Source>>,
+	/// Three fingers are being tracked on the trackpad: their centroid at
+	/// the last step (normalized trackpad coordinates, y up).
+	fingers:               Cell<Option<NSPoint>>,
 }
 
 impl ViewIvars {
@@ -195,6 +203,7 @@ impl ViewIvars {
 			dark: Cell::new(false),
 			reduce_motion: Cell::new(false),
 			laying_out_titlebar: Cell::new(false),
+			titlebar_relayout: Cell::new(false),
 			traffic_light_metrics: Cell::new(None),
 			menu: RefCell::new(None),
 			popup: RefCell::new(None),
@@ -205,6 +214,7 @@ impl ViewIvars {
 			accessibility: Accessibility::new(),
 			drop_target: DropTarget::new(),
 			drag_source: Cell::new(None),
+			fingers: Cell::new(None),
 		}
 	}
 }
@@ -446,6 +456,26 @@ define_class!(
 			}
 		}
 
+		#[unsafe(method(touchesBeganWithEvent:))]
+		fn touches_began_with_event(&self, event: &NSEvent) {
+			self.track_fingers(event, false);
+		}
+
+		#[unsafe(method(touchesMovedWithEvent:))]
+		fn touches_moved_with_event(&self, event: &NSEvent) {
+			self.track_fingers(event, false);
+		}
+
+		#[unsafe(method(touchesEndedWithEvent:))]
+		fn touches_ended_with_event(&self, event: &NSEvent) {
+			self.track_fingers(event, false);
+		}
+
+		#[unsafe(method(touchesCancelledWithEvent:))]
+		fn touches_cancelled_with_event(&self, event: &NSEvent) {
+			self.track_fingers(event, true);
+		}
+
 		#[unsafe(method(pressureChangeWithEvent:))]
 		fn pressure_change_with_event(&self, event: &NSEvent) {
 			let pressure = Event::Pressure {
@@ -477,6 +507,10 @@ define_class!(
 			let equivalent = NSEventModifierFlags::Command
 				| NSEventModifierFlags::Control
 				| NSEventModifierFlags::Function;
+			// A key a driver played into a page that left it unhandled.
+			if super::webinput::stray(event) {
+				return Bool::YES;
+			}
 			let iv = self.ivars();
 			// AppKit may ask again for the same key-down (unclaimed ⌘ keys come
 			// back up to three times); the app sees it once.
@@ -494,6 +528,9 @@ define_class!(
 
 		#[unsafe(method(keyDown:))]
 		fn key_down(&self, event: &NSEvent) {
+			if super::webinput::stray(event) {
+				return;
+			}
 			if !self.passed_equivalent(event) && self.dispatch_ns(event, key_event(event, true)) {
 				return;
 			}
@@ -508,6 +545,9 @@ define_class!(
 
 		#[unsafe(method(keyUp:))]
 		fn key_up(&self, event: &NSEvent) {
+			if super::webinput::stray(event) {
+				return;
+			}
 			if !self.dispatch_ns(event, key_event(event, false)) {
 				// SAFETY: forwarding the same selector and argument to NSView.
 				let _: () = unsafe { msg_send![super(self), keyUp: event] };
@@ -516,6 +556,9 @@ define_class!(
 
 		#[unsafe(method(flagsChanged:))]
 		fn flags_changed(&self, event: &NSEvent) {
+			if super::webinput::stray(event) {
+				return;
+			}
 			let code = event.keyCode();
 			let flags = event.modifierFlags();
 			let key = Event::Key {
@@ -601,7 +644,11 @@ define_class!(
 
 		#[unsafe(method(stencilTitlebarFrameChanged:))]
 		fn titlebar_frame_changed(&self, _notification: &NSNotification) {
-			self.layout_traffic_lights();
+			if self.ivars().laying_out_titlebar.get() {
+				self.queue_traffic_light_layout();
+			} else {
+				self.layout_traffic_lights();
+			}
 		}
 
 		#[unsafe(method(stencilAccessibilityChanged:))]
@@ -834,6 +881,9 @@ impl StencilView {
 		view.setWantsLayer(true);
 		view.ivars().accessibility.init(&view);
 		view.registerForDraggedTypes(&drag::accepted_types());
+		// Trackpad touches, for three-finger gestures that follow the
+		// fingers (`Event::FingerSwipe`).
+		view.setAllowedTouchTypes(NSTouchTypeMask::Indirect);
 		view
 	}
 
@@ -939,6 +989,26 @@ impl StencilView {
 			);
 		}
 		iv.laying_out_titlebar.set(false);
+	}
+
+	/// Lays the traffic lights out again once the current main-queue turn is
+	/// over, for a frame change posted while a layout held the re-entrancy
+	/// guard. AppKit's titlebar layout resets the buttons one at a time, each
+	/// change posting a notification, and moving one button can make it
+	/// reset the next (the zoom button) inside our layout; nothing else
+	/// would put that button back before the next resize.
+	fn queue_traffic_light_layout(&self) {
+		if self.ivars().titlebar_relayout.replace(true) {
+			return;
+		}
+		let view = MainThreadBound::new(self.retain(), self.mtm());
+		DispatchQueue::main().exec_async(move || {
+			if let Some(mtm) = MainThreadMarker::new() {
+				let view = view.get(mtm);
+				view.ivars().titlebar_relayout.set(false);
+				view.layout_traffic_lights();
+			}
+		});
 	}
 
 	/// Centers the traffic lights in a topbar `height` points tall.
@@ -1572,6 +1642,54 @@ impl StencilView {
 	fn event_pos(&self, event: &NSEvent) -> Point {
 		let p = self.convertPoint_fromView(event.locationInWindow(), None);
 		Point { x: p.x, y: p.y }
+	}
+
+	/// Follows three fingers on the trackpad (resting thumbs ignored) as
+	/// [`Event::FingerSwipe`] steps: the centroid's travel in trackpad
+	/// points. Fewer fingers end the gesture; more, or `cancelled` (the
+	/// system took the touches), cancel it.
+	fn track_fingers(&self, event: &NSEvent, cancelled: bool) {
+		/// Fingers the gesture follows.
+		const FINGERS: usize = 3;
+		let iv = self.ivars();
+		let touching = event.touchesMatchingPhase_inView(NSTouchPhase::Touching, Some(self));
+		let touches: Vec<Retained<NSTouch>> = touching
+			.allObjects()
+			.iter()
+			.filter(|t| !t.isResting())
+			.collect();
+		let pos = self.event_pos(event);
+		let tracked = iv.fingers.get();
+		if touches.len() == FINGERS && !cancelled {
+			#[expect(clippy::cast_precision_loss, reason = "three fingers")]
+			let n = FINGERS as f64;
+			let centroid = touches.iter().fold(NSPoint::new(0.0, 0.0), |sum, t| {
+				let p = t.normalizedPosition();
+				NSPoint::new(sum.x + p.x / n, sum.y + p.y / n)
+			});
+			iv.fingers.set(Some(centroid));
+			let finger_swipe = match tracked {
+				None => Event::FingerSwipe { pos, dx: 0.0, dy: 0.0, phase: crate::ScrollPhase::Began },
+				Some(last) => {
+					let size = touches[0].deviceSize();
+					let (dx, dy) =
+						((centroid.x - last.x) * size.width, (last.y - centroid.y) * size.height);
+					if dx == 0.0 && dy == 0.0 {
+						return;
+					}
+					Event::FingerSwipe { pos, dx, dy, phase: crate::ScrollPhase::Changed }
+				},
+			};
+			self.dispatch_ns(event, finger_swipe);
+		} else if tracked.is_some() {
+			iv.fingers.set(None);
+			let phase = if cancelled || touches.len() > FINGERS {
+				crate::ScrollPhase::Cancelled
+			} else {
+				crate::ScrollPhase::Ended
+			};
+			self.dispatch_ns(event, Event::FingerSwipe { pos, dx: 0.0, dy: 0.0, phase });
+		}
 	}
 
 	/// Mouse press or release (a pen touching or lifting reports the left

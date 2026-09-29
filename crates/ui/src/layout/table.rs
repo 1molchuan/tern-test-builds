@@ -216,6 +216,7 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 					},
 					margin:                   Rect::ZERO,
 				};
+				tree.wrote(tid(cell));
 			}
 			x += w + spacing;
 		}
@@ -261,4 +262,5 @@ fn set_box(tree: &mut Tree<'_>, node: NodeId, origin: [f32; 2], size: [f32; 2]) 
 		size: Size { width: size[0], height: size[1] },
 		..Layout::new()
 	};
+	tree.wrote(tid(node));
 }

@@ -5,8 +5,10 @@
 //! per open tab) and the sidebar ([`sidebar`]) sit on the page background, the
 //! panel holds the commit graph ([`graph`]) with the inspector sheet beside
 //! it ([`inspector`]), the diff surface expanded over the graph ([`diff`]),
-//! the terminal drawer under it ([`terminal`]), and, in place of all three,
-//! the welcome screen ([`welcome`]) or preferences ([`prefs`]). Overlays:
+//! the whole file's code view and Edit in it ([`editor`]), the web panel
+//! over both ([`web`]), the terminal drawer under them
+//! ([`terminal`]), and, in place of them all, the welcome screen
+//! ([`welcome`]) or preferences ([`prefs`]). Overlays:
 //! the ⌘K palette ([`palette`]), form dialogs ([`dialog`]), context menus
 //! ([`menus`]), the commit peek ([`peek`]) and notifications ([`notes`]).
 //! Back / forward through selections and diffs, with its swipe, is
@@ -21,6 +23,8 @@ pub mod avatar;
 pub mod dialog;
 pub mod diff;
 pub mod dock;
+pub mod editor;
+pub mod fixture;
 pub mod fmt;
 pub mod graph;
 pub mod inspector;
@@ -37,6 +41,7 @@ pub mod sidebar;
 pub mod terminal;
 pub mod topbar;
 pub mod travel;
+pub mod web;
 pub mod welcome;
 pub mod window;
 pub mod world;
@@ -80,6 +85,9 @@ pub struct Regions {
 	pub graph:     NodeId,
 	/// `.k-surface`: where the diff surface mounts (over the graph).
 	pub surface:   NodeId,
+	/// `.k-web`: where the web panel mounts (over the graph and the diff
+	/// surface).
+	pub web:       NodeId,
 	/// `.k-drawer`: where the terminal mounts.
 	pub drawer:    NodeId,
 	/// `.k-inspector`: the right sheet.
@@ -113,8 +121,12 @@ pub struct Kraken {
 	pub inspector: inspector::Inspector,
 	/// The diff surface.
 	pub diff:      diff::Diff,
+	/// The whole file's code view and Edit ([`editor`]).
+	pub editor:    editor::Editors,
 	/// The terminal drawer.
 	pub terminal:  terminal::TermView,
+	/// The web panel.
+	pub web:       web::WebPanel,
 	/// The welcome screen.
 	pub welcome:   welcome::Welcome,
 	/// Preferences.
@@ -155,7 +167,8 @@ impl Kraken {
 	pub fn new(session: Session) -> Self {
 		let mut ui = Ui::<Self>::new();
 		stencil_kit::install(&mut ui);
-		for (i, (name, css)) in SHEETS.iter().enumerate() {
+		// The file views' sheets first: Kraken's own place them.
+		for (i, (name, css)) in stencil_editor::SHEETS.iter().chain(SHEETS).enumerate() {
 			let errors = ui.add_sheet(name, css, SHEET_LINE * (i as u32 + 1));
 			debug_assert!(errors.is_empty(), "{name}: {errors:?}");
 		}
@@ -172,7 +185,9 @@ impl Kraken {
 			graph: graph::Graph::default(),
 			inspector: inspector::Inspector::default(),
 			diff: diff::Diff::default(),
+			editor: editor::Editors::default(),
 			terminal: terminal::TermView::default(),
+			web: web::WebPanel::default(),
 			welcome: welcome::Welcome::default(),
 			prefs: prefs::Prefs::default(),
 			palette: palette::Palette::default(),
@@ -223,6 +238,7 @@ impl Kraken {
 			self.render();
 		}
 		diff::poll(self);
+		editor::poll(self);
 	}
 
 	/// The theme the preferences and the system appearance select.
@@ -250,9 +266,12 @@ impl Kraken {
 		}
 	}
 
-	/// Asks the window to close the app.
-	pub const fn request_quit(&mut self) {
-		self.quit = true;
+	/// Asks the window to close the app (once unsaved edits are saved or
+	/// given up: [`editor::quit`]).
+	pub fn request_quit(&mut self) {
+		if editor::quit(self) {
+			self.quit = true;
+		}
 	}
 }
 

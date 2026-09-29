@@ -1,0 +1,4 @@
+# Task running: card Task · 2 agents, context line, two live agent rows with current tool + intent shimmer, req/context/cost.
+ready
+surface-play "goldens/fixtures/omp-tool-task-running.jsonl" until 4
+shot omp-tool-task-running

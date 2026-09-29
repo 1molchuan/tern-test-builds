@@ -1,14 +1,19 @@
 //! The Taffy adapter over the document arena: per-node state, box
 //! classification, dirty processing, algorithm dispatch, out-of-flow boxes,
 //! replaced/input leaves, markers and writing [`NodeLayout`] output.
+//!
+//! Published text uses either the block's own inline context or anonymous
+//! paragraphs, never both. Reused paragraphs must still name the current DOM
+//! spans; identical glyphs alone do not establish node identity.
 
 use std::rc::Rc;
 
 use slotmap::{Key, KeyData};
 use taffy::{
-	AvailableSpace, BlockContext, Cache, CacheTree, Display, Layout, LayoutBlockContainer,
-	LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree, Line,
-	Point, Rect, RequestedAxis, ResolveOrZero, RunMode, Size, SizingMode, Style,
+	AvailableSpace, BlockContext, Cache, CacheTree, CollapsibleMarginSet, Display, Layout,
+	LayoutBlockContainer, LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput,
+	LayoutPartialTree, Line, Overflow, Point, Rect, RequestedAxis, ResolveOrZero, RunMode, Size,
+	SizingMode, Style,
 	TraversePartialTree, compute_block_layout, compute_cached_layout, compute_flexbox_layout,
 	compute_grid_layout, compute_hidden_layout, compute_leaf_layout, compute_root_layout,
 };
@@ -71,6 +76,9 @@ pub(super) struct BoxData {
 	pub absolute:    bool,
 	/// `position: fixed`.
 	pub fixed:       bool,
+	/// Absolutely positioned with a border-box size that does not depend on
+	/// its content (definite `width`/`height`, or both insets of an axis).
+	pub definite:    bool,
 	/// Taffy children (element boxes and anonymous boxes).
 	pub children:    Vec<taffy::NodeId>,
 	/// Anonymous boxes among `children`.
@@ -83,8 +91,23 @@ pub(super) struct BoxData {
 	pub unrounded:   Layout,
 	/// Pass that last invalidated this node's caches.
 	pub stamp:       u64,
+	/// Pass of the last `PerformLayout` request for this absolutely
+	/// positioned box since its caches were last cleared.
+	pub performed:   u64,
+	/// The last `PerformLayout` request for this absolutely positioned box
+	/// and its output: a relayout boundary repeats it
+	/// ([`Tree::relayout_boundaries`]).
+	pub last:        Option<(LayoutInput, LayoutOutput)>,
 	/// Pass that last re-converted this node's style.
 	pub styled:      u64,
+	/// Pass that last rebuilt this node's structure or wrote the layout of
+	/// a box inside it: its subtree's output is written again that pass,
+	/// else it stands ([`Tree::emit_box`]).
+	pub inner:       u64,
+	/// Whether the subtree holds out-of-flow boxes other than markers: they
+	/// are placed against a containing block that may lie outside it, so
+	/// the subtree is always emitted.
+	pub escapes:     bool,
 	/// Whether an atomic inline box was placed on a line.
 	pub placed:      bool,
 	/// Whether the node was reported as rendered.
@@ -164,7 +187,10 @@ pub(super) const fn request(
 /// The document seen as a Taffy tree.
 pub(super) struct Tree<'a> {
 	/// The document.
-	pub doc: &'a mut Document,
+	pub doc:     &'a mut Document,
+	/// While emitting: whether the subtree being written holds out-of-flow
+	/// boxes ([`BoxData::escapes`]).
+	pub escapes: bool,
 }
 
 impl Tree<'_> {
@@ -200,6 +226,25 @@ impl Tree<'_> {
 		}
 	}
 
+	/// Records that `id`'s unrounded layout was written this pass: the
+	/// subtrees holding it are emitted again ([`BoxData::inner`]). Every
+	/// write of a layout goes through here.
+	pub(super) fn wrote(&mut self, id: taffy::NodeId) {
+		let pass = self.doc.layout.pass;
+		let mut at = match decode(id) {
+			Ref::Node(n) => self.doc.nodes[n].parent,
+			Ref::Anon(k) => Some(self.doc.layout.anon[k].holder),
+		};
+		while let Some(n) = at {
+			let node = &mut self.doc.nodes[n];
+			if node.layout.data.inner == pass {
+				break;
+			}
+			node.layout.data.inner = pass;
+			at = node.parent;
+		}
+	}
+
 	/// Border-box size of `node` for a width constraint (`ComputeSize`).
 	pub(super) fn size_of(
 		&mut self,
@@ -227,6 +272,7 @@ impl Tree<'_> {
 		if inputs.run_mode == RunMode::PerformHiddenLayout {
 			return compute_hidden_layout(self, id);
 		}
+		let asked = inputs;
 		// In horizontal writing modes the min-content and max-content block sizes
 		// coincide (CSS Sizing 3 §5.1): content laid out at a given width has one
 		// height. Taffy asks for a min-content *height* for flex items'
@@ -254,7 +300,19 @@ impl Tree<'_> {
 				height: inputs.known_dimensions.height.map(|h| h.max(pb.height)),
 			};
 		}
-		compute_cached_layout(self, id, inputs, |tree, id, inputs| tree.uncached(id, inputs, ctx))
+		let output =
+			compute_cached_layout(self, id, inputs, |tree, id, inputs| tree.uncached(id, inputs, ctx));
+		if asked.run_mode == RunMode::PerformLayout
+			&& let Ref::Node(n) = decode(id)
+		{
+			let pass = self.doc.layout.pass;
+			let data = &mut self.doc.nodes[n].layout.data;
+			if data.absolute {
+				data.performed = pass;
+				data.last = Some((asked, output));
+			}
+		}
+		output
 	}
 
 	/// Runs the layout algorithm of `id`'s box kind.
@@ -264,10 +322,14 @@ impl Tree<'_> {
 		inputs: LayoutInput,
 		ctx: Option<&mut BlockContext<'_>>,
 	) -> LayoutOutput {
+		self.doc.flush_times.laid_out += 1;
 		let n = match decode(id) {
 			Ref::Anon(k) => return inline::measure(self, k, inputs),
 			Ref::Node(n) => n,
 		};
+		if let Some(trace) = &mut self.doc.work_trace {
+			trace.laid_out.push(n);
+		}
 		let data = &self.doc.nodes[n].layout.data;
 		let has_children = !data.children.is_empty();
 		let flow_root = data.style.display == Display::FlowRoot;
@@ -303,7 +365,7 @@ impl Tree<'_> {
 						// A textarea is `TEXTAREA_ROWS` lines tall whatever its
 						// content (which scrolls); an input fits its one line.
 						let height = if self.doc.nodes[n].tag() == Some(Tag::Textarea) {
-							self.field_line(n) * TEXTAREA_ROWS
+							self.line_height(n) * TEXTAREA_ROWS
 						} else {
 							self.input_paragraph(n, None)
 						};
@@ -402,9 +464,9 @@ impl Tree<'_> {
 		}))
 	}
 
-	/// Height of one line of text field `n`'s font (resolved `line-height`,
-	/// at `LayoutUnit` precision like the paragraph strut).
-	fn field_line(&mut self, n: NodeId) -> f32 {
+	/// Height of one line of `n`'s font (resolved `line-height`, at
+	/// `LayoutUnit` precision like the paragraph strut).
+	pub(super) fn line_height(&mut self, n: NodeId) -> f32 {
 		let ts = style::text_style(&self.doc.nodes[n].style.computed);
 		let metrics = self.doc.fonts.metrics(&ts);
 		quantize(metrics.line_height(ts.line_height, ts.size))
@@ -550,9 +612,13 @@ impl Tree<'_> {
 			padding:                  Rect { top: p[0], right: p[1], bottom: p[2], left: p[3] },
 			margin:                   Rect { top: m[0], right: m[1], bottom: m[2], left: m[3] },
 		};
+		self.wrote(tid(c));
 	}
 
-	/// Writes output for box `n` and its subtree.
+	/// Writes output for box `n` and its subtree. The subtree is skipped
+	/// when its output from an earlier pass stands: `n` had a box, nothing
+	/// inside it was rebuilt or laid out this pass ([`BoxData::inner`]) and
+	/// it holds no out-of-flow boxes ([`BoxData::escapes`]).
 	fn emit_box(&mut self, n: NodeId, parent: Option<NodeId>, offset: [f32; 2]) {
 		let data = &self.doc.nodes[n].layout.data;
 		let l = data.unrounded;
@@ -586,7 +652,8 @@ impl Tree<'_> {
 			scroll_height = scroll_height.max(self.flow_end(n) - border[0] + padding[2]);
 		}
 		let nl = &mut self.doc.nodes[n].layout;
-		let changed = !nl.has_box
+		let had_box = nl.has_box;
+		let changed = !had_box
 			|| nl.x != x
 			|| nl.y != y
 			|| nl.width != width
@@ -612,10 +679,18 @@ impl Tree<'_> {
 		if kind == Kind::Input {
 			self.emit_input(n);
 		}
+		self.doc.flush_times.emitted += 1;
+		if let Some(trace) = &mut self.doc.work_trace {
+			trace.emitted.push(n);
+		}
+		let data = &self.doc.nodes[n].layout.data;
+		if had_box && data.inner != self.doc.layout.pass && !data.escapes {
+			return;
+		}
+		let outer = std::mem::take(&mut self.escapes);
 
 		// The node is an IFC root when its only in-flow content is one anonymous
 		// box.
-		let data = &self.doc.nodes[n].layout.data;
 		let own_ifc = kind == Kind::Block
 			&& data.anons.len() == 1
 			&& data.children.iter().all(|&c| match decode(c) {
@@ -656,7 +731,9 @@ impl Tree<'_> {
 		}
 		ifcs.truncate(ifc_index);
 		if own_ifc {
-			self.doc.nodes[n].layout.inline = ifcs.pop();
+			let layout = &mut self.doc.nodes[n].layout;
+			layout.inline = ifcs.pop();
+			layout.anonymous.clear();
 		} else {
 			self.doc.nodes[n].layout.anonymous = ifcs;
 		}
@@ -671,9 +748,13 @@ impl Tree<'_> {
 				let (cb, size, origin) = self.containing_block(c, root);
 				self.place_absolute(c, size);
 				self.emit_box(c, Some(cb), origin);
+				self.escapes = true;
 			}
 		}
 		self.hide_unboxed(n, n);
+		let escapes = std::mem::replace(&mut self.escapes, outer);
+		self.doc.nodes[n].layout.data.escapes = escapes;
+		self.escapes |= escapes;
 	}
 
 	/// The containing block of out-of-flow box `c`: the box its layout is
@@ -686,7 +767,11 @@ impl Tree<'_> {
 		if self.doc.nodes[c].layout.data.fixed {
 			return viewport;
 		}
-		let Some(a) = self.doc.ancestors(c).find(|&a| establishes_containing_block(self.doc, a)) else {
+		let Some(a) = self
+			.doc
+			.ancestors(c)
+			.find(|&a| establishes_containing_block(self.doc, a))
+		else {
 			return viewport;
 		};
 		let l = &self.doc.nodes[a].layout.data.unrounded;
@@ -748,7 +833,9 @@ impl Tree<'_> {
 	}
 
 	/// Output for one anonymous box of `owner`; `ifcs[index]` is the previous
-	/// layout at this position.
+	/// layout at this position, kept only when it laid out this box's spans (a
+	/// removed sibling run shifts indices; rebuilt nodes shape the same
+	/// paragraph under new ids).
 	fn emit_anon(
 		&mut self,
 		owner: NodeId,
@@ -760,7 +847,10 @@ impl Tree<'_> {
 		let a = &mut self.doc.layout.anon[k];
 		let origin = [quantize(a.layout.location.x), quantize(a.layout.location.y + shift)];
 		let fresh = std::mem::take(&mut a.fresh);
-		let reusable = !fresh && ifcs.get(index).is_some_and(|old| old.origin == origin);
+		let reusable = !fresh
+			&& ifcs
+				.get(index)
+				.is_some_and(|old| old.origin == origin && old.spans == a.spans);
 		if !reusable {
 			let ifc = InlineLayout {
 				paragraph: a.paragraph.clone(),
@@ -1130,6 +1220,7 @@ impl LayoutPartialTree for Tree<'_> {
 
 	fn set_unrounded_layout(&mut self, id: taffy::NodeId, layout: &Layout) {
 		*self.layout_mut(id) = *layout;
+		self.wrote(id);
 	}
 
 	fn compute_child_layout(&mut self, id: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
@@ -1143,6 +1234,18 @@ impl CacheTree for Tree<'_> {
 	}
 
 	fn cache_store(&mut self, id: taffy::NodeId, input: &LayoutInput, output: LayoutOutput) {
+		let mut output = output;
+		if let Ref::Node(n) = decode(id)
+			&& flex_or_grid_item(self.doc, n)
+		{
+			// A flex or grid container never collapses its items' margins, and
+			// Taffy caches no size that carries collapse metadata: without it,
+			// an empty item (it collapses through) is measured again at every
+			// layout of its container.
+			output.top_margin = CollapsibleMarginSet::ZERO;
+			output.bottom_margin = CollapsibleMarginSet::ZERO;
+			output.margins_can_collapse_through = false;
+		}
 		self.cache_mut(id).store(input, output);
 	}
 
@@ -1221,6 +1324,7 @@ impl LayoutGridContainer for Tree<'_> {
 // Dirty processing and structure
 
 /// Classifies a node: (kind, atomic inline-level, absolute, fixed).
+/// `-webkit-box` is a block container (its vertical, line-clamped form).
 fn classify(doc: &Document, n: NodeId) -> (Kind, bool, bool, bool) {
 	let node = &doc.nodes[n];
 	if node.is_text() {
@@ -1236,8 +1340,11 @@ fn classify(doc: &Document, n: NodeId) -> (Kind, bool, bool, bool) {
 	if node.pseudo == Some(PseudoElement::Marker) && !cs.is(P::ListStylePosition, K::Inside) {
 		return (Kind::Marker, false, false, false);
 	}
-	let inline_level =
-		!absolute && matches!(display, K::Inline | K::InlineBlock | K::InlineFlex | K::InlineGrid);
+	let inline_level = !absolute
+		&& matches!(
+			display,
+			K::Inline | K::InlineBlock | K::InlineFlex | K::InlineGrid | K::WebkitInlineBox
+		);
 	let kind = match node.tag() {
 		Some(Tag::Input | Tag::Textarea) => Kind::Input,
 		Some(Tag::Img | Tag::Svg) => Kind::Leaf,
@@ -1278,6 +1385,16 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 	} else {
 		convert::taffy_style(&cs, flags, doc.viewport)
 	};
+	// Taffy sizes such a box from its style and the containing block alone,
+	// never measuring its content.
+	let fixed_axis = |size: taffy::Dimension,
+	                  start: taffy::LengthPercentageAuto,
+	                  end: taffy::LengthPercentageAuto| {
+		(!size.is_auto() && !size.is_sizing_keyword()) || (!start.is_auto() && !end.is_auto())
+	};
+	let definite = absolute
+		&& fixed_axis(style.size.width, style.inset.left, style.inset.right)
+		&& fixed_axis(style.size.height, style.inset.top, style.inset.bottom);
 	let data = &mut doc.nodes[n].layout.data;
 	data.style = style;
 	data.computed = Some(cs);
@@ -1285,6 +1402,7 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 	data.atomic = atomic;
 	data.absolute = absolute;
 	data.fixed = fixed;
+	data.definite = definite;
 	data.styled = pass;
 	data.input = None;
 }
@@ -1462,29 +1580,185 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 	data.out_of_flow = out_of_flow;
 }
 
+/// How far a change inside a box reaches its ancestors' layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Boundary {
+	/// Its size and content feed its ancestors' layout.
+	No,
+	/// No ancestor's layout reads it: `display: none`, or placed after the
+	/// flow ([`BoxData::out_of_flow`]), which output lays out again
+	/// ([`Tree::place_absolute`]).
+	Unread,
+	/// An absolutely positioned child of a flow container sized from its
+	/// style alone ([`BoxData::definite`]): its parent reads only its size and
+	/// scrollable overflow, so repeating its last layout request
+	/// ([`BoxData::last`]) updates its subtree ([`Tree::relayout_boundaries`]).
+	Rerun,
+}
+
+/// How far an absolutely positioned box moved when its restyle changed
+/// nothing its parent reads but the start insets (`left`, `top`) of axes
+/// whose end inset stays `auto`, both px lengths: its parent then places
+/// it `delta` px off its former location, with the same size request
+/// `last`. Padding and borders may change too inside a `border-box` that
+/// holds them before and after (they size its content, not its box).
+/// `None` when anything else changed.
+fn moved(old: &Style, new: &Style, last: &LayoutInput, viewport: [f32; 2]) -> Option<Point<f32>> {
+	let axis = |start: [taffy::LengthPercentageAuto; 2], end: [taffy::LengthPercentageAuto; 2]| {
+		if start[0] == start[1] && end[0] == end[1] {
+			return Some(0.0);
+		}
+		if end[0] != end[1] || !end[0].is_auto() {
+			return None;
+		}
+		match (start[0].expand(), start[1].expand()) {
+			(
+				taffy::style::ExpandedLengthPercentageAuto::Length(a),
+				taffy::style::ExpandedLengthPercentageAuto::Length(b),
+			) => Some(b - a),
+			_ => None,
+		}
+	};
+	let x = axis([old.inset.left, new.inset.left], [old.inset.right, new.inset.right])?;
+	let y = axis([old.inset.top, new.inset.top], [old.inset.bottom, new.inset.bottom])?;
+	let rest = Style { inset: old.inset, padding: old.padding, border: old.border, ..new.clone() };
+	if rest != *old {
+		return None;
+	}
+	if new.padding != old.padding || new.border != old.border {
+		let (Some(width), Some(height)) = (last.known_dimensions.width, last.known_dimensions.height)
+		else {
+			return None;
+		};
+		let calc = |ptr, basis| convert::resolve_calc(ptr, basis, viewport);
+		let basis = last.parent_size.width;
+		let fits = |s: &Style| {
+			let pb = (s.padding.resolve_or_zero(basis, calc) + s.border.resolve_or_zero(basis, calc))
+				.sum_axes();
+			pb.width <= width && pb.height <= height
+		};
+		if new.box_sizing != taffy::BoxSizing::BorderBox || !fits(old) || !fits(new) {
+			return None;
+		}
+	}
+	Some(Point { x, y })
+}
+
+/// Whether boundary `n` can move by `delta` in place: its parent (a block
+/// or flex container) offsets it by its start insets alone.
+fn movable(doc: &Document, n: NodeId, delta: Point<f32>) -> bool {
+	(delta.x == 0.0 && delta.y == 0.0)
+		|| doc.nodes[n]
+			.parent
+			.is_some_and(|p| matches!(doc.nodes[p].layout.data.kind, Kind::Block | Kind::Flex))
+}
+
+/// Whether `n` is laid out by a flex or grid container (its DOM parent, or
+/// the nearest one past `display: contents`).
+fn flex_or_grid_item(doc: &Document, n: NodeId) -> bool {
+	let mut at = doc.nodes[n].parent;
+	while let Some(p) = at {
+		match doc.nodes[p].layout.data.kind {
+			Kind::Contents => at = doc.nodes[p].parent,
+			Kind::Flex | Kind::Grid => return true,
+			_ => return false,
+		}
+	}
+	false
+}
+
+/// Whether box `n` (not restyled this pass) is a relayout boundary. The
+/// parent's structure is the one its last layout used.
+fn boundary(doc: &Document, n: NodeId) -> Boundary {
+	let node = &doc.nodes[n];
+	let data = &node.layout.data;
+	if data.kind == Kind::Hidden {
+		return Boundary::Unread;
+	}
+	if !data.absolute || !node.layout.has_box {
+		return Boundary::No;
+	}
+	let Some(parent) = node.parent else {
+		return Boundary::No;
+	};
+	// The box that lays it out: positioned boxes inside inline content belong
+	// to the formatting context's owner.
+	let mut holder = parent;
+	while matches!(doc.nodes[holder].layout.data.kind, Kind::Inline | Kind::Contents) {
+		match doc.nodes[holder].parent {
+			Some(p) => holder = p,
+			None => return Boundary::No,
+		}
+	}
+	let h = &doc.nodes[holder].layout.data;
+	if h.out_of_flow.contains(&n) {
+		Boundary::Unread
+	} else if holder == parent
+		&& matches!(h.kind, Kind::Block | Kind::Flex | Kind::Grid)
+		&& data.definite
+		&& data.last.is_some()
+		&& h.children.contains(&tid(n))
+	{
+		Boundary::Rerun
+	} else {
+		Boundary::No
+	}
+}
+
 /// Processes dirty nodes: re-converts styles, invalidates caches along the
-/// ancestor chains and rebuilds container structure.
-fn prepare(doc: &mut Document) {
+/// ancestor chains and rebuilds container structure. Dirty nodes are found
+/// by following [`Dirty::LAYOUT_DESCENDANT`] down from the root, so clean
+/// subtrees are never visited. A chain stops at a relayout boundary that
+/// was not restyled ([`boundary`]), or whose restyle only moved it
+/// ([`moved`]: it is shifted in place); returns the boundaries whose last
+/// layout request must be repeated, with the moved ones' former location.
+fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 	doc.layout.pass += 1;
 	let pass = doc.layout.pass;
 	let mut dirty = std::mem::take(&mut doc.layout.dirty_nodes);
 	dirty.clear();
 	let mut stack = vec![doc.root()];
 	while let Some(n) = stack.pop() {
-		let node = &doc.nodes[n];
+		let node = &mut doc.nodes[n];
+		node.dirty.remove(Dirty::LAYOUT_DESCENDANT);
 		if node.dirty.contains(Dirty::LAYOUT) || node.layout.data.styled == 0 {
 			dirty.push(n);
 		}
 		// `svg` content is painted, not laid out: it gets no CSS boxes.
 		if node.tag() != Some(Tag::Svg) {
-			stack.extend_from_slice(&node.children);
+			let nodes = &doc.nodes;
+			for &c in &nodes[n].children {
+				let child = &nodes[c];
+				if child
+					.dirty
+					.intersects(Dirty::LAYOUT | Dirty::LAYOUT_DESCENDANT)
+					|| child.layout.data.styled == 0
+				{
+					stack.push(c);
+				}
+			}
 		}
 	}
+	let mut moves: Vec<(NodeId, Point<f32>)> = Vec::new();
 	for &n in &dirty {
+		let data = &doc.nodes[n].layout.data;
+		// A laid out boundary: its restyle may only have moved it.
+		let before = (data.styled != 0 && data.definite && data.last.is_some())
+			.then(|| (data.style.clone(), (data.kind, data.atomic, data.absolute, data.fixed)));
 		convert_node(doc, n, pass);
 		doc.nodes[n].dirty.remove(Dirty::LAYOUT);
+		let data = &doc.nodes[n].layout.data;
+		if let Some((style, class)) = before
+			&& class == (data.kind, data.atomic, data.absolute, data.fixed)
+			&& data.definite
+			&& let Some((last, _)) = &data.last
+			&& let Some(delta) = moved(&style, &data.style, last, doc.viewport)
+		{
+			moves.push((n, delta));
+		}
 	}
 	let mut rebuild = Vec::new();
+	let mut pending = Vec::new();
 	for &n in &dirty {
 		let mut at = Some(n);
 		while let Some(node) = at {
@@ -1493,8 +1767,28 @@ fn prepare(doc: &mut Document) {
 				break;
 			}
 			data.stamp = pass;
+			data.inner = pass;
 			let _ = data.cache.clear();
+			let shift = moves.iter().find(|&&(m, _)| m == node).map(|&(_, d)| d);
+			let restyled = data.styled == pass && shift.is_none();
 			rebuild.push(node);
+			if !restyled {
+				match boundary(doc, node) {
+					Boundary::No => {},
+					Boundary::Unread => break,
+					Boundary::Rerun if shift.is_some_and(|d| !movable(doc, node, d)) => {},
+					Boundary::Rerun => {
+						let data = &mut doc.nodes[node].layout.data;
+						let from = data.unrounded.location;
+						let shifted = shift.filter(|d| d.x != 0.0 || d.y != 0.0).map(|d| {
+							data.unrounded.location = Point { x: from.x + d.x, y: from.y + d.y };
+							from
+						});
+						pending.push((node, shifted));
+						break;
+					},
+				}
+			}
 			at = doc.nodes[node].parent;
 		}
 	}
@@ -1504,17 +1798,183 @@ fn prepare(doc: &mut Document) {
 	let nodes = &doc.nodes;
 	doc.layout.anon.retain(|_, a| nodes.contains_key(a.holder));
 	doc.layout.dirty_nodes = dirty;
+	pending
 }
 
-/// A full relayout pass.
+/// Clears the caches from `b`'s parent up to the next relayout boundary
+/// (whose content changed with `b`'s geometry) and rebuilds their
+/// structure; returns that boundary, `None` at the root.
+fn invalidate_above(doc: &mut Document, b: NodeId) -> Option<(NodeId, Boundary)> {
+	let pass = doc.layout.pass;
+	let mut at = doc.nodes[b].parent;
+	while let Some(n) = at {
+		let data = &mut doc.nodes[n].layout.data;
+		data.stamp = pass;
+		data.inner = pass;
+		data.performed = 0;
+		let _ = data.cache.clear();
+		let restyled = data.styled == pass;
+		build_children(doc, n, pass);
+		if !restyled {
+			let kind = boundary(doc, n);
+			if kind != Boundary::No {
+				return Some((n, kind));
+			}
+		}
+		at = doc.nodes[n].parent;
+	}
+	None
+}
+
+/// The extent `[left, top, right, bottom]` (relative to its border box) that
+/// a box of `size` with scrollable overflow `rect` adds to its parent's
+/// scrollable overflow: Taffy's `compute_scrollable_overflow_contribution`,
+/// conservatively ignoring containment.
+fn reach(style: &Style, size: Size<f32>, rect: Rect<f32>) -> [f32; 4] {
+	let scroll = style.overflow.x.is_scroll_container() || style.overflow.y.is_scroll_container();
+	let x = !scroll && style.overflow.x == Overflow::Visible;
+	let y = !scroll && style.overflow.y == Overflow::Visible;
+	[
+		if x { rect.left.min(0.0) } else { 0.0 },
+		if y { rect.top.min(0.0) } else { 0.0 },
+		if x {
+			rect.right.max(size.width)
+		} else {
+			size.width
+		},
+		if y {
+			rect.bottom.max(size.height)
+		} else {
+			size.height
+		},
+	]
+}
+
+impl Tree<'_> {
+	/// Lays out the root against the viewport (answered from the caches
+	/// along clean chains).
+	fn layout_root(&mut self) {
+		let root = self.doc.root();
+		let viewport = self.doc.viewport;
+		compute_root_layout(self, tid(root), Size {
+			width:  AvailableSpace::Definite(viewport[0]),
+			height: AvailableSpace::Definite(viewport[1]),
+		});
+	}
+
+	/// Repeats the last layout request of each relayout boundary in `pending`
+	/// that its parent did not lay out again this pass, deepest first. A
+	/// boundary whose size, or whose scrollable overflow as its parent sees
+	/// it, changed clears the chain above it ([`invalidate_above`]) up to the
+	/// next boundary, repeated in turn. Returns whether a chain reached the
+	/// root, which must then be laid out again. A boundary moved in place
+	/// (with its former location) counts as changed unless it stays inside
+	/// its parent's padding box.
+	fn relayout_boundaries(&mut self, pending: Vec<(NodeId, Option<Point<f32>>)>) -> bool {
+		let pass = self.doc.layout.pass;
+		let mut queue: Vec<(usize, NodeId, Option<Point<f32>>)> = pending
+			.into_iter()
+			.map(|(b, from)| (self.doc.ancestors(b).count(), b, from))
+			.collect();
+		let mut root = false;
+		loop {
+			queue.sort_unstable_by_key(|&(depth, ..)| depth);
+			let Some((_, b, from)) = queue.pop() else {
+				break;
+			};
+			let data = &self.doc.nodes[b].layout.data;
+			if data.performed == pass {
+				continue;
+			}
+			if let Some((request, before)) = data.last {
+				let after = self.dispatch(tid(b), request, None);
+				self.wrote(tid(b));
+				let viewport = self.doc.viewport;
+				let data = &mut self.doc.nodes[b].layout.data;
+				if data.styled == pass {
+					// Restyled in place ([`moved`]): the padding and borders its
+					// parent resolved into its layout.
+					let calc = |ptr, basis| convert::resolve_calc(ptr, basis, viewport);
+					let basis = request.parent_size.width;
+					data.unrounded.padding = data.style.padding.resolve_or_zero(basis, calc);
+					data.unrounded.border = data.style.border.resolve_or_zero(basis, calc);
+				}
+				if after.size == before.size {
+					if from.is_none()
+						&& after.scrollable_overflow_rect == before.scrollable_overflow_rect
+					{
+						continue;
+					}
+					let data = &mut self.doc.nodes[b].layout.data;
+					let old = reach(&data.style, after.size, before.scrollable_overflow_rect);
+					let new = reach(&data.style, after.size, after.scrollable_overflow_rect);
+					// The parent copied the overflow into the box's layout.
+					data.unrounded.scrollable_overflow_rect = after.scrollable_overflow_rect;
+					let at = data.unrounded.location;
+					if (from.is_none() && old == new)
+						|| self.inside_parent(b, (from.unwrap_or(at), old), (at, new))
+					{
+						continue;
+					}
+				}
+			}
+			match invalidate_above(self.doc, b) {
+				Some((next, Boundary::Rerun)) => {
+					queue.push((self.doc.ancestors(next).count(), next, None));
+				},
+				Some(_) => {},
+				None => root = true,
+			}
+		}
+		root
+	}
+
+	/// Whether boundary `b`'s overflow contributions `old` and `new`
+	/// ([`reach`], each at its location) both lie inside its parent's
+	/// padding box. The parent's
+	/// scrollable overflow extents and its own contribution upward are then
+	/// the same either way (abspos contributions are unioned without the
+	/// padding added to in-flow content), so its layout stands; its cached
+	/// overflow rectangle differs only inside that box.
+	fn inside_parent(
+		&self,
+		b: NodeId,
+		old: (Point<f32>, [f32; 4]),
+		new: (Point<f32>, [f32; 4]),
+	) -> bool {
+		let Some(parent) = self.doc.nodes[b].parent else {
+			return false;
+		};
+		let p = &self.doc.nodes[parent].layout;
+		let u = &p.data.unrounded;
+		if p.data.style.direction != taffy::Direction::Ltr {
+			return false;
+		}
+		// The parent's published box and its unrounded one, whichever is smaller.
+		let client = [
+			p.width.min(u.size.width) - p.border[1] - p.border[3] - u.scrollbar_size.width,
+			p.height.min(u.size.height) - p.border[0] - p.border[2] - u.scrollbar_size.height,
+		];
+		let fits = |(at, r): (Point<f32>, [f32; 4])| {
+			let origin = [at.x - p.border[3], at.y - p.border[0]];
+			origin[0] + r[0] >= 0.0
+				&& origin[1] + r[1] >= 0.0
+				&& origin[0] + r[2] <= client[0]
+				&& origin[1] + r[3] <= client[1]
+		};
+		fits(old) && fits(new)
+	}
+}
+
+/// A relayout pass: dirty chains from the root, then the boundaries they
+/// stopped at, then output.
 pub(super) fn run(doc: &mut Document) {
-	prepare(doc);
+	let pending = prepare(doc);
 	let root = doc.root();
-	let viewport = doc.viewport;
-	let mut tree = Tree { doc };
-	compute_root_layout(&mut tree, tid(root), Size {
-		width:  AvailableSpace::Definite(viewport[0]),
-		height: AvailableSpace::Definite(viewport[1]),
-	});
+	let mut tree = Tree { doc, escapes: false };
+	tree.layout_root();
+	if tree.relayout_boundaries(pending) {
+		tree.layout_root();
+	}
 	tree.emit_box(root, None, [0.0, 0.0]);
 }

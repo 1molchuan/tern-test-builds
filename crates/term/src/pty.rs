@@ -4,30 +4,49 @@
 //! state mouse reporting needs. Output is read on a background thread into a
 //! queue; the UI calls [`Terminal::pump`] (after its `wake`) to parse it on its
 //! own thread and draw the screen.
+//!
+//! A terminal may also mirror a program that runs elsewhere
+//! ([`Terminal::remote`]): its output arrives through an [`Inbox`] and its
+//! input, sizes and exit status travel over a [`Link`]. The far end owns the
+//! authoritative screen and answers the program's queries, so a remote
+//! terminal drops the answers its own screen composes.
+//!
+//! wasm32 has no pseudoterminals or processes: there every terminal is remote.
 
 #[cfg(all(test, unix))]
 mod tests;
+#[cfg(windows)]
+mod windows;
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
+	borrow::Cow,
 	io::{Read, Write},
 	path::{Path, PathBuf},
+	thread,
+};
+use std::{
 	sync::{
 		Arc,
 		atomic::{AtomicU64, Ordering},
 	},
-	thread,
-	time::{Duration, Instant},
+	time::Duration,
 };
 
 use parking_lot::Mutex;
+#[cfg(not(target_arch = "wasm32"))]
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use web_time::Instant;
 
-use crate::{CellSize, Config, Event, KeyEvent, MouseButton, MouseEvent, Screen, shell, terminfo};
+use crate::{CellSize, Event, KeyEvent, MouseButton, MouseEvent, Screen};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{Config, TermProgram, shell, terminfo};
 
 /// How long a synchronized update may keep the screen from being drawn before
 pub const SYNC_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Why a terminal could not start.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, thiserror::Error)]
 pub enum TermError {
 	/// Opening the pseudoterminal failed.
@@ -53,6 +72,7 @@ pub enum TermError {
 ///
 /// The scripts themselves live in the crate's `shell` module; this only
 /// selects what the child's environment asks for.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum ShellIntegration {
 	/// Install the scripts and point the supported shells at them, with
@@ -63,17 +83,26 @@ pub enum ShellIntegration {
 	/// `KITTY_SHELL_INTEGRATION=disabled`.
 	Disabled,
 	/// Install the scripts and set `KITTY_SHELL_INTEGRATION` to these flags
-	/// (`enabled`, `no-cursor`, `no-title`, `no-cwd`, `no-prompt-mark`).
+	/// (`enabled`, `no-cursor`, `no-title`, `no-cwd`, `no-prompt-mark`,
+	/// `native-prompt=<style>`).
 	Flags(String),
+	/// [`Self::Enabled`], and zsh hands its prompt to the terminal in this
+	/// style (flag `native-prompt=<style>`): the integration turns
+	/// powerlevel10k off and sends the prompt's information line as
+	/// [`crate::PromptBar`]s. [`crate::PromptStyle::Imported`] applies only
+	/// where powerlevel10k runs; a preset applies to every zsh.
+	NativePrompt(crate::PromptStyle),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ShellIntegration {
 	/// The `KITTY_SHELL_INTEGRATION` value this choice exports.
-	fn flags(&self) -> &str {
+	fn flags(&self) -> Cow<'_, str> {
 		match self {
-			Self::Enabled => "enabled",
-			Self::Disabled => "disabled",
-			Self::Flags(flags) => flags,
+			Self::Enabled => Cow::Borrowed("enabled"),
+			Self::Disabled => Cow::Borrowed("disabled"),
+			Self::Flags(flags) => Cow::Borrowed(flags),
+			Self::NativePrompt(style) => Cow::Owned(format!("enabled native-prompt={}", style.name())),
 		}
 	}
 }
@@ -82,6 +111,7 @@ impl ShellIntegration {
 ///
 /// [`Terminal::spawn`] and [`Terminal::spawn_command`] are the shortcuts for
 /// the shell and for an arbitrary program with default settings.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug)]
 pub struct SpawnOptions<'a> {
 	/// The program to run; resolved through `PATH` when it is not absolute.
@@ -98,20 +128,68 @@ pub struct SpawnOptions<'a> {
 	pub config:            Config,
 	/// Whether and how to inject shell integration.
 	pub shell_integration: ShellIntegration,
+	/// Variables set on top of the child's environment (a session daemon
+	/// tells each pane who started it and where to ask).
+	pub env:               &'a [(String, String)],
+}
+
+/// The far end of a [`Terminal::remote`] terminal: a program running
+/// elsewhere (a session daemon owning the pseudoterminal).
+pub trait Link: Send {
+	/// Sends input to the program.
+	fn write(&mut self, bytes: &[u8]);
+	/// Resizes the program's pseudoterminal to `cols`×`rows` cells covering
+	/// `width`×`height` pixels.
+	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16);
+	/// The program's exit code once it has exited.
+	fn exit_status(&mut self) -> Option<i32>;
+}
+
+/// Program output waiting to be parsed by a [`Terminal::remote`] terminal:
+/// the thread receiving it pushes, then wakes the UI, which pumps.
+#[derive(Clone, Debug, Default)]
+pub struct Inbox(Arc<Mutex<Vec<u8>>>);
+
+impl Inbox {
+	/// An empty inbox.
+	#[must_use]
+	pub fn new() -> Self {
+		Self::default()
+	}
+
+	/// Queues program output.
+	pub fn push(&self, bytes: &[u8]) {
+		self.0.lock().extend_from_slice(bytes);
+	}
+}
+
+/// Where a terminal's program runs.
+enum Backend {
+	/// A child on a local pseudoterminal.
+	#[cfg(not(target_arch = "wasm32"))]
+	Pty {
+		/// The pseudoterminal's controlling side (for resizing).
+		master: Box<dyn MasterPty + Send>,
+		/// Input to the program.
+		writer: Box<dyn Write + Send>,
+		/// The program.
+		child:  Box<dyn Child + Send + Sync>,
+		/// The output reader when the caller drives it
+		/// ([`Terminal::spawn_unread`]).
+		unread: Option<Box<dyn Read + Send>>,
+	},
+	/// A program served elsewhere.
+	Remote(Box<dyn Link>),
 }
 
 /// A program on a pseudoterminal, parsed into a [`Screen`].
 ///
 /// Output is read on a background thread into a queue; the UI calls
 /// [`Terminal::pump`] (after `wake`) to parse it on its own thread. Dropping
-/// the terminal kills the program.
+/// a local terminal kills the program; dropping a remote one only detaches.
 pub struct Terminal {
-	/// The pseudoterminal's controlling side (for resizing).
-	master:          Box<dyn MasterPty + Send>,
-	/// Input to the program.
-	writer:          Box<dyn Write + Send>,
-	/// The program.
-	child:           Box<dyn Child + Send + Sync>,
+	/// The program: a local child or a remote link.
+	backend:         Backend,
 	/// Output read but not yet parsed.
 	inbox:           Arc<Mutex<Vec<u8>>>,
 	/// The screen model.
@@ -128,6 +206,9 @@ pub struct Terminal {
 	focus:           Option<bool>,
 	/// When the current synchronized-update block began, for [`SYNC_TIMEOUT`].
 	sync_started:    Option<Instant>,
+	/// The screen took a size the program has not been told yet
+	/// ([`Terminal::reflow_pixels`]).
+	untold:          bool,
 }
 
 impl std::fmt::Debug for Terminal {
@@ -147,6 +228,7 @@ impl Terminal {
 	///
 	/// # Errors
 	/// When the pseudoterminal, the shell or the reader thread cannot start.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn spawn(
 		cwd: &Path,
 		cols: u16,
@@ -163,6 +245,7 @@ impl Terminal {
 				rows,
 				config: Config::default(),
 				shell_integration: ShellIntegration::Enabled,
+				env: &[],
 			},
 			wake,
 		)
@@ -172,6 +255,7 @@ impl Terminal {
 	///
 	/// # Errors
 	/// When the pseudoterminal, the program or the reader thread cannot start.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn spawn_command(
 		program: &str,
 		args: &[&str],
@@ -189,6 +273,7 @@ impl Terminal {
 				rows,
 				config: Config::default(),
 				shell_integration: ShellIntegration::Enabled,
+				env: &[],
 			},
 			wake,
 		)
@@ -206,18 +291,86 @@ impl Terminal {
 	///
 	/// # Errors
 	/// When the pseudoterminal, the program or the reader thread cannot start.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn spawn_with(
 		options: SpawnOptions<'_>,
 		wake: impl Fn() + Send + Sync + 'static,
 	) -> Result<Self, TermError> {
-		let SpawnOptions { program, args, cwd, cols, rows, config, shell_integration } = options;
+		let (term, reader) = Self::open(options)?;
+		let queue = Arc::clone(&term.inbox);
+		let wake = Arc::new(wake);
+		// ConPTY keeps its output pipe open after the program exits (until
+		// the pseudoconsole closes with the terminal), so the reader never
+		// sees the end: a thread waiting on the process wakes for the exit.
+		#[cfg(windows)]
+		if let Backend::Pty { child, .. } = &term.backend {
+			let wake = Arc::clone(&wake);
+			windows::watch_exit(child.as_ref(), move || wake())?;
+		}
+		thread::Builder::new()
+			.name("kraken-pty-reader".into())
+			.spawn(move || read_loop(reader, &queue, &*wake))?;
+		Ok(term)
+	}
+
+	/// Spawns like [`Terminal::spawn_with`] but starts no reader thread: the
+	/// caller waits for [`Terminal::pty_fd`] to become readable (one poll
+	/// loop for many terminals) and calls [`Terminal::read_pty`].
+	///
+	/// # Errors
+	/// When the pseudoterminal or the program cannot start.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn spawn_unread(options: SpawnOptions<'_>) -> Result<Self, TermError> {
+		let (mut term, reader) = Self::open(options)?;
+		if let Backend::Pty { unread, .. } = &mut term.backend {
+			*unread = Some(reader);
+		}
+		Ok(term)
+	}
+
+	/// The pseudoterminal's file descriptor, for a poll loop over
+	/// [`Terminal::spawn_unread`] terminals (`None` for remote ones).
+	#[cfg(unix)]
+	#[must_use]
+	pub fn pty_fd(&self) -> Option<std::os::fd::RawFd> {
+		match &self.backend {
+			Backend::Pty { master, .. } => master.as_raw_fd(),
+			Backend::Remote(_) => None,
+		}
+	}
+
+	/// Reads what the program wrote into the output queue ([`Terminal::pump`]
+	/// parses it) after [`Terminal::pty_fd`] turned readable; returns the
+	/// bytes read, 0 once the pseudoterminal closed. Blocks while nothing is
+	/// there; terminals with a reader thread read nothing here.
+	///
+	/// # Errors
+	/// When the read fails (on macOS a closed pseudoterminal reports an
+	/// error rather than end of file).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn read_pty(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+		let Backend::Pty { unread: Some(reader), .. } = &mut self.backend else {
+			return Ok(0);
+		};
+		let n = reader.read(buf)?;
+		self.inbox.lock().extend_from_slice(&buf[..n]);
+		Ok(n)
+	}
+
+	/// Opens the pseudoterminal and starts the program; the output reader is
+	/// the caller's to drive.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn open(options: SpawnOptions<'_>) -> Result<(Self, Box<dyn Read + Send>), TermError> {
+		let SpawnOptions { program, args, cwd, cols, rows, config, shell_integration, env: extra } =
+			options;
 		let (cols, rows) = (cols.max(1), rows.max(1));
 		let pair = native_pty_system()
 			.openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
 			.map_err(|e| TermError::Open(e.to_string()))?;
 
 		let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-		let mut env = child_env(cwd, &shell_integration);
+		let mut env = child_env(cwd, &shell_integration, config.term_program.as_ref());
+		env.extend(extra.iter().cloned());
 		if let Some(dir) = shell_dir() {
 			shell::inject(program, &mut args, &mut env, dir);
 		}
@@ -241,23 +394,51 @@ impl Terminal {
 			.master
 			.take_writer()
 			.map_err(|e| TermError::Io(e.to_string()))?;
-		let inbox = Arc::new(Mutex::new(Vec::new()));
-		let queue = Arc::clone(&inbox);
-		thread::Builder::new()
-			.name("kraken-pty-reader".into())
-			.spawn(move || read_loop(reader, &queue, &wake))?;
-		Ok(Self {
-			master: pair.master,
-			writer,
-			child,
-			inbox,
-			screen: Screen::with_config(cols, rows, config),
+		let term = Self {
+			backend:         Backend::Pty { master: pair.master, writer, child, unread: None },
+			inbox:           Arc::new(Mutex::new(Vec::new())),
+			screen:          Screen::with_config(cols, rows, config),
+			status:          None,
+			last_mouse_cell: None,
+			held_button:     None,
+			focus:           None,
+			sync_started:    None,
+			untold:          false,
+		};
+		Ok((term, reader))
+	}
+
+	/// A terminal mirroring a program that runs elsewhere: `screen` is its
+	/// state so far (see [`Screen::restore`]), `inbox` receives its output
+	/// and `link` carries input, sizes and the exit status. The far end
+	/// answers the program's queries, so answers this screen composes are
+	/// dropped.
+	#[must_use]
+	pub fn remote(mut screen: Screen, link: Box<dyn Link>, inbox: &Inbox) -> Self {
+		drop(screen.take_replies());
+		Self {
+			backend: Backend::Remote(link),
+			inbox: Arc::clone(&inbox.0),
+			screen,
 			status: None,
 			last_mouse_cell: None,
 			held_button: None,
 			focus: None,
 			sync_started: None,
-		})
+			untold: false,
+		}
+	}
+
+	/// Whether the program runs elsewhere ([`Terminal::remote`]).
+	#[must_use]
+	pub const fn is_remote(&self) -> bool {
+		matches!(self.backend, Backend::Remote(_))
+	}
+
+	/// [`Terminal::pump`], also appending the output it parsed to `tee`
+	/// (for mirroring the program to other screens).
+	pub fn pump_tee(&mut self, tee: &mut Vec<u8>) -> bool {
+		self.pump_inner(Some(tee))
 	}
 
 	/// Parses queued output into the screen and writes the screen's answers
@@ -268,10 +449,18 @@ impl Terminal {
 	/// timer does) and true is returned. Call it on every wake; the timeout is
 	/// checked on each call.
 	pub fn pump(&mut self) -> bool {
+		self.pump_inner(None)
+	}
+
+	/// [`Terminal::pump`], copying the parsed output to `tee` when given.
+	fn pump_inner(&mut self, tee: Option<&mut Vec<u8>>) -> bool {
 		let bytes = std::mem::take(&mut *self.inbox.lock());
 		let mut changed = !bytes.is_empty();
 		if changed {
 			self.screen.feed(&bytes);
+			if let Some(tee) = tee {
+				tee.extend_from_slice(&bytes);
+			}
 		}
 		self.flush_replies();
 		if self.screen.synchronized() {
@@ -445,7 +634,7 @@ impl Terminal {
 	/// with [`Terminal::resize_pixels`].
 	pub fn resize(&mut self, cols: u16, rows: u16) {
 		let (cols, rows) = (cols.max(1), rows.max(1));
-		if (cols, rows) == (self.screen.cols(), self.screen.rows()) {
+		if !self.untold && (cols, rows) == (self.screen.cols(), self.screen.rows()) {
 			return;
 		}
 		self.apply_resize(cols, rows);
@@ -458,10 +647,32 @@ impl Terminal {
 		let (cols, rows) = (cols.max(1), rows.max(1));
 		let cell_changed = self.screen.cell_size() != cell;
 		self.screen.set_cell_size(cell);
-		if !cell_changed && (cols, rows) == (self.screen.cols(), self.screen.rows()) {
+		if !cell_changed && !self.untold && (cols, rows) == (self.screen.cols(), self.screen.rows()) {
 			return;
 		}
 		self.apply_resize(cols, rows);
+	}
+
+	/// Resizes the screen as [`Terminal::resize_pixels`] does but leaves the
+	/// program at its size until the next `resize_pixels` tells it: for a
+	/// view resizing frame by frame over a shell that redraws its prompt on
+	/// every size it hears of ([`Screen::redraws_prompt`]).
+	pub fn reflow_pixels(&mut self, cols: u16, rows: u16, cell: CellSize) {
+		let (cols, rows) = (cols.max(1), rows.max(1));
+		let cell_changed = self.screen.cell_size() != cell;
+		self.screen.set_cell_size(cell);
+		if !cell_changed && (cols, rows) == (self.screen.cols(), self.screen.rows()) {
+			return;
+		}
+		self.screen.resize(cols, rows);
+		self.untold = true;
+	}
+
+	/// Whether the screen has a size the program has not been told
+	/// ([`Terminal::reflow_pixels`]).
+	#[must_use]
+	pub const fn size_untold(&self) -> bool {
+		self.untold
 	}
 
 	/// The screen model.
@@ -483,10 +694,15 @@ impl Terminal {
 
 	/// The program's exit code once it has exited.
 	pub fn exit_status(&mut self) -> Option<i32> {
-		if self.status.is_none()
-			&& let Ok(Some(status)) = self.child.try_wait()
-		{
-			self.status = Some(status.exit_code() as i32);
+		if self.status.is_none() {
+			self.status = match &mut self.backend {
+				#[cfg(not(target_arch = "wasm32"))]
+				Backend::Pty { child, .. } => match child.try_wait() {
+					Ok(Some(status)) => Some(status.exit_code() as i32),
+					_ => None,
+				},
+				Backend::Remote(link) => link.exit_status(),
+			};
 		}
 		self.status
 	}
@@ -497,9 +713,51 @@ impl Terminal {
 		self.screen.title()
 	}
 
+	/// The program's process id (`None` for a remote terminal).
+	#[cfg(not(target_arch = "wasm32"))]
+	#[must_use]
+	pub fn child_pid(&self) -> Option<u32> {
+		match &self.backend {
+			Backend::Pty { child, .. } => child.process_id(),
+			Backend::Remote(_) => None,
+		}
+	}
+
+	/// The pseudoterminal's foreground process group (`tcgetpgrp`): the job
+	/// the program runs in front, the shell itself at its prompt. `None` for
+	/// a remote terminal or once the pseudoterminal closed.
+	#[cfg(unix)]
+	#[must_use]
+	pub fn foreground_pgid(&self) -> Option<i32> {
+		let Backend::Pty { master, .. } = &self.backend else {
+			return None;
+		};
+		let fd = master.as_raw_fd()?;
+		// SAFETY: `fd` is the master pseudoterminal this terminal owns and
+		// stays open for the terminal's lifetime; `tcgetpgrp` only reads the
+		// terminal's foreground group.
+		let group = unsafe { libc::tcgetpgrp(fd) };
+		(group > 0).then_some(group)
+	}
+
+	/// The process in front of the program's console. Windows has no
+	/// process groups: this is the program's newest descendant, walking down
+	/// its process tree (a Toolhelp32 snapshot) to the child started last at
+	/// each level, the program itself at a shell's prompt. `None` for a
+	/// remote terminal or once the program is gone.
+	#[cfg(windows)]
+	#[must_use]
+	pub fn foreground_pgid(&self) -> Option<i32> {
+		let Backend::Pty { child, .. } = &self.backend else {
+			return None;
+		};
+		windows::foreground(child.process_id()?).and_then(|pid| i32::try_from(pid).ok())
+	}
+
 	/// Resizes the pseudoterminal and the screen and tells the program in-band
 	/// when it asked for that (mode 2048).
 	fn apply_resize(&mut self, cols: u16, rows: u16) {
+		self.untold = false;
 		let cell = self.screen.cell_size();
 		let pixels = (
 			u16::try_from(u64::from(cell.width) * u64::from(cols)).unwrap_or(u16::MAX),
@@ -507,10 +765,14 @@ impl Terminal {
 		);
 		// A failed resize leaves the program at the old size; the screen
 		// still follows the view so nothing is drawn out of bounds.
-		let _ =
-			self
-				.master
-				.resize(PtySize { rows, cols, pixel_width: pixels.0, pixel_height: pixels.1 });
+		match &mut self.backend {
+			#[cfg(not(target_arch = "wasm32"))]
+			Backend::Pty { master, .. } => {
+				let _ =
+					master.resize(PtySize { rows, cols, pixel_width: pixels.0, pixel_height: pixels.1 });
+			},
+			Backend::Remote(link) => link.resize(cols, rows, pixels.0, pixels.1),
+		}
 		self.screen.resize(cols, rows);
 		self.respond(Screen::send_inband_resize);
 	}
@@ -540,7 +802,12 @@ impl Terminal {
 	/// handle signals; returns whether it did.
 	#[cfg(unix)]
 	fn signal_for_key(&self, byte: u8) -> bool {
-		let Some(fd) = self.master.as_raw_fd() else {
+		// A remote program's pseudoterminal turns the byte into the signal
+		// itself.
+		let Backend::Pty { master, .. } = &self.backend else {
+			return false;
+		};
+		let Some(fd) = master.as_raw_fd() else {
 			return false;
 		};
 		let mut attrs = std::mem::MaybeUninit::<libc::termios>::uninit();
@@ -564,45 +831,105 @@ impl Terminal {
 		} else {
 			return false;
 		};
-		// SAFETY: `tcgetpgrp` only reads the terminal's foreground group.
-		let group = unsafe { libc::tcgetpgrp(fd) };
-		if group <= 0 {
+		let Some(group) = self.foreground_pgid() else {
 			return false;
-		}
+		};
 		// SAFETY: `group` is a process group id from the terminal; the call
 		// only sends `signal` to it.
 		(unsafe { libc::killpg(group, signal) }) == 0
 	}
 
-	/// Without a pseudoterminal there are no termios signals to send.
+	/// Without a Unix pseudoterminal there are no termios signals to send:
+	/// ConPTY turns the interrupt character written to it into
+	/// `CTRL_C_EVENT` for the console's processes itself, and a remote
+	/// program's pseudoterminal does its own.
 	#[cfg(not(unix))]
 	fn signal_for_key(&self, _byte: u8) -> bool {
 		false
 	}
 
-	/// Writes any answers the screen queued (queries, reports) to the program.
+	/// Writes any answers the screen queued (queries, reports) to the
+	/// program; a remote terminal's far end answers for itself. Host TSP
+	/// events (acks, pointer and view events) are input this window
+	/// originates, so they go out either way.
 	fn flush_replies(&mut self) {
 		let replies = self.screen.take_replies();
-		if !replies.is_empty() {
+		if !replies.is_empty() && !self.is_remote() {
 			self.send(&replies);
+		}
+		let input = self.screen.take_surface_input();
+		if !input.is_empty() {
+			self.send(&input);
 		}
 	}
 
 	/// Writes `bytes` to the program. Failure means it has gone away, which
 	/// [`Terminal::exit_status`] reports, so the bytes are dropped.
 	fn send(&mut self, bytes: &[u8]) {
-		let _ = self
-			.writer
-			.write_all(bytes)
-			.and_then(|()| self.writer.flush());
+		match &mut self.backend {
+			#[cfg(not(target_arch = "wasm32"))]
+			Backend::Pty { writer, .. } => {
+				let _ = writer.write_all(bytes).and_then(|()| writer.flush());
+			},
+			Backend::Remote(link) => link.write(bytes),
+		}
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Terminal {
 	fn drop(&mut self) {
-		if self.exit_status().is_none() {
-			let _ = self.child.kill();
+		if self.exit_status().is_none()
+			&& let Backend::Pty { child, .. } = &mut self.backend
+		{
+			#[cfg(unix)]
+			if let Some(pid) = child
+				.process_id()
+				.and_then(|pid| libc::pid_t::try_from(pid).ok())
+			{
+				hang_up(pid);
+				return;
+			}
+			let _ = child.kill();
 		}
+	}
+}
+
+/// Hangs up on a dropped terminal's program `pid` as portable-pty's `kill`
+/// does (SIGHUP, SIGKILL when it still runs 200 ms later), reaping it, with
+/// the wait on a detached thread: that `kill` sleeps through the grace
+/// period on the caller's (the UI's) thread.
+#[cfg(unix)]
+fn hang_up(pid: libc::pid_t) {
+	/// Whether `pid` ended and is reaped now (or is gone already).
+	fn reaped(pid: libc::pid_t) -> bool {
+		let mut status = 0;
+		// SAFETY: waits on this process's own unreaped child without blocking.
+		(unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) }) != 0
+	}
+	// SAFETY: signals this process's own child, unreaped so its pid is its.
+	unsafe { libc::kill(pid, libc::SIGHUP) };
+	let reaper = std::thread::Builder::new()
+		.name(String::from("stencil-term-reap"))
+		.spawn(move || {
+			for _ in 0..4 {
+				if reaped(pid) {
+					return;
+				}
+				std::thread::sleep(std::time::Duration::from_millis(50));
+			}
+			if !reaped(pid) {
+				let mut status = 0;
+				// SAFETY: as above; the blocking wait reaps it once killed.
+				unsafe {
+					libc::kill(pid, libc::SIGKILL);
+					libc::waitpid(pid, &raw mut status, 0);
+				}
+			}
+		});
+	if reaper.is_err() {
+		// SAFETY: as above.
+		unsafe { libc::kill(pid, libc::SIGKILL) };
 	}
 }
 
@@ -614,10 +941,17 @@ impl Drop for Terminal {
 /// true-color hint, this window's unique id, the terminal process's pid (kitty
 /// sets it for remote control; this crate has none, so it is informational
 /// only), the working directory for shells that report it, a UTF-8 locale when
-/// the environment names none, and the shell-integration setting. Passing the
-/// inherited variables through matters: `shell::inject` reads `HOME`, `ZDOTDIR`
-/// and `XDG_DATA_DIRS` to decide how to reach each shell.
-fn child_env(cwd: &Path, shell_integration: &ShellIntegration) -> Vec<(String, String)> {
+/// the environment names none, and the shell-integration setting; a host that
+/// names itself (`Config::term_program`) adds `TERM_PROGRAM` and
+/// `TERM_PROGRAM_VERSION`. Passing the inherited variables through matters:
+/// `shell::inject` reads `HOME`, `ZDOTDIR` and `XDG_DATA_DIRS` to decide how
+/// to reach each shell.
+#[cfg(not(target_arch = "wasm32"))]
+fn child_env(
+	cwd: &Path,
+	shell_integration: &ShellIntegration,
+	term_program: Option<&TermProgram>,
+) -> Vec<(String, String)> {
 	let mut env: Vec<(String, String)> = std::env::vars_os()
 		.filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
 		.collect();
@@ -625,7 +959,11 @@ fn child_env(cwd: &Path, shell_integration: &ShellIntegration) -> Vec<(String, S
 	set_env(&mut env, "COLORTERM", "truecolor");
 	set_env(&mut env, "KITTY_WINDOW_ID", &next_window_id().to_string());
 	set_env(&mut env, "KITTY_PID", &std::process::id().to_string());
-	set_env(&mut env, "KITTY_SHELL_INTEGRATION", shell_integration.flags());
+	set_env(&mut env, "KITTY_SHELL_INTEGRATION", &shell_integration.flags());
+	if let Some(program) = term_program {
+		set_env(&mut env, "TERM_PROGRAM", &program.name);
+		set_env(&mut env, "TERM_PROGRAM_VERSION", &program.version);
+	}
 	if cwd.is_dir() {
 		set_env(&mut env, "PWD", &cwd.to_string_lossy());
 	}
@@ -644,6 +982,7 @@ fn child_env(cwd: &Path, shell_integration: &ShellIntegration) -> Vec<(String, S
 
 /// Sets `key` in `env`, replacing an earlier entry with the same key: the last
 /// writer wins, as in a process's environment.
+#[cfg(not(target_arch = "wasm32"))]
 fn set_env(env: &mut Vec<(String, String)>, key: &str, value: &str) {
 	if let Some(entry) = env.iter_mut().find(|(existing, _)| existing == key) {
 		value.clone_into(&mut entry.1);
@@ -654,6 +993,7 @@ fn set_env(env: &mut Vec<(String, String)>, key: &str, value: &str) {
 
 /// The reader thread: appends output to `queue` and wakes the UI until the
 /// pseudoterminal closes.
+#[cfg(not(target_arch = "wasm32"))]
 fn read_loop(mut reader: Box<dyn Read + Send>, queue: &Mutex<Vec<u8>>, wake: &dyn Fn()) {
 	let mut buf = vec![0; 64 * 1024];
 	loop {
@@ -671,6 +1011,7 @@ fn read_loop(mut reader: Box<dyn Read + Send>, queue: &Mutex<Vec<u8>>, wake: &dy
 }
 
 /// The shell to run and its arguments.
+#[cfg(not(target_arch = "wasm32"))]
 fn shell() -> (String, Vec<&'static str>) {
 	if cfg!(windows) {
 		let program = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_owned());
@@ -690,31 +1031,26 @@ fn shell() -> (String, Vec<&'static str>) {
 }
 
 /// The next window id, unique within the process; kitty's ids start at one.
+#[cfg(not(target_arch = "wasm32"))]
 fn next_window_id() -> u64 {
 	static NEXT: AtomicU64 = AtomicU64::new(1);
 	NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// The per-user cache directory kitty's data would go under
-/// (`$XDG_CACHE_HOME`, `~/Library/Caches` on macOS, `~/.cache` otherwise).
+/// The terminal core's per-user cache directory
+/// ([`Env::cache_dir`](stencil_platform::user::Env::cache_dir)).
+#[cfg(not(target_arch = "wasm32"))]
 fn cache_dir() -> Option<PathBuf> {
-	if let Some(dir) = std::env::var_os("XDG_CACHE_HOME").filter(|dir| !dir.is_empty()) {
-		return Some(PathBuf::from(dir));
-	}
-	let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
-	if cfg!(target_os = "macos") {
-		Some(PathBuf::from(home).join("Library").join("Caches"))
-	} else {
-		Some(PathBuf::from(home).join(".cache"))
-	}
+	stencil_platform::user::Env::current().cache_dir("stencil-term")
 }
 
 /// The directory the compiled terminfo entry was installed into, created and
 /// filled on first use; `None` when it could not be written, in which case the
 /// child runs without `TERMINFO`.
+#[cfg(not(target_arch = "wasm32"))]
 fn terminfo_dir() -> Option<&'static Path> {
 	static DIR: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| {
-		let dir = cache_dir()?.join("stencil-term").join("terminfo");
+		let dir = cache_dir()?.join("terminfo");
 		terminfo::install(&dir).ok()?;
 		Some(dir)
 	});
@@ -723,9 +1059,10 @@ fn terminfo_dir() -> Option<&'static Path> {
 
 /// The directory the shell-integration scripts were installed into, created
 /// and filled on first use; `None` when they could not be written.
+#[cfg(not(target_arch = "wasm32"))]
 fn shell_dir() -> Option<&'static Path> {
 	static DIR: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| {
-		let dir = cache_dir()?.join("stencil-term").join("shell-integration");
+		let dir = cache_dir()?.join("shell-integration");
 		shell::install(&dir).ok()?;
 		Some(dir)
 	});
@@ -734,17 +1071,19 @@ fn shell_dir() -> Option<&'static Path> {
 
 /// A fresh one-time password for a paste event, as the OSC 5522 protocol
 /// requires (kitty uses a UUID). 64 bits of hashed, per-process-seeded
-/// entropy are enough for a grant that is also tied to the window.
+/// entropy are enough for a grant that is also tied to the window (wasm32
+/// has no process id; the random keys and the clock still differ).
 fn one_time_password() -> String {
 	use std::hash::{BuildHasher, Hasher};
 
 	static COUNTER: AtomicU64 = AtomicU64::new(0);
 	let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
 	hasher.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
+	#[cfg(not(target_arch = "wasm32"))]
 	hasher.write_u32(std::process::id());
 	hasher.write_u128(
-		std::time::SystemTime::now()
-			.duration_since(std::time::UNIX_EPOCH)
+		web_time::SystemTime::now()
+			.duration_since(web_time::UNIX_EPOCH)
 			.map_or(0, |since| since.as_nanos()),
 	);
 	format!("{:016x}", hasher.finish())

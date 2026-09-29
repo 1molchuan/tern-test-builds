@@ -1,0 +1,4 @@
+# An SVG opens as a drawing (Image mode) at its size.
+ready
+file open icon.svg split
+shot file-svg

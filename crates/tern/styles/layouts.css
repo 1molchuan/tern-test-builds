@@ -2,7 +2,8 @@
    terminals. Classic is the kit shell in shell.css. Every other layout is
    html.bare: no topbar, sidebar or panel card, no pane headers (the tab
    names what runs, the veil marks the unfocused pane), with #tabbar and
-   #statusline (view/tabbar.rs) placed and styled here. The window's
+   #statusline (view/tabbar.rs) placed and styled here (studio, which
+   heads every pane again, lives in studio.css). The window's
    traffic lights follow each bar (tabbar::titlebar_height). */
 
 /* ---------- shared */
@@ -12,8 +13,18 @@ html.bare #tabbar{position:fixed;z-index:30;display:flex;align-items:center;gap:
 html.bare #tabbar button{-webkit-app-region:no-drag}
 html.bare #panel{top:0;left:0;right:0;bottom:0;border-radius:0;box-shadow:none;transition:none}
 html.bare #panel::after{display:none}
-html.bare .tn-stage.multi .tn-head{display:none}
-html.bare .tn-stage.multi .tn-prog{top:0}
+html.bare .tn-pane.multi .tn-head{display:none}
+html.bare .tn-pane.multi .tn-prog{top:0}
+/* terminal-first layouts: a file block's header row (its toolbar, stage.css)
+   is its only chrome — a 30px strip on the terminal surface with a
+   hairline under it; the unfocused float pane keeps it (no corner tag) */
+html.bare .tn-stage .tn-pane.file .tn-head{display:flex;background:none}
+html.bare .tn-stage .tn-pane.file .tn-head::before{display:none}
+html.lay-float .tn-stage .tn-pane.file.multi.dim .tn-head{position:relative;right:auto;bottom:auto;z-index:auto;height:30px;gap:6px;
+  padding:0 5px 0 10px;border-radius:0;background:none;box-shadow:inset 0 -1px 0 var(--l1)}
+/* float: the toolbar steps aside while typing, like the pill */
+html.lay-float .ed-bar{transition:opacity .2s var(--ease),transform .2s var(--ease)}
+html.lay-float .ed-bar.tn-typing{opacity:0;transform:translateY(-4px);pointer-events:none}
 html.bare .tn-find.below-head{margin-top:0}
 
 .tb-in{flex:1;align-self:stretch;min-width:0;display:flex;align-items:center;gap:2px}
@@ -24,6 +35,13 @@ html.bare .tn-find.below-head{margin-top:0}
 #tabbar .icon-btn:hover{color:var(--t1);background:var(--l1)}
 #tabbar .icon-btn .ico{width:15px;height:15px}
 .tb-add .lbl,.tb-add .kbds{display:none}
+/* Phone widths (the iOS client): the open tab keeps the room. The host and
+   session names shorten, and the block tools stay in the palette. */
+@media (max-width:600px){
+  html #tabbar .tb-tools,html #tabbar .tb-in>.tb-sp{display:none}
+  html #tabbar .tb-tabs{flex:1 1 0;overflow:hidden}
+  html #tabbar .tn-host-tab .nm,html #tabbar .tn-session-tab .nm{max-width:64px}
+}
 
 /* a tab: its name and an alert or live dot; icon, second line and
    shortcut only where a layout has room */
@@ -31,13 +49,23 @@ html.bare .tn-find.below-head{margin-top:0}
   font-size:12.5px;color:var(--t3);white-space:nowrap;transition:background .15s var(--ease),color .15s var(--ease)}
 .tt:hover{color:var(--t1);background:var(--l1)}
 .tt.on{color:var(--t1);background:var(--l1)}
-.tt>.ico{display:none;width:13px;height:13px;flex:none;color:var(--t4)}
+.tt>.dk{display:none;--dk:16px}
 .tt .tx{display:flex;flex-direction:column;min-width:0}
 .tt .nm{max-width:220px;overflow:hidden;text-overflow:ellipsis}
 .tt .sub{display:none}
 .tt .mk{display:inline-flex;align-items:center;flex:none;margin-left:-7px}
 .tt .mk .tn-alert,.tt .mk .sdot{margin:0 0 0 7px}
 .tt .hint{display:none}
+
+/* motion (tabbar.rs): the active fill gliding to another tab is a
+   .tb-pill laid over both tabs and cropped to the pill on its way, the
+   tabs' own fill hidden meanwhile; a closed tab's button fades out at its
+   last place */
+.tb-tabs{position:relative;z-index:0}
+.tb-pill{position:absolute;z-index:-1;display:none;pointer-events:none;border-radius:8px;background:var(--l1)}
+html.lay-edge .tb-pill,html.lay-float .tb-pill,html.lay-tiles .tb-pill,html.lay-studio .tb-pill{display:block}
+html[class] .tb-tabs.flying .tt.on{background:transparent;box-shadow:none}
+.tt.leaving{pointer-events:none}
 
 /* ---------- edge: the window is the terminal; tabs centred in a 40px
    titlebar on the same surface */
@@ -53,9 +81,8 @@ html.lay-strip #tabbar{top:0;left:0;right:0;height:46px;align-items:flex-end;pad
 html.lay-strip .tb-in{align-items:flex-end}
 html.lay-strip .tb-tabs{align-self:stretch;align-items:flex-end}
 html.lay-strip .tt{height:34px;padding:0 14px;gap:8px;border-radius:9px 9px 0 0}
-html.lay-strip .tt>.ico{display:block}
+html.lay-strip .tt>.dk{display:inline-block}
 html.lay-strip .tt.on{background:var(--panel)}
-html.lay-strip .tt.on>.ico{color:var(--t3)}
 html.lay-strip .tt.on::before,html.lay-strip .tt.on::after{content:"";position:absolute;bottom:0;width:10px;height:10px;pointer-events:none}
 html.lay-strip .tt.on::before{left:-10px;background:radial-gradient(circle at 0 0,transparent 9.5px,var(--panel) 10px)}
 html.lay-strip .tt.on::after{right:-10px;background:radial-gradient(circle at 100% 0,transparent 9.5px,var(--panel) 10px)}
@@ -63,8 +90,8 @@ html.lay-strip .tb-add,html.lay-strip .tb-tools{align-self:center;margin-top:12p
 html.lay-strip .tb-add{margin-left:6px}
 html.lay-strip .tb-tools{display:flex}
 html.lay-strip #panel{top:46px}
-html.lay-strip .tn-stage{bottom:26px}
-html.lay-strip #statusline{position:fixed;z-index:30;left:0;right:0;bottom:0;height:26px;display:flex;align-items:center;gap:14px;padding:0 16px;
+html.bare.tn-status .tn-stage{bottom:26px}
+html.bare.tn-status #statusline{position:fixed;z-index:30;left:0;right:0;bottom:0;height:26px;display:flex;align-items:center;gap:14px;padding:0 16px;
   font:11.5px var(--mono);color:var(--t4);white-space:nowrap;font-variant-numeric:tabular-nums}
 .sl-cwd{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--t3)}
 .sl-run{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--t3)}
@@ -78,7 +105,7 @@ html.lay-rail #tabbar{top:0;left:0;bottom:0;width:212px;flex-direction:column;al
 html.lay-rail .tb-in{flex-direction:column;align-items:stretch;gap:0;min-height:0}
 html.lay-rail .tb-tabs{flex-direction:column;align-items:stretch;gap:2px;min-height:0;margin:-10px 0;padding:10px 0;overflow-y:auto;scrollbar-width:none}
 html.lay-rail .tt{flex:none;height:46px;padding:0 12px;gap:10px;border-radius:10px 0 0 10px;color:var(--t2)}
-html.lay-rail .tt>.ico{display:block;width:15px;height:15px;color:var(--t3)}
+html.lay-rail .tt>.dk{display:inline-block;--dk:20px}
 html.lay-rail .tt .tx{flex:1;gap:1px}
 html.lay-rail .tt .nm{max-width:none;font-size:13px;font-weight:500}
 html.lay-rail .tt .sub{display:block;overflow:hidden;text-overflow:ellipsis;font:11px var(--mono);color:var(--t3)}
@@ -102,15 +129,16 @@ html.lay-float .tb-in{flex:none;align-self:center;height:32px;padding:0 4px;bord
   background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
   box-shadow:0 0 0 1px var(--l2),0 14px 40px -14px rgba(0,0,0,.5),inset 0 1px 0 var(--glass-hi);
   transition:opacity .3s var(--ease),transform .3s var(--out)}
-html.lay-float.tn-typing .tb-in{opacity:0;transform:translateY(-6px);pointer-events:none}
+html.lay-float .tb-in.tn-typing{opacity:0;transform:translateY(-6px);pointer-events:none}
 html.lay-float .tt{height:24px;padding:0 10px}
 html.lay-float .tt.on{background:var(--l2)}
+html.lay-float .tb-pill{background:var(--l2)}
 html.lay-float .tb-sp{display:none}
 html.lay-float .tb-tools{display:flex;margin-left:4px;padding-left:4px;box-shadow:inset 1px 0 0 var(--l2)}
 html.lay-float #tabbar .icon-btn{width:24px;height:24px;border-radius:7px}
 html.lay-float #tabbar .icon-btn .ico{width:14px;height:14px}
 html.lay-float .tn-stage{top:44px}
-html.lay-float .tn-stage.multi .tn-pane.dim .tn-head{position:absolute;right:12px;bottom:12px;z-index:9;display:flex;height:20px;gap:6px;padding:0 8px;
+html.lay-float .tn-stage .tn-pane.multi.dim .tn-head{position:absolute;right:12px;bottom:12px;z-index:9;display:flex;height:20px;gap:6px;padding:0 8px;
   border-radius:6px;background:var(--l1);box-shadow:none}
 html.lay-float .tn-pane.dim .tn-title,html.lay-float .tn-pane.dim .tn-hb,html.lay-float .tn-pane.dim .tn-sp,html.lay-float .tn-pane.dim .tn-st{display:none}
 

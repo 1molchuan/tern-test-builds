@@ -1,0 +1,1325 @@
+//! `StencilView`: the app's view. A `UIView` whose layer is the
+//! `CAMetalLayer` the app renders into; it owns the display link, the
+//! redraw timer, touch and hardware-key translation, the text-input
+//! document the software keyboard and IMEs type into (`UITextInput`), the
+//! row of keys above the keyboard, and it dispatches everything to the
+//! [`App`].
+//!
+//! The view stays first responder so hardware keys always arrive; the
+//! software keyboard shows only while a field is focused and the user
+//! touched the view since (an empty `inputView` hides it otherwise).
+
+use std::cell::{Cell, OnceCell, RefCell};
+
+use objc2::{
+	ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
+	rc::{Allocated, Retained, Weak},
+	runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol, Sel},
+	sel,
+};
+use objc2_core_foundation::{CGFloat, CGPoint, CGRect};
+use objc2_foundation::{
+	NSArray, NSNotification, NSNotificationCenter, NSRange, NSRunLoop, NSRunLoopCommonModes, NSSet,
+	NSString, NSTimer,
+};
+use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAFrameRateRange, CAMetalLayer};
+
+use super::{
+	gesture::{Fingers, Touch},
+	host::Host,
+	keyrow::{KeyRowView, RowKey},
+	keys, menu as popup,
+	text::{self, TextPosition, TextRange},
+	uikit::{
+		self, UIAccessibilityIsReduceMotionEnabled,
+		UIAccessibilityReduceMotionStatusDidChangeNotification, UIKey, UIKeyInput, UIPress,
+		UIResponder, UITextInput, UITextInputTraits, UITextPosition, UITextRange, UITouch, UIView,
+	},
+};
+use crate::{
+	App, EditCommand, Event, FrameTime, Key, Modifiers, PointerKind, Rect, Size,
+	conventions::{self, Binding, Held, Keymap, TextInput},
+	menu::{self, Entry},
+};
+
+/// The app together with the host handle it is called with.
+pub struct Client {
+	/// The application.
+	app:  Box<dyn App>,
+	/// The handle passed to every callback.
+	host: Host,
+}
+
+/// Work that arrived while the app was already being called (re-entrancy).
+enum Queued {
+	/// An event to deliver.
+	Event(Event),
+	/// A resize (+ synchronous frame) to run.
+	Resize,
+	/// A [`Proxy::wake`](crate::Proxy::wake) to deliver.
+	Wake,
+}
+
+/// Where a UIKit touch callback is in the touch's life.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+	/// `touchesBegan:withEvent:`.
+	Began,
+	/// `touchesMoved:withEvent:`.
+	Moved,
+	/// `touchesEnded:withEvent:`.
+	Ended,
+	/// `touchesCancelled:withEvent:`.
+	Cancelled,
+}
+
+/// Instance variables of [`StencilView`].
+pub struct ViewIvars {
+	/// The app and host; `None` before attach and while a callback runs.
+	client:           RefCell<Option<Client>>,
+	/// `attach` ran and `detach` did not; before that events are dropped.
+	attached:         Cell<bool>,
+	/// Events, resizes and wakes that arrived re-entrantly.
+	queued:           RefCell<Vec<Queued>>,
+	/// The vsync clock; paused while no frame is requested.
+	link:             RefCell<Option<Retained<CADisplayLink>>>,
+	/// The app asked for another frame.
+	frame_requested:  Cell<bool>,
+	/// Pending `request_frame_after` timer.
+	timer:            RefCell<Option<Retained<NSTimer>>>,
+	/// `CACurrentMediaTime` at which `timer` fires.
+	timer_deadline:   Cell<f64>,
+	/// The size and scale last reported through `resized`.
+	reported:         Cell<Option<(Size, f64)>>,
+	/// Caret rect of the focused text field; `Some` enables text input.
+	caret:            Cell<Option<Rect>>,
+	/// The software keyboard is wanted (a field is focused and the user
+	/// touched the view since).
+	keyboard:         Cell<bool>,
+	/// A touch is being dispatched.
+	touching:         Cell<bool>,
+	/// Current IME marked text.
+	marked:           RefCell<String>,
+	/// IME selection inside `marked` (UTF-16 start, end).
+	marked_selection: Cell<(usize, usize)>,
+	/// The marked-text style UIKit set.
+	marked_style:     RefCell<Option<Retained<AnyObject>>>,
+	/// The input system's delegate (`inputDelegate`, weak).
+	input_delegate:   RefCell<Option<Weak<AnyObject>>>,
+	/// `UITextInputStringTokenizer` over the document.
+	tokenizer:        OnceCell<Retained<AnyObject>>,
+	/// An empty `inputView`: no software keyboard.
+	no_keyboard:      OnceCell<Retained<UIView>>,
+	/// Last reported dark appearance.
+	dark:             Cell<bool>,
+	/// Last reported Reduce Motion setting.
+	reduce_motion:    Cell<bool>,
+	/// The fingers on the view.
+	fingers:          RefCell<Fingers>,
+	/// The key row's Control is held for the next key.
+	control:          Cell<bool>,
+	/// The right Option key is down.
+	right_alt:        Cell<bool>,
+	/// The latest `UITouch.timestamp` of the touches being delivered.
+	event_time:       Cell<Option<f64>>,
+	/// The row above the software keyboard.
+	key_row:          RefCell<Option<Retained<KeyRowView>>>,
+	/// The window menu, resolved: its accelerators apply to hardware keys.
+	menu:             RefCell<Vec<Entry>>,
+}
+
+define_class!(
+	// SAFETY:
+	// - UIView may be subclassed; it is main-thread-only, declared below.
+	// - `StencilView` does not implement `Drop`.
+	#[unsafe(super(UIView, UIResponder, NSObject))]
+	#[thread_kind = MainThreadOnly]
+	#[ivars = ViewIvars]
+	pub struct StencilView;
+
+	// SAFETY: `NSObjectProtocol` has no safety requirements.
+	unsafe impl NSObjectProtocol for StencilView {}
+
+	// SAFETY: every method signature matches the UIKit declaration of its
+	// selector (or is a private selector only used as a target/action here).
+	impl StencilView {
+		#[unsafe(method(layerClass))]
+		fn layer_class() -> &'static AnyClass {
+			CAMetalLayer::class()
+		}
+
+		#[unsafe(method(canBecomeFirstResponder))]
+		fn can_become_first_responder(&self) -> bool {
+			true
+		}
+
+		#[unsafe(method(layoutSubviews))]
+		fn layout_subviews(&self) {
+			// SAFETY: forwarding the same selector to UIView.
+			let _: () = unsafe { msg_send![super(self), layoutSubviews] };
+			self.notify_resize();
+		}
+
+		#[unsafe(method(didMoveToWindow))]
+		fn did_move_to_window(&self) {
+			// SAFETY: forwarding the same selector to UIView.
+			let _: () = unsafe { msg_send![super(self), didMoveToWindow] };
+			self.update_scale();
+			// SAFETY: `becomeFirstResponder` takes nothing and returns a BOOL.
+			let _: bool = unsafe { msg_send![self, becomeFirstResponder] };
+		}
+
+		#[unsafe(method(traitCollectionDidChange:))]
+		fn trait_collection_did_change(&self, previous: Option<&AnyObject>) {
+			// SAFETY: forwarding the same selector and argument to UIView.
+			let _: () = unsafe { msg_send![super(self), traitCollectionDidChange: previous] };
+			self.update_scale();
+			self.appearance_changed();
+		}
+
+		#[unsafe(method(touchesBegan:withEvent:))]
+		fn touches_began(&self, touches: &NSSet<UITouch>, _event: Option<&AnyObject>) {
+			self.touches(touches, Phase::Began);
+		}
+
+		#[unsafe(method(touchesMoved:withEvent:))]
+		fn touches_moved(&self, touches: &NSSet<UITouch>, _event: Option<&AnyObject>) {
+			self.touches(touches, Phase::Moved);
+		}
+
+		#[unsafe(method(touchesEnded:withEvent:))]
+		fn touches_ended(&self, touches: &NSSet<UITouch>, _event: Option<&AnyObject>) {
+			self.touches(touches, Phase::Ended);
+		}
+
+		#[unsafe(method(touchesCancelled:withEvent:))]
+		fn touches_cancelled(&self, touches: &NSSet<UITouch>, _event: Option<&AnyObject>) {
+			self.touches(touches, Phase::Cancelled);
+		}
+
+		#[unsafe(method(pressesBegan:withEvent:))]
+		fn presses_began(&self, presses: &NSSet<UIPress>, event: Option<&AnyObject>) {
+			let unhandled = self.presses(presses, true);
+			if !unhandled.is_empty() {
+				let rest = NSSet::from_retained_slice(&unhandled);
+				// SAFETY: forwarding the same selector to UIView with the presses
+				// the app did not take.
+				let _: () = unsafe { msg_send![super(self), pressesBegan: &*rest, withEvent: event] };
+			}
+		}
+
+		#[unsafe(method(pressesEnded:withEvent:))]
+		fn presses_ended(&self, presses: &NSSet<UIPress>, event: Option<&AnyObject>) {
+			let unhandled = self.presses(presses, false);
+			if !unhandled.is_empty() {
+				let rest = NSSet::from_retained_slice(&unhandled);
+				// SAFETY: as in `pressesBegan:withEvent:`.
+				let _: () = unsafe { msg_send![super(self), pressesEnded: &*rest, withEvent: event] };
+			}
+		}
+
+		#[unsafe(method(pressesCancelled:withEvent:))]
+		fn presses_cancelled(&self, presses: &NSSet<UIPress>, event: Option<&AnyObject>) {
+			let unhandled = self.presses(presses, false);
+			if !unhandled.is_empty() {
+				let rest = NSSet::from_retained_slice(&unhandled);
+				// SAFETY: as in `pressesBegan:withEvent:`.
+				let _: () =
+					unsafe { msg_send![super(self), pressesCancelled: &*rest, withEvent: event] };
+			}
+		}
+
+		#[unsafe(method_id(inputView))]
+		fn input_view(&self) -> Option<Retained<UIView>> {
+			self.keyboard_input_view()
+		}
+
+		#[unsafe(method_id(inputAccessoryView))]
+		fn input_accessory_view(&self) -> Option<Retained<UIView>> {
+			self.keyboard_accessory_view()
+		}
+
+		#[unsafe(method(canPerformAction:withSender:))]
+		fn can_perform_action(&self, action: Sel, _sender: Option<&AnyObject>) -> bool {
+			edit_action(action).is_some()
+		}
+
+		#[unsafe(method(copy:))]
+		fn menu_copy(&self, _sender: Option<&AnyObject>) {
+			self.dispatch(Event::Command(EditCommand::Copy));
+		}
+
+		#[unsafe(method(cut:))]
+		fn menu_cut(&self, _sender: Option<&AnyObject>) {
+			self.dispatch(Event::Command(EditCommand::Cut));
+		}
+
+		#[unsafe(method(paste:))]
+		fn menu_paste(&self, _sender: Option<&AnyObject>) {
+			self.dispatch(Event::Command(EditCommand::Paste));
+		}
+
+		#[unsafe(method(selectAll:))]
+		fn menu_select_all(&self, _sender: Option<&AnyObject>) {
+			self.dispatch(Event::Command(EditCommand::SelectAll));
+		}
+
+		#[unsafe(method(stencilDisplayTick:))]
+		fn display_tick(&self, link: &CADisplayLink) {
+			self.tick(link);
+		}
+
+		#[unsafe(method(stencilTimerFired:))]
+		fn timer_fired(&self, timer: &NSTimer) {
+			let iv = self.ivars();
+			let current = iv.timer.borrow().as_ref().is_some_and(|ours| std::ptr::eq(&**ours, timer));
+			if current {
+				iv.timer.replace(None);
+				iv.timer_deadline.set(0.0);
+				self.request_frame();
+			}
+		}
+
+		#[unsafe(method(stencilReduceMotionChanged:))]
+		fn reduce_motion_changed(&self, _notification: &NSNotification) {
+			let on = UIAccessibilityIsReduceMotionEnabled().as_bool();
+			if self.ivars().reduce_motion.replace(on) != on {
+				self.dispatch(Event::ReduceMotion(on));
+			}
+		}
+	}
+
+	// SAFETY: the getters match `UITextInputTraits`' property types.
+	unsafe impl UITextInputTraits for StencilView {
+		#[unsafe(method(autocorrectionType))]
+		fn autocorrection_type(&self) -> isize {
+			uikit::TRAIT_NO
+		}
+
+		#[unsafe(method(autocapitalizationType))]
+		fn autocapitalization_type(&self) -> isize {
+			uikit::AUTOCAPITALIZATION_NONE
+		}
+
+		#[unsafe(method(spellCheckingType))]
+		fn spell_checking_type(&self) -> isize {
+			uikit::TRAIT_NO
+		}
+
+		#[unsafe(method(smartQuotesType))]
+		fn smart_quotes_type(&self) -> isize {
+			uikit::TRAIT_NO
+		}
+
+		#[unsafe(method(smartDashesType))]
+		fn smart_dashes_type(&self) -> isize {
+			uikit::TRAIT_NO
+		}
+
+		#[unsafe(method(smartInsertDeleteType))]
+		fn smart_insert_delete_type(&self) -> isize {
+			uikit::TRAIT_NO
+		}
+
+		#[unsafe(method(keyboardAppearance))]
+		fn keyboard_appearance(&self) -> isize {
+			if self.ivars().dark.get() {
+				uikit::KEYBOARD_APPEARANCE_DARK
+			} else {
+				uikit::KEYBOARD_APPEARANCE_LIGHT
+			}
+		}
+	}
+
+	// SAFETY: the signatures match `UIKeyInput`.
+	unsafe impl UIKeyInput for StencilView {
+		#[unsafe(method(hasText))]
+		fn has_text(&self) -> bool {
+			self.ivars().caret.get().is_some()
+		}
+
+		#[unsafe(method(insertText:))]
+		fn insert_text(&self, text: &NSString) {
+			self.commit_text(text.to_string());
+		}
+
+		#[unsafe(method(deleteBackward))]
+		fn delete_backward(&self) {
+			if self.ivars().marked.borrow().is_empty() {
+				self.tap_key(Key::Backspace, Held::default());
+			}
+		}
+	}
+
+	// SAFETY: the signatures match `UITextInput`; positions and ranges are
+	// the `TextPosition` / `TextRange` this view hands out.
+	unsafe impl UITextInput for StencilView {
+		#[unsafe(method_id(textInRange:))]
+		fn text_in_range(&self, range: &UITextRange) -> Option<Retained<NSString>> {
+			self.document_text(range)
+		}
+
+		#[unsafe(method(replaceRange:withText:))]
+		fn replace_range(&self, _range: &UITextRange, text: &NSString) {
+			self.commit_text(text.to_string());
+		}
+
+		#[unsafe(method_id(selectedTextRange))]
+		fn selected_text_range(&self) -> Option<Retained<UITextRange>> {
+			let (start, end) = self.selection();
+			Some(Retained::into_super(TextRange::new(start, end)))
+		}
+
+		#[unsafe(method(setSelectedTextRange:))]
+		fn set_selected_text_range(&self, range: Option<&UITextRange>) {
+			let len = text::utf16_len(&self.ivars().marked.borrow());
+			if let Some(span) = text::span_of(range) {
+				self.ivars().marked_selection.set((span.start.min(len), span.end.min(len)));
+			}
+		}
+
+		#[unsafe(method_id(markedTextRange))]
+		fn marked_text_range(&self) -> Option<Retained<UITextRange>> {
+			let marked = self.ivars().marked.borrow();
+			(!marked.is_empty())
+				.then(|| Retained::into_super(TextRange::new(0, text::utf16_len(&marked))))
+		}
+
+		#[unsafe(method_id(markedTextStyle))]
+		fn marked_text_style(&self) -> Option<Retained<AnyObject>> {
+			self.ivars().marked_style.borrow().clone()
+		}
+
+		#[unsafe(method(setMarkedTextStyle:))]
+		fn set_marked_text_style(&self, style: Option<&AnyObject>) {
+			self.ivars().marked_style.replace(style.map(Message::retain));
+		}
+
+		#[unsafe(method(setMarkedText:selectedRange:))]
+		fn set_marked_text(&self, marked: Option<&NSString>, selected: NSRange) {
+			let text = marked.map(NSString::to_string).unwrap_or_default();
+			let iv = self.ivars();
+			if text.is_empty() {
+				iv.marked.borrow_mut().clear();
+				iv.marked_selection.set((0, 0));
+				self.dispatch(Event::Preedit { text, cursor: None });
+				return;
+			}
+			let len = text::utf16_len(&text);
+			let start = selected.location.min(len);
+			let end = selected.location.saturating_add(selected.length).min(len);
+			iv.marked_selection.set((start, end));
+			let cursor = Some((
+				crate::input::utf16_to_byte(&text, start),
+				crate::input::utf16_to_byte(&text, end),
+			));
+			iv.marked.replace(text.clone());
+			self.dispatch(Event::Preedit { text, cursor });
+		}
+
+		#[unsafe(method(unmarkText))]
+		fn unmark_text(&self) {
+			let text = self.ivars().marked.take();
+			self.ivars().marked_selection.set((0, 0));
+			if !text.is_empty() {
+				self.dispatch(Event::Preedit { text: String::new(), cursor: None });
+				self.dispatch(Event::Text(text));
+			}
+		}
+
+		#[unsafe(method_id(beginningOfDocument))]
+		fn beginning_of_document(&self) -> Retained<UITextPosition> {
+			Retained::into_super(TextPosition::new(0))
+		}
+
+		#[unsafe(method_id(endOfDocument))]
+		fn end_of_document(&self) -> Retained<UITextPosition> {
+			Retained::into_super(TextPosition::new(self.document_len()))
+		}
+
+		#[unsafe(method_id(textRangeFromPosition:toPosition:))]
+		fn text_range_from_position(
+			&self,
+			from: &UITextPosition,
+			to: &UITextPosition,
+		) -> Option<Retained<UITextRange>> {
+			range_between(from, to)
+		}
+
+		#[unsafe(method_id(positionFromPosition:offset:))]
+		fn position_from_position(
+			&self,
+			position: &UITextPosition,
+			offset: isize,
+		) -> Option<Retained<UITextPosition>> {
+			self.moved_position(position, offset)
+		}
+
+		#[unsafe(method_id(positionFromPosition:inDirection:offset:))]
+		fn position_from_position_in_direction(
+			&self,
+			position: &UITextPosition,
+			direction: isize,
+			offset: isize,
+		) -> Option<Retained<UITextPosition>> {
+			let offset = match direction {
+				uikit::LAYOUT_DIRECTION_LEFT | uikit::LAYOUT_DIRECTION_UP => -offset,
+				_ => offset,
+			};
+			self.moved_position(position, offset)
+		}
+
+		#[unsafe(method(comparePosition:toPosition:))]
+		fn compare_position(&self, position: &UITextPosition, other: &UITextPosition) -> isize {
+			let (a, b) = (text::offset_of(Some(position)), text::offset_of(Some(other)));
+			match a.cmp(&b) {
+				std::cmp::Ordering::Less => -1,
+				std::cmp::Ordering::Equal => 0,
+				std::cmp::Ordering::Greater => 1,
+			}
+		}
+
+		#[unsafe(method(offsetFromPosition:toPosition:))]
+		fn offset_from_position(&self, from: &UITextPosition, to: &UITextPosition) -> isize {
+			let (from, to) = (text::offset_of(Some(from)), text::offset_of(Some(to)));
+			let signed = |v: usize| isize::try_from(v).unwrap_or(isize::MAX);
+			to.zip(from).map_or(0, |(to, from)| signed(to) - signed(from))
+		}
+
+		#[unsafe(method_id(inputDelegate))]
+		fn input_delegate(&self) -> Option<Retained<AnyObject>> {
+			self.ivars().input_delegate.borrow().as_ref().and_then(Weak::load)
+		}
+
+		#[unsafe(method(setInputDelegate:))]
+		fn set_input_delegate(&self, delegate: Option<&AnyObject>) {
+			self.ivars().input_delegate.replace(delegate.map(Weak::from));
+		}
+
+		#[unsafe(method_id(tokenizer))]
+		fn tokenizer(&self) -> Retained<AnyObject> {
+			self.ivars()
+				.tokenizer
+				.get_or_init(|| {
+					let class = AnyClass::get(c"UITextInputStringTokenizer")
+						.expect("UIKit defines UITextInputStringTokenizer");
+					// SAFETY: `initWithTextInput:` is the tokenizer's designated
+					// initializer, taking this `UITextInput` responder.
+					unsafe {
+						let tokenizer: Allocated<AnyObject> = msg_send![class, alloc];
+						msg_send![tokenizer, initWithTextInput: self]
+					}
+				})
+				.clone()
+		}
+
+		#[unsafe(method_id(positionWithinRange:farthestInDirection:))]
+		fn position_within_range(
+			&self,
+			range: &UITextRange,
+			direction: isize,
+		) -> Option<Retained<UITextPosition>> {
+			range_end(range, matches!(direction, uikit::LAYOUT_DIRECTION_LEFT | uikit::LAYOUT_DIRECTION_UP))
+		}
+
+		#[unsafe(method_id(characterRangeByExtendingPosition:inDirection:))]
+		fn character_range_by_extending(
+			&self,
+			position: &UITextPosition,
+			direction: isize,
+		) -> Option<Retained<UITextRange>> {
+			self.extended_range(position, direction)
+		}
+
+		#[unsafe(method(baseWritingDirectionForPosition:inDirection:))]
+		fn base_writing_direction(&self, _position: &UITextPosition, _direction: isize) -> isize {
+			uikit::WRITING_DIRECTION_LTR
+		}
+
+		#[unsafe(method(setBaseWritingDirection:forRange:))]
+		fn set_base_writing_direction(&self, _direction: isize, _range: &UITextRange) {}
+
+		#[unsafe(method(firstRectForRange:))]
+		fn first_rect_for_range(&self, _range: &UITextRange) -> CGRect {
+			self.caret_rect()
+		}
+
+		#[unsafe(method(caretRectForPosition:))]
+		fn caret_rect_for_position(&self, _position: &UITextPosition) -> CGRect {
+			self.caret_rect()
+		}
+
+		#[unsafe(method_id(selectionRectsForRange:))]
+		fn selection_rects_for_range(&self, _range: &UITextRange) -> Retained<NSArray<AnyObject>> {
+			NSArray::new()
+		}
+
+		#[unsafe(method_id(closestPositionToPoint:))]
+		fn closest_position_to_point(&self, _point: CGPoint) -> Option<Retained<UITextPosition>> {
+			let (_, end) = self.selection();
+			Some(Retained::into_super(TextPosition::new(end)))
+		}
+
+		#[unsafe(method_id(closestPositionToPoint:withinRange:))]
+		fn closest_position_within_range(
+			&self,
+			_point: CGPoint,
+			range: &UITextRange,
+		) -> Option<Retained<UITextPosition>> {
+			range_end(range, false)
+		}
+
+		#[unsafe(method_id(characterRangeAtPoint:))]
+		fn character_range_at_point(&self, _point: CGPoint) -> Option<Retained<UITextRange>> {
+			let (start, end) = self.selection();
+			Some(Retained::into_super(TextRange::new(start, end)))
+		}
+	}
+);
+
+/// The range between two of the document's positions.
+fn range_between(from: &UITextPosition, to: &UITextPosition) -> Option<Retained<UITextRange>> {
+	let (from, to) = (text::offset_of(Some(from))?, text::offset_of(Some(to))?);
+	Some(Retained::into_super(TextRange::new(from, to)))
+}
+
+/// The start (`start`) or end of one of the document's ranges.
+fn range_end(range: &UITextRange, start: bool) -> Option<Retained<UITextPosition>> {
+	let span = text::span_of(Some(range))?;
+	let at = if start { span.start } else { span.end };
+	Some(Retained::into_super(TextPosition::new(at)))
+}
+
+/// The input system's view of the document (`UITextInput` bodies that can
+/// fail, outside `define_class!` where `?` works).
+impl StencilView {
+	/// The document's text in `range`.
+	fn document_text(&self, range: &UITextRange) -> Option<Retained<NSString>> {
+		let span = text::span_of(Some(range))?;
+		let marked = self.ivars().marked.borrow();
+		Some(text::ns(text::utf16_slice(&marked, span.start, span.end)))
+	}
+
+	/// `position` moved by `offset`, while inside the document.
+	fn moved_position(
+		&self,
+		position: &UITextPosition,
+		offset: isize,
+	) -> Option<Retained<UITextPosition>> {
+		let at = text::offset_of(Some(position))?.checked_add_signed(offset)?;
+		(at <= self.document_len()).then(|| Retained::into_super(TextPosition::new(at)))
+	}
+
+	/// The range from `position` one character in `direction` (to the end
+	/// of the document for other directions).
+	fn extended_range(
+		&self,
+		position: &UITextPosition,
+		direction: isize,
+	) -> Option<Retained<UITextRange>> {
+		let at = text::offset_of(Some(position))?;
+		let other = match direction {
+			uikit::LAYOUT_DIRECTION_LEFT | uikit::LAYOUT_DIRECTION_UP => at.saturating_sub(1),
+			uikit::LAYOUT_DIRECTION_RIGHT => (at + 1).min(self.document_len()),
+			_ => self.document_len(),
+		};
+		Some(Retained::into_super(TextRange::new(at, other)))
+	}
+
+	/// Text the input system commits: typed text, or the composition's end
+	/// and its result.
+	fn commit_text(&self, text: String) {
+		if self.ivars().marked.borrow().is_empty() {
+			self.type_text(&text);
+			return;
+		}
+		self.ivars().marked.borrow_mut().clear();
+		self.ivars().marked_selection.set((0, 0));
+		self.dispatch(Event::Preedit { text: String::new(), cursor: None });
+		if !text.is_empty() {
+			self.dispatch(Event::Text(text));
+		}
+	}
+
+	/// `inputView`: none (the system keyboard) while the keyboard is
+	/// wanted, else an empty view that hides it.
+	fn keyboard_input_view(&self) -> Option<Retained<UIView>> {
+		if self.ivars().keyboard.get() {
+			return None;
+		}
+		let empty = self.ivars().no_keyboard.get_or_init(|| {
+			let frame = uikit::rect(0.0, 0.0, 0.0, 0.0);
+			// SAFETY: `initWithFrame:` is UIView's designated initializer.
+			unsafe { msg_send![UIView::alloc(self.mtm()), initWithFrame: frame] }
+		});
+		Some(empty.clone())
+	}
+
+	/// `inputAccessoryView`: the key row while the keyboard shows.
+	fn keyboard_accessory_view(&self) -> Option<Retained<UIView>> {
+		let iv = self.ivars();
+		if !iv.keyboard.get() {
+			return None;
+		}
+		iv.key_row
+			.borrow()
+			.as_ref()
+			.map(|row| Retained::into_super(Retained::into_super(row.clone())))
+	}
+}
+
+impl StencilView {
+	/// Creates the view with its `CAMetalLayer`, opaque over `background`
+	/// until the first frame.
+	pub(crate) fn new(mtm: MainThreadMarker, background: stencil_color::Rgba) -> Retained<Self> {
+		let this = Self::alloc(mtm).set_ivars(ViewIvars {
+			client:           RefCell::new(None),
+			attached:         Cell::new(false),
+			queued:           RefCell::new(Vec::new()),
+			link:             RefCell::new(None),
+			frame_requested:  Cell::new(false),
+			timer:            RefCell::new(None),
+			timer_deadline:   Cell::new(0.0),
+			reported:         Cell::new(None),
+			caret:            Cell::new(None),
+			keyboard:         Cell::new(false),
+			touching:         Cell::new(false),
+			marked:           RefCell::new(String::new()),
+			marked_selection: Cell::new((0, 0)),
+			marked_style:     RefCell::new(None),
+			input_delegate:   RefCell::new(None),
+			tokenizer:        OnceCell::new(),
+			no_keyboard:      OnceCell::new(),
+			dark:             Cell::new(false),
+			reduce_motion:    Cell::new(false),
+			fingers:          RefCell::new(Fingers::default()),
+			control:          Cell::new(false),
+			right_alt:        Cell::new(false),
+			event_time:       Cell::new(None),
+			key_row:          RefCell::new(None),
+			menu:             RefCell::new(Vec::new()),
+		});
+		let frame = uikit::rect(0.0, 0.0, 0.0, 0.0);
+		// SAFETY: `initWithFrame:` is UIView's designated initializer.
+		let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
+		let layer = view.metal_layer();
+		layer.setOpaque(background.0[3] >= 1.0);
+		// SAFETY: plain property setters; the color is a live `UIColor`.
+		unsafe {
+			let _: () = msg_send![&*view, setMultipleTouchEnabled: true];
+			let _: () = msg_send![&*view, setBackgroundColor: &*uikit::color(background)];
+		}
+		view
+	}
+
+	/// The view's backing layer, a `CAMetalLayer` (`layerClass`).
+	pub(crate) fn metal_layer(&self) -> Retained<CAMetalLayer> {
+		// SAFETY: `layer` takes nothing and returns the backing `CALayer`,
+		// which `layerClass` makes a `CAMetalLayer`.
+		let layer: Retained<AnyObject> = unsafe { msg_send![self, layer] };
+		layer
+			.downcast::<CAMetalLayer>()
+			.expect("layerClass is CAMetalLayer")
+	}
+
+	/// Installs the app, starts the frame clock and observers, and runs
+	/// `attached` followed by the first resize + frame (once laid out).
+	pub(crate) fn attach(&self, app: Box<dyn App>, host: Host) {
+		let iv = self.ivars();
+		iv.dark.set(self.is_dark());
+		iv.reduce_motion
+			.set(UIAccessibilityIsReduceMotionEnabled().as_bool());
+		self.start_display_link();
+		let observer: &AnyObject = self;
+		// SAFETY: the observer implements the selector taking an
+		// NSNotification and lives as long as the window; the name is an
+		// immutable UIKit constant.
+		unsafe {
+			NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+				observer,
+				sel!(stencilReduceMotionChanged:),
+				Some(UIAccessibilityReduceMotionStatusDidChangeNotification),
+				None,
+			);
+		}
+		iv.client.replace(Some(Client { app, host }));
+		iv.attached.set(true);
+		self.with_client(|app, host| app.attached(host));
+		self.notify_resize();
+	}
+
+	/// Stops the display link and timer and drops the app (right away, or
+	/// when its running callback returns): the scene went away.
+	pub(crate) fn detach(&self) {
+		let iv = self.ivars();
+		iv.attached.set(false);
+		super::notify::window_closed(self);
+		if let Some(link) = iv.link.replace(None) {
+			link.invalidate();
+		}
+		if let Some(timer) = iv.timer.replace(None) {
+			timer.invalidate();
+		}
+		let observer: &AnyObject = self;
+		// SAFETY: removing this observer from every notification.
+		unsafe { NSNotificationCenter::defaultCenter().removeObserver(observer) };
+		drop(iv.client.take());
+	}
+
+	/// Whether the app is attached.
+	pub(crate) fn is_attached(&self) -> bool {
+		self.ivars().attached.get()
+	}
+
+	/// The last reported dark appearance.
+	pub(crate) fn dark_appearance(&self) -> bool {
+		self.ivars().dark.get()
+	}
+
+	/// The last reported Reduce Motion setting.
+	pub(crate) fn reduce_motion(&self) -> bool {
+		self.ivars().reduce_motion.get()
+	}
+
+	/// The view's size in points.
+	pub(crate) fn size(&self) -> Size {
+		let size = uikit::bounds(self).size;
+		Size { width: size.width, height: size.height }
+	}
+
+	/// Device pixels per point.
+	pub(crate) fn scale(&self) -> f64 {
+		// SAFETY: `contentScaleFactor` takes nothing and returns a `CGFloat`.
+		unsafe { msg_send![self, contentScaleFactor] }
+	}
+
+	/// Requests a display-link frame.
+	pub(crate) fn request_frame(&self) {
+		let iv = self.ivars();
+		iv.frame_requested.set(true);
+		if let Some(link) = iv.link.borrow().as_ref() {
+			link.setPaused(false);
+		}
+	}
+
+	/// Requests a frame after `seconds`; an earlier pending deadline wins.
+	pub(crate) fn request_frame_after(&self, seconds: f64) {
+		if seconds <= 0.0 {
+			self.request_frame();
+			return;
+		}
+		let iv = self.ivars();
+		let due = CACurrentMediaTime() + seconds;
+		if iv.timer.borrow().is_some() && iv.timer_deadline.get() <= due {
+			return;
+		}
+		if let Some(old) = iv.timer.replace(None) {
+			old.invalidate();
+		}
+		let target: &AnyObject = self;
+		// SAFETY: the target implements `stencilTimerFired:` taking the
+		// NSTimer, and the timer retains it until it fires or is invalidated.
+		let timer = unsafe {
+			NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+				seconds,
+				target,
+				sel!(stencilTimerFired:),
+				None,
+				false,
+			)
+		};
+		// SAFETY: scheduling on the main run loop from the main thread; the
+		// mode is an immutable Foundation constant.
+		unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+		iv.timer_deadline.set(due);
+		iv.timer.replace(Some(timer));
+	}
+
+	/// Enables (`Some`, with the caret rect in view points) or disables
+	/// text input. The software keyboard follows when the change comes from
+	/// a touch or the keyboard is already up.
+	pub(crate) fn set_text_input(&self, caret: Option<Rect>) {
+		let iv = self.ivars();
+		let previous = iv.caret.replace(caret);
+		if previous.is_some() && caret.is_none() && !iv.marked.borrow().is_empty() {
+			let delegate = iv.input_delegate.borrow().as_ref().and_then(Weak::load);
+			let this: &AnyObject = self;
+			// SAFETY: `textWillChange:` / `textDidChange:` take the text-input
+			// responder.
+			if let Some(delegate) = &delegate {
+				let _: () = unsafe { msg_send![&**delegate, textWillChange: this] };
+			}
+			iv.marked.borrow_mut().clear();
+			iv.marked_selection.set((0, 0));
+			if let Some(delegate) = &delegate {
+				// SAFETY: as above.
+				let _: () = unsafe { msg_send![&**delegate, textDidChange: this] };
+			}
+		}
+		let keyboard = caret.is_some() && (iv.keyboard.get() || iv.touching.get());
+		self.show_keyboard(keyboard);
+	}
+
+	/// Replaces the row of keys above the software keyboard (`None`:
+	/// none).
+	pub(crate) fn set_key_row(&self, keys: Option<Vec<RowKey>>) {
+		let row = keys.map(|keys| KeyRowView::new(self.mtm(), keys, self));
+		self.ivars().key_row.replace(row);
+		self.ivars().control.set(false);
+		if self.ivars().keyboard.get() {
+			self.reload_input_views();
+		}
+	}
+
+	/// The window menu's accelerators apply to hardware keys (`None`
+	/// removes them).
+	pub(crate) fn set_menu(&self, menu: Option<&crate::Menu>) {
+		let entries = menu.map_or_else(Vec::new, |menu| {
+			menu::resolve(menu, menu::Target::Web(Keymap::Apple), &crate::app_identity().name)
+		});
+		self.ivars().menu.replace(entries);
+	}
+
+	/// Delivers a [`Proxy::wake`](crate::Proxy::wake) to the app (queued when
+	/// a callback is running).
+	pub(crate) fn wake(&self) {
+		if !self.ivars().attached.get() {
+			return;
+		}
+		if self.with_client(|app, host| app.wake(host)).is_none() {
+			self.ivars().queued.borrow_mut().push(Queued::Wake);
+		}
+	}
+
+	/// The `UITouch.timestamp` of the touches being delivered, `None`
+	/// outside a touch callback.
+	pub(crate) fn event_time(&self) -> Option<f64> {
+		self.ivars().event_time.get()
+	}
+
+	/// Delivers an event to the app; returns whether it was consumed.
+	pub(crate) fn dispatch(&self, event: Event) -> bool {
+		let iv = self.ivars();
+		if !iv.attached.get() {
+			return false;
+		}
+		let taken = iv.client.borrow_mut().take();
+		let Some(mut client) = taken else {
+			iv.queued.borrow_mut().push(Queued::Event(event));
+			return false;
+		};
+		let consumed = client.app.event(&mut client.host, event);
+		self.restore_client(client);
+		consumed
+	}
+
+	/// A key of the row above the keyboard was tapped.
+	pub(crate) fn row_key(&self, key: &RowKey) {
+		match key {
+			RowKey::Control => {
+				let held = !self.ivars().control.get();
+				self.set_control(held);
+			},
+			RowKey::Key { key, .. } => {
+				let control = self.take_control();
+				self.tap_key(*key, Held { ctrl: control, ..Held::default() });
+			},
+			RowKey::Text(text) => self.type_text(text),
+		}
+	}
+
+	/// Types `text` from the software keyboard or the key row: a newline
+	/// is Return, one character with the row's Control held is that
+	/// Control chord, anything else is committed text.
+	fn type_text(&self, text: &str) {
+		if text == "\n" {
+			self.tap_key(Key::Enter, Held::default());
+			return;
+		}
+		let mut chars = text.chars();
+		if let (Some(ch), None) = (chars.next(), chars.next())
+			&& self.take_control()
+		{
+			self.tap_key(Key::Char(ch), Held { ctrl: true, ..Held::default() });
+			return;
+		}
+		self.dispatch(Event::Text(text.to_owned()));
+	}
+
+	/// Presses and releases `key` with `held` (the key row, the software
+	/// keyboard's Return and delete).
+	fn tap_key(&self, key: Key, held: Held) {
+		let chars = conventions::named_characters(key)
+			.or(match key {
+				Key::Char(ch) => Some(ch),
+				_ => None,
+			})
+			.map(String::from)
+			.unwrap_or_default();
+		let mods = held.modifiers(Keymap::Apple);
+		self.press(key, chars.clone(), held, mods);
+		self.dispatch(Event::Key { key, chars, mods, repeat: false, down: false });
+	}
+
+	/// A key-down: [`Event::Key`] first, then (unconsumed) the window
+	/// menu's accelerators, the Edit-menu equivalents and, with text input
+	/// on, the text system's key bindings. Returns whether anything took it.
+	fn press(&self, key: Key, chars: String, held: Held, mods: Modifiers) -> bool {
+		if self.dispatch(Event::Key { key, chars, mods, repeat: false, down: true }) {
+			return true;
+		}
+		let command =
+			menu::find_accelerator(&self.ivars().menu.borrow(), key, mods, Keymap::Apple).cloned();
+		if let Some(command) = command {
+			if let Some(event) = popup::perform(command) {
+				self.dispatch(event);
+			}
+			return true;
+		}
+		let text_input = if self.ivars().caret.get().is_some() {
+			TextInput::On
+		} else {
+			TextInput::Off
+		};
+		match conventions::binding(key, held, Keymap::Apple, text_input) {
+			Some(Binding::Menu(command)) => self.dispatch(Event::Command(command)),
+			Some(Binding::Text(command)) => {
+				if let Some(command) = command {
+					self.dispatch(Event::Command(command));
+				}
+				true
+			},
+			None => false,
+		}
+	}
+
+	/// Hardware presses: the ones the app did not take, which go on to
+	/// UIKit (text input, key commands).
+	fn presses(&self, presses: &NSSet<UIPress>, down: bool) -> Vec<Retained<UIPress>> {
+		let mut unhandled = Vec::new();
+		for press in presses.iter() {
+			// SAFETY: `key` takes nothing and returns the press's `UIKey`, if
+			// it is a keyboard press.
+			let key: Option<Retained<UIKey>> = unsafe { msg_send![&*press, key] };
+			let taken = key.is_some_and(|key| self.hardware_key(&key, down));
+			if !taken {
+				unhandled.push(press);
+			}
+		}
+		unhandled
+	}
+
+	/// One hardware key going down or up; whether the app took it. Keys
+	/// belong to the IME while it composes.
+	fn hardware_key(&self, key: &UIKey, down: bool) -> bool {
+		// SAFETY: `UIKey`'s properties: an `NSInteger` HID usage, the
+		// `UIKeyModifierFlags` and two non-null strings.
+		let (usage, flags, typed, unmodified): (
+			isize,
+			isize,
+			Retained<NSString>,
+			Retained<NSString>,
+		) = unsafe {
+			(
+				msg_send![key, keyCode],
+				msg_send![key, modifierFlags],
+				msg_send![key, characters],
+				msg_send![key, charactersIgnoringModifiers],
+			)
+		};
+		if keys::is_right_alt(usage) {
+			self.ivars().right_alt.set(down);
+		}
+		if !self.ivars().marked.borrow().is_empty() {
+			return false;
+		}
+		let held = keys::held(flags);
+		let key = keys::key(usage, &unmodified.to_string(), held.shift);
+		let chars = keys::characters(usage, key, &typed.to_string());
+		let mut mods = held.modifiers(Keymap::Apple);
+		mods.right_alt = held.alt && self.ivars().right_alt.get();
+		if down {
+			self.press(key, chars, held, mods)
+		} else {
+			self.dispatch(Event::Key { key, chars, mods, repeat: false, down: false })
+		}
+	}
+
+	/// Holds or releases the key row's Control.
+	fn set_control(&self, held: bool) {
+		self.ivars().control.set(held);
+		if let Some(row) = self.ivars().key_row.borrow().as_ref() {
+			row.set_control(held);
+		}
+	}
+
+	/// Whether the key row's Control was held; it is released.
+	fn take_control(&self) -> bool {
+		let held = self.ivars().control.get();
+		if held {
+			self.set_control(false);
+		}
+		held
+	}
+
+	/// Shows or hides the software keyboard (and the key row with it).
+	fn show_keyboard(&self, on: bool) {
+		if self.ivars().keyboard.replace(on) != on {
+			self.reload_input_views();
+		}
+	}
+
+	/// Has UIKit fetch `inputView` and `inputAccessoryView` again.
+	fn reload_input_views(&self) {
+		// SAFETY: `reloadInputViews` takes nothing.
+		let _: () = unsafe { msg_send![self, reloadInputViews] };
+	}
+
+	/// The document's length: the marked text's, in UTF-16 units.
+	fn document_len(&self) -> usize {
+		text::utf16_len(&self.ivars().marked.borrow())
+	}
+
+	/// The selection in the document.
+	fn selection(&self) -> (usize, usize) {
+		if self.ivars().marked.borrow().is_empty() {
+			(0, 0)
+		} else {
+			self.ivars().marked_selection.get()
+		}
+	}
+
+	/// The focused field's caret, where the IME places its candidates.
+	fn caret_rect(&self) -> CGRect {
+		let caret = self.ivars().caret.get().unwrap_or_default();
+		uikit::rect(caret.x, caret.y, caret.width.max(1.0), caret.height)
+	}
+
+	/// Touches in `phase`: through the finger tracker to the app. Lifting a
+	/// finger with a field focused brings the keyboard up.
+	fn touches(&self, touches: &NSSet<UITouch>, phase: Phase) {
+		let list: Vec<Touch> = touches.iter().map(|touch| self.touch(&touch)).collect();
+		// SAFETY: `timestamp` is a documented `UITouch` accessor returning a
+		// `NSTimeInterval` on the `CACurrentMediaTime` clock.
+		let time = touches
+			.iter()
+			.map(|touch| unsafe { msg_send![&*touch, timestamp] })
+			.reduce(f64::max);
+		self.ivars().event_time.set(time);
+		let events = {
+			let mut fingers = self.ivars().fingers.borrow_mut();
+			match phase {
+				Phase::Began => list.iter().flat_map(|t| fingers.down(*t)).collect(),
+				Phase::Moved => fingers.moved(&list),
+				Phase::Ended => list.iter().flat_map(|t| fingers.up(t)).collect::<Vec<_>>(),
+				Phase::Cancelled => list.iter().flat_map(|t| fingers.cancel(t.key)).collect(),
+			}
+		};
+		self.ivars().touching.set(true);
+		for event in events {
+			self.dispatch(event);
+		}
+		self.ivars().touching.set(false);
+		self.ivars().event_time.set(None);
+		if phase == Phase::Ended && self.ivars().caret.get().is_some() {
+			self.show_keyboard(true);
+		}
+	}
+
+	/// A `UITouch` as the finger tracker takes it.
+	fn touch(&self, touch: &UITouch) -> Touch {
+		// SAFETY: `UITouch`'s documented accessors with their C types.
+		let (pos, kind, force, max_force, clicks): (CGPoint, isize, CGFloat, CGFloat, usize) = unsafe {
+			(
+				msg_send![touch, locationInView: self],
+				msg_send![touch, type],
+				msg_send![touch, force],
+				msg_send![touch, maximumPossibleForce],
+				msg_send![touch, tapCount],
+			)
+		};
+		let pencil = kind == uikit::touch_type::PENCIL;
+		let tilt = if pencil {
+			// SAFETY: as above; the azimuth is measured in this view.
+			let (altitude, azimuth): (CGFloat, CGFloat) = unsafe {
+				(msg_send![touch, altitudeAngle], msg_send![touch, azimuthAngleInView: self])
+			};
+			let from_vertical = 90.0 - altitude.to_degrees();
+			[(from_vertical * azimuth.cos()) as f32, (from_vertical * azimuth.sin()) as f32]
+		} else {
+			[0.0, 0.0]
+		};
+		Touch {
+			key: std::ptr::from_ref(touch).addr(),
+			pos: crate::Point { x: pos.x, y: pos.y },
+			kind: if pencil {
+				PointerKind::Pen
+			} else {
+				PointerKind::Touch
+			},
+			pressure: if max_force > 0.0 {
+				(force / max_force) as f32
+			} else {
+				0.0
+			},
+			tilt,
+			clicks: u32::try_from(clicks).unwrap_or(u32::MAX),
+		}
+	}
+
+	/// Keeps `contentScaleFactor` (the layer's `contentsScale`) at the
+	/// display's scale; a `CAMetalLayer` view starts at 1.
+	fn update_scale(&self) {
+		// SAFETY: `traitCollection` returns the view's traits, whose
+		// `displayScale` is a `CGFloat` (0 before the view is on screen).
+		let scale: CGFloat = unsafe {
+			let traits: Retained<AnyObject> = msg_send![self, traitCollection];
+			msg_send![&*traits, displayScale]
+		};
+		let scale = if scale > 0.0 {
+			scale
+		} else {
+			// SAFETY: `scale` takes nothing and returns a `CGFloat`.
+			unsafe { msg_send![&*uikit::main_screen(), scale] }
+		};
+		if scale != self.scale() {
+			// SAFETY: `setContentScaleFactor:` takes a `CGFloat`.
+			let _: () = unsafe { msg_send![self, setContentScaleFactor: scale] };
+			self.notify_resize();
+		}
+	}
+
+	/// Whether the view's traits are dark.
+	fn is_dark(&self) -> bool {
+		// SAFETY: `traitCollection` returns the view's traits, whose
+		// `userInterfaceStyle` is a `UIUserInterfaceStyle`.
+		let style: isize = unsafe {
+			let traits: Retained<AnyObject> = msg_send![self, traitCollection];
+			msg_send![&*traits, userInterfaceStyle]
+		};
+		style == uikit::INTERFACE_STYLE_DARK
+	}
+
+	/// Emits [`Event::Appearance`] when dark mode flipped.
+	fn appearance_changed(&self) {
+		let dark = self.is_dark();
+		if self.ivars().dark.replace(dark) != dark {
+			self.dispatch(Event::Appearance { dark });
+			if self.ivars().keyboard.get() {
+				self.reload_input_views();
+			}
+		}
+	}
+
+	/// Creates the paused display link on the main run loop.
+	fn start_display_link(&self) {
+		let target: &AnyObject = self;
+		// SAFETY: the target implements `stencilDisplayTick:` taking the
+		// CADisplayLink; the link retains it until invalidated.
+		let link: Retained<CADisplayLink> = unsafe {
+			msg_send![
+				CADisplayLink::class(),
+				displayLinkWithTarget: target,
+				selector: sel!(stencilDisplayTick:)
+			]
+		};
+		link.setPaused(true);
+		link.setPreferredFrameRateRange(CAFrameRateRange::new(60.0, 120.0, 120.0));
+		// SAFETY: scheduling on the main run loop from the main thread; the
+		// mode is an immutable Foundation constant.
+		unsafe { link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes) };
+		self.ivars().link.replace(Some(link));
+	}
+
+	/// Display-link tick: one `frame`, then pause unless another was
+	/// requested.
+	fn tick(&self, link: &CADisplayLink) {
+		let iv = self.ivars();
+		if !iv.frame_requested.get() || !iv.attached.get() {
+			link.setPaused(true);
+			return;
+		}
+		iv.frame_requested.set(false);
+		let time = FrameTime { now: CACurrentMediaTime(), target: link.targetTimestamp() };
+		if self
+			.with_client(|app, host| app.frame(host, time))
+			.is_none()
+		{
+			iv.frame_requested.set(true);
+		}
+		link.setPaused(!iv.frame_requested.get());
+	}
+
+	/// Size or scale changed: `resized` then a synchronous `frame`.
+	fn notify_resize(&self) {
+		let iv = self.ivars();
+		if !iv.attached.get() {
+			return;
+		}
+		let (size, scale) = (self.size(), self.scale());
+		if iv.reported.get() == Some((size, scale)) || size.width <= 0.0 || size.height <= 0.0 {
+			return;
+		}
+		let requested = iv.frame_requested.replace(false);
+		let now = CACurrentMediaTime();
+		let ran = self.with_client(|app, host| {
+			app.resized(host, size, scale);
+			app.frame(host, FrameTime { now, target: now });
+		});
+		if ran.is_none() {
+			iv.frame_requested.set(requested);
+			iv.queued.borrow_mut().push(Queued::Resize);
+			return;
+		}
+		iv.reported.set(Some((size, scale)));
+		if let Some(link) = iv.link.borrow().as_ref() {
+			link.setPaused(!iv.frame_requested.get());
+		}
+	}
+
+	/// Runs `f` with the app and host, then performs queued work. Returns
+	/// `None` when the app is already running a callback (re-entrancy).
+	fn with_client<R>(&self, f: impl FnOnce(&mut dyn App, &mut Host) -> R) -> Option<R> {
+		let mut client = self.ivars().client.borrow_mut().take()?;
+		let result = f(client.app.as_mut(), &mut client.host);
+		self.restore_client(client);
+		Some(result)
+	}
+
+	/// Puts the client back and drains queued work; drops it instead when
+	/// the view was detached during the callback.
+	fn restore_client(&self, client: Client) {
+		if !self.ivars().attached.get() {
+			drop(client);
+			self.ivars().queued.borrow_mut().clear();
+			return;
+		}
+		self.ivars().client.replace(Some(client));
+		loop {
+			let queued = std::mem::take(&mut *self.ivars().queued.borrow_mut());
+			if queued.is_empty() {
+				break;
+			}
+			for work in queued {
+				match work {
+					Queued::Event(event) => {
+						self.dispatch(event);
+					},
+					Queued::Resize => self.notify_resize(),
+					Queued::Wake => self.wake(),
+				}
+			}
+		}
+	}
+}
+
+/// The edit command of a standard edit action the view performs.
+fn edit_action(action: Sel) -> Option<EditCommand> {
+	Some(match action {
+		a if a == sel!(copy:) => EditCommand::Copy,
+		a if a == sel!(cut:) => EditCommand::Cut,
+		a if a == sel!(paste:) => EditCommand::Paste,
+		a if a == sel!(selectAll:) => EditCommand::SelectAll,
+		_ => return None,
+	})
+}

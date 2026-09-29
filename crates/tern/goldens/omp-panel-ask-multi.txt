@@ -1,0 +1,5 @@
+# Ask with three questions: Policy · Tests · Rollout · Review tabs and a countdown ring (28s of 45s) in the head; the Tests multi-select with two options checked; Next ⏎ as the hero.
+ready
+surface-play "goldens/fixtures/omp-panel-ask-multi.jsonl" until 6
+freeze-anims
+shot omp-panel-ask-multi

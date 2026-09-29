@@ -55,6 +55,8 @@ keywords! {
 	TableCell => "table-cell",
 	TableRowGroup => "table-row-group",
 	TableHeaderGroup => "table-header-group",
+	WebkitBox => "-webkit-box",
+	WebkitInlineBox => "-webkit-inline-box",
 	// position
 	Static => "static",
 	Relative => "relative",

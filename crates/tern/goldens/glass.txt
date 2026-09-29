@@ -1,0 +1,19 @@
+# The glass HUD from the palette (Change opacity…): opacity and blur sliders at the top of the
+# window, the head chip naming the material and a note that Liquid Glass hands the blur to Clear.
+# ← steps the opacity down 5 %; ↓ moves to Blur, whose first step switches to Clear; a press on the
+# blur track sets it where the pointer is.
+ready
+palette "opacity"
+key Enter
+key Left
+key Left
+wait 400
+shot glass
+key Down
+key Left
+wait 400
+shot glass-blur
+down 492 197
+move 566 197
+up
+shot glass-drag

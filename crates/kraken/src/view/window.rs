@@ -92,11 +92,20 @@ impl Doc for Kraken {
 
 	fn tick(&mut self, now_ms: f64) -> bool {
 		super::graph::tick(self);
-		super::terminal::tick(self, now_ms)
+		let editor = super::editor::tick(self, now_ms);
+		let media = super::diff::media::tick(self, now_ms);
+		super::terminal::tick(self, now_ms) | editor | media
 	}
 
 	fn sync(&mut self, host: &mut Host) {
 		super::diff::refit(self);
+		if std::mem::take(&mut self.editor.paste)
+			&& let Some(text) = host.clipboard_text()
+		{
+			super::editor::paste(self, &text);
+		}
+		// Before the window brings the web view in step.
+		super::web::sync(self);
 		if self.quit {
 			host.quit();
 		}
@@ -107,6 +116,10 @@ impl Doc for Kraken {
 	}
 
 	fn system_event(&mut self, event: &SystemEvent) {
+		if let SystemEvent::Dialog { id, result } = event {
+			super::editor::dialog(self, *id, result);
+			return;
+		}
 		let SystemEvent::Failed { call, error } = event else {
 			return;
 		};

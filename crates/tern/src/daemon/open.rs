@@ -1,0 +1,543 @@
+//! `tern open [--wait] PATH[:LINE[:COL]]…`: files in file blocks of the
+//! running Tern, so `EDITOR='tern open --wait'` edits a `git commit`
+//! message in a block beside the shell that asked.
+//!
+//! Where a request goes: a pane of a window that runs its programs itself
+//! (a headless `tern serve`, a window whose daemon is unavailable) has
+//! [`WINDOW_SOCKET_ENV`], that window's own socket ([`Listener`]), which the
+//! window answers (`crate::view::open`). Everything else is a structure
+//! edit in the session daemon ([`Script::open`]) that every attached window
+//! adopts: the daemon of the pane it runs in, else the user's, started
+//! when none runs; a daemon no window shows gets one started for it.
+//!
+//! The files open beside the block `tern open` runs in (else the focused
+//! block of the tab shown): the first to its right (`--split down`: below
+//! it) and the rest stacked after it, or in a tab of their own (`--tab`);
+//! a file already open is focused there instead, unless a split or tab is
+//! asked for. `--preview` puts one file in the tab's preview block and
+//! leaves the focus alone. `:LINE[:COL]` puts the caret there.
+//!
+//! With `--wait` the command returns once every block it opened closed (or
+//! went on to show another file): 0 when each was saved or clean, 1 when
+//! one closed with its unsaved changes discarded ([`Watch`] tells a save
+//! from a discard). The last window closing ends the wait as well; the
+//! daemon's blocks it opened close then, so they do not come back with the
+//! next window.
+//!
+//! The window socket speaks JSON lines: one [`Request`], then the window's
+//! [`Reply`]s (the blocks, their dirty state as it changes, the close).
+
+use std::{
+	io::{self, BufRead as _, BufReader, Read as _, Write as _},
+	path::{Path, PathBuf},
+	sync::mpsc::{self, Receiver},
+	thread,
+	time::{Duration, Instant, SystemTime},
+};
+
+use serde::{Deserialize, Serialize};
+use stencil_window::Wake;
+
+use super::{
+	identity::{PANE_ENV, PANE_SOCKET_ENV},
+	script::{self, Script},
+	transport::{self, Claim, Stream},
+};
+
+/// Pane environment variable naming the socket of the window that runs
+/// the pane's program itself (empty in the daemon's panes).
+pub const WINDOW_SOCKET_ENV: &str = "TERN_WINDOW_SOCKET";
+/// Pane environment variable holding the pane's id in that window.
+pub const WINDOW_PANE_ENV: &str = "TERN_WINDOW_PANE";
+
+/// How long a daemon `tern open` started gets to open its socket.
+const DAEMON_STARTUP: Duration = Duration::from_secs(5);
+/// How long a window `tern open --wait` started gets to attach before the
+/// wait gives up on it.
+pub const WINDOW_STARTUP: Duration = Duration::from_secs(30);
+/// Longest request line a window reads.
+const MAX_REQUEST: u64 = 1 << 20;
+
+/// A file to open and where to put the caret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Target {
+	/// Its absolute path.
+	pub path: String,
+	/// The line (1-based).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub line: Option<u32>,
+	/// The column on that line (1-based, in characters).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub col:  Option<u32>,
+}
+
+impl Target {
+	/// `word` (`PATH[:LINE[:COL]]`, relative to `cwd`): a file literally
+	/// called `a.rs:3` is that file; otherwise numeric suffixes are the line
+	/// and column. The path is made absolute and, when it exists,
+	/// canonical (a new file's directory is).
+	pub fn parse(word: &str, cwd: &Path) -> Self {
+		let absolute = |p: &str| {
+			let path = cwd.join(p);
+			let canonical = std::fs::canonicalize(&path).ok().or_else(|| {
+				let dir = std::fs::canonicalize(path.parent()?).ok()?;
+				Some(dir.join(path.file_name()?))
+			});
+			canonical.unwrap_or(path).to_string_lossy().into_owned()
+		};
+		let number = |s: &str| -> Option<u32> {
+			(!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+				.then(|| s.parse().ok())
+				.flatten()
+		};
+		if !cwd.join(word).exists() {
+			let mut parts = word.rsplitn(3, ':');
+			let (last, middle, first) = (parts.next(), parts.next(), parts.next());
+			match (first, middle.and_then(number), last.and_then(number)) {
+				(Some(path), Some(line), Some(col)) if !path.is_empty() => {
+					return Self { path: absolute(path), line: Some(line), col: Some(col) };
+				},
+				_ => {},
+			}
+			if let Some((path, line)) = word.rsplit_once(':')
+				&& let Some(line) = number(line)
+				&& !path.is_empty()
+			{
+				return Self { path: absolute(path), line: Some(line), col: None };
+			}
+		}
+		Self { path: absolute(word), line: None, col: None }
+	}
+
+	/// The caret target, 0-based.
+	pub fn goto(&self) -> Option<(u32, u32)> {
+		self
+			.line
+			.map(|l| (l.saturating_sub(1), self.col.unwrap_or(1).saturating_sub(1)))
+	}
+}
+
+/// Where the files open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+	/// A block already showing the file, else a split on the right.
+	#[default]
+	Default,
+	/// A new split on the right (`--split right`).
+	Right,
+	/// A new split below (`--split down`).
+	Down,
+	/// A new tab (`--tab`).
+	Tab,
+	/// The tab's preview block, the focus left alone (`--preview`).
+	Preview,
+}
+
+/// What `tern open` asks a window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Request {
+	/// The files.
+	pub files: Vec<Target>,
+	/// Where they open.
+	#[serde(default)]
+	pub place: Place,
+	/// The pane `tern open` runs in (they open beside it).
+	#[serde(default)]
+	pub pane:  Option<u64>,
+	/// Answer again once every block closed.
+	#[serde(default)]
+	pub wait:  bool,
+}
+
+/// What a window answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reply", rename_all = "snake_case")]
+pub enum Reply {
+	/// The blocks showing the files, in order.
+	Opened {
+		/// Their ids.
+		blocks: Vec<u64>,
+	},
+	/// Nothing opened.
+	Failed {
+		/// Why.
+		error: String,
+	},
+	/// Whether one of the blocks has unsaved changes now.
+	Dirty {
+		/// It does.
+		dirty: bool,
+	},
+	/// Every block closed.
+	Closed {
+		/// One closed with its unsaved changes discarded.
+		discarded: bool,
+	},
+}
+
+/// What `tern open` did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Opened {
+	/// The blocks showing the files, in order.
+	pub blocks:    Vec<u64>,
+	/// With `--wait`: one closed with its unsaved changes discarded.
+	pub discarded: bool,
+}
+
+/// A file's size and modification time: a save changes it.
+type Stamp = Option<(u64, SystemTime)>;
+
+/// The stamp of the file at `path` now (`None`: none there).
+fn stamp(path: &Path) -> Stamp {
+	let meta = std::fs::metadata(path).ok()?;
+	Some((meta.len(), meta.modified().ok()?))
+}
+
+/// A block `--wait` waits on, and what tells a discard from a save: the
+/// block's dirty state as last seen, and the file's stamp when it last
+/// turned dirty. A block that closes while it was dirty discarded its
+/// changes unless the file changed since (a Save and a close land
+/// together).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Watch {
+	/// The block.
+	pub block: u64,
+	/// The file it shows.
+	pub path:  PathBuf,
+	/// It had unsaved changes when last seen.
+	dirty:     bool,
+	/// The file's stamp when it turned dirty.
+	stamp:     Stamp,
+}
+
+impl Watch {
+	/// Block `block` showing `path`, clean so far.
+	pub fn new(block: u64, path: impl Into<PathBuf>) -> Self {
+		Self { block, path: path.into(), dirty: false, stamp: None }
+	}
+
+	/// The block is seen `dirty` (or clean).
+	pub fn saw(&mut self, dirty: bool) {
+		if dirty && !self.dirty {
+			self.stamp = stamp(&self.path);
+		}
+		self.dirty = dirty;
+	}
+
+	/// It had unsaved changes when last seen.
+	pub const fn dirty(&self) -> bool {
+		self.dirty
+	}
+
+	/// Now that it closed: whether its unsaved changes went unwritten.
+	pub fn discarded(&self) -> bool {
+		self.dirty && stamp(&self.path) == self.stamp
+	}
+
+	/// Whether `path` is the file it shows (the same file by another
+	/// spelling too).
+	pub fn shows(&self, path: &Path) -> bool {
+		path == self.path
+			|| std::fs::canonicalize(path)
+				.is_ok_and(|p| std::fs::canonicalize(&self.path).is_ok_and(|q| p == q))
+	}
+}
+
+/// A window's socket for `tern open` in the panes it runs itself: its
+/// requests arrive on [`Listener::take`], and the window wakes for them.
+pub struct Listener {
+	/// The socket.
+	socket:   PathBuf,
+	/// The private directory holding it.
+	dir:      PathBuf,
+	/// Requests as they arrive.
+	incoming: Receiver<Incoming>,
+	/// The hold on the socket.
+	_claim:   Claim,
+}
+
+/// A request and the connection to answer it on.
+pub struct Incoming {
+	/// What `tern open` asks.
+	pub request: Request,
+	/// Its connection.
+	pub reply:   Replier,
+}
+
+/// Answers one `tern open`; every call says whether it is still listening.
+pub struct Replier(Stream);
+
+impl Replier {
+	/// Sends `reply`; false once `tern open` is gone.
+	pub fn send(&mut self, reply: &Reply) -> bool {
+		let Ok(mut line) = serde_json::to_vec(reply) else {
+			return false;
+		};
+		line.push(b'\n');
+		self
+			.0
+			.write_all(&line)
+			.and_then(|()| self.0.flush())
+			.is_ok()
+	}
+}
+
+impl Listener {
+	/// Listens on a socket of this process's own, in a private directory
+	/// under the temporary directory; `wake` wakes the window per request.
+	///
+	/// # Errors
+	/// When the directory or the socket cannot be made.
+	pub fn start(wake: Wake) -> io::Result<Self> {
+		let nonce = SystemTime::now()
+			.duration_since(SystemTime::UNIX_EPOCH)
+			.map_or(0, |d| d.subsec_nanos());
+		let dir = std::env::temp_dir().join(format!("tern-{}-{nonce:08x}", std::process::id()));
+		// Pipes live apart from the filesystem on Windows.
+		let socket = if cfg!(windows) {
+			super::private_socket(&dir)
+		} else {
+			dir.join("open.sock")
+		};
+		let (claim, listener) = transport::bind(&socket)?
+			.ok_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "the window's socket is taken"))?;
+		let (tx, incoming) = mpsc::channel();
+		thread::Builder::new()
+			.name(String::from("tern-open"))
+			.spawn(move || {
+				for stream in listener.flatten() {
+					let (tx, wake) = (tx.clone(), wake.clone());
+					// A slow client holds only its own thread.
+					let _ = thread::Builder::new()
+						.name(String::from("tern-open-request"))
+						.spawn(move || {
+							let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+							let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+							let Ok(reader) = stream.try_clone() else {
+								return;
+							};
+							let mut line = String::new();
+							if BufReader::new(reader.take(MAX_REQUEST))
+								.read_line(&mut line)
+								.is_err()
+							{
+								return;
+							}
+							let _ = stream.set_read_timeout(None);
+							let mut reply = Replier(stream);
+							match serde_json::from_str::<Request>(&line) {
+								Ok(request) => {
+									if tx.send(Incoming { request, reply }).is_ok() {
+										wake();
+									}
+								},
+								Err(error) => {
+									reply.send(&Reply::Failed { error: format!("not a request: {error}") });
+								},
+							}
+						});
+				}
+			})?;
+		Ok(Self { socket, dir, incoming, _claim: claim })
+	}
+
+	/// The socket, for the panes' [`WINDOW_SOCKET_ENV`].
+	pub fn socket(&self) -> &Path {
+		&self.socket
+	}
+
+	/// The requests that arrived since the last call.
+	pub fn take(&self) -> Vec<Incoming> {
+		self.incoming.try_iter().collect()
+	}
+}
+
+impl Drop for Listener {
+	fn drop(&mut self) {
+		// The claim takes the socket; its lock file and directory go here.
+		let _ = std::fs::remove_file(&self.socket);
+		let _ = std::fs::remove_dir_all(&self.dir);
+	}
+}
+
+/// Opens `files` as `place` says in the Tern this process runs under
+/// (see the [module docs](self)); with `wait`, returns once every block
+/// closed.
+///
+/// # Errors
+/// When no Tern answers and none can be started, or it cannot open them.
+pub fn open(files: &[Target], place: Place, wait: bool) -> io::Result<Opened> {
+	let set = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
+	if let Some(socket) = set(WINDOW_SOCKET_ENV) {
+		let pane = set(WINDOW_PANE_ENV).and_then(|p| p.to_str()?.parse().ok());
+		let request = Request { files: files.to_vec(), place, pane, wait };
+		return in_window(Path::new(&socket), &request);
+	}
+	in_daemon(files, place, wait)
+}
+
+/// Asks the window listening on `socket`.
+fn in_window(socket: &Path, request: &Request) -> io::Result<Opened> {
+	let mut stream = transport::connect(socket).map_err(|e| {
+		io::Error::new(e.kind(), format!("no window answers on {}: {e}", socket.display()))
+	})?;
+	let mut line = serde_json::to_vec(request).map_err(io::Error::other)?;
+	line.push(b'\n');
+	stream.write_all(&line)?;
+	stream.flush()?;
+	let mut replies = BufReader::new(stream).lines();
+	let mut next = || -> io::Result<Option<Reply>> {
+		match replies.next().transpose()? {
+			Some(line) => serde_json::from_str(&line)
+				.map(Some)
+				.map_err(io::Error::other),
+			None => Ok(None),
+		}
+	};
+	let blocks = match next()? {
+		Some(Reply::Opened { blocks }) => blocks,
+		Some(Reply::Failed { error }) => return Err(io::Error::other(error)),
+		_ => return Err(io::Error::new(io::ErrorKind::InvalidData, "the window answered no blocks")),
+	};
+	if !request.wait {
+		return Ok(Opened { blocks, discarded: false });
+	}
+	let mut dirty = false;
+	loop {
+		match next()? {
+			Some(Reply::Dirty { dirty: now }) => dirty = now,
+			Some(Reply::Closed { discarded }) => return Ok(Opened { blocks, discarded }),
+			Some(_) => {},
+			// The window closed: changes still unsaved went unwritten.
+			None => return Ok(Opened { blocks, discarded: dirty }),
+		}
+	}
+}
+
+/// Opens the files through the session daemon.
+fn in_daemon(files: &[Target], place: Place, wait: bool) -> io::Result<Opened> {
+	let socket = script::socket().ok_or_else(|| {
+		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
+	})?;
+	let mut script = match Script::connect_to(&socket) {
+		Ok(script) => script,
+		// The user's daemon is not running: start it (a pane's daemon, or
+		// one named on purpose, is not ours to start).
+		Err(error)
+			if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
+				&& std::env::var_os(super::SOCKET_ENV).is_none_or(|v| v.is_empty())
+				&& std::env::var_os(PANE_SOCKET_ENV).is_none_or(|v| v.is_empty()) =>
+		{
+			start_daemon(&socket)?
+		},
+		Err(error) => return Err(error),
+	};
+	// Run in one of this daemon's panes: beside it.
+	let near = std::env::var_os(PANE_SOCKET_ENV)
+		.filter(|s| Path::new(s) == socket)
+		.and_then(|_| std::env::var(PANE_ENV).ok()?.parse().ok());
+	let blocks = script.open(files, place, near)?;
+	let launched = !script.viewed();
+	if launched {
+		let dir = files
+			.first()
+			.and_then(|f| Path::new(&f.path).parent().map(Path::to_path_buf))
+			.unwrap_or_else(crate::session::home_dir);
+		launch_window(&dir)
+			.map_err(|e| io::Error::new(e.kind(), format!("could not open a window: {e}")))?;
+	}
+	if !wait {
+		return Ok(Opened { blocks, discarded: false });
+	}
+	let mut watches: Vec<Watch> = blocks
+		.iter()
+		.zip(files)
+		.map(|(&block, file)| Watch::new(block, &file.path))
+		.collect();
+	let discarded = script.wait_closed(&mut watches, launched)?;
+	Ok(Opened { blocks, discarded })
+}
+
+/// Starts the user's daemon on `socket` and connects once it listens.
+fn start_daemon(socket: &Path) -> io::Result<Script> {
+	super::client::start_daemon(&std::env::current_exe()?, socket)?;
+	let deadline = Instant::now() + DAEMON_STARTUP;
+	loop {
+		match Script::connect_to(socket) {
+			Ok(script) => return Ok(script),
+			Err(error) if Instant::now() >= deadline => return Err(error),
+			Err(_) => thread::sleep(Duration::from_millis(10)),
+		}
+	}
+}
+
+/// Starts a Tern window in `dir`, detached from this process: it attaches
+/// to the daemon and shows what it keeps.
+fn launch_window(dir: &Path) -> io::Result<()> {
+	let mut command = std::process::Command::new(std::env::current_exe()?);
+	command
+		.arg("--dir")
+		.arg(dir)
+		.stdin(std::process::Stdio::null())
+		.stdout(std::process::Stdio::null())
+		.stderr(std::process::Stdio::null());
+	#[cfg(unix)]
+	{
+		use std::os::unix::process::CommandExt as _;
+		command.process_group(0);
+	}
+	command.spawn().map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_target_takes_its_line_and_column_unless_the_file_is_called_so() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let dir = std::fs::canonicalize(tmp.path()).expect("canonical");
+		let at = |p: &str| dir.join(p).to_string_lossy().into_owned();
+		std::fs::write(dir.join("a.rs"), "").expect("write");
+		assert_eq!(Target::parse("a.rs:12:3", &dir), Target {
+			path: at("a.rs"),
+			line: Some(12),
+			col:  Some(3),
+		});
+		assert_eq!(Target::parse("a.rs:12", &dir), Target {
+			path: at("a.rs"),
+			line: Some(12),
+			col:  None,
+		});
+		assert_eq!(Target::parse("a.rs:12", &dir).goto(), Some((11, 0)));
+		// A new file, and one whose name ends in a number.
+		assert_eq!(Target::parse("new.txt", &dir), Target {
+			path: at("new.txt"),
+			line: None,
+			col:  None,
+		});
+		std::fs::write(dir.join("b:7"), "").expect("write");
+		assert_eq!(Target::parse("b:7", &dir), Target { path: at("b:7"), line: None, col: None });
+		assert_eq!(Target::parse("c:x", &dir).path, at("c:x"));
+	}
+
+	#[test]
+	fn a_dirty_block_that_closes_discarded_its_changes_unless_the_file_was_written() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let file = tmp.path().join("msg");
+		std::fs::write(&file, "old").expect("write");
+		let mut discard = Watch::new(1, &file);
+		discard.saw(true);
+		assert!(discard.discarded());
+		let mut clean = Watch::new(2, &file);
+		clean.saw(true);
+		clean.saw(false);
+		assert!(!clean.discarded());
+		// Saved and closed together: last seen dirty, but the file changed.
+		let mut saved = Watch::new(3, &file);
+		saved.saw(true);
+		std::fs::write(&file, "new message").expect("write");
+		assert!(!saved.discarded());
+	}
+}

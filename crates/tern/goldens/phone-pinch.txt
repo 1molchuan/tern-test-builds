@@ -1,0 +1,11 @@
+# Tern at phone size (the iOS client's viewport: 390×844 points at 3×) in the default tiles
+# layout, then two fingers spreading over the terminal: the font grows with the pinch, in whole
+# pixels, and stays at the new size once the fingers lift.
+size 390 844 3
+layout tiles
+ready
+run "ls -G"
+shot phone
+pinch 195 420 1.5
+wait 300
+shot phone-pinched

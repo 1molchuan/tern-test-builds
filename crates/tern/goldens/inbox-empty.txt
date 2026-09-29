@@ -1,0 +1,4 @@
+# The needs-attention inbox with nothing in it: the calm empty state.
+ready
+inbox
+shot inbox-empty

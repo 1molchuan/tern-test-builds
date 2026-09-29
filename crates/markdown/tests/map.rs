@@ -1,0 +1,477 @@
+//! Source maps, chunks and definitions: over every oracle fixture (and a
+//! corpus of constructs the fixtures lack) the mapped parse equals the plain
+//! one, each leaf's runs tile its span and draw exactly the text a view
+//! draws for it, caret positions round-trip, and chunked parsing with the
+//! document's definitions equals a whole parse.
+
+use std::{fs, path::PathBuf};
+
+use serde_json::Value;
+use stencil_markdown::{
+	Block, BlockKind, Cell, Definitions, Document, Inline, ListItem, Marks, Options, Pos, RunKind,
+	SourceMap, chunk_iter, chunks, definitions, parse, parse_mapped, parse_with,
+};
+
+/// Constructs worth mapping that the fixtures do not all cover.
+const CORPUS: &[&str] = &[
+	"# Title #\n\nSome *em*, **strong**, ***both*** and ~~del~~ text.  \nHard\\\nbreaks.\n",
+	"***a** b*\n",
+	"a\r\nb\r\n\r\n```rs\r\nfn a() {}\r\n```\r\n",
+	"lone\rcr\r\r```\rx\ry\r```\r",
+	"-\tcode:\n\n\t\tindented\tcode\n\n  ```\n\t  fenced\n  ```\n",
+	"> quoted `code\n> span` and *em\n> phasis*\n>\n> - item\n>   more\n",
+	"| a | b \\| c |\n|:-|-:|\n| `x|y` | &amp; \\* |\n| high | 1 | extra |\n",
+	"[link](http://x.y \"t\") [ref][r] [r] ![img *alt*](a.png) <https://q.r> <a@b.co> www.x.com \
+	 [bad](javascript:x)\n\n[r]: /u 'T'\n",
+	"Inline $x^2$ and \\(y\\), #1e90ff swatch, <b>html</b> <!-- c --> <br> <span>s</span> \
+	 <code>a\\*b</code> &copy; &#x41;\n",
+	"$$\nx = 1\n$$\n\n\\begin{align}\na &= b\n\\end{align}\n\n<div>\nraw\n</div>\n\n---\n",
+	"Setext\n===\n\nTwo\nlines\n---\n\n* [ ] task\n* [x] done\n  - nested\n\n1. one\n\n2. two\n",
+	"> [!NOTE]\n> Callout *body*\n\n```mermaid\ngraph TD\nA-->B\n```\n\n    indented\n\n    more\n",
+	"Text with trailing   \nspaces and `` ` `` ticks, `  padded  `, [a *b* c](</x y>)\n",
+	"<!--\n\ncomment with blank lines\n\n-->\n\nafter\n",
+	"para\n\n```\norphan fence\n\n# Heading\n\n| a | b |\n|---|---|\n",
+];
+
+/// Every fixture's source and options.
+fn fixtures() -> Vec<(String, String, Options)> {
+	let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+		.join("tests")
+		.join("fixtures");
+	let mut out: Vec<_> = fs::read_dir(dir)
+		.expect("fixtures dir")
+		.map(|e| e.expect("dir entry").path())
+		.filter(|p| p.extension().is_some_and(|e| e == "json"))
+		.map(|path| {
+			let fx: Value = serde_json::from_str(&fs::read_to_string(&path).expect("read fixture"))
+				.expect("fixture JSON");
+			let opts = Options { skip_title: fx["skipTitle"].as_bool().unwrap_or(false) };
+			let name = path
+				.file_stem()
+				.and_then(|s| s.to_str())
+				.unwrap_or_default()
+				.to_owned();
+			(name, fx["src"].as_str().expect("src").to_owned(), opts)
+		})
+		.collect();
+	out.sort_by(|a, b| a.0.cmp(&b.0));
+	assert!(!out.is_empty(), "no fixtures");
+	for (i, src) in CORPUS.iter().enumerate() {
+		out.push((format!("corpus-{i}"), (*src).to_owned(), Options::default()));
+	}
+	out
+}
+
+/// What a view draws for one block of the pre-order walk: the text of a
+/// leaf (atoms and markers draw none of their own), `None` for a container.
+fn drawn(doc: &Document<'_>) -> Vec<(&'static str, Option<String>)> {
+	fn inlines(out: &mut String, nodes: &[Inline<'_>]) {
+		for node in nodes {
+			match node {
+				Inline::Text(t) => out.push_str(t),
+				Inline::SoftBreak => out.push(' '),
+				Inline::Code { text, .. } => out.push_str(&text.replace('\n', " ")),
+				Inline::Link { content, .. }
+				| Inline::Strong(content)
+				| Inline::Em(content)
+				| Inline::Del(content) => inlines(out, content),
+				Inline::Break
+				| Inline::Html(_)
+				| Inline::Image { .. }
+				| Inline::Swatch { .. }
+				| Inline::Math { .. } => {},
+			}
+		}
+	}
+	fn leaf(
+		out: &mut Vec<(&'static str, Option<String>)>,
+		kind: &'static str,
+		nodes: &[Inline<'_>],
+	) {
+		let mut s = String::new();
+		inlines(&mut s, nodes);
+		out.push((kind, Some(s)));
+	}
+	fn blocks(out: &mut Vec<(&'static str, Option<String>)>, list: &[Block<'_>]) {
+		for b in list {
+			match b {
+				Block::Heading { content, .. } => leaf(out, "heading", content),
+				Block::Paragraph(content) => leaf(out, "paragraph", content),
+				Block::List { items, .. } => {
+					out.push(("list", None));
+					for ListItem { blocks: body, .. } in items {
+						out.push(("item", None));
+						blocks(out, body);
+					}
+				},
+				Block::Callout { blocks: body, .. } => {
+					out.push(("callout", None));
+					blocks(out, body);
+				},
+				Block::Quote(body) => {
+					out.push(("quote", None));
+					blocks(out, body);
+				},
+				Block::Table { head, rows, .. } => {
+					let mut s = String::new();
+					for cell in head {
+						inlines(&mut s, cell);
+					}
+					for row in rows {
+						for cell in row {
+							match cell {
+								Cell::Inline(c) => inlines(&mut s, c),
+								Cell::Severity { text, .. } => s.push_str(text),
+							}
+						}
+					}
+					out.push(("table", Some(s)));
+				},
+				Block::Code { text, .. } => out.push(("code", Some(text.to_string()))),
+				Block::Mermaid { .. } => out.push(("mermaid", Some(String::new()))),
+				Block::Math { .. } => out.push(("math", Some(String::new()))),
+				Block::Html(_) => out.push(("html", Some(String::new()))),
+				Block::Rule => out.push(("rule", Some(String::new()))),
+			}
+		}
+	}
+	let mut out = Vec::new();
+	blocks(&mut out, &doc.blocks);
+	out
+}
+
+/// The walk name of a mapped block kind.
+const fn kind_name(kind: &BlockKind) -> &'static str {
+	match kind {
+		BlockKind::Heading { .. } => "heading",
+		BlockKind::Paragraph => "paragraph",
+		BlockKind::ListItem { .. } => "item",
+		BlockKind::Quote => "quote",
+		BlockKind::Callout => "callout",
+		BlockKind::Code { .. } => "code",
+		BlockKind::Table { .. } => "table",
+		BlockKind::Math => "math",
+		BlockKind::Mermaid => "mermaid",
+		BlockKind::Html => "html",
+		BlockKind::Rule => "rule",
+		BlockKind::List { .. } => "list",
+	}
+}
+
+/// Checks every structural invariant of `map` for `src` (see the module
+/// docs); returns the first violation.
+fn check(src: &str, doc: &Document<'_>, map: &SourceMap) -> Result<(), String> {
+	let walk = drawn(doc);
+	if walk.len() != map.blocks.len() {
+		return Err(format!("{} blocks walked, {} mapped", walk.len(), map.blocks.len()));
+	}
+	let mut next_run = 0;
+	for (i, (block, (name, text))) in map.blocks.iter().zip(&walk).enumerate() {
+		if kind_name(&block.kind) != *name {
+			return Err(format!("block {i}: mapped {:?}, walked {name}", block.kind));
+		}
+		if block.span.end as usize > src.len() || block.span.start > block.span.end {
+			return Err(format!("block {i}: span {:?} out of range", block.span));
+		}
+		if block.parent != stencil_markdown::BlockSpan::ROOT {
+			let parent = &map.blocks[block.parent as usize];
+			if block.parent as usize >= i
+				|| parent.kind.is_leaf()
+				|| parent.span.start > block.span.start
+				|| parent.span.end < block.span.end
+				|| parent.runs.start > block.runs.start
+				|| parent.runs.end < block.runs.end
+			{
+				return Err(format!("block {i} is not inside its parent {}", block.parent));
+			}
+		}
+		let Some(text) = text else {
+			continue;
+		};
+		if block.runs.start != next_run {
+			return Err(format!("block {i}: runs start at {}, expected {next_run}", block.runs.start));
+		}
+		next_run = block.runs.end;
+		let runs = &map.runs[block.runs.start as usize..block.runs.end as usize];
+		let mut at = block.span.start;
+		for run in runs {
+			if run.src.start != at || run.src.is_empty() {
+				return Err(format!("block {i}: run {:?} does not continue at {at}", run.src));
+			}
+			at = run.src.end;
+		}
+		if at != block.span.end {
+			return Err(format!("block {i}: runs end at {at}, span at {}", block.span.end));
+		}
+		let visible: String = runs
+			.iter()
+			.filter(|r| r.is_text())
+			.map(|r| r.visible(src))
+			.collect();
+		if visible != *text {
+			return Err(format!("block {i} ({name}): runs draw {visible:?}, view draws {text:?}"));
+		}
+	}
+	if next_run as usize != map.runs.len() {
+		return Err("runs outside every leaf".into());
+	}
+	for pair in &map.pairs {
+		let (open, close) = (&map.runs[pair.open as usize], &map.runs[pair.close as usize]);
+		if pair.open >= pair.close
+			|| open.kind != RunKind::Marker
+			|| close.kind != RunKind::Marker
+			|| map.leaf_of(pair.open) != map.leaf_of(pair.close)
+		{
+			return Err(format!("bad pair {pair:?}"));
+		}
+	}
+	if !map.pairs.is_sorted_by_key(|p| p.open) {
+		return Err("pairs not sorted".into());
+	}
+	Ok(())
+}
+
+#[test]
+fn source_maps_tile_leaves_and_draw_the_rendered_text() {
+	let mut failures = Vec::new();
+	for (name, src, opts) in fixtures() {
+		let (doc, map) = parse_mapped(&src, &opts, &Definitions::default());
+		if doc != parse(&src, &opts) {
+			failures.push(format!("{name}: mapped parse differs from parse"));
+			continue;
+		}
+		if let Err(e) = check(&src, &doc, &map) {
+			failures.push(format!("{name}: {e}"));
+		}
+	}
+	assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Every caret stop of `map`: each stop run's positions.
+fn stops(src: &str, map: &SourceMap) -> Vec<Pos> {
+	let mut out = Vec::new();
+	for (i, run) in map.runs.iter().enumerate() {
+		if !run.is_stop() {
+			continue;
+		}
+		let run_index = u32::try_from(i).expect("few runs");
+		let block = map.leaf_of(run_index);
+		let width = run.width(src);
+		let ats: Vec<u32> = match run.kind {
+			RunKind::Text(_) => (0..=width)
+				.filter(|&a| src.is_char_boundary((run.src.start + a) as usize))
+				.collect(),
+			RunKind::Break => vec![0],
+			_ => vec![0, width],
+		};
+		out.extend(ats.into_iter().map(|at| Pos { block, run: run_index, at }));
+	}
+	out
+}
+
+#[test]
+fn caret_offsets_round_trip_and_snap_right_out_of_hidden_syntax() {
+	for (name, src, opts) in fixtures() {
+		let (_, map) = parse_mapped(&src, &opts, &Definitions::default());
+		let stops = stops(&src, &map);
+		let offsets: Vec<u32> = stops.iter().map(|&p| map.offset(p)).collect();
+		for (&pos, &offset) in stops.iter().zip(&offsets) {
+			let back = map.locate(&src, offset).expect("a stop exists");
+			assert_eq!(map.offset(back), offset, "{name}: {pos:?} at {offset} came back as {back:?}");
+		}
+		let len = u32::try_from(src.len()).expect("small fixture");
+		let last = offsets.iter().copied().max();
+		for offset in 0..=len {
+			let Some(pos) = map.locate(&src, offset) else {
+				assert!(stops.is_empty(), "{name}: no stop for {offset}");
+				continue;
+			};
+			let to = map.offset(pos);
+			if to < offset {
+				assert_eq!(Some(to), last, "{name}: {offset} snapped left to {to}, not the last stop");
+				continue;
+			}
+			assert!(
+				!offsets.iter().any(|&o| o > offset && o < to),
+				"{name}: {offset} snapped past a visible position to {to}"
+			);
+			assert_eq!(
+				map.locate(&src, to).map(|p| map.offset(p)),
+				Some(to),
+				"{name}: {to} is stable"
+			);
+		}
+	}
+}
+
+#[test]
+fn locate_prefers_the_run_on_the_left_and_skips_delimiters() {
+	let src = "a **bold** c";
+	let (_, map) = parse_mapped(src, &Options::default(), &Definitions::default());
+	let text_at = |offset: u32| {
+		let pos = map.locate(src, offset).expect("stop");
+		let run = &map.runs[pos.run as usize];
+		(run.visible(src).into_owned(), run.kind, pos.at)
+	};
+	let strong = RunKind::Text(Marks::STRONG);
+	// Inside the opening `**`: the caret moves on to the bold text.
+	assert_eq!(text_at(3), ("bold".into(), strong, 0));
+	// At the end of `bold`, before `**`: stays in the bold run.
+	assert_eq!(text_at(8), ("bold".into(), strong, 4));
+	// Inside the closing `**`: on to the next visible text.
+	assert_eq!(text_at(9), (" c".into(), RunKind::Text(Marks::NONE), 0));
+	assert_eq!(map.offset(map.walk(src, 1, 2)), 6);
+}
+
+#[test]
+fn delimiters_split_per_construct_and_pair_up() {
+	let src = "***a** b* `c` [d](e)";
+	let (_, map) = parse_mapped(src, &Options::default(), &Definitions::default());
+	let text = |run: u32| {
+		&src[map.runs[run as usize].src.start as usize..map.runs[run as usize].src.end as usize]
+	};
+	let pairs: Vec<(&str, &str, Marks)> = map
+		.pairs
+		.iter()
+		.map(|p| (text(p.open), text(p.close), p.mark))
+		.collect();
+	assert_eq!(pairs, [
+		("*", "*", Marks::EM),
+		("**", "**", Marks::STRONG),
+		("`", "`", Marks::CODE),
+		("[", "](e)", Marks::LINK),
+	]);
+	let a = map
+		.runs
+		.iter()
+		.find(|r| &src[r.src.start as usize..r.src.end as usize] == "a");
+	assert_eq!(a.map(|r| r.kind), Some(RunKind::Text(Marks::EM | Marks::STRONG)));
+}
+
+#[test]
+fn chunked_parses_with_definitions_equal_a_whole_parse() {
+	/// `doc` with every mermaid index zeroed (chunks number their own).
+	fn unnumbered(mut blocks: Vec<Block<'_>>) -> Vec<Block<'_>> {
+		fn walk(blocks: &mut [Block<'_>]) {
+			for b in blocks {
+				match b {
+					Block::Mermaid { index, .. } => *index = 0,
+					Block::List { items, .. } => items.iter_mut().for_each(|i| walk(&mut i.blocks)),
+					Block::Callout { blocks, .. } | Block::Quote(blocks) => walk(blocks),
+					_ => {},
+				}
+			}
+		}
+		walk(&mut blocks);
+		blocks
+	}
+	let mut failures = Vec::new();
+	for (name, src, opts) in fixtures() {
+		let parts = chunks(&src);
+		let tiled = parts.first().is_none_or(|p| p.start == 0)
+			&& parts
+				.windows(2)
+				.all(|w| w[0].end == w[1].start && w[0].start < w[0].end)
+			&& parts.last().is_none_or(|p| p.end == src.len());
+		assert!(tiled, "{name}: chunks do not tile the source: {parts:?}");
+		let defs = definitions(&src);
+		let mut merged = Definitions::default();
+		for part in &parts {
+			merged.append(definitions(&src[part.clone()]));
+		}
+		assert_eq!(defs, merged, "{name}: definitions differ from the chunks' in order");
+		let mut chunked = Vec::new();
+		for (i, part) in parts.iter().enumerate() {
+			let o = Options { skip_title: opts.skip_title && i == 0 };
+			chunked.extend(parse_with(&src[part.clone()], &o, &defs).blocks);
+		}
+		if unnumbered(chunked) != unnumbered(parse(&src, &opts).blocks) {
+			failures.push(format!("{name}: chunked parse differs ({} chunks)", parts.len()));
+		}
+		for part in &parts {
+			let rest: Vec<_> = chunk_iter(&src[part.start..])
+				.map(|r| r.start + part.start..r.end + part.start)
+				.collect();
+			let tail: Vec<_> = parts
+				.iter()
+				.filter(|p| p.start >= part.start)
+				.cloned()
+				.collect();
+			assert_eq!(rest, tail, "{name}: chunk start {} is not a sync point", part.start);
+		}
+	}
+	assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn chunks_split_at_blank_lines_outside_multiline_blocks() {
+	let pieces =
+		|src: &str| -> Vec<String> { chunks(src).into_iter().map(|r| src[r].to_owned()).collect() };
+	assert_eq!(pieces("# T\n\npara one\nstill\n\n```rs\nfn a() {\n\n}\n```\n\ntail\n"), [
+		"# T\n\n",
+		"para one\nstill\n\n",
+		"```rs\nfn a() {\n\n}\n```\n\n",
+		"tail\n"
+	]);
+	assert_eq!(pieces("para\n\nnext"), ["para\n\nnext"]);
+	assert_eq!(pieces("para\n\nnext\n"), ["para\n\n", "next\n"]);
+	assert_eq!(pieces("- a\n\n- b\n  more\n\n  cont\n\n1. x\n\nafter\n"), [
+		"- a\n\n- b\n  more\n\n  cont\n\n1. x\n\n",
+		"after\n"
+	]);
+	assert_eq!(
+		pieces("$$\na\n\nb\n$$\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n    code\n\n    more\n\nend\n"),
+		[
+			"$$\na\n\nb\n$$\n\n",
+			"| a | b |\n| - | - |\n| 1 | 2 |\n\n",
+			"    code\n\n    more\n\n",
+			"end\n"
+		]
+	);
+	assert_eq!(pieces("<!--\n\nc\n\n-->\n\nafter\n"), ["<!--\n\nc\n\n-->\n\n", "after\n"]);
+	// A definition no longer keeps the document in one chunk.
+	assert_eq!(pieces("see [x]\n\n[x]: https://example.com\n"), [
+		"see [x]\n\n",
+		"[x]: https://example.com\n"
+	]);
+}
+
+#[test]
+fn appending_changes_only_the_last_chunk() {
+	let full = "# Title\n\nSome *prose* here.\n\n- one\n\n- two\n  cont\n\n```py\nx = 1\n\ny = \
+	            2\n```\n\n1. a\n\n2) b\n\nDone.\n";
+	let whole = chunks(full);
+	for end in (0..=full.len()).filter(|&i| full.is_char_boundary(i)) {
+		let part = chunks(&full[..end]);
+		let settled = part.len().saturating_sub(1);
+		assert!(part.len() <= whole.len(), "prefix {end}");
+		assert_eq!(part[..settled], whole[..settled], "prefix {end}");
+	}
+}
+
+#[test]
+fn chunk_parses_resolve_references_defined_in_other_chunks() {
+	let src = "see [x] and [y]\n\n[x]: /first\n\n[x]: /second\n[y]: /why 'T'\n";
+	let defs = definitions(src);
+	assert_eq!(defs.len(), 2);
+	let first = chunks(src)[0].clone();
+	let doc = parse_with(&src[first.clone()], &Options::default(), &defs);
+	let Block::Paragraph(content) = &doc.blocks[0] else {
+		panic!("paragraph expected");
+	};
+	let hrefs: Vec<_> = content
+		.iter()
+		.filter_map(|n| match n {
+			Inline::Link { href, title, .. } => {
+				Some((href.to_string(), title.as_deref().map(str::to_owned)))
+			},
+			_ => None,
+		})
+		.collect();
+	assert_eq!(hrefs, [("/first".to_owned(), None), ("/why".to_owned(), Some("T".to_owned()))]);
+	let alone = parse(&src[first], &Options::default());
+	assert!(
+		matches!(&alone.blocks[0], Block::Paragraph(c) if c.iter().all(|n| !matches!(n, Inline::Link { .. }))),
+		"without the document's definitions the chunk has no links"
+	);
+}

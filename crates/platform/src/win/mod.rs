@@ -83,6 +83,8 @@ pub mod spelling;
 mod system;
 mod taskbar;
 mod tray;
+mod webfile;
+mod webview;
 mod window;
 
 pub use host::{Host, Proxy};

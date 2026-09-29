@@ -3,8 +3,9 @@
 use glam::{Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
-	AtlasGeometry, Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, Image, Layer,
-	Paint, Radii, Rect, Renderer, Scene, Shadow,
+	AtlasGeometry, Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, Image, ImageData,
+	ImageFormat, ImageId, Layer, Paint, Radii, Rect, RenderOptions, Renderer, Sampling, Scene,
+	Shadow,
 };
 
 /// Every key rasterizes to an opaque 3x3 block whose top sits 3 px above the
@@ -470,6 +471,47 @@ fn damage_reuses_backdrops_away_from_changes_and_recomputes_under_them() {
 }
 
 #[test]
+fn changing_layer_shadows_after_texture_reuse_matches_fresh_renders() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	// Each equal-width pair changes the shadow direction without changing
+	// its margin or any child primitive. The old raster must not survive
+	// in the persistent frame just because its child's damage hash matches.
+	// Width changes cross pool buckets, then return to previously used sizes.
+	for (step, width) in [180.0, 180.0, 109.0, 109.0, 244.0, 244.0, 180.0, 180.0]
+		.into_iter()
+		.enumerate()
+	{
+		let pane = Rect::new(40.0, 40.0, width, 120.0);
+		let mut layer = Layer::new(pane);
+		layer.filters = vec![Filter::DropShadow {
+			offset: [if step % 2 == 0 { 12.0 } else { -12.0 }, 0.0],
+			sigma:  3.0,
+			color:  Rgba::BLACK,
+		}];
+		let mut scene = Scene::new();
+		scene.push_layer(layer);
+		scene.fill(pane, Radii::all(12.0), &Paint::Solid(RED));
+		scene.shadow(pane, Radii::all(12.0), &Shadow {
+			offset: [0.0, 1.0],
+			blur:   0.0,
+			spread: 1.0,
+			color:  Rgba::WHITE,
+			inset:  true,
+		});
+		scene.pop_layer();
+		let expected =
+			Renderer::new(&gpu).render_to_image(&gpu, &scene, &mut Blocks, 384, 224, 1.0, Rgba::WHITE);
+		for repeat in 0..2 {
+			let actual =
+				renderer.render_to_image(&gpu, &scene, &mut Blocks, 384, 224, 1.0, Rgba::WHITE);
+			let difference = max_diff_in(&actual, &expected, Rect::new(0.0, 0.0, 384.0, 224.0));
+			assert_eq!(difference, 0, "step {step}, repeat {repeat}: stale shadow or raster extent");
+		}
+	}
+}
+
+#[test]
 fn partial_redraw_of_moving_content_matches_full_renders() {
 	let gpu = Gpu::new().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
@@ -487,6 +529,108 @@ fn partial_redraw_of_moving_content_matches_full_renders() {
 		scene.fill(Rect::new(x, 80.0, 30.0, 30.0), Radii::all(15.0), &Paint::Solid(Rgba::BLACK));
 		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 300, 200, 1.0, Rgba::WHITE);
 		assert_eq!(img, render(&scene, 300, 200, Rgba::WHITE), "step {step}");
+	}
+}
+
+/// A renderer drawing with `antialias` and `msaa` samples.
+fn renderer_with(gpu: &Gpu, antialias: bool, msaa: u32) -> Renderer {
+	let mut renderer = Renderer::new(gpu);
+	renderer.set_options(gpu, &RenderOptions { antialias, msaa, ..RenderOptions::default() });
+	renderer
+}
+
+/// A red disc of radius 20 centred in a 60 px square on white.
+fn disc() -> Scene {
+	let mut scene = Scene::new();
+	scene.fill(Rect::new(10.3, 10.3, 40.0, 40.0), Radii::all(20.0), &Paint::Solid(RED));
+	scene
+}
+
+/// The green channel of every pixel strictly between white and red.
+fn partial_greens(img: &Image) -> Vec<u8> {
+	(0..img.height)
+		.flat_map(|y| (0..img.width).map(move |x| (x, y)))
+		.map(|(x, y)| img.pixel(x, y).0[1])
+		.filter(|&g| g != 0 && g != 255)
+		.collect()
+}
+
+#[test]
+fn msaa_smooths_hard_edges_with_its_samples() {
+	let gpu = Gpu::new().expect("Metal device");
+	let hard = renderer_with(&gpu, false, 1).render_to_image(
+		&gpu,
+		&disc(),
+		&mut Blocks,
+		60,
+		60,
+		1.0,
+		Rgba::WHITE,
+	);
+	assert!(partial_greens(&hard).is_empty(), "anti-aliasing off draws hard edges");
+	let mut renderer = renderer_with(&gpu, false, 4);
+	assert_eq!(renderer.samples(), 4, "every backend offers 4x MSAA");
+	let img = renderer.render_to_image(&gpu, &disc(), &mut Blocks, 60, 60, 1.0, Rgba::WHITE);
+	let greens = partial_greens(&img);
+	assert!(greens.len() > 40, "the rim is smoothed: {} partial pixels", greens.len());
+	// 4 samples: coverage in quarters (up to rounding).
+	for g in greens {
+		let quarters = f32::from(g) / 255.0 * 4.0;
+		assert!((quarters - quarters.round()).abs() < 0.05, "coverage {g} is not a sample count");
+	}
+	assert_eq!(img.pixel(30, 30), Rgba8([255, 0, 0, 255]));
+	assert_eq!(img.pixel(2, 2), Rgba8([255, 255, 255, 255]));
+}
+
+#[test]
+fn msaa_with_anti_aliasing_matches_single_sample_edges() {
+	let gpu = Gpu::new().expect("Metal device");
+	let one = renderer_with(&gpu, true, 1).render_to_image(
+		&gpu,
+		&disc(),
+		&mut Blocks,
+		60,
+		60,
+		1.0,
+		Rgba::WHITE,
+	);
+	let four = renderer_with(&gpu, true, 4).render_to_image(
+		&gpu,
+		&disc(),
+		&mut Blocks,
+		60,
+		60,
+		1.0,
+		Rgba::WHITE,
+	);
+	let worst = max_diff_in(&one, &four, Rect::new(0.0, 0.0, 60.0, 60.0));
+	assert!(worst <= 24, "per-sample ramps keep a one-pixel edge: max difference {worst}");
+}
+
+#[test]
+fn msaa_partial_redraws_and_backdrops_match_full_msaa_renders() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = renderer_with(&gpu, true, 4);
+	for step in 0..6 {
+		let x = 10.0 + step as f32 * 23.5;
+		let mut scene = glass_scene(RED, 120.0 + step as f32 * 7.0);
+		let mut veil = Layer::new(Rect::new(100.0, 10.0, 80.0, 40.0));
+		veil.opacity = 0.5;
+		scene.push_layer(veil);
+		scene.fill(Rect::new(100.0, 10.0, 80.0, 40.0), Radii::all(8.0), &Paint::Solid(RED));
+		scene.pop_layer();
+		scene.fill(Rect::new(x, 30.0, 20.0, 20.0), Radii::all(10.0), &Paint::Solid(Rgba::BLACK));
+		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 200, 60, 1.0, Rgba::WHITE);
+		let full = renderer_with(&gpu, true, 4).render_to_image(
+			&gpu,
+			&scene,
+			&mut Blocks,
+			200,
+			60,
+			1.0,
+			Rgba::WHITE,
+		);
+		assert_eq!(img, full, "step {step}");
 	}
 }
 
@@ -603,4 +747,71 @@ fn a_change_under_one_backdrop_recomputes_only_that_backdrop() {
 		assert_eq!(timings.backdrops, 1, "through {through}: only the pane over the change");
 		assert_eq!(img, fresh(&recolored), "through {through}: matches a full render");
 	}
+}
+
+/// A 2×2 image: red, green over blue, white.
+fn quad_image(gpu: &Gpu, renderer: &mut Renderer) -> ImageId {
+	let texels: [[u8; 4]; 4] = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255; 4]];
+	renderer.upload_image(gpu, &ImageData {
+		width:  2,
+		height: 2,
+		format: ImageFormat::Rgba8Premul,
+		bytes:  texels.concat(),
+	})
+}
+
+fn magnified(image: ImageId, sampling: Sampling) -> Scene {
+	let mut scene = Scene::new();
+	scene.image(Rect::new(0.0, 0.0, 20.0, 20.0), Radii::ZERO, image, 1.0, sampling);
+	scene
+}
+
+#[test]
+fn nearest_sampling_magnifies_texels_into_exact_blocks() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	let image = quad_image(&gpu, &mut renderer);
+	let img = renderer.render_to_image(
+		&gpu,
+		&magnified(image, Sampling::Nearest),
+		&mut Blocks,
+		20,
+		20,
+		1.0,
+		Rgba::BLACK,
+	);
+	let expected = |x: u32, y: u32| match (x < 10, y < 10) {
+		(true, true) => Rgba8([255, 0, 0, 255]),
+		(false, true) => Rgba8([0, 255, 0, 255]),
+		(true, false) => Rgba8([0, 0, 255, 255]),
+		(false, false) => Rgba8([255, 255, 255, 255]),
+	};
+	for y in 0..20 {
+		for x in 0..20 {
+			assert_eq!(img.pixel(x, y), expected(x, y), "({x}, {y})");
+		}
+	}
+	// Linear filtering blends across the same texel boundary.
+	let smooth = renderer.render_to_image(
+		&gpu,
+		&magnified(image, Sampling::Linear),
+		&mut Blocks,
+		20,
+		20,
+		1.0,
+		Rgba::BLACK,
+	);
+	let Rgba8([r, g, _, _]) = smooth.pixel(9, 4);
+	assert!(r < 255 && g > 0, "linear mixes red and green at the seam: {r} {g}");
+	// Switching sampling repaints: the reused renderer matches a fresh one.
+	let again = renderer.render_to_image(
+		&gpu,
+		&magnified(image, Sampling::Nearest),
+		&mut Blocks,
+		20,
+		20,
+		1.0,
+		Rgba::BLACK,
+	);
+	assert_eq!(again, img);
 }

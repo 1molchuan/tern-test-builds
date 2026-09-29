@@ -1,0 +1,5 @@
+# The floating find bar slides below the current match when it would cover it.
+ready
+run "clear; printf '%*s\\n' $((COLUMNS-6)) needle; seq 1 5"
+find "needle"
+shot find-dodge

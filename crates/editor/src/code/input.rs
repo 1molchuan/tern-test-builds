@@ -1,0 +1,1099 @@
+//! The code view's input: `BeforeInput` intents (typing, composition,
+//! editing commands, pastes), the editor chords the text system has no
+//! command for, the mouse (click, word and line drags, ⌥ carets and column
+//! boxes, ⌘-click links), the wheel and trackpad (pixel scrolling, rubber
+//! band, notches), pinch (font size) and the scrollbar. The key table is
+//! [`crate::keys`].
+//!
+//! Every handler re-borrows the view and its document through
+//! [`EditorHost::code`] and returns the borrow before calling back into the
+//! host (`edited`, `selection_changed`, `refused`, `open`, `menu`).
+
+use stencil_kit::{
+	scroll::{self, AUTO_MS, SETTLE_MS},
+	scrollbar,
+};
+use stencil_textbuf::{Selection, Selections, Transaction};
+use stencil_ui::{BeforeInput, EditCommand, Event, EventKind, NodeId, PointerButton, Ui};
+
+use super::{
+	CodeView, Drag, DragMode, Exit, Layout, NOTCH_PX, NOTCH_ROWS,
+	edit::{self, Outcome, Reach},
+	select::{self, Motion},
+};
+use crate::{
+	CodeMut, EditorHost, FileAction, MenuContext, OpenTarget, find,
+	keys::{Chord, chord},
+};
+
+/// Attaches the view's handlers.
+pub(super) fn wire<A: EditorHost>(ui: &mut Ui<A>, root: NodeId, text: NodeId, bar: NodeId, id: u64, slot: u32) {
+	ui.on(root, EventKind::BeforeInput, move |app: &mut A, ev| before_input(app, id, slot, ev));
+	ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, slot, ev));
+	ui.on(text, EventKind::PointerDown, move |app: &mut A, ev| pointerdown(app, id, slot, ev));
+	ui.on(root, EventKind::PointerMove, move |app: &mut A, ev| pointermove(app, id, slot, ev));
+	ui.on(root, EventKind::PointerLeave, move |app: &mut A, _| {
+		if let Some(CodeMut { ui, view, .. }) = app.code(id, slot) {
+			view.close_hover(ui);
+		}
+	});
+	ui.on(root, EventKind::PointerUp, move |app: &mut A, ev| pointerup(app, id, slot, ev));
+	ui.on(root, EventKind::Wheel, move |app: &mut A, ev| wheel(app, id, slot, ev));
+	ui.on(root, EventKind::Magnify, move |app: &mut A, ev| magnify(app, id, slot, ev));
+	ui.on(text, EventKind::ForceClick, move |app: &mut A, ev| force_click(app, id, slot, ev));
+	ui.on(bar, EventKind::PointerDown, move |app: &mut A, ev| bar_down(app, id, slot, ev));
+	ui.on(bar, EventKind::PointerMove, move |app: &mut A, ev| bar_move(app, id, slot, ev));
+	ui.on(bar, EventKind::PointerUp, move |app: &mut A, ev| bar_up(app, id, slot, ev));
+}
+
+/// What an editing handler did, reported to the host after the borrow.
+enum Did {
+	/// Nothing.
+	Nothing,
+	/// The carets moved.
+	Moved,
+	/// An edit was applied.
+	Edited(Transaction),
+	/// Refused: the document is read-only.
+	Refused,
+}
+
+/// Reports `did` to the host.
+fn report<A: EditorHost>(app: &mut A, id: u64, did: Did) {
+	match did {
+		Did::Nothing => {},
+		Did::Moved => app.selection_changed(id),
+		Did::Edited(tx) => {
+			app.edited(id, &tx);
+			app.selection_changed(id);
+		},
+		Did::Refused => app.refused(id),
+	}
+}
+
+/// Runs editing operation `op` on the view's selections and applies what it
+/// produced.
+fn run<A: EditorHost>(app: &mut A, id: u64, slot: u32, op: impl FnOnce(&edit::Ctx<'_>) -> Outcome) {
+	let did = {
+		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
+			return;
+		};
+		view.edit(ui, &mut doc, op)
+	};
+	report(app, id, did);
+}
+
+impl CodeView {
+	/// Runs `op` and applies its outcome (see [`run`]).
+	fn edit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &mut crate::Document, op: impl FnOnce(&edit::Ctx<'_>) -> Outcome) -> Did {
+		if doc.read_only() {
+			return Did::Refused;
+		}
+		let outcome = {
+			let quoted = |at: usize| self.quoted(doc, at);
+			let cx = self.ctx(doc, &quoted, ui.now);
+			op(&cx)
+		};
+		match outcome {
+			Outcome::Edit(tx) => {
+				self.apply(ui, doc, &tx);
+				Did::Edited(tx)
+			},
+			Outcome::Move(sels) => {
+				self.set_selections(ui, doc, sels);
+				Did::Moved
+			},
+			Outcome::None => Did::Nothing,
+		}
+	}
+
+	/// Moves the carets by `motion` (⇧: `extend`).
+	fn motion<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, motion: Motion, extend: bool) {
+		let sels = select::motion(&doc.text, &mut self.map, &self.sels, motion, extend);
+		self.set_selections(ui, doc, sels);
+	}
+
+	/// The link or path at byte `at` ([`link_at`]) with the viewport box of
+	/// its text on the row where it starts (to anchor a peek); `None` when
+	/// there is none or the cell is not measured yet.
+	pub fn link_box<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		at: usize,
+	) -> Option<(OpenTarget, stencil_ui::gfx::Rect)> {
+		let (range, target) = link_at(&doc.text, at)?;
+		let m = self.metrics?;
+		let origin = ui.rect(self.text_el);
+		let gutter = self.gutter_cols(doc) as f32 * m.w;
+		let (_, row, start) = self.map.point(&doc.text, range.start);
+		let (_, end_row, end) = self.map.point(&doc.text, range.end);
+		let end = if end_row == row { end } else { start + 1 };
+		let y = (row as f64).mul_add(f64::from(m.h), -self.offset()) as f32 + self.over;
+		let x = (f64::from(start) * f64::from(m.w) - self.scroll_x) as f32;
+		Some((
+			target,
+			stencil_ui::gfx::Rect::new(origin.x + gutter + x, origin.y + y, end.saturating_sub(start).max(1) as f32 * m.w, m.h),
+		))
+	}
+
+	/// The document byte under viewport point (`x`, `y`) and its visual
+	/// row and display column (fractional); `None` before the cell is
+	/// measured.
+	fn hit_at<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, x: f32, y: f32) -> Option<(usize, u64, f64)> {
+		let m = self.metrics?;
+		let origin = ui.rect(self.text_el);
+		let gutter = self.gutter_cols(doc) as f32 * m.w;
+		let row = self.row_at(ui, y)?;
+		let col = (f64::from(x - origin.x - gutter) + self.scroll_x) / f64::from(m.w);
+		Some((self.map.hit(&doc.text, row, col.max(0.0)), row, col.max(0.0)))
+	}
+
+	/// The visual row under viewport y `y` (clamped to the rows); `None`
+	/// before the cell is measured.
+	fn row_at<A: 'static>(&self, ui: &mut Ui<A>, y: f32) -> Option<u64> {
+		let m = self.metrics?;
+		let dy = f64::from(y - ui.rect(self.text_el).y) + self.offset() - f64::from(self.over);
+		Some((dy / f64::from(m.h)).floor().clamp(0.0, (self.map.rows().max(1) - 1) as f64) as u64)
+	}
+
+	/// Scrolls by `dx`/`dy` px (the host's ⇞/⇟ and scroll chords, scenario
+	/// wheels); the scrollbar shows.
+	pub fn scroll_by<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, dx: f64, dy: f64) {
+		self.scroll_px(ui, doc, dx, dy);
+	}
+
+	/// Scrolls by `pages` viewports (less a row of overlap each).
+	pub fn scroll_pages<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, pages: f64) {
+		let page = (f64::from(self.size[1]) - self.row_h()).max(self.row_h());
+		self.scroll_px(ui, doc, 0.0, pages * page);
+	}
+
+	/// Scrolls to the document's start or `end`.
+	pub fn scroll_to_edge<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, end: bool) {
+		let to = if end { self.max_offset() } else { 0.0 };
+		let dy = to - self.offset();
+		self.scroll_px(ui, doc, 0.0, dy);
+	}
+
+	/// Scrolls by `dy`/`dx` px; returns whether the vertical travel hit an
+	/// end (for the rubber band).
+	fn scroll_px<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, dx: f64, dy: f64) -> bool {
+		let before = self.offset();
+		let target = before + dy;
+		self.set_offset(target);
+		let hit_end = (dy < 0.0 && target < 0.0) || (dy > 0.0 && target > self.max_offset());
+		if dx != 0.0 {
+			let max_x = self.max_x(doc);
+			let x = (self.scroll_x + dx).clamp(0.0, max_x);
+			if x != self.scroll_x {
+				self.scroll_x = x;
+				// Long lines hold a window around the old scroll: refill.
+				let mut frame = self.frame.borrow_mut();
+				for row in &mut frame.rows {
+					if row.window {
+						row.line = usize::MAX;
+					}
+				}
+			}
+		}
+		self.show_bar(ui);
+		self.layout(ui, doc);
+		self.a11y_due = ui.now + super::A11Y_MS;
+		hit_end
+	}
+
+	/// Selects from the drag's origin to `at` by the drag's mode.
+	fn drag_to<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, at: usize, row: u64, col: f64) {
+		let Some(drag) = self.drag.clone() else {
+			return;
+		};
+		let text = &doc.text;
+		let sel = match drag.mode {
+			DragMode::Char => Selection::new(drag.origin.anchor, at),
+			DragMode::Word => {
+				let (a, b) = stencil_textbuf::segment::word_at(text, at);
+				if at < drag.origin.start() {
+					Selection::new(drag.origin.end(), a)
+				} else {
+					Selection::new(drag.origin.start(), b.max(drag.origin.end()))
+				}
+			},
+			DragMode::Line => {
+				let line = text.byte_to_line(at);
+				let (a, b) = line_span(text, line);
+				if at < drag.origin.start() {
+					Selection::new(drag.origin.end(), a)
+				} else {
+					Selection::new(drag.origin.start(), b.max(drag.origin.end()))
+				}
+			},
+			DragMode::Box(row0, col0) => {
+				let (lo, hi) = (row0.min(row), row0.max(row));
+				let (c0, c1) = (col0.min(col), col0.max(col));
+				let mut sels: Vec<Selection> = Vec::with_capacity((hi - lo + 1) as usize);
+				for r in lo..=hi {
+					let a = self.map.hit(text, r, c0);
+					let b = self.map.hit(text, r, c1);
+					let (anchor, head) = if col >= col0 { (a, b) } else { (b, a) };
+					sels.push(Selection::new(anchor, head));
+				}
+				let primary = if row >= row0 { sels.len() - 1 } else { 0 };
+				self.set_selections(ui, doc, Selections::new(sels, primary));
+				return;
+			},
+		};
+		let sels = if drag.adding {
+			let mut all = drag.keep.clone();
+			all.push(sel);
+			all
+		} else {
+			Selections::single(sel)
+		};
+		self.set_selections(ui, doc, sels);
+	}
+
+	/// Whether the last ⌘D run expanded a caret to a word and the
+	/// selections are still the ones it left (whole-word matching lasts
+	/// while the run does).
+	fn word_run(&self) -> bool {
+		self.word_find.as_ref().is_some_and(|(sels, word)| *word && sels.same_ranges(&self.sels))
+	}
+
+	/// How far viewport y `y` is outside the text (negative: above).
+	fn beyond<A: 'static>(&self, ui: &mut Ui<A>, y: f32) -> f32 {
+		let r = ui.rect(self.text_el);
+		if y < r.y {
+			y - r.y
+		} else if y > r.y + r.h {
+			y - (r.y + r.h)
+		} else {
+			0.0
+		}
+	}
+}
+
+/// Line `line`'s span including its terminator.
+fn line_span(text: &stencil_textbuf::Rope, line: usize) -> (usize, usize) {
+	let r = text.line_range(line);
+	(r.start, r.end + text.line_end_len(line))
+}
+
+/// `BeforeInput`: typing, composition, the text system's commands, pastes,
+/// assistive-technology selections.
+fn before_input<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	let Some(input) = ev.before_input.clone() else {
+		return;
+	};
+	ev.prevent();
+	match input {
+		BeforeInput::Insert(s) => {
+			clear_preedit(app, id, slot);
+			if s == "\n" || s == "\r" {
+				run(app, id, slot, edit::newline);
+			} else {
+				run(app, id, slot, |cx| edit::insert(cx, &s));
+			}
+		},
+		BeforeInput::Preedit { text, cursor } => {
+			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+				if doc.read_only() {
+					return;
+				}
+				view.preedit = (!text.is_empty()).then_some((text, cursor));
+				let line = doc.text.byte_to_line(view.sels.primary().head);
+				for row in &mut view.frame.borrow_mut().rows {
+					if row.line == line {
+						row.line = usize::MAX;
+					}
+				}
+				view.epoch = ui.now;
+				view.layout(ui, &doc);
+			}
+		},
+		BeforeInput::Command(cmd) => command(app, id, slot, cmd),
+		BeforeInput::Paste(s) => run(app, id, slot, |cx| edit::paste(cx, &s)),
+		BeforeInput::Select { anchor, focus } => {
+			let did = {
+				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+					return;
+				};
+				let first = {
+					let frame = view.frame.borrow();
+					frame.rows.iter().find(|r| r.line != usize::MAX).map_or(0, |r| r.line)
+				};
+				let base = doc.text.line_to_byte(first);
+				let len = doc.text.len();
+				view.set_selections(ui, &doc, Selections::single(Selection::new((base + anchor).min(len), (base + focus).min(len))));
+				Did::Moved
+			};
+			report(app, id, did);
+		},
+	}
+}
+
+/// Drops a composition in progress (a commit replaces it).
+fn clear_preedit<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
+	if let Some(CodeMut { view, .. }) = app.code(id, slot)
+		&& view.preedit.take().is_some()
+	{
+		for row in &mut view.frame.borrow_mut().rows {
+			if row.preedit.is_some() {
+				row.line = usize::MAX;
+			}
+		}
+	}
+}
+
+/// The text system's editing commands (also the context menu's Cut, Copy
+/// and Select all).
+pub(crate) fn command<A: EditorHost>(app: &mut A, id: u64, slot: u32, cmd: EditCommand) {
+	let word = |app: &mut A, forward: bool, reach: Reach| {
+		run(app, id, slot, |cx| {
+			let text = cx.text;
+			edit::delete(cx, forward, reach, &|at, fwd, reach| step(text, at, fwd, reach))
+		});
+	};
+	match cmd {
+		EditCommand::MoveLeft { extend } => motion(app, id, slot, Motion::Left, extend),
+		EditCommand::MoveRight { extend } => motion(app, id, slot, Motion::Right, extend),
+		EditCommand::MoveWordLeft { extend } => motion(app, id, slot, Motion::WordLeft, extend),
+		EditCommand::MoveWordRight { extend } => motion(app, id, slot, Motion::WordRight, extend),
+		EditCommand::MoveLineStart { extend } => motion(app, id, slot, Motion::RowStart, extend),
+		EditCommand::MoveLineEnd { extend } => motion(app, id, slot, Motion::RowEnd, extend),
+		EditCommand::MoveUp { extend } => vertical_or_exit(app, id, slot, false, extend),
+		EditCommand::MoveDown { extend } => vertical_or_exit(app, id, slot, true, extend),
+		EditCommand::MoveDocStart { extend } => motion(app, id, slot, Motion::DocStart, extend),
+		EditCommand::MoveDocEnd { extend } => motion(app, id, slot, Motion::DocEnd, extend),
+		EditCommand::DeleteBackward => word(app, false, Reach::Grapheme),
+		EditCommand::DeleteForward => word(app, true, Reach::Grapheme),
+		EditCommand::DeleteWordBackward => word(app, false, Reach::Word),
+		EditCommand::DeleteWordForward => word(app, true, Reach::Word),
+		EditCommand::DeleteToLineStart => word(app, false, Reach::LineStart),
+		EditCommand::InsertNewline => run(app, id, slot, edit::newline),
+		EditCommand::InsertTab => run(app, id, slot, |cx| edit::indent(cx, false)),
+		EditCommand::Cancel => {
+			escape(app, id, slot);
+		},
+		EditCommand::SelectAll => {
+			let did = {
+				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+					return;
+				};
+				let (start, end) = if view.layout == Layout::Inline {
+					let lines = view.map.lines();
+					(doc.text.line_to_byte(lines.start), doc.text.line_range(lines.end - 1).end)
+				} else {
+					(0, doc.text.len())
+				};
+				view.sels = Selections::single(Selection::new(start, end));
+				view.layout(ui, &doc);
+				Did::Moved
+			};
+			report(app, id, did);
+		},
+		EditCommand::Copy => {
+			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+				view.copy(ui, &doc);
+			}
+		},
+		EditCommand::Cut => {
+			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+				if doc.read_only() {
+					view.copy(ui, &doc);
+					return;
+				}
+				view.copy(ui, &doc);
+			}
+			run(app, id, slot, edit::cut);
+		},
+		EditCommand::Paste => {},
+		EditCommand::Undo => history(app, id, slot, false),
+		EditCommand::Redo => history(app, id, slot, true),
+	}
+}
+
+/// The boundary a deletion from `at` reaches.
+fn step(text: &stencil_textbuf::Rope, at: usize, forward: bool, reach: Reach) -> usize {
+	use stencil_textbuf::segment;
+	match (reach, forward) {
+		(Reach::Grapheme, false) => segment::prev_grapheme(text, at),
+		(Reach::Grapheme, true) => segment::next_grapheme(text, at),
+		(Reach::Word, false) => segment::word_left(text, at),
+		(Reach::Word, true) => segment::word_right(text, at),
+		(Reach::LineStart, _) => {
+			let line = text.byte_to_line(at);
+			let start = text.line_to_byte(line);
+			// At a line's start: the break before it.
+			if at == start && line > 0 { text.line_range(line - 1).end } else { start }
+		},
+		(Reach::LineEnd, _) => {
+			let line = text.byte_to_line(at);
+			let end = text.line_range(line).end;
+			if at == end { end + text.line_end_len(line) } else { end }
+		},
+	}
+}
+
+/// Moves the carets.
+fn motion<A: EditorHost>(app: &mut A, id: u64, slot: u32, m: Motion, extend: bool) {
+	let did = {
+		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+			return;
+		};
+		view.motion(ui, &doc, m, extend);
+		Did::Moved
+	};
+	report(app, id, did);
+}
+
+/// ↑/↓, handing the caret back to the host at an inline view's edges.
+fn vertical_or_exit<A: EditorHost>(app: &mut A, id: u64, slot: u32, down: bool, extend: bool) {
+	let exit = {
+		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+			return;
+		};
+		let (_, row, _) = view.map.point(&doc.text, view.sels.primary().head);
+		let first_row = view.map.row_of(view.map.lines().start);
+		let edge = if down { row + 1 >= first_row + view.map.rows() } else { row == first_row };
+		if view.layout == Layout::Inline && edge && !extend && view.sels.len() == 1 {
+			true
+		} else {
+			view.motion(ui, &doc, if down { Motion::Down } else { Motion::Up }, extend);
+			false
+		}
+	};
+	if exit {
+		app.code_exit(id, slot, if down { Exit::Down } else { Exit::Up });
+	} else {
+		app.selection_changed(id);
+	}
+}
+
+/// Undo (`redo` false) or redo.
+fn history<A: EditorHost>(app: &mut A, id: u64, slot: u32, redo: bool) {
+	let did = {
+		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
+			return;
+		};
+		if doc.read_only() {
+			Did::Refused
+		} else {
+			let tx = if redo { doc.redo() } else { doc.undo() };
+			match tx {
+				Some(tx) => {
+					view.follow(&doc);
+					view.sels = tx.after.clone();
+					view.after_edit(ui, &doc);
+					Did::Edited(tx)
+				},
+				None => Did::Nothing,
+			}
+		}
+	};
+	report(app, id, did);
+}
+
+/// "Revert change" in the hunk peek: one undoable edit back to the base.
+pub(super) fn revert<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
+	let did = {
+		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
+			return;
+		};
+		if doc.read_only() {
+			Did::Refused
+		} else {
+			view.revert_hunk(ui, &mut doc).map_or(Did::Nothing, Did::Edited)
+		}
+	};
+	report(app, id, did);
+}
+
+/// The hunk hover bar's Revert: hunk `key` back to its base lines as one
+/// undoable edit ([`crate::apply_edit`]).
+pub(super) fn revert_key<A: EditorHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
+	let changes = {
+		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+			return;
+		};
+		view.close_hover(ui);
+		if doc.read_only() {
+			None
+		} else {
+			Some(view.hunk_by_key(key).and_then(|i| view.revert_change(&doc, i)))
+		}
+	};
+	match changes {
+		None => app.refused(id),
+		Some(Some(changes)) => crate::apply_edit(app, id, changes, stencil_textbuf::EditKind::Replace),
+		Some(None) => {},
+	}
+}
+
+/// The hunk hover bar's Stage: the host applies hunk `key`'s patch to the
+/// index ([`EditorHost::stage`]).
+pub(super) fn stage_key<A: EditorHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
+	let staged = {
+		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+			return;
+		};
+		view.close_hover(ui);
+		view.hunk_by_key(key).and_then(|i| view.stage_change(&doc, i))
+	};
+	if let Some(hunk) = staged {
+		app.stage(id, hunk);
+	}
+}
+
+/// The hunk hover bar's Show old / Hide old: hunk `key`'s base lines
+/// inline.
+pub(super) fn toggle_key<A: EditorHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
+	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+		return;
+	};
+	if let Some(i) = view.hunk_by_key(key) {
+		view.toggle_old_lines(ui, &doc, i);
+	}
+}
+
+/// Esc: one layer — find bar, then several carets, then a selection, then
+/// (inline views) back to the host. False when there was no layer to
+/// close (the key goes on to the app).
+fn escape<A: EditorHost>(app: &mut A, id: u64, slot: u32) -> bool {
+	let exit = {
+		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+			return false;
+		};
+		if view.peek.is_some() {
+			view.close_peek(ui);
+			return true;
+		}
+		if view.find.is_open() {
+			view.close_find(ui, &doc);
+			return true;
+		}
+		match select::collapse(&view.sels) {
+			Some(sels) => {
+				view.set_selections(ui, &doc, sels);
+				false
+			},
+			None if view.layout == Layout::Inline => true,
+			None => return false,
+		}
+	};
+	if exit {
+		app.code_exit(id, slot, Exit::Escape);
+	} else {
+		app.selection_changed(id);
+	}
+	true
+}
+
+/// Keys the text system has no command for: the editor chords of
+/// [`crate::keys`].
+fn keydown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	let Some(key) = ev.key.clone() else {
+		return;
+	};
+	let mods = ev.mods;
+	if app.keeps(&key, mods) {
+		return;
+	}
+	let Some(c) = chord(&key, mods) else {
+		return;
+	};
+	if c == Chord::Escape {
+		if escape(app, id, slot) {
+			ev.prevent();
+			ev.stop();
+		}
+		return;
+	}
+	if c == Chord::Leave && app.code(id, slot).is_none_or(|v| v.view.layout != Layout::Inline) {
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	match c {
+		Chord::MoveLines(down) => run(app, id, slot, |cx| edit::move_lines(cx, down)),
+		Chord::DuplicateLines(down) => run(app, id, slot, |cx| edit::duplicate_lines(cx, down)),
+		Chord::AddCaret(down) => {
+			let did = {
+				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+					return;
+				};
+				let sels = select::add_caret(&doc.text, &mut view.map, &view.sels, down);
+				view.set_selections(ui, &doc, sels);
+				Did::Moved
+			};
+			report(app, id, did);
+		},
+		Chord::AddNext | Chord::SkipNext | Chord::SelectAllMatches | Chord::LineEnds => {
+			let did = {
+				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+					return;
+				};
+				let sels = match c {
+					Chord::AddNext => {
+						let (s, word) = select::add_next(&doc.text, &view.sels, view.word_run());
+						view.word_find = Some((s.clone(), word));
+						s
+					},
+					Chord::SkipNext => {
+						let (s, word) = select::skip_next(&doc.text, &view.sels, view.word_run());
+						view.word_find = Some((s.clone(), word));
+						s
+					},
+					Chord::SelectAllMatches => select::select_all(&doc.text, &view.sels),
+					_ => select::line_ends(&doc.text, &view.sels),
+				};
+				view.set_selections(ui, &doc, sels);
+				Did::Moved
+			};
+			report(app, id, did);
+		},
+		Chord::Comment => run(app, id, slot, edit::toggle_comment),
+		Chord::Indent(outdent) => run(app, id, slot, |cx| edit::indent(cx, outdent)),
+		Chord::Undo => history(app, id, slot, false),
+		Chord::Redo => history(app, id, slot, true),
+		Chord::Escape => {},
+		Chord::Leave => app.code_exit(id, slot, Exit::Leave),
+		Chord::Wrap => app.action(id, FileAction::ToggleWrap),
+		Chord::Find(replace) => {
+			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+				view.open_find(ui, &doc, find::Mode::Find, replace);
+			}
+		},
+		Chord::Goto => {
+			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+				view.open_find(ui, &doc, find::Mode::Goto, false);
+			}
+		},
+		Chord::FindStep(back) => {
+			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+				view.find_step(ui, &doc, back);
+			}
+			app.selection_changed(id);
+		},
+		Chord::UseSelection => {
+			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+				view.use_selection_for_find(ui, &doc);
+			}
+		},
+		Chord::StepChange(back) => {
+			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+				view.step_change(ui, &doc, back);
+			}
+			app.selection_changed(id);
+		},
+		Chord::KillLine => run(app, id, slot, |cx| {
+			let text = cx.text;
+			edit::delete(cx, true, Reach::LineEnd, &|at, fwd, reach| step(text, at, fwd, reach))
+		}),
+	}
+}
+
+/// Press: focus; the gutter selects lines; ⌘-click opens a link or path;
+/// the secondary button opens the menu; otherwise the primary button places
+/// a caret (⇧ extends, ⌥ adds one, ⌥-drag makes a column box) and double /
+/// triple clicks select words / lines.
+fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	enum Then {
+		Nothing,
+		Menu(MenuContext),
+		Open(OpenTarget),
+		Moved,
+	}
+	let (then, x, y, mods) = {
+		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+			return;
+		};
+		view.focus(ui);
+		let Some((at, row, col)) = view.hit_at(ui, &doc, ev.x, ev.y) else {
+			return;
+		};
+		ev.prevent();
+		let secondary = ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl && ev.button == PointerButton::Primary);
+		let then = if secondary {
+			if !view.sels.iter().any(|s| s.range().contains(&at)) {
+				view.set_caret(ui, &doc, at);
+			}
+			Then::Menu(MenuContext::Text {
+				selection: view.sels.iter().any(|s| !s.is_empty()),
+				target:    link_at(&doc.text, at).map(|(_, t)| t),
+				read_only: doc.read_only(),
+				block:     false,
+			})
+		} else if ev.mods.meta && let Some((_, target)) = link_at(&doc.text, at) {
+			Then::Open(target)
+		} else if ev.button == PointerButton::Primary {
+			let origin = ui.rect(view.text_el);
+			let cols = view.gutter_cols(&doc);
+			let in_gutter = view.metrics.is_some_and(|m| ev.x - origin.x < cols as f32 * m.w);
+			// The git lane, widened to a comfortable target.
+			let on_lane = view.metrics.is_some_and(|m| {
+				let lane = super::paint::git_lane_x(cols, m.w);
+				(ev.x - origin.x - lane).abs() <= super::paint::GIT_LANE + 3.0
+			});
+			let line = doc.text.byte_to_line(at);
+			// A press on a git marker: inline, it shows or hides the change's
+			// old lines; in the gutter lane alone (or for added lines), it
+			// opens the peek.
+			if in_gutter && on_lane && let Some(i) = view.hunk_on_row(row) {
+				if view.folds_old(i) {
+					view.toggle_old_lines(ui, &doc, i);
+				} else {
+					view.open_peek(ui, &doc, line);
+				}
+				return;
+			}
+			let text = &doc.text;
+			let (mode, sel) = if in_gutter {
+				let (a, b) = line_span(text, text.byte_to_line(at));
+				(DragMode::Line, Selection::new(a, b))
+			} else if ev.mods.alt && !ev.mods.shift && ev.clicks <= 1 {
+				(DragMode::Box(row, col), Selection::caret(at))
+			} else {
+				match ev.clicks {
+					2 => {
+						let (a, b) = stencil_textbuf::segment::word_at(text, at);
+						(DragMode::Word, Selection::new(a, b))
+					},
+					n if n >= 3 => {
+						let (a, b) = line_span(text, text.byte_to_line(at));
+						(DragMode::Line, Selection::new(a, b))
+					},
+					_ if ev.mods.shift => (DragMode::Char, Selection::new(view.sels.primary().anchor, at)),
+					_ => (DragMode::Char, Selection::caret(at)),
+				}
+			};
+			let adding = ev.mods.alt && !in_gutter && ev.clicks <= 1;
+			let keep = view.sels.clone();
+			let sels = if adding {
+				let mut all = keep.clone();
+				all.push(sel);
+				all
+			} else {
+				Selections::single(sel)
+			};
+			view.drag = Some(Drag { mode, origin: sel, keep, adding: adding && matches!(mode, DragMode::Char), at: (ev.x, ev.y), timer: None });
+			view.set_selections(ui, &doc, sels);
+			Then::Moved
+		} else {
+			Then::Nothing
+		};
+		(then, ev.x, ev.y, ev.mods)
+	};
+	match then {
+		Then::Nothing => {},
+		Then::Menu(ctx) => app.menu(id, x, y, ctx),
+		Then::Open(target) => app.open(id, &target, mods),
+		Then::Moved => app.selection_changed(id),
+	}
+}
+
+/// Force click (Force Touch) on a link or path: the host's peek of it
+/// (Quick Look style), anchored at its text; the press's drag ends there
+/// and, once the host showed one, the release does not click. Elsewhere the
+/// press goes on as a click.
+fn force_click<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	let found = {
+		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+			return;
+		};
+		let Some((at, ..)) = view.hit_at(ui, &doc, ev.x, ev.y) else {
+			return;
+		};
+		let found = view.link_box(ui, &doc, at);
+		if found.is_some()
+			&& let Some(drag) = view.drag.take()
+			&& let Some(t) = drag.timer
+		{
+			ui.cancel_timer(t);
+		}
+		found
+	};
+	if let Some((target, at)) = found
+		&& app.peek(id, &target, at)
+	{
+		ev.prevent();
+	}
+}
+
+/// The link or path under byte `at` and the byte range of its text: the
+/// whitespace-delimited token around it, trimmed of quotes and brackets;
+/// `scheme://…` is a URL, a token with a slash or an extension is a path
+/// (`path:line:col` accepted).
+pub fn link_at(text: &stencil_textbuf::Rope, at: usize) -> Option<(std::ops::Range<usize>, OpenTarget)> {
+	let line = text.byte_to_line(at);
+	let range = text.line_range(line);
+	if range.len() > 4096 {
+		return None;
+	}
+	let s = text.text(range.clone());
+	let local = at - range.start;
+	let start = s[..local].rfind(char::is_whitespace).map_or(0, |i| i + 1);
+	let end = s[local..].find(char::is_whitespace).map_or(s.len(), |i| local + i);
+	let word = &s[start..end];
+	let token = word.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';'));
+	if token.is_empty() {
+		return None;
+	}
+	let from = range.start + start + (word.len() - word.trim_start_matches(|c: char| matches!(c, '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';')).len());
+	if let Some(i) = token.find("://")
+		&& i > 0
+		&& token[..i].chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.')
+	{
+		let url = token.trim_end_matches(['.', ':']);
+		return Some((from..from + url.len(), OpenTarget::Url(url.to_owned())));
+	}
+	// path[:line[:col]]
+	let mut parts = token.splitn(3, ':');
+	let path = parts.next()?;
+	let line = parts.next().and_then(|n| n.parse().ok());
+	let col = parts.next().and_then(|n| n.trim_end_matches(':').parse().ok());
+	let looks = path.contains('/') || path.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty() && ext.len() <= 8 && ext.chars().all(char::is_alphanumeric));
+	looks.then(|| (from..from + token.len(), OpenTarget::Path { path: path.to_owned(), line, col }))
+}
+
+/// Motion: over a git change, its hover bar; extends a drag; past the
+/// text's edge it auto-scrolls.
+fn pointermove<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+		return;
+	};
+	if view.drag.is_none() {
+		if view.layout == Layout::Block && !view.git.hunks().is_empty() {
+			let hunk = view.row_at(ui, ev.y).and_then(|row| view.hunk_on_row(row));
+			view.hover_hunk(ui, &doc, hunk);
+		}
+		return;
+	}
+	if let Some(drag) = &mut view.drag {
+		drag.at = (ev.x, ev.y);
+	}
+	if let Some((at, row, col)) = view.hit_at(ui, &doc, ev.x, ev.y) {
+		view.drag_to(ui, &doc, at, row, col);
+	}
+	let beyond = view.beyond(ui, ev.y);
+	let timer = view.drag.as_ref().and_then(|d| d.timer);
+	if beyond != 0.0 && timer.is_none() {
+		let t = ui.after(AUTO_MS, move |app: &mut A| autoscroll(app, id, slot));
+		if let Some(drag) = &mut view.drag {
+			drag.timer = Some(t);
+		}
+	}
+}
+
+/// One auto-scroll tick of a drag held past an edge.
+fn autoscroll<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
+	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+		return;
+	};
+	let Some((x, y)) = view.drag.as_ref().map(|d| d.at) else {
+		return;
+	};
+	let beyond = view.beyond(ui, y);
+	if let Some(drag) = &mut view.drag {
+		drag.timer = None;
+	}
+	if beyond == 0.0 {
+		return;
+	}
+	let h = view.row_h();
+	let lines = scrollbar::auto_lines(beyond.abs(), h as f32) as f64;
+	view.scroll_px(ui, &doc, 0.0, beyond.signum() as f64 * lines * h);
+	if let Some((at, row, col)) = view.hit_at(ui, &doc, x, y) {
+		view.drag_to(ui, &doc, at, row, col);
+	}
+	let t = ui.after(AUTO_MS, move |app: &mut A| autoscroll(app, id, slot));
+	if let Some(drag) = &mut view.drag {
+		drag.timer = Some(t);
+	}
+}
+
+/// Release: ends a drag.
+fn pointerup<A: EditorHost>(app: &mut A, id: u64, slot: u32, _ev: &mut Event) {
+	let ended = {
+		let Some(CodeMut { ui, view, .. }) = app.code(id, slot) else {
+			return;
+		};
+		match view.drag.take() {
+			Some(drag) => {
+				if let Some(t) = drag.timer {
+					ui.cancel_timer(t);
+				}
+				true
+			},
+			None => false,
+		}
+	};
+	if ended {
+		app.selection_changed(id);
+	}
+}
+
+/// Wheel and trackpad: pixel-precise travel scrolls by the pixel (⇧ or a
+/// horizontal gesture sideways) and rubber-bands past the ends; notches
+/// scroll three rows.
+fn wheel<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+		return;
+	};
+	if view.layout == Layout::Inline {
+		// Inline views scroll only sideways; vertical travel, and sideways
+		// travel they have no room for (their edge, or lines that fit), goes
+		// to the document around them (its scroll, a navigation swipe).
+		let dx = if ev.delta[0] == 0.0 && ev.mods.shift { ev.delta[1] } else { ev.delta[0] };
+		let room = if dx < 0.0 { view.scroll_x > 0.0 } else { view.scroll_x < view.max_x(&doc) };
+		if dx == 0.0 || !room {
+			return;
+		}
+	}
+	if super::within(ui, ev.target, "ed-find") {
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	let (mut dx, mut dy) = (f64::from(ev.delta[0]), f64::from(ev.delta[1]));
+	if ev.mods.shift && dx == 0.0 {
+		(dx, dy) = (dy, 0.0);
+	}
+	if view.layout == Layout::Inline {
+		dy = 0.0;
+	}
+	if !ev.precise {
+		view.wheel += dy;
+		let notches = (view.wheel / NOTCH_PX).trunc();
+		if notches == 0.0 && dx == 0.0 {
+			return;
+		}
+		view.wheel -= notches * NOTCH_PX;
+		dy = notches * NOTCH_ROWS * view.row_h();
+	}
+	let hit_end = view.scroll_px(ui, &doc, dx, dy);
+	if hit_end && ev.precise && !ui.reduced_motion {
+		overscroll(ui, view, id, slot, dy as f32);
+	}
+}
+
+/// Pulls the text `delta` px past an end and schedules the spring back.
+fn overscroll<A: EditorHost>(ui: &mut Ui<A>, view: &mut CodeView, id: u64, slot: u32, delta: f32) {
+	view.over = scroll::rubber(view.over, delta);
+	ui.remove_class(view.text_el, "settle");
+	ui.set_style_prop(view.text_el, "transform", &format!("translateY({}px)", view.over));
+	if let Some(t) = view.settle.take() {
+		ui.cancel_timer(t);
+	}
+	view.settle = Some(ui.after(SETTLE_MS, move |app: &mut A| {
+		let Some(CodeMut { ui, view, .. }) = app.code(id, slot) else {
+			return;
+		};
+		view.settle = None;
+		view.over = 0.0;
+		ui.add_class(view.text_el, "settle");
+		ui.set_style_prop(view.text_el, "transform", "translateY(0px)");
+	}));
+}
+
+/// Pinch: the shared font size, through the host (the line under the
+/// fingers stays put).
+fn magnify<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	let px = {
+		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+			return;
+		};
+		ev.prevent();
+		ev.stop();
+		view.pinch *= f64::from(ev.scale);
+		let want = (f64::from(view.font) * view.pinch).round() as i64;
+		let want = want.clamp(i64::from(super::FONT_RANGE.0), i64::from(super::FONT_RANGE.1)) as u16;
+		if matches!(ev.phase, stencil_ui::ScrollPhase::Ended | stencil_ui::ScrollPhase::Cancelled) {
+			view.pinch = 1.0;
+		}
+		if want == view.font {
+			return;
+		}
+		view.pinch = 1.0;
+		// Keep the row under the fingers at the same y after the re-fit.
+		if let Some((_, row, _)) = view.hit_at(ui, &doc, ev.x, ev.y) {
+			let origin = ui.rect(view.text_el);
+			let (line, sub) = view.map.line_of(row);
+			view.zoom_anchor = Some((line, sub, ev.y - origin.y));
+		}
+		want
+	};
+	app.set_font_size(id, px);
+}
+
+/// Press on the scrollbar: grabs the thumb, or pages toward the press.
+fn bar_down<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	ev.prevent();
+	ev.stop();
+	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+		return;
+	};
+	let Some((top, len)) = view.bar.borrow().thumb() else {
+		return;
+	};
+	let y = ev.y - ui.rect(view.bar_el).y;
+	view.show_bar(ui);
+	if (top..=top + len).contains(&y) {
+		view.grab = Some(y - top);
+		ui.add_class(view.bar_el, "drag");
+		return;
+	}
+	let page = f64::from(view.size[1]) - view.row_h();
+	view.scroll_px(ui, &doc, 0.0, if y < top { -page } else { page });
+}
+
+/// Drag of the grabbed thumb: scrolls to its position (in f64).
+fn bar_move<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	ev.stop();
+	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+		return;
+	};
+	let (Some(grab), Some((_, len))) = (view.grab, view.bar.borrow().thumb()) else {
+		return;
+	};
+	let track = ui.rect(view.bar_el);
+	let off = scrollbar::offset_at(track.h, len, ev.y - track.y - grab, view.max_offset());
+	view.set_offset(off);
+	view.show_bar(ui);
+	view.layout(ui, &doc);
+}
+
+/// Release of the thumb.
+fn bar_up<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	ev.stop();
+	let Some(CodeMut { ui, view, .. }) = app.code(id, slot) else {
+		return;
+	};
+	view.grab = None;
+	ui.remove_class(view.bar_el, "drag");
+	view.show_bar(ui);
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_textbuf::Builder;
+
+	use super::*;
+
+	fn rope(s: &str) -> stencil_textbuf::Rope {
+		let mut b = Builder::new();
+		b.push(s);
+		b.finish()
+	}
+
+	#[test]
+	fn links_and_paths_under_the_pointer() {
+		let text = rope("see https://stencil.so/docs, or src/lib.rs:12:4 and (x.py)\nplain words\n");
+		// The range is the target's own text (a peek anchors on it): the
+		// comma and the brackets around it stay out.
+		assert_eq!(link_at(&text, 8), Some((4..27, OpenTarget::Url("https://stencil.so/docs".into()))));
+		assert_eq!(link_at(&text, 34), Some((32..47, OpenTarget::Path { path: "src/lib.rs".into(), line: Some(12), col: Some(4) })));
+		assert_eq!(link_at(&text, 55), Some((53..57, OpenTarget::Path { path: "x.py".into(), line: None, col: None })));
+		assert_eq!(link_at(&text, 62), None);
+	}
+}

@@ -1,0 +1,5 @@
+# Sign in to GitHub Copilot: numbered steps: Open sign-in page ↗ + Copy link over the mono URL, the device code large and click-to-copy, a live Waiting for the browser… spinner; Cancel esc.
+ready
+surface-play "goldens/fixtures/omp-panel-login.jsonl" until 3
+freeze-anims
+shot omp-panel-login

@@ -1,14 +1,19 @@
 //! Computed style → `taffy::Style`.
 
 use taffy::{
-	AlignContent, AlignItems, BoxSizing, Dimension, Display, FlexDirection, FlexWrap,
-	GridTemplateComponent, LengthPercentage, LengthPercentageAuto, MaxTrackSizingFunction, MinMax,
-	MinTrackSizingFunction, Overflow, Point, Position, Rect, Size, Style, TrackSizingFunction,
+	AlignContent, AlignItems, BoxSizing, Dimension, Display, FlexDirection, FlexWrap, GridPlacement,
+	GridTemplateComponent, LengthPercentage, LengthPercentageAuto, Line, MaxTrackSizingFunction,
+	MinMax, MinTrackSizingFunction, Overflow, Point, Position, Rect, Size, Style,
+	TrackSizingFunction,
+	prelude::{TaffyGridLine as _, TaffyGridSpan as _},
 };
 
 use crate::{
 	ComputedStyle,
-	css::{Calc, Keyword as K, Length, LengthContext, Property as P, TrackSize, Value},
+	css::{
+		Calc, GridLine as CssGridLine, Keyword as K, Length, LengthContext, Property as P, TrackSize,
+		Value,
+	},
 };
 
 /// Style-independent facts about the box being converted.
@@ -163,6 +168,24 @@ fn max_track(t: &TrackSize, vp: [f32; 2]) -> MaxTrackSizingFunction {
 	}
 }
 
+/// One axis of a `grid-column` / `grid-row`: the start and end `<grid-line>`.
+fn grid_placement(v: &Value) -> Line<GridPlacement> {
+	let (start, end) = match v {
+		Value::GridPlacement(start, end) => (grid_line(*start), grid_line(*end)),
+		_ => (GridPlacement::Auto, GridPlacement::Auto),
+	};
+	Line { start, end }
+}
+
+/// One `<grid-line>` as a taffy placement.
+fn grid_line(line: CssGridLine) -> GridPlacement {
+	match line {
+		CssGridLine::Auto => GridPlacement::Auto,
+		CssGridLine::Line(n) => GridPlacement::from_line_index(n),
+		CssGridLine::Span(n) => GridPlacement::from_span(n),
+	}
+}
+
 /// A `grid-template-*` track list.
 fn tracks(v: &Value, vp: [f32; 2]) -> Vec<GridTemplateComponent<String>> {
 	match v {
@@ -273,6 +296,8 @@ pub(super) fn taffy_style(cs: &ComputedStyle, flags: BoxFlags, vp: [f32; 2]) -> 
 		flex_shrink: cs.number(P::FlexShrink).unwrap_or(1.0),
 		grid_template_rows: tracks(cs.get(P::GridTemplateRows), vp),
 		grid_template_columns: tracks(cs.get(P::GridTemplateColumns), vp),
+		grid_row: grid_placement(cs.get(P::GridRow)),
+		grid_column: grid_placement(cs.get(P::GridColumn)),
 		..Style::DEFAULT
 	}
 }

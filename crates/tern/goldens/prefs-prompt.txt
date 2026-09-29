@@ -1,0 +1,9 @@
+# Settings › Terminal › Prompt: the native prompt switch over the style picker. Every style shows its
+# name over a sample of its prompt (bar and input line, cursor after it), drawn by the terminal's
+# own renderer from the vendored previews; a click picks Starship, which takes the ring and check.
+size 1440 1600
+ready
+prefs terminal
+click ".tn-ps-o[data-style=starship]"
+wait 400
+shot prefs-prompt

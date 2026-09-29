@@ -24,10 +24,57 @@ pub enum Press {
 	Page(i32),
 }
 
+/// Which Option keys act as Alt on macOS.
+///
+/// An Option acting as Alt sends the key ESC-prefixed (Meta); the other
+/// types the layout's characters (`@`, `∫`, dead keys). Off macOS, Alt is
+/// always Alt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OptionAsAlt {
+	/// Both Option keys type characters.
+	Off,
+	/// Both Option keys are Alt.
+	Both,
+	/// Only the left Option key is Alt.
+	Left,
+	/// Only the right Option key is Alt.
+	Right,
+}
+
+impl OptionAsAlt {
+	/// The choice when unset, by keyboard layout id: Alt on the U.S.
+	/// layouts, where Option only reaches rarely typed symbols; typing on
+	/// every other layout (and an unknown one), where it reaches `@`, `[`, `|`.
+	pub fn for_layout(id: Option<&str>) -> Self {
+		match id {
+			Some("com.apple.keylayout.US" | "com.apple.keylayout.USInternational") => Self::Both,
+			_ => Self::Off,
+		}
+	}
+
+	/// Whether the Option key held in `mods` acts as Alt; when both are held
+	/// the right one decides.
+	const fn is_alt(self, mods: Modifiers) -> bool {
+		if !cfg!(any(target_os = "macos", target_os = "ios")) {
+			return mods.alt;
+		}
+		mods.alt
+			&& match self {
+				Self::Off => false,
+				Self::Both => true,
+				Self::Left => !mods.right_alt,
+				Self::Right => mods.right_alt,
+			}
+	}
+}
+
 /// Maps a key press to what the grid does with it. `composing`: an IME
 /// composition is in progress (its keys belong to the input method).
-pub fn press(key: &Key, mods: Modifiers, composing: bool) -> Press {
+/// `option` picks which Option key sends Alt+character instead of typing;
+/// Option still modifies control chords and editing keys either way.
+pub fn press(key: &Key, mods: Modifiers, composing: bool, option: OptionAsAlt) -> Press {
 	let m = term_mods(mods);
+	let alt = option.is_alt(mods);
 	if mods.meta {
 		return match key {
 			Key::Char('c') if !mods.ctrl && !mods.alt && !mods.shift => Press::Copy,
@@ -42,19 +89,25 @@ pub fn press(key: &Key, mods: Modifiers, composing: bool) -> Press {
 	}
 	let send = |code| Press::Send(code, m);
 	// Elsewhere ⌃C is SIGINT, so copy and paste are ⌃⇧C / ⌃⇧V.
-	let shifted_clipboard = !cfg!(target_os = "macos") && mods.ctrl && mods.shift;
+	let shifted_clipboard =
+		!cfg!(any(target_os = "macos", target_os = "ios")) && mods.ctrl && mods.shift;
 	match key {
 		Key::Char('c' | 'C') if shifted_clipboard => Press::Copy,
 		Key::Char('v' | 'V') if shifted_clipboard => Press::App,
 		Key::Char(c) if mods.ctrl => send(TermKey::Char(*c)),
-		// Option+letter is Meta (ESC prefix); Option with digits and
-		// punctuation types the layout's symbols (`@`, `[`, `|`, …).
-		Key::Char(c) if mods.alt && c.is_ascii_alphabetic() => {
-			let shift = if mods.shift { Mods::SHIFT } else { Mods::EMPTY };
+		// Alt+character is the character typed without Option, ESC-prefixed:
+		// a letter keeps Shift for the encoder (`ESC B`), a symbol already
+		// carries it (⌥⇧2 is `ESC @`).
+		Key::Char(c) if alt => {
+			let shift = if mods.shift && c.is_ascii_alphabetic() {
+				Mods::SHIFT
+			} else {
+				Mods::EMPTY
+			};
 			Press::Send(TermKey::Char(c.to_ascii_lowercase()), Mods::ALT | shift)
 		},
 		Key::Char(_) => Press::Text,
-		Key::Space if mods.ctrl || mods.alt => send(TermKey::Char(' ')),
+		Key::Space if mods.ctrl || alt => send(TermKey::Char(' ')),
 		Key::Space => Press::Text,
 		Key::Enter => send(TermKey::Enter),
 		Key::Escape => send(TermKey::Escape),
@@ -82,22 +135,9 @@ pub fn press(key: &Key, mods: Modifiers, composing: bool) -> Press {
 	}
 }
 
-/// [`press`] with Option as Alt: when `option_as_alt`, Option with any
-/// character (digits and punctuation too) sends it ESC-prefixed instead of
-/// typing the layout's symbol.
-pub fn press_with(key: &Key, mods: Modifiers, composing: bool, option_as_alt: bool) -> Press {
-	match key {
-		Key::Char(c) if option_as_alt && mods.alt && !mods.meta && !mods.ctrl && !composing => {
-			let shift = if mods.shift { Mods::SHIFT } else { Mods::EMPTY };
-			Press::Send(TermKey::Char(c.to_ascii_lowercase()), Mods::ALT | shift)
-		},
-		_ => press(key, mods, composing),
-	}
-}
-
-/// The function key number of a macOS virtual key code (F1 stays the
-/// command palette's).
-#[cfg(target_os = "macos")]
+/// The function key number of a macOS virtual key code, which Apple
+/// keyboards on iOS report too (F1 stays the command palette's).
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const fn function_key(code: u16) -> Option<u8> {
 	match code {
 		0x78 => Some(2),
@@ -116,7 +156,7 @@ const fn function_key(code: u16) -> Option<u8> {
 }
 
 /// The function key number of a Windows virtual key code (`VK_F1`…`VK_F12`).
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 #[expect(clippy::cast_possible_truncation, reason = "0x70..=0x7b minus 0x6f fits a u8")]
 const fn function_key(code: u16) -> Option<u8> {
 	if cfg!(windows) && code >= 0x70 && code <= 0x7b {
@@ -167,12 +207,18 @@ mod tests {
 	/// Modifiers from flags.
 	#[expect(clippy::fn_params_excessive_bools, reason = "one flag per modifier key")]
 	const fn mods(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Modifiers {
-		Modifiers { shift, ctrl, alt, meta }
+		Modifiers { shift, ctrl, alt, meta, right_alt: false }
+	}
+
+	/// [`press`] with both Option keys typing characters.
+	fn typing(key: &Key, mods: Modifiers, composing: bool) -> Press {
+		press(key, mods, composing, OptionAsAlt::Off)
 	}
 
 	const NONE: Modifiers = mods(false, false, false, false);
 	const CTRL: Modifiers = mods(false, true, false, false);
 	const ALT: Modifiers = mods(false, false, true, false);
+	const RIGHT_ALT: Modifiers = Modifiers { right_alt: true, ..ALT };
 	const META: Modifiers = mods(false, false, false, true);
 	const SHIFT: Modifiers = mods(true, false, false, false);
 
@@ -180,80 +226,121 @@ mod tests {
 	fn control_and_alt_chords_go_to_the_program() {
 		let ctrl = Mods::CTRL;
 		let alt = Mods::ALT;
-		assert_eq!(press(&Key::Char('c'), CTRL, false), Press::Send(TermKey::Char('c'), ctrl));
-		assert_eq!(press(&Key::Char('`'), CTRL, false), Press::Send(TermKey::Char('`'), ctrl));
-		assert_eq!(press(&Key::Space, CTRL, false), Press::Send(TermKey::Char(' '), ctrl));
-		assert_eq!(press(&Key::Char('b'), ALT, false), Press::Send(TermKey::Char('b'), alt));
+		assert_eq!(typing(&Key::Char('c'), CTRL, false), Press::Send(TermKey::Char('c'), ctrl));
+		assert_eq!(typing(&Key::Char('`'), CTRL, false), Press::Send(TermKey::Char('`'), ctrl));
+		assert_eq!(typing(&Key::Space, CTRL, false), Press::Send(TermKey::Char(' '), ctrl));
+		// Option adds Alt to control chords and word motion whatever it types.
+		let ctrl_alt = mods(false, true, true, false);
 		assert_eq!(
-			press(&Key::Char('b'), mods(true, false, true, false), false),
-			Press::Send(TermKey::Char('b'), alt | Mods::SHIFT)
+			typing(&Key::Char('a'), ctrl_alt, false),
+			Press::Send(TermKey::Char('a'), ctrl | alt)
 		);
-		assert_eq!(press(&Key::Left, ALT, false), Press::Send(TermKey::Char('b'), alt));
-		assert_eq!(press(&Key::Right, ALT, false), Press::Send(TermKey::Char('f'), alt));
+		assert_eq!(typing(&Key::Left, ALT, false), Press::Send(TermKey::Char('b'), alt));
+		assert_eq!(typing(&Key::Right, ALT, false), Press::Send(TermKey::Char('f'), alt));
+	}
+
+	#[test]
+	fn option_as_alt_sends_characters_escape_prefixed() {
+		let both = |key: char, mods| press(&Key::Char(key), mods, false, OptionAsAlt::Both);
+		assert_eq!(both('b', ALT), Press::Send(TermKey::Char('b'), Mods::ALT));
+		assert_eq!(both('2', ALT), Press::Send(TermKey::Char('2'), Mods::ALT));
+		// Shift stays for letters (`ESC B`); a symbol already carries it.
+		let shift_alt = mods(true, false, true, false);
+		assert_eq!(both('b', shift_alt), Press::Send(TermKey::Char('b'), Mods::ALT | Mods::SHIFT));
+		assert_eq!(both('@', shift_alt), Press::Send(TermKey::Char('@'), Mods::ALT));
+		assert_eq!(
+			press(&Key::Space, ALT, false, OptionAsAlt::Both),
+			Press::Send(TermKey::Char(' '), Mods::ALT)
+		);
+		// Composition and ⌘ chords are unaffected.
+		assert_eq!(press(&Key::Char('e'), ALT, true, OptionAsAlt::Both), Press::Text);
+		assert_eq!(
+			press(&Key::Char('k'), mods(false, false, true, true), false, OptionAsAlt::Both),
+			Press::App
+		);
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn only_the_chosen_option_key_is_alt() {
+		let q = |mods, option| press(&Key::Char('q'), mods, false, option);
+		let meta = Press::Send(TermKey::Char('q'), Mods::ALT);
+		assert_eq!(q(ALT, OptionAsAlt::Left), meta);
+		assert_eq!(q(RIGHT_ALT, OptionAsAlt::Left), Press::Text);
+		assert_eq!(q(ALT, OptionAsAlt::Right), Press::Text);
+		assert_eq!(q(RIGHT_ALT, OptionAsAlt::Right), meta);
+		assert_eq!(q(RIGHT_ALT, OptionAsAlt::Both), meta);
+		assert_eq!(q(ALT, OptionAsAlt::Off), Press::Text);
+		assert_eq!(q(RIGHT_ALT, OptionAsAlt::Off), Press::Text);
+		// A typing Option leaves Space to the text input too (⌥Space).
+		assert_eq!(press(&Key::Space, RIGHT_ALT, false, OptionAsAlt::Left), Press::Text);
+	}
+
+	#[test]
+	fn us_layouts_default_to_alt() {
+		assert_eq!(OptionAsAlt::for_layout(Some("com.apple.keylayout.US")), OptionAsAlt::Both);
+		assert_eq!(
+			OptionAsAlt::for_layout(Some("com.apple.keylayout.USInternational")),
+			OptionAsAlt::Both
+		);
+		assert_eq!(OptionAsAlt::for_layout(Some("com.apple.keylayout.German")), OptionAsAlt::Off);
+		assert_eq!(OptionAsAlt::for_layout(None), OptionAsAlt::Off);
 	}
 
 	#[test]
 	fn typing_is_left_to_the_text_input() {
-		assert_eq!(press(&Key::Char('a'), NONE, false), Press::Text);
-		assert_eq!(press(&Key::Char('a'), SHIFT, false), Press::Text);
-		assert_eq!(press(&Key::Space, NONE, false), Press::Text);
-		// Option+digit types the layout's symbol.
-		assert_eq!(press(&Key::Char('2'), ALT, false), Press::Text);
+		assert_eq!(typing(&Key::Char('a'), NONE, false), Press::Text);
+		assert_eq!(typing(&Key::Char('a'), SHIFT, false), Press::Text);
+		assert_eq!(typing(&Key::Space, NONE, false), Press::Text);
 		// While composing, even Enter and arrows belong to the IME.
-		assert_eq!(press(&Key::Enter, NONE, true), Press::Text);
-		assert_eq!(press(&Key::Left, NONE, true), Press::Text);
+		assert_eq!(typing(&Key::Enter, NONE, true), Press::Text);
+		assert_eq!(typing(&Key::Left, NONE, true), Press::Text);
 	}
 
 	#[test]
 	fn editing_and_navigation_keys_are_encoded() {
 		let shift = Mods::SHIFT;
-		assert_eq!(press(&Key::Enter, NONE, false), Press::Send(TermKey::Enter, Mods::EMPTY));
-		assert_eq!(press(&Key::Escape, NONE, false), Press::Send(TermKey::Escape, Mods::EMPTY));
-		assert_eq!(press(&Key::Tab, SHIFT, false), Press::Send(TermKey::Tab, shift));
-		assert_eq!(press(&Key::Backspace, NONE, false), Press::Send(TermKey::Backspace, Mods::EMPTY));
-		assert_eq!(press(&Key::Up, SHIFT, false), Press::Send(TermKey::Up, shift));
-		assert_eq!(press(&Key::PageUp, NONE, false), Press::Send(TermKey::PageUp, Mods::EMPTY));
-		assert_eq!(press(&Key::PageUp, SHIFT, false), Press::Page(1));
-		assert_eq!(press(&Key::PageDown, SHIFT, false), Press::Page(-1));
+		assert_eq!(typing(&Key::Enter, NONE, false), Press::Send(TermKey::Enter, Mods::EMPTY));
+		assert_eq!(typing(&Key::Escape, NONE, false), Press::Send(TermKey::Escape, Mods::EMPTY));
+		assert_eq!(typing(&Key::Tab, SHIFT, false), Press::Send(TermKey::Tab, shift));
+		assert_eq!(
+			typing(&Key::Backspace, NONE, false),
+			Press::Send(TermKey::Backspace, Mods::EMPTY)
+		);
+		assert_eq!(typing(&Key::Backspace, ALT, false), Press::Send(TermKey::Backspace, Mods::ALT));
+		assert_eq!(typing(&Key::Up, SHIFT, false), Press::Send(TermKey::Up, shift));
+		assert_eq!(typing(&Key::PageUp, NONE, false), Press::Send(TermKey::PageUp, Mods::EMPTY));
+		assert_eq!(typing(&Key::PageUp, SHIFT, false), Press::Page(1));
+		assert_eq!(typing(&Key::PageDown, SHIFT, false), Press::Page(-1));
 	}
 
 	#[test]
 	fn command_chords_stay_with_the_app_except_copy_and_line_editing() {
-		assert_eq!(press(&Key::Char('c'), META, false), Press::Copy);
-		assert_eq!(press(&Key::Char('c'), mods(true, false, false, true), false), Press::App);
-		assert_eq!(press(&Key::Char('k'), META, false), Press::App);
-		assert_eq!(press(&Key::Char('v'), META, false), Press::App);
-		assert_eq!(press(&Key::Char('t'), META, true), Press::App);
-		assert_eq!(press(&Key::Left, META, false), Press::Bytes(b"\x01"));
-		assert_eq!(press(&Key::Right, META, false), Press::Bytes(b"\x05"));
-		assert_eq!(press(&Key::Backspace, META, false), Press::Bytes(b"\x15"));
+		assert_eq!(typing(&Key::Char('c'), META, false), Press::Copy);
+		assert_eq!(typing(&Key::Char('c'), mods(true, false, false, true), false), Press::App);
+		assert_eq!(typing(&Key::Char('k'), META, false), Press::App);
+		assert_eq!(typing(&Key::Char('v'), META, false), Press::App);
+		assert_eq!(typing(&Key::Char('t'), META, true), Press::App);
+		assert_eq!(typing(&Key::Left, META, false), Press::Bytes(b"\x01"));
+		assert_eq!(typing(&Key::Right, META, false), Press::Bytes(b"\x05"));
+		assert_eq!(typing(&Key::Backspace, META, false), Press::Bytes(b"\x15"));
 		// ⌥⌘← and ⌃⌘→ are app chords (pane focus, split resizing).
-		assert_eq!(press(&Key::Left, mods(false, false, true, true), false), Press::App);
-		assert_eq!(press(&Key::Right, mods(false, true, false, true), false), Press::App);
-		assert_eq!(press(&Key::Up, META, false), Press::App);
-	}
-
-	#[test]
-	fn option_as_alt_sends_digits_and_punctuation_as_meta() {
-		assert_eq!(press_with(&Key::Char('2'), ALT, false, true), Press::Send(TermKey::Char('2'), Mods::ALT));
-		assert_eq!(press_with(&Key::Char('.'), ALT, false, true), Press::Send(TermKey::Char('.'), Mods::ALT));
-		assert_eq!(press_with(&Key::Char('2'), ALT, false, false), Press::Text);
-		// Composition and ⌘ chords are unaffected.
-		assert_eq!(press_with(&Key::Char('e'), ALT, true, true), Press::Text);
-		assert_eq!(press_with(&Key::Char('k'), mods(false, false, true, true), false, true), Press::App);
+		assert_eq!(typing(&Key::Left, mods(false, false, true, true), false), Press::App);
+		assert_eq!(typing(&Key::Right, mods(false, true, false, true), false), Press::App);
+		assert_eq!(typing(&Key::Up, META, false), Press::App);
 	}
 
 	#[test]
 	fn unknown_platform_keys_are_not_consumed() {
 		// Modifier-only presses arrive as `Other` key codes.
-		assert_eq!(press(&Key::Other(0x38), SHIFT, false), Press::App);
+		assert_eq!(typing(&Key::Other(0x38), SHIFT, false), Press::App);
 	}
 
 	#[cfg(target_os = "macos")]
 	#[test]
 	fn mac_function_keys_are_encoded_except_the_palettes_f1() {
-		assert_eq!(press(&Key::Other(0x60), NONE, false), Press::Send(TermKey::F(5), Mods::EMPTY));
-		assert_eq!(press(&Key::Other(0x6f), NONE, false), Press::Send(TermKey::F(12), Mods::EMPTY));
-		assert_eq!(press(&Key::Other(0x7a), NONE, false), Press::App);
+		assert_eq!(typing(&Key::Other(0x60), NONE, false), Press::Send(TermKey::F(5), Mods::EMPTY));
+		assert_eq!(typing(&Key::Other(0x6f), NONE, false), Press::Send(TermKey::F(12), Mods::EMPTY));
+		assert_eq!(typing(&Key::Other(0x7a), NONE, false), Press::App);
 	}
 }

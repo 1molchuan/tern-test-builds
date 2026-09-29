@@ -1439,8 +1439,8 @@ fn paint_text(cx: &mut Cx<'_, '_>, node: NodeId, m: Affine2, alpha: f32) {
 	let fs = style.font_size();
 	let x = first_length(n, "x", cx.vp[0], fs).unwrap_or(0.0);
 	let y = first_length(n, "y", cx.vp[1], fs).unwrap_or(0.0);
-	let anchor = std::iter::once(node)
-		.chain(doc.ancestors(node))
+	let anchor = doc
+		.inclusive_ancestors(node)
 		.take_while(|&a| a != cx.root)
 		.find_map(|a| attrs::text(doc.node(a), "text-anchor").map(|t| t.into_owned()));
 	let shift = match anchor.as_deref() {

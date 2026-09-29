@@ -1,0 +1,9 @@
+# Compare after a conflict: the disk version beside the buffer, hunk by hunk.
+ready
+file scratch sample.rs split
+file select 0 0
+type "// mine\n"
+file disk "// theirs\nfn main() {}\n"
+file choose compare
+wait 600
+shot file-compare

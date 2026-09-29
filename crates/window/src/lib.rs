@@ -54,6 +54,16 @@
 //!   Headless (and over `--control`), the scenario's `drop TARGET …` plays a
 //!   drag from another app and fails when the target rejects it, `drag-end
 //!   [OP]` ends the document's drag out, and `ctl stats` shows it (`drag`).
+//! - Web views (Electron's `WebContentsView`): an element given a web view slot
+//!   with [`Document::embed_web`](stencil_ui::Document::embed_web) shows a page
+//!   drawn by the system's browser engine; [`DocWindow`] keeps one native web
+//!   view per slot over the element's box (hidden while it is out of sight or
+//!   the app hides it for its overlays), loads, navigates, focuses and destroys
+//!   it, and delivers what the page reports to the element as `WebView`.
+//!   Headless there is no page: `ctl stats` lists the slots (`webviews`:
+//!   element, address, title, box), `tree` marks their elements (`web`), and
+//!   the scenario's `webview SELECTOR title|url|…` plays a page's reports.
+//!   `stencil_kit::browser::BrowserView` is the browser component on top.
 //! - [`System`] is a document's system integration (Electron's `dialog`,
 //!   `shell`, `Notification`, clipboard writes, Dock / taskbar and window
 //!   state, recent documents, `globalShortcut`, `powerSaveBlocker`, accent
@@ -153,10 +163,16 @@
 //! on a Unix-domain socket or a loopback TCP port) takes one command per
 //! line: any scenario command (harness input, the app's world commands),
 //! plus `dump`, `tree`, `pick`, `state`, `stats`, `layers`, `a11y`, `menus`,
-//! `system`, `perf`, `resize`, `thaw` and `quit` ([`control::Control`]).
+//! `system`, `css`, `perf`, `resize`, `thaw`, `quit`, `webcall` (a
+//! [`webcall`] call on an element's native page, answered to the channel)
+//! and `webreports` (what the element's driven page reported lately)
+//! ([`control::Control`]).
 //! Each gets one JSON line back: `{"ok":true,…}` or `{"ok":false,"error":…}`.
 // Unix-domain control sockets on Windows.
 #![cfg_attr(windows, feature(windows_unix_domain_sockets))]
+// Proving the GPU device `Send` (it opens on a worker thread, `live::open_gpu`)
+// walks wgpu's nested hub types deeper than the default limit.
+#![recursion_limit = "256"]
 
 #[cfg(not(target_arch = "wasm32"))]
 mod app;
@@ -185,6 +201,8 @@ mod spelling;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod synth;
 mod system;
+pub mod webcall;
+mod webviews;
 mod window;
 
 use std::sync::Arc;
@@ -210,10 +228,12 @@ pub use stencil_platform::{
 	Rect, Role, RoleItem, SaveDialog, ShareData, ShareMenu, Submenu, SubmenuKind, Tray, UrlScheme,
 	WindowOptions,
 };
+pub use stencil_ui::gfx::RenderOptions;
 use stencil_ui::{HasUi, Ui, color::Rgba, input::InputState, paint};
 pub use system::{Call, System, SystemEvent, associations, set_associations};
+pub use webcall::{WebCalls, WebReport};
 pub use window::DocWindow;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use window::open;
 
 /// The first document's name for the control protocol's `target` command.
@@ -239,7 +259,10 @@ pub trait Doc: HasUi + 'static {
 	fn attached(&mut self, _host: &mut Host) {}
 
 	/// Advances app logic to `now_ms` (app time, ms since start) before the
-	/// document updates. Returns whether the app needs another frame.
+	/// document updates; the document's clock already reads the frame's
+	/// document time. Returns whether the app needs a frame on every refresh;
+	/// a change due later asks for one then instead
+	/// ([`stencil_ui::Document::wake_at`]).
 	fn tick(&mut self, _now_ms: f64) -> bool {
 		false
 	}
@@ -263,6 +286,14 @@ pub trait Doc: HasUi + 'static {
 	/// background propagation). Opaque drivers composite it over white.
 	fn background(&mut self) -> Rgba {
 		paint::canvas_color(self.ui())
+	}
+
+	/// How the document is drawn (anti-aliasing, MSAA) and, in a window,
+	/// presented (vsync, frame latency): the user's rendering settings.
+	/// Read before every frame; a change applies to that frame (headless
+	/// drivers apply the drawing part to their shots and timed frames).
+	fn render_options(&mut self) -> RenderOptions {
+		RenderOptions::default()
 	}
 
 	/// A window or environment event, before it reaches the document
@@ -313,6 +344,19 @@ pub trait Doc: HasUi + 'static {
 	/// color change, changed displays, or a failed [`System`] call (every
 	/// driver; headless through scenario commands).
 	fn system_event(&mut self, _event: &SystemEvent) {}
+
+	/// The calls the app queued on its web views' pages, when it drives
+	/// any: drivers hand them to the pages after every event, wake and
+	/// frame. Headless drivers, which show no pages, answer each with an
+	/// error.
+	fn web_calls(&mut self) -> Option<&mut WebCalls> {
+		None
+	}
+
+	/// Element `node`'s web view told the app something: its native view
+	/// opened, a call's answer, or what its driven page reported on its own
+	/// (every driver).
+	fn web_report(&mut self, _node: stencil_ui::NodeId, _report: WebReport) {}
 }
 
 /// The default [`Doc::update`]: document update, due callbacks, forced

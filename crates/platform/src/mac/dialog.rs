@@ -58,7 +58,11 @@ pub fn open(view: &StencilView, dialog: &OpenDialog) -> DialogId {
 			dialog.directory.as_deref(),
 			dialog.show_hidden,
 		);
-		if files && let Some(types) = extensions(&dialog.filters).as_deref().and_then(content_types) {
+		if files
+			&& let Some(types) = extensions(&dialog.filters)
+				.as_deref()
+				.and_then(content_types)
+		{
 			panel.setAllowedContentTypes(&types);
 		}
 		let view = Weak::from(view);
@@ -112,7 +116,9 @@ pub fn save(view: &StencilView, dialog: &SaveDialog, contents: Option<Contents>)
 		let view = Weak::from(view);
 		let held = Cell::new(Some((panel.clone(), contents)));
 		let handler = RcBlock::new(move |response: NSModalResponse| {
-			let Some((panel, contents)) = held.take() else { return };
+			let Some((panel, contents)) = held.take() else {
+				return;
+			};
 			let path = (response == NSModalResponseOK)
 				.then(|| panel.URL())
 				.flatten()
@@ -143,7 +149,11 @@ pub fn message_box(view: &StencilView, message: &MessageBox) -> DialogId {
 		let labels = if message.buttons.is_empty() {
 			vec![String::from("OK")]
 		} else {
-			message.buttons.iter().map(|label| plain_label(label)).collect()
+			message
+				.buttons
+				.iter()
+				.map(|label| plain_label(label))
+				.collect()
 		};
 		for (index, label) in labels.iter().enumerate() {
 			let button = alert.addButtonWithTitle(&NSString::from_str(label));
@@ -162,7 +172,11 @@ pub fn message_box(view: &StencilView, message: &MessageBox) -> DialogId {
 			alert.setShowsSuppressionButton(true);
 			if let Some(checkbox) = alert.suppressionButton() {
 				checkbox.setTitle(&NSString::from_str(&plain_label(label)));
-				checkbox.setState(if *checked { NSControlStateValueOn } else { NSControlStateValueOff });
+				checkbox.setState(if *checked {
+					NSControlStateValueOn
+				} else {
+					NSControlStateValueOff
+				});
 			}
 		}
 		let view = Weak::from(view);
@@ -188,7 +202,9 @@ pub fn message_box(view: &StencilView, message: &MessageBox) -> DialogId {
 fn present(view: &StencilView, show: impl FnOnce(&StencilView, &NSWindow) + 'static) {
 	let bound = MainThreadBound::new((Weak::from(view), show), view.mtm());
 	DispatchQueue::main().exec_async(move || {
-		let Some(mtm) = MainThreadMarker::new() else { return };
+		let Some(mtm) = MainThreadMarker::new() else {
+			return;
+		};
 		let (view, show) = bound.into_inner(mtm);
 		if let Some(view) = view.load()
 			&& view.is_attached()
@@ -209,7 +225,9 @@ fn deliver(view: &Weak<StencilView>, id: DialogId, result: DialogResult) {
 /// Writes `contents` to `path` on a background thread, then delivers
 /// [`DialogResult::Written`] on the main thread.
 fn write_file(view: Weak<StencilView>, id: DialogId, path: PathBuf, contents: Contents) {
-	let Some(mtm) = MainThreadMarker::new() else { return };
+	let Some(mtm) = MainThreadMarker::new() else {
+		return;
+	};
 	let view = MainThreadBound::new(view, mtm);
 	thread::spawn(move || {
 		let result = std::fs::write(&path, &contents)
@@ -298,7 +316,12 @@ const fn style(kind: MessageKind) -> NSAlertStyle {
 
 /// The chosen button of `count` for an alert's `response`; any other end of
 /// the sheet (the window closing) picks `cancel`, else `default`.
-fn button_for(response: NSModalResponse, count: usize, default: usize, cancel: Option<usize>) -> usize {
+fn button_for(
+	response: NSModalResponse,
+	count: usize,
+	default: usize,
+	cancel: Option<usize>,
+) -> usize {
 	usize::try_from(response - FIRST_BUTTON)
 		.ok()
 		.filter(|&index| index < count)
@@ -326,7 +349,10 @@ mod tests {
 	fn filter(extensions: &[&str]) -> FileFilter {
 		FileFilter {
 			name:       String::from("Files"),
-			extensions: extensions.iter().map(|&extension| extension.to_owned()).collect(),
+			extensions: extensions
+				.iter()
+				.map(|&extension| extension.to_owned())
+				.collect(),
 		}
 	}
 

@@ -39,16 +39,15 @@ pub(super) const fn bubbles(kind: EventKind) -> bool {
 /// on each ancestor, until one stops propagation. All handlers of one node run
 /// even when an earlier one stops (DOM `stopPropagation`). Nodes removed by an
 /// earlier handler are skipped. Returns whether any handler ran.
-pub(super) fn dispatch<A: 'static>(app: &mut A, ui_of: UiOf<A>, event: &mut Event) -> bool {
+pub fn dispatch<A: 'static>(app: &mut A, ui_of: UiOf<A>, event: &mut Event) -> bool {
 	let path: SmallVec<[NodeId; 32]> = {
 		let doc: &Document = ui_of(app);
 		if !doc.contains(event.target) {
 			return false;
 		}
+		event.time = doc.input.time.unwrap_or(doc.now);
 		if bubbles(event.kind) {
-			std::iter::once(event.target)
-				.chain(doc.ancestors(event.target))
-				.collect()
+			doc.inclusive_ancestors(event.target).collect()
 		} else {
 			smallvec::smallvec![event.target]
 		}

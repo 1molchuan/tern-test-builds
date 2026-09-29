@@ -1,0 +1,573 @@
+//! Headless gallery of every TSP kind: one surface document, fed to a
+//! `stencil-term` screen as real protocol bytes (open, program palette, blob,
+//! frame), drawn twice side by side — Tern's theme on the left, omp's
+//! default palette (`omp-palette.json`, "Use program colors") on the right —
+//! and rendered offscreen in the light and then the dark theme →
+//! `target/surface-gallery-light.png` and `target/surface-gallery-dark.png`.
+//!
+//! `cargo run -p stencil-surface --example surface-gallery`.
+
+use std::{
+	fmt::Write as _,
+	path::{Path, PathBuf},
+};
+
+use base64::Engine as _;
+use serde_json::{Value, json};
+use sha2::Digest as _;
+use stencil_kit::Theme;
+use stencil_surface::{Chat, Env, Hosts, View};
+use stencil_term::{Config, Screen};
+use stencil_ui::{HasUi, Tag, Ui, color::Rgba8, gfx};
+
+/// Page width in CSS px.
+const WIDTH: u32 = 1960;
+/// Device pixels per CSS px.
+const SCALE: f32 = 2.0;
+/// Terminal font size and cell (Berkeley Mono advances 0.6 em).
+const FONT: f32 = 12.5;
+/// The terminal cell (w, h) in px.
+const CELL: (f32, f32) = (7.5, 18.0);
+
+/// The gallery app.
+struct App {
+	/// Its UI.
+	ui: Ui<Self>,
+}
+
+impl HasUi for App {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
+/// The page around the pane: a panel-coloured pane with the three hosts.
+const PAGE_CSS: &str = "
+body{margin:0;background:var(--page);display:flex;align-items:flex-start}
+.gal{flex:1;min-width:0}
+.gal{position:relative;margin:16px;padding:14px \
+                        18px;border-radius:var(--r-panel);background:var(--panel);box-shadow:0 0 \
+                        0 1px var(--l1)}
+.gal-dock{margin-top:10px;padding-top:8px;box-shadow:inset 0 1px 0 var(--l1)}
+.gal-layer{position:absolute;inset:0;pointer-events:none}
+";
+
+fn main() {
+	let gpu = gfx::Gpu::new().expect("a GPU");
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
+	let mut screen = Screen::with_config(120, 40, Config { surfaces: true, ..Config::default() });
+	screen.set_surface_clock(1_000);
+	feed(&mut screen);
+	let mut app = App { ui: Ui::new() };
+	let ui = &mut app.ui;
+	stencil_kit::install(ui);
+	let (name, css) = stencil_termview::SHEET;
+	assert!(ui.add_sheet(name, css, 10_100).is_empty());
+	stencil_surface::add_sheets(ui);
+	assert!(ui.add_sheet("gallery.css", PAGE_CSS, stencil_surface::END_LINE).is_empty());
+	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
+	ui.set_viewport(WIDTH as f32, 2400.0, SCALE);
+	let body = ui.body();
+	// Left: Tern's theme; right: the program palette.
+	let mut views = Vec::new();
+	let mut panes = Vec::new();
+	for program_colors in [false, true] {
+		let pane = ui.create(Tag::Div);
+		ui.add_class(pane, "gal");
+		ui.append(body, pane);
+		let host = |ui: &mut Ui<App>, class: &str| {
+			let el = ui.create(Tag::Div);
+			ui.add_class(el, class);
+			ui.append(pane, el);
+			el
+		};
+		let hosts = Hosts {
+			main:  host(ui, "gal-main"),
+			dock:  host(ui, "gal-dock"),
+			layer: host(ui, "gal-layer"),
+		};
+		views.push((View::mount(ui, hosts), program_colors));
+		panes.push(pane);
+	}
+	for (theme, now) in [(Theme::Light, 0.0), (Theme::Dark, 10_000.0)] {
+		theme.apply(&mut app.ui);
+		let surface = screen
+			.surfaces()
+			.live()
+			.expect("the gallery surface is live");
+		let mut height = 0.0_f32;
+		for (view, program_colors) in &mut views {
+			let env = Env {
+				surfaces: screen.surfaces(),
+				dark: theme == Theme::Dark,
+				reduce_motion: false,
+				program_colors: *program_colors,
+				font: FONT,
+				cell: CELL,
+				now,
+				viewport: None,
+				visible: true,
+				sized_headings: false,
+				split_diffs: false,
+				fold_work: false,
+				chat: Chat::Reader,
+			};
+			// Twice: the second pass fits what the first laid out.
+			view.sync(&mut app.ui, surface, &env);
+			app.ui.update(now);
+			view.sync(&mut app.ui, surface, &env);
+			view.tick(&mut app.ui, now + 1_500.0);
+			height = height.max(view.height(&mut app.ui));
+		}
+		app.ui.update(now);
+		let tallest = panes
+			.iter()
+			.map(|&p| app.ui.rect(p))
+			.max_by(|a, b| (a.y + a.h).total_cmp(&(b.y + b.h)));
+		let page = tallest.expect("two panes");
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "page height in px"
+		)]
+		let h = (page.y + page.h + 16.0).ceil() as u32;
+		#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
+		app.ui.set_viewport(WIDTH as f32, h as f32, SCALE);
+		let path = out.join(format!("surface-gallery-{}.png", theme.name()));
+		shoot(&mut app, &gpu, &mut renderer, (WIDTH, h), now, &path);
+		println!("{} (main {height:.0}px): {}", theme.name(), path.display());
+	}
+}
+
+/// Lets transitions finish, settles highlighting, writes the frame.
+fn shoot(
+	app: &mut App,
+	gpu: &gfx::Gpu,
+	renderer: &mut gfx::Renderer,
+	size: (u32, u32),
+	now: f64,
+	path: &Path,
+) {
+	if stencil_kit::highlight::settle() {
+		app.ui.update(now);
+		stencil_ui::run_callbacks(app);
+	}
+	let ui = &mut app.ui;
+	ui.update(now + 1_500.0);
+	ui.scene(gpu, renderer);
+	let canvas = stencil_ui::paint::canvas_color(ui);
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		clippy::cast_precision_loss,
+		reason = "scale 2"
+	)]
+	let px = |css: u32| (css as f32 * SCALE) as u32;
+	let scene = ui.scene(gpu, renderer).clone();
+	let image = renderer.render_to_image(
+		gpu,
+		&scene,
+		&mut ui.glyph_source(),
+		px(size.0),
+		px(size.1),
+		SCALE,
+		canvas,
+	);
+	image.save_png(path).expect("write png");
+}
+
+/// One TSP message as APC bytes.
+fn apc(verb: &str, params: &str, body: &str) -> Vec<u8> {
+	format!("\x1b_tsp;{verb};{params}{body}\x1b\\").into_bytes()
+}
+
+/// Opens the surface, uploads the image blob and sends the document.
+fn feed(screen: &mut Screen) {
+	screen.feed(&apc(
+		"o",
+		"",
+		&json!({"id": "s1", "mode": "inline", "role": "omp.session"}).to_string(),
+	));
+	screen.feed(&apc("t", "", include_str!("omp-palette.json")));
+	let png = picture();
+	let id = sha2::Sha256::digest(&png)
+		.iter()
+		.fold(String::new(), |mut out, b| {
+			let _ = write!(out, "{b:02x}");
+			out
+		});
+	let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+	screen.feed(&apc("b", &format!("id={id};mime=image/png;"), &b64));
+	let nodes = [transcript(&id), dock(), layer()];
+	let frame = json!({"sf": "s1", "s": 1, "ops": [
+		["add", "main", "s1", null, nodes[0]],
+		["add", "dock", "s1", null, nodes[1]],
+		["add", "layer", "s1", null, nodes[2]],
+		["focus", "ed"],
+	]});
+	screen.feed(&apc("f", "", &frame.to_string()));
+	// Every node landed (a rejected op would leave its subtree out).
+	let doc = screen
+		.surfaces()
+		.live()
+		.expect("the gallery surface is live")
+		.doc();
+	let mut ids = Vec::new();
+	for node in &nodes {
+		collect_ids(node, &mut ids);
+	}
+	let missing: Vec<&String> = ids.iter().filter(|id| doc.get(id).is_none()).collect();
+	assert!(missing.is_empty(), "rejected nodes: {missing:?}");
+}
+
+/// Every node id in wire subtree `node`.
+fn collect_ids(node: &Value, out: &mut Vec<String>) {
+	if let Some(id) = node["id"].as_str() {
+		out.push(id.to_owned());
+	}
+	for child in node["c"].as_array().into_iter().flatten() {
+		collect_ids(child, out);
+	}
+}
+
+/// A 96×64 gradient PNG for the `image` kind.
+fn picture() -> Vec<u8> {
+	let (w, h) = (96_u32, 64_u32);
+	let pixels: Vec<Rgba8> = (0..h)
+		.flat_map(|y| {
+			(0..w).map(move |x| {
+				#[expect(clippy::cast_possible_truncation, reason = "values below 256")]
+				Rgba8::new((68 + x * 120 / w) as u8, (108 + y * 100 / h) as u8, 255, 255)
+			})
+		})
+		.collect();
+	let mut out = Vec::new();
+	stencil_image::encode_png(w, h, &pixels, &mut out).expect("encode png");
+	out
+}
+
+/// A node.
+fn n(id: &str, k: &str, p: &Value, c: &[Value]) -> Value {
+	json!({"id": id, "k": k, "p": p, "c": c})
+}
+
+/// A span.
+fn s(t: &str, style: &str) -> Value {
+	json!({"t": t, "s": style})
+}
+
+/// `main`: the transcript, one block per family of kinds.
+fn transcript(blob: &str) -> Value {
+	let bash = "\x1b[1m$ cango test -p stencil-surface\x1b[0m\r\n   Compiling stencil-surface \
+	            v0.1.0\r\n\x1b[32m    Finished\x1b[0m `test` profile in 4.21s\r\n     Running \
+	            unittests src/lib.rs\r\n\r\nrunning 24 tests\r\ntest \
+	            text::tests::middle_drops_whole_directories ... \x1b[32mok\x1b[0m\r\ntest \
+	            clock::tests::countdown ... \x1b[32mok\x1b[0m\r\n\r\ntest result: \
+	            \x1b[32mok\x1b[0m. 24 passed; 0 failed\r\n";
+	let long = (1..=14).fold(String::new(), |mut out, i| {
+		let _ = write!(out, "\x1b[36m{i:>3}\x1b[0m  building step {i} of 14\r\n");
+		out
+	});
+	let diff = "--- a/crates/term/src/cell.rs\n+++ b/crates/term/src/cell.rs\n@@ -412,7 +412,9 @@ \
+	            pub struct Line {\n \tpub cells: Vec<Cell>,\n \tpub wrapped: bool,\n-\tpub prompt: \
+	            Prompt,\n+\tpub prompt: Prompt,\n+\t/// The surface anchored on this row.\n+\tpub \
+	            surface: Option<SurfaceId>,\n }\n \n impl Line {\n";
+	let code = "pub fn truncate(spans: &[Span], max: usize, mode: Truncate) -> Vec<Span> {\n\tlet \
+	            total = width(spans);\n\tif total <= max {\n\t\treturn \
+	            spans.to_vec();\n\t}\n\tcut(spans, max, mode)\n}";
+	n("main", "col", &json!({}), &[
+		n(
+			"welcome",
+			"card",
+			&json!({"role": "omp.welcome", "head": [s("omp", "strong"), s("  v14.2.0 · native surfaces", "muted")]}),
+			&[n(
+				"w1",
+				"text",
+				&json!({"spans": [s("Every block below is a TSP node Tern lays out, draws and animates. ", ""), s("crates/tern/SURFACE_PROTOCOL.md", "path")]}),
+				&[],
+			)],
+		),
+		n("u1", "card", &json!({"role": "omp.user", "tone": "user", "key": "u1"}), &[n(
+			"u1md",
+			"md",
+			&json!({"text": "Render **every kind** in both themes and show me the gallery."}),
+			&[],
+		)]),
+		n("a1", "col", &json!({"role": "omp.assistant", "gap": "sm"}), &[
+			n(
+				"a1md",
+				"md",
+				&json!({"stream": true, "text": "## Plan\n\nThe view diffs the document by **subtree stamps**:\n\n1. walk only changed subtrees\n2. patch nodes whose `version` moved\n3. fit truncation and clamps after layout\n\nInline math like $e^{i\\pi}+1=0$ typesets natively, and streaming re-parses only the open tail"}),
+				&[],
+			),
+			n(
+				"a1math",
+				"math",
+				&json!({"display": true, "text": "\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}"}),
+				&[],
+			),
+		]),
+		n(
+			"th",
+			"section",
+			&json!({"role": "omp.thinking", "collapsible": true, "head": [s("Thinking", "thinkingText")]}),
+			&[
+				n("thr", "row", &json!({"gap": "sm"}), &[
+					n(
+						"thsp",
+						"spinner",
+						&json!({"style": "starburst", "label": [s("reasoning about layout", "muted")]}),
+						&[],
+					),
+					n("thrate", "rate", &json!({"value": 42.5, "unit": "tok/s"}), &[]),
+				]),
+				n(
+					"tht",
+					"text",
+					&json!({"text": "The card clamps its body to the preview and fades the last lines; a click shows everything."}),
+					&[],
+				),
+			],
+		),
+		n(
+			"t1",
+			"card",
+			&json!({"role": "omp.tool.bash", "status": "running", "tone": "pending", "head": "t1h", "key": "t1"}),
+			&[
+				n("t1h", "row", &json!({"gap": "sm", "align": "baseline"}), &[
+					n(
+						"t1ht",
+						"text",
+						&json!({"spans": [s("Bash", "toolTitle"), s("  cango test -p stencil-surface", "mono muted")], "lines": 1, "grow": 1}),
+						&[],
+					),
+					n("t1e", "elapsed", &json!({"age": 4_210}), &[]),
+				]),
+				n(
+					"t1o",
+					"ansi",
+					&json!({"text": bash, "follow": true, "role": "omp.tool.bash.output"}),
+					&[],
+				),
+			],
+		),
+		n(
+			"t2",
+			"card",
+			&json!({"role": "omp.tool.bash", "status": "done", "tone": "success", "head": [s("Build", "toolTitle"), s("  14 steps", "muted")], "collapsible": true, "collapsed": true, "preview": {"lines": 4}, "key": "t2"}),
+			&[n("t2o", "ansi", &json!({"text": long}), &[])],
+		),
+		n(
+			"t3",
+			"card",
+			&json!({"role": "omp.tool.edit", "status": "done", "tone": "success", "inset": true, "head": [s("Edit ", "toolTitle"), s("crates/term/src/cell.rs", "path"), s("  +2 −1", "mono muted")]}),
+			&[n("t3d", "diff", &json!({"text": diff, "path": "crates/term/src/cell.rs"}), &[])],
+		),
+		n(
+			"t4",
+			"card",
+			&json!({"role": "omp.tool.read", "status": "done", "tone": "success", "inset": true, "head": [s("Read ", "toolTitle"), s("crates/surface/src/text.rs", "path"), s(":181", "muted")]}),
+			&[n(
+				"t4c",
+				"code",
+				&json!({"text": code, "lang": "rust", "start": 181, "numbers": true, "marks": [{"line": 183, "tone": "warning"}, {"line": 186, "tone": "error"}]}),
+				&[],
+			)],
+		),
+		n(
+			"t5",
+			"card",
+			&json!({"role": "omp.tool.task", "status": "error", "tone": "error", "head": [s("Task ", "toolTitle"), s("inspect data kinds", "muted")]}),
+			&[
+				n(
+					"t5kv",
+					"kv",
+					&json!({"items": [{"k": "model", "v": [s("claude-opus", "accent")]}, {"k": "tokens", "v": [s("18,204", "num")]}, {"k": "cost", "v": "$0.42"}]}),
+					&[],
+				),
+				n(
+					"t5tb",
+					"table",
+					&json!({
+					"cols": [{"id": "name", "head": "Crate", "priority": 3, "grow": 1}, {"id": "loc", "head": "Lines", "align": "end", "priority": 2}, {"id": "desc", "head": "What", "priority": 1, "grow": 2}],
+					"rows": [
+						{"id": "r1", "cells": {"name": [s("stencil-term", "path")], "loc": "18 204", "desc": "the terminal core"}},
+						{"id": "r2", "cells": {"name": [s("stencil-surface", "path")], "loc": "6 480", "desc": "TSP documents as DOM"}},
+						{"id": "r3", "cells": {"name": [s("stencil-termview", "path")], "loc": "2 510", "desc": "grids on stencil-ui"}},
+					]}),
+					&[],
+				),
+				n(
+					"t5tr",
+					"tree",
+					&json!({"nodes": [
+						{"id": "src", "label": "src", "icon": "folder", "open": true, "children": [
+							{"id": "kinds", "label": "kinds", "icon": "folder", "open": false, "children": [{"id": "k1", "label": "layout.rs", "icon": "file"}]},
+							{"id": "view", "label": [s("view.rs", "path")], "icon": "file"},
+						]},
+						{"id": "styles", "label": "styles", "icon": "folder"},
+					]}),
+					&[],
+				),
+			],
+		),
+		n("chips", "row", &json!({"gap": "sm", "wrap": true}), &[
+			n("b1", "badge", &json!({"text": "neutral"}), &[]),
+			n("b2", "badge", &json!({"text": "accent", "tone": "accent"}), &[]),
+			n("b3", "badge", &json!({"text": "success", "tone": "success"}), &[]),
+			n("b4", "badge", &json!({"text": "warning", "tone": "warning"}), &[]),
+			n("b5", "badge", &json!({"text": "error", "tone": "error"}), &[]),
+			n("b6", "badge", &json!({"text": "pending", "tone": "pending"}), &[]),
+			n("k1", "kbd", &json!({"keys": ["ctrl", "o"]}), &[]),
+			n("k2", "kbd", &json!({"keys": ["cmd", "shift", "p"]}), &[]),
+			n("i1", "icon", &json!({"name": "terminal", "aria": "Terminal"}), &[]),
+			n("i2", "icon", &json!({"name": "status.success", "tone": "success"}), &[]),
+			n("i3", "icon", &json!({"name": "branch"}), &[]),
+		]),
+		n("motion", "row", &json!({"gap": "lg", "wrap": true}), &[
+			n("sp1", "spinner", &json!({"style": "dots", "label": "dots"}), &[]),
+			n(
+				"sp2",
+				"spinner",
+				&json!({"style": "braille", "label": "braille", "tone": "success"}),
+				&[],
+			),
+			n("sp3", "spinner", &json!({"style": "orbit", "label": "orbit"}), &[]),
+			n("sh1", "shimmer", &json!({"text": "Working on it…"}), &[]),
+			n("el1", "elapsed", &json!({"age": 245_000, "format": "short"}), &[]),
+			n("el2", "elapsed", &json!({"age": 1_840, "stopped": 1_840}), &[]),
+			n("el3", "elapsed", &json!({"age": -90_000, "format": "clock"}), &[]),
+			n("rt1", "rate", &json!({"value": 1234, "unit": "tok"}), &[]),
+		]),
+		n("bars", "col", &json!({"gap": "xs"}), &[
+			n("pg1", "progress", &json!({"value": 0.62, "label": "62% · indexing"}), &[]),
+			n("pg2", "progress", &json!({"value": null, "label": "waiting", "tone": "info"}), &[]),
+		]),
+		n("pick", "card", &json!({"head": [s("Model", "strong")]}), &[
+			n(
+				"tabs",
+				"tabs",
+				&json!({"items": [{"id": "all", "label": "All"}, {"id": "fav", "label": "Favourites"}, {"id": "recent", "label": "Recent"}], "active": "all"}),
+				&[],
+			),
+			n("ls", "list", &json!({"selected": "m2", "filter": "op"}), &[
+				n(
+					"m1",
+					"item",
+					&json!({"label": "claude-opus-4", "detail": "anthropic", "icon": "sparkle", "hint": ["cmd", "1"]}),
+					&[],
+				),
+				n(
+					"m2",
+					"item",
+					&json!({"label": "gpt-5-omp", "detail": "openai", "icon": "sparkle", "value": [s("128k", "muted")]}),
+					&[],
+				),
+				n(
+					"m3",
+					"item",
+					&json!({"label": "local-llama", "detail": "offline", "disabled": true}),
+					&[],
+				),
+			]),
+		]),
+		n("misc", "col", &json!({"gap": "sm"}), &[
+			n("rl", "rule", &json!({"label": "Earlier"}), &[]),
+			n(
+				"tx1",
+				"text",
+				&json!({"spans": [s("Edited ", "muted"), s("crates/termview/src/segments/anchor/layout.rs", "path")], "wrap": "none", "truncate": "middle", "max": {"w": "40ch"}}),
+				&[],
+			),
+			n(
+				"tx2",
+				"text",
+				&json!({"text": "A long paragraph clamped to two lines: the terminal owns wrapping, so the program never measures text, never learns the width in cells and never repaints on resize.", "lines": 2, "max": {"w": "60ch"}}),
+				&[],
+			),
+			n("sp", "spacer", &json!({"size": "sm"}), &[]),
+			n("img", "image", &json!({"blob": blob, "alt": "A gradient", "w": 96, "h": 64}), &[]),
+			n(
+				"rows",
+				"rows",
+				&json!({"cols": 40, "lines": ["\x1b[7m legacy \x1b[0m pre-rendered row", "\x1b[33m⚠\x1b[0m fallback content"]}),
+				&[],
+			),
+		]),
+	])
+}
+
+/// `dock`: working row, editor, status line.
+fn dock() -> Value {
+	n("dock", "col", &json!({"gap": "xs"}), &[
+		n("work", "row", &json!({"gap": "sm", "role": "omp.working"}), &[
+			n("wsp", "spinner", &json!({"style": "braille"}), &[]),
+			n(
+				"wsh",
+				"shimmer",
+				&json!({"spans": [s("Rendering the gallery", "")], "mode": "classic"}),
+				&[],
+			),
+			n("wel", "elapsed", &json!({"age": 12_300}), &[]),
+		]),
+		n(
+			"ed",
+			"editor",
+			&json!({
+				"text": "Explain @crates/surface/src/view.rs and /review it",
+				"cursor": 50, "anchor": null,
+				"decor": [{"from": 8, "to": 35, "s": "accent"}, {"from": 40, "to": 47, "s": "info"}],
+				"ghost": " for virtualization",
+				"prompt": [s("❯ ", "accent")],
+				"mode": "INSERT",
+			}),
+			&[],
+		),
+		n("st", "status", &json!({"role": "omp.status"}), &[
+			n(
+				"sg1",
+				"seg",
+				&json!({"spans": [s("claude-opus", "statusLineModel")], "icon": "sparkle", "priority": 9}),
+				&[],
+			),
+			n(
+				"sg2",
+				"seg",
+				&json!({"spans": [s("~/work/stencil", "statusLinePath")], "icon": "folder", "priority": 5}),
+				&[],
+			),
+			n(
+				"sg3",
+				"seg",
+				&json!({"spans": [s("main", "statusLineGitClean")], "icon": "branch", "priority": 4}),
+				&[],
+			),
+			n(
+				"sg4",
+				"seg",
+				&json!({"spans": [s("42%", "statusLineContext")], "side": "right", "priority": 7}),
+				&[],
+			),
+			n(
+				"sg5",
+				"seg",
+				&json!({"spans": [s("$0.42", "statusLineCost")], "side": "right", "priority": 3}),
+				&[],
+			),
+		]),
+	])
+}
+
+/// `layer`: an autocomplete overlay at the editor caret and a toast.
+fn layer() -> Value {
+	n("layer", "col", &json!({}), &[
+		n("ac", "overlay", &json!({"anchor": {"caret": "ed"}, "size": "sm", "head": "Commands"}), &[
+			n("acl", "list", &json!({"selected": "c1", "filter": "rev"}), &[
+				n("c1", "item", &json!({"label": "/review", "detail": "review the working tree"}), &[]),
+				n("c2", "item", &json!({"label": "/revert", "detail": "undo the last edit"}), &[]),
+			]),
+		]),
+		n("tst", "toast", &json!({"text": "Copied path", "sub": "crates/surface/src/view.rs"}), &[]),
+	])
+}

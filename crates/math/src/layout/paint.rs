@@ -34,6 +34,11 @@ pub(super) fn paint(formula: &MathBox) -> Math {
 			Item::Frame { rect, stroke, color } => {
 				rect_path(&mut shape_for(&mut frames, *color, Paint::Stroke(*stroke)).d, rect);
 			},
+			Item::Line { from, to, stroke, color } => {
+				let d = &mut shape_for(&mut frames, *color, Paint::Stroke(*stroke)).d;
+				command(d, 'M', &[from.0, from.1]);
+				command(d, 'L', &[to.0, to.1]);
+			},
 		}
 	}
 	let mut shapes = backgrounds;

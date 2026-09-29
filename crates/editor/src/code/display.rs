@@ -1,0 +1,749 @@
+//! The display map: document lines ↔ visual rows ↔ cells.
+//!
+//! Without wrap a line is one row and row ↔ line is the identity. With
+//! wrap, a [`WrapMap`] counts rows per line and [`wrap::rows`] finds where
+//! a line's rows start. Positions on screen are (visual row, display
+//! column): a row's display column 0 is its left edge, its continuation
+//! indent is added, and the cells within come from [`cells`].
+//!
+//! Every query takes the document text; line text is borrowed from the
+//! rope (it nearly always sits in one leaf). Lines longer than
+//! [`limits::COLUMN_INDEX_BYTES`] never get copied whole on a query: a
+//! [`ColumnIndex`] (built on first need, kept for a handful of lines)
+//! starts every walk at a checkpoint and only the window from it is read,
+//! and their wrap rows are measured on a worker and kept the same way.
+//!
+//! An inline view (a code block inside rendered Markdown) maps only the
+//! document lines of its range; line numbers stay document lines.
+//!
+//! **Phantom rows.** Rows can sit above a document line without being part
+//! of the text (an inline git diff's deleted lines): [`Phantoms`] keeps
+//! them sparsely, as (line, rows) pairs in line order with running totals,
+//! so a text without them pays nothing, and every row ↔ line query adds
+//! one binary search over the pairs to the wrap map's. [`DisplayMap::row_of`]
+//! and [`DisplayMap::line_of`] keep meaning the text's rows (a phantom row
+//! reads as its line's first text row); [`DisplayMap::slot`] tells them
+//! apart, and [`DisplayMap::top_of`] / [`DisplayMap::span_of`] count a
+//! line's rows from its first phantom, which is what the scroll anchor
+//! names.
+
+use std::{borrow::Cow, ops::Range};
+
+use stencil_textbuf::Rope;
+
+use super::{
+	cells::{self, ColumnIndex},
+	wrap::{self, RowStart, WrapMap},
+};
+use crate::limits;
+
+/// Long lines whose column index or wrap rows are kept.
+const KEEP: usize = 16;
+
+/// A few per-line values for long lines, most recently used last.
+#[derive(Debug)]
+struct Keep<T> {
+	/// (document line, value).
+	items: Vec<(usize, T)>,
+}
+
+impl<T> Default for Keep<T> {
+	fn default() -> Self {
+		Self { items: Vec::new() }
+	}
+}
+
+impl<T> Keep<T> {
+	/// The value for `line`.
+	fn get(&self, line: usize) -> Option<&T> {
+		self.items.iter().find(|(l, _)| *l == line).map(|(_, v)| v)
+	}
+
+	/// Stores `value` for `line`, dropping the least recently stored past
+	/// [`KEEP`].
+	fn put(&mut self, line: usize, value: T) {
+		self.items.retain(|(l, _)| *l != line);
+		if self.items.len() == KEEP {
+			self.items.remove(0);
+		}
+		self.items.push((line, value));
+	}
+
+	/// Lines `at..at + removed` became `inserted` lines: their values go,
+	/// later lines shift.
+	fn splice(&mut self, at: usize, removed: usize, inserted: usize) {
+		self.items.retain(|(l, _)| *l < at || *l >= at + removed);
+		for (l, _) in &mut self.items {
+			if *l >= at + removed {
+				*l = *l + inserted - removed;
+			}
+		}
+	}
+
+	/// Forgets everything.
+	fn clear(&mut self) {
+		self.items.clear();
+	}
+}
+
+/// Phantom rows above document lines (see the module docs).
+#[derive(Debug, Default)]
+struct Phantoms {
+	/// (document line, rows above it), by line, no line twice, no zero rows.
+	at:     Vec<(usize, u32)>,
+	/// Rows of the pairs before each index (`at.len() + 1` entries).
+	before: Vec<u64>,
+}
+
+impl Phantoms {
+	/// Total phantom rows.
+	fn total(&self) -> u64 {
+		self.before.last().copied().unwrap_or(0)
+	}
+
+	/// The phantoms of `(line, rows)` pairs in line order (zero counts
+	/// skipped, a line named twice adds up).
+	fn build(rows: impl IntoIterator<Item = (usize, u32)>) -> Self {
+		let mut at: Vec<(usize, u32)> = Vec::new();
+		for (line, n) in rows {
+			if n == 0 {
+				continue;
+			}
+			match at.last_mut() {
+				Some(last) if last.0 == line => last.1 += n,
+				_ => at.push((line, n)),
+			}
+		}
+		let mut before = Vec::with_capacity(at.len() + 1);
+		let mut sum = 0u64;
+		before.push(0);
+		for &(_, n) in &at {
+			sum += u64::from(n);
+			before.push(sum);
+		}
+		Self { at, before }
+	}
+
+	/// Phantom rows above lines before `line`, and above `line` itself.
+	fn upto(&self, line: usize) -> (u64, u32) {
+		let i = self.at.partition_point(|&(l, _)| l < line);
+		let own = self.at.get(i).filter(|&&(l, _)| l == line).map_or(0, |&(_, n)| n);
+		(self.before.get(i).copied().unwrap_or(0), own)
+	}
+}
+
+/// What a visual row shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+	/// Row `sub` of document line `line`'s text.
+	Text(usize, u32),
+	/// Phantom row `k` above document line `line`.
+	Phantom(usize, u32),
+}
+
+/// The display map (see the module docs).
+#[derive(Debug)]
+pub struct DisplayMap {
+	/// Row counts per line while wrapping.
+	wrap:    Option<WrapMap>,
+	/// The wrap width in cells (0: no wrap).
+	width:   u32,
+	/// Tab stops every this many cells.
+	tab:     u32,
+	/// Continuation rows of `key: value` lines hang under the value.
+	hang:    bool,
+	/// The document lines shown.
+	lines:   Range<usize>,
+	/// Column indexes of long lines.
+	columns: Keep<ColumnIndex>,
+	/// Row starts of long wrapped lines.
+	starts:  Keep<Vec<RowStart>>,
+	/// Row starts of the last short line asked for.
+	scratch: Vec<RowStart>,
+	/// The line `scratch` holds.
+	cached:  Option<usize>,
+	/// Phantom rows.
+	phantoms: Phantoms,
+}
+
+impl DisplayMap {
+	/// A map of document lines `lines`, unwrapped, with tab stops every
+	/// `tab` cells.
+	pub fn new(lines: Range<usize>, tab: u32) -> Self {
+		Self {
+			wrap: None,
+			width: 0,
+			tab: tab.max(1),
+			hang: false,
+			lines,
+			columns: Keep::default(),
+			starts: Keep::default(),
+			scratch: Vec::with_capacity(64),
+			cached: None,
+			phantoms: Phantoms::default(),
+		}
+	}
+
+	/// The document lines shown.
+	pub fn lines(&self) -> Range<usize> {
+		self.lines.clone()
+	}
+
+	/// Tab stops every this many cells.
+	pub const fn tab(&self) -> u32 {
+		self.tab
+	}
+
+	/// The wrap width in cells (0: not wrapping).
+	pub const fn width(&self) -> u32 {
+		self.width
+	}
+
+	/// Whether `key: value` lines hang their continuation rows under the
+	/// value ([`wrap::rows`]).
+	pub const fn hang(&self) -> bool {
+		self.hang
+	}
+
+	/// Hangs `key: value` continuation rows under the value (or not); true
+	/// when rows may change.
+	pub fn set_hang(&mut self, hang: bool) -> bool {
+		if hang == self.hang {
+			return false;
+		}
+		self.hang = hang;
+		self.starts.clear();
+		self.cached = None;
+		if let Some(wrap) = &mut self.wrap {
+			wrap.invalidate();
+		}
+		true
+	}
+
+	/// Whether lines wrap.
+	pub const fn wraps(&self) -> bool {
+		self.wrap.is_some()
+	}
+
+	/// Shows document lines `lines` (a new document, an inline view's new
+	/// range): every count and cache starts over.
+	pub fn reset(&mut self, lines: Range<usize>) {
+		self.lines = lines;
+		self.phantoms = Phantoms::default();
+		self.columns.clear();
+		self.starts.clear();
+		self.cached = None;
+		if self.wrap.is_some() {
+			self.wrap = Some(WrapMap::new(self.lines.len()));
+		}
+	}
+
+	/// Sets the tab width; true when it changed (every measurement is
+	/// stale).
+	pub fn set_tab(&mut self, tab: u32) -> bool {
+		let tab = tab.max(1);
+		if tab == self.tab {
+			return false;
+		}
+		self.tab = tab;
+		self.columns.clear();
+		self.starts.clear();
+		self.cached = None;
+		if let Some(wrap) = &mut self.wrap {
+			wrap.invalidate();
+		}
+		true
+	}
+
+	/// Wraps at `width` cells (`None`: no wrap); true when it changed.
+	pub fn set_wrap(&mut self, width: Option<u32>) -> bool {
+		let width = width.map_or(0, |w| w.max(8));
+		if width == self.width {
+			return false;
+		}
+		self.width = width;
+		self.starts.clear();
+		self.cached = None;
+		match (&mut self.wrap, width) {
+			(_, 0) => self.wrap = None,
+			(Some(wrap), _) => wrap.invalidate(),
+			(None, _) => self.wrap = Some(WrapMap::new(self.lines.len())),
+		}
+		true
+	}
+
+	/// Total visual rows (phantom rows included).
+	pub fn rows(&self) -> u64 {
+		self.text_rows() + self.phantoms.total()
+	}
+
+	/// Visual rows of the text alone.
+	fn text_rows(&self) -> u64 {
+		self.wrap.as_ref().map_or(self.lines.len() as u64, WrapMap::rows)
+	}
+
+	/// `line` clamped into the range.
+	fn clamp_line(&self, line: usize) -> usize {
+		line.clamp(self.lines.start, self.lines.end.max(self.lines.start + 1) - 1)
+	}
+
+	/// The text-only row of document line `line` (in range).
+	fn text_row_of(&self, line: usize) -> u64 {
+		let i = line - self.lines.start;
+		self.wrap.as_ref().map_or(i as u64, |w| w.row_of(i))
+	}
+
+	/// The document line and row within it of text-only row `row`.
+	fn text_line_of(&self, row: u64) -> (usize, u32) {
+		let last = self.lines.len().saturating_sub(1);
+		let (i, sub) = match &self.wrap {
+			Some(w) => w.line_of(row),
+			None => ((row as usize).min(last), 0),
+		};
+		(self.lines.start + i, sub)
+	}
+
+	/// The first visual row of document line `line`'s text (clamped into
+	/// the range; its phantom rows are above it).
+	pub fn row_of(&self, line: usize) -> u64 {
+		let line = self.clamp_line(line);
+		let (before, own) = self.phantoms.upto(line);
+		self.text_row_of(line) + before + u64::from(own)
+	}
+
+	/// The first visual row of document line `line`, its phantom rows
+	/// included.
+	pub fn top_of(&self, line: usize) -> u64 {
+		let line = self.clamp_line(line);
+		self.text_row_of(line) + self.phantoms.upto(line).0
+	}
+
+	/// Phantom rows above document line `line`.
+	pub fn phantoms_above(&self, line: usize) -> u32 {
+		self.phantoms.upto(line).1
+	}
+
+	/// What visual row `row` shows (clamped).
+	pub fn slot(&self, row: u64) -> Slot {
+		let p = &self.phantoms;
+		if p.at.is_empty() {
+			let (line, sub) = self.text_line_of(row);
+			return Slot::Text(line, sub);
+		}
+		let row = row.min(self.rows().saturating_sub(1));
+		// The pairs whose first phantom row is at or before `row` (the pairs'
+		// first rows grow with the line).
+		let (mut lo, mut hi) = (0, p.at.len());
+		while lo < hi {
+			let mid = lo + (hi - lo) / 2;
+			let top = self.text_row_of(self.clamp_line(p.at[mid].0)) + p.before[mid];
+			if top <= row {
+				lo = mid + 1;
+			} else {
+				hi = mid;
+			}
+		}
+		let j = lo;
+		if j > 0 {
+			let (line, n) = p.at[j - 1];
+			let top = self.text_row_of(self.clamp_line(line)) + p.before[j - 1];
+			if row < top + u64::from(n) {
+				return Slot::Phantom(line, (row - top) as u32);
+			}
+		}
+		let (line, sub) = self.text_line_of(row - p.before[j]);
+		Slot::Text(line, sub)
+	}
+
+	/// The document line and its row index of visual row `row` (clamped);
+	/// a phantom row reads as its line's first text row.
+	pub fn line_of(&self, row: u64) -> (usize, u32) {
+		match self.slot(row) {
+			Slot::Text(line, sub) => (line, sub),
+			Slot::Phantom(line, _) => (line, 0),
+		}
+	}
+
+	/// The document line of visual row `row` and the row's index among the
+	/// line's rows counted from its first phantom row (the scroll anchor's
+	/// terms).
+	pub fn span_of(&self, row: u64) -> (usize, u32) {
+		match self.slot(row) {
+			Slot::Text(line, sub) => (line, self.phantoms_above(line) + sub),
+			Slot::Phantom(line, k) => (line, k),
+		}
+	}
+
+	/// Whether visual row `row` is a phantom row.
+	pub fn is_phantom(&self, row: u64) -> bool {
+		!self.phantoms.at.is_empty() && matches!(self.slot(row), Slot::Phantom(..))
+	}
+
+	/// Sets the phantom rows: `(document line, rows above it)` in line
+	/// order (lines outside the range and zero counts are skipped, a line
+	/// named twice adds up). True when they changed.
+	pub fn set_phantoms(&mut self, rows: impl IntoIterator<Item = (usize, u32)>) -> bool {
+		let lines = self.lines.clone();
+		let phantoms = Phantoms::build(rows.into_iter().filter(|(line, _)| lines.contains(line)));
+		if phantoms.at == self.phantoms.at {
+			return false;
+		}
+		self.phantoms = phantoms;
+		true
+	}
+
+	/// Rows document line `line` takes.
+	pub fn line_rows(&self, line: usize) -> u32 {
+		self.wrap
+			.as_ref()
+			.map_or(1, |w| w.count(line.saturating_sub(self.lines.start)))
+	}
+
+	/// Document lines `at..at + removed` became `inserted` lines (an edit
+	/// already applied to `text`): counts and caches follow.
+	pub fn splice(&mut self, at: usize, removed: usize, inserted: usize) {
+		self.columns.splice(at, removed, inserted);
+		self.starts.splice(at, removed, inserted);
+		self.cached = None;
+		// Phantom rows below follow their lines; the ones above replaced
+		// lines move to the first line of what replaced them.
+		if !self.phantoms.at.is_empty() {
+			let moved: Vec<(usize, u32)> = self
+				.phantoms
+				.at
+				.iter()
+				.map(|&(l, n)| match l {
+					l if l >= at + removed => (l + inserted - removed, n),
+					l if l >= at => (at, n),
+					l => (l, n),
+				})
+				.collect();
+			self.phantoms = Phantoms::build(moved);
+		}
+		// Lines above the range shift it; lines inside resize it.
+		let (start, end) = (self.lines.start, self.lines.end);
+		if at + removed <= start && at < start {
+			let delta = inserted as isize - removed as isize;
+			self.lines = (start as isize + delta) as usize..(end as isize + delta) as usize;
+			return;
+		}
+		if at >= end && !(at == end && removed == 0) {
+			return;
+		}
+		let local = at.saturating_sub(start);
+		let removed = removed.min(end - at.max(start));
+		self.lines.end = self.lines.end + inserted - removed;
+		if let Some(wrap) = &mut self.wrap {
+			wrap.splice(local, removed, inserted);
+		}
+	}
+
+	/// Whether document line `line` needs measuring at the current width.
+	pub fn needs_measure(&self, line: usize) -> bool {
+		self.wrap
+			.as_ref()
+			.is_some_and(|w| self.lines.contains(&line) && !w.is_measured(line - self.lines.start))
+	}
+
+	/// Measures line `line` synchronously when it is short enough (long
+	/// lines go to a worker: [`Self::set_rows`]); returns the change in
+	/// total rows.
+	pub fn measure(&mut self, text: &Rope, line: usize) -> i64 {
+		if !self.needs_measure(line) {
+			return 0;
+		}
+		let range = text.line_range(line);
+		if range.len() > limits::WRAP_SYNC_BYTES {
+			return 0;
+		}
+		let s = text.line(line);
+		let n = wrap::rows(&s, self.width, self.tab, self.hang, |_| {});
+		self.set_count(line, n)
+	}
+
+	/// Records long line `line`'s row starts measured on a worker; returns
+	/// the change in total rows.
+	pub fn set_rows(&mut self, line: usize, starts: Vec<RowStart>) -> i64 {
+		let n = starts.len() as u32;
+		self.starts.put(line, starts);
+		self.set_count(line, n)
+	}
+
+	/// Records a measured row count (a worker's batch, or a sync measure).
+	pub fn set_count(&mut self, line: usize, rows: u32) -> i64 {
+		match &mut self.wrap {
+			Some(w) if self.lines.contains(&line) => w.set(line - self.lines.start, rows.max(1)),
+			_ => 0,
+		}
+	}
+
+	/// The first unmeasured document line in `from..to`.
+	pub fn next_unmeasured(&self, from: usize, to: usize) -> Option<usize> {
+		let w = self.wrap.as_ref()?;
+		let s = self.lines.start;
+		w.next_unmeasured(from.max(s) - s, to.saturating_sub(s))
+			.map(|i| i + s)
+	}
+
+	/// Row `sub` of line `line`: where it starts and the byte (in the line)
+	/// where the next row starts (the line's length on its last row).
+	pub fn row(&mut self, text: &Rope, line: usize, sub: u32) -> (RowStart, usize) {
+		let len = text.line_range(line).len();
+		let first = RowStart { byte: 0, col: 0, indent: 0 };
+		if self.wrap.is_none() || self.line_rows(line) <= 1 {
+			return (first, len);
+		}
+		if len > limits::WRAP_SYNC_BYTES {
+			return match self.starts.get(line) {
+				Some(starts) => row_in(starts, sub, len),
+				None => (first, len),
+			};
+		}
+		if self.cached != Some(line) {
+			self.scratch.clear();
+			let s = text.line(line);
+			let scratch = &mut self.scratch;
+			wrap::rows(&s, self.width, self.tab, self.hang, |r| scratch.push(r));
+			self.cached = Some(line);
+		}
+		row_in(&self.scratch, sub, len)
+	}
+
+	/// The row of line `line` holding byte `byte` (in the line); a byte at
+	/// a row break belongs to the next row.
+	pub fn sub_of(&mut self, text: &Rope, line: usize, byte: usize) -> u32 {
+		let rows = self.line_rows(line);
+		if rows <= 1 {
+			return 0;
+		}
+		// Rows are few; walk them.
+		let mut sub = 0;
+		while sub + 1 < rows {
+			let (_, next) = self.row(text, line, sub);
+			if byte < next {
+				break;
+			}
+			sub += 1;
+		}
+		sub
+	}
+
+	/// The logical column of byte `byte` (in the line) of line `line`.
+	pub fn col(&mut self, text: &Rope, line: usize, byte: usize) -> u32 {
+		let range = text.line_range(line);
+		let byte = byte.min(range.len());
+		let from = self.checkpoint_byte(text, line, byte);
+		let s = text.text(range.start + from.0..range.start + byte);
+		cells::col_from(&s, (0, from.1), s.len(), self.tab)
+	}
+
+	/// The display position of document byte `at`: its line, visual row and
+	/// display column (continuation indent included).
+	pub fn point(&mut self, text: &Rope, at: usize) -> (usize, u64, u32) {
+		let line = text.byte_to_line(at);
+		let byte = at - text.line_to_byte(line);
+		let col = self.col(text, line, byte);
+		let sub = self.sub_of(text, line, byte);
+		let (start, _) = self.row(text, line, sub);
+		let row = self.row_of(line) + u64::from(sub);
+		(line, row, col - start.col + start.indent)
+	}
+
+	/// The document byte nearest display column `x` (fractional cells) on
+	/// visual row `row`, snapped to a cluster boundary; a point past a
+	/// wrapped row's end lands before its break.
+	pub fn hit(&mut self, text: &Rope, row: u64, x: f64) -> usize {
+		let (line, sub) = self.line_of(row);
+		let (start, next) = self.row(text, line, sub);
+		let range = text.line_range(line);
+		let last = sub + 1 >= self.line_rows(line);
+		let target = x - f64::from(start.indent) + f64::from(start.col);
+		let from = if range.len() > limits::COLUMN_INDEX_BYTES {
+			let cp = self.checkpoint_col(text, line, target);
+			if (cp.0 as u32) >= start.byte { cp } else { (start.byte as usize, start.col) }
+		} else {
+			(start.byte as usize, start.col)
+		};
+		// Read from the checkpoint to the row's end (bounded for long lines
+		// by the index step).
+		let end = if range.len() > limits::COLUMN_INDEX_BYTES {
+			next.min(from.0 + (limits::COLUMN_STEP as usize + (target - f64::from(from.1)).max(0.0) as usize) * 4 + 64)
+		} else {
+			next
+		};
+		let end = floor_char(text, range.start + end) - range.start;
+		let s = text.text(range.start + from.0..range.start + end);
+		let (b, _) = cells::byte_from(&s, (0, from.1), target, self.tab);
+		let mut byte = from.0 + b;
+		if !last && byte >= next {
+			// Stay on this row: before the last cluster.
+			byte = prev_boundary(&text.line(line), next);
+		}
+		range.start + byte
+	}
+
+	/// The checkpoint at or before byte `byte` of line `line` (`(0, 0)` for
+	/// short lines).
+	fn checkpoint_byte(&mut self, text: &Rope, line: usize, byte: usize) -> (usize, u32) {
+		self.index(text, line).map_or((0, 0), |ix| ix.before_byte(byte))
+	}
+
+	/// The checkpoint at or before logical column `col` of line `line`.
+	fn checkpoint_col(&mut self, text: &Rope, line: usize, col: f64) -> (usize, u32) {
+		self.index(text, line).map_or((0, 0), |ix| ix.before_col(col))
+	}
+
+	/// The column index of line `line` when it is long, built on first
+	/// need.
+	pub fn index(&mut self, text: &Rope, line: usize) -> Option<&ColumnIndex> {
+		let range = text.line_range(line);
+		if range.len() <= limits::COLUMN_INDEX_BYTES {
+			return None;
+		}
+		if self.columns.get(line).is_none() {
+			let s = text.text(range);
+			self.columns.put(line, ColumnIndex::build(&s, self.tab));
+		}
+		self.columns.get(line)
+	}
+}
+
+/// Row `sub` of `starts` and where the next begins.
+fn row_in(starts: &[RowStart], sub: u32, len: usize) -> (RowStart, usize) {
+	let i = (sub as usize).min(starts.len().saturating_sub(1));
+	let start = starts.get(i).copied().unwrap_or(RowStart { byte: 0, col: 0, indent: 0 });
+	let next = starts.get(i + 1).map_or(len, |r| r.byte as usize);
+	(start, next)
+}
+
+/// The last char boundary at or before `at`.
+fn floor_char(text: &Rope, mut at: usize) -> usize {
+	at = at.min(text.len());
+	while !text.is_char_boundary(at) {
+		at -= 1;
+	}
+	at
+}
+
+/// The cluster boundary before `at` in `line`.
+fn prev_boundary(line: &Cow<'_, str>, at: usize) -> usize {
+	let mut prev = 0;
+	for (b, c) in cells::Clusters::from(line, 0) {
+		if b + c.len() >= at {
+			return b;
+		}
+		prev = b + c.len();
+	}
+	prev
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_textbuf::Builder;
+
+	use super::*;
+
+	fn rope(s: &str) -> Rope {
+		let mut b = Builder::new();
+		b.push(s);
+		b.finish()
+	}
+
+	#[test]
+	fn hit_and_point_round_trip_with_tabs_and_wide_chars() {
+		let text = rope("fn main() {\n\tlet 中 = 1;\n}\n");
+		let mut map = DisplayMap::new(0..text.len_lines(), 4);
+		// Line 1: "\tlet 中 = 1;" — `l` at display column 4, 中 at 8..10.
+		let l = text.line_to_byte(1) + 1;
+		assert_eq!(map.point(&text, l), (1, 1, 4));
+		assert_eq!(map.hit(&text, 1, 4.2), l);
+		let wide = text.line_to_byte(1) + 5;
+		assert_eq!(map.point(&text, wide), (1, 1, 8));
+		assert_eq!(map.hit(&text, 1, 8.9), wide, "left half of 中");
+		assert_eq!(map.hit(&text, 1, 9.1), wide + 3, "right half of 中");
+		assert_eq!(map.hit(&text, 1, 1.9), text.line_to_byte(1), "left half of the tab");
+		assert_eq!(map.hit(&text, 1, 500.0), text.line_range(1).end);
+	}
+
+	#[test]
+	fn wrapped_rows_map_both_ways() {
+		let text = rope("aaa bbb ccc ddd\nx\n");
+		let mut map = DisplayMap::new(0..text.len_lines(), 4);
+		map.set_wrap(Some(8));
+		// "aaa bbb " / "ccc " / "ddd": continuation rows have 8 − 2 cells.
+		assert_eq!(map.measure(&text, 0), 2);
+		assert_eq!(map.rows(), 5);
+		assert_eq!(map.line_of(1), (0, 1));
+		assert_eq!(map.line_of(2), (0, 2));
+		assert_eq!(map.line_of(3), (1, 0));
+		// "ccc" starts row 1 at display column 2 (the continuation indent).
+		assert_eq!(map.point(&text, 8), (0, 1, 2));
+		assert_eq!(map.hit(&text, 1, 2.0), 8);
+		// Past the end of row 0 stays on row 0 (before the break).
+		assert!(map.hit(&text, 0, 40.0) < 8);
+	}
+
+	#[test]
+	fn phantom_rows_sit_above_their_line_and_never_hold_the_text() {
+		let text = rope("a\naaa bbb ccc\nc\n");
+		let mut map = DisplayMap::new(0..text.len_lines(), 4);
+		map.set_wrap(Some(8));
+		// "aaa bbb " / "ccc".
+		assert_eq!(map.measure(&text, 1), 1);
+		assert!(map.set_phantoms([(1, 2), (3, 1)]));
+		assert!(!map.set_phantoms([(1, 2), (3, 1)]), "unchanged");
+		// Rows: a · ph · ph · "aaa bbb " · "ccc" · c · ph · "".
+		assert_eq!(map.rows(), 8);
+		let slots: Vec<Slot> = (0..8).map(|r| map.slot(r)).collect();
+		assert_eq!(slots, [
+			Slot::Text(0, 0),
+			Slot::Phantom(1, 0),
+			Slot::Phantom(1, 1),
+			Slot::Text(1, 0),
+			Slot::Text(1, 1),
+			Slot::Text(2, 0),
+			Slot::Phantom(3, 0),
+			Slot::Text(3, 0),
+		]);
+		assert_eq!((map.top_of(1), map.row_of(1)), (1, 3));
+		assert_eq!(map.span_of(4), (1, 3));
+		assert_eq!(map.span_of(2), (1, 1));
+		// Positions in the text land on text rows; a phantom row hits its
+		// line's first text row.
+		assert_eq!(map.point(&text, text.line_to_byte(2)), (2, 5, 0));
+		assert_eq!(map.hit(&text, 2, 0.0), text.line_to_byte(1));
+		assert!(map.is_phantom(6) && !map.is_phantom(7));
+		// An edit above moves them; an edit of their line keeps them above
+		// it.
+		map.splice(0, 1, 2);
+		assert_eq!((map.phantoms_above(2), map.phantoms_above(4)), (2, 1));
+		map.splice(2, 1, 1);
+		assert_eq!(map.phantoms_above(2), 2);
+		assert!(map.set_phantoms([]));
+		assert_eq!(map.slot(1), Slot::Text(1, 0));
+	}
+
+	#[test]
+	fn splices_above_an_inline_range_shift_it() {
+		let mut map = DisplayMap::new(10..20, 4);
+		map.splice(2, 1, 3);
+		assert_eq!(map.lines(), 12..22);
+		map.splice(15, 2, 0);
+		assert_eq!(map.lines(), 12..20);
+		map.splice(30, 1, 5);
+		assert_eq!(map.lines(), 12..20);
+	}
+
+	#[test]
+	fn long_lines_use_the_index_and_agree_with_short_walks() {
+		let line: String = "ab\t中".repeat(20_000);
+		let text = rope(&format!("{line}\n"));
+		let mut map = DisplayMap::new(0..text.len_lines(), 4);
+		for byte in [0, 3, 6, 70_001, 139_999] {
+			let byte = (0..=byte).rev().find(|&b| line.is_char_boundary(b)).unwrap_or(0);
+			let (_, _, col) = map.point(&text, byte);
+			assert_eq!(col, cells::col_from(&line, (0, 0), byte, 4));
+			assert_eq!(map.hit(&text, 0, f64::from(col)), byte, "{byte}");
+		}
+	}
+}

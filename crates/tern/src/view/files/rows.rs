@@ -1,0 +1,950 @@
+//! The Files pane's rows: one [`RowPool`](stencil_kit::RowPool) slot per
+//! visible row, refilled on scroll with only what differs from what the
+//! slot showed ([`Slot`]), and the sticky ancestors over the top.
+//!
+//! DOM of a slot (kit `.tree-row`, guides from `--d`):
+//!
+//! ```text
+//! div.tree-row.ft-row[role=treeitem][aria-level][aria-selected][aria-expanded]
+//!   svg.ico.tw          chevron (hidden for files)
+//!   span.ft-ic > svg    the entry's icon (+ .ln symlink badge)
+//!   span.lbl            name (compact chains: span.seg / span.sep; filter hits: mark)
+//!   span.ft-meta        huge-folder count, "Empty", "No permission", errors
+//!   span.ft-here > svg  you-are-here marker (the focused block's directory)
+//!   span.ft-st          git letter (files) or dot (folders)
+//!   span.ft-dot         open in a block (dirty: strong)
+//! ```
+
+use std::collections::{HashMap, HashSet};
+
+use stencil_files::{
+	kind::FileKind,
+	listing::{Flags, Kind},
+	matcher::PathMatcher,
+	model::{Flat, Load, NodeIx, Row, Splice, Tree, View},
+	status::Status,
+};
+use stencil_icons::{Icon, IconHandle};
+use stencil_kit::{
+	RowView, Selection,
+	motion::{self, Frame},
+};
+use stencil_ui::{
+	Component, NodeId, Tag, Ui,
+	anim::{AnimId, Fill as AnimFill},
+	css::{Length, Property, Value},
+};
+
+use super::Tern;
+
+/// Rows' `aria-posinset` / `aria-setsize`: each shown node's 1-based
+/// place among its shown siblings and their count. Built per parent on
+/// first use (one pass over its kids) and kept until the tree, the view
+/// settings or the shown tree (filter results) change, so scrolling a
+/// 10 000-entry folder costs one lookup per row.
+#[derive(Default)]
+pub struct Sets {
+	/// What the entries were computed for: tree generation, settings,
+	/// filtering.
+	key:  Option<(u64, View, bool)>,
+	/// Parents whose kids are in `rank`.
+	done: HashSet<NodeIx>,
+	/// Node → (posinset, setsize).
+	rank: HashMap<NodeIx, (u32, u32)>,
+}
+
+impl Sets {
+	/// Drops everything unless `key` is what the entries were built for.
+	fn validate(&mut self, key: (u64, View, bool)) {
+		if self.key != Some(key) {
+			self.key = Some(key);
+			self.done.clear();
+			self.rank.clear();
+		}
+	}
+
+	/// `node`'s place and set size.
+	fn of(&mut self, tree: &Tree, view: View, node: NodeIx) -> (u32, u32) {
+		if let Some(&r) = self.rank.get(&node) {
+			return r;
+		}
+		let parent = tree.parent(node);
+		if parent == NodeIx::NONE || !self.done.insert(parent) {
+			return (1, 1);
+		}
+		let kids = tree.kids(parent);
+		let size = kids.iter().filter(|&&k| view.shows(tree, k)).count() as u32;
+		let mut at = 0;
+		for &k in kids {
+			if view.shows(tree, k) {
+				at += 1;
+				self.rank.insert(k, (at, size));
+			}
+		}
+		self.rank.get(&node).copied().unwrap_or((1, 1))
+	}
+}
+
+/// Most sticky ancestors.
+pub const STICKY: usize = 5;
+/// Indent per depth level in px (kit `tree.css`: `--d × 14px`).
+const INDENT: f32 = 14.0;
+/// Overscan rows filled per frame after a sync deferred them: one row's
+/// fill (its `top`, what its new state reaches, its label) keeps a frame
+/// within the §6 keystroke budget.
+const REFILL_ROWS: usize = 1;
+/// Folders past this many entries show their count.
+const HUGE: usize = 20_000;
+
+/// How the rows moved since they were last drawn, played by the next fill.
+///
+/// A row that was there slides from its old place (a fold opening pushes
+/// the rows below it down, closing pulls them up); a new row fades in, the
+/// first few staggered. Transform and opacity only, so nothing lays out
+/// again while it plays.
+pub struct Motion {
+	/// The rows' splices, oldest first.
+	splices: Vec<Splice>,
+}
+
+/// Where a row of the new rows came from ([`Motion::came`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Came {
+	/// It was row `n`.
+	From(usize),
+	/// The `k`-th row a splice inserted.
+	New(usize),
+}
+
+impl Motion {
+	/// Most rows a change may add and remove and still play.
+	const MAX_ROWS: usize = 200;
+	/// A row sliding down (a fold opening above it), ms.
+	const DOWN_MS: f64 = 180.0;
+	/// A row sliding up (a fold closing above it), ms.
+	const UP_MS: f64 = 160.0;
+	/// A new row's fade, ms.
+	const FADE_MS: f64 = 120.0;
+	/// Stagger between new rows, ms.
+	const STAGGER_MS: f64 = 8.0;
+	/// New rows past this many share the last delay.
+	const STAGGERED: usize = 12;
+
+	/// The motion of `splices`; `None` when nothing moved or too much did.
+	pub fn new(splices: Vec<Splice>) -> Option<Self> {
+		let rows: usize = splices.iter().map(|s| s.removed + s.inserted).sum();
+		(rows > 0 && rows <= Self::MAX_ROWS).then_some(Self { splices })
+	}
+
+	/// Where row `row` came from, undoing the splices newest first.
+	fn came(&self, mut row: usize) -> Came {
+		for s in self.splices.iter().rev() {
+			if row < s.at {
+				continue;
+			}
+			if row < s.at + s.inserted {
+				return Came::New(row - s.at);
+			}
+			row = row - s.inserted + s.removed;
+		}
+		Came::From(row)
+	}
+
+	/// Starts row `row`'s motion on its element `node`; `None` when it
+	/// stayed in place.
+	fn start(&self, ui: &mut Ui<Tern>, node: NodeId, row: usize) -> Option<AnimId> {
+		match self.came(row) {
+			Came::New(k) => {
+				let keys = motion::frames([Frame::new().set(Property::Opacity, "0"), Frame::new().set(Property::Opacity, "1")]);
+				let mut timing = motion::timing(Self::FADE_MS, motion::OUT, AnimFill::Backwards);
+				timing.delay = k.min(Self::STAGGERED) as f64 * Self::STAGGER_MS;
+				Some(ui.animate(node, keys, timing))
+			},
+			Came::From(old) if old != row => {
+				let dy = (old as f64 - row as f64) * f64::from(stencil_kit::TREE_ROW);
+				let ms = if dy < 0.0 { Self::DOWN_MS } else { Self::UP_MS };
+				let keys = motion::frames([
+					Frame::new().set(Property::Transform, motion::translate(0.0, dy)),
+					Frame::new().set(Property::Transform, motion::translate(0.0, 0.0)),
+				]);
+				Some(ui.animate(node, keys, motion::timing(ms, motion::OUT, AnimFill::None)))
+			},
+			Came::From(_) => None,
+		}
+	}
+}
+
+/// Row state bits.
+struct Bit;
+
+impl Bit {
+	const ON: u32 = 1;
+	const CURSOR: u32 = 1 << 1;
+	const DIR: u32 = 1 << 2;
+	const OPEN: u32 = 1 << 3;
+	const IGNORED: u32 = 1 << 4;
+	const LOADING: u32 = 1 << 5;
+	const FAILED: u32 = 1 << 6;
+	const LINK: u32 = 1 << 7;
+	const CUT: u32 = 1 << 8;
+	const HERE: u32 = 1 << 9;
+	const HERE_IN: u32 = 1 << 10;
+	const OPEN_FILE: u32 = 1 << 11;
+	const DIRTY: u32 = 1 << 12;
+	const CUR: u32 = 1 << 13;
+	const MATCH: u32 = 1 << 14;
+	const DENIED: u32 = 1 << 15;
+	const DIM: u32 = 1 << 16;
+}
+
+/// Classes toggled per bit.
+const CLASSES: [(u32, &str); 16] = [
+	(Bit::ON, "on"),
+	(Bit::CURSOR, "cursor"),
+	(Bit::DIR, "dir"),
+	(Bit::OPEN, "open"),
+	(Bit::IGNORED, "ign"),
+	(Bit::LOADING, "loading"),
+	(Bit::FAILED, "failed"),
+	(Bit::LINK, "link"),
+	(Bit::CUT, "cut"),
+	(Bit::HERE, "here"),
+	(Bit::HERE_IN, "here-in"),
+	(Bit::OPEN_FILE, "opened"),
+	(Bit::DIRTY, "dirty"),
+	(Bit::CUR, "cur"),
+	(Bit::MATCH, "hit"),
+	(Bit::DENIED, "denied"),
+];
+
+/// What a slot shows now, compared before writing.
+pub struct Slot {
+	/// The chevron (the row's first item: it carries the indent).
+	tw:     NodeId,
+	/// The label.
+	lbl:    NodeId,
+	/// The label's text node (plain labels).
+	text:   Option<NodeId>,
+	/// Meta text.
+	meta:   NodeId,
+	/// Git letter or dot.
+	st:     NodeId,
+	/// The node shown.
+	node:   NodeIx,
+	/// The tree generation it was filled at.
+	generation: u64,
+	/// The icon shown.
+	icon:   Option<Icon>,
+	/// Its `<svg>` (mounted with the slot, so a first fill lays out no new
+	/// box), repainted when the icon changes.
+	svg:    IconHandle,
+	/// The label's text (or a signature of a rich label).
+	label:  String,
+	/// State bits.
+	bits:   u32,
+	/// Depth.
+	depth:  u16,
+	/// Git glyph and tone.
+	status: Status,
+	/// Meta text.
+	meta_s: String,
+	/// The row index (aria / tabindex).
+	row:    usize,
+	/// Accessible name.
+	aria:   String,
+	/// Its [`Motion`] playing, cancelled when the slot takes another row.
+	motion: Option<AnimId>,
+}
+
+/// What rows are filled from, borrowed from the session per sync.
+pub struct Fill<'a> {
+	/// The tree shown.
+	tree:    &'a Tree,
+	/// Its rows.
+	flat:    &'a Flat,
+	/// The selection.
+	sel:     &'a Selection,
+	/// The you-are-here folder.
+	here:    Option<NodeIx>,
+	/// Rows whose collapsed folder holds the marker.
+	here_in: HashSet<NodeIx>,
+	/// Files open in the active tab's blocks, dirty or not.
+	opened:  HashMap<NodeIx, bool>,
+	/// The active editor's file.
+	cur:     Option<NodeIx>,
+	/// Cut paths' nodes.
+	cut:     HashSet<NodeIx>,
+	/// Filtering: matched nodes and the query's matcher.
+	filter:  Option<(&'a HashSet<NodeIx>, PathMatcher)>,
+	/// Scratch.
+	scratch: Vec<u8>,
+	/// Scratch positions.
+	hits:    Vec<u32>,
+	/// Scratch label.
+	text:    String,
+	/// Scratch runs of a hit label: byte range, marked.
+	runs:    Vec<(usize, usize, bool)>,
+	/// The view settings.
+	view:    View,
+	/// Places among siblings.
+	sets:    &'a mut Sets,
+	/// How the rows moved, played by this sync's fills.
+	motion:  Option<Motion>,
+}
+
+impl RowView<Tern> for Fill<'_> {
+	type Slot = Slot;
+
+	fn create(&mut self, ui: &mut Ui<Tern>, node: NodeId) -> Slot {
+		ui.add_class(node, "ft-row");
+		ui.set_attr(node, "role", "treeitem");
+		ui.set_attr(node, "tabindex", "-1");
+		let chev = Component::<Tern>::mount(Icon::Chev, ui, node).root;
+		ui.add_class(chev, "tw");
+		ui.set_attr(chev, "aria-hidden", "true");
+		let span = |ui: &mut Ui<Tern>, class: &str| {
+			let s = ui.create(Tag::Span);
+			ui.add_class(s, class);
+			ui.append(node, s);
+			s
+		};
+		let ic = span(ui, "ft-ic");
+		ui.set_attr(ic, "aria-hidden", "true");
+		let svg = Component::<Tern>::mount(Icon::File, ui, ic);
+		let lbl = span(ui, "lbl");
+		let meta = span(ui, "ft-meta");
+		let here = span(ui, "ft-here");
+		ui.set_attr(here, "aria-hidden", "true");
+		ui.set_attr(here, "title", "The focused block's directory");
+		Component::<Tern>::mount(Icon::Terminal, ui, here);
+		let st = span(ui, "ft-st");
+		ui.set_attr(st, "aria-hidden", "true");
+		let dot = span(ui, "ft-dot");
+		ui.set_attr(dot, "aria-hidden", "true");
+		Slot {
+			tw: chev,
+			lbl,
+			text: None,
+			meta,
+			st,
+			node: NodeIx::NONE,
+			generation: u64::MAX,
+			icon: None,
+			svg,
+			label: String::new(),
+			bits: u32::MAX,
+			depth: u16::MAX,
+			status: Status::Clean,
+			meta_s: String::new(),
+			row: usize::MAX,
+			aria: String::new(),
+			motion: None,
+		}
+	}
+
+	fn fill(&mut self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Slot, row: usize) {
+		let Some(r) = self.flat.get(row) else { return };
+		// A motion belongs to the row it started for: a slot recycled for
+		// another row, or a row starting a new one, drops it.
+		if (slot.row != row || self.motion.is_some())
+			&& let Some(id) = slot.motion.take()
+		{
+			ui.anim_cancel(id);
+		}
+		if let Some(motion) = &self.motion {
+			slot.motion = motion.start(ui, node, row);
+		}
+		self.paint(ui, node, slot, r, row);
+	}
+}
+
+impl Fill<'_> {
+	/// Writes row `r` (index `row`) into the slot, only what changed.
+	fn paint(&mut self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Slot, r: Row, row: usize) {
+		let tree = self.tree;
+		let tail = r.tail;
+		let kind = tree.kind(tail);
+		let dir = kind.is_dir();
+		let flags = tree.flags(r.node);
+		let mut bits = 0;
+		let mut set = |b: u32, on: bool| {
+			if on {
+				bits |= b;
+			}
+		};
+		set(Bit::ON, self.sel.contains(row));
+		set(Bit::CURSOR, self.sel.cursor() == Some(row));
+		set(Bit::DIR, dir);
+		set(Bit::OPEN, dir && tree.is_open(tail));
+		set(Bit::IGNORED, flags.has(Flags::IGNORED));
+		set(Bit::LOADING, dir && tree.load(tail) == Load::Loading);
+		set(Bit::FAILED, dir && tree.load(tail) == Load::Failed);
+		set(Bit::LINK, kind.is_link());
+		set(Bit::CUT, self.cut.contains(&tail) || tree.is_cut(tail));
+		set(Bit::HERE, self.here == Some(tail));
+		set(Bit::HERE_IN, self.here_in.contains(&tail));
+		set(Bit::OPEN_FILE, self.opened.contains_key(&tail));
+		set(Bit::DIRTY, self.opened.get(&tail).copied().unwrap_or(false));
+		set(Bit::CUR, self.cur == Some(tail));
+		set(Bit::MATCH, self.filter.as_ref().is_some_and(|(m, _)| m.contains(&tail)));
+		set(Bit::DENIED, dir && tree.error(tail) == Some("No permission"));
+		set(Bit::DIM, self.filter.as_ref().is_some_and(|(m, _)| !m.contains(&tail)));
+		let status = if dir { tree.aggregate(tail) } else { tree.status(tail) };
+		let fresh = slot.node != r.node || slot.generation != tree.generation() || slot.row != row;
+
+		if slot.depth != r.depth {
+			slot.depth = r.depth;
+			// The indent and guides kit's `.tree-row` derives from `--d`, set
+			// directly: a custom property is inherited (changing it restyles
+			// every element of the row), and an indent as the row's padding
+			// would resize its content box (laying out every item again). As
+			// the chevron's margin it moves the items and narrows the label.
+			let indent = f32::from(r.depth) * INDENT;
+			ui.set_style_value(slot.tw, Property::MarginLeft, Value::Length(Length::Px(indent)));
+			ui.set_style_prop(node, "background-size", &format!("{indent}px 100%"));
+			ui.set_attr(node, "aria-level", u32::from(r.depth) + 1);
+		}
+		if fresh {
+			let (pos, size) = self.sets.of(tree, self.view, r.node);
+			ui.set_attr(node, "aria-posinset", pos);
+			ui.set_attr(node, "aria-setsize", size);
+		}
+		if slot.row != row {
+			slot.row = row;
+		}
+		if fresh || slot.bits != bits {
+			let changed = slot.bits ^ bits;
+			for (bit, class) in CLASSES {
+				if changed & bit != 0 || slot.bits == u32::MAX {
+					ui.toggle_class(node, class, bits & bit != 0);
+				}
+			}
+			if changed & Bit::DIM != 0 || slot.bits == u32::MAX {
+				ui.toggle_class(node, "dim", bits & Bit::DIM != 0);
+			}
+			ui.toggle_class(node, "shut", dir && bits & Bit::OPEN == 0);
+			ui.toggle_class(node, "leaf", !dir);
+			ui.set_attr(node, "aria-selected", if bits & Bit::ON != 0 { "true" } else { "false" });
+			ui.set_attr(node, "tabindex", if bits & Bit::CURSOR != 0 { "0" } else { "-1" });
+			if dir {
+				ui.set_attr(node, "aria-expanded", if bits & Bit::OPEN != 0 { "true" } else { "false" });
+			} else {
+				ui.remove_attr(node, "aria-expanded");
+			}
+		}
+		// Icon: swapped only when its kind changes.
+		let icon = icon_of(tree, tail, kind, bits & Bit::OPEN != 0);
+		if slot.icon != Some(icon) {
+			slot.icon = Some(icon);
+			slot.svg.show(ui, icon);
+		}
+		// Label.
+		if fresh || bits & Bit::MATCH != slot.bits & Bit::MATCH {
+			self.label(ui, slot, r);
+		}
+		// Meta: huge counts, empty, errors.
+		self.text.clear();
+		if dir && tree.load(tail) == Load::Loaded && bits & Bit::OPEN != 0 {
+			let shown = tree.kids(tail).len();
+			if shown == 0 {
+				self.text.push_str("Empty");
+			} else if shown > HUGE {
+				self.text.push_str(&group(shown));
+			}
+		} else if let Some(err) = tree.error(tail) {
+			self.text.push_str(err);
+		}
+		if slot.meta_s != self.text {
+			slot.meta_s.clone_from(&self.text);
+			ui.set_text(slot.meta, &self.text);
+		}
+		// Status.
+		if slot.status != status {
+			slot.status = status;
+			ui.set_text(slot.st, if dir { "" } else { status.glyph() });
+			for (s, class) in [
+				(Status::Untracked, "s-new"),
+				(Status::Staged, "s-stg"),
+				(Status::Modified, "s-mod"),
+				(Status::Conflicted, "s-bad"),
+			] {
+				ui.toggle_class(node, class, status == s);
+			}
+		}
+		// Accessible name: "files.rs, modified" / "node_modules, folder,
+		// ignored"; a compact row names its chain ("crates/tern, folder").
+		self.text.clear();
+		if r.span > 0 {
+			// The last `span + 1` segments of the tail's path.
+			tree.rel_path(tail, &mut self.scratch);
+			let path = &self.scratch[..];
+			let start = path
+				.iter()
+				.enumerate()
+				.rev()
+				.filter(|&(_, &c)| c == b'/')
+				.nth(usize::from(r.span))
+				.map_or(0, |(i, _)| i + 1);
+			self.text.push_str(&String::from_utf8_lossy(&path[start..]));
+		} else {
+			self.text.push_str(&tree.name_str(tail));
+		}
+		if dir {
+			self.text.push_str(", folder");
+		}
+		if status != Status::Clean {
+			self.text.push_str(", ");
+			self.text.push_str(status.word());
+		}
+		if bits & Bit::IGNORED != 0 {
+			self.text.push_str(", ignored");
+		}
+		if slot.aria != self.text {
+			slot.aria.clone_from(&self.text);
+			ui.set_attr(node, "aria-label", self.text.clone());
+		}
+		slot.node = r.node;
+		slot.generation = tree.generation();
+		slot.bits = bits;
+	}
+
+	/// The label: a text node; a compact chain's segments; filter hits.
+	fn label(&mut self, ui: &mut Ui<Tern>, slot: &mut Slot, r: Row) {
+		let tree = self.tree;
+		let rich = r.span > 0 || self.filter.as_ref().is_some_and(|(m, _)| m.contains(&r.tail));
+		if !rich {
+			let name = tree.name_str(r.node);
+			if slot.text.is_none() || slot.label != name {
+				if slot.text.is_none() {
+					ui.clear_children(slot.lbl);
+					slot.text = Some(ui.append_text(slot.lbl, &name));
+				} else if let Some(t) = slot.text {
+					ui.set_text(t, &name);
+				}
+				slot.label.clear();
+				slot.label.push_str(&name);
+			}
+			return;
+		}
+		// A hit label showing hits already keeps its text runs and marks
+		// when the new one has the same shape (typing on: new names and
+		// positions, the same runs): rebuilding restyled each mark and the
+		// label with it.
+		let hits_shown = slot.text.is_none() && slot.label == "\u{2}";
+		slot.text = None;
+		slot.label.clear();
+		if r.span > 0 {
+			ui.clear_children(slot.lbl);
+			// Compact chain: head / … / tail, each segment its own target.
+			let mut chain = Vec::with_capacity(usize::from(r.span) + 1);
+			let mut at = r.tail;
+			loop {
+				chain.push(at);
+				if at == r.node || at == NodeIx::NONE {
+					break;
+				}
+				at = tree.parent(at);
+			}
+			chain.reverse();
+			for (k, seg) in chain.iter().enumerate() {
+				if k > 0 {
+					let sep = ui.create(Tag::Span);
+					ui.add_class(sep, "sep");
+					ui.append_text(sep, "/");
+					ui.append(slot.lbl, sep);
+				}
+				let s = ui.create(Tag::Span);
+				ui.add_class(s, "seg");
+				ui.set_attr(s, "data-seg", k.to_string());
+				ui.append_text(s, &tree.name_str(*seg));
+				ui.append(slot.lbl, s);
+			}
+			slot.label.push('\u{1}');
+			return;
+		}
+		// Filter hits: the path's positions that fall in the name.
+		let name = tree.name_str(r.tail).into_owned();
+		tree.rel_path(r.tail, &mut self.scratch);
+		let start = self.scratch.len() - tree.name(r.tail).len();
+		self.hits.clear();
+		if let Some((_, m)) = self.filter.as_mut() {
+			m.positions(&self.scratch, &mut self.hits);
+		}
+		let mut at = 0;
+		let bytes = name.as_bytes();
+		let marks: Vec<usize> = self
+			.hits
+			.iter()
+			.filter_map(|&p| (p as usize).checked_sub(start))
+			.filter(|&p| p < bytes.len() && name.is_char_boundary(p))
+			.collect();
+		// The runs: plain text, then marked, in order.
+		let runs = &mut self.runs;
+		runs.clear();
+		let mut k = 0;
+		while k < marks.len() {
+			let s = marks[k];
+			let mut e = s + utf8_len(bytes[s]);
+			while k + 1 < marks.len() && marks[k + 1] == e {
+				k += 1;
+				e += utf8_len(bytes[e]);
+			}
+			if s > at {
+				runs.push((at, s, false));
+			}
+			runs.push((s, e, true));
+			at = e;
+			k += 1;
+		}
+		if at < name.len() {
+			runs.push((at, name.len(), false));
+		}
+		slot.label.push('\u{2}');
+		let kids = ui.children(slot.lbl);
+		let same = hits_shown
+			&& kids.len() == runs.len()
+			&& kids.iter().zip(runs.iter()).all(|(&c, &(_, _, mark))| {
+				if mark { ui.node(c).tag() == Some(Tag::Mark) } else { ui.node(c).is_text() }
+			});
+		if same {
+			for (i, &(s, e, _)) in runs.iter().enumerate() {
+				let c = ui.children(slot.lbl)[i];
+				ui.set_text(c, &name[s..e]);
+			}
+			return;
+		}
+		ui.clear_children(slot.lbl);
+		for &(s, e, mark) in runs.iter() {
+			if mark {
+				let mark = ui.create(Tag::Mark);
+				ui.append_text(mark, &name[s..e]);
+				ui.append(slot.lbl, mark);
+			} else {
+				ui.append_text(slot.lbl, &name[s..e]);
+			}
+		}
+	}
+}
+
+/// A UTF-8 lead byte's sequence length.
+const fn utf8_len(b: u8) -> usize {
+	match b {
+		0xF0.. => 4,
+		0xE0.. => 3,
+		0xC0.. => 2,
+		_ => 1,
+	}
+}
+
+/// `42318` as `42,318`.
+fn group(n: usize) -> String {
+	let s = n.to_string();
+	let mut out = String::with_capacity(s.len() + s.len() / 3);
+	for (i, c) in s.chars().enumerate() {
+		if i > 0 && (s.len() - i) % 3 == 0 {
+			out.push(',');
+		}
+		out.push(c);
+	}
+	out
+}
+
+/// The icon for an entry.
+fn icon_of(tree: &Tree, ix: NodeIx, kind: Kind, open: bool) -> Icon {
+	if kind.is_dir() {
+		return if open { Icon::FolderOpen } else { Icon::Folder };
+	}
+	let exec = tree.flags(ix).has(Flags::EXEC);
+	match FileKind::of(tree.name(ix), false, exec) {
+		FileKind::Folder => Icon::Folder,
+		FileKind::Code => Icon::FileCode,
+		FileKind::Markdown => Icon::Markdown,
+		FileKind::Data => Icon::Braces,
+		FileKind::Lock => Icon::Lock,
+		FileKind::Image => Icon::Image,
+		FileKind::Archive => Icon::Box,
+		FileKind::Script => Icon::Terminal,
+		FileKind::Docker => Icon::AppDocker,
+		FileKind::Build => Icon::AppHammer,
+		FileKind::Node => Icon::AppNode,
+		FileKind::Git => Icon::Branch,
+		FileKind::Text => Icon::Doc,
+		FileKind::Other => Icon::File,
+	}
+}
+
+/// What [`run`] does with the pool.
+#[derive(Clone, Copy)]
+enum Step {
+	/// Fills the rows inside the viewport (every one with `all`; the row
+	/// count first with `layout`) and the sticky ancestors; the overscan
+	/// follows a frame later ([`tick`]).
+	Sync { all: bool, layout: bool },
+	/// Fills the overscan rows a sync left, when due.
+	Refill,
+}
+
+/// Fills the rows inside the viewport (every one with `all`) and the
+/// sticky ancestors; the overscan rows follow a frame later ([`tick`]).
+pub fn fill(app: &mut Tern, all: bool, layout: bool) {
+	run(app, Step::Sync { all, layout });
+	// The hover tooltip (and accessible description) names the entry its
+	// row shows now: an unchanged entry keeps it (so a refill during the
+	// rest does not cancel it); a row gone from the pool drops it.
+	if let Some(titled) = app.tree.titled {
+		match app.tree.pool.as_ref().and_then(|p| p.row_at(&app.ui, titled)) {
+			Some(i) => super::input::set_title(app, titled, i),
+			None => {
+				app.tree.titled = None;
+				app.ui.remove_attr(titled, "title");
+			},
+		}
+	}
+}
+
+/// At a frame's start: fills the overscan rows the last sync left, once a
+/// frame showed its visible rows ([`stencil_kit::RowPool::refill`]).
+/// Returns whether frames are needed for it.
+pub fn tick(app: &mut Tern) -> bool {
+	if !app.tree.pool.as_ref().is_some_and(stencil_kit::RowPool::deferred) {
+		return false;
+	}
+	run(app, Step::Refill)
+}
+
+/// Borrows what rows are filled from and runs `step`; returns whether a
+/// refill still waits.
+fn run(app: &mut Tern, step: Step) -> bool {
+	let here = super::here(app);
+	let focused = super::has_focus(app);
+	let nav = app.tree.root;
+	app.ui.toggle_class(nav, "focus", focused);
+	let Tern { ui, session, tree: view, .. } = app;
+	let Some(root) = session.files.root() else {
+		if let Some(pool) = view.pool.as_mut() {
+			pool.set_len(ui, 0);
+		}
+		return false;
+	};
+	let (tree, flat, sel) = root.shown();
+	let filtering = root.filtering();
+	// Where the marker hides: the nearest shown ancestor of a collapsed
+	// folder holding it.
+	let mut here_in = HashSet::new();
+	if let Some(h) = here.filter(|_| !filtering) {
+		let mut at = tree.parent(h);
+		let mut hidden = false;
+		let mut probe = h;
+		while at != NodeIx::NONE && at != tree.root() {
+			if !tree.is_open(at) {
+				hidden = true;
+				probe = at;
+			}
+			at = tree.parent(at);
+		}
+		if hidden {
+			here_in.insert(probe);
+		}
+	}
+	// Open files in the active tab's blocks.
+	let mut opened = HashMap::new();
+	let mut cur = None;
+	if let Some(tab) = session.tab() {
+		let active = session.active_file_block();
+		for id in tab.visible() {
+			let Some(block) = session.pane(id).and_then(|p| p.file()) else { continue };
+			if block.file.host != root.key.host {
+				continue;
+			}
+			let Some(rel) = stencil_files::proto::rel_of(&root.key.path, &block.file.path) else { continue };
+			if let Some(n) = tree.resolve(&rel) {
+				opened.insert(n, block.dirty);
+				if active == Some(id) {
+					cur = Some(n);
+				}
+			}
+		}
+	}
+	let cut = session.files.cut.as_ref().filter(|(h, _)| *h == root.key.host).map_or_else(HashSet::new, |(_, paths)| {
+		paths
+			.iter()
+			.filter_map(|p| stencil_files::proto::rel_of(&root.key.path, p))
+			.filter_map(|rel| tree.resolve(&rel))
+			.collect()
+	});
+	let filter = root.filter.as_ref().filter(|f| f.answered).map(|f| (&f.matched, PathMatcher::new(&f.query)));
+	let settings = crate::filetree::view_of(&session.settings.file_tree);
+	view.sets.validate((tree.generation(), settings, filtering));
+	let mut fill = Fill {
+		tree,
+		flat,
+		sel,
+		here: here.filter(|_| !filtering),
+		here_in,
+		opened,
+		cur,
+		cut,
+		filter,
+		scratch: Vec::new(),
+		hits: Vec::new(),
+		text: String::new(),
+		runs: Vec::new(),
+		view: settings,
+		sets: &mut view.sets,
+		motion: if matches!(step, Step::Sync { .. }) { view.motion.take() } else { None },
+	};
+	let Some(pool) = view.pool.as_mut() else { return false };
+	pool.pin(sel.cursor().filter(|_| focused));
+	match step {
+		Step::Refill => pool.refill(ui, &mut fill, REFILL_ROWS),
+		Step::Sync { all, layout } => {
+			if layout {
+				pool.set_len(ui, flat.len());
+			}
+			pool.sync_visible(ui, &mut fill, all);
+			let scroll = ui.node(view.body).scroll[1];
+			sticky(ui, view.body, view.sticky, &mut view.stickies, &mut fill, scroll);
+			pool.deferred()
+		},
+	}
+}
+
+/// Refills after a scroll: only the slots whose rows changed, and the
+/// sticky ancestors.
+pub fn scrolled(app: &mut Tern) {
+	fill(app, false, false);
+}
+
+/// The sticky ancestors of the first row fully visible below them,
+/// outermost first, each in its own element over the body's top. A
+/// folder whose last row reaches the stack is pushed up by it; the body
+/// is clipped under the stack (so nothing shows through on glass) and
+/// its rows there take no clicks.
+///
+/// The [`STICKY`] elements exist from the first fill on, styled and laid
+/// out: an unused one is parked (`.parked`, scaled to nothing: no paint,
+/// no hits) rather than `hidden`, so showing it restyles it alone and lays
+/// out nothing its content doesn't change. The host keeps the full stack's
+/// height, so the stack never lays out what is above it.
+fn sticky(ui: &mut Ui<Tern>, body: NodeId, host: NodeId, stickies: &mut Vec<(NodeId, Slot)>, fill: &mut Fill<'_>, scroll: f32) {
+	let (rows, tops) = stack(fill.flat, scroll, stencil_kit::TREE_ROW);
+	let bottom = tops.last().map_or(0.0, |t| t + stencil_kit::TREE_ROW).max(0.0);
+	ui.set_style_prop(body, "clip-path", &if bottom > 0.0 { format!("inset({bottom}px 0 0 0)") } else { String::from("none") });
+	if stickies.is_empty() {
+		ui.set_style_prop(host, "height", &format!("{}px", STICKY as f32 * stencil_kit::TREE_ROW));
+	}
+	while stickies.len() < STICKY {
+		let node = ui.create(Tag::Div);
+		ui.add_class(node, "tree-row");
+		ui.add_class(node, "ft-stuck");
+		ui.add_class(node, "parked");
+		ui.set_style_prop(node, "top", &format!("{}px", stickies.len() as f32 * stencil_kit::TREE_ROW));
+		ui.append(host, node);
+		let slot = fill.create(ui, node);
+		ui.remove_attr(node, "role");
+		ui.remove_attr(node, "tabindex");
+		stickies.push((node, slot));
+	}
+	for (k, (node, slot)) in stickies.iter_mut().enumerate() {
+		match rows.get(k) {
+			Some(&row) => {
+				ui.remove_class(*node, "parked");
+				ui.set_attr(*node, "data-row", row.to_string());
+				ui.set_attr(*node, "data-k", k.to_string());
+				ui.set_style_prop(*node, "top", &format!("{}px", tops[k]));
+				if let Some(r) = fill.flat.get(row) {
+					fill.paint(ui, *node, slot, r, row);
+				}
+				ui.remove_attr(*node, "role");
+				ui.remove_attr(*node, "tabindex");
+				ui.toggle_class(*node, "last", k + 1 == rows.len());
+			},
+			None => {
+				ui.add_class(*node, "parked");
+				ui.remove_attr(*node, "data-row");
+			},
+		}
+	}
+}
+
+/// The pinned stack at scroll offset `scroll` (px, rows `row_h` tall):
+/// the rows of the folders enclosing the first row fully visible below
+/// the stack, outermost first, and each one's top (px from the body's
+/// top; a folder whose subtree ends under the stack is pushed up).
+pub fn stack(flat: &Flat, scroll: f32, row_h: f32) -> (Vec<usize>, Vec<f32>) {
+	let first = |n: usize| ((scroll / row_h).ceil() as usize + n).min(flat.len().saturating_sub(1));
+	// The stack's height decides which row is first under it: settle on
+	// the largest stack that is exactly the ancestors of the row under it.
+	let mut rows = Vec::new();
+	for n in 0..=STICKY {
+		let mut a = ancestors(flat, first(n));
+		a.truncate(STICKY);
+		if a.len() <= n {
+			if a.len() >= rows.len() {
+				rows = a;
+			}
+			break;
+		}
+		rows = a;
+	}
+	rows.reverse();
+	let tops = rows
+		.iter()
+		.enumerate()
+		.map(|(k, &row)| {
+			let end = flat.subtree_end(row) as f32 * row_h - scroll;
+			(k as f32 * row_h).min(end - row_h)
+		})
+		.collect();
+	(rows, tops)
+}
+
+/// Rows of the folders enclosing row `first` that start above it,
+/// innermost first (bounded: stops at the top level).
+pub fn ancestors(flat: &Flat, first: usize) -> Vec<usize> {
+	let mut out = Vec::new();
+	let Some(row) = flat.get(first) else { return out };
+	let mut depth = row.depth;
+	let mut i = first;
+	while depth > 0 && i > 0 && out.len() < STICKY {
+		i -= 1;
+		let r = flat.rows()[i];
+		if r.depth < depth {
+			out.push(i);
+			depth = r.depth;
+		}
+	}
+	out
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_files::model::Splice;
+
+	use super::{Came, Motion};
+
+	#[test]
+	fn rows_trace_back_through_splices_newest_first() {
+		let splice = |at, removed, inserted| Splice { at, removed, inserted };
+		// Row 2 opens 3 rows, then row 8 (row 5 before) closes 2.
+		let m = Motion::new(vec![splice(3, 0, 3), splice(9, 2, 0)]).expect("small change");
+		let came: Vec<Came> = (0..10).map(|r| m.came(r)).collect();
+		assert_eq!(
+			came,
+			[
+				Came::From(0),
+				Came::From(1),
+				Came::From(2),
+				Came::New(0),
+				Came::New(1),
+				Came::New(2),
+				Came::From(3),
+				Came::From(4),
+				Came::From(5),
+				Came::From(8),
+			]
+		);
+		assert!(Motion::new(vec![splice(0, 0, 201)]).is_none(), "too many rows skip");
+		assert!(Motion::new(Vec::new()).is_none());
+	}
+}

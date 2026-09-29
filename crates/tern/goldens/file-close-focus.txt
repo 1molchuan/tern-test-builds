@@ -1,0 +1,8 @@
+# ⌘W with the caret in a file block closes the FILE block, not the terminal beside it.
+ready
+file open sample.rs split
+click ".tn-pane .ed-body"
+wait 200
+key Meta+w
+wait 400
+shot file-close-focus

@@ -1,0 +1,940 @@
+//! The window's side of file contents: [`Files`] keeps one link per host
+//! (its daemon's file hub, or a hub in process when there is no daemon),
+//! and the sync state of every file the window opened.
+//!
+//! The window's replica of a file (its rope, carets, undo) belongs to the
+//! app; `Files` owns what keeps it in step with the hub: the OT client
+//! (`stencil_textbuf::ot::Client`: the change in flight, the ones pending,
+//! the version acknowledged) and whether the buffer matches the disk. The
+//! app applies an edit to its replica at once and hands it to
+//! [`Files::edit`]; everything the hub says arrives, after a wake, as
+//! [`FileEvent`]s from [`Files::poll`], remote changes already transformed
+//! over the window's pending ones so they apply to the replica as it is.
+//!
+//! A link that drops keeps editing: changes queue. When it is back, each
+//! file resumes from the version the window last saw ([`Request::Resume`])
+//! and re-sends what was not acknowledged. A hub that lost the buffer (it
+//! restarted without a journal) opens the file afresh:
+//! [`FileEvent::Reopened`] tells the app to keep its replica's text and diff
+//! it against the fresh one ([`super::diff::line_changes`]) into a conflict;
+//! nothing is overwritten silently.
+//!
+//! Save, revert and reopen wait until the window's own changes are
+//! acknowledged, so the hub writes (or drops) exactly what the window has.
+
+use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
+
+use parking_lot::Mutex;
+use stencil_textbuf::{ChangeSet, ot};
+use stencil_window::Wake;
+
+#[cfg(not(target_arch = "wasm32"))]
+use super::hub::{Access, Hub, Sink};
+use super::wire::{
+	DISK, Disk, DiskChange, Error, GitBases, Meta, Reply, Request, SaveFailure, Stat as WireStat,
+};
+use crate::{
+	daemon::client::Client,
+	session::{file::FileRef, hosts::HostId},
+};
+
+/// What a link hands the window's [`Files`]: a hub reply, or news of the
+/// link itself.
+#[derive(Debug)]
+pub enum Inbound {
+	/// A reply of the host's hub.
+	Reply(Reply),
+	/// The link dropped; it is trying to come back (changes queue).
+	Down,
+	/// The link is back (after [`Inbound::Down`]).
+	Up,
+	/// The link is gone for good.
+	Lost,
+}
+
+/// Where a link delivers what it hears (called on the link's thread).
+pub type LinkSink = Arc<dyn Fn(Inbound) + Send + Sync>;
+
+/// Who made a change the window receives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+	/// This window (an acknowledgement).
+	Local,
+	/// Another window.
+	Remote,
+	/// The file on disk (a reload, a revert, a reopen).
+	Disk,
+}
+
+/// What the hubs said, for the app to apply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileEvent {
+	/// Document `doc` opened (`first`), or its metadata changed (loading
+	/// finished, Save As moved it, it reopened in another encoding).
+	Meta {
+		/// The document ([`Files::open`]'s ticket).
+		doc:     u64,
+		/// Everything about the file.
+		meta:    Meta,
+		/// The hub's version of its text.
+		version: u64,
+		/// The text's size in bytes (the file's while it loads), for
+		/// progress.
+		size:    u64,
+		/// The answer to the open: the text follows as `Chunk`s.
+		first:   bool,
+	},
+	/// A piece of `doc`'s text: it replaces the text from `offset` on (a
+	/// load that restarted in another encoding sends offset 0 again).
+	Chunk {
+		/// The document.
+		doc:    u64,
+		/// Where it goes.
+		offset: usize,
+		/// The text (shares the in-process hub's leaves).
+		text:   stencil_textbuf::Rope,
+		/// How much of `total` is loaded.
+		done:   u64,
+		/// The size to load.
+		total:  u64,
+	},
+	/// `doc`'s text is complete.
+	Loaded {
+		/// The document.
+		doc: u64,
+	},
+	/// The hub lost `doc`'s buffer while the link was down and opened the
+	/// file afresh; its text follows as `Chunk`s. The replica holds the
+	/// user's text: keep it, and turn the difference into a conflict.
+	Reopened {
+		/// The document.
+		doc:      u64,
+		/// Everything about the file now.
+		meta:     Meta,
+		/// The fresh buffer's version.
+		version:  u64,
+		/// Its size.
+		size:     u64,
+		/// Changes the window made never reached the hub.
+		unsynced: bool,
+	},
+	/// Bytes [`Files::bytes`] asked for.
+	Bytes {
+		/// The request.
+		ticket: u64,
+		/// Where they sit in the file.
+		offset: u64,
+		/// The bytes.
+		bytes:  Vec<u8>,
+		/// The file's size.
+		size:   u64,
+		/// The last piece.
+		last:   bool,
+	},
+	/// What [`Files::stat`] asked.
+	Stat {
+		/// The request.
+		ticket: u64,
+		/// The path, canonical when it exists.
+		path:   String,
+		/// Its metadata.
+		stat:   Result<WireStat, Error>,
+	},
+	/// `doc` changed: apply `changes` to the replica and map carets through
+	/// them (they are already transformed over the window's pending
+	/// changes). An acknowledgement of the window's own change (`ack`)
+	/// carries no changes.
+	Edited {
+		/// The document.
+		doc:     u64,
+		/// The change to apply.
+		changes: ChangeSet,
+		/// Whose it is.
+		origin:  Origin,
+		/// It acknowledges the window's own change.
+		ack:     bool,
+	},
+	/// `doc` was written.
+	Saved {
+		/// The document.
+		doc:   u64,
+		/// The file as written.
+		disk:  Disk,
+		/// The replica matches the disk (nothing changed since).
+		clean: bool,
+	},
+	/// Saving `doc` failed.
+	SaveFailed {
+		/// The document.
+		doc:     u64,
+		/// Why.
+		failure: SaveFailure,
+	},
+	/// `doc`'s file changed outside: `Reloaded` after the `Edited` that
+	/// brought the replica to the disk's text, `Modified` for the conflict
+	/// bar, `Deleted` for the deleted bar.
+	Changed {
+		/// The document.
+		doc:   u64,
+		/// The file now.
+		disk:  Option<Disk>,
+		/// What happened.
+		kind:  DiskChange,
+		/// The replica matches the disk.
+		clean: bool,
+	},
+	/// The hub will not take changes to `doc` (the host lets this window
+	/// only view): the block goes read-only.
+	Refused {
+		/// The document.
+		doc:    u64,
+		/// Why.
+		reason: String,
+	},
+	/// `doc`'s stored versions in its repository (`None`: none); `staged`
+	/// answers this window's [`Files::stage`].
+	Git {
+		/// The document.
+		doc:    u64,
+		/// The index and `HEAD` versions.
+		bases:  Option<GitBases>,
+		/// A stage ran: staged, or why not.
+		staged: Option<Result<(), String>>,
+	},
+	/// Request `ticket` failed (an open: the document is gone).
+	Failed {
+		/// The request.
+		ticket: u64,
+		/// Why ([`Error::Binary`]: read it with [`Files::bytes`]).
+		error:  Error,
+	},
+}
+
+/// How a host's hub is reached.
+enum Link {
+	/// Its daemon.
+	Daemon {
+		/// The daemon connection.
+		client: Client,
+		/// Connected now.
+		up:     bool,
+	},
+	/// A hub in this process (shared by its windows).
+	#[cfg(not(target_arch = "wasm32"))]
+	Hub {
+		/// The hub.
+		hub:  Arc<Hub>,
+		/// This window's connection to it.
+		conn: u64,
+	},
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Link {
+	fn drop(&mut self) {
+		if let Self::Hub { hub, conn } = self {
+			hub.leave(*conn);
+		}
+	}
+}
+
+impl Link {
+	/// Sends `request` (dropped while the link is down: it is replayed or
+	/// resumed when it is back).
+	fn send(&self, request: Request) {
+		match self {
+			Self::Daemon { client, up: true } => client.file(request),
+			Self::Daemon { up: false, .. } => {},
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::Hub { hub, conn } => hub.request(*conn, request),
+		}
+	}
+
+	/// Whether requests go through now.
+	const fn up(&self) -> bool {
+		match self {
+			Self::Daemon { up, .. } => *up,
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::Hub { .. } => true,
+		}
+	}
+}
+
+/// A request waiting for its answer.
+enum Ticket {
+	/// Opening document (same id).
+	Open,
+	/// Resuming document `doc`.
+	Resume(u64),
+	/// Bytes.
+	Bytes,
+	/// A stat.
+	Stat,
+}
+
+/// A request held until the window's own changes are acknowledged.
+enum Held {
+	/// Save (As).
+	Save {
+		/// Save As.
+		to:          Option<String>,
+		/// Overwrite this disk content.
+		over:        Option<u64>,
+		/// Create missing parent directories.
+		create_dirs: bool,
+	},
+	/// Revert.
+	Revert,
+	/// Reopen in an encoding.
+	Reopen(String),
+	/// Let go of the buffer (after the window's last changes reached it).
+	Close,
+}
+
+/// One open document's sync state.
+struct Doc {
+	/// Its host.
+	host:     HostId,
+	/// Its path (canonical once the hub answered).
+	path:     String,
+	/// The hub's handle (`None` until the open is answered).
+	handle:   Option<u64>,
+	/// The window's replica id at the hub.
+	replica:  u64,
+	/// Pending, in flight, acknowledged.
+	sync:     ot::Client,
+	/// The hub version that matched the disk.
+	clean:    Option<u64>,
+	/// Asked to create the file when missing.
+	create:   bool,
+	/// The size loading, for progress.
+	total:    u64,
+	/// Requests waiting for the window's changes to be acknowledged.
+	held:     Vec<Held>,
+	/// A resume is answered by this ticket.
+	resuming: Option<u64>,
+	/// The hub refused its changes.
+	refused:  bool,
+}
+
+/// The window's file contents on every host (see the [module docs](self)).
+pub struct Files {
+	/// Links by host.
+	links:     HashMap<HostId, Link>,
+	/// What the links heard, by host.
+	inbox:     Arc<Mutex<Vec<(HostId, Inbound)>>>,
+	/// Wakes the window when an in-process hub answers.
+	wake:      Arc<Mutex<Option<Wake>>>,
+	/// Documents by id.
+	docs:      HashMap<u64, Doc>,
+	/// Documents by host and hub handle.
+	by_handle: HashMap<(HostId, u64), u64>,
+	/// Requests in flight by id.
+	tickets:   HashMap<u64, Ticket>,
+	/// The next ticket.
+	next:      u64,
+	/// Events not drained yet.
+	events:    Vec<FileEvent>,
+	/// Note deletions waiting for their host's link.
+	deletions: Vec<(HostId, String)>,
+}
+
+impl std::fmt::Debug for Files {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Files")
+			.field("docs", &self.docs.len())
+			.finish_non_exhaustive()
+	}
+}
+
+impl Default for Files {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+impl Files {
+	/// No links, no documents.
+	pub fn new() -> Self {
+		Self {
+			links:     HashMap::new(),
+			inbox:     Arc::new(Mutex::new(Vec::new())),
+			wake:      Arc::new(Mutex::new(None)),
+			docs:      HashMap::new(),
+			by_handle: HashMap::new(),
+			tickets:   HashMap::new(),
+			next:      1,
+			events:    Vec::new(),
+			deletions: Vec::new(),
+		}
+	}
+
+	/// How an in-process hub wakes the window (daemon links wake it
+	/// themselves).
+	pub fn set_wake(&self, wake: Wake) {
+		*self.wake.lock() = Some(wake);
+	}
+
+	/// Host `host`'s files go through its daemon `client`; documents already
+	/// open there resume.
+	pub fn connect(&mut self, host: HostId, client: &Client) {
+		let inbox = Arc::clone(&self.inbox);
+		client.set_files(Some(Arc::new(move |inbound| inbox.lock().push((host, inbound)))));
+		self
+			.links
+			.insert(host, Link::Daemon { client: client.clone(), up: true });
+		self.resume(host);
+	}
+
+	/// Host `host`'s files go through `hub`, a hub in this process (one per
+	/// process, shared by its windows: [`Hub::start`]); documents already
+	/// open there resume.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn in_process(&mut self, host: HostId, hub: &Arc<Hub>) {
+		let (inbox, wake) = (Arc::clone(&self.inbox), Arc::clone(&self.wake));
+		let conn = hub.attach(
+			Access::Edit,
+			Sink::Values(Arc::new(move |reply| {
+				inbox.lock().push((host, Inbound::Reply(reply)));
+				if let Some(wake) = wake.lock().as_ref() {
+					wake();
+				}
+			})),
+		);
+		self
+			.links
+			.insert(host, Link::Hub { hub: Arc::clone(hub), conn });
+		self.resume(host);
+	}
+
+	/// Makes in-process hubs write what is not on disk yet ([`Hub::flush`]:
+	/// notes saved, other unsaved text journaled) before the process quits;
+	/// a daemon's hub outlives the window and writes by itself.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn flush(&self) {
+		for link in self.links.values() {
+			if let Link::Hub { hub, .. } = link {
+				hub.flush();
+			}
+		}
+	}
+
+	/// Host `host` is gone (removed, or its daemon lost): its documents
+	/// stay, their changes queued, until it connects again.
+	pub fn disconnect(&mut self, host: HostId) {
+		if let Some(Link::Daemon { client, .. }) = &self.links.remove(&host) {
+			client.set_files(None);
+		}
+	}
+
+	/// A new ticket.
+	const fn ticket(&mut self) -> u64 {
+		let ticket = self.next;
+		self.next += 1;
+		ticket
+	}
+
+	/// Opens `file` as text (`create`: a missing file opens as a new, empty
+	/// buffer). The ticket names the document from now on; its
+	/// [`FileEvent::Meta`] and `Chunk`s follow, or [`FileEvent::Failed`].
+	pub fn open(&mut self, file: &FileRef, create: bool) -> u64 {
+		let doc = self.ticket();
+		let path = file.path.to_string_lossy().into_owned();
+		self.docs.insert(doc, Doc {
+			host: file.host,
+			path: path.clone(),
+			handle: None,
+			replica: 0,
+			sync: ot::Client::new(0),
+			clean: None,
+			create,
+			total: 0,
+			held: Vec::new(),
+			resuming: None,
+			refused: false,
+		});
+		self.tickets.insert(doc, Ticket::Open);
+		self.ask(file.host, doc, Request::Open { id: doc, path, create });
+		doc
+	}
+
+	/// Reads bytes `range` of `file` (binary files, images): the answer
+	/// comes as [`FileEvent::Bytes`] pieces of at most 1 MiB.
+	pub fn bytes(&mut self, file: &FileRef, range: Range<u64>) -> u64 {
+		let ticket = self.ticket();
+		self.tickets.insert(ticket, Ticket::Bytes);
+		let path = file.path.to_string_lossy().into_owned();
+		let len = range.end.saturating_sub(range.start);
+		self.ask(file.host, ticket, Request::Bytes { id: ticket, path, offset: range.start, len });
+		ticket
+	}
+
+	/// What `file` is: [`FileEvent::Stat`].
+	pub fn stat(&mut self, file: &FileRef) -> u64 {
+		let ticket = self.ticket();
+		self.tickets.insert(ticket, Ticket::Stat);
+		let path = file.path.to_string_lossy().into_owned();
+		self.ask(file.host, ticket, Request::Stat { id: ticket, path });
+		ticket
+	}
+
+	/// Sends `request` (answered by `ticket`) to `host`'s hub, or fails
+	/// the ticket when the host has no link.
+	fn ask(&mut self, host: HostId, ticket: u64, request: Request) {
+		match self.links.get(&host) {
+			Some(link) => link.send(request),
+			None => self.fail(ticket, Error::Io(String::from("the host is not connected"))),
+		}
+	}
+
+	/// Ends request `ticket` with `error`.
+	fn fail(&mut self, ticket: u64, error: Error) {
+		if matches!(self.tickets.remove(&ticket), Some(Ticket::Open)) {
+			self.forget(ticket);
+		}
+		self.events.push(FileEvent::Failed { ticket, error });
+	}
+
+	/// Drops document `doc`'s state.
+	fn forget(&mut self, doc: u64) {
+		if let Some(d) = self.docs.remove(&doc)
+			&& let Some(handle) = d.handle
+		{
+			self.by_handle.remove(&(d.host, handle));
+		}
+	}
+
+	/// The window changed `doc`'s replica by `changes` (against the text
+	/// before them): they go to the hub.
+	pub fn edit(&mut self, doc: u64, changes: &ChangeSet) {
+		let Some(d) = self.docs.get_mut(&doc) else {
+			return;
+		};
+		d.sync.local(changes);
+		self.pump(doc);
+	}
+
+	/// Saves `doc` (to `to` for Save As) once the window's changes are
+	/// acknowledged; `over` is the disk content hash the user chose to
+	/// overwrite after a [`SaveFailure::Changed`].
+	pub fn save(&mut self, doc: u64, to: Option<PathBuf>, over: Option<u64>) {
+		self.hold(doc, Held::Save {
+			to: to.map(|p| p.to_string_lossy().into_owned()),
+			over,
+			create_dirs: false,
+		});
+	}
+
+	/// [`Files::save`] that also creates missing parent directories (after
+	/// [`Error::MissingParent`], the user chose "Create folders").
+	pub fn save_creating(&mut self, doc: u64, to: Option<PathBuf>, over: Option<u64>) {
+		self.hold(doc, Held::Save {
+			to: to.map(|p| p.to_string_lossy().into_owned()),
+			over,
+			create_dirs: true,
+		});
+	}
+
+	/// Drops `doc`'s unsaved changes: its text becomes the disk's (as an
+	/// [`FileEvent::Edited`] from [`Origin::Disk`]).
+	pub fn revert(&mut self, doc: u64) {
+		self.hold(doc, Held::Revert);
+	}
+
+	/// Reads `doc`'s file again in `encoding` (an `encoding_rs` label),
+	/// dropping unsaved changes.
+	pub fn reopen(&mut self, doc: u64, encoding: &str) {
+		self.hold(doc, Held::Reopen(encoding.to_owned()));
+	}
+
+	/// The window no longer shows `doc`: the last window closing a file
+	/// drops its buffer, saved or not (ask before closing a dirty one).
+	pub fn close(&mut self, doc: u64) {
+		let Some(d) = self.docs.get(&doc) else {
+			return;
+		};
+		// Changes not acknowledged yet still go first (a note closed right
+		// after typing keeps its last keystrokes); the hub lets go after.
+		if d.handle.is_some() && !d.refused && !d.sync.is_synced() {
+			self.hold(doc, Held::Close);
+			return;
+		}
+		if let (Some(handle), Some(link)) = (d.handle, self.links.get(&d.host)) {
+			link.send(Request::Close { handle });
+		}
+		self.let_go(doc);
+	}
+
+	/// Drops closed document `doc` and the requests it has in flight.
+	fn let_go(&mut self, doc: u64) {
+		self
+			.tickets
+			.retain(|&t, ticket| t != doc && !matches!(ticket, Ticket::Resume(d) if *d == doc));
+		self.forget(doc);
+	}
+
+	/// Whether `doc`'s replica differs from the file on disk (never for a
+	/// note: its hub saves it by itself).
+	pub fn dirty(&self, doc: u64) -> bool {
+		self.docs.get(&doc).is_some_and(Doc::dirty)
+	}
+
+	/// Stages `hunk` (a unified-diff hunk of `doc`'s text against its
+	/// index) into its repository's index; the answer comes as a
+	/// [`FileEvent::Git`] with `staged`.
+	pub fn stage(&mut self, doc: u64, hunk: String) {
+		let Some(d) = self.docs.get(&doc) else {
+			return;
+		};
+		if let (Some(handle), Some(link)) = (d.handle, self.links.get(&d.host)) {
+			link.send(Request::Stage { handle, hunk });
+		}
+	}
+
+	/// Deletes note `file` (`note:<id>`) on its host for good: its text
+	/// and its file. While the host's link is down the deletion waits and
+	/// goes when it is back.
+	pub fn delete_note(&mut self, file: &FileRef) {
+		let path = file.path.to_string_lossy().into_owned();
+		// Changes still on their way to it (a close waiting for them) go
+		// with it.
+		let gone: Vec<u64> = self
+			.docs
+			.iter()
+			.filter(|(_, d)| d.host == file.host && d.path == path)
+			.map(|(&id, _)| id)
+			.collect();
+		for doc in gone {
+			self.let_go(doc);
+		}
+		match self.links.get(&file.host).filter(|l| l.up()) {
+			Some(link) => link.send(Request::DeleteNote { path }),
+			None => self.deletions.push((file.host, path)),
+		}
+	}
+
+	/// Queues `held` for `doc` and sends it when nothing is unacknowledged.
+	fn hold(&mut self, doc: u64, held: Held) {
+		let Some(d) = self.docs.get_mut(&doc) else {
+			return;
+		};
+		d.held.push(held);
+		self.pump(doc);
+	}
+
+	/// Sends `doc`'s next change, or its held requests once it is in sync.
+	fn pump(&mut self, doc: u64) {
+		let Some(d) = self.docs.get_mut(&doc) else {
+			return;
+		};
+		let (Some(handle), Some(link)) = (d.handle, self.links.get(&d.host)) else {
+			return;
+		};
+		if !link.up() || d.resuming.is_some() || d.refused || d.sync.inflight_seq().is_some() {
+			return;
+		}
+		if let Some(out) = d.sync.send() {
+			link.send(Request::Edit {
+				handle,
+				base: out.base,
+				seq: out.seq,
+				changes: out.changes.clone(),
+			});
+			return;
+		}
+		if !d.sync.is_synced() {
+			return;
+		}
+		let mut closed = false;
+		for held in std::mem::take(&mut d.held) {
+			closed |= matches!(held, Held::Close);
+			link.send(match held {
+				Held::Save { to, over, create_dirs } => {
+					Request::Save { handle, version: d.sync.version(), to, over, create_dirs }
+				},
+				Held::Revert => Request::Revert { handle },
+				Held::Reopen(encoding) => Request::Reopen { handle, encoding },
+				Held::Close => Request::Close { handle },
+			});
+		}
+		if closed {
+			self.let_go(doc);
+		}
+	}
+
+	/// Asks `host`'s hub to pick up every document the window has there
+	/// (a link that came back, or a new one), re-sending opens not
+	/// answered.
+	fn resume(&mut self, host: HostId) {
+		if let Some(link) = self.links.get(&host).filter(|l| l.up()) {
+			self.deletions.retain(|(h, path)| {
+				let here = *h == host;
+				if here {
+					link.send(Request::DeleteNote { path: path.clone() });
+				}
+				!here
+			});
+		}
+		let docs: Vec<u64> = self
+			.docs
+			.iter()
+			.filter(|(_, d)| d.host == host)
+			.map(|(&id, _)| id)
+			.collect();
+		for doc in docs {
+			let d = &self.docs[&doc];
+			let Some(handle) = d.handle else {
+				let request = Request::Open { id: doc, path: d.path.clone(), create: d.create };
+				self.ask(host, doc, request);
+				continue;
+			};
+			let ticket = self.ticket();
+			let d = self.docs.get_mut(&doc).expect("listed above");
+			d.resuming = Some(ticket);
+			let request = Request::Resume {
+				id: ticket,
+				path: d.path.clone(),
+				handle,
+				replica: d.replica,
+				version: d.sync.version(),
+			};
+			self.tickets.insert(ticket, Ticket::Resume(doc));
+			self.ask(host, ticket, request);
+		}
+	}
+
+	/// What the hubs said since the last call: apply them in order.
+	pub fn poll(&mut self) -> impl Iterator<Item = FileEvent> + '_ {
+		let inbound = std::mem::take(&mut *self.inbox.lock());
+		for (host, inbound) in inbound {
+			match inbound {
+				Inbound::Reply(reply) => self.reply(host, reply),
+				Inbound::Down => {
+					if let Some(Link::Daemon { up, .. }) = self.links.get_mut(&host) {
+						*up = false;
+					}
+				},
+				Inbound::Up => {
+					if let Some(Link::Daemon { up, .. }) = self.links.get_mut(&host) {
+						*up = true;
+					}
+					self.resume(host);
+				},
+				Inbound::Lost => self.disconnect(host),
+			}
+		}
+		self.events.drain(..)
+	}
+
+	/// The document `host`'s `handle` names.
+	fn doc_of(&self, host: HostId, handle: u64) -> Option<u64> {
+		self.by_handle.get(&(host, handle)).copied()
+	}
+
+	/// Applies one reply of `host`'s hub.
+	#[expect(clippy::too_many_lines, reason = "one arm per reply, each short")]
+	fn reply(&mut self, host: HostId, reply: Reply) {
+		match reply {
+			Reply::Meta { id: 0, handle, replica: _, meta, version, size } => {
+				let Some(doc) = self.doc_of(host, handle) else {
+					return;
+				};
+				let d = self.docs.get_mut(&doc).expect("handles name documents");
+				d.path.clone_from(&meta.path);
+				if meta.clean {
+					d.clean = Some(version);
+				}
+				self
+					.events
+					.push(FileEvent::Meta { doc, meta, version, size, first: false });
+			},
+			Reply::Meta { id, handle, replica, meta, version, size } => {
+				let resumed = match self.tickets.get(&id) {
+					Some(Ticket::Open) => None,
+					Some(Ticket::Resume(doc)) => Some(*doc),
+					_ => {
+						// Closed before the hub answered: let go of the replica.
+						if let Some(link) = self.links.get(&host) {
+							link.send(Request::Close { handle });
+						}
+						return;
+					},
+				};
+				let doc = resumed.unwrap_or(id);
+				if resumed.is_some() {
+					self.tickets.remove(&id);
+				}
+				let Some(d) = self.docs.get_mut(&doc) else {
+					return;
+				};
+				if let Some(old) = d.handle.replace(handle) {
+					self.by_handle.remove(&(host, old));
+				}
+				let unsynced = !d.sync.is_synced();
+				d.replica = replica;
+				d.path.clone_from(&meta.path);
+				d.sync = ot::Client::new(version);
+				d.clean = meta.clean.then_some(version);
+				d.total = size;
+				d.resuming = None;
+				d.refused = false;
+				self.by_handle.insert((host, handle), doc);
+				self.events.push(if resumed.is_none() {
+					FileEvent::Meta { doc, meta, version, size, first: true }
+				} else {
+					// The held requests were for the lost buffer.
+					d.held.clear();
+					FileEvent::Reopened { doc, meta, version, size, unsynced }
+				});
+			},
+			Reply::Chunk { handle, offset, text, done, last } => {
+				let Some(doc) = self.doc_of(host, handle) else {
+					return;
+				};
+				let total = self.docs[&doc].total;
+				let offset = usize::try_from(offset).unwrap_or(usize::MAX);
+				self
+					.events
+					.push(FileEvent::Chunk { doc, offset, text, done, total });
+				if last {
+					self.tickets.remove(&doc);
+					self.events.push(FileEvent::Loaded { doc });
+					self.pump(doc);
+				}
+			},
+			Reply::Bytes { id, offset, bytes, size, last } => {
+				if !matches!(self.tickets.get(&id), Some(Ticket::Bytes)) {
+					return;
+				}
+				if last {
+					self.tickets.remove(&id);
+				}
+				self
+					.events
+					.push(FileEvent::Bytes { ticket: id, offset, bytes, size, last });
+			},
+			Reply::Stat { id, path, stat } => {
+				if matches!(self.tickets.remove(&id), Some(Ticket::Stat)) {
+					self.events.push(FileEvent::Stat { ticket: id, path, stat });
+				}
+			},
+			Reply::Edited { handle, version, origin, seq, changes } => {
+				let Some(doc) = self.doc_of(host, handle) else {
+					return;
+				};
+				let d = self.docs.get_mut(&doc).expect("handles name documents");
+				if origin == d.replica && origin != DISK {
+					if d.sync.inflight_seq() == Some(seq) {
+						d.sync.ack(version);
+						self.events.push(FileEvent::Edited {
+							doc,
+							changes: ChangeSet::default(),
+							origin: Origin::Local,
+							ack: true,
+						});
+						self.pump(doc);
+					}
+					return;
+				}
+				let changes = d.sync.remote(version, &changes);
+				let origin = if origin == DISK {
+					Origin::Disk
+				} else {
+					Origin::Remote
+				};
+				self
+					.events
+					.push(FileEvent::Edited { doc, changes, origin, ack: false });
+			},
+			Reply::Saved { handle, version, disk } => {
+				let Some(doc) = self.doc_of(host, handle) else {
+					return;
+				};
+				let d = self.docs.get_mut(&doc).expect("handles name documents");
+				d.clean = Some(version);
+				let clean = !d.dirty();
+				self.events.push(FileEvent::Saved { doc, disk, clean });
+			},
+			Reply::SaveFailed { handle, failure } => {
+				if let Some(doc) = self.doc_of(host, handle) {
+					self.events.push(FileEvent::SaveFailed { doc, failure });
+				}
+			},
+			Reply::Changed { handle, version, disk, kind } => {
+				let Some(doc) = self.doc_of(host, handle) else {
+					return;
+				};
+				let d = self.docs.get_mut(&doc).expect("handles name documents");
+				if kind == DiskChange::Reloaded {
+					d.clean = Some(version);
+				}
+				let clean = !d.dirty();
+				self
+					.events
+					.push(FileEvent::Changed { doc, disk, kind, clean });
+			},
+			Reply::Refused { handle, reason } => {
+				let Some(doc) = self.doc_of(host, handle) else {
+					return;
+				};
+				let d = self.docs.get_mut(&doc).expect("handles name documents");
+				d.refused = true;
+				d.held.clear();
+				self.events.push(FileEvent::Refused { doc, reason });
+			},
+			Reply::Failed { id, error } => {
+				let doc = match self.tickets.get(&id) {
+					Some(Ticket::Resume(doc)) => Some(*doc),
+					Some(_) => None,
+					None => return,
+				};
+				match doc {
+					// The file cannot be opened afresh: the document fails.
+					Some(doc) => {
+						self.tickets.remove(&id);
+						self.forget(doc);
+						self.events.push(FileEvent::Failed { ticket: doc, error });
+					},
+					None => self.fail(id, error),
+				}
+			},
+			Reply::Git { handle, bases, staged } => {
+				if let Some(doc) = self.doc_of(host, handle) {
+					self.events.push(FileEvent::Git { doc, bases, staged });
+				}
+			},
+			Reply::Resumed { id, handle, version: _ } => {
+				let Some(Ticket::Resume(doc)) = self.tickets.remove(&id) else {
+					return;
+				};
+				let Some(d) = self.docs.get_mut(&doc) else {
+					return;
+				};
+				d.resuming = None;
+				let Some(link) = self.links.get(&host) else {
+					return;
+				};
+				// The catch-up acknowledged what the hub had; the rest goes
+				// again, under the same sequence numbers.
+				if let Some(out) = d.sync.resend_from_acked() {
+					link.send(Request::Edit {
+						handle,
+						base: out.base,
+						seq: out.seq,
+						changes: out.changes.clone(),
+					});
+				} else {
+					self.pump(doc);
+				}
+			},
+		}
+	}
+}
+
+impl Doc {
+	/// Whether the replica differs from the disk.
+	fn dirty(&self) -> bool {
+		!self.path.starts_with(super::wire::NOTE_PREFIX)
+			&& (self.clean != Some(self.sync.version()) || !self.sync.is_synced())
+	}
+}

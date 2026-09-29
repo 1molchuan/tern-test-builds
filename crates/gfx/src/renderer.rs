@@ -9,7 +9,7 @@ use stencil_color::Rgba;
 use stencil_color::{PremulRgba8, Rgba8};
 
 use crate::{
-	Error, Gpu, Surface,
+	Error, Gpu, RenderOptions, Surface,
 	atlas::{Atlas, AtlasGeometry},
 	gpu_types::{Comp, FParams, Globals, Prim, fmode},
 	image::{ImageData, ImageFormat},
@@ -187,21 +187,61 @@ impl Buf {
 	}
 }
 
+/// The primitive, composite and filter pipelines drawing into targets of one
+/// sample count.
+#[derive(Debug)]
+struct Raster {
+	samples:       u32,
+	prim:          wgpu::RenderPipeline,
+	comp_normal:   wgpu::RenderPipeline,
+	comp_multiply: wgpu::RenderPipeline,
+	comp_screen:   wgpu::RenderPipeline,
+	comp_knockout: wgpu::RenderPipeline,
+	comp_plus:     wgpu::RenderPipeline,
+	filter:        wgpu::RenderPipeline,
+}
+
 /// Pipelines, layouts and fixed resources.
 #[derive(Debug)]
 struct Pipelines {
 	main_g0:       wgpu::BindGroupLayout,
 	tex_layout:    wgpu::BindGroupLayout,
 	filter_g0:     wgpu::BindGroupLayout,
+	main_layout:   wgpu::PipelineLayout,
 	filter_layout: wgpu::PipelineLayout,
 	filter_module: wgpu::ShaderModule,
-	prim:          wgpu::RenderPipeline,
-	comp_normal:   wgpu::RenderPipeline,
-	comp_multiply: wgpu::RenderPipeline,
-	comp_screen:   wgpu::RenderPipeline,
-	filter:        wgpu::RenderPipeline,
+	/// Single-sample pipelines: every pass without MSAA.
+	base:          Raster,
+	/// Multisampled pipelines for [`Op::Pass`]es while MSAA is on.
+	msaa:          Option<Raster>,
 	blit:          FxHashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
 	sampler:       wgpu::Sampler,
+	/// Point sampling for [`Sampling::Nearest`](crate::Sampling::Nearest)
+	/// images.
+	nearest:       wgpu::Sampler,
+}
+
+/// A multisampled stand-in for a render target during MSAA passes: drawn
+/// into, then resolved into the target.
+#[derive(Debug)]
+struct Shadow {
+	view:  wgpu::TextureView,
+	size:  [u32; 2],
+	/// The target whose pixels its samples hold (the last pass into it
+	/// resolved them there), if they still match it.
+	holds: Option<Tex>,
+	/// Last frame that drew into it.
+	used:  u64,
+}
+
+/// How [`Renderer::encode`] runs an [`Op::Pass`] under MSAA.
+#[derive(Copy, Clone, Debug)]
+struct Msaa {
+	/// Index into `Renderer::shadows`.
+	shadow:    usize,
+	/// Copy the target into the shadow first: the pass loads the target's
+	/// pixels and the shadow does not hold them.
+	unresolve: bool,
 }
 
 /// Replays [`Scene`]s on the GPU: instanced primitives, layers, filters,
@@ -272,7 +312,21 @@ pub struct Renderer {
 	/// Per surface of `chain`: whether a backdrop composite reads its target
 	/// before it is finished (its passes must then stay in drawing order).
 	pub(crate) read_mid: Vec<bool>,
+	/// Edge coverage slope of [`Op::Pass`] draws ([`Globals::edge`]): MSAA
+	/// narrows it to the sample spacing, anti-aliasing off makes it a step.
+	pub(crate) edge: f32,
+	/// Edge coverage slope of single-sample [`Op::Compose`] draws.
+	pub(crate) pixel_edge: f32,
+	/// Multisampled stand-ins of pass targets (MSAA on).
+	shadows: Vec<Shadow>,
+	/// Per op of `ops`: how an MSAA pass runs (`None` single-sample).
+	msaa_ops: Vec<Option<Msaa>>,
+	/// Filter params copying a target into its shadow.
+	copy_params: u32,
 }
+
+/// Edge ramp slope per device px that reads as a hard edge.
+const HARD_EDGE: f32 = 1.0e4;
 
 /// Milliseconds since `start`.
 fn ms_since(start: web_time::Instant) -> f64 {
@@ -334,11 +388,23 @@ const fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 	}
 }
 
-fn shader(device: &wgpu::Device, label: &str, src: &'static str) -> wgpu::ShaderModule {
+fn shader(device: &wgpu::Device, label: &str, src: Cow<'static, str>) -> wgpu::ShaderModule {
 	device.create_shader_module(wgpu::ShaderModuleDescriptor {
 		label:  Some(label),
-		source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(src)),
+		source: wgpu::ShaderSource::Wgsl(src),
 	})
+}
+
+/// A `common.wgsl`-based module for targets of `samples` samples: its
+/// `SAMPLING` interpolation is per sample under MSAA.
+fn sampled_shader(
+	device: &wgpu::Device,
+	label: &str,
+	src: &'static str,
+	samples: u32,
+) -> wgpu::ShaderModule {
+	let sampling = if samples > 1 { "sample" } else { "center" };
+	shader(device, label, Cow::Owned(src.replace("SAMPLING", sampling)))
 }
 
 struct PipelineDesc<'a> {
@@ -350,6 +416,7 @@ struct PipelineDesc<'a> {
 	format:   wgpu::TextureFormat,
 	blend:    Option<wgpu::BlendState>,
 	topology: wgpu::PrimitiveTopology,
+	samples:  u32,
 }
 
 fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline {
@@ -364,7 +431,7 @@ fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline
 		},
 		primitive:      wgpu::PrimitiveState { topology: d.topology, ..Default::default() },
 		depth_stencil:  None,
-		multisample:    wgpu::MultisampleState::default(),
+		multisample:    wgpu::MultisampleState { count: d.samples, ..Default::default() },
 		fragment:       Some(wgpu::FragmentState {
 			module:              d.module,
 			entry_point:         Some(d.fs),
@@ -407,6 +474,7 @@ impl Pipelines {
 				texture_entry(4, wgpu::TextureViewDimension::D2Array),
 				texture_entry(5, wgpu::TextureViewDimension::D2Array),
 				sampler_entry(6),
+				sampler_entry(7),
 			],
 		});
 		let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -427,64 +495,8 @@ impl Pipelines {
 			bind_group_layouts: &[Some(&filter_g0), Some(&tex_layout), Some(&tex_layout)],
 			immediate_size:     0,
 		});
-		let prim_module = shader(
-			device,
-			"stencil prim",
-			concat!(include_str!("shaders/common.wgsl"), "\n", include_str!("shaders/prim.wgsl")),
-		);
-		let comp_module = shader(
-			device,
-			"stencil composite",
-			concat!(include_str!("shaders/common.wgsl"), "\n", include_str!("shaders/composite.wgsl")),
-		);
-		let filter_module = shader(device, "stencil filter", include_str!("shaders/filter.wgsl"));
-		let strip = wgpu::PrimitiveTopology::TriangleStrip;
-		let over = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
-		let comp = |label: &str, color: wgpu::BlendComponent| {
-			pipeline(device, &PipelineDesc {
-				label,
-				layout: &main_layout,
-				module: &comp_module,
-				vs: "vs_comp",
-				fs: "fs_comp",
-				format: TARGET_FORMAT,
-				blend: Some(wgpu::BlendState { color, alpha: wgpu::BlendComponent::OVER }),
-				topology: strip,
-			})
-		};
-		let comp_normal = comp("stencil comp normal", over.color);
-		// Multiply: Cs*Cd + Cd*(1-as); exact when the destination is opaque.
-		let comp_multiply = comp("stencil comp multiply", wgpu::BlendComponent {
-			src_factor: wgpu::BlendFactor::Dst,
-			dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-			operation:  wgpu::BlendOperation::Add,
-		});
-		// Screen: Cs + Cd - Cs*Cd, exact on premultiplied values.
-		let comp_screen = comp("stencil comp screen", wgpu::BlendComponent {
-			src_factor: wgpu::BlendFactor::OneMinusDst,
-			dst_factor: wgpu::BlendFactor::One,
-			operation:  wgpu::BlendOperation::Add,
-		});
-		let prim = pipeline(device, &PipelineDesc {
-			label:    "stencil prim",
-			layout:   &main_layout,
-			module:   &prim_module,
-			vs:       "vs_prim",
-			fs:       "fs_prim",
-			format:   TARGET_FORMAT,
-			blend:    Some(over),
-			topology: strip,
-		});
-		let filter = pipeline(device, &PipelineDesc {
-			label:    "stencil filter",
-			layout:   &filter_layout,
-			module:   &filter_module,
-			vs:       "vs_full",
-			fs:       "fs_filter",
-			format:   TARGET_FORMAT,
-			blend:    None,
-			topology: wgpu::PrimitiveTopology::TriangleList,
-		});
+		let filter_module =
+			shader(device, "stencil filter", Cow::Borrowed(include_str!("shaders/filter.wgsl")));
 		let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
 			label: Some("stencil linear"),
 			address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -493,20 +505,34 @@ impl Pipelines {
 			min_filter: wgpu::FilterMode::Linear,
 			..Default::default()
 		});
+		let nearest = device.create_sampler(&wgpu::SamplerDescriptor {
+			label: Some("stencil nearest"),
+			address_mode_u: wgpu::AddressMode::ClampToEdge,
+			address_mode_v: wgpu::AddressMode::ClampToEdge,
+			mag_filter: wgpu::FilterMode::Nearest,
+			min_filter: wgpu::FilterMode::Nearest,
+			..Default::default()
+		});
+		let base = Raster::new(device, &main_layout, &filter_layout, &filter_module, 1);
 		Self {
 			main_g0,
 			tex_layout,
 			filter_g0,
+			main_layout,
 			filter_layout,
 			filter_module,
-			prim,
-			comp_normal,
-			comp_multiply,
-			comp_screen,
-			filter,
+			base,
+			msaa: None,
 			blit: FxHashMap::default(),
 			sampler,
+			nearest,
 		}
+	}
+
+	/// The pipelines of [`Op::Pass`]es: the multisampled ones while MSAA is
+	/// on.
+	fn passes(&self) -> &Raster {
+		self.msaa.as_ref().unwrap_or(&self.base)
 	}
 
 	fn blit(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
@@ -522,9 +548,154 @@ impl Pipelines {
 				format,
 				blend: None,
 				topology: wgpu::PrimitiveTopology::TriangleList,
+				samples: 1,
 			})
 		})
 	}
+}
+
+impl Raster {
+	/// Builds the pipelines drawing into `samples`-sample targets.
+	fn new(
+		device: &wgpu::Device,
+		main_layout: &wgpu::PipelineLayout,
+		filter_layout: &wgpu::PipelineLayout,
+		filter_module: &wgpu::ShaderModule,
+		samples: u32,
+	) -> Self {
+		let prim_module = sampled_shader(
+			device,
+			"stencil prim",
+			concat!(include_str!("shaders/common.wgsl"), "\n", include_str!("shaders/prim.wgsl")),
+			samples,
+		);
+		let comp_module = sampled_shader(
+			device,
+			"stencil composite",
+			concat!(include_str!("shaders/common.wgsl"), "\n", include_str!("shaders/composite.wgsl")),
+			samples,
+		);
+		let strip = wgpu::PrimitiveTopology::TriangleStrip;
+		let over = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
+		let comp = |label: &str, color: wgpu::BlendComponent| {
+			pipeline(device, &PipelineDesc {
+				label,
+				layout: main_layout,
+				module: &comp_module,
+				vs: "vs_comp",
+				fs: "fs_comp",
+				format: TARGET_FORMAT,
+				blend: Some(wgpu::BlendState { color, alpha: wgpu::BlendComponent::OVER }),
+				topology: strip,
+				samples,
+			})
+		};
+		let comp_normal = comp("stencil comp normal", over.color);
+		// Multiply: Cs*Cd + Cd*(1-as); exact when the destination is opaque.
+		let comp_multiply = comp("stencil comp multiply", wgpu::BlendComponent {
+			src_factor: wgpu::BlendFactor::Dst,
+			dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+			operation:  wgpu::BlendOperation::Add,
+		});
+		// Screen: Cs + Cd - Cs*Cd, exact on premultiplied values.
+		let comp_screen = comp("stencil comp screen", wgpu::BlendComponent {
+			src_factor: wgpu::BlendFactor::OneMinusDst,
+			dst_factor: wgpu::BlendFactor::One,
+			operation:  wgpu::BlendOperation::Add,
+		});
+		// Destination-out and plus act on alpha like on color.
+		let comp_both = |label: &str, both: wgpu::BlendComponent| {
+			pipeline(device, &PipelineDesc {
+				label,
+				layout: main_layout,
+				module: &comp_module,
+				vs: "vs_comp",
+				fs: "fs_comp",
+				format: TARGET_FORMAT,
+				blend: Some(wgpu::BlendState { color: both, alpha: both }),
+				topology: strip,
+				samples,
+			})
+		};
+		// Destination-out: Cd*(1-as).
+		let comp_knockout = comp_both("stencil comp destination-out", wgpu::BlendComponent {
+			src_factor: wgpu::BlendFactor::Zero,
+			dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+			operation:  wgpu::BlendOperation::Add,
+		});
+		// Plus: Cs + Cd (the unorm target clamps).
+		let comp_plus = comp_both("stencil comp plus", wgpu::BlendComponent {
+			src_factor: wgpu::BlendFactor::One,
+			dst_factor: wgpu::BlendFactor::One,
+			operation:  wgpu::BlendOperation::Add,
+		});
+		let prim = pipeline(device, &PipelineDesc {
+			label: "stencil prim",
+			layout: main_layout,
+			module: &prim_module,
+			vs: "vs_prim",
+			fs: "fs_prim",
+			format: TARGET_FORMAT,
+			blend: Some(over),
+			topology: strip,
+			samples,
+		});
+		let filter = pipeline(device, &PipelineDesc {
+			label: "stencil filter",
+			layout: filter_layout,
+			module: filter_module,
+			vs: "vs_full",
+			fs: "fs_filter",
+			format: TARGET_FORMAT,
+			blend: None,
+			topology: wgpu::PrimitiveTopology::TriangleList,
+			samples,
+		});
+		Self {
+			samples,
+			prim,
+			comp_normal,
+			comp_multiply,
+			comp_screen,
+			comp_knockout,
+			comp_plus,
+			filter,
+		}
+	}
+
+	const fn pipeline(&self, p: Pipe) -> &wgpu::RenderPipeline {
+		match p {
+			Pipe::Prim => &self.prim,
+			Pipe::Comp(BlendMode::Normal) => &self.comp_normal,
+			Pipe::Comp(BlendMode::Multiply) => &self.comp_multiply,
+			Pipe::Comp(BlendMode::Screen) => &self.comp_screen,
+			Pipe::Comp(BlendMode::DestinationOut) => &self.comp_knockout,
+			Pipe::Comp(BlendMode::Plus) => &self.comp_plus,
+		}
+	}
+}
+
+/// The largest MSAA sample count up to `wanted` that [`TARGET_FORMAT`]
+/// targets support on `gpu`, with per-sample shading (1 without it).
+fn supported_samples(gpu: &Gpu, wanted: u32) -> u32 {
+	let shading = gpu
+		.adapter
+		.get_downlevel_capabilities()
+		.flags
+		.contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING);
+	let features = gpu.device.features();
+	let flags = if features.contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES) {
+		gpu.adapter.get_texture_format_features(TARGET_FORMAT).flags
+	} else {
+		TARGET_FORMAT.guaranteed_format_features(features).flags
+	};
+	if !shading || !flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE) {
+		return 1;
+	}
+	[8, 4, 2]
+		.into_iter()
+		.find(|&n| n <= wanted && flags.sample_count_supported(n))
+		.unwrap_or(1)
 }
 
 fn create_target(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, w: u32, h: u32) -> Target {
@@ -621,6 +792,11 @@ impl Renderer {
 			hashes: crate::damage::SceneHashes::default(),
 			clear_params: 0,
 			read_mid: Vec::new(),
+			edge: 1.0,
+			pixel_edge: 1.0,
+			shadows: Vec::new(),
+			msaa_ops: Vec::new(),
+			copy_params: 0,
 		}
 	}
 
@@ -638,6 +814,40 @@ impl Renderer {
 			None
 		};
 		self.gpu_timer.is_some()
+	}
+
+	/// Applies `options`' rasterization settings: anti-aliased or hard edges
+	/// and the MSAA sample count ([`RenderOptions::msaa`], lowered to what
+	/// the GPU supports: [`Self::samples`]). A change rebuilds the pipelines
+	/// when the sample count changed and redraws everything the next frame
+	/// (cached layer rasters hold the old edges); an unchanged call is free,
+	/// so drivers call it every frame.
+	pub fn set_options(&mut self, gpu: &Gpu, options: &RenderOptions) {
+		let samples = supported_samples(gpu, options.msaa);
+		let (edge, pixel_edge) = if options.antialias {
+			// Per-sample ramps as wide as the sample spacing.
+			((samples as f32).sqrt(), 1.0)
+		} else {
+			(HARD_EDGE, HARD_EDGE)
+		};
+		if samples == self.samples() && edge == self.edge && pixel_edge == self.pixel_edge {
+			return;
+		}
+		if samples != self.samples() {
+			let p = &self.pipes;
+			self.pipes.msaa = (samples > 1).then(|| {
+				Raster::new(&gpu.device, &p.main_layout, &p.filter_layout, &p.filter_module, samples)
+			});
+			self.shadows.clear();
+		}
+		self.edge = edge;
+		self.pixel_edge = pixel_edge;
+		self.drop_rasters();
+	}
+
+	/// MSAA samples per pixel of drawing passes (1 without MSAA).
+	pub fn samples(&self) -> u32 {
+		self.pipes.passes().samples
 	}
 
 	/// Collects GPU times of frames that finished since the last frame (after
@@ -693,6 +903,10 @@ impl Renderer {
 				wgpu::BindGroupEntry {
 					binding:  6,
 					resource: wgpu::BindingResource::Sampler(&pipes.sampler),
+				},
+				wgpu::BindGroupEntry {
+					binding:  7,
+					resource: wgpu::BindingResource::Sampler(&pipes.nearest),
 				},
 			],
 		})
@@ -816,6 +1030,12 @@ impl Renderer {
 	/// `FontSystem`, so reused keys cannot pick up the old glyphs or rasters.
 	pub fn reset_caches(&mut self) {
 		self.atlas.clear();
+		self.drop_rasters();
+	}
+
+	/// Drops every cached layer raster and backdrop result and redraws the
+	/// next frame in full.
+	fn drop_rasters(&mut self) {
 		let entries: Vec<CacheEntry> = self.cache.drain().map(|(_, e)| e).collect();
 		for e in entries {
 			self.give_back(e.target);
@@ -833,9 +1053,9 @@ impl Renderer {
 		self.images.remove(&id.0);
 	}
 
-	/// Renders `scene` at `scale` device px per logical px and presents it.
-	/// Frames are skipped silently while the surface is unconfigured or
-	/// occluded.
+	/// Renders `scene` at `scale` device px per logical px and presents it;
+	/// whether it did: frames are skipped (`false`) while the surface is
+	/// unconfigured or occluded.
 	pub fn render(
 		&mut self,
 		gpu: &Gpu,
@@ -844,10 +1064,10 @@ impl Renderer {
 		glyphs: &mut dyn GlyphSource,
 		scale: f32,
 		clear: Rgba,
-	) -> Result<(), Error> {
+	) -> Result<bool, Error> {
 		let start = web_time::Instant::now();
 		let Some(frame) = surface.acquire(gpu)? else {
-			return Ok(());
+			return Ok(false);
 		};
 		self.timings.acquire_ms = ms_since(start);
 		let view = frame
@@ -859,7 +1079,7 @@ impl Renderer {
 		gpu.queue.present(frame);
 		self.timings.present_ms = ms_since(start);
 		self.end_frame();
-		Ok(())
+		Ok(true)
 	}
 
 	/// Renders `scene` exactly like [`Self::render`] (same planning, passes
@@ -977,6 +1197,71 @@ impl Renderer {
 			timer.submitted(gpu);
 		}
 		self.timings.encode_ms = ms(start);
+	}
+
+	/// Renders `scene` like [`Self::render_to_image`] but keeps the pixels on
+	/// the GPU: a new uploaded image (premultiplied, `width_px x height_px`)
+	/// for [`Scene::image`], freed with [`Self::remove_image`]. Screen
+	/// transitions capture the frame they play over with it.
+	#[expect(clippy::too_many_arguments, reason = "one frame's full inputs")]
+	pub fn render_to_texture(
+		&mut self,
+		gpu: &Gpu,
+		scene: &Scene,
+		glyphs: &mut dyn GlyphSource,
+		width_px: u32,
+		height_px: u32,
+		scale: f32,
+		clear: Rgba,
+	) -> ImageId {
+		let w = width_px.clamp(1, self.max_dim);
+		let h = height_px.clamp(1, self.max_dim);
+		let root = self.plan_frame(gpu, scene, glyphs, w, h, scale, clear);
+		self.upload(gpu);
+		let mut encoder = gpu
+			.device
+			.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+				label: Some("stencil capture"),
+			});
+		self.timings.passes = self.encode(&mut encoder, &mut None);
+		let size = wgpu::Extent3d {
+			width:                 w,
+			height:                h,
+			depth_or_array_layers: 1,
+		};
+		let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+			label: Some("stencil captured frame"),
+			size,
+			mip_level_count: 1,
+			sample_count: 1,
+			dimension: wgpu::TextureDimension::D2,
+			format: TARGET_FORMAT,
+			usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+			view_formats: &[],
+		});
+		encoder.copy_texture_to_texture(
+			wgpu::TexelCopyTextureInfo {
+				texture:   &self.target_of(root).texture,
+				mip_level: 0,
+				origin:    wgpu::Origin3d::ZERO,
+				aspect:    wgpu::TextureAspect::All,
+			},
+			wgpu::TexelCopyTextureInfo {
+				texture:   &texture,
+				mip_level: 0,
+				origin:    wgpu::Origin3d::ZERO,
+				aspect:    wgpu::TextureAspect::All,
+			},
+			size,
+		);
+		gpu.queue.submit([encoder.finish()]);
+		self.end_frame();
+		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+		let bind = tex_bind(&gpu.device, &self.pipes.tex_layout, &view);
+		let id = self.next_image;
+		self.next_image += 1;
+		self.images.insert(id, ImageEntry { view, bind, a8: false });
+		ImageId(id)
 	}
 
 	/// Renders `scene` into a `width_px x height_px` offscreen image and reads
@@ -1201,13 +1486,108 @@ impl Renderer {
 		}
 	}
 
-	const fn pipeline_of(&self, p: Pipe) -> &wgpu::RenderPipeline {
-		match p {
-			Pipe::Prim => &self.pipes.prim,
-			Pipe::Comp(BlendMode::Normal) => &self.pipes.comp_normal,
-			Pipe::Comp(BlendMode::Multiply) => &self.pipes.comp_multiply,
-			Pipe::Comp(BlendMode::Screen) => &self.pipes.comp_screen,
+	/// This frame's damaged rects when `target` is the persistent frame
+	/// redrawn in part (`Some(&[])`: nothing to redraw); `None` for a whole
+	/// redraw.
+	fn partial(&self, target: Tex) -> Option<&[[u32; 4]]> {
+		(target == Tex::Frame)
+			.then_some(self.redraw.as_deref())
+			.flatten()
+	}
+
+	/// Assigns every drawing pass a multisampled shadow of its target
+	/// (`msaa_ops`, parallel to `ops`) while MSAA is on. A pass loading its
+	/// target copies the target into the shadow first unless the shadow
+	/// still holds its pixels; the persistent frame's shadow keeps holding
+	/// them across frames, so damage redraws load it directly. Ops writing a
+	/// target any other way (filters, copies, composes) end that holding.
+	pub(crate) fn plan_msaa(&mut self, device: &wgpu::Device) {
+		self.msaa_ops.clear();
+		let samples = self.samples();
+		if samples == 1 {
+			return;
 		}
+		self.copy_params = self.push_fparams(FParams::new(fmode::COPY));
+		// Pool slots and cache keys are reused by other content next frame.
+		for s in &mut self.shadows {
+			if s.holds != Some(Tex::Frame) {
+				s.holds = None;
+			}
+		}
+		for i in 0..self.ops.len() {
+			let (target, pass) = match &self.ops[i] {
+				Op::Pass { target, clear, .. } => (*target, Some(clear.is_some())),
+				Op::Filter { target, .. }
+				| Op::Compose { target, .. }
+				| Op::Extract { target, .. }
+				| Op::Copy { dst: target, .. } => (*target, None),
+			};
+			let Some(cleared) = pass else {
+				self.forget(target);
+				self.msaa_ops.push(None);
+				continue;
+			};
+			let partial = self.partial(target).map(<[_]>::is_empty);
+			if !self.is_render_target(target) || partial == Some(true) {
+				self.msaa_ops.push(None);
+				continue;
+			}
+			let loads = !cleared || partial.is_some();
+			let shadow = self.shadow_for(device, target, samples);
+			let unresolve = loads && self.shadows[shadow].holds != Some(target);
+			self.forget(target);
+			self.shadows[shadow].holds = Some(target);
+			self.msaa_ops.push(Some(Msaa { shadow, unresolve }));
+		}
+	}
+
+	/// Marks no shadow as holding `target`'s pixels.
+	fn forget(&mut self, target: Tex) {
+		for s in &mut self.shadows {
+			if s.holds == Some(target) {
+				s.holds = None;
+			}
+		}
+	}
+
+	/// A shadow the size of `target`'s texture: the one holding its pixels,
+	/// else a free one, else one holding another target (never the
+	/// persistent frame's), else a new one.
+	fn shadow_for(&mut self, device: &wgpu::Device, target: Tex, samples: u32) -> usize {
+		let size = self.dims_of(target);
+		let find = |fits: &dyn Fn(Option<Tex>) -> bool| {
+			self
+				.shadows
+				.iter()
+				.position(|s| s.size == size && fits(s.holds))
+		};
+		let found = find(&|h| h == Some(target))
+			.or_else(|| find(&|h| h.is_none()))
+			.or_else(|| find(&|h| h != Some(Tex::Frame)));
+		let i = found.unwrap_or_else(|| {
+			let texture = device.create_texture(&wgpu::TextureDescriptor {
+				label:           Some("stencil msaa"),
+				size:            wgpu::Extent3d {
+					width:                 size[0],
+					height:                size[1],
+					depth_or_array_layers: 1,
+				},
+				mip_level_count: 1,
+				sample_count:    samples,
+				dimension:       wgpu::TextureDimension::D2,
+				format:          TARGET_FORMAT,
+				usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
+				view_formats:    &[],
+			});
+			self.timings.created += 1;
+			let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+			self
+				.shadows
+				.push(Shadow { view, size, holds: None, used: 0 });
+			self.shadows.len() - 1
+		});
+		self.shadows[i].used = self.frame;
+		i
 	}
 
 	/// Writes this frame's instances, data and uniforms, growing buffers as
@@ -1273,22 +1653,25 @@ impl Renderer {
 	/// persistent frame are limited to this frame's damage (scissored, with a
 	/// clear of the damaged rects instead of the whole target). Returns how
 	/// many render passes were begun.
+	///
+	/// Under MSAA ([`Self::plan_msaa`]) a drawing pass draws into its
+	/// target's multisampled shadow (first filled from the target when it
+	/// loads pixels the shadow lacks) and resolves into the target.
 	fn encode<'s>(
 		&'s self,
 		encoder: &mut wgpu::CommandEncoder,
 		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'s>>,
 	) -> u32 {
 		let mut passes = 0;
-		for op in &self.ops {
+		let base = &self.pipes.base;
+		for (i, op) in self.ops.iter().enumerate() {
 			match op {
 				Op::Pass { target, extent, globals, clear, draws } => {
 					if !self.is_render_target(*target) {
 						debug_assert!(false, "planned pass renders into unresolved target {target:?}");
 						continue;
 					}
-					let partial = (*target == Tex::Frame)
-						.then_some(self.redraw.as_deref())
-						.flatten();
+					let partial = self.partial(*target);
 					if partial.is_some_and(<[_]>::is_empty) {
 						continue;
 					}
@@ -1298,13 +1681,30 @@ impl Renderer {
 						},
 						_ => wgpu::LoadOp::Load,
 					};
+					let msaa = self.msaa_ops.get(i).copied().flatten();
+					let raster = if msaa.is_some() {
+						self.pipes.passes()
+					} else {
+						base
+					};
+					let (view, resolve_target) = match msaa {
+						Some(m) => {
+							let shadow = &self.shadows[m.shadow].view;
+							if m.unresolve {
+								self.unresolve(encoder, raster, shadow, *target, stamp);
+								passes += 1;
+							}
+							(shadow, Some(self.view_of(*target)))
+						},
+						None => (self.view_of(*target), None),
+					};
 					let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 						label: Some("stencil pass"),
 						color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-							view:           self.view_of(*target),
-							depth_slice:    None,
-							resolve_target: None,
-							ops:            wgpu::Operations { load, store: wgpu::StoreOp::Store },
+							view,
+							depth_slice: None,
+							resolve_target,
+							ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
 						})],
 						timestamp_writes: stamp.take(),
 						..Default::default()
@@ -1313,7 +1713,7 @@ impl Renderer {
 					pass.set_viewport(0.0, 0.0, extent[0] as f32, extent[1] as f32, 0.0, 1.0);
 					let rects = partial.unwrap_or(&[]);
 					if clear.is_some() && !rects.is_empty() {
-						pass.set_pipeline(&self.pipes.filter);
+						pass.set_pipeline(&raster.filter);
 						pass.set_bind_group(0, &self.filter_bind, &[self.clear_params]);
 						pass.set_bind_group(1, &self.dummy.bind, &[]);
 						pass.set_bind_group(2, &self.dummy.bind, &[]);
@@ -1332,7 +1732,7 @@ impl Renderer {
 							pass.set_scissor_rect(r[0], r[1], r[2], r[3]);
 						}
 						pass.set_bind_group(0, &self.main_bind, &[*globals]);
-						self.draw_list(&mut pass, draws);
+						self.draw_list(raster, &mut pass, draws);
 					}
 				},
 				Op::Filter { target, extent, params, src, aux } => {
@@ -1342,7 +1742,7 @@ impl Renderer {
 					}
 					let mut pass = self.begin_cleared(encoder, *target, *extent, stamp);
 					passes += 1;
-					pass.set_pipeline(&self.pipes.filter);
+					pass.set_pipeline(&base.filter);
 					pass.set_bind_group(0, &self.filter_bind, &[*params]);
 					pass.set_bind_group(1, self.bind_of(*src), &[]);
 					pass.set_bind_group(2, self.bind_of(*aux), &[]);
@@ -1359,7 +1759,7 @@ impl Renderer {
 						let r = slot.rect;
 						pass.set_scissor_rect(r[0], r[1], r[2], r[3]);
 						pass.set_bind_group(0, &self.main_bind, &[slot.globals]);
-						self.draw_list(&mut pass, &slot.draws);
+						self.draw_list(base, &mut pass, &slot.draws);
 					}
 				},
 				Op::Extract { target, extent, src, slots } => {
@@ -1369,7 +1769,7 @@ impl Renderer {
 					}
 					let mut pass = self.begin_cleared(encoder, *target, *extent, stamp);
 					passes += 1;
-					pass.set_pipeline(&self.pipes.filter);
+					pass.set_pipeline(&base.filter);
 					pass.set_bind_group(1, self.bind_of(*src), &[]);
 					pass.set_bind_group(2, &self.dummy.bind, &[]);
 					for &(params, r) in slots {
@@ -1402,13 +1802,46 @@ impl Renderer {
 		passes
 	}
 
-	/// Records instanced draws (pass globals already bound).
-	fn draw_list(&self, pass: &mut wgpu::RenderPass<'_>, draws: &[Draw]) {
+	/// Fills the multisampled `shadow` with `target`'s pixels (every sample
+	/// of a pixel its color), for a pass that draws over them; takes the
+	/// frame timer's `stamp`.
+	fn unresolve(
+		&self,
+		encoder: &mut wgpu::CommandEncoder,
+		raster: &Raster,
+		shadow: &wgpu::TextureView,
+		target: Tex,
+		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
+	) {
+		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+			label: Some("stencil unresolve"),
+			color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+				view:           shadow,
+				depth_slice:    None,
+				resolve_target: None,
+				ops:            wgpu::Operations {
+					load:  wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+					store: wgpu::StoreOp::Store,
+				},
+			})],
+			timestamp_writes: stamp.take(),
+			..Default::default()
+		});
+		pass.set_pipeline(&raster.filter);
+		pass.set_bind_group(0, &self.filter_bind, &[self.copy_params]);
+		pass.set_bind_group(1, self.bind_of(target), &[]);
+		pass.set_bind_group(2, &self.dummy.bind, &[]);
+		pass.draw(0..3, 0..1);
+	}
+
+	/// Records instanced draws with `raster`'s pipelines (pass globals
+	/// already bound).
+	fn draw_list(&self, raster: &Raster, pass: &mut wgpu::RenderPass<'_>, draws: &[Draw]) {
 		let mut cur_pipe = None;
 		let mut cur_tex = None;
 		for d in draws {
 			if cur_pipe != Some(d.pipe) {
-				pass.set_pipeline(self.pipeline_of(d.pipe));
+				pass.set_pipeline(raster.pipeline(d.pipe));
 				cur_pipe = Some(d.pipe);
 			}
 			if cur_tex != Some(d.tex) {
@@ -1489,5 +1922,6 @@ impl Renderer {
 			t.as_ref()
 				.is_some_and(|t| frame.saturating_sub(t.last_used) < 120)
 		});
+		self.shadows.retain(|s| frame.saturating_sub(s.used) < 120);
 	}
 }

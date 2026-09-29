@@ -1,0 +1,228 @@
+//! The HTML flavour of copied Markdown (plan §4.7.1 "copy/paste"): the
+//! copied source rendered as plain semantic HTML, so pasting into mail or
+//! a document keeps headings, emphasis, lists, links, tables and code.
+//! Math keeps its TeX (in a `code` element with the delimiters), diagrams
+//! their source; raw HTML stays escaped text, as the view shows it.
+
+use std::fmt::Write as _;
+
+use stencil_markdown::{Align, Block, Cell, Inline, Options, parse};
+
+/// The HTML rendering of Markdown `src`.
+pub fn render(src: &str) -> String {
+	let doc = parse(src, &Options::default());
+	let mut out = String::with_capacity(src.len() * 2);
+	for b in &doc.blocks {
+		block(&mut out, b);
+	}
+	out
+}
+
+/// Appends `text` escaped.
+fn esc(out: &mut String, text: &str) {
+	for c in text.chars() {
+		match c {
+			'&' => out.push_str("&amp;"),
+			'<' => out.push_str("&lt;"),
+			'>' => out.push_str("&gt;"),
+			'"' => out.push_str("&quot;"),
+			c => out.push(c),
+		}
+	}
+}
+
+/// Appends one block.
+fn block(out: &mut String, b: &Block) {
+	match b {
+		Block::Heading { level, content, .. } => {
+			let _ = write!(out, "<h{level}>");
+			inlines(out, content);
+			let _ = write!(out, "</h{level}>");
+		},
+		Block::Paragraph(content) => {
+			out.push_str("<p>");
+			inlines(out, content);
+			out.push_str("</p>");
+		},
+		Block::List { start, items, tight, .. } => {
+			let tag = if start.is_some() { "ol" } else { "ul" };
+			match start {
+				Some(n) if *n != 1 => {
+					let _ = write!(out, "<ol start=\"{n}\">");
+				},
+				_ => {
+					let _ = write!(out, "<{tag}>");
+				},
+			}
+			for item in items {
+				out.push_str("<li>");
+				match item.task {
+					Some(true) => out.push_str("<input type=\"checkbox\" checked disabled> "),
+					Some(false) => out.push_str("<input type=\"checkbox\" disabled> "),
+					None => {},
+				}
+				for (k, b) in item.blocks.iter().enumerate() {
+					// A tight item's leading paragraph is inline text.
+					match b {
+						Block::Paragraph(content) if *tight && k == 0 => inlines(out, content),
+						b => block(out, b),
+					}
+				}
+				out.push_str("</li>");
+			}
+			let _ = write!(out, "</{tag}>");
+		},
+		Block::Callout { blocks, kind } => {
+			let _ = write!(out, "<blockquote data-callout=\"{}\">", kind.class());
+			for b in blocks {
+				block(out, b);
+			}
+			out.push_str("</blockquote>");
+		},
+		Block::Quote(blocks) => {
+			out.push_str("<blockquote>");
+			for b in blocks {
+				block(out, b);
+			}
+			out.push_str("</blockquote>");
+		},
+		Block::Table { align, head, rows } => {
+			out.push_str("<table><thead><tr>");
+			for (k, cell) in head.iter().enumerate() {
+				open_cell(out, "th", align.get(k).copied());
+				inlines(out, cell);
+				out.push_str("</th>");
+			}
+			out.push_str("</tr></thead><tbody>");
+			for row in rows {
+				out.push_str("<tr>");
+				for (k, cell) in row.iter().enumerate() {
+					open_cell(out, "td", align.get(k).copied());
+					match cell {
+						Cell::Inline(content) => inlines(out, content),
+						Cell::Severity { text, .. } => esc(out, text),
+					}
+					out.push_str("</td>");
+				}
+				out.push_str("</tr>");
+			}
+			out.push_str("</tbody></table>");
+		},
+		Block::Code { lang, text } => {
+			if lang.is_empty() {
+				out.push_str("<pre><code>");
+			} else {
+				out.push_str("<pre><code class=\"language-");
+				esc(out, lang);
+				out.push_str("\">");
+			}
+			esc(out, text);
+			out.push_str("</code></pre>");
+		},
+		Block::Mermaid { source, .. } => {
+			out.push_str("<pre><code class=\"language-mermaid\">");
+			esc(out, source);
+			out.push_str("</code></pre>");
+		},
+		Block::Math { tex } => {
+			out.push_str("<pre><code class=\"language-math\">");
+			esc(out, tex);
+			out.push_str("</code></pre>");
+		},
+		Block::Html(html) => {
+			out.push_str("<pre>");
+			esc(out, html);
+			out.push_str("</pre>");
+		},
+		Block::Rule => out.push_str("<hr>"),
+	}
+}
+
+/// Opens a table cell with its column's alignment.
+fn open_cell(out: &mut String, tag: &str, align: Option<Align>) {
+	match align {
+		Some(Align::Center) => {
+			let _ = write!(out, "<{tag} style=\"text-align:center\">");
+		},
+		Some(Align::Right) => {
+			let _ = write!(out, "<{tag} style=\"text-align:right\">");
+		},
+		_ => {
+			let _ = write!(out, "<{tag}>");
+		},
+	}
+}
+
+/// Appends inline content.
+fn inlines(out: &mut String, nodes: &[Inline]) {
+	for n in nodes {
+		match n {
+			Inline::Text(t) => esc(out, t),
+			Inline::SoftBreak => out.push(' '),
+			Inline::Break => out.push_str("<br>"),
+			Inline::Code { text, .. } => {
+				out.push_str("<code>");
+				esc(out, text);
+				out.push_str("</code>");
+			},
+			Inline::Swatch { text, .. } => esc(out, text),
+			Inline::Link { content, href, title, .. } => {
+				out.push_str("<a href=\"");
+				esc(out, href);
+				out.push('"');
+				if let Some(t) = title {
+					out.push_str(" title=\"");
+					esc(out, t);
+					out.push('"');
+				}
+				out.push('>');
+				inlines(out, content);
+				out.push_str("</a>");
+			},
+			Inline::Image { alt, src, title } => {
+				out.push_str("<img src=\"");
+				esc(out, src);
+				out.push_str("\" alt=\"");
+				esc(out, alt);
+				out.push('"');
+				if let Some(t) = title {
+					out.push_str(" title=\"");
+					esc(out, t);
+					out.push('"');
+				}
+				out.push('>');
+			},
+			Inline::Strong(c) => wrap(out, "strong", c),
+			Inline::Em(c) => wrap(out, "em", c),
+			Inline::Del(c) => wrap(out, "del", c),
+			Inline::Math { tex, display } => {
+				out.push_str("<code class=\"math\">");
+				out.push_str(if *display { "$$" } else { "$" });
+				esc(out, tex);
+				out.push_str(if *display { "$$" } else { "$" });
+				out.push_str("</code>");
+			},
+			Inline::Html(h) => esc(out, h),
+		}
+	}
+}
+
+/// Appends `content` inside `tag`.
+fn wrap(out: &mut String, tag: &str, content: &[Inline]) {
+	let _ = write!(out, "<{tag}>");
+	inlines(out, content);
+	let _ = write!(out, "</{tag}>");
+}
+
+#[cfg(test)]
+mod tests {
+	use super::render;
+
+	#[test]
+	fn copied_markdown_keeps_its_structure_as_html() {
+		assert_eq!(render("# A *b*"), "<h1>A <em>b</em></h1>");
+		assert_eq!(render("- [x] **done** <tag>"), "<ul><li><input type=\"checkbox\" checked disabled> <strong>done</strong> &lt;tag&gt;</li></ul>");
+		assert_eq!(render("[l](http://x \"t\")"), "<p><a href=\"http://x\" title=\"t\">l</a></p>");
+		assert_eq!(render("| a |\n|--:|\n| 1 |"), "<table><thead><tr><th style=\"text-align:right\">a</th></tr></thead><tbody><tr><td style=\"text-align:right\">1</td></tr></tbody></table>");
+	}
+}

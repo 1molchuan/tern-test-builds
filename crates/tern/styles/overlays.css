@@ -1,5 +1,6 @@
 /* Overlays: the ⌘K palette (the kit's .cmdk glass over the dimmed shell),
-   the find bar over a pane, the rename field and menu tweaks. */
+   the find bar over a pane, the opacity HUD, the rename field and menu
+   tweaks. */
 
 /* ---------- palette */
 #pal.tn-pal{z-index:95}
@@ -36,6 +37,9 @@
   box-shadow:0 0 0 1px var(--l2),0 16px 40px -18px rgba(0,0,0,.35),inset 0 1px 0 var(--glass-hi);animation:tnFind .28s var(--out)}
 .tn-find[hidden]{display:none}
 .tn-find.below-head{margin-top:30px}
+/* moving out of the current match's way: a small spring on transform */
+.tn-find{transition:transform .5s cubic-bezier(.34,1.32,.64,1)}
+.tn-find.dodged{box-shadow:0 0 0 1px var(--l2),0 22px 44px -18px rgba(0,0,0,.42),inset 0 1px 0 var(--glass-hi)}
 @keyframes tnFind{from{opacity:0;transform:translateY(-6px)}}
 .tn-find>.ico{width:14px;height:14px;color:var(--t3);flex:none}
 .tn-find-in{all:unset;width:200px;height:100%;padding:0 4px;font-size:13px;color:var(--t1);cursor:text}
@@ -44,6 +48,54 @@
 .tn-find.none .tn-find-n{color:var(--bad)}
 .tn-find .icon-btn{width:26px;height:26px;border-radius:7px}
 .tn-find .icon-btn .ico{width:13px;height:13px}
+
+/* ---------- FPS meter (view/fps.rs): a small pill in the bottom-right
+   corner over everything, never in the pointer's way */
+.tn-fps{position:fixed;right:12px;bottom:12px;z-index:99;height:22px;padding:0 9px;border-radius:999px;pointer-events:none;
+  display:flex;align-items:center;font:550 11.5px var(--mono);color:var(--t1);font-variant-numeric:tabular-nums;white-space:nowrap;
+  background:var(--pop-bg);box-shadow:0 0 0 1px var(--l2)}
+.tn-fps[hidden]{display:none}
+
+/* ---------- glass HUD (view/glass.rs): a glass card at the top of the
+   window in the manner of macOS's brightness HUD, one slider per knob
+   (opacity, blur); no dimmed backdrop, so the change is seen across the
+   whole window */
+#glass{position:fixed;inset:0;z-index:93}
+#glass[hidden]{display:none}
+.tn-op{position:absolute;top:64px;left:0;right:0;margin:0 auto;width:min(380px,calc(100vw - 32px));padding:14px 18px 10px;border-radius:22px;
+  background:var(--pop-bg);-webkit-backdrop-filter:blur(28px) saturate(185%);backdrop-filter:blur(28px) saturate(185%);
+  box-shadow:0 0 0 1px var(--l2),0 24px 60px -18px rgba(0,0,0,.45),inset 0 1px 0 var(--glass-hi);animation:tnOpIn .32s var(--out)}
+@keyframes tnOpIn{from{opacity:0;transform:translateY(-8px) scale(.98)}}
+.tn-op-head{display:flex;align-items:center;gap:10px;height:24px}
+.tn-op-t{font-size:15px;font-weight:550;letter-spacing:-.014em;color:var(--t1)}
+.tn-op-chip{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:999px;
+  font-size:12px;font-weight:500;color:var(--t2);background:var(--l2);white-space:nowrap}
+/* a knob: its name and value over the slider; the focused one (.on) reads
+   strong, one the material ignores (.off) dims its value */
+.tn-op-knob{margin-top:10px}
+.tn-op-label{display:flex;align-items:baseline;justify-content:space-between;height:18px;font-size:12.5px;font-weight:500;color:var(--t3)}
+.tn-op-label .v{font-size:12px;font-weight:550;font-variant-numeric:tabular-nums}
+.tn-op-knob.on .nm{color:var(--t1)}
+.tn-op-knob.on .v{color:var(--accent-ink)}
+.tn-op-knob.off .v{color:var(--t4)}
+.tn-op-row{display:flex;align-items:center;gap:12px;margin-top:2px}
+/* the ends: opacity a hollow disc (clear) and a filled one (opaque); blur a
+   crisp disc (sharp) and a haloed one (blurred) */
+.tn-op-end{flex:none;width:12px;height:12px;margin-bottom:8px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--t3)}
+.tn-op-end.hi{width:14px;height:14px;background:var(--t2);box-shadow:none}
+.tn-op-knob.blur .tn-op-end.lo{width:10px;height:10px;margin:0 1px 8px;background:var(--t2);box-shadow:none}
+.tn-op-knob.blur .tn-op-end.hi{width:10px;height:10px;margin:0 2px 8px;background:var(--t3);box-shadow:0 0 4px 2px var(--t3)}
+/* the open HUD is the focus; no ring on the slider inside it */
+.tn-op-track{flex:1;min-width:0;padding:6px 0 0;cursor:pointer}
+.tn-op-track:focus-visible{box-shadow:none}
+.tn-op-bar{position:relative;height:10px;border-radius:999px;overflow:hidden;background:var(--l2)}
+.tn-op-fill{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--t3);transition:width .14s var(--ease),background-color .15s var(--ease)}
+.tn-op-knob.on .tn-op-fill{background:var(--t1)}
+#glass.dragging .tn-op-fill{transition:none}
+.tn-op-ticks{display:flex;justify-content:space-between;height:8px;padding:5px 4px 0}
+.tn-op-ticks i{width:2px;height:2px;border-radius:50%;background:var(--t4)}
+.tn-op-note{margin:0 0 4px;font-size:11.5px;line-height:1.4;color:var(--t3)}
+.tn-op-note[hidden]{display:none}
 
 /* ---------- rename */
 .tn-rename{width:300px;padding:10px 10px 8px;display:flex;flex-direction:column;gap:7px}
@@ -55,3 +107,24 @@
 /* ---------- menus */
 .pop .mi{height:32px;font-size:13px;white-space:nowrap}
 .pop .mi .ico{width:15px;height:15px;flex:none}
+
+/* ---------- force-click peek (quicklook.rs): a glass card under the path or link, the file's
+   own view (read-only, its toolbar hidden) or the page inside */
+.pop.tn-ql{display:flex;flex-direction:column;min-width:0;padding:0;overflow:hidden;border-radius:14px;animation:tnQlIn .26s var(--out)}
+.pop.tn-ql.above{transform-origin:0 100%;animation-name:tnQlUp}
+@keyframes tnQlIn{from{opacity:0;transform:scale(.97) translateY(-4px)}}
+@keyframes tnQlUp{from{opacity:0;transform:scale(.97) translateY(4px)}}
+.pop.tn-ql:focus-visible{outline:none}
+.tn-ql-head{flex:none;display:flex;align-items:center;gap:8px;height:40px;padding:0 8px 0 12px;box-shadow:inset 0 -1px 0 var(--l1)}
+.tn-ql-ico{flex:none;display:flex;color:var(--t3)}
+.tn-ql-ico .ico{width:14px;height:14px}
+.tn-ql-path{flex:1;min-width:0;display:flex;align-items:baseline;white-space:nowrap;font:12.5px var(--mono);user-select:text}
+.tn-ql-dir{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--t3)}
+.tn-ql-name{flex:none;font-weight:500;color:var(--t1)}
+.tn-ql-at{flex:none;color:var(--t3);font-variant-numeric:tabular-nums}
+.tn-ql-open{flex:none;gap:6px;padding:0 5px 0 10px}
+.tn-ql-open .kbd{min-width:18px;height:18px;padding:0 4px;font-size:10.5px;color:var(--t3)}
+.tn-ql-body{position:relative;flex:1;min-height:0;display:flex;background:var(--tv-bg)}
+.tn-ql .ed-bar,.tn-ql .kit-web-bar{display:none}
+.tn-ql-note{display:none;flex:none;height:26px;align-items:center;padding:0 12px;font-size:11.5px;color:var(--t3);box-shadow:inset 0 1px 0 var(--l1)}
+.tn-ql-note.on{display:flex}

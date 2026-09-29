@@ -120,15 +120,13 @@ impl Request {
 				blobs: Vec::new(),
 			},
 			Kind::Save(dialog) => DialogResult::Save(save(owner, &dialog).ok().flatten()),
-			Kind::SaveFile(dialog, contents) => {
-				DialogResult::Written(match save(owner, &dialog) {
-					Ok(Some(path)) => fs::write(&path, &*contents)
-						.map(|()| true)
-						.map_err(|error| error.to_string()),
-					Ok(None) => Ok(false),
-					Err(error) => Err(error.message()),
-				})
-			},
+			Kind::SaveFile(dialog, contents) => DialogResult::Written(match save(owner, &dialog) {
+				Ok(Some(path)) => fs::write(&path, &*contents)
+					.map(|()| true)
+					.map_err(|error| error.to_string()),
+				Ok(None) => Ok(false),
+				Err(error) => Err(error.message()),
+			}),
 			Kind::Message(message) => message_box(owner, &message),
 		};
 		Event::Dialog { id: self.id, result }
@@ -463,7 +461,11 @@ fn task_dialog(comctl6: &Comctl6, owner: HWND, message: &MessageBox) -> Option<D
 	if message.cancel.is_some() {
 		flags |= TDF_ALLOW_DIALOG_CANCELLATION;
 	}
-	if message.checkbox.as_ref().is_some_and(|&(_, checked)| checked) {
+	if message
+		.checkbox
+		.as_ref()
+		.is_some_and(|&(_, checked)| checked)
+	{
 		flags |= TDF_VERIFICATION_FLAG_CHECKED;
 	}
 	let icon = match message.kind {
@@ -482,15 +484,27 @@ fn task_dialog(comctl6: &Comctl6, owner: HWND, message: &MessageBox) -> Option<D
 		cbSize: mem::size_of::<TASKDIALOGCONFIG>() as u32,
 		hwndParent: owner,
 		dwFlags: flags,
-		dwCommonButtons: if buttons.is_empty() { TDCBF_OK_BUTTON } else { 0 },
+		dwCommonButtons: if buttons.is_empty() {
+			TDCBF_OK_BUTTON
+		} else {
+			0
+		},
 		pszWindowTitle: title.as_ptr(),
 		Anonymous1: icon,
 		pszMainInstruction: text.as_ptr(),
-		pszContent: detail.as_ref().map_or(ptr::null(), |detail| detail.as_ptr()),
+		pszContent: detail
+			.as_ref()
+			.map_or(ptr::null(), |detail| detail.as_ptr()),
 		cButtons: buttons.len() as u32,
 		pButtons: buttons.as_ptr(),
-		nDefaultButton: if buttons.is_empty() { IDOK } else { FIRST_BUTTON + default as i32 },
-		pszVerificationText: checkbox.as_ref().map_or(ptr::null(), |label| label.as_ptr()),
+		nDefaultButton: if buttons.is_empty() {
+			IDOK
+		} else {
+			FIRST_BUTTON + default as i32
+		},
+		pszVerificationText: checkbox
+			.as_ref()
+			.map_or(ptr::null(), |label| label.as_ptr()),
 		..Default::default()
 	};
 	let (mut chosen, mut checked): (i32, BOOL) = (0, 0);
@@ -547,14 +561,18 @@ fn fallback(owner: HWND, message: &MessageBox) -> DialogResult {
 	};
 	let (title, body) = (title(owner, message), wide(&body));
 	// SAFETY: both strings are NUL-terminated and outlive the call.
-	let chosen = unsafe { MessageBoxW(owner, body.as_ptr(), title.as_ptr(), style | icon | default) };
+	let chosen =
+		unsafe { MessageBoxW(owner, body.as_ptr(), title.as_ptr(), style | icon | default) };
 	DialogResult::Message {
 		button:  ids
 			.iter()
 			.position(|&id| id == chosen)
 			.or(message.cancel)
 			.unwrap_or(0),
-		checked: message.checkbox.as_ref().is_some_and(|&(_, checked)| checked),
+		checked: message
+			.checkbox
+			.as_ref()
+			.is_some_and(|&(_, checked)| checked),
 	}
 }
 

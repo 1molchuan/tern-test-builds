@@ -1,13 +1,17 @@
 // Shared declarations for the primitive and composite pipelines.
 // Everything is sRGB-encoded and premultiplied; nothing is linearized.
+//
+// `SAMPLING` is replaced when the module is built: `center` for
+// single-sample targets, `sample` under MSAA, where the edge-coverage
+// varyings are evaluated (and shaded) per sample.
 
 struct Globals {
 	origin: vec2f, // logical px at the target's top-left texel
 	size: vec2f,   // target extent, device px
 	scale: f32,    // device px per logical px
+	edge: f32,     // edge ramp slope per device px (see `edge_cov`)
 	pad0: f32,
 	pad1: f32,
-	pad2: f32,
 };
 
 struct Prim {
@@ -45,6 +49,7 @@ const NONE: u32 = 0xffffffffu;
 @group(0) @binding(4) var mono_atlas: texture_2d_array<f32>;
 @group(0) @binding(5) var color_atlas: texture_2d_array<f32>;
 @group(0) @binding(6) var lin: sampler;
+@group(0) @binding(7) var near: sampler;
 @group(1) @binding(0) var tex: texture_2d<f32>;
 
 // Surface logical px -> clip space.
@@ -86,9 +91,17 @@ fn rrect_sd(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f) -> f32 {
 	return length(max(e, vec2f(0.0))) + min(max(e.x, e.y), 0.0);
 }
 
+// Coverage of the shaded point (a pixel, or a sample under MSAA) at signed
+// distance `d` (device px) inside (< 0) or outside an edge: a ramp
+// 1 / g.edge device px wide centred on the edge, a step with
+// anti-aliasing off.
+fn edge_cov(d: f32) -> f32 {
+	return clamp(0.5 - d * g.edge, 0.0, 1.0);
+}
+
 // Anti-aliased coverage of a rounded rect at device resolution.
 fn rrect_cov(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f) -> f32 {
-	return clamp(0.5 - rrect_sd(p, rect, r0, r1) * g.scale, 0.0, 1.0);
+	return edge_cov(rrect_sd(p, rect, r0, r1) * g.scale);
 }
 
 // Abramowitz-Stegun 7.1.26, max abs error ~1.5e-7.
@@ -105,7 +118,8 @@ fn phi(x: f32, sigma: f32) -> f32 {
 	return 0.5 + 0.5 * erf_approx(x / (1.41421356 * sigma));
 }
 
-// Clip coverage from a clip record (rect, radii, radii) in `data`.
+// Clip coverage from a clip record (rect, radii, radii) in `data`, at the
+// surface point `p` (logical px).
 fn clip_cov(idx: u32, p: vec2f) -> f32 {
 	return rrect_cov(p, data[idx], data[idx + 1u], data[idx + 2u]);
 }

@@ -1,0 +1,4 @@
+# One 5 MB minified line: the view stays responsive, the line is clipped (no wrap).
+ready
+file fixture longline split
+shot file-longline

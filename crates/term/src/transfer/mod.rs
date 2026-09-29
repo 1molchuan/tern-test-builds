@@ -31,8 +31,10 @@ use std::{
 	fs::{File, Metadata, OpenOptions},
 	io::{self, Read, Seek, Write},
 	path::{Component, Path, PathBuf},
-	time::{Duration, Instant},
+	time::Duration,
 };
+
+use web_time::Instant;
 
 mod rsync;
 mod zlib;
@@ -59,6 +61,7 @@ const MAX_PATH_COMPONENT: usize = 255;
 /// Longest path, in bytes.
 const MAX_PATH: usize = 4096;
 /// Permission bits of a file created without metadata.
+#[cfg(unix)]
 const DEFAULT_FILE_MODE: u32 = 0o666;
 /// Characters allowed in a `safe_string` field.
 const SAFE_CHARS: &str = "_:./@-";
@@ -514,6 +517,7 @@ impl TransferError {
 }
 
 /// The name of the `errno` an OS call failed with, as kitty reports it.
+#[cfg(not(target_arch = "wasm32"))]
 fn errno_name(err: &io::Error) -> &'static str {
 	let Some(raw) = err.raw_os_error() else {
 		return "EFAIL";
@@ -559,6 +563,13 @@ fn errno_name(err: &io::Error) -> &'static str {
 		libc::EOVERFLOW => "EOVERFLOW",
 		_ => "EFAIL",
 	}
+}
+
+/// The name of the `errno` an OS call failed with: wasm32 has no OS calls,
+/// so there is none.
+#[cfg(target_arch = "wasm32")]
+const fn errno_name(_err: &io::Error) -> &'static str {
+	"EFAIL"
 }
 
 /// The escape codes produced by one call.
@@ -688,9 +699,14 @@ fn make_symlink(target: &Path, link: &Path) -> io::Result<()> {
 	{
 		std::os::unix::fs::symlink(target, link)
 	}
-	#[cfg(not(unix))]
+	#[cfg(windows)]
 	{
 		std::os::windows::fs::symlink_file(target, link)
+	}
+	#[cfg(not(any(unix, windows)))]
+	{
+		let _ = (target, link);
+		Err(io::Error::from(io::ErrorKind::Unsupported))
 	}
 }
 
@@ -749,7 +765,6 @@ fn mtime_nanos(meta: &Metadata) -> i64 {
 	}
 	#[cfg(not(unix))]
 	{
-		use std::time::UNIX_EPOCH as _;
 		meta
 			.modified()
 			.ok()
@@ -985,7 +1000,12 @@ impl Drop for PatchSink {
 fn create_temp_path(dir: &Path) -> PathBuf {
 	static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 	let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-	dir.join(format!(".stencil-transfer-{}-{n}.tmp", std::process::id()))
+	#[cfg(not(target_arch = "wasm32"))]
+	let name = format!(".stencil-transfer-{}-{n}.tmp", std::process::id());
+	// wasm32 has no process ids, nor another process to share a directory with.
+	#[cfg(target_arch = "wasm32")]
+	let name = format!(".stencil-transfer-{n}.tmp");
+	dir.join(name)
 }
 
 impl DestFile {
@@ -1516,7 +1536,7 @@ impl Transfers {
 	/// Relative paths sent by the remote are anchored at `$HOME`, read once
 	/// here; use [`Transfers::set_home_dir`] to point transfers elsewhere.
 	pub(crate) fn new() -> Self {
-		let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+		let home = stencil_platform::user::home().unwrap_or_else(|| PathBuf::from("/"));
 		Self { receives: HashMap::new(), sends: HashMap::new(), bypass_password: None, home }
 	}
 

@@ -1,7 +1,7 @@
 //! Focus: focusable elements, the `:focus` / `:focus-visible` /
 //! `:focus-within` flags, Tab navigation and the document focus API.
 
-use super::{ChainKind, EventKind, dispatch::queue, field, set_chain, set_flag};
+use super::{ChainKind, EventKind, dispatch::queue, edit, field, set_chain, set_flag};
 use crate::{
 	Atom, AttrValue, Document, ElementState, Node, NodeId, Tag,
 	css::{Keyword, Property},
@@ -9,8 +9,8 @@ use crate::{
 
 /// Whether `node` can take focus: `<input>`, `<textarea>` and `<button>`
 /// (unless `disabled`), links (`a[href]`; like macOS browsers, Tab skips
-/// them unless they have a `tabindex`) and elements with a `tabindex`
-/// attribute.
+/// them unless they have a `tabindex`), elements with an edit context and
+/// elements with a `tabindex` attribute.
 pub(super) fn focusable(doc: &Document, node: NodeId) -> bool {
 	let n = doc.node(node);
 	if n.pseudo.is_some() {
@@ -22,7 +22,7 @@ pub(super) fn focusable(doc: &Document, node: NodeId) -> bool {
 		Some(Tag::A) => {
 			n.attr(Atom::new("href")).is_some() || n.attr(Atom::new("tabindex")).is_some()
 		},
-		Some(_) => n.attr(Atom::new("tabindex")).is_some(),
+		Some(_) => n.attr(Atom::new("tabindex")).is_some() || n.input.edit.is_some(),
 	}
 }
 
@@ -40,6 +40,11 @@ pub(super) fn focused_field(doc: &Document) -> Option<NodeId> {
 	doc.focused().filter(|&n| field::is_field(doc, n))
 }
 
+/// The focused element with an edit context, if any.
+pub(super) fn edit_context(doc: &Document) -> Option<NodeId> {
+	doc.focused().filter(|&n| edit::is_edit(doc, n))
+}
+
 /// What moved focus (Blink's `FocusType`, reduced to what the heuristic
 /// reads).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,13 +59,16 @@ pub(super) enum FocusType {
 }
 
 /// Blink's `:focus-visible` rule (`MatchesFocusVisiblePseudoClass`) for the
-/// focused `node`: the window is key, and the node is a text field, or the
-/// last user focus change was not a mouse click, or a qualifying key went down
-/// since then.
+/// focused `node`: the window is key, and the node takes text (a text field
+/// or an edit context), or the last user focus change was not a mouse click,
+/// or a qualifying key went down since then.
 fn focus_visible(doc: &Document, node: NodeId) -> bool {
 	let input = &doc.input;
 	!input.window_blurred
-		&& (field::is_field(doc, node) || !input.last_focus_mouse || input.had_keyboard_event)
+		&& (field::is_field(doc, node)
+			|| edit::is_edit(doc, node)
+			|| !input.last_focus_mouse
+			|| input.had_keyboard_event)
 }
 
 /// Re-evaluates `:focus-visible` on the focused element after one of its
@@ -104,7 +112,9 @@ pub(super) fn set_focus(doc: &mut Document, node: Option<NodeId>, kind: FocusTyp
 		if field::is_field(doc, old) {
 			field::blurred(doc, old);
 		}
+		edit::blurred(doc, old);
 		queue(doc, EventKind::Blur, old);
+		queue(doc, EventKind::FocusOut, old);
 	}
 	doc.input.focused = node;
 	doc.input.caret = None;
@@ -116,7 +126,9 @@ pub(super) fn set_focus(doc: &mut Document, node: Option<NodeId>, kind: FocusTyp
 		if field::is_field(doc, node) {
 			field::focused(doc, node);
 		}
+		edit::publish_caret(doc, node);
 		queue(doc, EventKind::Focus, node);
+		queue(doc, EventKind::FocusIn, node);
 	}
 }
 
@@ -141,7 +153,7 @@ fn tab_order(doc: &Document) -> Vec<NodeId> {
 		let control = matches!(tag, Tag::Input | Tag::Textarea | Tag::Button);
 		let index = match tab_index(n, tabindex) {
 			Some(index) => index,
-			None if control => 0,
+			None if control || n.input.edit.is_some() => 0,
 			None => continue,
 		};
 		if index < 0
@@ -184,8 +196,9 @@ pub(super) fn move_focus(doc: &mut Document, forward: bool) -> bool {
 
 impl Document {
 	/// Focuses `node` (DOM `el.focus()`); only focusable elements (`<input>`,
-	/// `<button>`, `a[href]`, `tabindex`) take focus. `:focus-visible` follows
-	/// Blink: text fields always, other elements unless the last user focus
+	/// `<button>`, `a[href]`, edit contexts, `tabindex`) take focus.
+	/// `:focus-visible` follows Blink: text fields and edit contexts always,
+	/// other elements unless the last user focus
 	/// change was a click with no key pressed since. The Focus/Blur events are
 	/// delivered by the next [`crate::Ui::handle_input`] or
 	/// [`crate::Ui::dispatch_pending`].

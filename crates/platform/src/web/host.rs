@@ -5,9 +5,10 @@ use std::rc::{Rc, Weak};
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::HtmlCanvasElement;
 
-use super::{drag, share, shared::Shared};
+use super::{drag, share, shared::Shared, webview};
 use crate::{
-	Cursor, DragData, DragOps, DropOp, HostError, Image, Menu, Point, Rect, ShareData, Size, Tray,
+	Backdrop, Cursor, DragData, DragOps, DropOp, HostError, Image, Menu, Point, Rect, ShareData,
+	Size, Tray, WebNav, WebViewId, WebViewLook,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the canvas and host
@@ -88,8 +89,10 @@ impl Host {
 	}
 
 	/// No-op: the page has no traffic lights.
-	pub const fn set_titlebar_height(&mut self, _height: f64) {
-	}
+	pub const fn set_titlebar_height(&mut self, _height: f64) {}
+
+	/// No-op: the page cannot see or blur what is behind the browser.
+	pub const fn set_backdrop(&mut self, _backdrop: Backdrop) {}
 
 	/// Sets the mouse cursor shown over the canvas (its CSS `cursor`).
 	pub fn set_cursor(&mut self, cursor: Cursor) {
@@ -244,8 +247,9 @@ impl Host {
 	/// right away so it runs inside the user gesture being handled (browsers
 	/// refuse it otherwise); the browser places its sheet itself, so `anchor`
 	/// is unused. The first URL is shared as the link, further ones are
-	/// appended to the text. [`Event::ShareFinished`](crate::Event::ShareFinished)
-	/// follows: `Some("share")` once shared, `None` when cancelled.
+	/// appended to the text.
+	/// [`Event::ShareFinished`](crate::Event::ShareFinished) follows: `Some("
+	/// share")` once shared, `None` when cancelled.
 	///
 	/// # Errors
 	///
@@ -260,6 +264,99 @@ impl Host {
 	/// current callback returns.
 	pub fn quit(&mut self) {
 		self.shared.request_quit();
+	}
+
+	/// Embeds a web view loading `url` (nothing while empty) at `rect` (CSS
+	/// px) over the canvas; what it does arrives as
+	/// [`Event::WebView`](crate::Event::WebView) under the returned id.
+	///
+	/// Web: an `<iframe>`; a cross-origin page reports only loading, focus
+	/// and the address asked for, and sites refusing to be framed show the
+	/// browser's refusal.
+	pub fn create_webview(&mut self, url: &str, rect: Rect, _profile: Option<&str>) -> WebViewId {
+		webview::create(&self.shared, url, rect)
+	}
+
+	/// Answers at once that a frame cannot be driven
+	/// ([`WebCall`](crate::WebCall)): cross-origin frames keep their pages
+	/// to themselves.
+	pub fn webview_call(
+		&mut self,
+		_id: WebViewId,
+		_call: u64,
+		_op: crate::WebCall,
+	) -> Option<Result<crate::WebAnswer, String>> {
+		crate::webcall::unsupported()
+	}
+
+	/// Shows or hides web view `id`; hiding it gives focus back to the
+	/// canvas.
+	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
+		webview::set_visible(&self.shared, id, visible);
+	}
+
+	/// Loads `url` in web view `id`.
+	pub fn webview_navigate(&mut self, id: WebViewId, url: &str) {
+		webview::navigate(&self.shared, id, url);
+	}
+
+	/// Moves web view `id` through its history (same-origin frames only),
+	/// reloads or stops it.
+	pub fn webview_go(&mut self, id: WebViewId, nav: WebNav) {
+		webview::go(&self.shared, id, nav);
+	}
+
+	/// Gives web view `id` keyboard focus (`true`), or hands it back to the
+	/// canvas.
+	pub fn focus_webview(&mut self, id: WebViewId, focus: bool) {
+		webview::focus(&self.shared, id, focus);
+	}
+
+	/// Removes web view `id`.
+	pub fn destroy_webview(&mut self, id: WebViewId) {
+		webview::destroy(&self.shared, id);
+	}
+
+	/// Moves web view `id` to `rect` (CSS px) and, with `look`, restyles it
+	/// in the same placement, as CSS on its `<iframe>`: `border-radius`,
+	/// `matrix3d` transform, `opacity`, `pointer-events` (the wheel follows
+	/// clicks: a frame cannot take one without the other) and a mask for
+	/// the clip and holes (none on a transformed frame).
+	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
+		webview::update(&self.shared, id, rect, look);
+	}
+
+	/// Stacks the web views in `order`, back to front (`z-index`); views it
+	/// leaves out go behind.
+	pub fn order_webviews(&mut self, order: &[WebViewId]) {
+		webview::order(&self.shared, order);
+	}
+
+	/// Asks web view `id` for a still of its page: a cross-origin frame
+	/// cannot be captured, so none comes (the app keeps what it draws
+	/// meanwhile).
+	pub const fn webview_snapshot(&mut self, _id: WebViewId) {}
+
+	/// Whether web views move in the same displayed frame as the canvas:
+	/// yes, their CSS changes render with the page's frame.
+	pub const fn webviews_in_step(&self) -> bool {
+		true
+	}
+
+	/// Whether a web view can show transformed: yes (`matrix3d`).
+	pub const fn webview_transforms(&self) -> bool {
+		true
+	}
+
+	/// Whether a web view can show translucent: yes (`opacity`).
+	pub const fn webview_alpha(&self) -> bool {
+		true
+	}
+
+	/// The `timeStamp` of the DOM event being handled (seconds on
+	/// [`now`](Self::now)'s clock), `None` outside one.
+	pub fn event_time(&self) -> Option<f64> {
+		self.shared.event_time.get()
 	}
 }
 

@@ -1,11 +1,12 @@
-//! The git-CLI escape hatch for reftable ref reads: no in-process reftable
-//! implementation exists.
+//! The git-CLI escape hatch for reftable ref reads (no in-process reftable
+//! implementation exists) and the working-tree summary (`git status`, whose
+//! untracked walk and stat refresh gitoxide would have to reimplement).
 //!
 //! The runner applies a hardened subprocess contract:
 //! non-interactive env (`GIT_TERMINAL_PROMPT=0`, askpass rejection, `LC_ALL`
-//! handling), `--no-optional-locks` for reads, fsmonitor/untracked-cache
-//! disabled, ambient `GIT_DIR`-family vars stripped, bounded output capture,
-//! and a deadline kill.
+//! handling), `--no-optional-locks` (every call is a read, so the repository's
+//! fsmonitor and untracked cache stay on), ambient `GIT_DIR`-family vars
+//! stripped, bounded output capture, and a deadline kill.
 
 use std::{
 	path::Path,
@@ -32,15 +33,26 @@ pub struct CliOutput {
 	pub stdout:    String,
 }
 
-/// Build the hardened argv prefix: short-lived config pins that stop a
-/// transient subprocess from mutating fsmonitor/untracked-cache state, plus
-/// `--no-optional-locks` (every call is a read).
+/// Captured result of a completed git invocation, stdout kept as raw bytes
+/// (paths in `-z` output need not be UTF-8).
+#[derive(Debug, Clone)]
+pub struct CliBytes {
+	/// Process exit code (`124` designates a deadline kill).
+	pub exit_code: i32,
+	/// Captured stdout, cut at the retention cap.
+	pub stdout:    Vec<u8>,
+	/// Whether stdout exceeded the cap and was cut.
+	pub truncated: bool,
+}
+
+/// Build the hardened argv prefix: `--no-optional-locks` (every call is a read).
+///
+/// That already keeps a read from rewriting the index, so the repository's
+/// fsmonitor and untracked cache stay in effect: a whole-worktree `git status`
+/// on a large repository, repeated on a timer for every visible pane, is far
+/// cheaper with both.
 fn hardened_args(args: &[String]) -> Vec<String> {
-	let mut out = Vec::with_capacity(args.len() + 5);
-	for pin in ["core.fsmonitor=false", "core.untrackedCache=false"] {
-		out.push("-c".to_owned());
-		out.push(pin.to_owned());
-	}
+	let mut out = Vec::with_capacity(args.len() + 1);
 	if !args.iter().any(|arg| arg == "--no-optional-locks") {
 		out.push("--no-optional-locks".to_owned());
 	}
@@ -120,6 +132,22 @@ pub fn run_sync_capped(
 	timeout: Duration,
 	limit: usize,
 ) -> Result<CliOutput> {
+	let out = run_sync_bytes(cwd, args, timeout, limit)?;
+	let mut stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+	if out.truncated {
+		stdout.push_str(TRUNCATION_MARKER);
+	}
+	Ok(CliOutput { exit_code: out.exit_code, stdout })
+}
+
+/// [`run_sync_capped`] without decoding: stdout is returned byte for byte and
+/// truncation is reported as a flag rather than an appended marker.
+pub fn run_sync_bytes(
+	cwd: &Path,
+	args: &[String],
+	timeout: Duration,
+	limit: usize,
+) -> Result<CliBytes> {
 	let argv = hardened_args(args);
 	let mut cmd = Command::new("git");
 	cmd.args(&argv)
@@ -145,11 +173,11 @@ pub fn run_sync_capped(
 	};
 	// The child has exited (or been killed), so the pipe reaches EOF and the
 	// reader terminates; join can only block briefly on the final drain.
-	let stdout = stdout.map_or_else(String::new, |h| h.join().unwrap_or_default());
+	let (stdout, truncated) = stdout.map_or_else(Default::default, |h| h.join().unwrap_or_default());
 	let Some(status) = status else {
 		return Err(Error::CliTimeout { command: format!("git {}", argv.join(" ")) });
 	};
-	Ok(CliOutput { exit_code: status.code().unwrap_or(-1), stdout })
+	Ok(CliBytes { exit_code: status.code().unwrap_or(-1), stdout, truncated })
 }
 
 /// Drain a child stream on a helper thread with capped retention.
@@ -162,7 +190,7 @@ fn spawn_sync_reader(
 	name: &'static str,
 	stream: Option<impl std::io::Read + Send + 'static>,
 	limit: usize,
-) -> Option<std::thread::JoinHandle<String>> {
+) -> Option<std::thread::JoinHandle<(Vec<u8>, bool)>> {
 	let stream = stream?;
 	std::thread::Builder::new()
 		.name(name.into())
@@ -171,7 +199,8 @@ fn spawn_sync_reader(
 }
 
 /// Cap retention at `limit` while draining to EOF so the child never blocks.
-fn read_capped_sync(mut stream: impl std::io::Read, limit: usize) -> String {
+/// Returns the retained bytes and whether anything past the cap was dropped.
+fn read_capped_sync(mut stream: impl std::io::Read, limit: usize) -> (Vec<u8>, bool) {
 	let mut retained: Vec<u8> = Vec::new();
 	let mut buf = [0u8; 8 * 1024];
 	let mut truncated = false;
@@ -191,11 +220,7 @@ fn read_capped_sync(mut stream: impl std::io::Read, limit: usize) -> String {
 			truncated = true;
 		}
 	}
-	let mut text = String::from_utf8_lossy(&retained).into_owned();
-	if truncated {
-		text.push_str(TRUNCATION_MARKER);
-	}
-	text
+	(retained, truncated)
 }
 
 fn spawn_error(cwd: &Path, err: std::io::Error) -> Error {

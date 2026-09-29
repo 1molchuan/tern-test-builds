@@ -5,7 +5,9 @@
 //! Lines are split into spans at token, intraline-mark and find-hit
 //! boundaries; tokens come from a background highlight [`Job`], so rows
 //! first show plain and re-render as their spans land. While a diff streams
-//! in, the new side shows as a provisional whole-file view. Long lines
+//! in, the new side shows as a provisional whole-file view; the whole file
+//! itself (File mode) is the editor's code view ([`crate::view::editor`]),
+//! shown in place of the rows. Long lines
 //! scroll sideways together (a shared offset applied to every row's text)
 //! while the gutters stay put — or, with wrap on, split into fixed-width
 //! segments that each take a visual row. The hunk view narrows the rows to
@@ -25,9 +27,9 @@ use super::{
 };
 use crate::{
 	git::model::{DiffDoc, FileDoc, Line, RowKind, Scope, short},
-	session::repo::{Lines, Open, OpenMode, RowAction, rev_of},
+	session::repo::{Lines, Open, OpenMode, RowAction},
 	settings::{EDITOR_FONT_MAX, EDITOR_FONT_MIN},
-	view::{fmt, menus},
+	view::{editor, fmt, menus},
 };
 
 /// Rows built beyond each edge of the viewport.
@@ -107,8 +109,8 @@ struct BodyKey {
 	dark:  bool,
 	/// Rows can be picked (working-tree diff).
 	pick:  bool,
-	/// The diff whose changes the whole-file view marks.
-	marks: usize,
+	/// The whole file is being edited (the column header says so).
+	edit:  bool,
 	/// Find query (hit spans).
 	query: String,
 	/// Word wrap: the scroller width (px) the rows wrap to.
@@ -154,14 +156,12 @@ pub struct Body {
 	layout:   Layout,
 	/// The diff shown.
 	doc:      Option<Rc<DiffDoc>>,
-	/// The file shown.
-	file:     Option<Rc<FileDoc>>,
 	/// The new side of the streaming diff shown (provisional file view).
 	stream:   Option<Lines>,
 	/// Background highlighting of what is shown.
 	hl:       Option<Hl>,
-	/// Whole file: lines the open diff adds or changes.
-	changed:  Vec<bool>,
+	/// Whole file: the column header's line and change count.
+	file_ct:  Option<NodeId>,
 	/// Built rows.
 	slots:    Vec<Slot>,
 	/// Row height (px).
@@ -199,11 +199,6 @@ impl Body {
 	pub fn doc_ref(&self) -> Option<&DiffDoc> {
 		self.doc.as_deref()
 	}
-
-	/// Whole file: the lines the open diff adds or changes.
-	pub fn changed_ref(&self) -> &[bool] {
-		&self.changed
-	}
 }
 
 /// What a highlight job was fed.
@@ -215,8 +210,6 @@ enum HlSource {
 	/// The hunks of this diff (by pointer), each side restarting at every
 	/// hunk.
 	Hunks(usize),
-	/// This whole file (by pointer), in stream 0.
-	File(usize),
 }
 
 /// The background highlighting of what the body shows.
@@ -297,15 +290,13 @@ impl Hl {
 				let at = *self.rows.get(row)?.get(stream)?;
 				self.job.spans(stream, at as usize)
 			},
-			HlSource::File(_) => None,
 		}
 	}
 
-	/// The spans of whole-file line `line` (the new side while streaming),
-	/// once highlighted.
+	/// The spans of the streaming new side's line `line`, once
+	/// highlighted.
 	fn file_spans(&self, line: usize) -> Option<&Spans> {
 		match self.source {
-			HlSource::File(_) => self.job.spans(0, line),
 			HlSource::Sides(_) => self.job.spans(1, line),
 			HlSource::Hunks(_) => None,
 		}
@@ -353,7 +344,7 @@ fn show(app: &Kraken) -> Option<Show> {
 		OpenMode::File => open.file.as_ref().map_or(Show::Loading, |f| {
 			if f.binary {
 				Show::Binary
-			} else if f.lines.is_empty() {
+			} else if f.text.is_empty() && !open.edit {
 				Show::Empty("Empty file", "This revision of the file has no content.")
 			} else {
 				Show::File(Rc::clone(f))
@@ -395,12 +386,6 @@ pub fn sync(app: &mut Kraken) {
 	let Some(open) = super::open(app) else {
 		return;
 	};
-	let marks = match (&show, &open.doc) {
-		(Show::File(f), Some(d)) if d.request.path == f.path && rev_of(&d.request.scope) == f.rev => {
-			Rc::as_ptr(d) as usize
-		},
-		_ => 0,
-	};
 	let key = BodyKey {
 		show: show.key(),
 		split: app.session.settings.diff_split && matches!(show, Show::Diff(_)),
@@ -413,13 +398,13 @@ pub fn sync(app: &mut Kraken) {
 		pick: open.mode == OpenMode::Diff
 			&& matches!(open.request.scope, Scope::Staged | Scope::Unstaged)
 			&& open.doc.as_ref().is_none_or(|d| d.patchable),
-		marks,
+		edit: open.edit,
 		query: open
 			.search
 			.as_ref()
 			.map(|s| s.query.clone())
 			.unwrap_or_default(),
-		wrap: (app.session.settings.diff_wrap && matches!(show, Show::Diff(_) | Show::File(_)))
+		wrap: (app.session.settings.diff_wrap && matches!(show, Show::Diff(_)))
 			.then(|| wrap_width(app.ui.client_size(app.diff.n.scroll))),
 		one: (app.session.settings.diff_hunk_view && matches!(show, Show::Diff(_)))
 			.then_some(open.hunk),
@@ -430,13 +415,29 @@ pub fn sync(app: &mut Kraken) {
 		.key
 		.as_ref()
 		.is_none_or(|k| k.show != key.show);
-	if app.diff.body.key.as_ref() != Some(&key) {
+	let rebuilt = app.diff.body.key.as_ref() != Some(&key);
+	if rebuilt {
 		rebuild(app, &show, key);
 	}
 	if let Show::Stream(_) = show {
 		grow(app, &show);
 	}
 	highlight(app, &show, content_changed);
+	if let Show::File(file) = &show {
+		if rebuilt {
+			// The column header and minimap were rebuilt empty.
+			editor::remark(app);
+		}
+		editor::show_file(app, file);
+		// The code view keeps its own place.
+		if let Some(open) = app.session.repo_mut().and_then(|r| r.open.as_mut()) {
+			open.seek = None;
+		}
+		return;
+	}
+	if editor::shown(app) {
+		editor::hide(app);
+	}
 	seek(app);
 	fill(app);
 	minimap::marks(app);
@@ -510,7 +511,6 @@ fn highlight(app: &mut Kraken, show: &Show, content_changed: bool) {
 				Some((ticket, true, ..)) => HlSource::Sides(*ticket),
 				_ => HlSource::Hunks(Rc::as_ptr(doc) as usize),
 			}),
-			Show::File(file) => Some(HlSource::File(Rc::as_ptr(file) as usize)),
 			_ => None,
 		}
 	} else {
@@ -522,10 +522,8 @@ fn highlight(app: &mut Kraken, show: &Show, content_changed: bool) {
 	};
 	if current != Some(want) {
 		let mut hl = Hl::start(app, &path, want);
-		match (want, show) {
-			(HlSource::Hunks(_), Show::Diff(doc)) => hl.feed_hunks(doc),
-			(HlSource::File(_), Show::File(file)) => hl.job.push(0, Arc::from(file.lines.clone())),
-			_ => {},
+		if let (HlSource::Hunks(_), Show::Diff(doc)) = (want, show) {
+			hl.feed_hunks(doc);
 		}
 		app.diff.body.hl = Some(hl);
 	}
@@ -571,9 +569,8 @@ fn rebuild(app: &mut Kraken, show: &Show, key: BodyKey) {
 	let b = &mut app.diff.body;
 	if !same_content {
 		b.doc = None;
-		b.file = None;
 		b.stream = None;
-		b.changed.clear();
+		b.file_ct = None;
 		b.layout = Layout::default();
 		b.wide = 0;
 		match show {
@@ -593,11 +590,6 @@ fn rebuild(app: &mut Kraken, show: &Show, key: BodyKey) {
 					.unwrap_or(0);
 				b.doc = Some(Rc::clone(doc));
 			},
-			Show::File(file) => {
-				b.layout = model::file(file.lines.len());
-				b.wide = file.lines.iter().map(String::len).max().unwrap_or(0);
-				b.file = Some(Rc::clone(file));
-			},
 			Show::Stream(_) => {
 				if let Some(lines) = stream {
 					b.layout = model::file(lines.len());
@@ -614,28 +606,6 @@ fn rebuild(app: &mut Kraken, show: &Show, key: BodyKey) {
 			_ => {},
 		}
 	}
-	if let Show::File(file) = show {
-		b.changed = vec![false; file.lines.len()];
-		let doc = super::open(app)
-			.and_then(|o| o.doc.clone())
-			.filter(|_| key.marks != 0);
-		let b = &mut app.diff.body;
-		if let Some(doc) = doc {
-			for row in doc
-				.rows
-				.iter()
-				.filter(|r| matches!(r.kind, RowKind::Added | RowKind::Changed))
-			{
-				if let Some(slot) = row
-					.new
-					.as_ref()
-					.and_then(|l| b.changed.get_mut(l.no as usize - 1))
-				{
-					*slot = true;
-				}
-			}
-		}
-	}
 	shape(&mut app.diff.body, show, &key);
 	let b = &mut app.diff.body;
 	let rows = b.layout.len();
@@ -650,6 +620,7 @@ fn rebuild(app: &mut Kraken, show: &Show, key: BodyKey) {
 	ui.toggle_class(n.view, "st", !text);
 	ui.toggle_class(n.view, "split", key.split);
 	ui.toggle_class(n.view, "file", matches!(show, Show::File(_) | Show::Stream(_)));
+	ui.toggle_class(n.view, "whole", matches!(show, Show::File(_)));
 	ui.toggle_class(n.root, "wip", key.pick);
 	ui.toggle_class(n.body, "nomini", !text);
 	state(app, show);
@@ -681,7 +652,6 @@ fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
 				None => full,
 			}
 		},
-		Show::File(file) => model::file(file.lines.len()),
 		_ => return,
 	};
 	let Some(width) = key.wrap else {
@@ -692,7 +662,6 @@ fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
 	#[expect(clippy::cast_precision_loss, reason = "line-number digits and px widths are small")]
 	let (gw, width) = ((b.layout_digits() as f32).mul_add(b.cw, 14.0), width as f32);
 	let (text, gutters) = match show {
-		Show::File(_) => (width, gw + 18.0),
 		_ if key.split => (width / 2.0, gw + 18.0),
 		_ => (width, gw.mul_add(2.0, 18.0)),
 	};
@@ -702,14 +671,10 @@ fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
 		reason = "clamped to at least 8"
 	)]
 	let cols = ((text - gutters - 24.0) / b.cw.max(1.0)).floor().max(8.0) as usize;
-	let (layout, seg) = match show {
-		Show::Diff(doc) => model::wrap(&base, cols, |v| model::vis_width(doc, v)),
-		Show::File(file) => model::wrap(&base, cols, |v| match v {
-			Vis::File { line } => file.lines.get(line).map_or(0, |l| l.chars().count()),
-			_ => 0,
-		}),
-		_ => return,
+	let Show::Diff(doc) = show else {
+		return;
 	};
+	let (layout, seg) = model::wrap(&base, cols, |v| model::vis_width(doc, v));
 	b.layout = layout;
 	b.seg = seg;
 	b.cols = cols;
@@ -729,8 +694,8 @@ impl Body {
 impl Body {
 	/// Digits of the largest line number shown (at least 3).
 	fn layout_digits(&self) -> usize {
-		let most = match (&self.doc, &self.file) {
-			(Some(doc), _) => doc
+		let most = match &self.doc {
+			Some(doc) => doc
 				.rows
 				.iter()
 				.rev()
@@ -740,8 +705,7 @@ impl Body {
 					(o > 0 || n > 0).then_some(o.max(n) as usize)
 				})
 				.unwrap_or(0),
-			(None, Some(file)) => file.lines.len(),
-			_ => self.stream.as_ref().map_or(0, Lines::len),
+			None => self.stream.as_ref().map_or(0, Lines::len),
 		};
 		most.to_string().len().max(3)
 	}
@@ -834,23 +798,23 @@ fn cols(app: &mut Kraken, show: &Show, split: bool) {
 			}
 		},
 		Show::File(file) => {
+			let editing = super::open(app).is_some_and(|o| o.edit);
 			let rev = match &file.rev {
+				crate::git::model::Rev::Worktree if editing => String::from("Editing the working tree"),
 				crate::git::model::Rev::Worktree => String::from("Working tree"),
 				crate::git::model::Rev::Index => String::from("Index"),
 				crate::git::model::Rev::Commit(id) => format!("At {}", short(id)),
 			};
-			let marked = app.diff.body.changed.iter().filter(|c| **c).count();
 			let ui = &mut app.ui;
 			let r = ui!(ui, n.cols =>
 				<div class="kd-col u">
 					<span class="lb">{rev}</span>
 					<span class="spacer"/>
-					<span ref=ct class="ct">{fmt::count(file.lines.len(), "line", "lines")}</span>
+					<span ref=ct class="ct"/>
 				</div>
 			);
-			if marked > 0 {
-				ui!(ui, r.ct => <span class="chg">{format!(" · {} changed", marked)}</span>);
-			}
+			app.diff.body.file_ct = Some(r.ct);
+			file_counts(app);
 		},
 		Show::Stream(_) => {
 			let lines = app.diff.body.stream.as_ref().map_or(0, Lines::len);
@@ -897,27 +861,24 @@ fn seek(app: &mut Kraken) {
 		return;
 	};
 	let b = &app.diff.body;
-	let vis = match (&b.doc, &b.file) {
-		(Some(_), _) => b.layout.at(row),
-		(None, Some(file)) => {
-			let doc = super::open(app)
-				.and_then(|o| o.doc.clone())
-				.filter(|d| d.request.path == file.path);
-			doc.map_or(row, |d| file_line(&d, row))
-				.min(b.layout.len() - 1)
-		},
-		_ => 0,
-	};
+	let vis = if b.doc.is_some() { b.layout.at(row) } else { 0 };
 	scroll_to_vis(app, vis);
 }
 
-/// The file line (0-based) a diff row sits at: its new line, else the next
-/// row's, else the hunk's start.
-fn file_line(doc: &DiffDoc, row: usize) -> usize {
-	doc.rows[row.min(doc.rows.len().saturating_sub(1))..]
-		.iter()
-		.find_map(|r| r.new.as_ref().map(|l| l.no as usize - 1))
-		.unwrap_or(0)
+/// Shows the whole file's line and change counts in the column header.
+pub fn file_counts(app: &mut Kraken) {
+	let Some(ct) = app.diff.body.file_ct else {
+		return;
+	};
+	let Some((lines, changes)) = editor::counts(app) else {
+		return;
+	};
+	let ui = &mut app.ui;
+	ui.clear_children(ct);
+	ui.append_text(ct, &fmt::count(lines, "line", "lines"));
+	if changes > 0 {
+		ui!(ui, ct => <span class="chg">{format!(" · {}", fmt::count(changes, "change", "changes"))}</span>);
+	}
 }
 
 /// Scrolls visual row `vis` to a third of the viewport (the top for the
@@ -1267,20 +1228,14 @@ fn split_row(ui: &mut Ui<Kraken>, b: &Body, slot: &mut Slot, row: usize, query: 
 	}
 }
 
-/// A whole-file row (or a streaming diff's new-side line): line number,
-/// change marker, the line.
+/// A streaming diff's new-side line (the provisional file view): line
+/// number, marker gutter, the line.
 fn file_row(ui: &mut Ui<Kraken>, b: &Body, slot: &mut Slot, line: usize) {
-	let text = match (&b.file, &b.stream) {
-		(Some(file), _) => file.lines.get(line).cloned(),
-		(None, Some(lines)) => lines.get(line).map(str::to_owned),
-		(None, None) => None,
-	};
-	let Some(text) = text else {
+	let Some(text) = b.stream.as_ref().and_then(|lines| lines.get(line)).map(str::to_owned) else {
 		return;
 	};
 	let node = slot.node;
 	ui.add_class(node, "fl");
-	ui.toggle_class(node, "chg", b.changed.get(line).copied().unwrap_or(false));
 	let c = ui!(ui, node =>
 		<span class="kd-w">
 			<span class="kd-g">{(line + 1).to_string()}</span>

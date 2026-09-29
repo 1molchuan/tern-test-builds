@@ -1,0 +1,4 @@
+# The welcome hero card: the gradient logo as an image (never text-clipped), no head row or chevron, the version top-right in mono, sentence-case headings, keycap tips, the lightbulb tip strip.
+ready
+surface-play "goldens/fixtures/omp-transcript-welcome.jsonl" until 2
+shot omp-transcript-welcome

@@ -1,0 +1,5 @@
+# A three-line draft: the bar grows with the text, the tail stays on the first line.
+ready
+surface-play "goldens/fixtures/omp-composer-draft-multiline.jsonl" until 1
+wait 700
+shot omp-composer-draft-multiline

@@ -1,5 +1,5 @@
 //! Tern's state: tabs of split panes, each pane a program on a
-//! pseudoterminal.
+//! pseudoterminal or a web page (a browser block, [`Page`]).
 //!
 //! The session owns every [`Pane`] (its [`Terminal`], what shell integration
 //! reported — working directory, running and last command — and unseen
@@ -11,22 +11,32 @@
 //!
 //! Panes created before the window's wake exists (the first tab at boot)
 //! start once [`Session::set_wake`] provides it.
+//!
+//! Tabs belong to named sessions ([`Space`], "session" in the UI); the tab
+//! bar, ⌘1–9 and next/previous tab only see the current one. Each pane is
+//! a block: the login shell, or an agent command through it. In a window
+//! the programs run in the session daemon ([`crate::daemon`]; `attach`
+//! adopts what it kept and publishes changes), so they outlive the window;
+//! headless sessions and a window without a daemon run them here.
 
 use std::{
+	collections::HashMap,
 	path::{Path, PathBuf},
-	time::{Duration, Instant},
+	time::Duration,
 };
 
-use stencil_kit::ToastLevel;
-use stencil_term::{
-	ClipboardTarget, Event, PermissionAnswer, ProgressState, ShellIntegration, SpawnOptions, Terminal,
-};
+use stencil_kit::{ToastLevel, browser::Page};
+use stencil_surface::Chat;
+use stencil_term::{ClipboardTarget, Event, PermissionAnswer, ProgressState, Terminal};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_term::{ShellIntegration, SpawnOptions};
 use stencil_window::Wake;
+use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::{
-	layout::{Axis, Dir, Node},
-	profile,
-	settings::{Layout, Settings},
+	layout::{Axis, Dir, Node, Place},
+	profile, program,
+	settings::{Headings, Layout, Settings, TabDir, TabOrientation, ThemePref},
 };
 
 /// A command running at least this long is announced when it finishes
@@ -78,9 +88,31 @@ pub enum Alert {
 	Bell,
 	/// A long command finished with this status.
 	Done(i32),
+	/// The program exited with this (failing) status.
+	Exited(i32),
+	/// A program asked for input (its OSC 9/777 notification).
+	Waiting,
 }
 
-/// One program on a pseudoterminal.
+/// What a block shows: its own program, a web page or a file.
+pub enum Body {
+	/// A program on a pseudoterminal (a shell or agent block).
+	Program,
+	/// A browser block's page; such a pane runs no program.
+	Browser(Page),
+	/// A file block ([`file`]); such a pane runs no program.
+	File(Box<FileBlock>),
+}
+
+impl Body {
+	/// Whether the block runs a program of its own.
+	pub const fn is_program(&self) -> bool {
+		matches!(self, Self::Program)
+	}
+}
+
+/// One block: a program on a pseudoterminal, a web page (a browser block)
+/// or a file (a file block): its [`Body`].
 pub struct Pane {
 	/// Stable id (the view's grid key).
 	pub id:       u64,
@@ -90,8 +122,18 @@ pub struct Pane {
 	/// The working directory: where it started, then what the shell reports
 	/// (OSC 7).
 	pub cwd:      PathBuf,
-	/// The title the program set (OSC 0/2), empty when none.
+	/// The host that reported `cwd` when it isn't this machine (`ssh` in the
+	/// pane, or a remote host's shell): `cwd` names a directory there.
+	pub cwd_host: Option<String>,
+	/// The shell reported its directory (OSC 7) at least once; otherwise
+	/// `cwd` is still where it started.
+	pub cwd_reported: bool,
+	/// The title the program set (OSC 0/2), empty when none. The running
+	/// command's first surface clears it: until then it is the shell's.
 	pub title:    String,
+	/// The running command opened a surface (a program speaking the surface
+	/// protocol); a new command resets it.
+	pub surfaced: bool,
 	/// The command running now.
 	pub running:  Option<Running>,
 	/// The last command that finished.
@@ -100,22 +142,37 @@ pub struct Pane {
 	pub exited:   Option<i32>,
 	/// Why the program could not start.
 	pub error:    Option<String>,
-	/// An unseen bell or finished command.
+	/// The newest unseen [`Alert`] (the inbox keeps the rest).
 	pub alert:    Option<Alert>,
 	/// Bells rung so far (the view flashes when it grows).
 	pub bells:    u32,
 	/// Progress the program reported (OSC 9;4): state and percent.
 	pub progress: Option<(ProgressState, u8)>,
+	/// What an agent block runs through the login shell; `None` for a
+	/// shell block.
+	pub command:  Option<String>,
+	/// The exited program's screen, its surfaces closed (kept to draw the
+	/// transcript it left without its live parts).
+	pub ended:    Option<Terminal>,
+	/// The last theme palette its program sent (omp's `t`).
+	pub palette:  crate::themes::Heard,
+	/// What it shows.
+	pub body:     Body,
 }
 
 impl Pane {
-	/// A pane about to start in `cwd`.
-	const fn new(id: u64, cwd: PathBuf) -> Self {
+	/// A block about to start in `cwd`, running `command` (`None`: the
+	/// shell).
+	const fn new(id: u64, cwd: PathBuf, command: Option<String>) -> Self {
 		Self {
 			id,
+			command,
 			term: None,
 			cwd,
+			cwd_host: None,
+			cwd_reported: false,
 			title: String::new(),
+			surfaced: false,
 			running: None,
 			last: None,
 			exited: None,
@@ -123,26 +180,148 @@ impl Pane {
 			alert: None,
 			bells: 0,
 			progress: None,
+			ended: None,
+			palette: crate::themes::Heard::new(),
+			body: Body::Program,
+		}
+	}
+
+	/// A browser block showing `page`, in `cwd` (the directory of the pane
+	/// it opened beside).
+	fn browser(id: u64, cwd: PathBuf, page: Page) -> Self {
+		Self { body: Body::Browser(page), ..Self::new(id, cwd, None) }
+	}
+
+	/// A file block showing `block`'s file, in the file's directory.
+	fn file_block(id: u64, block: FileBlock) -> Self {
+		let cwd = block.file.dir();
+		Self { body: Body::File(Box::new(block)), ..Self::new(id, cwd, None) }
+	}
+
+	/// A browser block's page.
+	pub const fn page(&self) -> Option<&Page> {
+		match &self.body {
+			Body::Browser(page) => Some(page),
+			_ => None,
+		}
+	}
+
+	/// A browser block's page, mutably.
+	pub const fn page_mut(&mut self) -> Option<&mut Page> {
+		match &mut self.body {
+			Body::Browser(page) => Some(page),
+			_ => None,
+		}
+	}
+
+	/// A file block's state.
+	pub fn file(&self) -> Option<&FileBlock> {
+		match &self.body {
+			Body::File(file) => Some(file),
+			_ => None,
+		}
+	}
+
+	/// A file block's state, mutably.
+	pub fn file_mut(&mut self) -> Option<&mut FileBlock> {
+		match &mut self.body {
+			Body::File(file) => Some(file),
+			_ => None,
 		}
 	}
 
 	/// The title the program set, unless it only restates the working
 	/// directory (a shell's `user@host:~/dir`), which the crumbs already show.
+	///
+	/// A program speaking the surface protocol (omp) names its session in
+	/// the title, so that title stands even when it reads like a directory,
+	/// and until it sets one the title its surface opened with stands in.
 	pub fn title(&self) -> Option<&str> {
+		match &self.body {
+			Body::Browser(web) => return Some(web.title.trim()).filter(|t| !t.is_empty()),
+			Body::File(file) => return Some(file.name()),
+			Body::Program => {},
+		}
 		let title = self.title.trim();
+		let surfaces = self
+			.term
+			.as_ref()
+			.map(|t| t.screen().surfaces())
+			.filter(|s| s.listening());
+		if let Some(surfaces) = surfaces {
+			return Some(title).filter(|t| !t.is_empty()).or_else(|| {
+				surfaces
+					.live()
+					.and_then(|s| s.title())
+					.map(str::trim)
+					.filter(|t| !t.is_empty())
+			});
+		}
 		(!title.is_empty() && !echoes_dir(title, &self.cwd)).then_some(title)
 	}
 
 	/// What to call the pane: the program's [`title`](Self::title), else the
-	/// running command, else the working directory's name.
+	/// running command, else an agent block's program, else the working
+	/// directory's name.
 	pub fn label(&self) -> String {
 		if let Some(title) = self.title() {
 			return title.to_owned();
 		}
+		if let Some(web) = self.page() {
+			return web.site();
+		}
 		if let Some(run) = self.running.as_ref().filter(|r| !r.line.is_empty()) {
 			return run.line.clone();
 		}
+		if let Some(program) = self
+			.command
+			.as_deref()
+			.and_then(|c| c.split_whitespace().next())
+		{
+			return program.to_owned();
+		}
 		dir_name(&self.cwd)
+	}
+
+	/// What a window title calls the pane (the studio layout's tabs and
+	/// headers): the program's own
+	/// [`title`](Self::title) when it set one, else the directory and the
+	/// program — `~/Apps/web - zsh` at a prompt, `~: btop - btop` while a
+	/// command runs.
+	pub fn caption(&self) -> String {
+		if let Some(title) = self.title() {
+			return title.to_owned();
+		}
+		if let Some(web) = self.page() {
+			return web.site();
+		}
+		let dir = display_path(&self.cwd);
+		let base = |word: &str| word.rsplit('/').next().unwrap_or(word).to_owned();
+		if let Some(line) = self
+			.running
+			.as_ref()
+			.map(|r| r.line.as_str())
+			.filter(|l| !l.is_empty())
+		{
+			let program = base(line.split_whitespace().next().unwrap_or(line));
+			return format!("{dir}: {line} - {program}");
+		}
+		let program = self
+			.command
+			.as_deref()
+			.and_then(|c| c.split_whitespace().next())
+			.unwrap_or(profile::SHELL.0);
+		format!("{dir} - {}", base(program))
+	}
+
+	/// The arguments the block's login shell runs with: none beyond the
+	/// login flag, or an agent command through it.
+	pub fn args(&self) -> Vec<String> {
+		let mut args: Vec<String> = profile::SHELL.1.iter().map(|a| (*a).to_owned()).collect();
+		if let Some(command) = &self.command {
+			args.extend([String::from("-c"), command.clone()]);
+		}
+		args
 	}
 
 	/// Whether a program runs (or is about to start) in the pane.
@@ -150,16 +329,28 @@ impl Pane {
 		self.exited.is_none() && self.error.is_none()
 	}
 
-	/// Whether the program wants to be waited on: it started and holds no
-	/// prompt yet (tests and scenarios).
+	/// Whether the program is settled for tests and scenarios: a shell shows
+	/// its prompt, or a program speaking the surface protocol (omp) listens,
+	/// which draws no prompt on the grid.
 	pub fn at_prompt(&self) -> bool {
 		self.term.as_ref().is_some_and(|t| {
 			let screen = t.screen();
-			screen
-				.cursor()
-				.is_some_and(|(row, col)| col > 0 && !screen.runs(row).is_empty())
+			screen.surfaces().listening()
+				|| screen
+					.cursor()
+					.is_some_and(|(row, col)| col > 0 && !screen.runs(row).is_empty())
 		})
 	}
+}
+
+/// A named session ("session" in the UI): a group of tabs. The tab bar,
+/// ⌘1–9 and next/previous tab only see the current one's tabs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Space {
+	/// Stable id.
+	pub id:   u64,
+	/// What the user calls it ("drifting cedar").
+	pub name: String,
 }
 
 /// A tab: panes in a split tree.
@@ -167,20 +358,35 @@ impl Pane {
 pub struct Tab {
 	/// Stable id.
 	pub id:     u64,
+	/// The [`Space`] it belongs to.
+	pub space:  u64,
 	/// The name the user gave it.
 	pub name:   Option<String>,
 	/// The split tree.
 	pub root:   Node,
 	/// The focused pane.
 	pub focus:  u64,
-	/// The focused pane fills the tab.
+	/// The focused pane (or a focused PiP's owner) fills the tab.
 	pub zoomed: bool,
+	/// Blocks floating over the tree, each bound to a leaf
+	/// ([`crate::layout::Pip`], `session::pip`).
+	pub pips:   Vec<crate::layout::Pip>,
 }
 
 impl Tab {
-	/// The panes drawn: all of them, or only the focused one while zoomed.
+	/// The blocks drawn: the tree's panes ([`Tab::laid`]) and the PiPs over
+	/// them that are not stashed.
 	pub fn visible(&self) -> Vec<u64> {
-		if self.zoomed { vec![self.focus] } else { self.root.leaves() }
+		let laid = self.laid();
+		let pips: Vec<u64> = self
+			.pips
+			.iter()
+			.filter(|p| p.stashed.is_none() && laid.contains(&p.owner))
+			.map(|p| p.pane)
+			.collect();
+		let mut out = laid;
+		out.extend(pips);
+		out
 	}
 }
 
@@ -197,52 +403,152 @@ pub struct Toast {
 
 /// Everything Tern shows.
 pub struct Session {
-	/// Open tabs (may be empty: the panel shows the empty state).
+	/// Named sessions, in the order the switcher lists them (never empty).
+	pub spaces:         Vec<Space>,
+	/// The current space's id.
+	pub space:          u64,
+	/// Open tabs of every space (may be empty: the panel shows the empty
+	/// state).
 	pub tabs:           Vec<Tab>,
-	/// The active tab's index (meaningless while `tabs` is empty).
+	/// The active tab's index; [`Self::tab`] is `None` when it is out of
+	/// range or belongs to another space.
 	pub active:         usize,
 	/// Every pane of every tab.
 	pub panes:          Vec<Pane>,
 	/// Preferences.
 	pub settings:       Settings,
+	/// omp's themes and its choice among them ([`Self::theme`]).
+	pub themes:         crate::themes::Themes,
 	/// Toasts to show, oldest first.
 	pub toasts:         Vec<Toast>,
 	/// Text a program copied (OSC 52) for the view to put on the clipboard.
 	pub clipboard:      Option<String>,
+	/// Browser automation ops the daemons relayed, oldest first, for the
+	/// view to run ([`Self::take_browser_calls`]).
+	browser_calls:      Vec<web::BrowserCall>,
 	/// The window has key focus.
 	pub window_focused: bool,
-	/// The dark theme applies (programs get its colours).
-	dark:               bool,
+	/// The colours programs see ([`Session::set_colors`]).
+	colors:             stencil_term::Theme,
 	/// Bumped on every change views render.
 	pub version:        u64,
 	/// Settings stay in memory (headless sessions).
 	ephemeral:          bool,
-	/// The next pane, split or tab id.
-	next:               u64,
+	/// The machines the spaces run on, this one first ([`hosts`]): each
+	/// with its daemon client and id block.
+	hosts:              Vec<hosts::Host>,
+	/// Connection workers report here.
+	#[cfg(not(target_arch = "wasm32"))]
+	attempts:           hosts::Attempts,
+	/// Remote hosts to reconnect to once the wake exists (a relaunch).
+	#[cfg(not(target_arch = "wasm32"))]
+	restore:            Option<hosts::Restore>,
 	/// Wakes the window when a terminal has output.
 	wake:               Option<Wake>,
 	/// Where tabs start when no pane has a directory to inherit.
 	home:               PathBuf,
+	/// The tab each space showed last (space id → tab id).
+	recent:             HashMap<u64, u64>,
+	/// State of the random space-name generator (fixed for ephemeral
+	/// sessions, so headless runs name spaces alike).
+	names:              u64,
+	/// A daemon was started at boot; [`Self::set_wake`] connects to it.
+	#[cfg(not(target_arch = "wasm32"))]
+	daemon_starting:    bool,
+	/// This machine's daemon is an older build the user has not yet chosen
+	/// to replace or keep ([`Self::replace_daemon`],
+	/// [`Self::keep_stale_daemon`]); this machine's panes wait for the answer.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub stale_daemon:   Option<crate::daemon::client::Stale>,
+	/// Redialling this machine's lost daemon, the window size the structure
+	/// keeps, who else is attached to each host ([`attach`]).
+	attached:           attach::Attached,
+	/// The tab shown at the last change (tab id), for
+	/// [`Self::show_previous_tab`].
+	shown_tab:          Option<u64>,
+	/// The tab shown before it (tab id).
+	previous_tab:       Option<u64>,
+	/// What panes did out of sight, newest first ([`crate::inbox`]).
+	pub inbox:          crate::inbox::Inbox,
+	/// The next render plays the melt over the window's last frame
+	/// ([`crate::view::melt`]): a session closed, or the daemon went away.
+	pub melt:           bool,
+	/// What programs learn in the surface `hello`
+	/// ([`Self::set_surface_view`]).
+	surface_env:        stencil_term::SurfaceEnv,
+	/// Origin of the surface clock; `None` (ephemeral sessions) keeps it
+	/// at 0 so headless runs stay deterministic.
+	clock_origin:       Option<Instant>,
+	/// The branch and changes of the visible panes' directories
+	/// ([`crate::gitinfo`]).
+	pub git:            crate::gitinfo::GitInfo,
+	/// The Files pane's roots, engines and history ([`crate::filetree`]).
+	pub files:          crate::filetree::Files,
+	/// Where `tern open` in the panes this process runs reaches the window
+	/// (started with the first of them).
+	#[cfg(not(target_arch = "wasm32"))]
+	opens:              Option<crate::daemon::open::Listener>,
 }
 
 impl Session {
 	/// A session with one tab starting in `dir` (its shell starts with
 	/// [`Self::set_wake`]). `ephemeral`: never save settings.
 	pub fn new(settings: Settings, dir: PathBuf, ephemeral: bool) -> Self {
+		let native_surfaces = settings.native_surfaces;
+		let names = if ephemeral {
+			NAME_SEED
+		} else {
+			SystemTime::now()
+				.duration_since(UNIX_EPOCH)
+				.map_or(NAME_SEED, |d| d.as_nanos().try_into().unwrap_or(NAME_SEED))
+		};
 		let mut session = Self {
+			spaces: vec![Space { id: 1, name: String::from(DEFAULT_SPACE) }],
+			space: 1,
 			tabs: Vec::new(),
 			active: 0,
 			panes: Vec::new(),
 			settings,
+			themes: if ephemeral {
+				crate::themes::Themes::builtin()
+			} else {
+				crate::themes::Themes::load()
+			},
 			toasts: Vec::new(),
 			clipboard: None,
+			browser_calls: Vec::new(),
 			window_focused: true,
-			dark: false,
+			colors: stencil_term::Theme::default(),
 			version: 0,
 			ephemeral,
-			next: 1,
+			hosts: vec![hosts::Host::local(2)],
+			#[cfg(not(target_arch = "wasm32"))]
+			attempts: hosts::Attempts::default(),
+			#[cfg(not(target_arch = "wasm32"))]
+			restore: None,
 			wake: None,
 			home: dir,
+			recent: HashMap::new(),
+			names,
+			#[cfg(not(target_arch = "wasm32"))]
+			daemon_starting: false,
+			#[cfg(not(target_arch = "wasm32"))]
+			stale_daemon: None,
+			attached: attach::Attached::default(),
+			shown_tab: None,
+			previous_tab: None,
+			inbox: crate::inbox::Inbox::new(!ephemeral),
+			melt: false,
+			surface_env: stencil_term::SurfaceEnv {
+				enabled:       native_surfaces,
+				dark:          true,
+				reduce_motion: false,
+			},
+			clock_origin: (!ephemeral).then(Instant::now),
+			git: crate::gitinfo::GitInfo::default(),
+			files: crate::filetree::Files::new(ephemeral),
+			#[cfg(not(target_arch = "wasm32"))]
+			opens: None,
 		};
 		session.new_tab();
 		session
@@ -251,11 +557,30 @@ impl Session {
 	/// Routes terminal output wakes to `wake` and starts every pane waiting
 	/// for it.
 	pub fn set_wake(&mut self, wake: Wake) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.finish_attach();
+		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+			client.set_wake(wake.clone());
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		self.git.start(wake.clone());
+		self.themes.watch(wake.clone());
 		self.wake = Some(wake);
+		#[cfg(not(target_arch = "wasm32"))]
+		if let Some(restore) = self.restore.take()
+			&& self.settings.reconnect_hosts
+		{
+			self.restore_hosts(restore);
+		}
+		self.start_waiting();
+	}
+
+	/// Starts every program pane that has not started yet.
+	fn start_waiting(&mut self) {
 		let waiting: Vec<u64> = self
 			.panes
 			.iter()
-			.filter(|p| p.term.is_none() && p.alive())
+			.filter(|p| p.term.is_none() && p.body.is_program() && p.alive())
 			.map(|p| p.id)
 			.collect();
 		for id in waiting {
@@ -263,28 +588,50 @@ impl Session {
 		}
 	}
 
-	/// A fresh id.
-	const fn id(&mut self) -> u64 {
-		let id = self.next;
-		self.next += 1;
-		id
+	/// iOS, where no daemon runs on the device: the remote hosts the last
+	/// launch used reconnect once the wake exists ([`Self::set_wake`]), the
+	/// first of them shown.
+	#[cfg(target_os = "ios")]
+	pub fn remote_only(&mut self) {
+		self.restore.get_or_insert_with(hosts::Restore::default);
 	}
 
-	/// Marks a change for the views.
-	const fn touch(&mut self) {
+	/// A fresh id on the current space's host.
+	fn id(&mut self) -> u64 {
+		self.id_on(self.current_host())
+	}
+
+	/// Marks a change for the views and notes a newly shown tab (and the
+	/// space its host shows).
+	fn touch(&mut self) {
+		#[cfg(debug_assertions)]
+		self.check_pips();
 		self.version += 1;
+		self.note_host_space();
+		let panes = &self.panes;
+		self
+			.inbox
+			.retain_panes(|id| panes.iter().any(|p| p.id == id));
+		let shown = self.tab().map(|t| t.id);
+		if shown != self.shown_tab {
+			if self.shown_tab.is_some() {
+				self.previous_tab = self.shown_tab;
+			}
+			self.shown_tab = shown;
+		}
 	}
 
 	// ------------------------------------------------------------- lookups
 
-	/// The active tab.
+	/// The active tab (`None` when the current space has none).
 	pub fn tab(&self) -> Option<&Tab> {
-		self.tabs.get(self.active)
+		self.tabs.get(self.active).filter(|t| t.space == self.space)
 	}
 
 	/// The active tab, mutably.
 	fn tab_mut(&mut self) -> Option<&mut Tab> {
-		self.tabs.get_mut(self.active)
+		let space = self.space;
+		self.tabs.get_mut(self.active).filter(|t| t.space == space)
 	}
 
 	/// Pane `id`.
@@ -307,9 +654,32 @@ impl Session {
 		self.tab().map(|t| t.focus)
 	}
 
+	/// The git summary of pane `id`'s directory, when it is known and a
+	/// git checkout on this machine.
+	pub fn git_of(&self, id: u64) -> Option<&crate::gitinfo::Summary> {
+		self
+			.pane(id)
+			.filter(|p| hosts::host_of(p.id) == hosts::LOCAL)
+			.and_then(|p| self.git.get(&p.cwd))
+	}
+
+	/// Tells the git reader which directories are on screen: those of the
+	/// active tab's visible panes on this machine.
+	pub fn watch_git(&mut self) {
+		let dirs = self
+			.tab()
+			.map(Tab::visible)
+			.unwrap_or_default()
+			.into_iter()
+			.filter(|&id| hosts::host_of(id) == hosts::LOCAL)
+			.filter_map(|id| self.pane(id).map(|p| p.cwd.clone()))
+			.collect();
+		self.git.watch(dirs);
+	}
+
 	/// The index of the tab holding pane `id`.
 	fn tab_of(&self, id: u64) -> Option<usize> {
-		self.tabs.iter().position(|t| t.root.contains(id))
+		self.tabs.iter().position(|t| t.holds(id))
 	}
 
 	/// What to call tab `tab`: its name, else its focused pane's label.
@@ -320,63 +690,178 @@ impl Session {
 			.unwrap_or_default()
 	}
 
+	/// [`Self::tab_title`] as a window title puts it: its name, else its
+	/// focused pane's [`Pane::caption`] (the studio layout).
+	pub fn tab_caption(&self, tab: &Tab) -> String {
+		tab.name
+			.clone()
+			.or_else(|| self.pane(tab.focus).map(Pane::caption))
+			.unwrap_or_default()
+	}
+
 	/// The first unseen alert among tab `tab`'s panes.
 	pub fn tab_alert(&self, tab: &Tab) -> Option<Alert> {
-		tab.root
-			.leaves()
+		tab.blocks()
 			.iter()
 			.find_map(|&id| self.pane(id).and_then(|p| p.alert))
 	}
 
 	/// Whether a command runs in any of tab `tab`'s panes.
 	pub fn tab_busy(&self, tab: &Tab) -> bool {
-		tab.root
-			.leaves()
+		tab.blocks()
 			.iter()
 			.any(|&id| self.pane(id).is_some_and(|p| p.running.is_some()))
 	}
 
-	/// Where a new pane starts: the focused pane's directory, else home.
+	/// Where a new pane starts: the focused pane's directory, else home
+	/// (the remote user's on a remote host).
 	fn start_dir(&self) -> PathBuf {
-		self.focused()
-			.map_or_else(|| self.home.clone(), |p| p.cwd.clone())
+		match self.focused() {
+			Some(pane) => pane.cwd.clone(),
+			None if self.current_host() == hosts::LOCAL => self.home.clone(),
+			None => hosts::remote_home(),
+		}
 	}
 
 	// ------------------------------------------------------------- panes
 
 	/// Adds a pane in `cwd` and starts its shell (once the wake exists).
 	fn add_pane(&mut self, cwd: PathBuf) -> u64 {
-		let id = self.id();
-		self.panes.push(Pane::new(id, cwd));
+		self.add_block(cwd, None)
+	}
+
+	/// Adds a block in `cwd` running `command` (`None`: the shell) and
+	/// starts it (once the wake exists).
+	fn add_block(&mut self, cwd: PathBuf, command: Option<String>) -> u64 {
+		self.add_block_on(self.current_host(), cwd, command)
+	}
+
+	/// [`Self::add_block`] on host `host`.
+	fn add_block_on(&mut self, host: hosts::HostId, cwd: PathBuf, command: Option<String>) -> u64 {
+		let id = self.id_on(host);
+		self.panes.push(Pane::new(id, cwd, command));
 		if self.wake.is_some() {
 			self.start(id);
 		}
 		id
 	}
 
-	/// Starts pane `id`'s shell in its directory.
+	/// Starts pane `id`'s program in its directory: in its host's daemon
+	/// when attached, else here (a remote host's pane waits for its host;
+	/// a browser tab runs nothing of its own).
 	fn start(&mut self, id: u64) {
+		if self.wake.is_none() {
+			return;
+		}
+		let colors = self.colors;
+		let surfaces = self.surface_env;
+		let prompt = self.settings.prompt();
+		let host = hosts::host_of(id);
+		let here = hosts::on_this_machine(host);
+		// Where this machine's panes run waits on the stale daemon's answer.
+		#[cfg(not(target_arch = "wasm32"))]
+		if here && self.stale_daemon.is_some() {
+			return;
+		}
+		let daemon = self
+			.hosts
+			.iter()
+			.find(|h| h.id == host)
+			.and_then(|h| h.client.as_ref());
+		let unreachable = !here && daemon.is_none();
+		let name = self.host(host).map(|h| h.name.clone()).unwrap_or_default();
+		// The shell setting names a program on this machine.
+		let program = if here {
+			self.settings.shell_program()
+		} else {
+			profile::SHELL.0
+		}
+		.to_owned();
+		let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) else {
+			return;
+		};
+		// iOS runs no programs of its own: this device's panes wait for a host.
+		#[cfg(target_os = "ios")]
+		if host == hosts::LOCAL {
+			pane.error = Some(String::from(
+				"Shells run on your hosts: add a machine running `tern remote serve` (⌃⌘N)",
+			));
+			return;
+		}
+		if unreachable {
+			pane.error = Some(format!("Not connected to {name}"));
+			return;
+		}
+		// A remote directory is the remote daemon's to resolve.
+		let cwd = if !here || pane.cwd.is_dir() {
+			pane.cwd.clone()
+		} else {
+			home_dir()
+		};
+		// A remote shell is the remote account's login shell: an empty
+		// program, which that host's daemon resolves.
+		let (program, args) = if !here && pane.command.is_none() {
+			(String::new(), Vec::new())
+		} else {
+			(program, pane.args())
+		};
+		if let Some(daemon) = daemon {
+			let spawn = crate::daemon::wire::Spawn {
+				pane: hosts::native(id),
+				cwd: cwd.to_string_lossy().into_owned(),
+				program,
+				args,
+				cols: 80,
+				rows: 24,
+				theme: crate::daemon::wire::encode_theme(&colors),
+				keep_open: false,
+				prompt,
+			};
+			daemon.surfaces(surfaces);
+			let mut term = daemon.spawn(spawn, profile::config(colors));
+			term.screen_mut().set_surface_env(surfaces);
+			pane.term = Some(term);
+			pane.ended = None;
+			pane.error = None;
+			return;
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		self.spawn_here(id, &program, &args, &cwd);
+	}
+
+	/// Starts pane `id`'s `program` with `args` in `cwd` on a pseudoterminal
+	/// of this process (no daemon: headless sessions, a window whose daemon
+	/// is unavailable).
+	#[cfg(not(target_arch = "wasm32"))]
+	fn spawn_here(&mut self, id: u64, program: &str, args: &[String], cwd: &Path) {
 		let Some(wake) = self.wake.clone() else {
 			return;
 		};
-		let dark = self.dark;
-		let Some(pane) = self.pane_mut(id) else {
-			return;
-		};
-		let cwd = if pane.cwd.is_dir() { pane.cwd.clone() } else { home_dir() };
-		let (program, args) = profile::SHELL;
+		let surfaces = self.surface_env;
+		let env = self.open_env(id);
+		let args: Vec<&str> = args.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
 			program,
-			args,
-			cwd: &cwd,
+			args: &args,
+			cwd,
 			cols: 80,
 			rows: 24,
-			config: profile::config(dark),
-			shell_integration: ShellIntegration::Enabled,
+			config: profile::config(self.colors),
+			shell_integration: self
+				.settings
+				.prompt()
+				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
+			env: &env,
 		};
-		match Terminal::spawn_with(options, move || wake()) {
-			Ok(term) => {
+		let spawned = Terminal::spawn_with(options, move || wake());
+		let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) else {
+			return;
+		};
+		match spawned {
+			Ok(mut term) => {
+				term.screen_mut().set_surface_env(surfaces);
 				pane.term = Some(term);
+				pane.ended = None;
 				pane.error = None;
 			},
 			Err(error) => {
@@ -391,12 +876,37 @@ impl Session {
 		}
 	}
 
-	/// Opens a tab with one pane, in the focused pane's directory.
+	/// Opens a tab with one pane where [`Settings::new_tabs`] says: the
+	/// focused pane's directory, or home.
 	pub fn new_tab(&mut self) {
-		let cwd = self.start_dir();
-		let pane = self.add_pane(cwd);
-		let id = self.id();
-		self.tabs.push(Tab { id, name: None, root: Node::Leaf(pane), focus: pane, zoomed: false });
+		let cwd = match self.settings.new_tabs {
+			TabDir::Focused => self.start_dir(),
+			TabDir::Home if self.current_host() == hosts::LOCAL => self.home.clone(),
+			TabDir::Home => hosts::remote_home(),
+		};
+		self.new_tab_in(cwd);
+	}
+
+	/// Opens a tab with one pane starting in `cwd`.
+	pub fn new_tab_in(&mut self, cwd: PathBuf) {
+		self.open_tab(self.space, cwd);
+	}
+
+	/// Opens a tab in space `space` (on its host) with one pane starting in
+	/// `cwd`, and makes it active.
+	fn open_tab(&mut self, space: u64, cwd: PathBuf) {
+		let host = hosts::host_of(space);
+		let pane = self.add_block_on(host, cwd, None);
+		let id = self.id_on(host);
+		self.tabs.push(Tab {
+			id,
+			space,
+			name: None,
+			root: Node::Leaf(pane),
+			focus: pane,
+			zoomed: false,
+			pips: Vec::new(),
+		});
 		self.active = self.tabs.len() - 1;
 		self.touch();
 	}
@@ -404,11 +914,17 @@ impl Session {
 	/// Splits the focused pane along `axis`; the new pane (in the same
 	/// directory) takes focus.
 	pub fn split(&mut self, axis: Axis) {
-		let Some(focus) = self.focus_id() else {
-			self.new_tab();
+		self.split_in(axis, self.start_dir());
+	}
+
+	/// Splits the focused pane along `axis` with a pane starting in `cwd`,
+	/// which takes focus (no tab open: opens one there).
+	pub fn split_in(&mut self, axis: Axis, cwd: PathBuf) {
+		// A focused PiP splits the leaf it floats over (PiPs are no splits).
+		let Some(focus) = self.tab().map(Tab::zoom_target) else {
+			self.new_tab_in(cwd);
 			return;
 		};
-		let cwd = self.start_dir();
 		let pane = self.add_pane(cwd);
 		let split = self.id();
 		if let Some(tab) = self.tab_mut() {
@@ -420,24 +936,132 @@ impl Session {
 	}
 
 	/// Closes pane `id` (its program ends): the previous pane in reading
-	/// order takes focus; the last pane closes its tab.
+	/// order takes focus (a closed PiP gives it to its owner); its PiPs
+	/// follow the pane taking its area over. The last pane closes its tab,
+	/// unless a PiP floats over it: then that lands as the tab's pane.
 	pub fn close_pane(&mut self, id: u64) {
 		let Some(at) = self.tab_of(id) else {
 			return;
 		};
 		let tab = &mut self.tabs[at];
-		if tab.root == Node::Leaf(id) {
-			self.close_tab(at);
+		if let Some(owner) = tab.pip(id).map(|p| p.owner) {
+			tab.pips.retain(|p| p.pane != id);
+			if tab.focus == id {
+				tab.focus = owner;
+			}
+			self.end(&[id]);
+			self.touch();
 			return;
 		}
+		if tab.root == Node::Leaf(id) {
+			if self.hand_over_pips(at, id) {
+				self.end(&[id]);
+				self.touch();
+			} else {
+				self.close_tab(at);
+			}
+			return;
+		}
+		self.hand_over_pips(at, id);
+		let tab = &mut self.tabs[at];
 		let previous = tab.root.cycle(id, -1);
 		tab.root.remove(id);
 		if tab.focus == id {
 			tab.focus = previous.unwrap_or(id);
 			tab.zoomed = false;
 		}
-		self.panes.retain(|p| p.id != id);
+		self.end(&[id]);
 		self.touch();
+	}
+
+	/// Notes whether the window has focus; the daemon hands the programs'
+	/// sizes to the focused window.
+	pub fn set_window_focused(&mut self, focused: bool) {
+		self.window_focused = focused;
+		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+			client.focus(focused);
+		}
+	}
+
+	/// Opens a block beside the focused pane, in its directory (no tab open:
+	/// a tab of its own): a shell block, or with `agent` an agent block
+	/// running [`Settings::agent_command`] through the login shell. The new
+	/// block takes focus.
+	pub fn new_block(&mut self, agent: bool) {
+		let command = agent
+			.then(|| self.settings.agent_command.trim().to_owned())
+			.filter(|c| !c.is_empty());
+		let cwd = self.start_dir();
+		let focus = self.focus_id();
+		let pane = self.add_block(cwd, command);
+		self.open_beside(focus, pane);
+	}
+
+	/// Places new pane `pane` beside pane `focus` (`None`: in a tab of its
+	/// own) and focuses it.
+	fn open_beside(&mut self, focus: Option<u64>, pane: u64) {
+		self.open_split(focus, pane, Axis::Row);
+	}
+
+	/// Places new pane `pane` after pane `focus` along `axis` (`Row`: on
+	/// its right; `Column`: below it; `focus` `None`: in a tab of its own)
+	/// and focuses it.
+	fn open_split(&mut self, focus: Option<u64>, pane: u64, axis: Axis) {
+		let id = self.id();
+		// Beside a PiP means beside the leaf it floats over.
+		let focus = focus.map(|f| self.pip(f).map_or(f, |p| p.owner));
+		match focus {
+			Some(focus) => {
+				if let Some(tab) = self.tab_mut() {
+					tab.root.split(focus, pane, id, axis);
+					tab.focus = pane;
+					tab.zoomed = false;
+				}
+			},
+			None => {
+				let space = self.space;
+				self.tabs.push(Tab {
+					id,
+					space,
+					name: None,
+					root: Node::Leaf(pane),
+					focus: pane,
+					zoomed: false,
+					pips: Vec::new(),
+				});
+				self.active = self.tabs.len() - 1;
+			},
+		}
+		self.touch();
+	}
+
+	/// Drops panes `ids`, ending their programs (in the daemon too).
+	fn end(&mut self, ids: &[u64]) {
+		for &id in ids {
+			if self.pane(id).is_some_and(|p| p.body.is_program()) {
+				self.kill(id);
+			}
+		}
+		self.panes.retain(|p| !ids.contains(&p.id));
+	}
+
+	/// Whether pane `id`'s daemon keeps it after its program exits.
+	fn keeps_open(&self, id: u64) -> bool {
+		self
+			.host(hosts::host_of(id))
+			.and_then(|h| h.client.as_ref())
+			.is_some_and(|client| client.keeps_open(hosts::native(id)))
+	}
+
+	/// Ends pane `id`'s program in its host's daemon (a local program ends
+	/// with its terminal).
+	fn kill(&self, id: u64) {
+		if let Some(client) = self
+			.host(hosts::host_of(id))
+			.and_then(|h| h.client.as_ref())
+		{
+			client.kill(hosts::native(id));
+		}
 	}
 
 	/// Closes the focused pane.
@@ -453,16 +1077,30 @@ impl Session {
 			return;
 		}
 		let tab = self.tabs.remove(index);
-		let ids = tab.root.leaves();
-		self.panes.retain(|p| !ids.contains(&p.id));
-		if self.active > index || self.active >= self.tabs.len() {
-			self.active = self.active.saturating_sub(1);
+		self.end(&tab.blocks());
+		if self.active > index {
+			self.active -= 1;
+		} else if self.active == index {
+			// The next tab of the same space takes its place, else the
+			// previous one.
+			let next = self.tabs[index..]
+				.iter()
+				.position(|t| t.space == tab.space)
+				.map(|i| i + index);
+			let previous = self.tabs[..index]
+				.iter()
+				.rposition(|t| t.space == tab.space);
+			self.active = next.or(previous).unwrap_or(0);
 		}
 		self.touch();
 	}
 
 	/// Restarts pane `id`'s program in its directory.
 	pub fn restart(&mut self, id: u64) {
+		if self.pane(id).is_none_or(|p| !p.body.is_program()) {
+			return;
+		}
+		self.kill(id);
 		let Some(pane) = self.pane_mut(id) else {
 			return;
 		};
@@ -472,36 +1110,21 @@ impl Session {
 		pane.running = None;
 		pane.progress = None;
 		pane.title.clear();
+		pane.surfaced = false;
 		self.start(id);
-		self.touch();
-	}
-
-	/// Scrolls the focused pane's view.
-	pub fn scroll(&mut self, by: Scroll) {
-		let Some(term) = self
-			.focus_id()
-			.and_then(|id| self.pane_mut(id))
-			.and_then(|p| p.term.as_mut())
-		else {
-			return;
-		};
-		let page = i32::from(term.screen().rows().saturating_sub(1).max(1));
-		term.scroll(match by {
-			Scroll::Lines(n) => n,
-			Scroll::Pages(n) => n.saturating_mul(page),
-			Scroll::Top => i32::MAX,
-			Scroll::Bottom => i32::MIN,
-		});
 		self.touch();
 	}
 
 	/// Pastes `text` into the focused pane (bracketed when its program asked).
 	pub fn paste(&mut self, text: &str) {
-		if let Some(term) = self
-			.focus_id()
-			.and_then(|id| self.pane_mut(id))
-			.and_then(|p| p.term.as_mut())
-		{
+		if let Some(id) = self.focus_id() {
+			self.paste_into(id, text);
+		}
+	}
+
+	/// Pastes `text` into pane `id` (bracketed when its program asked).
+	pub fn paste_into(&mut self, id: u64, text: &str) {
+		if let Some(term) = self.pane_mut(id).and_then(|p| p.term.as_mut()) {
 			term.paste(text);
 			self.touch();
 		}
@@ -519,49 +1142,65 @@ impl Session {
 
 	// ------------------------------------------------------------- focus
 
-	/// Focuses pane `id` (switching to its tab) and marks its alert seen.
+	/// Focuses pane `id` (switching to its tab and space) and marks its
+	/// alert seen.
 	pub fn focus(&mut self, id: u64) {
 		let Some(at) = self.tab_of(id) else {
 			return;
 		};
-		self.active = at;
+		self.activate(at);
 		let tab = &mut self.tabs[at];
-		if tab.focus != id {
+		let target = tab.zoom_target();
+		tab.focus = id;
+		// Zoom holds while its pane (or a PiP over it) has focus.
+		if tab.zoom_target() != target {
 			tab.zoomed = false;
 		}
-		tab.focus = id;
+		// A stashed PiP comes back to be used.
+		if let Some(pip) = tab.pip_mut(id) {
+			pip.stashed = None;
+		}
 		self.seen();
 		self.touch();
 	}
 
-	/// Clears the focused pane's alert.
-	fn seen(&mut self) {
+	/// Clears the focused pane's alert and inbox entries (it is in sight).
+	pub fn seen(&mut self) {
 		if let Some(id) = self.focus_id()
 			&& let Some(pane) = self.pane_mut(id)
 		{
 			pane.alert = None;
+			self.inbox.clear_pane(id);
 		}
 	}
 
-	/// Moves focus to the pane in direction `dir`; false when there is none.
+	/// Moves focus to the pane in direction `dir` (PiPs float, so they are
+	/// passed over; from a focused PiP: its owner's neighbour, else its
+	/// owner); false when there is none.
 	pub fn focus_dir(&mut self, dir: Dir) -> bool {
-		let next = self
-			.tab()
-			.and_then(|t| t.root.neighbor(t.focus, dir));
+		let next = self.tab().and_then(|t| match t.pip(t.focus) {
+			Some(p) => t.root.neighbor(p.owner, dir).or(Some(p.owner)),
+			None => t.root.neighbor(t.focus, dir),
+		});
 		next.inspect(|&id| self.focus(id)).is_some()
 	}
 
-	/// Moves focus `step` panes along in reading order, wrapping.
+	/// Moves focus `step` blocks along in reading order, each owner's PiPs
+	/// right after it, wrapping.
 	pub fn focus_cycle(&mut self, step: isize) {
-		if let Some(id) = self
-			.tab()
-			.and_then(|t| t.root.cycle(t.focus, step))
-		{
+		let next = self.tab().and_then(|t| {
+			let blocks = t.blocks();
+			let at = blocks.iter().position(|&id| id == t.focus)?;
+			let n = blocks.len().cast_signed();
+			Some(blocks[(at.cast_signed() + step).rem_euclid(n).cast_unsigned()])
+		});
+		if let Some(id) = next {
 			self.focus(id);
 		}
 	}
 
-	/// Moves the focused pane's nearest divider in direction `dir`.
+	/// Moves the focused pane's nearest divider in direction `dir` (a
+	/// focused PiP's size is the view's to change: it knows the frame).
 	pub fn resize(&mut self, dir: Dir) {
 		if let Some(tab) = self.tab_mut() {
 			let focus = tab.focus;
@@ -586,9 +1225,12 @@ impl Session {
 		self.touch();
 	}
 
-	/// Zooms the focused pane to fill its tab, or back.
+	/// Zooms the focused pane to fill its tab, or back (a focused PiP
+	/// expands in its window instead: view state).
 	pub fn toggle_zoom(&mut self) {
-		if let Some(tab) = self.tab_mut() {
+		if let Some(tab) = self.tab_mut()
+			&& tab.pip(tab.focus).is_none()
+		{
 			tab.zoomed = !tab.zoomed && tab.root.leaves().len() > 1;
 		}
 		self.touch();
@@ -596,54 +1238,579 @@ impl Session {
 
 	// -------------------------------------------------------------- tabs
 
-	/// Activates tab `index`.
+	/// Makes tab `index` active, switching to its space.
+	fn activate(&mut self, index: usize) {
+		let Some(space) = self.tabs.get(index).map(|t| t.space) else {
+			return;
+		};
+		if space != self.space {
+			self.remember();
+			self.space = space;
+		}
+		self.active = index;
+	}
+
+	/// Activates tab `index` (an index into [`Self::tabs`]; a tab of another
+	/// space switches to that space).
 	pub fn select_tab(&mut self, index: usize) {
 		if index < self.tabs.len() {
-			self.active = index;
+			self.activate(index);
 			self.seen();
 			self.touch();
 		}
 	}
 
-	/// Activates the tab `step` places along, wrapping.
-	pub fn cycle_tab(&mut self, step: isize) {
-		let n = self.tabs.len() as isize;
-		if n > 0 {
-			self.select_tab((self.active as isize + step).rem_euclid(n) as usize);
+	/// Activates the current space's `nth` tab (⌘1–9).
+	pub fn select_space_tab(&mut self, nth: usize) {
+		if let Some(&index) = self.space_tabs(self.space).get(nth) {
+			self.select_tab(index);
 		}
 	}
 
-	/// Moves the active tab `step` places along the tab list, wrapping.
+	/// Where the active tab sits among the current space's tabs, with them.
+	fn space_position(&self) -> (Vec<usize>, Option<usize>) {
+		let tabs = self.space_tabs(self.space);
+		let at = tabs.iter().position(|&i| i == self.active);
+		(tabs, at)
+	}
+
+	/// Activates the current space's tab `step` places along, wrapping.
+	pub fn cycle_tab(&mut self, step: isize) {
+		let (tabs, at) = self.space_position();
+		let Some(n) = isize::try_from(tabs.len()).ok().filter(|&n| n > 0) else {
+			return;
+		};
+		let from = at.and_then(|a| isize::try_from(a).ok()).unwrap_or(0);
+		let to = usize::try_from((from + step).rem_euclid(n)).unwrap_or(0);
+		self.select_tab(tabs[to]);
+	}
+
+	/// Moves the active tab `step` places along its space's tabs, wrapping.
 	pub fn move_tab(&mut self, step: isize) {
-		let n = self.tabs.len() as isize;
-		if n < 2 {
+		let (slots, Some(at)) = self.space_position() else {
+			return;
+		};
+		let Some(n) = isize::try_from(slots.len()).ok().filter(|&n| n > 1) else {
+			return;
+		};
+		let from = isize::try_from(at).unwrap_or(0);
+		let to = usize::try_from((from + step).rem_euclid(n)).unwrap_or(0);
+		let mut members: Vec<Tab> = slots.iter().map(|&i| self.tabs[i].clone()).collect();
+		let tab = members.remove(at);
+		members.insert(to, tab);
+		for (&slot, tab) in slots.iter().zip(members) {
+			self.tabs[slot] = tab;
+		}
+		self.active = slots[to];
+		self.touch();
+	}
+
+	// ------------------------------------------------------------ spaces
+
+	/// The current space.
+	pub fn current_space(&self) -> &Space {
+		self
+			.spaces
+			.iter()
+			.find(|s| s.id == self.space)
+			.unwrap_or(&self.spaces[0])
+	}
+
+	/// Space `id`.
+	pub fn space_of(&self, id: u64) -> Option<&Space> {
+		self.spaces.iter().find(|s| s.id == id)
+	}
+
+	/// Indices into [`Self::tabs`] of space `space`'s tabs, in tab order.
+	pub fn space_tabs(&self, space: u64) -> Vec<usize> {
+		self
+			.tabs
+			.iter()
+			.enumerate()
+			.filter(|(_, t)| t.space == space)
+			.map(|(i, _)| i)
+			.collect()
+	}
+
+	/// Notes which tab the current space shows, for switching back.
+	fn remember(&mut self) {
+		if let Some(id) = self.tab().map(|t| t.id) {
+			self.recent.insert(self.space, id);
+		}
+	}
+
+	/// Switches to space `id`, back to the tab it showed last.
+	pub fn switch_space(&mut self, id: u64) {
+		if self.space_of(id).is_none() {
 			return;
 		}
-		let to = (self.active as isize + step).rem_euclid(n) as usize;
-		let tab = self.tabs.remove(self.active);
-		self.tabs.insert(to, tab);
-		self.active = to;
+		if id != self.space {
+			self.remember();
+			self.space = id;
+		}
+		let recent = self
+			.recent
+			.get(&id)
+			.and_then(|&tab| self.tabs.iter().position(|t| t.id == tab));
+		if let Some(index) = recent.or_else(|| self.space_tabs(id).first().copied()) {
+			self.active = index;
+		}
+		self.seen();
 		self.touch();
+	}
+
+	/// Creates a space named `name` (`None` or blank: a random two-word
+	/// name), switches to it and opens its first tab; returns its id.
+	pub fn new_space(&mut self, name: Option<String>) -> u64 {
+		let name = name
+			.map(|n| n.trim().to_owned())
+			.filter(|n| !n.is_empty())
+			.unwrap_or_else(|| self.random_name());
+		let id = self.id();
+		self.spaces.push(Space { id, name });
+		self.switch_space(id);
+		self.new_tab();
+		id
+	}
+
+	/// Renames space `id` (blank names are ignored).
+	pub fn rename_space(&mut self, id: u64, name: String) {
+		let name = name.trim();
+		if name.is_empty() {
+			return;
+		}
+		if let Some(space) = self.spaces.iter_mut().find(|s| s.id == id) {
+			name.clone_into(&mut space.name);
+			self.touch();
+		}
+	}
+
+	/// Closes space `id` and ends its tabs' programs. Closing the current
+	/// space moves to the next one (else the previous); closing the only
+	/// space leaves it open and empty.
+	pub fn close_space(&mut self, id: u64) {
+		let Some(at) = self.spaces.iter().position(|s| s.id == id) else {
+			return;
+		};
+		self.melt = true;
+		while let Some(&index) = self.space_tabs(id).last() {
+			self.close_tab(index);
+		}
+		self.recent.remove(&id);
+		if self.spaces.len() == 1 {
+			self.touch();
+			return;
+		}
+		self.spaces.remove(at);
+		if self.space == id {
+			let next = self.spaces[at.min(self.spaces.len() - 1)].id;
+			self.space = next;
+			self.switch_space(next);
+		}
+		self.touch();
+	}
+
+	/// A fresh two-word name no space has yet ("drifting cedar").
+	fn random_name(&mut self) -> String {
+		loop {
+			let pick = |state: &mut u64, words: &'static [&'static str]| -> &'static str {
+				let n = u64::try_from(words.len()).unwrap_or(1);
+				words[usize::try_from(splitmix(state) % n).unwrap_or(0)]
+			};
+			let name =
+				format!("{} {}", pick(&mut self.names, ADJECTIVES), pick(&mut self.names, NOUNS));
+			if !self.spaces.iter().any(|s| s.name == name) {
+				return name;
+			}
+		}
 	}
 
 	/// Names the active tab (`None` or blank: back to its pane's label).
 	pub fn rename_tab(&mut self, name: Option<&str>) {
-		let name = name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned);
+		let name = name
+			.map(str::trim)
+			.filter(|n| !n.is_empty())
+			.map(str::to_owned);
 		if let Some(tab) = self.tab_mut() {
 			tab.name = name;
 		}
 		self.touch();
 	}
 
-	/// Switches every program to the dark or light theme's colours (they
-	/// get a colour-scheme report when they asked for one).
-	pub fn set_dark(&mut self, dark: bool) {
-		if self.dark == dark {
+	/// Names the active tab after its panes (Tidy tab title): the focused
+	/// pane's [`program::tidy`] label, then another pane's when it differs
+	/// (`nvim notes.md · btop`). Returns the name and the title it replaced;
+	/// renaming undoes it.
+	pub fn tidy_tab_title(&mut self) -> Option<(String, String)> {
+		let tab = self.tab()?;
+		let before = self.tab_title(tab);
+		let mut labels: Vec<String> = Vec::new();
+		let order = std::iter::once(tab.focus).chain(tab.root.leaves());
+		for label in order.filter_map(|id| self.pane(id)).map(program::tidy) {
+			if !labels.contains(&label) {
+				labels.push(label);
+			}
+		}
+		labels.truncate(2);
+		let name = labels.join(" · ");
+		self.rename_tab(Some(&name));
+		Some((name, before))
+	}
+
+	/// The window's wake, for background work outside the terminals (the
+	/// file browser's walk); `None` before the window provides it.
+	pub fn waker(&self) -> Option<Wake> {
+		self.wake.clone()
+	}
+
+	/// The tab shown before the current one (Show previous tab), while it
+	/// is open.
+	pub fn previous_tab(&self) -> Option<usize> {
+		let id = self.previous_tab?;
+		self.tabs.iter().position(|t| t.id == id)
+	}
+
+	/// Shows the tab shown before the current one (switching sessions when
+	/// it belongs to another); pressed again, comes back. False without one.
+	pub fn show_previous_tab(&mut self) -> bool {
+		let Some(index) = self.previous_tab() else {
+			return false;
+		};
+		self.select_tab(index);
+		true
+	}
+
+	// ------------------------------------------------------- moving panes
+
+	/// Takes pane `pane` out of its tab without ending it: its split
+	/// collapses, or its tab goes when it was the only pane (a PiP just
+	/// leaves its owner). Returns the PiPs it owned, which travel with it.
+	fn detach(&mut self, pane: u64) -> Vec<crate::layout::Pip> {
+		let Some(at) = self.tab_of(pane) else {
+			return Vec::new();
+		};
+		let tab = &mut self.tabs[at];
+		if let Some(owner) = tab.pip(pane).map(|p| p.owner) {
+			tab.pips.retain(|p| p.pane != pane);
+			if tab.focus == pane {
+				tab.focus = owner;
+			}
+			return Vec::new();
+		}
+		let (carried, kept): (Vec<crate::layout::Pip>, _) = std::mem::take(&mut tab.pips)
+			.into_iter()
+			.partition(|p| p.owner == pane);
+		tab.pips = kept;
+		// Focus on the pane or on a PiP travelling with it leaves the tab.
+		let focus_leaves = tab.focus == pane || carried.iter().any(|p| p.pane == tab.focus);
+		if tab.root == Node::Leaf(pane) {
+			self.tabs.remove(at);
+			if self.active > at {
+				self.active -= 1;
+			}
+			return carried;
+		}
+		let previous = tab.root.cycle(pane, -1);
+		tab.root.remove(pane);
+		tab.zoomed = false;
+		if focus_leaves {
+			tab.focus = previous.unwrap_or(pane);
+		}
+		carried
+	}
+
+	/// Moves pane `pane` to `place` beside or onto pane `target`, in its own
+	/// tab or another (a tab left empty closes); the moved pane takes focus,
+	/// its PiPs travel with it. `Place::Float` floats it over `target`
+	/// instead (see [`Self::float`]); a PiP moved beside a pane docks there.
+	/// False, nothing changed, for a drop onto itself or onto a PiP, unknown
+	/// panes or a pane on another host (its program cannot move machines).
+	pub fn move_pane(&mut self, pane: u64, target: u64, place: Place) -> bool {
+		let (Some(from), Some(to)) = (self.tab_of(pane), self.tab_of(target)) else {
+			return false;
+		};
+		if pane == target
+			|| hosts::host_of(pane) != hosts::host_of(target)
+			|| self.tabs[to].pip(target).is_some()
+		{
+			return false;
+		}
+		if let Place::Float(corner) = place {
+			return self.float_onto(pane, target, corner);
+		}
+		let split = self.id_on(hosts::host_of(pane));
+		if self.tabs[from].pip(pane).is_some() {
+			let Place::Edge(dir) = place else {
+				return false;
+			};
+			if from == to {
+				return self.dock_pip(pane, Some(target), Some(dir), None);
+			}
+			self.detach(pane);
+			let Some(to) = self.tab_of(target) else {
+				return false;
+			};
+			self.tabs[to].root.insert(target, pane, split, dir);
+			self.tabs[to].zoomed = false;
+		} else if from == to {
+			if !self.tabs[to].root.move_pane(pane, target, place, split) {
+				return false;
+			}
+			self.tabs[to].zoomed = false;
+		} else if let Place::Edge(dir) = place {
+			let carried = self.detach(pane);
+			let Some(to) = self.tab_of(target) else {
+				return false;
+			};
+			self.tabs[to].root.insert(target, pane, split, dir);
+			self.tabs[to].pips.extend(carried);
+			self.tabs[to].zoomed = false;
+		} else {
+			self.tabs[from].root.replace(pane, target);
+			self.tabs[to].root.replace(target, pane);
+			// Each carries its PiPs into the other's tab.
+			let (mine, stay) = std::mem::take(&mut self.tabs[from].pips)
+				.into_iter()
+				.partition::<Vec<_>, _>(|p| p.owner == pane);
+			self.tabs[from].pips = stay;
+			let (theirs, stay) = std::mem::take(&mut self.tabs[to].pips)
+				.into_iter()
+				.partition::<Vec<_>, _>(|p| p.owner == target);
+			self.tabs[to].pips = stay;
+			self.tabs[from].pips.extend(theirs);
+			self.tabs[to].pips.extend(mine);
+			for (at, gone, came) in [(from, pane, target), (to, target, pane)] {
+				let tab = &mut self.tabs[at];
+				tab.zoomed = false;
+				if tab.focus == gone {
+					tab.focus = came;
+				}
+			}
+		}
+		self.focus(pane);
+		true
+	}
+
+	/// Floats pane `pane` (a leaf or a PiP, of any tab on its host) over
+	/// leaf `target` in `corner`; focus goes to `target`.
+	fn float_onto(&mut self, pane: u64, target: u64, corner: crate::layout::Corner) -> bool {
+		let (Some(from), Some(to)) = (self.tab_of(pane), self.tab_of(target)) else {
+			return false;
+		};
+		if from == to {
+			return if self.tabs[from].pip(pane).is_some() {
+				self.place_pip(pane, target, corner) && {
+					self.focus(target);
+					true
+				}
+			} else {
+				self.float(pane, Some(target), Some(corner))
+			};
+		}
+		let size = self
+			.pip(pane)
+			.map(|p| p.size)
+			.or_else(|| self.pane(pane).map(pip::default_size));
+		let mut carried = self.detach(pane);
+		let raised = self.id_on(hosts::host_of(pane));
+		let Some(to) = self.tab_of(target) else {
+			return false;
+		};
+		// A PiP never owns PiPs: the moved pane's follow the target.
+		crate::layout::rebind(&mut carried, pane, target);
+		let tab = &mut self.tabs[to];
+		tab.pips.extend(carried);
+		tab.pips.push(crate::layout::Pip {
+			pane,
+			owner: target,
+			corner,
+			size: size.unwrap_or(pip::TERMINAL_SIZE),
+			focus_size: None,
+			stashed: None,
+			raised,
+			home: None,
+			natural: None,
+		});
+		tab.zoomed = false;
+		self.focus(target);
+		true
+	}
+
+	/// Moves pane `pane` into tab `index`, beside that tab's focused pane
+	/// on its right. False when it is already there.
+	pub fn move_pane_to_tab(&mut self, pane: u64, index: usize) -> bool {
+		let Some(target) = self
+			.tabs
+			.get(index)
+			.filter(|t| !t.holds(pane))
+			.map(Tab::zoom_target)
+		else {
+			return false;
+		};
+		self.move_pane(pane, target, Place::Edge(Dir::Right))
+	}
+
+	/// Moves pane `pane` out into a tab of its own in the current session
+	/// (with its PiPs). False when it already is its tab's only pane.
+	pub fn move_pane_to_new_tab(&mut self, pane: u64) -> bool {
+		let alone = self
+			.tab_of(pane)
+			.is_none_or(|at| self.tabs[at].root == Node::Leaf(pane));
+		if alone {
+			return false;
+		}
+		let Some(space) = self.tab_of(pane).map(|at| self.tabs[at].space) else {
+			return false;
+		};
+		let pips = self.detach(pane);
+		let id = self.id_on(hosts::host_of(pane));
+		self.tabs.push(Tab {
+			id,
+			space,
+			name: None,
+			root: Node::Leaf(pane),
+			focus: pane,
+			zoomed: false,
+			pips,
+		});
+		self.focus(pane);
+		true
+	}
+
+	/// Moves the focused pane past its neighbour in direction `dir` (⌃⌥
+	/// arrows), or with none there to that edge of the tab. False when it
+	/// cannot go further.
+	pub fn move_focused(&mut self, dir: Dir) -> bool {
+		let Some(tab) = self.tab() else {
+			return false;
+		};
+		if tab.pip(tab.focus).is_some() {
+			return self.move_focused_pip(dir);
+		}
+		let focus = tab.focus;
+		if let Some(next) = tab.root.neighbor(focus, dir) {
+			return self.move_pane(focus, next, Place::Edge(dir));
+		}
+		let split = self.id();
+		let docked = self.tab_mut().is_some_and(|t| {
+			t.zoomed = false;
+			t.root.dock(focus, dir, split)
+		});
+		if docked {
+			self.touch();
+		}
+		docked
+	}
+
+	/// Milliseconds on the surface clock (TSP chunk timeouts, `elapsed`
+	/// ages): since the window started, 0 in ephemeral sessions.
+	pub fn surface_clock(&self) -> u64 {
+		self
+			.clock_origin
+			.map_or(0, |t| u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX))
+	}
+
+	/// What the surface `hello` tells programs.
+	pub const fn surface_env(&self) -> stencil_term::SurfaceEnv {
+		self.surface_env
+	}
+
+	/// Follows the window's appearance and Reduce Motion for program
+	/// surfaces: every screen (and the daemons') answers `hello` with them,
+	/// and programs with an open surface get `theme`/`motion` events when
+	/// they flip.
+	pub fn set_surface_view(&mut self, dark: bool, reduce_motion: bool) {
+		let env =
+			stencil_term::SurfaceEnv { enabled: self.settings.native_surfaces, dark, reduce_motion };
+		let was = self.surface_env;
+		if env == was {
 			return;
 		}
-		self.dark = dark;
+		self.surface_env = env;
+		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+			client.surfaces(env);
+		}
 		for term in self.panes.iter_mut().filter_map(|p| p.term.as_mut()) {
-			term.respond(|screen| screen.set_theme(profile::theme(dark)));
+			term.respond(|screen| {
+				screen.set_surface_env(env);
+				// Dropped by the screen unless a program listens.
+				if env.dark != was.dark {
+					screen.surface_event(&serde_json::json!({"ev": "theme", "dark": env.dark}));
+				}
+				if env.reduce_motion != was.reduce_motion {
+					screen
+						.surface_event(&serde_json::json!({"ev": "motion", "reduce": env.reduce_motion}));
+				}
+			});
+		}
+	}
+
+	/// Turns native program surfaces on or off and saves it; off, programs
+	/// asking from now on paint cells.
+	pub fn toggle_native_surfaces(&mut self) {
+		self.settings.native_surfaces = !self.settings.native_surfaces;
+		self.save_settings();
+		let stencil_term::SurfaceEnv { dark, reduce_motion, .. } = self.surface_env;
+		self.set_surface_view(dark, reduce_motion);
+	}
+
+	/// Turns program colours on surfaces on or off and saves it.
+	pub fn toggle_program_colors(&mut self) {
+		self.settings.program_colors = !self.settings.program_colors;
+		self.save_settings();
+	}
+
+	/// Sets surface Markdown headings (`None`: the chat style's) and saves it.
+	pub fn set_surface_headings(&mut self, headings: Option<Headings>) {
+		self.settings.surface_headings = headings;
+		self.save_settings();
+	}
+
+	/// Switches surface edits between inline and split and saves it.
+	pub fn toggle_surface_diffs(&mut self) {
+		self.settings.surface_diffs = self.settings.surface_diffs.next();
+		self.save_settings();
+	}
+
+	/// Turns folding tool calls on surfaces on or off and saves it.
+	pub fn toggle_surface_fold(&mut self) {
+		self.settings.surface_fold = !self.settings.surface_fold;
+		self.save_settings();
+	}
+
+	/// Draws chat transcripts on surfaces in `chat` and saves it.
+	pub fn set_surface_chat(&mut self, chat: Chat) {
+		self.settings.surface_chat = chat;
+		self.save_settings();
+	}
+
+	/// Turns the native prompt on or off for shells started from now on and
+	/// saves it.
+	pub fn toggle_native_prompt(&mut self) {
+		self.settings.native_prompt = !self.settings.native_prompt;
+		self.save_settings();
+	}
+
+	/// Draws native prompts of shells started from now on in `style` and
+	/// saves it.
+	pub fn set_prompt_style(&mut self, style: stencil_term::PromptStyle) {
+		self.settings.prompt_style = style;
+		self.save_settings();
+	}
+
+	/// Switches every program (and those started later) to `colors`, the
+	/// applied theme variant's ([`profile::theme`]); programs that asked
+	/// get a colour-scheme report when it flips between light and dark.
+	pub fn set_colors(&mut self, colors: stencil_term::Theme) {
+		if self.colors == colors {
+			return;
+		}
+		self.colors = colors;
+		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+			client.theme(crate::daemon::wire::encode_theme(&colors));
+		}
+		for term in self.panes.iter_mut().filter_map(|p| p.term.as_mut()) {
+			term.respond(|screen| screen.set_theme(colors));
 		}
 	}
 
@@ -656,9 +1823,59 @@ impl Session {
 		self.save_settings();
 	}
 
-	/// Cycles the theme preference and saves it.
+	/// Cycles the appearance (system, light, dark) and saves it.
 	pub fn cycle_theme(&mut self) {
-		self.settings.theme = self.settings.theme.next();
+		self.set_appearance(self.settings.theme.next());
+	}
+
+	/// Sets the appearance (system, light, dark) and saves it.
+	pub fn set_appearance(&mut self, appearance: ThemePref) {
+		self.settings.theme = appearance;
+		self.save_settings();
+	}
+
+	/// The catalogue index of the theme for appearance `dark`: Tern's own
+	/// choice, else omp's ([`crate::themes::Themes::chosen`]).
+	pub fn theme(&self, dark: bool) -> usize {
+		let pinned = if dark {
+			&self.settings.theme_dark
+		} else {
+			&self.settings.theme_light
+		};
+		self.themes.chosen(dark, pinned.as_deref())
+	}
+
+	/// Pins theme `index` for appearance `dark` (Tern stops following omp's
+	/// choice for it) and saves it.
+	pub fn set_theme(&mut self, dark: bool, index: usize) {
+		let Some(name) = self.themes.get(index).map(|t| t.name.clone()) else {
+			return;
+		};
+		let slot = if dark {
+			&mut self.settings.theme_dark
+		} else {
+			&mut self.settings.theme_light
+		};
+		*slot = Some(name);
+		self.save_settings();
+	}
+
+	/// Follows omp's theme choice again for both appearances and saves it.
+	pub fn follow_omp_themes(&mut self) {
+		self.settings.theme_dark = None;
+		self.settings.theme_light = None;
+		self.save_settings();
+	}
+
+	/// Turns copy-on-select on or off and saves it.
+	pub fn toggle_copy_on_select(&mut self) {
+		self.settings.copy_on_select = !self.settings.copy_on_select;
+		self.save_settings();
+	}
+
+	/// Moves automatic contrast correction to its next choice and saves it.
+	pub fn cycle_contrast(&mut self) {
+		self.settings.contrast = self.settings.contrast.next();
 		self.save_settings();
 	}
 
@@ -674,12 +1891,45 @@ impl Session {
 		self.save_settings();
 	}
 
+	/// Marks settings changed in memory without saving them (a live
+	/// preview), so views re-render.
+	pub fn settings_changed(&mut self) {
+		self.touch();
+	}
+
+	/// Puts the tab list along the top or down the side, and saves it.
+	pub fn set_tab_orientation(&mut self, tabs: TabOrientation) {
+		self.settings.tabs = tabs;
+		self.save_settings();
+	}
+
+	/// Whether the status line shows: as set, else where the layout has
+	/// one (strip).
+	pub fn status_bar(&self) -> bool {
+		self
+			.settings
+			.status_bar
+			.unwrap_or(self.settings.layout == Layout::Strip)
+	}
+
+	/// Shows or hides the status line in every layout, and saves it.
+	pub fn toggle_status_bar(&mut self) {
+		self.settings.status_bar = Some(!self.status_bar());
+		self.save_settings();
+	}
+
 	/// Re-reads the saved settings (a hand-edited `settings.json`).
 	pub fn reload_settings(&mut self) {
 		if !self.ephemeral {
 			self.settings = Settings::load();
 		}
 		self.touch();
+	}
+
+	/// Whether the session leaves no files behind (headless ones): settings
+	/// and screenshots are never written.
+	pub const fn ephemeral(&self) -> bool {
+		self.ephemeral
 	}
 
 	/// Saves the settings (never for ephemeral sessions); a failure becomes
@@ -701,50 +1951,116 @@ impl Session {
 	// ------------------------------------------------------------ output
 
 	/// Parses queued output of every pane, handles what the programs asked
-	/// for and notices exits; true when anything changed.
-	pub fn poll(&mut self) -> bool {
+	/// for and notices exits; says what changed.
+	pub fn poll(&mut self) -> Polled {
+		#[cfg(not(target_arch = "wasm32"))]
+		let daemon_changed = self.poll_attempts() | self.apply_daemon();
+		#[cfg(target_arch = "wasm32")]
+		let daemon_changed = self.apply_daemon();
 		let visible: Vec<u64> = self.tab().map(Tab::visible).unwrap_or_default();
 		let focus = self.window_focused.then(|| self.focus_id()).flatten();
-		let mut changed = false;
+		let clock = self.surface_clock();
+		let mut changed = daemon_changed;
+		let mut screens = false;
 		let mut exits = Vec::new();
 		let mut toasts = Vec::new();
 		let mut clipboard = None;
+		// Inbox entries: pane, alert, detail (`None`: the pane's label).
+		let mut alerts: Vec<(u64, Alert, Option<String>)> = Vec::new();
+		let held = self.held_hosts();
 		for pane in &mut self.panes {
 			let Some(term) = pane.term.as_mut() else {
 				continue;
 			};
+			if held.contains(&hosts::host_of(pane.id)) {
+				continue;
+			}
 			term.set_visible(visible.contains(&pane.id));
-			changed |= term.pump();
+			term.screen_mut().set_surface_clock(clock);
+			let listened = term.screen().surfaces().listening();
+			screens |= term.pump();
 			let events = term.events();
 			changed |= !events.is_empty();
 			let seen = focus == Some(pane.id);
+			#[cfg(not(target_arch = "wasm32"))]
+			let local = hosts::host_of(pane.id) == hosts::LOCAL;
 			for event in events {
+				// omp names the theme it shows in its surfaces' palette.
+				if let Event::SurfaceChanged(key) = &event
+					&& let Some(palette) =
+						term.screen().surfaces().get(*key).and_then(|s| s.palette())
+				{
+					changed |= self.themes.hear(&mut pane.palette, palette);
+				}
 				match event {
 					Event::Bell => {
 						pane.bells += 1;
 						if !seen {
-							pane.alert = Some(Alert::Bell);
+							alerts.push((pane.id, Alert::Bell, None));
 						}
 					},
 					Event::TitleChanged { title, .. } => pane.title = title,
-					Event::CwdChanged { path: Some(path) } => pane.cwd = path,
+					Event::CwdChanged { path, host } => {
+						pane.cwd_reported = true;
+						let Some(path) = path else {
+							continue;
+						};
+						let at = hosts::host_of(pane.id);
+						pane.cwd_host = host.filter(|h| !hosts::names_machine_of(&self.hosts, at, h));
+						#[cfg(not(target_arch = "wasm32"))]
+						if local && pane.cwd_host.is_none() {
+							self.git.refresh(&path);
+						}
+						pane.cwd = path;
+					},
 					Event::CommandStarted { cmdline } => {
 						pane.running = Some(Running { line: cmdline, started: Instant::now() });
+						pane.surfaced = false;
+					},
+					Event::SurfaceChanged(_)
+						if !pane.surfaced && term.screen().surfaces().listening() =>
+					{
+						pane.surfaced = true;
+						// The command's first surface: the title so far is the
+						// shell's (zsh's preexec sets the command line), so the
+						// surface's own title stands in until the program sets
+						// one. A screen restored with open surfaces had them
+						// before this window saw the command start.
+						if !listened {
+							pane.title.clear();
+						}
 					},
 					Event::CommandFinished { exit_status } => {
 						let Some(run) = pane.running.take() else {
 							continue;
 						};
+						// The command may have committed, staged or checked out.
+						#[cfg(not(target_arch = "wasm32"))]
+						if local {
+							self.git.refresh(&pane.cwd);
+						}
 						let took = run.started.elapsed();
 						if took >= LONG_COMMAND && !seen {
-							pane.alert = Some(Alert::Done(exit_status));
+							let detail = crate::inbox::done_detail(&run.line, exit_status, Some(took));
+							alerts.push((pane.id, Alert::Done(exit_status), Some(detail)));
 							toasts.push(finished_toast(&run.line, exit_status, took));
 						}
 						pane.last = Some(Finished { line: run.line, status: exit_status, took });
 					},
 					Event::Notification(n) => {
-						let (text, sub) =
-							if n.title.is_empty() { (n.body, String::new()) } else { (n.title, n.body) };
+						let (text, sub) = if n.title.is_empty() {
+							(n.body, String::new())
+						} else {
+							(n.title, n.body)
+						};
+						if !seen {
+							let detail = if sub.is_empty() {
+								text.clone()
+							} else {
+								format!("{text}: {sub}")
+							};
+							alerts.push((pane.id, Alert::Waiting, Some(detail)));
+						}
 						toasts.push(Toast { level: ToastLevel::Info, text, sub });
 					},
 					Event::Progress { state, percent } => {
@@ -760,7 +2076,8 @@ impl Session {
 						term.respond(|s| s.clipboard_read_denied(&request));
 					},
 					Event::ClipboardPermission(request) => {
-						term.respond(|s| s.resolve_clipboard_permission(&request, PermissionAnswer::Deny));
+						term
+							.respond(|s| s.resolve_clipboard_permission(&request, PermissionAnswer::Deny));
 					},
 					Event::TransferRequest(request) => {
 						term.respond(|s| s.permit_transfer(&request.id, false));
@@ -769,7 +2086,8 @@ impl Session {
 				}
 			}
 			if let Some(status) = term.exit_status() {
-				pane.term = None;
+				term.screen_mut().close_live_surfaces();
+				pane.ended = pane.term.take();
 				pane.running = None;
 				pane.title.clear();
 				pane.progress = None;
@@ -778,11 +2096,23 @@ impl Session {
 			}
 		}
 		for (id, status) in exits {
-			if status == 0 {
+			let kept = self.keeps_open(id);
+			if status == 0 && !kept {
 				self.close_pane(id);
 			} else if let Some(pane) = self.pane_mut(id) {
 				pane.exited = Some(status);
+				// A kept-open pane whose program succeeded just stays to be read.
+				if status == 0 {
+					continue;
+				}
 				let place = display_path(&pane.cwd);
+				if focus != Some(id) {
+					alerts.push((
+						id,
+						Alert::Exited(status),
+						Some(crate::inbox::exited_detail(status, &place)),
+					));
+				}
 				toasts.push(Toast {
 					level: ToastLevel::Error,
 					text:  format!("Shell exited with {status}"),
@@ -790,20 +2120,107 @@ impl Session {
 				});
 			}
 		}
+		for (id, alert, detail) in alerts {
+			let detail = detail
+				.or_else(|| self.pane(id).map(Pane::label))
+				.unwrap_or_default();
+			self.record(id, alert, detail);
+		}
 		if clipboard.is_some() {
 			self.clipboard = clipboard;
 		}
 		self.toasts.extend(toasts);
+		self.watch_git();
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			changed |= self.git.poll();
+		}
+		changed |= self.themes.poll();
 		if changed {
 			self.touch();
+			Polled::State
+		} else if screens {
+			Polled::Screens
+		} else {
+			Polled::Nothing
 		}
-		changed
 	}
+}
+
+/// What [`Session::poll`] changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Polled {
+	/// Nothing.
+	Nothing,
+	/// Only panes' screens: output without events, exits or other state.
+	Screens,
+	/// The session's state (and maybe screens too).
+	State,
+}
+
+pub(crate) mod attach;
+pub mod file;
+pub mod hosts;
+pub mod pip;
+mod web;
+
+pub use file::FileBlock;
+pub use web::{BrowserCall, Caller, DRIVES_PAGES};
+
+/// What the first space is called.
+pub const DEFAULT_SPACE: &str = "Default";
+/// The name generator's seed for ephemeral (headless) sessions.
+const NAME_SEED: u64 = 0x5eed_7e24;
+/// First words of random space names.
+const ADJECTIVES: &[&str] = &[
+	"amber",
+	"bright",
+	"calm",
+	"drifting",
+	"early",
+	"falling",
+	"gentle",
+	"hidden",
+	"idle",
+	"jade",
+	"keen",
+	"lucid",
+	"misty",
+	"nimble",
+	"open",
+	"patient",
+	"quiet",
+	"rising",
+	"silver",
+	"tidal",
+	"upper",
+	"velvet",
+	"wandering",
+	"young",
+];
+/// Second words of random space names.
+const NOUNS: &[&str] = &[
+	"alder", "brook", "cedar", "delta", "ember", "fjord", "grove", "harbor", "island", "juniper",
+	"kestrel", "lagoon", "meadow", "nebula", "orchard", "pine", "quarry", "ridge", "summit",
+	"thicket", "upland", "valley", "willow", "yarrow",
+];
+
+/// The next value of a SplitMix64 sequence in `state`.
+const fn splitmix(state: &mut u64) -> u64 {
+	*state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+	let mut z = *state;
+	z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+	z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+	z ^ (z >> 31)
 }
 
 /// The toast for a long command that finished out of sight.
 fn finished_toast(line: &str, status: i32, took: Duration) -> Toast {
-	let name = if line.is_empty() { String::from("Command") } else { format!("“{line}”") };
+	let name = if line.is_empty() {
+		String::from("Command")
+	} else {
+		format!("“{line}”")
+	};
 	let (level, text) = if status == 0 {
 		(ToastLevel::Success, format!("{name} finished"))
 	} else {
@@ -823,11 +2240,13 @@ pub fn duration(d: Duration) -> String {
 	}
 }
 
-/// The user's home directory (the filesystem root without one).
+/// The user's home directory (the filesystem root without one); in a
+/// browser tab, which has none, `~` for the daemon's machine to expand.
 pub fn home_dir() -> PathBuf {
-	std::env::var_os("HOME")
-		.or_else(|| std::env::var_os("USERPROFILE"))
-		.map_or_else(|| PathBuf::from("/"), PathBuf::from)
+	if cfg!(target_arch = "wasm32") {
+		return hosts::remote_home();
+	}
+	stencil_platform::user::home().unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// `path` with the home directory abbreviated to `~`.
@@ -845,7 +2264,9 @@ pub fn display_path(path: &Path) -> String {
 /// `user@host:` prefix.
 fn echoes_dir(title: &str, dir: &Path) -> bool {
 	let rest = match title.split_once(':') {
-		Some((prefix, rest)) if prefix.contains('@') && !prefix.contains(char::is_whitespace) => rest.trim(),
+		Some((prefix, rest)) if prefix.contains('@') && !prefix.contains(char::is_whitespace) => {
+			rest.trim()
+		},
 		_ => title,
 	};
 	rest == display_path(dir) || rest == dir.display().to_string() || rest == dir_name(dir)
@@ -856,7 +2277,8 @@ pub fn dir_name(path: &Path) -> String {
 	if path == home_dir() {
 		return String::from("~");
 	}
-	path.file_name()
+	path
+		.file_name()
 		.map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
@@ -934,6 +2356,39 @@ mod tests {
 	}
 
 	#[test]
+	fn moving_a_tabs_only_pane_into_another_tab_closes_the_empty_tab() {
+		let mut s = session();
+		let first = s.focus_id().expect("a pane");
+		s.new_tab();
+		s.split(Axis::Row);
+		let moved = s.focus_id().expect("a pane");
+		// A split pane breaks out into a tab of its own, then goes back.
+		assert!(s.move_pane_to_new_tab(moved));
+		assert_eq!(s.tabs.len(), 3);
+		assert!(!s.move_pane_to_new_tab(moved));
+		assert!(s.move_pane_to_tab(first, 2));
+		assert_eq!(s.tabs.len(), 2);
+		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![moved, first]));
+		assert_eq!(s.focus_id(), Some(first));
+		assert_eq!(s.panes.len(), 3);
+		assert!(!s.move_pane(first, first, Place::Swap));
+	}
+
+	#[test]
+	fn show_previous_tab_toggles_between_the_last_two() {
+		let mut s = session();
+		s.new_tab();
+		s.new_tab();
+		s.select_tab(0);
+		assert!(s.show_previous_tab());
+		assert_eq!(s.active, 2);
+		assert!(s.show_previous_tab());
+		assert_eq!(s.active, 0);
+		s.close_tab(2);
+		assert!(!s.show_previous_tab());
+	}
+
+	#[test]
 	fn moving_a_tab_wraps_and_keeps_it_active() {
 		let mut s = session();
 		s.new_tab();
@@ -979,6 +2434,146 @@ mod tests {
 		assert_eq!(label(&mut s, "tmp"), "tmp");
 		assert_eq!(label(&mut s, "can@studio:/tmp/other"), "can@studio:/tmp/other");
 		assert_eq!(label(&mut s, "vim: notes.md"), "vim: notes.md");
+	}
+
+	/// The far end of a pane whose output the test plays: input goes nowhere.
+	struct Played;
+
+	impl stencil_term::Link for Played {
+		fn write(&mut self, _: &[u8]) {}
+
+		fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
+
+		fn exit_status(&mut self) -> Option<i32> {
+			None
+		}
+	}
+
+	#[test]
+	fn a_surface_program_is_not_named_after_the_command_line_that_started_it() {
+		let mut s = session();
+		let id = s.focus_id().expect("a pane");
+		let inbox = stencil_term::Inbox::new();
+		let screen =
+			stencil_term::Screen::with_config(80, 24, profile::config(stencil_term::Theme::default()));
+		s.pane_mut(id).expect("the pane").term =
+			Some(Terminal::remote(screen, Box::new(Played), &inbox));
+		let play = |s: &mut Session, output: &str| {
+			inbox.push(output.as_bytes());
+			s.poll();
+			s.pane(id).map(Pane::label).unwrap_or_default()
+		};
+		let tsp = |verb: &str, body: serde_json::Value| format!("\x1b_tsp;{verb};{body}\x1b\\");
+		let open =
+			|id: &str| tsp("o", serde_json::json!({"id": id, "mode": "inline", "title": "omp"}));
+		let close = tsp("x", serde_json::json!({"id": "s:1", "keep": true}));
+		// zsh's preexec: the command starts and the shell titles the pane
+		// with its line.
+		let preexec = "\x1b]133;C;cmdline=bun\\ cli.ts\x07\x1b]2;bun cli.ts\x07";
+		assert_eq!(play(&mut s, preexec), "bun cli.ts");
+		// omp opens its surface before it titles the session: the
+		// surface's title stands in.
+		assert_eq!(play(&mut s, &open("s:1")), "omp");
+		assert_eq!(play(&mut s, "\x1b]0;Ack path refactor\x07"), "Ack path refactor");
+		// A stop/start cycle in the same command (an external editor)
+		// keeps the program's title, even one set just before its surface
+		// is adopted.
+		let stop = format!("{close}\x1b]0;π > Ack path refactor\x07");
+		assert_eq!(play(&mut s, &stop), "π > Ack path refactor");
+		let adopt = tsp("o", serde_json::json!({"id": "s:1", "mode": "inline", "adopt": true}));
+		let resume = format!("\x1b]0;Ack path refactor\x07{adopt}");
+		assert_eq!(play(&mut s, &resume), "Ack path refactor");
+		// The next command's first surface drops its shell title again.
+		let exit = format!("{close}\x1b]133;D;0\x07\x1b]2;/tmp\x07");
+		assert_eq!(play(&mut s, &exit), "tmp");
+		assert_eq!(play(&mut s, preexec), "bun cli.ts");
+		assert_eq!(play(&mut s, &open("s:2")), "omp");
+	}
+
+	#[test]
+	fn tab_navigation_stays_inside_the_current_space() {
+		let mut s = session();
+		s.new_tab();
+		let first_space = s.space;
+		let first_tabs: Vec<u64> = s
+			.space_tabs(first_space)
+			.iter()
+			.map(|&i| s.tabs[i].id)
+			.collect();
+		let second = s.new_space(Some(String::from("api")));
+		s.new_tab();
+		s.new_tab();
+		let second_tabs: Vec<u64> = s.space_tabs(second).iter().map(|&i| s.tabs[i].id).collect();
+		assert_eq!(second_tabs.len(), 3);
+		let active_id = |s: &Session| s.tab().map(|t| t.id);
+		// Cycling wraps within the space, never into the other one.
+		for _ in 0..4 {
+			s.cycle_tab(1);
+			assert!(second_tabs.contains(&active_id(&s).expect("a tab")));
+		}
+		s.select_space_tab(0);
+		assert_eq!(active_id(&s), Some(second_tabs[0]));
+		s.select_space_tab(5);
+		assert_eq!(active_id(&s), Some(second_tabs[0]));
+		// Moving a tab reorders only its space's tabs.
+		s.move_tab(-1);
+		let moved: Vec<u64> = s.space_tabs(second).iter().map(|&i| s.tabs[i].id).collect();
+		assert_eq!(moved, [second_tabs[1], second_tabs[2], second_tabs[0]]);
+		assert_eq!(active_id(&s), Some(second_tabs[0]));
+		// Switching back lands on the tab the space showed last.
+		s.switch_space(first_space);
+		assert_eq!(active_id(&s), Some(first_tabs[1]));
+		s.select_space_tab(0);
+		s.switch_space(second);
+		assert_eq!(active_id(&s), Some(second_tabs[0]));
+		// Selecting another space's tab by index switches to its space.
+		let other = s.space_tabs(first_space)[0];
+		s.select_tab(other);
+		assert_eq!(s.space, first_space);
+	}
+
+	#[test]
+	fn closing_the_current_space_moves_to_its_neighbour_and_ends_its_panes() {
+		let mut s = session();
+		let default = s.space;
+		let a = s.new_space(Some(String::from("a")));
+		let b = s.new_space(Some(String::from("b")));
+		s.split(Axis::Row);
+		let panes = s.panes.len();
+		s.switch_space(a);
+		s.close_space(a);
+		assert_eq!(s.space, b, "the next space takes over");
+		assert!(s.tab().is_some_and(|t| t.space == b));
+		assert_eq!(s.panes.len(), panes - 1);
+		s.close_space(b);
+		assert_eq!(s.space, default, "the last one falls back to the previous");
+		assert!(s.tab().is_some_and(|t| t.space == default));
+		s.close_space(default);
+		assert_eq!(s.spaces.len(), 1, "the only space stays, empty");
+		assert!(s.tabs.is_empty() && s.panes.is_empty() && s.tab().is_none());
+		s.rename_space(default, String::from("  "));
+		assert_eq!(s.current_space().name, DEFAULT_SPACE);
+		s.rename_space(default, String::from(" work "));
+		assert_eq!(s.current_space().name, "work");
+	}
+
+	#[test]
+	fn random_space_names_are_two_words_distinct_and_fixed_when_ephemeral() {
+		let names = |s: &mut Session| {
+			(0..6)
+				.map(|_| {
+					let id = s.new_space(None);
+					s.space_of(id).map(|x| x.name.clone()).unwrap_or_default()
+				})
+				.collect::<Vec<_>>()
+		};
+		let first = names(&mut session());
+		assert_eq!(first, names(&mut session()), "headless sessions name spaces alike");
+		assert_eq!(session().current_space().name, DEFAULT_SPACE);
+		for (i, name) in first.iter().enumerate() {
+			assert_eq!(name.split(' ').count(), 2, "{name}");
+			assert!(!first[..i].contains(name), "{name} repeats");
+		}
 	}
 
 	#[test]

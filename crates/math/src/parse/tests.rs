@@ -411,6 +411,57 @@ fn text_mode_keeps_spaces_decodes_escapes_and_borrows_when_it_can() {
 }
 
 #[test]
+fn text_accents_precompose_and_declarations_end_with_their_group() {
+	let text = |tex| match ok(tex).as_slice() {
+		[Node::Text { text, .. }] => text.to_string(),
+		other => panic!("{tex:?}: {other:?}"),
+	};
+	assert_eq!(text(r#"\text{Schr\"odinger na\"{\i}ve \v{C}ech}"#), "Schrödinger naïve Čech");
+	// No precomposed letter: the combining mark follows the base.
+	assert_eq!(text(r"\text{\'x}"), "x\u{301}");
+	assert_eq!(text(r"\text{\S 2 \ss\textdegree}"), "§2 ß°");
+	// Math mode takes them as text, as LaTeX does after a warning.
+	assert_eq!(text(r"\'e"), "é");
+	assert_eq!(ok(r"\text{a {\bf b} c \it d}"), [Node::Group(vec![
+		Node::Text { text: Cow::Borrowed("a "), font: TextFont::Regular },
+		Node::Text { text: Cow::Borrowed("b"), font: TextFont::Bold },
+		Node::Text { text: Cow::Borrowed(" c "), font: TextFont::Regular },
+		Node::Text { text: Cow::Borrowed("d"), font: TextFont::Italic },
+	])]);
+	assert_eq!(ok(r"\text{\'\foo}"), [Node::Error(r"\foo")]);
+}
+
+#[test]
+fn braket_bars_become_middle_delimiters_only_in_sized_forms() {
+	let middle = Node::Middle(Some('|'));
+	let [Node::LeftRight { open: Some('⟨'), body, close: Some('⟩') }] = &ok(r"\Braket{a|b|c}")[..]
+	else {
+		panic!("\\Braket is a \\left … \\right")
+	};
+	assert_eq!(body.iter().filter(|node| **node == middle).count(), 2);
+	let [Node::LeftRight { body, .. }] = &ok(r"\Set{x|y|z}")[..] else {
+		panic!("\\Set is a \\left … \\right")
+	};
+	assert_eq!(body.iter().filter(|node| **node == middle).count(), 1, "only the first bar");
+	assert!(body.contains(&ord('|')), "later bars stay");
+	let bra = format!("{:?}", ok(r"\bra{a|b}"));
+	assert!(!bra.contains("Middle"), "{bra}");
+}
+
+#[test]
+fn arguments_may_be_single_tokens() {
+	assert_eq!(ok(r"\operatorname g"), [Node::Op {
+		nucleus: OpNucleus::Name(Cow::Borrowed("g")),
+		limits:  Limits::Never,
+	}]);
+	let [Node::Frac(frac)] = &ok(r"\genfrac ( ] {0pt}{}a{b}")[..] else {
+		panic!("a fraction")
+	};
+	assert_eq!((frac.open, frac.close, frac.bar), (Some('('), Some(']'), false));
+	assert_eq!(fails(r"\smash[x]{a}").0, "invalid `\\smash` option");
+}
+
+#[test]
 fn spacing_commands_measure_in_em() {
 	assert_eq!(ok("\\,\\!\\quad\\hspace{2pt}\\kern-1em\\mkern 9mu~"), [
 		Node::Space(3.0 / 18.0),

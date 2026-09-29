@@ -1,11 +1,12 @@
 //! Keyboard: key events to the focused element (or body), their default
 //! actions (Tab navigation, button activation, a line break in a textarea,
 //! copying the document selection), and routing of committed text, IME
-//! composition and editing commands to the focused text field.
+//! composition and editing commands to the focused edit context (as
+//! [`super::EventKind::BeforeInput`]) or text field.
 
 use super::{
-	EditCommand, Event, EventKind, Key, Modifiers, Preedit, UiOf, dispatch::dispatch, field, focus,
-	select,
+	BeforeInput, EditCommand, Event, EventKind, Key, Modifiers, Preedit, UiOf, dispatch::dispatch,
+	edit, field, focus, select,
 };
 use crate::{Document, NodeId, Tag};
 
@@ -29,27 +30,37 @@ fn activate<A: 'static>(app: &mut A, ui_of: UiOf<A>, button: NodeId) {
 }
 
 /// Key pressed. Consumed when a handler prevented it or a default action ran;
-/// with a text field focused, handlers that do not prevent leave the key to
-/// the host's text input (so typing still reaches the field).
+/// with a text field or an edit context focused, handlers that do not
+/// prevent leave the key to the host's text input (so typing still reaches
+/// it). While an edit context's IME composition is open, keys without ⌘ or
+/// ⌃ belong to the IME and are not dispatched.
 pub(super) fn down<A: 'static>(app: &mut A, ui_of: UiOf<A>, key: Key, mods: Modifiers) -> bool {
 	let doc: &mut Document = ui_of(app);
 	focus::key_pressed(doc, mods.ctrl, mods.alt, mods.meta);
+	let editing = focus::edit_context(doc);
+	if editing.is_some_and(|node| edit::composing(doc, node)) && !mods.meta && !mods.ctrl {
+		return false;
+	}
 	let mut event = key_event(doc, EventKind::KeyDown, &key, mods);
 	let ran = dispatch(app, ui_of, &mut event);
 	if event.is_prevented() {
 		return true;
 	}
 	let doc: &mut Document = ui_of(app);
+	// The handlers may have moved focus.
+	let editing = editing.filter(|&node| doc.focused() == Some(node));
 	let focused = focus::focused_field(doc);
-	let in_field = focused.is_some();
+	let in_field = focused.is_some() || editing.is_some();
 	let plain = !mods.meta && !mods.ctrl && !mods.alt;
+	// An editable multi-line context takes Tab as text (`insertTab:`).
+	let tab_is_text = editing.is_some_and(|node| edit::takes_tab(doc, node));
 	let button = focused_button(doc).filter(|_| plain);
 	// While composing, Enter belongs to the IME (it commits).
 	let textarea = focused.filter(|&n| {
 		plain && doc.node(n).tag() == Some(Tag::Textarea) && doc.node(n).input.preedit.is_none()
 	});
 	let default = match key {
-		Key::Tab if plain => focus::move_focus(doc, !mods.shift),
+		Key::Tab if plain && !tab_is_text => focus::move_focus(doc, !mods.shift),
 		Key::Enter if textarea.is_some() => {
 			textarea.is_some_and(|node| field::command(doc, node, EditCommand::InsertNewline))
 		},
@@ -85,17 +96,39 @@ pub(super) fn up<A: 'static>(app: &mut A, ui_of: UiOf<A>, key: Key, mods: Modifi
 	ran
 }
 
-/// Committed (IME or typed) or pasted text for the focused field.
-pub(super) fn text(doc: &mut Document, text: &str, group: field::Group) -> bool {
+/// Committed (IME or typed) or pasted text for the focused edit context or
+/// field.
+pub(super) fn text<A: 'static>(app: &mut A, ui_of: UiOf<A>, text: String, paste: bool) -> bool {
+	let doc: &mut Document = ui_of(app);
+	if let Some(node) = focus::edit_context(doc) {
+		let input = if paste {
+			BeforeInput::Paste(text)
+		} else {
+			BeforeInput::Insert(text)
+		};
+		edit::deliver(app, ui_of, node, input);
+		return true;
+	}
 	let Some(node) = focus::focused_field(doc) else {
 		return false;
 	};
-	field::insert(doc, node, text, group);
+	let group = if paste {
+		field::Group::None
+	} else {
+		field::Group::Typing
+	};
+	field::insert(doc, node, &text, group);
 	true
 }
 
-/// IME marked text for the focused field.
-pub(super) fn preedit(doc: &mut Document, preedit: Preedit) -> bool {
+/// IME marked text for the focused edit context or field.
+pub(super) fn preedit<A: 'static>(app: &mut A, ui_of: UiOf<A>, preedit: Preedit) -> bool {
+	let doc: &mut Document = ui_of(app);
+	if let Some(node) = focus::edit_context(doc) {
+		let Preedit { text, cursor } = preedit;
+		edit::deliver(app, ui_of, node, BeforeInput::Preedit { text, cursor });
+		return true;
+	}
 	let Some(node) = focus::focused_field(doc) else {
 		return false;
 	};
@@ -103,9 +136,19 @@ pub(super) fn preedit(doc: &mut Document, preedit: Preedit) -> bool {
 	true
 }
 
-/// An editing command: to the focused field, else Copy copies the document
-/// selection.
-pub(super) fn command(doc: &mut Document, command: EditCommand) -> bool {
+/// An editing command: to the focused edit context (Copy copies the
+/// document selection unless its handler prevents it) or field, else Copy
+/// copies the document selection. Paste is the host's to answer with
+/// clipboard text ([`super::InputEvent::Paste`]).
+pub(super) fn command<A: 'static>(app: &mut A, ui_of: UiOf<A>, command: EditCommand) -> bool {
+	let doc: &mut Document = ui_of(app);
+	if let Some(node) = focus::edit_context(doc) {
+		if command == EditCommand::Paste {
+			return false;
+		}
+		let event = edit::deliver(app, ui_of, node, BeforeInput::Command(command));
+		return event.is_prevented() || (command == EditCommand::Copy && select::copy(ui_of(app)));
+	}
 	match focus::focused_field(doc) {
 		Some(node) => field::command(doc, node, command),
 		None => command == EditCommand::Copy && select::copy(doc),

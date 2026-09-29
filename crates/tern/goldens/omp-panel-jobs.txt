@@ -1,0 +1,5 @@
+# /jobs frame: 'Background jobs · 2 running' with a task job as an agent row (CreditAudit, running), a bash job as dot + label + type + live elapsed, and a Recent section with a completed eval job.
+ready
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" until 1
+freeze-anims
+shot omp-panel-jobs

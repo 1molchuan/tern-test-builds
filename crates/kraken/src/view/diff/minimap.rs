@@ -1,6 +1,8 @@
 //! The minimap: a thin rail beside the rows painting the change bands of
 //! the whole document scaled to its height, the viewport window, the
 //! current hunk and find hits. Pressing (and dragging) on it scrolls there.
+//! Over the whole file it paints the code view's changes by line
+//! ([`file_marks`]) and scrubs the code view.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -130,17 +132,9 @@ fn paint(cx: &mut PaintCx<'_>, mini: &RefCell<Mini>) {
 pub fn rebuild(app: &mut Kraken, dark: bool) {
 	let b = &app.diff.body;
 	let layout = b.layout();
-	let bands = match (b.doc_ref(), b.changed_ref()) {
-		(Some(doc), _) => model::bands(layout.len(), |i| model::band(doc, layout.vis[i])),
-		(None, changed) if !changed.is_empty() => model::bands(layout.len(), |i| {
-			changed
-				.get(i)
-				.copied()
-				.unwrap_or(false)
-				.then_some(Band::Added)
-		}),
-		_ => Vec::new(),
-	};
+	let bands = b
+		.doc_ref()
+		.map_or_else(Vec::new, |doc| model::bands(layout.len(), |i| model::band(doc, layout.vis[i])));
 	let total = layout.len();
 	let mut m = b.mini.borrow_mut();
 	m.bands = bands;
@@ -148,6 +142,42 @@ pub fn rebuild(app: &mut Kraken, dark: bool) {
 	m.dark = dark;
 	drop(m);
 	marks(app);
+}
+
+/// The whole file's marks: its `lines`, the code view's `hunks` as `(first
+/// line, lines, kind)`, the one at the caret and the viewport as fractions
+/// of the content `(top, height)`.
+pub fn file_marks(
+	app: &mut Kraken,
+	lines: usize,
+	hunks: &[(usize, usize, stencil_editor::code::git::Kind)],
+	cur: Option<usize>,
+	view: (f32, f32),
+) {
+	use stencil_editor::code::git::Kind;
+	let dark = app.theme == stencil_kit::Theme::Dark;
+	let mut m = app.diff.body.mini.borrow_mut();
+	m.total = lines.max(1);
+	m.dark = dark;
+	m.bands = hunks
+		.iter()
+		.map(|&(first, n, kind)| {
+			let band = match kind {
+				Kind::Added => Band::Added,
+				Kind::Modified => Band::Changed,
+				Kind::Deleted => Band::Deleted,
+			};
+			(first, n, band)
+		})
+		.collect();
+	#[expect(clippy::cast_precision_loss, reason = "line counts as rail positions")]
+	let total = m.total as f32;
+	m.view = (view.0 * total, view.1 * total);
+	m.hunk = cur.and_then(|i| hunks.get(i)).map(|&(first, n, _)| (first, first + n));
+	m.hits.clear();
+	m.cur = None;
+	drop(m);
+	app.ui.mark_paint(app.diff.n.mini);
 }
 
 /// Updates the current hunk and find hits.
@@ -206,6 +236,12 @@ pub fn release(app: &mut Kraken, _: &mut Event) {
 /// hunk there current.
 fn scrub(app: &mut Kraken, y: f32, behavior: ScrollBehavior) {
 	let rail = app.ui.rect(app.diff.n.mini);
+	if crate::view::editor::shown(app) {
+		if rail.h > 0.0 {
+			crate::view::editor::scrub(app, ((y - rail.y) / rail.h).clamp(0.0, 1.0));
+		}
+		return;
+	}
 	let b = &app.diff.body;
 	let total = b.layout().len();
 	if total == 0 || rail.h <= 0.0 {

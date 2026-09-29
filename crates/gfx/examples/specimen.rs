@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use glam::{Mat4, Vec3, Vec4};
 use stencil_color::{Rgb8, Rgba};
 use stencil_gfx::{
-	Dash, Filter, GlyphImage, GlyphKey, GlyphSource, Gpu, ImageData, ImageFormat, Layer,
+	Dash, Filter, GlyphImage, GlyphKey, GlyphSource, Gpu, ImageData, ImageFormat, Layer, LineStyle,
 	LinearGradient, Mask, Paint, RadialGradient, Radii, Rect, Renderer, Scene, Shadow, Stop, Tile,
 };
 
@@ -124,12 +124,18 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 			stop(1.0, Rgba::from_u32(0x3b6cff)),
 		]),
 	);
-	scene.border(Rect::new(470.0, 76.0, 9.0, 9.0), Radii::all(4.5), [2.0; 4], [
-		Rgba::from_u32(0x3b6cff),
-		rgba(24, 26, 44, 0.12),
-		rgba(24, 26, 44, 0.12),
-		rgba(24, 26, 44, 0.12),
-	]);
+	scene.border(
+		Rect::new(470.0, 76.0, 9.0, 9.0),
+		Radii::all(4.5),
+		[2.0; 4],
+		[
+			Rgba::from_u32(0x3b6cff),
+			rgba(24, 26, 44, 0.12),
+			rgba(24, 26, 44, 0.12),
+			rgba(24, 26, 44, 0.12),
+		],
+		[LineStyle::Solid; 4],
+	);
 	// Icon: A8 mask painted with a gradient.
 	scene.mask(
 		Rect::new(316.0, 180.0, 32.0, 32.0),

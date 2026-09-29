@@ -503,15 +503,13 @@ fn field_overlays(
 	if doc.input.caret_hidden() {
 		return;
 	}
-	e.timed.push(root);
+	// The blink repaints the field at each phase change (`input::tick`,
+	// woken by `input::caret_due`), not every frame.
 	let phase = ((e.now - n.input.caret_epoch).max(0.0) / BLINK) as u64;
 	if phase % 2 == 1 {
 		return;
 	}
-	let color = match style.get(Property::CaretColor) {
-		Value::Color(c) => *c,
-		_ => text_color,
-	};
+	let color = input::caret_color(style);
 	let (x, y, h) = para.caret(0, caret);
 	let r = gfx::Rect::new(e.snap_x(dx + x), dy + y, 1.0, h);
 	e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));

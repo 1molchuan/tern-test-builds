@@ -25,6 +25,8 @@ pub(super) enum Item {
 	Background { rect: Rect, color: Rgba8 },
 	/// A stroked box frame; `rect` is the stroke's center line.
 	Frame { rect: Rect, stroke: f32, color: Option<Rgba8> },
+	/// A stroked straight line from `from` to `to` (`(x, y)` pairs).
+	Line { from: (f32, f32), to: (f32, f32), stroke: f32, color: Option<Rgba8> },
 }
 
 impl Item {
@@ -37,6 +39,12 @@ impl Item {
 			Self::Rule { rect, .. } | Self::Background { rect, .. } | Self::Frame { rect, .. } => {
 				rect.x += dx;
 				rect.y += dy;
+			},
+			Self::Line { from, to, .. } => {
+				for point in [from, to] {
+					point.0 += dx;
+					point.1 += dy;
+				}
 			},
 		}
 	}
@@ -121,6 +129,31 @@ impl MathBox {
 		}
 		self.height -= dy;
 		self.depth += dy;
+	}
+
+	/// The leftmost and rightmost ink of the painted items; `None` when
+	/// nothing is painted.
+	pub fn ink_x(&self) -> Option<(f32, f32)> {
+		let font = font();
+		self
+			.items
+			.iter()
+			.map(|item| match *item {
+				Item::Glyph { glyph, x, scale, .. } => {
+					let bounds = font.bounds(glyph);
+					(x + bounds.x_min * scale, x + bounds.x_max * scale)
+				},
+				Item::Rule { rect, .. } | Item::Background { rect, .. } => {
+					(rect.x, rect.x + rect.width)
+				},
+				Item::Frame { rect, stroke, .. } => {
+					(rect.x - stroke / 2.0, rect.x + rect.width + stroke / 2.0)
+				},
+				Item::Line { from, to, stroke, .. } => {
+					(from.0.min(to.0) - stroke / 2.0, from.0.max(to.0) + stroke / 2.0)
+				},
+			})
+			.reduce(|(l0, r0), (l1, r1)| (l0.min(l1), r0.max(r1)))
 	}
 
 	/// Shifts the box vertically so it is centered on the math axis at

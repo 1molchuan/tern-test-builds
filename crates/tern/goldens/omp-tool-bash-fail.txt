@@ -1,0 +1,4 @@
+# Bash failure: exit 1 chip in head, error tone, cargo error output uncollapsed, no stats noise.
+ready
+surface-play "goldens/fixtures/omp-tool-bash-fail.jsonl" until 6
+shot omp-tool-bash-fail

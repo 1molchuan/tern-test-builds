@@ -7,7 +7,7 @@
 //! or not decoded yet); word diffs work on UTF-8 text, one token class per
 //! code point.
 
-use std::{hash::Hash, rc::Rc};
+use std::{hash::Hash, ops::Range, rc::Rc};
 
 use rustc_hash::FxHashMap;
 
@@ -45,7 +45,7 @@ struct PathState {
 
 /// Extends `path` along its diagonal while tokens match, recording the
 /// common run. Returns the new-token position (jsdiff `extractCommon`).
-fn extract_common(path: &mut PathState, new: &[u32], old: &[u32], diagonal: isize) -> isize {
+fn extract_common<T: PartialEq>(path: &mut PathState, new: &[T], old: &[T], diagonal: isize) -> isize {
 	let new_len = new.len() as isize;
 	let old_len = old.len() as isize;
 	let mut old_pos = path.old_pos;
@@ -100,10 +100,12 @@ fn build_runs(last: Option<Rc<Component>>) -> Vec<Run> {
 	runs
 }
 
-/// Myers O(ND) diff over interned token ids, replicating jsdiff's default
-/// (non-`oneChangePerToken`, no timeout or `maxEditLength`) execution path
-/// so the run structure is identical.
-pub fn myers_diff(old: &[u32], new: &[u32]) -> Vec<Run> {
+/// Myers O(ND) diff over tokens compared for equality (interned ids, or
+/// hashes).
+///
+/// Replicates jsdiff's default (non-`oneChangePerToken`, no timeout or
+/// `maxEditLength`) execution path so the run structure is identical.
+pub fn myers_diff<T: PartialEq>(old: &[T], new: &[T]) -> Vec<Run> {
 	myers_diff_bounded(old, new, usize::MAX).unwrap_or_default()
 }
 
@@ -111,15 +113,17 @@ pub fn myers_diff(old: &[u32], new: &[u32]) -> Vec<Run> {
 /// deletions (jsdiff `maxEditLength`).
 ///
 /// The work is O((N + M) · D), so a bound keeps two unrelated large inputs
-/// from stalling the caller.
-pub fn myers_diff_bounded(old: &[u32], new: &[u32], max_edit: usize) -> Option<Vec<Run>> {
+/// from stalling the caller; the frontier is sized by the bound, not the
+/// inputs.
+pub fn myers_diff_bounded<T: PartialEq>(old: &[T], new: &[T], max_edit: usize) -> Option<Vec<Run>> {
 	let old_len = old.len() as isize;
 	let new_len = new.len() as isize;
 	let max_edit_len = old_len + new_len;
 	let limit = max_edit_len.min(isize::try_from(max_edit).unwrap_or(isize::MAX));
-	let offset = max_edit_len + 1;
+	// Diagonals stay within ±`limit`, and each step reads its neighbours.
+	let offset = limit + 1;
 	let mut best: Vec<Option<PathState>> = Vec::new();
-	best.resize_with((2 * max_edit_len + 3) as usize, || None);
+	best.resize_with((2 * limit + 3) as usize, || None);
 
 	// Seed edit length 0: the content may start with common tokens.
 	let mut seed = PathState { old_pos: -1, last: None };
@@ -192,14 +196,8 @@ pub fn intern<T: Eq + Hash + Copy>(old: &[T], new: &[T]) -> (Vec<u32>, Vec<u32>)
 	}
 	let mut ids = FxHashMap::default();
 	ids.reserve(old.len() + new.len());
-	let old_ids = old
-		.iter()
-		.map(|&token| assign(&mut ids, token))
-		.collect();
-	let new_ids = new
-		.iter()
-		.map(|&token| assign(&mut ids, token))
-		.collect();
+	let old_ids = old.iter().map(|&token| assign(&mut ids, token)).collect();
+	let new_ids = new.iter().map(|&token| assign(&mut ids, token)).collect();
 	(old_ids, new_ids)
 }
 
@@ -409,7 +407,12 @@ pub fn structured_patch_hunks_from_runs<T: AsRef<[u8]> + ?Sized>(
 				}
 			}
 			let marker = if current.added { b'+' } else { b'-' };
-			cur_range.extend(current.lines.iter().map(|line| prefixed(marker, line.as_ref())));
+			cur_range.extend(
+				current
+					.lines
+					.iter()
+					.map(|line| prefixed(marker, line.as_ref())),
+			);
 			if current.added {
 				new_line += current.lines.len();
 			} else {
@@ -419,7 +422,12 @@ pub fn structured_patch_hunks_from_runs<T: AsRef<[u8]> + ?Sized>(
 			if old_range_start != 0 {
 				if current.lines.len() <= context * 2 && i + 2 < list.len() {
 					// A common run small enough to join adjacent hunks.
-					cur_range.extend(current.lines.iter().map(|line| prefixed(b' ', line.as_ref())));
+					cur_range.extend(
+						current
+							.lines
+							.iter()
+							.map(|line| prefixed(b' ', line.as_ref())),
+					);
 				} else {
 					// Close the hunk with leading context.
 					let context_size = current.lines.len().min(context);
@@ -577,7 +585,11 @@ fn word_tokens(text: &str) -> Vec<String> {
 fn word_join(tokens: &[&str]) -> String {
 	let mut out = String::new();
 	for (i, token) in tokens.iter().enumerate() {
-		out.push_str(if i == 0 { token } else { trim_leading_ws(token) });
+		out.push_str(if i == 0 {
+			token
+		} else {
+			trim_leading_ws(token)
+		});
 	}
 	out
 }
@@ -772,6 +784,54 @@ pub fn word_changes(old: &str, new: &str) -> Vec<Change<String>> {
 	changes
 }
 
+/// The changed byte ranges of two versions of one line, word by word, for
+/// intra-line highlights: both sides split into word runs, whitespace runs
+/// and single other characters (jsdiff's `tokenizeIncludingWhitespace`),
+/// diffed exactly, and each side's removed (old) or added (new) tokens
+/// merged into ranges; changed tokens separated only by whitespace join
+/// into one range. Ranges are on char boundaries, in order.
+pub fn word_ranges(old: &str, new: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+	/// Appends `range` to `out`, joining the previous range across a gap of
+	/// whitespace in `text`.
+	fn push(out: &mut Vec<Range<usize>>, text: &str, range: Range<usize>) {
+		if let Some(last) = out.last_mut()
+			&& text[last.end..range.start].chars().all(is_js_whitespace)
+		{
+			last.end = range.end;
+			return;
+		}
+		out.push(range);
+	}
+	let old_parts = word_parts(old);
+	let new_parts = word_parts(new);
+	let (old_ids, new_ids) = intern(&old_parts, &new_parts);
+	let runs = myers_diff(&old_ids, &new_ids);
+	let (mut old_out, mut new_out) = (Vec::new(), Vec::new());
+	let (mut o, mut n) = (0usize, 0usize);
+	let (mut oi, mut ni) = (0usize, 0usize);
+	let bytes = |parts: &[&str]| parts.iter().map(|p| p.len()).sum::<usize>();
+	for run in runs {
+		let count = run.count as usize;
+		if run.removed {
+			let len = bytes(&old_parts[oi..oi + count]);
+			push(&mut old_out, old, o..o + len);
+			o += len;
+			oi += count;
+		} else if run.added {
+			let len = bytes(&new_parts[ni..ni + count]);
+			push(&mut new_out, new, n..n + len);
+			n += len;
+			ni += count;
+		} else {
+			o += bytes(&old_parts[oi..oi + count]);
+			n += bytes(&new_parts[ni..ni + count]);
+			oi += count;
+			ni += count;
+		}
+	}
+	(old_out, new_out)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -814,7 +874,10 @@ mod tests {
 	#[test]
 	fn text_and_byte_line_runs_agree() {
 		let (old, new) = ("a\nb\nc\nd\n", "a\nx\nc\ny\nd\n");
-		assert_eq!(line_runs_bytes(old.as_bytes(), new.as_bytes(), usize::MAX), Some(line_runs(old, new)));
+		assert_eq!(
+			line_runs_bytes(old.as_bytes(), new.as_bytes(), usize::MAX),
+			Some(line_runs(old, new))
+		);
 	}
 
 	#[test]
@@ -880,6 +943,16 @@ mod tests {
 	}
 
 	#[test]
+	fn word_ranges_mark_changed_words_on_each_side() {
+		let (old, new) = word_ranges("let total = price * 2;", "let total = cost * 3;");
+		assert_eq!(old, [12..17, 20..21]);
+		assert_eq!(new, [12..16, 19..20]);
+		// Changed words separated by whitespace only form one range.
+		assert_eq!(word_ranges("a b c", "a x y"), (vec![2..5], vec![2..5]));
+		assert_eq!(word_ranges("same", "same"), (vec![], vec![]));
+	}
+
+	#[test]
 	fn word_diff_dedupes_boundary_whitespace() {
 		assert_eq!(words("foo bar baz", "foo qux baz"), vec![
 			("foo ".into(), false, false),
@@ -892,7 +965,11 @@ mod tests {
 	#[test]
 	fn word_diff_ignores_whitespace_amounts_in_equality() {
 		let changes = word_changes("a  b", "a b");
-		assert!(changes.iter().all(|change| !change.added && !change.removed));
+		assert!(
+			changes
+				.iter()
+				.all(|change| !change.added && !change.removed)
+		);
 	}
 
 	#[test]

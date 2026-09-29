@@ -284,6 +284,17 @@ pub struct GlyphInstance {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ImageId(pub(crate) u64);
 
+/// How [`Scene::image`] reads texels between texel centers.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Sampling {
+	/// Bilinear filtering: smooth scaling (photos, UI images).
+	#[default]
+	Linear,
+	/// The nearest texel: hard pixel edges when magnified (pixel-accurate
+	/// zoom, pixel art).
+	Nearest,
+}
+
 /// Dash pattern for [`Scene::stroke`] (SVG `stroke-dasharray` / `-dashoffset`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dash {
@@ -325,6 +336,31 @@ pub enum Filter {
 		/// Blur sigma applied to the source before displacing.
 		pre_blur: f32,
 	},
+	/// The Doom screen wipe: the content falls down in vertical strips, each
+	/// starting after its own delay and accelerating ([`crate::melt`] has
+	/// the math), by whole device px. Pixels a strip left behind are
+	/// transparent; content falling past the bottom is dropped.
+	Melt {
+		/// Timeline position, 0 (untouched) to 1 (every strip gone).
+		progress: f32,
+		/// Strip width in logical px.
+		column:   f32,
+		/// Seed of the strips' start delays.
+		seed:     u32,
+	},
+}
+
+/// Border / outline side style: solid, or dashes / round dots laid out along
+/// the rounded perimeter with a whole number of periods per side.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LineStyle {
+	/// Continuous stroke.
+	#[default]
+	Solid,
+	/// Dashes about three widths long (at least 2 px) with equal gaps.
+	Dashed,
+	/// Round dots of the side's width in diameter.
+	Dotted,
 }
 
 /// `mix-blend-mode` used to composite a layer into its parent.
@@ -337,6 +373,13 @@ pub enum BlendMode {
 	Multiply,
 	/// Screen.
 	Screen,
+	/// Canvas `destination-out`: erases the parent where the layer has
+	/// alpha (`Cd·(1−αs)`), leaving its color out.
+	DestinationOut,
+	/// `plus-lighter`: adds the layer to the parent (`Cs + Cd`, clamped).
+	/// Over a [`Self::DestinationOut`] knockout of the same coverage it
+	/// replaces the parent's pixels instead of blending over them.
+	Plus,
 }
 
 /// Gradient alpha mask for a layer (`mask-image: *-gradient(...)`), geometry
@@ -434,6 +477,7 @@ pub enum Cmd {
 		radii:  Radii,
 		widths: [f32; 4],
 		colors: [Rgba; 4],
+		styles: [LineStyle; 4],
 	},
 	Ring {
 		rect:  Rect,
@@ -451,10 +495,11 @@ pub enum Cmd {
 		paint: Paint,
 	},
 	Image {
-		rect:    Rect,
-		radii:   Radii,
-		image:   ImageId,
-		opacity: f32,
+		rect:     Rect,
+		radii:    Radii,
+		image:    ImageId,
+		opacity:  f32,
+		sampling: Sampling,
 	},
 	Mask {
 		rect:  Rect,
@@ -541,10 +586,19 @@ impl Scene {
 			.push(Cmd::Fill { rect, radii, paint: paint.clone() });
 	}
 
-	/// CSS border: per-side widths `[t, r, b, l]` and colors, corners split
-	/// along the diagonal.
-	pub fn border(&mut self, rect: Rect, radii: Radii, widths: [f32; 4], colors: [Rgba; 4]) {
-		self.cmds.push(Cmd::Border { rect, radii, widths, colors });
+	/// CSS border: per-side widths, colors and styles `[t, r, b, l]`, corners
+	/// split along the diagonal.
+	pub fn border(
+		&mut self,
+		rect: Rect,
+		radii: Radii,
+		widths: [f32; 4],
+		colors: [Rgba; 4],
+		styles: [LineStyle; 4],
+	) {
+		self
+			.cmds
+			.push(Cmd::Border { rect, radii, widths, colors, styles });
 	}
 
 	/// A uniform-width rim just inside `rect` filled with `paint` (gradient
@@ -571,9 +625,19 @@ impl Scene {
 			.push(Cmd::Glyphs { range: start..self.glyphs.len(), paint: paint.clone() });
 	}
 
-	/// An uploaded image stretched over `rect`, clipped to `radii`.
-	pub fn image(&mut self, rect: Rect, radii: Radii, image: ImageId, opacity: f32) {
-		self.cmds.push(Cmd::Image { rect, radii, image, opacity });
+	/// An uploaded image stretched over `rect`, clipped to `radii`, its
+	/// texels read with `sampling`.
+	pub fn image(
+		&mut self,
+		rect: Rect,
+		radii: Radii,
+		image: ImageId,
+		opacity: f32,
+		sampling: Sampling,
+	) {
+		self
+			.cmds
+			.push(Cmd::Image { rect, radii, image, opacity, sampling });
 	}
 
 	/// Coverage from an A8 image stretched over `rect`, times `paint`.

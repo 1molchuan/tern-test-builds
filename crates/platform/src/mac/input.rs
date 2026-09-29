@@ -10,6 +10,10 @@ use crate::{
 	input::{LINE_PIXELS, vk},
 };
 
+/// `NX_DEVICERALTKEYMASK`: the device-dependent bit of the right Option key
+/// in `NSEvent.modifierFlags`.
+const DEVICE_RIGHT_ALT: NSUInteger = 0x40;
+
 /// Lowest pen [`Pointer::id`]: tablet device ids are offset past the
 /// mouse's 1.
 const PEN_ID_BASE: u32 = 2;
@@ -17,10 +21,11 @@ const PEN_ID_BASE: u32 = 2;
 /// Modifier state from `NSEvent.modifierFlags`.
 pub const fn modifiers(flags: NSEventModifierFlags) -> Modifiers {
 	Modifiers {
-		shift: flags.contains(NSEventModifierFlags::Shift),
-		ctrl:  flags.contains(NSEventModifierFlags::Control),
-		alt:   flags.contains(NSEventModifierFlags::Option),
-		cmd:   flags.contains(NSEventModifierFlags::Command),
+		shift:     flags.contains(NSEventModifierFlags::Shift),
+		ctrl:      flags.contains(NSEventModifierFlags::Control),
+		alt:       flags.contains(NSEventModifierFlags::Option),
+		cmd:       flags.contains(NSEventModifierFlags::Command),
+		right_alt: flags.contains(NSEventModifierFlags::Option) && flags.0 & DEVICE_RIGHT_ALT != 0,
 	}
 }
 

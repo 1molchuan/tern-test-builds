@@ -1,0 +1,4 @@
+# Task done, first agent expanded: summary meta in head, agent output md and branch/patch kv, second agent collapsed row.
+ready
+surface-play "goldens/fixtures/omp-tool-task-done-expanded.jsonl" until 5
+shot omp-tool-task-done-expanded

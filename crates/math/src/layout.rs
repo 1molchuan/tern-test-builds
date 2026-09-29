@@ -24,6 +24,7 @@ mod text;
 
 use stencil_color::Rgba8;
 
+use self::boxes::MathBox;
 use crate::{
 	Math, Style,
 	ast::{MathStyle, Node},
@@ -36,7 +37,18 @@ pub fn layout(list: &[Node<'_>], style: Style) -> Math {
 		Style::Inline => MathStyle::Text,
 		Style::Display => MathStyle::Display,
 	};
-	let formula = list::hlist(list, St::new(style), Ctx::default());
+	let mut formula = list::hlist(list, St::new(style), Ctx::default());
+	// Ink overhanging the formula's ends (`\mathclap` under a leading
+	// `\sum`, an `\llap`) would be clipped by the viewBox: widen to it.
+	if let Some((left, right)) = formula.ink_x() {
+		let shift = (-left).max(0.0);
+		if shift > 0.0 {
+			let inner = std::mem::take(&mut formula);
+			formula = MathBox { width: inner.width + shift, ..MathBox::default() };
+			formula.include(inner, shift, 0.0);
+		}
+		formula.width = formula.width.max(right + shift);
+	}
 	paint::paint(&formula)
 }
 

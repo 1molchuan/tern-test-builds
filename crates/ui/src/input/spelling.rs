@@ -156,8 +156,7 @@ pub(super) fn edited(
 		// An insertion right after (before) a word leaves it alone when it
 		// starts (ends) with a separator.
 		let apart_after = removed == 0 && text.chars().next().is_some_and(|c| !is_word_char(c));
-		let apart_before =
-			removed == 0 && text.chars().next_back().is_some_and(|c| !is_word_char(c));
+		let apart_before = removed == 0 && text.chars().next_back().is_some_and(|c| !is_word_char(c));
 		state.ranges.retain_mut(|r| {
 			if r.end < from || (r.end == from && apart_after) {
 				true
@@ -358,7 +357,11 @@ impl Document {
 			.filter(|&node| field::is_field(self, node) && active(self, node))
 			.map(|node| {
 				let input = &self.node(node).input;
-				SpellRequest { field: node, text: input.value.clone(), generation: input.generation }
+				SpellRequest {
+					field:      node,
+					text:       input.value.clone(),
+					generation: input.generation,
+				}
 			})
 			.collect()
 	}
@@ -438,7 +441,8 @@ impl Document {
 			return None;
 		}
 		let at = field::offset_at(self, field, [x, y])?;
-		self.misspellings(field)
+		self
+			.misspellings(field)
 			.into_iter()
 			.find(|m| m.range.start <= at && at <= m.range.end)
 	}
@@ -690,13 +694,20 @@ mod tests {
 		text(&mut app, "x");
 		let stale = &requests[0];
 		let helo = 0..4;
-		assert!(!app.ui.apply_spelling(stale.field, stale.generation, vec![helo.clone()]));
+		assert!(
+			!app
+				.ui
+				.apply_spelling(stale.field, stale.generation, vec![helo.clone()])
+		);
 		assert!(shown(&app, input).is_empty());
 
 		let fresh = app.ui.take_spell_requests();
 		assert_eq!(fresh.len(), 1, "one request per field, with the latest text");
 		assert_eq!(fresh[0].text, "helo x");
-		assert!(app.ui.apply_spelling(input, fresh[0].generation, vec![helo]));
+		assert!(
+			app.ui
+				.apply_spelling(input, fresh[0].generation, vec![helo])
+		);
 		assert_eq!(shown(&app, input), [(0..4, "helo".into())]);
 	}
 
@@ -707,7 +718,10 @@ mod tests {
 		app.ui.check_spelling_now();
 		let misspelling = app.ui.misspellings(input).remove(0);
 		app.inputs = 0;
-		assert!(app.ui.replace_misspelling(input, misspelling.range, "hello"));
+		assert!(
+			app.ui
+				.replace_misspelling(input, misspelling.range, "hello")
+		);
 		Ui::dispatch_pending(&mut app, ui_of);
 		assert_eq!(app.inputs, 1);
 		assert_eq!(app.ui.input_value(input), "hello world");

@@ -1,0 +1,696 @@
+//! Text input kinds (spec §8.5): `editor` (multi-line) and `input` (one line).
+//!
+//! The program owns the text model; Tern only draws it: the text
+//! with decorations, the selection, a native caret, inline ghost text, the
+//! placeholder, a prompt and a vim mode chip. Keys go to the program as pty
+//! input and come back as new `text`/`cursor` props. With `lang` the text is
+//! code: kit's highlighter colours it on a background [`Hl`] job (lines keep
+//! their last spans while an edit re-highlights, so typing never flashes
+//! plain) and the field takes the mono face.
+//!
+//! Offsets on the wire are UTF-16 code units (JS strings); [`utf16_to_byte`]
+//! and [`utf16_to_char`] map them onto the Rust text (an offset inside a
+//! surrogate pair rounds down to the character it splits), and [`pieces`]
+//! splits the text into styled runs at every decoration, selection and caret
+//! boundary.
+//!
+//! DOM: `div.sf-editor|sf-input(role=textbox)[.focused.readonly.empty.code] >
+//! div.sf-ed-scroll > div.sf-ed-text > [span.sf-ed-prompt, runs…,
+//! span.sf-caret, span.sf-ed-ghost | span.sf-ed-ph, runs…]` +
+//! `span.sf-ed-mode[data-mode]`. A run is bare text or a token span
+//! ([`crate::text::append`]), inside a `span.tk-*` where the highlighter
+//! coloured it; selected runs sit in `span.sf-ed-sel`. The caret
+//! is one retained element ([`Mounted::caret`]): it blinks while the node has
+//! the document's focus (steady under reduced motion) and dims otherwise.
+//! `editor` soft-wraps (`pre-wrap`) and with `maxLines` scrolls inside
+//! itself; `input` never wraps and scrolls sideways; [`fit`] keeps the caret
+//! in view after layout.
+
+use std::{ops::Range, rc::Rc};
+
+use serde_json::Value;
+use stencil_kit::highlight::{Grammar, Spans, Token};
+use stencil_term::{Kind, Node};
+use stencil_ui::{HasUi, NodeId, Tag, Ui};
+
+use crate::{
+	kinds::code::{Hl, Lit, poll},
+	props::Props,
+	text::{self, Span},
+	view::{Cx, FitWhen, Mounted, Pass},
+};
+
+/// A decoration in UTF-16 offsets (`decor` entries).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Decor {
+	/// Start (UTF-16 offset, inclusive).
+	pub from: usize,
+	/// End (UTF-16 offset, exclusive).
+	pub to:   usize,
+	/// Span style tokens.
+	pub s:    String,
+	/// Span effect (`shimmer`, `pulse`) or empty.
+	pub fx:   String,
+}
+
+impl Decor {
+	/// Parses one `decor` entry; entries without numeric bounds are `None`.
+	fn parse(value: &Value) -> Option<Self> {
+		let p = Props(value.as_object()?);
+		Some(Self {
+			from: p.count("from")?,
+			to:   p.count("to")?,
+			s:    p.str("s").unwrap_or_default().to_owned(),
+			fx:   p.str("fx").unwrap_or_default().to_owned(),
+		})
+	}
+}
+
+/// One piece of the drawn text, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Piece {
+	/// A run of text with one look.
+	Text {
+		/// Byte range in the text.
+		range:    Range<usize>,
+		/// Style tokens of the decorations covering it (space-separated).
+		s:        String,
+		/// Effect of the last decoration covering it that has one.
+		fx:       String,
+		/// Inside the selection.
+		selected: bool,
+	},
+	/// The caret (exactly once).
+	Caret,
+}
+
+/// The byte index of UTF-16 offset `off` in `text`, clamped to its length;
+/// an offset inside a surrogate pair rounds down to the character it
+/// splits.
+pub fn utf16_to_byte(text: &str, off: usize) -> usize {
+	let mut units = 0;
+	for (i, c) in text.char_indices() {
+		if units + c.len_utf16() > off {
+			return i;
+		}
+		units += c.len_utf16();
+	}
+	text.len()
+}
+
+/// The character index of UTF-16 offset `off` in `text` (see
+/// [`utf16_to_byte`]).
+pub fn utf16_to_char(text: &str, off: usize) -> usize {
+	let mut units = 0;
+	for (i, c) in text.chars().enumerate() {
+		if units + c.len_utf16() > off {
+			return i;
+		}
+		units += c.len_utf16();
+	}
+	text.chars().count()
+}
+
+/// Splits `text` into [`Piece`]s: styled runs and the caret between them.
+///
+/// Runs break at every decoration and selection boundary and at the caret;
+/// adjacent runs with the same look merged, and the caret between them.
+/// `cursor`, `anchor` and the decorations are UTF-16 offsets; the selection
+/// spans `anchor`..`cursor` (either order; none when equal or absent).
+/// Overlapping decorations combine their tokens in `decor` order.
+pub fn pieces(text: &str, cursor: usize, anchor: Option<usize>, decor: &[Decor]) -> Vec<Piece> {
+	let caret = utf16_to_byte(text, cursor);
+	let sel = anchor
+		.map(|a| utf16_to_byte(text, a))
+		.filter(|&a| a != caret)
+		.map(|a| a.min(caret)..a.max(caret));
+	let spans: Vec<(Range<usize>, &Decor)> = decor
+		.iter()
+		.map(|d| (utf16_to_byte(text, d.from)..utf16_to_byte(text, d.to), d))
+		.filter(|(r, _)| r.start < r.end)
+		.collect();
+	let mut cuts = vec![0, text.len(), caret];
+	if let Some(sel) = &sel {
+		cuts.extend([sel.start, sel.end]);
+	}
+	for (r, _) in &spans {
+		cuts.extend([r.start, r.end]);
+	}
+	cuts.sort_unstable();
+	cuts.dedup();
+	let mut out = Vec::new();
+	for pair in cuts.windows(2) {
+		let (a, b) = (pair[0], pair[1]);
+		if a == caret {
+			out.push(Piece::Caret);
+		}
+		let covering = spans
+			.iter()
+			.filter(|(r, _)| r.start <= a && r.end >= b)
+			.map(|(_, d)| *d);
+		let mut s = String::new();
+		let mut fx = String::new();
+		for d in covering {
+			if !d.s.is_empty() {
+				if !s.is_empty() {
+					s.push(' ');
+				}
+				s.push_str(&d.s);
+			}
+			if !d.fx.is_empty() {
+				fx.clone_from(&d.fx);
+			}
+		}
+		let selected = sel.as_ref().is_some_and(|r| r.start <= a && r.end >= b);
+		if let Some(Piece::Text { range, s: ps, fx: pfx, selected: psel }) = out.last_mut()
+			&& *ps == s
+			&& *pfx == fx
+			&& *psel == selected
+		{
+			range.end = b;
+			continue;
+		}
+		out.push(Piece::Text { range: a..b, s, fx, selected });
+	}
+	if caret == text.len() {
+		out.push(Piece::Caret);
+	}
+	out
+}
+
+/// Splits the byte range `range` at the highlighter's token runs `syntax`
+/// (sorted, disjoint byte ranges of the whole text): each part with the
+/// token colouring it, `None` between runs.
+pub fn tokenize(
+	range: Range<usize>,
+	syntax: &[(Range<usize>, Token)],
+) -> Vec<(Range<usize>, Option<Token>)> {
+	let mut out = Vec::new();
+	let mut at = range.start;
+	let first = syntax.partition_point(|(r, _)| r.end <= range.start);
+	for (r, token) in &syntax[first..] {
+		if r.start >= range.end {
+			break;
+		}
+		let (start, end) = (r.start.max(at), r.end.min(range.end));
+		if start > at {
+			out.push((at..start, None));
+		}
+		out.push((start..end, Some(*token)));
+		at = end;
+	}
+	if at < range.end {
+		out.push((at..range.end, None));
+	}
+	out
+}
+
+/// The scroll offset that shows `[start, end)` of content `content` long in
+/// a viewport `view` long now scrolled to `scroll`: unchanged when it shows,
+/// else the least move, clamped to the scrollable range.
+pub fn reveal(start: f32, end: f32, scroll: f32, view: f32, content: f32) -> f32 {
+	let max = (content - view).max(0.0);
+	let to = if start < scroll {
+		start
+	} else if end > scroll + view {
+		end - view
+	} else {
+		scroll
+	};
+	to.clamp(0.0, max)
+}
+
+/// What the text element shows (compared before redrawing it).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Drawn {
+	/// The text.
+	text:        String,
+	/// Its pieces.
+	pieces:      Vec<Piece>,
+	/// Ghost suffix at the caret.
+	ghost:       String,
+	/// Placeholder (shown when the text is empty).
+	placeholder: String,
+	/// Prompt spans.
+	prompt:      Vec<Span>,
+	/// Highlighted token runs (byte ranges of `text`), when it is code.
+	syntax:      Vec<(Range<usize>, Token)>,
+}
+
+/// One line of an editor's code text.
+struct Line {
+	/// Its text.
+	text:  String,
+	/// Its highlighted spans (line byte ranges): the last that landed, so
+	/// an edited line keeps its colours until the new ones arrive.
+	spans: Option<Spans>,
+}
+
+/// A drawn editor or input.
+#[derive(Default)]
+struct Ed {
+	/// The scroller.
+	scroll:  Option<NodeId>,
+	/// The text flow.
+	text:    Option<NodeId>,
+	/// The caret beam.
+	caret:   Option<NodeId>,
+	/// The vim mode chip.
+	mode:    Option<NodeId>,
+	/// Content drawn.
+	drawn:   Option<Drawn>,
+	/// Mode label drawn.
+	shown:   Option<String>,
+	/// `maxLines` applied.
+	lines:   Option<usize>,
+	/// The text's grammar (`lang`).
+	grammar: Option<Grammar>,
+	/// The text's lines while it has a grammar.
+	code:    Vec<Line>,
+	/// The running highlight.
+	hl:      Option<Hl>,
+}
+
+impl Ed {
+	/// Takes `text` in `grammar`; starts a highlight when either changed and
+	/// returns its generation for [`poll`].
+	fn highlight(&mut self, text: &str, grammar: Option<Grammar>) -> Option<u64> {
+		if grammar != self.grammar {
+			self.code.clear();
+			self.hl = None;
+			self.grammar = grammar;
+		}
+		let grammar = self.grammar.clone()?;
+		let mut changed = false;
+		let mut n = 0;
+		for (i, t) in text.split('\n').enumerate() {
+			n = i + 1;
+			match self.code.get_mut(i) {
+				Some(l) if l.text == t => {},
+				Some(l) => {
+					t.clone_into(&mut l.text);
+					changed = true;
+				},
+				None => {
+					self.code.push(Line { text: t.to_owned(), spans: None });
+					changed = true;
+				},
+			}
+		}
+		if self.code.len() > n {
+			self.code.truncate(n);
+			changed = true;
+		}
+		if !changed {
+			return None;
+		}
+		let lines = self.code.iter().map(|l| l.text.clone()).collect();
+		let hl = Hl::start(grammar, [vec![lines], Vec::new()]);
+		let epoch = hl.generation();
+		self.hl = Some(hl);
+		Some(epoch)
+	}
+
+	/// The token runs over the whole text; stale spans that no longer fit
+	/// their line's characters are dropped.
+	fn syntax(&self) -> Vec<(Range<usize>, Token)> {
+		let mut out = Vec::new();
+		let mut at = 0;
+		for l in &self.code {
+			for (token, r) in l.spans.iter().flatten() {
+				if l.text.get(r.clone()).is_some_and(|s| !s.is_empty()) {
+					out.push((at + r.start..at + r.end, *token));
+				}
+			}
+			at += l.text.len() + 1;
+		}
+		out
+	}
+}
+
+impl Lit for Ed {
+	fn hl(&mut self) -> &mut Option<Hl> {
+		&mut self.hl
+	}
+
+	fn land<A: 'static>(&mut self, _ui: &mut Ui<A>, stream: usize, line: usize, spans: Spans) {
+		if let Some(l) = self.code.get_mut(line).filter(|_| stream == 0) {
+			l.spans = Some(spans);
+		}
+	}
+
+	fn settle<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let syntax = self.syntax();
+		let (Some(flow), Some(caret), Some(d)) = (self.text, self.caret, self.drawn.as_mut()) else {
+			return;
+		};
+		if d.syntax != syntax {
+			d.syntax = syntax;
+			draw(ui, flow, caret, d);
+		}
+	}
+}
+
+/// Builds or patches an `editor` or `input`.
+pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+	if !pass.props {
+		return;
+	}
+	let multi = node.kind() == Kind::Editor;
+	let focused = cx.doc().focus() == Some(node.id());
+	let ui = &mut *cx.ui;
+	let el = m.el;
+	if pass.first || m.get::<Ed>().is_none_or(|ed| ed.text.is_none()) {
+		build(ui, m);
+	}
+	let p = Props(node.props());
+	let text = node.text();
+	let readonly = p.flag("readonly");
+	let placeholder = p.str("placeholder").unwrap_or_default();
+	ui.toggle_class(el, "focused", focused);
+	ui.toggle_class(el, "readonly", readonly);
+	ui.toggle_class(el, "empty", text.is_empty());
+	ui.set_attr(el, "role", "textbox");
+	ui.set_attr(el, "aria-multiline", if multi { "true" } else { "false" });
+	if readonly {
+		ui.set_attr(el, "aria-readonly", "true");
+	} else {
+		ui.remove_attr(el, "aria-readonly");
+	}
+	if placeholder.is_empty() {
+		ui.remove_attr(el, "aria-placeholder");
+	} else {
+		ui.set_attr(el, "aria-placeholder", placeholder.to_owned());
+	}
+	// A name when the program sends no `aria`: the composer's placeholder is
+	// a rotating tip, so the editor is the message box; an input is named by
+	// its placeholder ("Summary"), else it is a picker's filter field.
+	if p.str("aria").is_none() {
+		let name = match (multi, placeholder) {
+			(true, _) => "Message",
+			(false, "") => "Search",
+			(false, ph) => ph,
+		};
+		ui.set_attr(el, "aria-label", name.to_owned());
+	}
+	let cursor = p.count("cursor").unwrap_or(usize::MAX);
+	let anchor = p.count("anchor");
+	let decor: Vec<Decor> = p.arr("decor").iter().filter_map(Decor::parse).collect();
+	let grammar = p
+		.str("lang")
+		.filter(|l| !l.is_empty())
+		.map(|l| Grammar::Name(l.to_owned()));
+	ui.toggle_class(el, "code", grammar.is_some());
+	let started = m.state::<Ed>().highlight(text, grammar);
+	let next = Drawn {
+		text:        text.to_owned(),
+		pieces:      pieces(text, cursor, anchor, &decor),
+		ghost:       p.str("ghost").unwrap_or_default().to_owned(),
+		placeholder: placeholder.to_owned(),
+		prompt:      p.text("prompt"),
+		syntax:      m.state::<Ed>().syntax(),
+	};
+	let mode = p.str("mode").filter(|s| !s.is_empty()).map(str::to_owned);
+	let lines = if multi {
+		p.count("maxLines").filter(|&n| n > 0)
+	} else {
+		None
+	};
+	let ed = m.state::<Ed>();
+	let (Some(scroll), Some(flow), Some(caret), Some(chip)) =
+		(ed.scroll, ed.text, ed.caret, ed.mode)
+	else {
+		return;
+	};
+	if ed.drawn.as_ref() != Some(&next) {
+		draw(ui, flow, caret, &next);
+		ed.drawn = Some(next);
+	}
+	if ed.shown != mode {
+		match &mode {
+			Some(label) => {
+				ui.set_text(chip, label);
+				ui.set_attr(chip, "data-mode", label.to_ascii_lowercase());
+				ui.set_attr(chip, "title", format!("Mode: {label}"));
+				// The caret's shape follows the mode (block in normal, beam in
+				// insert).
+				ui.set_attr(el, "data-mode", label.to_ascii_lowercase());
+			},
+			None => {
+				ui.remove_attr(chip, "data-mode");
+				ui.remove_attr(el, "data-mode");
+			},
+		}
+		ui.toggle_class(chip, "on", mode.is_some());
+		ed.shown = mode;
+	}
+	if ed.lines != lines {
+		match lines {
+			Some(n) => ui.set_style(scroll, format!("max-height:calc({n} * var(--sf-lh))").as_str()),
+			None => ui.set_style(scroll, ""),
+		}
+		ui.toggle_class(el, "capped", lines.is_some());
+		ed.lines = lines;
+	}
+	if let Some(epoch) = started {
+		poll::<A, Ed>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
+	}
+}
+
+/// Builds the retained elements into `m.el`.
+fn build<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
+	let scroll = ui.create(Tag::Div);
+	ui.add_class(scroll, "sf-ed-scroll");
+	let flow = ui.create(Tag::Div);
+	ui.add_class(flow, "sf-ed-text");
+	ui.append(scroll, flow);
+	ui.append(m.el, scroll);
+	let caret = ui.create(Tag::Span);
+	ui.add_class(caret, "sf-caret");
+	ui.set_attr(caret, "aria-hidden", "true");
+	let mode = ui.create(Tag::Span);
+	ui.add_class(mode, "sf-ed-mode");
+	ui.append(m.el, mode);
+	m.caret = Some(caret);
+	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
+	*m.state::<Ed>() = Ed {
+		scroll: Some(scroll),
+		text: Some(flow),
+		caret: Some(caret),
+		mode: Some(mode),
+		..Ed::default()
+	};
+}
+
+/// Redraws the text flow `flow` from `d`, re-inserting the retained `caret`.
+fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
+	if ui.parent(caret).is_some() {
+		ui.detach(caret);
+	}
+	ui.clear_children(flow);
+	if !d.prompt.is_empty() {
+		let prompt = ui.create(Tag::Span);
+		ui.add_class(prompt, "sf-ed-prompt");
+		text::append(ui, prompt, &d.prompt);
+		ui.append(flow, prompt);
+	}
+	for piece in &d.pieces {
+		match piece {
+			Piece::Caret => {
+				ui.append(flow, caret);
+				if !d.ghost.is_empty() {
+					let ghost = ui.create(Tag::Span);
+					ui.add_class(ghost, "sf-ed-ghost");
+					ui.append_text(ghost, &d.ghost);
+					ui.append(flow, ghost);
+				} else if d.text.is_empty() && !d.placeholder.is_empty() {
+					let ph = ui.create(Tag::Span);
+					ui.add_class(ph, "sf-ed-ph");
+					ui.append_text(ph, &d.placeholder);
+					ui.append(flow, ph);
+				}
+			},
+			Piece::Text { range, s, fx, selected } => {
+				let parent = if *selected {
+					let sel = ui.create(Tag::Span);
+					ui.add_class(sel, "sf-ed-sel");
+					ui.append(flow, sel);
+					sel
+				} else {
+					flow
+				};
+				for (part, token) in tokenize(range.clone(), &d.syntax) {
+					let span = Span {
+						t:    d.text[part].to_owned(),
+						s:    s.clone(),
+						fx:   fx.clone(),
+						href: None,
+					};
+					let into = match token {
+						Some(token) => {
+							let tk = ui.create(Tag::Span);
+							ui.add_class(tk, token.class());
+							ui.append(parent, tk);
+							tk
+						},
+						None => parent,
+					};
+					text::append(ui, into, std::slice::from_ref(&span));
+				}
+			},
+		}
+	}
+}
+
+/// Keeps the caret in view after layout: the caret line in an `editor`
+/// capped by `maxLines`, the caret column (with a cell of air) in an
+/// `input`.
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let multi = node.kind() == Kind::Editor;
+	let Some(ed) = m.get::<Ed>() else { return };
+	let (Some(scroll), Some(caret)) = (ed.scroll, ed.caret) else {
+		return;
+	};
+	if multi && ed.lines.is_none() {
+		return;
+	}
+	let ui = &mut *cx.ui;
+	if ui.parent(caret).is_none() {
+		return;
+	}
+	let (c, s) = (ui.rect(caret), ui.rect(scroll));
+	let at = ui.node(scroll).scroll;
+	let view = ui.client_size(scroll);
+	let content = ui.scroll_size(scroll);
+	if multi {
+		let top = c.y - s.y + at[1];
+		let y = reveal(top, top + c.h, at[1], view[1], content[1]);
+		ui.set_scroll(scroll, at[0], y);
+	} else {
+		let air = cx.env.cell.0;
+		let left = c.x - s.x + at[0];
+		let x = reveal(left - air, left + c.w + air, at[0], view[0], content[0]);
+		ui.set_scroll(scroll, x, at[1]);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn text_piece(range: Range<usize>, s: &str, selected: bool) -> Piece {
+		Piece::Text { range, s: s.to_owned(), fx: String::new(), selected }
+	}
+
+	fn decor(from: usize, to: usize, s: &str) -> Decor {
+		Decor { from, to, s: s.to_owned(), fx: String::new() }
+	}
+
+	#[test]
+	fn utf16_offsets_map_through_surrogate_pairs() {
+		// "a😀b": 😀 is 2 UTF-16 units and 4 bytes.
+		let t = "a😀b";
+		assert_eq!(utf16_to_byte(t, 0), 0);
+		assert_eq!(utf16_to_byte(t, 1), 1);
+		// Inside the pair rounds down to the emoji's start.
+		assert_eq!(utf16_to_byte(t, 2), 1);
+		assert_eq!(utf16_to_byte(t, 3), 5);
+		assert_eq!(utf16_to_byte(t, 4), 6);
+		assert_eq!(utf16_to_byte(t, 99), 6);
+		assert_eq!(utf16_to_char(t, 2), 1);
+		assert_eq!(utf16_to_char(t, 3), 2);
+		assert_eq!(utf16_to_char(t, 4), 3);
+		// BMP non-ASCII: one unit, several bytes.
+		assert_eq!(utf16_to_byte("é!", 1), 2);
+	}
+
+	#[test]
+	fn caret_alone_splits_plain_text() {
+		assert_eq!(pieces("abc", 1, None, &[]), vec![
+			text_piece(0..1, "", false),
+			Piece::Caret,
+			text_piece(1..3, "", false),
+		]);
+		assert_eq!(pieces("", 0, None, &[]), vec![Piece::Caret]);
+		assert_eq!(pieces("ab", 2, Some(2), &[]), vec![text_piece(0..2, "", false), Piece::Caret]);
+	}
+
+	#[test]
+	fn selection_runs_either_direction() {
+		let forward = pieces("hello", 4, Some(1), &[]);
+		assert_eq!(forward, vec![
+			text_piece(0..1, "", false),
+			text_piece(1..4, "", true),
+			Piece::Caret,
+			text_piece(4..5, "", false),
+		]);
+		let backward = pieces("hello", 1, Some(4), &[]);
+		assert_eq!(backward, vec![
+			text_piece(0..1, "", false),
+			Piece::Caret,
+			text_piece(1..4, "", true),
+			text_piece(4..5, "", false),
+		]);
+	}
+
+	#[test]
+	fn decorations_overlapping_selection_combine() {
+		// "@file rest": mention 0..5, selection 3..7, caret at 7.
+		let d = [decor(0, 5, "accent"), decor(4, 8, "mark")];
+		assert_eq!(pieces("@file rest", 7, Some(3), &d), vec![
+			text_piece(0..3, "accent", false),
+			text_piece(3..4, "accent", true),
+			text_piece(4..5, "accent mark", true),
+			text_piece(5..7, "mark", true),
+			Piece::Caret,
+			text_piece(7..8, "mark", false),
+			text_piece(8..10, "", false),
+		]);
+	}
+
+	#[test]
+	fn decorations_use_utf16_offsets() {
+		// "😀x": the decoration covers the emoji (units 0..2).
+		assert_eq!(pieces("😀x", 3, None, &[decor(0, 2, "em")]), vec![
+			text_piece(0..4, "em", false),
+			text_piece(4..5, "", false),
+			Piece::Caret,
+		]);
+		// Empty and out-of-range decorations are ignored or clamped.
+		assert_eq!(pieces("ab", 0, None, &[decor(1, 1, "em"), decor(1, 50, "dim")]), vec![
+			Piece::Caret,
+			text_piece(0..1, "", false),
+			text_piece(1..2, "dim", false),
+		]);
+	}
+
+	#[test]
+	fn tokenize_splits_pieces_at_token_runs() {
+		let syntax = [(0..3, Token::Keyword), (4..6, Token::String), (8..12, Token::Number)];
+		// A piece starting inside one run and ending inside another.
+		assert_eq!(tokenize(1..9, &syntax), vec![
+			(1..3, Some(Token::Keyword)),
+			(3..4, None),
+			(4..6, Some(Token::String)),
+			(6..8, None),
+			(8..9, Some(Token::Number)),
+		]);
+		// Between runs, and past the last one.
+		assert_eq!(tokenize(6..8, &syntax), vec![(6..8, None)]);
+		assert_eq!(tokenize(12..15, &syntax), vec![(12..15, None)]);
+		assert_eq!(tokenize(0..2, &[]), vec![(0..2, None)]);
+	}
+
+	#[test]
+	fn reveal_moves_least_and_clamps() {
+		// Visible: unchanged.
+		assert_eq!(reveal(20.0, 37.0, 0.0, 100.0, 300.0), 0.0);
+		// Below: bottom aligns.
+		assert_eq!(reveal(120.0, 137.0, 0.0, 100.0, 300.0), 37.0);
+		// Above: top aligns.
+		assert_eq!(reveal(10.0, 27.0, 50.0, 100.0, 300.0), 10.0);
+		// Clamped to the scrollable range.
+		assert_eq!(reveal(-5.0, 12.0, 50.0, 100.0, 300.0), 0.0);
+		assert_eq!(reveal(290.0, 320.0, 0.0, 100.0, 300.0), 200.0);
+	}
+}

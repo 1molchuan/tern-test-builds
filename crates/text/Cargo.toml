@@ -7,7 +7,7 @@ publish.workspace = true
 authors.workspace = true
 
 [features]
-# Pure-Rust font backend (skrifa + tiny-skia) on macOS too, instead of CoreText.
+# Pure-Rust font backend (skrifa + tiny-skia) on macOS and iOS too, instead of CoreText.
 portable = ["dep:tiny-skia"]
 
 [dependencies]
@@ -21,10 +21,12 @@ tiny-skia = { workspace = true, optional = true }
 unicode-linebreak.workspace = true
 unicode-segmentation.workspace = true
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
 tiny-skia.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
+# CoreText: the system's faces and fallback cascade (the emoji, symbol and
+# CJK fonts pages do not bundle).
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2-core-foundation.workspace = true
 objc2-core-graphics.workspace = true
 objc2-core-text.workspace = true

@@ -104,7 +104,7 @@ pub fn mount(app: &mut Kraken, parent: NodeId, name: &str, email: &str, class: &
 			let size = cx.content.w.min(cx.content.h);
 			let rect = gfx::Rect { x: cx.content.x, y: cx.content.y, w: size, h: size };
 			cx.scene
-				.image(rect, gfx::Radii::all(size / 2.0), image, 1.0);
+				.image(rect, gfx::Radii::all(size / 2.0), image, 1.0, gfx::Sampling::Linear);
 		})),
 	);
 	if app.avatars.images.borrow().contains_key(&key) {

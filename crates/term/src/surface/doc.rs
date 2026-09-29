@@ -1,0 +1,1136 @@
+//! A surface document: the node tree one TSP surface describes, and the op
+//! applier that edits it.
+//!
+//! Ops are validated and applied one by one, with exactly the semantics (and
+//! the error messages) of omp's reference applier
+//! (`packages/tui/src/native/apply.ts`); the conformance fixtures under
+//! `tests/fixtures/tsp` pin the two together. A rejected op is reported and
+//! skipped without affecting the rest of its frame. `settle` is recorded as a
+//! hint and never restricts later ops.
+//!
+//! Every change stamps the nodes it touches from one document-wide counter:
+//! [`Node::version`] when the node's own props, text or child list changed,
+//! [`Node::subtree`] on the node and every ancestor for any change at or
+//! below it, so a renderer diffs by comparing stamps it stored.
+
+use std::{collections::HashMap, sync::Arc};
+
+use serde_json::{Map, Value};
+
+/// Most nodes a surface holds; further `add`s are rejected (spec §16).
+pub(crate) const MAX_NODES: usize = 200_000;
+/// Deepest a node may sit below the root (spec §16).
+pub(crate) const MAX_DEPTH: usize = 64;
+/// Retention weight of a node besides its id and props: the map entry, the
+/// struct and the view state a renderer keeps for it.
+const NODE_OVERHEAD: usize = 160;
+
+/// Declares [`Kind`] with its wire names.
+macro_rules! kinds {
+	($($variant:ident = $name:literal: $doc:literal,)*) => {
+		/// A component kind of the TSP v1 vocabulary (`TSP_KINDS`).
+		#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+		pub enum Kind {
+			$(#[doc = $doc] $variant,)*
+		}
+
+		impl Kind {
+			/// Every kind, in vocabulary order (the `hello` reply lists them).
+			pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
+
+			/// The kind's wire name (`"card"`).
+			#[must_use]
+			pub const fn as_str(self) -> &'static str {
+				match self {
+					$(Self::$variant => $name,)*
+				}
+			}
+
+			/// The kind a wire name names, if it is in the vocabulary.
+			#[must_use]
+			pub fn parse(name: &str) -> Option<Self> {
+				match name {
+					$($name => Some(Self::$variant),)*
+					_ => None,
+				}
+			}
+		}
+	};
+}
+
+kinds! {
+	Col = "col": "Vertical stack.",
+	Row = "row": "Horizontal flex.",
+	Card = "card": "A rounded card with a header and a body.",
+	Section = "section": "A lighter disclosure group with no ring.",
+	Rule = "rule": "A divider hairline.",
+	Spacer = "spacer": "Vertical space.",
+	Text = "text": "Styled, wrapped, truncated text.",
+	Md = "md": "Markdown.",
+	Code = "code": "A highlighted code block.",
+	Diff = "diff": "A unified or split diff.",
+	Ansi = "ansi": "A mini terminal fed raw bytes.",
+	Math = "math": "TeX math.",
+	Image = "image": "An image from a blob.",
+	Kv = "kv": "An aligned key/value list.",
+	Table = "table": "A table.",
+	Tree = "tree": "A disclosure tree.",
+	Badge = "badge": "A pill chip.",
+	Kbd = "kbd": "Keycaps.",
+	Icon = "icon": "A named icon.",
+	Spinner = "spinner": "An activity indicator.",
+	Shimmer = "shimmer": "A shimmering label.",
+	Elapsed = "elapsed": "A live timer.",
+	Progress = "progress": "A progress bar.",
+	Rate = "rate": "A number easing between updates.",
+	List = "list": "A selectable list.",
+	Item = "item": "One list row.",
+	Tabs = "tabs": "A tab strip.",
+	Editor = "editor": "A multi-line input.",
+	Input = "input": "A single-line input.",
+	Status = "status": "A status bar strip.",
+	Seg = "seg": "A status bar segment.",
+	Overlay = "overlay": "A floating overlay under `layer`.",
+	Toast = "toast": "A transient notice.",
+	Rows = "rows": "Pre-rendered ANSI rows (migration fallback).",
+	Picker = "picker": "A data-first picker sheet; children are the preview.",
+	Prefs = "prefs": "A data-first settings window.",
+	Tool = "tool": "One tool call: a data head, one frame, a flattened body.",
+	Checklist = "checklist": "A todo list: full, dock HUD or reminder.",
+	Agent = "agent": "One subagent row with live status and stats.",
+	Chart = "chart": "Series data: a heatmap, bars or a sparkline.",
+	Meter = "meter": "A value as a bar, ring or block grid (context %, usage).",
+}
+
+impl Kind {
+	/// Whether the `text` and `splice` ops address this kind's primary text
+	/// (the `text` prop; `TSP_TEXT_KINDS`).
+	#[must_use]
+	pub const fn has_text(self) -> bool {
+		matches!(
+			self,
+			Self::Text
+				| Self::Md
+				| Self::Code
+				| Self::Ansi
+				| Self::Math
+				| Self::Editor
+				| Self::Input
+				| Self::Shimmer
+		)
+	}
+}
+
+/// One node of a surface document.
+#[derive(Clone, Debug)]
+pub struct Node {
+	/// Program-chosen id, unique in the surface.
+	id:       Arc<str>,
+	/// Component kind.
+	kind:     Kind,
+	/// Props, never holding `null`.
+	props:    Map<String, Value>,
+	/// Child ids in order.
+	children: Vec<Arc<str>>,
+	/// Parent id (`None` for the root).
+	parent:   Option<Arc<str>>,
+	/// Stamp of the last change to this node's own state.
+	version:  u64,
+	/// Stamp of the last change at or below this node.
+	subtree:  u64,
+	/// Whether a `settle` hint arrived with no later op on the subtree.
+	settled:  bool,
+	/// Surface clock (ms) when the `age` prop last arrived.
+	received: u64,
+	/// Retention weight of the node's own state (id, props, overhead).
+	weight:   usize,
+}
+
+impl Node {
+	/// The node's id.
+	#[must_use]
+	pub fn id(&self) -> &str {
+		&self.id
+	}
+
+	/// The component kind.
+	#[must_use]
+	pub const fn kind(&self) -> Kind {
+		self.kind
+	}
+
+	/// Every prop (`null` never appears: it deletes).
+	#[must_use]
+	pub const fn props(&self) -> &Map<String, Value> {
+		&self.props
+	}
+
+	/// One prop.
+	#[must_use]
+	pub fn prop(&self, key: &str) -> Option<&Value> {
+		self.props.get(key)
+	}
+
+	/// The primary text (the `text` prop when it is a string, else empty).
+	#[must_use]
+	pub fn text(&self) -> &str {
+		self
+			.props
+			.get("text")
+			.and_then(Value::as_str)
+			.unwrap_or_default()
+	}
+
+	/// Child ids, in order.
+	#[must_use]
+	pub fn children(&self) -> &[Arc<str>] {
+		&self.children
+	}
+
+	/// The parent's id (`None` for the root).
+	#[must_use]
+	pub fn parent(&self) -> Option<&str> {
+		self.parent.as_deref()
+	}
+
+	/// Stamp of the last change to the node's own props, text or child list.
+	#[must_use]
+	pub const fn version(&self) -> u64 {
+		self.version
+	}
+
+	/// Stamp of the last change at or below the node (child list changes
+	/// included); never older than [`Node::version`].
+	#[must_use]
+	pub const fn subtree(&self) -> u64 {
+		self.subtree
+	}
+
+	/// Whether the program hinted the subtree won't change soon (`settle`)
+	/// and no op touched it since.
+	#[must_use]
+	pub const fn settled(&self) -> bool {
+		self.settled
+	}
+
+	/// The `age` prop (an `elapsed` timer's milliseconds) advanced by the
+	/// surface clock time since it arrived; `None` without a numeric `age`.
+	#[must_use]
+	pub fn age_at(&self, now_ms: u64) -> Option<u64> {
+		let age = self.props.get("age").and_then(Value::as_f64)?;
+		let age = if age.is_finite() && age > 0.0 {
+			age.round()
+		} else {
+			0.0
+		};
+		// `as` saturates and `age` is a rounded non-negative finite value.
+		#[allow(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "rounded, clamped"
+		)]
+		let age = age as u64;
+		Some(age.saturating_add(now_ms.saturating_sub(self.received)))
+	}
+}
+
+/// Where a `reveal` op asks to scroll a node.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RevealAt {
+	/// The node's top at the viewport's top.
+	Start,
+	/// The node's bottom at the viewport's bottom.
+	End,
+	/// The least scrolling that shows the node.
+	#[default]
+	Nearest,
+}
+
+/// The latest `reveal` request of a surface.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reveal {
+	/// Increases with every request, so a renderer compares instead of
+	/// draining.
+	pub serial: u64,
+	/// The node to show.
+	pub id:     String,
+	/// Where to put it.
+	pub at:     RevealAt,
+}
+
+/// A surface document: the root (id = the surface's wire id, kind `col`)
+/// plus an id index.
+#[derive(Clone, Debug)]
+pub struct Document {
+	/// The root's id.
+	root:      Arc<str>,
+	/// Every node by id.
+	nodes:     HashMap<Arc<str>, Node>,
+	/// The focused node.
+	focus:     Option<Arc<str>>,
+	/// Whether a `suspend` op is in force.
+	suspended: bool,
+	/// The stamp counter.
+	stamp:     u64,
+	/// Stamp of the last change anywhere (focus included).
+	version:   u64,
+	/// Nodes with `settled` set.
+	settled:   usize,
+	/// Sum of the nodes' retention weights.
+	weight:    usize,
+	/// The latest reveal request.
+	reveal:    Option<Reveal>,
+}
+
+impl Document {
+	/// An empty document for surface `id`.
+	pub(crate) fn new(id: &str) -> Self {
+		let root: Arc<str> = Arc::from(id);
+		let mut node = Node {
+			id:       Arc::clone(&root),
+			kind:     Kind::Col,
+			props:    Map::new(),
+			children: Vec::new(),
+			parent:   None,
+			version:  1,
+			subtree:  1,
+			settled:  false,
+			received: 0,
+			weight:   0,
+		};
+		node.weight = weight_of(&node);
+		let weight = node.weight;
+		let mut nodes = HashMap::new();
+		nodes.insert(Arc::clone(&root), node);
+		Self {
+			root,
+			nodes,
+			focus: None,
+			suspended: false,
+			stamp: 1,
+			version: 1,
+			settled: 0,
+			weight,
+			reveal: None,
+		}
+	}
+
+	/// The root node.
+	#[must_use]
+	pub fn root(&self) -> &Node {
+		&self.nodes[&self.root]
+	}
+
+	/// A node by id.
+	#[must_use]
+	pub fn get(&self, id: &str) -> Option<&Node> {
+		self.nodes.get(id)
+	}
+
+	/// The children of `node`, in order.
+	pub fn children<'a>(&'a self, node: &'a Node) -> impl Iterator<Item = &'a Node> + 'a {
+		node.children.iter().filter_map(|id| self.nodes.get(id))
+	}
+
+	/// The node that owns the caret and IME, if any.
+	#[must_use]
+	pub fn focus(&self) -> Option<&str> {
+		self.focus.as_deref()
+	}
+
+	/// Whether a `suspend` op is in force.
+	#[must_use]
+	pub const fn suspended(&self) -> bool {
+		self.suspended
+	}
+
+	/// Nodes, the root included.
+	#[must_use]
+	pub fn len(&self) -> usize {
+		self.nodes.len()
+	}
+
+	/// Whether the document holds only its root.
+	#[must_use]
+	pub fn is_empty(&self) -> bool {
+		self.nodes.len() == 1
+	}
+
+	/// Stamp of the last change anywhere in the document (focus included).
+	#[must_use]
+	pub const fn version(&self) -> u64 {
+		self.version
+	}
+
+	/// The latest `reveal` request.
+	#[must_use]
+	pub const fn reveal(&self) -> Option<&Reveal> {
+		self.reveal.as_ref()
+	}
+
+	/// The primary text of node `id`.
+	#[must_use]
+	pub fn node_text(&self, id: &str) -> Option<&str> {
+		self.nodes.get(id)?.props.get("text")?.as_str()
+	}
+
+	/// The text of the `main` region in document order, one line per leaf
+	/// that has any (its primary `text`, else its `spans`' text), for find
+	/// and copy.
+	#[must_use]
+	pub fn text(&self) -> String {
+		let mut out = String::new();
+		if let Some(main) = self.nodes.get("main") {
+			self.collect_text(main, &mut out);
+		}
+		out
+	}
+
+	/// Appends the text of `node`'s subtree to `out`.
+	fn collect_text(&self, node: &Node, out: &mut String) {
+		let before = out.len();
+		if let Some(text) = node.props.get("text").and_then(Value::as_str) {
+			out.push_str(text);
+		} else if let Some(spans) = node.props.get("spans").and_then(Value::as_array) {
+			for span in spans {
+				if let Some(t) = span.get("t").and_then(Value::as_str) {
+					out.push_str(t);
+				}
+			}
+		}
+		if out.len() > before && !out.ends_with('\n') {
+			out.push('\n');
+		}
+		for child in self.children(node) {
+			self.collect_text(child, out);
+		}
+	}
+
+	/// The whole document (root included) in wire form, the reference
+	/// applier's `snapshot()`: `{id, k, p?, c?}` with empty props and
+	/// children left out.
+	#[must_use]
+	pub fn to_wire(&self) -> Value {
+		self.export(self.root())
+	}
+
+	/// One subtree in wire form, `None` for an unknown id.
+	#[must_use]
+	pub fn subtree_wire(&self, id: &str) -> Option<Value> {
+		self.nodes.get(id).map(|node| self.export(node))
+	}
+
+	/// `node` and its subtree in wire form.
+	fn export(&self, node: &Node) -> Value {
+		let mut out = Map::new();
+		out.insert("id".into(), Value::String(node.id.to_string()));
+		out.insert("k".into(), Value::String(node.kind.as_str().into()));
+		if !node.props.is_empty() {
+			out.insert("p".into(), Value::Object(node.props.clone()));
+		}
+		if !node.children.is_empty() {
+			out.insert(
+				"c".into(),
+				self
+					.children(node)
+					.map(|child| self.export(child))
+					.collect(),
+			);
+		}
+		Value::Object(out)
+	}
+
+	/// Ids of settled nodes in document order (for snapshots).
+	pub(crate) fn settled_ids(&self) -> Vec<Arc<str>> {
+		let mut out = Vec::new();
+		if self.settled > 0 {
+			self.walk(self.root(), &mut |node| {
+				if node.settled {
+					out.push(Arc::clone(&node.id));
+				}
+			});
+		}
+		out
+	}
+
+	/// Calls `f` on `node` and its subtree in document order.
+	pub(crate) fn walk<'a>(&'a self, node: &'a Node, f: &mut impl FnMut(&'a Node)) {
+		f(node);
+		for child in self.children(node) {
+			self.walk(child, f);
+		}
+	}
+
+	/// Every node, in no particular order.
+	pub(crate) fn nodes(&self) -> impl Iterator<Item = &Node> {
+		self.nodes.values()
+	}
+
+	/// Moves every arrival time `delta` ms later (the host clock's epoch was
+	/// set after they arrived).
+	pub(crate) fn rebase_clock(&mut self, delta: u64) {
+		for node in self.nodes.values_mut() {
+			node.received = node.received.saturating_add(delta);
+		}
+	}
+
+	/// The retention weight of the whole document.
+	pub(crate) const fn weight(&self) -> usize {
+		self.weight
+	}
+
+	/// Panics unless the index, the parent links, the child lists and the
+	/// running counters agree.
+	#[cfg(test)]
+	pub(crate) fn check(&self) {
+		let mut reached = 0;
+		self.walk(self.root(), &mut |node| {
+			reached += 1;
+			for child in &node.children {
+				assert_eq!(self.nodes[child].parent.as_deref(), Some(node.id()), "parent of {child}");
+			}
+			assert!(node.subtree >= node.version, "{} stamps", node.id);
+		});
+		assert_eq!(reached, self.nodes.len(), "every node is reachable from the root");
+		assert_eq!(self.weight, self.nodes.values().map(|n| n.weight).sum::<usize>());
+		assert_eq!(self.settled, self.nodes.values().filter(|n| n.settled).count());
+		if let Some(focus) = &self.focus {
+			assert!(self.nodes.contains_key(focus), "focus {focus} exists");
+		}
+	}
+
+	/// `x keep:true`: drops the live-only regions (`dock`, `layer`) and the
+	/// focus; `main` stays.
+	pub(crate) fn close(&mut self) {
+		for region in ["dock", "layer"] {
+			let is_region = self
+				.nodes
+				.get(region)
+				.is_some_and(|n| n.parent.as_deref() == Some(&*self.root));
+			if is_region {
+				let root = Arc::clone(&self.root);
+				self.detach(region, &root);
+				self.unregister(region);
+				self.touch(&root);
+			}
+		}
+		if self.focus.take().is_some() {
+			self.bump_doc();
+		}
+	}
+
+	/// Evicts the oldest settled child of `main` (retention), returning its
+	/// id, or `None` when none is settled.
+	pub(crate) fn evict_settled(&mut self) -> Option<Arc<str>> {
+		let main = self.nodes.get("main")?;
+		let victim = main
+			.children
+			.iter()
+			.find(|id| self.nodes.get(*id).is_some_and(|n| n.settled))
+			.cloned()?;
+		let main_id = Arc::clone(&main.id);
+		self.detach(&victim, &main_id);
+		self.unregister(&victim);
+		self.touch(&main_id);
+		Some(victim)
+	}
+
+	/// Applies a frame's ops one by one; returns the rejected ones as
+	/// `(op index, message)`. `now` is the surface clock (for `age` props).
+	pub(crate) fn apply_frame(&mut self, ops: &[Value], now: u64) -> Vec<(usize, String)> {
+		let mut errors = Vec::new();
+		for (i, op) in ops.iter().enumerate() {
+			if let Err(msg) = self.apply(op, now) {
+				errors.push((i, msg));
+			}
+		}
+		errors
+	}
+
+	/// Applies one op.
+	fn apply(&mut self, op: &Value, now: u64) -> Result<(), String> {
+		let args: &[Value] = op.as_array().map_or(&[], Vec::as_slice);
+		let arg = |i: usize| args.get(i);
+		let name = match op {
+			Value::Array(items) => items.first().and_then(Value::as_str),
+			_ => None,
+		};
+		match name {
+			Some("add") => self.op_add(arg(1), arg(2), arg(3), arg(4), now),
+			Some("set") => {
+				let id = self.node_id(arg(1))?;
+				let Some(props) = arg(2).and_then(Value::as_object) else {
+					return Err("set props must be an object".into());
+				};
+				let node = self.nodes.get_mut(&id).expect("looked up");
+				for (key, value) in props {
+					if value.is_null() {
+						node.props.shift_remove(key);
+					} else {
+						node.props.insert(key.clone(), value.clone());
+						if key == "age" {
+							node.received = now;
+						}
+					}
+				}
+				self.reweigh(&id);
+				self.unsettle(&id);
+				self.touch(&id);
+				Ok(())
+			},
+			Some("text") => {
+				let id = self.text_node(arg(1))?;
+				let Some(text) = arg(3).and_then(Value::as_str) else {
+					return Err("text must be a string".into());
+				};
+				let node = self.nodes.get_mut(&id).expect("looked up");
+				match arg(2).and_then(Value::as_str) {
+					Some("append") => match node.props.get_mut("text") {
+						Some(Value::String(current)) => current.push_str(text),
+						_ => {
+							node.props.insert("text".into(), Value::String(text.into()));
+						},
+					},
+					Some("replace") => {
+						node.props.insert("text".into(), Value::String(text.into()));
+					},
+					_ => return Err(format!("unknown text mode {}", js_str(arg(2)))),
+				}
+				self.reweigh(&id);
+				self.unsettle(&id);
+				self.touch(&id);
+				Ok(())
+			},
+			Some("splice") => {
+				let id = self.text_node(arg(1))?;
+				let node = self.nodes.get_mut(&id).expect("looked up");
+				let current = node
+					.props
+					.get("text")
+					.and_then(Value::as_str)
+					.unwrap_or_default();
+				let units = current.encode_utf16().count();
+				let (at, del) = (js_int(arg(2)), js_int(arg(3)));
+				let range = match (at, del) {
+					(Some(at), Some(del))
+						if at >= 0
+							&& del >= 0 && at
+							.checked_add(del)
+							.is_some_and(|end| end <= i64::try_from(units).unwrap_or(i64::MAX)) =>
+					{
+						usize::try_from(at).ok().zip(usize::try_from(del).ok())
+					},
+					_ => None,
+				};
+				let Some((at, del)) = range else {
+					return Err(format!(
+						"splice range {}+{} outside text of length {units}",
+						js_str(arg(2)),
+						js_str(arg(3))
+					));
+				};
+				let (Some(start), Some(end)) =
+					(utf16_to_byte(current, at), utf16_to_byte(current, at + del))
+				else {
+					return Err(format!("splice range {at}+{del} splits a surrogate pair"));
+				};
+				let insert = js_str(arg(4));
+				let mut next = String::with_capacity(current.len() - (end - start) + insert.len());
+				next.push_str(&current[..start]);
+				next.push_str(&insert);
+				next.push_str(&current[end..]);
+				node.props.insert("text".into(), Value::String(next));
+				self.reweigh(&id);
+				self.unsettle(&id);
+				self.touch(&id);
+				Ok(())
+			},
+			Some("move") => self.op_move(arg(1), arg(2), arg(3)),
+			Some("del") => {
+				let id = self.node_id(arg(1))?;
+				if id == self.root {
+					return Err("cannot delete the root".into());
+				}
+				let parent = self.nodes[&id].parent.clone().expect("not the root");
+				self.detach(&id, &parent);
+				self.unregister(&id);
+				self.unsettle(&parent);
+				self.touch(&parent);
+				Ok(())
+			},
+			Some("settle") => {
+				let id = self.node_id(arg(1))?;
+				let node = self.nodes.get_mut(&id).expect("looked up");
+				if !node.settled {
+					node.settled = true;
+					self.settled += 1;
+				}
+				self.touch(&id);
+				Ok(())
+			},
+			Some("focus") => {
+				let target = arg(1);
+				let focus = if target.is_some_and(Value::is_null) {
+					None
+				} else {
+					Some(self.node_id(target)?)
+				};
+				if focus != self.focus {
+					self.focus = focus;
+					self.bump_doc();
+				}
+				Ok(())
+			},
+			Some("reveal") => {
+				let id = self.node_id(arg(1))?;
+				let at = match arg(2).and_then(Value::as_str) {
+					Some("start") => RevealAt::Start,
+					Some("end") => RevealAt::End,
+					_ => RevealAt::Nearest,
+				};
+				let serial = self.reveal.as_ref().map_or(1, |r| r.serial + 1);
+				self.reveal = Some(Reveal { serial, id: id.to_string(), at });
+				self.bump_doc();
+				Ok(())
+			},
+			Some("suspend") => {
+				self.suspended = true;
+				self.bump_doc();
+				Ok(())
+			},
+			Some("resume") => {
+				self.suspended = false;
+				self.bump_doc();
+				Ok(())
+			},
+			_ => {
+				let first = match op {
+					Value::Array(items) => js_str(items.first()),
+					Value::String(s) => s
+						.chars()
+						.next()
+						.map_or_else(|| "undefined".into(), String::from),
+					_ => "undefined".into(),
+				};
+				Err(format!("unknown op {first}"))
+			},
+		}
+	}
+
+	/// `["add", id, parent, before, node]`.
+	fn op_add(
+		&mut self,
+		id: Option<&Value>,
+		parent: Option<&Value>,
+		before: Option<&Value>,
+		wire: Option<&Value>,
+		now: u64,
+	) -> Result<(), String> {
+		let wire_id = wire.and_then(Value::as_object).and_then(|o| o.get("id"));
+		if !js_strict_eq(wire_id, id) {
+			return Err(format!("add id {} does not match node id {}", js_str(id), js_str(wire_id)));
+		}
+		let parent = self.node_id(parent)?;
+		let index = self.insert_index(&parent, before)?;
+		let depth = self.depth(&parent) + 1;
+		let mut built = Vec::new();
+		let mut seen = std::collections::HashSet::new();
+		let wire = wire.unwrap_or(&Value::Null);
+		self.build(wire, &parent, depth, &mut seen, &mut built, now)?;
+		let top = Arc::clone(&built[0].id);
+		self
+			.nodes
+			.get_mut(&parent)
+			.expect("looked up")
+			.children
+			.insert(index, Arc::clone(&top));
+		self.stamp += 1;
+		let stamp = self.stamp;
+		for mut node in built {
+			node.version = stamp;
+			node.subtree = stamp;
+			self.weight += node.weight;
+			self.nodes.insert(Arc::clone(&node.id), node);
+		}
+		self.unsettle(&parent);
+		self.touch(&parent);
+		Ok(())
+	}
+
+	/// `["move", id, parent, before]`.
+	fn op_move(
+		&mut self,
+		id: Option<&Value>,
+		parent: Option<&Value>,
+		before: Option<&Value>,
+	) -> Result<(), String> {
+		let node = self.node_id(id)?;
+		if node == self.root {
+			return Err("cannot move the root".into());
+		}
+		let target = self.node_id(parent)?;
+		let mut at = Some(Arc::clone(&target));
+		while let Some(current) = at.take() {
+			if current == node {
+				return Err(format!("cannot move {} into its own subtree", js_str(id)));
+			}
+			at.clone_from(&self.nodes[&current].parent);
+		}
+		if js_strict_eq(before, id) {
+			return Err("move before itself".into());
+		}
+		if !before.is_some_and(Value::is_null) {
+			let sibling_parent = before
+				.and_then(Value::as_str)
+				.and_then(|b| self.nodes.get(b))
+				.and_then(|n| n.parent.as_deref());
+			if sibling_parent != Some(&*target) {
+				return Err(format!("{} is not a child of {}", js_str(before), js_str(parent)));
+			}
+		}
+		if self.depth(&target) + 1 + self.height(&node, MAX_DEPTH) > MAX_DEPTH {
+			return Err(format!("move of {node} exceeds the depth limit ({MAX_DEPTH})"));
+		}
+		let old = self.nodes[&node].parent.clone().expect("not the root");
+		self.detach(&node, &old);
+		let index = self.insert_index(&target, before).expect("validated above");
+		self
+			.nodes
+			.get_mut(&target)
+			.expect("looked up")
+			.children
+			.insert(index, Arc::clone(&node));
+		self.nodes.get_mut(&node).expect("looked up").parent = Some(Arc::clone(&target));
+		self.unsettle(&old);
+		self.unsettle(&node);
+		self.touch(&old);
+		self.touch(&target);
+		self.touch(&node);
+		Ok(())
+	}
+
+	/// Validates the wire subtree `wire` and appends its nodes (parents
+	/// first) to `out`; nothing is registered.
+	fn build(
+		&self,
+		wire: &Value,
+		parent: &Arc<str>,
+		depth: usize,
+		seen: &mut std::collections::HashSet<Arc<str>>,
+		out: &mut Vec<Node>,
+		now: u64,
+	) -> Result<(), String> {
+		let object = wire.as_object();
+		let field = |key: &str| object.and_then(|o| o.get(key));
+		let id = match field("id") {
+			Some(Value::String(id)) if !id.is_empty() => id.as_str(),
+			_ => return Err("node without id".into()),
+		};
+		let Some(kind) = field("k").and_then(Value::as_str).and_then(Kind::parse) else {
+			return Err(format!("unknown kind {}", js_str(field("k"))));
+		};
+		if self.nodes.contains_key(id) || seen.contains(id) {
+			return Err(format!("duplicate id {id}"));
+		}
+		if self.nodes.len() + out.len() >= MAX_NODES {
+			return Err(format!("surface node limit ({MAX_NODES}) reached"));
+		}
+		if depth > MAX_DEPTH {
+			return Err(format!("{id} exceeds the depth limit ({MAX_DEPTH})"));
+		}
+		let id: Arc<str> = Arc::from(id);
+		seen.insert(Arc::clone(&id));
+		let mut props = Map::new();
+		let mut received = 0;
+		if let Some(Value::Object(p)) = field("p") {
+			for (key, value) in p {
+				if !value.is_null() {
+					props.insert(key.clone(), value.clone());
+				}
+			}
+			if props.contains_key("age") {
+				received = now;
+			}
+		}
+		let slot = out.len();
+		out.push(Node {
+			id: Arc::clone(&id),
+			kind,
+			props,
+			children: Vec::new(),
+			parent: Some(Arc::clone(parent)),
+			version: 0,
+			subtree: 0,
+			settled: false,
+			received,
+			weight: 0,
+		});
+		out[slot].weight = weight_of(&out[slot]);
+		match field("c") {
+			None | Some(Value::Null | Value::Bool(false)) => {},
+			Some(Value::Array(children)) => {
+				for child in children {
+					let child_slot = out.len();
+					self.build(child, &id, depth + 1, seen, out, now)?;
+					let child_id = Arc::clone(&out[child_slot].id);
+					out[slot].children.push(child_id);
+				}
+			},
+			Some(Value::String(s)) if s.is_empty() => {},
+			Some(Value::Number(n)) if n.as_f64() == Some(0.0) => {},
+			Some(_) => return Err("node without id".into()),
+		}
+		Ok(())
+	}
+
+	/// The id of the node an op names, or the reference applier's
+	/// `unknown id` error.
+	fn node_id(&self, id: Option<&Value>) -> Result<Arc<str>, String> {
+		id.and_then(Value::as_str)
+			.and_then(|id| self.nodes.get_key_value(id))
+			.map(|(key, _)| Arc::clone(key))
+			.ok_or_else(|| format!("unknown id {}", js_str(id)))
+	}
+
+	/// [`Document::node_id`] for a node with primary text.
+	fn text_node(&self, id: Option<&Value>) -> Result<Arc<str>, String> {
+		let key = self.node_id(id)?;
+		let kind = self.nodes[&key].kind;
+		if !kind.has_text() {
+			return Err(format!("{key} ({}) has no primary text", kind.as_str()));
+		}
+		Ok(key)
+	}
+
+	/// Where a child inserted before `before` goes in `parent`.
+	fn insert_index(&self, parent: &Arc<str>, before: Option<&Value>) -> Result<usize, String> {
+		if before.is_some_and(Value::is_null) {
+			return Ok(self.nodes[parent].children.len());
+		}
+		let sibling = before
+			.and_then(Value::as_str)
+			.and_then(|b| self.nodes.get(b));
+		match sibling {
+			Some(sibling) if sibling.parent.as_deref() == Some(&**parent) => Ok(self.nodes[parent]
+				.children
+				.iter()
+				.position(|c| *c == sibling.id)
+				.expect("a child of its parent")),
+			_ => Err(format!("{} is not a child of {parent}", js_str(before))),
+		}
+	}
+
+	/// How far below the root `id` sits (the root is 0).
+	fn depth(&self, id: &str) -> usize {
+		let mut depth = 0;
+		let mut at = self.nodes.get(id).and_then(|n| n.parent.clone());
+		while let Some(parent) = at {
+			depth += 1;
+			at = self.nodes.get(&parent).and_then(|n| n.parent.clone());
+		}
+		depth
+	}
+
+	/// Levels in `id`'s subtree (1 for a leaf), counting no further than
+	/// `limit + 1`.
+	fn height(&self, id: &str, limit: usize) -> usize {
+		let Some(node) = self.nodes.get(id) else {
+			return 0;
+		};
+		if limit == 0 {
+			return 1;
+		}
+		1 + node
+			.children
+			.iter()
+			.map(|c| self.height(c, limit - 1))
+			.max()
+			.unwrap_or(0)
+	}
+
+	/// Takes `id` out of `parent`'s child list.
+	fn detach(&mut self, id: &str, parent: &str) {
+		if let Some(parent) = self.nodes.get_mut(parent)
+			&& let Some(at) = parent.children.iter().position(|c| &**c == id)
+		{
+			parent.children.remove(at);
+		}
+	}
+
+	/// Drops `id` and its subtree from the index (settle hints and focus
+	/// with them).
+	fn unregister(&mut self, id: &str) {
+		let Some(node) = self.nodes.remove(id) else {
+			return;
+		};
+		self.weight -= node.weight;
+		if node.settled {
+			self.settled -= 1;
+		}
+		if self.focus.as_deref() == Some(id) {
+			self.focus = None;
+		}
+		for child in &node.children {
+			self.unregister(child);
+		}
+	}
+
+	/// Clears the settle hint of `id` and every ancestor.
+	fn unsettle(&mut self, id: &str) {
+		if self.settled == 0 {
+			return;
+		}
+		let mut at: Option<Arc<str>> = self.nodes.get_key_value(id).map(|(k, _)| Arc::clone(k));
+		while let Some(current) = at.take() {
+			let node = self.nodes.get_mut(&current).expect("an indexed ancestor");
+			if node.settled {
+				node.settled = false;
+				self.settled -= 1;
+			}
+			at.clone_from(&node.parent);
+		}
+	}
+
+	/// Stamps `id`'s version and the subtree stamp of it and its ancestors.
+	fn touch(&mut self, id: &str) {
+		self.stamp += 1;
+		let stamp = self.stamp;
+		self.version = stamp;
+		let Some(node) = self.nodes.get_mut(id) else {
+			return;
+		};
+		node.version = stamp;
+		node.subtree = stamp;
+		let mut at = node.parent.clone();
+		while let Some(current) = at.take() {
+			let node = self.nodes.get_mut(&current).expect("an indexed ancestor");
+			node.subtree = stamp;
+			at.clone_from(&node.parent);
+		}
+	}
+
+	/// Stamps the document for a change outside the nodes (focus, reveal,
+	/// suspension).
+	const fn bump_doc(&mut self) {
+		self.stamp += 1;
+		self.version = self.stamp;
+	}
+
+	/// Recomputes `id`'s retention weight after its props changed.
+	fn reweigh(&mut self, id: &str) {
+		let node = self.nodes.get_mut(id).expect("looked up");
+		let weight = weight_of(node);
+		self.weight = self.weight - node.weight + weight;
+		node.weight = weight;
+	}
+}
+
+/// The retention weight of a node's own state.
+fn weight_of(node: &Node) -> usize {
+	NODE_OVERHEAD
+		+ node.id.len()
+		+ node
+			.props
+			.iter()
+			.map(|(k, v)| k.len() + value_weight(v))
+			.sum::<usize>()
+}
+
+/// Bytes a JSON value takes, roughly.
+fn value_weight(value: &Value) -> usize {
+	match value {
+		Value::Null | Value::Bool(_) | Value::Number(_) => 16,
+		Value::String(s) => 24 + s.len(),
+		Value::Array(items) => 24 + items.iter().map(value_weight).sum::<usize>(),
+		Value::Object(map) => {
+			48 + map
+				.iter()
+				.map(|(k, v)| 24 + k.len() + value_weight(v))
+				.sum::<usize>()
+		},
+	}
+}
+
+/// The byte offset of UTF-16 offset `units` in `text`, `None` inside a
+/// surrogate pair.
+fn utf16_to_byte(text: &str, units: usize) -> Option<usize> {
+	let mut seen = 0;
+	for (byte, ch) in text.char_indices() {
+		if seen == units {
+			return Some(byte);
+		}
+		seen += ch.len_utf16();
+		if seen > units {
+			return None;
+		}
+	}
+	(seen == units).then_some(text.len())
+}
+
+/// JavaScript's `String(value)` for a JSON value, `"undefined"` for a
+/// missing one: the reference applier interpolates op arguments this way.
+pub(crate) fn js_str(value: Option<&Value>) -> String {
+	match value {
+		None => "undefined".into(),
+		Some(Value::Null) => "null".into(),
+		Some(Value::Bool(b)) => b.to_string(),
+		Some(Value::Number(n)) => js_number(n),
+		Some(Value::String(s)) => s.clone(),
+		Some(Value::Array(items)) => items
+			.iter()
+			.map(|item| {
+				if item.is_null() {
+					String::new()
+				} else {
+					js_str(Some(item))
+				}
+			})
+			.collect::<Vec<_>>()
+			.join(","),
+		Some(Value::Object(_)) => "[object Object]".into(),
+	}
+}
+
+/// A JSON number as JavaScript prints it (`5`, not `5.0`).
+fn js_number(n: &serde_json::Number) -> String {
+	if let Some(i) = n.as_i64() {
+		return i.to_string();
+	}
+	if let Some(u) = n.as_u64() {
+		return u.to_string();
+	}
+	let f = n.as_f64().unwrap_or(f64::NAN);
+	if f.fract() == 0.0 && f.abs() < 1e21 {
+		format!("{f:.0}")
+	} else {
+		f.to_string()
+	}
+}
+
+/// A JSON number that is an integer (`Number.isInteger`), as `i64`.
+fn js_int(value: Option<&Value>) -> Option<i64> {
+	let n = value?.as_number()?;
+	if let Some(i) = n.as_i64() {
+		return Some(i);
+	}
+	let f = n.as_f64()?;
+	if f.fract() != 0.0 || !f.is_finite() {
+		return None;
+	}
+	// Out-of-range integers can't address any text: saturate.
+	#[allow(clippy::cast_possible_truncation, reason = "integral, saturating")]
+	Some(f as i64)
+}
+
+/// JavaScript's `===` between two JSON values (objects and arrays are
+/// never equal, having no shared identity).
+fn js_strict_eq(a: Option<&Value>, b: Option<&Value>) -> bool {
+	match (a, b) {
+		(None, None) => true,
+		(Some(Value::Null), Some(Value::Null)) => true,
+		(Some(Value::Bool(a)), Some(Value::Bool(b))) => a == b,
+		(Some(Value::Number(a)), Some(Value::Number(b))) => a.as_f64() == b.as_f64(),
+		(Some(Value::String(a)), Some(Value::String(b))) => a == b,
+		_ => false,
+	}
+}

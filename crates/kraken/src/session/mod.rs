@@ -141,12 +141,16 @@ pub struct Session {
 	created:      Arc<Mutex<Vec<Created>>>,
 	/// Next tab id.
 	next_tab:     u64,
+	/// Nothing persists: settings are never saved, snapshots never cached
+	/// (headless sessions).
+	ephemeral:    bool,
 }
 
 impl Session {
 	/// Starts with `settings`: opens `open` (a directory from the command
-	/// line) or else the remembered tabs, or one welcome tab.
-	pub fn new(settings: Settings, waker: Waker, open: Option<&Path>) -> Self {
+	/// line) or else the remembered tabs, or one welcome tab. An `ephemeral`
+	/// session never saves its settings or caches snapshots.
+	pub fn new(settings: Settings, waker: Waker, open: Option<&Path>, ephemeral: bool) -> Self {
 		let ai = Ai::spawn(settings.ai_config(), waker.callback());
 		let mut session = Self {
 			settings,
@@ -160,6 +164,7 @@ impl Session {
 			ai_tickets: Vec::new(),
 			created: Arc::new(Mutex::new(Vec::new())),
 			next_tab: 1,
+			ephemeral,
 		};
 		let remembered = if session.settings.remember_tabs {
 			session.settings.tabs.clone()
@@ -243,7 +248,7 @@ impl Session {
 			self.touch();
 			return Ok(());
 		}
-		let cache = crate::settings::cache_dir();
+		let cache = (!self.ephemeral).then(crate::settings::cache_dir).flatten();
 		let mut repo = RepoSession::open(root.clone(), config, cache, &self.waker);
 		repo.limit = self.settings.commit_limit();
 		repo.whitespace = self.settings.diff_whitespace;
@@ -331,8 +336,11 @@ impl Session {
 		self.save_quietly();
 	}
 
-	/// Saves the settings, noting a failure.
+	/// Saves the settings (unless ephemeral), noting a failure.
 	fn save_quietly(&mut self) {
+		if self.ephemeral {
+			return;
+		}
 		if let Err(error) = self.settings.save() {
 			self
 				.notes
@@ -468,7 +476,7 @@ impl Session {
 		let cwd = self
 			.repo()
 			.map(|r| r.root.clone())
-			.or_else(home_dir)
+			.or_else(stencil_platform::user::home)
 			.unwrap_or_else(|| PathBuf::from("/"));
 		let wake = self.waker.callback();
 		let tab = &mut self.tabs[self.active];
@@ -671,9 +679,4 @@ fn ai_task(repo: &RepoSession, scope: &Scope, patch: String) -> Option<AiTask> {
 		(AiAsk::Compose, Scope::Staged) => Some(AiTask::Compose { patch }),
 		_ => None,
 	}
-}
-
-/// The user's home directory.
-fn home_dir() -> Option<PathBuf> {
-	std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }

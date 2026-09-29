@@ -60,10 +60,10 @@ mod ui;
 /// `name`) are the app's identity (`App::ID`, `App::DISPLAY_NAME`), set
 /// before anything else runs; `associations = crate::associations` (a
 /// `fn() -> Associations`) declares its URL schemes and file types
-/// (`App::ASSOCIATIONS`: `register`, `bundle`, `System::register_associations`).
-/// The bare `single_instance` flag makes the window mode single-instance
-/// under the app id (`App::SINGLE_INSTANCE`): a launch while another
-/// instance runs hands its arguments to that one (its
+/// (`App::ASSOCIATIONS`: `register`, `bundle`,
+/// `System::register_associations`). The bare `single_instance` flag makes the
+/// window mode single-instance under the app id (`App::SINGLE_INSTANCE`): a
+/// launch while another instance runs hands its arguments to that one (its
 /// `SystemEvent::SecondInstance`, plus `OpenUrl` / `OpenFiles` for its open
 /// requests) and exits 0; `shot`, `serve` and `ctl` never claim the lock.
 ///

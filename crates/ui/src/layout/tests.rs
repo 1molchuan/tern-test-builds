@@ -84,6 +84,21 @@ fn grid_auto_then_fr() {
 }
 
 #[test]
+fn grid_column_pins_an_item_to_its_column() {
+	let mut d = doc(concat!(
+		".g{display:grid;grid-template-columns:14px 1fr;column-gap:8px;width:200px}",
+		".k,.n{height:10px}.n{grid-column:2}",
+	));
+	let body = d.body();
+	let g = el(&mut d, body, Tag::Div, "g");
+	let k = el(&mut d, g, Tag::Div, "k");
+	let n = el(&mut d, g, Tag::Div, "n");
+	d.flush();
+	assert_eq!(rect(&d, k), [0.0, 0.0, 14.0, 10.0]);
+	assert_eq!(rect(&d, n), [22.0, 0.0, 178.0, 10.0], "the note sits in column 2");
+}
+
+#[test]
 fn zero_fr_rows_collapse_accordion() {
 	let mut d = doc(
 		".acc{display:grid;grid-template-rows:0fr}.acc>div{overflow:hidden;min-height:0}.\
@@ -453,8 +468,9 @@ fn absolute_without_positioned_ancestor_uses_initial_containing_block() {
 fn absolute_inside_a_static_wrapper_uses_the_nearest_positioned_ancestor() {
 	// Tern's edge tab bar: the `+` sits in a padded flex wrapper of a fixed bar.
 	let mut d = doc(
-		".bar{position:fixed;top:0;left:0;right:0;height:40px;border:2px solid red}.in{display:flex;\
-		 margin:5px;padding:0 84px}.add{position:absolute;top:6px;right:8px;width:28px;height:28px}",
+		".bar{position:fixed;top:0;left:0;right:0;height:40px;border:2px solid \
+		 red}.in{display:flex;margin:5px;padding:0 \
+		 84px}.add{position:absolute;top:6px;right:8px;width:28px;height:28px}",
 	);
 	let body = d.body();
 	let bar = el(&mut d, body, Tag::Div, "bar");
@@ -489,10 +505,668 @@ fn centered_anonymous_grid_item_aligns_text_in_its_own_width() {
 }
 
 #[test]
+fn line_clamp_keeps_n_lines_and_ends_the_last_with_an_ellipsis() {
+	let mut d = doc(concat!(
+		".t{width:120px;font:14px/20px sans-serif;overflow:hidden}",
+		".wk{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}",
+		".std{line-clamp:2}",
+	));
+	let body = d.body();
+	let long = "a title long enough to need well over two lines at this narrow width";
+	let wk = el(&mut d, body, Tag::Div, "t wk");
+	d.append_text(wk, long);
+	let std = el(&mut d, body, Tag::Div, "t std");
+	d.append_text(std, long);
+	let short = el(&mut d, body, Tag::Div, "t wk");
+	d.append_text(short, "short");
+	d.flush();
+	for node in [wk, std] {
+		assert_eq!(d.box_size(node)[1], 40.0, "the box ends after the second line");
+		let lines = &d
+			.node(node)
+			.layout
+			.inline
+			.as_ref()
+			.expect("IFC root")
+			.paragraph
+			.lines;
+		assert_eq!(lines.len(), 2);
+		let last = lines[1].runs.last().expect("runs");
+		assert!(last.text_range.is_empty() && !last.glyphs.is_empty(), "ends in …: {last:?}");
+		assert!(lines[1].width <= 120.01, "the ellipsis fits the line: {}", lines[1].width);
+	}
+	let lines = &d
+		.node(short)
+		.layout
+		.inline
+		.as_ref()
+		.expect("IFC root")
+		.paragraph
+		.lines;
+	assert_eq!(lines.len(), 1);
+	assert!(lines[0].runs.iter().all(|r| !r.text_range.is_empty()), "nothing cut, no ellipsis");
+}
+
+#[test]
+fn line_relative_vertical_align_uses_the_line_box_edges() {
+	// Console's effort glyph: an `overflow: hidden` inline-block (baseline at
+	// its bottom edge) as tall as the line, aligned `bottom`.
+	let mut d = doc(concat!(
+		".p{font:14px/20px sans-serif}",
+		".b{display:inline-block;width:8px;height:20px;overflow:hidden;vertical-align:bottom}",
+		".t{display:inline-block;width:8px;height:30px;vertical-align:top}",
+	));
+	let body = d.body();
+	let plain = el(&mut d, body, Tag::Div, "p");
+	d.append_text(plain, "x");
+	let bottom = el(&mut d, body, Tag::Div, "p");
+	d.append_text(bottom, "x");
+	let b = el(&mut d, bottom, Tag::Span, "b");
+	let top = el(&mut d, body, Tag::Div, "p");
+	d.append_text(top, "x");
+	let t = el(&mut d, top, Tag::Span, "t");
+	d.flush();
+	let baseline = |d: &Document, n: NodeId| {
+		d.node(n)
+			.layout
+			.inline
+			.as_ref()
+			.expect("IFC root")
+			.paragraph
+			.lines[0]
+			.baseline
+	};
+	assert_eq!(d.box_size(bottom)[1], 20.0, "a line-high bottom box leaves the line alone");
+	assert_eq!(rect(&d, b)[1], rect(&d, bottom)[1], "its bottom on the line bottom");
+	assert_eq!(baseline(&d, bottom), baseline(&d, plain));
+	assert_eq!(d.box_size(top)[1], 30.0, "a taller top box grows the line below");
+	assert_eq!(rect(&d, t)[1], rect(&d, top)[1], "its top on the line top");
+	assert_eq!(baseline(&d, top), baseline(&d, plain), "the text keeps its baseline");
+}
+
+#[test]
 fn sticky_insets_do_not_offset_layout() {
 	let mut d = doc(".s{position:sticky;top:30px;left:5px;height:10px}");
 	let body = d.body();
 	let s = el(&mut d, body, Tag::Div, "s");
 	d.flush();
 	assert_eq!(rect(&d, s)[..2], [0.0, 0.0], "sticky is not relatively positioned");
+}
+
+#[test]
+fn identical_rebuilt_text_publishes_its_new_nodes() {
+	// A view redrawing a block with the same text under new nodes shapes an
+	// equal paragraph; the published spans must still name the live nodes
+	// (hit testing and painting index the document with them).
+	let mut d = doc("");
+	let body = d.body();
+	let p = el(&mut d, body, Tag::Div, "");
+	let span = el(&mut d, p, Tag::Span, "");
+	let old = d.append_text(span, "2% of 1M");
+	d.flush();
+	d.clear_children(span);
+	let new = d.append_text(span, "2% of 1M");
+	d.flush();
+	assert!(!d.contains(old));
+	let spans = &d.node(p).layout.inline.as_ref().expect("IFC root").spans;
+	assert!(spans.contains(&new), "{spans:?}");
+	assert!(spans.iter().all(|&s| d.contains(s)), "{spans:?}");
+}
+
+#[test]
+fn surviving_run_does_not_inherit_a_removed_runs_layout() {
+	// Two runs around an empty block; removing the first moves the second
+	// into its index and origin.
+	let mut d = doc(".z{height:0}");
+	let body = d.body();
+	let o = el(&mut d, body, Tag::Div, "");
+	let first = d.append_text(o, "one");
+	el(&mut d, o, Tag::Div, "z");
+	let second = d.append_text(o, "two");
+	d.flush();
+	d.remove(first);
+	d.flush();
+	let ifcs = &d.node(o).layout.anonymous;
+	assert_eq!(ifcs.len(), 1);
+	assert!(ifcs[0].spans.contains(&second), "{:?}", ifcs[0].spans);
+	assert!(ifcs[0].spans.iter().all(|&s| d.contains(s)), "{:?}", ifcs[0].spans);
+}
+
+/// A chat pane laid out: a transcript of `messages` messages above a
+/// composer. Returns the document and the composer's text flow.
+fn chat(messages: usize) -> (Document, NodeId) {
+	let mut d = doc(concat!(
+		".pane{display:flex;flex-direction:column;height:600px;font:14px/20px sans-serif}",
+		".log{flex:1;min-height:0;overflow:hidden}",
+		".msg{padding:4px 8px;margin-bottom:6px}.who{font-weight:700}",
+		".dock{flex:none;padding:8px}.caret{display:inline-block;width:2px;height:16px}",
+	));
+	let body = d.body();
+	let pane = el(&mut d, body, Tag::Div, "pane");
+	let log = el(&mut d, pane, Tag::Div, "log");
+	for i in 0..messages {
+		let msg = el(&mut d, log, Tag::Div, "msg");
+		let who = el(&mut d, msg, Tag::Span, "who");
+		d.append_text(who, "omp");
+		d.append_text(msg, &format!(" says message {i}, long enough to wrap in this pane"));
+	}
+	let dock = el(&mut d, pane, Tag::Div, "dock");
+	let flow = el(&mut d, dock, Tag::Div, "flow");
+	type_into(&mut d, flow, "hel");
+	d.flush();
+	(d, flow)
+}
+
+/// Redraws the composer's text flow with `text` and a caret after it, as a
+/// surface editor does on each keystroke.
+fn type_into(d: &mut Document, flow: NodeId, text: &str) {
+	d.clear_children(flow);
+	let run = el(d, flow, Tag::Span, "run");
+	d.append_text(run, text);
+	el(d, flow, Tag::Span, "caret");
+}
+
+#[test]
+fn a_keystroke_restyles_and_lays_out_only_the_composer_path() {
+	let keystroke = |messages: usize| {
+		let (mut d, flow) = chat(messages);
+		let _ = std::mem::take(&mut d.flush_times);
+		type_into(&mut d, flow, "hell");
+		d.flush();
+		let t = std::mem::take(&mut d.flush_times);
+		(t.restyled, t.laid_out, t.emitted)
+	};
+	let short = keystroke(2);
+	let long = keystroke(400);
+	assert_eq!(short, long, "(restyled, laid out, emitted) grew with the transcript");
+	assert!(long.2 < 20, "a keystroke wrote {} boxes", long.2);
+}
+
+#[test]
+fn a_growing_block_moves_a_clean_sibling_with_its_contents() {
+	let mut d = doc(".b{width:200px;font:14px/20px sans-serif}.in{margin-left:10px;height:30px}");
+	let body = d.body();
+	let first = el(&mut d, body, Tag::Div, "b");
+	let text = d.append_text(first, "one line");
+	let second = el(&mut d, body, Tag::Div, "b");
+	let inner = el(&mut d, second, Tag::Div, "in");
+	d.flush();
+	assert_eq!(rect(&d, inner), [10.0, 20.0, 190.0, 30.0]);
+	d.set_text(text, "a first block that now wraps onto more lines at this narrow width");
+	d.flush();
+	let grown = d.box_size(first)[1];
+	assert!(grown >= 40.0, "the first block wraps: {grown}");
+	assert_eq!(rect(&d, second)[1], grown, "the sibling moves down");
+	assert_eq!(rect(&d, inner), [10.0, grown, 190.0, 30.0], "its contents move with it");
+}
+
+#[test]
+fn a_subtree_shown_again_gets_its_boxes_back() {
+	let mut d = doc(".hide{display:none}.c{padding:5px}.g{height:10px}");
+	let body = d.body();
+	let p = el(&mut d, body, Tag::Div, "");
+	let c = el(&mut d, p, Tag::Div, "c");
+	let g = el(&mut d, c, Tag::Div, "g");
+	d.flush();
+	d.add_class(p, "hide");
+	d.flush();
+	assert!(!d.node(g).layout.has_box);
+	d.remove_class(p, "hide");
+	d.flush();
+	assert!(d.node(c).layout.has_box && d.node(g).layout.has_box, "boxes are back");
+	assert_eq!(rect(&d, g), [5.0, 5.0, 790.0, 10.0]);
+}
+
+#[test]
+fn a_fixed_box_in_a_clean_subtree_follows_the_viewport() {
+	let mut d =
+		doc(".side{width:100px}.fix{position:fixed;right:0;bottom:0;width:10px;height:10px}");
+	let body = d.body();
+	let side = el(&mut d, body, Tag::Div, "side");
+	let fix = el(&mut d, side, Tag::Div, "fix");
+	d.flush();
+	let at = |d: &Document| [d.node(fix).layout.x, d.node(fix).layout.y];
+	assert_eq!(at(&d), [790.0, 590.0]);
+	d.set_viewport(400.0, 300.0, 1.0);
+	d.flush();
+	assert_eq!(at(&d), [390.0, 290.0], "placed against the new viewport");
+}
+
+/// Every node's published geometry in tree order.
+fn geometry(d: &Document) -> Vec<String> {
+	let mut out = Vec::new();
+	let mut stack = vec![d.root()];
+	while let Some(n) = stack.pop() {
+		let l = &d.node(n).layout;
+		let ifcs: Vec<_> = l
+			.inline
+			.iter()
+			.chain(&l.anonymous)
+			.map(|i| format!("{:?} {:?} {:?}", i.origin, i.spans, i.paragraph))
+			.collect();
+		out.push(format!(
+			"{n:?} {:?} {:?} {:?} {:?} {:?} {ifcs:?}",
+			[l.x, l.y, l.width, l.height],
+			[l.scroll_width, l.scroll_height],
+			(l.border, l.padding),
+			(l.has_box, super::layout_parent(d, n)),
+			l.symbol,
+		));
+		stack.extend(d.children(n).iter().rev());
+	}
+	out
+}
+
+/// Builds a document with `build`, lays it out, applies `change` and lays
+/// it out again; asserts every node's geometry matches a document built,
+/// changed and laid out once. Returns the updated document, `build`'s nodes
+/// and the elements the change laid out.
+fn relayout(
+	css: &str,
+	build: impl Fn(&mut Document) -> Vec<NodeId>,
+	change: impl Fn(&mut Document, &[NodeId]),
+) -> (Document, Vec<NodeId>, Vec<NodeId>) {
+	let mut fresh = doc(css);
+	let nodes = build(&mut fresh);
+	change(&mut fresh, &nodes);
+	fresh.flush();
+	let mut d = doc(css);
+	let nodes = build(&mut d);
+	d.flush();
+	change(&mut d, &nodes);
+	let _ = std::mem::take(&mut d.flush_times);
+	d.work_trace = Some(crate::WorkTrace::default());
+	d.flush();
+	let laid_out = d.work_trace.take().expect("trace").laid_out;
+	assert_eq!(geometry(&d), geometry(&fresh), "incremental layout differs from a fresh one");
+	(d, nodes, laid_out)
+}
+
+/// A virtualized list like Kit's `RowPool` in a side panel: `.side`
+/// (absolute, fixed width) › scroller › spacer › plane (absolute, zero
+/// height) › `rows` absolutely positioned 24 px slots, each an icon and a
+/// label. Returns `[side, scroller, spacer, plane, row…, label text…]`.
+const POOL_CSS: &str = concat!(
+	".stage{position:relative;height:400px;font:14px/20px sans-serif}",
+	".side{position:absolute;top:0;bottom:0;left:0;width:40%;display:flex;flex-direction:column}",
+	".head{height:30px;flex:none}",
+	".scroller{flex:1;min-height:0;overflow-y:auto;position:relative}",
+	".pool{position:relative;height:2400px}",
+	".plane{position:absolute;left:0;right:0;top:0;height:0}",
+	".row{position:absolute;left:0;width:100%;height:24px;display:flex;gap:4px;white-space:nowrap}",
+	".ic{width:14px;height:14px;flex:none}.lbl{flex:1;min-width:0}",
+);
+
+fn pool(d: &mut Document, rows: usize) -> Vec<NodeId> {
+	let body = d.body();
+	let stage = el(d, body, Tag::Div, "stage");
+	let side = el(d, stage, Tag::Div, "side");
+	el(d, side, Tag::Div, "head");
+	let scroller = el(d, side, Tag::Div, "scroller");
+	let spacer = el(d, scroller, Tag::Div, "pool");
+	let plane = el(d, spacer, Tag::Div, "plane");
+	let mut slots = Vec::new();
+	let mut texts = Vec::new();
+	for i in 0..rows {
+		let row = el(d, plane, Tag::Div, "row");
+		set_top(d, row, i as f32 * 24.0);
+		el(d, row, Tag::Span, "ic");
+		let lbl = el(d, row, Tag::Span, "lbl");
+		texts.push(d.append_text(lbl, &format!("row {i}")));
+		slots.push(row);
+	}
+	let mut nodes = vec![side, scroller, spacer, plane];
+	nodes.extend(slots);
+	nodes.extend(texts);
+	nodes
+}
+
+fn set_top(d: &mut Document, node: NodeId, top: f32) {
+	use crate::css::{Length, Property, Value};
+	d.set_style_value(node, Property::Top, Value::Length(Length::Px(top)));
+}
+
+#[test]
+fn a_change_in_a_hidden_subtree_is_laid_out_when_shown() {
+	let css = ".hide{display:none}.w{width:120px;font:14px/20px sans-serif}";
+	let build = |d: &mut Document| {
+		let body = d.body();
+		let p = el(d, body, Tag::Div, "hide");
+		let w = el(d, p, Tag::Div, "w");
+		let text = d.append_text(w, "one");
+		let after = el(d, body, Tag::Div, "w");
+		vec![p, w, text, after]
+	};
+	let (mut d, nodes, _) = relayout(css, build, |_, _| {});
+	let [p, w, text, after] = nodes[..] else {
+		unreachable!()
+	};
+	let _ = std::mem::take(&mut d.flush_times);
+	d.set_text(text, "a text that now wraps onto several lines at this width");
+	d.flush();
+	assert_eq!(d.flush_times.laid_out, 0, "nothing is laid out while hidden");
+	d.remove_class(p, "hide");
+	d.flush();
+	assert!(d.box_size(w)[1] >= 60.0, "the new text is laid out: {:?}", d.box_size(w));
+	assert_eq!(rect(&d, after)[1], d.box_size(w)[1], "the sibling moves below it");
+
+	// The same through `relayout`: hidden, changed, shown.
+	let (d, nodes, _) = relayout(css, build, |d, nodes| {
+		d.set_text(nodes[2], "a text that now wraps onto several lines at this width");
+		d.flush();
+		d.remove_class(nodes[0], "hide");
+	});
+	assert!(d.box_size(nodes[1])[1] >= 60.0);
+}
+
+#[test]
+fn a_change_in_a_hidden_subtree_beside_a_boundary_lays_out_only_the_boundary() {
+	// Both changes flag `.stage`; the hidden one stops at its `display: none`
+	// ancestor.
+	let css = concat!(
+		".stage{position:relative;height:100px;font:14px/20px sans-serif}.hide{display:none}",
+		".box{position:absolute;left:0;top:0;width:100px;height:40px}",
+	);
+	let build = |d: &mut Document| {
+		let body = d.body();
+		let stage = el(d, body, Tag::Div, "stage");
+		let b = el(d, stage, Tag::Div, "box");
+		let shown = d.append_text(b, "one");
+		let h = el(d, stage, Tag::Div, "hide");
+		let inner = el(d, h, Tag::Span, "");
+		let hidden = d.append_text(inner, "two");
+		vec![b, shown, hidden]
+	};
+	let (_, nodes, laid_out) = relayout(css, build, |d, nodes| {
+		d.set_text(nodes[1], "three");
+		d.set_text(nodes[2], "four");
+	});
+	assert_eq!(laid_out, [nodes[0]]);
+}
+
+#[test]
+fn a_text_change_in_a_fixed_size_box_lays_out_only_its_subtree() {
+	let label = |rows: usize| {
+		let (d, nodes, laid_out) = relayout(
+			POOL_CSS,
+			|d| pool(d, rows),
+			|d, nodes| {
+				d.set_text(nodes[4 + rows + 3], "a renamed row");
+			},
+		);
+		let row = nodes[4 + 3];
+		assert!(!laid_out.is_empty());
+		assert!(
+			laid_out
+				.iter()
+				.all(|&n| d.inclusive_ancestors(n).any(|a| a == row)),
+			"laid out outside the row: {laid_out:?}"
+		);
+		d.flush_times.laid_out
+	};
+	assert_eq!(label(10), label(200), "the work grew with the pool");
+}
+
+#[test]
+fn moving_a_slot_lays_out_the_plane_and_not_its_ancestors() {
+	let (d, nodes, laid_out) = relayout(
+		POOL_CSS,
+		|d| pool(d, 10),
+		|d, nodes| {
+			// Inside the rows' extent: the plane's overflow is unchanged.
+			set_top(d, nodes[4 + 5], 132.0);
+		},
+	);
+	let (plane, row) = (nodes[3], nodes[4 + 5]);
+	assert!(laid_out.contains(&plane) && laid_out.contains(&row), "{laid_out:?}");
+	assert!(
+		laid_out
+			.iter()
+			.all(|&n| d.inclusive_ancestors(n).any(|a| a == plane)),
+		"laid out above the plane: {laid_out:?}"
+	);
+	assert_eq!(d.node(row).layout.y, 132.0);
+	// Past the other rows but inside the spacer: the plane's overflow grows
+	// within its parent's box, which stands.
+	let (d, nodes, laid_out) = relayout(
+		POOL_CSS,
+		|d| pool(d, 10),
+		|d, nodes| {
+			set_top(d, nodes[4], 1200.0);
+		},
+	);
+	let plane = nodes[3];
+	assert!(
+		laid_out
+			.iter()
+			.all(|&n| d.inclusive_ancestors(n).any(|a| a == plane)),
+		"laid out above the plane: {laid_out:?}"
+	);
+}
+
+#[test]
+fn a_slot_moved_past_the_rows_updates_the_scrollable_overflow() {
+	// The plane's overflow grows: the chain above it up to `.side` is laid
+	// out again, and the scroller's extent follows.
+	let (d, nodes, laid_out) = relayout(
+		POOL_CSS,
+		|d| pool(d, 10),
+		|d, nodes| {
+			set_top(d, nodes[4 + 5], 2600.0);
+		},
+	);
+	let (side, scroller) = (nodes[0], nodes[1]);
+	assert!(laid_out.contains(&scroller), "{laid_out:?}");
+	assert!(
+		laid_out
+			.iter()
+			.all(|&n| d.inclusive_ancestors(n).any(|a| a == side)),
+		"laid out above the side panel: {laid_out:?}"
+	);
+	assert_eq!(d.scroll_size(scroller)[1], 2624.0);
+}
+
+#[test]
+fn content_overflowing_a_boundary_updates_the_overflow_above_it() {
+	// A label wider than its row overflows the row, the plane and the
+	// spacer into the scroller's horizontal extent.
+	let (d, nodes, _) = relayout(
+		POOL_CSS,
+		|d| pool(d, 10),
+		|d, nodes| {
+			d.set_text(nodes[4 + 10 + 2], &"a very long file name ".repeat(20));
+		},
+	);
+	let scroller = nodes[1];
+	assert!(
+		d.scroll_size(scroller)[0] > d.client_size(scroller)[0] + 100.0,
+		"{:?} {:?}",
+		d.scroll_size(scroller),
+		d.client_size(scroller)
+	);
+}
+
+#[test]
+fn percentage_sized_boundaries_follow_their_container() {
+	let css = concat!(
+		".stage{position:relative;width:300px;height:200px;font:14px/20px sans-serif}",
+		".stage.wide{width:500px}",
+		".box{position:absolute;left:10%;top:5px;width:50%;height:25%}",
+	);
+	let build = |d: &mut Document| {
+		let body = d.body();
+		let stage = el(d, body, Tag::Div, "stage");
+		let b = el(d, stage, Tag::Div, "box");
+		let text = d.append_text(b, "one");
+		vec![stage, b, text]
+	};
+	// The container and the content change together.
+	let (d, nodes, _) = relayout(css, build, |d, nodes| {
+		d.add_class(nodes[0], "wide");
+		d.set_text(nodes[2], "a text that wraps inside the box at this width");
+	});
+	assert_eq!(rect(&d, nodes[1]), [50.0, 5.0, 250.0, 50.0]);
+	// Then the content alone.
+	let (d, nodes, laid_out) = relayout(css, build, |d, nodes| {
+		d.set_text(nodes[2], "a text that wraps inside the box at this width");
+	});
+	assert_eq!(laid_out, [nodes[1]]);
+	assert_eq!(rect(&d, nodes[1]), [30.0, 5.0, 150.0, 50.0]);
+}
+
+#[test]
+fn nested_boundaries_stop_at_the_innermost() {
+	let css = concat!(
+		".stage{position:relative;height:300px;font:14px/20px sans-serif}",
+		".outer{position:absolute;left:0;top:0;width:300px;height:200px;overflow:hidden}",
+		".mid{position:relative;padding:4px}",
+		".inner{position:absolute;inset:10px 20px}",
+	);
+	let build = |d: &mut Document| {
+		let body = d.body();
+		let stage = el(d, body, Tag::Div, "stage");
+		let outer = el(d, stage, Tag::Div, "outer");
+		let mid = el(d, outer, Tag::Div, "mid");
+		let first = d.append_text(mid, "static text above");
+		let inner = el(d, mid, Tag::Div, "inner");
+		let text = d.append_text(inner, "one");
+		vec![outer, mid, inner, text, first]
+	};
+	let inside = |d: &Document, laid_out: &[NodeId], at: NodeId| {
+		laid_out
+			.iter()
+			.all(|&n| d.inclusive_ancestors(n).any(|a| a == at))
+	};
+	let (_, nodes, laid_out) = relayout(css, build, |d, nodes| {
+		d.set_text(nodes[3], "two");
+	});
+	assert_eq!(laid_out, [nodes[2]]);
+	// Overflowing the inner box reaches the outer one, which clips it.
+	let (d, nodes, laid_out) = relayout(css, build, |d, nodes| {
+		d.set_text(nodes[3], &"many words overflowing the inner box ".repeat(12));
+	});
+	assert!(laid_out.contains(&nodes[1]) && laid_out.contains(&nodes[0]), "{laid_out:?}");
+	assert!(inside(&d, &laid_out, nodes[0]), "{laid_out:?}");
+	// A change beside the inner box lays out the outer one.
+	let (d, nodes, laid_out) = relayout(css, build, |d, nodes| {
+		d.set_text(nodes[4], "static text above, now longer and wrapping onto a second line");
+	});
+	assert!(laid_out.contains(&nodes[0]) && laid_out.contains(&nodes[1]), "{laid_out:?}");
+	assert!(inside(&d, &laid_out, nodes[0]), "{laid_out:?}");
+}
+
+#[test]
+fn a_fixed_box_grows_with_its_text_without_its_ancestors() {
+	let css = concat!(
+		".w{margin:10px;font:14px/20px sans-serif}",
+		".tip{position:fixed;left:20px;bottom:10px;max-width:120px}",
+	);
+	let build = |d: &mut Document| {
+		let body = d.body();
+		let w = el(d, body, Tag::Div, "w");
+		d.append_text(w, "content");
+		let tip = el(d, w, Tag::Div, "tip");
+		let text = d.append_text(tip, "tip");
+		vec![w, tip, text]
+	};
+	let (d, nodes, laid_out) = relayout(css, build, |d, nodes| {
+		d.set_text(nodes[2], "a tooltip long enough to wrap onto more lines");
+	});
+	assert!(laid_out.iter().all(|&n| n == nodes[1]), "{laid_out:?}");
+	assert!(d.box_size(nodes[1])[1] >= 40.0);
+}
+
+#[test]
+fn paint_only_class_changes_do_not_lay_out() {
+	let mut d = doc(concat!(
+		".r{width:100px;height:20px;border:1px solid;font:14px/20px sans-serif}",
+		".r.on{color:red;background:blue;box-shadow:0 1px 2px black;outline:2px solid red;",
+		"outline-offset:2px;opacity:.5;visibility:hidden;cursor:pointer;text-decoration:underline \
+		 red;",
+		"border-color:red;border-style:dashed;border-radius:4px;filter:blur(1px);",
+		"backdrop-filter:blur(2px);transform:translateX(3px);fill:red;stroke:blue;z-index:2}",
+	));
+	let body = d.body();
+	let r = el(&mut d, body, Tag::Div, "r");
+	d.append_text(r, "label");
+	d.flush();
+	let _ = std::mem::take(&mut d.flush_times);
+	d.add_class(r, "on");
+	d.flush();
+	assert_eq!(d.flush_times.laid_out, 0);
+	d.remove_class(r, "on");
+	d.flush();
+	assert_eq!(d.flush_times.laid_out, 0);
+}
+
+/// A pool whose plane spans its spacer: 10 flex rows of an icon, a label
+/// and empty meta and status items. Returns `[plane, (row, label, text,
+/// meta, status)…]`.
+const FULL_PLANE_CSS: &str = concat!(
+	".stage{position:relative;height:400px;font:14px/20px sans-serif}",
+	".scroller{position:absolute;inset:0;overflow-y:auto}",
+	".pool{position:relative;height:2400px}",
+	".plane{position:absolute;left:0;right:0;top:0;bottom:0}",
+	".row{position:absolute;left:0;width:100%;height:24px;display:flex;align-items:center;gap:7px;",
+	"padding:0 10px;white-space:nowrap}",
+	".ic{width:14px;height:14px;flex:none}.lbl{flex:1;min-width:0;overflow:hidden}",
+	".meta{flex:none;margin-left:4px}.st{flex:none;min-width:8px}",
+);
+
+fn full_plane(d: &mut Document) -> Vec<NodeId> {
+	let body = d.body();
+	let stage = el(d, body, Tag::Div, "stage");
+	let scroller = el(d, stage, Tag::Div, "scroller");
+	let pool = el(d, scroller, Tag::Div, "pool");
+	let plane = el(d, pool, Tag::Div, "plane");
+	let mut nodes = vec![plane];
+	for i in 0..10 {
+		let row = el(d, plane, Tag::Div, "row");
+		set_top(d, row, i as f32 * 24.0);
+		el(d, row, Tag::Span, "ic");
+		let lbl = el(d, row, Tag::Span, "lbl");
+		let text = d.append_text(lbl, &format!("row {i}"));
+		let meta = el(d, row, Tag::Span, "meta");
+		let st = el(d, row, Tag::Span, "st");
+		nodes.extend([row, lbl, text, meta, st]);
+	}
+	nodes
+}
+
+#[test]
+fn empty_flex_items_keep_their_measures_when_a_sibling_changes() {
+	// Empty items collapse through (margin metadata Taffy won't cache): a
+	// flex container never reads it, so they stay cached.
+	let (_, nodes, laid_out) = relayout(FULL_PLANE_CSS, full_plane, |d, nodes| {
+		d.set_text(nodes[3], "a renamed row");
+	});
+	let (row, lbl) = (nodes[1], nodes[2]);
+	assert!(laid_out.iter().all(|&n| n == row || n == lbl), "{laid_out:?}");
+}
+
+#[test]
+fn a_slot_moved_inside_its_plane_lays_out_the_slot_alone() {
+	// Restyled for its `top` (and its padding, its box unchanged), the slot
+	// stays a relayout boundary: moved in place, laid out from its last
+	// request, the plane's layout standing.
+	let (d, nodes, laid_out) = relayout(FULL_PLANE_CSS, full_plane, |d, nodes| {
+		set_top(d, nodes[1 + 5 * 3], 1200.0);
+		d.set_style_prop(nodes[1 + 5 * 3], "padding-left", "30px");
+		d.set_text(nodes[3 + 5 * 3], "moved");
+	});
+	let row = nodes[1 + 5 * 3];
+	assert!(!laid_out.contains(&nodes[0]), "the plane was laid out: {laid_out:?}");
+	assert!(laid_out.iter().all(|&n| d.inclusive_ancestors(n).any(|a| a == row)), "{laid_out:?}");
+	assert_eq!(d.node(row).layout.y, 1200.0);
+	// Out of the plane, or its padding past its box: the plane lays it out
+	// (`relayout` checks the geometry against a fresh layout).
+	let (_, nodes, laid_out) = relayout(FULL_PLANE_CSS, full_plane, |d, nodes| {
+		set_top(d, nodes[1], 2500.0);
+	});
+	assert!(laid_out.contains(&nodes[0]), "{laid_out:?}");
+	let (_, nodes, laid_out) = relayout(FULL_PLANE_CSS, full_plane, |d, nodes| {
+		set_top(d, nodes[1], 48.0);
+		d.set_style_prop(nodes[1], "padding-top", "30px");
+	});
+	assert!(laid_out.contains(&nodes[0]), "{laid_out:?}");
 }

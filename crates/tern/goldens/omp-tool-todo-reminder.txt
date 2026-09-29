@@ -1,0 +1,4 @@
+# Todo reminder: inline notice 'reminder 1/3' listing the 3 open items of the current phase.
+ready
+surface-play "goldens/fixtures/omp-tool-todo-reminder.jsonl" until 5
+shot omp-tool-todo-reminder

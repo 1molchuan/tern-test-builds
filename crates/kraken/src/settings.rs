@@ -11,12 +11,12 @@
 //! so the next save does not silently destroy it.
 
 use std::{
-	ffi::OsString,
 	io,
 	path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
+use stencil_platform::user::Env;
 
 use crate::{
 	ai::AiConfig,
@@ -428,45 +428,21 @@ const fn default_terminal() -> &'static str {
 	}
 }
 
-/// Where settings live: `$KRAKEN_CONFIG_DIR`, else `~/Library/Application
-/// Support/Kraken` (macOS), `%APPDATA%\Kraken` (Windows) or
-/// `$XDG_CONFIG_HOME/kraken` (`~/.config/kraken`). `None` without a home
-/// directory.
+/// Where settings live: `$KRAKEN_CONFIG_DIR`, else the platform's
+/// configuration directory for Kraken ([`Env::config_dir`]).
 pub fn config_dir() -> Option<PathBuf> {
-	dirs(|key| std::env::var_os(key)).map(|(config, _)| config)
+	let env = Env::current();
+	env.path(CONFIG_DIR_ENV)
+		.or_else(|| env.config_dir("Kraken"))
 }
 
 /// Where caches live (snapshots, avatars): `$KRAKEN_CONFIG_DIR/cache`, else
-/// `~/Library/Caches/Kraken` (macOS), `%LOCALAPPDATA%\Kraken` (Windows) or
-/// `$XDG_CACHE_HOME/kraken` (`~/.cache/kraken`).
+/// the platform's cache directory for Kraken ([`Env::cache_dir`]).
 pub fn cache_dir() -> Option<PathBuf> {
-	dirs(|key| std::env::var_os(key)).map(|(_, cache)| cache)
-}
-
-/// The config and cache directories from the environment `var`.
-fn dirs(var: impl Fn(&str) -> Option<OsString>) -> Option<(PathBuf, PathBuf)> {
-	let set = |key: &str| {
-		var(key)
-			.filter(|value| !value.is_empty())
-			.map(PathBuf::from)
-	};
-	if let Some(dir) = set(CONFIG_DIR_ENV) {
-		let cache = dir.join("cache");
-		return Some((dir, cache));
-	}
-	if cfg!(windows) {
-		let roaming = set("APPDATA")?;
-		let local = set("LOCALAPPDATA").unwrap_or_else(|| roaming.clone());
-		return Some((roaming.join("Kraken"), local.join("Kraken")));
-	}
-	let home = set("HOME");
-	if cfg!(target_os = "macos") {
-		let library = home?.join("Library");
-		return Some((library.join("Application Support/Kraken"), library.join("Caches/Kraken")));
-	}
-	let config = set("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")))?;
-	let cache = set("XDG_CACHE_HOME").or_else(|| home.as_ref().map(|h| h.join(".cache")))?;
-	Some((config.join("kraken"), cache.join("kraken")))
+	let env = Env::current();
+	env.path(CONFIG_DIR_ENV)
+		.map(|dir| dir.join("cache"))
+		.or_else(|| env.cache_dir("Kraken"))
 }
 
 #[cfg(test)]
@@ -652,37 +628,5 @@ mod tests {
 		settings.profile = Some(String::from("work"));
 		settings.profiles[0].identity.email.clear();
 		assert_eq!(settings.identity(), None);
-	}
-
-	#[test]
-	fn dirs_follow_the_platform_and_override() {
-		let env = |pairs: &'static [(&'static str, &'static str)]| {
-			move |key: &str| {
-				pairs
-					.iter()
-					.find(|(k, _)| *k == key)
-					.map(|(_, v)| OsString::from(v))
-			}
-		};
-		assert_eq!(
-			dirs(env(&[(CONFIG_DIR_ENV, "/x"), ("HOME", "/home/u")])),
-			Some((PathBuf::from("/x"), PathBuf::from("/x/cache")))
-		);
-		let home = dirs(env(&[("HOME", "/home/u")]));
-		if cfg!(target_os = "macos") {
-			assert_eq!(
-				home,
-				Some((
-					PathBuf::from("/home/u/Library/Application Support/Kraken"),
-					PathBuf::from("/home/u/Library/Caches/Kraken")
-				))
-			);
-		} else if !cfg!(windows) {
-			assert_eq!(
-				home,
-				Some((PathBuf::from("/home/u/.config/kraken"), PathBuf::from("/home/u/.cache/kraken")))
-			);
-		}
-		assert_eq!(dirs(env(&[])), None);
 	}
 }

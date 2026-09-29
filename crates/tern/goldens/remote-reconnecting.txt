@@ -1,0 +1,13 @@
+# A remote host's link dropping: its head shimmers while the client reconnects, then shows a
+# red dot and Retry once it gives up; the host button and popover say the same.
+ready
+remote loopback can@devbox
+remote identity devbox can@github tailscale laptop can
+tab new
+tabs vertical
+remote state devbox reconnecting
+shot remote-reconnecting
+remote state devbox failed the connection timed out after 30 s
+shot remote-failed
+remote popover
+shot remote-failed-popover

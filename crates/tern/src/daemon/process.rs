@@ -1,0 +1,205 @@
+//! What the system says about a pane's processes ([`super::wire::Proc`]):
+//! name, arguments and working directory by process id, read from
+//! `libproc` and `sysctl` on macOS and from `/proc` on Linux. On Windows
+//! only the executable's name is read: another process's arguments and
+//! directory live in its own memory.
+
+use super::wire::Proc;
+
+/// Process `pid`: its name, arguments and working directory as far as
+/// they are readable; `None` when it does not exist (any more).
+pub(super) fn describe(pid: u32) -> Option<Proc> {
+	let name = name(pid)?;
+	Some(Proc { pid, name, argv: argv(pid).unwrap_or_default(), cwd: cwd(pid) })
+}
+
+/// Its executable's name (`proc_name`).
+#[cfg(target_os = "macos")]
+fn name(pid: u32) -> Option<String> {
+	let pid = libc::c_int::try_from(pid).ok()?;
+	let mut buf = [0u8; 256];
+	// SAFETY: `buf` is valid for writes of its length, which is passed.
+	let len = unsafe { libc::proc_name(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+	let len = usize::try_from(len).ok().filter(|&n| n > 0)?;
+	Some(String::from_utf8_lossy(&buf[..len]).into_owned())
+}
+
+/// Its arguments from `KERN_PROCARGS2`: the argument count, the executable
+/// path, padding, then the arguments, each NUL-terminated.
+#[cfg(target_os = "macos")]
+fn argv(pid: u32) -> Option<Vec<String>> {
+	let pid = libc::c_int::try_from(pid).ok()?;
+	let mut max: libc::c_int = 0;
+	let mut len = std::mem::size_of::<libc::c_int>();
+	let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
+	// SAFETY: `mib` names a readable integer, written into `max` of `len`
+	// bytes.
+	let rc = unsafe {
+		libc::sysctl(
+			mib.as_mut_ptr(),
+			2,
+			(&raw mut max).cast(),
+			&raw mut len,
+			std::ptr::null_mut(),
+			0,
+		)
+	};
+	if rc != 0 {
+		return None;
+	}
+	let mut buf = vec![0u8; usize::try_from(max).ok()?];
+	let mut len = buf.len();
+	let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+	// SAFETY: `buf` is valid for writes of `len` bytes; the kernel writes at
+	// most that many and stores the count in `len`.
+	let rc = unsafe {
+		libc::sysctl(
+			mib.as_mut_ptr(),
+			3,
+			buf.as_mut_ptr().cast(),
+			&raw mut len,
+			std::ptr::null_mut(),
+			0,
+		)
+	};
+	if rc != 0 || len < 4 {
+		return None;
+	}
+	let argc = usize::try_from(i32::from_ne_bytes(buf[..4].try_into().ok()?)).ok()?;
+	let rest = &buf[4..len];
+	// Skip the executable path and the NULs padding it.
+	let path_end = rest.iter().position(|&b| b == 0)?;
+	let start = rest[path_end..].iter().position(|&b| b != 0)? + path_end;
+	Some(
+		rest[start..]
+			.split(|&b| b == 0)
+			.take(argc)
+			.map(|arg| String::from_utf8_lossy(arg).into_owned())
+			.collect(),
+	)
+}
+
+/// Its working directory (`PROC_PIDVNODEPATHINFO`).
+#[cfg(target_os = "macos")]
+fn cwd(pid: u32) -> Option<String> {
+	let pid = libc::c_int::try_from(pid).ok()?;
+	// SAFETY: the struct is plain data, valid all zeroes.
+	let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+	let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_vnodepathinfo>()).ok()?;
+	// SAFETY: `info` is valid for writes of `size` bytes.
+	let written = unsafe {
+		libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, (&raw mut info).cast(), size)
+	};
+	if written != size {
+		return None;
+	}
+	let path = &info.pvi_cdir.vip_path;
+	// SAFETY: the path is `MAXPATHLEN` contiguous bytes (libc spells the
+	// array as 32 rows of 32).
+	let bytes = unsafe {
+		std::slice::from_raw_parts(path.as_ptr().cast::<u8>(), std::mem::size_of_val(path))
+	};
+	let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+	(end > 0).then(|| String::from_utf8_lossy(&bytes[..end]).into_owned())
+}
+
+/// Its name (`/proc/PID/comm`).
+#[cfg(target_os = "linux")]
+fn name(pid: u32) -> Option<String> {
+	let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+	Some(comm.trim_end_matches('\n').to_owned())
+}
+
+/// Its arguments (`/proc/PID/cmdline`, NUL-separated).
+#[cfg(target_os = "linux")]
+fn argv(pid: u32) -> Option<Vec<String>> {
+	let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+	let cmdline = cmdline.strip_suffix(&[0]).unwrap_or(&cmdline);
+	if cmdline.is_empty() {
+		return Some(Vec::new());
+	}
+	Some(
+		cmdline
+			.split(|&b| b == 0)
+			.map(|arg| String::from_utf8_lossy(arg).into_owned())
+			.collect(),
+	)
+}
+
+/// Its working directory (`/proc/PID/cwd`).
+#[cfg(target_os = "linux")]
+fn cwd(pid: u32) -> Option<String> {
+	let dir = std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?;
+	Some(dir.to_string_lossy().into_owned())
+}
+
+/// Its executable's file name (`QueryFullProcessImageNameW`).
+#[cfg(windows)]
+fn name(pid: u32) -> Option<String> {
+	use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+
+	use windows_sys::Win32::System::Threading::{
+		OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+	};
+	// SAFETY: opens a query-only handle; checked below.
+	let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+	if process.is_null() {
+		return None;
+	}
+	// SAFETY: a fresh handle nothing else owns.
+	let process = unsafe { OwnedHandle::from_raw_handle(process) };
+	let mut buf = [0u16; 1024];
+	let mut len = buf.len() as u32;
+	// SAFETY: `buf` holds `len` UTF-16 units; `len` receives how many were
+	// written.
+	let ok = unsafe {
+		QueryFullProcessImageNameW(
+			process.as_raw_handle(),
+			PROCESS_NAME_WIN32,
+			buf.as_mut_ptr(),
+			&raw mut len,
+		)
+	};
+	if ok == 0 {
+		return None;
+	}
+	let path = String::from_utf16_lossy(&buf[..len as usize]);
+	Some(path.rsplit('\\').next().unwrap_or_default().to_owned())
+}
+
+/// Elsewhere only whether it exists is known.
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
+fn name(pid: u32) -> Option<String> {
+	let pid = libc::pid_t::try_from(pid).ok()?;
+	// SAFETY: signal 0 only checks that the process exists.
+	(unsafe { libc::kill(pid, 0) } == 0).then(String::new)
+}
+
+/// Elsewhere the arguments are not read.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn argv(_pid: u32) -> Option<Vec<String>> {
+	None
+}
+
+/// Elsewhere the working directory is not read.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn cwd(_pid: u32) -> Option<String> {
+	None
+}
+
+// Arguments and directories are only read on macOS and Linux.
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn this_process_is_described() {
+		let me = describe(std::process::id()).expect("this process");
+		assert!(!me.name.is_empty());
+		assert!(!me.argv.is_empty(), "the test binary has arguments");
+		let here = std::env::current_dir().expect("cwd");
+		let cwd = std::path::PathBuf::from(me.cwd.expect("readable"));
+		assert_eq!(cwd.canonicalize().ok(), here.canonicalize().ok());
+		assert!(describe(u32::MAX - 1).is_none(), "no such process");
+	}
+}

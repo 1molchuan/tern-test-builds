@@ -231,10 +231,14 @@ pub fn flash(hwnd: HWND, critical: bool) {
 		return;
 	}
 	let info = FLASHWINFO {
-		cbSize:    mem::size_of::<FLASHWINFO>() as u32,
+		cbSize: mem::size_of::<FLASHWINFO>() as u32,
 		hwnd,
-		dwFlags:   if critical { FLASHW_TRAY | FLASHW_TIMERNOFG } else { FLASHW_TRAY },
-		uCount:    if critical { 0 } else { FLASHES },
+		dwFlags: if critical {
+			FLASHW_TRAY | FLASHW_TIMERNOFG
+		} else {
+			FLASHW_TRAY
+		},
+		uCount: if critical { 0 } else { FLASHES },
 		dwTimeout: 0,
 	};
 	// SAFETY: `info` is sized and names this thread's window.

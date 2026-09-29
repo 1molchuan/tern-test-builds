@@ -1,0 +1,4 @@
+# LSP diagnostics: card (has diagnostics), count chips in tones, rows of icon · file:line:col · source chip · wrapped message.
+ready
+surface-play "goldens/fixtures/omp-tool-lsp-diagnostics.jsonl" until 4
+shot omp-tool-lsp-diagnostics

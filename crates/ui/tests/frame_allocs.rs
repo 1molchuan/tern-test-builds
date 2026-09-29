@@ -1,0 +1,166 @@
+//! A steady scroll frame allocates nothing: a scroll container of text rows
+//! beside a custom-painted gutter (the shape of a code view), scrolled a step
+//! a frame, through `set_scroll`, `update` and the scene build. Without a GPU
+//! only `update` is counted (the scene build needs one).
+
+use std::{
+	alloc::{GlobalAlloc, Layout, System},
+	cell::Cell,
+	path::Path,
+	rc::Rc,
+	sync::atomic::{AtomicU64, Ordering},
+};
+
+use stencil_color::Rgba;
+use stencil_ui::{Document, Painter, Tag, gfx};
+
+/// Counts allocations made on this thread while counting is on.
+struct Counting;
+
+thread_local! {
+	/// Counting is on.
+	static ON: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Allocations counted.
+static COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// Counts one allocation when counting is on.
+fn tally() {
+	if ON.try_with(Cell::get).unwrap_or(false) {
+		COUNT.fetch_add(1, Ordering::Relaxed);
+	}
+}
+
+// SAFETY: forwards every call to the system allocator unchanged.
+unsafe impl GlobalAlloc for Counting {
+	unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+		tally();
+		// SAFETY: the caller's contract is forwarded unchanged.
+		unsafe { System.alloc(layout) }
+	}
+
+	unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+		tally();
+		// SAFETY: the caller's contract is forwarded unchanged.
+		unsafe { System.alloc_zeroed(layout) }
+	}
+
+	unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new: usize) -> *mut u8 {
+		tally();
+		// SAFETY: the caller's contract is forwarded unchanged.
+		unsafe { System.realloc(ptr, layout, new) }
+	}
+
+	unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+		// SAFETY: the caller's contract is forwarded unchanged.
+		unsafe { System.dealloc(ptr, layout) }
+	}
+}
+
+#[global_allocator]
+static ALLOC: Counting = Counting;
+
+/// Allocations `f` makes on this thread.
+fn counted(f: impl FnOnce()) -> u64 {
+	let before = COUNT.load(Ordering::Relaxed);
+	ON.with(|on| on.set(true));
+	f();
+	ON.with(|on| on.set(false));
+	COUNT.load(Ordering::Relaxed) - before
+}
+
+const CSS: &str = r"
+body{margin:0;font:400 13px/18px 'Berkeley Mono',monospace;color:#1b1c20;background:#fff}
+.scroller{display:flex;height:400px;overflow:auto}
+.gutter{flex:none;width:48px}
+.rows{flex:1}
+.row{height:18px;white-space:pre}
+";
+
+/// Text rows in the scroller.
+const ROWS: usize = 300;
+/// Row height, CSS px.
+const ROW_H: f32 = 18.0;
+/// Scroll step per frame, CSS px (a steady trackpad fling).
+const STEP: f32 = 37.0;
+/// Frames in one pass down the scroller (the offsets repeat after it).
+const PASS: usize = 120;
+
+#[test]
+fn steady_scroll_frames_allocate_nothing() {
+	let mut doc = Document::new();
+	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+	doc.fonts
+		.add_face(
+			"Berkeley Mono",
+			&fonts.join("BerkeleyMonoNerdFont-Regular.ttf"),
+			(400.0, 400.0),
+			false,
+		)
+		.unwrap();
+	let errors = doc.add_sheet("page.css", CSS, 0);
+	assert!(errors.is_empty(), "{errors:?}");
+	doc.set_viewport(800.0, 600.0, 2.0);
+
+	let body = doc.body();
+	let scroller = doc.create(Tag::Div);
+	doc.add_class(scroller, "scroller");
+	doc.append(body, scroller);
+	let gutter = doc.create(Tag::Div);
+	doc.add_class(gutter, "gutter");
+	doc.append(scroller, gutter);
+	let rows = doc.create(Tag::Div);
+	doc.add_class(rows, "rows");
+	doc.append(scroller, rows);
+	for i in 0..ROWS {
+		let row = doc.create(Tag::Div);
+		doc.add_class(row, "row");
+		doc.append_text(row, &format!("fn item_{i}(x: u32, s: &str) -> Option<String> {{ None }}"));
+		doc.append(rows, row);
+	}
+	// The gutter paints a mark per row, like line numbers.
+	let painted = Rc::new(Cell::new(0u64));
+	let seen = Rc::clone(&painted);
+	let painter: Painter = Rc::new(move |cx| {
+		seen.set(seen.get() + 1);
+		let c = cx.content;
+		let paint = gfx::Paint::Solid(Rgba::new(0.5, 0.5, 0.5, 1.0));
+		for i in 0..ROWS {
+			let rect = gfx::Rect::new(c.x + 8.0, c.y + i as f32 * ROW_H + 4.0, 24.0, 10.0);
+			cx.scene.fill(rect, gfx::Radii::ZERO, &paint);
+		}
+	});
+	doc.set_painter(gutter, Some(painter));
+
+	let gpu = gfx::Gpu::new().ok();
+	if gpu.is_none() {
+		eprintln!("no GPU; counting update only");
+	}
+	let mut renderer = gpu.as_ref().map(gfx::Renderer::new);
+	let mut frame = |doc: &mut Document, k: usize| {
+		doc.set_scroll(scroller, 0.0, (k % PASS) as f32 * STEP);
+		doc.update(k as f64 * 1000.0 / 120.0);
+		if let (Some(gpu), Some(renderer)) = (&gpu, &mut renderer) {
+			doc.scene(gpu, renderer);
+		}
+	};
+	frame(&mut doc, 0);
+	let max = doc.max_scroll(scroller)[1];
+	assert!(max >= (PASS - 1) as f32 * STEP, "the scroller scrolls every pass ({max} px)");
+
+	// Warm up over two passes, then count two more.
+	for k in 1..2 * PASS {
+		frame(&mut doc, k);
+	}
+	painted.set(0);
+	let n = counted(|| {
+		for k in 2 * PASS..4 * PASS {
+			frame(&mut doc, k);
+		}
+	});
+	if gpu.is_some() {
+		assert_eq!(painted.get(), 2 * PASS as u64, "the gutter painted every frame");
+	}
+	assert_eq!(n, 0, "{n} allocations in {} steady scroll frames", 2 * PASS);
+}

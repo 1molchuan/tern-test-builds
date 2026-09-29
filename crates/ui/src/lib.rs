@@ -37,13 +37,18 @@
 //! | [`anim`] | [`anim::NodeAnim`] | [`anim::AnimState`] | transitions, `@keyframes`, `animate()` |
 //! | [`layout`] | [`layout::NodeLayout`] | [`layout::LayoutState`] | block/flex/grid/inline/table geometry |
 //! | [`paint`] | [`paint::NodePaint`] | [`paint::PaintState`] | display list, layers, transforms, hit testing |
-//! | [`input`] | [`input::NodeInput`] | [`input::InputState`] | dispatch, hover/focus, scrolling, gestures and touch, text fields, spell checking, drag and drop |
+//! | [`input`] | [`input::NodeInput`] | [`input::InputState`] | dispatch, hover/focus, scrolling, gestures and touch, text fields, edit contexts, spell checking, drag and drop |
 //! | [`a11y`] | — | [`a11y::A11yState`] | the AccessKit tree, assistive-technology actions |
 //!
 //! [`a11y`] turns the laid-out document into an AccessKit tree the way a
 //! browser maps HTML and WAI-ARIA to platform accessibility APIs; drivers push
 //! it to the window while an assistive technology is active and route its
 //! actions back through [`Ui::accessibility_action`].
+//!
+//! Web views are a document concept too: [`Document::embed_web`] makes an
+//! element's box show a web page, drivers keep native web views in step with
+//! [`Document::web_slots`], and what a page reports arrives at its element
+//! as [`EventKind::WebView`] ([`Ui::web_event`]).
 
 extern crate self as stencil_ui;
 
@@ -52,23 +57,29 @@ pub mod anim;
 mod atom;
 pub mod callbacks;
 mod component;
+pub mod effect;
 mod frame;
 pub mod input;
 pub mod layout;
 pub mod paint;
+pub mod screenshot;
 pub mod style;
 mod tree;
+mod webview;
 
 pub use atom::Atom;
 pub use callbacks::{HasUi, TimerId, run_callbacks};
 pub use component::{Child, Component, Fragment, Handle, IntoChild};
-pub use frame::FlushTimes;
+pub use effect::Effect;
+pub use frame::{FlushTimes, WorkTrace};
 pub use input::{
-	Cursor, DragData, DragOps, DropOp, Event, EventKind, InputEvent, Key, Modifiers, Pointer,
-	PointerButton, PointerType, ScrollBehavior, ScrollBlock, ScrollPhase, SwipeDirection,
+	AccessibleText, BeforeInput, Cursor, DragData, DragOps, DropOp, EditCommand, EditContext, Event,
+	EventKind, InputEvent, Key, Modifiers, Pointer, PointerButton, PointerType, ScrollBehavior,
+	ScrollBlock, ScrollPhase, SwipeDirection, TextPos,
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
 pub use paint::{PaintCx, Painter};
+pub use screenshot::Framing;
 pub use stencil_color as color;
 pub use stencil_css as css;
 pub use stencil_gfx as gfx;
@@ -78,3 +89,4 @@ pub use style::ComputedStyle;
 pub use tree::{
 	AttrValue, Dirty, Document, ElementState, ImageKey, InlineStyle, Node, NodeId, NodeKind, Tag, Ui,
 };
+pub use webview::{WebEvent, WebHole, WebLayer, WebNav, WebRequests, WebSlot};

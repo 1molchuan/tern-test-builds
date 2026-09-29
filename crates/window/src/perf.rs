@@ -1,7 +1,9 @@
 //! Frame timing shared by the drivers.
 //!
 //! Every drawn frame records its CPU
-//! phases (and GPU time from timestamp queries when on). `STENCIL_PERF=1`
+//! phases (and GPU time from timestamp queries when on) and how many elements
+//! it restyled and boxes it laid out and wrote (`restyled`, `laidOut`,
+//! `emitted`: flat while an edit stays local). `STENCIL_PERF=1`
 //! (or `=N` frames) prints p50/p95/max every 120 (N) frames to stderr; the
 //! control protocol's `perf` returns the same summary since the last reset
 //! as JSON.
@@ -11,10 +13,77 @@
 //! input, a command, a due timer or an animating frame), rendered offscreen
 //! exactly like a window frame, on its virtual 120 Hz clock; frames it skips
 //! are counted as idle.
+//!
+//! Launches are timed too ([`launch_mark`]): `main` → app boot (an app may
+//! add its own marks inside it, e.g. Tern's `daemon` handshake) and, on the
+//! device thread meanwhile, `gpu` (the device ready) → `gpu_joined` (the
+//! window took the device: later than `gpu` only when boot won the race),
+//! with the platform's milestones in between (macOS: `appkit` → `menus` →
+//! `platform` → `launching` → `window`,
+//! [`stencil_platform::set_launch_marker`]) → window attached → attach hooks
+//! done → first frame submitted (`frame`) → `interactive`: the main thread back
+//! in its run loop taking input after presenting that frame ([`Perf::turn`]).
+//! With `STENCIL_PERF` set the window prints them once as `startup {…}` (ms
+//! since `main`, plus `main`'s wall-clock time so a launcher can add the time
+//! before it); the control protocol's `perf` carries them as `launch`.
+//! `--exit-after-first-frame` ([`exit_when_interactive`]) prints them to stdout
+//! and exits at `interactive`, for launch benchmarks.
+//!
+//! `perf mark` starts a count of the frames after it (a command's work) and
+//! `perf since` reports them: the summary of those frames plus `settled`,
+//! the frames up to the first one that asked for no other (the command's
+//! result on screen, its animations done) and their work.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::json;
-use stencil_ui::gfx::FrameTimings;
+use stencil_ui::{FlushTimes, gfx::FrameTimings};
 use web_time::Instant;
+
+/// Launch marks: `main`'s instant and wall-clock time (ms since the Unix
+/// epoch), then each named mark (ms since `main`) in order.
+static LAUNCH: parking_lot::Mutex<Option<(Instant, f64, Vec<(&'static str, f64)>)>> =
+	parking_lot::Mutex::new(None);
+
+/// Records launch mark `name` (the first one, `main`, starts the clock);
+/// later marks of the same name are ignored, so a second window's first
+/// frame does not move the launch's.
+pub fn launch_mark(name: &'static str) {
+	let mut launch = LAUNCH.lock();
+	let (origin, _, marks) = launch.get_or_insert_with(|| {
+		let epoch = web_time::SystemTime::now()
+			.duration_since(web_time::UNIX_EPOCH)
+			.map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+		(Instant::now(), epoch, Vec::new())
+	});
+	if marks.iter().all(|(n, _)| *n != name) {
+		marks.push((name, origin.elapsed().as_secs_f64() * 1000.0));
+	}
+}
+
+/// Whether the process exits once the window is interactive.
+static EXIT_WHEN_INTERACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Makes the window print the launch marks (as [`launch`] JSON, one line
+/// to stdout) and exit 0 once it is interactive (`--exit-after-first-frame`).
+pub fn exit_when_interactive() {
+	EXIT_WHEN_INTERACTIVE.store(true, Ordering::Relaxed);
+}
+
+/// The launch marks as JSON: `{"main_epoch_ms": …, "main": 0, "boot": …}`
+/// (`null` before the first mark).
+pub fn launch() -> serde_json::Value {
+	let launch = LAUNCH.lock();
+	let Some((_, epoch, marks)) = launch.as_ref() else {
+		return serde_json::Value::Null;
+	};
+	let mut out = serde_json::Map::new();
+	out.insert(String::from("main_epoch_ms"), json!(epoch));
+	for (name, ms) in marks {
+		out.insert((*name).to_owned(), json!((ms * 100.0).round() / 100.0));
+	}
+	serde_json::Value::Object(out)
+}
 
 /// Frames per printed report when `STENCIL_PERF` is `1`.
 const REPORT_EVERY: usize = 120;
@@ -26,32 +95,76 @@ const WORST: usize = 5;
 /// frames are counted but not kept.
 const KEEP: usize = 36_000;
 
-/// CPU time of one frame's phases, in ms.
+/// CPU time of one frame's phases, in ms, and the style and layout work
+/// behind them.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sample {
 	/// Input handling since the previous frame (event dispatch, handlers,
 	/// forced style/layout).
-	pub input:  f64,
+	pub input:    f64,
 	/// App tick (camera flights, agents' clock and frame loop).
-	pub tick:   f64,
+	pub tick:     f64,
 	/// Document update: animations, callbacks, style and layout.
-	pub update: f64,
+	pub update:   f64,
 	/// Restyle time inside the frame (tick + update).
-	pub style:  f64,
+	pub style:    f64,
 	/// Layout time inside the frame (tick + update).
-	pub layout: f64,
+	pub layout:   f64,
+	/// Elements restyled inside the frame ([`FlushTimes::restyled`]).
+	pub restyled: u32,
+	/// Boxes laid out inside the frame ([`FlushTimes::laid_out`]).
+	pub laid_out: u32,
+	/// Boxes whose layout was written inside the frame
+	/// ([`FlushTimes::emitted`]).
+	pub emitted:  u32,
 	/// Display-list build (paint).
-	pub paint:  f64,
+	pub paint:    f64,
 	/// Renderer phases (plan, encode, acquire, present) and pass counts.
-	pub gfx:    FrameTimings,
+	pub gfx:      FrameTimings,
+	/// The frame committed native web view geometry (its present waited
+	/// for the Core Animation transaction where the host has one).
+	pub web:      bool,
 	/// Thread CPU time of the frame's main-thread work (input since the
 	/// previous frame included): the phases above are wall time, which other
 	/// processes competing for cores inflate; this is not.
-	pub thread: f64,
+	pub thread:   f64,
+	/// What the frame asked the next one for.
+	pub why:      Why,
+}
+
+/// Why a frame asked for the next one; the collector adds what reached the
+/// driver since the previous frame ([`Perf::event`], [`Perf::woke`]). The
+/// summary counts frames by each, so an idle document that keeps drawing
+/// shows what keeps it going.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Why {
+	/// Input events since the previous frame.
+	pub events: u32,
+	/// Wakes (program output, daemon messages, background results) since
+	/// the previous frame.
+	pub wakes:  u32,
+	/// The app's tick asked for the next frame.
+	pub tick:   bool,
+	/// Running animations or transitions did.
+	pub anim:   bool,
+	/// The paint did (a painter asking for frames, a scrollbar fading).
+	pub paint:  bool,
+	/// The rest of the update did (a scroll moving, a screen effect, hover).
+	pub other:  bool,
+}
+
+impl Why {
+	/// Why `doc`'s update returned `more` (after it ran), and whether the
+	/// tick asked (`tick`).
+	pub fn of(doc: &stencil_ui::Document, tick: bool, more: bool) -> Self {
+		let anim = !doc.anim.running().is_empty();
+		let paint = doc.paint.animating;
+		Self { tick, anim, paint, other: more && !anim && !paint, ..Self::default() }
+	}
 }
 
 /// CPU time the calling thread has run, in ms (`CLOCK_THREAD_CPUTIME_ID`).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub fn thread_cpu_ms() -> f64 {
 	/// `CLOCK_THREAD_CPUTIME_ID` in `<time.h>`.
 	const CLOCK_THREAD_CPUTIME_ID: u32 = 16;
@@ -67,6 +180,30 @@ pub fn thread_cpu_ms() -> f64 {
 	ns / 1e6
 }
 
+/// CPU time the calling thread has run, in ms (`CLOCK_THREAD_CPUTIME_ID`).
+#[cfg(target_os = "linux")]
+pub fn thread_cpu_ms() -> f64 {
+	use std::ffi::{c_int, c_long};
+	/// `CLOCK_THREAD_CPUTIME_ID` in `<time.h>`.
+	const CLOCK_THREAD_CPUTIME_ID: c_int = 3;
+	/// `struct timespec`.
+	#[repr(C)]
+	struct Timespec {
+		/// Seconds.
+		sec:  c_long,
+		/// Nanoseconds.
+		nsec: c_long,
+	}
+	unsafe extern "C" {
+		/// libc's `clock_gettime`.
+		fn clock_gettime(clock: c_int, time: *mut Timespec) -> c_int;
+	}
+	let mut time = Timespec { sec: 0, nsec: 0 };
+	// SAFETY: `time` is writable; the thread CPU clock always exists.
+	unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &raw mut time) };
+	time.sec as f64 * 1e3 + time.nsec as f64 / 1e6
+}
+
 /// Wall time in ms: the web exposes no thread CPU clock (the page's main
 /// thread is the one doing the work), and Windows' (`GetThreadTimes`)
 /// advances only at scheduler ticks, far coarser than a frame.
@@ -80,6 +217,17 @@ pub fn thread_cpu_ms() -> f64 {
 }
 
 impl Sample {
+	/// Takes the style and layout time and work of a document's flushes
+	/// (`Document::flush_times`, taken for the frame).
+	pub fn flushed(&mut self, f: FlushTimes) {
+		let count = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+		self.style = f.style_ms;
+		self.layout = f.layout_ms;
+		self.restyled = count(f.restyled);
+		self.laid_out = count(f.laid_out);
+		self.emitted = count(f.emitted);
+	}
+
 	/// The app's main-thread work: input, tick, update and paint (the
 	/// renderer's phases excluded).
 	fn app(&self) -> f64 {
@@ -106,6 +254,22 @@ struct Frame {
 	sample: Sample,
 	/// Time since the previous frame of the same run (window only).
 	gap:    Option<f64>,
+}
+
+/// Frames since a `perf mark`.
+#[derive(Debug)]
+struct Mark {
+	/// When it was set.
+	at:      Instant,
+	/// The frames since.
+	window:  Window,
+	/// Drawn frames up to and including the first one that asked for no
+	/// other, and the ms from the mark to it (wall time in a window, whole
+	/// refreshes of the virtual clock headless).
+	settled: Option<(usize, f64)>,
+	/// The elements each frame up to the settled one restyled, laid out and
+	/// wrote, while [`Perf::traces_nodes`].
+	nodes:   Vec<serde_json::Value>,
 }
 
 /// Collected frames for one report.
@@ -188,11 +352,22 @@ impl Window {
 			"update": of(|s| s.update),
 			"style": of(|s| s.style),
 			"layout": of(|s| s.layout),
+			// Work counts: they stay flat while an edit's work is local.
+			"restyled": of(|s| f64::from(s.restyled)),
+			"laidOut": of(|s| f64::from(s.laid_out)),
+			"emitted": of(|s| f64::from(s.emitted)),
 			"paint": of(|s| s.paint),
 			"plan": of(|s| s.gfx.plan_ms),
 			"encode": of(|s| s.gfx.encode_ms),
 			"present": of(|s| s.gfx.present_ms),
 			"acquire": of(|s| s.gfx.acquire_ms),
+			// Frames that moved native web views, and their present (which
+			// includes the transactional wait) against the other frames'.
+			"webGeometry": {
+				"frames": self.frames.iter().filter(|f| f.sample.web).count(),
+				"present": Self::stats(self.frames.iter().filter(|f| f.sample.web).map(|f| f.sample.gfx.present_ms).collect()),
+				"presentOther": Self::stats(self.frames.iter().filter(|f| !f.sample.web).map(|f| f.sample.gfx.present_ms).collect()),
+			},
 			"passes": of(|s| f64::from(s.gfx.passes)),
 			"targetsCreated": self.frames.iter().map(|f| f.sample.gfx.created).sum::<u32>(),
 			"gpu": Self::stats(self.gpu.clone()),
@@ -203,6 +378,16 @@ impl Window {
 			"gpuOver8ms": self.gpu.iter().filter(|g| **g > REFRESH_MS).count(),
 			"appOver8ms": self.frames.iter().filter(|f| f.sample.app() > REFRESH_MS).count(),
 			"threadOver8ms": self.frames.iter().filter(|f| f.sample.thread > REFRESH_MS).count(),
+			// Frames by what drove them: input or a wake since the previous
+			// frame, and what asked for the next one.
+			"why": {
+				"events": self.frames.iter().filter(|f| f.sample.why.events > 0).count(),
+				"wakes": self.frames.iter().filter(|f| f.sample.why.wakes > 0).count(),
+				"tick": self.frames.iter().filter(|f| f.sample.why.tick).count(),
+				"anim": self.frames.iter().filter(|f| f.sample.why.anim).count(),
+				"paint": self.frames.iter().filter(|f| f.sample.why.paint).count(),
+				"other": self.frames.iter().filter(|f| f.sample.why.other).count(),
+			},
 			// The most expensive frames by CPU, per phase.
 			"worst": worst,
 		})
@@ -213,15 +398,25 @@ impl Window {
 #[derive(Debug, Default)]
 pub struct Perf {
 	/// Frames per stderr report (0: no printing).
-	every: usize,
+	every:       usize,
 	/// Since the last printed report.
-	print: Window,
+	print:       Window,
 	/// Since the last `perf reset`.
-	all:   Window,
+	all:         Window,
 	/// Previous frame's clock (s) and whether it asked for another frame.
-	last:  Option<(f64, bool)>,
+	last:        Option<(f64, bool)>,
 	/// Frames drawn since launch.
-	count: u64,
+	count:       u64,
+	/// Whether the launch reached `interactive`.
+	interactive: bool,
+	/// The frames since the last `perf mark`.
+	mark:        Option<Mark>,
+	/// Input events and wakes since the last recorded frame.
+	pending:     (u32, u32),
+	/// `STENCIL_PERF_NODES` is set: frames name the elements they worked on.
+	trace:       bool,
+	/// The elements the next recorded frame worked on ([`Perf::nodes`]).
+	nodes:       Option<serde_json::Value>,
 }
 
 impl Perf {
@@ -234,7 +429,31 @@ impl Perf {
 				"1" => REPORT_EVERY,
 				n => n.parse().unwrap_or(REPORT_EVERY),
 			});
-		Self { every, ..Self::default() }
+		let trace = std::env::var_os("STENCIL_PERF_NODES").is_some_and(|v| v != "0");
+		Self { every, trace, ..Self::default() }
+	}
+
+	/// Whether frames name the elements they restyled, laid out and wrote
+	/// (`STENCIL_PERF_NODES=1`): the driver then keeps
+	/// `Document::work_trace` on and hands it over with [`Perf::nodes`].
+	pub const fn traces_nodes(&self) -> bool {
+		self.trace
+	}
+
+	/// The elements the frame about to be recorded worked on, by path;
+	/// `perf since` lists them per frame up to the settled one.
+	pub fn nodes(&mut self, doc: &stencil_ui::Document, trace: stencil_ui::WorkTrace) {
+		let paths = |ids: &[stencil_ui::NodeId]| -> Vec<String> {
+			ids.iter()
+				.filter(|&&n| doc.contains(n))
+				.map(|&n| crate::dump::paths(doc, n).0)
+				.collect()
+		};
+		self.nodes = Some(json!({
+			"restyled": paths(&trace.restyled),
+			"laidOut": paths(&trace.laid_out),
+			"emitted": paths(&trace.emitted),
+		}));
 	}
 
 	/// Whether reports are printed (and GPU timing is on).
@@ -251,8 +470,13 @@ impl Perf {
 	/// Records a drawn frame. `clock` is the window's display-link time (s)
 	/// for frame gaps (`None` headless); `more` is whether it asked for the
 	/// next frame. `gpu` are GPU times that completed meanwhile.
-	pub fn record(&mut self, sample: Sample, gpu: &[f64], clock: Option<f64>, more: bool) {
+	pub fn record(&mut self, mut sample: Sample, gpu: &[f64], clock: Option<f64>, more: bool) {
+		(sample.why.events, sample.why.wakes) = std::mem::take(&mut self.pending);
+		let nodes = self.nodes.take();
 		self.count += 1;
+		if self.count == 1 {
+			launch_mark("frame");
+		}
 		let gap = match (self.last, clock) {
 			(Some((prev, true)), Some(now)) => Some((now - prev) * 1000.0),
 			_ => None,
@@ -260,6 +484,24 @@ impl Perf {
 		self.last = clock.map(|now| (now, more));
 		let frame = Frame { sample, gap };
 		self.all.push(frame, gpu);
+		if let Some(mark) = &mut self.mark {
+			mark.window.push(frame, gpu);
+			if mark.settled.is_none()
+				&& let Some(nodes) = nodes
+			{
+				mark.nodes.push(nodes);
+			}
+			if !more && mark.settled.is_none() {
+				let drawn = mark.window.frames.len();
+				#[expect(clippy::cast_precision_loss, reason = "frame counts are small")]
+				let ms = if clock.is_some() {
+					mark.at.elapsed().as_secs_f64() * 1000.0
+				} else {
+					(drawn as f64 + mark.window.idle as f64) * REFRESH_MS
+				};
+				mark.settled = Some((drawn, ms));
+			}
+		}
 		if self.every == 0 {
 			return;
 		}
@@ -270,17 +512,114 @@ impl Perf {
 		}
 	}
 
-	/// Counts a refresh the driver did not draw.
-	#[cfg(not(target_arch = "wasm32"))]
-	pub const fn idle(&mut self) {
-		self.all.idle += 1;
-		self.print.idle += 1;
+	/// Counts an input event for the next frame's [`Why`].
+	pub const fn event(&mut self) {
+		self.pending.0 = self.pending.0.saturating_add(1);
 	}
 
-	/// The summary since the last [`Perf::reset`].
+	/// Counts a wake for the next frame's [`Why`].
+	pub const fn woke(&mut self) {
+		self.pending.1 = self.pending.1.saturating_add(1);
+	}
+
+	/// Counts a refresh the driver did not draw.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn idle(&mut self) {
+		self.all.idle += 1;
+		self.print.idle += 1;
+		if let Some(mark) = &mut self.mark {
+			mark.window.idle += 1;
+		}
+	}
+
+	/// The window's main thread took a callback (a frame, an event, a wake):
+	/// the first one after the first frame marks the launch `interactive`
+	/// (that frame presented, the run loop back to taking input), prints
+	/// `startup {…}` with `STENCIL_PERF` set and, after
+	/// [`exit_when_interactive`], prints the marks to stdout and exits.
+	pub fn turn(&mut self) {
+		if self.count == 0 || self.interactive {
+			return;
+		}
+		self.interactive = true;
+		launch_mark("interactive");
+		if self.every > 0 {
+			eprintln!("startup {}", launch());
+		}
+		if EXIT_WHEN_INTERACTIVE.load(Ordering::Relaxed) {
+			println!("{}", launch());
+			std::process::exit(0);
+		}
+	}
+
+	/// Starts counting the frames after now (`perf mark`).
+	pub fn mark(&mut self) {
+		let at = Instant::now();
+		self.mark = Some(Mark {
+			at,
+			window: Window { since: Some(at), ..Window::default() },
+			settled: None,
+			nodes: Vec::new(),
+		});
+	}
+
+	/// The frames since [`Perf::mark`] (`perf since`): their summary plus
+	/// `settled`, `{frames, ms, cpu, restyled, laidOut, emitted}` of the
+	/// frames up to the first that asked for no other (`null` while none
+	/// has), the work summed; with [`Perf::traces_nodes`], `nodes`: per
+	/// frame, the paths of the elements it restyled, laid out and wrote.
+	///
+	/// # Errors
+	/// No mark was set.
+	pub fn since(&self) -> Result<serde_json::Value, String> {
+		let mark = self
+			.mark
+			.as_ref()
+			.ok_or("perf since: no mark (`perf mark` first)")?;
+		let mut summary = mark.window.summary();
+		let settled = mark.settled.map_or(serde_json::Value::Null, |(drawn, ms)| {
+			let frames = &mark.window.frames[..drawn.min(mark.window.frames.len())];
+			let sum =
+				|f: fn(&Sample) -> u32| frames.iter().map(|x| u64::from(f(&x.sample))).sum::<u64>();
+			let ms_of = |f: fn(&Sample) -> f64| {
+				(frames.iter().map(|x| f(&x.sample)).sum::<f64>() * 1000.0).round() / 1000.0
+			};
+			json!({
+				"frames": drawn,
+				"ms": (ms * 100.0).round() / 100.0,
+				"cpu": ms_of(Sample::cpu),
+				"thread": ms_of(|s| s.thread),
+				"input": ms_of(|s| s.input),
+				"tick": ms_of(|s| s.tick),
+				"update": ms_of(|s| s.update),
+				"style": ms_of(|s| s.style),
+				"layout": ms_of(|s| s.layout),
+				"paint": ms_of(|s| s.paint),
+				"plan": ms_of(|s| s.gfx.plan_ms),
+				"encode": ms_of(|s| s.gfx.encode_ms),
+				"restyled": sum(|s| s.restyled),
+				"laidOut": sum(|s| s.laid_out),
+				"emitted": sum(|s| s.emitted),
+			})
+		});
+		if let Some(map) = summary.as_object_mut() {
+			map.insert(String::from("settled"), settled);
+			if self.trace {
+				map.insert(String::from("nodes"), json!(mark.nodes));
+			}
+		}
+		Ok(summary)
+	}
+
+	/// The summary since the last [`Perf::reset`], with the [`launch`]
+	/// marks.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn summary(&self) -> serde_json::Value {
-		self.all.summary()
+		let mut summary = self.all.summary();
+		if let Some(map) = summary.as_object_mut() {
+			map.insert(String::from("launch"), launch());
+		}
+		summary
 	}
 
 	/// Starts a new collection.

@@ -1,0 +1,501 @@
+//! `tern web serve` end to end, against a real `tern daemon` on a temporary
+//! socket: the token gates both WebSockets, `/api` scripts the sessions a
+//! stand-in window follows live and pushes events, and a client speaking
+//! the wire protocol over `/wire` is a window of the same daemon.
+#![cfg(all(unix, not(target_os = "ios")))]
+
+use std::{
+	collections::VecDeque,
+	fs::OpenOptions,
+	io::{BufRead as _, BufReader, Read, Write as _},
+	os::unix::fs::OpenOptionsExt as _,
+	path::{Path, PathBuf},
+	process::{Child, Command, Stdio},
+	thread,
+	time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use stencil_term::Config;
+use stencil_tern::daemon::{
+	client::{Client, Update, Welcome},
+	identity::{Hop, Identity, Method},
+	wire::{self, ClientKind, Reply, Request, Spawn},
+};
+
+/// The token the server is started with.
+const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+/// A daemon on its own socket, killed when dropped.
+struct Daemon {
+	/// The process.
+	child:  Child,
+	/// Its socket.
+	socket: PathBuf,
+}
+
+impl Drop for Daemon {
+	fn drop(&mut self) {
+		let _ = self.child.kill();
+		let _ = self.child.wait();
+		let _ = std::fs::remove_file(&self.socket);
+		let mut state = self.socket.as_os_str().to_owned();
+		state.push(".state");
+		let _ = std::fs::remove_file(state);
+	}
+}
+
+/// Starts `tern daemon` on a fresh socket; blocks run `/bin/sh` as their
+/// login shell there.
+fn daemon(name: &str) -> Daemon {
+	let socket = std::env::temp_dir().join(format!("tern-web-{name}-{}.sock", std::process::id()));
+	let _ = std::fs::remove_file(&socket);
+	let child = Command::new(env!("CARGO_BIN_EXE_tern"))
+		.args(["daemon", "--socket"])
+		.arg(&socket)
+		.env("SHELL", "/bin/sh")
+		.spawn()
+		.expect("the daemon starts");
+	Daemon { child, socket }
+}
+
+/// Connects a stand-in window, waiting for the daemon to listen.
+fn connect(socket: &Path) -> (Client, Welcome) {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		match Client::connect_to(socket) {
+			Ok(attached) => return attached,
+			Err(error) if Instant::now() >= deadline => {
+				panic!("no daemon on {}: {error}", socket.display())
+			},
+			Err(_) => thread::sleep(Duration::from_millis(20)),
+		}
+	}
+}
+
+/// `tern web serve` for the daemon on a socket, killed when dropped.
+struct Web {
+	/// The process.
+	child:  Child,
+	/// Where it listens.
+	addr:   String,
+	/// Its token file and web client.
+	_files: tempfile::TempDir,
+}
+
+impl Drop for Web {
+	fn drop(&mut self) {
+		let _ = self.child.kill();
+		let _ = self.child.wait();
+	}
+}
+
+/// Starts `tern web serve` on a free loopback port for the daemon on
+/// `socket`, with [`TOKEN`] and a one-page web client.
+fn web(socket: &Path) -> Web {
+	let files = tempfile::tempdir().expect("a directory");
+	let token = files.path().join("token");
+	OpenOptions::new()
+		.write(true)
+		.create_new(true)
+		.mode(0o600)
+		.open(&token)
+		.and_then(|mut f| f.write_all(TOKEN.as_bytes()))
+		.expect("the token is written");
+	let assets = files.path().join("assets");
+	std::fs::create_dir_all(assets.join("pkg")).expect("the client's directory");
+	std::fs::write(assets.join("index.html"), "<p>tern</p>").expect("the page");
+	std::fs::write(assets.join("pkg/client.wasm"), b"\0asm").expect("the module");
+	let mut child = Command::new(env!("CARGO_BIN_EXE_tern"))
+		.args(["web", "serve", "--listen", "127.0.0.1:0", "--token"])
+		.arg(&token)
+		.arg("--assets")
+		.arg(&assets)
+		.env("TERN_DAEMON_SOCKET", socket)
+		.env_remove("TERN_PANE_SOCKET")
+		.stdout(Stdio::piped())
+		.spawn()
+		.expect("tern web serve runs");
+	let mut line = String::new();
+	BufReader::new(child.stdout.take().expect("its output"))
+		.read_line(&mut line)
+		.expect("it says where it listens");
+	let said: Value = serde_json::from_str(&line).expect("a JSON line");
+	let addr = said["listening"].as_str().expect("an address").to_owned();
+	assert!(said["url"].as_str().is_some_and(|u| u.ends_with(&format!("?token={TOKEN}"))), "{said}");
+	Web { child, addr, _files: files }
+}
+
+/// A plain request to `addr`: the whole response.
+fn http(addr: &str, request: &str) -> String {
+	let mut stream = std::net::TcpStream::connect(addr).expect("connects");
+	stream.write_all(request.as_bytes()).expect("sends");
+	let mut response = String::new();
+	stream.read_to_string(&mut response).expect("a response");
+	response
+}
+
+/// A WebSocket client: masked frames out, whole messages in.
+struct Socket {
+	/// The connection.
+	stream: BufReader<std::net::TcpStream>,
+}
+
+/// A message from the server.
+#[derive(Debug)]
+enum Message {
+	/// Text.
+	Text(String),
+	/// Binary.
+	Binary(Vec<u8>),
+	/// A close, with its code.
+	Close(u16),
+}
+
+impl Socket {
+	/// Opens `path` on `addr` sending `headers` too: the socket, or the
+	/// refusal's status line.
+	fn open(addr: &str, path: &str, headers: &str) -> Result<Self, String> {
+		let mut stream = std::net::TcpStream::connect(addr).expect("connects");
+		stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a timeout");
+		write!(
+			stream,
+			"GET {path} HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: \
+			 Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: \
+			 13\r\n{headers}\r\n"
+		)
+		.expect("sends the handshake");
+		let mut stream = BufReader::new(stream);
+		let mut status = String::new();
+		stream.read_line(&mut status).expect("a status line");
+		let mut accept = None;
+		loop {
+			let mut line = String::new();
+			stream.read_line(&mut line).expect("a header");
+			if line.trim().is_empty() {
+				break;
+			}
+			if let Some((name, value)) = line.split_once(':')
+				&& name.eq_ignore_ascii_case("sec-websocket-accept")
+			{
+				accept = Some(value.trim().to_owned());
+			}
+		}
+		if !status.starts_with("HTTP/1.1 101") {
+			return Err(status.trim().to_owned());
+		}
+		assert_eq!(accept.as_deref(), Some("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), "the RFC's accept key");
+		Ok(Self { stream })
+	}
+
+	/// Sends one masked frame of `opcode`.
+	fn send(&mut self, opcode: u8, payload: &[u8]) {
+		let mask = [0x9a, 0x0b, 0x7c, 0x3d];
+		let mut frame = vec![0x80 | opcode];
+		match payload.len() {
+			n if n < 126 => frame.push(0x80 | n as u8),
+			n if n <= 0xffff => {
+				frame.push(0x80 | 126);
+				frame.extend_from_slice(&(n as u16).to_be_bytes());
+			},
+			n => {
+				frame.push(0x80 | 127);
+				frame.extend_from_slice(&(n as u64).to_be_bytes());
+			},
+		}
+		frame.extend_from_slice(&mask);
+		frame.extend(payload.iter().zip(mask.iter().cycle()).map(|(b, m)| b ^ m));
+		self.stream.get_mut().write_all(&frame).expect("sends a frame");
+	}
+
+	/// Sends `request` as one wire frame.
+	fn send_wire(&mut self, request: &Request) {
+		let payload = request.encode();
+		let mut frame = (payload.len() as u32).to_le_bytes().to_vec();
+		frame.extend_from_slice(&payload);
+		self.send(0x2, &frame);
+	}
+
+	/// The next message.
+	fn receive(&mut self) -> Message {
+		let mut head = [0; 2];
+		self.stream.read_exact(&mut head).expect("a frame");
+		assert_eq!(head[0] & 0x80, 0x80, "the server sends whole messages");
+		assert_eq!(head[1] & 0x80, 0, "the server does not mask");
+		let len = match head[1] & 0x7f {
+			126 => {
+				let mut len = [0; 2];
+				self.stream.read_exact(&mut len).expect("a length");
+				u16::from_be_bytes(len) as usize
+			},
+			127 => {
+				let mut len = [0; 8];
+				self.stream.read_exact(&mut len).expect("a length");
+				u64::from_be_bytes(len) as usize
+			},
+			len => len as usize,
+		};
+		let mut payload = vec![0; len];
+		self.stream.read_exact(&mut payload).expect("a payload");
+		match head[0] & 0x0f {
+			0x1 => Message::Text(String::from_utf8(payload).expect("UTF-8")),
+			0x2 => Message::Binary(payload),
+			0x8 => Message::Close(u16::from_be_bytes([payload[0], payload[1]])),
+			other => panic!("an unexpected opcode {other}"),
+		}
+	}
+
+	/// The next daemon reply.
+	fn next_reply(&mut self) -> Reply {
+		let Message::Binary(frame) = self.receive() else {
+			panic!("the wire carries binary messages");
+		};
+		let len = u32::from_le_bytes(frame[..4].try_into().expect("a prefix")) as usize;
+		assert_eq!(len, frame.len() - 4, "one message is one whole frame");
+		Reply::decode(&frame[4..]).expect("a reply")
+	}
+}
+
+/// `/api`: requests answered by id, pushed events kept until asked for.
+struct Api {
+	/// The socket.
+	socket: Socket,
+	/// The next request's id.
+	next:   u64,
+	/// Messages that were not the answer waited for.
+	heard:  VecDeque<Value>,
+}
+
+impl Api {
+	/// Connects with the token.
+	fn open(addr: &str) -> Self {
+		let socket = Socket::open(addr, &format!("/api?token={TOKEN}"), "").expect("upgrades");
+		Self { socket, next: 1, heard: VecDeque::new() }
+	}
+
+	/// The next JSON message.
+	fn message(&mut self) -> Value {
+		match self.socket.receive() {
+			Message::Text(text) => serde_json::from_str(&text).expect("JSON"),
+			other => panic!("the API speaks JSON text, not {other:?}"),
+		}
+	}
+
+	/// Calls `method` with `params`: its answer.
+	fn answer(&mut self, method: &str, params: Value) -> Value {
+		let id = self.next;
+		self.next += 1;
+		let request = json!({ "id": id, "method": method, "params": params }).to_string();
+		self.socket.send(0x1, request.as_bytes());
+		loop {
+			let message = self.message();
+			if message["id"] == id {
+				return message;
+			}
+			self.heard.push_back(message);
+		}
+	}
+
+	/// Calls `method` with `params`: its result, asserting it succeeded.
+	fn call(&mut self, method: &str, params: Value) -> Value {
+		let answer = self.answer(method, params);
+		assert!(answer.get("error").is_none(), "{method} failed: {answer}");
+		answer["result"].clone()
+	}
+
+	/// The first pushed event that satisfies `done`.
+	fn event(&mut self, done: impl Fn(&Value) -> bool) -> Value {
+		if let Some(at) = self.heard.iter().position(|m| m.get("event").is_some() && done(m)) {
+			return self.heard.remove(at).expect("found");
+		}
+		loop {
+			let message = self.message();
+			if message.get("event").is_some() && done(&message) {
+				return message;
+			}
+		}
+	}
+}
+
+/// The next structure the window gets from the daemon.
+fn next_layout(window: &Client) -> Value {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		let layout = window.updates().into_iter().find_map(|u| match u {
+			Update::Layout(json) => Some(json),
+			_ => None,
+		});
+		if let Some(json) = layout {
+			return serde_json::from_str(&json).expect("the structure is JSON");
+		}
+		assert!(Instant::now() < deadline, "the window got no structure");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+#[test]
+fn the_token_gates_both_sockets_but_not_the_web_client() {
+	let d = daemon("gate");
+	let _window = connect(&d.socket);
+	let w = web(&d.socket);
+	for path in ["/api", "/wire", "/api?token=0123456789abcdef0123456789abcdee"] {
+		let refused = Socket::open(&w.addr, path, "").err();
+		assert!(refused.as_deref().is_some_and(|s| s.contains(" 401 ")), "{path}: {refused:?}");
+	}
+	let foreign = Socket::open(
+		&w.addr,
+		&format!("/api?token={TOKEN}"),
+		"Origin: http://evil.example\r\n",
+	)
+	.err();
+	assert!(foreign.as_deref().is_some_and(|s| s.contains(" 403 ")), "{foreign:?}");
+	let own = format!("Origin: http://{}\r\n", w.addr);
+	assert!(Socket::open(&w.addr, &format!("/api?token={TOKEN}"), &own).is_ok());
+
+	let page = http(&w.addr, "GET / HTTP/1.1\r\n\r\n");
+	assert!(page.starts_with("HTTP/1.1 200") && page.ends_with("<p>tern</p>"), "{page}");
+	let module = http(&w.addr, "GET /pkg/client.wasm HTTP/1.1\r\n\r\n");
+	assert!(module.contains("Content-Type: application/wasm\r\n"), "{module}");
+	let outside = http(&w.addr, "GET /../token HTTP/1.1\r\n\r\n");
+	assert!(outside.starts_with("HTTP/1.1 404"), "{outside}");
+}
+
+#[test]
+fn the_api_scripts_what_windows_show_and_pushes_events() {
+	let d = daemon("api");
+	let (window, welcome) = connect(&d.socket);
+	let (session, tab, shell) = (welcome.ids, welcome.ids + 1, welcome.ids + 2);
+	let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+	window.start(Spawn {
+		pane:      shell,
+		cwd:       tmp.clone(),
+		program:   String::from("/bin/sh"),
+		args:      vec![String::from("-i")],
+		cols:      80,
+		rows:      24,
+		theme:     Vec::new(),
+		keep_open: false,
+		prompt:    None,
+	});
+	window.publish(
+		json!({
+			"spaces": [{ "id": session, "name": "work" }],
+			"space": session,
+			"tabs": [{
+				"id": tab, "space": session, "name": null, "root": { "Leaf": shell },
+				"focus": shell, "zoomed": false,
+			}],
+			"active": tab,
+			"panes": [{ "id": shell, "cwd": tmp, "command": null }],
+			"recent": [],
+		})
+		.to_string(),
+	);
+	window.inspect().expect("the structure is in");
+	let w = web(&d.socket);
+	let mut api = Api::open(&w.addr);
+
+	let ls = api.call("ls", json!({}));
+	assert_eq!(ls["sessions"][0]["name"], "work", "{ls:#}");
+	assert_eq!(ls["sessions"][0]["tabs"][0]["blocks"][0]["id"], shell, "{ls:#}");
+	let unknown = api.answer("lss", Value::Null);
+	assert_eq!(unknown["error"]["kind"], "unknown_method", "{unknown}");
+	let missing = api.answer("split", json!({ "dir": "right" }));
+	assert_eq!(missing["error"]["kind"], "invalid_params", "{missing}");
+
+	assert_eq!(api.call("events", json!({ "filter": ["pane_spawned"] })), Value::Null);
+	let created = api.call("split", json!({
+		"block": shell,
+		"dir": "right",
+		"command": "echo web-$((6*7))",
+		"keep_open": true,
+	}));
+	assert_eq!((&created["session"], &created["tab"]), (&json!(session), &json!(tab)));
+	let new = created["block"].as_u64().expect("the new block");
+	let layout = next_layout(&window);
+	let split = &layout["tabs"][0]["root"]["Split"];
+	assert_eq!((&split["a"], &split["b"]), (&json!({ "Leaf": shell }), &json!({ "Leaf": new })));
+	assert!(window.take_terminal(new, Config::default()).is_some(), "the window has its screen");
+	api.event(|e| e["event"] == "pane_spawned" && e["pane"] == new);
+
+	let waited = api.call("wait", json!({ "block": new.to_string(), "timeout": 20 }));
+	assert_eq!(waited, json!({ "block": new, "status": 0 }));
+	let captured = api.call("capture", json!({ "block": new }));
+	assert!(captured["text"].as_str().is_some_and(|t| t.contains("web-42")), "{captured}");
+}
+
+#[test]
+fn a_wire_client_over_the_websocket_is_a_window() {
+	let d = daemon("wire");
+	let _window = connect(&d.socket);
+	let w = web(&d.socket);
+
+	// Nothing before the hello.
+	let mut rude = Socket::open(&w.addr, &format!("/wire?token={TOKEN}"), "").expect("upgrades");
+	rude.send_wire(&Request::Focus);
+	assert!(matches!(rude.receive(), Message::Close(1008)));
+
+	let mut browser = Socket::open(&w.addr, &format!("/wire?token={TOKEN}"), "").expect("upgrades");
+	// A hop the browser claims is not believed: the token acts as the
+	// daemon's own user.
+	let claimed = Identity {
+		hops: vec![Hop::new("mallory@github", Method::Tailscale, "100.64.0.9", "box", "root")],
+	};
+	browser.send_wire(&Request::Hello {
+		version:  wire::VERSION,
+		identity: Some(claimed),
+		kind:     ClientKind::Window,
+	});
+	let Reply::Welcome { ids, panes, identity, .. } = browser.next_reply() else {
+		panic!("the daemon welcomes the browser first");
+	};
+	assert_eq!(identity.acting().method, Method::Local, "{identity:?}");
+	for _ in 0..panes * 2 {
+		browser.next_reply();
+	}
+	browser.send_wire(&Request::Spawn(Spawn {
+		pane:      ids,
+		cwd:       std::env::temp_dir().to_string_lossy().into_owned(),
+		program:   String::from("/bin/sh"),
+		args:      vec![String::from("-c"), String::from("echo wire-$((6*7)); sleep 5")],
+		cols:      80,
+		rows:      24,
+		theme:     Vec::new(),
+		keep_open: false,
+		prompt:    None,
+	}));
+	let mut output = Vec::new();
+	let deadline = Instant::now() + Duration::from_secs(20);
+	while !String::from_utf8_lossy(&output).contains("wire-42") {
+		assert!(Instant::now() < deadline, "no output: {}", String::from_utf8_lossy(&output));
+		if let Reply::Output { pane, bytes } = browser.next_reply()
+			&& pane == ids
+		{
+			output.extend(bytes);
+		}
+	}
+
+	// A Files tree runs on the daemon's machine for the browser too.
+	let tmp = tempfile::tempdir().expect("a directory");
+	std::fs::write(tmp.path().join("seen.txt"), "").expect("write");
+	let root = tmp.path().canonicalize().expect("real path");
+	let opts = stencil_files::proto::Opts::default();
+	let open = stencil_files::proto::Request::Open { root: root.clone(), opts };
+	browser.send_wire(&Request::Fs { id: 3, request: open });
+	let list = stencil_files::proto::Request::List { dir: Vec::new(), prio: Default::default() };
+	browser.send_wire(&Request::Fs { id: 3, request: list });
+	let deadline = Instant::now() + Duration::from_secs(20);
+	loop {
+		assert!(Instant::now() < deadline, "the tree never listed its root");
+		match browser.next_reply() {
+			Reply::Fs { id: 3, event: stencil_files::proto::Event::Opened { error, .. } } => {
+				assert_eq!(error, None);
+			},
+			Reply::Fs { id: 3, event: stencil_files::proto::Event::Listed { listing, .. } } => {
+				assert!(listing.iter().any(|e| e.name == b"seen.txt"), "{listing:?}");
+				break;
+			},
+			_ => {},
+		}
+	}
+}

@@ -430,9 +430,7 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, [
 	let latched = doc.input.latch.filter(|&n| doc.contains(n));
 	let path: SmallVec<[NodeId; 32]> = match latched {
 		Some(node) => smallvec::smallvec![node],
-		None => std::iter::once(target)
-			.chain(doc.ancestors(target))
-			.collect(),
+		None => doc.inclusive_ancestors(target).collect(),
 	};
 	if mouse && snap_wheel_tick(doc, &path, wheel.delta) {
 		return (true, [0.0; 2]);
@@ -475,7 +473,8 @@ pub(super) fn pan(
 		snap::forget(doc, node);
 	}
 	let old = doc.node(node).scroll;
-	let alone = |doc: &Document, n: NodeId| scroller(doc, n).map(|s| Scroller { contain: [true; 2], ..s });
+	let alone =
+		|doc: &Document, n: NodeId| scroller(doc, n).map(|s| Scroller { contain: [true; 2], ..s });
 	apply(doc, &[node], delta, &alone);
 	let new = doc.node(node).scroll;
 	snap::set_wait(doc, &[node], snap_wait(phase, momentum), momentum != ScrollPhase::None);

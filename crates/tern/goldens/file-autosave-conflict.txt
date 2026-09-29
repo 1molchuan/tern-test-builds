@@ -1,0 +1,10 @@
+# Auto-save never writes over a change it did not see: unsaved text and a change on disk raise the
+# conflict bar, and the delay running out leaves the disk version alone.
+ready
+file autosave 600
+file scratch sample.rs split
+file select 0 0
+type "// mine\n"
+file disk "// theirs\n"
+file wait saved
+shot file-autosave-conflict

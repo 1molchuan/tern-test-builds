@@ -56,6 +56,18 @@ pub enum Align {
 	Right,
 }
 
+/// Line-relative `vertical-align` of an atomic inline box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BoxAlign {
+	/// On the parent baseline, by the box's own baseline.
+	#[default]
+	Baseline,
+	/// `top`: the box's top at the line box top.
+	Top,
+	/// `bottom`: the box's bottom at the line box bottom.
+	Bottom,
+}
+
 /// Block-level properties of an inline formatting context.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParagraphStyle {
@@ -68,6 +80,9 @@ pub struct ParagraphStyle {
 	pub break_anywhere: bool,
 	/// `text-overflow: ellipsis`: truncate overflowing lines with "…".
 	pub ellipsis:       bool,
+	/// `line-clamp`: keep at most this many lines, the last ending in "…"
+	/// when lines were cut.
+	pub line_clamp:     Option<u32>,
 	/// `text-align`.
 	pub align:          Align,
 	/// `tab-size` in multiples of the space advance.
@@ -81,6 +96,7 @@ impl Default for ParagraphStyle {
 			wrap:           Wrap::Normal,
 			break_anywhere: false,
 			ellipsis:       false,
+			line_clamp:     None,
 			align:          Align::Left,
 			tab_size:       8.0,
 		}
@@ -99,7 +115,7 @@ pub enum InlineItem {
 		/// Caller's span id, echoed in runs, boxes and hit tests.
 		span:  u32,
 	},
-	/// Atomic inline box (inline-block, image, icon) aligned on its baseline.
+	/// Atomic inline box (inline-block, image, icon) placed by `align`.
 	Box {
 		/// Width in CSS px.
 		width:    f32,
@@ -107,6 +123,8 @@ pub enum InlineItem {
 		height:   f32,
 		/// Baseline offset from the box top.
 		baseline: f32,
+		/// Where the box sits in the line box.
+		align:    BoxAlign,
 		/// Caller's span id.
 		span:     u32,
 	},
@@ -311,6 +329,8 @@ struct ItemInfo {
 	text:    bool,
 	/// Font size (text items).
 	size:    f32,
+	/// Line-relative alignment (boxes).
+	align:   BoxAlign,
 }
 
 /// Shaped, segmented paragraph content ready for line breaking.
@@ -348,7 +368,12 @@ pub fn layout(
 	{
 		prepared.balance(width, para.break_anywhere, &mut lines);
 	}
-	prepared.build(fonts, items, &lines, max_width, para, min_content, max_content)
+	let kept = para
+		.line_clamp
+		.map_or(lines.len(), |n| lines.len().min(n as usize));
+	let clamped = kept < lines.len();
+	lines.truncate(kept);
+	prepared.build(fonts, items, &lines, max_width, para, clamped, min_content, max_content)
 }
 
 /// Splits the half-leading of `line_height` above/below like `LayoutNG`
@@ -438,12 +463,13 @@ impl Prepared {
 					}
 					info
 				},
-				&InlineItem::Box { height, baseline, span, .. } => ItemInfo {
+				&InlineItem::Box { height, baseline, align, span, .. } => ItemInfo {
 					span,
 					above: baseline,
 					below: height - baseline,
 					ascent: baseline,
 					descent: height - baseline,
+					align,
 					..ItemInfo::default()
 				},
 				&InlineItem::Edge { span, .. } => ItemInfo { span, ..ItemInfo::default() },
@@ -1115,7 +1141,8 @@ impl Prepared {
 		Some((cut, Ellipsis { run, item }))
 	}
 
-	/// Positions lines into a [`Paragraph`].
+	/// Positions lines into a [`Paragraph`]; `clamped`: `line-clamp` cut lines
+	/// after the last of `lines`, which then ends in an ellipsis.
 	fn build(
 		&self,
 		fonts: &mut FontSystem,
@@ -1123,6 +1150,7 @@ impl Prepared {
 		lines: &[Range<usize>],
 		max_width: Option<f32>,
 		para: &ParagraphStyle,
+		clamped: bool,
 		min_content: f32,
 		max_content: f32,
 	) -> Paragraph {
@@ -1133,7 +1161,7 @@ impl Prepared {
 		let mut paragraph = Paragraph { min_content, max_content, ..Paragraph::default() };
 		let mut xs: Vec<f32> = Vec::new();
 		let mut y = 0.0f32;
-		for range in lines {
+		for (number, range) in lines.iter().enumerate() {
 			let mut content_end = range.end;
 			let newline =
 				content_end > range.start && self.clusters[content_end - 1].kind == Kind::Newline;
@@ -1148,11 +1176,23 @@ impl Prepared {
 			}
 			let mut width = self.place(range.start, drawn_end, &mut xs);
 
-			let ellipsis = if para.ellipsis
-				&& let Some(limit) = max_width
-				&& width > limit + EPSILON
-				&& let Some((cut, found)) = self.truncate(fonts, items, range, drawn_end, &xs, limit)
-			{
+			let overflows = para.ellipsis && max_width.is_some_and(|limit| width > limit + EPSILON);
+			let clamp_end = clamped && number + 1 == lines.len();
+			if clamp_end {
+				// The clamp ellipsis follows the last visible cluster.
+				while drawn_end > range.start && self.hangs(&self.clusters[drawn_end - 1]) {
+					drawn_end -= 1;
+				}
+			}
+			let ellipsis = if (overflows || clamp_end)
+				&& let Some((cut, found)) = self.truncate(
+					fonts,
+					items,
+					range,
+					drawn_end,
+					&xs,
+					max_width.unwrap_or(f32::INFINITY),
+				) {
 				drawn_end = cut;
 				width = found.run.x + found.run.width;
 				Some(found)
@@ -1170,7 +1210,7 @@ impl Prepared {
 				if cluster.kind != Kind::Box && cluster.run != u32::MAX {
 					let run = &self.runs[cluster.run as usize];
 					include((run.above, run.below));
-				} else {
+				} else if info.align == BoxAlign::Baseline {
 					include((info.above, info.below));
 				}
 			}
@@ -1182,14 +1222,36 @@ impl Prepared {
 				let info = &self.items[found.item];
 				include((info.above, info.below));
 			}
+			// A `top`/`bottom` box taller than the line grows it away from the
+			// edge it hangs on (Blink's `NGLineBoxFragmentBuilder`).
+			for cluster in &self.clusters[range.start..drawn_end] {
+				let info = &self.items[cluster.item as usize];
+				let extra = info.above + info.below - (above + below);
+				if cluster.kind != Kind::Box || extra <= 0.0 {
+					continue;
+				}
+				match info.align {
+					BoxAlign::Baseline => {},
+					BoxAlign::Top => below += extra,
+					BoxAlign::Bottom => above += extra,
+				}
+			}
 			let baseline = y + above;
-			let mut line = Line { y, height: above + below, baseline, width, ..Line::default() };
+			let height = above + below;
+			let mut line = Line { y, height, baseline, width, ..Line::default() };
+			// Top edge of a box on this line.
+			let box_top = |info: &ItemInfo| match info.align {
+				BoxAlign::Baseline => baseline - info.above,
+				BoxAlign::Top => y,
+				BoxAlign::Bottom => y + height - info.above - info.below,
+			};
 
 			let stops_start = paragraph.stops.len() as u32;
 			for (index, cluster) in self.clusters[range.start..drawn_end].iter().enumerate() {
 				let info = &self.items[cluster.item as usize];
 				let (top, bottom) = if cluster.kind == Kind::Box {
-					(baseline - info.above, baseline + info.below)
+					let top = box_top(info);
+					(top, top + info.above + info.below)
 				} else {
 					(baseline - info.ascent, baseline + info.descent)
 				};
@@ -1229,11 +1291,9 @@ impl Prepared {
 				let info = &self.items[cluster.item as usize];
 				let x0 = xs[index - range.start];
 				if cluster.kind == Kind::Box {
-					line.boxes.push(PlacedBox {
-						span: info.span,
-						x:    x0,
-						y:    baseline - info.above,
-					});
+					line
+						.boxes
+						.push(PlacedBox { span: info.span, x: x0, y: box_top(info) });
 				}
 				if cluster.run == u32::MAX {
 					index += 1;

@@ -1,0 +1,6 @@
+# The pinned root is missing: the error card with the OS message, Go to parent and Follow block.
+layout edge
+ready
+files root /tmp/tern-files-missing-root/gone
+files wait
+shot files-error

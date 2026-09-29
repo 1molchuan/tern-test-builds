@@ -1,0 +1,1646 @@
+//! The daemon's side (see the [module docs](super)): one loop over every
+//! pseudoterminal and the notes other threads send, a reader and a writer
+//! thread per attached window. On Unix the loop polls the pseudoterminals
+//! and a wake socket the other threads poke after each note; on Windows it
+//! waits on the note channel alone, which each pane's reader and exit
+//! threads feed too ([`Note::Pane`]).
+//!
+//! Only the daemon's own user (and on Unix root: the network service's
+//! proxy) may talk to it ([`transport`](super::transport) sees to it). A
+//! connection must say hello before anything but `Whoami`, or it is
+//! dropped.
+//!
+//! The loop also captures what a restarted daemon needs ([`super::state`]):
+//! right after a structure arrives and, while panes write, every few
+//! seconds; a crashed daemon's state is restored before the first window.
+
+#[cfg(unix)]
+use std::{
+	io::{Read as _, Write as _},
+	os::{
+		fd::{AsRawFd as _, RawFd},
+		unix::net::UnixStream,
+	},
+};
+use std::{
+	collections::{BTreeMap, HashMap},
+	io,
+	path::{Path, PathBuf},
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+		mpsc::{self, Receiver, Sender},
+	},
+	thread,
+	time::{Duration, Instant, SystemTime},
+};
+
+use stencil_files::{proto as fs, worker::Worker};
+use stencil_term::{
+	CellSize, Key, KeyAction, KeyEvent, Mods, MouseEvent, PromptStyle, ShellIntegration,
+	SpawnOptions, SurfaceEnv, TermError, Terminal, Theme,
+};
+
+use super::{
+	identity::{IDENTITY_ENV, Identity, PANE_ENV, PANE_SOCKET_ENV},
+	process,
+	relay::Relay,
+	state::{self, Store},
+	transport::{self, Listener},
+	wire::{
+		self, ClientInfo, ClientKind, Depth, Event, Events, Inspect, PaneInfo, PaneState,
+		ProcessInfo, Reply, Request, Spawn, State, Until,
+	},
+};
+use crate::{
+	browse::{self, Batch, Walk},
+	files::{
+		self,
+		hub::{Access, Hub, Sink, expand_home},
+	},
+	profile,
+};
+
+/// How long the daemon lingers with no window and nothing running.
+const IDLE_EXIT: Duration = Duration::from_secs(10);
+/// The id block each window gets (see [`Reply::Welcome`]).
+const ID_BLOCK: u64 = 1 << 32;
+/// Most bytes read from one pseudoterminal per turn of the loop.
+#[cfg(unix)]
+const READ_CHUNK: usize = 64 * 1024;
+/// Most Files tree sessions one client may keep open.
+const MAX_TREES: usize = 8;
+
+/// What the other threads tell the loop.
+enum Note {
+	/// A window connected; frames for it go to this sender.
+	Joined(u64, Sender<Arc<[u8]>>),
+	/// A window sent a request.
+	Request(u64, Request),
+	/// A window disconnected.
+	Gone(u64),
+	/// A client's Files tree session has events ready.
+	Fs {
+		/// The client.
+		client: u64,
+		/// The session.
+		id:     u64,
+	},
+	/// A pane's program wrote (its terminal queued the output) or exited.
+	#[cfg(windows)]
+	Pane(u64),
+}
+
+/// How other threads reach the loop: the note channel, and on Unix the
+/// wake socket its poll watches, poked after each note (on Windows the loop
+/// waits on the channel itself).
+struct Notes {
+	/// The channel.
+	tx:   Sender<Note>,
+	/// The wake socket's write end.
+	#[cfg(unix)]
+	poke: UnixStream,
+}
+
+impl Notes {
+	/// Another handle on the same channel and wake socket.
+	#[cfg_attr(
+		windows,
+		allow(clippy::unnecessary_wraps, reason = "cloning the Unix wake socket may fail")
+	)]
+	fn try_clone(&self) -> io::Result<Self> {
+		Ok(Self {
+			tx:   self.tx.clone(),
+			#[cfg(unix)]
+			poke: self.poke.try_clone()?,
+		})
+	}
+
+	/// Sends `note` and wakes the loop; false once the loop is gone.
+	fn send(&self, note: Note) -> bool {
+		if self.tx.send(note).is_err() {
+			return false;
+		}
+		#[cfg(unix)]
+		let _ = (&self.poke).write_all(&[1]);
+		true
+	}
+}
+
+/// What the loop sleeps on besides its timeout: the note channel, and on
+/// Unix the wake socket's read end, polled with the pseudoterminals.
+struct Wakeup {
+	/// The note channel.
+	rx:   Receiver<Note>,
+	/// The wake socket's read end (non-blocking).
+	#[cfg(unix)]
+	poke: UnixStream,
+	/// Where pseudoterminal output is read into.
+	#[cfg(unix)]
+	buf:  Vec<u8>,
+}
+
+/// The loop's side of the note channel and the other threads'.
+#[cfg_attr(
+	windows,
+	allow(clippy::unnecessary_wraps, reason = "the Unix wake socket may not open")
+)]
+fn channel() -> io::Result<(Wakeup, Notes)> {
+	let (tx, rx) = mpsc::channel();
+	#[cfg(unix)]
+	{
+		let (poke, wake) = UnixStream::pair()?;
+		poke.set_nonblocking(true)?;
+		Ok((Wakeup { rx, poke, buf: vec![0; READ_CHUNK] }, Notes { tx, poke: wake }))
+	}
+	#[cfg(windows)]
+	{
+		Ok((Wakeup { rx }, Notes { tx }))
+	}
+}
+
+/// One pane's program.
+struct Pane {
+	/// The program and its authoritative screen.
+	term:      Terminal,
+	/// Its pseudoterminal is still open (polled on Unix).
+	open:      bool,
+	/// Its exit status once it ended.
+	exited:    Option<i32>,
+	/// Who started it (`tern whoami`).
+	identity:  Identity,
+	/// Where it started.
+	cwd:       PathBuf,
+	/// The program started (a login shell resolved to its path).
+	program:   String,
+	/// The pixel size of its grid, as the window last said (0: unknown).
+	pixels:    (u16, u16),
+	/// The program's arguments.
+	args:      Vec<String>,
+	/// It stays after its program exits, until killed.
+	keep_open: bool,
+	/// The native prompt style its shell started with.
+	prompt:    Option<PromptStyle>,
+	/// When its program last wrote (or started).
+	wrote_at:  Instant,
+}
+
+impl Pane {
+	/// Resizes its pseudoterminal to `cols`×`rows` over a `width`×`height`
+	/// pixel grid (0: unknown); true when its columns or rows changed.
+	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16) -> bool {
+		let before = (self.term.screen().cols(), self.term.screen().rows());
+		if width > 0 && height > 0 {
+			let cell = CellSize::new(
+				u32::from(width) / u32::from(cols.max(1)),
+				u32::from(height) / u32::from(rows.max(1)),
+			);
+			self.term.resize_pixels(cols, rows, cell);
+		} else {
+			self.term.resize(cols, rows);
+		}
+		self.pixels = (width, height);
+		before != (self.term.screen().cols(), self.term.screen().rows())
+	}
+
+	/// What [`Request::Inspect`] tells about it.
+	fn info(&self, pane: u64) -> PaneInfo {
+		let screen = self.term.screen();
+		PaneInfo {
+			pane,
+			program: self.program.clone(),
+			args: self.args.clone(),
+			cwd: screen
+				.cwd()
+				.unwrap_or(self.cwd.as_path())
+				.to_string_lossy()
+				.into_owned(),
+			cols: screen.cols(),
+			rows: screen.rows(),
+			width: self.pixels.0,
+			height: self.pixels.1,
+			exited: self.exited,
+			identity: self.identity.clone(),
+			keep_open: self.keep_open,
+			title: screen.title().to_owned(),
+		}
+	}
+
+	/// Whether it meets `until`, `since` being when the wait began: `None`
+	/// while it does not yet, the error when it never will.
+	fn meets(&self, until: Until, since: Instant) -> Option<Result<Option<i32>, &'static str>> {
+		match until {
+			Until::Exit => self.exited.map(|status| Ok(Some(status))),
+			Until::Prompt if self.term.screen().at_shell_prompt() => Some(Ok(None)),
+			Until::Prompt => self.exited.map(|_| Err("the program exited without a prompt")),
+			Until::Idle(ms) => {
+				let quiet = self.wrote_at.max(since).elapsed();
+				(self.exited.is_some() || quiet >= Duration::from_millis(u64::from(ms)))
+					.then_some(Ok(None))
+			},
+		}
+	}
+}
+
+/// One connection: a window, a script, or a client on another machine.
+struct Client {
+	/// Its writer thread's queue.
+	tx:       Sender<Arc<[u8]>>,
+	/// It said hello with the right version.
+	ready:    bool,
+	/// Who it is: what the network service verified, else the daemon's
+	/// own user.
+	identity: Identity,
+	/// What it is (a hello the network service stamped is remote).
+	kind:     ClientKind,
+	/// When it said hello, in milliseconds since the Unix epoch.
+	since:    u64,
+	/// The events it hears.
+	events:   Events,
+	/// Its Files tree sessions' engines by session id.
+	fs:       HashMap<u64, Worker>,
+	/// A local window that runs browser ops ([`Request::Browsers`]).
+	browsers: bool,
+}
+
+impl Client {
+	/// What [`Request::Inspect`] and client events tell about it.
+	fn info(&self, conn: u64) -> ClientInfo {
+		ClientInfo { conn, identity: self.identity.clone(), kind: self.kind, since: self.since }
+	}
+}
+
+/// A [`Request::Wait`] not answered yet.
+struct Waiter {
+	/// The connection waiting.
+	client: u64,
+	/// Its request id.
+	id:     u64,
+	/// The pane.
+	pane:   u64,
+	/// The condition.
+	until:  Until,
+	/// When the wait began.
+	since:  Instant,
+}
+
+/// The daemon's state.
+struct Daemon {
+	/// Panes by id.
+	panes:      BTreeMap<u64, Pane>,
+	/// Connections by id.
+	clients:    HashMap<u64, Client>,
+	/// Waits not answered yet, oldest first.
+	waits:      Vec<Waiter>,
+	/// The structure the last window sent.
+	layout:     Option<String>,
+	/// The next window's id block.
+	next_block: u64,
+	/// The colours programs get.
+	theme:      Theme,
+	/// The window whose sizes apply.
+	focused:    Option<u64>,
+	/// The socket the daemon listens on (panes learn it to ask back).
+	socket:     PathBuf,
+	/// Stop flags of running listings by window and listing id.
+	listings:   HashMap<(u64, u64), Arc<AtomicBool>>,
+	/// The daemon's own user at this machine (local windows' identity).
+	local:      Identity,
+	/// What the screens tell programs in the surface `hello` (the daemon's
+	/// screens answer it).
+	surfaces:   SurfaceEnv,
+	/// The surface clock's origin (TSP chunk timeouts, `elapsed` ages).
+	started:    Instant,
+	/// The state file.
+	store:      Store,
+	/// Panes changed (output, sizes, exits) since the last save.
+	dirty:      bool,
+	/// A structure arrived since the last save.
+	relaid:     bool,
+	/// When the state was last saved.
+	saved_at:   Option<Instant>,
+	/// The note channel, for Files tree engines' wakes (and on Windows
+	/// panes' reader and exit threads).
+	notes:      Arc<Notes>,
+	/// The file hub: open files' buffers, saves, watching, journals
+	/// (`None` when its threads could not start).
+	files:      Option<Hub>,
+	/// The hub was told which notes the structure names (once: orphaned
+	/// notes are looked for then).
+	notes_told: bool,
+	/// Scripts' browser ops in flight to windows, and which window each
+	/// automated browser block lives in.
+	relay:      Relay,
+}
+
+/// Serves on `socket` until idle; returns at once when another daemon holds
+/// it.
+///
+/// # Errors
+/// When the socket or its lock cannot be set up.
+pub fn serve(socket: &Path) -> io::Result<()> {
+	let Some((claim, listener)) = transport::bind(socket)? else {
+		return Ok(());
+	};
+	let (wakeup, notes) = channel()?;
+	let mut daemon = Daemon::new(socket, Store::new(state::path(socket)), notes.try_clone()?);
+	accept(listener, notes)?;
+	// Holding the socket, a state file left is a crashed daemon's.
+	if let Some(saved) = daemon.store.load() {
+		daemon.restore(saved);
+	}
+	let clean = daemon.run(wakeup);
+	daemon.store.close(clean);
+	drop(claim);
+	Ok(())
+}
+
+/// Starts the accept thread: each window gets a reader thread (requests to
+/// the loop) and a writer thread (frames from the loop).
+fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
+	thread::Builder::new()
+		.name("tern-daemon-accept".into())
+		.spawn(move || {
+			for (id, stream) in (1u64..).zip(listener) {
+				let Ok(stream) = stream else {
+					continue;
+				};
+				let (Ok(mut reader), Ok(reader_notes)) = (stream.try_clone(), notes.try_clone()) else {
+					continue;
+				};
+				let (frames, queue) = mpsc::channel::<Arc<[u8]>>();
+				if !notes.send(Note::Joined(id, frames)) {
+					return;
+				}
+				let mut writer = stream;
+				let _ = thread::Builder::new()
+					.name("tern-daemon-write".into())
+					.spawn(move || {
+						for frame in queue {
+							if wire::write_frame(&mut writer, &frame).is_err() {
+								break;
+							}
+						}
+						let _ = writer.shutdown(std::net::Shutdown::Both);
+					});
+				let _ = thread::Builder::new()
+					.name("tern-daemon-read".into())
+					.spawn(move || {
+						loop {
+							let note = match wire::read_frame(&mut reader).map(|p| Request::decode(&p)) {
+								Ok(Ok(request)) => Note::Request(id, request),
+								_ => Note::Gone(id),
+							};
+							let gone = matches!(note, Note::Gone(_));
+							if !reader_notes.send(note) || gone {
+								return;
+							}
+						}
+					});
+			}
+		})?;
+	Ok(())
+}
+
+impl Daemon {
+	/// A daemon without panes or clients, listening on `socket`, saving to
+	/// `store`; Files tree engines (and on Windows panes) report through
+	/// `notes`.
+	fn new(socket: &Path, store: Store, notes: Notes) -> Self {
+		let files = Hub::start(store.journals()).ok();
+		Self {
+			panes:      BTreeMap::new(),
+			clients:    HashMap::new(),
+			waits:      Vec::new(),
+			layout:     None,
+			next_block: 1,
+			theme:      Theme::default(),
+			focused:    None,
+			socket:     socket.to_path_buf(),
+			listings:   HashMap::new(),
+			local:      Identity::local(),
+			surfaces:   SurfaceEnv { enabled: true, dark: true, reduce_motion: false },
+			started:    Instant::now(),
+			store,
+			dirty:      false,
+			relaid:     false,
+			saved_at:   None,
+			notes:      Arc::new(notes),
+			files,
+			notes_told: false,
+			relay: Relay::default(),
+		}
+	}
+
+	/// Hands the file hub the notes the structure names, the first time
+	/// there is one (restored or published): note files nothing names are
+	/// orphans ([`Hub::reconcile_notes`]).
+	fn tell_notes(&mut self) {
+		if self.notes_told {
+			return;
+		}
+		if let (Some(hub), Some(layout)) = (&self.files, &self.layout) {
+			hub.reconcile_notes(files::hub::note_ids_in(layout));
+			self.notes_told = true;
+		}
+	}
+
+	/// The loop: waits for the pseudoterminals and the notes, applies
+	/// requests, tees output, notices exits, saves the state. True when it
+	/// ended cleanly (idle).
+	fn run(&mut self, mut wakeup: Wakeup) -> bool {
+		let mut idle_since = Some(Instant::now());
+		loop {
+			// Closed pseudoterminals whose program has not been reaped yet
+			// are checked again shortly, as is a structure waiting to be
+			// saved.
+			let reaping = self.panes.values().any(|p| !p.open && p.exited.is_none());
+			// Idle waits wake it when they may hold.
+			let timeout = if reaping || self.relaid {
+				50
+			} else {
+				self.idle_wait().map_or(1000, |ms| ms.min(1000))
+			};
+			if !self.wait(&mut wakeup, timeout) {
+				return false;
+			}
+			self.reap();
+			self.answer_waits();
+			self.autosave();
+			// A pane kept open outlives its program until it is killed.
+			let idle = self.clients.is_empty()
+				&& self.panes.values().all(|p| p.exited.is_some() && !p.keep_open);
+			match (idle, idle_since) {
+				(false, _) => idle_since = None,
+				(true, None) => idle_since = Some(Instant::now()),
+				(true, Some(since)) if since.elapsed() >= IDLE_EXIT => return true,
+				(true, Some(_)) => {},
+			}
+		}
+	}
+
+	/// Sleeps until a pseudoterminal has output or a note arrives (at most
+	/// `timeout` milliseconds), then reads the one and applies the others;
+	/// false when polling fails.
+	#[cfg(unix)]
+	fn wait(&mut self, wakeup: &mut Wakeup, timeout: i32) -> bool {
+		let mut fds: Vec<libc::pollfd> = vec![pollfd(wakeup.poke.as_raw_fd())];
+		let ids: Vec<u64> = self
+			.panes
+			.iter()
+			.filter(|(_, p)| p.open)
+			.filter_map(|(&id, p)| p.term.pty_fd().map(|fd| (id, fd)))
+			.map(|(id, fd)| {
+				fds.push(pollfd(fd));
+				id
+			})
+			.collect();
+		let nfds = libc::nfds_t::try_from(fds.len()).unwrap_or(libc::nfds_t::MAX);
+		// SAFETY: `fds` is a valid array of `nfds` pollfd structs that
+		// outlives the call.
+		let ready = unsafe { libc::poll(fds.as_mut_ptr(), nfds, timeout) };
+		if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+			return false;
+		}
+		if fds[0].revents != 0 {
+			drain(&wakeup.poke);
+			while let Ok(note) = wakeup.rx.try_recv() {
+				self.note(note);
+			}
+		}
+		for (fd, id) in fds[1..].iter().zip(ids) {
+			if fd.revents != 0 {
+				self.read(id, &mut wakeup.buf);
+			}
+		}
+		true
+	}
+
+	/// Sleeps until a note arrives (at most `timeout` milliseconds), then
+	/// applies it and every other waiting; pane output arrives as notes
+	/// ([`Note::Pane`]). False when no thread can send any more.
+	#[cfg(windows)]
+	#[allow(
+		clippy::needless_pass_by_ref_mut,
+		reason = "the Unix loop reads output into the wakeup's buffer"
+	)]
+	fn wait(&mut self, wakeup: &mut Wakeup, timeout: i32) -> bool {
+		let timeout = Duration::from_millis(u64::try_from(timeout).unwrap_or(0));
+		match wakeup.rx.recv_timeout(timeout) {
+			Ok(note) => self.note(note),
+			Err(mpsc::RecvTimeoutError::Timeout) => return true,
+			Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+		}
+		while let Ok(note) = wakeup.rx.try_recv() {
+			self.note(note);
+		}
+		true
+	}
+
+	/// Milliseconds until the first idle wait may hold (the loop wakes for
+	/// it), `None` without idle waits.
+	fn idle_wait(&self) -> Option<i32> {
+		self
+			.waits
+			.iter()
+			.filter_map(|w| {
+				let Until::Idle(ms) = w.until else {
+					return None;
+				};
+				let pane = self.panes.get(&w.pane)?;
+				let quiet = pane.wrote_at.max(w.since).elapsed();
+				let left = Duration::from_millis(u64::from(ms)).saturating_sub(quiet);
+				Some(i32::try_from(left.as_millis()).unwrap_or(i32::MAX).max(1))
+			})
+			.min()
+	}
+
+	/// Answers the waits whose condition holds, and those that can no
+	/// longer be met.
+	fn answer_waits(&mut self) {
+		if self.waits.is_empty() {
+			return;
+		}
+		let mut answers = Vec::new();
+		self.waits.retain(|w| {
+			let outcome = match self.panes.get(&w.pane) {
+				Some(pane) => pane.meets(w.until, w.since),
+				None => Some(Err("the pane was closed")),
+			};
+			let Some(outcome) = outcome else {
+				return true;
+			};
+			answers.push((w.client, match outcome {
+				Ok(status) => Reply::Waited { id: w.id, status },
+				Err(error) => Reply::Error { id: w.id, error: error.to_owned() },
+			}));
+			false
+		});
+		for (client, reply) in answers {
+			self.send(client, &reply);
+		}
+	}
+
+	/// Saves the state when due: a new structure at once (at most every
+	/// [`state::LAYOUT_GAP`]), changed panes every [`state::SAVE_EVERY`].
+	fn autosave(&mut self) {
+		let since = self.saved_at.map_or(Duration::MAX, |at| at.elapsed());
+		let due =
+			(self.relaid && since >= state::LAYOUT_GAP) || (self.dirty && since >= state::SAVE_EVERY);
+		if !due {
+			return;
+		}
+		if let Some(saved) = self.state() {
+			self.store.save(saved);
+		}
+		self.saved_at = Some(Instant::now());
+		self.dirty = false;
+		self.relaid = false;
+	}
+
+	/// What the state file keeps now: the structure, every pane's program,
+	/// directory, sizes, screen and scrollback (`None` until a window sent
+	/// a structure: panes without one are nobody's to restore).
+	fn state(&self) -> Option<State> {
+		let layout = self.layout.clone()?;
+		let panes = self
+			.panes
+			.iter()
+			.map(|(&pane, p)| {
+				let screen = p.term.screen();
+				PaneState {
+					pane,
+					program: p.program.clone(),
+					cwd: screen
+						.cwd()
+						.unwrap_or(p.cwd.as_path())
+						.to_string_lossy()
+						.into_owned(),
+					width: p.pixels.0,
+					height: p.pixels.1,
+					identity: p.identity.clone(),
+					cols: screen.cols(),
+					rows: screen.rows(),
+					exited: p.exited,
+					keep_open: p.keep_open,
+					prompt: p.prompt,
+					screen: screen.save(),
+					history: screen.save_history(),
+				}
+			})
+			.collect();
+		Some(State {
+			next_block: self.next_block,
+			layout,
+			theme: wire::encode_theme(&self.theme),
+			panes,
+		})
+	}
+
+	/// Takes over what a crashed daemon saved: its structure for the next
+	/// window, and each pane afresh, its program as a login shell (with its
+	/// native prompt style) in its last directory at its last size, under its
+	/// saved screen and scrollback (its surfaces closed, read-only there).
+	/// The structure marks the panes restored so windows drop the agent
+	/// commands they named ([`mark_restored`]).
+	fn restore(&mut self, saved: State) {
+		self.next_block = self.next_block.max(saved.next_block);
+		if let Some(theme) = wire::decode_theme(&saved.theme) {
+			self.theme = theme;
+		}
+		let args: Vec<String> = profile::SHELL.1.iter().map(|a| (*a).to_owned()).collect();
+		for pane in saved.panes {
+			let seed = state::seed(&pane, profile::config(self.theme));
+			let spawn = Spawn {
+				pane:      pane.pane,
+				cwd:       pane.cwd,
+				program:   pane.program,
+				args:      args.clone(),
+				cols:      pane.cols,
+				rows:      pane.rows,
+				theme:     Vec::new(),
+				keep_open: pane.keep_open,
+				prompt:    pane.prompt,
+			};
+			if self.start(&spawn, pane.identity).is_err() {
+				continue;
+			}
+			if let Some(p) = self.panes.get_mut(&pane.pane) {
+				p.resize(pane.cols, pane.rows, pane.width, pane.height);
+				if let Some(seed) = seed {
+					let screen = p.term.screen_mut();
+					screen.seed_surfaces(seed.surfaces.0, &seed.surfaces.1);
+					let _ = screen.restore_history(&seed.history);
+					// The caption windows seed the pane's title from.
+					let title: String = seed.title.chars().filter(|c| !c.is_control()).collect();
+					if !title.is_empty() {
+						screen.feed(format!("\x1b]2;{title}\x07").as_bytes());
+					}
+				}
+			}
+		}
+		let restored: Vec<u64> = self.panes.keys().copied().collect();
+		self.layout = Some(mark_restored(&saved.layout, &restored));
+		self.tell_notes();
+	}
+
+	/// Reads what pane `id`'s program wrote, then parses and tees it.
+	#[cfg(unix)]
+	fn read(&mut self, id: u64, buf: &mut [u8]) {
+		let Some(pane) = self.panes.get_mut(&id) else {
+			return;
+		};
+		match pane.term.read_pty(buf) {
+			Ok(0) | Err(_) => pane.open = false,
+			Ok(_) => self.output(id),
+		}
+	}
+
+	/// Parses what pane `id`'s program wrote (queued in its terminal), tees
+	/// it to the windows and tells subscribers what it changed.
+	fn output(&mut self, id: u64) {
+		let Some(pane) = self.panes.get_mut(&id) else {
+			return;
+		};
+		let mut out = Vec::new();
+		let clock = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+		pane.term.screen_mut().set_surface_clock(clock);
+		pane.term.pump_tee(&mut out);
+		if out.is_empty() {
+			return;
+		}
+		self.dirty = true;
+		pane.wrote_at = Instant::now();
+		let events = answer(id, &mut pane.term);
+		self.broadcast(&Reply::Output { pane: id, bytes: out }, None);
+		for event in events {
+			self.emit(&event);
+		}
+	}
+
+	/// Notices programs that exited and tells every window.
+	fn reap(&mut self) {
+		let mut exits = Vec::new();
+		for (&id, pane) in &mut self.panes {
+			if pane.exited.is_none()
+				&& let Some(status) = pane.term.exit_status()
+			{
+				pane.exited = Some(status);
+				pane.open = false;
+				exits.push((id, status));
+			}
+		}
+		self.dirty |= !exits.is_empty();
+		for (pane, status) in exits {
+			self.broadcast(&Reply::Exited { pane, status }, None);
+			self.emit(&Event::PaneExited { pane, status });
+		}
+	}
+
+	/// Applies one note from another thread.
+	fn note(&mut self, note: Note) {
+		match note {
+			Note::Joined(id, tx) => {
+				self.clients.insert(id, Client {
+					tx,
+					ready: false,
+					identity: self.local.clone(),
+					kind: ClientKind::Window,
+					since: 0,
+					events: Events::NONE,
+					fs: HashMap::new(),
+					browsers: false,
+				});
+			},
+			Note::Gone(id) => {
+				if let Some(hub) = &self.files {
+					hub.leave(id);
+				}
+				if let Some(mut client) = self.clients.remove(&id) {
+					retire(client.fs.drain().map(|(_, worker)| worker).collect());
+					if client.ready {
+						self.emit(&Event::ClientLeft(client.info(id)));
+					}
+				}
+				self.waits.retain(|w| w.client != id);
+				if self.focused == Some(id) {
+					self.focused = None;
+				}
+				for (to, reply) in self.relay.left(id) {
+					self.send(to, &reply);
+				}
+				self.listings.retain(|&(client, _), stop| {
+					if client == id {
+						stop.store(true, Ordering::Relaxed);
+					}
+					client != id
+				});
+			},
+			Note::Request(id, request) => self.request(id, request),
+			Note::Fs { client, id } => self.fs_events(client, id),
+			#[cfg(windows)]
+			Note::Pane(id) => self.output(id),
+		}
+	}
+
+	/// Applies client `from`'s request.
+	fn request(&mut self, from: u64, request: Request) {
+		// Nothing but a hello (or `tern whoami`'s question) before the
+		// hello: a connection that skips it is dropped.
+		let greeted = self.clients.get(&from).is_some_and(|c| c.ready);
+		if !greeted && !matches!(request, Request::Hello { .. } | Request::Whoami { .. }) {
+			self.note(Note::Gone(from));
+			return;
+		}
+		match request {
+			Request::Hello { version, identity, kind } => self.hello(from, version, identity, kind),
+			Request::Spawn(spawn) => self.spawn(from, &spawn),
+			Request::Input { pane, bytes } => {
+				if let Some(p) = self.panes.get_mut(&pane) {
+					p.term.write(&bytes);
+				}
+			},
+			Request::Resize { pane, cols, rows, width, height } => {
+				if self.focused.is_some_and(|f| f != from) {
+					return;
+				}
+				let Some(p) = self.panes.get_mut(&pane) else {
+					return;
+				};
+				self.dirty = true;
+				if p.resize(cols, rows, width, height) {
+					let (cols, rows) = (p.term.screen().cols(), p.term.screen().rows());
+					self.emit(&Event::PaneResized { pane, cols, rows });
+				}
+			},
+			Request::Kill { pane } => {
+				if self.panes.remove(&pane).is_some() {
+					self.dirty = true;
+					self.emit(&Event::PaneClosed { pane, by: from });
+				}
+			},
+			Request::Layout(json) => {
+				self.broadcast(&Reply::Layout(json.clone()), Some(from));
+				self.layout = Some(json);
+				self.relaid = true;
+				self.tell_notes();
+				self.emit(&Event::LayoutChanged { by: from });
+			},
+			Request::Theme(bytes) => {
+				if let Some(theme) = wire::decode_theme(&bytes) {
+					self.theme = theme;
+					self.dirty = true;
+					for pane in self.panes.values_mut() {
+						pane.term.respond(|s| s.set_theme(theme));
+					}
+				}
+			},
+			Request::Surfaces { enabled, dark, reduce_motion } => {
+				self.surfaces = SurfaceEnv { enabled, dark, reduce_motion };
+				for pane in self.panes.values_mut() {
+					pane.term.screen_mut().set_surface_env(self.surfaces);
+				}
+			},
+			Request::Focus => self.focused = Some(from),
+			Request::ListDir { id, path, depth, dirs_only } => {
+				self.list(from, id, &path, depth, dirs_only)
+			},
+			Request::CancelList { id } => {
+				if let Some(stop) = self.listings.remove(&(from, id)) {
+					stop.store(true, Ordering::Relaxed);
+				}
+			},
+			Request::Whoami { pane } => {
+				let Some(client) = self.clients.get(&from) else {
+					return;
+				};
+				let reply = match self.panes.get(&pane) {
+					Some(p) => Reply::Identity(p.identity.clone()),
+					None => Reply::Failed { pane, error: String::from(NO_PANE) },
+				};
+				let _ = client.tx.send(Arc::from(reply.encode()));
+			},
+			Request::SetKeepOpen { pane, on } => {
+				let Some(p) = self.panes.get_mut(&pane) else {
+					return;
+				};
+				p.keep_open = on;
+				self.dirty = true;
+				self.broadcast(&Reply::KeepOpen { pane, on }, None);
+			},
+			Request::Inspect { id } => {
+				let inspect = Inspect {
+					layout:  self.layout.clone(),
+					panes:   self.panes.iter().map(|(&pane, p)| p.info(pane)).collect(),
+					clients: self
+						.clients
+						.iter()
+						.filter(|(_, c)| c.ready)
+						.map(|(&conn, c)| c.info(conn))
+						.collect(),
+				};
+				self.send(from, &Reply::Inspect { id, inspect });
+			},
+			Request::Process { id, pane } => {
+				let reply = match self.panes.get(&pane) {
+					Some(p) => Reply::Process { id, process: process_info(pane, p) },
+					None => Reply::Error { id, error: String::from(NO_PANE) },
+				};
+				self.send(from, &reply);
+			},
+			Request::Capture { id, pane, format, scrollback } => {
+				let reply = match self.panes.get(&pane) {
+					Some(p) => Reply::Capture { id, text: p.term.screen().capture(format, scrollback) },
+					None => Reply::Error { id, error: String::from(NO_PANE) },
+				};
+				self.send(from, &reply);
+			},
+			Request::Key { pane, key, mods } => {
+				if let (Some(p), Some(key)) = (self.panes.get_mut(&pane), wire::key_named(&key)) {
+					press(&mut p.term, key, mods);
+				}
+			},
+			Request::Mouse { pane, action, button, col, row, mods } => {
+				if let Some(p) = self.panes.get_mut(&pane) {
+					let cell = p.term.screen().cell_size();
+					let _ = p.term.mouse(&MouseEvent {
+						action,
+						button,
+						mods,
+						col,
+						row,
+						x: u32::from(col) * cell.width,
+						y: u32::from(row) * cell.height,
+					});
+				}
+			},
+			Request::Paste { pane, text } => {
+				if let Some(p) = self.panes.get_mut(&pane) {
+					p.term.paste(&text);
+				}
+			},
+			Request::Subscribe { events } => {
+				if let Some(client) = self.clients.get_mut(&from) {
+					client.events = events;
+				}
+			},
+			Request::Wait { id, pane, until } => {
+				if self.panes.contains_key(&pane) {
+					self.waits.push(Waiter { client: from, id, pane, until, since: Instant::now() });
+				} else {
+					self.send(from, &Reply::Error { id, error: String::from(NO_PANE) });
+				}
+			},
+			Request::Fs { id, request } => self.fs_request(from, id, request),
+			Request::File(request) => self.file(from, request),
+			// Scripts drive browsers; windows and remote clients do not.
+			Request::Browser { id, json } => {
+				if self.clients.get(&from).is_some_and(|c| c.kind == ClientKind::Cli) {
+					let Self { relay, clients, focused, .. } = self;
+					let (to, reply) =
+						relay.ask(from, id, json, |pinned| browser_window(clients, *focused, pinned));
+					self.send(to, &reply);
+				}
+			},
+			Request::Browsers => {
+				if let Some(client) = self.clients.get_mut(&from)
+					&& client.kind == ClientKind::Window
+				{
+					client.browsers = true;
+				}
+			},
+			Request::BrowserAnswer { call, json } => {
+				if let Some((to, reply)) = self.relay.answer(from, call, json) {
+					self.send(to, &reply);
+				}
+			},
+		}
+	}
+
+	/// Hands client `from`'s file request to the hub, whose workers answer
+	/// on the client's writer; without a hub, questions fail at once.
+	fn file(&self, from: u64, request: files::wire::Request) {
+		if let Some(hub) = &self.files {
+			hub.request(from, request);
+			return;
+		}
+		let id = match request {
+			files::wire::Request::Open { id, .. }
+			| files::wire::Request::Resume { id, .. }
+			| files::wire::Request::Bytes { id, .. }
+			| files::wire::Request::Stat { id, .. } => id,
+			_ => return,
+		};
+		let error = files::wire::Error::Io(String::from("the file hub is not running"));
+		self.send(from, &Reply::File(files::wire::Reply::Failed { id, error }));
+	}
+
+	/// Sends `reply` to client `to`.
+	fn send(&self, to: u64, reply: &Reply) {
+		if let Some(client) = self.clients.get(&to) {
+			let _ = client.tx.send(Arc::from(reply.encode()));
+		}
+	}
+
+	/// Tells every client subscribed to its kind about `event`.
+	fn emit(&self, event: &Event) {
+		let kind = event.kind();
+		let mut frame: Option<Arc<[u8]>> = None;
+		for client in self.clients.values() {
+			if client.ready && client.events.contains(kind) {
+				let frame = frame.get_or_insert_with(|| Arc::from(Reply::Event(event.clone()).encode()));
+				let _ = client.tx.send(Arc::clone(frame));
+			}
+		}
+	}
+
+	/// Hands client `from`'s Files tree session `id` a request, starting the
+	/// session's engine on the first (at most [`MAX_TREES`] per client: more
+	/// are refused as a failed open); [`fs::Request::Close`] ends it.
+	fn fs_request(&mut self, from: u64, id: u64, request: fs::Request) {
+		let Some(client) = self.clients.get_mut(&from) else {
+			return;
+		};
+		if request == fs::Request::Close {
+			retire(client.fs.remove(&id).into_iter().collect());
+			return;
+		}
+		if !client.fs.contains_key(&id) {
+			let started = if client.fs.len() >= MAX_TREES {
+				Err(String::from("Too many file trees open"))
+			} else {
+				// The engine's threads only nudge the loop, which forwards
+				// what they queued ([`Daemon::fs_events`]).
+				let notes = Arc::clone(&self.notes);
+				let wake = Arc::new(move || {
+					let _ = notes.send(Note::Fs { client: from, id });
+				});
+				Worker::start(stencil_files::worker::Config::default(), wake).map_err(|e| e.to_string())
+			};
+			match started {
+				Ok(worker) => {
+					client.fs.insert(id, worker);
+				},
+				Err(error) => {
+					let root = match request {
+						fs::Request::Open { root, .. } => root,
+						_ => PathBuf::new(),
+					};
+					let event = fs::Event::Opened { root, repo: None, error: Some(error) };
+					let _ = client.tx.send(Arc::from(Reply::Fs { id, event }.encode()));
+					return;
+				},
+			}
+		}
+		if let Some(worker) = client.fs.get(&id) {
+			worker.send(request);
+		}
+	}
+
+	/// Sends client `client` what its Files tree session `id` queued.
+	fn fs_events(&self, client: u64, id: u64) {
+		let Some(c) = self.clients.get(&client) else {
+			return;
+		};
+		let Some(worker) = c.fs.get(&id) else {
+			return;
+		};
+		while let Some(event) = worker.try_recv() {
+			let _ = c.tx.send(Arc::from(Reply::Fs { id, event }.encode()));
+		}
+	}
+
+	/// Lists `path` for window `from` on a thread of its own, the batches
+	/// going straight to the window's writer.
+	fn list(&mut self, from: u64, id: u64, path: &str, depth: Depth, dirs_only: bool) {
+		let Some(client) = self.clients.get(&from) else {
+			return;
+		};
+		// Listings that finished drop their thread's flag.
+		self.listings.retain(|_, stop| Arc::strong_count(stop) > 1);
+		let stop = Arc::new(AtomicBool::new(false));
+		self.listings.insert((from, id), Arc::clone(&stop));
+		let tx = client.tx.clone();
+		let root = expand_home(path);
+		let _ = thread::Builder::new()
+			.name("tern-daemon-list".into())
+			.spawn(move || list(id, &root, depth, dirs_only, &stop, &tx));
+	}
+
+	/// Welcomes client `id`: its id block and the structure, then for a
+	/// window every pane's screen and every pane's scrollback.
+	fn hello(&mut self, id: u64, version: u32, identity: Option<Identity>, kind: ClientKind) {
+		let Some(client) = self.clients.get_mut(&id) else {
+			return;
+		};
+		// Only the network service says who connects; a local connection
+		// cannot pass for a remote one.
+		client.kind = match (identity.is_some(), kind) {
+			(true, _) => ClientKind::Remote,
+			(false, ClientKind::Remote) => ClientKind::Window,
+			(false, kind) => kind,
+		};
+		if let Some(identity) = identity {
+			client.identity = identity;
+		}
+		if version != wire::VERSION {
+			let reason = wire::version_refusal(wire::VERSION, version);
+			let _ = client.tx.send(Arc::from(Reply::Refused(reason).encode()));
+			self.clients.remove(&id);
+			return;
+		}
+		client.ready = true;
+		if let Some(hub) = &self.files {
+			// Scripts only look; windows edit as the daemon's user could.
+			let access = if client.kind == ClientKind::Cli { Access::View } else { Access::Edit };
+			hub.join(id, access, Sink::Frames(client.tx.clone()));
+		}
+		client.since = SystemTime::now()
+			.duration_since(SystemTime::UNIX_EPOCH)
+			.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+		let ids = self.next_block;
+		self.next_block += ID_BLOCK;
+		// A script gets no screens: it asks for what it needs.
+		let screens = client.kind != ClientKind::Cli;
+		let count = if screens { u32::try_from(self.panes.len()).unwrap_or(u32::MAX) } else { 0 };
+		let mut frames = vec![Reply::Welcome {
+			ids,
+			layout: self.layout.clone(),
+			panes: count,
+			identity: client.identity.clone(),
+			conn: id,
+		}];
+		if screens {
+			for (&pane, p) in &self.panes {
+				let screen = p.term.screen();
+				frames.push(Reply::Snapshot {
+					pane,
+					cols: screen.cols(),
+					rows: screen.rows(),
+					exited: p.exited,
+					keep_open: p.keep_open,
+					screen: screen.save(),
+				});
+			}
+			for (&pane, p) in &self.panes {
+				let screen = p.term.screen();
+				frames.push(Reply::History { pane, cols: screen.cols(), bytes: screen.save_history() });
+			}
+		}
+		for frame in frames {
+			let _ = client.tx.send(Arc::from(frame.encode()));
+		}
+		let joined = client.info(id);
+		self.emit(&Event::ClientConnected(joined));
+	}
+
+	/// Starts client `from`'s new pane; the other windows get its blank
+	/// screen so its output has somewhere to go.
+	fn spawn(&mut self, from: u64, spawn: &Spawn) {
+		let identity = self
+			.clients
+			.get(&from)
+			.map_or_else(|| self.local.clone(), |c| c.identity.clone());
+		match self.start(spawn, identity) {
+			Ok(()) => {
+				self.dirty = true;
+				let Some(screen) = self.panes.get(&spawn.pane).map(|p| p.term.screen()) else {
+					return;
+				};
+				let blank = Reply::Snapshot {
+					pane:      spawn.pane,
+					cols:      screen.cols(),
+					rows:      screen.rows(),
+					exited:    None,
+					keep_open: spawn.keep_open,
+					screen:    screen.save(),
+				};
+				self.broadcast(&blank, Some(from));
+				self.emit(&Event::PaneSpawned { pane: spawn.pane, by: from });
+			},
+			Err(error) => {
+				if let Some(client) = self.clients.get(&from) {
+					let failed = Reply::Failed { pane: spawn.pane, error: error.to_string() };
+					let _ = client.tx.send(Arc::from(failed.encode()));
+				}
+			},
+		}
+	}
+
+	/// Starts `spawn`'s program as pane `spawn.pane`, on behalf of
+	/// `identity`; no program means the daemon user's login shell.
+	///
+	/// # Errors
+	/// When the pseudoterminal or the program cannot start.
+	fn start(&mut self, spawn: &Spawn, identity: Identity) -> Result<(), TermError> {
+		let (program, args) = if spawn.program.is_empty() {
+			login_shell(&spawn.args)
+		} else {
+			(spawn.program.clone(), spawn.args.clone())
+		};
+		let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+		// A window cannot know a remote home: `~` expands here, and a
+		// directory that is gone starts the program at home.
+		let cwd = Some(expand_home(&spawn.cwd))
+			.filter(|dir| dir.is_dir())
+			.unwrap_or_else(crate::session::home_dir);
+		let env = [
+			(String::from(IDENTITY_ENV), identity.to_env()),
+			(String::from(PANE_ENV), spawn.pane.to_string()),
+			(String::from(PANE_SOCKET_ENV), self.socket.to_string_lossy().into_owned()),
+			// `tern open` here goes to this daemon, never to a window the
+			// daemon's own environment came from.
+			(String::from(super::open::WINDOW_SOCKET_ENV), String::new()),
+		];
+		let options = SpawnOptions {
+			program:           &program,
+			args:              &argv,
+			cwd:               &cwd,
+			cols:              spawn.cols,
+			rows:              spawn.rows,
+			config:            profile::config(wire::decode_theme(&spawn.theme).unwrap_or(self.theme)),
+			shell_integration: spawn
+				.prompt
+				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
+			env:               &env,
+		};
+		#[cfg(unix)]
+		let mut term = Terminal::spawn_unread(options)?;
+		// A ConPTY cannot be polled: the terminal's reader thread queues the
+		// output and wakes the loop, as does its program's exit.
+		#[cfg(windows)]
+		let mut term = {
+			let (notes, pane) = (self.notes.clone(), spawn.pane);
+			Terminal::spawn_with(options, move || {
+				let _ = notes.send(Note::Pane(pane));
+			})?
+		};
+		term.screen_mut().set_surface_env(self.surfaces);
+		self.panes.insert(spawn.pane, Pane {
+			term,
+			open: true,
+			exited: None,
+			identity,
+			cwd,
+			program,
+			pixels: (0, 0),
+			args,
+			keep_open: spawn.keep_open,
+			prompt: spawn.prompt,
+			wrote_at: Instant::now(),
+		});
+		Ok(())
+	}
+
+	/// Sends `reply` to every welcomed window (not scripts) except `skip`.
+	fn broadcast(&self, reply: &Reply, skip: Option<u64>) {
+		let mut frame: Option<Arc<[u8]>> = None;
+		for (&id, client) in &self.clients {
+			if client.ready && client.kind != ClientKind::Cli && Some(id) != skip {
+				let frame = frame.get_or_insert_with(|| Arc::from(reply.encode()));
+				let _ = client.tx.send(Arc::clone(frame));
+			}
+		}
+	}
+}
+
+/// The window a browser op goes to among `clients`: `pinned` (the window
+/// its block lives in) while it is connected, else `focused`, else the one
+/// that said hello last; only local windows that run browser ops
+/// ([`Request::Browsers`]: not a remote client, whose pages are not this
+/// machine's, nor a browser tab of `tern web serve`, which drives none).
+fn browser_window(clients: &HashMap<u64, Client>, focused: Option<u64>, pinned: Option<u64>) -> Option<u64> {
+	let local = |id: &u64| {
+		clients
+			.get(id)
+			.is_some_and(|c| c.ready && c.kind == ClientKind::Window && c.browsers)
+	};
+	pinned.filter(local).or_else(|| focused.filter(local)).or_else(|| {
+		clients
+			.iter()
+			.filter(|&(id, _)| local(id))
+			.max_by_key(|&(&id, c)| (c.since, id))
+			.map(|(&id, _)| id)
+	})
+}
+
+/// Pane `pane`'s processes for [`Request::Process`]: the program it
+/// started and the leader of its terminal's foreground process group.
+fn process_info(pane: u64, p: &Pane) -> ProcessInfo {
+	let alive = p.exited.is_none();
+	let group = p
+		.term
+		.foreground_pgid()
+		.filter(|_| alive)
+		.and_then(|g| u32::try_from(g).ok());
+	ProcessInfo {
+		pane,
+		child: p.term.child_pid().filter(|_| alive).and_then(process::describe),
+		group,
+		foreground: group.and_then(process::describe),
+	}
+}
+
+/// The structure `layout` (opaque to the daemon but for this) with
+/// `"restored": true` on each entry of its `panes` list whose `id` is in
+/// `panes`: windows run those panes' login shells instead of the agent
+/// commands the entries name, and republish them unmarked. A structure
+/// that does not read is kept as it is.
+fn mark_restored(layout: &str, panes: &[u64]) -> String {
+	let Ok(mut value) = serde_json::from_str::<serde_json::Value>(layout) else {
+		return layout.to_owned();
+	};
+	let Some(list) = value.get_mut("panes").and_then(serde_json::Value::as_array_mut) else {
+		return layout.to_owned();
+	};
+	for entry in list {
+		if entry
+			.get("id")
+			.and_then(serde_json::Value::as_u64)
+			.is_some_and(|id| panes.contains(&id))
+			&& let Some(entry) = entry.as_object_mut()
+		{
+			entry.insert(String::from("restored"), serde_json::Value::Bool(true));
+		}
+	}
+	value.to_string()
+}
+
+/// The daemon user's login shell running `args`: `$SHELL` as the daemon
+/// sees it (else [`profile::SHELL`]), with the login flag in front unless
+/// `args` has it.
+fn login_shell(args: &[String]) -> (String, Vec<String>) {
+	let program = std::env::var("SHELL")
+		.ok()
+		.filter(|s| !s.is_empty())
+		.unwrap_or_else(|| profile::SHELL.0.to_owned());
+	let mut all: Vec<String> = profile::SHELL
+		.1
+		.iter()
+		.filter(|flag| !args.iter().any(|a| a.as_str() == **flag))
+		.map(|flag| (*flag).to_owned())
+		.collect();
+	all.extend_from_slice(args);
+	(program, all)
+}
+
+/// Types `key` with `mods` into `term` as a press, encoded in the
+/// program's keyboard modes; a character key carries its text unless a
+/// modifier other than Shift turns it into a shortcut.
+fn press(term: &mut Terminal, key: Key, mods: Mods) {
+	let shift = mods.contains(Mods::SHIFT);
+	let plain = mods.without(Mods::SHIFT | Mods::CAPS_LOCK | Mods::NUM_LOCK).is_empty();
+	let (text, shifted_key) = match key {
+		Key::Char(ch) if shift => {
+			let upper = ch.to_uppercase().next().unwrap_or(ch);
+			(if plain { upper.to_string() } else { String::new() }, Some(upper))
+		},
+		Key::Char(ch) if plain => (ch.to_string(), None),
+		_ => (String::new(), None),
+	};
+	let _ = term.key(&KeyEvent {
+		key,
+		mods,
+		action: KeyAction::Press,
+		shifted_key,
+		base_layout_key: None,
+		text: &text,
+	});
+}
+
+/// Answers what pane `pane`'s program asked of the terminal itself
+/// (clipboard reads, permissions and file transfers are refused, as windows
+/// do) and returns what subscribers hear of the rest: title, directory,
+/// bell.
+fn answer(pane: u64, term: &mut Terminal) -> Vec<Event> {
+	use stencil_term::Event as Term;
+	let mut heard = Vec::new();
+	for event in term.events() {
+		match event {
+			Term::ClipboardRead(request) => term.respond(|s| s.clipboard_read_denied(&request)),
+			Term::ClipboardPermission(request) => {
+				term.respond(|s| {
+					s.resolve_clipboard_permission(&request, stencil_term::PermissionAnswer::Deny)
+				});
+			},
+			Term::TransferRequest(request) => term.respond(|s| s.permit_transfer(&request.id, false)),
+			Term::TitleChanged { title, .. } => heard.push(Event::TitleChanged { pane, title }),
+			Term::CwdChanged { path, .. } => heard.push(Event::CwdChanged {
+				pane,
+				cwd: path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+			}),
+			Term::Bell => heard.push(Event::Bell { pane }),
+			_ => {},
+		}
+	}
+	heard
+}
+
+/// Why a request about a pane that does not exist fails.
+const NO_PANE: &str = "no such pane in this session daemon";
+
+/// Entries per [`Reply::Dir`] of a children listing.
+const DIR_BATCH: usize = 1024;
+
+/// The listing thread: `root`'s children or tree to `tx` as
+/// [`Reply::Dir`] batches, until done or `stop`.
+fn list(
+	id: u64,
+	root: &Path,
+	depth: Depth,
+	dirs_only: bool,
+	stop: &AtomicBool,
+	tx: &Sender<Arc<[u8]>>,
+) {
+	let name = root.to_string_lossy().into_owned();
+	let send = |entries: Vec<browse::Entry>, done: bool, error: Option<String>| {
+		let reply = Reply::Dir { id, root: name.clone(), entries, done, error };
+		tx.send(Arc::from(reply.encode())).is_ok()
+	};
+	match std::fs::metadata(root) {
+		Ok(meta) if meta.is_dir() => {},
+		Ok(_) => {
+			send(Vec::new(), true, Some(String::from("not a directory")));
+			return;
+		},
+		Err(error) => {
+			send(Vec::new(), true, Some(error.to_string()));
+			return;
+		},
+	}
+	match depth {
+		Depth::Children { hidden } => {
+			let mut entries = browse::children(root, dirs_only, hidden);
+			while entries.len() > DIR_BATCH {
+				let rest = entries.split_off(DIR_BATCH);
+				if stop.load(Ordering::Relaxed) || !send(entries, false, None) {
+					return;
+				}
+				entries = rest;
+			}
+			send(entries, true, None);
+		},
+		Depth::Tree => {
+			let walk = Walk::start(root.to_path_buf(), dirs_only, None);
+			while let Some(batch) = walk.recv() {
+				if stop.load(Ordering::Relaxed) {
+					return;
+				}
+				let sent = match batch {
+					Batch::Entries(entries) => send(entries, false, None),
+					Batch::Done => {
+						send(Vec::new(), true, None);
+						return;
+					},
+				};
+				if !sent {
+					return;
+				}
+			}
+		},
+	}
+}
+
+/// Drops Files tree engines on a thread of their own: each joins its
+/// threads, and a folder read in progress must not hold up the loop (whose
+/// notes the engines' wakes feed).
+fn retire(workers: Vec<Worker>) {
+	if workers.is_empty() {
+		return;
+	}
+	let _ = thread::Builder::new()
+		.name("tern-daemon-fs-close".into())
+		.spawn(move || drop(workers));
+}
+
+/// A poll entry waiting for input on `fd`.
+#[cfg(unix)]
+const fn pollfd(fd: RawFd) -> libc::pollfd {
+	libc::pollfd { fd, events: libc::POLLIN, revents: 0 }
+}
+
+/// Empties the wake socket.
+#[cfg(unix)]
+fn drain(mut poke: &UnixStream) {
+	let mut buf = [0; 256];
+	while matches!(poke.read(&mut buf), Ok(n) if n > 0) {}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::daemon::identity::{Hop, Method};
+
+	/// Connects to the daemon on `socket`, waiting for it to listen.
+	fn connect(socket: &Path) -> transport::Stream {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		loop {
+			match transport::connect(socket) {
+				Ok(stream) => {
+					stream
+						.set_read_timeout(Some(Duration::from_secs(5)))
+						.expect("timeout");
+					return stream;
+				},
+				Err(error) if Instant::now() >= deadline => panic!("no daemon: {error}"),
+				Err(_) => thread::sleep(Duration::from_millis(20)),
+			}
+		}
+	}
+
+	#[test]
+	fn only_the_restored_panes_are_marked_and_other_structures_pass_through() {
+		let layout = r#"{"panes":[{"id":3,"command":"omp"},{"id":4,"command":null}],"space":1}"#;
+		let marked: serde_json::Value =
+			serde_json::from_str(&mark_restored(layout, &[4])).expect("JSON");
+		assert_eq!(marked["panes"][0].get("restored"), None, "a pane not restored");
+		assert_eq!(marked["panes"][1]["restored"], true);
+		assert_eq!(marked["panes"][0]["command"], "omp", "the rest stays");
+		assert_eq!(marked["space"], 1);
+		for opaque in ["{\"layout\":1}", "not json"] {
+			assert_eq!(mark_restored(opaque, &[4]), opaque);
+		}
+	}
+
+	/// Connection `id` joining `daemon` without a transport; its frames
+	/// arrive on the receiver.
+	fn join(daemon: &mut Daemon, id: u64) -> Receiver<Arc<[u8]>> {
+		let (tx, rx) = mpsc::channel();
+		daemon.note(Note::Joined(id, tx));
+		rx
+	}
+
+	/// The replies waiting on `rx`.
+	fn heard(rx: &Receiver<Arc<[u8]>>) -> Vec<Reply> {
+		rx.try_iter()
+			.map(|frame| Reply::decode(&frame).expect("decodes"))
+			.collect()
+	}
+
+	#[test]
+	fn hellos_are_checked_and_only_the_network_service_names_a_remote_client() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let hello = |version, identity, kind| Request::Hello { version, identity, kind };
+		// Another protocol version is refused and forgotten.
+		let old = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello(wire::VERSION + 1, None, ClientKind::Window)));
+		assert!(matches!(&heard(&old)[..], [Reply::Refused(_)]));
+		assert!(!daemon.clients.contains_key(&1));
+		// A local connection cannot pass for a remote one…
+		let local = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello(wire::VERSION, None, ClientKind::Remote)));
+		let welcome = heard(&local);
+		assert!(
+			matches!(&welcome[..], [Reply::Welcome { conn: 2, identity, .. }] if *identity == daemon.local),
+			"{welcome:?}"
+		);
+		assert_eq!(daemon.clients[&2].kind, ClientKind::Window);
+		// …while the chain the network service verified makes one remote.
+		let chain = Identity::chain(
+			Vec::new(),
+			Hop::new("SHA256:k", Method::SshKey, "100.64.0.2", "server", "me"),
+		);
+		let remote = join(&mut daemon, 3);
+		daemon.note(Note::Request(3, hello(wire::VERSION, Some(chain.clone()), ClientKind::Cli)));
+		let welcome = heard(&remote);
+		assert!(
+			matches!(&welcome[..], [Reply::Welcome { identity, .. }] if *identity == chain),
+			"{welcome:?}"
+		);
+		assert_eq!(daemon.clients[&3].kind, ClientKind::Remote);
+	}
+
+	#[test]
+	fn a_client_keeps_at_most_eight_file_trees_until_it_closes_them_or_leaves() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let rx = join(&mut daemon, 1);
+		let hello = Request::Hello { version: wire::VERSION, identity: None, kind: ClientKind::Window };
+		daemon.note(Note::Request(1, hello));
+		heard(&rx);
+		let root = tmp.path().to_path_buf();
+		let open = |id| {
+			let request = fs::Request::Open { root: root.clone(), opts: fs::Opts::default() };
+			Note::Request(1, Request::Fs { id, request })
+		};
+		for id in 1..=9 {
+			daemon.note(open(id));
+		}
+		assert_eq!(daemon.clients[&1].fs.len(), MAX_TREES);
+		let refused = heard(&rx);
+		assert!(
+			matches!(&refused[..], [Reply::Fs { id: 9, event: fs::Event::Opened { error: Some(_), .. } }]),
+			"the ninth is refused at once: {refused:?}"
+		);
+		// The others answer once their engines nudge the loop.
+		let mut opened = std::collections::BTreeSet::new();
+		let deadline = Instant::now() + Duration::from_secs(10);
+		while opened.len() < MAX_TREES && Instant::now() < deadline {
+			if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(50)) {
+				daemon.note(note);
+			}
+			for reply in heard(&rx) {
+				if let Reply::Fs { id, event: fs::Event::Opened { error: None, .. } } = reply {
+					opened.insert(id);
+				}
+			}
+		}
+		assert_eq!(opened, (1..=8).collect(), "every tree opened");
+		daemon.note(Note::Request(1, Request::Fs { id: 1, request: fs::Request::Close }));
+		assert_eq!(daemon.clients[&1].fs.len(), MAX_TREES - 1, "closing ends the engine");
+		daemon.note(open(9));
+		assert!(daemon.clients[&1].fs.contains_key(&9), "a closed tree frees its place");
+		daemon.note(Note::Gone(1));
+		assert!(daemon.clients.is_empty());
+	}
+
+	#[test]
+	fn the_socket_is_private_and_requests_wait_for_the_hello() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let socket = crate::daemon::private_socket(&tmp.path().join("d"));
+		let path = socket.clone();
+		thread::spawn(move || serve(&path));
+		let mut early = connect(&socket);
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt as _;
+			let mode = |p: &Path| std::fs::metadata(p).expect("stat").permissions().mode() & 0o777;
+			assert_eq!(mode(socket.parent().expect("dir")), 0o700, "the directory is private");
+			assert_eq!(mode(&socket), 0o600, "the socket is private");
+		}
+		// `tern whoami` may ask before a hello…
+		wire::write_frame(&mut early, &Request::Whoami { pane: 9 }.encode()).expect("write");
+		let reply =
+			Reply::decode(&wire::read_frame(&mut early).expect("an answer")).expect("decodes");
+		assert!(matches!(reply, Reply::Failed { pane: 9, .. }), "{reply:?}");
+		// …but anything else before it drops the connection.
+		let spawn = Spawn {
+			pane:      1,
+			cwd:       String::from("/"),
+			program:   String::from("/bin/sh"),
+			args:      Vec::new(),
+			cols:      80,
+			rows:      24,
+			theme:     wire::encode_theme(&Theme::default()),
+			keep_open: false,
+			prompt:    None,
+		};
+		wire::write_frame(&mut early, &Request::Spawn(spawn).encode()).expect("write");
+		assert!(wire::read_frame(&mut early).is_err(), "dropped without an answer");
+		let mut window = connect(&socket);
+		wire::write_frame(
+			&mut window,
+			&Request::Hello { version: wire::VERSION, identity: None, kind: ClientKind::Window }
+				.encode(),
+		)
+		.expect("write");
+		let welcome =
+			Reply::decode(&wire::read_frame(&mut window).expect("welcome")).expect("decodes");
+		assert!(
+			matches!(welcome, Reply::Welcome { panes: 0, .. }),
+			"the early spawn started nothing: {welcome:?}"
+		);
+	}
+}

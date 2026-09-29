@@ -89,6 +89,20 @@ struct Entry {
 	selector: u16,
 }
 
+/// An author sheet's registration: the rules it filed and the `@keyframes`
+/// names it was the first to define, so `css` can drop or replace it.
+///
+/// The `Rc`s are the ones in the index, so removal finds entries by pointer.
+#[derive(Debug)]
+pub(super) struct SheetRecord {
+	/// File name, as passed to [`Document::add_sheet`].
+	pub name:      Box<str>,
+	/// The rules it registered.
+	pub rules:     Vec<Rc<Rule>>,
+	/// `@keyframes` it introduced (absent before it was added).
+	pub keyframes: Vec<String>,
+}
+
 /// Rules indexed by their subject compound's most selective feature.
 #[derive(Debug, Default)]
 pub(super) struct RuleIndex {
@@ -116,19 +130,49 @@ impl RuleIndex {
 			BucketKey::Universal => self.universal.push(entry),
 		}
 	}
+
+	/// Drops the entries whose rule is in `rules`, and any bucket left empty.
+	pub(super) fn remove_rules(&mut self, rules: &[Rc<Rule>]) {
+		self.retain(|entry| !rules.iter().any(|rule| Rc::ptr_eq(rule, &entry.rule)));
+	}
+
+	/// Drops the entries `keep` rejects and any bucket left empty.
+	fn retain(&mut self, mut keep: impl FnMut(&Entry) -> bool) {
+		let mut removed = false;
+		for entries in self
+			.ids
+			.values_mut()
+			.chain(self.classes.values_mut())
+			.chain(self.tags.values_mut())
+			.chain(self.attrs.values_mut())
+		{
+			let before = entries.len();
+			entries.retain(&mut keep);
+			removed |= entries.len() != before;
+		}
+		self.universal.retain(&mut keep);
+		if removed {
+			self.ids.retain(|_, v| !v.is_empty());
+			self.classes.retain(|_, v| !v.is_empty());
+			self.tags.retain(|_, v| !v.is_empty());
+			self.attrs.retain(|_, v| !v.is_empty());
+		}
+	}
 }
 
 /// Parses the UA sheet into `styles`.
 pub(super) fn load_user_agent(styles: &mut Styles) {
 	let (sheet, errors) = css::parse_stylesheet(UA_CSS, "ua.css", 0);
 	debug_assert!(errors.is_empty(), "UA stylesheet errors: {errors:?}");
-	add_parsed(styles, sheet, Origin::UserAgent);
+	add_parsed(styles, "ua.css", sheet, Origin::UserAgent);
 }
 
-/// Registers a parsed sheet's rules and keyframes.
-fn add_parsed(styles: &mut Styles, sheet: css::Stylesheet, origin: Origin) {
+/// Registers a parsed sheet's rules and keyframes as the record `name`.
+fn add_parsed(styles: &mut Styles, name: &str, sheet: css::Stylesheet, origin: Origin) {
 	let sheet_index = styles.sheet_count;
 	styles.sheet_count += 1;
+	let mut record =
+		SheetRecord { name: name.into(), rules: Vec::new(), keyframes: Vec::new() };
 	for rule in sheet.rules {
 		let selectors: Box<[CompiledSelector]> = rule
 			.selectors
@@ -145,6 +189,7 @@ fn add_parsed(styles: &mut Styles, sheet: css::Stylesheet, origin: Origin) {
 		}
 		styles.uses_position |= selectors.iter().any(CompiledSelector::uses_position);
 		styles.uses_siblings |= selectors.iter().any(CompiledSelector::uses_siblings);
+		styles.uses_empty |= selectors.iter().any(CompiledSelector::uses_empty);
 		let has_content = rule
 			.declarations
 			.iter()
@@ -166,10 +211,15 @@ fn add_parsed(styles: &mut Styles, sheet: css::Stylesheet, origin: Origin) {
 			let i = u16::try_from(i).expect("fewer than 65536 selectors in a rule");
 			styles.index.insert(&compiled, i);
 		}
+		record.rules.push(compiled);
 	}
 	for keyframes in sheet.keyframes {
+		if !styles.keyframes.contains_key(&keyframes.name) {
+			record.keyframes.push(keyframes.name.clone());
+		}
 		styles.keyframes.insert(keyframes.name.clone(), keyframes);
 	}
+	styles.sheets.push(record);
 }
 
 impl Document {
@@ -181,11 +231,51 @@ impl Document {
 	/// (invalid rules and declarations are dropped, the rest applies).
 	pub fn add_sheet(&mut self, name: &str, src: &str, line_offset: u32) -> Vec<css::ParseError> {
 		let (sheet, errors) = css::parse_stylesheet(src, name, line_offset);
-		add_parsed(&mut self.styles, sheet, Origin::Author);
+		add_parsed(&mut self.styles, name, sheet, Origin::Author);
+		self.style_dirty();
+		errors
+	}
+
+	/// Replaces every author sheet named `name` (a built-in or an earlier
+	/// call) with one parsed from `src`, as the control protocol's `css`
+	/// command does. See [`Document::add_sheet`] for `line_offset` and the
+	/// returned errors.
+	pub fn replace_sheet(
+		&mut self,
+		name: &str,
+		src: &str,
+		line_offset: u32,
+	) -> Vec<css::ParseError> {
+		self.remove_sheet(name);
+		self.add_sheet(name, src, line_offset)
+	}
+
+	/// Drops every author sheet named `name`, returning how many were there.
+	/// The user-agent sheet (`ua.css`) counts too.
+	pub fn remove_sheet(&mut self, name: &str) -> usize {
+		let removed = self.styles.remove_sheets(name);
+		if removed > 0 {
+			self.style_dirty();
+		}
+		removed
+	}
+
+	/// The registered sheets in registration order (the user-agent sheet
+	/// first): each name and how many rules it filed.
+	pub fn sheets(&self) -> Vec<(&str, usize)> {
+		self
+			.styles
+			.sheets
+			.iter()
+			.map(|s| (&*s.name, s.rules.len()))
+			.collect()
+	}
+
+	/// Schedules a full re-match and recompute after the sheets changed.
+	fn style_dirty(&mut self) {
 		self.styles.invalidate_all();
 		let root = self.root();
 		self.mark_style(root);
-		errors
 	}
 }
 

@@ -1,0 +1,14 @@
+# The strip layout with Settings (⌘,) open: the sheet docked at the stage's right edge,
+# the panes live and narrowed beside it. Shot at 1280×800, then at 1440×900 (prefs-strip-1440).
+layout strip
+ready
+run "ls -G"
+tab new
+run "git log --oneline -6 --color=always"
+split right
+run "git status -sb"
+prefs general
+shot prefs-strip
+size 1440 900
+wait 300
+shot prefs-strip-1440

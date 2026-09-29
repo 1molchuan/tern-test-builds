@@ -1,0 +1,4 @@
+# omp ps as a native screen app: the Processes head with the scope control, one section per broker scope with a selectable process list, and the action bar.
+ready
+surface-play "goldens/fixtures/omp-app-ps.jsonl" until s:2#2
+shot omp-app-ps

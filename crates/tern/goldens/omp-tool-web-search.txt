@@ -1,0 +1,6 @@
+# Web search: pending inline with spinner, then a card: answer md with citations, 5 sources as domain mark · linked title · domain · age.
+ready
+surface-play "goldens/fixtures/omp-tool-web-search.jsonl" until 4
+shot omp-tool-web-search-pending
+surface-play "goldens/fixtures/omp-tool-web-search.jsonl" from 4 until 5
+shot omp-tool-web-search

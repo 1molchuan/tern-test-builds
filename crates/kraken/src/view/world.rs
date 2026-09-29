@@ -4,14 +4,20 @@
 //!
 //! `view <name>` stages one of Kraken's screens over the loaded repository:
 //! `welcome`, `graph` (HEAD selected, its detail open), `range`, `wip`,
-//! `diff`, `file`, `history`, `split`, `pick` (three diff rows picked),
-//! `find` (find-in-diff with hits), `prefs`, `palette`, `palette-commands`,
+//! `diff`, `file` (the whole file in the code view, its changes inline),
+//! `file-find` (the whole file with its find bar and hits), `edit` (the
+//! file edited, with an unsaved line typed), `edit-conflict` (the edited
+//! file changed on disk: the conflict bar), `history`, `split`, `pick`
+//! (three diff rows picked), `find` (find-in-diff with hits), `prefs`,
+//! `palette`, `palette-commands`,
 //! `palette-query` (⌘K with `sta` typed), `palette-editor` (commands over an
 //! open diff), `palette-branches`, `palette-tabs`, `tabs` (the dock with
 //! three scratch repositories built in the temp dir: changed, behind, busy),
-//! `terminal`, `stash` (the newest
-//! stash inspected), `ai` / `ai-message` (HEAD with a canned AI explanation
-//! / proposed message), `graph-loading`, `graph-search`, `graph-deep`,
+//! `image` / `image-svg` (the badge PNG / the SVG mark of [`fixture::media`]'s
+//! repository, added as a tab, compared old beside new), `terminal`, `stash`
+//! (the newest stash inspected), `ai` / `ai-message` (HEAD with a canned AI
+//! explanation / proposed message), `graph-loading`, `graph-search`,
+//! `graph-deep`,
 //! `welcome-busy`, `hunk` / `wrap` / `whitespace` (the diff in hunk view,
 //! wrapped, ignoring formatting), `ai-staging` / `ai-staged` (the working
 //! tree's AI staging banner running / finished), `prefs-<page>`
@@ -21,11 +27,14 @@
 //! sidebar: its shape (collapsing and expanding morph as with `[`), a
 //! section folded or unfolded (`branches`, `remotes`, `tags`, `stashes`,
 //! `worktrees`, `submodules`) or the filter text; not persisted.
+//!
+//! `web ["<address>"]` opens the web panel ([`super::web`]) on the address,
+//! or on the first remote's web page; what the page reports is the
+//! scenario's `webview` (`webview ".k-web .kit-web-page" title "…"`).
 
 use std::{
 	fmt,
-	path::{Path, PathBuf},
-	process::Command,
+	path::PathBuf,
 	time::{Duration, Instant},
 };
 
@@ -36,14 +45,14 @@ use stencil_window::{
 	scenario::{self, Args},
 };
 
-use super::{Kraken, dialog, dock::TabStatus, palette, prefs};
+use super::{Kraken, dialog, dock::TabStatus, fixture, palette, prefs};
 use crate::{
 	git::model::{DiffRequest, Head, RowKind, Scope},
 	session::{
 		Session, Waker,
 		repo::{AiAsk, AiPanel, AiStaging, AiState, Open, OpenMode, Pending, Selection, Travel},
 	},
-	settings::{Settings, ThemePref},
+	settings::Settings,
 };
 
 /// Settle time after a view is staged (ms): 400 for animations, then 450
@@ -60,6 +69,9 @@ pub enum World {
 	/// `sidebar rail|expanded|fold <kind>|unfold <kind>|filter [text]`: the
 	/// sidebar's shape, folded sections or filter.
 	Sidebar(String),
+	/// `web ["<address>"]`: the web panel on the address (empty: the first
+	/// remote's web page).
+	Web(String),
 }
 
 impl scenario::World for World {
@@ -69,6 +81,11 @@ impl scenario::World for World {
 		match a.head {
 			"view" => Some(a.text().map(Self::View)),
 			"sidebar" => Some(a.rest(0).map(Self::Sidebar)),
+			"web" => Some(match a.args {
+				[] => Ok(Self::Web(String::new())),
+				[url] => Ok(Self::Web(url.text.clone())),
+				_ => Err(String::from("web: expected [\"<address>\"]")),
+			}),
 			_ => None,
 		}
 	}
@@ -79,6 +96,7 @@ impl scenario::World for World {
 		let view = match self {
 			Self::View(view) => view,
 			Self::Sidebar(arg) => return sidebar(app, arg),
+			Self::Web(url) => return web(app, url),
 		};
 		let step = if app.stage.view == *view {
 			app.stage.step
@@ -106,6 +124,11 @@ impl fmt::Display for World {
 		match self {
 			Self::View(name) => write!(f, "view {name}"),
 			Self::Sidebar(arg) => write!(f, "sidebar {arg}"),
+			Self::Web(url) if url.is_empty() => write!(f, "web"),
+			Self::Web(url) => {
+				f.write_str("web ")?;
+				scenario::quoted(f, url)
+			},
 		}
 	}
 }
@@ -198,7 +221,7 @@ fn repo_tab(app: &mut Kraken) {
 	}
 }
 
-/// `view tabs`, from `step` on: the dock over the three [`tab_fixtures`]
+/// `view tabs`, from `step` on: the dock over the three [`fixture::tabs`]
 /// after the loaded repository (kept active; without one, the first fixture
 /// fills the welcome tab and is active), the last shown busy (a canned
 /// running fetch).
@@ -212,7 +235,7 @@ fn tabs_view(app: &mut Kraken, step: u8) -> Result<Settle<Kraken>, CommandError>
 	}
 	if step < 2 {
 		let kept = has_repo.then(|| app.session.tab().id);
-		let dir = fixture_dir();
+		let dir = fixture::tabs_dir();
 		let staged = app
 			.session
 			.tabs
@@ -221,7 +244,7 @@ fn tabs_view(app: &mut Kraken, step: u8) -> Result<Settle<Kraken>, CommandError>
 		if !staged {
 			// Staging leaves the recent repositories as they were.
 			let recent = app.session.settings.recent.clone();
-			for root in tab_fixtures(&dir).map_err(CommandError::Failed)? {
+			for root in fixture::tabs(&dir).map_err(CommandError::Failed)? {
 				app.session.open(&root).map_err(CommandError::Failed)?;
 			}
 			app.session.settings.recent = recent;
@@ -251,60 +274,26 @@ fn tabs_view(app: &mut Kraken, step: u8) -> Result<Settle<Kraken>, CommandError>
 	Ok(Settle::After(SETTLED_MS))
 }
 
-/// Where [`tab_fixtures`] builds its repositories (resolved, as git reports
-/// repository roots).
-fn fixture_dir() -> PathBuf {
-	let dir = std::env::temp_dir().join("kraken-view-tabs");
-	let _ = std::fs::create_dir_all(&dir);
-	dir.canonicalize().unwrap_or(dir)
-}
-
-/// Builds `view tabs`'s repositories in `dir`, fresh each time: `kv-scratch`
-/// with three changed files, `pi` two commits behind its upstream (a clone of
-/// `pi-origin`, reset back) and a clean `can.ac`. Returns their roots.
-fn tab_fixtures(dir: &Path) -> Result<Vec<PathBuf>, String> {
-	let io = |e: std::io::Error| e.to_string();
-	let _ = std::fs::remove_dir_all(dir);
-	std::fs::create_dir_all(dir).map_err(io)?;
-	let git = |cwd: &Path, args: &[&str]| -> Result<(), String> {
-		let out = Command::new("git")
-			.args(["-c", "user.name=Kraken", "-c", "user.email=kraken@localhost"])
-			.args(["-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false"])
-			.args(["-c", "core.hooksPath=/dev/null"])
-			.args(args)
-			.current_dir(cwd)
-			.output()
-			.map_err(|e| format!("git: {e}"))?;
-		if out.status.success() {
-			Ok(())
-		} else {
-			Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()))
-		}
+/// Shows [`fixture::media`]'s repository, built and opened as a tab the
+/// first time.
+fn media_tab(app: &mut Kraken) -> Result<(), String> {
+	let root = fixture::media()?;
+	let at = |app: &Kraken| {
+		app.session
+			.tabs
+			.iter()
+			.position(|t| t.repo.as_ref().is_some_and(|r| r.root == root))
 	};
-	let repo = |name: &str, files: &[&str], commits: usize| -> Result<PathBuf, String> {
-		let root = dir.join(name);
-		std::fs::create_dir_all(&root).map_err(io)?;
-		git(&root, &["init", "-q"])?;
-		for i in 1..=commits {
-			for file in files {
-				std::fs::write(root.join(file), format!("{file}, take {i}\n")).map_err(io)?;
-			}
-			git(&root, &["add", "-A"])?;
-			git(&root, &["commit", "-q", "-m", &format!("Take {i}")])?;
-		}
-		Ok(root)
-	};
-	let changed = ["notes.md", "todo.md", "scratch.rs"];
-	let kv = repo("kv-scratch", &changed, 2)?;
-	for file in changed {
-		std::fs::write(kv.join(file), "edited\n").map_err(io)?;
+	if at(app).is_none() {
+		let recent = app.session.settings.recent.clone();
+		app.session.open(&root)?;
+		app.session.settings.recent = recent;
 	}
-	let origin = repo("pi-origin", &["README.md"], 3)?;
-	git(dir, &["clone", "-q", &origin.to_string_lossy(), "pi"])?;
-	let pi = dir.join("pi");
-	git(&pi, &["reset", "-q", "--hard", "HEAD~2"])?;
-	let can = repo("can.ac", &["index.html"], 1)?;
-	Ok(vec![kv, pi, can])
+	if let Some(i) = at(app) {
+		app.session.select_tab(i);
+	}
+	app.render();
+	Ok(())
 }
 
 /// The first changed working-tree file (unstaged first), else the first
@@ -370,6 +359,21 @@ fn sidebar(app: &mut Kraken, arg: &str) -> Result<Settle<Kraken>, CommandError> 
 	Ok(Settle::After(SETTLED_MS))
 }
 
+/// `web ["<address>"]`: opens the web panel on `url`, or on the first
+/// remote's web page.
+fn web(app: &mut Kraken, url: &str) -> Result<Settle<Kraken>, CommandError> {
+	let url = if url.is_empty() {
+		app.session
+			.repo()
+			.and_then(|r| r.snap.remotes.iter().find_map(|x| super::web::remote_page(&x.url)))
+			.ok_or_else(|| CommandError::Failed(String::from("web: no remote has a web page")))?
+	} else {
+		url.to_owned()
+	};
+	super::web::open(app, &url);
+	Ok(Settle::After(SETTLED_MS))
+}
+
 /// Stages `view` from `step` on.
 fn stage(app: &mut Kraken, view: &str, step: u8) -> Result<Settle<Kraken>, CommandError> {
 	let unknown = || CommandError::Failed(format!("unknown view {view}"));
@@ -388,6 +392,13 @@ fn stage(app: &mut Kraken, view: &str, step: u8) -> Result<Settle<Kraken>, Comma
 			Settle::After(SETTLED_MS)
 		},
 		"tabs" => tabs_view(app, step)?,
+		"image" | "image-svg" => {
+			if step < 1 {
+				media_tab(app).map_err(CommandError::Failed)?;
+				return Ok(app.next(view, 1, loaded));
+			}
+			loaded_view(app, view, step)
+		},
 		"palette-tabs" => {
 			palette::open(app, palette::Scope::Tabs);
 			Settle::After(SETTLED_MS)
@@ -421,8 +432,9 @@ fn stage(app: &mut Kraken, view: &str, step: u8) -> Result<Settle<Kraken>, Comma
 		},
 		"graph" | "range" | "stash" | "ai" | "ai-message" | "graph-loading" | "graph-search"
 		| "graph-deep" | "wip" | "palette" | "palette-commands" | "palette-query"
-		| "palette-branches" | "palette-editor" | "terminal" | "diff" | "file" | "history"
-		| "split" | "pick" | "find" | "hunk" | "wrap" | "whitespace" | "ai-staging" | "ai-staged" => {
+		| "palette-branches" | "palette-editor" | "terminal" | "diff" | "file" | "file-find"
+		| "edit" | "edit-conflict" | "history" | "split" | "pick" | "find" | "hunk" | "wrap"
+		| "whitespace" | "ai-staging" | "ai-staged" => {
 			if step < 1 && !loaded(app) {
 				return Ok(app.next(view, 1, loaded));
 			}
@@ -652,7 +664,18 @@ fn diff_view(app: &mut Kraken, view: &str, step: u8) -> Settle<Kraken> {
 			},
 			_ => {},
 		}
-		let Some(request) = first_file(app) else {
+		let media = |path: &str| DiffRequest {
+			path:       path.to_owned(),
+			old_path:   None,
+			scope:      Scope::Unstaged,
+			whitespace: Default::default(),
+		};
+		let request = match view {
+			"image" => Some(media("assets/badge.png")),
+			"image-svg" => Some(media("icons/mark.svg")),
+			_ => first_file(app),
+		};
+		let Some(request) = request else {
 			return if step < 2 {
 				app.next(view, 2, detail_or_dirty)
 			} else {
@@ -679,13 +702,48 @@ fn diff_view(app: &mut Kraken, view: &str, step: u8) -> Settle<Kraken> {
 		.repo()
 		.and_then(|r| r.open.as_ref())
 		.and_then(|o| o.doc.clone());
+	let open_path = app
+		.session
+		.repo()
+		.and_then(|r| r.open.as_ref())
+		.map(|o| o.request.path.clone());
 	match view {
-		"file" => {
+		"file" | "file-find" if step < 4 => {
 			app.session
 				.with_repo(|repo, _| repo.set_mode(OpenMode::File));
 			app.render();
-			until(highlighted)
+			if view == "file" {
+				until(super::editor::settled)
+			} else {
+				app.next(view, 4, super::editor::settled)
+			}
 		},
+		"file-find" => {
+			let word = first_word(doc.as_deref());
+			super::editor::search(app, word.as_deref().unwrap_or("fn"));
+			Settle::After(SETTLED_MS)
+		},
+		"edit" | "edit-conflict" if step < 4 => {
+			if let Some(path) = open_path {
+				super::editor::start(app, &path);
+			}
+			app.next(view, 4, |app| super::editor::edit_shown(app) && super::editor::settled(app))
+		},
+		"edit" | "edit-conflict" if step < 5 => {
+			super::editor::type_at(app, 2, "// A quick fix, typed in Kraken.\n");
+			if view == "edit-conflict"
+				&& let Some((root, path)) = app.session.repo().map(|r| r.root.clone()).zip(open_path)
+			{
+				let abs = root.join(path);
+				if let Ok(text) = std::fs::read_to_string(&abs) {
+					let _ = std::fs::write(&abs, format!("// Changed on disk meanwhile.\n{text}"));
+				}
+				super::editor::check_now(app);
+				return app.next(view, 5, super::editor::conflicted);
+			}
+			app.next(view, 5, super::editor::settled)
+		},
+		"edit" | "edit-conflict" => Settle::After(SETTLED_MS),
 		"pick" => {
 			let rows: Vec<usize> = doc.map_or_else(Vec::new, |d| {
 				d.rows
@@ -707,25 +765,29 @@ fn diff_view(app: &mut Kraken, view: &str, step: u8) -> Settle<Kraken> {
 			Settle::After(SETTLED_MS)
 		},
 		"find" => {
-			let word = doc.and_then(|d| {
-				let line = d
-					.rows
-					.iter()
-					.find_map(|r| r.new.as_ref().filter(|_| r.kind != RowKind::Context))?;
-				line
-					.text
-					.split(|c: char| !c.is_alphanumeric() && c != '_')
-					.find(|w| w.len() >= 4)
-					.map(str::to_owned)
-			});
+			let word = first_word(doc.as_deref());
 			super::diff::open_search(app);
 			app.session
 				.with_repo(|repo, _| repo.set_diff_search(word.as_deref()));
 			app.render();
 			Settle::After(SETTLED_MS)
 		},
+		"image" | "image-svg" => until(|app| open_ready(app) && super::diff::media::ready(app)),
 		_ => until(highlighted),
 	}
+}
+
+/// A word of at least four characters on the first changed line of `doc`.
+fn first_word(doc: Option<&crate::git::model::DiffDoc>) -> Option<String> {
+	let line = doc?
+		.rows
+		.iter()
+		.find_map(|r| r.new.as_ref().filter(|_| r.kind != RowKind::Context))?;
+	line
+		.text
+		.split(|c: char| !c.is_alphanumeric() && c != '_')
+		.find(|w| w.len() >= 4)
+		.map(str::to_owned)
 }
 
 /// `commit:<id>`, `range`, `staged`, `unstaged`.
@@ -740,23 +802,25 @@ fn scope_name(scope: &Scope) -> String {
 
 /// Usage of Kraken's own arguments and world command.
 const USAGE: &str = "kraken [DIR] [--repo DIR]: open the repository containing DIR (default: the \
-                     current directory; headless: the welcome screen without one)\n\nworld \
+                     current directory; headless: a built-in fixture repository)\n\nworld \
                      command: view <name>, name one of welcome, welcome-busy, graph, \
                      graph-loading, graph-search, graph-deep, range, wip, stash, ai, ai-message, \
-                     diff, file, history, split, pick, find, hunk, wrap, whitespace, ai-staging, \
+                     diff, file, file-find, edit, edit-conflict, history, split, pick, find, \
+                     hunk, wrap, whitespace, ai-staging, \
                      ai-staged, prefs, prefs-<page>, palette, palette-commands, palette-query, \
-                     palette-branches, palette-tabs, palette-editor, tabs, terminal, \
-                     dialog-<form>; sidebar rail|expanded|fold <kind>|unfold <kind>|filter \
-                     [text], kind one of branches, remotes, tags, stashes, worktrees, submodules";
+                     palette-branches, palette-tabs, palette-editor, tabs, image, image-svg, \
+                     terminal, dialog-<form>; sidebar rail|expanded|fold <kind>|unfold \
+                     <kind>|filter [text], kind one of branches, remotes, tags, stashes, \
+                     worktrees, submodules; web [\"<address>\"]";
 
 /// Opens the repository of `--repo DIR` or the first positional (else,
-/// windowed, the current directory).
+/// windowed, the current directory; headless, [`fixture::repo`]).
 ///
-/// The window has the traffic lights in its 56 px topbar. Headless: no
-/// remembered tabs, the system theme (driven by the `appearance` command),
-/// the sidebar expanded with every section open, the welcome screen without a
-/// repository; `crates/kraken/goldens` holds one scenario per view. Other
-/// flags (launch services' `-psn_…`) are ignored.
+/// The window has the traffic lights in its 56 px topbar. Headless: default
+/// settings, never saved (so the system theme, driven by the `appearance`
+/// command, and the sidebar expanded with every section open);
+/// `crates/kraken/goldens` holds one scenario per view. Other flags (launch
+/// services' `-psn_…`) are ignored.
 #[stencil_window::app(
 	name = "kraken",
 	world = World,
@@ -784,18 +848,22 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Kraken, String> {
 			},
 		}
 	}
-	let mut settings = Settings::load();
-	if mode == Mode::Headless {
-		settings.remember_tabs = false;
-		settings.theme = ThemePref::System;
-		settings.sidebar_collapsed = false;
-		settings.sidebar_folded.clear();
-	} else if dir.is_none() {
-		dir = Some(std::env::current_dir().unwrap_or_default());
+	let headless = mode == Mode::Headless;
+	let settings = if headless {
+		Settings::default()
+	} else {
+		Settings::load()
+	};
+	if dir.is_none() {
+		dir = Some(if headless {
+			fixture::repo()?
+		} else {
+			std::env::current_dir().unwrap_or_default()
+		});
 	}
-	let mut app = Kraken::new(Session::new(settings, Waker::default(), dir.as_deref()));
+	let mut app = Kraken::new(Session::new(settings, Waker::default(), dir.as_deref(), headless));
 	// Offscreen frames have no desktop behind them to show through.
-	if mode != Mode::Headless {
+	if !headless {
 		stencil_kit::set_glass(&mut app.ui);
 	}
 	Ok(app)
@@ -879,6 +947,8 @@ impl Kraken {
 			"dialog": dialog::is_open(self),
 			"peek": super::peek::root(self).is_some_and(|p| self.ui.contains(p)),
 			"diff_font": s.settings.editor_font_size,
+			"editor": super::editor::state(self),
+			"media": super::diff::media::state(self),
 			"prefs": prefs::is_open(self),
 			"terminal": s.tab().term_open,
 			"sidebar": super::sidebar::state(self),

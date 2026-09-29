@@ -2,9 +2,11 @@
 //! an app's documents of different types side by side, plus the offscreen
 //! capture every driver's `shot` uses.
 
-use stencil_ui::{Document, InputEvent, Ui, a11y::accesskit::ActionRequest, color::Rgba, gfx};
+use stencil_ui::{
+	Document, InputEvent, NodeId, Ui, WebEvent, a11y::accesskit::ActionRequest, color::Rgba, gfx,
+};
 
-use crate::{Doc, Menus, System, SystemEvent, Wake, clear_color};
+use crate::{Doc, Menus, RenderOptions, System, SystemEvent, Wake, WebCalls, WebReport, clear_color};
 
 /// A document as drivers see it (implemented for every [`Doc`]).
 pub trait Pane {
@@ -15,6 +17,9 @@ pub trait Pane {
 	/// Performs an assistive-technology action
 	/// ([`Ui::accessibility_action`]); returns whether it was performed.
 	fn accessibility_action(&mut self, request: &ActionRequest) -> bool;
+	/// Delivers what element `node`'s web view reported
+	/// ([`Ui::web_event`]); returns whether a handler ran.
+	fn web_event(&mut self, node: NodeId, event: WebEvent) -> bool;
 	/// [`Doc::waker`].
 	fn waker(&mut self, wake: Wake);
 	/// [`Doc::tick`].
@@ -27,6 +32,8 @@ pub trait Pane {
 	fn appearance(&mut self, dark: bool);
 	/// [`Doc::background`].
 	fn background(&mut self) -> Rgba;
+	/// [`Doc::render_options`].
+	fn render_options(&mut self) -> RenderOptions;
 	/// Document time (ms) of the earliest pending timer.
 	fn next_timer_due(&mut self) -> Option<f64>;
 	/// [`Doc::menus`].
@@ -39,6 +46,10 @@ pub trait Pane {
 	fn system(&mut self) -> Option<&mut System>;
 	/// [`Doc::system_event`].
 	fn system_event(&mut self, event: &SystemEvent);
+	/// [`Doc::web_calls`].
+	fn web_calls(&mut self) -> Option<&mut WebCalls>;
+	/// [`Doc::web_report`].
+	fn web_report(&mut self, node: NodeId, report: WebReport);
 }
 
 impl<D: Doc> Pane for D {
@@ -47,13 +58,16 @@ impl<D: Doc> Pane for D {
 	}
 
 	fn input(&mut self, event: InputEvent) -> bool {
-		self.ui().flush();
 		Ui::handle_input(self, D::ui, event)
 	}
 
 	fn accessibility_action(&mut self, request: &ActionRequest) -> bool {
 		self.ui().flush();
 		Ui::accessibility_action(self, D::ui, request)
+	}
+
+	fn web_event(&mut self, node: NodeId, event: WebEvent) -> bool {
+		Ui::web_event(self, D::ui, node, event)
 	}
 
 	fn waker(&mut self, wake: Wake) {
@@ -80,6 +94,10 @@ impl<D: Doc> Pane for D {
 		Doc::background(self)
 	}
 
+	fn render_options(&mut self) -> RenderOptions {
+		Doc::render_options(self)
+	}
+
 	fn next_timer_due(&mut self) -> Option<f64> {
 		self.ui().next_timer_due()
 	}
@@ -103,19 +121,41 @@ impl<D: Doc> Pane for D {
 	fn system_event(&mut self, event: &SystemEvent) {
 		Doc::system_event(self, event);
 	}
+
+	fn web_calls(&mut self) -> Option<&mut WebCalls> {
+		Doc::web_calls(self)
+	}
+
+	fn web_report(&mut self, node: NodeId, report: WebReport) {
+		Doc::web_report(self, node, report);
+	}
 }
 
 /// Renders `pane` offscreen at its viewport's device size as a window
 /// showing it idle would: waits for the code highlighting and diagram
-/// rasters worker threads are producing, paints again while layers settle,
-/// hides the text caret (like Playwright's `caret: "hide"`).
+/// rasters worker threads are producing (ticking the app at `now_ms`, app
+/// time, while editable views have highlighting to pull), paints again
+/// while layers settle, hides the text caret (like Playwright's
+/// `caret: "hide"`).
 pub fn capture(
 	pane: &mut dyn Pane,
 	gpu: &gfx::Gpu,
 	renderer: &mut gfx::Renderer,
 	transparent: bool,
+	now_ms: f64,
 ) -> gfx::Image {
 	let clear = clear_color(pane.background(), transparent);
+	renderer.set_options(gpu, &pane.render_options());
+	// Each round pulls what landed; a pull can ask for more (lines lexed
+	// while the viewport moved). A round that brings nothing new ends it.
+	for _ in 0..TRACKER_ROUNDS {
+		if !stencil_kit::highlight::settle_trackers() {
+			break;
+		}
+		pane.tick(now_ms);
+		let now = pane.doc().now;
+		pane.update(now);
+	}
 	if stencil_kit::highlight::settle() {
 		let now = pane.doc().now;
 		pane.update(now);
@@ -137,6 +177,10 @@ pub fn capture(
 	doc.set_caret_hidden(false);
 	image
 }
+
+/// Most tick rounds [`capture`] spends pulling tracked highlighting (one
+/// normally does; a viewport lexed while it moved takes a second).
+const TRACKER_ROUNDS: usize = 4;
 
 /// Frees `renderer`'s copies of `doc`'s images (before the document goes
 /// away while the renderer stays).

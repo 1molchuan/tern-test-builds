@@ -125,6 +125,8 @@ impl AnonBox {
 			&& !self.flex_item
 			&& clips(holder)
 			&& matches!(para.white_space, text::WhiteSpace::NoWrap | text::WhiteSpace::Pre);
+		// `line-clamp` applies to block containers, whose lines these are.
+		para.line_clamp = para.line_clamp.filter(|_| !self.flex_item);
 		self.para = para;
 		let children = std::mem::take(&mut self.children);
 		for &c in &children {
@@ -194,9 +196,18 @@ impl AnonBox {
 					size:   [0.0; 2],
 					margin: [0.0; 4],
 				});
-				self
-					.items
-					.push(text::InlineItem::Box { width: 0.0, height: 0.0, baseline: 0.0, span });
+				let align = match node.style.computed.keyword(P::VerticalAlign) {
+					Some(K::Top) => text::BoxAlign::Top,
+					Some(K::Bottom) => text::BoxAlign::Bottom,
+					_ => text::BoxAlign::Baseline,
+				};
+				self.items.push(text::InlineItem::Box {
+					width: 0.0,
+					height: 0.0,
+					baseline: 0.0,
+					align,
+					span,
+				});
 				self.spans.push(c);
 			},
 		}
@@ -235,7 +246,9 @@ fn clips(cs: &ComputedStyle) -> bool {
 
 impl Tree<'_> {
 	/// Sizes atomic inline box `node` for line width `limit`: margin-box
-	/// `[width, height]`, baseline from the margin-box top, border-box size and
+	/// `[width, height]`, baseline from the margin-box top (shifted by a
+	/// `vertical-align` length; the margin-box bottom for line-relative `top`/
+	/// `bottom`, which the text layout places by edges), border-box size and
 	/// margins.
 	fn atomic_box(
 		&mut self,
@@ -261,13 +274,17 @@ impl Tree<'_> {
 		};
 		let out = self.size_of(node, Some(width), AvailableSpace::Definite(width), parent);
 		let height = out.size.height;
-		let inner_baseline = if cs.is(P::VerticalAlign, K::Middle) {
+		let align = cs.keyword(P::VerticalAlign);
+		let inner_baseline = if align == Some(K::Middle) {
 			let parent = self.doc.nodes[node].parent.unwrap_or(node);
 			let metrics = self
 				.doc
 				.fonts
 				.metrics(&style::text_style(&self.doc.nodes[parent].style.computed));
 			height * 0.5 + metrics.x_height * 0.5
+		} else if matches!(align, Some(K::Top | K::Bottom)) {
+			// Line-relative: the text layout places the box by its edges.
+			height + m[2]
 		} else {
 			// Size-only passes carry no baselines (taffy's flexbox returns early),
 			// so lay the box out at its final size; placement reuses this from
@@ -288,7 +305,18 @@ impl Tree<'_> {
 				.atomic_baseline(node, &cs, full.baselines.first, height, limit.unwrap_or(0.0))
 				.unwrap_or(height + m[2])
 		};
-		([width + m[1] + m[3], height + m[0] + m[2]], m[0] + inner_baseline, [width, height], m)
+		// `vertical-align: <length>` raises the box that far above the parent
+		// baseline (CSS 2.1 §10.8.1), so the parent baseline meets the box that
+		// far below its own; percentages refer to the box's line-height.
+		let raise = cs
+			.length(P::VerticalAlign)
+			.map_or(0.0, |l| l.resolve(&cs.length_context(self.line_height(node))));
+		(
+			[width + m[1] + m[3], height + m[0] + m[2]],
+			m[0] + inner_baseline + raise,
+			[width, height],
+			m,
+		)
 	}
 }
 
@@ -480,6 +508,7 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 						left:   m[3],
 					},
 				};
+				tree.wrote(tid(node));
 			}
 		}
 	}

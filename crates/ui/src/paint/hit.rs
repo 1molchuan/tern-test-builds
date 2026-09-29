@@ -9,7 +9,7 @@ use super::{
 	order::{Item, NO_CLIP, Plan},
 };
 use crate::{
-	Document, NodeId,
+	Atom, Document, NodeId,
 	css::{Keyword, Property},
 	gfx, layout,
 };
@@ -54,10 +54,18 @@ fn span_target(doc: &Document, span: NodeId, holder: NodeId) -> Option<NodeId> {
 	None
 }
 
+/// Whether `node` is `inert` or inside an `inert` element: hits pass
+/// through it as through `pointer-events: none` (HTML `inert`), without
+/// the inherited property restyling the subtree when it is set.
+fn inert(doc: &Document, node: NodeId, name: Atom) -> bool {
+	doc.inclusive_ancestors(node).any(|el| doc.node(el).attr(name).is_some())
+}
+
 /// Topmost element at viewport `(x, y)`.
 pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
 	let mut plan = Plan::default();
 	plan.build(doc);
+	let name = Atom::new("inert");
 	for item in plan.items.iter().rev() {
 		let Item::Box { node, geo } = *item else {
 			continue;
@@ -76,7 +84,10 @@ pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
 				let c = g.content_box();
 				p.x >= c.x && p.y >= c.y && p.x < c.right() && p.y < c.bottom()
 			};
-			if inside && let Some(shape) = super::svg::hit(doc, node, &g, p) {
+			if inside
+				&& let Some(shape) = super::svg::hit(doc, node, &g, p)
+				&& !inert(doc, shape, name)
+			{
 				return Some(shape);
 			}
 		}
@@ -106,6 +117,7 @@ pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
 		if let Some(span) = hit_span
 			&& let Some(t) = span_target(doc, span, node)
 			&& t != node
+			&& !inert(doc, t, name)
 		{
 			return Some(t);
 		}
@@ -113,7 +125,7 @@ pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
 			continue;
 		}
 		let style = &n.style.computed;
-		if convert::no_pointer(style) || convert::hidden(style) {
+		if convert::no_pointer(style) || convert::hidden(style) || inert(doc, node, name) {
 			continue;
 		}
 		return Some(node);
@@ -190,8 +202,8 @@ impl Document {
 		let Some(target) = hit_test(self, x, y) else {
 			return false;
 		};
-		std::iter::once(target)
-			.chain(self.ancestors(target))
+		self
+			.inclusive_ancestors(target)
 			.find_map(|node| match self.node(node).style.computed.keyword(Property::AppRegion) {
 				Some(Keyword::Drag) => Some(true),
 				Some(Keyword::NoDrag) => Some(false),

@@ -1,12 +1,12 @@
 //! Desktop integration (Electron's `shell`): `NSWorkspace` opens URLs and
-//! files and reveals them in Finder, `NSFileManager` moves them to the
-//! Trash, `NSBeep` plays the alert sound.
+//! files and reveals them in Finder, `NSBeep` plays the alert sound (the
+//! Trash is [`crate::trash`]).
 
 use std::path::Path;
 
 use objc2::rc::Retained;
 use objc2_app_kit::{NSBeep, NSWorkspace};
-use objc2_foundation::{NSArray, NSFileManager, NSString, NSURL};
+use objc2_foundation::{NSArray, NSString, NSURL};
 
 use crate::HostError;
 
@@ -35,16 +35,9 @@ pub fn open_path(path: &Path) -> Result<(), HostError> {
 /// Opens Finder windows showing `path` selected.
 pub fn reveal_path(path: &Path) -> Result<(), HostError> {
 	let url = existing(path)?;
-	NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));
+	NSWorkspace::sharedWorkspace()
+		.activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));
 	Ok(())
-}
-
-/// Moves `path` to the Trash.
-pub fn trash_path(path: &Path) -> Result<(), HostError> {
-	let url = file_url(path)?;
-	NSFileManager::defaultManager()
-		.trashItemAtURL_resultingItemURL_error(&url, None)
-		.map_err(|error| HostError::Failed(error.localizedDescription().to_string()))
 }
 
 /// Plays the system alert sound.

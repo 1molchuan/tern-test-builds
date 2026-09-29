@@ -4,8 +4,9 @@
 //! - [`head`]: the header (path, stats, Diff / File / History, staged /
 //!   unstaged, split / unified, hunk navigation, find, stage, editor, close),
 //!   the find bar and the floating bar for picked lines.
-//! - [`body`]: the virtualized rows (unified, split, whole file, or the
-//!   provisional file view of a diff still streaming in) with background syntax
+//! - [`body`]: the virtualized rows (unified, split, or the provisional
+//!   file view of a diff still streaming in; the whole file is the editor's
+//!   code view, [`crate::view::editor`]) with background syntax
 //!   highlighting ([`stencil_kit::highlight::Job`]), intraline marks, find
 //!   hits, line picking and the load / binary / error states; [`model`] maps
 //!   visual rows to diff rows.
@@ -20,14 +21,14 @@
 mod body;
 mod head;
 mod history;
-mod media;
+pub mod media;
 mod minimap;
 mod model;
 
 use stencil_ui::{Event, EventKind, NodeId, ScrollBehavior, ScrollPhase, ui};
 
 pub use self::head::{cycle_whitespace, hunk, step_file, toggle_hunk_view, toggle_wrap};
-use super::Kraken;
+use super::{Kraken, editor};
 use crate::{
 	session::repo::{Open, OpenMode},
 	settings::{EDITOR_FONT_DEFAULT, EDITOR_FONT_MAX, EDITOR_FONT_MIN},
@@ -165,8 +166,12 @@ pub fn mount(app: &mut Kraken) {
 	minimap::install(app);
 }
 
-/// ⌘+ / ⌘- / ⌘0 over an open diff: steps the text size (persisted).
+/// ⌘+ / ⌘- / ⌘0 over an open diff: steps the text size (persisted), or
+/// zooms the images of a media change.
 pub fn zoom(app: &mut Kraken, step: Zoom) {
+	if media::zoom(app, step) {
+		return;
+	}
 	let size = app.session.settings.editor_font_size;
 	let size = match step {
 		Zoom::In => size.saturating_add(1),
@@ -181,7 +186,8 @@ pub fn zoom(app: &mut Kraken, step: Zoom) {
 /// A pinch over the diff scales its text about the fingers, saved when the
 /// fingers lift (a phaseless Ctrl+wheel pinch step moves at least 1 px).
 fn pinch(app: &mut Kraken, ev: &mut Event) {
-	if open(app).is_none() {
+	// An image view zooms under its own pinch.
+	if open(app).is_none() || ev.is_prevented() {
 		return;
 	}
 	ev.prevent();
@@ -202,6 +208,17 @@ fn pinch(app: &mut Kraken, ev: &mut Event) {
 	}
 	set_font(app, px, Some(ev.y));
 	if !live {
+		app.session.save_settings();
+	}
+	app.render();
+}
+
+/// The code view asked for text size `px` (its pinch): the shared diff
+/// and file text size, persisted.
+pub fn set_font_size(app: &mut Kraken, px: u16) {
+	let before = app.session.settings.editor_font_size;
+	set_font(app, px, None);
+	if app.session.settings.editor_font_size != before {
 		app.session.save_settings();
 	}
 	app.render();
@@ -229,12 +246,14 @@ fn set_font(app: &mut Kraken, px: u16, anchor: Option<f32>) {
 
 /// Syncs the surface with the open file.
 pub fn sync(app: &mut Kraken) {
+	editor::sync(app);
 	let open = app.session.repo().and_then(|r| r.open.as_ref()).is_some();
 	if !open {
 		if app.diff.open {
 			app.diff.open = false;
 			head::reset(app);
 			body::reset(app);
+			editor::hide(app);
 			history::reset(app);
 			media::clear(app);
 		}
@@ -251,6 +270,35 @@ pub fn sync(app: &mut Kraken) {
 	history::sync(app);
 	body::sync(app);
 	head::sync_bar(app);
+}
+
+/// `.kd-view`, where the whole file's code view mounts.
+pub const fn view_node(app: &Kraken) -> NodeId {
+	app.diff.n.view
+}
+
+/// Re-syncs the header (the whole file's change position or edit state
+/// moved).
+pub fn sync_head(app: &mut Kraken) {
+	if app.diff.open {
+		head::sync(app);
+	}
+}
+
+/// The whole file's changes, caret change and viewport for the minimap.
+pub fn file_marks(
+	app: &mut Kraken,
+	lines: usize,
+	hunks: &[(usize, usize, stencil_editor::code::git::Kind)],
+	cur: Option<usize>,
+	view: (f32, f32),
+) {
+	minimap::file_marks(app, lines, hunks, cur, view);
+}
+
+/// The whole file's counts in the column header.
+pub fn file_counts(app: &mut Kraken) {
+	body::file_counts(app);
 }
 
 /// Applies highlighting that landed in the background: re-renders the rows
@@ -300,6 +348,9 @@ pub fn open_search(app: &mut Kraken) {
 		return;
 	};
 	let (mode, query) = (open.mode, open.search.as_ref().map(|s| s.query.clone()));
+	if mode == OpenMode::File && editor::open_find(app) {
+		return;
+	}
 	app.session.with_repo(|repo, _| {
 		if mode == OpenMode::File {
 			repo.set_mode(OpenMode::Diff);

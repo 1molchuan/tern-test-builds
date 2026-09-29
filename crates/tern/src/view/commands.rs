@@ -6,12 +6,13 @@
 //! it has one, else Tern's macOS chord; both work (see `keys`).
 
 use stencil_icons::Icon;
+use stencil_surface::Chat;
 
-use super::{Tern, find, menus, palette, stage};
+use super::{Tern, find, fps, hosts, menus, palette, picker, prefs, stage, theme_picker, vtabs};
 use crate::{
-	layout::{Axis, Dir},
+	layout::{Axis, Corner, Dir},
 	session::Scroll,
-	settings::{self, Layout},
+	settings::{self, Headings, Layout, TabOrientation, ThemePref},
 };
 
 /// One-step font size change (px).
@@ -24,6 +25,26 @@ pub enum Command {
 	NewTab,
 	/// Open another Tern window in the focused pane's directory.
 	NewWindow,
+	/// Open the palette's session switcher.
+	SwitchSession,
+	/// Create a session with a random name and switch to it.
+	NewSession,
+	/// Rename the current session.
+	RenameSession,
+	/// Close the current session and end its programs.
+	CloseSession,
+	/// Open a shell block beside the focused one.
+	NewShellBlock,
+	/// Open an agent block beside the focused one.
+	NewAgentBlock,
+	/// Open a blank browser block beside the focused one, its address field
+	/// focused.
+	NewBrowserBlock,
+	/// Open the focused pane's selected address (else a blank page) in a
+	/// browser block beside it.
+	OpenUrlInSplit,
+	/// Focus the focused browser block's address field.
+	FocusAddress,
 	/// Split the focused pane side by side.
 	SplitRight,
 	/// Split the focused pane stacked.
@@ -86,8 +107,36 @@ pub enum Command {
 	FontDown,
 	/// Default text size.
 	FontReset,
-	/// Cycle the theme: system, light, dark.
+	/// Open the theme picker (live preview).
 	Theme,
+	/// Open the glass HUD on its opacity slider (live).
+	Opacity,
+	/// Open the glass HUD on its blur slider (live).
+	Blur,
+	/// Follow the system appearance, or keep light or dark.
+	Appearance(ThemePref),
+	/// Copy selections as soon as they are made, or not.
+	CopyOnSelect,
+	/// Cycle automatic contrast correction: light themes, always, off.
+	Contrast,
+	/// Let programs (omp) draw native surfaces, or keep them to cells.
+	NativeSurfaces,
+	/// Surfaces use the program's palette, or the theme's.
+	ProgramColors,
+	/// Surface Markdown headings: annotated, sized, or (`None`) the chat
+	/// style's.
+	SurfaceHeadings(Option<Headings>),
+	/// Surface edits: inline or split.
+	SurfaceDiffs,
+	/// Fold runs of tool calls and thoughts in chat transcripts, or show them.
+	SurfaceFold,
+	/// Draw chat transcripts in this style.
+	Chat(Chat),
+	/// Draw powerlevel10k prompts natively in shells started from now on, or
+	/// leave them to p10k.
+	NativePrompt,
+	/// Open Settings at the Prompt section to pick the native prompt's style.
+	PromptStyle,
 	/// Collapse or expand the sidebar.
 	Sidebar,
 	/// Switch to the next layout.
@@ -100,13 +149,137 @@ pub enum Command {
 	ReloadConfig,
 	/// Quit Tern.
 	Quit,
+	/// Open (or close) the needs-attention inbox.
+	Inbox,
+	/// Clear every needs-attention entry.
+	ClearInbox,
+	/// Peek at the current session's tabs (or back).
+	Peek,
+	/// Mission Control: every tab of every session (or back).
+	MissionControl,
+	/// Switch the tab list between the top and the side.
+	ToggleTabOrientation,
+	/// Put the tab list along the top or down the side.
+	Tabs(TabOrientation),
+	/// Show the tab shown before this one (again: back).
+	ShowPreviousTab,
+	/// Name the active tab after its panes' programs.
+	TidyTabTitle,
+	/// Show or hide the status line.
+	StatusBar,
+	/// Pick the layout, material and density with a live preview.
+	InterfaceStyle,
+	/// Open a tab in a directory browsed from the focused pane's.
+	GotoDirectory,
+	/// Type a path picked from the focused pane's directory at its cursor.
+	InsertPath,
+	/// Show or hide the Files pane.
+	Files,
+	/// Focus the Files pane (showing it), or back to the focused block.
+	FocusFiles,
+	/// Reveal the active editor block's file in Files.
+	RevealActiveFile,
+	/// Reveal the focused block's directory in Files.
+	RevealCwd,
+	/// Pin the Files root to this tab, or follow the focused block again.
+	FilesPin,
+	/// Pick a folder and pin it as the Files root.
+	OpenFolder,
+	/// Filter Files by path.
+	FilesFilter,
+	/// Collapse every folder in Files.
+	FilesCollapseAll,
+	/// Show or hide dotfiles in Files.
+	FilesToggleHidden,
+	/// Move the focused pane past its neighbour that way.
+	MovePane(Dir),
+	/// Move the focused pane into another tab.
+	MovePaneToTab,
+	/// Pop the focused split pane out as a picture in picture, or return
+	/// the focused picture in picture to a split.
+	Pip,
+	/// Dock the focused picture in picture beside its owner that way.
+	PipDock(Dir),
+	/// Move the focused picture in picture to a corner of its owner.
+	PipCorner(Corner),
+	/// Hide every picture in picture of the tab against its edge, or show
+	/// them again.
+	PipStashAll,
+	/// Float the focused block over another block.
+	PipOver,
+	/// Open a blank browser block floating over the focused one.
+	NewBrowserPip,
+	/// Open the focused pane's selected address in a picture in picture.
+	OpenUrlInPip,
+	/// Open the palette's host switcher (the Hosts scope).
+	SwitchHost,
+	/// Connect to a remote host (address or a tailnet peer).
+	AddRemoteHost,
+	/// Pick a host to open a new session on.
+	NewSessionOnHost,
+	/// Pick a remote host to disconnect from.
+	DisconnectHost,
+	/// Open the preferences page (Settings…).
+	Preferences,
+	/// Show or hide the frames-per-second meter.
+	Fps,
+	/// Copy (and save) the window rendered offscreen on a white margin.
+	Screenshot,
+	/// Open a file (the palette's Files scope).
+	OpenFile,
+	/// Open a new note (Markdown kept with the session) beside the
+	/// focused block.
+	NewNote,
+	/// Bring back the note closed last, while its Undo toast is up.
+	ReopenNote,
+	/// Save the focused file block.
+	Save,
+	/// Save the focused file block under another name.
+	SaveAs,
+	/// Drop the focused file block's unsaved changes.
+	Revert,
+	/// Markdown: switch between rendered and source.
+	ToggleSource,
+	/// Go to a line of the focused file block.
+	GoToLine,
+	/// Wrap long lines in files of this kind, or not.
+	ToggleWrap,
+	/// Go to the focused file's next git change (wrapping).
+	NextChange,
+	/// Go to the focused file's previous git change (wrapping).
+	PrevChange,
+	/// Reopen the focused file in another encoding.
+	ReopenWithEncoding,
+	/// Convert the focused file's line endings.
+	LineEndings,
+	/// Show the focused file in Finder.
+	RevealFile,
+	/// Open the focused file in its default app.
+	OpenFileOutside,
+	/// Copy the focused file's path.
+	CopyFilePath,
 }
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 45] = [
+	pub const ALL: [Self; 137] = [
 		Self::NewTab,
 		Self::NewWindow,
+		Self::SwitchSession,
+		Self::NewSession,
+		Self::RenameSession,
+		Self::CloseSession,
+		Self::SwitchHost,
+		Self::AddRemoteHost,
+		Self::NewSessionOnHost,
+		Self::DisconnectHost,
+		Self::NewShellBlock,
+		Self::NewAgentBlock,
+		Self::NewBrowserBlock,
+		Self::OpenUrlInSplit,
+		Self::NewBrowserPip,
+		Self::OpenUrlInPip,
+		Self::FocusAddress,
 		Self::SplitRight,
 		Self::SplitDown,
 		Self::Zoom,
@@ -117,6 +290,8 @@ impl Command {
 		Self::PrevTab,
 		Self::MoveTabRight,
 		Self::MoveTabLeft,
+		Self::Peek,
+		Self::MissionControl,
 		Self::Find,
 		Self::Copy,
 		Self::Paste,
@@ -137,6 +312,25 @@ impl Command {
 		Self::FontDown,
 		Self::FontReset,
 		Self::Theme,
+		Self::Opacity,
+		Self::Blur,
+		Self::Appearance(ThemePref::System),
+		Self::Appearance(ThemePref::Light),
+		Self::Appearance(ThemePref::Dark),
+		Self::CopyOnSelect,
+		Self::Contrast,
+		Self::NativeSurfaces,
+		Self::ProgramColors,
+		Self::SurfaceHeadings(None),
+		Self::SurfaceHeadings(Some(Headings::Annotated)),
+		Self::SurfaceHeadings(Some(Headings::Sized)),
+		Self::SurfaceDiffs,
+		Self::SurfaceFold,
+		Self::Chat(Chat::Reader),
+		Self::Chat(Chat::Spine),
+		Self::Chat(Chat::Console),
+		Self::NativePrompt,
+		Self::PromptStyle,
 		Self::NextLayout,
 		Self::Layout(Layout::Classic),
 		Self::Layout(Layout::Edge),
@@ -144,12 +338,68 @@ impl Command {
 		Self::Layout(Layout::Rail),
 		Self::Layout(Layout::Float),
 		Self::Layout(Layout::Tiles),
+		Self::Layout(Layout::Studio),
 		Self::Sidebar,
+		Self::Preferences,
 		Self::OpenConfig,
 		Self::ReloadConfig,
 		Self::ClosePane,
 		Self::CloseTab,
 		Self::Quit,
+		Self::Inbox,
+		Self::ClearInbox,
+		Self::ShowPreviousTab,
+		Self::TidyTabTitle,
+		Self::GotoDirectory,
+		Self::InsertPath,
+		Self::Files,
+		Self::FocusFiles,
+		Self::RevealActiveFile,
+		Self::RevealCwd,
+		Self::FilesPin,
+		Self::OpenFolder,
+		Self::FilesFilter,
+		Self::FilesCollapseAll,
+		Self::FilesToggleHidden,
+		Self::MovePane(Dir::Left),
+		Self::MovePane(Dir::Right),
+		Self::MovePane(Dir::Up),
+		Self::MovePane(Dir::Down),
+		Self::MovePaneToTab,
+		Self::Pip,
+		Self::PipOver,
+		Self::PipStashAll,
+		Self::PipDock(Dir::Left),
+		Self::PipDock(Dir::Right),
+		Self::PipDock(Dir::Up),
+		Self::PipDock(Dir::Down),
+		Self::PipCorner(Corner::TopLeft),
+		Self::PipCorner(Corner::TopRight),
+		Self::PipCorner(Corner::BottomLeft),
+		Self::PipCorner(Corner::BottomRight),
+		Self::ToggleTabOrientation,
+		Self::Tabs(TabOrientation::Horizontal),
+		Self::Tabs(TabOrientation::Vertical),
+		Self::StatusBar,
+		Self::InterfaceStyle,
+		Self::Screenshot,
+		Self::Fps,
+		Self::OpenFile,
+		Self::NewNote,
+		Self::ReopenNote,
+		Self::Save,
+		Self::SaveAs,
+		Self::Revert,
+		Self::ToggleSource,
+		Self::GoToLine,
+		Self::ToggleWrap,
+		Self::NextChange,
+		Self::PrevChange,
+		Self::ReopenWithEncoding,
+		Self::LineEndings,
+		Self::RevealFile,
+		Self::OpenFileOutside,
+		Self::CopyFilePath,
 	];
 
 	/// Palette label.
@@ -157,14 +407,23 @@ impl Command {
 		match self {
 			Self::NewTab => "New tab",
 			Self::NewWindow => "New window",
+			Self::SwitchSession => "Switch session…",
+			Self::NewSession => "New session",
+			Self::RenameSession => "Rename session…",
+			Self::CloseSession => "Close session",
+			Self::NewShellBlock => "New shell block",
+			Self::NewAgentBlock => "New agent block",
+			Self::NewBrowserBlock => "New browser block…",
+			Self::OpenUrlInSplit => "Open URL in split",
+			Self::FocusAddress => "Focus address field",
 			Self::SplitRight => "Split right",
 			Self::SplitDown => "Split down",
-			Self::ClosePane => "Close pane",
+			Self::ClosePane => "Close block",
 			Self::CloseTab => "Close tab",
-			Self::Zoom => "Zoom pane",
+			Self::Zoom => "Zoom block",
 			Self::Equalize => "Even out splits",
-			Self::NextPane => "Next pane",
-			Self::PrevPane => "Previous pane",
+			Self::NextPane => "Next block",
+			Self::PrevPane => "Previous block",
 			Self::NextTab => "Next tab",
 			Self::PrevTab => "Previous tab",
 			Self::MoveTabRight => "Move tab right",
@@ -188,7 +447,26 @@ impl Command {
 			Self::FontUp => "Increase font size",
 			Self::FontDown => "Decrease font size",
 			Self::FontReset => "Reset font size",
-			Self::Theme => "Change theme",
+			Self::Theme => "Change theme…",
+			Self::Opacity => "Change opacity…",
+			Self::Blur => "Change blur…",
+			Self::Appearance(ThemePref::System) => "System appearance",
+			Self::Appearance(ThemePref::Light) => "Light appearance",
+			Self::Appearance(ThemePref::Dark) => "Dark appearance",
+			Self::CopyOnSelect => "Copy on select",
+			Self::Contrast => "Automatic contrast correction",
+			Self::NativeSurfaces => "Native program surfaces",
+			Self::ProgramColors => "Use program colors",
+			Self::SurfaceHeadings(None) => "Markdown headings: Automatic",
+			Self::SurfaceHeadings(Some(Headings::Annotated)) => "Markdown headings: Annotated",
+			Self::SurfaceHeadings(Some(Headings::Sized)) => "Markdown headings: Sized",
+			Self::SurfaceDiffs => "Edits: inline or split",
+			Self::SurfaceFold => "Fold tool calls",
+			Self::Chat(Chat::Reader) => "Chat style: Reader",
+			Self::Chat(Chat::Spine) => "Chat style: Spine",
+			Self::Chat(Chat::Console) => "Chat style: Console",
+			Self::NativePrompt => "Native prompt",
+			Self::PromptStyle => "Prompt style…",
 			Self::Sidebar => "Toggle sidebar",
 			Self::NextLayout => "Next layout",
 			Self::Layout(Layout::Classic) => "Layout: Classic",
@@ -197,9 +475,73 @@ impl Command {
 			Self::Layout(Layout::Rail) => "Layout: Rail",
 			Self::Layout(Layout::Float) => "Layout: Float",
 			Self::Layout(Layout::Tiles) => "Layout: Tiles",
-			Self::OpenConfig => "Open settings file",
+			Self::Layout(Layout::Studio) => "Layout: Studio",
+			Self::Preferences => "Settings…",
+			Self::OpenConfig => "Open settings.json",
 			Self::ReloadConfig => "Reload settings",
 			Self::Quit => "Quit Tern",
+			Self::Inbox => "Show needs-attention inbox",
+			Self::ClearInbox => "Clear needs-attention inbox",
+			Self::Peek => "Peek at tabs",
+			Self::MissionControl => "Mission Control",
+			Self::ToggleTabOrientation => "Toggle tab orientation",
+			Self::Tabs(TabOrientation::Horizontal) => "Horizontal tabs",
+			Self::Tabs(TabOrientation::Vertical) => "Vertical tabs",
+			Self::ShowPreviousTab => "Show previous tab",
+			Self::TidyTabTitle => "Tidy tab title",
+			Self::StatusBar => "Show status bar",
+			Self::InterfaceStyle => "Change interface style…",
+			Self::GotoDirectory => "Go to directory…",
+			Self::InsertPath => "Insert path…",
+			Self::Files => "Show/hide files",
+			Self::FocusFiles => "Focus Files",
+			Self::RevealActiveFile => "Files: Reveal active file",
+			Self::RevealCwd => "Files: Reveal directory",
+			Self::FilesPin => "Files: Pin folder / Follow block",
+			Self::OpenFolder => "Files: Open folder…",
+			Self::FilesFilter => "Files: Filter…",
+			Self::FilesCollapseAll => "Files: Collapse all",
+			Self::FilesToggleHidden => "Files: Show/hide hidden files",
+			Self::MovePane(Dir::Left) => "Move pane left",
+			Self::MovePane(Dir::Right) => "Move pane right",
+			Self::MovePane(Dir::Up) => "Move pane up",
+			Self::MovePane(Dir::Down) => "Move pane down",
+			Self::MovePaneToTab => "Move pane to tab…",
+			Self::Pip => "Picture in picture",
+			Self::PipDock(Dir::Left) => "Dock picture in picture left",
+			Self::PipDock(Dir::Right) => "Dock picture in picture right",
+			Self::PipDock(Dir::Up) => "Dock picture in picture up",
+			Self::PipDock(Dir::Down) => "Dock picture in picture down",
+			Self::PipCorner(Corner::TopLeft) => "Move picture in picture to top left",
+			Self::PipCorner(Corner::TopRight) => "Move picture in picture to top right",
+			Self::PipCorner(Corner::BottomLeft) => "Move picture in picture to bottom left",
+			Self::PipCorner(Corner::BottomRight) => "Move picture in picture to bottom right",
+			Self::PipStashAll => "Hide pictures in picture",
+			Self::PipOver => "Picture in picture over…",
+			Self::NewBrowserPip => "New browser picture in picture",
+			Self::OpenUrlInPip => "Open URL in picture in picture",
+			Self::SwitchHost => "Switch host…",
+			Self::AddRemoteHost => "Add remote host…",
+			Self::NewSessionOnHost => "New session on host…",
+			Self::DisconnectHost => "Disconnect from host…",
+			Self::Fps => "Debug: Show FPS",
+			Self::Screenshot => "Screenshot",
+			Self::OpenFile => "Open file…",
+			Self::NewNote => "New note",
+			Self::ReopenNote => "Reopen closed note",
+			Self::Save => "Save",
+			Self::SaveAs => "Save as…",
+			Self::Revert => "Revert to saved",
+			Self::ToggleSource => "Toggle Markdown source",
+			Self::GoToLine => "Go to line…",
+			Self::ToggleWrap => "Wrap lines",
+			Self::NextChange => "Next change",
+			Self::PrevChange => "Previous change",
+			Self::ReopenWithEncoding => "Reopen with encoding…",
+			Self::LineEndings => "Convert line endings…",
+			Self::RevealFile => "Reveal file in Finder",
+			Self::OpenFileOutside => "Open file in default app",
+			Self::CopyFilePath => "Copy file path",
 		}
 	}
 
@@ -208,6 +550,17 @@ impl Command {
 		match self {
 			Self::NewTab => &["⌃", "⇧", "T"],
 			Self::NewWindow => &["⌃", "⇧", "N"],
+			Self::SwitchSession => &["⌃", "⌘", "K"],
+			Self::NewSession | Self::RenameSession | Self::CloseSession => &[],
+			Self::NewShellBlock => &["⇧", "⌘", "T"],
+			Self::NewAgentBlock => &["⇧", "⌘", "A"],
+			Self::NewBrowserBlock => &["⇧", "⌘", "B"],
+			Self::OpenUrlInSplit | Self::OpenUrlInPip | Self::PipOver => &[],
+			Self::NewBrowserPip => &["⌥", "⇧", "⌘", "B"],
+			Self::Pip => &["⌃", "⌘", "P"],
+			Self::PipStashAll => &["⌃", "⌥", "⌘", "P"],
+			Self::PipDock(_) | Self::PipCorner(_) => &[],
+			Self::FocusAddress => &["⌘", "L"],
 			Self::SplitRight => &["⌃", "⇧", "↵"],
 			Self::SplitDown => &["⌃", "⇧", "O"],
 			Self::ClosePane => &["⌃", "⇧", "W"],
@@ -239,19 +592,85 @@ impl Command {
 			Self::FontUp => &["⌃", "⇧", "="],
 			Self::FontDown => &["⌃", "⇧", "−"],
 			Self::FontReset => &["⌃", "⇧", "⌫"],
-			Self::Theme | Self::Layout(_) => &[],
+			Self::Theme => &["⌃", "⌘", "T"],
+			Self::Appearance(_)
+			| Self::Opacity
+			| Self::Blur
+			| Self::Layout(_)
+			| Self::CopyOnSelect
+			| Self::Contrast
+			| Self::NativeSurfaces
+			| Self::ProgramColors
+			| Self::SurfaceHeadings(_)
+			| Self::SurfaceDiffs
+			| Self::SurfaceFold
+			| Self::Chat(_)
+			| Self::NativePrompt
+			| Self::PromptStyle => &[],
 			Self::Sidebar => &["⌃", "⌘", "S"],
 			Self::NextLayout => &["⌃", "⌘", "L"],
+			Self::Preferences => &["⌘", ","],
 			Self::OpenConfig => &["⌃", "⇧", "F2"],
 			Self::ReloadConfig => &["⌃", "⇧", "F5"],
 			Self::Quit => &["⌘", "Q"],
+			Self::Inbox => &["⇧", "⌘", "I"],
+			Self::ClearInbox => &[],
+			Self::Peek => &["⌃", "⌥", "↓"],
+			Self::MissionControl => &["⌃", "⌥", "↑"],
+			Self::ToggleTabOrientation => &["⇧", "⌘", "S"],
+			Self::ShowPreviousTab => &["⌃", "⇧", "⇥"],
+			Self::GotoDirectory => &["⇧", "⌘", "G"],
+			Self::InsertPath => &["⌘", "P"],
+			Self::Files => &["⌃", "⌘", "E"],
+			Self::FocusFiles => &["⇧", "⌘", "E"],
+			// Tree-scoped keys (⌘F, ⌘←, ⇧⌘.) apply only with focus in Files:
+			// the palette runs these anywhere, so it shows none.
+			Self::RevealActiveFile
+			| Self::RevealCwd
+			| Self::FilesPin
+			| Self::OpenFolder
+			| Self::FilesFilter
+			| Self::FilesCollapseAll
+			| Self::FilesToggleHidden => &[],
+			Self::MovePane(Dir::Left) => &["⇧", "⌥", "⌘", "←"],
+			Self::MovePane(Dir::Right) => &["⇧", "⌥", "⌘", "→"],
+			Self::MovePane(Dir::Up) => &["⇧", "⌥", "⌘", "↑"],
+			Self::MovePane(Dir::Down) => &["⇧", "⌥", "⌘", "↓"],
+			Self::Tabs(_)
+			| Self::TidyTabTitle
+			| Self::StatusBar
+			| Self::InterfaceStyle
+			| Self::MovePaneToTab => &[],
+			Self::SwitchHost => &["⌃", "⌘", "H"],
+			Self::AddRemoteHost => &["⌃", "⌘", "N"],
+			Self::NewSessionOnHost | Self::DisconnectHost | Self::Fps | Self::Screenshot => &[],
+			Self::OpenFile => &["⌘", "O"],
+			Self::NewNote => &["⌥", "⌘", "N"],
+			Self::ReopenNote => &["⌘", "Z"],
+			Self::Save => &["⌘", "S"],
+			Self::SaveAs => &["⌥", "⇧", "⌘", "S"],
+			Self::ToggleSource => &["⌘", "E"],
+			Self::GoToLine => &["⌃", "G"],
+			Self::ToggleWrap => &["⌥", "Z"],
+			Self::NextChange => &["⌥", "F5"],
+			Self::PrevChange => &["⇧", "⌥", "F5"],
+			Self::Revert
+			| Self::ReopenWithEncoding
+			| Self::LineEndings
+			| Self::RevealFile
+			| Self::OpenFileOutside
+			| Self::CopyFilePath => &[],
 		}
 	}
 
 	/// Tooltip: the label and its shortcut (`Split right  ⌃⇧↵`).
 	pub fn title(self) -> String {
 		let keys = self.keys().concat();
-		if keys.is_empty() { self.label().to_owned() } else { format!("{}  {keys}", self.label()) }
+		if keys.is_empty() {
+			self.label().to_owned()
+		} else {
+			format!("{}  {keys}", self.label())
+		}
 	}
 
 	/// Menu sub-label: the shortcut's keycaps run together.
@@ -264,9 +683,30 @@ impl Command {
 		match self {
 			Self::NewTab => Icon::Plus,
 			Self::NewWindow => Icon::Open,
+			Self::SwitchSession => Icon::Layers,
+			Self::NewSession => Icon::Plus,
+			Self::RenameSession => Icon::Pen,
+			Self::CloseSession => Icon::X,
+			Self::NewShellBlock => Icon::Terminal,
+			Self::NewAgentBlock => Icon::Sparkle,
+			Self::NewBrowserBlock | Self::FocusAddress => Icon::Globe,
+			Self::OpenUrlInSplit | Self::OpenUrlInPip => Icon::Link,
+			Self::Pip | Self::PipOver | Self::NewBrowserPip | Self::PipCorner(Corner::BottomRight) => Icon::Pip,
+			Self::PipCorner(Corner::TopLeft) => Icon::PipTl,
+			Self::PipCorner(Corner::TopRight) => Icon::PipTr,
+			Self::PipCorner(Corner::BottomLeft) => Icon::PipBl,
+			Self::PipDock(Dir::Left) => Icon::DockLeft,
+			Self::PipDock(Dir::Right) => Icon::DockRight,
+			Self::PipDock(Dir::Up) => Icon::DockUp,
+			Self::PipDock(Dir::Down) => Icon::DockDown,
+			Self::PipStashAll => Icon::EyeOff,
 			Self::SplitRight | Self::Equalize => Icon::Split,
 			Self::SplitDown => Icon::SplitDown,
 			Self::ClosePane | Self::CloseTab | Self::Quit => Icon::X,
+			Self::Inbox => Icon::Bell,
+			Self::ClearInbox => Icon::Check,
+			Self::Peek => Icon::Peek,
+			Self::MissionControl => Icon::Grid,
 			Self::Zoom => Icon::Expand,
 			Self::NextPane | Self::NextTab | Self::PromptDown | Self::LineDown | Self::PageDown => {
 				Icon::Chev
@@ -289,15 +729,107 @@ impl Command {
 			Self::FontDown => Icon::ZoomOut,
 			Self::FontReset => Icon::Type,
 			Self::Theme => Icon::Sun,
+			Self::Opacity => Icon::Eye,
+			Self::Blur => Icon::Blur,
+			Self::Appearance(ThemePref::System) => Icon::Laptop,
+			Self::Appearance(ThemePref::Light) => Icon::Sun,
+			Self::Appearance(ThemePref::Dark) => Icon::Moon,
+			Self::CopyOnSelect => Icon::Copy,
+			Self::Contrast => Icon::Sliders,
+			Self::NativeSurfaces => Icon::AppOmp,
+			Self::ProgramColors => Icon::Ink,
+			Self::SurfaceHeadings(_) => Icon::Type,
+			Self::SurfaceDiffs => Icon::Diff,
+			Self::SurfaceFold => Icon::Wrench,
+			Self::Chat(_) => Icon::Message,
+			Self::NativePrompt => Icon::Terminal,
+			Self::PromptStyle => Icon::Ink,
 			Self::Sidebar => Icon::Sidebar,
 			Self::NextLayout | Self::Layout(_) => Icon::Layers,
-			Self::OpenConfig | Self::ReloadConfig => Icon::Sliders,
+			Self::Preferences | Self::OpenConfig | Self::ReloadConfig => Icon::Sliders,
+			Self::ToggleTabOrientation | Self::Tabs(TabOrientation::Vertical) => Icon::TabsV,
+			Self::Tabs(TabOrientation::Horizontal) => Icon::TabsH,
+			Self::ShowPreviousTab => Icon::History,
+			Self::TidyTabTitle => Icon::Wand,
+			Self::StatusBar => Icon::Minus,
+			Self::InterfaceStyle => Icon::Layers,
+			Self::GotoDirectory => Icon::FolderGo,
+			Self::InsertPath => Icon::PathInsert,
+			Self::Files | Self::FocusFiles => Icon::Files,
+			Self::RevealActiveFile => Icon::Eye,
+			Self::RevealCwd => Icon::Terminal,
+			Self::FilesPin => Icon::Pin,
+			Self::OpenFolder => Icon::FolderGo,
+			Self::FilesFilter => Icon::Funnel,
+			Self::FilesCollapseAll => Icon::FolderMinus,
+			Self::FilesToggleHidden => Icon::EyeOff,
+			Self::MovePane(Dir::Left) => Icon::Back,
+			Self::MovePane(Dir::Right) => Icon::ChevR,
+			Self::MovePane(Dir::Up) => Icon::ChevUp,
+			Self::MovePane(Dir::Down) => Icon::Chev,
+			Self::MovePaneToTab => Icon::Split,
+			Self::SwitchHost => Icon::Server,
+			Self::AddRemoteHost | Self::NewSessionOnHost => Icon::Plus,
+			Self::DisconnectHost => Icon::X,
+			Self::Fps => Icon::Gauge,
+			Self::Screenshot => Icon::Image,
+			Self::OpenFile => Icon::File,
+			Self::NewNote => Icon::Pen,
+			Self::ReopenNote => Icon::Rewind,
+			Self::Save | Self::SaveAs => Icon::Save,
+			Self::Revert => Icon::Rewind,
+			Self::ToggleSource => Icon::Markdown,
+			Self::GoToLine => Icon::Hash,
+			Self::ToggleWrap => Icon::CornerDownRight,
+			Self::NextChange | Self::PrevChange => Icon::Diff,
+			Self::ReopenWithEncoding | Self::LineEndings => Icon::FileCode,
+			Self::RevealFile => Icon::FolderGo,
+			Self::OpenFileOutside => Icon::Open,
+			Self::CopyFilePath => Icon::Copy,
+		}
+	}
+
+	/// Whether the command can run now (the palette lists only those): file
+	/// commands need a focused file block that can do them.
+	pub fn available(self, app: &Tern) -> bool {
+		let file = super::file::focused(app)
+			.and_then(|id| app.session.pane(id))
+			.and_then(|p| p.file());
+		match self {
+			Self::Save | Self::SaveAs | Self::Revert | Self::GoToLine | Self::ReopenWithEncoding => {
+				file.is_some_and(|b| b.mode.is_text())
+			},
+			Self::LineEndings | Self::ToggleWrap => file.is_some_and(|b| b.mode.is_code()),
+			Self::ToggleSource => file.is_some_and(|b| b.kind == stencil_editor::Kind::Markdown),
+			Self::NextChange | Self::PrevChange => {
+				super::file::focused(app).is_some_and(|id| super::file::has_changes(app, id))
+			},
+			Self::RevealFile | Self::OpenFileOutside | Self::CopyFilePath => file.is_some(),
+			// These act on a focused picture in picture.
+			Self::PipDock(_) | Self::PipCorner(_) => super::pip::focused(app),
+			Self::PipStashAll => app.session.tab().is_some_and(|t| !t.pips.is_empty()),
+			_ => true,
+		}
+	}
+
+	/// Whether the command names the current state (the palette checks it).
+	pub fn current(self, app: &Tern) -> bool {
+		let s = &app.session;
+		match self {
+			Self::PipStashAll => s.pips_hidden(),
+			Self::Tabs(tabs) => s.settings.tabs == tabs,
+			Self::StatusBar => s.status_bar(),
+			Self::Fps => fps::is_open(app),
+			Self::Layout(layout) => s.settings.layout == layout,
+			Self::Chat(chat) => s.settings.surface_chat == chat,
+			Self::SurfaceHeadings(headings) => s.settings.surface_headings == headings,
+			_ => false,
 		}
 	}
 
 	/// Whether the command is destructive (the palette tints it).
 	pub const fn danger(self) -> bool {
-		matches!(self, Self::ClosePane | Self::CloseTab | Self::Quit)
+		matches!(self, Self::ClosePane | Self::CloseTab | Self::CloseSession | Self::Quit)
 	}
 
 	/// Runs the command and re-renders.
@@ -308,14 +840,85 @@ impl Command {
 		match self {
 			Self::NewTab => s.new_tab(),
 			Self::NewWindow => new_window(app),
+			Self::SwitchSession => {
+				palette::open_scope(app, palette::Scope::Sessions);
+				return;
+			},
+			Self::NewSession => {
+				s.new_space(None);
+			},
+			Self::RenameSession => {
+				palette::close(app);
+				menus::rename_session(app);
+				return;
+			},
+			Self::CloseSession => {
+				let space = s.space;
+				s.close_space(space);
+			},
+			Self::NewShellBlock => s.new_block(false),
+			Self::NewAgentBlock => s.new_block(true),
+			Self::NewBrowserBlock => {
+				super::browser::open(app, "");
+				return;
+			},
+			Self::OpenUrlInSplit => {
+				let url = super::browser::offered(app).unwrap_or_default();
+				super::browser::open(app, &url);
+				return;
+			},
+			Self::FocusAddress => {
+				super::browser::focus_field(app);
+				return;
+			},
 			Self::SplitRight => s.split(Axis::Row),
 			Self::SplitDown => s.split(Axis::Column),
-			Self::ClosePane => s.close_focused(),
+			Self::ClosePane => {
+				if let Some(id) = s.focus_id() {
+					super::file::close_pane(app, id);
+				}
+				return;
+			},
 			Self::CloseTab => {
 				let active = s.active;
 				s.close_tab(active);
 			},
-			Self::Zoom => s.toggle_zoom(),
+			Self::Zoom => {
+				if super::pip::focused(app) {
+					super::pip::toggle_expand(app);
+					return;
+				}
+				app.session.toggle_zoom();
+			},
+			Self::Pip => {
+				super::pip::toggle(app);
+				return;
+			},
+			Self::PipDock(dir) => {
+				super::pip::dock_focused(app, Some(dir));
+				return;
+			},
+			Self::PipCorner(corner) => {
+				super::pip::to_corner(app, corner);
+				return;
+			},
+			Self::PipStashAll => {
+				super::pip::stash_all(app);
+				return;
+			},
+			Self::PipOver => {
+				picker::open_pip_over(app);
+				return;
+			},
+			Self::NewBrowserPip => {
+				super::pip::new_browser(app, "");
+				return;
+			},
+			Self::OpenUrlInPip => {
+				let url = super::browser::offered(app).unwrap_or_default();
+				super::pip::new_browser(app, &url);
+				return;
+			},
 			Self::Equalize => s.equalize(),
 			Self::NextPane => s.focus_cycle(1),
 			Self::PrevPane => s.focus_cycle(-1),
@@ -351,12 +954,12 @@ impl Command {
 				find::open(app);
 				return;
 			},
-			Self::LineUp => s.scroll(Scroll::Lines(1)),
-			Self::LineDown => s.scroll(Scroll::Lines(-1)),
-			Self::PageUp => s.scroll(Scroll::Pages(1)),
-			Self::PageDown => s.scroll(Scroll::Pages(-1)),
-			Self::ScrollTop => s.scroll(Scroll::Top),
-			Self::ScrollBottom => s.scroll(Scroll::Bottom),
+			Self::LineUp => scroll(app, Scroll::Lines(1)),
+			Self::LineDown => scroll(app, Scroll::Lines(-1)),
+			Self::PageUp => scroll(app, Scroll::Pages(1)),
+			Self::PageDown => scroll(app, Scroll::Pages(-1)),
+			Self::ScrollTop => scroll(app, Scroll::Top),
+			Self::ScrollBottom => scroll(app, Scroll::Bottom),
 			Self::PromptUp | Self::PromptDown => {
 				let delta = if self == Self::PromptUp { -1 } else { 1 };
 				jump_prompt(app, delta);
@@ -376,7 +979,33 @@ impl Command {
 			Self::FontUp => s.set_font(font.saturating_add(FONT_STEP)),
 			Self::FontDown => s.set_font(font.saturating_sub(FONT_STEP)),
 			Self::FontReset => s.set_font(settings::DEFAULT_FONT),
-			Self::Theme => s.cycle_theme(),
+			Self::Theme => {
+				palette::close(app);
+				theme_picker::open(app);
+				return;
+			},
+			Self::Opacity => {
+				super::glass::open(app, super::glass::Knob::Opacity);
+				return;
+			},
+			Self::Blur => {
+				super::glass::open(app, super::glass::Knob::Blur);
+				return;
+			},
+			Self::Appearance(appearance) => s.set_appearance(appearance),
+			Self::CopyOnSelect => s.toggle_copy_on_select(),
+			Self::Contrast => s.cycle_contrast(),
+			Self::NativeSurfaces => s.toggle_native_surfaces(),
+			Self::ProgramColors => s.toggle_program_colors(),
+			Self::SurfaceHeadings(headings) => s.set_surface_headings(headings),
+			Self::SurfaceDiffs => s.toggle_surface_diffs(),
+			Self::SurfaceFold => s.toggle_surface_fold(),
+			Self::Chat(chat) => s.set_surface_chat(chat),
+			Self::NativePrompt => s.toggle_native_prompt(),
+			Self::PromptStyle => {
+				prefs::open(app, Some(prefs::Page::Terminal));
+				return;
+			},
 			Self::Sidebar => s.toggle_sidebar(),
 			Self::NextLayout => s.set_layout(s.settings.layout.next()),
 			Self::Layout(layout) => s.set_layout(layout),
@@ -386,8 +1015,210 @@ impl Command {
 				stencil_kit::toast(&mut app.ui, "Reloaded settings", "settings.json");
 			},
 			Self::Quit => app.quit = true,
+			Self::Inbox => {
+				super::inbox::toggle(app);
+				return;
+			},
+			Self::ClearInbox => {
+				super::inbox::clear_all(app);
+				return;
+			},
+			Self::Peek => {
+				super::peek::toggle_peek(app);
+				return;
+			},
+			Self::MissionControl => {
+				super::peek::toggle_mission(app);
+				return;
+			},
+			Self::ToggleTabOrientation => {
+				palette::close(app);
+				vtabs::toggle(app);
+				return;
+			},
+			Self::Tabs(tabs) => {
+				palette::close(app);
+				if app.session.settings.tabs != tabs {
+					vtabs::toggle(app);
+				}
+				return;
+			},
+			Self::ShowPreviousTab => {
+				s.show_previous_tab();
+			},
+			Self::TidyTabTitle => {
+				if let Some((name, before)) = s.tidy_tab_title() {
+					let sub = format!("was “{before}” · rename to undo");
+					stencil_kit::toast(&mut app.ui, &format!("Tab is now “{name}”"), &sub);
+				}
+			},
+			Self::StatusBar => s.toggle_status_bar(),
+			Self::InterfaceStyle => {
+				picker::open_style(app);
+				return;
+			},
+			Self::GotoDirectory => {
+				picker::open_browse(app, picker::Browse::Goto);
+				return;
+			},
+			Self::InsertPath => {
+				picker::open_browse(app, picker::Browse::Insert);
+				return;
+			},
+			Self::Files => {
+				palette::close(app);
+				super::files::toggle(app);
+				return;
+			},
+			Self::FocusFiles => {
+				palette::close(app);
+				super::files::focus(app);
+				return;
+			},
+			Self::RevealActiveFile => {
+				palette::close(app);
+				super::files::reveal_active(app, true);
+				return;
+			},
+			Self::RevealCwd => {
+				palette::close(app);
+				super::files::reveal_cwd(app);
+				return;
+			},
+			Self::FilesPin => {
+				palette::close(app);
+				super::files::set_open(app, true);
+				super::files::toggle_pin(app);
+				return;
+			},
+			Self::OpenFolder => {
+				palette::close(app);
+				super::files::open_folder(app);
+				return;
+			},
+			Self::FilesFilter => {
+				palette::close(app);
+				super::files::set_open(app, true);
+				app.render();
+				super::files::input::open_filter(app);
+				return;
+			},
+			Self::FilesCollapseAll => {
+				palette::close(app);
+				super::files::collapse_all(app);
+				return;
+			},
+			Self::FilesToggleHidden => {
+				s.settings.file_tree.hidden = !s.settings.file_tree.hidden;
+				s.save_settings();
+			},
+			Self::MovePane(dir) => {
+				s.move_focused(dir);
+			},
+			Self::MovePaneToTab => {
+				picker::open_move(app);
+				return;
+			},
+			Self::SwitchHost => {
+				hosts::open_pick(app, hosts::Pick::Switch);
+				return;
+			},
+			Self::AddRemoteHost => {
+				hosts::open_dialog(app, "");
+				return;
+			},
+			Self::NewSessionOnHost => {
+				hosts::open_pick(app, hosts::Pick::NewSession);
+				return;
+			},
+			Self::DisconnectHost => {
+				hosts::open_pick(app, hosts::Pick::Disconnect);
+				return;
+			},
+			Self::Preferences => {
+				prefs::open(app, None);
+				return;
+			},
+			Self::Fps => {
+				fps::toggle(app);
+				return;
+			},
+			Self::Screenshot => {
+				screenshot(app);
+				return;
+			},
+			Self::OpenFile => {
+				palette::open_scope(app, palette::Scope::Files);
+				return;
+			},
+			Self::NewNote => {
+				palette::close(app);
+				super::file::new_note(app);
+				return;
+			},
+			Self::ReopenNote => {
+				palette::close(app);
+				super::file::reopen_last_note(app);
+				return;
+			},
+			Self::Save
+			| Self::SaveAs
+			| Self::Revert
+			| Self::ToggleSource
+			| Self::GoToLine
+			| Self::ToggleWrap
+			| Self::NextChange
+			| Self::PrevChange
+			| Self::ReopenWithEncoding
+			| Self::LineEndings
+			| Self::RevealFile
+			| Self::OpenFileOutside
+			| Self::CopyFilePath => {
+				palette::close(app);
+				super::file::command(app, self);
+				return;
+			},
 		}
 		app.render();
+	}
+}
+
+/// Takes a framed screenshot of the window ([`super::screenshot`]).
+#[cfg(not(target_arch = "wasm32"))]
+fn screenshot(app: &mut Tern) {
+	super::screenshot::take(app);
+	app.render();
+}
+
+/// A browser tab cannot read its canvas back: says so.
+#[cfg(target_arch = "wasm32")]
+fn screenshot(app: &mut Tern) {
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Info,
+		"Screenshots need the Tern app",
+		"A browser tab cannot read its window back",
+	);
+}
+
+/// Scrolls the focused pane's view through its grid (surface blocks count
+/// by the pixel).
+fn scroll(app: &mut Tern, by: Scroll) {
+	let Some(id) = app.session.focus_id() else {
+		return;
+	};
+	let Tern { ui, session, stage, .. } = app;
+	let (Some(term), Some(grid)) =
+		(session.pane_mut(id).and_then(|p| p.term.as_mut()), stage.grid_mut(id))
+	else {
+		return;
+	};
+	let page = i32::from(term.screen().rows().saturating_sub(1).max(1));
+	match by {
+		Scroll::Lines(n) => grid.scroll_by(ui, term, n),
+		Scroll::Pages(n) => grid.scroll_by(ui, term, n.saturating_mul(page)),
+		Scroll::Top => grid.scroll_by(ui, term, i32::MAX),
+		Scroll::Bottom => grid.scroll_to_end(ui, term),
 	}
 }
 
@@ -404,6 +1235,7 @@ fn jump_prompt(app: &mut Tern, delta: i32) {
 
 /// Starts another Tern process (another window) in the focused pane's
 /// directory.
+#[cfg(not(target_arch = "wasm32"))]
 fn new_window(app: &mut Tern) {
 	let dir = app.session.focused().map(|p| p.cwd.clone());
 	let spawned = std::env::current_exe().and_then(|exe| {
@@ -423,8 +1255,18 @@ fn new_window(app: &mut Tern) {
 	}
 }
 
+/// Opens this page again in another browser tab: another window on the
+/// same sessions.
+#[cfg(target_arch = "wasm32")]
+fn new_window(app: &mut Tern) {
+	if let Some(page) = web_sys::window().and_then(|w| w.location().href().ok()) {
+		app.system.open_url(page);
+	}
+}
+
 /// Writes the focused pane's scrollback to a temporary file and opens it in
 /// the default editor.
+#[cfg(not(target_arch = "wasm32"))]
 fn open_scrollback(app: &mut Tern) {
 	let Some(pane) = app.session.focused() else {
 		return;
@@ -432,7 +1274,8 @@ fn open_scrollback(app: &mut Tern) {
 	let Some(text) = pane.term.as_ref().map(|t| t.screen().scrollback_text()) else {
 		return;
 	};
-	let path = std::env::temp_dir().join(format!("tern-scrollback-{}-{}.txt", std::process::id(), pane.id));
+	let path =
+		std::env::temp_dir().join(format!("tern-scrollback-{}-{}.txt", std::process::id(), pane.id));
 	match std::fs::write(&path, text) {
 		Ok(()) => app.system.open_path(path),
 		Err(error) => stencil_kit::toast_level(
@@ -442,6 +1285,17 @@ fn open_scrollback(app: &mut Tern) {
 			&error.to_string(),
 		),
 	}
+}
+
+/// A browser tab has no files or editors: says so.
+#[cfg(target_arch = "wasm32")]
+fn open_scrollback(app: &mut Tern) {
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Info,
+		"Open scrollback needs the Tern app",
+		"A browser tab has no editor to open it in",
+	);
 }
 
 /// Opens `settings.json` (saving the current settings first so it exists).
@@ -461,6 +1315,10 @@ pub fn focus_dir(app: &mut Tern, dir: Dir) {
 
 /// Moves the focused pane's nearest divider in direction `dir`.
 pub fn resize(app: &mut Tern, dir: Dir) {
+	if super::pip::focused(app) {
+		super::pip::key_resize(app, dir);
+		return;
+	}
 	app.session.resize(dir);
 	app.render();
 }

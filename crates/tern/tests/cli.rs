@@ -1,0 +1,529 @@
+//! The scripting commands end to end: `tern ls`, `tern inspect`, `tern
+//! split`, `tern move`, `tern run`, `tern wait`, `tern capture`, `tern
+//! events` and `tern open` against a real `tern daemon` on a temporary
+//! socket, with a stand-in window that publishes a structure and adopts the
+//! ones the commands publish, and with a real window session that must show
+//! what the commands add and keep it when it publishes again.
+#![cfg(unix)]
+
+use std::{
+	io::{BufRead as _, BufReader},
+	path::{Path, PathBuf},
+	process::{Child, Command, Output, Stdio},
+	sync::{
+		Arc,
+		mpsc::{self, Receiver},
+	},
+	thread,
+	time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use stencil_term::Config;
+use stencil_tern::{
+	daemon::{
+		client::{Client, Update, Welcome},
+		wire::Spawn,
+	},
+	session::{Session, Tab},
+	settings::Settings,
+};
+
+/// A daemon on its own socket, killed when dropped.
+struct Daemon {
+	/// The process.
+	child:  Child,
+	/// Its socket.
+	socket: PathBuf,
+}
+
+impl Drop for Daemon {
+	fn drop(&mut self) {
+		let _ = self.child.kill();
+		let _ = self.child.wait();
+		let _ = std::fs::remove_file(&self.socket);
+		let _ = std::fs::remove_file(state_of(&self.socket));
+	}
+}
+
+/// The state file of the daemon on `socket`.
+fn state_of(socket: &Path) -> PathBuf {
+	let mut name = socket.as_os_str().to_owned();
+	name.push(".state");
+	PathBuf::from(name)
+}
+
+/// Starts `tern daemon` on a fresh socket; blocks run `/bin/sh` as their
+/// login shell there.
+fn daemon(name: &str) -> Daemon {
+	let socket = std::env::temp_dir().join(format!("tern-cli-{name}-{}.sock", std::process::id()));
+	let _ = std::fs::remove_file(&socket);
+	let _ = std::fs::remove_file(state_of(&socket));
+	let child = Command::new(env!("CARGO_BIN_EXE_tern"))
+		.args(["daemon", "--socket"])
+		.arg(&socket)
+		.env("SHELL", "/bin/sh")
+		.spawn()
+		.expect("the daemon starts");
+	Daemon { child, socket }
+}
+
+/// Connects a window, waiting for the daemon to listen.
+fn connect(socket: &Path) -> (Client, Welcome) {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		match Client::connect_to(socket) {
+			Ok(attached) => return attached,
+			Err(error) if Instant::now() >= deadline => {
+				panic!("no daemon on {}: {error}", socket.display())
+			},
+			Err(_) => thread::sleep(Duration::from_millis(20)),
+		}
+	}
+}
+
+/// `tern ARGS…` against the daemon on `socket`, not started.
+fn command(socket: &Path, args: &[&str]) -> Command {
+	let mut command = Command::new(env!("CARGO_BIN_EXE_tern"));
+	command
+		.args(args)
+		.env("TERN_DAEMON_SOCKET", socket)
+		.env_remove("TERN_PANE_SOCKET")
+		.env_remove("TERN_WINDOW_SOCKET");
+	command
+}
+
+/// `tern ARGS…` against the daemon on `socket`.
+fn tern(socket: &Path, args: &[&str]) -> Output {
+	command(socket, args).output().expect("tern runs")
+}
+
+/// What `tern ARGS…` printed, asserting it succeeded.
+fn ok(socket: &Path, args: &[&str]) -> String {
+	let output = tern(socket, args);
+	assert!(
+		output.status.success(),
+		"tern {args:?} failed ({}): {}",
+		output.status,
+		String::from_utf8_lossy(&output.stderr)
+	);
+	String::from_utf8(output.stdout).expect("UTF-8 output")
+}
+
+/// What `tern ARGS… --json` printed, parsed.
+fn json_of(socket: &Path, args: &[&str]) -> Value {
+	let text = ok(socket, args);
+	serde_json::from_str(&text).unwrap_or_else(|e| panic!("tern {args:?} printed no JSON ({e}): {text}"))
+}
+
+/// The next structure the window gets from the daemon.
+fn next_layout(window: &Client) -> Value {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		let layout = window.updates().into_iter().find_map(|u| match u {
+			Update::Layout(json) => Some(json),
+			_ => None,
+		});
+		if let Some(json) = layout {
+			return serde_json::from_str(&json).expect("the structure is JSON");
+		}
+		assert!(Instant::now() < deadline, "the window got no structure");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// Asks `probe` until it has an answer.
+fn eventually<T>(what: &str, probe: impl Fn() -> Option<T>) -> T {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		if let Some(found) = probe() {
+			return found;
+		}
+		assert!(Instant::now() < deadline, "waited for {what}");
+		thread::sleep(Duration::from_millis(50));
+	}
+}
+
+/// `tern events` running, its lines parsed as they come; killed when
+/// dropped.
+struct Feed {
+	/// The process.
+	child: Child,
+	/// Its events.
+	lines: Receiver<Value>,
+}
+
+impl Feed {
+	/// Starts `tern events ARGS…` against the daemon on `socket`.
+	fn start(socket: &Path, args: &[&str]) -> Self {
+		let mut child = Command::new(env!("CARGO_BIN_EXE_tern"))
+			.arg("events")
+			.args(args)
+			.env("TERN_DAEMON_SOCKET", socket)
+			.env_remove("TERN_PANE_SOCKET")
+			.env_remove("TERN_WINDOW_SOCKET")
+			.stdout(Stdio::piped())
+			.spawn()
+			.expect("tern events runs");
+		let stdout = child.stdout.take().expect("its output");
+		let (tx, lines) = mpsc::channel();
+		thread::spawn(move || {
+			for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+				let event = serde_json::from_str(&line).expect("each line is a JSON event");
+				if tx.send(event).is_err() {
+					return;
+				}
+			}
+		});
+		Self { child, lines }
+	}
+
+	/// Events until one satisfies `done`, which is returned.
+	fn until(&self, what: &str, done: impl Fn(&Value) -> bool) -> Value {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		loop {
+			let left = deadline.saturating_duration_since(Instant::now());
+			match self.lines.recv_timeout(left) {
+				Ok(event) if done(&event) => return event,
+				Ok(_) => {},
+				Err(_) => panic!("no event for {what}"),
+			}
+		}
+	}
+}
+
+impl Drop for Feed {
+	fn drop(&mut self) {
+		let _ = self.child.kill();
+		let _ = self.child.wait();
+	}
+}
+
+#[test]
+fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
+	let d = daemon("drive");
+	let (window, welcome) = connect(&d.socket);
+	let (session, tab, shell) = (welcome.ids, welcome.ids + 1, welcome.ids + 2);
+	let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+	window.start(Spawn {
+		pane:      shell,
+		cwd:       tmp.clone(),
+		program:   String::from("/bin/sh"),
+		args:      vec![String::from("-i")],
+		cols:      80,
+		rows:      24,
+		theme:     Vec::new(),
+		keep_open: false,
+		prompt:    None,
+	});
+	window.publish(
+		json!({
+			"spaces": [{ "id": session, "name": "work" }],
+			"space": session,
+			"tabs": [{
+				"id": tab, "space": session, "name": null, "root": { "Leaf": shell },
+				"focus": shell, "zoomed": false,
+			}],
+			"active": tab,
+			"panes": [{ "id": shell, "cwd": tmp, "command": null }],
+			"recent": [],
+		})
+		.to_string(),
+	);
+	// An answer on the same connection: the structure is in.
+	window.inspect().expect("the daemon answers");
+
+	let ls = json_of(&d.socket, &["ls", "--json"]);
+	let work = &ls["sessions"][0];
+	assert_eq!((&work["name"], &work["shown"]), (&json!("work"), &json!(true)), "{ls:#}");
+	let block = &work["tabs"][0]["blocks"][0];
+	assert_eq!(block["id"], shell);
+	assert_eq!(block["program"], "/bin/sh");
+	assert_eq!(block["focused"], true);
+	assert!(ok(&d.socket, &["ls"]).contains("work (shown)"));
+
+	let inspect = json_of(&d.socket, &["inspect", "--json"]);
+	let clients = inspect["clients"].as_array().expect("clients");
+	assert!(clients.iter().any(|c| c["kind"] == "window"), "{inspect:#}");
+	assert!(inspect["panes"].as_array().expect("panes").iter().any(|p| p["pane"] == shell));
+
+	// Events flow once the feed is subscribed: another client connecting
+	// shows it.
+	let feed = Feed::start(&d.socket, &["--filter", "client_connected,pane_spawned,layout_changed"]);
+	eventually("the feed to hear a client", || {
+		ok(&d.socket, &["ls"]);
+		feed.lines.recv_timeout(Duration::from_millis(200)).ok()
+	});
+
+	// A split starts its block and every window gets it live.
+	let created = json_of(&d.socket, &[
+		"split",
+		&shell.to_string(),
+		"right",
+		"--keep-open",
+		"--json",
+		"--",
+		"sh",
+		"-c",
+		"echo hello-$((6*7)); exit 3",
+	]);
+	assert_eq!((&created["session"], &created["tab"]), (&json!(session), &json!(tab)));
+	let new = created["block"].as_u64().expect("the new block");
+	let layout = next_layout(&window);
+	let split = &layout["tabs"][0]["root"]["Split"];
+	assert_eq!((&split["axis"], &split["a"], &split["b"]), (
+		&json!("Row"),
+		&json!({ "Leaf": shell }),
+		&json!({ "Leaf": new })
+	));
+	assert_eq!(layout["tabs"][0]["focus"], shell, "the focus stays");
+	let saved = layout["panes"].as_array().expect("panes").iter().find(|p| p["id"] == new);
+	assert_eq!(saved.map(|p| &p["command"]), Some(&json!("sh -c 'echo hello-$((6*7)); exit 3'")));
+	assert!(
+		window.take_terminal(new, Config::default()).is_some(),
+		"the window has the block's screen before the structure naming it"
+	);
+	feed.until("the spawn", |e| e["event"] == "pane_spawned" && e["pane"] == new);
+	feed.until("the structure change", |e| e["event"] == "layout_changed");
+
+	// The block's program exits with 3; kept open, its screen stays.
+	let waited = tern(&d.socket, &["wait", &new.to_string(), "--timeout", "20"]);
+	assert_eq!(waited.status.code(), Some(3), "{}", String::from_utf8_lossy(&waited.stderr));
+	assert!(ok(&d.socket, &["capture", &new.to_string()]).contains("hello-42"));
+
+	// `shell` is the block whose shell is at its prompt.
+	ok(&d.socket, &["move", "shell", "right-of", &new.to_string()]);
+	let layout = next_layout(&window);
+	let split = &layout["tabs"][0]["root"]["Split"];
+	assert_eq!((&split["a"], &split["b"]), (&json!({ "Leaf": new }), &json!({ "Leaf": shell })));
+	let ls = json_of(&d.socket, &["ls", "--json"]);
+	let ids: Vec<&Value> = ls["sessions"][0]["tabs"][0]["blocks"]
+		.as_array()
+		.expect("blocks")
+		.iter()
+		.map(|b| &b["id"])
+		.collect();
+	assert_eq!(ids, [&json!(new), &json!(shell)]);
+
+	// A command typed into the shell runs there.
+	ok(&d.socket, &["run", &shell.to_string(), "echo ran-$((6*7))"]);
+	eventually("the command's output", || {
+		ok(&d.socket, &["capture", &shell.to_string()])
+			.contains("ran-42")
+			.then_some(())
+	});
+}
+
+/// One frame of a window: apply what its daemon sent, then publish its
+/// structure (`Tern::poll`, then `Tern::render`); the blocks its tab shows.
+fn frame(session: &mut Session) -> Vec<u64> {
+	let _ = session.poll();
+	session.publish();
+	session.tab().map(Tab::visible).unwrap_or_default()
+}
+
+/// Frames `session` until its tab shows `blocks`.
+fn frames_until(session: &mut Session, blocks: &[u64]) {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		let shown = frame(session);
+		if shown == blocks {
+			return;
+		}
+		assert!(Instant::now() < deadline, "the window shows {shown:?}, not {blocks:?}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// The ids of the blocks `tern ls` lists in the first tab.
+fn listed(socket: &Path) -> Vec<u64> {
+	json_of(socket, &["ls", "--json"])["sessions"][0]["tabs"][0]["blocks"]
+		.as_array()
+		.map(|blocks| blocks.iter().filter_map(|b| b["id"].as_u64()).collect())
+		.unwrap_or_default()
+}
+
+#[test]
+fn a_real_window_shows_a_scripted_split_and_keeps_it_when_it_publishes() {
+	let d = daemon("window");
+	let (client, welcome) = connect(&d.socket);
+	let mut settings = Settings::default();
+	settings.shell = String::from("/bin/sh");
+	let mut session = Session::new(settings, std::env::temp_dir(), true);
+	session.attach(client, welcome);
+	session.set_wake(Arc::new(|| {}));
+	let shell = session.focus_id().expect("the window's first block");
+	frames_until(&mut session, &[shell]);
+	eventually("the window's structure in the daemon", || (listed(&d.socket) == [shell]).then_some(()));
+
+	// A split a script makes shows in the window with its program's output.
+	let split = ok(&d.socket, &[
+		"split",
+		"@focused",
+		"right",
+		"--",
+		"sh",
+		"-c",
+		"echo split-$((6*7)); sleep 30",
+	]);
+	let new: u64 = split.trim().parse().expect("the new block's id");
+	frames_until(&mut session, &[shell, new]);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while !session
+		.pane(new)
+		.and_then(|p| p.term.as_ref())
+		.is_some_and(|t| t.screen().scrollback_text().contains("split-42"))
+	{
+		assert!(Instant::now() < deadline, "the window never showed the block's output");
+		frame(&mut session);
+		thread::sleep(Duration::from_millis(20));
+	}
+
+	// The window's own changes publish its structure, the split still in
+	// it.
+	session.focus(new);
+	for _ in 0..25 {
+		assert_eq!(frame(&mut session), [shell, new], "the window keeps the split");
+		thread::sleep(Duration::from_millis(20));
+	}
+	eventually("the window's publish", || {
+		let ls = json_of(&d.socket, &["ls", "--json"]);
+		let blocks = &ls["sessions"][0]["tabs"][0]["blocks"];
+		(blocks[1]["id"] == new && blocks[1]["focused"] == true).then_some(())
+	});
+	assert_eq!(listed(&d.socket), [shell, new]);
+
+	// A kept-open block stays in the window after its program succeeds (one
+	// that is not kept closes then, as the window's own blocks do).
+	let kept = ok(&d.socket, &[
+		"split",
+		&new.to_string(),
+		"down",
+		"--keep-open",
+		"--",
+		"echo kept-$((6*7))",
+	]);
+	let kept: u64 = kept.trim().parse().expect("the kept block's id");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while session.pane(kept).is_none_or(|p| p.exited != Some(0)) {
+		assert!(Instant::now() < deadline, "the kept block never exited in the window");
+		frame(&mut session);
+		thread::sleep(Duration::from_millis(20));
+	}
+	for _ in 0..25 {
+		assert_eq!(frame(&mut session), [shell, new, kept], "the kept block stays");
+		thread::sleep(Duration::from_millis(20));
+	}
+	assert_eq!(listed(&d.socket), [shell, new, kept]);
+	assert!(ok(&d.socket, &["capture", &kept.to_string()]).contains("kept-42"));
+}
+
+/// A window session attached to the daemon on `socket`, showing its first
+/// block (returned).
+fn window(socket: &Path) -> (Session, u64) {
+	let (client, welcome) = connect(socket);
+	let mut settings = Settings::default();
+	settings.shell = String::from("/bin/sh");
+	let mut session = Session::new(settings, std::env::temp_dir(), true);
+	session.attach(client, welcome);
+	session.set_wake(Arc::new(|| {}));
+	let shell = session.focus_id().expect("the window's first block");
+	frames_until(&mut session, &[shell]);
+	eventually("the window's structure in the daemon", || (listed(socket) == [shell]).then_some(()));
+	(session, shell)
+}
+
+/// Frames `session` until its tab shows `count` blocks; those blocks.
+fn frames_until_count(session: &mut Session, count: usize) -> Vec<u64> {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		let shown = frame(session);
+		if shown.len() == count {
+			return shown;
+		}
+		assert!(Instant::now() < deadline, "the window shows {shown:?}, not {count} blocks");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// Frames `session` for `ms` milliseconds.
+fn frames_for(session: &mut Session, ms: u64) {
+	let until = Instant::now() + Duration::from_millis(ms);
+	while Instant::now() < until {
+		frame(session);
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// Frames `session` until `child` exits; its exit code.
+fn frames_until_exit(session: &mut Session, child: &mut Child) -> Option<i32> {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		frame(session);
+		if let Some(status) = child.try_wait().expect("the command runs") {
+			return status.code();
+		}
+		assert!(Instant::now() < deadline, "`tern open --wait` never returned");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+#[test]
+fn open_wait_shows_files_beside_the_block_and_returns_once_they_close() {
+	let d = daemon("open");
+	let (mut session, shell) = window(&d.socket);
+	let dir = tempfile::tempdir().expect("tmp");
+	let dir = std::fs::canonicalize(dir.path()).expect("canonical");
+	let message = dir.join("COMMIT_EDITMSG");
+	std::fs::write(&message, "\n# Please enter the commit message\n").expect("write");
+	let notes = dir.join("notes.md");
+
+	// Two files, the caret on the message's second line: the first beside
+	// the shell and focused, the second stacked after it.
+	let target = format!("{}:2:3", message.display());
+	let mut wait = command(&d.socket, &["open", "--wait", &target, &notes.to_string_lossy()])
+		.spawn()
+		.expect("tern open runs");
+	let shown = frames_until_count(&mut session, 3);
+	let (first, second) = (shown[1], shown[2]);
+	assert_eq!(shown[0], shell);
+	let block = |session: &Session, id| {
+		session
+			.pane(id)
+			.and_then(|p| p.file())
+			.cloned()
+			.expect("a file block")
+	};
+	assert_eq!(block(&session, first).file.path, message);
+	assert_eq!(block(&session, first).goto, Some((1, 2)), "the caret goes to 2:3");
+	assert_eq!(block(&session, second).file.path, notes, "a new file opens too");
+	assert_eq!(session.focus_id(), Some(first));
+
+	// The wait holds while one block is open.
+	session.close_pane(second);
+	frames_for(&mut session, 300);
+	assert!(wait.try_wait().expect("runs").is_none(), "one block is still open");
+	session.close_pane(first);
+	assert_eq!(frames_until_exit(&mut session, &mut wait), Some(0), "closed clean");
+
+	// A block closed with its changes discarded says so.
+	let mut wait = command(&d.socket, &["open", "--wait", &message.to_string_lossy()])
+		.spawn()
+		.expect("tern open runs");
+	let edited = frames_until_count(&mut session, 2)[1];
+	session.set_file_dirty(edited, true);
+	frames_for(&mut session, 300);
+	session.close_pane(edited);
+	assert_eq!(frames_until_exit(&mut session, &mut wait), Some(1), "closed with changes discarded");
+
+	// Saved, then closed at once (the dirty state never published clean).
+	let mut wait = command(&d.socket, &["open", "--wait", &message.to_string_lossy()])
+		.spawn()
+		.expect("tern open runs");
+	let saved = frames_until_count(&mut session, 2)[1];
+	session.set_file_dirty(saved, true);
+	frames_for(&mut session, 300);
+	std::fs::write(&message, "Fix the frobnicator\n").expect("the save");
+	session.close_pane(saved);
+	assert_eq!(frames_until_exit(&mut session, &mut wait), Some(0), "saved, then closed");
+}

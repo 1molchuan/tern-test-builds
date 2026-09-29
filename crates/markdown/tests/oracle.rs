@@ -127,7 +127,7 @@ fn block(out: &mut String, b: &Block) {
 			esc(out, text);
 			out.push_str("</code></pre></div>");
 		},
-		Block::Mermaid { index, source } => {
+		Block::Mermaid { index, source, .. } => {
 			let _ = write!(out, r#"<figure class="mfig" data-m="{index}"><div class="mfig-head">"#);
 			icon(out, ICON_DIAGRAM, "ico");
 			out.push_str("<span>mermaid · ");

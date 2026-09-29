@@ -1,0 +1,236 @@
+//! Terminal-clocked numbers (spec §9): `elapsed` timers and easing `rate`s.
+//!
+//! Spinners and shimmer are CSS keyframes on the
+//! document clock; these two change text, so [`crate::View::tick`] drives
+//! them.
+//!
+//! Time travels as ages: a timer's start is `now − age` when the renderer
+//! first sees the node's current version (`Node::age_at` on the screen's
+//! clock), so daemon replay and late mounting stay exact. A negative age is
+//! a countdown to that many milliseconds from now.
+
+/// How an `elapsed` timer reads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Format {
+	/// `12.3s`, `4m 05s`, `1h 02m`.
+	#[default]
+	Short,
+	/// `0:12`, `4:05`, `1:02:03`.
+	Clock,
+}
+
+impl Format {
+	/// Parses the wire value; unknown values read as `Short`.
+	pub fn parse(value: Option<&str>) -> Self {
+		if value == Some("clock") {
+			Self::Clock
+		} else {
+			Self::Short
+		}
+	}
+}
+
+/// `ms` milliseconds as `format` (negative counts as zero).
+pub fn format(ms: f64, format: Format) -> String {
+	let ms = if ms.is_finite() { ms.max(0.0) } else { 0.0 };
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "non-negative, far below 2^53"
+	)]
+	let secs = (ms / 1000.0).floor() as u64;
+	let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+	match format {
+		Format::Short if secs < 60 => {
+			// Tenths, truncated so the display never runs ahead of time.
+			let tenths = (ms / 100.0).floor() / 10.0;
+			format!("{tenths:.1}s")
+		},
+		Format::Short if h == 0 => format!("{m}m {s:02}s"),
+		Format::Short => format!("{h}h {m:02}m"),
+		Format::Clock if h == 0 => format!("{m}:{s:02}"),
+		Format::Clock => format!("{h}:{m:02}:{s:02}"),
+	}
+}
+
+/// How often a timer showing `ms` in `format` changes its text (ms).
+pub const fn period(ms: f64, format: Format) -> f64 {
+	match format {
+		Format::Short if ms < 60_000.0 => 100.0,
+		_ => 1000.0,
+	}
+}
+
+/// One `elapsed` node's clock.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Timer {
+	/// Document time the count started (`now − age`), or the time a
+	/// countdown ends.
+	pub anchor:    f64,
+	/// Counting down to `anchor` instead of up from it.
+	pub countdown: bool,
+	/// Frozen at this many ms (`stopped`).
+	pub stopped:   Option<f64>,
+	/// Display format.
+	pub format:    Format,
+}
+
+impl Timer {
+	/// A timer whose age is `age` ms at document time `now`.
+	pub fn new(now: f64, age: f64, stopped: Option<f64>, format: Format) -> Self {
+		Self { anchor: now - age, countdown: age < 0.0, stopped, format }
+	}
+
+	/// The milliseconds shown at `now`.
+	pub fn value(&self, now: f64) -> f64 {
+		if let Some(stopped) = self.stopped {
+			return stopped;
+		}
+		if self.countdown {
+			self.anchor - now
+		} else {
+			now - self.anchor
+		}
+	}
+
+	/// The text shown at `now`.
+	pub fn text(&self, now: f64) -> String {
+		format(self.value(now), self.format)
+	}
+
+	/// When the text next changes after `now`, `None` when it never does
+	/// (stopped, or a finished countdown).
+	pub fn due(&self, now: f64) -> Option<f64> {
+		if self.stopped.is_some() {
+			return None;
+		}
+		let shown = self.value(now);
+		if self.countdown && shown <= 0.0 {
+			return None;
+		}
+		let period = period(shown.max(0.0), self.format);
+		let into = shown.max(0.0) % period;
+		let wait = if self.countdown && into > 0.0 {
+			into
+		} else {
+			period - into
+		};
+		Some(now + wait)
+	}
+}
+
+/// How long a `rate` eases to a new value (ms).
+pub const RATE_MS: f64 = 420.0;
+
+/// A `rate` value easing from the last shown value to the latest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rate {
+	/// Value when the ease started.
+	pub from:  f64,
+	/// Target value.
+	pub to:    f64,
+	/// Document time the ease started.
+	pub start: f64,
+}
+
+impl Rate {
+	/// A rate showing `value` at once.
+	pub const fn at(value: f64, now: f64) -> Self {
+		Self { from: value, to: value, start: now - RATE_MS }
+	}
+
+	/// Retargets to `value`, easing from what is shown at `now`.
+	pub fn retarget(&mut self, value: f64, now: f64) {
+		self.from = self.value(now);
+		self.to = value;
+		self.start = now;
+	}
+
+	/// The value shown at `now` (ease-out cubic).
+	pub fn value(&self, now: f64) -> f64 {
+		let t = ((now - self.start) / RATE_MS).clamp(0.0, 1.0);
+		let eased = 1.0 - (1.0 - t).powi(3);
+		self.from + (self.to - self.from) * eased
+	}
+
+	/// Whether the ease is still running at `now`.
+	pub fn moving(&self, now: f64) -> bool {
+		now - self.start < RATE_MS && (self.to - self.from).abs() > f64::EPSILON
+	}
+}
+
+/// A rate's number as shown: one decimal below 100, whole numbers above.
+pub fn rate_text(value: f64, unit: &str) -> String {
+	let n = if value.abs() < 100.0 {
+		format!("{value:.1}")
+	} else {
+		format!("{value:.0}")
+	};
+	if unit.is_empty() {
+		n
+	} else {
+		format!("{n} {unit}")
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn short_format_steps_from_tenths_to_minutes_to_hours() {
+		assert_eq!(format(0.0, Format::Short), "0.0s");
+		assert_eq!(format(12_345.0, Format::Short), "12.3s");
+		assert_eq!(format(59_999.0, Format::Short), "59.9s");
+		assert_eq!(format(60_000.0, Format::Short), "1m 00s");
+		assert_eq!(format(245_000.0, Format::Short), "4m 05s");
+		assert_eq!(format(3_725_000.0, Format::Short), "1h 02m");
+	}
+
+	#[test]
+	fn clock_format_and_negative_values_read_as_zero() {
+		assert_eq!(format(12_000.0, Format::Clock), "0:12");
+		assert_eq!(format(3_723_000.0, Format::Clock), "1:02:03");
+		assert_eq!(format(-5.0, Format::Clock), "0:00");
+		assert_eq!(format(f64::NAN, Format::Short), "0.0s");
+	}
+
+	#[test]
+	fn timers_count_up_from_their_age_and_freeze_when_stopped() {
+		let t = Timer::new(10_000.0, 2_500.0, None, Format::Short);
+		assert_eq!(t.text(10_000.0), "2.5s");
+		assert_eq!(t.text(11_000.0), "3.5s");
+		assert_eq!(t.due(11_000.0), Some(11_100.0));
+		let stopped = Timer::new(10_000.0, 2_500.0, Some(1_840.0), Format::Short);
+		assert_eq!(stopped.text(99_000.0), "1.8s");
+		assert_eq!(stopped.due(99_000.0), None);
+	}
+
+	#[test]
+	fn a_negative_age_counts_down_and_stops_at_zero() {
+		let t = Timer::new(0.0, -90_000.0, None, Format::Clock);
+		assert_eq!(t.text(0.0), "1:30");
+		assert_eq!(t.text(30_000.0), "1:00");
+		assert_eq!(t.text(95_000.0), "0:00");
+		assert_eq!(t.due(95_000.0), None);
+		assert!(
+			t.due(30_500.0)
+				.is_some_and(|d| d > 30_500.0 && d <= 31_000.0)
+		);
+	}
+
+	#[test]
+	fn rates_ease_toward_new_values_without_jumping() {
+		let mut r = Rate::at(10.0, 0.0);
+		r.retarget(20.0, 1_000.0);
+		assert!((r.value(1_000.0) - 10.0).abs() < 1e-9);
+		let mid = r.value(1_000.0 + RATE_MS / 2.0);
+		assert!(mid > 15.0 && mid < 20.0);
+		assert!((r.value(1_000.0 + RATE_MS) - 20.0).abs() < 1e-9);
+		// Retargeting mid-ease starts from what is shown.
+		r.retarget(0.0, 1_000.0 + RATE_MS / 2.0);
+		assert!((r.value(1_000.0 + RATE_MS / 2.0) - mid).abs() < 1e-9);
+		assert_eq!(rate_text(42.26, "tok/s"), "42.3 tok/s");
+		assert_eq!(rate_text(1234.4, ""), "1234");
+	}
+}

@@ -1,0 +1,1056 @@
+//! The Tern Surface Protocol on the screen: routing `tsp;` APC messages,
+//! the handshake, opening, closing and adopting surfaces, anchor rows,
+//! crash-close, retention, events to the program and snapshots.
+//!
+//! The documents themselves live in [`crate::surface`]. Here is everything
+//! that needs the grid: an inline surface is anchored by one row carrying its
+//! [`SurfaceId`] (`Line::surface`), and the surface lives exactly as long as
+//! that row does. Rows in the scrollback are packed, so the scrollback's
+//! anchors are indexed on the side (`surface_anchors`, absolute line numbers
+//! oldest first) and kept in step by every path that moves lines in or out
+//! of it; anchors in the grid are found by scanning its rows. A row lost any
+//! other way (an erase, a region scroll) is noticed by
+//! [`Screen::sweep_surface_anchors`] after each feed.
+//!
+//! Answers to what the program sent (`hello`, op errors, `gone`) go to the
+//! replies like any query answer, so the session daemon's screen gives them.
+//! What the host originates (acks, pointer and view events) is program input
+//! too, but it goes on its own buffer that a mirroring terminal still
+//! forwards ([`Screen::take_surface_input`]).
+
+use base64::Engine as _;
+use serde_json::{Map, Value, json};
+
+use super::Screen;
+use crate::{
+	cell::Line,
+	events::Event,
+	surface::{
+		Buffer, Kind, MAX_BLOB, ProgramPalette, Surface, SurfaceEnv, SurfaceId, SurfaceMode,
+		SurfaceState, Surfaces,
+		wire::{self, APC_LIMIT, Joined, Message},
+	},
+};
+
+/// The protocol version this terminal speaks.
+const VERSION: u64 = 1;
+/// Unacknowledged frames a sender may have in flight.
+const CREDITS: u64 = 2;
+/// Features the `hello` reply lists.
+const FEATURES: [&str; 7] =
+	["blobs", "settle", "adopt", "dock", "program-palette", "reduce-motion", "aside"];
+/// Chunk size of snapshot replay messages.
+const SNAPSHOT_CHUNK: usize = 60_000;
+
+impl Screen {
+	/// The surfaces of this screen (see [`crate::surface`]).
+	#[must_use]
+	pub const fn surfaces(&self) -> &Surfaces {
+		&self.surfaces
+	}
+
+	/// The surfaces, for view-side changes.
+	pub const fn surfaces_mut(&mut self) -> &mut Surfaces {
+		&mut self.surfaces
+	}
+
+	/// What the `hello` reply tells programs.
+	#[must_use]
+	pub const fn surface_env(&self) -> SurfaceEnv {
+		self.surfaces.env
+	}
+
+	/// Sets what the `hello` reply tells programs, and whether surfaces are
+	/// modelled at all (when not, every TSP message is ignored). Sends
+	/// nothing: the host reports `theme`/`motion` changes itself.
+	pub const fn set_surface_env(&mut self, env: SurfaceEnv) {
+		self.surfaces.env = env;
+	}
+
+	/// Advances the host clock (monotonic milliseconds) that times chunk
+	/// inactivity and `elapsed` ages. The crate never reads wall time; call
+	/// this before feeding output. Until the first call time stands still,
+	/// and the first call makes whatever arrived before it (a restored
+	/// snapshot included) arrive at `now_ms`.
+	pub fn set_surface_clock(&mut self, now_ms: u64) {
+		if !self.surfaces.clock_set {
+			self.surfaces.clock_set = true;
+			let delta = now_ms.saturating_sub(self.surfaces.clock);
+			for surface in &mut self.surfaces.list {
+				surface.doc.rebase_clock(delta);
+			}
+		}
+		self.surfaces.clock = now_ms;
+		if let Some(msg) = self.surfaces.chunks.expire(now_ms) {
+			self.surface_error(None, None, msg);
+		}
+	}
+
+	/// Every anchor row of the active buffer whose surface exists, oldest
+	/// first, as range rows: a grid row at offset 0, negative for the
+	/// scrollback (`-1` is its newest line). Nothing while the alternate
+	/// screen is active.
+	#[must_use]
+	pub fn anchors(&self) -> Vec<(i64, SurfaceId)> {
+		if self.alt_screen() {
+			return Vec::new();
+		}
+		let mut out: Vec<(i64, SurfaceId)> = self
+			.surface_anchors
+			.iter()
+			.filter(|(_, key)| self.surfaces.get(*key).is_some())
+			.map(|&(abs, key)| (abs.wrapping_sub(self.pushed).cast_signed(), key))
+			.collect();
+		for (row, line) in self.grid.iter().enumerate() {
+			if let Some(key) = line.surface
+				&& self.surfaces.get(key).is_some()
+			{
+				out.push((i64::try_from(row).unwrap_or(i64::MAX), key));
+			}
+		}
+		out
+	}
+
+	/// The anchor of the live inline surface while it owns the pane, as
+	/// [`Screen::anchors`] reports it: a program in surface mode is shown
+	/// like one on the alternate screen, with no shell rows or scrollback
+	/// around its document. `None` while the surface is suspended (the grid
+	/// is handed back), closed, covered by a screen surface, or absent.
+	#[must_use]
+	pub fn owning_anchor(&self) -> Option<(i64, SurfaceId)> {
+		let live = self.surfaces.live()?;
+		if live.mode() != SurfaceMode::Inline || live.state() != SurfaceState::Live {
+			return None;
+		}
+		let key = live.key();
+		self.anchors().into_iter().find(|&(_, k)| k == key)
+	}
+
+	/// Rows of the active grid in use: up to the cursor, the last row with
+	/// text and the last anchor row, whichever is lowest.
+	#[must_use]
+	pub fn used_rows(&self) -> u16 {
+		let content = self
+			.grid
+			.iter()
+			.rposition(|line| line.surface.is_some() || line.cells.iter().any(|c| !c.is_blank()))
+			.map_or(0, |row| row + 1);
+		let used = content.max(self.cursor.row + 1).min(self.rows);
+		u16::try_from(used).unwrap_or(u16::MAX)
+	}
+
+	/// Queues a terminal → program event (`ESC _ tsp;e;<json> ESC \`) as
+	/// program input. It travels on its own buffer, which a terminal
+	/// mirroring a remote program forwards too. Dropped unless a program
+	/// listens ([`Surfaces::listening`]): an event naming a surface (`sf`)
+	/// needs that surface open, any other some surface.
+	pub fn surface_event(&mut self, event: &Value) {
+		let listens = match event.get("sf").and_then(Value::as_str) {
+			Some(sf) => self.surfaces.open_by_id(sf).is_some(),
+			None => self.surfaces.listening(),
+		};
+		if !listens {
+			return;
+		}
+		self
+			.surface_input
+			.extend_from_slice(&wire::encode("e", event));
+	}
+
+	/// The host drew frame `seq` of `surface`: an `ack` is queued, coalesced
+	/// with any not yet sent to the highest sequence number. Ignored for
+	/// closed surfaces and sequences already acknowledged.
+	pub fn surface_rendered(&mut self, surface: SurfaceId, seq: u64) {
+		let Some(s) = self.surfaces.get(surface) else {
+			return;
+		};
+		let seq = seq.min(s.seq);
+		if !s.is_open() || seq <= s.acked {
+			return;
+		}
+		match self
+			.surface_acks
+			.iter_mut()
+			.find(|(key, _)| *key == surface)
+		{
+			Some(entry) => entry.1 = entry.1.max(seq),
+			None => self.surface_acks.push((surface, seq)),
+		}
+	}
+
+	/// The pane's program exited: every open surface closes as if with
+	/// `keep:true` (full-screen ones are discarded), so the dead pane still
+	/// shows the transcript, and nothing answers the program any more until
+	/// something asks or opens a surface.
+	pub fn close_live_surfaces(&mut self) {
+		self.surfaces.gone = true;
+		let open: Vec<SurfaceId> = self
+			.surfaces
+			.list
+			.iter()
+			.filter(|s| s.is_open())
+			.map(Surface::key)
+			.collect();
+		for key in open {
+			self.close_surface(key, true);
+		}
+	}
+
+	/// The shell printed a prompt (OSC 133;A), so the program is gone and the
+	/// shell has the pane back: every surface is discarded, the ones the
+	/// program already closed with `keep:true` included, the way leaving the
+	/// alternate screen takes the program's screen with it. Nothing answers
+	/// the program any more until something asks or opens a surface (an
+	/// `adopt` after `fg` hears `gone` and starts over).
+	pub(super) fn discard_surfaces(&mut self) {
+		self.surfaces.gone = true;
+		let all: Vec<SurfaceId> = self.surfaces.list.iter().map(Surface::key).collect();
+		for key in all {
+			self.remove_surface(key);
+		}
+	}
+
+	/// Takes the host-originated program input queued by
+	/// [`Screen::surface_event`] and [`Screen::surface_rendered`]; nothing
+	/// once no program listens any more.
+	pub(crate) fn take_surface_input(&mut self) -> Vec<u8> {
+		if !self.surfaces.listening() {
+			self.surface_acks.clear();
+			self.surface_input.clear();
+			return Vec::new();
+		}
+		for (key, seq) in std::mem::take(&mut self.surface_acks) {
+			let Some(surface) = self.surfaces.get_mut(key) else {
+				continue;
+			};
+			if !surface.is_open() || seq <= surface.acked {
+				continue;
+			}
+			surface.acked = seq;
+			let ack = json!({"ev": "ack", "sf": surface.id, "s": seq});
+			self
+				.surface_input
+				.extend_from_slice(&wire::encode("e", &ack));
+		}
+		std::mem::take(&mut self.surface_input)
+	}
+
+	/// An `APC tsp;…` string: `inner` is what follows `tsp;`.
+	pub(super) fn surface_apc(&mut self, inner: &[u8]) {
+		if !self.surfaces.env.enabled && !self.surfaces_restoring {
+			return;
+		}
+		let Some(message) = wire::split(inner) else {
+			return;
+		};
+		let (joined, dropped) = self.surfaces.chunks.feed(message, self.surfaces.clock);
+		if let Some(msg) = dropped {
+			self.surface_error(None, None, msg);
+		}
+		if let Some(Joined::Whole(message)) = joined {
+			self.surface_message(&message);
+		}
+	}
+
+	/// One whole program → terminal message.
+	fn surface_message(&mut self, message: &Message) {
+		let verb = message.verb.as_str();
+		if verb == "b" {
+			self.surface_blob(message);
+			return;
+		}
+		if !matches!(verb, "q" | "o" | "f" | "t" | "x") {
+			return;
+		}
+		// A program that asks or opens a surface reads the answers: a new
+		// one after the last is gone.
+		if matches!(verb, "q" | "o") {
+			self.surfaces.gone = false;
+		}
+		let body: Value = match serde_json::from_slice(&message.body) {
+			Ok(body) => body,
+			Err(error) => {
+				self.surface_error(None, None, format!("malformed {verb} body: {error}"));
+				return;
+			},
+		};
+		match verb {
+			"q" => self.surface_query(&body),
+			"o" => self.surface_open(message, &body),
+			"f" => self.surface_frame(&body),
+			"t" => self.surface_palette(&body),
+			_ => self.surface_close(&body),
+		}
+		self.enforce_surface_budget();
+	}
+
+	/// `q`: `hello` and `blobs`.
+	fn surface_query(&mut self, body: &Value) {
+		match body.get("q").and_then(Value::as_str) {
+			Some("hello") => {
+				let speaks = body
+					.get("v")
+					.and_then(Value::as_array)
+					.is_some_and(|v| v.iter().any(|v| v.as_u64() == Some(VERSION)));
+				if !speaks {
+					return;
+				}
+				let (term, ver) = self.config.term_program.as_ref().map_or_else(
+					|| ("stencil-term".to_owned(), env!("CARGO_PKG_VERSION").to_owned()),
+					|p| (p.name.clone(), p.version.clone()),
+				);
+				let kinds: Vec<&str> = Kind::ALL.iter().map(|k| k.as_str()).collect();
+				let reply = json!({
+					"r": "hello",
+					"v": VERSION,
+					"term": term,
+					"ver": ver,
+					"kinds": kinds,
+					"features": FEATURES,
+					"apc": APC_LIMIT,
+					"credits": CREDITS,
+					"cols": self.cols,
+					"cell": {"w": self.cell_px.width, "h": self.cell_px.height},
+					"dark": self.surfaces.env.dark,
+					"reduceMotion": self.surfaces.env.reduce_motion,
+				});
+				self.surface_reply("r", &reply);
+			},
+			Some("blobs") => {
+				let ids: Vec<String> = body
+					.get("ids")
+					.and_then(Value::as_array)
+					.map(|ids| {
+						ids.iter()
+							.filter_map(Value::as_str)
+							.map(str::to_owned)
+							.collect()
+					})
+					.unwrap_or_default();
+				let have: Vec<String> = ids
+					.into_iter()
+					.filter(|id| self.surfaces.touch_blob(id))
+					.collect();
+				self.surface_reply("r", &json!({"r": "blobs", "have": have}));
+			},
+			_ => {},
+		}
+	}
+
+	/// `o`: open, adopt, or (with the private `key=` parameter of a
+	/// snapshot) restore a surface.
+	fn surface_open(&mut self, message: &Message, body: &Value) {
+		let Some(id) = body
+			.get("id")
+			.and_then(Value::as_str)
+			.filter(|id| !id.is_empty())
+		else {
+			self.surface_error(None, None, "open without id".into());
+			return;
+		};
+		let mode = match body.get("mode").and_then(Value::as_str) {
+			None | Some("inline") => SurfaceMode::Inline,
+			Some("screen") => SurfaceMode::Screen,
+			Some(other) => {
+				self.surface_error(Some(id), None, format!("unknown mode {other}"));
+				return;
+			},
+		};
+		let title = body.get("title").and_then(Value::as_str).map(str::to_owned);
+		let role = body.get("role").and_then(Value::as_str).map(str::to_owned);
+		if body.get("adopt").and_then(Value::as_bool) == Some(true) {
+			self.surface_adopt(id, title, role);
+			return;
+		}
+		let restored = message.param("key").and_then(|k| k.parse::<u32>().ok());
+		let (key, buffer) = if let Some(n) = restored {
+			let key = SurfaceId::new(n).filter(|key| self.surfaces.get(*key).is_none());
+			let Some(key) = key else {
+				self.surface_error(Some(id), None, format!("surface key {n} is in use"));
+				return;
+			};
+			self.surfaces.next = self.surfaces.next.max(n.saturating_add(1));
+			let buffer = if message.param("buf") == Some("a") {
+				Buffer::Alt
+			} else {
+				Buffer::Main
+			};
+			(key, buffer)
+		} else {
+			let buffer = match mode {
+				SurfaceMode::Inline if self.alt_screen() => {
+					self.surface_error(Some(id), None, "inline surfaces need the main screen".into());
+					return;
+				},
+				SurfaceMode::Inline => Buffer::Main,
+				SurfaceMode::Screen => self.surfaces.active(),
+			};
+			(self.surfaces.allocate(), buffer)
+		};
+		self.crash_close(buffer, mode);
+		if restored.is_none() && mode == SurfaceMode::Inline {
+			self.anchor_inline(key);
+		}
+		let mut surface = Surface::new(key, id, mode, buffer);
+		surface.title = title;
+		surface.role = role;
+		self.surfaces.insert(surface);
+		self.surface_changed(key);
+	}
+
+	/// `o` with `adopt`: reopen the newest closed inline surface with this
+	/// id, or tell the program it is gone.
+	fn surface_adopt(&mut self, id: &str, title: Option<String>, role: Option<String>) {
+		let open = self.surfaces.open_in(Buffer::Main, SurfaceMode::Inline);
+		if let Some(key) = open
+			&& self.surfaces.get(key).is_some_and(|s| s.id == id)
+		{
+			return;
+		}
+		let found = self
+			.surfaces
+			.list
+			.iter()
+			.rev()
+			.find(|s| s.closed && s.mode == SurfaceMode::Inline && s.id == id)
+			.map(Surface::key);
+		let Some(key) = found else {
+			self.surface_reply("e", &json!({"ev": "gone", "ids": [id]}));
+			return;
+		};
+		self.crash_close(Buffer::Main, SurfaceMode::Inline);
+		let surface = self.surfaces.get_mut(key).expect("found above");
+		surface.closed = false;
+		if title.is_some() {
+			surface.title = title;
+		}
+		if role.is_some() {
+			surface.role = role;
+		}
+		self.surface_changed(key);
+	}
+
+	/// `f`: applies a frame op by op; rejected ops become `error` events.
+	fn surface_frame(&mut self, body: &Value) {
+		let Some(sf) = body.get("sf").and_then(Value::as_str) else {
+			self.surface_error(None, None, "frame without sf".into());
+			return;
+		};
+		let seq = body.get("s").and_then(Value::as_u64).unwrap_or(0);
+		let Some(key) = self.surfaces.open_by_id(sf) else {
+			self.surface_error(Some(sf), Some(seq), format!("unknown surface {sf}"));
+			return;
+		};
+		let Some(ops) = body.get("ops").and_then(Value::as_array) else {
+			self.surface_error(Some(sf), Some(seq), "frame ops must be an array".into());
+			return;
+		};
+		let clock = self.surfaces.clock;
+		let surface = self.surfaces.get_mut(key).expect("open surface");
+		let errors = surface.doc.apply_frame(ops, clock);
+		surface.seq = seq;
+		for (op, msg) in errors {
+			self.surface_reply("e", &json!({"ev": "error", "sf": sf, "s": seq, "op": op, "msg": msg}));
+		}
+		self.surface_changed(key);
+	}
+
+	/// `b`: one blob, base64, addressed by its sha256.
+	fn surface_blob(&mut self, message: &Message) {
+		let Some(id) = message
+			.param("id")
+			.filter(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+			.map(str::to_ascii_lowercase)
+		else {
+			self.surface_error(None, None, "blob without a sha256 id".into());
+			return;
+		};
+		if message.body.len() / 4 * 3 > MAX_BLOB + 3 {
+			self.surface_error(None, None, format!("blob {id} is over {MAX_BLOB} bytes"));
+			return;
+		}
+		let bytes = match base64::engine::general_purpose::STANDARD.decode(&message.body) {
+			Ok(bytes) if bytes.len() <= MAX_BLOB => bytes,
+			Ok(_) => {
+				self.surface_error(None, None, format!("blob {id} is over {MAX_BLOB} bytes"));
+				return;
+			},
+			Err(error) => {
+				self.surface_error(None, None, format!("blob {id}: {error}"));
+				return;
+			},
+		};
+		if crate::surface::sha256_hex(&bytes) != id {
+			self.surface_error(None, None, format!("blob {id} does not match its sha256"));
+			return;
+		}
+		let mime = message.param("mime").unwrap_or_default().to_owned();
+		self.surfaces.store_blob(id, mime, bytes);
+		self.open_surfaces_changed();
+	}
+
+	/// `t`: the program palette of the open surface `sf` names (the active
+	/// buffer's open surface when it names none), replacing any earlier one.
+	fn surface_palette(&mut self, body: &Value) {
+		let sf = body.get("sf").and_then(Value::as_str);
+		let target = match sf {
+			Some(sf) => self.surfaces.open_by_id(sf),
+			None => self.surfaces.live_id(),
+		};
+		let Some(key) = target else {
+			let msg = sf.map_or_else(
+				|| "palette without an open surface".into(),
+				|sf| format!("unknown surface {sf}"),
+			);
+			self.surface_error(sf, None, msg);
+			return;
+		};
+		let side = |key: &str| {
+			body
+				.get(key)
+				.and_then(Value::as_object)
+				.map(|colors| {
+					colors
+						.iter()
+						.filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+						.collect()
+				})
+				.unwrap_or_default()
+		};
+		let name = |key: &str| {
+			body
+				.get("name")
+				.and_then(|n| n.get(key))
+				.and_then(Value::as_str)
+				.map(str::to_owned)
+		};
+		self.surfaces.palettes += 1;
+		let palette = ProgramPalette {
+			dark:       side("dark"),
+			light:      side("light"),
+			dark_name:  name("dark"),
+			light_name: name("light"),
+			version:    self.surfaces.palettes,
+		};
+		if let Some(surface) = self.surfaces.get_mut(key) {
+			surface.palette = Some(palette);
+		}
+		self.surface_changed(key);
+	}
+
+	/// `x`: closes an open surface, keeping `main` in scrollback or not.
+	fn surface_close(&mut self, body: &Value) {
+		let Some(id) = body.get("id").and_then(Value::as_str) else {
+			self.surface_error(None, None, "close without id".into());
+			return;
+		};
+		let Some(key) = self.surfaces.open_by_id(id) else {
+			self.surface_error(Some(id), None, format!("unknown surface {id}"));
+			return;
+		};
+		let keep = body.get("keep").and_then(Value::as_bool).unwrap_or(true);
+		self.close_surface(key, keep);
+	}
+
+	/// Closes `key`: kept surfaces drop their live-only regions, full-screen
+	/// or unkept ones are removed.
+	fn close_surface(&mut self, key: SurfaceId, keep: bool) {
+		let Some(surface) = self.surfaces.get_mut(key) else {
+			return;
+		};
+		if keep && surface.mode == SurfaceMode::Inline {
+			surface.closed = true;
+			surface.doc.close();
+			self.surface_changed(key);
+		} else {
+			self.remove_surface(key);
+		}
+	}
+
+	/// Crash-closes what a new surface of `mode` in `buffer` replaces. A
+	/// screen surface replaces the buffer's screen surface and only covers
+	/// its inline one, which stays live beneath. An inline surface (a
+	/// program starting its session) replaces the inline surface and
+	/// discards any screen surface still covering it.
+	fn crash_close(&mut self, buffer: Buffer, mode: SurfaceMode) {
+		if mode == SurfaceMode::Inline
+			&& let Some(key) = self.surfaces.open_in(buffer, SurfaceMode::Screen)
+		{
+			self.close_surface(key, false);
+		}
+		if let Some(key) = self.surfaces.open_in(buffer, mode) {
+			self.close_surface(key, true);
+		}
+	}
+
+	/// Removes `key` and forgets its anchors.
+	fn remove_surface(&mut self, key: SurfaceId) {
+		if self.surfaces.remove(key).is_none() {
+			return;
+		}
+		self.surface_anchors.retain(|(_, k)| *k != key);
+		for line in self
+			.grid
+			.iter_mut()
+			.chain(self.main_stash.iter_mut().flatten())
+		{
+			if line.surface == Some(key) {
+				line.surface = None;
+			}
+		}
+		self.surface_acks.retain(|(k, _)| *k != key);
+		self.surface_changed(key);
+	}
+
+	/// Drops a surface whose anchor row is gone; an open one tells its
+	/// program.
+	fn lose_surface(&mut self, key: SurfaceId) {
+		let Some(surface) = self.surfaces.get(key) else {
+			return;
+		};
+		if surface.is_open() {
+			let gone = json!({"ev": "gone", "sf": surface.id, "ids": [surface.id]});
+			self.surface_reply("e", &gone);
+		}
+		self.remove_surface(key);
+	}
+
+	/// Turns the cursor row into the anchor row of `key` (after ending a row
+	/// that holds text) and moves the cursor to the start of the next row.
+	fn anchor_inline(&mut self, key: SurfaceId) {
+		let row = self.cursor.row;
+		let occupied = self.cursor.col > 0
+			|| self.cursor.wrap_pending
+			|| self.grid[row].surface.is_some()
+			|| self.grid[row].bar.is_some()
+			|| self.grid[row].cells.iter().any(|c| !c.is_blank());
+		if occupied {
+			self.control(b'\r');
+			self.index();
+		}
+		let row = self.cursor.row;
+		self.clear_selection_on_line(row);
+		let mut line = self.default_line();
+		line.surface = Some(key);
+		self.grid[row] = line;
+		if let Some(above) = row.checked_sub(1) {
+			self.grid[above].wrapped = false;
+		}
+		self.control(b'\r');
+		self.index();
+	}
+
+	/// After a feed: drops inline surfaces whose anchor row was erased or
+	/// scrolled away inside the grid.
+	pub(super) fn sweep_surface_anchors(&mut self) {
+		if self.surfaces_restoring {
+			return;
+		}
+		let inline = self
+			.surfaces
+			.list
+			.iter()
+			.filter(|s| s.mode == SurfaceMode::Inline)
+			.count();
+		if inline == 0 {
+			return;
+		}
+		let grid = self.main_stash.as_ref().unwrap_or(&self.grid);
+		let in_grid: Vec<SurfaceId> = grid
+			.iter()
+			.filter_map(|line| line.surface)
+			.filter(|key| self.surfaces.get(*key).is_some())
+			.collect();
+		if inline <= in_grid.len() + self.surface_anchors.len() + self.surfaces.awaiting.len() {
+			return;
+		}
+		let history: std::collections::HashSet<SurfaceId> =
+			self.surface_anchors.iter().map(|(_, key)| *key).collect();
+		let lost: Vec<SurfaceId> = self
+			.surfaces
+			.list
+			.iter()
+			.filter(|s| s.mode == SurfaceMode::Inline)
+			.map(Surface::key)
+			.filter(|key| {
+				!in_grid.contains(key)
+					&& !history.contains(key)
+					&& !self.surfaces.awaiting.contains(key)
+			})
+			.collect();
+		for key in lost {
+			self.lose_surface(key);
+		}
+	}
+
+	/// The scrollback's oldest line was dropped.
+	pub(super) fn surface_line_evicted(&mut self, line: &Line) {
+		let Some(key) = line.surface else {
+			return;
+		};
+		if let Some(at) = self.surface_anchors.iter().position(|(_, k)| *k == key) {
+			self.surface_anchors.remove(at);
+		}
+		self.lose_surface(key);
+	}
+
+	/// The scrollback's newest line moved back into the grid.
+	pub(super) fn surface_line_popped(&mut self, line: &Line) {
+		if let Some(key) = line.surface
+			&& let Some(at) = self.surface_anchors.iter().rposition(|(_, k)| *k == key)
+		{
+			self.surface_anchors.remove(at);
+		}
+	}
+
+	/// The scrollback was cleared: its anchored surfaces go with it.
+	pub(super) fn surface_history_cleared(&mut self) {
+		for (_, key) in std::mem::take(&mut self.surface_anchors) {
+			self.lose_surface(key);
+		}
+	}
+
+	/// The scrollback was rebuilt from `lines` (a resize): re-index it.
+	pub(super) fn surface_history_rebuilt(&mut self, lines: &[Line]) {
+		let base = self.pushed - lines.len() as u64;
+		self.surface_anchors = lines
+			.iter()
+			.enumerate()
+			.filter_map(|(i, line)| {
+				let key = line
+					.surface
+					.filter(|key| self.surfaces.get(*key).is_some())?;
+				Some((base + i as u64, key))
+			})
+			.collect();
+	}
+
+	/// The buffer switched (or the alternate screen was cleared): the
+	/// alternate buffer's surfaces go with its contents.
+	pub(super) fn surface_buffer_switched(&mut self) {
+		self.surfaces.alt = self.alt_screen();
+		let alt: Vec<SurfaceId> = self
+			.surfaces
+			.list
+			.iter()
+			.filter(|s| s.buffer == Buffer::Alt)
+			.map(Surface::key)
+			.collect();
+		for key in alt {
+			self.lose_surface(key);
+		}
+	}
+
+	/// RIS: every surface, blob and chunk is forgotten; nothing is reported.
+	pub(super) fn surfaces_reset(&mut self) {
+		for key in self.surfaces.reset() {
+			self.events.push(Event::SurfaceChanged(key));
+		}
+		self.surface_anchors.clear();
+		self.surface_acks.clear();
+		for line in self
+			.grid
+			.iter_mut()
+			.chain(self.main_stash.iter_mut().flatten())
+		{
+			line.surface = None;
+		}
+	}
+
+	/// Evicts under the retention budget: closed surfaces whole, oldest
+	/// first, then the oldest settled `main` children of open ones (which
+	/// their programs hear about with `gone`).
+	fn enforce_surface_budget(&mut self) {
+		let budget = self.surfaces.budget;
+		while self.surfaces.weight() > budget {
+			let closed = self
+				.surfaces
+				.list
+				.iter()
+				.find(|s| s.closed)
+				.map(Surface::key);
+			if let Some(key) = closed {
+				self.remove_surface(key);
+				continue;
+			}
+			let mut gone: Vec<(SurfaceId, Vec<String>)> = Vec::new();
+			while self.surfaces.weight() > budget {
+				let evicted = self
+					.surfaces
+					.list
+					.iter_mut()
+					.find_map(|s| Some((s.key, s.doc.evict_settled()?)));
+				let Some((key, id)) = evicted else {
+					break;
+				};
+				match gone.iter_mut().find(|(k, _)| *k == key) {
+					Some((_, ids)) => ids.push(id.to_string()),
+					None => gone.push((key, vec![id.to_string()])),
+				}
+			}
+			if gone.is_empty() {
+				return;
+			}
+			for (key, ids) in gone {
+				let sf = self
+					.surfaces
+					.get(key)
+					.map(|s| s.id.clone())
+					.unwrap_or_default();
+				self.surface_reply("e", &json!({"ev": "gone", "sf": sf, "ids": ids}));
+				self.surface_changed(key);
+			}
+		}
+	}
+
+	/// Queues an answer to the program (`r` or `e`) with the other replies.
+	fn surface_reply(&mut self, verb: &str, value: &Value) {
+		self.replies.extend_from_slice(&wire::encode(verb, value));
+	}
+
+	/// Queues an `error` event, unless the program is known to be gone
+	/// (`Surfaces::gone`): what a program on its way out still wrote (a late
+	/// frame, the close of a surface a shell prompt already closed) gets no
+	/// answer, which would reach the shell as typed text.
+	fn surface_error(&mut self, sf: Option<&str>, seq: Option<u64>, msg: String) {
+		if self.surfaces.gone {
+			return;
+		}
+		let mut event = Map::new();
+		event.insert("ev".into(), "error".into());
+		if let Some(sf) = sf {
+			event.insert("sf".into(), sf.into());
+		}
+		if let Some(seq) = seq {
+			event.insert("s".into(), seq.into());
+		}
+		event.insert("msg".into(), msg.into());
+		self.surface_reply("e", &Value::Object(event));
+	}
+
+	/// Tells the embedder `key` changed, once per run of changes.
+	fn surface_changed(&mut self, key: SurfaceId) {
+		if self.events.last() != Some(&Event::SurfaceChanged(key)) {
+			self.events.push(Event::SurfaceChanged(key));
+		}
+	}
+
+	/// [`Screen::surface_changed`] for every open surface.
+	fn open_surfaces_changed(&mut self) {
+		let open: Vec<SurfaceId> = self
+			.surfaces
+			.list
+			.iter()
+			.filter(|s| s.is_open())
+			.map(Surface::key)
+			.collect();
+		for key in open {
+			self.surface_changed(key);
+		}
+	}
+
+	/// Every surface as TSP messages that rebuild it through the parser: a
+	/// synthetic `o` binding its anchor row (`key=`), one `f` adding the
+	/// document with its settle hints, focus and suspension, and `x` for
+	/// closed ones. Closed surfaces come first so the open ones end up open.
+	/// `elapsed` ages are advanced to the current clock.
+	pub(super) fn surfaces_snapshot(&self) -> Vec<u8> {
+		let order = self
+			.surfaces
+			.list
+			.iter()
+			.filter(|s| s.closed)
+			.chain(
+				self
+					.surfaces
+					.list
+					.iter()
+					.filter(|s| s.is_open() && s.buffer == Buffer::Main),
+			)
+			.chain(
+				self
+					.surfaces
+					.list
+					.iter()
+					.filter(|s| s.is_open() && s.buffer == Buffer::Alt),
+			);
+		self.surface_messages(order, false)
+	}
+
+	/// The main screen's inline surfaces as [`Screen::seed_surfaces`]
+	/// replays them (the next surface handle, then the TSP messages), every
+	/// one closed and kept: a screen whose program is gone (a pane restored
+	/// after its daemon crashed) shows their last documents read-only in its
+	/// scrollback, where their anchor rows went.
+	#[must_use]
+	pub fn history_surfaces(&self) -> (u32, Vec<u8>) {
+		let order = self
+			.surfaces
+			.list
+			.iter()
+			.filter(|s| s.mode == SurfaceMode::Inline && s.buffer == Buffer::Main);
+		(self.surfaces.next, self.surface_messages(order, true))
+	}
+
+	/// Replays [`Screen::history_surfaces`] into this screen before the
+	/// scrollback holding their anchor rows arrives
+	/// ([`Screen::restore_history`]), which binds them there.
+	pub fn seed_surfaces(&mut self, next: u32, bytes: &[u8]) {
+		self.restore_surfaces(next, bytes);
+	}
+
+	/// `order`'s surfaces as TSP messages ([`Screen::surfaces_snapshot`]);
+	/// with `close`, each closes (kept on screen) after its document.
+	fn surface_messages<'a>(
+		&self,
+		order: impl Iterator<Item = &'a Surface>,
+		close: bool,
+	) -> Vec<u8> {
+		let mut out = Vec::new();
+		for (n, surface) in order.enumerate() {
+			let mut open = Map::new();
+			open.insert("id".into(), surface.id.clone().into());
+			let mode = match surface.mode {
+				SurfaceMode::Inline => "inline",
+				SurfaceMode::Screen => "screen",
+			};
+			open.insert("mode".into(), mode.into());
+			if let Some(title) = &surface.title {
+				open.insert("title".into(), title.clone().into());
+			}
+			if let Some(role) = &surface.role {
+				open.insert("role".into(), role.clone().into());
+			}
+			let buf = if surface.buffer == Buffer::Alt {
+				"a"
+			} else {
+				"m"
+			};
+			let params = format!("key={};buf={buf}", surface.key.get());
+			out.extend_from_slice(&wire::encode_with("o", &params, &Value::Object(open)));
+			if let Some(palette) = &surface.palette {
+				let mut body = Map::new();
+				body.insert("sf".into(), surface.id.clone().into());
+				body.insert("dark".into(), json!(palette.dark));
+				body.insert("light".into(), json!(palette.light));
+				let mut name = Map::new();
+				if let Some(dark) = &palette.dark_name {
+					name.insert("dark".into(), dark.clone().into());
+				}
+				if let Some(light) = &palette.light_name {
+					name.insert("light".into(), light.clone().into());
+				}
+				if !name.is_empty() {
+					body.insert("name".into(), Value::Object(name));
+				}
+				chunked(
+					&mut out,
+					"t",
+					&format!("c=pal{n}"),
+					Value::Object(body).to_string().as_bytes(),
+				);
+			}
+			let doc = &surface.doc;
+			let root = doc.root();
+			let mut ops: Vec<Value> = Vec::new();
+			if !root.props().is_empty() {
+				ops.push(json!(["set", root.id(), root.props()]));
+			}
+			for child in doc.children(root) {
+				let mut wire = doc.subtree_wire(child.id()).unwrap_or(Value::Null);
+				self.advance_ages(doc, &mut wire);
+				ops.push(json!(["add", child.id(), root.id(), null, wire]));
+			}
+			ops.extend(
+				doc.settled_ids()
+					.into_iter()
+					.map(|id| json!(["settle", &*id])),
+			);
+			if let Some(focus) = doc.focus() {
+				ops.push(json!(["focus", focus]));
+			}
+			if doc.suspended() {
+				ops.push(json!(["suspend"]));
+			}
+			let frame = json!({"sf": surface.id, "s": surface.seq, "ops": ops});
+			chunked(&mut out, "f", &format!("c=snap{n}"), frame.to_string().as_bytes());
+			if surface.closed || close {
+				out.extend_from_slice(&wire::encode("x", &json!({"id": surface.id, "keep": true})));
+			}
+		}
+		out
+	}
+
+	/// Rewrites the `age` of the `elapsed` nodes in `wire` to the current
+	/// clock.
+	fn advance_ages(&self, doc: &crate::surface::Document, wire: &mut Value) {
+		let Some(object) = wire.as_object_mut() else {
+			return;
+		};
+		let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
+		if let Some(node) = doc.get(id).filter(|n| n.kind() == Kind::Elapsed)
+			&& let Some(age) = node.age_at(self.surfaces.clock)
+			&& let Some(Value::Object(props)) = object.get_mut("p")
+		{
+			props.insert("age".into(), age.into());
+		}
+		if let Some(Value::Array(children)) = object.get_mut("c") {
+			for child in children {
+				self.advance_ages(doc, child);
+			}
+		}
+	}
+
+	/// Replays [`Screen::surfaces_snapshot`] bytes into a freshly restored
+	/// screen. Inline surfaces whose anchor isn't in the grid wait for the
+	/// scrollback ([`Screen::restore_history`]).
+	pub(super) fn restore_surfaces(&mut self, next: u32, bytes: &[u8]) {
+		self.surfaces.alt = self.alt_screen();
+		self.surfaces_restoring = true;
+		self.feed(bytes);
+		self.surfaces_restoring = false;
+		self.surfaces.next = self.surfaces.next.max(next);
+		self.replies.clear();
+		self.surface_input.clear();
+		let grid = self.main_stash.as_ref().unwrap_or(&self.grid);
+		let in_grid: Vec<SurfaceId> = grid.iter().filter_map(|line| line.surface).collect();
+		self.surfaces.awaiting = self
+			.surfaces
+			.list
+			.iter()
+			.filter(|s| s.mode == SurfaceMode::Inline && !in_grid.contains(&s.key))
+			.map(Surface::key)
+			.collect();
+		let surfaces = &self.surfaces;
+		for line in self
+			.grid
+			.iter_mut()
+			.chain(self.main_stash.iter_mut().flatten())
+		{
+			if line.surface.is_some_and(|key| surfaces.get(key).is_none()) {
+				line.surface = None;
+			}
+		}
+	}
+}
+
+/// Appends `body` as `verb` messages of at most [`SNAPSHOT_CHUNK`] bytes
+/// each, chunked with `c=` (`chunk`) when it doesn't fit one.
+fn chunked(out: &mut Vec<u8>, verb: &str, chunk: &str, body: &[u8]) {
+	let pieces: Vec<&[u8]> = body.chunks(SNAPSHOT_CHUNK).collect();
+	let last = pieces.len().saturating_sub(1);
+	for (i, piece) in pieces.iter().enumerate() {
+		out.extend_from_slice(b"\x1b_tsp;");
+		out.extend_from_slice(verb.as_bytes());
+		if pieces.len() > 1 {
+			out.push(b';');
+			out.extend_from_slice(chunk.as_bytes());
+			if i < last {
+				out.extend_from_slice(b";m=1");
+			}
+		}
+		out.push(b';');
+		out.extend_from_slice(piece);
+		out.extend_from_slice(b"\x1b\\");
+	}
+}

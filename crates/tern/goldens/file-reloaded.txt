@@ -1,0 +1,5 @@
+# A clean file changed on disk reloads by itself; the quiet "Updated from disk" chip shows.
+ready
+file scratch crlf.txt split
+file disk "Changed on disk\nby another program\n"
+shot file-reloaded

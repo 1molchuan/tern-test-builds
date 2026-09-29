@@ -1,0 +1,10 @@
+# Rename (F2): the field over the row's label, the stem selected.
+layout edge
+ready
+files fixture small
+ready
+files expand crates/tern/src
+files select README.md
+key F2
+shot files-rename
+key Escape

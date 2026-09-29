@@ -11,7 +11,11 @@
 //! Commands are scenario lines ([`crate::scenario`]) or [`Control`]
 //! inspection commands. `a11y` is both: bare, the accessibility tree
 //! ([`Control::A11y`]); with arguments, the scenario's assistive-technology
-//! action.
+//! action. `css` ([`Control::Css`]) injects or replaces a stylesheet from a
+//! file on disk, so a running app (or a headless session) can be restyled
+//! and shot without a rebuild. `webcall` ([`Control::WebCall`]) drives an
+//! element's page and `webreports` ([`Control::WebReports`]) shows what
+//! driven pages reported.
 
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -371,6 +375,30 @@ pub fn ctl_file(endpoint: &Endpoint, path: &Path) -> io::Result<bool> {
 	Ok(true)
 }
 
+/// `css` subcommands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CssCmd {
+	/// `css NAME PATH [LINE]`: replace the author sheet `name` with the CSS
+	/// read from `path`, its rules ordered from `line`.
+	Load {
+		/// The sheet to replace (a built-in's name re-styles it).
+		name: String,
+		/// The CSS file, read at command time (relative to the app's cwd).
+		path: PathBuf,
+		/// The sheet's cascade line offset.
+		line: u32,
+	},
+	/// `css NAME`: drop every sheet named `name` (a built-in counts).
+	Drop(String),
+	/// `css`: list the registered sheets.
+	List,
+}
+
+/// The line offset `css NAME PATH` uses without one: past any page's own
+/// lines, so the patch's rules sort after them and equal-order rules
+/// register later.
+pub const CSS_PATCH_LINE: u32 = 1_000_000;
+
 /// `perf` subcommands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PerfCmd {
@@ -382,6 +410,10 @@ pub enum PerfCmd {
 	Off,
 	/// Restart the collection.
 	Reset,
+	/// Start counting the frames after now (`perf mark`).
+	Mark,
+	/// The frames since the mark and the first settled one (`perf since`).
+	Since,
 }
 
 /// An inspection or driver command (not a scenario command).
@@ -390,7 +422,8 @@ pub enum Control {
 	/// `dump [selector]`: the layout dump (the shape written next to shots).
 	Dump(Option<String>),
 	/// `tree [selector]`: the visible element tree, or the visible matches
-	/// with their text, values and focus.
+	/// with their text, values and focus (and the address and title of an
+	/// element's web view, `web`).
 	Tree(Option<String>),
 	/// `pick x y`: the element at a viewport point.
 	Pick(f32, f32),
@@ -398,8 +431,9 @@ pub enum Control {
 	State,
 	/// `stats`: clocks, frames, document size, pointer, the resolved
 	/// `cursor` (the CSS keyword the host is asked to show), what keeps
-	/// frames coming, and the drag out of the window in progress (`drag`,
-	/// [`drag_json`]).
+	/// frames coming, the drag out of the window in progress (`drag`,
+	/// [`drag_json`]) and the web views (`webviews`,
+	/// [`webviews_json`](crate::dump::webviews_json)).
 	Stats,
 	/// `layers`: the last frame's compositing layers.
 	Layers,
@@ -420,7 +454,15 @@ pub enum Control {
 	/// `accent` and `displays` snapshots, and a `log` of the latest one-shot
 	/// requests (dialogs, shell calls, notifications, clipboard writes, …).
 	System,
-	/// `perf [on|off|reset]`: frame timing.
+	/// `css [NAME [PATH [LINE]]]`: restyles a running app without
+	/// rebuilding. With a `PATH`, the file's CSS replaces the author sheet
+	/// `NAME` (a built-in's name re-styles it; an earlier `css` swaps the
+	/// patch), its rules ordered from `LINE` ([`CSS_PATCH_LINE`] without
+	/// one, so the patch overrides the page's own rules of equal
+	/// specificity). `NAME` alone drops the sheet. Bare, lists the sheets
+	/// (name and rule count). Parse errors are dropped and reported.
+	Css(CssCmd),
+	/// `perf [on|off|reset|mark|since]`: frame timing.
 	Perf(PerfCmd),
 	/// `resize W H`: the viewport or window content, without a settle.
 	Resize(f32, f32),
@@ -428,6 +470,23 @@ pub enum Control {
 	Thaw,
 	/// `quit`: stop the server or close the app.
 	Quit,
+	/// `webcall SELECTOR JSON`: runs a web call (the JSON form of
+	/// [`crate::webcall`]) on the page of the first element matching
+	/// `SELECTOR` that embeds one, replying with its answer
+	/// ([`answer_json`](crate::webcall::answer_json)) once it arrives. The
+	/// answer goes to the control channel only, never to the document. A
+	/// headless session shows no pages and fails it.
+	WebCall {
+		/// The element.
+		selector: String,
+		/// The call.
+		call:     crate::webcall::WebCall,
+	},
+	/// `webreports SELECTOR`: what the page of the first element matching
+	/// `SELECTOR` that embeds one reported lately while driven, oldest first
+	/// ([`page_json`](crate::webcall::page_json); the window keeps the last
+	/// few hundred of its pages' reports).
+	WebReports(String),
 }
 
 impl Control {
@@ -464,14 +523,48 @@ impl Control {
 			"a11y" if rest.is_empty() => Ok(Self::A11y),
 			"menus" => bare(Self::Menus),
 			"system" => bare(Self::System),
+			"css" => {
+				let parts: Vec<&str> = rest.split_whitespace().collect();
+				match parts.as_slice() {
+					[] => Ok(Self::Css(CssCmd::List)),
+					[name] => Ok(Self::Css(CssCmd::Drop((*name).to_owned()))),
+					[name, path] => Ok(Self::Css(CssCmd::Load {
+						name: (*name).to_owned(),
+						path: PathBuf::from(path),
+						line: CSS_PATCH_LINE,
+					})),
+					[name, path, line] => match line.parse() {
+						Ok(line) => Ok(Self::Css(CssCmd::Load {
+							name: (*name).to_owned(),
+							path: PathBuf::from(path),
+							line,
+						})),
+						Err(_) => Err(format!("css: bad line offset {line:?}")),
+					},
+					_ => Err("css: expected [NAME [PATH [LINE]]]".to_owned()),
+				}
+			},
 			"thaw" => bare(Self::Thaw),
 			"quit" => bare(Self::Quit),
+			"webcall" => match rest.find('{') {
+				Some(at) if !rest[..at].trim().is_empty() => serde_json::from_str::<Value>(&rest[at..])
+					.map_err(|e| format!("webcall: bad JSON: {e}"))
+					.and_then(|call| crate::webcall::parse_call(&call).map_err(|e| format!("webcall: {e}")))
+					.map(|call| Self::WebCall { selector: rest[..at].trim().to_owned(), call }),
+				_ => Err("webcall: expected SELECTOR JSON".to_owned()),
+			},
+			"webreports" => match selector() {
+				Some(selector) => Ok(Self::WebReports(selector)),
+				None => Err("webreports: expected SELECTOR".to_owned()),
+			},
 			"perf" => match rest {
 				"" => Ok(Self::Perf(PerfCmd::Summary)),
 				"on" => Ok(Self::Perf(PerfCmd::On)),
 				"off" => Ok(Self::Perf(PerfCmd::Off)),
 				"reset" => Ok(Self::Perf(PerfCmd::Reset)),
-				_ => Err("perf: expected [on|off|reset]".to_owned()),
+				"mark" => Ok(Self::Perf(PerfCmd::Mark)),
+				"since" => Ok(Self::Perf(PerfCmd::Since)),
+				_ => Err("perf: expected [on|off|reset|mark|since]".to_owned()),
 			},
 			_ => return None,
 		})
@@ -508,7 +601,8 @@ pub fn layers_json(doc: &stencil_ui::Document) -> Value {
 /// A stateless snapshot (a window's own tree updates are unaffected),
 /// without the text runs of text fields. Each node is `{"id", "role"
 /// (AccessKit's), "name"?, "description"?, "value"?, "placeholder"?,
-/// "states"?, "level"?, "bounds"? ([x, y, w, h] in viewport CSS px),
+/// "states"?, "level"?, "posinset"? (1-based, as `aria-posinset`),
+/// "setsize"?, "bounds"? ([x, y, w, h] in viewport CSS px),
 /// "actions"? (`a11y` scenario names), "children"?}`; empty and absent
 /// fields are left out.
 pub fn a11y_json(doc: &mut stencil_ui::Document, title: Option<&str>) -> Value {
@@ -552,6 +646,12 @@ fn a11y_node(nodes: &HashMap<NodeId, &Node>, id: NodeId, focus: NodeId) -> Value
 	}
 	if let Some(level) = node.level() {
 		out.insert("level".to_owned(), level.into());
+	}
+	if let Some(pos) = node.position_in_set() {
+		out.insert("posinset".to_owned(), (pos + 1).into());
+	}
+	if let Some(size) = node.size_of_set() {
+		out.insert("setsize".to_owned(), size.into());
 	}
 	if let Some(b) = node.bounds() {
 		let round = |v: f64| (v * 10.0).round() / 10.0;
@@ -670,6 +770,47 @@ pub fn drag_json(doc: &stencil_ui::Document) -> Value {
 	})
 }
 
+/// Runs a `css` command against `doc`: loads/replaces or drops a sheet,
+/// schedules the restyle, and reports the parse errors (invalid rules are
+/// dropped, the rest applies).
+///
+/// # Errors
+/// Reading `path` failed.
+pub fn css_json(doc: &mut stencil_ui::Document, cmd: &CssCmd) -> Result<Value, String> {
+	match cmd {
+		CssCmd::Load { name, path, line } => {
+			let src = fs::read_to_string(path).map_err(|e| format!("css: {}: {e}", path.display()))?;
+			let errors = doc.replace_sheet(name, &src, *line);
+			let rules = doc
+				.sheets()
+				.into_iter()
+				.filter(|(n, _)| *n == name)
+				.map(|(_, rules)| rules)
+				.sum::<usize>();
+			let errors: Vec<Value> = errors
+				.iter()
+				.map(|e| {
+					json!({
+						"file": e.file,
+						"line": e.line,
+						"column": e.column,
+						"message": e.message,
+					})
+				})
+				.collect();
+			Ok(json!({ "sheet": name, "rules": rules, "errors": errors }))
+		},
+		CssCmd::Drop(name) => Ok(json!({ "dropped": doc.remove_sheet(name) })),
+		CssCmd::List => Ok(json!({
+			"sheets": doc
+				.sheets()
+				.into_iter()
+				.map(|(name, rules)| json!({ "name": name, "rules": rules }))
+				.collect::<Vec<_>>(),
+		})),
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -705,9 +846,43 @@ mod tests {
 		);
 		assert_eq!(Control::parse("state now"), Some(Err("state: takes no arguments".to_owned())));
 		assert_eq!(Control::parse("perf reset"), Some(Ok(Control::Perf(PerfCmd::Reset))));
+		assert_eq!(Control::parse("css"), Some(Ok(Control::Css(CssCmd::List))));
+		assert_eq!(
+			Control::parse("css shell.css"),
+			Some(Ok(Control::Css(CssCmd::Drop("shell.css".to_owned()))))
+		);
+		assert_eq!(
+			Control::parse("css patch /tmp/p.css"),
+			Some(Ok(Control::Css(CssCmd::Load {
+				name: "patch".to_owned(),
+				path: PathBuf::from("/tmp/p.css"),
+				line: CSS_PATCH_LINE,
+			})))
+		);
+		assert_eq!(
+			Control::parse("css patch /tmp/p.css 900"),
+			Some(Ok(Control::Css(CssCmd::Load {
+				name: "patch".to_owned(),
+				path: PathBuf::from("/tmp/p.css"),
+				line: 900,
+			})))
+		);
+		assert_eq!(
+			Control::parse("css a b c d"),
+			Some(Err("css: expected [NAME [PATH [LINE]]]".to_owned()))
+		);
 		assert_eq!(Control::parse("click .x"), None);
 		// Bare `a11y` inspects; with arguments it is the scenario command.
 		assert_eq!(Control::parse(" a11y "), Some(Ok(Control::A11y)));
+		assert_eq!(
+			Control::parse(r#"webcall .page iframe {"op":"agent","value":"x"}"#),
+			Some(Ok(Control::WebCall {
+				selector: ".page iframe".to_owned(),
+				call:     crate::webcall::WebCall::Agent(Some("x".to_owned())),
+			}))
+		);
+		assert!(matches!(Control::parse(r#"webcall {"op":"pdf"}"#), Some(Err(_))), "a selector is needed");
+		assert!(matches!(Control::parse(r#"webcall .p {"op":"fly"}"#), Some(Err(_))));
 		assert_eq!(Control::parse("a11y click .x"), None);
 	}
 }

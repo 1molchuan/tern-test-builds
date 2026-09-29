@@ -23,9 +23,33 @@
 /* ---------- grid */
 .tv{position:relative;flex:1;min-height:0;min-width:0;overflow:hidden;cursor:text;user-select:none;color:var(--tv-fg);
   font-family:var(--tv-font);font-size:var(--tv-fs,12px);line-height:var(--tv-lh,17px)}
-.tv-grid{position:absolute;left:var(--tv-px);top:var(--tv-py);right:0;bottom:0}
+/* --tv-aside: the pane's right edge reserved for a sheet in the layer (Grid::set_aside) */
+.tv-grid{position:absolute;left:var(--tv-px);top:var(--tv-py);right:var(--tv-aside,0px);bottom:0}
 .tv-rows{position:absolute;inset:0}
 .tv-probe{position:absolute;left:0;top:0;visibility:hidden;white-space:pre;pointer-events:none}
+/* a mirror of the cells (Grid::mirror): live thumbnails, inset by the grid's padding */
+.tv-mirror{position:absolute;right:0;bottom:0;overflow:hidden;pointer-events:none;color:var(--tv-fg);font-family:var(--tv-font)}
+/* a mini terminal (mini::Mini): output inline in other content, as tall as its lines; only the shown window paints */
+.tv-mini{position:relative;overflow:hidden;color:var(--tv-fg);font-family:var(--tv-font);font-size:var(--tv-fs,12px);line-height:var(--tv-lh,17px)}
+.tv-mini-rows{position:absolute;left:0;right:0}
+
+/* ---------- surface hosts (Tern Surface Protocol): blocks drawn in their
+   anchor rows' place (the grid sets top; height is the content's), the live
+   surface's dock pinned to the bottom, overlays over the pane, and a
+   screen-mode surface covering it. The blocks end above the dock: the grid
+   sets their bottom inline (and --tv-dock-h on the back pill), never a
+   custom property on .tv, which every block would inherit */
+.tv-blocks{position:absolute;left:0;right:0;top:0;bottom:var(--tv-py,0px);z-index:1;overflow:hidden;pointer-events:none}
+.tv-block{position:absolute;left:0;right:var(--tv-px,0px);pointer-events:auto;cursor:auto}
+.tv-block.gone{visibility:hidden;pointer-events:none}
+.tv-mirror .tv-block{right:0}
+.tv-mirror .tv-dock{left:0;right:0;bottom:0}
+.tv-dock{position:absolute;left:var(--tv-px);right:calc(var(--tv-px) + var(--tv-aside,0px));bottom:var(--tv-py);z-index:3;cursor:auto}
+.tv-layer{position:absolute;inset:0;z-index:6;pointer-events:none}
+.tv-cover{position:absolute;inset:var(--tv-py) var(--tv-px);z-index:3;display:none;overflow:hidden;cursor:auto}
+.tv.covered .tv-cover{display:block}
+.tv.covered .tv-rows,.tv.covered .tv-blocks,.tv.covered .tv-cursor,.tv.covered .tv-dock,.tv.covered .tv-layer{visibility:hidden}
+.tv.scrolled .tv-back{bottom:calc(10px + var(--tv-dock-h,0px))}
 
 /* ---------- cursor and input */
 .tv-cursor{position:absolute;z-index:2;border-radius:2px;background:var(--tv-cur);color:var(--tv-cur-ink);
@@ -42,7 +66,7 @@
   box-shadow:0 0 0 1px rgba(var(--accent-rgb),.5),0 8px 24px -10px rgba(0,0,0,.35)}
 
 /* ---------- back to live */
-.tv-back{position:absolute;right:12px;bottom:10px;z-index:4;display:none;align-items:center;gap:6px;height:28px;padding:0 8px 0 12px;
+.tv-back{position:absolute;right:calc(12px + var(--tv-aside,0px));bottom:10px;z-index:4;display:none;align-items:center;gap:6px;height:28px;padding:0 8px 0 12px;
   border-radius:999px;font:500 11.5px/1 var(--mono);color:var(--t2);cursor:default;
   background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
   box-shadow:0 0 0 1px var(--l2),0 12px 30px -14px rgba(0,0,0,.4),inset 0 1px 0 var(--glass-hi);animation:tvBack .25s var(--out)}
@@ -50,3 +74,105 @@
 .tv-back .ico{width:13px;height:13px}
 .tv.scrolled .tv-back{display:inline-flex}
 @keyframes tvBack{from{opacity:0;transform:translateY(6px)}}
+
+/* ---------- overlay scrollbar: appears while scrolling (.on) or when the
+   pointer nears the right edge, fades after; the thumb widens under the
+   pointer and while dragged. The bar is the thumb's track (2px short of
+   each end); its hover backdrop (::before) runs the pane's full height so
+   the pane's rounded corners shape it */
+.tv-bar{position:absolute;top:2px;right:var(--tv-aside,0px);bottom:2px;z-index:4;width:14px;display:none;opacity:0;cursor:default;
+  transition:opacity .35s var(--ease)}
+.tv-bar::before{content:"";position:absolute;top:-2px;right:0;bottom:-2px;left:0;transition:background .15s var(--ease)}
+.tv-bar.has{display:block}
+.tv-bar.on,.tv-bar:hover,.tv-bar.drag{opacity:1;transition:opacity .12s var(--ease)}
+.tv-bar:hover::before,.tv-bar.drag::before{background:var(--l1);box-shadow:inset 1px 0 0 var(--l1)}
+.tv-thumb{position:absolute;right:3px;width:6px;min-height:28px;border-radius:999px;background:var(--ink3);
+  transition:width .15s var(--ease),right .15s var(--ease),background .15s var(--ease)}
+.tv-bar:hover .tv-thumb,.tv-bar.drag .tv-thumb{right:3px;width:8px;background:var(--ink2)}
+/* rubber band: the cells spring back to rest after an overscroll */
+.tv-grid.settle{transition:transform .45s var(--out)}
+
+/* ---------- copy feedback: the copied cells flash and a chip rises from
+   them, both from the frame of the copy (.a/.b alternate to restart) */
+.tv-flashes{position:absolute;inset:0;z-index:1;pointer-events:none}
+.tv-flash{position:absolute;border-radius:3px;opacity:0}
+.tv-flashes.on.a .tv-flash{animation:tvFlashA .7s var(--out) forwards}
+.tv-flashes.on.b .tv-flash{animation:tvFlashB .7s var(--out) forwards}
+@keyframes tvFlashA{0%{opacity:1;background:rgba(var(--accent-rgb),.42);box-shadow:0 0 0 2px rgba(var(--accent-rgb),.55)}100%{opacity:0;background:rgba(var(--accent-rgb),0);box-shadow:0 0 0 6px rgba(var(--accent-rgb),0)}}
+@keyframes tvFlashB{0%{opacity:1;background:rgba(var(--accent-rgb),.42);box-shadow:0 0 0 2px rgba(var(--accent-rgb),.55)}100%{opacity:0;background:rgba(var(--accent-rgb),0);box-shadow:0 0 0 6px rgba(var(--accent-rgb),0)}}
+.tv-copied{position:absolute;z-index:5;display:none;align-items:center;gap:5px;height:22px;padding:0 9px 0 7px;border-radius:999px;
+  font:500 11.5px/1 var(--sans);letter-spacing:-.003em;white-space:nowrap;color:#fff;background:var(--accent);pointer-events:none;
+  box-shadow:0 6px 18px -6px rgba(var(--accent-rgb),.6),inset 0 1px 0 rgba(255,255,255,.25)}
+.tv-copied .ico{width:12px;height:12px;stroke-width:1.8}
+.tv-copied.on{display:inline-flex}
+.tv-copied.on.a{animation:tvCopiedA .95s var(--out) forwards}
+.tv-copied.on.b{animation:tvCopiedB .95s var(--out) forwards}
+@keyframes tvCopiedA{0%{opacity:.7;transform:translateY(5px) scale(.92)}14%{opacity:1;transform:translateY(0) scale(1)}72%{opacity:1;transform:translateY(-3px)}100%{opacity:0;transform:translateY(-9px)}}
+@keyframes tvCopiedB{0%{opacity:.7;transform:translateY(5px) scale(.92)}14%{opacity:1;transform:translateY(0) scale(1)}72%{opacity:1;transform:translateY(-3px)}100%{opacity:0;transform:translateY(-9px)}}
+
+/* ---------- native prompt bars (prompt.rs): a shell prompt's information
+   line as chips over its row, left and right sides; a past prompt's bar is a
+   quiet divider between commands. Chip text is the grid's font at the grid's
+   size: the fit counts a shortened directory's characters at the cell width.
+   .measure lays a bar out whole while the grid measures it; .cut drops a
+   right-hand segment that doesn't fit. Tones set --pb-tone */
+.tv-pbars{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.tv-pb{position:absolute;left:0;display:flex;align-items:center;height:var(--tv-lh,17px);overflow:hidden;white-space:pre}
+.tv-pb.gone{display:none}
+.tv.covered .tv-pbars{visibility:hidden}
+.tv-pb-l,.tv-pb-r{display:flex;align-items:center;gap:6px}
+.tv-pb-l{flex:0 1 auto;min-width:0;overflow:hidden}
+.tv-pb-r{flex:none}
+/* the air between the sides: at most the three cells prompt.rs keeps */
+.tv-pb-rule{flex:1 1 0;min-width:16px}
+.tv-pb.measure .tv-pb-l,.tv-pb.measure .tv-pb-chip{flex:none;overflow:visible}
+.tv-pb-chip{position:relative;display:flex;align-items:center;gap:5px;flex:0 1 auto;min-width:0;height:calc(var(--tv-lh,17px) - 2px);padding:0 7px;
+  border-radius:6px;overflow:hidden;color:var(--t2);background:var(--l1);--pb-tone:var(--t3)}
+.tv-pb-chip.cut{display:none}
+.tv-pb-chip .ico{flex:none;width:12px;height:12px;color:var(--pb-tone)}
+.tv-pb-chip .ico.lock{width:11px;height:11px;margin-left:-1px;color:var(--t3)}
+.tv-pb-t{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* a row too narrow even for the shortened directory clips git first */
+.tv-pb-chip.k-dir{flex-shrink:0}
+.tv-pb-t .sp{margin-left:.6em}
+.tv-pb-chip.t-accent,.tv-pb-chip.t-info{--pb-tone:var(--accent)}
+.tv-pb-chip.t-success{--pb-tone:var(--ok)}
+.tv-pb-chip.t-warning{--pb-tone:var(--warn)}
+.tv-pb-chip.t-error{--pb-tone:var(--bad)}
+.tv-pb-chip.t-pending,.tv-pb-chip.t-muted{--pb-tone:var(--t4);color:var(--t3)}
+.tv-pb-chip.t-accent,.tv-pb-chip.t-info,.tv-pb-chip.t-success,.tv-pb-chip.t-warning,.tv-pb-chip.t-error{color:var(--pb-tone);background:none}
+.tv-pb-chip.t-accent::before,.tv-pb-chip.t-info::before,.tv-pb-chip.t-success::before,.tv-pb-chip.t-warning::before,.tv-pb-chip.t-error::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;background:var(--pb-tone);opacity:.1}
+.tv-pb-chip.t-pending .tv-pb-t{animation:tvPbWait 1.4s var(--ease) infinite}
+@keyframes tvPbWait{50%{opacity:.45}}
+/* the time of day is a fact, not a chip */
+.tv-pb-chip.k-time{padding:0 2px;background:none;color:var(--t3)}
+/* spans: a directory reads dim up to its anchor; git counts carry their meaning */
+.tv-pb .s-path{color:var(--t3)}
+.tv-pb .s-anchor,.tv-pb .s-branch{color:var(--t1)}
+.tv-pb .s-strong{font-weight:700}
+.tv-pb .s-tag,.tv-pb .s-commit,.tv-pb .s-ahead,.tv-pb .s-behind{color:var(--t2)}
+.tv-pb .s-stash,.tv-pb .s-untracked,.tv-pb .s-muted{color:var(--t3)}
+.tv-pb .s-staged{color:var(--ok)}
+.tv-pb .s-modified{color:var(--warn)}
+.tv-pb .s-conflicted,.tv-pb .s-action,.tv-pb .s-error{color:var(--bad)}
+.tv-pb .s-num{font-variant-numeric:tabular-nums}
+/* a past prompt: a hairline divider carrying the facts, dim, no fills */
+.tv-pb.past .tv-pb-l,.tv-pb.past .tv-pb-r{gap:12px}
+.tv-pb.past .tv-pb-rule{min-width:0;height:1px;margin:0 10px;background:var(--l2)}
+.tv-pb.past .tv-pb-chip{padding:0;gap:4px;background:none;color:var(--t4);--pb-tone:var(--t4)}
+.tv-pb.past .tv-pb-chip::before{display:none}
+.tv-pb.past .tv-pb-chip .ico{width:11px;height:11px}
+.tv-pb.past .s-path,.tv-pb.past .s-branch,.tv-pb.past .s-tag,.tv-pb.past .s-commit,.tv-pb.past .s-ahead,.tv-pb.past .s-behind,
+.tv-pb.past .s-stash,.tv-pb.past .s-untracked,.tv-pb.past .s-staged,.tv-pb.past .s-modified{color:var(--t4)}
+.tv-pb.past .s-anchor{color:var(--t3);font-weight:400}
+.tv-pb.past .tv-pb-chip.t-error{color:var(--bad);--pb-tone:var(--bad)}
+
+/* ---------- the find's current match, over the other marks */
+:root{--tv-hit:rgba(245,177,61,.78)}
+[data-theme=dark]{--tv-hit:rgba(245,177,61,.6)}
+/* reduced motion: the copy feedback holds still for its moment instead */
+@media (prefers-reduced-motion:reduce){
+  .tv-copied.on{animation:none!important;opacity:1}
+  .tv-flashes.on .tv-flash{animation:none!important;opacity:1;background:rgba(var(--accent-rgb),.28)}
+}

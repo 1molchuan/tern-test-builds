@@ -4,36 +4,45 @@
 //! brackets), resolving links when their `]` arrives and emphasis with the
 //! CommonMark "process emphasis" algorithm over a linked delimiter stack. The
 //! flat entry list is then folded into the node tree.
+//!
+//! A mapped parse ([`parse_mapped`]) also records, per entry, its range of
+//! the leaf text and how it renders ([`Hint`]); folding then emits the
+//! leaf's runs in text coordinates, with the marks of the elements open
+//! around each piece. Bytes no entry covers (trimmed spaces, indentation,
+//! dropped tags) are hidden syntax.
 
-use std::{borrow::Cow, cell::OnceCell};
+use std::{borrow::Cow, cell::OnceCell, ops::Range};
 
 use stencil_color::Rgba8;
 
 use crate::{
 	Inline,
-	content::Content,
+	content::{Content, TextRuns},
 	entity, is_artifact_path,
 	link::{self, Refs, Target},
+	map::{AtomKind, Marks, RunKind},
 	math, tag,
 };
 
 /// Parses a leaf's inline content.
-pub fn parse<'a>(content: &Content<'a>, refs: &Refs<'a>) -> Vec<Inline<'a>> {
-	let mut scanner = Scanner {
-		content,
-		s: content.as_str(),
-		refs,
-		entries: Vec::new(),
-		delims: Vec::new(),
-		top: None,
-		brackets: Vec::new(),
-		pending: 0,
-		ticks: Ticks::default(),
-		last: Last::default(),
-	};
+pub fn parse<'a>(content: &Content<'a>, refs: &Refs<'a, '_>) -> Vec<Inline<'a>> {
+	let mut scanner = Scanner::new(content, refs, false);
 	scanner.scan();
 	scanner.process_emphasis(0);
-	scanner.build()
+	scanner.build(None)
+}
+
+/// Parses a leaf's inline content, appending its runs (in text coordinates,
+/// sorted) to `runs`.
+pub fn parse_mapped<'a>(
+	content: &Content<'a>,
+	refs: &Refs<'a, '_>,
+	runs: &mut TextRuns,
+) -> Vec<Inline<'a>> {
+	let mut scanner = Scanner::new(content, refs, true);
+	scanner.scan();
+	scanner.process_emphasis(0);
+	scanner.build(Some(runs))
 }
 
 /// The plain text of `nodes` (text, code, math and link content; raw HTML
@@ -235,6 +244,41 @@ enum Entry<'a> {
 	Close,
 }
 
+/// How an entry renders, for a mapped parse.
+#[derive(Clone, Debug)]
+enum Hint {
+	/// Text drawn as written.
+	Text,
+	/// A backslash escape.
+	Escape,
+	/// A character reference.
+	Entity,
+	/// A soft line break.
+	Soft,
+	/// A hard break over this range (the entry's range may run on over the
+	/// next line's indentation).
+	Hard(Range<usize>),
+	/// One atom.
+	Atom(AtomKind),
+	/// A code span or `<code>` element: markers around `body`, whose escapes
+	/// and references are decoded when `decode`.
+	Code {
+		/// The code text's range.
+		body:   Range<usize>,
+		/// `<code>`: escapes and references decode.
+		decode: bool,
+	},
+	/// An angle autolink: markers around `body`, drawn as a link when `link`.
+	Auto {
+		/// The address's range.
+		body: Range<usize>,
+		/// The scheme is allowed (a link).
+		link: bool,
+	},
+	/// Delimiters, brackets and bare links: mapped from the entry itself.
+	Syntax,
+}
+
 /// A delimiter-stack entry (a run that can open or close).
 #[derive(Debug)]
 struct Delim {
@@ -288,9 +332,11 @@ struct Scanner<'s, 'a> {
 	/// Its text.
 	s:        &'s str,
 	/// Link reference definitions.
-	refs:     &'s Refs<'a>,
+	refs:     &'s Refs<'a, 's>,
 	/// Scanned entries.
 	entries:  Vec<Entry<'a>>,
+	/// Per entry, its text range and rendering (mapped parses only).
+	hints:    Option<Vec<(Range<usize>, Hint)>>,
 	/// Delimiters (index = id, in source order).
 	delims:   Vec<Delim>,
 	/// Top of the delimiter stack.
@@ -330,7 +376,32 @@ fn occurs_from(cell: &OnceCell<Option<usize>>, s: &str, needle: &str, from: usiz
 		.is_some_and(|at| at >= from)
 }
 
-impl<'a> Scanner<'_, 'a> {
+impl<'s, 'a> Scanner<'s, 'a> {
+	/// A scanner over `content`, recording hints when `mapped`.
+	fn new(content: &'s Content<'a>, refs: &'s Refs<'a, 's>, mapped: bool) -> Self {
+		Self {
+			content,
+			s: content.as_str(),
+			refs,
+			entries: Vec::new(),
+			hints: mapped.then(Vec::new),
+			delims: Vec::new(),
+			top: None,
+			brackets: Vec::new(),
+			pending: 0,
+			ticks: Ticks::default(),
+			last: Last::default(),
+		}
+	}
+
+	/// Appends an entry covering `range` of the text.
+	fn push(&mut self, entry: Entry<'a>, range: Range<usize>, hint: Hint) {
+		self.entries.push(entry);
+		if let Some(hints) = &mut self.hints {
+			hints.push((range, hint));
+		}
+	}
+
 	/// Scans the whole text into entries.
 	fn scan(&mut self) {
 		let b = self.s.as_bytes();
@@ -366,15 +437,15 @@ impl<'a> Scanner<'_, 'a> {
 		}
 		if end > self.pending {
 			let text = self.content.cow(self.pending..end);
-			self.entries.push(Entry::Node(Inline::Text(text)));
+			self.push(Entry::Node(Inline::Text(text)), self.pending..end, Hint::Text);
 		}
 	}
 
-	/// Emits the pending text before `start`, then `entry`; the text resumes
-	/// at `end`.
-	fn emit(&mut self, start: usize, end: usize, entry: Entry<'a>) -> usize {
+	/// Emits the pending text before `start`, then `entry` (rendering as
+	/// `hint`); the text resumes at `end`.
+	fn emit(&mut self, start: usize, end: usize, entry: Entry<'a>, hint: Hint) -> usize {
 		self.flush(start, false);
-		self.entries.push(entry);
+		self.push(entry, start..end, hint);
 		self.pending = end;
 		end
 	}
@@ -392,11 +463,15 @@ impl<'a> Scanner<'_, 'a> {
 		let b = self.s.as_bytes();
 		let hard = pos >= 2 && b[pos - 1] == b' ' && b[pos - 2] == b' ';
 		self.flush(pos, true);
-		self.entries.push(Entry::Node(if hard {
-			Inline::Break
+		if hard {
+			let mut spaces = pos;
+			while spaces > self.pending && matches!(b[spaces - 1], b' ' | b'\t') {
+				spaces -= 1;
+			}
+			self.push(Entry::Node(Inline::Break), pos..pos + 1, Hint::Hard(spaces..pos + 1));
 		} else {
-			Inline::SoftBreak
-		}));
+			self.push(Entry::Node(Inline::SoftBreak), pos..pos + 1, Hint::Soft);
+		}
 		self.pending = self.skip_indent(pos + 1);
 		self.pending
 	}
@@ -413,11 +488,11 @@ impl<'a> Scanner<'_, 'a> {
 		match next {
 			Some(b'\n') => {
 				let end = self.skip_indent(pos + 2);
-				self.emit(pos, end, Entry::Node(Inline::Break))
+				self.emit(pos, end, Entry::Node(Inline::Break), Hint::Hard(pos..pos + 2))
 			},
 			Some(c) if c.is_ascii_punctuation() => {
 				let text = self.content.cow(pos + 1..pos + 2);
-				self.emit(pos, pos + 2, Entry::Node(Inline::Text(text)))
+				self.emit(pos, pos + 2, Entry::Node(Inline::Text(text)), Hint::Escape)
 			},
 			_ => pos + 1,
 		}
@@ -438,7 +513,8 @@ impl<'a> Scanner<'_, 'a> {
 		}
 		let span = math::span_at(self.s, pos)?;
 		let tex = self.content.cow(span.body);
-		Some(self.emit(pos, span.end, Entry::Node(Inline::Math { tex, display: span.display })))
+		let node = Entry::Node(Inline::Math { tex, display: span.display });
+		Some(self.emit(pos, span.end, node, Hint::Atom(AtomKind::Math)))
 	}
 
 	/// `$`: a math span, or a literal dollar.
@@ -489,9 +565,9 @@ impl<'a> Scanner<'_, 'a> {
 		let text = if raw.contains('\n') {
 			Cow::Owned(raw.replace('\n', " "))
 		} else {
-			self.content.cow(body)
+			self.content.cow(body.clone())
 		};
-		self.emit(pos, close + len, Entry::Node(code(text)))
+		self.emit(pos, close + len, Entry::Node(code(text)), Hint::Code { body, decode: false })
 	}
 
 	/// A `*`, `_` or `~` run: a delimiter when it can open or close,
@@ -532,7 +608,7 @@ impl<'a> Scanner<'_, 'a> {
 			closes: Vec::new(),
 			opens: Vec::new(),
 		};
-		self.emit(pos, end, Entry::Run(run));
+		self.emit(pos, end, Entry::Run(run), Hint::Syntax);
 		let id = self.delims.len();
 		if let Some(top) = self.top {
 			self.delims[top].next = Some(id);
@@ -554,7 +630,8 @@ impl<'a> Scanner<'_, 'a> {
 	/// `[` (`width` 1) or `![` (`width` 2).
 	fn open_bracket(&mut self, pos: usize, width: usize) -> usize {
 		let image = width == 2;
-		self.emit(pos, pos + width, Entry::Open(Open { image, start: pos, target: None }));
+		let open = Entry::Open(Open { image, start: pos, target: None });
+		self.emit(pos, pos + width, open, Hint::Syntax);
 		self.brackets.push(Bracket {
 			entry: self.entries.len() - 1,
 			image,
@@ -585,7 +662,7 @@ impl<'a> Scanner<'_, 'a> {
 		if let Entry::Open(open) = &mut self.entries[bracket.entry] {
 			open.target = Some(target);
 		}
-		self.entries.push(Entry::Close);
+		self.push(Entry::Close, pos..end, Hint::Syntax);
 		self.pending = end;
 		if !bracket.image {
 			for b in &mut self.brackets {
@@ -625,17 +702,14 @@ impl<'a> Scanner<'_, 'a> {
 	fn reference_target(&self, text: usize, close: usize) -> Option<(Target<'a>, usize)> {
 		let at = close + 1;
 		if let Some((label, end)) = link::label(self.s, at) {
-			return self.refs.get(&self.s[label]).map(|t| (t.clone(), end));
+			return self.refs.get(&self.s[label]).map(|t| (t, end));
 		}
 		let end = if self.s[at..].starts_with("[]") {
 			at + 2
 		} else {
 			at
 		};
-		self
-			.refs
-			.get(&self.s[text..close])
-			.map(|t| (t.clone(), end))
+		self.refs.get(&self.s[text..close]).map(|t| (t, end))
 	}
 
 	/// `<`: autolink, raw HTML (with omp's `<br>` / `<code>` / `<span>`
@@ -650,7 +724,8 @@ impl<'a> Scanner<'_, 'a> {
 			&& let Some(len) = tag::comment_len(rest)
 		{
 			let raw = self.content.cow(pos..pos + len);
-			return self.emit(pos, pos + len, Entry::Node(Inline::Html(raw)));
+			let node = Entry::Node(Inline::Html(raw));
+			return self.emit(pos, pos + len, node, Hint::Atom(AtomKind::Html));
 		}
 		if !occurs_from(&self.last.gt, self.s, ">", pos) {
 			return pos + 1;
@@ -662,7 +737,7 @@ impl<'a> Scanner<'_, 'a> {
 		let name = tag::tag_name(raw);
 		let end = pos + len;
 		if name.eq_ignore_ascii_case("br") {
-			return self.emit(pos, end, Entry::Node(Inline::Break));
+			return self.emit(pos, end, Entry::Node(Inline::Break), Hint::Hard(pos..end));
 		}
 		if name.eq_ignore_ascii_case("span") || name.eq_ignore_ascii_case("text") {
 			self.flush(pos, false);
@@ -684,10 +759,11 @@ impl<'a> Scanner<'_, 'a> {
 			} else {
 				text
 			};
-			return self.emit(pos, after, Entry::Node(code(text)));
+			let hint = Hint::Code { body: end..close, decode: true };
+			return self.emit(pos, after, Entry::Node(code(text)), hint);
 		}
 		let raw = self.content.cow(pos..end);
-		self.emit(pos, end, Entry::Node(Inline::Html(raw)))
+		self.emit(pos, end, Entry::Node(Inline::Html(raw)), Hint::Atom(AtomKind::Html))
 	}
 
 	/// The first `</code>` at or after `from`: its offset and the offset past
@@ -725,7 +801,8 @@ impl<'a> Scanner<'_, 'a> {
 			let close = start + scheme + 1 + len;
 			if b.get(close) == Some(&b'>') {
 				let text = self.content.cow(start..close);
-				let entry = if allowed(&text) {
+				let link = allowed(&text);
+				let entry = if link {
 					Inline::Link {
 						content:  vec![Inline::Text(text.clone())],
 						href:     text,
@@ -735,7 +812,8 @@ impl<'a> Scanner<'_, 'a> {
 				} else {
 					Inline::Text(text)
 				};
-				return Some(self.emit(pos, close + 1, Entry::Node(entry)));
+				let hint = Hint::Auto { body: start..close, link };
+				return Some(self.emit(pos, close + 1, Entry::Node(entry), hint));
 			}
 		}
 		let close = start + self.email_len(start)?;
@@ -746,7 +824,8 @@ impl<'a> Scanner<'_, 'a> {
 		let href = Cow::Owned(format!("mailto:{text}"));
 		let entry =
 			Inline::Link { content: vec![Inline::Text(text)], href, title: None, internal: false };
-		Some(self.emit(pos, close + 1, Entry::Node(entry)))
+		let hint = Hint::Auto { body: start..close, link: true };
+		Some(self.emit(pos, close + 1, Entry::Node(entry), hint))
 	}
 
 	/// Length of the CommonMark autolink email address at `at`.
@@ -781,7 +860,9 @@ impl<'a> Scanner<'_, 'a> {
 	/// `&`: a character reference, or a literal ampersand.
 	fn entity(&mut self, pos: usize) -> usize {
 		match entity::decode(&self.s[pos..]) {
-			Some((text, len)) => self.emit(pos, pos + len, Entry::Node(Inline::Text(text))),
+			Some((text, len)) => {
+				self.emit(pos, pos + len, Entry::Node(Inline::Text(text)), Hint::Entity)
+			},
 			None => pos + 1,
 		}
 	}
@@ -813,7 +894,8 @@ impl<'a> Scanner<'_, 'a> {
 		}
 		match (hex_color(hex), self.content.slice(pos..end)) {
 			(Some(color), Some(text)) => {
-				self.emit(pos, end, Entry::Node(Inline::Swatch { color, text }))
+				let node = Entry::Node(Inline::Swatch { color, text });
+				self.emit(pos, end, node, Hint::Atom(AtomKind::Swatch))
 			},
 			_ => pos + 1,
 		}
@@ -899,12 +981,12 @@ impl<'a> Scanner<'_, 'a> {
 		} else {
 			text.clone()
 		};
-		let entry = if allowed(&href) {
-			Entry::Bare { text, href }
+		let (entry, hint) = if allowed(&href) {
+			(Entry::Bare { text, href }, Hint::Syntax)
 		} else {
-			Entry::Node(Inline::Text(text))
+			(Entry::Node(Inline::Text(text)), Hint::Text)
 		};
-		Some(self.emit(pos, pos + end, entry))
+		Some(self.emit(pos, pos + end, entry, hint))
 	}
 
 	/// A GFM bare email address `local@domain.tld` starting a word.
@@ -931,7 +1013,7 @@ impl<'a> Scanner<'_, 'a> {
 		}
 		let text = self.content.cow(pos..end);
 		let href = Cow::Owned(format!("mailto:{text}"));
-		Some(self.emit(pos, end, Entry::Bare { text, href }))
+		Some(self.emit(pos, end, Entry::Bare { text, href }, Hint::Syntax))
 	}
 
 	/// Removes delimiter `id` from the stack.
@@ -1034,11 +1116,19 @@ impl<'a> Scanner<'_, 'a> {
 		}
 	}
 
-	/// Folds the entries into the node tree.
-	fn build(self) -> Vec<Inline<'a>> {
+	/// Folds the entries into the node tree, emitting the runs into `runs`
+	/// for a mapped parse.
+	fn build(self, runs: Option<&mut TextRuns>) -> Vec<Inline<'a>> {
 		let content = self.content;
+		let s = self.s;
 		let mut tree = Tree::default();
+		let mut emit = runs.map(|out| Emit { out, frames: Vec::new(), image: None });
+		let mut hints = self.hints.unwrap_or_default().into_iter();
 		for entry in self.entries {
+			let hint = hints.next();
+			if let (Some(emit), Some((range, hint))) = (&mut emit, hint) {
+				emit.entry(s, &entry, range, hint, tree.links);
+			}
 			match entry {
 				Entry::Node(node) => tree.push(node),
 				Entry::Bare { text, href } if tree.links == 0 => tree.push(Inline::Link {
@@ -1076,6 +1166,195 @@ impl<'a> Scanner<'_, 'a> {
 			tree.close();
 		}
 		tree.root
+	}
+}
+
+impl Emph {
+	/// The construct's mark.
+	const fn mark(self) -> Marks {
+		match self {
+			Self::Em => Marks::EM,
+			Self::Strong => Marks::STRONG,
+			Self::Del => Marks::DEL,
+		}
+	}
+
+	/// Delimiter characters one side of the construct takes.
+	const fn width(self) -> usize {
+		match self {
+			Self::Em => 1,
+			Self::Strong | Self::Del => 2,
+		}
+	}
+}
+
+/// Emits a mapped parse's runs while the entries fold, tracking the
+/// elements open around each piece (mirroring [`Tree`]'s stack).
+struct Emit<'r> {
+	/// The leaf's runs.
+	out:    &'r mut TextRuns,
+	/// Per open element: the marks inside it, and its opening delimiter's
+	/// run with its mark when it forms a pair.
+	frames: Vec<(Marks, Option<(usize, Marks)>)>,
+	/// The outermost open image: its frame depth and text start (an image
+	/// is one atom, so nothing inside it is emitted).
+	image:  Option<(usize, usize)>,
+}
+
+impl Emit<'_> {
+	/// The marks at the current position.
+	fn marks(&self) -> Marks {
+		self.frames.last().map_or(Marks::NONE, |f| f.0)
+	}
+
+	/// Appends a run (none inside an image or when empty); returns its index.
+	fn put(&mut self, range: Range<usize>, kind: RunKind) -> Option<usize> {
+		(self.image.is_none() && !range.is_empty()).then(|| self.out.push(range, kind))
+	}
+
+	/// Records a pair of delimiter runs.
+	fn pair(&mut self, open: Option<usize>, close: Option<usize>, mark: Marks) {
+		if let (Some(open), Some(close)) = (open, close) {
+			self.out.pairs.push((open, close, mark));
+		}
+	}
+
+	/// Opens an element whose content carries `mark` (added to the marks
+	/// around it); `marker` is its opening delimiter run when it pairs.
+	fn open(&mut self, mark: Marks, marker: Option<usize>, pairs: bool) {
+		let inner = self.marks() | mark;
+		let own = marker.filter(|_| pairs).map(|m| (m, mark));
+		self.frames.push((inner, own));
+	}
+
+	/// Closes the innermost element; `closer` is its closing delimiter run.
+	fn close(&mut self, closer: Option<usize>) {
+		if let Some((_, Some((open, mark)))) = self.frames.pop() {
+			self.pair(Some(open), closer, mark);
+		}
+	}
+
+	/// Code text runs over `body`: text, line endings as soft breaks, and
+	/// for `<code>` (`decode`) escapes and references as their own runs
+	/// (mirroring [`link::unescape`]).
+	fn code(&mut self, s: &str, body: Range<usize>, marks: Marks, decode: bool) {
+		let b = s.as_bytes();
+		let mut i = body.start;
+		let mut plain = i;
+		while i < body.end {
+			let special = match b[i] {
+				b'\n' => Some((1, RunKind::SoftBreak)),
+				b'\\' if decode && i + 1 < body.end && b[i + 1].is_ascii_punctuation() => {
+					Some((2, RunKind::Escape))
+				},
+				b'&' if decode => {
+					entity::decode(&s[i..body.end]).map(|(_, len)| (len, RunKind::Entity))
+				},
+				_ => None,
+			};
+			match special {
+				Some((len, kind)) => {
+					self.put(plain..i, RunKind::Text(marks));
+					self.put(i..i + len, kind);
+					i += len;
+					plain = i;
+				},
+				None => i += 1,
+			}
+		}
+		self.put(plain..body.end, RunKind::Text(marks));
+	}
+
+	/// Emits the runs of one entry covering `range` and rendering as `hint`;
+	/// `links` is the number of links open around it.
+	fn entry(&mut self, s: &str, entry: &Entry<'_>, range: Range<usize>, hint: Hint, links: usize) {
+		let marks = self.marks();
+		match (entry, hint) {
+			(_, Hint::Text) => {
+				self.put(range, RunKind::Text(marks));
+			},
+			(_, Hint::Escape) => {
+				self.put(range, RunKind::Escape);
+			},
+			(_, Hint::Entity) => {
+				self.put(range, RunKind::Entity);
+			},
+			(_, Hint::Soft) => {
+				self.put(range, RunKind::SoftBreak);
+			},
+			(_, Hint::Hard(range)) => {
+				self.put(range, RunKind::Break);
+			},
+			(_, Hint::Atom(kind)) => {
+				self.put(range, RunKind::Atom(kind));
+			},
+			(_, Hint::Code { body, decode }) => {
+				let open = self.put(range.start..body.start, RunKind::Marker);
+				self.code(s, body.clone(), marks | Marks::CODE, decode);
+				let close = self.put(body.end..range.end, RunKind::Marker);
+				self.pair(open, close, Marks::CODE);
+			},
+			(_, Hint::Auto { body, link }) => {
+				let open = self.put(range.start..body.start, RunKind::Marker);
+				let inner = if link { marks | Marks::LINK } else { marks };
+				self.put(body.clone(), RunKind::Text(inner));
+				let close = self.put(body.end..range.end, RunKind::Marker);
+				if link {
+					self.pair(open, close, Marks::LINK);
+				}
+			},
+			(Entry::Bare { .. }, Hint::Syntax) => {
+				let inner = if links == 0 {
+					marks | Marks::LINK
+				} else {
+					marks
+				};
+				self.put(range, RunKind::Text(inner));
+			},
+			(Entry::Run(run), Hint::Syntax) => {
+				let mut at = run.start;
+				for &emph in &run.closes {
+					let close = self.put(at..at + emph.width(), RunKind::Marker);
+					self.close(close);
+					at += emph.width();
+				}
+				let end = run.start + run.len - run.from_right;
+				self.put(at..end, RunKind::Text(self.marks()));
+				at = end;
+				for &emph in run.opens.iter().rev() {
+					let open = self.put(at..at + emph.width(), RunKind::Marker);
+					self.open(emph.mark(), open, true);
+					at += emph.width();
+				}
+			},
+			(Entry::Open(Open { image: true, target: Some(_), start }), Hint::Syntax) => {
+				if self.image.is_none() {
+					self.image = Some((self.frames.len(), *start));
+				}
+				self.open(Marks::NONE, None, false);
+			},
+			(Entry::Open(Open { image: false, target: Some(target), .. }), Hint::Syntax) => {
+				let open = self.put(range, RunKind::Marker);
+				let link = allowed(&target.href);
+				let mark = if link { Marks::LINK } else { Marks::NONE };
+				self.open(mark, open, link);
+			},
+			(Entry::Open(Open { target: None, .. }), Hint::Syntax) => {
+				self.put(range, RunKind::Text(marks));
+			},
+			(Entry::Close, Hint::Syntax) => match self.image {
+				Some((depth, start)) if depth + 1 == self.frames.len() => {
+					self.frames.pop();
+					self.image = None;
+					self.put(start..range.end, RunKind::Atom(AtomKind::Image));
+				},
+				_ => {
+					let close = self.put(range, RunKind::Marker);
+					self.close(close);
+				},
+			},
+			(Entry::Node(_), Hint::Syntax) => unreachable!("nodes carry their own hint"),
+		}
 	}
 }
 

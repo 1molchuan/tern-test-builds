@@ -482,7 +482,7 @@ fn mount_row(
 				<div class="ki-row ki-file" class:on={active} class:dim={change.is_none()}
 					class:conflict={change == Some(Change::Conflicted)} style={top} title={title}>
 					if *kind == ListKind::Unstaged {
-						<button ref=cb class="ki-cb" class:on={checked} aria-label="Select file"><i:check/></button>
+						<button ref=cb class="ki-cb" class:on={checked} aria-label="Select file" title="Select file"><i:check/></button>
 					}
 					<span ref=st class="ki-st"/>
 					<span class="ki-path">

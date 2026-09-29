@@ -1,0 +1,35 @@
+[package]
+name = "stencil-editor"
+description = "File views on stencil-ui: the painted code view, hex view, image view, editorial Markdown editor and the file view that hosts them."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+memchr.workspace = true
+parking_lot.workspace = true
+rustc-hash.workspace = true
+smallvec.workspace = true
+stencil-color.workspace = true
+stencil-diff.workspace = true
+stencil-gfx.workspace = true
+stencil-icons.workspace = true
+stencil-image.workspace = true
+stencil-kit.workspace = true
+stencil-markdown.workspace = true
+stencil-math.workspace = true
+stencil-text.workspace = true
+stencil-textbuf.workspace = true
+stencil-ui.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+web-time.workspace = true
+
+[dev-dependencies]
+gif.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

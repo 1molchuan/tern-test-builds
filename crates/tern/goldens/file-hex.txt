@@ -1,0 +1,4 @@
+# A binary with NULs opens in the hex view: offsets, bytes and the ASCII column.
+ready
+file open blob.bin split
+shot file-hex

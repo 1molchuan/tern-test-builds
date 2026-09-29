@@ -1,0 +1,374 @@
+//! The view against real surfaces: documents arrive as TSP bytes through a
+//! `stencil-term` screen and are drawn into a `stencil-ui` document.
+
+use serde_json::{Value, json};
+use stencil_surface::{Chat, Env, Hosts, Output, View};
+use stencil_term::{Config, Screen};
+use stencil_ui::{HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Tag, Ui};
+
+struct App {
+	ui: Ui<Self>,
+}
+
+impl HasUi for App {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
+/// A pane: the app, its screen and view.
+struct Pane {
+	app:    App,
+	screen: Screen,
+	view:   View,
+	seq:    u64,
+	/// The chat style synced with.
+	chat:   Chat,
+}
+
+impl Pane {
+	fn new() -> Self {
+		let mut app = App { ui: Ui::new() };
+		let ui = &mut app.ui;
+		stencil_kit::install(ui);
+		stencil_surface::add_sheets(ui);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		let body = ui.body();
+		let host = |ui: &mut Ui<App>| {
+			let el = ui.create(Tag::Div);
+			ui.append(body, el);
+			el
+		};
+		let hosts = Hosts { main: host(ui), dock: host(ui), layer: host(ui) };
+		let view = View::mount(ui, hosts);
+		let mut screen = Screen::with_config(100, 30, Config { surfaces: true, ..Config::default() });
+		screen.feed(&apc("o", &json!({"id": "s1", "mode": "inline"})));
+		Self { app, screen, view, seq: 0, chat: Chat::Reader }
+	}
+
+	/// Applies `ops` as one frame.
+	fn frame(&mut self, ops: Value) {
+		self.seq += 1;
+		self
+			.screen
+			.feed(&apc("f", &json!({"sf": "s1", "s": self.seq, "ops": ops})));
+	}
+
+	/// Syncs with `viewport` over main; returns whether the DOM changed.
+	fn sync(&mut self, viewport: Option<(f32, f32)>) -> bool {
+		let surface = self.screen.surfaces().live().expect("live surface");
+		let env = Env {
+			surfaces: self.screen.surfaces(),
+			dark: false,
+			reduce_motion: false,
+			program_colors: false,
+			font: 12.0,
+			cell: (7.2, 17.0),
+			now: 0.0,
+			viewport,
+			visible: true,
+			sized_headings: false,
+			split_diffs: false,
+			fold_work: false,
+			chat: self.chat,
+		};
+		let changed = self.view.sync(&mut self.app.ui, surface, &env);
+		self.app.ui.update(0.0);
+		changed
+	}
+
+	/// Elements with `data-id` = `id`.
+	fn el(&self, id: &str) -> Option<NodeId> {
+		self.app.ui.nodes.iter().find_map(|(nid, node)| {
+			let attached = self.app.ui.is_attached(nid);
+			(attached
+				&& node
+					.attr("data-id".into())
+					.and_then(|v| v.text())
+					.is_some_and(|v| v == id))
+			.then_some(nid)
+		})
+	}
+
+	/// The text of `el`'s child with class `class`.
+	fn child_text(&self, el: NodeId, class: &str) -> String {
+		let ui = &self.app.ui;
+		let kid = ui
+			.children(el)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, class))
+			.expect("child drawn");
+		ui.text_content(kid)
+	}
+
+	fn click(&mut self, el: NodeId) {
+		let r = self.app.ui.rect(el);
+		let (x, y) = (r.x + 4.0, r.y + r.h / 2.0);
+		let pointer = Pointer::default();
+		let mods = Modifiers::default();
+		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerDown {
+			x,
+			y,
+			button: PointerButton::Primary,
+			clicks: 1,
+			pointer,
+			mods,
+		});
+		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerUp {
+			x,
+			y,
+			button: PointerButton::Primary,
+			pointer,
+			mods,
+		});
+	}
+}
+
+fn apc(verb: &str, body: &Value) -> Vec<u8> {
+	format!("\x1b_tsp;{verb};{body}\x1b\\").into_bytes()
+}
+
+#[test]
+fn stylesheets_parse() {
+	stencil_surface::add_sheets(&mut Ui::<()>::new());
+}
+
+#[test]
+fn a_text_change_patches_its_node_and_leaves_siblings_alone() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "a", "k": "text", "p": {"text": "first"}},
+		{"id": "b", "k": "text", "p": {"text": "second"}},
+	]}]]));
+	assert!(pane.sync(None));
+	let (a, b) = (pane.el("a").expect("a drawn"), pane.el("b").expect("b drawn"));
+	assert!(!pane.sync(None), "an unchanged document is not redrawn");
+	pane.frame(json!([["text", "b", "append", " line"]]));
+	assert!(pane.sync(None));
+	assert_eq!(pane.el("a"), Some(a), "the untouched sibling keeps its element");
+	assert_eq!(pane.el("b"), Some(b), "the changed node is patched, not rebuilt");
+	assert_eq!(pane.app.ui.text_content(b), "second line");
+	pane.frame(json!([["move", "b", "main", "a"], ["del", "a"]]));
+	pane.sync(None);
+	assert_eq!(pane.el("a"), None, "a deleted node's element goes");
+	assert_eq!(pane.el("b"), Some(b));
+}
+
+#[test]
+fn a_card_toggles_locally_and_tells_the_program() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "c", "k": "card", "p": {"head": "Tool", "collapsible": true, "collapsed": true, "key": "call-1"}, "c": [
+			{"id": "body", "k": "text", "p": {"text": "output"}},
+		]},
+	]}]]));
+	pane.sync(None);
+	let card = pane.el("c").expect("card drawn");
+	assert!(pane.app.ui.has_class(card, "collapsed"));
+	let head = pane.app.ui.children(card)[0];
+	pane.click(head);
+	assert!(!pane.app.ui.has_class(card, "collapsed"));
+	let out = pane.view.take();
+	assert_eq!(out, [Output::Event(
+		json!({"ev": "toggle", "id": "c", "key": "call-1", "collapsed": false, "sf": "s1"})
+	)]);
+	assert!(pane.sync(None), "a local toggle reports a change");
+	// A rebuild under a new id keeps the user's choice by key.
+	pane.frame(json!([["del", "c"], ["add", "c2", "main", null,
+		{"id": "c2", "k": "card", "p": {"head": "Tool", "collapsible": true, "collapsed": true, "key": "call-1"}}]]));
+	pane.sync(None);
+	let card = pane.el("c2").expect("rebuilt card");
+	assert!(!pane.app.ui.has_class(card, "collapsed"));
+	// The program mirrors the toggle, then collapses everything (Ctrl+O):
+	// its word wins again.
+	pane.frame(json!([["set", "c2", {"collapsed": false}]]));
+	pane.sync(None);
+	assert!(!pane.app.ui.has_class(card, "collapsed"));
+	pane.frame(json!([["set", "c2", {"collapsed": true}]]));
+	pane.sync(None);
+	assert!(pane.app.ui.has_class(card, "collapsed"));
+}
+
+#[test]
+fn a_long_main_mounts_only_the_blocks_near_the_viewport() {
+	let mut pane = Pane::new();
+	let blocks: Vec<Value> = (0..400)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}))
+		.collect();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	pane.sync(Some((0.0, 300.0)));
+	let drawn = |pane: &Pane| {
+		(0..400)
+			.filter(|i| pane.el(&format!("t{i}")).is_some())
+			.count()
+	};
+	let first = drawn(&pane);
+	assert!(first > 0 && first < 200, "mounted {first} of 400");
+	assert!(pane.el("t0").is_some() && pane.el("t399").is_none());
+	// Scrolling to the end moves the window there.
+	let height = pane.view.height(&mut pane.app.ui);
+	pane.sync(Some((height - 300.0, height)));
+	pane.sync(Some((height - 300.0, height)));
+	assert!(pane.el("t399").is_some() && pane.el("t0").is_none());
+	// Nodes outside the window stay addressable: an op on one applies.
+	pane.frame(json!([["text", "t0", "replace", "edited"]]));
+	pane.sync(Some((0.0, 300.0)));
+	let t0 = pane.el("t0").expect("t0 back in the window");
+	assert_eq!(pane.app.ui.text_content(t0), "edited");
+}
+
+#[test]
+fn a_dock_redraw_keeps_a_virtualized_main_at_its_height() {
+	// A status line ticking in the dock while the transcript is windowed:
+	// `main`'s spacers must stay, or the block shrinks and the pane's
+	// scroll position collapses towards the top.
+	let mut pane = Pane::new();
+	let blocks: Vec<Value> = (0..400)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}))
+		.collect();
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "st", "k": "text", "p": {"text": "working 0"}},
+		]}],
+	]));
+	pane.sync(Some((0.0, 300.0)));
+	let height = pane.view.height(&mut pane.app.ui);
+	let end = Some((height - 300.0, height));
+	pane.sync(end);
+	pane.sync(end);
+	let height = pane.view.height(&mut pane.app.ui);
+	pane.frame(json!([["text", "st", "replace", "working 1"]]));
+	assert!(pane.sync(end));
+	assert_eq!(pane.view.height(&mut pane.app.ui), height);
+	assert!(pane.el("t399").is_some() && pane.el("t0").is_none());
+}
+
+#[test]
+fn a_clamped_tool_counts_the_same_hidden_lines_live_and_reattached() {
+	let lines: Vec<String> = (1..=15).map(|i| format!("line {i}")).collect();
+	let output = lines.join("\n");
+	let (first, rest) = (&lines[0], format!("\n{}", lines[1..].join("\n")));
+	for (preview, label) in
+		[(json!({"lines": 10}), "5 more lines"), (json!({"tail": 10}), "5 earlier lines")]
+	{
+		// Live: the output streams into a running tool that then collapses,
+		// and a later frame refits it while it is already clamped.
+		let mut live = Pane::new();
+		live.chat = Chat::Spine;
+		live.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "t", "k": "tool", "p": {"name": "bash", "title": "Bash", "status": "running"}, "c": [
+				{"id": "t.output", "k": "ansi", "p": {"text": first}},
+			]},
+		]}]]));
+		live.sync(None);
+		live.frame(json!([
+			["text", "t.output", "append", rest],
+			["set", "t", {"status": "done", "collapsible": true, "collapsed": true, "preview": preview}],
+		]));
+		live.sync(None);
+		live.frame(json!([["set", "t", {"took": 75}]]));
+		live.sync(None);
+		// Reattached: the whole document arrives in one `add`.
+		let mut attached = Pane::new();
+		attached.chat = Chat::Spine;
+		attached.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "t", "k": "tool", "p": {"name": "bash", "title": "Bash", "status": "done", "took": 75,
+				"collapsible": true, "collapsed": true, "preview": preview}, "c": [
+				{"id": "t.output", "k": "ansi", "p": {"text": output}},
+			]},
+		]}]]));
+		attached.sync(None);
+		for (name, pane) in [("live", &live), ("reattached", &attached)] {
+			let tool = pane.el("t").expect("tool drawn");
+			let more = pane.child_text(tool, "sf-tool-more");
+			assert!(more.starts_with(label), "{name} {preview}: {more:?}");
+		}
+	}
+}
+
+#[test]
+fn a_resized_clamped_tool_counts_the_hidden_lines_of_a_fresh_mount() {
+	// Several tools, so the fitters' map order cannot happen to put every
+	// output before its tool: each tool must measure the rewrapped output.
+	let long = "word ".repeat(40);
+	let output = vec![long.trim_end(); 6].join("\n");
+	let doc = || {
+		let tools: Vec<Value> = (0..8)
+			.map(|i| {
+				json!({"id": format!("t{i}"), "k": "tool", "p": {"name": "bash", "title": "Bash",
+					"status": "done", "collapsible": true, "collapsed": true, "preview": {"lines": 3}}, "c": [
+					{"id": format!("t{i}.output"), "k": "ansi", "p": {"text": output}},
+				]})
+			})
+			.collect();
+		json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": tools}]])
+	};
+	let more = |pane: &Pane| -> Vec<String> {
+		(0..8)
+			.map(|i| pane.child_text(pane.el(&format!("t{i}")).expect("tool drawn"), "sf-tool-more"))
+			.collect()
+	};
+	let mut resized = Pane::new();
+	resized.chat = Chat::Spine;
+	resized.frame(doc());
+	resized.sync(None);
+	let wide = more(&resized);
+	resized.app.ui.set_viewport(400.0, 600.0, 1.0);
+	resized.sync(None);
+	let mut fresh = Pane::new();
+	fresh.chat = Chat::Spine;
+	fresh.app.ui.set_viewport(400.0, 600.0, 1.0);
+	fresh.frame(doc());
+	fresh.sync(None);
+	let narrow = more(&fresh);
+	assert_ne!(wide, narrow, "the narrower pane wraps the output into more lines");
+	assert_eq!(more(&resized), narrow, "a resize counts what a fresh mount counts");
+}
+
+#[test]
+fn typing_in_the_dock_leaves_the_transcript_alone() {
+	// One keystroke in the composer: the work must not grow with `main`.
+	let keystroke = |blocks: usize| {
+		let mut pane = Pane::new();
+		let main: Vec<Value> = (0..blocks)
+			.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}))
+			.collect();
+		pane.frame(json!([
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": main}],
+			["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+				{"id": "ed", "k": "editor", "p": {"text": "hel", "cursor": 3, "maxLines": 8}},
+			]}],
+		]));
+		pane.sync(None);
+		pane.sync(None);
+		let _ = std::mem::take(&mut pane.app.ui.flush_times);
+		pane.frame(json!([["set", "ed", {"text": "hell", "cursor": 4}]]));
+		assert!(pane.sync(None));
+		let t = std::mem::take(&mut pane.app.ui.flush_times);
+		(t.restyled, t.laid_out, t.emitted)
+	};
+	assert_eq!(keystroke(3), keystroke(60), "(restyled, laid out, emitted) grew with main");
+}
+
+#[test]
+fn clicks_resolve_actions_against_the_document() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "l", "k": "list", "c": [{"id": "i1", "k": "item", "p": {"label": "one"}}]},
+		{"id": "x", "k": "text", "p": {"text": "copy me", "actions": {"click": "copy"}}},
+		{"id": "y", "k": "text", "p": {"text": "run", "actions": {"click": "rerun"}}},
+	]}]]));
+	pane.sync(None);
+	let (x, y) = (pane.el("x").expect("x"), pane.el("y").expect("y"));
+	pane.click(x);
+	pane.click(y);
+	pane.sync(None);
+	let out = pane.view.take();
+	assert!(out.contains(&Output::Copy("copy me".into())), "{out:?}");
+	assert!(
+		out.contains(&Output::Event(json!({"ev": "action", "id": "y", "act": "rerun", "sf": "s1"}))),
+		"{out:?}"
+	);
+}

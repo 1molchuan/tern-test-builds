@@ -1,0 +1,5 @@
+# Force click on a path to a file that is not there: the peek shows the error card.
+ready
+file open links.txt split
+file peek 5:30
+shot file-peek-missing

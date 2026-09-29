@@ -1,0 +1,6 @@
+# A large file mid-load: the skeleton and progress bar, held with frozen animations.
+ready
+freeze-anims
+file fixture large split nowait
+motion-at 400
+shot file-loading

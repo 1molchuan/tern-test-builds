@@ -17,7 +17,8 @@
 # themes are free to replace the prompt afterwards.
 #
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
-# no-title and no-cursor.
+# no-title and no-cursor. native-prompt=<look> (`native` or `p10k`) has
+# powerlevel10k's prompt drawn by the terminal: see native-prompt.
 
 if [[ ! -o interactive || -z "${KITTY_SHELL_INTEGRATION-}" || -n "${_ksi_loaded-}" ]]; then
 	'builtin' 'unset' 'KITTY_SHELL_INTEGRATION'
@@ -25,13 +26,14 @@ if [[ ! -o interactive || -z "${KITTY_SHELL_INTEGRATION-}" || -n "${_ksi_loaded-
 fi
 'builtin' 'typeset' -g _ksi_loaded=1
 
-'builtin' 'typeset' -g _ksi_marks=1 _ksi_cwd=1 _ksi_title=1 _ksi_cursor=1
+'builtin' 'typeset' -g _ksi_marks=1 _ksi_cwd=1 _ksi_title=1 _ksi_cursor=1 _ksi_native_prompt=
 for _ksi_flag in ${(s: :)KITTY_SHELL_INTEGRATION}; do
 	case $_ksi_flag in
 		no-prompt-mark) _ksi_marks=0 ;;
 		no-cwd) _ksi_cwd=0 ;;
 		no-title) _ksi_title=0 ;;
 		no-cursor) _ksi_cursor=0 ;;
+		native-prompt=*) _ksi_native_prompt=${_ksi_flag#*=} ;;
 	esac
 done
 'builtin' 'unset' 'KITTY_SHELL_INTEGRATION' '_ksi_flag'
@@ -44,7 +46,7 @@ done
 # does not swallow the marks. Falls back to stdout when there is no tty.
 _ksi_emit() {
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
-	'builtin' 'print' -nu /dev/tty -- "$1" 2>/dev/null ||
+	{ 'builtin' 'print' -nr -- "$1" >/dev/tty } 2>/dev/null ||
 		'builtin' 'print' -nru 1 -- "$1"
 }
 
@@ -122,7 +124,7 @@ _ksi_precmd() {
 # Reports the start of a command's output, with the command line the shell read,
 # shell-quoted so that the terminal can show it and run it again.
 _ksi_command_start() {
-	'builtin' 'print' -nru /dev/tty -f $'\e]133;C;cmdline=%q\a' -- "$1" 2>/dev/null ||
+	{ 'builtin' 'print' -nr -f $'\e]133;C;cmdline=%q\a' -- "$1" >/dev/tty } 2>/dev/null ||
 		'builtin' 'print' -nru 1 -f $'\e]133;C;cmdline=%q\a' -- "$1"
 }
 
@@ -139,3 +141,12 @@ _ksi_preexec() {
 'builtin' 'typeset' -ga precmd_functions preexec_functions
 precmd_functions=(${precmd_functions:#_ksi_precmd} _ksi_precmd)
 preexec_functions=(${preexec_functions:#_ksi_preexec} _ksi_preexec)
+
+if [[ -n $_ksi_native_prompt ]]; then
+	# `${(%):-%x}` is this file; the script sits next to it.
+	'builtin' 'typeset' _ksi_dir="${${(%):-%x}:A:h}"
+	[[ ! -r "$_ksi_dir/native-prompt" ]] ||
+		'builtin' 'source' '--' "$_ksi_dir/native-prompt" "$_ksi_native_prompt"
+	'builtin' 'unset' '_ksi_dir'
+fi
+'builtin' 'unset' '_ksi_native_prompt'

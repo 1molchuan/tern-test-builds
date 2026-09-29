@@ -4,28 +4,27 @@
 //! - The first finger presses like a mouse button (`PointerDown`, `:active`,
 //!   focus, a field's caret) but never hovers, shows a tooltip, moves the
 //!   cursor or starts a selection drag. Lifting it within [`TOUCH_SLOP`] of
-//!   where it touched down is a tap: `PointerUp` and `Click`. Touching down
-//!   on a scroll container in momentum stops it, and that touch clicks
-//!   nothing.
-//! - Past the slop the finger pans the nearest scroll container that can
-//!   move that way (else the nearest one that could on that axis, which
-//!   rubber-bands), after a `PointerCancel` of the press — unless the
-//!   document kept the press (a prevented `PointerDown` or `PointerMove`, or
-//!   [`crate::Document::set_pointer_capture`]) or nothing scrolls there;
-//!   then the moves go on as pointer moves and the lift clicks nothing. The
-//!   pan runs through the trackpad scroll machinery (snap settles) with
-//!   rubber-band overscroll, momentum and spring back ([`super::momentum`]).
+//!   where it touched down is a tap: `PointerUp` and `Click`. Touching down on
+//!   a scroll container in momentum stops it, and that touch clicks nothing.
+//! - Past the slop the finger pans the nearest scroll container that can move
+//!   that way (else the nearest one that could on that axis, which
+//!   rubber-bands), after a `PointerCancel` of the press — unless the document
+//!   kept the press (a prevented `PointerDown` or `PointerMove`, or
+//!   [`crate::Document::set_pointer_capture`]) or nothing scrolls there; then
+//!   the moves go on as pointer moves and the lift clicks nothing. The pan runs
+//!   through the trackpad scroll machinery (snap settles) with rubber-band
+//!   overscroll, momentum and spring back ([`super::momentum`]).
 //! - Held within the slop for [`LONG_PRESS_MS`], a press the document did not
 //!   claim opens the context menu: a secondary `PointerDown` + `PointerUp` at
 //!   the press target (the assistive `ShowContextMenu` path). `:active` stays
 //!   until the finger lifts, which clicks nothing.
 //! - A second finger turns the contact into a pinch: `PointerCancel` of the
-//!   first finger's press (or the end of its pan), then `Magnify` and
-//!   `Rotate` about the two fingers' centroid — `Began` at the element
-//!   under it, which keeps the gesture, `Changed` as they move, `Ended` when
-//!   either lifts (`Cancelled` when the host cancels one). The second
-//!   finger gets no pointer events of its own; further fingers, and the one
-//!   left after a pinch, are ignored until every finger lifted.
+//!   first finger's press (or the end of its pan), then `Magnify` and `Rotate`
+//!   about the two fingers' centroid — `Began` at the element under it, which
+//!   keeps the gesture, `Changed` as they move, `Ended` when either lifts
+//!   (`Cancelled` when the host cancels one). The second finger gets no pointer
+//!   events of its own; further fingers, and the one left after a pinch, are
+//!   ignored until every finger lifted.
 
 use smallvec::SmallVec;
 
@@ -203,7 +202,7 @@ fn pan_target(doc: &Document, from: NodeId, delta: [f32; 2]) -> Option<NodeId> {
 	let axis = usize::from(delta[1].abs() >= delta[0].abs());
 	let d = delta[axis];
 	let mut edge = None;
-	for node in std::iter::once(from).chain(doc.ancestors(from)) {
+	for node in doc.inclusive_ancestors(from) {
 		let Some(s) = scroll::scroller(doc, node) else {
 			continue;
 		};
@@ -353,9 +352,7 @@ fn pan_to(doc: &mut Document, pan: &mut Pan, pos: [f32; 2], phase: ScrollPhase) 
 	let delta = [pan.last[0] - pos[0], pan.last[1] - pos[1]];
 	pan.last = pos;
 	pan.sample(doc.now, pos);
-	if doc.contains(pan.node) {
-		momentum::drag(doc, pan.node, delta, &mut pan.stretch, phase);
-	}
+	momentum::drag(doc, pan.node, delta, &mut pan.stretch, phase);
 }
 
 /// Ends the pinch at `target` with `phase` (the fingers left are ignored).
@@ -398,9 +395,7 @@ pub(super) fn up<A: 'static>(
 		},
 		Mode::Pan(mut pan) if pan.id == id => {
 			pan_to(doc, &mut pan, p.pos, ScrollPhase::Changed);
-			if doc.contains(pan.node) {
-				momentum::release(doc, pan.node, pan.velocity(), false);
-			}
+			momentum::release(doc, pan.node, pan.velocity(), false);
 			lift(doc, id);
 			true
 		},
@@ -432,9 +427,7 @@ pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
 			pointer::cancel(app, ui_of, id)
 		},
 		Mode::Pan(pan) if pan.id == id => {
-			if doc.contains(pan.node) {
-				momentum::release(doc, pan.node, [0.0; 2], true);
-			}
+			momentum::release(doc, pan.node, [0.0; 2], true);
 			lift(doc, id);
 			true
 		},

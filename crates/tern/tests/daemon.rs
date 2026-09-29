@@ -1,0 +1,760 @@
+//! The session daemon end to end: a real `tern daemon` on a temporary
+//! socket keeps a program running while no window is attached, and a window
+//! attaching again gets its screen, its scrollback and its live output; a
+//! daemon killed hard comes back from its state file. Scripts ask it what
+//! runs, read screens, type keys, follow events and wait for programs.
+#![cfg(unix)]
+
+use std::{
+	os::unix::fs::PermissionsExt as _,
+	path::{Path, PathBuf},
+	process::{Child, Command},
+	thread,
+	time::{Duration, Instant},
+};
+
+use stencil_term::{CaptureFormat, Config, Terminal, Theme};
+use stencil_tern::daemon::{
+	client::{Client, ConnectError, Update, Welcome},
+	wire::{self, ClientKind, Event, Events, Reply, Spawn, Until, encode_theme},
+};
+
+/// A daemon on its own socket, killed when dropped.
+struct Daemon {
+	/// The process.
+	child:  Child,
+	/// Its socket.
+	socket: PathBuf,
+}
+
+impl Daemon {
+	/// Where it keeps its state.
+	fn state(&self) -> PathBuf {
+		state_of(&self.socket)
+	}
+
+	/// Kills it hard (SIGKILL, as a crash) and starts another on the same
+	/// socket.
+	fn crash_and_restart(&mut self) {
+		let _ = self.child.kill();
+		let _ = self.child.wait();
+		self.child = start(&self.socket, &[]);
+	}
+}
+
+impl Drop for Daemon {
+	fn drop(&mut self) {
+		let _ = self.child.kill();
+		let _ = self.child.wait();
+		let _ = std::fs::remove_file(&self.socket);
+		let _ = std::fs::remove_file(self.state());
+	}
+}
+
+/// Starts `tern daemon` on a fresh socket.
+fn daemon(name: &str) -> Daemon {
+	daemon_with(name, &[])
+}
+
+/// Starts `tern daemon` on a fresh socket with `env` set.
+fn daemon_with(name: &str, env: &[(&str, &str)]) -> Daemon {
+	let socket = std::env::temp_dir().join(format!("tern-{name}-{}.sock", std::process::id()));
+	let _ = std::fs::remove_file(&socket);
+	// A state file left by an earlier run would be restored.
+	let _ = std::fs::remove_file(state_of(&socket));
+	Daemon { child: start(&socket, env), socket }
+}
+
+/// The state file of the daemon on `socket` (beside it, as the socket is
+/// not the user's own).
+fn state_of(socket: &Path) -> PathBuf {
+	let mut name = socket.as_os_str().to_owned();
+	name.push(".state");
+	PathBuf::from(name)
+}
+
+/// Starts `tern daemon` on `socket` with `env` set.
+fn start(socket: &Path, env: &[(&str, &str)]) -> Child {
+	Command::new(env!("CARGO_BIN_EXE_tern"))
+		.args(["daemon", "--socket"])
+		.arg(socket)
+		.envs(env.iter().copied())
+		.spawn()
+		.expect("the daemon starts")
+}
+
+/// Waits for pane `pane`'s scrollback to arrive.
+fn history(client: &Client, pane: u64) -> Vec<u8> {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		if let Some(bytes) = client.updates().into_iter().find_map(|u| match u {
+			Update::History { pane: p, bytes } if p == pane => Some(bytes),
+			_ => None,
+		}) {
+			return bytes;
+		}
+		assert!(Instant::now() < deadline, "no scrollback arrived");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// Connects, waiting for the daemon to listen.
+fn connect(socket: &Path) -> (Client, Welcome) {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		match Client::connect_to(socket) {
+			Ok(attached) => return attached,
+			Err(error) if Instant::now() >= deadline => {
+				panic!("no daemon on {}: {error}", socket.display())
+			},
+			Err(_) => thread::sleep(Duration::from_millis(20)),
+		}
+	}
+}
+
+/// Connects as a script, waiting for the daemon to listen.
+fn connect_cli(socket: &Path) -> (Client, Welcome) {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		match Client::connect_as(socket, ClientKind::Cli) {
+			Ok(attached) => return attached,
+			Err(error) if Instant::now() >= deadline => {
+				panic!("no daemon on {}: {error}", socket.display())
+			},
+			Err(_) => thread::sleep(Duration::from_millis(20)),
+		}
+	}
+}
+
+/// Pane `pane` running `program args…` in the temporary directory, 40×10.
+fn pane(pane: u64, program: &str, args: &[&str]) -> Spawn {
+	Spawn {
+		pane,
+		cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+		program: program.to_owned(),
+		args: args.iter().map(|a| (*a).to_owned()).collect(),
+		cols: 40,
+		rows: 10,
+		theme: encode_theme(&Theme::default()),
+		keep_open: false,
+		prompt: None,
+	}
+}
+
+/// Asks `probe` until it has an answer.
+fn eventually<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		if let Some(found) = probe() {
+			return found;
+		}
+		assert!(Instant::now() < deadline, "waited for {what}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// Pane `pane`'s screen as the daemon has it, as text, once it satisfies
+/// `done`.
+fn capture_until(client: &Client, pane: u64, what: &str, done: impl Fn(&str) -> bool) -> String {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		let text = client
+			.capture(pane, CaptureFormat::Text, false)
+			.expect("a capture");
+		if done(&text) {
+			return text;
+		}
+		assert!(Instant::now() < deadline, "waited for {what}; the screen reads:\n{text}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// Pumps `term` until its text satisfies `done`.
+fn wait_for(term: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) -> String {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		term.pump();
+		let text = term.screen().scrollback_text();
+		if done(&text) {
+			return text;
+		}
+		assert!(Instant::now() < deadline, "waited for {what}; the screen reads:\n{text}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// The highest `tick N` in `text`.
+fn last_tick(text: &str) -> u32 {
+	text
+		.lines()
+		.filter_map(|l| l.trim().strip_prefix("tick "))
+		.filter_map(|n| n.trim().parse().ok())
+		.max()
+		.unwrap_or(0)
+}
+
+#[test]
+fn a_program_keeps_running_while_detached_and_reattaching_restores_it() {
+	let d = daemon("reattach");
+	let (client, welcome) = connect(&d.socket);
+	assert_eq!(welcome.layout, None);
+	let pane = welcome.ids + 1;
+	let spawn = Spawn {
+		pane,
+		cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+		program: String::from("/bin/sh"),
+		args: vec![
+			String::from("-c"),
+			String::from(
+				"i=0; while [ $i -lt 100000 ]; do i=$((i+1)); echo \"tick $i\"; sleep 0.02; done",
+			),
+		],
+		cols: 40,
+		rows: 10,
+		theme: encode_theme(&Theme::default()),
+		keep_open: false,
+		prompt: None,
+	};
+	let mut term = client.spawn(spawn, Config::default());
+	let before = last_tick(&wait_for(&mut term, "the counter", |t| last_tick(t) >= 20));
+	client.publish(String::from("{\"layout\":1}"));
+	client.detach();
+	drop(term);
+	thread::sleep(Duration::from_millis(600));
+
+	let (client, welcome) = connect(&d.socket);
+	assert_eq!(welcome.layout.as_deref(), Some("{\"layout\":1}"), "the structure is kept");
+	assert!(welcome.ids > pane, "a new id block");
+	let mut term = client
+		.take_terminal(pane, Config::default())
+		.expect("the pane's screen arrived");
+	let screen = term.screen().scrollback_text();
+	assert!(last_tick(&screen) > before + 10, "the counter ran while detached: {before} → {screen}");
+	// The scrollback follows the first frame.
+	term
+		.screen_mut()
+		.restore_history(&history(&client, pane))
+		.expect("a scrollback snapshot");
+	let text = term.screen().scrollback_text();
+	assert!(text.contains("tick 1\n") && text.contains("tick 20\n"), "scrollback intact:\n{text}");
+	// And output keeps flowing to the new window.
+	let now = last_tick(&text);
+	wait_for(&mut term, "live output", |t| last_tick(t) > now + 5);
+	// Killing the pane ends the program: its exit reaches the window.
+	client.kill(pane);
+	client.detach();
+	let (client, _) = connect(&d.socket);
+	assert!(client.take_terminal(pane, Config::default()).is_none(), "killed panes are gone");
+}
+
+#[test]
+fn a_daemon_killed_hard_comes_back_with_the_structure_screen_and_scrollback() {
+	let mut d = daemon("crash");
+	let (client, welcome) = connect(&d.socket);
+	let pane = welcome.ids + 1;
+	let spawn = Spawn {
+		pane,
+		cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+		program: String::from("/bin/sh"),
+		args: vec![
+			String::from("-c"),
+			String::from(
+				"i=0; while [ $i -lt 40 ]; do i=$((i+1)); echo \"old $i\"; done; echo before-crash; \
+				 exec cat",
+			),
+		],
+		cols: 40,
+		rows: 10,
+		theme: encode_theme(&Theme::default()),
+		keep_open: false,
+		prompt: None,
+	};
+	let mut term = client.spawn(spawn, Config::default());
+	wait_for(&mut term, "the output", |t| t.contains("before-crash"));
+	let layout = String::from("{\"layout\":\"saved\"}");
+	client.publish(layout.clone());
+	// The structure is saved at once, for this user's eyes only.
+	let state = d.state();
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while !state.exists() {
+		assert!(Instant::now() < deadline, "no state file at {}", state.display());
+		thread::sleep(Duration::from_millis(20));
+	}
+	let mode = std::fs::metadata(&state)
+		.expect("stat")
+		.permissions()
+		.mode()
+		& 0o777;
+	assert_eq!(mode, 0o600, "the state file is private");
+	drop(term);
+	d.crash_and_restart();
+
+	let (client, welcome) = connect(&d.socket);
+	assert_eq!(welcome.layout, Some(layout), "the saved structure is offered");
+	assert!(welcome.ids > pane, "a new id block past the saved panes");
+	let mut term = client
+		.take_terminal(pane, Config::default())
+		.expect("the saved pane is back");
+	term
+		.screen_mut()
+		.restore_history(&history(&client, pane))
+		.expect("a scrollback snapshot");
+	let text = term.screen().scrollback_text();
+	assert!(
+		text.contains("old 1\n") && text.contains("old 40\n") && text.contains("before-crash"),
+		"the old scrollback and screen come back as scrollback:\n{text}"
+	);
+	// A fresh shell runs under it.
+	term.write(b"echo restored-$((6*7))\r");
+	wait_for(&mut term, "the fresh shell", |t| t.contains("restored-42"));
+	// Once nothing runs and no window is attached, the daemon exits cleanly
+	// and forgets the state.
+	client.kill(pane);
+	client.detach();
+	drop(term);
+	let deadline = Instant::now() + Duration::from_secs(30);
+	while d.child.try_wait().expect("the daemon").is_none() {
+		assert!(Instant::now() < deadline, "the idle daemon never exited");
+		thread::sleep(Duration::from_millis(100));
+	}
+	assert!(!state.exists(), "a clean exit deletes the state file");
+}
+
+#[test]
+fn a_window_rides_out_a_daemon_crash_and_reattaches_to_its_restored_panes() {
+	let mut d = daemon("rejoin");
+	let (client, welcome) = connect(&d.socket);
+	let id = welcome.ids + 1;
+	let spawn = Spawn {
+		program: String::from("/bin/sh"),
+		args: vec![
+			String::from("-c"),
+			String::from(
+				"printf '\\033]2;build-log\\007'; i=0; while [ $i -lt 30 ]; do i=$((i+1)); \
+				 echo \"old $i\"; done; echo before-crash; exec cat",
+			),
+		],
+		..pane(id, "", &[])
+	};
+	let mut term = client.spawn(spawn, Config::default());
+	wait_for(&mut term, "the output", |t| t.contains("before-crash"));
+	assert_eq!(term.screen().title(), "build-log");
+	// The structure names the pane's agent command; the daemon keeps it
+	// opaque but for the restored mark.
+	let layout = format!(
+		r#"{{"spaces":[{{"id":1,"name":"work"}}],"panes":[{{"id":{id},"cwd":"/tmp","command":"omp"}}]}}"#
+	);
+	client.publish(layout);
+	let state = d.state();
+	eventually("the state file", || state.exists().then_some(()));
+	drop(term);
+	d.crash_and_restart();
+
+	// The window hears its daemon go…
+	eventually("the lost connection", || {
+		client
+			.updates()
+			.iter()
+			.any(|u| matches!(u, Update::Lost))
+			.then_some(())
+	});
+	// …and redials the one that restarted on the same socket.
+	let (client, welcome) = connect(&d.socket);
+	let json: serde_json::Value =
+		serde_json::from_str(welcome.layout.as_deref().expect("the saved structure")).expect("JSON");
+	let saved = &json["panes"][0];
+	assert_eq!(saved["id"], id, "pane ids are stable across the crash");
+	assert_eq!(saved["restored"], true, "a restored pane is flagged");
+	assert_eq!(saved["command"], "omp", "the window, not the daemon, drops the command");
+	assert_eq!(json["spaces"][0]["name"], "work", "the rest of the structure is kept");
+	let mut term = client
+		.take_terminal(id, Config::default())
+		.expect("the restored pane's screen");
+	assert_eq!(term.screen().title(), "build-log", "the title seeds the restored pane");
+	term
+		.screen_mut()
+		.restore_history(&history(&client, id))
+		.expect("a scrollback snapshot");
+	let text = term.screen().scrollback_text();
+	assert!(
+		text.contains("old 1\n") && text.contains("before-crash"),
+		"the scrollback is back:\n{text}"
+	);
+	// A login shell runs there now.
+	term.write(b"echo rejoined-$((6*7))\r");
+	wait_for(&mut term, "the fresh shell", |t| t.contains("rejoined-42"));
+}
+
+#[test]
+fn the_daemon_answers_the_surface_hello_without_further_input_and_names_tern() {
+	let d = daemon("hello");
+	let (client, welcome) = connect(&d.socket);
+	let pane = welcome.ids + 1;
+	// Asks for the surface `hello` in raw mode and prints whether the reply
+	// came before the DA1 answer.
+	let probe = "stty raw -echo; printf \
+	             '\\033_tsp;q;{\"q\":\"hello\",\"v\":[1],\"app\":\"probe\"}\\033\\\\\\033[c'; \
+	             reply=$(dd bs=1 count=8 2>/dev/null); stty sane; case \"$reply\" in *'tsp;r;'*) \
+	             echo \"HELLO-OK $TERM_PROGRAM\" ;; *) echo NO-HELLO ;; esac; sleep 5";
+	let spawn = Spawn {
+		pane,
+		cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+		program: String::from("/bin/sh"),
+		args: vec![String::from("-c"), String::from(probe)],
+		cols: 80,
+		rows: 10,
+		theme: encode_theme(&Theme::default()),
+		keep_open: false,
+		prompt: None,
+	};
+	// The window's own screen drops its replies (the daemon's is
+	// authoritative), and nothing is ever typed into the pane.
+	let mut term = client.spawn(spawn, Config { surfaces: true, ..Config::default() });
+	let text = wait_for(&mut term, "the hello outcome", |t| t.contains("HELLO"));
+	assert!(text.contains("HELLO-OK tern"), "the daemon's screen must answer at once:\n{text}");
+}
+
+#[test]
+fn a_second_window_sees_the_same_pane_live_and_its_input_reaches_the_program() {
+	let d = daemon("two");
+	let (first, welcome) = connect(&d.socket);
+	let (second, _) = connect(&d.socket);
+	let pane = welcome.ids + 1;
+	let spawn = Spawn {
+		pane,
+		cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+		program: String::from("/bin/cat"),
+		args: Vec::new(),
+		cols: 40,
+		rows: 10,
+		theme: encode_theme(&Theme::default()),
+		keep_open: false,
+		prompt: None,
+	};
+	let mut mine = first.spawn(spawn, Config::default());
+	// The other window gets the new pane's screen, then its output.
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let mut theirs = loop {
+		if let Some(term) = second.take_terminal(pane, Config::default()) {
+			break term;
+		}
+		assert!(Instant::now() < deadline, "the second window never saw the pane");
+		thread::sleep(Duration::from_millis(20));
+	};
+	theirs.write(b"from the second window\r");
+	wait_for(&mut mine, "input from the other window", |t| t.contains("from the second window"));
+	wait_for(&mut theirs, "its own echo", |t| t.contains("from the second window"));
+	// Each window scrolls on its own.
+	mine.scroll(3);
+	assert_eq!(theirs.screen().display_offset(), 0);
+}
+
+#[test]
+fn inspect_lists_every_pane_and_client() {
+	let d = daemon("inspect");
+	let (window, welcome) = connect(&d.socket);
+	let (script, _) = connect_cli(&d.socket);
+	let id = welcome.ids + 1;
+	let _term = window.spawn(pane(id, "/bin/sh", &["-c", "sleep 30"]), Config::default());
+	window.publish(String::from("{\"layout\":2}"));
+	let inspect = eventually("the pane and the structure", || {
+		script
+			.inspect()
+			.ok()
+			.filter(|i| !i.panes.is_empty() && i.layout.is_some())
+	});
+	assert_eq!(inspect.layout.as_deref(), Some("{\"layout\":2}"));
+	let p = &inspect.panes[0];
+	assert_eq!(p.pane, id);
+	assert_eq!(p.program, "/bin/sh");
+	assert_eq!(p.args, ["-c", "sleep 30"]);
+	assert_eq!((p.cols, p.rows, p.exited, p.keep_open), (40, 10, None, false));
+	let mut kinds: Vec<_> = inspect.clients.iter().map(|c| format!("{:?}", c.kind)).collect();
+	kinds.sort();
+	assert_eq!(kinds, ["Cli", "Window"], "both connections: {:?}", inspect.clients);
+	assert!(inspect.clients.iter().all(|c| c.since > 0), "each knows when it came");
+	let mine = inspect.clients.iter().find(|c| c.conn == window.conn_id());
+	assert_eq!(mine.map(|c| c.kind), Some(ClientKind::Window), "the welcome names its own entry");
+	assert_eq!(welcome.conn, window.conn_id());
+	assert_ne!(window.conn_id(), script.conn_id());
+}
+
+#[test]
+fn process_names_the_job_in_front_of_the_shell() {
+	let d = daemon("process");
+	let (script, welcome) = connect_cli(&d.socket);
+	let id = welcome.ids + 1;
+	// An interactive shell gives each job the terminal.
+	script.start(pane(id, "/bin/sh", &["-i"]));
+	script.input(id, b"sleep 30\r");
+	let process = eventually("sleep in front", || {
+		script
+			.process(id)
+			.ok()
+			.filter(|p| p.foreground.as_ref().is_some_and(|f| f.name == "sleep"))
+	});
+	let child = process.child.expect("the shell");
+	let front = process.foreground.expect("the job");
+	assert_ne!(child.pid, front.pid, "the job is not the shell");
+	assert_eq!(front.argv, ["sleep", "30"]);
+	assert_eq!(process.group, Some(front.pid), "it leads its group");
+	assert!(front.cwd.is_some(), "its directory is readable");
+	assert!(script.process(id + 1).is_err(), "no such pane");
+}
+
+#[test]
+fn capture_reads_the_daemons_screen_as_text_html_and_ansi() {
+	let d = daemon("capture");
+	let (script, welcome) = connect_cli(&d.socket);
+	let id = welcome.ids + 1;
+	let print = "printf 'marker <tag> & \\033[1mbold\\033[m\\n'; sleep 30";
+	script.start(pane(id, "/bin/sh", &["-c", print]));
+	let text = capture_until(&script, id, "the marker", |t| t.contains("marker <tag> & bold"));
+	assert!(text.ends_with("bold\n"), "trailing blanks trimmed: {text:?}");
+	let html = script.capture(id, CaptureFormat::Html, true).expect("html");
+	assert!(html.starts_with("<pre"), "{html}");
+	assert!(
+		html.contains("marker &lt;tag&gt; &amp; <span style=\"font-weight:bold;\">bold</span>"),
+		"{html}"
+	);
+	let ansi = script.capture(id, CaptureFormat::Ansi, false).expect("ansi");
+	assert!(ansi.contains("marker <tag> & \x1b[0;1mbold\x1b[m"), "{ansi:?}");
+}
+
+#[test]
+fn a_key_is_encoded_in_the_programs_cursor_key_mode() {
+	let d = daemon("keys");
+	let (script, welcome) = connect_cli(&d.socket);
+	let id = welcome.ids + 1;
+	// Application cursor keys on, then the raw bytes of one key in hex.
+	let probe = "printf '\\033[?1h'; stty raw -echo; echo READY; dd bs=1 count=3 2>/dev/null | od \
+	             -An -tx1; stty sane; sleep 30";
+	script.start(pane(id, "/bin/sh", &["-c", probe]));
+	capture_until(&script, id, "raw mode", |t| t.contains("READY"));
+	script.key(id, "Up").expect("a key");
+	capture_until(&script, id, "ESC O A", |t| {
+		t.split_whitespace().collect::<Vec<_>>().windows(3).any(|w| w == ["1b", "4f", "41"])
+	});
+	assert!(script.key(id, "Hyper+Nope").is_err(), "unknown keys are refused here");
+}
+
+#[test]
+fn a_subscriber_hears_clients_and_panes_come_and_go_in_order() {
+	let d = daemon("events");
+	let (script, _) = connect_cli(&d.socket);
+	let kinds = [
+		Events::CLIENT_CONNECTED,
+		Events::CLIENT_LEFT,
+		Events::PANE_SPAWNED,
+		Events::PANE_RESIZED,
+		Events::PANE_CLOSED,
+		Events::PANE_EXITED,
+	];
+	let feed = script.subscribe(kinds.into_iter().fold(Events::NONE, Events::with));
+	// An answer on the same connection: the subscription is in place.
+	script.inspect().expect("inspect");
+	let (window, welcome) = connect(&d.socket);
+	let id = welcome.ids + 1;
+	let mut term = window.spawn(pane(id, "/bin/sh", &["-c", "sleep 1; exit 3"]), Config::default());
+	term.resize(100, 30);
+	let status = window.wait(id, Until::Exit, Some(Duration::from_secs(10))).expect("it exits");
+	assert_eq!(status, Some(3));
+	window.kill(id);
+	window.detach();
+	let mut heard = Vec::new();
+	while !matches!(heard.last(), Some(Event::ClientLeft(_))) {
+		let event = feed
+			.recv_timeout(Duration::from_secs(10))
+			.unwrap_or_else(|| panic!("the feed stalled after {heard:?}"));
+		heard.push(event);
+	}
+	let Event::ClientConnected(joined) = &heard[0] else {
+		panic!("the window's hello comes first: {heard:?}");
+	};
+	assert_eq!(joined.kind, ClientKind::Window);
+	let by = joined.conn;
+	let Event::ClientLeft(left) = &heard[5] else {
+		panic!("six events: {heard:?}");
+	};
+	assert_eq!(left.conn, by);
+	assert_eq!(heard[1..5], [
+		Event::PaneSpawned { pane: id, by },
+		Event::PaneResized { pane: id, cols: 100, rows: 30 },
+		Event::PaneExited { pane: id, status: 3 },
+		Event::PaneClosed { pane: id, by },
+	]);
+}
+
+#[test]
+fn a_kept_open_pane_outlives_its_program_until_it_is_killed() {
+	let d = daemon("keep");
+	let (script, welcome) = connect_cli(&d.socket);
+	let id = welcome.ids + 1;
+	let mut spawn = pane(id, "/bin/sh", &["-c", "echo kept-output; exit 7"]);
+	spawn.keep_open = true;
+	script.start(spawn);
+	let status = script.wait(id, Until::Exit, Some(Duration::from_secs(10))).expect("it exits");
+	assert_eq!(status, Some(7));
+	let inspect = script.inspect().expect("inspect");
+	let p = inspect.panes.iter().find(|p| p.pane == id).expect("the pane stays");
+	assert_eq!((p.exited, p.keep_open), (Some(7), true));
+	capture_until(&script, id, "its last words", |t| t.contains("kept-output"));
+	// A window attaching now keeps showing it.
+	let (window, _) = connect(&d.socket);
+	assert!(window.keeps_open(id));
+	assert!(window.take_terminal(id, Config::default()).is_some());
+	script.set_keep_open(id, false);
+	eventually("the window hears it is no longer kept", || (!window.keeps_open(id)).then_some(()));
+	// Killing it is what ends it.
+	script.kill(id);
+	eventually("the pane gone", || {
+		script
+			.inspect()
+			.ok()
+			.filter(|i| i.panes.is_empty())
+	});
+	assert!(script.wait(id, Until::Exit, Some(Duration::from_secs(1))).is_err(), "no such pane");
+}
+
+#[test]
+fn an_empty_program_is_the_daemon_users_login_shell() {
+	let d = daemon_with("login", &[("SHELL", "/bin/sh")]);
+	let (script, welcome) = connect_cli(&d.socket);
+	let id = welcome.ids + 1;
+	script.start(pane(id, "", &[]));
+	let inspect = eventually("the shell", || {
+		script
+			.inspect()
+			.ok()
+			.filter(|i| !i.panes.is_empty())
+	});
+	assert_eq!(inspect.panes[0].program, "/bin/sh", "$SHELL as the daemon has it");
+	assert_eq!(inspect.panes[0].args, ["-l"], "a login shell");
+	script.input(id, b"echo login-$((6*7))\r");
+	capture_until(&script, id, "the shell's answer", |t| t.contains("login-42"));
+}
+
+#[test]
+fn two_windows_showing_different_tabs_do_not_echo_each_others_structure() {
+	use stencil_tern::{session::Session, settings::Settings};
+
+	let d = daemon("echo");
+	// A third client counts the structures the daemon passes on.
+	let (watcher, _) = connect(&d.socket);
+	let window = || Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+	let mut a = window();
+	let (client, welcome) = connect(&d.socket);
+	a.attach(client, welcome);
+	a.publish();
+	let mut b = window();
+	let (client, welcome) = connect(&d.socket);
+	b.attach(client, welcome);
+	// A opens a tab and shows it; B takes the tab and keeps showing its own.
+	a.new_tab();
+	a.publish();
+	eventually("B adopting A's tab", || {
+		b.poll();
+		(b.tabs.len() == 2).then_some(())
+	});
+	b.publish();
+	let deadline = Instant::now() + Duration::from_millis(500);
+	let mut layouts = 0;
+	while Instant::now() < deadline {
+		a.poll();
+		b.poll();
+		a.publish();
+		b.publish();
+		layouts += watcher
+			.updates()
+			.iter()
+			.filter(|u| matches!(u, Update::Layout(_)))
+			.count();
+		thread::sleep(Duration::from_millis(10));
+	}
+	assert_eq!(layouts, 2, "A's two structures, and nothing echoed between the windows");
+}
+
+/// The env var naming the socket [`stale_daemon_stand_in`] serves.
+const STALE_SOCKET: &str = "TERN_TEST_STALE_DAEMON";
+
+/// An older build's daemon, as far as a window can tell: it holds the
+/// socket's lock and refuses every hello with the text protocol-2 daemons
+/// send. Runs only as the child of
+/// [`a_stale_daemon_is_replaced_by_this_builds_daemon`].
+#[test]
+#[ignore = "child of a_stale_daemon_is_replaced_by_this_builds_daemon"]
+fn stale_daemon_stand_in() {
+	let Some(socket) = std::env::var_os(STALE_SOCKET).map(PathBuf::from) else {
+		return;
+	};
+	let mut lock = socket.as_os_str().to_owned();
+	lock.push(".lock");
+	let lock = std::fs::File::create(lock).expect("the lock file");
+	lock.try_lock().expect("the socket's lock");
+	let _ = std::fs::remove_file(&socket);
+	let listener = std::os::unix::net::UnixListener::bind(&socket).expect("the socket");
+	let refusal = Reply::Refused("the session daemon speaks protocol 2, this window 6".into()).encode();
+	for mut stream in listener.incoming().flatten() {
+		if wire::read_frame(&mut stream).is_ok() {
+			let _ = wire::write_frame(&mut stream, &refusal);
+		}
+	}
+}
+
+/// A child process, killed when dropped.
+struct Reaped(Child);
+
+impl Drop for Reaped {
+	fn drop(&mut self) {
+		let _ = self.0.kill();
+		let _ = self.0.wait();
+	}
+}
+
+#[test]
+fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
+	use std::os::unix::process::ExitStatusExt as _;
+
+	let socket = std::env::temp_dir().join(format!("tern-stale-{}.sock", std::process::id()));
+	let _ = std::fs::remove_file(&socket);
+	let _ = std::fs::remove_file(state_of(&socket));
+	let mut stand_in = Reaped(
+		Command::new(std::env::current_exe().expect("the test binary"))
+			.args(["stale_daemon_stand_in", "--exact", "--ignored", "--nocapture"])
+			.env(STALE_SOCKET, &socket)
+			.spawn()
+			.expect("the stand-in starts"),
+	);
+	let stale = eventually("the stand-in's refusal", || match Client::connect_to(&socket) {
+		Err(error) => match ConnectError::from(error) {
+			ConnectError::Stale(stale) => Some(stale),
+			ConnectError::Failed(_) => None,
+		},
+		Ok(_) => panic!("the stand-in welcomed a window"),
+	});
+	assert_eq!(stale.protocol, 2);
+	assert_eq!(stale.pid, Some(stand_in.0.id()), "the socket's peer is the stand-in");
+
+	let (client, welcome) =
+		Client::replace(Path::new(env!("CARGO_BIN_EXE_tern")), &socket, &stale).expect("replaced");
+	let status = stand_in.0.wait().expect("the stand-in's status");
+	assert_eq!(status.signal(), Some(libc::SIGTERM), "stopped politely: {status:?}");
+
+	let id = welcome.ids + 1;
+	let _term = client.spawn(pane(id, "/bin/sh", &["-c", "echo replaced; sleep 5"]), Config::default());
+	capture_until(&client, id, "the replaced daemon runs programs", |t| t.contains("replaced"));
+
+	// The new daemon was started detached: find it as the shell's parent
+	// and stop it with the test.
+	let shell = client.process(id).expect("the pane's process").child.expect("a shell").pid;
+	let ps = Command::new("ps")
+		.args(["-o", "ppid=", "-p", &shell.to_string()])
+		.output()
+		.expect("ps");
+	let daemon: libc::pid_t = String::from_utf8_lossy(&ps.stdout).trim().parse().expect("a ppid");
+	assert_ne!(u32::try_from(daemon).ok(), Some(stand_in.0.id()));
+	// SAFETY: kill has no memory preconditions.
+	unsafe { libc::kill(daemon, libc::SIGKILL) };
+	let _ = std::fs::remove_file(&socket);
+	let _ = std::fs::remove_file(state_of(&socket));
+}

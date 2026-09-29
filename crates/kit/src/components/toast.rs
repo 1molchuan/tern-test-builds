@@ -3,7 +3,7 @@
 
 use stencil_icons::Icon;
 use stencil_ui::{
-	HasUi, NodeId, Tag, Ui,
+	EventKind, HasUi, NodeId, Tag, Ui,
 	anim::{Fill, KeyframeSpec, Timing},
 	css::Property,
 };
@@ -13,6 +13,8 @@ use stencil_ui::{
 const TOAST_MS: f64 = 2200.0;
 /// How long an info or error toast stays, in ms.
 const LONG_TOAST_MS: f64 = 5200.0;
+/// How long a toast with an action button stays, in ms.
+const ACTION_TOAST_MS: f64 = 6000.0;
 /// Fade-out duration in ms.
 const FADE_MS: f64 = 260.0;
 /// Longest sub-line kept (chars); the first line of a multi-line detail.
@@ -43,6 +45,45 @@ pub fn toast<A: HasUi>(ui: &mut Ui<A>, text: &str, sub: &str) {
 /// 120 characters). Errors are alerts, the others polite status messages. It
 /// fades after 2.2 s (successes) or 5.2 s and is then removed.
 pub fn toast_level<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub: &str) {
+	show(ui, level, text, sub, None);
+}
+
+/// Shows a toast with one action button (e.g. **Undo ⌘Z**) that stays 6 s:
+/// [`toast_level`]'s toast plus `<button class="toast-act">label<kbd>keys
+/// </kbd></button>` (no `kbd` when `keys` is empty). Clicking the button
+/// removes the toast and runs `on_click`.
+pub fn toast_action<A: HasUi>(
+	ui: &mut Ui<A>,
+	level: ToastLevel,
+	text: &str,
+	sub: &str,
+	label: &str,
+	keys: &str,
+	on_click: impl Fn(&mut A) + 'static,
+) {
+	let root = show(ui, level, text, sub, Some(ACTION_TOAST_MS));
+	let btn = ui.create(Tag::Button);
+	ui.add_class(btn, "toast-act");
+	ui.set_attr(btn, "type", "button");
+	ui.append_text(btn, label);
+	if !keys.is_empty() {
+		let kbd = ui.create(Tag::Kbd);
+		ui.append_text(kbd, keys);
+		ui.append(btn, kbd);
+	}
+	ui.append(root, btn);
+	ui.on(btn, EventKind::Click, move |app: &mut A, _| {
+		let ui = app.ui();
+		if ui.contains(root) {
+			ui.remove(root);
+		}
+		on_click(app);
+	});
+}
+
+/// Builds and shows a toast (see [`toast_level`]), staying `stay` ms when
+/// given; returns its root.
+fn show<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub: &str, stay: Option<f64>) -> NodeId {
 	let body = ui.body();
 	let old: Vec<NodeId> = ui
 		.children(body)
@@ -53,7 +94,7 @@ pub fn toast_level<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub:
 	for n in old {
 		ui.remove(n);
 	}
-	let (icon, class, stay) = match level {
+	let (icon, class, stay_default) = match level {
 		ToastLevel::Success => (Icon::Check, None, TOAST_MS),
 		ToastLevel::Info => (Icon::Info, Some("info"), LONG_TOAST_MS),
 		ToastLevel::Error => (Icon::Warn, Some("err"), LONG_TOAST_MS),
@@ -62,6 +103,7 @@ pub fn toast_level<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub:
 		ToastLevel::Success | ToastLevel::Info => ("status", "polite"),
 		ToastLevel::Error => ("alert", "assertive"),
 	};
+	let stay = stay.unwrap_or(stay_default);
 	let root = ui.create(Tag::Div);
 	ui.add_class(root, "toast");
 	if let Some(class) = class {
@@ -117,4 +159,5 @@ pub fn toast_level<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub:
 			}
 		});
 	});
+	root
 }

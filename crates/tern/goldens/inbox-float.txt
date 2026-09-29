@@ -1,0 +1,11 @@
+# The needs-attention badge in a bare layout (float): the count pip on the
+# pill's bell, the inbox open under it.
+layout float
+ready
+rename "build"
+alert done 2 "make check" 41
+tab new
+ready
+alert bell
+inbox
+shot inbox-float

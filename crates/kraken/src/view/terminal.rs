@@ -7,8 +7,6 @@
 //! tab (or its shell) changes, and [`TermHost::grid`] hands out that grid
 //! with the active tab's terminal whatever id it is asked for.
 
-use std::path::PathBuf;
-
 use stencil_icons::Icon;
 use stencil_kit::MenuItem;
 use stencil_term::Terminal;
@@ -58,7 +56,7 @@ impl TermHost for Kraken {
 	}
 
 	/// Through the window's system integration (a failure becomes a note).
-	fn open_url(&mut self, url: &str) {
+	fn open_url(&mut self, _id: u64, url: &str, _mods: Modifiers) {
 		self.system.open_url(url);
 	}
 }
@@ -190,7 +188,7 @@ fn titles(term: &Terminal, cwd: &str) -> (String, String) {
 
 /// Where the shell started (the repository root, else home), `~`-abbreviated.
 fn working_dir(app: &Kraken) -> String {
-	let home = std::env::var_os("HOME").map(PathBuf::from);
+	let home = stencil_platform::user::home();
 	let dir = app
 		.session
 		.repo()

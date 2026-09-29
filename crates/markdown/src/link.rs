@@ -4,7 +4,7 @@
 
 use std::{borrow::Cow, collections::HashMap, ops::Range};
 
-use crate::{content::Content, entity};
+use crate::{Definitions, content::Content, entity};
 
 /// A link target: destination and optional title, decoded.
 #[derive(Clone, Debug)]
@@ -16,22 +16,46 @@ pub struct Target<'a> {
 }
 
 /// Link reference definitions by normalized label; the first definition of
-/// a label wins.
+/// a label wins. A chunk parse also sees the whole document's
+/// [`Definitions`], which win over the chunk's own (they hold every
+/// definition in document order, the chunk's included).
 #[derive(Debug, Default)]
-pub struct Refs<'a>(HashMap<String, Target<'a>>);
+pub struct Refs<'a, 'd> {
+	/// Definitions found in the parsed source.
+	local:  HashMap<String, Target<'a>>,
+	/// The whole document's definitions, for a chunk parse.
+	global: Option<&'d Definitions>,
+}
 
-impl<'a> Refs<'a> {
+impl<'a, 'd> Refs<'a, 'd> {
+	/// Definitions backed by the document's `global` ones (none when empty).
+	pub fn new(global: &'d Definitions) -> Self {
+		Self { local: HashMap::new(), global: (!global.is_empty()).then_some(global) }
+	}
+
 	/// Records a definition unless its label is already defined.
 	pub fn define(&mut self, label: String, target: Target<'a>) {
-		self.0.entry(label).or_insert(target);
+		self.local.entry(label).or_insert(target);
 	}
 
 	/// The definition for a raw label, if any.
-	pub fn get(&self, label: &str) -> Option<&Target<'a>> {
-		if self.0.is_empty() {
+	pub fn get(&self, label: &str) -> Option<Target<'a>> {
+		if self.local.is_empty() && self.global.is_none() {
 			return None;
 		}
-		self.0.get(&normalize(label))
+		let key = normalize(label);
+		if let Some((href, title)) = self.global.and_then(|g| g.get(&key)) {
+			return Some(Target {
+				href:  Cow::Owned(href.to_owned()),
+				title: title.map(|t| Cow::Owned(t.to_owned())),
+			});
+		}
+		self.local.get(&key).cloned()
+	}
+
+	/// The definitions found in the parsed source, owned.
+	pub fn into_local(self) -> impl Iterator<Item = (String, Target<'a>)> {
+		self.local.into_iter()
 	}
 }
 

@@ -1,0 +1,5 @@
+# `$$` python mode: python chip with eye-off (not sent to the model), pythonMode stripe.
+ready
+surface-play "goldens/fixtures/omp-composer-python-mode.jsonl" until 1
+wait 700
+shot omp-composer-python-mode

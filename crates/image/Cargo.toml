@@ -1,6 +1,6 @@
 [package]
 name = "stencil-image"
-description = "Raster image codecs shared by every crate: PNG, JPEG, GIF (first frame) and WebP decoded to straight RGBA8 pixels under size limits, magic-number sniffing and RGBA8 PNG encoding."
+description = "Image codecs shared by every crate: PNG, JPEG, GIF and WebP stills and animations decoded to RGBA8 under size limits, header metadata (EXIF, ICC, density), JPEG previews (EXIF thumbnails and DCT-scaled decodes), SVG rasterization, mip pyramids and tiling, and RGBA8 PNG encoding."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -11,9 +11,16 @@ bytemuck.workspace = true
 gif.workspace = true
 image-webp.workspace = true
 png.workspace = true
+resvg.workspace = true
 stencil-color.workspace = true
 thiserror.workspace = true
+usvg.workspace = true
 zune-jpeg.workspace = true
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2-core-foundation.workspace = true
+objc2-core-graphics.workspace = true
+objc2-image-io.workspace = true
 
 [lints]
 workspace = true

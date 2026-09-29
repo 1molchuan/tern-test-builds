@@ -55,7 +55,7 @@ use stencil_ui::{
 };
 
 use crate::{
-	App, CommandError, MAIN, Menus, Mode, Pane, Settle, SystemEvent,
+	App, CommandError, MAIN, Menus, Mode, Pane, Settle, SystemEvent, WebCalls, WebReport,
 	control::{self, Control, PerfCmd},
 	dump,
 	menus::{no_menus_json, swallowed_release},
@@ -359,10 +359,15 @@ impl<A: App> Session<A> {
 
 	/// [`Pane::update`] of document `i` to `now`, its spell checks (against
 	/// the deterministic dictionary, synchronously), then its tooltip
-	/// overlay. Returns whether another frame is needed.
+	/// overlay. A requested screen transition or screenshot captures its
+	/// frame here, as the window's next paint would (headless frames do not
+	/// paint otherwise). Returns whether another frame is needed.
 	fn update_pane(&mut self, i: usize, now: f64) -> bool {
-		let (pane, slot, _) = self.parts(i);
+		let (pane, slot, gpu) = self.parts(i);
 		let more = pane.update(now);
+		if pane.doc().capture_pending() {
+			pane.doc().scene(gpu, &mut slot.renderer);
+		}
 		pane.doc().check_spelling_now();
 		slot.tooltip.sync(pane.doc()) || more
 	}
@@ -410,6 +415,12 @@ impl<A: App> Session<A> {
 	pub fn set_perf(&mut self, on: bool) {
 		self.slots[0].renderer.set_gpu_timing(&self.gpu, on);
 		self.perf = on.then(Perf::from_env);
+		self.app.doc().flush_times = stencil_ui::FlushTimes::default();
+		self.app.doc().work_trace = self
+			.perf
+			.as_ref()
+			.filter(|p| p.traces_nodes())
+			.map(|_| stencil_ui::WorkTrace::default());
 		self.wants = true;
 	}
 
@@ -579,6 +590,11 @@ impl<A: App> Session<A> {
 					synth::swipe(pos, *direction, width)
 				});
 			},
+			Op::FingerSwipe { direction, at, to, hold } => {
+				let at = at.unwrap_or(self.slots[self.target].pointer);
+				let pos = self.move_to_point(at);
+				self.play(synth::finger_swipe(pos, *direction, *to, *hold));
+			},
 			Op::ForceClick(target) => {
 				let at = match target {
 					ClickTarget::At(at) => *at,
@@ -597,10 +613,7 @@ impl<A: App> Session<A> {
 				self.frame();
 			},
 			Op::KeyDown(combo) | Op::KeyUp(combo) => {
-				let (key, mods) = synth::combo(combo)?;
-				let chars = synth::key_text(key, mods).unwrap_or_default();
-				let down = matches!(op, Op::KeyDown(_));
-				self.platform(platform::Event::Key { key, chars, mods, repeat: false, down });
+				self.platform(synth::key_event(combo, matches!(op, Op::KeyDown(_)))?);
 				self.frame();
 			},
 			Op::Type(text) => {
@@ -634,7 +647,22 @@ impl<A: App> Session<A> {
 				self.wants = true;
 				self.frame();
 			},
+			Op::ReduceMotion(on) => {
+				for i in 0..self.slots.len() {
+					self.pane(i).doc().set_reduced_motion(*on);
+				}
+				self.wants = true;
+				self.frame();
+			},
 			Op::FreezeAnims => self.frozen = true,
+			Op::MotionAt(ms) => {
+				self.frozen = true;
+				for i in 0..self.slots.len() {
+					self.pane(i).doc().seek_animations(*ms);
+				}
+				self.wants = true;
+				self.frame();
+			},
 			Op::Shot(name) => return self.shot(name).map(Some),
 			Op::Target(name) => {
 				self.target = self
@@ -675,7 +703,9 @@ impl<A: App> Session<A> {
 					return Err(format!("{op}: not performed (not exposed, or no such action)"));
 				}
 			},
-			Op::Drop { target, data, op } => return self.drop_at(target, data, *op).map(Some),
+			Op::Drop { target, data, op, hold } => {
+				return self.drop_at(target, data, *op, *hold).map(Some);
+			},
 			Op::DragEnd(op) => {
 				if self.target().doc().input.drag_out().is_none() {
 					return Err("drag-end: no drag out of the window in progress".to_owned());
@@ -687,6 +717,13 @@ impl<A: App> Session<A> {
 					pane.input(release);
 				}
 				self.platform(platform::Event::DragEnded(*op));
+				self.frame();
+			},
+			Op::WebView { selector, event } => {
+				let pane = self.target();
+				let node = dump::web_target(pane.doc(), selector)?;
+				pane.web_event(node, event.clone());
+				self.wants = true;
 				self.frame();
 			},
 			Op::Dialog { id, answer } => {
@@ -765,13 +802,14 @@ impl<A: App> Session<A> {
 
 	/// `drop`: a system drag carrying `data` enters the target document at
 	/// `target`, moves over it and drops with the operation it chose (the
-	/// result, `{"at":[x,y],"op":…}`); fails when it was rejected (the drag
-	/// then leaves).
+	/// result, `{"at":[x,y],"op":…}`; `hold`: stays over it, `"held":true`);
+	/// fails when it was rejected (the drag then leaves).
 	fn drop_at(
 		&mut self,
 		target: &ClickTarget,
 		data: &platform::DragData,
 		only: Option<platform::DropOp>,
+		hold: bool,
 	) -> Result<Value, String> {
 		let at = match target {
 			ClickTarget::At(at) => *at,
@@ -787,6 +825,10 @@ impl<A: App> Session<A> {
 			self.frame();
 			return Err(synth::drop_rejected(pos));
 		};
+		if hold {
+			self.frame();
+			return Ok(json!({ "at": at, "op": scenario::drop_op_name(op), "held": true }));
+		}
 		self.platform(platform::Event::Drop { pos, data: data.clone(), op });
 		self.frame();
 		Ok(json!({ "at": at, "op": scenario::drop_op_name(op) }))
@@ -814,6 +856,13 @@ impl<A: App> Session<A> {
 			let pane = self.pane(i);
 			if pane.menus().is_some_and(Menus::settle) {
 				popup_closed(pane);
+				self.wants = true;
+			}
+			// No page shows headless: every web call fails at once.
+			let calls = self.pane(i).web_calls().map(WebCalls::take).unwrap_or_default();
+			for (node, call, _) in calls {
+				let result = Err(String::from("a headless session shows no pages"));
+				self.pane(i).web_report(node, WebReport::Answer { call, result });
 				self.wants = true;
 			}
 			let Some(system) = self.pane(i).system() else {
@@ -910,6 +959,9 @@ impl<A: App> Session<A> {
 	/// Refreshes every document.
 	fn refresh(&mut self) {
 		while self.wakes.try_recv().is_ok() {}
+		if let Some(perf) = &mut self.perf {
+			perf.woke();
+		}
 		for i in 0..self.slots.len() {
 			self.pane(i).refresh();
 		}
@@ -935,8 +987,10 @@ impl<A: App> Session<A> {
 				self.timed_frame();
 			} else {
 				for i in 0..self.slots.len() {
-					let now = self.now;
-					self.pane(i).tick(now);
+					let (now, doc_now) = (self.now, self.doc_now);
+					let pane = self.pane(i);
+					pane.doc().set_time(doc_now);
+					pane.tick(now);
 				}
 				self.frame();
 			}
@@ -974,7 +1028,9 @@ impl<A: App> Session<A> {
 		self.settle_menus();
 		for i in 1..self.slots.len() {
 			let (now, doc_now) = (self.now, self.doc_now);
-			self.pane(i).tick(now);
+			let pane = self.pane(i);
+			pane.doc().set_time(doc_now);
+			pane.tick(now);
 			self.update_pane(i, doc_now);
 		}
 		let timer_due = self
@@ -987,16 +1043,30 @@ impl<A: App> Session<A> {
 		let cpu = perf::thread_cpu_ms() - std::mem::take(&mut self.input_cpu);
 		let mut sample =
 			perf::Sample { input: std::mem::take(&mut self.input_ms), ..perf::Sample::default() };
-		self.app.doc().flush_times = stencil_ui::FlushTimes::default();
+		// Style and layout forced by input since the last frame stay in
+		// `flush_times` and count toward this frame, as in the window.
+		// The ticks read the frame's document time, as the window's do.
+		self.app.doc().set_time(self.doc_now);
 		let start = Instant::now();
-		Pane::tick(&mut self.app, self.now);
+		// A tick asking for frames draws them, as in the window.
+		let ticking = Pane::tick(&mut self.app, self.now);
 		sample.tick = ms_since(start);
 		let start = Instant::now();
-		let more = self.update_pane(0, self.doc_now);
+		let more = self.update_pane(0, self.doc_now) || ticking;
 		self.frames += 1;
 		sample.update = ms_since(start);
-		let flushed = std::mem::take(&mut self.app.doc().flush_times);
-		(sample.style, sample.layout) = (flushed.style_ms, flushed.layout_ms);
+		sample.flushed(std::mem::take(&mut self.app.doc().flush_times));
+		// The elements behind the counts (`STENCIL_PERF_NODES`), from here
+		// on for the next frame too.
+		let trace = if self.perf.as_ref().is_some_and(Perf::traces_nodes) {
+			self
+				.app
+				.doc()
+				.work_trace
+				.replace(stencil_ui::WorkTrace::default())
+		} else {
+			None
+		};
 		self.wants = more;
 		if !draw {
 			if let Some(perf) = &mut self.perf {
@@ -1008,6 +1078,9 @@ impl<A: App> Session<A> {
 		let Viewport { width, height, scale } = slot.viewport;
 		let (w, h) = ((width * scale).round() as u32, (height * scale).round() as u32);
 		let clear = crate::clear_color(Pane::background(&mut self.app), slot.transparent);
+		slot
+			.renderer
+			.set_options(&self.gpu, &Pane::render_options(&mut self.app));
 		let start = Instant::now();
 		let doc = self.app.doc();
 		let (scene, mut glyphs) = doc.frame(&self.gpu, &mut slot.renderer);
@@ -1017,12 +1090,16 @@ impl<A: App> Session<A> {
 			.render_offscreen(&self.gpu, scene, &mut glyphs, w, h, scale, clear);
 		sample.gfx = slot.renderer.frame_timings();
 		sample.thread = perf::thread_cpu_ms() - cpu;
+		sample.why = perf::Why::of(self.app.doc(), ticking, more);
 		// Untimed: the next frame starts on an idle GPU (the window has the
 		// swapchain's back-pressure instead), and this frame's GPU time is in.
 		self.gpu.wait_idle();
 		slot.renderer.poll_gpu_timing(&self.gpu);
 		let gpu = slot.renderer.take_gpu_times();
 		if let Some(perf) = &mut self.perf {
+			if let Some(trace) = trace {
+				perf.nodes(self.app.doc(), trace);
+			}
 			perf.record(sample, &gpu, None, more);
 		}
 	}
@@ -1130,8 +1207,9 @@ impl<A: App> Session<A> {
 	fn shot(&mut self, name: &str) -> Result<Value, String> {
 		self.frame();
 		let start = Instant::now();
+		let now = self.now;
 		let (pane, slot, gpu) = self.parts(self.target);
-		let image = capture(pane, gpu, &mut slot.renderer, slot.transparent);
+		let image = capture(pane, gpu, &mut slot.renderer, slot.transparent, now);
 		self.timings.render = ms_since(start);
 		let name = format!("{name}{}", self.suffix);
 		let (scenario, out_dir) = (self.scenario.clone(), self.out_dir.clone());
@@ -1177,6 +1255,13 @@ impl<A: App> Session<A> {
 					.menus()
 					.map_or_else(no_menus_json, |menus| menus.json()),
 			)),
+			Control::Css(cmd) => {
+				let result = control::css_json(self.target().doc(), &cmd);
+				if result.is_ok() {
+					self.frame();
+				}
+				result.map(Some)
+			},
 			Control::System => {
 				self.settle_menus();
 				let mut system = self
@@ -1192,6 +1277,19 @@ impl<A: App> Session<A> {
 				.map(Perf::summary)
 				.map(Some)
 				.ok_or_else(|| "perf: timing is off (`perf on`)".to_owned()),
+			Control::Perf(PerfCmd::Mark) => match &mut self.perf {
+				Some(perf) => {
+					perf.mark();
+					Ok(None)
+				},
+				None => Err("perf: timing is off (`perf on`)".to_owned()),
+			},
+			Control::Perf(PerfCmd::Since) => self
+				.perf
+				.as_ref()
+				.ok_or_else(|| "perf: timing is off (`perf on`)".to_owned())
+				.and_then(Perf::since)
+				.map(Some),
 			Control::Perf(cmd) => {
 				match cmd {
 					PerfCmd::On | PerfCmd::Off => self.set_perf(cmd == PerfCmd::On),
@@ -1214,13 +1312,16 @@ impl<A: App> Session<A> {
 				Ok(None)
 			},
 			Control::Quit => return (Ok(None), true),
+			Control::WebCall { .. } | Control::WebReports(_) => {
+				Err(String::from("a headless session shows no pages"))
+			},
 		};
 		(result, false)
 	}
 
 	/// `stats`: clocks, frame count, the target document's size, viewport,
 	/// pointer, cursor, what keeps frames coming, its drag out of the window,
-	/// phase timings.
+	/// its web views, phase timings.
 	fn stats(&mut self) -> Value {
 		let slot = &self.slots[self.target];
 		let (name, viewport, pointer) = (slot.name, slot.viewport, slot.pointer);
@@ -1242,6 +1343,7 @@ impl<A: App> Session<A> {
 			"cursor": doc.input.cursor.name(),
 			"animating": control::animating_json(doc, next, doc_now),
 			"drag": control::drag_json(doc),
+			"webviews": dump::webviews_json(doc),
 			"ms": { "update": timings.update, "render": timings.render },
 		})
 	}
@@ -1617,6 +1719,180 @@ mod tests {
 			"end Some(Copy)"
 		]);
 		assert_eq!(session.app().ui.input.pressed(), None, "the swallowed release was delivered");
+	}
+
+	/// A document with a web view on `.page` in `.frame`, logging the reports
+	/// `.frame` hears.
+	struct Page {
+		/// The UI.
+		ui:  Ui<Self>,
+		/// Reports as `.frame` hears them.
+		log: Vec<stencil_ui::WebEvent>,
+	}
+
+	impl HasUi for Page {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl Doc for Page {}
+
+	impl App for Page {
+		type World = NoWorld<Self>;
+
+		const NAME: &'static str = "page";
+
+		fn window() -> platform::WindowOptions {
+			platform::WindowOptions::default()
+		}
+
+		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
+			let mut ui = Ui::new();
+			ui.add_sheet("page.css", "body{margin:0}.page{height:80px}", 0);
+			let body = ui.body();
+			let mut div = |parent, class: &str| {
+				let node = ui.create(stencil_ui::Tag::Div);
+				ui.append(parent, node);
+				ui.add_class(node, class);
+				node
+			};
+			let frame = div(body, "frame");
+			let (page, _plain) = (div(frame, "page"), div(frame, "plain"));
+			ui.embed_web(page, "https://example.com/");
+			ui.on(frame, EventKind::WebView, |page: &mut Self, event| {
+				page.log.extend(event.web.clone());
+			});
+			Ok(Self { ui, log: Vec::new() })
+		}
+	}
+
+	#[test]
+	fn webview_command_reports_to_the_element_with_the_web_view() {
+		let mut session = Session::<Page>::new(Vec::new()).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("webview", PathBuf::new(), viewport, false, "")
+			.expect("boots");
+		let mut run = |line: &str| session.control(line).0;
+
+		assert_eq!(
+			run("webview .plain title x"),
+			Err("no element matching `.plain` has a web view".to_owned())
+		);
+		run("webview \".frame div\" title \"Example Domain\"").expect("the page's title");
+		run("webview .page loading 1").expect("loaded");
+		let views = run("stats").expect("stats").expect("json")["webviews"].clone();
+		assert_eq!(
+			views,
+			json!([{
+				"element": "div.frame>div.page",
+				"url": "https://example.com/",
+				"title": "Example Domain",
+				"hidden": false,
+				"focused": false,
+				"box": [0.0, 0.0, 400.0, 80.0],
+				"order": 0,
+				"radius": [0.0, 0.0, 0.0, 0.0],
+				"clip": null,
+				"alpha": 1.0,
+				"interactive": true,
+				"wheel": true,
+				"scrollbars": true,
+				"transform": null,
+				"zoom": 1.0,
+				"tilted": false,
+				"holes": [],
+				"frozen": false,
+				"standIn": false,
+			}])
+		);
+		drop(run);
+		assert_eq!(session.app().log, [
+			stencil_ui::WebEvent::Title("Example Domain".to_owned()),
+			stencil_ui::WebEvent::Progress(1.0),
+		]);
+	}
+
+	/// A document whose body holds a focused edit context, logging the text
+	/// input it gets and answering Copy with `sel`.
+	struct Pad {
+		/// The UI.
+		ui:  Ui<Self>,
+		/// Text input as the edit context got it.
+		log: Vec<stencil_ui::BeforeInput>,
+	}
+
+	impl HasUi for Pad {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl Doc for Pad {}
+
+	impl App for Pad {
+		type World = NoWorld<Self>;
+
+		const NAME: &'static str = "pad";
+
+		fn window() -> platform::WindowOptions {
+			platform::WindowOptions::default()
+		}
+
+		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
+			let mut ui = Ui::new();
+			ui.add_sheet("pad.css", "body{margin:0}div{height:80px}", 0);
+			let pad = ui.create(stencil_ui::Tag::Div);
+			let body = ui.body();
+			ui.append(body, pad);
+			let context = stencil_ui::EditContext { multiline: true, read_only: false };
+			ui.set_edit_context(pad, Some(context));
+			ui.on(pad, EventKind::BeforeInput, |pad: &mut Self, event| {
+				if let Some(input) = event.before_input.clone() {
+					if input == stencil_ui::BeforeInput::Command(stencil_ui::EditCommand::Copy) {
+						pad.ui.input.copied = Some("sel".to_owned());
+					}
+					pad.log.push(input);
+				}
+				event.prevent();
+			});
+			ui.focus(pad);
+			Ok(Self { ui, log: Vec::new() })
+		}
+	}
+
+	/// The scenario harness's typing, IME and key commands reach an edit
+	/// context the way AppKit's text input would, clipboard included.
+	#[test]
+	fn scenario_text_input_drives_an_edit_context() {
+		use stencil_ui::{BeforeInput, EditCommand};
+		let mut session = Session::<Pad>::new(Vec::new()).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("pad", PathBuf::new(), viewport, false, "")
+			.expect("boots");
+		for line in [
+			"type \"ab\"",
+			"preedit \"か\"",
+			"commit \"家\"",
+			"key Enter",
+			"key Alt+Left",
+			"key Meta+c",
+			"key Meta+v",
+		] {
+			session.control(line).0.expect(line);
+		}
+		assert_eq!(session.app().log, [
+			BeforeInput::Insert("a".into()),
+			BeforeInput::Insert("b".into()),
+			BeforeInput::Preedit { text: "か".into(), cursor: Some((3, 3)) },
+			BeforeInput::Insert("家".into()),
+			BeforeInput::Command(EditCommand::InsertNewline),
+			BeforeInput::Command(EditCommand::MoveWordLeft { extend: false }),
+			BeforeInput::Command(EditCommand::Copy),
+			BeforeInput::Paste("sel".into()),
+		]);
 	}
 
 	/// A document whose buttons open a file dialog and a message box and

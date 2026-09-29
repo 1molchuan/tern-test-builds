@@ -2,6 +2,7 @@
 //! typesets it.
 
 use stencil_color::Rgba8;
+use unicode_normalization::UnicodeNormalization;
 
 use super::{
 	Ctx, St,
@@ -11,7 +12,7 @@ use super::{
 	delimiter, fraction, list, radical, scripts, text,
 };
 use crate::{
-	ast::{Node, TextFont},
+	ast::{Lap, Node, TextFont},
 	font::font,
 };
 
@@ -20,6 +21,10 @@ use crate::{
 const BOX_SEPARATION: f32 = 0.3;
 /// Frame thickness of `\boxed` / `\fcolorbox` (`\fboxrule`, 0.4pt).
 const BOX_RULE: f32 = 0.04;
+/// Space around a `\cancel` body, horizontally and vertically.
+const CANCEL_PAD: f32 = 0.1;
+/// Stroke width of `\cancel` lines.
+const CANCEL_RULE: f32 = 0.046;
 /// Color of unknown control sequences.
 const ERROR_COLOR: Rgba8 = Rgba8::new(0xcc, 0, 0, 0xff);
 /// Advance of a character the font lacks.
@@ -102,6 +107,30 @@ pub(super) fn layout(node: &Node<'_>, st: St, ctx: Ctx) -> Laid {
 			}
 			Laid::plain(bx)
 		},
+		Node::Smash { body, height, depth } => {
+			let mut bx = list::hlist(body, st, ctx);
+			if *height {
+				bx.height = 0.0;
+			}
+			if *depth {
+				bx.depth = 0.0;
+			}
+			Laid::plain(bx)
+		},
+		Node::Lap { body, align } => {
+			let inner = list::hlist(body, st, ctx);
+			let x = match align {
+				Lap::Left => -inner.width,
+				Lap::Right => 0.0,
+				Lap::Center => -inner.width / 2.0,
+			};
+			let mut bx = MathBox { height: inner.height, depth: inner.depth, ..MathBox::default() };
+			bx.place(inner, x, 0.0);
+			Laid::plain(bx)
+		},
+		Node::Cancel { body, rising, falling } => {
+			Laid::plain(cancel(body, *rising, *falling, st, ctx))
+		},
 		Node::Style { style, body } => Laid::plain(list::hlist(body, St::new(*style), ctx)),
 		Node::Negate(inner) => Laid::plain(negate(inner, st, ctx)),
 		Node::Error(name) => Laid::plain(text::run(name, TextFont::Regular, st, Some(ERROR_COLOR))),
@@ -113,7 +142,7 @@ pub(super) fn layout(node: &Node<'_>, st: St, ctx: Ctx) -> Laid {
 pub(super) fn symbol(ch: char, st: St, color: Option<Rgba8>) -> Laid {
 	let font = font();
 	let scale = st.scale();
-	let Some(glyph) = font.glyph(ch) else {
+	let Some(glyph) = font.glyph(ch).or_else(|| font.glyph(unstyled(ch)?)) else {
 		return Laid::plain(MathBox::kern(MISSING_ADVANCE * scale));
 	};
 	let glyph = font.at_level(glyph, st.level());
@@ -121,6 +150,19 @@ pub(super) fn symbol(ch: char, st: St, color: Option<Rgba8>) -> Laid {
 	let italic = font.italic(glyph) * scale;
 	bx.width += italic;
 	Laid { bx, italic, glyph: (!font.is_extended(glyph)).then_some(glyph) }
+}
+
+/// The plain letter or digit behind a mathematical alphanumeric or one of
+/// its Letterlike Symbols holes (`𝓍` → `x`, `ℯ` → `e`), drawn when the font
+/// lacks the styled one (Latin Modern Math has no lowercase script).
+fn unstyled(ch: char) -> Option<char> {
+	if !matches!(ch, '\u{1d400}'..='\u{1d7ff}' | '\u{2100}'..='\u{214f}') {
+		return None;
+	}
+	let mut plain = std::iter::once(ch).nfkd();
+	plain
+		.next()
+		.filter(|first| first.is_ascii_alphanumeric() && plain.next().is_none())
 }
 
 /// A box frame with its resolved color (`None` = `currentColor`).
@@ -170,6 +212,41 @@ fn boxed(
 			},
 			stroke: rule,
 			color:  frame.color,
+		});
+	}
+	out
+}
+
+/// `\cancel`, `\bcancel`, `\xcancel`: the body padded on every side, with
+/// strokes between the corners of the padded box so the strokes overshoot
+/// the ink.
+fn cancel(body: &[Node<'_>], rising: bool, falling: bool, st: St, ctx: Ctx) -> MathBox {
+	let scale = st.scale();
+	let inner = list::hlist(body, st, ctx);
+	let pad = CANCEL_PAD * scale;
+	let mut out = MathBox {
+		width:  inner.width + 2.0 * pad,
+		height: inner.height + pad,
+		depth:  inner.depth + pad,
+		items:  Vec::new(),
+	};
+	out.place(inner, pad, 0.0);
+	let stroke = CANCEL_RULE * scale;
+	let (top, bottom) = (-out.height, out.depth);
+	if rising {
+		out.items.push(Item::Line {
+			from: (0.0, bottom),
+			to: (out.width, top),
+			stroke,
+			color: ctx.color,
+		});
+	}
+	if falling {
+		out.items.push(Item::Line {
+			from: (0.0, top),
+			to: (out.width, bottom),
+			stroke,
+			color: ctx.color,
 		});
 	}
 	out

@@ -259,6 +259,9 @@ pub struct Open {
 	/// Land on the last hunk once the diff loads (stepping back from the
 	/// next file's first hunk).
 	pub land_last: bool,
+	/// The worktree file is open for editing (File mode): the surface
+	/// stays on it whatever its status becomes.
+	pub edit:      bool,
 }
 
 impl Open {
@@ -280,6 +283,7 @@ impl Open {
 			search: None,
 			error: None,
 			land_last: false,
+			edit: false,
 		}
 	}
 
@@ -722,6 +726,13 @@ impl RepoSession {
 					Op::Fetch { .. } | Op::Pull(_) => {
 						self.last_fetch = Some(jiff::Timestamp::now().as_second());
 					},
+					Op::StageHunk { path, .. } => {
+						// The index moved under the edited file: fresh bases.
+						if let Some(open) = self.open.as_ref().filter(|o| o.request.path == *path && o.mode == OpenMode::File) {
+							let request = open.request.clone();
+							self.load_open(request, OpenMode::File, true);
+						}
+					},
 					Op::StageLines { .. } | Op::UnstageLines { .. } | Op::DiscardLines { .. } => {
 						if let Some(open) = &mut self.open {
 							open.rows.clear();
@@ -806,6 +817,12 @@ impl RepoSession {
 		};
 		let scope = open.request.scope.clone();
 		if !matches!(scope, Scope::Staged | Scope::Unstaged) {
+			return;
+		}
+		if open.edit {
+			// Its bases (index, HEAD) may have moved.
+			let request = open.request.clone();
+			self.load_open(request, OpenMode::File, true);
 			return;
 		}
 		let file = self
@@ -1404,10 +1421,7 @@ impl RepoSession {
 				self.tickets.diff = self.worker.submit(Job::Diff(open.request.clone()));
 			},
 			OpenMode::File => {
-				let rev = rev_of(&open.request.scope);
-				self.tickets.file = self
-					.worker
-					.submit(Job::File { path: open.request.path.clone(), rev });
+				self.tickets.file = self.worker.submit(Job::File(open.request.clone()));
 			},
 			OpenMode::History => {
 				if open.history.is_none() {
@@ -1424,6 +1438,34 @@ impl RepoSession {
 			open.seek = Some(0);
 		}
 		self.open = Some(open);
+	}
+
+	/// Opens worktree file `path` whole for editing (see [`Open::edit`]).
+	pub fn edit_file(&mut self, path: &str) {
+		let open = self.open.as_ref().filter(|o| {
+			o.request.path == path && o.mode == OpenMode::File && o.request.scope == Scope::Unstaged
+		});
+		if open.is_none() {
+			let request = DiffRequest {
+				path:       path.to_owned(),
+				old_path:   None,
+				scope:      Scope::Unstaged,
+				whitespace: self.whitespace,
+			};
+			self.open_file(request, OpenMode::File);
+		}
+		if let Some(open) = &mut self.open {
+			open.edit = true;
+		}
+		self.touch();
+	}
+
+	/// Stops editing the open file (the whole file stays shown).
+	pub fn stop_editing(&mut self) {
+		if let Some(open) = &mut self.open {
+			open.edit = false;
+		}
+		self.touch();
 	}
 
 	/// Closes the diff surface.
@@ -1447,6 +1489,9 @@ impl RepoSession {
 			request.scope = open.home.clone();
 		}
 		self.load_open(request, mode, true);
+		if let Some(open) = &mut self.open {
+			open.edit = false;
+		}
 		self.touch();
 	}
 
@@ -1995,6 +2040,7 @@ pub fn op_label(op: &Op) -> String {
 		Op::Unstage(_) => String::from("Unstage files"),
 		Op::StageAll => String::from("Stage all"),
 		Op::UnstageAll => String::from("Unstage all"),
+		Op::StageHunk { .. } => String::from("Stage change"),
 		Op::StageLines { .. } => String::from("Stage lines"),
 		Op::UnstageLines { .. } => String::from("Unstage lines"),
 		Op::DiscardLines { .. } => String::from("Discard lines"),

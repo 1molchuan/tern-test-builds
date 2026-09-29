@@ -405,7 +405,9 @@ fn gesture(shared: &Shared, event: &web_sys::Event, phase: ScrollPhase) {
 	let rotate = rotate_phase.map(|phase| Event::Rotate { pos, degrees, phase });
 	let rotating = last.rotating || rotate.is_some();
 	let next = Gesture { scale, rotation, rotating };
-	shared.gesture.set((phase != ScrollPhase::Ended).then_some(next));
+	shared
+		.gesture
+		.set((phase != ScrollPhase::Ended).then_some(next));
 	shared.dispatch_all([magnify, rotate].into_iter().flatten());
 }
 

@@ -1,0 +1,10 @@
+# Classic with the sidebar collapsed to the rail: the rail's Files button is on while the pane shows.
+layout classic
+sidebar
+ready
+files fixture git
+ready
+files expand src src/view
+files select src/view/rows.rs
+files wait
+shot files-collapsed-rail

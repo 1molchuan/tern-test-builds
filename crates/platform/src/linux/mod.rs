@@ -1,0 +1,52 @@
+//! The Wayland host: toplevel windows on any compositor that speaks
+//! `xdg-shell`, driven from one event loop on the main thread.
+//!
+//! The connection goes through the system libwayland (loaded at run time),
+//! so the GPU presents to it directly: [`wayland_display`] hands its
+//! `wl_display` to the renderer, and each window's `wl_surface` backs a
+//! Vulkan or EGL swapchain. Frames follow the compositor's frame callbacks;
+//! sizes and scales follow `xdg_toplevel` configures, fractional scales
+//! (`wp_fractional_scale_v1` with `wp_viewporter`) or integer buffer
+//! scales. Server-side decorations are requested where the compositor
+//! offers them (`zxdg_decoration_manager_v1`); without, windows are
+//! frameless: the app's `app-region: drag` areas move them, and a thin band
+//! inside the edges resizes them. Keys go through xkbcommon (keymap,
+//! compose sequences, client-side repeat); text input through
+//! `zwp_text_input_v3`; cursors through `wp_cursor_shape_v1` or the cursor
+//! theme; the clipboard and drag and drop through the data device.
+//!
+//! Host services beyond the compositor go through the desktop's command
+//! line tools: `xdg-open` and the file manager's D-Bus interface (`gdbus`),
+//! `gio trash`, `notify-send`, `zenity` or `kdialog`, `secret-tool`,
+//! `xdg-mime`; the appearance, reduced motion and the accent color come from
+//! the settings portal (`gdbus`). What Wayland and the desktop have no
+//! equivalent for (Dock and tray menus, badges, progress, global shortcuts,
+//! idle time, the cursor's screen position, sharing, embedded web views,
+//! accessibility through AT-SPI) is a documented no-op or
+//! [`HostError::Unsupported`](crate::HostError::Unsupported).
+
+pub mod associations;
+mod conn;
+mod cursor;
+mod data;
+mod desktop;
+mod dialog;
+mod dispatch;
+mod host;
+mod keyboard;
+pub mod secrets;
+mod shared;
+pub mod spelling;
+mod window;
+
+pub use conn::wayland_display;
+pub use host::{Decorations, Host, Proxy, Window};
+pub use shared::run;
+
+/// Seconds on `CLOCK_MONOTONIC`, the clock of the compositor's timestamps.
+pub fn now() -> f64 {
+	let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+	// SAFETY: `time` is writable; `CLOCK_MONOTONIC` always exists.
+	unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) };
+	time.tv_sec as f64 + time.tv_nsec as f64 / 1e9
+}

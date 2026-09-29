@@ -1,0 +1,225 @@
+//! Hosts: this Mac and the remote hosts whose sessions join the window
+//! (connection, who acts there, trust / retry / disconnect), saved hosts
+//! not connected now, and the host keys Tern pinned (trust on first use,
+//! `daemon::remote::KnownHosts`), each forgettable.
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_kit::prefs::refresh;
+use stencil_kit::prefs::{actions, section};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_ui::Ui;
+use stencil_ui::{NodeId, ui};
+
+use super::Tern;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::session::hosts::HostId;
+use crate::{
+	session::hosts::HostState,
+	view::{commands::Command, hosts::set_dot},
+};
+
+/// What a host's row shows, read from the session.
+struct Row {
+	/// Its slot.
+	#[cfg(not(target_arch = "wasm32"))]
+	id:       HostId,
+	/// Its name.
+	name:     String,
+	/// `user@host:port`, empty for this Mac.
+	address:  String,
+	/// Its connection.
+	state:    HostState,
+	/// Who acts there (the identity chain), once connected.
+	identity: Option<String>,
+	/// This Mac.
+	local:    bool,
+}
+
+/// Builds the page.
+pub fn build(app: &mut Tern) {
+	let sec = section(app, "Connected");
+	let ui = &mut app.ui;
+	let list = ui!(ui, sec => <div class="pf-list tn-ph-list"/>).root;
+	let rows: Vec<Row> = app
+		.session
+		.hosts()
+		.iter()
+		.map(|h| Row {
+			#[cfg(not(target_arch = "wasm32"))]
+			id: h.id,
+			name: h.name.clone(),
+			address: h.address().to_owned(),
+			state: h.state.clone(),
+			identity: h.identity.as_ref().map(ToString::to_string),
+			local: h.is_local(),
+		})
+		.collect();
+	for row in &rows {
+		host(app, list, row);
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	saved(app, list);
+	let ctl = actions(
+		app,
+		sec,
+		"Add a host",
+		"A machine running tern remote serve, by address or from your tailnet.",
+	);
+	let ui = &mut app.ui;
+	ui!(ui, ctl =>
+		<button class="btn sm" title={Command::AddRemoteHost.title()}
+			on:click={|app: &mut Tern, _| Command::AddRemoteHost.run(app)}><i:plus/>"Add remote host…"</button>
+	);
+	#[cfg(not(target_arch = "wasm32"))]
+	known(app);
+}
+
+/// One connected (or connecting) host's row.
+fn host(app: &mut Tern, list: NodeId, row: &Row) {
+	let Row { ref name, ref address, ref state, ref identity, local, .. } = *row;
+	let where_ = if local {
+		String::from("This Mac")
+	} else {
+		address.clone()
+	};
+	let ui = &mut app.ui;
+	let r = ui!(ui, list =>
+		<div class="tn-ph">
+			<span ref=dot/>
+			<div class="tn-ph-who">
+				<div class="t"><span class="nm">{name.clone()}</span><span class="mono dim">{where_}</span></div>
+				<div ref=sub class="s"/>
+			</div>
+			<div ref=acts class="tn-ph-acts"/>
+		</div>
+	);
+	set_dot(ui, r.dot, state);
+	let line = match (state, identity) {
+		(HostState::Connected, Some(chain)) => chain.clone(),
+		(state, _) => state.describe(),
+	};
+	ui.set_text(r.sub, &line);
+	ui.set_attr(r.sub, "title", line);
+	// A browser tab has no remote hosts: its one host is the page's.
+	#[cfg(not(target_arch = "wasm32"))]
+	if !local {
+		remote_actions(ui, r.acts, row.id, name, state);
+	}
+}
+
+/// A remote host's Trust key / Retry and Disconnect buttons.
+#[cfg(not(target_arch = "wasm32"))]
+fn remote_actions(ui: &mut Ui<Tern>, acts: NodeId, id: HostId, name: &str, state: &HostState) {
+	let (label, icon_title) =
+		(format!("Disconnect {name}"), format!("Disconnect {name} and forget it"));
+	match state {
+		HostState::Verify(_) => {
+			ui!(ui, acts =>
+				<button class="btn sm" on:click={move |app: &mut Tern, _| { app.session.trust_host(id); app.render(); }}><i:key/>"Trust key"</button>
+			);
+		},
+		HostState::Failed(_) => {
+			ui!(ui, acts =>
+				<button class="btn sm" on:click={move |app: &mut Tern, _| { app.session.retry_host(id); app.render(); }}><i:rewind/>"Retry"</button>
+			);
+		},
+		_ => {},
+	}
+	ui!(ui, acts =>
+		<button class="icon-btn" aria-label={label} title={icon_title}
+			on:click={move |app: &mut Tern, _| { app.session.disconnect_host(id); app.render(); }}><i:x/></button>
+	);
+}
+
+/// Hosts saved for relaunch but not in the window now (reconnecting at
+/// launch is off, or they were never reached), each with Connect.
+#[cfg(not(target_arch = "wasm32"))]
+fn saved(app: &mut Tern, list: NodeId) {
+	if app.session.is_ephemeral() {
+		return;
+	}
+	let shown: Vec<String> = app
+		.session
+		.hosts()
+		.iter()
+		.map(|h| h.address().to_owned())
+		.collect();
+	for spec in crate::daemon::remote::hosts() {
+		let address = spec.to_string();
+		if shown.contains(&address) {
+			continue;
+		}
+		let ui = &mut app.ui;
+		let r = ui!(ui, list =>
+			<div class="tn-ph off">
+				<span class="tn-hdot" aria-hidden="true"/>
+				<div class="tn-ph-who">
+					<div class="t"><span class="nm">{spec.host.clone()}</span><span class="mono dim">{address.clone()}</span></div>
+					<div class="s">"Saved, not connected"</div>
+				</div>
+				<div ref=acts class="tn-ph-acts"/>
+			</div>
+		);
+		ui!(ui, r.acts =>
+			<button class="btn sm" on:click={move |app: &mut Tern, _| {
+				if let Err(error) = app.session.add_host(&address) {
+					stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, "Could not connect", &error);
+				}
+				app.render();
+			}}><i:server/>"Connect"</button>
+		);
+	}
+}
+
+/// Where the pinned keys are read: the automation's fixture, else Tern's
+/// `known_hosts` (none for headless runs).
+#[cfg(not(target_arch = "wasm32"))]
+fn known_path(app: &Tern) -> Option<PathBuf> {
+	use crate::daemon::remote::KnownHosts;
+	app.prefs.known.clone().or_else(|| {
+		(!app.session.is_ephemeral())
+			.then(KnownHosts::default_path)
+			.flatten()
+	})
+}
+
+/// The pinned host keys, each with Forget.
+#[cfg(not(target_arch = "wasm32"))]
+fn known(app: &mut Tern) {
+	use crate::daemon::remote::KnownHosts;
+	let sec = section(app, "Host keys");
+	let path = known_path(app);
+	let entries = path
+		.as_ref()
+		.map(|p| KnownHosts::at(p).entries())
+		.unwrap_or_default();
+	let ui = &mut app.ui;
+	let list = ui!(ui, sec => <div class="pf-list"/>).root;
+	if entries.is_empty() {
+		ui!(ui, list => <div class="pf-empty">"No keys pinned yet. Tern shows a host's fingerprint the first time you connect and remembers it once you trust it."</div>);
+	}
+	for (authority, fingerprint) in entries {
+		let (label, forget) = (format!("Forget the key of {authority}"), authority.clone());
+		let path = path.clone();
+		ui!(ui, list =>
+			<div class="pf-item tn-pk">
+				<i:key/>
+				<span class="mono tn-pk-host">{authority}</span>
+				<span class="mono tn-pk-fp" title={fingerprint.clone()}>{fingerprint}</span>
+				<button class="icon-btn" aria-label={label.clone()} title={label}
+					on:click={move |app: &mut Tern, _| {
+						if let Some(path) = &path
+							&& let Err(error) = KnownHosts::at(path).forget(&forget)
+						{
+							stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, "Could not forget the key", &error.to_string());
+						}
+						refresh(app);
+						app.render();
+					}}><i:trash/></button>
+			</div>
+		);
+	}
+}

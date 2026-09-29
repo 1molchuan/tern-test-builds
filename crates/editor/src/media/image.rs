@@ -1,0 +1,1425 @@
+//! [`ImageView`]: the image block's viewer.
+//!
+//! DOM: `.ed-img` holds the stage `.ed-img-stage` (`role=img`, named
+//! "photo.jpg, 1920 by 1080", focusable; painted by `paint`, never laid out
+//! per frame), the loading placeholder `.ed-img-ph` (after 50 ms, at the
+//! fitted rectangle), the SVG error chip `.ed-img-err`, the animation strip
+//! `.ed-anim` (on hover, focus, pause or a tap) and the `ⓘ` popover
+//! `.ed-info` when open. Its toolbar controls (`.ed-img-tools`: the zoom
+//! menu and `ⓘ`) sit in the file view's tools slot.
+//!
+//! Keys, while the image has focus (plain letters never reach it from a
+//! text field, which holds the focus instead):
+//!
+//! | Keys | Action |
+//! |---|---|
+//! | ⌘+ / ⌘= / `=` , ⌘− / `-` | zoom one step (25 · 33 · 50 · 67 · 100 · 150 · 200 · 300 · 400 · 800 · 1600 · 3200%) about the centre |
+//! | ⌘0 / `0` | fit |
+//! | `f` | fit ↔ 100% at the centre (as smart magnify and double-click at the pointer) |
+//! | `i` | the metadata popover |
+//! | Space | play/pause an animation; held, the image pans with the pointer |
+//! | ← / → | previous/next frame of a paused animation; else pan |
+//! | ↑ / ↓, PageUp / PageDown, Home / End | pan |
+//! | ⌘C | copy the image; ⇧⌘C the colour under the pointer |
+//! | Esc | close the popover |
+//!
+//! Pointer: pinch zooms about the fingers (past the range with resistance,
+//! settling back), smart magnify and double-click toggle fit ↔ 100% at the
+//! point on a spring, two-finger scroll pans (rubber band, settling after
+//! the fingers rest), dragging pans with a fling; a touch pinches and pans
+//! the same, and a tap shows the animation strip. Secondary click asks the
+//! host for the context menu with the pixel under the pointer.
+
+use std::{fmt::Write as _, path::Path, sync::Arc};
+
+use stencil_color::Rgba8;
+use stencil_image::{Bitmap, Format, Info, svg::Svg};
+use stencil_kit::{Menu, MenuItem, motion::fling::VelocityTracker, toast};
+use stencil_ui::{
+	Event, EventKind, HasUi, Key, NodeId, PointerButton, PointerType, ScrollPhase, Ui, paint::to_local, ui,
+};
+
+use super::{
+	anim::Player,
+	camera::{Camera, STEPS},
+	link::{Link, Member},
+	meta::{self, Subject},
+	paint::{self, Shared},
+	pyramid::{Decode, Decoded, Live, Pyramid},
+	vector::{self, Vector},
+};
+use crate::{
+	EditorHost, ImageMut, MenuContext, Waker,
+	file::{Failure, FailureKind},
+	work::{self, Handle},
+};
+
+/// How long a load may run before its placeholder shows (ms).
+const PLACEHOLDER_MS: f64 = 50.0;
+/// Arrow-key pan (CSS px); PageUp/PageDown pan 90% of the view.
+const NUDGE: f32 = 48.0;
+/// How long a tap keeps the animation strip up on touch screens (ms).
+const STRIP_MS: f64 = 3_000.0;
+/// Wait after the last edit before a live SVG preview re-renders (ms).
+const LIVE_MS: f64 = 150.0;
+
+/// A zoom the view can be asked for ([`ImageView::zoom`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Zoom {
+	/// Contain in the view, never past 100%.
+	Fit,
+	/// One image pixel per point (dense images: two per point).
+	Hundred,
+	/// One image pixel per device pixel.
+	Actual,
+	/// A percentage (100 = [`Zoom::Hundred`]).
+	Percent(f32),
+}
+
+/// What the status facts show for an image.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ImageFacts {
+	/// Width in image px (SVG: CSS px).
+	pub width:   u32,
+	/// Height.
+	pub height:  u32,
+	/// `PNG`, `JPEG`, `GIF`, `WebP`, `SVG`.
+	pub format:  &'static str,
+	/// Bits per sample (0 for SVG).
+	pub depth:   u8,
+	/// The colour type (`RGBA`, …; empty for SVG).
+	pub color:   &'static str,
+	/// The file's size.
+	pub bytes:   u64,
+	/// The zoom, in percent.
+	pub zoom:    f32,
+	/// The pixel under the pointer and its colour.
+	pub pointer: Option<(u32, u32, Rgba8)>,
+	/// The shown frame (1-based) and the frame count, for animations.
+	pub frame:   Option<(u32, u32)>,
+}
+
+impl ImageFacts {
+	/// `PNG · 8-bit RGBA` (`SVG` for drawings).
+	pub fn kind(&self) -> String {
+		if self.depth == 0 {
+			return self.format.to_owned();
+		}
+		format!("{} · {}-bit {}", self.format, self.depth, self.color)
+	}
+
+	/// `812, 330  #3B6CFFFF` for the pixel under the pointer.
+	pub fn readout(&self) -> Option<String> {
+		self.pointer.map(|(x, y, c)| format!("{x}, {y}  {}", hex(c)))
+	}
+}
+
+/// `#RRGGBBAA`.
+pub fn hex(c: Rgba8) -> String {
+	c.to_string().to_ascii_uppercase()
+}
+
+/// Image px per point for a file named `name` with headers `info`: an
+/// `@2x`-style name (2–4×) wins; else a PNG's `pHYs` at a whole multiple
+/// of 72 dpi (144 dpi → 2); else 1. Other formats' densities are print
+/// metadata (a 300 dpi photo still shows at one pixel per point).
+pub fn density(name: &str, info: &Info) -> f32 {
+	let stem = Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+	if let Some(at) = stem.rfind('@')
+		&& let Some(n) = stem[at + 1..].strip_suffix('x').and_then(|n| n.parse::<u8>().ok())
+		&& (2..=4).contains(&n)
+	{
+		return f32::from(n);
+	}
+	if info.format == Format::Png
+		&& let Some(dpi) = info.density
+	{
+		let r = dpi / 72.0;
+		let n = r.round();
+		if (2.0..=4.0).contains(&n) && (r - n).abs() < 0.05 {
+			return n;
+		}
+	}
+	1.0
+}
+
+/// What the view shows.
+enum Content {
+	/// Nothing yet.
+	None,
+	/// A still.
+	Raster(Box<Pyramid>),
+	/// An animation.
+	Anim(Box<Player>),
+	/// A drawing.
+	Vector(Box<Vector>),
+}
+
+/// When the image appeared (ms since [`ImageView::load`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Timings {
+	/// Full decode time on the worker.
+	pub decode_ms:      Option<f64>,
+	/// Reduced (preview) decode time on the worker.
+	pub preview_ms:     Option<f64>,
+	/// From `load` to the whole pyramid built.
+	pub pyramid_ms:     Option<f64>,
+	/// From `load` to the EXIF thumbnail on screen.
+	pub placeholder_ms: Option<f64>,
+	/// From `load` to the fitted picture (the cover level) on screen.
+	pub visible_ms:     Option<f64>,
+	/// From `load` to the level the zoom needs on screen wherever the view
+	/// looks.
+	pub sharp_ms:       Option<f64>,
+}
+
+/// The image view (see the module docs).
+pub struct ImageView {
+	/// `.ed-img`.
+	root:        NodeId,
+	/// `.ed-img-stage`.
+	stage:       NodeId,
+	/// `.ed-img-ph`.
+	ph:          NodeId,
+	/// `.ed-img-err`.
+	err:         NodeId,
+	/// `.ed-anim`.
+	strip:       NodeId,
+	/// The strip's counter.
+	count:       NodeId,
+	/// The strip's loop toggle.
+	loop_btn:    NodeId,
+	/// `.ed-img-tools`.
+	tools:       NodeId,
+	/// The zoom menu's label.
+	zoom_t:      NodeId,
+	/// The `ⓘ` button.
+	info_btn:    NodeId,
+	/// The open popover.
+	popover:     Option<NodeId>,
+	/// What the painter draws.
+	scene:       Shared,
+	/// The camera, once the size is known.
+	camera:      Option<Camera>,
+	/// What is shown.
+	content:     Content,
+	/// The still decoder.
+	decode:      Option<Handle<Decoded>>,
+	/// The SVG parser.
+	parse:       Option<Handle<Result<Arc<Svg>, String>>>,
+	/// The headers (rasters).
+	info:        Option<Box<Info>>,
+	/// The file's name.
+	name:        String,
+	/// The file.
+	bytes:       Arc<[u8]>,
+	/// Image px per point.
+	density:     f32,
+	/// Why it cannot be shown.
+	failure:     Option<Failure>,
+	/// A live SVG source waiting for the typing to pause, and when it may
+	/// render.
+	pending:     Option<(Arc<[u8]>, f64)>,
+	/// The window's waker (from the last load).
+	wake:        Option<Waker>,
+	/// When the load started (ms), until something shows.
+	opened:      Option<f64>,
+	/// When the load started (ms).
+	loaded:      Option<f64>,
+	/// The shown still is the previous load's: the next pixels replace it.
+	stale:       bool,
+	/// Load timings.
+	timings:     Timings,
+	/// The pointer over the stage (stage px).
+	pointer:     Option<[f32; 2]>,
+	/// The pixel under it.
+	readout:     Option<(u32, u32, Rgba8)>,
+	/// Facts changed since the host last looked.
+	facts_dirty: bool,
+	/// Drag velocity.
+	velocity:    VelocityTracker,
+	/// Space is held (pan mode).
+	space:       bool,
+	/// The image panned while Space was held.
+	space_moved: bool,
+	/// Shown zoom label (percent ×10).
+	shown_zoom:  i32,
+	/// Shown frame counter.
+	shown_frame: Option<(u32, u32)>,
+	/// Hovered (the strip shows).
+	hover:       bool,
+	/// A tap raised the strip until then (ms).
+	strip_until: Option<f64>,
+	/// The view's size last tick.
+	view:        [f32; 2],
+	/// In a picture-in-picture glance: fitted, no input.
+	glance:      bool,
+	/// Parked: hidden, only the cover resident.
+	parked:      bool,
+	/// The link whose views this one moves with (compare mode).
+	link:        Option<Member>,
+	/// Scratch text for the labels that change per frame.
+	label:       String,
+	/// The draw list being built (swapped with the scene's on change).
+	scratch:     Vec<paint::Draw>,
+	/// Keeps the view's share of the GPU budget.
+	_live:       Live,
+}
+
+/// Whether `node` or an ancestor has `class` (picture-in-picture states),
+/// without parsing a selector.
+fn within<A: 'static>(ui: &Ui<A>, node: NodeId, class: &str) -> bool {
+	let mut at = Some(node);
+	while let Some(n) = at {
+		if ui.has_class(n, class) {
+			return true;
+		}
+		at = ui.parent(n);
+	}
+	false
+}
+
+/// Image view `id`, through the host.
+fn with<A: EditorHost, R>(app: &mut A, id: u64, f: impl FnOnce(&mut Ui<A>, &mut ImageView) -> R) -> Option<R> {
+	let ImageMut { ui, view } = app.image(id)?;
+	Some(f(ui, view))
+}
+
+impl ImageView {
+	/// Mounts an empty view of block `id` into `parent`, its toolbar
+	/// controls into `tools` (the file view's tools slot).
+	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, tools: NodeId, id: u64) -> Self {
+		let r = ui!(ui, parent =>
+			<div class="ed-img"
+				on:keydown={move |app: &mut A, ev| key(app, id, ev)}
+				on:keyup={move |app: &mut A, ev| key_up(app, id, ev)}>
+				<div ref=stage class="ed-img-stage" role="img" aria-label="Image" tabindex="0"
+					on:pointerdown={move |app: &mut A, ev| down(app, id, ev)}
+					on:pointermove={move |app: &mut A, ev| moved(app, id, ev)}
+					on:pointerup={move |app: &mut A, ev| up(app, id, ev)}
+					on:lostpointercapture={move |app: &mut A, _| lost(app, id)}
+					on:pointerenter={move |app: &mut A, _| hover(app, id, true)}
+					on:pointerleave={move |app: &mut A, _| hover(app, id, false)}
+					on:dblclick={move |app: &mut A, ev| toggle_at(app, id, ev)}
+					on:wheel={move |app: &mut A, ev| wheel(app, id, ev)}/>
+				<div ref=ph class="ed-img-ph" aria-hidden="true"/>
+				<div ref=err class="ed-img-err" role="status"/>
+				<div ref=strip class="ed-anim" role="toolbar" aria-label="Animation"
+					on:pointerdown={|_app: &mut A, ev| ev.stop()}>
+					<button class="icon-btn" title="Previous frame  ←" aria-label="Previous frame"
+						on:click={move |app: &mut A, _| step(app, id, false)}><i:frame-prev/></button>
+					<button class="icon-btn ed-play" title="Play or pause  Space" aria-label="Play or pause"
+						on:click={move |app: &mut A, ev| play(app, id, ev.time)}><i:pause/><i:play/></button>
+					<button class="icon-btn" title="Next frame  →" aria-label="Next frame"
+						on:click={move |app: &mut A, _| step(app, id, true)}><i:frame-next/></button>
+					<span ref=count class="ed-anim-n"/>
+					<button ref=repeat class="icon-btn ed-loop" title="Loop" aria-label="Loop" aria-pressed="false"
+						on:click={move |app: &mut A, _| repeat(app, id)}><i:repeat/></button>
+				</div>
+			</div>
+		);
+		ui.on(r.stage, EventKind::Magnify, move |app: &mut A, ev: &mut Event| magnify(app, id, ev));
+		ui.on(r.stage, EventKind::SmartMagnify, move |app: &mut A, ev: &mut Event| toggle_at(app, id, ev));
+		let t = ui!(ui, tools =>
+			<span class="ed-img-tools">
+				<button ref=zoom class="ed-zoom" title="Zoom  ⌘+ · ⌘− · ⌘0" aria-label="Zoom" aria-haspopup="menu"
+					on:pointerdown={|_app: &mut A, ev| ev.stop()}
+					on:click={move |app: &mut A, ev| zoom_menu(app, id, ev)}>
+					<span ref=zoom_t class="ed-zoom-t"/><i:chev/>
+				</button>
+				<button ref=info_btn class="icon-btn ed-info-btn" title="Info  I" aria-label="Info" aria-expanded="false"
+					on:pointerdown={|_app: &mut A, ev| ev.stop()}
+					on:click={move |app: &mut A, _| info(app, id)}><i:info/></button>
+			</span>
+		);
+		// Until the size is known the image will open fitted.
+		ui.set_text(t.zoom_t, "Fit");
+		let scene = Shared::default();
+		ui.set_painter(r.stage, Some(paint::painter(&scene)));
+		Self {
+			root: r.root,
+			stage: r.stage,
+			ph: r.ph,
+			err: r.err,
+			strip: r.strip,
+			count: r.count,
+			loop_btn: r.repeat,
+			tools: t.root,
+			zoom_t: t.zoom_t,
+			info_btn: t.info_btn,
+			popover: None,
+			scene,
+			camera: None,
+			content: Content::None,
+			decode: None,
+			parse: None,
+			info: None,
+			name: String::new(),
+			bytes: Arc::from(&[][..]),
+			density: 1.0,
+			failure: None,
+			pending: None,
+			wake: None,
+			opened: None,
+			loaded: None,
+			stale: false,
+			timings: Timings::default(),
+			pointer: None,
+			readout: None,
+			facts_dirty: false,
+			velocity: VelocityTracker::default(),
+			space: false,
+			space_moved: false,
+			shown_zoom: i32::MIN,
+			shown_frame: None,
+			hover: false,
+			strip_until: None,
+			view: [0.0, 0.0],
+			glance: false,
+			parked: false,
+			link: None,
+			scratch: Vec::new(),
+			label: String::with_capacity(16),
+			_live: Live::new(),
+		}
+	}
+
+	/// `.ed-img`.
+	pub const fn root(&self) -> NodeId {
+		self.root
+	}
+
+	/// Removes the view and its toolbar controls, releasing its textures.
+	pub fn unmount<A: 'static>(mut self, ui: &mut Ui<A>) {
+		self.release(ui);
+		for node in [self.root, self.tools].into_iter().chain(self.popover) {
+			if ui.contains(node) {
+				ui.remove(node);
+			}
+		}
+	}
+
+	/// Gives the image keyboard focus.
+	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
+		ui.focus(self.stage);
+	}
+
+	/// Moves this view's zoom and pan with every other view on `link` (or
+	/// on its own again with `None`): whichever view the user zooms or pans
+	/// leads, the others follow in the same frame (see [`super::link`]).
+	/// A view joining a link that already shows something takes that view.
+	/// Tick linked views together with [`super::link::tick`].
+	pub fn link(&mut self, link: Option<&Link>) {
+		self.link = link.map(|l| Member::new(l.clone()));
+	}
+
+	/// Whether another view on this one's link moved since it last ticked.
+	pub(super) fn link_behind(&self) -> bool {
+		self.link.as_ref().is_some_and(Member::behind)
+	}
+
+	/// Shows `bytes`, the file `name` (fetched by the host): a raster
+	/// decodes on the worker, anything else parses as SVG. `waker` wakes
+	/// the window as results land.
+	pub fn load<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Arc<[u8]>, name: &str, waker: &Waker) {
+		self.wake = Some(Arc::clone(waker));
+		self.name = name.to_owned();
+		self.failure = None;
+		self.pending = None;
+		self.opened = Some(ui.now);
+		self.loaded = Some(ui.now);
+		self.stale = true;
+		self.timings = Timings::default();
+		self.readout = None;
+		self.bytes = Arc::clone(&bytes);
+		if Format::sniff(&bytes).is_some() {
+			self.parse = None;
+			// The fitted size in device px (the window's until laid out),
+			// for the preview's scale.
+			let [w, h] = match ui.box_size(self.stage) {
+				[w, h] if w > 0.0 && h > 0.0 => [w, h],
+				_ => ui.viewport,
+			};
+			let target = [w * ui.scale, h * ui.scale];
+			self.decode = Some(work::spawn(Decode::new(bytes, target), Arc::clone(waker)));
+		} else {
+			self.decode = None;
+			self.parse = Some(work::spawn(vector::Parse { bytes }, Arc::clone(waker)));
+		}
+		ui.add_class(self.root, "loading");
+		self.facts_dirty = true;
+	}
+
+	/// The SVG's source changed in the Source buffer: the preview renders it
+	/// once typing pauses for 150 ms, keeping the last good drawing on a
+	/// parse error (the error shows in a chip).
+	pub fn set_svg_source<A: 'static>(&mut self, ui: &mut Ui<A>, text: &str, waker: &Waker) {
+		self.wake = Some(Arc::clone(waker));
+		let due = ui.now + LIVE_MS;
+		self.pending = Some((Arc::from(text.as_bytes()), due));
+		ui.wake_at(due);
+	}
+
+	/// The image's size at 100% (CSS px), for picture-in-picture's aspect.
+	pub fn intrinsic(&self) -> Option<(f32, f32)> {
+		let cam = self.camera.as_ref()?;
+		let [w, h] = cam.size();
+		Some((w * cam.unit(), h * cam.unit()))
+	}
+
+	/// Where the image is in the view: `[x, y, w, h]` in stage CSS px (for
+	/// overlays and compare checks); `None` before its size is known.
+	pub fn image_rect(&self) -> Option<[f32; 4]> {
+		self.camera.as_ref().map(Camera::rect)
+	}
+
+	/// Why the image cannot be shown (for the file view's error card).
+	pub fn failure(&self) -> Option<&Failure> {
+		self.failure.as_ref()
+	}
+
+	/// Whether the load finished its background work: nothing decoding,
+	/// parsing or waiting for typing to pause, and the picture on screen
+	/// at the zoom's level (a still sharp, an animation's first frame, a
+	/// drawing's raster) or its failure card up. Hidden (parked), there is
+	/// nothing to wait for. Scenarios settle on it.
+	pub fn settled(&self) -> bool {
+		self.decode.is_none()
+			&& self.parse.is_none()
+			&& self.pending.is_none()
+			&& (self.parked
+				|| self.failure.is_some()
+				|| match &self.content {
+					Content::Raster(p) => p.sharp(),
+					Content::Anim(p) => p.visible(),
+					Content::Vector(v) => v.visible() && !v.busy(),
+					Content::None => false,
+				})
+	}
+
+	/// Load timings (perf checks).
+	pub const fn timings(&self) -> Timings {
+		self.timings
+	}
+
+	/// Decoded animation frames held (perf checks: at most 8).
+	pub fn resident_frames(&self) -> usize {
+		match &self.content {
+			Content::Anim(p) => p.resident(),
+			_ => 0,
+		}
+	}
+
+	/// Texture bytes a still keeps on the GPU.
+	pub fn gpu_bytes(&self) -> usize {
+		match &self.content {
+			Content::Raster(p) => p.gpu_bytes(),
+			_ => 0,
+		}
+	}
+
+	/// The header's `1920 × 1080` summary.
+	pub fn summary(&self) -> String {
+		let f = self.facts();
+		if f.width == 0 { String::new() } else { format!("{} × {}", f.width, f.height) }
+	}
+
+	/// Whether the facts changed since the last call (zoom, frame, a
+	/// pointer readout moved by a pan): the host re-reads [`Self::facts`].
+	pub const fn take_facts_changed(&mut self) -> bool {
+		std::mem::replace(&mut self.facts_dirty, false)
+	}
+
+	/// The status facts.
+	pub fn facts(&self) -> ImageFacts {
+		let bytes = self.bytes.len() as u64;
+		let zoom = self.camera.as_ref().map_or(100.0, |c| c.zoom() * 100.0);
+		match (&self.content, &self.info) {
+			(Content::Vector(v), _) => {
+				let [w, h] = v.size();
+				ImageFacts {
+					width: w.round() as u32,
+					height: h.round() as u32,
+					format: "SVG",
+					bytes,
+					zoom,
+					pointer: self.readout,
+					..ImageFacts::default()
+				}
+			},
+			(_, Some(info)) => ImageFacts {
+				width: info.width,
+				height: info.height,
+				format: info.format.label(),
+				depth: info.depth,
+				color: info.color.label(),
+				bytes,
+				zoom,
+				pointer: self.readout,
+				frame: match &self.content {
+					Content::Anim(p) => Some((p.index() + 1, p.count)),
+					_ => None,
+				},
+			},
+			_ => ImageFacts { bytes, ..ImageFacts::default() },
+		}
+	}
+
+	/// Zooms to `zoom` about `anchor` (stage px; the centre when `None`).
+	pub fn zoom<A: 'static>(&mut self, ui: &mut Ui<A>, zoom: Zoom, anchor: Option<[f32; 2]>) {
+		let instant = ui.reduced_motion;
+		let dpr = ui.scale;
+		let Some(cam) = &mut self.camera else {
+			return;
+		};
+		let at = anchor.unwrap_or_else(|| cam.center());
+		match zoom {
+			Zoom::Fit => cam.fit(instant),
+			Zoom::Hundred => cam.zoom_to(1.0, at, instant),
+			Zoom::Actual => cam.zoom_to(1.0 / (dpr.max(0.1) * cam.unit()), at, instant),
+			Zoom::Percent(p) => cam.zoom_to(p / 100.0, at, instant),
+		}
+		ui.mark_paint(self.stage);
+	}
+
+	/// Zooms one step in or out about the centre (⌘+, ⌘−).
+	pub fn step_zoom<A: 'static>(&mut self, ui: &mut Ui<A>, up: bool) {
+		let Some(next) = self.camera.as_ref().and_then(|c| c.step(up)) else {
+			return;
+		};
+		self.zoom(ui, Zoom::Percent(next * 100.0), None);
+	}
+
+	/// The exact pixels shown (a still, or an animation's frame).
+	fn bitmap(&self) -> Option<&Bitmap> {
+		match &self.content {
+			Content::Raster(p) => p.full.as_deref(),
+			Content::Anim(p) => p.bitmap().map(|b| &**b),
+			_ => None,
+		}
+	}
+
+	/// The pixel under stage point `at`, with its colour when known now.
+	fn read(&mut self, at: Option<[f32; 2]>, dpr: f32) -> Option<(u32, u32, Rgba8)> {
+		let at = at?;
+		let cam = self.camera.as_ref()?;
+		let (x, y) = cam.pixel_at(at)?;
+		match &mut self.content {
+			Content::Vector(v) => {
+				let p = cam.to_image(at);
+				if let Some(wake) = &self.wake {
+					v.probe(p, cam.pose().k * dpr, wake);
+				}
+				v.read.map(|(_, c)| (x, y, c))
+			},
+			_ => {
+				let b = self.bitmap()?;
+				(x < b.width && y < b.height).then(|| (x, y, b.pixel(x, y)))
+			},
+		}
+	}
+
+	/// Advances the view to `now` (ms): lands worker results, moves the
+	/// camera, keeps the GPU and the painter in step, plays animations.
+	/// Returns whether frames are needed (motion, uploads in progress).
+	pub fn tick<A: HasUi>(&mut self, ui: &mut Ui<A>, now: f64) -> bool {
+		work::drive(ui);
+		let mut more = false;
+		self.land(ui, now);
+		if let Some((_, due)) = self.pending {
+			if now >= due {
+				if let Some((bytes, _)) = self.pending.take()
+					&& let Some(wake) = &self.wake
+				{
+					self.parse = Some(work::spawn(vector::Parse { bytes }, Arc::clone(wake)));
+				}
+			} else {
+				ui.wake_at(due);
+			}
+		}
+		let Some(cam) = &mut self.camera else {
+			return more;
+		};
+		let size = ui.box_size(self.stage);
+		if size[0] <= 0.0 || size[1] <= 0.0 {
+			// Hidden (another tab, another mode): only the cover stays.
+			if !self.parked {
+				self.parked = true;
+				if let Content::Raster(p) = &mut self.content {
+					p.park(ui);
+				}
+			}
+			return false;
+		}
+		self.parked = false;
+		if size != self.view {
+			self.view = size;
+			self.glance = within(ui, self.root, "pip-glance");
+			if self.glance {
+				cam.fit(true);
+			}
+		}
+		cam.set_view(size);
+		let reduced = ui.reduced_motion;
+		more |= cam.tick(now, reduced);
+		if let Some(member) = &mut self.link {
+			member.sync(cam);
+		}
+		let dpr = ui.scale.max(0.1);
+		// A picture-in-picture move defers work that repaints.
+		let moving = within(ui, self.root, "pip-moving");
+		let cam = &*cam;
+		let mut scene = self.scene.borrow_mut();
+		let mut changed = false;
+		if let Some(wake) = &self.wake
+			&& !moving
+		{
+			// Built into the spare list, swapped in when it differs: no
+			// allocation per frame.
+			let next = &mut self.scratch;
+			match &mut self.content {
+				Content::Raster(p) => {
+					more |= p.update(ui, cam, dpr, wake, next);
+					scene.alpha = !p.opaque;
+					changed = *next != scene.draws;
+				},
+				Content::Anim(p) => {
+					let level = if cam.zoom() >= 1.0 { 0 } else { super::camera::level(cam.pose().k * dpr, 8) };
+					changed = p.update(ui, now, level, wake, next);
+					if let Some(due) = p.due() {
+						ui.wake_at(due);
+					}
+					scene.alpha = true;
+				},
+				Content::Vector(v) => {
+					more |= v.update(ui, cam, dpr, now, wake, next);
+					if v.probed() {
+						self.readout = self
+							.pointer
+							.and_then(|at| cam.pixel_at(at))
+							.zip(v.read)
+							.map(|((x, y), (_, c))| (x, y, c));
+						self.facts_dirty = true;
+					}
+					scene.alpha = true;
+					changed = *next != scene.draws;
+				},
+				Content::None => {},
+			}
+			if changed {
+				std::mem::swap(&mut scene.draws, next);
+			}
+		}
+		let pose = cam.pose();
+		let zoom = cam.zoom();
+		let nearest = zoom >= 1.0 - 1e-4 && !matches!(self.content, Content::Vector(_));
+		if scene.pose != Some(pose) || scene.nearest != nearest || changed {
+			scene.pose = Some(pose);
+			scene.size = cam.size();
+			scene.zoom = zoom;
+			scene.nearest = nearest;
+			scene.cell = if matches!(self.content, Content::Vector(_)) { 0.0 } else { 1.0 };
+			drop(scene);
+			ui.mark_paint(self.stage);
+			// The pixel under a still pointer moves with the image.
+			if self.pointer.is_some() && !matches!(self.content, Content::Vector(_)) {
+				let readout = self.read(self.pointer, dpr);
+				if readout != self.readout {
+					self.readout = readout;
+					self.facts_dirty = true;
+				}
+			}
+		} else {
+			drop(scene);
+		}
+		let visible = match &self.content {
+			Content::Raster(p) => p.visible(),
+			Content::Anim(p) => p.visible(),
+			Content::Vector(v) => v.visible(),
+			Content::None => false,
+		};
+		if let Content::Raster(p) = &self.content
+			&& let Some(at) = self.loaded
+		{
+			if self.timings.placeholder_ms.is_none() && p.placeholder() {
+				self.timings.placeholder_ms = Some(now - at);
+				// The thumbnail stands in for the loading placeholder.
+				ui.remove_class(self.ph, "on");
+			}
+			if self.timings.sharp_ms.is_none() && p.sharp() {
+				self.timings.sharp_ms = Some(now - at);
+			}
+		}
+		if visible && let Some(at) = self.opened.take() {
+			self.timings.visible_ms = Some(now - at);
+			ui.remove_class(self.root, "loading");
+			ui.remove_class(self.ph, "on");
+		} else if let Some(at) = self.opened {
+			if self.timings.placeholder_ms.is_some() {
+				// The thumbnail shows meanwhile.
+			} else if now - at >= PLACEHOLDER_MS {
+				self.place_placeholder(ui);
+			} else {
+				ui.wake_at(at + PLACEHOLDER_MS);
+			}
+		}
+		self.sync_chrome(ui, now);
+		more
+	}
+
+	/// Shows the placeholder at the fitted rectangle.
+	fn place_placeholder<A: 'static>(&self, ui: &mut Ui<A>) {
+		let Some(cam) = &self.camera else {
+			return;
+		};
+		if ui.has_class(self.ph, "on") {
+			return;
+		}
+		let [x, y, w, h] = cam.rect();
+		ui.set_style(self.ph, format!("left:{x}px;top:{y}px;width:{w}px;height:{h}px").as_str());
+		ui.add_class(self.ph, "on");
+	}
+
+	/// The zoom label, the frame counter and the strip.
+	fn sync_chrome<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
+		if let Some(cam) = &self.camera {
+			let pct = (cam.zoom() * 1000.0).round() as i32;
+			if pct != self.shown_zoom {
+				self.shown_zoom = pct;
+				self.label.clear();
+				write_percent(&mut self.label, cam.zoom());
+				ui.set_text(self.zoom_t, &self.label);
+				self.facts_dirty = true;
+			}
+			ui.toggle_class(self.stage, "pan", cam.pannable());
+		}
+		if let Content::Anim(p) = &self.content {
+			let tapped = self.strip_until.is_some_and(|until| now < until);
+			if !tapped {
+				self.strip_until = None;
+			}
+			let up = self.hover || !p.playing || tapped;
+			ui.toggle_class(self.root, "strip", up);
+			ui.toggle_class(self.root, "paused", !p.playing);
+			if up {
+				let frame = Some((p.index() + 1, p.count));
+				if frame != self.shown_frame {
+					self.shown_frame = frame;
+					self.label.clear();
+					let _ = write!(self.label, "{} / {}", p.index() + 1, p.count);
+					ui.set_text(self.count, &self.label);
+					self.facts_dirty = true;
+				}
+			} else if p.playing {
+				// The counter is hidden; the facts still follow the frame.
+				self.facts_dirty = true;
+			}
+			if let Some(until) = self.strip_until {
+				ui.wake_at(until);
+			}
+		}
+	}
+
+	/// Lands worker results: headers, pixels, levels, drawings.
+	fn land<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
+		let mut got = Vec::new();
+		let done = self.decode.as_ref().is_some_and(|d| d.drain(|out| got.push(out)));
+		if done {
+			self.decode = None;
+		}
+		for out in got {
+			match out {
+				Decoded::Info(info) => {
+					self.density = density(&self.name, &info);
+					let size = [info.width as f32, info.height as f32];
+					let unit = 1.0 / self.density;
+					// A reload of the same picture keeps the zoom.
+					if let Some(cam) = self.camera.as_mut().filter(|c| c.size() == size) {
+						cam.set_image(size, unit);
+					} else {
+						self.release(ui);
+						self.camera = Some(Camera::new(size, unit));
+					}
+					ui.set_attr(
+						self.stage,
+						"aria-label",
+						format!(
+							"{}, {} by {}{}",
+							self.name,
+							info.width,
+							info.height,
+							if info.frames > 1 { ", animated" } else { "" }
+						),
+					);
+					self.info = Some(info);
+					self.facts_dirty = true;
+				},
+				Decoded::Animated => {
+					let Some((format, size, frames, plays)) =
+						self.info.as_ref().map(|i| (i.format, [i.width, i.height], i.frames, i.plays))
+					else {
+						continue;
+					};
+					self.release(ui);
+					let player =
+						Player::new(Arc::clone(&self.bytes), format, size, frames, plays, ui.reduced_motion);
+					let repeat = player.repeat;
+					self.content = Content::Anim(Box::new(player));
+					ui.add_class(self.root, "anim");
+					ui.set_attr(self.loop_btn, "aria-pressed", if repeat { "true" } else { "false" });
+					ui.toggle_class(self.loop_btn, "on", repeat);
+					ui.set_attr(self.strip, "aria-hidden", false);
+				},
+				Decoded::Thumb(thumb) => {
+					if let Some(p) = self.raster(ui) {
+						p.set_thumb(thumb);
+					}
+				},
+				Decoded::Preview { ms } => {
+					self.raster(ui);
+					self.timings.preview_ms = Some(ms);
+				},
+				Decoded::Full { full, opaque, ms } => {
+					if let Some(p) = self.raster(ui) {
+						p.set_full(full, opaque);
+					}
+					self.timings.decode_ms = Some(ms);
+				},
+				Decoded::Level { n, tiles } => {
+					if let Some(p) = self.raster(ui) {
+						p.level(n, tiles);
+					}
+				},
+				Decoded::Done { ms } => self.timings.pyramid_ms = Some(ms),
+				Decoded::Failed(failure) => self.fail(ui, failure),
+			}
+		}
+		let mut parsed = None;
+		if let Some(parse) = &self.parse
+			&& parse.drain(|out| parsed = Some(out))
+		{
+			self.parse = None;
+		}
+		match parsed {
+			Some(Ok(svg)) => {
+				let size = svg.size();
+				match &mut self.content {
+					Content::Vector(v) => v.replace(svg),
+					_ => {
+						self.release(ui);
+						self.content = Content::Vector(Box::new(Vector::new(svg)));
+					},
+				}
+				match &mut self.camera {
+					Some(cam) => cam.set_image(size, 1.0),
+					None => self.camera = Some(Camera::new(size, 1.0)),
+				}
+				ui.set_attr(
+					self.stage,
+					"aria-label",
+					format!("{}, {} by {}", self.name, size[0].round(), size[1].round()),
+				);
+				ui.set_text(self.err, "");
+				ui.remove_class(self.err, "on");
+				self.facts_dirty = true;
+			},
+			Some(Err(err)) if matches!(self.content, Content::Vector(_)) => {
+				// A live edit that does not parse: the last drawing stays.
+				ui.set_text(self.err, &format!("SVG error: {err}"));
+				ui.add_class(self.err, "on");
+			},
+			Some(Err(err)) => self.fail(ui, Failure { kind: FailureKind::Unsupported, detail: err }),
+			None => {},
+		}
+		if let Content::Anim(p) = &self.content
+			&& let Some(err) = &p.error
+			&& self.failure.is_none()
+			&& !p.visible()
+		{
+			let failure = Failure { kind: FailureKind::Unsupported, detail: err.clone() };
+			self.fail(ui, failure);
+		}
+		let _ = now;
+	}
+
+	/// The still's pyramid, created at the header's size by the decode's
+	/// first pixels (`None` before the headers).
+	fn raster<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<&mut Pyramid> {
+		if self.stale || !matches!(self.content, Content::Raster(_)) {
+			let info = self.info.as_ref()?;
+			let (size, opaque) = ([info.width, info.height], info.format == Format::Jpeg);
+			self.release(ui);
+			self.content = Content::Raster(Box::new(Pyramid::new(size, opaque)));
+			self.stale = false;
+			ui.remove_class(self.root, "anim");
+		}
+		match &mut self.content {
+			Content::Raster(p) => Some(p),
+			_ => None,
+		}
+	}
+
+	/// The image cannot be shown: the file view's card takes over.
+	fn fail<A: 'static>(&mut self, ui: &mut Ui<A>, failure: Failure) {
+		self.failure = Some(failure);
+		self.opened = None;
+		ui.remove_class(self.root, "loading");
+		ui.remove_class(self.ph, "on");
+		self.facts_dirty = true;
+	}
+
+	/// Releases the shown content's textures.
+	fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		match &mut self.content {
+			Content::Raster(p) => p.release(ui),
+			Content::Anim(p) => p.release(ui),
+			Content::Vector(v) => v.release(ui),
+			Content::None => {},
+		}
+		self.content = Content::None;
+		self.scene.borrow_mut().draws.clear();
+		ui.mark_paint(self.stage);
+	}
+
+	/// Opens or closes the metadata popover.
+	fn toggle_info<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if let Some(pop) = self.popover.take() {
+			if ui.contains(pop) {
+				ui.remove(pop);
+			}
+			ui.set_attr(self.info_btn, "aria-expanded", "false");
+			ui.remove_class(self.info_btn, "on");
+			return;
+		}
+		let bytes = self.bytes.len() as u64;
+		let rows = match (&self.content, &self.info) {
+			(Content::Vector(v), _) => meta::rows(&Subject::Vector { size: v.size() }, bytes),
+			(_, Some(info)) => meta::rows(&Subject::Raster { info, density: self.density }, bytes),
+			_ => return,
+		};
+		self.popover = Some(meta::mount(ui, self.root, &self.name, &rows));
+		ui.set_attr(self.info_btn, "aria-expanded", "true");
+		ui.add_class(self.info_btn, "on");
+	}
+
+	/// Closes the popover; true when it was open.
+	fn close_info<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+		if self.popover.is_some() {
+			self.toggle_info(ui);
+			true
+		} else {
+			false
+		}
+	}
+
+	/// Stage px of viewport point (`x`, `y`).
+	fn local<A: 'static>(&self, ui: &Ui<A>, x: f32, y: f32) -> Option<[f32; 2]> {
+		to_local(ui, self.stage, x, y)
+	}
+
+	/// The hovered colour as `#RRGGBBAA`, when the pointer is over a pixel.
+	pub fn hovered_hex(&self) -> Option<String> {
+		self.readout.map(|(_, _, c)| hex(c))
+	}
+}
+
+/// The zoom menu's label: `25%`, `33%`, `1600%`.
+fn percent(zoom: f32) -> String {
+	let mut out = String::new();
+	write_percent(&mut out, zoom);
+	out
+}
+
+/// Writes [`percent`] into `out`.
+fn write_percent(out: &mut String, zoom: f32) {
+	let p = zoom * 100.0;
+	let _ = if p < 10.0 { write!(out, "{p:.1}%") } else { write!(out, "{}%", p.round()) };
+}
+
+/// Copies the image `id` shows (⌘C, Copy image): through
+/// [`EditorHost::copy_image`]. An SVG copies as rendered at the device
+/// scale.
+pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
+	let Some(bitmap) = with(app, id, |ui, v| match &v.content {
+		Content::Raster(p) => p.full.clone(),
+		Content::Anim(p) => p.bitmap().cloned(),
+		Content::Vector(vec) => {
+			// Rendered once, capped at 16 Mpx, for an explicit copy.
+			let [w, h] = vec.size();
+			let scale = ui.scale.max(1.0).min((16e6 / (w * h).max(1.0)).sqrt());
+			let limits = stencil_image::Limits { side: 16_384, pixels: 16_000_000 };
+			vec.svg.rasterize(scale, None, limits).ok().map(|b| {
+				let pixels = b.pixels.iter().map(|p| p.unpremultiply()).collect();
+				Arc::new(Bitmap { width: b.width, height: b.height, pixels })
+			})
+		},
+		Content::None => None,
+	})
+	.flatten() else {
+		return;
+	};
+	app.copy_image(id, &bitmap);
+	toast(app.ui(), "Copied image", &format!("{} × {}", bitmap.width, bitmap.height));
+}
+
+/// Copies the colour under the pointer as `#RRGGBBAA` (⇧⌘C, Copy colour).
+pub fn copy_color<A: EditorHost>(app: &mut A, id: u64) {
+	let Some(Some(hex)) = with(app, id, |_, v| v.hovered_hex()) else {
+		return;
+	};
+	let ui = app.ui();
+	ui.input.copied = Some(hex.clone());
+	toast(ui, "Copied colour", &hex);
+}
+
+/// The image's keys (see the module docs).
+fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let Some(key) = ev.key.clone() else {
+		return;
+	};
+	let mods = ev.mods;
+	if app.keeps(&key, mods) || app.ui().closest(ev.target, "input,textarea").is_some() {
+		return;
+	}
+	let chord = mods.meta || mods.ctrl;
+	let plain = !mods.meta && !mods.ctrl && !mods.alt;
+	let handled = match key {
+		Key::Char('=' | '+') if chord || plain => with(app, id, |ui, v| v.step_zoom(ui, true)).is_some(),
+		Key::Char('-') if chord || plain => with(app, id, |ui, v| v.step_zoom(ui, false)).is_some(),
+		Key::Char('0') if chord || plain => with(app, id, |ui, v| v.zoom(ui, Zoom::Fit, None)).is_some(),
+		Key::Char('c') if chord && mods.shift => {
+			copy_color(app, id);
+			true
+		},
+		Key::Char('c') if chord => {
+			copy_image(app, id);
+			true
+		},
+		Key::Char('f') if plain => with(app, id, |ui, v| {
+			let instant = ui.reduced_motion;
+			if let Some(cam) = &mut v.camera {
+				cam.toggle(cam.center(), instant);
+				ui.mark_paint(v.stage);
+			}
+		})
+		.is_some(),
+		Key::Char('i') if plain => with(app, id, |ui, v| v.toggle_info(ui)).is_some(),
+		Key::Escape if plain => with(app, id, |ui, v| v.close_info(ui)).unwrap_or(false),
+		Key::Space if plain => with(app, id, |ui, v| {
+			if !v.space {
+				v.space = true;
+				v.space_moved = false;
+				ui.add_class(v.stage, "space");
+			}
+		})
+		.is_some(),
+		Key::Left | Key::Right if plain => {
+			let forward = key == Key::Right;
+			with(app, id, |ui, v| {
+				if let Content::Anim(p) = &mut v.content
+					&& !p.playing
+				{
+					p.step(forward);
+				} else {
+					nudge(ui, v, [if forward { -NUDGE } else { NUDGE }, 0.0]);
+				}
+				ui.mark_paint(v.stage);
+			})
+			.is_some()
+		},
+		Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End if plain => with(app, id, |ui, v| {
+			let h = v.camera.as_ref().map_or(0.0, |c| c.view()[1]);
+			let dy = match key {
+				Key::Up => NUDGE,
+				Key::Down => -NUDGE,
+				Key::PageUp => h * 0.9,
+				Key::PageDown => -h * 0.9,
+				Key::Home => f32::MAX / 4.0,
+				_ => -f32::MAX / 4.0,
+			};
+			nudge(ui, v, [0.0, dy]);
+		})
+		.is_some(),
+		_ => false,
+	};
+	if handled {
+		ev.prevent();
+		ev.stop();
+	}
+}
+
+/// Pans the image by `delta` within bounds.
+fn nudge<A: 'static>(ui: &mut Ui<A>, v: &mut ImageView, delta: [f32; 2]) {
+	let instant = ui.reduced_motion;
+	if let Some(cam) = &mut v.camera {
+		cam.nudge(delta, instant);
+		ui.mark_paint(v.stage);
+	}
+}
+
+/// Space released: a tap (no pan) plays or pauses an animation.
+fn key_up<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	if ev.key != Some(Key::Space) {
+		return;
+	}
+	let time = ev.time;
+	with(app, id, |ui, v| {
+		if !v.space {
+			return;
+		}
+		v.space = false;
+		ui.remove_class(v.stage, "space");
+		if !v.space_moved
+			&& let Content::Anim(p) = &mut v.content
+		{
+			p.toggle(time);
+			ui.mark_paint(v.stage);
+		}
+	});
+}
+
+/// A press on the image: focus, the context menu, or a pan.
+fn down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let (x, y, time) = (ev.x, ev.y, ev.time);
+	if ev.button == PointerButton::Secondary {
+		let pixel = with(app, id, |ui, v| v.local(ui, x, y).and_then(|at| v.camera.as_ref()?.pixel_at(at))).flatten();
+		ev.prevent();
+		app.menu(id, x, y, MenuContext::Image { pixel });
+		return;
+	}
+	if ev.button != PointerButton::Primary {
+		return;
+	}
+	ev.prevent();
+	let target = ev.current;
+	with(app, id, |ui, v| {
+		ui.focus(v.stage);
+		v.close_info(ui);
+		if v.glance {
+			return;
+		}
+		let Some(at) = v.local(ui, x, y) else {
+			return;
+		};
+		if let Some(cam) = &mut v.camera {
+			cam.drag_start(at);
+			v.velocity.reset();
+			v.velocity.add(time, f64::from(at[0]), f64::from(at[1]));
+			ui.set_pointer_capture(target);
+			ui.add_class(v.stage, "dragging");
+		}
+	});
+}
+
+/// The pointer moved: pans while dragging, else reads the pixel under it.
+fn moved<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let (x, y, time) = (ev.x, ev.y, ev.time);
+	let changed = with(app, id, |ui, v| {
+		let at = v.local(ui, x, y)?;
+		if let Some(cam) = v.camera.as_mut().filter(|c| c.dragging()) {
+			cam.drag_to(at);
+			v.velocity.add(time, f64::from(at[0]), f64::from(at[1]));
+			v.space_moved |= v.space;
+			ui.mark_paint(v.stage);
+			return None;
+		}
+		v.pointer = Some(at);
+		let readout = v.read(Some(at), ui.scale);
+		(readout != v.readout).then(|| {
+			v.readout = readout;
+			v.facts_dirty = true;
+		})
+	})
+	.flatten();
+	if changed.is_some() {
+		app.selection_changed(id);
+	}
+}
+
+/// The pointer lifted: a drag flings or settles; a touch tap raises the
+/// animation strip.
+fn up<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let (time, touch) = (ev.time, ev.pointer.kind == PointerType::Touch);
+	with(app, id, |ui, v| {
+		let instant = ui.reduced_motion;
+		ui.remove_class(v.stage, "dragging");
+		let (vx, vy) = v.velocity.velocity(time);
+		if let Some(cam) = &mut v.camera
+			&& cam.dragging()
+		{
+			cam.drag_end([vx as f32, vy as f32], instant);
+			if touch && vx.hypot(vy) < 50.0 && matches!(v.content, Content::Anim(_)) {
+				v.strip_until = Some(time + STRIP_MS);
+			}
+		}
+		ui.mark_paint(v.stage);
+	});
+}
+
+/// The drag lost its capture: it ends where it is.
+fn lost<A: EditorHost>(app: &mut A, id: u64) {
+	with(app, id, |ui, v| {
+		let instant = ui.reduced_motion;
+		ui.remove_class(v.stage, "dragging");
+		if let Some(cam) = &mut v.camera {
+			cam.drag_end([0.0, 0.0], instant);
+		}
+	});
+}
+
+/// The pointer entered or left the image.
+fn hover<A: EditorHost>(app: &mut A, id: u64, inside: bool) {
+	let changed = with(app, id, |_, v| {
+		v.hover = inside;
+		if inside || v.readout.is_none() {
+			return false;
+		}
+		v.pointer = None;
+		v.readout = None;
+		v.facts_dirty = true;
+		true
+	});
+	if changed == Some(true) {
+		app.selection_changed(id);
+	}
+}
+
+/// Smart magnify or double-click: fit ↔ 100% at the point.
+fn toggle_at<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	if ev.kind == EventKind::DblClick && ev.button != PointerButton::Primary {
+		return;
+	}
+	let (x, y) = (ev.x, ev.y);
+	ev.prevent();
+	with(app, id, |ui, v| {
+		let instant = ui.reduced_motion;
+		let Some(at) = v.local(ui, x, y) else {
+			return;
+		};
+		if let Some(cam) = &mut v.camera {
+			cam.stop();
+			cam.toggle(at, instant);
+			ui.mark_paint(v.stage);
+		}
+	});
+}
+
+/// Two-finger scroll or wheel: pans when the image is larger than the
+/// view (otherwise the gesture stays free for back/forward swipes).
+fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let (mut delta, time) = (ev.delta, ev.time);
+	if ev.mods.shift && !ev.precise {
+		delta = [delta[1], delta[0]];
+	}
+	let claimed = with(app, id, |ui, v| {
+		let cam = v.camera.as_mut()?;
+		if !cam.pannable() || v.glance {
+			return None;
+		}
+		cam.wheel(delta, time);
+		ui.mark_paint(v.stage);
+		Some(())
+	})
+	.flatten();
+	if claimed.is_some() {
+		ev.prevent();
+	}
+}
+
+/// Pinch: zoom about the fingers.
+fn magnify<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let (x, y, scale, phase) = (ev.x, ev.y, ev.scale, ev.phase);
+	ev.prevent();
+	with(app, id, |ui, v| {
+		let instant = ui.reduced_motion;
+		let Some(at) = v.local(ui, x, y) else {
+			return;
+		};
+		if v.glance {
+			return;
+		}
+		let Some(cam) = &mut v.camera else {
+			return;
+		};
+		match phase {
+			ScrollPhase::Ended | ScrollPhase::Cancelled => cam.pinch_end(at, instant),
+			ScrollPhase::None => {
+				cam.pinch(scale, at);
+				cam.pinch_end(at, true);
+			},
+			ScrollPhase::Began | ScrollPhase::Changed => cam.pinch(scale, at),
+		}
+		ui.mark_paint(v.stage);
+	});
+}
+
+/// A strip button: previous or next frame.
+fn step<A: EditorHost>(app: &mut A, id: u64, forward: bool) {
+	with(app, id, |ui, v| {
+		if let Content::Anim(p) = &mut v.content {
+			p.step(forward);
+			ui.mark_paint(v.stage);
+		}
+	});
+}
+
+/// The strip's play/pause.
+fn play<A: EditorHost>(app: &mut A, id: u64, now: f64) {
+	with(app, id, |ui, v| {
+		if let Content::Anim(p) = &mut v.content {
+			p.toggle(now);
+			ui.mark_paint(v.stage);
+		}
+	});
+}
+
+/// The strip's loop toggle.
+fn repeat<A: EditorHost>(app: &mut A, id: u64) {
+	with(app, id, |ui, v| {
+		if let Content::Anim(p) = &mut v.content {
+			p.repeat = !p.repeat;
+			ui.set_attr(v.loop_btn, "aria-pressed", if p.repeat { "true" } else { "false" });
+			ui.toggle_class(v.loop_btn, "on", p.repeat);
+		}
+	});
+}
+
+/// The `ⓘ` button.
+fn info<A: EditorHost>(app: &mut A, id: u64) {
+	with(app, id, |ui, v| v.toggle_info(ui));
+}
+
+/// The zoom menu under its button: Fit, 100%, Actual pixels, the steps.
+fn zoom_menu<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let current = ev.current;
+	let Some(state) = with(app, id, |ui, v| {
+		let cam = v.camera.as_ref()?;
+		let dpr = ui.scale.max(0.1);
+		Some((cam.target_zoom(), cam.is_fit(), 1.0 / (dpr * cam.unit()), ui.rect(current)))
+	})
+	.flatten() else {
+		return;
+	};
+	let (zoom, fit, actual, rect) = state;
+	let near = |z: f32| (z - zoom).abs() <= 1e-3 * z;
+	let item = |label: String, on: bool, z: Zoom| {
+		let row = MenuItem::<A>::new(label);
+		// Every row keeps the check's column, so the labels align.
+		let row = if on { row.lead(stencil_icons::Icon::Check) } else { row.lead(ui!(<span class="ico ed-mck"/>)) };
+		row.on_click(move |a: &mut A| {
+			with(a, id, |ui, v| v.zoom(ui, z, None));
+		})
+	};
+	let mut menu = Menu::<A>::default()
+		.item(item(String::from("Fit"), fit, Zoom::Fit).sub("⌘0"))
+		.item(item(String::from("100%"), !fit && near(1.0), Zoom::Hundred))
+		.item(item(String::from("Actual pixels"), !fit && near(actual) && !near(1.0), Zoom::Actual))
+		.item(MenuItem::separator());
+	for s in STEPS {
+		menu = menu.item(item(percent(s), !fit && near(s), Zoom::Percent(s * 100.0)));
+	}
+	menu.open(app.ui(), rect.x, rect.y + rect.h + 4.0);
+}
+
+#[cfg(test)]
+mod tests;

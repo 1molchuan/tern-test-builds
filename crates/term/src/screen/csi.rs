@@ -466,7 +466,10 @@ impl Screen {
 			return;
 		}
 		let mut n = self.rows;
-		while n > 0 && self.grid[n - 1].cells.iter().all(Cell::is_blank) {
+		while n > 0
+			&& self.grid[n - 1].bar.is_none()
+			&& self.grid[n - 1].cells.iter().all(Cell::is_blank)
+		{
 			n -= 1;
 		}
 		while n > 0 {
@@ -548,6 +551,7 @@ impl Screen {
 			line.cells.fill(Cell { ch: 'E', ..Cell::default() });
 			line.wrapped = false;
 			line.prompt = Prompt::None;
+			line.bar = None;
 		}
 	}
 

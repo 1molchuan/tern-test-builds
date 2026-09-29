@@ -1,0 +1,10 @@
+# ⌥ held over a glance PiP makes it see-through (22 %) and click-through.
+ready
+run "git log --oneline -30 --color=always"
+split right
+pip new br "example.com"
+focus left
+wait 500
+pip see
+wait 300
+shot pip-seethrough

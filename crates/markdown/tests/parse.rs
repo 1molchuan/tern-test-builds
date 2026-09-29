@@ -5,7 +5,7 @@
 use std::{borrow::Cow, fmt::Write as _};
 
 use stencil_color::Rgba8;
-use stencil_markdown::{Block, CalloutKind, Cell, Inline, Options, parse};
+use stencil_markdown::{Block, CalloutKind, Cell, Inline, ListItem, Options, parse};
 
 /// The blocks of `src`.
 fn blocks(src: &str) -> Vec<Block<'_>> {
@@ -116,6 +116,16 @@ fn dollar_math_follows_the_anti_currency_rules() {
 		render("\\(a \\\\) b\\) and \\[\\]"),
 		"<math false>a \\\\) b</math> and <math true></math>"
 	);
+}
+
+#[test]
+fn dollar_math_does_not_close_inside_a_brace_group() {
+	assert_eq!(
+		render(r"$\colorbox{yellow}{$\det(A)=0$}$, then $b$"),
+		r"<math false>\colorbox{yellow}{$\det(A)=0$}</math>, then <math false>b</math>"
+	);
+	assert_eq!(render(r"$\{$ and $}x$"), r"<math false>\{</math> and <math false>}x</math>");
+	assert_eq!(render("${a$ b"), "${a$ b");
 }
 
 #[test]
@@ -310,6 +320,28 @@ fn table_needs_matching_delimiter_row() {
 }
 
 #[test]
+fn table_pipes_inside_math_stay_in_the_formula() {
+	let src = "| a | b |\n| - | - |\n| $|x|$ | \\(\\|v\\|\\) |\n| $5 | $10 |";
+	let [Block::Table { rows, .. }] = &blocks(src)[..] else {
+		panic!("one table")
+	};
+	let tex: Vec<Vec<String>> = rows
+		.iter()
+		.map(|row| {
+			row.iter()
+				.map(|cell| match cell {
+					Cell::Inline(content) => format!("{content:?}"),
+					other => panic!("{other:?}"),
+				})
+				.collect()
+		})
+		.collect();
+	assert!(tex[0][0].contains(r#"Math { tex: "|x|""#), "{tex:?}");
+	assert!(tex[0][1].contains(r#"Math { tex: "\\|v\\|""#), "{tex:?}");
+	assert_eq!(rows[1].len(), 2, "currency still splits");
+}
+
+#[test]
 fn entities_decode() {
 	assert_eq!(
 		render("&amp; &copy; &#65; &#x1F600; &#0; &#xD800; &bogus; &MDASH; &mdash;"),
@@ -382,8 +414,34 @@ fn mermaid_indices_restart_in_quotes() {
 		[Block::Mermaid { index: 0, .. }, Block::Quote(q), Block::List { items, .. }] => {
 			assert!(matches!(&q[..], [Block::Mermaid { index: 0, .. }]));
 			assert!(
-				matches!(&items[0].blocks[..], [Block::Mermaid { index: 1, source }] if source == "c")
+				matches!(&items[0].blocks[..], [Block::Mermaid { index: 1, source, .. }] if source == "c")
 			);
+		},
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn only_a_mermaid_fence_the_source_ends_inside_is_open() {
+	let closed = |src: &str| match &blocks(src)[..] {
+		[Block::Mermaid { closed, .. }] => *closed,
+		other => panic!("{other:?}"),
+	};
+	assert!(closed("```mermaid\na\n```"));
+	assert!(!closed("```mermaid\na\n``"));
+	assert!(!closed("```mermaid\na\n"));
+	match &blocks("- ```mermaid\n  a\n  ```\n- ```mermaid\n  b")[..] {
+		[Block::List { items, .. }] => assert!(matches!(&items[..], [
+			ListItem { blocks: first, .. },
+			ListItem { blocks: last, .. },
+		] if matches!(&first[..], [Block::Mermaid { closed: true, .. }])
+			&& matches!(&last[..], [Block::Mermaid { closed: false, .. }]))),
+		other => panic!("{other:?}"),
+	}
+	// Its container's end closes a fence too.
+	match &blocks("> ```mermaid\n> a\n\nafter")[..] {
+		[Block::Quote(q), Block::Paragraph(_)] => {
+			assert!(matches!(&q[..], [Block::Mermaid { closed: true, .. }]));
 		},
 		other => panic!("{other:?}"),
 	}

@@ -1,0 +1,364 @@
+//! World commands for tabs and navigation (see `world`):
+//!
+//! - `tabs horizontal|vertical|toggle`: the tab orientation, switched as ⇧⌘S
+//!   switches it (the tabs travel); `filter "<query>"`: type into the vertical
+//!   list's filter.
+//! - `status-bar [on|off]`: Show status bar (default: toggle).
+//! - `style <layout>|glass|clear|solid|islands|compact`: keep that interface
+//!   style option; `interface-style`: open Change interface style; `picker
+//!   up|down [n]|enter|split|esc`: arrow the open picker (a style previews),
+//!   choose, choose with ⌘↵, cancel.
+//! - `goto ["<path/query>"]` / `insert-path ["<path/query>"]`: open Go to
+//!   directory / Insert path in the focused pane's directory; `/`-separated
+//!   segments descend (as typing `/` does), the rest is the query. Waits for
+//!   the background walk.
+//! - `running "<command line>"`: the focused pane reports that command as
+//!   running (as its shell would, OSC 133;C), for decks of programs a headless
+//!   run cannot start.
+//! - `drag-pane <n> [<m> left|right|up|down|centre]`: pick up pane `n` of the
+//!   active tab (reading order, 1-based) as a drag of its handle does, and
+//!   hover it over pane `m`'s zone (the drop overlay); the harness's `drop X Y
+//!   text "tern-pane:<id>" move` drops it.
+//! - `move-pane left|right|up|down`: ⇧⌥⌘ arrows; `move-pane tab <n>` /
+//!   `move-pane new-tab`: Move pane to tab.
+//! - `tidy`: Tidy tab title; `previous-tab`: Show previous tab.
+
+use std::{fmt, time::Instant};
+
+use stencil_window::{CommandError, Settle};
+
+use super::{Tern, panedrag, picker, vtabs};
+use crate::{
+	layout::{Dir, Place},
+	session::Running,
+	settings::{Density, Layout, Material, TabOrientation},
+};
+
+/// Settle after a command (ms).
+const SETTLED_MS: f64 = 450.0;
+/// Settle after an orientation switch: the travel and its stagger (ms).
+const TRAVEL_MS: f64 = 900.0;
+
+/// A tabs and navigation world command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Nav {
+	/// `tabs horizontal|vertical|toggle` (`None`: toggle).
+	Tabs(Option<TabOrientation>),
+	/// `filter "<query>"`.
+	Filter(String),
+	/// `status-bar [on|off]` (`None`: toggle).
+	StatusBar(Option<bool>),
+	/// `style <option>`.
+	Style(picker::StyleOption),
+	/// `interface-style`.
+	InterfaceStyle,
+	/// `picker up|down [n]|enter|split|esc`.
+	Picker(PickerOp),
+	/// `goto ["<path>"]` / `insert-path ["<path>"]`.
+	Browse(picker::Browse, String),
+	/// `running "<command line>"`.
+	Running(String),
+	/// `drag-pane <n> [<m> <zone>]`.
+	DragPane(usize, Option<(usize, Place)>),
+	/// `move-pane left|right|up|down`.
+	MovePane(Dir),
+	/// `move-pane tab <n>`.
+	MovePaneToTab(usize),
+	/// `move-pane new-tab`.
+	MovePaneToNewTab,
+	/// `tidy`.
+	Tidy,
+	/// `previous-tab`.
+	PreviousTab,
+}
+
+/// What `picker` does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickerOp {
+	/// Arrow that many rows (negative: up).
+	Step(isize),
+	/// ↵.
+	Enter,
+	/// ⌘↵.
+	Split,
+	/// Esc.
+	Esc,
+}
+
+/// `left|right|up|down`.
+fn dir(word: &str) -> Option<Dir> {
+	match word {
+		"left" => Some(Dir::Left),
+		"right" => Some(Dir::Right),
+		"up" => Some(Dir::Up),
+		"down" => Some(Dir::Down),
+		_ => None,
+	}
+}
+
+/// The word for `d`.
+const fn dir_word(d: Dir) -> &'static str {
+	match d {
+		Dir::Left => "left",
+		Dir::Right => "right",
+		Dir::Up => "up",
+		Dir::Down => "down",
+	}
+}
+
+/// `left|right|up|down|centre|tl|tr|bl|br` (a corner floats the pane there).
+fn place(word: &str) -> Option<Place> {
+	if word == "centre" || word == "center" {
+		return Some(Place::Swap);
+	}
+	dir(word)
+		.map(Place::Edge)
+		.or_else(|| crate::layout::Corner::parse(word).map(Place::Float))
+}
+
+/// A style option by its word.
+fn style_option(word: &str) -> Option<picker::StyleOption> {
+	use picker::StyleOption as O;
+	match word {
+		"glass" => Some(O::Material(Material::Glass)),
+		"clear" => Some(O::Material(Material::Clear)),
+		"solid" => Some(O::Material(Material::Solid)),
+		"islands" => Some(O::Density(Density::Islands)),
+		"compact" => Some(O::Density(Density::Compact)),
+		w => Layout::ALL
+			.into_iter()
+			.find(|l| l.label().eq_ignore_ascii_case(w))
+			.map(O::Layout),
+	}
+}
+
+/// The word for style option `o`.
+fn style_word(o: picker::StyleOption) -> String {
+	use picker::StyleOption as O;
+	match o {
+		O::Material(Material::Glass) => String::from("glass"),
+		O::Material(Material::Clear) => String::from("clear"),
+		O::Material(Material::Solid) => String::from("solid"),
+		O::Density(Density::Islands) => String::from("islands"),
+		O::Density(Density::Compact) => String::from("compact"),
+		O::Layout(l) => l.label().to_lowercase(),
+	}
+}
+
+impl Nav {
+	/// The command `head` with argument text `text`, if `head` is one of
+	/// these.
+	pub fn parse(head: &str, text: Option<String>) -> Option<Result<Self, String>> {
+		let text = text.map(|t| t.trim().to_owned()).unwrap_or_default();
+		let words: Vec<&str> = text.split_whitespace().collect();
+		Some(match head {
+			"tabs" => match text.as_str() {
+				"horizontal" => Ok(Self::Tabs(Some(TabOrientation::Horizontal))),
+				"vertical" => Ok(Self::Tabs(Some(TabOrientation::Vertical))),
+				"" | "toggle" => Ok(Self::Tabs(None)),
+				_ => Err(String::from("tabs takes horizontal, vertical or toggle")),
+			},
+			"filter" => Ok(Self::Filter(text.clone())),
+			"status-bar" => match text.as_str() {
+				"" => Ok(Self::StatusBar(None)),
+				"on" => Ok(Self::StatusBar(Some(true))),
+				"off" => Ok(Self::StatusBar(Some(false))),
+				_ => Err(String::from("status-bar takes on or off")),
+			},
+			"style" => style_option(&text.to_lowercase())
+				.map(Self::Style)
+				.ok_or_else(|| {
+					String::from("style takes a layout, glass, clear, solid, islands or compact")
+				}),
+			"interface-style" => Ok(Self::InterfaceStyle),
+			"picker" => match words.as_slice() {
+				["down"] => Ok(Self::Picker(PickerOp::Step(1))),
+				["up"] => Ok(Self::Picker(PickerOp::Step(-1))),
+				["down", n] => n
+					.parse()
+					.map(|n| Self::Picker(PickerOp::Step(n)))
+					.map_err(|_| String::from("picker down takes a count")),
+				["up", n] => n
+					.parse::<isize>()
+					.map(|n| Self::Picker(PickerOp::Step(-n)))
+					.map_err(|_| String::from("picker up takes a count")),
+				["enter"] => Ok(Self::Picker(PickerOp::Enter)),
+				["split"] => Ok(Self::Picker(PickerOp::Split)),
+				["esc"] => Ok(Self::Picker(PickerOp::Esc)),
+				_ => Err(String::from("picker takes up|down [n], enter, split or esc")),
+			},
+			"goto" => Ok(Self::Browse(picker::Browse::Goto, text.clone())),
+			"insert-path" => Ok(Self::Browse(picker::Browse::Insert, text.clone())),
+			"running" if text.is_empty() => Err(String::from("running takes a command line")),
+			"running" => Ok(Self::Running(text.clone())),
+			"drag-pane" => match words.as_slice() {
+				[n] => n
+					.parse()
+					.map(|n| Self::DragPane(n, None))
+					.map_err(|_| String::from("drag-pane takes a pane number")),
+				[n, m, zone] => match (n.parse(), m.parse(), place(zone)) {
+					(Ok(n), Ok(m), Some(p)) => Ok(Self::DragPane(n, Some((m, p)))),
+					_ => Err(String::from("drag-pane takes <n> [<m> left|right|up|down|centre]")),
+				},
+				_ => Err(String::from("drag-pane takes <n> [<m> left|right|up|down|centre]")),
+			},
+			"move-pane" => match words.as_slice() {
+				["tab", n] => n
+					.parse()
+					.map(Self::MovePaneToTab)
+					.map_err(|_| String::from("move-pane tab takes a tab number")),
+				["new-tab"] => Ok(Self::MovePaneToNewTab),
+				[w] => dir(w)
+					.map(Self::MovePane)
+					.ok_or_else(|| String::from("move-pane takes a direction, tab <n> or new-tab")),
+				_ => Err(String::from("move-pane takes a direction, tab <n> or new-tab")),
+			},
+			"tidy" => Ok(Self::Tidy),
+			"previous-tab" => Ok(Self::PreviousTab),
+			_ => return None,
+		})
+	}
+
+	/// Runs the command.
+	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		let fail = |text: &str| CommandError::Failed(text.to_owned());
+		match self {
+			Self::Tabs(want) => {
+				let want = want.unwrap_or_else(|| app.session.settings.tabs.toggled());
+				if app.session.settings.tabs != want {
+					vtabs::toggle(app);
+				}
+				return Ok(Settle::After(TRAVEL_MS));
+			},
+			Self::Filter(query) => vtabs::set_filter(app, query),
+			Self::StatusBar(want) => {
+				if want.is_none_or(|on| on != app.session.status_bar()) {
+					app.session.toggle_status_bar();
+				}
+			},
+			Self::Style(option) => {
+				let s = &mut app.session.settings;
+				match *option {
+					picker::StyleOption::Layout(l) => s.layout = l,
+					picker::StyleOption::Material(m) => s.material = m,
+					picker::StyleOption::Density(d) => s.density = d,
+				}
+				app.session.save_settings();
+			},
+			Self::InterfaceStyle => {
+				app.render();
+				picker::open_style(app);
+			},
+			Self::Picker(op) => {
+				if !picker::is_open(app) {
+					return Err(fail("no picker is open"));
+				}
+				match op {
+					PickerOp::Step(n) => picker::step(app, *n),
+					PickerOp::Enter => picker::choose_selected(app, false),
+					PickerOp::Split => picker::choose_selected(app, true),
+					PickerOp::Esc => picker::cancel(app),
+				}
+			},
+			Self::Browse(kind, query) => {
+				app.render();
+				picker::open_browse(app, *kind);
+				if !picker::is_open(app) {
+					return Err(fail("no pane has focus"));
+				}
+				picker::set_query(app, query);
+				return Ok(Settle::Until { done: picker::settled, then: SETTLED_MS });
+			},
+			Self::Running(line) => {
+				let s = &mut app.session;
+				let pane = s
+					.focus_id()
+					.and_then(|id| s.pane_mut(id))
+					.ok_or_else(|| fail("no pane has focus"))?;
+				pane.running = Some(Running { line: line.clone(), started: Instant::now() });
+				s.settings_changed();
+			},
+			Self::DragPane(n, over) => {
+				let leaves = app
+					.session
+					.tab()
+					.map(|t| t.root.leaves())
+					.unwrap_or_default();
+				let pick = |n: usize| leaves.get(n.wrapping_sub(1)).copied();
+				let pane = pick(*n).ok_or_else(|| fail("no such pane"))?;
+				app.render();
+				panedrag::begin(app, pane);
+				if let Some((m, place)) = over {
+					let target = pick(*m).ok_or_else(|| fail("no such pane"))?;
+					panedrag::set_hover(app, Some(panedrag::Hover { pane: target, place: *place }));
+				}
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::MovePane(d) => {
+				app.session.move_focused(*d);
+			},
+			Self::MovePaneToTab(n) => {
+				let s = &mut app.session;
+				let index = s
+					.space_tabs(s.space)
+					.get(n.wrapping_sub(1))
+					.copied()
+					.ok_or_else(|| fail("no such tab"))?;
+				let pane = s.focus_id().ok_or_else(|| fail("no pane has focus"))?;
+				if !s.move_pane_to_tab(pane, index) {
+					return Err(fail("the pane is already in that tab"));
+				}
+			},
+			Self::MovePaneToNewTab => {
+				let s = &mut app.session;
+				let pane = s.focus_id().ok_or_else(|| fail("no pane has focus"))?;
+				if !s.move_pane_to_new_tab(pane) {
+					return Err(fail("the pane is its tab's only pane"));
+				}
+			},
+			Self::Tidy => super::commands::Command::TidyTabTitle.run(app),
+			Self::PreviousTab => {
+				if !app.session.show_previous_tab() {
+					return Err(fail("no previous tab"));
+				}
+			},
+		}
+		app.render();
+		Ok(Settle::After(SETTLED_MS))
+	}
+}
+
+/// Canonical DSL spelling; parses back to the same command.
+impl fmt::Display for Nav {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Tabs(None) => write!(f, "tabs toggle"),
+			Self::Tabs(Some(TabOrientation::Horizontal)) => write!(f, "tabs horizontal"),
+			Self::Tabs(Some(TabOrientation::Vertical)) => write!(f, "tabs vertical"),
+			Self::Filter(q) => write!(f, "filter {q:?}"),
+			Self::StatusBar(None) => write!(f, "status-bar"),
+			Self::StatusBar(Some(on)) => write!(f, "status-bar {}", if *on { "on" } else { "off" }),
+			Self::Style(o) => write!(f, "style {}", style_word(*o)),
+			Self::InterfaceStyle => write!(f, "interface-style"),
+			Self::Picker(PickerOp::Step(n)) if *n < 0 => write!(f, "picker up {}", -n),
+			Self::Picker(PickerOp::Step(n)) => write!(f, "picker down {n}"),
+			Self::Picker(PickerOp::Enter) => write!(f, "picker enter"),
+			Self::Picker(PickerOp::Split) => write!(f, "picker split"),
+			Self::Picker(PickerOp::Esc) => write!(f, "picker esc"),
+			Self::Browse(picker::Browse::Goto, q) => write!(f, "goto {q:?}"),
+			Self::Browse(picker::Browse::Insert, q) => write!(f, "insert-path {q:?}"),
+			Self::Running(line) => write!(f, "running {line:?}"),
+			Self::DragPane(n, None) => write!(f, "drag-pane {n}"),
+			Self::DragPane(n, Some((m, Place::Swap))) => write!(f, "drag-pane {n} {m} centre"),
+			Self::DragPane(n, Some((m, Place::Edge(d)))) => {
+				write!(f, "drag-pane {n} {m} {}", dir_word(*d))
+			},
+			Self::DragPane(n, Some((m, Place::Float(c)))) => write!(f, "drag-pane {n} {m} {}", c.code()),
+			Self::MovePane(d) => write!(f, "move-pane {}", dir_word(*d)),
+			Self::MovePaneToTab(n) => write!(f, "move-pane tab {n}"),
+			Self::MovePaneToNewTab => write!(f, "move-pane new-tab"),
+			Self::Tidy => write!(f, "tidy"),
+			Self::PreviousTab => write!(f, "previous-tab"),
+		}
+	}
+}

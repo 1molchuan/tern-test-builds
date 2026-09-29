@@ -1,6 +1,6 @@
-//! Platform font backend: CoreText on macOS (`cfg(coretext)`, set by the
-//! build script), skrifa outlines rasterized with tiny-skia everywhere else and
-//! on macOS with the `portable` feature.
+//! Platform font backend: CoreText on macOS and iOS (`cfg(coretext)`, set by
+//! the build script), skrifa outlines rasterized with tiny-skia everywhere
+//! else and on Apple targets with the `portable` feature.
 //!
 //! Both backends expose the same crate-private API: per-face and per-sized-font
 //! handles, system family lookup, cascade fallback, 16.16 advances for

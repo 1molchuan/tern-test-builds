@@ -167,16 +167,20 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	let timeout = args.timeout.map(
 		|v| quote!(const TIMEOUT: ::std::time::Duration = ::std::time::Duration::from_secs(#v);),
 	);
-	let single = args.single.then(|| quote!(const SINGLE_INSTANCE: bool = true;));
+	let single = args.single.then(|| {
+		quote!(
+			const SINGLE_INSTANCE: bool = true;
+		)
+	});
 	let id = args.id.map(
 		|id| quote!(const ID: ::std::option::Option<&'static str> = ::std::option::Option::Some(#id);),
 	);
 	let display_name = args
 		.display_name
 		.map(|name| quote!(const DISPLAY_NAME: &'static str = #name;));
-	let associations = args.associations.map(
-		|f| quote!(const ASSOCIATIONS: fn() -> #rt::Associations = #f;),
-	);
+	let associations = args
+		.associations
+		.map(|f| quote!(const ASSOCIATIONS: fn() -> #rt::Associations = #f;));
 	let goldens = args.goldens.map(|dir| {
 		quote! {
 			fn goldens() -> ::std::option::Option<::std::path::PathBuf> {
@@ -289,7 +293,10 @@ mod tests {
 			parse_error(quote!(single_instance = "so.stencil.kraken")),
 			"`single_instance` is a flag (the lock uses `id`): write `single_instance`"
 		);
-		assert_eq!(parse_error(quote!(headless)), "expected `key = value` or the `single_instance` flag");
+		assert_eq!(
+			parse_error(quote!(headless)),
+			"expected `key = value` or the `single_instance` flag"
+		);
 		assert_eq!(parse_error(quote!(id = so::stencil)), "expected a string literal");
 		assert!(parse_error(quote!(bundle_id = "x")).starts_with("unknown key"));
 	}

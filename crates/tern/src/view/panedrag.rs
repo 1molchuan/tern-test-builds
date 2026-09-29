@@ -1,0 +1,425 @@
+//! Split drag and drop: rearranging panes by dragging them.
+//!
+//! **Handles.** In the classic layout a pane is dragged by its header. The
+//! terminal-first layouts have no headers, and the grid itself owns the
+//! mouse (selection, and mouse reporting for full-screen programs), so an
+//! ⌥-drag would fight both; instead each pane of a split tab shows a small
+//! grip (`.tn-grip`, top centre) on hover, which is the handle. A press on
+//! a handle arms the drag; past [`THRESHOLD`] px of travel the pane leaves
+//! as a system drag (`Document::start_drag`, HTML5 semantics) carrying
+//! `tern-pane:<id>` text.
+//!
+//! **Targets.** While the drag is over another pane of the tab, a
+//! translucent accent overlay (`.tn-drop`) fills where it will land: the
+//! half nearest the pointer (left, right, top, bottom: a split on that
+//! side) or the centre (swap). Dropping moves the pane in the split tree
+//! ([`Session::move_pane`](crate::session::Session::move_pane)) and the
+//! panes fly to their new slots (`stage`'s motion). Tabs in the tab bar,
+//! the vertical tab list and the rail accept
+//! it too ([`attach_tab`]): the pane moves into that tab. A pane dropped on
+//! itself or its own tab changes nothing; Esc or dropping elsewhere cancels.
+//! Files dragged over a pane show where they land on the same overlay
+//! ([`show_on_pane`], from `files::drag`).
+//!
+//! **Keyboard.** ⌃⌥←↑→↓ moves the focused pane past its neighbour that way
+//! (or to that edge of the tab), and the palette's Move pane to tab… is
+//! the drop onto a tab (see `keys`).
+
+use stencil_ui::{DragData, DragOps, DropOp, Event, EventKind, NodeId, PointerButton, ui};
+
+use super::Tern;
+use crate::layout::{Dir, Place, Rect};
+
+/// Pointer travel (px) before a press on a handle becomes a drag.
+const THRESHOLD: f32 = 4.0;
+/// What a dragged pane's text payload starts with.
+pub const PAYLOAD: &str = "tern-pane:";
+/// Share of a pane's width and height around its centre that swaps.
+const SWAP_ZONE: f32 = 0.34;
+/// Share of a pane's width and height at each corner that floats the
+/// dragged pane there as a picture in picture.
+const CORNER_ZONE: f32 = 0.2;
+
+/// Where a drag over the stage would land.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hover {
+	/// The pane under the pointer.
+	pub pane:  u64,
+	/// Where on it.
+	pub place: Place,
+}
+
+/// The drag state.
+#[derive(Debug, Default)]
+pub struct PaneDrag {
+	/// A pressed handle: the pane and where the press started.
+	press:    Option<(u64, f32, f32)>,
+	/// The pane being dragged.
+	dragging: Option<u64>,
+	/// Where it would land.
+	hover:    Option<Hover>,
+	/// `.tn-drop`, the overlay.
+	overlay:  NodeId,
+	/// The overlay's label.
+	label:    NodeId,
+	/// The pane the overlay shows dropped files landing on.
+	files_on: Option<u64>,
+}
+
+impl PaneDrag {
+	/// The pane being dragged.
+	pub const fn dragging(&self) -> Option<u64> {
+		self.dragging
+	}
+
+	/// Where it would land.
+	pub const fn hover(&self) -> Option<Hover> {
+		self.hover
+	}
+}
+
+/// Mounts the overlay into the stage and the document-level listeners.
+pub fn mount(app: &mut Tern) {
+	let stage = app.stage.root();
+	let ui = &mut app.ui;
+	let r = ui!(ui, stage =>
+		<div class="tn-drop" aria-hidden="true"><span ref=label class="tn-drop-l"/></div>
+	);
+	app.pane_drag.overlay = r.root;
+	app.pane_drag.label = r.label;
+	let body = app.ui.body();
+	app.ui.on(body, EventKind::PointerMove, pointermove);
+	app.ui
+		.on(body, EventKind::PointerUp, |app: &mut Tern, _: &mut Event| app.pane_drag.press = None);
+	app.ui
+		.on(body, EventKind::DragEnd, |app: &mut Tern, _: &mut Event| end(app));
+}
+
+/// Makes pane `pane`'s view a drop target and gives it its grip.
+pub fn attach_pane(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, pane: u64) {
+	ui!(ui, root =>
+		<button class="tn-grip" title="Drag to move the pane  ⌃⌥←↑→↓" aria-label="Move pane"
+			on:pointerdown={move |app: &mut Tern, ev| arm(app, pane, ev)}><i:grip/></button>
+	);
+	ui.on(root, EventKind::DragEnter, move |app: &mut Tern, ev: &mut Event| {
+		over_pane(app, pane, root, ev)
+	});
+	ui.on(root, EventKind::DragOver, move |app: &mut Tern, ev: &mut Event| {
+		over_pane(app, pane, root, ev)
+	});
+	ui.on(root, EventKind::DragLeave, move |app: &mut Tern, _: &mut Event| leave(app, pane));
+	ui.on(root, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| drop_on_pane(app, pane, ev));
+}
+
+/// Makes tab `index`'s element `node` (in any tab list) take dropped panes.
+pub fn attach_tab(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, index: usize) {
+	let over = move |app: &mut Tern, ev: &mut Event| {
+		let Some(pane) = accepts(app, ev) else {
+			return;
+		};
+		let own = app
+			.session
+			.tabs
+			.get(index)
+			.is_some_and(|t| t.root.contains(pane));
+		ev.set_drop_operation((!own).then_some(DropOp::Move));
+		ev.stop();
+		app.ui.toggle_class(node, "drop", !own);
+	};
+	ui.on(node, EventKind::DragEnter, over);
+	ui.on(node, EventKind::DragOver, over);
+	ui.on(node, EventKind::DragLeave, move |app: &mut Tern, _: &mut Event| {
+		app.ui.remove_class(node, "drop")
+	});
+	ui.on(node, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| {
+		app.ui.remove_class(node, "drop");
+		let Some(pane) = payload(ev) else {
+			return;
+		};
+		ev.stop();
+		clear(app);
+		if app.session.move_pane_to_tab(pane, index) {
+			app.render();
+		}
+	});
+}
+
+/// A primary press on a handle of pane `pane`: arms a drag.
+pub fn arm(app: &mut Tern, pane: u64, ev: &Event) {
+	if ev.button == PointerButton::Primary && !ev.mods.ctrl {
+		app.pane_drag.press = Some((pane, ev.x, ev.y));
+	}
+}
+
+/// Past the threshold, an armed press starts the system drag.
+fn pointermove(app: &mut Tern, ev: &mut Event) {
+	let Some((pane, x, y)) = app.pane_drag.press else {
+		return;
+	};
+	if (ev.x - x).hypot(ev.y - y) < THRESHOLD {
+		return;
+	}
+	app.pane_drag.press = None;
+	begin(app, pane);
+	let data = DragData { text: Some(format!("{PAYLOAD}{pane}")), ..DragData::default() };
+	app.ui.start_drag(data, None, DragOps::MOVE);
+}
+
+/// Marks pane `pane` as dragged (the drag started, or a scenario says so).
+pub fn begin(app: &mut Tern, pane: u64) {
+	app.pane_drag.dragging = Some(pane);
+	let html = app.ui.root();
+	app.ui.add_class(html, "tn-dragging");
+	if let Some(view) = app.stage.pane_root(pane) {
+		app.ui.add_class(view, "lifted");
+	}
+}
+
+/// The dragged pane, when the drag over the window is ours.
+fn accepts(app: &Tern, ev: &Event) -> Option<u64> {
+	app.pane_drag.dragging.filter(|_| ev.kinds.text)
+}
+
+/// The pane a drop carries (`tern-pane:<id>`).
+fn payload(ev: &Event) -> Option<u64> {
+	ev.data
+		.as_ref()
+		.and_then(|d| d.text.as_deref())
+		.and_then(|t| t.strip_prefix(PAYLOAD))
+		.and_then(|id| id.trim().parse().ok())
+}
+
+/// Where a pointer at (`fx`, `fy`), in fractions of a pane, lands: a
+/// corner square floats it there, the centre swaps, else the nearest edge.
+pub fn place_at(fx: f32, fy: f32) -> Place {
+	let (left, right) = (fx < CORNER_ZONE, fx > 1.0 - CORNER_ZONE);
+	let (top, bottom) = (fy < CORNER_ZONE, fy > 1.0 - CORNER_ZONE);
+	if (left || right) && (top || bottom) {
+		return Place::Float(crate::layout::Corner::of(right, bottom));
+	}
+	let half = SWAP_ZONE / 2.0;
+	if (fx - 0.5).abs() < half && (fy - 0.5).abs() < half {
+		return Place::Swap;
+	}
+	let edges = [(fx, Dir::Left), (1.0 - fx, Dir::Right), (fy, Dir::Up), (1.0 - fy, Dir::Down)];
+	let nearest = edges
+		.into_iter()
+		.min_by(|a, b| a.0.total_cmp(&b.0))
+		.map_or(Dir::Right, |(_, dir)| dir);
+	Place::Edge(nearest)
+}
+
+/// A drag over pane `pane` (view `root`): answers it and shows where it
+/// would land.
+fn over_pane(app: &mut Tern, pane: u64, root: NodeId, ev: &mut Event) {
+	let Some(dragged) = accepts(app, ev) else {
+		return;
+	};
+	ev.stop();
+	// A picture in picture is no split target.
+	if dragged == pane || app.session.is_pip(pane) {
+		ev.set_drop_operation(None);
+		set_hover(app, None);
+		return;
+	}
+	let r = app.ui.rect(root);
+	if r.w <= 0.0 || r.h <= 0.0 {
+		return;
+	}
+	ev.set_drop_operation(Some(DropOp::Move));
+	let place = place_at((ev.x - r.x) / r.w, (ev.y - r.y) / r.h);
+	set_hover(app, Some(Hover { pane, place }));
+}
+
+/// The drag left pane `pane`: its overlay goes (the next pane's enter
+/// comes first and its over re-shows one).
+fn leave(app: &mut Tern, pane: u64) {
+	if app.pane_drag.hover.is_some_and(|h| h.pane == pane) {
+		set_hover(app, None);
+	}
+}
+
+/// A drop on pane `pane`: moves the dragged pane where the overlay showed.
+fn drop_on_pane(app: &mut Tern, pane: u64, ev: &mut Event) {
+	let Some(moved) = payload(ev) else {
+		return;
+	};
+	ev.stop();
+	let hover = app.pane_drag.hover.filter(|h| h.pane == pane);
+	let r = app.stage.pane_root(pane).map(|n| app.ui.rect(n));
+	let place = hover.map(|h| h.place).or_else(|| {
+		r.filter(|r| r.w > 0.0 && r.h > 0.0)
+			.map(|r| place_at((ev.x - r.x) / r.w, (ev.y - r.y) / r.h))
+	});
+	clear(app);
+	if let Some(place) = place
+		&& app.session.move_pane(moved, pane, place)
+	{
+		app.render();
+	}
+}
+
+/// Shows, moves or hides the overlay.
+pub fn set_hover(app: &mut Tern, hover: Option<Hover>) {
+	if app.pane_drag.hover == hover {
+		return;
+	}
+	app.pane_drag.hover = hover;
+	let (overlay, label) = (app.pane_drag.overlay, app.pane_drag.label);
+	let stage = app.ui.box_size(app.stage.root());
+	let size = app
+		.pane_drag
+		.dragging
+		.and_then(|p| app.session.pane(p))
+		.map_or(crate::session::pip::TERMINAL_SIZE, crate::session::pip::default_size);
+	let area = hover.and_then(|h| {
+		let tab = app.session.tab()?;
+		let (panes, _) = tab.root.layout(Rect::FULL);
+		let r = panes.iter().find(|(id, _)| *id == h.pane)?.1;
+		Some((zone(r, h.place, stage, size), h.place))
+	});
+	let ui = &mut app.ui;
+	ui.toggle_class(overlay, "on", area.is_some());
+	let Some((z, place)) = area else {
+		return;
+	};
+	place_overlay(ui, overlay, z);
+	ui.toggle_class(overlay, "swap", place == Place::Swap);
+	ui.toggle_class(overlay, "float", matches!(place, Place::Float(_)));
+	ui.set_text(label, match place {
+		Place::Swap => "Swap",
+		Place::Edge(Dir::Left) => "Left",
+		Place::Edge(Dir::Right) => "Right",
+		Place::Edge(Dir::Up) => "Top",
+		Place::Edge(Dir::Down) => "Bottom",
+		Place::Float(_) => "Picture in picture",
+	});
+}
+
+/// Puts the overlay over `z` (fractions of the stage).
+fn place_overlay(ui: &mut stencil_ui::Ui<Tern>, overlay: NodeId, z: Rect) {
+	let style = format!(
+		"left:{}%;top:{}%;width:{}%;height:{}%",
+		z.x * 100.0,
+		z.y * 100.0,
+		z.w * 100.0,
+		z.h * 100.0
+	);
+	ui.set_style(overlay, style.as_str());
+}
+
+/// Shows the overlay over `zone` (fractions of the stage) labelled as
+/// given, or hides it: a picture in picture's armed dock previews the part
+/// the docked block will take.
+pub fn show_zone(app: &mut Tern, zone: Option<(Rect, &str)>) {
+	app.pane_drag.hover = None;
+	app.pane_drag.files_on = None;
+	let (overlay, label) = (app.pane_drag.overlay, app.pane_drag.label);
+	let ui = &mut app.ui;
+	ui.toggle_class(overlay, "on", zone.is_some());
+	ui.toggle_class(overlay, "swap", false);
+	ui.toggle_class(overlay, "float", false);
+	if let Some((z, text)) = zone {
+		place_overlay(ui, overlay, z);
+		ui.set_text(label, text);
+	}
+}
+
+/// Shows the overlay over the part of pane `pane` dropped files at `place`
+/// land in (an edge: the half a split there takes; `Swap`: the pane
+/// itself, as a centred card) labelled as given, or hides it.
+pub fn show_on_pane(app: &mut Tern, target: Option<(u64, Place, &str)>) {
+	let stage = app.ui.box_size(app.stage.root());
+	let area = target.and_then(|(pane, place, label)| {
+		let r = pane_rect(app, pane)?;
+		Some((pane, zone(r, place, stage, crate::session::pip::TERMINAL_SIZE), place, label))
+	});
+	show_zone(app, area.map(|(_, z, _, label)| (z, label)));
+	app.pane_drag.files_on = area.map(|a| a.0);
+	let overlay = app.pane_drag.overlay;
+	app.ui.toggle_class(overlay, "swap", area.is_some_and(|a| a.2 == Place::Swap));
+}
+
+/// The pane [`show_on_pane`]'s overlay shows.
+pub const fn zone_pane(app: &Tern) -> Option<u64> {
+	app.pane_drag.files_on
+}
+
+/// Pane `pane`'s rectangle in fractions of the stage: its slot in the
+/// active tab, else where it floats (a picture in picture).
+fn pane_rect(app: &mut Tern, pane: u64) -> Option<Rect> {
+	let tab = app.session.tab()?;
+	if let Some(&(_, r)) = super::pip::laid_rects(tab).iter().find(|(id, _)| *id == pane) {
+		return Some(r);
+	}
+	let (stage, view) = (app.stage.root(), app.stage.pane_root(pane)?);
+	let (s, p) = (app.ui.rect(stage), app.ui.rect(view));
+	(s.w > 0.0 && s.h > 0.0)
+		.then(|| Rect { x: (p.x - s.x) / s.w, y: (p.y - s.y) / s.h, w: p.w / s.w, h: p.h / s.h })
+}
+
+/// The part of pane rectangle `r` a drop at `place` fills (a float: a
+/// PiP of `size` px in that corner, on a stage of `stage` px).
+fn zone(r: Rect, place: Place, stage: [f32; 2], size: (f32, f32)) -> Rect {
+	match place {
+		Place::Float(corner) => {
+			let inset = 12.0;
+			let (sw, sh) = (stage[0].max(1.0), stage[1].max(1.0));
+			let w = size.0.min(r.w * sw * 0.7) / sw;
+			let h = size.1.min(r.h * sh * 0.7) / sh;
+			let x = if corner.right() { r.x + r.w - w - inset / sw } else { r.x + inset / sw };
+			let y = if corner.bottom() { r.y + r.h - h - inset / sh } else { r.y + inset / sh };
+			Rect { x, y, w, h }
+		},
+		Place::Swap => r,
+		Place::Edge(Dir::Left) => Rect { w: r.w / 2.0, ..r },
+		Place::Edge(Dir::Right) => Rect { x: r.x + r.w / 2.0, w: r.w / 2.0, ..r },
+		Place::Edge(Dir::Up) => Rect { h: r.h / 2.0, ..r },
+		Place::Edge(Dir::Down) => Rect { y: r.y + r.h / 2.0, h: r.h / 2.0, ..r },
+	}
+}
+
+/// Clears the drag: overlay, lifted pane, highlighted tabs.
+fn clear(app: &mut Tern) {
+	set_hover(app, None);
+	if let Some(pane) = app.pane_drag.dragging.take()
+		&& let Some(view) = app.stage.pane_root(pane)
+	{
+		app.ui.remove_class(view, "lifted");
+	}
+	app.pane_drag.press = None;
+	let html = app.ui.root();
+	app.ui.remove_class(html, "tn-dragging");
+}
+
+/// The system ended our drag (dropped, rejected or cancelled).
+fn end(app: &mut Tern) {
+	if app.pane_drag.dragging.is_some() {
+		clear(app);
+	}
+}
+
+/// Esc during a drag: cancels it; false when none runs.
+pub fn cancel(app: &mut Tern) -> bool {
+	let on = app.pane_drag.dragging.is_some() || app.pane_drag.press.is_some();
+	if on {
+		clear(app);
+	}
+	on
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_pointer_picks_the_nearest_edge_or_the_centre() {
+		assert_eq!(place_at(0.5, 0.5), Place::Swap);
+		assert_eq!(place_at(0.1, 0.5), Place::Edge(Dir::Left));
+		assert_eq!(place_at(0.9, 0.4), Place::Edge(Dir::Right));
+		assert_eq!(place_at(0.45, 0.05), Place::Edge(Dir::Up));
+		assert_eq!(place_at(0.6, 0.95), Place::Edge(Dir::Down));
+		assert_eq!(place_at(0.9, 0.95), Place::Float(crate::layout::Corner::BottomRight));
+		assert_eq!(place_at(0.05, 0.1), Place::Float(crate::layout::Corner::TopLeft));
+	}
+}

@@ -33,11 +33,14 @@ feature-unification = "workspace"
 # ~/.cargo/config.toml [profile.dev] cannot override the workspace decision.
 # Pinned here, mirrored in Cargo.toml.
 [profile.dev]
-debug = "line-tables-only"
-split-debuginfo = "unpacked"
+opt-level = 1
+debug = false
 
 [profile.dev.package."*"]
+opt-level = 3
 debug = false
 [profile.release]
 debug = false
 split-debuginfo = "off"
+[profile.release.package."*"]
+opt-level = 3

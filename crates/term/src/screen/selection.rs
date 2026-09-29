@@ -114,9 +114,10 @@ fn line_is_empty(line: &crate::cell::Line) -> bool {
 /// selection. The second column of a wide character belongs to it even though
 /// it holds no character of its own.
 fn xlimit(line: &crate::cell::Line) -> usize {
-	let mut len = line.cells.len();
+	let cells = &line.cells;
+	let mut len = cells.len();
 	while len > 0 {
-		let cell = &line.cells[len - 1];
+		let cell = &cells[len - 1];
 		if cell.width == Width::Spacer || cell.ch != '\0' || cell.extra.is_some() {
 			break;
 		}
@@ -264,6 +265,8 @@ impl Screen {
 
 	/// are dropped, a line ends in a newline unless the next row continues it
 	/// (so wrapped rows join), and lines no longer kept contribute nothing.
+	/// A surface anchor row the selection touches contributes the surface's
+	/// whole text.
 	pub(super) fn text_for_range(
 		&self,
 		selection: Selection,
@@ -285,6 +288,16 @@ impl Screen {
 			let Some((from, to)) = selection.span(abs, len.max(1)) else {
 				continue;
 			};
+			if let Some(surface) = line.surface.and_then(|key| self.surfaces.get(key)) {
+				let mut text = surface.doc().text();
+				if !insert_newlines || abs == y_limit {
+					text.truncate(text.trim_end_matches('\n').len());
+				} else if !text.ends_with('\n') {
+					text.push('\n');
+				}
+				out.push(text);
+				continue;
+			}
 			// and widened to whole characters.
 			let width = xlimit(line);
 			let (from, to) = whole_characters(&line.cells, from, to);
@@ -331,6 +344,12 @@ impl Screen {
 		let Some((from, to)) = selection.span(abs, line.cells.len().max(1)) else {
 			return false;
 		};
+		if line
+			.surface
+			.is_some_and(|key| self.surfaces.get(key).is_some())
+		{
+			return true;
+		}
 		let (from, to) = whole_characters(&line.cells, from, to);
 		let to = to.min(xlimit(line).saturating_sub(1));
 		(from..=to).any(|col| line.cells.get(col).is_some_and(|cell| !cell.is_blank()))

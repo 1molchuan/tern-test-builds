@@ -281,7 +281,11 @@ fn markdown_dom_matches_page_html() {
 		let skip = fx["skipTitle"].as_bool().unwrap_or(false);
 		let want = parse_html(fx["html"].as_str().expect("html"));
 
-		let view = MarkdownView::default().source(src).skip_title(skip);
+		// The page hydrates every figure's Open button.
+		let view = MarkdownView::default()
+			.source(src)
+			.skip_title(skip)
+			.on_open(|_: &mut App, _, _, _| {});
 		let handle = Component::mount(view, &mut app.ui, body);
 		let got = match from_dom(&app.ui, handle.root, false) {
 			N::El { tag, classes, children, .. } => {
@@ -363,7 +367,7 @@ fn mount(src: &str) -> (App, NodeId) {
 #[test]
 fn math_typesets_to_an_em_sized_svg_or_shows_its_source() {
 	let tex = r"\frac{a}{b}+e^{i\pi}";
-	let (mut app, md) = mount(&format!("Inline ${tex}$ and broken $\\frac{{1}}{{$.\n\n$${tex}$$"));
+	let (mut app, md) = mount(&format!("Inline ${tex}$ and broken $\\frac{{1}}$.\n\n$${tex}$$"));
 	let ui = &mut app.ui;
 
 	let spans = with_class(ui, md, "math");
@@ -394,7 +398,7 @@ fn math_typesets_to_an_em_sized_svg_or_shows_its_source() {
 		panic!("a code fallback")
 	};
 	assert!(ui.has_class(err, "math-err"));
-	assert_eq!(ui.text_content(err), r"\frac{1}{");
+	assert_eq!(ui.text_content(err), r"\frac{1}");
 	assert!(attr(ui, err, "title").is_some_and(|t| !t.is_empty()));
 
 	let display = with_class(ui, md, "math-display");
@@ -402,6 +406,28 @@ fn math_typesets_to_an_em_sized_svg_or_shows_its_source() {
 		panic!("one display block: {display:?}")
 	};
 	assert!(matches!(elements(ui, block)[..], [("svg", _)]));
+}
+
+#[test]
+fn deep_inline_math_pushes_the_next_line_down() {
+	let tex = r"\frac{1}{\frac{1}{\frac{1}{\sqrt{x^2+2}}}}";
+	let (mut app, md) = mount(&format!("Rewrite ${tex}$ first.  \n**Then** switch."));
+	let ui = &mut app.ui;
+	let [span] = with_class(ui, md, "math")[..] else {
+		panic!("one math span")
+	};
+	let [("svg", svg)] = elements(ui, span)[..] else {
+		panic!("an svg in span.math")
+	};
+	let [("strong", next)] = elements(ui, elements(ui, md)[0].1)
+		.into_iter()
+		.filter(|&(tag, _)| tag == "strong")
+		.collect::<Vec<_>>()[..]
+	else {
+		panic!("one strong")
+	};
+	let (f, n) = (ui.rect(svg), ui.rect(next));
+	assert!(n.y >= f.y + f.h - 0.5, "formula bottom {} overlaps next line at {}", f.y + f.h, n.y);
 }
 
 #[test]
@@ -456,6 +482,119 @@ fn extensions_render_their_documented_markup() {
 		panic!("pre")
 	};
 	assert_eq!(ui.text_content(pre), "fn main() {}");
+}
+
+#[test]
+fn figures_open_only_when_handled_and_wait_for_their_closing_fence() {
+	let src = "```mermaid\ngraph LR\nA-->B\n```\n\n```mermaid\ngraph LR\nC-->";
+	let (app, md) = mount(src);
+	assert_eq!(with_class(&app.ui, md, "mfig").len(), 2);
+	assert!(with_class(&app.ui, md, "mfig-open").is_empty(), "no handler, no Open button");
+
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	let body = app.ui.body();
+	let view = MarkdownView::default().source(src).streaming(true);
+	let mut handle = Component::mount(view, &mut app.ui, body);
+	let ui = &app.ui;
+	assert_eq!(with_class(ui, handle.root, "mfig").len(), 1, "the closed fence is a figure");
+	let [code] = with_class(ui, handle.root, "code")[..] else {
+		panic!("the open fence is one code block")
+	};
+	assert_eq!(
+		ui.text_content(with_class(ui, code, "code-head")[0])
+			.trim_end_matches("Copy"),
+		"mermaid"
+	);
+	assert!(handle.holds_diagram());
+
+	handle.set_streaming(false);
+	handle.set_source(&mut app.ui, src);
+	assert_eq!(with_class(&app.ui, handle.root, "mfig").len(), 2, "streaming over: a figure");
+	assert!(!handle.holds_diagram());
+}
+
+#[test]
+fn streaming_code_keeps_its_colors_between_highlight_batches() {
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	let body = app.ui.body();
+	let mut source = String::from("```ts\nconst first = 1;\nconst second = 2");
+	let mut handle =
+		Component::mount(MarkdownView::default().source(&source).streaming(true), &mut app.ui, body);
+	stencil_kit::highlight::settle();
+	app.ui.update(0.0);
+	stencil_ui::run_callbacks(&mut app);
+	let root = handle.root;
+	let keywords = |ui: &Ui<App>| {
+		with_class(ui, root, "tk-keyword")
+			.into_iter()
+			.map(|el| ui.text_content(el))
+			.filter(|text| text == "const")
+			.collect::<Vec<_>>()
+	};
+	let before = keywords(&app.ui);
+	assert_eq!(before, ["const", "const"]);
+	for delta in ["0", ";\n", "const third = 3;", "\n```"] {
+		source.push_str(delta);
+		handle.set_source(&mut app.ui, &source);
+		assert_eq!(
+			keywords(&app.ui).get(..before.len()),
+			Some(before.as_slice()),
+			"visible keywords must not flash back to plain text on {delta:?}"
+		);
+	}
+	stencil_kit::highlight::settle();
+	app.ui.update(0.0);
+	stencil_ui::run_callbacks(&mut app);
+	assert_eq!(keywords(&app.ui), ["const", "const", "const"]);
+	let code = with_class(&app.ui, handle.root, "code")[0];
+	let pre = elements(&app.ui, code)[1].1;
+	assert_eq!(app.ui.text_content(pre), "const first = 1;\nconst second = 20;\nconst third = 3;");
+}
+
+#[test]
+fn streaming_code_updates_context_and_discards_obsolete_highlights() {
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	let body = app.ui.body();
+	let mut handle = Component::mount(
+		MarkdownView::default()
+			.source("```ts\n/*\nconst value = \"é\";")
+			.streaming(true),
+		&mut app.ui,
+		body,
+	);
+	let settle = |app: &mut App| {
+		stencil_kit::highlight::settle();
+		app.ui.update(0.0);
+		stencil_ui::run_callbacks(app);
+	};
+	settle(&mut app);
+	assert!(
+		with_class(&app.ui, handle.root, "tk-comment")
+			.iter()
+			.any(|&el| app.ui.text_content(el).contains("const value"))
+	);
+
+	handle.set_source(&mut app.ui, "```ts\n// closed\nconst value = \"é\";");
+	handle.set_source(&mut app.ui, "```ts\n// closed\nconst value = \"ê\";");
+	settle(&mut app);
+	assert!(
+		with_class(&app.ui, handle.root, "tk-keyword")
+			.iter()
+			.any(|&el| app.ui.text_content(el) == "const"),
+		"changing an earlier line must re-highlight the unchanged following code"
+	);
+	handle.set_source(&mut app.ui, "```ts\n// closed\nconst value = \"ë\";");
+	handle.set_source(&mut app.ui, "```text\n// closed\nconst value = \"latest\";");
+	settle(&mut app);
+	let code = with_class(&app.ui, handle.root, "code")[0];
+	let pre = elements(&app.ui, code)[1].1;
+	assert_eq!(app.ui.text_content(pre), "// closed\nconst value = \"latest\";");
+	assert!(with_class(&app.ui, handle.root, "tk-keyword").is_empty());
+	assert!(with_class(&app.ui, handle.root, "tk-comment").is_empty());
+	assert!(with_class(&app.ui, handle.root, "tk-string").is_empty());
 }
 
 #[test]

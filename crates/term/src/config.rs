@@ -2,7 +2,8 @@
 //! terminal behaviour (not rendering).
 
 use crate::{
-	clipboard::ClipboardPolicy, colors::Theme, pointer::PointerShape, terminfo::QueryInfo,
+	clipboard::ClipboardPolicy, colors::Theme, pointer::PointerShape, surface::TermProgram,
+	terminfo::QueryInfo,
 };
 
 /// Terminal settings, kitty.conf equivalents. `Default` is kitty's defaults.
@@ -62,7 +63,21 @@ pub struct Config {
 	/// `allow_hyperlinks`). The screen fills in the rest itself; see
 	/// [`crate::QueryInfo`].
 	pub query: QueryInfo,
+	/// Whether TSP surfaces are modelled and the `hello` query answered
+	/// (Tern's "Native program surfaces" setting); when off every TSP
+	/// message is ignored. Seeds [`crate::SurfaceEnv::enabled`].
+	pub surfaces: bool,
+	/// The program name and version children see as `TERM_PROGRAM` /
+	/// `TERM_PROGRAM_VERSION` and TSP programs in the `hello` reply; `None`
+	/// sets neither.
+	pub term_program: Option<TermProgram>,
+	/// Bytes of TSP document state a screen keeps before evicting (closed
+	/// surfaces first, then settled blocks of open ones).
+	pub surface_budget: usize,
 }
+
+/// The default [`Config::surface_budget`]: 64 MiB.
+pub const SURFACE_BUDGET: usize = 64 << 20;
 
 /// The URL schemes kitty looks for by default, its `url_prefixes` option.
 pub const URL_PREFIXES: [&str; 15] = [
@@ -105,6 +120,9 @@ impl Default for Config {
 			default_pointer_shape: PointerShape::Text,
 			pointer_shape_when_grabbed: PointerShape::Default,
 			query: QueryInfo::default(),
+			surfaces: false,
+			term_program: None,
+			surface_budget: SURFACE_BUDGET,
 		}
 	}
 }

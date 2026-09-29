@@ -1,16 +1,17 @@
 //! Platform → document conversions: input events, keys, modifiers, editing
-//! commands, drag and drop, system events; and document → platform cursors
-//! and drags.
+//! commands, drag and drop, system events, web view reports; and document →
+//! platform cursors, drags and web view commands.
 
 use stencil_platform::{self as platform, Event};
 use stencil_ui::{
-	InputEvent, Key, Modifiers, Pointer, PointerButton, PointerType, SwipeDirection,
+	InputEvent, Key, Modifiers, Pointer, PointerButton, PointerType, SwipeDirection, WebEvent,
+	WebNav,
 	input::{
 		Blob, Cursor, DragData, DragImage, DragKinds, DragOps, DropOp, EditCommand, ScrollPhase,
 	},
 };
 
-use crate::SystemEvent;
+use crate::{SystemEvent, WebReport};
 
 /// The three drop operations.
 const DROP_OPS: [DropOp; 3] = [DropOp::Copy, DropOp::Move, DropOp::Link];
@@ -34,6 +35,43 @@ pub const fn host_drop_op(op: DropOp) -> platform::DropOp {
 		DropOp::Copy => platform::DropOp::Copy,
 		DropOp::Move => platform::DropOp::Move,
 		DropOp::Link => platform::DropOp::Link,
+	}
+}
+
+/// A platform web view report as a driver delivers it.
+pub enum WebIn {
+	/// To the element, as a document event.
+	Event(WebEvent),
+	/// A still, for the driver to register with the document first.
+	Still(platform::WebViewSnapshot),
+	/// To the app ([`Doc::web_report`](crate::Doc::web_report)).
+	Report(WebReport),
+}
+
+/// Platform → document web view report.
+pub fn web_event(event: platform::WebViewEvent) -> WebIn {
+	use platform::WebViewEvent as E;
+	WebIn::Event(match event {
+		E::Title(title) => WebEvent::Title(title),
+		E::Url(url) => WebEvent::Url(url),
+		E::Progress(p) => WebEvent::Progress(p),
+		E::Failed(error) => WebEvent::Failed(error),
+		E::History { back, forward } => WebEvent::History { back, forward },
+		E::Focus(focused) => WebEvent::Focus(focused),
+		E::NewWindow(url) => WebEvent::NewWindow(url),
+		E::Snapshot(still) => return WebIn::Still(still),
+		E::Answer { call, result } => return WebIn::Report(WebReport::Answer { call, result }),
+		E::Page(event) => return WebIn::Report(WebReport::Page(event)),
+	})
+}
+
+/// Document → platform web view command.
+pub const fn host_web_nav(nav: WebNav) -> platform::WebNav {
+	match nav {
+		WebNav::Back => platform::WebNav::Back,
+		WebNav::Forward => platform::WebNav::Forward,
+		WebNav::Reload => platform::WebNav::Reload,
+		WebNav::Stop => platform::WebNav::Stop,
 	}
 }
 
@@ -100,7 +138,13 @@ pub fn host_drag_image(image: &DragImage) -> (platform::Image, platform::Point) 
 
 /// Platform → document modifiers.
 pub const fn modifiers(m: platform::Modifiers) -> Modifiers {
-	Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, meta: m.cmd }
+	Modifiers {
+		shift:     m.shift,
+		ctrl:      m.ctrl,
+		alt:       m.alt,
+		meta:      m.cmd,
+		right_alt: m.right_alt,
+	}
 }
 
 /// Platform → document mouse button.
@@ -318,6 +362,13 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 			y:         pos.y as f32,
 			direction: swipe_direction(direction),
 		},
+		Event::FingerSwipe { pos, dx, dy, phase } => InputEvent::FingerSwipe {
+			x:     pos.x as f32,
+			y:     pos.y as f32,
+			dx:    dx as f32,
+			dy:    dy as f32,
+			phase: scroll_phase(phase),
+		},
 		Event::Pressure { pos, stage, pressure } => {
 			InputEvent::Pressure { x: pos.x as f32, y: pos.y as f32, stage, pressure }
 		},
@@ -328,12 +379,7 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 			InputEvent::KeyUp { key: key(k), mods: modifiers(mods) }
 		},
 		Event::Text(text) => InputEvent::Text(text),
-		Event::Preedit { cursor, text } => {
-			// Platform byte offsets → document char offsets.
-			let chars = |byte: usize| text.get(..byte).map_or(0, |s| s.chars().count());
-			let cursor = cursor.map(|(a, b)| (chars(a), chars(b)));
-			InputEvent::Preedit { text, cursor }
-		},
+		Event::Preedit { cursor, text } => InputEvent::Preedit { text, cursor },
 		Event::Command(command) => InputEvent::Command(edit_command(command)),
 		Event::WindowFocus(focused) => InputEvent::WindowFocus(focused),
 		Event::DragEnter { pos, kinds, allowed, mods } => InputEvent::DragEnter {
@@ -361,6 +407,7 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		| Event::Appearance { .. }
 		| Event::ReduceMotion(_)
 		| Event::WindowMoved
+		| Event::CloseRequested
 		| Event::Menu(_)
 		| Event::MenuClosed
 		| Event::TrayClick
@@ -375,7 +422,8 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		| Event::Power(_)
 		| Event::AccentColor(_)
 		| Event::DisplaysChanged
-		| Event::ShareFinished(_) => return None,
+		| Event::ShareFinished(_)
+		| Event::WebView { .. } => return None,
 	})
 }
 

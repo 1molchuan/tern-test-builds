@@ -1,0 +1,1498 @@
+# Native prompt bars: sourced by kitty-integration with the prompt style as its
+# argument, in an interactive shell the terminal started, before the user's
+# .zshrc.
+#
+# Style `imported`: when the shell runs powerlevel10k, this turns p10k off and
+# draws the information line of its two-line prompt, from the user's own
+# configuration, as a prompt bar in p10k's look (`styled`). Any other style is
+# a preset: `prompt-styles/<style>.zsh` next to this file sets POWERLEVEL9K_*
+# parameters and `_npp_look` (`native` or `styled`), and every shell gets it,
+# with p10k torn down if it runs and nothing needing to be installed.
+#
+# The information line is a prompt bar: PS1's input line starts with
+# `ESC _ npp;b;<json> ESC \`, and the terminal draws the bar above that row in
+# a block of its own that takes no grid row (crates/term/src/prompt_bar.rs has
+# the protocol). The input line stays an ordinary line printed by zsh. With
+# p10k's transient prompt the bar is `ephemeral`: the terminal drops it when
+# the command starts, and only the input line is redrawn. State that arrives
+# while the user types (async git status, load average, SHOW_ON_COMMAND
+# segments) is sent as `ESC _ npp;u;<json> ESC \`.
+#
+# p10k's instant prompt is turned off before .zshrc runs, unless a cached
+# verdict says this configuration falls back. With `imported`, at every precmd
+# where p10k is enabled, the user's POWERLEVEL9K_* configuration is checked: if
+# every element can be produced here, p10k is torn down and this takes over;
+# otherwise p10k is left alone (fallback) and the verdict is cached per config
+# file and mtime, so later shells keep their instant prompt.
+#
+# The segments follow p10k's `_p9k_prompt_segment`: each one is a state, a
+# background, a foreground, an icon and content, resolved against the user's
+# POWERLEVEL9K_* parameters exactly like p10k does (per-state colours, icons
+# from p10k's icon table in native-prompt-icons, *_VISUAL_IDENTIFIER_EXPANSION,
+# *_CONTENT_EXPANSION, *_PREFIX/SUFFIX, *_SHOW_ON_COMMAND). The `styled` look
+# sends the assembled segments with p10k's separators and frame; the `native`
+# look sends each segment as semantic spans (see the style tokens in
+# prompt_bar.rs).
+#
+# The segments live in native-prompt-segments. Adding one: define
+# `_npp_seg_<element>` there, which computes its facts and
+# calls `_npp_segment` for the state it shows (at most once per state, like
+# p10k's prompt_<element> calls _p9k_prompt_segment):
+#
+#   _npp_segment STATE BG FG ICON CONTENT [TONE [TEXT STYLE]...]
+#
+#   STATE    upper-case state suffix (`NOT_WRITABLE`), or empty
+#   BG, FG   p10k's default colours for the segment
+#   ICON     an icon name from p10k's table (`LOCK_ICON`), a literal icon
+#            prefixed with $'\1', or empty
+#   CONTENT  the content as a prompt string (`%` in data escaped as `%%`)
+#   TONE     the native look's tone (`error`, `success`, …), empty for the
+#            kind's default, or `-` when the segment has no native form
+#   TEXT, STYLE  the native look's spans; without any, the native look shows
+#            the content's plain text
+#
+# Nothing else registers a segment: an element is supported when its function
+# exists. With `imported`, a `prompt_<element>` the user defined (p10k's custom
+# segments, which call `p10k segment`) takes precedence and runs as it would
+# under p10k, and an element with no function at all draws nothing, as in p10k.
+# Facts that cost a fork are cached (`_npp_cached_cmd`, `_npp_read_file`) or
+# fetched in the background (`_npp_async`); a prompt forks nothing else, bar
+# the user's own segments.
+#
+# Run as a script, it prints one bar's JSON instead: `NPP_SAMPLE=1` with a
+# fixed set of facts (the previews of the styles), `NPP_RENDER=1` from the
+# current directory and environment (for trying segments), the latter with the
+# POWERLEVEL9K_* parameters of the style or, for `imported`, of the file in
+# `NPP_CONFIG`.
+
+[[ $1 == [a-z]* && $1 != *[^a-z]* ]] || 'builtin' 'return' 0
+
+'builtin' 'zmodload' zsh/datetime zsh/parameter zsh/system zsh/langinfo zsh/zselect zsh/mathfunc 2>/dev/null
+'builtin' 'zmodload' -F zsh/stat b:zstat 2>/dev/null
+'builtin' 'zmodload' -F zsh/files b:zf_mkdir 2>/dev/null
+'builtin' 'autoload' -Uz add-zle-hook-widget
+
+# The style, and the look it draws in (`imported` always draws p10k's; a
+# preset sets it).
+'builtin' 'typeset' -g _npp_style=$1 _npp_look=styled
+# Where this script and its companions are.
+'builtin' 'typeset' -g _npp_dir=${${(%):-%x}:A:h}
+[[ $_npp_style == imported || -r $_npp_dir/prompt-styles/$_npp_style.zsh ]] || 'builtin' 'return' 0
+# The p10k configuration file the fallback verdict is keyed to.
+'builtin' 'typeset' -g _npp_config=${POWERLEVEL9K_CONFIG_FILE:-${ZDOTDIR:-$HOME}/.p10k.zsh}
+'builtin' 'typeset' -g _npp_verdicts=${XDG_CACHE_HOME:-$HOME/.cache}/stencil-term/native-prompt-fallback
+# 1 while the native prompt is in charge.
+'builtin' 'typeset' -gi _npp_active=0
+# The layout signature a fallback was decided for; unchanged means no recheck.
+'builtin' 'typeset' -g _npp_rejected=
+
+# ---------------------------------------------------------------------------
+# Fallback verdicts
+# ---------------------------------------------------------------------------
+
+# Why the current configuration can't be produced, as `element:<name>` or
+# `layout:<what>`; returns 1 when it can. Sets _npp_l1, _npp_l2 (left elements
+# of the bar and of the input line) and _npp_r1 (right elements of the bar).
+_npp_layout() {
+	local -a left right
+	if (( $+POWERLEVEL9K_LEFT_PROMPT_ELEMENTS )); then
+		left=($POWERLEVEL9K_LEFT_PROMPT_ELEMENTS)
+	else
+		left=(context dir vcs)
+	fi
+	if (( $+POWERLEVEL9K_RIGHT_PROMPT_ELEMENTS )); then
+		right=($POWERLEVEL9K_RIGHT_PROMPT_ELEMENTS)
+	else
+		right=(status root_indicator background_jobs history time)
+	fi
+	[[ $POWERLEVEL9K_DISABLE_RPROMPT == true ]] && right=()
+	local e var
+	local -a kept
+	for e in $left; do
+		var=POWERLEVEL9K_${(U)e}_LEFT_DISABLED
+		(( $+parameters[$var] )) || var=POWERLEVEL9K_${(U)e}_DISABLED
+		[[ ${(P)var} == true ]] || kept+=$e
+	done
+	left=($kept)
+	kept=()
+	for e in $right; do
+		var=POWERLEVEL9K_${(U)e}_RIGHT_DISABLED
+		(( $+parameters[$var] )) || var=POWERLEVEL9K_${(U)e}_DISABLED
+		[[ ${(P)var} == true ]] || kept+=$e
+	done
+	right=($kept)
+	REPLY=
+	local opt
+	for opt in PROMPT_ON_NEWLINE RPROMPT_ON_NEWLINE SHOW_RULER; do
+		var=POWERLEVEL9K_$opt
+		[[ ${(P)var} == true ]] && REPLY=layout:${(L)opt} && return 0
+	done
+	(( $+POWERLEVEL9K_MULTILINE_FIRST_PROMPT_GAP_EXPANSION )) && REPLY=layout:gap_expansion && return 0
+	# Exactly two lines: the bar, then the input line with at most the
+	# prompt character and the vi mode.
+	(( ${#${(@M)left:#newline}} == 1 )) || { REPLY=layout:lines; return 0 }
+	local -i n=${left[(i)newline]}
+	typeset -ga _npp_l1=(${left[1,n-1]}) _npp_l2=(${left[n+1,-1]})
+	n=${right[(i)newline]}
+	typeset -ga _npp_r1=(${right[1,n-1]})
+	[[ -z ${right[n+1,-1]:#newline} ]] || { REPLY=layout:right_lines; return 0 }
+	for e in ${_npp_l2%_joined}; do
+		[[ $e == (prompt_char|vi_mode) ]] || { REPLY=layout:input_line; return 0 }
+	done
+	for e in ${_npp_l1%_joined} ${_npp_l2%_joined} ${_npp_r1%_joined}; do
+		_npp_supported $e || { REPLY=element:$e; return 0 }
+	done
+	[[ -n $_npp_l1 ]] || { REPLY=layout:empty_bar; return 0 }
+	return 1
+}
+
+# Whether element $1 can be drawn: a segment here, the user's own
+# `prompt_<element>`, or no function at all (p10k draws nothing either).
+_npp_supported() {
+	(( $+functions[_npp_seg_$1] )) && return 0
+	[[ $_npp_style == imported ]] || return 1
+	! (( $+functions[prompt_$1] )) || _npp_user_defined $1
+}
+
+# Whether `prompt_$1` is the user's rather than p10k's.
+_npp_user_defined() {
+	(( $+functions[prompt_$1] )) || return 1
+	# Without p10k loaded, no prompt_* is p10k's.
+	[[ -n ${__p9k_root_dir-} ]] || return 0
+	local src=${functions_source[prompt_$1]-}
+	[[ -n $src && ${src:A} != ${__p9k_root_dir:A}/* ]]
+}
+
+# What decides the verdict, so a fallback shell rechecks only when it changes.
+_npp_layout_sig() {
+	REPLY="${(j: :)POWERLEVEL9K_LEFT_PROMPT_ELEMENTS}|${(j: :)POWERLEVEL9K_RIGHT_PROMPT_ELEMENTS}"
+	REPLY+="|$POWERLEVEL9K_PROMPT_ON_NEWLINE|$POWERLEVEL9K_RPROMPT_ON_NEWLINE|$POWERLEVEL9K_SHOW_RULER"
+	REPLY+="|$+POWERLEVEL9K_MULTILINE_FIRST_PROMPT_GAP_EXPANSION|$POWERLEVEL9K_DISABLE_RPROMPT"
+	REPLY+="|${(j: :)${(@)${(@o)parameters[(I)POWERLEVEL9K_*_DISABLED]}/(#m)*/$MATCH=${(P)MATCH}}}"
+}
+
+# The verdict line for the config file as it is now; 1 when it has no mtime.
+_npp_verdict_key() {
+	local -a mtime
+	zstat -A mtime +mtime -- $_npp_config 2>/dev/null || return 1
+	REPLY=$mtime[1]$'\t'$_npp_config
+}
+
+# Whether a cached verdict says the config falls back, for a reason this
+# script still has.
+_npp_cached_fallback() {
+	[[ -r $_npp_verdicts ]] && _npp_verdict_key || return 1
+	local key=$REPLY line
+	for line in "${(@f)$(<$_npp_verdicts)}"; do
+		[[ $line == $key$'\t'* ]] || continue
+		local reason=${line##*$'\t'}
+		[[ $reason == element:* ]] && (( $+functions[_npp_seg_${reason#element:}] )) && return 1
+		return 0
+	done
+	return 1
+}
+
+# Records (with a reason) or clears (without) the verdict for the config.
+_npp_store_verdict() {
+	_npp_config=${POWERLEVEL9K_CONFIG_FILE:-$_npp_config}
+	_npp_verdict_key || return 0
+	local key=$REPLY line
+	local -a lines
+	local -i found=0
+	if [[ -r $_npp_verdicts ]]; then
+		for line in "${(@f)$(<$_npp_verdicts)}"; do
+			if [[ ${line#*$'\t'} == ${_npp_config}$'\t'* ]]; then
+				[[ $line == $key$'\t'$1 ]] && return 0
+				found=1
+			elif [[ -n $line ]]; then
+				lines+=$line
+			fi
+		done
+	fi
+	(( found )) || [[ -n $1 ]] || return 0
+	[[ -n $1 ]] && lines+=$key$'\t'$1
+	zf_mkdir -p -- ${_npp_verdicts:h} 2>/dev/null
+	{ print -rl -- $lines >| $_npp_verdicts } 2>/dev/null
+}
+
+if [[ $_npp_style != imported ]] || ! _npp_cached_fallback; then
+	# p10k declares it read-only when it loads; it must not be yet.
+	'builtin' 'typeset' -gi __p9k_instant_prompt_disabled=1
+fi
+
+# ---------------------------------------------------------------------------
+# Parameters, colours and icons (p10k's _p9k_param, _p9k_color, _p9k_get_icon)
+# ---------------------------------------------------------------------------
+
+# _npp_param SEG STATE NAME DEFAULT: POWERLEVEL9K_<SEG>_<STATE>_<NAME>, then
+# POWERLEVEL9K_<SEG>_<NAME>, then POWERLEVEL9K_<NAME>, then DEFAULT.
+_npp_param() {
+	local u=${(U)1} var
+	if [[ -n $u ]]; then
+		if [[ -n $2 ]]; then
+			var=POWERLEVEL9K_${u}_$2_$3
+			(( $+parameters[$var] )) && { REPLY=${(P)var}; return }
+		fi
+		var=POWERLEVEL9K_${u}_$3
+		(( $+parameters[$var] )) && { REPLY=${(P)var}; return }
+	fi
+	var=POWERLEVEL9K_$3
+	(( $+parameters[$var] )) && { REPLY=${(P)var}; return }
+	REPLY=$4
+}
+
+# A colour as p10k writes it into %F{…}/%K{…}.
+_npp_tcolor() {
+	if [[ $1 == <-> ]]; then
+		REPLY=${(l.3..0.)1}
+	elif [[ $1 == '#'[[:xdigit:]]## ]]; then
+		REPLY=${(L)1}
+	else
+		REPLY=${_npp_colors[${${${1#bg-}#fg-}#br}]-}
+	fi
+}
+
+_npp_color() {
+	_npp_param "$@"
+	_npp_tcolor $REPLY
+}
+
+# _npp_icon SEG STATE NAME [DEFAULT]: an icon or symbol parameter; a NAME
+# starting with $'\1' is a literal.
+_npp_icon() {
+	if [[ $3 == $'\1'* ]]; then
+		REPLY=${3[2,-1]}
+		return
+	fi
+	local literal=$'\1'$4
+	_npp_param "$1" "$2" $3 "${_npp_icons[$3]-$literal}"
+	if [[ $REPLY == $'\1'* ]]; then
+		REPLY=${REPLY[2,-1]}
+	else
+		REPLY=${(g::)REPLY}
+		[[ $REPLY != $'\b'? ]] || REPLY="%{$REPLY%}"
+	fi
+}
+
+# A boolean parameter: 1 when it is `true`, 0 when set to anything else,
+# $2 when unset.
+_npp_bool() {
+	local var=POWERLEVEL9K_$1
+	if (( $+parameters[$var] )); then
+		[[ ${(P)var} == true ]] && REPLY=1 || REPLY=0
+	else
+		REPLY=$2
+	fi
+}
+
+# A string parameter with escapes processed (p10k's `_p9k_declare -e`).
+_npp_str() {
+	local var=POWERLEVEL9K_$1
+	(( $+parameters[$var] )) && REPLY=${(g::)${(P)var}} || REPLY=${(g::)2}
+}
+
+# ---------------------------------------------------------------------------
+# The segment framework
+# ---------------------------------------------------------------------------
+
+# Everything about a segment that depends only on the configuration, cached
+# per kind, state, side and default colours: fields of _npp_sc values.
+#   1 bg  2 fg  3 style  4 icon  5 sep  6 subsep  7 start  8 end  9 lsp  10 rsp
+#   11 fg for the next separator  12 icon expansion  13 content expansion
+#   14 icon before content  15 prefix  16 suffix  17 icon style  18 middle ws
+#   19 self joined  20 show-on-command pattern
+_npp_static() {
+	local seg=$_npp_kind state=$1 side=${${_npp_side:#l}:+RIGHT}
+	side=${side:-LEFT}
+	local bg fg style icon sep subsep start end lsp rsp fgx
+	_npp_color $seg "$state" BACKGROUND "$2"; bg=$REPLY
+	_npp_color $seg "$state" FOREGROUND "$3"; fg=$REPLY
+	style=%b${${bg:+"%K{$bg}"}:-%k}${${fg:+"%F{$fg}"}:-%f}
+	if [[ -n $4 ]]; then
+		_npp_icon $seg "$state" $4; icon=$REPLY
+	fi
+	_npp_icon $seg "$state" ${side}_SEGMENT_SEPARATOR; sep=$REPLY
+	_npp_icon $seg "$state" ${side}_SUBSEGMENT_SEPARATOR; subsep=$REPLY
+	if [[ $side == LEFT ]]; then
+		_npp_icon $seg "$state" LEFT_PROMPT_FIRST_SEGMENT_START_SYMBOL; start=$REPLY
+		_npp_icon $seg "$state" LEFT_PROMPT_LAST_SEGMENT_END_SYMBOL $sep; end=$REPLY
+	else
+		[[ $subsep == *%* ]] && subsep+=$style
+		_npp_icon $seg "$state" RIGHT_PROMPT_FIRST_SEGMENT_START_SYMBOL $sep; start=$REPLY
+		_npp_icon $seg "$state" RIGHT_PROMPT_LAST_SEGMENT_END_SYMBOL; end=$REPLY
+	fi
+	[[ -n $start ]] && start="%b%k%F{$bg}$start"
+	_npp_icon $seg "$state" WHITESPACE_BETWEEN_${side}_SEGMENTS ' '
+	local space=$REPLY
+	_npp_icon $seg "$state" ${side}_LEFT_WHITESPACE $space; lsp=$REPLY
+	[[ $lsp == *%* ]] && lsp+=$style
+	_npp_icon $seg "$state" ${side}_RIGHT_WHITESPACE $space; rsp=$REPLY
+	[[ $rsp == *%* ]] && rsp+=$style
+	if [[ -n $fg && $fg == $bg ]]; then
+		[[ $fg == $_npp_color1 ]] && fgx=%F{$_npp_color2} || fgx=%F{$_npp_color1}
+	else
+		fgx=${${fg:+"%F{$fg}"}:-%f}
+	fi
+	local iexp cexp ibc prefix suffix vic mw joined soc=
+	_npp_param $seg "$state" VISUAL_IDENTIFIER_EXPANSION '${P9K_VISUAL_IDENTIFIER}'; iexp=$REPLY
+	_npp_param $seg "$state" CONTENT_EXPANSION '${P9K_CONTENT}'; cexp=$REPLY
+	_npp_param $seg "$state" ICON_BEFORE_CONTENT ''; ibc=$REPLY
+	_npp_param $seg "$state" PREFIX ''; prefix=${(g::)REPLY}
+	_npp_param $seg "$state" SUFFIX ''; suffix=${(g::)REPLY}
+	_npp_color $seg "$state" VISUAL_IDENTIFIER_COLOR "$fg"
+	vic=%b${${bg:+"%K{$bg}"}:-%k}${${REPLY:+"%F{$REPLY}"}:-%f}
+	_npp_icon $seg "$state" ${side}_MIDDLE_WHITESPACE ' '; mw=$REPLY
+	_npp_param $seg "$state" SELF_JOINED false; joined=$REPLY
+	local var=POWERLEVEL9K_${(U)seg}_SHOW_ON_COMMAND
+	# p10k's pattern, without its NUL (these fields are NUL-separated).
+	(( $+parameters[$var] )) && soc='(|*/)('${(j.|.)${(P)var}}')'
+	_npp_sc[$_npp_key]="$bg"$'\0'"$fg"$'\0'"$style"$'\0'"$icon"$'\0'"$sep"$'\0'"$subsep"
+	_npp_sc[$_npp_key]+=$'\0'"$start"$'\0'"$end"$'\0'"$lsp"$'\0'"$rsp"$'\0'"$fgx"$'\0'"$iexp"
+	_npp_sc[$_npp_key]+=$'\0'"$cexp"$'\0'"$ibc"$'\0'"$prefix"$'\0'"$suffix"$'\0'"$vic"$'\0'"$mw"
+	_npp_sc[$_npp_key]+=$'\0'"$joined"$'\0'"$soc"
+}
+
+# Whether prompt string $1 prints anything.
+_npp_prints() {
+	[[ -n $1 ]] || return 1
+	[[ $1 == *%* ]] || return 0
+	local s=${(%)1}
+	[[ -n ${s//$'\e'\[[0-9;:]#m} ]]
+}
+
+# The plain text prompt string $1 prints.
+_npp_plain() {
+	REPLY=${(%)1}
+	REPLY=${REPLY//$'\e'\[[0-9;:]#m}
+}
+
+# A JSON string literal.
+_npp_js() {
+	local s=$1
+	if [[ $s == *[\"\\[:cntrl:]]* ]]; then
+		s=${s//\\/\\\\}
+		s=${s//\"/\\\"}
+		s=${s//$'\e'/\\u001b}
+		s=${s//$'\n'/\\n}
+		s=${s//$'\t'/\\t}
+		s=${s//[[:cntrl:]]}
+	fi
+	REPLY=\"$s\"
+}
+
+# See the top of this file.
+_npp_segment() {
+	local _npp_key=$_npp_kind$'\0'$1$'\0'$_npp_side$'\0'$4$'\0'$2$'\0'$3
+	[[ -n ${_npp_sc[$_npp_key]} ]] || _npp_static "$@"
+	local -a s=("${(@0)_npp_sc[$_npp_key]}")
+	local style=$s[3] P9K_CONTENT=$5 P9K_VISUAL_IDENTIFIER=$s[4] c v
+	if [[ $s[13] == '${P9K_CONTENT}' ]]; then
+		c=$5
+	else
+		c=${(e)s[13]}
+		c=${c//$'\r'}
+	fi
+	if [[ $s[12] == '${P9K_VISUAL_IDENTIFIER}' ]]; then
+		v=$s[4]
+		[[ $v == *%* ]] && v+=$style
+	elif [[ $s[12] == *'$'* ]]; then
+		v=${(e)s[12]}$style
+	else
+		v=$s[12]
+		[[ $v == *%* ]] && v+=$style
+	fi
+	local -i hc hv
+	_npp_prints $c && hc=1
+	_npp_prints $v && hv=1
+	(( hc || hv )) || return 0
+	local p=$s[15] mw=
+	(( hc && hv )) && mw=$s[18]
+	if [[ $_npp_side == l ]]; then
+		if [[ $s[14] != false ]]; then
+			local -i need=0
+			[[ $p == *%* ]] && need=1
+			if [[ -n $v ]]; then
+				if [[ $s[17] != $style ]]; then
+					p+=$s[17]$v$style
+				else
+					(( need )) && p+=$style
+					p+=$v
+				fi
+				p+=$mw
+			elif (( need )); then
+				p+=$style
+			fi
+			p+=$c$style
+		else
+			[[ $p == *%* ]] && p+=$style
+			p+=$c$style
+			if [[ -n $v ]]; then
+				p+=$mw
+				[[ $s[17] != $style || $mw == *%* ]] && p+=$s[17]
+				p+=$v
+			fi
+		fi
+		p+=$s[16]
+		[[ $s[16] == *%* && -n $s[10] ]] && p+=$style
+		p+=$s[10]
+	else
+		if [[ $s[14] != true ]]; then
+			[[ $p == *%* ]] && p+=$style
+			p+=$c$style
+			if [[ -n $v ]]; then
+				p+=$mw
+				[[ $s[17] != $style || $mw == *%* ]] && p+=$s[17]
+				p+=$v
+			fi
+		else
+			local -i need=0
+			[[ $p == *%* ]] && need=1
+			if [[ -n $v ]]; then
+				if [[ $s[17] != $style ]]; then
+					p+=$s[17]$v$style
+				else
+					(( need )) && p+=$style
+					p+=$v
+				fi
+				p+=$mw
+			elif (( need )); then
+				p+=$style
+			fi
+			p+=$c$style
+		fi
+		p+=$s[16]
+	fi
+	local native=
+	if [[ $6 != - && $_npp_look == native ]]; then
+		native='{"k":"'$_npp_kind'"'
+		[[ -n $6 ]] && native+=',"tone":"'$6'"'
+		native+=',"t":['
+		local -a spans
+		if (( ARGC > 6 )); then
+			local text sty
+			for text sty in "${@[7,-1]}"; do
+				_npp_js $text
+				spans+=('{"t":'$REPLY${sty:+',"s":"'$sty'"'}'}')
+			done
+		elif (( hc )); then
+			_npp_plain $c
+			_npp_js $REPLY
+			spans+=('{"t":'$REPLY'}')
+		fi
+		native+=${(j:,:)spans}']}'
+	fi
+	local -i i=$(( _npp_at ? _npp_at : $#_npp_rk + 1 ))
+	_npp_rk[i]=$_npp_kind
+	_npp_rkey[i]=$_npp_key
+	_npp_rline[i]=$_npp_line
+	_npp_rside[i]=$_npp_side
+	_npp_rpos[i]=$_npp_pos
+	_npp_rchain[i]=$_npp_chain
+	_npp_rbody[i]=$p
+	_npp_rnative[i]=$native
+	_npp_rsoc[i]=$s[20]
+}
+
+# Forgets the records of the last render.
+_npp_records_reset() {
+	typeset -ga _npp_rk=() _npp_rkey=() _npp_rline=() _npp_rside=() _npp_rpos=() _npp_rchain=()
+	typeset -ga _npp_rbody=() _npp_rnative=() _npp_rsoc=()
+}
+
+# Renders the elements $@ on line $_npp_line, side $_npp_side.
+_npp_render_elements() {
+	local -i _npp_pos=0 _npp_chain=0 _npp_at=0
+	local e _npp_kind
+	for e; do
+		(( ++_npp_pos ))
+		[[ $e == *_joined ]] || _npp_chain=_npp_pos
+		_npp_kind=${e%_joined}
+		if (( $+_npp_user[$_npp_kind] )); then
+			local -i _npp_in_user=1
+			prompt_$_npp_kind
+			_npp_in_user=0
+		elif (( $+functions[_npp_seg_$_npp_kind] )); then
+			_npp_seg_$_npp_kind
+		fi
+	done
+}
+
+# `p10k segment` inside the user's own segment (p10k's custom segment API):
+# the same options, drawn through _npp_segment.
+_npp_p10k_segment() {
+	local -i OPTIND ref=0 expand=0
+	local OPTARG opt state bg=0 fg icon cond text
+	local -i has_cond=0
+	while getopts ':s:b:f:i:c:t:reh' opt; do
+		case $opt in
+			s) state=$OPTARG;;
+			b) bg=$OPTARG;;
+			f) fg=$OPTARG;;
+			i) icon=$OPTARG;;
+			c) cond=${OPTARG:-'${:-}'}; has_cond=1;;
+			t) text=$OPTARG;;
+			r) ref=1;;
+			e) expand=1;;
+			+r) ref=0;;
+			+e) expand=0;;
+			*) return 1;;
+		esac
+	done
+	(( has_cond )) && [[ -z ${(e)cond} ]] && return 0
+	(( ref )) || icon=$'\1'$icon
+	(( expand )) && text=${(e)text}
+	_npp_segment "${(U)state}" "$bg" "${fg:-$_npp_color1}" "$icon" "$text"
+}
+
+# Assembles records $@ of one side of a line the way p10k joins segments:
+# reply = one prompt string per segment with the separator before it, REPLY =
+# the tail after the last one (empty when there are none).
+_npp_assemble_side() {
+	reply=()
+	REPLY=
+	local -i i prev=0
+	local -a s p
+	local pre prevbg=NONE
+	for i; do
+		if [[ -n $_npp_rsoc[i] ]] && (( ! ${_npp_soc_show[(Ie)$i]} )); then
+			continue
+		fi
+		s=("${(@0)_npp_sc[$_npp_rkey[i]]}")
+		local style=$s[3] bg=$s[1]
+		# p10k joins a segment to the one before when that one belongs to its
+		# chain of `_joined` elements (or is itself, with SELF_JOINED).
+		local -i joined=0 chain=_npp_rchain[i]
+		if (( prev )); then
+			if [[ $s[19] == true ]]; then
+				(( _npp_rpos[prev] >= chain )) && joined=1
+			elif (( _npp_rpos[i] > chain && _npp_rpos[prev] >= chain && _npp_rpos[prev] < _npp_rpos[i] )); then
+				joined=1
+			fi
+		fi
+		if [[ $_npp_rside[i] == l ]]; then
+			if (( ! prev )); then
+				pre=$s[7]$style$s[9]
+			elif (( joined )); then
+				pre=$style
+			elif [[ $bg == ($prevbg|${prevbg:-0}) ]]; then
+				if [[ -n $s[2] && $s[2] == $bg ]]; then
+					pre=%b${${bg:+"%K{$bg}"}:-%k}$s[11]$p[6]$style$s[9]
+				else
+					pre=%b${${bg:+"%K{$bg}"}:-%k}$p[6]$style$s[9]
+				fi
+			else
+				pre=%b${${bg:+"%K{$bg}"}:-%k}%F{$prevbg}$p[5]$style$s[9]
+			fi
+			reply+=$pre$_npp_rbody[i]
+		else
+			local w=
+			(( prev )) && w=%b${${prevbg:+"%K{$prevbg}"}:-%k}$p[11]
+			if (( ! prev )); then
+				pre=$s[7]$style$s[9]
+			elif (( joined )); then
+				pre=$w$style
+			elif [[ $prevbg == ($bg|${bg:-0}) ]]; then
+				pre=$w$style$s[6]$s[9]
+			else
+				pre=$w%F{$bg}$s[5]$style$s[9]
+			fi
+			(( prev )) && reply[-1]+=${p[10]:+$p[3]}$p[10]
+			reply+=$pre$_npp_rbody[i]
+		fi
+		p=("${s[@]}")
+		prevbg=$bg
+		prev=i
+	done
+	(( prev )) || return 0
+	if [[ $_npp_rside[prev] == l ]]; then
+		REPLY=%b%k%F{$prevbg}$p[8]%b%k%f
+	else
+		REPLY=$p[3]$p[10]
+		[[ $p[10] == *%* ]] && REPLY+=$p[3]
+		[[ -n $p[8] ]] && REPLY+=%k%F{$prevbg}$p[8]$p[3]
+		REPLY+=%b%k%f
+	fi
+}
+
+# The printed width of prompt string $1.
+_npp_width() {
+	_npp_plain $1
+	REPLY=${(m)#REPLY}
+}
+
+# Builds the bar payload and both prompt lines from the records.
+_npp_assemble() {
+	local -a l1 r1 l2
+	local -i i
+	for i in {1..$#_npp_rk}; do
+		if (( _npp_rline[i] == 2 )); then
+			l2+=$i
+		elif [[ $_npp_rside[i] == l ]]; then
+			l1+=$i
+		else
+			r1+=$i
+		fi
+	done
+	local body
+	if [[ $_npp_look == native ]]; then
+		local -a objs
+		for i in $l1; do
+			[[ -n $_npp_rnative[i] ]] || continue
+			[[ -n $_npp_rsoc[i] ]] && (( ! ${_npp_soc_show[(Ie)$i]} )) && continue
+			objs+=$_npp_rnative[i]
+		done
+		body='"left":['${(j:,:)objs}'],"right":['
+		objs=()
+		for i in $r1; do
+			[[ -n $_npp_rnative[i] ]] || continue
+			[[ -n $_npp_rsoc[i] ]] && (( ! ${_npp_soc_show[(Ie)$i]} )) && continue
+			objs+=$_npp_rnative[i]
+		done
+		body+=${(j:,:)objs}']'
+		_npp_line2_native
+	else
+		local -a left right
+		local ltail rtail
+		_npp_assemble_side $l1
+		left=("${reply[@]}")
+		ltail=$REPLY
+		_npp_assemble_side $r1
+		right=("${reply[@]}")
+		rtail=$REPLY
+		local prefix=$_npp_frame_prefix suffix=$_npp_frame_suffix
+		if (( $#left )); then
+			left[-1]+=$ltail
+		else
+			prefix+=%b%k%f$_npp_empty_left%b%k%f
+		fi
+		if (( $#right )); then
+			right[-1]+=$rtail
+		else
+			suffix=$_npp_empty_right%b%k%f$suffix
+		fi
+		if (( _npp_dir_rec && _npp_dir_expand )) && [[ $_npp_dir_fitted != 1 ]]; then
+			# p10k's truncate_to_unique: shorten the directory until the line
+			# fits and the directory is within DIR_MAX_LENGTH.
+			local -i x=0 m h=0 d
+			local piece
+			for piece in $prefix $left $right $suffix; do
+				_npp_width $piece
+				(( x += REPLY ))
+			done
+			(( m = COLUMNS - x - ${${ZLE_RPROMPT_INDENT:-1}/#-*/0} - 1 ))
+			_npp_dir_limit $m
+			(( h = REPLY ))
+			(( d = m - h ))
+			if (( d < 0 )); then
+				local -i r=_npp_dir_rec
+				local _npp_kind=dir _npp_side=$_npp_rside[r] _npp_dir_fitted=1
+				local -i _npp_at=r _npp_line=_npp_rline[r] _npp_pos=_npp_rpos[r] _npp_chain=_npp_rchain[r]
+				_npp_dir_emit $d
+				_npp_assemble
+				return
+			fi
+		fi
+		local -a out
+		for piece in $left; do
+			_npp_js ${(%)piece}
+			out+=$REPLY
+		done
+		_npp_js ${(%)prefix}
+		body='"styled":{"prefix":'$REPLY',"left":['${(j:,:)out}'],"gap":'
+		_npp_js ${(%)_npp_gap}
+		body+=$REPLY',"right":['
+		out=()
+		for piece in $right; do
+			_npp_js ${(%)piece}
+			out+=$REPLY
+		done
+		_npp_js ${(%)suffix}
+		# The input line's RPROMPT stops this many columns short of the edge.
+		local -i indent=${ZLE_RPROMPT_INDENT:-1}
+		(( indent >= 0 )) || indent=0
+		body+=${(j:,:)out}'],"suffix":'$REPLY',"indent":'$indent'}'
+		_npp_assemble_side $l2
+		_npp_line2=$_npp_frame_last${(j::)reply}
+		if (( $#reply )); then
+			_npp_line2+=$REPLY
+		else
+			_npp_line2+=%b%k%f$_npp_empty_left%b%k%f
+		fi
+		_npp_line2+=$_npp_end_sep
+		_npp_rprompt=$_npp_frame_last_suffix
+	fi
+	_npp_body=$body
+	_npp_set_bar
+}
+
+# Puts the current payload at the start of PS1's input line.
+_npp_set_bar() {
+	local eph=false
+	_npp_eph=0
+	_npp_is_ephemeral && eph=true _npp_eph=1
+	_npp_json='{"v":1,"ephemeral":'$eph','$_npp_body'}'
+	_npp_bar=$'\e_npp;b;'${_npp_json//\%/%%}$'\e\\'
+}
+
+# Whether this prompt collapses to the transient prompt when accepted, decided
+# exactly as p10k decides at accept time.
+_npp_is_ephemeral() {
+	[[ $_npp_transient == always || ( $_npp_transient == same-dir && $_npp_cwd == $_npp_last_prompt_pwd ) ]]
+}
+
+# Tells the terminal the current prompt's bar changed, without a redraw.
+_npp_emit_update() {
+	local msg=$'\e_npp;u;'$_npp_json$'\e\\'
+	{ print -rn -- $msg >/dev/tty } 2>/dev/null || print -rn -- $msg
+}
+
+# The native look's input line: the prompt character, green or red by the
+# last status, shaped by the vi mode.
+_npp_line2_native() {
+	local ch
+	case $_npp_mode in
+		VICMD) ch='❮';;
+		VIVIS) ch='V';;
+		VIOWR) ch='▶';;
+		*) ch='❯';;
+	esac
+	if (( _npp_status )); then
+		_npp_line2="%F{1}$ch%f "
+	else
+		_npp_line2="%F{2}$ch%f "
+	fi
+	_npp_rprompt=
+}
+
+# Renders every segment from the current facts.
+_npp_render() {
+	_npp_records_reset
+	local -i _npp_line=1
+	local _npp_side=l
+	_npp_render_elements $_npp_l1
+	_npp_side=r
+	_npp_render_elements $_npp_r1
+	if [[ $_npp_look == styled ]]; then
+		_npp_line=2
+		_npp_side=l
+		_npp_render_elements $_npp_l2
+	fi
+	_npp_soc_update
+	_npp_assemble
+}
+
+# Which SHOW_ON_COMMAND records the current command line shows: sets
+# _npp_soc_show; returns 0 when that changed.
+_npp_soc_update() {
+	local -a show
+	local -i i
+	if (( ${#${(@)_npp_rsoc:#}} )); then
+		local buf=$PREBUFFER$BUFFER
+		if [[ $buf != $_npp_soc_buf ]]; then
+			_npp_soc_buf=$buf
+			local -a P9K_COMMANDS
+			if [[ -n $buf ]]; then
+				if (( $+functions[_p9k_parse_buffer] )); then
+					_p9k_parse_buffer "$buf" ${POWERLEVEL9K_COMMANDS_MAX_TOKEN_COUNT:-64}
+				else
+					P9K_COMMANDS=(${${(z)buf}[1]})
+				fi
+			fi
+			_npp_soc_cmds=($P9K_COMMANDS)
+		fi
+		for i in {1..$#_npp_rsoc}; do
+			[[ -n $_npp_rsoc[i] ]] || continue
+			(( $_npp_soc_cmds[(I)$_npp_rsoc[i]] )) && show+=$i
+		done
+	fi
+	[[ "$show" != "$_npp_soc_show" ]] || return 1
+	_npp_soc_show=($show)
+}
+
+# ---------------------------------------------------------------------------
+# Shared facts
+# ---------------------------------------------------------------------------
+
+# The current directory and its parents (p10k's _p9k_fetch_cwd).
+_npp_fetch_cwd() {
+	if [[ $PWD == /* && $PWD -ef . ]]; then
+		_npp_cwd=$PWD
+	else
+		_npp_cwd=${${${:-.}:a}:-.}
+	fi
+	_npp_cwd_a=${${_npp_cwd:A}:-.}
+	case $_npp_cwd in
+		/|.)
+			_npp_parent_dirs=()
+			_npp_parent_mtimes=()
+			return
+			;;
+		~|~/*)
+			local parent=${${${:-~/..}:a}%/}/
+			local -a parts=(${(s./.)_npp_cwd#$parent})
+			;;
+		*)
+			local parent=/
+			local -a parts=(${(s./.)_npp_cwd})
+			;;
+	esac
+	local MATCH
+	_npp_parent_dirs=(${(@)${:-{$#parts..1}}/(#m)*/$parent${(pj./.)parts[1,MATCH]}})
+	zstat -A _npp_parent_mtimes +mtime -- $_npp_parent_dirs 2>/dev/null ||
+		_npp_parent_mtimes=(${(@)parts/*/-1})
+}
+
+# _npp_upglob PATTERN [QUALIFIERS]: REPLY = the index into _npp_parent_dirs
+# of the nearest directory with a match (0 for none). Stops below / and the
+# home directory's parent, like p10k.
+_npp_upglob() {
+	local -i i
+	local dir key
+	for i in {1..$#_npp_parent_dirs}; do
+		dir=$_npp_parent_dirs[i]
+		key=$dir/$1/$2
+		if [[ $_npp_glob_cache[$key] != $_npp_parent_mtimes[i]:* ]]; then
+			local -a files=($dir/${~1}(N$2))
+			_npp_glob_cache[$key]=$_npp_parent_mtimes[i]:$#files
+		fi
+		if [[ $_npp_glob_cache[$key] != *:0 ]]; then
+			REPLY=$i
+			return 0
+		fi
+	done
+	REPLY=0
+	return 1
+}
+
+# _npp_cached_cmd STDERR KEY [FILE...] -- CMD [ARG...]: the output of CMD,
+# run again only when CMD or one of the FILEs changes (p10k's
+# _p9k_cached_cmd); REPLY = the output, 1 when it failed.
+_npp_cached_cmd() {
+	local -i err=$1
+	local key=$2
+	shift 2
+	local -a files
+	while [[ $1 != -- ]]; do
+		files+=$1
+		shift
+	done
+	shift
+	local cmd=$commands[$1]
+	[[ -n $cmd ]] || return 1
+	files+=$cmd
+	local meta= f
+	local -A st
+	for f in $files; do
+		zstat -H st -- $f 2>/dev/null && meta+="${(q)f} $st[inode] $st[mtime] $st[size] $st[mode]; "
+	done
+	local cached=$_npp_cmd_cache[$key]
+	if [[ $cached != $meta$'\0'* ]]; then
+		local out
+		if (( err )); then
+			out="$($cmd "${@:2}" 2>&1)"
+		else
+			out="$($cmd "${@:2}" 2>/dev/null)"
+		fi
+		cached=$meta$'\0'$?$'\0'$out
+		_npp_cmd_cache[$key]=$cached
+	fi
+	local -a v=("${(@0)cached}")
+	REPLY=$v[3]
+	(( v[2] == 0 ))
+}
+
+# Re-renders for a fact that arrived while the prompt is up and tells the
+# terminal, unless the line was already accepted.
+_npp_async_update() {
+	(( _npp_active && ! _npp_sync )) || return 0
+	local was=$_npp_json
+	_npp_render
+	[[ -z $_npp_line_finished && $_npp_json != $was ]] || return 0
+	zle && _npp_emit_update
+}
+
+# _npp_async KEY INTERVAL FUNC [ARG...]: runs FUNC in the background, at most
+# once every INTERVAL seconds and never twice at once. What it prints, lines
+# `name=value` with the value quoted by ${(qq)…}, is assigned to those global
+# parameters when it finishes, and the bar is redrawn if that changed it. A
+# prompt shows what the last run found (nothing before the first answer).
+_npp_async() {
+	local key=$1 interval=$2
+	shift 2
+	(( ! $+_npp_async_fd[$key] )) || return 0
+	(( EPOCHREALTIME - ${_npp_async_at[$key]:-0} >= interval )) || return 0
+	_npp_async_at[$key]=$EPOCHREALTIME
+	local -i fd
+	exec {fd}< <("$@" 2>/dev/null)
+	_npp_async_fd[$key]=$fd
+	_npp_async_key[$fd]=$key
+	if [[ -o interactive ]] && zle -F $fd _npp_async_read 2>/dev/null; then
+		return 0
+	fi
+	_npp_async_read $fd
+}
+
+# Reads what an _npp_async function printed on fd $1.
+_npp_async_read() {
+	emulate -L zsh -o extended_glob
+	local data= line key=$_npp_async_key[$1]
+	read -r -d '' -u $1 data
+	zle -F $1 2>/dev/null
+	exec {1}<&-
+	unset "_npp_async_fd[$key]" "_npp_async_key[$1]"
+	for line in ${(f)data}; do
+		[[ $line == [A-Za-z_][A-Za-z0-9_]#=* ]] && typeset -g ${line%%=*}="${(Q)line#*=}"
+	done
+	_npp_async_update
+}
+
+# _npp_read_file PATH: REPLY = the file's contents, read again only when its
+# mtime or size changes; 1 when it can't be read or is empty.
+_npp_read_file() {
+	local -A st
+	if ! zstat -H st -- $1 2>/dev/null; then
+		REPLY=
+		return 1
+	fi
+	local meta="$st[mtime] $st[size] $st[inode]"
+	if [[ $_npp_file_meta[$1] != $meta ]]; then
+		local text=
+		text=$(<$1) 2>/dev/null
+		_npp_file_cache[$1]=$text
+		_npp_file_meta[$1]=$meta
+	fi
+	REPLY=$_npp_file_cache[$1]
+	[[ -n $REPLY ]]
+}
+
+# ---------------------------------------------------------------------------
+# Hooks
+# ---------------------------------------------------------------------------
+
+# Captures the facts of the finished command and draws the next prompt. The
+# prompt options are set here, outside any `emulate -L`, so that they stay.
+_npp_precmd() {
+	local -i st=$?
+	local -a pst=($pipestatus)
+	_npp_precmd_impl $st $pst
+	case $? in
+		0)
+			setopt no_local_options prompt_percent prompt_subst prompt_cr prompt_sp no_prompt_bang
+			# Ctrl+C at the prompt collapses it too, as p10k's trap does.
+			trap '_npp_trapint; return 130' INT
+			;;
+		2)
+			# Handed back: p10k draws this prompt.
+			() { return $1 } $st
+			_p9k_precmd
+			;;
+	esac
+	return 0
+}
+
+# Returns 0 with the native prompt in charge, 1 without, 2 when it just
+# handed the prompt back to p10k.
+_npp_precmd_impl() {
+	emulate -L zsh -o extended_glob
+	local -i st=$1
+	local -a pst=(${@:2})
+	if (( ${__p9k_enabled:-0} && $+functions[prompt_powerlevel9k_teardown] )); then
+		if [[ $_npp_style == imported ]]; then
+			_npp_layout_sig
+			[[ $REPLY == $_npp_rejected ]] && return 1
+		fi
+		_npp_active=0
+		_npp_takeover || return 1
+	elif [[ $_npp_style != imported && $_npp_rejected != preset ]] && (( ! _npp_active )); then
+		_npp_takeover || return 1
+	fi
+	(( _npp_active )) || return 1
+	if [[ $_npp_style == imported ]] &&
+	   { (( _npp_reinit )) || { [[ $POWERLEVEL9K_DISABLE_HOT_RELOAD != true ]] && _npp_params_changed } }; then
+		_npp_reinit=0
+		if _npp_layout; then
+			_npp_handback $REPLY
+			return 2
+		fi
+		_npp_init
+	fi
+	# p10k's _p9k_save_status: a SIGINT at the prompt keeps the last status,
+	# and pipestatus counts only for a pipeline.
+	if (( $+_npp_line_finished )); then
+		local -i pipe=0
+		if (( ! $+_npp_preexec_cmd )); then
+			(( _npp_status == st )) && pst=($_npp_pipestatus)
+		elif (( $pst[(I)$st] )); then
+			local -a cmd=(${(z)_npp_preexec_cmd})
+			if [[ $#cmd != 0 && $cmd[1] != '!' && ${(Q)cmd[1]} != coproc ]]; then
+				local arg
+				for arg in $cmd; do
+					if [[ $arg == ('()'|'&&'|'||'|'&'|'&|'|'&!'|*';') ]]; then
+						pipe=0
+						break
+					elif [[ $arg == *('|'|'|&')* ]]; then
+						pipe=1
+					fi
+				done
+			fi
+		fi
+		if (( $+_npp_preexec_cmd || _npp_status != st )); then
+			_npp_status=st
+			(( pipe )) && _npp_pipestatus=($pst) || _npp_pipestatus=($st)
+		fi
+	fi
+	if (( _npp_timer )); then
+		typeset -gF _npp_duration=$(( EPOCHREALTIME - _npp_timer ))
+	else
+		unset _npp_duration
+	fi
+	_npp_timer=0
+	# p10k's empty line before the prompt, except on a fresh screen.
+	if [[ $_npp_preexec_cmd == [[:space:]]#(clear([[:space:]]##-(|x)(|T[a-zA-Z0-9-_\'\"]#))#|reset)[[:space:]]# ]] && (( _npp_status == 0 )); then
+		_npp_nl=
+	elif (( _npp_prompt_idx == 0 )); then
+		local -a ctime
+		if [[ -n $TTY ]] && zstat -A ctime +ctime -- $TTY 2>/dev/null && (( EPOCHREALTIME - ctime[1] < 5 )); then
+			_npp_nl=
+		else
+			_npp_nl=$_npp_add_newline
+		fi
+	else
+		_npp_nl=$_npp_add_newline
+	fi
+	unset _npp_line_finished _npp_preexec_cmd
+	(( ++_npp_prompt_idx ))
+	_npp_mode=VIINS
+	_npp_soc_buf=
+	_npp_soc_cmds=()
+	PS1=$_npp_ps1
+	RPROMPT=$_npp_rps1
+	[[ $precmd_functions[-1] == _npp_precmd ]] || precmd_functions=(${precmd_functions:#_npp_precmd} _npp_precmd)
+	_npp_fetch_cwd
+	typeset -gi _npp_jobs=${(%):-%j}
+	local fetch
+	for fetch in $_npp_fetchers; do
+		$fetch
+	done
+	_npp_render
+	(( $+functions[_ksi_mark_prompt] )) && _ksi_mark_prompt
+	return 0
+}
+
+# Starts the command's timer and remembers its text for the status rules.
+_npp_preexec() {
+	(( _npp_active )) || return 0
+	trap - INT
+	typeset -g _npp_preexec_cmd=$2
+	typeset -gF _npp_timer=$EPOCHREALTIME
+}
+
+# The vi mode as prompt_char and vi_mode name it.
+_npp_mode_now() {
+	case $KEYMAP in
+		vicmd) (( ${REGION_ACTIVE:-0} )) && REPLY=VIVIS || REPLY=VICMD;;
+		vivis|vivli) REPLY=VIVIS;;
+		*)
+			if [[ $ZLE_STATE == *overwrite* ]] && { [[ $_npp_look == native ]] || _npp_owr }; then
+				REPLY=VIOWR
+			else
+				REPLY=VIINS
+			fi
+			;;
+	esac
+}
+
+# Whether the styled look shows the overwrite state.
+_npp_owr() {
+	(( $_npp_used[(Ie)vi_mode] && $+POWERLEVEL9K_VI_OVERWRITE_MODE_STRING )) && return 0
+	(( $_npp_used[(Ie)prompt_char] )) && [[ $POWERLEVEL9K_PROMPT_CHAR_OVERWRITE_STATE == true ]]
+}
+
+# Redraws for a changed vi mode or SHOW_ON_COMMAND visibility.
+_npp_zle_update() {
+	(( _npp_active )) && [[ -z $_npp_line_finished ]] || return 0
+	emulate -L zsh -o extended_glob
+	_npp_mode_now
+	if [[ $REPLY != $_npp_mode ]] && (( _npp_mode_matters )); then
+		_npp_mode=$REPLY
+		_npp_render
+		zle reset-prompt
+		return 0
+	fi
+	if (( _npp_has_soc )) && _npp_soc_update; then
+		_npp_assemble
+		_npp_emit_update
+	fi
+	return 0
+}
+
+# SIGINT while the prompt is up.
+_npp_trapint() {
+	(( _npp_active )) && zle && _npp_w_line_finish
+	return 0
+}
+
+_npp_w_keymap_select() { _npp_zle_update }
+_npp_w_line_pre_redraw() { _npp_zle_update }
+
+# The accepted (or interrupted) prompt collapses like p10k's: the terminal
+# drops an ephemeral bar by itself when the command starts; with the transient
+# prompt the input line is redrawn in place as the one-line transient prompt,
+# from PS1's first line: p10k's empty line, which it replaces, as p10k does.
+_npp_w_line_finish() {
+	(( _npp_active )) || return 0
+	[[ -z $_npp_line_finished ]] || return 0
+	emulate -L zsh -o extended_glob
+	typeset -g _npp_line_finished=1
+	local -i eph=0
+	_npp_is_ephemeral && eph=1
+	# The directory changed since the bar was sent: correct its verdict.
+	if (( eph != _npp_eph )); then
+		_npp_set_bar
+		_npp_emit_update
+	fi
+	if (( eph )); then
+		PS1=$_npp_transient_ps1
+		RPROMPT=
+		(( $+functions[_ksi_mark_prompt] )) && _ksi_mark_prompt
+		zle reset-prompt
+		return 0
+	fi
+	[[ $_npp_transient == same-dir ]] && _npp_last_prompt_pwd=$_npp_cwd
+	if (( $_npp_used[(Ie)time] )) && [[ $POWERLEVEL9K_TIME_UPDATE_ON_COMMAND == true ]]; then
+		_npp_time=${(%)_npp_time_format}
+		_npp_render
+		zle reset-prompt
+	fi
+}
+
+# A cleared screen starts at the top: no empty line before the prompt.
+_npp_w_clear_screen() {
+	(( _npp_active )) && _npp_nl=
+	zle ._npp_orig_clear-screen -- "$@"
+}
+
+# ---------------------------------------------------------------------------
+# Takeover, init and handback
+# ---------------------------------------------------------------------------
+
+# Loads the configuration a preset draws: its POWERLEVEL9K_* parameters,
+# replacing any the user set, and its look.
+_npp_load_style() {
+	unset -m 'POWERLEVEL9K_*'
+	builtin source $_npp_dir/prompt-styles/$_npp_style.zsh
+	[[ $_npp_look == (native|styled) ]] || _npp_look=styled
+}
+
+# Turns p10k off if it runs and installs the native prompt; 1 when an
+# imported configuration falls back (p10k stays on).
+_npp_takeover() {
+	_npp_load_segments
+	typeset -g _npp_root=${__p9k_root_dir:-}
+	if [[ $_npp_style == imported ]]; then
+		_npp_layout_sig
+		local sig=$REPLY
+		if _npp_layout; then
+			_npp_rejected=$sig
+			_npp_store_verdict $REPLY
+			return 1
+		fi
+		# Only git, through gitstatus or git itself; without git, p10k's vcs
+		# shows nothing.
+		local -a bar=(${_npp_l1%_joined} ${_npp_r1%_joined}) backends=(git)
+		(( $+POWERLEVEL9K_VCS_BACKENDS )) && backends=($POWERLEVEL9K_VCS_BACKENDS)
+		(( $+commands[git] )) || backends=(${backends:#git})
+		if (( $bar[(Ie)vcs] )) && [[ -n $backends && ( $backends != git || $POWERLEVEL9K_DISABLE_GITSTATUS == true ) ]]; then
+			_npp_rejected=$sig
+			_npp_store_verdict layout:vcs_backends
+			return 1
+		fi
+		_npp_store_verdict
+	else
+		_npp_load_style
+		# A preset always fits; one that doesn't is left out.
+		if _npp_layout; then
+			_npp_rejected=preset
+			return 1
+		fi
+	fi
+	if (( ${__p9k_enabled:-0} && $+functions[prompt_powerlevel9k_teardown] )); then
+		# zsh runs the precmd hooks from a snapshot: p10k's own would still
+		# run once after the teardown and set its SIGINT trap. Make that run
+		# restore it and do nothing else.
+		if (( ${precmd_functions[(I)_p9k_precmd]} > ${precmd_functions[(I)_npp_precmd]} )) &&
+		   (( $+functions[_p9k_precmd] )); then
+			typeset -g _npp_p9k_precmd=$functions[_p9k_precmd]
+			functions[_p9k_precmd]='functions[_p9k_precmd]=$_npp_p9k_precmd; unset _npp_p9k_precmd'
+		fi
+		# A trap p10k set at an earlier prompt goes with it.
+		if (( $+__p9k_trapint )); then
+			unset __p9k_trapint
+			setopt no_local_traps
+			trap - INT
+		fi
+		prompt_powerlevel9k_teardown
+	fi
+	_npp_init
+	_npp_install
+	_npp_active=1
+}
+
+# Reads the segments, once.
+_npp_load_segments() {
+	(( $+functions[_npp_seg_dir] )) || builtin source $_npp_dir/native-prompt-segments
+}
+
+# Gives the prompt back to p10k: the configuration stopped being supported.
+_npp_handback() {
+	_npp_layout_sig
+	_npp_rejected=$REPLY
+	_npp_store_verdict $1
+	_npp_active=0
+	(( $+functions[gitstatus_stop_npp_] )) && gitstatus_stop_npp_ NPP
+	preexec_functions=(${preexec_functions:#_npp_preexec})
+	prompt_powerlevel9k_setup
+}
+
+# Whether any POWERLEVEL9K_* parameter changed since _npp_init.
+_npp_params_changed() {
+	local sig="${(@j:\0:)${(@o)parameters[(I)POWERLEVEL9K_*]}/(#m)*/$MATCH=${(P)MATCH}}"
+	[[ $sig != $_npp_param_sig ]]
+}
+
+# Reads the configuration: everything that only changes with it.
+_npp_init() {
+	typeset -g _npp_param_sig="${(@j:\0:)${(@o)parameters[(I)POWERLEVEL9K_*]}/(#m)*/$MATCH=${(P)MATCH}}"
+	typeset -gA _npp_sc=()
+	typeset -ga _npp_used=(${_npp_l1%_joined} ${_npp_r1%_joined} ${_npp_l2%_joined})
+	typeset -gA _npp_user=()
+	local e
+	if [[ $_npp_style == imported ]]; then
+		for e in $_npp_used; do
+			_npp_user_defined $e && _npp_user[$e]=1
+		done
+	fi
+	(( $+functions[_npp_init_icons] )) || builtin source $_npp_dir/native-prompt-icons
+	_npp_init_icons
+	if [[ $POWERLEVEL9K_COLOR_SCHEME == light ]]; then
+		typeset -g _npp_color1=7 _npp_color2=0
+	else
+		typeset -g _npp_color1=0 _npp_color2=7
+	fi
+	_npp_frames
+	local ok_fg ch
+	_npp_color prompt_char OK_VIINS FOREGROUND 76; ok_fg=$REPLY
+	local P9K_CONTENT='❯'
+	_npp_param prompt_char OK_VIINS CONTENT_EXPANSION '${P9K_CONTENT}'; ch=${(e)REPLY}
+	local err_fg err_ch
+	_npp_color prompt_char ERROR_VIINS FOREGROUND 196; err_fg=$REPLY
+	_npp_param prompt_char ERROR_VIINS CONTENT_EXPANSION '${P9K_CONTENT}'; err_ch=${(e)REPLY}
+	_npp_icon '' '' LEFT_SEGMENT_END_SEPARATOR
+	[[ $REPLY != (| ) ]] && REPLY+=%b%k%f
+	typeset -g _npp_transient=${POWERLEVEL9K_TRANSIENT_PROMPT:-off}
+	[[ $_npp_transient == (off|always|same-dir) ]] || _npp_transient=off
+	if [[ $_npp_look == native ]]; then
+		typeset -g _npp_transient_ps1='%(?.%F{2}.%F{1})❯%f '
+	else
+		typeset -g _npp_transient_ps1="%b%k%s%u%(?.%F{$ok_fg}$ch.%F{$err_fg}$err_ch)%b%k%f%s%u$REPLY"
+	fi
+	[[ $POWERLEVEL9K_PROMPT_ADD_NEWLINE == true ]] && typeset -g _npp_add_newline=$'\n' ||
+		typeset -g _npp_add_newline=
+	(( ${POWERLEVEL9K_PROMPT_ADD_NEWLINE_COUNT:-1} > 1 )) && [[ -n $_npp_add_newline ]] &&
+		_npp_add_newline=${(pl.$POWERLEVEL9K_PROMPT_ADD_NEWLINE_COUNT..\n.)}
+	typeset -gi _npp_mode_matters=0 _npp_has_soc=0
+	[[ $_npp_look == native ]] && _npp_mode_matters=1
+	(( $_npp_used[(Ie)vi_mode] || ${_npp_l2[(I)prompt_char(|_joined)]} )) && _npp_mode_matters=1
+	(( ${#${(@)parameters[(I)POWERLEVEL9K_*_SHOW_ON_COMMAND]}} )) && _npp_has_soc=1
+	# The segments' own configuration, and the facts each fetches per prompt.
+	typeset -ga _npp_fetchers=()
+	for e in ${(u)_npp_used}; do
+		(( $+functions[_npp_init_$e] )) && _npp_init_$e
+		(( $+functions[_npp_fetch_$e] )) && _npp_fetchers+=_npp_fetch_$e
+	done
+}
+
+# The frame and the pieces p10k puts around empty sides and lines.
+_npp_frames() {
+	typeset -g _npp_frame_prefix= _npp_frame_suffix= _npp_frame_last= _npp_frame_last_suffix=
+	if (( $+POWERLEVEL9K_MULTILINE_FIRST_PROMPT_PREFIX )); then
+		_npp_icon '' '' MULTILINE_FIRST_PROMPT_PREFIX
+		_npp_frame_prefix=$REPLY
+		[[ $REPLY == *%* ]] && _npp_frame_prefix+=%b%k%f
+	fi
+	if (( $+POWERLEVEL9K_MULTILINE_LAST_PROMPT_PREFIX )); then
+		_npp_icon '' '' MULTILINE_LAST_PROMPT_PREFIX
+		_npp_frame_last=$REPLY
+		[[ $REPLY == *%* ]] && _npp_frame_last+=%b%k%f
+	fi
+	_npp_icon '' '' MULTILINE_FIRST_PROMPT_SUFFIX
+	_npp_frame_suffix=$REPLY
+	[[ $REPLY == *%* ]] && _npp_frame_suffix+=%b%k%f
+	_npp_icon '' '' MULTILINE_LAST_PROMPT_SUFFIX
+	_npp_frame_last_suffix=$REPLY
+	[[ $REPLY == *%* ]] && _npp_frame_last_suffix+=%b%k%f
+	_npp_icon '' '' LEFT_SEGMENT_SEPARATOR
+	_npp_icon empty_line '' LEFT_PROMPT_LAST_SEGMENT_END_SYMBOL $REPLY
+	typeset -g _npp_empty_left=$REPLY
+	typeset -g _npp_empty_right=${(g::)POWERLEVEL9K_EMPTY_LINE_RIGHT_PROMPT_FIRST_SEGMENT_START_SYMBOL}
+	_npp_icon '' '' LEFT_SEGMENT_END_SEPARATOR
+	typeset -g _npp_end_sep=
+	[[ -n $REPLY ]] && _npp_end_sep=$REPLY%b%k%f
+	_npp_icon '' '' MULTILINE_FIRST_PROMPT_GAP_CHAR
+	local char=${REPLY:- } style=
+	_npp_width $char
+	(( REPLY == 1 && $#char == 1 )) || char=' '
+	_npp_color multiline_first_prompt_gap '' BACKGROUND ''
+	[[ -n $REPLY ]] && style+=%K{$REPLY}
+	_npp_color multiline_first_prompt_gap '' FOREGROUND ''
+	[[ -n $REPLY ]] && style+=%F{$REPLY}
+	typeset -g _npp_gap=
+	[[ $char != ' ' || $style == *%K* ]] && _npp_gap=$style${char//\%/%%}%b%k%f
+}
+
+# Installs the prompt and the hooks that keep it current.
+_npp_install() {
+	typeset -ga preexec_functions
+	preexec_functions=(${preexec_functions:#_npp_preexec} _npp_preexec)
+	precmd_functions=(${precmd_functions:#_npp_precmd} _npp_precmd)
+	local w
+	for w in keymap-select line-pre-redraw line-finish; do
+		zle -N _npp_w_${w//-/_}
+		add-zle-hook-widget $w _npp_w_${w//-/_}
+	done
+	if (( ! $+widgets[._npp_orig_clear-screen] )) && (( $+widgets[clear-screen] )); then
+		zle -A clear-screen ._npp_orig_clear-screen
+		zle -N clear-screen _npp_w_clear_screen
+	fi
+	_npp_wrap_p10k
+}
+
+# `p10k reload` applies the configuration, as it does with p10k on, and
+# `p10k segment` draws the user's own segments.
+_npp_wrap_p10k() {
+	if (( ! $+functions[_npp_p10k] )); then
+		(( $+functions[p10k] )) && functions[_npp_p10k]=$functions[p10k]
+		p10k() {
+			if (( _npp_in_user )) && [[ $1 == segment ]]; then
+				_npp_p10k_segment "${@:2}"
+				return
+			fi
+			if (( _npp_active && ARGC == 1 )) && [[ $1 == reload ]]; then
+				_npp_reinit=1
+				return 0
+			fi
+			(( $+functions[_npp_p10k] )) && _npp_p10k "$@"
+		}
+	fi
+}
+
+# Prints one bar for the style when this file runs as a script (see the top
+# of this file): the payload, plus the input line as zsh prints it (`input`)
+# and its right side (`rinput`).
+_npp_standalone() {
+	emulate -L zsh -o extended_glob
+	[[ -n $NPP_SAMPLE ]] && _npp_sample_world
+	_npp_load_segments
+	if [[ $_npp_style == imported ]]; then
+		[[ -n $NPP_CONFIG ]] && builtin source $NPP_CONFIG
+	else
+		_npp_load_style
+	fi
+	if _npp_layout; then
+		print -ru2 -- "native-prompt: $_npp_style can't be drawn: $REPLY"
+		return 1
+	fi
+	_npp_active=1
+	_npp_init
+	_npp_wrap_p10k
+	_npp_fetch_cwd
+	if [[ -n $NPP_SAMPLE ]]; then
+		_npp_sample_facts
+	else
+		_npp_jobs=${(%):-%j}
+		local fetch
+		for fetch in $_npp_fetchers; do
+			$fetch
+		done
+	fi
+	_npp_render
+	_npp_js ${(%)_npp_line2}
+	local input=$REPLY
+	_npp_js ${(%)_npp_rprompt}
+	print -r -- ${_npp_json%\}}',"input":'$input',"rinput":'$REPLY'}'
+}
+
+# The sample's world: a home with ~/work/stencil (a git and Cargo project)
+# and its crates/termview (also a node project), and only a fake `node` to
+# run, so that the bar depends on nothing of this machine.
+_npp_sample_world() {
+	local name
+	for name in ${(k)parameters[(R)*export*]}; do
+		[[ $name == (PATH|TERM|LANG|LC_*|NPP_*) ]] || unset $name 2>/dev/null
+	done
+	export HOME=$(mktemp -d) TERM=xterm-256color TZ=UTC OSTYPE=darwin24.0 COLUMNS=120
+	export DEFAULT_USER=${(%):-%n}
+	local work=$HOME/work/stencil
+	mkdir -p $work/.git $work/crates/termview $work/crates/term $HOME/bin
+	touch $work/Cargo.toml $work/crates/termview/Cargo.toml $work/crates/termview/package.json
+	print -r -- $'#!/bin/sh\necho v22.11.0' >$HOME/bin/node
+	chmod +x $HOME/bin/node
+	path=($HOME/bin)
+	rehash
+	builtin cd -q $work/crates/termview
+	zmodload -F zsh/files b:zf_rm
+	typeset -ga zshexit_functions
+	zshexit_functions+=(_npp_sample_cleanup)
+}
+
+# Removes the sample's home when the script ends.
+_npp_sample_cleanup() { zf_rm -rf -- $HOME }
+
+# The sample's facts: a failed command that took 2.3s, one background job,
+# main two commits ahead with two changed files and one new one, 10:42:31.
+_npp_sample_facts() {
+	_npp_status=1
+	_npp_pipestatus=(1)
+	typeset -gF _npp_duration=2.3
+	_npp_jobs=1
+	VCS_STATUS_WORKDIR=$HOME/work/stencil
+	VCS_STATUS_COMMIT=4f1c2d9e8b7a6f5e4d3c2b1a09f8e7d6c5b4a392
+	VCS_STATUS_LOCAL_BRANCH=main VCS_STATUS_REMOTE_BRANCH=main VCS_STATUS_REMOTE_NAME=origin
+	VCS_STATUS_REMOTE_URL=git@github.com:example/stencil.git VCS_STATUS_ACTION= VCS_STATUS_TAG=
+	VCS_STATUS_COMMITS_AHEAD=2 VCS_STATUS_COMMITS_BEHIND=0 VCS_STATUS_STASHES=0
+	VCS_STATUS_NUM_STAGED=0 VCS_STATUS_NUM_UNSTAGED=2 VCS_STATUS_NUM_UNTRACKED=1 VCS_STATUS_NUM_CONFLICTED=0
+	VCS_STATUS_HAS_STAGED=0 VCS_STATUS_HAS_UNSTAGED=1 VCS_STATUS_HAS_UNTRACKED=1 VCS_STATUS_HAS_CONFLICTED=0
+	VCS_STATUS_PUSH_COMMITS_AHEAD=0 VCS_STATUS_PUSH_COMMITS_BEHIND=0 VCS_STATUS_COMMIT_SUMMARY='Draw the bar'
+	_npp_vcs_state=ok
+	# The time format at 10:42:31 on 2026-01-01, UTC.
+	local fmt=$_npp_time_format t
+	while [[ $fmt == (#b)(*)%D\{([^\}]#)\}(*) ]]; do
+		strftime -s t $match[2] 1767264151
+		fmt=$match[1]${t//\%/%%}$match[3]
+	done
+	_npp_time=${(%)fmt}
+}
+
+# Everything that changes as the prompt runs.
+# RPROMPT is written with autowrap off: a redraw for a width the terminal no
+# longer has (a resize racing zsh) clips at the last column instead of
+# wrapping onto a row zsh doesn't know about and never clears.
+'builtin' 'typeset' -g _npp_ps1='${_npp_nl}%{${_npp_bar}%}${_npp_line2}' _npp_rps1=$'%{\e[?7l%}${_npp_rprompt}%{\e[?7h%}'
+'builtin' 'typeset' -g _npp_nl= _npp_bar= _npp_line2= _npp_rprompt= _npp_json= _npp_body=
+'builtin' 'typeset' -g _npp_cwd= _npp_cwd_a= _npp_time= _npp_load= _npp_mode=VIINS _npp_soc_buf=
+'builtin' 'typeset' -g _npp_vcs_state=none _npp_vcs_next= _npp_vcs_git_dir= _npp_vcs_backend= _npp_last_prompt_pwd=
+'builtin' 'typeset' -gi _npp_status=0 _npp_prompt_idx=0 _npp_vcs_pending=0 _npp_dir_rec=0 _npp_jobs=0
+'builtin' 'typeset' -gi _npp_reinit=0 _npp_in_user=0 _npp_sync=0 _npp_eph=0
+'builtin' 'typeset' -gF _npp_timer=0 _npp_vcs_start=0
+'builtin' 'typeset' -ga _npp_pipestatus _npp_soc_show _npp_soc_cmds _npp_parent_dirs _npp_parent_mtimes
+_npp_pipestatus=(0)
+'builtin' 'typeset' -gA _npp_glob_cache _npp_cmd_cache _npp_vcs_last _npp_vcs_slow
+'builtin' 'typeset' -gA _npp_async_fd _npp_async_key _npp_async_at _npp_file_cache _npp_file_meta
+
+if [[ $ZSH_EVAL_CONTEXT == toplevel ]]; then
+	_npp_standalone
+	'builtin' 'return' $?
+fi
+
+'builtin' 'typeset' -ga precmd_functions
+precmd_functions=(${precmd_functions:#_npp_precmd} _npp_precmd)

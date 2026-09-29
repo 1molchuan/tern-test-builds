@@ -1,0 +1,255 @@
+//! The session daemon: one process per user that owns every pane's program,
+//! so sessions outlive the windows showing them.
+//!
+//! `tern daemon` ([`main`]) listens on a Unix socket, or on Windows a named
+//! pipe (`\\.\pipe\tern-<user>`), that only its user may reach
+//! ([`socket_path`]; one daemon per user, guarded by a lock file beside the
+//! socket or by the pipe's first instance). The first window starts it
+//! detached when nothing answers ([`client::Client::launch`]); it exits
+//! once no window is attached and no program is left running.
+//!
+//! The daemon keeps one authoritative `stencil_term` screen per pane (its
+//! scrollback compressed in memory) and reads every pseudoterminal from a
+//! single poll loop, so idle panes cost no thread. On Windows, where a
+//! ConPTY pipe cannot be polled, each pane's reader thread (and a thread
+//! waiting for its program to exit) wakes the same loop through its note
+//! channel instead. It also keeps the last
+//! structure a window sent (sessions, tabs, splits, the session and tab
+//! each showed), opaque JSON it hands to the next window.
+//!
+//! # Crash recovery
+//!
+//! The daemon also keeps that structure, every pane's size, directory,
+//! screen and (capped) scrollback in a state file ([`wire::State`]), written
+//! off its loop after each structure change and every few seconds of output,
+//! and deleted when it exits cleanly. A daemon that starts and finds one
+//! left by a crashed daemon restarts each pane's shell in its directory,
+//! under its saved screen and scrollback, and offers the saved structure to
+//! the next window.
+//!
+//! # Protocol
+//!
+//! Frames of [`wire`] messages over the socket. A window says
+//! [`Request::Hello`](wire::Request::Hello) with the protocol version; the
+//! daemon answers [`Reply::Welcome`](wire::Reply::Welcome) (the window's id
+//! block, the saved structure, how many panes follow, the connection's id
+//! that inspections and client events name it by), then one
+//! [`Reply::Snapshot`](wire::Reply::Snapshot) per pane (the screen without
+//! scrollback: enough to draw at once), then one
+//! [`Reply::History`](wire::Reply::History) per pane (its scrollback, sent
+//! after every screen so the first frame never waits on it). From then on
+//! every pane's raw output is teed to every window as
+//! [`Reply::Output`](wire::Reply::Output), exits as
+//! [`Reply::Exited`](wire::Reply::Exited), and panes other windows start
+//! arrive as a `Snapshot` of their blank screen before their first output.
+//!
+//! Windows send input ([`Request::Input`](wire::Request::Input)), start and
+//! end programs (`Spawn`, `Kill`: closing a tab or session kills its
+//! programs; closing a window only disconnects), publish the structure
+//! (`Layout`, relayed to the other windows so they stay live) and the theme.
+//! Sizes follow the window focused last: a window that gains focus says
+//! [`Request::Focus`](wire::Request::Focus) and resends its sizes, and the
+//! daemon ignores resizes from any other window.
+//!
+//! Windows also list directories on the daemon's machine
+//! ([`Request::ListDir`](wire::Request::ListDir), answered in
+//! [`Reply::Dir`](wire::Reply::Dir) batches on a thread of their own), which
+//! is how pickers browse a remote host.
+//! A window's Files trees run there too: each
+//! [`Request::Fs`](wire::Request::Fs) session (at most eight per client)
+//! gets its own `stencil_files` engine, whose events come back as
+//! [`Reply::Fs`](wire::Reply::Fs) to that client only; closing the session
+//! or the connection ends it.
+//!
+//! # Scripts
+//!
+//! The same protocol is the API scripts use. A hello says what connects
+//! ([`ClientKind`](wire::ClientKind)): a script gets no screens or output,
+//! only answers and the events it asks for. Questions carry an id their
+//! answer repeats: `Inspect` (the structure, every pane, every client),
+//! `Process` (a pane's program and the job in front of its terminal),
+//! `Capture` (a pane's screen as text, HTML or ANSI) and `Wait` (until a
+//! program exits, its shell shows a prompt or it goes quiet); a question
+//! the daemon cannot answer gets [`Reply::Error`](wire::Reply::Error).
+//! `Key`, `Mouse` and `Paste` are input the daemon encodes in the pane's
+//! current modes, as a window would. `Subscribe` picks the
+//! [`Event`](wire::Event)s a client hears: clients coming and going, panes
+//! started, resized, closed and exited, structure changes, titles,
+//! directories and bells.
+//!
+//! A pane started with `keep_open` (`SetKeepOpen` changes it) stays after
+//! its program exits, its screen and exit status there to read, until it is
+//! killed; windows learn it from its snapshot and
+//! [`Reply::KeepOpen`](wire::Reply::KeepOpen), and the daemon does not idle
+//! out while one is left. A spawn without a program runs the daemon user's
+//! login shell.
+//!
+//! [`script`] builds on this what `tern ls`, `tern split`, `tern move`,
+//! `tern wait`, `tern capture`, `tern events` … do ([`cli`]): it names
+//! blocks by id, `@focused`, title or program, and edits the structure the
+//! way a window does (the split tree's own algorithms), publishing it as
+//! `Layout`; the daemon relays it and every attached window adopts it live,
+//! so a block a script splits off shows in every window at once. A
+//! structure may name a pane windows should show (`tern focus`), which
+//! they do once as they adopt it.
+//!
+//! # Browser automation
+//!
+//! Browser pages live in the windows, not here, so a script's
+//! [`Request::Browser`](wire::Request::Browser) op (JSON: `{"op": …}`,
+//! scripts only; `tern browser`) is relayed to one window on this machine
+//! that runs browser ops (it said
+//! [`Request::Browsers`](wire::Request::Browsers) after its hello: macOS
+//! windows do; `tern web serve` tabs and remote clients never get ops) as
+//! [`Reply::BrowserCall`](wire::Reply::BrowserCall) under a call id of the
+//! daemon's; the window's
+//! [`Request::BrowserAnswer`](wire::Request::BrowserAnswer) (`{"ok": …}`
+//! or `{"error": {"kind", "message"}}`, [`browser_error`]) goes back as
+//! [`Reply::Browser`](wire::Reply::Browser) under the script's id. An op
+//! goes to the window its `block` lives in: the one whose `open` answered
+//! with it, until a `close` of it succeeds; else to the focused window,
+//! else the one that said hello last. Remote clients neither send nor get
+//! these; with no window the op fails at once (`no_window`), and a window
+//! leaving fails the ops it held (`window_closed`). The daemon never times
+//! an op out: callers do. What the ops do is the window's
+//! (`crate::view::automation`): `open` floats a browser picture in picture
+//! over the block `owner` names (as `TERN_PANE` does) without taking focus,
+//! the rest drive its page.
+//!
+//! # Browsers
+//!
+//! `tern web serve` ([`web`]) puts both on a WebSocket: the wire protocol
+//! verbatim (a browser tab is a window of the same sessions) and the
+//! scripting commands as JSON requests, behind a token.
+//!
+//! # Identity
+//!
+//! Every connection has an [identity chain](identity): the daemon's own user
+//! for a local window, the chain `tern remote serve` verified for one over
+//! the network ([`remote`], which says it in the hello). Each pane records
+//! the chain of the connection that started it and gets it in its
+//! environment with its id and the daemon's socket, so `tern whoami` in a
+//! pane can ask ([`Request::Whoami`](wire::Request::Whoami)).
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cli;
+pub mod client;
+pub mod identity;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod open;
+#[cfg(not(target_arch = "wasm32"))]
+mod process;
+#[cfg(not(target_arch = "wasm32"))]
+mod relay;
+pub mod remote;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod script;
+#[cfg(not(target_arch = "wasm32"))]
+mod server;
+#[cfg(not(target_arch = "wasm32"))]
+mod state;
+#[cfg(not(target_arch = "wasm32"))]
+mod transport;
+// The browser bridge serves from a desktop host; an iOS app is only a client.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod web;
+#[cfg(target_arch = "wasm32")]
+pub mod websocket;
+#[cfg(not(target_arch = "wasm32"))]
+mod whoami;
+pub mod wire;
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::process::ExitCode;
+use std::path::PathBuf;
+
+use stencil_platform::user::Env;
+
+/// Runs a session daemon on `socket` in this process until it idles out
+/// (`tern daemon`, and in-process stand-ins for hosts in goldens and
+/// tests); returns at once when another daemon holds the socket's lock.
+#[cfg(not(target_arch = "wasm32"))]
+pub use server::serve;
+#[cfg(not(target_arch = "wasm32"))]
+pub use whoami::main as whoami;
+#[cfg(not(target_arch = "wasm32"))]
+pub use state::window_journals;
+
+/// Environment variable naming the daemon's socket (tests, several
+/// daemons side by side).
+pub const SOCKET_ENV: &str = "TERN_DAEMON_SOCKET";
+
+/// Where the daemon listens: `$TERN_DAEMON_SOCKET`, else `daemon.sock` in
+/// `$XDG_RUNTIME_DIR/tern` when set, else in the settings directory; on
+/// Windows the pipe `\\.\pipe\tern-%USERNAME%`.
+pub fn socket_path() -> Option<PathBuf> {
+	socket_path_in(Env::current())
+}
+
+/// [`socket_path`] for `env`: the network service finds a user's daemon
+/// from that user's login environment.
+pub fn socket_path_in(env: Env<'_>) -> Option<PathBuf> {
+	if let Some(path) = env.path(SOCKET_ENV) {
+		return Some(path);
+	}
+	if cfg!(windows) {
+		let user = env.var("USERNAME")?;
+		return Some(PathBuf::from(format!(r"\\.\pipe\tern-{}", user.to_string_lossy())));
+	}
+	let dir = env
+		.runtime_dir("Tern")
+		.or_else(|| crate::settings::config_dir_in(env))?;
+	Some(dir.join("daemon.sock"))
+}
+
+/// A browser automation error answer ([module docs](self#browser-automation)):
+/// `{"error": {"kind": kind, "message": message}}`, `kind` one of
+/// `invalid`, `not_found`, `no_window`, `window_closed`, `unsupported`,
+/// `js` and `failed`.
+pub fn browser_error(kind: &str, message: &str) -> String {
+	serde_json::json!({ "error": { "kind": kind, "message": message } }).to_string()
+}
+
+/// A socket for a daemon of its own (an in-process stand-in, a test)
+/// named after the private directory `dir`: `daemon.sock` in it on Unix,
+/// on Windows (where pipes live apart from the filesystem) a pipe named
+/// after `dir`'s whole path, its separators dashes.
+pub fn private_socket(dir: &std::path::Path) -> PathBuf {
+	if cfg!(windows) {
+		let name: String = dir
+			.to_string_lossy()
+			.chars()
+			.map(|c| if matches!(c, '\\' | '/' | ':') { '-' } else { c })
+			.collect();
+		return PathBuf::from(format!(r"\\.\pipe\tern-{name}"));
+	}
+	dir.join("daemon.sock")
+}
+
+/// `tern daemon [--socket PATH]`: serves until no window is attached and no
+/// program runs.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn main() -> ExitCode {
+	let mut args = std::env::args().skip(2);
+	let mut socket = None;
+	while let Some(arg) = args.next() {
+		match arg.as_str() {
+			"--socket" => socket = args.next().map(PathBuf::from),
+			other => {
+				eprintln!("tern daemon: unknown argument {other}\nusage: tern daemon [--socket PATH]");
+				return ExitCode::from(2);
+			},
+		}
+	}
+	let Some(socket) = socket.or_else(socket_path) else {
+		eprintln!("tern daemon: no directory for the socket");
+		return ExitCode::FAILURE;
+	};
+	match server::serve(&socket) {
+		Ok(()) => ExitCode::SUCCESS,
+		Err(error) => {
+			eprintln!("tern daemon: {}: {error}", socket.display());
+			ExitCode::FAILURE
+		},
+	}
+}

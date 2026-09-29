@@ -1,25 +1,24 @@
-//! Preferences: a full page over the panel.
+//! Preferences: the kit's preferences page ([`stencil_kit::prefs`]) over the
+//! panel.
 //!
-//! A left nav lists the pages in two groups: app-wide preferences and the
-//! active repository's settings (disabled without one; LFS, sparse
-//! checkout and git-flow state load from the repository when shown). The
-//! right side is a document: eyebrow (`01 · General`), headline, lead, then
-//! sections of rows, each a label, a hint and a control: switches,
-//! steppers, text fields (committed as typed, saved shortly after),
-//! segmented choices and path fields with the path picker. Every change
-//! lands in [`Settings`] and is saved (which also pushes the git and AI
-//! configuration to the workers). Esc or Done closes.
+//! The nav lists the pages in two groups: app-wide preferences and the
+//! active repository's settings (off without one; LFS, sparse checkout and
+//! git-flow state load from the repository when shown). Each page is
+//! sections of rows built with the kit's controls, plus Kraken's path field
+//! ([`path`], with the path picker). Every change lands in [`Settings`] and
+//! is saved (which also pushes the git and AI configuration to the
+//! workers). Esc or Done closes.
 //!
-//! The page rebuilds only when its structure changes (page, repository,
-//! repository state, profiles, explicit refreshes), keeping its scroll
-//! position; controls update in place.
+//! The page rebuilds when the page, the repository, its state or the
+//! profiles change, or on an explicit [`refresh`].
 
 mod pages;
 
 use std::{path::PathBuf, rc::Rc};
 
 use stencil_icons::Icon;
-use stencil_ui::{Event, NodeId, ScrollBehavior, ui};
+use stencil_kit::prefs::{self as kit, Group, PrefsApp, refresh, row, save, save_soon, section};
+use stencil_ui::NodeId;
 
 use super::{
 	Kraken,
@@ -29,6 +28,11 @@ use crate::{
 	git::read::RepoPrefs,
 	settings::{Profile, Settings},
 };
+
+/// Reads a setting.
+type Get<T> = kit::Get<Kraken, T>;
+/// Writes a setting.
+type Set<T> = kit::Set<Kraken, T>;
 
 /// A preferences page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,8 +89,40 @@ impl Page {
 		Self::Sparse,
 	];
 
-	/// The nav label.
-	pub const fn title(self) -> &'static str {
+	/// The page belongs to the active repository (needs one open).
+	pub const fn repo(self) -> bool {
+		matches!(self, Self::Encoding | Self::Gitflow | Self::Lfs | Self::Sparse)
+	}
+
+	/// The page's slug (shot view names: `prefs-<slug>`).
+	pub const fn slug(self) -> &'static str {
+		match self {
+			Self::General => "general",
+			Self::Appearance => "appearance",
+			Self::Profiles => "profiles",
+			Self::Ssh => "ssh",
+			Self::Signing => "signing",
+			Self::Tools => "tools",
+			Self::Notifications => "notifications",
+			Self::Editor => "editor",
+			Self::Terminal => "terminal",
+			Self::Ai => "ai",
+			Self::Experimental => "experimental",
+			Self::Encoding => "encoding",
+			Self::Gitflow => "gitflow",
+			Self::Lfs => "lfs",
+			Self::Sparse => "sparse",
+		}
+	}
+
+	/// The page with `slug`.
+	pub fn from_slug(slug: &str) -> Option<Self> {
+		Self::ALL.into_iter().find(|p| p.slug() == slug)
+	}
+}
+
+impl kit::Page for Page {
+	fn title(self) -> &'static str {
 		match self {
 			Self::General => "General",
 			Self::Appearance => "Appearance",
@@ -106,13 +142,7 @@ impl Page {
 		}
 	}
 
-	/// The page belongs to the active repository (needs one open).
-	pub const fn repo(self) -> bool {
-		matches!(self, Self::Encoding | Self::Gitflow | Self::Lfs | Self::Sparse)
-	}
-
-	/// The nav icon.
-	const fn icon(self) -> Icon {
+	fn icon(self) -> Icon {
 		match self {
 			Self::General => Icon::Sliders,
 			Self::Appearance => Icon::Sun,
@@ -132,8 +162,7 @@ impl Page {
 		}
 	}
 
-	/// The page headline.
-	const fn headline(self) -> &'static str {
+	fn headline(self) -> &'static str {
 		match self {
 			Self::General => "Fetching, history and tabs",
 			Self::Appearance => "Theme and graph columns",
@@ -153,8 +182,7 @@ impl Page {
 		}
 	}
 
-	/// The lead paragraph.
-	const fn lead(self) -> &'static str {
+	fn lead(self) -> &'static str {
 		match self {
 			Self::General => {
 				"How often Kraken talks to your remotes, how much history it reads first, and what it \
@@ -191,70 +219,18 @@ impl Page {
 			Self::Sparse => "Check out only some directories of this repository (cone mode).",
 		}
 	}
-
-	/// The page's slug (shot view names: `prefs-<slug>`).
-	pub const fn slug(self) -> &'static str {
-		match self {
-			Self::General => "general",
-			Self::Appearance => "appearance",
-			Self::Profiles => "profiles",
-			Self::Ssh => "ssh",
-			Self::Signing => "signing",
-			Self::Tools => "tools",
-			Self::Notifications => "notifications",
-			Self::Editor => "editor",
-			Self::Terminal => "terminal",
-			Self::Ai => "ai",
-			Self::Experimental => "experimental",
-			Self::Encoding => "encoding",
-			Self::Gitflow => "gitflow",
-			Self::Lfs => "lfs",
-			Self::Sparse => "sparse",
-		}
-	}
-
-	/// The page with `slug`.
-	pub fn from_slug(slug: &str) -> Option<Self> {
-		Self::ALL.into_iter().find(|p| p.slug() == slug)
-	}
 }
 
-/// What the page last showed (rebuilds when it changes).
-#[derive(Clone, Debug, PartialEq)]
-struct Shown {
-	/// The page.
-	page:     Page,
-	/// The active repository root and name.
-	repo:     Option<(PathBuf, String)>,
-	/// Its LFS / sparse / git-flow state.
-	prefs:    Option<RepoPrefs>,
-	/// Profiles and the selected one.
-	profiles: (Vec<Profile>, Option<String>),
-	/// Explicit refreshes.
-	rev:      u64,
-}
+/// What the pages' structure depends on besides the page: the active
+/// repository's root and name, its LFS / sparse / git-flow state, and the
+/// profiles with the selected one.
+type Key = (Option<(PathBuf, String)>, Option<RepoPrefs>, (Vec<Profile>, Option<String>));
 
 /// The mounted preferences.
 #[derive(Default)]
 pub struct Prefs {
-	/// The open page.
-	page:                Option<Page>,
-	/// `.kp`, the page root.
-	root:                NodeId,
-	/// The nav column.
-	nav:                 NodeId,
-	/// The document scroller.
-	scroll:              NodeId,
-	/// The document.
-	doc:                 NodeId,
-	/// What the page last showed.
-	shown:               Option<Shown>,
-	/// Bumped to force a rebuild.
-	rev:                 u64,
-	/// Debounced saves: the latest request.
-	save_seq:            u64,
-	/// Settings changed but not yet saved.
-	dirty:               bool,
+	/// The kit page.
+	kit:                 kit::Prefs<Kraken>,
 	/// The AI key field is being edited.
 	pub(super) edit_key: bool,
 	/// Path pickers on the page.
@@ -264,7 +240,66 @@ pub struct Prefs {
 impl Prefs {
 	/// Whether preferences are showing.
 	pub const fn is_open(&self) -> bool {
-		self.page.is_some()
+		self.kit.is_open()
+	}
+}
+
+impl PrefsApp for Kraken {
+	type Key = Key;
+	type Page = Page;
+	type Settings = Settings;
+
+	fn prefs(&mut self) -> &mut kit::Prefs<Self> {
+		&mut self.prefs.kit
+	}
+
+	fn settings(&mut self) -> &mut Settings {
+		&mut self.session.settings
+	}
+
+	fn save_settings(&mut self) {
+		self.session.save_settings();
+	}
+
+	fn render(&mut self) {
+		Self::render(self);
+	}
+
+	fn key(&self) -> Key {
+		let repo = self.session.repo();
+		let settings = &self.session.settings;
+		(
+			repo.map(|r| (r.root.clone(), r.snap.name.clone())),
+			repo.and_then(|r| r.prefs.clone()),
+			(settings.profiles.clone(), settings.profile.clone()),
+		)
+	}
+
+	fn groups(&self) -> Vec<Group<Page>> {
+		let repo = self.session.repo();
+		let (app, repository): (Vec<Page>, Vec<Page>) =
+			Page::ALL.into_iter().partition(|p| !p.repo());
+		vec![Group::new("App", app), Group {
+			label: "Repository",
+			meta:  Some(repo.map_or_else(|| String::from("none open"), |r| r.snap.name.clone())),
+			pages: repository,
+			off:   repo.is_none().then_some("Open a repository first"),
+		}]
+	}
+
+	fn build(&mut self, page: Page) {
+		pages::build(self, page);
+	}
+
+	fn showing(&mut self, page: Page) {
+		if page.repo() {
+			self.session.with_repo(|repo, _| repo.load_prefs());
+		}
+		self.prefs.edit_key = false;
+	}
+
+	fn clearing(&mut self) {
+		self.prefs.pickers.clear();
 	}
 }
 
@@ -273,369 +308,42 @@ pub const fn is_open(app: &Kraken) -> bool {
 	app.prefs.is_open()
 }
 
-/// Opens preferences at `page` (the last page, else General); repository
+/// Opens preferences at `page` (the open page, else General); repository
 /// pages fall back to General without a repository and load its state.
 pub fn open(app: &mut Kraken, page: Option<Page>) {
 	super::menus::close(app);
 	let has_repo = app.session.repo().is_some();
-	let page = page.or(app.prefs.page).unwrap_or(Page::General);
+	let page = page.or(app.prefs.kit.page()).unwrap_or(Page::General);
 	let page = if page.repo() && !has_repo {
 		Page::General
 	} else {
 		page
 	};
-	show(app, page);
-}
-
-/// Switches to `page`.
-fn show(app: &mut Kraken, page: Page) {
-	if page.repo() {
-		app.session.with_repo(|repo, _| repo.load_prefs());
-	}
-	app.prefs.edit_key = false;
-	app.prefs.page = Some(page);
-	app.render();
+	kit::show(app, page);
 }
 
 /// Closes preferences (saving pending edits).
 pub fn close(app: &mut Kraken) {
-	if app.prefs.page.take().is_none() {
-		return;
-	}
-	flush(app);
-	app.render();
+	kit::close(app);
 }
 
-/// Saves edits still waiting for their debounce.
-fn flush(app: &mut Kraken) {
-	if app.prefs.dirty {
-		app.prefs.dirty = false;
-		app.prefs.save_seq += 1;
-		app.session.save_settings();
-	}
-}
-
-/// Mounts the page skeleton into the panel's page region.
+/// Mounts the page into the panel's page region.
 pub fn mount(app: &mut Kraken) {
 	let page = app.regions.page;
-	let ui = &mut app.ui;
-	let r = ui!(ui, page =>
-		<div class="kp">
-			<nav ref=nav class="kp-nav" aria-label="Preferences"/>
-			<div ref=scroll class="kp-scroll">
-				<div ref=doc class="kp-doc"/>
-			</div>
-			<div class="kp-top">
-				<span class="kbd">"esc"</span>
-				<button class="btn sm" on:click={|app: &mut Kraken, _| close(app)}><i:check/>"Done"</button>
-			</div>
-		</div>
-	);
-	app.prefs.root = r.root;
-	app.prefs.nav = r.nav;
-	app.prefs.scroll = r.scroll;
-	app.prefs.doc = r.doc;
-}
-
-/// What the page shows for the session.
-fn shown(app: &Kraken, page: Page) -> Shown {
-	let repo = app.session.repo();
-	Shown {
-		page,
-		repo: repo.map(|r| (r.root.clone(), r.snap.name.clone())),
-		prefs: repo.and_then(|r| r.prefs.clone()),
-		profiles: (app.session.settings.profiles.clone(), app.session.settings.profile.clone()),
-		rev: app.prefs.rev,
-	}
-}
-
-/// Shows or hides the page and rebuilds it when its structure changed.
-pub fn sync(app: &mut Kraken) {
-	let root = app.prefs.root;
-	let Some(mut page) = app.prefs.page else {
-		app.ui.remove_class(root, "on");
-		app.prefs.shown = None;
-		return;
-	};
-	if page.repo() && app.session.repo().is_none() {
-		page = Page::General;
-		app.prefs.page = Some(page);
-	}
-	app.ui.add_class(root, "on");
-	let next = shown(app, page);
-	if app.prefs.shown.as_ref() == Some(&next) {
-		return;
-	}
-	let same_page = app.prefs.shown.as_ref().is_some_and(|s| s.page == page);
-	let top = if same_page {
-		app.ui.node(app.prefs.scroll).scroll[1]
-	} else {
-		0.0
-	};
-	nav(app, page, next.repo.as_ref().map(|(_, name)| name.as_str()));
-	app.prefs.pickers.clear();
-	let doc = app.prefs.doc;
-	app.ui.clear_children(doc);
-	app.ui.toggle_class(doc, "arrive", !same_page);
-	header(app, page);
-	pages::build(app, page);
-	app.ui
-		.scroll_to(app.prefs.scroll, 0.0, top, ScrollBehavior::Instant);
-	app.prefs.shown = Some(next);
-}
-
-/// Rebuilds the nav with `page` highlighted.
-fn nav(app: &mut Kraken, page: Page, repo: Option<&str>) {
-	let nav = app.prefs.nav;
-	let ui = &mut app.ui;
-	ui.clear_children(nav);
-	ui!(ui, nav =>
-		<div class="kp-brand"><span class="kp-mark"><i:sliders/></span><span>"Preferences"</span></div>
-	);
-	let groups: [(&str, Option<String>, bool); 2] = [
-		("App", None, false),
-		("Repository", Some(repo.map_or_else(|| String::from("none open"), str::to_owned)), true),
-	];
-	for (label, meta, repo_group) in groups {
-		let group = ui!(ui, nav =>
-			<div class="nav-group kp-group">
-				<div class="nav-head">{label}if let Some(meta) = meta { <span class="n">{meta}</span> }</div>
-				<div ref=items class="kp-items"/>
-			</div>
-		);
-		let disabled = repo_group && repo.is_none();
-		for p in Page::ALL.into_iter().filter(|p| p.repo() == repo_group) {
-			ui!(ui, group.items =>
-				<button class="nav-row" class:on={p == page} class:off={disabled}
-					title={if disabled { String::from("Open a repository first") } else { String::new() }}
-					on:click={move |app: &mut Kraken, _| {
-						if !(p.repo() && app.session.repo().is_none()) {
-							show(app, p);
-						}
-					}}>
-					{p.icon()}<span class="lbl">{p.title()}</span>
-				</button>
-			);
-		}
-	}
-}
-
-/// The eyebrow, headline and lead.
-fn header(app: &mut Kraken, page: Page) {
-	let index = Page::ALL.iter().position(|&p| p == page).unwrap_or(0) + 1;
-	let doc = app.prefs.doc;
-	let ui = &mut app.ui;
-	ui!(ui, doc =>
-		<header class="kp-head">
-			<div class="kp-eyebrow mono">{format!("{index:02} · {}", page.title())}</div>
-			<h1 class="kp-title">{page.headline()}</h1>
-			<p class="kp-lead">{page.lead()}</p>
-		</header>
-	);
-}
-
-// ------------------------------------------------------------ persistence
-
-/// Saves the settings now and re-renders (discrete controls).
-fn save(app: &mut Kraken) {
-	app.prefs.dirty = false;
-	app.prefs.save_seq += 1;
-	app.session.save_settings();
-	app.render();
-}
-
-/// Saves shortly after the last keystroke (text fields).
-fn save_soon(app: &mut Kraken) {
-	app.prefs.dirty = true;
-	app.prefs.save_seq += 1;
-	let seq = app.prefs.save_seq;
-	app.ui.after(450.0, move |app: &mut Kraken| {
-		if app.prefs.save_seq == seq && app.prefs.dirty {
-			save(app);
-		}
+	kit::mount(app, page, kit::Options {
+		title:  "Preferences",
+		search: false,
+		form:   kit::Form::Page,
 	});
 }
 
-/// Forces the page to rebuild on the next render.
-const fn refresh(app: &mut Kraken) {
-	app.prefs.rev += 1;
-}
-
-// --------------------------------------------------------------- controls
-
-/// Reads a setting.
-type Get<T> = fn(&Settings) -> T;
-/// Writes a setting.
-type Set<T> = fn(&mut Settings, T);
-
-/// A titled group of rows; returns the group.
-fn section(app: &mut Kraken, title: &str) -> NodeId {
-	let doc = app.prefs.doc;
-	let ui = &mut app.ui;
-	ui!(ui, doc =>
-		<section class="kp-sec">
-			<h2 class="kp-sec-t">{title.to_owned()}</h2>
-			<div ref=rows class="kp-rows"/>
-		</section>
-	)
-	.rows
-}
-
-/// A row with `label` and `hint`; returns the control slot.
-fn row(app: &mut Kraken, sec: NodeId, label: &str, hint: &str) -> NodeId {
-	let ui = &mut app.ui;
-	ui!(ui, sec =>
-		<div class="kp-row">
-			<div class="kp-lbl">
-				<div class="t">{label.to_owned()}</div>
-				if !hint.is_empty() { <div class="h">{hint.to_owned()}</div> }
-			</div>
-			<div ref=ctl class="kp-ctl"/>
-		</div>
-	)
-	.ctl
-}
-
-/// A switch row.
-fn switch(app: &mut Kraken, sec: NodeId, label: &str, hint: &str, get: Get<bool>, set: Set<bool>) {
-	let on = get(&app.session.settings);
-	let ctl = row(app, sec, label, hint);
-	let ui = &mut app.ui;
-	ui!(ui, ctl =>
-		<button class="kp-sw" class:on={on} role="switch" aria-label={label.to_owned()}
-			on:click={move |app: &mut Kraken, ev: &mut Event| {
-				let on = !get(&app.session.settings);
-				set(&mut app.session.settings, on);
-				app.ui.toggle_class(ev.current, "on", on);
-				save(app);
-			}}><i class="knob"/></button>
-	);
-}
-
-/// How a stepper shows and bounds its value.
-struct Steps {
-	/// Smallest value.
-	min:  i64,
-	/// Largest value.
-	max:  i64,
-	/// Increment.
-	step: i64,
-	/// Unit after the number.
-	unit: &'static str,
-	/// Shown instead of the minimum (`Off`).
-	zero: Option<&'static str>,
-}
-
-/// The stepper's label for `v`.
-fn step_label(v: i64, steps: &Steps) -> String {
-	match steps.zero {
-		Some(zero) if v == steps.min => zero.to_owned(),
-		_ if steps.unit.is_empty() => v.to_string(),
-		_ => format!("{v} {}", steps.unit),
+/// Shows or hides the page and rebuilds it when its structure changed; a
+/// repository page whose repository closed falls back to General.
+pub fn sync(app: &mut Kraken) {
+	if app.prefs.kit.page().is_some_and(Page::repo) && app.session.repo().is_none() {
+		app.prefs.kit.redirect(Page::General);
 	}
-}
-
-/// A − value + row.
-fn stepper(
-	app: &mut Kraken,
-	sec: NodeId,
-	label: &str,
-	hint: &str,
-	get: Get<i64>,
-	set: Set<i64>,
-	steps: Steps,
-) {
-	let v = get(&app.session.settings);
-	let ctl = row(app, sec, label, hint);
-	let steps = Rc::new(steps);
-	let (less, more) = (format!("Decrease {label}"), format!("Increase {label}"));
-	let ui = &mut app.ui;
-	let r = ui!(ui, ctl =>
-		<div class="kp-step">
-			<button ref=minus aria-label={less.clone()} title={less}><i:minus/></button>
-			<span ref=value class="v mono">{step_label(v, &steps)}</span>
-			<button ref=plus aria-label={more.clone()} title={more}><i:plus/></button>
-		</div>
-	);
-	for (button, sign) in [(r.minus, -1), (r.plus, 1)] {
-		let (steps, value) = (Rc::clone(&steps), r.value);
-		ui.on(button, stencil_ui::EventKind::Click, move |app: &mut Kraken, _| {
-			let old = get(&app.session.settings);
-			let new = (old + sign * steps.step).clamp(steps.min, steps.max);
-			if new != old {
-				set(&mut app.session.settings, new);
-				app.ui.set_text(value, &step_label(new, &steps));
-				save(app);
-			}
-		});
-	}
-}
-
-/// A text field row (saved shortly after typing).
-fn text(
-	app: &mut Kraken,
-	sec: NodeId,
-	label: &str,
-	hint: &str,
-	placeholder: &str,
-	get: Get<String>,
-	set: Set<String>,
-) {
-	let v = get(&app.session.settings);
-	let ctl = row(app, sec, label, hint);
-	text_input(app, ctl, placeholder, &v, set);
-}
-
-/// A text input bound to a setting.
-fn text_input(
-	app: &mut Kraken,
-	parent: NodeId,
-	placeholder: &str,
-	value: &str,
-	set: Set<String>,
-) -> NodeId {
-	let ui = &mut app.ui;
-	let input = ui!(ui, parent =>
-		<input class="kp-in mono" placeholder={placeholder.to_owned()} autocomplete="off" spellcheck="false"
-			on:input={move |app: &mut Kraken, ev: &mut Event| {
-				let v = app.ui.input_value(ev.current).to_owned();
-				set(&mut app.session.settings, v);
-				save_soon(app);
-			}}/>
-	)
-	.root;
-	ui.set_input_value(input, value);
-	input
-}
-
-/// A segmented choice row.
-fn segmented<T: Copy + PartialEq + 'static>(
-	app: &mut Kraken,
-	sec: NodeId,
-	label: &str,
-	hint: &str,
-	options: &[(T, &str)],
-	get: Get<T>,
-	set: Set<T>,
-) {
-	let current = get(&app.session.settings);
-	let ctl = row(app, sec, label, hint);
-	let ui = &mut app.ui;
-	let seg = ui!(ui, ctl => <div class="kp-seg" role="radiogroup"/>).root;
-	for &(value, name) in options {
-		ui!(ui, seg =>
-			<button class:on={value == current} role="radio"
-				on:click={move |app: &mut Kraken, ev: &mut Event| {
-					if let Some(seg) = app.ui.closest(ev.current, ".kp-seg") {
-						for b in app.ui.children(seg).to_vec() {
-							app.ui.toggle_class(b, "on", b == ev.current);
-						}
-					}
-					set(&mut app.session.settings, value);
-					save(app);
-				}}>{name.to_owned()}</button>
-		);
-	}
+	kit::sync(app);
 }
 
 /// A path field row with the (drop-down) path picker.
@@ -666,16 +374,9 @@ fn path(
 	app.prefs.pickers.push(picker);
 }
 
-/// A row of buttons; returns the slot.
-fn actions(app: &mut Kraken, sec: NodeId, label: &str, hint: &str) -> NodeId {
-	let ctl = row(app, sec, label, hint);
-	app.ui.add_class(ctl, "acts");
-	ctl
-}
-
 #[cfg(test)]
 mod tests {
-	use super::{Page, Steps, step_label};
+	use super::Page;
 
 	#[test]
 	fn pages_round_trip_their_slugs_and_group() {
@@ -685,14 +386,5 @@ mod tests {
 		let repo: Vec<_> = Page::ALL.into_iter().filter(|p| p.repo()).collect();
 		assert_eq!(repo, [Page::Encoding, Page::Gitflow, Page::Lfs, Page::Sparse]);
 		assert_eq!(Page::from_slug("nope"), None);
-	}
-
-	#[test]
-	fn stepper_labels_name_the_minimum() {
-		let steps = Steps { min: 0, max: 60, step: 1, unit: "min", zero: Some("Off") };
-		assert_eq!(step_label(0, &steps), "Off");
-		assert_eq!(step_label(5, &steps), "5 min");
-		let plain = Steps { min: 8, max: 24, step: 1, unit: "", zero: None };
-		assert_eq!(step_label(8, &plain), "8");
 	}
 }

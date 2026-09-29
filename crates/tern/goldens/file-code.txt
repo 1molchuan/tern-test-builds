@@ -1,0 +1,5 @@
+# A Rust file in a file block beside the terminal: every token kind highlighted,
+# line numbers, the caret at the top.
+ready
+file open sample.rs split
+shot file-code

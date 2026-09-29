@@ -9,6 +9,7 @@ use crate::{
 	dnd::DndAction,
 	notify::{Notification, ProgressState},
 	pointer::PointerShape,
+	surface::SurfaceId,
 	transfer::TransferRequest,
 };
 
@@ -36,6 +37,10 @@ pub enum Event {
 	CwdChanged {
 		/// The percent-decoded path.
 		path: Option<PathBuf>,
+		/// The URL's host (`file://HOST/path`), `None` when it named none or
+		/// `localhost`: a shell on another machine (`ssh` in a local pane)
+		/// reports a path that is not on this one.
+		host: Option<String>,
 	},
 	/// OSC 9/99/777 asked for a desktop notification; show `notification`
 	/// (replacing a displayed one with the same non-empty id) and keep it for
@@ -104,4 +109,7 @@ pub enum Event {
 	/// A color escape code changed the terminal's colors (OSC 4/10/11/12/17/
 	/// 19/21/104, the color stack, or a configuration reload): repaint.
 	ColorsChanged,
+	/// A TSP surface opened, applied a frame, changed state, was adopted, or
+	/// was dropped ([`crate::Surfaces::get`] then answers `None`).
+	SurfaceChanged(SurfaceId),
 }

@@ -1,0 +1,11 @@
+# Dragging a PiP into its owner's left dock band and resting there arms docking: the drop preview
+# fills the part the docked block will take, the card shrinks toward it.
+ready
+run "git log --oneline -30 --color=always"
+split right
+pip new br "example.com"
+focus left
+wait 500
+pip drag -330 -200 steps 10
+wait 400
+shot pip-dock-armed

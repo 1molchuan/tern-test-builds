@@ -22,7 +22,9 @@ stencil-color = { path = "crates/color" }
 stencil-css = { path = "crates/css" }
 stencil-diagram = { path = "crates/diagram" }
 stencil-diff = { path = "crates/diff" }
+stencil-editor = { path = "crates/editor" }
 stencil-engine = { path = "crates/engine" }
+stencil-files = { path = "crates/files" }
 stencil-gfx = { path = "crates/gfx" }
 stencil-icons = { path = "crates/icons" }
 stencil-image = { path = "crates/image" }
@@ -31,9 +33,12 @@ stencil-macros = { path = "crates/macros" }
 stencil-markdown = { path = "crates/markdown" }
 stencil-math = { path = "crates/math" }
 stencil-platform = { path = "crates/platform" }
+stencil-surface = { path = "crates/surface" }
 stencil-term = { path = "crates/term" }
 stencil-termview = { path = "crates/termview" }
+stencil-tern = { path = "crates/tern" }
 stencil-text = { path = "crates/text" }
+stencil-textbuf = { path = "crates/textbuf" }
 stencil-ui = { path = "crates/ui" }
 stencil-vcs = { path = "crates/vcs" }
 stencil-window = { path = "crates/window" }
@@ -43,7 +48,8 @@ stencil-window = { path = "crates/window" }
 accesskit = "0.25.1"
 accesskit_macos = "0.27.1"
 accesskit_windows = "0.35.1"
-# stencil-platform (macOS): `safeStorage` encryption with a keychain-held key.
+# stencil-platform (macOS, Linux): `safeStorage` encryption with a key the
+# keychain (Secret Service on Linux) holds.
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
 # Kraken's terminal: kitty graphics/clipboard/notification payloads.
 base64 = "0.23.1"
@@ -53,6 +59,9 @@ bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
 console_error_panic_hook = "0.1.7"
 cssparser = "0.38.0"
 dispatch2 = "0.3.1"
+# stencil-textbuf: file encodings (BOM, UTF-16, the Windows-1252 fallback and
+# every WHATWG label a reopen can pick; already in the tree).
+encoding_rs = "0.8.42"
 # stencil-image: first-frame GIF decoding (already in the tree through resvg).
 gif = "0.14.2"
 # stencil-vcs: in-process git reads, diffs and patch application. No
@@ -70,6 +79,9 @@ gix = { version = "0.85", default-features = false, features = [
 	"status",
 	"zlib-rs",
 ] }
+# Tern remoting: nonces and host-key material from the OS; stencil-platform
+# (Linux): the `safeStorage` key and nonces.
+getrandom = "0.4.3"
 glam = "0.33.11"
 harfrust = "0.13.3"
 # stencil-image: WebP decoding (already in the tree through resvg).
@@ -80,6 +92,9 @@ jiff = { version = "0.2.37", features = ["js"] }
 js-sys = "0.3"
 # Kraken's terminal: POSIX shared memory for kitty graphics (`t=s`).
 libc = "0.2.189"
+# stencil-textbuf: SIMD line-break counting and literal search over rope leaves
+# (already in the tree).
+memchr = "2.8.3"
 merman = { version = "0.8.0-alpha.6", default-features = false, features = ["svg"] }
 # Kraken's terminal: zlib payloads of the kitty graphics and file transfer
 # protocols.
@@ -90,6 +105,12 @@ objc2-core-foundation = "0.3.2"
 objc2-core-graphics = "0.3.2"
 objc2-core-text = "0.3.2"
 objc2-foundation = "0.3.2"
+# stencil-image (Apple): reduced JPEG decodes on the hardware decoder.
+objc2-image-io = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"CGImageSource",
+	"objc2-core-graphics",
+] }
 objc2-quartz-core = "0.3.2"
 # stencil-platform (macOS): keychain items and random bytes.
 objc2-security = { version = "0.3.2", default-features = false, features = [
@@ -100,6 +121,8 @@ objc2-security = { version = "0.3.2", default-features = false, features = [
 ] }
 objc2-uniform-type-identifiers = "0.3.2"
 objc2-user-notifications = "0.3.2"
+# stencil-platform (macOS): web views (`WKWebView`).
+objc2-web-kit = "0.3.2"
 parking_lot = "0.12.5"
 png = "0.18.1"
 pollster = "1.0.1"
@@ -107,11 +130,21 @@ pollster = "1.0.1"
 portable-pty = "0.9.0"
 proc-macro2 = "1.0.107"
 quote = "1.0.47"
+# Tern remoting: QUIC transport (TLS 1.3 on ring, tokio runtime), no platform
+# verifier: hosts are pinned trust-on-first-use.
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+# Tern remoting: self-signed host certificates from the pinned host key.
+rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
 regex = "1.13.1"
 resvg = "0.48.1"
 rustc-hash = "2.1.3"
+# Tern remoting: TLS 1.3 for QUIC on ring.
+rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
+# `tern web serve`: the WebSocket handshake's accept key (already in the
+# tree through gix).
+sha1 = "0.10.7"
 sha2 = "0.10.9"
 # stencil-kit's syntax highlighting (pi's highlighter): syntect's grammars on
 # Oniguruma, not fancy-regex — compiled grammar regexes are ~5x smaller and
@@ -121,9 +154,10 @@ syntect = { version = "5.3", default-features = false, features = [
 	"default-syntaxes",
 	"default-themes",
 	"regex-onig",
-	"yaml-load",
 ] }
 skrifa = "0.47.0"
+# Tern remoting: SSH keys (authorized_keys, SSHSIG challenges, key files).
+ssh-key = { version = "0.6.7", features = ["std", "ed25519", "ecdsa", "rsa", "getrandom"] }
 slotmap = "1.1.1"
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
 syn = { version = "2", features = ["full"] }
@@ -132,10 +166,17 @@ taffy = { version = "0.14.0", default-features = false, features = ["std", "flex
 tempfile = "3"
 thiserror = "2.0.21"
 tiny-skia = "0.12.0"
+# Tern remoting: the QUIC service and client tasks.
+tokio = { version = "1.53.1", features = ["rt", "net", "io-util", "time", "sync", "macros"] }
+# Tern remoting: the access policy file.
+toml = { version = "1.1.6", default-features = false, features = ["std", "serde", "parse"] }
 unicode-linebreak = "0.1.5"
+unicode-normalization = "0.1.25"
 unicode-segmentation = "1.13.3"
 # Kraken's terminal grid: how many cells a printed character occupies.
 unicode-width = "0.2.2"
+# Tern: the theme omp's `config.yml` chooses (already in the tree through syntect).
+yaml-rust = "0.4.5"
 # Blocking HTTP/1.1 client: Reel's local AI endpoint, Kraken's AI provider and
 # avatars. TLS through the OS stack (Security.framework, SChannel) with the
 # system trust store (agents select `RootCerts::PlatformVerifier`); no
@@ -147,8 +188,18 @@ usvg = "0.48.1"
 # the locked version.
 wasm-bindgen = "0.2.129"
 wasm-bindgen-futures = "0.4"
+# stencil-platform (Linux): the Wayland client on the system libwayland,
+# loaded at run time (`dlopen`: no pkg-config or link-time library), so
+# Vulkan and EGL present through its `wl_display`; the cursor theme loader;
+# the protocols the host speaks (xdg-shell and decorations, fractional scale,
+# viewporter, cursor shape, text input v3, idle inhibit, activation, pointer
+# gestures, system bell).
+wayland-client = { version = "0.31.15", features = ["system", "dlopen"] }
+wayland-cursor = "0.31.14"
+wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
 web-sys = { version = "0.3", features = [
 	"AddEventListenerOptions",
+	"BinaryType",
 	"Blob",
 	"BlobPropertyBag",
 	"CanvasRenderingContext2d",
@@ -175,6 +226,7 @@ web-sys = { version = "0.3", features = [
 	"HtmlAnchorElement",
 	"HtmlCanvasElement",
 	"HtmlElement",
+	"HtmlIFrameElement",
 	"HtmlInputElement",
 	"HtmlTextAreaElement",
 	"ImageBitmap",
@@ -183,6 +235,7 @@ web-sys = { version = "0.3", features = [
 	"KeyboardEvent",
 	"Location",
 	"MediaQueryList",
+	"MessageEvent",
 	"MouseEvent",
 	"Navigator",
 	"Node",
@@ -193,18 +246,24 @@ web-sys = { version = "0.3", features = [
 	"PointerEvent",
 	"ResizeObserver",
 	"ResizeObserverEntry",
+	"Storage",
 	"Text",
 	"UiEvent",
 	"Url",
 	"UrlSearchParams",
+	"WebSocket",
 	"WheelEvent",
 	"Window",
 	"console",
 ] }
 # `std::time::Instant` on native; `performance.now()` on wasm32-unknown-unknown.
 web-time = "1.1.0"
-# Metal on macOS, DX12 on Windows, the browser's WebGPU on wasm32; no
-# Vulkan/GL backends or extra shader frontends to compile.
+# stencil-platform (Windows): web views (WebView2), on the same `windows`
+# version.
+webview2-com = "0.39.1"
+# Metal on macOS, DX12 on Windows, the browser's WebGPU on wasm32; stencil-gfx
+# adds Vulkan and GL for Linux only (target-specific features, so other targets
+# compile neither); no extra shader frontends.
 wgpu = { version = "30.0.1", default-features = false, features = ["dx12", "metal", "parking_lot", "std", "webgpu", "wgsl"] }
 # The Win32 host's OLE drag and drop (COM objects via `#[implement]`, whose
 # expansion names `windows_core`), file dialogs, spell checking (`ISpellChecker`),
@@ -231,27 +290,35 @@ windows = { version = "0.62.2", default-features = false, features = [
 # The share sheet's file list (`IIterable` from a `Vec`, which needs `std`).
 windows-collections = "0.3.2"
 windows-core = { version = "0.62.2", default-features = false }
-# The Win32 host (stencil-platform on Windows).
+# The Win32 host (stencil-platform on Windows); Tern's session daemon on
+# Windows (named pipes, their DACL and the server's user, the pane's process
+# tree) and stencil-term's ConPTY panes (exit and foreground process).
 windows-sys = { version = "0.61.2", features = [
 	"Win32_Foundation",
 	"Win32_Graphics_Dwm",
 	"Win32_Graphics_Gdi",
 	"Win32_Security",
+	"Win32_Security_Authorization",
 	"Win32_Security_Credentials",
 	"Win32_Security_Cryptography",
+	"Win32_Storage_FileSystem",
 	"Win32_System_ApplicationInstallationAndServicing",
 	"Win32_System_Com",
 	"Win32_System_DataExchange",
 	"Win32_System_Diagnostics_Debug",
+	"Win32_System_Diagnostics_ToolHelp",
+	"Win32_System_IO",
 	"Win32_System_LibraryLoader",
 	"Win32_System_Memory",
 	"Win32_System_Ole",
 	"Win32_System_Performance",
+	"Win32_System_Pipes",
 	"Win32_System_Power",
 	"Win32_System_Registry",
 	"Win32_System_RemoteDesktop",
 	"Win32_System_SystemInformation",
 	"Win32_System_SystemServices",
+	"Win32_System_Threading",
 	"Win32_UI_Controls",
 	"Win32_UI_HiDpi",
 	"Win32_UI_Input_Ime",
@@ -260,6 +327,9 @@ windows-sys = { version = "0.61.2", features = [
 	"Win32_UI_Shell",
 	"Win32_UI_WindowsAndMessaging",
 ] }
+# stencil-platform (Linux): keymaps, key symbols and compose sequences from the
+# system libxkbcommon, loaded at run time.
+xkbcommon-dl = "0.4.2"
 # Kraken's terminal: XXH3 hashes (strong block hash and file checksum) for the
 # rsync delta mode of the kitty file transfer protocol.
 xxhash-rust = { version = "0.8.18", features = ["xxh3"] }
@@ -387,17 +457,23 @@ missing_panics_doc = "allow" # Not every panic needs docs, especially assert!
 too_many_arguments = "allow" # Argument count is rarely the real complexity signal
 too_many_lines = "allow"     # Arbitrary limits don't account for necessary complexity
 
-# Line tables for workspace members keep panics and crash backtraces at
-# file:line; `unpacked` leaves the DWARF in the object files Mach-O's debug map
-# points at (`off` would drop it). Mirrored in .cargo/config.toml so user-global
-# [profile.dev] config cannot override it.
+# Workspace members get light optimization and no debuginfo: opt-level 1 keeps
+# incremental rebuilds fast while cutting most of the opt-level 0 overhead, and
+# skipping DWARF shrinks objects and link time. Panic messages keep file:line
+# (those come from `Location`, not DWARF); backtraces show symbols only. Use
+# `release-profiling` when you need line info in a profiler. No LTO. Mirrored in
+# .cargo/config.toml so user-global [profile.dev] config cannot override it.
 [profile.dev]
-debug = "line-tables-only"
-split-debuginfo = "unpacked"
+opt-level = 1
+debug = false
 
-# Dependencies are optimized even in dev: the edit loop renders and inspects
-# frames, and wgpu/naga and the rest of the render path crawl at opt-level 0.
-# They compile once per target dir; members stay at opt-level 0.
+# Dependencies are optimized at opt-level 3 in every profile: the edit loop
+# renders and inspects frames, and wgpu/naga and the rest of the render path
+# crawl at opt-level 0. Pinning it on `package."*"` also covers build scripts,
+# proc-macros and their deps, which the built-in `build-override` would
+# otherwise compile at opt-level 0 (in release, a second copy of every crate
+# shared between build and runtime). Custom profiles inherit it from `release`.
+# Mirrored in .cargo/config.toml.
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
@@ -421,6 +497,8 @@ incremental = true
 lto = "thin"
 codegen-units = 1
 strip = true
+[profile.release.package."*"]
+opt-level = 3
 # Same codegen as `release` split across 16 codegen units so a one-crate edit
 # does not re-optimize the world. `cargo build --profile release-dev`.
 [profile.release-dev]

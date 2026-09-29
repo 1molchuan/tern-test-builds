@@ -1,0 +1,5 @@
+# /context frame: head 'Context · Demo Model · 200k'; a 10×10 blocks meter (categories, empty free space, hatched autocompact buffer at the end) beside the legend kv (swatch · label → tokens · %), then a full-width lg bar of the same parts with a tick at the 85% compaction threshold.
+ready
+surface-play "goldens/fixtures/omp-panel-context.jsonl" until 1
+freeze-anims
+shot omp-panel-context

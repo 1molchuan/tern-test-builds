@@ -1,0 +1,6 @@
+# Edit whose diagnostics arrive after done: an error badge and a Diagnostics section join the same ring.
+ready
+surface-play "goldens/fixtures/omp-tool-edit-late-diagnostics.jsonl" until 5
+shot omp-tool-edit-before-diagnostics
+surface-play "goldens/fixtures/omp-tool-edit-late-diagnostics.jsonl" from 5 until 6
+shot omp-tool-edit-late-diagnostics

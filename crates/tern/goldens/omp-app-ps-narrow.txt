@@ -1,0 +1,5 @@
+# omp ps in a narrow pane: the head, process rows and action bar at 60 columns.
+size 700 820
+ready
+surface-play "goldens/fixtures/omp-app-ps.jsonl" until s:2#2
+shot omp-app-ps-narrow

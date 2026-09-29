@@ -1,0 +1,430 @@
+//! The UIKit application: [`run`] hands the app to `UIApplicationMain`; the
+//! scene delegate opens the one window when its scene connects, with a
+//! [`StencilViewController`] whose root view lays the app's
+//! [`StencilView`] out inside the safe area and above the software
+//! keyboard. Launches forwarded by [`single_instance`](crate::single_instance)
+//! and URLs the system opens the app with reach the view as events.
+
+use std::{
+	cell::{Cell, RefCell},
+	ffi::CStr,
+};
+
+use dispatch2::DispatchQueue;
+use objc2::{
+	ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+	rc::Retained,
+	runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol},
+	sel,
+};
+use objc2_core_foundation::{CGFloat, CGRect};
+use objc2_foundation::{
+	NSDictionary, NSNotification, NSNotificationCenter, NSSet, NSString, NSURL,
+};
+
+use super::{
+	host::Host,
+	uikit::{
+		self, UIApplicationDelegate, UIApplicationMain, UIKeyboardFrameEndUserInfoKey,
+		UIKeyboardWillChangeFrameNotification, UIResponder, UIScene, UISceneDelegate, UIView,
+		UIViewController, UIWindow, UIWindowScene, UIWindowSceneDelegate,
+	},
+	view::StencilView,
+};
+use crate::{App, Event, WindowOptions, instance};
+
+thread_local! {
+	/// The first window's options and app, until its scene connects.
+	static PENDING: RefCell<Option<(WindowOptions, Box<dyn App>)>> = const { RefCell::new(None) };
+	/// The window, its controller and the app's view, once connected.
+	static WINDOW: RefCell<Option<(Retained<UIWindow>, Retained<StencilViewController>)>> =
+		const { RefCell::new(None) };
+	/// Events that arrived before the view did.
+	static EARLY: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs the UIKit application with `app` in its window; never returns.
+pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
+	let _ =
+		MainThreadMarker::new().expect("stencil_platform::run must be called on the main thread");
+	PENDING.with_borrow_mut(|pending| *pending = Some((options, app)));
+	instance::set_waker(Box::new(|| DispatchQueue::main().exec_async(forward_launches)));
+	// The scene delegate's class must exist before UIKit looks it up.
+	let _ = SceneDelegate::class();
+	let delegate = NSString::from_str(&class_name(AppDelegate::class()));
+	// SAFETY: called once on the main thread; UIKit ignores the (empty)
+	// arguments, which the app already read from the process.
+	unsafe { UIApplicationMain(0, std::ptr::null_mut(), None, Some(&delegate)) };
+	std::process::exit(0)
+}
+
+/// The Objective-C name of `class`.
+fn class_name(class: &AnyClass) -> String {
+	let name: &CStr = class.name();
+	name.to_string_lossy().into_owned()
+}
+
+/// The app's view, once its scene connected.
+fn view() -> Option<Retained<StencilView>> {
+	WINDOW.with_borrow(|window| window.as_ref().map(|(_, controller)| controller.stencil()))
+}
+
+/// Delivers `event` to the app, or keeps it until the view exists.
+fn deliver(event: Event) {
+	match view() {
+		Some(view) if view.is_attached() => {
+			view.dispatch(event);
+		},
+		_ => EARLY.with_borrow_mut(|early| early.push(event)),
+	}
+}
+
+/// Delivers the launches forwarded by later instances.
+fn forward_launches() {
+	for launch in instance::take() {
+		deliver(Event::SecondInstance { args: launch.args, cwd: launch.cwd });
+	}
+}
+
+/// Delivers the URLs of a set of `UIOpenURLContext`s: file URLs as one
+/// [`Event::OpenFiles`], each other one as an [`Event::OpenUrl`].
+fn open_url_contexts(contexts: &NSSet<AnyObject>) {
+	let mut files = Vec::new();
+	for context in contexts.iter() {
+		// SAFETY: `URL` takes nothing and returns the context's `NSURL`.
+		let url: Retained<NSURL> = unsafe { msg_send![&*context, URL] };
+		if url.isFileURL() {
+			files.extend(url.to_file_path());
+		} else if let Some(text) = url.absoluteString() {
+			deliver(Event::OpenUrl(text.to_string()));
+		}
+	}
+	if !files.is_empty() {
+		deliver(Event::OpenFiles(files));
+	}
+}
+
+define_class!(
+	// SAFETY:
+	// - UIResponder may be subclassed; it is main-thread-only.
+	// - `AppDelegate` has no ivars and does not implement `Drop`.
+	#[unsafe(super(UIResponder, NSObject))]
+	#[thread_kind = MainThreadOnly]
+	#[name = "StencilAppDelegate"]
+	struct AppDelegate;
+
+	// SAFETY: `NSObjectProtocol` has no safety requirements.
+	unsafe impl NSObjectProtocol for AppDelegate {}
+
+	// SAFETY: the signatures match `UIApplicationDelegate`.
+	unsafe impl UIApplicationDelegate for AppDelegate {
+		#[unsafe(method(application:didFinishLaunchingWithOptions:))]
+		fn did_finish_launching(&self, _app: &AnyObject, _options: Option<&AnyObject>) -> bool {
+			true
+		}
+
+		#[unsafe(method_id(application:configurationForConnectingSceneSession:options:))]
+		fn configuration(
+			&self,
+			_app: &AnyObject,
+			session: &AnyObject,
+			_options: &AnyObject,
+		) -> Retained<AnyObject> {
+			let class = AnyClass::get(c"UISceneConfiguration").expect("UIKit defines scenes");
+			// SAFETY: `role` returns the session's role string;
+			// `configurationWithName:sessionRole:` takes a name and that role;
+			// `setDelegateClass:` takes a class conforming to UISceneDelegate.
+			unsafe {
+				let role: Retained<NSString> = msg_send![session, role];
+				let name = NSString::from_str("Default");
+				let configuration: Retained<AnyObject> =
+					msg_send![class, configurationWithName: &*name, sessionRole: &*role];
+				let _: () = msg_send![&*configuration, setDelegateClass: SceneDelegate::class()];
+				configuration
+			}
+		}
+
+		#[unsafe(method(applicationWillTerminate:))]
+		fn will_terminate(&self, _app: &AnyObject) {
+			if let Some(view) = view() {
+				view.detach();
+			}
+		}
+	}
+);
+
+define_class!(
+	// SAFETY:
+	// - UIResponder may be subclassed; it is main-thread-only.
+	// - `SceneDelegate` has no ivars and does not implement `Drop`.
+	#[unsafe(super(UIResponder, NSObject))]
+	#[thread_kind = MainThreadOnly]
+	#[name = "StencilSceneDelegate"]
+	struct SceneDelegate;
+
+	// SAFETY: `NSObjectProtocol` has no safety requirements.
+	unsafe impl NSObjectProtocol for SceneDelegate {}
+
+	// SAFETY: the signatures match `UISceneDelegate`.
+	unsafe impl UISceneDelegate for SceneDelegate {
+		#[unsafe(method(scene:willConnectToSession:options:))]
+		fn will_connect(&self, scene: &UIScene, _session: &AnyObject, connection: &AnyObject) {
+			let Some(scene) = scene.downcast_ref::<UIWindowScene>() else {
+				return;
+			};
+			let Some((options, app)) = PENDING.with_borrow_mut(Option::take) else {
+				return;
+			};
+			open_window(self.mtm(), scene, &options, app);
+			// SAFETY: `URLContexts` returns the set of `UIOpenURLContext`s the
+			// scene was launched with, or nil when it was launched without any.
+			let contexts: Option<Retained<NSSet<AnyObject>>> =
+				unsafe { msg_send![connection, URLContexts] };
+			if let Some(contexts) = contexts {
+				open_url_contexts(&contexts);
+			}
+		}
+
+		#[unsafe(method(sceneDidDisconnect:))]
+		fn did_disconnect(&self, _scene: &UIScene) {
+			if let Some(view) = view() {
+				view.detach();
+			}
+		}
+
+		#[unsafe(method(sceneDidBecomeActive:))]
+		fn did_become_active(&self, _scene: &UIScene) {
+			deliver(Event::WindowFocus(true));
+		}
+
+		#[unsafe(method(sceneWillResignActive:))]
+		fn will_resign_active(&self, _scene: &UIScene) {
+			deliver(Event::WindowFocus(false));
+		}
+
+		#[unsafe(method(scene:openURLContexts:))]
+		fn open_url_contexts(&self, _scene: &UIScene, contexts: &NSSet<AnyObject>) {
+			open_url_contexts(contexts);
+		}
+	}
+
+	// SAFETY: `UIWindowSceneDelegate` adds only optional members.
+	unsafe impl UIWindowSceneDelegate for SceneDelegate {}
+);
+
+/// Opens the window on `scene` with the app's view, then attaches `app`.
+fn open_window(
+	mtm: MainThreadMarker,
+	scene: &UIWindowScene,
+	options: &WindowOptions,
+	app: Box<dyn App>,
+) {
+	let view = StencilView::new(mtm, options.background);
+	let controller = StencilViewController::new(mtm, view.clone(), options.background);
+	// SAFETY: `initWithWindowScene:` is UIWindow's initializer for a scene;
+	// the controller and title setters take their documented types.
+	let window: Retained<UIWindow> = unsafe {
+		let window: Retained<UIWindow> = msg_send![UIWindow::alloc(mtm), initWithWindowScene: scene];
+		let _: () = msg_send![&*window, setRootViewController: &*controller];
+		let _: () = msg_send![scene, setTitle: &*NSString::from_str(&options.title)];
+		let _: () = msg_send![&*window, makeKeyAndVisible];
+		window
+	};
+	WINDOW.with_borrow_mut(|slot| *slot = Some((window, controller.clone())));
+	view.attach(app, Host::new(view.clone(), controller));
+	for event in EARLY.with_borrow_mut(std::mem::take) {
+		view.dispatch(event);
+	}
+}
+
+/// Instance variables of [`StencilViewController`].
+pub struct ControllerIvars {
+	/// The app's view.
+	stencil:    Retained<StencilView>,
+	/// How far the software keyboard reaches up into the root view.
+	keyboard:   Cell<CGFloat>,
+	/// The root view's background (what shows around the app's view).
+	background: Cell<stencil_color::Rgba>,
+}
+
+define_class!(
+	// SAFETY:
+	// - UIViewController may be subclassed; it is main-thread-only.
+	// - `StencilViewController` does not implement `Drop`.
+	#[unsafe(super(UIViewController, UIResponder, NSObject))]
+	#[thread_kind = MainThreadOnly]
+	#[ivars = ControllerIvars]
+	pub struct StencilViewController;
+
+	// SAFETY: `NSObjectProtocol` has no safety requirements.
+	unsafe impl NSObjectProtocol for StencilViewController {}
+
+	// SAFETY: every signature matches UIViewController's declaration, or is
+	// a private notification selector.
+	impl StencilViewController {
+		#[unsafe(method(viewDidLoad))]
+		fn view_did_load(&self) {
+			// SAFETY: forwarding the same selector to UIViewController.
+			let _: () = unsafe { msg_send![super(self), viewDidLoad] };
+			let root = self.root();
+			// SAFETY: plain view calls with their documented types.
+			unsafe {
+				let _: () = msg_send![&*root, addSubview: &**self.ivars().stencil];
+				let color = uikit::color(self.ivars().background.get());
+				let _: () = msg_send![&*root, setBackgroundColor: &*color];
+			}
+			let observer: &AnyObject = self;
+			// SAFETY: the observer implements the selector taking an
+			// NSNotification and lives as long as the window; the name is an
+			// immutable UIKit constant.
+			unsafe {
+				NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+					observer,
+					sel!(stencilKeyboardWillChange:),
+					Some(UIKeyboardWillChangeFrameNotification),
+					None,
+				);
+			}
+		}
+
+		#[unsafe(method(viewDidLayoutSubviews))]
+		fn view_did_layout_subviews(&self) {
+			// SAFETY: forwarding the same selector to UIViewController.
+			let _: () = unsafe { msg_send![super(self), viewDidLayoutSubviews] };
+			self.lay_out();
+		}
+
+		#[unsafe(method(viewSafeAreaInsetsDidChange))]
+		fn view_safe_area_insets_did_change(&self) {
+			// SAFETY: forwarding the same selector to UIViewController.
+			let _: () = unsafe { msg_send![super(self), viewSafeAreaInsetsDidChange] };
+			self.lay_out();
+		}
+
+		#[unsafe(method(preferredStatusBarStyle))]
+		fn preferred_status_bar_style(&self) -> isize {
+			let [r, g, b, _] = self.ivars().background.get().0;
+			let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+			if luminance < 0.5 {
+				uikit::STATUS_BAR_LIGHT_CONTENT
+			} else {
+				uikit::STATUS_BAR_DARK_CONTENT
+			}
+		}
+
+		#[unsafe(method(stencilKeyboardWillChange:))]
+		fn keyboard_will_change(&self, notification: &NSNotification) {
+			let overlap = self.keyboard_overlap(notification);
+			if self.ivars().keyboard.replace(overlap) != overlap {
+				self.lay_out();
+			}
+		}
+	}
+);
+
+impl StencilViewController {
+	/// A controller showing `stencil` over `background`.
+	fn new(
+		mtm: MainThreadMarker,
+		stencil: Retained<StencilView>,
+		background: stencil_color::Rgba,
+	) -> Retained<Self> {
+		let this = Self::alloc(mtm).set_ivars(ControllerIvars {
+			stencil,
+			keyboard: Cell::new(0.0),
+			background: Cell::new(background),
+		});
+		// SAFETY: `initWithNibName:bundle:` with no nib is UIViewController's
+		// designated initializer for a code-built view.
+		unsafe {
+			msg_send![super(this), initWithNibName: None::<&NSString>, bundle: None::<&AnyObject>]
+		}
+	}
+
+	/// The app's view.
+	pub(crate) fn stencil(&self) -> Retained<StencilView> {
+		self.ivars().stencil.clone()
+	}
+
+	/// The root view (loaded on first use).
+	pub(crate) fn root(&self) -> Retained<UIView> {
+		// SAFETY: `view` takes nothing and returns the (loaded) root view.
+		unsafe { msg_send![self, view] }
+	}
+
+	/// Shows `color` around the app's view and picks the status bar's
+	/// text color for it.
+	pub(crate) fn set_background(&self, color: stencil_color::Rgba) {
+		if self.ivars().background.replace(color) == color {
+			return;
+		}
+		// SAFETY: plain setters with their documented types.
+		unsafe {
+			let _: () = msg_send![&*self.root(), setBackgroundColor: &*uikit::color(color)];
+			let _: () = msg_send![self, setNeedsStatusBarAppearanceUpdate];
+		}
+	}
+
+	/// Names the window's scene.
+	pub(crate) fn set_title(&self, title: &str) {
+		// SAFETY: `view.window.windowScene` may be nil before the window is on
+		// screen (messages to nil are no-ops); `setTitle:` takes a string.
+		unsafe {
+			let window: Option<Retained<UIWindow>> = msg_send![&*self.root(), window];
+			if let Some(window) = window {
+				let scene: Option<Retained<UIWindowScene>> = msg_send![&*window, windowScene];
+				if let Some(scene) = scene {
+					let _: () = msg_send![&*scene, setTitle: &*NSString::from_str(title)];
+				}
+			}
+		}
+	}
+
+	/// Puts the app's view inside the safe area and above the keyboard.
+	fn lay_out(&self) {
+		let root = self.root();
+		let bounds = uikit::bounds(&root);
+		// SAFETY: `safeAreaInsets` takes nothing and returns `UIEdgeInsets`.
+		let insets: uikit::UIEdgeInsets = unsafe { msg_send![&*root, safeAreaInsets] };
+		let bottom = insets.bottom.max(self.ivars().keyboard.get());
+		let frame = uikit::rect(
+			insets.left,
+			insets.top,
+			(bounds.size.width - insets.left - insets.right).max(0.0),
+			(bounds.size.height - insets.top - bottom).max(0.0),
+		);
+		uikit::set_frame(&self.ivars().stencil, frame);
+	}
+
+	/// How far the keyboard of a frame-change `notification` reaches up into
+	/// the root view (0 when it leaves the screen or floats beside it).
+	fn keyboard_overlap(&self, notification: &NSNotification) -> CGFloat {
+		let root = self.root();
+		// SAFETY: the notification's user info holds an `NSValue` of the
+		// keyboard's end frame in screen coordinates under the UIKit key;
+		// `convertRect:fromCoordinateSpace:` converts it into the root view
+		// from the screen's coordinate space.
+		let frame: Option<CGRect> = unsafe {
+			let info: Option<Retained<NSDictionary<NSString, AnyObject>>> =
+				msg_send![notification, userInfo];
+			info
+				.and_then(|info| info.objectForKey(UIKeyboardFrameEndUserInfoKey))
+				.map(|value| {
+					let screen_rect: CGRect = msg_send![&*value, CGRectValue];
+					let screen = uikit::main_screen();
+					let space: Retained<AnyObject> = msg_send![&*screen, coordinateSpace];
+					msg_send![&*root, convertRect: screen_rect, fromCoordinateSpace: &*space]
+				})
+		};
+		let Some(frame) = frame else {
+			return 0.0;
+		};
+		let bounds = uikit::bounds(&root);
+		let spans_width = frame.origin.x <= bounds.origin.x + 1.0
+			&& frame.origin.x + frame.size.width >= bounds.size.width - 1.0;
+		if !spans_width {
+			return 0.0;
+		}
+		(bounds.origin.y + bounds.size.height - frame.origin.y).max(0.0)
+	}
+}

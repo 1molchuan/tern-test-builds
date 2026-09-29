@@ -1,0 +1,5 @@
+# Attachments: image and paste tiles inside the bar above the text, their tokens decorated in the text; the sent bubble shows its image.
+ready
+surface-play "goldens/fixtures/omp-composer-attachments.jsonl" until 1
+wait 700
+shot omp-composer-attachments

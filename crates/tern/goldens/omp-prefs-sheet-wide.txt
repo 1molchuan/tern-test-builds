@@ -1,0 +1,13 @@
+# omp's /settings sheet follows the width of Tern's own Settings sheet: the grip of Tern's sheet is dragged far left (the
+# width stops at 60 % of the panel) and the sheet closed, then omp docks its sheet as wide (at most 60 % of the pane),
+# the transcript and editor narrowed beside it.
+ready
+prefs general
+hover .tn-pf-grip
+down
+move 200 400
+up
+prefs close
+surface-play "goldens/fixtures/omp-prefs-sheet.jsonl" until s:1#2
+wait 500
+shot omp-prefs-sheet-wide

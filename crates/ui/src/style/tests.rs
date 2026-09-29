@@ -93,6 +93,38 @@ fn specificity_order_inline_and_important() {
 }
 
 #[test]
+fn sheets_replace_and_drop() {
+	let mut doc = Document::new();
+	doc.add_sheet("base.css", ".a{color:rgb(1,0,0)}", 0);
+	doc.add_sheet("patch.css", ".a{color:rgb(2,0,0)}", 0);
+	let body = doc.body();
+	let a = el(&mut doc, body, Tag::Div, "a");
+	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 2, "patch registered last");
+	assert!(
+		doc.sheets()
+			.iter()
+			.any(|(name, rules)| *name == "patch.css" && *rules == 1),
+		"the patch is listed with its rule"
+	);
+
+	// Replacing swaps the rules under the same name.
+	assert!(
+		doc.replace_sheet("patch.css", ".a{color:rgb(3,0,0)}", 0)
+			.is_empty()
+	);
+	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 3);
+
+	// A replacement that no longer matches drops the old rule entirely.
+	doc.replace_sheet("patch.css", ".b{color:rgb(4,0,0)}", 0);
+	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 1, "back to base");
+
+	// Dropping the patch leaves the base sheet's rule, and is idempotent.
+	assert_eq!(doc.remove_sheet("patch.css"), 1);
+	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 1);
+	assert_eq!(doc.remove_sheet("patch.css"), 0);
+}
+
+#[test]
 fn var_substitution_and_dark_theme() {
 	let mut doc = doc_with(
 		":root{--accent-rgb:61,111,255;--t1:#1b1c20}
@@ -406,6 +438,85 @@ fn nth_child_restyles_siblings_on_insert_and_remove() {
 }
 
 #[test]
+fn a_sibling_change_re_matches_the_siblings_not_their_subtrees() {
+	let mut doc = doc_with(
+		".c{margin-left:1px} .p:nth-child(odd){margin-left:1px} .q+.q .c,.r:nth-child(2) \
+		 .c{margin-left:3px} .w>*+*{margin-top:1px} .off{opacity:.5}",
+	);
+	let body = doc.body();
+	let mut kids = Vec::new();
+	let panes: Vec<NodeId> = (0..4)
+		.map(|_| {
+			let p = el(&mut doc, body, Tag::Div, "p");
+			kids.push(el(&mut doc, p, Tag::Div, "c"));
+			for _ in 0..9 {
+				el(&mut doc, p, Tag::Div, "");
+			}
+			p
+		})
+		.collect();
+	// A sibling no structural selector can match.
+	el(&mut doc, body, Tag::Div, "z");
+	restyle(&mut doc);
+	doc.flush_times = crate::FlushTimes::default();
+	doc.add_class(panes[0], "off");
+	restyle(&mut doc);
+	assert_eq!(doc.flush_times.restyled, 1, "a class no sibling selector tests: the element alone");
+	doc.flush_times = crate::FlushTimes::default();
+	let front = doc.create(Tag::Div);
+	doc.insert_before(body, front, Some(panes[0]));
+	restyle(&mut doc);
+	// The parent's own features did not change (it is only walked through),
+	// so it keeps its match; `.z` matches no sibling-testing selector (`.w >
+	// * + *` needs a `.w` parent, not just any previous sibling).
+	assert_eq!(
+		doc.flush_times.restyled, 5,
+		"an insert: the new element and the four `.p` siblings, none of their subtrees"
+	);
+
+	// Selectors that test an ancestor's place still reach its subtree.
+	doc.add_class(panes[1], "q");
+	doc.add_class(panes[2], "q");
+	assert_eq!(px(&style(&mut doc, kids[2]), Property::MarginLeft), 3.0);
+	doc.remove_class(panes[1], "q");
+	assert_eq!(px(&style(&mut doc, kids[2]), Property::MarginLeft), 1.0, "`+` from below");
+	doc.add_class(panes[2], "r");
+	assert_eq!(px(&style(&mut doc, kids[2]), Property::MarginLeft), 1.0);
+	doc.remove(front);
+	doc.remove(panes[0]);
+	assert_eq!(px(&style(&mut doc, kids[2]), Property::MarginLeft), 3.0, "`:nth-child` from below");
+}
+
+#[test]
+fn removing_a_child_re_matches_only_its_next_sibling_for_a_leading_plus_selector() {
+	// `.a + *` applies to any element after an `.a`: relaxed to its subject
+	// it is `*`, so only the previous sibling may decide who re-matches.
+	let mut doc = doc_with(".a+*{margin-left:2px}");
+	let body = doc.body();
+	let kids: Vec<NodeId> = (0..10)
+		.map(|i| {
+			let k = el(&mut doc, body, Tag::Div, if i == 2 { "a" } else { "k" });
+			for _ in 0..5 {
+				el(&mut doc, k, Tag::Span, "");
+			}
+			k
+		})
+		.collect();
+	assert_eq!(px(&style(&mut doc, kids[3]), Property::MarginLeft), 2.0);
+	doc.flush_times = crate::FlushTimes::default();
+	doc.remove(kids[5]);
+	restyle(&mut doc);
+	assert_eq!(
+		doc.flush_times.restyled, 2,
+		"the parent (a removal re-checks it) and the removed child's next sibling"
+	);
+	doc.remove(kids[3]);
+	assert_eq!(px(&style(&mut doc, kids[4]), Property::MarginLeft), 2.0, "now after the `.a`");
+	doc.remove_class(kids[2], "a");
+	assert_eq!(px(&style(&mut doc, kids[4]), Property::MarginLeft), 0.0, "the `.a` went");
+}
+
+#[test]
 fn nth_child_of_selector_follows_sibling_class_changes() {
 	let mut doc = doc_with(".i{margin-left:1px} .i:nth-child(1 of .on){margin-left:5px}");
 	let body = doc.body();
@@ -416,4 +527,334 @@ fn nth_child_of_selector_follows_sibling_class_changes() {
 	doc.add_class(a, "on");
 	assert_eq!(px(&style(&mut doc, a), Property::MarginLeft), 5.0);
 	assert_eq!(px(&style(&mut doc, b), Property::MarginLeft), 1.0);
+}
+
+#[test]
+fn is_empty_and_sibling_combinators_match() {
+	let mut doc = doc_with("");
+	let body = doc.body();
+	let a = el(&mut doc, body, Tag::Div, "a");
+	let b = el(&mut doc, body, Tag::Div, "b on");
+	let c = el(&mut doc, body, Tag::Div, "c");
+	assert!(doc.matches(a, ":is(.a,.on)") && doc.matches(b, ":is(.a,.on)"));
+	assert!(!doc.matches(c, ":is(.a,.on)"));
+	assert!(doc.matches(a, ":empty"));
+	doc.append_text(a, "");
+	assert!(doc.matches(a, ":empty"), "a zero-length text node does not count");
+	doc.append_text(a, "x");
+	assert!(!doc.matches(a, ":empty"));
+	assert!(!doc.matches(body, ":empty"), "a, b and c are children");
+	assert!(doc.matches(b, ".a + .b") && doc.matches(c, ".on + .c"));
+	assert!(!doc.matches(c, ".a + .c"), "a is not c's previous sibling");
+}
+
+#[test]
+fn next_sibling_selector_follows_sibling_class_changes() {
+	let mut doc = doc_with(".i{margin-left:1px} .i.on + .i{margin-left:5px}");
+	let body = doc.body();
+	let row = el(&mut doc, body, Tag::Div, "");
+	let a = el(&mut doc, row, Tag::Div, "i");
+	let b = el(&mut doc, row, Tag::Div, "i");
+	assert_eq!(px(&style(&mut doc, b), Property::MarginLeft), 1.0);
+	doc.add_class(a, "on");
+	assert_eq!(px(&style(&mut doc, b), Property::MarginLeft), 5.0);
+	doc.remove_class(a, "on");
+	assert_eq!(px(&style(&mut doc, b), Property::MarginLeft), 1.0);
+}
+
+/// Restyles, runs `change`, restyles again and returns the elements that
+/// second restyle matched or cascaded, in document order.
+fn restyled_by(doc: &mut Document, change: impl FnOnce(&mut Document)) -> Vec<NodeId> {
+	restyle(doc);
+	doc.work_trace = Some(crate::WorkTrace::default());
+	change(doc);
+	restyle(doc);
+	doc.work_trace.take().expect("tracing").restyled
+}
+
+/// `count` classless children of `parent`, each with a span child.
+fn fillers(doc: &mut Document, parent: NodeId, count: usize) {
+	for _ in 0..count {
+		let f = el(doc, parent, Tag::Div, "");
+		el(doc, f, Tag::Span, "");
+	}
+}
+
+#[test]
+fn an_ancestor_class_change_re_matches_only_descendants_its_selectors_can_reach() {
+	let mut doc = doc_with(
+		".a .b{margin-left:1px} .a>.b{margin-top:2px} .p:not(.a) .n{margin-left:3px}
+		 :is(.x,.y)>.b{margin-right:4px} .a .q>.i{padding-left:1px}",
+	);
+	let body = doc.body();
+	let p = el(&mut doc, body, Tag::Div, "p");
+	let b1 = el(&mut doc, p, Tag::Div, "b");
+	let b2 = el(&mut doc, b1, Tag::Div, "b");
+	let n = el(&mut doc, b1, Tag::Div, "n");
+	let q = el(&mut doc, p, Tag::Div, "q");
+	let i1 = el(&mut doc, q, Tag::Div, "i");
+	let i2 = el(&mut doc, p, Tag::Div, "i");
+	fillers(&mut doc, p, 5);
+	assert_eq!(px(&style(&mut doc, n), Property::MarginLeft), 3.0);
+
+	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "a"));
+	assert_eq!(restyled, [p, b1, b2, n, i1], "what the selectors' rest reaches, not the rest");
+	assert_eq!(px(&style(&mut doc, i1), Property::PaddingLeft), 1.0);
+	assert_eq!(px(&style(&mut doc, i2), Property::PaddingLeft), 0.0, "not in a `.q`");
+	let (s1, s2) = (style(&mut doc, b1), style(&mut doc, b2));
+	assert_eq!((px(&s1, Property::MarginLeft), px(&s1, Property::MarginTop)), (1.0, 2.0));
+	assert_eq!(
+		(px(&s2, Property::MarginLeft), px(&s2, Property::MarginTop)),
+		(1.0, 0.0),
+		"`>` is one level"
+	);
+	assert_eq!(px(&style(&mut doc, n), Property::MarginLeft), 0.0, "`:not(.a)` no longer matches");
+
+	doc.remove_class(p, "a");
+	assert_eq!(px(&style(&mut doc, b1), Property::MarginLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, b1), Property::MarginTop), 0.0);
+	assert_eq!(px(&style(&mut doc, n), Property::MarginLeft), 3.0);
+
+	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "y"));
+	assert_eq!(restyled, [p, b1], "`:is()` keys each alternative; `>` reaches children only");
+	assert_eq!(px(&style(&mut doc, b1), Property::MarginRight), 4.0);
+	assert_eq!(px(&style(&mut doc, b2), Property::MarginRight), 0.0);
+}
+
+#[test]
+fn a_compound_losing_one_class_and_gaining_another_re_matches_below() {
+	let mut doc = doc_with(".a.b .c{margin-left:1px}");
+	let body = doc.body();
+	let p = el(&mut doc, body, Tag::Div, "a b");
+	let c = el(&mut doc, p, Tag::Div, "c");
+	assert_eq!(px(&style(&mut doc, c), Property::MarginLeft), 1.0);
+	// Each changed class's filter (the other class) holds only before.
+	doc.remove_class(p, "a");
+	doc.remove_class(p, "b");
+	assert_eq!(px(&style(&mut doc, c), Property::MarginLeft), 0.0);
+	// … and only after.
+	doc.add_class(p, "b");
+	doc.add_class(p, "a");
+	assert_eq!(px(&style(&mut doc, c), Property::MarginLeft), 1.0);
+	// One class swapped for another at once.
+	doc.remove_class(p, "b");
+	doc.add_class(p, "x");
+	assert_eq!(px(&style(&mut doc, c), Property::MarginLeft), 0.0);
+}
+
+#[test]
+fn ancestor_state_attribute_and_id_changes_re_match_their_subjects() {
+	let mut doc =
+		doc_with(".g:hover .c{opacity:.5} [data-x=y] .c{margin-left:1px} #k .c{margin-top:2px}");
+	let body = doc.body();
+	let g = el(&mut doc, body, Tag::Div, "g");
+	let c = el(&mut doc, g, Tag::Div, "c");
+	fillers(&mut doc, g, 5);
+
+	let restyled = restyled_by(&mut doc, |doc| {
+		doc.node_mut(g).state.set(ElementState::HOVER, true);
+		doc.mark_style(g);
+	});
+	assert_eq!(restyled, [g, c]);
+	assert_eq!(style(&mut doc, c).number(Property::Opacity), Some(0.5));
+	doc.node_mut(g).state.set(ElementState::HOVER, false);
+	doc.mark_style(g);
+	assert_eq!(style(&mut doc, c).number(Property::Opacity), Some(1.0));
+
+	let restyled = restyled_by(&mut doc, |doc| doc.set_attr(g, "data-x", "y"));
+	assert_eq!(restyled, [g, c]);
+	assert_eq!(px(&style(&mut doc, c), Property::MarginLeft), 1.0);
+	doc.set_attr(g, "data-x", "z");
+	assert_eq!(px(&style(&mut doc, c), Property::MarginLeft), 0.0, "a changed value");
+
+	let restyled = restyled_by(&mut doc, |doc| doc.set_attr(g, "id", "k"));
+	assert_eq!(restyled, [g, c]);
+	assert_eq!(px(&style(&mut doc, c), Property::MarginTop), 2.0);
+	doc.remove_attr(g, "id");
+	assert_eq!(px(&style(&mut doc, c), Property::MarginTop), 0.0);
+}
+
+#[test]
+fn a_state_on_an_is_compound_is_tested_only_on_elements_meeting_an_alternative() {
+	let mut doc = doc_with(":is(.a,[data-r]):hover{opacity:.5}.x :is(.b,span):hover{opacity:.25}");
+	let body = doc.body();
+	let a = el(&mut doc, body, Tag::Div, "a");
+	let r = el(&mut doc, body, Tag::Div, "");
+	doc.set_attr(r, "data-r", "1");
+	let x = el(&mut doc, body, Tag::Div, "x");
+	let s = el(&mut doc, x, Tag::Span, "");
+	let other = el(&mut doc, x, Tag::Div, "other");
+	doc.flush();
+	let tests = |doc: &Document, n| doc.styles.tests_state(doc.node(n), ElementState::HOVER);
+	assert!(tests(&doc, a) && tests(&doc, r) && tests(&doc, s));
+	// An element no alternative accepts is not restyled when hovered.
+	assert!(!tests(&doc, other) && !tests(&doc, x) && !tests(&doc, body));
+	let restyled = restyled_by(&mut doc, |doc| {
+		doc.node_mut(s).state.set(ElementState::HOVER, true);
+		doc.mark_style(s);
+	});
+	assert_eq!(restyled, [s]);
+	assert_eq!(style(&mut doc, s).number(Property::Opacity), Some(0.25));
+}
+
+#[test]
+fn a_universal_subject_re_matches_the_whole_subtree() {
+	let mut doc = doc_with(".a *{padding-left:5px}");
+	let body = doc.body();
+	let p = el(&mut doc, body, Tag::Div, "");
+	let q = el(&mut doc, p, Tag::Div, "");
+	let deep = el(&mut doc, q, Tag::Span, "");
+	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "a"));
+	assert_eq!(restyled, [p, q, deep]);
+	assert_eq!(px(&style(&mut doc, deep), Property::PaddingLeft), 5.0);
+	doc.remove_class(p, "a");
+	assert_eq!(px(&style(&mut doc, deep), Property::PaddingLeft), 0.0);
+}
+
+#[test]
+fn ancestors_around_sibling_steps_re_match_below() {
+	let mut doc = doc_with(".a .b + .c{margin-left:1px} .s + .t .d{margin-top:2px}");
+	let body = doc.body();
+	// `.a` is an ancestor of the `.c` (its previous sibling's parent).
+	let p = el(&mut doc, body, Tag::Div, "");
+	el(&mut doc, p, Tag::Div, "b");
+	let c = el(&mut doc, p, Tag::Div, "c");
+	doc.add_class(p, "a");
+	assert_eq!(px(&style(&mut doc, c), Property::MarginLeft), 1.0);
+	doc.remove_class(p, "a");
+	assert_eq!(px(&style(&mut doc, c), Property::MarginLeft), 0.0);
+	// `.s` is the previous sibling of an ancestor of the `.d`.
+	let s = el(&mut doc, body, Tag::Div, "");
+	let t = el(&mut doc, body, Tag::Div, "t");
+	let d = el(&mut doc, t, Tag::Div, "d");
+	doc.add_class(s, "s");
+	assert_eq!(px(&style(&mut doc, d), Property::MarginTop), 2.0);
+	doc.remove_class(s, "s");
+	assert_eq!(px(&style(&mut doc, d), Property::MarginTop), 0.0);
+}
+
+#[test]
+fn an_ancestor_change_updates_a_subjects_pseudo_elements() {
+	let mut doc = doc_with(".a .h::before{content:\"x\"}");
+	let body = doc.body();
+	let p = el(&mut doc, body, Tag::Div, "");
+	let h = el(&mut doc, p, Tag::Div, "h");
+	fillers(&mut doc, p, 3);
+	restyle(&mut doc);
+	assert!(generated(&doc, h, PseudoElement::Before).is_none());
+	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "a"));
+	assert_eq!(restyled, [p, h]);
+	let before = generated(&doc, h, PseudoElement::Before).expect("a ::before box");
+	assert_eq!(first_text(&doc, before).as_deref(), Some("x"));
+	doc.remove_class(p, "a");
+	restyle(&mut doc);
+	assert!(generated(&doc, h, PseudoElement::Before).is_none());
+}
+
+#[test]
+fn changes_no_selector_can_see_restyle_nothing() {
+	let mut doc = doc_with(".on{opacity:.5} .row:focus-within .ico{opacity:.5}");
+	let body = doc.body();
+	let row = el(&mut doc, body, Tag::Div, "row");
+	let ico = el(&mut doc, row, Tag::Div, "ico");
+	let input = el(&mut doc, row, Tag::Input, "");
+	let other = el(&mut doc, body, Tag::Div, "");
+	let restyled = restyled_by(&mut doc, |doc| {
+		let generation = doc.generation();
+		doc.add_class(other, "untested");
+		assert_ne!(doc.generation(), generation, "the tree still reports a change");
+	});
+	assert!(restyled.is_empty(), "{restyled:?}");
+	assert_eq!(restyled_by(&mut doc, |doc| doc.add_class(other, "on")), [other]);
+	// Focusing the input flips `:focus` on it and `:focus-within` on its
+	// ancestors: only the `.row` is tested for either.
+	let restyled = restyled_by(&mut doc, |doc| doc.focus(input));
+	assert_eq!(restyled, [row, ico]);
+	assert_eq!(style(&mut doc, ico).number(Property::Opacity), Some(0.5));
+}
+
+#[test]
+fn an_inherited_change_skips_children_that_set_the_value_themselves() {
+	let mut doc = doc_with(
+		".p{color:rgb(1,0,0)} .p.on{color:rgb(2,0,0);width:10px}
+		 .own{color:rgb(9,0,0);border-top-style:solid} .inh{color:inherit} .cur{color:currentcolor}
+		 .un{color:rgb(9,0,0);color:unset} .wi{color:rgb(9,0,0);width:inherit}
+		 .var{--c:rgb(9,0,0);color:var(--c)} .vcur{--k:currentcolor;color:var(--k)} \
+		 .vbad{color:var(--none)}
+		 .big{font-size:20px} .em{color:rgb(9,0,0);font-size:2em}",
+	);
+	let body = doc.body();
+	let p = el(&mut doc, body, Tag::Div, "p");
+	let own = el(&mut doc, p, Tag::Div, "own");
+	let own_kid = el(&mut doc, own, Tag::Div, "");
+	let plain = el(&mut doc, p, Tag::Div, "");
+	let plain_kid = el(&mut doc, plain, Tag::Div, "");
+	let inh = el(&mut doc, p, Tag::Div, "inh");
+	let cur = el(&mut doc, p, Tag::Div, "cur");
+	let un = el(&mut doc, p, Tag::Div, "un");
+	let var = el(&mut doc, p, Tag::Div, "var");
+	let vcur = el(&mut doc, p, Tag::Div, "vcur");
+	let vbad = el(&mut doc, p, Tag::Div, "vbad");
+	let wi = el(&mut doc, p, Tag::Div, "wi");
+	let inline = el(&mut doc, p, Tag::Div, "");
+	doc.set_style(inline, "color: rgb(8,0,0)");
+	let em = el(&mut doc, p, Tag::Div, "em");
+	let color = |doc: &mut Document, n: NodeId| rgba(style(doc, n).color(Property::Color))[0];
+
+	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "on"));
+	assert_eq!(
+		restyled,
+		[p, plain, plain_kid, inh, cur, un, vcur, vbad, wi],
+		"not own, var, inline or em"
+	);
+	for (n, want) in [(own, 9), (own_kid, 9), (plain, 2), (plain_kid, 2), (inh, 2), (cur, 2)] {
+		assert_eq!(color(&mut doc, n), want);
+	}
+	for (n, want) in [(un, 2), (var, 9), (vcur, 2), (vbad, 2), (wi, 9), (inline, 8), (em, 9)] {
+		assert_eq!(color(&mut doc, n), want);
+	}
+	assert_eq!(
+		rgba(style(&mut doc, own).color(Property::BorderTopColor))[0],
+		9,
+		"`currentcolor` in another property reads the element's own color"
+	);
+	assert_eq!(px(&style(&mut doc, wi), Property::Width), 10.0);
+
+	// A skipped child is still walked through for its own dirty descendants.
+	let restyled = restyled_by(&mut doc, |doc| {
+		doc.remove_class(p, "on");
+		doc.add_class(own_kid, "inh");
+	});
+	assert!(restyled.contains(&own_kid) && !restyled.contains(&own), "{restyled:?}");
+	assert_eq!(color(&mut doc, own_kid), 9);
+	assert_eq!(color(&mut doc, plain_kid), 1);
+	assert_eq!(style(&mut doc, wi).get(Property::Width), &Value::Keyword(Keyword::Auto));
+
+	// A font-size change reaches every child: `em` reads the parent's.
+	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "big"));
+	assert!(restyled.contains(&own) && restyled.contains(&em), "{restyled:?}");
+	assert_eq!(px(&style(&mut doc, em), Property::FontSize), 40.0);
+}
+
+#[test]
+fn empty_follows_the_text_filling_and_emptying() {
+	let mut doc = doc_with(".f{display:block} .f:empty{display:none}");
+	let body = doc.body();
+	let f = el(&mut doc, body, Tag::Span, "f");
+	let shown = |doc: &mut Document| !style(doc, f).is(Property::Display, Keyword::None);
+	assert!(!shown(&mut doc));
+	doc.set_text(f, "Ln 1, Col 1");
+	assert!(shown(&mut doc), "a text child fills it");
+	doc.set_text(f, "Ln 212, Col 9");
+	assert!(shown(&mut doc));
+	doc.set_text(f, "");
+	assert!(!shown(&mut doc), "its text emptied");
+	doc.set_text(f, "Ln 3, Col 1");
+	assert!(shown(&mut doc), "its text filled again");
+	doc.clear_children(f);
+	assert!(!shown(&mut doc), "its children cleared");
+	let child = el(&mut doc, f, Tag::Span, "");
+	assert!(shown(&mut doc), "an element child fills it");
+	doc.remove(child);
+	assert!(!shown(&mut doc), "its element child removed");
 }

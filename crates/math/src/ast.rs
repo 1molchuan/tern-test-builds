@@ -165,6 +165,17 @@ pub struct Frac<'a> {
 	pub continued: bool,
 }
 
+/// Where a [`Node::Lap`] body goes relative to its zero-width box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lap {
+	/// `\llap`: ends at the box, over what precedes it.
+	Left,
+	/// `\rlap`: starts at the box, over what follows it.
+	Right,
+	/// `\clap`: centered on the box.
+	Center,
+}
+
 /// A node of the math list.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Node<'a> {
@@ -318,6 +329,33 @@ pub enum Node<'a> {
 		width:  bool,
 		/// Keeps its height and depth.
 		height: bool,
+	},
+	/// `\smash`: drawn, but with its height and/or depth taken as zero.
+	Smash {
+		/// The formula.
+		body:   List<'a>,
+		/// Drops the height (`\smash` and `\smash[t]`).
+		height: bool,
+		/// Drops the depth (`\smash` and `\smash[b]`).
+		depth:  bool,
+	},
+	/// `\llap`, `\rlap`, `\clap` and their `\math…` forms: drawn, but zero
+	/// width, overlapping what comes before, after or both.
+	Lap {
+		/// The formula.
+		body:  List<'a>,
+		/// Which way it sticks out of its zero-width box.
+		align: Lap,
+	},
+	/// `\cancel` (`/`), `\bcancel` (`\`), `\xcancel` (both): its body
+	/// struck through corner to corner in the current color.
+	Cancel {
+		/// The struck formula.
+		body:    List<'a>,
+		/// Rising stroke, bottom left to top right.
+		rising:  bool,
+		/// Falling stroke, top left to bottom right.
+		falling: bool,
 	},
 	/// `\displaystyle` / `\textstyle` / `\scriptstyle` /
 	/// `\scriptscriptstyle`, wrapping the rest of its group.

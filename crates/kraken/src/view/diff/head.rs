@@ -1,5 +1,6 @@
 //! The surface header, the find bar and the floating bar for picked lines.
 
+use stencil_kit::Kbds;
 use stencil_ui::{Event, Key, ui};
 
 use super::{Kraken, open};
@@ -9,7 +10,7 @@ use crate::{
 		ops::Op,
 	},
 	session::repo::{OpenMode, RowAction},
-	view::{dialog, fmt, menus},
+	view::{dialog, editor, fmt, menus},
 };
 
 /// What the header, find bar and picked-lines bar last showed.
@@ -52,6 +53,10 @@ struct HeadKey {
 	one:   bool,
 	/// The change is media or binary (`Media`, `Binary`, `LFS`).
 	kind:  Option<&'static str>,
+	/// The worktree file can be edited here.
+	can_edit: bool,
+	/// Editing it: `(unsaved changes, saving)`.
+	edit:  Option<(bool, bool)>,
 }
 
 /// What the find bar shows.
@@ -100,6 +105,13 @@ fn key(app: &Kraken) -> Option<HeadKey> {
 			|| p.label.starts_with("Unstage")
 			|| p.label.starts_with("Discard")
 	});
+	let file_mode = open.mode == OpenMode::File;
+	let hunks = if file_mode {
+		editor::change_position(app).unwrap_or((0, 0))
+	} else {
+		(open.hunk, doc.map_or(0, |d| d.hunks.len()))
+	};
+	let edit = editor::editing(app).filter(|_| open.edit);
 	Some(HeadKey {
 		path: req.path.clone(),
 		from: req.old_path.clone().filter(|o| *o != req.path),
@@ -108,7 +120,7 @@ fn key(app: &Kraken) -> Option<HeadKey> {
 		stats: doc.filter(|d| !d.binary).map(|d| (d.adds, d.dels)),
 		split: app.session.settings.diff_split,
 		sides,
-		hunks: (open.hunk, doc.map_or(0, |d| d.hunks.len())),
+		hunks,
 		busy,
 		ws: repo.whitespace,
 		wrap: app.session.settings.diff_wrap,
@@ -122,6 +134,11 @@ fn key(app: &Kraken) -> Option<HeadKey> {
 				"Binary"
 			}
 		}),
+		can_edit: open.home == Scope::Unstaged
+			&& open.mode != OpenMode::History
+			&& !open.file.as_ref().is_some_and(|f| f.binary)
+			&& editor::can_edit(app, &req.path),
+		edit,
 	})
 }
 
@@ -204,7 +221,12 @@ fn tools(app: &mut Kraken, tools: stencil_ui::NodeId, g: stencil_ui::NodeId, nex
 			ui.set_attr(r.sides, "aria-disabled", "true");
 		}
 	}
-	if next.mode != OpenMode::File {
+	if next.mode == OpenMode::File {
+		ui!(ui, tools =>
+			<button class="kd-chip" class:on={next.wrap} title="Wrap long lines  W" aria-label="Wrap long lines"
+				on:click={|app: &mut Kraken, _| toggle_wrap(app)}>"Wrap"</button>
+		);
+	} else {
 		let (split, one) = (next.split, next.one);
 		let formatting = next.ws == Whitespace::IgnoreFormatting;
 		let ws_title = format!("Whitespace: {}  B", next.ws.label());
@@ -234,10 +256,12 @@ fn tools(app: &mut Kraken, tools: stencil_ui::NodeId, g: stencil_ui::NodeId, nex
 		);
 	}
 	let (cur, n) = next.hunks;
-	let label = if n == 0 {
-		String::from("0/0")
-	} else {
-		format!("{}/{n}", cur + 1)
+	let label = match (n, next.mode) {
+		(0, _) => String::from("0/0"),
+		// The whole file: changes at or above the caret (– above the first).
+		(_, OpenMode::File) if cur == 0 => format!("–/{n}"),
+		(_, OpenMode::File) => format!("{cur}/{n}"),
+		_ => format!("{}/{n}", cur + 1),
 	};
 	ui!(ui, g =>
 		<span class="kd-w">
@@ -248,21 +272,56 @@ fn tools(app: &mut Kraken, tools: stencil_ui::NodeId, g: stencil_ui::NodeId, nex
 				on:click={|app: &mut Kraken, _| hunk(app, 1)}><i:chev/></button>
 		</span>
 	);
-	if next.mode != OpenMode::File {
-		ui!(ui, g =>
-			<span class="kd-w">
-				<span class="kd-sep"/>
-				<button class="icon-btn" title="Find in diff  ⌘F" aria-label="Find in diff"
-					on:click={|app: &mut Kraken, _| super::open_search(app)}><i:search/></button>
-			</span>
-		);
-	}
+	let (find_title, find_label) = if next.mode == OpenMode::File {
+		("Find in file  ⌘F", "Find in file")
+	} else {
+		("Find in diff  ⌘F", "Find in diff")
+	};
+	ui!(ui, g =>
+		<span class="kd-w">
+			<span class="kd-sep"/>
+			<button class="icon-btn" title={find_title} aria-label={find_label}
+				on:click={|app: &mut Kraken, _| super::open_search(app)}><i:search/></button>
+		</span>
+	);
 }
 
-/// Stage / unstage file, open in the editor, close.
+/// Edit (or, while editing, the unsaved dot, Revert, Save and Done),
+/// stage / unstage file, open in the editor, close.
 fn actions(app: &mut Kraken, acts: stencil_ui::NodeId, next: &HeadKey) {
 	let ui = &mut app.ui;
 	let path = next.path.clone();
+	match next.edit {
+		Some((dirty, saving)) => {
+			let r = ui!(ui, acts =>
+				<span class="kd-edit" class:dirty={dirty} class:saving={saving}>
+					<span class="kd-dot" role="img" aria-label={if saving { "Saving" } else if dirty { "Unsaved changes" } else { "Saved" }}
+						title={if saving { "Saving…" } else if dirty { "Unsaved changes  ⌘S" } else { "Saved" }}/>
+					<button ref=revert class="btn sm quiet" title="Revert to the saved file (undoable)"
+						on:click={|app: &mut Kraken, _| editor::revert(app)}><i:revert/>"Revert"</button>
+					<button ref=save class="btn sm" title="Save  ⌘S"
+						on:click={|app: &mut Kraken, _| editor::save(app)}>"Save"<Kbds keys={&["⌘", "S"]}/></button>
+					<button class="btn sm quiet" title="Stop editing  Esc"
+						on:click={|app: &mut Kraken, _| editor::done(app)}>"Done"</button>
+					<span class="kd-sep"/>
+				</span>
+			);
+			if !dirty {
+				ui.set_attr(r.revert, "disabled", true);
+			}
+			if !dirty || saving {
+				ui.set_attr(r.save, "disabled", true);
+			}
+		},
+		None if next.can_edit => {
+			let p = path.clone();
+			ui!(ui, acts =>
+				<button class="btn sm kd-edit-btn" title="Edit the file here  E"
+					on:click={move |app: &mut Kraken, _| editor::start(app, &p)}><i:pen/>"Edit"</button>
+			);
+		},
+		None => {},
+	}
 	match next.scope {
 		Scope::Unstaged => {
 			let p = path.clone();
@@ -337,6 +396,17 @@ fn set_split(app: &mut Kraken, split: bool) {
 /// Steps to the next or previous hunk, rolling into the adjacent file at
 /// either end.
 pub fn hunk(app: &mut Kraken, delta: isize) {
+	if open(app).is_some_and(|o| o.mode == OpenMode::File) && editor::shown(app) {
+		// The whole file: its code view's changes; past either end, the
+		// adjacent file.
+		if !editor::step_change(app, delta) {
+			app.session.with_repo(|repo, _| {
+				repo.step_file(delta.signum(), delta < 0);
+			});
+			app.render();
+		}
+		return;
+	}
 	app.session.with_repo(|repo, _| repo.hunk_or_file(delta));
 	app.render();
 }

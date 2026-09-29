@@ -1,17 +1,36 @@
-//! Raster image codecs shared by every crate.
+//! Image codecs shared by every crate.
 //!
-//! The one implementation of each decoder the apps need: PNG (every color
-//! type and depth), JPEG (JFIF YCbCr, grayscale, RGB and Adobe CMYK/YCCK),
-//! GIF (the first frame composed on its logical screen) and WebP (lossy or
-//! lossless, still). Each produces a [`Bitmap`] of straight-alpha sRGB
-//! [`Rgba8`] pixels; [`Format::sniff`] tells the formats apart by magic
-//! number and [`encode_png`] writes them back out.
+//! The one implementation of each image concern the apps need:
 //!
-//! [`decode`] checks the header's size against caller-chosen [`Limits`]
+//! - **Stills** ([`decode`]): PNG (every color type and depth), JPEG (JFIF
+//!   YCbCr, grayscale, RGB and Adobe CMYK/YCCK), GIF (the first frame composed
+//!   on its logical screen) and WebP (lossy or lossless). Each produces a
+//!   [`Bitmap`] of straight-alpha sRGB [`Rgba8`] pixels, turned upright by the
+//!   file's EXIF orientation ([`Orientation`]) the way browsers show it.
+//! - **Previews** ([`thumbnail`], [`decode_reduced`]): a JPEG's embedded EXIF
+//!   thumbnail, and a JPEG decoded at ½, ¼ or ⅛ size by DCT scaling, far
+//!   faster than the full decode, for showing a fitted picture while the
+//!   full resolution decodes. A JPEG with restart markers decodes (full or
+//!   reduced) on several threads.
+//! - **Animations** ([`decode_frames`]): every frame of a GIF, APNG or animated
+//!   WebP, composited onto the full canvas (disposal and blending applied), so
+//!   each [`Frame`] is ready to display. Stills come through as one frame, so a
+//!   viewer needs one code path.
+//! - **Metadata** ([`info`]): size, depth, color type, density, frame count and
+//!   duration, ICC profile name, orientation and the photographic EXIF fields,
+//!   read from the headers without decoding a pixel. EXIF is read by a small
+//!   bounds-checked TIFF reader (`exif`), ICC names by an equally small tag
+//!   reader (`icc`).
+//! - **SVG** ([`svg`]): a parsed [`svg::Svg`] rasterized at any scale, whole or
+//!   one pixel region of it, without reparsing on zoom.
+//! - **Upload preparation** ([`Bitmap::premultiply`], [`mips`], [`halve`],
+//!   [`tile`]): premultiplied alpha, a box-filtered mip pyramid and tiles no
+//!   larger than a GPU texture.
+//!
+//! Every decoder checks the header's size against caller-chosen [`Limits`]
 //! before allocating any pixels, so untrusted input (clipboard contents,
 //! terminal escape codes, repository files, downloads) cannot demand
-//! unbounded memory. Premultiplying, cropping and resampling stay with the
-//! callers.
+//! unbounded memory. Decoding is synchronous: viewers call it on a worker.
 //!
 //! # Example
 //! ```
@@ -26,34 +45,141 @@
 //! assert_eq!(bitmap.pixels, [Rgba8::new(255, 0, 0, 128)]);
 //! ```
 
+#[cfg(target_vendor = "apple")]
+mod apple;
 mod decode;
 mod encode;
+mod exif;
+mod frames;
+mod icc;
+mod info;
+mod jpeg;
+mod mips;
+mod orient;
+pub mod svg;
+mod tile;
 
 pub use decode::decode;
 pub use encode::encode_png;
-use stencil_color::Rgba8;
+pub use frames::{Blend, Dispose, Frame, Frames, decode_frames};
+pub use info::{ColorType, Info, info};
+pub use jpeg::{Reduced, decode_reduced, thumbnail};
+pub use mips::{halve, halve_premul, mips};
+pub use orient::{Orientation, orient};
+use stencil_color::{PremulRgba8, Rgba8};
+pub use tile::{Tile, tile};
 
-/// A decoded image: straight-alpha sRGB pixels.
+/// A raster image: rows of pixels of type `P`, straight-alpha [`Rgba8`] by
+/// default ([`PremulBitmap`] for premultiplied pixels ready to upload).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Bitmap {
+pub struct Bitmap<P = Rgba8> {
 	/// Width in px (never zero for a decoded image).
 	pub width:  u32,
 	/// Height in px (never zero for a decoded image).
 	pub height: u32,
 	/// Rows top to bottom, `width × height` pixels.
-	pub pixels: Vec<Rgba8>,
+	pub pixels: Vec<P>,
+}
+
+/// A bitmap of premultiplied pixels: what [`mips`], [`svg::Svg::rasterize`]
+/// and GPU uploads work in.
+pub type PremulBitmap = Bitmap<PremulRgba8>;
+
+impl<P: Copy> Bitmap<P> {
+	/// The pixel at `(x, y)`.
+	///
+	/// # Panics
+	/// When `(x, y)` lies outside the bitmap.
+	pub fn pixel(&self, x: u32, y: u32) -> P {
+		assert!(x < self.width && y < self.height, "pixel ({x}, {y}) outside the bitmap");
+		self.pixels[y as usize * self.width as usize + x as usize]
+	}
+
+	/// A copy of the pixels inside `rect`, clamped to the bitmap (empty when
+	/// `rect` misses it).
+	pub fn crop(&self, rect: PixelRect) -> Self {
+		let rect = rect.intersect(PixelRect::new(0, 0, self.width, self.height));
+		let (x, w) = (rect.x as usize, rect.width as usize);
+		let mut pixels = Vec::with_capacity(w * rect.height as usize);
+		for row in self
+			.pixels
+			.chunks_exact(self.width as usize)
+			.skip(rect.y as usize)
+			.take(rect.height as usize)
+		{
+			pixels.extend_from_slice(&row[x..x + w]);
+		}
+		Self { width: rect.width, height: rect.height, pixels }
+	}
+}
+
+impl Bitmap<Rgba8> {
+	/// The bitmap with its color channels multiplied by alpha, converted in
+	/// place (no allocation).
+	pub fn premultiply(self) -> PremulBitmap {
+		let mut pixels: Vec<PremulRgba8> = bytemuck::allocation::cast_vec(self.pixels);
+		for px in &mut pixels {
+			*px = Rgba8(px.0).premultiply();
+		}
+		Bitmap { width: self.width, height: self.height, pixels }
+	}
+}
+
+/// A rectangle of whole pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PixelRect {
+	/// Left edge, in px.
+	pub x:      u32,
+	/// Top edge, in px.
+	pub y:      u32,
+	/// Width in px.
+	pub width:  u32,
+	/// Height in px.
+	pub height: u32,
+}
+
+impl PixelRect {
+	/// The rectangle at `(x, y)` of `width × height` px.
+	pub const fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
+		Self { x, y, width, height }
+	}
+
+	/// Whether the rectangle covers no pixel.
+	pub const fn is_empty(self) -> bool {
+		self.width == 0 || self.height == 0
+	}
+
+	/// The pixels both rectangles cover (empty, at the origin, when they are
+	/// disjoint).
+	pub fn intersect(self, other: Self) -> Self {
+		let x0 = self.x.max(other.x);
+		let y0 = self.y.max(other.y);
+		let x1 = self
+			.x
+			.saturating_add(self.width)
+			.min(other.x.saturating_add(other.width));
+		let y1 = self
+			.y
+			.saturating_add(self.height)
+			.min(other.y.saturating_add(other.height));
+		if x1 <= x0 || y1 <= y0 {
+			Self::default()
+		} else {
+			Self::new(x0, y0, x1 - x0, y1 - y0)
+		}
+	}
 }
 
 /// The raster formats [`decode`] reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Format {
-	/// PNG (the default image of APNGs).
+	/// PNG, including APNG animations.
 	Png,
 	/// JPEG.
 	Jpeg,
-	/// GIF (first frame).
+	/// GIF, still or animated.
 	Gif,
-	/// WebP (lossy or lossless, still).
+	/// WebP: lossy or lossless, still or animated.
 	Webp,
 }
 
@@ -84,7 +210,7 @@ impl Format {
 	}
 }
 
-/// The largest image [`decode`] accepts, checked against the header before
+/// The largest image a decoder accepts, checked against the header before
 /// any pixel is allocated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Limits {
@@ -104,7 +230,7 @@ impl Limits {
 	}
 }
 
-/// Why [`decode`] failed.
+/// Why decoding or rasterizing failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
 	/// The data is not a valid image of the format (the codec's message), or
@@ -114,4 +240,41 @@ pub enum Error {
 	/// The image exceeds the caller's [`Limits`] or the address space.
 	#[error("image too large")]
 	TooLarge,
+}
+
+/// An [`Error::Malformed`] with `message`.
+pub(crate) fn malformed(message: impl ToString) -> Error {
+	Error::Malformed(message.to_string())
+}
+
+/// A frame delay as browsers play it: delays of 10 ms or less (ads asking
+/// to flash as fast as possible) become 100 ms, as in Chromium and Firefox.
+pub(crate) const fn playable_delay(ms: u32) -> u32 {
+	if ms <= 10 { 100 } else { ms }
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn crop_clamps_to_the_bitmap() {
+		let bitmap =
+			Bitmap { width: 3, height: 2, pixels: (0..6u8).map(|i| Rgba8([i, 0, 0, 255])).collect() };
+		let crop = bitmap.crop(PixelRect::new(1, 1, 5, 5));
+		assert_eq!((crop.width, crop.height), (2, 1));
+		assert_eq!(crop.pixels, [Rgba8([4, 0, 0, 255]), Rgba8([5, 0, 0, 255])]);
+		assert!(bitmap.crop(PixelRect::new(3, 0, 1, 1)).pixels.is_empty());
+	}
+
+	#[test]
+	fn premultiply_keeps_the_size_and_scales_color() {
+		let bitmap = Bitmap {
+			width:  2,
+			height: 1,
+			pixels: vec![Rgba8([200, 100, 0, 128]), Rgba8([9, 9, 9, 0])],
+		};
+		let premul = bitmap.premultiply();
+		assert_eq!(premul.pixels, [PremulRgba8([100, 50, 0, 128]), PremulRgba8([0, 0, 0, 0])]);
+	}
 }

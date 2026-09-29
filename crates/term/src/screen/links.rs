@@ -56,6 +56,23 @@ impl HyperlinkPool {
 		}
 	}
 
+	/// Every pooled key, in id order from id 1 (snapshots).
+	pub(super) fn keys(&self) -> impl Iterator<Item = &[u8]> {
+		self.entries.iter().skip(1).map(|e| e.key.as_slice())
+	}
+
+	/// A pool holding `keys` as ids 1, 2, … (from [`HyperlinkPool::keys`]).
+	pub(super) fn from_keys(keys: Vec<Vec<u8>>) -> Self {
+		let mut pool = Self::new();
+		for key in keys {
+			let id = u32::try_from(pool.entries.len()).unwrap_or(u32::MAX);
+			let url = String::from_utf8_lossy(url_part(&key)).into_owned();
+			pool.map.insert(key.clone(), id);
+			pool.entries.push(Entry { key, url });
+		}
+		pool
+	}
+
 	/// Whether the pool holds no real hyperlink.
 	const fn is_empty(&self) -> bool {
 		self.entries.len() <= 1
@@ -204,18 +221,19 @@ impl Screen {
 			}
 		}
 		if preserve_history {
-			for line in &mut self.history {
-				remap_line(line, &self.links, &mut map, &mut entries, &mut keys);
-			}
+			let links = &self.links;
+			self
+				.history
+				.for_each_mut(|line| remap_line(line, links, &mut map, &mut entries, &mut keys));
 		} else {
 			// Not preserving them would otherwise leave the scrollback's ids
 			// pointing at unrelated hyperlinks of the new pool; kitty leaves
 			// them dangling, we clear them.
-			for line in &mut self.history {
+			self.history.for_each_mut(|line| {
 				for cell in &mut line.cells {
 					cell.link = 0;
 				}
-			}
+			});
 		}
 		if let Some(main) = &mut self.main_stash {
 			for line in main.iter_mut() {

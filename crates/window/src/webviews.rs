@@ -1,0 +1,486 @@
+//! The document's web views ([`Document::embed_web`]) as the window's native
+//! ones ([`Host::create_webview`]), and how each shows.
+//!
+//! Two paths keep them in step. [`WebViews::sync`], after every event,
+//! wake and frame, carries the document's requests: it creates and destroys
+//! views, loads addresses, passes on history, focus and snapshot requests,
+//! and (on hosts whose views do not move with the frame) hides views the
+//! app hid right away. Geometry is the frame's: [`WebViews::stage`] works
+//! out every view's [`WebLook`] from the paint order and computed style
+//! ([`Document::web_layers`]) and [`WebViews::push`] hands the host what
+//! changed (rectangles, looks, visibility, stacking order), inside the
+//! transaction the window presents that frame in, so a page never moves a
+//! frame ahead of the chrome drawn around it.
+//!
+//! Frozen views ([`Document::set_web_frozen`]) stay where they were,
+//! invisible and taking no input, while the document draws a still. On hosts
+//! that cannot show a web view transformed or translucent ([`Caps`]), such
+//! a page shows as a still the driver refreshes every
+//! [`STAND_IN_REFRESH_MS`] while it lasts
+//! ([`WebSlot::stand_in`](stencil_ui::WebSlot)).
+
+use stencil_platform::{Host, Rect, Size, WebViewHole, WebViewId, WebViewLook};
+use stencil_ui::{
+	Document, NodeId, WebHole, WebLayer,
+	css::{Keyword, Property},
+};
+
+use crate::convert;
+
+/// How often a stand-in still is refreshed while a page shows as one (ms):
+/// a transformed or translucent page on a host that cannot show it so. A
+/// still of a PiP-sized page costs about 1 ms to take and 0.2 ms to copy
+/// (spike S3), so the page stays live-ish at a negligible cost.
+pub const STAND_IN_REFRESH_MS: f64 = 500.0;
+
+/// What a host can show of a web view's look.
+#[derive(Clone, Copy, Debug)]
+pub struct Caps {
+	/// Transformed pages ([`WebLayer::transform`]).
+	pub transforms: bool,
+	/// Translucent pages ([`WebLayer::alpha`] below 1).
+	pub alpha:      bool,
+}
+
+impl Caps {
+	/// `host`'s.
+	pub fn of(host: &Host) -> Self {
+		Self { transforms: host.webview_transforms(), alpha: host.webview_alpha() }
+	}
+}
+
+/// How a native view shows, as last pushed: [`WebLayer`] minus the element,
+/// holes owned.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WebLook {
+	/// Where the page shows (`[x, y, w, h]`, CSS px; the bounding box of a
+	/// transformed page).
+	pub rect:        [f32; 4],
+	/// The page's own box size.
+	pub size:        [f32; 2],
+	/// Its box-to-viewport matrix when more than a translation and a
+	/// uniform scale.
+	pub transform:   Option<[f32; 16]>,
+	/// Its uniform scale without a `transform`.
+	pub zoom:        f32,
+	/// Corner radii (top-left, top-right, bottom-right, bottom-left).
+	pub radius:      [f32; 4],
+	/// What the ancestors' overflow clips leave showing.
+	pub clip:        Option<[f32; 4]>,
+	/// Opacity.
+	pub alpha:       f32,
+	/// Takes clicks and pointer moves.
+	pub interactive: bool,
+	/// Takes the wheel.
+	pub wheel:       bool,
+	/// Shows the page's scrollbars.
+	pub scrollbars:  bool,
+	/// What floats above it.
+	pub holes:       Vec<WebHole>,
+}
+
+impl WebLook {
+	/// Whether it looks like `layer` with `holes` (without allocating).
+	fn matches(&self, layer: &WebLayer, rect: [f32; 4], holes: &[WebHole]) -> bool {
+		self.rect == rect
+			&& self.size == layer.size
+			&& self.transform == layer.transform
+			&& self.zoom == layer.zoom
+			&& self.radius == layer.radius
+			&& self.clip == layer.clip
+			&& self.alpha == layer.alpha
+			&& self.interactive == layer.interactive
+			&& self.wheel == layer.wheel
+			&& self.scrollbars == layer.scrollbars
+			&& self.holes == holes
+	}
+
+	/// Takes `layer`'s look, reusing the holes' buffer.
+	fn assign(&mut self, layer: &WebLayer, rect: [f32; 4], holes: &[WebHole]) {
+		self.rect = rect;
+		self.size = layer.size;
+		self.transform = layer.transform;
+		self.zoom = layer.zoom;
+		self.radius = layer.radius;
+		self.clip = layer.clip;
+		self.alpha = layer.alpha;
+		self.interactive = layer.interactive;
+		self.wheel = layer.wheel;
+		self.scrollbars = layer.scrollbars;
+		self.holes.clear();
+		self.holes.extend_from_slice(holes);
+	}
+
+	/// Whether it differs from `other` by more than where it shows.
+	fn restyled(&self, other: &Self) -> bool {
+		self.size != other.size
+			|| self.transform != other.transform
+			|| self.zoom != other.zoom
+			|| self.radius != other.radius
+			|| self.clip != other.clip
+			|| self.alpha != other.alpha
+			|| self.interactive != other.interactive
+			|| self.wheel != other.wheel
+			|| self.scrollbars != other.scrollbars
+			|| self.holes != other.holes
+	}
+}
+
+/// One slot's native web view.
+struct Live {
+	/// The element it fills.
+	node:     NodeId,
+	/// The host's web view.
+	id:       WebViewId,
+	/// Whether it shows (as pushed).
+	shown:    bool,
+	/// Its look as pushed (meaningful once it showed).
+	look:     WebLook,
+	/// Its look for the next push.
+	next:     WebLook,
+	/// Whether it should show at the next push.
+	show:     bool,
+	/// Frozen: kept where it was, invisible, taking no input (as pushed).
+	frozen:   bool,
+	/// Frozen at the next push.
+	freeze:   bool,
+	/// Its page shows as a still because it is transformed on a host that
+	/// cannot transform web views: when the next still is due (document
+	/// ms).
+	stand_in: Option<f64>,
+}
+
+/// Whether every frame's geometry commit went out with that frame's
+/// present: the debug evidence of transactional web view geometry (plan
+/// §5), read over the control channel (`stats` `webGeometry`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Evidence {
+	/// Frames that committed web view geometry.
+	pub commits:    u64,
+	/// Of those, the ones whose present went out in the same transaction
+	/// (the frame presented and the commit carried it).
+	pub in_step:    u64,
+	/// The frame id of the last commit.
+	pub commit_at:  u64,
+	/// The frame id of the last present before or with that commit.
+	pub present_at: u64,
+}
+
+/// A window's native web views, one per web view slot with an address.
+#[derive(Default)]
+pub struct WebViews {
+	/// The views, in slot order.
+	live:     Vec<Live>,
+	/// Elements whose view was made since [`Self::take_opened`].
+	opened:   Vec<NodeId>,
+	/// Calls handed to a view whose answer is still to come: the view, its
+	/// element, the call's id.
+	awaited:  Vec<(WebViewId, NodeId, u64)>,
+	/// Calls whose view went before they were answered, since
+	/// [`Self::take_orphans`]: the element and the call's id.
+	orphans:  Vec<(NodeId, u64)>,
+	/// This frame's layers ([`Document::web_layers`]).
+	layers:   Vec<WebLayer>,
+	/// Their holes.
+	holes:    Vec<WebHole>,
+	/// The stacking order as pushed, back to front.
+	order:    Vec<WebViewId>,
+	/// The stacking order for the next push.
+	next:     Vec<WebViewId>,
+	/// The look handed to the host (buffers reused).
+	host:     WebViewLook,
+	/// Transactional geometry evidence.
+	evidence: Evidence,
+	/// Frames staged (the frame ids of the evidence).
+	frame:    u64,
+}
+
+impl WebViews {
+	/// Brings the host's web views in step with `doc`'s slots, geometry
+	/// aside ([`Self::stage`]): creates views once a slot has an address
+	/// (hidden until the next frame places them), loads re-pointed
+	/// addresses, passes on history, focus and snapshot requests, and
+	/// destroys the views of slots that went. On hosts whose views do not
+	/// move with the frame, views the app hid hide now. Returns whether a
+	/// frame is needed to place new views.
+	pub fn sync(&mut self, host: &mut Host, doc: &mut Document) -> bool {
+		let slots = doc.web_slots();
+		let (awaited, orphans) = (&mut self.awaited, &mut self.orphans);
+		self.live.retain(|live| {
+			let kept = slots.iter().any(|s| s.node == live.node);
+			if !kept {
+				host.destroy_webview(live.id);
+				awaited.retain(|&(id, node, call)| {
+					let gone = id == live.id;
+					if gone {
+						orphans.push((node, call));
+					}
+					!gone
+				});
+			}
+			kept
+		});
+		let mut placing = false;
+		for at in 0..doc.web_slots().len() {
+			let node = doc.web_slots()[at].node;
+			let requests = doc.take_web_requests(node);
+			let slot = &doc.web_slots()[at];
+			match self.live.iter_mut().find(|l| l.node == node) {
+				Some(live) => {
+					if requests.load {
+						host.webview_navigate(live.id, &slot.url);
+					}
+					for nav in requests.navs {
+						host.webview_go(live.id, convert::host_web_nav(nav));
+					}
+					if slot.hidden && live.shown && !host.webviews_in_step() {
+						host.set_webview_visible(live.id, false);
+						live.shown = false;
+					}
+					if let Some(focus) = requests.focus {
+						host.focus_webview(live.id, focus);
+					}
+					if requests.snapshot {
+						host.webview_snapshot(live.id);
+					}
+				},
+				// Until it has an address the element shows what the
+				// document draws there.
+				None if slot.url.is_empty() => {},
+				None => {
+					let rect = place(doc, node).unwrap_or_default();
+					let slot = &doc.web_slots()[at];
+					let id = host.create_webview(&slot.url, host_rect(rect), slot.profile.as_deref());
+					host.set_webview_visible(id, false);
+					self.opened.push(node);
+					// It loads fresh (history commands were for no page), with
+					// the focus asked for before it existed.
+					if slot.focused {
+						host.focus_webview(id, true);
+					}
+					if requests.snapshot {
+						host.webview_snapshot(id);
+					}
+					let look = WebLook {
+						rect,
+						size: [rect[2], rect[3]],
+						transform: None,
+						zoom: 1.0,
+						radius: [0.0; 4],
+						clip: None,
+						alpha: 1.0,
+						interactive: true,
+						wheel: true,
+						scrollbars: true,
+						holes: Vec::new(),
+					};
+					self.live.push(Live {
+						node,
+						id,
+						shown: false,
+						next: look.clone(),
+						look,
+						show: false,
+						frozen: false,
+						freeze: false,
+						stand_in: None,
+					});
+					placing = true;
+				},
+			}
+		}
+		placing
+	}
+
+	/// Works out how every view should show this frame from `doc`'s paint
+	/// order and computed style (call after the frame's paint, so its order
+	/// serves); returns whether anything differs from what was pushed
+	/// ([`Self::push`] then hands it over). Allocates nothing while nothing
+	/// changed. `caps`: whether the host can show a web view transformed
+	/// and translucent; a page it cannot show as the element shows is a
+	/// still instead (refreshed every [`STAND_IN_REFRESH_MS`] from `now`,
+	/// document ms).
+	pub fn stage(&mut self, doc: &mut Document, caps: Caps, now: f64) -> bool {
+		self.frame += 1;
+		if self.live.is_empty() {
+			return false;
+		}
+		doc.web_layers(&mut self.layers, &mut self.holes);
+		let mut changed = false;
+		self.next.clear();
+		for layer in &self.layers {
+			let Some(live) = self.live.iter_mut().find(|l| l.node == layer.node) else {
+				continue;
+			};
+			let holes = &self.holes[layer.holes.clone()];
+			let unshowable = (!caps.transforms && layer.transform.is_some())
+				|| (!caps.alpha && layer.alpha < 1.0 && !layer.frozen);
+			let stand_in = unshowable && layer.rect.is_some();
+			if stand_in != live.stand_in.is_some() {
+				live.stand_in = stand_in.then_some(now);
+				doc.set_web_stand_in(live.node, stand_in);
+			}
+			if let Some(due) = live.stand_in
+				&& now >= due
+			{
+				doc.web_snapshot(live.node);
+				live.stand_in = Some(now + STAND_IN_REFRESH_MS);
+			}
+			live.show = layer.rect.is_some() && !stand_in;
+			live.freeze = layer.frozen;
+			if let Some(rect) = layer.rect.filter(|_| live.show) {
+				if layer.frozen && live.shown {
+					// Where it was: the still moves instead.
+					live.next.clone_from(&live.look);
+				} else if !live.next.matches(layer, rect, holes) {
+					live.next.assign(layer, rect, holes);
+				}
+				if layer.frozen {
+					// Out of sight but live, so it can still take a snapshot
+					// and shows its current page the moment it thaws.
+					live.next.alpha = 0.0;
+					live.next.interactive = false;
+					live.next.wheel = false;
+				}
+				self.next.push(live.id);
+			}
+			changed |= live.show != live.shown
+				|| live.freeze != live.frozen
+				|| (live.show && live.next != live.look);
+		}
+		changed || self.next != self.order
+	}
+
+	/// Hands the host what [`Self::stage`] found changed: rectangles, looks,
+	/// visibility, then the stacking order.
+	pub fn push(&mut self, host: &mut Host) {
+		for live in &mut self.live {
+			if live.show {
+				let restyled = !live.shown || live.next.restyled(&live.look);
+				if restyled || live.next.rect != live.look.rect {
+					// Rectangle and look in one call: apart, the host would
+					// lay the page out once at the new rectangle under the
+					// old look (a reflow per pop and dock).
+					let look = restyled.then(|| {
+						host_look(&live.next, &mut self.host);
+						&self.host
+					});
+					host.place_webview(live.id, host_rect(live.next.rect), look);
+				}
+				if !live.shown {
+					host.set_webview_visible(live.id, true);
+				}
+				live.look.clone_from(&live.next);
+			} else if live.shown {
+				host.set_webview_visible(live.id, false);
+			}
+			live.shown = live.show;
+			live.frozen = live.freeze;
+		}
+		if self.next != self.order {
+			host.order_webviews(&self.next);
+			std::mem::swap(&mut self.order, &mut self.next);
+		}
+	}
+
+	/// Records that this frame committed the geometry it pushed, and
+	/// whether it presented inside that commit (`presented`).
+	pub const fn committed(&mut self, presented: bool) {
+		let frame = self.frame;
+		let e = &mut self.evidence;
+		e.commits += 1;
+		e.commit_at = frame;
+		if presented {
+			e.present_at = frame;
+			e.in_step += 1;
+		}
+	}
+
+	/// When the next stand-in still is due (document ms), while a page
+	/// shows as one.
+	pub fn still_due(&self) -> Option<f64> {
+		self.live.iter().filter_map(|l| l.stand_in).reduce(f64::min)
+	}
+
+	/// The transactional geometry evidence so far.
+	#[cfg_attr(
+		target_arch = "wasm32",
+		expect(dead_code, reason = "read by the live control channel, which the web has not")
+	)]
+	pub const fn evidence(&self) -> Evidence {
+		self.evidence
+	}
+
+	/// The element host web view `id` fills.
+	pub fn node(&self, id: WebViewId) -> Option<NodeId> {
+		self.live.iter().find(|l| l.id == id).map(|l| l.node)
+	}
+
+	/// The host web view filling element `node`, while it has one.
+	pub fn id_of(&self, node: NodeId) -> Option<WebViewId> {
+		self.live.iter().find(|l| l.node == node).map(|l| l.id)
+	}
+
+	/// The elements whose native view [`Self::sync`] made since the last
+	/// call, oldest first.
+	pub fn take_opened(&mut self) -> Vec<NodeId> {
+		std::mem::take(&mut self.opened)
+	}
+
+	/// Notes that call `call` on view `id` (element `node`) answers later.
+	pub fn await_answer(&mut self, id: WebViewId, node: NodeId, call: u64) {
+		self.awaited.push((id, node, call));
+	}
+
+	/// Notes that view `id` answered call `call`.
+	pub fn answered(&mut self, id: WebViewId, call: u64) {
+		self.awaited.retain(|&(of, _, awaited)| (of, awaited) != (id, call));
+	}
+
+	/// Takes the calls whose view went unanswered since the last call: the
+	/// element and the call's id, each once.
+	pub fn take_orphans(&mut self) -> Vec<(NodeId, u64)> {
+		std::mem::take(&mut self.orphans)
+	}
+}
+
+/// `look` as the host's, into `out` (its holes' buffer reused).
+fn host_look(look: &WebLook, out: &mut WebViewLook) {
+	let f = f64::from;
+	out.radius = look.radius.map(f);
+	out.size = Size { width: f(look.size[0]), height: f(look.size[1]) };
+	out.transform = look.transform.map(|m| m.map(f));
+	out.zoom = f(look.zoom);
+	out.clip = look.clip.map(host_rect);
+	out.alpha = f(look.alpha);
+	out.interactive = look.interactive;
+	out.wheel = look.wheel;
+	out.scrollbars = look.scrollbars;
+	out.holes.clear();
+	out.holes.extend(
+		look
+			.holes
+			.iter()
+			.map(|h| WebViewHole { rect: host_rect(h.rect), radius: h.radius.map(f) }),
+	);
+}
+
+/// Where element `node`'s web view shows now (`[x, y, w, h]` in viewport CSS
+/// px, through transforms and scrolling), `None` while it cannot: the app
+/// hides it, or the element is detached, undisplayed, invisible or empty.
+pub fn place(doc: &mut Document, node: NodeId) -> Option<[f32; 4]> {
+	let hidden = doc.web_slot(node).is_none_or(|s| s.hidden);
+	if hidden || !doc.is_attached(node) {
+		return None;
+	}
+	let r = doc.rect(node);
+	let style = &doc.node(node).style.computed;
+	let invisible = style.is(Property::Visibility, Keyword::Hidden)
+		|| style.is(Property::Visibility, Keyword::Collapse);
+	(!invisible && r.w > 0.0 && r.h > 0.0).then_some([r.x, r.y, r.w, r.h])
+}
+
+/// `[x, y, w, h]` in CSS px as the host's rectangle (view points).
+fn host_rect([x, y, w, h]: [f32; 4]) -> Rect {
+	Rect { x: f64::from(x), y: f64::from(y), width: f64::from(w), height: f64::from(h) }
+}

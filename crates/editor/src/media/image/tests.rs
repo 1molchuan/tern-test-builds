@@ -1,0 +1,436 @@
+//! The image view mounted headless in a file view: real decoding on the
+//! work pool, real layout, synthetic input.
+
+use std::{
+	sync::Arc,
+	time::{Duration, Instant},
+};
+
+use stencil_color::Rgba8;
+use stencil_image::encode_png;
+use stencil_textbuf::Transaction;
+use stencil_ui::{HasUi, InputEvent, Modifiers, Pointer, ScrollPhase, Ui};
+
+use super::*;
+use crate::{EditorHost, EditorMut, FileAction, FileView, Kind, Mode, SaveRequest, Waker};
+
+/// A host holding one file view.
+struct App {
+	/// The UI.
+	ui:     Ui<Self>,
+	/// The block.
+	view:   Option<FileView>,
+	/// The last image put on the clipboard (size).
+	copied: Option<(u32, u32)>,
+	/// Selection-changed calls.
+	picks:  u32,
+}
+
+impl HasUi for App {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
+impl EditorHost for App {
+	fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
+		Some(EditorMut { ui: &mut self.ui, view: self.view.as_mut()?, doc: None })
+	}
+
+	fn edited(&mut self, _id: u64, _tx: &Transaction) {}
+
+	fn save(&mut self, _id: u64, _req: SaveRequest) {}
+
+	fn mode(&mut self, _id: u64, _mode: Mode) {}
+
+	fn action(&mut self, _id: u64, _action: FileAction) {}
+
+	fn waker(&self) -> Waker {
+		Arc::new(|| {})
+	}
+
+	fn set_font_size(&mut self, _id: u64, _px: u16) {}
+
+	fn selection_changed(&mut self, _id: u64) {
+		self.picks += 1;
+	}
+
+	fn copy_image(&mut self, _id: u64, image: &Bitmap) {
+		self.copied = Some((image.width, image.height));
+	}
+}
+
+/// A mounted image block, 800 × 600 at 2× (the view's stage is smaller:
+/// the toolbar takes its row).
+fn app(kind: Kind, reduced: bool) -> App {
+	let mut ui = Ui::<App>::new();
+	stencil_kit::add_sheets(&mut ui, stencil_kit::SHEETS);
+	for (name, css) in crate::SHEETS {
+		let errors = ui.add_sheet(name, css, 0);
+		assert!(errors.is_empty(), "{name}: {errors:?}");
+	}
+	ui.set_viewport(800.0, 600.0, 2.0);
+	ui.set_reduced_motion(reduced);
+	let body = ui.body();
+	let host = ui.create(stencil_ui::Tag::Div);
+	ui.set_style(host, "position:absolute;left:0;top:0;width:800px;height:600px;display:flex");
+	ui.append(body, host);
+	let mut view = FileView::mount(&mut ui, host, 1, kind, Mode::Image, false, Arc::new(|| {}));
+	view.ensure_image(&mut ui);
+	App { ui, view: Some(view), copied: None, picks: 0 }
+}
+
+impl App {
+	/// The image view.
+	fn image(&mut self) -> &mut ImageView {
+		self.view.as_mut().and_then(FileView::image_mut).expect("mounted")
+	}
+
+	/// Loads `bytes` named `name`.
+	fn load(&mut self, bytes: Vec<u8>, name: &str) {
+		let waker = self.waker();
+		let App { ui, view, .. } = self;
+		view.as_mut().and_then(FileView::image_mut).expect("mounted").load(ui, Arc::from(bytes), name, &waker);
+	}
+
+	/// One frame at `now`: layout, then the view's tick.
+	fn frame(&mut self, now: f64) -> bool {
+		self.ui.update(now);
+		let App { ui, view, .. } = self;
+		let more = view.as_mut().and_then(FileView::image_mut).expect("mounted").tick(ui, now);
+		self.ui.update(now);
+		more
+	}
+
+	/// Frames (with real time for the workers) until `done`, from `now`;
+	/// returns the time reached.
+	fn until(&mut self, mut now: f64, what: &str, mut done: impl FnMut(&mut Self) -> bool) -> f64 {
+		let start = Instant::now();
+		loop {
+			self.frame(now);
+			if done(self) {
+				return now;
+			}
+			assert!(start.elapsed() < Duration::from_secs(20), "timed out waiting for {what}");
+			std::thread::sleep(Duration::from_millis(1));
+			now += 1.0;
+		}
+	}
+
+	/// Sends `event`.
+	fn send(&mut self, event: InputEvent) {
+		Ui::handle_input(self, |a| &mut a.ui, event);
+	}
+
+	/// The stage's top-left in the viewport.
+	fn stage_at(&mut self) -> [f32; 2] {
+		let stage = self.image().stage;
+		let r = self.ui.rect(stage);
+		[r.x, r.y]
+	}
+
+	/// Focuses the image.
+	fn focus(&mut self) {
+		let stage = self.image().stage;
+		self.ui.focus(stage);
+	}
+
+	/// Presses `key` with `mods` on the focused image.
+	fn key(&mut self, key: Key, mods: Modifiers) {
+		self.send(InputEvent::KeyDown { key: key.clone(), mods, repeat: false });
+		self.send(InputEvent::KeyUp { key, mods });
+	}
+}
+
+/// A `w × h` PNG whose pixel (x, y) is `(x, y, 7, 200)`.
+fn png(w: u32, h: u32) -> Vec<u8> {
+	let pixels: Vec<Rgba8> =
+		(0..h).flat_map(|y| (0..w).map(move |x| Rgba8::new(x as u8, y as u8, 7, 200))).collect();
+	let mut out = Vec::new();
+	encode_png(w, h, &pixels, &mut out).expect("encodes");
+	out
+}
+
+/// A `frames`-frame looping GIF of `w × h`, frame `i` filled with palette
+/// index `i % 4`, each shown `delay_cs` hundredths of a second.
+fn gif(w: u16, h: u16, frames: usize, delay_cs: u16) -> Vec<u8> {
+	let mut out = Vec::new();
+	{
+		let palette = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];
+		let mut enc = gif::Encoder::new(&mut out, w, h, &palette).expect("gif");
+		enc.set_repeat(gif::Repeat::Infinite).expect("repeat");
+		for i in 0..frames {
+			let mut frame = gif::Frame::default();
+			frame.width = w;
+			frame.height = h;
+			frame.delay = delay_cs;
+			let fill = (i % 4) as u8;
+			frame.buffer = std::borrow::Cow::Owned(vec![fill; usize::from(w) * usize::from(h)]);
+			enc.write_frame(&frame).expect("frame");
+		}
+	}
+	out
+}
+
+const META: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, meta: true, right_alt: false };
+const SHIFT_META: Modifiers = Modifiers { shift: true, ctrl: false, alt: false, meta: true, right_alt: false };
+const NONE: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, meta: false, right_alt: false };
+
+#[test]
+fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
+	let mut app = app(Kind::Image, false);
+	app.load(png(300, 200), "shot@2x.png");
+	let now = app.until(0.0, "the cover", |a| a.image().timings().visible_ms.is_some());
+	let facts = app.image().facts();
+	assert_eq!((facts.width, facts.height, facts.format), (300, 200, "PNG"));
+	assert_eq!(facts.kind(), "PNG · 8-bit RGBA");
+	// @2x: 100% is 150 × 100 points, and a small image fits at 100%.
+	assert_eq!(app.image().intrinsic(), Some((150.0, 100.0)));
+	assert!((facts.zoom - 100.0).abs() < 0.01);
+	let stage = app.image().stage;
+	assert_eq!(app.ui.attr(stage, "aria-label").and_then(|v| v.text()).as_deref(), Some("shot@2x.png, 300 by 200"));
+	// The pointer over image pixel (37, 21) reads its exact straight colour.
+	let origin = app.stage_at();
+	let pose = app.image().camera.as_ref().expect("camera").pose();
+	let at = [origin[0] + pose.origin[0] + 37.25 * pose.k, origin[1] + pose.origin[1] + 21.75 * pose.k];
+	app.send(InputEvent::PointerMove { x: at[0], y: at[1], pointer: Pointer::default(), mods: NONE });
+	assert_eq!(app.image().facts().pointer, Some((37, 21, Rgba8::new(37, 21, 7, 200))));
+	assert_eq!(app.image().facts().readout().as_deref(), Some("37, 21  #251507C8"));
+	assert!(app.picks > 0);
+	// ⌘+ steps to 150% about the centre; ⌘0 fits again; ⌘C copies.
+	app.focus();
+	app.key(Key::Char('='), META);
+	let now = app.until(now, "the zoom flight", |a| !a.image().camera.as_ref().is_some_and(Camera::moving));
+	assert!((app.image().facts().zoom - 150.0).abs() < 0.01);
+	app.key(Key::Char('0'), META);
+	app.until(now, "the fit flight", |a| !a.image().camera.as_ref().is_some_and(Camera::moving));
+	assert!(app.image().camera.as_ref().is_some_and(Camera::is_fit));
+	app.key(Key::Char('c'), META);
+	assert_eq!(app.copied, Some((300, 200)));
+	app.key(Key::Char('c'), SHIFT_META);
+	assert_eq!(app.ui.input.copied.as_deref(), Some("#251507C8"));
+}
+
+#[test]
+fn a_gif_plays_within_the_ring_and_steps_frames() {
+	let mut app = app(Kind::Image, false);
+	app.load(gif(16, 16, 30, 2), "spin.gif");
+	let mut now = app.until(0.0, "the first frame", |a| a.image().timings().visible_ms.is_some());
+	assert_eq!(app.image().facts().frame, Some((1, 30)));
+	// It plays (20 ms a frame) and never holds more than the ring.
+	let mut seen = std::collections::BTreeSet::new();
+	let start = Instant::now();
+	while seen.len() < 30 {
+		now = app.until(now, "a frame", |_| true) + 4.0;
+		assert!(app.image().resident_frames() <= crate::limits::IMAGE_RING);
+		if let Some((i, _)) = app.image().facts().frame {
+			seen.insert(i);
+		}
+		assert!(start.elapsed() < Duration::from_secs(20), "played {seen:?}");
+		std::thread::sleep(Duration::from_millis(1));
+	}
+	// Space pauses; → and ← step, ← across the loop's start too.
+	app.focus();
+	app.key(Key::Space, NONE);
+	app.frame(now);
+	let Content::Anim(p) = &app.image().content else { panic!("an animation") };
+	assert!(!p.playing);
+	let first = app.image().facts().frame.map(|f| f.0).expect("frame");
+	app.key(Key::Right, NONE);
+	now = app.until(now, "the next frame", |a| a.image().facts().frame.map(|f| f.0) == Some(first % 30 + 1));
+	for _ in 0..(first % 30 + 1) {
+		app.key(Key::Left, NONE);
+		let want = app.image().facts().frame.map(|f| if f.0 == 1 { 30 } else { f.0 - 1 });
+		now = app.until(now, "the previous frame", |a| a.image().facts().frame.map(|f| f.0) == want);
+	}
+	assert_eq!(app.image().facts().frame, Some((30, 30)));
+	assert!(app.image().resident_frames() <= crate::limits::IMAGE_RING);
+}
+
+#[test]
+fn reduced_motion_starts_an_animation_paused_on_its_first_frame() {
+	let mut app = app(Kind::Image, true);
+	app.load(gif(8, 8, 5, 2), "a.gif");
+	let now = app.until(0.0, "the first frame", |a| a.image().timings().visible_ms.is_some());
+	app.until(now, "a while", |_| true);
+	let now = now + 500.0;
+	app.frame(now);
+	assert_eq!(app.image().facts().frame, Some((1, 5)));
+	let root = app.image().root;
+	assert!(app.ui.has_class(root, "paused"));
+}
+
+#[test]
+fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
+	let mut app = app(Kind::Vector, false);
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><rect width="100" height="50" fill="#ff0000"/></svg>"##;
+	app.load(svg.as_bytes().to_vec(), "logo.svg");
+	let now = app.until(0.0, "the cover raster", |a| a.image().timings().visible_ms.is_some());
+	let facts = app.image().facts();
+	assert_eq!((facts.width, facts.height, facts.format), (100, 50, "SVG"));
+	assert_eq!(app.image().intrinsic(), Some((100.0, 50.0)));
+	let waker = app.waker();
+	let edited = svg.replace("width=\"100\" height=\"50\"><rect", "width=\"200\" height=\"100\"><rect");
+	{
+		let App { ui, view, .. } = &mut app;
+		view.as_mut().and_then(FileView::image_mut).expect("image").set_svg_source(ui, &edited, &waker);
+	}
+	// Not before the typing pause.
+	app.frame(now + 100.0);
+	assert_eq!(app.image().facts().width, 100);
+	let now = app.until(now + 160.0, "the re-render", |a| a.image().facts().width == 200);
+	{
+		let App { ui, view, .. } = &mut app;
+		view.as_mut().and_then(FileView::image_mut).expect("image").set_svg_source(ui, "<svg", &waker);
+	}
+	let err = app.image().err;
+	app.until(now + 160.0, "the error chip", |a| a.ui.has_class(err, "on"));
+	assert_eq!(app.image().facts().width, 200);
+	assert!(app.image().failure().is_none());
+}
+
+#[test]
+fn undecodable_bytes_fail_with_the_unsupported_card() {
+	let mut app = app(Kind::Image, false);
+	let mut bytes = png(4, 4);
+	bytes.truncate(40);
+	app.load(bytes, "broken.png");
+	app.until(0.0, "the failure", |a| a.image().failure().is_some());
+	assert_eq!(app.image().failure().map(|f| f.kind), Some(FailureKind::Unsupported));
+}
+
+#[test]
+fn an_external_file_loads_scoped_and_falls_back_to_the_card() {
+	let mut app = app(Kind::External, false);
+	let page = {
+		let App { ui, view, .. } = &mut app;
+		let ext = view.as_mut().expect("view").ensure_external(ui);
+		ext.show(ui, Some(std::path::Path::new("/tmp/Q3 report.pdf")), "Q3 report.pdf", "");
+		ext.page()
+	};
+	assert_eq!(app.ui.web_slot(page).map(|s| s.url.as_str()), Some("file:///tmp/Q3%20report.pdf"));
+	// The engine cannot open it (Linux has no web views): unavailable, the
+	// web view gone.
+	Ui::web_event(&mut app, |a| &mut a.ui, page, stencil_ui::WebEvent::Failed(String::from("web views are not supported")));
+	let ext = app.view.as_mut().and_then(FileView::external_mut).expect("external");
+	assert_eq!(ext.unavailable(), Some("web views are not supported"));
+	assert!(ext.take_changed());
+	assert!(app.ui.web_slot(page).is_none());
+}
+
+#[test]
+fn density_follows_the_name_then_png_phys() {
+	let info = |format, density| Info {
+		format,
+		width: 10,
+		height: 10,
+		depth: 8,
+		color: stencil_image::ColorType::Rgba,
+		density,
+		frames: 1,
+		duration_ms: 0,
+		plays: 1,
+		icc: None,
+		orientation: stencil_image::Orientation::Normal,
+		exif: Vec::new(),
+	};
+	assert_eq!(density("icon@2x.png", &info(Format::Png, None)), 2.0);
+	assert_eq!(density("icon@3x.png", &info(Format::Png, Some(72.0))), 3.0);
+	assert_eq!(density("shot.png", &info(Format::Png, Some(144.0))), 2.0);
+	assert_eq!(density("shot.png", &info(Format::Png, Some(143.99))), 2.0);
+	// 96 dpi is not a multiple of 72; a JPEG's 300 dpi is print metadata.
+	assert_eq!(density("shot.png", &info(Format::Png, Some(96.0))), 1.0);
+	assert_eq!(density("photo.jpg", &info(Format::Jpeg, Some(144.0))), 1.0);
+	assert_eq!(density("mail@home.png", &info(Format::Png, None)), 1.0);
+}
+
+/// `STENCIL_IMAGE_PERF=/path/to/24mp.jpg cango test -p stencil-editor
+/// --release -- --ignored --nocapture perf`: thumbnail, preview, decode,
+/// pyramid and first visible times of a real JPEG (several, `:`-separated),
+/// and the UI time per shown frame of a 500-frame GIF.
+#[test]
+#[ignore = "perf measurement, run in release with STENCIL_IMAGE_PERF"]
+fn perf() {
+	for path in std::env::var("STENCIL_IMAGE_PERF").iter().flat_map(|p| p.split(':')) {
+		let bytes = std::fs::read(path).expect("the JPEG");
+		let mut app = app(Kind::Image, false);
+		let clock = Instant::now();
+		let ms = |c: Instant| c.elapsed().as_secs_f64() * 1000.0;
+		app.load(bytes, "photo.jpg");
+		loop {
+			let now = ms(clock);
+			app.frame(now);
+			let t = app.image().timings();
+			if t.pyramid_ms.is_some() && t.visible_ms.is_some() && t.sharp_ms.is_some() {
+				break;
+			}
+			std::thread::sleep(Duration::from_micros(500));
+		}
+		let t = app.image().timings();
+		let facts = app.image().facts();
+		let at = |v: Option<f64>| v.map_or_else(|| "-".to_owned(), |v| format!("{v:.1} ms"));
+		println!(
+			"{path} {}×{}: EXIF thumbnail on screen {}, fitted preview on screen {} (reduced decode {}), \
+			 needed level everywhere {}, full decode {} (worker), pyramid {}, GPU {} MB",
+			facts.width,
+			facts.height,
+			at(t.placeholder_ms),
+			at(t.visible_ms),
+			at(t.preview_ms),
+			at(t.sharp_ms),
+			at(t.decode_ms),
+			at(t.pyramid_ms),
+			app.image().gpu_bytes() >> 20
+		);
+		// Pan/zoom frames at 100%: the UI cost of one camera frame.
+		app.key(Key::Char('f'), NONE);
+		let mut worst = 0.0f64;
+		let mut total = 0.0;
+		for i in 0..240 {
+			let now = ms(clock);
+			app.send(InputEvent::Wheel {
+				x: 400.0,
+				y: 300.0,
+				dx: if i % 2 == 0 { 30.0 } else { -30.0 },
+				dy: 12.0,
+				precise: true,
+				phase: ScrollPhase::Changed,
+				momentum: ScrollPhase::None,
+				mods: NONE,
+			});
+			let at = Instant::now();
+			app.frame(now);
+			let t = ms(at);
+			worst = worst.max(t);
+			total += t;
+			std::thread::sleep(Duration::from_micros(2000));
+		}
+		println!("pan at 100%: tick+layout {:.3} ms mean, {worst:.3} ms worst", total / 240.0);
+	}
+	let mut app = app(Kind::Image, false);
+	app.load(gif(480, 270, 500, 2), "long.gif");
+	let mut now = app.until(0.0, "the first frame", |a| a.image().timings().visible_ms.is_some());
+	let (mut shown, mut worst, mut total, mut max_ring) = (0, 0.0f64, 0.0, 0);
+	let mut last = app.image().facts().frame;
+	while shown < 300 {
+		now += 5.0;
+		let at = Instant::now();
+		let App { ui, view, .. } = &mut app;
+		view.as_mut().and_then(FileView::image_mut).expect("image").tick(ui, now);
+		let t = at.elapsed().as_secs_f64() * 1000.0;
+		let frame = app.image().facts().frame;
+		if frame != last {
+			shown += 1;
+			worst = worst.max(t);
+			total += t;
+			last = frame;
+		}
+		max_ring = max_ring.max(app.image().resident_frames());
+		std::thread::sleep(Duration::from_millis(1));
+	}
+	println!(
+		"GIF 480×270 × 500: UI per shown frame {:.3} ms mean, {worst:.3} ms worst; at most {max_ring} frames resident",
+		total / f64::from(shown)
+	);
+	assert!(max_ring <= crate::limits::IMAGE_RING);
+}

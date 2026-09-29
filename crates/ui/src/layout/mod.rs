@@ -25,9 +25,32 @@
 //!   (content plus padding) of the padding box.
 //!
 //! Relayout happens only when [`LayoutState::dirty`] is set; nodes flagged
-//! [`crate::Dirty::LAYOUT`] rebuild their converted style and structure and
-//! clear the Taffy caches along their ancestor chain, so clean subtrees are
-//! answered from cache.
+//! [`crate::Dirty::LAYOUT`] (found through
+//! [`crate::Dirty::LAYOUT_DESCENDANT`]) rebuild their converted style and
+//! structure and clear the Taffy caches along their ancestor chain, so clean
+//! subtrees are answered from cache. Output is written only below boxes
+//! whose structure was rebuilt or inside which a layout was written this
+//! pass; a clean subtree keeps its [`NodeLayout`]s, so an edit costs its
+//! ancestor chain and its own subtree, whatever the document's size
+//! ([`crate::FlushTimes`] counts the boxes). Nothing is flagged above a
+//! `display: none` ancestor ([`Document::mark_layout`]).
+//!
+//! The chain stops at a relayout boundary that was not restyled itself: a
+//! box whose ancestors never read its layout (`display: none`, or laid out
+//! after the flow: `position: fixed`, or absolute against a containing
+//! block further up), or an absolutely positioned child of a block, flex or
+//! grid container whose border-box size comes from its style alone
+//! (definite `width`/`height` or both insets of an axis). After the root
+//! pass, the latter's last layout request is repeated from its stored input;
+//! when its size or its scrollable overflow as its parent sees it changes,
+//! the chain above it is invalidated up to the next boundary (or the root)
+//! and laid out in turn, so the result matches a full relayout. A restyled
+//! box stays such a boundary when its restyle changed only what its parent
+//! places it by (px start insets over `auto` end insets: it is moved in
+//! place) or its padding and borders inside an unchanged `border-box`; a
+//! move counts as changed unless the box stays inside its parent's padding
+//! box. Flex and grid items cache their sizes without margin-collapsing
+//! metadata, which those containers never read.
 
 mod convert;
 mod inline;

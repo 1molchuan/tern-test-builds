@@ -1,0 +1,32 @@
+[package]
+name = "stencil-files"
+description = "UI-free file tree engine: arena model and incremental flattening, natural sort, directory listing without stats, gitignore via stencil-vcs, git-status deltas, a path index and matcher, file operations with undo records, and the worker that runs them locally or inside a daemon."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+memchr.workspace = true
+rustc-hash.workspace = true
+# `Trashed` in undo records (plain data on every target).
+stencil-platform.workspace = true
+# Status summaries in events (plain data on every target; repositories on
+# native only).
+stencil-vcs.workspace = true
+
+# A browser has no filesystem: only the model, sort, matcher and protocol
+# types build for wasm32.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+libc.workspace = true
+parking_lot.workspace = true
+
+# No-replace renames (`MoveFileExW`) for file operations.
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

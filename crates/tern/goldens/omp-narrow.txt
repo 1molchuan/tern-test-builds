@@ -1,0 +1,5 @@
+# A narrow pane: the status line keeps its highest-priority segments and drops the rest.
+size 700 820
+ready
+surface-play "goldens/fixtures/omp-narrow.jsonl" until 11
+shot omp-narrow

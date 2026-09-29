@@ -1,0 +1,1276 @@
+//! File blocks: panes showing a file beside the terminals.
+//!
+//! The session keeps each file block's [`FileBlock`]: which file
+//! ([`FileRef`]: host and path), its kind and mode, whether it is a preview
+//! (replaced by the next preview open) or dirty, where its view stood, and
+//! the files it showed before (its back and forward history). The text
+//! itself lives with the window ([`crate::view::file`]) and the file hub
+//! of the host that owns the file ([`crate::files`]); the published
+//! structure carries only the path and the view ([`SavedFile`]), which
+//! restores the block after a restart and in every attached window.
+//!
+//! [`Session::open_file`] is the one open policy every entry point goes
+//! through ([`Where`]): a file already shown is focused, not opened twice;
+//! a tab reuses its preview block, then its most recently focused clean
+//! file block, before it splits, so browsing doesn't fill a tab with
+//! splits; a dirty block is never replaced.
+//!
+//! A **note** ([`Session::new_note`]) is a file block on `note:<id>`
+//! ([`FileRef::note`]): Markdown the user never names, which the host's
+//! hub keeps in its state directory and saves by itself. It opens
+//! rendered, is never taken over by another open, and is called by its
+//! first heading or line ([`note_title`]).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use stencil_editor::{Kind, Mode};
+
+use super::{
+	Body, Pane, Session,
+	hosts::{self, HostId},
+};
+use crate::{
+	files::wire::{NOTE_PREFIX, note_id},
+	layout::{Axis, Dir},
+};
+
+/// A file on a host: identity is (host, canonical path), canonicalized by
+/// the host's file hub.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FileRef {
+	/// The machine the file is on.
+	pub host: HostId,
+	/// Its path there (absolute).
+	pub path: PathBuf,
+}
+
+impl FileRef {
+	/// `path` on this machine.
+	pub fn local(path: impl Into<PathBuf>) -> Self {
+		Self { host: hosts::LOCAL, path: path.into() }
+	}
+
+	/// The file's name (the path itself when it has none).
+	pub fn name(&self) -> &str {
+		self
+			.path
+			.file_name()
+			.and_then(|n| n.to_str())
+			.or_else(|| self.path.to_str())
+			.unwrap_or_default()
+	}
+
+	/// The directory holding the file (none for a note).
+	pub fn dir(&self) -> PathBuf {
+		self.path
+			.parent()
+			.map_or_else(|| self.path.clone(), Path::to_path_buf)
+	}
+
+	/// Note `id` on `host`: `note:<id>`.
+	pub fn note(host: HostId, id: &str) -> Self {
+		Self { host, path: PathBuf::from(format!("{NOTE_PREFIX}{id}")) }
+	}
+
+	/// Whether it names a note rather than a file.
+	pub fn is_note(&self) -> bool {
+		self.path.to_str().is_some_and(|p| note_id(p).is_some())
+	}
+}
+
+/// Whether `n` is zero (serde: left out).
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")]
+const fn is_zero(n: &u32) -> bool {
+	*n == 0
+}
+
+/// Whether `y` is zero (serde: left out).
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")]
+fn is_origin(y: &f32) -> bool {
+	*y == 0.0
+}
+
+/// What a note is called before it has a first line.
+pub const UNTITLED_NOTE: &str = "Untitled note";
+
+/// Longest note title (characters).
+const TITLE_MAX: usize = 80;
+
+/// How many non-empty lines a note's title looks through for a heading.
+const TITLE_LINES: usize = 64;
+
+/// A note's title from its lines: its first ATX heading among the first
+/// few non-empty lines, else its first non-empty line, with the Markdown
+/// markers (heading, list, quote and task markers, emphasis, code, links)
+/// taken out; `None` for a note without words.
+pub fn note_title(lines: impl IntoIterator<Item = impl AsRef<str>>) -> Option<String> {
+	let mut first: Option<String> = None;
+	let mut seen = 0;
+	for line in lines {
+		let line = line.as_ref();
+		if line.trim().is_empty() {
+			continue;
+		}
+		seen += 1;
+		if seen > TITLE_LINES {
+			break;
+		}
+		let trimmed = line.trim_start();
+		let heading = trimmed
+			.strip_prefix('#')
+			.map(|rest| rest.trim_start_matches('#'))
+			.filter(|rest| rest.is_empty() || rest.starts_with([' ', '\t']));
+		if let Some(text) = heading.map(plain).filter(|t| !t.is_empty()) {
+			return Some(text);
+		}
+		if first.is_none() {
+			first = Some(plain(strip_block_marker(trimmed))).filter(|t| !t.is_empty());
+		}
+	}
+	first
+}
+
+/// `line` without a leading list, quote or task marker.
+fn strip_block_marker(mut line: &str) -> &str {
+	loop {
+		let before = line;
+		line = line.trim_start();
+		if let Some(rest) = line.strip_prefix('>') {
+			line = rest;
+		} else if let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|m| line.strip_prefix(m)) {
+			line = rest;
+		} else if let Some(dot) = line.find(['.', ')']).filter(|&i| i > 0 && i <= 9)
+			&& line[..dot].bytes().all(|b| b.is_ascii_digit())
+			&& line[dot + 1..].starts_with(' ')
+		{
+			line = &line[dot + 1..];
+		} else if let Some(rest) = ["[ ] ", "[x] ", "[X] "]
+			.iter()
+			.find_map(|m| line.strip_prefix(m))
+		{
+			line = rest;
+		}
+		if line == before {
+			return line;
+		}
+	}
+}
+
+/// `text` as words: inline Markdown markers dropped (`*`, `_`, `` ` ``,
+/// `~~`), links and images as their text, closing heading hashes and
+/// surrounding space trimmed, at most [`TITLE_MAX`] characters.
+fn plain(text: &str) -> String {
+	let mut out = String::with_capacity(text.len().min(TITLE_MAX * 4));
+	let mut chars = text.chars().peekable();
+	let mut in_url = false;
+	while let Some(c) = chars.next() {
+		match c {
+			'*' | '_' | '`' | '~' | '[' => {},
+			'!' if chars.peek() == Some(&'[') => {},
+			']' if chars.peek() == Some(&'(') => {
+				chars.next();
+				in_url = true;
+			},
+			']' => {},
+			')' if in_url => in_url = false,
+			_ if in_url => {},
+			c => out.push(c),
+		}
+	}
+	let trimmed = out.trim().trim_end_matches('#').trim_end();
+	let words: String = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+	match words.char_indices().nth(TITLE_MAX) {
+		Some((at, _)) => format!("{}…", words[..at].trim_end()),
+		None => words,
+	}
+}
+
+/// Which block shows a file [`Session::open_file`] opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Where {
+	/// The block already showing it, else the tab's preview block, else
+	/// its most recently focused clean file block, else a split beside the
+	/// focused pane; it takes focus. A file open in another tab is revealed
+	/// there.
+	Default,
+	/// As [`Where::Default`] within the tab, but focus stays with the
+	/// caller and the block used becomes the tab's preview block.
+	Preview,
+	/// A new split beside the focused pane.
+	Beside,
+	/// A new split below the focused pane.
+	Below,
+	/// A new split on side `dir` of pane `id` (the leaf a PiP floats
+	/// over), in that pane's tab: a file dropped on a pane's edge.
+	Split(u64, Dir),
+	/// A new tab.
+	Tab,
+	/// Block `id` shows it (when it is clean or a preview; a dirty block is
+	/// split instead).
+	Replace(u64),
+}
+
+/// What to open, where, and where to put the caret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Open {
+	/// The file.
+	pub file: FileRef,
+	/// The line to show (1-based).
+	pub line: Option<u32>,
+	/// The column on that line (1-based, in characters).
+	pub col:  Option<u32>,
+	/// Which block shows it.
+	pub how:  Where,
+}
+
+impl Open {
+	/// `file` in the default place, with no caret target.
+	pub const fn new(file: FileRef, how: Where) -> Self {
+		Self { file, line: None, col: None, how }
+	}
+}
+
+/// Where a file block's view stood (persisted, restored when the block
+/// shows its text again: a reopen, a restart, a note's Undo). Positions
+/// are lines and character columns, so they survive the file changing
+/// elsewhere better than byte offsets.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ViewState {
+	/// Caret line (0-based).
+	pub line:    u32,
+	/// Caret column (0-based, characters).
+	pub col:     u32,
+	/// The selection's other end (line, column) when it is not a caret.
+	pub sel:     Option<(u32, u32)>,
+	/// The scroll anchor's line (0-based): the caret when it was on
+	/// screen, else the first line or block on screen.
+	pub top:     u32,
+	/// The scroll anchor's column (characters).
+	pub top_col: u32,
+	/// The scroll anchor's distance below the viewport's top, px.
+	pub dy:      f32,
+	/// Image zoom (`None`: fit).
+	pub zoom:    Option<f32>,
+}
+
+/// A file block's state in the session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileBlock {
+	/// The file shown.
+	pub file:       FileRef,
+	/// What it is, from its extension until its first bytes say.
+	pub kind:       Kind,
+	/// How it is shown.
+	pub mode:       Mode,
+	/// The text differs from the file on disk.
+	pub dirty:      bool,
+	/// A preview: the next preview open replaces it; an edit pins it.
+	pub preview:    bool,
+	/// Its unsaved text was restored after a quit (hot exit).
+	pub restored:   bool,
+	/// Where the view stood.
+	pub view:       ViewState,
+	/// A caret target the view applies once (line and column, 0-based).
+	pub goto:       Option<(u32, u32)>,
+	/// Files it showed before, oldest first (toolbar ‹).
+	pub back:       Vec<FileRef>,
+	/// Files it went back from, nearest first (toolbar ›).
+	pub forward:    Vec<FileRef>,
+	/// When it last had focus ([`Session::note_file_focus`]'s clock).
+	pub focused_at: u64,
+	/// Bumped whenever it starts showing another file, so views reload.
+	pub epoch:      u64,
+	/// A note's title ([`note_title`]; `None`: no words yet).
+	pub title:      Option<String>,
+}
+
+/// A file block as the published structure keeps it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedFile {
+	/// The file's path on the block's host.
+	pub path:    String,
+	/// The mode's name ([`Mode::name`]).
+	pub mode:    String,
+	/// Caret line (0-based).
+	#[serde(default)]
+	pub line:    u32,
+	/// Caret column (0-based).
+	#[serde(default)]
+	pub col:     u32,
+	/// The scroll anchor's line.
+	#[serde(default)]
+	pub top:     u32,
+	/// The scroll anchor's column.
+	#[serde(default, skip_serializing_if = "is_zero")]
+	pub top_col: u32,
+	/// The scroll anchor's distance below the viewport's top, px.
+	#[serde(default, skip_serializing_if = "is_origin")]
+	pub dy:      f32,
+	/// The selection's other end (line, column) when it is not a caret.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub sel:     Option<[u32; 2]>,
+	/// Image zoom (`None`: fit).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub zoom:    Option<f32>,
+	/// It is its tab's preview block.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub preview: bool,
+	/// A note's title, so every window names it before its text loads.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub title:   Option<String>,
+	/// Its text differs from the file (what `tern open --wait` tells a
+	/// discard from a save by).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub dirty:   bool,
+	/// A caret target (line and column, 0-based) every window adopting the
+	/// structure moves to once (`tern open FILE:LINE:COL`); windows never
+	/// publish one.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub goto:    Option<(u32, u32)>,
+}
+
+impl FileBlock {
+	/// A block showing `file` (`rendered`: Markdown opens rendered; a note
+	/// always does).
+	pub fn new(file: FileRef, rendered: bool) -> Self {
+		let (kind, mode) = kind_of(&file, rendered);
+		Self {
+			file,
+			kind,
+			mode,
+			dirty: false,
+			preview: false,
+			restored: false,
+			view: ViewState::default(),
+			goto: None,
+			back: Vec::new(),
+			forward: Vec::new(),
+			focused_at: 0,
+			epoch: 0,
+			title: None,
+		}
+	}
+
+	/// Whether it shows a note.
+	pub fn is_note(&self) -> bool {
+		self.file.is_note()
+	}
+
+	/// What the block is called: a note's title (or [`UNTITLED_NOTE`]),
+	/// else the file's name.
+	pub fn name(&self) -> &str {
+		if self.is_note() {
+			self.title.as_deref().unwrap_or(UNTITLED_NOTE)
+		} else {
+			self.file.name()
+		}
+	}
+
+	/// What the published structure keeps of it.
+	pub fn saved(&self) -> SavedFile {
+		SavedFile {
+			path:    self.file.path.to_string_lossy().into_owned(),
+			mode:    self.mode.name().to_owned(),
+			line:    self.view.line,
+			col:     self.view.col,
+			top:     self.view.top,
+			top_col: self.view.top_col,
+			dy:      self.view.dy,
+			sel:     self.view.sel.map(|(l, c)| [l, c]),
+			zoom:    self.view.zoom,
+			preview: self.preview,
+			title:   self.title.clone().filter(|_| self.is_note()),
+			dirty:   self.dirty,
+			goto:    None,
+		}
+	}
+
+	/// The block a published structure describes, on host `host`.
+	pub fn restore(host: HostId, saved: &SavedFile) -> Self {
+		let file = FileRef { host, path: PathBuf::from(&saved.path) };
+		let mut block = Self::new(file, true);
+		block.apply(saved);
+		block
+	}
+
+	/// Follows another window's change to the block: another file, mode or
+	/// preview state, or a script's caret target (its own view position
+	/// stays its own).
+	pub fn follow(&mut self, host: HostId, saved: &SavedFile) {
+		let file = FileRef { host, path: PathBuf::from(&saved.path) };
+		if file != self.file {
+			self.show(file, true);
+			self.apply(saved);
+		} else {
+			if saved.goto.is_some() {
+				self.goto = saved.goto;
+			}
+			if let Some(mode) = Mode::parse(&saved.mode).filter(|&m| self.allows(m)) {
+				self.mode = mode;
+			}
+			self.preview = saved.preview;
+			if self.is_note() && saved.title.is_some() {
+				self.title.clone_from(&saved.title);
+			}
+		}
+	}
+
+	/// Takes a saved block's mode, view, preview state, note title and
+	/// caret target.
+	fn apply(&mut self, saved: &SavedFile) {
+		if saved.goto.is_some() {
+			self.goto = saved.goto;
+		}
+		if self.is_note() && saved.title.is_some() {
+			self.title.clone_from(&saved.title);
+		}
+		if let Some(mode) = Mode::parse(&saved.mode).filter(|&m| self.allows(m)) {
+			self.mode = mode;
+		}
+		self.view = ViewState {
+			line:    saved.line,
+			col:     saved.col,
+			sel:     saved.sel.map(|[l, c]| (l, c)),
+			top:     saved.top,
+			top_col: saved.top_col,
+			dy:      saved.dy,
+			zoom:    saved.zoom,
+		};
+		self.preview = saved.preview;
+	}
+
+	/// Whether the block's kind can be shown in `mode`.
+	pub fn allows(&self, mode: Mode) -> bool {
+		self.kind.modes(true).contains(&mode)
+	}
+
+	/// Starts showing `file` (the current one goes on the back history
+	/// unless `forget`); the view reloads.
+	fn show(&mut self, file: FileRef, rendered: bool) {
+		let old = std::mem::replace(&mut self.file, file);
+		if old != self.file {
+			self.back.push(old);
+			self.forward.clear();
+		}
+		self.reset(rendered);
+	}
+
+	/// Resets what the block knew of its previous file.
+	fn reset(&mut self, rendered: bool) {
+		(self.kind, self.mode) = kind_of(&self.file, rendered);
+		self.title = None;
+		self.dirty = false;
+		self.restored = false;
+		self.view = ViewState::default();
+		self.goto = None;
+		self.epoch += 1;
+	}
+
+	/// Whether another file may take its place: it is clean (a preview's
+	/// first edit pins it, so a dirty preview is pinned) and not a note
+	/// (a note is its own place).
+	pub fn replaceable(&self) -> bool {
+		!self.dirty && !self.is_note()
+	}
+
+	/// What its file is to the eye: a note, or the file's type from its
+	/// settled kind and its name (tabs, rows and headers show its icon).
+	pub fn glyph(&self) -> FileGlyph {
+		if self.is_note() {
+			return FileGlyph::Note;
+		}
+		let ext = self
+			.file
+			.path
+			.extension()
+			.and_then(|e| e.to_str())
+			.map(str::to_ascii_lowercase);
+		let ext = ext.as_deref().unwrap_or("");
+		match self.kind {
+			Kind::Markdown => FileGlyph::Markdown,
+			Kind::Image => FileGlyph::Image,
+			Kind::Vector => FileGlyph::Vector,
+			Kind::Hex => FileGlyph::Binary,
+			Kind::External => match ext {
+				"pdf" => FileGlyph::Pdf,
+				"mp3" | "m4a" | "wav" | "aac" | "flac" | "ogg" | "oga" | "opus" => FileGlyph::Audio,
+				_ => FileGlyph::Video,
+			},
+			Kind::Unsupported | Kind::Code => {
+				use stencil_files::kind::FileKind;
+				match FileKind::of(self.file.name().as_bytes(), false, false) {
+					FileKind::Code => match ext {
+						"py" | "pyi" | "pyw" => FileGlyph::Python,
+						"go" => FileGlyph::Go,
+						"js" | "mjs" | "cjs" | "jsx" => FileGlyph::Node,
+						_ => FileGlyph::Code,
+					},
+					FileKind::Markdown => FileGlyph::Markdown,
+					FileKind::Data => FileGlyph::Data,
+					FileKind::Lock => FileGlyph::Lock,
+					FileKind::Image => FileGlyph::Image,
+					FileKind::Archive => FileGlyph::Archive,
+					FileKind::Script => FileGlyph::Script,
+					FileKind::Docker => FileGlyph::Docker,
+					FileKind::Build => FileGlyph::Build,
+					FileKind::Node => FileGlyph::Node,
+					FileKind::Git => FileGlyph::Git,
+					FileKind::Text => FileGlyph::Text,
+					FileKind::Folder | FileKind::Other if self.kind == Kind::Code => FileGlyph::Text,
+					FileKind::Folder | FileKind::Other => FileGlyph::Other,
+				}
+			},
+		}
+	}
+}
+
+/// What a file block shows, as its icon says it ([`FileBlock::glyph`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FileGlyph {
+	/// A note (New Note).
+	Note,
+	/// Markdown.
+	Markdown,
+	/// A raster image.
+	Image,
+	/// An SVG drawing.
+	Vector,
+	/// Source code without a mark of its own.
+	Code,
+	/// Python.
+	Python,
+	/// Go.
+	Go,
+	/// JavaScript, `package.json`.
+	Node,
+	/// A shell script.
+	Script,
+	/// Data or configuration.
+	Data,
+	/// A lock file.
+	Lock,
+	/// A Dockerfile or compose file.
+	Docker,
+	/// A Makefile or justfile.
+	Build,
+	/// Git's own files.
+	Git,
+	/// Plain text.
+	Text,
+	/// An archive.
+	Archive,
+	/// A PDF.
+	Pdf,
+	/// A video.
+	Video,
+	/// Audio.
+	Audio,
+	/// Binary content in hex.
+	Binary,
+	/// A format nothing here shows.
+	Other,
+}
+
+impl FileGlyph {
+	/// Its icon (the file tree's for the same kinds of file).
+	pub const fn icon(self) -> stencil_icons::Icon {
+		use stencil_icons::Icon;
+		match self {
+			Self::Note => Icon::Note,
+			Self::Markdown => Icon::Markdown,
+			Self::Image => Icon::Image,
+			Self::Vector => Icon::Vector,
+			Self::Code | Self::Script => Icon::FileCode,
+			Self::Python => Icon::AppPython,
+			Self::Go => Icon::AppGo,
+			Self::Node => Icon::AppNode,
+			Self::Data => Icon::Braces,
+			Self::Lock => Icon::Lock,
+			Self::Docker => Icon::AppDocker,
+			Self::Build => Icon::AppHammer,
+			Self::Git => Icon::Branch,
+			Self::Text => Icon::Doc,
+			Self::Archive => Icon::Box,
+			Self::Pdf => Icon::FilePdf,
+			Self::Video => Icon::Play,
+			Self::Audio => Icon::Wave,
+			Self::Binary => Icon::Binary,
+			Self::Other => Icon::File,
+		}
+	}
+
+	/// What it is called (tooltips, `state`).
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Note => "Note",
+			Self::Markdown => "Markdown",
+			Self::Image => "Image",
+			Self::Vector => "SVG",
+			Self::Code => "Code",
+			Self::Python => "Python",
+			Self::Go => "Go",
+			Self::Node => "JavaScript",
+			Self::Script => "Script",
+			Self::Data => "Data",
+			Self::Lock => "Lock file",
+			Self::Docker => "Docker",
+			Self::Build => "Build file",
+			Self::Git => "Git",
+			Self::Text => "Text",
+			Self::Archive => "Archive",
+			Self::Pdf => "PDF",
+			Self::Video => "Video",
+			Self::Audio => "Audio",
+			Self::Binary => "Binary",
+			Self::Other => "File",
+		}
+	}
+}
+
+/// What `file` is and how a new block shows it: a note is Markdown,
+/// rendered; a file goes by its name (`rendered`: Markdown opens
+/// rendered).
+fn kind_of(file: &FileRef, rendered: bool) -> (Kind, Mode) {
+	if file.is_note() {
+		return (Kind::Markdown, Kind::Markdown.default_mode(true));
+	}
+	let kind = Kind::guess(&file.path);
+	(kind, kind.default_mode(rendered))
+}
+
+/// What [`Session::open_file`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Opened {
+	/// The block showing the file.
+	pub id:    u64,
+	/// The block started showing it now (a new block or another file):
+	/// its view loads the file.
+	pub fresh: bool,
+}
+
+impl Session {
+	/// Opens `open.file` per `open.how` (see [`Where`]); `None` when the
+	/// file's host is not attached.
+	pub fn open_file(&mut self, open: &Open) -> Option<Opened> {
+		let file = &open.file;
+		self.host(file.host)?;
+		// Tabs hold one host's blocks: a file elsewhere opens among that
+		// host's sessions.
+		if file.host != self.current_host() {
+			self.switch_host(file.host);
+		}
+		let rendered = self.settings.files.markdown_rendered;
+		let goto = open.line.map(|l| (l.saturating_sub(1), open.col.unwrap_or(1).saturating_sub(1)));
+		let opened = match open.how {
+			Where::Default | Where::Preview => {
+				let preview = open.how == Where::Preview;
+				if let Some(id) = self.tab_blocks().into_iter().find(|&id| self.shows(id, file)) {
+					if !preview {
+						self.focus(id);
+					}
+					Opened { id, fresh: false }
+				} else if let Some(id) = (!preview)
+					.then(|| self.file_block_ids().into_iter().find(|&id| self.shows(id, file)))
+					.flatten()
+				{
+					// Open in another tab: reveal it there.
+					self.focus(id);
+					Opened { id, fresh: false }
+				} else if let Some(id) = self.reusable(preview) {
+					self.retarget(id, file.clone(), rendered);
+					if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut) {
+						block.preview = preview || block.preview;
+					}
+					if !preview {
+						self.focus(id);
+					}
+					Opened { id, fresh: true }
+				} else {
+					let id = self.add_file_block(file.clone(), rendered, preview);
+					let focus = self.focus_id();
+					self.open_beside(focus, id);
+					if preview && let (Some(back), Some(tab)) = (focus, self.tab_mut()) {
+						tab.focus = back;
+					}
+					Opened { id, fresh: true }
+				}
+			},
+			Where::Beside | Where::Below => {
+				let id = self.add_file_block(file.clone(), rendered, false);
+				let focus = self.focus_id();
+				let axis = if open.how == Where::Below {
+					Axis::Column
+				} else {
+					Axis::Row
+				};
+				self.open_split(focus, id, axis);
+				Opened { id, fresh: true }
+			},
+			Where::Split(target, dir) => {
+				let id = self.add_file_block(file.clone(), rendered, false);
+				self.split_file(target, id, dir);
+				Opened { id, fresh: true }
+			},
+			Where::Tab => {
+				let id = self.add_file_block(file.clone(), rendered, false);
+				self.open_beside(None, id);
+				Opened { id, fresh: true }
+			},
+			Where::Replace(target) => {
+				let clean = self
+					.pane(target)
+					.and_then(Pane::file)
+					.is_some_and(FileBlock::replaceable);
+				if clean {
+					if !self.shows(target, file) {
+						self.retarget(target, file.clone(), rendered);
+					}
+					self.focus(target);
+					Opened { id: target, fresh: true }
+				} else {
+					let id = self.add_file_block(file.clone(), rendered, false);
+					if self.tab_of(target).is_some() {
+						self.focus(target);
+					}
+					let focus = self.focus_id();
+					self.open_beside(focus, id);
+					Opened { id, fresh: true }
+				}
+			},
+		};
+		if let Some(block) = self.pane_mut(opened.id).and_then(Pane::file_mut) {
+			if goto.is_some() {
+				block.goto = goto;
+			}
+		}
+		self.note_file_focus();
+		self.touch();
+		Some(opened)
+	}
+
+	/// The focused, else the most recently focused, file block of the
+	/// active tab: the file the file tree follows.
+	pub fn active_file(&self) -> Option<FileRef> {
+		self.active_file_block()
+			.and_then(|id| self.pane(id))
+			.and_then(Pane::file)
+			.map(|b| b.file.clone())
+	}
+
+	/// The id of [`Self::active_file`]'s block.
+	pub fn active_file_block(&self) -> Option<u64> {
+		let tab = self.tab()?;
+		if self.pane(tab.focus).and_then(Pane::file).is_some() {
+			return Some(tab.focus);
+		}
+		self.tab_blocks()
+			.into_iter()
+			.filter_map(|id| Some((id, self.pane(id)?.file()?.focused_at)))
+			.max_by_key(|&(_, at)| at)
+			.map(|(id, _)| id)
+	}
+
+	/// Every file block showing `file`, in every tab.
+	pub fn blocks_showing(&self, file: &FileRef) -> Vec<u64> {
+		self.panes
+			.iter()
+			.filter(|p| p.file().is_some_and(|b| &b.file == file))
+			.map(|p| p.id)
+			.collect()
+	}
+
+	/// Every file block's id.
+	pub fn file_block_ids(&self) -> Vec<u64> {
+		self.panes
+			.iter()
+			.filter(|p| p.file().is_some())
+			.map(|p| p.id)
+			.collect()
+	}
+
+	/// Stamps the focused pane when it is a file block, so
+	/// [`Self::active_file`] and the reuse rule know which was last used.
+	pub fn note_file_focus(&mut self) {
+		let Some(id) = self.focus_id() else {
+			return;
+		};
+		let latest = self
+			.panes
+			.iter()
+			.filter_map(|p| p.file().map(|b| b.focused_at))
+			.max()
+			.unwrap_or(0);
+		if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut)
+			&& (block.focused_at < latest || block.focused_at == 0)
+		{
+			block.focused_at = latest + 1;
+		}
+	}
+
+	/// Pins preview block `id` (its first edit, a double-click on its
+	/// header or tab, ⏎ from the tree).
+	pub fn pin(&mut self, id: u64) {
+		if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut)
+			&& block.preview
+		{
+			block.preview = false;
+			self.touch();
+		}
+	}
+
+	/// Marks file block `id` dirty or clean (an edit pins a preview).
+	pub fn set_file_dirty(&mut self, id: u64, dirty: bool) {
+		let Some(block) = self.pane_mut(id).and_then(Pane::file_mut) else {
+			return;
+		};
+		if block.dirty == dirty && !(dirty && block.preview) {
+			return;
+		}
+		block.dirty = dirty;
+		if dirty {
+			block.preview = false;
+		}
+		self.touch();
+	}
+
+	/// Shows file block `id` in `mode` (when its kind allows it).
+	pub fn set_file_mode(&mut self, id: u64, mode: Mode) {
+		if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut)
+			&& block.mode != mode
+			&& block.allows(mode)
+		{
+			block.mode = mode;
+			self.touch();
+		}
+	}
+
+	/// Settles file block `id`'s kind from its content ([`Kind::sniff`]);
+	/// a changed kind switches to its default mode.
+	pub fn set_file_kind(&mut self, id: u64, kind: Kind) {
+		let rendered = self.settings.files.markdown_rendered;
+		if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut)
+			&& block.kind != kind
+		{
+			block.kind = kind;
+			if !kind.modes(rendered).contains(&block.mode) {
+				block.mode = kind.default_mode(rendered);
+			}
+			self.touch();
+		}
+	}
+
+	/// Remembers where file block `id`'s view stands; a change is
+	/// published with the structure (the caller debounces).
+	pub fn set_file_view(&mut self, id: u64, view: ViewState) {
+		if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut)
+			&& block.view != view
+		{
+			block.view = view;
+			self.touch();
+		}
+	}
+
+	/// Goes back (`forward`: forward) through file block `id`'s history;
+	/// false when there is nowhere to go or the block is dirty.
+	pub fn file_history(&mut self, id: u64, forward: bool) -> bool {
+		let rendered = self.settings.files.markdown_rendered;
+		let Some(block) = self
+			.pane_mut(id)
+			.and_then(Pane::file_mut)
+			.filter(|b| b.replaceable())
+		else {
+			return false;
+		};
+		let next = if forward { block.forward.pop() } else { block.back.pop() };
+		let Some(next) = next else {
+			return false;
+		};
+		let old = std::mem::replace(&mut block.file, next);
+		if forward {
+			block.back.push(old);
+		} else {
+			block.forward.push(old);
+		}
+		block.reset(rendered);
+		self.touch();
+		true
+	}
+
+	/// A tree rename or move: blocks showing `from` (or a file under it,
+	/// when it was a directory) show the file at its new path, keeping
+	/// their text, dirty state and view.
+	pub fn file_moved(&mut self, from: &FileRef, to: &FileRef) -> Vec<u64> {
+		let mut moved = Vec::new();
+		for pane in &mut self.panes {
+			let id = pane.id;
+			let Some(block) = pane.file_mut().filter(|b| b.file.host == from.host) else {
+				continue;
+			};
+			let path = if block.file.path == from.path {
+				Some(to.path.clone())
+			} else {
+				block
+					.file
+					.path
+					.strip_prefix(&from.path)
+					.ok()
+					.map(|rest| to.path.join(rest))
+			};
+			if let Some(path) = path {
+				block.file = FileRef { host: to.host, path };
+				pane.cwd = block.file.dir();
+				moved.push(id);
+			}
+		}
+		if !moved.is_empty() {
+			self.touch();
+		}
+		moved
+	}
+
+	/// What in-process pane `pane`'s programs get for `tern open` to reach
+	/// this window ([`crate::daemon::open`]): its socket (started with the
+	/// first such pane) and the pane's id. Nothing when the socket cannot
+	/// be made (`tern open` then goes to the daemon).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn open_env(&mut self, pane: u64) -> Vec<(String, String)> {
+		use crate::daemon::open::{Listener, WINDOW_PANE_ENV, WINDOW_SOCKET_ENV};
+		if self.opens.is_none()
+			&& let Some(wake) = self.wake.clone()
+		{
+			self.opens = Listener::start(wake).ok();
+		}
+		self.opens.as_ref().map_or_else(Vec::new, |opens| {
+			vec![
+				(String::from(WINDOW_SOCKET_ENV), opens.socket().to_string_lossy().into_owned()),
+				(String::from(WINDOW_PANE_ENV), pane.to_string()),
+			]
+		})
+	}
+
+	/// The `tern open` requests this window's panes made since the last
+	/// call.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn take_opens(&self) -> Vec<crate::daemon::open::Incoming> {
+		self
+			.opens
+			.as_ref()
+			.map_or_else(Vec::new, crate::daemon::open::Listener::take)
+	}
+
+	/// The daemon client of every attached host, for the file hub links
+	/// (a host without one — this machine without a daemon — is absent).
+	pub fn file_links(&self) -> Vec<(HostId, crate::daemon::client::Client)> {
+		self.hosts
+			.iter()
+			.filter_map(|h| Some((h.id, h.client.clone()?)))
+			.collect()
+	}
+
+	/// The active tab's blocks, in reading order.
+	fn tab_blocks(&self) -> Vec<u64> {
+		self.tab().map(|t| t.root.leaves()).unwrap_or_default()
+	}
+
+	/// Whether pane `id` is a file block showing `file`.
+	fn shows(&self, id: u64, file: &FileRef) -> bool {
+		self.pane(id)
+			.and_then(Pane::file)
+			.is_some_and(|b| &b.file == file)
+	}
+
+	/// The active tab's block a new file may take over: its clean preview
+	/// block, else (unless `preview`) its most recently focused clean file
+	/// block.
+	fn reusable(&self, preview: bool) -> Option<u64> {
+		let blocks: Vec<(u64, &FileBlock)> = self
+			.tab_blocks()
+			.into_iter()
+			.filter_map(|id| Some((id, self.pane(id)?.file()?)))
+			.filter(|(_, b)| b.replaceable())
+			.collect();
+		if let Some(&(id, _)) = blocks.iter().find(|(_, b)| b.preview) {
+			return Some(id);
+		}
+		if preview {
+			return None;
+		}
+		blocks
+			.iter()
+			.max_by_key(|(_, b)| b.focused_at)
+			.map(|&(id, _)| id)
+	}
+
+	/// File block `id` starts showing `file`.
+	fn retarget(&mut self, id: u64, file: FileRef, rendered: bool) {
+		let Some(pane) = self.pane_mut(id) else {
+			return;
+		};
+		pane.cwd = file.dir();
+		if let Body::File(block) = &mut pane.body {
+			block.show(file, rendered);
+		}
+	}
+
+	/// Adds a file block showing `file` on its host (not yet in a tab). A
+	/// note, which has no directory, works in the focused pane's.
+	fn add_file_block(&mut self, file: FileRef, rendered: bool, preview: bool) -> u64 {
+		let id = self.id_on(file.host);
+		let note = file.is_note();
+		let mut block = FileBlock::new(file, rendered);
+		block.preview = preview;
+		let mut pane = Pane::file_block(id, block);
+		if note {
+			pane.cwd = self.start_dir();
+		}
+		self.panes.push(pane);
+		id
+	}
+
+	/// Puts new block `id` on the `dir` side of pane `target` (the leaf a
+	/// PiP floats over), half and half, and focuses it; beside the focused
+	/// pane when `target` is gone.
+	fn split_file(&mut self, target: u64, id: u64, dir: Dir) {
+		let target = self.pip(target).map_or(target, |p| p.owner);
+		let split = self.id_on(hosts::host_of(target));
+		let placed = self
+			.tab_of(target)
+			.is_some_and(|at| self.tabs[at].root.insert(target, id, split, dir));
+		if placed {
+			self.focus(id);
+		} else {
+			let focus = self.focus_id();
+			self.open_beside(focus, id);
+		}
+	}
+
+	/// Opens a new, empty note beside the focused block (on the current
+	/// host) and focuses it; its block id, `None` when the host is not
+	/// attached.
+	pub fn new_note(&mut self) -> Option<u64> {
+		let id = self.new_note_id();
+		let file = FileRef::note(self.current_host(), &id);
+		self.open_file(&Open::new(file, Where::Beside)).map(|o| o.id)
+	}
+
+	/// A fresh note id: 128 random bits in hex (a fixed sequence in
+	/// ephemeral sessions, so headless runs repeat).
+	fn new_note_id(&mut self) -> String {
+		let mut bytes = [0u8; 16];
+		#[cfg(not(target_arch = "wasm32"))]
+		let random = !self.ephemeral && getrandom::fill(&mut bytes).is_ok();
+		#[cfg(target_arch = "wasm32")]
+		let random = false;
+		if !random {
+			// The session's seeded sequence (its clock outside ephemeral
+			// sessions).
+			let (a, b) = (super::splitmix(&mut self.names), super::splitmix(&mut self.names));
+			bytes[..8].copy_from_slice(&a.to_le_bytes());
+			bytes[8..].copy_from_slice(&b.to_le_bytes());
+		}
+		let mut id = String::with_capacity(32);
+		for byte in bytes {
+			use std::fmt::Write as _;
+			let _ = write!(id, "{byte:02x}");
+		}
+		id
+	}
+
+	/// Names note block `id` from its text's lines ([`note_title`]); the
+	/// structure is published only when the name changed.
+	pub fn set_note_title(&mut self, id: u64, title: Option<String>) {
+		if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut)
+			&& block.is_note()
+			&& block.title != title
+		{
+			block.title = title;
+			self.touch();
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::settings::Settings;
+
+	fn session() -> Session {
+		Session::new(Settings::default(), std::env::temp_dir(), true)
+	}
+
+	fn open(s: &mut Session, path: &str, how: Where) -> Opened {
+		s.open_file(&Open::new(FileRef::local(path), how))
+			.expect("this machine is attached")
+	}
+
+	#[test]
+	fn default_reuses_the_last_clean_file_block_and_never_a_dirty_one() {
+		let mut s = session();
+		let shell = s.focus_id().expect("a shell pane");
+		let a = open(&mut s, "/tmp/a.rs", Where::Default);
+		assert!(a.fresh);
+		assert_eq!(s.tab().expect("tab").root.leaves(), [shell, a.id]);
+		// Browsing on replaces the clean block; the old file goes back.
+		let b = open(&mut s, "/tmp/b.rs", Where::Default);
+		assert_eq!(b.id, a.id);
+		let block = s.pane(a.id).and_then(Pane::file).expect("file block");
+		assert_eq!(block.file, FileRef::local("/tmp/b.rs"));
+		assert_eq!(block.back, [FileRef::local("/tmp/a.rs")]);
+		// A dirty block is kept: the next file splits.
+		s.set_file_dirty(a.id, true);
+		let c = open(&mut s, "/tmp/c.rs", Where::Default);
+		assert_ne!(c.id, a.id);
+		assert_eq!(s.tab().expect("tab").root.leaves().len(), 3);
+		// A file already shown is focused, not opened again.
+		s.focus(shell);
+		let again = open(&mut s, "/tmp/b.rs", Where::Default);
+		assert_eq!(again, Opened { id: a.id, fresh: false });
+		assert_eq!(s.focus_id(), Some(a.id));
+	}
+
+	#[test]
+	fn preview_keeps_focus_and_reuses_only_the_preview_block() {
+		let mut s = session();
+		let shell = s.focus_id().expect("a shell pane");
+		let pinned = open(&mut s, "/tmp/pinned.rs", Where::Default);
+		s.focus(shell);
+		let p = open(&mut s, "/tmp/p1.rs", Where::Preview);
+		assert_ne!(p.id, pinned.id, "a pinned block is not a preview slot");
+		assert_eq!(s.focus_id(), Some(shell));
+		assert!(s.pane(p.id).and_then(Pane::file).is_some_and(|b| b.preview));
+		let q = open(&mut s, "/tmp/p2.rs", Where::Preview);
+		assert_eq!(q.id, p.id);
+		// The first edit pins it; the next preview gets a block of its own.
+		s.set_file_dirty(p.id, true);
+		assert!(s.pane(p.id).and_then(Pane::file).is_some_and(|b| !b.preview));
+		let r = open(&mut s, "/tmp/p3.rs", Where::Preview);
+		assert_ne!(r.id, p.id);
+	}
+
+	#[test]
+	fn a_file_open_in_another_tab_is_revealed_there() {
+		let mut s = session();
+		let a = open(&mut s, "/tmp/a.md", Where::Tab);
+		let first = s.active;
+		s.new_tab();
+		assert_ne!(s.active, first);
+		let again = open(&mut s, "/tmp/a.md", Where::Default);
+		assert_eq!(again, Opened { id: a.id, fresh: false });
+		assert_eq!(s.active, first);
+		assert_eq!(s.active_file(), Some(FileRef::local("/tmp/a.md")));
+	}
+
+	#[test]
+	fn split_opens_on_that_side_of_the_target_not_the_focus() {
+		let mut s = session();
+		let shell = s.focus_id().expect("a shell pane");
+		let other = open(&mut s, "/tmp/other.rs", Where::Beside);
+		assert_eq!(s.focus_id(), Some(other.id));
+		let a = open(&mut s, "/tmp/a.rs", Where::Split(shell, Dir::Left));
+		assert_eq!(s.tab().expect("tab").root.leaves(), [a.id, shell, other.id]);
+		assert_eq!(s.focus_id(), Some(a.id));
+	}
+
+	#[test]
+	fn replace_splits_instead_of_losing_unsaved_text() {
+		let mut s = session();
+		let a = open(&mut s, "/tmp/a.rs", Where::Beside);
+		s.set_file_dirty(a.id, true);
+		let b = open(&mut s, "/tmp/b.rs", Where::Replace(a.id));
+		assert_ne!(b.id, a.id);
+		assert!(s.pane(a.id).and_then(Pane::file).is_some_and(|x| x.file == FileRef::local("/tmp/a.rs")));
+	}
+
+	#[test]
+	fn history_walks_back_and_forward() {
+		let mut s = session();
+		let a = open(&mut s, "/tmp/1.rs", Where::Default);
+		open(&mut s, "/tmp/2.rs", Where::Default);
+		open(&mut s, "/tmp/3.rs", Where::Default);
+		assert!(s.file_history(a.id, false));
+		assert_eq!(s.active_file(), Some(FileRef::local("/tmp/2.rs")));
+		assert!(s.file_history(a.id, true));
+		assert_eq!(s.active_file(), Some(FileRef::local("/tmp/3.rs")));
+		assert!(!s.file_history(a.id, true));
+	}
+
+	#[test]
+	fn moves_follow_files_and_directories() {
+		let mut s = session();
+		let a = open(&mut s, "/tmp/src/a.rs", Where::Beside);
+		let b = open(&mut s, "/tmp/src/deep/b.rs", Where::Beside);
+		let moved = s.file_moved(&FileRef::local("/tmp/src"), &FileRef::local("/tmp/lib"));
+		assert_eq!(moved, [a.id, b.id]);
+		assert_eq!(s.blocks_showing(&FileRef::local("/tmp/lib/deep/b.rs")), [b.id]);
+	}
+
+	#[test]
+	fn a_note_opens_rendered_beside_the_focus_and_is_never_taken_over() {
+		let mut s = session();
+		let shell = s.focus_id().expect("a shell pane");
+		let cwd = s.pane(shell).expect("shell").cwd.clone();
+		let note = s.new_note().expect("this machine is attached");
+		assert_eq!(s.focus_id(), Some(note));
+		assert_eq!(s.tab().expect("tab").root.leaves(), [shell, note]);
+		let pane = s.pane(note).expect("note pane");
+		let block = pane.file().expect("file block");
+		assert!(block.is_note());
+		assert_eq!((block.kind, block.mode), (Kind::Markdown, Mode::Rendered));
+		assert_eq!(pane.cwd, cwd, "a note works where its neighbour does");
+		assert_eq!(pane.label(), UNTITLED_NOTE);
+		// Opening a file keeps the note and splits instead.
+		let file = open(&mut s, "/tmp/a.rs", Where::Default);
+		assert_ne!(file.id, note);
+		// Two notes never share an id.
+		let other = s.new_note().expect("attached");
+		let path = |id| s.pane(id).and_then(Pane::file).map(|b| b.file.clone());
+		assert_ne!(path(note), path(other));
+	}
+
+	#[test]
+	fn a_note_is_named_by_its_first_heading_or_line() {
+		assert_eq!(note_title(["", "  ", "# Groceries ##", "milk"]).as_deref(), Some("Groceries"));
+		assert_eq!(note_title(["Call **Ana** about `tern`", "## Later"]).as_deref(), Some("Later"));
+		assert_eq!(note_title(["- [ ] buy [oat milk](https://x.y)"]).as_deref(), Some("buy oat milk"));
+		assert_eq!(note_title(["> 1. quoted _item_"]).as_deref(), Some("quoted item"));
+		assert_eq!(note_title(["#hashtag"]).as_deref(), Some("#hashtag"));
+		assert_eq!(note_title(["", "   ", "#", "***"]), None);
+		let long = "word ".repeat(40);
+		let title = note_title([long.as_str()]).expect("a title");
+		assert!(title.chars().count() <= TITLE_MAX + 1, "{title}");
+		assert!(title.ends_with('…'));
+	}
+
+	#[test]
+	fn a_note_keeps_its_id_title_and_caret_through_the_structure() {
+		let mut s = session();
+		let id = s.new_note().expect("attached");
+		s.set_note_title(id, Some(String::from("Groceries")));
+		s.set_file_view(id, ViewState { line: 3, col: 5, ..ViewState::default() });
+		let block = s.pane(id).and_then(Pane::file).expect("note").clone();
+		let json = serde_json::to_string(&block.saved()).expect("serializes");
+		let back: SavedFile = serde_json::from_str(&json).expect("parses");
+		let restored = FileBlock::restore(hosts::LOCAL, &back);
+		assert_eq!(restored.file, block.file);
+		assert!(restored.is_note());
+		assert_eq!(restored.name(), "Groceries");
+		assert_eq!((restored.view.line, restored.view.col), (3, 5));
+		assert_eq!(restored.mode, Mode::Rendered);
+	}
+
+	#[test]
+	fn saved_blocks_round_trip() {
+		let mut block = FileBlock::new(FileRef::local("/tmp/notes.md"), true);
+		block.mode = Mode::Source;
+		block.view = ViewState { line: 12, col: 3, sel: Some((10, 0)), top: 4, top_col: 2, dy: 18.5, zoom: None };
+		block.preview = true;
+		let json = serde_json::to_string(&block.saved()).expect("serializes");
+		let back: SavedFile = serde_json::from_str(&json).expect("parses");
+		let restored = FileBlock::restore(hosts::LOCAL, &back);
+		assert_eq!(restored.mode, Mode::Source);
+		assert_eq!(restored.view, block.view);
+		assert!(restored.preview);
+		assert_eq!(restored.kind, Kind::Markdown);
+	}
+}

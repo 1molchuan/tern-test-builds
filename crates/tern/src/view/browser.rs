@@ -1,0 +1,241 @@
+//! Browser blocks: panes showing a web page among the terminals, each a
+//! [`BrowserView`] over its block's page ([`Page`], kept in the session).
+//!
+//! Tern keeps the policy: the page is the session's (every window of it
+//! shows the same page, and it persists as the block's address), so what a
+//! web view reports lands there and every window shows it again. The page
+//! hides while one of Tern's overlays covers the stage (a web view draws
+//! above everything Tern draws); the focused block's page has keyboard focus
+//! unless its address field holds it; clicking the page focuses the block;
+//! ⌘L focuses the address field; a page asking for a new window gets a
+//! browser block beside.
+//!
+//! The `browser` world commands open blocks and focus the address field;
+//! what a web view would report is the scenario's `webview` (`webview
+//! ".tn-pane.on .kit-web-page" title "…"`).
+
+use std::fmt;
+
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_kit::browser::target;
+use stencil_kit::browser::{BrowserHost, BrowserMut, BrowserView, Page, address};
+use stencil_ui::{NodeId, Ui, WebEvent};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_window::{CommandError, Settle};
+
+use super::{Tern, commands::Command};
+
+/// Settle time after a `browser` world command (ms).
+#[cfg(not(target_arch = "wasm32"))]
+const SETTLED_MS: f64 = 450.0;
+
+impl BrowserHost for Tern {
+	fn browser(&mut self, id: u64) -> Option<BrowserMut<'_, Self>> {
+		if id == super::quicklook::BLOCK {
+			return super::quicklook::browser(self);
+		}
+		let Self { ui, stage, .. } = self;
+		Some(BrowserMut { ui, view: stage.web_mut(id)? })
+	}
+
+	/// Through the window's system integration (a failure becomes a toast).
+	fn open_outside(&mut self, _id: u64, url: &str) {
+		self.system.open_url(url);
+	}
+
+	/// The session's page takes it, and every window shows it (a driven
+	/// block's events record it too).
+	fn page_event(&mut self, id: u64, event: &WebEvent) {
+		// The peek's page is its own.
+		if id == super::quicklook::BLOCK {
+			if let Some(mut view) = self.browser(id) {
+				view.apply(event);
+			}
+			return;
+		}
+		super::automation::page_event(self, id, event);
+		if self.session.web_event(id, event) {
+			self.render();
+		}
+	}
+
+	/// The session's page goes there, and every window's web view with it.
+	fn navigate(&mut self, id: u64, url: &str) {
+		if id == super::quicklook::BLOCK {
+			if let Some(mut view) = self.browser(id) {
+				view.navigate(url);
+			}
+			return;
+		}
+		self.session.navigate(id, url);
+		self.render();
+	}
+
+	/// A browser block beside block `id` (beside its owner when it floats);
+	/// a block scripts drive only reports it.
+	fn new_window(&mut self, id: u64, url: &str) {
+		if super::automation::new_window(self, id, url) {
+			return;
+		}
+		// The peek's page opens a browser block beside the block it peeks
+		// from.
+		let id = if id == super::quicklook::BLOCK {
+			let Some(owner) = super::quicklook::owner(self) else {
+				return;
+			};
+			super::quicklook::close(self);
+			owner
+		} else {
+			id
+		};
+		let beside = self.session.pip(id).map_or(id, |p| p.owner);
+		self.session.focus(beside);
+		self.session.new_browser(url);
+		self.render();
+	}
+
+	/// Block `id` takes focus.
+	fn browser_pressed(&mut self, id: u64) {
+		if id == super::quicklook::BLOCK {
+			return;
+		}
+		super::menus::close(self);
+		if self.session.focus_id() != Some(id) {
+			self.session.focus(id);
+		}
+		self.render();
+	}
+}
+
+/// Mounts browser block `id`'s view showing `page` into its pane body.
+pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, page: Page) -> BrowserView {
+	let view = BrowserView::mount(ui, body, id, page);
+	ui.set_attr(view.field(), "title", Command::FocusAddress.title());
+	view
+}
+
+/// Opens a browser block on `url` (blank, with the address field focused,
+/// while empty) beside the focused pane.
+pub fn open(app: &mut Tern, url: &str) {
+	app.session.new_browser(url);
+	app.render();
+	if url.is_empty() {
+		focus_field(app);
+	}
+}
+
+/// The URL the focused pane offers to open: its selection, when it is an
+/// address.
+pub fn offered(app: &Tern) -> Option<String> {
+	app.session
+		.focused()
+		.and_then(|p| p.term.as_ref())
+		.and_then(|t| t.screen().selection_text())
+		.and_then(|text| address(&text))
+}
+
+/// Gives the focused browser block's address field keyboard focus, its text
+/// selected (⌘L).
+pub fn focus_field(app: &mut Tern) {
+	if let Some(view) = app.session.focus_id().and_then(|id| app.stage.web(id)) {
+		view.focus_address(&mut app.ui);
+	}
+}
+
+/// Whether the focused pane is a browser block.
+pub fn focused(app: &Tern) -> bool {
+	app.session.focused().is_some_and(|p| p.page().is_some())
+}
+
+/// Whether one of Tern's overlays covers the stage, where web views (which
+/// draw above the document) must not show.
+fn covered(app: &Tern) -> bool {
+	super::palette::is_open(app)
+		|| super::menus::is_open(app)
+		|| super::peek::is_open(app)
+		|| super::picker::is_open(app)
+		|| super::theme_picker::is_open(app)
+		|| super::inbox::is_open(app)
+		|| super::quicklook::is_open(app)
+		|| super::glass::is_open(app)
+		|| super::hosts::popover_open(app)
+		|| super::hosts::dialog_open(app)
+		|| app.pane_drag.dragging().is_some()
+		|| app.ui.effect_playing().is_some()
+}
+
+/// Applies Tern's policy to the browser blocks' web views before the window
+/// syncs them: hidden while an overlay covers the stage; keyboard focus on
+/// the focused block's page unless its address field holds it, else back to
+/// the document.
+pub fn sync(app: &mut Tern) {
+	let covered = covered(app);
+	let focus = app.session.focus_id();
+	let Tern { ui, stage, .. } = app;
+	for (id, view) in stage.webs() {
+		ui.set_web_hidden(view.page(), covered);
+		let want = !covered && focus == Some(id) && ui.focused() != Some(view.field());
+		ui.web_focus(view.page(), want);
+	}
+	// File blocks showing a PDF, video or audio in the platform's reader:
+	// the same covering, and keys go to the page while the block has focus
+	// and no field of the block (location, find) holds them.
+	for (id, view) in stage.files() {
+		if let Some(external) = view.external() {
+			ui.set_web_hidden(external.page(), covered);
+			let want = !covered
+				&& focus == Some(id)
+				&& view.mode() == stencil_editor::Mode::External
+				&& !view.editing_location(ui);
+			ui.web_focus(external.page(), want);
+		}
+	}
+}
+
+/// A `browser` world command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Script {
+	/// `browser open ["<address or search>"]`: a browser block beside the
+	/// focused pane (blank, its address field focused, without one).
+	Open(String),
+	/// `browser address`: focus the focused block's address field (⌘L).
+	Address,
+}
+
+impl Script {
+	/// Parses the words after `browser`.
+	pub fn parse(words: &[&str]) -> Result<Self, String> {
+		match words.first().copied() {
+			Some("open") => Ok(Self::Open(words[1..].join(" "))),
+			Some("address") => Ok(Self::Address),
+			_ => Err(String::from("browser takes open [\"<address>\"] or address")),
+		}
+	}
+
+	/// Runs it.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		match self {
+			Self::Open(input) => {
+				let url = target(input).unwrap_or_default();
+				open(app, &url);
+			},
+			Self::Address => {
+				app.render();
+				focus_field(app);
+			},
+		}
+		Ok(Settle::After(SETTLED_MS))
+	}
+}
+
+/// Canonical DSL spelling; parses back to the same command.
+impl fmt::Display for Script {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Open(url) if url.is_empty() => write!(f, "browser open"),
+			Self::Open(url) => write!(f, "browser open {url:?}"),
+			Self::Address => write!(f, "browser address"),
+		}
+	}
+}

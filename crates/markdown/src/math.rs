@@ -19,10 +19,11 @@ pub struct Span {
 /// The math span opened at `s[at..]`, if any.
 ///
 /// The caller has already consumed backslash escapes before `at`, so an
-/// opener here is never escaped. `$` spans may not cross a line, the opener
-/// may not be followed by whitespace, the closer may not follow whitespace
-/// nor precede a digit (`$20 and $30` is prose); `$$` bodies must not be
-/// blank. A body containing a backtick is prose, not math.
+/// opener here is never escaped. `$` spans may not cross a line nor close
+/// inside a `{…}` group, the opener may not be followed by whitespace, the
+/// closer may not follow whitespace nor precede a digit (`$20 and $30` is
+/// prose); `$$` bodies must not be blank. A body containing a backtick is
+/// prose, not math.
 pub fn span_at(s: &str, at: usize) -> Option<Span> {
 	let b = s.as_bytes();
 	let (display, width, close) = match (b.get(at), b.get(at + 1)) {
@@ -67,16 +68,24 @@ fn closer_at(s: &str, closer: &str, from: usize) -> Option<usize> {
 }
 
 /// Offset of the `$` closing an inline span whose body starts at `from`.
+///
+/// A `$` inside an open `{…}` group belongs to the body, as `MathJax` scans it:
+/// `$\colorbox{yellow}{$x$}$` is one span whose `\colorbox` text switches
+/// back to math.
 fn dollar_closer(s: &str, from: usize) -> Option<usize> {
 	let b = s.as_bytes();
 	if matches!(b.get(from), None | Some(b' ' | b'\t' | b'\n' | b'$')) {
 		return None;
 	}
+	let mut depth = 0usize;
 	let mut i = from;
 	while i < b.len() {
 		match b[i] {
 			b'\\' => i += 1,
 			b'\n' => return None,
+			b'{' => depth += 1,
+			b'}' => depth = depth.saturating_sub(1),
+			b'$' if depth > 0 => {},
 			b'$' => {
 				if matches!(b[i - 1], b' ' | b'\t') {
 					return None;

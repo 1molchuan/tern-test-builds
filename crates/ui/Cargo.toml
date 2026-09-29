@@ -10,19 +10,23 @@ authors.workspace = true
 accesskit.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
-resvg.workspace = true
 rustc-hash.workspace = true
 slotmap.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true
 stencil-css.workspace = true
 stencil-gfx.workspace = true
+stencil-image.workspace = true
 stencil-macros.workspace = true
 stencil-text.workspace = true
+stencil-textbuf.workspace = true
 taffy.workspace = true
 tiny-skia.workspace = true
 usvg.workspace = true
 web-time.workspace = true
+
+[dev-dependencies]
+resvg.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,4 @@
+# The alt+p quick model picker: an md sheet, Recent then All, the selected model's summary and role chips below the list, the Task model toggle.
+ready
+surface-play "goldens/fixtures/omp-picker-switch.jsonl" until s:1#3
+shot omp-picker-switch

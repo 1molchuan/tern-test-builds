@@ -16,8 +16,12 @@
 //! `\big`-family delimiters, accents and wide accents, over/under lines,
 //! braces and arrows, `\overset` / `\underset` / `\stackrel`, matrices, arrays,
 //! `cases` and the `align` / `gather` / `equation` family, spacing commands,
-//! `\phantom`, `\boxed`, and colors (`\color`, `\textcolor`, `\colorbox`,
-//! `\fcolorbox`; xcolor names, models and mixes, CSS colors).
+//! `\phantom`, `\smash`, laps (`\llap`, `\mathclap`, …), `\cancel` /
+//! `\bcancel` / `\xcancel`, `\boxed`, the braket package (`\bra`, `\ket`,
+//! `\Braket`, `\Set`, …), text accents and symbols (`\"o`, `\v{c}`, `\ss`,
+//! `\textdegree`), `KaTeX`'s aliases (`\lt`, `\rarr`, `\R`, …), and colors
+//! (`\color`, `\textcolor`, `\colorbox`, `\fcolorbox`; xcolor names, models
+//! and mixes, CSS colors).
 //!
 //! # Example
 //! ```ignore

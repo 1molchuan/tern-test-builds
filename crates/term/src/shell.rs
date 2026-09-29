@@ -18,6 +18,13 @@ use std::{
 const ZSH_ZSHENV: &str = include_str!("../shell/zsh/.zshenv");
 /// The zsh integration, sourced by the shim.
 const ZSH_INTEGRATION: &str = include_str!("../shell/zsh/kitty-integration");
+/// The zsh native prompt bars for powerlevel10k, sourced by the integration
+/// when the flags ask for them.
+const ZSH_NATIVE_PROMPT: &str = include_str!("../shell/zsh/native-prompt");
+/// powerlevel10k's icon table and colour names, which the native prompt reads.
+const ZSH_NATIVE_PROMPT_ICONS: &str = include_str!("../shell/zsh/native-prompt-icons");
+/// The native prompt's segments.
+const ZSH_NATIVE_PROMPT_SEGMENTS: &str = include_str!("../shell/zsh/native-prompt-segments");
 /// The bash integration, sourced through `ENV`.
 const BASH: &str = include_str!("../shell/bash/kitty.bash");
 /// The fish integration, picked up through `XDG_DATA_DIRS`.
@@ -33,6 +40,18 @@ const DEFAULT_FLAGS: &str = "enabled";
 const SCRIPTS: &[(&str, &str)] = &[
 	("zsh/.zshenv", ZSH_ZSHENV),
 	("zsh/kitty-integration", ZSH_INTEGRATION),
+	("zsh/native-prompt", ZSH_NATIVE_PROMPT),
+	("zsh/native-prompt-icons", ZSH_NATIVE_PROMPT_ICONS),
+	("zsh/native-prompt-segments", ZSH_NATIVE_PROMPT_SEGMENTS),
+	("zsh/prompt-styles/tern.zsh", include_str!("../shell/zsh/prompt-styles/tern.zsh")),
+	("zsh/prompt-styles/lean.zsh", include_str!("../shell/zsh/prompt-styles/lean.zsh")),
+	("zsh/prompt-styles/classic.zsh", include_str!("../shell/zsh/prompt-styles/classic.zsh")),
+	("zsh/prompt-styles/rainbow.zsh", include_str!("../shell/zsh/prompt-styles/rainbow.zsh")),
+	("zsh/prompt-styles/pure.zsh", include_str!("../shell/zsh/prompt-styles/pure.zsh")),
+	("zsh/prompt-styles/starship.zsh", include_str!("../shell/zsh/prompt-styles/starship.zsh")),
+	("zsh/prompt-styles/spaceship.zsh", include_str!("../shell/zsh/prompt-styles/spaceship.zsh")),
+	("zsh/prompt-styles/robbyrussell.zsh", include_str!("../shell/zsh/prompt-styles/robbyrussell.zsh")),
+	("zsh/prompt-styles/agnoster.zsh", include_str!("../shell/zsh/prompt-styles/agnoster.zsh")),
 	("bash/kitty.bash", BASH),
 	("fish/vendor_conf.d/kitty-shell-integration.fish", FISH),
 ];
@@ -87,7 +106,7 @@ pub(crate) fn install(dir: &Path) -> io::Result<()> {
 /// The flags in `KITTY_SHELL_INTEGRATION` are the caller's to choose: when the
 /// variable is absent it is set to `enabled`. `invalid` means the caller meant
 /// the default. The scripts honour `no-prompt-mark`, `no-cwd`, `no-title` and
-/// `no-cursor`.
+/// `no-cursor`; zsh also `native-prompt=native|p10k`.
 pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
 	let Some(shell) = shell_name(program) else {
 		return false;

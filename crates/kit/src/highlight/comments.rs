@@ -1,0 +1,174 @@
+//! Comment delimiters per language, for comment toggling: a table keyed by
+//! language token and file extension, so it works on every target (wasm32
+//! has no grammar engine; syntect keeps these in `.tmPreferences` metadata
+//! its bundled dump omits anyway).
+
+use super::Grammar;
+
+/// A language's comment delimiters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Comments {
+	/// What starts a line comment.
+	pub line:  Option<&'static str>,
+	/// What starts and ends a block comment.
+	pub block: Option<(&'static str, &'static str)>,
+}
+
+impl Comments {
+	/// No comment syntax (JSON, plain text).
+	pub const NONE: Self = Self { line: None, block: None };
+}
+
+/// `//` and `/* */`.
+const C: Comments = Comments { line: Some("//"), block: Some(("/*", "*/")) };
+/// `#`.
+const HASH: Comments = Comments { line: Some("#"), block: None };
+
+/// (tokens and extensions, delimiters), matched case-insensitively.
+const TABLE: &[(&[&str], Comments)] = &[
+	(
+		&[
+			"rs",
+			"rust",
+			"c",
+			"h",
+			"cpp",
+			"cc",
+			"cxx",
+			"c++",
+			"hpp",
+			"hxx",
+			"hh",
+			"cs",
+			"csharp",
+			"java",
+			"kt",
+			"kotlin",
+			"swift",
+			"go",
+			"golang",
+			"js",
+			"jsx",
+			"mjs",
+			"cjs",
+			"javascript",
+			"ts",
+			"mts",
+			"cts",
+			"tsx",
+			"typescript",
+			"scala",
+			"php",
+			"groovy",
+			"d",
+			"m",
+			"mm",
+			"scss",
+			"less",
+			"sass",
+			"astro",
+			"dart",
+			"zig",
+		],
+		C,
+	),
+	(&["proto", "protobuf"], Comments { line: Some("//"), block: None }),
+	(&["css"], Comments { line: None, block: Some(("/*", "*/")) }),
+	(
+		&[
+			"py",
+			"python",
+			"rb",
+			"ruby",
+			"sh",
+			"bash",
+			"zsh",
+			"fish",
+			"shell",
+			"yaml",
+			"yml",
+			"toml",
+			"pl",
+			"perl",
+			"r",
+			"makefile",
+			"make",
+			"mk",
+			"just",
+			"justfile",
+			"dockerfile",
+			"docker",
+			"containerfile",
+			"cmake",
+			"cmakelists",
+			"gitignore",
+			"gitattributes",
+			"gitmodules",
+			"graphql",
+			"gql",
+			"ex",
+			"exs",
+			"elixir",
+			"conf",
+			"properties",
+		],
+		HASH,
+	),
+	(&["nix", "tf", "hcl", "terraform"], Comments { line: Some("#"), block: Some(("/*", "*/")) }),
+	(&["jl", "julia"], Comments { line: Some("#"), block: Some(("#=", "=#")) }),
+	(&["ps1", "powershell"], Comments { line: Some("#"), block: Some(("<#", "#>")) }),
+	(&["lua"], Comments { line: Some("--"), block: Some(("--[[", "]]")) }),
+	(&["sql"], Comments { line: Some("--"), block: Some(("/*", "*/")) }),
+	(&["hs", "haskell"], Comments { line: Some("--"), block: Some(("{-", "-}")) }),
+	(&["erl", "erlang", "tex", "latex"], Comments { line: Some("%"), block: None }),
+	(&["mermaid", "mmd"], Comments { line: Some("%%"), block: None }),
+	(&["el", "elisp", "emacs-lisp", "lisp", "clj", "cljs", "clojure", "ini", "cfg"], Comments {
+		line:  Some(";"),
+		block: None,
+	}),
+	(&["ml", "mli", "ocaml"], Comments { line: None, block: Some(("(*", "*)")) }),
+	(&["vim"], Comments { line: Some("\""), block: None }),
+	(&["html", "htm", "xml", "svg", "vue", "svelte", "md", "markdown"], Comments {
+		line:  None,
+		block: Some(("<!--", "-->")),
+	}),
+];
+
+/// The comment delimiters of `grammar`: a language name or token, or a
+/// path (special file names, else its extension). Unknown: [`Comments::NONE`].
+pub fn comments(grammar: &Grammar) -> Comments {
+	let token = match grammar {
+		Grammar::Name(name) => name.as_str(),
+		Grammar::Path(path) => {
+			let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
+			base.rsplit_once('.').map_or(base, |(_, ext)| ext)
+		},
+	};
+	TABLE
+		.iter()
+		.find(|(tokens, _)| tokens.iter().any(|t| token.eq_ignore_ascii_case(t)))
+		.map_or(Comments::NONE, |(_, c)| *c)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn of(path: &str) -> Comments {
+		comments(&Grammar::Path(String::from(path)))
+	}
+
+	#[test]
+	fn delimiters_follow_the_language() {
+		assert_eq!(of("src/main.rs"), C);
+		assert_eq!(of("App.TSX").line, Some("//"));
+		for hash in ["a.py", "b.sh", "c.toml", "Makefile", "Dockerfile", ".gitignore", "flake.nix"] {
+			assert_eq!(of(hash).line, Some("#"), "{hash}");
+		}
+		assert_eq!(of("s.css"), Comments { line: None, block: Some(("/*", "*/")) });
+		assert_eq!(of("i.html").block, Some(("<!--", "-->")));
+		assert_eq!(comments(&Grammar::Name(String::from("lua"))).line, Some("--"));
+		assert_eq!(of("data.json"), Comments::NONE);
+		assert_eq!(of("README"), Comments::NONE);
+	}
+}

@@ -1,0 +1,171 @@
+//! Tones, span tokens and omp theme tokens (spec §7, §10) resolved to the
+//! surface's CSS classes.
+//!
+//! Semantic tokens (`muted`, `path`, `ins`, …) become `sf-t-<token>`
+//! classes. omp theme tokens (`toolTitle`, `statusLineModel`, …) map to the
+//! nearest semantic token, so Tern's theme colours them; with "Use program
+//! colors" on, the program palette's variable for the token wins
+//! ([`program_color`], [`crate::palette`]).
+
+/// The tones a node's chrome can take (§6 `tone`).
+pub const TONES: &[&str] =
+	&["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"];
+
+/// Semantic span tokens (§7), each styled by `.sf-t-<token>`.
+pub const TOKENS: &[&str] = &[
+	"muted", "dim", "strong", "em", "accent", "success", "warning", "error", "info", "code", "mono",
+	"path", "key", "link", "num", "ins", "del", "mark", "icon", "hide",
+];
+
+/// omp theme tokens (`ThemeColor`/`ThemeBg`,
+/// `packages/tui/src/theme/schema.ts`) and the semantic token each maps to by
+/// default.
+const OMP_TOKENS: &[(&str, &str)] = &[
+	("text", ""),
+	("accent", "accent"),
+	("dim", "dim"),
+	("muted", "muted"),
+	("error", "error"),
+	("success", "success"),
+	("warning", "warning"),
+	("border", "muted"),
+	("borderAccent", "accent"),
+	("borderMuted", "dim"),
+	("bashMode", "warning"),
+	("pythonMode", "info"),
+	("customMessageLabel", "accent"),
+	("customMessageText", ""),
+	("customMessageBg", ""),
+	("mdCode", "code"),
+	("mdCodeBlock", "mono"),
+	("mdCodeBlockBorder", "muted"),
+	("mdHeading", "strong"),
+	("mdHr", "muted"),
+	("mdLink", "link"),
+	("mdLinkUrl", "muted"),
+	("mdListBullet", "accent"),
+	("mdQuote", "muted"),
+	("mdQuoteBorder", "muted"),
+	("selectedBg", ""),
+	("statusLineBg", ""),
+	("statusLineContext", "info"),
+	("statusLineCost", "success"),
+	("statusLineDirty", "warning"),
+	("statusLineGitClean", "success"),
+	("statusLineGitDirty", "warning"),
+	("statusLineModel", "accent"),
+	("statusLineOutput", "muted"),
+	("statusLinePath", "path"),
+	("statusLineSep", "dim"),
+	("statusLineSpend", "muted"),
+	("statusLineStaged", "success"),
+	("statusLineSubagents", "info"),
+	("statusLineUntracked", "muted"),
+	("syntaxComment", "muted"),
+	("syntaxFunction", "accent"),
+	("syntaxKeyword", "info"),
+	("syntaxNumber", "num"),
+	("syntaxOperator", "muted"),
+	("syntaxPunctuation", "muted"),
+	("syntaxString", "success"),
+	("syntaxType", "info"),
+	("syntaxVariable", ""),
+	("thinkingText", "muted"),
+	("thinkingOff", "dim"),
+	("thinkingMinimal", "muted"),
+	("thinkingLow", "info"),
+	("thinkingMedium", "accent"),
+	("thinkingHigh", "warning"),
+	("thinkingXhigh", "error"),
+	("thinkingMax", "error"),
+	("toolDiffAdded", "ins"),
+	("toolDiffRemoved", "error"),
+	("toolDiffContext", "muted"),
+	("toolOutput", ""),
+	("toolTitle", "strong"),
+	("toolErrorBg", ""),
+	("toolPendingBg", ""),
+	("toolSuccessBg", ""),
+	("userMessageBg", ""),
+	("userMessageText", ""),
+];
+
+/// The classes for span style `s` (space-separated tokens): semantic tokens
+/// as `sf-t-<token>`, omp theme tokens mapped to theirs. Unknown tokens are
+/// dropped.
+pub fn span_classes(style: &str) -> Vec<&'static str> {
+	let mut out = Vec::new();
+	for token in style.split_ascii_whitespace() {
+		let semantic = TOKENS.iter().find(|t| **t == token).copied().or_else(|| {
+			OMP_TOKENS
+				.iter()
+				.find(|(omp, _)| *omp == token)
+				.map(|(_, s)| *s)
+		});
+		if let Some(s) = semantic.filter(|s| !s.is_empty())
+			&& !out.contains(&s)
+		{
+			out.push(s);
+		}
+	}
+	out
+}
+
+/// The inline `color` that lets the program palette colour a span.
+///
+/// It names the first program token of `style` (any token that is not a
+/// semantic one and not a fill): `var(--sf-p-<token>, <Tern's colour for it>)`,
+/// so switching program colours on or off swaps variables instead of redrawing
+/// ([`crate::palette`]). `None` when the style has no such token.
+pub fn program_color(style: &str) -> Option<String> {
+	let token = style.split_ascii_whitespace().find(|t| {
+		!TOKENS.contains(t)
+			&& !crate::palette::is_fill(t)
+			&& t
+				.bytes()
+				.all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+	})?;
+	let fallback = OMP_TOKENS
+		.iter()
+		.find(|(omp, _)| *omp == token)
+		.map(|(_, s)| *s)
+		.filter(|s| !matches!(*s, "" | "strong" | "em" | "mono" | "mark" | "icon"))
+		.map_or_else(|| "inherit".to_owned(), |s| format!("var(--sf-c-{s})"));
+	Some(format!("var(--sf-p-{token}, {fallback})"))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn omp_tokens_map_to_semantic_classes_and_unknown_tokens_drop() {
+		assert_eq!(span_classes("toolDiffAdded strong bogus"), ["ins", "strong"]);
+		assert_eq!(span_classes("statusLineModel accent"), ["accent"]);
+		assert!(span_classes("userMessageBg text").is_empty());
+	}
+
+	#[test]
+	fn program_tokens_read_the_palette_variable_with_terns_colour_behind_it() {
+		assert_eq!(
+			program_color("toolDiffAdded").as_deref(),
+			Some("var(--sf-p-toolDiffAdded, var(--sf-c-ins))")
+		);
+		assert_eq!(
+			program_color("mono toolTitle").as_deref(),
+			Some("var(--sf-p-toolTitle, inherit)")
+		);
+		assert_eq!(program_color("mdCode").as_deref(), Some("var(--sf-p-mdCode, var(--sf-c-code))"));
+		assert_eq!(
+			program_color("statusLineModel icon").as_deref(),
+			Some("var(--sf-p-statusLineModel, var(--sf-c-accent))")
+		);
+		assert_eq!(
+			program_color("muted path"),
+			None,
+			"semantic tokens are coloured by their classes"
+		);
+		assert_eq!(program_color("userMessageBg"), None, "fills never colour text");
+		assert_eq!(program_color("x;color:red"), None);
+	}
+}

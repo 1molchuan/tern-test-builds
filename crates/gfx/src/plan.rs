@@ -21,8 +21,8 @@ use crate::{
 		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, Renderer, SLOT, Slot, Tex,
 	},
 	scene::{
-		BlendMode, Cmd, Dash, Filter, GlyphSource, Layer, Mask, Paint, Radii, Rect, Scene, Shadow,
-		Stop, Tile,
+		BlendMode, Cmd, Dash, Filter, GlyphSource, Layer, LineStyle, Mask, Paint, Radii, Rect,
+		Sampling, Scene, Shadow, Stop, Tile,
 	},
 };
 
@@ -151,6 +151,15 @@ fn see_through(layer: &Layer) -> bool {
 		&& layer.blend == BlendMode::Normal
 }
 
+/// One level of a surface's clip stack: the rounded rect covering the chain
+/// so far (see [`intersect_rounded`]), its data index and the chain's hash.
+struct ClipEntry {
+	rect:  Rect,
+	radii: Radii,
+	data:  u32,
+	hash:  u64,
+}
+
 /// A render target being planned (the root or a layer).
 struct Surf {
 	target:  Tex,
@@ -161,8 +170,8 @@ struct Surf {
 	bounds:  Rect,
 	globals: u32,
 	clear:   [f64; 4],
-	/// Clips as (rect, data index, hash of the clip chain).
-	clips:   Vec<(Rect, u32, u64)>,
+	/// Clip stack; each entry is the intersection of the whole chain.
+	clips:   Vec<ClipEntry>,
 	segs:    Vec<Seg>,
 	/// Index into `Renderer::items` (the chain depth), `usize::MAX` for
 	/// scratch surfaces that record no items.
@@ -181,15 +190,15 @@ impl Surf {
 		self
 			.clips
 			.last()
-			.map_or(self.bounds, |(r, ..)| r.intersect(&self.bounds))
+			.map_or(self.bounds, |c| c.rect.intersect(&self.bounds))
 	}
 
 	fn clip_idx(&self) -> u32 {
-		self.clips.last().map_or(NONE, |c| c.1)
+		self.clips.last().map_or(NONE, |c| c.data)
 	}
 
 	fn clip_hash(&self) -> u64 {
-		self.clips.last().map_or(0, |c| c.2)
+		self.clips.last().map_or(0, |c| c.hash)
 	}
 
 	/// Grows the current command's drawn bounds.
@@ -561,7 +570,9 @@ fn filter_margin(filters: &[Filter]) -> f32 {
 			Filter::Displacement { scale, pre_blur, .. } => {
 				3.0 * pre_blur.max(0.0) + scale.iter().fold(0.0_f32, |m, s| m.max(s.abs())) * 0.5
 			},
-			Filter::Saturate(_) | Filter::Brightness(_) | Filter::Opacity(_) => 0.0,
+			Filter::Saturate(_) | Filter::Brightness(_) | Filter::Opacity(_) | Filter::Melt { .. } => {
+				0.0
+			},
 		})
 		.sum()
 }
@@ -637,6 +648,7 @@ impl Renderer {
 		self.flush_backdrops(gpu, &mut surf);
 		self.emit(surf);
 		self.damage([w, h], scale);
+		self.plan_msaa(&gpu.device);
 		root
 	}
 
@@ -760,7 +772,8 @@ impl Renderer {
 		depth: usize,
 	) -> Surf {
 		let size = [extent[0] as f32, extent[1] as f32];
-		let globals = self.push_globals(Globals { origin, size, scale, pad: [0.0; 3] });
+		let edge = self.edge;
+		let globals = self.push_globals(Globals { origin, size, scale, edge, pad: [0.0; 2] });
 		Surf {
 			target,
 			origin,
@@ -851,8 +864,8 @@ impl Renderer {
 				Cmd::Fill { rect, radii, paint } => {
 					self.rrect(scale, surf, *rect, *radii, paint, [0.0; 4]);
 				},
-				Cmd::Border { rect, radii, widths, colors } => {
-					self.border(scale, surf, *rect, *radii, *widths, *colors);
+				Cmd::Border { rect, radii, widths, colors, styles } => {
+					self.border(scale, surf, *rect, *radii, *widths, *colors, *styles);
 				},
 				Cmd::Ring { rect, radii, width, paint } => {
 					if *width > 0.0 {
@@ -861,8 +874,8 @@ impl Renderer {
 				},
 				Cmd::Shadow { rect, radii, shadow } => self.shadow(scale, surf, *rect, *radii, shadow),
 				Cmd::Glyphs { range, paint } => self.glyph_run(cx, surf, range.clone(), paint),
-				Cmd::Image { rect, radii, image, opacity } => {
-					self.image(scale, surf, *rect, *radii, image.0, *opacity);
+				Cmd::Image { rect, radii, image, opacity, sampling } => {
+					self.image(scale, surf, *rect, *radii, image.0, *opacity, *sampling);
 				},
 				Cmd::Mask { rect, mask, paint } => self.mask_prim(scale, surf, *rect, mask.0, paint),
 				Cmd::Stroke { points, width, paint, dash, round_caps } => {
@@ -910,16 +923,18 @@ impl Renderer {
 		surf.add_draw(pipe, tex, idx);
 	}
 
+	/// Pushes `rect`/`radii` intersected with the current clip. A nested clip
+	/// keeps the rounded corners it shares with its ancestors (an
+	/// `overflow: hidden` box filling a rounded card stays rounded).
 	fn push_clip(&mut self, surf: &mut Surf, rect: Rect, radii: Radii) {
-		let r = surf
-			.clips
-			.last()
-			.map_or(rect, |(top, ..)| rect.intersect(top));
-		let radii = radii.clamped(&rect).clamped(&r);
+		let (rect, radii) = match surf.clips.last() {
+			Some(top) => intersect_rounded((top.rect, top.radii), (rect, radii)),
+			None => (rect, radii.clamped(&rect)),
+		};
 		let (a, b) = radii4(&radii);
-		let idx = self.push_data(&[r4(&r), a, b]);
-		let hash = mix(surf.clip_hash(), hash_of(&(r, radii)));
-		surf.clips.push((r, idx, hash));
+		let data = self.push_data(&[r4(&rect), a, b]);
+		let hash = mix(surf.clip_hash(), hash_of(&(rect, radii)));
+		surf.clips.push(ClipEntry { rect, radii, data, hash });
 	}
 
 	/// Data index and solid color for a paint; gradient geometry is offset by
@@ -1023,6 +1038,7 @@ impl Renderer {
 		radii: Radii,
 		widths: [f32; 4],
 		colors: [Rgba; 4],
+		styles: [LineStyle; 4],
 	) {
 		let widths = widths.map(|w| if w.is_finite() { w.max(0.0) } else { 0.0 });
 		let quad = rect.outset(1.0 / scale);
@@ -1037,6 +1053,7 @@ impl Renderer {
 		p.r0 = r0;
 		p.r1 = r1;
 		p.p0 = widths;
+		p.p1 = styles.map(|s| s as u8 as f32);
 		p.color = colors[0].clamp().premultiply();
 		p.extra = extra;
 		self.push_prim(surf, p, Tex::Dummy);
@@ -1129,6 +1146,7 @@ impl Renderer {
 		radii: Radii,
 		id: u64,
 		opacity: f32,
+		sampling: Sampling,
 	) {
 		let Some(a8) = self.images.get(&id).map(|e| e.a8) else {
 			return;
@@ -1143,7 +1161,7 @@ impl Renderer {
 		p.rect = r4(&rect);
 		p.r0 = r0;
 		p.r1 = r1;
-		p.p0 = [opacity.min(1.0), flag(a8), 0.0, 0.0];
+		p.p0 = [opacity.min(1.0), flag(a8), flag(sampling == Sampling::Nearest), 0.0];
 		p.p1 = [0.0, 0.0, 1.0, 1.0];
 		self.push_prim(surf, p, Tex::Image(id));
 	}
@@ -1528,9 +1546,12 @@ impl Renderer {
 		// The parent sees the layer's own items through the composite (so a
 		// change inside damages and invalidates only around that item): each
 		// spread by the filters and minification, clipped to the raster.
+		// Filters can change the pixels without changing the raster extent
+		// (brightness, shadow color/direction, ...). Include them here too,
+		// not just in the raster cache key, so parents redraw those pixels.
 		let how = hash_of(&(
 			(rect.map(|v| v as f32), [scale, fx, fy, factor]),
-			(m, composite_params(layer)),
+			(m, (composite_params(layer), hash_of(&layer.filters[..]))),
 		));
 		let spread = margin + factor / scale;
 		let clip = parent.clip_hash();
@@ -1875,7 +1896,10 @@ impl Renderer {
 						surf.origin[1] + (j.region[1] as f32 - at[1] as f32) / scale,
 					];
 					let size = [ext[0] as f32, ext[1] as f32];
-					let globals = self.push_globals(Globals { origin, size, scale, pad: [0.0; 3] });
+					// Compose passes are single-sample (see `Renderer::encode`).
+					let edge = self.pixel_edge;
+					let globals =
+						self.push_globals(Globals { origin, size, scale, edge, pad: [0.0; 2] });
 					compose.push(Slot {
 						globals,
 						rect: [at[0], at[1], j.region[2], j.region[3]],
@@ -2014,6 +2038,12 @@ impl Renderer {
 						self.release(src);
 					}
 					out
+				},
+				Filter::Melt { progress, column, seed } => {
+					let mut p = FParams::new(fmode::MELT);
+					p.n = i32::from_ne_bytes(seed.to_ne_bytes());
+					p.v[0] = [progress, (column * scale).max(1.0), ext[1] as f32, 0.0];
+					self.filter_op(device, ext, p, cur, Tex::Dummy, ops)
 				},
 			};
 			if release && next != cur && cur != input {

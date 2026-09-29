@@ -1,0 +1,5 @@
+# Session info sheet (md, centred): the session id in mono (click copies), File, a context meter (21%), then Provider/Messages/Tokens/Cost sections as kv grids and a Close esc button.
+ready
+surface-play "goldens/fixtures/omp-panel-session-info.jsonl" until 1
+freeze-anims
+shot omp-panel-session-info

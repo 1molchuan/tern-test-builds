@@ -135,7 +135,9 @@ impl Screen {
 
 	/// Appends a line to the scrollback, trimming its trailing default blanks
 	/// and keeping a scrolled-back viewport on the same text. The line leaving
-	/// the buffer goes to the pager history.
+	/// the buffer goes to the pager history. A surface anchor row is kept
+	/// (with no cells); evicting one drops its surface. A prompt bar goes
+	/// with its row.
 	pub(super) fn push_history(&mut self, mut line: Line) {
 		let keep = line
 			.cells
@@ -144,13 +146,22 @@ impl Screen {
 			.map_or(0, |i| i + 1);
 		line.cells.truncate(keep);
 		line.cells.shrink_to_fit();
+		let anchor = line.surface;
+		self.bar_line_pushed(self.pushed, &line);
 		self.history.push_back(line);
 		self.pushed += 1;
+		if let Some(key) = anchor {
+			self
+				.surface_anchors
+				.push_back((self.pushed.wrapping_sub(1), key));
+		}
 		if self.history.len() > self.history_cap {
 			let evicted = self.history.pop_front();
 			if let Some(evicted) = &evicted {
 				self.pager_push(evicted);
+				self.surface_line_evicted(evicted);
 			}
+			self.bar_index_trim();
 		}
 		if self.offset > 0 {
 			self.offset = (self.offset + 1).min(self.history.len());
@@ -162,6 +173,8 @@ impl Screen {
 	/// absolute line numbering so a selection's lines stay comparable.
 	pub(super) fn clear_history(&mut self) {
 		self.history.clear();
+		self.surface_history_cleared();
+		self.bar_history_cleared();
 		self.pager.clear();
 		self.offset = 0;
 		self.last_visited_prompt = None;
@@ -275,9 +288,10 @@ impl Screen {
 			Prompt::Output => out.push_str("\x1b]133;C\x1b\\"),
 			Prompt::None => {},
 		}
-		let mut limit = line.cells.len();
+		let cells = &line.cells;
+		let mut limit = cells.len();
 		while limit > 0 {
-			let cell = &line.cells[limit - 1];
+			let cell = &cells[limit - 1];
 			if cell.width == Width::Spacer || (cell.ch == '\0' && cell.extra.is_none()) {
 				limit -= 1;
 			} else {
@@ -286,7 +300,7 @@ impl Screen {
 		}
 		let mut pen = Pen::default();
 		let mut link = 0;
-		for cell in &line.cells[..limit] {
+		for cell in &cells[..limit] {
 			if cell.link != link {
 				link = cell.link;
 				if link == 0 {
@@ -700,7 +714,7 @@ fn copy_escape_sequence(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, ou
 }
 
 /// The SGR sequence that switches a renderer in the default state to `pen`.
-fn write_sgr(pen: &Pen, out: &mut String) {
+pub(super) fn write_sgr(pen: &Pen, out: &mut String) {
 	if *pen == Pen::default() {
 		out.push_str("\x1b[m");
 		return;

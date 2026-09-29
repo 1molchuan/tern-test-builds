@@ -28,7 +28,7 @@ mod shape;
 
 pub use fonts::{Error, Family, FontMetrics, FontSystem, LineHeight, TextStyle, TextTransform};
 pub use layout::{
-	Align, GlyphRun, InlineItem, Line, Paragraph, ParagraphStyle, PlacedBox, PlacedGlyph,
+	Align, BoxAlign, GlyphRun, InlineItem, Line, Paragraph, ParagraphStyle, PlacedBox, PlacedGlyph,
 	WhiteSpace, Wrap, layout,
 };
 pub use raster::{FontSmoothing, GlyphBitmap, GlyphKey, GlyphMask};

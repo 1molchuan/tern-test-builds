@@ -1,0 +1,515 @@
+//! The hub and its windows end to end: in-process hubs, windows as
+//! [`Files`] with replicas built from what they hear, real files in a
+//! temporary directory.
+
+use std::{
+	path::{Path, PathBuf},
+	sync::Arc,
+	thread,
+	time::{Duration, Instant},
+};
+
+use stencil_textbuf::{Bias, ChangeSet, Rope};
+
+use super::{
+	client::{FileEvent, Files, Origin},
+	hub::Hub,
+	wire::{DiskChange, Error},
+};
+use crate::session::{file::FileRef, hosts::LOCAL};
+
+/// How long a test waits for the hub.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// A window: its files link and the replica of one document.
+struct Window {
+	/// The link.
+	files:  Files,
+	/// The document.
+	doc:    u64,
+	/// The replica.
+	rope:   Rope,
+	/// Its text is complete.
+	loaded: bool,
+	/// Everything heard, in order.
+	heard:  Vec<FileEvent>,
+}
+
+impl Window {
+	/// A window on `hub` opening `path`.
+	fn open(hub: &Arc<Hub>, path: &Path) -> Self {
+		let mut files = Files::new();
+		files.in_process(LOCAL, hub);
+		let doc = files.open(&FileRef::local(path), true);
+		let mut window = Self { files, doc, rope: Rope::new(), loaded: false, heard: Vec::new() };
+		window.until(|w| w.loaded);
+		window
+	}
+
+	/// Applies what arrived to the replica.
+	fn drive(&mut self) {
+		let events: Vec<FileEvent> = self.files.poll().collect();
+		for event in events {
+			match &event {
+				FileEvent::Chunk { offset, text, .. } => {
+					let _ = self.rope.split_off(*offset);
+					self.rope.append(text.clone());
+				},
+				FileEvent::Loaded { .. } => self.loaded = true,
+				FileEvent::Edited { changes, ack: false, .. } => changes.apply(&mut self.rope),
+				_ => {},
+			}
+			self.heard.push(event);
+		}
+	}
+
+	/// Drives until `done` holds.
+	fn until(&mut self, done: impl Fn(&Self) -> bool) {
+		let start = Instant::now();
+		loop {
+			self.drive();
+			if done(self) {
+				return;
+			}
+			assert!(start.elapsed() < PATIENCE, "gave up waiting; heard {:?}", self.heard);
+			thread::sleep(Duration::from_millis(2));
+		}
+	}
+
+	/// Types `text` at `at`, as the view would: the replica first.
+	fn type_at(&mut self, at: usize, text: &str) {
+		let changes = ChangeSet::insert(self.rope.len(), at, text);
+		changes.apply(&mut self.rope);
+		self.files.edit(self.doc, &changes);
+	}
+
+	/// The replica's text.
+	fn text(&self) -> String {
+		self.rope.chunks().collect()
+	}
+
+	/// Whether it heard an event `matches` accepts.
+	fn heard(&self, matches: impl Fn(&FileEvent) -> bool) -> bool {
+		self.heard.iter().any(matches)
+	}
+}
+
+/// A file named `name` holding `text` in a new temporary directory.
+fn fixture(name: &str, text: &str) -> (tempfile::TempDir, PathBuf) {
+	let dir = tempfile::tempdir().expect("temp dir");
+	let path = dir.path().join(name);
+	std::fs::write(&path, text).expect("write fixture");
+	let path = path.canonicalize().expect("canonical");
+	(dir, path)
+}
+
+/// A hub without journals.
+fn hub() -> Arc<Hub> {
+	Arc::new(Hub::start(None).expect("hub"))
+}
+
+#[test]
+fn concurrent_edits_from_two_windows_converge() {
+	let (_dir, path) = fixture("a.txt", "hello\nworld\n");
+	let hub = hub();
+	let (mut a, mut b) = (Window::open(&hub, &path), Window::open(&hub, &path));
+	// Both type before hearing of the other's change.
+	for i in 0..20 {
+		a.type_at(0, &format!("a{i} "));
+		b.type_at(b.rope.len(), &format!("b{i}\n"));
+		let middle = a.rope.floor_char(a.rope.len() / 2);
+		a.type_at(middle, "·");
+	}
+	let start = Instant::now();
+	while (a.text(), a.files.dirty(a.doc)) != (b.text(), b.files.dirty(b.doc)) {
+		a.drive();
+		b.drive();
+		assert!(start.elapsed() < PATIENCE, "diverged:\n{}\n---\n{}", a.text(), b.text());
+		thread::sleep(Duration::from_millis(2));
+	}
+	assert!(a.text().starts_with("a19 "), "{}", a.text());
+	assert!(a.text().ends_with("b19\n"), "{}", a.text());
+	assert_eq!(a.text().matches('·').count(), 20);
+	// The hub holds the same text: a third window opening now sees it.
+	let c = Window::open(&hub, &path);
+	assert_eq!(c.text(), a.text());
+}
+
+#[test]
+fn save_writes_the_acknowledged_text_and_every_window_turns_clean() {
+	let (_dir, path) = fixture("s.txt", "one\ntwo\n");
+	let hub = hub();
+	let (mut a, mut b) = (Window::open(&hub, &path), Window::open(&hub, &path));
+	a.type_at(4, "one and a half\n");
+	a.files.save(a.doc, None, None);
+	a.until(|w| w.heard(|e| matches!(e, FileEvent::Saved { clean: true, .. })));
+	assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\none and a half\ntwo\n");
+	b.until(|w| w.heard(|e| matches!(e, FileEvent::Saved { .. })));
+	assert_eq!(b.text(), a.text());
+	assert!(!a.files.dirty(a.doc) && !b.files.dirty(b.doc));
+	// The save's own write is not taken for an outside change.
+	thread::sleep(Duration::from_millis(300));
+	a.drive();
+	assert!(!a.heard(|e| matches!(e, FileEvent::Changed { .. })), "{:?}", a.heard);
+}
+
+#[test]
+fn a_clean_buffer_follows_the_disk_as_an_edit_that_keeps_carets_on_their_text() {
+	let (_dir, path) = fixture("r.txt", "alpha\nbeta\ngamma\ndelta\n");
+	let hub = hub();
+	let mut a = Window::open(&hub, &path);
+	// A caret at the start of "gamma".
+	let caret = a.text().find("gamma").unwrap();
+	std::fs::write(&path, "alpha\nBETA, longer\nbeta\ngamma\ndelta\nepsilon\n").unwrap();
+	a.until(|w| w.heard(|e| matches!(e, FileEvent::Changed { kind: DiskChange::Reloaded, .. })));
+	let changes = a
+		.heard
+		.iter()
+		.find_map(|e| match e {
+			FileEvent::Edited { changes, origin: Origin::Disk, .. } => Some(changes.clone()),
+			_ => None,
+		})
+		.expect("a reload edit");
+	assert_eq!(a.text(), "alpha\nBETA, longer\nbeta\ngamma\ndelta\nepsilon\n");
+	let moved = changes.map(caret, Bias::After);
+	assert_eq!(&a.text()[moved..moved + 5], "gamma");
+	assert!(!a.files.dirty(a.doc));
+}
+
+#[test]
+fn a_dirty_buffer_reports_the_outside_change_instead_of_following_it() {
+	let (_dir, path) = fixture("c.txt", "x\n");
+	let hub = hub();
+	let mut a = Window::open(&hub, &path);
+	a.type_at(0, "mine ");
+	a.until(|w| w.heard(|e| matches!(e, FileEvent::Edited { ack: true, .. })));
+	std::fs::write(&path, "theirs\n").unwrap();
+	a.until(|w| w.heard(|e| matches!(e, FileEvent::Changed { kind: DiskChange::Modified, .. })));
+	assert_eq!(a.text(), "mine x\n");
+	// Saving now asks first; with the user's word it overwrites.
+	a.files.save(a.doc, None, None);
+	a.until(|w| w.heard(|e| matches!(e, FileEvent::SaveFailed { .. })));
+	let over = a.heard.iter().find_map(|e| match e {
+		FileEvent::SaveFailed { failure: super::wire::SaveFailure::Changed(disk), .. } => {
+			Some(disk.hash)
+		},
+		_ => None,
+	});
+	a.files.save(a.doc, None, over);
+	a.until(|w| w.heard(|e| matches!(e, FileEvent::Saved { .. })));
+	assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine x\n");
+}
+
+#[test]
+fn a_window_that_was_away_catches_up_and_resends_what_it_typed() {
+	let (_dir, path) = fixture("w.txt", "base\n");
+	let hub = hub();
+	let (mut a, mut b) = (Window::open(&hub, &path), Window::open(&hub, &path));
+	a.files.disconnect(LOCAL);
+	a.type_at(0, "offline ");
+	b.type_at(5, "online ");
+	b.until(|w| w.heard(|e| matches!(e, FileEvent::Edited { ack: true, .. })));
+	a.files.in_process(LOCAL, &hub);
+	let start = Instant::now();
+	while (a.text(), a.files.dirty(a.doc)) != (b.text(), b.files.dirty(b.doc)) {
+		a.drive();
+		b.drive();
+		assert!(start.elapsed() < PATIENCE, "diverged:\n{}\n---\n{}", a.text(), b.text());
+		thread::sleep(Duration::from_millis(2));
+	}
+	assert_eq!(a.text(), "offline base\nonline ");
+	assert!(!a.heard(|e| matches!(e, FileEvent::Reopened { .. })));
+}
+
+#[test]
+fn unsaved_text_survives_a_crash_through_its_journal() {
+	let (dir, path) = fixture("j.txt", "saved\n");
+	let journals = dir.path().join("buffers");
+	let crashed = Arc::new(Hub::start(Some(journals.clone())).expect("hub"));
+	let mut a = Window::open(&crashed, &path);
+	a.type_at(0, "unsaved ");
+	let start = Instant::now();
+	while std::fs::read_dir(&journals).map_or(0, |d| {
+		d.filter_map(Result::ok)
+			.filter(|e| e.path().extension().is_some_and(|x| x == "journal"))
+			.count()
+	}) == 0
+	{
+		a.drive();
+		assert!(start.elapsed() < PATIENCE, "no journal written");
+		thread::sleep(Duration::from_millis(10));
+	}
+	// A crash: the hub never stops (nothing flushes, nothing cleans up).
+	std::mem::forget(a);
+	std::mem::forget(crashed);
+	let restarted = Arc::new(Hub::start(Some(journals.clone())).expect("hub"));
+	let b = Window::open(&restarted, &path);
+	assert_eq!(b.text(), "unsaved saved\n");
+	let meta = b.heard.iter().find_map(|e| match e {
+		FileEvent::Meta { meta, first: true, .. } => Some(meta.clone()),
+		_ => None,
+	});
+	let meta = meta.expect("meta");
+	assert!(meta.restored && !meta.clean, "{meta:?}");
+	assert!(b.files.dirty(b.doc));
+	// Saving it removes the journal.
+	let mut b = b;
+	b.files.save(b.doc, None, None);
+	b.until(|w| w.heard(|e| matches!(e, FileEvent::Saved { .. })));
+	assert_eq!(std::fs::read_to_string(&path).unwrap(), "unsaved saved\n");
+	let left = std::fs::read_dir(&journals)
+		.unwrap()
+		.filter_map(Result::ok)
+		.filter(|e| e.path().extension().is_some_and(|x| x == "journal"))
+		.count();
+	assert_eq!(left, 0);
+}
+
+#[test]
+fn binary_content_is_refused_as_text_and_read_by_range() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("blob.bin");
+	let bytes: Vec<u8> = (0..=255u8).cycle().take(3 << 20).collect();
+	std::fs::write(&path, &bytes).unwrap();
+	let hub = hub();
+	let mut files = Files::new();
+	files.in_process(LOCAL, &hub);
+	let file = FileRef::local(&path);
+	let doc = files.open(&file, false);
+	let mut heard = Vec::new();
+	wait(
+		&mut files,
+		&mut heard,
+		|e| matches!(e, FileEvent::Failed { ticket, .. } if *ticket == doc),
+	);
+	let size = bytes.len() as u64;
+	assert!(
+		matches!(heard[..], [FileEvent::Failed { error: Error::Binary(n), .. }] if n == size),
+		"{heard:?}"
+	);
+	let ticket = files.bytes(&file, 1000..(2 << 20) + 5);
+	heard.clear();
+	wait(&mut files, &mut heard, |e| matches!(e, FileEvent::Bytes { last: true, .. }));
+	let mut got = Vec::new();
+	for event in heard {
+		let FileEvent::Bytes { ticket: t, offset, bytes: piece, .. } = event else {
+			panic!("unexpected {event:?}");
+		};
+		assert_eq!((t, offset), (ticket, 1000 + got.len() as u64));
+		assert!(piece.len() <= super::wire::CHUNK);
+		got.extend_from_slice(&piece);
+	}
+	assert_eq!(got, bytes[1000..(2 << 20) + 5]);
+}
+
+/// Polls `files` into `heard` until an event `done` accepts arrives.
+fn wait(files: &mut Files, heard: &mut Vec<FileEvent>, done: impl Fn(&FileEvent) -> bool) {
+	let start = Instant::now();
+	loop {
+		heard.extend(files.poll());
+		if heard.iter().any(&done) {
+			return;
+		}
+		assert!(start.elapsed() < PATIENCE, "gave up waiting; heard {heard:?}");
+		thread::sleep(Duration::from_millis(2));
+	}
+}
+
+#[test]
+fn a_file_that_turns_out_not_to_be_utf8_loads_again_as_windows_1252() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("latin1.txt");
+	// Valid UTF-8 for more than one chunk, then a lone Latin-1 byte.
+	let mut bytes = "naïve line\n".repeat(200_000).into_bytes();
+	bytes.extend_from_slice(b"caf\xe9\n");
+	std::fs::write(&path, &bytes).unwrap();
+	let hub = hub();
+	let w = Window::open(&hub, &path);
+	let expected: String = bytes.iter().map(|&b| char::from(b)).collect();
+	assert_eq!(w.text(), expected);
+	let last_meta = w.heard.iter().rev().find_map(|e| match e {
+		FileEvent::Meta { meta, .. } => Some(meta.clone()),
+		_ => None,
+	});
+	let meta = last_meta.unwrap();
+	assert_eq!(meta.text.encoding, stencil_textbuf::encoding::WINDOWS_1252);
+	assert!(w.heard(|e| matches!(e, FileEvent::Chunk { offset: 0, done, .. } if *done > 0)));
+}
+
+/// A hub keeping journals (and so notes) under `dir`.
+fn hub_in(dir: &Path) -> Arc<Hub> {
+	Arc::new(Hub::start(Some(dir.join("buffers"))).expect("hub"))
+}
+
+/// Note `id`'s file under `dir` ([`super::hub::notes_dir`]).
+fn note_file(dir: &Path, id: &str) -> PathBuf {
+	super::hub::notes_dir(&dir.join("buffers")).join(format!("{id}.md"))
+}
+
+#[test]
+fn a_note_saves_itself_and_is_never_dirty() {
+	let dir = tempfile::tempdir().unwrap();
+	let hub = hub_in(dir.path());
+	let mut w = Window::open(&hub, Path::new("note:0a1b2c"));
+	assert_eq!(w.text(), "", "a new note is empty");
+	w.type_at(0, "# Groceries\n");
+	assert!(!w.files.dirty(w.doc), "typing never makes a note dirty");
+	w.until(|w| w.heard(|e| matches!(e, FileEvent::Saved { .. })));
+	assert_eq!(std::fs::read_to_string(note_file(dir.path(), "0a1b2c")).unwrap(), "# Groceries\n");
+	let meta = w.heard.iter().find_map(|e| match e {
+		FileEvent::Meta { meta, first: true, .. } => Some(meta.clone()),
+		_ => None,
+	});
+	assert_eq!(meta.expect("meta").path, "note:0a1b2c", "windows only see the note's name");
+}
+
+#[test]
+fn a_note_outlives_its_window_and_its_hub() {
+	let dir = tempfile::tempdir().unwrap();
+	let hub = hub_in(dir.path());
+	let mut w = Window::open(&hub, Path::new("note:feed"));
+	w.type_at(0, "typed just before quitting");
+	// Straight away: the hub has not saved yet, its stop writes it.
+	w.until(|w| w.heard(|e| matches!(e, FileEvent::Edited { ack: true, .. })));
+	drop(w);
+	drop(hub);
+	let hub = hub_in(dir.path());
+	let back = Window::open(&hub, Path::new("note:feed"));
+	assert_eq!(back.text(), "typed just before quitting");
+}
+
+#[test]
+fn deleting_a_note_removes_it_for_good() {
+	let dir = tempfile::tempdir().unwrap();
+	let hub = hub_in(dir.path());
+	let mut w = Window::open(&hub, Path::new("note:gone"));
+	w.type_at(0, "short-lived");
+	let file = FileRef::local("note:gone");
+	w.files.close(w.doc);
+	w.files.delete_note(&file);
+	let path = note_file(dir.path(), "gone");
+	let start = Instant::now();
+	while path.exists() {
+		assert!(start.elapsed() < PATIENCE, "the note file stayed");
+		thread::sleep(Duration::from_millis(5));
+	}
+	let again = Window::open(&hub, Path::new("note:gone"));
+	assert_eq!(again.text(), "", "a deleted note comes back empty");
+}
+
+#[test]
+fn save_as_turns_a_note_into_an_ordinary_file() {
+	let dir = tempfile::tempdir().unwrap();
+	let hub = hub_in(dir.path());
+	let mut w = Window::open(&hub, Path::new("note:keep"));
+	w.type_at(0, "keep me\n");
+	let to = dir.path().join("kept.md");
+	w.files.save(w.doc, Some(to.clone()), None);
+	w.until(|w| {
+		w.heard(
+			|e| matches!(e, FileEvent::Meta { first: false, meta, .. } if !meta.path.starts_with("note:")),
+		)
+	});
+	w.until(|w| w.heard(|e| matches!(e, FileEvent::Saved { .. })));
+	assert_eq!(std::fs::read_to_string(&to).unwrap(), "keep me\n");
+	let start = Instant::now();
+	while note_file(dir.path(), "keep").exists() {
+		assert!(start.elapsed() < PATIENCE, "the note file stayed");
+		thread::sleep(Duration::from_millis(5));
+	}
+	// Now an ordinary file: unsaved typing makes it dirty.
+	w.type_at(0, "more ");
+	assert!(w.files.dirty(w.doc));
+}
+
+#[test]
+fn a_note_name_that_could_leave_the_notes_folder_is_refused() {
+	let hub = hub();
+	let mut files = Files::new();
+	files.in_process(LOCAL, &hub);
+	let doc = files.open(&FileRef::local("note:../../etc/passwd"), true);
+	let mut heard = Vec::new();
+	wait(
+		&mut files,
+		&mut heard,
+		|e| matches!(e, FileEvent::Failed { ticket, .. } if *ticket == doc),
+	);
+}
+
+#[test]
+fn a_note_deleted_while_the_link_is_down_goes_when_it_is_back() {
+	let dir = tempfile::tempdir().unwrap();
+	let hub = hub_in(dir.path());
+	let mut w = Window::open(&hub, Path::new("note:later"));
+	w.type_at(0, "bye");
+	let file = FileRef::local("note:later");
+	w.files.close(w.doc);
+	w.files.disconnect(LOCAL);
+	w.files.delete_note(&file);
+	let path = note_file(dir.path(), "later");
+	thread::sleep(Duration::from_millis(100));
+	assert!(path.exists(), "nothing reached the hub while away");
+	w.files.in_process(LOCAL, &hub);
+	let start = Instant::now();
+	while path.exists() {
+		assert!(start.elapsed() < PATIENCE, "the deletion never went");
+		thread::sleep(Duration::from_millis(5));
+	}
+}
+
+#[test]
+fn orphaned_notes_go_once_and_named_open_or_fresh_ones_stay() {
+	let dir = tempfile::tempdir().unwrap();
+	let notes = super::hub::notes_dir(&dir.path().join("buffers"));
+	std::fs::create_dir_all(&notes).unwrap();
+	let old = std::time::SystemTime::now() - super::hub::ORPHAN_AGE - Duration::from_secs(60);
+	for id in ["named", "orphan", "open"] {
+		let file = std::fs::File::create(notes.join(format!("{id}.md"))).unwrap();
+		file.set_modified(old).unwrap();
+	}
+	std::fs::write(notes.join("fresh.md"), "just made").unwrap();
+	let hub = hub_in(dir.path());
+	let _w = Window::open(&hub, Path::new("note:open"));
+	let structure = r#"{"panes":[{"file":{"path":"note:named","mode":"rendered"}}]}"#;
+	hub.reconcile_notes(super::hub::note_ids_in(structure));
+	let start = Instant::now();
+	while notes.join("orphan.md").exists() {
+		assert!(start.elapsed() < PATIENCE, "the orphan stayed");
+		thread::sleep(Duration::from_millis(5));
+	}
+	for id in ["named", "open", "fresh"] {
+		assert!(notes.join(format!("{id}.md")).exists(), "{id} went");
+	}
+	// Only the first structure counts.
+	hub.reconcile_notes(Vec::new());
+	thread::sleep(Duration::from_millis(100));
+	assert!(notes.join("named.md").exists());
+}
+
+#[test]
+fn a_structure_names_its_notes() {
+	let json = r#"{"a":{"path":"note:0a1b"},"b":{"path":"/tmp/note:x.md"},"c":"note:../etc","d":{"path":"note:ff_2"}}"#;
+	assert_eq!(super::hub::note_ids_in(json), ["0a1b", "ff_2"]);
+}
+
+#[test]
+fn closing_right_after_typing_keeps_the_last_keystrokes() {
+	let dir = tempfile::tempdir().unwrap();
+	let hub = hub_in(dir.path());
+	let mut w = Window::open(&hub, Path::new("note:quick"));
+	// The first change is in flight, the rest wait behind it.
+	for (at, c) in "Oat milk".char_indices() {
+		w.type_at(at, &c.to_string());
+	}
+	w.files.close(w.doc);
+	let start = Instant::now();
+	loop {
+		w.drive();
+		let back = std::fs::read_to_string(note_file(dir.path(), "quick")).unwrap_or_default();
+		if back == "Oat milk" {
+			break;
+		}
+		assert!(start.elapsed() < PATIENCE, "the note lost its last keystrokes: {back:?}");
+		thread::sleep(Duration::from_millis(5));
+	}
+}

@@ -1,0 +1,564 @@
+//! Preferences (Settings…, ⌘,): the kit's sheet docked at the stage's
+//! right edge.
+//!
+//! The kit's preferences in their sheet form ([`stencil_kit::prefs`],
+//! [`Form::Sheet`]). The stage gives up the sheet's width (`--tn-sheet` on
+//! `<html>`) and its panes stay live beside it, so a theme hovered in the
+//! gallery previews on the real terminals. The sheet's left edge is a grip:
+//! drag to resize (kept in [`Settings::prefs_width`]), double-click for the
+//! default width.
+//!
+//! Pages: General (shell, agent command, where new tabs start, copy on
+//! select, the Files pane, auto-save), Appearance (the theme gallery with
+//! live preview, appearance, font size, contrast correction, interface
+//! style, program colours;
+//! [`appearance`]), Terminal (native program surfaces, the native prompt and
+//! its style picker with rendered samples ([`prompt`]), the built-in profile),
+//! Keyboard (every shortcut, read off the bindings; [`keyboard`]), Sessions
+//! (the daemon, what reconnects at launch), Hosts (remote hosts and pinned
+//! host keys; [`hosts`]) and Advanced (`settings.json`, the config
+//! directory, omp's folder). The nav's search finds settings
+//! across every page.
+//!
+//! Every control writes [`Settings`] and saves through
+//! [`Session::save_settings`](crate::session::Session::save_settings)
+//! (headless sessions never write), so changes apply live. A setting changed
+//! elsewhere while the page shows (⌘+, the palette, a reload) rebuilds it.
+//!
+//! Opening focuses the search field. Keys while focus is in the sheet: ⌘F
+//! search, Esc clears the search or closes, ⌘W closes; with focus in a
+//! pane every key is the terminal's, and commands leave the sheet open.
+
+mod appearance;
+mod hosts;
+mod keyboard;
+mod pages;
+mod prompt;
+
+use std::{fmt, path::PathBuf};
+
+use serde_json::{Value, json};
+use stencil_icons::Icon;
+use stencil_kit::prefs::{self as kit, Form, Group, PrefsApp};
+use stencil_ui::{Event, Key, Modifiers, PointerButton, ui};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_window::{CommandError, Settle};
+
+use super::{Tern, menus, palette, stage};
+use crate::settings::{DEFAULT_PREFS_WIDTH, MIN_PREFS_WIDTH, Settings};
+
+/// The widest sheet, as a fraction of the panel.
+const MAX_WIDTH: f32 = 0.6;
+
+/// A preferences page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+	/// Shell, agent command, tabs, selection.
+	General,
+	/// Themes, appearance, interface style.
+	Appearance,
+	/// Program surfaces and the built-in profile.
+	Terminal,
+	/// Every shortcut.
+	Keyboard,
+	/// The session daemon and launch.
+	Sessions,
+	/// Remote hosts and their keys.
+	Hosts,
+	/// Files and one-time offers.
+	Advanced,
+}
+
+impl Page {
+	/// Every page in nav order.
+	pub const ALL: [Self; 7] = [
+		Self::General,
+		Self::Appearance,
+		Self::Terminal,
+		Self::Keyboard,
+		Self::Sessions,
+		Self::Hosts,
+		Self::Advanced,
+	];
+
+	/// The page's slug (world commands: `prefs <slug>`).
+	pub const fn slug(self) -> &'static str {
+		match self {
+			Self::General => "general",
+			Self::Appearance => "appearance",
+			Self::Terminal => "terminal",
+			Self::Keyboard => "keyboard",
+			Self::Sessions => "sessions",
+			Self::Hosts => "hosts",
+			Self::Advanced => "advanced",
+		}
+	}
+
+	/// The page with `slug`.
+	pub fn from_slug(slug: &str) -> Option<Self> {
+		Self::ALL.into_iter().find(|p| p.slug() == slug)
+	}
+}
+
+impl kit::Page for Page {
+	fn title(self) -> &'static str {
+		match self {
+			Self::General => "General",
+			Self::Appearance => "Appearance",
+			Self::Terminal => "Terminal",
+			Self::Keyboard => "Keyboard",
+			Self::Sessions => "Sessions",
+			Self::Hosts => "Hosts",
+			Self::Advanced => "Advanced",
+		}
+	}
+
+	fn icon(self) -> Icon {
+		match self {
+			Self::General => Icon::Sliders,
+			Self::Appearance => Icon::Sun,
+			Self::Terminal => Icon::Terminal,
+			Self::Keyboard => Icon::Keyboard,
+			Self::Sessions => Icon::Layers,
+			Self::Hosts => Icon::Server,
+			Self::Advanced => Icon::File,
+		}
+	}
+
+	fn headline(self) -> &'static str {
+		match self {
+			Self::General => "Shell, tabs and selection",
+			Self::Appearance => "Themes and interface style",
+			Self::Terminal => "The terminal itself",
+			Self::Keyboard => "Keyboard shortcuts",
+			Self::Sessions => "Sessions that outlive the window",
+			Self::Hosts => "Remote hosts",
+			Self::Advanced => "Rendering, files and first-run offers",
+		}
+	}
+
+	fn lead(self) -> &'static str {
+		match self {
+			Self::General => "What new blocks run, where new tabs start, and what a selection does.",
+			Self::Appearance => {
+				"Hover a theme to try it on the whole window; click to keep it. Layout, material and \
+				 density change the chrome around the terminals."
+			},
+			Self::Terminal => {
+				"How programs and the shell's prompt draw, and the profile Tern is built with."
+			},
+			Self::Keyboard => {
+				"Every shortcut, with the ⌃⇧ chord and the macOS one where both work. Search \
+				 finds a command by name or by its keys."
+			},
+			Self::Sessions => {
+				"A session daemon owns every program, so closing a window only disconnects it. It \
+				 quits by itself once no window and no program is left."
+			},
+			Self::Hosts => {
+				"Machines running tern remote serve, whose sessions join this window, and the host \
+				 keys Tern trusts."
+			},
+			Self::Advanced => {
+				"How the window draws, where Tern keeps its settings, and the offers it makes once."
+			},
+		}
+	}
+}
+
+/// What the pages' structure depends on besides the page: every host's
+/// id and connection, whether the daemon is attached, and the appearance
+/// whose theme the gallery chooses.
+type Shape = (Vec<(u8, String)>, bool, bool);
+
+/// The mounted preferences.
+#[derive(Default)]
+pub struct Prefs {
+	/// The kit page.
+	kit:     kit::Prefs<Tern>,
+	/// The theme the gallery previews (catalogue index).
+	preview: Option<usize>,
+	/// The settings as the page last saw them (text fields aside): a
+	/// change from elsewhere rebuilds the page.
+	seen:    Option<Settings>,
+	/// Where the Hosts page reads pinned keys instead of Tern's
+	/// `known_hosts` (automation: a fixture).
+	#[cfg(not(target_arch = "wasm32"))]
+	known:   Option<PathBuf>,
+	/// The edge grip being dragged: pointer x and width at the press.
+	grip:    Option<(f32, f32)>,
+	/// The `--tn-sheet` width last set (px, 0 while closed).
+	width:   Option<u16>,
+	/// The Terminal page's prompt style picker.
+	prompt:  prompt::Picker,
+}
+
+/// `settings` without what changes without restructuring the page: the
+/// text fields as they are typed, the sheet's width as its edge is dragged.
+fn discrete(settings: &Settings) -> Settings {
+	Settings {
+		shell: String::new(),
+		agent_command: String::new(),
+		prefs_width: 0,
+		..settings.clone()
+	}
+}
+
+impl PrefsApp for Tern {
+	type Key = Shape;
+	type Page = Page;
+	type Settings = Settings;
+
+	fn prefs(&mut self) -> &mut kit::Prefs<Self> {
+		&mut self.prefs.kit
+	}
+
+	fn settings(&mut self) -> &mut Settings {
+		&mut self.session.settings
+	}
+
+	fn save_settings(&mut self) {
+		// Choosing auto-save after a delay shows its Delay row (and hides
+		// it again): the page rebuilds.
+		let delay = |s: &Settings| matches!(s.files.auto_save, crate::settings::AutoSave::AfterDelay(_));
+		let rows = self.prefs.seen.as_ref().is_some_and(|seen| delay(seen) != delay(&self.session.settings));
+		seen(self);
+		self.session.save_settings();
+		if rows {
+			kit::refresh(self);
+		}
+	}
+
+	fn render(&mut self) {
+		Self::render(self);
+	}
+
+	fn key(&self) -> Shape {
+		let hosts = self
+			.session
+			.hosts()
+			.iter()
+			.map(|h| {
+				(
+					h.id,
+					format!(
+						"{} {:?} {:?}",
+						h.address(),
+						h.state,
+						h.identity.as_ref().map(ToString::to_string)
+					),
+				)
+			})
+			.collect();
+		let attached = self.session.attached();
+		(hosts, attached, self.dark_slot())
+	}
+
+	fn groups(&self) -> Vec<Group<Page>> {
+		vec![
+			Group::new("App", vec![Page::General, Page::Appearance, Page::Terminal, Page::Keyboard]),
+			Group::new("System", vec![Page::Sessions, Page::Hosts, Page::Advanced]),
+		]
+	}
+
+	fn build(&mut self, page: Page) {
+		self.prefs.prompt = prompt::Picker::default();
+		match page {
+			Page::General => pages::general(self),
+			Page::Appearance => appearance::build(self),
+			Page::Terminal => pages::terminal(self),
+			Page::Keyboard => keyboard::build(self),
+			Page::Sessions => pages::sessions(self),
+			Page::Hosts => hosts::build(self),
+			Page::Advanced => pages::advanced(self),
+		}
+	}
+
+	fn closed(&mut self) {
+		self.prefs.seen = None;
+		self.prefs.prompt = prompt::Picker::default();
+		if self.prefs.preview.take().is_some() {
+			Self::render(self);
+		}
+		stage::focus_grid(self);
+	}
+}
+
+/// Records the settings as the page's own controls left them, so the next
+/// sync doesn't rebuild the page for its own change.
+fn seen(app: &mut Tern) {
+	app.prefs.seen = Some(discrete(&app.session.settings));
+}
+
+/// Whether the sheet shows.
+pub const fn is_open(app: &Tern) -> bool {
+	app.prefs.kit.is_open()
+}
+
+/// Whether keyboard focus is in the sheet (else its keys are the
+/// terminal's).
+pub fn has_focus(app: &Tern) -> bool {
+	app.prefs.kit.has_focus(&app.ui)
+}
+
+/// Opens the sheet at `page` (the open page, else General) and focuses its
+/// search field; already open, it switches page and takes focus.
+pub fn open(app: &mut Tern, page: Option<Page>) {
+	menus::close(app);
+	palette::close(app);
+	let page = page.or(app.prefs.kit.page()).unwrap_or(Page::General);
+	app.ui.blur();
+	kit::show(app, page);
+	kit::focus_search(app);
+}
+
+/// Closes the sheet (saving pending edits) and gives the terminal focus
+/// back; no-op while closed.
+pub fn close(app: &mut Tern) {
+	kit::close(app);
+}
+
+/// Esc: clears the search, else closes the page; `false` while closed.
+pub fn escape(app: &mut Tern) -> bool {
+	kit::escape(app)
+}
+
+/// The sheet's chords while focus is in it: ⌘W closes it, ⌘F searches.
+pub fn key(app: &mut Tern, key: &Key, m: Modifiers) -> bool {
+	if !has_focus(app) || !m.meta || m.ctrl || m.alt || m.shift {
+		return false;
+	}
+	match key {
+		Key::Char('w' | 'W') => {
+			close(app);
+			true
+		},
+		Key::Char('f' | 'F') => kit::focus_search(app),
+		_ => false,
+	}
+}
+
+/// Mounts the sheet, closed, at the stage's right edge (`prefs.css` hangs
+/// it just outside the stage, so it keeps the stage's top and bottom in
+/// every layout), with its resize grip.
+pub fn mount(app: &mut Tern) {
+	let stage = app.stage.root();
+	kit::mount(app, stage, kit::Options { title: "Settings", search: true, form: Form::Sheet });
+	let root = app.prefs.kit.root();
+	let ui = &mut app.ui;
+	let grip = ui!(ui, root =>
+		<div class="tn-pf-grip" title="Drag to resize · double-click for the default width"
+			on:pointerdown={grip_down} on:pointermove={grip_move} on:pointerup={grip_up}
+			on:dblclick={|app: &mut Tern, _| {
+				app.session.settings.prefs_width = DEFAULT_PREFS_WIDTH;
+				app.session.save_settings();
+				app.render();
+			}}/>
+	)
+	.root;
+	let first = app.ui.children(root).first().copied();
+	app.ui.insert_before(root, grip, first);
+}
+
+/// Starts dragging the sheet's edge.
+fn grip_down(app: &mut Tern, ev: &mut Event) {
+	if ev.button != PointerButton::Primary {
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	app.ui.set_pointer_capture(ev.current);
+	app.ui.add_class(ev.current, "dragging");
+	app.prefs.grip = Some((ev.x, f32::from(width(app))));
+}
+
+/// Follows the pointer with the sheet's edge.
+fn grip_move(app: &mut Tern, ev: &mut Event) {
+	let Some((x0, w0)) = app.prefs.grip else {
+		return;
+	};
+	app.session.settings.prefs_width = fit(app, w0 + x0 - ev.x);
+	sync_width(app);
+}
+
+/// Ends the drag and keeps the width.
+fn grip_up(app: &mut Tern, ev: &mut Event) {
+	if app.prefs.grip.take().is_some() {
+		app.ui.remove_class(ev.current, "dragging");
+		app.session.save_settings();
+		app.render();
+	}
+}
+
+/// The sheet's width: the setting, [`fit`] to the panel.
+fn width(app: &mut Tern) -> u16 {
+	fit(app, f32::from(app.session.settings.prefs_width))
+}
+
+/// `want` px kept within [`MAX_WIDTH`] of the panel, never under
+/// [`MIN_PREFS_WIDTH`].
+#[expect(
+	clippy::cast_possible_truncation,
+	clippy::cast_sign_loss,
+	reason = "clamped to MIN_PREFS_WIDTH..=u16::MAX"
+)]
+fn fit(app: &mut Tern, want: f32) -> u16 {
+	let min = f32::from(MIN_PREFS_WIDTH);
+	let max = (app.ui.rect(app.regions.panel).w * MAX_WIDTH).clamp(min, f32::from(u16::MAX));
+	want.clamp(min, max).round() as u16
+}
+
+/// Sets `--tn-sheet` on `<html>`: the sheet's width while open, else 0
+/// (the stage takes the whole panel again).
+fn sync_width(app: &mut Tern) {
+	let w = if is_open(app) { width(app) } else { 0 };
+	if app.prefs.width == Some(w) {
+		return;
+	}
+	app.prefs.width = Some(w);
+	let html = app.ui.root();
+	app.ui.set_style_prop(html, "--tn-sheet", &format!("{w}px"));
+}
+
+/// Sizes the stage around the sheet, rebuilds the sheet when a setting
+/// changed elsewhere, then syncs it.
+pub fn sync(app: &mut Tern) {
+	sync_width(app);
+	let open = is_open(app);
+	if open {
+		let now = discrete(&app.session.settings);
+		if app.prefs.seen.as_ref() != Some(&now) {
+			if app.prefs.seen.is_some() {
+				kit::refresh(app);
+			}
+			app.prefs.seen = Some(now);
+		}
+	}
+	kit::sync(app);
+	if open {
+		prompt::sync(app);
+	}
+}
+
+/// omp's themes changed ([`super::theme_picker::catalogue`]): the
+/// gallery's tiles and preview name catalogue indices, so the preview goes
+/// and the page rebuilds (the Appearance page also says what omp chooses).
+pub fn catalogue_changed(app: &mut Tern) {
+	app.prefs.preview = None;
+	kit::refresh(app);
+}
+
+/// The theme the gallery previews, if any ([`super::theme_picker::shown`]).
+pub const fn preview(app: &Tern) -> Option<usize> {
+	app.prefs.preview
+}
+
+/// What the page shows (automation state).
+pub fn state(app: &Tern) -> Value {
+	let p = &app.prefs;
+	match p.kit.page() {
+		None => Value::Null,
+		Some(page) => json!({
+			"page": page.slug(),
+			"query": p.kit.query(),
+			"preview": p.preview.and_then(|i| app.session.themes.get(i)).map(|t| t.name.clone()),
+		}),
+	}
+}
+
+/// A preferences world command (see `world`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Script {
+	/// `prefs [<page>]`: open the page (default: the open one, else
+	/// General).
+	Open(Option<Page>),
+	/// `prefs search "<query>"`: type into the search field.
+	Search(String),
+	/// `prefs preview "<theme>"`: preview a theme in the gallery as if
+	/// hovered.
+	Preview(String),
+	/// `prefs known-hosts "<file>"`: read pinned host keys from this file.
+	KnownHosts(PathBuf),
+	/// `prefs close`.
+	Close,
+}
+
+impl Script {
+	/// Parses the words after `prefs`; `resolve` turns a fixture path into
+	/// a real one.
+	///
+	/// # Errors
+	/// An unknown page or subcommand, or a missing argument.
+	pub fn parse(words: &[&str], resolve: impl Fn(&str) -> PathBuf) -> Result<Self, String> {
+		let rest = || {
+			words
+				.get(1..)
+				.map(|w| w.join(" "))
+				.filter(|w| !w.is_empty())
+		};
+		match words.first().copied() {
+			None => Ok(Self::Open(None)),
+			Some("search") => Ok(Self::Search(rest().unwrap_or_default())),
+			Some("preview") => rest()
+				.map(Self::Preview)
+				.ok_or_else(|| String::from("prefs preview takes a theme")),
+			Some("known-hosts") => rest()
+				.map(|p| Self::KnownHosts(resolve(&p)))
+				.ok_or_else(|| String::from("prefs known-hosts takes a file")),
+			Some("close") => Ok(Self::Close),
+			Some(slug) => Page::from_slug(slug)
+				.map(|p| Self::Open(Some(p)))
+				.ok_or_else(|| {
+					format!(
+						"prefs takes a page ({}), search, preview, known-hosts or close",
+						Page::ALL.map(Page::slug).join(", ")
+					)
+				}),
+		}
+	}
+
+	/// Runs it and settles.
+	///
+	/// # Errors
+	/// A theme no gallery tile shows.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		match self {
+			Self::Open(page) => open(app, *page),
+			Self::Search(query) => {
+				if !is_open(app) {
+					open(app, None);
+				}
+				kit::set_query(app, query);
+			},
+			Self::Preview(name) => {
+				let index = app
+					.session
+					.themes
+					.position(name)
+					.ok_or_else(|| CommandError::Failed(format!("no theme called {name:?}")))?;
+				appearance::preview(app, Some(index));
+			},
+			Self::KnownHosts(path) => {
+				app.prefs.known = Some(path.clone());
+				kit::refresh(app);
+				app.render();
+			},
+			Self::Close => close(app),
+		}
+		Ok(Settle::After(450.0))
+	}
+}
+
+impl fmt::Display for Script {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Open(None) => write!(f, "prefs"),
+			Self::Open(Some(page)) => write!(f, "prefs {}", page.slug()),
+			Self::Search(query) => write!(f, "prefs search {query:?}"),
+			Self::Preview(name) => write!(f, "prefs preview {name:?}"),
+			Self::KnownHosts(path) => write!(f, "prefs known-hosts {:?}", path.display().to_string()),
+			Self::Close => write!(f, "prefs close"),
+		}
+	}
+}

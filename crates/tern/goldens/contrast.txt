@@ -1,0 +1,4 @@
+# Automatic contrast correction: colours a TUI picked for dark backgrounds are relit on light themes (dark: as sent).
+ready
+run "printf '\\e[38;5;229mpale yellow  \\e[38;5;159mlight cyan  \\e[38;5;195mice  \\e[38;5;230mcream  \\e[38;2;238;238;170mtruecolour straw  \\e[97mbright white\\e[0m\\n'"
+shot contrast

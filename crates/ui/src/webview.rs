@@ -1,0 +1,618 @@
+//! Web views embedded in the document (Electron's `WebContentsView`): an
+//! element whose box shows a web page drawn by the system's browser engine.
+//!
+//! [`Document::embed_web`] gives an element a web view slot: the address the
+//! page should show. Drivers own the native views and keep them in step with
+//! [`Document::web_slots`] after every event and frame, the way they hand a
+//! [`Document::start_drag`] request to the host: one view per slot, placed
+//! over its element's box, hidden while the element is out of sight or the
+//! app hides it ([`Document::set_web_hidden`]: its overlays cover the area,
+//! since the page draws above everything the document draws), loading the
+//! slot's address when it changes, passing on history commands
+//! ([`Document::web_nav`]) and keyboard focus ([`Document::web_focus`]), and
+//! gone with the slot ([`Document::unembed_web`], or removing the element).
+//!
+//! What the page reports reaches the element as [`EventKind::WebView`]
+//! (with [`Event::web`]) through [`Ui::web_event`], bubbling like other
+//! events; headless drivers, which have no web views, play those reports
+//! from scenario commands.
+//!
+//! The native view mirrors its element's CSS ([`Document::web_layers`]):
+//! the per-corner `border-radius`, the ancestors' `overflow` clip, the
+//! opacity it composites with (animations included), `pointer-events`
+//! (`none`: clicks reach the document under it; the attribute
+//! `data-web-wheel` keeps the wheel with the page even then), the paint
+//! order (views stack like their elements paint), and elements with the
+//! attribute `data-web-hole` painting above it, which the view does not
+//! cover (a terminal floating over a page).
+//!
+//! Motion a native view cannot follow (scaling, cropping) shows a still of
+//! the page instead: [`Document::web_snapshot`] asks for one, which arrives
+//! as [`WebEvent::Snapshot`] (an image registered with the document), and
+//! [`Document::set_web_frozen`] hides the native view while the document
+//! draws the still. Hosts that cannot take one (the web, Linux, headless)
+//! never answer; the element's own content shows meanwhile.
+
+use std::ops::Range;
+
+use crate::{Document, Event, EventKind, ImageKey, NodeId, Ui, input::dispatch};
+
+/// A history or loading command for a web view ([`Document::web_nav`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebNav {
+	/// Back one history entry.
+	Back,
+	/// Forward one history entry.
+	Forward,
+	/// Load the page again.
+	Reload,
+	/// Stop loading.
+	Stop,
+}
+
+/// What a web view reported ([`EventKind::WebView`], [`Event::web`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum WebEvent {
+	/// The page's title changed (empty: it has none).
+	Title(String),
+	/// The address shown changed: a navigation committed, redirected or
+	/// moved within the document.
+	Url(String),
+	/// Loading progressed, `0..=1`; `1` when the page finished loading or
+	/// failed.
+	Progress(f64),
+	/// Loading failed, or the host cannot show web pages: the engine's
+	/// message.
+	Failed(String),
+	/// Whether history can go back and forward now.
+	History {
+		/// [`WebNav::Back`] has somewhere to go.
+		back:    bool,
+		/// [`WebNav::Forward`] has somewhere to go.
+		forward: bool,
+	},
+	/// The web view gained (`true`) or lost keyboard focus.
+	Focus(bool),
+	/// The page asked for a new window (a `target="_blank"` link,
+	/// `window.open`) at this address; nothing opens unless the app does.
+	NewWindow(String),
+	/// The still asked for with [`Document::web_snapshot`]: `key` is the
+	/// image, registered with the document and kept by the slot as its
+	/// [`WebSlot::still`]; `size` its device pixels, of the page as it
+	/// showed when taken.
+	Snapshot {
+		/// The image.
+		key:  ImageKey,
+		/// Width and height in device pixels.
+		size: [u32; 2],
+	},
+}
+
+/// How a web view slot's page shows this frame ([`Document::web_layers`]),
+/// in viewport CSS px: what a driver keeps its native view in step with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WebLayer {
+	/// The element.
+	pub node:        NodeId,
+	/// The element's box through transforms (`[x, y, w, h]`), where the
+	/// page lays out; `None` while it does not show (the app hides it; the
+	/// element is detached, undisplayed, invisible, empty or clipped away).
+	pub rect:        Option<[f32; 4]>,
+	/// The element's own box size (`[w, h]`, before transforms): the size the
+	/// page lays out at.
+	pub size:        [f32; 2],
+	/// The element's box-to-viewport matrix (column-major, mapping `(0, 0)
+	/// … size` onto the viewport) when it is more than a translation and a
+	/// uniform scale (rotated, tilted in perspective, scaled unevenly);
+	/// `None` when the page shows at `rect` (scaled by `zoom`).
+	pub transform:   Option<[f32; 16]>,
+	/// The uniform scale the element shows at (1 unscaled) when it has no
+	/// `transform`: the page keeps its layout viewport at `size` and is
+	/// drawn `zoom` times as large at `rect` (never reflowed, still
+	/// interactive).
+	pub zoom:        f32,
+	/// `border-radius` per corner (top-left, top-right, bottom-right,
+	/// bottom-left), in the element's own box (before `transform`).
+	pub radius:      [f32; 4],
+	/// The part of `rect` the ancestors' `overflow` clips leave showing;
+	/// `None` when they leave all of it.
+	pub clip:        Option<[f32; 4]>,
+	/// The product of the element's and its ancestors' `opacity`
+	/// (animations included).
+	pub alpha:       f32,
+	/// `pointer-events` is not `none`: the page takes clicks and moves;
+	/// else they reach the document under it.
+	pub interactive: bool,
+	/// The page takes the wheel: it is `interactive`, or the element has
+	/// the attribute `data-web-wheel`.
+	pub wheel:       bool,
+	/// The page shows its scrollbars: the element's `scrollbar-width` is not
+	/// `none` (hosts hide them without changing the page's layout).
+	pub scrollbars:  bool,
+	/// The document draws a still in its place ([`Document::set_web_frozen`]):
+	/// drivers keep the native view where it was, invisible and taking no
+	/// input (so it stays live and can still take a snapshot).
+	pub frozen:      bool,
+	/// The `data-web-hole` elements painting above it that overlap what
+	/// shows: indices into the holes [`Document::web_layers`] filled.
+	pub holes:       Range<usize>,
+}
+
+/// An element with the attribute `data-web-hole` a web view does not cover
+/// ([`WebLayer::holes`]), in viewport CSS px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WebHole {
+	/// What shows of its box through transforms (`[x, y, w, h]`).
+	pub rect:   [f32; 4],
+	/// Its `border-radius` per corner (top-left, top-right, bottom-right,
+	/// bottom-left).
+	pub radius: [f32; 4],
+}
+
+/// One element's web view: what the document wants it to show and what it
+/// reported last.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WebSlot {
+	/// The element whose box the page fills.
+	pub node:     NodeId,
+	/// The address the page shows or is to load (empty: nothing yet, no web
+	/// view).
+	pub url:      String,
+	/// The title the page reported last.
+	pub title:    String,
+	/// The app hides the page ([`Document::set_web_hidden`]).
+	pub hidden:   bool,
+	/// The document draws a still of the page in its place
+	/// ([`Document::set_web_frozen`]): the native view does not show.
+	pub frozen:   bool,
+	/// The driver shows a still of the page in its place because the host
+	/// cannot show the native view as the element shows (transformed, where
+	/// web views cannot be): it hides the view and delivers fresh stills
+	/// ([`WebEvent::Snapshot`]) while this lasts.
+	pub stand_in: bool,
+	/// The latest still of the page ([`WebEvent::Snapshot`]): its image and
+	/// device pixel size. The slot owns it: the next still, removing the
+	/// slot or [`Document::release_web_still`] removes the image.
+	pub still:    Option<(ImageKey, [u32; 2])>,
+	/// The page has keyboard focus: as last asked
+	/// ([`Document::web_focus`]) or reported ([`WebEvent::Focus`]).
+	pub focused:  bool,
+	/// The website data store the page keeps its cookies and storage in
+	/// ([`Document::set_web_profile`]; `None`: the app's default one).
+	pub profile:  Option<String>,
+	/// `url` changed since the driver last took the slot's requests.
+	load:         bool,
+	/// History and loading commands for the driver.
+	navs:         Vec<WebNav>,
+	/// A keyboard focus change for the driver.
+	focus:        Option<bool>,
+	/// A still was asked for and not taken by the driver yet.
+	snapshot:     bool,
+}
+
+/// What a driver owes a slot's web view ([`Document::take_web_requests`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WebRequests {
+	/// Load the slot's `url` (it was re-pointed).
+	pub load:     bool,
+	/// History and loading commands, oldest first.
+	pub navs:     Vec<WebNav>,
+	/// Give the page keyboard focus (`true`) or hand it back to the
+	/// document.
+	pub focus:    Option<bool>,
+	/// Take a still of the page ([`Document::web_snapshot`]).
+	pub snapshot: bool,
+}
+
+impl Document {
+	/// Gives element `node` a web view showing `url`, or points its web view
+	/// there (a blank `url` changes nothing: the page has nowhere to go yet).
+	pub fn embed_web(&mut self, node: NodeId, url: &str) {
+		let slot = self.web_slot_or_new(node);
+		if !url.is_empty() && slot.url != url {
+			url.clone_into(&mut slot.url);
+			slot.load = true;
+		}
+	}
+
+	/// Keeps element `node`'s page in the website data store named
+	/// `profile` (`None`: the app's default one), giving the element a slot
+	/// with no address yet when it has none. The store is chosen when the
+	/// driver creates the web view: a view already made keeps its own.
+	pub fn set_web_profile(&mut self, node: NodeId, profile: Option<&str>) {
+		let slot = self.web_slot_or_new(node);
+		if slot.profile.as_deref() != profile {
+			slot.profile = profile.map(str::to_owned);
+		}
+	}
+
+	/// Element `node`'s web view slot, made (without an address) when it has
+	/// none.
+	fn web_slot_or_new(&mut self, node: NodeId) -> &mut WebSlot {
+		let at = match self.web.iter().position(|s| s.node == node) {
+			Some(at) => at,
+			None => {
+				self.web.push(WebSlot {
+					node,
+					url: String::new(),
+					title: String::new(),
+					hidden: false,
+					frozen: false,
+					stand_in: false,
+					still: None,
+					focused: false,
+					profile: None,
+					load: false,
+					navs: Vec::new(),
+					focus: None,
+					snapshot: false,
+				});
+				self.web.len() - 1
+			},
+		};
+		&mut self.web[at]
+	}
+
+	/// Removes element `node`'s web view (removing the element does too).
+	pub fn unembed_web(&mut self, node: NodeId) {
+		self.release_web_still(node);
+		self.web.retain(|s| s.node != node);
+	}
+
+	/// Drops element `node`'s still ([`WebSlot::still`]) and its image.
+	pub fn release_web_still(&mut self, node: NodeId) {
+		if let Some((key, _)) = self.web_slot_mut(node).and_then(|s| s.still.take()) {
+			self.remove_image(key);
+		}
+	}
+
+	/// Moves element `node`'s web view through its history, reloads or stops
+	/// it (ignored without one).
+	pub fn web_nav(&mut self, node: NodeId, nav: WebNav) {
+		if let Some(slot) = self.web_slot_mut(node) {
+			slot.navs.push(nav);
+		}
+	}
+
+	/// Gives element `node`'s web view keyboard focus (`true`) or hands it
+	/// back to the document; asking for what it already has does nothing.
+	pub fn web_focus(&mut self, node: NodeId, focus: bool) {
+		if let Some(slot) = self.web_slot_mut(node)
+			&& slot.focused != focus
+		{
+			slot.focused = focus;
+			slot.focus = Some(focus);
+		}
+	}
+
+	/// Hides element `node`'s web view while `hidden` (app policy: its
+	/// overlays cover the element).
+	pub fn set_web_hidden(&mut self, node: NodeId, hidden: bool) {
+		if let Some(slot) = self.web_slot_mut(node) {
+			slot.hidden = hidden;
+		}
+	}
+
+	/// Keeps element `node`'s native web view out of sight while `frozen`
+	/// (live, where it was, taking no input): the document draws a still of
+	/// the page there instead ([`Document::web_snapshot`]), so motion the
+	/// native view cannot follow (scaling, cropping) shows the page moving.
+	pub fn set_web_frozen(&mut self, node: NodeId, frozen: bool) {
+		if let Some(slot) = self.web_slot_mut(node) {
+			slot.frozen = frozen;
+		}
+	}
+
+	/// Marks element `node`'s page as shown by a still the driver keeps
+	/// fresh ([`WebSlot::stand_in`]); its element repaints.
+	pub fn set_web_stand_in(&mut self, node: NodeId, stand_in: bool) {
+		if let Some(slot) = self.web_slot_mut(node)
+			&& slot.stand_in != stand_in
+		{
+			slot.stand_in = stand_in;
+			self.mark_paint(node);
+		}
+	}
+
+	/// Asks element `node`'s web view for a still of its page, delivered as
+	/// [`WebEvent::Snapshot`] (ignored without one; hosts that cannot take
+	/// one never answer).
+	pub fn web_snapshot(&mut self, node: NodeId) {
+		if let Some(slot) = self.web_slot_mut(node) {
+			slot.snapshot = true;
+		}
+	}
+
+	/// Fills `layers` with how every web view slot's page shows now (the
+	/// ones that do not show first, in slot order; then the shown ones in
+	/// paint order, back to front: native views stack that way) and
+	/// `holes` with the [`WebLayer::holes`] they index. Reads the last
+	/// paint's order while nothing changed since, else works it out; the
+	/// buffers keep their capacity.
+	pub fn web_layers(&mut self, layers: &mut Vec<WebLayer>, holes: &mut Vec<WebHole>) {
+		crate::paint::web::layers(self, layers, holes);
+	}
+
+	/// Element `node`'s web view slot.
+	pub fn web_slot(&self, node: NodeId) -> Option<&WebSlot> {
+		self.web.iter().find(|s| s.node == node)
+	}
+
+	/// Every web view slot, in the order they were embedded (drivers keep
+	/// their native views in step with them).
+	pub fn web_slots(&self) -> &[WebSlot] {
+		&self.web
+	}
+
+	/// Takes what element `node`'s web view is owed since the driver last
+	/// asked: a load of its address, history commands, a focus change, a
+	/// still.
+	pub fn take_web_requests(&mut self, node: NodeId) -> WebRequests {
+		self
+			.web_slot_mut(node)
+			.map_or_else(WebRequests::default, |slot| WebRequests {
+				load:     std::mem::take(&mut slot.load),
+				navs:     std::mem::take(&mut slot.navs),
+				focus:    slot.focus.take(),
+				snapshot: std::mem::take(&mut slot.snapshot),
+			})
+	}
+
+	/// Element `node`'s web view slot, mutably.
+	fn web_slot_mut(&mut self, node: NodeId) -> Option<&mut WebSlot> {
+		self.web.iter_mut().find(|s| s.node == node)
+	}
+
+	/// Drops the slots of removed elements, with their stills.
+	pub(crate) fn prune_web(&mut self) {
+		if self.web.iter().all(|s| self.nodes.contains_key(s.node)) {
+			return;
+		}
+		let mut stills = Vec::new();
+		self.web.retain(|s| {
+			let kept = self.nodes.contains_key(s.node);
+			if !kept && let Some((key, _)) = s.still {
+				stills.push(key);
+			}
+			kept
+		});
+		for key in stills {
+			self.remove_image(key);
+		}
+	}
+}
+
+impl<A: 'static> Ui<A> {
+	/// Delivers what element `node`'s web view reported: the slot keeps the
+	/// title and the address it shows now (nothing to load), then
+	/// [`EventKind::WebView`] with [`Event::web`] runs at `node` and bubbles.
+	/// Returns whether a handler ran; `false` when `node` has no web view.
+	pub fn web_event(
+		app: &mut A,
+		ui_of: fn(&mut A) -> &mut Self,
+		node: NodeId,
+		event: WebEvent,
+	) -> bool {
+		let doc: &mut Document = ui_of(app);
+		let Some(slot) = doc.web_slot_mut(node) else {
+			return false;
+		};
+		let mut replaced = None;
+		match &event {
+			WebEvent::Title(title) => title.clone_into(&mut slot.title),
+			WebEvent::Url(url) if !url.is_empty() => url.clone_into(&mut slot.url),
+			WebEvent::Focus(focused) => slot.focused = *focused,
+			WebEvent::Snapshot { key, size } => {
+				replaced = slot.still.replace((*key, *size)).map(|(old, _)| old);
+			},
+			_ => {},
+		}
+		if let Some(old) = replaced {
+			doc.remove_image(old);
+		}
+		let mut dispatched = Event::new(EventKind::WebView, node);
+		dispatched.web = Some(event);
+		dispatch::dispatch(app, ui_of, &mut dispatched)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{HasUi, Tag};
+
+	/// An app logging the web events its root sees.
+	struct App {
+		/// The UI.
+		ui:  Ui<Self>,
+		/// Web events as the body sees them.
+		log: Vec<WebEvent>,
+	}
+
+	impl HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	#[test]
+	fn slots_load_when_repointed_and_go_with_their_element() {
+		let mut doc = Document::new();
+		let page = doc.create(Tag::Div);
+		doc.append(doc.body(), page);
+		doc.embed_web(page, "");
+		assert!(!doc.take_web_requests(page).load, "a blank page has nowhere to go");
+		doc.embed_web(page, "https://example.com/");
+		doc.web_nav(page, WebNav::Reload);
+		doc.web_focus(page, true);
+		doc.web_focus(page, true);
+		assert_eq!(doc.take_web_requests(page), WebRequests {
+			load:     true,
+			navs:     vec![WebNav::Reload],
+			focus:    Some(true),
+			snapshot: false,
+		});
+		doc.embed_web(page, "https://example.com/");
+		assert_eq!(doc.take_web_requests(page), WebRequests::default());
+		doc.remove(page);
+		assert!(doc.web_slots().is_empty());
+	}
+
+	/// A 400×300 document whose body holds `.stage` (overflow hidden) and a
+	/// page element `page` with a web view, placed by `page_css`.
+	fn scene(page_css: &str) -> (Document, NodeId, NodeId) {
+		let mut doc = Document::new();
+		doc.set_viewport(400.0, 300.0, 1.0);
+		let body = doc.body();
+		doc.set_style(body, "margin:0");
+		let stage = doc.create(Tag::Div);
+		doc.set_style(stage, "position:relative;width:400px;height:300px;overflow:hidden");
+		doc.append(body, stage);
+		let page = doc.create(Tag::Div);
+		doc.set_style(page, page_css);
+		doc.append(stage, page);
+		doc.embed_web(page, "https://example.com/");
+		(doc, stage, page)
+	}
+
+	/// `doc`'s layers and holes.
+	fn derive(doc: &mut Document) -> (Vec<WebLayer>, Vec<WebHole>) {
+		let (mut layers, mut holes) = (Vec::new(), Vec::new());
+		doc.web_layers(&mut layers, &mut holes);
+		(layers, holes)
+	}
+
+	#[test]
+	fn a_page_mirrors_corners_clip_opacity_and_pointer_events() {
+		let (mut doc, stage, page) = scene(
+			"position:absolute;left:300px;top:200px;width:200px;height:150px;border-radius:0 0 12px \
+			 12px;opacity:.5;pointer-events:none",
+		);
+		doc.set_style(stage, "position:relative;width:400px;height:300px;overflow:hidden;opacity:.5");
+		let (layers, _) = derive(&mut doc);
+		let layer = &layers[0];
+		assert_eq!(layer.rect, Some([300.0, 200.0, 200.0, 150.0]));
+		assert_eq!(layer.radius, [0.0, 0.0, 12.0, 12.0], "per corner");
+		assert_eq!(layer.clip, Some([300.0, 200.0, 100.0, 100.0]), "the stage clips it");
+		assert!((layer.alpha - 0.25).abs() < 1e-6, "own and ancestors' opacity multiply");
+		assert!(!layer.interactive && !layer.wheel);
+		doc.set_attr(page, "data-web-wheel", true);
+		assert!(derive(&mut doc).0[0].wheel, "the wheel can stay with the page");
+		doc.set_style(stage, "position:relative;width:400px;height:300px;pointer-events:none");
+		doc.set_style(page, "position:absolute;width:100px;height:100px;pointer-events:auto");
+		let layer = derive(&mut doc).0.remove(0);
+		assert!(layer.interactive, "pointer-events inherits and can be turned back on");
+		assert_eq!(layer.clip, None, "nothing clips it now");
+		assert!(layer.scrollbars);
+		doc.set_style(page, "position:absolute;width:100px;height:100px;scrollbar-width:none");
+		assert!(!derive(&mut doc).0[0].scrollbars, "scrollbar-width:none hides the page's bars");
+	}
+
+	#[test]
+	fn a_running_animation_fades_the_page() {
+		let (mut doc, _, page) = scene("width:100px;height:100px");
+		doc.update(0.0);
+		let fade = crate::anim::KeyframeSpec {
+			offset: None,
+			easing: None,
+			props:  vec![(crate::css::Property::Opacity, String::from(".2"))],
+		};
+		doc.animate(page, vec![fade.clone(), fade], crate::anim::Timing {
+			duration: 1000.0,
+			..crate::anim::Timing::default()
+		});
+		doc.update(100.0);
+		assert!((derive(&mut doc).0[0].alpha - 0.2).abs() < 1e-3);
+	}
+
+	#[test]
+	fn holes_cut_only_where_they_float_above_and_overlap() {
+		let (mut doc, stage, page) = scene("position:absolute;left:0;top:0;width:200px;height:200px");
+		let hole = |doc: &mut Document, css: &str| {
+			let node = doc.create(Tag::Div);
+			doc.set_style(node, css);
+			doc.set_attr(node, "data-web-hole", true);
+			doc.append(stage, node);
+			node
+		};
+		hole(
+			&mut doc,
+			"position:absolute;left:150px;top:150px;width:100px;height:100px;border-radius:8px",
+		);
+		hole(&mut doc, "position:absolute;left:300px;top:0;width:50px;height:50px");
+		let under = hole(&mut doc, "position:absolute;left:10px;top:10px;width:40px;height:40px");
+		doc.set_style(
+			under,
+			"position:absolute;left:10px;top:10px;width:40px;height:40px;z-index:-1",
+		);
+		let (layers, holes) = derive(&mut doc);
+		let cut = &holes[layers[0].holes.clone()];
+		assert_eq!(cut.len(), 1, "the one beside it and the one under it do not cut");
+		assert_eq!(cut[0].rect, [150.0, 150.0, 100.0, 100.0]);
+		assert_eq!(cut[0].radius, [8.0; 4]);
+		doc.set_style(page, "position:absolute;left:0;top:0;width:200px;height:200px;z-index:1");
+		let (layers, _) = derive(&mut doc);
+		assert!(layers[0].holes.is_empty(), "painting above them, nothing cuts it");
+	}
+
+	#[test]
+	fn pages_stack_in_paint_order() {
+		let (mut doc, stage, back) = scene("position:absolute;width:100px;height:100px;z-index:2");
+		let front = doc.create(Tag::Div);
+		doc.set_style(front, "position:absolute;width:100px;height:100px;z-index:1");
+		doc.append(stage, front);
+		doc.embed_web(front, "https://example.org/");
+		let order = |doc: &mut Document| derive(doc).0.iter().map(|l| l.node).collect::<Vec<_>>();
+		assert_eq!(order(&mut doc), [front, back], "z-index, not embedding order");
+		doc.set_style(front, "position:absolute;width:100px;height:100px;z-index:3");
+		assert_eq!(order(&mut doc), [back, front]);
+		doc.set_web_hidden(back, true);
+		let (layers, _) = derive(&mut doc);
+		assert_eq!(layers[0].node, back, "hidden pages come first");
+		assert_eq!(layers[0].rect, None);
+	}
+
+	#[test]
+	fn a_uniform_scale_is_a_zoom_and_a_tilt_a_transform() {
+		let (mut doc, _, page) = scene(
+			"position:absolute;left:10px;top:20px;width:1280px;height:800px;transform-origin:0 \
+			 0;transform:scale(.25)",
+		);
+		let layer = derive(&mut doc).0.remove(0);
+		assert_eq!(layer.transform, None);
+		assert!((layer.zoom - 0.25).abs() < 1e-6);
+		assert_eq!(layer.size, [1280.0, 800.0], "the page keeps its layout size");
+		assert_eq!(layer.rect, Some([10.0, 20.0, 320.0, 200.0]));
+		doc.set_style(
+			page,
+			"position:absolute;width:400px;height:200px;transform:perspective(1400px) rotateY(-4deg)",
+		);
+		let layer = derive(&mut doc).0.remove(0);
+		assert!(layer.transform.is_some());
+		assert_eq!(layer.zoom, 1.0);
+		doc.set_style(page, "position:absolute;width:400px;height:200px;transform:scale(.5, .25)");
+		assert!(derive(&mut doc).0[0].transform.is_some(), "an uneven scale is no uniform zoom");
+	}
+
+	#[test]
+	fn reports_update_the_slot_and_bubble_to_handlers() {
+		let mut app = App { ui: Ui::new(), log: Vec::new() };
+		let page = app.ui.create(Tag::Div);
+		let body = app.ui.body();
+		app.ui.append(body, page);
+		app.ui.on(body, EventKind::WebView, |app: &mut App, ev| {
+			app.log.extend(ev.web.clone());
+		});
+		let url = WebEvent::Url(String::from("https://example.com/next"));
+		assert!(!Ui::web_event(&mut app, App::ui, page, url.clone()), "no web view yet");
+		app.ui.embed_web(page, "https://example.com/");
+		app.ui.take_web_requests(page);
+		assert!(Ui::web_event(&mut app, App::ui, page, url.clone()));
+		let title = WebEvent::Title(String::from("Next"));
+		assert!(Ui::web_event(&mut app, App::ui, page, title.clone()));
+		assert_eq!(app.log, [url, title]);
+		let slot = app.ui.web_slot(page).expect("the slot");
+		assert_eq!((slot.url.as_str(), slot.title.as_str()), ("https://example.com/next", "Next"));
+		assert!(!app.ui.take_web_requests(page).load, "the page is already there");
+	}
+}

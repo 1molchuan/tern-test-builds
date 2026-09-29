@@ -6,10 +6,10 @@
 //!   `accessibilityFocusedUIElement` and `accessibilityHitTest:` to the
 //!   adapter. The first of them marks the window active and answers with
 //!   AccessKit's placeholder tree; right after (asynchronously, on the main
-//!   queue) the app receives `Event::AccessibilityActive(true)` and a frame,
-//!   in which it pushes its full tree. The adapter has no way back to
-//!   inactive: once an assistive technology asked, the window stays active
-//!   until it closes.
+//!   queue) the app receives `Event::AccessibilityActive(true)` and a frame, in
+//!   which it pushes its full tree. The adapter has no way back to inactive:
+//!   once an assistive technology asked, the window stays active until it
+//!   closes.
 //! - Updates ([`Host::update_accessibility`](crate::Host::update_accessibility))
 //!   arrive in view points; AccessKit's macOS adapter expects backing pixels
 //!   (top-left origin in the flipped view), so the root node gets a
@@ -32,11 +32,7 @@ use accesskit::{
 };
 use accesskit_macos::{Adapter, QueuedEvents};
 use dispatch2::{DispatchQueue, MainThreadBound};
-use objc2::{
-	MainThreadOnly, Message,
-	rc::Weak,
-	runtime::AnyObject,
-};
+use objc2::{MainThreadOnly, Message, rc::Weak, runtime::AnyObject};
 use objc2_foundation::{MainThreadMarker, NSPoint};
 
 use super::view::StencilView;
@@ -306,7 +302,9 @@ fn raise(events: Option<QueuedEvents>) {
 
 /// The backing scale factor AccessKit converts with (the window's).
 fn backing_scale(view: &StencilView) -> f64 {
-	view.window().map_or(1.0, |window| window.backingScaleFactor())
+	view
+		.window()
+		.map_or(1.0, |window| window.backingScaleFactor())
 }
 
 /// Prepends the view-points → backing-pixels scale to `node`'s transform.
@@ -356,8 +354,12 @@ mod tests {
 		assert_eq!(transform(&full, 1), Some(expected));
 		assert_eq!(transform(&full, 2), None);
 
-		let incremental =
-			|| TreeUpdate { nodes: Vec::new(), tree: None, tree_id: TreeId::ROOT, focus: NodeId(2) };
+		let incremental = || TreeUpdate {
+			nodes:   Vec::new(),
+			tree:    None,
+			tree_id: TreeId::ROOT,
+			focus:   NodeId(2),
+		};
 		assert!(a11y.scaled(incremental(), 2.0).nodes.is_empty());
 
 		let rescaled = a11y.scaled(incremental(), 1.0);

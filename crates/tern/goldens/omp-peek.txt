@@ -1,0 +1,8 @@
+# Tab peek with omp in a tab: the thumbnail mirrors its native surface live, dock included.
+ready
+surface-play "goldens/fixtures/omp-tools.jsonl" until 49
+tab new
+run "ls -G"
+tab 1
+peek strip
+shot omp-peek

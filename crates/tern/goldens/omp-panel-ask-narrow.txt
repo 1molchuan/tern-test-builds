@@ -1,0 +1,6 @@
+# Ask at a narrow pane (600×800): the bottom sheet, option descriptions wrapping under their labels, the action bar end-aligned.
+size 600 800
+ready
+surface-play "goldens/fixtures/omp-panel-ask-narrow.jsonl" until 1
+freeze-anims
+shot omp-panel-ask-narrow

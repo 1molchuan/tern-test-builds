@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Verifies Tern's Linux (Wayland) client in a container.
+#
+#   tools/linux/verify.sh [OUT_DIR]      (default: target/linux-verify)
+#
+# On the host it builds the image (tools/linux/Dockerfile) and reruns itself
+# inside with the repository at /src and OUT_DIR at /out; the Cargo target
+# and registry live in Docker volumes between runs. Inside it:
+#   1. builds `tern` (stencil-tern) for Linux;
+#   2. renders the default goldens and two more headless (`tern shot`,
+#      wgpu on lavapipe) into OUT_DIR/headless;
+#   3. starts a headless Weston (pixman renderer, --debug for the
+#      screenshooter), launches `tern` on it with a control socket, opens a
+#      second tab (which opens a second window), shoots both windows through
+#      the control channel into OUT_DIR/live and the whole compositor with
+#      weston-screenshooter into OUT_DIR/weston-*.png;
+#   4. clicks the windows' own maximize and minimize controls (Weston grants
+#      no server-side decorations) and screenshots the result
+#      (OUT_DIR/live/main-maximized.png, OUT_DIR/weston-maximized.png);
+#   5. writes the logs (build, weston, tern, the windows' state) to OUT_DIR.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+
+if [[ "${1:-}" != "--inside" ]]; then
+	out=$(mkdir -p "${1:-$root/target/linux-verify}" && cd "${1:-$root/target/linux-verify}" && pwd)
+	# The image needs only the toolchain file; the repository (and its huge
+	# target/) is bind-mounted at run time, never sent as build context.
+	tar -C "$root" -c rust-toolchain.toml tools/linux/Dockerfile |
+		docker build -f tools/linux/Dockerfile -t stencil-linux -
+	exec docker run --rm \
+		-v "$root:/src" \
+		-v "$out:/out" \
+		-v stencil-linux-target:/target \
+		-v stencil-linux-registry:/usr/local/cargo/registry \
+		-e CARGO_TARGET_DIR=/target \
+		stencil-linux /src/tools/linux/verify.sh --inside
+fi
+
+out=/out
+cd /src
+export XDG_RUNTIME_DIR=/tmp/xdg-runtime
+export HOME=/tmp/home
+mkdir -p "$HOME" "$out/headless" "$out/live"
+mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
+
+echo "== build"
+cargo build -p stencil-tern --bin tern 2>&1 | tee "$out/build.log"
+tern="${CARGO_TARGET_DIR:-/src/target}/debug/tern"
+
+echo "== headless goldens"
+"$tern" shot --out "$out/headless"
+"$tern" shot --out "$out/headless" crates/tern/goldens/blocks.txt crates/tern/goldens/deck.txt
+
+echo "== weston"
+weston --backend=headless --renderer=pixman --width=1920 --height=1200 \
+	--socket=wayland-tern --shell=desktop --idle-time=0 --debug --log="$out/weston.log" &
+weston_pid=$!
+cleanup() {
+	kill "${tern_pid:-}" "$weston_pid" 2>/dev/null || true
+	pkill -f "tern daemon" 2>/dev/null || true
+}
+trap cleanup EXIT
+for _ in $(seq 100); do
+	[[ -S "$XDG_RUNTIME_DIR/wayland-tern" ]] && break
+	sleep 0.1
+done
+[[ -S "$XDG_RUNTIME_DIR/wayland-tern" ]] || { echo "weston did not start"; cat "$out/weston.log"; exit 1; }
+export WAYLAND_DISPLAY=wayland-tern
+
+echo "== tern on weston"
+"$tern" --control /tmp/tern.sock --out "$out/live" >"$out/tern.log" 2>&1 &
+tern_pid=$!
+for _ in $(seq 300); do
+	[[ -S /tmp/tern.sock ]] && break
+	sleep 0.1
+done
+[[ -S /tmp/tern.sock ]] || { echo "tern did not open its control socket"; cat "$out/tern.log"; exit 1; }
+
+# One control connection for the whole script: `target` sticks to it.
+cat >/tmp/two-windows.txt <<'EOF'
+ready
+tab new
+wait 2000
+target main
+ready
+shot main-window
+state
+target tab2
+ready
+shot tab2-window
+state
+EOF
+"$tern" ctl --control /tmp/tern.sock --file /tmp/two-windows.txt | tee "$out/state.jsonl"
+sleep 1
+
+shooter=$(command -v weston-screenshooter || find /usr -name weston-screenshooter -type f -perm -u+x 2>/dev/null | head -n 1)
+# Whole-compositor screenshot named `weston-<label>.png`.
+screenshot() {
+	(cd "$out" && "$shooter")
+	for shot in "$out"/wayland-screenshot-*.png; do
+		[[ -e "$shot" ]] && mv "$shot" "$out/weston-$1.png"
+	done
+}
+
+echo "== compositor screenshot"
+screenshot two-windows
+
+# Weston grants no server-side decorations, so the windows draw their own
+# controls. Its headless backend has no seat, and Wayland moves windows only
+# on a real press's serial, so a drag cannot be injected: the controls are
+# exercised by clicking them through the control channel instead.
+echo "== client-side decorations"
+cat >/tmp/csd.txt <<'EOF'
+target main
+state
+shot main-csd
+click .csd-max
+wait 1500
+shot main-maximized
+target tab2
+click .csd-min
+wait 1000
+EOF
+"$tern" ctl --control /tmp/tern.sock --file /tmp/csd.txt | tee "$out/csd.jsonl"
+screenshot maximized
+
+echo "== done: $out"
+ls -R "$out" | head -n 80

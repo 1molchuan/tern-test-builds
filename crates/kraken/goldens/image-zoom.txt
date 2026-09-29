@@ -1,0 +1,12 @@
+# Zooming one side of an image compare zooms and pans both (linked views):
+# a pinch on the old side, a two-finger pan, then the pointer over the new
+# side reads the pixel under it.
+view image
+pinch 470 520 3
+wait 700
+move 470 520
+wheel 0 60
+wait 900
+move 905 470
+wait 100
+shot image-zoom

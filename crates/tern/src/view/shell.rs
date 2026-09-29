@@ -36,7 +36,8 @@ pub fn sync(app: &mut Tern) {
 		app.ui.toggle_class(html, class(each), each == layout);
 	}
 	app.ui.toggle_class(html, "bare", layout != Layout::Classic);
-	app.ui.toggle_class(html, "side-collapsed", collapsed && layout == Layout::Classic);
+	app.ui
+		.toggle_class(html, "side-collapsed", collapsed && layout == Layout::Classic);
 }
 
 /// The `<html>` class of `layout`.
@@ -48,5 +49,6 @@ const fn class(layout: Layout) -> &'static str {
 		Layout::Rail => "lay-rail",
 		Layout::Float => "lay-float",
 		Layout::Tiles => "lay-tiles",
+		Layout::Studio => "lay-studio",
 	}
 }

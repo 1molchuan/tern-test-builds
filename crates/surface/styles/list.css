@@ -1,0 +1,56 @@
+/* Tern Surface Protocol lists (stencil-surface kinds/list.rs): list, item,
+   tabs. Selection = accent tint + 2px leading bar; hover = --l1; filter
+   hits are mark.sf-mark (tinted in surface.css, never bolded). Rows are the
+   terminal mono face, one line (--sf-lh) + 6px; virtual rows are
+   absolutely positioned at that height. */
+
+/* ---------- list */
+.sf-list{display:flex;flex-direction:column;min-width:0;user-select:none;-webkit-user-select:none}
+.sf-list-scroll{position:relative;min-width:0}
+.sf-list-scroll.max{overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:var(--l3) transparent;overscroll-behavior:contain}
+.sf-list-slot{display:flex;flex-direction:column;min-width:0}
+.sf-list-spacer{position:relative;min-width:0}
+.sf-vrow{position:absolute;left:0;right:0}
+.sf-list-empty{padding:3px 10px;color:var(--t3);white-space:pre;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- item */
+.sf-item{display:flex;align-items:center;gap:8px;min-width:0;min-height:calc(var(--sf-lh) + 6px);padding:0 8px 0 10px;
+  white-space:pre;color:var(--t1);transition:background-color .12s var(--ease),box-shadow .12s var(--ease)}
+.sf-list .sf-item{cursor:pointer}
+.sf-list .sf-item:hover{background-color:var(--l1)}
+.sf-item.sel,.sf-list .sf-item.sel:hover{background-color:var(--sf-sel,rgba(var(--accent-rgb),.1));box-shadow:inset 2px 0 0 var(--accent)}
+[data-theme=dark] .sf-item.sel,[data-theme=dark] .sf-list .sf-item.sel:hover{background-color:var(--sf-sel,rgba(var(--accent-rgb),.16))}
+.sf-item.off{color:var(--t4);cursor:default;pointer-events:none}
+.sf-item-ic{flex:none;display:grid;place-items:center;width:16px;height:16px;color:var(--t3)}
+.sf-item-ic .ico{width:14px;height:14px}
+.sf-item[data-tone] .sf-item-ic{color:rgb(var(--tc))}
+.sf-item[data-tone=neutral] .sf-item-ic{color:var(--t3)}
+.sf-item.sel:not([data-tone]) .sf-item-ic{color:var(--accent-ink)}
+.sf-item.off .sf-item-ic{color:var(--t4)}
+.sf-item-label{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.sf-item-detail{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--t3)}
+.sf-item.off .sf-item-detail{color:var(--t4)}
+.sf-item-value{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;color:var(--t3);font-variant-numeric:tabular-nums}
+.sf-item-hint{flex:none;gap:2px}
+.sf-item-hint .kbd{min-width:16px;height:16px;padding:0 4px;border-radius:4px;font-size:10.5px}
+.sf-item.sel mark.sf-mark{background:rgba(var(--accent-rgb),.2)}
+[data-theme=dark] .sf-item.sel mark.sf-mark{background:rgba(var(--accent-rgb),.28)}
+/* in overlays the selection is the palette's (kit ⌘K, pickers): a neutral
+   fill and the brand-gradient edge, so colour stays with the content */
+.sf-ov-card .sf-list .sf-item{position:relative}
+.sf-ov-card .sf-list .sf-item:hover{background-color:color-mix(in srgb,var(--l1) 60%,transparent)}
+.sf-ov-card .sf-item.sel,.sf-ov-card .sf-list .sf-item.sel:hover{background-color:var(--l2);box-shadow:none}
+.sf-ov-card .sf-list .sf-item.sel::after{content:"";position:absolute;left:0;top:25%;bottom:25%;width:2px;border-radius:2px;background:var(--grad);pointer-events:none}
+
+/* ---------- tabs: accent underline on the active tab over a hairline */
+.sf-tabs{display:flex;align-items:stretch;gap:2px;min-width:0;overflow:hidden;box-shadow:inset 0 -1px 0 var(--l2);
+  font:500 12px/1 var(--sans);letter-spacing:-.003em;user-select:none;-webkit-user-select:none}
+.sf-tab{flex:none;display:flex;align-items:center;height:28px;padding:0 10px;border-radius:6px 6px 0 0;color:var(--t3);white-space:pre;cursor:pointer;
+  transition:color .15s var(--ease),background-color .15s var(--ease),box-shadow .15s var(--ease)}
+.sf-tab:hover{color:var(--t1);background-color:var(--l1)}
+.sf-tab.on{color:var(--t1);box-shadow:inset 0 -2px 0 var(--accent)}
+.sf-tab.on:hover{background-color:transparent}
+
+/* ---------- reduced motion */
+.sf-still .sf-item,.sf-still .sf-tab{transition:none}
+@media (prefers-reduced-motion:reduce){.sf-item,.sf-tab{transition:none}}

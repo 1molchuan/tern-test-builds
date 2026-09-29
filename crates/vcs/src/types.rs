@@ -43,6 +43,17 @@ pub enum HeadState {
 	},
 }
 
+/// Which stored version of a file [`GitRepo::blob`] reads.
+///
+/// [`GitRepo::blob`]: crate::git::GitRepo::blob
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BlobRev {
+	/// As committed at `HEAD`.
+	Head,
+	/// As staged in the index.
+	Index,
+}
+
 impl HeadState {
 	/// Commit SHA HEAD ultimately resolves to, when born.
 	pub fn commit(&self) -> Option<&str> {
@@ -50,6 +61,71 @@ impl HeadState {
 			Self::Ref { commit, .. } | Self::Detached { commit } => commit.as_deref(),
 		}
 	}
+}
+
+/// A working tree at a glance, from one `git status --porcelain=v2 --branch`:
+/// the checkout, its distance from its upstream and how many paths changed.
+/// What a pane header or a prompt shows, not a file list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorktreeSummary {
+	/// The checked-out branch; `None` when HEAD is detached.
+	pub branch:     Option<String>,
+	/// HEAD's commit; `None` on an unborn branch.
+	pub commit:     Option<String>,
+	/// The branch's upstream (`origin/main`), when it has one.
+	pub upstream:   Option<String>,
+	/// Commits on the branch that its upstream lacks.
+	pub ahead:      u32,
+	/// Commits on the upstream that the branch lacks.
+	pub behind:     u32,
+	/// Paths with changes in the index.
+	pub staged:     u32,
+	/// Tracked paths with changes in the working tree not yet staged.
+	pub modified:   u32,
+	/// Untracked paths (an untracked directory counts once).
+	pub untracked:  u32,
+	/// Unmerged paths.
+	pub conflicted: u32,
+}
+
+/// A path's git state, weakest to strongest: the order aggregates (a
+/// directory showing its strongest descendant) use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[repr(u8)]
+pub enum FileStatus {
+	/// Unchanged (the state of every path `git status` does not list).
+	#[default]
+	Clean      = 0,
+	/// Not tracked and not ignored.
+	Untracked  = 1,
+	/// Changed in the index only.
+	Staged     = 2,
+	/// Changed in the working tree (whether or not also staged).
+	Modified   = 3,
+	/// Unmerged.
+	Conflicted = 4,
+}
+
+/// One changed path of a [`WorktreeStatus`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathStatus {
+	/// Repository-relative, `/`-separated, no trailing `/`; raw bytes, since
+	/// file names need not be UTF-8.
+	pub path:   Vec<u8>,
+	/// What changed.
+	pub status: FileStatus,
+	/// An untracked directory reported collapsed (everything below it is
+	/// untracked too).
+	pub dir:    bool,
+}
+
+/// `git status` in full: the summary plus every changed path, in git's order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorktreeStatus {
+	/// The same counts `GitRepo::summary` reports.
+	pub summary: WorktreeSummary,
+	/// Every path `git status` lists.
+	pub entries: Vec<PathStatus>,
 }
 
 /// Options for diff generation.

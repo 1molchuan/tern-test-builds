@@ -96,7 +96,9 @@ fn encode(launch: &Forwarded) -> Vec<u8> {
 /// Parses [`encode`]'s output (lossy UTF-8).
 #[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "no handoff on the web"))]
 fn decode(bytes: &[u8]) -> Forwarded {
-	let mut parts = bytes.split(|&b| b == 0).map(|part| String::from_utf8_lossy(part).into_owned());
+	let mut parts = bytes
+		.split(|&b| b == 0)
+		.map(|part| String::from_utf8_lossy(part).into_owned());
 	let cwd = PathBuf::from(parts.next().unwrap_or_default());
 	Forwarded { args: parts.collect(), cwd }
 }
@@ -118,7 +120,13 @@ mod imp {
 	fn socket(id: &str) -> PathBuf {
 		let name: String = id
 			.chars()
-			.map(|ch| if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' { ch } else { '_' })
+			.map(|ch| {
+				if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' {
+					ch
+				} else {
+					'_'
+				}
+			})
 			.collect();
 		std::env::temp_dir().join(format!("{name}.instance.sock"))
 	}
@@ -209,9 +217,7 @@ mod tests {
 		assert!(imp::claim(&id, &launch));
 		assert!(!imp::claim(&id, &launch));
 		let start = std::time::Instant::now();
-		while INBOX.lock().pending.is_empty()
-			&& start.elapsed().as_secs() < 5
-		{
+		while INBOX.lock().pending.is_empty() && start.elapsed().as_secs() < 5 {
 			std::thread::sleep(std::time::Duration::from_millis(5));
 		}
 		assert_eq!(take(), vec![launch]);

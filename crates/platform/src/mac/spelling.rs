@@ -52,7 +52,7 @@ struct Speller {
 	/// `NSSpellChecker.sharedSpellChecker`.
 	checker: Retained<NSSpellChecker>,
 	/// The process-wide spell document: ignored words live in it.
-	tag: NSInteger,
+	tag:     NSInteger,
 }
 
 impl Speller {
@@ -73,8 +73,12 @@ impl Speller {
 	/// The checker's name for the BCP 47 `language` (`en-US` → `en_US`,
 	/// else its primary language `en`), `None` when no dictionary serves it.
 	fn language(&self, language: &str) -> Option<Retained<NSString>> {
-		let available: Vec<String> =
-			self.checker.availableLanguages().iter().map(|name| name.to_string()).collect();
+		let available: Vec<String> = self
+			.checker
+			.availableLanguages()
+			.iter()
+			.map(|name| name.to_string())
+			.collect();
 		resolve_language(language, &available).map(NSString::from_str)
 	}
 
@@ -90,7 +94,8 @@ impl Speller {
 		match language {
 			Some(language) => self.language(language),
 			None => Some(
-				self.checker
+				self
+					.checker
 					.languageForWordRange_inString_orthography(range, text, None)
 					.unwrap_or_else(|| self.checker.language()),
 			),
@@ -107,15 +112,17 @@ impl Speller {
 			// SAFETY: `options` and `orthography` are nil and `wordCount` is
 			// null, which the method documents as valid.
 			let results = unsafe {
-				self.checker.checkString_range_types_options_inSpellDocumentWithTag_orthography_wordCount(
-					&text,
-					NSRange::new(0, length),
-					NSTextCheckingType::Spelling.bits(),
-					None,
-					self.tag,
-					None,
-					std::ptr::null_mut(),
-				)
+				self
+					.checker
+					.checkString_range_types_options_inSpellDocumentWithTag_orthography_wordCount(
+						&text,
+						NSRange::new(0, length),
+						NSTextCheckingType::Spelling.bits(),
+						None,
+						self.tag,
+						None,
+						std::ptr::null_mut(),
+					)
 			};
 			// Automatic identification adds an orthography result spanning
 			// the whole string: keep only spelling results.
@@ -136,14 +143,16 @@ impl Speller {
 			// valid; `start` is below the string's length, so it fits an
 			// `NSInteger`.
 			let range = unsafe {
-				self.checker.checkSpellingOfString_startingAt_language_wrap_inSpellDocumentWithTag_wordCount(
-					&text,
-					start as NSInteger,
-					Some(&*language),
-					false,
-					self.tag,
-					std::ptr::null_mut(),
-				)
+				self
+					.checker
+					.checkSpellingOfString_startingAt_language_wrap_inSpellDocumentWithTag_wordCount(
+						&text,
+						start as NSInteger,
+						Some(&*language),
+						false,
+						self.tag,
+						std::ptr::null_mut(),
+					)
 			};
 			// No more misspellings: `NSNotFound` (beyond any length) or empty.
 			if range.length == 0 || range.location >= length || range.end() <= start {
@@ -176,13 +185,18 @@ fn resolve_language<'a>(requested: &str, available: &'a [String]) -> Option<&'a 
 	let wanted = requested.replace('-', "_");
 	let primary = wanted.split('_').next().unwrap_or_default();
 	let find = |matches: &dyn Fn(&str) -> bool| {
-		available.iter().map(String::as_str).find(|name| matches(name))
+		available
+			.iter()
+			.map(String::as_str)
+			.find(|name| matches(name))
 	};
 	find(&|name| name.eq_ignore_ascii_case(&wanted))
 		.or_else(|| find(&|name| name.eq_ignore_ascii_case(primary)))
 		.or_else(|| {
 			find(&|name| {
-				name.split_once('_').is_some_and(|(language, _)| language.eq_ignore_ascii_case(primary))
+				name
+					.split_once('_')
+					.is_some_and(|(language, _)| language.eq_ignore_ascii_case(primary))
 			})
 		})
 }
@@ -191,7 +205,9 @@ fn resolve_language<'a>(requested: &str, available: &'a [String]) -> Option<&'a 
 /// character boundary, clamped to the end); the inverse of
 /// [`utf16_to_byte`](crate::input::utf16_to_byte).
 fn byte_to_utf16(text: &str, byte: usize) -> usize {
-	text[..text.floor_char_boundary(byte)].encode_utf16().count()
+	text[..text.floor_char_boundary(byte)]
+		.encode_utf16()
+		.count()
 }
 
 /// The UTF-16 range of the byte range `word` in `text`.
@@ -247,7 +263,9 @@ fn byte_ranges(text: &str, ranges: &[NSRange]) -> Vec<Range<usize>> {
 
 /// The strings of an optional `NSArray`.
 fn strings(values: Option<Retained<NSArray<NSString>>>) -> Vec<String> {
-	values.map(|values| values.iter().map(|value| value.to_string()).collect()).unwrap_or_default()
+	values
+		.map(|values| values.iter().map(|value| value.to_string()).collect())
+		.unwrap_or_default()
 }
 
 /// `true`: `NSSpellChecker` is part of every macOS.
@@ -262,7 +280,12 @@ pub fn available() -> bool {
 /// The languages with a dictionary installed, as BCP 47 tags.
 pub fn languages() -> Vec<String> {
 	run(|speller| {
-		speller.checker.availableLanguages().iter().map(|name| name.to_string().replace('_', "-")).collect()
+		speller
+			.checker
+			.availableLanguages()
+			.iter()
+			.map(|name| name.to_string().replace('_', "-"))
+			.collect()
 	})
 	.unwrap_or_default()
 }
@@ -290,12 +313,16 @@ pub fn guesses(text: &str, word: Range<usize>, language: Option<&str>) -> Vec<St
 		let Some(language) = speller.word_language(&text, range, language.as_deref()) else {
 			return Vec::new();
 		};
-		strings(speller.checker.guessesForWordRange_inString_language_inSpellDocumentWithTag(
-			range,
-			&text,
-			Some(&*language),
-			speller.tag,
-		))
+		strings(
+			speller
+				.checker
+				.guessesForWordRange_inString_language_inSpellDocumentWithTag(
+					range,
+					&text,
+					Some(&*language),
+					speller.tag,
+				),
+		)
 	})
 	.unwrap_or_default()
 }
@@ -311,7 +338,12 @@ pub fn correction(text: &str, word: Range<usize>, language: Option<&str>) -> Opt
 		let language = speller.word_language(&text, range, language.as_deref())?;
 		speller
 			.checker
-			.correctionForWordRange_inString_language_inSpellDocumentWithTag(range, &text, &language, speller.tag)
+			.correctionForWordRange_inString_language_inSpellDocumentWithTag(
+				range,
+				&text,
+				&language,
+				speller.tag,
+			)
 			.map(|correction| correction.to_string())
 	})
 	.flatten()
@@ -327,12 +359,16 @@ pub fn completions(text: &str, word: Range<usize>, language: Option<&str>) -> Ve
 		let Some(language) = speller.word_language(&text, range, language.as_deref()) else {
 			return Vec::new();
 		};
-		strings(speller.checker.completionsForPartialWordRange_inString_language_inSpellDocumentWithTag(
-			range,
-			&text,
-			Some(&*language),
-			speller.tag,
-		))
+		strings(
+			speller
+				.checker
+				.completionsForPartialWordRange_inString_language_inSpellDocumentWithTag(
+					range,
+					&text,
+					Some(&*language),
+					speller.tag,
+				),
+		)
 	})
 	.unwrap_or_default()
 }
@@ -353,7 +389,9 @@ pub fn unlearn(word: &str) {
 pub fn ignore(word: &str) {
 	let word = word.to_owned();
 	run(move |speller| {
-		speller.checker.ignoreWord_inSpellDocumentWithTag(&NSString::from_str(&word), speller.tag);
+		speller
+			.checker
+			.ignoreWord_inSpellDocumentWithTag(&NSString::from_str(&word), speller.tag);
 	});
 }
 

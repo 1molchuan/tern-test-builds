@@ -1,0 +1,188 @@
+//! SVG rasterization over resvg: the one copy every crate uses.
+//!
+//! [`Svg`] holds the parsed tree, so a viewer re-rasterizes at a new zoom
+//! without parsing again. [`Svg::rasterize`] maps the SVG's intrinsic box
+//! onto a whole-pixel grid of `⌈size × scale⌉` px (stretching the content by
+//! the sub-pixel remainder, so the raster fills exactly the box it is drawn
+//! over) and renders either all of it or one clip rectangle of it: a viewer
+//! zoomed to 3200% renders only the visible region, and only that region is
+//! allocated and checked against the [`Limits`].
+//!
+//! Text renders only with fonts: [`Svg::parse_with`] takes `usvg::Options`
+//! carrying a font database; [`Svg::parse`] uses none.
+
+use stencil_color::PremulRgba8;
+pub use usvg;
+
+use crate::{Bitmap, Error, Limits, PixelRect, PremulBitmap, malformed};
+
+/// A parsed SVG (or gzip-compressed SVGZ) document.
+#[derive(Debug)]
+pub struct Svg {
+	tree: usvg::Tree,
+}
+
+impl Svg {
+	/// Parses `bytes` without fonts (text is not drawn) or external
+	/// resources.
+	pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+		Self::parse_with(bytes, &usvg::Options::default())
+	}
+
+	/// Parses `bytes` with `options` (fonts, resource directory, DPI).
+	pub fn parse_with(bytes: &[u8], options: &usvg::Options<'_>) -> Result<Self, Error> {
+		let tree = usvg::Tree::from_data(bytes, options).map_err(malformed)?;
+		Ok(Self { tree })
+	}
+
+	/// The intrinsic size in CSS px.
+	pub fn size(&self) -> [f32; 2] {
+		let size = self.tree.size();
+		[size.width(), size.height()]
+	}
+
+	/// The whole raster's size at `scale` device px per CSS px:
+	/// `⌈size × scale⌉`, at least 1 px; `None` for a non-positive or
+	/// non-finite scale or a side beyond `u32`.
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "range-checked above"
+	)]
+	pub fn pixel_size(&self, scale: f32) -> Option<[u32; 2]> {
+		if !(scale.is_finite() && scale > 0.0) {
+			return None;
+		}
+		let side = |css: f32| {
+			let px = f64::from(css) * f64::from(scale);
+			(px.is_finite() && px <= f64::from(u32::MAX)).then(|| (px.ceil() as u32).max(1))
+		};
+		let [w, h] = self.size();
+		Some([side(w)?, side(h)?])
+	}
+
+	/// The parsed tree, for callers that inspect or special-case content.
+	pub const fn tree(&self) -> &usvg::Tree {
+		&self.tree
+	}
+
+	/// Renders at `scale` device px per CSS px: the whole raster
+	/// ([`Self::pixel_size`]), or only the pixels of it inside `clip` (a
+	/// rectangle of that raster, clamped to it). The result is premultiplied;
+	/// it is empty (`0 × 0`) when `clip` misses the raster.
+	///
+	/// Fails with [`Error::TooLarge`] when the region to allocate exceeds
+	/// `limits` (checked first), and with [`Error::Malformed`] for an
+	/// invalid scale.
+	#[expect(clippy::cast_precision_loss, reason = "pixel coordinates far below 2^24 in practice")]
+	pub fn rasterize(
+		&self,
+		scale: f32,
+		clip: Option<PixelRect>,
+		limits: Limits,
+	) -> Result<PremulBitmap, Error> {
+		let [pw, ph] = self
+			.pixel_size(scale)
+			.ok_or_else(|| malformed("invalid SVG raster scale"))?;
+		let whole = PixelRect::new(0, 0, pw, ph);
+		let region = clip.map_or(whole, |clip| clip.intersect(whole));
+		if region.is_empty() {
+			return Ok(Bitmap::default());
+		}
+		if !limits.allow(region.width, region.height) {
+			return Err(Error::TooLarge);
+		}
+		let mut pixmap =
+			resvg::tiny_skia::Pixmap::new(region.width, region.height).ok_or(Error::TooLarge)?;
+		let [w, h] = self.size();
+		let transform = resvg::tiny_skia::Transform::from_row(
+			pw as f32 / w,
+			0.0,
+			0.0,
+			ph as f32 / h,
+			-(region.x as f32),
+			-(region.y as f32),
+		);
+		resvg::render(&self.tree, transform, &mut pixmap.as_mut());
+		Ok(Bitmap {
+			width:  region.width,
+			height: region.height,
+			pixels: PremulRgba8::vec_from_bytes(pixmap.take()),
+		})
+	}
+}
+
+/// Parses `bytes` (without fonts) and renders it like [`Svg::rasterize`].
+pub fn rasterize(
+	bytes: &[u8],
+	scale: f32,
+	clip: Option<PixelRect>,
+	limits: Limits,
+) -> Result<PremulBitmap, Error> {
+	Svg::parse(bytes)?.rasterize(scale, clip, limits)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A 10×8 SVG: red left half, blue right half.
+	const HALVES: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="8">
+		<rect width="5" height="8" fill="#f00"/><rect x="5" width="5" height="8" fill="#00f"/></svg>"##;
+
+	const RED: PremulRgba8 = PremulRgba8([255, 0, 0, 255]);
+	const BLUE: PremulRgba8 = PremulRgba8([0, 0, 255, 255]);
+
+	#[test]
+	fn renders_whole_at_two_scales_without_reparsing() {
+		let svg = Svg::parse(HALVES).unwrap();
+		assert_eq!(svg.size(), [10.0, 8.0]);
+		let one = svg.rasterize(1.0, None, Limits::NONE).unwrap();
+		assert_eq!((one.width, one.height), (10, 8));
+		assert_eq!((one.pixel(4, 3), one.pixel(5, 3)), (RED, BLUE));
+		let three = svg.rasterize(3.0, None, Limits::NONE).unwrap();
+		assert_eq!((three.width, three.height), (30, 24));
+		assert_eq!((three.pixel(14, 20), three.pixel(15, 20)), (RED, BLUE));
+		// A fractional scale rounds the grid up and stretches onto it: the
+		// red/blue edge lands mid-pixel, covered by both.
+		let odd = svg.rasterize(1.5, None, Limits::NONE).unwrap();
+		assert_eq!((odd.width, odd.height), (15, 12));
+		let edge = odd.pixel(7, 5).0;
+		assert!(edge[0] > 30 && edge[2] > 60, "{edge:?}");
+		assert_eq!((odd.pixel(6, 5), odd.pixel(8, 5)), (RED, BLUE));
+	}
+
+	#[test]
+	fn a_clip_renders_only_that_region_of_the_scaled_raster() {
+		let svg = Svg::parse(HALVES).unwrap();
+		let full = svg.rasterize(4.0, None, Limits::NONE).unwrap();
+		let clip = PixelRect::new(16, 4, 8, 6);
+		let part = svg.rasterize(4.0, Some(clip), Limits::NONE).unwrap();
+		assert_eq!((part.width, part.height), (8, 6));
+		assert_eq!(part, full.crop(clip));
+		assert_eq!((part.pixel(3, 0), part.pixel(4, 0)), (RED, BLUE));
+		// Clamped at the raster's edge, empty when it misses entirely.
+		let edge = svg
+			.rasterize(4.0, Some(PixelRect::new(36, 30, 10, 10)), Limits::NONE)
+			.unwrap();
+		assert_eq!((edge.width, edge.height), (4, 2));
+		let miss = svg
+			.rasterize(4.0, Some(PixelRect::new(40, 0, 5, 5)), Limits::NONE)
+			.unwrap();
+		assert_eq!((miss.width, miss.height, miss.pixels.len()), (0, 0, 0));
+	}
+
+	#[test]
+	fn limits_apply_to_the_region_not_the_zoomed_whole() {
+		let svg = Svg::parse(HALVES).unwrap();
+		let limits = Limits { pixels: 100, ..Limits::NONE };
+		assert_eq!(svg.rasterize(100.0, None, limits), Err(Error::TooLarge));
+		let tile = svg
+			.rasterize(100.0, Some(PixelRect::new(495, 0, 10, 10)), limits)
+			.unwrap();
+		assert_eq!((tile.pixel(9, 0), tile.pixel(0, 0)), (BLUE, RED));
+		assert!(svg.rasterize(0.0, None, Limits::NONE).is_err());
+		assert!(svg.rasterize(f32::NAN, None, Limits::NONE).is_err());
+		assert!(rasterize(b"<svg", 1.0, None, Limits::NONE).is_err());
+	}
+}

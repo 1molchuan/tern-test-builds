@@ -1,0 +1,834 @@
+//! `diff` (spec §8.2): a native diff with word-level emphasis and syntax
+//! highlighting.
+//!
+//! Input is a unified diff in `text` (`@@ -a,b +c,d @@` hunks; `diff
+//! --git`, `---`/`+++` and `index` headers are tolerated and name the file;
+//! text with no hunk header at all reads as one hunk of `+`/`-`/` ` lines)
+//! or `hunks: [{oldStart, newStart, lines}]`. `path` (else the file the
+//! headers name) picks the grammar with `lang`; the block draws no header of
+//! its own (the enclosing card's head names the file). `mode`: `unified`,
+//! `split` (old | new columns, the missing side of an unpaired line left
+//! blank) or absent/`auto`: the user's Edits setting ([`Env::split_diffs`]:
+//! off, unified; on, split when the block is wider than [`SPLIT_CELLS`]
+//! cells, decided in [`fit`]).
+//!
+//! [`Env::split_diffs`]: crate::Env::split_diffs
+//!
+//! Paired removed/added lines (the i-th `-` and i-th `+` of one change
+//! block) get word-level emphasis from [`stencil_diff::word_changes`]
+//! ([`emphasis`]). Both sides highlight on kit's background job (stream 0
+//! the old side, stream 1 the new, restarting at every hunk); spans are kept
+//! per line, so switching modes repaints without re-highlighting.
+//!
+//! DOM: `div.sf-diff[.split] > div.sf-diff-body > rows`. Rows: `div.sf-dsep`
+//! (between hunks: `⋯ N unchanged lines`, then `span.fn` with the enclosing
+//! function the `@@` header names) and, unified,
+//! `div.sf-dl.{ctx|add|del} > span.sf-dg (old number) + span.sf-dg (new
+//! number) + span.sf-dm (marker) + span.sf-dt (text, `span.sf-em` for
+//! emphasis)`; split, `div.sf-dr > div.sf-dl.half` ×2 with one number
+//! column each (`.nil` for the blank side).
+
+use std::{ops::Range, rc::Rc};
+
+use serde_json::Value;
+use stencil_kit::highlight::{Grammar, Spans};
+use stencil_term::Node;
+use stencil_ui::{HasUi, NodeId, Tag, Ui};
+
+use crate::{
+	kinds::code::{self, Hl, Lit},
+	props::Props,
+	view::{Cx, FitWhen, Mounted, Pass},
+};
+
+/// Cells past which `auto` shows old and new side by side: a 120-column
+/// pane less a tool frame's insets.
+pub const SPLIT_CELLS: f32 = 112.0;
+/// Lines longer than this (bytes) get no word emphasis.
+const EMPHASIS_MAX_BYTES: usize = 1000;
+
+/// What a diff line does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+	/// Unchanged context.
+	Ctx,
+	/// Added (`+`).
+	Add,
+	/// Removed (`-`).
+	Del,
+}
+
+/// One hunk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hunk {
+	/// First old line (1-based).
+	pub old_start: usize,
+	/// First new line (1-based).
+	pub new_start: usize,
+	/// The header's trailing context (`fn main() {`), may be empty.
+	pub head:      String,
+	/// The lines, markers stripped.
+	pub lines:     Vec<(Op, String)>,
+}
+
+/// A parsed unified diff.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Patch {
+	/// The file the headers name (`+++ b/…`, else `--- a/…`, else `diff
+	/// --git`), `None` without headers or for `/dev/null` only.
+	pub path:  Option<String>,
+	/// The hunks.
+	pub hunks: Vec<Hunk>,
+}
+
+/// A hunk body line by its marker (an empty line is empty context).
+fn classify(line: &str) -> Option<(Op, &str)> {
+	let op = match line.as_bytes().first() {
+		None => return Some((Op::Ctx, "")),
+		Some(b' ') => Op::Ctx,
+		Some(b'+') => Op::Add,
+		Some(b'-') => Op::Del,
+		Some(_) => return None,
+	};
+	Some((op, &line[1..]))
+}
+
+/// A marked line outside a counted hunk: unknown markers read as context.
+fn marked(line: &str) -> (Op, String) {
+	classify(line).map_or_else(|| (Op::Ctx, line.to_owned()), |(op, t)| (op, t.to_owned()))
+}
+
+/// `@@ -a[,b] +c[,d] @@ head` → `(a, b, c, d, head)`.
+fn hunk_header(line: &str) -> Option<(usize, usize, usize, usize, &str)> {
+	let rest = line.strip_prefix("@@ -")?;
+	let (ranges, head) = rest.split_once(" @@")?;
+	let (old, new) = ranges.split_once(" +")?;
+	let range = |r: &str| -> Option<(usize, usize)> {
+		match r.split_once(',') {
+			Some((a, b)) => Some((a.trim().parse().ok()?, b.trim().parse().ok()?)),
+			None => Some((r.trim().parse().ok()?, 1)),
+		}
+	};
+	let ((a, b), (c, d)) = (range(old)?, range(new)?);
+	Some((a, b, c, d, head.trim()))
+}
+
+/// The path of a `---`/`+++` header value (`a/x\t…` → `x`), `None` for
+/// `/dev/null`.
+fn header_path(value: &str, prefix: &str) -> Option<String> {
+	let value = value.split('\t').next().unwrap_or(value).trim();
+	if value.is_empty() || value == "/dev/null" {
+		return None;
+	}
+	Some(value.strip_prefix(prefix).unwrap_or(value).to_owned())
+}
+
+/// Parses a unified diff (see the module docs).
+pub fn parse(text: &str) -> Patch {
+	let mut hunks = Vec::new();
+	let (mut new_path, mut old_path, mut git_path) = (None, None, None);
+	let mut cur: Option<Hunk> = None;
+	let (mut old_left, mut new_left) = (0_usize, 0_usize);
+	let mut headed = false;
+	for raw in text.split('\n') {
+		let line = raw.strip_suffix('\r').unwrap_or(raw);
+		if let Some(hunk) = cur.as_mut()
+			&& (old_left > 0 || new_left > 0)
+		{
+			if line.starts_with('\\') {
+				continue;
+			}
+			if let Some((op, body)) = classify(line) {
+				if op != Op::Add {
+					old_left = old_left.saturating_sub(1);
+				}
+				if op != Op::Del {
+					new_left = new_left.saturating_sub(1);
+				}
+				hunk.lines.push((op, body.to_owned()));
+				continue;
+			}
+			// A miscounted hunk: the line is a header.
+			(old_left, new_left) = (0, 0);
+		}
+		if line.starts_with('\\') {
+			continue;
+		}
+		if let Some((a, b, c, d, head)) = hunk_header(line) {
+			headed = true;
+			hunks.extend(cur.take());
+			cur = Some(Hunk {
+				old_start: a,
+				new_start: c,
+				head:      head.to_owned(),
+				lines:     Vec::new(),
+			});
+			(old_left, new_left) = (b, d);
+		} else if let Some(rest) = line.strip_prefix("+++ ") {
+			new_path = header_path(rest, "b/").or(new_path);
+		} else if let Some(rest) = line.strip_prefix("--- ") {
+			old_path = header_path(rest, "a/").or(old_path);
+		} else if let Some(rest) = line.strip_prefix("diff --git ") {
+			git_path = rest
+				.rsplit_once(" b/")
+				.map(|(_, p)| p.to_owned())
+				.or(git_path);
+		}
+	}
+	hunks.extend(cur);
+	if !headed {
+		let lines: Vec<(Op, String)> = text
+			.lines()
+			.filter(|l| !is_file_header(l))
+			.map(marked)
+			.collect();
+		if !lines.is_empty() {
+			hunks.push(Hunk { old_start: 1, new_start: 1, head: String::new(), lines });
+		}
+	}
+	Patch { path: new_path.or(old_path).or(git_path), hunks }
+}
+
+/// Whether `line` is a file header of a hunkless diff.
+fn is_file_header(line: &str) -> bool {
+	["diff --git ", "index ", "--- a/", "+++ b/", "--- /dev/null", "+++ /dev/null"]
+		.iter()
+		.any(|p| line.starts_with(p))
+}
+
+/// The `hunks` prop: `[{oldStart, newStart, lines}]`, each line with its
+/// marker.
+pub fn from_hunks(values: &[Value]) -> Vec<Hunk> {
+	values
+		.iter()
+		.filter_map(|v| {
+			let h = Props(v.as_object()?);
+			let lines = h
+				.arr("lines")
+				.iter()
+				.filter_map(Value::as_str)
+				.filter(|l| !l.starts_with('\\'))
+				.map(marked)
+				.collect();
+			Some(Hunk {
+				old_start: h.count("oldStart").unwrap_or(1),
+				new_start: h.count("newStart").unwrap_or(1),
+				head: String::new(),
+				lines,
+			})
+		})
+		.collect()
+}
+
+/// Word-level emphasis of removed line `old` paired with added line `new`.
+///
+/// The changed byte ranges of each side (adjacent ranges joined over
+/// whitespace); `None` when there is nothing to show: identical words, a
+/// line too long, or both sides mostly rewritten (emphasis would be noise).
+pub fn emphasis(old: &str, new: &str) -> Option<[Vec<Range<usize>>; 2]> {
+	if old.len() > EMPHASIS_MAX_BYTES
+		|| new.len() > EMPHASIS_MAX_BYTES
+		|| old.trim().is_empty()
+		|| new.trim().is_empty()
+	{
+		return None;
+	}
+	let texts = [old, new];
+	let mut ranges: [Vec<Range<usize>>; 2] = [Vec::new(), Vec::new()];
+	let mut at = [0_usize; 2];
+	for change in stencil_diff::word_changes(old, new) {
+		let word = change.value.trim();
+		if word.is_empty() {
+			continue;
+		}
+		let sides: &[usize] = if change.added {
+			&[1]
+		} else if change.removed {
+			&[0]
+		} else {
+			&[0, 1]
+		};
+		for &side in sides {
+			let text = texts[side];
+			let found = text.get(at[side]..)?.find(word)? + at[side];
+			let r = found..found + word.len();
+			at[side] = r.end;
+			if change.added || change.removed {
+				let list = &mut ranges[side];
+				match list.last_mut() {
+					Some(last) if text[last.end..r.start].trim().is_empty() => last.end = r.end,
+					_ => list.push(r),
+				}
+			}
+		}
+	}
+	if ranges.iter().all(Vec::is_empty) {
+		return None;
+	}
+	// Mostly rewritten on both sides: whole-line colour says it better.
+	let rewritten = (0..2).all(|side| {
+		let marked: usize = ranges[side].iter().map(ExactSizeIterator::len).sum();
+		marked * 10 > texts[side].trim().len() * 7
+	});
+	(!rewritten).then_some(ranges)
+}
+
+/// One line of one side.
+struct SideLine {
+	/// Its text.
+	text:  String,
+	/// Its line number.
+	num:   usize,
+	/// Word emphasis.
+	emph:  Vec<Range<usize>>,
+	/// Highlighted spans, once landed.
+	spans: Option<Spans>,
+	/// The element showing it (`span.sf-dt`), when drawn.
+	el:    Option<NodeId>,
+}
+
+/// A diff row, by side-line index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+	/// Hunk `n`'s header.
+	Sep(usize),
+	/// Context: old and new line.
+	Ctx(usize, usize),
+	/// Removed: old line.
+	Del(usize),
+	/// Added: new line.
+	Add(usize),
+}
+
+/// The render-ready diff.
+#[derive(Default)]
+struct Model {
+	/// Old (0) and new (1) side lines.
+	sides: [Vec<SideLine>; 2],
+	/// Rows in unified order.
+	rows:  Vec<Row>,
+	/// Per hunk, the unchanged lines hidden before it (the gap from the
+	/// previous hunk; the first hunk's is never shown).
+	gaps:  Vec<usize>,
+	/// Per hunk, the header's trailing context (`fn main() {`).
+	heads: Vec<String>,
+	/// Per side, each hunk's line range (highlight runs).
+	runs:  [Vec<Range<usize>>; 2],
+}
+
+impl Model {
+	/// Adds a line to `side`; returns its index.
+	fn push(&mut self, side: usize, text: &str, num: usize) -> usize {
+		self.sides[side].push(SideLine {
+			text: text.to_owned(),
+			num,
+			emph: Vec::new(),
+			spans: None,
+			el: None,
+		});
+		self.sides[side].len() - 1
+	}
+
+	/// The model of `hunks`.
+	fn of(hunks: &[Hunk]) -> Self {
+		let mut m = Self::default();
+		for (k, h) in hunks.iter().enumerate() {
+			let starts = [m.sides[0].len(), m.sides[1].len()];
+			// Line numbers carry the position: between hunks a quiet fold
+			// marker counts the unchanged lines skipped.
+			let prev_end = hunks[..k]
+				.last()
+				.map(|p| p.old_start + p.lines.iter().filter(|(op, _)| *op != Op::Add).count());
+			m.gaps
+				.push(prev_end.map_or(0, |end| h.old_start.saturating_sub(end)));
+			m.heads.push(h.head.clone());
+			if k > 0 {
+				m.rows.push(Row::Sep(k));
+			}
+			let mut num = [h.old_start, h.new_start];
+			let mut i = 0;
+			while i < h.lines.len() {
+				if h.lines[i].0 == Op::Ctx {
+					let text = &h.lines[i].1;
+					let (o, n) = (m.push(0, text, num[0]), m.push(1, text, num[1]));
+					num = [num[0] + 1, num[1] + 1];
+					m.rows.push(Row::Ctx(o, n));
+					i += 1;
+					continue;
+				}
+				let end = h.lines[i..]
+					.iter()
+					.position(|(op, _)| *op == Op::Ctx)
+					.map_or(h.lines.len(), |p| i + p);
+				let block = &h.lines[i..end];
+				let mut dels = Vec::new();
+				for (_, text) in block.iter().filter(|(op, _)| *op == Op::Del) {
+					let o = m.push(0, text, num[0]);
+					num[0] += 1;
+					m.rows.push(Row::Del(o));
+					dels.push(o);
+				}
+				let mut adds = Vec::new();
+				for (_, text) in block.iter().filter(|(op, _)| *op == Op::Add) {
+					let n = m.push(1, text, num[1]);
+					num[1] += 1;
+					m.rows.push(Row::Add(n));
+					adds.push(n);
+				}
+				for (&o, &n) in dels.iter().zip(&adds) {
+					if let Some([eo, en]) = emphasis(&m.sides[0][o].text, &m.sides[1][n].text) {
+						m.sides[0][o].emph = eo;
+						m.sides[1][n].emph = en;
+					}
+				}
+				i = end;
+			}
+			m.runs[0].push(starts[0]..m.sides[0].len());
+			m.runs[1].push(starts[1]..m.sides[1].len());
+		}
+		m
+	}
+
+	/// The widest line number.
+	fn max_num(&self) -> usize {
+		self
+			.sides
+			.iter()
+			.filter_map(|s| s.last())
+			.map(|l| l.num)
+			.max()
+			.unwrap_or(1)
+	}
+}
+
+/// The block's fixed elements.
+#[derive(Clone, Copy)]
+struct Dom {
+	/// The rows' container.
+	body: NodeId,
+}
+
+/// The drawn source (`text`, `hunks`).
+type Source = (Option<String>, Option<Value>);
+
+/// A drawn diff.
+#[derive(Default)]
+struct DiffState {
+	/// Fixed elements.
+	dom:     Option<Dom>,
+	/// The source the model is of.
+	source:  Source,
+	/// The model.
+	model:   Model,
+	/// The path the headers named.
+	parsed:  Option<String>,
+	/// The path shown.
+	path:    Option<String>,
+	/// The grammar of the running or last highlight.
+	grammar: Option<Grammar>,
+	/// The running highlight.
+	hl:      Option<Hl>,
+	/// `mode:auto`.
+	auto:    bool,
+	/// The layout drawn (`None`: none yet).
+	split:   Option<bool>,
+	/// The rows must be redrawn (new model or lost spans).
+	stale:   bool,
+}
+
+impl Lit for DiffState {
+	fn hl(&mut self) -> &mut Option<Hl> {
+		&mut self.hl
+	}
+
+	fn land<A: 'static>(&mut self, ui: &mut Ui<A>, stream: usize, line: usize, spans: Spans) {
+		let Some(l) = self
+			.model
+			.sides
+			.get_mut(stream)
+			.and_then(|s| s.get_mut(line))
+		else {
+			return;
+		};
+		if l.spans.as_ref() == Some(&spans) {
+			return;
+		}
+		l.spans = Some(spans);
+		if let Some(el) = l.el {
+			code::paint_line(ui, el, &l.text, l.spans.as_ref(), &l.emph);
+		}
+	}
+}
+
+/// Appends a `tag` with `class` to `parent`.
+fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+	let e = ui.create(tag);
+	ui.add_class(e, class);
+	ui.append(parent, e);
+	e
+}
+
+/// Mounts the fixed elements into `root`.
+fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Dom {
+	let body = el(ui, root, Tag::Div, "sf-diff-body");
+	Dom { body }
+}
+
+/// Draws a line's number, marker and text into `row`; returns the text
+/// element.
+fn cells<A: 'static>(
+	ui: &mut Ui<A>,
+	row: NodeId,
+	nums: &[Option<usize>],
+	marker: &str,
+	line: &SideLine,
+) -> NodeId {
+	for num in nums {
+		let g = el(ui, row, Tag::Span, "sf-dg");
+		ui.set_attr(g, "aria-hidden", "true");
+		if let Some(n) = num {
+			ui.append_text(g, &n.to_string());
+		}
+	}
+	let m = el(ui, row, Tag::Span, "sf-dm");
+	ui.set_attr(m, "aria-hidden", "true");
+	ui.append_text(m, marker);
+	let t = el(ui, row, Tag::Span, "sf-dt");
+	code::paint_line(ui, t, &line.text, line.spans.as_ref(), &line.emph);
+	// Changed lines: faint guides every indent unit through the leading
+	// whitespace (omp's `····` dots, §7.4).
+	if marker != " "
+		&& let Some((width, unit)) = indent(&line.text)
+	{
+		ui.add_class(t, "ind");
+		ui.set_style_prop(t, "--ind", &format!("calc({width} * var(--sf-cw))"));
+		ui.set_style_prop(t, "--ind-unit", &format!("calc({unit} * var(--sf-cw))"));
+	}
+	t
+}
+
+/// The leading whitespace of `text` in cells (tabs count 4) and its indent
+/// unit (4 with tabs or a multiple of 4, else 2); `None` without any.
+fn indent(text: &str) -> Option<(usize, usize)> {
+	let (mut width, mut tabs) = (0, false);
+	for b in text.bytes() {
+		match b {
+			b' ' => width += 1,
+			b'\t' => {
+				width += 4;
+				tabs = true;
+			},
+			_ => break,
+		}
+	}
+	(width >= 2).then(|| (width, if tabs || width % 4 == 0 { 4 } else { 2 }))
+}
+
+/// The fold row between two hunks: `⋯ N unchanged lines` (just `⋯` when the
+/// gap is unknown or empty), and the enclosing function on the right.
+fn sep<A: 'static>(ui: &mut Ui<A>, body: NodeId, gap: usize, head: &str) {
+	let row = el(ui, body, Tag::Div, "sf-dsep");
+	ui.set_attr(row, "aria-hidden", "true");
+	let label = match gap {
+		0 => String::from("⋯"),
+		1 => String::from("⋯ 1 unchanged line"),
+		n => format!("⋯ {n} unchanged lines"),
+	};
+	ui.append_text(row, &label);
+	if !head.is_empty() {
+		let f = el(ui, row, Tag::Span, "fn");
+		ui.append_text(f, head);
+	}
+}
+
+/// One side of a split row: `(side, line)` or the hatched empty side.
+fn half<A: 'static>(
+	ui: &mut Ui<A>,
+	row: NodeId,
+	model: &mut Model,
+	at: Option<(usize, usize)>,
+	class: &str,
+) {
+	let h = el(ui, row, Tag::Div, "sf-dl");
+	ui.add_class(h, "half");
+	let Some((side, i)) = at else {
+		ui.add_class(h, "nil");
+		ui.set_attr(h, "aria-hidden", "true");
+		return;
+	};
+	ui.add_class(h, class);
+	let line = &model.sides[side][i];
+	let marker = match class {
+		"add" => "+",
+		"del" => "−",
+		_ => " ",
+	};
+	let t = cells(ui, h, &[Some(line.num)], marker, line);
+	model.sides[side][i].el = Some(t);
+}
+
+/// Redraws every row in the unified or split layout.
+fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
+	ui.clear_children(dom.body);
+	let m = &mut s.model;
+	for side in &mut m.sides {
+		for l in side.iter_mut() {
+			l.el = None;
+		}
+	}
+	if m.rows.is_empty() {
+		let empty = el(ui, dom.body, Tag::Div, "sf-diff-empty");
+		ui.append_text(empty, "No changes");
+	}
+	let rows = m.rows.clone();
+	let mut i = 0;
+	while i < rows.len() {
+		match rows[i] {
+			Row::Sep(k) => {
+				sep(ui, dom.body, m.gaps[k], &m.heads[k]);
+				i += 1;
+			},
+			Row::Ctx(o, n) if split => {
+				let row = el(ui, dom.body, Tag::Div, "sf-dr");
+				half(ui, row, m, Some((0, o)), "ctx");
+				half(ui, row, m, Some((1, n)), "ctx");
+				i += 1;
+			},
+			Row::Del(_) | Row::Add(_) if split => {
+				let end = rows[i..]
+					.iter()
+					.position(|r| !matches!(r, Row::Del(_) | Row::Add(_)))
+					.map_or(rows.len(), |p| i + p);
+				let dels: Vec<usize> = rows[i..end]
+					.iter()
+					.filter_map(|r| if let Row::Del(o) = r { Some(*o) } else { None })
+					.collect();
+				let adds: Vec<usize> = rows[i..end]
+					.iter()
+					.filter_map(|r| if let Row::Add(n) = r { Some(*n) } else { None })
+					.collect();
+				for k in 0..dels.len().max(adds.len()) {
+					let row = el(ui, dom.body, Tag::Div, "sf-dr");
+					half(ui, row, m, dels.get(k).map(|&o| (0, o)), "del");
+					half(ui, row, m, adds.get(k).map(|&n| (1, n)), "add");
+				}
+				i = end;
+			},
+			Row::Ctx(o, n) => {
+				let row = el(ui, dom.body, Tag::Div, "sf-dl");
+				ui.add_class(row, "ctx");
+				let nums = [Some(m.sides[0][o].num), Some(m.sides[1][n].num)];
+				let t = cells(ui, row, &nums, " ", &m.sides[1][n]);
+				m.sides[1][n].el = Some(t);
+				i += 1;
+			},
+			Row::Del(o) => {
+				let row = el(ui, dom.body, Tag::Div, "sf-dl");
+				ui.add_class(row, "del");
+				let t = cells(ui, row, &[Some(m.sides[0][o].num), None], "−", &m.sides[0][o]);
+				m.sides[0][o].el = Some(t);
+				i += 1;
+			},
+			Row::Add(n) => {
+				let row = el(ui, dom.body, Tag::Div, "sf-dl");
+				ui.add_class(row, "add");
+				let t = cells(ui, row, &[None, Some(m.sides[1][n].num)], "+", &m.sides[1][n]);
+				m.sides[1][n].el = Some(t);
+				i += 1;
+			},
+		}
+	}
+	s.split = Some(split);
+	s.stale = false;
+}
+
+/// Shows layout `split` on the block (and draws it when due).
+fn show<A: 'static>(ui: &mut Ui<A>, root: NodeId, s: &mut DiffState, dom: Dom, split: bool) {
+	if s.stale || s.split != Some(split) {
+		ui.toggle_class(root, "split", split);
+		draw(ui, s, dom, split);
+	}
+}
+
+/// Builds or patches a `diff` node (see the module docs).
+pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+	if !pass.props {
+		return;
+	}
+	let p = Props(node.props());
+	let root = m.el;
+	let ui = &mut *cx.ui;
+	let s = m.state::<DiffState>();
+	let dom = *s.dom.get_or_insert_with(|| build(ui, root));
+	let source: Source =
+		(p.str("text").map(str::to_owned), p.get("hunks").filter(|h| h.is_array()).cloned());
+	let changed = source != s.source;
+	if changed {
+		let (parsed, hunks) = match &source {
+			(_, Some(Value::Array(hunks))) => (None, from_hunks(hunks)),
+			(text, _) => {
+				let patch = parse(text.as_deref().unwrap_or_default());
+				(patch.path, patch.hunks)
+			},
+		};
+		s.model = Model::of(&hunks);
+		s.parsed = parsed;
+		s.source = source;
+		s.stale = true;
+	}
+	// The path only picks the grammar: the enclosing card's head names it.
+	s.path = p
+		.str("path")
+		.filter(|x| !x.is_empty())
+		.map(str::to_owned)
+		.or_else(|| s.parsed.clone());
+	let grammar = p
+		.str("lang")
+		.filter(|l| !l.is_empty())
+		.map(|l| Grammar::Name(l.to_owned()))
+		.or_else(|| s.path.clone().map(Grammar::Path));
+	let mut started = None;
+	if changed || grammar != s.grammar {
+		s.hl = None;
+		if !changed {
+			// Same lines, another grammar: their spans are stale.
+			for l in s.model.sides.iter_mut().flatten() {
+				l.spans = None;
+			}
+			s.stale = true;
+		}
+		if let Some(g) = &grammar {
+			let streams = [0, 1].map(|side| {
+				s.model.runs[side]
+					.iter()
+					.map(|r| {
+						s.model.sides[side][r.clone()]
+							.iter()
+							.map(|l| l.text.clone())
+							.collect()
+					})
+					.collect()
+			});
+			let hl = Hl::start(g.clone(), streams);
+			started = Some(hl.generation());
+			s.hl = Some(hl);
+		}
+		s.grammar = grammar;
+	}
+	#[expect(clippy::cast_precision_loss, reason = "a digit count")]
+	let gutter = code::digits(s.model.max_num()) as f32 * cx.env.cell.0;
+	ui.set_style_prop(root, "--sf-gw", &format!("{gutter}px"));
+	let mode = match p.str("mode") {
+		Some("unified") => Some(false),
+		Some("split") => Some(true),
+		// Absent or `auto`: the user's Edits setting (Env::split_diffs).
+		_ => (!cx.env.split_diffs).then_some(false),
+	};
+	s.auto = mode.is_none();
+	// `auto` decides in `fit`, once the width is known.
+	if let Some(split) = mode.or_else(|| s.split.filter(|_| s.auto)) {
+		show(ui, root, s, dom, split);
+	}
+	m.fit = mode
+		.is_none()
+		.then_some(FitWhen { resize: true, scroll: false, always: false });
+	if let Some(epoch) = started {
+		code::poll::<A, DiffState>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
+	}
+}
+
+/// `mode:auto`: split when the block is wider than [`SPLIT_CELLS`] cells.
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+	let root = m.el;
+	let width = cx.ui.box_size(root)[0];
+	let cell = cx.env.cell.0.max(1.0);
+	let s = m.state::<DiffState>();
+	let Some(dom) = s.dom.filter(|_| s.auto) else {
+		return;
+	};
+	show(cx.ui, root, s, dom, width / cell > SPLIT_CELLS);
+}
+
+#[cfg(test)]
+mod tests {
+	use serde_json::json;
+
+	use super::*;
+
+	/// `(op, text)` pairs of a hunk.
+	fn lines(h: &Hunk) -> Vec<(Op, &str)> {
+		h.lines.iter().map(|(op, t)| (*op, t.as_str())).collect()
+	}
+
+	#[test]
+	fn git_diffs_parse_paths_hunks_and_counts() {
+		let text = "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ \
+		            b/src/a.rs\n@@ -1,3 +1,3 @@ fn main() {\n a\n-b\n+B\n c\n@@ -10 +10,2 @@\n \
+		            x\n+y\n\\ No newline at end of file\n";
+		let patch = parse(text);
+		assert_eq!(patch.path.as_deref(), Some("src/a.rs"));
+		assert_eq!(patch.hunks.len(), 2);
+		let h = &patch.hunks[0];
+		assert_eq!((h.old_start, h.new_start, h.head.as_str()), (1, 1, "fn main() {"));
+		assert_eq!(lines(h), [(Op::Ctx, "a"), (Op::Del, "b"), (Op::Add, "B"), (Op::Ctx, "c")]);
+		assert_eq!(lines(&patch.hunks[1]), [(Op::Ctx, "x"), (Op::Add, "y")]);
+		assert_eq!(patch.hunks[1].old_start, 10);
+	}
+
+	#[test]
+	fn hunk_counts_keep_header_lookalikes_as_content() {
+		// `--- x` inside a hunk is a removed `-- x` line, not a header.
+		let patch = parse("@@ -1,2 +1 @@\n--- x\n a\n");
+		assert_eq!(lines(&patch.hunks[0]), [(Op::Del, "-- x"), (Op::Ctx, "a")]);
+		assert_eq!(patch.path, None);
+	}
+
+	#[test]
+	fn new_files_take_the_new_path_and_hunkless_text_is_one_hunk() {
+		let patch = parse("--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+hi\n");
+		assert_eq!(patch.path.as_deref(), Some("new.txt"));
+		assert_eq!(lines(&patch.hunks[0]), [(Op::Add, "hi")]);
+		let bare = parse("-old\n+new\n same\n");
+		assert_eq!(bare.hunks.len(), 1);
+		assert_eq!(lines(&bare.hunks[0]), [(Op::Del, "old"), (Op::Add, "new"), (Op::Ctx, "same")]);
+	}
+
+	#[test]
+	fn hunks_prop_reads_marked_lines() {
+		let hunks = from_hunks(
+			json!([{"oldStart": 4, "newStart": 5, "lines": [" a", "-b", "+c"]}])
+				.as_array()
+				.unwrap(),
+		);
+		assert_eq!((hunks[0].old_start, hunks[0].new_start), (4, 5));
+		assert_eq!(lines(&hunks[0]), [(Op::Ctx, "a"), (Op::Del, "b"), (Op::Add, "c")]);
+	}
+
+	#[test]
+	fn model_numbers_lines_and_pairs_emphasis_in_change_blocks() {
+		let patch = parse("@@ -3,3 +3,3 @@\n keep\n-let a = 1;\n+let b = 1;\n tail\n");
+		let m = Model::of(&patch.hunks);
+		assert_eq!(m.rows, [Row::Ctx(0, 0), Row::Del(1), Row::Add(1), Row::Ctx(2, 2)]);
+		assert_eq!(m.sides[0].iter().map(|l| l.num).collect::<Vec<_>>(), [3, 4, 5]);
+		assert_eq!(m.sides[0][1].emph, vec![4..5]);
+		assert_eq!(m.sides[1][1].emph, vec![4..5]);
+	}
+
+	#[test]
+	fn hunks_after_the_first_fold_the_skipped_lines() {
+		let patch = parse("@@ -3,2 +3,2 @@\n a\n-b\n+B\n@@ -10,1 +10,2 @@\n x\n+y\n");
+		let m = Model::of(&patch.hunks);
+		assert_eq!(m.rows.iter().filter(|r| matches!(r, Row::Sep(_))).count(), 1);
+		assert!(matches!(m.rows[3], Row::Sep(1)));
+		assert_eq!(m.gaps[1], 5);
+	}
+
+	#[test]
+	fn emphasis_marks_changed_words_and_skips_rewrites() {
+		let [old, new] = emphasis("return foo(a, b);", "return bar(a, b);").expect("a word changed");
+		assert_eq!(&"return foo(a, b);"[old[0].clone()], "foo");
+		assert_eq!(&"return bar(a, b);"[new[0].clone()], "bar");
+		assert_eq!(emphasis("alpha beta", "gamma delta"), None);
+		assert_eq!(emphasis("same", "same"), None);
+	}
+}

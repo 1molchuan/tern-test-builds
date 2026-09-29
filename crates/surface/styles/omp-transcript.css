@@ -1,0 +1,187 @@
+/* omp's transcript: messages, thinking, notices, errors, compaction,
+   TTSR, markers and the welcome card. Messages stay generic
+   compositions; the look lives here, keyed by [data-role].
+   Rhythm: blocks --sf-block-gap (16px) apart, 24px before a turn,
+   parts of a message --sf-inner-gap apart. Frames: the user message and the
+   error frame; everything else is inline (no ring, no fill). */
+
+/* ---------- rhythm */
+[data-role="omp.assistant"],[data-role="omp.assistant.rewound"]{gap:var(--sf-inner-gap);padding:0 2px}
+.sf-card[data-role="omp.user"]:not(:first-child){margin-top:8px}
+@keyframes omp-arrive{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.sf-main>:is([data-role="omp.user"],[data-role="omp.assistant"],[data-role="omp.error"]){animation:omp-arrive .28s var(--out) both}
+
+/* ---------- the work fold (crate::fold, Tern's "Fold tool calls"): "Worked for
+   12.3s · Web search ×2 · Read · 2 thoughts ›" heads a run of tool calls and thoughts;
+   a finished run starts folded. Chat sheets restyle the head and the run. */
+.sf-main>.sf-work-head{display:flex;align-items:center;gap:4px;min-height:24px;color:var(--t3);cursor:pointer;border-radius:7px;
+  transition:color .15s var(--ease)}
+.sf-main>.sf-work-head:hover{color:var(--t1)}
+.sf-main>.sf-work-head:focus-visible{box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
+.sf-main>.sf-work-head .sf-work-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sf-main>.sf-work-head .sf-chev{display:grid;place-items:center;flex:none;width:14px;height:14px;color:var(--t3);transform:rotate(-90deg);
+  transition:transform .26s var(--out)}
+.sf-main>.sf-work-head .sf-chev .ico{width:12px;height:12px}
+.sf-main>.sf-work-head.open .sf-chev{transform:none}
+.sf-main>.sf-folded{display:none}
+.sf-still.sf-main>.sf-work-head .sf-chev,.sf-still .sf-main>.sf-work-head .sf-chev{transition:none}
+
+/* ---------- a finished turn's usage: one quiet mono line under the answer
+   (`⏱ 12.4s · 19K tok · $0.02 this turn`), selectable like any meta value */
+[data-role="omp.turn.usage"]{flex:none;align-self:flex-start;margin-top:2px;font:11px/1.3 var(--tv-font,var(--mono));
+  font-variant-numeric:tabular-nums;letter-spacing:0;color:var(--t4)}
+.sf-row[data-role="omp.turn.usage"]{gap:6px}
+[data-role="omp.turn.usage"]>.sf-icon,[data-role="omp.turn.usage"]>.sf-icon .ico{width:12px;height:12px}
+[data-role="omp.turn.usage"] .sf-text,.sf-text[data-role="omp.turn.usage"]{white-space:pre;color:inherit;user-select:text}
+
+/* ---------- user message: a head-less frame, the fill says "you" */
+.sf-card[data-role="omp.user"]{border-radius:12px;background:var(--sf-tint-user,rgba(var(--sf-user-rgb),.05));box-shadow:none}
+[data-theme=dark] .sf-card[data-role="omp.user"]{background:var(--sf-tint-user,rgba(var(--sf-user-rgb),.06));box-shadow:none}
+[data-theme=light] .sf-card[data-role="omp.user"]{box-shadow:inset 0 0 0 1px var(--l1)}
+.sf-card[data-role="omp.user"]>.sf-card-body{gap:var(--sf-inner-gap);padding:10px 14px}
+.sf-card[data-role="omp.user"] .sf-md .md{color:var(--sf-p-userMessageText,var(--t1))}
+/* attached images over the prompt: thumbnails at most 160px tall, a click opens the file */
+[data-role="omp.user.images"]{gap:6px}
+[data-role="omp.user.images"]>.sf-image{max-width:360px}
+[data-role="omp.user.images"]>.sf-image .sf-img-frame{max-height:160px}
+[data-role="omp.user.images"]>.sf-image.sf-act{cursor:zoom-in}
+/* hover toolbar: time · Copy · Rewind, top-right, fades in */
+[data-role="omp.user.tools"]{position:absolute;top:6px;right:8px;z-index:1;gap:2px;height:22px;padding:0 2px;border-radius:7px;
+  background:var(--pop-bg,var(--panel));box-shadow:inset 0 0 0 1px var(--l2),0 4px 14px -6px rgba(0,0,0,.3);opacity:0;transform:translateY(-2px);
+  transition:opacity .16s var(--ease),transform .16s var(--ease);font:500 11.5px/1 var(--sans)}
+.sf-card[data-role="omp.user"]:hover [data-role="omp.user.tools"],[data-role="omp.user.tools"]:focus-within{opacity:1;transform:none}
+[data-role="omp.user.time"]{padding:0 6px;font:11px/22px var(--mono);color:var(--t4);font-variant-numeric:tabular-nums}
+[data-role="omp.user.tool"]{height:18px;padding:0 7px;border-radius:5px;line-height:18px;color:var(--t2);cursor:pointer;transition:background .12s,color .12s}
+[data-role="omp.user.tool"]:hover{background:var(--l1);color:var(--t1)}
+[data-role="omp.user.badges"]{margin-top:-2px}
+/* the assistant's reaction is one emoji: sized to read as a picture, not an 11px label glyph */
+.sf-badge[data-role="omp.reaction"]{height:22px;padding:0 6px;font-size:15px}
+.sf-card[data-role="omp.user.synthetic"]{background:transparent;box-shadow:inset 0 0 0 1px var(--l1)}
+
+/* ---------- thinking: a quiet inline disclosure (§1.4) */
+.sf-section:is([data-role="omp.thinking"],[data-role="omp.thinking.live"],[data-role="omp.thinking.ghost"]){align-items:flex-start;margin-bottom:0}
+.sf-section[data-role^="omp.thinking"]>.sf-section-head{flex-direction:row-reverse;justify-content:flex-end;gap:2px;min-height:22px;margin:0 -4px;padding:0 4px;
+  font-size:12px;color:var(--t3)}
+.sf-section[data-role^="omp.thinking"]>.sf-section-head:hover{background:none;color:var(--t2)}
+.sf-section[data-role^="omp.thinking"]>.sf-section-head .sf-t-muted{color:inherit}
+.sf-section[data-role^="omp.thinking"]>.sf-section-head .sf-chev{transform:none;opacity:.7;transition:transform .26s var(--out),opacity .15s}
+.sf-section[data-role^="omp.thinking"]:not(.collapsed)>.sf-section-head .sf-chev{transform:rotate(90deg)}
+.sf-section[data-role^="omp.thinking"].collapsed>.sf-section-head .sf-chev{transform:none}
+/* --sf-think-lh: the thought's line height, the unit of the live clamp; a chat sheet that sets the thought's font sets both */
+.sf-section[data-role^="omp.thinking"]>.sf-section-body{--sf-think-lh:var(--sf-lh);align-self:stretch;margin:4px 0 0 3px;padding:0 0 0 10px;box-shadow:inset 1px 0 0 var(--l2);
+  color:var(--sf-p-thinkingText,var(--t3));font-style:italic;line-height:var(--sf-think-lh)}
+.sf-section[data-role^="omp.thinking"]>.sf-section-body .md{color:inherit}
+/* live: starburst in the level colour, ticking timer, rate; the thought follows its last 4 lines under a top fade.
+   The fade shows only once the body hits its cap: `100% - cap` is 0 there and negative below it, so scaled
+   by 1000 it pushes the band far above the box of any thought that still fits, which stays whole. */
+[data-role="omp.thinking.spin"]{color:var(--sf-p-thinkingMedium,var(--accent))}
+.sf-section[data-role="omp.thinking.live"]>.sf-section-head :is(.sf-elapsed,.sf-rate){font-variant-numeric:tabular-nums;color:var(--t4)}
+.sf-section[data-role="omp.thinking.live"]>.sf-section-body{max-height:calc(4 * var(--sf-think-lh));overflow:hidden;justify-content:flex-end;
+  mask-image:linear-gradient(180deg,transparent calc((100% - 4 * var(--sf-think-lh)) * 1000),#000 calc((100% - 4 * var(--sf-think-lh)) * 1000 + 1.2 * var(--sf-think-lh)));
+  -webkit-mask-image:linear-gradient(180deg,transparent calc((100% - 4 * var(--sf-think-lh)) * 1000),#000 calc((100% - 4 * var(--sf-think-lh)) * 1000 + 1.2 * var(--sf-think-lh)))}
+/* hidden (Ctrl+T): a faint ghost keeps the history honest */
+.sf-section[data-role="omp.thinking.ghost"]>.sf-section-head{color:var(--t4);min-height:16px;font-size:11.5px}
+.sf-section[data-role^="omp.thinking"]+*{margin-top:0}
+
+/* ---------- rewound (TTSR): the aborted text recedes, tagged */
+[data-role="omp.assistant.rewound"] .sf-md .md{color:var(--t4)}
+[data-role="omp.assistant.rewound-tag"]{align-self:flex-start}
+
+/* ---------- error frame: one frame, a 2px leading bar, the message once, actions */
+.sf-card[data-role="omp.error"]{overflow:hidden;background:var(--sf-tint-error,rgba(var(--sf-bad-rgb),.06));box-shadow:inset 0 0 0 1px rgba(var(--sf-bad-rgb),.14)}
+.sf-card[data-role="omp.error"]::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:rgb(var(--sf-bad-rgb))}
+.sf-card[data-role="omp.error"]>.sf-card-head{padding:10px 12px 4px 14px}
+.sf-card[data-role="omp.error"]>.sf-card-head .sf-card-ic{color:rgb(var(--sf-bad-rgb))}
+.sf-card[data-role="omp.error"]>.sf-card-head .sf-head{font:550 13px/1.3 var(--sans)}
+[data-role="omp.error.code"]{font-family:var(--mono)}
+.sf-card[data-role="omp.error"]>.sf-card-body{padding:0 12px 10px 38px;gap:10px}
+[data-role="omp.error.message"]{color:var(--t2)}
+[data-role="omp.error.actions"]{gap:4px;margin-left:-8px;font:500 12px/1 var(--sans)}
+[data-role="omp.error.action"]{height:24px;padding:0 8px;border-radius:6px;color:var(--t2);cursor:pointer;transition:background .12s,color .12s}
+[data-role="omp.error.action"]:first-child{color:var(--t1);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2)}
+[data-role="omp.error.action"]:hover{background:var(--l2);color:var(--t1)}
+/* recovered after a retry: an inline row that discloses the original error */
+.sf-section[data-role="omp.assistant.recovered"]>.sf-section-head{font-size:12px;color:var(--t3)}
+.sf-section[data-role="omp.assistant.recovered"]>.sf-section-body{color:var(--t3)}
+[data-role="omp.assistant.abort"]{font-size:12px}
+
+/* ---------- inline notices: 12px, an icon, one line */
+.sf-section[data-role^="omp.notice."]>.sf-section-head,[data-role^="omp.marker."],[data-role="omp.tool.elided"]{font-size:12px;color:var(--t3)}
+[data-role^="omp.marker."]{color:var(--t4)}
+[data-role^="omp.marker."] .sf-icon,.sf-section[data-role^="omp.notice."] .sf-icon{flex:none;width:14px;height:14px;color:var(--t4)}
+.sf-section[data-role="omp.notice.ttsr"] .sf-icon{color:rgb(var(--sf-warn-rgb))}
+.sf-section[data-role^="omp.notice."]>.sf-section-body{margin-left:6px;padding-left:16px;color:var(--t3);font-size:12px}
+[data-role="omp.marker.served-model"] .sf-icon{color:rgb(var(--sf-warn-rgb))}
+
+/* ---------- compaction / handoff / branch: a centred divider chip */
+.sf-section:is([data-role="omp.compaction"],[data-role="omp.handoff"],[data-role="omp.branch"])>.sf-section-head{justify-content:center;gap:10px;margin:0;padding:0;background:none}
+.sf-section:is([data-role="omp.compaction"],[data-role="omp.handoff"],[data-role="omp.branch"])>.sf-section-head::before,
+.sf-section:is([data-role="omp.compaction"],[data-role="omp.handoff"],[data-role="omp.branch"])>.sf-section-head::after{content:"";flex:1;height:1px;background:var(--l2)}
+.sf-section:is([data-role="omp.compaction"],[data-role="omp.handoff"],[data-role="omp.branch"])>.sf-section-head>.sf-head{flex:none;display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 10px;border-radius:999px;
+  font-size:11.5px;background:var(--chip-bg);box-shadow:inset 0 0 0 1px var(--l2);order:1}
+.sf-section:is([data-role="omp.compaction"],[data-role="omp.handoff"],[data-role="omp.branch"])>.sf-section-head>.sf-chev{order:2}
+.sf-section:is([data-role="omp.compaction"],[data-role="omp.handoff"],[data-role="omp.branch"])>.sf-section-head::after{order:3}
+.sf-section:is([data-role="omp.compaction"],[data-role="omp.handoff"],[data-role="omp.branch"])>.sf-section-head:hover>.sf-head{box-shadow:inset 0 0 0 1px var(--l3);color:var(--t1)}
+.sf-section:is([data-role="omp.compaction"],[data-role="omp.handoff"],[data-role="omp.branch"])>.sf-section-body{margin:10px 0 0 7px;color:var(--t2)}
+[data-role="omp.compaction.caption"]{font:12px/1.4 var(--sans);color:var(--t4)}
+[data-role="omp.summary"]{color:var(--t2)}
+
+/* ---------- custom, hook, skill and advisor messages: one frame in customMessageBg */
+.sf-card:is([data-role="omp.custom"],[data-role="omp.hook"],[data-role="omp.advisor"]){background:var(--sf-tint-custom,var(--sf-card-bg));box-shadow:inset 0 0 0 1px var(--l1)}
+.sf-card:is([data-role="omp.custom"],[data-role="omp.hook"],[data-role="omp.advisor"])>.sf-card-head .sf-head{font:550 12px/1.3 var(--sans);color:var(--sf-p-customMessageLabel,var(--t2))}
+
+/* ---------- welcome: the hero card */
+.sf-card[data-role="omp.welcome"]{max-width:880px;overflow:hidden;background:linear-gradient(180deg,rgba(var(--accent-rgb),.06),transparent 70%),var(--sf-card-bg);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.2),0 12px 40px -24px rgba(var(--accent-rgb),.5)}
+[data-theme=light] .sf-card[data-role="omp.welcome"]{background:rgba(var(--accent-rgb),.04);box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-card[data-role="omp.welcome"]>.sf-card-body{gap:0;padding:0}
+[data-role="omp.welcome.grid"]{align-items:stretch}
+/* brand: display greeting, omp's gradient mark (traced, filled, hue sweep settling once), model chip */
+[data-role="omp.welcome.brand"]{flex:0 1 300px;min-width:200px;justify-content:center;gap:4px;padding:14px 24px 16px}
+[data-role="omp.welcome.greeting"]{font:600 17px/1.3 var(--sans);letter-spacing:-.012em;color:var(--t1)}
+[data-role="omp.welcome.logo"]{margin:14px 0 16px;animation:omp-welcome-rise .7s var(--out) both}
+[data-role="omp.welcome.logo"] .trace{stroke-dasharray:1 1;animation:omp-welcome-trace 1.5s var(--out) both}
+[data-role="omp.welcome.logo"] .mark{animation:omp-welcome-fill 1.3s var(--out) both}
+[data-role="omp.welcome.logo"] .s0{stop-color:#d6259f;animation:omp-welcome-s0 1.8s var(--out) both}
+[data-role="omp.welcome.logo"] .s1{stop-color:#7a3fe6;animation:omp-welcome-s1 1.8s var(--out) both}
+[data-role="omp.welcome.logo"] .s2{stop-color:#0f9fb5;animation:omp-welcome-s2 1.8s var(--out) both}
+[data-theme=dark] [data-role="omp.welcome.logo"] .s0{stop-color:#ed4abf;animation-name:omp-welcome-s0d}
+[data-theme=dark] [data-role="omp.welcome.logo"] .s1{stop-color:#9b4dff;animation-name:omp-welcome-s1d}
+[data-theme=dark] [data-role="omp.welcome.logo"] .s2{stop-color:#5ad8e6;animation-name:omp-welcome-s2d}
+@keyframes omp-welcome-rise{from{opacity:0;transform:translateY(6px) scale(.94)}to{opacity:1;transform:none}}
+@keyframes omp-welcome-trace{0%{stroke-dashoffset:1;stroke-opacity:1}60%{stroke-dashoffset:0;stroke-opacity:1}100%{stroke-dashoffset:0;stroke-opacity:0}}
+@keyframes omp-welcome-fill{0%,35%{fill-opacity:0}100%{fill-opacity:1}}
+@keyframes omp-welcome-s0{0%{stop-color:#0f9fb5}50%{stop-color:#7a3fe6}100%{stop-color:#d6259f}}
+@keyframes omp-welcome-s1{0%{stop-color:#d6259f}50%{stop-color:#0f9fb5}100%{stop-color:#7a3fe6}}
+@keyframes omp-welcome-s2{0%{stop-color:#7a3fe6}50%{stop-color:#d6259f}100%{stop-color:#0f9fb5}}
+@keyframes omp-welcome-s0d{0%{stop-color:#5ad8e6}50%{stop-color:#9b4dff}100%{stop-color:#ed4abf}}
+@keyframes omp-welcome-s1d{0%{stop-color:#ed4abf}50%{stop-color:#5ad8e6}100%{stop-color:#9b4dff}}
+@keyframes omp-welcome-s2d{0%{stop-color:#9b4dff}50%{stop-color:#ed4abf}100%{stop-color:#5ad8e6}}
+[data-role="omp.welcome.model"]{padding:2px 9px;border-radius:999px;font:500 11.5px/1.5 var(--sans);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.2)}
+[data-role="omp.welcome.provider"]{font:11px/1.4 var(--sans);color:var(--t3)}
+[data-role="omp.welcome.recent"]>[data-role="omp.welcome.session"]{flex:1;color:var(--t1)}
+[data-role="omp.welcome.age"]{flex:none;font-variant-numeric:tabular-nums;color:var(--t3)}
+
+
+/* info: sentence-case sections beside a hairline; version top-right */
+[data-role="omp.welcome.info"]{position:relative;flex:2 1 260px;gap:14px;padding:16px 20px 16px 22px;box-shadow:inset 1px 0 0 var(--l2)}
+[data-role="omp.welcome.version"]{position:absolute;top:12px;right:16px;font:11px var(--mono);color:var(--t4)}
+[data-role="omp.welcome.heading"]{font:550 12px/1.5 var(--sans);color:var(--sf-p-mdHeading,var(--accent-ink))}
+[data-role="omp.welcome.heading"] *{color:inherit}
+[data-role="omp.welcome.tips"] .sf-row{gap:8px}
+[data-role="omp.welcome.recent"]{margin:0 -6px;padding:2px 6px;border-radius:6px;cursor:pointer;transition:background .12s}
+[data-role="omp.welcome.recent"]:hover{background:var(--l1)}
+[data-role="omp.welcome.recent"]>[data-role="omp.welcome.session"]{flex:1;color:var(--t1)}
+[data-role="omp.welcome.age"]{flex:none;font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--t4)}
+[data-role="omp.welcome.lsp-dot"]{font-size:8px}
+[data-role="omp.welcome.lsp-type"]{height:16px;padding:0 5px;font:10.5px var(--mono)}
+/* tip strip: the card's footer */
+[data-role="omp.welcome.tip"]{padding:9px 16px;background:var(--sf-shade);box-shadow:inset 0 1px 0 var(--l1);font:12.5px/1.45 var(--sans);color:var(--t2)}
+[data-role="omp.welcome.tip-icon"]{flex:none;width:14px;height:14px;margin-top:1px;color:rgb(var(--sf-warn-rgb))}
+[data-role="omp.welcome.tip-text"]{flex:1}
+[data-role="omp.welcome.new"]{flex:none;height:18px;padding:0 7px;border-radius:999px;font:600 11px/18px var(--sans);background:rgba(var(--accent-rgb),.12)}
+
+@media (prefers-reduced-motion:reduce){
+  [data-role="omp.welcome.logo"],[data-role="omp.welcome.logo"] *,.sf-main>*{animation:none}
+  [data-role="omp.welcome.logo"] .trace{stroke-opacity:0}
+  [data-role="omp.user.tools"],.sf-section[data-role^="omp.thinking"]>.sf-section-head .sf-chev,.sf-main>.sf-work-head .sf-chev{transition:none}
+}

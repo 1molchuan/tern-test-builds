@@ -23,7 +23,7 @@ use parking_lot::{Condvar, Mutex};
 use crate::git::{
 	GitConfig, Repo, cache, diff,
 	model::{
-		Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, Oid, Operation, RangeDetail, Rev, Scope,
+		Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, Oid, Operation, RangeDetail, Scope,
 		Snapshot, Working,
 	},
 	ops::{self, Op, Outcome},
@@ -70,13 +70,9 @@ pub enum Job {
 	/// (the sides' lines as they load), then [`Event::Diff`]. A newer
 	/// queued diff cancels it (no `Diff` event then).
 	Diff(DiffRequest),
-	/// One file at one revision.
-	File {
-		/// Path.
-		path: String,
-		/// Revision.
-		rev:  Rev,
-	},
+	/// One file whole at its request's new side, with the versions its
+	/// changes show against ([`diff::whole`]).
+	File(DiffRequest),
 	/// The commits that touched a file.
 	FileHistory {
 		/// Path.
@@ -198,7 +194,7 @@ impl Pending {
 
 /// The kind of a job only its newest queued instance matters for.
 fn superseding(job: &Job) -> Option<Discriminant<Job>> {
-	matches!(job, Job::Diff(_) | Job::Detail { .. } | Job::File { .. })
+	matches!(job, Job::Diff(_) | Job::Detail { .. } | Job::File(_))
 		.then(|| std::mem::discriminant(job))
 }
 
@@ -343,7 +339,7 @@ impl Runner {
 				.map(|range| Event::Range(Box::new(range)))
 				.map_err(|error| ("range", error)),
 			Job::Diff(request) => return self.diff(ticket, &request),
-			Job::File { path, rev } => diff::file(repo, &path, &rev)
+			Job::File(request) => diff::whole(repo, &request)
 				.map(|doc| Event::File(Box::new(doc)))
 				.map_err(|error| ("file", error)),
 			Job::FileHistory { path } => read::file_history(repo, &path, FILE_HISTORY_LIMIT)

@@ -17,7 +17,11 @@ use crate::{
 
 slotmap::new_key_type! {
 	/// Handle to a node in a [`Document`]. Stays valid until the node is removed; a removed
-	/// node's id never aliases a later node (slotmap versioning).
+	/// node's id never aliases a later node (slotmap versioning). Navigation treats a removed
+	/// id as a lone detached node ([`Document::parent`], [`Document::children`], the
+	/// ancestor walks and [`Document::closest`] find nothing), so ids held across events and
+	/// handlers are safe to walk; the other accessors ([`Document::node`], attributes, classes,
+	/// mutators) panic on one.
 	pub struct NodeId;
 }
 
@@ -328,6 +332,9 @@ impl Dirty {
 	/// Animated values changed: re-apply the animation overlay onto the base
 	/// style.
 	pub const ANIMATED: Self = Self(1 << 2);
+	/// Painted content or geometry changed; consumed by paint, independently
+	/// of layout and composite-only invalidation.
+	pub const CONTENT: Self = Self(1 << 6);
 	/// Some descendant has `STYLE` or `ANIMATED` set (lets restyle skip clean
 	/// subtrees).
 	pub const DESCENDANT: Self = Self(1 << 1);
@@ -336,8 +343,10 @@ impl Dirty {
 	pub const HINTS: Self = Self(1 << 5);
 	/// Box geometry must be recomputed.
 	pub const LAYOUT: Self = Self(1 << 3);
-	/// The node's painted output changed (invalidates cached layers containing
-	/// it).
+	/// Some descendant has `LAYOUT` set (lets layout find dirty nodes without
+	/// visiting clean subtrees).
+	pub const LAYOUT_DESCENDANT: Self = Self(1 << 7);
+	/// The node's output changed, including composite-only changes.
 	pub const PAINT: Self = Self(1 << 4);
 	/// The node and its subtree need the cascade re-run (classes, attributes,
 	/// state or inline style changed; selectors may depend on ancestors).
@@ -442,7 +451,7 @@ impl Node {
 			attrs: SmallVec::new(),
 			inline_style: Vec::new(),
 			state: ElementState::default(),
-			dirty: Dirty::STYLE | Dirty::LAYOUT | Dirty::PAINT,
+			dirty: Dirty::STYLE | Dirty::LAYOUT | Dirty::PAINT | Dirty::CONTENT,
 			scroll: [0.0; 2],
 			painter: None,
 			intrinsic: None,
@@ -495,39 +504,51 @@ impl Node {
 /// A retained document: `html > body > …`, styled by registered stylesheets.
 pub struct Document {
 	/// All nodes, attached or not.
-	pub nodes:          SlotMap<NodeId, Node>,
-	root:               NodeId,
-	body:               NodeId,
+	pub nodes:             SlotMap<NodeId, Node>,
+	root:                  NodeId,
+	body:                  NodeId,
 	/// Viewport size in CSS px.
-	pub viewport:       [f32; 2],
+	pub viewport:          [f32; 2],
 	/// Device pixels per CSS px.
-	pub scale:          f32,
+	pub scale:             f32,
 	/// `prefers-reduced-motion: reduce`.
-	pub reduced_motion: bool,
-	/// Document timeline time in ms (set by [`Document::update`]).
-	pub now:            f64,
+	pub reduced_motion:    bool,
+	/// Document timeline time in ms (set by [`Document::set_time`] and
+	/// [`Document::update`]).
+	pub now:               f64,
+	/// The earliest frame asked for by [`Document::wake_at`].
+	pub(crate) wake:       Option<f64>,
 	/// Fonts for shaping and glyph rasterization.
-	pub fonts:          text::FontSystem,
+	pub fonts:             text::FontSystem,
 	/// Registered images.
-	pub images:         FxHashMap<ImageKey, ImageEntry>,
-	next_image:         u64,
+	pub images:            FxHashMap<ImageKey, ImageEntry>,
+	next_image:            u64,
 	/// Stylesheets and cascade state.
-	pub styles:         style::Styles,
+	pub styles:            style::Styles,
 	/// Animation timeline state.
-	pub anim:           anim::AnimState,
+	pub anim:              anim::AnimState,
 	/// Layout state.
-	pub layout:         layout::LayoutState,
+	pub layout:            layout::LayoutState,
 	/// Display list and layer caches.
-	pub paint:          paint::PaintState,
+	pub paint:             paint::PaintState,
 	/// Pointer, focus and scroll state.
-	pub input:          input::InputState,
+	pub input:             input::InputState,
 	/// Accessibility tree bookkeeping.
-	pub a11y:           a11y::A11yState,
+	pub a11y:              a11y::A11yState,
 	/// Style and layout time spent in [`Document::flush`] since a driver last
 	/// took it (frame profiling).
-	pub flush_times:    crate::FlushTimes,
+	pub flush_times:       crate::FlushTimes,
+	/// The elements behind `flush_times`, recorded while set (a driver's
+	/// diagnostic; takes them with `flush_times`).
+	pub work_trace:        Option<crate::WorkTrace>,
+	/// Screen transitions ([`crate::effect`]).
+	pub(crate) effect:     crate::effect::EffectState,
+	/// Screenshots ([`crate::screenshot`]).
+	pub(crate) screenshot: crate::screenshot::ScreenshotState,
+	/// Web view slots ([`Document::embed_web`]).
+	pub(crate) web:        Vec<crate::WebSlot>,
 	/// Change counter (see [`Document::generation`]).
-	generation:         u64,
+	generation:            u64,
 }
 
 impl Default for Document {
@@ -552,6 +573,7 @@ impl Document {
 			scale: 1.0,
 			reduced_motion: false,
 			now: 0.0,
+			wake: None,
 			fonts: text::FontSystem::new(),
 			images: FxHashMap::default(),
 			next_image: 0,
@@ -562,6 +584,10 @@ impl Document {
 			input: input::InputState::default(),
 			a11y: a11y::A11yState::default(),
 			flush_times: crate::FlushTimes::default(),
+			work_trace: None,
+			effect: crate::effect::EffectState::default(),
+			screenshot: crate::screenshot::ScreenshotState::default(),
+			web: Vec::new(),
 			generation: 0,
 		}
 	}
@@ -607,29 +633,28 @@ impl Document {
 
 	/// Whether `id` is connected to the document root.
 	pub fn is_attached(&self, id: NodeId) -> bool {
-		let mut at = Some(id);
-		while let Some(node) = at {
-			if node == self.root {
-				return true;
-			}
-			at = self.nodes.get(node).and_then(|n| n.parent);
-		}
-		false
+		self.inclusive_ancestors(id).any(|n| n == self.root)
 	}
 
-	/// Parent of `id`.
+	/// Parent of `id` (`None` once removed).
 	pub fn parent(&self, id: NodeId) -> Option<NodeId> {
-		self.nodes[id].parent
+		self.nodes.get(id).and_then(|n| n.parent)
 	}
 
-	/// Children of `id` in order.
+	/// Children of `id` in order (none once removed).
 	pub fn children(&self, id: NodeId) -> &[NodeId] {
-		&self.nodes[id].children
+		self.nodes.get(id).map_or(&[], |n| n.children.as_slice())
 	}
 
-	/// Ancestors of `id`, nearest first (excluding `id`).
+	/// Ancestors of `id`, nearest first (excluding `id`); none once removed.
 	pub fn ancestors(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
-		std::iter::successors(self.nodes[id].parent, |&n| self.nodes[n].parent)
+		std::iter::successors(self.parent(id), |&n| self.parent(n))
+	}
+
+	/// `id`, then its ancestors nearest first (DOM inclusive ancestors); none
+	/// once `id` is removed.
+	pub fn inclusive_ancestors(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+		std::iter::successors(self.contains(id).then_some(id), |&n| self.parent(n))
 	}
 
 	/// Creates a detached element.
@@ -698,9 +723,16 @@ impl Document {
 					_ => children.len(),
 				}
 			});
+		// Content landing in an empty parent flips its `:empty`.
+		let filled = self.styles.tests_empty()
+			&& style::has_content(self, child)
+			&& style::is_empty(self, parent);
 		self.nodes[parent].children.insert(index, child);
 		self.nodes[child].parent = Some(parent);
 		self.mark_style(child);
+		if filled {
+			self.mark_style(parent);
+		}
 		self.children_dirty(parent);
 	}
 
@@ -720,6 +752,10 @@ impl Document {
 		self.nodes[parent].children.retain(|&c| c != id);
 		self.children_dirty(parent);
 		style::children_changed(self, parent);
+		// The last content leaving flips the parent's `:empty`.
+		if self.styles.tests_empty() && style::has_content(self, id) && style::is_empty(self, parent) {
+			self.mark_style(parent);
+		}
 		anim::disconnected(self, id);
 	}
 
@@ -732,20 +768,33 @@ impl Document {
 				stack.extend(n.children);
 			}
 		}
+		self.prune_web();
 	}
 
 	/// Removes every child of `id`.
 	pub fn clear_children(&mut self, id: NodeId) {
 		let children = std::mem::take(&mut self.nodes[id].children);
+		let mut removed = false;
+		let mut emptied = false;
 		for child in children {
 			if self.nodes[child].pseudo.is_some() {
 				self.nodes[id].children.push(child);
 			} else {
+				emptied |= style::has_content(self, child);
 				self.nodes[child].parent = None;
 				self.remove(child);
+				removed = true;
 			}
 		}
-		self.children_dirty(id);
+		// Its content gone, it turns `:empty`.
+		if emptied && self.styles.tests_empty() {
+			self.mark_style(id);
+		}
+		// Emptying an empty element (`set_text(id, "")` every frame) changes
+		// nothing.
+		if removed {
+			self.children_dirty(id);
+		}
 	}
 
 	/// Replaces the content of `id` with `text` (DOM `textContent = …`). On a
@@ -753,7 +802,16 @@ impl Document {
 	pub fn set_text(&mut self, id: NodeId, text: &str) {
 		if let NodeKind::Text(current) = &mut self.nodes[id].kind {
 			if current != text {
+				// Text filling or emptying may flip the parent's `:empty`.
+				let flips = current.is_empty() != text.is_empty();
 				text.clone_into(current);
+				if flips
+					&& self.styles.tests_empty()
+					&& let Some(parent) = self.nodes[id].parent
+					&& self.nodes[parent].children.iter().all(|&c| c == id || !style::has_content(self, c))
+				{
+					self.mark_style(parent);
+				}
 				if self.is_svg_content(id) {
 					self.mark_paint(id);
 				} else {
@@ -814,7 +872,11 @@ impl Document {
 		} else {
 			classes.retain(|c| *c != atom);
 		}
-		self.mark_style(id);
+		if self.styles.tests_class(atom) {
+			self.mark_style(id);
+		} else {
+			self.changed();
+		}
 	}
 
 	/// Whether `id` has `class`.
@@ -892,6 +954,14 @@ impl Document {
 			smallvec::smallvec![property]
 		};
 		let inline = &mut self.nodes[id].inline_style;
+		// Setting the value it has changes nothing (callers set per frame).
+		if inline
+			.iter()
+			.filter(|d| longhands.contains(&d.property))
+			.eq(declarations.iter())
+		{
+			return;
+		}
 		inline.retain(|d| !longhands.contains(&d.property));
 		inline.append(&mut declarations);
 		self.mark_style(id);
@@ -987,12 +1057,37 @@ impl Document {
 		self.mark_ancestors(id);
 	}
 
-	/// Marks `id` for relayout.
+	/// Marks `id` for relayout (and its ancestors as having a dirty
+	/// descendant).
+	///
+	/// Inside a `display: none` ancestor the flags stop at that ancestor: the
+	/// subtree lays out nothing while hidden, and showing it (its own
+	/// `display` change marks it) finds the flagged descendants again. `id`'s
+	/// own style is not consulted (it may be mid-update in `style::finalize`).
 	pub fn mark_layout(&mut self, id: NodeId) {
 		self.changed();
-		self.nodes[id].dirty.insert(Dirty::LAYOUT | Dirty::PAINT);
-		self.layout.dirty = true;
+		self.nodes[id]
+			.dirty
+			.insert(Dirty::LAYOUT | Dirty::PAINT | Dirty::CONTENT);
 		self.paint.dirty = true;
+		let mut at = self.nodes[id].parent;
+		while let Some(node) = at {
+			let n = &mut self.nodes[node];
+			let flagged = n.dirty.contains(Dirty::LAYOUT_DESCENDANT);
+			n.dirty.insert(Dirty::LAYOUT_DESCENDANT);
+			if n
+				.style
+				.computed
+				.is(css::Property::Display, css::Keyword::None)
+			{
+				return;
+			}
+			if flagged {
+				break;
+			}
+			at = n.parent;
+		}
+		self.layout.dirty = true;
 	}
 
 	/// Marks `id` for repaint.
@@ -1005,6 +1100,13 @@ impl Document {
 	/// shows (caret blink, overlay scrollbar fade): leaves
 	/// [`Document::generation`] alone.
 	pub(crate) fn mark_repaint(&mut self, id: NodeId) {
+		self.nodes[id].dirty.insert(Dirty::PAINT | Dirty::CONTENT);
+		self.paint.dirty = true;
+	}
+
+	/// Re-composites unchanged content without invalidating its ink bounds.
+	pub(crate) fn mark_composite(&mut self, id: NodeId) {
+		self.changed();
 		self.nodes[id].dirty.insert(Dirty::PAINT);
 		self.paint.dirty = true;
 	}
@@ -1153,5 +1255,38 @@ impl<A: 'static> Deref for Ui<A> {
 impl<A: 'static> DerefMut for Ui<A> {
 	fn deref_mut(&mut self) -> &mut Document {
 		&mut self.doc
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{Document, Tag};
+
+	/// Ids held past their node's removal (a drag origin, an event target an
+	/// earlier handler re-rendered) walk as a lone detached node.
+	#[test]
+	fn navigation_from_a_removed_subtree_finds_nothing() {
+		let mut doc = Document::new();
+		let list = doc.create(Tag::Ul);
+		doc.append(doc.body(), list);
+		let item = doc.create(Tag::Li);
+		doc.append(list, item);
+		let text = doc.append_text(item, "row");
+		assert_eq!(doc.inclusive_ancestors(text).collect::<Vec<_>>(), [
+			text,
+			item,
+			list,
+			doc.body(),
+			doc.root()
+		]);
+		doc.remove(list);
+		for gone in [list, item, text] {
+			assert!(!doc.contains(gone) && !doc.is_attached(gone));
+			assert_eq!(doc.parent(gone), None);
+			assert!(doc.children(gone).is_empty());
+			assert_eq!(doc.ancestors(gone).count(), 0);
+			assert_eq!(doc.inclusive_ancestors(gone).count(), 0);
+			assert_eq!(doc.closest(gone, "*"), None);
+		}
 	}
 }

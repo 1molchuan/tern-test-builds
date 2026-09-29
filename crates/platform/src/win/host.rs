@@ -11,9 +11,9 @@ use super::{
 	window::{Deferred, Shared, WM_WAKE},
 };
 use crate::{
-	Accelerator, ClipboardData, Contents, Cursor, DialogId, Display, DragData, DragOps, DropOp,
-	HostError, Image, KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point, Progress, Rect,
-	SaveDialog, ShareData, Size, Tray,
+	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, Display, DragData, DragOps,
+	DropOp, HostError, Image, KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point,
+	Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewId,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
@@ -95,8 +95,10 @@ impl Host {
 	}
 
 	/// No-op: the title bar is native.
-	pub const fn set_titlebar_height(&mut self, _height: f64) {
-	}
+	pub const fn set_titlebar_height(&mut self, _height: f64) {}
+
+	/// No-op: windows have no material to trade for a blur.
+	pub const fn set_backdrop(&mut self, _backdrop: Backdrop) {}
 
 	/// Sets the mouse cursor shown over the client area.
 	pub fn set_cursor(&mut self, cursor: Cursor) {
@@ -329,9 +331,12 @@ impl Host {
 
 	/// Moves `path` to the Recycle Bin, without confirmation or progress UI
 	/// (`IFileOperation`). Items the Recycle Bin cannot hold would be deleted
-	/// permanently: the shell asks first, and declining fails.
+	/// permanently: the shell asks first, and declining fails (the free
+	/// [`trash`](crate::trash), owned by this window).
 	pub fn trash_path(&mut self, path: &Path) -> Result<(), HostError> {
-		shell::trash(self.shared.hwnd(), path)
+		crate::trash::host_result(crate::trash::win::trash_owned(Some(self.shared.hwnd()), &[
+			path.to_path_buf()
+		]))
 	}
 
 	/// Shows the Windows share sheet for `data` once the current callback
@@ -423,7 +428,10 @@ impl Host {
 	/// the taskbar has created the window's button, and again after Explorer
 	/// restarts.
 	pub fn set_progress(&mut self, progress: Progress) {
-		self.shared.taskbar.set_progress(self.shared.hwnd(), progress);
+		self
+			.shared
+			.taskbar
+			.set_progress(self.shared.hwnd(), progress);
 	}
 
 	/// Sets the window title (caption, taskbar button, Alt+Tab). Role labels
@@ -469,13 +477,19 @@ impl Host {
 	/// holds the combination, and with [`HostError::Unsupported`] for a key
 	/// the layout cannot type.
 	pub fn register_global_shortcut(&mut self, accelerator: Accelerator) -> Result<(), HostError> {
-		self.shared.shortcuts.register(self.shared.hwnd(), accelerator)
+		self
+			.shared
+			.shortcuts
+			.register(self.shared.hwnd(), accelerator)
 	}
 
 	/// Unregisters a global shortcut of this window (a no-op for one it does
 	/// not hold).
 	pub fn unregister_global_shortcut(&mut self, accelerator: Accelerator) {
-		self.shared.shortcuts.unregister(self.shared.hwnd(), accelerator);
+		self
+			.shared
+			.shortcuts
+			.unregister(self.shared.hwnd(), accelerator);
 	}
 
 	/// Seconds since the user's last keyboard or mouse input in this session
@@ -511,6 +525,115 @@ impl Host {
 	/// (`SetThreadExecutionState` on the window's thread).
 	pub fn prevent_sleep(&mut self, keep: Option<KeepAwake>) {
 		system::prevent_sleep(keep);
+	}
+
+	/// Embeds a web view loading `url` (nothing while empty) at `rect` (view
+	/// points) over the app's surface; what it does arrives as
+	/// [`Event::WebView`](crate::Event::WebView) under the returned id.
+	///
+	/// Windows: a `WebView2` controller in a child window, created
+	/// asynchronously (calls meanwhile apply once it exists); without the
+	/// `WebView2` runtime, [`WebViewEvent::Failed`](crate::WebViewEvent::Failed)
+	/// follows.
+	pub fn create_webview(&mut self, url: &str, rect: Rect, _profile: Option<&str>) -> WebViewId {
+		self.shared.webviews.create(&self.shared, url, rect)
+	}
+
+	/// Answers at once that Windows does not drive pages yet
+	/// ([`WebCall`](crate::WebCall)).
+	pub fn webview_call(
+		&mut self,
+		_id: WebViewId,
+		_call: u64,
+		_op: crate::WebCall,
+	) -> Option<Result<crate::WebAnswer, String>> {
+		crate::webcall::unsupported()
+	}
+
+	/// Shows or hides web view `id`; hiding it gives focus back to the
+	/// window.
+	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
+		self.shared.webviews.set_visible(&self.shared, id, visible);
+	}
+
+	/// Loads `url` in web view `id`.
+	pub fn webview_navigate(&mut self, id: WebViewId, url: &str) {
+		self.shared.webviews.navigate(id, url);
+	}
+
+	/// Moves web view `id` through its history, reloads or stops it.
+	pub fn webview_go(&mut self, id: WebViewId, nav: WebNav) {
+		self.shared.webviews.go(id, nav);
+	}
+
+	/// Gives web view `id` keyboard focus (`true`), or hands it back to the
+	/// app's surface.
+	pub fn focus_webview(&mut self, id: WebViewId, focus: bool) {
+		self.shared.webviews.focus(&self.shared, id, focus);
+	}
+
+	/// Removes web view `id`.
+	pub fn destroy_webview(&mut self, id: WebViewId) {
+		self.shared.webviews.destroy(id);
+	}
+
+	/// Moves web view `id` to `rect` (view points) and, with `look`, gives
+	/// it in the same placement its container window's region (corner
+	/// radii, the clip and holes, aliased) and input (disabled while the
+	/// page takes none, so clicks and the wheel reach the app's window). An
+	/// HWND can be neither transformed nor translucent: such a page hides
+	/// ([`webview_transforms`](Self::webview_transforms),
+	/// [`webview_alpha`](Self::webview_alpha)).
+	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
+		self
+			.shared
+			.webviews
+			.update(id, rect, look, self.shared.scale.get());
+	}
+
+	/// Stacks the web views in `order`, back to front (`SetWindowPos`);
+	/// views it leaves out go behind.
+	pub fn order_webviews(&mut self, order: &[WebViewId]) {
+		self.shared.webviews.order(order);
+	}
+
+	/// Takes a still of web view `id`'s page (`CapturePreview`), delivered
+	/// as [`WebViewEvent::Snapshot`](crate::WebViewEvent::Snapshot).
+	pub fn webview_snapshot(&mut self, id: WebViewId) {
+		self.shared.webviews.snapshot(&self.shared, id);
+	}
+
+	/// Whether web views move in the same displayed frame as the app's
+	/// surface: no, child windows move when placed (apps show stills during
+	/// motion).
+	pub const fn webviews_in_step(&self) -> bool {
+		false
+	}
+
+	/// Whether a web view can show transformed: no (an HWND).
+	pub const fn webview_transforms(&self) -> bool {
+		false
+	}
+
+	/// Whether a web view can show translucent: no (an HWND).
+	pub const fn webview_alpha(&self) -> bool {
+		false
+	}
+
+	/// The time of the input message being handled (seconds on
+	/// [`now`](Self::now)'s clock): `GetMessageTime`, aged against the tick
+	/// count.
+	pub fn event_time(&self) -> Option<f64> {
+		// SAFETY: plain reads of this thread's message time and the tick
+		// count.
+		let (tick, message) = unsafe {
+			(
+				windows_sys::Win32::System::SystemInformation::GetTickCount(),
+				windows_sys::Win32::UI::WindowsAndMessaging::GetMessageTime(),
+			)
+		};
+		let age = tick.wrapping_sub(message as u32);
+		Some(self.now() - f64::from(age) / 1000.0)
 	}
 }
 

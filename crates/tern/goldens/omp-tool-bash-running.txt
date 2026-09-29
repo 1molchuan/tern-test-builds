@@ -1,0 +1,4 @@
+# Bash running: command in the head, live tail of output, age ticking, intent in working row.
+ready
+surface-play "goldens/fixtures/omp-tool-bash-running.jsonl" until 5
+shot omp-tool-bash-running

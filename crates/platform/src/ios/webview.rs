@@ -1,0 +1,793 @@
+//! Web views ([`crate::WebViewId`]): `WKWebView`s added as subviews of the
+//! app's `StencilView`, drawn above its `CAMetalLayer` at the rectangles the
+//! app gives (view points, top-left origin like UIKit's). As on macOS, each
+//! has a [`Watcher`] (navigation and UI delegate, and the key-value observer
+//! of `title`, `URL`, `estimatedProgress`, `canGoBack`, `canGoForward`),
+//! and the web view reports becoming and resigning first responder; all of
+//! it reaches the app as [`Event::WebView`]. A page asking for a new window
+//! opens nothing: the request is reported ([`WebViewEvent::NewWindow`]).
+
+use std::{
+	cell::{Cell, RefCell},
+	ffi::c_void,
+	ptr::NonNull,
+};
+
+use block2::RcBlock;
+use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier, MainThreadBound};
+use objc2::{
+	DefinedClass, MainThreadMarker, MainThreadOnly, define_class, extern_class, extern_protocol,
+	msg_send,
+	rc::{Allocated, Retained, Weak},
+	runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol},
+};
+use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
+use objc2_core_graphics::CGImage;
+use objc2_foundation::{NSError, NSString, NSURL};
+use objc2_quartz_core::{
+	CACornerMask, CALayer, CAShapeLayer, CATransaction, CATransform3D, CATransform3DIdentity,
+};
+
+use super::{
+	uikit::{self, UIResponder, UIView},
+	view::StencilView,
+};
+use crate::{
+	Event, Rect, WebNav, WebViewEvent, WebViewId, WebViewLook,
+	layers::{
+		even_corners, holes_mask, intersect, layer_transform, pixels, raster_scale, rounded, set_mask,
+		set_raster,
+	},
+};
+
+#[link(name = "WebKit", kind = "framework")]
+unsafe extern "C" {}
+
+/// The web view properties each [`Watcher`] observes.
+const OBSERVED: [&str; 5] = ["title", "URL", "estimatedProgress", "canGoBack", "canGoForward"];
+
+/// `NSURLErrorCancelled`: a navigation another one replaced, not a failure.
+const CANCELLED: isize = -999;
+
+/// `WebKitErrorPlugInWillHandleLoad`: a media document (video, audio) was
+/// handed to WebKit's player, which plays it; not a failure.
+const PLUGIN_HANDLES: isize = 204;
+
+/// `NSKeyValueObservingOptionNew`.
+const OBSERVE_NEW: usize = 1;
+
+extern_class!(
+	/// `WKWebView`.
+	#[unsafe(super(UIView, UIResponder, NSObject))]
+	#[thread_kind = MainThreadOnly]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct WKWebView;
+);
+
+extern_protocol!(
+	/// `WKNavigationDelegate`.
+	pub unsafe trait WKNavigationDelegate: NSObjectProtocol {}
+);
+
+extern_protocol!(
+	/// `WKUIDelegate`.
+	pub unsafe trait WKUIDelegate: NSObjectProtocol {}
+);
+
+/// Where a web view reports to.
+pub struct Target {
+	/// The id the app knows it by.
+	id:   WebViewId,
+	/// The app's view (its superview).
+	view: Weak<StencilView>,
+}
+
+impl Target {
+	/// Delivers `event` to the app, if its view is still there.
+	fn report(&self, event: WebViewEvent) {
+		if let Some(view) = self.view.load() {
+			view.dispatch(Event::WebView { id: self.id, event });
+		}
+	}
+}
+
+define_class!(
+	// SAFETY:
+	// - WKWebView may be subclassed; it is main-thread-only, declared below.
+	// - `WebView` does not implement `Drop`.
+	#[unsafe(super(WKWebView, UIView, UIResponder, NSObject))]
+	#[thread_kind = MainThreadOnly]
+	#[ivars = Target]
+	pub struct WebView;
+
+	// SAFETY: the method signatures match `UIResponder`'s.
+	impl WebView {
+		#[unsafe(method(becomeFirstResponder))]
+		fn become_first_responder(&self) -> bool {
+			// SAFETY: forwarding the same selector to WKWebView.
+			let became: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
+			if became {
+				self.ivars().report(WebViewEvent::Focus(true));
+			}
+			became
+		}
+
+		#[unsafe(method(resignFirstResponder))]
+		fn resign_first_responder(&self) -> bool {
+			// SAFETY: forwarding the same selector to WKWebView.
+			let resigned: bool = unsafe { msg_send![super(self), resignFirstResponder] };
+			if resigned {
+				self.ivars().report(WebViewEvent::Focus(false));
+			}
+			resigned
+		}
+	}
+);
+
+/// Instance variables of [`Watcher`].
+pub struct WatcherIvars {
+	/// Where it reports.
+	target: Target,
+	/// The observed web view, retained so the observations can always be
+	/// undone.
+	web:    Retained<WebView>,
+}
+
+define_class!(
+	// SAFETY:
+	// - NSObject has no subclassing requirements.
+	// - `Watcher` does not implement `Drop`; `close` unregisters it.
+	#[unsafe(super(NSObject))]
+	#[thread_kind = MainThreadOnly]
+	#[ivars = WatcherIvars]
+	struct Watcher;
+
+	// SAFETY: the method signature matches `NSKeyValueObserving`.
+	impl Watcher {
+		#[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+		fn observe_value(
+			&self,
+			key_path: Option<&NSString>,
+			_object: Option<&AnyObject>,
+			_change: Option<&AnyObject>,
+			_context: *mut c_void,
+		) {
+			if let Some(event) = key_path.and_then(|path| self.observed(&path.to_string())) {
+				self.ivars().target.report(event);
+			}
+		}
+	}
+
+	// SAFETY: `NSObjectProtocol` has no safety requirements.
+	unsafe impl NSObjectProtocol for Watcher {}
+
+	// SAFETY: the method signatures match `WKNavigationDelegate`.
+	unsafe impl WKNavigationDelegate for Watcher {
+		#[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+		fn did_fail_provisional(&self, web: &AnyObject, _navigation: Option<&AnyObject>, error: &NSError) {
+			self.failed(web, error);
+		}
+
+		#[unsafe(method(webView:didFailNavigation:withError:))]
+		fn did_fail(&self, web: &AnyObject, _navigation: Option<&AnyObject>, error: &NSError) {
+			self.failed(web, error);
+		}
+	}
+
+	// SAFETY: the method signatures match `WKUIDelegate`.
+	unsafe impl WKUIDelegate for Watcher {
+		#[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+		fn create_web_view(
+			&self,
+			_web: &AnyObject,
+			_configuration: &AnyObject,
+			action: &AnyObject,
+			_features: &AnyObject,
+		) -> Option<Retained<AnyObject>> {
+			// SAFETY: WebKit hands a navigation action whose `request` has an
+			// optional `URL`.
+			let url: Option<Retained<NSURL>> = unsafe {
+				let request: Retained<AnyObject> = msg_send![action, request];
+				msg_send![&*request, URL]
+			};
+			if let Some(url) = url.and_then(|url| url.absoluteString()) {
+				self.ivars().target.report(WebViewEvent::NewWindow(url.to_string()));
+			}
+			None
+		}
+	}
+);
+
+impl Watcher {
+	/// A watcher reporting `web`'s changes to `target`, installed as its
+	/// delegates and observer.
+	fn install(mtm: MainThreadMarker, web: &Retained<WebView>, target: Target) -> Retained<Self> {
+		let this = Self::alloc(mtm).set_ivars(WatcherIvars { target, web: web.clone() });
+		// SAFETY: plain NSObject `init` on a freshly allocated instance.
+		let this: Retained<Self> = unsafe { msg_send![super(this), init] };
+		// SAFETY: WebKit holds its delegates weakly; the entry keeps the
+		// watcher, and `close` clears them before it goes. KVO on the retained
+		// web view with a null context; `close` undoes it.
+		unsafe {
+			let _: () = msg_send![&**web, setNavigationDelegate: &*this];
+			let _: () = msg_send![&**web, setUIDelegate: &*this];
+			for path in OBSERVED {
+				let _: () = msg_send![
+					&**web,
+					addObserver: &*this,
+					forKeyPath: &*NSString::from_str(path),
+					options: OBSERVE_NEW,
+					context: std::ptr::null_mut::<c_void>()
+				];
+			}
+		}
+		this
+	}
+
+	/// The event reporting property `path`'s new value, if it is observed.
+	fn observed(&self, path: &str) -> Option<WebViewEvent> {
+		let web: &AnyObject = &self.ivars().web;
+		// SAFETY: plain property reads with their documented types.
+		unsafe {
+			Some(match path {
+				"title" => {
+					let title: Option<Retained<NSString>> = msg_send![web, title];
+					WebViewEvent::Title(title.map(|t| t.to_string()).unwrap_or_default())
+				},
+				"URL" => {
+					let url: Option<Retained<NSURL>> = msg_send![web, URL];
+					WebViewEvent::Url(
+						url.and_then(|url| url.absoluteString())
+							.map(|url| url.to_string())
+							.unwrap_or_default(),
+					)
+				},
+				"estimatedProgress" => WebViewEvent::Progress(msg_send![web, estimatedProgress]),
+				"canGoBack" | "canGoForward" => WebViewEvent::History {
+					back:    msg_send![web, canGoBack],
+					forward: msg_send![web, canGoForward],
+				},
+				_ => return None,
+			})
+		}
+	}
+
+	/// Reports a failed navigation (not one another replaced).
+	fn failed(&self, web: &AnyObject, error: &NSError) {
+		let plugin = error.code() == PLUGIN_HANDLES && error.domain().to_string() == "WebKitErrorDomain";
+		if plugin {
+			// A local video or audio file went to WebKit's player, which
+			// sizes itself once: our page's player fits the view instead.
+			// The file's load already gave the page's process read access
+			// to it; the page names the file as its base URL.
+			// SAFETY: `URL`, `isFileURL` and `absoluteString` take nothing;
+			// `loadHTMLString:baseURL:` a string and a URL, returning a
+			// navigation token, unused.
+			unsafe {
+				let url: Option<Retained<NSURL>> = msg_send![web, URL];
+				if let Some(url) = url.filter(|u| u.isFileURL())
+					&& let Some(page) = url.absoluteString().and_then(|s| crate::webview::media_page(&s.to_string()))
+				{
+					let page = NSString::from_str(&page);
+					let _: Option<Retained<AnyObject>> = msg_send![web, loadHTMLString: &*page, baseURL: &*url];
+				}
+			}
+		}
+		if error.code() != CANCELLED && !plugin {
+			let message = error.localizedDescription().to_string();
+			self.ivars().target.report(WebViewEvent::Failed(message));
+		}
+	}
+
+	/// Unregisters the observations and delegates.
+	fn close(&self) {
+		let web: &AnyObject = &self.ivars().web;
+		// SAFETY: registered in `install` with this observer and these paths;
+		// both are alive here. Clearing delegates on the main thread.
+		unsafe {
+			for path in OBSERVED {
+				let _: () =
+					msg_send![web, removeObserver: self, forKeyPath: &*NSString::from_str(path)];
+			}
+			let _: () = msg_send![web, setNavigationDelegate: std::ptr::null::<AnyObject>()];
+			let _: () = msg_send![web, setUIDelegate: std::ptr::null::<AnyObject>()];
+		}
+	}
+}
+
+impl WebView {
+	/// A web view in `view` at `rect` reporting as `id`, with its watcher;
+	/// loads `url` (nothing while empty).
+	fn open(
+		view: &StencilView,
+		id: WebViewId,
+		url: &str,
+		rect: Rect,
+	) -> (Retained<Self>, Retained<Watcher>) {
+		let mtm = view.mtm();
+		let class = AnyClass::get(c"WKWebViewConfiguration").expect("WebKit defines configurations");
+		// SAFETY: `new` makes a default configuration;
+		// `initWithFrame:configuration:` is WKWebView's designated initializer.
+		let web: Retained<Self> = unsafe {
+			let configuration: Retained<AnyObject> = msg_send![class, new];
+			let this = Self::alloc(mtm).set_ivars(Target { id, view: Weak::from(view) });
+			msg_send![super(this), initWithFrame: frame(rect), configuration: &*configuration]
+		};
+		let watcher = Watcher::install(mtm, &web, Target { id, view: Weak::from(view) });
+		web.load(url);
+		(web, watcher)
+	}
+
+	/// Loads `url` (nothing while empty); an address `NSURL` refuses is
+	/// reported as a failure.
+	fn load(&self, url: &str) {
+		if url.is_empty() {
+			return;
+		}
+		let Some(address) = NSURL::URLWithString(&NSString::from_str(url)) else {
+			self
+				.ivars()
+				.report(WebViewEvent::Failed(format!("Not a web address: {url}")));
+			return;
+		};
+		if address.isFileURL() {
+			// WebKit loads local files only through `loadFileURL:`, with
+			// read access granted to that one file. Video and audio then
+			// move to a page of ours (`Watcher::failed`).
+			// SAFETY: `loadFileURL:allowingReadAccessToURL:` takes two file
+			// URLs and returns a navigation token, unused.
+			unsafe {
+				let _: Option<Retained<AnyObject>> =
+					msg_send![self, loadFileURL: &*address, allowingReadAccessToURL: &*address];
+			}
+			return;
+		}
+		let class = AnyClass::get(c"NSURLRequest").expect("Foundation defines NSURLRequest");
+		// SAFETY: `requestWithURL:` takes a URL; `loadRequest:` a request and
+		// returns a navigation token, unused.
+		unsafe {
+			let request: Retained<AnyObject> = msg_send![class, requestWithURL: &*address];
+			let _: Option<Retained<AnyObject>> = msg_send![self, loadRequest: &*request];
+		}
+	}
+
+	/// Shows or hides the page's scrollbars, keeping its layout: the script
+	/// runs now in an isolated world and, while hidden, again at the start
+	/// of every document it loads.
+	fn show_scrollbars(&self, shown: bool) {
+		let source = NSString::from_str(crate::webview::scrollbars_script(shown));
+		let name = NSString::from_str(crate::webview::SCRIPT_WORLD);
+		let (Some(worlds), Some(scripts)) =
+			(AnyClass::get(c"WKContentWorld"), AnyClass::get(c"WKUserScript"))
+		else {
+			return;
+		};
+		let no_handler: Option<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>> = None;
+		let no_frame: Option<&AnyObject> = None;
+		// SAFETY: WebKit's documented selectors with their argument types
+		// (`WKUserScriptInjectionTimeAtDocumentStart` is 0); the user content
+		// controller only holds this script of ours.
+		unsafe {
+			let world: Retained<AnyObject> = msg_send![worlds, worldWithName: &*name];
+			let configuration: Retained<AnyObject> = msg_send![self, configuration];
+			let content: Retained<AnyObject> = msg_send![&*configuration, userContentController];
+			let _: () = msg_send![&*content, removeAllUserScripts];
+			if !shown {
+				let alloc: Allocated<AnyObject> = msg_send![scripts, alloc];
+				let script: Retained<AnyObject> = msg_send![
+					alloc,
+					initWithSource: &*source,
+					injectionTime: 0_isize,
+					forMainFrameOnly: true,
+					inContentWorld: &*world
+				];
+				let _: () = msg_send![&*content, addUserScript: &*script];
+			}
+			let _: () = msg_send![
+				self,
+				evaluateJavaScript: &*source,
+				inFrame: no_frame,
+				inContentWorld: &*world,
+				completionHandler: no_handler
+			];
+		}
+	}
+
+	/// Gives it keyboard focus, or hands focus back to the app's view.
+	fn focus(&self, on: bool) {
+		// SAFETY: `isFirstResponder`, `becomeFirstResponder` and
+		// `resignFirstResponder` take nothing and return a BOOL.
+		unsafe {
+			if on {
+				let _: bool = msg_send![self, becomeFirstResponder];
+			} else {
+				let first: bool = msg_send![self, isFirstResponder];
+				if first && let Some(view) = self.ivars().view.load() {
+					let _: bool = msg_send![&*view, becomeFirstResponder];
+				}
+			}
+		}
+	}
+}
+
+/// `rect` in the view's coordinates.
+fn frame(rect: Rect) -> CGRect {
+	uikit::rect(rect.x, rect.y, rect.width.max(0.0), rect.height.max(0.0))
+}
+
+/// A plain `UIView` at `rect`.
+fn plain_view(mtm: MainThreadMarker, rect: CGRect) -> Retained<UIView> {
+	// SAFETY: `initWithFrame:` is UIView's designated initializer.
+	unsafe { msg_send![UIView::alloc(mtm), initWithFrame: rect] }
+}
+
+/// `view`'s backing layer.
+fn layer_of(view: &UIView) -> Retained<CALayer> {
+	// SAFETY: every UIView has a layer.
+	unsafe { msg_send![view, layer] }
+}
+
+/// One embedded web view.
+struct Entry {
+	/// The container: shows the part of the page its clip leaves (view
+	/// axes), with its opacity and holes; takes no touches while the page
+	/// takes none (they reach the app's view under it).
+	frame:   Retained<UIView>,
+	/// The page's box in `frame`, anchored at its top-left: offset for a
+	/// plain page, carrying the layer transform of a transformed one.
+	tilt:    Retained<UIView>,
+	/// The web view, filling `tilt`.
+	web:     Retained<WebView>,
+	/// Its delegates and observer.
+	watcher: Retained<Watcher>,
+	/// Where the page shows (view points; the bounding box of a
+	/// transformed page).
+	rect:    Cell<Rect>,
+	/// How it shows.
+	look:    RefCell<WebViewLook>,
+	/// `frame`'s layer mask while holes cut it.
+	holes:   RefCell<Option<Retained<CAShapeLayer>>>,
+	/// `tilt`'s layer mask while its corners are uneven.
+	corners: RefCell<Option<Retained<CAShapeLayer>>>,
+	/// The page shows its scrollbars (as last applied).
+	bars:    Cell<bool>,
+	/// The scale its page is rasterized at while shrunk or transformed (as
+	/// last applied; `None`: live tiles).
+	raster:  Cell<Option<f64>>,
+}
+
+impl Entry {
+	/// Places the container at the part of the page that shows and the page
+	/// inside it (moving an unclipped plain page moves the container only).
+	///
+	/// A page keeps its layout size: a scaled one is its own box under a
+	/// scale (UIKit maps touches through it), a transformed one under the
+	/// layer transform. A page zoom would clamp text to `WebKit`'s minimum
+	/// logical font size and reflow it.
+	fn arrange(&self) {
+		let rect = self.rect.get();
+		let shown = self.shown();
+		uikit::set_frame(&self.frame, frame(shown));
+		let look = self.look.borrow();
+		let zoomed = (look.zoom - 1.0).abs() > 1e-6;
+		let page = (look.size.width, look.size.height);
+		let (size, at, transform) = match &look.transform {
+			None => {
+				let at = CGPoint::new(rect.x - shown.x, rect.y - shown.y);
+				if zoomed {
+					(page, at, Some(CATransform3D::new_scale(look.zoom, look.zoom, 1.0)))
+				} else {
+					((rect.width, rect.height), at, None)
+				}
+			},
+			Some(m) => (page, CGPoint::new(0.0, 0.0), Some(layer_transform(m, shown))),
+		};
+		// Transformed, the page is one rasterized surface ([`set_raster`])
+		// at the scale of its bounding box's larger axis (no tile seams
+		// under the tilt). A flat one keeps WebKit's live tiles: nothing to
+		// seam, and an interactive page is not re-rasterized on every repaint.
+		let shrunk = look
+			.transform
+			.is_some()
+			.then(|| (rect.width / page.0.max(1.0)).max(rect.height / page.1.max(1.0)));
+		drop(look);
+		let web = layer_of(&self.web);
+		let raster = shrunk.map(|scale| raster_scale(scale, web.contentsScale()));
+		if raster.is_some() || self.raster.get().is_some() {
+			self.raster.set(raster);
+			set_raster(&web, raster);
+		}
+		let layer = layer_of(&self.tilt);
+		// SAFETY: an immutable Core Animation constant.
+		let transform = transform.unwrap_or(unsafe { CATransform3DIdentity });
+		layer.setAnchorPoint(CGPoint::new(0.0, 0.0));
+		layer.setTransform(transform);
+		layer.setBounds(CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(size.0, size.1)));
+		layer.setPosition(at);
+		let page = uikit::rect(0.0, 0.0, size.0.max(0.0), size.1.max(0.0));
+		uikit::set_frame(&self.web, page);
+		self.cut_holes();
+	}
+
+	/// The part of the page's rectangle its clip leaves.
+	fn shown(&self) -> Rect {
+		let rect = self.rect.get();
+		self
+			.look
+			.borrow()
+			.clip
+			.map_or(rect, |clip| intersect(rect, clip))
+	}
+
+	/// Applies the look: opacity, touch input, corners and holes.
+	fn restyle(&self) {
+		let look = self.look.borrow();
+		// A transformed page's views keep their untransformed frames, which
+		// UIKit hit-tests: touches go to the document, which hit-tests the
+		// element as drawn.
+		let touches = look.interactive && look.transform.is_none();
+		// SAFETY: `setAlpha:` takes a CGFloat, `setUserInteractionEnabled:`
+		// a BOOL.
+		unsafe {
+			let _: () = msg_send![&*self.frame, setAlpha: look.alpha.clamp(0.0, 1.0)];
+			let _: () = msg_send![&*self.frame, setUserInteractionEnabled: touches];
+		}
+		// The corners are in the page's own box, the web view's.
+		let radius = look.radius;
+		let even = even_corners(radius);
+		let web = layer_of(&self.web);
+		let (corner, corners) = even.unwrap_or((0.0, 0));
+		web.setCornerRadius(corner);
+		web.setMaskedCorners(CACornerMask(corners));
+		web.setMasksToBounds(corner > 0.0);
+		if look.scrollbars != self.bars.get() {
+			self.bars.set(look.scrollbars);
+			self.web.show_scrollbars(look.scrollbars);
+		}
+		let uneven = even.is_none().then_some(radius);
+		drop(look);
+		let tilt = layer_of(&self.tilt);
+		let size = tilt.bounds().size;
+		let path = uneven.map(|radius| {
+			rounded(Rect { x: 0.0, y: 0.0, width: size.width, height: size.height }, radius)
+		});
+		set_mask(&tilt, &self.corners, path.as_deref().map(|p| &**p));
+		self.cut_holes();
+	}
+
+	/// Masks the container so the holes show what the app draws there, or
+	/// removes the mask without holes.
+	fn cut_holes(&self) {
+		let layer = layer_of(&self.frame);
+		let look = self.look.borrow();
+		if look.holes.is_empty() {
+			set_mask(&layer, &self.holes, None);
+		} else {
+			set_mask(&layer, &self.holes, Some(&holes_mask(self.shown(), &look.holes)));
+		}
+	}
+
+	/// Hands focus back, stops observing and loading, and leaves the view.
+	fn close(&self) {
+		self.web.focus(false);
+		self.watcher.close();
+		// SAFETY: `stopLoading` and `removeFromSuperview` take nothing.
+		unsafe {
+			let _: () = msg_send![&*self.web, stopLoading];
+			let _: () = msg_send![&*self.frame, removeFromSuperview];
+		}
+	}
+}
+
+/// A view's web views.
+pub struct WebViews(Vec<Entry>);
+
+impl WebViews {
+	/// None yet.
+	pub const fn new() -> Self {
+		Self(Vec::new())
+	}
+
+	/// Web view `id`'s entry, while it exists.
+	fn entry(&self, id: WebViewId) -> Option<&Entry> {
+		self.0.iter().find(|e| e.web.ivars().id == id)
+	}
+
+	/// Web view `id`, while it exists.
+	fn get(&self, id: WebViewId) -> Option<&WebView> {
+		self.entry(id).map(|e| &*e.web)
+	}
+
+	/// Embeds a web view loading `url` at `rect` in `view`, in front of the
+	/// others.
+	pub fn create(&mut self, view: &StencilView, url: &str, rect: Rect) -> WebViewId {
+		let id = WebViewId::next();
+		let mtm = view.mtm();
+		let container = plain_view(mtm, frame(rect));
+		let tilt = plain_view(mtm, frame(rect));
+		let (web, watcher) = WebView::open(view, id, url, rect);
+		// SAFETY: `setClipsToBounds:` takes a BOOL, `addSubview:` a view.
+		unsafe {
+			let _: () = msg_send![&*container, setClipsToBounds: true];
+			let _: () = msg_send![&*tilt, addSubview: &*web];
+			let _: () = msg_send![&*container, addSubview: &*tilt];
+			let _: () = msg_send![view, addSubview: &*container];
+		}
+		let entry = Entry {
+			frame: container,
+			tilt,
+			web,
+			watcher,
+			rect: Cell::new(rect),
+			look: RefCell::new(WebViewLook::default()),
+			holes: RefCell::new(None),
+			corners: RefCell::new(None),
+			bars: Cell::new(true),
+			raster: Cell::new(None),
+		};
+		entry.arrange();
+		self.0.push(entry);
+		id
+	}
+
+	/// Moves web view `id` to `rect` and, with `look`, restyles it. Both go
+	/// into one arrangement: the page never lays out at the new rectangle
+	/// under the look it is leaving (a pop's card rect at zoom 1).
+	pub fn update(&self, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
+		let Some(entry) = self.entry(id) else {
+			return;
+		};
+		let mut placed = entry.rect.replace(rect) != rect;
+		if let Some(look) = look {
+			let mut old = entry.look.borrow_mut();
+			placed |= old.clip != look.clip
+				|| old.size != look.size
+				|| old.transform != look.transform
+				|| old.zoom != look.zoom;
+			old.clone_from(look);
+		} else if !placed {
+			return;
+		}
+		CATransaction::begin();
+		CATransaction::setDisableActions(true);
+		if placed {
+			entry.arrange();
+		}
+		if look.is_some() {
+			entry.restyle();
+		}
+		CATransaction::commit();
+	}
+
+	/// Stacks the web views in `order` (back to front) in front of the ones
+	/// it leaves out. `bringSubviewToFront:` keeps each in its window.
+	pub fn order(&self, view: &StencilView, order: &[WebViewId]) {
+		for id in order {
+			if let Some(entry) = self.entry(*id) {
+				// SAFETY: `bringSubviewToFront:` takes one of the view's subviews.
+				let _: () = unsafe { msg_send![view, bringSubviewToFront: &*entry.frame] };
+			}
+		}
+	}
+
+	/// Shows or hides web view `id` (a hidden one gives up focus).
+	pub fn set_visible(&self, id: WebViewId, visible: bool) {
+		if let Some(entry) = self.entry(id) {
+			if !visible {
+				entry.web.focus(false);
+			}
+			// SAFETY: `setHidden:` takes a BOOL.
+			let _: () = unsafe { msg_send![&*entry.frame, setHidden: !visible] };
+		}
+	}
+
+	/// Takes a still of web view `id`'s page as it shows now
+	/// (`takeSnapshotWithConfiguration:`); a worker copies the pixels and
+	/// the app receives [`WebViewEvent::Snapshot`] on the main thread.
+	pub fn snapshot(&self, id: WebViewId) {
+		let Some(web) = self.get(id) else {
+			return;
+		};
+		let mtm = web.mtm();
+		let class = AnyClass::get(c"WKSnapshotConfiguration").expect("WebKit defines it");
+		// SAFETY: `new` makes a default configuration; `setAfterScreenUpdates:`
+		// takes a BOOL (the page as it shows, without waiting for a paint).
+		let configuration: Retained<AnyObject> = unsafe {
+			let configuration: Retained<AnyObject> = msg_send![class, new];
+			let _: () = msg_send![&*configuration, setAfterScreenUpdates: false];
+			configuration
+		};
+		let target = Cell::new(Some(MainThreadBound::new(web.ivars().view.clone(), mtm)));
+		let done = RcBlock::new(move |image: *mut AnyObject, _error: *mut NSError| {
+			let Some(target) = target.take() else {
+				return;
+			};
+			if image.is_null() {
+				return;
+			}
+			// SAFETY: WebKit hands a live `UIImage`; `CGImage` returns its
+			// backing image unretained, retained here.
+			let cg: Option<CFRetained<CGImage>> = unsafe {
+				let cg: *mut CGImage = msg_send![&*image, CGImage];
+				NonNull::new(cg).map(|cg| CFRetained::retain(cg))
+			};
+			let Some(cg) = cg else {
+				return;
+			};
+			DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
+				DispatchQoS::UserInitiated,
+			))
+			.exec_async(move || {
+				let Some(still) = pixels(&cg) else {
+					return;
+				};
+				DispatchQueue::main().exec_async(move || {
+					// SAFETY: this closure runs on the main queue.
+					let mtm = unsafe { MainThreadMarker::new_unchecked() };
+					if let Some(view) = target.into_inner(mtm).load() {
+						view.dispatch(Event::WebView { id, event: WebViewEvent::Snapshot(still) });
+					}
+				});
+			});
+		});
+		// SAFETY: the configuration is a `WKSnapshotConfiguration`; WebKit
+		// copies the block and calls it on the main thread.
+		let _: () = unsafe {
+			msg_send![web, takeSnapshotWithConfiguration: &*configuration, completionHandler: &*done]
+		};
+	}
+
+	/// Loads `url` in web view `id`.
+	pub fn navigate(&self, id: WebViewId, url: &str) {
+		if let Some(web) = self.get(id) {
+			web.load(url);
+		}
+	}
+
+	/// Moves web view `id` through its history, reloads or stops it.
+	pub fn go(&self, id: WebViewId, nav: WebNav) {
+		let Some(web) = self.get(id) else {
+			return;
+		};
+		// SAFETY: history and loading calls taking nothing; the navigation
+		// tokens are unused.
+		unsafe {
+			match nav {
+				WebNav::Back => {
+					let _: Option<Retained<AnyObject>> = msg_send![web, goBack];
+				},
+				WebNav::Forward => {
+					let _: Option<Retained<AnyObject>> = msg_send![web, goForward];
+				},
+				WebNav::Reload => {
+					let _: Option<Retained<AnyObject>> = msg_send![web, reload];
+				},
+				WebNav::Stop => {
+					let _: () = msg_send![web, stopLoading];
+				},
+			}
+		}
+	}
+
+	/// Gives web view `id` keyboard focus, or hands it back to the app.
+	pub fn focus(&self, id: WebViewId, on: bool) {
+		if let Some(web) = self.get(id) {
+			web.focus(on);
+		}
+	}
+
+	/// Removes web view `id`.
+	pub fn destroy(&mut self, id: WebViewId) {
+		if let Some(at) = self.0.iter().position(|e| e.web.ivars().id == id) {
+			self.0.swap_remove(at).close();
+		}
+	}
+}
+
+impl Drop for WebViews {
+	fn drop(&mut self) {
+		for entry in self.0.drain(..) {
+			entry.close();
+		}
+	}
+}

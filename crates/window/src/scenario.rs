@@ -2,7 +2,7 @@
 //! reference harness (`tools/ref/scenario.ts`).
 //!
 //! One command per line, `#` starts a comment, double-quoted strings may
-//! contain spaces and `\"` / `\\` escapes. The grammar, argument rules and
+//! contain spaces and `\"` / `\\` / `\n` (newline) / `\t` (tab) escapes. The grammar, argument rules and
 //! error messages mirror the harness so a script fails the same way on both
 //! sides.
 //!
@@ -32,6 +32,11 @@
 //!     document turns it into a navigation swipe when nothing scrolls;
 //!     `discrete` (also `swipe up|down [X Y] discrete`) sends one three-finger
 //!     `swipeWithEvent:` instead.
+//!   - `swipe up|down [X Y] [to P] [hold]`: three fingers moving together on
+//!     the trackpad (`FingerSwipe` `Began`, `Changed` steps, `Ended`) over `(X,
+//!     Y)` or the current pointer, travelling `P` (default 1) of `stencil_ui`'s
+//!     `SWIPE_DISTANCE`, so the document's swipe reaches progress `P`; `hold`
+//!     keeps the fingers down (no `Ended`) for a shot of the held gesture.
 //!   - `force-click X Y | force-click SELECTOR`: move there, press, Force Touch
 //!     pressure stage 1, stage 2 (pressure .5), stage 1, release.
 //!   - `touch down|up ID X Y`, `touch move ID X Y [steps N]`, `touch cancel
@@ -41,8 +46,18 @@
 //!     up 1 X Y`.
 //! - `click` / `dblclick` options: `right` (secondary button) and held
 //!   modifiers (`ctrl`, `meta`, `alt`, `shift`) after the target.
+//! - `motion-at <ms>`: stops the document timeline like `freeze-anims` and puts
+//!   every running animation (CSS transitions and animations, WAAPI animations,
+//!   a playing screen effect) `ms` into its own run
+//!   ([`Document::seek_animations`](stencil_ui::Document::seek_animations)), so
+//!   the next `shot` shows that frame of each motion under way. Stopped time
+//!   fires no timers, so an app's end-of-motion timer never runs; put a
+//!   `freeze-anims` before the trigger when waiting for something (a shell's
+//!   prompt) in between would otherwise let the motion finish first.
 //! - `appearance light|dark`: the system appearance every document follows
 //!   ([`Doc::appearance`](crate::Doc::appearance)).
+//! - `reduce-motion on|off`: the system Reduce Motion setting every document
+//!   follows (animations and transitions jump to their end).
 //! - `target <name>`: later input and inspection commands go to another of the
 //!   app's documents (Reel's `popup`); `main` is the first.
 //! - `menu <id>`: choose the enabled menu action `id` of the target document
@@ -55,13 +70,15 @@
 //!   `set-scroll-offset X,Y`, `set-value TEXT`, `replace-selected-text TEXT`
 //!   and `set-text-selection ANCHOR,FOCUS` (character indices in the field's
 //!   value) take a value, the others none.
-//! - `drop TARGET [file PATH]... [text "T"] [url U]... [copy|move|link]`: a
-//!   system drag from another app carrying those files, text and URLs enters
-//!   the window at `TARGET` (`X Y`, or the centre of the first element matching
-//!   a one-token selector), moves over it and drops; the word at the end limits
-//!   the source to that operation (default: any). The drop operation the
-//!   document chose is the result; a target that rejects the drag gets no
-//!   `Drop` (the drag leaves) and the command fails.
+//! - `drop TARGET [file PATH]... [text "T"] [url U]... [copy|move|link]
+//!   [hold]`: a system drag from another app carrying those files, text and
+//!   URLs enters the window at `TARGET` (`X Y`, or the centre of the first
+//!   element matching a one-token selector), moves over it and drops; the
+//!   operation word limits the source to that operation (default: any). The
+//!   drop operation the document chose is the result; a target that rejects
+//!   the drag gets no `Drop` (the drag leaves) and the command fails. `hold`
+//!   keeps the drag hovering there instead of dropping, so a shot shows the
+//!   target's drag-over highlight; the next `drop` moves it on.
 //! - `drag-end [copy|move|link|none]`: the system ends the target document's
 //!   drag out of the window
 //!   ([`Document::start_drag`](stencil_ui::Document::start_drag)) with that
@@ -88,6 +105,16 @@
 //!     ([`System::share`](crate::System::share)) closes having shared through
 //!     `SERVICE` (default `cancel`: nothing shared); fails when none is shown.
 //!     Headless only: a live window's share UI is native.
+//! - `webview SELECTOR title "T" | url "U" | loading P | failed "MESSAGE" |
+//!   history BACK FORWARD | focus on|off | new-window "U"`: what the web view
+//!   of the first element matching `SELECTOR` (one token: quote selectors with
+//!   spaces) reports, as a page would
+//!   ([`Ui::web_event`](stencil_ui::Ui::web_event)): its title, the address it
+//!   shows, load progress `0..=1` (`1`: done), a failure, whether history goes
+//!   back and forward (`true`/`false`), keyboard focus, a new window it asks
+//!   for. Fails when no match has a web view
+//!   ([`Document::embed_web`](stencil_ui::Document::embed_web)). Headless there
+//!   are no pages, so this is how scripts show one.
 //! - `spelling [WORD[=GUESS,…]…]`: the target document's text fields are
 //!   spell-checked against a deterministic dictionary in which exactly the
 //!   `WORD`s are misspelled (case-insensitively; `GUESS`es are the replacement
@@ -102,6 +129,7 @@ use stencil_platform::{
 	Accelerator, DragData, DropOp, Modifiers, PowerEvent, ScrollPhase, SwipeDirection,
 	accesskit::Action,
 };
+use stencil_ui::WebEvent;
 
 /// A point in viewport CSS px.
 pub type Point = [f32; 2];
@@ -311,6 +339,19 @@ pub enum Op {
 		/// A discrete three-finger swipe instead of a scroll gesture.
 		discrete:  bool,
 	},
+	/// `swipe up|down [X Y] [to P] [hold]`: three fingers moving together
+	/// on the trackpad `direction`, over `(X, Y)` or the current pointer,
+	/// until the swipe's progress reaches `to`; `hold` leaves them down.
+	FingerSwipe {
+		/// The way the fingers move.
+		direction: SwipeDirection,
+		/// Where; `None`: the current pointer.
+		at:        Option<Point>,
+		/// Travel as swipe progress, `0 < to ≤ 1`.
+		to:        f32,
+		/// The fingers stay down.
+		hold:      bool,
+	},
 	/// `force-click X Y | force-click <selector>`: move there, press, Force
 	/// Touch pressure stage 1, stage 2, back to stage 1, release, one frame
 	/// apart.
@@ -325,9 +366,10 @@ pub enum Op {
 	},
 	/// `key <combo>` (`Meta+k`, `Escape`, `[`).
 	Key(String),
-	/// `keydown <combo>`: key down only.
+	/// `keydown <combo>`: key down only (`keydown Alt`: a modifier key
+	/// alone, as `flagsChanged:` reports it).
 	KeyDown(String),
-	/// `keyup <combo>`: key up only.
+	/// `keyup <combo>`: key up only (`keyup Alt` releases the modifier).
 	KeyUp(String),
 	/// `type "<text>"` into the focused element.
 	Type(String),
@@ -339,8 +381,13 @@ pub enum Op {
 	WindowFocus(bool),
 	/// `appearance light|dark`: the system appearance (`true`: dark).
 	Appearance(bool),
+	/// `reduce-motion on|off`: the system Reduce Motion setting.
+	ReduceMotion(bool),
 	/// `freeze-anims`: stop the document timeline.
 	FreezeAnims,
+	/// `motion-at <ms>`: stop the document timeline and put every running
+	/// animation `ms` into its run.
+	MotionAt(f64),
 	/// `shot <name>`: capture `<name>.png` + `<name>.layout.json`.
 	Shot(String),
 	/// `target <name>`: send later commands to the named document.
@@ -359,8 +406,8 @@ pub enum Op {
 		/// The action's value.
 		data:     A11yData,
 	},
-	/// `drop TARGET [file PATH]... [text "T"] [url U]... [copy|move|link]`: a
-	/// system drag entering, moving over and dropping on `target`.
+	/// `drop TARGET [file PATH]... [text "T"] [url U]... [copy|move|link]
+	/// [hold]`: a system drag entering, moving over and dropping on `target`.
 	Drop {
 		/// Where.
 		target: ClickTarget,
@@ -368,10 +415,21 @@ pub enum Op {
 		data:   DragData,
 		/// The only operation the source allows; `None`: any.
 		op:     Option<DropOp>,
+		/// Stay over `target` without dropping.
+		hold:   bool,
 	},
 	/// `drag-end [copy|move|link|none]`: the system ends the drag out of the
 	/// window with the operation the target performed.
 	DragEnd(Option<DropOp>),
+	/// `webview SELECTOR title|url|failed|new-window "TEXT" | loading P |
+	/// history BACK FORWARD | focus on|off`: the web view of the first
+	/// matching element reports `event`.
+	WebView {
+		/// The element (one of whose matches has a web view).
+		selector: String,
+		/// What its page reports.
+		event:    WebEvent,
+	},
 	/// `dialog [ID] open PATH... | save PATH | cancel | button N
 	/// [checked|unchecked]`: answers a pending dialog.
 	Dialog {
@@ -423,7 +481,7 @@ impl Op {
 			Self::Pinch { .. } => "pinch",
 			Self::Rotate { .. } => "rotate",
 			Self::SmartMagnify(_) => "smart-magnify",
-			Self::Swipe { .. } => "swipe",
+			Self::Swipe { .. } | Self::FingerSwipe { .. } => "swipe",
 			Self::ForceClick(_) => "force-click",
 			Self::Touch { .. } => "touch",
 			Self::Key(_) => "key",
@@ -434,7 +492,9 @@ impl Op {
 			Self::Commit(_) => "commit",
 			Self::WindowFocus(_) => "window-focus",
 			Self::Appearance(_) => "appearance",
+			Self::ReduceMotion(_) => "reduce-motion",
 			Self::FreezeAnims => "freeze-anims",
+			Self::MotionAt(_) => "motion-at",
 			Self::Shot(_) => "shot",
 			Self::Target(_) => "target",
 			Self::Menu(_) => "menu",
@@ -442,6 +502,7 @@ impl Op {
 			Self::A11y { .. } => "a11y",
 			Self::Drop { .. } => "drop",
 			Self::DragEnd(_) => "drag-end",
+			Self::WebView { .. } => "webview",
 			Self::Dialog { .. } => "dialog",
 			Self::NotificationClick { .. } => "notification-click",
 			Self::GlobalShortcut(_) => "global-shortcut",
@@ -469,6 +530,7 @@ impl Op {
 				| Self::Rotate { .. }
 				| Self::SmartMagnify(_)
 				| Self::Swipe { .. }
+				| Self::FingerSwipe { .. }
 				| Self::ForceClick(_)
 				| Self::Touch { .. }
 				| Self::Key(_)
@@ -580,9 +642,18 @@ impl Op {
 				"dark" => Self::Appearance(true),
 				v => return Err(format!("appearance: expected light|dark, got {v:?}")),
 			},
+			"reduce-motion" => Self::ReduceMotion(a.on_off()?),
 			"freeze-anims" => {
 				a.arity(0)?;
 				Self::FreezeAnims
+			},
+			"motion-at" => {
+				a.arity(1)?;
+				let ms = a.num(0, "ms")?;
+				if ms < 0.0 {
+					return Err("motion-at: ms must not be negative".to_owned());
+				}
+				Self::MotionAt(ms)
 			},
 			"shot" => {
 				let name = a.text()?;
@@ -617,6 +688,7 @@ impl Op {
 					));
 				},
 			},
+			"webview" => parse_webview(a)?,
 			"dialog" => parse_dialog(a)?,
 			"notification-click" => match a.args {
 				[id] => Self::NotificationClick { id: id.text.clone(), action: None },
@@ -691,8 +763,10 @@ impl fmt::Display for Op {
 				Ok(())
 			},
 			Self::FreezeAnims | Self::MenuClose => Ok(()),
-			Self::Wait(ms) => write!(f, " {ms}"),
-			Self::WindowFocus(on) => write!(f, " {}", if *on { "on" } else { "off" }),
+			Self::Wait(ms) | Self::MotionAt(ms) => write!(f, " {ms}"),
+			Self::WindowFocus(on) | Self::ReduceMotion(on) => {
+				write!(f, " {}", if *on { "on" } else { "off" })
+			},
 			Self::Appearance(dark) => write!(f, " {}", if *dark { "dark" } else { "light" }),
 			Self::Hover(query) => write!(f, " {query}"),
 			Self::Move { x, y } => write!(f, " {x} {y}"),
@@ -743,6 +817,19 @@ impl fmt::Display for Op {
 				}
 				Ok(())
 			},
+			Self::FingerSwipe { direction, at, to, hold } => {
+				write!(f, " {}", swipe_name(*direction))?;
+				if let Some([x, y]) = at {
+					write!(f, " {x} {y}")?;
+				}
+				if (*to - 1.0).abs() > f32::EPSILON {
+					write!(f, " to {to}")?;
+				}
+				if *hold {
+					f.write_str(" hold")?;
+				}
+				Ok(())
+			},
 			Self::ForceClick(target) => match target {
 				ClickTarget::At([x, y]) => write!(f, " {x} {y}"),
 				ClickTarget::Selector(selector) => write!(f, " {selector}"),
@@ -782,7 +869,7 @@ impl fmt::Display for Op {
 					A11yData::Selection(anchor, focus) => write!(f, " {anchor},{focus}"),
 				}
 			},
-			Self::Drop { target, data, op } => {
+			Self::Drop { target, data, op, hold } => {
 				match target {
 					ClickTarget::At([x, y]) => write!(f, " {x} {y}")?,
 					ClickTarget::Selector(selector) => {
@@ -802,12 +889,38 @@ impl fmt::Display for Op {
 					f.write_str(" url ")?;
 					word(f, url)?;
 				}
-				match op {
-					Some(op) => write!(f, " {}", drop_op_name(*op)),
-					None => Ok(()),
+				if let Some(op) = op {
+					write!(f, " {}", drop_op_name(*op))?;
 				}
+				if *hold {
+					f.write_str(" hold")?;
+				}
+				Ok(())
 			},
 			Self::DragEnd(op) => write!(f, " {}", op.map_or("none", drop_op_name)),
+			Self::WebView { selector, event } => {
+				f.write_str(" ")?;
+				word(f, selector)?;
+				let (kind, text) = match event {
+					WebEvent::Title(text) => ("title", text),
+					WebEvent::Url(text) => ("url", text),
+					WebEvent::Failed(text) => ("failed", text),
+					WebEvent::NewWindow(text) => ("new-window", text),
+					WebEvent::Progress(p) => return write!(f, " loading {p}"),
+					WebEvent::History { back, forward } => {
+						return write!(f, " history {back} {forward}");
+					},
+					WebEvent::Focus(on) => {
+						return write!(f, " focus {}", if *on { "on" } else { "off" });
+					},
+					// Stills come from native pages only; no scenario line plays one.
+					WebEvent::Snapshot { size: [w, h], .. } => {
+						return write!(f, " snapshot {w}x{h}");
+					},
+				};
+				write!(f, " {kind} ")?;
+				quoted(f, text)
+			},
 			Self::Dialog { id, answer } => {
 				if let Some(id) = id {
 					write!(f, " {id}")?;
@@ -923,9 +1036,10 @@ fn opt_steps(a: &Args<'_>, fixed: usize, default: u32, usage: &str) -> Result<u3
 }
 
 /// Parses `swipe left|right [X Y] [discrete]` / `swipe up|down [X Y]
-/// discrete`.
+/// [to P] [hold]` / `swipe up|down [X Y] discrete`.
 fn parse_swipe(a: &Args<'_>) -> Result<Op, String> {
-	const USAGE: &str = "swipe: expected left|right [X Y] [discrete] or up|down [X Y] discrete";
+	const USAGE: &str =
+		"swipe: expected left|right [X Y] [discrete] or up|down [X Y] [to P] [hold|discrete]";
 	let Some((word, rest)) = a.args.split_first() else {
 		return Err(USAGE.to_owned());
 	};
@@ -938,16 +1052,33 @@ fn parse_swipe(a: &Args<'_>) -> Result<Op, String> {
 		[head @ .., last] if last.text == "discrete" && !last.quoted => (head, true),
 		_ => (rest, false),
 	};
+	let (rest, hold) = match rest {
+		[head @ .., last] if last.text == "hold" && !last.quoted => (head, true),
+		_ => (rest, false),
+	};
+	let (rest, to) = match rest {
+		[head @ .., word, n] if word.text == "to" && !word.quoted => {
+			let to = Args { head: a.head, args: &rest[rest.len() - 2..] }.num(1, "to")?;
+			if !(to > 0.0 && to <= 1.0) {
+				return Err(format!("swipe: to must be in (0, 1], got {}", n.text));
+			}
+			(head, Some(to))
+		},
+		_ => (rest, None),
+	};
 	let at = match rest {
 		[] => None,
 		[_, _] => Some(Args { head: a.head, args: rest }.point(0)?),
 		_ => return Err(USAGE.to_owned()),
 	};
-	if !discrete && matches!(direction, SwipeDirection::Up | SwipeDirection::Down) {
-		return Err(format!(
-			"swipe {}: interactive swipes are horizontal (add `discrete`)",
-			word.text
-		));
+	let vertical = matches!(direction, SwipeDirection::Up | SwipeDirection::Down);
+	if vertical && !discrete {
+		#[expect(clippy::cast_possible_truncation, reason = "a progress in (0, 1]")]
+		let to = to.unwrap_or(1.0) as f32;
+		return Ok(Op::FingerSwipe { direction, at, to, hold });
+	}
+	if to.is_some() || hold {
+		return Err(USAGE.to_owned());
 	}
 	Ok(Op::Swipe { direction, at, discrete })
 }
@@ -1055,7 +1186,8 @@ fn drop_op(word: &str) -> Option<DropOp> {
 		.find(|&op| drop_op_name(op) == word)
 }
 
-/// Parses `drop TARGET [file PATH]... [text "T"] [url U]... [copy|move|link]`.
+/// Parses `drop TARGET [file PATH]... [text "T"] [url U]... [copy|move|link]
+/// [hold]`.
 fn parse_drop(a: &Args<'_>) -> Result<Op, String> {
 	let (target, rest) = if a.len() >= 2 && a.is_num(0) && a.is_num(1) {
 		(ClickTarget::At(a.point(0)?), &a.args[2..])
@@ -1064,16 +1196,21 @@ fn parse_drop(a: &Args<'_>) -> Result<Op, String> {
 			[selector, rest @ ..] => (ClickTarget::Selector(selector.text.clone()), rest),
 			[] => {
 				return Err(
-					"drop: expected TARGET [file PATH]... [text \"T\"] [url U]... [copy|move|link]"
+					"drop: expected TARGET [file PATH]... [text \"T\"] [url U]... [copy|move|link] \
+					 [hold]"
 						.to_owned(),
 				);
 			},
 		}
 	};
-	let (mut data, mut op) = (DragData::default(), None);
+	let (mut data, mut op, mut hold) = (DragData::default(), None, false);
 	let mut it = rest.iter();
 	while let Some(t) = it.next() {
 		let word = t.text.as_str();
+		if word == "hold" && !t.quoted {
+			hold = true;
+			continue;
+		}
 		if let Some(o) = drop_op(word).filter(|_| !t.quoted) {
 			if op.replace(o).is_some() {
 				return Err("drop: more than one operation".to_owned());
@@ -1096,7 +1233,55 @@ fn parse_drop(a: &Args<'_>) -> Result<Op, String> {
 	if data == DragData::default() {
 		return Err("drop: the drag carries nothing (file, text or url)".to_owned());
 	}
-	Ok(Op::Drop { target, data, op })
+	Ok(Op::Drop { target, data, op, hold })
+}
+
+/// Parses `webview SELECTOR title|url|failed|new-window "TEXT"`, `webview
+/// SELECTOR loading P`, `webview SELECTOR history BACK FORWARD` and `webview
+/// SELECTOR focus on|off`.
+fn parse_webview(a: &Args<'_>) -> Result<Op, String> {
+	const USAGE: &str = "webview: expected SELECTOR title|url|failed|new-window \"TEXT\", loading \
+	                     P, history BACK FORWARD or focus on|off";
+	let [selector, kind, value @ ..] = a.args else {
+		return Err(USAGE.to_owned());
+	};
+	let text = || match value {
+		[text] => Ok(text.text.clone()),
+		_ => Err(format!("webview {}: expected one \"TEXT\"", kind.text)),
+	};
+	let flag = |t: &Token, yes: &str, no: &str| match t.text.as_str() {
+		w if w == yes => Ok(true),
+		w if w == no => Ok(false),
+		w => Err(format!("webview {}: expected {yes}|{no}, got {w:?}", kind.text)),
+	};
+	let event = match kind.text.as_str() {
+		"title" => WebEvent::Title(text()?),
+		"url" => WebEvent::Url(text()?),
+		"failed" => WebEvent::Failed(text()?),
+		"new-window" => WebEvent::NewWindow(text()?),
+		"loading" => {
+			let args = Args { head: "webview loading", args: value };
+			args.arity(1)?;
+			let p = args.num(0, "P")?;
+			if !(0.0..=1.0).contains(&p) {
+				return Err(format!("webview loading: P must be in [0, 1], got {p}"));
+			}
+			WebEvent::Progress(p)
+		},
+		"history" => match value {
+			[back, forward] => WebEvent::History {
+				back:    flag(back, "true", "false")?,
+				forward: flag(forward, "true", "false")?,
+			},
+			_ => return Err("webview history: expected BACK FORWARD (true|false)".to_owned()),
+		},
+		"focus" => match value {
+			[on] => WebEvent::Focus(flag(on, "on", "off")?),
+			_ => return Err("webview focus: expected on|off".to_owned()),
+		},
+		_ => return Err(USAGE.to_owned()),
+	};
+	Ok(Op::WebView { selector: selector.text.clone(), event })
 }
 
 /// Parses `a11y ACTION SELECTOR [VALUE]`.
@@ -1343,6 +1528,8 @@ fn tokenize(line: &str) -> Result<Vec<Token>, String> {
 						None => return Err("unterminated string".to_owned()),
 						Some('"') => break,
 						Some('\\') => match chars.next() {
+							Some('n') => text.push('\n'),
+							Some('t') => text.push('\t'),
 							Some(d) => text.push(d),
 							None => return Err("unterminated string".to_owned()),
 						},
@@ -1565,8 +1752,9 @@ mod tests {
 	fn parses_harness_grammar() {
 		let src = "size 1440 900 # boot\n\nrun \"audit \\\"auth\\\"\" 10 -2.5\nclick \
 		           .backlink.sm\nclick 3 4 right shift\nkey Meta+k\ndown 5 6\nmove 7 8\nup\nwheel 0 \
-		           -3 ctrl phase began lines\ndblclick .icon-btn.wide\nappearance dark\ntarget \
-		           popup\nmenu view.wrap\nmenu \"open #2\"\nmenu-close\n";
+		           -3 ctrl phase began lines\ndblclick .icon-btn.wide\nappearance \
+		           dark\nreduce-motion on\ntarget popup\nmenu view.wrap\nmenu \"open \
+		           #2\"\nmenu-close\n";
 		let steps = parse::<Run>(src, "t.txt").unwrap();
 		let cmds: Vec<_> = steps.iter().map(|s| s.cmd.clone()).collect();
 		assert_eq!(cmds, [
@@ -1605,6 +1793,7 @@ mod tests {
 				opts:   ClickOpts::default(),
 			}),
 			Command::Op(Op::Appearance(true)),
+			Command::Op(Op::ReduceMotion(true)),
 			Command::Op(Op::Target("popup".to_owned())),
 			Command::Op(Op::Menu("view.wrap".to_owned())),
 			Command::Op(Op::Menu("open #2".to_owned())),
@@ -1675,7 +1864,7 @@ mod tests {
 	fn drops_and_drag_ends_parse_with_their_data() {
 		let src =
 			"drop .zone file /tmp/a.png file \"/tmp/b c.txt\" text \"hi \\\"x\\\"\" url \
-			 https://x.dev copy\ndrop 10 20.5 text move\ndrop \"#list .row\" url u\ndrag-end \
+			 https://x.dev copy\ndrop 10 20.5 text move\ndrop \"#list .row\" url u hold\ndrag-end \
 			 link\ndrag-end\n";
 		let cmds: Vec<_> = parse::<Run>(src, "d.txt")
 			.unwrap()
@@ -1693,16 +1882,19 @@ mod tests {
 				target: ClickTarget::Selector(".zone".to_owned()),
 				data:   data(&["/tmp/a.png", "/tmp/b c.txt"], Some("hi \"x\""), &["https://x.dev"]),
 				op:     Some(DropOp::Copy),
+				hold:   false,
 			}),
 			Command::Op(Op::Drop {
 				target: ClickTarget::At([10.0, 20.5]),
 				data:   data(&[], Some("move"), &[]),
 				op:     None,
+				hold:   false,
 			}),
 			Command::Op(Op::Drop {
 				target: ClickTarget::Selector("#list .row".to_owned()),
 				data:   data(&[], None, &["u"]),
 				op:     None,
+				hold:   true,
 			}),
 			Command::Op(Op::DragEnd(Some(DropOp::Link))),
 			Command::Op(Op::DragEnd(None)),
@@ -1722,9 +1914,9 @@ mod tests {
 	fn gestures_parse_and_print_back() {
 		let src = "pinch 100 200 1.5\npinch 10 20 0.5 steps 3\nrotate 5 6 -30\nrotate 5 6 90 steps \
 		           2\nsmart-magnify 7 8\nswipe right\nswipe left 300 40\nswipe up discrete\nswipe \
-		           right 1 2 discrete\nforce-click 3 4\nforce-click \".card .title\"\ntouch down 1 \
-		           10 20\ntouch move 1 30 40 steps 5\ntouch move 2 1 2\ntouch up 1 30 40\ntouch \
-		           cancel 2\n";
+		           right 1 2 discrete\nswipe down\nswipe up 10 20 to 0.5 hold\nforce-click 3 \
+		           4\nforce-click \".card .title\"\ntouch down 1 10 20\ntouch move 1 30 40 steps \
+		           5\ntouch move 2 1 2\ntouch up 1 30 40\ntouch cancel 2\n";
 		let cmds: Vec<_> = parse::<Run>(src, "g.txt")
 			.unwrap()
 			.into_iter()
@@ -1743,6 +1935,18 @@ mod tests {
 			swipe(SwipeDirection::Left, Some([300.0, 40.0]), false),
 			swipe(SwipeDirection::Up, None, true),
 			swipe(SwipeDirection::Right, Some([1.0, 2.0]), true),
+			op(Op::FingerSwipe {
+				direction: SwipeDirection::Down,
+				at:        None,
+				to:        1.0,
+				hold:      false,
+			}),
+			op(Op::FingerSwipe {
+				direction: SwipeDirection::Up,
+				at:        Some([10.0, 20.0]),
+				to:        0.5,
+				hold:      true,
+			}),
 			op(Op::ForceClick(ClickTarget::At([3.0, 4.0]))),
 			op(Op::ForceClick(ClickTarget::Selector(".card .title".to_owned()))),
 			touch(1, TouchAction::Down([10.0, 20.0])),
@@ -1761,14 +1965,15 @@ mod tests {
 		assert_eq!(line("rotate 1 2 3 steps 0"), "rotate: steps must be a whole number ≥ 1, got 0");
 		assert_eq!(line("rotate 1 2 3 turns 4"), "rotate: expected X Y DEGREES [steps N]");
 		assert_eq!(line("smart-magnify 1"), "smart-magnify: expected 2 argument(s), got 1");
-		assert_eq!(
-			line("swipe down"),
-			"swipe down: interactive swipes are horizontal (add `discrete`)"
-		);
+		assert_eq!(line("swipe down to 0"), "swipe: to must be in (0, 1], got 0");
 		assert_eq!(line("swipe back"), "swipe: expected left|right|up|down, got \"back\"");
 		assert_eq!(
 			line("swipe left 1"),
-			"swipe: expected left|right [X Y] [discrete] or up|down [X Y] discrete"
+			"swipe: expected left|right [X Y] [discrete] or up|down [X Y] [to P] [hold|discrete]"
+		);
+		assert_eq!(
+			line("swipe left hold"),
+			"swipe: expected left|right [X Y] [discrete] or up|down [X Y] [to P] [hold|discrete]"
 		);
 		assert_eq!(line("force-click"), "force-click: missing argument");
 		assert_eq!(line("touch down 1 2"), "touch: expected down ID X Y");
@@ -1781,6 +1986,60 @@ mod tests {
 		assert_eq!(
 			line("touch tap 1 2 3"),
 			"touch: expected down|up ID X Y, move ID X Y [steps N] or cancel ID"
+		);
+	}
+
+	#[test]
+	fn webview_reports_parse_and_print_back() {
+		let src = "webview \".tn-pane.on .kit-web-page\" title \"Example Domain\"\nwebview .page url \
+		           https://example.com/\nwebview .page loading 0.5\nwebview .page loading 1\nwebview \
+		           .page failed \"Not \\\"found\\\"\"\nwebview .page history true false\nwebview \
+		           .page focus on\nwebview .page new-window \"https://x.dev/a b\"\nwebview .page \
+		           title \"\"\n";
+		let cmds: Vec<_> = parse::<Run>(src, "w.txt")
+			.unwrap()
+			.into_iter()
+			.map(|s| s.cmd)
+			.collect();
+		let web =
+			|selector: &str, event| Command::Op(Op::WebView { selector: selector.to_owned(), event });
+		assert_eq!(cmds, [
+			web(".tn-pane.on .kit-web-page", WebEvent::Title("Example Domain".to_owned())),
+			web(".page", WebEvent::Url("https://example.com/".to_owned())),
+			web(".page", WebEvent::Progress(0.5)),
+			web(".page", WebEvent::Progress(1.0)),
+			web(".page", WebEvent::Failed("Not \"found\"".to_owned())),
+			web(".page", WebEvent::History { back: true, forward: false }),
+			web(".page", WebEvent::Focus(true)),
+			web(".page", WebEvent::NewWindow("https://x.dev/a b".to_owned())),
+			web(".page", WebEvent::Title(String::new())),
+		]);
+		for cmd in cmds {
+			assert!(matches!(&cmd, Command::Op(op) if !op.is_input()), "`{cmd}` is no input");
+			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+		}
+		let line = |src| parse_line::<Run>(src).unwrap_err();
+		let usage = "webview: expected SELECTOR title|url|failed|new-window \"TEXT\", loading P, \
+		             history BACK FORWARD or focus on|off";
+		assert_eq!(line("webview .page"), usage);
+		assert_eq!(line("webview .page reload"), usage);
+		assert_eq!(line("webview .page title a b"), "webview title: expected one \"TEXT\"");
+		assert_eq!(line("webview .page loading 2"), "webview loading: P must be in [0, 1], got 2");
+		assert_eq!(
+			line("webview .page loading soon"),
+			"webview loading: expected number for P, got \"soon\""
+		);
+		assert_eq!(
+			line("webview .page history true"),
+			"webview history: expected BACK FORWARD (true|false)"
+		);
+		assert_eq!(
+			line("webview .page history yes no"),
+			"webview history: expected true|false, got \"yes\""
+		);
+		assert_eq!(
+			line("webview .page focus maybe"),
+			"webview focus: expected on|off, got \"maybe\""
 		);
 	}
 

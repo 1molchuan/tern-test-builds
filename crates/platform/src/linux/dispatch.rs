@@ -1,0 +1,708 @@
+//! The event queue's state and the handlers of every protocol object the
+//! host creates (the data device's are in [`super::data`]): each routes to
+//! the window the object belongs to (its user data is the window id) or to
+//! the shared seat and output state.
+
+use std::rc::Rc;
+
+use wayland_client::{
+	Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
+	globals::GlobalListContents,
+	protocol::{
+		wl_callback::{self, WlCallback},
+		wl_compositor::WlCompositor,
+		wl_keyboard::{self, WlKeyboard},
+		wl_output::{self, WlOutput},
+		wl_pointer::{self, WlPointer},
+		wl_registry::{self, WlRegistry},
+		wl_seat::{self, WlSeat},
+		wl_shm::WlShm,
+		wl_surface::{self, WlSurface},
+		wl_touch::{self, WlTouch},
+	},
+};
+use wayland_protocols::{
+	wp::{
+		cursor_shape::v1::client::{
+			wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
+			wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+		},
+		fractional_scale::v1::client::{
+			wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+			wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+		},
+		idle_inhibit::zv1::client::{
+			zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
+			zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+		},
+		pointer_gestures::zv1::client::{
+			zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
+			zwp_pointer_gesture_swipe_v1::{self, ZwpPointerGestureSwipeV1},
+			zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
+		},
+		text_input::zv3::client::{
+			zwp_text_input_manager_v3::ZwpTextInputManagerV3,
+			zwp_text_input_v3::{self, ZwpTextInputV3},
+		},
+		viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
+	},
+	xdg::{
+		activation::v1::client::{
+			xdg_activation_token_v1::{self, XdgActivationTokenV1},
+			xdg_activation_v1::XdgActivationV1,
+		},
+		decoration::zv1::client::{
+			zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
+			zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
+		},
+		shell::client::{
+			xdg_surface::{self, XdgSurface},
+			xdg_toplevel::{self, XdgToplevel},
+			xdg_wm_base::{self, XdgWmBase},
+		},
+		system_bell::v1::client::xdg_system_bell_v1::XdgSystemBellV1,
+	},
+};
+
+use super::{
+	keyboard::Keyboard,
+	shared::{Axes, Shared},
+	window::Win,
+};
+use crate::{Point, ScrollPhase};
+
+/// What the event queue dispatches to.
+pub struct State {
+	/// Everything the windows share.
+	pub shared: Rc<Shared>,
+}
+
+impl State {
+	/// Window `id`.
+	fn window(&self, id: u64) -> Option<Rc<Win>> {
+		self.shared.window(id)
+	}
+
+	/// The window of `surface` (its user data is the window id).
+	fn window_of(&self, surface: &WlSurface) -> Option<Rc<Win>> {
+		surface.data::<u64>().and_then(|&id| self.window(id))
+	}
+
+	/// The window under the pointer.
+	fn pointer_window(&self) -> Option<Rc<Win>> {
+		self
+			.shared
+			.seat
+			.pointer_focus
+			.get()
+			.and_then(|id| self.window(id))
+	}
+}
+
+delegate_noop!(State: WlCompositor);
+delegate_noop!(State: ignore WlShm);
+delegate_noop!(State: ZxdgDecorationManagerV1);
+delegate_noop!(State: WpFractionalScaleManagerV1);
+delegate_noop!(State: WpViewporter);
+delegate_noop!(State: WpViewport);
+delegate_noop!(State: WpCursorShapeManagerV1);
+delegate_noop!(State: WpCursorShapeDeviceV1);
+delegate_noop!(State: ZwpTextInputManagerV3);
+delegate_noop!(State: ZwpIdleInhibitManagerV1);
+delegate_noop!(State: ZwpIdleInhibitorV1);
+delegate_noop!(State: XdgActivationV1);
+delegate_noop!(State: ZwpPointerGesturesV1);
+delegate_noop!(State: XdgSystemBellV1);
+
+impl Dispatch<WlRegistry, GlobalListContents> for State {
+	fn event(
+		state: &mut Self,
+		registry: &WlRegistry,
+		event: wl_registry::Event,
+		_: &GlobalListContents,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		match event {
+			wl_registry::Event::Global { name, interface, version } if interface == "wl_output" => {
+				state.shared.add_output(registry, name, version);
+			},
+			wl_registry::Event::GlobalRemove { name } => {
+				let mut outputs = state.shared.outputs.borrow_mut();
+				if let Some(at) = outputs.iter().position(|o| o.name == name) {
+					let output = outputs.remove(at);
+					if output.proxy.version() >= 3 {
+						output.proxy.release();
+					}
+				}
+			},
+			_ => {},
+		}
+	}
+}
+
+impl Dispatch<XdgWmBase, ()> for State {
+	fn event(
+		_: &mut Self,
+		wm_base: &XdgWmBase,
+		event: xdg_wm_base::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let xdg_wm_base::Event::Ping { serial } = event {
+			wm_base.pong(serial);
+		}
+	}
+}
+
+impl Dispatch<WlOutput, u32> for State {
+	fn event(
+		state: &mut Self,
+		output: &WlOutput,
+		event: wl_output::Event,
+		_: &u32,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		{
+			let mut outputs = state.shared.outputs.borrow_mut();
+			let Some(entry) = outputs.iter_mut().find(|o| &o.proxy == output) else {
+				return;
+			};
+			match event {
+				wl_output::Event::Geometry { x, y, .. } => entry.origin = (x, y),
+				wl_output::Event::Mode { flags, width, height, refresh } => {
+					if let WEnum::Value(flags) = flags
+						&& flags.contains(wl_output::Mode::Current)
+					{
+						entry.size = (width, height);
+						entry.refresh = refresh;
+					}
+				},
+				wl_output::Event::Scale { factor } => entry.scale = factor.max(1),
+				wl_output::Event::Done => {},
+				_ => return,
+			}
+		}
+		for win in state.shared.all_windows() {
+			win.outputs_changed();
+		}
+	}
+}
+
+impl Dispatch<WlSurface, u64> for State {
+	fn event(
+		state: &mut Self,
+		_: &WlSurface,
+		event: wl_surface::Event,
+		&id: &u64,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		let Some(win) = state.window(id) else {
+			return;
+		};
+		match event {
+			wl_surface::Event::Enter { output } => win.output(&output, true),
+			wl_surface::Event::Leave { output } => win.output(&output, false),
+			wl_surface::Event::PreferredBufferScale { factor } => win.set_preferred_scale(factor),
+			_ => {},
+		}
+	}
+}
+
+impl Dispatch<WlCallback, u64> for State {
+	fn event(
+		state: &mut Self,
+		_: &WlCallback,
+		event: wl_callback::Event,
+		&id: &u64,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let wl_callback::Event::Done { .. } = event
+			&& let Some(win) = state.window(id)
+		{
+			win.frame_done();
+		}
+	}
+}
+
+impl Dispatch<XdgSurface, u64> for State {
+	fn event(
+		state: &mut Self,
+		xdg: &XdgSurface,
+		event: xdg_surface::Event,
+		&id: &u64,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let xdg_surface::Event::Configure { serial } = event {
+			xdg.ack_configure(serial);
+			if let Some(win) = state.window(id) {
+				win.configure();
+			}
+		}
+	}
+}
+
+impl Dispatch<XdgToplevel, u64> for State {
+	fn event(
+		state: &mut Self,
+		_: &XdgToplevel,
+		event: xdg_toplevel::Event,
+		&id: &u64,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		let Some(win) = state.window(id) else {
+			return;
+		};
+		match event {
+			xdg_toplevel::Event::Configure { width, height, states } => {
+				win.toplevel_configure(width, height, &states);
+			},
+			xdg_toplevel::Event::Close => win.request_close(),
+			_ => {},
+		}
+	}
+}
+
+impl Dispatch<ZxdgToplevelDecorationV1, u64> for State {
+	fn event(
+		state: &mut Self,
+		_: &ZxdgToplevelDecorationV1,
+		event: zxdg_toplevel_decoration_v1::Event,
+		&id: &u64,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let zxdg_toplevel_decoration_v1::Event::Configure { mode: WEnum::Value(mode) } = event
+			&& let Some(win) = state.window(id)
+		{
+			win.set_decorated(mode);
+		}
+	}
+}
+
+impl Dispatch<WpFractionalScaleV1, u64> for State {
+	fn event(
+		state: &mut Self,
+		_: &WpFractionalScaleV1,
+		event: wp_fractional_scale_v1::Event,
+		&id: &u64,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event
+			&& let Some(win) = state.window(id)
+		{
+			win.set_fraction(f64::from(scale) / 120.0);
+		}
+	}
+}
+
+impl Dispatch<XdgActivationTokenV1, u64> for State {
+	fn event(
+		state: &mut Self,
+		token: &XdgActivationTokenV1,
+		event: xdg_activation_token_v1::Event,
+		&id: &u64,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let xdg_activation_token_v1::Event::Done { token: text } = event {
+			if let (Some(win), Some(activation)) = (state.window(id), &state.shared.globals.activation)
+			{
+				activation.activate(text, &win.surface);
+			}
+			token.destroy();
+		}
+	}
+}
+
+impl Dispatch<WlSeat, ()> for State {
+	fn event(
+		state: &mut Self,
+		wl_seat: &WlSeat,
+		event: wl_seat::Event,
+		_: &(),
+		_: &Connection,
+		qh: &QueueHandle<Self>,
+	) {
+		let wl_seat::Event::Capabilities { capabilities: WEnum::Value(caps) } = event else {
+			return;
+		};
+		let shared = &state.shared;
+		let seat = &shared.seat;
+		let globals = &shared.globals;
+		let has_pointer = caps.contains(wl_seat::Capability::Pointer);
+		if has_pointer != seat.pointer.borrow().is_some() {
+			if has_pointer {
+				let pointer = wl_seat.get_pointer(qh, ());
+				*seat.shape.borrow_mut() = globals
+					.cursor_shape
+					.as_ref()
+					.map(|manager| manager.get_pointer(&pointer, qh, ()));
+				if let Some(gestures) = &globals.gestures {
+					*seat.pinch.borrow_mut() = Some(gestures.get_pinch_gesture(&pointer, qh, ()));
+					*seat.swipe.borrow_mut() = Some(gestures.get_swipe_gesture(&pointer, qh, ()));
+				}
+				*seat.pointer.borrow_mut() = Some(pointer);
+			} else {
+				if let Some(shape) = seat.shape.borrow_mut().take() {
+					shape.destroy();
+				}
+				if let Some(pinch) = seat.pinch.borrow_mut().take() {
+					pinch.destroy();
+				}
+				if let Some(swipe) = seat.swipe.borrow_mut().take() {
+					swipe.destroy();
+				}
+				if let Some(pointer) = seat.pointer.borrow_mut().take() {
+					pointer.release();
+				}
+				seat.pointer_focus.set(None);
+			}
+		}
+		let has_keyboard = caps.contains(wl_seat::Capability::Keyboard);
+		if has_keyboard != seat.keyboard.borrow().is_some() {
+			if has_keyboard {
+				*seat.keyboard.borrow_mut() = Some(wl_seat.get_keyboard(qh, ()));
+				*seat.text.borrow_mut() = globals
+					.text_input
+					.as_ref()
+					.map(|manager| manager.get_text_input(wl_seat, qh, ()));
+				if let Some(manager) = &globals.data {
+					*seat.device.borrow_mut() = Some(manager.get_data_device(wl_seat, qh, ()));
+				}
+			} else {
+				if let Some(text) = seat.text.borrow_mut().take() {
+					text.destroy();
+				}
+				if let Some(keyboard) = seat.keyboard.borrow_mut().take() {
+					keyboard.release();
+				}
+				seat.keyboard_focus.set(None);
+				seat.repeat.set(None);
+			}
+		}
+		let has_touch = caps.contains(wl_seat::Capability::Touch);
+		if has_touch != seat.touch.borrow().is_some() {
+			if has_touch {
+				*seat.touch.borrow_mut() = Some(wl_seat.get_touch(qh, ()));
+			} else if let Some(touch) = seat.touch.borrow_mut().take() {
+				touch.release();
+				seat.touches.borrow_mut().clear();
+			}
+		}
+	}
+}
+
+impl Dispatch<WlPointer, ()> for State {
+	fn event(
+		state: &mut Self,
+		_: &WlPointer,
+		event: wl_pointer::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		let seat = &state.shared.seat;
+		match event {
+			wl_pointer::Event::Enter { serial, surface, surface_x, surface_y } => {
+				let Some(win) = state.window_of(&surface) else {
+					return;
+				};
+				seat.enter_serial.set(serial);
+				seat.pointer_focus.set(Some(win.id));
+				win.pointer_enter(Point { x: surface_x, y: surface_y });
+			},
+			wl_pointer::Event::Leave { .. } => {
+				seat.axes.set(Axes::default());
+				seat.buttons.set(0);
+				if let Some(win) = state.pointer_window() {
+					seat.pointer_focus.set(None);
+					win.pointer_leave();
+				}
+			},
+			wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
+				if let Some(win) = state.pointer_window() {
+					win.pointer_motion(Point { x: surface_x, y: surface_y });
+				}
+			},
+			wl_pointer::Event::Button { serial, button, state: pressed, .. } => {
+				if let Some(win) = state.pointer_window() {
+					let pressed = pressed == WEnum::Value(wl_pointer::ButtonState::Pressed);
+					win.pointer_button(serial, button, pressed);
+				}
+			},
+			wl_pointer::Event::Axis { axis: WEnum::Value(axis), value, .. } => {
+				let mut axes = seat.axes.get();
+				match axis {
+					wl_pointer::Axis::HorizontalScroll => axes.dx += value,
+					wl_pointer::Axis::VerticalScroll => axes.dy += value,
+					_ => {},
+				}
+				axes.any = true;
+				seat.axes.set(axes);
+			},
+			wl_pointer::Event::AxisValue120 { axis: WEnum::Value(axis), value120 } => {
+				let mut axes = seat.axes.get();
+				match axis {
+					wl_pointer::Axis::HorizontalScroll => axes.steps.0 += value120,
+					wl_pointer::Axis::VerticalScroll => axes.steps.1 += value120,
+					_ => {},
+				}
+				axes.any = true;
+				seat.axes.set(axes);
+			},
+			wl_pointer::Event::AxisSource { axis_source: WEnum::Value(source) } => {
+				let mut axes = seat.axes.get();
+				axes.wheel =
+					matches!(source, wl_pointer::AxisSource::Wheel | wl_pointer::AxisSource::WheelTilt);
+				axes.finger = source == wl_pointer::AxisSource::Finger;
+				seat.axes.set(axes);
+			},
+			wl_pointer::Event::AxisStop { .. } => {
+				let mut axes = seat.axes.get();
+				axes.stopped = true;
+				axes.any = true;
+				axes.finger = true;
+				seat.axes.set(axes);
+			},
+			wl_pointer::Event::Frame => {
+				let axes = seat.axes.take();
+				if axes.any
+					&& let Some(win) = state.pointer_window()
+				{
+					win.pointer_frame(axes);
+				}
+			},
+			_ => {},
+		}
+	}
+}
+
+impl Dispatch<WlKeyboard, ()> for State {
+	fn event(
+		state: &mut Self,
+		_: &WlKeyboard,
+		event: wl_keyboard::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		let seat = &state.shared.seat;
+		match event {
+			wl_keyboard::Event::Keymap { format, fd, size } => {
+				if format == WEnum::Value(wl_keyboard::KeymapFormat::XkbV1) {
+					*seat.xkb.borrow_mut() = Keyboard::from_keymap(fd, size);
+				}
+			},
+			wl_keyboard::Event::Enter { serial, surface, .. } => {
+				let Some(win) = state.window_of(&surface) else {
+					return;
+				};
+				seat.serial.set(serial);
+				seat.keyboard_focus.set(Some(win.id));
+				win.keyboard_focus(true);
+			},
+			wl_keyboard::Event::Leave { surface, .. } => {
+				seat.repeat.set(None);
+				if let Some(win) = state.window_of(&surface) {
+					if seat.keyboard_focus.get() == Some(win.id) {
+						seat.keyboard_focus.set(None);
+					}
+					win.keyboard_focus(false);
+				}
+			},
+			wl_keyboard::Event::Key { serial, key, state: key_state, .. } => {
+				let Some(win) = seat.keyboard_focus.get().and_then(|id| state.window(id)) else {
+					return;
+				};
+				let down = key_state == WEnum::Value(wl_keyboard::KeyState::Pressed);
+				if down {
+					seat.serial.set(serial);
+				}
+				win.key(key, down, false);
+			},
+			wl_keyboard::Event::Modifiers {
+				mods_depressed, mods_latched, mods_locked, group, ..
+			} => {
+				let held = seat.xkb.borrow().as_ref().map(|xkb| {
+					xkb.set_modifiers(mods_depressed, mods_latched, mods_locked, group);
+					xkb.held()
+				});
+				if let Some(held) = held {
+					seat.held.set(held);
+				}
+			},
+			wl_keyboard::Event::RepeatInfo { rate, delay } => seat.repeat_info.set((rate, delay)),
+			_ => {},
+		}
+	}
+}
+
+impl Dispatch<WlTouch, ()> for State {
+	fn event(
+		state: &mut Self,
+		_: &WlTouch,
+		event: wl_touch::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		let seat = &state.shared.seat;
+		match event {
+			wl_touch::Event::Down { serial, surface, id, x, y, .. } => {
+				if let Some(win) = state.window_of(&surface) {
+					win.touch_down(serial, id, Point { x, y });
+				}
+			},
+			wl_touch::Event::Motion { id, x, y, .. } => {
+				let touch = {
+					let mut touches = seat.touches.borrow_mut();
+					let Some(touch) = touches.iter_mut().find(|t| t.id == id) else {
+						return;
+					};
+					touch.pos = Point { x, y };
+					*touch
+				};
+				if let Some(win) = state.window(touch.window) {
+					win.touch_motion(touch);
+				}
+			},
+			wl_touch::Event::Up { id, .. } => {
+				let touch = {
+					let mut touches = seat.touches.borrow_mut();
+					let Some(at) = touches.iter().position(|t| t.id == id) else {
+						return;
+					};
+					touches.remove(at)
+				};
+				if let Some(win) = state.window(touch.window) {
+					win.touch_up(touch);
+				}
+			},
+			wl_touch::Event::Cancel => {
+				let touches = std::mem::take(&mut *seat.touches.borrow_mut());
+				for touch in touches {
+					if let Some(win) = state.window(touch.window) {
+						win.touch_cancel(touch.id);
+					}
+				}
+			},
+			_ => {},
+		}
+	}
+}
+
+impl Dispatch<ZwpTextInputV3, ()> for State {
+	fn event(
+		state: &mut Self,
+		_: &ZwpTextInputV3,
+		event: zwp_text_input_v3::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		let seat = &state.shared.seat;
+		match event {
+			zwp_text_input_v3::Event::Enter { surface } => {
+				if let Some(win) = state.window_of(&surface) {
+					seat.text_focus.set(Some(win.id));
+					win.sync_text_input();
+				}
+			},
+			zwp_text_input_v3::Event::Leave { .. } => seat.text_focus.set(None),
+			zwp_text_input_v3::Event::PreeditString { text, cursor_begin, cursor_end } => {
+				seat.ime.borrow_mut().preedit = text.map(|text| (text, cursor_begin, cursor_end));
+			},
+			zwp_text_input_v3::Event::CommitString { text } => {
+				seat.ime.borrow_mut().commit = text;
+			},
+			zwp_text_input_v3::Event::Done { .. } => {
+				let ime = std::mem::take(&mut *seat.ime.borrow_mut());
+				if let Some(win) = seat.text_focus.get().and_then(|id| state.window(id)) {
+					win.ime_done(ime.preedit, ime.commit);
+				}
+			},
+			_ => {},
+		}
+	}
+}
+
+impl Dispatch<ZwpPointerGesturePinchV1, ()> for State {
+	fn event(
+		state: &mut Self,
+		_: &ZwpPointerGesturePinchV1,
+		event: zwp_pointer_gesture_pinch_v1::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		let Some(win) = state.pointer_window() else {
+			return;
+		};
+		match event {
+			zwp_pointer_gesture_pinch_v1::Event::Begin { .. } => {
+				win.pinch(ScrollPhase::Began, 1.0, 0.0);
+			},
+			zwp_pointer_gesture_pinch_v1::Event::Update { scale, rotation, .. } => {
+				let rotation = state.shared.seat.pinch_rotation.get() + rotation;
+				win.pinch(ScrollPhase::Changed, scale, rotation);
+			},
+			zwp_pointer_gesture_pinch_v1::Event::End { cancelled, .. } => {
+				let phase = if cancelled == 0 {
+					ScrollPhase::Ended
+				} else {
+					ScrollPhase::Cancelled
+				};
+				win.pinch(phase, 1.0, 0.0);
+			},
+			_ => {},
+		}
+	}
+}
+
+impl Dispatch<ZwpPointerGestureSwipeV1, ()> for State {
+	fn event(
+		state: &mut Self,
+		_: &ZwpPointerGestureSwipeV1,
+		event: zwp_pointer_gesture_swipe_v1::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		let seat = &state.shared.seat;
+		let Some(win) = state.pointer_window() else {
+			return;
+		};
+		match event {
+			zwp_pointer_gesture_swipe_v1::Event::Begin { fingers, .. } => {
+				seat.swipe_fingers.set(fingers);
+				if fingers == 3 {
+					win.swipe(ScrollPhase::Began, 0.0, 0.0);
+				}
+			},
+			zwp_pointer_gesture_swipe_v1::Event::Update { dx, dy, .. } => {
+				if seat.swipe_fingers.get() == 3 {
+					win.swipe(ScrollPhase::Changed, dx, dy);
+				}
+			},
+			zwp_pointer_gesture_swipe_v1::Event::End { cancelled, .. } => {
+				if seat.swipe_fingers.replace(0) == 3 {
+					let phase = if cancelled == 0 {
+						ScrollPhase::Ended
+					} else {
+						ScrollPhase::Cancelled
+					};
+					win.swipe(phase, 0.0, 0.0);
+				}
+			},
+			_ => {},
+		}
+	}
+}

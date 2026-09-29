@@ -1,0 +1,101 @@
+//! Moving files to the user's trash and putting them back: `NSFileManager`
+//! on Apple platforms, the freedesktop.org trash specification on Linux and
+//! the Recycle Bin (`IFileOperation`) on Windows. Every call returns where
+//! the item went, so a trash can be undone with [`untrash`].
+
+use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs, io, path::Path};
+
+#[cfg(target_vendor = "apple")]
+mod apple;
+#[cfg(target_vendor = "apple")]
+use apple as imp;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as imp;
+#[cfg(windows)]
+pub mod win;
+#[cfg(windows)]
+use win as imp;
+#[cfg(all(test, not(target_arch = "wasm32"), not(target_os = "ios")))]
+mod tests;
+
+/// Where a trashed item went.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Trashed {
+	/// The item's absolute path before it was trashed.
+	pub from: PathBuf,
+	/// Where it is now, inside the trash.
+	pub to:   PathBuf,
+}
+
+/// Moves each path to the user's Trash; one result per path, in order.
+///
+/// macOS `NSFileManager trashItemAtURL:resultingItemURL:`, Linux XDG trash
+/// spec (`$XDG_DATA_HOME/Trash` or `$topdir/.Trash-$uid` with
+/// `.trashinfo`), Windows `IFileOperation` with a progress sink for the
+/// recycled item's location. Relative paths are resolved against the
+/// current directory.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn trash(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
+	imp::trash(paths)
+}
+
+/// Whether this machine has a trash for `path` (false e.g. on Linux with no
+/// writable trash directory on that volume, or a Windows network drive).
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn has_trash(path: &Path) -> bool {
+	std::path::absolute(path).is_ok_and(|path| imp::has_trash(&path))
+}
+
+/// Puts a trashed item back where it was.
+///
+/// Also drops the trash's record of it. Fails with
+/// [`io::ErrorKind::AlreadyExists`] when something now occupies the
+/// original path, and with the rename's error when the item left the trash
+/// or its folder is gone.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn untrash(trashed: &Trashed) -> io::Result<()> {
+	if fs::symlink_metadata(&trashed.from).is_ok() {
+		return Err(occupied(&trashed.from));
+	}
+	imp::rename_new(&trashed.to, &trashed.from)?;
+	imp::forget(&trashed.to);
+	Ok(())
+}
+
+/// A host's `trash_path` of one path: [`trash`]'s result as a
+/// [`HostError`](crate::HostError).
+#[cfg(all(not(target_arch = "wasm32"), not(windows)))]
+pub fn trash_path(path: &Path) -> Result<(), crate::HostError> {
+	host_result(trash(&[path.to_path_buf()]))
+}
+
+/// The one result of a single-path trash as a host call's result.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn host_result(mut results: Vec<io::Result<Trashed>>) -> Result<(), crate::HostError> {
+	match results.pop() {
+		Some(Ok(_)) | None => Ok(()),
+		Some(Err(error)) => Err(crate::HostError::Failed(error.to_string())),
+	}
+}
+
+/// The error for a put-back onto an existing path.
+#[cfg(not(target_arch = "wasm32"))]
+fn occupied(path: &Path) -> io::Error {
+	io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", path.display()))
+}
+
+/// `path` made absolute and checked to exist (without following a final
+/// symbolic link, which is trashed itself).
+#[cfg(not(target_arch = "wasm32"))]
+fn existing(path: &Path) -> io::Result<PathBuf> {
+	let path = std::path::absolute(path)?;
+	fs::symlink_metadata(&path)
+		.map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
+	Ok(path)
+}

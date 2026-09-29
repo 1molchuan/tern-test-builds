@@ -1,9 +1,10 @@
-//! Persisted preferences: theme, layout, font size and the sidebar.
+//! Persisted preferences: theme, layout, font size, the shell and the
+//! rest, every one editable on the preferences page (`view::prefs`).
 //!
 //! Stored as pretty JSON in `settings.json` under [`config_dir`], written
-//! atomically (temporary file + rename). A missing, unreadable or
-//! unparsable file yields the defaults; headless sessions never read or
-//! write it.
+//! atomically (temporary file + rename); a browser tab keeps the same JSON in
+//! the page's local storage. A missing, unreadable or unparsable file yields
+//! the defaults; headless sessions never read or write it.
 
 use std::{
 	io,
@@ -11,7 +12,11 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use stencil_platform::user::Env;
+use stencil_term::PromptStyle;
+use stencil_surface::Chat;
 use stencil_termview::FONT_RANGE;
+use stencil_window::RenderOptions;
 
 /// The settings file name inside [`config_dir`].
 const FILE: &str = "settings.json";
@@ -22,6 +27,29 @@ pub const CONFIG_DIR_ENV: &str = "TERN_CONFIG_DIR";
 /// The default grid font size (px).
 pub const DEFAULT_FONT: u16 = 13;
 
+/// What agent blocks run by default.
+pub const DEFAULT_AGENT: &str = "claude";
+
+/// The default background opacity (%): the baked profile's
+/// `background-opacity = 0.6` ([`crate::profile`]).
+pub const DEFAULT_OPACITY: u8 = 60;
+
+/// The default blur radius (pt) of [`Material::Clear`]: the baked
+/// profile's `background-blur = 64`.
+pub const DEFAULT_BLUR: u8 = 64;
+
+/// Largest [`Settings::blur`] (pt).
+pub const MAX_BLUR: u8 = 100;
+
+/// The settings sheet's default width (px).
+pub const DEFAULT_PREFS_WIDTH: u16 = 440;
+
+/// The narrowest settings sheet (px).
+pub const MIN_PREFS_WIDTH: u16 = 360;
+
+/// Most frames [`Settings::frame_latency`] lets the GPU queue.
+pub const MAX_FRAME_LATENCY: u8 = 3;
+
 /// The window's color scheme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemePref {
@@ -29,8 +57,7 @@ pub enum ThemePref {
 	System,
 	/// Always light.
 	Light,
-	/// Always dark: the default, the baked profile's black glass
-	/// ([`crate::profile`]).
+	/// Always dark: the default.
 	#[default]
 	Dark,
 }
@@ -61,7 +88,6 @@ impl ThemePref {
 pub enum Layout {
 	/// The kit shell: topbar with crumbs, sidebar (tabs, panes, the focused
 	/// pane's foot), the panel card and pane headers.
-	#[default]
 	Classic,
 	/// The window is the terminal, tabs centred in a slim titlebar.
 	Edge,
@@ -73,13 +99,18 @@ pub enum Layout {
 	/// Zen: the terminal fills the window; a glass pill holds the tabs and
 	/// fades while you type.
 	Float,
-	/// Tiling: every pane its own card on the glass.
+	/// Tiling: every pane its own card on the glass: the default.
+	#[default]
 	Tiles,
+	/// Studio: tabs as pills inside a 38px titlebar, every pane
+	/// headed (title, split buttons), the whole window one tinted surface.
+	Studio,
 }
 
 impl Layout {
 	/// Every layout, in the order ⌃⌘L cycles them.
-	pub const ALL: [Self; 6] = [Self::Classic, Self::Edge, Self::Strip, Self::Rail, Self::Float, Self::Tiles];
+	pub const ALL: [Self; 7] =
+		[Self::Classic, Self::Edge, Self::Strip, Self::Rail, Self::Float, Self::Tiles, Self::Studio];
 
 	/// The next layout ⌃⌘L switches to.
 	pub fn next(self) -> Self {
@@ -96,57 +127,587 @@ impl Layout {
 			Self::Rail => "Rail",
 			Self::Float => "Float",
 			Self::Tiles => "Tiles",
+			Self::Studio => "Studio",
 		}
 	}
+}
+
+/// Where the tab list sits, switched at runtime (⇧⌘S). Each layout reads
+/// it its own way (`view::vtabs` has the rule).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TabOrientation {
+	/// Along the top: the layout's own tab bar.
+	#[default]
+	Horizontal,
+	/// Down the left edge: every session's tabs grouped, with a filter.
+	Vertical,
+}
+
+impl TabOrientation {
+	/// The other orientation.
+	pub const fn toggled(self) -> Self {
+		match self {
+			Self::Horizontal => Self::Vertical,
+			Self::Vertical => Self::Horizontal,
+		}
+	}
+}
+
+/// What the window's surfaces are made of (Change interface style).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Material {
+	/// Liquid Glass: translucent page and panel over the window's
+	/// vibrancy.
+	#[default]
+	Glass,
+	/// Clear glass: the same translucent page and panel over the desktop
+	/// blurred by [`Settings::blur`] alone, without the vibrancy's own tint.
+	Clear,
+	/// Solid system colours: opaque kit surfaces paint over the material.
+	Solid,
+}
+
+impl Material {
+	/// Every material, in the picker's order.
+	pub const ALL: [Self; 3] = [Self::Glass, Self::Clear, Self::Solid];
+
+	/// Label for the picker.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Glass => "Liquid Glass",
+			Self::Clear => "Clear",
+			Self::Solid => "Solid",
+		}
+	}
+}
+
+/// How panes sit in the window (Change interface style).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Density {
+	/// Panes flush against each other, hairline dividers.
+	#[default]
+	Compact,
+	/// Every pane a padded card with a gutter, comfortable.
+	Islands,
+}
+
+impl Density {
+	/// Both, in the picker's order.
+	pub const ALL: [Self; 2] = [Self::Islands, Self::Compact];
+
+	/// Label for the picker.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Compact => "Compact",
+			Self::Islands => "Islands",
+		}
+	}
+}
+
+/// How Markdown headings read on program surfaces (omp's answers).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Headings {
+	/// Body size, told apart as omp's terminal render does: bold in the
+	/// heading colour, a dim `###` marker on deeper levels.
+	Annotated,
+	/// Scaled by level.
+	Sized,
+}
+
+impl Headings {
+	/// Label for the palette.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Annotated => "Annotated",
+			Self::Sized => "Sized",
+		}
+	}
+
+	/// The style `chat` reads with until the user picks one: sized in Reader's
+	/// prose, annotated in Spine's and Console's terminal-like rows.
+	pub const fn of(chat: Chat) -> Self {
+		match chat {
+			Chat::Reader => Self::Sized,
+			Chat::Spine | Chat::Console => Self::Annotated,
+		}
+	}
+}
+
+/// How edits (diffs) lay out on program surfaces, unless the program asks
+/// for one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DiffLayout {
+	/// One column, removed lines above added ones.
+	#[default]
+	Inline,
+	/// Old and new side by side when the pane is wide enough.
+	Split,
+}
+
+impl DiffLayout {
+	/// Label for the palette.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Inline => "Inline",
+			Self::Split => "Split",
+		}
+	}
+
+	/// The other one (the palette's toggle).
+	pub const fn next(self) -> Self {
+		match self {
+			Self::Inline => Self::Split,
+			Self::Split => Self::Inline,
+		}
+	}
+}
+
+/// Automatic contrast correction: programs' text colours that read too
+/// faintly on their background are relit until they pass WCAG AA.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Contrast {
+	/// On light themes, where TUIs designed for dark backgrounds wash out.
+	#[default]
+	Light,
+	/// On every theme.
+	Always,
+	/// Never: colours as the program sent them.
+	Off,
+}
+
+impl Contrast {
+	/// The next choice in the palette's cycle: light → always → off.
+	pub const fn next(self) -> Self {
+		match self {
+			Self::Light => Self::Always,
+			Self::Always => Self::Off,
+			Self::Off => Self::Light,
+		}
+	}
+
+	/// Label for the palette.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Light => "Light themes",
+			Self::Always => "Always",
+			Self::Off => "Off",
+		}
+	}
+
+	/// Whether correction applies with a dark or light theme.
+	pub const fn applies(self, dark: bool) -> bool {
+		match self {
+			Self::Light => !dark,
+			Self::Always => true,
+			Self::Off => false,
+		}
+	}
+}
+
+/// A prompt style's label for the picker and the palette.
+pub const fn prompt_style_label(style: PromptStyle) -> &'static str {
+	match style {
+		PromptStyle::Imported => "Your p10k config",
+		PromptStyle::Tern => "Tern",
+		PromptStyle::Lean => "Lean",
+		PromptStyle::Classic => "Classic",
+		PromptStyle::Rainbow => "Rainbow",
+		PromptStyle::Pure => "Pure",
+		PromptStyle::Starship => "Starship",
+		PromptStyle::Spaceship => "Spaceship",
+		PromptStyle::Robbyrussell => "Robby Russell",
+		PromptStyle::Agnoster => "Agnoster",
+	}
+}
+
+/// [`Settings::prompt_style`] stored by [`PromptStyle::name`]; an unknown
+/// name loads the default.
+mod prompt_style_serde {
+	use serde::{Deserialize, Deserializer, Serializer};
+	use stencil_term::PromptStyle;
+
+	pub fn serialize<S: Serializer>(style: &PromptStyle, s: S) -> Result<S::Ok, S::Error> {
+		s.serialize_str(style.name())
+	}
+
+	pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<PromptStyle, D::Error> {
+		let value = serde_json::Value::deserialize(d)?;
+		Ok(value.as_str().and_then(PromptStyle::parse).unwrap_or_default())
+	}
+}
+
+/// Multisample anti-aliasing ([`Settings::msaa`]); stored as `"off"`,
+/// `"2x"`, `"4x"` or `"8x"`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Msaa {
+	/// One sample per pixel: shape edges are anti-aliased analytically alone.
+	#[default]
+	#[serde(rename = "off")]
+	Off,
+	/// Two samples per pixel.
+	#[serde(rename = "2x")]
+	X2,
+	/// Four samples per pixel.
+	#[serde(rename = "4x")]
+	X4,
+	/// Eight samples per pixel.
+	#[serde(rename = "8x")]
+	X8,
+}
+
+impl Msaa {
+	/// Every level, in the picker's order.
+	pub const ALL: [Self; 4] = [Self::Off, Self::X2, Self::X4, Self::X8];
+
+	/// Label for the picker.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Off => "Off",
+			Self::X2 => "2×",
+			Self::X4 => "4×",
+			Self::X8 => "8×",
+		}
+	}
+
+	/// Samples per pixel.
+	pub const fn samples(self) -> u32 {
+		match self {
+			Self::Off => 1,
+			Self::X2 => 2,
+			Self::X4 => 4,
+			Self::X8 => 8,
+		}
+	}
+}
+
+/// Where a new tab starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TabDir {
+	/// In the focused pane's directory.
+	#[default]
+	Focused,
+	/// In the home directory (the remote user's on a remote host).
+	Home,
 }
 
 /// Everything Tern remembers between launches.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-	/// Color scheme.
+	/// Appearance: follow the system, or always light or dark; it picks
+	/// [`Settings::theme_dark`] or [`Settings::theme_light`].
 	pub theme:             ThemePref,
+	/// The omp theme ([`crate::themes`]) for the dark appearance; `None`
+	/// follows omp's own `theme.dark`.
+	pub theme_dark:        Option<String>,
+	/// The omp theme for the light appearance; `None` follows omp's
+	/// `theme.light`.
+	pub theme_light:       Option<String>,
+	/// Finishing a selection copies it.
+	pub copy_on_select:    bool,
+	/// When low-contrast text colours are corrected.
+	pub contrast:          Contrast,
 	/// Window chrome.
 	pub layout:            Layout,
 	/// Grid font size (px, within [`FONT_RANGE`]).
 	pub font_size:         u16,
 	/// The sidebar is collapsed to the rail.
 	pub sidebar_collapsed: bool,
+	/// What an agent block runs, through the login shell (`claude`).
+	pub agent_command:     String,
+	/// Where the tab list sits.
+	pub tabs:              TabOrientation,
+	/// The status line shows (`None`: where the layout has one, strip).
+	pub status_bar:        Option<bool>,
+	/// Glass, clear or solid surfaces.
+	pub material:          Material,
+	/// How much of the terminal's background covers the desktop through
+	/// glass, 0–100 %: the dark panel's alpha, the light panel's halfway
+	/// to opaque, the page's in step
+	/// (`view::picker::glass_alpha`).
+	pub opacity:           u8,
+	/// The blur radius behind [`Material::Clear`] (pt, 0–[`MAX_BLUR`], 0:
+	/// sharp).
+	pub blur:              u8,
+	/// Pane cards or flush panes.
+	pub density:           Density,
+	/// Programs that speak the Tern Surface Protocol (omp) draw native
+	/// surfaces; off, Tern never answers their `hello` and they paint cells.
+	pub native_surfaces:   bool,
+	/// Surfaces use the palette the program sends with its surface (omp's
+	/// theme: text tokens, tones and card tints); off, Tern's theme colours
+	/// them.
+	pub program_colors:    bool,
+	/// Markdown headings on surfaces: annotated at body size, or sized;
+	/// `None` follows the chat style ([`Headings::of`]).
+	pub surface_headings:  Option<Headings>,
+	/// Edits on surfaces: inline or split (a program's explicit diff `mode`
+	/// wins).
+	pub surface_diffs:     DiffLayout,
+	/// Runs of tool calls and thoughts in chat transcripts on surfaces fold
+	/// under one "Worked · …" head, in every chat style.
+	pub surface_fold:      bool,
+	/// How chat transcripts on surfaces (omp's) read: Reader, Spine or
+	/// Console.
+	pub surface_chat:      Chat,
+	/// The shell local blocks run as a login shell (`fish`,
+	/// `/opt/homebrew/bin/nu`); empty: the baked one
+	/// ([`crate::profile::SHELL`]).
+	pub shell:             String,
+	/// Shells whose zsh runs powerlevel10k draw its prompt as a native bar
+	/// (p10k is turned off in them); applies to shells started afterwards.
+	pub native_prompt:     bool,
+	/// The native prompt's style: the user's p10k config or a preset.
+	#[serde(with = "prompt_style_serde")]
+	pub prompt_style:      PromptStyle,
+	/// Where new tabs start.
+	pub new_tabs:          TabDir,
+	/// Reconnect to the remote hosts the last window used when Tern starts.
+	pub reconnect_hosts:   bool,
+	/// The settings sheet's width (px, at least [`MIN_PREFS_WIDTH`]; the
+	/// view also keeps it within the panel), set by dragging its edge. A
+	/// program's settings sheet (omp's `/settings`) docks as wide, within
+	/// its pane.
+	pub prefs_width:       u16,
+	/// Shape edges are anti-aliased; off draws them hard (MSAA still
+	/// smooths them).
+	pub antialias:         bool,
+	/// Multisample anti-aliasing: shapes shaded per sample.
+	pub msaa:              Msaa,
+	/// Frames present on the display's refresh; off presents at once (may
+	/// tear).
+	pub vsync:             bool,
+	/// Frames the GPU may queue ahead of the display (1–
+	/// [`MAX_FRAME_LATENCY`]).
+	pub frame_latency:     u8,
+	/// File blocks: how Markdown opens, wrapping, line numbers, tabs,
+	/// auto-save.
+	pub files:             FileSettings,
+	/// The Files pane (the file tree): shown, width, what it lists.
+	pub file_tree:         FileTreeSettings,
+}
+
+/// The Files pane's default width (px).
+pub const DEFAULT_TREE_WIDTH: u16 = 256;
+
+/// The narrowest Files pane (px).
+pub const MIN_TREE_WIDTH: u16 = 180;
+
+/// The widest Files pane (px; the view also keeps it within 45% of the
+/// window).
+pub const MAX_TREE_WIDTH: u16 = 560;
+
+/// The Files pane (`view::files`): whether it shows and what it lists.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileTreeSettings {
+	/// The pane shows.
+	pub open:           bool,
+	/// Its width (px, [`MIN_TREE_WIDTH`]–[`MAX_TREE_WIDTH`]).
+	pub width:          u16,
+	/// Dotfiles show (⇧⌘.).
+	pub hidden:         bool,
+	/// Git-ignored entries show, dimmed.
+	pub ignored:        bool,
+	/// The filter searches inside ignored folders.
+	pub search_ignored: bool,
+	/// Chains of single-folder folders show as one row.
+	pub compact:        bool,
+	/// The tree reveals the active editor block's file.
+	pub reveal:         bool,
+	/// A single click previews a file even without an editor block.
+	pub preview_click:  bool,
+}
+
+impl Default for FileTreeSettings {
+	fn default() -> Self {
+		Self {
+			open:           false,
+			width:          DEFAULT_TREE_WIDTH,
+			hidden:         true,
+			ignored:        true,
+			search_ignored: false,
+			compact:        true,
+			reveal:         true,
+			preview_click:  false,
+		}
+	}
+}
+
+/// How file blocks open and show text (the Files preferences page).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileSettings {
+	/// Markdown opens as an editorial document (else as highlighted source).
+	pub markdown_rendered: bool,
+	/// Code wraps long lines.
+	pub wrap_code:         bool,
+	/// Prose (Markdown, plain text) wraps long lines.
+	pub wrap_prose:        bool,
+	/// The code view shows line numbers.
+	pub line_numbers:      bool,
+	/// Cells per tab stop, unless `.editorconfig` or detection says
+	/// otherwise.
+	pub tab_width:         u8,
+	/// Saving without ⌘S.
+	pub auto_save:         AutoSave,
+	/// Where images pasted into Markdown are saved, relative to the
+	/// document (empty: beside it).
+	pub attachments:       String,
+}
+
+impl Default for FileSettings {
+	fn default() -> Self {
+		Self {
+			markdown_rendered: true,
+			wrap_code:         false,
+			wrap_prose:        true,
+			line_numbers:      true,
+			tab_width:         4,
+			auto_save:         AutoSave::Off,
+			attachments:       String::new(),
+		}
+	}
+}
+
+/// The auto-save delay choosing "After a delay" starts with (ms).
+pub const AUTO_SAVE_MS: u32 = 1_000;
+
+/// When file blocks save on their own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoSave {
+	/// Only ⌘S (hot exit keeps unsaved work across quits).
+	#[default]
+	Off,
+	/// This many ms after typing stops.
+	AfterDelay(u32),
+	/// When the block loses focus.
+	OnFocusChange,
 }
 
 impl Default for Settings {
 	fn default() -> Self {
 		Self {
 			theme:             ThemePref::default(),
+			theme_dark:        None,
+			theme_light:       None,
+			copy_on_select:    false,
+			contrast:          Contrast::default(),
 			layout:            Layout::default(),
 			font_size:         DEFAULT_FONT,
 			sidebar_collapsed: false,
+			agent_command:     String::from(DEFAULT_AGENT),
+			tabs:              TabOrientation::default(),
+			status_bar:        None,
+			material:          Material::default(),
+			opacity:           DEFAULT_OPACITY,
+			blur:              DEFAULT_BLUR,
+			density:           Density::default(),
+			native_surfaces:   true,
+			program_colors:    true,
+			surface_headings:  None,
+			surface_diffs:     DiffLayout::default(),
+			surface_fold:      false,
+			surface_chat:      Chat::default(),
+			shell:             String::new(),
+			native_prompt:     true,
+			prompt_style:      PromptStyle::default(),
+			new_tabs:          TabDir::default(),
+			reconnect_hosts:   true,
+			prefs_width:       DEFAULT_PREFS_WIDTH,
+			antialias:         true,
+			msaa:              Msaa::default(),
+			vsync:             true,
+			frame_latency:     2,
+			files:             FileSettings::default(),
+			file_tree:         FileTreeSettings::default(),
 		}
 	}
 }
 
 impl Settings {
+	/// The heading style in effect: the user's pick, else the chat style's.
+	pub fn headings(&self) -> Headings {
+		self
+			.surface_headings
+			.unwrap_or_else(|| Headings::of(self.surface_chat))
+	}
+
+	/// The program local blocks run: [`Settings::shell`], else the baked
+	/// login shell.
+	pub fn shell_program(&self) -> &str {
+		match self.shell.trim() {
+			"" => crate::profile::SHELL.0,
+			shell => shell,
+		}
+	}
+
+	/// The native prompt style new shells start with; `None` when
+	/// [`Settings::native_prompt`] is off.
+	pub fn prompt(&self) -> Option<PromptStyle> {
+		self.native_prompt.then_some(self.prompt_style)
+	}
+
+	/// How the window draws and presents (the Rendering settings).
+	pub fn render_options(&self) -> RenderOptions {
+		RenderOptions {
+			antialias:     self.antialias,
+			msaa:          self.msaa.samples(),
+			vsync:         self.vsync,
+			frame_latency: u32::from(self.frame_latency),
+		}
+	}
+
 	/// The saved settings, or the defaults.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn load() -> Self {
 		config_dir().map_or_else(Self::default, |dir| Self::load_from(&dir))
+	}
+
+	/// The settings the page's local storage keeps, or the defaults.
+	#[cfg(target_arch = "wasm32")]
+	pub fn load() -> Self {
+		let text = local_storage().and_then(|storage| storage.get_item(FILE).ok().flatten());
+		Self::parse(text.unwrap_or_default().as_bytes())
 	}
 
 	/// The settings saved in `dir`, or the defaults; out-of-range values are
 	/// clamped.
 	pub fn load_from(dir: &Path) -> Self {
-		let mut settings = std::fs::read(dir.join(FILE))
-			.ok()
-			.and_then(|text| serde_json::from_slice::<Self>(&text).ok())
-			.unwrap_or_default();
+		Self::parse(&std::fs::read(dir.join(FILE)).unwrap_or_default())
+	}
+
+	/// Settings from their JSON, or the defaults; out-of-range values are
+	/// clamped.
+	fn parse(text: &[u8]) -> Self {
+		let mut settings = serde_json::from_slice::<Self>(text).unwrap_or_default();
 		settings.font_size = settings.font_size.clamp(FONT_RANGE.0, FONT_RANGE.1);
+		settings.opacity = settings.opacity.min(100);
+		settings.blur = settings.blur.min(MAX_BLUR);
+		settings.prefs_width = settings.prefs_width.max(MIN_PREFS_WIDTH);
+		settings.file_tree.width = settings.file_tree.width.clamp(MIN_TREE_WIDTH, MAX_TREE_WIDTH);
+		settings.frame_latency = settings.frame_latency.clamp(1, MAX_FRAME_LATENCY);
 		settings
 	}
 
 	/// Writes the settings to [`config_dir`].
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn save(&self) -> io::Result<()> {
 		let dir = config_dir()
 			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no configuration directory"))?;
 		self.save_to(&dir)
+	}
+
+	/// Writes the settings to the page's local storage.
+	#[cfg(target_arch = "wasm32")]
+	pub fn save(&self) -> io::Result<()> {
+		let storage = local_storage()
+			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no local storage"))?;
+		let text = serde_json::to_string(self).map_err(io::Error::other)?;
+		storage
+			.set_item(FILE, &text)
+			.map_err(|_| io::Error::other("the browser refused to store the settings"))
 	}
 
 	/// Writes the settings to `dir/settings.json` atomically.
@@ -159,28 +720,23 @@ impl Settings {
 	}
 }
 
-/// Where settings live: `$TERN_CONFIG_DIR`, else `~/Library/Application
-/// Support/Tern` (macOS), `%APPDATA%\Tern` (Windows) or
-/// `$XDG_CONFIG_HOME/tern` (`~/.config/tern`).
+/// The page's local storage, when the browser allows it.
+#[cfg(target_arch = "wasm32")]
+fn local_storage() -> Option<web_sys::Storage> {
+	web_sys::window()?.local_storage().ok().flatten()
+}
+
+/// Where settings live: `$TERN_CONFIG_DIR`, else the platform's
+/// configuration directory for Tern ([`Env::config_dir`]).
 pub fn config_dir() -> Option<PathBuf> {
-	let set = |key: &str| {
-		std::env::var_os(key)
-			.filter(|value| !value.is_empty())
-			.map(PathBuf::from)
-	};
-	if let Some(dir) = set(CONFIG_DIR_ENV) {
-		return Some(dir);
-	}
-	if cfg!(windows) {
-		return set("APPDATA").map(|dir| dir.join("Tern"));
-	}
-	let home = set("HOME");
-	if cfg!(target_os = "macos") {
-		return home.map(|h| h.join("Library/Application Support/Tern"));
-	}
-	set("XDG_CONFIG_HOME")
-		.or_else(|| home.map(|h| h.join(".config")))
-		.map(|dir| dir.join("tern"))
+	config_dir_in(Env::current())
+}
+
+/// [`config_dir`] for `env` (another user's login environment, when the
+/// network service looks for their daemon).
+pub fn config_dir_in(env: Env<'_>) -> Option<PathBuf> {
+	env.path(CONFIG_DIR_ENV)
+		.or_else(|| env.config_dir("Tern"))
 }
 
 #[cfg(test)]
@@ -188,20 +744,36 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn round_trips_and_clamps_the_font() {
+	fn round_trips_defaults_missing_keys_and_clamps_the_font() {
 		let dir = std::env::temp_dir().join(format!("tern-settings-{}", std::process::id()));
 		let settings = Settings {
-			theme:             ThemePref::Light,
-			layout:            Layout::Rail,
-			font_size:         15,
+			theme: ThemePref::Light,
+			theme_light: Some(String::from("dark-nord")),
+			layout: Layout::Rail,
+			font_size: 15,
 			sidebar_collapsed: true,
+			native_prompt: false,
+			prompt_style: PromptStyle::Starship,
+			msaa: Msaa::X4,
+			..Settings::default()
 		};
 		settings.save_to(&dir).expect("save");
 		assert_eq!(Settings::load_from(&dir), settings);
-		std::fs::write(dir.join(FILE), br#"{"font_size": 400}"#).expect("write");
+		let saved = std::fs::read_to_string(dir.join(FILE)).expect("read");
+		assert!(saved.contains(r#""prompt_style": "starship""#), "{saved}");
+		assert!(saved.contains(r#""msaa": "4x""#), "{saved}");
+		assert_eq!(settings.prompt(), None);
+		assert_eq!(settings.render_options().msaa, 4);
+		std::fs::write(
+			dir.join(FILE),
+			br#"{"font_size": 400, "frame_latency": 0, "prompt_look": "native", "prompt_style": "bogus"}"#,
+		)
+		.expect("write");
 		let loaded = Settings::load_from(&dir);
 		assert_eq!(loaded.font_size, FONT_RANGE.1);
+		assert_eq!(loaded.frame_latency, 1);
 		assert_eq!(loaded.theme, ThemePref::Dark);
+		assert_eq!(loaded.prompt(), Some(PromptStyle::Imported));
 		std::fs::write(dir.join(FILE), b"not json").expect("write");
 		assert_eq!(Settings::load_from(&dir), Settings::default());
 		let _ = std::fs::remove_dir_all(&dir);

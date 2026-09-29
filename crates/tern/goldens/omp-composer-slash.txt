@@ -1,0 +1,5 @@
+# Autocomplete for `/mo`: a glass popover above the bar at the caret, `model` first and selected, matched prefix marked, live value right; no empty head band.
+ready
+surface-play "goldens/fixtures/omp-composer-slash.jsonl" until 1
+wait 700
+shot omp-composer-slash

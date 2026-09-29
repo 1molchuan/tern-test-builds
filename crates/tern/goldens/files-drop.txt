@@ -1,0 +1,6 @@
+# Files dropped on a terminal pane (Finder, the Files pane, other apps) are typed at its prompt
+# as shell-quoted paths plus a space, like Terminal.app and iTerm, and the pane takes focus.
+ready
+drop ".tn-pane.on .tn-body" file "/tmp/Quarterly report.pdf" file /tmp/notes.md
+expect "notes.md"
+shot files-drop

@@ -1,0 +1,5 @@
+# Keyboard shortcuts: an lg sheet with Navigation, Editing and Other sections, key cells as keycaps, Close esc.
+ready
+surface-play "goldens/fixtures/omp-panel-hotkeys.jsonl" until 1
+freeze-anims
+shot omp-panel-hotkeys

@@ -1,0 +1,131 @@
+/* The Deck icon (view/deck.rs): a tab's panes as a stack of app-icon
+   tiles, the focused pane's in front. --dk sizes the whole deck; offsets
+   are percentages of a tile, so they scale with it.
+
+   Tiles are cel-shaded: two flat tones split by a hard band, a lit top
+   edge and an inked outline. Each program's finish sets --a (upper tone),
+   --b (lower tone) and --g (glyph); dark mode deepens the tones and swaps
+   the ink outline for a faint rim. */
+
+.dk{--dk:18px;position:relative;display:inline-block;flex:none;width:var(--dk);height:var(--dk)}
+.dk-c{--a:#50535a;--b:#3a3c42;--g:#fff;position:absolute;left:13%;top:13%;width:74%;height:74%;display:grid;place-items:center;
+  border-radius:27%;color:var(--g);
+  background:linear-gradient(180deg,var(--a) 0%,var(--a) 47%,var(--b) 53%,var(--b) 100%);
+  box-shadow:0 0 0 1px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.42),0 1px 1.5px rgba(0,0,0,.12);
+  transition:transform .32s var(--out)}
+.dk-c .ico{width:64%;height:64%;stroke-width:1.9}
+[data-theme=dark] .dk-c{box-shadow:0 0 0 1px rgba(255,255,255,.16),inset 0 1px 0 rgba(255,255,255,.28),0 1px 2px rgba(0,0,0,.5)}
+
+/* composition: side-by-side splits peek out to the right, stacked ones
+   above; back tiles recede and dim */
+.dk.row.n2 .dk-c{left:3%}
+.dk.row.n3 .dk-c{left:0}
+.dk.col.n2 .dk-c{top:21%}
+.dk.col.n3 .dk-c{top:26%}
+.dk.row .dk-c{transform-origin:100% 50%}
+.dk.col .dk-c{transform-origin:50% 0}
+.dk.row .dk-c.d1{transform:translate(22%,0) scale(.86)}
+.dk.row .dk-c.d2{transform:translate(40%,0) scale(.72)}
+.dk.col .dk-c.d1{transform:translate(0,-22%) scale(.86)}
+.dk.col .dk-c.d2{transform:translate(0,-40%) scale(.72)}
+.dk-c.d1 .ico,.dk-c.d2 .ico{opacity:.55}
+.dk-c.d1{filter:brightness(.88)}
+.dk-c.d2{filter:brightness(.76)}
+
+/* ---------- catalogue: light finish */
+.dk-c.a-shell{--a:#43464e;--b:#2c2e33;--g:#f4f4f5}
+.dk-c.a-vim{--a:#3fbf63;--b:#1f8f41;--g:#fff}
+.dk-c.a-helix{--a:#9a7cf6;--b:#6a4bdc;--g:#fff}
+.dk-c.a-editor{--a:#6f86b8;--b:#4b6195;--g:#fff}
+.dk-c.a-btop{--a:#5d9bff;--b:#2f6ae8;--g:#fff}
+.dk-c.a-htop{--a:#2fc2b4;--b:#12918a;--g:#fff}
+.dk-c.a-top{--a:#ff6a5c;--b:#dc3b33;--g:#fff}
+.dk-c.a-monitor{--a:#3fb4e0;--b:#1c86b8;--g:#fff}
+.dk-c.a-git{--a:#f77a45;--b:#d6501f;--g:#fff}
+.dk-c.a-lazygit{--a:#ffc53d;--b:#e39a0b;--g:#3a2600}
+.dk-c.a-claude{--a:#e4865f;--b:#c45a35;--g:#fff7f2}
+.dk-c.a-codex{--a:#fafafa;--b:#e4e4e7;--g:#18181b}
+.dk-c.a-omp{--a:#44cfff;--b:#3b6cff;--g:#fff}
+.dk-c.a-agent{--a:#b38af7;--b:#8a57e6;--g:#fff}
+.dk-c.a-cargo{--a:#d88a52;--b:#a65a26;--g:#fff}
+.dk-c.a-node{--a:#79c95a;--b:#468f2c;--g:#fff}
+.dk-c.a-python{--a:#4a87d0;--b:#2e5f9e;--g:#ffd84d}
+.dk-c.a-docker{--a:#3aa6f4;--b:#1373c6;--g:#fff}
+.dk-c.a-go{--a:#3fd0e0;--b:#0e9fb3;--g:#fff}
+.dk-c.a-make{--a:#9aa3ad;--b:#6b747e;--g:#fff}
+.dk-c.a-build{--a:#ffb23e;--b:#e0840c;--g:#fff}
+.dk-c.a-ssh{--a:#5b6b8f;--b:#39456a;--g:#e9eefc}
+.dk-c.a-pager{--a:#e6dcc5;--b:#cbbd9c;--g:#4a3f2a}
+.dk-c.a-database{--a:#6f7ce6;--b:#4450b9;--g:#fff}
+.dk-c.a-other{--a:#8b8f97;--b:#696d75;--g:#fff}
+/* file blocks (Program::File): paper for text and code, then by type */
+.dk-c.a-file{--a:#fbfbf9;--b:#e7e7e2;--g:#3d4047}
+.dk-c.a-note{--a:#ffe07a;--b:#f5c542;--g:#5a4200}
+.dk-c.a-md{--a:#5f7896;--b:#435a76;--g:#fff}
+.dk-c.a-image{--a:#35c38a;--b:#17975f;--g:#fff}
+.dk-c.a-pdf{--a:#ef5b52;--b:#c9322b;--g:#fff}
+.dk-c.a-media{--a:#e5609d;--b:#bd3874;--g:#fff}
+.dk-c.a-bin{--a:#3c4048;--b:#272a30;--g:#8ee6b5}
+
+/* ---------- catalogue: dark finish (deeper tones, same identity) */
+[data-theme=dark] .dk-c.a-shell{--a:#2e3036;--b:#1c1d21;--g:#e4e4e7}
+[data-theme=dark] .dk-c.a-vim{--a:#2f9e4f;--b:#17702f}
+[data-theme=dark] .dk-c.a-helix{--a:#8467e8;--b:#5436c4}
+[data-theme=dark] .dk-c.a-editor{--a:#5a70a2;--b:#3b4d7a}
+[data-theme=dark] .dk-c.a-btop{--a:#4a86f0;--b:#2452c6}
+[data-theme=dark] .dk-c.a-htop{--a:#1fa89c;--b:#0c7670}
+[data-theme=dark] .dk-c.a-top{--a:#e8574a;--b:#b52c26}
+[data-theme=dark] .dk-c.a-monitor{--a:#2c9ccb;--b:#156c97}
+[data-theme=dark] .dk-c.a-git{--a:#e5683a;--b:#b33f16}
+[data-theme=dark] .dk-c.a-lazygit{--a:#f0b429;--b:#c27f06}
+[data-theme=dark] .dk-c.a-claude{--a:#d47650;--b:#a74826}
+[data-theme=dark] .dk-c.a-codex{--a:#3a3a40;--b:#26262b;--g:#fafafa}
+[data-theme=dark] .dk-c.a-omp{--a:#33b8ee;--b:#2f58e0}
+[data-theme=dark] .dk-c.a-agent{--a:#9d74e8;--b:#7043cc}
+[data-theme=dark] .dk-c.a-cargo{--a:#c27744;--b:#8a4719}
+[data-theme=dark] .dk-c.a-node{--a:#63b247;--b:#387520}
+[data-theme=dark] .dk-c.a-python{--a:#3b74ba;--b:#234b80}
+[data-theme=dark] .dk-c.a-docker{--a:#2a92de;--b:#0e5ca3}
+[data-theme=dark] .dk-c.a-go{--a:#2bb6c6;--b:#0a8294}
+[data-theme=dark] .dk-c.a-make{--a:#7c858f;--b:#555d66}
+[data-theme=dark] .dk-c.a-build{--a:#eb9e2a;--b:#b96a06}
+[data-theme=dark] .dk-c.a-ssh{--a:#4a5878;--b:#2b3452}
+[data-theme=dark] .dk-c.a-pager{--a:#b9ae94;--b:#8f8469;--g:#2a2418}
+[data-theme=dark] .dk-c.a-database{--a:#5d69d4;--b:#353fa1}
+[data-theme=dark] .dk-c.a-other{--a:#6e727a;--b:#4f535a}
+[data-theme=dark] .dk-c.a-file{--a:#d9d9d4;--b:#b3b3ad;--g:#26282d}
+[data-theme=dark] .dk-c.a-note{--a:#e8c555;--b:#c29a1f;--g:#3d2d00}
+[data-theme=dark] .dk-c.a-md{--a:#4c6482;--b:#33475f}
+[data-theme=dark] .dk-c.a-image{--a:#26a877;--b:#0f7a4c}
+[data-theme=dark] .dk-c.a-pdf{--a:#d9463e;--b:#a8241e}
+[data-theme=dark] .dk-c.a-media{--a:#cf4d89;--b:#9e2a5e}
+[data-theme=dark] .dk-c.a-bin{--a:#2b2e35;--b:#1a1c21;--g:#7fd9a6}
+
+/* ---------- state: a busy program breathes a live ring; an unseen alert
+   rings the tile in the attention colour */
+.dk-c.d0.busy::after{content:"";position:absolute;left:-1.5px;top:-1.5px;right:-1.5px;bottom:-1.5px;border-radius:32%;pointer-events:none;
+  box-shadow:0 0 0 1px rgba(var(--live-rgb),.55);animation:dkLive 2.2s var(--ease) infinite}
+@keyframes dkLive{0%{opacity:0}50%{opacity:1}100%{opacity:0}}
+.dk-c.alert{box-shadow:0 0 0 1.5px var(--ink-pen),inset 0 1px 0 rgba(255,255,255,.42),0 0 6px rgba(var(--ink-pen-rgb),.45)}
+
+/* ---------- motion: a split's tile slides in from its side, a closed
+   pane's slides out, moved tiles glide from their old depth */
+/* a split's card slides in with the pane (nothing overshoots) */
+.dk.row .dk-c.in{animation:dkInRow .3s var(--out) both}
+.dk.col .dk-c.in{animation:dkInCol .3s var(--out) both}
+@keyframes dkInRow{from{opacity:0;transform:translate(70%,0) scale(.5)}}
+@keyframes dkInCol{from{opacity:0;transform:translate(0,-70%) scale(.5)}}
+.dk.row .dk-c.out{animation:dkOutRow .3s var(--ease) forwards}
+.dk.col .dk-c.out{animation:dkOutCol .3s var(--ease) forwards}
+@keyframes dkOutRow{to{opacity:0;transform:translate(70%,0) scale(.5)}}
+@keyframes dkOutCol{to{opacity:0;transform:translate(0,-70%) scale(.5)}}
+.dk-c.from-d0{animation:dkFrom0 .34s var(--out)}
+.dk.row .dk-c.from-d1{animation:dkFromRow1 .34s var(--out)}
+.dk.row .dk-c.from-d2{animation:dkFromRow2 .34s var(--out)}
+.dk.col .dk-c.from-d1{animation:dkFromCol1 .34s var(--out)}
+.dk.col .dk-c.from-d2{animation:dkFromCol2 .34s var(--out)}
+@keyframes dkFrom0{from{transform:none}}
+@keyframes dkFromRow1{from{transform:translate(22%,0) scale(.86)}}
+@keyframes dkFromRow2{from{transform:translate(40%,0) scale(.72)}}
+@keyframes dkFromCol1{from{transform:translate(0,-22%) scale(.86)}}
+@keyframes dkFromCol2{from{transform:translate(0,-40%) scale(.72)}}

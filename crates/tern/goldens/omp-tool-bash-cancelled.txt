@@ -1,0 +1,4 @@
+# Bash cancelled: aborted status, note 'cancelled', output kept, quiet notice line.
+ready
+surface-play "goldens/fixtures/omp-tool-bash-cancelled.jsonl" until 6
+shot omp-tool-bash-cancelled

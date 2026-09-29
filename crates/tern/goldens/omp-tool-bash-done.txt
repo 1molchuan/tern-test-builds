@@ -1,0 +1,4 @@
+# Bash done: quiet success, collapsed to a 10-line tail preview, took timer frozen.
+ready
+surface-play "goldens/fixtures/omp-tool-bash-done.jsonl" until 7
+shot omp-tool-bash-done

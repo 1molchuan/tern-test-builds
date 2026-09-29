@@ -10,6 +10,10 @@
 //! [`crate::Dirty::PAINT`]. The same property trees drive [`client_rect`]
 //! (`getBoundingClientRect`) and [`hit_test`].
 //!
+//! Content and geometry changes carry [`crate::Dirty::CONTENT`] until paint
+//! consumes them, even after layout clears its own flags. Composite-only
+//! changes preserve local ink bounds but invalidate ancestor content.
+//!
 //! Layer policy: a stacking context gets a layer when it has opacity < 1, a
 //! non-translation transform (translations fold into coordinates), a
 //! filter, backdrop filter, gradient mask (not the rim idiom, which paints
@@ -28,22 +32,19 @@ pub mod svg;
 mod svg_image;
 mod text;
 mod turbulence;
+pub(crate) mod web;
 
 use std::{cell::Cell, rc::Rc};
 
 use rustc_hash::FxHashMap;
 use stencil_color::{PremulRgba8, Rgba};
 
-pub(crate) use self::geometry::{map_rect, to_parent};
+pub(crate) use self::geometry::{map_rect, to_parent, to_viewport};
 pub use self::{
 	hit::{client_rect, hit_test, to_local},
 	masks::MaskCache,
 };
-use crate::{
-	ComputedStyle, Dirty, Document, ImageKey, NodeId,
-	css::{Invalidation, Property},
-	gfx, text as txt,
-};
+use crate::{ComputedStyle, Dirty, Document, ImageKey, NodeId, css::Property, gfx, text as txt};
 
 /// Custom content painter installed with [`Document::set_painter`].
 pub type Painter = Rc<dyn Fn(&mut PaintCx<'_>)>;
@@ -144,8 +145,6 @@ pub struct NodePaint {
 	/// Bumped whenever the node's painted output changes (keys cached ink
 	/// bounds).
 	pub generation: u64,
-	/// Style at the last paint invalidation (detects composite-only changes).
-	style:          Option<Rc<ComputedStyle>>,
 }
 
 /// How a transformed layer was rasterized at the last build (for the
@@ -175,6 +174,9 @@ pub struct Caches {
 	glyphs: Vec<gfx::GlyphInstance>,
 	spans:  Vec<text::SpanInfo>,
 	nodes:  Vec<NodeId>,
+	/// The emitter's clip bookkeeping: pushed clips, enclosing layers and
+	/// the chain scratch.
+	clips:  emit::Clips,
 }
 
 /// Document-wide paint state.
@@ -193,6 +195,11 @@ pub struct PaintState {
 	/// fade, animating painters) and wants another frame.
 	pub animating: bool,
 	plan:          order::Plan,
+	/// [`Document::generation`] when `plan` was built (`None` before the
+	/// first paint).
+	built:         Option<u64>,
+	/// Buffers of [`Document::web_layers`](crate::Document::web_layers).
+	web:           web::Scratch,
 	caches:        Caches,
 	frame:         u64,
 	timed:         Vec<NodeId>,
@@ -253,14 +260,6 @@ pub fn canvas_color(doc: &Document) -> Rgba {
 		.computed
 		.color(Property::BackgroundColor)
 }
-/// Whether anything but composite-only properties differ, custom
-/// properties included (painters read them).
-fn paint_changed(old: &ComputedStyle, new: &ComputedStyle) -> bool {
-	(!Rc::ptr_eq(&old.vars, &new.vars) && *old.vars != *new.vars)
-		|| old.iter().zip(new.iter()).any(|((p, a), (_, b))| {
-			a != b && p.invalidation() != Invalidation::Composite && p != Property::ZIndex
-		})
-}
 
 /// Bumps generations for dirty nodes: the node itself (unless only its
 /// composite properties changed) and every ancestor (whose rasters contain
@@ -268,25 +267,23 @@ fn paint_changed(old: &ComputedStyle, new: &ComputedStyle) -> bool {
 fn invalidate(doc: &mut Document) {
 	let mut dirty = std::mem::take(&mut doc.paint.dirty_nodes);
 	dirty.clear();
+	for &id in &doc.paint.timed {
+		if let Some(n) = doc.nodes.get_mut(id) {
+			n.dirty.insert(Dirty::PAINT | Dirty::CONTENT);
+		}
+	}
 	for (id, n) in &mut doc.nodes {
 		if n.dirty.contains(Dirty::PAINT) {
 			n.dirty.remove(Dirty::PAINT);
 			dirty.push(id);
 		}
 	}
-	dirty.append(&mut doc.paint.timed);
 	for &id in &dirty {
 		let Some(n) = doc.nodes.get_mut(id) else {
 			continue;
 		};
-		let style = Rc::clone(&n.style.computed);
-		let own = match &n.paint.style {
-			Some(old) if Rc::ptr_eq(old, &style) => true,
-			Some(old) => paint_changed(old, &style) || n.dirty.contains(Dirty::LAYOUT),
-			None => true,
-		};
-		n.paint.style = Some(style);
-		if own {
+		if n.dirty.contains(Dirty::CONTENT) {
+			n.dirty.remove(Dirty::CONTENT);
 			n.paint.generation += 1;
 		}
 		let mut at = n.parent;
@@ -334,9 +331,11 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	caches.texts.retain(|id, _| doc.nodes.contains_key(*id));
 	caches.raster.retain(|id, _| doc.nodes.contains_key(*id));
 	doc.fonts = fonts;
+	let built = doc.generation();
 	let ps = &mut doc.paint;
 	ps.scene = scene;
 	ps.plan = plan;
+	ps.built = Some(built);
 	ps.caches = caches;
 	ps.animating = animating || !timed.is_empty();
 	ps.dirty = ps.animating;

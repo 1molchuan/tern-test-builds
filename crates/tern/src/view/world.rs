@@ -4,14 +4,61 @@
 //!
 //! World commands:
 //! - `ready`: wait until every visible pane shows its shell prompt.
-//! - `run "<command>"`: type a command line and Enter into the focused
-//!   pane, then let it print for a moment (real time).
-//! - `split right|down`, `close`, `zoom`, `equalize`,
-//!   `focus left|right|up|down|next|prev`, `resize left|right|up|down`.
+//! - `git-read`: wait until the focused pane's directory has been read for its
+//!   git part ([`crate::gitinfo`]; a checkout or not).
+//! - `link-read`: wait until the path under the pointer (link modifier held)
+//!   has been checked for existence ([`super::termlinks`]).
+//! - `run "<command>"`: type a command line and Enter into the focused pane,
+//!   then let it print for a moment (real time). `{fixtures}` in it is the
+//!   committed file fixtures' absolute directory
+//!   (`crates/tern/goldens/fixtures/files`), so scenarios can `cd` there
+//!   wherever the shells start.
+//! - `expect "<text>"`: wait (real time) until the focused pane's grid shows
+//!   `text` on one row: a shell's echo of typed or dropped input, a command's
+//!   output. Fails at the harness timeout.
+//! - `split right|down`, `close`, `zoom`, `equalize`, `focus
+//!   left|right|up|down|next|prev`, `resize left|right|up|down`.
 //! - `tab new|next|prev|close|<n>`, `rename "<name>"`.
-//! - `palette ["<query>"]`, `find "<query>"`, `context pane|tab` (the pane
-//!   or tab popover menu), `sidebar`, `font <px>`.
+//! - `palette ["<query>"]`, `find "<query>"`, `context pane|tab` (the pane or
+//!   tab popover menu), `sidebar`, `font <px>`.
 //! - `layout classic|edge|strip|rail|float|tiles`.
+//! - `decorations client|server`: show or hide the window controls Linux
+//!   draws when the compositor grants no decorations (see [`super::csd`]).
+//! - `alert bell ["<detail>"]|done <status> "<command>" [<seconds>]|exited
+//!   <status>|waiting "<message>"`: a needs-attention entry on the focused
+//!   pane; `inbox [go|clear|close]`: open the inbox, go to its selected entry,
+//!   clear it, close it.
+//! - `theme [dark|light] "<name>"`, `themes ["<name>"]`, `scroll <lines>`,
+//!   `copy`: see [`super::qol`].
+//! - `melt [progress]`: close the current session (the melt plays over its last
+//!   frame) and let `progress` (0–1, default 1) of the melt play;
+//!   `freeze-anims` after it holds the frame mid-melt.
+//! - `tabs …`, `filter …`, `status-bar …`, `style …`, `interface-style`,
+//!   `picker …`, `goto …`, `insert-path …`, `running …`, `drag-pane …`,
+//!   `move-pane …`, `tidy`, `previous-tab`: see [`super::navworld`].
+//! - `session new|switch|rename|close …`, `sessions ["<query>"]`, `block
+//!   shell|agent`, `agent-command "<command>"`: see [`super::sessworld`].
+//! - `surface-play "<file.jsonl>" [from <frame>] [until <frame>]`: replay a
+//!   recording of a program's surface protocol output into the focused pane,
+//!   which it restarts as a stand-in `omp` first (see [`super::surface`]).
+//! - `feed "<file>"`: print a file's text into the focused pane as if its
+//!   program wrote it (lines end in CR LF, `\e` is ESC, `\a` BEL), through
+//!   the same stand-in: prompts, bars and output drawn from fixed bytes.
+//! - `remote loopback|state|identity|add|stage|peers|popover|hosts|switch|
+//!   disconnect|rtt|hold|release …`: remote hosts, played by an in-process
+//!   daemon; see [`super::remoteworld`].
+//! - `prefs [<page>]`, `prefs search "<query>"`, `prefs preview "<theme>"`,
+//!   `prefs known-hosts "<file>"`, `prefs close`: the preferences page (see
+//!   [`super::prefs::Script`]).
+//! - `browser open ["<address or search>"]`, `browser address`: browser
+//!   blocks (see [`super::browser::Script`]); what their pages report is the
+//!   scenario's `webview` (`webview ".tn-pane.on .kit-web-page" title "…"`).
+//! - `file open|mode|goto|select|zoom|find|save|disk|delete-on-disk|
+//!   fixture|scratch|menu|choose|wait …`: file blocks (see
+//!   [`super::fileworld`]); `state.file_blocks[]` describes them.
+//! - `peek [strip|mission|close]`: tab peek (default) or Mission Control at
+//!   rest, or back to the terminal (the gesture is the harness's `swipe up|down
+//!   [X Y] [to P] [hold]`).
 
 use std::{
 	fmt,
@@ -42,8 +89,14 @@ const RUN_OUTPUT: Duration = Duration::from_millis(1200);
 pub enum World {
 	/// `ready`.
 	Ready,
+	/// `git-read`.
+	GitRead,
+	/// `link-read`.
+	LinkRead,
 	/// `run "<command>"`.
 	Run(String),
+	/// `expect "<text>"`.
+	Expect(String),
 	/// `split right|down`.
 	Split(Axis),
 	/// `close`.
@@ -70,8 +123,42 @@ pub enum World {
 	Sidebar,
 	/// `font <px>`.
 	Font(u16),
+	/// `decorations client|server`: the window controls Linux draws without
+	/// server-side decorations, shown or hidden ([`super::csd`]).
+	Decorations(bool),
 	/// `layout <name>`.
 	Layout(Layout),
+	/// `alert …`.
+	Alert(super::inbox::Seed),
+	/// `inbox [go|clear|close]`.
+	Inbox(super::inbox::Op),
+	/// `peek [strip|mission|close]`: tab peek or Mission Control at rest.
+	Peek(super::peek::Level),
+	/// `melt [progress]`.
+	Melt(super::melt::Progress),
+	/// `theme …`, `themes …`, `scroll …`, `copy`.
+	Qol(super::qol::Qol),
+	/// Tabs and navigation: `tabs …`, `goto …`, `drag-pane …` and more.
+	Nav(super::navworld::Nav),
+	/// Sessions and blocks: `session …`, `sessions …`, `block …`,
+	/// `agent-command …`.
+	Sess(super::sessworld::Sess),
+	/// Remote hosts: `remote …`.
+	Remote(super::remoteworld::Remote),
+	/// The preferences page: `prefs …`.
+	Prefs(super::prefs::Script),
+	/// `surface-play "<file.jsonl>" [from <frame>] [until <frame>]`.
+	SurfacePlay(super::surface::Play),
+	/// `feed "<file>"`.
+	Feed(PathBuf),
+	/// Browser blocks: `browser …`.
+	Browser(super::browser::Script),
+	/// Pictures in picture: `pip …`.
+	Pip(super::pip::Script),
+	/// The Files pane: `files …`.
+	Files(super::filesworld::Files),
+	/// File blocks: `file …`.
+	File(super::fileworld::File),
 }
 
 /// Where `focus` moves.
@@ -101,6 +188,8 @@ pub enum TabOp {
 pub struct Script {
 	/// A deadline the current wait runs to.
 	until: Option<Instant>,
+	/// The text `expect` waits for.
+	expect: Option<String>,
 }
 
 /// `left|right|up|down`.
@@ -132,7 +221,10 @@ impl scenario::World for World {
 		let word = || a.text().map(|t| t.trim().to_owned());
 		let parsed = match a.head {
 			"ready" => Ok(Self::Ready),
+			"git-read" => Ok(Self::GitRead),
+			"link-read" => Ok(Self::LinkRead),
 			"run" => text().map(Self::Run),
+			"expect" => text().map(Self::Expect),
 			"split" => word().and_then(|w| match w.as_str() {
 				"right" => Ok(Self::Split(Axis::Row)),
 				"down" => Ok(Self::Split(Axis::Column)),
@@ -149,7 +241,9 @@ impl scenario::World for World {
 					.ok_or_else(|| String::from("focus takes left, right, up, down, next or prev")),
 			}),
 			"resize" => word().and_then(|w| {
-				dir(&w).map(Self::Resize).ok_or_else(|| String::from("resize takes left, right, up or down"))
+				dir(&w)
+					.map(Self::Resize)
+					.ok_or_else(|| String::from("resize takes left, right, up or down"))
 			}),
 			"tab" => word().and_then(|w| match w.as_str() {
 				"new" => Ok(Self::Tab(TabOp::New)),
@@ -172,16 +266,67 @@ impl scenario::World for World {
 				_ => Err(String::from("context takes pane or tab")),
 			}),
 			"sidebar" => Ok(Self::Sidebar),
+			"decorations" => word().and_then(|w| match w.as_str() {
+				"client" => Ok(Self::Decorations(true)),
+				"server" => Ok(Self::Decorations(false)),
+				_ => Err(String::from("decorations takes client or server")),
+			}),
 			"font" => word().and_then(|w| {
-				w.parse().map(Self::Font).map_err(|_| String::from("font takes a size in px"))
+				w.parse()
+					.map(Self::Font)
+					.map_err(|_| String::from("font takes a size in px"))
 			}),
 			"layout" => word().and_then(|w| {
 				Layout::ALL
 					.into_iter()
 					.find(|l| l.label().eq_ignore_ascii_case(&w))
 					.map(Self::Layout)
-					.ok_or_else(|| String::from("layout takes classic, edge, strip, rail, float or tiles"))
+					.ok_or_else(|| {
+						String::from("layout takes classic, edge, strip, rail, float or tiles")
+					})
 			}),
+			"alert" => super::inbox::Seed::parse(&words(a)).map(Self::Alert),
+			"inbox" => super::inbox::Op::parse(&words(a)).map(Self::Inbox),
+			"peek" => match a
+				.text()
+				.map(|t| t.trim().to_owned())
+				.unwrap_or_default()
+				.as_str()
+			{
+				"" | "strip" => Ok(Self::Peek(super::peek::Level::Peek)),
+				"mission" => Ok(Self::Peek(super::peek::Level::Mission)),
+				"close" => Ok(Self::Peek(super::peek::Level::Closed)),
+				_ => Err(String::from("peek takes strip, mission or close")),
+			},
+			"melt" if a.args.is_empty() => Ok(Self::Melt(super::melt::Progress::END)),
+			"melt" => text().and_then(|w| super::melt::Progress::parse(w.trim()).map(Self::Melt)),
+			"surface-play" => super::surface::Play::parse(&words(a), fixture).map(Self::SurfacePlay),
+			"feed" => text().map(|path| Self::Feed(fixture(&path))),
+			head @ ("theme" | "themes" | "scroll" | "copy") => {
+				return super::qol::Qol::parse(head, &words(a)).map(|q| q.map(Self::Qol));
+			},
+			head @ ("tabs" | "filter" | "status-bar" | "style" | "interface-style" | "picker"
+			| "goto" | "insert-path" | "running" | "drag-pane" | "move-pane" | "tidy"
+			| "previous-tab") => {
+				let text: Vec<&str> = a.args.iter().map(|t| t.text.as_str()).collect();
+				return super::navworld::Nav::parse(head, Some(text.join(" ")))
+					.map(|n| n.map(Self::Nav));
+			},
+			head @ ("session" | "sessions" | "block" | "agent-command") => {
+				let text: Vec<&str> = a.args.iter().map(|t| t.text.as_str()).collect();
+				return super::sessworld::Sess::parse(head, Some(text.join(" ")))
+					.map(|n| n.map(Self::Sess));
+			},
+			head @ "remote" => {
+				let text: Vec<&str> = a.args.iter().map(|t| t.text.as_str()).collect();
+				return super::remoteworld::Remote::parse(head, Some(text.join(" ")))
+					.map(|n| n.map(Self::Remote));
+			},
+			"prefs" => super::prefs::Script::parse(&words(a), fixture).map(Self::Prefs),
+			"browser" => super::browser::Script::parse(&words(a)).map(Self::Browser),
+			"pip" => super::pip::Script::parse(&words(a)).map(Self::Pip),
+			"files" => super::filesworld::Files::parse(&words(a)).map(Self::Files),
+			"file" => super::fileworld::File::parse(&words(a), fixture).map(Self::File),
 			_ => return None,
 		};
 		Some(parsed)
@@ -191,15 +336,31 @@ impl scenario::World for World {
 		let s = &mut app.session;
 		match self {
 			Self::Ready => return Ok(Settle::Until { done: ready, then: SETTLED_MS }),
+			Self::GitRead => {
+				app.render();
+				return Ok(Settle::Until { done: git_read, then: SETTLED_MS });
+			},
+			Self::LinkRead => {
+				return Ok(Settle::Until { done: link_read, then: 100.0 });
+			},
 			Self::Run(line) => {
 				let term = s
 					.focus_id()
 					.and_then(|id| s.pane_mut(id))
 					.and_then(|p| p.term.as_mut())
 					.ok_or_else(|| CommandError::Failed(String::from("no running shell has focus")))?;
+				let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(super::fileworld::FIXTURES);
+				let line = line.replace("{fixtures}", &fixtures.to_string_lossy());
 				term.write(format!("{line}\r").as_bytes());
 				app.script.until = Some(Instant::now() + RUN_OUTPUT);
 				return Ok(Settle::Until { done: deadline, then: 100.0 });
+			},
+			Self::Expect(text) => {
+				if s.focused().and_then(|p| p.term.as_ref()).is_none() {
+					return Err(CommandError::Failed(String::from("expect: no terminal has focus")));
+				}
+				app.script.expect = Some(text.clone());
+				return Ok(Settle::Until { done: expected, then: 100.0 });
 			},
 			Self::Split(axis) => s.split(*axis),
 			Self::Close => s.close_focused(),
@@ -234,8 +395,49 @@ impl scenario::World for World {
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Sidebar => s.toggle_sidebar(),
+			Self::Decorations(client) => super::csd::force(app, *client),
 			Self::Font(px) => s.set_font(*px),
 			Self::Layout(layout) => s.set_layout(*layout),
+			Self::Alert(seed) => seed.apply(s).map_err(CommandError::Failed)?,
+			Self::Inbox(op) => {
+				app.render();
+				op.run(app).map_err(CommandError::Failed)?;
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Peek(level) => {
+				app.render();
+				super::peek::show(app, *level);
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Melt(progress) => return Ok(super::melt::run(app, *progress)),
+			Self::Qol(command) => {
+				command.run(app)?;
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Nav(command) => return command.run(app),
+			Self::Sess(command) => return command.run(app),
+			Self::Remote(command) => return command.run(app),
+			Self::Prefs(script) => {
+				app.render();
+				return script.run(app);
+			},
+			Self::SurfacePlay(play) => {
+				app.render();
+				return play.run(app);
+			},
+			Self::Feed(path) => {
+				let text = std::fs::read_to_string(path)
+					.map_err(|e| CommandError::Failed(format!("{}: {e}", path.display())))?;
+				app.render();
+				return super::surface::feed(app, &printed(&text));
+			},
+			Self::Browser(script) => {
+				app.render();
+				return script.run(app);
+			},
+			Self::Pip(script) => return script.run(app),
+			Self::Files(command) => return command.run(app),
+			Self::File(command) => return command.run(app),
 		}
 		app.render();
 		// New shells start in the background: wait for their prompts.
@@ -265,7 +467,10 @@ impl fmt::Display for World {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
 			Self::Ready => write!(f, "ready"),
+			Self::GitRead => write!(f, "git-read"),
+			Self::LinkRead => write!(f, "link-read"),
 			Self::Run(line) => write!(f, "run {line:?}"),
+			Self::Expect(text) => write!(f, "expect {text:?}"),
 			Self::Split(Axis::Row) => write!(f, "split right"),
 			Self::Split(Axis::Column) => write!(f, "split down"),
 			Self::Close => write!(f, "close"),
@@ -284,19 +489,65 @@ impl fmt::Display for World {
 			Self::Find(q) => write!(f, "find {q:?}"),
 			Self::Context(pane) => write!(f, "context {}", if *pane { "pane" } else { "tab" }),
 			Self::Sidebar => write!(f, "sidebar"),
+			Self::Decorations(client) => {
+				write!(f, "decorations {}", if *client { "client" } else { "server" })
+			},
 			Self::Font(px) => write!(f, "font {px}"),
 			Self::Layout(layout) => write!(f, "layout {}", layout.label().to_lowercase()),
+			Self::Alert(seed) => write!(f, "alert {seed}"),
+			Self::Inbox(op) => write!(f, "{op}"),
+			Self::Peek(level) => write!(f, "peek {}", match level {
+				super::peek::Level::Closed => "close",
+				super::peek::Level::Peek => "strip",
+				super::peek::Level::Mission => "mission",
+			}),
+			Self::Melt(progress) => write!(f, "melt {progress}"),
+			Self::Qol(command) => write!(f, "{command}"),
+			Self::Nav(command) => write!(f, "{command}"),
+			Self::Sess(command) => write!(f, "{command}"),
+			Self::Remote(command) => write!(f, "{command}"),
+			Self::Files(command) => write!(f, "{command}"),
+			Self::File(command) => write!(f, "{command}"),
+			Self::Prefs(script) => write!(f, "{script}"),
+			Self::SurfacePlay(play) => write!(f, "{play}"),
+			Self::Feed(path) => write!(f, "feed {:?}", path.display().to_string()),
+			Self::Browser(script) => write!(f, "{script}"),
+			Self::Pip(script) => write!(f, "{script}"),
 		}
 	}
 }
 
 /// Whether every visible pane shows its prompt (or ended).
-fn ready(app: &Tern) -> bool {
+pub(super) fn ready(app: &Tern) -> bool {
 	app.session.tab().is_none_or(|t| {
 		t.visible()
 			.iter()
 			.filter_map(|&id| app.session.pane(id))
-			.all(|p| !p.alive() || p.at_prompt())
+			.all(|p| !p.alive() || !p.body.is_program() || p.at_prompt())
+	})
+}
+
+/// Whether the focused pane's directory has been read for its git part.
+fn git_read(app: &Tern) -> bool {
+	app.session
+		.focused()
+		.is_none_or(|p| app.session.git.has_read(&p.cwd))
+}
+
+/// Whether the path under the pointer has been checked for existence.
+fn link_read(app: &Tern) -> bool {
+	!super::termlinks::pending(app)
+}
+
+/// Whether the focused pane's grid shows the text `expect` waits for on
+/// one of its rows.
+fn expected(app: &Tern) -> bool {
+	let Some(text) = app.script.expect.as_deref() else {
+		return true;
+	};
+	app.session.focused().and_then(|p| p.term.as_ref()).is_some_and(|t| {
+		let screen = t.screen();
+		(0..screen.rows()).any(|row| screen.runs(row).into_iter().map(|r| r.text).collect::<String>().contains(text))
 	})
 }
 
@@ -305,12 +556,52 @@ fn deadline(app: &Tern) -> bool {
 	app.script.until.is_none_or(|t| Instant::now() >= t)
 }
 
+/// A fixture path: as given when it exists from the current directory,
+/// else under the crate (goldens run from the repository or the crate).
+fn fixture(path: &str) -> PathBuf {
+	let given = PathBuf::from(path.trim());
+	if given.is_absolute() || given.exists() {
+		given
+	} else {
+		std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(given)
+	}
+}
+
+/// What `feed` prints for fixture text `text`: its lines ending in CR LF
+/// (none after the last), `\e` as ESC and `\a` as BEL.
+fn printed(text: &str) -> Vec<u8> {
+	text.strip_suffix('\n')
+		.unwrap_or(text)
+		.replace("\\e", "\x1b")
+		.replace("\\a", "\x07")
+		.replace('\n', "\r\n")
+		.into_bytes()
+}
+
+/// A command's arguments as text.
+fn words<'a>(a: &'a Args<'_>) -> Vec<&'a str> {
+	a.args.iter().map(|t| t.text.as_str()).collect()
+}
+
 /// Usage of Tern's own arguments.
-const USAGE: &str = "tern [DIR] [--dir DIR]: open a terminal in DIR (default: the current directory)\n\nworld \
-                     commands: ready, run \"<command>\", split right|down, close, zoom, equalize, focus \
-                     left|right|up|down|next|prev, resize left|right|up|down, tab new|next|prev|close|<n>, \
-                     rename \"<name>\", palette [\"<query>\"], find \"<query>\", context pane|tab, sidebar, font <px>, \
-                     layout classic|edge|strip|rail|float|tiles";
+const USAGE: &str =
+	"tern [DIR] [--dir DIR]: open a terminal in DIR (default: the current directory)\n\nworld \
+	 commands: ready, git-read, link-read, run \"<command>\" ({fixtures}: the file fixtures' directory), split right|down, close, zoom, equalize, focus \
+	 left|right|up|down|next|prev, resize left|right|up|down, tab new|next|prev|close|<n>, rename \
+	 \"<name>\", palette [\"<query>\"], find \"<query>\", context pane|tab, sidebar, font <px>, \
+	 decorations client|server, \
+	 layout classic|edge|strip|rail|float|tiles, alert bell|done|exited|waiting …, inbox \
+	 [go|clear|close], melt [progress], peek [strip|mission|close], theme [dark|light] \"<name>\", \
+	 themes [\"<name>\"], scroll <lines>, copy, session new|switch|rename|close [\"<name>\"], \
+	 sessions [\"<query>\"], block shell|agent, agent-command \"<command>\", surface-play \
+	 \"<file.jsonl>\" [from <frame>] [until <frame>], feed \"<file>\", remote \
+	 loopback|state|identity|add|stage|peers|popover|hosts|switch|disconnect …, prefs \
+	 [<page>|search \"<query>\"|preview \"<theme>\"|known-hosts \"<file>\"|close], browser \
+	 open [\"<address>\"]|address, file \
+	 open|mode|goto|select|zoom|find|save|disk|delete-on-disk|fixture|scratch|menu|choose|wait …\n\ntern daemon \
+	 [--socket PATH]: the session daemon (windows start it)\n\ntern \
+	 ls|inspect|new|split|run|move|pip|dock|rename|focus|close|kill|wait|keep-open|send|capture|process|events \
+	 …: script sessions through the daemon, every window following live (tern ls --help)";
 
 /// Opens Tern with one tab in `--dir DIR` or the first positional.
 ///
@@ -327,10 +618,13 @@ const USAGE: &str = "tern [DIR] [--dir DIR]: open a terminal in DIR (default: th
 	default_shots = ["single", "split", "palette", "find", "tabs"],
 	appearances = [false, true],
 	goldens = "goldens",
-	state = Tern::state
+	state = Tern::state,
+	associations = super::file::associations
 )]
 pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let mut dir = None;
+	// `tern FILE[:LINE[:COL]]`: its directory, then the file in a tab.
+	let mut file: Option<(PathBuf, Option<u32>, Option<u32>)> = None;
 	let mut it = args.iter();
 	while let Some(arg) = it.next() {
 		match arg.as_str() {
@@ -338,7 +632,18 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 			flag if flag.starts_with('-') => {},
 			path => {
 				if dir.is_none() {
-					dir = Some(PathBuf::from(path));
+					let (bare, line, col) = stencil_editor::file::split_position(path);
+					let candidate = PathBuf::from(bare);
+					if std::fs::metadata(&candidate).is_ok_and(|m| m.is_file()) {
+						let parent = candidate
+							.parent()
+							.filter(|p| !p.as_os_str().is_empty())
+							.map_or_else(|| PathBuf::from("."), std::path::Path::to_path_buf);
+						dir = Some(parent);
+						file = Some((candidate, line, col));
+					} else {
+						dir = Some(PathBuf::from(path));
+					}
 				}
 			},
 		}
@@ -349,29 +654,89 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let dir = std::fs::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 	let headless = mode == Mode::Headless;
 	let settings = if headless {
-		// Shots follow the `appearance` command.
-		Settings { theme: ThemePref::System, ..Settings::default() }
+		// Shots follow the `appearance` command; goldens are written against
+		// the classic shell and pick other layouts with `layout`.
+		Settings { theme: ThemePref::System, layout: Layout::Classic, ..Settings::default() }
 	} else {
 		Settings::load()
 	};
-	let mut app = Tern::new(Session::new(settings, dir, headless));
-	// Offscreen frames have no desktop behind them to show through.
+	let mut session = Session::new(settings, dir, headless);
+	// Windows keep their programs in the session daemon; headless runs
+	// never touch it. iOS runs none: its panes are remote hosts'.
+	#[cfg(not(target_os = "ios"))]
 	if !headless {
+		session.attach_daemon();
+	}
+	#[cfg(target_os = "ios")]
+	if !headless {
+		session.remote_only();
+	}
+	let mut app = Tern::new(session);
+	// Offscreen frames have no desktop behind them to show through (nor do
+	// iOS and Linux windows).
+	if !headless && !cfg!(any(target_os = "ios", target_os = "linux")) {
 		stencil_kit::set_glass(&mut app.ui);
 	}
+	#[cfg(target_os = "ios")]
+	if !headless {
+		ios_launch(&mut app);
+	}
+	if let Some((path, line, col)) = file {
+		let path = std::fs::canonicalize(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+		let file = super::file::FileRef::local(path);
+		super::file::open(&mut app, super::file::Open { file, line, col, how: super::file::Where::Tab });
+	}
 	Ok(app)
+}
+
+/// Environment variable naming an OpenSSH private key file the iOS app takes
+/// as its device key at launch (automation: a key a test host already
+/// trusts; `SIMCTL_CHILD_TERN_DEVICE_KEY` through `simctl launch`).
+pub const DEVICE_KEY_ENV: &str = "TERN_DEVICE_KEY";
+
+/// iOS launch: takes the device key from [`DEVICE_KEY_ENV`] when set (else
+/// makes or loads its own), publishes its public half beside the settings,
+/// and opens Add remote host when no host was added yet.
+#[cfg(target_os = "ios")]
+fn ios_launch(app: &mut Tern) {
+	let secrets = stencil_window::secrets();
+	let key = match std::env::var_os(DEVICE_KEY_ENV) {
+		Some(path) => crate::device::import(&secrets, std::path::Path::new(&path)),
+		None => crate::device::key(&secrets),
+	};
+	match key {
+		Ok(key) => {
+			if let Some(dir) = crate::settings::config_dir()
+				&& let Err(error) = crate::device::publish(&key, &dir)
+			{
+				eprintln!("tern: cannot write this device's public key: {error}");
+			}
+		},
+		Err(error) => {
+			app.session.toasts.push(crate::session::Toast {
+				level: stencil_kit::ToastLevel::Error,
+				text:  String::from("No key for this device"),
+				sub:   error.to_string(),
+			});
+		},
+	}
+	if crate::daemon::remote::hosts().is_empty() {
+		super::hosts::open_dialog(app, "");
+	}
 }
 
 impl Tern {
 	/// What Tern shows: tabs, the focused pane, visible grid sizes, overlays,
 	/// settings, viewport and the focused element.
-	#[expect(clippy::needless_pass_by_ref_mut, reason = "the app macro's `state` hook takes `&mut`")]
 	fn state(&mut self) -> Value {
+		let file_blocks = super::fileworld::state(self);
 		let s = &self.session;
 		let alert = |a: Option<Alert>| match a {
 			None => Value::Null,
 			Some(Alert::Bell) => json!("bell"),
 			Some(Alert::Done(status)) => json!({ "done": status }),
+			Some(Alert::Exited(status)) => json!({ "exited": status }),
+			Some(Alert::Waiting) => json!("waiting"),
 		};
 		let tabs: Vec<Value> = s
 			.tabs
@@ -393,6 +758,15 @@ impl Tern {
 				"id": p.id,
 				"label": p.label(),
 				"cwd": display_path(&p.cwd),
+				"git": s.git_of(p.id).map(|g| json!({
+					"branch": g.branch,
+					"ahead": g.ahead,
+					"behind": g.behind,
+					"staged": g.staged,
+					"modified": g.modified,
+					"untracked": g.untracked,
+					"conflicted": g.conflicted,
+				})),
 				"running": p.running.as_ref().map(|r| r.line.clone()),
 				"last": p.last.as_ref().map(|l| json!({ "line": l.line, "status": l.status })),
 				"exited": p.exited,
@@ -405,19 +779,60 @@ impl Tern {
 			.into_iter()
 			.map(|(id, cols, rows)| json!({ "id": id, "cols": cols, "rows": rows }))
 			.collect();
-		json!({
+		let mut state = json!({
 			"tabs": tabs,
 			"focused": focused,
 			"panes": panes,
 			"palette": palette::is_open(self).then(|| palette::query(self)),
-			"find": find::state(self).map(|(query, hits)| json!({ "query": query, "hits": hits })),
+			"palette_scope": palette::is_open(self).then(|| palette::scope(self).label()),
+			"sessions": s.spaces.iter().map(|x| json!({
+				"name": x.name,
+				"tabs": s.space_tabs(x.id).len(),
+				"current": x.id == s.space,
+			})).collect::<Vec<_>>(),
+			"find": find::state(self).map(|(query, hits, current, nudge)| {
+				json!({ "query": query, "hits": hits, "current": current, "nudge": nudge })
+			}),
+			"theme_dark": s.themes.get(s.theme(true)).map(|t| t.name.clone()),
+			"theme_light": s.themes.get(s.theme(false)).map(|t| t.name.clone()),
+			"theme_preview": super::theme_picker::state(self),
 			"menu": menus::is_open(self),
 			"sidebar_collapsed": s.settings.sidebar_collapsed,
 			"layout": s.settings.layout.label().to_lowercase(),
+			"tab_orientation": if s.settings.tabs == crate::settings::TabOrientation::Vertical { "vertical" } else { "horizontal" },
+			"tab_badges": super::tabbar::numbers(self),
+			"status_bar": s.status_bar(),
+			"material": s.settings.material.label(),
+			"opacity": s.settings.opacity,
+			"blur": s.settings.blur,
+			"glass_hud": super::glass::is_open(self),
+			"density": s.settings.density.label(),
+			"picker": super::picker::state(self),
+			"pane_drag": self.pane_drag.dragging().map(|pane| json!({
+				"pane": pane,
+				"over": self.pane_drag.hover().map(|h| format!("{} {:?}", h.pane, h.place)),
+			})),
+			"decks": s.space_tabs(s.space).iter().map(|&i| super::deck::Deck::of(s, &s.tabs[i]).describe()).collect::<Vec<_>>(),
 			"font": s.settings.font_size,
 			"theme": format!("{:?}", self.theme).to_lowercase(),
 			"viewport": self.ui.viewport,
+			"csd": self.ui.has_class(self.ui.root(), "csd"),
 			"focused_element": stencil_window::dump::focused_json(&self.ui),
-		})
+			"inbox": super::inbox::state(self),
+			"hosts": super::hosts::state(self),
+			"prefs": super::prefs::state(self),
+			"peek": super::peek::state(self),
+			"pips": super::pip::state(self),
+			"files": self.files_state(),
+			"file_blocks": file_blocks,
+			"pip_commits": self.pip.commits(),
+			"melt": self.ui.effect_playing().map(|(effect, progress)| {
+				json!({ "effect": format!("{effect:?}").to_lowercase(), "progress": progress })
+			}),
+		});
+		// Past `json!`'s recursion limit: set on its own.
+		state["quicklook"] = super::quicklook::state(self);
+		state["term_link"] = super::termlinks::state(self);
+		state
 	}
 }

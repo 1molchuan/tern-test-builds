@@ -1,0 +1,4 @@
+# Read error: inline, error glyph, path, and the message after — in t3.
+ready
+surface-play "goldens/fixtures/omp-tool-read-error.jsonl" until 4
+shot omp-tool-read-error

@@ -1,0 +1,952 @@
+//! Remoting end to end: a real `tern remote serve --user` on localhost with
+//! throwaway SSH keys. A client pins the host, logs in, runs programs,
+//! types into one, lists directories, asks `tern whoami` inside a pane,
+//! loses the connection (the service is killed) and gets it back with the
+//! program still running; wrong keys, users the policy denies and a changed
+//! host key are turned away. Two people on two connections share one
+//! session live; a window's shells there are the account's login shell,
+//! and every split of the window rides its one connection. A Files tree
+//! runs on the host: it lists, follows changes, renames and opens again
+//! after the link comes back.
+//!
+//! The system service (root: a real login with PAM, `utmpx` and the user's
+//! uid) has its own test, ignored by default because it needs root:
+//! `sudo -E cargo test -p stencil-tern --test remote -- --ignored`.
+#![cfg(unix)]
+
+use std::{
+	io::{BufRead as _, BufReader},
+	os::unix::fs::PermissionsExt as _,
+	path::{Path, PathBuf},
+	process::{Child, Command, Stdio},
+	sync::{
+		Arc,
+		atomic::{AtomicUsize, Ordering},
+	},
+	thread,
+	time::{Duration, Instant},
+};
+
+use ssh_key::{Algorithm, LineEnding, PrivateKey, rand_core::OsRng};
+use stencil_files::{
+	ops::{Op, UndoRecord},
+	proto::{Change, Event as FsEvent, Opts, Prio, Request as FsRequest},
+};
+use stencil_term::{Config, Terminal, Theme};
+use stencil_tern::{
+	browse::{Listing, Source},
+	daemon::{
+		client::{Client, Depth, FsSession, LinkState, Update},
+		identity::Method,
+		remote::{Auth, ConnectError, HostSpec, KnownHosts, Options, connect_with},
+		wire::{Spawn, encode_theme},
+	},
+	layout::Axis,
+	session::{Session, Tab, hosts::host_of},
+	settings::Settings,
+};
+
+/// The login shell the served account has (`SHELL` of the service, which
+/// its daemon inherits in user mode): not the baked-in zsh, so a pane that
+/// runs it ran the account's shell.
+const ACCOUNT_SHELL: &str = "/bin/bash";
+
+/// A `tern remote serve` process, killed when dropped.
+struct Server {
+	/// The process.
+	child:       Child,
+	/// Where it listens.
+	port:        u16,
+	/// Its host key.
+	fingerprint: String,
+	/// Connections it logged in so far (its log says so for each).
+	logins:      Arc<AtomicUsize>,
+}
+
+impl Server {
+	/// Connections logged in so far, once its log shows at least
+	/// `at_least` (or a few seconds passed: the log is read on a thread).
+	fn logged_in(&self, at_least: usize) -> usize {
+		let deadline = Instant::now() + Duration::from_secs(5);
+		loop {
+			let n = self.logins.load(Ordering::SeqCst);
+			if n >= at_least || Instant::now() >= deadline {
+				return n;
+			}
+			thread::sleep(Duration::from_millis(20));
+		}
+	}
+}
+
+impl Drop for Server {
+	fn drop(&mut self) {
+		let _ = self.child.kill();
+		let _ = self.child.wait();
+	}
+}
+
+/// Starts the service `command` describes: waits for where it listens, and
+/// counts the logins it logs (passing its log on).
+fn launch(command: &mut Command) -> Server {
+	let mut child = command
+		.stdin(Stdio::null())
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped())
+		.spawn()
+		.expect("the service starts");
+	let logins = Arc::new(AtomicUsize::new(0));
+	let stderr = child.stderr.take().expect("stderr");
+	let counted = Arc::clone(&logins);
+	thread::spawn(move || {
+		for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+			if line.ends_with(" logged in") {
+				counted.fetch_add(1, Ordering::SeqCst);
+			}
+			eprintln!("{line}");
+		}
+	});
+	let mut line = String::new();
+	BufReader::new(child.stdout.take().expect("stdout"))
+		.read_line(&mut line)
+		.expect("it says where it listens");
+	let said: serde_json::Value =
+		serde_json::from_str(&line).unwrap_or_else(|e| panic!("{line:?}: {e}"));
+	let addr: std::net::SocketAddr = said["listening"]
+		.as_str()
+		.expect("address")
+		.parse()
+		.expect("socket address");
+	Server {
+		child,
+		port: addr.port(),
+		fingerprint: said["fingerprint"]
+			.as_str()
+			.expect("fingerprint")
+			.to_owned(),
+		logins,
+	}
+}
+
+/// Starts the user service for `dir`'s keys and daemon on `port` (0: any).
+fn serve(dir: &Path, port: u16) -> Server {
+	launch(
+		Command::new(env!("CARGO_BIN_EXE_tern"))
+			.args([
+				"remote",
+				"serve",
+				"--user",
+				"--listen",
+				&format!("127.0.0.1:{port}"),
+				"--authorized-keys",
+			])
+			.arg(dir.join("authorized_keys"))
+			.env("TERN_CONFIG_DIR", dir.join("server"))
+			.env("TERN_DAEMON_SOCKET", dir.join("daemon.sock"))
+			.env("SHELL", ACCOUNT_SHELL),
+	)
+}
+
+/// A new Ed25519 key in `path` (mode 0600).
+fn key(path: &Path) -> PrivateKey {
+	let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("key");
+	key.write_openssh_file(path, LineEnding::LF)
+		.expect("key file");
+	std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+	key
+}
+
+/// Writes `dir`'s `authorized_keys` listing `keys`.
+fn authorize(dir: &Path, keys: &[&PrivateKey]) {
+	let lines: String = keys
+		.iter()
+		.map(|k| k.public_key().to_openssh().expect("openssh") + "\n")
+		.collect();
+	std::fs::write(dir.join("authorized_keys"), lines).expect("authorized_keys");
+}
+
+/// A temporary directory, and its real path (short: Unix socket paths are
+/// limited to ~100 bytes).
+fn scratch() -> (tempfile::TempDir, PathBuf) {
+	let tmp = tempfile::tempdir().expect("tmp");
+	let dir = tmp.path().canonicalize().expect("real path");
+	(tmp, dir)
+}
+
+/// `server` on localhost, its key pinned in `dir`'s known hosts.
+fn pinned(dir: &Path, server: &Server, user: Option<&str>) -> HostSpec {
+	let spec =
+		HostSpec { host: String::from("127.0.0.1"), port: server.port, user: user.map(str::to_owned) };
+	KnownHosts::at(dir.join("known_hosts"))
+		.trust(&spec.authority(), &server.fingerprint)
+		.expect("pin");
+	spec
+}
+
+/// Options using `key` and `dir`'s known hosts.
+fn options(dir: &Path, key: &Path) -> Options {
+	Options {
+		auth:        Auth::KeyFile(key.to_path_buf()),
+		known_hosts: dir.join("known_hosts"),
+		timeout:     Duration::from_secs(3),
+	}
+}
+
+/// Pumps `term` until its text satisfies `done`.
+fn wait_for(term: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) -> String {
+	let deadline = Instant::now() + Duration::from_secs(15);
+	loop {
+		term.pump();
+		let text = term.screen().scrollback_text();
+		if done(&text) {
+			return text;
+		}
+		assert!(Instant::now() < deadline, "waited for {what}; the screen reads:\n{text}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// Polls `session` until pane `pane`'s text satisfies `done`.
+fn wait_pane(session: &mut Session, pane: u64, what: &str, done: impl Fn(&str) -> bool) -> String {
+	let deadline = Instant::now() + Duration::from_secs(15);
+	loop {
+		let _ = session.poll();
+		let shown = session.pane(pane).expect("the pane");
+		let text = shown
+			.term
+			.as_ref()
+			.map(|t| t.screen().scrollback_text())
+			.unwrap_or_default();
+		if done(&text) {
+			return text;
+		}
+		assert!(
+			Instant::now() < deadline,
+			"waited for {what} (error: {:?}); the screen reads:\n{text}",
+			shown.error
+		);
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// Types `text` into pane `pane` of `session`.
+fn type_into(session: &mut Session, pane: u64, text: &str) {
+	session
+		.pane_mut(pane)
+		.and_then(|p| p.term.as_mut())
+		.expect("a running pane")
+		.write(text.as_bytes());
+}
+
+/// Collects updates until one satisfies `want`.
+fn wait_update(client: &Client, what: &str, want: impl Fn(&Update) -> bool) -> Vec<Update> {
+	let deadline = Instant::now() + Duration::from_secs(20);
+	let mut seen = Vec::new();
+	loop {
+		seen.extend(client.updates());
+		if seen.iter().any(&want) {
+			return seen;
+		}
+		assert!(Instant::now() < deadline, "waited for {what}; got {seen:?}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// Waits for `client` to receive the screen of pane `pane`, which another
+/// window started.
+fn take(client: &Client, pane: u64) -> Terminal {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		if let Some(term) = client.take_terminal(pane, Config::default()) {
+			return term;
+		}
+		assert!(Instant::now() < deadline, "the pane never reached this window");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// Takes `tree`'s events until one satisfies `want`, and returns it.
+fn wait_fs(tree: &FsSession, what: &str, want: impl Fn(&FsEvent) -> bool) -> FsEvent {
+	let deadline = Instant::now() + Duration::from_secs(20);
+	let mut seen = Vec::new();
+	loop {
+		while let Some(event) = tree.try_recv() {
+			if want(&event) {
+				return event;
+			}
+			seen.push(event);
+		}
+		assert!(Instant::now() < deadline, "waited for {what}; got {seen:?}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// The highest `tick N` in `text`.
+fn last_tick(text: &str) -> u32 {
+	text
+		.lines()
+		.filter_map(|l| l.trim().strip_prefix("tick "))
+		.filter_map(|n| n.trim().parse().ok())
+		.max()
+		.unwrap_or(0)
+}
+
+/// A pane running `program args…` in `cwd` (an empty program: the login
+/// shell of the account the daemon runs as).
+fn spawn(pane: u64, cwd: &Path, program: &str, args: &[&str]) -> Spawn {
+	Spawn {
+		pane,
+		cwd: cwd.to_string_lossy().into_owned(),
+		program: program.to_owned(),
+		args: args.iter().map(|a| (*a).to_owned()).collect(),
+		cols: 200,
+		rows: 12,
+		theme: encode_theme(&Theme::default()),
+		keep_open: false,
+		prompt: None,
+	}
+}
+
+/// What a shell prints for `echo "[$0] $(shopt -q login_shell && echo
+/// login)"` when it is a bash login shell (`$0` is `/bin/bash` or `-bash`).
+const BASH_LOGIN: &str = "bash] login";
+/// The line asking a shell what it is.
+const WHICH_SHELL: &str = "echo \"[$0] $(shopt -q login_shell && echo login)\"\r";
+
+#[test]
+fn a_remote_session_logs_in_runs_programs_and_survives_losing_the_connection() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve(&dir, 0);
+	let spec = HostSpec { host: String::from("127.0.0.1"), port: server.port, user: None };
+	let opts = options(&dir, &dir.join("id_me"));
+
+	// First contact: nothing is pinned without asking.
+	match connect_with(&spec, &opts) {
+		Err(ConnectError::UnknownHost { fingerprint }) => assert_eq!(fingerprint, server.fingerprint),
+		other => panic!("expected an unknown host, got {other:?}"),
+	}
+	assert!(!dir.join("known_hosts").exists(), "first contact pins nothing by itself");
+	KnownHosts::at(dir.join("known_hosts"))
+		.trust(&spec.authority(), &server.fingerprint)
+		.expect("pin");
+
+	let (client, welcome) = connect_with(&spec, &opts).expect("logs in");
+	let hop = welcome.identity.acting();
+	assert_eq!(hop.method, Method::SshKey);
+	assert!(hop.principal.starts_with("SHA256:"), "the key is the identity: {hop:?}");
+	assert_eq!(hop.from, "127.0.0.1");
+
+	// A program that keeps running, and a shell to type into.
+	let (ticker, shell) = (welcome.ids + 1, welcome.ids + 2);
+	let loop_script =
+		"i=0; while [ $i -lt 100000 ]; do i=$((i+1)); echo \"tick $i\"; sleep 0.05; done";
+	let mut ticking =
+		client.spawn(spawn(ticker, &dir, "/bin/sh", &["-c", loop_script]), Config::default());
+	let mut sh = client.spawn(spawn(shell, &dir, "/bin/sh", &[]), Config::default());
+	wait_for(&mut ticking, "the counter", |t| last_tick(t) >= 5);
+	sh.write(b"echo \"got $((6*7))\"\r");
+	wait_for(&mut sh, "the shell's answer", |t| t.contains("got 42"));
+
+	// `tern whoami` in the pane asks its daemon, which recorded the chain.
+	let tern = env!("CARGO_BIN_EXE_tern");
+	sh.write(format!("{tern} whoami\r").as_bytes());
+	let text = wait_for(&mut sh, "whoami", |t| t.contains("via ssh key from 127.0.0.1 as"));
+	assert!(text.contains(&hop.principal[..20]), "whoami names the key:\n{text}");
+
+	// Directory listings on the remote side, through the QUIC link.
+	std::fs::create_dir_all(dir.join("tree/sub")).expect("mkdir");
+	std::fs::write(dir.join("tree/sub/deep.txt"), "").expect("write");
+	std::fs::write(dir.join("tree/top.txt"), "").expect("write");
+	let drain = |listing: stencil_tern::daemon::client::Listing| {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		let mut entries = Vec::new();
+		loop {
+			let (more, done) = listing.drain();
+			entries.extend(more.into_iter().map(|e| (e.rel, e.dir)));
+			if done {
+				return (entries, listing.root(), listing.error());
+			}
+			assert!(Instant::now() < deadline, "the listing never finished");
+			thread::sleep(Duration::from_millis(10));
+		}
+	};
+	let tree = dir.join("tree");
+	let (children, root, error) =
+		drain(client.list_dir(&tree.to_string_lossy(), Depth::Children { hidden: false }, false));
+	assert_eq!(error, None);
+	assert_eq!(root.as_deref(), Some(&*tree.to_string_lossy()));
+	assert_eq!(children, vec![(String::from("sub"), true), (String::from("top.txt"), false)]);
+	let (walked, ..) = drain(client.list_dir(&tree.to_string_lossy(), Depth::Tree, false));
+	assert!(walked.contains(&(String::from("sub/deep.txt"), false)), "{walked:?}");
+	let (dirs, ..) = drain(client.list_dir(&tree.to_string_lossy(), Depth::Tree, true));
+	assert_eq!(dirs, vec![(String::from("sub"), true)]);
+	let (_, _, missing) =
+		drain(client.list_dir(&dir.join("nope").to_string_lossy(), Depth::Tree, false));
+	assert!(missing.is_some(), "a missing directory says so");
+
+	// Lose the connection: the service dies. The program keeps running in
+	// the daemon; the window keeps its terminals and reconnects once the
+	// service is back.
+	let before = last_tick(&wait_for(&mut ticking, "more ticks", |t| last_tick(t) >= 10));
+	let port = server.port;
+	drop(server);
+	wait_update(&client, "the link noticing", |u| {
+		matches!(u, Update::Link(LinkState::Reconnecting { .. }))
+	});
+	thread::sleep(Duration::from_millis(500));
+	sh.write(b"echo \"queued $((2+3))\"\r");
+	let server = serve(&dir, port);
+	let updates =
+		wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
+	assert!(
+		updates.contains(&Update::Resync { pane: ticker }),
+		"the pane's screen is re-sent: {updates:?}"
+	);
+	let mut ticking = client
+		.take_terminal(ticker, Config::default())
+		.expect("the resynced screen");
+	let after = last_tick(&ticking.screen().scrollback_text());
+	assert!(
+		after > before + 10,
+		"the counter ran while the connection was down: {before} → {after}"
+	);
+	wait_for(&mut ticking, "live output again", |t| last_tick(t) > after + 3);
+	let mut sh = client
+		.take_terminal(shell, Config::default())
+		.expect("the shell's screen");
+	wait_for(&mut sh, "input typed while offline", |t| t.contains("queued 5"));
+	assert!(client.rtt().is_some_and(|rtt| rtt < Duration::from_secs(1)), "an RTT estimate");
+
+	client.kill(ticker);
+	client.kill(shell);
+	client.detach();
+	drop(server);
+}
+
+#[test]
+fn two_people_on_two_connections_share_one_session_live() {
+	let (_tmp, dir) = scratch();
+	let (me, friend) = (key(&dir.join("id_me")), key(&dir.join("id_friend")));
+	authorize(&dir, &[&me, &friend]);
+	let server = serve(&dir, 0);
+	let spec = pinned(&dir, &server, None);
+	let (mine, welcome) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("I log in");
+	let (theirs, joined) =
+		connect_with(&spec, &options(&dir, &dir.join("id_friend"))).expect("my friend logs in");
+	assert_ne!(
+		welcome.identity.acting().principal,
+		joined.identity.acting().principal,
+		"each connection is its own key's"
+	);
+	assert_eq!(server.logged_in(2), 2, "two connections");
+
+	// I start a program; my friend's window gets its screen, then its output.
+	let pane = welcome.ids + 1;
+	let mut here = mine.spawn(spawn(pane, &dir, "/bin/cat", &[]), Config::default());
+	let mut there = take(&theirs, pane);
+	there.write(b"typed on the other machine\r");
+	wait_for(&mut here, "my friend's input", |t| t.contains("typed on the other machine"));
+	wait_for(&mut there, "its echo on their side", |t| t.contains("typed on the other machine"));
+	here.write(b"and mine\r");
+	wait_for(&mut there, "my input on their side", |t| t.contains("and mine"));
+
+	mine.kill(pane);
+	mine.detach();
+	theirs.detach();
+}
+
+#[test]
+fn a_windows_splits_run_the_accounts_login_shell_over_its_one_connection() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve(&dir, 0);
+	let spec = pinned(&dir, &server, None);
+	let (client, welcome) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
+
+	// A window attached to the host shows its (fresh) session; a split
+	// there adds a second shell.
+	let mut session = Session::new(Settings::default(), dir.clone(), true);
+	let host = session
+		.attach_client(&spec.to_string(), client, welcome)
+		.expect("the host attaches");
+	session.set_wake(Arc::new(|| {}));
+	session.split(Axis::Row);
+	let panes = session.tab().map(Tab::visible).unwrap_or_default();
+	assert_eq!(panes.len(), 2, "two splits");
+	assert!(panes.iter().all(|&p| host_of(p) == host), "both on the host: {panes:?}");
+
+	// Each runs the account's login shell (the service's `SHELL`), not the
+	// shell this window would run here.
+	for &pane in &panes {
+		type_into(&mut session, pane, WHICH_SHELL);
+		wait_pane(&mut session, pane, "the account's login shell", |t| t.contains(BASH_LOGIN));
+	}
+
+	// Go to directory and Insert path browse the host's files from a pane
+	// there, through the same link.
+	std::fs::create_dir_all(dir.join("tree/sub")).expect("mkdir");
+	std::fs::write(dir.join("tree/sub/deep.txt"), "").expect("write");
+	let source = session.source_of(panes[1]);
+	assert!(matches!(source, Source::Remote(_)), "a remote pane browses its host");
+	let finish = |mut listing: Listing| {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		let mut entries = Vec::new();
+		loop {
+			let (more, done) = listing.drain();
+			entries.extend(more.into_iter().map(|e| e.rel));
+			if done {
+				return (entries, listing.root(), listing.error());
+			}
+			assert!(Instant::now() < deadline, "the listing never finished");
+			thread::sleep(Duration::from_millis(10));
+		}
+	};
+	let (walked, _, error) = finish(source.walk(&dir.join("tree"), false, None));
+	assert_eq!(error, None);
+	assert!(walked.contains(&String::from("sub/deep.txt")), "{walked:?}");
+	let (_, home, error) = finish(source.children(&source.home(), true));
+	assert_eq!(error, None);
+	assert!(home.is_some_and(|h| h.is_absolute()), "the host resolves its user's home");
+
+	assert_eq!(server.logged_in(1), 1, "every split rides the window's one connection");
+
+	for &pane in &panes {
+		type_into(&mut session, pane, "exit\r");
+	}
+	for &pane in &panes {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		while session.pane(pane).is_some_and(|p| p.exited.is_none()) {
+			assert!(Instant::now() < deadline, "the shell never exited");
+			let _ = session.poll();
+			thread::sleep(Duration::from_millis(20));
+		}
+	}
+}
+
+#[test]
+fn a_remote_files_tree_lists_follows_changes_runs_operations_and_reopens_after_a_reconnect() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve(&dir, 0);
+	let spec = pinned(&dir, &server, None);
+	let (client, _) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
+	let root = dir.join("files");
+	std::fs::create_dir_all(root.join("sub")).expect("mkdir");
+	std::fs::write(root.join("a.txt"), "a").expect("write");
+
+	// The tree opens on the host and lists its root.
+	let tree = client.fs_session();
+	tree.send(FsRequest::Open { root: root.clone(), opts: Opts::default() });
+	let opened = wait_fs(&tree, "the root opening", |e| matches!(e, FsEvent::Opened { .. }));
+	assert!(matches!(&opened, FsEvent::Opened { error: None, .. }), "{opened:?}");
+	tree.send(FsRequest::List { dir: Vec::new(), prio: Prio::Visible });
+	let FsEvent::Listed { listing, .. } =
+		wait_fs(&tree, "the root's listing", |e| matches!(e, FsEvent::Listed { dir, .. } if dir.is_empty()))
+	else {
+		unreachable!()
+	};
+	let names: Vec<&[u8]> = listing.iter().map(|e| e.name).collect();
+	assert_eq!(names, [&b"sub"[..], b"a.txt"], "folders first");
+
+	// A file created on the host arrives as a change to the listed folder.
+	std::fs::write(root.join("new.txt"), "").expect("write");
+	wait_fs(&tree, "the new file", |e| {
+		matches!(e, FsEvent::Delta { dir, added, .. }
+			if dir.is_empty() && added.iter().any(|x| x.name == b"new.txt"))
+	});
+
+	// An operation runs on the host and answers with its undo record.
+	let (from, to) = (root.join("a.txt"), root.join("b.txt"));
+	let rename = Op::Rename { from: from.clone(), to: to.clone() };
+	tree.send(FsRequest::Op { id: 5, change: Change::Run(rename) });
+	let done = wait_fs(&tree, "the rename", |e| matches!(e, FsEvent::OpDone { id: 5, .. }));
+	let FsEvent::OpDone { outcome, .. } = done else { unreachable!() };
+	assert_eq!(outcome.record, Some(UndoRecord::Renamed { from, to: to.clone() }));
+	assert!(to.exists(), "renamed on the host");
+
+	// The link drops and comes back: the tree opens again by itself.
+	let port = server.port;
+	drop(server);
+	wait_update(&client, "the link noticing", |u| {
+		matches!(u, Update::Link(LinkState::Reconnecting { .. }))
+	});
+	let server = serve(&dir, port);
+	wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
+	let reopened = wait_fs(&tree, "the root opening again", |e| matches!(e, FsEvent::Opened { .. }));
+	assert!(matches!(&reopened, FsEvent::Opened { error: None, .. }), "{reopened:?}");
+	tree.send(FsRequest::List { dir: Vec::new(), prio: Prio::Visible });
+	let FsEvent::Listed { listing, .. } =
+		wait_fs(&tree, "the root listed again", |e| matches!(e, FsEvent::Listed { dir, .. } if dir.is_empty()))
+	else {
+		unreachable!()
+	};
+	assert!(listing.iter().any(|e| e.name == b"b.txt"), "the listing is current");
+
+	drop(tree);
+	client.detach();
+	drop(server);
+}
+
+#[test]
+fn wrong_keys_denied_users_and_changed_host_keys_are_refused() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	key(&dir.join("id_stranger"));
+	authorize(&dir, &[&me]);
+	let server = serve(&dir, 0);
+	let spec = pinned(&dir, &server, None);
+
+	match connect_with(&spec, &options(&dir, &dir.join("id_stranger"))) {
+		Err(ConnectError::Denied(_)) => {},
+		other => panic!("a key nobody authorized got {other:?}"),
+	}
+	// User mode serves only its own user; root never without a policy.
+	let root = HostSpec { user: Some(String::from("root")), ..spec.clone() };
+	match connect_with(&root, &options(&dir, &dir.join("id_me"))) {
+		Err(ConnectError::Denied(_)) => {},
+		other => panic!("acting as root got {other:?}"),
+	}
+	// A pinned key that differs is a hard error naming both keys.
+	let forged = dir.join("forged_hosts");
+	KnownHosts::at(&forged)
+		.trust(&spec.authority(), "SHA256:somebodyelse")
+		.expect("pin");
+	let opts = Options { known_hosts: forged, ..options(&dir, &dir.join("id_me")) };
+	match connect_with(&spec, &opts) {
+		Err(ConnectError::HostKeyMismatch { expected, got }) => {
+			assert_eq!(
+				(expected.as_str(), got.as_str()),
+				("SHA256:somebodyelse", server.fingerprint.as_str())
+			);
+		},
+		other => panic!("a changed host key got {other:?}"),
+	}
+	// The right key still gets in.
+	let (client, _) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
+	client.detach();
+}
+
+/// The system service as root, for real (ignored by default: it needs
+/// root), where Tern keeps `utmpx` records.
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
+mod system {
+	use std::{
+		ffi::{CStr, CString},
+		os::unix::fs::{OpenOptionsExt as _, chown},
+	};
+
+	use ssh_key::HashAlg;
+
+	use super::*;
+
+	/// Undoes what the test changed outside its temporary directory, last
+	/// change first.
+	#[derive(Default)]
+	struct Undo {
+		/// The steps, in the order the changes were made.
+		steps: Vec<Box<dyn FnOnce()>>,
+	}
+
+	impl Undo {
+		/// Runs `undo` when dropped.
+		fn push(&mut self, undo: impl FnOnce() + 'static) {
+			self.steps.push(Box::new(undo));
+		}
+	}
+
+	impl Drop for Undo {
+		fn drop(&mut self) {
+			while let Some(undo) = self.steps.pop() {
+				undo();
+			}
+		}
+	}
+
+	/// An account from the password database.
+	struct Account {
+		/// Its uid.
+		uid:   u32,
+		/// Its primary gid.
+		gid:   u32,
+		/// Its home.
+		home:  PathBuf,
+		/// Its login shell.
+		shell: PathBuf,
+	}
+
+	/// `user`'s account.
+	fn account(user: &str) -> Account {
+		let name = CString::new(user).expect("a user name");
+		// SAFETY: a valid C string; the entry is copied out before any other
+		// password database call.
+		unsafe {
+			let pw = libc::getpwnam(name.as_ptr());
+			assert!(!pw.is_null(), "{user} has a password database entry");
+			let text = |p: *const libc::c_char| CStr::from_ptr(p).to_string_lossy().into_owned();
+			Account {
+				uid:   (*pw).pw_uid,
+				gid:   (*pw).pw_gid,
+				home:  PathBuf::from(text((*pw).pw_dir)),
+				shell: PathBuf::from(text((*pw).pw_shell)),
+			}
+		}
+	}
+
+	/// A NUL-padded `utmpx` field as text.
+	fn field(chars: &[libc::c_char]) -> String {
+		let bytes: Vec<u8> = chars
+			.iter()
+			.map(|c| c.to_ne_bytes()[0])
+			.take_while(|&b| b != 0)
+			.collect();
+		String::from_utf8_lossy(&bytes).into_owned()
+	}
+
+	/// A `utmpx` record of a Tern login.
+	#[derive(Clone, Debug, PartialEq, Eq)]
+	struct Record {
+		/// `tern/<pid>`.
+		line: String,
+		/// `USER_PROCESS` while logged in, `DEAD_PROCESS` after.
+		kind: libc::c_short,
+		/// Who (empty once dead).
+		user: String,
+		/// The login helper.
+		pid:  libc::pid_t,
+	}
+
+	/// Every `utmpx` record on a `tern/…` line.
+	fn tern_records() -> Vec<Record> {
+		let mut out = Vec::new();
+		// SAFETY: the utmpx calls are paired; each record is copied out
+		// before the next call.
+		unsafe {
+			libc::setutxent();
+			loop {
+				let entry = libc::getutxent();
+				if entry.is_null() {
+					break;
+				}
+				let entry = &*entry;
+				let line = field(&entry.ut_line);
+				if line.starts_with("tern/") {
+					out.push(Record {
+						line,
+						kind: entry.ut_type,
+						user: field(&entry.ut_user),
+						pid: entry.ut_pid,
+					});
+				}
+			}
+			libc::endutxent();
+		}
+		out
+	}
+
+	/// Adds `line` to `account`'s own `~/.ssh/authorized_keys` (which is
+	/// what the system service reads), creating what is missing as theirs;
+	/// `undo` puts everything back.
+	fn authorize_for_real(account: &Account, line: &str, undo: &mut Undo) {
+		let ssh = account.home.join(".ssh");
+		if !ssh.exists() {
+			std::fs::create_dir(&ssh).expect("mkdir ~/.ssh");
+			std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+			chown(&ssh, Some(account.uid), Some(account.gid)).expect("chown ~/.ssh");
+			let dir = ssh.clone();
+			undo.push(move || {
+				let _ = std::fs::remove_dir(&dir);
+			});
+		}
+		let path = ssh.join("authorized_keys");
+		match std::fs::read(&path) {
+			Ok(before) => {
+				let mut text = before.clone();
+				if !text.is_empty() && !text.ends_with(b"\n") {
+					text.push(b'\n');
+				}
+				text.extend_from_slice(line.as_bytes());
+				std::fs::write(&path, text).expect("add the key");
+				undo.push(move || {
+					let _ = std::fs::write(&path, before);
+				});
+			},
+			Err(_) => {
+				use std::io::Write as _;
+				std::fs::OpenOptions::new()
+					.write(true)
+					.create_new(true)
+					.mode(0o600)
+					.open(&path)
+					.and_then(|mut f| f.write_all(line.as_bytes()))
+					.expect("authorized_keys");
+				chown(&path, Some(account.uid), Some(account.gid)).expect("chown authorized_keys");
+				undo.push(move || {
+					let _ = std::fs::remove_file(&path);
+				});
+			},
+		}
+	}
+
+	/// Puts `from` at `to` unless something is there; `undo` removes it.
+	fn place(from: &Path, to: &Path, undo: &mut Undo) {
+		if to.exists() {
+			return;
+		}
+		std::fs::copy(from, to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
+		let to = to.to_path_buf();
+		undo.push(move || {
+			let _ = std::fs::remove_file(&to);
+		});
+	}
+
+	/// The system service's host key directory, removed again when the
+	/// service created it.
+	fn host_keys(undo: &mut Undo) {
+		let existed = Path::new("/etc/tern").exists();
+		if Path::new("/etc/tern/host_key").exists() {
+			return;
+		}
+		undo.push(move || {
+			let _ = std::fs::remove_file("/etc/tern/host_key");
+			let _ = std::fs::remove_file("/etc/tern/host_cert.der");
+			if !existed {
+				let _ = std::fs::remove_dir("/etc/tern");
+			}
+		});
+	}
+
+	/// Waits until `records` (read afresh each time) satisfy `done`.
+	fn wait_records(what: &str, done: impl Fn(&[Record]) -> bool) -> Vec<Record> {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		loop {
+			let records = tern_records();
+			if done(&records) {
+				return records;
+			}
+			assert!(Instant::now() < deadline, "waited for {what}; utmpx has {records:?}");
+			thread::sleep(Duration::from_millis(50));
+		}
+	}
+
+	/// `tern remote install` into a temporary prefix, `tern remote serve`
+	/// in system mode on loopback with the installed policy (plus a rule
+	/// for a throwaway key), and a login as the user who ran sudo: the
+	/// login shows in `utmpx` while it lasts and is marked dead after, the
+	/// user's daemon runs as the user, and a pane with no program runs the
+	/// account's login shell.
+	///
+	/// It changes the machine for its duration, and puts everything back:
+	/// the key goes into the user's own `~/.ssh/authorized_keys` (the
+	/// system service reads only that), the installed PAM profile into
+	/// `/etc/pam.d/tern` and the host key into `/etc/tern` when they are
+	/// missing. It attaches to the user's session daemon, starting it if it
+	/// is not running (a running one keeps its sessions; the test's panes
+	/// are killed at the end).
+	#[test]
+	#[ignore = "needs root: sudo -E cargo test -p stencil-tern --test remote -- --ignored"]
+	fn the_system_service_logs_the_sudo_user_in_for_real() {
+		// SAFETY: geteuid has no preconditions.
+		if unsafe { libc::geteuid() } != 0 {
+			eprintln!(
+				"skipped: the system service needs root; run `sudo -E cargo test -p stencil-tern \
+				 --test remote -- --ignored`"
+			);
+			return;
+		}
+		let Some(user) = std::env::var("SUDO_USER").ok().filter(|u| !u.is_empty() && u != "root")
+		else {
+			eprintln!(
+				"skipped: run through sudo as a regular user (SUDO_USER names whom the test logs in)"
+			);
+			return;
+		};
+		let account = account(&user);
+		let tern = env!("CARGO_BIN_EXE_tern");
+		let (_tmp, dir) = scratch();
+		let mut undo = Undo::default();
+
+		// Install into a prefix: the policy and the PAM profile to use.
+		let prefix = dir.join("root");
+		let installed = Command::new(tern)
+			.args(["remote", "install", "--prefix"])
+			.arg(&prefix)
+			.output()
+			.expect("install runs");
+		assert!(installed.status.success(), "{}", String::from_utf8_lossy(&installed.stderr));
+		let access = prefix.join("etc/tern/access.toml");
+		let profile = prefix.join("etc/pam.d/tern");
+		assert!(access.is_file() && profile.is_file(), "the policy and the PAM profile");
+		place(&profile, Path::new("/etc/pam.d/tern"), &mut undo);
+		host_keys(&mut undo);
+
+		// A throwaway key the policy lets act as the user, in their
+		// authorized_keys.
+		let me = key(&dir.join("id_me"));
+		let public = me.public_key();
+		let fingerprint = public.fingerprint(HashAlg::Sha256).to_string();
+		let mut policy = std::fs::read_to_string(&access).expect("the installed policy");
+		policy.push_str(&format!(
+			"\n[[allow]]\nmethod = \"ssh-key\"\nidentity = \"{fingerprint}\"\nusers = [\"{user}\"]\n"
+		));
+		std::fs::write(&access, policy).expect("policy");
+		let line = format!("{} tern-system-test\n", public.to_openssh().expect("openssh"));
+		authorize_for_real(&account, &line, &mut undo);
+
+		let server = launch(
+			Command::new(tern)
+				.args(["remote", "serve", "--listen", "127.0.0.1:0", "--access"])
+				.arg(&access),
+		);
+		let spec = pinned(&dir, &server, Some(user.as_str()));
+		let before = tern_records();
+		let (client, welcome) =
+			connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in as the user");
+		let hop = welcome.identity.acting();
+		assert_eq!((hop.method, hop.user.as_str()), (Method::SshKey, user.as_str()));
+
+		// `who` lists the login: a USER_PROCESS record on `tern/<helper pid>`.
+		let records = wait_records("the login's record", |records| {
+			records.iter().any(|r| {
+				r.kind == libc::USER_PROCESS && r.user == user && !before.contains(r)
+			})
+		});
+		let login = records
+			.into_iter()
+			.find(|r| r.kind == libc::USER_PROCESS && r.user == user && !before.contains(r))
+			.expect("the login's record");
+		assert_eq!(login.line, format!("tern/{}", login.pid), "the line names the login helper");
+
+		// The daemon (so every pane) runs as the user, and a pane with no
+		// program is the account's login shell.
+		let home = Path::new("~");
+		let (probe, shell) = (welcome.ids + 1, welcome.ids + 2);
+		let whose = spawn(probe, home, "/bin/sh", &["-c", "echo \"uid=$(id -u)\""]);
+		let mut ids = client.spawn(whose, Config::default());
+		wait_for(&mut ids, "the pane's uid", |t| t.contains(&format!("uid={}", account.uid)));
+		let mut sh = client.spawn(spawn(shell, home, "", &[]), Config::default());
+		sh.write(b"echo \"[$0]\"\r");
+		let name = account
+			.shell
+			.file_name()
+			.expect("a shell")
+			.to_string_lossy()
+			.into_owned();
+		wait_for(&mut sh, "the account's login shell", |t| t.contains(&format!("{name}]")));
+
+		// Leaving ends the login: its record is marked dead.
+		client.kill(probe);
+		client.kill(shell);
+		client.detach();
+		wait_records("the login's record marked dead", |records| {
+			records
+				.iter()
+				.filter(|r| r.line == login.line)
+				.all(|r| r.kind == libc::DEAD_PROCESS)
+				&& records.iter().any(|r| r.line == login.line)
+		});
+		drop(server);
+	}
+}

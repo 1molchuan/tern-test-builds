@@ -1,0 +1,4 @@
+# `omp --resume`: the session picker as a `picker screen` filling the screen-mode surface (no backdrop), same cards, groups and preview as /resume.
+ready
+surface-play "goldens/fixtures/omp-picker-session-app.jsonl" until s:2#1
+shot omp-picker-session-app

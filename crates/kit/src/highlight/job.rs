@@ -143,15 +143,19 @@ thread_local! {
 }
 
 /// Blocks until every live job started on this thread has highlighted all
-/// its queued input.
-pub(super) fn wait_all() {
+/// its queued input; whether any still has its [`Job`] handle (its owner has
+/// spans to pull). A dropped handle's thread may briefly outlive it.
+pub(super) fn wait_all() -> bool {
 	let jobs: Vec<Arc<Shared>> = JOBS.with_borrow_mut(|jobs| {
 		jobs.retain(|job| job.strong_count() > 0);
 		jobs.iter().filter_map(Weak::upgrade).collect()
 	});
-	for job in jobs {
+	let mut held = false;
+	for job in &jobs {
 		job.wait_idle();
+		held |= !job.state.lock().cancelled;
 	}
+	held
 }
 
 /// Marks the job exited when the thread returns, however it returns.

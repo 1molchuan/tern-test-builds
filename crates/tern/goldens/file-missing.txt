@@ -1,0 +1,4 @@
+# A path that does not exist opens as a new, empty file; the first save creates it.
+ready
+file open does-not-exist.rs split
+shot file-missing

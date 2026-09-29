@@ -6,11 +6,13 @@
 
 use std::borrow::Cow;
 
+use unicode_normalization::UnicodeNormalization;
+
 use super::{Cs, Open, Parser, Scope, Stop, commands::single_or_group, error, unexpected};
 use crate::{
 	Error,
 	ast::{List, Node, TextFont},
-	symbols::Alphabet,
+	symbols::{self, Alphabet},
 };
 
 /// The font of a text-mode command.
@@ -23,6 +25,19 @@ pub(super) fn text_font(name: &str) -> Option<TextFont> {
 		"textit" | "textsl" | "emph" => TextFont::Italic,
 		"textsf" => TextFont::Sans,
 		"texttt" => TextFont::Mono,
+		_ => return None,
+	})
+}
+
+/// The font an old-style text declaration (`\bf`, `\it`, …) selects for
+/// the rest of its group.
+fn text_declaration(name: &str) -> Option<TextFont> {
+	Some(match name {
+		"rm" | "normalfont" | "upshape" | "mdseries" => TextFont::Regular,
+		"bf" | "bfseries" => TextFont::Bold,
+		"it" | "itshape" | "sl" | "slshape" | "em" => TextFont::Italic,
+		"sf" | "sffamily" => TextFont::Sans,
+		"tt" | "ttfamily" => TextFont::Mono,
 		_ => return None,
 	})
 }
@@ -107,12 +122,13 @@ impl<'a> Parser<'a> {
 	}
 
 	/// Text up to the `}` matching the `{` at `open`, which is consumed.
-	fn text_body(&mut self, font: TextFont, open: usize) -> Result<List<'a>, Error> {
+	fn text_body(&mut self, mut font: TextFont, open: usize) -> Result<List<'a>, Error> {
 		self.enter()?;
 		let src = self.src;
 		let mut nodes = List::new();
 		let mut run = Run::Empty;
-		let mut depth = 0usize;
+		// Fonts of the enclosing inner groups, restored at their `}`.
+		let mut outer_fonts = Vec::new();
 		loop {
 			let at = self.pos;
 			let Some(ch) = self.peek() else {
@@ -120,9 +136,16 @@ impl<'a> Parser<'a> {
 			};
 			self.pos += ch.len_utf8();
 			match ch {
-				'}' if depth == 0 => break,
-				'}' => depth -= 1,
-				'{' => depth += 1,
+				'}' => match outer_fonts.pop() {
+					None => break,
+					Some(outer) => {
+						if outer != font {
+							run.flush(src, font, &mut nodes);
+							font = outer;
+						}
+					},
+				},
+				'{' => outer_fonts.push(font),
 				'$' => {
 					run.flush(src, font, &mut nodes);
 					let math = self.inline_math(Scope::Dollar, at)?;
@@ -131,7 +154,7 @@ impl<'a> Parser<'a> {
 				'\\' => {
 					self.pos = at;
 					let cs = self.control_sequence();
-					self.text_command(cs, font, &mut run, &mut nodes)?;
+					self.text_command(cs, &mut font, &mut run, &mut nodes)?;
 				},
 				'%' => {
 					self.pos = src[self.pos..]
@@ -165,11 +188,12 @@ impl<'a> Parser<'a> {
 		Ok(nodes)
 	}
 
-	/// A control sequence in text mode.
+	/// A control sequence in text mode; a font declaration (`\bf`) changes
+	/// `font` for the rest of the group.
 	fn text_command(
 		&mut self,
 		cs: Cs<'a>,
-		font: TextFont,
+		font: &mut TextFont,
 		run: &mut Run,
 		nodes: &mut List<'a>,
 	) -> Result<(), Error> {
@@ -177,9 +201,23 @@ impl<'a> Parser<'a> {
 		if cs.name.starts_with(|ch: char| ch.is_ascii_alphabetic()) {
 			self.skip_space();
 		}
+		if let Some(ch) = symbols::text_symbol(cs.name) {
+			run.replace(src, ch);
+			return Ok(());
+		}
+		if let Some(mark) = symbols::text_accent(cs.name) {
+			return self.text_accent(cs, mark, *font, run, nodes);
+		}
+		if let Some(declared) = text_declaration(cs.name) {
+			run.flush(src, *font, nodes);
+			*font = declared;
+			return Ok(());
+		}
+		let font = *font;
 		match cs.name {
 			"%" | "$" | "_" | "{" | "}" | "&" | "#" => run.keep(src, cs.at + 1, self.pos),
 			"textbackslash" => run.replace(src, '\\'),
+			"relax" => {},
 			" " | "\t" | "\n" | "\r" | "\\" | "newline" => run.replace(src, ' '),
 			"(" => {
 				run.flush(src, font, nodes);
@@ -205,6 +243,63 @@ impl<'a> Parser<'a> {
 					nodes.push(Node::Error(cs.raw));
 				}
 			},
+		}
+		Ok(())
+	}
+
+	/// A text accent met in math mode, as a text node.
+	pub(super) fn accented_text(&mut self, cs: Cs<'a>, mark: char) -> Result<Node<'a>, Error> {
+		let (mut run, mut nodes) = (Run::Empty, List::new());
+		self.text_accent(cs, mark, TextFont::Regular, &mut run, &mut nodes)?;
+		run.flush(self.src, TextFont::Regular, &mut nodes);
+		Ok(single_or_group(nodes))
+	}
+
+	/// A text accent (`\"o`, `\'{e}`, `\v{c}`, `\'\i`) on the first character
+	/// of its argument, precomposed where Unicode has the letter.
+	fn text_accent(
+		&mut self,
+		cs: Cs<'a>,
+		mark: char,
+		font: TextFont,
+		run: &mut Run,
+		nodes: &mut List<'a>,
+	) -> Result<(), Error> {
+		let src = self.src;
+		let (arg, _) = self.raw_argument(cs.raw)?;
+		let arg = arg.trim();
+		let base = match arg.strip_prefix('\\') {
+			Some(name) => {
+				let Some(ch) = symbols::text_symbol(name) else {
+					run.flush(src, font, nodes);
+					nodes.push(Node::Error(arg));
+					return Ok(());
+				};
+				Cow::Owned(ch.to_string())
+			},
+			None => Cow::Borrowed(arg),
+		};
+		let mut chars = base.chars();
+		match chars.next() {
+			Some(first) => {
+				// `\"{\i}` is how TeX spells ï: the accent replaces the dot.
+				let dotted = match first {
+					'ı' => 'i',
+					'ȷ' => 'j',
+					ch => ch,
+				};
+				let mut composed = [dotted, mark].into_iter().nfc();
+				if let (Some(letter), None) = (composed.next(), composed.next()) {
+					run.replace(src, letter);
+				} else {
+					run.replace(src, first);
+					run.replace(src, mark);
+				}
+			},
+			None => run.replace(src, mark),
+		}
+		for ch in chars {
+			run.replace(src, ch);
 		}
 		Ok(())
 	}

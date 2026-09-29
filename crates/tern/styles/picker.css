@@ -1,0 +1,24 @@
+/* Quick pickers (view/picker.rs) on the palette's glass: Change interface
+   style, Go to directory, Insert path (anchored under the terminal cursor,
+   the window not dimmed), Move pane to tab. Paths are mono: the parent dim,
+   the name strong; fuzzy hits are tinted, not heavier. */
+
+#pick{position:fixed;inset:0;z-index:95;background:var(--dim);animation:fadeIn .18s var(--ease)}
+#pick[hidden]{display:none}
+#pick.at-cursor{background:transparent;animation:none}
+#pick.at-cursor .tn-pk{width:min(540px,calc(100vw - 24px))}
+#pick.at-cursor .tn-pk .ck-list{max-height:min(320px,44vh)}
+.tn-pk-ic{display:grid;place-items:center;flex:none;color:var(--t3)}
+.tn-pk-ic .ico{width:17px;height:17px}
+.tn-pk-path{display:flex;align-items:baseline;min-width:0;padding:9px 18px 1px;font:12px var(--mono);white-space:nowrap;overflow:hidden}
+.tn-pk-path[hidden]{display:none}
+.tn-pk-path .dim{color:var(--t4);overflow:hidden;text-overflow:ellipsis}
+.tn-pk-path .nm{flex:none;color:var(--t1);font-weight:500}
+.tn-pk-item .ck-label.path{font:12.5px var(--mono);color:var(--t1)}
+.tn-pk-item .ck-label .dim{color:var(--t4)}
+.tn-pk .ck-label mark{background:rgba(var(--accent-rgb),.16);color:var(--accent-ink);font-weight:inherit;border-radius:3px}
+.tn-pk .ck-ic .ico{width:14px;height:14px}
+.tn-pk .ck-ic .dk{--dk:18px}
+.tn-pk-check{flex:none;display:grid;place-items:center;color:var(--accent-ink)}
+.tn-pk-check .ico{width:14px;height:14px}
+.tn-pk-empty{padding:30px 16px;font-size:13px;color:var(--t3)}

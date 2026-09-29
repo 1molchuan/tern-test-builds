@@ -19,13 +19,17 @@
 
 use std::path::PathBuf;
 
-use crate::{AppIdentity, HostError};
+#[cfg(target_os = "ios")]
+use crate::ios::associations as imp;
+#[cfg(target_os = "linux")]
+use crate::linux::associations as imp;
 #[cfg(target_os = "macos")]
 use crate::mac::associations as imp;
 #[cfg(target_arch = "wasm32")]
 use crate::web::associations as imp;
 #[cfg(windows)]
 use crate::win::associations as imp;
+use crate::{AppIdentity, HostError};
 
 /// Command-line flag that carries a URL to open (`--open-url URL`).
 pub const OPEN_URL_FLAG: &str = "--open-url";
@@ -83,9 +87,9 @@ pub enum FileRole {
 
 /// Registers `associations` for the current user.
 ///
-/// The app becomes the default handler of its schemes (file types become "Open With" choices;
-/// making the app their default is the user's call on every platform).
-/// Idempotent; re-registers after the binary moved.
+/// The app becomes the default handler of its schemes (file types become "Open
+/// With" choices; making the app their default is the user's call on every
+/// platform). Idempotent; re-registers after the binary moved.
 ///
 /// # Errors
 /// The system refused, or the platform cannot register (the web: schemes

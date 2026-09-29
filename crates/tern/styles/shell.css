@@ -24,8 +24,19 @@ html.side-collapsed #panel{left:56px}
 .logo .ico{width:18px;height:18px;stroke-width:1.5}
 .tb-btn.tab-btn .ws-av{font:600 10.5px/1 var(--mono)}
 .tb-btn.tab-btn .nm{max-width:220px;overflow:hidden;text-overflow:ellipsis}
+/* giving way to the crumbs (topbar.rs `Bar`): the title shortens (an inline
+   max-width), then the session name and the title hide */
+.tb-btn.tab-btn .nm.gone,.tb-btn.tn-session.fold .nm{display:none}
 .tb-btn.tab-btn .tabs-n{font:500 11px/1 var(--mono);color:var(--t3);padding:3px 5px;border-radius:5px;background:var(--l1)}
+/* when the bar overflows only the crumbs shrink, giving way by priority
+   (topbar.rs `Widths::fit`): every part keeps its width but the one
+   squeezing (`.fit`) */
+#topbar .tb-root>*{flex-shrink:0}
+#topbar #crumbs{flex-shrink:1}
 #crumbs .seg{font-size:13.5px}
+#crumbs .seg,#crumbs .tb-git{flex-shrink:0}
+#crumbs .seg.fit{flex-shrink:1;min-width:30px}
+#crumbs .seg.leaf.fit{min-width:56px}
 #crumbs .seg.run{gap:7px;color:var(--t1)}
 #crumbs .seg.run .cmd{font:12.5px var(--mono);max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #topbar .search-trigger{width:220px;margin-right:6px}

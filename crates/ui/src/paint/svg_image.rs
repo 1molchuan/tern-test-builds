@@ -147,27 +147,21 @@ fn base64(input: &[u8]) -> Option<Vec<u8>> {
 /// Rasterizes SVG bytes at `scale` device px per CSS px into premultiplied
 /// RGBA, with the intrinsic CSS size.
 fn rasterize(bytes: &[u8], scale: f32) -> Option<(gfx::ImageData, [f32; 2])> {
-	let tree = usvg::Tree::from_data(bytes, &usvg::Options::default()).ok()?;
-	let size = tree.size();
-	let (w, h) = (size.width(), size.height());
-	if let Some(data) = super::turbulence::rasterize(&tree, scale) {
-		return Some((data, [w, h]));
+	let svg = stencil_image::svg::Svg::parse(bytes).ok()?;
+	let size = svg.size();
+	if let Some(data) = super::turbulence::rasterize(svg.tree(), scale) {
+		return Some((data, size));
 	}
-	let pw = (w * scale).ceil().max(1.0) as u32;
-	let ph = (h * scale).ceil().max(1.0) as u32;
-	let mut pixmap = tiny_skia::Pixmap::new(pw, ph)?;
-	resvg::render(
-		&tree,
-		tiny_skia::Transform::from_scale(pw as f32 / w, ph as f32 / h),
-		&mut pixmap.as_mut(),
-	);
+	let raster = svg
+		.rasterize(scale, None, stencil_image::Limits::NONE)
+		.ok()?;
 	let data = gfx::ImageData {
-		width:  pw,
-		height: ph,
+		width:  raster.width,
+		height: raster.height,
 		format: gfx::ImageFormat::Rgba8Premul,
-		bytes:  pixmap.take(),
+		bytes:  bytemuck::cast_vec(raster.pixels),
 	};
-	Some((data, [w, h]))
+	Some((data, size))
 }
 
 #[cfg(test)]

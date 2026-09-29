@@ -1,0 +1,5 @@
+Windows line endings
+every line ends in CR LF
+
+the status shows CRLF
+saving keeps them

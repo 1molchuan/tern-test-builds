@@ -4,19 +4,21 @@
 //!
 //! - **Rubber band.** Finger travel `s` past an edge displaces the content by
 //!   `(1 − 1 / (s·RUBBER_BAND / d + 1))·d` for a scrollport of size `d`: it
-//!   follows the finger at first and never reaches `d`. Moving back first
-//!   gives up the stretch.
-//! - **Momentum.** A lift faster than [`FLING_MIN`] keeps scrolling at the
-//!   lift velocity, decaying by [`FLING_DECAY`] per ms, until slower than
-//!   [`FLING_STOP`]. It is reported to the scroll machinery as momentum
-//!   phases, so scroll-snap containers settle (preferring the position
-//!   ahead) once it ends. Momentum reaching an edge carries its velocity
-//!   into the overscroll spring.
+//!   follows the finger at first and never reaches `d`. Moving back first gives
+//!   up the stretch.
+//! - **Momentum.** A lift faster than [`FLING_MIN`] keeps scrolling at the lift
+//!   velocity, decaying by [`FLING_DECAY`] per ms, until slower than
+//!   [`FLING_STOP`]. It is reported to the scroll machinery as momentum phases,
+//!   so scroll-snap containers settle (preferring the position ahead) once it
+//!   ends. Momentum reaching an edge carries its velocity into the overscroll
+//!   spring.
 //! - **Spring.** Overscroll returns to the edge along a critically damped
 //!   spring of rate [`SPRING_RATE`] (no oscillation past the edge).
 //!
 //! Overscroll is paint-only ([`super::NodeInput::overscroll`]); scroll
-//! offsets never leave their range. Motions run from [`super::tick`].
+//! offsets never leave their range. Motions run from [`super::tick`]. A
+//! container removed mid-gesture (an app re-render) is ignored: grabbing,
+//! dragging or releasing it does nothing.
 
 use super::{ScrollPhase, scroll};
 use crate::{Document, NodeId};
@@ -122,6 +124,9 @@ pub(super) fn catch(doc: &mut Document, from: NodeId) -> bool {
 /// A pan of `node` starts: its motion stops, and its overscroll becomes the
 /// finger stretch the pan continues from.
 pub(super) fn grab(doc: &mut Document, node: NodeId) -> [f32; 2] {
+	if !doc.contains(node) {
+		return [0.0; 2];
+	}
 	let mut motions = std::mem::take(&mut doc.input.motions);
 	motions.retain_mut(|motion| {
 		if motion.node == node {
@@ -145,6 +150,9 @@ pub(super) fn drag(
 	stretch: &mut [f32; 2],
 	phase: ScrollPhase,
 ) {
+	if !doc.contains(node) {
+		return;
+	}
 	let mut scroll = delta;
 	for axis in 0..2 {
 		let (d, s) = (delta[axis], stretch[axis]);
@@ -175,6 +183,9 @@ pub(super) fn drag(
 /// `velocity` (CSS px per ms, scroll-delta convention) on the axes that are
 /// not stretched and fast enough, and the spring back of the others.
 pub(super) fn release(doc: &mut Document, node: NodeId, velocity: [f32; 2], cancelled: bool) {
+	if !doc.contains(node) {
+		return;
+	}
 	let phase = if cancelled {
 		ScrollPhase::Cancelled
 	} else {
@@ -192,7 +203,9 @@ pub(super) fn release(doc: &mut Document, node: NodeId, velocity: [f32; 2], canc
 	});
 	if fling != [0.0; 2] || over != [0.0; 2] {
 		let now = doc.now;
-		doc.input.motions.push(Motion { node, fling, began: false, spring: [0.0; 2], last: now });
+		doc.input
+			.motions
+			.push(Motion { node, fling, began: false, spring: [0.0; 2], last: now });
 	}
 }
 

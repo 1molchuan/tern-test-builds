@@ -1416,6 +1416,12 @@ fn context(app: &mut Kraken, item: &Item, x: f32, y: f32) {
 						app.session.fetch();
 						app.render();
 					}),
+				stencil_kit::MenuItem::new("Open on the web")
+					.lead(Icon::Globe)
+					.on_click({
+						let remote = remote.clone();
+						move |app: &mut Kraken| super::web::open_remote(app, &remote)
+					}),
 				stencil_kit::MenuItem::new("Copy URL")
 					.lead(Icon::Copy)
 					.on_click({

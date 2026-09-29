@@ -1,30 +1,70 @@
 //! The find bar: search a pane's scrollback.
 //!
-//! A glass bar over the focused pane's top-right corner marks every
-//! case-insensitive match in its scrollback and screen (the grid draws marks
-//! as a highlight), counts them, and jumps between the lines holding them
-//! (↵ older, ⇧↵ newer). Esc or closing clears the marks; the query is kept
-//! for the next ⌘F.
+//! A glass bar floats over the focused pane's top-right corner (over the
+//! cells, never a toolbar that reflows them). It marks every
+//! case-insensitive match in the scrollback and screen, counts them, and
+//! steps through them one at a time (↵ older, ⇧↵ newer, starting at the
+//! newest): the current match is emphasised by the grid and scrolled into
+//! view about a third down the pane. When the bar would cover the current
+//! match it springs about a row below it, and back once the match moves on;
+//! while the pointer rests on the bar it stays put (its buttons never move
+//! under the cursor) and settles when the pointer leaves. Esc or closing
+//! clears the marks; the query is kept for the next ⌘F. Program surfaces
+//! (`super::surface`) are searched too: every node whose text holds the
+//! query is a match, in place among the cells' (at its surface's anchor
+//! row), revealed in the pane and ringed by its view when current.
 
 use stencil_term::Marker;
-use stencil_ui::{Event, Key, NodeId, ui};
+use stencil_termview::{Align, Target};
+use stencil_ui::{Event, Key, NodeId, gfx, ui};
 
-use super::Tern;
+use super::{Tern, surface::NodeHit};
 use crate::layout::Rect;
+
+/// One match.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Hit {
+	/// Cells: (range row, column, columns), in
+	/// [`stencil_term::Screen::marker_hits`]'s terms.
+	Cells(i64, u16, u16),
+	/// A surface node.
+	Node(NodeHit),
+}
+
+impl Hit {
+	/// The range row it sits on (a node: its surface's anchor row).
+	const fn row(&self) -> i64 {
+		match self {
+			Self::Cells(row, ..) => *row,
+			Self::Node(n) => n.row,
+		}
+	}
+}
+
+/// Gap between a covered match and the bar moved below it (px).
+const DODGE_GAP: f32 = 6.0;
 
 /// The mounted find bar and its state.
 #[derive(Default)]
 pub struct Find {
 	/// `.tn-find`; `[hidden]` while closed.
-	root:  NodeId,
+	root:    NodeId,
 	/// The query field.
-	input: NodeId,
+	input:   NodeId,
 	/// Match count.
-	count: NodeId,
+	count:   NodeId,
 	/// The pane searched, while open.
-	pane:  Option<u64>,
-	/// Matches of the current query.
-	hits:  usize,
+	pane:    Option<u64>,
+	/// Every match of the query, oldest first.
+	hits:    Vec<Hit>,
+	/// The current match.
+	current: Option<usize>,
+	/// The pointer rests on the bar.
+	hovered: bool,
+	/// How far the bar is moved down, out of the current match's way (px).
+	nudge:   f32,
+	/// The bar's place in the stage (right, top), as percentages.
+	place:   (f32, f32),
 }
 
 /// Mounts the hidden bar into the stage (its panes' coordinates, whatever
@@ -33,12 +73,15 @@ pub fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
 	let ui = &mut app.ui;
 	let r = ui!(ui, stage =>
-		<div class="tn-find" role="search" hidden>
+		<div class="tn-find" role="search" hidden
+			on:pointerenter={|app: &mut Tern, _| app.find.hovered = true}
+			on:pointerleave={|app: &mut Tern, _| { app.find.hovered = false; follow(app); }}>
 			<i:search/>
 			<input ref=input class="tn-find-in" placeholder="Find in scrollback" spellcheck="false" autocomplete="off"
+				aria-label="Find in scrollback"
 				on:input={|app: &mut Tern, _| apply(app)}
 				on:keydown={keydown}/>
-			<span ref=count class="tn-find-n"/>
+			<span ref=count class="tn-find-n" aria-live="polite"/>
 			<button class="icon-btn" title="Older match  ↵" aria-label="Older match"
 				on:click={|app: &mut Tern, _| step(app, true)}><i:chev-up/></button>
 			<button class="icon-btn" title="Newer match  ⇧↵" aria-label="Newer match"
@@ -47,7 +90,7 @@ pub fn mount(app: &mut Tern) {
 				on:click={|app: &mut Tern, _| close(app)}><i:x/></button>
 		</div>
 	);
-	app.find = Find { root: r.root, input: r.input, count: r.count, pane: None, hits: 0 };
+	app.find = Find { root: r.root, input: r.input, count: r.count, ..Find::default() };
 }
 
 /// Opens the bar on the focused pane (moves it there when open on
@@ -89,11 +132,13 @@ pub fn has_focus(app: &Tern) -> bool {
 	is_open(app) && app.ui.focused() == Some(app.find.input)
 }
 
-/// The query and match count (automation state).
-pub fn state(app: &Tern) -> Option<(String, usize)> {
-	app.find
-		.pane
-		.map(|_| (app.ui.input_value(app.find.input).to_owned(), app.find.hits))
+/// The query, match count, current match (1-based) and how far the bar
+/// moved out of its way (automation state).
+pub fn state(app: &Tern) -> Option<(String, usize, Option<usize>, f32)> {
+	let f = &app.find;
+	f.pane.map(|_| {
+		(app.ui.input_value(f.input).to_owned(), f.hits.len(), f.current.map(|i| i + 1), f.nudge)
+	})
 }
 
 /// Types `query` into the open bar (automation).
@@ -109,12 +154,18 @@ pub fn sync(app: &mut Tern) {
 	let Some(id) = app.find.pane else {
 		return;
 	};
-	let rect = app.session.tab().and_then(|t| {
+	let floating = super::pip::rect_of(app, id);
+	let rect = floating.or_else(|| app.session.tab().and_then(|t| {
 		if t.zoomed {
 			return (t.focus == id).then_some(Rect::FULL);
 		}
-		t.root.layout(Rect::FULL).0.into_iter().find(|(p, _)| *p == id).map(|(_, r)| r)
-	});
+		t.root
+			.layout(Rect::FULL)
+			.0
+			.into_iter()
+			.find(|(p, _)| *p == id)
+			.map(|(_, r)| r)
+	}));
 	let root = app.find.root;
 	let Some(r) = rect else {
 		app.find.pane = None;
@@ -122,78 +173,183 @@ pub fn sync(app: &mut Tern) {
 		app.ui.set_attr(root, "hidden", true);
 		return;
 	};
-	let right = (1.0 - r.x - r.w) * 100.0;
-	let top = r.y * 100.0;
-	app.ui.set_style(root, format!("right:calc({right}% + 12px);top:calc({top}% + 10px)").as_str());
-	let multi = app.session.tab().is_some_and(|t| t.visible().len() > 1);
-	app.ui.toggle_class(root, "below-head", multi);
+	app.find.place = ((1.0 - r.x - r.w) * 100.0, r.y * 100.0);
+	place(app);
+	let multi = app.session.tab().is_some_and(|t| t.laid().len() > 1);
+	app.ui.toggle_class(root, "below-head", multi && floating.is_none());
+	app.ui.toggle_class(root, "below-strip", floating.is_some());
 }
 
-/// Clears pane `id`'s marks.
-fn unmark(app: &mut Tern, id: u64) {
-	if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) {
-		term.screen_mut().set_marker(None);
-	}
+/// Writes the bar's position: its corner of the pane, moved down by the
+/// nudge.
+fn place(app: &mut Tern) {
+	let Find { root, nudge, place: (right, top), .. } = app.find;
+	app.ui.set_style(
+		root,
+		format!(
+			"right:calc({right}% + 12px);top:calc({top}% + 10px);transform:translateY({nudge}px)"
+		)
+		.as_str(),
+	);
 }
 
-/// Marks the query in the pane and counts the matches.
-fn apply(app: &mut Tern) {
+/// A frame while open: moves the bar out of the current match's way (or
+/// back) unless the pointer rests on it.
+pub fn follow(app: &mut Tern) {
 	let Some(id) = app.find.pane else {
 		return;
 	};
+	if app.find.hovered {
+		return;
+	}
+	let current = app.find.current.and_then(|i| app.find.hits.get(i)).cloned();
+	let Tern { ui, stage, find, .. } = app;
+	let hit: Option<gfx::Rect> = match current {
+		Some(Hit::Node(n)) => stage
+			.surfaces_mut(id)
+			.and_then(|(_, views)| views.rect(ui, n.key, &n.id)),
+		_ => stage.grid(id).and_then(|g| g.hit_rect(ui)),
+	};
+	let bar = ui.rect(find.root);
+	// The bar where it sits without the nudge.
+	let top = bar.y - find.nudge;
+	let wanted = hit.map_or(0.0, |h| {
+		let across = h.x < bar.x + bar.w && h.x + h.w > bar.x;
+		let covers = h.y < top + bar.h + DODGE_GAP && h.y + h.h > top - DODGE_GAP;
+		if across && covers {
+			(h.y + h.h + DODGE_GAP - top).max(0.0)
+		} else {
+			0.0
+		}
+	});
+	if (wanted - app.find.nudge).abs() >= 0.5 {
+		app.find.nudge = wanted;
+		app.ui.toggle_class(app.find.root, "dodged", wanted > 0.0);
+		place(app);
+	}
+}
+
+/// Clears pane `id`'s marks and the current match.
+fn unmark(app: &mut Tern, id: u64) {
+	app.find.hits.clear();
+	app.find.current = None;
+	app.find.nudge = 0.0;
+	app.ui.remove_class(app.find.root, "dodged");
+	let Tern { ui, session, stage, .. } = app;
+	if let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+		term.screen_mut().set_marker(None);
+		if let Some((grid, views)) = stage.surfaces_mut(id) {
+			grid.set_hit(ui, term, None);
+			views.set_hit(ui, None);
+		}
+	}
+}
+
+/// Marks the query in pane `id` and collects its matches; false without a
+/// running program.
+fn search(app: &mut Tern, id: u64) -> bool {
 	let query = app.ui.input_value(app.find.input).to_owned();
 	let marker = (!query.is_empty())
 		.then(|| Marker::itext(&query, 1).ok())
 		.flatten();
-	let hits = app
-		.session
-		.pane_mut(id)
-		.and_then(|p| p.term.as_mut())
-		.map_or(0, |term| {
-			let screen = term.screen_mut();
-			screen.set_marker(marker);
-			screen.marker_matches()
-		});
-	app.find.hits = hits;
-	let text = match (query.is_empty(), hits) {
-		(true, _) => String::new(),
-		(false, 0) => String::from("No matches"),
-		(false, 1) => String::from("1 match"),
-		(false, n) => format!("{n} matches"),
+	let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
+		return false;
 	};
-	let (root, count) = (app.find.root, app.find.count);
-	app.ui.set_text(count, &text);
-	app.ui.toggle_class(root, "none", !query.is_empty() && hits == 0);
-	redraw(app, id);
+	let screen = term.screen_mut();
+	screen.set_marker(marker);
+	let mut hits: Vec<Hit> = screen
+		.marker_hits()
+		.into_iter()
+		.map(|(r, c, n)| Hit::Cells(r, c, n))
+		.collect();
+	hits.extend(
+		super::surface::find_hits(term, &query)
+			.into_iter()
+			.map(Hit::Node),
+	);
+	// Stable: nodes keep document order at their anchor row.
+	hits.sort_by_key(Hit::row);
+	app.find.hits = hits;
+	true
 }
 
-/// Jumps the pane's view to the next line with a match: older (`back`) or
-/// newer.
+/// Marks the query in the pane, counts the matches and makes the newest
+/// the current one.
+fn apply(app: &mut Tern) {
+	let Some(id) = app.find.pane else {
+		return;
+	};
+	search(app, id);
+	app.find.current = app.find.hits.len().checked_sub(1);
+	show(app, id);
+}
+
+/// Moves to the older (`back`) or newer match, wrapping around; marks are
+/// refreshed first for output printed since.
 pub fn step(app: &mut Tern, back: bool) {
 	let Some(id) = app.find.pane else {
 		return;
 	};
-	if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) {
-		// Marks are computed for the text present when set: refresh them
-		// for output printed since.
-		let query = app.ui.input_value(app.find.input).to_owned();
-		if !query.is_empty() {
-			let screen = term.screen_mut();
-			screen.set_marker(Marker::itext(&query, 1).ok());
-			screen.scroll_to_mark(0, back);
-		}
+	let was = app.find.current.and_then(|i| app.find.hits.get(i).cloned());
+	if !search(app, id) {
+		return;
 	}
-	redraw(app, id);
+	let n = app.find.hits.len();
+	if n == 0 {
+		app.find.current = None;
+	} else {
+		// Where the previous match is now (new output may have shifted it).
+		let at = was.and_then(|w| app.find.hits.iter().position(|h| *h == w));
+		app.find.current = Some(match (at, back) {
+			(Some(i), true) => (i + n - 1) % n,
+			(Some(i), false) => (i + 1) % n,
+			(None, _) => n - 1,
+		});
+	}
+	show(app, id);
 }
 
-/// Redraws pane `id`'s grid.
-fn redraw(app: &mut Tern, id: u64) {
+/// Shows the count, scrolls the current match into view and emphasises it.
+fn show(app: &mut Tern, id: u64) {
+	let query_empty = app.ui.input_value(app.find.input).is_empty();
+	let (n, current) = (app.find.hits.len(), app.find.current);
+	let text = match (query_empty, n, current) {
+		(true, ..) => String::new(),
+		(false, 0, _) => String::from("No matches"),
+		(false, n, Some(i)) => format!("{} of {n}", i + 1),
+		(false, n, None) => format!("{n} matches"),
+	};
+	let (root, count) = (app.find.root, app.find.count);
+	app.ui.set_text(count, &text);
+	app.ui.toggle_class(root, "none", !query_empty && n == 0);
+	let hit = current.and_then(|i| app.find.hits.get(i).cloned());
 	let Tern { ui, session, stage, .. } = app;
-	if let (Some(grid), Some(term)) =
-		(stage.grid_mut(id), session.pane(id).and_then(|p| p.term.as_ref()))
-	{
-		grid.draw(ui, term);
+	let (Some(term), Some((grid, views))) =
+		(session.pane_mut(id).and_then(|p| p.term.as_mut()), stage.surfaces_mut(id))
+	else {
+		return;
+	};
+	match hit {
+		Some(Hit::Cells(row, col, cols)) => {
+			views.set_hit(ui, None);
+			grid.set_hit(ui, term, Some((row, col, cols)));
+			grid.reveal(ui, term, Target::Row(row), Align::Third);
+		},
+		Some(Hit::Node(n)) => {
+			grid.set_hit(ui, term, None);
+			views.set_hit(ui, Some((n.key, &n.id)));
+			let target = match views.offset(ui, term, n.key, &n.id) {
+				Some((top, h)) => Target::Block { key: n.key, top, h },
+				None => Target::Row(n.row),
+			};
+			grid.reveal(ui, term, target, Align::Third);
+		},
+		None => {
+			views.set_hit(ui, None);
+			grid.set_hit(ui, term, None);
+		},
 	}
+	follow(app);
 }
 
 /// The query's keys: ↵ older match, ⇧↵ newer, Esc closes.

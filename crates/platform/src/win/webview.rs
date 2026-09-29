@@ -1,0 +1,946 @@
+//! Web views ([`crate::WebViewId`]): `WebView2` controllers hosted in child
+//! windows of the app's window, placed at the rectangles the app gives
+//! (points, converted to the window's pixels, and again when its DPI
+//! changes).
+//!
+//! `WebView2` creates everything asynchronously on the window's thread: the
+//! first web view starts the window's environment (its user data under
+//! `%LOCALAPPDATA%\<app id>\WebView2`), each web view then its controller.
+//! Until a controller exists its web view keeps what the app asked for
+//! (address, place, visibility, focus) and applies it on arrival. Title,
+//! address, history, loading, failures, focus and new-window requests
+//! (which open nothing here) reach the app as [`Event::WebView`].
+//!
+//! Keys: while a web view has focus, its accelerator keys (⌃ and ⌥ chords,
+//! function keys) go through the window's own key handling first — the app's
+//! shortcuts, then its menu accelerators — and only the ones left reach the
+//! page.
+//!
+//! Each controller lives in a container child window of its own
+//! (`StencilWebFrame`), which carries the [`WebViewLook`]: `SetWindowPos`
+//! stacks the containers, `SetWindowRgn` shapes one (rounded corners, the
+//! clip, holes; aliased edges), and a disabled container passes clicks and
+//! the wheel to the app's window. An HWND can be neither transformed nor
+//! translucent: such a page hides (the app shows a still instead).
+//! `CapturePreview` takes stills as PNG, decoded on a worker thread.
+
+use std::{
+	cell::RefCell,
+	rc::{Rc, Weak},
+	sync::Arc,
+};
+
+use webview2_com::{
+	AcceleratorKeyPressedEventHandler, CapturePreviewCompletedHandler, ContentLoadingEventHandler,
+	CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
+	DocumentTitleChangedEventHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
+	Microsoft::Web::WebView2::Win32::{
+		COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND,
+		COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+		COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, COREWEBVIEW2_WEB_ERROR_STATUS,
+		COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+		CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_2, ICoreWebView2Controller,
+		ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
+	},
+	NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+	SourceChangedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
+};
+use windows::{
+	Win32::{
+		Foundation::{HGLOBAL, HWND, RECT},
+		System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream},
+	},
+	core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR},
+};
+use windows_sys::Win32::{
+	Graphics::Gdi::{
+		CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, HRGN, RGN_AND, RGN_DIFF, RGN_OR,
+		SetWindowRgn,
+	},
+	System::{
+		LibraryLoader::GetModuleHandleW,
+		Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+	},
+	UI::{
+		Input::KeyboardAndMouse::{EnableWindow, SetFocus},
+		WindowsAndMessaging::{
+			CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOP, MSG, PostMessageW,
+			RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+			SetWindowPos, ShowWindow, WM_KEYDOWN, WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
+			WS_CLIPSIBLINGS,
+		},
+	},
+};
+
+use super::{
+	webfile::Scope,
+	window::{Shared, WM_WEBVIEW},
+};
+use crate::{Event, Rect, WebNav, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot};
+
+/// The container windows' class.
+const FRAME_CLASS: PCWSTR = windows::core::w!("StencilWebFrame");
+
+/// Stills decoded on worker threads, waiting for the window's thread
+/// ([`WM_WEBVIEW`]).
+type Stills = Arc<parking_lot::Mutex<Vec<(WebViewId, WebViewSnapshot)>>>;
+
+/// The window's `WebView2` environment.
+enum Env {
+	/// Not asked for yet.
+	Idle,
+	/// Being created.
+	Creating,
+	/// Ready for controllers.
+	Ready(ICoreWebView2Environment),
+	/// `WebView2` is unavailable (no runtime installed): why.
+	Failed(String),
+}
+
+/// One web view: what the app asked for, and its controller once created.
+struct Entry {
+	/// The id the app knows it by.
+	id:         WebViewId,
+	/// Its container window (the controller's parent).
+	frame:      windows_sys::Win32::Foundation::HWND,
+	/// How it shows.
+	look:       WebViewLook,
+	/// An address to load once the controller exists.
+	pending:    Option<String>,
+	/// Its place in points.
+	rect:       Rect,
+	/// Shown.
+	visible:    bool,
+	/// Focus was asked for before the controller existed.
+	focus:      bool,
+	/// The controller, once created.
+	controller: Option<ICoreWebView2Controller>,
+	/// Its web view, once created.
+	web:        Option<ICoreWebView2>,
+	/// The local file it shows, if any (shared with its request handler).
+	file:       Rc<RefCell<Option<Scope>>>,
+}
+
+/// A window's web views.
+pub struct WebViews {
+	/// The environment their controllers come from.
+	env:    RefCell<Env>,
+	/// Every web view, created or still waiting for its controller.
+	views:  RefCell<Vec<Entry>>,
+	/// Stills decoded off the window's thread.
+	stills: Stills,
+}
+
+impl WebViews {
+	/// None yet.
+	pub fn new() -> Self {
+		Self {
+			env:    RefCell::new(Env::Idle),
+			views:  RefCell::new(Vec::new()),
+			stills: Stills::default(),
+		}
+	}
+
+	/// Adds a web view loading `url` at `rect` to `shared`'s window.
+	pub fn create(&self, shared: &Rc<Shared>, url: &str, rect: Rect) -> WebViewId {
+		let id = WebViewId::next();
+		let frame = frame_window(shared.hwnd());
+		self.views.borrow_mut().push(Entry {
+			id,
+			frame,
+			look: WebViewLook::default(),
+			pending: (!url.is_empty()).then(|| url.to_owned()),
+			rect,
+			visible: true,
+			focus: false,
+			controller: None,
+			web: None,
+			file: Rc::default(),
+		});
+		let env = std::mem::replace(&mut *self.env.borrow_mut(), Env::Creating);
+		match env {
+			Env::Idle => start_environment(shared),
+			Env::Creating => {},
+			Env::Ready(env) => {
+				create_controller(shared, &env, id);
+				*self.env.borrow_mut() = Env::Ready(env);
+			},
+			Env::Failed(error) => {
+				*self.env.borrow_mut() = Env::Failed(error.clone());
+				report(&Rc::downgrade(shared), id, WebViewEvent::Failed(error));
+			},
+		}
+		id
+	}
+
+	/// Places every web view again for a new DPI.
+	pub fn rescale(&self, scale: f64) {
+		for entry in self.views.borrow_mut().iter_mut() {
+			place(entry, scale);
+		}
+	}
+
+	/// Shows or hides web view `id`.
+	pub fn set_visible(&self, shared: &Shared, id: WebViewId, visible: bool) {
+		let focused = {
+			let mut views = self.views.borrow_mut();
+			let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
+				return;
+			};
+			entry.visible = visible;
+			show(entry);
+			!visible && entry.controller.is_some()
+		};
+		if focused {
+			shared.take_focus_back();
+		}
+	}
+
+	/// Moves web view `id` to `rect` (points) and, with `look`, gives it its
+	/// container's region (corners, clip, holes) and input, placing it once
+	/// for both; a transformed or translucent page hides. `look.scrollbars`
+	/// is not applied: hiding them needs a per-document script whose
+	/// `WebView2` registration id arrives asynchronously, and Windows 11's
+	/// `WebView2` already draws overlay scrollbars.
+	pub fn update(&self, id: WebViewId, rect: Rect, look: Option<&WebViewLook>, scale: f64) {
+		let mut views = self.views.borrow_mut();
+		let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
+			return;
+		};
+		entry.rect = rect;
+		if let Some(look) = look {
+			entry.look.clone_from(look);
+		}
+		place(entry, scale);
+		if let Some(look) = look {
+			show(entry);
+			// SAFETY: this thread's own child window.
+			unsafe { EnableWindow(entry.frame, i32::from(look.interactive)) };
+		}
+	}
+
+	/// Stacks the containers in `order`, back to front, above the ones it
+	/// leaves out.
+	pub fn order(&self, order: &[WebViewId]) {
+		let views = self.views.borrow();
+		for id in order {
+			if let Some(entry) = views.iter().find(|e| e.id == *id) {
+				// SAFETY: this thread's own child window; only its z-order
+				// changes.
+				unsafe {
+					SetWindowPos(
+						entry.frame,
+						HWND_TOP,
+						0,
+						0,
+						0,
+						0,
+						SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+					);
+				}
+			}
+		}
+	}
+
+	/// Takes a still of web view `id`'s page (`CapturePreview` as PNG, decoded
+	/// on a worker thread, delivered through [`WM_WEBVIEW`]). Nothing while
+	/// its controller is still being created.
+	pub fn snapshot(&self, shared: &Shared, id: WebViewId) {
+		let views = self.views.borrow();
+		let Some(web) = views
+			.iter()
+			.find(|e| e.id == id)
+			.and_then(|e| e.web.clone())
+		else {
+			return;
+		};
+		drop(views);
+		// SAFETY: a stream over memory it owns and frees on release.
+		let Ok(stream) = (unsafe { CreateStreamOnHGlobal(HGLOBAL::default(), true) }) else {
+			return;
+		};
+		let stills = Arc::clone(&self.stills);
+		let hwnd = shared.hwnd() as isize;
+		let kept = stream.clone();
+		let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+			if result.is_err() {
+				return Ok(());
+			}
+			let Some(png) = stream_bytes(&kept) else {
+				return Ok(());
+			};
+			let stills = Arc::clone(&stills);
+			std::thread::spawn(move || {
+				let Some(still) = decode(&png) else {
+					return;
+				};
+				stills.lock().push((id, still));
+				// SAFETY: posting to the app's window, which drains the queue.
+				unsafe { PostMessageW(hwnd as _, WM_WEBVIEW, 0, 0) };
+			});
+			Ok(())
+		}));
+		// SAFETY: a live web view on its own thread; the handler runs later
+		// on this thread.
+		let _ = unsafe {
+			web.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &handler)
+		};
+	}
+
+	/// Delivers the stills decoded meanwhile (`WM_WEBVIEW`).
+	pub fn deliver_stills(&self, shared: &Shared) {
+		let stills = std::mem::take(&mut *self.stills.lock());
+		for (id, still) in stills {
+			shared.dispatch(Event::WebView { id, event: WebViewEvent::Snapshot(still) });
+		}
+	}
+
+	/// Loads `url` in web view `id`.
+	pub fn navigate(&self, id: WebViewId, url: &str) {
+		let mut views = self.views.borrow_mut();
+		let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
+			return;
+		};
+		match &entry.web {
+			Some(web) => load(web, id, &entry.file, url),
+			None => entry.pending = Some(url.to_owned()),
+		}
+	}
+
+	/// Moves web view `id` through its history, reloads or stops it.
+	pub fn go(&self, id: WebViewId, nav: WebNav) {
+		let views = self.views.borrow();
+		let Some(web) = views
+			.iter()
+			.find(|e| e.id == id)
+			.and_then(|e| e.web.as_ref())
+		else {
+			return;
+		};
+		// SAFETY: a live web view on its own thread.
+		let _ = unsafe {
+			match nav {
+				WebNav::Back => web.GoBack(),
+				WebNav::Forward => web.GoForward(),
+				WebNav::Reload => web.Reload(),
+				WebNav::Stop => web.Stop(),
+			}
+		};
+	}
+
+	/// Gives web view `id` keyboard focus, or hands it back to the window.
+	pub fn focus(&self, shared: &Shared, id: WebViewId, on: bool) {
+		{
+			let mut views = self.views.borrow_mut();
+			let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
+				return;
+			};
+			match (&entry.controller, on) {
+				(Some(controller), true) => {
+					// SAFETY: a live controller on its own thread.
+					let _ = unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
+					return;
+				},
+				(None, _) => {
+					entry.focus = on;
+					return;
+				},
+				(Some(_), false) => {},
+			}
+		}
+		shared.take_focus_back();
+	}
+
+	/// Removes web view `id`.
+	pub fn destroy(&self, id: WebViewId) {
+		let entry = {
+			let mut views = self.views.borrow_mut();
+			let Some(at) = views.iter().position(|e| e.id == id) else {
+				return;
+			};
+			views.swap_remove(at)
+		};
+		close(&entry);
+	}
+
+	/// Removes every web view (the window is going).
+	pub fn close_all(&self) {
+		let views = std::mem::take(&mut *self.views.borrow_mut());
+		for entry in &views {
+			close(entry);
+		}
+	}
+}
+
+/// Loads `url` in `web` (view `id`): a `file:` URL through the view's
+/// private origin, with read access to that file only ([`Scope`]); the
+/// media page for video and audio.
+fn load(web: &ICoreWebView2, id: WebViewId, file: &RefCell<Option<Scope>>, url: &str) {
+	let scope = Scope::of(id, url);
+	let target = scope.as_ref().map_or_else(|| HSTRING::from(url), Scope::start);
+	*file.borrow_mut() = scope;
+	// SAFETY: a live web view on its own thread.
+	let _ = unsafe { web.Navigate(&target) };
+}
+
+/// Closes `entry`'s controller, if it has one, and its container.
+fn close(entry: &Entry) {
+	if let Some(controller) = &entry.controller {
+		// SAFETY: a live controller on its own thread; closing ends it.
+		let _ = unsafe { controller.Close() };
+	}
+	// SAFETY: this thread's own child window, destroyed once.
+	unsafe { DestroyWindow(entry.frame) };
+}
+
+/// A hidden container child window of `parent` for one controller.
+fn frame_window(
+	parent: windows_sys::Win32::Foundation::HWND,
+) -> windows_sys::Win32::Foundation::HWND {
+	thread_local! {
+		/// The container class is registered on this thread.
+		static REGISTERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+	}
+	// SAFETY: registering a plain class (default window procedure) once per
+	// thread, then creating a child of this thread's window.
+	unsafe {
+		let instance = GetModuleHandleW(std::ptr::null());
+		if !REGISTERED.get() {
+			let class = WNDCLASSW {
+				lpfnWndProc: Some(DefWindowProcW),
+				hInstance: instance,
+				lpszClassName: FRAME_CLASS.0,
+				..std::mem::zeroed()
+			};
+			RegisterClassW(&raw const class);
+			REGISTERED.set(true);
+		}
+		CreateWindowExW(
+			0,
+			FRAME_CLASS.0,
+			std::ptr::null(),
+			WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+			0,
+			0,
+			0,
+			0,
+			parent,
+			std::ptr::null_mut(),
+			instance,
+			std::ptr::null(),
+		)
+	}
+}
+
+/// Shows `entry`'s container while the app shows it and its look is one
+/// an HWND can take (untransformed, opaque).
+fn show(entry: &Entry) {
+	let shown = entry.visible && entry.look.transform.is_none() && entry.look.alpha >= 1.0;
+	// SAFETY: this thread's own child window.
+	unsafe { ShowWindow(entry.frame, if shown { SW_SHOWNA } else { SW_HIDE }) };
+	if let Some(controller) = &entry.controller {
+		// SAFETY: a live controller on its own thread.
+		let _ = unsafe { controller.SetIsVisible(shown) };
+	}
+}
+
+/// Places `entry`'s container at the part of its page its clip leaves (the
+/// window's pixels), the page inside it, and shapes the container to the
+/// page's corners minus its holes.
+fn place(entry: &Entry, scale: f64) {
+	let px = |v: f64| (v * scale).round() as i32;
+	let r = entry.rect;
+	let look = &entry.look;
+	let shown = look.clip.map_or(r, |c| {
+		let (x, y) = (r.x.max(c.x), r.y.max(c.y));
+		let right = (r.x + r.width).min(c.x + c.width);
+		let bottom = (r.y + r.height).min(c.y + c.height);
+		Rect { x, y, width: (right - x).max(0.0), height: (bottom - y).max(0.0) }
+	});
+	let (left, top) = (px(shown.x), px(shown.y));
+	// SAFETY: this thread's own child window.
+	unsafe {
+		SetWindowPos(
+			entry.frame,
+			std::ptr::null_mut(),
+			left,
+			top,
+			px(shown.x + shown.width) - left,
+			px(shown.y + shown.height) - top,
+			SWP_NOZORDER | SWP_NOACTIVATE,
+		);
+	}
+	let page = RECT {
+		left:   px(r.x) - left,
+		top:    px(r.y) - top,
+		right:  px(r.x + r.width.max(0.0)) - left,
+		bottom: px(r.y + r.height.max(0.0)) - top,
+	};
+	if let Some(controller) = &entry.controller {
+		// A uniformly scaled page is a page zoom: WebView2 keeps the layout
+		// viewport at the bounds over the zoom and maps input itself. Set
+		// only when it changes (each change re-renders the page).
+		let mut current = 1.0;
+		// SAFETY: a live controller on its own thread.
+		unsafe {
+			let _ = controller.SetBounds(page);
+			let _ = controller.ZoomFactor(&mut current);
+			if (current - look.zoom).abs() > 1e-6 {
+				let _ = controller.SetZoomFactor(look.zoom);
+			}
+		}
+	}
+	let shaped = look.radius.iter().any(|r| *r > 0.0) || !look.holes.is_empty();
+	// SAFETY: regions created here are handed to the window (which owns
+	// them from `SetWindowRgn`) or deleted.
+	unsafe {
+		if !shaped {
+			SetWindowRgn(entry.frame, std::ptr::null_mut(), 1);
+			return;
+		}
+		let radius = look.radius.map(|v| px(v * look.zoom));
+		let region = rounded_region(page, radius);
+		for hole in &look.holes {
+			let h = hole.rect;
+			let cut = rounded_region(
+				RECT {
+					left:   px(h.x) - left,
+					top:    px(h.y) - top,
+					right:  px(h.x + h.width) - left,
+					bottom: px(h.y + h.height) - top,
+				},
+				hole.radius.map(px),
+			);
+			CombineRgn(region, region, cut, RGN_DIFF);
+			DeleteObject(cut);
+		}
+		SetWindowRgn(entry.frame, region, 1);
+	}
+}
+
+/// A GDI region of `r` with corner radii `radius` (top-left, top-right,
+/// bottom-right, bottom-left, pixels): the rounded rectangle of the largest
+/// radius, with the square corners added back.
+///
+/// # Safety
+/// The caller owns the returned region.
+unsafe fn rounded_region(r: RECT, radius: [i32; 4]) -> HRGN {
+	let max = radius.iter().copied().max().unwrap_or(0);
+	// SAFETY: plain GDI region calls; temporaries are deleted.
+	unsafe {
+		if max <= 0 {
+			return CreateRectRgn(r.left, r.top, r.right, r.bottom);
+		}
+		let d = max * 2;
+		let region = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, d, d);
+		let corners = [
+			(r.left, r.top, r.left + max, r.top + max),
+			(r.right - max, r.top, r.right, r.top + max),
+			(r.right - max, r.bottom - max, r.right, r.bottom),
+			(r.left, r.bottom - max, r.left + max, r.bottom),
+		];
+		for (square, (l, t, rr, b)) in radius.iter().map(|v| *v <= 0).zip(corners) {
+			if square {
+				let fill = CreateRectRgn(l, t, rr, b);
+				CombineRgn(region, region, fill, RGN_OR);
+				DeleteObject(fill);
+			}
+		}
+		let bounds = CreateRectRgn(r.left, r.top, r.right, r.bottom);
+		CombineRgn(region, region, bounds, RGN_AND);
+		DeleteObject(bounds);
+		region
+	}
+}
+
+/// The bytes `stream` (over an `HGLOBAL`) holds.
+fn stream_bytes(stream: &windows::Win32::System::Com::IStream) -> Option<Vec<u8>> {
+	// SAFETY: the stream is over memory `CreateStreamOnHGlobal` allocated;
+	// it stays alive (the stream holds it) while locked and copied.
+	unsafe {
+		let global = GetHGlobalFromStream(stream).ok()?;
+		let size = GlobalSize(global.0);
+		let data = GlobalLock(global.0);
+		if data.is_null() {
+			return None;
+		}
+		let bytes = std::slice::from_raw_parts(data.cast::<u8>(), size).to_vec();
+		GlobalUnlock(global.0);
+		Some(bytes)
+	}
+}
+
+/// A PNG still as premultiplied RGBA.
+fn decode(png: &[u8]) -> Option<WebViewSnapshot> {
+	let image =
+		stencil_image::decode(stencil_image::Format::Png, png, stencil_image::Limits::NONE).ok()?;
+	let mut rgba = Vec::with_capacity(image.pixels.len() * 4);
+	for p in &image.pixels {
+		rgba.extend_from_slice(&p.premultiply().0);
+	}
+	Some(WebViewSnapshot { width: image.width, height: image.height, rgba })
+}
+
+/// Delivers `event` about web view `id` to the window's app, if it is open.
+fn report(shared: &Weak<Shared>, id: WebViewId, event: WebViewEvent) {
+	if let Some(shared) = shared.upgrade() {
+		shared.dispatch(Event::WebView { id, event });
+	}
+}
+
+/// Starts creating the window's environment; every web view waiting then
+/// gets its controller (or the failure).
+fn start_environment(shared: &Rc<Shared>) {
+	let weak = Rc::downgrade(shared);
+	let data = crate::user::Env::current()
+		.state_dir(&crate::app_identity().id)
+		.map(|dir| HSTRING::from(dir.join("WebView2").as_os_str()));
+	let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
+		move |result, env: Option<ICoreWebView2Environment>| {
+			let Some(shared) = weak.upgrade() else {
+				return Ok(());
+			};
+			let env = result.and_then(|()| env.ok_or_else(windows::core::Error::empty));
+			environment_ready(&shared, env);
+			Ok(())
+		},
+	));
+	let folder = data.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr()));
+	// SAFETY: `folder` outlives the call (WebView2 copies it); the handler
+	// runs later on this thread.
+	let started = unsafe {
+		CreateCoreWebView2EnvironmentWithOptions(
+			PCWSTR::null(),
+			folder,
+			None::<&ICoreWebView2EnvironmentOptions>,
+			&handler,
+		)
+	};
+	if let Err(error) = started {
+		environment_ready(shared, Err(error));
+	}
+}
+
+/// The environment is ready (or failed): every web view waiting gets its
+/// controller (or the failure).
+fn environment_ready(shared: &Rc<Shared>, env: windows::core::Result<ICoreWebView2Environment>) {
+	let waiting: Vec<WebViewId> = shared
+		.webviews
+		.views
+		.borrow()
+		.iter()
+		.filter(|e| e.controller.is_none())
+		.map(|e| e.id)
+		.collect();
+	match env {
+		Ok(env) => {
+			for &id in &waiting {
+				create_controller(shared, &env, id);
+			}
+			*shared.webviews.env.borrow_mut() = Env::Ready(env);
+		},
+		Err(error) => {
+			let message = format!("WebView2 is unavailable: {}", error.message());
+			*shared.webviews.env.borrow_mut() = Env::Failed(message.clone());
+			let weak = Rc::downgrade(shared);
+			for id in waiting {
+				report(&weak, id, WebViewEvent::Failed(message.clone()));
+			}
+		},
+	}
+}
+
+/// Asks `env` for web view `id`'s controller, attached once it arrives.
+fn create_controller(shared: &Rc<Shared>, env: &ICoreWebView2Environment, id: WebViewId) {
+	let weak = Rc::downgrade(shared);
+	let later = weak.clone();
+	let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
+		move |result, controller: Option<ICoreWebView2Controller>| {
+			let weak = &later;
+			let controller = result.and_then(|()| controller.ok_or_else(windows::core::Error::empty));
+			match controller {
+				Ok(controller) => attach(weak, id, controller),
+				Err(error) => report(weak, id, WebViewEvent::Failed(error.message())),
+			}
+			Ok(())
+		},
+	));
+	let Some(parent) = shared
+		.webviews
+		.views
+		.borrow()
+		.iter()
+		.find(|e| e.id == id)
+		.map(|e| e.frame)
+	else {
+		return;
+	};
+	// SAFETY: this thread's container window; the handler runs later on
+	// this thread.
+	let started = unsafe { env.CreateCoreWebView2Controller(HWND(parent), &handler) };
+	if let Err(error) = started {
+		report(&weak, id, WebViewEvent::Failed(error.message()));
+	}
+}
+
+/// Web view `id`'s controller arrived: subscribes to what it reports, then
+/// applies what the app asked for meanwhile. A web view destroyed meanwhile
+/// closes it right away.
+fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controller) {
+	let Some(shared) = weak.upgrade() else {
+		// SAFETY: a live controller on its own thread.
+		let _ = unsafe { controller.Close() };
+		return;
+	};
+	// SAFETY: a live controller on its own thread.
+	let Ok(web) = (unsafe { controller.CoreWebView2() }) else {
+		return;
+	};
+	let file = {
+		let views = shared.webviews.views.borrow();
+		let Some(entry) = views.iter().find(|e| e.id == id) else {
+			drop(views);
+			// SAFETY: as above.
+			let _ = unsafe { controller.Close() };
+			return;
+		};
+		Rc::clone(&entry.file)
+	};
+	if subscribe(weak, id, &controller, &web, file).is_err() {
+		report(weak, id, WebViewEvent::Failed(String::from("WebView2 refused its handlers")));
+	}
+	let focus = {
+		let mut views = shared.webviews.views.borrow_mut();
+		let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
+			drop(views);
+			// SAFETY: as above.
+			let _ = unsafe { controller.Close() };
+			return;
+		};
+		entry.controller = Some(controller.clone());
+		entry.web = Some(web.clone());
+		place(entry, shared.scale.get());
+		show(entry);
+		if let Some(url) = entry.pending.take() {
+			load(&web, id, &entry.file, &url);
+		}
+		std::mem::take(&mut entry.focus)
+	};
+	if focus {
+		// SAFETY: as above.
+		let _ = unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
+	}
+}
+
+/// Reports `web`'s title, address, loading, failures, history, focus and
+/// new-window requests as web view `id`'s events, routes its accelerator
+/// keys through the window first, and serves its private origin from
+/// `file`.
+fn subscribe(
+	weak: &Weak<Shared>,
+	id: WebViewId,
+	controller: &ICoreWebView2Controller,
+	web: &ICoreWebView2,
+	file: Rc<RefCell<Option<Scope>>>,
+) -> windows::core::Result<()> {
+	let mut token = 0_i64;
+	let w = weak.clone();
+	let title = DocumentTitleChangedEventHandler::create(Box::new(move |web, _| {
+		if let Some(web) = web {
+			let mut text = PWSTR::null();
+			// SAFETY: WebView2 allocates the string; `take_pwstr` frees it.
+			unsafe { web.DocumentTitle(&mut text)? };
+			report(&w, id, WebViewEvent::Title(take_pwstr(text)));
+		}
+		Ok(())
+	}));
+	let w = weak.clone();
+	let scope = Rc::clone(&file);
+	let source = SourceChangedEventHandler::create(Box::new(move |web, _| {
+		if let Some(web) = web {
+			let mut text = PWSTR::null();
+			// SAFETY: as above.
+			unsafe { web.Source(&mut text)? };
+			let source = take_pwstr(text);
+			let source = match scope.borrow().as_ref() {
+				Some(scope) => scope.shown(source),
+				None => source,
+			};
+			report(&w, id, WebViewEvent::Url(source));
+		}
+		Ok(())
+	}));
+	let resource = WebResourceRequestedEventHandler::create(Box::new(move |web, args| {
+		let (Some(web), Some(args)) = (web, args) else {
+			return Ok(());
+		};
+		let mut uri = PWSTR::null();
+		let mut range = PWSTR::null();
+		// SAFETY: plain reads of the event's request; a missing `Range`
+		// header is an error, read as none.
+		let (uri, range) = unsafe {
+			let request = args.Request()?;
+			request.Uri(&mut uri)?;
+			let range = request
+				.Headers()
+				.and_then(|h| h.GetHeader(windows::core::w!("Range"), &mut range))
+				.ok()
+				.map(|()| take_pwstr(range));
+			(take_pwstr(uri), range)
+		};
+		let answer = match file.borrow().as_ref() {
+			Some(scope) => scope.answer(&uri, range.as_deref()),
+			None => super::webfile::Answer::Refused,
+		};
+		let (status, reason, headers, body) = answer.parts();
+		// SAFETY: builds the response on the web view's own environment
+		// and hands it to the event, on the web view's thread.
+		unsafe {
+			let env = web.cast::<ICoreWebView2_2>()?.Environment()?;
+			let response = env.CreateWebResourceResponse(
+				body.as_ref(),
+				status,
+				&HSTRING::from(reason),
+				&HSTRING::from(headers),
+			)?;
+			args.SetResponse(&response)?;
+		}
+		Ok(())
+	}));
+	let w = weak.clone();
+	let starting = NavigationStartingEventHandler::create(Box::new(move |_, _| {
+		report(&w, id, WebViewEvent::Progress(0.1));
+		Ok(())
+	}));
+	let w = weak.clone();
+	let loading = ContentLoadingEventHandler::create(Box::new(move |_, _| {
+		report(&w, id, WebViewEvent::Progress(0.5));
+		Ok(())
+	}));
+	let w = weak.clone();
+	let completed = NavigationCompletedEventHandler::create(Box::new(move |web, args| {
+		if let Some(args) = args {
+			let mut success = BOOL::default();
+			let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+			// SAFETY: plain reads of the event's arguments.
+			unsafe {
+				args.IsSuccess(&mut success)?;
+				args.WebErrorStatus(&mut status)?;
+			}
+			if !success.as_bool() && status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+				report(
+					&w,
+					id,
+					WebViewEvent::Failed(format!(
+						"The page could not load (WebView2 error {})",
+						status.0
+					)),
+				);
+			}
+		}
+		report(&w, id, WebViewEvent::Progress(1.0));
+		if let Some(web) = web {
+			report(&w, id, history(&web)?);
+		}
+		Ok(())
+	}));
+	let w = weak.clone();
+	let changed = HistoryChangedEventHandler::create(Box::new(move |web, _| {
+		if let Some(web) = web {
+			report(&w, id, history(&web)?);
+		}
+		Ok(())
+	}));
+	let w = weak.clone();
+	let new_window = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+		if let Some(args) = args {
+			let mut uri = PWSTR::null();
+			// SAFETY: as above; handled, so WebView2 opens no window.
+			unsafe {
+				args.Uri(&mut uri)?;
+				args.SetHandled(true)?;
+			}
+			report(&w, id, WebViewEvent::NewWindow(take_pwstr(uri)));
+		}
+		Ok(())
+	}));
+	let w = weak.clone();
+	let got = FocusChangedEventHandler::create(Box::new(move |_, _| {
+		report(&w, id, WebViewEvent::Focus(true));
+		Ok(())
+	}));
+	let w = weak.clone();
+	let lost = FocusChangedEventHandler::create(Box::new(move |_, _| {
+		report(&w, id, WebViewEvent::Focus(false));
+		Ok(())
+	}));
+	let w = weak.clone();
+	let keys = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+		let (Some(args), Some(shared)) = (args, w.upgrade()) else {
+			return Ok(());
+		};
+		let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+		let mut vk = 0_u32;
+		let mut lparam = 0_i32;
+		// SAFETY: plain reads of the event's arguments.
+		unsafe {
+			args.KeyEventKind(&mut kind)?;
+			args.VirtualKey(&mut vk)?;
+			args.KeyEventLParam(&mut lparam)?;
+		}
+		let message = match kind {
+			COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN => WM_KEYDOWN,
+			COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN => WM_SYSKEYDOWN,
+			_ => return Ok(()),
+		};
+		let msg = MSG {
+			hwnd: shared.hwnd(),
+			message,
+			wParam: vk as usize,
+			lParam: lparam as isize,
+			time: 0,
+			pt: windows_sys::Win32::Foundation::POINT { x: 0, y: 0 },
+		};
+		if shared.key_down(&msg) {
+			// SAFETY: as above.
+			unsafe { args.SetHandled(true)? };
+		}
+		Ok(())
+	}));
+	// SAFETY: subscribing on a live controller and web view on their own
+	// thread; closing the controller drops the handlers.
+	unsafe {
+		web.add_DocumentTitleChanged(&title, &mut token)?;
+		web.add_SourceChanged(&source, &mut token)?;
+		web.add_NavigationStarting(&starting, &mut token)?;
+		web.add_ContentLoading(&loading, &mut token)?;
+		web.add_NavigationCompleted(&completed, &mut token)?;
+		web.add_HistoryChanged(&changed, &mut token)?;
+		web.add_NewWindowRequested(&new_window, &mut token)?;
+		web.AddWebResourceRequestedFilter(&Scope::filter(id), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
+		web.add_WebResourceRequested(&resource, &mut token)?;
+		controller.add_GotFocus(&got, &mut token)?;
+		controller.add_LostFocus(&lost, &mut token)?;
+		controller.add_AcceleratorKeyPressed(&keys, &mut token)?;
+	}
+	Ok(())
+}
+
+/// `web`'s history state.
+fn history(web: &ICoreWebView2) -> windows::core::Result<WebViewEvent> {
+	let (mut back, mut forward) = (BOOL::default(), BOOL::default());
+	// SAFETY: plain reads on a live web view.
+	unsafe {
+		web.CanGoBack(&mut back)?;
+		web.CanGoForward(&mut forward)?;
+	}
+	Ok(WebViewEvent::History { back: back.as_bool(), forward: forward.as_bool() })
+}
+
+impl Shared {
+	/// Gives keyboard focus back to the window itself (from a web view).
+	pub fn take_focus_back(&self) {
+		// SAFETY: this thread's own window.
+		unsafe { SetFocus(self.hwnd()) };
+	}
+}

@@ -4,6 +4,11 @@ struct COut {
 	@builtin(position) pos: vec4f,
 	@location(0) local: vec2f,
 	@location(1) @interpolate(flat) idx: u32,
+	// `local` again for edge coverage (per sample under MSAA; textures are
+	// read at the pixel centre `local`).
+	@location(2) @interpolate(perspective, SAMPLING) edge: vec2f,
+	// Device px from the target's top-left: where clips are evaluated.
+	@location(3) @interpolate(linear, SAMPLING) dev: vec2f,
 };
 
 @vertex
@@ -19,6 +24,8 @@ fn vs_comp(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CO
 	o.pos = vec4f(d.x / g.size.x * 2.0 - h.w, h.w - d.y / g.size.y * 2.0, 0.0, h.w);
 	o.local = lp;
 	o.idx = i;
+	o.edge = lp;
+	o.dev = d / h.w;
 	return o;
 }
 
@@ -58,6 +65,7 @@ fn mask_alpha(c: Comp, lp: vec2f) -> f32 {
 fn fs_comp(in: COut) -> @location(0) vec4f {
 	let c = comps[in.idx];
 	let lp = in.local;
+	let ep = in.edge;
 	// Local px per device px, for anti-aliasing edges under any transform.
 	let px = max(max(length(dpdx(lp)), length(dpdy(lp))), 1e-6);
 	var color: vec4f;
@@ -66,17 +74,16 @@ fn fs_comp(in: COut) -> @location(0) vec4f {
 		let uv = (lp - c.src.xy) / c.src.zw * c.extra.xy;
 		color = textureSampleLevel(tex, lin, uv, 0.0);
 		let e = vec4f(c.src.xy, c.src.zw);
-		cov = clamp(0.5 - rrect_sd(lp, e, vec4f(0.0), vec4f(0.0)) / px, 0.0, 1.0);
+		cov = edge_cov(rrect_sd(ep, e, vec4f(0.0), vec4f(0.0)) / px);
 	} else {
 		let uv = (in.pos.xy - c.src.xy) / c.src.zw * c.extra.xy;
 		color = textureSampleLevel(tex, lin, uv, 0.0);
 	}
 	if c.shape.z > 0.0 {
-		cov *= clamp(0.5 - rrect_sd(lp, c.shape, c.sr0, c.sr1) / px, 0.0, 1.0);
+		cov *= edge_cov(rrect_sd(ep, c.shape, c.sr0, c.sr1) / px);
 	}
 	if c.params.z >= 0.0 {
-		let pp = g.origin + in.pos.xy / g.scale;
-		cov *= clip_cov(u32(c.params.z), pp);
+		cov *= clip_cov(u32(c.params.z), g.origin + in.dev / g.scale);
 	}
 	return color * (c.params.x * cov * mask_alpha(c, lp));
 }

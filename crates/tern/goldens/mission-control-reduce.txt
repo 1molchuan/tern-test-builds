@@ -1,0 +1,30 @@
+# Mission Control with Reduce Motion: the grid and the way back to the peek
+# land at rest. The timeline stays frozen; `motion-at 1` after each trigger
+# only ends the reduced-motion sheet's 0.01 ms CSS transitions.
+reduce-motion on
+ready
+run "ls -G"
+tab new
+run "git log --oneline -12 --color=always"
+split right
+run "git status -sb"
+tab new
+rename "logs"
+run "printf 'GET /api/health 200 1ms\\nGET /api/users 200 12ms\\n'"
+session new "website"
+ready
+run "ls -la"
+tab new
+split down
+run "git log --oneline -6"
+freeze-anims
+peek mission
+motion-at 1
+shot mission-control-reduce
+key ArrowDown
+motion-at 1
+shot mission-control-reduce-select
+# Three fingers moving up go straight back to the peek.
+swipe up 640 400 to 0.3
+motion-at 1
+shot mission-control-reduce-back

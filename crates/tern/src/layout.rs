@@ -6,8 +6,14 @@
 //! only converts to pixels while a divider is dragged. Pane ids and split
 //! ids come from one counter in the session, so they never collide.
 
+mod pip;
+
+pub use pip::{
+	Corner, FOCUS_GROWTH, Home, MIN_SIZE, Pip, Removed, Side, dock, on_leaf_removed, owned, rebind, stack,
+};
+
 /// Which way a split divides its area.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Axis {
 	/// Side by side (split right): the divider is vertical.
 	Row,
@@ -16,7 +22,7 @@ pub enum Axis {
 }
 
 /// A direction to move focus or a divider in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Dir {
 	/// Towards the left edge.
 	Left,
@@ -41,6 +47,18 @@ impl Dir {
 	const fn forward(self) -> bool {
 		matches!(self, Self::Right | Self::Down)
 	}
+}
+
+/// Where a moved pane lands, relative to the pane it is dropped on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+	/// Beside it on this side: the two share its area half and half.
+	Edge(Dir),
+	/// In its place; it takes the moved pane's.
+	Swap,
+	/// Floating over it as a picture in picture in this corner (the
+	/// session's move; the tree itself never takes it).
+	Float(Corner),
 }
 
 /// A rectangle in fractions (0–1) of the tab's area.
@@ -86,7 +104,7 @@ pub const MIN_RATIO: f32 = 0.1;
 const EPS: f32 = 1e-4;
 
 /// Two children sharing an area.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Split {
 	/// Stable id (the divider's key while dragging).
 	pub id:    u64,
@@ -101,7 +119,7 @@ pub struct Split {
 }
 
 /// A pane or a split.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Node {
 	/// A pane, by id.
 	Leaf(u64),
@@ -145,6 +163,19 @@ impl Node {
 			Self::Split(s) => {
 				s.a.collect(out);
 				s.b.collect(out);
+			},
+		}
+	}
+
+	/// Renames every pane and split id under this node through `f` (ids
+	/// travel to a remote host's daemon in its own namespace).
+	pub fn map_ids(&mut self, f: impl Fn(u64) -> u64 + Copy) {
+		match self {
+			Self::Leaf(id) => *id = f(*id),
+			Self::Split(s) => {
+				s.id = f(s.id);
+				s.a.map_ids(f);
+				s.b.map_ids(f);
 			},
 		}
 	}
@@ -329,6 +360,103 @@ impl Node {
 		let n = leaves.len() as isize;
 		Some(leaves[(at as isize + step).rem_euclid(n) as usize])
 	}
+
+	/// Puts pane `new` where pane `old` is; false when `old` is not in the
+	/// tree.
+	pub fn replace(&mut self, old: u64, new: u64) -> bool {
+		match self {
+			Self::Leaf(id) if *id == old => {
+				*id = new;
+				true
+			},
+			Self::Leaf(_) => false,
+			Self::Split(s) => s.a.replace(old, new) || s.b.replace(old, new),
+		}
+	}
+
+	/// Swaps panes `a` and `b`; false (untouched) unless both are in the
+	/// tree and differ.
+	pub fn swap(&mut self, a: u64, b: u64) -> bool {
+		if a == b || !self.contains(a) || !self.contains(b) {
+			return false;
+		}
+		// `a` takes a placeholder while `b` moves into its place.
+		self.replace(a, u64::MAX) && self.replace(b, a) && self.replace(u64::MAX, b)
+	}
+
+	/// Splits pane `target` with pane `pane` on its `dir` side, half and
+	/// half, as split `split`; false when `target` is not in the tree.
+	pub fn insert(&mut self, target: u64, pane: u64, split: u64, dir: Dir) -> bool {
+		match self {
+			Self::Leaf(id) if *id == target => {
+				let (a, b) = if dir.forward() {
+					(target, pane)
+				} else {
+					(pane, target)
+				};
+				*self = Self::Split(Split {
+					id:    split,
+					axis:  dir.axis(),
+					ratio: 0.5,
+					a:     Box::new(Self::Leaf(a)),
+					b:     Box::new(Self::Leaf(b)),
+				});
+				true
+			},
+			Self::Leaf(_) => false,
+			Self::Split(s) => {
+				s.a.insert(target, pane, split, dir) || s.b.insert(target, pane, split, dir)
+			},
+		}
+	}
+
+	/// Moves pane `pane` to `place` relative to pane `target` (an edge
+	/// becomes split `split`); the split it leaves collapses into its other
+	/// child. False, with the tree untouched, for a drop onto itself or when
+	/// either pane is missing.
+	pub fn move_pane(&mut self, pane: u64, target: u64, place: Place, split: u64) -> bool {
+		if pane == target || !self.contains(pane) || !self.contains(target) {
+			return false;
+		}
+		match place {
+			Place::Swap => self.swap(pane, target),
+			Place::Edge(dir) => self.remove(pane) && self.insert(target, pane, split, dir),
+			Place::Float(_) => false,
+		}
+	}
+
+	/// Moves pane `pane` to the whole tree's `dir` edge, the rest keeping
+	/// the other half, as split `split`. False, untouched, when it is the
+	/// only pane or already spans that edge.
+	pub fn dock(&mut self, pane: u64, dir: Dir, split: u64) -> bool {
+		let (panes, _) = self.layout(Rect::FULL);
+		let Some(&(_, r)) = panes.iter().find(|(id, _)| *id == pane) else {
+			return false;
+		};
+		let spans = match dir {
+			Dir::Left => r.x < EPS && r.h > 1.0 - EPS,
+			Dir::Right => r.x + r.w > 1.0 - EPS && r.h > 1.0 - EPS,
+			Dir::Up => r.y < EPS && r.w > 1.0 - EPS,
+			Dir::Down => r.y + r.h > 1.0 - EPS && r.w > 1.0 - EPS,
+		};
+		if panes.len() < 2 || spans || !self.remove(pane) {
+			return false;
+		}
+		let rest = std::mem::replace(self, Self::Leaf(pane));
+		let (a, b) = if dir.forward() {
+			(rest, Self::Leaf(pane))
+		} else {
+			(Self::Leaf(pane), rest)
+		};
+		*self = Self::Split(Split {
+			id:    split,
+			axis:  dir.axis(),
+			ratio: 0.5,
+			a:     Box::new(a),
+			b:     Box::new(b),
+		});
+		true
+	}
 }
 
 #[cfg(test)]
@@ -413,11 +541,73 @@ mod tests {
 		root.equalize();
 		// 1 | 5 | (2 / (3 | 4)): three columns at the top level.
 		let (panes, _) = root.layout(Rect::FULL);
-		let width = |id| panes.iter().find(|(p, _)| *p == id).map(|(_, r)| r.w).unwrap_or_default();
+		let width = |id| {
+			panes
+				.iter()
+				.find(|(p, _)| *p == id)
+				.map(|(_, r)| r.w)
+				.unwrap_or_default()
+		};
 		assert!((width(1) - 1.0 / 3.0).abs() < EPS);
 		assert!((width(5) - 1.0 / 3.0).abs() < EPS);
 		assert!((width(2) - 1.0 / 3.0).abs() < EPS);
 		assert!((width(3) - 1.0 / 6.0).abs() < EPS);
+	}
+
+	#[test]
+	fn moving_to_an_edge_splits_the_target_on_that_side() {
+		let mut root = tree();
+		assert!(root.move_pane(1, 3, Place::Edge(Dir::Down), 12));
+		// 2 / (3 / 1): pane 1 takes the bottom half of pane 3's old area.
+		assert_eq!(root.leaves(), [2, 3, 1]);
+		let (panes, _) = root.layout(Rect::FULL);
+		assert_eq!(panes[2], (1, Rect { x: 0.0, y: 0.75, w: 1.0, h: 0.25 }));
+		let mut root = tree();
+		assert!(root.move_pane(3, 1, Place::Edge(Dir::Left), 12));
+		assert_eq!(root.leaves(), [3, 1, 2]);
+	}
+
+	#[test]
+	fn swapping_trades_places_and_keeps_the_splits() {
+		let mut root = tree();
+		assert!(root.move_pane(1, 3, Place::Swap, 12));
+		assert_eq!(root.leaves(), [3, 2, 1]);
+		assert_eq!(root.ratio(10), Some(0.5));
+		assert_eq!(root.ratio(11), Some(0.5));
+		assert!(!root.swap(1, 9));
+		assert_eq!(root.leaves(), [3, 2, 1]);
+	}
+
+	#[test]
+	fn dropping_a_pane_onto_itself_changes_nothing() {
+		let mut root = tree();
+		for place in [Place::Swap, Place::Edge(Dir::Left), Place::Edge(Dir::Down)] {
+			assert!(!root.move_pane(2, 2, place, 12));
+			assert_eq!(root, tree());
+		}
+		assert!(!root.move_pane(2, 9, Place::Swap, 12));
+		assert_eq!(root, tree());
+	}
+
+	#[test]
+	fn moving_the_last_pane_of_a_split_collapses_it() {
+		let mut root = tree();
+		// Pane 3 leaves split 11 (2 / 3): pane 2 takes its whole area.
+		assert!(root.move_pane(3, 1, Place::Edge(Dir::Right), 12));
+		assert_eq!(root.ratio(11), None);
+		assert_eq!(root.leaves(), [1, 3, 2]);
+		let (panes, _) = root.layout(Rect::FULL);
+		assert_eq!(panes[2], (2, Rect { x: 0.5, y: 0.0, w: 0.5, h: 1.0 }));
+	}
+
+	#[test]
+	fn docking_moves_a_pane_to_the_tabs_edge_once() {
+		let mut root = tree();
+		assert!(root.dock(2, Dir::Down, 12));
+		// (1 | 3) / 2.
+		assert_eq!(root.leaves(), [1, 3, 2]);
+		assert!(!root.dock(2, Dir::Down, 13));
+		assert!(!Node::Leaf(1).dock(1, Dir::Left, 13));
 	}
 
 	#[test]

@@ -117,6 +117,34 @@ struct Lists {
 	pos:  Vec<Entry>,
 }
 
+/// [`Geo`] by node. The map allocates on its first insert, so an empty
+/// [`Plan`] (what `mem::take` leaves behind while a reused one is out)
+/// costs nothing.
+#[derive(Default)]
+struct Geos(Option<SecondaryMap<NodeId, Geo>>);
+
+impl Geos {
+	/// The geometry recorded for `node`.
+	fn get(&self, node: NodeId) -> Option<&Geo> {
+		self.0.as_ref()?.get(node)
+	}
+
+	/// Records `geo` for `node`.
+	fn insert(&mut self, node: NodeId, geo: Geo) {
+		self
+			.0
+			.get_or_insert_with(SecondaryMap::new)
+			.insert(node, geo);
+	}
+
+	/// Forgets every node, keeping the capacity.
+	fn clear(&mut self) {
+		if let Some(map) = &mut self.0 {
+			map.clear();
+		}
+	}
+}
+
 /// The flattened paint order with its clip and space arenas. Reused across
 /// builds.
 #[derive(Default)]
@@ -128,7 +156,7 @@ pub struct Plan {
 	/// Space arena (`0` is the viewport).
 	pub spaces: Vec<Space>,
 	/// Geometry descendants position against (content side of each box).
-	geo:        SecondaryMap<NodeId, Geo>,
+	geo:        Geos,
 	/// Recycled lists.
 	lists:      Vec<Lists>,
 	/// Recycled item vectors.
@@ -271,7 +299,14 @@ impl Plan {
 					.style
 					.computed
 					.is(Property::Position, Keyword::Fixed);
-				(g.origin, if fixed { [0.0; 2] } else { doc.node(p).painted_scroll() })
+				(
+					g.origin,
+					if fixed {
+						[0.0; 2]
+					} else {
+						doc.node(p).painted_scroll()
+					},
+				)
 			},
 			None => (fallback, [0.0; 2]),
 		};

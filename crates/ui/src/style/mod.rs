@@ -44,15 +44,15 @@ use smallvec::SmallVec;
 use stencil_color::Rgba;
 
 use self::{
-	cascade::{CascadeInput, cascade},
-	matching::{AncestorDeps, Bloom, element_bounds},
-	sheet::{Matched, RuleIndex},
+	cascade::{CascadeInput, WORDS, cascade},
+	matching::{AncestorDeps, Bloom, Feature, STATES, Subject, element_bounds, matches_any},
+	sheet::{Matched, Rule, RuleIndex, SheetRecord},
 };
 use crate::{
 	Atom, AttrValue, Dirty, Document, ElementState, Node, NodeId, NodeKind, Tag, anim,
 	css::{
-		self, ContentItem, DeclValue, FontFamily, GenericFamily, Invalidation, Keyword, Length,
-		LengthContext, Property, PseudoElement, Value,
+		self, ContentItem, CssWide, DeclValue, FontFamily, GenericFamily, Invalidation, Keyword,
+		Length, LengthContext, Property, PseudoElement, Value,
 	},
 	text,
 };
@@ -121,6 +121,9 @@ struct NodeCache {
 	/// Hash of the element children and their selector features at the last
 	/// restyle (`:nth-*` / `:*-of-type` invalidation).
 	siblings:   u64,
+	/// Hash of the previous element sibling and its sibling-tested features
+	/// when its siblings last changed (`+` invalidation; 0 for none).
+	prev:       u64,
 }
 
 /// The selector-relevant features of an element at its last match.
@@ -156,34 +159,43 @@ impl MatchSig {
 		}
 	}
 
-	/// Whether the change from `old` to `self` touches a feature that
-	/// selectors test on ancestors.
-	fn affects_descendants(&self, old: &Self, deps: &AncestorDeps) -> bool {
-		let class_changed =
-			|a: &[Atom], b: &[Atom]| a.iter().any(|c| !b.contains(c) && deps.classes.contains(c));
-		if class_changed(self.classes.as_slice(), old.classes.as_slice())
-			|| class_changed(old.classes.as_slice(), self.classes.as_slice())
-		{
-			return true;
-		}
-		let attr_changed = |a: &[(Atom, u64)], b: &[(Atom, u64)]| {
-			a.iter()
-				.any(|entry| !b.contains(entry) && deps.attrs.contains(&entry.0))
+	/// Pushes onto `out` the subjects of the descendant invalidation sets
+	/// of every feature that changed from `old` to `self`
+	/// on an element with `tag`: the descendants that may match differently
+	/// are those matching one. False when every descendant may.
+	fn descendant_subjects(
+		&self,
+		old: &Self,
+		tag: Option<Tag>,
+		deps: &AncestorDeps,
+		root: NodeId,
+		out: &mut Vec<(Subject, NodeId)>,
+	) -> bool {
+		let (old_classes, new_classes) = (old.classes.as_slice(), self.classes.as_slice());
+		let (old_attrs, new_attrs) = (old.attrs.as_slice(), self.attrs.as_slice());
+		let had = |name: Atom| old_attrs.iter().any(|(a, _)| *a == name);
+		let has = |name: Atom| new_attrs.iter().any(|(a, _)| *a == name);
+		let mut collect = |feature| {
+			deps.descendant_subjects(feature, tag, (old_classes, &had), (new_classes, &has), root, out)
 		};
-		if attr_changed(self.attrs.as_slice(), old.attrs.as_slice())
-			|| attr_changed(old.attrs.as_slice(), self.attrs.as_slice())
-		{
-			return true;
+		for class in new_classes.iter().chain(old_classes) {
+			if (!old_classes.contains(class) || !new_classes.contains(class))
+				&& !collect(Feature::Class(*class))
+			{
+				return false;
+			}
 		}
-		[
-			ElementState::HOVER,
-			ElementState::ACTIVE,
-			ElementState::FOCUS,
-			ElementState::FOCUS_VISIBLE,
-			ElementState::FOCUS_WITHIN,
-		]
-		.into_iter()
-		.any(|f| deps.states.contains(f) && self.state.contains(f) != old.state.contains(f))
+		for entry in new_attrs.iter().chain(old_attrs) {
+			if (!old_attrs.contains(entry) || !new_attrs.contains(entry))
+				&& !collect(Feature::Attr(entry.0))
+			{
+				return false;
+			}
+		}
+		STATES
+			.into_iter()
+			.filter(|&f| self.state.contains(f) != old.state.contains(f))
+			.all(|f| collect(Feature::State(f)))
 	}
 }
 
@@ -344,7 +356,10 @@ pub struct Styles {
 	index:            RuleIndex,
 	/// `@keyframes` by name (later definitions win).
 	keyframes:        FxHashMap<String, css::Keyframes>,
-	/// Features tested on ancestors.
+	/// Author sheets in registration order (the user-agent sheet first),
+	/// each with the rules and keyframes it filed so it can be dropped.
+	sheets:           Vec<SheetRecord>,
+	/// What selectors test, for invalidation.
 	deps:             AncestorDeps,
 	/// Longhands some rule sets to `inherit` explicitly.
 	explicit_inherit: Box<[bool]>,
@@ -352,14 +367,16 @@ pub struct Styles {
 	uses_position:    bool,
 	/// Some selector uses `:nth-*` / `:*-of-type`.
 	uses_siblings:    bool,
+	/// Some selector uses `:empty`.
+	uses_empty:       bool,
 	/// Sheets registered so far (UA included).
 	sheet_count:      u32,
 	/// The next restyle re-matches and recomputes everything.
 	full:             bool,
 	/// Every longhand at its initial value.
 	initial:          Rc<ComputedStyle>,
-	/// Ancestor bloom filter, kept to reuse its allocation.
-	bloom:            Bloom,
+	/// Restyle walk state, kept to reuse its allocations.
+	walk:             Walk,
 	/// Shared `::selection` styles (with the vars they were computed from).
 	selection_cache:  FxHashMap<SelectionKey, (Rc<Vars>, Rc<ComputedStyle>)>,
 }
@@ -370,14 +387,16 @@ impl Default for Styles {
 			dirty:            true,
 			index:            RuleIndex::default(),
 			keyframes:        FxHashMap::default(),
+			sheets:           Vec::new(),
 			deps:             AncestorDeps::default(),
 			explicit_inherit: vec![false; Property::LONGHANDS.len()].into_boxed_slice(),
 			uses_position:    false,
 			uses_siblings:    false,
+			uses_empty:       false,
 			sheet_count:      0,
 			full:             true,
 			initial:          initial_style(),
-			bloom:            Bloom::default(),
+			walk:             Walk::default(),
 			selection_cache:  FxHashMap::default(),
 		};
 		sheet::load_user_agent(&mut styles);
@@ -391,11 +410,54 @@ impl Styles {
 		self.keyframes.get(name)
 	}
 
+	/// Whether some selector tests class `class`: toggling another one
+	/// restyles nothing.
+	pub(crate) fn tests_class(&self, class: Atom) -> bool {
+		self.deps.tests_class(class)
+	}
+
+	/// Whether some selector uses `:empty`: an element's content filling or
+	/// emptying restyles it.
+	pub(crate) const fn tests_empty(&self) -> bool {
+		self.uses_empty
+	}
+
+	/// Whether some selector tests state `flag` on a compound that, apart
+	/// from pseudo-classes, ids and attributes, `node` matches: flipping it
+	/// elsewhere restyles nothing.
+	pub(crate) fn tests_state(&self, node: &Node, flag: ElementState) -> bool {
+		self.deps.tests_state(node, flag)
+	}
+
 	/// Schedules a full re-match and recompute.
 	fn invalidate_all(&mut self) {
 		self.full = true;
 		self.dirty = true;
 		self.selection_cache.clear();
+	}
+
+	/// Drops every sheet named `name`, its rules from the index and the
+	/// `@keyframes` it introduced; returns how many sheets went.
+	///
+	/// Accumulated flags (`explicit_inherit`, `uses_position`, `deps`) are
+	/// left set: a restyle does extra work, never the wrong work.
+	fn remove_sheets(&mut self, name: &str) -> usize {
+		let sheets = std::mem::take(&mut self.sheets);
+		let (removed, kept): (Vec<SheetRecord>, Vec<SheetRecord>) =
+			sheets.into_iter().partition(|s| &*s.name == name);
+		self.sheets = kept;
+		if removed.is_empty() {
+			return 0;
+		}
+		let rules: Vec<Rc<Rule>> = removed
+			.iter()
+			.flat_map(|s| s.rules.iter().cloned())
+			.collect();
+		for keyframes in removed.iter().flat_map(|s| &s.keyframes) {
+			self.keyframes.remove(keyframes);
+		}
+		self.index.remove_rules(&rules);
+		removed.len()
 	}
 }
 
@@ -406,10 +468,28 @@ struct Pass {
 	full:           bool,
 	/// Selectors must be re-evaluated (an ancestor's tested features changed).
 	rematch:        bool,
+	/// The node's siblings changed (`:nth-*`, `:first-child`…, `+`): what
+	/// selectors testing its place reach is re-matched
+	/// ([`matching::AncestorDeps::sibling_change`]).
+	resibling:      bool,
+	/// The node's previous element sibling, as the walk passed it.
+	prev:           Option<NodeId>,
 	/// The parent's inheritance-relevant values changed.
 	recascade:      bool,
+	/// With `recascade`, the parent's changed longhands when a child whose
+	/// own declarations do not read them keeps its style ([`keeps_style`]).
+	prune:          Option<Longhands>,
 	/// The parent's computed style `Rc` changed (text nodes re-share it).
 	parent_changed: bool,
+}
+
+/// A set of longhands (bit `i` is `Property::LONGHANDS[i]`).
+type Longhands = [u64; WORDS];
+
+/// Whether longhand `p` is in `set`.
+const fn has_longhand(set: &Longhands, p: Property) -> bool {
+	let i = p as usize;
+	set[i / 64] & (1 << (i % 64)) != 0
 }
 
 /// What a restyle of one node changed.
@@ -419,6 +499,20 @@ struct Change {
 	changed: bool,
 	/// Children must recompute inherited values.
 	inherit: bool,
+	/// With `inherit`, the changed longhands when children may keep their
+	/// style ([`Pass::prune`]).
+	prune:   Option<Longhands>,
+}
+
+/// Restyle walk state.
+#[derive(Debug, Default)]
+struct Walk {
+	/// Counting bloom filter of the ancestors of the element being visited.
+	bloom:    Bloom,
+	/// Subjects of the descendant invalidation sets of the visited element's
+	/// ancestors whose tested features changed: a descendant matching one
+	/// re-matches.
+	subjects: Vec<(Subject, NodeId)>,
 }
 
 /// Re-runs the cascade for dirty nodes, starts transitions for changed values
@@ -427,12 +521,21 @@ struct Change {
 pub(crate) fn restyle(doc: &mut Document) {
 	doc.styles.dirty = false;
 	let full = std::mem::take(&mut doc.styles.full);
-	let mut bloom = std::mem::take(&mut doc.styles.bloom);
-	bloom.ensure();
+	let mut walk = std::mem::take(&mut doc.styles.walk);
+	walk.bloom.ensure();
+	walk.subjects.clear();
 	let root = doc.root();
-	let pass = Pass { full, rematch: full, recascade: full, parent_changed: full };
-	visit(doc, root, pass, &mut bloom);
-	doc.styles.bloom = bloom;
+	let pass = Pass {
+		full,
+		rematch: full,
+		resibling: false,
+		prev: None,
+		recascade: full,
+		prune: None,
+		parent_changed: full,
+	};
+	visit(doc, root, pass, &mut walk);
+	doc.styles.walk = walk;
 	// Generated-node bookkeeping during the walk may have re-set flags that the
 	// walk then consumed.
 	let clean = !doc.nodes[root]
@@ -562,7 +665,12 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 		// inherits).
 		doc.recheck_spelling();
 	}
-	if !svg || doc.styles.deps.selector_attrs.contains(&name) {
+	let tested = doc.styles.deps.selector_attrs.contains(&name);
+	if !tested && (name.is("title") || name.text().starts_with("aria-")) {
+		// Only the tooltip and the accessibility tree read it (ARIA: only
+		// the accessibility tree), both from the document as it is.
+		doc.changed();
+	} else if !svg || tested {
 		doc.mark_style(node);
 	} else if presentation_property(tag, name).is_some() {
 		doc.mark_hints(node);
@@ -590,8 +698,24 @@ pub(crate) fn children_changed(doc: &mut Document, parent: NodeId) {
 	}
 }
 
+/// Whether element `node` matches `:empty`: no children but generated ones
+/// and zero-length text.
+pub(crate) fn is_empty(doc: &Document, node: NodeId) -> bool {
+	doc.nodes[node].children.iter().all(|&c| !has_content(doc, c))
+}
+
+/// Whether child `node` makes its parent non-`:empty` (an element that is
+/// not generated, non-empty text).
+pub(crate) fn has_content(doc: &Document, node: NodeId) -> bool {
+	let n = &doc.nodes[node];
+	match &n.kind {
+		NodeKind::Text(text) => !text.is_empty(),
+		NodeKind::Element(_) => n.pseudo.is_none(),
+	}
+}
+
 /// Restyles `node` and, where needed, its subtree.
-fn visit(doc: &mut Document, node: NodeId, pass: Pass, bloom: &mut Bloom) {
+fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 	let n = &doc.nodes[node];
 	let flags = n.dirty;
 	if n.is_text() {
@@ -605,30 +729,91 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, bloom: &mut Bloom) {
 	let style_dirty = flags.contains(Dirty::STYLE) || !styled;
 	let animated = flags.contains(Dirty::ANIMATED);
 	let hints_dirty = flags.contains(Dirty::HINTS);
+	// A sibling change re-matches only what selectors testing an element's
+	// place can reach: the node when one tests the subject's, its subtree
+	// when one tests an ancestor's. Toggling a class on one child does not
+	// re-match every sibling and its whole subtree.
+	let (resibling, resibling_below) = if pass.resibling && n.pseudo.is_none() {
+		// `+` selectors see only the previous sibling: whether it changed.
+		let prev = pass.prev.map_or(0, |p| {
+			let mut hasher = FxHasher::default();
+			hash_sibling(doc, p, &mut hasher);
+			hasher.finish() | 1
+		});
+		let adjacent = std::mem::replace(&mut doc.nodes[node].style.cache.prev, prev) != prev;
+		doc.styles.deps.sibling_change(doc, node, adjacent)
+	} else {
+		(false, false)
+	};
+	let n = &doc.nodes[node];
+	// Below an element whose features an ancestor compound tests, what
+	// matches one of those selectors' subjects re-matches.
+	let subject = !pass.rematch
+		&& !walk.subjects.is_empty()
+		&& n.pseudo.is_none()
+		&& matches_any(doc, node, &walk.subjects);
+	// A change of the parent's inherited values leaves alone a child whose
+	// own declarations do not read the changed ones.
+	let recascade = pass.recascade
+		&& !(styled
+			&& n.pseudo.is_none()
+			&& !(pass.rematch
+				|| resibling
+				|| resibling_below
+				|| subject
+				|| animated
+				|| hints_dirty
+				|| flags.contains(Dirty::STYLE))
+			&& pass
+				.prune
+				.is_some_and(|changed| keeps_style(doc, node, &changed)));
 	if !(pass.rematch
-		|| pass.recascade
+		|| resibling
+		|| resibling_below
+		|| subject
+		|| recascade
 		|| style_dirty
 		|| animated
 		|| hints_dirty
 		|| flags.contains(Dirty::DESCENDANT))
 	{
+		// Nothing here or below is dirty; only active subjects reach below.
+		if !walk.subjects.is_empty() && n.pseudo.is_none() {
+			let subjects = walk.subjects.len();
+			visit_children(doc, node, &ChildPlan::default(), subjects, walk);
+		}
 		return;
 	}
 	if n.pseudo.is_some() {
-		visit_generated(doc, node, pass, animated, bloom);
+		visit_generated(doc, node, pass, animated, walk);
 		return;
 	}
 
 	let parent = n.parent;
-	let mut rematch_children = pass.rematch;
-	let mut need_cascade = pass.recascade || !styled || hints_dirty;
-	if pass.rematch || style_dirty {
-		let matched = sheet::match_rules(doc, node, bloom);
+	let mut rematch_children = pass.rematch || resibling_below;
+	let rematch = pass.rematch || resibling || subject;
+	let mut need_cascade = recascade || !styled || hints_dirty;
+	let subjects = walk.subjects.len();
+	if rematch || style_dirty {
+		let matched = sheet::match_rules(doc, node, &walk.bloom);
 		let n = &doc.nodes[node];
 		let sig = MatchSig::capture(n);
 		let cache = &n.style.cache;
 		let moved = cache.sig.parent != sig.parent;
-		if !styled || moved || sig.affects_descendants(&cache.sig, &doc.styles.deps) {
+		// A changed feature that an ancestor compound tests re-matches the
+		// descendants matching those selectors' subjects; a new or moved
+		// element (or a universal subject) re-matches its whole subtree.
+		if !rematch_children
+			&& (!styled
+				|| moved || (sig != cache.sig
+				&& !sig.descendant_subjects(
+					&cache.sig,
+					n.tag(),
+					&doc.styles.deps,
+					node,
+					&mut walk.subjects,
+				)))
+		{
 			rematch_children = true;
 		}
 		// A moved element inherits from a new parent.
@@ -645,6 +830,12 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, bloom: &mut Bloom) {
 		cache.had_inline = has_inline;
 	}
 
+	if rematch || style_dirty || need_cascade {
+		doc.flush_times.restyled += 1;
+		if let Some(trace) = &mut doc.work_trace {
+			trace.restyled.push(node);
+		}
+	}
 	let mut base_changed = false;
 	if need_cascade {
 		let root = doc.root();
@@ -674,7 +865,7 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, bloom: &mut Bloom) {
 	let change = finalize(doc, node, base_changed, animated, !styled);
 	doc.nodes[node].style.cache.styled = true;
 
-	if need_cascade || change.inherit || style_dirty || pass.rematch {
+	if need_cascade || change.inherit || style_dirty || rematch {
 		update_pseudo_styles(doc, node);
 		sync_generated(doc, node);
 	}
@@ -694,25 +885,64 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, bloom: &mut Bloom) {
 		let sig = sibling_signature(doc, node);
 		std::mem::replace(&mut doc.nodes[node].style.cache.siblings, sig) != sig
 	};
+	let plan = ChildPlan {
+		full: pass.full,
+		rematch: rematch_children,
+		siblings_changed,
+		edge_changed,
+		change,
+	};
+	visit_children(doc, node, &plan, subjects, walk);
+}
 
-	bloom.push(&doc.nodes[node]);
+/// How the walk enters an element's children.
+#[derive(Default)]
+struct ChildPlan {
+	/// Everything is recomputed.
+	full:             bool,
+	/// Every descendant re-matches.
+	rematch:          bool,
+	/// The element children changed (`:nth-*`, `+`).
+	siblings_changed: bool,
+	/// Children whose `:first-child` / `:last-child` state may have changed.
+	edge_changed:     SmallVec<[NodeId; 4]>,
+	/// What the element's restyle changed.
+	change:           Change,
+}
+
+/// Visits element `node`'s children as `plan` says, then leaves `node`: drops
+/// its features from the bloom filter and the descendant invalidation
+/// subjects it pushed (those past the first `subjects`), and clears its
+/// style flags.
+fn visit_children(
+	doc: &mut Document,
+	node: NodeId,
+	plan: &ChildPlan,
+	subjects: usize,
+	walk: &mut Walk,
+) {
+	walk.bloom.push(&doc.nodes[node]);
 	let children: SmallVec<[NodeId; 16]> = doc.nodes[node].children.iter().copied().collect();
 	let mut ordinal = 0;
+	let mut prev = None;
 	for child in children {
 		if !doc.nodes.contains_key(child) {
 			continue;
 		}
 		let child_pass = Pass {
-			full:           pass.full,
-			rematch:        pass.full
-				|| rematch_children
-				|| siblings_changed
-				|| edge_changed.contains(&child),
-			recascade:      pass.full || change.inherit,
-			parent_changed: pass.full || change.changed,
+			full: plan.full,
+			rematch: plan.full || plan.rematch,
+			resibling: plan.siblings_changed || plan.edge_changed.contains(&child),
+			prev,
+			recascade: plan.full || plan.change.inherit,
+			prune: if plan.full { None } else { plan.change.prune },
+			parent_changed: plan.full || plan.change.changed,
 		};
-		visit(doc, child, child_pass, bloom);
+		visit(doc, child, child_pass, walk);
 		let c = &doc.nodes[child];
+		if c.pseudo.is_none() && !c.is_text() {
+			prev = Some(child);
+		}
 		if c.pseudo.is_none()
 			&& !c.is_text()
 			&& c.style.computed.is(Property::Display, Keyword::ListItem)
@@ -721,12 +951,16 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, bloom: &mut Bloom) {
 			renumber_marker(doc, child, ordinal);
 		}
 	}
-	bloom.pop(&doc.nodes[node]);
+	walk.bloom.pop(&doc.nodes[node]);
+	walk.subjects.truncate(subjects);
 	clear_style_flags(doc, node);
 }
 
 /// Hash of `parent`'s element children in order with the features structural
-/// selectors (and their `of S` filters) test.
+/// selectors test on siblings: identity and tag (`:nth-*`, `:*-of-type`),
+/// and only the classes and attributes a `+` step's sibling or an `of S`
+/// filter tests ([`matching::AncestorDeps::sibling_classes`]), so a class
+/// no such selector names (a pane shown or hidden) changes nothing.
 fn sibling_signature(doc: &Document, parent: NodeId) -> u64 {
 	let mut hasher = FxHasher::default();
 	for &c in &doc.nodes[parent].children {
@@ -734,26 +968,38 @@ fn sibling_signature(doc: &Document, parent: NodeId) -> u64 {
 		if n.pseudo.is_some() || n.is_text() {
 			continue;
 		}
-		c.hash(&mut hasher);
-		n.tag().hash(&mut hasher);
-		n.classes.hash(&mut hasher);
-		for (name, value) in &n.attrs {
-			name.hash(&mut hasher);
-			value.text().hash(&mut hasher);
-		}
+		hash_sibling(doc, c, &mut hasher);
 	}
 	hasher.finish()
 }
 
+/// Hashes element `c` as selectors testing it as a sibling see it: its
+/// identity and tag and the classes and attributes they test.
+fn hash_sibling(doc: &Document, c: NodeId, hasher: &mut FxHasher) {
+	let deps = &doc.styles.deps;
+	let n = &doc.nodes[c];
+	c.hash(hasher);
+	n.tag().hash(hasher);
+	for class in n
+		.classes
+		.iter()
+		.filter(|k| deps.sibling_classes.contains(k))
+	{
+		class.hash(hasher);
+	}
+	for (name, value) in n
+		.attrs
+		.iter()
+		.filter(|(name, _)| deps.sibling_attrs.contains(name))
+	{
+		name.hash(hasher);
+		value.text().hash(hasher);
+	}
+}
+
 /// Restyles a generated `::before` / `::after` / `::marker` node from its
 /// host's pseudo-element style.
-fn visit_generated(
-	doc: &mut Document,
-	node: NodeId,
-	pass: Pass,
-	animated: bool,
-	bloom: &mut Bloom,
-) {
+fn visit_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool, walk: &mut Walk) {
 	let n = &doc.nodes[node];
 	let styled = n.style.cache.styled;
 	let source = n.parent.and_then(|host| {
@@ -782,10 +1028,13 @@ fn visit_generated(
 		let child_pass = Pass {
 			full:           pass.full,
 			rematch:        false,
+			resibling:      false,
+			prev:           None,
 			recascade:      change.inherit || pass.full,
+			prune:          None,
 			parent_changed: change.changed || pass.full,
 		};
-		visit(doc, child, child_pass, bloom);
+		visit(doc, child, child_pass, walk);
 	}
 	clear_style_flags(doc, node);
 }
@@ -834,49 +1083,163 @@ fn finalize(
 	if !first && Rc::ptr_eq(&old, &computed) {
 		return Change::default();
 	}
-	let (invalidation, inherit) = if first {
-		(Invalidation::Layout, true)
+	let (invalidation, inherit, prune) = if first {
+		(Invalidation::Layout, true, None)
 	} else {
 		diff(&old, &computed, &doc.styles.explicit_inherit)
 	};
 	match invalidation {
 		// SVG content has no CSS box: layout-affecting values only repaint.
 		Invalidation::Layout if !doc.is_svg_content(node) => doc.mark_layout(node),
-		Invalidation::Layout | Invalidation::Paint | Invalidation::Composite => doc.mark_paint(node),
+		Invalidation::Layout | Invalidation::Paint => doc.mark_paint(node),
+		Invalidation::Composite => doc.mark_composite(node),
 		Invalidation::None => {},
 	}
 	let style = &mut doc.nodes[node].style;
 	style.last_change = invalidation;
 	style.computed = computed;
-	Change { changed: true, inherit }
+	Change { changed: true, inherit, prune }
 }
 
-/// The most expensive invalidation among changed longhands, and whether
+/// The most expensive invalidation among changed longhands; whether
 /// children must recompute (inherited values, `display`, explicitly inherited
-/// values, custom properties or the viewport changed).
+/// values, custom properties or the viewport changed); and the changed
+/// longhands, unless custom properties, the viewport, `font-size` or
+/// `font-weight` changed: children's cascades read those beyond inheriting
+/// them (`var()`, `vw`, `em`, `bolder`), so no child may keep its style
+/// ([`keeps_style`]). A `display` change (blockification) spares the
+/// children that declare only displays blockification keeps.
 fn diff(
 	old: &ComputedStyle,
 	new: &ComputedStyle,
 	explicit_inherit: &[bool],
-) -> (Invalidation, bool) {
+) -> (Invalidation, bool, Option<Longhands>) {
 	let mut invalidation = Invalidation::None;
 	let mut inherit = false;
+	let mut changed: Longhands = [0; WORDS];
 	for (i, (a, b)) in old.values.iter().zip(new.values.iter()).enumerate() {
 		if a != b {
 			let p = Property::LONGHANDS[i];
 			invalidation = invalidation.max(p.invalidation());
 			inherit |= p.inherited() || explicit_inherit[i] || p == Property::Display;
+			changed[i / 64] |= 1 << (i % 64);
 		}
 	}
+	let mut prunable = ![Property::FontSize, Property::FontWeight]
+		.into_iter()
+		.any(|p| has_longhand(&changed, p));
 	if !Rc::ptr_eq(&old.vars, &new.vars) && *old.vars != *new.vars {
 		inherit = true;
+		prunable = false;
 		// Painters read custom properties (`PaintCx::style.var`).
 		invalidation = invalidation.max(Invalidation::Paint);
 	}
 	if old.viewport != new.viewport {
 		inherit = true;
+		prunable = false;
 	}
-	(invalidation, inherit)
+	(invalidation, inherit, prunable.then_some(changed))
+}
+
+/// Whether styled element `node`, its selector matches current, computes the
+/// same style again after its parent's computed style changed in the
+/// `changed` longhands only (custom properties, viewport, `font-size` and
+/// `font-weight` unchanged).
+///
+/// Its own declarations (element rules, inline style, presentational hints)
+/// must set every changed inherited longhand, and all of their declarations
+/// of changed longhands must not read the parent: no `inherit`, no `unset`
+/// of an inherited longhand, no `color: currentcolor`, no `all`, and no
+/// `var()` that substitutes to one of those or fails (`unset`). Then
+/// whichever declaration wins the cascade computes independently of the
+/// parent (`em` reads the element's own, unchanged font size; `var()` its
+/// own, unchanged custom properties). The parent's `display` changing
+/// (whether its children are blockified flex or grid items) spares an
+/// element that declares `display`, only values blockification keeps
+/// (`block`, `flex`, `grid`, `none`, …).
+fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
+	let n = &doc.nodes[node];
+	let hints = presentational_hints(n);
+	let vars = &n.style.base.vars;
+	let lookup = |name: &str| vars.get(name).map(|v| v.to_string());
+	let mut declared: Longhands = [0; WORDS];
+	// Records the declared value of changed longhand `p` (`None`: invalid at
+	// computed-value time, so `unset`); false when it reads the parent's.
+	let mut record = |p: Property, value: Option<&Value>| match value {
+		_ if p == Property::Display
+			&& !matches!(value, Some(&Value::Keyword(k)) if cascade::blockified(k) == k) =>
+		{
+			false
+		},
+		Some(Value::Wide(CssWide::Inherit)) => false,
+		None | Some(Value::Wide(CssWide::Unset)) if p.inherited() => false,
+		Some(Value::Keyword(Keyword::CurrentColor)) if p == Property::Color => false,
+		_ => {
+			declared[p as usize / 64] |= 1 << (p as usize % 64);
+			true
+		},
+	};
+	let declarations = n
+		.style
+		.cache
+		.matched
+		.iter()
+		.filter(|m| m.pseudo.is_none())
+		.flat_map(|m| m.rule.declarations.iter())
+		.chain(&n.inline_style)
+		.chain(&hints);
+	for d in declarations {
+		let p = d.property;
+		match &d.value {
+			DeclValue::Custom { .. } => {},
+			_ if p == Property::All => return false,
+			DeclValue::Unresolved(raw) => {
+				let longhands = if p.is_shorthand() {
+					p.longhands()
+				} else {
+					std::slice::from_ref(&p)
+				};
+				if !longhands.iter().any(|&l| has_longhand(changed, l)) {
+					continue;
+				}
+				let resolved = css::resolve_unresolved(p, raw, &lookup).ok();
+				for &l in longhands.iter().filter(|&&l| has_longhand(changed, l)) {
+					let value = resolved
+						.iter()
+						.flatten()
+						.find(|(q, _)| *q == l)
+						.map(|(_, v)| v);
+					if !record(l, value) {
+						return false;
+					}
+				}
+			},
+			DeclValue::Value(_) if p.is_shorthand() || !has_longhand(changed, p) => {},
+			DeclValue::Value(value) => {
+				if !record(p, Some(value)) {
+					return false;
+				}
+			},
+		}
+	}
+	// Every changed inherited longhand is declared, and `display` if it
+	// changed (undeclared, its initial `inline` is blockified).
+	changed
+		.iter()
+		.zip(&declared)
+		.enumerate()
+		.all(|(word, (&c, &d))| {
+			let mut missing = c & !d;
+			while missing != 0 {
+				let bit = missing.trailing_zeros() as usize;
+				let p = Property::LONGHANDS[word * 64 + bit];
+				if p.inherited() || p == Property::Display {
+					return false;
+				}
+				missing &= missing - 1;
+			}
+			true
+		})
 }
 
 /// Whether children of a box with this style are flex or grid items.
@@ -1235,9 +1598,9 @@ fn generic_family(generic: GenericFamily) -> text::Family {
 /// Paragraph settings of a block container.
 ///
 /// Reads `white-space`, `text-wrap`, `overflow-wrap`/`word-break`,
-/// `text-overflow`, `text-align` and `tab-size`. `ellipsis` mirrors
-/// `text-overflow: ellipsis`; layout applies it only where it is effective
-/// (overflow clipped, no wrapping).
+/// `text-overflow`, `line-clamp`, `text-align` and `tab-size`. `ellipsis`
+/// mirrors `text-overflow: ellipsis`; layout applies it only where it is
+/// effective (overflow clipped, no wrapping).
 pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
 	let text_wrap = style.keyword(Property::TextWrap);
 	let white_space = match style.keyword(Property::WhiteSpace) {
@@ -1276,6 +1639,10 @@ pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
 		},
 		break_anywhere,
 		ellipsis: style.is(Property::TextOverflow, Keyword::Ellipsis),
+		line_clamp: match style.get(Property::LineClamp) {
+			Value::Integer(n) => u32::try_from(*n).ok(),
+			_ => None,
+		},
 		align,
 		tab_size,
 	}

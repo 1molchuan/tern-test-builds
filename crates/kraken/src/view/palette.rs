@@ -242,7 +242,15 @@ fn context(app: &Kraken) -> Context<'_> {
 				_ => None,
 			},
 			picked:   !o.rows.is_empty(),
-			has_hunk: o.doc.as_ref().is_some_and(|d| !d.hunks.is_empty()),
+			has_hunk: if o.mode == OpenMode::File {
+				super::editor::counts(app).is_some_and(|(_, changes)| changes > 0)
+			} else {
+				o.doc.as_ref().is_some_and(|d| !d.hunks.is_empty())
+			},
+			can_edit: o.home == DiffScope::Unstaged
+				&& o.mode != OpenMode::History
+				&& super::editor::can_edit(app, &o.request.path),
+			editing:  o.edit,
 		});
 		RepoCtx {
 			head: &r.snap.head,
@@ -696,6 +704,14 @@ fn run(app: &mut Kraken, action: Action) {
 				menus::external_editor(app, Some(&path));
 			}
 		},
+		Action::EditFile => {
+			if let Some((path, ..)) = open_path(app) {
+				super::editor::start(app, &path);
+			}
+		},
+		Action::SaveFile => super::editor::save(app),
+		Action::RevertFile => super::editor::revert(app),
+		Action::DoneEditing => super::editor::done(app),
 		Action::Rows(RowAction::Discard) => dialog::open(app, Form::DiscardRows),
 		Action::Rows(action) => app
 			.session

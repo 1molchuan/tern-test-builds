@@ -1,0 +1,29 @@
+[package]
+name = "stencil-surface"
+description = "Tern Surface Protocol documents rendered natively: a stencil-term surface document diffed into retained stencil-ui DOM and CSS, every v1 component kind, terminal-clocked motion and pointer events back to the program."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+stencil-diff.workspace = true
+stencil-icons.workspace = true
+stencil-image.workspace = true
+stencil-kit.workspace = true
+stencil-markdown.workspace = true
+stencil-term.workspace = true
+stencil-termview.workspace = true
+stencil-ui.workspace = true
+usvg.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

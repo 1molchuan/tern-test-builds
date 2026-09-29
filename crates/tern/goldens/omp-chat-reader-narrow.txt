@@ -1,0 +1,8 @@
+# Reader in a narrow pane: the measure gives way to the pane, source cards wrap two to a row, the composer toolbar keeps its pills and send.
+size 700 820
+ready
+surface-play "goldens/fixtures/omp-chat.jsonl" until 4
+wait 300
+scroll 40
+wait 100
+shot omp-chat-reader-narrow

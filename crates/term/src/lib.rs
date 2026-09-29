@@ -3,6 +3,11 @@
 //! scrollback, selection, graphics, colors, shell integration) plus key and
 //! mouse encoding. UI-independent: the app renders the grid (see
 //! `stencil-termview`) and feeds input.
+//!
+//! [`prompt_bar`] is the native prompt: zsh's integration can take over
+//! powerlevel10k (or draw a built-in [`PromptStyle`]) and send the prompt's
+//! information line as a [`PromptBar`] the app lays out itself, in a block
+//! above the prompt's input line.
 
 // Modules are private and `pub(crate)` marks their crate-internal API; the
 // nursery lint would rather see a bare `pub` there.
@@ -21,22 +26,27 @@ mod mouse;
 mod notify;
 mod parser;
 mod pointer;
+pub mod prompt_bar;
 mod pty;
 mod reflow;
 mod screen;
+#[cfg(not(target_arch = "wasm32"))]
 mod shell;
+pub mod surface;
 mod terminfo;
 mod transfer;
 mod width;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use self::pty::{ShellIntegration, SpawnOptions, TermError};
 pub use self::{
-	cell::{Attrs, Color, Multicell, Prompt, Underline},
+	cell::{Attrs, Color, Multicell, Pen, Prompt, Underline},
 	clipboard::{
 		ClipboardPolicy, ClipboardStatus, ClipboardTarget, PermissionAnswer, PermissionRequest,
 		Protocol, ReadRequest,
 	},
 	colors::{Palette, PaletteGenerate, ResolvedColors, Role, Theme, TransparentColor},
-	config::{Config, StripTrailingSpaces, URL_PREFIXES},
+	config::{Config, SURFACE_BUDGET, StripTrailingSpaces, URL_PREFIXES},
 	dnd::{
 		DndAction, DragData, DragImage, DragNotify, DragRequest, DropOffer, DropOps, Errno, FsObject,
 	},
@@ -50,9 +60,15 @@ pub use self::{
 	mouse::{MouseAction, MouseButton, MouseEvent},
 	notify::{Notification, NotifyActions, NotifySupport, Occasion, ProgressState, Urgency},
 	pointer::PointerShape,
-	pty::{SYNC_TIMEOUT, ShellIntegration, SpawnOptions, TermError, Terminal},
+	prompt_bar::{PromptBar, PromptStyle, RowBar},
+	pty::{Inbox, Link, SYNC_TIMEOUT, Terminal},
 	screen::{
-		CommandOutput, CursorShape, ExtraCursor, MAX_MARK_GROUP, Marker, Run, Screen, SelectionMode,
+		CaptureFormat, CommandOutput, Corrupt, CursorShape, ExtraCursor, MAX_MARK_GROUP, Marker, Run,
+		Screen, SelectionMode,
+	},
+	surface::{
+		Blob, Document, Kind, Node, ProgramPalette, Reveal, RevealAt, Surface, SurfaceEnv, SurfaceId,
+		SurfaceMode, SurfaceState, Surfaces, TermProgram,
 	},
 	terminfo::QueryInfo,
 	transfer::{TransferAction, TransferDirection, TransferPath, TransferRequest},

@@ -1,0 +1,6 @@
+# A thinking section streaming (starburst spinner and rate in its head), then the answer after it.
+ready
+surface-play "goldens/fixtures/omp-thinking.jsonl" until 55
+shot omp-thinking
+surface-play "goldens/fixtures/omp-thinking.jsonl" from 55 until 90
+shot omp-thinking-answer

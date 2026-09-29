@@ -48,11 +48,6 @@ pub struct Entry {
 	pub repo: bool,
 }
 
-/// The user's home directory.
-pub fn home() -> Option<PathBuf> {
-	std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
-}
-
 /// The path `text` names: `~` and `~/…` expand to `home`, relative paths
 /// resolve against `home` (else the current directory), absolute paths stay.
 pub fn expand(text: &str, home: Option<&Path>) -> PathBuf {
@@ -238,7 +233,7 @@ fn find(app: &mut Kraken, input: NodeId) -> Option<&mut Picker> {
 
 /// Re-lists `picker`'s completions from its text.
 fn fill(app: &mut Kraken, picker: &mut Picker) {
-	let home = home();
+	let home = stencil_platform::user::home();
 	let text = app.ui.input_value(picker.input).to_owned();
 	picker.entries = completions(&text, picker.kind, home.as_deref());
 	picker.sel = 0;

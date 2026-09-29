@@ -1,0 +1,5 @@
+# A wide PNG with alpha fitted to the block, over the checkerboard.
+ready
+file open wide.png split
+file zoom fit
+shot file-image-fit

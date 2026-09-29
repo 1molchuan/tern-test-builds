@@ -1,0 +1,885 @@
+//! Conformance fixtures (`tests/fixtures/tsp/*.json`, expectations generated
+//! by omp's reference applier), property tests and screen-level behaviour of
+//! TSP surfaces.
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use crate::{Config, Screen, SurfaceEnv, SurfaceId, SurfaceState, surface::Document};
+
+/// `ESC _ tsp;<verb>[;<params>];<body> ESC \`.
+fn apc(verb: &str, params: &str, body: &[u8]) -> Vec<u8> {
+	let mut out = b"\x1b_tsp;".to_vec();
+	out.extend_from_slice(verb.as_bytes());
+	if !params.is_empty() {
+		out.push(b';');
+		out.extend_from_slice(params.as_bytes());
+	}
+	out.push(b';');
+	out.extend_from_slice(body);
+	out.extend_from_slice(b"\x1b\\");
+	out
+}
+
+/// A JSON message.
+fn msg(verb: &str, body: &Value) -> Vec<u8> {
+	apc(verb, "", body.to_string().as_bytes())
+}
+
+/// `body` as `verb` chunks of `size` bytes, chunk id `id`.
+fn chunks(verb: &str, id: &str, body: &[u8], size: usize) -> Vec<u8> {
+	let pieces: Vec<&[u8]> = body.chunks(size.max(1)).collect();
+	let mut out = Vec::new();
+	for (i, piece) in pieces.iter().enumerate() {
+		let params = if i + 1 < pieces.len() {
+			format!("c={id};m=1")
+		} else {
+			format!("c={id}")
+		};
+		out.extend(apc(verb, &params, piece));
+	}
+	out
+}
+
+/// The TSP messages in `bytes` as (verb, JSON body).
+fn messages(bytes: &[u8]) -> Vec<(String, Value)> {
+	let text = String::from_utf8_lossy(bytes);
+	text
+		.split("\x1b_tsp;")
+		.skip(1)
+		.filter_map(|m| {
+			let m = m.split("\x1b\\").next()?;
+			let (verb, body) = m.split_once(';')?;
+			Some((verb.to_owned(), serde_json::from_str(body).ok()?))
+		})
+		.collect()
+}
+
+/// A screen with surfaces on.
+fn screen(cols: u16, rows: u16, scrollback: usize, budget: usize) -> Screen {
+	let config = Config {
+		surfaces: true,
+		scrollback_lines: scrollback,
+		surface_budget: budget,
+		..Config::default()
+	};
+	Screen::with_config(cols, rows, config)
+}
+
+/// The sorted settled ids of `doc`.
+fn settled(doc: &Document) -> Vec<String> {
+	let mut out: Vec<String> = doc.settled_ids().iter().map(|id| id.to_string()).collect();
+	out.sort();
+	out
+}
+
+/// Runs one fixture file, returning a description of every mismatch.
+fn run_fixture(path: &Path) -> Vec<String> {
+	let fixture: Value =
+		serde_json::from_str(&std::fs::read_to_string(path).expect("readable")).expect("json");
+	let config = &fixture["config"];
+	let num = |key: &str, default: u64| config.get(key).and_then(Value::as_u64).unwrap_or(default);
+	let cols = u16::try_from(num("cols", 40)).expect("cols");
+	let rows = u16::try_from(num("rows", 5)).expect("rows");
+	let scrollback = usize::try_from(num("scrollback", 100)).expect("scrollback");
+	let budget = usize::try_from(num("budget", u64::try_from(crate::SURFACE_BUDGET).expect("fits")))
+		.expect("budget");
+	let mut s = screen(cols, rows, scrollback, budget);
+	let mut problems = Vec::new();
+	let mut replies = Vec::new();
+	match fixture.get("open") {
+		Some(Value::Bool(false)) => {},
+		Some(open) => s.feed(&msg("o", open)),
+		None => s.feed(&msg("o", &json!({"id": "s1", "mode": "inline"}))),
+	}
+	for (n, step) in fixture["steps"]
+		.as_array()
+		.expect("steps")
+		.iter()
+		.enumerate()
+	{
+		if let Some(frame) = step.get("frame") {
+			let body = frame.to_string();
+			match step.get("chunk").and_then(Value::as_u64) {
+				Some(size) => s.feed(&chunks(
+					"f",
+					&format!("k{n}"),
+					body.as_bytes(),
+					usize::try_from(size).expect("size"),
+				)),
+				None => s.feed(&apc("f", "", body.as_bytes())),
+			}
+		} else if let Some(raw) = step.get("raw").and_then(Value::as_str) {
+			s.feed(raw.as_bytes());
+		} else if let Some(bytes) = step.get("bytes").and_then(Value::as_str) {
+			s.feed(bytes.as_bytes());
+		} else if let Some(open) = step.get("open") {
+			s.feed(&msg("o", open));
+		} else if let Some(close) = step.get("close") {
+			s.feed(&msg("x", close));
+		} else if let Some(id) = step.get("adopt") {
+			s.feed(&msg("o", &json!({"id": id, "adopt": true})));
+		} else if let Some(now) = step.get("tick").and_then(Value::as_u64) {
+			s.set_surface_clock(now);
+		} else if step.get("snapshot").is_some() {
+			replies.extend(s.take_replies());
+			let (screen_bytes, history) = (s.save(), s.save_history());
+			let config = Config {
+				surfaces: true,
+				scrollback_lines: scrollback,
+				surface_budget: budget,
+				..Config::default()
+			};
+			let mut copy = Screen::restore(&screen_bytes, config).expect("restores");
+			copy.restore_history(&history).expect("restores history");
+			copy.set_surface_clock(s.surfaces().clock());
+			if copy.save() != screen_bytes {
+				problems.push("snapshot → replay → snapshot is not byte-equal".into());
+			}
+			s = copy;
+		}
+		replies.extend(s.take_replies());
+	}
+	let expect = &fixture["expect"];
+	let surface = s.surfaces().iter().rev().find(|x| x.id() == "s1");
+	let doc = surface.map_or(Value::Null, |x| x.doc().to_wire());
+	if doc != expect["doc"] {
+		problems.push(format!("doc:\n  got  {doc}\n  want {}", expect["doc"]));
+	}
+	let events: Vec<Value> = messages(&replies)
+		.into_iter()
+		.filter(|(v, _)| v == "e")
+		.map(|(_, e)| e)
+		.collect();
+	let errors: Vec<Value> = events
+		.iter()
+		.filter(|e| e.get("op").is_some())
+		.map(|e| json!({"s": e["s"], "op": e["op"], "msg": e["msg"]}))
+		.collect();
+	if Value::Array(errors.clone()) != expect["errors"] {
+		problems.push(format!(
+			"errors:\n  got  {}\n  want {}",
+			Value::Array(errors),
+			expect["errors"]
+		));
+	}
+	let others: Vec<Value> = events
+		.into_iter()
+		.filter(|e| e.get("op").is_none())
+		.collect();
+	let want_events = expect.get("events").cloned().unwrap_or_else(|| json!([]));
+	if Value::Array(others.clone()) != want_events {
+		problems.push(format!("events:\n  got  {}\n  want {want_events}", Value::Array(others)));
+	}
+	if let Some(surface) = surface {
+		let got = json!(settled(surface.doc()));
+		if got != expect["settled"] {
+			problems.push(format!("settled: got {got}, want {}", expect["settled"]));
+		}
+		if json!(surface.doc().focus()) != expect["focus"] {
+			problems.push(format!("focus: got {:?}, want {}", surface.doc().focus(), expect["focus"]));
+		}
+		if json!(surface.doc().suspended()) != expect["suspended"] {
+			problems.push(format!(
+				"suspended: got {}, want {}",
+				surface.doc().suspended(),
+				expect["suspended"]
+			));
+		}
+	}
+	if let Some(want) = expect.get("state") {
+		let got = surface.map_or(Value::Null, |x| {
+			json!(match x.state() {
+				SurfaceState::Live => "live",
+				SurfaceState::Suspended => "suspended",
+				SurfaceState::Closed => "closed",
+			})
+		});
+		if &got != want {
+			problems.push(format!("state: got {got}, want {want}"));
+		}
+	}
+	if let Some(want) = expect.get("anchor").and_then(Value::as_str) {
+		let key = surface.map(crate::Surface::key);
+		let row = s
+			.anchors()
+			.into_iter()
+			.find(|(_, k)| Some(*k) == key)
+			.map(|(row, _)| row);
+		let got = match row {
+			Some(row) if row < 0 => "history",
+			Some(_) => "grid",
+			None => "none",
+		};
+		if got != want {
+			problems.push(format!("anchor: got {got}, want {want}"));
+		}
+	}
+	if let Some(want) = expect.get("surfaces").and_then(Value::as_u64) {
+		let got = u64::try_from(s.surfaces().len()).expect("fits");
+		if got != want {
+			problems.push(format!("surfaces: got {got}, want {want}"));
+		}
+	}
+	problems
+}
+
+#[test]
+fn conformance_fixtures_match_the_reference_applier() {
+	let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tsp");
+	let mut paths: Vec<_> = std::fs::read_dir(&dir)
+		.expect("fixture dir")
+		.map(|e| e.expect("entry").path())
+		.filter(|p| p.extension().is_some_and(|e| e == "json"))
+		.collect();
+	paths.sort();
+	assert!(paths.len() >= 20, "fixtures missing from {}", dir.display());
+	let failures: Vec<String> = paths
+		.iter()
+		.filter_map(|path| {
+			let problems = run_fixture(path);
+			let name = path
+				.file_name()
+				.map(|n| n.to_string_lossy().into_owned())
+				.unwrap_or_default();
+			(!problems.is_empty()).then(|| format!("{name}:\n{}", problems.join("\n")))
+		})
+		.collect();
+	assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// A small deterministic generator (xorshift64*).
+struct Rng(u64);
+
+impl Rng {
+	fn next(&mut self) -> u64 {
+		self.0 ^= self.0 >> 12;
+		self.0 ^= self.0 << 25;
+		self.0 ^= self.0 >> 27;
+		self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+	}
+
+	fn below(&mut self, n: usize) -> usize {
+		usize::try_from(self.next() % u64::try_from(n).expect("fits")).expect("fits")
+	}
+
+	fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+		&items[self.below(items.len())]
+	}
+}
+
+/// Ids random ops draw from.
+const IDS: [&str; 9] = ["s1", "main", "dock", "a", "b", "c", "d", "e", "é😀"];
+
+/// A random op, well-formed most of the time.
+fn random_op(rng: &mut Rng) -> Value {
+	let any_id = |rng: &mut Rng| -> Value {
+		match rng.below(12) {
+			0 => Value::Null,
+			1 => json!(5),
+			_ => json!(*rng.pick(&IDS)),
+		}
+	};
+	let kinds = ["col", "text", "md", "editor", "card", "badge", "bogus"];
+	match rng.below(13) {
+		0..=2 => {
+			let id = any_id(rng);
+			let child = json!({"id": format!("{}x", id.as_str().unwrap_or("n")), "k": "text", "p": {"text": "c"}});
+			let node = if rng.below(8) == 0 {
+				json!({"id": any_id(rng), "k": *rng.pick(&kinds)})
+			} else {
+				json!({"id": id, "k": *rng.pick(&kinds), "p": {"text": "t", "age": 5, "n": null}, "c": [child]})
+			};
+			let before = if rng.below(3) == 0 {
+				any_id(rng)
+			} else {
+				Value::Null
+			};
+			json!(["add", id, any_id(rng), before, node])
+		},
+		3 => json!(["set", any_id(rng), {"tone": "error", "text": null, "k": rng.below(5)}]),
+		4 => json!(["text", any_id(rng), *rng.pick(&["append", "replace", "bad"]), "héllo 😀"]),
+		5 => {
+			let at = i64::try_from(rng.below(12)).expect("fits") - 2;
+			let del = i64::try_from(rng.below(6)).expect("fits");
+			json!(["splice", any_id(rng), at, del, "✓"])
+		},
+		6 => json!([
+			"move",
+			any_id(rng),
+			any_id(rng),
+			if rng.below(2) == 0 {
+				Value::Null
+			} else {
+				any_id(rng)
+			}
+		]),
+		7 => json!(["del", any_id(rng)]),
+		8 => json!(["settle", any_id(rng)]),
+		9 => json!(["focus", any_id(rng)]),
+		10 => json!(["reveal", any_id(rng), "end"]),
+		11 => json!([*rng.pick(&["suspend", "resume", "bogus"])]),
+		_ => rng
+			.pick(&[json!({}), json!("add"), json!([]), json!(7)])
+			.clone(),
+	}
+}
+
+/// A random frame for `s1` after the regions exist.
+fn random_frame(rng: &mut Rng, seq: u64) -> Value {
+	let count = 1 + rng.below(8);
+	let ops: Vec<Value> = (0..count).map(|_| random_op(rng)).collect();
+	json!({"sf": "s1", "s": seq, "ops": ops})
+}
+
+/// The regions frame every property run starts with.
+fn regions() -> Value {
+	json!({"sf": "s1", "s": 0, "ops": [
+		["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col"}],
+	]})
+}
+
+/// The document of `s1`'s newest surface.
+fn doc_of(s: &Screen) -> &Document {
+	s.surfaces()
+		.iter()
+		.rev()
+		.find(|x| x.id() == "s1")
+		.expect("s1")
+		.doc()
+}
+
+#[test]
+fn random_op_streams_never_panic_and_keep_the_tree_consistent() {
+	for seed in 1..40_u64 {
+		let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+		let mut s = screen(30, 6, 50, 1 << 16);
+		s.feed(&msg("o", &json!({"id": "s1"})));
+		s.feed(&msg("f", &regions()));
+		for seq in 1..60 {
+			s.feed(&msg("f", &random_frame(&mut rng, seq)));
+			if rng.below(10) == 0 {
+				s.feed(b"output\r\n");
+			}
+			if let Some(surface) = s.surfaces().iter().rev().find(|x| x.id() == "s1") {
+				surface.doc().check();
+			}
+		}
+		drop(s.take_replies());
+	}
+}
+
+#[test]
+fn chunking_at_any_boundary_gives_the_same_document() {
+	for seed in 1..25_u64 {
+		let mut rng = Rng(seed.wrapping_mul(0xd1b5_4a32_d192_ed03));
+		let frames: Vec<Value> = std::iter::once(regions())
+			.chain((1..30).map(|seq| random_frame(&mut rng, seq)))
+			.collect();
+		let mut whole = screen(30, 6, 50, crate::SURFACE_BUDGET);
+		let mut split = screen(30, 6, 50, crate::SURFACE_BUDGET);
+		let open = msg("o", &json!({"id": "s1"}));
+		whole.feed(&open);
+		let mut stream = open.clone();
+		for (n, frame) in frames.iter().enumerate() {
+			let body = frame.to_string();
+			whole.feed(body.as_bytes().pipe(|b| apc("f", "", b)).as_slice());
+			let size = 1 + rng.below(body.len() + 8);
+			stream.extend(chunks("f", &format!("c{n}"), body.as_bytes(), size));
+		}
+		// The byte stream itself arrives in random slices too.
+		let mut at = 0;
+		while at < stream.len() {
+			let end = (at + 1 + rng.below(97)).min(stream.len());
+			split.feed(&stream[at..end]);
+			at = end;
+		}
+		assert_eq!(doc_of(&whole).to_wire(), doc_of(&split).to_wire(), "seed {seed}");
+		assert_eq!(settled(doc_of(&whole)), settled(doc_of(&split)), "seed {seed}");
+		assert_eq!(doc_of(&whole).focus(), doc_of(&split).focus(), "seed {seed}");
+	}
+}
+
+#[test]
+fn snapshot_replay_reproduces_documents_byte_for_byte() {
+	for seed in 1..20_u64 {
+		let mut rng = Rng(seed.wrapping_mul(0x94d0_49bb_1331_11eb));
+		let mut s = screen(24, 5, 200, crate::SURFACE_BUDGET);
+		s.feed(&msg("o", &json!({"id": "s1", "title": "t"})));
+		s.feed(&msg("f", &regions()));
+		for seq in 1..40 {
+			s.feed(&msg("f", &random_frame(&mut rng, seq)));
+			if rng.below(6) == 0 {
+				s.feed(b"some grid output\r\n");
+			}
+		}
+		let saved = s.save();
+		let mut copy = Screen::restore(&saved, Config::default()).expect("restores");
+		copy
+			.restore_history(&s.save_history())
+			.expect("restores history");
+		assert_eq!(copy.save(), saved, "seed {seed}");
+		let (a, b) = (s.surfaces().iter().last(), copy.surfaces().iter().last());
+		assert_eq!(a.map(|x| x.doc().to_wire()), b.map(|x| x.doc().to_wire()), "seed {seed}");
+		assert_eq!(a.map(|x| settled(x.doc())), b.map(|x| settled(x.doc())), "seed {seed}");
+		assert_eq!(s.anchors(), copy.anchors(), "seed {seed}");
+	}
+}
+
+/// `pipe` for readable byte building in tests.
+trait Pipe: Sized {
+	fn pipe<T>(self, f: impl FnOnce(Self) -> T) -> T {
+		f(self)
+	}
+}
+
+impl<T> Pipe for T {}
+
+#[test]
+fn hello_is_answered_only_when_enabled_and_for_version_one() {
+	let hello = msg("q", &json!({"q": "hello", "v": [1], "app": "omp", "ver": "14.2.0"}));
+	let mut off = Screen::new(80, 24);
+	off.feed(&hello);
+	assert!(off.take_replies().is_empty(), "surfaces are off by default");
+	let config = Config {
+		surfaces: true,
+		term_program: Some(crate::TermProgram { name: "tern".into(), version: "0.1.0".into() }),
+		..Config::default()
+	};
+	let mut s = Screen::with_config(120, 40, config);
+	s.set_cell_size(crate::CellSize { width: 8, height: 17 });
+	s.set_surface_env(SurfaceEnv { enabled: true, dark: true, reduce_motion: false });
+	s.feed(&msg("q", &json!({"q": "hello", "v": [2], "app": "omp"})));
+	assert!(s.take_replies().is_empty(), "no common version");
+	s.feed(&hello);
+	let replies = messages(&s.take_replies());
+	let (verb, reply) = &replies[0];
+	assert_eq!(verb, "r");
+	assert_eq!(reply["term"], "tern");
+	assert_eq!(reply["ver"], "0.1.0");
+	assert_eq!(reply["v"], 1);
+	assert_eq!(reply["cols"], 120);
+	assert_eq!(reply["cell"], json!({"w": 8, "h": 17}));
+	assert_eq!(reply["dark"], true);
+	assert_eq!(reply["reduceMotion"], false);
+	assert_eq!(reply["apc"], 65_536);
+	assert_eq!(reply["credits"], 2);
+	assert_eq!(
+		reply["features"],
+		json!(["blobs", "settle", "adopt", "dock", "program-palette", "reduce-motion", "aside"])
+	);
+	assert_eq!(reply["kinds"].as_array().map(Vec::len), Some(41));
+}
+
+#[test]
+fn blobs_are_content_addressed_and_queryable() {
+	use base64::Engine as _;
+	let mut s = screen(20, 4, 10, crate::SURFACE_BUDGET);
+	let bytes = b"\x89PNG not really";
+	let id = super::sha256_hex(bytes);
+	let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+	s.feed(&chunks("b", "q", b64.as_bytes(), 5).pipe(|mut c| {
+		// Every chunk carries the blob's parameters.
+		let text = String::from_utf8(std::mem::take(&mut c)).expect("ascii");
+		text
+			.replace("tsp;b;", &format!("tsp;b;id={id};mime=image/png;"))
+			.into_bytes()
+	}));
+	assert!(s.take_replies().is_empty());
+	let blob = s.surfaces().blob(&id).expect("stored");
+	assert_eq!((blob.mime(), blob.bytes()), ("image/png", &bytes[..]));
+	let forged = "0".repeat(64);
+	s.feed(&apc("b", &format!("id={forged}"), b64.as_bytes()));
+	let errors = messages(&s.take_replies());
+	assert!(
+		errors[0].1["msg"]
+			.as_str()
+			.is_some_and(|m| m.contains("sha256")),
+		"{errors:?}"
+	);
+	assert!(s.surfaces().blob(&forged).is_none());
+	s.feed(&msg("q", &json!({"q": "blobs", "ids": [id, forged]})));
+	assert_eq!(messages(&s.take_replies())[0].1, json!({"r": "blobs", "have": [id]}));
+}
+
+#[test]
+fn program_palette_colours_its_surface_and_survives_close_and_snapshot() {
+	let mut s = screen(20, 4, 100, crate::SURFACE_BUDGET);
+	let palette = json!({
+		"sf": "s1",
+		"dark": {"accent": "#7aa2f7", "bad": 3},
+		"light": {"accent": "#2e7de9"},
+		"name": {"dark": "tokyo-night", "light": "tokyo-day"},
+	});
+	s.feed(&msg("t", &palette));
+	let errors = messages(&s.take_replies());
+	assert_eq!(errors[0].1, json!({"ev": "error", "sf": "s1", "msg": "unknown surface s1"}));
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg("t", &palette));
+	let surface = s.surfaces().get(key_of(&s)).expect("s1");
+	let got = surface.palette().expect("a palette");
+	assert_eq!(got.dark.get("accent").map(String::as_str), Some("#7aa2f7"));
+	assert!(!got.dark.contains_key("bad"));
+	assert_eq!(
+		(got.dark_name.as_deref(), got.light_name.as_deref()),
+		(Some("tokyo-night"), Some("tokyo-day"))
+	);
+	let first = got.version;
+	// A resend replaces the palette wholesale.
+	s.feed(&msg("t", &json!({"sf": "s1", "dark": {"muted": "#565f89"}})));
+	let got = s
+		.surfaces()
+		.get(key_of(&s))
+		.and_then(crate::Surface::palette)
+		.cloned()
+		.expect("a palette");
+	assert!(got.version > first);
+	assert!(got.light.is_empty() && got.dark_name.is_none());
+	assert_eq!(got.dark.len(), 1);
+	// A closed surface keeps its colours in scrollback, and so does a copy.
+	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
+	let saved = s.save();
+	let copy = Screen::restore(&saved, Config::default()).expect("restores");
+	let copied = copy.surfaces().get(key_of(&copy)).expect("s1");
+	assert_eq!(copied.state(), SurfaceState::Closed);
+	assert_eq!(copied.palette().map(|p| &p.dark), Some(&got.dark));
+	assert_eq!(copy.save(), saved);
+	// Another surface's palette doesn't touch it.
+	s.feed(&msg("o", &json!({"id": "s2"})));
+	s.feed(&msg("t", &json!({"dark": {"accent": "#ff0000"}})));
+	let old = s
+		.surfaces()
+		.get(key_of(&s))
+		.and_then(crate::Surface::palette)
+		.expect("kept");
+	assert_eq!(old.dark.get("muted").map(String::as_str), Some("#565f89"));
+	assert!(
+		s.surfaces()
+			.live()
+			.and_then(crate::Surface::palette)
+			.is_some(),
+		"no sf: the live surface"
+	);
+}
+
+/// The key of `s1`.
+fn key_of(s: &Screen) -> SurfaceId {
+	s.surfaces()
+		.iter()
+		.rev()
+		.find(|x| x.id() == "s1")
+		.expect("s1")
+		.key()
+}
+
+#[test]
+fn an_inline_open_anchors_a_row_that_survives_reflow_whole() {
+	let mut s = screen(10, 6, 100, crate::SURFACE_BUDGET);
+	s.feed(b"$ run a long command line");
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	let key = key_of(&s);
+	// The text row ended, the anchor took the next row, the cursor the one
+	// after.
+	assert_eq!(s.anchors(), vec![(3, key)]);
+	assert_eq!(s.cursor(), Some((4, 0)));
+	s.feed(b"stray output that wraps");
+	let row_text = |s: &Screen, row: u16| {
+		s.runs(row)
+			.into_iter()
+			.map(|run| run.text)
+			.collect::<String>()
+	};
+	for (cols, rows) in [(5, 6), (23, 6), (4, 8), (40, 10)] {
+		s.resize(cols, rows);
+		let anchors = s.anchors();
+		assert_eq!(anchors.len(), 1, "{cols}x{rows}: {anchors:?}");
+		// The anchor row stays empty and the text after it starts afresh on
+		// the next row instead of joining the wrapped line above.
+		let row = u16::try_from(anchors[0].0).expect("in the grid");
+		assert_eq!(row_text(&s, row), "", "{cols}x{rows}");
+		assert!(row_text(&s, row + 1).starts_with("str"), "{cols}x{rows}");
+		assert!(row == 0 || !row_text(&s, row - 1).is_empty(), "{cols}x{rows}");
+	}
+	// Scrolled into history, the anchor keeps its surface and loses its cells.
+	s.feed(&b"\r\n".repeat(20));
+	let (row, anchored) = s.anchors()[0];
+	assert!(row < 0);
+	assert_eq!(anchored, key);
+	assert_eq!(s.used_rows(), s.rows());
+}
+
+#[test]
+fn a_live_inline_surface_owns_the_pane_until_it_suspends_or_closes() {
+	let mut s = screen(10, 6, 100, crate::SURFACE_BUDGET);
+	assert_eq!(s.owning_anchor(), None, "no surface");
+	s.feed(b"$ omp");
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	let key = key_of(&s);
+	assert_eq!(s.owning_anchor(), Some((1, key)));
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 1, "ops": [["suspend"]]})));
+	assert_eq!(s.owning_anchor(), None, "a suspended surface hands the grid back");
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 2, "ops": [["resume"]]})));
+	assert_eq!(s.owning_anchor(), Some((1, key)));
+	s.feed(&msg("o", &json!({"id": "s2", "mode": "screen"})));
+	assert_eq!(s.owning_anchor(), None, "a screen surface covers the pane instead");
+	s.feed(&msg("x", &json!({"id": "s2"})));
+	assert_eq!(s.owning_anchor(), Some((1, key)));
+	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
+	assert_eq!(s.owning_anchor(), None, "a closed surface is plain scrollback");
+}
+
+#[test]
+fn the_shell_prompt_clears_what_the_program_left_behind() {
+	let mut s = screen(20, 6, 100, crate::SURFACE_BUDGET);
+	s.feed(b"$ omp");
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+				{"id": "t", "k": "text", "p": {"text": "transcript"}},
+			]}],
+		]}),
+	));
+	// omp quits: it closes its surface keeping the transcript (as it does
+	// for a suspend it comes back from), then the shell takes the pane back.
+	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
+	assert_eq!(s.anchors().len(), 1, "closed, still in the pane");
+	s.feed(b"bye\r\n\x1b]133;A\x07$ ");
+	assert!(s.surfaces().is_empty(), "the prompt discards the closed surface");
+	assert!(s.anchors().is_empty());
+	s.select((0, 0), (2, 19));
+	assert_eq!(s.selection_text().as_deref(), Some("$ omp\n\nbye"));
+	// The program resumed by `fg` finds nothing to adopt and starts over.
+	s.feed(&msg("o", &json!({"id": "s1", "adopt": true})));
+	assert_eq!(messages(&s.take_replies()), vec![(
+		"e".into(),
+		json!({"ev": "gone", "ids": ["s1"]})
+	)]);
+}
+
+#[test]
+fn anchors_and_selections_survive_resizes_that_grow_the_scrollback() {
+	// Nothing ever scrolled off: narrowing rewraps the rows into a
+	// scrollback longer than the lines ever pushed into it.
+	let mut s = screen(20, 4, 100, crate::SURFACE_BUDGET);
+	s.feed(format!("{}\r\n{}\r\n", "a".repeat(20), "b".repeat(20)).as_bytes());
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+				{"id": "t", "k": "text", "p": {"text": "doc"}},
+			]}],
+		]}),
+	));
+	s.feed("c".repeat(20).as_bytes());
+	let key = key_of(&s);
+	let sizes = [(5, 4), (3, 3), (20, 4), (1, 9), (7, 2), (2, 6), (40, 3), (1, 2), (20, 4)];
+	for (cols, rows) in sizes {
+		s.resize(cols, rows);
+		let anchors = s.anchors();
+		assert_eq!(anchors.len(), 1, "{cols}x{rows}: {anchors:?}");
+		let (row, anchored) = anchors[0];
+		assert_eq!(anchored, key, "{cols}x{rows}");
+		// The row `anchors` names is the one holding the surface.
+		s.scroll_display(i32::MIN);
+		s.scroll_display(i32::try_from(-row.min(0)).expect("small"));
+		let visible = u16::try_from(row.max(0)).expect("in the grid");
+		s.select((visible, 0), (visible, cols - 1));
+		assert_eq!(s.selection_text().as_deref(), Some("doc"), "{cols}x{rows}");
+		// Output pushing lines into the scrollback keeps the selection on
+		// its text.
+		s.feed(b"\r\nd");
+		assert_eq!(s.selection_text().as_deref(), Some("doc"), "{cols}x{rows} after output");
+		// The oldest line is still addressable.
+		s.scroll_display(i32::MAX);
+		s.select_line(0);
+		assert_eq!(s.selection_text(), Some("a".repeat(20)), "{cols}x{rows}");
+	}
+}
+
+#[test]
+fn a_screen_surface_covers_the_inline_one_without_closing_it() {
+	let mut s = screen(20, 6, 100, crate::SURFACE_BUDGET);
+	let live = |s: &Screen| s.surfaces().live().map(|x| x.id().to_owned());
+	// omp's session: a transcript and a focused editor in the dock.
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": [{"id": "t", "k": "text", "p": {"text": "hi"}}]}],
+			["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [{"id": "ed", "k": "editor", "p": {"text": "/settings"}}]}],
+			["focus", "ed"],
+		]}),
+	));
+	let inline = key_of(&s);
+	let before = s
+		.surfaces()
+		.get(inline)
+		.expect("s1")
+		.doc()
+		.subtree_wire("s1");
+	// The settings overlay: a screen surface over the session.
+	s.feed(&msg("o", &json!({"id": "s2", "mode": "screen"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s2", "s": 1, "ops": [
+			["add", "main", "s2", null, {"id": "main", "k": "col"}],
+		]}),
+	));
+	assert_eq!(live(&s).as_deref(), Some("s2"), "the cover is on top");
+	let s1 = s.surfaces().get(inline).expect("s1 is kept");
+	assert_eq!(s1.state(), SurfaceState::Live, "covered, not closed");
+	s.feed(&msg("x", &json!({"id": "s2", "keep": true})));
+	assert_eq!(s.surfaces().len(), 1, "a screen surface is never kept");
+	// Back to the session exactly as it was: document, dock, focus, sequence.
+	assert_eq!(live(&s).as_deref(), Some("s1"));
+	let s1 = s.surfaces().get(inline).expect("s1");
+	assert_eq!(s1.doc().subtree_wire("s1"), before);
+	assert_eq!(s1.doc().focus(), Some("ed"));
+	assert_eq!(s1.seq(), 1);
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 2, "ops": [["text", "ed", "replace", ""]]})));
+	let replies = messages(&s.take_replies());
+	assert!(replies.is_empty(), "s1 still takes frames: {replies:?}");
+	// Another screen surface replaces the open one and leaves s1 alone.
+	s.feed(&msg("o", &json!({"id": "s2", "mode": "screen"})));
+	s.feed(&msg("o", &json!({"id": "s3", "mode": "screen"})));
+	assert_eq!(s.surfaces().len(), 2, "s2 discarded");
+	assert_eq!(live(&s).as_deref(), Some("s3"));
+	// A new inline surface (a program starting over) replaces s1 and
+	// discards the cover.
+	s.feed(&msg("o", &json!({"id": "s4"})));
+	assert_eq!(s.surfaces().get(inline).map(crate::Surface::state), Some(SurfaceState::Closed));
+	assert!(s.surfaces().iter().all(|x| x.id() != "s3"), "cover discarded");
+	assert_eq!(live(&s).as_deref(), Some("s4"));
+}
+
+#[test]
+fn nothing_reaches_the_pty_once_the_program_is_gone() {
+	let host_events = |s: &mut Screen, key: SurfaceId| {
+		s.surface_rendered(key, 1);
+		s.surface_event(&json!({"ev": "theme", "dark": false}));
+		s.surface_event(&json!({"ev": "visible", "sf": "s1", "visible": false}));
+		s.take_surface_input()
+	};
+	// What a program on its way out still writes: a frame and the close of
+	// a surface the terminal already closed.
+	let late = |s: &mut Screen| {
+		s.feed(&msg("f", &json!({"sf": "s1", "s": 2, "ops": []})));
+		s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
+		s.take_replies()
+	};
+	let unknown = |sf: &str, seq: u64| {
+		(
+			String::from("e"),
+			json!({"ev": "error", "sf": sf, "s": seq, "msg": format!("unknown surface {sf}")}),
+		)
+	};
+	let ends: [(&str, fn(&mut Screen)); 5] = [
+		("shell prompt", |s| s.feed(b"\x1b]133;A\x07")),
+		("process exit", Screen::close_live_surfaces),
+		("RIS", |s| s.feed(b"\x1bc")),
+		("a covered session's exit", |s| {
+			s.feed(&msg("o", &json!({"id": "s2", "mode": "screen"})));
+			s.close_live_surfaces();
+		}),
+		// The program closed its surface itself: it may still be reading
+		// (draining its input before it exits), so it hears about mistakes.
+		("program close", |s| s.feed(&msg("x", &json!({"id": "s1", "keep": true})))),
+	];
+	for (end, close) in ends {
+		let mut s = screen(20, 6, 100, crate::SURFACE_BUDGET);
+		s.feed(&msg("o", &json!({"id": "s1"})));
+		s.feed(&msg("f", &json!({"sf": "s1", "s": 1, "ops": []})));
+		let key = key_of(&s);
+		// While s1 is open every event reaches its program.
+		assert_eq!(messages(&host_events(&mut s, key)).len(), 3, "{end}: live");
+		s.feed(&msg("f", &json!({"sf": "s9", "s": 1, "ops": []})));
+		assert_eq!(messages(&s.take_replies()), vec![unknown("s9", 1)], "{end}: live");
+		close(&mut s);
+		assert!(s.take_replies().is_empty(), "{end}: closing says nothing");
+		// No surface is open: the host has nothing to tell anyone.
+		assert!(host_events(&mut s, key).is_empty(), "{end}: host events");
+		let answers = messages(&late(&mut s));
+		if end == "program close" {
+			let close_error = json!({"ev": "error", "sf": "s1", "msg": "unknown surface s1"});
+			assert_eq!(answers, vec![unknown("s1", 2), (String::from("e"), close_error)]);
+			continue;
+		}
+		assert!(answers.is_empty(), "{end}: answers to a program that is gone: {answers:?}");
+		// A new program asks and hears answers again, errors included.
+		s.feed(&msg("q", &json!({"q": "hello", "v": [1]})));
+		assert_eq!(messages(&s.take_replies())[0].1["r"], "hello", "{end}");
+		s.feed(&msg("f", &json!({"sf": "s1", "s": 3, "ops": []})));
+		assert_eq!(messages(&s.take_replies()), vec![unknown("s1", 3)], "{end}: after hello");
+	}
+}
+
+#[test]
+fn erasing_the_anchor_row_drops_the_surface_and_reports_gone() {
+	let mut s = screen(10, 4, 100, crate::SURFACE_BUDGET);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(b"\x1b[2J");
+	assert!(s.surfaces().is_empty());
+	assert_eq!(messages(&s.take_replies()), vec![(
+		"e".into(),
+		json!({"ev": "gone", "sf": "s1", "ids": ["s1"]})
+	)]);
+}
+
+#[test]
+fn acks_coalesce_to_the_highest_rendered_frame_and_reach_mirrors() {
+	let mut s = screen(10, 4, 100, crate::SURFACE_BUDGET);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	for seq in 1..=3 {
+		s.feed(&msg("f", &json!({"sf": "s1", "s": seq, "ops": []})));
+	}
+	let key = key_of(&s);
+	s.surface_rendered(key, 2);
+	s.surface_rendered(key, 3);
+	s.surface_rendered(key, 9);
+	s.surface_event(&json!({"ev": "theme", "dark": false}));
+	let input = messages(&s.take_surface_input());
+	assert_eq!(input, vec![
+		("e".into(), json!({"ev": "theme", "dark": false})),
+		("e".into(), json!({"ev": "ack", "sf": "s1", "s": 3})),
+	]);
+	s.surface_rendered(key, 3);
+	assert!(s.take_surface_input().is_empty(), "already acknowledged");
+	s.close_live_surfaces();
+	assert_eq!(s.surfaces().get(key).map(crate::Surface::state), Some(SurfaceState::Closed));
+}
+
+#[test]
+fn selection_text_includes_the_surface_text() {
+	let mut s = screen(20, 6, 100, crate::SURFACE_BUDGET);
+	s.feed(b"before\r\n");
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+				{"id": "m", "k": "md", "p": {"text": "# Title"}},
+				{"id": "t", "k": "text", "p": {"spans": [{"t": "a "}, {"t": "b"}]}},
+			]}],
+		]}),
+	));
+	s.feed(b"after");
+	s.select((0, 0), (3, 19));
+	assert_eq!(s.selection_text().as_deref(), Some("before\n# Title\na b\nafter"));
+}
+
+#[test]
+fn ris_and_disabling_forget_surfaces() {
+	let mut s = screen(10, 4, 100, crate::SURFACE_BUDGET);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(b"\x1bc");
+	assert!(s.surfaces().is_empty());
+	assert!(s.anchors().is_empty());
+	s.set_surface_env(SurfaceEnv { enabled: false, ..s.surface_env() });
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	assert!(s.surfaces().is_empty(), "ignored while disabled");
+}

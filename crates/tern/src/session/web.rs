@@ -1,0 +1,174 @@
+//! Browser blocks: panes showing a web page beside the terminals.
+//!
+//! The session keeps each browser block's page
+//! ([`Page`](stencil_kit::browser::Page)): its address and
+//! what the window's web view last reported (title, loading, history, a
+//! failure). The page itself lives in each window
+//! ([`crate::view::browser`]): the daemons own terminals only, so a browser
+//! block reaches them as nothing but its address in the published structure
+//! (`attach`), which restores it after a restart and shows it in every
+//! attached window.
+
+use stencil_kit::browser::Page;
+use stencil_ui::WebEvent;
+
+use super::{Pane, Session, hosts::HostId};
+use crate::{daemon::client::Client, layout::Corner};
+
+/// Whether this build's windows run browser ops.
+///
+/// macOS windows do (`crate::view::automation` drives pages): they tell
+/// this machine's daemon so as they attach ([`Client::offer_browsers`]);
+/// other builds answer every op `unsupported`.
+pub const DRIVES_PAGES: bool = cfg!(target_os = "macos");
+
+/// Where a browser op's answer goes: the daemon connection it came over
+/// ([`Session::answer_browser`]).
+#[derive(Clone, Debug)]
+pub struct Caller {
+	/// The host whose daemon relayed it.
+	host:   HostId,
+	/// The daemon's call id.
+	call:   u64,
+	/// The connection's id at the daemon when the op came.
+	conn:   u64,
+	/// The connection.
+	client: Client,
+}
+
+impl Caller {
+	/// The host whose daemon relayed the op.
+	pub const fn host(&self) -> HostId {
+		self.host
+	}
+}
+
+/// A browser automation op a host's daemon relayed to this window
+/// ([`crate::daemon::client::Update::BrowserCall`]); the view runs it
+/// (`crate::view::automation`) and answers through
+/// [`Session::answer_browser`].
+#[derive(Clone, Debug)]
+pub struct BrowserCall {
+	/// Where its answer goes.
+	pub caller: Caller,
+	/// The op (JSON).
+	pub json:   String,
+}
+
+impl Session {
+	/// Queues browser op `json`, call `call` of host `host`'s daemon over
+	/// `client` (its id there `conn`), for the view.
+	pub(super) fn queue_browser_call(&mut self, host: HostId, client: &Client, (call, conn): (u64, u64), json: String) {
+		let caller = Caller { host, call, conn, client: client.clone() };
+		self.browser_calls.push(BrowserCall { caller, json });
+	}
+
+	/// The browser ops relayed since the last call, oldest first.
+	pub fn take_browser_calls(&mut self) -> Vec<BrowserCall> {
+		std::mem::take(&mut self.browser_calls)
+	}
+
+	/// Answers the browser op `to` describes with `json`, over the
+	/// connection it came over while that is still the host's: a daemon
+	/// that went away failed its ops already, and a new connection's daemon
+	/// numbers its calls afresh.
+	pub fn answer_browser(&self, to: &Caller, json: String) {
+		let current = self
+			.host(to.host)
+			.and_then(|h| h.client.as_ref())
+			.is_some_and(|client| client.same(&to.client) && client.conn_id() == to.conn);
+		if current {
+			to.client.answer_browser(to.call, json);
+		}
+	}
+
+	/// Opens a browser block on `url` (blank while empty) beside the focused
+	/// pane, in its directory (no tab open: a tab of its own); it takes
+	/// focus. Returns its id.
+	pub fn new_browser(&mut self, url: &str) -> u64 {
+		let cwd = self.start_dir();
+		let focus = self.focus_id();
+		let id = self.id();
+		self.panes.push(Pane::browser(id, cwd, Page::new(url.to_owned())));
+		self.open_beside(focus, id);
+		id
+	}
+
+	/// Opens a browser block on `url` (blank while empty) floating over the
+	/// focused pane (a focused PiP's owner) in the bottom-right corner, in
+	/// its directory; it takes focus. Its id, or `None` without a tab.
+	pub fn new_browser_pip(&mut self, url: &str) -> Option<u64> {
+		let owner = self.tab()?.zoom_target();
+		let cwd = self.pane(owner).map_or_else(|| self.start_dir(), |p| p.cwd.clone());
+		let id = self.id_on(super::hosts::host_of(owner));
+		let id = self.new_pip(Pane::browser(id, cwd, Page::new(url.to_owned())), owner, None)?;
+		self.focus(id);
+		Some(id)
+	}
+
+	/// Opens a browser block showing `page` floating over block `over` (a
+	/// PiP's owner when `over` floats) in `corner`, laying the page out at
+	/// `natural` CSS px, in the owner's directory; the focus stays where it
+	/// is. Its id, or `None` when `over` is in no tab.
+	pub fn open_browser_pip(&mut self, over: u64, page: Page, corner: Corner, natural: (f32, f32)) -> Option<u64> {
+		let owner = self.pip(over).map_or(over, |p| p.owner);
+		let cwd = self.pane(owner).map_or_else(|| self.start_dir(), |p| p.cwd.clone());
+		let id = self.id_on(super::hosts::host_of(owner));
+		let id = self.new_pip(Pane::browser(id, cwd, page), owner, Some(corner))?;
+		self.set_pip_natural(id, natural);
+		Some(id)
+	}
+
+	/// Opens a tab holding one browser block on `url`, in the focused
+	/// pane's directory; it takes focus. Returns its id.
+	pub fn new_browser_tab(&mut self, url: &str) -> u64 {
+		let cwd = self.start_dir();
+		let id = self.id();
+		self.panes.push(Pane::browser(id, cwd, Page::new(url.to_owned())));
+		self.open_beside(None, id);
+		id
+	}
+
+	/// Points browser block `id` at `url`: every window's web view of it
+	/// loads it.
+	pub fn navigate(&mut self, id: u64, url: &str) {
+		let Some(page) = self.pane_mut(id).and_then(Pane::page_mut) else {
+			return;
+		};
+		page.navigate(url);
+		self.touch();
+	}
+
+	/// Applies what browser block `id`'s web view reported; whether anything
+	/// shown changed.
+	pub fn web_event(&mut self, id: u64, event: &WebEvent) -> bool {
+		let changed = self
+			.pane_mut(id)
+			.and_then(Pane::page_mut)
+			.is_some_and(|page| page.apply(event));
+		if changed {
+			self.touch();
+		}
+		changed
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn browser_blocks_open_beside_the_focused_pane_and_never_start_a_program() {
+		let mut s = Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+		let shell = s.focus_id().expect("the first tab has a pane");
+		let web = s.new_browser("https://example.com");
+		let tab = s.tab().expect("a tab is active");
+		assert_eq!(tab.root.leaves(), [shell, web]);
+		assert_eq!(tab.focus, web);
+		let pane = s.pane(web).expect("the block exists");
+		assert!(pane.term.is_none() && pane.alive());
+		assert_eq!(pane.label(), "example.com");
+		s.restart(web);
+		assert!(s.pane(web).is_some_and(|p| p.term.is_none()));
+	}
+}

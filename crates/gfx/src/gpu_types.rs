@@ -45,6 +45,8 @@ pub mod fmode {
 	pub const DISPLACE: u32 = 7;
 	/// Constant color (clearing scissored damage).
 	pub const FILL: u32 = 8;
+	/// Doom screen wipe strips ([`crate::melt`]).
+	pub const MELT: u32 = 9;
 }
 
 /// Per-pass uniforms for the primitive and composite pipelines (256-byte
@@ -58,8 +60,11 @@ pub struct Globals {
 	pub size:   [f32; 2],
 	/// Device px per logical px.
 	pub scale:  f32,
+	/// Edge coverage ramp slope per device px (`edge_cov` in
+	/// `common.wgsl`; [`crate::Renderer::set_options`]).
+	pub edge:   f32,
 	/// Padding to 32 bytes.
-	pub pad:    [f32; 3],
+	pub pad:    [f32; 2],
 }
 
 /// One instance of the primitive uber-shader (128 bytes).

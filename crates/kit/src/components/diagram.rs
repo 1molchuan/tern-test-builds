@@ -604,9 +604,11 @@ fn paint(source: &str, fit: DiagramFit, cx: &mut PaintCx<'_>) {
 	};
 	if slice {
 		cx.scene.push_clip(rect, gfx::Radii::ZERO);
-		cx.scene.image(dest, gfx::Radii::ZERO, image, 1.0);
+		cx.scene
+			.image(dest, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
 		cx.scene.pop_clip();
 	} else {
-		cx.scene.image(dest, gfx::Radii::ZERO, image, 1.0);
+		cx.scene
+			.image(dest, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
 	}
 }

@@ -127,6 +127,35 @@ impl AnimState {
 	}
 }
 
+impl Document {
+	/// Puts every running effect — CSS transitions and animations, WAAPI
+	/// animations — at `ms` of its own local time (delay included), and a
+	/// playing screen effect ([`crate::effect::Effect`]) `ms` into its
+	/// play: the frame `ms` into every motion under way, however long ago
+	/// each started. Effects `ms` has run past finish (as their end would
+	/// have them); paused and finished ones keep their time; a screen effect
+	/// still waiting for its capture starts from 0.
+	///
+	/// Drivers pair it with a stopped timeline (the scenario's
+	/// `motion-at MS`) so a shot holds a motion mid-way; apps that end a
+	/// motion with a timer ([`crate::Ui::after`]) keep their mid-motion
+	/// state, because a stopped timeline fires no timers.
+	pub fn seek_animations(&mut self, ms: f64) {
+		let now = self.now;
+		for node in self.anim.running.clone() {
+			if let Some(n) = self.nodes.get_mut(node) {
+				for effect in n.anim.effects.iter_mut().filter(|e| e.running()) {
+					effect.seek(now, ms);
+				}
+			}
+			if refresh(&mut self.nodes, &mut self.anim, now, node, None).changed {
+				self.mark_animated(node);
+			}
+		}
+		self.seek_effect(ms);
+	}
+}
+
 /// Issues the next effect id.
 const fn next_id(counter: &mut u64) -> u64 {
 	*counter += 1;

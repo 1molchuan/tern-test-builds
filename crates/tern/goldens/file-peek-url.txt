@@ -1,0 +1,5 @@
+# Force click on a URL: the peek shows its page (headless: the page's card), Open ⏎ in the header.
+ready
+file open links.txt split
+file peek 4:50
+shot file-peek-url

@@ -6,7 +6,8 @@
 //! | ⇧⌘P, F1 | palette: commands |
 //! | ⇧⌘A | palette: tabs |
 //! | ⌘, | preferences |
-//! | ⌘F | find in the open diff, else search the graph |
+//! | ⌘F | find in the open diff (the whole file: its code view's find bar), else search the graph |
+//! | ⌘S | save the edited file |
 //! | ⌘T / ⌘W / ⌘1…9 | new tab / close tab / switch tab |
 //! | ⌘O / ⌘B | open repository / new branch |
 //! | ⇧⌘O / ⇧⌘N | clone / create a repository |
@@ -14,7 +15,7 @@
 //! | ⌘[ / ⌘] | back / forward through selections and opened diffs (outside text fields; also a two-finger swipe right / left) |
 //! | ⌃` | terminal |
 //! | ⌘Q | quit |
-//! | Esc | cancel a ref drag, else close the topmost transient: menu, commit peek, bell list, diff search, diff, graph search, preferences, selection |
+//! | Esc | cancel a ref drag, else close the topmost transient: menu, commit peek, bell list, diff search, editing (asks to save unsaved changes), diff, graph search, preferences, selection |
 //! | J / K, ↓ / ↑ | next / previous commit (outside text fields) |
 //! | Space | peek at the selected commit (also a force click on its row) / close the peek |
 //! | W | select the working tree |
@@ -29,7 +30,8 @@
 //!
 //! | keys | action |
 //! |---|---|
-//! | ⌥↓ / ⌥↑ | next / previous hunk, rolling into the adjacent file |
+//! | ⌥↓ / ⌥↑ | next / previous hunk (the whole file: change), rolling into the adjacent file; while editing, the editor moves lines instead (⌥F5 steps changes) |
+//! | E | edit the working-tree file in place (File mode, editable) |
 //! | ] / [ | next / previous changed file |
 //! | ⌘+ / ⌘- / ⌘0 | larger / smaller / default text (also a pinch) |
 //! | S / U | stage / unstage the picked lines, else the current hunk in hunk view, else the file |
@@ -38,6 +40,9 @@
 //! | W | wrap long lines |
 //! | B | whitespace: exact → ignore whitespace → ignore formatting |
 //! | V | one hunk at a time |
+//!
+//! While the file is edited, keys typed into it are the editor's
+//! (`stencil_editor::keys`): the single-letter keys and ⌘Z stand aside.
 
 use stencil_ui::{Event, EventKind, Key};
 
@@ -85,7 +90,7 @@ fn keydown(app: &mut Kraken, ev: &mut Event) {
 	};
 	let m = ev.mods;
 	let cmd = m.meta || m.ctrl;
-	let typing = app.ui.closest(ev.target, "input,textarea").is_some();
+	let typing = app.ui.closest(ev.target, "input,textarea").is_some() || super::editor::typing(app, ev.target);
 	if key == Key::Escape && refdrag::cancel(app) {
 		ev.prevent();
 		return;
@@ -116,6 +121,10 @@ fn keydown(app: &mut Kraken, ev: &mut Event) {
 		},
 		Key::Char('f') if cmd => {
 			find(app);
+			true
+		},
+		Key::Char('s') if cmd && !m.shift && super::editor::editing(app).is_some() => {
+			super::editor::save(app);
 			true
 		},
 		Key::Char('t') if cmd => {
@@ -243,6 +252,18 @@ fn diff_key(app: &mut Kraken, key: &Key) -> bool {
 		Key::Char('w') => super::diff::toggle_wrap(app),
 		Key::Char('b') => super::diff::cycle_whitespace(app),
 		Key::Char('v') => super::diff::toggle_hunk_view(app),
+		Key::Char('e') => {
+			let path = app
+				.session
+				.repo()
+				.and_then(|r| r.open.as_ref())
+				.filter(|o| o.home == Scope::Unstaged && !o.edit)
+				.map(|o| o.request.path.clone());
+			match path {
+				Some(path) if super::editor::can_edit(app, &path) => super::editor::start(app, &path),
+				_ => return false,
+			}
+		},
 		Key::Char('s' | 'u') => stage_key(app),
 		Key::Char('x') => discard_key(app),
 		Key::Delete | Key::Backspace => {
@@ -383,6 +404,10 @@ fn escape(app: &mut Kraken) -> bool {
 	let Some(repo) = app.session.repo() else {
 		return false;
 	};
+	if repo.open.as_ref().is_some_and(|o| o.edit) {
+		super::editor::done(app);
+		return true;
+	}
 	let (open, diff_search, search, sel) = (
 		repo.open.is_some(),
 		repo.open.as_ref().is_some_and(|o| o.search.is_some()),

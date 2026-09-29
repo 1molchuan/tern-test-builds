@@ -1,0 +1,6 @@
+# Studio overlays: omp's /model hub in the studio layout. The lg sheet with its scopes, groups and
+# preview pane on the wash glass; scopes, tags and footer buttons are pills.
+layout studio
+ready
+surface-play "goldens/fixtures/omp-picker-models.jsonl" until s:1#9
+shot layout-studio-models

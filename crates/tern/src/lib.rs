@@ -6,14 +6,36 @@
 //! shell: tabs and panes in the sidebar, the focused pane's directory and
 //! running command in the topbar, a ⌘K palette over every command, find in
 //! scrollback, shell-integration alerts (bells and long commands finishing
-//! out of sight) and keyboard control of splits, focus and zoom.
+//! out of sight), a native zsh prompt (the user's powerlevel10k config or a
+//! built-in style, drawn as a bar that never wraps on resize) and keyboard
+//! control of splits, focus and zoom.
 //!
+//! [`daemon`] keeps the programs running between windows; [`device`] is the
+//! key a client without `~/.ssh` (iOS) signs in to remote hosts with.
 //! [`layout`] is the split tree, [`session`] the tabs, panes and their
-//! programs, [`profile`] the baked-in setup (font, colours, glass,
-//! shell), [`settings`] what persists, [`view`] the document.
+//! programs, [`profile`] the baked-in setup (font, glass, shell),
+//! [`themes`] omp's themes that tint the terminal and the chrome,
+//! [`settings`] what persists, [`inbox`] what panes did out of
+//! sight (the needs-attention inbox), [`gitinfo`] the branch and changes of
+//! each visible pane's directory (read off the UI thread), [`view`] the
+//! document; `web` boots it in a browser tab (wasm32), its panes in the
+//! daemon `tern web serve` fronts.
 
+pub mod browse;
+pub mod daemon;
+pub mod filetree;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod device;
+pub mod files;
+pub mod gitinfo;
+pub mod inbox;
 pub mod layout;
+pub mod pathlink;
 pub mod profile;
+pub mod program;
 pub mod session;
 pub mod settings;
+pub mod themes;
 pub mod view;
+#[cfg(target_arch = "wasm32")]
+pub mod web;

@@ -1,0 +1,6 @@
+# A generated 1 000 000-line file scrolled to its middle, highlighted around the viewport.
+ready
+file fixture large split
+file goto 500000
+file wait
+shot file-large

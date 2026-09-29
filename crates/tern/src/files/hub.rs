@@ -1,0 +1,2432 @@
+//! The file hub: the one authority over the files open on a host.
+//!
+//! It runs inside the daemon of the host that owns the files (the local
+//! daemon, `tern remote serve`, the daemon behind `tern web serve`), or in
+//! process behind a direct-call link when a window has no daemon. Windows
+//! talk to it in [`wire`] messages; a daemon connection gets them as frames
+//! on its writer queue ([`Sink::Frames`], as `ListDir` batches go), an
+//! in-process window as values ([`Sink::Values`]).
+//!
+//! # Threads
+//!
+//! [`Hub`] is a handle on the hub thread, which owns every buffer and
+//! sequences their changes. Everything that touches the disk runs on a
+//! small pool of workers (opens, reads by range, stats, saves, reloads,
+//! journals), from O(1) snapshots of the ropes, and reports back to the hub
+//! thread; so neither the daemon's poll loop nor the hub thread ever waits
+//! on a disk, and typing in one file never waits on saving another.
+//!
+//! # Buffers
+//!
+//! A file's identity is its canonical path. Each open file has one
+//! authoritative rope and an OT [`Server`] that transforms every window's
+//! change over the changes sequenced since the version it was made
+//! against, applies it, and relays it to every window holding the file
+//! (its origin takes it as the acknowledgement). A log of the recent
+//! changes with their origins lets a window whose link dropped catch up
+//! ([`Request::Resume`]).
+//!
+//! Opening decodes on a worker (`stencil_textbuf::encoding`): binary
+//! content is refused as [`Error::Binary`] (it is read by range), text is
+//! streamed to the window that opened it in 1 MiB chunks as it decodes, so
+//! the view paints before a large file has loaded. A window opening a file
+//! the hub already holds gets the buffer as it is (with unsaved edits),
+//! streamed from a snapshot, then the changes made meanwhile.
+//!
+//! # The disk
+//!
+//! Saves encode the snapshot as they write it ([`disk::save`]: atomic
+//! replacement where it loses nothing, else in place). The hub remembers
+//! the disk state (stat and content hash) each buffer last matched, so its
+//! own writes are not mistaken for outside changes. Every open file is
+//! watched (`stencil_platform::watch::files`, 50 ms coalescing); an event
+//! stats the file, and only a changed stat reads and hashes it. A clean
+//! buffer then follows the disk *as an edit* ([`diff::line_changes`], origin
+//! [`DISK`]); a dirty one reports [`DiskChange::Modified`] once per disk
+//! state; a removed file [`DiskChange::Deleted`].
+//!
+//! # Git
+//!
+//! A loaded file in a git checkout gets its stored versions (index and
+//! `HEAD`, [`Reply::Git`]) read on a worker (`super::git`); the index,
+//! `HEAD`, the branch's ref and the packed refs are watched with the same
+//! watch, and any change re-reads them for every buffer of that
+//! repository. Windows attaching later get the last read. A window's
+//! [`Request::Stage`] applies one hunk to the index on a worker; the
+//! stager learns how it went with the fresh versions.
+//!
+//! # Hot exit
+//!
+//! A dirty buffer is journaled ([`journal`]) a second after its last edit;
+//! the journal goes when the buffer is saved, reverted or dropped. A hub
+//! starting over a journal directory takes every journal as a dirty,
+//! restored buffer (clean again if the disk already holds its text; in
+//! conflict if the disk changed since the journal's base). Buffers nobody
+//! shows linger: a clean one for [`LINGER`] (a window reconnecting picks it
+//! up), a dirty one until it is closed.
+//!
+//! # Notes
+//!
+//! A note is a Markdown file the user never names: its path is
+//! `note:<id>` ([`NOTE_PREFIX`]), which the hub keeps as
+//! `<notes dir>/<id>.md` ([`notes_dir`]: beside the journals, in the host's
+//! state directory) and creates on first open. Windows only ever see the
+//! `note:` path. The hub saves a note itself, [`AUTOSAVE`] after its last
+//! edit (and when its last window closes it, and before it stops), with
+//! no check against the disk and no journal (the save is as frequent and
+//! as atomic): a note is never dirty. [`Request::DeleteNote`] removes one;
+//! Save As turns one into an ordinary file (the note file goes). A note
+//! whose deletion never arrived (its window's link was down and the window
+//! went away) is found once per hub lifetime by [`Hub::reconcile_notes`]:
+//! the daemon hands it the notes its first structure names, and note files
+//! nothing names, that are not open and were not written in the last
+//! [`ORPHAN_AGE`], go.
+
+use std::{
+	collections::{HashMap, VecDeque},
+	io,
+	path::{Path, PathBuf},
+	sync::{
+		Arc,
+		atomic::{AtomicU64, Ordering},
+		mpsc::{self, Receiver, RecvTimeoutError, Sender},
+	},
+	thread::{self, JoinHandle},
+	time::{Duration, Instant},
+};
+
+use parking_lot::Mutex;
+use stencil_textbuf::{
+	Builder, ChangeSet, Rope,
+	encoding::{self, Decoder, Encoding, Meta as TextMeta},
+	ot::Server,
+};
+
+use super::{
+	diff,
+	disk::{self, Blocks},
+	journal,
+	wire::{
+		CHUNK, DISK, Disk, DiskChange, EntryKind, Error, GitBases, Meta, NOTE_PREFIX, Reply,
+		Request, SaveFailure, note_id,
+	},
+};
+use crate::daemon::wire::Enc;
+
+/// How long a clean buffer nobody shows is kept for a window reconnecting.
+pub const LINGER: Duration = Duration::from_secs(120);
+
+/// The largest file opened as text (larger ones are read by range).
+pub const MAX_TEXT: u64 = stencil_editor::limits::TEXT;
+
+/// The largest text file opened for editing: larger ones stream to the
+/// window read-only (plan §4.6, [`stencil_editor::limits::Tier::Paged`]).
+const MAX_EDITABLE: u64 = stencil_editor::limits::EDITABLE;
+
+/// How long after its last edit a dirty buffer is journaled.
+const JOURNAL_AFTER: Duration = Duration::from_secs(1);
+
+/// How long after its last edit a note is saved.
+pub const AUTOSAVE: Duration = Duration::from_secs(1);
+
+/// How long a note file nothing names must have been left alone before
+/// [`Hub::reconcile_notes`] deletes it (a note just created may not be in
+/// the structure yet).
+pub const ORPHAN_AGE: Duration = Duration::from_secs(600);
+
+/// How long [`Hub::flush`] waits for the hub at most.
+const FLUSH_WAIT: Duration = Duration::from_secs(3);
+
+/// How the watcher coalesces a file's events.
+const WATCH_LATENCY: Duration = Duration::from_millis(50);
+
+/// Changes kept per buffer for transforming late edits and resuming
+/// windows.
+const KEEP: usize = 4096;
+
+/// Worker threads for disk work.
+const WORKERS: usize = 4;
+
+/// The first connection id [`Hub::attach`] hands out (daemon connections
+/// count up from 1).
+const IN_PROCESS: u64 = 1 << 62;
+
+/// How a hub reaches one window.
+#[derive(Clone)]
+pub enum Sink {
+	/// A daemon connection's writer queue: replies go as frames.
+	Frames(Sender<Arc<[u8]>>),
+	/// An in-process window: replies go as values.
+	Values(Arc<dyn Fn(Reply) + Send + Sync>),
+}
+
+impl Sink {
+	/// Sends `reply`.
+	fn send(&self, reply: Reply) {
+		match self {
+			Self::Frames(tx) => {
+				let _ = tx.send(frame(&reply));
+			},
+			Self::Values(put) => put(reply),
+		}
+	}
+}
+
+impl std::fmt::Debug for Sink {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(match self {
+			Self::Frames(_) => "Sink::Frames",
+			Self::Values(_) => "Sink::Values",
+		})
+	}
+}
+
+/// `reply` as a daemon frame payload.
+fn frame(reply: &Reply) -> Arc<[u8]> {
+	let mut e = Enc::default();
+	reply.encode(&mut e);
+	Arc::from(e.0)
+}
+
+/// Sends `reply` to every sink, encoding it once for all frame sinks.
+fn broadcast<'a>(sinks: impl IntoIterator<Item = &'a Sink>, reply: &Reply) {
+	let mut encoded: Option<Arc<[u8]>> = None;
+	for sink in sinks {
+		match sink {
+			Sink::Frames(tx) => {
+				let frame = encoded.get_or_insert_with(|| frame(reply));
+				let _ = tx.send(Arc::clone(frame));
+			},
+			Sink::Values(put) => put(reply.clone()),
+		}
+	}
+}
+
+/// What a connection may do with files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+	/// Read and write, as its user could in a shell on the host.
+	Edit,
+	/// Only read: edits and saves are [`Reply::Refused`].
+	View,
+}
+
+/// `path` on this machine: `~` and `~/…` under the user's home, relative
+/// paths from it too.
+pub(crate) fn expand_home(path: &str) -> PathBuf {
+	let home = crate::session::home_dir();
+	match path.strip_prefix('~') {
+		Some("") => home,
+		Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+		_ => home.join(path),
+	}
+}
+
+/// Where a hub journaling into `journals` keeps its notes: beside them,
+/// `buffers` → `notes` (the daemon's state directory), `window-buffers` →
+/// `window-notes` (a window without a daemon), else `<journals>-notes`.
+/// A hub without journals keeps its notes in a temporary directory of its
+/// own, removed when it stops.
+pub fn notes_dir(journals: &Path) -> PathBuf {
+	let name = journals
+		.file_name()
+		.map(|n| n.to_string_lossy().into_owned())
+		.unwrap_or_default();
+	let notes = if name.contains("buffers") {
+		name.replacen("buffers", "notes", 1)
+	} else {
+		format!("{name}-notes")
+	};
+	journals.with_file_name(notes)
+}
+
+/// Where a hub keeps its notes.
+struct Notes {
+	/// The directory.
+	dir:       PathBuf,
+	/// It is the hub's own temporary directory (removed when it stops).
+	temporary: bool,
+}
+
+impl Notes {
+	/// The notes of a hub journaling into `journals` ([`notes_dir`]).
+	fn new(journals: Option<&Path>) -> Self {
+		/// Tells temporary directories of one process apart.
+		static NEXT: AtomicU64 = AtomicU64::new(0);
+		match journals {
+			Some(journals) => Self { dir: notes_dir(journals), temporary: false },
+			None => {
+				let n = NEXT.fetch_add(1, Ordering::Relaxed);
+				let name = format!("tern-notes-{}-{n}", std::process::id());
+				Self { dir: std::env::temp_dir().join(name), temporary: true }
+			},
+		}
+	}
+
+	/// The file of note `id`.
+	fn file(&self, id: &str) -> PathBuf {
+		self.dir.join(format!("{id}.md"))
+	}
+}
+
+/// Removes the note files (`<id>.md`) in `dir` whose id is not in `keep`
+/// and that were not written for `age`.
+fn remove_orphans(dir: &Path, keep: &[String], age: Duration) {
+	let Ok(entries) = std::fs::read_dir(dir) else {
+		return;
+	};
+	let now = std::time::SystemTime::now();
+	for entry in entries.filter_map(Result::ok) {
+		let path = entry.path();
+		let Some(id) = path
+			.file_name()
+			.and_then(|n| n.to_str())
+			.and_then(|n| n.strip_suffix(".md"))
+		else {
+			continue;
+		};
+		if keep.iter().any(|k| k == id) {
+			continue;
+		}
+		let old = entry
+			.metadata()
+			.and_then(|m| m.modified())
+			.is_ok_and(|at| now.duration_since(at).is_ok_and(|d| d >= age));
+		if old {
+			let _ = std::fs::remove_file(&path);
+		}
+	}
+}
+
+/// The ids of every note path (`"note:<id>"`, quoted) in `text`: the
+/// notes a published structure names.
+pub fn note_ids_in(text: &str) -> Vec<String> {
+	let quoted = format!("\"{NOTE_PREFIX}");
+	let mut ids = Vec::new();
+	let mut rest = text;
+	while let Some(at) = rest.find(&quoted) {
+		rest = &rest[at + 1..];
+		let end = rest.find('"').unwrap_or(rest.len());
+		if let Some(id) = note_id(&rest[..end]) {
+			ids.push(id.to_owned());
+		}
+		rest = &rest[end..];
+	}
+	ids
+}
+
+/// Creates note file `path` (and its private directory) when missing.
+fn create_note(path: &Path) -> io::Result<()> {
+	if let Some(dir) = path.parent() {
+		let mut builder = std::fs::DirBuilder::new();
+		builder.recursive(true);
+		#[cfg(unix)]
+		std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+		builder.create(dir)?;
+	}
+	match std::fs::OpenOptions::new()
+		.write(true)
+		.create_new(true)
+		.open(path)
+	{
+		Ok(_) => Ok(()),
+		Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+		Err(e) => Err(e),
+	}
+}
+
+/// A handle on a running hub; dropping it stops the hub (journaling every
+/// dirty buffer first).
+pub struct Hub {
+	/// The hub thread's inbox.
+	tx:        Sender<Msg>,
+	/// The hub thread.
+	thread:    Option<JoinHandle<()>>,
+	/// The next in-process connection id ([`Hub::attach`]).
+	next_conn: AtomicU64,
+}
+
+impl std::fmt::Debug for Hub {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Hub").finish_non_exhaustive()
+	}
+}
+
+impl Hub {
+	/// Starts a hub journaling into `journals` (`None`: no hot exit) and
+	/// restoring the journals found there; its notes live in
+	/// [`notes_dir`]`(journals)`.
+	///
+	/// # Errors
+	/// When its threads cannot start.
+	pub fn start(journals: Option<PathBuf>) -> io::Result<Self> {
+		let (tx, rx) = mpsc::channel();
+		let pool = Pool::start(WORKERS)?;
+		let watch = watcher(&tx);
+		let back = tx.clone();
+		let notes = Notes::new(journals.as_deref());
+		let thread = thread::Builder::new()
+			.name("tern-files-hub".into())
+			.spawn(move || {
+				let mut state = State::new(back, pool, watch, journals, notes);
+				state.restore();
+				state.run(&rx);
+			})?;
+		Ok(Self { tx, thread: Some(thread), next_conn: AtomicU64::new(IN_PROCESS) })
+	}
+
+	/// Writes what is not on disk yet (notes saved, other unsaved buffers
+	/// journaled) and returns once written, or after a few seconds: a
+	/// process quitting calls it so the last second of typing survives.
+	pub fn flush(&self) {
+		let (done, wait) = mpsc::channel();
+		if self.tx.send(Msg::Flush(done)).is_ok() {
+			let _ = wait.recv_timeout(FLUSH_WAIT);
+		}
+	}
+
+	/// Deletes the note files no block names any more, once per hub
+	/// lifetime (later calls do nothing): every note not in `keep` (their
+	/// ids), not open and not written for [`ORPHAN_AGE`].
+	pub fn reconcile_notes(&self, keep: Vec<String>) {
+		let _ = self.tx.send(Msg::Reconcile(keep));
+	}
+
+	/// An in-process window joins with `access`, its replies going to
+	/// `sink`: its connection id (apart from any daemon connection's).
+	pub fn attach(&self, access: Access, sink: Sink) -> u64 {
+		let conn = self.next_conn.fetch_add(1, Ordering::Relaxed);
+		self.join(conn, access, sink);
+		conn
+	}
+
+	/// Connection `conn` joins with `access`; replies to it go to `sink`.
+	pub fn join(&self, conn: u64, access: Access, sink: Sink) {
+		let _ = self.tx.send(Msg::Join(conn, access, sink));
+	}
+
+	/// Connection `conn` is gone: the buffers it showed stay for it to
+	/// resume (a clean one for [`LINGER`]).
+	pub fn leave(&self, conn: u64) {
+		let _ = self.tx.send(Msg::Leave(conn));
+	}
+
+	/// Connection `conn` asks `request`.
+	pub fn request(&self, conn: u64, request: Request) {
+		let _ = self.tx.send(Msg::Request(conn, request));
+	}
+}
+
+impl Drop for Hub {
+	fn drop(&mut self) {
+		let _ = self.tx.send(Msg::Stop);
+		if let Some(thread) = self.thread.take() {
+			let _ = thread.join();
+		}
+	}
+}
+
+/// The per-file watch, reporting to the hub thread (`None` where the
+/// platform has no watching, or it could not start: buffers then follow
+/// the disk only when saved or reverted).
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn watcher(tx: &Sender<Msg>) -> Option<stencil_platform::watch::FileWatch> {
+	use stencil_platform::watch::{self, Event};
+	let tx = tx.clone();
+	let sink: watch::Sink = Box::new(move |events: Vec<Event>| {
+		let paths = events
+			.into_iter()
+			.filter_map(|event| match event {
+				Event::File(path) | Event::Removed(path) | Event::Rescan(path) => Some(path),
+				Event::Dir(_) => None,
+			})
+			.collect();
+		let _ = tx.send(Msg::Watch(paths));
+	});
+	watch::files(WATCH_LATENCY, sink).ok()
+}
+
+/// No per-file watching on this platform (iOS hosts no daemon).
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+const fn watcher(_: &Sender<Msg>) -> Option<NoWatch> {
+	None
+}
+
+/// Stands in for the watch where there is none.
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+struct NoWatch;
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+impl NoWatch {
+	/// Nothing to watch with.
+	const fn add(&self, _: &Path) {}
+
+	/// Nothing to stop.
+	const fn remove(&self, _: &Path) {}
+}
+
+/// The watch type of this platform.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+type Watch = stencil_platform::watch::FileWatch;
+/// The watch type of this platform.
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+type Watch = NoWatch;
+
+/// A job for a worker.
+type Job = Box<dyn FnOnce() + Send>;
+
+/// The disk workers.
+struct Pool {
+	/// Their queue.
+	tx:      Option<Sender<Job>>,
+	/// The threads.
+	threads: Vec<JoinHandle<()>>,
+}
+
+impl Pool {
+	/// Starts `n` workers.
+	fn start(n: usize) -> io::Result<Self> {
+		let (tx, rx) = mpsc::channel::<Job>();
+		let rx = Arc::new(Mutex::new(rx));
+		let threads = (0..n)
+			.map(|_| {
+				let rx = Arc::clone(&rx);
+				thread::Builder::new()
+					.name("tern-files-disk".into())
+					.spawn(move || {
+						loop {
+							let job = rx.lock().recv();
+							match job {
+								Ok(job) => job(),
+								Err(_) => return,
+							}
+						}
+					})
+			})
+			.collect::<io::Result<_>>()?;
+		Ok(Self { tx: Some(tx), threads })
+	}
+
+	/// Runs `job` on a worker.
+	fn run(&self, job: impl FnOnce() + Send + 'static) {
+		if let Some(tx) = &self.tx {
+			let _ = tx.send(Box::new(job));
+		}
+	}
+
+	/// Finishes the queued jobs and stops the workers.
+	fn finish(&mut self) {
+		self.tx = None;
+		for thread in self.threads.drain(..) {
+			let _ = thread.join();
+		}
+	}
+}
+
+/// What the hub thread hears.
+enum Msg {
+	/// A connection joined.
+	Join(u64, Access, Sink),
+	/// A connection left.
+	Leave(u64),
+	/// A connection's request.
+	Request(u64, Request),
+	/// An open's path was resolved.
+	Resolved {
+		/// The connection.
+		conn:   u64,
+		/// Its request id.
+		id:     u64,
+		/// The canonical path, and whether the file exists.
+		result: Result<(PathBuf, bool), Error>,
+		/// The note it is (its id), for a `note:` path.
+		note:   Option<String>,
+	},
+	/// Write what is not on disk yet, then say so.
+	Flush(Sender<()>),
+	/// Delete orphaned notes: every one but these ids.
+	Reconcile(Vec<String>),
+	/// A file finished loading (or failed to).
+	Loaded {
+		/// The buffer.
+		handle: u64,
+		/// What was read.
+		result: Result<Loaded, Error>,
+	},
+	/// A window has the snapshot of `handle` at `version`.
+	Attached {
+		/// The buffer.
+		handle:  u64,
+		/// The connection.
+		conn:    u64,
+		/// Its replica.
+		replica: u64,
+		/// The snapshot's version.
+		version: u64,
+	},
+	/// A save finished.
+	Saved {
+		/// The buffer.
+		handle:  u64,
+		/// The version written.
+		version: u64,
+		/// The connection that saved.
+		conn:    u64,
+		/// Save As: the new path.
+		to:      Option<PathBuf>,
+		/// What happened.
+		result:  Result<disk::Written, SaveFailure>,
+	},
+	/// Watched files changed.
+	Watch(Vec<PathBuf>),
+	/// A file's stored versions were read (after a stage by `staged`'s
+	/// connection, with how it went).
+	Git {
+		/// The buffer.
+		handle: u64,
+		/// What was read.
+		read:   super::git::Read,
+		/// The connection that staged, and the outcome.
+		staged: Option<(u64, Result<(), String>)>,
+	},
+	/// A buffer was compared with its file.
+	Checked {
+		/// The buffer.
+		handle:  u64,
+		/// The version compared.
+		version: u64,
+		/// What was found.
+		check:   Check,
+	},
+	/// A journal was written (or failed to be).
+	Journaled {
+		/// The buffer.
+		handle:  u64,
+		/// The path it was written for.
+		path:    PathBuf,
+		/// The version written; `None` when writing failed.
+		version: Option<u64>,
+	},
+	/// Stop (journal what is dirty).
+	Stop,
+}
+
+/// A loaded file.
+struct Loaded {
+	/// Its text.
+	rope:      Rope,
+	/// How it decoded.
+	text:      TextMeta,
+	/// With replacements.
+	lossy:     bool,
+	/// The file as read.
+	disk:      Disk,
+	/// This user may not write it.
+	read_only: bool,
+	/// The last chunk, for the opener (sent by the hub thread so it
+	/// precedes any change to the buffer).
+	last:      Option<Reply>,
+}
+
+/// What comparing a buffer with its file found.
+enum Check {
+	/// Nothing changed.
+	Unchanged,
+	/// Touched: same content, new stat.
+	Touched(Disk),
+	/// The disk holds the buffer's text (a restored journal already saved).
+	Holds(Disk),
+	/// The file is gone.
+	Deleted,
+	/// Different content (the buffer is dirty, or a reload was not asked).
+	Modified(Disk),
+	/// The content to follow: the change from the compared version, the
+	/// file and how it decoded.
+	Reload {
+		/// From the compared version to the file's content.
+		changes: ChangeSet,
+		/// The file.
+		disk:    Disk,
+		/// How it decoded.
+		text:    TextMeta,
+		/// With replacements.
+		lossy:   bool,
+	},
+	/// The file could not be read.
+	Failed(Error),
+}
+
+/// A change of a buffer's file on disk its windows were told of and that
+/// is not resolved yet (told again to windows that open it later).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outside {
+	/// Its content changed under a dirty buffer.
+	Modified(Disk),
+	/// It was removed.
+	Deleted,
+}
+
+impl Outside {
+	/// The reply telling it, at buffer version `version`.
+	const fn reply(self, handle: u64, version: u64) -> Reply {
+		match self {
+			Self::Modified(disk) => {
+				Reply::Changed { handle, version, disk: Some(disk), kind: DiskChange::Modified }
+			},
+			Self::Deleted => Reply::Changed { handle, version, disk: None, kind: DiskChange::Deleted },
+		}
+	}
+}
+
+/// A window's copy of a buffer.
+struct Replica {
+	/// Its id: the origin of its changes.
+	id:   u64,
+	/// The connection showing it (`None` while it is away).
+	conn: Option<u64>,
+	/// The last sequence number applied.
+	seq:  u64,
+}
+
+/// A logged change.
+struct Logged {
+	/// The version it made.
+	version: u64,
+	/// Its origin.
+	origin:  u64,
+	/// The origin's sequence number.
+	seq:     u64,
+	/// The change.
+	changes: ChangeSet,
+}
+
+/// A window waiting for a buffer that is loading.
+struct Waiter {
+	/// The connection.
+	conn:    u64,
+	/// Its request id.
+	id:      u64,
+	/// Its replica.
+	replica: u64,
+	/// The load streams to it (the others get a snapshot once it is done).
+	opener:  bool,
+}
+
+/// A save to run after the one running.
+struct SaveRequest {
+	/// The connection saving ([`AUTO`]: the hub itself, saving a note).
+	conn:        u64,
+	/// Save As.
+	to:          Option<String>,
+	/// Overwrite this disk content.
+	over:        Option<u64>,
+	/// Create missing parent directories.
+	create_dirs: bool,
+}
+
+/// The connection a note's own saves run as (failures go to every window
+/// showing it).
+const AUTO: u64 = 0;
+
+impl SaveRequest {
+	/// A note's own save.
+	const fn auto() -> Self {
+		Self { conn: AUTO, to: None, over: None, create_dirs: true }
+	}
+}
+
+/// One open file.
+struct Entry {
+	/// Its canonical path.
+	path:       PathBuf,
+	/// It is a note: its id (windows know it as `note:<id>`).
+	note:       Option<String>,
+	/// When a note's own save is due.
+	save_at:    Option<Instant>,
+	/// Its last window closed it: it goes once its save is written.
+	closing:    bool,
+	/// A note deleted while loading or saving: it goes (with its file)
+	/// once that is done.
+	delete:     bool,
+	/// Still loading (the windows waiting, besides the one it streams to).
+	loading:    Option<Vec<Waiter>>,
+	/// The text.
+	rope:       Rope,
+	/// Sequences changes.
+	server:     Server,
+	/// The recent changes.
+	log:        VecDeque<Logged>,
+	/// How the file decodes.
+	text:       TextMeta,
+	/// It decoded with replacements.
+	lossy:      bool,
+	/// The disk the buffer last matched (`None`: a new file).
+	disk:       Option<Disk>,
+	/// The version that matched it (`None`: dirty since opened).
+	clean:      Option<u64>,
+	/// Its text came from a journal.
+	restored:   bool,
+	/// This user may not write the file.
+	read_only:  bool,
+	/// The disk change last reported and not resolved.
+	seen:       Option<Outside>,
+	/// The windows' copies.
+	replicas:   Vec<Replica>,
+	/// A save runs.
+	saving:     bool,
+	/// A save to run after it.
+	save_next:  Option<SaveRequest>,
+	/// A comparison with the disk runs.
+	checking:   bool,
+	/// The disk changed again meanwhile.
+	recheck:    bool,
+	/// When the journal is due.
+	journal_at: Option<Instant>,
+	/// A journal is being written.
+	journaling: bool,
+	/// The version the journal on disk holds.
+	journaled:  Option<u64>,
+	/// Since when nobody shows it.
+	idle_since: Option<Instant>,
+	/// Its stored versions as last read (`None`: in no repository, or not
+	/// read yet).
+	git:        Option<GitBases>,
+	/// They were read once (windows are told the first read, whatever it
+	/// found, so they know when it is done).
+	git_known:  bool,
+	/// The repository files watched for it ([`super::git::Read::files`]).
+	git_files:  Vec<PathBuf>,
+	/// A read of its stored versions runs.
+	git_busy:   bool,
+	/// Another read is due when it lands.
+	git_again:  bool,
+}
+
+impl Entry {
+	/// A buffer of `rope`.
+	const fn new(path: PathBuf, rope: Rope, text: TextMeta) -> Self {
+		let server = Server::new(rope.len());
+		Self {
+			path,
+			note: None,
+			save_at: None,
+			closing: false,
+			delete: false,
+			loading: None,
+			rope,
+			server,
+			log: VecDeque::new(),
+			text,
+			lossy: false,
+			disk: None,
+			clean: Some(0),
+			restored: false,
+			read_only: false,
+			seen: None,
+			replicas: Vec::new(),
+			saving: false,
+			save_next: None,
+			checking: false,
+			recheck: false,
+			journal_at: None,
+			journaling: false,
+			journaled: None,
+			idle_since: None,
+			git: None,
+			git_known: false,
+			git_files: Vec::new(),
+			git_busy: false,
+			git_again: false,
+		}
+	}
+
+	/// The current version.
+	const fn version(&self) -> u64 {
+		self.server.version()
+	}
+
+	/// The buffer matches the disk.
+	fn is_clean(&self) -> bool {
+		self.clean == Some(self.version())
+	}
+
+	/// The oldest version the log reaches back to.
+	fn log_base(&self) -> u64 {
+		self
+			.log
+			.front()
+			.map_or_else(|| self.version(), |l| l.version - 1)
+	}
+
+	/// Its path as windows know it: `note:<id>` for a note, else the
+	/// canonical path.
+	fn public(&self) -> String {
+		match &self.note {
+			Some(id) => format!("{NOTE_PREFIX}{id}"),
+			None => self.path.to_string_lossy().into_owned(),
+		}
+	}
+
+	/// What a window with `access` is told about it.
+	fn meta(&self, access: Access) -> Meta {
+		Meta {
+			path:      self.public(),
+			text:      self.text,
+			lossy:     self.lossy,
+			read_only: self.read_only || access == Access::View,
+			clean:     self.is_clean(),
+			restored:  self.restored,
+			disk:      self.disk,
+		}
+	}
+
+	/// The replica connection `conn` shows.
+	fn replica_of(&mut self, conn: u64) -> Option<&mut Replica> {
+		self.replicas.iter_mut().find(|r| r.conn == Some(conn))
+	}
+
+	/// Whether a window shows it.
+	fn shown(&self) -> bool {
+		self.replicas.iter().any(|r| r.conn.is_some())
+	}
+
+	/// Applies `changes` (sequenced as `version`) from `origin`, logs it.
+	fn apply(&mut self, version: u64, origin: u64, seq: u64, changes: ChangeSet) {
+		changes.apply(&mut self.rope);
+		self.log.push_back(Logged { version, origin, seq, changes });
+		if self.log.len() > KEEP {
+			self.log.pop_front();
+			let base = self.log_base();
+			self.server.trim(base);
+		}
+	}
+}
+
+/// A connection.
+struct Conn {
+	/// What it may do.
+	access: Access,
+	/// Where its replies go.
+	sink:   Sink,
+}
+
+/// The hub thread's state.
+struct State {
+	/// Its own inbox, for workers to report to.
+	tx:           Sender<Msg>,
+	/// The workers.
+	pool:         Pool,
+	/// The file watch.
+	watch:        Option<Watch>,
+	/// Where journals go.
+	journals:     Option<PathBuf>,
+	/// Where notes live.
+	notes:        Notes,
+	/// Connections by id.
+	conns:        HashMap<u64, Conn>,
+	/// Buffers by handle.
+	files:        HashMap<u64, Entry>,
+	/// Handles by canonical path.
+	paths:        HashMap<PathBuf, u64>,
+	/// The next handle.
+	next_handle:  u64,
+	/// The next replica id.
+	next_replica: u64,
+	/// Orphaned notes were looked for.
+	reconciled:   bool,
+	/// Repository files watched for buffers' stored versions, and how many
+	/// buffers watch each.
+	git_watch:    HashMap<PathBuf, usize>,
+}
+
+impl State {
+	/// A hub with no buffers.
+	fn new(
+		tx: Sender<Msg>,
+		pool: Pool,
+		watch: Option<Watch>,
+		journals: Option<PathBuf>,
+		notes: Notes,
+	) -> Self {
+		Self {
+			tx,
+			pool,
+			watch,
+			journals,
+			notes,
+			conns: HashMap::new(),
+			files: HashMap::new(),
+			paths: HashMap::new(),
+			next_handle: 1,
+			next_replica: 1,
+			reconciled: false,
+			git_watch: HashMap::new(),
+		}
+	}
+
+	/// Takes every journal as a dirty buffer, then compares each with its
+	/// file.
+	fn restore(&mut self) {
+		let Some(dir) = &self.journals else {
+			return;
+		};
+		for journal::Journal { meta, rope } in journal::load(dir) {
+			let path = PathBuf::from(&meta.path);
+			if self.paths.contains_key(&path) {
+				continue;
+			}
+			let handle = self.next_handle;
+			self.next_handle += 1;
+			let mut entry = Entry::new(path.clone(), rope, meta.text);
+			entry.lossy = meta.lossy;
+			entry.disk = meta.disk;
+			entry.clean = None;
+			entry.restored = true;
+			entry.journaled = Some(0);
+			entry.idle_since = Some(Instant::now());
+			if let Some(watch) = &self.watch {
+				watch.add(&path);
+			}
+			self.paths.insert(path, handle);
+			self.files.insert(handle, entry);
+			self.check(handle, CheckKind::Restore);
+		}
+	}
+
+	/// The loop: messages, then due journals and lingering buffers.
+	fn run(&mut self, rx: &Receiver<Msg>) {
+		loop {
+			let timeout = self
+				.next_deadline()
+				.map_or(Duration::from_secs(3600), |at| at.saturating_duration_since(Instant::now()));
+			match rx.recv_timeout(timeout) {
+				Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+				Ok(msg) => self.handle(msg),
+				Err(RecvTimeoutError::Timeout) => {},
+			}
+			self.timers();
+		}
+		self.stop(rx);
+	}
+
+	/// When a journal or a note's save is due, or a lingering buffer
+	/// expires.
+	fn next_deadline(&self) -> Option<Instant> {
+		self
+			.files
+			.values()
+			.flat_map(|e| {
+				let linger = e.idle_since.filter(|_| e.is_clean()).map(|at| at + LINGER);
+				[e.journal_at.filter(|_| !e.journaling), e.save_at.filter(|_| !e.saving), linger]
+			})
+			.flatten()
+			.min()
+	}
+
+	/// Writes due journals and notes, and drops expired buffers.
+	fn timers(&mut self) {
+		let now = Instant::now();
+		let due: Vec<u64> = self
+			.files
+			.iter()
+			.filter(|(_, e)| !e.journaling && e.journal_at.is_some_and(|at| at <= now))
+			.map(|(&h, _)| h)
+			.collect();
+		for handle in due {
+			self.write_journal(handle);
+		}
+		let notes: Vec<u64> = self
+			.files
+			.iter()
+			.filter(|(_, e)| !e.saving && e.save_at.is_some_and(|at| at <= now))
+			.map(|(&h, _)| h)
+			.collect();
+		for handle in notes {
+			self.start_save(handle, SaveRequest::auto());
+		}
+		let expired: Vec<u64> = self
+			.files
+			.iter()
+			.filter(|(_, e)| {
+				e.loading.is_none()
+					&& !e.saving
+					&& !e.journaling
+					&& e.is_clean()
+					&& e.idle_since.is_some_and(|at| at + LINGER <= now)
+			})
+			.map(|(&h, _)| h)
+			.collect();
+		for handle in expired {
+			self.drop_entry(handle);
+		}
+	}
+
+	/// Applies one message.
+	fn handle(&mut self, msg: Msg) {
+		match msg {
+			Msg::Join(conn, access, sink) => {
+				self.conns.insert(conn, Conn { access, sink });
+			},
+			Msg::Leave(conn) => self.leave(conn),
+			Msg::Request(conn, request) => self.request(conn, request),
+			Msg::Resolved { conn, id, result, note } => self.resolved(conn, id, result, note),
+			Msg::Reconcile(keep) => self.reconcile(keep),
+			Msg::Flush(done) => {
+				self.flush();
+				let _ = done.send(());
+			},
+			Msg::Loaded { handle, result } => self.loaded(handle, result),
+			Msg::Attached { handle, conn, replica, version } => {
+				self.attached(handle, conn, replica, version);
+			},
+			Msg::Saved { handle, version, conn, to, result } => {
+				self.saved(handle, version, conn, to, result);
+			},
+			Msg::Watch(paths) => {
+				let mut git = false;
+				for path in &paths {
+					if let Some(&handle) = self.paths.get(path) {
+						self.changed_on_disk(handle);
+					}
+					git |= self.git_watch.contains_key(path);
+				}
+				if git {
+					let stale: Vec<u64> = self
+						.files
+						.iter()
+						.filter(|(_, e)| e.git_files.iter().any(|f| paths.contains(f)))
+						.map(|(&h, _)| h)
+						.collect();
+					for handle in stale {
+						self.read_git(handle);
+					}
+				}
+			},
+			Msg::Git { handle, read, staged } => self.git_read(handle, read, staged),
+			Msg::Checked { handle, version, check } => self.checked(handle, version, check),
+			Msg::Journaled { handle, path, version } => self.journaled(handle, &path, version),
+			Msg::Stop => {},
+		}
+	}
+
+	/// Connection `conn` left: its replicas wait for it.
+	fn leave(&mut self, conn: u64) {
+		self.conns.remove(&conn);
+		let now = Instant::now();
+		for entry in self.files.values_mut() {
+			for replica in &mut entry.replicas {
+				if replica.conn == Some(conn) {
+					replica.conn = None;
+				}
+			}
+			if let Some(waiters) = &mut entry.loading {
+				waiters.retain(|w| w.conn != conn);
+			}
+			if !entry.shown() && entry.idle_since.is_none() {
+				entry.idle_since = Some(now);
+			}
+		}
+	}
+
+	/// Sends `reply` to connection `conn`.
+	fn send(&self, conn: u64, reply: Reply) {
+		if let Some(c) = self.conns.get(&conn) {
+			c.sink.send(reply);
+		}
+	}
+
+	/// Sends `reply` to every window showing `handle`.
+	fn broadcast(&self, handle: u64, reply: &Reply) {
+		let Some(entry) = self.files.get(&handle) else {
+			return;
+		};
+		let sinks = entry
+			.replicas
+			.iter()
+			.filter_map(|r| r.conn)
+			.filter_map(|conn| self.conns.get(&conn))
+			.map(|c| &c.sink);
+		broadcast(sinks, reply);
+	}
+
+	/// Sends every window showing `handle` its metadata again.
+	fn broadcast_meta(&self, handle: u64) {
+		let Some(entry) = self.files.get(&handle) else {
+			return;
+		};
+		for replica in &entry.replicas {
+			let Some(conn) = replica
+				.conn
+				.and_then(|c| self.conns.get(&c).map(|x| (c, x)))
+			else {
+				continue;
+			};
+			conn.1.sink.send(Reply::Meta {
+				id: 0,
+				handle,
+				replica: replica.id,
+				meta: entry.meta(conn.1.access),
+				version: entry.version(),
+				size: entry.rope.len() as u64,
+			});
+		}
+	}
+
+	/// Whether `conn` may change files; tells it no when not.
+	fn may_edit(&self, conn: u64, handle: u64) -> bool {
+		let Some(c) = self.conns.get(&conn) else {
+			return false;
+		};
+		if c.access == Access::Edit {
+			return true;
+		}
+		c.sink.send(Reply::Refused {
+			handle,
+			reason: String::from("this host lets you only view files"),
+		});
+		false
+	}
+
+	/// Applies connection `conn`'s request.
+	fn request(&mut self, conn: u64, request: Request) {
+		let Some(sink) = self.conns.get(&conn).map(|c| c.sink.clone()) else {
+			return;
+		};
+		match request {
+			Request::Open { id, path, create } => self.open(conn, id, &path, create),
+			Request::Resume { id, path, handle, replica, version } => {
+				self.resume(conn, id, &path, handle, replica, version);
+			},
+			Request::Bytes { id, path, offset, len } => {
+				self.pool.run(move || {
+					let path = expand_home(&path);
+					let result =
+						disk::read_range(&path, offset, len, CHUNK, |offset, bytes, size, last| {
+							sink.send(Reply::Bytes { id, offset, bytes, size, last });
+							true
+						});
+					if let Err(error) = result {
+						sink.send(Reply::Failed { id, error: error.into() });
+					}
+				});
+			},
+			Request::Stat { id, path } => {
+				self.pool.run(move || {
+					let full = expand_home(&path);
+					let (path, stat) = match std::fs::canonicalize(&full) {
+						Ok(canonical) => {
+							let stat = disk::stat(&canonical)
+								.map(|s| s.wire())
+								.map_err(Error::from);
+							(canonical.to_string_lossy().into_owned(), stat)
+						},
+						Err(error) => (full.to_string_lossy().into_owned(), Err(error.into())),
+					};
+					sink.send(Reply::Stat { id, path, stat });
+				});
+			},
+			Request::Edit { handle, base, seq, changes } => {
+				self.edit(conn, handle, base, seq, changes);
+			},
+			Request::Save { handle, version: _, to, over, create_dirs } => {
+				if !self.may_edit(conn, handle) {
+					return;
+				}
+				let Some(entry) = self.files.get_mut(&handle) else {
+					return;
+				};
+				let save = SaveRequest { conn, to, over, create_dirs };
+				if entry.saving || entry.loading.is_some() {
+					entry.save_next = Some(save);
+				} else {
+					self.start_save(handle, save);
+				}
+			},
+			Request::Revert { handle } => {
+				if self.may_edit(conn, handle) {
+					self.check(handle, CheckKind::Revert(None));
+				}
+			},
+			Request::Reopen { handle, encoding } => {
+				if !self.may_edit(conn, handle) {
+					return;
+				}
+				match Encoding::for_label(encoding.as_bytes()) {
+					Some(encoding) => self.check(handle, CheckKind::Revert(Some(encoding))),
+					None => sink.send(Reply::Refused {
+						handle,
+						reason: format!("unknown encoding {encoding:?}"),
+					}),
+				}
+			},
+			Request::Close { handle } => self.close(conn, handle),
+			Request::Stage { handle, hunk } => {
+				if !self.may_edit(conn, handle) {
+					return;
+				}
+				let Some(entry) = self.files.get_mut(&handle) else {
+					return;
+				};
+				entry.git_busy = true;
+				let (path, text, tx) = (entry.path.clone(), entry.text, self.tx.clone());
+				self.pool.run(move || {
+					let staged = super::git::stage(&path, &hunk);
+					let read = super::git::read(&path, text);
+					let _ = tx.send(Msg::Git { handle, read, staged: Some((conn, staged)) });
+				});
+			},
+			Request::DeleteNote { path } => {
+				// A viewer may not delete what it cannot change.
+				if self
+					.conns
+					.get(&conn)
+					.is_some_and(|c| c.access == Access::Edit)
+				{
+					self.delete_note(&path);
+				}
+			},
+		}
+	}
+
+	/// Resolves `path` on a worker (a note's file is created on its first
+	/// open), then opens it for `conn`.
+	fn open(&self, conn: u64, id: u64, path: &str, create: bool) {
+		let tx = self.tx.clone();
+		if path.starts_with(NOTE_PREFIX) {
+			let Some(note) = note_id(path).map(str::to_owned) else {
+				let error = Error::Io(format!("{path:?} does not name a note"));
+				return self.send(conn, Reply::Failed { id, error });
+			};
+			let file = self.notes.file(&note);
+			self.pool.run(move || {
+				let result = create_note(&file)
+					.and_then(|()| std::fs::canonicalize(&file))
+					.map(|canonical| (canonical, true))
+					.map_err(Error::from);
+				let _ = tx.send(Msg::Resolved { conn, id, result, note: Some(note) });
+			});
+			return;
+		}
+		let path = expand_home(path);
+		self.pool.run(move || {
+			let result = match std::fs::canonicalize(&path) {
+				Ok(canonical) => Ok((canonical, true)),
+				Err(e) if e.kind() == io::ErrorKind::NotFound && create => {
+					disk::target(&path).map(|p| (p, false)).map_err(Error::from)
+				},
+				Err(e) => Err(e.into()),
+			};
+			let _ = tx.send(Msg::Resolved { conn, id, result, note: None });
+		});
+	}
+
+	/// A new replica id.
+	const fn replica(&mut self) -> u64 {
+		let id = self.next_replica;
+		self.next_replica += 1;
+		id
+	}
+
+	/// Opens the resolved path for `conn`: the buffer it has, a new file,
+	/// or a load.
+	fn resolved(
+		&mut self,
+		conn: u64,
+		id: u64,
+		result: Result<(PathBuf, bool), Error>,
+		note: Option<String>,
+	) {
+		let Some(access) = self.conns.get(&conn).map(|c| c.access) else {
+			return;
+		};
+		let (path, exists) = match result {
+			Ok(resolved) => resolved,
+			Err(error) => return self.send(conn, Reply::Failed { id, error }),
+		};
+		let replica = self.replica();
+		if let Some(&handle) = self.paths.get(&path) {
+			let entry = self.files.get_mut(&handle).expect("paths name open files");
+			entry
+				.replicas
+				.push(Replica { id: replica, conn: None, seq: 0 });
+			entry.idle_since = None;
+			// Reopened (Undo) before its deletion ran: it stays.
+			entry.delete = false;
+			entry.closing = false;
+			if let Some(waiters) = &mut entry.loading {
+				waiters.push(Waiter { conn, id, replica, opener: false });
+			} else {
+				self.attach(handle, conn, id, replica);
+			}
+			return;
+		}
+		let handle = self.next_handle;
+		self.next_handle += 1;
+		if let Some(watch) = &self.watch {
+			watch.add(&path);
+		}
+		self.paths.insert(path.clone(), handle);
+		if !exists {
+			// A new file: an empty buffer that matches the missing file.
+			let mut entry = Entry::new(path.clone(), Rope::new(), TextMeta::default());
+			entry.read_only = path.parent().is_none_or(|dir| !disk::dir_writable(dir));
+			entry
+				.replicas
+				.push(Replica { id: replica, conn: Some(conn), seq: 0 });
+			let meta = entry.meta(access);
+			self.files.insert(handle, entry);
+			self.send(conn, Reply::Meta { id, handle, replica, meta, version: 0, size: 0 });
+			self.send(conn, Reply::Chunk {
+				handle,
+				offset: 0,
+				text: Rope::new(),
+				done: 0,
+				last: true,
+			});
+			// Untracked, but `git add` after its first save changes that.
+			self.read_git(handle);
+			return;
+		}
+		let mut entry = Entry::new(path.clone(), Rope::new(), TextMeta::default());
+		entry.note = note;
+		entry.loading = Some(vec![Waiter { conn, id, replica, opener: true }]);
+		entry
+			.replicas
+			.push(Replica { id: replica, conn: Some(conn), seq: 0 });
+		let public = entry.public();
+		self.files.insert(handle, entry);
+		let Some(sink) = self.conns.get(&conn).map(|c| c.sink.clone()) else {
+			return;
+		};
+		let tx = self.tx.clone();
+		let opener = Opener { sink, id, replica, access };
+		self.pool.run(move || {
+			let result = load(&path, &public, handle, &opener);
+			let _ = tx.send(Msg::Loaded { handle, result });
+		});
+	}
+
+	/// A load finished: the buffer is ready, or the windows waiting learn
+	/// why not.
+	fn loaded(&mut self, handle: u64, result: Result<Loaded, Error>) {
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		let waiters = entry.loading.take().unwrap_or_default();
+		let loaded = match result {
+			Ok(loaded) => loaded,
+			Err(error) => {
+				self.forget(handle);
+				for waiter in waiters {
+					self.send(waiter.conn, Reply::Failed { id: waiter.id, error: error.clone() });
+				}
+				return;
+			},
+		};
+		entry.server = Server::new(loaded.rope.len());
+		entry.rope = loaded.rope;
+		entry.text = loaded.text;
+		entry.lossy = loaded.lossy;
+		entry.disk = Some(loaded.disk);
+		entry.read_only = loaded.read_only;
+		entry.clean = Some(0);
+		let recheck = std::mem::take(&mut entry.recheck);
+		for waiter in waiters {
+			if waiter.opener {
+				if let Some(last) = &loaded.last {
+					self.send(waiter.conn, last.clone());
+				}
+			} else {
+				self.attach(handle, waiter.conn, waiter.id, waiter.replica);
+			}
+		}
+		if self.files.get(&handle).is_some_and(|e| e.delete) {
+			return self.delete_now(handle);
+		}
+		if let Some(save) = self.files.get_mut(&handle).and_then(|e| e.save_next.take()) {
+			self.start_save(handle, save);
+		}
+		if recheck {
+			self.changed_on_disk(handle);
+		}
+		self.read_git(handle);
+	}
+
+	/// Reads `handle`'s stored versions on a worker (after the read that
+	/// runs, when one does). Notes are in no repository.
+	fn read_git(&mut self, handle: u64) {
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		if entry.note.is_some() || entry.loading.is_some() {
+			return;
+		}
+		if entry.git_busy {
+			entry.git_again = true;
+			return;
+		}
+		entry.git_busy = true;
+		let (path, text, tx) = (entry.path.clone(), entry.text, self.tx.clone());
+		self.pool.run(move || {
+			let read = super::git::read(&path, text);
+			let _ = tx.send(Msg::Git { handle, read, staged: None });
+		});
+	}
+
+	/// `handle`'s stored versions were read: watch its repository's files,
+	/// tell its windows when the versions changed (the stager always, with
+	/// how its stage went), and read again if asked meanwhile.
+	fn git_read(&mut self, handle: u64, read: super::git::Read, staged: Option<(u64, Result<(), String>)>) {
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		entry.git_busy = false;
+		let again = std::mem::take(&mut entry.git_again);
+		let old = std::mem::replace(&mut entry.git_files, read.files);
+		let changed = !entry.git_known || entry.git != read.bases;
+		entry.git = read.bases;
+		entry.git_known = true;
+		let new = self.files[&handle].git_files.clone();
+		self.watch_git(&new, &old);
+		let entry = &self.files[&handle];
+		let (stager, mut result) = staged.map_or((None, None), |(conn, result)| (Some(conn), Some(result)));
+		for conn in entry.replicas.iter().filter_map(|r| r.conn) {
+			if Some(conn) == stager {
+				self.send(conn, Reply::Git { handle, bases: entry.git.clone(), staged: result.take() });
+			} else if changed {
+				self.send(conn, Reply::Git { handle, bases: entry.git.clone(), staged: None });
+			}
+		}
+		// A stager that no longer shows the file still hears how it went.
+		if let (Some(conn), Some(result)) = (stager, result) {
+			self.send(conn, Reply::Git { handle, bases: entry.git.clone(), staged: Some(result) });
+		}
+		if again {
+			self.read_git(handle);
+		}
+	}
+
+	/// Starts watching repository files `add` and stops watching `remove`
+	/// (each counted per buffer: a file stays watched while any buffer
+	/// needs it).
+	fn watch_git(&mut self, add: &[PathBuf], remove: &[PathBuf]) {
+		for path in add {
+			let n = self.git_watch.entry(path.clone()).or_insert(0);
+			*n += 1;
+			if *n == 1
+				&& let Some(watch) = &self.watch
+			{
+				watch.add(path);
+			}
+		}
+		for path in remove {
+			if let Some(n) = self.git_watch.get_mut(path) {
+				*n -= 1;
+				if *n == 0 {
+					self.git_watch.remove(path);
+					if let Some(watch) = &self.watch {
+						watch.remove(path);
+					}
+				}
+			}
+		}
+	}
+
+	/// Streams `handle`'s buffer to `conn` from a snapshot on a worker;
+	/// `Attached` then catches it up.
+	fn attach(&self, handle: u64, conn: u64, id: u64, replica: u64) {
+		let (Some(entry), Some(c)) = (self.files.get(&handle), self.conns.get(&conn)) else {
+			return;
+		};
+		let meta = entry.meta(c.access);
+		let (rope, version, sink, tx) =
+			(entry.rope.snapshot(), entry.version(), c.sink.clone(), self.tx.clone());
+		self.pool.run(move || {
+			let size = rope.len() as u64;
+			sink.send(Reply::Meta { id, handle, replica, meta, version, size });
+			stream(&rope, handle, &sink);
+			let _ = tx.send(Msg::Attached { handle, conn, replica, version });
+		});
+	}
+
+	/// Connection `conn` has the snapshot at `version`: the changes since,
+	/// then it is live.
+	fn attached(&mut self, handle: u64, conn: u64, replica: u64, version: u64) {
+		if !self.conns.contains_key(&conn) {
+			// It left meanwhile: the replica waits for it detached.
+			return;
+		}
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		if version < entry.log_base() {
+			// Too much changed meanwhile: stream a newer snapshot.
+			self.attach(handle, conn, 0, replica);
+			return;
+		}
+		if let Some(r) = entry.replicas.iter_mut().find(|r| r.id == replica) {
+			r.conn = Some(conn);
+		} else {
+			return;
+		}
+		let entry = &self.files[&handle];
+		for logged in entry.log.iter().filter(|l| l.version > version) {
+			self.send(conn, edited(handle, logged));
+		}
+		if let Some(outside) = entry.seen {
+			self.send(conn, outside.reply(handle, entry.version()));
+		}
+		if entry.git_known {
+			self.send(conn, Reply::Git { handle, bases: entry.git.clone(), staged: None });
+		}
+	}
+
+	/// Picks up `handle` for `conn` from `version`, or opens `path` afresh
+	/// when that history is gone.
+	fn resume(&mut self, conn: u64, id: u64, path: &str, handle: u64, replica: u64, version: u64) {
+		let live = self.files.get(&handle).is_some_and(|e| {
+			e.loading.is_none()
+				&& e.path.as_os_str() == path
+				&& version >= e.log_base()
+				&& version <= e.version()
+				&& e
+					.replicas
+					.iter()
+					.any(|r| r.id == replica && r.conn.is_none())
+		});
+		if !live {
+			self.open(conn, id, path, true);
+			return;
+		}
+		let entry = self.files.get_mut(&handle).expect("checked above");
+		entry.idle_since = None;
+		if let Some(r) = entry.replicas.iter_mut().find(|r| r.id == replica) {
+			r.conn = Some(conn);
+		}
+		let entry = &self.files[&handle];
+		for logged in entry.log.iter().filter(|l| l.version > version) {
+			self.send(conn, edited(handle, logged));
+		}
+		self.send(conn, Reply::Resumed { id, handle, version: entry.version() });
+		if let Some(outside) = entry.seen {
+			self.send(conn, outside.reply(handle, entry.version()));
+		}
+		if entry.git_known {
+			self.send(conn, Reply::Git { handle, bases: entry.git.clone(), staged: None });
+		}
+	}
+
+	/// Sequences connection `conn`'s change and relays it.
+	fn edit(&mut self, conn: u64, handle: u64, base: u64, seq: u64, changes: ChangeSet) {
+		if !self.may_edit(conn, handle) {
+			return;
+		}
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		let Some(replica) = entry.replica_of(conn) else {
+			return;
+		};
+		// A change re-sent after a reconnect that was applied before.
+		if seq <= replica.seq {
+			return;
+		}
+		replica.seq = seq;
+		let origin = replica.id;
+		let transformed = entry
+			.server
+			.transform(base, &changes)
+			.map_err(|e| e.to_string())
+			.and_then(|c| c.check(&entry.rope).map(|()| c).map_err(|e| e.to_string()));
+		let changes = match transformed {
+			Ok(changes) => changes,
+			Err(error) => {
+				let reason = format!("change out of step with the file: {error}");
+				return self.send(conn, Reply::Refused { handle, reason });
+			},
+		};
+		let version = entry.server.commit(changes.clone());
+		entry.apply(version, origin, seq, changes.clone());
+		self.after_edit(handle);
+		self.broadcast(handle, &Reply::Edited { handle, version, origin, seq, changes });
+	}
+
+	/// Schedules the save of a note that changed, or the journal of
+	/// another buffer.
+	fn after_edit(&mut self, handle: u64) {
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		if entry.note.is_some() {
+			entry.save_at = (!entry.is_clean()).then(|| Instant::now() + AUTOSAVE);
+			return;
+		}
+		entry.journal_at = if entry.is_clean() || self.journals.is_none() {
+			None
+		} else {
+			Some(Instant::now() + JOURNAL_AFTER)
+		};
+	}
+
+	/// Writes `handle`'s journal on a worker.
+	fn write_journal(&mut self, handle: u64) {
+		let Some(dir) = self.journals.clone() else {
+			return;
+		};
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		entry.journal_at = None;
+		if entry.is_clean() || entry.journaled == Some(entry.version()) {
+			return;
+		}
+		entry.journaling = true;
+		let (meta, rope, version) =
+			(entry.meta(Access::Edit), entry.rope.snapshot(), entry.version());
+		let (tx, path) = (self.tx.clone(), entry.path.clone());
+		self.pool.run(move || {
+			// A journal that cannot be written is retried after the next
+			// edit; the buffer itself is unaffected.
+			let version = journal::write(&dir, &meta, &rope)
+				.is_ok()
+				.then_some(version);
+			let _ = tx.send(Msg::Journaled { handle, path, version });
+		});
+	}
+
+	/// A journal of `handle` as `path` was written (`None`: it failed).
+	fn journaled(&mut self, handle: u64, path: &Path, version: Option<u64>) {
+		let Some(dir) = self.journals.clone() else {
+			return;
+		};
+		let current = self.files.get_mut(&handle).filter(|e| e.path == path);
+		let Some(entry) = current else {
+			// Dropped or moved (Save As) meanwhile: that journal is stale.
+			journal::remove(&dir, path);
+			if let Some(entry) = self.files.get_mut(&handle) {
+				entry.journaling = false;
+			}
+			return;
+		};
+		entry.journaling = false;
+		if version.is_some() {
+			entry.journaled = version;
+		}
+		if entry.is_clean() {
+			journal::remove(&dir, &entry.path);
+			entry.journaled = None;
+		}
+	}
+
+	/// Starts saving `handle` on a worker.
+	fn start_save(&mut self, handle: u64, save: SaveRequest) {
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		entry.saving = true;
+		entry.save_at = None;
+		let job = SaveJob {
+			path:        save
+				.to
+				.as_deref()
+				.map_or_else(|| entry.path.clone(), expand_home),
+			same:        save.to.is_none(),
+			// A note's file is the hub's alone: nothing to guard against.
+			check:       save.to.is_none() && entry.note.is_none(),
+			rope:        entry.rope.snapshot(),
+			text:        entry.text,
+			base:        entry.disk,
+			over:        save.over,
+			create_dirs: save.create_dirs,
+		};
+		let (version, conn, tx) = (entry.version(), save.conn, self.tx.clone());
+		self.pool.run(move || {
+			let (to, result) = match job.run() {
+				Ok((target, written)) => ((!job.same).then_some(target), Ok(written)),
+				Err(error) => (None, Err(error)),
+			};
+			let _ = tx.send(Msg::Saved { handle, version, conn, to, result });
+		});
+	}
+
+	/// A save finished: the buffer is clean at `version` (moved to `to`
+	/// for Save As), or the saving window learns why not.
+	fn saved(
+		&mut self,
+		handle: u64,
+		version: u64,
+		conn: u64,
+		to: Option<PathBuf>,
+		result: Result<disk::Written, SaveFailure>,
+	) {
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		entry.saving = false;
+		match result {
+			Ok(written) => {
+				entry.disk = Some(written.disk);
+				entry.clean = Some(version);
+				entry.restored = false;
+				entry.seen = None;
+				if entry.is_clean() {
+					entry.journal_at = None;
+					if let Some(dir) = &self.journals {
+						journal::remove(dir, &entry.path);
+					}
+					entry.journaled = None;
+				}
+				let moved = to.filter(|to| *to != entry.path);
+				if let Some(to) = moved {
+					let from = std::mem::replace(&mut entry.path, to.clone());
+					if entry.note.take().is_some() {
+						// Saved As a file of its own: the note is gone.
+						entry.save_at = None;
+						let note = from.clone();
+						self.pool.run(move || {
+							let _ = std::fs::remove_file(note);
+						});
+					}
+					if let Some(dir) = &self.journals
+						&& entry.journaled.is_some()
+					{
+						journal::remove(dir, &from);
+						entry.journaled = None;
+						entry.journal_at = Some(Instant::now());
+					}
+					if let Some(watch) = &self.watch {
+						watch.remove(&from);
+						watch.add(&to);
+					}
+					self.paths.remove(&from);
+					// Another buffer of the new path follows the disk as its
+					// watch tells it.
+					self.paths.insert(to, handle);
+					self.broadcast_meta(handle);
+					// Another path: maybe another repository.
+					self.read_git(handle);
+				}
+				self.broadcast(handle, &Reply::Saved { handle, version, disk: written.disk });
+			},
+			Err(failure) if conn == AUTO => {
+				self.broadcast(handle, &Reply::SaveFailed { handle, failure });
+			},
+			Err(failure) => self.send(conn, Reply::SaveFailed { handle, failure }),
+		}
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		if entry.delete {
+			return self.delete_now(handle);
+		}
+		if entry.closing && entry.replicas.is_empty() && entry.save_next.is_none() {
+			return self.drop_entry(handle);
+		}
+		if entry.recheck && !entry.checking {
+			entry.recheck = false;
+			self.check(handle, CheckKind::Watch);
+		}
+		if let Some(save) = self.files.get_mut(&handle).and_then(|e| e.save_next.take()) {
+			self.start_save(handle, save);
+		}
+	}
+
+	/// The watcher saw `handle`'s file change.
+	fn changed_on_disk(&mut self, handle: u64) {
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		if entry.loading.is_some() || entry.saving || entry.checking {
+			// Looked at once the load, the save or the comparison is done.
+			entry.recheck = true;
+			return;
+		}
+		self.check(handle, CheckKind::Watch);
+	}
+
+	/// Compares `handle` with its file on a worker.
+	fn check(&mut self, handle: u64, kind: CheckKind) {
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		if entry.loading.is_some() {
+			return;
+		}
+		entry.checking = true;
+		let job = CheckJob {
+			path: entry.path.clone(),
+			rope: entry.rope.snapshot(),
+			text: entry.text,
+			base: entry.disk,
+			clean: entry.is_clean(),
+			kind,
+		};
+		let (version, tx) = (entry.version(), self.tx.clone());
+		self.pool.run(move || {
+			let check = job.run();
+			let _ = tx.send(Msg::Checked { handle, version, check });
+		});
+	}
+
+	/// What the comparison of `handle` at `version` with its file found.
+	fn checked(&mut self, handle: u64, version: u64, check: Check) {
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		entry.checking = false;
+		match check {
+			Check::Unchanged => {},
+			Check::Touched(disk) => {
+				if entry.disk.is_some_and(|d| d.hash == disk.hash) {
+					entry.disk = Some(disk);
+				}
+			},
+			Check::Holds(disk) => {
+				// A restored journal whose text the disk already holds.
+				entry.disk = Some(disk);
+				if entry.version() == version {
+					entry.clean = Some(version);
+					entry.restored = false;
+					entry.journal_at = None;
+					if entry.journaled.take().is_some()
+						&& let Some(dir) = &self.journals
+					{
+						journal::remove(dir, &entry.path);
+					}
+				}
+			},
+			Check::Deleted => self.report(handle, Outside::Deleted),
+			Check::Modified(disk) => self.report(handle, Outside::Modified(disk)),
+			Check::Reload { changes, disk, text, lossy } => {
+				if entry.version() == version {
+					self.follow(handle, changes, disk, text, lossy);
+				} else {
+					// Typed meanwhile: now it is a conflict.
+					self.report(handle, Outside::Modified(disk));
+				}
+			},
+			Check::Failed(error) => {
+				let failure = SaveFailure::Error(error);
+				self.broadcast(handle, &Reply::SaveFailed { handle, failure });
+			},
+		}
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		if entry.recheck {
+			entry.recheck = false;
+			self.check(handle, CheckKind::Watch);
+		}
+	}
+
+	/// Tells the windows of `handle` its file changed, once per disk state.
+	fn report(&mut self, handle: u64, outside: Outside) {
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		if entry.seen == Some(outside) {
+			return;
+		}
+		entry.seen = Some(outside);
+		let reply = outside.reply(handle, entry.version());
+		self.broadcast(handle, &reply);
+	}
+
+	/// The buffer takes the disk's content as an edit from [`DISK`] and is
+	/// clean again.
+	fn follow(&mut self, handle: u64, changes: ChangeSet, disk: Disk, text: TextMeta, lossy: bool) {
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		let version = entry.server.commit(changes.clone());
+		let meta_changed = entry.text != text || entry.lossy != lossy;
+		entry.text = text;
+		entry.lossy = lossy;
+		entry.apply(version, DISK, 0, changes.clone());
+		entry.disk = Some(disk);
+		entry.clean = Some(version);
+		entry.restored = false;
+		entry.seen = None;
+		entry.journal_at = None;
+		if entry.journaled.take().is_some()
+			&& let Some(dir) = &self.journals
+		{
+			journal::remove(dir, &entry.path);
+		}
+		if meta_changed {
+			self.broadcast_meta(handle);
+			// The stored versions decode like the buffer.
+			self.read_git(handle);
+		}
+		self.broadcast(handle, &Reply::Edited { handle, version, origin: DISK, seq: 0, changes });
+		self.broadcast(handle, &Reply::Changed {
+			handle,
+			version,
+			disk: Some(disk),
+			kind: DiskChange::Reloaded,
+		});
+	}
+
+	/// Connection `conn` closed `handle`: the last window closing it drops
+	/// the buffer.
+	fn close(&mut self, conn: u64, handle: u64) {
+		let Some(entry) = self.files.get_mut(&handle) else {
+			return;
+		};
+		entry.replicas.retain(|r| r.conn != Some(conn));
+		if let Some(waiters) = &mut entry.loading {
+			waiters.retain(|w| w.conn != conn);
+		}
+		let last = entry.replicas.is_empty() && entry.loading.is_none();
+		if last && entry.note.is_some() && (entry.saving || !entry.is_clean()) {
+			// A note keeps its last words: saved now, dropped once written.
+			entry.closing = true;
+			if !entry.saving {
+				self.start_save(handle, SaveRequest::auto());
+			}
+		} else if last && !entry.saving {
+			self.drop_entry(handle);
+		} else if !entry.shown() && entry.idle_since.is_none() {
+			entry.idle_since = Some(Instant::now());
+		}
+	}
+
+	/// Deletes note `path` (`note:<id>`): its buffer and its file, once a
+	/// load or save of it is done.
+	fn delete_note(&mut self, path: &str) {
+		let Some(id) = note_id(path) else {
+			return;
+		};
+		let open = self
+			.files
+			.iter()
+			.find(|(_, e)| e.note.as_deref() == Some(id))
+			.map(|(&handle, e)| (handle, e.loading.is_some() || e.saving));
+		match open {
+			Some((handle, true)) => {
+				if let Some(entry) = self.files.get_mut(&handle) {
+					entry.delete = true;
+				}
+			},
+			Some((handle, false)) => self.delete_now(handle),
+			None => {
+				let file = self.notes.file(id);
+				self.pool.run(move || {
+					let _ = std::fs::remove_file(file);
+				});
+			},
+		}
+	}
+
+	/// Deletes, on a worker, the note files not in `keep`, not open and
+	/// left alone for [`ORPHAN_AGE`] (the first call only).
+	fn reconcile(&mut self, mut keep: Vec<String>) {
+		if std::mem::replace(&mut self.reconciled, true) {
+			return;
+		}
+		keep.extend(self.files.values().filter_map(|e| e.note.clone()));
+		let dir = self.notes.dir.clone();
+		self
+			.pool
+			.run(move || remove_orphans(&dir, &keep, ORPHAN_AGE));
+	}
+
+	/// Forgets note `handle` and removes its file.
+	fn delete_now(&mut self, handle: u64) {
+		let Some(entry) = self.files.get(&handle) else {
+			return;
+		};
+		let file = entry.path.clone();
+		let reply = Outside::Deleted.reply(handle, entry.version());
+		self.broadcast(handle, &reply);
+		self.forget(handle);
+		self.pool.run(move || {
+			let _ = std::fs::remove_file(file);
+		});
+	}
+
+	/// Forgets `handle` and its journal.
+	fn drop_entry(&mut self, handle: u64) {
+		if let Some(entry) = self.files.get(&handle)
+			&& let Some(dir) = &self.journals
+			&& (entry.journaled.is_some() || entry.journaling)
+		{
+			journal::remove(dir, &entry.path);
+		}
+		self.forget(handle);
+	}
+
+	/// Forgets `handle` (not its journal).
+	fn forget(&mut self, handle: u64) {
+		if let Some(entry) = self.files.remove(&handle) {
+			if self.paths.get(&entry.path) == Some(&handle) {
+				self.paths.remove(&entry.path);
+			}
+			if let Some(watch) = &self.watch {
+				watch.remove(&entry.path);
+			}
+			self.watch_git(&[], &entry.git_files);
+		}
+	}
+
+	/// Stops: finishes the disk work, applies what it reported, and
+	/// journals every dirty buffer whose journal is behind.
+	fn stop(&mut self, rx: &Receiver<Msg>) {
+		self.watch = None;
+		self.pool.finish();
+		while let Ok(msg) = rx.try_recv() {
+			match msg {
+				Msg::Saved { .. } | Msg::Journaled { .. } | Msg::Loaded { .. } => self.handle(msg),
+				_ => {},
+			}
+		}
+		self.flush();
+		if self.notes.temporary {
+			let _ = std::fs::remove_dir_all(&self.notes.dir);
+		}
+	}
+
+	/// Writes, here and now, what is not on disk yet: notes with changes
+	/// are saved, other unsaved buffers journaled (a process quitting, the
+	/// hub stopping).
+	fn flush(&mut self) {
+		let handles: Vec<u64> = self
+			.files
+			.iter()
+			.filter(|(_, e)| e.loading.is_none() && !e.is_clean())
+			.map(|(&h, _)| h)
+			.collect();
+		for handle in handles {
+			let entry = &self.files[&handle];
+			if entry.note.is_some() {
+				let version = entry.version();
+				let written = disk::save(&entry.path, encoding::encode(&entry.rope, &entry.text));
+				if let (Ok(written), Some(entry)) = (written, self.files.get_mut(&handle)) {
+					entry.disk = Some(written.disk);
+					entry.clean = Some(version);
+					entry.save_at = None;
+					self.broadcast(handle, &Reply::Saved { handle, version, disk: written.disk });
+				}
+			} else if let Some(dir) = &self.journals
+				&& entry.journaled != Some(entry.version())
+				&& journal::write(dir, &entry.meta(Access::Edit), &entry.rope).is_ok()
+				&& let Some(entry) = self.files.get_mut(&handle)
+			{
+				entry.journaled = Some(entry.version());
+				entry.journal_at = None;
+			}
+		}
+	}
+}
+
+/// `logged` as the reply that relays it.
+fn edited(handle: u64, logged: &Logged) -> Reply {
+	Reply::Edited {
+		handle,
+		version: logged.version,
+		origin: logged.origin,
+		seq: logged.seq,
+		changes: logged.changes.clone(),
+	}
+}
+
+/// Streams `rope` to `sink` in [`CHUNK`]s, the last marked: slices that
+/// share the buffer's leaves (no copy for in-process windows).
+fn stream(rope: &Rope, handle: u64, sink: &Sink) {
+	let size = rope.len();
+	let mut offset = 0;
+	loop {
+		let end = rope.floor_char((offset + CHUNK).min(size));
+		let end = if end > offset { end } else { rope.ceil_char((offset + 1).min(size)) };
+		let last = end >= size;
+		let text = rope.slice(offset..end);
+		sink.send(Reply::Chunk { handle, offset: offset as u64, text, done: end as u64, last });
+		if last {
+			return;
+		}
+		offset = end;
+	}
+}
+
+/// The window a load streams to.
+struct Opener {
+	/// Its sink.
+	sink:    Sink,
+	/// Its request id.
+	id:      u64,
+	/// Its replica.
+	replica: u64,
+	/// What it may do.
+	access:  Access,
+}
+
+/// Loads `path` as `handle`, streaming it to `opener` as it decodes (the
+/// last chunk is left for the hub thread to send).
+fn load(path: &Path, public: &str, handle: u64, opener: &Opener) -> Result<Loaded, Error> {
+	let (mut blocks, stat) = Blocks::open(path)?;
+	match stat.kind {
+		EntryKind::File => {},
+		EntryKind::Dir => return Err(Error::Directory),
+		EntryKind::Other => return Err(Error::NotFile),
+	}
+	if stat.size > MAX_TEXT {
+		return Err(Error::TooLarge(stat.size));
+	}
+	let sink = &opener.sink;
+	let meta = |text: TextMeta, lossy: bool, disk: Disk| Meta {
+		path: public.to_owned(),
+		text,
+		lossy,
+		read_only: stat.read_only || stat.size > MAX_EDITABLE || opener.access == Access::View,
+		clean: true,
+		restored: false,
+		disk: Some(disk),
+	};
+	let mut decoder = Decoder::new();
+	// The buffer is the pieces sent to the opener, appended: an in-process
+	// window's document shares their leaves, so the process holds the text
+	// once.
+	let mut rope = Rope::new();
+	let (mut offset, mut read, mut first, mut announced) = (0u64, 0u64, true, false);
+	loop {
+		let (block, last) = blocks.next()?;
+		if first && encoding::sniff_binary(&block[..block.len().min(encoding::SNIFF_BYTES)]) {
+			return Err(Error::Binary(stat.size));
+		}
+		first = false;
+		read += block.len() as u64;
+		let Ok(text) = decoder.feed(block, last) else {
+			// Not UTF-8 after all: start over as Windows-1252.
+			decoder = Decoder::with_encoding(encoding::WINDOWS_1252);
+			rope = Rope::new();
+			blocks.rewind()?;
+			(offset, read) = (0, 0);
+			if announced {
+				let text = TextMeta { encoding: encoding::WINDOWS_1252, ..TextMeta::default() };
+				sink.send(Reply::Meta {
+					id: 0,
+					handle,
+					replica: opener.replica,
+					meta: meta(text, true, stat.disk(0)),
+					version: 0,
+					size: stat.size,
+				});
+			}
+			continue;
+		};
+		let text = Rope::from(text);
+		rope.append(text.clone());
+		if !announced {
+			announced = true;
+			let text =
+				TextMeta { encoding: decoder.encoding(), bom: decoder.bom(), ..TextMeta::default() };
+			sink.send(Reply::Meta {
+				id: opener.id,
+				handle,
+				replica: opener.replica,
+				meta: meta(text, false, stat.disk(0)),
+				version: 0,
+				size: stat.size,
+			});
+		}
+		let len = text.len() as u64;
+		let chunk = Reply::Chunk { handle, offset, text, done: read, last };
+		offset += len;
+		if last {
+			let lossy = decoder.lossy();
+			let text = decoder.finish();
+			let disk = stat.disk(blocks.finish());
+			sink.send(Reply::Meta {
+				id: 0,
+				handle,
+				replica: opener.replica,
+				meta: meta(text, lossy, disk),
+				version: 0,
+				size: stat.size,
+			});
+			return Ok(Loaded {
+				rope,
+				text,
+				lossy,
+				disk,
+				read_only: stat.read_only || stat.size > MAX_EDITABLE,
+				last: Some(chunk),
+			});
+		}
+		sink.send(chunk);
+	}
+}
+
+/// A save to run on a worker.
+struct SaveJob {
+	/// Where to write.
+	path:        PathBuf,
+	/// It is the buffer's own file (not Save As).
+	same:        bool,
+	/// The text.
+	rope:        Rope,
+	/// How to encode it.
+	text:        TextMeta,
+	/// The disk the buffer last matched.
+	base:        Option<Disk>,
+	/// Overwrite this content even though it changed.
+	over:        Option<u64>,
+	/// Create missing parent directories.
+	create_dirs: bool,
+	/// Check the file did not change since the buffer last matched it.
+	check:       bool,
+}
+
+impl SaveJob {
+	/// Checks the disk did not change unseen, then writes: the file
+	/// written and how.
+	fn run(&self) -> Result<(PathBuf, disk::Written), SaveFailure> {
+		let failed = |error: io::Error| SaveFailure::Error(error.into());
+		if let Some(dir) = self.path.parent().filter(|d| !d.as_os_str().is_empty())
+			&& !dir.exists()
+		{
+			if !self.create_dirs {
+				return Err(SaveFailure::Error(Error::MissingParent));
+			}
+			std::fs::create_dir_all(dir).map_err(failed)?;
+		}
+		if self.check {
+			match disk::stat(&self.path) {
+				Ok(stat) if !self.base.is_some_and(|b| stat.same(&b)) => {
+					let (stat, hash) = disk::hash(&self.path).map_err(failed)?;
+					let expected = self.base.map(|b| b.hash);
+					if Some(hash) != expected && Some(hash) != self.over {
+						return Err(SaveFailure::Changed(stat.disk(hash)));
+					}
+				},
+				// Removed since: saving recreates it.
+				Ok(_) => {},
+				Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+				Err(e) => return Err(failed(e)),
+			}
+		}
+		let target = disk::target(&self.path).map_err(failed)?;
+		let written =
+			disk::save(&target, encoding::encode(&self.rope, &self.text)).map_err(failed)?;
+		Ok((target, written))
+	}
+}
+
+/// Why a buffer is compared with its file.
+#[derive(Clone, Copy)]
+enum CheckKind {
+	/// The watcher saw a change.
+	Watch,
+	/// A journal was restored: is its text on disk already?
+	Restore,
+	/// Revert (or reopen in this encoding): follow the file whatever the
+	/// buffer holds.
+	Revert(Option<&'static Encoding>),
+}
+
+/// A comparison to run on a worker.
+struct CheckJob {
+	/// The file.
+	path:  PathBuf,
+	/// The buffer's text at the compared version.
+	rope:  Rope,
+	/// How the file decodes.
+	text:  TextMeta,
+	/// The disk the buffer last matched.
+	base:  Option<Disk>,
+	/// The buffer matches `base`.
+	clean: bool,
+	/// Why.
+	kind:  CheckKind,
+}
+
+impl CheckJob {
+	/// Compares.
+	fn run(&self) -> Check {
+		let stat = match disk::stat(&self.path) {
+			Ok(stat) => stat,
+			Err(e) if e.kind() == io::ErrorKind::NotFound => return Check::Deleted,
+			Err(e) => return Check::Failed(e.into()),
+		};
+		match self.kind {
+			CheckKind::Revert(encoding) => self.reload(encoding.unwrap_or(self.text.encoding)),
+			CheckKind::Restore => {
+				let Ok((stat, hash)) = disk::hash(&self.path) else {
+					return Check::Unchanged;
+				};
+				let (_, ours) = disk::hash_pieces(encoding::encode(&self.rope, &self.text));
+				if ours == hash {
+					Check::Holds(stat.disk(hash))
+				} else if self.base.is_some_and(|b| b.hash != hash) {
+					Check::Modified(stat.disk(hash))
+				} else {
+					Check::Unchanged
+				}
+			},
+			CheckKind::Watch => {
+				if self.base.is_some_and(|b| stat.same(&b)) {
+					return Check::Unchanged;
+				}
+				if self.clean {
+					return self.reload(self.text.encoding);
+				}
+				match disk::hash(&self.path) {
+					Ok((stat, hash)) if self.base.is_some_and(|b| b.hash == hash) => {
+						Check::Touched(stat.disk(hash))
+					},
+					Ok((stat, hash)) => Check::Modified(stat.disk(hash)),
+					Err(e) if e.kind() == io::ErrorKind::NotFound => Check::Deleted,
+					Err(e) => Check::Failed(e.into()),
+				}
+			},
+		}
+	}
+
+	/// Reads the file in `encoding` and diffs the buffer against it.
+	fn reload(&self, encoding: &'static Encoding) -> Check {
+		match read_text(&self.path, encoding) {
+			Ok((rope, text, lossy, disk)) => {
+				let same = self.base.is_some_and(|b| b.hash == disk.hash) && text == self.text;
+				if same && matches!(self.kind, CheckKind::Watch) {
+					return Check::Touched(disk);
+				}
+				Check::Reload { changes: diff::line_changes(&self.rope, &rope), disk, text, lossy }
+			},
+			Err(Error::NotFound) => Check::Deleted,
+			Err(error) => Check::Failed(error),
+		}
+	}
+}
+
+/// `path`'s text in `encoding`: the rope, how it decoded, whether with
+/// replacements, and the file as read.
+fn read_text(
+	path: &Path,
+	encoding: &'static Encoding,
+) -> Result<(Rope, TextMeta, bool, Disk), Error> {
+	let (mut blocks, stat) = Blocks::open(path)?;
+	if stat.kind != EntryKind::File {
+		return Err(if stat.kind == EntryKind::Dir {
+			Error::Directory
+		} else {
+			Error::NotFile
+		});
+	}
+	if stat.size > MAX_TEXT {
+		return Err(Error::TooLarge(stat.size));
+	}
+	let mut decoder = Decoder::with_encoding(encoding);
+	let mut builder = Builder::new();
+	loop {
+		let (block, last) = blocks.next()?;
+		// An explicit encoding never asks to restart.
+		if let Ok(text) = decoder.feed(block, last) {
+			builder.push(text);
+		}
+		if last {
+			let lossy = decoder.lossy();
+			let text = decoder.finish();
+			return Ok((builder.finish(), text, lossy, stat.disk(blocks.finish())));
+		}
+	}
+}

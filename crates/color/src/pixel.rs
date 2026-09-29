@@ -88,6 +88,32 @@ impl Rgb8 {
 		let [r, g, b] = self.0.map(f64::from);
 		(0.299 * r + 0.587 * g + 0.114 * b) / 255.0
 	}
+
+	/// WCAG 2 relative luminance of the color, in `0..=1`: the linear-light
+	/// sRGB channels weighted by their share of `Y` (black 0, white 1).
+	pub fn relative_luminance(self) -> f64 {
+		let [r, g, b] = self.0.map(|c| crate::srgb_to_linear(f64::from(c) / 255.0));
+		0.2126f64.mul_add(r, 0.7152f64.mul_add(g, 0.0722 * b))
+	}
+
+	/// WCAG 2 contrast ratio between the two colors, `1..=21` (either
+	/// order): 4.5 is AA for body text, 3 for large text and UI marks.
+	pub fn contrast(self, other: Self) -> f64 {
+		let (a, b) = (self.relative_luminance(), other.relative_luminance());
+		(a.max(b) + 0.05) / (a.min(b) + 0.05)
+	}
+
+	/// The sRGB byte color of an Oklch color, its chroma reduced until it
+	/// fits the sRGB gamut (CSS Color 4 gamut mapping).
+	pub fn from_oklch(color: crate::Oklch) -> Self {
+		crate::kitty::oklch_to_rgb8(color)
+	}
+
+	/// The color in Oklch (`[L, C, H]`, `L` in `0..=1`, hue in degrees).
+	pub fn to_oklch(self) -> crate::Oklch {
+		use crate::ColorSpace;
+		crate::Srgb(self.0.map(|c| f64::from(c) / 255.0)).to()
+	}
 }
 
 impl Rgba8 {
@@ -218,6 +244,25 @@ pub const fn mul8(value: u8, factor: u8) -> u8 {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn contrast_follows_wcag_and_oklch_round_trips() {
+		assert!((Rgb8::WHITE.contrast(Rgb8::BLACK) - 21.0).abs() < 1e-9);
+		assert!((Rgb8::BLACK.contrast(Rgb8::WHITE) - 21.0).abs() < 1e-9);
+		assert!((Rgb8::from_u32(0x777777).contrast(Rgb8::from_u32(0x777777)) - 1.0).abs() < 1e-9);
+		// #767676 is the lightest grey that passes AA (4.5) on white.
+		assert!(Rgb8::from_u32(0x767676).contrast(Rgb8::WHITE) >= 4.5);
+		assert!(Rgb8::from_u32(0x777777).contrast(Rgb8::WHITE) < 4.5);
+		let red = Rgb8::from_u32(0xff0000);
+		assert_eq!(Rgb8::from_oklch(red.to_oklch()), red);
+		// Grays too: Oklab lightness is not linear light.
+		for gray in [0x161616, 0x808080, 0xfafafa].map(Rgb8::from_u32) {
+			assert_eq!(Rgb8::from_oklch(gray.to_oklch()), gray);
+		}
+		// Out-of-gamut chroma is reduced, not clipped per channel.
+		let wide = Rgb8::from_oklch(crate::Oklch([0.7, 0.4, 150.0]));
+		assert!(wide.g() > wide.r() && wide.g() > wide.b());
+	}
 
 	#[test]
 	fn premultiplication_rounds_and_inverts() {

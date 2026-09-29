@@ -4,7 +4,8 @@
 //! harness's `dom.json`, so `tools/compare` lines elements up by class path),
 //! the visible element tree (`tree`), hit tests (`pick`) and selector queries
 //! through the document's own CSS engine ([`Document::query_all`]), which also
-//! aim the scenario's pointer and accessibility actions.
+//! aim the scenario's pointer, accessibility and web view commands; and the
+//! document's web views ([`webviews_json`]).
 
 use serde::Serialize;
 use serde_json::{Value as Json, json};
@@ -426,6 +427,91 @@ pub fn centre_of(doc: &mut Document, selector: &str) -> Result<[f32; 2], String>
 	Ok([r.x + r.w / 2.0, r.y + r.h / 2.0])
 }
 
+/// The first element matching `selector` that has a web view
+/// ([`Document::embed_web`]): where the scenario's `webview` delivers.
+///
+/// # Errors
+/// The selector does not parse, or none of its matches has a web view.
+pub fn web_target(doc: &mut Document, selector: &str) -> Result<NodeId, String> {
+	query(doc, selector)?
+		.into_iter()
+		.find(|&n| doc.web_slot(n).is_some())
+		.ok_or_else(|| format!("no element matching `{selector}` has a web view"))
+}
+
+/// The document's web views, in the order they were embedded, as a window
+/// would show them (headless, which has none, reports the same): the
+/// element (class path), the address, the title the page reported, whether
+/// the app hides it, whether it has keyboard focus, where it shows (`box`,
+/// CSS px; `null` while out of sight), its place in the stacking order
+/// (`order`, 0 at the back; `null` while out of sight), its corner
+/// `radius` (top-left, top-right, bottom-right, bottom-left), the `clip`
+/// its ancestors leave (`null`: none), its `alpha`, whether it takes
+/// clicks (`interactive`) and the wheel (`wheel`), whether its page shows
+/// scrollbars (`scrollbars`), its box-to-viewport
+/// `transform` (column-major; `null` for a translation with a uniform
+/// scale) and whether that tilts it off the axes (`tilted`), the page
+/// `zoom` a uniform scale shows it at (layout kept), the `holes` cut for what
+/// floats above it (`box`, `radius`), whether the app froze it (`frozen`) and
+/// whether a still stands in for it (`standIn`).
+pub fn webviews_json(doc: &mut Document) -> Json {
+	let mut layers: Vec<stencil_ui::WebLayer> = Vec::new();
+	let mut holes: Vec<stencil_ui::WebHole> = Vec::new();
+	doc.web_layers(&mut layers, &mut holes);
+	let nodes: Vec<NodeId> = doc.web_slots().iter().map(|s| s.node).collect();
+	nodes
+		.into_iter()
+		.map(|node| {
+			let slot = doc.web_slot(node).cloned();
+			let layer = layers.iter().find(|l| l.node == node);
+			let order = layers
+				.iter()
+				.filter(|l| l.rect.is_some())
+				.position(|l| l.node == node && l.rect.is_some());
+			let shown = layer.filter(|l| l.rect.is_some());
+			let tilted = shown.and_then(|l| l.transform).is_some_and(|m| {
+				// Anything but scale and translation: rotation, skew or
+				// perspective.
+				m[1] != 0.0
+					|| m[2] != 0.0
+					|| m[3] != 0.0
+					|| m[4] != 0.0
+					|| m[6] != 0.0
+					|| m[7] != 0.0
+					|| m[8] != 0.0
+					|| m[9] != 0.0
+					|| m[11] != 0.0
+			});
+			json!({
+				"element": paths(doc, node).0,
+				"url": slot.as_ref().map(|s| &s.url),
+				"title": slot.as_ref().map(|s| &s.title),
+				"hidden": slot.as_ref().is_some_and(|s| s.hidden),
+				"focused": slot.as_ref().is_some_and(|s| s.focused),
+				"box": shown.and_then(|l| l.rect),
+				"order": order,
+				"radius": shown.map(|l| l.radius),
+				"clip": shown.and_then(|l| l.clip),
+				"alpha": shown.map(|l| l.alpha),
+				"interactive": shown.map(|l| l.interactive),
+				"wheel": shown.map(|l| l.wheel),
+				"scrollbars": shown.map(|l| l.scrollbars),
+				"transform": shown.and_then(|l| l.transform).map(|m| m.to_vec()),
+				"zoom": shown.map(|l| l.zoom),
+				"tilted": tilted,
+				"holes": shown.map_or_else(Vec::new, |l| {
+					holes[l.holes.clone()]
+						.iter()
+						.map(|h| json!({ "box": h.rect, "radius": h.radius }))
+						.collect()
+				}),
+				"frozen": slot.as_ref().is_some_and(|s| s.frozen),
+				"standIn": slot.as_ref().is_some_and(|s| s.stand_in),
+			})
+		})
+		.collect()
+}
+
 /// The AccessKit request for the scenario's `a11y` `action` with `data` on
 /// the first element matching `selector`.
 ///
@@ -559,7 +645,8 @@ fn is_field(doc: &Document, node: NodeId) -> bool {
 
 /// One tree element: tag, id, classes, text (its own text nodes, or all
 /// text when `deep`), a few attributes, the value of fields and the
-/// misspelled words they mark (`misspelled`), focus, rect.
+/// misspelled words they mark (`misspelled`), focus, its web view's address
+/// and title (`web`), rect.
 fn tree_element(doc: &mut Document, node: NodeId, deep: bool) -> Json {
 	let r = doc.rect(node);
 	let n = doc.node(node);
@@ -602,6 +689,9 @@ fn tree_element(doc: &mut Document, node: NodeId, deep: bool) -> Json {
 	}
 	if doc.focused() == Some(node) {
 		map.insert(String::from("focused"), json!(true));
+	}
+	if let Some(slot) = doc.web_slot(node) {
+		map.insert(String::from("web"), json!({ "url": slot.url, "title": slot.title }));
 	}
 	map.insert(String::from("rect"), json!([r.x, r.y, r.w, r.h]));
 	Json::Object(map)

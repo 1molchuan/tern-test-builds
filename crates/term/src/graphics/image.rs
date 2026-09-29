@@ -4,7 +4,9 @@
 //! disk cache; here every frame keeps its pixels in memory as RGBA8, shared
 //! with the renderer through an [`Arc`].
 
-use std::{collections::BTreeMap, sync::Arc, time::Instant};
+use std::{collections::BTreeMap, sync::Arc};
+
+use web_time::Instant;
 
 use super::placement::Placement;
 

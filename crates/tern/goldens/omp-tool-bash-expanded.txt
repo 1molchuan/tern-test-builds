@@ -1,0 +1,6 @@
+# Bash expanded (Ctrl+O): full output, no command repeated in body.
+ready
+surface-play "goldens/fixtures/omp-tool-bash-expanded.jsonl" until 7
+shot omp-tool-bash-done-collapsed
+surface-play "goldens/fixtures/omp-tool-bash-expanded.jsonl" from 7 until 8
+shot omp-tool-bash-expanded

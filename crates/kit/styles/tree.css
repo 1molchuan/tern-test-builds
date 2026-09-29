@@ -6,6 +6,11 @@
 .tree-node.gap{margin-top:6px}
 .tree-node.hide{display:none}
 .tree-row{position:relative;height:24px;width:100%;flex:none;display:flex;align-items:center;gap:7px;padding:0 10px 0 calc(10px + var(--d) * 14px);font-size:12.5px;color:var(--t2);white-space:nowrap;transition:background-color .12s,color .12s}
+/* flat rows (pooled, FlatRow::sync, RowPool) paint their own guides: one 1px line per ancestor level at its chevron, sized by --d; nested .tree-node rows get theirs from .tree-kids */
+.tree-row{background-image:repeating-linear-gradient(90deg,var(--l2) 0 1px,transparent 1px 14px);background-size:calc(var(--d,0) * 14px) 100%;background-position:15px 0;background-repeat:no-repeat}
+.tree-node>.tree-row{background-image:none}
+/* pooled spares carry [hidden] (display:flex above would show them at top:0) */
+.tree-row[hidden]{display:none}
 .tree-row:hover{background-color:var(--l1);color:var(--t1)}
 .tree-row .ico{width:14px;height:14px;color:var(--t3);flex:none}
 .tree-row .tw{width:10px;height:10px;flex:none;color:var(--t4);transition:transform .2s var(--out)}
@@ -17,8 +22,7 @@
 .tree-row.dim{color:var(--t4);font-weight:400}
 .tree-row.cur .lbl{color:var(--t1);font-weight:550}
 .tree-row.on{background-color:rgba(var(--accent-rgb),.1);color:var(--t1);box-shadow:inset 2px 0 0 var(--accent)}
-.tree-row.on .ico{color:var(--accent)}
-.tree-row.on .tw{color:var(--t4)}
+.tree-row.on>.ico:not(.tw){color:var(--accent)}
 .tree-node:focus-visible>.tree-row{box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 1px rgba(var(--accent-rgb),.45)}
 /* children fold like .nav-items; each group draws its parent's guide at the parent's chevron */
 .tree-kids{display:grid;grid-template-rows:1fr;transition:grid-template-rows .3s var(--out)}

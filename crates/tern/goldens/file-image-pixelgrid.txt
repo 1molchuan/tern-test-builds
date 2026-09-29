@@ -1,0 +1,5 @@
+# Zoomed to 1600%: pixels are crisp squares with the pixel grid over them.
+ready
+file open wide.png split
+file zoom 1600 1100 450
+shot file-image-pixelgrid

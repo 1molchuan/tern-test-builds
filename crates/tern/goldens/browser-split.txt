@@ -1,0 +1,10 @@
+# Browser block: a terminal split with a browser block (⇧⌘B) on
+# example.com. Headless has no web view, so the page area shows its card
+# with the title and address the web view would have reported.
+ready
+browser open "example.com"
+webview ".tn-pane.on .kit-web-page" url "https://example.com/"
+webview ".tn-pane.on .kit-web-page" title "Example Domain"
+webview ".tn-pane.on .kit-web-page" loading 1
+wait 450
+shot browser-split

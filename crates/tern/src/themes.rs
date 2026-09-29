@@ -1,0 +1,1166 @@
+//! Tern's themes are omp's.
+//!
+//! The built-in ones are vendored in `themes/omp.json` (`just
+//! tern-omp-themes` re-syncs them from the pi checkout), the user's own come
+//! from omp's `themes/` directory. Like omp, each theme is one appearance,
+//! and a dark and a light theme are chosen
+//! separately: Tern's own choice when the user made one in Tern, else the
+//! one omp shows, else omp's defaults ([`DEFAULT_DARK`], [`DEFAULT_LIGHT`]).
+//!
+//! omp's directory is the one omp itself would use ([`Source::find`]: its
+//! profile and agent directory environment). What omp shows follows it
+//! live: a worker watches `config.yml` and `themes/*.json` there
+//! ([`Themes::watch`], [`Themes::poll`]), and an omp running in a pane
+//! names its themes in the palette it sends its surfaces ([`Themes::hear`]),
+//! which wins until `config.yml` chooses again.
+//!
+//! An omp theme names text tokens (`accent`, `border*`, `success`, `error`,
+//! `warning`, `muted`, `dim`, `syntax*`, `thinking*`, …) and export surfaces
+//! (`pageBg`, `cardBg`) but no terminal palette, so [`derive`] grows a
+//! [`Variant`] from them: the export page is the terminal background, the
+//! semantic tokens become the chrome (accent, `--ok`/`--bad`/`--warn`,
+//! `--t3`/`--t4` from `muted`/`dim`) and the ANSI colours (red, green and
+//! yellow from `error`, `success` and `warning`; blue, magenta and cyan the
+//! theme's colours nearest those hues), every text colour relit until it
+//! reads on the background.
+//!
+//! The view applies a variant as custom properties on the root element
+//! ([`Variant::tokens`]); `styles/themes.css` turns the `--tn-*` channels
+//! into the kit tokens (glass-aware) and paints the wash. Programs see the
+//! same colours through `crate::profile::theme` (OSC 4/10/11/12 answers).
+
+use std::{
+	collections::BTreeMap,
+	ffi::OsString,
+	path::{Path, PathBuf},
+	sync::{
+		Arc, LazyLock,
+		atomic::{AtomicBool, Ordering},
+	},
+	time::{Duration, SystemTime},
+};
+
+use serde::Deserialize;
+use serde_json::Value;
+use stencil_color::{ColorSpace, Oklab, Oklch, Rgb8, Rgba8};
+use stencil_term::ProgramPalette;
+use stencil_termview::contrast::correct;
+use stencil_window::Wake;
+
+/// omp's default dark theme (its `theme.dark` setting's default).
+pub const DEFAULT_DARK: &str = "titanium";
+
+/// omp's default light theme (its `theme.light` setting's default).
+pub const DEFAULT_LIGHT: &str = "light";
+
+/// omp's built-in themes, vendored by `tools/tern/omp-themes.ts`.
+const BUNDLE: &str = include_str!("../themes/omp.json");
+
+/// omp's settings files in its agent directory, the first present one read
+/// (`MAIN_CONFIG_FILENAMES`).
+const CONFIGS: [&str; 2] = ["config.yml", "config.yaml"];
+
+/// How often the worker looks at omp's files.
+const WATCH: Duration = Duration::from_millis(400);
+
+/// One theme, every colour resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Variant {
+	/// Terminal background, also the panel behind it.
+	pub background:  Rgb8,
+	/// Default text colour.
+	pub foreground:  Rgb8,
+	/// Cursor block.
+	pub cursor:      Rgb8,
+	/// Text under the cursor block.
+	pub cursor_text: Rgb8,
+	/// Selection tint (drawn translucent over the cells).
+	pub selection:   Rgb8,
+	/// ANSI colours 0–15.
+	pub ansi:        [Rgb8; 16],
+	/// The window around the terminal.
+	pub chrome:      Chrome,
+}
+
+/// The chrome tint of a [`Variant`]: what the kit tokens become.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chrome {
+	/// `--page`: behind the sidebar, topbar and tab bar.
+	pub page:       Rgb8,
+	/// `--card`: lifted rows and buttons.
+	pub card:       Rgb8,
+	/// `--raise`: recessed fills.
+	pub raise:      Rgb8,
+	/// Glass popovers, the palette and the picker (`--pop-bg`, translucent).
+	pub pop:        Rgb8,
+	/// `--t1`: primary chrome text; the `--l*` lines derive from it.
+	pub ink:        Rgb8,
+	/// `--t2`, `--t3`, `--t4`: secondary, meta (omp's `muted`) and dim
+	/// (omp's `dim`) text.
+	pub tones:      [Rgb8; 3],
+	/// `--accent`: selection, focus, primary.
+	pub accent:     Rgb8,
+	/// `--accent-ink`: accent-coloured text.
+	pub accent_ink: Rgb8,
+	/// `--a1`, `--a2`: the brand gradient's two stops.
+	pub grad:       [Rgb8; 2],
+	/// The two glows of the wash behind the terminal.
+	pub wash:       [Rgb8; 2],
+	/// `--ok`, `--bad`, `--warn`: omp's `success`, `error` and `warning`.
+	pub status:     [Rgb8; 3],
+}
+
+/// A theme of the catalogue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Theme {
+	/// omp's name for it (`titanium`, `dark-nord`, a custom file's stem).
+	pub name:    String,
+	/// A dark theme (its background is).
+	pub dark:    bool,
+	/// Its colours.
+	pub variant: Variant,
+	/// The file of a user theme; `None` for a built-in one or one only an
+	/// omp palette described ([`Themes::hear`]).
+	pub path:    Option<PathBuf>,
+}
+
+/// The dark and light theme names omp chooses.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Choice {
+	/// `theme.dark`.
+	pub dark:  Option<String>,
+	/// `theme.light`.
+	pub light: Option<String>,
+}
+
+impl Choice {
+	/// The name for appearance `dark`.
+	pub fn get(&self, dark: bool) -> Option<&str> {
+		if dark {
+			self.dark.as_deref()
+		} else {
+			self.light.as_deref()
+		}
+	}
+
+	/// The slot for appearance `dark`.
+	const fn slot(&mut self, dark: bool) -> &mut Option<String> {
+		if dark { &mut self.dark } else { &mut self.light }
+	}
+}
+
+/// Where omp's configuration lives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+	/// omp's agent directory: `config.yml` and `themes/`.
+	pub dir:     PathBuf,
+	/// The named omp profile it belongs to; `None` for the default one.
+	pub profile: Option<String>,
+}
+
+impl Source {
+	/// omp's configuration as Tern's environment selects it
+	/// ([`Self::resolve`]); `None` without a home directory.
+	pub fn find() -> Option<Self> {
+		Self::resolve(|key| std::env::var_os(key))
+	}
+
+	/// omp's agent directory as omp's `dirs.ts` resolves it from the
+	/// environment `var` reads. The profile is `OMP_PROFILE`'s when that is
+	/// set (even empty), else `PI_PROFILE`'s; blank, `default` and invalid
+	/// names mean the default profile. A named profile's directory is
+	/// `~/.omp/profiles/<name>/agent`; the default profile's is
+	/// `$PI_CODING_AGENT_DIR`, unless that is `PI_PROFILE`'s directory (left
+	/// by a parent omp that switched profiles), else `~/.omp/agent`.
+	/// `$PI_CONFIG_DIR` replaces `.omp`.
+	fn resolve(var: impl Fn(&str) -> Option<OsString>) -> Option<Self> {
+		let set = |key: &str| var(key).filter(|v| !v.is_empty());
+		let home = PathBuf::from(set("HOME").or_else(|| set("USERPROFILE"))?);
+		let name = PathBuf::from(set("PI_CONFIG_DIR").unwrap_or_else(|| OsString::from(".omp")));
+		// omp's `path.join` keeps an absolute name under the home directory.
+		let root = home.join(name.strip_prefix("/").unwrap_or(&name));
+		let profile_dir = |profile: &str| root.join("profiles").join(profile).join("agent");
+		let profile = var("OMP_PROFILE")
+			.or_else(|| var("PI_PROFILE"))
+			.and_then(|p| profile_name(&p));
+		if let Some(profile) = profile {
+			return Some(Self { dir: profile_dir(&profile), profile: Some(profile) });
+		}
+		let inherited = var("PI_PROFILE")
+			.and_then(|p| profile_name(&p))
+			.map(|p| profile_dir(&p));
+		let dir = set("PI_CODING_AGENT_DIR")
+			.map(PathBuf::from)
+			.filter(|dir| Some(dir) != inherited.as_ref())
+			.map_or_else(|| root.join("agent"), |dir| std::path::absolute(&dir).unwrap_or(dir));
+		Some(Self { dir, profile: None })
+	}
+}
+
+/// A valid omp profile name, trimmed (`normalizeProfileName`: 1–64 of
+/// `a-z 0-9 . _ -`, starting with a letter or digit, not ending with `.`,
+/// no Windows device name); `None` for blank, `default` and invalid names.
+fn profile_name(raw: &std::ffi::OsStr) -> Option<String> {
+	let name = raw.to_str()?.trim();
+	let device = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+	let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+		|| (device.len() == 4
+			&& (device.starts_with("COM") || device.starts_with("LPT"))
+			&& device.as_bytes()[3].is_ascii_digit());
+	let lead = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+	let valid = name.len() <= 64
+		&& name.bytes().next().is_some_and(lead)
+		&& name.bytes().all(|b| lead(b) || matches!(b, b'.' | b'_' | b'-'))
+		&& !name.ends_with('.')
+		&& !reserved;
+	(valid && name != "default").then(|| name.to_owned())
+}
+
+/// The last palette a pane's program sent ([`Themes::hear`]): its version
+/// and theme names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Heard {
+	/// [`ProgramPalette::version`].
+	version: u64,
+	/// The dark and light theme names.
+	names:   [Option<String>; 2],
+}
+
+impl Heard {
+	/// Nothing heard yet.
+	pub const fn new() -> Self {
+		Self { version: 0, names: [None, None] }
+	}
+}
+
+/// Each watched file's path, modification time and length (missing: `None`
+/// and 0).
+type Stamp = Vec<(PathBuf, Option<SystemTime>, u64)>;
+
+/// Every theme Tern offers, sorted by name, and omp's choice among them.
+#[derive(Debug)]
+pub struct Themes {
+	/// Built-in and user themes by name.
+	list:       Vec<Theme>,
+	/// What omp shows: `config.yml`'s choice, or what a palette named since.
+	omp:        Choice,
+	/// What `config.yml` chose when last read.
+	config:     Choice,
+	/// [`Self::omp`] is what a program's palette named, not `config.yml`.
+	heard:      bool,
+	/// Where omp's configuration is read from; `None`: built-ins only.
+	source:     Option<Source>,
+	/// omp's files as last read, where the worker starts comparing.
+	stamp:      Stamp,
+	/// Raised by the worker when omp's files changed; `None` until it runs.
+	changed:    Option<Arc<AtomicBool>>,
+	/// Counts changes to the catalogue or omp's choice while Tern runs.
+	generation: u64,
+}
+
+impl Themes {
+	/// omp's built-in themes alone, following omp's defaults (headless
+	/// sessions: nothing from the user's configuration).
+	pub fn builtin() -> Self {
+		Self {
+			list:       BUILTIN.clone(),
+			omp:        Choice::default(),
+			config:     Choice::default(),
+			heard:      false,
+			source:     None,
+			stamp:      Stamp::new(),
+			changed:    None,
+			generation: 0,
+		}
+	}
+
+	/// The built-in themes, the user's from omp's `themes/` directory, and
+	/// omp's choice from its `config.yml` ([`Source::find`]).
+	pub fn load() -> Self {
+		Source::find().map_or_else(Self::builtin, Self::load_from)
+	}
+
+	/// [`Self::load`] from `source`.
+	pub fn load_from(source: Source) -> Self {
+		let stamp = stamp(&source.dir);
+		let (list, config) = read(&source.dir);
+		let config = config.unwrap_or_default();
+		Self {
+			list,
+			omp: config.clone(),
+			config,
+			heard: false,
+			source: Some(source),
+			stamp,
+			changed: None,
+			generation: 0,
+		}
+	}
+
+	/// Counts changes to the catalogue (its indices may have moved) or
+	/// omp's choice since launch ([`Self::poll`], [`Self::hear`]).
+	pub const fn generation(&self) -> u64 {
+		self.generation
+	}
+
+	/// Where omp's configuration is read from (`None`: nowhere, built-ins
+	/// only).
+	pub const fn source(&self) -> Option<&Source> {
+		self.source.as_ref()
+	}
+
+	/// Whether omp's choice is what a program's palette named rather than
+	/// `config.yml`'s.
+	pub const fn heard(&self) -> bool {
+		self.heard
+	}
+
+	/// Starts the worker watching omp's `config.yml` and `themes/*.json`
+	/// (once, and only with a [`Source`]); `wake` wakes the window after a
+	/// change, which [`Self::poll`] then reads. A change counts once the
+	/// files have been still for one look, so a half-written file is not
+	/// read.
+	pub fn watch(&mut self, wake: Wake) {
+		let Some(source) = &self.source else {
+			return;
+		};
+		if self.changed.is_some() {
+			return;
+		}
+		let (dir, mut last) = (source.dir.clone(), self.stamp.clone());
+		let changed = Arc::new(AtomicBool::new(false));
+		let flag = Arc::clone(&changed);
+		let spawned = std::thread::Builder::new()
+			.name(String::from("tern-omp-themes"))
+			.spawn(move || {
+				let mut moving = false;
+				// Until the catalogue goes.
+				while Arc::strong_count(&flag) > 1 {
+					std::thread::sleep(WATCH);
+					let now = stamp(&dir);
+					if now != last {
+						last = now;
+						moving = true;
+					} else if std::mem::take(&mut moving) {
+						flag.store(true, Ordering::Relaxed);
+						wake();
+					}
+				}
+			});
+		if spawned.is_ok() {
+			self.changed = Some(changed);
+		}
+	}
+
+	/// Reads omp's files again when the worker saw them change; true when
+	/// the catalogue or omp's choice changed.
+	pub fn poll(&mut self) -> bool {
+		if !self
+			.changed
+			.as_ref()
+			.is_some_and(|c| c.swap(false, Ordering::Relaxed))
+		{
+			return false;
+		}
+		let Some(dir) = self.source.as_ref().map(|s| s.dir.clone()) else {
+			return false;
+		};
+		self.reload(&dir)
+	}
+
+	/// Reads the catalogue from `dir` again, keeping the themes only a
+	/// palette described, and takes `config.yml`'s choice when it differs
+	/// from the last one read (an unparsable file chooses nothing new).
+	fn reload(&mut self, dir: &Path) -> bool {
+		self.stamp = stamp(dir);
+		let (mut list, config) = read(dir);
+		let old = std::mem::take(&mut self.list);
+		let described: Vec<Theme> = old
+			.iter()
+			.filter(|t| t.path.is_none() && !list.iter().any(|n| n.name == t.name))
+			.cloned()
+			.collect();
+		if !described.is_empty() {
+			list.extend(described);
+			list.sort_by(|a, b| a.name.cmp(&b.name));
+		}
+		let mut changed = list != old;
+		self.list = list;
+		if let Some(config) = config
+			&& config != self.config
+		{
+			self.omp = config.clone();
+			self.config = config;
+			self.heard = false;
+			changed = true;
+		}
+		self.generation += u64::from(changed);
+		changed
+	}
+
+	/// A pane's program sent `palette` (omp's `t`, naming the themes it
+	/// shows); `heard` is the last one that pane sent. Its names become
+	/// omp's choice for their appearances (one it names nothing for goes
+	/// back to `config.yml`'s), and a name the catalogue lacks joins it,
+	/// grown from the palette's colours. True when omp's choice
+	/// or the catalogue changed. The built-ins alone (headless sessions)
+	/// keep omp's defaults.
+	pub fn hear(&mut self, heard: &mut Heard, palette: &ProgramPalette) -> bool {
+		let names = [&palette.dark_name, &palette.light_name];
+		if self.source.is_none()
+			|| (heard.version == palette.version && heard.names.iter().eq(names))
+		{
+			return false;
+		}
+		*heard = Heard { version: palette.version, names: names.map(Option::clone) };
+		let (len, before) = (self.list.len(), self.omp.clone());
+		let sides = [
+			(true, &palette.dark_name, &palette.dark),
+			(false, &palette.light_name, &palette.light),
+		];
+		for (dark, name, colors) in sides {
+			let Some(name) = name else {
+				// omp names one theme when it shows it whatever the
+				// appearance, or previews it: the other slot is config.yml's.
+				*self.omp.slot(dark) = self.config.get(dark).map(str::to_owned);
+				continue;
+			};
+			if self.position(name).is_none() {
+				if colors.is_empty() {
+					continue;
+				}
+				self.describe(name, colors);
+			}
+			*self.omp.slot(dark) = Some(name.clone());
+		}
+		let changed = self.list.len() != len || self.omp != before;
+		self.heard = self.omp != self.config;
+		self.generation += u64::from(changed);
+		changed
+	}
+
+	/// Adds theme `name` grown from a palette's resolved `colors` (export
+	/// surfaces among them).
+	fn describe(&mut self, name: &str, colors: &BTreeMap<String, String>) {
+		let (export, colors): (BTreeMap<_, _>, BTreeMap<_, _>) = colors
+			.iter()
+			.map(|(k, v)| (k.clone(), Value::String(v.clone())))
+			.partition(|(k, _)| matches!(k.as_str(), "pageBg" | "cardBg" | "infoBg"));
+		let (dark, variant) = derive(&Json { vars: BTreeMap::new(), colors, export });
+		self.list.push(Theme { name: name.to_owned(), dark, variant, path: None });
+		self.list.sort_by(|a, b| a.name.cmp(&b.name));
+	}
+
+	/// Theme `index`.
+	pub fn get(&self, index: usize) -> Option<&Theme> {
+		self.list.get(index)
+	}
+
+	/// Every theme, by name.
+	pub fn iter(&self) -> std::slice::Iter<'_, Theme> {
+		self.list.iter()
+	}
+
+	/// The index of the theme called `name` (case-insensitively).
+	pub fn position(&self, name: &str) -> Option<usize> {
+		let name = name.trim();
+		self
+			.list
+			.iter()
+			.position(|t| t.name.eq_ignore_ascii_case(name))
+	}
+
+	/// What omp's configuration chooses.
+	pub const fn omp(&self) -> &Choice {
+		&self.omp
+	}
+
+	/// The index of the theme for appearance `dark`: `pinned` (Tern's own
+	/// choice), else omp's, else omp's default, else the first theme of that
+	/// appearance; names that no longer exist fall through.
+	pub fn chosen(&self, dark: bool, pinned: Option<&str>) -> usize {
+		let default = if dark { DEFAULT_DARK } else { DEFAULT_LIGHT };
+		[pinned, self.omp.get(dark), Some(default)]
+			.into_iter()
+			.flatten()
+			.find_map(|name| self.position(name))
+			.or_else(|| self.list.iter().position(|t| t.dark == dark))
+			.unwrap_or(0)
+	}
+}
+
+impl<'a> IntoIterator for &'a Themes {
+	type IntoIter = std::slice::Iter<'a, Theme>;
+	type Item = &'a Theme;
+
+	fn into_iter(self) -> Self::IntoIter {
+		self.iter()
+	}
+}
+
+/// The built-in themes plus the user's from agent directory `dir`'s
+/// `themes/`, and the choice of its settings file: `None` when that is
+/// present but unparsable, default when absent. User themes that share a
+/// built-in's name are skipped, as omp does; unreadable ones are left out.
+fn read(dir: &Path) -> (Vec<Theme>, Option<Choice>) {
+	let mut list = BUILTIN.clone();
+	let files = std::fs::read_dir(dir.join("themes"))
+		.into_iter()
+		.flatten()
+		.flatten();
+	for path in files.map(|e| e.path()) {
+		let Some(name) = path
+			.extension()
+			.is_some_and(|e| e == "json")
+			.then(|| path.file_stem().and_then(|s| s.to_str()))
+			.flatten()
+		else {
+			continue;
+		};
+		if list.iter().any(|t| t.name == name) {
+			continue;
+		}
+		let Some(json) = std::fs::read(&path)
+			.ok()
+			.and_then(|text| serde_json::from_slice::<Json>(&text).ok())
+		else {
+			continue;
+		};
+		let (dark, variant) = derive(&json);
+		list.push(Theme { name: name.to_owned(), dark, variant, path: Some(path) });
+	}
+	list.sort_by(|a, b| a.name.cmp(&b.name));
+	let config = CONFIGS
+		.iter()
+		.find_map(|name| std::fs::read_to_string(dir.join(name)).ok())
+		.map_or(Some(Choice::default()), |text| choice(&text, &list));
+	(list, config)
+}
+
+/// omp's files under agent directory `dir` as they are now: its settings
+/// files and `themes/*.json`.
+fn stamp(dir: &Path) -> Stamp {
+	let themes = std::fs::read_dir(dir.join("themes"))
+		.into_iter()
+		.flatten()
+		.flatten()
+		.map(|e| e.path())
+		.filter(|p| p.extension().is_some_and(|e| e == "json"));
+	let mut files: Stamp = CONFIGS
+		.iter()
+		.map(|name| dir.join(name))
+		.chain(themes)
+		.map(|path| {
+			let meta = std::fs::metadata(&path).ok();
+			let modified = meta.as_ref().and_then(|m| m.modified().ok());
+			let len = meta.map_or(0, |m| m.len());
+			(path, modified, len)
+		})
+		.collect();
+	files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+	files
+}
+
+/// The parsed built-in themes, by name.
+static BUILTIN: LazyLock<Vec<Theme>> = LazyLock::new(|| {
+	/// `themes/omp.json`.
+	#[derive(Deserialize)]
+	struct Bundle {
+		/// Theme files by name.
+		themes: BTreeMap<String, Json>,
+	}
+	let bundle: Bundle = serde_json::from_str(BUNDLE)
+		.unwrap_or_else(|e| unreachable!("themes/omp.json is generated and parses: {e}"));
+	bundle
+		.themes
+		.into_iter()
+		.map(|(name, json)| {
+			let (dark, variant) = derive(&json);
+			Theme { name, dark, variant, path: None }
+		})
+		.collect()
+});
+
+/// omp's `theme` setting in `config.yml`: `theme: {dark: …, light: …}`,
+/// or the older single name, which fills the slot of its own appearance;
+/// `None` when the file is not a YAML document (say, half written).
+fn choice(yaml: &str, themes: &[Theme]) -> Option<Choice> {
+	let doc = yaml_rust::YamlLoader::load_from_str(yaml)
+		.ok()
+		.and_then(|docs| docs.into_iter().next())?;
+	let theme = &doc["theme"];
+	if let Some(name) = theme.as_str() {
+		let dark = themes
+			.iter()
+			.find(|t| t.name == name)
+			.is_none_or(|t| t.dark);
+		let name = Some(name.to_owned());
+		return Some(if dark {
+			Choice { dark: name, light: None }
+		} else {
+			Choice { dark: None, light: name }
+		});
+	}
+	let slot = |key: &str| theme[key].as_str().map(str::to_owned);
+	Some(Choice { dark: slot("dark"), light: slot("light") })
+}
+
+/// An omp theme file (`packages/tui/src/theme/schema.ts`).
+#[derive(Deserialize)]
+struct Json {
+	/// Named colours the tokens may refer to.
+	#[serde(default)]
+	vars:   BTreeMap<String, Value>,
+	/// Text and fill tokens.
+	colors: BTreeMap<String, Value>,
+	/// The HTML export's surfaces (`pageBg`, `cardBg`, `infoBg`).
+	#[serde(default)]
+	export: BTreeMap<String, Value>,
+}
+
+impl Json {
+	/// Token `token`, resolved: `#hex`, a 256-colour index, or a var name
+	/// (optionally `$`-prefixed) followed through `vars`, then through the
+	/// other tokens. `None` for `""` (the terminal default) and anything
+	/// unresolvable.
+	fn color(&self, token: &str) -> Option<Rgb8> {
+		self.resolve(self.colors.get(token)?, 0)
+	}
+
+	/// Export surface `key`, resolved like [`Self::color`].
+	fn export(&self, key: &str) -> Option<Rgb8> {
+		self.resolve(self.export.get(key)?, 0)
+	}
+
+	/// `value` resolved, following at most a few references.
+	fn resolve(&self, value: &Value, depth: u8) -> Option<Rgb8> {
+		if depth > 8 {
+			return None;
+		}
+		match value {
+			Value::Number(n) => n.as_u64().and_then(|i| u8::try_from(i).ok()).map(ansi256),
+			Value::String(s) if s.starts_with('#') => Rgba8::parse_hex(s).map(Rgba8::rgb),
+			Value::String(s) if !s.is_empty() => {
+				let name = s.strip_prefix('$').unwrap_or(s);
+				let next = self.vars.get(name).or_else(|| self.colors.get(name))?;
+				self.resolve(next, depth + 1)
+			},
+			_ => None,
+		}
+	}
+
+	/// Every chromatic colour the theme's text tokens and vars name, the
+	/// pool the hue-matched ANSI colours come from.
+	fn palette(&self) -> Vec<Rgb8> {
+		self
+			.colors
+			.iter()
+			.filter(|(token, _)| !token.ends_with("Bg"))
+			.map(|(_, v)| v)
+			.chain(self.vars.values())
+			.filter_map(|v| self.resolve(v, 0))
+			.filter(|c| c.to_oklch().0[1] >= 0.05)
+			.collect()
+	}
+}
+
+/// omp's 256-colour table (`paletteToRgb`): the 16 xterm defaults, the
+/// 6×6×6 cube and the grey ramp.
+fn ansi256(index: u8) -> Rgb8 {
+	/// Indices 0–15.
+	const BASE: [u32; 16] = [
+		0x000000, 0x800000, 0x008000, 0x808000, 0x000080, 0x800080, 0x008080, 0xc0c0c0, 0x808080,
+		0xff0000, 0x00ff00, 0xffff00, 0x0000ff, 0xff00ff, 0x00ffff, 0xffffff,
+	];
+	/// The cube's channel levels.
+	const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
+	match index {
+		0..16 => Rgb8::from_u32(BASE[usize::from(index)]),
+		16..232 => {
+			let n = usize::from(index - 16);
+			Rgb8::new(CUBE[n / 36], CUBE[n / 6 % 6], CUBE[n % 6])
+		},
+		_ => Rgb8([8 + (index - 232) * 10; 3]),
+	}
+}
+
+/// The ANSI hues (Oklch) of red, green, yellow, blue, magenta and cyan.
+const HUES: [f64; 6] = [27.0, 145.0, 92.0, 262.0, 330.0, 205.0];
+
+/// How far (degrees) a theme colour's hue may sit from an ANSI hue and
+/// still stand for it.
+const HUE_REACH: f64 = 40.0;
+
+/// `L C H` as sRGB bytes.
+fn lch(l: f64, c: f64, h: f64) -> Rgb8 {
+	Rgb8::from_oklch(Oklch([l, c, h]))
+}
+
+/// `a` moved towards `b` by `t` (0–1) in Oklab: perceptually even blends
+/// of text into its background.
+pub fn mix(a: Rgb8, b: Rgb8, t: f64) -> Rgb8 {
+	let (Oklab(x), Oklab(y)) = (a.to_oklch().to::<Oklab>(), b.to_oklch().to::<Oklab>());
+	let lerp = |i: usize| (y[i] - x[i]).mul_add(t, x[i]);
+	Rgb8::from_oklch(Oklab([lerp(0), lerp(1), lerp(2)]).to())
+}
+
+/// The shorter angle between hues `a` and `b` (degrees).
+fn hue_gap(a: f64, b: f64) -> f64 {
+	((a - b + 540.0).rem_euclid(360.0) - 180.0).abs()
+}
+
+/// `c` with its Oklch lightness moved by `dl`.
+fn relit(c: Rgb8, dl: f64) -> Rgb8 {
+	let Oklch([l, ch, h]) = c.to_oklch();
+	lch((l + dl).clamp(0.0, 1.0), ch, h)
+}
+
+/// A theme's [`Variant`] (and whether it is dark) grown from its omp tokens
+/// (see the module docs).
+fn derive(json: &Json) -> (bool, Variant) {
+	let token = |name: &str| json.color(name);
+	let background = json
+		.export("pageBg")
+		.or_else(|| token("statusLineBg"))
+		.unwrap_or(Rgb8::from_u32(0x18_18_1e));
+	let dark = background.to_oklch().0[0] < 0.6;
+	// omp's HTML export defaults for text left at the terminal default.
+	let text = token("text").unwrap_or(if dark {
+		Rgb8::from_u32(0xe5_e5_e7)
+	} else {
+		Rgb8::BLACK
+	});
+	let foreground = correct(text, background, &[], 7.0);
+	let page = relit(background, if dark { -0.045 } else { -0.035 });
+	let ink = correct(correct(text, page, &[], 7.0), background, &[], 7.0);
+	let readable = |c: Rgb8, min: f64| correct(c, background, &[], min);
+	let accent_raw = token("accent")
+		.or_else(|| token("borderAccent"))
+		.unwrap_or(foreground);
+	let accent = readable(accent_raw, 3.0);
+	let second = token("borderAccent")
+		.or_else(|| token("border"))
+		.filter(|&c| c != accent_raw)
+		.unwrap_or(accent_raw);
+	let status = ["success", "error", "warning"]
+		.map(|name| token(name).map_or(foreground, |c| readable(c, 3.0)));
+	let muted = token("muted").unwrap_or_else(|| mix(ink, background, 0.5));
+	let dim = token("dim").unwrap_or_else(|| mix(ink, background, 0.7));
+	let tones = [
+		mix(ink, background, if dark { 0.25 } else { 0.32 }),
+		readable(muted, 2.8),
+		readable(dim, 1.8),
+	];
+
+	// Red, green and yellow are the semantic tokens when their hue fits,
+	// then the theme's nearest colour; every hue falls back to one grown at
+	// the reds' lightness and chroma.
+	let pool = json.palette();
+	let semantic = [status[1], status[0], status[2]];
+	let (base_l, base_c) = {
+		let Oklch([l, c, _]) = semantic[0].to_oklch();
+		if c < 0.05 {
+			if dark { (0.7, 0.13) } else { (0.52, 0.15) }
+		} else {
+			(l, c)
+		}
+	};
+	let normal: [Rgb8; 6] = std::array::from_fn(|i| {
+		let hue = HUES[i];
+		let fits = |c: &Rgb8| hue_gap(c.to_oklch().0[2], hue) <= HUE_REACH;
+		let chosen = semantic
+			.get(i)
+			.copied()
+			.filter(fits)
+			.or_else(|| {
+				pool.iter().copied().filter(fits).min_by(|a, b| {
+					hue_gap(a.to_oklch().0[2], hue).total_cmp(&hue_gap(b.to_oklch().0[2], hue))
+				})
+			})
+			.unwrap_or_else(|| lch(base_l, base_c, hue));
+		readable(chosen, 3.0)
+	});
+	let mut ansi = [Rgb8::BLACK; 16];
+	for (i, &c) in normal.iter().enumerate() {
+		ansi[i + 1] = c;
+		ansi[i + 9] = readable(relit(c, if dark { 0.08 } else { 0.05 }), 3.0);
+	}
+	ansi[8] = readable(dim, 3.0);
+	if dark {
+		ansi[0] = mix(background, foreground, 0.2);
+		ansi[7] = readable(mix(foreground, background, 0.15), 4.5);
+		ansi[15] = mix(foreground, Rgb8::WHITE, 0.6);
+	} else {
+		ansi[0] = readable(foreground, 4.5);
+		ansi[7] = mix(background, foreground, 0.25);
+		ansi[15] = mix(background, foreground, 0.1);
+	}
+
+	let card = json
+		.export("cardBg")
+		.unwrap_or_else(|| mix(background, ink, 0.04));
+	let chrome = Chrome {
+		page,
+		card,
+		raise: mix(background, ink, 0.07),
+		pop: card,
+		ink,
+		tones,
+		accent,
+		accent_ink: readable(accent, 4.5),
+		grad: [readable(second, 3.0), accent],
+		wash: [accent, second],
+		status,
+	};
+	let variant = Variant {
+		background,
+		foreground,
+		cursor: readable(accent, 4.5),
+		cursor_text: background,
+		selection: accent,
+		ansi,
+		chrome,
+	};
+	(dark, variant)
+}
+
+/// `--ansi0` … `--ansi15`.
+const ANSI_TOKENS: [&str; 16] = [
+	"--ansi0", "--ansi1", "--ansi2", "--ansi3", "--ansi4", "--ansi5", "--ansi6", "--ansi7",
+	"--ansi8", "--ansi9", "--ansi10", "--ansi11", "--ansi12", "--ansi13", "--ansi14", "--ansi15",
+];
+
+/// A colour as the `r,g,b` channel list CSS `rgba(var(--x), a)` takes.
+fn channels(Rgb8([r, g, b]): Rgb8) -> String {
+	format!("{r},{g},{b}")
+}
+
+impl Variant {
+	/// The custom properties that apply this variant on the root element:
+	/// kit tokens it sets outright, the grid's `--tv-*`/`--ansi*`, and the
+	/// `--tn-*` channels `themes.css` turns into glass-aware surfaces.
+	pub fn tokens(&self) -> Vec<(&'static str, String)> {
+		let c = &self.chrome;
+		let [t2, t3, t4] = c.tones;
+		let [ok, bad, warn] = c.status;
+		let mut out = vec![
+			("--tn-page-rgb", channels(c.page)),
+			("--tn-panel-rgb", channels(self.background)),
+			("--tn-ink-rgb", channels(c.ink)),
+			("--tn-pop-rgb", channels(c.pop)),
+			("--tn-sel-rgb", channels(self.selection)),
+			("--tn-wash-a-rgb", channels(c.wash[0])),
+			("--tn-wash-b-rgb", channels(c.wash[1])),
+			("--card", c.card.to_string()),
+			("--raise", c.raise.to_string()),
+			("--ink", c.ink.to_string()),
+			("--t1", c.ink.to_string()),
+			("--t2", t2.to_string()),
+			("--t3", t3.to_string()),
+			("--t4", t4.to_string()),
+			("--accent", c.accent.to_string()),
+			("--accent-rgb", channels(c.accent)),
+			("--accent-ink", c.accent_ink.to_string()),
+			("--a1", c.grad[0].to_string()),
+			("--a2", c.grad[1].to_string()),
+			("--ok", ok.to_string()),
+			("--bad", bad.to_string()),
+			("--warn", warn.to_string()),
+			("--tv-bg", self.background.to_string()),
+			("--tv-fg", self.foreground.to_string()),
+			("--tv-cur", self.cursor.to_string()),
+			("--tv-cur-ink", self.cursor_text.to_string()),
+			("--tv-sel-a", c.wash[0].to_string()),
+			("--tv-sel-b", c.wash[1].to_string()),
+		];
+		out.extend(
+			ANSI_TOKENS
+				.iter()
+				.zip(self.ansi)
+				.map(|(&name, color)| (name, color.to_string())),
+		);
+		out
+	}
+
+	/// The picker's swatch strip: the six ANSI hues, then the accent.
+	pub fn swatch(&self) -> [Rgb8; 7] {
+		let a = &self.ansi;
+		[a[1], a[3], a[2], a[6], a[4], a[5], self.chrome.accent]
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A theme file from JSON text.
+	fn json(text: &str) -> Json {
+		serde_json::from_str(text).expect("theme json")
+	}
+
+	/// omp's default profile in `dir`.
+	fn source(dir: &Path) -> Source {
+		Source { dir: dir.to_path_buf(), profile: None }
+	}
+
+	/// The name of the theme chosen for appearance `dark` (nothing pinned).
+	fn chosen(themes: &Themes, dark: bool) -> String {
+		themes
+			.get(themes.chosen(dark, None))
+			.map(|t| t.name.clone())
+			.expect("a theme")
+	}
+
+	/// [`Source::resolve`] over the environment `vars`.
+	fn resolve(vars: &[(&str, &str)]) -> Option<Source> {
+		Source::resolve(|key| {
+			vars
+				.iter()
+				.find(|(k, _)| *k == key)
+				.map(|(_, v)| OsString::from(v))
+		})
+	}
+
+	#[test]
+	fn omps_directory_resolves_as_omp_resolves_it() {
+		let at = |dir: &str, profile: Option<&str>| {
+			Some(Source { dir: PathBuf::from(dir), profile: profile.map(str::to_owned) })
+		};
+		let home = ("HOME", "/h");
+		assert_eq!(resolve(&[]), None);
+		assert_eq!(resolve(&[home]), at("/h/.omp/agent", None));
+		assert_eq!(resolve(&[home, ("PI_CONFIG_DIR", ".pi")]), at("/h/.pi/agent", None));
+		assert_eq!(resolve(&[home, ("PI_CODING_AGENT_DIR", "/x")]), at("/x", None));
+		// A named profile has its own directory whatever the agent dir says;
+		// OMP_PROFILE beats PI_PROFILE.
+		let work = at("/h/.omp/profiles/work/agent", Some("work"));
+		assert_eq!(resolve(&[home, ("OMP_PROFILE", " work "), ("PI_CODING_AGENT_DIR", "/x")]), work);
+		assert_eq!(resolve(&[home, ("PI_PROFILE", "work")]), work);
+		assert_eq!(resolve(&[home, ("OMP_PROFILE", "work"), ("PI_PROFILE", "home")]), work);
+		// An empty OMP_PROFILE, `default` or an invalid name is the default
+		// profile, not PI_PROFILE's.
+		for omp in ["", "default", "Work", "a.", "con", "../x"] {
+			let vars = [home, ("OMP_PROFILE", omp), ("PI_PROFILE", "work")];
+			assert_eq!(resolve(&vars), at("/h/.omp/agent", None), "{omp:?}");
+		}
+		// ...and it ignores an agent dir a parent omp set for PI_PROFILE's
+		// profile, but keeps any other.
+		let inherited = [
+			home,
+			("OMP_PROFILE", ""),
+			("PI_PROFILE", "work"),
+			("PI_CODING_AGENT_DIR", "/h/.omp/profiles/work/agent"),
+		];
+		assert_eq!(resolve(&inherited), at("/h/.omp/agent", None));
+		let own =
+			[home, ("OMP_PROFILE", ""), ("PI_PROFILE", "work"), ("PI_CODING_AGENT_DIR", "/x")];
+		assert_eq!(resolve(&own), at("/x", None));
+	}
+
+	#[test]
+	fn a_config_change_is_picked_up_by_the_watcher() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let config = dir.path().join("config.yml");
+		std::fs::write(&config, "theme:\n  dark: dark-nord\n").expect("write");
+		let mut themes = Themes::load_from(source(dir.path()));
+		assert_eq!(chosen(&themes, true), "dark-nord");
+		themes.watch(Arc::new(|| {}));
+		std::fs::write(&config, "theme:\n  dark: amethyst\n").expect("write");
+		let deadline = std::time::Instant::now() + Duration::from_secs(10);
+		while !themes.poll() {
+			assert!(std::time::Instant::now() < deadline, "the change was never seen");
+			std::thread::sleep(Duration::from_millis(20));
+		}
+		assert_eq!(chosen(&themes, true), "amethyst");
+		// A new theme file joins the catalogue the same way.
+		std::fs::create_dir(dir.path().join("themes")).expect("themes dir");
+		let theme = r##"{"colors":{"accent":"#ff8800"},"export":{"pageBg":"#101010"}}"##;
+		std::fs::write(dir.path().join("themes/mine.json"), theme).expect("write");
+		let deadline = std::time::Instant::now() + Duration::from_secs(10);
+		while !themes.poll() {
+			assert!(std::time::Instant::now() < deadline, "the new theme was never seen");
+			std::thread::sleep(Duration::from_millis(20));
+		}
+		assert!(themes.position("mine").is_some());
+	}
+
+	#[test]
+	fn a_palette_names_omps_theme_until_config_yml_chooses_again() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		std::fs::write(dir.path().join("config.yml"), "theme:\n  dark: dark-nord\n").expect("write");
+		let mut themes = Themes::load_from(source(dir.path()));
+		let mut heard = Heard::new();
+		let colors: BTreeMap<String, String> = [("pageBg", "#0a0a0a"), ("accent", "#ff5fd7")]
+			.map(|(k, v)| (k.to_owned(), v.to_owned()))
+			.into();
+		let palette = ProgramPalette {
+			dark: colors,
+			dark_name: Some(String::from("elsewhere")),
+			version: 1,
+			..ProgramPalette::default()
+		};
+		let headless = Themes::builtin().hear(&mut Heard::new(), &palette);
+		assert!(!headless, "headless sessions keep omp's defaults");
+		assert!(themes.hear(&mut heard, &palette));
+		assert!(themes.heard());
+		// A name the catalogue lacks joins it, grown from the palette.
+		let elsewhere = themes.get(themes.chosen(true, None)).expect("a theme");
+		assert_eq!((elsewhere.name.as_str(), elsewhere.dark), ("elsewhere", true));
+		assert_eq!(elsewhere.variant.background, Rgb8::from_u32(0x0a_0a_0a));
+		// The same palette again (another surface change) is no news; the
+		// light slot, not named, keeps its default.
+		assert!(!themes.hear(&mut heard, &palette));
+		assert_eq!(chosen(&themes, false), DEFAULT_LIGHT);
+		// A palette naming one theme (omp previewing it) leaves the other
+		// appearance to config.yml.
+		let preview = ProgramPalette {
+			light_name: Some(String::from("light-arctic")),
+			version: 2,
+			..ProgramPalette::default()
+		};
+		assert!(themes.hear(&mut heard, &preview));
+		assert_eq!([chosen(&themes, true), chosen(&themes, false)], ["dark-nord", "light-arctic"]);
+		assert!(themes.hear(&mut heard, &palette));
+		assert_eq!([chosen(&themes, true), chosen(&themes, false)], ["elsewhere", DEFAULT_LIGHT]);
+		// A settings write that leaves the theme alone keeps what was heard;
+		// one that changes it wins, and the described theme stays.
+		std::fs::write(dir.path().join("config.yml"), "theme:\n  dark: dark-nord\nx: 1\n")
+			.expect("write");
+		themes.reload(dir.path());
+		assert_eq!(chosen(&themes, true), "elsewhere");
+		std::fs::write(dir.path().join("config.yml"), "theme:\n  dark: amethyst\n").expect("write");
+		assert!(themes.reload(dir.path()));
+		assert_eq!(chosen(&themes, true), "amethyst");
+		assert!(!themes.heard() && themes.position("elsewhere").is_some());
+		// A half-written file chooses nothing new.
+		std::fs::write(dir.path().join("config.yml"), "theme: [").expect("write");
+		themes.reload(dir.path());
+		assert_eq!(chosen(&themes, true), "amethyst");
+	}
+
+	#[test]
+	fn every_vendored_theme_parses_and_omp_defaults_exist() {
+		let themes = Themes::builtin();
+		assert!(themes.iter().count() > 90);
+		assert!(themes.iter().any(|t| t.dark) && themes.iter().any(|t| !t.dark));
+		let dark = themes.get(themes.chosen(true, None)).expect("dark");
+		assert_eq!((dark.name.as_str(), dark.dark), (DEFAULT_DARK, true));
+		let light = themes.get(themes.chosen(false, None)).expect("light");
+		assert_eq!((light.name.as_str(), light.dark), (DEFAULT_LIGHT, false));
+	}
+
+	#[test]
+	fn tokens_resolve_through_vars_colors_and_the_256_table() {
+		let theme = json(
+			r##"{"vars":{"a":"b","b":"#102030","c":244},
+			"colors":{"accent":"a","muted":"c","dim":"$a","thinkingText":"muted","text":"","x":"nope"},
+			"export":{"pageBg":"a"}}"##,
+		);
+		assert_eq!(theme.color("accent"), Some(Rgb8::from_u32(0x10_20_30)));
+		assert_eq!(theme.color("muted"), Some(Rgb8([128; 3])));
+		assert_eq!(theme.color("dim"), Some(Rgb8::from_u32(0x10_20_30)));
+		// A reference to another token (omp rejects it; a user theme may have
+		// it).
+		assert_eq!(theme.color("thinkingText"), Some(Rgb8([128; 3])));
+		assert_eq!(theme.color("text"), None);
+		assert_eq!(theme.color("x"), None);
+		assert_eq!(theme.export("pageBg"), Some(Rgb8::from_u32(0x10_20_30)));
+		assert_eq!(ansi256(196), Rgb8::from_u32(0xff_00_00));
+		assert_eq!(ansi256(9), Rgb8::from_u32(0xff_00_00));
+	}
+
+	#[test]
+	fn the_theme_decides_its_colours() {
+		let theme = json(
+			r##"{"colors":{"accent":"#ff5fd7","borderAccent":"#00d7ff","error":"#ff5f5f",
+			"success":"#5fd75f","warning":"#d7af5f","muted":"#808080","dim":"#585858","text":"",
+			"mdLink":"#5f87ff","syntaxType":"#00d7d7","thinkingHigh":"#d75fd7"},
+			"export":{"pageBg":"#101014","cardBg":"#16161c"}}"##,
+		);
+		let (dark, v) = derive(&theme);
+		assert!(dark);
+		assert_eq!(v.background, Rgb8::from_u32(0x10_10_14));
+		assert_eq!(v.chrome.accent, Rgb8::from_u32(0xff_5f_d7));
+		assert_eq!(v.chrome.status, [0x5f_d7_5f, 0xff_5f_5f, 0xd7_af_5f].map(Rgb8::from_u32));
+		// Semantic reds, greens and yellows; the hue-nearest theme colours
+		// for blue, magenta and cyan.
+		assert_eq!(v.ansi[1], Rgb8::from_u32(0xff_5f_5f));
+		assert_eq!(v.ansi[4], Rgb8::from_u32(0x5f_87_ff));
+		assert_eq!(v.ansi[5], Rgb8::from_u32(0xd7_5f_d7));
+		assert_eq!(v.ansi[6], Rgb8::from_u32(0x00_d7_d7));
+		assert_eq!(v.chrome.grad, [Rgb8::from_u32(0x00_d7_ff), v.chrome.accent]);
+	}
+
+	#[test]
+	fn a_pinned_name_beats_omps_choice_which_beats_the_default() {
+		let mut themes = Themes::builtin();
+		themes.omp = choice("theme:\n  dark: dark-nord\n  light: light-arctic\n", &themes.list)
+			.expect("yaml");
+		let name = |i: usize| themes.get(i).map(|t| t.name.clone());
+		assert_eq!(name(themes.chosen(true, None)).as_deref(), Some("dark-nord"));
+		assert_eq!(name(themes.chosen(false, None)).as_deref(), Some("light-arctic"));
+		assert_eq!(name(themes.chosen(true, Some("Amethyst"))).as_deref(), Some("amethyst"));
+		// A name that no longer exists falls through to omp's choice.
+		assert_eq!(name(themes.chosen(true, Some("gone"))).as_deref(), Some("dark-nord"));
+		// The old flat setting fills its own appearance's slot.
+		let flat = choice("theme: light-arctic\n", &themes.list);
+		assert_eq!(flat, Some(Choice { dark: None, light: Some(String::from("light-arctic")) }));
+	}
+
+	#[test]
+	fn user_themes_join_the_catalogue_without_shadowing_built_ins() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		std::fs::create_dir(dir.path().join("themes")).expect("themes dir");
+		let theme =
+			r##"{"name":"mine","colors":{"accent":"#ff8800"},"export":{"pageBg":"#fafafa"}}"##;
+		std::fs::write(dir.path().join("themes/mine.json"), theme).expect("write");
+		std::fs::write(dir.path().join("themes/titanium.json"), theme).expect("write");
+		std::fs::write(dir.path().join("config.yml"), "theme:\n  light: mine\n").expect("write");
+		let themes = Themes::load_from(source(dir.path()));
+		let mine = themes.get(themes.chosen(false, None)).expect("mine");
+		assert_eq!((mine.name.as_str(), mine.dark), ("mine", false));
+		assert!(mine.path.is_some());
+		let titanium = themes
+			.get(themes.position("titanium").expect("titanium"))
+			.expect("t");
+		assert!(titanium.path.is_none());
+	}
+
+	#[test]
+	fn text_reads_on_every_background() {
+		for t in Themes::builtin().iter() {
+			let (label, v) = (&t.name, t.variant);
+			let bg = v.background;
+			let fg = v.foreground.contrast(bg);
+			assert!(fg >= 7.0, "{label}: foreground {fg:.2}");
+			let ink = v.chrome.ink.contrast(bg);
+			assert!(ink >= 7.0, "{label}: chrome ink {ink:.2}");
+			let accent_ink = v.chrome.accent_ink.contrast(bg);
+			assert!(accent_ink >= 4.5, "{label}: accent ink {accent_ink:.2}");
+			let accent = v.chrome.accent.contrast(bg);
+			assert!(accent >= 3.0, "{label}: accent {accent:.2}");
+			let cursor = v.cursor.contrast(v.cursor_text);
+			assert!(cursor >= 4.5, "{label}: text under the cursor {cursor:.2}");
+			let t3 = v.chrome.tones[1].contrast(bg);
+			assert!(t3 >= 2.8, "{label}: meta text {t3:.2}");
+		}
+	}
+
+	#[test]
+	fn ansi_colours_read_on_their_background() {
+		for t in Themes::builtin().iter() {
+			let v = t.variant;
+			for (i, &color) in v.ansi.iter().enumerate() {
+				// Black on dark and white on light are the background's own
+				// family: programs use them for fills, not text.
+				let floor = match (t.dark, i) {
+					(true, 0) | (false, 7 | 15) => continue,
+					(true, 7 | 15) | (false, 0) => 4.5,
+					_ => 3.0,
+				};
+				let ratio = color.contrast(v.background);
+				assert!(ratio >= floor, "{}: ansi {i} {color} {ratio:.2} < {floor}", t.name);
+			}
+		}
+	}
+}

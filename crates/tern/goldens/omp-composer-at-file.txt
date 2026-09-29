@@ -1,0 +1,5 @@
+# `@` file completion: directories first with a trailing slash, file names strong and the directory dim on the right.
+ready
+surface-play "goldens/fixtures/omp-composer-at-file.jsonl" until 1
+wait 700
+shot omp-composer-at-file

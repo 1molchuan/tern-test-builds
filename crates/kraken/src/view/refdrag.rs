@@ -214,8 +214,9 @@ fn fade_out(app: &mut Kraken, ghost: NodeId) {
 fn target_at(app: &mut Kraken, x: f32, y: f32) -> Option<(NodeId, RefTarget)> {
 	app.ui.flush();
 	let hit = paint::hit_test(app.ui.document(), x, y)?;
-	let node = std::iter::once(hit)
-		.chain(app.ui.ancestors(hit))
+	let node = app
+		.ui
+		.inclusive_ancestors(hit)
 		.find(|&n| app.ui.attr(n, "data-ref").is_some())?;
 	let name = app.ui.attr(node, "data-ref")?.text()?.into_owned();
 	let tag = app.ui.attr(node, "data-tag").is_some();
@@ -242,7 +243,7 @@ mod tests {
 	/// once) with its history loaded.
 	fn app(root: &Path) -> Kraken {
 		let waker = Waker::default();
-		let mut session = Session::new(Settings::default(), waker.clone(), None);
+		let mut session = Session::new(Settings::default(), waker.clone(), None, true);
 		let repo = RepoSession::open(root.to_path_buf(), session.git_config(), None, &waker);
 		session.tabs[session.active].repo = Some(repo);
 		let mut app = Kraken::new(session);

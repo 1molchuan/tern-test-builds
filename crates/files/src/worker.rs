@@ -1,0 +1,1326 @@
+//! The engine's threads for one front end (a window, or one client of a
+//! daemon): [`Worker`] takes [`Request`]s and answers with [`Event`]s,
+//! waking the front end after each batch.
+//!
+//! - `files-main` owns the state: the root, the listing cache (what the
+//!   front end last saw of each folder, so refreshes go out as deltas), the
+//!   watcher, rate limits, git status scheduling and the filter index.
+//! - `files-list` threads (two) read folders in priority order (a folder
+//!   the user opened before a revealed file's ancestors before a hover
+//!   prefetch before a restored session), each with its own git exclude
+//!   matcher, and resolve blocks' projects.
+//! - `files-git` runs `git status` for the root's repository: at most one
+//!   run in flight, 300 ms after the last change that could matter, never
+//!   sooner than `max(1 s, 4 × the last run)` after the previous one, and
+//!   only while the pane shows. Results go out as deltas.
+//! - `files-op` runs file operations one at a time (their undo records
+//!   must apply in order) and the folders they touched are re-listed at
+//!   once, without waiting for the watcher.
+//! - The platform watcher ([`stencil_platform::watch::tree`]) reports
+//!   folders; a change in a folder the front end hasn't listed is dropped
+//!   at once, a listed one is re-read at most four times a second. Without
+//!   a live watcher, listed folders are re-read every 5 s while shown.
+//!   Hidden for 10 s, the watcher and status stop; shown again, listed
+//!   folders are re-read (as deltas) and status runs once.
+//!
+//! Nothing here touches the front end's thread.
+
+use std::{
+	cmp::Ordering as CmpOrdering,
+	collections::BinaryHeap,
+	path::{Path, PathBuf},
+	sync::{
+		Arc,
+		atomic::{AtomicBool, AtomicU64, Ordering},
+		mpsc::{self, Receiver, RecvTimeoutError, Sender},
+	},
+	thread::JoinHandle,
+	time::{Duration, Instant},
+};
+
+use parking_lot::{Condvar, Mutex};
+use rustc_hash::FxHashMap;
+use stencil_platform::watch;
+use stencil_vcs::{FileStatus, Repo, git::GitRepo};
+
+use crate::{
+	index::{Found, Indexer, WalkOpts},
+	listing::{self, Flags, Kind, Listing},
+	ops::{self, Trash},
+	proto::{Change, Event, Opts, Prio, RelPath, Request, join, rel_of},
+	status::{Status, StatusMap, parent},
+};
+
+/// Wakes the front end after events were queued.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Most paths a filter index holds.
+const INDEX_CAP: usize = 2_000_000;
+/// Most paths indexed under a home directory.
+const HOME_CAP: usize = 300_000;
+/// How long a hidden pane keeps its watcher.
+const HIDDEN_GRACE: Duration = Duration::from_secs(10);
+/// A listed folder is re-read at most this often on watcher changes.
+const RELIST_GAP: Duration = Duration::from_millis(250);
+/// Without a live watcher, listed folders are re-read this often.
+const POLL: Duration = Duration::from_secs(5);
+/// Git status waits this long after the last change.
+const STATUS_DEBOUNCE: Duration = Duration::from_millis(300);
+/// The filter index is rebuilt when older than this at the next filter.
+const INDEX_STALE: Duration = Duration::from_secs(60);
+/// An idle filter index is dropped after this.
+const INDEX_DROP: Duration = Duration::from_secs(300);
+
+/// How the engine runs.
+#[derive(Clone, Debug)]
+pub struct Config {
+	/// Where trashed files go (the system Trash, or a sandbox headless).
+	pub trash:   Trash,
+	/// Folder-reading threads.
+	pub listers: usize,
+	/// Watcher coalescing.
+	pub latency: Duration,
+}
+
+impl Default for Config {
+	fn default() -> Self {
+		Self { trash: Trash::System, listers: 2, latency: Duration::from_millis(100) }
+	}
+}
+
+/// The engine for one front end; dropping it stops every thread.
+pub struct Worker {
+	/// Into `files-main`.
+	tx:   Sender<Msg>,
+	/// Out of `files-main`.
+	rx:   Receiver<Event>,
+	/// `files-main`, joined on drop.
+	main: Option<JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for Worker {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("Worker")
+	}
+}
+
+impl Worker {
+	/// Starts the engine; `wake` runs (on an engine thread) whenever events
+	/// are ready.
+	///
+	/// # Errors
+	/// A thread couldn't be spawned.
+	pub fn start(config: Config, wake: Wake) -> std::io::Result<Self> {
+		let (tx, inbox) = mpsc::channel();
+		let (out, rx) = mpsc::channel();
+		let loop_tx = tx.clone();
+		let main = std::thread::Builder::new()
+			.name(String::from("files-main"))
+			.spawn(move || Main::new(config, loop_tx, out, wake).run(&inbox))?;
+		Ok(Self { tx, rx, main: Some(main) })
+	}
+
+	/// Sends a request.
+	pub fn send(&self, request: Request) {
+		let _ = self.tx.send(Msg::Req(request));
+	}
+
+	/// The next event, if one is ready.
+	pub fn try_recv(&self) -> Option<Event> {
+		self.rx.try_recv().ok()
+	}
+}
+
+impl Drop for Worker {
+	fn drop(&mut self) {
+		let _ = self.tx.send(Msg::Quit);
+		if let Some(main) = self.main.take() {
+			let _ = main.join();
+		}
+	}
+}
+
+/// Into `files-main`.
+enum Msg {
+	/// From the front end.
+	Req(Request),
+	/// A folder was read.
+	Listed {
+		/// The root it belongs to.
+		session: u64,
+		/// The folder.
+		dir:     RelPath,
+		/// Its entries or the error.
+		result:  Result<Listing, String>,
+	},
+	/// A project was resolved.
+	Resolved {
+		/// Asked about.
+		dir:  PathBuf,
+		/// Its workspace root.
+		root: PathBuf,
+	},
+	/// The watcher's batch.
+	Watch {
+		/// The root it belongs to.
+		session: u64,
+		/// What changed.
+		events:  Vec<watch::Event>,
+	},
+	/// A status run finished.
+	Status {
+		/// The root it belongs to.
+		session: u64,
+		/// The paths and summary, or the error.
+		result:  Result<(StatusMap, stencil_vcs::WorktreeSummary), String>,
+		/// How long git took.
+		took:    Duration,
+	},
+	/// Filter results.
+	Found {
+		/// The root it belongs to.
+		session: u64,
+		/// The results.
+		found:   Found,
+	},
+	/// An operation finished.
+	OpDone {
+		/// The root it belongs to.
+		session: u64,
+		/// The request's id.
+		id:      u32,
+		/// What happened.
+		outcome: ops::Outcome,
+	},
+	/// Stop.
+	Quit,
+}
+
+/// The root's repository as the listers use it.
+#[derive(Clone)]
+struct RepoCtx {
+	/// The repository.
+	git:    Arc<GitRepo>,
+	/// The root's path inside the repository (`a/b/`, or empty).
+	prefix: Vec<u8>,
+}
+
+/// A folder-reading job.
+struct Job {
+	/// Urgency.
+	prio: Prio,
+	/// Arrival order (FIFO within a priority).
+	seq:  u64,
+	/// What to do.
+	kind: JobKind,
+}
+
+/// What a lister does.
+enum JobKind {
+	/// Read a folder.
+	List {
+		/// The root it belongs to.
+		session:        u64,
+		/// The folder, relative.
+		dir:            RelPath,
+		/// The folder, absolute.
+		path:           PathBuf,
+		/// The folder itself is ignored.
+		parent_ignored: bool,
+		/// The folder is a symlink (checked for loops).
+		link:           bool,
+		/// The root, for loop checks.
+		root:           PathBuf,
+		/// The repository, for excludes.
+		repo:           Option<RepoCtx>,
+		/// Exclude matchers older than this are rebuilt (a `.gitignore`
+		/// changed).
+		excludes:       u64,
+	},
+	/// Find a directory's project.
+	Resolve(PathBuf),
+	/// Run an operation.
+	Op {
+		/// The root it belongs to.
+		session: u64,
+		/// The request's id.
+		id:      u32,
+		/// What to do.
+		change:  Change,
+	},
+}
+
+impl PartialEq for Job {
+	fn eq(&self, other: &Self) -> bool {
+		self.cmp(other) == CmpOrdering::Equal
+	}
+}
+
+impl Eq for Job {}
+
+impl PartialOrd for Job {
+	fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {
+		Some(self.cmp(other))
+	}
+}
+
+impl Ord for Job {
+	/// The max-heap pops the most urgent, oldest job first.
+	fn cmp(&self, other: &Self) -> CmpOrdering {
+		other.prio.cmp(&self.prio).then_with(|| other.seq.cmp(&self.seq))
+	}
+}
+
+/// The listers' shared queue.
+struct Queue {
+	/// Pending jobs.
+	jobs:  Mutex<BinaryHeap<Job>>,
+	/// Signals new jobs.
+	ready: Condvar,
+	/// Tells the listers to exit.
+	quit:  AtomicBool,
+}
+
+impl Queue {
+	/// Queues a job.
+	fn push(&self, job: Job) {
+		self.jobs.lock().push(job);
+		self.ready.notify_one();
+	}
+
+	/// Waits for the next job; `None` once quitting.
+	fn pop(&self) -> Option<Job> {
+		let mut jobs = self.jobs.lock();
+		loop {
+			if self.quit.load(Ordering::Relaxed) {
+				return None;
+			}
+			if let Some(job) = jobs.pop() {
+				return Some(job);
+			}
+			self.ready.wait(&mut jobs);
+		}
+	}
+}
+
+/// A lister thread: reads folders with its own exclude matcher.
+fn lister(queue: &Queue, tx: &Sender<Msg>) {
+	let mut excludes: Option<(PathBuf, u64, stencil_vcs::git::Excludes)> = None;
+	let mut path_buf = Vec::new();
+	while let Some(job) = queue.pop() {
+		let msg = match job.kind {
+			JobKind::List { session, dir, path, parent_ignored, link, root, repo, excludes: generation } => {
+				let result = if link && is_loop(&root, &path) {
+					Err(String::from("Loop"))
+				} else {
+					let matcher = repo.as_ref().and_then(|repo| {
+						let fresh = excludes
+							.as_ref()
+							.is_some_and(|(at, g, _)| at == repo.git.root() && *g >= generation);
+						if !fresh {
+							excludes = repo.git.excludes().ok().map(|e| (repo.git.root().to_path_buf(), generation, e));
+						}
+						excludes.as_mut().map(|(_, _, e)| (e, repo.prefix.as_slice()))
+					});
+					match matcher {
+						Some((ex, prefix)) => listing::read(&path, &dir, parent_ignored, &mut |rel, is_dir| {
+							path_buf.clear();
+							path_buf.extend_from_slice(prefix);
+							path_buf.extend_from_slice(rel);
+							ex.is_ignored(&path_buf, is_dir)
+						}),
+						None => listing::read(&path, &dir, parent_ignored, &mut |_, _| false),
+					}
+					.map_err(|e| io_message(&e))
+				};
+				Msg::Listed { session, dir, result }
+			},
+			JobKind::Resolve(dir) => {
+				let root = project_root(&dir);
+				Msg::Resolved { dir, root }
+			},
+			JobKind::Op { .. } => continue,
+		};
+		if tx.send(msg).is_err() {
+			return;
+		}
+	}
+}
+
+/// Whether symlinked folder `path` points at one of its own ancestors (or
+/// the root's).
+fn is_loop(root: &Path, path: &Path) -> bool {
+	let (Ok(target), Some(parent)) = (std::fs::canonicalize(path), path.parent()) else {
+		return false;
+	};
+	let parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+	let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+	parent.starts_with(&target) || root.starts_with(&target)
+}
+
+/// The workspace root of `dir` (git or jj), else `dir`.
+pub fn project_root(dir: &Path) -> PathBuf {
+	match stencil_vcs::detect_for_display(dir) {
+		Ok(Some(Repo::Git(repo))) => repo.root().to_path_buf(),
+		Ok(Some(Repo::Jj(ws))) => ws.root().to_path_buf(),
+		_ => dir.to_path_buf(),
+	}
+}
+
+/// An I/O error as a person reads it (no "(os error 13)").
+pub fn io_message(e: &std::io::Error) -> String {
+	match e.kind() {
+		std::io::ErrorKind::PermissionDenied => String::from("No permission"),
+		std::io::ErrorKind::NotFound => String::from("No such file or directory"),
+		std::io::ErrorKind::NotADirectory => String::from("Not a folder"),
+		_ => {
+			let text = e.to_string();
+			match text.find(" (os error") {
+				Some(at) => text[..at].to_owned(),
+				None => text,
+			}
+		},
+	}
+}
+
+/// The open root's state.
+struct Root {
+	/// Tags jobs and results for this root.
+	session:    u64,
+	/// The root folder.
+	path:       PathBuf,
+	/// Its repository, if any.
+	repo:       Option<RepoCtx>,
+	/// Exclude matcher for watcher filtering (main thread).
+	excludes:   Option<stencil_vcs::git::Excludes>,
+	/// What the front end last saw of each listed folder.
+	cache:      FxHashMap<RelPath, Listing>,
+	/// Folders being read, and whether the front end asked (a full listing
+	/// goes out) or the watcher did (a delta).
+	reading:    FxHashMap<RelPath, bool>,
+	/// Folders to re-read, and when.
+	due:        FxHashMap<RelPath, Instant>,
+	/// When each folder was last read.
+	last_read:  FxHashMap<RelPath, Instant>,
+	/// The watcher.
+	watch:      Option<watch::TreeWatch>,
+	/// Whether the watcher is live.
+	live:       bool,
+	/// The last status map sent.
+	status:     StatusMap,
+	/// A status run is in flight.
+	status_run: bool,
+	/// When the next status run should start.
+	status_due: Option<Instant>,
+	/// When the oldest change waiting for a status run arrived.
+	status_first: Option<Instant>,
+	/// When the last status run ended and how long it took.
+	status_end: Option<(Instant, Duration)>,
+	/// The filter index.
+	index:      Option<Indexer>,
+	/// When the filter was last used.
+	index_used: Instant,
+	/// A rescan made the index stale.
+	index_dirty: bool,
+	/// Exclude matchers older than this are rebuilt.
+	excludes_generation: u64,
+	/// The last poll without a live watcher.
+	polled:     Instant,
+}
+
+/// `files-main`.
+struct Main {
+	/// Configuration.
+	config:     Config,
+	/// Messages to itself (from listers, the watcher, git, ops).
+	tx:         Sender<Msg>,
+	/// Events out.
+	out:        Sender<Event>,
+	/// Wakes the front end.
+	wake:       Wake,
+	/// Wake pending.
+	dirty:      bool,
+	/// The listers' queue.
+	queue:      Arc<Queue>,
+	/// Lister threads.
+	listers:    Vec<JoinHandle<()>>,
+	/// Job order.
+	seq:        u64,
+	/// Root sessions.
+	sessions:   u64,
+	/// The open root.
+	root:       Option<Root>,
+	/// Options.
+	opts:       Opts,
+	/// The pane shows.
+	shown:      bool,
+	/// Since when it is hidden.
+	hidden_at:  Option<Instant>,
+	/// Resolved projects.
+	projects:   FxHashMap<PathBuf, PathBuf>,
+	/// Into `files-git`.
+	git:        Option<Sender<(u64, Arc<GitRepo>, Vec<u8>)>>,
+	/// Into `files-op`.
+	ops:        Option<Sender<Job>>,
+	/// Shared exclude generation.
+	generation: Arc<AtomicU64>,
+	/// Polling instead of watching ([`Request::Watch`]).
+	polling:    bool,
+}
+
+impl Main {
+	fn new(config: Config, tx: Sender<Msg>, out: Sender<Event>, wake: Wake) -> Self {
+		Self {
+			config,
+			tx,
+			out,
+			wake,
+			dirty: false,
+			queue: Arc::new(Queue {
+				jobs:  Mutex::new(BinaryHeap::new()),
+				ready: Condvar::new(),
+				quit:  AtomicBool::new(false),
+			}),
+			listers: Vec::new(),
+			seq: 0,
+			sessions: 0,
+			root: None,
+			opts: Opts::default(),
+			shown: true,
+			hidden_at: None,
+			projects: FxHashMap::default(),
+			git: None,
+			ops: None,
+			generation: Arc::new(AtomicU64::new(0)),
+			polling: false,
+		}
+	}
+
+	/// The loop: messages, then due timers, then one wake.
+	fn run(mut self, inbox: &Receiver<Msg>) {
+		loop {
+			let timeout = self.next_deadline().map(|at| at.saturating_duration_since(Instant::now()));
+			let msg = match timeout {
+				Some(t) => inbox.recv_timeout(t),
+				None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
+			};
+			match msg {
+				Ok(Msg::Quit) | Err(RecvTimeoutError::Disconnected) => break,
+				Ok(msg) => {
+					self.handle(msg);
+					while let Ok(msg) = inbox.try_recv() {
+						if matches!(msg, Msg::Quit) {
+							self.stop();
+							return;
+						}
+						self.handle(msg);
+					}
+				},
+				Err(RecvTimeoutError::Timeout) => {},
+			}
+			self.timers();
+			if std::mem::take(&mut self.dirty) {
+				(self.wake)();
+			}
+		}
+		self.stop();
+	}
+
+	/// Stops the threads.
+	fn stop(&mut self) {
+		self.queue.quit.store(true, Ordering::Relaxed);
+		self.queue.ready.notify_all();
+		self.root = None;
+		for lister in self.listers.drain(..) {
+			let _ = lister.join();
+		}
+	}
+
+	/// Sends an event.
+	fn emit(&mut self, event: Event) {
+		let _ = self.out.send(event);
+		self.dirty = true;
+	}
+
+	/// Queues a lister job (starting the listers on first use).
+	fn push(&mut self, prio: Prio, kind: JobKind) {
+		if self.listers.is_empty() {
+			for i in 0..self.config.listers.max(1) {
+				let (queue, tx) = (Arc::clone(&self.queue), self.tx.clone());
+				if let Ok(handle) = std::thread::Builder::new()
+					.name(format!("files-list-{i}"))
+					.spawn(move || lister(&queue, &tx))
+				{
+					self.listers.push(handle);
+				}
+			}
+		}
+		self.seq += 1;
+		self.queue.push(Job { prio, seq: self.seq, kind });
+	}
+
+	fn handle(&mut self, msg: Msg) {
+		match msg {
+			Msg::Req(request) => self.request(request),
+			Msg::Listed { session, dir, result } => self.listed(session, dir, result),
+			Msg::Resolved { dir, root } => {
+				self.projects.insert(dir.clone(), root.clone());
+				self.emit(Event::Resolved { dir, root });
+			},
+			Msg::Watch { session, events } => self.watched(session, events),
+			Msg::Status { session, result, took } => self.status_done(session, result, took),
+			Msg::Found { session, found } => {
+				if self.root.as_ref().is_some_and(|r| r.session == session) {
+					self.emit(Event::Matches {
+						generation: found.generation,
+						items:      found.items,
+						total:      found.total,
+						indexed:    found.indexed,
+						done:       found.done,
+						ms:         found.ms,
+					});
+				}
+			},
+			Msg::OpDone { session, id, outcome } => {
+				if let Some(root) = self.root.as_mut().filter(|r| r.session == session) {
+					let now = Instant::now();
+					for dir in &outcome.touched {
+						if let Some(rel) = rel_of(&root.path, dir)
+							&& root.cache.contains_key(&rel)
+						{
+							root.due.insert(rel, now);
+						}
+					}
+				}
+				self.emit(Event::OpDone { id, outcome });
+			},
+			Msg::Quit => {},
+		}
+	}
+
+	fn request(&mut self, request: Request) {
+		match request {
+			Request::Resolve { dir } => {
+				if let Some(root) = self.projects.get(&dir).cloned() {
+					self.emit(Event::Resolved { dir, root });
+				} else {
+					self.push(Prio::Visible, JobKind::Resolve(dir));
+				}
+			},
+			Request::Open { root, opts } => self.open(root, opts),
+			Request::List { dir, prio } => self.list(dir, prio, true),
+			Request::Forget { dir } => {
+				if let Some(root) = self.root.as_mut() {
+					root.cache.retain(|d, _| !under(d, &dir));
+					root.due.retain(|d, _| !under(d, &dir));
+					if let Some(watch) = &root.watch
+						&& !watch.recursive()
+					{
+						watch.remove(&join(&root.path, &dir));
+					}
+				}
+			},
+			Request::Filter { generation, query } => self.filter(generation, query),
+			Request::Op { id, change } => {
+				let Some(session) = self.root.as_ref().map(|r| r.session) else { return };
+				self.op(Job { prio: Prio::Visible, seq: 0, kind: JobKind::Op { session, id, change } });
+			},
+			Request::SetOpts(opts) => {
+				let reindex = opts != self.opts;
+				self.opts = opts;
+				if reindex && let Some(root) = self.root.as_mut() {
+					root.index = None;
+				}
+			},
+			Request::Shown(on) => self.shown(on),
+			Request::Refresh => self.status_soon(Duration::ZERO),
+			Request::Watch(on) => {
+				self.polling = !on;
+				if let Some(root) = self.root.as_mut() {
+					if on {
+						root.polled = Instant::now();
+					} else {
+						root.watch = None;
+						root.live = false;
+						root.polled = Instant::now();
+					}
+				}
+				if on {
+					if self.shown {
+						self.start_watch();
+					}
+				} else {
+					self.emit(Event::Live(false));
+				}
+			},
+			Request::Close => self.root = None,
+		}
+	}
+
+	/// Opens `path` as the root.
+	fn open(&mut self, path: PathBuf, opts: Opts) {
+		self.opts = opts;
+		self.sessions += 1;
+		let session = self.sessions;
+		let error = match std::fs::metadata(&path) {
+			Ok(m) if m.is_dir() => None,
+			Ok(_) => Some(String::from("Not a folder")),
+			Err(e) => Some(io_message(&e)),
+		};
+		let repo = match stencil_vcs::detect(&path) {
+			Ok(Some(Repo::Git(git))) => {
+				let prefix = rel_of(git.root(), &path).map(|mut p| {
+					if !p.is_empty() {
+						p.push(b'/');
+					}
+					p
+				});
+				prefix.map(|prefix| RepoCtx { git, prefix })
+			},
+			_ => None,
+		};
+		let excludes = repo.as_ref().and_then(|r| r.git.excludes().ok());
+		let now = Instant::now();
+		self.root = Some(Root {
+			session,
+			path: path.clone(),
+			repo: repo.clone(),
+			excludes,
+			cache: FxHashMap::default(),
+			reading: FxHashMap::default(),
+			due: FxHashMap::default(),
+			last_read: FxHashMap::default(),
+			watch: None,
+			live: true,
+			status: StatusMap::default(),
+			status_run: false,
+			status_due: None,
+			status_first: None,
+			status_end: None,
+			index: None,
+			index_used: now,
+			index_dirty: false,
+			excludes_generation: self.generation.load(Ordering::Relaxed),
+			polled: now,
+		});
+		self.emit(Event::Opened {
+			root: path,
+			repo: repo.map(|r| r.git.root().to_path_buf()),
+			error: error.clone(),
+		});
+		if error.is_none() {
+			if self.polling {
+				if let Some(root) = self.root.as_mut() {
+					root.live = false;
+				}
+				self.emit(Event::Live(false));
+			} else if self.shown {
+				self.start_watch();
+			}
+			self.status_soon(Duration::ZERO);
+		}
+	}
+
+	/// Starts the root's watcher.
+	fn start_watch(&mut self) {
+		let Some(root) = self.root.as_mut() else { return };
+		if root.watch.is_some() || self.polling {
+			return;
+		}
+		let (tx, session) = (self.tx.clone(), root.session);
+		let sink: watch::Sink = Box::new(move |events| {
+			let _ = tx.send(Msg::Watch { session, events });
+		});
+		match watch::tree(&root.path, self.config.latency, sink) {
+			Ok(w) => {
+				if !w.recursive() {
+					for dir in root.cache.keys() {
+						w.add(&join(&root.path, dir));
+					}
+				}
+				root.watch = Some(w);
+				if !root.live {
+					root.live = true;
+					self.emit(Event::Live(true));
+				}
+			},
+			Err(_) => {
+				if root.live {
+					root.live = false;
+					self.emit(Event::Live(false));
+				}
+			},
+		}
+	}
+
+	/// Reads folder `dir` (`asked`: the front end wants a full listing).
+	fn list(&mut self, dir: RelPath, prio: Prio, asked: bool) {
+		let Some(root) = self.root.as_mut() else { return };
+		if let Some(wants) = root.reading.get_mut(&dir) {
+			*wants |= asked;
+			return;
+		}
+		root.reading.insert(dir.clone(), asked);
+		root.due.remove(&dir);
+		let (parent_ignored, link) = entry_facts(&root.cache, &dir);
+		let kind = JobKind::List {
+			session: root.session,
+			path: join(&root.path, &dir),
+			dir,
+			parent_ignored,
+			link,
+			root: root.path.clone(),
+			repo: root.repo.clone(),
+			excludes: root.excludes_generation,
+		};
+		self.push(prio, kind);
+	}
+
+	/// A folder was read.
+	fn listed(&mut self, session: u64, dir: RelPath, result: Result<Listing, String>) {
+		let Some(root) = self.root.as_mut().filter(|r| r.session == session) else { return };
+		let asked = root.reading.remove(&dir).unwrap_or(false);
+		let now = Instant::now();
+		root.last_read.insert(dir.clone(), now);
+		// Changes seen while it was read wait for the next read, a gap away.
+		if let Some(at) = root.due.get_mut(&dir) {
+			*at = (*at).max(now + RELIST_GAP);
+		}
+		match result {
+			Ok(listing) => {
+				let event = match root.cache.get(&dir) {
+					Some(old) if !asked => {
+						let (added, removed) = old.diff(&listing);
+						(!added.is_empty() || !removed.is_empty()).then(|| Event::Delta {
+							dir: dir.clone(),
+							added,
+							removed,
+						})
+					},
+					_ => Some(Event::Listed { dir: dir.clone(), listing: listing.clone() }),
+				};
+				if let Some(old) = root.cache.get(&dir) {
+					// Folders gone from the listing leave the cache with their
+					// subtrees.
+					let gone: Vec<RelPath> = old
+						.iter()
+						.filter(|e| e.kind.is_dir() && listing.find(e.name, true).is_none())
+						.map(|e| child_rel(&dir, e.name))
+						.collect();
+					for g in gone {
+						root.cache.retain(|d, _| !under(d, &g));
+					}
+				}
+				if !root.cache.contains_key(&dir)
+					&& let Some(watch) = &root.watch
+					&& !watch.recursive()
+				{
+					watch.add(&join(&root.path, &dir));
+				}
+				root.cache.insert(dir, listing);
+				if let Some(event) = event {
+					self.emit(event);
+				}
+			},
+			Err(error) => {
+				root.cache.remove(&dir);
+				self.emit(Event::Failed { dir, error });
+			},
+		}
+	}
+
+	/// The watcher's batch: listed folders are re-read (rate-limited),
+	/// changes to the worktree or `.git` schedule status.
+	fn watched(&mut self, session: u64, events: Vec<watch::Event>) {
+		let Some(root) = self.root.as_mut().filter(|r| r.session == session) else { return };
+		let now = Instant::now();
+		let mut status = false;
+		let mut rules = false;
+		let mut rel_buf = Vec::new();
+		for event in events {
+			let (path, rescan) = match event {
+				watch::Event::Dir(p) | watch::Event::File(p) | watch::Event::Removed(p) => (p, false),
+				watch::Event::Rescan(p) => (p, true),
+			};
+			let Some(rel) = rel_of(&root.path, &path) else {
+				// The root itself moved or went away: re-read it.
+				if root.path.starts_with(&path) {
+					root.due.insert(Vec::new(), now);
+				}
+				continue;
+			};
+			if rel == b".git" || rel.starts_with(b".git/") {
+				status |= git_state_changed(&rel);
+				continue;
+			}
+			if rescan {
+				root.index_dirty = true;
+				for dir in root.cache.keys() {
+					if under(dir, &rel) {
+						root.due.entry(dir.clone()).or_insert(now);
+					}
+				}
+				status = true;
+				continue;
+			}
+			if root.cache.contains_key(&rel) {
+				let at = root.last_read.get(&rel).map_or(now, |t| (*t + RELIST_GAP).max(now));
+				root.due.entry(rel.clone()).or_insert(at);
+			}
+			rules |= touches_gitignore(root.cache.get(&rel));
+			if let (Some(ex), Some(repo)) = (root.excludes.as_mut(), root.repo.as_ref()) {
+				rel_buf.clear();
+				rel_buf.extend_from_slice(&repo.prefix);
+				rel_buf.extend_from_slice(&rel);
+				status |= rel.is_empty() || !ex.is_ignored(&rel_buf, true);
+			}
+		}
+		if rules && let Some(root) = self.root.as_mut() {
+			// A `.gitignore` may have changed: every listed folder's ignored
+			// flags are re-read with fresh matchers.
+			root.excludes_generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
+			root.excludes = root.repo.as_ref().and_then(|r| r.git.excludes().ok());
+			for dir in root.cache.keys() {
+				root.due.entry(dir.clone()).or_insert(now);
+			}
+		}
+		if status {
+			self.status_soon(STATUS_DEBOUNCE);
+		}
+	}
+
+	/// Schedules a status run `after` from now (never sooner than the
+	/// minimum interval after the last one).
+	fn status_soon(&mut self, after: Duration) {
+		let Some(root) = self.root.as_mut() else { return };
+		if root.repo.is_none() {
+			return;
+		}
+		let now = Instant::now();
+		let mut at = now + after;
+		if let Some((end, took)) = root.status_end {
+			at = at.max(end + (took * 4).max(Duration::from_secs(1)));
+		}
+		// Each change pushes the run back (debounce), but never more than
+		// 2 s past the first change waiting, so churn can't starve it.
+		let first = *root.status_first.get_or_insert(now);
+		root.status_due = Some(root.status_due.map_or(at, |due| due.max(at)).min(at.max(first + Duration::from_secs(2))));
+	}
+
+	/// A status run finished.
+	fn status_done(
+		&mut self,
+		session: u64,
+		result: Result<(StatusMap, stencil_vcs::WorktreeSummary), String>,
+		took: Duration,
+	) {
+		let Some(root) = self.root.as_mut().filter(|r| r.session == session) else { return };
+		root.status_run = false;
+		root.status_end = Some((Instant::now(), took));
+		if let Ok((map, summary)) = result {
+			let delta = root.status.diff(&map);
+			root.status = map;
+			self.emit(Event::Status { delta, summary, ms: took.as_secs_f32() * 1000.0 });
+		}
+	}
+
+	/// Starts a status run on `files-git`.
+	fn run_status(&mut self) {
+		let Some(root) = self.root.as_mut() else { return };
+		let Some(repo) = root.repo.clone() else { return };
+		root.status_due = None;
+		root.status_first = None;
+		root.status_run = true;
+		if self.git.is_none() {
+			let (tx, rx) = mpsc::channel::<(u64, Arc<GitRepo>, Vec<u8>)>();
+			let back = self.tx.clone();
+			let spawned = std::thread::Builder::new().name(String::from("files-git")).spawn(move || {
+				while let Ok((session, git, prefix)) = rx.recv() {
+					let start = Instant::now();
+					let result = git
+						.status()
+						.map(|s| (status_map(&s.entries, &prefix), s.summary))
+						.map_err(|e| e.to_string());
+					let msg = Msg::Status { session, result, took: start.elapsed() };
+					if back.send(msg).is_err() {
+						return;
+					}
+				}
+			});
+			if spawned.is_err() {
+				return;
+			}
+			self.git = Some(tx);
+		}
+		if let Some(git) = &self.git {
+			let _ = git.send((root.session, repo.git, repo.prefix));
+		}
+	}
+
+	/// Runs an operation on `files-op`.
+	fn op(&mut self, job: Job) {
+		if self.ops.is_none() {
+			let (tx, rx) = mpsc::channel::<Job>();
+			let (back, trash) = (self.tx.clone(), self.config.trash.clone());
+			let spawned = std::thread::Builder::new().name(String::from("files-op")).spawn(move || {
+				while let Ok(job) = rx.recv() {
+					let JobKind::Op { session, id, change } = job.kind else { continue };
+					let outcome = match &change {
+						Change::Run(op) => ops::run(op, &trash),
+						Change::Revert(record) => ops::revert(record, &trash),
+					};
+					if back.send(Msg::OpDone { session, id, outcome }).is_err() {
+						return;
+					}
+				}
+			});
+			if spawned.is_err() {
+				return;
+			}
+			self.ops = Some(tx);
+		}
+		if let Some(ops) = &self.ops {
+			let _ = ops.send(job);
+		}
+	}
+
+	/// Filters by `query` (building the index on first use).
+	fn filter(&mut self, generation: u32, query: String) {
+		let opts = self.opts;
+		let Some(root) = self.root.as_mut() else { return };
+		root.index_used = Instant::now();
+		let stale = root.index.as_ref().is_some_and(|ix| {
+			root.index_dirty || ix.built_at().is_some_and(|at| at.elapsed() > INDEX_STALE)
+		});
+		if query.is_empty() {
+			if let Some(ix) = &root.index {
+				ix.query(generation, query);
+			}
+			return;
+		}
+		if root.index.is_none() || stale {
+			if refuses_index(&root.path) {
+				self.emit(Event::Matches {
+					generation,
+					items: Vec::new(),
+					total: 0,
+					indexed: 0,
+					done: true,
+					ms: 0.0,
+				});
+				return;
+			}
+			root.index_dirty = false;
+			let home = stencil_platform::user::home();
+			let cap = if home.as_ref() == Some(&root.path) { HOME_CAP } else { INDEX_CAP };
+			let repo = root.repo.clone();
+			let ignore: Arc<dyn Fn() -> Box<dyn FnMut(&[u8], bool) -> bool + Send> + Send + Sync> =
+				Arc::new(move || match repo.as_ref().and_then(|r| r.git.excludes().ok().map(|e| (e, r.prefix.clone()))) {
+					Some((mut ex, prefix)) => {
+						let mut buf = Vec::new();
+						Box::new(move |rel: &[u8], is_dir: bool| {
+							buf.clear();
+							buf.extend_from_slice(&prefix);
+							buf.extend_from_slice(rel);
+							ex.is_ignored(&buf, is_dir)
+						})
+					},
+					None => Box::new(|_: &[u8], _: bool| false),
+				});
+			let (tx, session) = (self.tx.clone(), root.session);
+			let walk = WalkOpts { hidden: opts.hidden, search_ignored: opts.search_ignored, cap };
+			root.index = Some(Indexer::start(
+				root.path.clone(),
+				walk,
+				ignore,
+				Box::new(move |found| {
+					let _ = tx.send(Msg::Found { session, found });
+				}),
+			));
+		}
+		if let Some(ix) = &root.index {
+			ix.query(generation, query);
+		}
+	}
+
+	/// The pane showed or hid.
+	fn shown(&mut self, on: bool) {
+		if on == self.shown {
+			return;
+		}
+		self.shown = on;
+		if on {
+			self.hidden_at = None;
+			let had_watch = self.root.as_ref().is_some_and(|r| r.watch.is_some());
+			self.start_watch();
+			if !had_watch && let Some(root) = self.root.as_mut() {
+				let now = Instant::now();
+				for dir in root.cache.keys() {
+					root.due.insert(dir.clone(), now);
+				}
+			}
+			self.status_soon(Duration::ZERO);
+		} else {
+			self.hidden_at = Some(Instant::now());
+		}
+	}
+
+	/// The next timer.
+	fn next_deadline(&self) -> Option<Instant> {
+		let root = self.root.as_ref()?;
+		let mut next = root.due.iter().filter(|(d, _)| !root.reading.contains_key(*d)).map(|(_, at)| *at).min();
+		let mut take = |at: Option<Instant>| {
+			if let Some(at) = at {
+				next = Some(next.map_or(at, |n| n.min(at)));
+			}
+		};
+		if self.shown && !root.status_run {
+			take(root.status_due);
+		}
+		take(self.hidden_at.map(|at| at + HIDDEN_GRACE).filter(|_| root.watch.is_some()));
+		if self.shown && !root.live && !root.cache.is_empty() {
+			take(Some(root.polled + POLL));
+		}
+		take(root.index.as_ref().map(|_| root.index_used + INDEX_DROP));
+		next
+	}
+
+	/// Fires due timers.
+	fn timers(&mut self) {
+		let now = Instant::now();
+		if let (Some(at), Some(root)) = (self.hidden_at, self.root.as_mut())
+			&& now >= at + HIDDEN_GRACE
+		{
+			root.watch = None;
+			root.status_due = None;
+		}
+		let Some(root) = self.root.as_mut() else { return };
+		if root.watch.as_ref().is_some_and(|w| !w.live()) && root.live {
+			root.live = false;
+			self.emit(Event::Live(false));
+		}
+		let Some(root) = self.root.as_mut() else { return };
+		if self.shown && !root.live && now >= root.polled + POLL {
+			root.polled = now;
+			for dir in root.cache.keys() {
+				root.due.entry(dir.clone()).or_insert(now);
+			}
+		}
+		if root.index.is_some() && now >= root.index_used + INDEX_DROP {
+			root.index = None;
+		}
+		// A folder being read stays due: what changed after the read began
+		// may be missing from it.
+		let due: Vec<RelPath> = root
+			.due
+			.iter()
+			.filter(|(d, at)| **at <= now && !root.reading.contains_key(*d))
+			.map(|(d, _)| d.clone())
+			.collect();
+		for dir in due {
+			let known = self.root.as_ref().is_some_and(|r| r.cache.contains_key(&dir) || dir.is_empty());
+			if let Some(root) = self.root.as_mut() {
+				root.due.remove(&dir);
+			}
+			if known {
+				self.list(dir, Prio::Visible, false);
+			}
+		}
+		let Some(root) = self.root.as_ref() else { return };
+		if self.shown && !root.status_run && root.status_due.is_some_and(|at| at <= now) {
+			self.run_status();
+		}
+	}
+}
+
+/// Whether `dir` is `top` or inside it.
+fn under(dir: &[u8], top: &[u8]) -> bool {
+	top.is_empty() || dir == top || (dir.starts_with(top) && dir.get(top.len()) == Some(&b'/'))
+}
+
+/// `dir/name`.
+fn child_rel(dir: &[u8], name: &[u8]) -> RelPath {
+	let mut out = Vec::with_capacity(dir.len() + 1 + name.len());
+	out.extend_from_slice(dir);
+	if !dir.is_empty() {
+		out.push(b'/');
+	}
+	out.extend_from_slice(name);
+	out
+}
+
+/// Whether folder `dir` is ignored and whether it is a symlink, from its
+/// parent's cached listing.
+fn entry_facts(cache: &FxHashMap<RelPath, Listing>, dir: &[u8]) -> (bool, bool) {
+	if dir.is_empty() {
+		return (false, false);
+	}
+	let name = dir.rsplit(|&c| c == b'/').next().unwrap_or(dir);
+	cache
+		.get(parent(dir))
+		.and_then(|l| l.find(name, true).map(|i| l.get(i)))
+		.map_or((false, false), |e| (e.flags.has(Flags::IGNORED), e.kind == Kind::SymlinkDir))
+}
+
+/// Whether a change in `.git` (relative path) can change `git status`.
+fn git_state_changed(rel: &[u8]) -> bool {
+	let inner = rel.strip_prefix(b".git/").unwrap_or_default();
+	inner.is_empty()
+		|| inner == b"index"
+		|| inner == b"HEAD"
+		|| inner.starts_with(b"refs")
+		|| inner == b"MERGE_HEAD"
+		|| inner == b"info"
+}
+
+/// Whether a changed folder holds a `.gitignore` (its rules may have
+/// changed).
+fn touches_gitignore(listing: Option<&Listing>) -> bool {
+	listing.is_some_and(|l| l.find(b".gitignore", false).is_some())
+}
+
+/// Folders too broad to index.
+fn refuses_index(root: &Path) -> bool {
+	root.parent().is_none()
+}
+
+/// Repository-relative status entries as a map relative to the root
+/// (entries outside it dropped).
+fn status_map(entries: &[stencil_vcs::PathStatus], prefix: &[u8]) -> StatusMap {
+	StatusMap::build(entries.iter().filter_map(|e| {
+		let rel = e.path.strip_prefix(prefix)?;
+		let status = match e.status {
+			FileStatus::Clean => Status::Clean,
+			FileStatus::Untracked => Status::Untracked,
+			FileStatus::Staged => Status::Staged,
+			FileStatus::Modified => Status::Modified,
+			FileStatus::Conflicted => Status::Conflicted,
+		};
+		Some((rel, status, e.dir))
+	}))
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{process::Command, sync::mpsc};
+
+	use super::*;
+
+	/// Waits up to 5 s for an event `want` accepts.
+	fn wait_for(w: &Worker, woke: &mpsc::Receiver<()>, mut want: impl FnMut(&Event) -> bool) -> Event {
+		let end = Instant::now() + Duration::from_secs(5);
+		loop {
+			while let Some(ev) = w.try_recv() {
+				if want(&ev) {
+					return ev;
+				}
+			}
+			assert!(Instant::now() < end, "timed out");
+			let _ = woke.recv_timeout(Duration::from_millis(50));
+		}
+	}
+
+	#[test]
+	fn lists_watches_deltas_status_and_operations() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = std::fs::canonicalize(dir.path()).unwrap();
+		let git = |args: &[&str]| {
+			assert!(Command::new("git").current_dir(&root).args(args).output().unwrap().status.success());
+		};
+		git(&["init", "-q"]);
+		std::fs::create_dir(root.join("src")).unwrap();
+		std::fs::write(root.join("src/a.rs"), "a").unwrap();
+		std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
+		std::fs::create_dir(root.join("target")).unwrap();
+		let (tx, woke) = mpsc::channel();
+		let tx = parking_lot::Mutex::new(tx);
+		let config = Config { trash: Trash::Sandbox(root.clone()), ..Config::default() };
+		let w = Worker::start(config, Arc::new(move || {
+			let _ = tx.lock().send(());
+		}))
+		.unwrap();
+		w.send(Request::Open { root: root.clone(), opts: Opts::default() });
+		let opened = wait_for(&w, &woke, |e| matches!(e, Event::Opened { .. }));
+		assert!(matches!(opened, Event::Opened { error: None, repo: Some(_), .. }));
+		w.send(Request::List { dir: Vec::new(), prio: Prio::Visible });
+		let Event::Listed { listing, .. } = wait_for(&w, &woke, |e| matches!(e, Event::Listed { .. })) else {
+			unreachable!()
+		};
+		let target = listing.get(listing.find(b"target", true).unwrap());
+		assert!(target.flags.has(Flags::IGNORED));
+		let Event::Status { delta, .. } = wait_for(&w, &woke, |e| matches!(e, Event::Status { .. })) else {
+			unreachable!()
+		};
+		assert!(delta.changed.iter().any(|(p, s)| p == b"src" && *s == Status::Untracked) || delta.dirs.iter().any(|(p, _)| p == b"src"));
+		// A new file arrives as a delta through the watcher.
+		std::fs::write(root.join("new.txt"), "").unwrap();
+		let Event::Delta { added, .. } = wait_for(&w, &woke, |e| matches!(e, Event::Delta { .. })) else {
+			unreachable!()
+		};
+		assert!(added.find(b"new.txt", false).is_some());
+		// An operation, then the folder it touched re-listed.
+		w.send(Request::Op { id: 9, change: Change::Run(ops::Op::Trash { items: vec![root.join("new.txt")] }) });
+		let Event::OpDone { id, outcome } = wait_for(&w, &woke, |e| matches!(e, Event::OpDone { .. })) else {
+			unreachable!()
+		};
+		assert_eq!(id, 9);
+		assert!(matches!(outcome.record, Some(ops::UndoRecord::Trashed { .. })));
+		let Event::Delta { removed, .. } = wait_for(&w, &woke, |e| matches!(e, Event::Delta { .. })) else {
+			unreachable!()
+		};
+		assert_eq!(removed, vec![(b"new.txt".to_vec(), false)]);
+		// Filter.
+		w.send(Request::Filter { generation: 1, query: String::from("ars") });
+		let Event::Matches { items, .. } =
+			wait_for(&w, &woke, |e| matches!(e, Event::Matches { done: true, generation: 1, .. }))
+		else {
+			unreachable!()
+		};
+		assert_eq!(items.first().map(|m| m.path.as_slice()), Some(&b"src/a.rs"[..]));
+	}
+
+	#[test]
+	fn a_change_while_the_folder_is_read_is_read_again() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = std::fs::canonicalize(dir.path()).unwrap();
+		// Big enough that a re-read takes a while.
+		for i in 0..50_000 {
+			std::fs::write(root.join(format!("f{i}")), "").unwrap();
+		}
+		let (tx, woke) = mpsc::channel();
+		let tx = parking_lot::Mutex::new(tx);
+		let config = Config { latency: Duration::from_millis(5), ..Config::default() };
+		let w = Worker::start(config, Arc::new(move || {
+			let _ = tx.lock().send(());
+		}))
+		.unwrap();
+		w.send(Request::Shown(true));
+		w.send(Request::Open { root: root.clone(), opts: Opts::default() });
+		w.send(Request::List { dir: Vec::new(), prio: Prio::Visible });
+		let Event::Listed { mut listing, .. } = wait_for(&w, &woke, |e| matches!(e, Event::Listed { .. })) else {
+			unreachable!()
+		};
+		for k in 0..8 {
+			// The first change starts a re-read; the second lands while it
+			// runs, possibly behind where the read has got to.
+			std::thread::sleep(RELIST_GAP + Duration::from_millis(50));
+			let (a, b) = (format!("zz{k}"), format!("aa{k}"));
+			std::fs::write(root.join(&a), "").unwrap();
+			std::thread::sleep(Duration::from_millis(15));
+			std::fs::write(root.join(&b), "").unwrap();
+			let seen = |l: &Listing| l.find(a.as_bytes(), false).is_some() && l.find(b.as_bytes(), false).is_some();
+			let end = Instant::now() + Duration::from_secs(5);
+			while !seen(&listing) {
+				assert!(Instant::now() < end, "change {k} was never read");
+				while let Some(ev) = w.try_recv() {
+					if let Event::Delta { dir, added, removed } = ev
+						&& dir.is_empty()
+					{
+						listing = listing.patched(&added, &removed);
+					}
+				}
+				let _ = woke.recv_timeout(Duration::from_millis(50));
+			}
+		}
+	}
+}

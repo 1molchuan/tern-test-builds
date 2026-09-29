@@ -1,0 +1,493 @@
+/* Chat style Reader (the default; stencil_surface::Chat::Reader): a
+   conversation to read. Every rule is scoped to .sf-chat-reader, the class
+   the view puts on the regions, and restyles the DOM the omp-*.css role
+   sheets draw. Design reference: research/explorations/omp-chat/2-reader.html.
+   Prose in Geist on a 720px measure centred in the pane, blocks 20px apart;
+   the user's turn a right-hand bubble; tools, thoughts and reads as quiet
+   rows (no rings) with source cards and file pills; code as a headed card;
+   the composer a 736px glass card with its toolbar under the text and the
+   status line a quiet mono footer under it. */
+
+/* ---------- the measure */
+.sf-chat-reader.sf-main{align-items:center;gap:20px;padding:24px 16px 8px}
+.sf-chat-reader.sf-main>*{align-self:center;width:100%;max-width:720px}
+.sf-chat-reader.sf-main>.sf-card[data-role="omp.welcome"]{max-width:736px}
+/* the pane cover (prefs, full-screen apps, screen pickers) is a page of its own: no measure, edge to edge */
+.tv-cover .sf-chat-reader.sf-main{align-items:stretch;gap:var(--sf-block-gap);padding:6px 0}
+.tv-cover .sf-chat-reader.sf-main>*{align-self:stretch;max-width:none}
+
+/* ---------- user: a right-hand bubble */
+.sf-chat-reader .sf-card[data-role="omp.user"]{display:flex;flex-direction:column;align-items:flex-end;background:none;box-shadow:none;border-radius:0}
+.sf-chat-reader .sf-card[data-role="omp.user"]:not(:first-child){margin-top:4px}
+.sf-chat-reader .sf-card[data-role="omp.user"]>.sf-card-body{max-width:540px;padding:10px 16px;border-radius:18px 18px 6px 18px;background:var(--l2)}
+.sf-chat-reader .sf-card[data-role="omp.user"] .sf-md{gap:8px}
+.sf-chat-reader .sf-card[data-role="omp.user"] .sf-md .md{font:14.5px/1.5 var(--sans);letter-spacing:-.003em}
+.sf-chat-reader .sf-card[data-role="omp.user"] .sf-md .md p{margin:0 0 8px}
+.sf-chat-reader .sf-card[data-role="omp.user"] .sf-md .md>*:last-child{margin-bottom:0}
+.sf-chat-reader .sf-card[data-role="omp.user.synthetic"]>.sf-card-body{background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader [data-role="omp.user.tools"]{top:-10px;right:4px}
+
+/* ---------- assistant prose: Geist 15/1.65 */
+.sf-chat-reader [data-role^="omp.assistant"]{gap:10px;padding:0}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md{gap:12px;font:15px/1.65 var(--sans);letter-spacing:-.006em}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md{font:inherit}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md p{margin:0 0 12px}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md strong{font-weight:600}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md :not(pre)>code{font:13.5px/1 var(--tv-font,var(--mono));padding:2px 6px;border-radius:6px;background:var(--l2);box-shadow:none}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md a{text-decoration:none;box-shadow:inset 0 -1px 0 rgba(var(--accent-rgb),.3)}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md a:hover{box-shadow:inset 0 -1px 0 rgba(var(--accent-rgb),.7)}
+/* lists: real bullets, 6px apart, nested ones hollow and a step quieter */
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md :is(ul,ol){margin:0 0 12px;padding-left:22px}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md li{margin:0 0 6px;padding-left:4px}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md li:last-child{margin-bottom:0}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md ul{list-style-type:disc}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md li ul{margin:6px 0 0;list-style-type:circle}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md li li{color:var(--t2)}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md blockquote{padding-left:14px}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md th{font-size:13px;font-family:var(--sans)}
+/* headings: Sized → Geist titles; Annotated → body-size Geist led by a quiet mono marker */
+.sf-chat-reader:not(.sf-h-annotated) [data-role^="omp.assistant"]>.sf-md .md :is(h1,h2,h3,h4){margin:14px 0 10px;font-family:var(--sans);font-weight:600;line-height:1.35;letter-spacing:-.016em}
+.sf-chat-reader:not(.sf-h-annotated) [data-role^="omp.assistant"]>.sf-md .md h1{font-size:21px}
+.sf-chat-reader:not(.sf-h-annotated) [data-role^="omp.assistant"]>.sf-md .md h2{font-size:18px}
+.sf-chat-reader:not(.sf-h-annotated) [data-role^="omp.assistant"]>.sf-md .md h3{font-size:16px}
+.sf-chat-reader:not(.sf-h-annotated) [data-role^="omp.assistant"]>.sf-md .md h4{font-size:15px}
+.sf-chat-reader:not(.sf-h-annotated) [data-role^="omp.assistant"]>.sf-md .md :is(h1,h2,h3,h4) code{font-size:.86em}
+.sf-chat-reader.sf-h-annotated [data-role^="omp.assistant"]>.sf-md .md :is(h1,h2,h3,h4){margin:14px 0 8px;font:600 15px/1.5 var(--sans);letter-spacing:-.01em}
+.sf-chat-reader.sf-h-annotated [data-role^="omp.assistant"]>.sf-md .md :is(h1,h2,h3,h4)::before{font:400 13px/1 var(--tv-font,var(--mono));letter-spacing:0}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md .md>:is(h1,h2,h3,h4):first-child{margin-top:12px}
+.sf-chat-reader [data-role^="omp.assistant"]>.sf-md>.md:first-child>:is(h1,h2,h3,h4):first-child{margin-top:0}
+/* fences: a card with a header row (language · Copy, always shown) */
+.sf-chat-reader .sf-md .md .code{margin:4px 0 12px;border-radius:12px;overflow:hidden;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-md .md .code-head{position:static;display:flex;align-items:center;gap:6px;height:32px;padding:0 6px 0 14px;opacity:1;border:0;border-radius:0;
+  background:none;box-shadow:inset 0 -1px 0 var(--l1);font:12px/1 var(--sans);color:var(--t3)}
+.sf-chat-reader .sf-md .md .code-head>.code-copy{margin-left:auto;height:22px;padding:0 8px;font:12px/1 var(--sans);color:var(--t3)}
+.sf-chat-reader .sf-md .md .code-head>.code-copy:hover{color:var(--t1)}
+.sf-chat-reader .sf-md .md .code pre{padding:12px 14px;font:13px/1.65 var(--tv-font,var(--mono))}
+/* mermaid figures: the fence card, its header row naming the diagram */
+.sf-chat-reader .sf-md .md .mfig{margin:4px 0 12px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-md .md .mfig-head{height:32px;padding:0 6px 0 14px;box-shadow:inset 0 -1px 0 var(--l1);font:12px/1 var(--sans)}
+.sf-chat-reader .sf-md .md .mfig-body{padding:14px}
+.sf-chat-reader .sf-md .md .mfig-body .mmd-fallback{font:13px/1.65 var(--tv-font,var(--mono))}
+
+/* ---------- thinking: a quiet "Thought for Ns ›" row; the thought italic */
+.sf-chat-reader .sf-section[data-role^="omp.thinking"]>.sf-section-head{gap:4px;min-height:24px;font:13px/1.3 var(--sans);letter-spacing:-.003em;color:var(--t3)}
+.sf-chat-reader .sf-section[data-role^="omp.thinking"]>.sf-section-head:hover{color:var(--t1)}
+.sf-chat-reader .sf-section[data-role^="omp.thinking"].collapsed>.sf-section-head .sf-chev{transform:rotate(-90deg)}
+.sf-chat-reader .sf-section[data-role^="omp.thinking"]:not(.collapsed)>.sf-section-head .sf-chev{transform:none}
+.sf-chat-reader .sf-section[data-role^="omp.thinking"]>.sf-section-body{margin:4px 0 2px;padding:0 0 0 16px;box-shadow:none;
+  --sf-think-lh:20px;font:italic 13px var(--sans);line-height:var(--sf-think-lh);color:var(--sf-p-thinkingText,var(--t3))}
+.sf-chat-reader .sf-section[data-role^="omp.thinking"]>.sf-section-body .md p{margin:0 0 8px}
+.sf-chat-reader .sf-section[data-role="omp.thinking.ghost"]>.sf-section-head{min-height:18px;font-size:12px;color:var(--t4)}
+
+/* ---------- tools: no frame, a quiet head row, the body indented under the title */
+.sf-chat-reader .sf-tool.card{border-radius:0;background:none;box-shadow:none}
+.sf-chat-reader .sf-tool>.sf-tool-bar{display:none}
+.sf-chat-reader .sf-tool>.sf-tool-head{min-height:24px;gap:8px;margin:0 -6px;padding:0 6px;border-radius:7px}
+.sf-chat-reader .sf-tool-ic{width:14px;height:14px;color:var(--t3)}
+.sf-chat-reader .sf-tool-ic .ico{width:14px;height:14px}
+.sf-chat-reader .sf-tool-line{gap:8px}
+.sf-chat-reader .sf-tool-title{font:500 13px/1.3 var(--sans);letter-spacing:-.003em}
+.sf-chat-reader .sf-tool-target{font-size:12.5px;color:var(--t1)}
+.sf-chat-reader .sf-tool-target:is(.query,.text){font:13px/1.3 var(--sans);letter-spacing:-.003em}
+.sf-chat-reader .sf-tool-target.query .q{display:none}
+/* meta joins the time at the right: the head's spacer moves in front of it */
+.sf-chat-reader .sf-tool-line>.sf-tool-sp{order:1}
+.sf-chat-reader .sf-tool-line>.sf-tool-meta{order:2}
+.sf-chat-reader .sf-tool-line>.sf-tool-note{order:3}
+.sf-chat-reader :is(.sf-tool-meta,.sf-tool-time){font:11.5px/1 var(--tv-font,var(--mono));font-variant-numeric:tabular-nums;color:var(--t4)}
+.sf-chat-reader .sf-tool.st-running .sf-tool-time{color:var(--t2)}
+.sf-chat-reader .sf-tool>.sf-tool-body{margin:6px 0 0;padding:0 0 0 22px;box-shadow:none;gap:8px}
+.sf-chat-reader .sf-tool.clamped>.sf-tool-body{max-height:calc(var(--sf-clamp) + 6px)}
+.sf-chat-reader .sf-tool>.sf-tool-more{margin:4px 0 0 16px;font:12px/1 var(--sans);color:var(--t3)}
+.sf-chat-reader .sf-tool.clamped.tail>.sf-tool-more{margin:4px 0 0 16px}
+/* tools drawn as generic cards (card kind, role omp.tool.*): the same quiet row */
+.sf-chat-reader.sf-main>.sf-card[data-role^="omp.tool"]{background:none;box-shadow:none;border-radius:0}
+.sf-chat-reader.sf-main>.sf-card[data-role^="omp.tool"]>.sf-card-head{min-height:24px;margin:0 -6px;padding:0 6px;border-radius:7px}
+.sf-chat-reader.sf-main>.sf-card[data-role^="omp.tool"]>.sf-card-head .sf-card-ic{color:var(--t3)}
+.sf-chat-reader.sf-main>.sf-card[data-role^="omp.tool"]>.sf-card-body{padding:6px 0 0 24px}
+.sf-chat-reader.sf-main>.sf-card[data-role^="omp.tool"]>.sf-more{margin:4px 0 0 18px}
+/* raw bodies (a search's text, an answer): quiet small prose */
+.sf-chat-reader .sf-tool-body>.sf-md{gap:6px;font:12.5px/1.55 var(--sans);color:var(--t3)}
+.sf-chat-reader .sf-tool-body>.sf-md .md{color:inherit}
+.sf-chat-reader .sf-tool-body>.sf-md .md p{margin:0 0 6px}
+.sf-chat-reader .sf-tool-body>.sf-md .md :is(ul,ol){margin:0 0 6px;padding-left:18px}
+.sf-chat-reader .sf-tool-body>.sf-md .md li{margin:0 0 2px}
+.sf-chat-reader .sf-tool-body>.sf-md .md a{color:var(--t2);box-shadow:none}
+.sf-chat-reader .sf-tool-body>.sf-md .md :not(pre)>code{font:11.5px/1 var(--tv-font,var(--mono));padding:1px 4px;border-radius:4px;background:var(--l1)}
+/* code, diffs and terminal output keep a quiet well of their own */
+.sf-chat-reader .sf-tool-body>:is(.sf-code,.sf-diff,.sf-ansi){border-radius:10px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l1)}
+.sf-chat-reader .sf-tool-body>.sf-code>.sf-code-body{padding:8px 12px}
+.sf-chat-reader .sf-tool-body>.sf-diff>.sf-diff-body{padding:4px 0}
+
+/* web search sources: cards in a wrapping row — chip + host on top, the title (2 lines) below */
+.sf-chat-reader .sf-tool-body [data-role="omp.tool.sources"]{flex-direction:row;flex-wrap:wrap;gap:8px}
+.sf-chat-reader .sf-tool-body .sf-row[data-role="omp.tool.source"]{flex:1 1 0;min-width:180px;flex-wrap:wrap;align-items:center;align-content:flex-start;column-gap:6px;row-gap:6px;
+  padding:9px 11px;border-radius:10px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l1);transition:box-shadow .15s var(--ease)}
+.sf-chat-reader .sf-tool-body .sf-row[data-role="omp.tool.source"]:hover{box-shadow:inset 0 0 0 1px var(--l3)}
+.sf-chat-reader .sf-row[data-role="omp.tool.source"]>[data-role="omp.tool.chip"]{order:0;flex:none;display:grid;place-items:center;width:15px;height:15px;padding:0;border-radius:4px;
+  font:600 9px/1 var(--sans);color:var(--t1);background:var(--l3);box-shadow:none}
+.sf-chat-reader .sf-row[data-role="omp.tool.source"]>:nth-child(3){order:1;flex:1 1 0;white-space:pre;overflow:hidden;text-overflow:ellipsis;font:11.5px/15px var(--tv-font,var(--mono));color:var(--t3)}
+.sf-chat-reader .sf-row[data-role="omp.tool.source"]>:nth-child(2){order:2;flex:1 1 100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font:500 12.5px/17px var(--sans);letter-spacing:-.003em;color:var(--t1)}
+.sf-chat-reader .sf-row[data-role="omp.tool.source"]>:nth-child(2) .sf-link{color:var(--t1)}
+
+/* file rows (inline read groups, lists): pill links that wrap */
+.sf-chat-reader .sf-tool.inline>.sf-tool-body,.sf-chat-reader .sf-tool-body [data-role="omp.tool.files"]{flex-direction:row;flex-wrap:wrap;gap:6px}
+.sf-chat-reader .sf-tool.inline>.sf-tool-body>*,.sf-chat-reader .sf-tool-body [data-role="omp.tool.files"]>*{flex:1 1 100%}
+.sf-chat-reader .sf-tool-body .sf-row[data-role="omp.tool.file"]{flex:0 1 auto;min-height:24px;height:24px;padding:0 10px;border-radius:999px;
+  font:12px/1 var(--tv-font,var(--mono));background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l1);cursor:pointer;transition:box-shadow .15s var(--ease)}
+.sf-chat-reader .sf-tool-body .sf-row[data-role="omp.tool.file"]:hover{box-shadow:inset 0 0 0 1px var(--l3)}
+.sf-chat-reader .sf-row[data-role="omp.tool.file"] .sf-text{white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.sf-chat-reader .sf-row[data-role="omp.tool.file"] .sf-t-path{color:var(--t2)}
+.sf-chat-reader .sf-row[data-role="omp.tool.file"] .sf-t-path .dir{color:var(--t4)}
+
+/* ---------- dock: quiet rows over a 736px glass composer, a mono footer under it;
+   whatever else omp docks (a pending diff, a live tool) sits on the measure too */
+.sf-chat-reader.sf-dock>.sf-col:not([data-role])>:not([data-role^="omp.editor"]){align-self:center;width:calc(100% - 32px);max-width:720px}
+.sf-chat-reader :is(.sf-row[data-role="omp.working"],.sf-row[data-role="omp.working.idle"],.sf-col[data-role="omp.queue"],.sf-row[data-role="omp.hud"],.sf-row[data-role="omp.track"]){
+  align-self:center;width:calc(100% - 32px);max-width:720px;margin-left:auto;margin-right:auto}
+.sf-chat-reader .sf-row[data-role="omp.working"]{height:22px;padding:0 2px;margin-bottom:6px;font:12.5px/1 var(--sans);color:var(--t3)}
+.sf-chat-reader [data-role="omp.working"] :is(.sf-shimmer,[data-role="omp.working.label"]){font:12.5px/1 var(--sans)}
+.sf-chat-reader [data-role="omp.working"] .sf-elapsed{font:11.5px/1 var(--tv-font,var(--mono));color:var(--t4)}
+.sf-chat-reader .sf-row[data-role="omp.working.idle"]{justify-content:flex-start;height:20px;padding:0 2px;margin-bottom:4px}
+.sf-chat-reader [data-role="omp.working.idle"] .sf-rate{font:11.5px/1 var(--tv-font,var(--mono));color:var(--t4)}
+
+.sf-chat-reader .sf-col[data-role^="omp.editor"]{align-self:center;width:calc(100% - 24px);max-width:736px;margin:0 auto 10px;padding:14px 12px 10px 18px;gap:8px;border-radius:22px;
+  animation-name:omp-reader-droplet}
+@keyframes omp-reader-droplet{0%{opacity:0;transform:translateY(12px) scale(.9,.72);border-radius:28px}
+  55%{opacity:1;transform:translateY(-2px) scale(1.012,1.04)}78%{transform:translateY(0) scale(.996,.99)}100%{transform:none;border-radius:22px}}
+/* Geist, with the mono face for key glyphs (⇧ ⇥ ⏎) Geist lacks */
+.sf-chat-reader .sf-col[data-role^="omp.editor"] .sf-editor{--sf-lh:22px;font:15px/22px Geist,"Berkeley Mono",var(--sans);letter-spacing:-.006em}
+/* a shell-mode draft is code: the mono face on the same line box */
+.sf-chat-reader .sf-col[data-role^="omp.editor"] .sf-editor.code{font:13.5px/22px var(--tv-font,var(--mono));letter-spacing:0}
+.sf-chat-reader .sf-col[data-role^="omp.editor"] .sf-ed-ph{color:var(--t3)}
+/* the tail wraps under the text as a toolbar: thinking pill left, send/stop right */
+.sf-chat-reader [data-role="omp.composer.line"]{flex-wrap:wrap;row-gap:10px}
+.sf-chat-reader [data-role="omp.composer.line"]>.sf-editor{flex:1 1 0;min-width:60%}
+.sf-chat-reader [data-role="omp.composer.tail"]{flex:1 1 100%;min-height:32px;margin-left:0;gap:6px}
+/* pills: the thinking chip (old tail), the model and effort chips (the bar) */
+.sf-chat-reader :is([data-role="omp.composer.thinking"],.sf-row[data-role="omp.composer.model"],.sf-row[data-role="omp.composer.effort"]){
+  display:inline-flex;align-items:center;flex:none;height:28px;gap:6px;padding:0 12px 0 10px;border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2);
+  font:500 12.5px/1 var(--sans);letter-spacing:-.003em;color:var(--t2);white-space:pre;cursor:pointer;
+  transition:background-color .15s var(--ease),box-shadow .15s var(--ease),color .15s var(--ease),transform .1s var(--ease)}
+.sf-chat-reader :is([data-role="omp.composer.thinking"],.sf-row[data-role="omp.composer.model"],.sf-row[data-role="omp.composer.effort"]):hover{
+  background:var(--l1);box-shadow:inset 0 0 0 1px var(--l3);color:var(--t1)}
+.sf-chat-reader :is([data-role="omp.composer.thinking"],.sf-row[data-role="omp.composer.model"],.sf-row[data-role="omp.composer.effort"]):active{transform:scale(.97)}
+.sf-chat-reader [data-role="omp.composer.thinking"]{margin-right:auto}
+.sf-chat-reader .sf-row[data-role="omp.composer.model"]{flex:0 1 auto;gap:6px;padding:0 9px 0 10px;color:var(--t1)}
+.sf-chat-reader [data-role="omp.composer.model"]>.sf-icon:first-child{color:var(--t3)}
+/* the bar (omp's bottom row under the text): pills · facts · usage · send */
+.sf-chat-reader .sf-row[data-role="omp.composer.bar"]{min-height:32px;gap:6px;margin:2px -2px 0 -8px}
+.sf-chat-reader .sf-status[data-role="omp.composer.extras"]{height:28px;font:11.5px/1 var(--tv-font,var(--mono));color:var(--t4)}
+.sf-chat-reader .sf-status[data-role="omp.composer.extras"] .sf-seg{color:var(--t4)}
+.sf-chat-reader .sf-status[data-role="omp.composer.extras"] .sf-seg-t{font:11.5px/1 var(--tv-font,var(--mono))}
+.sf-chat-reader [data-role="omp.composer.usage"]{padding:0 6px 0 4px;font:11.5px/1 var(--tv-font,var(--mono))}
+.sf-chat-reader .sf-meter[data-role="omp.composer.context"]{left:22px;right:22px}
+.sf-chat-reader [data-role="omp.composer.send"]{margin-left:auto}
+.sf-chat-reader [data-role="omp.composer.send"] .kbd{width:32px;min-width:32px;height:32px;border-radius:50%;font-size:13px;color:var(--t1);background:var(--l2);box-shadow:none}
+.sf-chat-reader [data-role="omp.composer.send"]:hover .kbd{color:var(--page);background:var(--t1)}
+/* Stop: a 32px ink disc holding a small square, the label only in its tooltip */
+.sf-chat-reader [data-role="omp.composer.stop"]{position:relative;width:32px;height:32px;margin-left:auto;padding:0;overflow:hidden;border-radius:50%;
+  font-size:0;color:transparent;background:var(--t1);box-shadow:none}
+.sf-chat-reader [data-role="omp.composer.stop"]::before{content:"";position:absolute;left:11px;top:11px;width:10px;height:10px;border-radius:2px;background:var(--page)}
+.sf-chat-reader [data-role="omp.composer.stop"]:hover{background:var(--t2)}
+
+/* status line: a centred mono footer, no pill chrome */
+.sf-chat-reader .sf-status[data-role="omp.status"]{height:20px;margin:0 16px 8px;padding:0;background:none;box-shadow:none;font:11.5px/1 var(--tv-font,var(--mono));color:var(--t4)}
+.sf-chat-reader .sf-status[data-role="omp.status"] .sf-st-row{justify-content:center}
+/* segments space themselves with padding, not gaps: the strip's fit measures segment boxes */
+.sf-chat-reader .sf-status[data-role="omp.status"] :is(.sf-st-l,.sf-st-r){gap:0}
+.sf-chat-reader .sf-status[data-role="omp.status"] .sf-st-r{margin-left:0}
+.sf-chat-reader .sf-status[data-role="omp.status"] .sf-seg{height:20px;gap:5px;padding:0 7px;border-radius:4px;background:none;box-shadow:none;color:var(--t4)}
+.sf-chat-reader .sf-status[data-role="omp.status"] .sf-seg:hover{background:none;box-shadow:none;color:var(--t2)}
+.sf-chat-reader .sf-status[data-role="omp.status"] .sf-seg-t{font:11.5px/1 var(--tv-font,var(--mono));font-weight:400;letter-spacing:0}
+.sf-chat-reader .sf-status[data-role="omp.status"] .sf-seg-ic{color:var(--t4)}
+.sf-chat-reader .sf-status[data-role="omp.status"] .sf-seg-ic .ico{width:12px;height:12px}
+.sf-chat-reader .sf-seg[data-role="omp.status.model"] .sf-seg-t .sf-t-accent{color:var(--t3)}
+
+/* ---------- glass: every floating sheet (pickers, panels, popovers, dock
+   panels, the prefs editor) is the composer's card — a white wash over the
+   blur, a hairline ring, a long soft shadow, a lit top edge */
+.sf-chat-reader .sf-picker:not(.sz-screen) .pk-sheet,.sf-chat-reader .sf-ov-card,.sf-chat-reader .sf-col[data-role^="omp.overlay."],
+.sf-chat-reader .sf-prefs .pf-editor>.sf-col,.sf-chat-reader .sf-prefs .pf-menu{
+  background:linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6)),var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+  box-shadow:0 0 0 1px var(--l2),0 16px 40px -20px rgba(0,0,0,.2),inset 0 1px 0 var(--glass-hi)}
+[data-theme=dark] .sf-chat-reader .sf-picker:not(.sz-screen) .pk-sheet,[data-theme=dark] .sf-chat-reader .sf-ov-card,[data-theme=dark] .sf-chat-reader .sf-col[data-role^="omp.overlay."],
+[data-theme=dark] .sf-chat-reader .sf-prefs .pf-editor>.sf-col,[data-theme=dark] .sf-chat-reader .sf-prefs .pf-menu{
+  background:linear-gradient(rgba(255,255,255,.055),rgba(255,255,255,.055)),var(--pop-bg);
+  box-shadow:0 0 0 1px var(--l2),0 24px 60px -24px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.08)}
+.sf-chat-reader .sf-picker:not(.sz-screen) .pk-sheet{border-radius:22px}
+.sf-chat-reader .sf-picker.sz-md .pk-sheet{border-radius:20px}
+.sf-chat-reader .sf-ov-card{border-radius:18px}
+.sf-chat-reader .sf-overlay[data-role^="omp.overlay."] .sf-ov-card{border-radius:20px}
+.sf-chat-reader .sf-col[data-role^="omp.overlay."]{border-radius:18px;padding:16px 20px 18px}
+.sf-chat-reader .sf-prefs .pf-editor>.sf-col{border-radius:20px}
+
+/* ---------- selection: a soft rounded fill, no accent edge; lists everywhere */
+.sf-chat-reader .sf-item.sel,.sf-chat-reader .sf-list .sf-item.sel:hover{background-color:var(--l2);box-shadow:none}
+.sf-chat-reader .sf-item.sel:not([data-tone]) .sf-item-ic{color:var(--t1)}
+.sf-chat-reader .sf-item.sel mark.sf-mark{background:none;font-weight:600}
+.sf-chat-reader .sf-ov-card .sf-list .sf-item{border-radius:10px}
+.sf-chat-reader .sf-ov-card .sf-list .sf-item.sel::after{display:none}
+/* tabs: pills, the current one a soft fill */
+.sf-chat-reader .sf-tabs{gap:2px;box-shadow:none;font:500 12.5px/1 var(--sans)}
+.sf-chat-reader .sf-tab{height:28px;padding:0 11px;border-radius:999px}
+.sf-chat-reader .sf-tab.on,.sf-chat-reader .sf-tab.on:hover{color:var(--t1);background-color:var(--l2);box-shadow:none}
+
+/* ---------- buttons: ringed pills; the primary an ink pill (the Stop disc's fill) */
+.sf-chat-reader .sf-row[data-role="omp.actions"]{gap:8px}
+.sf-chat-reader .sf-row[data-role="omp.btn"]{height:30px;padding:0 12px;border-radius:999px;font:500 12.5px/1 var(--sans);color:var(--t2);background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-row[data-role="omp.btn"]:hover{color:var(--t1);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l3)}
+.sf-chat-reader .sf-row[data-role="omp.btn"]:active{transform:scale(.97)}
+.sf-chat-reader .sf-row[data-role="omp.btn"][data-tone=accent]{padding:0 8px 0 14px;color:#fff;background:var(--t1);box-shadow:none}
+[data-theme=dark] .sf-chat-reader .sf-row[data-role="omp.btn"][data-tone=accent]{color:#0b0b0c}
+.sf-chat-reader .sf-row[data-role="omp.btn"][data-tone=accent]:hover{filter:none;background:var(--t2)}
+.sf-chat-reader .sf-row[data-role="omp.btn"][data-tone=accent] .sf-kbd .kbd{color:inherit;background:rgba(127,127,127,.22);box-shadow:none}
+.sf-chat-reader .sf-row[data-role="omp.btn"][data-tone=error]{color:var(--bad);background:none;box-shadow:inset 0 0 0 1px rgba(var(--tc),.32)}
+.sf-chat-reader .sf-row[data-role="omp.btn"][data-tone=muted]:hover{color:var(--t2);background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+
+/* ---------- pickers: the sheet reads like the composer; Geist rows, mono facts */
+.sf-chat-reader .pk-head{gap:12px;padding:0 16px 0 20px}
+.sf-chat-reader .pk-title .t{font-size:15px;font-weight:600;letter-spacing:-.014em}
+.sf-chat-reader .pk-title .sub{font-size:13px}
+.sf-chat-reader .pk-search{font-size:15px;letter-spacing:-.006em}
+.sf-chat-reader .pk-search .caret{background:var(--t1)}
+.sf-chat-reader .pk-esc{border-radius:999px}
+.sf-chat-reader .pk-scopebtn{height:28px;border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .pk-scopebtn:hover{background:var(--l1);box-shadow:inset 0 0 0 1px var(--l3)}
+/* scopes: plain column, rounded soft rows */
+.sf-chat-reader .pk-scopes{gap:2px;padding:12px 10px;background:none}
+.sf-chat-reader .pk-scope.nav-row{height:32px;padding:0 10px;border-radius:10px;font-size:13.5px}
+.sf-chat-reader .pk-scope.nav-row.on{color:var(--t1);background:var(--l2);box-shadow:none}
+.sf-chat-reader .pk-sheet.f-scopes .pk-scope.nav-row.on{box-shadow:inset 0 0 0 1px var(--l4)}
+.sf-chat-reader .pk-sgh{padding:0 10px;font-size:12.5px}
+/* tabs: a ringed pill track (≤ 4) or loose pills */
+.sf-chat-reader .pk-tabs{padding:0 14px}
+.sf-chat-reader .pk-tabs.seg .pk-tabs-in{padding:2px;border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .pk-tab{height:28px;padding:0 11px;border-radius:999px;font-size:12.5px}
+.sf-chat-reader .pk-tabs.seg .pk-tab{height:26px}
+.sf-chat-reader .pk-tabs.chips .pk-tab.on,.sf-chat-reader .pk-tabs.seg .pk-tab.on{color:var(--t1);background:var(--l2);box-shadow:none}
+.sf-chat-reader .pk-tabs.chips .pk-tab.on .n{color:var(--t3);opacity:1}
+.sf-chat-reader .pk-sheet.f-tabs .pk-tab.on{box-shadow:inset 0 0 0 1px var(--l4)}
+/* rows: 10px soft selection, no gradient edge; the current item an ok check */
+.sf-chat-reader .pk-spacer{margin:0 10px}
+.sf-chat-reader .pk-selbar{border-radius:10px;background:var(--l2)}
+.sf-chat-reader .pk-selbar::before{display:none}
+.sf-chat-reader .pk-row{border-radius:10px}
+.sf-chat-reader .pk-row:not(.grp):hover{background:var(--l1)}
+.sf-chat-reader .pk-row.sel,.sf-chat-reader .pk-row.sel:hover{background:none}
+.sf-chat-reader .pk-label:not(.mono){font-size:13.5px}
+.sf-chat-reader .pk-detail{font-size:13px}
+.sf-chat-reader .pk-gl{font-size:12.5px}
+.sf-chat-reader .pk-cur{color:var(--ok)}
+.sf-chat-reader .pk-badge,.sf-chat-reader .pk-chip{padding:0 7px;border-radius:999px}
+.sf-chat-reader .pk-fact{font-size:11.5px;color:var(--t3)}
+.sf-chat-reader .pk-fact:is(.f-dim,.f-time){color:var(--t4)}
+.sf-chat-reader .pk-row.sel .pk-fact{color:var(--t2)}
+.sf-chat-reader .pk-row.sel .pk-meter>i{background:var(--t2)}
+.sf-chat-reader .pk-g.on::before{background:var(--l4)}
+[data-theme=dark] .sf-chat-reader .pk-sticky{background:linear-gradient(rgba(255,255,255,.055),rgba(255,255,255,.055)),var(--pop-bg)}
+.sf-chat-reader .pk-confirm{border-radius:10px}
+.sf-chat-reader .pk-err{border-radius:12px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l1)}
+.sf-chat-reader .pk-empty .t{font-size:14px}
+/* preview: a page, not a pane — Geist title and excerpt, facts in mono */
+.sf-chat-reader .pk-pv{padding:20px 22px 22px;background:none}
+.sf-chat-reader .pk-pv-slot{gap:14px;font:13px/1.55 var(--sans)}
+.sf-chat-reader .pk-pv-slot [data-role="omp.picker.title"]{font:600 18px/1.35 var(--sans);letter-spacing:-.016em}
+.sf-chat-reader .pk-pv-slot .sf-kv{row-gap:6px;font-size:13px}
+.sf-chat-reader .pk-pv-slot .sf-kv-v{font-size:12px}
+.sf-chat-reader .pk-pv-slot .sf-badge{border-radius:999px}
+/* excerpts read as prose; inline code and fences keep the mono face */
+.sf-chat-reader .pk-pv-slot .sf-md{gap:8px;font:13px/1.55 var(--sans);letter-spacing:-.003em}
+.sf-chat-reader .pk-pv-slot .sf-md .md p{margin:0 0 8px}
+.sf-chat-reader .pk-pv-slot .sf-md .md :not(pre)>code{font:12px/1 var(--tv-font,var(--mono));padding:1px 5px;border-radius:5px;background:var(--l2)}
+.sf-chat-reader .pk-pv-slot [data-role^="omp.picker.block"]{padding:9px 12px;border-radius:10px}
+.sf-chat-reader .pk-pv-slot [data-role="omp.picker.block.focused"]::before{display:none}
+.sf-chat-reader .pk-sheet.f-preview .pk-pv{box-shadow:inset 1px 0 0 var(--l1),inset 0 0 0 1px var(--l3)}
+/* role strip: pills */
+.sf-chat-reader .pk-strip{padding:8px 20px}
+.sf-chat-reader .pk-strip-chips{gap:6px}
+.sf-chat-reader .pk-schip{height:28px;padding:0 11px;border-radius:999px;font-size:12.5px}
+.sf-chat-reader .pk-schip.on{color:var(--t1);background:var(--l2);box-shadow:inset 0 0 0 1px var(--l3)}
+.sf-chat-reader .pk-sheet.f-strip .pk-schip.sel{box-shadow:inset 0 0 0 1.5px var(--t3)}
+/* footer: ringed pills, the primary an ink pill in the corner */
+.sf-chat-reader .pk-bar{gap:6px;padding:0 12px 0 14px}
+.sf-chat-reader .pk-btn{height:28px;padding:0 10px;border-radius:999px;color:var(--t2);box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .pk-btn:hover{color:var(--t1);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l3)}
+.sf-chat-reader .pk-btn .kbd{border-radius:5px}
+.sf-chat-reader .pk-bar .pk-btn.primary{height:32px;margin-left:6px;padding:0 8px 0 14px;color:#fff;background:var(--t1);box-shadow:none}
+[data-theme=dark] .sf-chat-reader .pk-bar .pk-btn.primary{color:#0b0b0c}
+.sf-chat-reader .pk-bar .pk-btn.primary:hover{background:var(--t2);box-shadow:none}
+.sf-chat-reader .pk-btn.primary .kbd{color:inherit;background:rgba(127,127,127,.22);box-shadow:none}
+.sf-chat-reader .pk-btn.on{color:var(--t1);background:var(--l2);box-shadow:inset 0 0 0 1px var(--l3)}
+.sf-chat-reader .pk-btn.danger{color:var(--bad);box-shadow:inset 0 0 0 1px rgba(var(--bad-rgb,229,72,77),.3)}
+.sf-chat-reader .pk-btn.off:hover{color:var(--t2);background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .pk-confirm .pk-btn{height:24px}
+/* narrow: the footer drops its rings and gaps so every action keeps its room */
+.sf-chat-reader .sf-picker.narrow .pk-bar{gap:2px;padding:0 8px 0 10px}
+.sf-chat-reader .sf-picker.narrow .pk-btn:not(.primary){padding:0 7px;box-shadow:none}
+.sf-chat-reader .sf-picker.narrow .pk-btn:not(.primary):hover{box-shadow:inset 0 0 0 1px var(--l2)}
+
+/* ---------- panels: sheet heads in Geist, bodies with room */
+.sf-chat-reader .sf-overlay[data-role^="omp.overlay."] .sf-ov-head{padding:0 22px;font:600 15px/1.3 var(--sans);letter-spacing:-.014em}
+.sf-chat-reader .sf-overlay[data-role^="omp.overlay."] .sf-ov-body{padding:4px 22px 20px}
+.sf-chat-reader .sf-overlay[data-role^="omp.overlay."] .sf-ov-card.nohead .sf-ov-body{padding-top:20px}
+.sf-chat-reader [data-role="omp.sheet.head"]{gap:8px;font:600 14px/1.3 var(--sans)}
+/* the dock's error banner: tinted, rounded, no edge bar */
+.sf-chat-reader .sf-row[data-role="omp.errorBanner"]{padding:9px 10px 9px 16px;border-radius:14px;box-shadow:inset 0 0 0 1px rgba(var(--sf-bad-rgb),.22)}
+/* ask: a sheet the composer's width over it; ink radios and checks */
+.sf-chat-reader .sf-overlay[data-role="omp.overlay.ask"] .sf-ov-card{width:min(736px,100%);border-radius:22px}
+.sf-chat-reader .sf-md[data-role="omp.ask.question"]{font:15px/1.6 var(--sans);letter-spacing:-.006em}
+.sf-chat-reader .sf-list[data-role="omp.ask.options"] .sf-list-slot{gap:4px}
+.sf-chat-reader .sf-list[data-role="omp.ask.options"] .sf-item{min-height:44px;padding:7px 12px 7px 40px;border-radius:12px}
+.sf-chat-reader .sf-list[data-role="omp.ask.options"] .sf-item::before{left:14px;top:15px}
+.sf-chat-reader .sf-list[data-role="omp.ask.options"] .sf-item.sel::before{box-shadow:inset 0 0 0 4.5px var(--t1)}
+.sf-chat-reader .sf-list[data-role="omp.ask.options"] .sf-item[data-role="omp.ask.check"].sel::before{box-shadow:inset 0 0 0 1.5px var(--t1)}
+.sf-chat-reader .sf-list[data-role="omp.ask.options"] .sf-item[data-role="omp.ask.check"] .sf-item-ic{left:13px;top:14px;color:#fff;background:var(--t1)}
+[data-theme=dark] .sf-chat-reader .sf-list[data-role="omp.ask.options"] .sf-item[data-role="omp.ask.check"] .sf-item-ic{color:#0b0b0c}
+.sf-chat-reader .sf-list[data-role="omp.ask.options"] .sf-item-label{font:500 14px/1.35 var(--sans);letter-spacing:-.006em}
+.sf-chat-reader .sf-list[data-role="omp.ask.options"] .sf-item-detail{font:13px/1.45 var(--sans)}
+.sf-chat-reader .sf-list[data-role="omp.ask.options"] .sf-item-value{padding:0 8px;color:var(--ok);background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-tabs[data-role="omp.ask.questions"]{padding:2px;border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-tabs[data-role="omp.ask.questions"] .sf-tab{height:26px;border-radius:999px}
+.sf-chat-reader .sf-tabs[data-role="omp.ask.questions"] .sf-tab.on{background:var(--l2);box-shadow:none}
+/* plan review: the first option the ink pill, the rest ringed pills */
+.sf-chat-reader .sf-list[data-role="omp.plan.toc"] .sf-item{min-height:28px;border-radius:8px}
+.sf-chat-reader .sf-list[data-role="omp.plan.options"] .sf-item{padding:0 14px;border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-list[data-role="omp.plan.options"] .sf-item.sel{color:var(--t1);background:var(--l1);box-shadow:inset 0 0 0 1.5px var(--t3)}
+.sf-chat-reader .sf-list[data-role="omp.plan.options"] .sf-item:first-child{color:#fff;background:var(--t1);box-shadow:none}
+[data-theme=dark] .sf-chat-reader .sf-list[data-role="omp.plan.options"] .sf-item:first-child{color:#0b0b0c}
+.sf-chat-reader .sf-list[data-role="omp.plan.options"] .sf-item:first-child.sel{box-shadow:0 0 0 3px var(--l3)}
+.sf-chat-reader [data-role="omp.plan.feedback"]{border-radius:12px}
+/* login: the code on a source card */
+.sf-chat-reader [data-role="omp.login.step"]{font:14px/1.45 var(--sans)}
+.sf-chat-reader [data-role="omp.login.code"]{padding:10px 16px;border-radius:12px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l1)}
+.sf-chat-reader [data-role="omp.login.code"]:hover{box-shadow:inset 0 0 0 1px var(--l3)}
+.sf-chat-reader [data-role="omp.login.paste"]{border-radius:10px}
+/* hotkeys and session info: Geist labels, rounder keycaps */
+.sf-chat-reader [data-role="omp.hotkeys.group"]>.sf-section-head{font:500 12.5px/1.3 var(--sans)}
+.sf-chat-reader .sf-table[data-role="omp.hotkeys.table"] .sf-tbl-c:not(:first-child){font-size:13px}
+.sf-chat-reader .sf-table[data-role="omp.hotkeys.table"] .sf-t-key{border-radius:6px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-kv[data-role="omp.info.kv"]{font-size:13px}
+/* usage: providers as source cards */
+/* the head wraps (freshness over the tabs) rather than squeezing either */
+.sf-chat-reader .sf-row[data-role="omp.usage.head"]{flex-wrap:wrap;row-gap:8px}
+.sf-chat-reader .sf-row[data-role="omp.usage.head"]>*{flex-shrink:0;white-space:nowrap}
+.sf-chat-reader .sf-row[data-role="omp.usage.grid"]{gap:10px}
+.sf-chat-reader .sf-card[data-role="omp.usage.provider"]{border-radius:12px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l1)}
+.sf-chat-reader .sf-card[data-role="omp.usage.provider"]>.sf-card-body{padding:12px 14px}
+.sf-chat-reader [data-role="omp.usage.provider.head"]{font:600 13.5px/1.3 var(--sans)}
+.sf-chat-reader [data-role="omp.usage.label"]{font-size:13px}
+/* transcript panels (context, jobs): a source card on the measure */
+.sf-chat-reader.sf-main>.sf-card:is([data-role="omp.context"],[data-role="omp.jobs"]){border-radius:14px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l1)}
+/* agent hub preview: the name in Geist like every picker title */
+.sf-chat-reader [data-role="omp.hub.title"]{font:600 17px/1.3 var(--sans);letter-spacing:-.016em}
+.sf-chat-reader .sf-row[data-role="omp.hub.activity.row"]{border-radius:8px}
+
+/* ---------- autocomplete: a small glass popover, rounded soft rows */
+.sf-chat-reader .sf-overlay[data-role="omp.autocomplete"] .sf-ov-card{border-radius:16px}
+.sf-chat-reader .sf-overlay[data-role="omp.autocomplete"] .sf-ov-body{padding:6px}
+.sf-chat-reader .sf-overlay[data-role="omp.autocomplete"] .sf-item{border-radius:10px}
+.sf-chat-reader .sf-overlay[data-role="omp.autocomplete"] .sf-item-detail{font:13px/1.3 var(--sans)}
+
+/* ---------- welcome: the hero in the composer's card — 22px, a hairline, the model a ringed pill */
+.sf-chat-reader .sf-card[data-role="omp.welcome"]{border-radius:22px;background:linear-gradient(180deg,rgba(var(--accent-rgb),.05),transparent 65%),rgba(255,255,255,.035);
+  box-shadow:0 0 0 1px var(--l2),0 24px 60px -32px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.06)}
+[data-theme=light] .sf-chat-reader .sf-card[data-role="omp.welcome"]{background:linear-gradient(180deg,rgba(var(--accent-rgb),.04),transparent 65%),#fff;
+  box-shadow:0 0 0 1px var(--l2),0 16px 40px -24px rgba(0,0,0,.18)}
+.sf-chat-reader [data-role="omp.welcome.brand"]{padding:20px 24px 20px 26px}
+.sf-chat-reader [data-role="omp.welcome.greeting"]{font:600 18px/1.3 var(--sans);letter-spacing:-.016em}
+.sf-chat-reader [data-role="omp.welcome.model"]{padding:3px 10px;font:500 12px/1.5 var(--sans);color:var(--t2);background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader [data-role="omp.welcome.info"]{gap:14px;padding:20px 24px 20px 24px;box-shadow:inset 1px 0 0 var(--l1)}
+.sf-chat-reader [data-role="omp.welcome.version"]{top:16px;right:20px;font-size:11.5px}
+.sf-chat-reader [data-role="omp.welcome.heading"]{font:500 12.5px/1.5 var(--sans);color:var(--t3)}
+.sf-chat-reader [data-role="omp.welcome.recent"]{border-radius:8px}
+.sf-chat-reader [data-role="omp.welcome.tip"]{padding:11px 24px 12px 26px;background:none;box-shadow:inset 0 1px 0 var(--l1);font:13px/1.5 var(--sans);color:var(--t3)}
+.sf-chat-reader [data-role="omp.welcome.new"]{color:var(--t2);background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+
+/* ---------- prefs: the kit page on a quiet sidebar and a Reader document — Geist
+   titles, rows on source cards, pill controls, soft focus */
+.sf-chat-reader .sf-prefs .pf-nav{padding:16px 12px;background:none;box-shadow:inset -1px 0 0 var(--l1)}
+.sf-chat-reader .sf-prefs .pf-nav .nav-row{border-radius:10px}
+.sf-chat-reader .sf-prefs .pf-nav .nav-row.on{color:var(--t1);background:var(--l2);box-shadow:none}
+.sf-chat-reader .sf-prefs .pf-search{border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-prefs .pf-doc{max-width:816px}
+.sf-chat-reader .sf-prefs .pf-head{border-bottom-color:var(--l1)}
+.sf-chat-reader .sf-prefs .pf-eyebrow{font:11.5px/1 var(--tv-font,var(--mono));letter-spacing:0}
+.sf-chat-reader .sf-prefs .pf-title{font-size:26px;letter-spacing:-.024em}
+.sf-chat-reader .sf-prefs .pf-lead{font-size:14.5px;line-height:1.6}
+.sf-chat-reader .sf-prefs .pf-sec-t{margin:0 0 10px 4px;font-size:13px}
+.sf-chat-reader .sf-prefs .pf-rows{border-radius:14px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-prefs .pf-row{padding:12px 18px}
+.sf-chat-reader .sf-prefs .pf-row.pf-key{padding:8px 18px}
+.sf-chat-reader .sf-prefs .pf-lbl .t{font-size:14px;letter-spacing:-.006em}
+.sf-chat-reader .sf-prefs .pf-lbl .h{font-size:13px;line-height:1.5}
+.sf-chat-reader .sf-prefs .pf-dot{left:7px;top:21px}
+.sf-chat-reader .sf-prefs .pf-row.focus{border-radius:14px;background:var(--l1);box-shadow:inset 0 0 0 1px var(--l4)}
+.sf-chat-reader .sf-prefs .pf-sec.focus>.pf-sec-t{color:var(--t1)}
+.sf-chat-reader .sf-prefs .pf-reset{border-radius:999px}
+/* controls: pills with a hairline ring; the accent stays on switches (program colours) */
+.sf-chat-reader .sf-prefs .btn{border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-prefs .btn:hover{background:var(--l1);box-shadow:inset 0 0 0 1px var(--l3)}
+.sf-chat-reader .sf-prefs .btn.quiet{box-shadow:none}
+.sf-chat-reader .sf-prefs .btn.accent{color:#fff;background:var(--t1);box-shadow:none}
+[data-theme=dark] .sf-chat-reader .sf-prefs .btn.accent{color:#0b0b0c}
+.sf-chat-reader .sf-prefs .pf-in,.sf-chat-reader .sf-prefs .pf-area{border-radius:10px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-prefs .pf-in.editing{box-shadow:inset 0 0 0 1px var(--l4),0 0 0 3px var(--l1)}
+.sf-chat-reader .sf-prefs .pf-caret{background:var(--t1)}
+.sf-chat-reader .sf-prefs .pf-step{border-radius:999px;background:none}
+.sf-chat-reader .sf-prefs .pf-step button{border-radius:999px}
+.sf-chat-reader .sf-prefs .pf-seg{padding:2px;border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-prefs .pf-seg button{border-radius:999px}
+.sf-chat-reader .sf-prefs .pf-seg button.on{color:var(--t1);background:var(--l2);box-shadow:none}
+.sf-chat-reader .sf-prefs .pf-chip{background:none}
+.sf-chat-reader .sf-prefs .pf-chip.on{color:var(--t1);background:var(--l2);box-shadow:inset 0 0 0 1px var(--l3)}
+.sf-chat-reader .sf-prefs :is(.pf-chip,.pf-oi).sel{outline:1.5px solid var(--t3);outline-offset:2px}
+.sf-chat-reader .sf-prefs .pf-order{border-radius:12px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l1)}
+.sf-chat-reader .sf-prefs .pf-oi{border-radius:10px}
+.sf-chat-reader .sf-prefs .pf-oi.on .n{color:var(--t2)}
+.sf-chat-reader .sf-prefs .pf-item{border-radius:10px}
+.sf-chat-reader .sf-prefs .pf-preview{border-radius:12px;background:var(--code-bg)}
+.sf-chat-reader .sf-prefs .pf-status.loading{border-radius:14px;background:var(--code-bg)}
+.sf-chat-reader .sf-prefs .pf-part-h{border-radius:8px}
+/* the popup menu: a glass popover, soft selected row, the current value's check in ok */
+.sf-chat-reader .sf-prefs .pf-menu{border-radius:14px}
+.sf-chat-reader .sf-prefs .pf-menu .mi{border-radius:10px}
+.sf-chat-reader .sf-prefs .pf-menu .mi.sel{background:var(--l2)}
+.sf-chat-reader .sf-prefs .pf-check,.sf-chat-reader .sf-prefs .pf-check .ico{color:var(--ok)}
+
+/* ---------- apps (git, ps, cleanse): pill controls, soft selection, source-card wells */
+.sf-chat-reader .sf-tabs[data-role="omp.app.seg"]{border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-tabs[data-role="omp.app.seg"] .sf-tab{border-radius:999px}
+.sf-chat-reader .sf-tabs[data-role="omp.app.seg"] .sf-tab.on{color:var(--t1);background:var(--l2);box-shadow:none}
+.sf-chat-reader .sf-icon[data-role^="omp.app.ibtn"]{border-radius:50%}
+.sf-chat-reader .sf-icon[data-role="omp.app.ibtn.set"]{color:var(--t1);background:var(--l2)}
+.sf-chat-reader .sf-row[data-role="omp.app.qbtn"]{height:24px;padding:0 10px;border-radius:999px}
+.sf-chat-reader [data-role="omp.app.title"]{font:600 15px/1.3 var(--sans);letter-spacing:-.012em}
+.sf-chat-reader .sf-row[data-role="omp.app.confirm"]{border-radius:14px}
+.sf-chat-reader .sf-diff[data-role="omp.app.git.diff"]{border-radius:12px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l1)}
+.sf-chat-reader [data-role="omp.app.git.branch"]{padding:2px 8px;border-radius:999px;font-size:12px;color:var(--t2);background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-row[data-role^="omp.app.git.sechead"]{border-radius:8px}
+.sf-chat-reader .sf-row[data-role="omp.app.git.sechead.on"]{color:var(--t1);background:var(--l2);box-shadow:none}
+.sf-chat-reader .sf-list[data-role="omp.app.git.files"] .sf-item{border-radius:8px}
+.sf-chat-reader :is([data-role^="omp.app.git.summary"],[data-role^="omp.app.git.body"],[data-role^="omp.app.git.field"]){border-radius:8px}
+.sf-chat-reader [data-role$=".on"]:is([data-role^="omp.app.git.summary"],[data-role^="omp.app.git.body"],[data-role^="omp.app.git.field"]){background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader [data-role="omp.app.git.summary.on"] .sf-input{background:none;box-shadow:none}
+.sf-chat-reader .sf-row[data-role^="omp.app.git.toggle"]{padding:0 11px 0 9px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-reader .sf-row[data-role^="omp.app.git.toggle.set"]{color:var(--t1);background:var(--l2)}
+.sf-chat-reader .sf-row[data-role^="omp.app.git.toggle.set"] .sf-icon{color:var(--ok)}
+.sf-chat-reader .sf-row[data-role$=".on"][data-role^="omp.app.git.toggle"]{box-shadow:inset 0 0 0 1.5px var(--t3)}
+.sf-chat-reader [data-role="omp.app.git.avatar"]{color:var(--t1);background:var(--l2)}
+.sf-chat-reader .sf-list[data-role="omp.ps.processes"] .sf-item{border-radius:10px}
+.sf-chat-reader .sf-ansi[data-role="omp.ps.logs"]{border-radius:12px;background:var(--code-bg)}
+.sf-chat-reader [data-role="omp.cleanse.lane"]{padding:8px 12px;border-radius:12px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l1)}
+
+/* ---------- reduced motion */
+.sf-still .sf-chat-reader .sf-col[data-role^="omp.editor"],.sf-still.sf-chat-reader .sf-col[data-role^="omp.editor"]{animation:none}
+
+/* ---------- the work fold (omp-transcript.css): the head on the measure in
+   Geist; the run indented behind one guide, tighter than the conversation's rhythm */
+.sf-chat-reader.sf-main>.sf-work-head{align-self:center;width:100%;max-width:720px;font:500 13px/1.3 var(--sans);letter-spacing:-.003em;color:var(--t2)}
+.sf-chat-reader.sf-main>.sf-work{margin-top:-8px;padding-left:16px;box-shadow:inset 1px 0 0 var(--l2);animation:sf-work-arrive .22s var(--out) both}
+@keyframes sf-work-arrive{from{opacity:0;transform:translateY(4px)}}
+.sf-still .sf-chat-reader.sf-main>.sf-work,.sf-chat-reader.sf-still.sf-main>.sf-work{animation:none}
+@media (prefers-reduced-motion:reduce){.sf-chat-reader.sf-main>.sf-work{animation:none}}

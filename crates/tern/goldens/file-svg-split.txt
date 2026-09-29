@@ -1,0 +1,5 @@
+# SVG in Source mode: the source with the live drawing beside it.
+ready
+file open icon.svg split
+file mode source
+shot file-svg-split

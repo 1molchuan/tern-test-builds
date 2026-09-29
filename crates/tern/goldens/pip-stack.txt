@@ -1,0 +1,16 @@
+# Three PiPs in one corner stack as a column along its vertical edge (the newest in the corner
+# slot, 10px apart), a fourth alone in the top left.
+ready
+run "ls -G"
+split right
+run "git log --oneline -30 --color=always"
+pip new br "example.com"
+pip new br "stencil.so"
+pip new br "omp.sh"
+pip new tl "example.org"
+focus left
+pip resize "#1" 300 180
+pip resize "#2" 300 180
+pip resize "#3" 300 180
+wait 700
+shot pip-stack

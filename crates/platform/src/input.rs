@@ -7,6 +7,7 @@ use stencil_color::Rgba;
 
 use crate::{
 	Accelerator, DialogId, DialogResult, DragData, DragKinds, DragOps, DropOp, Point, PowerEvent,
+	WebViewEvent, WebViewId,
 };
 
 /// Mouse cursor shapes the app can request through
@@ -104,13 +105,35 @@ pub enum MouseButton {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
 	/// Shift is held.
-	pub shift: bool,
+	pub shift:     bool,
 	/// Control is held (the Windows/Super key on non-Apple web platforms).
-	pub ctrl:  bool,
+	pub ctrl:      bool,
 	/// Option (Alt) is held.
-	pub alt:   bool,
+	pub alt:       bool,
 	/// Command is held (Ctrl on non-Apple web platforms: the shortcut key).
-	pub cmd:   bool,
+	pub cmd:       bool,
+	/// The right Option key is among the held ones (`NX_DEVICERALTKEYMASK`),
+	/// so a terminal can treat only one side as Alt; macOS only, `false`
+	/// elsewhere. Accelerators ignore it.
+	pub right_alt: bool,
+}
+
+/// The active keyboard layout's input source id (`com.apple.keylayout.US`,
+/// …), read from Text Input Sources on every call. `None` off macOS and off
+/// the main thread, which the API requires.
+#[cfg_attr(
+	not(target_os = "macos"),
+	expect(clippy::missing_const_for_fn, reason = "the macOS body reads Text Input Sources")
+)]
+pub fn keyboard_layout() -> Option<String> {
+	#[cfg(target_os = "macos")]
+	{
+		crate::mac::keyboard_layout()
+	}
+	#[cfg(not(target_os = "macos"))]
+	{
+		None
+	}
 }
 
 /// Kind of device behind a pointer event (DOM `PointerEvent.pointerType`).
@@ -147,8 +170,13 @@ pub struct Pointer {
 
 impl Pointer {
 	/// The mouse (and trackpad): id 1, no pressure or tilt.
-	pub const MOUSE: Self =
-		Self { kind: PointerKind::Mouse, id: 1, pressure: 0.0, tilt: [0.0, 0.0], primary: true };
+	pub const MOUSE: Self = Self {
+		kind:     PointerKind::Mouse,
+		id:       1,
+		pressure: 0.0,
+		tilt:     [0.0, 0.0],
+		primary:  true,
+	};
 }
 
 /// Direction the fingers moved in a discrete trackpad swipe
@@ -413,6 +441,23 @@ pub enum Event {
 		/// The way the fingers moved.
 		direction: SwipeDirection,
 	},
+	/// Three fingers moving together on the trackpad (macOS: tracked from
+	/// its `NSTouch`es), for gestures that follow the fingers: `Began` with
+	/// no travel when the third finger lands, `Changed` steps, then `Ended`
+	/// when one lifts or `Cancelled` when a fourth lands or the system takes
+	/// the touches.
+	FingerSwipe {
+		/// Pointer position.
+		pos:   Point,
+		/// This step's travel across the trackpad in points (positive: the
+		/// fingers moved right).
+		dx:    f64,
+		/// This step's travel in points (positive: the fingers moved down,
+		/// toward the user).
+		dy:    f64,
+		/// Gesture phase.
+		phase: ScrollPhase,
+	},
 	/// Force Touch trackpad pressure (`pressureChangeWithEvent:`) while the
 	/// primary button is down: `stage` 1 is a click, 2 a force click.
 	Pressure {
@@ -463,6 +508,12 @@ pub enum Event {
 	ReduceMotion(bool),
 	/// The window's frame origin changed (macOS `windowDidMove:`).
 	WindowMoved,
+	/// The user asked to close the window: the compositor's close button or
+	/// shortcut, or the Close role (Linux, where the host asks before
+	/// closing). Unconsumed, the window closes after the event; consume it
+	/// to keep the window open. The other hosts close their windows without
+	/// asking.
+	CloseRequested,
 	/// A menu [`Action`](crate::Action) was chosen (from the window's menu
 	/// bar, a context menu, the Dock or tray menu, or by its accelerator):
 	/// its [`id`](crate::Action::id).
@@ -567,10 +618,19 @@ pub enum Event {
 	/// that shared (`com.apple.share.Mail.compose`, `Messages`, …; the web
 	/// and Windows report `share`), `None` when cancelled or failed.
 	ShareFinished(Option<String>),
+	/// A web view of this window
+	/// ([`Host::create_webview`](crate::Host::create_webview)) reported
+	/// something.
+	WebView {
+		/// The id its `Host` call returned.
+		id:    WebViewId,
+		/// What happened.
+		event: WebViewEvent,
+	},
 }
 
 /// Chrome's pixels-per-line for non-precise wheel deltas on macOS.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "ios")))]
 pub const LINE_PIXELS: f64 = 40.0;
 
 /// Virtual key codes (`kVK_*` from Carbon's `Events.h`): the codes
@@ -633,6 +693,8 @@ pub mod vk {
 }
 
 /// Byte offset in `text` of the UTF-16 code unit index `index` (clamped).
+/// Wayland's input method speaks UTF-8 offsets: Linux has no use for it.
+#[cfg(not(all(target_os = "linux", not(test))))]
 pub fn utf16_to_byte(text: &str, index: usize) -> usize {
 	let mut units = 0;
 	for (byte, ch) in text.char_indices() {

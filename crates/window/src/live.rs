@@ -27,14 +27,23 @@
 //! `DragEnter`, `DragOver` and (when accepted) `Drop` a system drag from
 //! another app would, or `DragLeave` when the document rejects it. A drag
 //! out requested by injected input is not handed to the system (it can only
-//! drag from a real press); `drag-end` delivers its `DragEnded`.
+//! drag from a real press); `drag-end` delivers its `DragEnded`. `webview`
+//! delivers a report to the element as if its page had made it (the real
+//! page is not told).
 //! `notification-click`, `global-shortcut`, `open-files`, `open-url`,
 //! `second-instance` and `power` deliver the platform's system event (the
 //! first two only for a posted notification and a registered shortcut);
 //! `dialog` and `share-finish` fail, since a window's dialogs and share UI
 //! are native and answered on screen. `system` shows the document's
 //! [`System`](crate::System) state (`secrets` is `null`: the system's store
-//! is never listed).
+//! is never listed). `css NAME PATH` restyles the window from a file on
+//! disk (replacing the sheet named `NAME`), bringing it up to date at once,
+//! so styles can be iterated on without a rebuild. `webcall SELECTOR JSON`
+//! runs a web call on an element's native page under a driver call id
+//! ([`DRIVER_CALLS`] up), replying with the answer once it arrives (or after
+//! the channel's timeout); `webreports SELECTOR` lists what the element's
+//! driven page reported lately (the window keeps [`WEB_REPORTS`] of its
+//! pages' reports).
 
 use std::{
 	cell::RefCell,
@@ -46,9 +55,9 @@ use std::{
 
 use serde_json::{Value, json};
 use stencil_platform::{
-	self as platform, EditCommand, Event, Host, MouseButton, Point, Pointer, Proxy, Size,
+	self as platform, EditCommand, Event, Host, MouseButton, Point, Pointer, Proxy, Size, WebAnswer,
 };
-use stencil_ui::gfx::Gpu;
+use stencil_ui::{NodeId, Ui, gfx::Gpu};
 
 use crate::{
 	App, DocWindow, MAIN, Settle,
@@ -60,11 +69,14 @@ use crate::{
 	session::{FRAME_MS, MOVE_STEPS, RESIZE_MS, TYPE_DELAY_MS, write_shot},
 	synth::{self, Script},
 	system::no_system_json,
+	webcall::{self, DRIVER_CALLS, WebReport},
 };
 
 /// Delay between the `quit` reply and quitting, so it reaches the client
 /// (s).
 const QUIT_S: f64 = 0.1;
+/// How many page reports a window keeps for `webreports`.
+const WEB_REPORTS: usize = 500;
 /// How often a pending wait is re-checked (s).
 const POLL_S: f64 = 0.05;
 
@@ -220,6 +232,8 @@ enum Wait<D> {
 	Done(fn(&D) -> bool, f64),
 	/// A condition on the document, then the request runs again.
 	Retry(fn(&D) -> bool, String),
+	/// The answer to the driver's web call with this id.
+	Answer(u64),
 	/// A gesture's remaining events, the first due at host time `at` (s).
 	Play {
 		/// The events and the frames each waits after the previous one.
@@ -259,6 +273,12 @@ pub struct Live<D> {
 	quit_at: Option<f64>,
 	/// The longest a request waits for a condition (s; [`App::TIMEOUT`]).
 	timeout: f64,
+	/// The last web call id the driver gave out.
+	calls:   u64,
+	/// The answer to the driver's web call that arrived last.
+	answer:  Option<(u64, Result<WebAnswer, String>)>,
+	/// The latest reports of the window's driven pages, oldest first.
+	reports: VecDeque<(NodeId, Value)>,
 }
 
 impl<D> Default for Live<D> {
@@ -272,6 +292,31 @@ impl<D> Default for Live<D> {
 			touches: synth::Touches::default(),
 			quit_at: None,
 			timeout: 20.0,
+			calls:   DRIVER_CALLS,
+			answer:  None,
+			reports: VecDeque::new(),
+		}
+	}
+}
+
+impl<D> Live<D> {
+	/// Takes in `report` from element `node`'s page: the answer to a driver
+	/// call is kept for its request (`None`: the document never sees it);
+	/// a page's own report is remembered for `webreports` and goes on.
+	pub(crate) fn web_report(&mut self, node: NodeId, report: WebReport) -> Option<WebReport> {
+		match report {
+			WebReport::Answer { call, result } if call >= DRIVER_CALLS => {
+				self.answer = Some((call, result));
+				None
+			},
+			WebReport::Page(event) => {
+				if self.reports.len() == WEB_REPORTS {
+					self.reports.pop_front();
+				}
+				self.reports.push_back((node, webcall::page_json(&event)));
+				Some(WebReport::Page(event))
+			},
+			report => Some(report),
 		}
 	}
 }
@@ -395,6 +440,12 @@ impl<D: crate::Doc> DocWindow<D> {
 				Wait::Done(done, then) if done(&self.doc) => {
 					busy.wait = Wait::Until(now + then / 1000.0);
 				},
+				Wait::Answer(call) if self.live.answer.as_ref().is_some_and(|(id, _)| *id == call) => {
+					if let Some((_, result)) = self.live.answer.take() {
+						let _ = busy.reply.send(control::reply(result.map(|a| Some(webcall::answer_json(a)))));
+					}
+					return None;
+				},
 				Wait::Retry(ready, ref line) if ready(&self.doc) => {
 					let line = line.clone();
 					let (result, wait) = self.run(host, &line);
@@ -498,7 +549,20 @@ impl<D: crate::Doc> DocWindow<D> {
 				system["secrets"] = crate::secrets::secrets().json();
 				now(Ok(Some(system)))
 			},
+			Control::Css(cmd) => {
+				let result = control::css_json(self.doc.ui(), &cmd);
+				if result.is_ok() {
+					self.update_doc(self.doc_now());
+					host.request_frame();
+				}
+				now(result.map(Some))
+			},
 			Control::Perf(PerfCmd::Summary) => now(Ok(Some(self.perf.summary()))),
+			Control::Perf(PerfCmd::Mark) => {
+				self.perf.mark();
+				now(Ok(None))
+			},
+			Control::Perf(PerfCmd::Since) => now(self.perf.since().map(Some)),
 			Control::Perf(cmd) => {
 				self.perf.reset();
 				let on = cmd != PerfCmd::Off;
@@ -520,6 +584,36 @@ impl<D: crate::Doc> DocWindow<D> {
 				self.live.quit_at = Some(host.now() + QUIT_S);
 				host.request_frame_after(QUIT_S);
 				now(Ok(None))
+			},
+			Control::WebCall { selector, call } => {
+				let node = match dump::web_target(self.doc.ui(), &selector) {
+					Ok(node) => node,
+					Err(message) => return now(Err(message)),
+				};
+				let Some(id) = self.webviews.id_of(node) else {
+					return now(Err(format!("webcall: {selector:?} shows no page (yet)")));
+				};
+				self.live.calls += 1;
+				let number = self.live.calls;
+				if let Some(result) = host.webview_call(id, number, call) {
+					return now(result.map(|a| Some(webcall::answer_json(a))));
+				}
+				self.webviews.await_answer(id, node, number);
+				(Ok(None), Some(Wait::Answer(number)))
+			},
+			Control::WebReports(selector) => {
+				let node = match dump::web_target(self.doc.ui(), &selector) {
+					Ok(node) => node,
+					Err(message) => return now(Err(message)),
+				};
+				let reports: Vec<&Value> = self
+					.live
+					.reports
+					.iter()
+					.filter(|(of, _)| *of == node)
+					.map(|(_, report)| report)
+					.collect();
+				now(Ok(Some(json!({ "reports": reports }))))
 			},
 		}
 	}
@@ -610,6 +704,10 @@ impl<D: crate::Doc> DocWindow<D> {
 				};
 				(Ok(None), self.play(host, script))
 			},
+			Op::FingerSwipe { direction, at, to, hold } => {
+				let pos = self.move_to_point(host, at.unwrap_or(self.live.pointer));
+				(Ok(None), self.play(host, synth::finger_swipe(pos, *direction, *to, *hold)))
+			},
 			Op::ForceClick(target) => {
 				let at = match target {
 					ClickTarget::At(at) => *at,
@@ -632,14 +730,14 @@ impl<D: crate::Doc> DocWindow<D> {
 				},
 				Err(message) => done(Err(message)),
 			},
-			Op::KeyDown(combo) | Op::KeyUp(combo) => match synth::combo(combo) {
-				Ok((key, mods)) => {
-					let chars = synth::key_text(key, mods).unwrap_or_default();
-					let down = matches!(op, Op::KeyDown(_));
-					self.inject(host, Event::Key { key, chars, mods, repeat: false, down });
-					done(Ok(None))
-				},
-				Err(message) => done(Err(message)),
+			Op::KeyDown(combo) | Op::KeyUp(combo) => {
+				match synth::key_event(combo, matches!(op, Op::KeyDown(_))) {
+					Ok(event) => {
+						self.inject(host, event);
+						done(Ok(None))
+					},
+					Err(message) => done(Err(message)),
+				}
 			},
 			Op::Type(text) => {
 				for ch in text.chars() {
@@ -669,8 +767,18 @@ impl<D: crate::Doc> DocWindow<D> {
 				self.inject(host, Event::Appearance { dark: *dark });
 				done(Ok(None))
 			},
+			Op::ReduceMotion(on) => {
+				self.inject(host, Event::ReduceMotion(*on));
+				done(Ok(None))
+			},
 			Op::FreezeAnims => {
 				self.frozen.get_or_insert(self.now);
+				done(Ok(None))
+			},
+			Op::MotionAt(ms) => {
+				self.frozen.get_or_insert(self.now);
+				self.doc.ui().seek_animations(*ms);
+				host.request_frame();
 				done(Ok(None))
 			},
 			Op::Menu(id) => match self.doc.menus().and_then(|menus| menus.find(id)) {
@@ -703,7 +811,7 @@ impl<D: crate::Doc> DocWindow<D> {
 					done(Err(format!("{op}: not performed (not exposed, or no such action)")))
 				}
 			},
-			Op::Drop { target, data, op } => {
+			Op::Drop { target, data, op, hold } => {
 				let at = match target {
 					ClickTarget::At(at) => *at,
 					ClickTarget::Selector(selector) => match dump::centre_of(self.doc.ui(), selector) {
@@ -720,6 +828,9 @@ impl<D: crate::Doc> DocWindow<D> {
 					self.inject(host, Event::DragLeave);
 					return done(Err(synth::drop_rejected(pos)));
 				};
+				if *hold {
+					return done(Ok(Some(json!({ "at": at, "op": scenario::drop_op_name(op), "held": true }))));
+				}
 				self.inject(host, Event::Drop { pos, data: data.clone(), op });
 				done(Ok(Some(json!({ "at": at, "op": scenario::drop_op_name(op) }))))
 			},
@@ -730,6 +841,15 @@ impl<D: crate::Doc> DocWindow<D> {
 				// The window releases the button the drag loop swallowed.
 				self.inject(host, Event::DragEnded(*op));
 				self.live.pressed = false;
+				done(Ok(None))
+			},
+			Op::WebView { selector, event } => {
+				let node = match dump::web_target(self.doc.ui(), selector) {
+					Ok(node) => node,
+					Err(message) => return done(Err(message)),
+				};
+				Ui::web_event(&mut self.doc, D::ui, node, event.clone());
+				host.request_frame();
 				done(Ok(None))
 			},
 			Op::Spelling(words) => {
@@ -900,17 +1020,19 @@ impl<D: crate::Doc> DocWindow<D> {
 		let (out, page) = shot_target().ok_or("no control hub")?;
 		let now = self.doc_now();
 		self.update_doc(now);
-		let image = capture(&mut self.doc, &self.gpu, &mut self.renderer, self.transparent);
+		let image = capture(&mut self.doc, &self.gpu, &mut self.renderer, self.transparent, self.now);
 		write_shot(self.doc.ui(), &image, &out, page, "live", name).map(Some)
 	}
 
 	/// `stats`: clocks, frames, document size, viewport, pointer, cursor,
-	/// what keeps frames coming and the drag out of the window.
+	/// what keeps frames coming, the drag out of the window and the web
+	/// views.
 	fn stats(&mut self) -> Value {
 		let (now, doc_now, frozen, frames) =
 			(self.now, self.doc_now(), self.frozen.is_some(), self.perf.frames());
 		let (name, pointer) = (self.name, self.live.pointer);
 		let next = self.doc.ui().next_timer_due();
+		let e = self.webviews.evidence();
 		let doc = self.doc.ui();
 		json!({
 			"target": name,
@@ -925,16 +1047,54 @@ impl<D: crate::Doc> DocWindow<D> {
 			"cursor": doc.input.cursor.name(),
 			"animating": control::animating_json(doc, next, doc_now),
 			"drag": control::drag_json(doc),
+			"webviews": dump::webviews_json(doc),
+			// Frames that committed web view geometry, how many presented in
+			// the same transaction, and the frame ids of the last commit and
+			// of the present it went out with (equal when in step).
+			"webGeometry": {
+				"commits": e.commits,
+				"inStep": e.in_step,
+				"commitFrame": e.commit_at,
+				"presentFrame": e.present_at,
+			},
 		})
 	}
 }
 
+/// The GPU device opening on a worker thread (its error as text).
+pub type GpuOpening = std::thread::JoinHandle<Result<Gpu, String>>;
+
+/// Starts opening the GPU device on a worker thread, so it overlaps the
+/// app's boot and the platform's launch instead of preceding them.
+///
+/// # Errors
+/// The thread could not be spawned.
+pub fn open_gpu() -> std::io::Result<GpuOpening> {
+	std::thread::Builder::new()
+		.name(String::from("stencil-gpu-open"))
+		.spawn(|| {
+			// Linux: on the compositor connection the window presents to (GL
+			// binds its EGL display to it); Vulkan alone would not need it.
+			#[cfg(target_os = "linux")]
+			let gpu = match stencil_platform::wayland_display() {
+				// SAFETY: the platform's connection lives for the process.
+				Ok(display) => unsafe { Gpu::new_on_wayland(display) },
+				Err(_) => Gpu::new(),
+			};
+			#[cfg(not(target_os = "linux"))]
+			let gpu = Gpu::new();
+			let gpu = gpu.map_err(|err| err.to_string());
+			crate::perf::launch_mark("gpu");
+			gpu
+		})
+}
+
 /// Starts the app's main window, with the control endpoint when given,
 /// delivering the launch's open requests `opens` once it attached; never
-/// returns.
+/// returns. The window waits for `gpu` only when it attaches.
 pub fn run<A: App>(
 	app: A,
-	gpu: Gpu,
+	gpu: GpuOpening,
 	listener: Option<(Listener, PathBuf)>,
 	opens: Vec<crate::SystemEvent>,
 ) -> ! {
@@ -942,5 +1102,65 @@ pub fn run<A: App>(
 		listener.announce(A::NAME);
 		install(listener, A::NAME, out);
 	}
-	stencil_platform::run(A::window(), DocWindow::app(Rc::new(gpu), app).opening(opens))
+	stencil_platform::run(A::window(), Launch::<A> {
+		pending: Some((app, gpu, opens)),
+		window:  None,
+	})
+}
+
+/// The main window before and after it attaches: until then the booted
+/// app, the GPU device still opening and the launch's open requests; from
+/// then on the [`DocWindow`] every callback goes to (the platform drops
+/// events and resizes before attaching).
+struct Launch<A: App> {
+	/// What the window is built from once it attaches.
+	pending: Option<(A, GpuOpening, Vec<crate::SystemEvent>)>,
+	/// The window, once attached.
+	window:  Option<DocWindow<A>>,
+}
+
+impl<A: App> stencil_platform::App for Launch<A> {
+	fn attached(&mut self, host: &mut Host) {
+		let Some((app, gpu, opens)) = self.pending.take() else {
+			return;
+		};
+		let gpu = match gpu.join() {
+			Ok(Ok(gpu)) => gpu,
+			Ok(Err(err)) => {
+				eprintln!("{}: no GPU: {err}", A::NAME);
+				std::process::exit(1);
+			},
+			Err(panic) => std::panic::resume_unwind(panic),
+		};
+		crate::perf::launch_mark("gpu_joined");
+		self
+			.window
+			.insert(DocWindow::app(Rc::new(gpu), app).opening(opens))
+			.attached(host);
+	}
+
+	fn resized(&mut self, host: &mut Host, size: stencil_platform::Size, scale: f64) {
+		if let Some(window) = &mut self.window {
+			window.resized(host, size, scale);
+		}
+	}
+
+	fn frame(&mut self, host: &mut Host, time: stencil_platform::FrameTime) {
+		if let Some(window) = &mut self.window {
+			window.frame(host, time);
+		}
+	}
+
+	fn event(&mut self, host: &mut Host, event: Event) -> bool {
+		self
+			.window
+			.as_mut()
+			.is_some_and(|window| window.event(host, event))
+	}
+
+	fn wake(&mut self, host: &mut Host) {
+		if let Some(window) = &mut self.window {
+			window.wake(host);
+		}
+	}
 }

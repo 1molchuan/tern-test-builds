@@ -1,5 +1,6 @@
-//! Selector model: compound selectors joined by descendant/child combinators,
-//! an optional trailing pseudo-element, and Selectors 4 specificity.
+//! Selector model: compound selectors joined by descendant/child/sibling
+//! combinators, an optional trailing pseudo-element, and Selectors 4
+//! specificity.
 
 use cssparser::{Parser, Token};
 
@@ -15,6 +16,8 @@ pub enum Combinator {
 	Descendant,
 	/// `>`: the parent.
 	Child,
+	/// `+`: the immediately preceding element sibling.
+	NextSibling,
 }
 
 /// Attribute selector operator.
@@ -107,8 +110,12 @@ pub enum PseudoClass {
 	NthLastOfType(Nth),
 	/// `:root`.
 	Root,
+	/// `:empty`: no child elements or text (generated content does not count).
+	Empty,
 	/// `:not(<compound>#)`.
 	Not(Vec<Compound>),
+	/// `:is(<compound>#)`: any of the listed compounds.
+	Is(Vec<Compound>),
 }
 
 impl PseudoClass {
@@ -123,7 +130,7 @@ impl PseudoClass {
 			| Self::NthLastChild(..)
 			| Self::NthOfType(_)
 			| Self::NthLastOfType(_) => true,
-			Self::Not(list) => list
+			Self::Not(list) | Self::Is(list) => list
 				.iter()
 				.any(|c| c.pseudo.iter().any(Self::is_structural)),
 			_ => false,
@@ -198,7 +205,7 @@ impl Compound {
 		let mut c = u32::from(self.tag.is_some());
 		for p in &self.pseudo {
 			let (args, own) = match p {
-				PseudoClass::Not(args) => (Some(args), 0),
+				PseudoClass::Not(args) | PseudoClass::Is(args) => (Some(args), 0),
 				PseudoClass::NthChild(_, of) | PseudoClass::NthLastChild(_, of) => (of.as_ref(), 1),
 				_ => (None, 1),
 			};
@@ -299,6 +306,11 @@ fn complex(input: &mut Parser<'_>) -> PResult<Selector> {
 				Some(Token::WhiteSpace(_)) => saw_whitespace = true,
 				Some(Token::Delim('>')) => {
 					next = Some(Combinator::Child);
+					input.skip_whitespace();
+					break;
+				},
+				Some(Token::Delim('+')) => {
+					next = Some(Combinator::NextSibling);
 					input.skip_whitespace();
 					break;
 				},
@@ -403,12 +415,17 @@ fn compound(input: &mut Parser<'_>) -> PResult<(Compound, Option<PseudoElement>)
 							"first-of-type" => PseudoClass::NthOfType(Nth::FIRST),
 							"last-of-type" => PseudoClass::NthLastOfType(Nth::FIRST),
 							"root" => PseudoClass::Root,
+							"empty" => PseudoClass::Empty,
 							_ => return invalid(format!("unsupported pseudo-class `:{lower}`")),
 						});
 					},
 					Token::Function(name) if name.eq_ignore_ascii_case("not") => {
 						let args = input.parse_nested_block(compound_list)?;
 						out.pseudo.push(PseudoClass::Not(args));
+					},
+					Token::Function(name) if name.eq_ignore_ascii_case("is") => {
+						let args = input.parse_nested_block(compound_list)?;
+						out.pseudo.push(PseudoClass::Is(args));
 					},
 					Token::Function(name) => {
 						let lower = name.to_ascii_lowercase();

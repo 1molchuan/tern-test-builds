@@ -1,0 +1,7 @@
+# Settings › Keyboard with the search active: "split" finds the shortcut rows (the ⌃⇧ chord first,
+# then the macOS one) and the General row whose hint mentions splits, each under its page.
+ready
+prefs keyboard
+shot prefs-keyboard-table
+prefs search "split"
+shot prefs-keyboard

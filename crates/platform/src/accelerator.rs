@@ -41,11 +41,14 @@ pub struct AccelMods {
 /// ```
 /// use stencil_platform::{AccelMods, Accelerator, Key};
 /// let redo: Accelerator = "CmdOrCtrl+Shift+Z".parse().unwrap();
-/// assert_eq!(redo, Accelerator::new(Key::Char('z'), AccelMods {
-/// 	shortcut: true,
-/// 	shift: true,
-/// 	..AccelMods::default()
-/// }));
+/// assert_eq!(
+/// 	redo,
+/// 	Accelerator::new(Key::Char('z'), AccelMods {
+/// 		shortcut: true,
+/// 		shift: true,
+/// 		..AccelMods::default()
+/// 	})
+/// );
 /// assert_eq!(redo.to_string(), "CmdOrCtrl+Shift+Z");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -95,19 +98,29 @@ impl Accelerator {
 	pub(crate) const fn modifiers(self, keymap: Keymap) -> Modifiers {
 		let m = self.mods;
 		match keymap {
-			Keymap::Apple => {
-				Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, cmd: m.shortcut || m.meta }
+			Keymap::Apple => Modifiers {
+				shift:     m.shift,
+				ctrl:      m.ctrl,
+				alt:       m.alt,
+				cmd:       m.shortcut || m.meta,
+				right_alt: false,
 			},
-			Keymap::Pc => {
-				Modifiers { shift: m.shift, ctrl: m.meta, alt: m.alt, cmd: m.shortcut || m.ctrl }
+			Keymap::Pc => Modifiers {
+				shift:     m.shift,
+				ctrl:      m.meta,
+				alt:       m.alt,
+				cmd:       m.shortcut || m.ctrl,
+				right_alt: false,
 			},
 		}
 	}
 
 	/// Whether a key-down of `key` with `mods` triggers it under `keymap`.
 	/// Letters compare case-insensitively; a symbol typed with Shift
-	/// (`CmdOrCtrl+Plus` is ⇧= on US layouts) matches without it.
+	/// (`CmdOrCtrl+Plus` is ⇧= on US layouts) matches without it. Either
+	/// Option key matches.
 	pub(crate) fn matches(self, key: Key, mods: Modifiers, keymap: Keymap) -> bool {
+		let mods = Modifiers { right_alt: false, ..mods };
 		let same_key = match (self.key, key) {
 			(Key::Char(want), Key::Char(got)) => got.to_lowercase().eq(std::iter::once(want)),
 			(want, got) => want == got,
@@ -145,12 +158,14 @@ impl Accelerator {
 		all(target_os = "macos", not(test)),
 		expect(dead_code, reason = "AppKit draws key equivalents itself")
 	)]
+	#[cfg(not(any(target_os = "ios", all(target_os = "linux", not(test)))))]
 	pub(crate) fn label(self, keymap: Keymap) -> String {
 		let m = self.modifiers(keymap);
 		let mut out = String::new();
 		match keymap {
 			Keymap::Apple => {
-				for (held, glyph) in [(m.ctrl, '⌃'), (m.alt, '⌥'), (m.shift, '⇧'), (m.cmd, '⌘')] {
+				for (held, glyph) in [(m.ctrl, '⌃'), (m.alt, '⌥'), (m.shift, '⇧'), (m.cmd, '⌘')]
+				{
 					if held {
 						out.push(glyph);
 					}
@@ -158,7 +173,9 @@ impl Accelerator {
 				out.push_str(&apple_key_label(self.key));
 			},
 			Keymap::Pc => {
-				for (held, name) in [(m.cmd, "Ctrl+"), (m.ctrl, "Win+"), (m.alt, "Alt+"), (m.shift, "Shift+")] {
+				for (held, name) in
+					[(m.cmd, "Ctrl+"), (m.ctrl, "Win+"), (m.alt, "Alt+"), (m.shift, "Shift+")]
+				{
 					if held {
 						out.push_str(name);
 					}
@@ -178,7 +195,8 @@ fn function_key(code: u16) -> Option<u32> {
 		.map(|index| index as u32 + 1)
 }
 
-/// A key as Apple menus draw it.
+/// A key as Apple menus draw it (iOS and Wayland show no shortcut labels).
+#[cfg(not(any(target_os = "ios", all(target_os = "linux", not(test)))))]
 fn apple_key_label(key: Key) -> String {
 	let glyph = match key {
 		Key::Enter => "↩",
@@ -253,7 +271,10 @@ fn parse_key(name: &str) -> Option<Key> {
 		"pageup" => Key::PageUp,
 		"pagedown" => Key::PageDown,
 		_ => {
-			if let Some(n) = lower.strip_prefix('f').and_then(|n| n.parse::<usize>().ok()) {
+			if let Some(n) = lower
+				.strip_prefix('f')
+				.and_then(|n| n.parse::<usize>().ok())
+			{
 				return n
 					.checked_sub(1)
 					.and_then(|index| vk::FUNCTION_KEYS.get(index))
@@ -310,10 +331,13 @@ fn is_modifier(part: &str) -> bool {
 		part.to_ascii_lowercase().as_str(),
 		"cmdorctrl"
 			| "commandorcontrol"
-			| "ctrl" | "control"
-			| "alt" | "option"
+			| "ctrl"
+			| "control"
+			| "alt"
+			| "option"
 			| "shift"
-			| "cmd" | "command"
+			| "cmd"
+			| "command"
 			| "super"
 			| "meta"
 	)
@@ -348,10 +372,11 @@ mod tests {
 	/// Modifiers from glyphs: `⇧` shift, `⌃` ctrl, `⌥` alt, `⌘` cmd.
 	fn mods(glyphs: &str) -> Modifiers {
 		Modifiers {
-			shift: glyphs.contains('⇧'),
-			ctrl:  glyphs.contains('⌃'),
-			alt:   glyphs.contains('⌥'),
-			cmd:   glyphs.contains('⌘'),
+			shift:     glyphs.contains('⇧'),
+			ctrl:      glyphs.contains('⌃'),
+			alt:       glyphs.contains('⌥'),
+			cmd:       glyphs.contains('⌘'),
+			right_alt: false,
 		}
 	}
 
@@ -389,7 +414,10 @@ mod tests {
 			Err(AcceleratorError::UnknownModifier("Hyper".into()))
 		);
 		assert_eq!("Cmd+F25".parse::<Accelerator>(), Err(AcceleratorError::UnknownKey("F25".into())));
-		assert_eq!("Cmd+Shift+Foo".parse::<Accelerator>(), Err(AcceleratorError::UnknownKey("Foo".into())));
+		assert_eq!(
+			"Cmd+Shift+Foo".parse::<Accelerator>(),
+			Err(AcceleratorError::UnknownKey("Foo".into()))
+		);
 	}
 
 	#[test]

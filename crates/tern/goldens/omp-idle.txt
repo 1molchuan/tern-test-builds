@@ -1,0 +1,5 @@
+# omp at rest in a native surface: the welcome card in the transcript, the editor and status line docked at the pane's bottom.
+ready
+surface-play "goldens/fixtures/omp-idle.jsonl" until 2
+freeze-anims
+shot omp-idle

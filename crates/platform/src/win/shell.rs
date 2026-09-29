@@ -1,7 +1,7 @@
 //! Shell services (Electron's `shell`): opening URLs and files with their
 //! default apps (`ShellExecuteW`), revealing files in Explorer
-//! (`SHOpenFolderAndSelectItems`), moving them to the Recycle Bin
-//! (`IFileOperation`) and the default beep.
+//! (`SHOpenFolderAndSelectItems`) and the default beep (the Recycle Bin is
+//! [`crate::trash`]).
 
 use std::{
 	io,
@@ -11,15 +11,7 @@ use std::{
 };
 
 use windows::{
-	Win32::{
-		Foundation::HWND as WinHwnd,
-		System::Com::{CLSCTX_ALL, CoCreateInstance},
-		UI::Shell::{
-			FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
-			FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, ILCreateFromPathW, ILFree,
-			IShellItem, SHCreateItemFromParsingName, SHOpenFolderAndSelectItems,
-		},
-	},
+	Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems},
 	core::PCWSTR as WinPcwstr,
 };
 use windows_sys::{
@@ -117,39 +109,6 @@ pub fn reveal(path: &Path) -> Result<(), HostError> {
 		shown
 	};
 	shown.map_err(|error| HostError::Failed(error.message()))
-}
-
-/// Moves `path` to the Recycle Bin without confirmation or progress UI.
-/// Items the Recycle Bin cannot hold (on network drives, or too large)
-/// would be deleted permanently: the shell asks first
-/// (`FOF_WANTNUKEWARNING`), and declining fails with "cancelled".
-pub fn trash(owner: HWND, path: &Path) -> Result<(), HostError> {
-	let absolute = wide_path(&path::absolute(path).map_err(|error| failed(&error))?);
-	// SAFETY: COM is initialized on this thread (OLE, `drag::init`);
-	// `absolute` is NUL-terminated and outlives the call.
-	let result = unsafe {
-		SHCreateItemFromParsingName::<_, _, IShellItem>(WinPcwstr(absolute.as_ptr()), None)
-			.and_then(|item| {
-				let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
-				operation.SetOperationFlags(
-					FOF_ALLOWUNDO
-						| FOFX_RECYCLEONDELETE
-						| FOF_NOCONFIRMATION
-						| FOF_SILENT
-						| FOF_NOERRORUI
-						| FOF_WANTNUKEWARNING,
-				)?;
-				operation.SetOwnerWindow(WinHwnd(owner))?;
-				operation.DeleteItem(&item, None)?;
-				operation.PerformOperations()?;
-				operation.GetAnyOperationsAborted()
-			})
-	};
-	match result {
-		Ok(aborted) if aborted.as_bool() => Err(HostError::Failed("cancelled".to_owned())),
-		Ok(_) => Ok(()),
-		Err(error) => Err(HostError::Failed(error.message())),
-	}
 }
 
 /// Plays the default beep.

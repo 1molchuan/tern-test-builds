@@ -1,0 +1,5 @@
+# TTSR rewinds: the aborted answer dims with a '↺ rewound' tag, then a warning notice 'Rule applied: no-unwrap' (collapsed) or '2 rules applied: …' (expanded, one rule per line), then the re-streamed answer.
+ready
+surface-play "goldens/fixtures/omp-transcript-ttsr.jsonl" until 7
+wait 200
+shot omp-transcript-ttsr

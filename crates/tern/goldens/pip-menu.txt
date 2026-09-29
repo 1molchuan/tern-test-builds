@@ -1,0 +1,10 @@
+# A PiP's menu: focus, return to split, dock, corners, owner, the block's own items, close.
+ready
+run "git log --oneline -12 --color=always"
+split right
+pip new br "example.com"
+focus left
+wait 500
+pip menu
+wait 300
+shot pip-menu

@@ -4,7 +4,12 @@
 //! (`CF_HDROP`). Windows text uses CRLF line breaks; the app sees `\n` like
 //! on macOS.
 
-use std::{mem, ptr, slice, sync::Arc, sync::LazyLock, thread, time::Duration};
+use std::{
+	mem, ptr, slice,
+	sync::{Arc, LazyLock},
+	thread,
+	time::Duration,
+};
 
 use stencil_color::{Rgb8, Rgba8};
 use windows::Win32::UI::Shell::HDROP;
@@ -12,8 +17,8 @@ use windows_sys::Win32::{
 	Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND},
 	System::{
 		DataExchange::{
-			CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard,
-			RegisterClipboardFormatW, SetClipboardData,
+			CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+			SetClipboardData,
 		},
 		Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
 		Ole::{CF_DIB, CF_DIBV5, CF_HDROP, CF_UNICODETEXT},
@@ -140,7 +145,11 @@ pub fn read(owner: HWND) -> ClipboardData {
 		text: global_text(get(u32::from(CF_UNICODETEXT))),
 		html: with_bytes(get(FORMATS.html), parse_html).flatten(),
 		image,
-		files: if files.is_null() { Vec::new() } else { drag::files(HDROP(files)) },
+		files: if files.is_null() {
+			Vec::new()
+		} else {
+			drag::files(HDROP(files))
+		},
 	}
 }
 
@@ -219,8 +228,8 @@ fn with_bytes<R>(data: HANDLE, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
 fn cf_html(fragment: &str) -> String {
 	let header = |start_html: usize, end_html: usize, start: usize, end: usize| {
 		format!(
-			"Version:0.9\r\nStartHTML:{start_html:010}\r\nEndHTML:{end_html:010}\r\n\
-			 StartFragment:{start:010}\r\nEndFragment:{end:010}\r\n"
+			"Version:0.9\r\nStartHTML:{start_html:010}\r\nEndHTML:{end_html:010}\r\nStartFragment:\
+			 {start:010}\r\nEndFragment:{end:010}\r\n"
 		)
 	};
 	let start_html = header(0, 0, 0, 0).len();
@@ -235,7 +244,10 @@ fn cf_html(fragment: &str) -> String {
 /// `EndHTML`, else everything after the header. `None` when it has no
 /// header.
 fn parse_html(bytes: &[u8]) -> Option<String> {
-	let bytes = &bytes[..bytes.iter().position(|&byte| byte == 0).unwrap_or(bytes.len())];
+	let bytes = &bytes[..bytes
+		.iter()
+		.position(|&byte| byte == 0)
+		.unwrap_or(bytes.len())];
 	let header_end = bytes
 		.iter()
 		.position(|&byte| byte == b'<')
@@ -259,8 +271,8 @@ fn parse_html(bytes: &[u8]) -> Option<String> {
 
 /// A PNG's size and straight-alpha pixels.
 fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<Rgba8>)> {
-	let image = stencil_image::decode(stencil_image::Format::Png, bytes, stencil_image::Limits::NONE)
-		.ok()?;
+	let image =
+		stencil_image::decode(stencil_image::Format::Png, bytes, stencil_image::Limits::NONE).ok()?;
 	Some((image.width, image.height, image.pixels))
 }
 
@@ -295,7 +307,11 @@ fn decode_dib(bytes: &[u8]) -> Option<(u32, u32, Vec<Rgba8>)> {
 	// the defaults (alpha in the top byte).
 	let (masks, extra) = match (bits, compression) {
 		(32, BI_BITFIELDS) if header >= INFO_HEADER + 12 => {
-			let alpha = if header >= INFO_HEADER + 16 { u32_at(52)? } else { 0 };
+			let alpha = if header >= INFO_HEADER + 16 {
+				u32_at(52)?
+			} else {
+				0
+			};
 			([u32_at(40)?, u32_at(44)?, u32_at(48)?, alpha], 0)
 		},
 		(32, BI_BITFIELDS) => ([u32_at(40)?, u32_at(44)?, u32_at(48)?, 0], 12),
@@ -320,7 +336,12 @@ fn decode_dib(bytes: &[u8]) -> Option<(u32, u32, Vec<Rgba8>)> {
 		let row = &data[row * stride..][..width * bits as usize / 8];
 		if bits == 24 {
 			// 24-bit DIB pixels are stored blue, green, red.
-			pixels.extend(row.as_chunks::<3>().0.iter().map(|&[b, g, r]| Rgb8::new(r, g, b).opaque()));
+			pixels.extend(
+				row.as_chunks::<3>()
+					.0
+					.iter()
+					.map(|&[b, g, r]| Rgb8::new(r, g, b).opaque()),
+			);
 		} else {
 			pixels.extend(row.as_chunks::<4>().0.iter().map(|&pixel| {
 				let pixel = u32::from_le_bytes(pixel);
@@ -464,7 +485,8 @@ mod tests {
 		let document = format!("{head}{body}\0garbage");
 		assert_eq!(parse_html(document.as_bytes()).as_deref(), Some(body));
 		// Offsets past the end fall back to everything after the header.
-		let document = "Version:0.9\r\nStartFragment:0000000900\r\nEndFragment:0000000999\r\n<i>y</i>";
+		let document =
+			"Version:0.9\r\nStartFragment:0000000900\r\nEndFragment:0000000999\r\n<i>y</i>";
 		assert_eq!(parse_html(document.as_bytes()).as_deref(), Some("<i>y</i>"));
 		assert_eq!(parse_html(b"<p>no header</p>"), None);
 	}

@@ -23,8 +23,9 @@ use std::{
 
 use stencil_icons::Icon;
 use stencil_kit::{
-	Badge, DiagramFit, DiagramView, Dock, DockItem, DockPip, MarkdownView, NavGroup, NavKind,
-	NavRow, NavToggle, Navigator, Theme, ToggleMark, Tree, TreeItem, TreePane, assets,
+	Badge, DiagramFit, DiagramView, Dock, DockItem, DockPip, FlatRow, MarkdownView, NavGroup,
+	NavKind, NavRow, NavToggle, Navigator, RowPool, RowView, TREE_ROW, Theme, ToggleMark, Tree,
+	TreeItem, TreePane, assets, flatten,
 };
 use stencil_ui::{Component, HasUi, NodeId, Tag, Ui, gfx, ui};
 
@@ -142,14 +143,16 @@ impl HasUi for App {
 /// (and setting the root's shell classes).
 type Shape = (&'static str, fn(&mut Ui<App>));
 
-/// Sidebar shapes, one window each: the docked tree, the floating card and the
-/// navigator, open and collapsed; then the navigator beside the dock.
+/// Sidebar shapes, one window each: the docked tree (and its pooled, flat-row
+/// form), the floating card and the navigator, open and collapsed; then the
+/// navigator beside the dock.
 const SHAPES: &[Shape] = &[
 	("tree", docked_tree),
 	("tree-collapsed", |ui| {
 		docked_tree(ui);
 		collapse(ui);
 	}),
+	("tree-pooled", pooled_tree),
 	("card", floating_card),
 	("card-collapsed", |ui| {
 		floating_card(ui);
@@ -440,6 +443,68 @@ fn docked_tree(ui: &mut Ui<App>) {
 		.selected("changes");
 	let pane = Component::mount(TreePane::default().tree(tree), ui, panel);
 	branch_foot(ui, pane.foot);
+	stage(ui, panel);
+}
+
+/// Fills [`RowPool`] slots from flattened rows.
+struct FlatView<'a>(&'a [FlatRow<'a>]);
+
+impl RowView<App> for FlatView<'_> {
+	type Slot = ();
+
+	fn create(&mut self, _: &mut Ui<App>, _: NodeId) {}
+
+	fn fill(&mut self, ui: &mut Ui<App>, node: NodeId, (): &mut (), row: usize) {
+		self.0[row].sync(ui, node);
+	}
+}
+
+/// Pooled tree ([`RowPool`] slots filled by [`FlatRow::sync`]): a file tree
+/// in the docked pane, each row drawing its indent guides from `--d`.
+fn pooled_tree(ui: &mut Ui<App>) {
+	let root = ui.root();
+	ui.add_class(root, "side-docked");
+	let panel = window(ui);
+	let r = ui!(ui, panel =>
+		<nav class="tree-pane">
+			<label class="tree-filter"><i:funnel/><input placeholder="Filter files"/></label>
+			<div ref=body class="tree-body"></div>
+		</nav>
+	);
+	let file =
+		|id: &str, icon: Icon| TreeItem::new(id, id.rsplit('/').next().unwrap_or(id)).icon(icon);
+	let dir = |id: &str, open: bool, kids: Vec<TreeItem>| {
+		let icon = if open { Icon::FolderOpen } else { Icon::Folder };
+		file(id, icon).open(open).children(kids)
+	};
+	let items = vec![
+		dir("crates", true, vec![
+			dir("crates/files", true, vec![
+				dir("crates/files/src", true, vec![
+					file("crates/files/src/lib.rs", Icon::FileCode),
+					file("crates/files/src/model.rs", Icon::FileCode),
+					file("crates/files/src/worker.rs", Icon::FileCode),
+				]),
+				file("crates/files/Cargo.toml", Icon::File),
+				file("crates/files/README.md", Icon::Markdown),
+			]),
+			dir("crates/kit", false, vec![file("crates/kit/Cargo.toml", Icon::File)]),
+		]),
+		dir("docs", true, vec![file("docs/PLAN.md", Icon::Markdown)]),
+		file(".gitignore", Icon::File),
+		file("justfile", Icon::File),
+	];
+	let rows = flatten(&items, &|item| item.open);
+	let mut pool = RowPool::new(ui, r.body, TREE_ROW, 6);
+	pool.set_len(ui, rows.len());
+	ui.flush();
+	pool.sync(ui, &mut FlatView(&rows), false);
+	let selected = rows
+		.iter()
+		.position(|row| row.item.id == "crates/files/src/model.rs");
+	if let Some(node) = selected.and_then(|row| pool.node(row)) {
+		ui.add_class(node, "on");
+	}
 	stage(ui, panel);
 }
 

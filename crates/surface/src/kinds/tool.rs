@@ -1,0 +1,691 @@
+//! `tool`: one tool call as data for the head plus generic children for
+//! the body.
+//!
+//! The kind draws the head (icon, verb, target, meta, badges, note, exit
+//! chip, timer, status glyph, chevron, hover actions), the single frame (or
+//! none, `frame:"inline"`) and the status motion, and it flattens the body:
+//! nested `card`/`tool` children render as borderless sections (the sheet
+//! `omp-tools.css` strips their rings), so a call never shows a frame inside
+//! a frame.
+//!
+//! DOM: `div.sf-tool.{card|inline}.st-<status>[data-tk=<targetKind>] >
+//! [i.sf-tool-bar, div.sf-tool-head(role=button when collapsible) >
+//! [span.sf-tool-ic, span.sf-tool-title, span.sf-tool-target.<kind>,
+//! span.sf-tool-meta…, span.sf-badge…, span.sf-tool-sp, span.sf-tool-note,
+//! span.sf-chip.st-error (exit), span.sf-tool-time, span.sf-tool-st,
+//! span.sf-chev, span.sf-tool-acts > button…], div.sf-tool-body,
+//! button.sf-tool-more]`.
+//!
+//! Collapse is the same local, key-remembered state as cards (§11.2):
+//! collapsed with `preview:{lines}` the body is clamped to its first lines
+//! under a bottom fade ("N more lines"); with `preview:{tail}` to its last
+//! lines under a top fade ("N earlier lines · Show all ⌃O"); with none it
+//! hides. The clamp is decided in [`fit`].
+
+use serde_json::Value;
+use stencil_icons::Icon;
+use stencil_term::{Kind, Node};
+use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui};
+
+use crate::{
+	clock::{Format, Timer},
+	icons,
+	kinds::{chips, layout},
+	props::Props,
+	text::{self, Span},
+	view::{self, Cx, FitWhen, Mounted, Pass, State},
+};
+
+/// How a collapsed body is clamped.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Preview {
+	/// Hidden.
+	#[default]
+	None,
+	/// The first N lines.
+	Lines(usize),
+	/// The last N lines.
+	Tail(usize),
+}
+
+/// A drawn tool.
+#[derive(Default)]
+struct Tool {
+	/// The head row.
+	head:        Option<NodeId>,
+	/// The head's text parts (title … note, rebuilt per props pass).
+	line:        Option<NodeId>,
+	/// The icon holder.
+	icon:        Option<NodeId>,
+	/// The timer.
+	time:        Option<NodeId>,
+	/// The status glyph holder.
+	glyph:       Option<NodeId>,
+	/// Hover actions.
+	acts:        Option<NodeId>,
+	/// The body (children slot).
+	body:        Option<NodeId>,
+	/// The clamp affordance.
+	more:        Option<NodeId>,
+	/// Icon and status drawn.
+	shown:       (Option<Icon>, String),
+	/// Actions drawn (id, label).
+	shown_acts:  Vec<(String, String)>,
+	/// The node's `key`.
+	key:         Option<String>,
+	/// Whether the head toggles.
+	collapsible: bool,
+	/// Collapsed now.
+	collapsed:   bool,
+	/// The collapsed clamp.
+	preview:     Preview,
+	/// The `collapsed` prop last seen.
+	prop:        Option<bool>,
+}
+
+/// Statuses the head knows.
+const STATUSES: &[&str] = &["pending", "running", "done", "error", "cancelled"];
+
+/// Builds or patches a tool node (see the module docs).
+pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+	if pass.first {
+		build(cx, node.id(), m);
+	}
+	if pass.props {
+		props(cx, node, m, pass.first);
+	}
+	let collapsed = m.get::<Tool>().is_some_and(|s| s.collapsible) && cx.collapsed(node);
+	apply_collapsed(cx.ui, m, collapsed);
+	let body = m.state::<Tool>().body;
+	let ids: Vec<&str> = node.children().iter().map(|id| &**id).collect();
+	if let Some(body) = body {
+		m.kids = cx.place_children(body, &ids);
+		divide(cx, &m.kids);
+	}
+	m.slot = body;
+	m.fit = Some(FitWhen { resize: true, scroll: false, always: false });
+}
+
+/// Marks each body child that differs in kind from the one before it: the
+/// sheet draws a hairline above it (§7.2: code | output | stats).
+fn divide<A: HasUi>(cx: &mut Cx<'_, A>, kids: &[String]) {
+	let mut prev: Option<Kind> = None;
+	for id in kids {
+		let Some(node) = cx.doc().get(id) else {
+			continue;
+		};
+		let hidden = Props(node.props()).flag("hidden");
+		let kind = node.kind();
+		let Some(el) = cx.st.nodes.get(id).map(|k| k.el) else {
+			continue;
+		};
+		let differs = !hidden && prev.is_some_and(|p| p != kind);
+		cx.ui.toggle_class(el, "sf-tool-hr", differs);
+		if !hidden {
+			prev = Some(kind);
+		}
+	}
+}
+
+/// Mounts the skeleton and its handlers.
+fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
+	let ui = &mut *cx.ui;
+	let bar = ui.create(Tag::I);
+	ui.add_class(bar, "sf-tool-bar");
+	ui.set_attr(bar, "aria-hidden", "true");
+	ui.append(m.el, bar);
+	let head = ui.create(Tag::Div);
+	ui.add_class(head, "sf-tool-head");
+	ui.append(m.el, head);
+	let icon = el(ui, head, Tag::Span, "sf-tool-ic");
+	ui.set_attr(icon, "aria-hidden", "true");
+	let line = el(ui, head, Tag::Span, "sf-tool-line");
+	let time = el(ui, head, Tag::Span, "sf-tool-time");
+	let glyph = el(ui, head, Tag::Span, "sf-tool-st");
+	ui.set_attr(glyph, "aria-hidden", "true");
+	let chev = el(ui, head, Tag::Span, "sf-chev");
+	ui.set_attr(chev, "aria-hidden", "true");
+	chips::set_icon(ui, chev, Some(Icon::Chev));
+	let acts = el(ui, head, Tag::Span, "sf-tool-acts");
+	let body = el(ui, m.el, Tag::Div, "sf-tool-body");
+	let more = ui.create(Tag::Button);
+	ui.add_class(more, "sf-tool-more");
+	ui.append(m.el, more);
+	m.state = Some(Box::new(Tool {
+		head: Some(head),
+		line: Some(line),
+		icon: Some(icon),
+		time: Some(time),
+		glyph: Some(glyph),
+		acts: Some(acts),
+		body: Some(body),
+		more: Some(more),
+		..Tool::default()
+	}));
+	let key = id.to_owned();
+	cx.on(more, EventKind::Click, move |st: &mut State, ui, ev| {
+		ev.stop();
+		st.toggle(ui, &key);
+	});
+	let key = id.to_owned();
+	cx.on(head, EventKind::Click, move |st: &mut State, ui, ev| {
+		let collapsible = st
+			.nodes
+			.get(&key)
+			.and_then(|m| m.get::<Tool>())
+			.is_some_and(|s| s.collapsible);
+		if collapsible && !ev.mods.meta {
+			st.toggle(ui, &key);
+		}
+	});
+	let key = id.to_owned();
+	cx.on(head, EventKind::KeyDown, move |st: &mut State, ui, ev| {
+		if matches!(ev.key, Some(Key::Enter | Key::Space)) {
+			ev.prevent();
+			st.toggle(ui, &key);
+		}
+	});
+}
+
+/// Creates a `tag` element with `class` under `parent`.
+fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+	let e = ui.create(tag);
+	ui.add_class(e, class);
+	ui.append(parent, e);
+	e
+}
+
+/// Applies the head props.
+fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool) {
+	let p = Props(node.props());
+	let id = node.id().to_owned();
+	let el_ = m.el;
+	let status = p
+		.str("status")
+		.filter(|s| STATUSES.contains(s))
+		.unwrap_or("pending");
+	let inline = p.str("frame") == Some("inline");
+	let name = p.str("name").unwrap_or_default();
+	let tk = p.str("targetKind").unwrap_or("text");
+	let now = cx.env.now;
+	// Timer: live while running, frozen `took` after (quiet under 1s).
+	let age = p.num("age");
+	let took = p.num("took");
+	#[expect(clippy::cast_precision_loss, reason = "ms ages far below 2^52")]
+	let live_age = age.map(|a| node.age_at(cx.env.surfaces.clock()).map_or(a, |x| x as f64));
+	let timer = match status {
+		"running" | "pending" => live_age.map(|a| Timer::new(now, a, None, Format::Short)),
+		_ => took
+			.or(age)
+			.map(|t| Timer::new(now, t, Some(t), Format::Short)),
+	};
+	let ui = &mut *cx.ui;
+	for st in STATUSES {
+		ui.toggle_class(el_, &format!("st-{st}"), *st == status);
+	}
+	ui.toggle_class(el_, "inline", inline);
+	ui.toggle_class(el_, "card", !inline);
+	ui.set_attr(el_, "data-tk", tk.to_owned());
+	// `title` is the head verb here, not the common tooltip the view set.
+	ui.remove_attr(el_, "title");
+	let s = m.state::<Tool>();
+	s.key = p.str("key").map(str::to_owned);
+	s.collapsible = p.flag("collapsible");
+	let prop = p.bool("collapsed");
+	if prop != s.prop {
+		s.prop = prop;
+		if !first {
+			cx.st.collapsed.remove(s.key.as_deref().unwrap_or(&id));
+		}
+	}
+	s.preview = match p.get("preview") {
+		Some(Value::Object(o)) => {
+			let o = Props(o);
+			if let Some(n) = o.count("tail").filter(|&n| n > 0) {
+				Preview::Tail(n)
+			} else {
+				o.count("lines")
+					.filter(|&n| n > 0)
+					.map_or(Preview::None, Preview::Lines)
+			}
+		},
+		_ => Preview::None,
+	};
+	ui.toggle_class(el_, "collapsible", s.collapsible);
+	ui.toggle_class(el_, "tail", matches!(s.preview, Preview::Tail(_)));
+	let (Some(head), Some(line), Some(icon_el), Some(time), Some(glyph), Some(acts)) =
+		(s.head, s.line, s.icon, s.time, s.glyph, s.acts)
+	else {
+		return;
+	};
+	// Icon from the name (mcp and unknown tools: the plug).
+	let icon = icons::for_role(&format!("omp.tool.{name}"));
+	if icon != s.shown.0 {
+		chips::set_icon(ui, icon_el, icon);
+		s.shown.0 = icon;
+	}
+	if s.shown.1 != status {
+		ui.clear_children(glyph);
+		match status {
+			"running" => {
+				let ring = el(ui, glyph, Tag::I, "sf-tool-spin");
+				ui.set_attr(ring, "aria-hidden", "true");
+			},
+			"error" => {
+				chips::append_icon(ui, glyph, Icon::XCircle);
+			},
+			"cancelled" => {
+				chips::append_icon(ui, glyph, Icon::SlashCircle);
+			},
+			_ => {},
+		}
+		status.clone_into(&mut s.shown.1);
+	}
+	// The line: title, target, meta, badges, spacer, note, exit.
+	ui.clear_children(line);
+	let title = p.text("title");
+	let title_el = el(ui, line, Tag::Span, "sf-tool-title");
+	text::append(ui, title_el, &title);
+	let target = p.text("target");
+	if !target.is_empty() {
+		let t = el(ui, line, Tag::Span, "sf-tool-target");
+		ui.add_class(t, tk);
+		match (p.get("target"), tk) {
+			(Some(Value::String(raw)), "command") => command(ui, t, raw),
+			(Some(Value::String(raw)), "path") => path(ui, t, raw),
+			(Some(Value::String(raw)), "pattern" | "query") => {
+				let q = el(ui, t, Tag::Span, "q");
+				ui.append_text(q, "\u{201c}");
+				ui.append_text(t, raw);
+				let q = el(ui, t, Tag::Span, "q");
+				ui.append_text(q, "\u{201d}");
+			},
+			_ => text::append(ui, t, &target),
+		}
+		if let Some(href) = p.str("href") {
+			ui.set_attr(t, "title", href.to_owned());
+		}
+	}
+	for meta in p.arr("meta") {
+		let spans = Span::parse(meta);
+		if spans.is_empty() {
+			continue;
+		}
+		let m_el = el(ui, line, Tag::Span, "sf-tool-meta");
+		match meta {
+			Value::String(raw) => meta_text(ui, m_el, raw),
+			_ => text::append(ui, m_el, &spans),
+		}
+	}
+	for badge in p.arr("badges") {
+		let Some(b) = badge.as_object().map(Props) else {
+			continue;
+		};
+		let Some(label) = b.str("text") else { continue };
+		let chip = el(ui, line, Tag::Span, "sf-badge");
+		ui.append_text(chip, label);
+		if let Some(tone) = b.tone() {
+			ui.set_attr(chip, "data-tone", tone.to_owned());
+		}
+		if let Some(title) = b.str("title") {
+			ui.set_attr(chip, "title", title.to_owned());
+		}
+	}
+	el(ui, line, Tag::Span, "sf-tool-sp");
+	let note = p.text("note");
+	if !note.is_empty() {
+		let n = el(ui, line, Tag::Span, "sf-tool-note");
+		text::append(ui, n, &note);
+	}
+	if let Some(code) = p.num("exit").filter(|c| *c != 0.0) {
+		let chip = el(ui, line, Tag::Span, "sf-chip");
+		ui.add_class(chip, "st-error");
+		ui.add_class(chip, "sf-tool-exit");
+		ui.append_text(chip, &format!("exit {code}"));
+	}
+	// Timer (in the view's timer table under the node's id, so dropping the
+	// node stops it).
+	cx.st.timers.remove(&id);
+	let ui = &mut *cx.ui;
+	match timer {
+		Some(t) => {
+			ui.remove_class(time, "sf-hidden");
+			ui.set_text(time, &t.text(now));
+			ui.toggle_class(time, "fast", t.stopped.is_some_and(|ms| ms < 1000.0));
+			ui.set_attr(time, "role", "timer");
+			if t.stopped.is_none() {
+				cx.st.timers.insert(id.clone(), (time, t));
+			}
+		},
+		None => ui.add_class(time, "sf-hidden"),
+	}
+	// Hover actions.
+	let wanted: Vec<(String, String, Vec<String>)> = p
+		.arr("tools")
+		.iter()
+		.filter_map(|a| {
+			let a = Props(a.as_object()?);
+			let keys = a
+				.arr("keys")
+				.iter()
+				.filter_map(Value::as_str)
+				.map(str::to_owned)
+				.collect();
+			Some((a.str("id")?.to_owned(), a.str("label").unwrap_or_default().to_owned(), keys))
+		})
+		.collect();
+	let s = m.state::<Tool>();
+	let sig: Vec<(String, String)> = wanted
+		.iter()
+		.map(|(a, l, _)| (a.clone(), l.clone()))
+		.collect();
+	if sig != s.shown_acts {
+		cx.ui.clear_children(acts);
+		for (act, label, keys) in &wanted {
+			let b = el(cx.ui, acts, Tag::Button, "sf-tool-act");
+			cx.ui.append_text(b, label);
+			for key in keys {
+				let cap = el(cx.ui, b, Tag::Span, "kbd");
+				cx.ui.append_text(cap, &chips::keycap(key));
+			}
+			let (node_id, act) = (id.clone(), act.clone());
+			cx.on(b, EventKind::Click, move |st: &mut State, ui, ev| {
+				ev.stop();
+				view::run_action(st, ui, &node_id, &act, ev);
+			});
+		}
+		m.state::<Tool>().shown_acts = sig;
+	}
+	let ui = &mut *cx.ui;
+	let s = m.state::<Tool>();
+	ui.toggle_class(acts, "sf-hidden", s.shown_acts.is_empty());
+	// Accessibility and the intent tooltip.
+	let label = [text::plain(&title), text::plain(&target), status_word(status).to_owned()]
+		.into_iter()
+		.filter(|t| !t.is_empty())
+		.collect::<Vec<_>>()
+		.join(", ");
+	ui.set_attr(head, "aria-label", label);
+	match p.str("intent") {
+		Some(intent) if !intent.is_empty() => ui.set_attr(head, "title", intent.to_owned()),
+		_ => ui.remove_attr(head, "title"),
+	}
+	if s.collapsible {
+		ui.set_attr(head, "role", "button");
+		ui.set_attr(head, "tabindex", "0");
+	} else {
+		ui.remove_attr(head, "role");
+		ui.remove_attr(head, "tabindex");
+		ui.remove_attr(head, "aria-expanded");
+	}
+}
+
+/// The status as read aloud.
+const fn status_word(status: &str) -> &'static str {
+	match status.as_bytes() {
+		b"running" => "running",
+		b"error" => "failed",
+		b"cancelled" => "cancelled",
+		b"pending" => "pending",
+		_ => "done",
+	}
+}
+
+/// A shell command on one line: the program words strong, flags, strings,
+/// variables and operators in their own classes.
+fn command<A: 'static>(ui: &mut Ui<A>, parent: NodeId, cmd: &str) {
+	for (class, part) in shell_tokens(cmd) {
+		if class.is_empty() {
+			ui.append_text(parent, part);
+		} else {
+			let s = el(ui, parent, Tag::Span, class);
+			ui.append_text(s, part);
+		}
+	}
+}
+
+/// Splits `cmd` into `(class, text)` runs: `cmd` for a program word, `flag`,
+/// `str`, `var`, `op`, `""` for the rest (spaces included).
+pub fn shell_tokens(cmd: &str) -> Vec<(&'static str, &str)> {
+	let mut out = Vec::new();
+	let b = cmd.as_bytes();
+	let (mut i, mut expect_cmd) = (0, true);
+	while i < b.len() {
+		let start = i;
+		let c = b[i];
+		if c.is_ascii_whitespace() {
+			while i < b.len() && b[i].is_ascii_whitespace() {
+				i += 1;
+			}
+			out.push(("", &cmd[start..i]));
+			continue;
+		}
+		if matches!(c, b'|' | b'&' | b';' | b'>' | b'<' | b'(' | b')') {
+			while i < b.len() && matches!(b[i], b'|' | b'&' | b';' | b'>' | b'<') {
+				i += 1;
+			}
+			if i == start {
+				i += 1;
+			}
+			let op = &cmd[start..i];
+			// Redirections take a file, not a program.
+			expect_cmd = !op.starts_with(['>', '<']);
+			out.push(("op", op));
+			continue;
+		}
+		if c == b'\'' || c == b'"' {
+			i += 1;
+			while i < b.len() && b[i] != c {
+				if b[i] == b'\\' && c == b'"' {
+					i += 1;
+				}
+				i += 1;
+			}
+			i = (i + 1).min(b.len());
+			out.push(("str", &cmd[start..i]));
+			expect_cmd = false;
+			continue;
+		}
+		while i < b.len()
+			&& !b[i].is_ascii_whitespace()
+			&& !matches!(b[i], b'|' | b'&' | b';' | b'>' | b'<' | b'\'' | b'"')
+		{
+			i += 1;
+		}
+		while !cmd.is_char_boundary(i) {
+			i += 1;
+		}
+		let word = &cmd[start..i];
+		let class = if c == b'$' {
+			"var"
+		} else if expect_cmd && !word.contains('=') {
+			expect_cmd = false;
+			"cmd"
+		} else if c == b'-' {
+			"flag"
+		} else {
+			""
+		};
+		out.push((class, word));
+	}
+	out
+}
+
+/// A path: the directory dim, the name strong, a `:line` suffix quiet.
+fn path<A: 'static>(ui: &mut Ui<A>, parent: NodeId, raw: &str) {
+	let (file, suffix) = split_line_suffix(raw);
+	let cut = file.rfind('/').map_or(0, |i| i + 1);
+	if cut > 0 {
+		let d = el(ui, parent, Tag::Span, "dir");
+		ui.append_text(d, &file[..cut]);
+	}
+	let n = el(ui, parent, Tag::Span, "name");
+	ui.append_text(n, &file[cut..]);
+	if !suffix.is_empty() {
+		let l = el(ui, parent, Tag::Span, "ln");
+		ui.append_text(l, suffix);
+	}
+}
+
+/// `src/a.ts:13-36` → (`src/a.ts`, `:13-36`).
+pub fn split_line_suffix(raw: &str) -> (&str, &str) {
+	if let Some(at) = raw.rfind(':') {
+		let tail = &raw[at + 1..];
+		if !tail.is_empty()
+			&& tail
+				.bytes()
+				.all(|b| b.is_ascii_digit() || b == b'-' || b == b',')
+		{
+			return (&raw[..at], &raw[at..]);
+		}
+	}
+	(raw, "")
+}
+
+/// A meta string: `+N` in the added tone, `−N`/`-N` in the removed tone.
+fn meta_text<A: 'static>(ui: &mut Ui<A>, parent: NodeId, raw: &str) {
+	for (i, word) in raw.split(' ').enumerate() {
+		if i > 0 {
+			ui.append_text(parent, " ");
+		}
+		let digits = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit());
+		let class = if word.strip_prefix('+').is_some_and(digits) {
+			"add"
+		} else if word
+			.strip_prefix('\u{2212}')
+			.or_else(|| word.strip_prefix('-'))
+			.is_some_and(digits)
+		{
+			"del"
+		} else {
+			""
+		};
+		if class.is_empty() {
+			ui.append_text(parent, word);
+		} else {
+			let s = el(ui, parent, Tag::Span, class);
+			ui.append_text(s, word);
+		}
+	}
+}
+
+/// Shows collapse state `collapsed`.
+fn apply_collapsed<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, collapsed: bool) {
+	let el_ = m.el;
+	let s = m.state::<Tool>();
+	s.collapsed = collapsed;
+	ui.toggle_class(el_, "collapsed", collapsed);
+	ui.toggle_class(el_, "nopreview", collapsed && s.preview == Preview::None);
+	if !collapsed {
+		ui.remove_class(el_, "clamped");
+	}
+	if let Some(head) = s.head
+		&& s.collapsible
+	{
+		ui.set_attr(head, "aria-expanded", if collapsed { "false" } else { "true" });
+	}
+}
+
+/// Flips the local collapse state (the `toggle` action); `None` when the
+/// tool does not collapse.
+pub fn toggle<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> Option<layout::Toggle> {
+	let s = m.get::<Tool>()?;
+	if !s.collapsible {
+		return None;
+	}
+	let collapsed = !s.collapsed;
+	let key = s.key.clone();
+	apply_collapsed(ui, m, collapsed);
+	Some(layout::Toggle { key, collapsed })
+}
+
+/// Collapsed with a preview: clamps the body when it is taller, with the
+/// affordance line.
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+	let el_ = m.el;
+	let line = cx.st.line;
+	let s = m.state::<Tool>();
+	let (Some(body), Some(more)) = (s.body, s.more) else {
+		return;
+	};
+	let lines = match (s.collapsed, s.preview) {
+		(true, Preview::Lines(n) | Preview::Tail(n)) => n,
+		_ => {
+			cx.ui.remove_class(el_, "clamped");
+			return;
+		},
+	};
+	let tail = matches!(s.preview, Preview::Tail(_));
+	#[expect(clippy::cast_precision_loss, reason = "a small line count")]
+	let clamp = lines as f32 * line;
+	let natural = layout::content_height(cx.ui, body);
+	match layout::clamp_state(natural, clamp, line) {
+		Some(hidden) => {
+			cx.ui.add_class(el_, "clamped");
+			cx.ui
+				.set_style_prop(el_, "--sf-clamp", &format!("{clamp}px"));
+			let noun = if tail { "earlier" } else { "more" };
+			let label = if hidden == 1 {
+				format!("1 {noun} line")
+			} else {
+				format!("{hidden} {noun} lines")
+			};
+			cx.ui.clear_children(more);
+			let l = el(cx.ui, more, Tag::Span, "n");
+			cx.ui.append_text(l, &label);
+			let sep = el(cx.ui, more, Tag::Span, "dot");
+			cx.ui.append_text(sep, "\u{b7}");
+			cx.ui.append_text(more, "Show all");
+			let cap = el(cx.ui, more, Tag::Span, "kbd");
+			cx.ui.append_text(cap, "\u{2303}O");
+			cx.ui.set_attr(more, "title", format!("Show all  {label}"));
+		},
+		None => cx.ui.remove_class(el_, "clamped"),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{shell_tokens, split_line_suffix};
+
+	#[test]
+	fn shell_words_split_into_program_flags_strings_and_operators() {
+		let runs = shell_tokens("CI=1 cargo test -p x \"a b\" | tee out.log && echo $HOME");
+		let classed: Vec<(&str, &str)> = runs
+			.into_iter()
+			.filter(|(_, t)| !t.trim().is_empty())
+			.collect();
+		assert_eq!(classed, [
+			("", "CI=1"),
+			("cmd", "cargo"),
+			("", "test"),
+			("flag", "-p"),
+			("", "x"),
+			("str", "\"a b\""),
+			("op", "|"),
+			("cmd", "tee"),
+			("", "out.log"),
+			("op", "&&"),
+			("cmd", "echo"),
+			("var", "$HOME"),
+		]);
+	}
+
+	#[test]
+	fn a_redirect_target_is_not_a_program() {
+		let runs = shell_tokens("make >out 2>&1");
+		let classed: Vec<(&str, &str)> = runs
+			.into_iter()
+			.filter(|(_, t)| !t.trim().is_empty())
+			.collect();
+		assert_eq!(classed[0], ("cmd", "make"));
+		assert!(classed.iter().all(|(c, t)| *c != "cmd" || *t == "make"));
+	}
+
+	#[test]
+	fn line_suffixes_split_off_paths() {
+		assert_eq!(split_line_suffix("src/a.ts:13-36"), ("src/a.ts", ":13-36"));
+		assert_eq!(split_line_suffix("src/a.ts"), ("src/a.ts", ""));
+		assert_eq!(split_line_suffix("C:x"), ("C:x", ""));
+	}
+}

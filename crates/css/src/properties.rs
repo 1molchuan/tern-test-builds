@@ -7,8 +7,8 @@ use stencil_color::Rgba;
 use crate::{
 	keywords::Keyword as K,
 	values::{
-		self, BgRepeat, BgSize, ContentItem, CssWide, Image, InsetRect, Length, PResult, Position,
-		RepeatStyle, TransitionTarget, Value, invalid, unexpected,
+		self, BgRepeat, BgSize, ContentItem, CssWide, GridLine, Image, InsetRect, Length, PResult,
+		Position, RepeatStyle, TransitionTarget, Value, invalid, unexpected,
 	},
 };
 
@@ -166,6 +166,8 @@ properties! {
 		ColumnGap => "column-gap", "normal", false, true, Layout;
 		GridTemplateColumns => "grid-template-columns", "none", false, true, Layout;
 		GridTemplateRows => "grid-template-rows", "none", false, true, Layout;
+		GridColumn => "grid-column", "auto", false, false, Layout;
+		GridRow => "grid-row", "auto", false, false, Layout;
 		Order => "order", "0", false, true, Layout;
 		OverflowX => "overflow-x", "visible", false, false, Layout;
 		OverflowY => "overflow-y", "visible", false, false, Layout;
@@ -183,10 +185,11 @@ properties! {
 		BorderRightWidth => "border-right-width", "medium", false, true, Layout;
 		BorderBottomWidth => "border-bottom-width", "medium", false, true, Layout;
 		BorderLeftWidth => "border-left-width", "medium", false, true, Layout;
-		BorderTopStyle => "border-top-style", "none", false, false, Layout;
-		BorderRightStyle => "border-right-style", "none", false, false, Layout;
-		BorderBottomStyle => "border-bottom-style", "none", false, false, Layout;
-		BorderLeftStyle => "border-left-style", "none", false, false, Layout;
+		// Layout reads the widths, which the cascade zeroes for `none`/`hidden`.
+		BorderTopStyle => "border-top-style", "none", false, false, Paint;
+		BorderRightStyle => "border-right-style", "none", false, false, Paint;
+		BorderBottomStyle => "border-bottom-style", "none", false, false, Paint;
+		BorderLeftStyle => "border-left-style", "none", false, false, Paint;
 		BorderTopColor => "border-top-color", "currentcolor", false, true, Paint;
 		BorderRightColor => "border-right-color", "currentcolor", false, true, Paint;
 		BorderBottomColor => "border-bottom-color", "currentcolor", false, true, Paint;
@@ -229,6 +232,7 @@ properties! {
 		TextDecorationStyle => "text-decoration-style", "solid", false, false, Paint;
 		TextDecorationColor => "text-decoration-color", "currentcolor", false, true, Paint;
 		TextOverflow => "text-overflow", "clip", false, false, Layout;
+		LineClamp => "line-clamp", "none", false, false, Layout;
 		WhiteSpace => "white-space", "normal", true, false, Layout;
 		WordBreak => "word-break", "normal", true, false, Layout;
 		OverflowWrap => "overflow-wrap", "normal", true, false, Layout;
@@ -351,6 +355,7 @@ const ALIASES: &[(&str, Property)] = &[
 	("-webkit-transform", Property::Transform),
 	("-webkit-filter", Property::Filter),
 	("-webkit-app-region", Property::AppRegion),
+	("-webkit-line-clamp", Property::LineClamp),
 	("word-wrap", Property::OverflowWrap),
 	("grid-gap", Property::Gap),
 	("grid-row-gap", Property::RowGap),
@@ -358,9 +363,16 @@ const ALIASES: &[(&str, Property)] = &[
 ];
 
 /// Known properties that are accepted and dropped (no rendering effect here).
+///
 /// `-moz-osx-font-smoothing` is Firefox-only: Chrome drops it too.
-pub const IGNORED_PROPERTIES: &[&str] =
-	&["-moz-osx-font-smoothing", "text-rendering", "-webkit-tap-highlight-color"];
+/// `-webkit-box-orient` only pairs with `display: -webkit-box`, which always
+/// lays out as its vertical (line-clamp) form.
+pub const IGNORED_PROPERTIES: &[&str] = &[
+	"-moz-osx-font-smoothing",
+	"text-rendering",
+	"-webkit-tap-highlight-color",
+	"-webkit-box-orient",
+];
 
 impl Property {
 	/// Looks up a property by name (ASCII case-insensitive), including vendor
@@ -428,6 +440,8 @@ const DISPLAY: &[K] = &[
 	K::TableCell,
 	K::TableRowGroup,
 	K::TableHeaderGroup,
+	K::WebkitBox,
+	K::WebkitInlineBox,
 ];
 /// Box alignment keywords.
 const ALIGN: &[K] = &[
@@ -815,6 +829,33 @@ fn radius(input: &mut Parser<'_>) -> PResult<Value> {
 	Ok(Value::Radius(h, v))
 }
 
+/// Parses `grid-column` / `grid-row`: `<grid-line> [ / <grid-line> ]?`.
+fn grid_placement(input: &mut Parser<'_>) -> PResult<Value> {
+	let start = grid_line(input)?;
+	let end = if input.try_parse(|i| i.expect_delim('/')).is_ok() {
+		grid_line(input)?
+	} else {
+		GridLine::Auto
+	};
+	Ok(Value::GridPlacement(start, end))
+}
+
+/// Parses one `<grid-line>`: `auto`, `span <integer>` or a line number.
+fn grid_line(input: &mut Parser<'_>) -> PResult<GridLine> {
+	if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
+		return Ok(GridLine::Auto);
+	}
+	if input.try_parse(|i| i.expect_ident_matching("span")).is_ok() {
+		let n = values::integer(input)?;
+		if let Ok(span) = u16::try_from(n) {
+			return Ok(GridLine::Span(span));
+		}
+		return invalid(format!("a grid line span must be 1..=65535, got {n}"));
+	}
+	let n = values::integer(input)?;
+	Ok(GridLine::Line(i16::try_from(n).unwrap_or(if n < 0 { i16::MIN } else { i16::MAX })))
+}
+
 /// Parses `grid-template-rows` / `-columns`.
 fn grid_tracks(input: &mut Parser<'_>) -> PResult<Value> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
@@ -908,6 +949,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		| P::JustifySelf => kw(input, ALIGN),
 		P::RowGap | P::ColumnGap => length_or(input, &[K::Normal], false),
 		P::GridTemplateColumns | P::GridTemplateRows => grid_tracks(input),
+		P::GridColumn | P::GridRow => grid_placement(input),
 		P::Order => values::integer(input).map(Value::Integer),
 		P::ZIndex => {
 			if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
@@ -989,6 +1031,15 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::TextDecorationLine => kw_set(input, K::None, &[K::Underline, K::Overline, K::LineThrough]),
 		P::TextDecorationStyle => kw(input, &[K::Solid, K::Double, K::Dotted, K::Dashed, K::Wavy]),
 		P::TextOverflow => kw(input, &[K::Clip, K::Ellipsis]),
+		P::LineClamp => {
+			if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::None])) {
+				return Ok(Value::Keyword(k));
+			}
+			match values::integer(input)? {
+				n if n >= 1 => Ok(Value::Integer(n)),
+				_ => invalid("`line-clamp` needs a positive integer"),
+			}
+		},
 		P::WhiteSpace => {
 			kw(input, &[K::Normal, K::Nowrap, K::Pre, K::PreWrap, K::PreLine, K::BreakSpaces])
 		},

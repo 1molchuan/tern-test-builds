@@ -6,7 +6,8 @@ use std::{ffi::c_void, path::Path, ptr::NonNull, sync::Arc};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-	NSApplication, NSEventType, NSScreen, NSVisualEffectView, NSWindow, NSWindowOrderingMode,
+	NSApplication, NSColor, NSEventType, NSScreen, NSVisualEffectView, NSWindow,
+	NSWindowOrderingMode,
 };
 use objc2_core_graphics::CGPath;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
@@ -15,13 +16,30 @@ use objc2_quartz_core::{CACurrentMediaTime, CAMetalLayer, CAShapeLayer, CATransa
 use super::{
 	clipboard, dialog, dock, menu, notify, share, shell, shortcuts, system,
 	view::{Deferred, StencilView},
+	webview::WebViews,
 	window,
 };
 use crate::{
-	Accelerator, App, ClipboardData, Contents, Cursor, DialogId, Display, DragData, DragOps, DropOp,
-	HostError, Image, KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point, Progress, Rect,
-	SaveDialog, ShareData, Size, Tray, WindowOptions,
+	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, DialogId, Display, DragData,
+	DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point,
+	Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewId, WebViewLook,
+	WindowOptions,
 };
+
+/// `CGSConnectionID`: a connection to the window server.
+type CgsConnection = i32;
+
+// The window server's own blur behind a window: private SkyLight calls
+// (re-exported by CoreGraphics) that iTerm2 uses for its
+// `background-blur`; there is no public API for a blur radius.
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+	/// The calling thread's window-server connection.
+	fn CGSDefaultConnectionForThread() -> CgsConnection;
+	/// Blurs what is behind window number `window` by `radius` points (0:
+	/// no blur); a `CGError`, 0 on success.
+	fn CGSSetWindowBackgroundBlurRadius(connection: CgsConnection, window: u32, radius: i32) -> i32;
+}
 
 /// Handle passed to every [`App`](crate::App) callback: the window, its
 /// `CAMetalLayer`, and host services (frame scheduling, cursor, text input,
@@ -31,20 +49,22 @@ use crate::{
 /// Main-thread only (it is only ever handed out on the main thread).
 pub struct Host {
 	/// The application window.
-	window: Retained<NSWindow>,
+	window:   Retained<NSWindow>,
 	/// The window's content view.
-	view:   Retained<StencilView>,
+	view:     Retained<StencilView>,
 	/// The view's backing layer.
-	layer:  Retained<CAMetalLayer>,
+	layer:    Retained<CAMetalLayer>,
 	/// The vibrancy view behind the app's view, with a
 	/// [`material`](WindowOptions::material).
-	effect: Option<Retained<NSVisualEffectView>>,
+	effect:   Option<Retained<NSVisualEffectView>>,
 	/// Mask of `effect`'s layer, created on the first
 	/// [`set_material_clip`](Self::set_material_clip).
-	clip:   Option<Retained<CAShapeLayer>>,
+	clip:     Option<Retained<CAShapeLayer>>,
 	/// The window's `hasShadow` from before the current material clip, while
 	/// one is set.
-	shadow: Option<bool>,
+	shadow:   Option<bool>,
+	/// The app's web views.
+	webviews: WebViews,
 }
 
 impl Host {
@@ -56,7 +76,7 @@ impl Host {
 		layer: Retained<CAMetalLayer>,
 		effect: Option<Retained<NSVisualEffectView>>,
 	) -> Self {
-		Self { window, view, layer, effect, clip: None, shadow: None }
+		Self { window, view, layer, effect, clip: None, shadow: None, webviews: WebViews::new() }
 	}
 
 	/// The `CAMetalLayer*` backing the view, for
@@ -161,6 +181,44 @@ impl Host {
 			}
 		}
 		CATransaction::commit();
+	}
+
+	/// Shows the window's [`material`](WindowOptions::material)
+	/// (`Backdrop::Material`), or hides it and has the window server blur the
+	/// desktop behind the window instead (`Backdrop::Blur`, the radius
+	/// clamped to 0–100 points; 0 leaves it sharp), so the app's translucent
+	/// pixels are all that tints it. No-op without a material. The blur is
+	/// best effort: a window server that refuses it leaves the desktop sharp.
+	///
+	/// While blurred the window's background is white at 0.001 alpha instead
+	/// of clear: AppKit then fills the window's rounded frame, and the window
+	/// server shapes the blur to it (over a clear background it blurs the
+	/// full rectangle, square corners included).
+	pub fn set_backdrop(&mut self, backdrop: Backdrop) {
+		let Some(effect) = &self.effect else {
+			return;
+		};
+		let radius = match backdrop {
+			Backdrop::Material => 0,
+			Backdrop::Blur(radius) => radius.min(100),
+		};
+		effect.setHidden(backdrop != Backdrop::Material);
+		let fill = match backdrop {
+			Backdrop::Material => NSColor::clearColor(),
+			Backdrop::Blur(_) => NSColor::colorWithWhite_alpha(1.0, 0.001),
+		};
+		self.window.setBackgroundColor(Some(&fill));
+		if let Ok(window) = u32::try_from(self.window.windowNumber()) {
+			// SAFETY: plain values; the window number names this process's
+			// on-screen window, and an invalid one only returns an error.
+			unsafe {
+				CGSSetWindowBackgroundBlurRadius(
+					CGSDefaultConnectionForThread(),
+					window,
+					radius.cast_signed(),
+				);
+			}
+		}
 	}
 
 	/// Whether the user is live-resizing the window.
@@ -328,10 +386,11 @@ impl Host {
 	/// Moves `path` to the Trash or Recycle Bin (Electron
 	/// `shell.trashItem`).
 	///
-	/// macOS: `NSFileManager trashItemAtURL:resultingItemURL:error:`; the
-	/// error carries its localized description.
+	/// macOS: `NSFileManager trashItemAtURL:resultingItemURL:error:` (the
+	/// free [`trash`](crate::trash)); the error carries its localized
+	/// description.
 	pub fn trash_path(&mut self, path: &Path) -> Result<(), HostError> {
-		shell::trash_path(path)
+		crate::trash::trash_path(path)
 	}
 
 	/// Shows the system share UI for `data` anchored to `anchor` (view
@@ -632,6 +691,125 @@ impl Host {
 	/// low battery, or if `IOKit` refuses the assertion.
 	pub fn prevent_sleep(&mut self, keep: Option<KeepAwake>) {
 		system::prevent_sleep(&self.view, keep);
+	}
+
+	/// Embeds a web view loading `url` (nothing while empty) at `rect` (view
+	/// points) over the app's surface, keeping its cookies and storage in
+	/// the website data store named `profile` (`None`: the app's default
+	/// one); what it does arrives as [`Event::WebView`](crate::Event::WebView)
+	/// under the returned id.
+	///
+	/// macOS: a `WKWebView` subview above the `CAMetalLayer`; the window
+	/// closing removes it.
+	pub fn create_webview(&mut self, url: &str, rect: Rect, profile: Option<&str>) -> WebViewId {
+		self.webviews.create(&self.view, url, rect, profile)
+	}
+
+	/// Runs `op` on web view `id`'s page ([`WebCall`](crate::WebCall)); the
+	/// answer arrives as [`WebViewEvent::Answer`](crate::WebViewEvent::Answer)
+	/// with `call`, unless this returns it (the host answered at once).
+	pub fn webview_call(
+		&mut self,
+		id: WebViewId,
+		call: u64,
+		op: crate::WebCall,
+	) -> Option<Result<crate::WebAnswer, String>> {
+		self.webviews.call(id, call, op)
+	}
+
+	/// Shows or hides web view `id`; hiding it gives focus back to the
+	/// app's view.
+	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
+		self.webviews.set_visible(id, visible);
+	}
+
+	/// Loads `url` in web view `id`.
+	pub fn webview_navigate(&mut self, id: WebViewId, url: &str) {
+		self.webviews.navigate(id, url);
+	}
+
+	/// Moves web view `id` through its history, reloads or stops it.
+	pub fn webview_go(&mut self, id: WebViewId, nav: WebNav) {
+		self.webviews.go(id, nav);
+	}
+
+	/// Gives web view `id` keyboard focus (`true`: it becomes first
+	/// responder), or hands it back to the app's view.
+	pub fn focus_webview(&mut self, id: WebViewId, focus: bool) {
+		self.webviews.focus(id, focus);
+	}
+
+	/// Removes web view `id`.
+	pub fn destroy_webview(&mut self, id: WebViewId) {
+		self.webviews.destroy(id);
+	}
+
+	/// Moves web view `id` to `rect` (view points) and, with `look` (the CSS
+	/// of the element it fills), restyles it: one placement for both, so the
+	/// page never lays out at a rectangle paired with a look it is leaving.
+	///
+	/// macOS: the web view sits in a container view clipped to
+	/// `look.clip` with `alphaValue`, whose `hitTest:` passes clicks (and,
+	/// unless `look.wheel`, the wheel) to the app's view while the page is
+	/// not interactive; even corner radii round the web view's layer, uneven
+	/// ones and holes become the container's `CAShapeLayer` mask.
+	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
+		self.webviews.update(id, rect, look);
+	}
+
+	/// Stacks the web views in `order`, back to front (views it leaves out
+	/// go behind), without taking any out of the window.
+	pub fn order_webviews(&mut self, order: &[WebViewId]) {
+		self.webviews.order(&self.view, order);
+	}
+
+	/// Takes a still of web view `id`'s page, delivered as
+	/// [`WebViewEvent::Snapshot`](crate::WebViewEvent::Snapshot)
+	/// (`takeSnapshotWithConfiguration:`, the pixels copied on a worker
+	/// thread).
+	pub fn webview_snapshot(&mut self, id: WebViewId) {
+		self.webviews.snapshot(id);
+	}
+
+	/// Opens a Core Animation transaction without implicit animations for
+	/// this frame's web view placements: with the surface presenting with
+	/// transactions, the frame presented before
+	/// [`commit_geometry`](Self::commit_geometry) shows together with them.
+	pub fn begin_geometry(&mut self) {
+		CATransaction::begin();
+		CATransaction::setDisableActions(true);
+	}
+
+	/// Commits the transaction [`begin_geometry`](Self::begin_geometry)
+	/// opened.
+	pub fn commit_geometry(&mut self) {
+		CATransaction::commit();
+	}
+
+	/// Whether web views move in the same displayed frame as what the app
+	/// presents between [`begin_geometry`](Self::begin_geometry) and
+	/// [`commit_geometry`](Self::commit_geometry): yes.
+	pub const fn webviews_in_step(&self) -> bool {
+		true
+	}
+
+	/// Whether a web view can show transformed
+	/// ([`WebViewLook::transform`]): yes, through its container's layer
+	/// transform.
+	pub const fn webview_transforms(&self) -> bool {
+		true
+	}
+
+	/// Whether a web view can show translucent ([`WebViewLook::alpha`]
+	/// below 1): yes, through its container's `alphaValue`.
+	pub const fn webview_alpha(&self) -> bool {
+		true
+	}
+
+	/// The timestamp of the input event being delivered (seconds on
+	/// [`now`](Self::now)'s clock: `NSEvent.timestamp`), `None` outside one.
+	pub fn event_time(&self) -> Option<f64> {
+		self.view.current_event().map(|event| event.timestamp())
 	}
 
 	/// A handle to this callback's window.

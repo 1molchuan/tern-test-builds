@@ -1,0 +1,11 @@
+# The web panel: a remote's page (the sidebar's remote menu, Open on the
+# web) in the kit's browser view over the graph. Headless has no web view,
+# so the page area shows its card with what the page would have reported.
+view graph
+web "https://github.com/can1357/stencil"
+webview ".k-web .kit-web-page" url "https://github.com/can1357/stencil"
+webview ".k-web .kit-web-page" title "GitHub - can1357/stencil"
+webview ".k-web .kit-web-page" history true false
+webview ".k-web .kit-web-page" loading 1
+wait 450
+shot web

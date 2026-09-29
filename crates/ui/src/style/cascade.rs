@@ -17,7 +17,7 @@ use crate::css::{
 /// Number of longhands.
 const LONGHANDS: usize = Property::LONGHANDS.len();
 /// Words of a per-longhand bitset.
-const WORDS: usize = LONGHANDS.div_ceil(64);
+pub(super) const WORDS: usize = LONGHANDS.div_ceil(64);
 
 /// Everything one cascade run reads.
 pub(super) struct CascadeInput<'a> {
@@ -314,7 +314,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 }
 
 /// The blockified `display` of a flex/grid item or out-of-flow box.
-const fn blockified(display: Keyword) -> Keyword {
+pub(super) const fn blockified(display: Keyword) -> Keyword {
 	match display {
 		Keyword::Inline
 		| Keyword::InlineBlock
@@ -324,6 +324,7 @@ const fn blockified(display: Keyword) -> Keyword {
 		| Keyword::TableHeaderGroup => Keyword::Block,
 		Keyword::InlineFlex => Keyword::Flex,
 		Keyword::InlineGrid => Keyword::Grid,
+		Keyword::WebkitInlineBox => Keyword::WebkitBox,
 		other => other,
 	}
 }

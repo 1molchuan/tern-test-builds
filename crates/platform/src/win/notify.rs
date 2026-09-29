@@ -106,7 +106,12 @@ impl Toasts {
 
 	/// Posts `notification` from `hwnd` (whose clicks it reports), replacing
 	/// the toast with the same id; `name` is the app's display name.
-	pub fn post(&self, hwnd: HWND, name: &str, notification: &Notification) -> Result<(), HostError> {
+	pub fn post(
+		&self,
+		hwnd: HWND,
+		name: &str,
+		notification: &Notification,
+	) -> Result<(), HostError> {
 		let notifier = self.notifier(name)?;
 		let toast = toast(hwnd, notification).map_err(|error| HostError::Failed(error.message()))?;
 		notifier
@@ -176,7 +181,8 @@ fn toast(hwnd: HWND, notification: &Notification) -> windows_core::Result<ToastN
 				.and_then(|args| args.Arguments().ok())
 				.map(|arguments| arguments.to_string_lossy())
 				.unwrap_or_default();
-			let clicked = Box::into_raw(Box::new(Clicked { id: id.clone(), action: action(&arguments) }));
+			let clicked =
+				Box::into_raw(Box::new(Clicked { id: id.clone(), action: action(&arguments) }));
 			// SAFETY: posting is thread-safe; the window's thread takes the box
 			// back in `clicked`, or it is freed here when posting fails.
 			unsafe {

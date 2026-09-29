@@ -66,8 +66,8 @@ thread_local! {
 define_class!(
 	// SAFETY:
 	// - NSObject has no subclassing requirements.
-	// - `NotificationDelegate` has no ivars and does not implement `Drop`;
-	//   the center may call it on any thread.
+	// - `NotificationDelegate` has no ivars and does not implement `Drop`; the
+	//   center may call it on any thread.
 	#[unsafe(super(NSObject))]
 	struct NotificationDelegate;
 
@@ -99,8 +99,9 @@ define_class!(
 		) {
 			let chosen = response.actionIdentifier();
 			// SAFETY: immutable UserNotifications constants.
-			let (default, dismiss) =
-				unsafe { (UNNotificationDefaultActionIdentifier, UNNotificationDismissActionIdentifier) };
+			let (default, dismiss) = unsafe {
+				(UNNotificationDefaultActionIdentifier, UNNotificationDismissActionIdentifier)
+			};
 			if &*chosen != dismiss {
 				let id = response.notification().request().identifier().to_string();
 				let action = (&*chosen != default).then(|| chosen.to_string());
@@ -171,7 +172,9 @@ pub fn remove(id: &str) {
 /// Removes the notifications `view`'s window posted (it is closing).
 pub fn window_closed(view: &StencilView) {
 	let ids: Vec<_> = STATE.with_borrow_mut(|state| {
-		let Some(state) = state else { return Vec::new() };
+		let Some(state) = state else {
+			return Vec::new();
+		};
 		state
 			.posted
 			.extract_if(|_, poster| poster.load().is_none_or(|poster| ptr::eq(&*poster, view)))
@@ -251,13 +254,21 @@ fn authorize(
 	let handler = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
 		let granted = granted.as_bool();
 		DENIED.store(!granted, Ordering::Relaxed);
-		let Some(request) = held.lock().take() else { return };
+		let Some(request) = held.lock().take() else {
+			return;
+		};
 		DispatchQueue::main().exec_async(move || {
-			let Some(mtm) = MainThreadMarker::new() else { return };
+			let Some(mtm) = MainThreadMarker::new() else {
+				return;
+			};
 			let (id, request) = request.into_inner(mtm);
 			let wanted = STATE.with_borrow_mut(|state| {
 				let posted = &mut state.as_mut()?.posted;
-				if granted { Some(posted.contains_key(&id)) } else { posted.remove(&id).map(|_| false) }
+				if granted {
+					Some(posted.contains_key(&id))
+				} else {
+					posted.remove(&id).map(|_| false)
+				}
 			});
 			if wanted == Some(true) {
 				UNUserNotificationCenter::currentNotificationCenter()

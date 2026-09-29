@@ -2,14 +2,12 @@
 //! `CAMetalLayer`, the Windows window, or a web page's `<canvas>`), rendered
 //! on the host's frame clock.
 
-use std::rc::Rc;
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use stencil_kit::TooltipLayer;
 use stencil_platform::{
 	App as PlatformApp, Chrome, EditCommand, Event, FrameTime, Host, MouseButton, Size,
-	WindowOptions,
+	WebViewEvent, WebViewId, WindowOptions,
 };
 use stencil_ui::{
 	InputEvent, PointerButton, Ui,
@@ -20,10 +18,11 @@ use web_time::Instant;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::live::Live;
 use crate::{
-	Doc, HostSync, SystemEvent, clear_color,
+	Doc, HostSync, SystemEvent, WebReport, clear_color,
 	convert::{self, host_drop_op},
 	menus::swallowed_release,
 	modifiers, perf, translate,
+	webviews::{self, WebViews},
 };
 
 /// A platform window showing a [`Doc`].
@@ -45,6 +44,14 @@ use crate::{
 /// ([`Document::start_drag`](stencil_ui::Document::start_drag)) start on
 /// the host after the event that requested them, and their end reaches the
 /// source element as `DragEnd`.
+///
+/// The document's web views
+/// ([`Document::embed_web`](stencil_ui::Document::embed_web)) are native
+/// ones kept in step with their elements after every event, wake and frame
+/// (after [`Doc::sync`], so its policy applies first): placed over the
+/// element's box, hidden while it is out of sight or the app hides it,
+/// navigated, focused and destroyed with the slot; what a page reports
+/// reaches its element as `WebView` ([`Ui::web_event`]).
 ///
 /// The document's [`System`](crate::System) requests go to the host after
 /// every event, wake and frame; the system events the host delivers
@@ -83,6 +90,8 @@ pub struct DocWindow<D: Doc> {
 	pub(crate) lag:         f64,
 	/// Host state last pushed.
 	synced:                 HostSync,
+	/// The document's native web views.
+	pub(crate) webviews:    WebViews,
 	/// The document's tooltip overlay.
 	tooltip:                TooltipLayer,
 	/// Traffic-light inset (pt) last written to `--tl-inset`.
@@ -116,8 +125,8 @@ thread_local! {
 
 /// Opens another window showing `doc`, named `name` for the control
 /// protocol's `target`, on the GPU device of the process's windows; call
-/// from a [`Doc`] hook that has the [`Host`] (macOS).
-#[cfg(target_os = "macos")]
+/// from a [`Doc`] hook that has the [`Host`] (macOS, Linux).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn open<D: Doc>(
 	host: &mut Host,
 	doc: D,
@@ -128,6 +137,27 @@ pub fn open<D: Doc>(
 		.with_borrow(std::rc::Weak::upgrade)
 		.expect("a window exists");
 	host.open_window(options.clone(), DocWindow::new(gpu, doc, options).named(name))
+}
+
+/// A [`Wake`](crate::Wake) over the page's proxy: workers, sockets and
+/// timers wake a document on the web the way they do in a native window.
+#[cfg(target_arch = "wasm32")]
+fn page_wake(proxy: stencil_platform::Proxy) -> crate::Wake {
+	/// The proxy, shareable the way a wake must be.
+	struct PageProxy(stencil_platform::Proxy);
+	// SAFETY: wasm32-unknown-unknown (no `atomics`) runs the page on one
+	// thread, so the proxy never reaches another.
+	unsafe impl Send for PageProxy {}
+	// SAFETY: as above: there is no second thread to share it with.
+	unsafe impl Sync for PageProxy {}
+	impl PageProxy {
+		/// Schedules the app's wake.
+		fn wake(&self) {
+			self.0.wake();
+		}
+	}
+	let proxy = PageProxy(proxy);
+	Arc::new(move || proxy.wake())
 }
 
 impl<D: Doc> DocWindow<D> {
@@ -159,6 +189,7 @@ impl<D: Doc> DocWindow<D> {
 			frozen: None,
 			lag: 0.0,
 			synced: HostSync::default(),
+			webviews: WebViews::default(),
 			tooltip: TooltipLayer::default(),
 			inset: None,
 			perf,
@@ -232,9 +263,10 @@ impl<D: Doc> DocWindow<D> {
 	}
 
 	/// Pushes document state (the cursor unless the pointer is injected), the
-	/// app's queued effects and its menu changes to the host. A drag out
-	/// requested by an injected event stays with the control channel (the
-	/// host can only drag from a real press), which ends it with `drag-end`.
+	/// app's queued effects, its web views and its menu changes to the host.
+	/// A drag out requested by an injected event stays with the control
+	/// channel (the host can only drag from a real press), which ends it with
+	/// `drag-end`.
 	fn sync(&mut self, host: &mut Host) {
 		let cursor = !self.synthetic_pointer;
 		let input = &mut self.doc.ui().input;
@@ -243,10 +275,56 @@ impl<D: Doc> DocWindow<D> {
 		}
 		self.synced.push(host, input, cursor);
 		self.doc.sync(host);
+		if self.webviews.sync(host, self.doc.ui()) {
+			host.request_frame();
+		}
+		self.push_web_calls(host);
 		if let Some(menus) = self.doc.menus() {
 			menus.push(host);
 		}
 		self.push_system(host);
+	}
+
+	/// Tells the document which elements' web views just opened, then hands
+	/// its queued web calls to their pages, answering at once the ones the
+	/// host answers without the page (an element showing no page among
+	/// them). Calls queued in answer go out in the same round; ones left
+	/// after a few rounds wait for the next frame.
+	fn push_web_calls(&mut self, host: &mut Host) {
+		/// Rounds of calls queued in answer to answers before the rest waits.
+		const ROUNDS: usize = 8;
+		for node in self.webviews.take_opened() {
+			self.doc.web_report(node, WebReport::Opened);
+		}
+		for (node, call) in self.webviews.take_orphans() {
+			let result = Err(String::from("the page closed"));
+			self.web_report(node, WebReport::Answer { call, result });
+		}
+		for _ in 0..ROUNDS {
+			let Some(calls) = self.doc.web_calls() else {
+				return;
+			};
+			let queued = calls.take();
+			if queued.is_empty() {
+				return;
+			}
+			for (node, call, op) in queued {
+				let answered = match self.webviews.id_of(node) {
+					Some(id) => {
+						let answer = host.webview_call(id, call, op);
+						if answer.is_none() {
+							self.webviews.await_answer(id, node, call);
+						}
+						answer
+					},
+					None => Some(Err(String::from("the element shows no page"))),
+				};
+				if let Some(result) = answered {
+					self.doc.web_report(node, WebReport::Answer { call, result });
+				}
+			}
+		}
+		host.request_frame();
 	}
 
 	/// Pushes the document's [`System`](crate::System) requests, keeps the
@@ -296,6 +374,53 @@ impl<D: Doc> DocWindow<D> {
 		}
 	}
 
+	/// Web view `id` reported `event`: to the element it fills. A still
+	/// becomes an image of the document the element owns (dropped again
+	/// when the element is gone).
+	fn web_event(&mut self, id: WebViewId, event: WebViewEvent) -> bool {
+		let Some(node) = self.webviews.node(id) else {
+			return false;
+		};
+		let event = match convert::web_event(event) {
+			convert::WebIn::Event(event) => event,
+			convert::WebIn::Report(report) => {
+				if let WebReport::Answer { call, .. } = &report {
+					self.webviews.answered(id, *call);
+				}
+				self.web_report(node, report);
+				return true;
+			},
+			convert::WebIn::Still(still) => {
+				let size = [still.width, still.height];
+				let key = self.doc.ui().add_image(stencil_ui::gfx::ImageData {
+					width:  still.width,
+					height: still.height,
+					format: stencil_ui::gfx::ImageFormat::Rgba8Premul,
+					bytes:  still.rgba,
+				});
+				let delivered =
+					Ui::web_event(&mut self.doc, D::ui, node, stencil_ui::WebEvent::Snapshot { key, size });
+				// The slot owns it from here; without one nothing does.
+				let ui = self.doc.ui();
+				if ui.web_slot(node).and_then(|s| s.still).is_none_or(|(kept, _)| kept != key) {
+					ui.remove_image(key);
+				}
+				return delivered;
+			},
+		};
+		Ui::web_event(&mut self.doc, D::ui, node, event)
+	}
+
+	/// Element `node`'s page reported `report`: to the document, except the
+	/// answers to the control channel's own calls, which go to it alone.
+	fn web_report(&mut self, node: stencil_ui::NodeId, report: WebReport) {
+		#[cfg(not(target_arch = "wasm32"))]
+		let Some(report) = self.live.web_report(node, report) else {
+			return;
+		};
+		self.doc.web_report(node, report);
+	}
+
 	/// The context menu closed: forgets it, releases the pointer button the
 	/// menu's tracking loop swallowed, then tells the document.
 	fn menu_closed(&mut self) {
@@ -334,6 +459,15 @@ impl<D: Doc> DocWindow<D> {
 	/// on `app-region: drag` areas move the window (a double click zooms it
 	/// like a titlebar).
 	fn input(&mut self, host: &mut Host, event: Event) -> bool {
+		// Linux title bars drawn by the app: a right-click opens the
+		// compositor's window menu.
+		#[cfg(target_os = "linux")]
+		if let Event::PointerDown { pos, button: MouseButton::Right, .. } = event
+			&& self.doc.ui().drag_region_at(pos.x as f32, pos.y as f32)
+		{
+			host.show_window_menu(pos);
+			return true;
+		}
 		if let Event::PointerDown { pos, button: MouseButton::Left, mods, clicks, pointer } = event {
 			let (x, y) = (pos.x as f32, pos.y as f32);
 			if self.doc.ui().drag_region_at(x, y) {
@@ -349,7 +483,24 @@ impl<D: Doc> DocWindow<D> {
 				return true;
 			}
 		}
-		translate(event).is_some_and(|input| self.dispatch(input))
+		let time = host.event_time().filter(|_| !self.injecting);
+		translate(event).is_some_and(|input| {
+			if let Some(secs) = time {
+				let at = self.doc_time(secs);
+				self.doc.ui().set_input_time(at);
+			}
+			self.dispatch(input)
+		})
+	}
+
+	/// Host time `secs` (the host clock, like [`Host::now`]) on the document
+	/// timeline, in ms: frozen time while the timeline is frozen.
+	fn doc_time(&self, secs: f64) -> f64 {
+		if self.frozen.is_some() {
+			self.doc_now()
+		} else {
+			(secs - self.start) * 1000.0 - self.lag
+		}
 	}
 
 	/// Dispatches one platform event (see [`PlatformApp::event`]).
@@ -365,6 +516,7 @@ impl<D: Doc> DocWindow<D> {
 				| Event::Rotate { .. }
 				| Event::SmartMagnify { .. }
 				| Event::Swipe { .. }
+				| Event::FingerSwipe { .. }
 				| Event::Pressure { .. }
 		) {
 			self.synthetic_pointer = self.injecting;
@@ -414,6 +566,7 @@ impl<D: Doc> DocWindow<D> {
 			Event::AccessibilityAction(request) => {
 				Ui::accessibility_action(&mut self.doc, D::ui, &request)
 			},
+			Event::WebView { id, event } => self.web_event(id, event),
 			ref other if self.doc.host_event(host, other) => true,
 			Event::Command(EditCommand::Paste) => host
 				.clipboard_text()
@@ -432,13 +585,21 @@ impl<D: Doc> DocWindow<D> {
 
 impl<D: Doc> PlatformApp for DocWindow<D> {
 	fn attached(&mut self, host: &mut Host) {
-		#[cfg(target_os = "macos")]
+		crate::perf::launch_mark("attached");
+		#[cfg(any(target_os = "macos", target_os = "ios"))]
 		// SAFETY: the host's CAMetalLayer lives until its window closes, which
 		// ends this app and drops the surface first.
 		let surface = unsafe { Surface::from_metal_layer(&self.gpu, host.metal_layer()) };
 		#[cfg(windows)]
 		// SAFETY: the host's window outlives this app, which owns the surface.
 		let surface = unsafe { Surface::from_hwnd(&self.gpu, host.hwnd()) };
+		#[cfg(target_os = "linux")]
+		// SAFETY: the connection lives for the process, and the window's
+		// surface until it closes, which ends this app and drops the GPU
+		// surface first.
+		let surface = unsafe {
+			Surface::from_wayland(&self.gpu, host.wayland_display(), host.wayland_surface())
+		};
 		#[cfg(target_arch = "wasm32")]
 		let surface = Surface::from_canvas(&self.gpu, host.canvas());
 		match surface {
@@ -461,6 +622,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			self.doc.waker(wake);
 			crate::live::register(self.name, host.proxy());
 		}
+		#[cfg(target_arch = "wasm32")]
+		self.doc.waker(page_wake(host.proxy()));
 		self.doc.appearance(host.dark_appearance());
 		if let Some(system) = self.doc.system() {
 			system.attach(host);
@@ -471,6 +634,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		self.pump(host);
+		crate::perf::launch_mark("hooks");
 		host.request_frame();
 	}
 
@@ -489,38 +653,74 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	}
 
 	fn frame(&mut self, host: &mut Host, time: FrameTime) {
+		self.perf.turn();
 		let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
 		let cpu = perf::thread_cpu_ms() - std::mem::take(&mut self.input_cpu);
 		let mut sample =
 			perf::Sample { input: std::mem::take(&mut self.input_ms), ..perf::Sample::default() };
 		let start = Instant::now();
 		self.now = ((time.target - self.start) * 1000.0).max(self.now);
+		// The tick reads the frame's document time (and asks for its wake-ups
+		// from there).
+		let now = self.doc_now();
+		self.doc.ui().set_time(now);
 		let ticking = self.doc.tick(self.now);
 		sample.tick = ms(start);
 		let start = Instant::now();
-		let now = self.doc_now();
 		let more = self.update_doc(now) || ticking;
 		self.spelling.pump(self.doc.ui());
 		sample.update = ms(start);
-		let flushed = std::mem::take(&mut self.doc.ui().flush_times);
-		(sample.style, sample.layout) = (flushed.style_ms, flushed.layout_ms);
+		sample.flushed(std::mem::take(&mut self.doc.ui().flush_times));
 		let clear = clear_color(self.doc.background(), self.transparent);
+		let options = self.doc.render_options();
+		// Around the view (status bar, home indicator) shows the page's color.
+		#[cfg(target_os = "ios")]
+		host.set_background(clear);
 		if let Some(surface) = &mut self.surface {
+			surface.set_options(&self.gpu, &options);
+			self.renderer.set_options(&self.gpu, &options);
 			let ui = self.doc.ui();
 			let scale = ui.scale;
 			let start = Instant::now();
-			let (scene, mut glyphs) = ui.frame(&self.gpu, &mut self.renderer);
+			ui.scene(&self.gpu, &mut self.renderer);
 			sample.paint = ms(start);
-			if let Err(err) =
-				self
-					.renderer
-					.render(&self.gpu, surface, scene, &mut glyphs, scale, clear)
-			{
-				eprintln!("stencil-window: frame skipped: {err}");
+			// Web view geometry goes out with this frame: inside the Core
+			// Animation transaction the frame presents in, where the host
+			// has one, so a page never moves a frame ahead of its chrome.
+			let web = self.webviews.stage(ui, webviews::Caps::of(host), now);
+			#[cfg(any(target_os = "macos", target_os = "ios"))]
+			if web {
+				surface.set_present_with_transaction(true);
+				host.begin_geometry();
 			}
+			if web {
+				self.webviews.push(host);
+				if let Some(due) = self.webviews.still_due() {
+					host.request_frame_after(((due - now) / 1000.0).max(0.0));
+				}
+			}
+			let (scene, mut glyphs) = self.doc.ui().painted();
+			let presented = self
+				.renderer
+				.render(&self.gpu, surface, scene, &mut glyphs, scale, clear)
+				.unwrap_or_else(|err| {
+					eprintln!("stencil-window: frame skipped: {err}");
+					false
+				});
+			if web {
+				#[cfg(any(target_os = "macos", target_os = "ios"))]
+				{
+					host.commit_geometry();
+					surface.set_present_with_transaction(host.live_resizing());
+				}
+				let in_step = presented && host.webviews_in_step();
+				self.webviews.committed(in_step);
+			}
+			sample.web = web;
 			sample.gfx = self.renderer.frame_timings();
 		}
 		sample.thread = perf::thread_cpu_ms() - cpu;
+		sample.why = perf::Why::of(self.doc.ui(), ticking, more);
 		self.sync(host);
 		if host.accessibility_active() {
 			let full = std::mem::take(&mut self.a11y_full);
@@ -531,6 +731,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		let gpu = self.renderer.take_gpu_times();
 		self.perf.record(sample, &gpu, Some(time.now), more);
+		// The launch is interactive at the run loop's next turn.
+		#[cfg(not(target_arch = "wasm32"))]
+		if self.perf.frames() == 1 {
+			host.proxy().wake();
+		}
 		if more {
 			host.request_frame();
 		} else if let Some(due) = self.doc.ui().next_timer_due() {
@@ -541,6 +746,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	}
 
 	fn event(&mut self, host: &mut Host, event: Event) -> bool {
+		self.perf.turn();
+		self.perf.event();
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
 		let handled = self.handle(host, event);
 		self.input_ms += start.elapsed().as_secs_f64() * 1000.0;
@@ -551,6 +758,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	}
 
 	fn wake(&mut self, host: &mut Host) {
+		self.perf.turn();
+		self.perf.woke();
 		self.catch_up(host);
 		self.doc.refresh();
 		self.spelling.pump(self.doc.ui());

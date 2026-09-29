@@ -692,6 +692,8 @@ pub enum Value {
 	IterationCounts(Vec<f32>),
 	/// Grid track list.
 	GridTracks(Vec<TrackSize>),
+	/// A `grid-column` / `grid-row` placement: the start and end `<grid-line>`.
+	GridPlacement(GridLine, GridLine),
 	/// `font-family` list.
 	FontFamilies(Vec<FontFamily>),
 	/// `content` items.
@@ -706,6 +708,17 @@ pub enum Value {
 	Colors(Vec<Rgba>),
 	/// A string (`list-style-type: "-"`).
 	Str(String),
+}
+
+/// One `<grid-line>` of a `grid-column` / `grid-row` placement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridLine {
+	/// `auto`.
+	Auto,
+	/// A line number; negative counts back from the end.
+	Line(i16),
+	/// `span n` tracks.
+	Span(u16),
 }
 
 // ---------------------------------------------------------------------------

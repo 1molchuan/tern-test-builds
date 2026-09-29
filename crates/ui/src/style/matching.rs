@@ -1,9 +1,12 @@
 //! Compiled selectors, right-to-left matching against the document tree, and
 //! the ancestor bloom filter used while restyling.
 
-use std::hash::{Hash, Hasher};
+use std::{
+	hash::{Hash, Hasher},
+	rc::Rc,
+};
 
-use rustc_hash::{FxHashSet, FxHasher};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use smallvec::SmallVec;
 
 use crate::{
@@ -26,8 +29,8 @@ pub(super) struct CompiledSelector {
 }
 
 /// A compound with interned names.
-#[derive(Debug)]
-struct CompiledCompound {
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct CompiledCompound {
 	/// Required tag.
 	tag:     Option<Tag>,
 	/// The type selector names a tag the document cannot contain.
@@ -43,7 +46,7 @@ struct CompiledCompound {
 }
 
 /// A compiled pseudo-class.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum CompiledPseudo {
 	/// `:hover`, `:active`, `:focus`, `:focus-visible`, `:focus-within`.
 	State(ElementState),
@@ -72,8 +75,12 @@ enum CompiledPseudo {
 	},
 	/// `:root`.
 	Root,
+	/// `:empty`.
+	Empty,
 	/// `:not(...)`.
 	Not(Box<[CompiledCompound]>),
+	/// `:is(...)`: any of the listed compounds.
+	Is(Box<[CompiledCompound]>),
 }
 
 /// Where the rule index files a selector (by its subject compound).
@@ -91,22 +98,340 @@ pub(super) enum BucketKey {
 	Universal,
 }
 
-/// Features that selectors test on ancestors (non-subject compounds): a
-/// change to one of them on an element can change what its descendants match.
+/// The state flags selectors test, in the order of
+/// [`AncestorDeps::descendant_states`] and [`AncestorDeps::state_compounds`].
+pub(super) const STATES: [ElementState; 5] = [
+	ElementState::HOVER,
+	ElementState::ACTIVE,
+	ElementState::FOCUS,
+	ElementState::FOCUS_VISIBLE,
+	ElementState::FOCUS_WITHIN,
+];
+
+/// The index of `state` in [`STATES`].
+fn state_index(state: ElementState) -> Option<usize> {
+	STATES.iter().position(|&s| s == state)
+}
+
+/// What a compound requires of an element apart from pseudo-classes and
+/// attribute values: a superset of the elements it matches.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Relaxed {
+	/// Required tag.
+	tag:     Option<Tag>,
+	/// Required classes.
+	classes: SmallVec<[Atom; 2]>,
+	/// Attributes that must be present (`id` for an id selector), whatever
+	/// their value: `[data-role=…]:hover` only concerns elements with a
+	/// `data-role`.
+	attrs:   SmallVec<[Atom; 1]>,
+}
+
+impl Relaxed {
+	/// These requirements and `compound`'s (tested on the same element).
+	fn with(&self, compound: &CompiledCompound) -> Self {
+		let mut out = self.clone();
+		out.tag = out.tag.or(compound.tag);
+		for &class in &compound.classes {
+			if !out.classes.contains(&class) {
+				out.classes.push(class);
+			}
+		}
+		let id = compound.id.is_some().then(|| Atom::new("id"));
+		for name in compound.attrs.iter().map(|(name, _)| *name).chain(id) {
+			if !out.attrs.contains(&name) {
+				out.attrs.push(name);
+			}
+		}
+		out
+	}
+
+	/// These requirements without `class`.
+	fn without(&self, class: Atom) -> Self {
+		let mut out = self.clone();
+		out.classes.retain(|c| *c != class);
+		out
+	}
+
+	/// These requirements without attribute `name`.
+	fn without_attr(&self, name: Atom) -> Self {
+		let mut out = self.clone();
+		out.attrs.retain(|a| *a != name);
+		out
+	}
+
+	/// Whether an element with `tag`, `classes` and the attributes `has`
+	/// accepts meets them.
+	fn matches(&self, tag: Option<Tag>, classes: &[Atom], has: &dyn Fn(Atom) -> bool) -> bool {
+		self.tag.is_none_or(|t| Some(t) == tag)
+			&& self.classes.iter().all(|c| classes.contains(c))
+			&& self.attrs.iter().all(|&a| has(a))
+	}
+}
+
+/// Relaxed compounds, indexed by their first class.
+#[derive(Debug, Default)]
+struct RelaxedSet {
+	/// Compounds requiring a class, by their first one.
+	by_class: FxHashMap<Atom, Vec<Relaxed>>,
+	/// Compounds requiring no class.
+	rest:     Vec<Relaxed>,
+}
+
+impl RelaxedSet {
+	/// Adds `relaxed` (once).
+	fn insert(&mut self, relaxed: Relaxed) {
+		let list = match relaxed.classes.first() {
+			Some(&class) => self.by_class.entry(class).or_default(),
+			None => &mut self.rest,
+		};
+		if !list.contains(&relaxed) {
+			list.push(relaxed);
+		}
+	}
+
+	/// Whether an element with `tag`, `classes` and the attributes `has`
+	/// accepts meets one of them.
+	fn any_matches(&self, tag: Option<Tag>, classes: &[Atom], has: &dyn Fn(Atom) -> bool) -> bool {
+		self.rest.iter().any(|r| r.matches(tag, classes, has))
+			|| classes.iter().any(|c| {
+				self
+					.by_class
+					.get(c)
+					.is_some_and(|list| list.iter().any(|r| r.matches(tag, classes, has)))
+			})
+	}
+}
+
+/// The part of a selector right of one of its ancestor compounds, ending
+/// with the subject compound (the host's for pseudo-elements): only the
+/// descendants of an element whose features that ancestor compound tests
+/// that match it may match the selector differently when those change.
+/// The first combinator is the link to the ancestor compound: a `>` link
+/// requires the first compound's element to be a child of the element whose
+/// feature changed (the root of the active subject).
+pub(super) type Subject = Rc<[(Combinator, CompiledCompound)]>;
+
+/// A descendant invalidation entry of a feature (class, attribute or state
+/// flag) that an ancestor compound tests: when the feature changes on an
+/// element meeting `filter`, its descendants matching `subject` may match
+/// the selector differently.
+#[derive(Debug)]
+struct DescendantEntry {
+	/// The ancestor compound's tag and classes, the keyed class left out.
+	filter:  Relaxed,
+	/// The rest of the selector; `None` when its subject compound is
+	/// universal (no tag, id, class or attribute): every descendant may
+	/// match differently.
+	subject: Option<Subject>,
+}
+
+/// A feature of an element that changed.
+#[derive(Clone, Copy)]
+pub(super) enum Feature {
+	/// A class was added or removed.
+	Class(Atom),
+	/// An attribute (`id` included) was set, changed or removed.
+	Attr(Atom),
+	/// A state flag flipped.
+	State(ElementState),
+}
+
+/// What selectors test, for invalidation: descendant invalidation sets for
+/// features tested on ancestors, the features tested anywhere, and what
+/// tests an element's place among its siblings.
 #[derive(Debug, Default)]
 pub(super) struct AncestorDeps {
-	/// Classes tested on ancestors.
-	pub classes:        FxHashSet<Atom>,
-	/// Attribute names tested on ancestors (`id` included).
-	pub attrs:          FxHashSet<Atom>,
-	/// State flags tested on ancestors.
-	pub states:         ElementState,
-	/// `:first-child` / `:last-child` tested on ancestors.
-	pub position:       bool,
+	/// Descendant invalidation entries by class.
+	descendant_classes:  FxHashMap<Atom, Vec<DescendantEntry>>,
+	/// Descendant invalidation entries by attribute name (`id` included).
+	descendant_attrs:    FxHashMap<Atom, Vec<DescendantEntry>>,
+	/// Descendant invalidation entries by state flag ([`STATES`] order).
+	descendant_states:   [Vec<DescendantEntry>; 5],
+	/// Interned subjects of the entries.
+	subjects:            FxHashSet<Subject>,
+	/// Classes any selector tests, on any compound: toggling another one
+	/// cannot change what anything matches.
+	classes:             FxHashSet<Atom>,
+	/// Per state flag ([`STATES`] order), every compound testing it, relaxed:
+	/// flipping the flag on an element meeting none changes no match.
+	state_compounds:     [RelaxedSet; 5],
 	/// Attribute names any selector tests, on any compound (`id` included):
 	/// changing another attribute of an SVG element cannot change what it
 	/// matches, so [`super::attr_changed`] skips the re-match.
-	pub selector_attrs: FxHashSet<Atom>,
+	pub selector_attrs:  FxHashSet<Atom>,
+	/// Selector prefixes up to a subject or ancestor compound that tests the
+	/// element's position among its siblings (`:nth-*`, `:first-child`…),
+	/// relaxed ([`relaxed_prefix`]) so they match a superset of the elements
+	/// the prefix can match whatever the siblings; with whether the compound
+	/// is an ancestor's ([`AncestorDeps::sibling_change`]).
+	sibling_prefixes:    Vec<(Box<[(Combinator, CompiledCompound)]>, bool)>,
+	/// Some selector's subject follows a `+` step: an element whose previous
+	/// sibling changed may match differently.
+	adjacent_subject:    bool,
+	/// Relaxed prefixes up to an ancestor compound that follows a `+` step:
+	/// an element they match whose previous sibling changed re-matches its
+	/// subtree.
+	adjacent_prefixes:   Vec<Box<[(Combinator, CompiledCompound)]>>,
+	/// Classes tested on an element's siblings: on a `+` step's previous
+	/// sibling and in `:nth-child(… of S)` filters. Only these (with
+	/// [`AncestorDeps::sibling_attrs`]) make a change among siblings.
+	pub sibling_classes: FxHashSet<Atom>,
+	/// Attribute names tested on siblings (`id` included), as
+	/// [`AncestorDeps::sibling_classes`].
+	pub sibling_attrs:   FxHashSet<Atom>,
+}
+
+impl AncestorDeps {
+	/// Whether some selector tests `class`.
+	pub(super) fn tests_class(&self, class: Atom) -> bool {
+		self.classes.contains(&class)
+	}
+
+	/// Whether some selector tests `flag` on a compound whose tag and
+	/// classes element `node` has.
+	pub(super) fn tests_state(&self, node: &Node, flag: ElementState) -> bool {
+		let has = |name: Atom| node.attr(name).and_then(AttrValue::text).is_some();
+		state_index(flag).is_none_or(|i| {
+			self.state_compounds[i].any_matches(node.tag(), node.classes.as_slice(), &has)
+		})
+	}
+
+	/// Adds to `out` (once each) the subjects of the descendant
+	/// invalidation entries of `feature` whose filter an element with `tag`
+	/// and `old` or `new` classes and attributes meets (both: a class added
+	/// and another removed at once). False when one is universal: every
+	/// descendant may match differently.
+	pub(super) fn descendant_subjects(
+		&self,
+		feature: Feature,
+		tag: Option<Tag>,
+		old: (&[Atom], &dyn Fn(Atom) -> bool),
+		new: (&[Atom], &dyn Fn(Atom) -> bool),
+		root: NodeId,
+		out: &mut Vec<(Subject, NodeId)>,
+	) -> bool {
+		let entries = match feature {
+			Feature::Class(class) => self.descendant_classes.get(&class),
+			Feature::Attr(name) => self.descendant_attrs.get(&name),
+			Feature::State(state) => state_index(state).map(|i| &self.descendant_states[i]),
+		};
+		for entry in entries.map_or(&[][..], Vec::as_slice) {
+			if !(entry.filter.matches(tag, old.0, old.1) || entry.filter.matches(tag, new.0, new.1)) {
+				continue;
+			}
+			let Some(subject) = &entry.subject else {
+				return false;
+			};
+			if !out.iter().any(|(s, r)| *r == root && Rc::ptr_eq(s, subject)) {
+				out.push((Rc::clone(subject), root));
+			}
+		}
+		true
+	}
+
+	/// The interned subject for selector suffix `parts` (right of an
+	/// ancestor compound), `None` when its subject compound is universal.
+	fn intern(&mut self, parts: &[(Combinator, CompiledCompound)]) -> Option<Subject> {
+		let (_, compound) = parts.last()?;
+		if compound.tag.is_none()
+			&& compound.id.is_none()
+			&& compound.classes.is_empty()
+			&& compound.attrs.is_empty()
+		{
+			return None;
+		}
+		// Only `>` links to the ancestor compound are checked (against the
+		// subject's root); any other link is matched as a descendant one.
+		let mut parts = parts.to_vec();
+		if parts[0].0 != Combinator::Child {
+			parts[0].0 = Combinator::Descendant;
+		}
+		if let Some(interned) = self.subjects.get(parts.as_slice()) {
+			return Some(Rc::clone(interned));
+		}
+		let interned: Subject = parts.into();
+		self.subjects.insert(Rc::clone(&interned));
+		Some(interned)
+	}
+
+	/// Adds a descendant invalidation entry for `feature` (once).
+	fn add_descendant(&mut self, feature: Feature, filter: Relaxed, subject: Option<&Subject>) {
+		let list = match feature {
+			Feature::Class(class) => self.descendant_classes.entry(class).or_default(),
+			Feature::Attr(name) => self.descendant_attrs.entry(name).or_default(),
+			Feature::State(state) => match state_index(state) {
+				Some(i) => &mut self.descendant_states[i],
+				None => return,
+			},
+		};
+		let same = |e: &DescendantEntry| {
+			e.filter == filter
+				&& match (&e.subject, subject) {
+					(Some(a), Some(b)) => Rc::ptr_eq(a, b),
+					(a, b) => a.is_none() && b.is_none(),
+				}
+		};
+		if !list.iter().any(same) {
+			list.push(DescendantEntry { filter, subject: subject.cloned() });
+		}
+	}
+
+	/// What a change among `node`'s siblings can change: whether `node`
+	/// itself may match differently (a selector tests the subject's
+	/// position, or follows a `+` step while `adjacent`: `node`'s previous
+	/// sibling changed) and whether its descendants may (the same, tested on
+	/// an ancestor), each on a compound that, pseudo-classes aside, matches
+	/// `node`.
+	pub(super) fn sibling_change(
+		&self,
+		doc: &Document,
+		node: NodeId,
+		adjacent: bool,
+	) -> (bool, bool) {
+		let cx = MatchCx { doc, id_atom: Atom::new("id") };
+		let mut own = adjacent && self.adjacent_subject;
+		let mut below = adjacent
+			&& self
+				.adjacent_prefixes
+				.iter()
+				.any(|parts| cx.matches_at(parts, parts.len() - 1, node, None));
+		for (parts, ancestor) in &self.sibling_prefixes {
+			let seen = if *ancestor { below } else { own };
+			if seen || !cx.matches_at(parts, parts.len() - 1, node, None) {
+				continue;
+			}
+			if *ancestor {
+				below = true;
+			} else {
+				own = true;
+			}
+			if own && below {
+				break;
+			}
+		}
+		(own, below)
+	}
+}
+
+/// `parts` (a selector prefix) relaxed for
+/// [`AncestorDeps::sibling_prefixes`]: without pseudo-classes, and each
+/// compound tested on a previous sibling (`X + Y`) dropped, `Y` taking `X`'s
+/// link to what came before (siblings share their ancestors). So
+/// `.log > * + *` becomes `.log > *`.
+fn relaxed_prefix(parts: &[(Combinator, Compound)]) -> Box<[(Combinator, CompiledCompound)]> {
+	let mut out: Vec<(Combinator, CompiledCompound)> = Vec::with_capacity(parts.len());
+	for (combinator, compound) in parts {
+		let compiled =
+			CompiledCompound { pseudo: SmallVec::new(), ..CompiledCompound::new(compound) };
+		let link = if *combinator == Combinator::NextSibling {
+			out.pop().map_or(*combinator, |(link, _)| link)
+		} else {
+			*combinator
+		};
+		out.push((link, compiled));
+	}
+	out.into_boxed_slice()
 }
 
 /// The type selector's tag, `None` for names the document has no element for.
@@ -178,20 +503,74 @@ impl CompiledSelector {
 	pub(super) fn new(selector: &Selector, deps: &mut AncestorDeps) -> Self {
 		let last = selector.parts.len().saturating_sub(1);
 		let mut ancestor_hashes = SmallVec::new();
-		let parts = selector
+		let parts: Box<[(Combinator, CompiledCompound)]> = selector
 			.parts
 			.iter()
-			.enumerate()
-			.map(|(i, (combinator, compound))| {
+			.map(|(combinator, compound)| {
 				let compiled = CompiledCompound::new(compound);
 				compiled.record_attrs(deps);
-				if i < last {
-					compiled.record_deps(deps);
-					compiled.required_hashes(&mut ancestor_hashes);
-				}
+				compiled.record_tested(&Relaxed::default(), deps);
 				(*combinator, compiled)
 			})
 			.collect();
+		// Only compounds linked to the subject by ancestor steps are in its
+		// ancestor bloom: a `+` sibling (and anything before it) is not.
+		let mut ancestor = true;
+		for i in (0..last).rev() {
+			if selector.parts[i + 1].0 == Combinator::NextSibling {
+				ancestor = false;
+			}
+			if ancestor {
+				parts[i].1.required_hashes(&mut ancestor_hashes);
+			}
+		}
+		// Descendant invalidation sets: every compound linked to its successor
+		// by a child or descendant step is an ancestor of the subject (the
+		// successor being the subject, an ancestor of it or a sibling of one).
+		// Compounds before a `+` are siblings: the sibling signatures cover
+		// them.
+		if last > 0 && !parts.iter().any(|(_, c)| c.never) {
+			for i in 0..last {
+				if selector.parts[i + 1].0 != Combinator::NextSibling {
+					let subject = deps.intern(&parts[i + 1..]);
+					parts[i]
+						.1
+						.record_descendants(&Relaxed::default(), subject.as_ref(), deps);
+				}
+			}
+		}
+		for (i, (combinator, compound)) in parts.iter().enumerate() {
+			if *combinator == Combinator::NextSibling && i > 0 {
+				parts[i - 1].1.record_sibling(deps);
+			}
+			compound.record_of_filters(deps);
+		}
+		// Compounds whose element's match depends on its siblings: the
+		// subject and the ancestor ones (a compound before a `+` only
+		// decides its successor's match, recorded as that one's).
+		let mut ancestor = true;
+		for i in (0..=last).rev() {
+			if i < last && selector.parts[i + 1].0 == Combinator::NextSibling {
+				ancestor = false;
+			}
+			if i < last && !ancestor {
+				continue;
+			}
+			if parts[i].1.uses(&|p| p.is_edge() || p.is_indexed()) {
+				deps
+					.sibling_prefixes
+					.push((relaxed_prefix(&selector.parts[..=i]), i < last));
+			}
+			if i > 0 && selector.parts[i].0 == Combinator::NextSibling {
+				if i == last {
+					deps.adjacent_subject = true;
+				} else {
+					deps
+						.adjacent_prefixes
+						.push(relaxed_prefix(&selector.parts[..=i]));
+				}
+			}
+		}
 		Self {
 			parts,
 			pseudo_element: selector.pseudo_element,
@@ -232,13 +611,22 @@ impl CompiledSelector {
 			.any(|(_, c)| c.uses(&CompiledPseudo::is_edge))
 	}
 
-	/// Whether the selector uses an index-based structural pseudo-class
-	/// (`:nth-*`, `:*-of-type`): any sibling change can affect it.
-	pub(super) fn uses_siblings(&self) -> bool {
+	/// Whether the selector uses `:empty` anywhere (inside `:is()` /
+	/// `:not()` too): content filling or emptying an element can affect it.
+	pub(super) fn uses_empty(&self) -> bool {
 		self
 			.parts
 			.iter()
-			.any(|(_, c)| c.uses(&CompiledPseudo::is_indexed))
+			.any(|(_, c)| c.uses(&|p| matches!(p, CompiledPseudo::Empty)))
+	}
+
+	/// Whether the selector uses an index-based structural pseudo-class
+	/// (`:nth-*`, `:*-of-type`) or a sibling combinator (`+`): any sibling
+	/// change can affect it.
+	pub(super) fn uses_siblings(&self) -> bool {
+		self.parts.iter().any(|(combinator, c)| {
+			*combinator == Combinator::NextSibling || c.uses(&CompiledPseudo::is_indexed)
+		})
 	}
 
 	/// Whether element `node` matches. `bloom`, when given, must hold every
@@ -252,7 +640,7 @@ impl CompiledSelector {
 		let cx = MatchCx { doc, id_atom: Atom::new("id") };
 		match self.parts.len() {
 			0 => false,
-			n => cx.matches_at(&self.parts, n - 1, node),
+			n => cx.matches_at(&self.parts, n - 1, node, None),
 		}
 	}
 }
@@ -289,7 +677,9 @@ impl CompiledCompound {
 		}
 		for pseudo in &self.pseudo {
 			match pseudo {
-				CompiledPseudo::Not(list) | CompiledPseudo::NthChild { of: Some(list), .. } => {
+				CompiledPseudo::Not(list)
+				| CompiledPseudo::Is(list)
+				| CompiledPseudo::NthChild { of: Some(list), .. } => {
 					list.iter().for_each(|c| c.record_attrs(deps));
 				},
 				_ => {},
@@ -297,23 +687,122 @@ impl CompiledCompound {
 		}
 	}
 
-	/// Adds the features this (ancestor) compound tests to `deps`.
-	fn record_deps(&self, deps: &mut AncestorDeps) {
+	/// Adds the classes this compound (or a nested compound) tests to
+	/// [`AncestorDeps::classes`] and, for each state flag it tests, its
+	/// requirements with `outer`'s (a nested compound's host) to
+	/// [`AncestorDeps::state_compounds`]. `:nth-child(… of S)` filters test
+	/// siblings: without the host's requirements.
+	fn record_tested(&self, outer: &Relaxed, deps: &mut AncestorDeps) {
+		if self.never {
+			return;
+		}
+		let relaxed = outer.with(self);
 		deps.classes.extend(self.classes.iter().copied());
-		deps.attrs.extend(self.attrs.iter().map(|(name, _)| *name));
+		// An element matching this compound meets one alternative of its first
+		// `:is()` too: the state is tested only on elements meeting one.
+		let alternatives = self.pseudo.iter().find_map(|p| match p {
+			CompiledPseudo::Is(list) => Some(list),
+			_ => None,
+		});
+		for pseudo in &self.pseudo {
+			match pseudo {
+				CompiledPseudo::State(state) => {
+					let Some(i) = state_index(*state) else { continue };
+					match alternatives {
+						Some(list) => {
+							for alt in list.iter().filter(|alt| !alt.never) {
+								deps.state_compounds[i].insert(relaxed.with(alt));
+							}
+						},
+						None => deps.state_compounds[i].insert(relaxed.clone()),
+					}
+				},
+				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
+					list.iter().for_each(|c| c.record_tested(&relaxed, deps));
+				},
+				CompiledPseudo::NthChild { of: Some(list), .. } => {
+					list
+						.iter()
+						.for_each(|c| c.record_tested(&Relaxed::default(), deps));
+				},
+				_ => {},
+			}
+		}
+	}
+
+	/// Records the descendant invalidation entries of this ancestor compound
+	/// (or a nested compound, with its host's requirements `outer`): one per
+	/// class, attribute and state flag it tests, filtered by its tag and
+	/// classes, invalidating `subject`.
+	fn record_descendants(
+		&self,
+		outer: &Relaxed,
+		subject: Option<&Subject>,
+		deps: &mut AncestorDeps,
+	) {
+		let relaxed = outer.with(self);
+		for &class in &self.classes {
+			deps.add_descendant(Feature::Class(class), relaxed.without(class), subject);
+		}
+		for (name, _) in &self.attrs {
+			deps.add_descendant(Feature::Attr(*name), relaxed.without_attr(*name), subject);
+		}
 		if self.id.is_some() {
-			deps.attrs.insert(Atom::new("id"));
+			let id = Atom::new("id");
+			deps.add_descendant(Feature::Attr(id), relaxed.without_attr(id), subject);
 		}
 		for pseudo in &self.pseudo {
 			match pseudo {
-				CompiledPseudo::State(state) => deps.states.set(*state, true),
-				CompiledPseudo::FirstChild
-				| CompiledPseudo::LastChild
-				| CompiledPseudo::OnlyChild
-				| CompiledPseudo::NthChild { .. }
-				| CompiledPseudo::NthOfType { .. } => deps.position = true,
-				CompiledPseudo::Root => {},
-				CompiledPseudo::Not(list) => list.iter().for_each(|c| c.record_deps(deps)),
+				CompiledPseudo::State(state) => {
+					deps.add_descendant(Feature::State(*state), relaxed.clone(), subject);
+				},
+				CompiledPseudo::Not(list)
+				| CompiledPseudo::Is(list)
+				| CompiledPseudo::NthChild { of: Some(list), .. } => {
+					list
+						.iter()
+						.for_each(|c| c.record_descendants(&relaxed, subject, deps));
+				},
+				_ => {},
+			}
+		}
+	}
+
+	/// Adds the classes and attributes this compound (tested on a sibling)
+	/// and its nested compounds test to [`AncestorDeps::sibling_classes`] /
+	/// [`AncestorDeps::sibling_attrs`].
+	fn record_sibling(&self, deps: &mut AncestorDeps) {
+		deps.sibling_classes.extend(self.classes.iter().copied());
+		deps
+			.sibling_attrs
+			.extend(self.attrs.iter().map(|(name, _)| *name));
+		if self.id.is_some() {
+			deps.sibling_attrs.insert(Atom::new("id"));
+		}
+		for pseudo in &self.pseudo {
+			match pseudo {
+				CompiledPseudo::Not(list)
+				| CompiledPseudo::Is(list)
+				| CompiledPseudo::NthChild { of: Some(list), .. } => {
+					list.iter().for_each(|c| c.record_sibling(deps));
+				},
+				_ => {},
+			}
+		}
+	}
+
+	/// Records the `:nth-child(… of S)` filters in this compound (nested
+	/// ones included) as tested on siblings.
+	fn record_of_filters(&self, deps: &mut AncestorDeps) {
+		for pseudo in &self.pseudo {
+			match pseudo {
+				CompiledPseudo::NthChild { of: Some(list), .. } => {
+					list.iter().for_each(|c| c.record_sibling(deps));
+				},
+				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
+					list.iter().for_each(|c| c.record_of_filters(deps));
+				},
+				_ => {},
 			}
 		}
 	}
@@ -333,7 +822,7 @@ impl CompiledCompound {
 	/// Whether any pseudo-class (inside `:not()` too) satisfies `f`.
 	fn uses(&self, f: &dyn Fn(&CompiledPseudo) -> bool) -> bool {
 		self.pseudo.iter().any(|p| match p {
-			CompiledPseudo::Not(list) => list.iter().any(|c| c.uses(f)),
+			CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => list.iter().any(|c| c.uses(f)),
 			other => f(other),
 		})
 	}
@@ -361,7 +850,9 @@ impl CompiledPseudo {
 			PseudoClass::NthOfType(nth) => Self::NthOfType { nth: *nth, last: false },
 			PseudoClass::NthLastOfType(nth) => Self::NthOfType { nth: *nth, last: true },
 			PseudoClass::Root => Self::Root,
+			PseudoClass::Empty => Self::Empty,
 			PseudoClass::Not(list) => Self::Not(list.iter().map(CompiledCompound::new).collect()),
+			PseudoClass::Is(list) => Self::Is(list.iter().map(CompiledCompound::new).collect()),
 		}
 	}
 }
@@ -387,20 +878,29 @@ struct MatchCx<'a> {
 }
 
 impl MatchCx<'_> {
-	/// Whether `parts[..=i]` match with `parts[i]` on `node`.
-	fn matches_at(&self, parts: &[(Combinator, CompiledCompound)], i: usize, node: NodeId) -> bool {
+	/// Whether `parts[..=i]` match with `parts[i]` on `node`; with `root`,
+	/// `parts[0]`'s `>` link requires its element to be a child of `root`.
+	fn matches_at(
+		&self,
+		parts: &[(Combinator, CompiledCompound)],
+		i: usize,
+		node: NodeId,
+		root: Option<NodeId>,
+	) -> bool {
 		if !self.compound_matches(&parts[i].1, node) {
 			return false;
 		}
-		if i == 0 {
-			return true;
-		}
 		let mut at = self.doc.nodes[node].parent;
+		if i == 0 {
+			return parts[0].0 != Combinator::Child || root.is_none_or(|r| at == Some(r));
+		}
 		match parts[i].0 {
-			Combinator::Child => at.is_some_and(|p| self.matches_at(parts, i - 1, p)),
+			Combinator::Child => at.is_some_and(|p| self.matches_at(parts, i - 1, p, root)),
+			Combinator::NextSibling => prev_element_sibling(self.doc, node)
+				.is_some_and(|s| self.matches_at(parts, i - 1, s, root)),
 			Combinator::Descendant => {
 				while let Some(p) = at {
-					if self.matches_at(parts, i - 1, p) {
+					if self.matches_at(parts, i - 1, p, root) {
 						return true;
 					}
 					at = self.doc.nodes[p].parent;
@@ -470,7 +970,9 @@ impl MatchCx<'_> {
 				nth.matches(self.index(id, *last, same))
 			},
 			CompiledPseudo::Root => id == self.doc.root(),
+			CompiledPseudo::Empty => super::is_empty(self.doc, id),
 			CompiledPseudo::Not(list) => !list.iter().any(|c| self.compound_matches(c, id)),
+			CompiledPseudo::Is(list) => list.iter().any(|c| self.compound_matches(c, id)),
 		})
 	}
 }
@@ -481,12 +983,34 @@ const fn is_element_sibling(node: &Node) -> bool {
 	node.pseudo.is_none() && !node.is_text()
 }
 
+/// The element sibling immediately before `id`, ignoring text and generated
+/// nodes.
+fn prev_element_sibling(doc: &Document, id: NodeId) -> Option<NodeId> {
+	let parent = doc.nodes[id].parent?;
+	let children = &doc.nodes[parent].children;
+	let at = children.iter().position(|c| *c == id)?;
+	children[..at]
+		.iter()
+		.rev()
+		.find(|c| is_element_sibling(&doc.nodes[**c]))
+		.copied()
+}
+
 /// The first and last element children of `parent` (ignoring generated
 /// nodes).
 pub(super) fn element_bounds(doc: &Document, parent: NodeId) -> (Option<NodeId>, Option<NodeId>) {
 	let children = &doc.nodes[parent].children;
 	let pick = |c: &&NodeId| is_element_sibling(&doc.nodes[**c]);
 	(children.iter().find(pick).copied(), children.iter().rev().find(pick).copied())
+}
+
+/// Whether element `node` matches one of `subjects` (the active ones of
+/// descendant invalidation sets).
+pub(super) fn matches_any(doc: &Document, node: NodeId, subjects: &[(Subject, NodeId)]) -> bool {
+	let cx = MatchCx { doc, id_atom: Atom::new("id") };
+	subjects
+		.iter()
+		.any(|(parts, root)| cx.matches_at(parts, parts.len() - 1, node, Some(*root)))
 }
 
 /// `:first-child` (a parentless element matches).
@@ -626,11 +1150,11 @@ impl Document {
 	}
 
 	/// The nearest inclusive ancestor element of `node` matching the selector
-	/// list (DOM `Element.closest`).
+	/// list (DOM `Element.closest`); none once `node` is removed.
 	pub fn closest(&self, node: NodeId, selectors: &str) -> Option<NodeId> {
 		let list = css::parse_selectors(selectors).ok()?;
 		let compiled = compile_list(&list);
-		std::iter::successors(Some(node), |&n| self.nodes[n].parent).find(|&n| {
+		self.inclusive_ancestors(node).find(|&n| {
 			self.nodes[n].tag().is_some() && compiled.iter().any(|s| s.matches(self, n, None))
 		})
 	}

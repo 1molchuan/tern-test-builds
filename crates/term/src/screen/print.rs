@@ -368,7 +368,8 @@ impl Screen {
 			let mut chars = text.chars();
 			let first = chars.next().unwrap_or('\0');
 			let rest = chars.as_str();
-			let cell = &mut self.grid[row].cells[origin];
+			let line = &mut self.grid[row];
+			let cell = &mut line.cells[origin];
 			cell.ch = first;
 			cell.extra = if rest.is_empty() {
 				None

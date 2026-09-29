@@ -8,8 +8,9 @@ use windows_sys::Win32::{
 	Foundation::{ERROR_HOTKEY_ALREADY_REGISTERED, HWND, WPARAM},
 	UI::Input::KeyboardAndMouse::{
 		HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
-		UnregisterHotKey, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME,
-		VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP, VkKeyScanW,
+		UnregisterHotKey, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1,
+		VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
+		VkKeyScanW,
 	},
 };
 
@@ -67,7 +68,10 @@ impl Shortcuts {
 		};
 		// SAFETY: releases this window's own hot key.
 		unsafe { UnregisterHotKey(hwnd, id) };
-		self.registered.borrow_mut().retain(|&(taken, _)| taken != id);
+		self
+			.registered
+			.borrow_mut()
+			.retain(|&(taken, _)| taken != id);
 	}
 
 	/// The accelerator of the hot key `WM_HOTKEY` reported (its id in

@@ -1,0 +1,797 @@
+//! `tern ls`, `tern split`, `tern wait`, `tern open` …: the session daemon
+//! from the command line, over [`super::script`] and [`super::open`]
+//! ([`USAGE`] lists them). Blocks are
+//! named by id, `@focused`, title or program name, as `session/block` to
+//! look in one session. Output is short and plain; `--json` prints what any
+//! command found or did as JSON instead.
+
+use std::{
+	io::{self, Write as _},
+	process::ExitCode,
+	time::{Duration, SystemTime},
+};
+
+use serde::Serialize;
+use stencil_term::{CaptureFormat, Mods, MouseAction, MouseButton};
+
+use super::{
+	open::{self, Place, Target},
+	script::{Block, Created, Inspection, Launch, Move, Script, Tree},
+	wire::{self, ClientKind, Events, ProcessInfo, Until},
+};
+use crate::layout::{Axis, Corner, Dir};
+
+/// The commands, as `tern <command>`.
+const COMMANDS: [&str; 20] = [
+	"ls",
+	"inspect",
+	"new",
+	"split",
+	"run",
+	"move",
+	"pip",
+	"dock",
+	"rename",
+	"focus",
+	"close",
+	"kill",
+	"wait",
+	"keep-open",
+	"send",
+	"capture",
+	"process",
+	"events",
+	"open",
+	"browser",
+];
+
+/// Every command's usage.
+pub const USAGE: &str = "\
+tern ls [--json]                          sessions, tabs and blocks
+tern inspect [--json]                     that, every pane and every client
+tern new session NAME [LAUNCH]            a session with one tab
+tern new tab [SESSION] [LAUNCH]           a tab (default: in the session shown)
+tern split BLOCK right|down [LAUNCH]      a block beside BLOCK
+tern run BLOCK COMMAND...                 types COMMAND and Enter
+tern move BLOCK below|above|left-of|right-of BLOCK
+tern move BLOCK tab N|new-tab
+tern pip BLOCK [--over BLOCK] [--corner tl|tr|bl|br]
+tern dock BLOCK [left|right|up|down]      a picture in picture back into the split
+tern rename SESSION|BLOCK NAME            a session, or a block's tab
+tern focus BLOCK                          every window shows it
+tern close BLOCK
+tern kill session SESSION
+tern wait BLOCK [--until exit|prompt|idle=MS] [--timeout SECONDS]
+tern keep-open BLOCK on|off
+tern send BLOCK keys COMBO... | text TEXT | paste TEXT
+tern send BLOCK mouse press|release|move COL ROW [--button B] [--mods M]
+tern capture BLOCK [--html|--ansi] [--scrollback]
+tern process BLOCK [--json]
+tern events [--filter KIND,...]           JSON lines until interrupted
+tern open [--split right|down|--tab|--preview] [--wait] PATH[:LINE[:COL]]...
+tern browser JSON [--timeout SECONDS]     a browser automation op, its JSON answer
+
+LAUNCH is [--cwd DIR] [--keep-open] [-- COMMAND...]; as in a window, a
+block whose program succeeds closes unless kept open. BLOCK is an id,
+@focused, a title or a program name, as SESSION/BLOCK to look in one
+session. --json prints what a command found or did as JSON. `tern wait`
+exits with the program's status (124: out of time). `tern pip` floats a
+block of a split as a picture in picture over another (by default the one
+taking its place, in its corner nearest it), or places one again; `tern
+dock` with no side puts it back where it floated from.
+
+`tern open` shows files in file blocks beside the block it runs in (else
+the focused one), the caret at LINE and COL; a file already open is
+focused instead, unless --split or --tab asks for a new block. --preview
+puts one file in the tab's preview block and keeps the focus. With no
+Tern running it starts one. --wait returns once every block it opened
+closes (or the last window does): 0 when each was saved or clean, 1 when
+unsaved changes were discarded; so EDITOR='tern open --wait' edits a git
+commit message beside the shell.
+
+`tern browser` hands an op to a Tern window's browser automation and
+prints its answer: {\"ok\": …}, or {\"error\": {\"kind\", \"message\"}} and exit
+1; 124 when --timeout runs out. '{\"op\":\"open\",\"owner\":BLOCK,\"url\":URL}'
+opens a browser picture in picture over BLOCK and answers its block;
+state, goto, nav, events, close, eval, capture, input … take that
+block.";
+
+/// Flags that take a value.
+const VALUED: [&str; 9] = [
+	"--cwd",
+	"--until",
+	"--timeout",
+	"--filter",
+	"--button",
+	"--mods",
+	"--over",
+	"--corner",
+	"--split",
+];
+/// The flags of a block's launch.
+const LAUNCH: [&str; 2] = ["--cwd", "--keep-open"];
+
+/// Whether `tern <name>` is one of these commands.
+pub fn handles(name: &str) -> bool {
+	COMMANDS.contains(&name)
+}
+
+/// Runs `tern <command> …` (the process's arguments).
+pub fn main() -> ExitCode {
+	let mut raw = std::env::args().skip(1);
+	let name = raw.next().unwrap_or_default();
+	let outcome = Args::parse(raw).map_err(Fail::Usage).and_then(|args| {
+		if args.has("--help") || args.words.iter().any(|w| w == "-h") {
+			return out(USAGE);
+		}
+		run(&name, &args)
+	});
+	match outcome {
+		Ok(code) => code,
+		Err(Fail::Usage(why)) => {
+			eprintln!("tern {name}: {why}\n\n{USAGE}");
+			ExitCode::from(2)
+		},
+		Err(Fail::Io(error)) => {
+			eprintln!("tern {name}: {error}");
+			ExitCode::from(if error.kind() == io::ErrorKind::TimedOut { 124 } else { 1 })
+		},
+	}
+}
+
+/// Why a command failed.
+#[derive(Debug)]
+enum Fail {
+	/// It was called wrong (exit code 2, with the usage).
+	Usage(String),
+	/// It could not be done.
+	Io(io::Error),
+}
+
+impl From<io::Error> for Fail {
+	fn from(error: io::Error) -> Self {
+		Self::Io(error)
+	}
+}
+
+/// A command's words, flags and what follows `--`.
+#[derive(Debug, Default)]
+struct Args {
+	/// Words, in order.
+	words:   Vec<String>,
+	/// `--name` or `--name value` flags.
+	flags:   Vec<(String, Option<String>)>,
+	/// The words after `--`.
+	command: Vec<String>,
+}
+
+impl Args {
+	/// Sorts `raw` into words, flags (`--name=value` or, for [`VALUED`]
+	/// ones, `--name value`) and the words after `--`.
+	fn parse(raw: impl IntoIterator<Item = String>) -> Result<Self, String> {
+		let mut args = Self::default();
+		let mut raw = raw.into_iter();
+		while let Some(arg) = raw.next() {
+			if arg == "--" {
+				args.command.extend(raw);
+				break;
+			}
+			if !arg.starts_with("--") {
+				args.words.push(arg);
+			} else if let Some((name, value)) = arg.split_once('=') {
+				args.flags.push((name.to_owned(), Some(value.to_owned())));
+			} else if VALUED.contains(&arg.as_str()) {
+				let value = raw.next().ok_or_else(|| format!("{arg} takes a value"))?;
+				args.flags.push((arg, Some(value)));
+			} else {
+				args.flags.push((arg, None));
+			}
+		}
+		Ok(args)
+	}
+
+	/// Fails for flags other than `allowed` and `--json`.
+	fn allow(&self, allowed: &[&str]) -> Result<(), Fail> {
+		self
+			.flags
+			.iter()
+			.find(|(name, _)| name != "--json" && !allowed.contains(&name.as_str()))
+			.map_or(Ok(()), |(name, _)| Err(Fail::Usage(format!("unknown flag {name}"))))
+	}
+
+	/// Whether flag `name` is given.
+	fn has(&self, name: &str) -> bool {
+		self.flags.iter().any(|(n, _)| n == name)
+	}
+
+	/// Flag `name`'s value.
+	fn value(&self, name: &str) -> Option<&str> {
+		self
+			.flags
+			.iter()
+			.find(|(n, _)| n == name)
+			.and_then(|(_, v)| v.as_deref())
+	}
+
+	/// The block to start: the command after `--`, `--cwd` (else, with
+	/// `here`, this process's directory) and `--keep-open`.
+	fn launch(&self, here: bool) -> Launch {
+		let cwd = self.value("--cwd").map(str::to_owned).or_else(|| {
+			here
+				.then(|| std::env::current_dir().ok())
+				.flatten()
+				.map(|d| d.to_string_lossy().into_owned())
+		});
+		Launch {
+			command: command_line(&self.command),
+			cwd,
+			keep_open: self.has("--keep-open"),
+		}
+	}
+
+	/// `--timeout`'s seconds, if given.
+	fn timeout(&self) -> Result<Option<Duration>, Fail> {
+		self
+			.value("--timeout")
+			.map(|s| {
+				s.parse::<f64>()
+					.ok()
+					.and_then(|secs| Duration::try_from_secs_f64(secs).ok())
+					.ok_or_else(|| Fail::Usage(format!("--timeout takes seconds, not {s}")))
+			})
+			.transpose()
+	}
+
+	/// The text a command types: its words from `from` on, else the words
+	/// after `--`, joined by spaces.
+	fn text(&self, from: usize) -> String {
+		let words = self.words.get(from..).unwrap_or_default();
+		if words.is_empty() {
+			self.command.join(" ")
+		} else {
+			words.join(" ")
+		}
+	}
+}
+
+/// `words` as one command line for a shell: a single word as it is (`--
+/// 'make -j8 | tee log'`), several quoted where they need it.
+fn command_line(words: &[String]) -> Option<String> {
+	match words {
+		[] => None,
+		[one] => Some(one.clone()),
+		_ => Some(words.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" ")),
+	}
+}
+
+/// `word` quoted for a POSIX shell when it needs it.
+fn quote(word: &str) -> String {
+	let plain = !word.is_empty()
+		&& word
+			.chars()
+			.all(|c| c.is_ascii_alphanumeric() || "@%+=:,./_-".contains(c));
+	if plain {
+		word.to_owned()
+	} else {
+		format!("'{}'", word.replace('\'', r"'\''"))
+	}
+}
+
+/// Runs command `name` with `args`.
+fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
+	let json = args.has("--json");
+	let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+	match (name, words.as_slice()) {
+		("ls", []) => {
+			args.allow(&[])?;
+			let tree = Script::connect()?.tree();
+			if json { print_json(&tree) } else { out(&tree_text(&tree, false)) }
+		},
+		("inspect", []) => {
+			args.allow(&[])?;
+			let inspection = Script::connect()?.inspect();
+			if json { print_json(&inspection) } else { out(&inspection_text(&inspection)) }
+		},
+		("new", ["session", session]) => {
+			args.allow(&LAUNCH)?;
+			let created = Script::connect()?.new_session(session, &args.launch(true))?;
+			print_created(created, json)
+		},
+		("new", ["tab", rest @ ..]) if rest.len() <= 1 => {
+			args.allow(&LAUNCH)?;
+			let mut script = Script::connect()?;
+			let session = match rest {
+				[session] => script.session(session)?,
+				_ => script.shown_session()?,
+			};
+			let created = script.new_tab(session, &args.launch(true))?;
+			print_created(created, json)
+		},
+		("split", [block, dir]) => {
+			args.allow(&LAUNCH)?;
+			let axis = match *dir {
+				"right" => Axis::Row,
+				"down" => Axis::Column,
+				_ => return Err(Fail::Usage(format!("split goes right or down, not {dir}"))),
+			};
+			let mut script = Script::connect()?;
+			let block = script.resolve(block)?;
+			let created = script.split(block, axis, &args.launch(false))?;
+			print_created(created, json)
+		},
+		("run", [block, ..]) => {
+			args.allow(&[])?;
+			let command = args.text(1);
+			if command.is_empty() {
+				return Err(Fail::Usage(String::from("run takes a command")));
+			}
+			let script = Script::connect()?;
+			let block = script.resolve(block)?;
+			script.run(block, &command)?;
+			done(json, "block", block)
+		},
+		("move", [block, to @ ..]) => {
+			args.allow(&[])?;
+			let mut script = Script::connect()?;
+			let pane = script.resolve(block)?;
+			let to = match to {
+				["tab", n] => {
+					Move::Tab(n.parse().map_err(|_| Fail::Usage(format!("no tab number {n}")))?)
+				},
+				["new-tab"] => Move::NewTab,
+				[side, target] => {
+					let dir = match *side {
+						"below" => Dir::Down,
+						"above" => Dir::Up,
+						"left-of" => Dir::Left,
+						"right-of" => Dir::Right,
+						_ => {
+							let why = format!("a block goes below, above, left-of or right-of, not {side}");
+							return Err(Fail::Usage(why));
+						},
+					};
+					Move::Beside(dir, script.resolve_near(target, Some(pane))?)
+				},
+				_ => return Err(Fail::Usage(String::from("move takes where the block goes"))),
+			};
+			script.move_block(pane, to)?;
+			done(json, "block", pane)
+		},
+		("pip", [block]) => {
+			args.allow(&["--over", "--corner"])?;
+			let corner = args
+				.value("--corner")
+				.map(|c| {
+					let why = || Fail::Usage(format!("a corner is tl, tr, bl or br, not {c}"));
+					Corner::parse(c).ok_or_else(why)
+				})
+				.transpose()?;
+			let mut script = Script::connect()?;
+			let pane = script.resolve(block)?;
+			let over = args
+				.value("--over")
+				.map(|over| script.resolve_near(over, Some(pane)))
+				.transpose()?;
+			script.pip(pane, over, corner)?;
+			done(json, "block", pane)
+		},
+		("dock", [block, side @ ..]) if side.len() <= 1 => {
+			args.allow(&[])?;
+			let dir = side
+				.first()
+				.map(|side| match *side {
+					"left" => Ok(Dir::Left),
+					"right" => Ok(Dir::Right),
+					"up" => Ok(Dir::Up),
+					"down" => Ok(Dir::Down),
+					_ => {
+						let why = format!("a block docks left, right, up or down, not {side}");
+						Err(Fail::Usage(why))
+					},
+				})
+				.transpose()?;
+			let mut script = Script::connect()?;
+			let pane = script.resolve(block)?;
+			script.dock(pane, dir)?;
+			done(json, "block", pane)
+		},
+		("rename", ["session", session, name]) => {
+			args.allow(&[])?;
+			let mut script = Script::connect()?;
+			let session = script.session(session)?;
+			script.rename_session(session, name)?;
+			done(json, "session", session)
+		},
+		("rename", ["tab", block, name]) => {
+			args.allow(&[])?;
+			let mut script = Script::connect()?;
+			let block = script.resolve(block)?;
+			script.rename_tab(block, Some(*name))?;
+			done(json, "block", block)
+		},
+		("rename", [target, name]) => {
+			args.allow(&[])?;
+			let mut script = Script::connect()?;
+			if let Ok(session) = script.session(target) {
+				script.rename_session(session, name)?;
+				return done(json, "session", session);
+			}
+			let block = script.resolve(target)?;
+			script.rename_tab(block, Some(*name))?;
+			done(json, "block", block)
+		},
+		("focus", [block]) => {
+			args.allow(&[])?;
+			let mut script = Script::connect()?;
+			let block = script.resolve(block)?;
+			script.focus(block)?;
+			done(json, "block", block)
+		},
+		("close", [block]) => {
+			args.allow(&[])?;
+			let mut script = Script::connect()?;
+			let block = script.resolve(block)?;
+			script.close(block)?;
+			done(json, "block", block)
+		},
+		("kill", ["session", session]) => {
+			args.allow(&[])?;
+			let mut script = Script::connect()?;
+			let session = script.session(session)?;
+			script.kill_session(session)?;
+			done(json, "session", session)
+		},
+		("wait", [block]) => {
+			args.allow(&["--until", "--timeout"])?;
+			let until = until(args.value("--until").unwrap_or("exit"))?;
+			let timeout = args.timeout()?;
+			let script = Script::connect()?;
+			let block = script.resolve(block)?;
+			let status = script.wait(block, until, timeout)?;
+			if json {
+				print_json(&serde_json::json!({ "block": block, "status": status }))?;
+			}
+			Ok(status.map_or(ExitCode::SUCCESS, |s| ExitCode::from(u8::try_from(s).unwrap_or(1))))
+		},
+		("browser", [op]) => {
+			args.allow(&["--timeout"])?;
+			let timeout = args.timeout()?;
+			let answer = Script::connect()?.browser(op, timeout)?;
+			out(&answer)?;
+			let ok = serde_json::from_str::<serde_json::Value>(&answer).is_ok_and(|a| a.get("ok").is_some());
+			Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+		},
+		("keep-open", [block, on]) => {
+			args.allow(&[])?;
+			let on = match *on {
+				"on" => true,
+				"off" => false,
+				_ => return Err(Fail::Usage(format!("keep-open is on or off, not {on}"))),
+			};
+			let script = Script::connect()?;
+			let block = script.resolve(block)?;
+			script.keep_open(block, on)?;
+			done(json, "block", block)
+		},
+		("send", [block, "keys", combos @ ..]) if !combos.is_empty() => {
+			args.allow(&[])?;
+			let script = Script::connect()?;
+			let block = script.resolve(block)?;
+			script.send_keys(block, combos)?;
+			done(json, "block", block)
+		},
+		("send", [block, how @ ("text" | "paste"), ..]) => {
+			args.allow(&[])?;
+			let text = args.text(2);
+			let script = Script::connect()?;
+			let block = script.resolve(block)?;
+			if *how == "text" {
+				script.type_text(block, &text)?;
+			} else {
+				script.paste(block, &text)?;
+			}
+			done(json, "block", block)
+		},
+		("send", [block, "mouse", action, col, row]) => {
+			args.allow(&["--button", "--mods"])?;
+			let (action, button, cell, mods) = mouse(args, action, (*col, *row))?;
+			let script = Script::connect()?;
+			let block = script.resolve(block)?;
+			script.mouse(block, action, button, cell, mods)?;
+			done(json, "block", block)
+		},
+		("open", _) => {
+			args.allow(&["--wait", "--split", "--tab", "--preview"])?;
+			let place = match (args.value("--split"), args.has("--tab"), args.has("--preview")) {
+				(None, false, false) => Place::Default,
+				(Some("right"), false, false) => Place::Right,
+				(Some("down"), false, false) => Place::Down,
+				(Some(dir), false, false) => {
+					return Err(Fail::Usage(format!("split goes right or down, not {dir}")));
+				},
+				(None, true, false) => Place::Tab,
+				(None, false, true) => Place::Preview,
+				_ => return Err(Fail::Usage(String::from("pick one of --split, --tab and --preview"))),
+			};
+			let cwd = std::env::current_dir()?;
+			let files: Vec<Target> = args
+				.words
+				.iter()
+				.chain(&args.command)
+				.map(|word| Target::parse(word, &cwd))
+				.collect();
+			if files.is_empty() {
+				return Err(Fail::Usage(String::from("open takes a file")));
+			}
+			let opened = open::open(&files, place, args.has("--wait"))?;
+			if json {
+				print_json(&opened)?;
+			}
+			Ok(if opened.discarded {
+				ExitCode::FAILURE
+			} else {
+				ExitCode::SUCCESS
+			})
+		},
+		("capture", [block]) => {
+			args.allow(&["--html", "--ansi", "--scrollback"])?;
+			let format = match (args.has("--html"), args.has("--ansi")) {
+				(true, true) => return Err(Fail::Usage(String::from("pick --html or --ansi"))),
+				(true, false) => CaptureFormat::Html,
+				(false, true) => CaptureFormat::Ansi,
+				(false, false) => CaptureFormat::Text,
+			};
+			let script = Script::connect()?;
+			let block = script.resolve(block)?;
+			let text = script.capture(block, format, args.has("--scrollback"))?;
+			if json {
+				print_json(&serde_json::json!({ "block": block, "text": text }))
+			} else {
+				out(&text)
+			}
+		},
+		("process", [block]) => {
+			args.allow(&[])?;
+			let script = Script::connect()?;
+			let block = script.resolve(block)?;
+			let process = script.process(block)?;
+			if json { print_json(&process) } else { out(&process_text(&process)) }
+		},
+		("events", []) => {
+			args.allow(&["--filter"])?;
+			let events = match args.value("--filter") {
+				Some(names) => names.split(',').try_fold(Events::NONE, |set, name| {
+					Events::named(name.trim())
+						.map(|kind| set.with(kind))
+						.ok_or_else(|| Fail::Usage(format!("no event is called {name}")))
+				})?,
+				None => Events::ALL,
+			};
+			let script = Script::connect()?;
+			let feed = script.events(events);
+			let mut stdout = io::stdout().lock();
+			while let Some(event) = feed.recv() {
+				let line = serde_json::to_string(&event).map_err(io::Error::other)?;
+				// Whoever reads stopped reading.
+				if writeln!(stdout, "{line}").and_then(|()| stdout.flush()).is_err() {
+					return Ok(ExitCode::SUCCESS);
+				}
+			}
+			Err(Fail::Io(io::Error::new(
+				io::ErrorKind::ConnectionAborted,
+				"the session daemon stopped",
+			)))
+		},
+		_ => Err(Fail::Usage(if handles(name) {
+			format!("{name} takes other arguments")
+		} else {
+			format!("no command {name}")
+		})),
+	}
+}
+
+/// What `--until` names: `exit`, `prompt` or `idle=MS`.
+fn until(word: &str) -> Result<Until, Fail> {
+	wire::until_named(word)
+		.ok_or_else(|| Fail::Usage(format!("--until is exit, prompt or idle=MS, not {word}")))
+}
+
+/// The pointer event `tern send BLOCK mouse ACTION COL ROW` describes: a
+/// press or release of `--button` (default left), or a move holding it
+/// (default none), with `--mods`.
+fn mouse(
+	args: &Args,
+	action: &str,
+	(col, row): (&str, &str),
+) -> Result<(MouseAction, Option<MouseButton>, (u16, u16), Mods), Fail> {
+	let action = wire::mouse_action_named(action).ok_or_else(|| {
+		Fail::Usage(format!("a mouse can press, release or move, not {action}"))
+	})?;
+	let button = match args.value("--button") {
+		None if action == MouseAction::Motion => None,
+		None => Some(MouseButton::Left),
+		Some(name) => Some(
+			wire::mouse_button_named(name)
+				.ok_or_else(|| Fail::Usage(format!("no mouse button {name}")))?,
+		),
+	};
+	let mods = args.value("--mods").unwrap_or_default();
+	let mods = wire::parse_mods(mods).ok_or_else(|| Fail::Usage(format!("no modifiers {mods}")))?;
+	let cell = |s: &str| s.parse::<u16>().map_err(|_| Fail::Usage(format!("no cell {s}")));
+	Ok((action, button, (cell(col)?, cell(row)?), mods))
+}
+
+/// Writes `text` to standard output (a reader that went away is fine).
+fn out(text: &str) -> Result<ExitCode, Fail> {
+	let mut stdout = io::stdout().lock();
+	let newline = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+	let _ = write!(stdout, "{text}{newline}").and_then(|()| stdout.flush());
+	Ok(ExitCode::SUCCESS)
+}
+
+/// Prints `value` as JSON.
+fn print_json(value: &impl Serialize) -> Result<ExitCode, Fail> {
+	out(&serde_json::to_string_pretty(value).map_err(io::Error::other)?)
+}
+
+/// What a new session, tab or split made: the new block's id, or all of
+/// it as JSON.
+fn print_created(created: Created, json: bool) -> Result<ExitCode, Fail> {
+	if json { print_json(&created) } else { out(&created.block.to_string()) }
+}
+
+/// A command that changed `what` (`block`, `session`) `id`: nothing to
+/// say, or which one as JSON.
+fn done(json: bool, what: &str, id: u64) -> Result<ExitCode, Fail> {
+	if json {
+		print_json(&serde_json::json!({ what: id }))
+	} else {
+		Ok(ExitCode::SUCCESS)
+	}
+}
+
+/// `path` with the home directory as `~`.
+fn tilde(path: &str) -> String {
+	let home = crate::session::home_dir();
+	let home = home.to_string_lossy();
+	match path.strip_prefix(&*home) {
+		Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
+			format!("~{rest}")
+		},
+		_ => path.to_owned(),
+	}
+}
+
+/// One block's line: id, label, directory, size, state; with `detail` its
+/// program too.
+fn block_line(block: &Block, detail: bool) -> String {
+	let mut line = format!("    {:>4}  {}  {}", block.id, block.label(), tilde(&block.cwd));
+	if detail && !block.program.is_empty() {
+		let mut argv = vec![block.program.clone()];
+		argv.extend(block.args.iter().cloned());
+		line.push_str("  $ ");
+		line.push_str(&command_line(&argv).unwrap_or_default());
+	}
+	if block.cols > 0 {
+		line.push_str(&format!("  {}×{}", block.cols, block.rows));
+	}
+	if let Some(pip) = &block.pip {
+		line.push_str(&format!("  pip {} over {}", pip.corner, pip.owner));
+		if let Some(side) = pip.stashed {
+			line.push_str(&format!("  stashed {side}"));
+		}
+	}
+	if block.focused {
+		line.push_str("  focused");
+	}
+	if let Some(status) = block.exited {
+		line.push_str(&format!("  exited {status}"));
+	}
+	if block.keep_open {
+		line.push_str("  keep-open");
+	}
+	if !block.live && block.browser.is_none() {
+		line.push_str("  gone");
+	}
+	line
+}
+
+/// The sessions, tabs and blocks, indented; `(shown)` marks the session and
+/// tab the last window to publish showed.
+fn tree_text(tree: &Tree, detail: bool) -> String {
+	let mut lines = Vec::new();
+	for session in &tree.sessions {
+		let shown = if session.shown { " (shown)" } else { "" };
+		lines.push(format!("{}{shown}", session.name));
+		for tab in &session.tabs {
+			let name = tab.name.as_ref().map(|n| format!(" \"{n}\"")).unwrap_or_default();
+			let shown = if tab.shown { " (shown)" } else { "" };
+			let zoomed = if tab.zoomed { " (zoomed)" } else { "" };
+			lines.push(format!("  tab {}{name}{shown}{zoomed}", tab.number));
+			lines.extend(tab.blocks.iter().map(|b| block_line(b, detail)));
+		}
+	}
+	if !tree.detached.is_empty() {
+		lines.push(String::from("in no tab"));
+		lines.extend(tree.detached.iter().map(|b| block_line(b, detail)));
+	}
+	if lines.is_empty() {
+		lines.push(String::from("no sessions"));
+	}
+	lines.join("\n")
+}
+
+/// The tree with every block's program, then every client.
+fn inspection_text(inspection: &Inspection) -> String {
+	let now = SystemTime::now()
+		.duration_since(SystemTime::UNIX_EPOCH)
+		.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+	let mut text = tree_text(&inspection.tree, true);
+	text.push_str("\nclients");
+	for client in &inspection.clients {
+		let kind = match client.kind {
+			ClientKind::Window => "window",
+			ClientKind::Cli => "script",
+			ClientKind::Remote => "remote",
+		};
+		let secs = now.saturating_sub(client.since) / 1000;
+		let age = match secs {
+			0..60 => format!("{secs}s"),
+			60..3600 => format!("{}m{}s", secs / 60, secs % 60),
+			_ => format!("{}h{}m", secs / 3600, secs / 60 % 60),
+		};
+		text.push_str(&format!("\n    {:>4}  {kind}  {}  for {age}", client.conn, client.identity));
+	}
+	text
+}
+
+/// A block's program and the job in front of it, a line each.
+fn process_text(process: &ProcessInfo) -> String {
+	let line = |label: &str, p: Option<&wire::Proc>| {
+		p.map_or_else(
+			|| format!("{label}  none"),
+			|p| {
+				let argv = if p.argv.is_empty() { p.name.clone() } else { p.argv.join(" ") };
+				let cwd = p.cwd.as_deref().map(|c| format!("  {}", tilde(c))).unwrap_or_default();
+				format!("{label}  {:>6}  {argv}{cwd}", p.pid)
+			},
+		)
+	};
+	format!(
+		"{}\n{}",
+		line("program", process.child.as_ref()),
+		line("front  ", process.foreground.as_ref())
+	)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// `words` as owned strings.
+	fn strings(words: &[&str]) -> Vec<String> {
+		words.iter().map(|w| (*w).to_owned()).collect()
+	}
+
+	#[test]
+	fn flags_values_and_the_command_after_the_separator_are_told_apart() {
+		let args = Args::parse(strings(&[
+			"shell", "right", "--cwd", "/tmp", "--keep-open", "--json", "--", "make", "--cwd", "it's",
+		]))
+		.expect("parses");
+		assert_eq!(args.words, ["shell", "right"]);
+		assert_eq!(args.value("--cwd"), Some("/tmp"));
+		assert!(args.has("--keep-open") && args.has("--json"));
+		let launch = args.launch(false);
+		assert_eq!(launch.command.as_deref(), Some(r"make --cwd 'it'\''s'"));
+		assert!(launch.keep_open);
+		assert!(Args::parse(strings(&["x", "--until"])).is_err(), "a valued flag needs its value");
+		assert!(args.allow(&["--cwd"]).is_err(), "--keep-open is not allowed there");
+	}
+
+	#[test]
+	fn a_single_command_word_runs_as_the_shell_line_it_is() {
+		assert_eq!(command_line(&strings(&["make -j8 | tee log"])).as_deref(), Some("make -j8 | tee log"));
+		assert_eq!(command_line(&strings(&["echo", "a b", ""])).as_deref(), Some("echo 'a b' ''"));
+	}
+}

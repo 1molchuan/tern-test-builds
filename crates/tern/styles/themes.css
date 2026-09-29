@@ -1,0 +1,63 @@
+/* Themes (src/themes.rs): the root element carries the applied variant's
+   tokens (kit colours outright, the grid's --tv and --ansi colours, and
+   the --tn channels) and html.tn-themed turns the channels into glass-aware kit
+   surfaces and lines. The wash behind the terminal, the retint cross-fade
+   and the theme picker live here too. */
+
+/* ---------- tokens from the channels */
+html.tn-themed{
+  --page:rgba(var(--tn-page-rgb),1);--panel:rgba(var(--tn-panel-rgb),1);
+  --l1:rgba(var(--tn-ink-rgb),.06);--l2:rgba(var(--tn-ink-rgb),.09);--l3:rgba(var(--tn-ink-rgb),.14);--l4:rgba(var(--tn-ink-rgb),.22);
+  --ink2:rgba(var(--tn-ink-rgb),.66);--ink3:rgba(var(--tn-ink-rgb),.44);--ink4:rgba(var(--tn-ink-rgb),.14);
+  --chip-bg:rgba(var(--tn-ink-rgb),.055);--well-line:rgba(var(--tn-ink-rgb),.065);
+  --pop-bg:rgba(var(--tn-pop-rgb),.84);--topbar-bg:rgba(var(--tn-page-rgb),.72);
+  --tv-sel:rgba(var(--tn-sel-rgb),.22);
+  --tv-m2:rgba(var(--accent-rgb),.26)
+}
+html.tn-themed[data-theme=dark]{--topbar-bg:rgba(var(--tn-page-rgb),.56);--tv-sel:rgba(var(--tn-sel-rgb),.34);--tv-m2:rgba(var(--accent-rgb),.34)}
+/* glass windows: the page and the panel let the blurred desktop through,
+   as much as the opacity setting says (view/picker.rs sets the alphas for
+   the appearance) */
+html.tn-themed.glass{--page:rgba(var(--tn-page-rgb),var(--tn-page-a));--topbar-bg:transparent;--panel:rgba(var(--tn-panel-rgb),var(--tn-panel-a))}
+html.tn-themed .tn-cmdk{background:rgba(var(--tn-pop-rgb),.9)}
+
+/* ---------- the wash: two soft glows of the theme behind the terminal */
+html.tn-themed #panel::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:radial-gradient(900px 620px at 0% 0%,rgba(var(--tn-wash-a-rgb),.11),rgba(var(--tn-wash-a-rgb),0) 68%),
+    radial-gradient(1100px 760px at 100% 100%,rgba(var(--tn-wash-b-rgb),.09),rgba(var(--tn-wash-b-rgb),0) 64%)}
+html.tn-themed[data-theme=dark] #panel::before{
+  background:radial-gradient(900px 620px at 0% 0%,rgba(var(--tn-wash-a-rgb),.08),rgba(var(--tn-wash-a-rgb),0) 68%),
+    radial-gradient(1100px 760px at 100% 100%,rgba(var(--tn-wash-b-rgb),.07),rgba(var(--tn-wash-b-rgb),0) 64%)}
+html.lay-tiles.tn-themed #panel::before{border-radius:0}
+
+/* ---------- retint: a short cross-fade of the chrome when the theme or
+   appearance changes (the class is only set when motion is allowed) */
+html.tn-retint body,html.tn-retint #panel,html.tn-retint #sidebar,html.tn-retint #topbar,html.tn-retint #tabbar,
+html.tn-retint #statusline,html.tn-retint .tt,html.tn-retint .nav-row,html.tn-retint .tn-head,html.tn-retint .tn-body,
+html.tn-retint .cmdk{transition:background-color .4s var(--ease),color .4s var(--ease),box-shadow .4s var(--ease)}
+
+/* ---------- the picker: the palette's glass without the dimmed backdrop,
+   so the preview is seen across the whole window */
+#thm{position:fixed;inset:0;z-index:92}
+#thm[hidden]{display:none}
+.tn-thm{top:10vh;width:min(440px,calc(100vw - 48px))}
+.tn-thm .ck-top{height:50px;gap:10px}
+.tn-thm .ck-top>.ico{width:16px;height:16px}
+.tn-thm .ck-top input{font-size:14.5px}
+.tn-thm-mode{flex:none;height:20px;padding:0 7px;border-radius:999px;display:inline-flex;align-items:center;font:500 11px/1 var(--mono);
+  color:var(--t3);background:var(--l1)}
+.tn-thm-list{max-height:min(430px,56vh);padding:6px 6px 8px}
+.tn-thm-row{height:36px;gap:10px;padding:0 10px 0 6px;font-size:13.5px}
+/* fuzzy hits change colour only, never weight, so the name keeps its width */
+.tn-thm-row .ck-label mark{font-weight:inherit;color:var(--accent-ink)}
+/* a theme made for the other appearance: listed after, dimmed, still pickable */
+.tn-thm-row.other .tn-sw,.tn-thm-row.other .ck-label{opacity:.5}
+.tn-thm-row.other[aria-selected=true] .tn-sw,.tn-thm-row.other[aria-selected=true] .ck-label{opacity:.8}
+.tn-thm-cur{flex:none;display:grid;place-items:center;width:18px;height:18px;color:var(--accent-ink)}
+.tn-thm-cur .ico{width:13px;height:13px}
+/* the swatch: the variant's background with a sample of its text and hues */
+.tn-sw{flex:none;display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 7px 0 6px;border-radius:6px;
+  box-shadow:inset 0 0 0 1px var(--l2)}
+.tn-sw-fg{font:600 10.5px/1 var(--mono);margin-right:3px}
+.tn-sw-dot{width:7px;height:7px;border-radius:50%}
+.tn-thm-row[aria-selected=true] .tn-sw{box-shadow:inset 0 0 0 1px var(--l3),0 0 0 2px rgba(var(--accent-rgb),.22)}

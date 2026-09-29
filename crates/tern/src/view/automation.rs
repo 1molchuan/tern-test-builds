@@ -1,0 +1,894 @@
+//! Browser automation: the window's side of the daemon's browser relay.
+//!
+//! Scripts (omp in a pane, `tern browser`; [`crate::daemon`], "Browser
+//! automation") open browser pictures in picture over a block and drive
+//! their pages; each op arrives as a [`BrowserCall`] from this machine's
+//! daemon (another host's answers `unsupported`) and is answered with
+//! `{"ok": …}` or [`browser_error`].
+//!
+//! Tern-level ops work on the session and the view: `open` floats a browser
+//! block over `owner` (a PiP's owner when `owner` floats) without taking
+//! focus, in its own website data store (`profile`, default `agent`) at a
+//! page layout size of its own, and answers once the page takes calls;
+//! `close`, `blocks`, `state`, `goto`, `nav`, `viewport`, `dialogs` (the
+//! policy this window applies to dialogs as they open), `dialog`, `files`
+//! (answers a held chooser, else presets the next; `null` then drops the
+//! preset), `events` and
+//! `clipboard`. Any other op with a `block` is a runtime call
+//! ([`stencil_window::webcall`]'s table) handed to the block's page through
+//! the document's [`WebCalls`].
+//!
+//! A block is driven from its first op on: its page reports what it does
+//! ([`WebReport::Page`]) and its web view's own reports (address, title,
+//! progress, failures, history, new windows) into an event ring the
+//! `events` op reads by sequence number; a driven page asking for a new
+//! window is only reported. Whenever a driven block's native view opens
+//! (first made, or made again) the executor turns dialog reports on and
+//! replays the settings ops scripts sent (`scripts`, `agent`,
+//! `appearance`, `media`, `downloads`, `allow`, `credentials`,
+//! `insecure`), in order, the last of each kind.
+//!
+//! Only macOS drives pages: elsewhere every op answers `unsupported`. A
+//! headless session shows no pages: `open` answers as soon as the page
+//! refused its first call, and runtime ops fail with the headless error.
+
+use std::collections::{HashMap, VecDeque};
+
+use serde_json::{Value as Json, json};
+use stencil_kit::browser::{BrowserView, Page};
+use stencil_platform::Host;
+use stencil_ui::{NodeId, WebEvent, WebNav};
+use stencil_window::{
+	WebCalls, WebReport,
+	webcall::{self, DialogKind, WebCall, WebPageEvent},
+};
+
+use super::Tern;
+use crate::{
+	daemon::browser_error,
+	layout::Corner,
+	session::{
+		BrowserCall, Caller, DRIVES_PAGES, Pane,
+		hosts::{self, LOCAL},
+	},
+};
+
+/// How long an `open` waits for its page to take calls (ms).
+const OPEN_MS: f64 = 10_000.0;
+/// Events each driven block keeps.
+const RING: usize = 4096;
+/// The page layout size an `open` gives by default (CSS px).
+const DEFAULT_SIZE: (f64, f64) = (1280.0, 800.0);
+/// The largest page layout size scripts may ask for (CSS px, each side).
+const MAX_SIZE: f64 = 16_384.0;
+/// The website data store an `open` uses by default.
+const PROFILE: &str = "agent";
+/// The runtime ops that change a page's settings: remembered per block and
+/// replayed on a new native view.
+const SETTINGS: [&str; 8] =
+	["scripts", "agent", "appearance", "media", "downloads", "allow", "credentials", "insecure"];
+
+/// Why an op failed: its error kind and message.
+#[derive(Debug)]
+struct Fail {
+	/// `invalid`, `not_found`, `unsupported`, `js` or `failed`.
+	kind:    &'static str,
+	/// What went wrong.
+	message: String,
+}
+
+impl Fail {
+	/// A failure of `kind`.
+	fn new(kind: &'static str, message: impl Into<String>) -> Self {
+		Self { kind, message: message.into() }
+	}
+
+	/// A request that does not read.
+	fn invalid(message: impl Into<String>) -> Self {
+		Self::new("invalid", message)
+	}
+}
+
+/// An op's result, or why it failed.
+type Answer = Result<Json, Fail>;
+
+/// How the window answers a driven page's dialogs as they open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Policy {
+	/// Alerts and leave-page questions accepted at once, confirms and
+	/// prompts held for `dialog`.
+	Default,
+	/// Every dialog accepted (a prompt with its default answer).
+	Accept,
+	/// Every dialog dismissed.
+	Dismiss,
+}
+
+/// A driven block's events, oldest first, numbered from 1.
+#[derive(Debug)]
+struct Ring {
+	/// At most [`RING`] events with their numbers.
+	events: VecDeque<(u64, Json)>,
+	/// The next event's number.
+	next:   u64,
+}
+
+impl Ring {
+	/// An empty ring.
+	const fn new() -> Self {
+		Self { events: VecDeque::new(), next: 1 }
+	}
+
+	/// Adds `event` (a JSON object) under the next number, dropping the
+	/// oldest past [`RING`].
+	fn push(&mut self, mut event: Json) {
+		if let Json::Object(fields) = &mut event {
+			fields.insert(String::from("seq"), json!(self.next));
+		}
+		self.events.push_back((self.next, event));
+		self.next += 1;
+		if self.events.len() > RING {
+			self.events.pop_front();
+		}
+	}
+
+	/// The events numbered after `after`, the number to ask after next time
+	/// and how many of the ones asked for the ring dropped already.
+	fn since(&self, after: u64) -> Json {
+		let events: Vec<&Json> = self
+			.events
+			.iter()
+			.filter(|(seq, _)| *seq > after)
+			.map(|(_, event)| event)
+			.collect();
+		let oldest = self.events.front().map_or(self.next, |(seq, _)| *seq);
+		json!({
+			"events": events,
+			"next": self.next - 1,
+			"dropped": oldest.saturating_sub(after.saturating_add(1)),
+		})
+	}
+}
+
+/// A browser block scripts drive.
+#[derive(Debug)]
+struct Driven {
+	/// The block.
+	block:    u64,
+	/// The settings ops sent (op name, the op), the last of each kind, in
+	/// the order sent.
+	settings: Vec<(String, Json)>,
+	/// How dialogs are answered.
+	policy:   Policy,
+	/// A dialog waits for `dialog`.
+	dialog:   bool,
+	/// A file chooser waits for `files`.
+	chooser:  bool,
+	/// The files call the next file chooser gets ([`WebCall::Files`]).
+	preset:   Option<WebCall>,
+	/// What happened.
+	ring:     Ring,
+	/// A native view shows the page (it reported [`WebReport::Opened`]).
+	opened:   bool,
+}
+
+/// What a script's answer to a held dialog or file chooser consumed: held
+/// again when the page refuses it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+	/// A dialog ([`Driven::dialog`]).
+	Dialog,
+	/// A file chooser ([`Driven::chooser`]).
+	Chooser,
+}
+
+/// What a runtime call's answer is for.
+#[derive(Clone, Debug)]
+enum Waiting {
+	/// A script's op on `block` (`eval`: a failure is the script's throw
+	/// once a page shows).
+	Relay {
+		/// Where its answer goes.
+		to:    Caller,
+		/// The block.
+		block: u64,
+		/// It is an `eval`.
+		eval:  bool,
+		/// It answers a held dialog or chooser.
+		held:  Option<Held>,
+	},
+	/// The first call on an `open`ed block's page: its answer means the
+	/// page takes calls.
+	Arm {
+		/// The block.
+		block: u64,
+	},
+	/// The window's own on `block`'s page (dialog reports, replays, policy
+	/// answers).
+	Own {
+		/// The block.
+		block: u64,
+	},
+}
+
+impl Waiting {
+	/// The block whose page the call went to.
+	const fn block(&self) -> u64 {
+		match self {
+			Self::Relay { block, .. } | Self::Arm { block } | Self::Own { block } => *block,
+		}
+	}
+}
+
+/// An `open` waiting for its page.
+#[derive(Debug)]
+struct Opening {
+	/// The block it made.
+	block: u64,
+	/// Where its answer goes.
+	to:    Caller,
+	/// The address it opened.
+	url:   String,
+}
+
+/// The executor's state: the document's web calls and what they are for,
+/// the driven blocks, pending opens and clipboard reads.
+#[derive(Debug, Default)]
+pub struct Automation {
+	/// Calls on the pages, for the window to hand over.
+	web:     WebCalls,
+	/// Blocks scripts drive.
+	blocks:  Vec<Driven>,
+	/// What each call in flight is for.
+	waiting: HashMap<u64, Waiting>,
+	/// `open`s waiting for their page.
+	opening: Vec<Opening>,
+	/// Clipboard ops waiting for the host, in the order they came: the
+	/// text to write, or `None` to read.
+	clips:   Vec<(Caller, Option<String>)>,
+}
+
+impl Automation {
+	/// The calls queued on the pages ([`stencil_window::Doc::web_calls`]).
+	pub const fn web_calls(&mut self) -> &mut WebCalls {
+		&mut self.web
+	}
+
+	/// Whether scripts drive browser block `block`.
+	pub fn drives(&self, block: u64) -> bool {
+		self.blocks.iter().any(|d| d.block == block)
+	}
+}
+
+/// Runs the ops the daemons relayed since the last poll ([`Tern::poll`]).
+pub fn run(app: &mut Tern) {
+	forget_gone(app);
+	for BrowserCall { caller, json } in app.session.take_browser_calls() {
+		if let Some(answer) = execute(app, &caller, &json) {
+			reply(app, &caller, answer);
+		}
+	}
+}
+
+/// Runs the clipboard ops waiting for the host, in the order they came
+/// ([`stencil_window::Doc::sync`]).
+pub fn sync(app: &mut Tern, host: &mut Host) {
+	for (to, write) in std::mem::take(&mut app.automation.clips) {
+		let answer = match write {
+			Some(text) => {
+				host.set_clipboard_text(&text);
+				json!({})
+			},
+			None => json!({ "text": host.clipboard_text() }),
+		};
+		reply(app, &to, Ok(answer));
+	}
+}
+
+/// What element `node`'s web view reported
+/// ([`stencil_window::Doc::web_report`]).
+pub fn report(app: &mut Tern, node: NodeId, report: WebReport) {
+	match report {
+		WebReport::Answer { call, result } => answered(app, call, result),
+		WebReport::Opened => {
+			let Some(block) = block_of_node(app, node) else {
+				return;
+			};
+			let Some(driven) = app.automation.blocks.iter_mut().find(|d| d.block == block) else {
+				return;
+			};
+			driven.opened = true;
+			let settings: Vec<Json> = driven.settings.iter().map(|(_, op)| op.clone()).collect();
+			let web = &mut app.automation.web;
+			let mut own = vec![web.call(node, WebCall::Dialogs(true))];
+			own.extend(
+				settings
+					.iter()
+					.filter_map(|op| webcall::parse_call(op).ok())
+					.map(|op| web.call(node, op)),
+			);
+			app.automation
+				.waiting
+				.extend(own.into_iter().map(|id| (id, Waiting::Own { block })));
+			finish_open(app, block);
+		},
+		WebReport::Page(event) => {
+			if let Some(block) = block_of_node(app, node) {
+				page_report(app, block, node, &event);
+			}
+		},
+	}
+}
+
+/// Records what driven block `block`'s web view reported of its page
+/// (address, title, progress, a failure, history); nothing for other
+/// blocks.
+pub fn page_event(app: &mut Tern, block: u64, event: &WebEvent) {
+	let event = match event {
+		WebEvent::Url(url) => json!({ "type": "url", "url": url }),
+		WebEvent::Title(title) => json!({ "type": "title", "title": title }),
+		WebEvent::Progress(value) => json!({ "type": "progress", "value": value }),
+		WebEvent::Failed(message) => json!({ "type": "failed", "message": message }),
+		WebEvent::History { back, forward } => {
+			json!({ "type": "history", "back": back, "forward": forward })
+		},
+		_ => return,
+	};
+	if let Some(driven) = app.automation.blocks.iter_mut().find(|d| d.block == block) {
+		driven.ring.push(event);
+	}
+}
+
+/// Block `block`'s page asked for a new window at `url`: recorded, and
+/// `true` (nothing opens), when scripts drive it.
+pub fn new_window(app: &mut Tern, block: u64, url: &str) -> bool {
+	let Some(driven) = app.automation.blocks.iter_mut().find(|d| d.block == block) else {
+		return false;
+	};
+	driven.ring.push(json!({ "type": "newWindow", "url": url }));
+	true
+}
+
+/// Sends `answer` where `to` says.
+fn reply(app: &Tern, to: &Caller, answer: Answer) {
+	let json = match answer {
+		Ok(value) => json!({ "ok": value }).to_string(),
+		Err(fail) => browser_error(fail.kind, &fail.message),
+	};
+	app.session.answer_browser(to, json);
+}
+
+/// Runs op `json` from `to`: its answer, or `None` when it comes later.
+fn execute(app: &mut Tern, to: &Caller, json: &str) -> Option<Answer> {
+	if to.host() != LOCAL {
+		return Some(Err(Fail::new("unsupported", "browser automation from remote hosts is off")));
+	}
+	if !DRIVES_PAGES {
+		return Some(Err(Fail::new("unsupported", "browser automation needs Tern on macOS")));
+	}
+	let Ok(op @ Json::Object(_)) = serde_json::from_str::<Json>(json) else {
+		return Some(Err(Fail::invalid("a browser op is a JSON object")));
+	};
+	let Some(name) = op.get("op").and_then(Json::as_str) else {
+		return Some(Err(Fail::invalid("`op` names the operation")));
+	};
+	match name {
+		"open" => open(app, to, &op).err().map(Err),
+		"blocks" => Some(Ok(blocks(app))),
+		"clipboard" => clipboard(app, to, &op),
+		_ => match block_of(app, &op) {
+			Err(fail) => Some(Err(fail)),
+			Ok(block) => on_block(app, to, block, name, &op),
+		},
+	}
+}
+
+/// Runs op `name` (`op`) from `to` on browser block `block`: its answer, or
+/// `None` when it comes later.
+fn on_block(app: &mut Tern, to: &Caller, block: u64, name: &str, op: &Json) -> Option<Answer> {
+	let Some(node) = app.stage.web(block).map(BrowserView::page) else {
+		return Some(Err(no_block(block)));
+	};
+	let target = Target { to, block, node };
+	match name {
+		"close" => Some(Ok(close(app, block))),
+		"state" => Some(Ok(state(app, block, node))),
+		"goto" => Some(goto(app, block, op)),
+		"nav" => Some(nav(app, node, op)),
+		"viewport" => Some(viewport(app, block, op)),
+		"dialogs" => Some(dialogs(app, block, node, op)),
+		"events" => {
+			let after = op.get("after").and_then(Json::as_u64).unwrap_or(0);
+			Some(Ok(driven(app, block, node).ring.since(after)))
+		},
+		"dialog" | "files" => {
+			let answer = match webcall::parse_call(op) {
+				Ok(answer) => answer,
+				Err(message) => return Some(Err(Fail::invalid(message))),
+			};
+			let driven = driven(app, block, node);
+			let (held, flag) = if name == "dialog" {
+				(Held::Dialog, &mut driven.dialog)
+			} else {
+				(Held::Chooser, &mut driven.chooser)
+			};
+			if std::mem::take(flag) {
+				send(app, &target, name, answer, Some(held));
+				return None;
+			}
+			match answer {
+				_ if held == Held::Dialog => Some(Err(Fail::new("failed", "no dialog is open"))),
+				// No chooser is open: files arm the next one, `null` disarms.
+				WebCall::Files(None) => {
+					driven.preset = None;
+					Some(Ok(json!({})))
+				},
+				files => {
+					driven.preset = Some(files);
+					Some(Ok(json!({})))
+				},
+			}
+		},
+		_ => match webcall::parse_call(op) {
+			Ok(web) => {
+				remember(driven(app, block, node), name, op);
+				send(app, &target, name, web, None);
+				None
+			},
+			Err(message) => Some(Err(Fail::invalid(message))),
+		},
+	}
+}
+
+/// Where a script's runtime call goes: its caller, the block and the
+/// block's page element.
+struct Target<'a> {
+	/// Where the answer goes.
+	to:    &'a Caller,
+	/// The block.
+	block: u64,
+	/// Its page element.
+	node:  NodeId,
+}
+
+/// `open`: a browser block floating over `owner`, answered once its page
+/// takes calls (or after [`OPEN_MS`] without, closed again, as `failed`).
+///
+/// # Errors
+/// A request that does not read, or an owner in no tab of this window.
+fn open(app: &mut Tern, to: &Caller, op: &Json) -> Result<(), Fail> {
+	let owner = op
+		.get("owner")
+		.and_then(Json::as_u64)
+		.ok_or_else(|| Fail::invalid("open: `owner` names the block to float over"))?;
+	let url = match op.get("url") {
+		None | Some(Json::Null) => "about:blank",
+		Some(Json::String(url)) if url.is_empty() => "about:blank",
+		Some(Json::String(url)) => url,
+		Some(_) => return Err(Fail::invalid("open: `url` must be a string")),
+	}
+	.to_owned();
+	let corner = match op.get("corner") {
+		None | Some(Json::Null) => Corner::BottomRight,
+		Some(corner) => corner
+			.as_str()
+			.and_then(Corner::parse)
+			.ok_or_else(|| Fail::invalid("open: `corner` is tl, tr, bl or br"))?,
+	};
+	let width = size_field(op, "width")?.unwrap_or(DEFAULT_SIZE.0);
+	let height = size_field(op, "height")?.unwrap_or(DEFAULT_SIZE.1);
+	let profile = match op.get("profile") {
+		None => Some(String::from(PROFILE)),
+		Some(Json::Null) => None,
+		Some(Json::String(name)) if !name.is_empty() => Some(name.clone()),
+		Some(_) => return Err(Fail::invalid("open: `profile` must be a name or null")),
+	};
+	let missing = || Fail::new("not_found", format!("no block {owner} in this window's tabs"));
+	if hosts::host_of(owner) != LOCAL {
+		return Err(missing());
+	}
+	let page = Page { profile, ..Page::new(url.clone()) };
+	#[expect(clippy::cast_possible_truncation, reason = "page sizes are small")]
+	let natural = (width as f32, height as f32);
+	let block = app
+		.session
+		.open_browser_pip(owner, page, corner, natural)
+		.ok_or_else(missing)?;
+	app.render();
+	let Some(node) = app.stage.web(block).map(BrowserView::page) else {
+		app.session.close_pane(block);
+		app.render();
+		return Err(Fail::new("failed", "the browser block did not mount"));
+	};
+	app.automation.blocks.push(Driven::new(block, false));
+	let arm = app.automation.web.call(node, WebCall::Dialogs(true));
+	app.automation.waiting.insert(arm, Waiting::Arm { block });
+	app.automation
+		.opening
+		.push(Opening { block, to: to.clone(), url });
+	app.ui
+		.after(OPEN_MS, move |app: &mut Tern| open_timed_out(app, block));
+	Ok(())
+}
+
+/// Page size field `name` of `op`, if given: CSS px from 1 to
+/// [`MAX_SIZE`].
+fn size_field(op: &Json, name: &str) -> Result<Option<f64>, Fail> {
+	match op.get(name) {
+		None | Some(Json::Null) => Ok(None),
+		Some(value) => value
+			.as_f64()
+			.filter(|v| (1.0..=MAX_SIZE).contains(v))
+			.map(Some)
+			.ok_or_else(|| Fail::invalid(format!("`{name}` must be 1 to {MAX_SIZE} CSS px"))),
+	}
+}
+
+/// Answers the `open` that made block `block` with `answer` (the block and
+/// its address when `None`), if it still waits.
+fn finish_open_with(app: &mut Tern, block: u64, answer: Option<Fail>) {
+	let Some(at) = app.automation.opening.iter().position(|o| o.block == block) else {
+		return;
+	};
+	let Opening { to, url, .. } = app.automation.opening.swap_remove(at);
+	let answer = answer.map_or_else(|| Ok(json!({ "block": block, "url": url })), Err);
+	reply(app, &to, answer);
+}
+
+/// Answers the `open` that made block `block`: its page takes calls.
+fn finish_open(app: &mut Tern, block: u64) {
+	finish_open_with(app, block, None);
+}
+
+/// Block `block`'s page never took a call: its `open` fails and the block
+/// goes.
+fn open_timed_out(app: &mut Tern, block: u64) {
+	if !app.automation.opening.iter().any(|o| o.block == block) {
+		return;
+	}
+	let message = format!("the page did not open within {} s", OPEN_MS / 1000.0);
+	finish_open_with(app, block, Some(Fail::new("failed", message)));
+	app.session.close_pane(block);
+	app.render();
+}
+
+/// The browser block `op`'s `block` names in this window.
+fn block_of(app: &Tern, op: &Json) -> Result<u64, Fail> {
+	let block = op
+		.get("block")
+		.and_then(Json::as_u64)
+		.ok_or_else(|| Fail::invalid("`block` names the browser block"))?;
+	let browser = hosts::host_of(block) == LOCAL
+		&& app.session.pane(block).and_then(Pane::page).is_some()
+		&& app.stage.web(block).is_some();
+	if browser {
+		Ok(block)
+	} else {
+		Err(no_block(block))
+	}
+}
+
+/// Block `block` is no browser block of this window.
+fn no_block(block: u64) -> Fail {
+	Fail::new("not_found", format!("no browser block {block} in this window"))
+}
+
+/// The browser block whose page element is `node`.
+fn block_of_node(app: &Tern, node: NodeId) -> Option<u64> {
+	app.stage
+		.webs()
+		.find(|(_, view)| view.page() == node)
+		.map(|(block, _)| block)
+}
+
+/// Block `block` (page element `node`) as driven: made driven on its first
+/// op (its page reports dialogs from then on).
+fn driven(app: &mut Tern, block: u64, node: NodeId) -> &mut Driven {
+	if let Some(at) = app.automation.blocks.iter().position(|d| d.block == block) {
+		return &mut app.automation.blocks[at];
+	}
+	// A block the user opened: its page is most likely showing.
+	let opened = app.ui.web_slot(node).is_some_and(|s| !s.url.is_empty());
+	let own = app.automation.web.call(node, WebCall::Dialogs(true));
+	app.automation.waiting.insert(own, Waiting::Own { block });
+	app.automation.blocks.push(Driven::new(block, opened));
+	let at = app.automation.blocks.len() - 1;
+	&mut app.automation.blocks[at]
+}
+
+impl Driven {
+	/// Block `block`, driven from now on (`opened`: a native view shows it).
+	const fn new(block: u64, opened: bool) -> Self {
+		Self {
+			block,
+			settings: Vec::new(),
+			policy: Policy::Default,
+			dialog: false,
+			chooser: false,
+			preset: None,
+			ring: Ring::new(),
+			opened,
+		}
+	}
+}
+
+/// Forgets what scripts did with browser blocks that are gone.
+///
+/// A block closed by a script, the user or another window (checked on
+/// every poll and render): an `open` still waiting for it fails, its calls
+/// in flight answer `not_found` now (the page's late answers are dropped),
+/// and its events, settings and presets go.
+pub fn forget_gone(app: &mut Tern) {
+	let Tern { automation, session, .. } = app;
+	let gone = |block: u64| session.pane(block).and_then(Pane::page).is_none();
+	let any_gone = automation.blocks.iter().any(|d| gone(d.block))
+		|| automation.opening.iter().any(|o| gone(o.block))
+		|| automation.waiting.values().any(|w| gone(w.block()));
+	if !any_gone {
+		return;
+	}
+	automation.blocks.retain(|d| !gone(d.block));
+	let (closed, opening): (Vec<Opening>, Vec<Opening>) = std::mem::take(&mut automation.opening)
+		.into_iter()
+		.partition(|o| gone(o.block));
+	automation.opening = opening;
+	let mut lost = Vec::new();
+	automation.waiting.retain(|_, waiting| {
+		let kept = !gone(waiting.block());
+		if let (false, Waiting::Relay { to, block, .. }) = (kept, &*waiting) {
+			lost.push((to.clone(), *block));
+		}
+		kept
+	});
+	for Opening { to, .. } in closed {
+		reply(app, &to, Err(Fail::new("failed", "the browser block closed before its page opened")));
+	}
+	for (to, block) in lost {
+		reply(app, &to, Err(no_block(block)));
+	}
+}
+
+/// `blocks`: the browser blocks this window drives.
+fn blocks(app: &Tern) -> Json {
+	let blocks: Vec<Json> = app
+		.automation
+		.blocks
+		.iter()
+		.filter_map(|d| {
+			let page = app.session.pane(d.block)?.page()?;
+			Some(json!({
+				"block": d.block,
+				"url": shown_url(page),
+				"title": page.title,
+				"owner": app.session.pip(d.block).map(|p| p.owner),
+			}))
+		})
+		.collect();
+	json!({ "blocks": blocks })
+}
+
+/// The address `page` shows (`about:blank` while blank).
+fn shown_url(page: &Page) -> &str {
+	if page.url.is_empty() {
+		"about:blank"
+	} else {
+		&page.url
+	}
+}
+
+/// `close`: the block goes, its page with it (what scripts did with it
+/// goes as the render forgets it, [`forget_gone`]).
+fn close(app: &mut Tern, block: u64) -> Json {
+	app.session.close_pane(block);
+	app.render();
+	json!({})
+}
+
+/// `state`: what block `block`'s page (element `node`) shows.
+fn state(app: &mut Tern, block: u64, node: NodeId) -> Json {
+	let (w, h) = app
+		.session
+		.pip(block)
+		.and_then(|p| p.natural)
+		.unwrap_or_else(|| {
+			let rect = app.ui.rect(node);
+			(rect.w, rect.h)
+		});
+	let (width, height) = (f64::from(w), f64::from(h));
+	let slot = app.ui.web_slot(node);
+	let shown = app
+		.session
+		.tab()
+		.is_some_and(|t| t.visible().contains(&block))
+		&& slot.is_some_and(|s| !s.hidden);
+	let focused = slot.is_some_and(|s| s.focused);
+	let Some(page) = app.session.pane(block).and_then(Pane::page) else {
+		return json!({});
+	};
+	json!({
+		"url": shown_url(page),
+		"title": page.title,
+		"loading": page.loading.is_some(),
+		"progress": page.loading.map_or(1.0, f64::from),
+		"back": page.back,
+		"forward": page.forward,
+		"width": width,
+		"height": height,
+		"shown": shown,
+		"focused": focused,
+		"error": page.error,
+	})
+}
+
+/// `goto`: block `block`'s page loads `url`.
+fn goto(app: &mut Tern, block: u64, op: &Json) -> Answer {
+	let url = op
+		.get("url")
+		.and_then(Json::as_str)
+		.filter(|u| !u.is_empty())
+		.ok_or_else(|| Fail::invalid("goto: `url` is the address to load"))?;
+	app.session.navigate(block, url);
+	app.render();
+	Ok(json!({}))
+}
+
+/// `nav`: back, forward, reload or stop on page element `node`.
+fn nav(app: &mut Tern, node: NodeId, op: &Json) -> Answer {
+	let nav = match op.get("go").and_then(Json::as_str) {
+		Some("back") => WebNav::Back,
+		Some("forward") => WebNav::Forward,
+		Some("reload") => WebNav::Reload,
+		Some("stop") => WebNav::Stop,
+		_ => return Err(Fail::invalid("nav: `go` is back, forward, reload or stop")),
+	};
+	app.ui.web_nav(node, nav);
+	Ok(json!({}))
+}
+
+/// `viewport`: floating block `block`'s page layout size.
+fn viewport(app: &mut Tern, block: u64, op: &Json) -> Answer {
+	let (Some(width), Some(height)) = (size_field(op, "width")?, size_field(op, "height")?) else {
+		return Err(Fail::invalid("viewport: `width` and `height` are the page's CSS px"));
+	};
+	if !app.session.is_pip(block) {
+		return Err(Fail::new("failed", "the block is docked: its page takes the block's size"));
+	}
+	#[expect(clippy::cast_possible_truncation, reason = "page sizes are small")]
+	let natural = (width as f32, height as f32);
+	app.session.set_pip_natural(block, natural);
+	app.render();
+	Ok(json!({}))
+}
+
+/// `dialogs`: how block `block`'s dialogs are answered as they open.
+fn dialogs(app: &mut Tern, block: u64, node: NodeId, op: &Json) -> Answer {
+	let policy = match op.get("policy").and_then(Json::as_str) {
+		Some("default") => Policy::Default,
+		Some("accept") => Policy::Accept,
+		Some("dismiss") => Policy::Dismiss,
+		_ => return Err(Fail::invalid("dialogs: `policy` is accept, dismiss or default")),
+	};
+	driven(app, block, node).policy = policy;
+	Ok(json!({}))
+}
+
+/// `clipboard`: writes `text` to the system clipboard, or reads it; both
+/// run in [`sync`] in the order they came.
+fn clipboard(app: &mut Tern, to: &Caller, op: &Json) -> Option<Answer> {
+	let write = match op.get("text") {
+		None | Some(Json::Null) => None,
+		Some(Json::String(text)) => Some(text.clone()),
+		Some(_) => return Some(Err(Fail::invalid("clipboard: `text` must be a string"))),
+	};
+	app.automation.clips.push((to.clone(), write));
+	None
+}
+
+/// Remembers runtime op `name` (`op`) on `driven` when it is a setting, to
+/// replay on new native views.
+fn remember(driven: &mut Driven, name: &str, op: &Json) {
+	if SETTINGS.contains(&name) {
+		driven.settings.retain(|(kind, _)| kind != name);
+		driven.settings.push((name.to_owned(), op.clone()));
+	}
+}
+
+/// Hands runtime call `web` (op `name`) to `target`'s page, answered when
+/// the page answers; `held`: it answers a held dialog or chooser, held
+/// again if the page refuses it.
+fn send(app: &mut Tern, target: &Target<'_>, name: &str, web: WebCall, held: Option<Held>) {
+	let id = app.automation.web.call(target.node, web);
+	let waiting =
+		Waiting::Relay { to: target.to.clone(), block: target.block, eval: name == "eval", held };
+	app.automation.waiting.insert(id, waiting);
+}
+
+/// The page answered call `id`.
+fn answered(app: &mut Tern, id: u64, result: Result<webcall::WebAnswer, String>) {
+	let Some(waiting) = app.automation.waiting.remove(&id) else {
+		return;
+	};
+	match waiting {
+		Waiting::Relay { to, block, eval, held } => {
+			let driven = app.automation.blocks.iter_mut().find(|d| d.block == block);
+			let shown = driven.as_ref().is_some_and(|d| d.opened);
+			if let (Err(_), Some(driven), Some(held)) = (&result, driven, held) {
+				match held {
+					Held::Dialog => driven.dialog = true,
+					Held::Chooser => driven.chooser = true,
+				}
+			}
+			let answer = result
+				.map(webcall::answer_json)
+				.map_err(|message| Fail::new(if eval && shown { "js" } else { "failed" }, message));
+			reply(app, &to, answer);
+		},
+		// Answered either way: the page takes calls (a headless session's
+		// refuse them all).
+		Waiting::Arm { block } => finish_open(app, block),
+		Waiting::Own { .. } => {},
+	}
+}
+
+/// Records what driven block `block`'s page (element `node`) reported,
+/// answering a dialog or file chooser at once as the policy or a preset
+/// says.
+fn page_report(app: &mut Tern, block: u64, node: NodeId, event: &WebPageEvent) {
+	let Some(at) = app.automation.blocks.iter().position(|d| d.block == block) else {
+		return;
+	};
+	let mut json = webcall::page_json(event);
+	let driven = &mut app.automation.blocks[at];
+	let answer = match event {
+		WebPageEvent::Dialog { kind, default, .. } => {
+			let accept = match (driven.policy, kind) {
+				(Policy::Accept, _)
+				| (Policy::Default, DialogKind::Alert | DialogKind::BeforeUnload) => Some(true),
+				(Policy::Dismiss, _) => Some(false),
+				(Policy::Default, DialogKind::Confirm | DialogKind::Prompt) => None,
+			};
+			json["handled"] = match accept {
+				Some(true) => json!("accepted"),
+				Some(false) => json!("dismissed"),
+				None => Json::Null,
+			};
+			driven.dialog = accept.is_none();
+			accept.map(|accept| WebCall::Dialog { accept, text: default.clone().filter(|_| accept) })
+		},
+		WebPageEvent::Chooser { .. } => {
+			let preset = driven.preset.take();
+			json["handled"] = json!(preset.is_some());
+			driven.chooser = preset.is_none();
+			preset
+		},
+		_ => None,
+	};
+	driven.ring.push(json);
+	if let Some(answer) = answer {
+		let id = app.automation.web.call(node, answer);
+		app.automation.waiting.insert(id, Waiting::Own { block });
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_ring_numbers_events_keeps_the_newest_and_counts_what_a_reader_missed() {
+		let mut ring = Ring::new();
+		for n in 0..RING + 10 {
+			ring.push(json!({ "type": "n", "n": n }));
+		}
+		let all = ring.since(0);
+		assert_eq!(all["events"].as_array().map(Vec::len), Some(RING));
+		assert_eq!(all["events"][0]["seq"], 11, "the ten oldest went");
+		assert_eq!(all["dropped"], 10);
+		assert_eq!(all["next"], RING + 10);
+		let tail = ring.since(RING as u64 + 8);
+		assert_eq!(tail["events"].as_array().map(Vec::len), Some(2));
+		assert_eq!(tail["dropped"], 0);
+		let past = ring.since(u64::MAX);
+		assert_eq!((past["events"].as_array().map(Vec::len), &past["dropped"]), (Some(0), &json!(0)));
+	}
+}

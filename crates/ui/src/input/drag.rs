@@ -23,7 +23,6 @@ use std::{path::PathBuf, sync::Arc};
 
 use stencil_color::Rgba8;
 
-
 use super::{Event, EventKind, InputState, Modifiers, UiOf, dispatch::dispatch};
 use crate::{Document, NodeId};
 

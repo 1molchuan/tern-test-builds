@@ -5,6 +5,10 @@
 //! fonts, the theme tokens and component stylesheet sections in source order,
 //! and the light theme on `:root`. Apps add their own sections on top with
 //! [`add_sheets`].
+//!
+//! [`browser::BrowserView`] embeds web pages: a toolbar over an element the
+//! window's native web view fills (`stencil-window` drives the view; apps
+//! implement [`browser::BrowserHost`] for their policy).
 
 extern crate self as stencil_kit;
 
@@ -15,6 +19,8 @@ pub mod fuzzy;
 pub mod highlight;
 pub mod js;
 pub mod motion;
+pub mod scroll;
+pub mod scrollbar;
 mod sheets;
 mod theme;
 

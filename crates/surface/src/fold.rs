@@ -1,0 +1,359 @@
+//! The work fold ([`Env::fold_work`]): consecutive `main` blocks that are the
+//! agent's work — tool calls and thinking-only assistant messages — under one
+//! "Worked for 12.3s · Web search ×2 · Read · 2 thoughts" disclosure, so the
+//! answer reads as a conversation. The duration sums the blocks' `took` (a
+//! tool's, or a thought's on its thinking section), none when no block has
+//! one.
+//!
+//! The view owns the heads: a `div.sf-deco.sf-work-head` in `main` right
+//! before a run's first block (`place` leaves `.sf-deco` children alone). A
+//! run of fewer than two blocks gets none. A finished run (another block
+//! follows it) starts folded, one still growing at the tail starts open, and
+//! a click or ⏎ remembers the user's choice by the run's first block id.
+//! A run's blocks carry `sf-work`, folded ones `sf-folded`
+//! (`omp-transcript.css` hides the second, each chat sheet may group the
+//! first). A folded block's measured height is zero and the head's counts
+//! toward the run's first block, so a virtualized `main` stays in step.
+//!
+//! [`Env::fold_work`]: crate::Env::fold_work
+
+use rustc_hash::FxHashSet;
+use stencil_icons::Icon;
+use stencil_term::{Document, Kind, Node};
+use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui};
+
+use crate::{
+	clock::{self, Format},
+	kinds::chips,
+	props::Props,
+	view::{Cx, State},
+};
+
+/// A run's head, keyed in [`State::folds`] by the run's first block id.
+pub struct Head {
+	/// The head element.
+	pub el:  NodeId,
+	/// Its label.
+	label:   NodeId,
+	/// The run's blocks, first to last.
+	pub ids: Vec<String>,
+	/// Another block follows the run.
+	done:    bool,
+	/// The user's choice, once they made one.
+	open:    Option<bool>,
+}
+
+impl Head {
+	/// Whether the run shows its blocks.
+	fn open(&self) -> bool {
+		self.open.unwrap_or(!self.done)
+	}
+}
+
+/// One run of work blocks, from the document.
+struct Run {
+	/// Its blocks.
+	ids:   Vec<String>,
+	/// "Worked for 12.3s · …".
+	label: String,
+	/// Another block follows it.
+	done:  bool,
+}
+
+/// What a work block adds to its run's label.
+struct Work {
+	/// What it is.
+	what: What,
+	/// How long it took (ms), when the program says.
+	took: Option<f64>,
+}
+
+/// A work block's kind, for its run's label.
+enum What {
+	/// A tool call titled so.
+	Tool(String),
+	/// This many thoughts.
+	Thoughts(usize),
+}
+
+/// Heads, folds and places the runs of `main` (a sweep that removes every
+/// head and mark when folding is off). Runs after `main`'s blocks are placed
+/// in `region`.
+pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId) {
+	let runs = if cx.env.fold_work {
+		runs(cx.doc(), main)
+	} else {
+		Vec::new()
+	};
+	let keep: FxHashSet<&str> = runs.iter().map(|r| r.ids[0].as_str()).collect();
+	let ui = &mut *cx.ui;
+	cx.st.folds.retain(|key, head| {
+		let kept = keep.contains(key.as_str());
+		if !kept && ui.contains(head.el) {
+			ui.remove(head.el);
+		}
+		kept
+	});
+	// Blocks outside every run lose the marks (toggling, not remove + add,
+	// so a mark that stays never restarts its arrival).
+	let work: FxHashSet<&str> = runs
+		.iter()
+		.flat_map(|r| r.ids.iter().map(String::as_str))
+		.collect();
+	for id in main.children() {
+		if work.contains(&**id) {
+			continue;
+		}
+		if let Some(m) = cx.st.nodes.get(&**id) {
+			cx.ui.toggle_class(m.el, "sf-folded", false);
+			cx.ui.toggle_class(m.el, "sf-work", false);
+		}
+	}
+	for run in runs {
+		let key = run.ids[0].clone();
+		if !cx.st.folds.contains_key(&key) {
+			let head = build(cx, &key);
+			cx.st.folds.insert(key.clone(), head);
+		}
+		if let Some(head) = cx.st.folds.get_mut(&key) {
+			head.ids = run.ids;
+			head.done = run.done;
+			cx.ui.set_text(head.label, &run.label);
+			cx.ui.set_attr(head.el, "aria-label", run.label);
+		}
+		apply(cx.ui, cx.st, &key);
+		place(cx.ui, cx.st, &key, region);
+	}
+}
+
+/// The height (px) the head of the run starting at `id` adds above it.
+pub fn head_height<A: 'static>(ui: &Ui<A>, st: &State, id: &str) -> f32 {
+	st.folds
+		.get(id)
+		.filter(|h| ui.contains(h.el) && ui.parent(h.el).is_some())
+		.map_or(0.0, |h| ui.box_size(h.el)[1] + crate::view::MAIN_GAP)
+}
+
+/// Mounts a head for the run starting at `key`, with its toggle handlers.
+fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
+	let ui = &mut *cx.ui;
+	let el = ui.create(Tag::Div);
+	ui.add_class(el, "sf-deco");
+	ui.add_class(el, "sf-work-head");
+	ui.set_attr(el, "role", "button");
+	ui.set_attr(el, "tabindex", "0");
+	let label = ui.create(Tag::Span);
+	ui.add_class(label, "sf-work-label");
+	ui.append(el, label);
+	let chev = ui.create(Tag::Span);
+	ui.add_class(chev, "sf-chev");
+	ui.set_attr(chev, "aria-hidden", "true");
+	chips::set_icon(ui, chev, Some(Icon::Chev));
+	ui.append(el, chev);
+	let id = key.to_owned();
+	cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
+		ev.stop();
+		flip(ui, st, &id);
+	});
+	let id = key.to_owned();
+	cx.on(el, EventKind::KeyDown, move |st: &mut State, ui, ev| {
+		if matches!(ev.key, Some(Key::Enter | Key::Space)) {
+			ev.prevent();
+			flip(ui, st, &id);
+		}
+	});
+	Head { el, label, ids: Vec::new(), done: false, open: None }
+}
+
+/// The user folds or unfolds the run starting at `key`.
+fn flip<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
+	let Some(head) = st.folds.get_mut(key) else {
+		return;
+	};
+	head.open = Some(!head.open());
+	apply(ui, st, key);
+	// The blocks' heights changed: measure `main` again.
+	st.refit.push(String::from("main"));
+	st.dirty = true;
+}
+
+/// Shows the run starting at `key` open or folded.
+fn apply<A: 'static>(ui: &mut Ui<A>, st: &State, key: &str) {
+	let Some(head) = st.folds.get(key) else {
+		return;
+	};
+	let open = head.open();
+	ui.toggle_class(head.el, "open", open);
+	ui.set_attr(head.el, "aria-expanded", if open { "true" } else { "false" });
+	ui.set_attr(
+		head.el,
+		"title",
+		if open {
+			"Fold the work  ⏎"
+		} else {
+			"Show the work  ⏎"
+		},
+	);
+	for id in &head.ids {
+		if let Some(m) = st.nodes.get(id) {
+			ui.toggle_class(m.el, "sf-work", true);
+			ui.toggle_class(m.el, "sf-folded", !open);
+		}
+	}
+}
+
+/// Puts the head right before its run's first block, or takes it out while
+/// that block isn't mounted (virtualized away).
+fn place<A: 'static>(ui: &mut Ui<A>, st: &State, key: &str, region: NodeId) {
+	let Some(head) = st.folds.get(key) else {
+		return;
+	};
+	match st
+		.nodes
+		.get(key)
+		.map(|m| m.el)
+		.filter(|&el| ui.parent(el) == Some(region))
+	{
+		Some(first) => {
+			let kids = ui.children(region);
+			let at = kids.iter().position(|&c| c == first);
+			if at.and_then(|i| i.checked_sub(1)).map(|i| kids[i]) != Some(head.el) {
+				ui.insert_before(region, head.el, Some(first));
+			}
+		},
+		None => {
+			if ui.parent(head.el).is_some() {
+				ui.detach(head.el);
+			}
+		},
+	}
+}
+
+/// The runs of work blocks among `main`'s children (two blocks or more).
+fn runs(doc: &Document, main: &Node) -> Vec<Run> {
+	let kids = main.children();
+	let mut out = Vec::new();
+	let mut cur: Vec<(String, Work)> = Vec::new();
+	for (i, id) in kids.iter().enumerate() {
+		match doc.get(&**id).and_then(|n| work(doc, n)) {
+			Some(w) => cur.push(((**id).to_owned(), w)),
+			None => close(&mut out, &mut cur, true),
+		}
+		if i + 1 == kids.len() {
+			close(&mut out, &mut cur, false);
+		}
+	}
+	out
+}
+
+/// Ends the run in `cur`, keeping it when it has two blocks or more.
+fn close(out: &mut Vec<Run>, cur: &mut Vec<(String, Work)>, done: bool) {
+	let run = std::mem::take(cur);
+	if run.len() < 2 {
+		return;
+	}
+	let label = label(run.iter().map(|(_, w)| w));
+	out.push(Run { ids: run.into_iter().map(|(id, _)| id).collect(), label, done });
+}
+
+/// "Worked for 12.3s · Web search ×2 · Read · 2 thoughts": the summed `took`
+/// (left out when no block has one), tools by title in order of first use,
+/// then the thoughts.
+fn label<'a>(works: impl Iterator<Item = &'a Work>) -> String {
+	let mut tools: Vec<(&str, usize)> = Vec::new();
+	let mut thoughts = 0;
+	let mut took: Option<f64> = None;
+	for w in works {
+		if let Some(t) = w.took {
+			took = Some(took.unwrap_or(0.0) + t);
+		}
+		match &w.what {
+			What::Tool(title) => match tools.iter_mut().find(|(t, _)| *t == title) {
+				Some((_, n)) => *n += 1,
+				None => tools.push((title, 1)),
+			},
+			What::Thoughts(n) => thoughts += n,
+		}
+	}
+	let mut s = String::from("Worked");
+	if let Some(ms) = took {
+		s.push_str(" for ");
+		s.push_str(&clock::format(ms, Format::Short));
+	}
+	for (title, n) in tools {
+		s.push_str(" · ");
+		s.push_str(title);
+		if n > 1 {
+			s.push_str(&format!(" ×{n}"));
+		}
+	}
+	match thoughts {
+		0 => {},
+		1 => s.push_str(" · 1 thought"),
+		n => s.push_str(&format!(" · {n} thoughts")),
+	}
+	s
+}
+
+/// What `node` is as work: a tool call (the `tool` kind, or an omp tool
+/// card) or an assistant message holding only thinking; `None` for
+/// everything else (messages, answers, notices).
+fn work(doc: &Document, node: &Node) -> Option<Work> {
+	let p = Props(node.props());
+	let role = p.str("role").unwrap_or_default();
+	let tool = |title: &str| Work { what: What::Tool(title.to_owned()), took: p.num("took") };
+	match node.kind() {
+		Kind::Tool => Some(tool(p.str("title").or_else(|| p.str("name")).unwrap_or("Tool"))),
+		Kind::Card => role.strip_prefix("omp.tool.").map(tool),
+		Kind::Col if role == "omp.assistant" => {
+			let kids: Vec<&Node> = doc.children(node).collect();
+			let thinking = |n: &&Node| {
+				Props(n.props())
+					.str("role")
+					.is_some_and(|r| r.starts_with("omp.thinking"))
+			};
+			if kids.is_empty() || !kids.iter().all(thinking) {
+				return None;
+			}
+			// Each thought's section carries its own `took`.
+			let took = kids
+				.iter()
+				.filter_map(|n| Props(n.props()).num("took"))
+				.reduce(|a, b| a + b);
+			Some(Work { what: What::Thoughts(kids.len()), took })
+		},
+		_ => None,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{What, Work, label};
+
+	fn work(what: What, took: Option<f64>) -> Work {
+		Work { what, took }
+	}
+
+	#[test]
+	fn label_groups_tools_by_title_in_first_use_order_then_thoughts() {
+		let works = [
+			work(What::Thoughts(1), None),
+			work(What::Tool("Web search".into()), None),
+			work(What::Tool("Read".into()), None),
+			work(What::Tool("Web search".into()), None),
+			work(What::Thoughts(2), None),
+		];
+		assert_eq!(label(works.iter()), "Worked · Web search ×2 · Read · 3 thoughts");
+	}
+
+	#[test]
+	fn label_sums_took_over_tools_and_thoughts_skipping_blocks_without_one() {
+		let works = [
+			work(What::Thoughts(1), Some(4_000.0)),
+			work(What::Tool("Read".into()), Some(1_500.0)),
+			work(What::Tool("Read".into()), None),
+			work(What::Tool("Web search".into()), Some(66_500.0)),
+		];
+		assert_eq!(label(works.iter()), "Worked for 1m 12s · Read ×2 · Web search · 1 thought");
+	}
+}

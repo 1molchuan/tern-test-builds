@@ -1,0 +1,805 @@
+//! `tern web serve`: the session daemon for browsers, on one HTTP/1.1
+//! listener (loopback port [`DEFAULT_PORT`] unless `--listen` says
+//! otherwise).
+//!
+//! - `GET /` and the files under it: the web client, served from `--assets
+//!   DIR`, by default `tern-web/` beside the directory holding this
+//!   executable — `target/tern-web/`, where `just tern-web` builds it, for a
+//!   `tern` built in the workspace. Nothing there is secret.
+//! - `GET /wire`: a WebSocket carrying the daemon's [`wire`] protocol
+//!   verbatim to the user's daemon (started when none runs, as a window
+//!   does): each binary message is exactly one frame, length prefix
+//!   included, as on the daemon's socket. A browser is a window like any
+//!   other — its first frame must be a `Hello` of kind `Window`; welcome,
+//!   snapshots, output and structure follow — so a browser tab and a native
+//!   window show one session live.
+//! - `GET /api`: a WebSocket of JSON requests: what `tern ls`, `tern split`,
+//!   `tern capture` … do, and `events` pushed as they happen (`api.rs` lists
+//!   the methods).
+//!
+//! # Access
+//!
+//! Every upgrade carries `?token=T` (a browser cannot set headers on a
+//! WebSocket), compared in constant time with the token in `--token FILE`,
+//! by default `web-token` in Tern's config directory: created on first run
+//! (256 random bits, hex, only its owner may read it) and printed in the
+//! URL `serve` prints. Holding it is acting as this user, as the daemon's
+//! socket is. Without a token, a peer that reached this host over Tailscale
+//! is admitted when the access policy of `--access FILE` (the file `tern
+//! remote serve` reads) turns Tailscale on and lets its login act as this
+//! user; its panes carry that identity (`tern whoami`; Unix hosts only, as
+//! for `tern remote serve`). Browsers name the
+//! page they run on (`Origin`): only this server's own origin and those
+//! `--allow-origin` lists may upgrade. Tailscale admission also needs the
+//! `Host` to be an address or a `*.ts.net` name, so a page of another site
+//! rebinding its name to this host rides no one's tailnet login. Hops
+//! claimed in a browser's hello are replaced, as the network service does.
+//!
+//! Each connection runs on a thread of its own; at most 64 are before
+//! authentication at once, each given 10 s to send its request.
+
+mod api;
+mod ws;
+
+use std::{
+	fmt::Write as _,
+	fs::{self, File, OpenOptions},
+	io::{self, BufRead as _, BufReader, Read as _, Write as _},
+	net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
+	path::{Path, PathBuf},
+	process::ExitCode,
+	sync::{
+		Arc,
+		atomic::{AtomicUsize, Ordering},
+	},
+	thread,
+	time::{Duration, Instant},
+};
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+
+use super::{
+	client::start_daemon,
+	identity::Identity,
+	script::Script,
+	transport::{self, Stream},
+	wire::{self, ClientKind, Request},
+};
+
+/// The port `serve` listens on by default (on loopback).
+pub const DEFAULT_PORT: u16 = 8377;
+/// How long a connection may take to send its request.
+const HANDSHAKE: Duration = Duration::from_secs(10);
+/// Connections before authentication at once.
+const MAX_PENDING: usize = 64;
+/// The largest request head.
+const MAX_HEAD: usize = 16 << 10;
+/// The largest `/api` message.
+const MAX_API_MESSAGE: usize = 16 << 20;
+/// How long a daemon started for a browser gets to answer.
+const STARTUP: Duration = Duration::from_secs(5);
+/// How long a write to a browser may stall before it counts as gone.
+const WRITE_STALL: Duration = Duration::from_secs(60);
+/// The token file in Tern's config directory.
+const TOKEN_FILE: &str = "web-token";
+/// The command line.
+const USAGE: &str = "usage: tern web serve [--listen ADDR:PORT] [--token FILE] [--assets DIR] \
+                     [--allow-origin ORIGIN]... [--access FILE]";
+/// What `/` answers when there is no web client to serve.
+const NO_CLIENT: &str = "No web client here: build it with `just tern-web`, or pass --assets DIR.\n";
+
+/// `tern web SUBCOMMAND …`.
+pub fn main() -> ExitCode {
+	let args: Vec<String> = std::env::args().skip(2).collect();
+	match args.split_first() {
+		Some((command, rest)) if command == "serve" => serve_main(rest),
+		_ => {
+			eprintln!("{USAGE}");
+			ExitCode::from(2)
+		},
+	}
+}
+
+/// Parsed `tern web serve` arguments.
+struct Args {
+	/// `--listen`.
+	listen:       SocketAddr,
+	/// `--token`.
+	token:        Option<PathBuf>,
+	/// `--assets`.
+	assets:       Option<PathBuf>,
+	/// `--allow-origin`, each.
+	allow_origin: Vec<String>,
+	/// `--access`.
+	access:       Option<PathBuf>,
+}
+
+/// Parses the arguments.
+fn parse(args: &[String]) -> Result<Args, String> {
+	let mut out = Args {
+		listen:       SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), DEFAULT_PORT),
+		token:        None,
+		assets:       None,
+		allow_origin: Vec::new(),
+		access:       None,
+	};
+	let mut it = args.iter();
+	while let Some(arg) = it.next() {
+		let mut value = || it.next().ok_or_else(|| format!("{arg} needs a value"));
+		match arg.as_str() {
+			"--listen" => out.listen = value()?.parse().map_err(|e| format!("--listen: {e}"))?,
+			"--token" => out.token = Some(PathBuf::from(value()?)),
+			"--assets" => out.assets = Some(PathBuf::from(value()?)),
+			"--allow-origin" => out.allow_origin.push(value()?.trim_end_matches('/').to_owned()),
+			"--access" => out.access = Some(PathBuf::from(value()?)),
+			other => return Err(format!("unknown argument {other}")),
+		}
+	}
+	if cfg!(not(unix)) && out.access.is_some() {
+		return Err(String::from("--access (Tailscale admission) needs a Unix host"));
+	}
+	Ok(out)
+}
+
+/// The server's settings and state.
+struct Server {
+	/// The user's daemon.
+	socket:       PathBuf,
+	/// What `?token=` must say.
+	token:        String,
+	/// The web client's files.
+	assets:       PathBuf,
+	/// Origins other than this server's own that may upgrade.
+	allow_origin: Vec<String>,
+	/// The access policy admitting Tailscale peers without a token.
+	access:       Option<PathBuf>,
+	/// Connections before authentication.
+	pending:      AtomicUsize,
+}
+
+/// `tern web serve …`.
+fn serve_main(args: &[String]) -> ExitCode {
+	let fail = |message: &str| {
+		eprintln!("tern web serve: {message}");
+		ExitCode::FAILURE
+	};
+	let args = match parse(args) {
+		Ok(args) => args,
+		Err(error) => {
+			eprintln!("tern web serve: {error}\n{USAGE}");
+			return ExitCode::from(2);
+		},
+	};
+	let Some(socket) = super::socket_path() else {
+		return fail("no directory for the daemon's socket");
+	};
+	let Some(token_path) = args
+		.token
+		.clone()
+		.or_else(|| crate::settings::config_dir().map(|d| d.join(TOKEN_FILE)))
+	else {
+		return fail("no config directory for the token");
+	};
+	let token = match load_or_create_token(&token_path) {
+		Ok(token) => token,
+		Err(error) => return fail(&format!("token {}: {error}", token_path.display())),
+	};
+	let assets = args.assets.clone().unwrap_or_else(default_assets);
+	let listener = match TcpListener::bind(args.listen) {
+		Ok(listener) => listener,
+		Err(error) => return fail(&format!("listen on {}: {error}", args.listen)),
+	};
+	let local = listener
+		.local_addr()
+		.map(|a| a.to_string())
+		.unwrap_or_default();
+	let url = format!("http://{local}/?token={token}");
+	println!("{}", serde_json::json!({ "listening": local, "url": url }));
+	let _ = io::stdout().flush();
+	eprintln!("tern web serve: open {url} (web client from {})", assets.display());
+	let server = Arc::new(Server {
+		socket,
+		token,
+		assets,
+		allow_origin: args.allow_origin,
+		access: args.access,
+		pending: AtomicUsize::new(0),
+	});
+	for stream in listener.incoming() {
+		let Ok(stream) = stream else {
+			continue;
+		};
+		let Some(pending) = Pending::take(&server) else {
+			continue;
+		};
+		let server = Arc::clone(&server);
+		let _ = thread::Builder::new()
+			.name("tern-web".into())
+			.spawn(move || {
+				let peer = stream.peer_addr().ok();
+				if let Err(error) = handle(&server, stream, pending) {
+					log(peer, &error.to_string());
+				}
+			});
+	}
+	ExitCode::SUCCESS
+}
+
+/// Where the web client is by default: `tern-web/` beside this
+/// executable's directory (`target/tern-web/` for `target/*/tern`).
+fn default_assets() -> PathBuf {
+	std::env::current_exe()
+		.ok()
+		.and_then(|exe| Some(exe.parent()?.parent()?.join("tern-web")))
+		.unwrap_or_else(|| PathBuf::from("tern-web"))
+}
+
+/// Logs `message` about the connection from `peer`.
+fn log(peer: Option<SocketAddr>, message: &str) {
+	match peer {
+		Some(peer) => eprintln!("tern web serve: {peer}: {message}"),
+		None => eprintln!("tern web serve: {message}"),
+	}
+}
+
+/// The token in `path`, created there (only its owner may read it: on Unix
+/// by its mode, on Windows by the ACL it inherits from the user's profile)
+/// when there is none.
+///
+/// # Errors
+/// When the file cannot be read or written, others may read it (Unix), or
+/// its token is too short or not URL-safe.
+fn load_or_create_token(path: &Path) -> io::Result<String> {
+	let invalid = |why: String| io::Error::new(io::ErrorKind::InvalidData, why);
+	match File::open(path) {
+		Ok(file) => {
+			#[cfg(unix)]
+			if file.metadata()?.permissions().mode() & 0o077 != 0 {
+				return Err(invalid(String::from("others may read it (chmod 600 it)")));
+			}
+			let mut text = String::new();
+			file.take(1024).read_to_string(&mut text)?;
+			let token = text.trim();
+			if token.len() < 16 {
+				return Err(invalid(String::from("a token has at least 16 characters")));
+			}
+			if !token
+				.bytes()
+				.all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+			{
+				return Err(invalid(String::from("a token is letters, digits and -._~ only")));
+			}
+			Ok(token.to_owned())
+		},
+		Err(error) if error.kind() == io::ErrorKind::NotFound => {
+			if let Some(dir) = path.parent() {
+				fs::create_dir_all(dir)?;
+			}
+			let mut bytes = [0; 32];
+			getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+			let mut token = String::with_capacity(64);
+			for byte in bytes {
+				let _ = write!(token, "{byte:02x}");
+			}
+			let mut options = OpenOptions::new();
+			options.write(true).create_new(true);
+			#[cfg(unix)]
+			options.mode(0o600);
+			let mut file = options.open(path)?;
+			writeln!(file, "{token}")?;
+			Ok(token)
+		},
+		Err(error) => Err(error),
+	}
+}
+
+/// A slot among the [`MAX_PENDING`] connections before authentication,
+/// freed when dropped.
+struct Pending(Arc<Server>);
+
+impl Pending {
+	/// A slot, if one is free.
+	fn take(server: &Arc<Server>) -> Option<Self> {
+		if server.pending.fetch_add(1, Ordering::AcqRel) >= MAX_PENDING {
+			server.pending.fetch_sub(1, Ordering::AcqRel);
+			return None;
+		}
+		Some(Self(Arc::clone(server)))
+	}
+}
+
+impl Drop for Pending {
+	fn drop(&mut self) {
+		self.0.pending.fetch_sub(1, Ordering::AcqRel);
+	}
+}
+
+/// A request's method, target and headers.
+struct Head {
+	/// `GET`, `HEAD` …
+	method:  String,
+	/// The target's path.
+	path:    String,
+	/// The target's query, without `?`.
+	query:   String,
+	/// Headers, names lowercase.
+	headers: Vec<(String, String)>,
+}
+
+impl Head {
+	/// Header `name`'s (lowercase) first value.
+	fn header(&self, name: &str) -> Option<&str> {
+		self
+			.headers
+			.iter()
+			.find(|(n, _)| n == name)
+			.map(|(_, v)| v.as_str())
+	}
+
+	/// Query parameter `name`'s value.
+	fn param(&self, name: &str) -> Option<&str> {
+		self.query.split('&').find_map(|pair| {
+			let (key, value) = pair.split_once('=')?;
+			(key == name).then_some(value)
+		})
+	}
+}
+
+/// Reads a request head (up to [`MAX_HEAD`] bytes) and parses it.
+///
+/// # Errors
+/// When the stream fails or ends, or it is not an HTTP/1.x request head.
+fn read_head(reader: &mut impl io::BufRead) -> io::Result<Head> {
+	let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_owned());
+	let mut lines = Vec::new();
+	let mut used = 0;
+	loop {
+		let mut line = Vec::new();
+		let limit = (MAX_HEAD - used) as u64;
+		let n = reader.by_ref().take(limit).read_until(b'\n', &mut line)?;
+		if n == 0 {
+			return Err(io::ErrorKind::UnexpectedEof.into());
+		}
+		used += n;
+		if line.last() != Some(&b'\n') {
+			return Err(bad("the request head is too large"));
+		}
+		let line = String::from_utf8(line).map_err(|_| bad("the request head is not UTF-8"))?;
+		let line = line.trim_end_matches(['\r', '\n']);
+		if line.is_empty() {
+			break;
+		}
+		lines.push(line.to_owned());
+	}
+	let mut lines = lines.into_iter();
+	let request = lines.next().ok_or_else(|| bad("no request line"))?;
+	let mut words = request.split(' ');
+	let (Some(method), Some(target), Some(version), None) =
+		(words.next(), words.next(), words.next(), words.next())
+	else {
+		return Err(bad("a request line is METHOD TARGET VERSION"));
+	};
+	if !version.starts_with("HTTP/1.") {
+		return Err(bad("HTTP/1.x only"));
+	}
+	let (path, query) = target.split_once('?').unwrap_or((target, ""));
+	if !path.starts_with('/') {
+		return Err(bad("the target is a path"));
+	}
+	let headers = lines
+		.map(|line| {
+			let (name, value) = line
+				.split_once(':')
+				.filter(|(name, _)| !name.is_empty() && !name.contains([' ', '\t']))
+				.ok_or_else(|| bad("a header is NAME: VALUE"))?;
+			Ok((name.to_ascii_lowercase(), value.trim().to_owned()))
+		})
+		.collect::<io::Result<_>>()?;
+	Ok(Head {
+		method: method.to_owned(),
+		path: path.to_owned(),
+		query: query.to_owned(),
+		headers,
+	})
+}
+
+/// Writes a short plain-text response with `status` and `extra` headers
+/// (each ending in CRLF).
+fn respond(out: &mut TcpStream, status: &str, extra: &str, body: &str) -> io::Result<()> {
+	write!(
+		out,
+		"HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \
+		 {}\r\nConnection: close\r\n{extra}\r\n{body}",
+		body.len()
+	)
+}
+
+/// Serves one connection: a file, or an upgrade to `/wire` or `/api`.
+fn handle(server: &Server, stream: TcpStream, pending: Pending) -> io::Result<()> {
+	stream.set_read_timeout(Some(HANDSHAKE))?;
+	let _ = stream.set_nodelay(true);
+	let peer = stream.peer_addr()?;
+	let local = stream.local_addr()?.ip();
+	let mut reader = BufReader::new(stream.try_clone()?);
+	let mut out = stream;
+	let head = match read_head(&mut reader) {
+		Ok(head) => head,
+		Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+			return respond(&mut out, "400 Bad Request", "", &format!("{error}\n"));
+		},
+		Err(error) => return Err(error),
+	};
+	match (head.method.as_str(), head.path.as_str()) {
+		("GET", "/wire" | "/api") => upgrade(server, &head, reader, out, peer, local, pending),
+		("GET" | "HEAD", _) => {
+			drop(pending);
+			serve_file(&server.assets, &head, &mut out)
+		},
+		_ => respond(&mut out, "405 Method Not Allowed", "Allow: GET, HEAD\r\n", "GET only\n"),
+	}
+}
+
+/// Serves the web client's file `head` names (a directory: its
+/// `index.html`), never one outside `root`.
+fn serve_file(root: &Path, head: &Head, out: &mut TcpStream) -> io::Result<()> {
+	let Ok(root) = root.canonicalize() else {
+		return respond(out, "404 Not Found", "", NO_CLIENT);
+	};
+	let mut path = root.clone();
+	for part in head.path.split('/').filter(|p| !p.is_empty()) {
+		if part == "." || part == ".." || part.contains(['\\', '%', '\0']) {
+			return respond(out, "404 Not Found", "", "Not found\n");
+		}
+		path.push(part);
+	}
+	if path.is_dir() {
+		path.push("index.html");
+	}
+	let file = path
+		.canonicalize()
+		.ok()
+		.filter(|p| p.starts_with(&root))
+		.and_then(|p| File::open(p).ok());
+	let Some(mut file) = file else {
+		let body = if head.path == "/" { NO_CLIENT } else { "Not found\n" };
+		return respond(out, "404 Not Found", "", body);
+	};
+	let len = file.metadata()?.len();
+	write!(
+		out,
+		"HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {len}\r\nCache-Control: \
+		 no-cache\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: \
+		 no-referrer\r\nConnection: close\r\n\r\n",
+		content_type(&path)
+	)?;
+	if head.method != "HEAD" {
+		io::copy(&mut file, out)?;
+	}
+	Ok(())
+}
+
+/// The media type of the file at `path`, by its extension.
+fn content_type(path: &Path) -> &'static str {
+	match path.extension().and_then(|e| e.to_str()) {
+		Some("html") => "text/html; charset=utf-8",
+		Some("js" | "mjs") => "text/javascript; charset=utf-8",
+		Some("wasm") => "application/wasm",
+		Some("css") => "text/css; charset=utf-8",
+		Some("json" | "map") => "application/json",
+		Some("svg") => "image/svg+xml",
+		Some("png") => "image/png",
+		Some("ico") => "image/x-icon",
+		Some("woff2") => "font/woff2",
+		Some("ttf") => "font/ttf",
+		Some("txt") => "text/plain; charset=utf-8",
+		_ => "application/octet-stream",
+	}
+}
+
+/// Whether a browser's page at `origin` may upgrade: this server's own
+/// origin (its `host`) or one `allowed` lists. No `Origin` is no browser.
+fn origin_allowed(origin: Option<&str>, host: Option<&str>, allowed: &[String]) -> bool {
+	let Some(origin) = origin else {
+		return true;
+	};
+	allowed.iter().any(|a| a == origin)
+		|| host.is_some_and(|host| {
+			origin
+				.strip_prefix("http://")
+				.or_else(|| origin.strip_prefix("https://"))
+				.is_some_and(|o| o.eq_ignore_ascii_case(host))
+		})
+}
+
+/// Whether `host` (a `Host` header) cannot be a name rebound to this
+/// server by another site: an address, or a Tailscale `MagicDNS` name.
+fn unrebindable(host: &str) -> bool {
+	if host.starts_with('[') {
+		return host
+			.split_once(']')
+			.is_some_and(|(ip, _)| ip[1..].parse::<IpAddr>().is_ok());
+	}
+	let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+	let name = name.trim_end_matches('.').to_ascii_lowercase();
+	name.parse::<IpAddr>().is_ok() || name.ends_with(".ts.net")
+}
+
+/// Whether `given` is `token`, in time independent of where they differ.
+fn token_matches(given: &str, token: &str) -> bool {
+	given.len() == token.len()
+		&& given
+			.bytes()
+			.zip(token.bytes())
+			.fold(0, |diff, (a, b)| diff | (a ^ b))
+			== 0
+}
+
+impl Server {
+	/// Who the upgrade `head` from `peer` (to `local`) is: the daemon's own
+	/// user for the token, a Tailscale identity for a tailnet peer the
+	/// policy admits.
+	///
+	/// # Errors
+	/// Why it is not admitted (for the log).
+	fn authorize(
+		&self,
+		head: &Head,
+		peer: SocketAddr,
+		local: IpAddr,
+	) -> Result<Option<Identity>, String> {
+		if let Some(given) = head.param("token") {
+			return if token_matches(given, &self.token) {
+				Ok(None)
+			} else {
+				Err(String::from("a wrong token"))
+			};
+		}
+		let Some(access) = &self.access else {
+			return Err(String::from("no token"));
+		};
+		if !head.header("host").is_some_and(unrebindable) {
+			return Err(String::from("no token, and a Host that is no address or tailnet name"));
+		}
+		tailnet_identity(access, peer, local).map(Some)
+	}
+}
+
+/// The identity of the tailnet peer at `peer` the policy at `access`
+/// admits ([`super::remote`]'s check).
+#[cfg(unix)]
+fn tailnet_identity(access: &Path, peer: SocketAddr, local: IpAddr) -> Result<Identity, String> {
+	super::remote::tailnet_identity(access, peer, local)
+}
+
+/// Tailscale admission needs a Unix host (`parse` refuses `--access`).
+#[cfg(not(unix))]
+fn tailnet_identity(_access: &Path, _peer: SocketAddr, _local: IpAddr) -> Result<Identity, String> {
+	Err(String::from("no token"))
+}
+
+/// Upgrades the request `head` to the WebSocket it names, once its origin
+/// and its token (or tailnet identity) check out.
+fn upgrade(
+	server: &Server,
+	head: &Head,
+	reader: BufReader<TcpStream>,
+	mut out: TcpStream,
+	peer: SocketAddr,
+	local: IpAddr,
+	pending: Pending,
+) -> io::Result<()> {
+	let websocket = head
+		.header("upgrade")
+		.is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
+		&& head
+			.header("connection")
+			.is_some_and(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case("upgrade")))
+		&& head.header("sec-websocket-version") == Some("13");
+	let Some(key) = head.header("sec-websocket-key").filter(|_| websocket) else {
+		return respond(
+			&mut out,
+			"426 Upgrade Required",
+			"Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n",
+			"a WebSocket\n",
+		);
+	};
+	if !origin_allowed(head.header("origin"), head.header("host"), &server.allow_origin) {
+		log(Some(peer), "denied: another site's page");
+		return respond(&mut out, "403 Forbidden", "", "this origin may not connect\n");
+	}
+	let identity = match server.authorize(head, peer, local) {
+		Ok(identity) => identity,
+		Err(why) => {
+			log(Some(peer), &format!("denied: {why}"));
+			return respond(&mut out, "401 Unauthorized", "", "a token is needed (?token=…)\n");
+		},
+	};
+	let socket = &server.socket;
+	// The daemon is there before the browser hears the upgrade succeed.
+	let upstream = if head.path == "/wire" {
+		daemon_stream(socket).map(Upstream::Wire)
+	} else {
+		Script::connect_to(socket).map(Upstream::Api)
+	};
+	let upstream = match upstream {
+		Ok(upstream) => upstream,
+		Err(error) => {
+			log(Some(peer), &format!("no session daemon: {error}"));
+			return respond(&mut out, "503 Service Unavailable", "", &format!("{error}\n"));
+		},
+	};
+	write!(
+		out,
+		"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: \
+		 Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+		ws::accept(key)
+	)?;
+	out.set_read_timeout(None)?;
+	out.set_write_timeout(Some(WRITE_STALL))?;
+	drop(pending);
+	let writer = Arc::new(ws::Writer::new(out)?);
+	let result = match upstream {
+		Upstream::Wire(daemon) => {
+			let reader = ws::Reader::new(reader, Arc::clone(&writer), wire::MAX_FRAME + 4);
+			proxy(reader, &writer, daemon, identity)
+		},
+		Upstream::Api(script) => {
+			let reader = ws::Reader::new(reader, Arc::clone(&writer), MAX_API_MESSAGE);
+			api::serve(reader, &writer, script, socket)
+		},
+	};
+	if let Err(error) = &result {
+		writer.close(ws::POLICY, &error.to_string());
+	}
+	writer.shutdown();
+	result
+}
+
+/// What an upgraded connection talks to.
+enum Upstream {
+	/// `/wire`: the daemon's socket.
+	Wire(Stream),
+	/// `/api`: a script.
+	Api(Script),
+}
+
+/// The user's daemon's socket, starting the daemon when none answers.
+fn daemon_stream(socket: &Path) -> io::Result<Stream> {
+	if let Ok(stream) = transport::connect(socket) {
+		return Ok(stream);
+	}
+	start_daemon(&std::env::current_exe()?, socket)?;
+	let deadline = Instant::now() + STARTUP;
+	loop {
+		match transport::connect(socket) {
+			Ok(stream) => return Ok(stream),
+			Err(error) if Instant::now() >= deadline => return Err(error),
+			Err(_) => thread::sleep(Duration::from_millis(20)),
+		}
+	}
+}
+
+/// Relays between a browser speaking the wire protocol and its daemon
+/// until either leaves: frames down as they come, frames up once the
+/// browser said hello as a window (every hello stamped with `identity`).
+fn proxy(
+	mut browser: ws::Reader<BufReader<TcpStream>>,
+	writer: &Arc<ws::Writer>,
+	mut daemon: Stream,
+	identity: Option<Identity>,
+) -> io::Result<()> {
+	let from_daemon = daemon.try_clone()?;
+	let down = {
+		let writer = Arc::clone(writer);
+		thread::Builder::new()
+			.name("tern-web-wire".into())
+			.spawn(move || {
+				let mut from_daemon = BufReader::new(from_daemon);
+				while let Ok(payload) = wire::read_frame(&mut from_daemon) {
+					if writer.frame(&payload).is_err() {
+						return;
+					}
+				}
+				writer.close(ws::GOING_AWAY, "the session daemon stopped");
+				writer.shutdown();
+			})?
+	};
+	let result = forward(&mut browser, &mut daemon, identity.as_ref());
+	// Why the browser was cut off goes out before the daemon's end says
+	// the daemon went away.
+	if let Err(error) = &result {
+		writer.close(ws::POLICY, &error.to_string());
+	}
+	let _ = daemon.shutdown(Shutdown::Both);
+	writer.shutdown();
+	let _ = down.join();
+	result
+}
+
+/// The browser's frames to the daemon; the first must be a hello, and
+/// every hello is a window's carrying `identity` (a browser claims none).
+fn forward(
+	browser: &mut ws::Reader<BufReader<TcpStream>>,
+	daemon: &mut Stream,
+	identity: Option<&Identity>,
+) -> io::Result<()> {
+	let broken = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_owned());
+	let mut greeted = false;
+	while let Some(message) = browser.receive()? {
+		let ws::Message::Binary(frame) = message else {
+			return Err(broken("the wire carries binary messages"));
+		};
+		let payload = frame
+			.split_first_chunk::<4>()
+			.filter(|(len, payload)| u32::from_le_bytes(**len) as usize == payload.len())
+			.map(|(_, payload)| payload)
+			.ok_or_else(|| broken("a message is one length-prefixed frame"))?;
+		match Request::decode(payload) {
+			Ok(Request::Hello { version, kind: ClientKind::Window, .. }) => {
+				greeted = true;
+				let hello = Request::Hello { version, identity: identity.cloned(), kind: ClientKind::Window };
+				wire::write_frame(daemon, &hello.encode())?;
+			},
+			Ok(Request::Hello { .. }) => return Err(broken("a browser says hello as a window")),
+			_ if !greeted => return Err(broken("a request before the hello")),
+			// A browser tab drives no pages: scripts' browser ops never go to it.
+			Ok(Request::Browsers) => {},
+			_ => daemon.write_all(&frame)?,
+		}
+	}
+	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_request_head_parses_and_oversized_or_malformed_ones_do_not() {
+		let text = "GET /wire?token=abc&x=1 HTTP/1.1\r\nHost: 127.0.0.1:8377\r\nUpgrade: \
+		            websocket\r\n\r\nleftover";
+		let head = read_head(&mut text.as_bytes()).expect("a head");
+		assert_eq!((head.method.as_str(), head.path.as_str()), ("GET", "/wire"));
+		assert_eq!(head.param("token"), Some("abc"));
+		assert_eq!(head.header("upgrade"), Some("websocket"));
+		let huge = format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(MAX_HEAD));
+		assert!(read_head(&mut huge.as_bytes()).is_err());
+		assert!(read_head(&mut "GET / SPDY/3\r\n\r\n".as_bytes()).is_err());
+		assert!(read_head(&mut "GET / HTTP/1.1\r\nno colon\r\n\r\n".as_bytes()).is_err());
+	}
+
+	#[test]
+	fn only_this_servers_origin_and_listed_ones_may_upgrade() {
+		let allowed = [String::from("https://app.example")];
+		let host = Some("127.0.0.1:8377");
+		assert!(origin_allowed(None, host, &allowed), "not a browser");
+		assert!(origin_allowed(Some("http://127.0.0.1:8377"), host, &allowed));
+		assert!(origin_allowed(Some("https://app.example"), host, &allowed));
+		assert!(!origin_allowed(Some("http://evil.example"), host, &allowed));
+		assert!(!origin_allowed(Some("null"), host, &allowed));
+	}
+
+	#[test]
+	fn only_addresses_and_tailnet_names_count_as_unrebindable() {
+		assert!(unrebindable("100.101.102.103:8377"));
+		assert!(unrebindable("[fd7a:115c:a1e0::1]:8377"));
+		assert!(unrebindable("box.tail1234.ts.net:8377"));
+		assert!(!unrebindable("evil.example:8377"));
+		assert!(!unrebindable("ts.net.evil.example"));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn tokens_are_created_private_and_refused_when_others_may_read_them() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let path = dir.path().join("sub/web-token");
+		let token = load_or_create_token(&path).expect("created");
+		assert_eq!(token.len(), 64);
+		assert_eq!(load_or_create_token(&path).expect("read back"), token);
+		assert_eq!(fs::metadata(&path).expect("the file").permissions().mode() & 0o777, 0o600);
+		fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
+		assert!(load_or_create_token(&path).is_err());
+		assert!(token_matches(&token, &token));
+		assert!(!token_matches(&token[1..], &token));
+	}
+}

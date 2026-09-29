@@ -1,0 +1,233 @@
+//! Native web views embedded in the window (Electron's `WebContentsView`):
+//! a page drawn by the system's browser engine over the app's surface, at a
+//! rectangle the app keeps in step with its own layout.
+//!
+//! [`Host::create_webview`](crate::Host::create_webview) returns a
+//! [`WebViewId`]; the app moves, shows, hides, navigates, focuses and
+//! destroys it through the other `Host::*webview*` calls, and what the page
+//! does comes back as [`Event::WebView`](crate::Event::WebView). macOS embeds
+//! a `WKWebView` above the `CAMetalLayer`, Windows a `WebView2` controller in a
+//! child window, the web an `<iframe>` over the canvas (cross-origin frames
+//! report no title, history or focus beyond the frame's own `focus`).
+//!
+//! A web view sits above everything the app draws, so the app hides it while
+//! its own overlays cover the area. Its [`WebViewLook`] mirrors the CSS of
+//! the element it fills (corner radii, the ancestors' clip, opacity, pointer
+//! input, holes for what floats above it);
+//! [`Host::order_webviews`](crate::Host::order_webviews) stacks views like
+//! their elements paint;
+//! [`Host::begin_geometry`](crate::Host::begin_geometry) and
+//! [`Host::commit_geometry`](crate::Host::commit_geometry) bracket a frame's
+//! placements so they show with the frame the app presents inside them;
+//! [`Host::webview_snapshot`](crate::Host::webview_snapshot) takes a still
+//! of the page ([`WebViewEvent::Snapshot`]).
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::{Rect, WebAnswer, WebPageEvent};
+
+/// Identifies one web view of a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WebViewId(pub u64);
+
+impl WebViewId {
+	/// A process-unique id.
+	#[cfg_attr(test, allow(dead_code, reason = "hosts allocate ids"))]
+	pub(crate) fn next() -> Self {
+		static NEXT: AtomicU64 = AtomicU64::new(1);
+		Self(NEXT.fetch_add(1, Ordering::Relaxed))
+	}
+}
+
+/// A history or loading command for a web view
+/// ([`Host::webview_go`](crate::Host::webview_go)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebNav {
+	/// Back one history entry.
+	Back,
+	/// Forward one history entry.
+	Forward,
+	/// Load the page again.
+	Reload,
+	/// Stop loading.
+	Stop,
+}
+
+/// What a web view reported ([`Event::WebView`](crate::Event::WebView)).
+#[derive(Clone, Debug, PartialEq)]
+pub enum WebViewEvent {
+	/// The page's title changed (empty: it has none).
+	Title(String),
+	/// The address shown changed: a navigation committed, redirected or
+	/// moved within the document.
+	Url(String),
+	/// Loading progressed, `0..=1`; `1` when the page finished loading or
+	/// failed.
+	Progress(f64),
+	/// Loading failed, or the host cannot show web pages: the engine's
+	/// message.
+	Failed(String),
+	/// Whether history can go back and forward now.
+	History {
+		/// [`WebNav::Back`] has somewhere to go.
+		back:    bool,
+		/// [`WebNav::Forward`] has somewhere to go.
+		forward: bool,
+	},
+	/// The web view gained (`true`) or lost keyboard focus.
+	Focus(bool),
+	/// The page asked for a new window (a `target="_blank"` link,
+	/// `window.open`) at this address; nothing opens unless the app does.
+	NewWindow(String),
+	/// The still [`Host::webview_snapshot`](crate::Host::webview_snapshot)
+	/// asked for.
+	Snapshot(WebViewSnapshot),
+	/// The answer to [`Host::webview_call`](crate::Host::webview_call)
+	/// `call`.
+	Answer {
+		/// The caller's id for the call.
+		call:   u64,
+		/// What it answered, or why it failed.
+		result: Result<WebAnswer, String>,
+	},
+	/// What a driven page reported on its own ([`WebPageEvent`]).
+	Page(WebPageEvent),
+}
+
+/// A still of a web view's page, in device pixels.
+#[derive(Clone, PartialEq, Eq)]
+pub struct WebViewSnapshot {
+	/// Width in device pixels.
+	pub width:  u32,
+	/// Height in device pixels.
+	pub height: u32,
+	/// Tightly packed rows, top to bottom: sRGB RGBA with premultiplied
+	/// alpha.
+	pub rgba:   Vec<u8>,
+}
+
+impl std::fmt::Debug for WebViewSnapshot {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(f, "WebViewSnapshot({}x{})", self.width, self.height)
+	}
+}
+
+/// How a web view shows over the app's surface, mirroring the CSS of the
+/// element it fills
+/// ([`Host::place_webview`](crate::Host::place_webview)). Rectangles are
+/// in view points, like the view's own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WebViewLook {
+	/// Corner radii: top-left, top-right, bottom-right, bottom-left (in the
+	/// page's own box, before `transform` and `zoom`).
+	pub radius:      [f64; 4],
+	/// The page's own box (CSS px): its layout viewport under `transform`
+	/// or a `zoom` other than 1, taken as is (never derived from the
+	/// rectangle, whose division by `zoom` misses a whole px by a float
+	/// ulp and reflows the page).
+	pub size:        crate::Size,
+	/// Column-major 4×4 matrix mapping the page's box (`(0, 0)` to `size`)
+	/// onto the view's points (CSS `matrix3d` order) when that is more than
+	/// a translation (scaled, rotated, tilted in perspective); the rectangle
+	/// the app gives is its bounding box there. `None`: it fills that
+	/// rectangle as is. Hosts that cannot transform a web view report so
+	/// ([`Host::webview_transforms`](crate::Host::webview_transforms)).
+	pub transform:   Option<[f64; 16]>,
+	/// The uniform scale (1: none) when it has no `transform`: the page
+	/// lays out at `size` and draws `zoom` times as large in the rectangle
+	/// the app gives (a scaled-down page keeps its layout, text sizes
+	/// included, and stays interactive).
+	pub zoom:        f64,
+	/// The part of the view's rectangle that shows (the ancestors'
+	/// overflow clip); `None`: all of it.
+	pub clip:        Option<Rect>,
+	/// Opacity, `0..=1`.
+	pub alpha:       f64,
+	/// The page takes clicks and pointer moves; else they reach the app's
+	/// view under it.
+	pub interactive: bool,
+	/// The page takes the wheel (even when not `interactive`).
+	pub wheel:       bool,
+	/// The page shows its scrollbars; hosts that can hide them do so
+	/// without changing its layout (the scrollbar gutter stays).
+	pub scrollbars:  bool,
+	/// Areas the view does not cover: what the app draws above it there
+	/// shows through.
+	pub holes:       Vec<WebViewHole>,
+}
+
+impl Default for WebViewLook {
+	/// A plain rectangle: square corners, unclipped, opaque, taking input.
+	fn default() -> Self {
+		Self {
+			radius:      [0.0; 4],
+			size:        crate::Size::default(),
+			transform:   None,
+			zoom:        1.0,
+			clip:        None,
+			alpha:       1.0,
+			interactive: true,
+			wheel:       true,
+			scrollbars:  true,
+			holes:       Vec::new(),
+		}
+	}
+}
+
+/// The script (run in an isolated content world) showing (`shown`) or
+/// hiding a page's root scrollbars without changing its layout: hidden,
+/// they keep their gutter but draw transparent (`scrollbar-color`, as an
+/// important inline declaration, which content security policies allow);
+/// shown, only a declaration of this script's is removed.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub const fn scrollbars_script(shown: bool) -> &'static str {
+	if shown {
+		"(()=>{const \
+		 s=document.documentElement&&document.documentElement.style;if(s&&s.getPropertyPriority('\
+		 scrollbar-color')==='important'&&s.getPropertyValue('scrollbar-color')==='transparent \
+		 transparent')s.removeProperty('scrollbar-color')})()"
+	} else {
+		"(()=>{const \
+		 s=document.documentElement&&document.documentElement.style;if(s)s.setProperty('\
+		 scrollbar-color','transparent transparent','important')})()"
+	}
+}
+
+/// The page playing the video or audio file at `file` (its URL), or `None`
+/// when it names another kind of file. `WebKit` shows a media file loaded
+/// directly through a player sized once, at the view's first layout; this
+/// page's player fits the view as it resizes, centred, never cropped. The
+/// Apple hosts load it with the `file:` URL as its base URL, which scopes
+/// read access to that one file; `WebView2` serves it from the file's
+/// private origin, beside the file alone.
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
+pub fn media_page(file: &str) -> Option<String> {
+	let path = file.split(['?', '#']).next().unwrap_or(file);
+	let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
+	let tag = match ext.as_str() {
+		"mp4" | "m4v" | "mov" | "webm" => "video",
+		"mp3" | "m4a" | "aac" | "wav" | "aif" | "aiff" | "flac" | "oga" | "ogg" | "opus" | "caf" => "audio",
+		_ => return None,
+	};
+	let src = file.replace('&', "&amp;").replace('"', "&quot;");
+	Some(format!(
+		"<!doctype html><meta charset=utf-8><style>html{{color-scheme:light dark;height:100%;\
+		 background:{bg}}}body{{margin:0;height:100%;overflow:hidden}}video,audio{{position:fixed;\
+		 inset:0;margin:auto;max-width:100%;max-height:100%}}audio{{width:min(560px,calc(100% - \
+		 48px))}}</style><{tag} src=\"{src}\" controls playsinline preload=auto></{tag}>",
+		bg = if tag == "video" { "#000" } else { "Canvas" },
+	))
+}
+
+/// The isolated script world the Apple hosts run their page scripts in.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub const SCRIPT_WORLD: &str = "stencil";
+
+/// An area a web view does not cover ([`WebViewLook::holes`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WebViewHole {
+	/// The area, in view points.
+	pub rect:   Rect,
+	/// Its corner radii: top-left, top-right, bottom-right, bottom-left.
+	pub radius: [f64; 4],
+}

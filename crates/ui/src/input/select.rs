@@ -8,11 +8,13 @@
 use std::cmp::Ordering;
 
 use smallvec::SmallVec;
+use stencil_textbuf::segment;
 
-use super::{Drag, Selection, TextPos, Unit, textops};
+use super::{Drag, Selection, TextPos, Unit};
 use crate::{
 	Document, NodeId, NodeKind, Tag,
 	css::{Keyword, Property},
+	gfx,
 	layout::InlineLayout,
 	paint,
 };
@@ -28,7 +30,7 @@ fn text_of(doc: &Document, node: NodeId) -> Option<&str> {
 /// Whether text inside `node` is selectable: the nearest non-`auto` computed
 /// `user-select` decides (`none` → no), defaulting to yes at the root.
 pub(super) fn selectable(doc: &Document, node: NodeId) -> bool {
-	for n in std::iter::once(node).chain(doc.ancestors(node)) {
+	for n in doc.inclusive_ancestors(node) {
 		let element = doc.node(n);
 		if element.is_text() {
 			continue;
@@ -45,8 +47,8 @@ pub(super) fn selectable(doc: &Document, node: NodeId) -> bool {
 /// Whether a pointer press on `target` may start a document selection
 /// (selectable, and not inside a button or text field).
 pub(super) fn can_start(doc: &Document, target: NodeId) -> bool {
-	!std::iter::once(target)
-		.chain(doc.ancestors(target))
+	!doc
+		.inclusive_ancestors(target)
 		.any(|n| matches!(doc.node(n).tag(), Some(Tag::Button | Tag::Input | Tag::Textarea)))
 		&& selectable(doc, target)
 }
@@ -107,7 +109,8 @@ fn pick_ifc(doc: &Document, holder: NodeId, pos: [f32; 2]) -> Option<&InlineLayo
 }
 
 /// The IFC containing `element`'s inline content: its own when it holds
-/// one, else the one an inline `element` participates in.
+/// one, else the one an inline `element` participates in (through its
+/// first text: an IFC lists the text runs, not the `<span>`s around them).
 fn ifc_of(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<(NodeId, &InlineLayout)> {
 	if let Some(inline) = pick_ifc(doc, element, pos) {
 		return Some((element, inline));
@@ -116,7 +119,20 @@ fn ifc_of(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<(NodeId, &In
 	if node.layout.has_box && !node.is_text() {
 		return None;
 	}
-	inline_layout(doc, element)
+	inline_layout(doc, element).or_else(|| inline_layout(doc, first_text(doc, element)?))
+}
+
+/// The first text node inside `element`, in tree order.
+fn first_text(doc: &Document, element: NodeId) -> Option<NodeId> {
+	let mut stack: SmallVec<[NodeId; 32]> = SmallVec::new();
+	stack.push(element);
+	while let Some(node) = stack.pop() {
+		if text_of(doc, node).is_some() {
+			return Some(node);
+		}
+		stack.extend(doc.node(node).children.iter().rev().copied());
+	}
+	None
 }
 
 /// The text position nearest to `pos` inside `inline`.
@@ -132,20 +148,20 @@ fn position_in(
 	if let Some(&node) = inline.spans.get(span)
 		&& let Some(text) = text_of(doc, node)
 	{
-		return Some((node, textops::floor_char(text, offset)));
+		return Some(TextPos::new(node, segment::floor_char(text, offset)));
 	}
 	// A box or empty inline: the end of the text before it, else the start of
 	// the text after it.
 	inline.spans[..span]
 		.iter()
 		.rev()
-		.find_map(|&n| text_of(doc, n).map(|text| (n, text.len())))
+		.find_map(|&n| text_of(doc, n).map(|text| TextPos::new(n, text.len())))
 		.or_else(|| {
 			inline
 				.spans
 				.iter()
 				.skip(span + 1)
-				.find_map(|&n| text_of(doc, n).map(|_| (n, 0)))
+				.find_map(|&n| text_of(doc, n).map(|_| TextPos::new(n, 0)))
 		})
 }
 
@@ -169,6 +185,18 @@ fn nearest_holder(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<Node
 	best.map(|(_, node)| node)
 }
 
+/// The text position under (or nearest to) viewport point `pos` over
+/// `element`, selectable or not.
+fn position_near(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<TextPos> {
+	if let Some((holder, inline)) = ifc_of(doc, element, pos) {
+		position_in(doc, holder, inline, pos)
+	} else {
+		let holder = nearest_holder(doc, element, pos)?;
+		let inline = pick_ifc(doc, holder, pos)?;
+		position_in(doc, holder, inline, pos)
+	}
+}
+
 /// The selectable text position under (or nearest to) viewport point `pos`
 /// over `element`.
 pub(super) fn position_from_point(
@@ -176,16 +204,103 @@ pub(super) fn position_from_point(
 	element: NodeId,
 	pos: [f32; 2],
 ) -> Option<TextPos> {
-	let at = if let Some((holder, inline)) = ifc_of(doc, element, pos) {
-		position_in(doc, holder, inline, pos)
-	} else {
-		let holder = nearest_holder(doc, element, pos)?;
-		let inline = pick_ifc(doc, holder, pos)?;
-		position_in(doc, holder, inline, pos)
-	}?;
-	doc.parent(at.0)
+	let at = position_near(doc, element, pos)?;
+	doc.parent(at.node)
 		.is_some_and(|p| selectable(doc, p))
 		.then_some(at)
+}
+
+/// Where text node `node` sits in the IFC that lays it out: the holder, the
+/// IFC and the node's span index. `None` for nodes that are not laid-out text.
+fn span_of(doc: &Document, node: NodeId) -> Option<(NodeId, &InlineLayout, u32)> {
+	let (holder, inline) = inline_layout(doc, node)?;
+	let span = inline.spans.iter().position(|&s| s == node)?;
+	Some((holder, inline, u32::try_from(span).ok()?))
+}
+
+/// `r` in paragraph coordinates of `inline` (held by `holder`) as a viewport
+/// rect, through the holder's scroll offset and transforms.
+fn paragraph_rect(
+	doc: &Document,
+	holder: NodeId,
+	inline: &InlineLayout,
+	(x, y, w, h): (f32, f32, f32, f32),
+) -> gfx::Rect {
+	let scroll = doc.node(holder).painted_scroll();
+	let [ox, oy] = inline.origin;
+	let local = gfx::Rect::new(x + ox - scroll[0], y + oy - scroll[1], w, h);
+	paint::map_rect(&paint::to_viewport(doc, holder), &local)
+}
+
+/// See [`Document::caret_rect`].
+fn caret_rect(doc: &Document, at: TextPos) -> Option<gfx::Rect> {
+	let text = text_of(doc, at.node)?;
+	if !doc.is_attached(at.node) {
+		return None;
+	}
+	let (holder, inline, span) = span_of(doc, at.node)?;
+	let offset = segment::floor_char(text, at.offset.min(text.len()));
+	let (x, y, h) = inline.paragraph.caret(span, offset);
+	Some(paragraph_rect(doc, holder, inline, (x, y, 0.0, h)))
+}
+
+/// See [`Document::text_rects`].
+fn range_rects(doc: &Document, a: TextPos, b: TextPos) -> SmallVec<[gfx::Rect; 4]> {
+	/// One inline formatting context's share of the range: its holder, the
+	/// IFC, and the first and last `(span, offset)` inside it.
+	type Share<'a> = (NodeId, &'a InlineLayout, (u32, usize), (u32, usize));
+	fn emit(doc: &Document, share: Option<Share<'_>>, out: &mut SmallVec<[gfx::Rect; 4]>) {
+		if let Some((holder, inline, from, to)) = share {
+			for rect in inline.paragraph.selection_rects(from, to) {
+				out.push(paragraph_rect(doc, holder, inline, rect));
+			}
+		}
+	}
+	let mut out = SmallVec::new();
+	let live = |p: TextPos| text_of(doc, p.node).is_some() && doc.is_attached(p.node);
+	if a == b || !live(a) || !live(b) {
+		return out;
+	}
+	let (start, end) = if cmp_pos(doc, b, a) == Ordering::Less {
+		(b, a)
+	} else {
+		(a, b)
+	};
+	let mut share: Option<Share<'_>> = None;
+	walk(doc, start.node, end.node, |node| {
+		let Some(text) = text_of(doc, node) else {
+			return;
+		};
+		let from = if node == start.node {
+			segment::floor_char(text, start.offset.min(text.len()))
+		} else {
+			0
+		};
+		let to = if node == end.node {
+			segment::floor_char(text, end.offset.min(text.len()))
+		} else {
+			text.len()
+		};
+		if from >= to {
+			return;
+		}
+		// Consecutive text in one paragraph extends its share (one rect per
+		// line instead of one per text node).
+		if let Some((_, inline, _, last)) = &mut share
+			&& let Some(span) = inline.spans.iter().position(|&s| s == node)
+			&& let Ok(span) = u32::try_from(span)
+		{
+			*last = (span, to);
+			return;
+		}
+		let Some((holder, inline, span)) = span_of(doc, node) else {
+			return;
+		};
+		emit(doc, share.take(), &mut out);
+		share = Some((holder, inline, (span, from), (span, to)));
+	});
+	emit(doc, share, &mut out);
+	out
 }
 
 /// Whether viewport point `pos` over `element` is over selectable text
@@ -216,27 +331,28 @@ pub(super) fn over_text(doc: &Document, element: NodeId, pos: [f32; 2]) -> bool 
 
 /// The word around text position `at`.
 fn word_range(doc: &Document, at: TextPos) -> (TextPos, TextPos) {
-	let (node, offset) = at;
+	let TextPos { node, offset } = at;
 	let (start, end) =
-		text_of(doc, node).map_or((offset, offset), |text| textops::word_at(text, offset));
-	((node, start), (node, end))
+		text_of(doc, node).map_or((offset, offset), |text| segment::word_at(text, offset));
+	(TextPos::new(node, start), TextPos::new(node, end))
 }
 
 /// The whole inline formatting context around text position `at`.
 fn paragraph_range(doc: &Document, at: TextPos) -> (TextPos, TextPos) {
-	let whole = ((at.0, 0), (at.0, text_of(doc, at.0).map_or(0, str::len)));
-	let Some((_, inline)) = inline_layout(doc, at.0) else {
+	let whole =
+		(TextPos::new(at.node, 0), TextPos::new(at.node, text_of(doc, at.node).map_or(0, str::len)));
+	let Some((_, inline)) = inline_layout(doc, at.node) else {
 		return whole;
 	};
 	let first = inline
 		.spans
 		.iter()
-		.find_map(|&n| text_of(doc, n).map(|_| (n, 0)));
+		.find_map(|&n| text_of(doc, n).map(|_| TextPos::new(n, 0)));
 	let last = inline
 		.spans
 		.iter()
 		.rev()
-		.find_map(|&n| text_of(doc, n).map(|text| (n, text.len())));
+		.find_map(|&n| text_of(doc, n).map(|text| TextPos::new(n, text.len())));
 	match (first, last) {
 		(Some(first), Some(last)) => (first, last),
 		_ => whole,
@@ -258,7 +374,8 @@ pub(super) fn pointer_down(
 	};
 	let (anchor, focus, unit, origin) = match clicks {
 		0 | 1 => match doc.input.selection {
-			Some(selection) if extend => {
+			// Shift extends from the anchor while its text is still there.
+			Some(selection) if extend && doc.contains(selection.anchor.node) => {
 				(selection.anchor, at, Unit::Char, (selection.anchor, selection.anchor))
 			},
 			_ => (at, at, Unit::Char, (at, at)),
@@ -311,8 +428,11 @@ fn extend_unit(
 	}
 }
 
-/// Replaces the document selection and repaints what changed.
+/// Replaces the document selection and repaints what changed. An end in a
+/// removed text node (a drag whose start was re-rendered away) selects
+/// nothing.
 pub(super) fn set_selection(doc: &mut Document, selection: Option<Selection>) {
+	let selection = selection.filter(|s| doc.contains(s.anchor.node) && doc.contains(s.focus.node));
 	if doc.input.selection == selection {
 		return;
 	}
@@ -335,11 +455,11 @@ pub(super) fn set_selection(doc: &mut Document, selection: Option<Selection>) {
 
 /// Marks the text nodes of a range (and the boxes painting them) for repaint.
 fn repaint(doc: &mut Document, (start, end): (TextPos, TextPos)) {
-	if start == end || !doc.contains(start.0) || !doc.contains(end.0) {
+	if start == end || !doc.contains(start.node) || !doc.contains(end.node) {
 		return;
 	}
 	let mut texts = Vec::new();
-	walk(doc, start.0, end.0, |node| {
+	walk(doc, start.node, end.node, |node| {
 		if doc.node(node).is_text() {
 			texts.push(node);
 		}
@@ -361,8 +481,7 @@ fn cmp_nodes(doc: &Document, a: NodeId, b: NodeId) -> Ordering {
 		return Ordering::Equal;
 	}
 	let chain = |node: NodeId| {
-		let mut chain: SmallVec<[NodeId; 32]> =
-			std::iter::once(node).chain(doc.ancestors(node)).collect();
+		let mut chain: SmallVec<[NodeId; 32]> = doc.inclusive_ancestors(node).collect();
 		chain.reverse();
 		chain
 	};
@@ -391,7 +510,7 @@ fn cmp_nodes(doc: &Document, a: NodeId, b: NodeId) -> Ordering {
 
 /// Document order of two text positions.
 fn cmp_pos(doc: &Document, a: TextPos, b: TextPos) -> Ordering {
-	cmp_nodes(doc, a.0, b.0).then(a.1.cmp(&b.1))
+	cmp_nodes(doc, a.node, b.node).then(a.offset.cmp(&b.offset))
 }
 
 /// Visits nodes in tree order from `from` through `to` (inclusive).
@@ -438,20 +557,20 @@ fn walk(doc: &Document, from: NodeId, to: NodeId, mut visit: impl FnMut(NodeId))
 /// [`super::selection_range`]).
 pub(super) fn range_in(doc: &Document, text: NodeId) -> Option<(usize, usize)> {
 	let (start, end) = doc.input.ordered?;
-	if start == end || !doc.contains(start.0) || !doc.contains(end.0) {
+	if start == end || !doc.contains(start.node) || !doc.contains(end.node) {
 		return None;
 	}
 	let len = text_of(doc, text)?.len();
-	let from = if text == start.0 {
-		start.1
-	} else if cmp_nodes(doc, text, start.0) == Ordering::Greater {
+	let from = if text == start.node {
+		start.offset
+	} else if cmp_nodes(doc, text, start.node) == Ordering::Greater {
 		0
 	} else {
 		return None;
 	};
-	let to = if text == end.0 {
-		end.1.min(len)
-	} else if cmp_nodes(doc, text, end.0) == Ordering::Less {
+	let to = if text == end.node {
+		end.offset.min(len)
+	} else if cmp_nodes(doc, text, end.node) == Ordering::Less {
 		len
 	} else {
 		return None;
@@ -465,11 +584,11 @@ pub(super) fn text(doc: &Document) -> String {
 	let Some((start, end)) = doc.input.ordered else {
 		return out;
 	};
-	if start == end || !doc.contains(start.0) || !doc.contains(end.0) {
+	if start == end || !doc.contains(start.node) || !doc.contains(end.node) {
 		return out;
 	}
 	let mut last_holder = None;
-	walk(doc, start.0, end.0, |node| {
+	walk(doc, start.node, end.node, |node| {
 		let Some(text) = text_of(doc, node) else {
 			return;
 		};
@@ -485,13 +604,13 @@ pub(super) fn text(doc: &Document) -> String {
 		{
 			return;
 		}
-		let from = if node == start.0 {
-			textops::floor_char(text, start.1)
+		let from = if node == start.node {
+			segment::floor_char(text, start.offset)
 		} else {
 			0
 		};
-		let to = if node == end.0 {
-			textops::floor_char(text, end.1)
+		let to = if node == end.node {
+			segment::floor_char(text, end.offset)
 		} else {
 			text.len()
 		};
@@ -504,6 +623,30 @@ pub(super) fn text(doc: &Document) -> String {
 		}
 		last_holder = holder;
 		out.push_str(&text[from..to]);
+	});
+	out
+}
+
+/// The viewport rectangles the selection highlights (see
+/// [`super::selection_rects`]).
+pub(super) fn rects(doc: &Document) -> Vec<gfx::Rect> {
+	let mut out = Vec::new();
+	let Some((start, end)) = doc.input.ordered else {
+		return out;
+	};
+	if start == end || !doc.contains(start.node) || !doc.contains(end.node) {
+		return out;
+	}
+	walk(doc, start.node, end.node, |node| {
+		let Some((a, b)) = range_in(doc, node) else {
+			return;
+		};
+		let Some((holder, inline, span)) = span_of(doc, node) else {
+			return;
+		};
+		for rect in inline.paragraph.selection_rects((span, a), (span, b)) {
+			out.push(paragraph_rect(doc, holder, inline, rect));
+		}
 	});
 	out
 }
@@ -524,5 +667,38 @@ impl Document {
 	/// `getSelection().removeAllRanges()`).
 	pub fn clear_selection(&mut self) {
 		set_selection(self, None);
+	}
+
+	/// The text position under viewport point `[x, y]` (CSS px), or the
+	/// nearest one in the element there when the point is over its padding,
+	/// a gap between paragraphs or past a line's end (DOM
+	/// `caretPositionFromPoint`). Ignores `user-select`: editors that draw
+	/// their own selection over rendered text (Markdown) map pointers with
+	/// it. `None` when no laid-out text is near. Layout must be current.
+	pub fn text_position_at(&self, [x, y]: [f32; 2]) -> Option<TextPos> {
+		let hit = paint::hit_test(self, x, y);
+		let element = hit
+			.and_then(|node| super::dispatch::element_of(self, node))
+			.unwrap_or_else(|| self.root());
+		position_near(self, element, [x, y])
+	}
+
+	/// The caret at `at` as a zero-width viewport rect (CSS px, through
+	/// transforms and scrolling) spanning its line box: where an editor
+	/// draws the caret and reports it to the IME
+	/// ([`Document::set_edit_caret`]). An offset inside a character snaps
+	/// to its start; past the end clamps to the end. `None` when `at` is not
+	/// in laid-out text.
+	pub fn caret_rect(&self, at: TextPos) -> Option<gfx::Rect> {
+		caret_rect(self, at)
+	}
+
+	/// The viewport rects (CSS px, through transforms and scrolling)
+	/// covering the text between `a` and `b` (either order): one per line
+	/// of each paragraph the range crosses, in document order — a text
+	/// selection's highlight. Empty for a collapsed range or ends outside
+	/// laid-out text.
+	pub fn text_rects(&self, a: TextPos, b: TextPos) -> SmallVec<[gfx::Rect; 4]> {
+		range_rects(self, a, b)
 	}
 }

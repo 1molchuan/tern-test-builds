@@ -4,14 +4,39 @@ use web_time::Instant;
 
 use crate::{Document, NodeId, anim, gfx, input, layout, paint, style, text};
 
-/// Wall time [`Document::flush`] spent on style and layout, accumulated until
-/// a driver takes it with [`std::mem::take`].
+/// Wall time [`Document::flush`] spent on style and layout and how many
+/// elements and boxes it touched, accumulated until a driver takes it with
+/// [`std::mem::take`].
+///
+/// The counts show whether a change stayed local: an
+/// edit in one subtree restyles and lays out that subtree and its ancestor
+/// chain, not its clean siblings.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FlushTimes {
 	/// Restyle (cascade, transitions) in ms.
 	pub style_ms:  f64,
 	/// Layout in ms.
 	pub layout_ms: f64,
+	/// Elements whose selectors were matched or cascade re-run.
+	pub restyled:  u64,
+	/// Boxes whose layout algorithm ran (layout cache misses), anonymous
+	/// text boxes included.
+	pub laid_out:  u64,
+	/// Boxes whose layout output was written.
+	pub emitted:   u64,
+}
+
+/// The elements behind [`FlushTimes`]' counts, recorded while
+/// [`Document::work_trace`] is set (a diagnostic: which elements a change
+/// restyled and laid out). Anonymous text boxes are left out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkTrace {
+	/// Elements restyled ([`FlushTimes::restyled`]).
+	pub restyled: Vec<NodeId>,
+	/// Elements laid out ([`FlushTimes::laid_out`]).
+	pub laid_out: Vec<NodeId>,
+	/// Elements whose layout was written ([`FlushTimes::emitted`]).
+	pub emitted:  Vec<NodeId>,
 }
 
 /// Milliseconds since `start`.
@@ -32,6 +57,22 @@ impl Document {
 		}
 	}
 
+	/// Moves the document clock to `now_ms` and drops the wake-ups it
+	/// reached ([`Self::wake_at`]). Drivers call it at the start of a frame,
+	/// before the app's tick, so the tick reads the frame's time and asks
+	/// for its next wake-up afresh; [`Self::update`] calls it too.
+	pub fn set_time(&mut self, now_ms: f64) {
+		self.now = now_ms;
+		self.wake = self.wake.filter(|&at| at > now_ms);
+	}
+
+	/// Asks the driver for a frame at document time `at_ms` (the earliest
+	/// request wins; [`crate::Ui::next_timer_due`] reports it): a periodic
+	/// change, like a cursor blink, without a frame on every refresh.
+	pub fn wake_at(&mut self, at_ms: f64) {
+		self.wake = Some(self.wake.map_or(at_ms, |at| at.min(at_ms)));
+	}
+
 	/// Sets `prefers-reduced-motion`.
 	pub fn set_reduced_motion(&mut self, on: bool) {
 		if self.reduced_motion != on {
@@ -45,13 +86,17 @@ impl Document {
 	/// last paint asked for one: settling layer rasters, scrollbar fades,
 	/// [`paint::PaintCx::request_frame`]).
 	pub fn update(&mut self, now_ms: f64) -> bool {
-		self.now = now_ms;
+		self.set_time(now_ms);
 		anim::tick(self);
-		let blinking = input::tick(self);
+		let scrolling = input::tick(self);
 		self.flush();
 		// After the flush: a class change since the last frame starts its
 		// transitions and animations during this restyle.
-		!self.anim.running().is_empty() || blinking || self.paint.animating
+		!self.anim.running().is_empty()
+			|| scrolling
+			|| self.paint.animating
+			|| self.effect.active()
+			|| self.capture_pending()
 	}
 
 	/// Brings style and layout up to date without advancing time (forced
@@ -71,10 +116,16 @@ impl Document {
 
 	/// Uploads pending images, brings the display list up to date and returns
 	/// it. Painting may rasterize and upload vector masks and SVG background
-	/// images on first use, hence the renderer.
+	/// images on first use, hence the renderer. A playing screen transition
+	/// ends the list, and a requested one captures the frame here
+	/// ([`crate::effect`]), as does a requested screenshot
+	/// ([`crate::screenshot`]).
 	pub fn scene(&mut self, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> &gfx::Scene {
 		self.prepare_images(renderer, gpu);
+		crate::effect::release(self, renderer);
 		paint::build(self, gpu, renderer);
+		crate::effect::end_scene(self, gpu, renderer);
+		crate::screenshot::end_scene(self, gpu, renderer);
 		&self.paint.scene
 	}
 
@@ -106,6 +157,13 @@ impl Document {
 		(&self.paint.scene, GlyphSource { fonts: &mut self.fonts })
 	}
 
+	/// The display list [`Self::scene`] built last with a glyph source over
+	/// the document's fonts, without building it again (for work between
+	/// painting and rendering, like placing native web views).
+	pub fn painted(&mut self) -> (&gfx::Scene, GlyphSource<'_>) {
+		(&self.paint.scene, GlyphSource { fonts: &mut self.fonts })
+	}
+
 	/// A glyph source over the document's fonts for [`gfx::Renderer::render`].
 	pub const fn glyph_source(&mut self) -> GlyphSource<'_> {
 		GlyphSource { fonts: &mut self.fonts }
@@ -121,7 +179,7 @@ impl Document {
 
 /// Rasterizes glyphs for the renderer from a document's [`text::FontSystem`].
 pub struct GlyphSource<'a> {
-	fonts: &'a mut text::FontSystem,
+	pub(crate) fonts: &'a mut text::FontSystem,
 }
 
 impl gfx::GlyphSource for GlyphSource<'_> {

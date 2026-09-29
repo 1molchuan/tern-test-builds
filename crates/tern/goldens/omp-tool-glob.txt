@@ -1,0 +1,4 @@
+# Glob: inline head with pattern and '5 files', a list of file rows (≤ 6 so list, not chips).
+ready
+surface-play "goldens/fixtures/omp-tool-glob.jsonl" until 4
+shot omp-tool-glob

@@ -1,0 +1,5 @@
+# A pane with a long scrollback scrolled back: the overlay scrollbar shows its thumb, sized to the viewport's share.
+ready
+run "seq 1 600"
+scroll 180
+shot scrollbar

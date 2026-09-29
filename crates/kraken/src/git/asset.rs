@@ -1,8 +1,9 @@
 //! The non-text sides of a change.
 //!
-//! Images decoded for preview, Git LFS pointers resolved from the local object
-//! store, binaries and files too large to diff, each as an explicit [`Side`]
-//! the diff surface can show.
+//! Images checked from their headers (the diff surface's image views decode
+//! them), Git LFS pointers resolved from the local object store, binaries and
+//! files too large to diff, each as an explicit [`Side`] the diff surface can
+//! show.
 //!
 //! [`load`] runs on the worker for a [`DiffRequest`] whose diff is binary,
 //! names an image or carries an LFS pointer; [`sizes_exceed`] is the guard
@@ -11,10 +12,10 @@
 use std::{
 	fs,
 	path::{Path, PathBuf},
+	sync::Arc,
 };
 
-use stencil_color::PremulRgba8;
-use stencil_image::{Format, Limits};
+use stencil_image::Format;
 
 use crate::git::{
 	GitError, Repo,
@@ -28,11 +29,6 @@ pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const LFS_POINTER_MAX_BYTES: usize = 1024;
 /// The first line of every LFS pointer.
 const LFS_VERSION: &str = "version https://git-lfs.github.com/spec/v1";
-/// Decoded images larger than this many pixels are refused.
-const MAX_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
-/// Longest side of a preview (larger images are box-downsampled, SVGs
-/// rasterized to fit).
-pub const PREVIEW_MAX_PX: u32 = 2048;
 /// Leading bytes scanned for a NUL (binary) or an `<svg` tag.
 const SNIFF_BYTES: usize = 8000;
 
@@ -64,23 +60,18 @@ impl ImageKind {
 	}
 }
 
-/// A decoded preview: premultiplied sRGB RGBA8, at most
-/// [`PREVIEW_MAX_PX`] on a side.
+/// An image whose headers (or SVG document) read: its encoded bytes, for the
+/// diff surface's image view to decode at whatever zoom it shows.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Picture {
 	/// Source format.
 	pub kind:   ImageKind,
-	/// Source width in px (before any preview downsampling).
+	/// Width in px (SVG: CSS px, rounded up).
 	pub width:  u32,
-	/// Source height in px.
+	/// Height in px.
 	pub height: u32,
-	/// Preview width in px.
-	pub pw:     u32,
-	/// Preview height in px.
-	pub ph:     u32,
-	/// Premultiplied preview pixels, `pw × ph` of them (cast to bytes only
-	/// for the texture upload).
-	pub pixels: Vec<PremulRgba8>,
+	/// The encoded file (shared with the view without a copy).
+	pub bytes:  Arc<[u8]>,
 }
 
 impl std::fmt::Debug for Picture {
@@ -321,7 +312,7 @@ pub fn classify(bytes: &[u8], path: &str, store: Option<&Path>) -> Side {
 fn content(bytes: &[u8], path: &str, lfs: Option<String>) -> Side {
 	let size = bytes.len() as u64;
 	if let Some(kind) = image_kind(bytes, path)
-		&& let Some(picture) = decode(kind, bytes)
+		&& let Some(picture) = probe(kind, bytes)
 	{
 		return Side::Image { picture: Box::new(picture), size, lfs };
 	}
@@ -403,87 +394,20 @@ pub fn image_kind(bytes: &[u8], path: &str) -> Option<ImageKind> {
 		.then_some(ImageKind::Svg)
 }
 
-/// Decodes `bytes` as `kind` into a preview; `None` when it is malformed or
-/// larger than the pixel guard.
-pub fn decode(kind: ImageKind, bytes: &[u8]) -> Option<Picture> {
-	let format = match kind {
-		ImageKind::Raster(format) => format,
-		ImageKind::Svg => return rasterize_svg(bytes),
+/// Reads `bytes` as `kind` without decoding pixels: a raster's headers, an
+/// SVG's document; `None` when they are malformed.
+pub fn probe(kind: ImageKind, bytes: &[u8]) -> Option<Picture> {
+	let (width, height) = match kind {
+		ImageKind::Raster(_) => {
+			let info = stencil_image::info(bytes).ok()?;
+			(info.width, info.height)
+		},
+		ImageKind::Svg => {
+			let [width, height] = stencil_image::svg::Svg::parse(bytes).ok()?.pixel_size(1.0)?;
+			(width, height)
+		},
 	};
-	let limits = Limits { pixels: MAX_IMAGE_PIXELS, ..Limits::NONE };
-	let stencil_image::Bitmap { width, height, pixels } =
-		stencil_image::decode(format, bytes, limits).ok()?;
-	let pixels = pixels.iter().map(|px| px.premultiply()).collect();
-	let (pw, ph, pixels) = downsample(width as usize, height as usize, pixels);
-	Some(Picture {
-		kind,
-		width,
-		height,
-		pw: u32::try_from(pw).ok()?,
-		ph: u32::try_from(ph).ok()?,
-		pixels,
-	})
-}
-
-/// Rasterizes an SVG (or SVGZ) to fit [`PREVIEW_MAX_PX`], keeping its
-/// intrinsic size when smaller.
-fn rasterize_svg(bytes: &[u8]) -> Option<Picture> {
-	let tree = usvg::Tree::from_data(bytes, &usvg::Options::default()).ok()?;
-	let size = tree.size();
-	let (w, h) = (size.width(), size.height());
-	if !(w > 0.0 && h > 0.0) {
-		return None;
-	}
-	#[expect(clippy::cast_precision_loss, reason = "a small pixel bound")]
-	let fit = (PREVIEW_MAX_PX as f32 / w.max(h)).min(1.0);
-	#[expect(
-		clippy::cast_possible_truncation,
-		clippy::cast_sign_loss,
-		reason = "positive and at most PREVIEW_MAX_PX"
-	)]
-	let (pw, ph) = (((w * fit).ceil() as u32).max(1), ((h * fit).ceil() as u32).max(1));
-	let mut pixmap = resvg::tiny_skia::Pixmap::new(pw, ph)?;
-	resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(fit, fit), &mut pixmap.as_mut());
-	#[expect(
-		clippy::cast_possible_truncation,
-		clippy::cast_sign_loss,
-		reason = "SVG sizes are positive and finite"
-	)]
-	let (width, height) = (w.ceil() as u32, h.ceil() as u32);
-	let pixels = PremulRgba8::vec_from_bytes(pixmap.take());
-	Some(Picture { kind: ImageKind::Svg, width, height, pw, ph, pixels })
-}
-
-/// Box-downsamples premultiplied pixels by the smallest integer factor that
-/// fits [`PREVIEW_MAX_PX`].
-fn downsample(
-	width: usize,
-	height: usize,
-	pixels: Vec<PremulRgba8>,
-) -> (usize, usize, Vec<PremulRgba8>) {
-	let max = PREVIEW_MAX_PX as usize;
-	let factor = width.max(height).div_ceil(max);
-	if factor <= 1 {
-		return (width, height, pixels);
-	}
-	let (pw, ph) = (width.div_ceil(factor), height.div_ceil(factor));
-	let mut out = Vec::with_capacity(pw * ph);
-	for py in 0..ph {
-		for px in 0..pw {
-			let mut sum = [0u32; 4];
-			let mut n = 0u32;
-			for y in py * factor..((py + 1) * factor).min(height) {
-				for x in px * factor..((px + 1) * factor).min(width) {
-					for (s, v) in sum.iter_mut().zip(pixels[y * width + x].0) {
-						*s += u32::from(v);
-					}
-					n += 1;
-				}
-			}
-			out.push(PremulRgba8(sum.map(|s| u8::try_from(s / n.max(1)).unwrap_or(u8::MAX))));
-		}
-	}
-	(pw, ph, out)
+	Some(Picture { kind, width, height, bytes: Arc::from(bytes) })
 }
 
 #[cfg(test)]
@@ -555,14 +479,14 @@ mod tests {
 			(picture.kind, picture.width, picture.height, size),
 			(ImageKind::Raster(Format::Png), 2, 1, png.len() as u64)
 		);
-		// Premultiplied: half-transparent blue.
-		assert_eq!(picture.pixels[1], PremulRgba8([0, 0, 128, 128]));
+		// The view decodes the file itself.
+		assert_eq!(&*picture.bytes, &png[..]);
 
-		let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"><rect width="4" height="2" fill="red"/></svg>"#;
+		let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2.5"><rect width="4" height="2" fill="red"/></svg>"#;
 		let Side::Image { picture, .. } = classify(svg, "icon.txt", None) else {
 			panic!("svg sniffed from its tag");
 		};
-		assert_eq!((picture.kind, picture.pw, picture.ph), (ImageKind::Svg, 4, 2));
+		assert_eq!((picture.kind, picture.width, picture.height), (ImageKind::Svg, 4, 3));
 
 		assert_eq!(classify(b"a\0b", "x.bin", None), Side::Binary { size: 3, lfs: None });
 		assert_eq!(classify(b"plain", "x.txt", None), Side::Text { size: 5, lfs: None });
@@ -571,14 +495,6 @@ mod tests {
 			size: 13,
 			lfs:  None,
 		});
-	}
-
-	#[test]
-	fn large_images_downsample_to_the_preview_bound() {
-		let white = PremulRgba8([255; 4]);
-		let (w, h, px) = downsample(4100, 10, vec![white; 4100 * 10]);
-		assert_eq!((w, h), (1367, 4));
-		assert_eq!(px.len(), w * h);
-		assert!(px.iter().all(|&v| v == white));
+		assert_eq!(classify(b"<svg", "broken.svg", None), Side::Text { size: 4, lfs: None });
 	}
 }

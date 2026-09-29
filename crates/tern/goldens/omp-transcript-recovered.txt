@@ -1,0 +1,5 @@
+# A turn that failed once and then succeeded: the failed attempt folds to a muted '↻ Recovered after 1 retry' row (collapsed, discloses the original error), then the answer.
+ready
+surface-play "goldens/fixtures/omp-transcript-recovered.jsonl" until 4
+wait 200
+shot omp-transcript-recovered

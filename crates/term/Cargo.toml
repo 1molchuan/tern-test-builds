@@ -9,18 +9,30 @@ authors.workspace = true
 [dependencies]
 base64.workspace = true
 bytemuck.workspace = true
-libc.workspace = true
 miniz_oxide.workspace = true
 parking_lot.workspace = true
-portable-pty.workspace = true
 regex.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 stencil-color.workspace = true
 stencil-image.workspace = true
+# The user's home and cache directories.
+stencil-platform.workspace = true
 thiserror.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
+web-time.workspace = true
 xxhash-rust.workspace = true
+
+# ConPTY panes: the program's exit and its foreground process on Windows.
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+# A browser has no pseudoterminals, processes or file descriptors: there a
+# terminal only mirrors a program served elsewhere (`Terminal::remote`).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+libc.workspace = true
+portable-pty.workspace = true
 
 [dev-dependencies]
 # Test PNGs in the color types and depths `stencil-image` never writes.

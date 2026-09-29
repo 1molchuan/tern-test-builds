@@ -1,0 +1,4 @@
+# Settings → Dark theme as a `picker md` (101 themes, swatch marks) over the prefs page, mid-preview: selection moved to amethyst, so the palette is restyled live.
+ready
+surface-play "goldens/fixtures/omp-picker-theme.jsonl" until s:2#4
+shot omp-picker-theme

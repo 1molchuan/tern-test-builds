@@ -5,7 +5,9 @@
 //! [`Key`] + [`Held`] and resolves them here, so both report what the macOS
 //! host reports for the same interaction.
 
-use crate::{EditCommand, Key, Modifiers, MouseButton, Point};
+use crate::{EditCommand, Key, Modifiers};
+#[cfg(not(target_os = "ios"))]
+use crate::{MouseButton, Point};
 
 /// Which platform's keyboard conventions apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,13 +35,22 @@ pub struct Held {
 
 impl Held {
 	/// Stencil modifiers under `keymap`: the shortcut key is always `cmd`.
+	/// No side is known ([`Modifiers::right_alt`] stays off).
 	pub const fn modifiers(self, keymap: Keymap) -> Modifiers {
 		match keymap {
-			Keymap::Apple => {
-				Modifiers { shift: self.shift, ctrl: self.ctrl, alt: self.alt, cmd: self.meta }
+			Keymap::Apple => Modifiers {
+				shift:     self.shift,
+				ctrl:      self.ctrl,
+				alt:       self.alt,
+				cmd:       self.meta,
+				right_alt: false,
 			},
-			Keymap::Pc => {
-				Modifiers { shift: self.shift, ctrl: self.meta, alt: self.alt, cmd: self.ctrl }
+			Keymap::Pc => Modifiers {
+				shift:     self.shift,
+				ctrl:      self.meta,
+				alt:       self.alt,
+				cmd:       self.ctrl,
+				right_alt: false,
 			},
 		}
 	}
@@ -232,12 +243,15 @@ pub fn function_key_characters(n: u32) -> Option<char> {
 /// [`Event::Magnify`](crate::Event::Magnify) delta of a Ctrl+wheel `dy`
 /// (px): the inverse of Chrome's pinch-to-wheel mapping (browsers and
 /// Windows precision touchpads report pinches as Ctrl+wheel, which Chrome
-/// zooms by `exp(-dy / 100)`).
+/// zooms by `exp(-dy / 100)`). iOS has no wheel pinches.
+#[cfg(not(target_os = "ios"))]
 pub fn wheel_magnification(dy: f64) -> f64 {
 	(-dy / 100.0).exp() - 1.0
 }
 
-/// How close in time and space the presses of one multi-click must be.
+/// How close in time and space the presses of one multi-click must be (iOS
+/// counts taps itself: `UITouch.tapCount`).
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MultiClick {
 	/// Longest gap between presses, in seconds.
@@ -249,8 +263,10 @@ pub struct MultiClick {
 /// Least distance, in points, a tap may land from the previous one and
 /// still continue its multi-tap: a fingertip or pen lands less precisely
 /// than a mouse clicks, and system double-click rectangles are a few pixels.
+#[cfg(not(target_os = "ios"))]
 pub const TAP_SLOP: f64 = 16.0;
 
+#[cfg(not(target_os = "ios"))]
 impl MultiClick {
 	/// These limits for pen and touch taps: the slop widened to at least
 	/// [`TAP_SLOP`].
@@ -260,6 +276,7 @@ impl MultiClick {
 }
 
 /// A pointer press, remembered to count multi-clicks like AppKit.
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Press {
 	/// Host clock time of the press, in seconds.
@@ -272,6 +289,7 @@ pub struct Press {
 	pub clicks: u32,
 }
 
+#[cfg(not(target_os = "ios"))]
 impl Press {
 	/// The press of `button` at `time` and `pos`: it continues `last`'s
 	/// multi-click (one more click) when it is the same button within
@@ -305,10 +323,9 @@ mod tests {
 	fn pc_shortcut_key_is_ctrl_and_super_is_ctrl_modifier() {
 		let held = Held { ctrl: true, meta: true, ..PLAIN };
 		assert_eq!(held.modifiers(Keymap::Pc), Modifiers {
-			shift: false,
-			ctrl:  true,
-			alt:   false,
-			cmd:   true,
+			ctrl: true,
+			cmd: true,
+			..Modifiers::default()
 		});
 		let super_only = Held { meta: true, ..PLAIN }.modifiers(Keymap::Pc);
 		assert!(super_only.ctrl && !super_only.cmd);

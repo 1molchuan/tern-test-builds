@@ -1,0 +1,393 @@
+//! Overlays (spec §8.7): floating glass panels in the `layer` region
+//! (completion popups, pickers, dialogs, sheets).
+//!
+//! The node's element covers the layer and lets the pointer through; inside
+//! it an optional dim backdrop (`modal`: dims what is under it and takes the
+//! pointer) and the glass card (the design system's glass recipe with rim
+//! light, arriving with `popIn`; still under reduced motion). The card holds
+//! an optional title row (`head` spans) and the body, the slot the view
+//! draws the children into.
+//!
+//! `anchor` places the card: `center` (default), `top` and `bottom` by CSS;
+//! `{node, side}` beside that node's element and `{caret}` at an editor's
+//! caret are placed by [`fit`] after every sync (the anchor may move),
+//! flipping to the other side when that has more room and clamped inside
+//! the layer ([`place`]). `size` is `sm`/`md`/`lg` widths or `full`, a
+//! sheet covering the layer.
+//!
+//! DOM: `div.sf-overlay.at-<anchor>.sz-<size>[.modal] > [div.sf-ov-dim,
+//! div.sf-ov-card(role=dialog, aria-modal)[.above][.nohead] > [div.sf-ov-head >
+//! [span.sf-ov-ic, span.sf-ov-title], div.sf-ov-body]]`. The icon shows
+//! for omp panel sheets (`role` `omp.overlay.<name>`, [`sheet_icon`]).
+
+use std::fmt::Write as _;
+
+use serde_json::Value;
+use stencil_icons::Icon;
+use stencil_term::Node;
+use stencil_ui::{HasUi, NodeId, Tag, gfx};
+
+use crate::{
+	icons,
+	kinds::chips,
+	props::Props,
+	text::{self, Span},
+	view::{Cx, FitWhen, Mounted, Pass},
+};
+
+/// Gap between an anchored card and its anchor, in px.
+const GAP: f32 = 4.0;
+/// Closest an anchored card comes to the layer's edges, in px.
+const MARGIN: f32 = 8.0;
+/// How far a caret-anchored card sits left of the caret, so its rows'
+/// text lines up with the typed text (the card's inner padding), in px.
+const CARET_INSET: f32 = 10.0;
+
+/// Where an overlay goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Anchor {
+	/// Centred in the layer.
+	Center,
+	/// Near the top.
+	Top,
+	/// Near the bottom.
+	Bottom,
+	/// Beside node `id`'s element, on `side` when it fits.
+	Node {
+		/// The node.
+		id:   String,
+		/// The preferred side.
+		side: Side,
+	},
+	/// At the caret of editor `id`.
+	Caret(String),
+}
+
+impl Anchor {
+	/// Parses the wire `anchor`; anything unknown centres.
+	fn parse(value: Option<&Value>) -> Self {
+		match value {
+			Some(Value::String(s)) if s == "top" => Self::Top,
+			Some(Value::String(s)) if s == "bottom" => Self::Bottom,
+			Some(Value::Object(o)) => {
+				let p = Props(o);
+				if let Some(id) = p.str("caret") {
+					Self::Caret(id.to_owned())
+				} else if let Some(id) = p.str("node") {
+					Self::Node {
+						id:   id.to_owned(),
+						side: if p.str("side") == Some("above") {
+							Side::Above
+						} else {
+							Side::Below
+						},
+					}
+				} else {
+					Self::Center
+				}
+			},
+			_ => Self::Center,
+		}
+	}
+
+	/// The anchor's class suffix.
+	const fn class(&self) -> &'static str {
+		match self {
+			Self::Center => "center",
+			Self::Top => "top",
+			Self::Bottom => "bottom",
+			Self::Node { .. } => "node",
+			Self::Caret(_) => "caret",
+		}
+	}
+}
+
+/// Where [`place`] put a card, relative to the layer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placed {
+	/// Left edge.
+	pub x:     f32,
+	/// Top edge.
+	pub y:     f32,
+	/// Tallest the card may be on its side.
+	pub max_h: f32,
+	/// The side of the anchor it sits on.
+	pub side:  Side,
+}
+
+/// A side of an overlay's anchor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+	/// Over the anchor.
+	Above,
+	/// Under the anchor.
+	Below,
+}
+
+/// Places a `size` card beside `anchor` inside a `layer`-sized area.
+///
+/// It goes on the preferred side when the card fits there or that side has
+/// at least as much room, else on the other; left-aligned with the anchor;
+/// clamped [`MARGIN`] inside the layer.
+pub fn place(anchor: gfx::Rect, size: [f32; 2], layer: [f32; 2], prefer: Side) -> Placed {
+	let [w, h] = size;
+	let below_room = layer[1] - (anchor.y + anchor.h) - GAP - MARGIN;
+	let above_room = anchor.y - GAP - MARGIN;
+	let (first, second) = match prefer {
+		Side::Above => (above_room, below_room),
+		Side::Below => (below_room, above_room),
+	};
+	let keep = h <= first || first >= second;
+	let above = (prefer == Side::Above) == keep;
+	let room = if above { above_room } else { below_room }.max(0.0);
+	let h = h.min(room);
+	let y = if above {
+		anchor.y - GAP - h
+	} else {
+		anchor.y + anchor.h + GAP
+	};
+	let y = y.clamp(MARGIN, (layer[1] - h - MARGIN).max(MARGIN));
+	let x = anchor.x.clamp(MARGIN, (layer[0] - w - MARGIN).max(MARGIN));
+	Placed { x, y, max_h: room, side: if above { Side::Above } else { Side::Below } }
+}
+
+/// A drawn overlay.
+#[derive(Default)]
+struct Ov {
+	/// The backdrop (modal).
+	dim:    Option<NodeId>,
+	/// The glass card.
+	card:   Option<NodeId>,
+	/// The title row.
+	head:   Option<NodeId>,
+	/// The title row's role icon holder and title text.
+	icon:   Option<NodeId>,
+	title:  Option<NodeId>,
+	/// The role whose icon is drawn.
+	role:   String,
+	/// The body (children slot, scrolls).
+	body:   Option<NodeId>,
+	/// Head spans drawn.
+	spans:  Vec<Span>,
+	/// The anchor.
+	anchor: Option<Anchor>,
+	/// Inline style set on the card by [`fit`].
+	style:  String,
+}
+
+/// Builds or patches an overlay.
+pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+	if !pass.props {
+		return;
+	}
+	let ui = &mut *cx.ui;
+	let el = m.el;
+	if pass.first || m.get::<Ov>().is_none_or(|o| o.card.is_none()) {
+		let dim = ui.create(Tag::Div);
+		ui.add_class(dim, "sf-ov-dim");
+		ui.set_attr(dim, "aria-hidden", "true");
+		let card = ui.create(Tag::Div);
+		ui.add_class(card, "sf-ov-card");
+		ui.add_class(card, "nohead");
+		ui.set_attr(card, "role", "dialog");
+		let head = ui.create(Tag::Div);
+		ui.add_class(head, "sf-ov-head");
+		// Hidden until `head` has spans (the first draw compares against none).
+		ui.add_class(head, "sf-hidden");
+		let icon = ui.create(Tag::Span);
+		ui.add_class(icon, "sf-ov-ic");
+		ui.add_class(icon, "sf-hidden");
+		ui.set_attr(icon, "aria-hidden", "true");
+		let title = ui.create(Tag::Span);
+		ui.add_class(title, "sf-ov-title");
+		ui.append(head, icon);
+		ui.append(head, title);
+		let body = ui.create(Tag::Div);
+		ui.add_class(body, "sf-ov-body");
+		ui.append(card, head);
+		ui.append(card, body);
+		ui.append(el, dim);
+		ui.append(el, card);
+		m.slot = Some(body);
+		m.fit = Some(FitWhen { always: true, ..FitWhen::default() });
+		*m.state::<Ov>() = Ov {
+			dim: Some(dim),
+			card: Some(card),
+			head: Some(head),
+			icon: Some(icon),
+			title: Some(title),
+			body: Some(body),
+			..Ov::default()
+		};
+	}
+	let p = Props(node.props());
+	let anchor = Anchor::parse(p.get("anchor"));
+	let modal = p.flag("modal");
+	let default_size = if matches!(anchor, Anchor::Caret(_) | Anchor::Node { .. }) {
+		"sm"
+	} else {
+		"md"
+	};
+	let size = p
+		.str("size")
+		.filter(|s| matches!(*s, "sm" | "md" | "lg" | "full"))
+		.unwrap_or(default_size);
+	let spans = p.text("head");
+	let o = m.state::<Ov>();
+	let (Some(dim), Some(card), Some(head)) = (o.dim, o.card, o.head) else {
+		return;
+	};
+	for s in ["sm", "md", "lg", "full"] {
+		ui.toggle_class(el, &format!("sz-{s}"), s == size);
+	}
+	for a in ["center", "top", "bottom", "node", "caret"] {
+		ui.toggle_class(el, &format!("at-{a}"), a == anchor.class());
+	}
+	ui.toggle_class(el, "modal", modal);
+	ui.toggle_class(dim, "sf-hidden", !modal);
+	if modal {
+		ui.set_attr(card, "aria-modal", "true");
+	} else {
+		ui.remove_attr(card, "aria-modal");
+	}
+	if let Some(label) = p.str("aria") {
+		ui.set_attr(card, "aria-label", label.to_owned());
+	} else if text::plain(&spans).trim().is_empty() {
+		ui.remove_attr(card, "aria-label");
+	} else {
+		ui.set_attr(card, "aria-label", text::plain(&spans));
+	}
+	if o.spans != spans {
+		if let Some(title) = o.title {
+			text::render(ui, title, &spans);
+		}
+		// `head: ""` or blank spans are no title: no empty strip.
+		let blank = text::plain(&spans).trim().is_empty();
+		ui.toggle_class(head, "sf-hidden", blank);
+		ui.toggle_class(card, "nohead", blank);
+		o.spans = spans;
+	}
+	let role = p.str("role").unwrap_or_default();
+	if o.role != role
+		&& let Some(holder) = o.icon
+	{
+		let icon = sheet_icon(role);
+		chips::set_icon(ui, holder, icon);
+		ui.toggle_class(holder, "sf-hidden", icon.is_none());
+		role.clone_into(&mut o.role);
+	}
+	if o.anchor.as_ref() != Some(&anchor) {
+		// CSS places the fixed anchors; clear what fit set for the old one.
+		if !o.style.is_empty() {
+			ui.set_style(card, "");
+			o.style.clear();
+		}
+		ui.remove_class(card, "above");
+		ui.remove_class(card, "lost");
+		o.anchor = Some(anchor);
+	}
+}
+
+/// The head icon of an omp panel sheet (`omp.overlay.<name>`, §9).
+fn sheet_icon(role: &str) -> Option<Icon> {
+	let name = match role.strip_prefix("omp.overlay.")? {
+		"usage" => "gauge",
+		"hotkeys" => "keyboard",
+		"login" => "key-round",
+		"sessionInfo" => "info",
+		"planReview" => "list-checks",
+		"ask" => "message",
+		"context" => "layers",
+		_ => return None,
+	};
+	icons::named(name)
+}
+
+/// Places a node- or caret-anchored card beside its anchor (layout is up
+/// to date); hides it while the anchor is not drawn.
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+	let Some(o) = m.get::<Ov>() else { return };
+	let (Some(card), Some(body)) = (o.card, o.body) else {
+		return;
+	};
+	let (target, side) = match &o.anchor {
+		Some(Anchor::Node { id, side }) => (cx.st.nodes.get(id).map(|n| n.el), *side),
+		Some(Anchor::Caret(id)) => (cx.st.nodes.get(id).and_then(|n| n.caret), Side::Below),
+		_ => return,
+	};
+	let ui = &mut *cx.ui;
+	let target = target.filter(|&t| ui.contains(t) && ui.is_attached(t));
+	let lost = target.is_none();
+	ui.toggle_class(card, "lost", lost);
+	let Some(target) = target else { return };
+	let layer = cx.st.regions[2];
+	let (lr, mut ar) = (ui.rect(layer), ui.rect(target));
+	ar.x -= lr.x;
+	ar.y -= lr.y;
+	if matches!(o.anchor, Some(Anchor::Caret(_))) {
+		ar.x -= CARET_INSET;
+	}
+	// The card's natural height, even while capped: the body scrolls what
+	// the cap hides.
+	let [w, h] = ui.box_size(card);
+	let natural = h - ui.client_size(body)[1] + ui.scroll_size(body)[1];
+	let at = place(ar, [w, natural], ui.box_size(layer), side);
+	let mut style = format!("left:{:.1}px;top:{:.1}px", at.x, at.y);
+	if natural > at.max_h {
+		let _ = write!(style, ";max-height:{:.1}px", at.max_h);
+	}
+	ui.toggle_class(card, "above", at.side == Side::Above);
+	let o = m.state::<Ov>();
+	if style != o.style {
+		ui.set_style(card, style.as_str());
+		o.style = style;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn rect(x: f32, y: f32, w: f32, h: f32) -> gfx::Rect {
+		gfx::Rect { x, y, w, h }
+	}
+
+	#[test]
+	fn places_below_when_it_fits() {
+		let at = place(rect(40.0, 20.0, 100.0, 17.0), [200.0, 120.0], [800.0, 600.0], Side::Below);
+		assert_eq!(at, Placed {
+			x:     40.0,
+			y:     41.0,
+			max_h: 600.0 - 37.0 - GAP - MARGIN,
+			side:  Side::Below,
+		});
+	}
+
+	#[test]
+	fn flips_above_near_the_bottom() {
+		// A caret in the dock at the layer's bottom: the popup goes above.
+		let at = place(rect(40.0, 570.0, 2.0, 17.0), [200.0, 120.0], [800.0, 600.0], Side::Below);
+		assert_eq!(at.side, Side::Above);
+		assert_eq!(at.y, 570.0 - GAP - 120.0);
+		// Preferring above near the top flips below.
+		let at = place(rect(40.0, 10.0, 100.0, 17.0), [200.0, 120.0], [800.0, 600.0], Side::Above);
+		assert_eq!(at.side, Side::Below);
+		assert_eq!(at.y, 27.0 + GAP);
+	}
+
+	#[test]
+	fn keeps_the_preferred_side_when_neither_fits_but_it_is_roomier() {
+		let at = place(rect(0.0, 150.0, 10.0, 10.0), [100.0, 400.0], [300.0, 300.0], Side::Above);
+		assert_eq!(at.side, Side::Above);
+		assert_eq!(at.max_h, 150.0 - GAP - MARGIN);
+		assert_eq!(at.y, MARGIN);
+	}
+
+	#[test]
+	fn clamps_inside_the_layer_horizontally() {
+		let at = place(rect(750.0, 20.0, 10.0, 17.0), [200.0, 50.0], [800.0, 600.0], Side::Below);
+		assert_eq!(at.x, 800.0 - 200.0 - MARGIN);
+		let at = place(rect(-30.0, 20.0, 10.0, 17.0), [200.0, 50.0], [800.0, 600.0], Side::Below);
+		assert_eq!(at.x, MARGIN);
+	}
+}

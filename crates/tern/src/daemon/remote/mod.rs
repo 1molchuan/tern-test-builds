@@ -1,0 +1,281 @@
+//! Remoting: session daemons on other machines, over QUIC, with real
+//! logins.
+//!
+//! `tern remote serve` ([`serve`]) listens on UDP port [`DEFAULT_PORT`],
+//! authenticates each client, maps it to a local user through the access
+//! policy ([`policy`]), finds or starts that user's session daemon
+//! ([`super`]) and proxies the client to it. A window connects with
+//! [`connect`] and gets the same [`Client`](super::client::Client) a local
+//! window has: panes, scrollback, structure, directory listings, several
+//! windows (on several machines) live in one session.
+//!
+//! Two modes:
+//! - **System** (root, from launchd or systemd; `tern remote install` writes
+//!   the unit, `/etc/pam.d/tern` and a deny-all `/etc/tern/access.toml`): every
+//!   connection is a real login ([`login`]) — PAM account and session, the
+//!   user's groups, uid and gid, a `utmpx` entry so it shows in `who`, the
+//!   login environment and PAM's per-user limits — before the user's daemon is
+//!   found or started as that user.
+//! - **User** (`tern remote serve --user`): serves only the invoking user's own
+//!   daemon; no login switching. Its default policy lets the keys in
+//!   `~/.ssh/authorized_keys` in (and nothing else; never for root).
+//!
+//! # Transport
+//!
+//! One QUIC connection per window ([`quinn`], TLS 1.3 on *ring*): it
+//! survives address changes (roaming), keeps alive through NAT, and
+//! multiplexes every pane. The client opens one bidirectional **control
+//! stream**: the authentication handshake ([`proto`]), then the daemon's
+//! [`wire`](super::wire) frames both ways — requests up, and replies that
+//! concern no single pane (welcome, structure, listings) down. The server
+//! opens one unidirectional **pane stream** per pane (a `u64` pane id, then
+//! that pane's snapshot, history, output and exit frames in order), so a
+//! pane flooding output never delays another pane's keystroke echo. A client
+//! that loses the network keeps its window, reconnects with backoff
+//! (resuming TLS; the handshake's first flight carries its hello as 0-RTT
+//! when it can), re-authenticates, and resyncs from fresh snapshots
+//! ([`Update::Resync`](super::client::Update::Resync)); requests made
+//! meanwhile are queued.
+//!
+//! # Authentication
+//!
+//! - **The server** proves itself with a host key ([`tls`]) generated on first
+//!   run. Clients pin its fingerprint trust-on-first-use in `known_hosts` in
+//!   Tern's config directory ([`known`]): first contact asks
+//!   ([`ConnectError::UnknownHost`]), a changed key is a hard error.
+//! - **The client** proves who it is one of two ways ([`auth`]):
+//!   - an SSH key, from `ssh-agent` or a key file, signing a challenge that
+//!     includes the TLS exporter of this very connection (SSHSIG, namespace
+//!     `tern-auth@stencil.so`); the key must be listed in the target user's
+//!     `authorized_keys`;
+//!   - Tailscale, when the policy turns it on (`tailscale = true`): a peer
+//!     whose connection arrived on this host's Tailscale interface is
+//!     identified by Tailscale's `LocalAPI` `whois` ([`tailscale`]), e.g.
+//!     `alice@github`.
+//!
+//!   The policy then decides which local user that identity may act as.
+//!   The resulting [identity chain](super::identity) goes to the daemon,
+//!   into every pane it starts for this client (`TERN_IDENTITY`), into
+//!   [`Welcome`](super::client::Welcome) and `tern whoami`.
+//!
+//! # Threat model
+//!
+//! Protected against:
+//! - **Network attackers** (on path, spoofing, replaying): everything is TLS
+//!   1.3; the host key is pinned; the SSH proof signs the connection's exporter
+//!   and a fresh server nonce, so a captured signature is worthless on any
+//!   other connection.
+//! - **Unauthenticated clients**: nothing but the handshake runs before
+//!   authentication completes — no daemon is contacted, no user looked up
+//!   beyond the policy and `authorized_keys`, no process started but a bounded
+//!   `tailscale whois`. Pre-auth frames are capped at 64 KiB; at most 64
+//!   connections are before authentication at once, each for at most 15 s from
+//!   its first packet to its denial — TLS handshake, control stream,
+//!   authentication and the denial's delivery included, so a peer that stalls
+//!   any of them (withholding flow-control credit, say) loses its slot.
+//!   Tailscale lookups are few at once and each killed after 3 s. Failed
+//!   attempts are rate-limited per IPv4 address and per IPv6 `/64`, and in
+//!   total ([`limit`]), and answered after a delay with one undifferentiated
+//!   "permission denied".
+//! - **Over-broad access**: the policy denies by default; `root` (and any user)
+//!   needs an explicit line naming it — `users = ["*"]` never matches an
+//!   account with uid 0, whatever its name (rules see the resolved account, and
+//!   a name the password database answers under another spelling admits
+//!   nobody). `authorized_keys` entries with options Tern cannot enforce
+//!   (`command=`, `from=`, `restrict`, `expiry-time=`, `no-pty`, …) are ignored
+//!   rather than widened; the system service reads a user's `authorized_keys`
+//!   only if it, `.ssh` and the home are the user's (or root's) and writable by
+//!   nobody else, checking each as opened with no symlinks below the home, so
+//!   nothing can be swapped in between check and read.
+//! - **Spoofed tailnet sources**: Tailscale identities count only when the
+//!   policy turns them on and the connection was addressed to this host's
+//!   tailnet address on the Tailscale interface.
+//! - **Log and terminal injection**: identity strings a client or tailnet
+//!   supplies are [`sanitize`](super::identity::sanitize)d before they are
+//!   logged, written to `utmpx`, put in the environment or shown.
+//! - **Socket spoofing** (system mode): the server only proxies to a daemon
+//!   socket owned by, and whose peer is, the target user.
+//! - **Other local users**: a session daemon's socket is `0600` in a directory
+//!   created `0700`, and the daemon drops every connection whose peer is
+//!   neither its user nor root — another user (or a remote client logged in as
+//!   one) gets no panes, listings or identities.
+//! - **Skipped or forged identity stamps**: the proxy forwards nothing before
+//!   the client's hello and stamps it with the verified chain; the daemon
+//!   itself acts on nothing but a hello (and `Whoami`) before one.
+//! - **Leaked privileges**: the user's daemon starts with no descriptor but its
+//!   standard three (everything else is close-on-exec), after the groups, gid
+//!   and uid are dropped for good. Every PAM item and step is checked; a
+//!   failure refuses the login, and failures ending a session are logged.
+//!   Without libpam, system mode refuses logins unless the policy says `pam =
+//!   "optional"`. `utmpx` failures are logged.
+//! - **Tampered pins**: `known_hosts` pins nothing when it or its directory is
+//!   another user's, writable by others, or a symlink; it is changed under a
+//!   lock, through a private temporary file and a rename.
+//!
+//! Trusted, not defended against:
+//! - The host's root, the target user's own processes (they can connect to
+//!   their own daemon and claim any identity for panes they start), and
+//!   `tailscaled`: a Tailscale identity is as good as the tailnet's.
+//! - The network below Tailscale: the interface check relies on the host not
+//!   accepting tailnet-addressed packets from other interfaces. Linux answers
+//!   packets for a local address on any interface (the weak host model);
+//!   tailscaled's firewall rules drop tailnet sources arriving elsewhere.
+//!   **Deployment requirement**: turn `tailscale = true` on only where those
+//!   rules (or an equivalent firewall) are in force; elsewhere use SSH keys.
+//! - Hops a client claims from earlier connections (`TERN_IDENTITY` of the pane
+//!   it runs in): shown as the chain's prefix, never used to decide access.
+//! - First contact: trust-on-first-use pins whatever answers the first time;
+//!   compare the fingerprint `tern remote serve` prints.
+//! - Denial of service by a flood of handshakes: bounded by the limiter and
+//!   QUIC's address validation, not prevented — and the global failure budget,
+//!   once a flood from many networks spends it, refuses everyone (legitimate
+//!   users too) until its window passes.
+
+mod spec;
+
+pub use spec::{DEFAULT_PORT, HostSpec, ParseError, add_host, hosts, remove_host};
+
+// The client side (QUIC, keys from ssh-agent or files, pinned host keys,
+// discovery) runs wherever there are sockets: Unix and Windows.
+#[cfg(not(target_arch = "wasm32"))]
+mod agent;
+#[cfg(not(target_arch = "wasm32"))]
+mod auth;
+#[cfg(not(target_arch = "wasm32"))]
+mod client;
+#[cfg(not(target_arch = "wasm32"))]
+mod discover;
+// The service side (logins, PAM, utmpx, the access policy) serves from a
+// Unix host; an iOS app or a Windows machine is only ever a client.
+#[cfg(all(unix, not(target_os = "ios")))]
+mod install;
+#[cfg(not(target_arch = "wasm32"))]
+mod known;
+#[cfg(all(unix, not(target_os = "ios")))]
+mod limit;
+#[cfg(all(unix, not(target_os = "ios")))]
+mod login;
+#[cfg(all(unix, not(target_os = "ios")))]
+mod pam;
+#[cfg(all(unix, not(target_os = "ios")))]
+mod policy;
+#[cfg(not(target_arch = "wasm32"))]
+mod proto;
+#[cfg(all(unix, not(target_os = "ios")))]
+mod serve;
+#[cfg(not(target_arch = "wasm32"))]
+mod tailscale;
+#[cfg(not(target_arch = "wasm32"))]
+mod tls;
+#[cfg(all(unix, not(target_os = "ios")))]
+mod utmp;
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::process::ExitCode;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use client::{Auth, ConnectError, Options, connect, connect_with, trust};
+#[cfg(not(target_arch = "wasm32"))]
+pub use discover::{Peer, PeerSource, discover};
+#[cfg(not(target_arch = "wasm32"))]
+pub use known::{Check, KnownHosts};
+
+/// `tern remote SUBCOMMAND …`: the network service and its tools (on iOS
+/// and Windows only the tools).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn main() -> ExitCode {
+	let args: Vec<String> = std::env::args().skip(2).collect();
+	let (command, rest) = args
+		.split_first()
+		.map_or(("", &[][..]), |(c, r)| (c.as_str(), r));
+	match command {
+		#[cfg(all(unix, not(target_os = "ios")))]
+		"serve" => serve::main(rest),
+		#[cfg(all(unix, not(target_os = "ios")))]
+		"install" => install::main(rest),
+		#[cfg(all(unix, not(target_os = "ios")))]
+		"login" => login::main(rest),
+		"trust" => trust_main(rest),
+		"hosts" => {
+			for spec in hosts() {
+				println!("{spec}");
+			}
+			ExitCode::SUCCESS
+		},
+		"discover" => {
+			for peer in discover() {
+				println!("{}\t{}\t{}", peer.name, peer.spec, peer.source);
+			}
+			ExitCode::SUCCESS
+		},
+		_ => {
+			eprintln!(
+				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--access FILE] \
+				 [--authorized-keys FILE]\n       tern remote install [--prefix DIR]\n       tern \
+				 remote trust HOST FINGERPRINT\n       tern remote hosts | discover"
+			);
+			ExitCode::from(2)
+		},
+	}
+}
+
+/// The identity chain of the peer at `peer` whose connection reached this
+/// host's `local` address over Tailscale, when the access policy at
+/// `access` turns Tailscale on and lets the peer's login act as this
+/// process's user: how `tern web serve` admits browsers on the tailnet
+/// without a token. Blocks for at most [`tailscale::TIMEOUT`].
+///
+/// # Errors
+/// Why the peer is not admitted (for the log).
+#[cfg(all(unix, not(target_os = "ios")))]
+pub(super) fn tailnet_identity(
+	access: &std::path::Path,
+	peer: std::net::SocketAddr,
+	local: std::net::IpAddr,
+) -> Result<super::identity::Identity, String> {
+	use super::identity::{self, Hop, Identity, Method};
+	let policy = policy::Policy::load(access)?;
+	// As for the network service: only when the policy turns Tailscale on
+	// and the connection came in over the Tailscale interface.
+	if !policy.tailscale()
+		|| !tailscale::is_tailnet(peer.ip())
+		|| !tailscale::arrived_on_tailnet(Some(local))
+	{
+		return Err(String::from("not a Tailscale connection the policy lets in"));
+	}
+	let who = tailscale::whois(peer)?;
+	let account =
+		login::Account::current().ok_or("this user has no password database entry")?;
+	if !policy.allows(Method::Tailscale, &who.principal, &account.name, account.uid) {
+		return Err(format!("tailscale identity {} may not act as {}", who.principal, account.name));
+	}
+	let from = peer.ip().to_canonical().to_string();
+	let node = who.node.split('.').next().unwrap_or_default();
+	let from = if node.is_empty() { from } else { format!("{node} ({from})") };
+	let hop = Hop::new(&who.principal, Method::Tailscale, &from, &identity::hostname(), &account.name);
+	Ok(Identity::chain(Vec::new(), hop))
+}
+
+/// `tern remote trust HOST FINGERPRINT`: pins (or re-pins, after a
+/// deliberate host key change) a host's fingerprint.
+#[cfg(not(target_arch = "wasm32"))]
+fn trust_main(args: &[String]) -> ExitCode {
+	let [host, fingerprint] = args else {
+		eprintln!("usage: tern remote trust HOST FINGERPRINT");
+		return ExitCode::from(2);
+	};
+	let spec = match host.parse::<HostSpec>() {
+		Ok(spec) => spec,
+		Err(error) => {
+			eprintln!("tern remote trust: {error}");
+			return ExitCode::from(2);
+		},
+	};
+	match trust(&spec, fingerprint) {
+		Ok(()) => ExitCode::SUCCESS,
+		Err(error) => {
+			eprintln!("tern remote trust: {error}");
+			ExitCode::FAILURE
+		},
+	}
+}

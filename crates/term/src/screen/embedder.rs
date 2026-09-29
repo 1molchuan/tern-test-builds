@@ -336,6 +336,7 @@ impl Screen {
 	/// reset code itself.
 	pub(super) fn reset_extended_state(&mut self, hard: bool) {
 		self.cwd = None;
+		self.cwd_host = None;
 		self.prompt_settings = super::osc::PromptSettings::default();
 		self.last_exit_status = 0;
 		self.command_running = false;

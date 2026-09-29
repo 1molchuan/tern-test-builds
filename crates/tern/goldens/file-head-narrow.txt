@@ -1,0 +1,28 @@
+# A Markdown block (Source, so the header carries its facts) beside a
+# shell, ever narrower: its header gives way in order. Wide: everything —
+# back/forward, the location (its directory's head already giving way),
+# `Ln 1, Col 1`, Rendered/Source, ⋯. Narrow: the facts hide. Narrower:
+# back/forward hide too (the last folder has given way). Narrowest: the
+# mode control folds into one toggle ("Show Rendered  ⌘E" on hover). The
+# file name, the mode control, ⋯ and the block buttons never leave;
+# nothing overlaps or wraps away.
+layout classic
+ready
+size 1440 720
+file open notes.md split
+wait 200
+key Meta+e
+wait 200
+shot file-head-wide
+size 1200 720
+wait 300
+shot file-head-narrow
+size 1000 720
+wait 300
+shot file-head-narrower
+size 800 720
+wait 300
+shot file-head-narrowest
+hover .tn-pane.file .ed-mode-t .icon-btn
+wait 700
+shot file-head-toggle

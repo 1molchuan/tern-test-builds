@@ -1,0 +1,11 @@
+\e]133;C\a> termview@0.1.0 test
+> vitest run
+
+ \e[31m\e[1mFAIL\e[22m\e[39m src/prompt.test.ts\e[2m > \e[22mbar\e[2m > \e[22mkeeps the frame aligned
+\e[31mAssertionError: expected 79 to be 78\e[39m
+ \e[36m❯\e[39m src/prompt.test.ts:\e[33m42:24\e[39m
+
+\e[2m Test Files \e[22m \e[1m\e[31m1 failed\e[39m\e[22m\e[90m (1)\e[39m
+\e[2m      Tests \e[22m \e[1m\e[31m1 failed\e[39m\e[22m\e[2m | \e[22m\e[1m\e[32m11 passed\e[39m\e[22m\e[90m (12)\e[39m
+\e]133;D;1\a
+\e]133;A\a\e_npp;b;{"v":1,"ephemeral":false,"styled":{"prefix":"","left":["\u001b[0m\u001b[33m\u001b[49m\u001b[36m\u001b[1m\u001b[36m\u001b[36mstencil/crates/termview\u001b[0m\u001b[36m\u001b[0m\u001b[36m\u001b[49m\u001b[36m","\u001b[0m\u001b[36m\u001b[49m \u001b[0m\u001b[36m\u001b[49m\u001b[35m\u001b[39mon \u001b[1m\u001b[35m main\u001b[0m\u001b[35m \u001b[1m\u001b[35m\u001b[31m[!?⇡]\u001b[0m\u001b[31m\u001b[0m\u001b[31m\u001b[49m\u001b[35m","\u001b[0m\u001b[35m\u001b[49m \u001b[0m\u001b[35m\u001b[49m\u001b[32m\u001b[39mvia \u001b[1m\u001b[32m v22.11.0\u001b[0m\u001b[32m\u001b[49m\u001b[32m","\u001b[0m\u001b[32m\u001b[49m \u001b[0m\u001b[32m\u001b[49m\u001b[33m\u001b[39mtook \u001b[1m\u001b[33m2s\u001b[0m\u001b[33m\u001b[49m\u001b[33m","\u001b[0m\u001b[33m\u001b[49m \u001b[0m\u001b[33m\u001b[49m\u001b[34m\u001b[1m\u001b[34m✦\u001b[0m\u001b[34m\u001b[49m\u001b[34m\u001b[0m\u001b[34m\u001b[49m\u001b[30m\u001b[0m\u001b[30m\u001b[49m\u001b[39m"],"gap":"","right":[],"suffix":"\u001b[0m\u001b[49m\u001b[39m","indent":1}}\e\\e[0m\e[49m\e[31m\e[1m\e[31m❯\e[0m\e[31m\e[49m\e[31m\e[0m\e[31m\e[49m\e[30m\e[0m\e[30m\e[49m\e[39m \e[0m\e[49m\e[39m\e]133;B\a

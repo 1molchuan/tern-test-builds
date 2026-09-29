@@ -1,0 +1,4 @@
+# Edit: path head with +5 −2, one diff of 3 hunks whose @@ rows carry function names, no path header in the body.
+ready
+surface-play "goldens/fixtures/omp-tool-edit.jsonl" until 5
+shot omp-tool-edit

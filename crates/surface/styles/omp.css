@@ -1,0 +1,25 @@
+/* omp's roles (spec §6 `role`, §17): how omp's transcript, tools and
+   chrome read in Tern. Everything here refines the generic kinds through
+   [data-role]; unknown roles fall back to the kinds' own look. */
+
+/* tool cards: the role icon carries the tool; outputs sit on a faint well */
+.sf-card[data-role^="omp.tool"]>.sf-card-head .sf-head{color:var(--t1)}
+/* inline tools (bash, eval, proc: frameless in omp's ANSI render) stay
+   frameless: output sits under a hairline rule, no inset box */
+[data-role="omp.tool.bash.output"],[data-role="omp.tool.eval.cell"],[data-role="omp.tool.proc.log"]{padding-left:10px;box-shadow:inset 1px 0 0 var(--l2)}
+[data-role="omp.tool.bash.command"]{color:var(--t1)}
+.sf-code[data-role="omp.tool.bash.command"]{background:none;box-shadow:none}
+.sf-code[data-role="omp.tool.bash.command"] .sf-code-body{padding:0}
+.sf-code[data-role="omp.tool.bash.command"] .sf-lt{padding:0}
+/* the run's meta line (timeout, artifact, exit): quiet, smaller */
+[data-role="omp.tool.stats"]{color:var(--t4);font-size:.92em}
+[data-role="omp.tool.stats"] .sf-t-muted{color:inherit}
+[data-role="omp.tool.error"],[data-role="omp.tool.diagnostics"]{color:var(--bad)}
+[data-role="omp.tool.notice"],[data-role="omp.tool.elided"],[data-role="omp.hint"]{color:var(--t3);font-size:.94em}
+
+/* dock chrome (composer and its bar, working row, HUD): omp-composer.css */
+[data-role="omp.activity"]{padding:2px 12px;color:var(--t2)}
+
+/* todo phases and tasks */
+[data-role="omp.todo.phase"]{color:var(--t2)}
+.sf-card[data-role="omp.task.agent"]{background:transparent}

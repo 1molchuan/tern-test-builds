@@ -1,0 +1,91 @@
+//! The share sheet (`UIActivityViewController`).
+
+use block2::RcBlock;
+use objc2::{
+	msg_send,
+	rc::{Allocated, Retained, Weak},
+	runtime::{AnyClass, AnyObject, Bool},
+};
+use objc2_foundation::{NSArray, NSString, NSURL};
+
+use super::{app::StencilViewController, text::ns, uikit, view::StencilView};
+use crate::{Event, HostError, Rect, ShareData};
+
+/// Shows the share sheet for `data` from `controller`, pointing at `anchor`
+/// in `view` (iPad popovers); [`Event::ShareFinished`] follows.
+pub fn share(
+	view: &StencilView,
+	controller: &StencilViewController,
+	data: &ShareData,
+	anchor: Rect,
+) -> Result<(), HostError> {
+	if data.is_empty() {
+		return Err(HostError::Failed(String::from("nothing to share")));
+	}
+	let mut items: Vec<Retained<AnyObject>> = Vec::new();
+	if let Some(text) = &data.text {
+		items.push(Retained::into_super(Retained::into_super(ns(text))));
+	}
+	for url in &data.urls {
+		if let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) {
+			items.push(Retained::into_super(Retained::into_super(url)));
+		}
+	}
+	for file in &data.files {
+		if let Some(url) = NSURL::from_file_path(file) {
+			items.push(Retained::into_super(Retained::into_super(url)));
+		}
+	}
+	let items = NSArray::from_retained_slice(&items);
+	let class = AnyClass::get(c"UIActivityViewController").expect("UIKit defines sharing");
+	let target = Weak::from(view);
+	let done = RcBlock::new(
+		move |activity: *mut NSString,
+		      completed: Bool,
+		      _items: *mut AnyObject,
+		      _error: *mut AnyObject| {
+			// SAFETY: UIKit passes the chosen activity type or null.
+			let activity = unsafe { activity.as_ref() }.map(NSString::to_string);
+			let service = completed.as_bool().then_some(activity).flatten();
+			if let Some(view) = target.load() {
+				view.dispatch(Event::ShareFinished(service));
+			}
+		},
+	);
+	// SAFETY: `initWithActivityItems:applicationActivities:` takes the items
+	// and no custom activities; the completion handler's block takes the
+	// activity type, the completion flag, returned items and an error.
+	unsafe {
+		let sheet: Allocated<AnyObject> = msg_send![class, alloc];
+		let sheet: Retained<AnyObject> = msg_send![
+			sheet,
+			initWithActivityItems: &*items,
+			applicationActivities: std::ptr::null::<AnyObject>()
+		];
+		let _: () = msg_send![&*sheet, setCompletionWithItemsHandler: &*done];
+		self::anchor(&sheet, view, anchor);
+		let _: () = msg_send![
+			controller,
+			presentViewController: &*sheet,
+			animated: true,
+			completion: std::ptr::null::<AnyObject>()
+		];
+	}
+	Ok(())
+}
+
+/// Points `presented`'s popover (iPad) at `rect` in `view`; no-op where it
+/// presents as a sheet.
+pub fn anchor(presented: &AnyObject, view: &StencilView, rect: Rect) {
+	// SAFETY: `popoverPresentationController` is nil on phones; its source
+	// setters take a view and a `CGRect`.
+	unsafe {
+		let popover: Option<Retained<AnyObject>> =
+			msg_send![presented, popoverPresentationController];
+		if let Some(popover) = popover {
+			let _: () = msg_send![&*popover, setSourceView: view];
+			let source = uikit::rect(rect.x, rect.y, rect.width.max(1.0), rect.height.max(1.0));
+			let _: () = msg_send![&*popover, setSourceRect: source];
+		}
+	}
+}

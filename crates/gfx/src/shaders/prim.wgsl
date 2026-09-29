@@ -2,7 +2,7 @@
 
 struct VOut {
 	@builtin(position) pos: vec4f,
-	@location(0) p: vec2f,
+	@location(0) @interpolate(perspective, SAMPLING) p: vec2f,
 	@location(1) @interpolate(flat) idx: u32,
 };
 
@@ -25,7 +25,119 @@ fn paint(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 	return gradient(pr.paint, p, fp);
 }
 
-// Fill (p0 == 0), uniform ring or per-side border (p0 = widths t r b l).
+// Quarter-ellipse arc length (Ramanujan), 0 when either radius is.
+fn quarter_arc(r: vec2f) -> f32 {
+	if r.x <= 0.0 || r.y <= 0.0 {
+		return 0.0;
+	}
+	return 0.78539816 * (3.0 * (r.x + r.y) - sqrt((3.0 * r.x + r.y) * (r.x + 3.0 * r.y)));
+}
+
+// Position of p along the border's centerline: (side t r b l, arc length s
+// from the side's start, side length). Each side runs clockwise from the
+// middle of its leading corner arc to the middle of its trailing one, so
+// every corner sits on a pattern boundary shared by its two sides.
+fn border_perimeter(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, w: vec4f) -> vec3f {
+	let c0 = rect.xy + vec2f(w.w, w.x) * 0.5;
+	let c1 = rect.xy + rect.zw - vec2f(w.y, w.z) * 0.5;
+	// Centerline radii per corner tl tr br bl.
+	var r = array<vec2f, 4>(
+		max(r0.xy - vec2f(w.w, w.x) * 0.5, vec2f(0.0)),
+		max(r0.zw - vec2f(w.y, w.x) * 0.5, vec2f(0.0)),
+		max(r1.xy - vec2f(w.y, w.z) * 0.5, vec2f(0.0)),
+		max(r1.zw - vec2f(w.w, w.z) * 0.5, vec2f(0.0)),
+	);
+	for (var k = 0u; k < 4u; k++) {
+		if r[k].x <= 0.0 || r[k].y <= 0.0 {
+			r[k] = vec2f(0.0);
+		}
+	}
+	var arc = array<f32, 4>(quarter_arc(r[0]), quarter_arc(r[1]), quarter_arc(r[2]), quarter_arc(r[3]));
+	let straight = vec4f(
+		c1.x - r[1].x - c0.x - r[0].x,
+		c1.y - r[2].y - c0.y - r[1].y,
+		c1.x - r[2].x - c0.x - r[3].x,
+		c1.y - r[3].y - c0.y - r[0].y,
+	);
+	var len = array<f32, 4>(
+		max(arc[0] * 0.5 + straight.x + arc[1] * 0.5, 0.0),
+		max(arc[1] * 0.5 + straight.y + arc[2] * 0.5, 0.0),
+		max(arc[2] * 0.5 + straight.z + arc[3] * 0.5, 0.0),
+		max(arc[3] * 0.5 + straight.w + arc[0] * 0.5, 0.0),
+	);
+	var ws = array<f32, 4>(w.x, w.y, w.z, w.w);
+	// Outward normals of sides t r b l.
+	var n = array<vec2f, 4>(vec2f(0.0, -1.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0), vec2f(-1.0, 0.0));
+	var centers = array<vec2f, 4>(
+		c0 + r[0],
+		vec2f(c1.x - r[1].x, c0.y + r[1].y),
+		c1 - r[2],
+		vec2f(c0.x + r[3].x, c1.y - r[3].y),
+	);
+	// Corner k joins side (k + 3) % 4 (leading) to side k (trailing).
+	for (var k = 0u; k < 4u; k++) {
+		let e = (k + 3u) % 4u;
+		let d = p - centers[k];
+		let a = dot(d, n[e]);
+		let b = dot(d, n[k]);
+		if a <= 0.0 || b <= 0.0 {
+			continue;
+		}
+		// Radius along n[e] is x for the left / right sides, y otherwise.
+		let rk = select(r[k].yx, r[k], (k & 1u) == 0u);
+		let div = select(vec2f(max(ws[e], 1e-3), max(ws[k], 1e-3)), rk, rk.x > 0.0);
+		let t = atan2(b / div.y, a / div.x) * 0.63661977;
+		if t < 0.5 {
+			return vec3f(f32(e), len[e] - arc[k] * (0.5 - t), len[e]);
+		}
+		return vec3f(f32(k), arc[k] * (t - 0.5), len[k]);
+	}
+	// Straight part: the nearest centerline edge.
+	let dist = vec4f(abs(p.y - c0.y), abs(p.x - c1.x), abs(p.y - c1.y), abs(p.x - c0.x));
+	var side = 0u;
+	var best = dist.x;
+	for (var i = 1u; i < 4u; i++) {
+		if dist[i] < best {
+			best = dist[i];
+			side = i;
+		}
+	}
+	var s: f32;
+	switch side {
+		case 0u: { s = p.x - c0.x - r[0].x; }
+		case 1u: { s = p.y - c0.y - r[1].y; }
+		case 2u: { s = c1.x - r[2].x - p.x; }
+		default: { s = c1.y - r[3].y - p.y; }
+	}
+	return vec3f(f32(side), arc[side] * 0.5 + s, len[side]);
+}
+
+// Coverage of the dashed (style 1) or dotted (style 2) pattern at p on a
+// border side of width `w`, `ring` being the plain ring coverage: a whole
+// number of periods per side, a dash or dot centred on each corner.
+fn border_pattern(p: vec2f, pr: Prim, ring: f32) -> f32 {
+	let at = border_perimeter(p, pr.rect, pr.r0, pr.r1, pr.p0);
+	let side = u32(at.x);
+	let style = pr.p1[side];
+	if style < 0.5 {
+		return ring;
+	}
+	let w = pr.p0[side];
+	let unit = select(max(3.0 * w, 2.0), w, style > 1.5);
+	let per = at.z / max(1.0, round(at.z / (2.0 * unit)));
+	if per <= 0.0 {
+		return ring;
+	}
+	let along = at.y - round(at.y / per) * per;
+	if style > 1.5 {
+		let across = rrect_sd(p, pr.rect, pr.r0, pr.r1) + w * 0.5;
+		return edge_cov((length(vec2f(along, across)) - w * 0.5) * g.scale);
+	}
+	return ring * edge_cov((abs(along) - per * 0.25) * g.scale);
+}
+
+// Fill (p0 == 0), uniform ring or per-side border (p0 = widths t r b l,
+// p1 = styles t r b l: 0 solid, 1 dashed, 2 dotted).
 fn shade_rrect(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 	let outer = rrect_cov(p, pr.rect, pr.r0, pr.r1);
 	if outer <= 0.0 {
@@ -42,9 +154,15 @@ fn shade_rrect(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 		let i1 = max(pr.r1 - vec4f(w.y, w.z, w.w, w.z), vec4f(0.0));
 		inner = rrect_cov(p, ir, i0, i1);
 	}
-	let cov = outer * (1.0 - inner);
+	var cov = outer * (1.0 - inner);
 	if cov <= 0.0 {
 		return vec4f(0.0);
+	}
+	if any(pr.p1 != vec4f(0.0)) {
+		cov = border_pattern(p, pr, cov);
+		if cov <= 0.0 {
+			return vec4f(0.0);
+		}
 	}
 	if pr.extra == NONE {
 		return paint(pr, p, fp) * cov;
@@ -76,7 +194,7 @@ fn shade_rrect(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 	var color = c1;
 	if d[m2] < big {
 		let s = (d[m2] - d[m1]) * min(ws[m1], ws[m2]) * g.scale * 0.70710678;
-		color = mix(c2, c1, clamp(0.5 + s, 0.0, 1.0));
+		color = mix(c2, c1, edge_cov(-s));
 	}
 	return color * cov;
 }
@@ -266,7 +384,14 @@ fn shade_stroke(pr: Prim, p: vec2f) -> f32 {
 			best = min(best, dash_sd(p, a, dir, len, start + lj, start + lj + ln, first, last, round_caps, hw));
 		}
 	}
-	return clamp(0.5 - best * g.scale, 0.0, 1.0);
+	return edge_cov(best * g.scale);
+}
+
+// The centre of the pixel holding the surface point `p` (logical px): where
+// textures are read, so MSAA's per-sample shading keeps glyphs and images
+// as sharp as a pixel-rate pass draws them.
+fn pixel_center(p: vec2f) -> vec2f {
+	return g.origin + (floor((p - g.origin) * g.scale) + 0.5) / g.scale;
 }
 
 @fragment
@@ -274,6 +399,7 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 	let pr = prims[in.idx];
 	let p = in.p;
 	let fp = in.pos.xy;
+	let pc = pixel_center(p);
 	var clip = 1.0;
 	if pr.clip != NONE {
 		clip = clip_cov(pr.clip, p);
@@ -291,26 +417,32 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 		}
 		case 2u: {
 			let uv = pr.p1;
-			let local = clamp(floor((p - pr.quad.xy) * g.scale), vec2f(0.0), uv.zw - vec2f(1.0));
+			let local = clamp(floor((pc - pr.quad.xy) * g.scale), vec2f(0.0), uv.zw - vec2f(1.0));
 			let a = textureLoad(mono_atlas, vec2i(uv.xy + local), i32(pr.p0.x), 0).r;
 			out = paint(pr, p, fp) * a;
 		}
 		case 3u: {
 			let uv = pr.p1;
-			let local = clamp(floor((p - pr.quad.xy) * g.scale), vec2f(0.0), uv.zw - vec2f(1.0));
+			let local = clamp(floor((pc - pr.quad.xy) * g.scale), vec2f(0.0), uv.zw - vec2f(1.0));
 			let c = textureLoad(color_atlas, vec2i(uv.xy + local), i32(pr.p0.x), 0);
 			out = c * paint(pr, p, fp).a;
 		}
 		case 4u: {
-			let uv = pr.p1.xy + (p - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
-			var c = textureSampleLevel(tex, lin, uv, 0.0);
+			let uv = pr.p1.xy + (pc - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
+			// p0.z: nearest sampling (pixel-accurate zoom).
+			var c: vec4f;
+			if pr.p0.z > 0.5 {
+				c = textureSampleLevel(tex, near, uv, 0.0);
+			} else {
+				c = textureSampleLevel(tex, lin, uv, 0.0);
+			}
 			if pr.p0.y > 0.5 {
 				c = vec4f(c.r);
 			}
 			out = c * (pr.p0.x * rrect_cov(p, pr.rect, pr.r0, pr.r1));
 		}
 		case 5u: {
-			let uv = pr.p1.xy + (p - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
+			let uv = pr.p1.xy + (pc - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
 			let c = textureSampleLevel(tex, lin, uv, 0.0);
 			let a = select(c.r, c.a, pr.p0.y > 0.5);
 			let inside = rrect_cov(p, pr.rect, vec4f(0.0), vec4f(0.0));

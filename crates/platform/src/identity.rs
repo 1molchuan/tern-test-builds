@@ -29,11 +29,21 @@ pub fn app_identity() -> &'static AppIdentity {
 	IDENTITY.get_or_init(|| {
 		let exe = std::env::current_exe()
 			.ok()
-			.and_then(|path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
+			.and_then(|path| {
+				path
+					.file_stem()
+					.map(|stem| stem.to_string_lossy().into_owned())
+			})
 			.unwrap_or_else(|| String::from("app"));
 		let id: String = exe
 			.chars()
-			.map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' { ch } else { '-' })
+			.map(|ch| {
+				if ch.is_ascii_alphanumeric() || ch == '-' {
+					ch
+				} else {
+					'-'
+				}
+			})
 			.collect();
 		AppIdentity { id: format!("so.stencil.{id}"), name: exe }
 	})

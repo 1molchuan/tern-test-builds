@@ -78,6 +78,27 @@ pub fn swipe(pos: Point, direction: SwipeDirection, width: f64) -> Script {
 	script
 }
 
+/// Three fingers moving together on the trackpad over `pos` (the
+/// scenario's `swipe up|down`): `Began`, [`SWIPE_STEPS`] `Changed` steps
+/// travelling `to` of `stencil_ui`'s swipe distance in `direction`, then
+/// `Ended` unless `hold`.
+pub fn finger_swipe(pos: Point, direction: SwipeDirection, to: f32, hold: bool) -> Script {
+	let travel = f64::from(to * stencil_ui::input::SWIPE_DISTANCE) / f64::from(SWIPE_STEPS);
+	let (dx, dy) = match direction {
+		SwipeDirection::Left => (-travel, 0.0),
+		SwipeDirection::Right => (travel, 0.0),
+		SwipeDirection::Up => (0.0, -travel),
+		SwipeDirection::Down => (0.0, travel),
+	};
+	let step = |dx, dy, phase| Event::FingerSwipe { pos, dx, dy, phase };
+	let mut script = vec![(0, step(0.0, 0.0, ScrollPhase::Began))];
+	script.extend((0..SWIPE_STEPS).map(|_| (1, step(dx, dy, ScrollPhase::Changed))));
+	if !hold {
+		script.push((1, step(0.0, 0.0, ScrollPhase::Ended)));
+	}
+	script
+}
+
 /// A Force Touch click at `pos`: press, pressure stage 1, stage 2, back to
 /// stage 1, release (the scenario's `force-click`).
 pub fn force_click(pos: Point) -> Script {
@@ -197,6 +218,50 @@ pub fn drop_rejected(pos: Point) -> String {
 const FUNCTION_KEYS: [u16; 12] =
 	[0x7a, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6d, 0x67, 0x6f];
 
+/// macOS virtual key code of Shift (`kVK_Shift`): hosts report a modifier
+/// key itself as [`Key::Other`] (`flagsChanged:`).
+const SHIFT: u16 = 0x38;
+/// `kVK_Control`; see [`SHIFT`].
+const CONTROL: u16 = 0x3b;
+/// `kVK_Option`; see [`SHIFT`].
+const OPTION: u16 = 0x3a;
+/// `kVK_RightOption`; see [`SHIFT`].
+const RIGHT_OPTION: u16 = 0x3d;
+/// `kVK_Command`; see [`SHIFT`].
+const COMMAND: u16 = 0x37;
+
+/// Sets the flags modifier key `code` holds in `mods` (`on`: it is down);
+/// other keys change nothing.
+const fn hold(mods: &mut Modifiers, code: u16, on: bool) {
+	match code {
+		SHIFT => mods.shift = on,
+		CONTROL => mods.ctrl = on,
+		OPTION => mods.alt = on,
+		RIGHT_OPTION => {
+			mods.alt = on;
+			mods.right_alt = on;
+		},
+		COMMAND => mods.cmd = on,
+		_ => {},
+	}
+}
+
+/// The [`Event::Key`] of a scenario `keydown` / `keyup` (`down`: a press).
+/// A modifier key alone (`Alt`, `Shift`, …) carries its own flag as
+/// `flagsChanged:` does: held on the press ([`parse_combo`]), gone on the
+/// release.
+///
+/// # Errors
+/// The combo names no known key or modifier.
+pub fn key_event(combo: &str, down: bool) -> Result<Event, String> {
+	let (key, mut mods) = self::combo(combo)?;
+	if let Key::Other(code) = key {
+		hold(&mut mods, code, down);
+	}
+	let chars = key_text(key, mods).unwrap_or_default();
+	Ok(Event::Key { key, chars, mods, repeat: false, down })
+}
+
 /// [`parse_combo`] with the harness's error message.
 ///
 /// # Errors
@@ -208,7 +273,11 @@ pub fn combo(combo: &str) -> Result<(Key, Modifiers), String> {
 }
 
 /// Parses a Playwright-style combo (`Meta+k`, `cmd+shift+z`, `Escape`, `F1`,
-/// `[`, `Shift++`) into a key and modifiers. Like
+/// `[`, `Shift++`, `Alt`) into a key and modifiers.
+///
+/// `AltRight+q` holds the right Option key. A modifier key alone (`Alt`,
+/// `AltRight`, `Shift`, `Control`, `Meta`) is that key, holding its own
+/// flag as when pressed. Like
 /// `charactersIgnoringModifiers`, a letter with Shift reports its uppercase
 /// form.
 pub fn parse_combo(combo: &str) -> Option<(Key, Modifiers)> {
@@ -224,6 +293,10 @@ pub fn parse_combo(combo: &str) -> Option<(Key, Modifiers)> {
 			"meta" | "cmd" | "command" | "controlormeta" => mods.cmd = true,
 			"ctrl" | "control" => mods.ctrl = true,
 			"alt" | "option" | "opt" => mods.alt = true,
+			"altright" | "ralt" | "rightoption" => {
+				mods.alt = true;
+				mods.right_alt = true;
+			},
 			"shift" => mods.shift = true,
 			_ => return None,
 		}
@@ -243,6 +316,11 @@ pub fn parse_combo(combo: &str) -> Option<(Key, Modifiers)> {
 		"pageup" => Key::PageUp,
 		"pagedown" => Key::PageDown,
 		"space" | " " => Key::Space,
+		"shift" => Key::Other(SHIFT),
+		"control" | "ctrl" => Key::Other(CONTROL),
+		"alt" | "option" | "opt" => Key::Other(OPTION),
+		"altright" | "ralt" | "rightoption" => Key::Other(RIGHT_OPTION),
+		"meta" | "cmd" | "command" => Key::Other(COMMAND),
 		f if f.len() > 1
 			&& let Some(n) = f.strip_prefix('f').and_then(|n| n.parse::<usize>().ok())
 			&& (1..=12).contains(&n) =>
@@ -261,6 +339,9 @@ pub fn parse_combo(combo: &str) -> Option<(Key, Modifiers)> {
 			return Some((shifted(ch, mods), mods));
 		},
 	};
+	if let Key::Other(code) = key {
+		hold(&mut mods, code, true);
+	}
 	Some((key, mods))
 }
 
@@ -347,6 +428,26 @@ mod tests {
 		assert_eq!(redo, Some(EditCommand::Redo));
 		assert_eq!(parse_combo("Hyper+k"), None);
 		assert_eq!(parse_combo("Escape"), Some((Key::Escape, Modifiers::default())));
+	}
+
+	#[test]
+	fn a_bare_modifier_holds_its_flag_until_released() {
+		let alt = Modifiers { alt: true, ..Modifiers::default() };
+		assert_eq!(parse_combo("Alt"), Some((Key::Other(OPTION), alt)));
+		let shift_alt = Modifiers { shift: true, ..alt };
+		assert_eq!(parse_combo("Alt+Shift"), Some((Key::Other(SHIFT), shift_alt)));
+		let release = |mods| Event::Key {
+			key: Key::Other(OPTION),
+			chars: String::new(),
+			mods,
+			repeat: false,
+			down: false,
+		};
+		assert_eq!(key_event("Alt", false), Ok(release(Modifiers::default())));
+		assert_eq!(
+			key_event("Shift+Alt", false),
+			Ok(release(Modifiers { shift: true, ..Modifiers::default() }))
+		);
 	}
 
 	/// The pointer of a touch script's only event.

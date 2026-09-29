@@ -4,8 +4,10 @@
 //!
 //! macOS uses `NSSpellChecker` (on one dedicated thread, which the shared
 //! checker needs for a stable thread identity), Windows `ISpellChecker`
-//! (Windows 8+). The web has no spelling service a canvas can reach:
-//! [`available`] is `false` there and every call returns nothing.
+//! (Windows 8+), iOS `UITextChecker` (on the main thread, without
+//! autocorrection). The web has no spelling service a canvas can reach, and
+//! the Linux host drives none: [`available`] is `false` there and every
+//! call returns nothing.
 //!
 //! Every function is thread-safe and blocking (it waits for the service):
 //! call it from a worker thread, not the UI thread. Ranges are UTF-8 byte
@@ -13,6 +15,10 @@
 
 use std::ops::Range;
 
+#[cfg(target_os = "ios")]
+use crate::ios::spelling as imp;
+#[cfg(target_os = "linux")]
+use crate::linux::spelling as imp;
 #[cfg(target_os = "macos")]
 use crate::mac::spelling as imp;
 #[cfg(target_arch = "wasm32")]

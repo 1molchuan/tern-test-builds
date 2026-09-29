@@ -7,7 +7,7 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::{Ui, anim::AnimId};
+use crate::{Ui, anim::AnimId, gfx};
 
 /// Access to an app's [`Ui`] from the app itself, so library components can
 /// attach behavior (a nav group toggling `collapsed`, a toast removing itself)
@@ -24,19 +24,33 @@ pub struct TimerId(u64);
 /// A boxed one-shot app callback.
 type Callback<A> = Box<dyn FnOnce(&mut A)>;
 
+/// A boxed callback taking a screenshot ([`Ui::screenshot`]).
+type ShotCallback<A> = Box<dyn FnOnce(&mut A, gfx::Image)>;
+
 /// Pending timers and finish callbacks of one [`Ui`].
 pub(crate) struct Callbacks<A> {
 	/// Timers as `(due ms, id, callback)`, unordered.
-	timers: Vec<(f64, u64, Callback<A>)>,
+	timers:   Vec<(f64, u64, Callback<A>)>,
 	/// Callbacks waiting for WAAPI animations to finish.
-	finish: FxHashMap<AnimId, Vec<Callback<A>>>,
+	finish:   FxHashMap<AnimId, Vec<Callback<A>>>,
+	/// Changes waiting for an effect's frame capture
+	/// ([`Ui::play_effect_then`]).
+	captured: Vec<Callback<A>>,
+	/// Callbacks waiting for a screenshot ([`Ui::screenshot`]).
+	shots:    Vec<ShotCallback<A>>,
 	/// Next timer id (ids also order timers that are due at the same time).
-	next:   u64,
+	next:     u64,
 }
 
 impl<A> Default for Callbacks<A> {
 	fn default() -> Self {
-		Self { timers: Vec::new(), finish: FxHashMap::default(), next: 0 }
+		Self {
+			timers:   Vec::new(),
+			finish:   FxHashMap::default(),
+			captured: Vec::new(),
+			shots:    Vec::new(),
+			next:     0,
+		}
 	}
 }
 
@@ -69,7 +83,9 @@ impl<A: 'static> Ui<A> {
 	}
 
 	/// Document time (ms) of the earliest pending timer: the app's
-	/// ([`Ui::after`]), the document's tooltip delay
+	/// ([`Ui::after`]), the document's wake-up
+	/// ([`crate::Document::wake_at`]), the focused field's next caret blink, the
+	/// document's tooltip delay
 	/// ([`crate::input::InputState::tooltip_due`]) and a held touch's long
 	/// press ([`crate::input::InputState::long_press_due`]).
 	pub fn next_timer_due(&self) -> Option<f64> {
@@ -78,14 +94,48 @@ impl<A: 'static> Ui<A> {
 			.timers
 			.iter()
 			.map(|(due, ..)| *due)
+			.chain(self.doc.wake)
+			.chain(crate::input::caret_due(&self.doc))
 			.chain(self.doc.input.tooltip_due())
 			.chain(self.doc.input.long_press_due())
 			.reduce(f64::min)
 	}
 
-	/// Whether any timer or finish callback is pending.
+	/// Plays `effect` over what the document shows now
+	/// ([`crate::Document::play_effect`]) and runs `then`, the change the
+	/// effect uncovers, once the next paint has captured the frame (in the
+	/// following [`run_callbacks`]).
+	pub fn play_effect_then(
+		&mut self,
+		effect: crate::effect::Effect,
+		then: impl FnOnce(&mut A) + 'static,
+	) {
+		self.doc.play_effect(effect);
+		self.callbacks.captured.push(Box::new(then));
+	}
+
+	/// Takes a screenshot of the document as the next paint shows it, framed
+	/// by `framing` ([`crate::screenshot`]), and runs `then` with it (in the
+	/// following [`run_callbacks`]). Native only: on the web `then` never
+	/// runs.
+	pub fn screenshot(
+		&mut self,
+		framing: crate::Framing,
+		then: impl FnOnce(&mut A, gfx::Image) + 'static,
+	) {
+		if cfg!(target_arch = "wasm32") {
+			return;
+		}
+		self.doc.request_screenshot(framing);
+		self.callbacks.shots.push(Box::new(then));
+	}
+
+	/// Whether any timer, finish, effect or screenshot callback is pending.
 	pub fn has_callbacks(&self) -> bool {
-		!self.callbacks.timers.is_empty() || !self.callbacks.finish.is_empty()
+		!self.callbacks.timers.is_empty()
+			|| !self.callbacks.finish.is_empty()
+			|| !self.callbacks.captured.is_empty()
+			|| !self.callbacks.shots.is_empty()
 	}
 }
 
@@ -131,6 +181,16 @@ pub fn run_callbacks<A: HasUi>(app: &mut A) -> bool {
 	due.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
 	for (_, _, f) in due {
 		f(app);
+	}
+	if !app.ui().effect_capture_pending() {
+		for f in std::mem::take(&mut app.ui().callbacks.captured) {
+			f(app);
+		}
+	}
+	if let Some(image) = app.ui().take_screenshot() {
+		for f in std::mem::take(&mut app.ui().callbacks.shots) {
+			f(app, image.clone());
+		}
 	}
 	crate::input::run_due(app, A::ui);
 	app.ui().has_callbacks()

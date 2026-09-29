@@ -1,0 +1,387 @@
+//! Browser automation end to end against a real `tern daemon` on a
+//! temporary socket: scripts' ops reach one window (the focused one, else
+//! the newest; the one a block was opened in once pinned), fail at once
+//! with no window and when the window holding them leaves; and a headless
+//! Tern window attached to the daemon runs them: `open` floats a browser
+//! block over the owner without taking focus, `state`, `events` and
+//! `close` answer, runtime ops answer the headless error.
+#![cfg(unix)]
+
+use std::{
+	path::{Path, PathBuf},
+	process::{Child, Command, Output},
+	thread,
+	time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use stencil_tern::daemon::{
+	client::{Client, Update, Welcome},
+	wire::ClientKind,
+};
+
+/// A daemon on its own socket, killed when dropped.
+struct Daemon {
+	/// The process.
+	child:  Child,
+	/// Its socket.
+	socket: PathBuf,
+}
+
+impl Drop for Daemon {
+	fn drop(&mut self) {
+		let _ = self.child.kill();
+		let _ = self.child.wait();
+		let _ = std::fs::remove_file(&self.socket);
+		let mut state = self.socket.as_os_str().to_owned();
+		state.push(".state");
+		let _ = std::fs::remove_file(state);
+	}
+}
+
+/// Starts `tern daemon` on a fresh socket; blocks run `/bin/sh` there.
+fn daemon(name: &str) -> Daemon {
+	let socket =
+		std::env::temp_dir().join(format!("tern-browser-{name}-{}.sock", std::process::id()));
+	let _ = std::fs::remove_file(&socket);
+	let child = Command::new(env!("CARGO_BIN_EXE_tern"))
+		.args(["daemon", "--socket"])
+		.arg(&socket)
+		.env("SHELL", "/bin/sh")
+		.spawn()
+		.expect("the daemon starts");
+	Daemon { child, socket }
+}
+
+/// Connects as `kind`, waiting for the daemon to listen.
+fn connect(socket: &Path, kind: ClientKind) -> (Client, Welcome) {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		match Client::connect_as(socket, kind) {
+			Ok(attached) => return attached,
+			Err(error) if Instant::now() >= deadline => {
+				panic!("no daemon on {}: {error}", socket.display())
+			},
+			Err(_) => thread::sleep(Duration::from_millis(20)),
+		}
+	}
+}
+
+/// `tern browser OP` against the daemon on `socket`, started.
+fn browser(socket: &Path, op: &Value) -> Child {
+	Command::new(env!("CARGO_BIN_EXE_tern"))
+		.args(["browser", &op.to_string(), "--timeout", "15"])
+		.env("TERN_DAEMON_SOCKET", socket)
+		.env_remove("TERN_PANE_SOCKET")
+		.env_remove("TERN_WINDOW_SOCKET")
+		.stdout(std::process::Stdio::piped())
+		.stderr(std::process::Stdio::piped())
+		.spawn()
+		.expect("tern browser runs")
+}
+
+/// What a finished `tern browser` printed, parsed, and whether it exited 0.
+fn answer_of(output: &Output) -> (Value, bool) {
+	let text = String::from_utf8_lossy(&output.stdout);
+	let answer = serde_json::from_str(&text).unwrap_or_else(|e| {
+		panic!(
+			"tern browser printed no JSON ({e}): {text} / {}",
+			String::from_utf8_lossy(&output.stderr)
+		)
+	});
+	(answer, output.status.success())
+}
+
+/// The next op window `window` is asked to run: its call id and JSON.
+fn next_call(window: &Client) -> (u64, Value) {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		let call = window.updates().into_iter().find_map(|u| match u {
+			Update::BrowserCall { call, json, .. } => Some((call, json)),
+			_ => None,
+		});
+		if let Some((call, json)) = call {
+			return (call, serde_json::from_str(&json).expect("ops are JSON"));
+		}
+		assert!(Instant::now() < deadline, "the window got no op");
+		thread::sleep(Duration::from_millis(10));
+	}
+}
+
+/// Asks `op` on `script`'s connection in a thread; its answer, parsed.
+fn ask(script: &Client, op: Value) -> thread::JoinHandle<Value> {
+	let script = script.clone();
+	thread::spawn(move || {
+		let answer = script
+			.browser(&op.to_string(), Some(Duration::from_secs(10)))
+			.expect("an answer");
+		serde_json::from_str(&answer).expect("answers are JSON")
+	})
+}
+
+#[test]
+fn ops_reach_the_focused_window_stay_with_the_window_a_block_opened_in_and_fail_without_one() {
+	let d = daemon("relay");
+	let (script, _) = connect(&d.socket, ClientKind::Cli);
+
+	// No window: an error at once, and `tern browser` exits 1 with it.
+	let output = browser(&d.socket, &json!({ "op": "blocks" }))
+		.wait_with_output()
+		.expect("tern browser ends");
+	let (answer, ok) = answer_of(&output);
+	assert!(!ok, "an error answer fails the command");
+	assert_eq!(answer["error"]["kind"], "no_window", "{answer}");
+
+	// A window that runs no browser ops (a `tern web serve` tab) never
+	// gets one, focused or newest.
+	let (web_tab, _) = connect(&d.socket, ClientKind::Window);
+	take_focus(&web_tab);
+	let asked = ask(&script, json!({ "op": "blocks" }));
+	assert_eq!(asked.join().expect("answered")["error"]["kind"], "no_window");
+
+	// Among the windows that do, the one that said hello last gets
+	// block-less ops, until another takes focus.
+	let (first, _) = connect(&d.socket, ClientKind::Window);
+	offer(&first);
+	let (second, _) = connect(&d.socket, ClientKind::Window);
+	offer(&second);
+	let (_newest, _) = connect(&d.socket, ClientKind::Window);
+	let asked = ask(&script, json!({ "op": "blocks" }));
+	let (call, op) = next_call(&second);
+	assert_eq!(op, json!({ "op": "blocks" }), "relayed as sent");
+	first.answer_browser(call, String::from(r#"{"ok":{"from":"first"}}"#));
+	second.answer_browser(call, String::from(r#"{"ok":{"blocks":[]}}"#));
+	assert_eq!(
+		asked.join().expect("answered"),
+		json!({ "ok": { "blocks": [] } }),
+		"only the callee answers"
+	);
+	take_focus(&first);
+
+	// An open the first window answers pins its block there.
+	let asked = ask(&script, json!({ "op": "open", "owner": 3 }));
+	let (call, _) = next_call(&first);
+	first.answer_browser(call, String::from(r#"{"ok":{"block":42,"url":"about:blank"}}"#));
+	assert_eq!(asked.join().expect("answered")["ok"]["block"], 42);
+	take_focus(&second);
+	let pinned = ask(&script, json!({ "op": "state", "block": 42 }));
+	let (call, op) = next_call(&first);
+	assert_eq!(op["block"], 42, "the block's own window");
+	first.answer_browser(call, String::from(r#"{"ok":{}}"#));
+	pinned.join().expect("answered");
+	let other = ask(&script, json!({ "op": "state", "block": 7 }));
+	let (call, _) = next_call(&second);
+	second.answer_browser(call, String::from(r#"{"ok":{}}"#));
+	other.join().expect("answered");
+
+	// The window leaving fails what it held, and its pins go with it.
+	let held = ask(&script, json!({ "op": "state", "block": 42 }));
+	next_call(&first);
+	first.detach();
+	assert_eq!(held.join().expect("answered")["error"]["kind"], "window_closed");
+	let after = ask(&script, json!({ "op": "state", "block": 42 }));
+	let (call, _) = next_call(&second);
+	second.answer_browser(call, browser_error_json());
+	assert_eq!(after.join().expect("answered")["error"]["kind"], "not_found");
+}
+
+/// Window `window` runs browser ops, and the daemon has heard it.
+fn offer(window: &Client) {
+	window.offer_browsers();
+	window.inspect().expect("the daemon answers in order");
+}
+
+/// Window `window` takes focus, and the daemon has heard it.
+fn take_focus(window: &Client) {
+	window.focus(false);
+	window.focus(true);
+	window.inspect().expect("the daemon answers in order");
+}
+
+/// A `not_found` error answer.
+fn browser_error_json() -> String {
+	stencil_tern::daemon::browser_error("not_found", "no browser block 42 in this window")
+}
+
+/// A headless Tern window attached to the daemon on `socket`, showing one
+/// block (returned once the daemon has its structure).
+#[cfg(target_os = "macos")]
+fn window(socket: &Path) -> (stencil_window::Session<stencil_tern::view::Tern>, u64) {
+	use stencil_window::{Session, Viewport};
+	let args = vec![String::from("--dir"), std::env::temp_dir().to_string_lossy().into_owned()];
+	let mut session = Session::<stencil_tern::view::Tern>::new(args).expect("a GPU and a boot");
+	let viewport = Viewport { width: 1200.0, height: 800.0, scale: 1.0 };
+	session
+		.open("browser", std::env::temp_dir().join("stencil-browser"), viewport, false, "")
+		.expect("tern boots");
+	let (client, welcome) = connect(socket, ClientKind::Window);
+	let app = session.app();
+	app.session.settings.shell = String::from("/bin/sh");
+	app.session.attach(client, welcome);
+	app.render();
+	let shell = session
+		.app()
+		.session
+		.focus_id()
+		.expect("the window's block");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while !listed(socket).contains(&shell) {
+		assert!(Instant::now() < deadline, "the daemon never got the window's structure");
+		frames(&mut session, 50);
+	}
+	(session, shell)
+}
+
+/// Lets `session` run `ms` milliseconds of frames, in real time too.
+#[cfg(target_os = "macos")]
+fn frames(session: &mut stencil_window::Session<stencil_tern::view::Tern>, ms: u64) {
+	let (result, _) = session.control(&format!("wait {ms}"));
+	result.expect("wait");
+	thread::sleep(Duration::from_millis(ms));
+}
+
+/// `tern ls --json`'s blocks of the first tab, as JSON.
+#[cfg(target_os = "macos")]
+fn blocks(socket: &Path) -> Vec<Value> {
+	let output = Command::new(env!("CARGO_BIN_EXE_tern"))
+		.args(["ls", "--json"])
+		.env("TERN_DAEMON_SOCKET", socket)
+		.env_remove("TERN_PANE_SOCKET")
+		.output()
+		.expect("tern ls runs");
+	let ls: Value = serde_json::from_slice(&output.stdout).expect("tern ls --json prints JSON");
+	ls["sessions"][0]["tabs"][0]["blocks"]
+		.as_array()
+		.cloned()
+		.unwrap_or_default()
+}
+
+/// The ids `tern ls` lists in the first tab.
+#[cfg(target_os = "macos")]
+fn listed(socket: &Path) -> Vec<u64> {
+	blocks(socket)
+		.iter()
+		.filter_map(|b| b["id"].as_u64())
+		.collect()
+}
+
+/// Runs `tern browser OP` while `session` runs frames; its answer and
+/// whether it exited 0.
+#[cfg(target_os = "macos")]
+fn run(
+	session: &mut stencil_window::Session<stencil_tern::view::Tern>,
+	socket: &Path,
+	op: &Value,
+) -> (Value, bool) {
+	let mut child = browser(socket, op);
+	let deadline = Instant::now() + Duration::from_secs(20);
+	while child.try_wait().expect("tern browser runs").is_none() {
+		assert!(Instant::now() < deadline, "tern browser {op} never answered");
+		frames(session, 16);
+	}
+	answer_of(&child.wait_with_output().expect("its output"))
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_headless_window_opens_a_browser_over_the_owner_and_answers_its_ops() {
+	let d = daemon("window");
+	let (mut session, shell) = window(&d.socket);
+
+	// Open floats a browser block over the owner, the focus staying put.
+	let open = json!({
+		"op": "open", "owner": shell, "url": "https://example.com", "width": 1024, "height": 700,
+	});
+	let (answer, ok) = run(&mut session, &d.socket, &open);
+	assert!(ok, "{answer}");
+	let block = answer["ok"]["block"].as_u64().expect("the new block");
+	assert_eq!(answer["ok"]["url"], "https://example.com");
+	let app = session.app();
+	assert_eq!(app.session.focus_id(), Some(shell), "the focus stays on the owner");
+	let pip = app.session.pip(block).expect("it floats");
+	assert_eq!((pip.owner, pip.natural), (shell, Some((1024.0, 700.0))));
+	assert_eq!(
+		app.session
+			.pane(block)
+			.and_then(|p| p.page())
+			.and_then(|p| p.profile.as_deref()),
+		Some("agent")
+	);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		let listed = blocks(&d.socket);
+		let entry = listed.iter().find(|b| b["id"] == block);
+		if let Some(entry) = entry {
+			assert_eq!(entry["pip"]["owner"], shell);
+			assert_eq!(entry["browser"], "https://example.com");
+			break;
+		}
+		assert!(
+			Instant::now() < deadline,
+			"the structure never showed the browser block: {listed:?}"
+		);
+		frames(&mut session, 50);
+	}
+
+	// Tern-level ops answer from the window.
+	let (state, ok) = run(&mut session, &d.socket, &json!({ "op": "state", "block": block }));
+	assert!(ok, "{state}");
+	assert_eq!(state["ok"]["url"], "https://example.com");
+	assert_eq!(
+		(state["ok"]["width"].as_f64(), state["ok"]["height"].as_f64()),
+		(Some(1024.0), Some(700.0))
+	);
+	assert_eq!(state["ok"]["shown"], true);
+	let (events, _) =
+		run(&mut session, &d.socket, &json!({ "op": "events", "block": block, "after": 0 }));
+	assert!(events["ok"]["events"].is_array(), "{events}");
+	assert_eq!(events["ok"]["dropped"], 0);
+	let (viewport, ok) = run(
+		&mut session,
+		&d.socket,
+		&json!({ "op": "viewport", "block": block, "width": 800, "height": 600 }),
+	);
+	assert!(ok, "{viewport}");
+	assert_eq!(session.app().session.pip(block).and_then(|p| p.natural), Some((800.0, 600.0)));
+	let (bad, ok) = run(&mut session, &d.socket, &json!({ "op": "goto", "block": block }));
+	assert!(!ok);
+	assert_eq!(bad["error"]["kind"], "invalid", "{bad}");
+	let (terminal, _) = run(&mut session, &d.socket, &json!({ "op": "state", "block": shell }));
+	assert_eq!(terminal["error"]["kind"], "not_found", "a terminal is no browser block");
+	let (nowhere, _) = run(&mut session, &d.socket, &json!({ "op": "open", "owner": 999_999 }));
+	assert_eq!(nowhere["error"]["kind"], "not_found", "{nowhere}");
+	let (huge, _) = run(
+		&mut session,
+		&d.socket,
+		&json!({ "op": "viewport", "block": block, "width": 1e100, "height": 600 }),
+	);
+	assert_eq!(huge["error"]["kind"], "invalid", "{huge}");
+	let (unread, _) = run(&mut session, &d.socket, &json!({ "op": "dialog", "block": block }));
+	assert_eq!(unread["error"]["kind"], "invalid", "a dialog answer names `accept`: {unread}");
+
+	// Runtime ops reach the page, which a headless session does not show.
+	let (eval, ok) = run(
+		&mut session,
+		&d.socket,
+		&json!({
+			"op": "eval", "block": block, "function": "() => document.title",
+		}),
+	);
+	assert!(!ok);
+	assert_eq!(eval["error"]["kind"], "failed", "{eval}");
+	assert_eq!(eval["error"]["message"], "a headless session shows no pages");
+
+	// Close takes the block away; a block the user closes is gone too.
+	let (closed, ok) = run(&mut session, &d.socket, &json!({ "op": "close", "block": block }));
+	assert!(ok, "{closed}");
+	assert!(session.app().session.pane(block).is_none());
+	let (gone, _) = run(&mut session, &d.socket, &json!({ "op": "state", "block": block }));
+	assert_eq!(gone["error"]["kind"], "not_found");
+	let (again, _) = run(&mut session, &d.socket, &json!({ "op": "open", "owner": shell }));
+	let user_closed = again["ok"]["block"].as_u64().expect("another block");
+	let app = session.app();
+	app.session.close_pane(user_closed);
+	app.render();
+	let (gone, _) = run(&mut session, &d.socket, &json!({ "op": "blocks" }));
+	assert_eq!(gone["ok"]["blocks"], json!([]), "{gone}");
+}

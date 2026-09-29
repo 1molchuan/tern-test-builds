@@ -6,6 +6,12 @@
 //! Every app gets them without code: `stencil-window`'s drivers keep one
 //! [`TooltipLayer`] per document and call [`TooltipLayer::sync`] after each
 //! update. Apps only write `title` (or `aria-label` on icon-only controls).
+//!
+//! A tooltip opens below its anchor, or above when that overflows. The
+//! attribute `data-tip-side="above"|"below"` on the anchor or an ancestor
+//! makes it prefer that side (it still flips when the side overflows and the
+//! other does not): controls over a native web view keep their tooltips off
+//! the page, which draws above everything the document draws.
 
 use stencil_ui::{Document, NodeId, Tag, gfx, input::Tooltip};
 
@@ -97,11 +103,36 @@ pub fn tooltip_parts(text: &str) -> Vec<TooltipPart<'_>> {
 	parts
 }
 
-/// Where a `size` tooltip for `tip` goes in a `viewport`: under the anchor
-/// (and the cursor), or over it when that overflows the bottom; centred on a
-/// small anchor or else on the pointer; clamped inside the window. Returns
-/// the top-left corner and whether it sits above.
-fn place(tip: &Tooltip, size: [f32; 2], viewport: [f32; 2]) -> ([f32; 2], bool) {
+/// The side a tooltip prefers (`data-tip-side`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+	/// Over the anchor.
+	Above,
+	/// Under the anchor and the cursor (the default).
+	Below,
+}
+
+impl Side {
+	/// The side `anchor` or its nearest ancestor with `data-tip-side` asks
+	/// for; below without one.
+	fn of(doc: &Document, anchor: NodeId) -> Self {
+		let asked = doc
+			.inclusive_ancestors(anchor)
+			.find_map(|node| doc.attr(node, "data-tip-side"))
+			.and_then(stencil_ui::AttrValue::text);
+		match asked.as_deref() {
+			Some("above") => Self::Above,
+			_ => Self::Below,
+		}
+	}
+}
+
+/// Where a `size` tooltip for `tip` goes in a `viewport`: on its preferred
+/// `side` of the anchor (below also clears the cursor), or on the other
+/// when that side overflows and the other fits; centred on a small anchor or
+/// else on the pointer; clamped inside the window. Returns the top-left
+/// corner and whether it sits above.
+fn place(tip: &Tooltip, side: Side, size: [f32; 2], viewport: [f32; 2]) -> ([f32; 2], bool) {
 	let gfx::Rect { x, y, w, h } = tip.rect;
 	let [px, py] = tip.pointer;
 	let [tw, th] = size;
@@ -112,12 +143,16 @@ fn place(tip: &Tooltip, size: [f32; 2], viewport: [f32; 2]) -> ([f32; 2], bool) 
 	let (top, bottom) = (top.min(py), bottom.max(py + CURSOR));
 	let below = bottom + GAP;
 	let above = top - GAP - th;
-	let flip = below + th > vh - EDGE && above >= EDGE;
-	let ty = if flip { above } else { below };
+	let (fits_below, fits_above) = (below + th <= vh - EDGE, above >= EDGE);
+	let up = match side {
+		Side::Above => fits_above || !fits_below,
+		Side::Below => !fits_below && fits_above,
+	};
+	let ty = if up { above } else { below };
 	let ty = ty.min(vh - EDGE - th).max(EDGE);
 	let cx = if w > WIDE { px } else { x + w / 2.0 };
 	let tx = (cx - tw / 2.0).min(vw - EDGE - tw).max(EDGE);
-	([tx, ty], flip)
+	([tx, ty], up)
 }
 
 /// The overlay drawing a document's tooltip; one per document, owned by the
@@ -178,7 +213,8 @@ impl TooltipLayer {
 		doc.flush();
 		let layout = &doc.node(node).layout;
 		let size = [layout.width, layout.height];
-		let ([x, y], above) = place(&tip, size, doc.viewport);
+		let side = Side::of(doc, tip.anchor);
+		let ([x, y], above) = place(&tip, side, size, doc.viewport);
 		doc.set_style_prop(node, "left", &format!("{x}px"));
 		doc.set_style_prop(node, "top", &format!("{y}px"));
 		doc.toggle_class(node, "above", above);
@@ -254,13 +290,13 @@ mod tests {
 	fn placement_flips_at_the_bottom_and_clamps_to_the_window() {
 		let viewport = [800.0, 600.0];
 		let button = gfx::Rect { x: 100.0, y: 14.0, w: 28.0, h: 28.0 };
-		let ([x, y], above) = place(&tip(button, [114.0, 28.0]), [80.0, 24.0], viewport);
+		let ([x, y], above) = place(&tip(button, [114.0, 28.0]), Side::Below, [80.0, 24.0], viewport);
 		assert!(!above);
 		assert_eq!(x, 74.0, "centred on the anchor");
 		assert!(y >= 28.0 + CURSOR, "clear of the cursor");
 
 		let low = gfx::Rect { x: 760.0, y: 570.0, w: 28.0, h: 24.0 };
-		let ([x, y], above) = place(&tip(low, [774.0, 582.0]), [120.0, 24.0], viewport);
+		let ([x, y], above) = place(&tip(low, [774.0, 582.0]), Side::Below, [120.0, 24.0], viewport);
 		assert!(above, "no room below");
 		assert_eq!(y, 570.0 - GAP - 24.0);
 		assert_eq!(x, 800.0 - EDGE - 120.0, "clamped to the right edge");
@@ -269,9 +305,38 @@ mod tests {
 	#[test]
 	fn tall_wide_anchors_place_by_the_pointer() {
 		let row = gfx::Rect { x: 0.0, y: 100.0, w: 600.0, h: 300.0 };
-		let ([x, y], above) = place(&tip(row, [300.0, 200.0]), [100.0, 24.0], [800.0, 600.0]);
+		let ([x, y], above) =
+			place(&tip(row, [300.0, 200.0]), Side::Below, [100.0, 24.0], [800.0, 600.0]);
 		assert!(!above);
 		assert_eq!(x, 250.0);
 		assert_eq!(y, 200.0 + CURSOR + GAP);
+	}
+
+	#[test]
+	fn a_preferred_side_holds_until_it_overflows() {
+		let viewport = [800.0, 600.0];
+		let strip = gfx::Rect { x: 400.0, y: 300.0, w: 28.0, h: 28.0 };
+		let ([_, y], above) = place(&tip(strip, [414.0, 314.0]), Side::Above, [80.0, 24.0], viewport);
+		assert!(above, "room on both sides: the preferred one");
+		assert_eq!(y, 300.0 - GAP - 24.0);
+
+		let top = gfx::Rect { x: 400.0, y: 10.0, w: 28.0, h: 28.0 };
+		let ([_, y], above) = place(&tip(top, [414.0, 24.0]), Side::Above, [80.0, 24.0], viewport);
+		assert!(!above, "no room above: flips below");
+		assert!(y >= 24.0 + CURSOR);
+	}
+
+	#[test]
+	fn the_side_comes_from_the_nearest_ancestor_asking() {
+		let mut doc = Document::new();
+		let strip = doc.create(Tag::Div);
+		let button = doc.create(Tag::Button);
+		doc.append(doc.body(), strip);
+		doc.append(strip, button);
+		assert_eq!(Side::of(&doc, button), Side::Below);
+		doc.set_attr(strip, "data-tip-side", "above");
+		assert_eq!(Side::of(&doc, button), Side::Above);
+		doc.set_attr(button, "data-tip-side", "below");
+		assert_eq!(Side::of(&doc, button), Side::Below, "the anchor's own wins");
 	}
 }

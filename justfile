@@ -51,6 +51,16 @@ check-windows:
 build-windows *args:
     CARGO_TARGET_DIR=target/xwin cargo xwin build -p stencil-app --release --locked --target x86_64-pc-windows-msvc {{ args }}
 
+# Typecheck Tern's Linux (Wayland) client from any host (C deps need a Linux C toolchain: see tools/linux).
+[group('build & check')]
+check-linux:
+    cargo check -p stencil-platform -p stencil-gfx -p stencil-window -p stencil-tern --all-targets --target x86_64-unknown-linux-gnu
+
+# Build Tern in a Linux container, shoot goldens headless and two tab windows on a headless Weston into target/linux-verify.
+[group('build & check')]
+linux-verify *args:
+    tools/linux/verify.sh {{ args }}
+
 # Typecheck a single crate, e.g. `just check-pkg stencil-app`.
 [group('build & check')]
 check-pkg pkg:
@@ -96,44 +106,46 @@ ref *args:
     [ -d tools/ref/node_modules ] || bun install --cwd tools/ref
     bun tools/ref/capture.ts {{ args }}
 
-# Writes a PNG + layout JSON per `shot` (no args: every goldens/*.txt).
-# Render scenarios offscreen into target/shots/, e.g. `just shot goldens/01-empty.txt [--size 1440x900@2]`.
+# Writes a PNG + layout JSON per `shot` (no args: every goldens/*.txt). Every app has the same
+# `shot`/`serve`/`ctl`/`--control` command line (stencil-window's runtime; `<app> help`).
+# Render scenarios offscreen into target/shots/stencil-app/, e.g. `just shot goldens/01-empty.txt [--size 1440x900@2]`.
 [group('fidelity')]
 shot *args:
     cargo run -p stencil-app --locked -- shot {{ args }}
 
-# Keep a warm headless session on a Unix socket (default /tmp/stencil.sock) for `just ctl`.
+# Keep a warm headless session on a Unix socket (default /tmp/stencil-app.sock) for `just ctl`.
 [group('fidelity')]
 serve *args:
     cargo run -p stencil-app --locked -- serve {{ args }}
 
-# Examples: `just ctl 'click .backlink.sm'`, `just ctl 'pick 200 30'`, `just ctl stats`.
-# Send one command line to `just serve` and print the reply.
+# Examples: `just ctl 'click .backlink.sm'`, `just ctl 'pick 200 30'`, `just ctl 'tree #pal'`, `just ctl stats`.
+# Send one command line to `just serve` and print the JSON reply.
 [group('fidelity')]
 [positional-arguments]
 ctl *args:
     cargo run -p stencil-app --locked -- ctl "$@"
 
-# The live window with its control socket (/tmp/stencil-live.sock), release-dev build.
+# The live window with its control socket (/tmp/stencil-app-live.sock), release-dev build.
 # `STENCIL_PERF=1 just live` also prints frame timings (p50/p95/max per phase) every 120 frames.
 # Scenario commands inject input through the app's own event path (never the OS cursor/keyboard);
-# extra: `dump [sel]`, `pick x y`, `stats`, `perf [reset]`, `resize W H`, `thaw`, `quit`.
+# extra: `dump [sel]`, `tree [sel]`, `pick x y`, `state`, `stats`, `layers`, `perf [reset]`, `resize W H`, `thaw`, `quit`.
+# `css NAME PATH [LINE]` swaps a stylesheet from disk (`css NAME` drops it, `css` lists); iterate styles without a rebuild.
 [group('fidelity')]
 live *args:
-    cargo run -p stencil-app --profile release-dev --locked -- live {{ args }}
+    cargo run -p stencil-app --profile release-dev --locked -- --control /tmp/stencil-app-live.sock {{ args }}
 
 # Examples: `just live-ctl 'click .backlink.sm'`, `just live-ctl 'wheel 0 -40 ctrl'`, `just live-ctl perf`.
-# Send one command line to `just live` and print the reply.
+# Send one command line to `just live` and print the JSON reply.
 [group('fidelity')]
 [positional-arguments]
 live-ctl *args:
-    cargo run -p stencil-app --profile release-dev --locked -- ctl --socket /tmp/stencil-live.sock "$@"
+    cargo run -p stencil-app --profile release-dev --locked -- ctl --control /tmp/stencil-app-live.sock "$@"
 
-# Shots go to target/shots/live/. Works against `just serve` too (`--socket /tmp/stencil.sock`).
+# Shots go to target/shots/stencil-app/live/. Works against `just serve` too (`--control /tmp/stencil-app.sock`).
 # Replay a scenario file against `just live` in real time, e.g. `just live-run goldens/06-*.txt`.
 [group('fidelity')]
 live-run scenario:
-    cargo run -p stencil-app --profile release-dev --locked -- ctl --socket /tmp/stencil-live.sock --file {{ scenario }}
+    cargo run -p stencil-app --profile release-dev --locked -- ctl --control /tmp/stencil-app-live.sock --file {{ scenario }}
 
 # Report: target/golden/<scenario>/index.html (side-by-side, onion skin, heat map, rect deltas).
 # Capture the Chrome reference and our render of one scenario and diff them, e.g. `just golden 01-empty`.
@@ -153,17 +165,65 @@ golden scenario:
 reel dir=invocation_directory():
     cargo run -p stencil-reel --release --locked -- {{ dir }}
 
-# Render Reel's offscreen captures (reel-{decision,card,diff,chores}.png, reel-mapping.png on the
-# map-reduce path) into `out`, e.g. `REEL_AI=0 just reel-shots /tmp/reel-empty`.
+# Render Reel's offscreen captures (crates/reel/goldens/reel.txt: reel-{mapping,decision,card,diff,chores}.png,
+# light and -dark) into `out`, e.g. `REEL_AI=0 just reel-shots /tmp/reel-empty`.
 [group('reel')]
 reel-shots dir=invocation_directory() out="target/shots/reel":
-    SHOT_DIR={{ absolute_path(out) }} cargo run -p stencil-reel --locked -- {{ dir }}
+    cargo run -p stencil-reel --locked -- shot reel --flat --repo {{ dir }} --out {{ absolute_path(out) }}
 
 # Regenerate Reel's analysis/clustering/AI parity fixtures from the Electron prototype
 # (`REEL_SRC`, default /work/llm-git/demos/reel).
 [group('reel')]
 reel-oracle:
     bun tools/reel/oracle.ts
+
+# ---------------------------------------------------------------------------
+# Kraken
+# ---------------------------------------------------------------------------
+
+# Extra flags pass through, e.g. `just kraken . --control 0` for the automation endpoint.
+# Open Kraken, the git client, on the repository containing `dir` (default: the cwd).
+[group('kraken')]
+kraken dir=invocation_directory() *flags:
+    cargo run -p stencil-kraken --release --locked -- {{ dir }} {{ flags }}
+
+# Views (crates/kraken/goldens/<view>.txt) default to a standard set; `KRAKEN_SHOT_REPO` (default: the cwd)
+# and `KRAKEN_SHOT_OUT` (default: target/shots/kraken) pick the repository and output, e.g.
+# `KRAKEN_SHOT_REPO=/work/kraken-rs just kraken-shots graph palette palette-query`.
+# Render Kraken's offscreen captures (`<view>/<view>.png` + `<view>-dark.png` with layout JSON).
+[group('kraken')]
+kraken-shots *views:
+    cargo run -p stencil-kraken --locked -- shot {{ views }} --repo {{ env("KRAKEN_SHOT_REPO", invocation_directory()) }} --out {{ absolute_path(env("KRAKEN_SHOT_OUT", "target/shots/kraken")) }}
+
+# ---------------------------------------------------------------------------
+# Tern
+# ---------------------------------------------------------------------------
+
+# Extra flags pass through, e.g. `just tern . --control 0` for the automation endpoint.
+# Open Tern, the multiplexing terminal, with one tab in `dir` (default: the cwd).
+[group('tern')]
+tern dir=invocation_directory() *flags:
+    cargo run -p stencil-tern --release --locked -- {{ dir }} {{ flags }}
+
+# Scenarios (crates/tern/goldens/<name>.txt) default to a standard set; shells start in `TERN_SHOT_DIR`
+# (default: the cwd), captures go to `TERN_SHOT_OUT` (default: target/shots/tern), e.g.
+# `just tern-shots split find --theme dark`.
+[group('tern')]
+tern-shots *scenarios:
+    cargo run -p stencil-tern --locked -- shot {{ scenarios }} --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path(env("TERN_SHOT_OUT", "target/shots/tern")) }}
+
+# Re-vendor omp's built-in themes into crates/tern/themes/omp.json from the pi checkout
+# (`OMP_SRC`, default /work/pi).
+[group('tern')]
+tern-omp-themes:
+    bun tools/tern/omp-themes.ts
+
+# Regenerate the prompt style picker's previews (crates/tern/assets/prompt-previews/<style>.json),
+# one per preset in crates/term/shell/zsh/prompt-styles, from the zsh integration's sample mode
+# (a fixed set of facts: directory, git state, a failed 2.3s command, …).
+[group('tern')]
+tern-prompt-previews:
+    for f in crates/term/shell/zsh/prompt-styles/*.zsh; do s=$(basename "$f" .zsh); NPP_SAMPLE=1 zsh -f crates/term/shell/zsh/native-prompt "$s" > "crates/tern/assets/prompt-previews/$s.json" || exit 1; done
 
 # ---------------------------------------------------------------------------
 # Web
@@ -179,6 +239,32 @@ web:
 [group('web')]
 web-serve port="8080": web
     python3 -m http.server {{ port }} --bind 127.0.0.1 --directory target/web
+
+# Build Tern's web client (`stencil-tern-web`) and its page into target/tern-web, which
+# `tern web serve` serves (open the address it prints; needs a WebGPU browser).
+[group('web')]
+tern-web:
+    wasm-pack build crates/tern-web --release --target web --no-pack --out-dir ../../target/tern-web/pkg
+    cp crates/tern-web/index.html target/tern-web/index.html
+
+# Typecheck Tern's web client for wasm32 (the tern library and its web entry).
+[group('web')]
+check-tern-web:
+    cargo check -p stencil-tern-web -p stencil-tern --lib --locked --target wasm32-unknown-unknown
+
+# ---------------------------------------------------------------------------
+# iOS
+# ---------------------------------------------------------------------------
+
+# Build Tern.app for an iOS device into target/ios/device (signed with TERN_IOS_IDENTITY + TERN_IOS_PROFILE).
+[group('ios')]
+tern-ios *args:
+    tools/ios/build.sh device {{ args }}
+
+# Build Tern.app for the simulator, install, launch it (args after `--` go to Tern) and screenshot.
+[group('ios')]
+tern-ios-sim *args:
+    tools/ios/run-sim.sh {{ args }}
 
 # ---------------------------------------------------------------------------
 # Licensing

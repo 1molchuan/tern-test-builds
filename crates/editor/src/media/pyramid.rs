@@ -1,0 +1,861 @@
+//! Stills: the decode task and the GPU residency of the mip pyramid.
+//!
+//! The worker ([`Decode`]) reads the headers first (so the view knows the
+//! size, and can fit and name the image before a pixel is decoded). A JPEG
+//! then goes preview-first: its EXIF thumbnail (a placeholder, stretched
+//! over the image until the cover lands), then a reduced decode by DCT
+//! scaling ([`decode_reduced`]) at the level the fitted view needs (within
+//! [`PREVIEW_SLACK`]), from which the cover and every coarser level are
+//! built and sent before the full decode starts. The full decode then
+//! fills in only the finer levels, for zooming in.
+//!
+//! Without a preview, the worker decodes the exact straight pixels, then
+//! builds the pyramid: level 1 by
+//! box-filtering and premultiplying the straight pixels in one pass
+//! ([`halve_premul`]), each further level from the one above, down to
+//! [`MIN_SIDE`]; every level arrives cut into [`IMAGE_TILE`] tiles. Level 0
+//! (full resolution) is never kept premultiplied: its tiles are cropped and
+//! premultiplied by a worker ([`Crop`]) only when the zoom needs them and
+//! only those the viewport covers.
+//!
+//! [`Pyramid`] decides each frame what is on the GPU: the **cover** (the
+//! first level that fits one tile: always resident, drawn under everything
+//! so nothing is ever a hole) and the tiles of the level the zoom needs
+//! that the viewport covers (the finest level built between them while the
+//! needed one is not). Uploads are paced at [`IMAGE_UPLOAD_BYTES`] a
+//! frame, nearest the viewport's centre first. Once the needed level is
+//! complete, other levels leave; beyond the view's share of
+//! [`IMAGE_GPU_BUDGET`] the least recently needed tiles leave too.
+
+use std::{cell::Cell, collections::VecDeque, sync::Arc};
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_color::PremulRgba8;
+use stencil_image::{
+	Bitmap, Format, Info, Limits, PremulBitmap, Tile, decode, decode_reduced, halve, halve_premul, info, thumbnail, tile,
+};
+use stencil_ui::{
+	ImageKey, Ui,
+	gfx::{ImageData, ImageFormat},
+};
+use web_time::Instant;
+
+use super::{
+	camera::{self, Camera},
+	paint::Draw,
+};
+use crate::{
+	file::{Failure, FailureKind},
+	limits::{IMAGE_GPU_BUDGET, IMAGE_PIXELS, IMAGE_TILE, IMAGE_UPLOAD_BYTES},
+	work::{Budget, Task},
+};
+
+/// The pyramid stops at the first level whose longer side is at most this.
+const MIN_SIDE: u32 = 64;
+/// How far below the screen's resolution a preview may be (a factor): a
+/// fitted 6000 px photo 1560 device px wide previews at 1500 px (¼), not
+/// 3000 (½), until the full decode brings the exact level.
+const PREVIEW_SLACK: f32 = 1.15;
+
+/// The reduction (a power of two, 0 to 3) a preview of a `size` image
+/// shown fitted in `target` device px decodes at, never past the cover.
+pub fn preview_shift(size: [u32; 2], target: [f32; 2]) -> u32 {
+	let cover = cover_level(&level_sizes(size[0], size[1])) as u32;
+	let scale = (target[0] / size[0] as f32).min(target[1] / size[1] as f32);
+	if !(scale.is_finite() && scale > 0.0) {
+		return cover.min(3);
+	}
+	let shift = (PREVIEW_SLACK / scale).log2().floor().max(0.0) as u32;
+	shift.min(cover).min(3)
+}
+
+thread_local! {
+	/// Image views alive on this thread (they share the GPU budget).
+	static LIVE: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Counts a live view for the shared budget while it exists.
+#[derive(Debug)]
+pub struct Live;
+
+impl Live {
+	/// Registers a view.
+	pub fn new() -> Self {
+		LIVE.with(|live| live.set(live.get() + 1));
+		Self
+	}
+}
+
+impl Drop for Live {
+	fn drop(&mut self) {
+		LIVE.with(|live| live.set(live.get().saturating_sub(1)));
+	}
+}
+
+/// This view's share of the GPU budget.
+fn budget() -> usize {
+	IMAGE_GPU_BUDGET / LIVE.with(Cell::get).max(1)
+}
+
+/// The decode limits: [`IMAGE_PIXELS`], checked before allocating.
+pub const LIMITS: Limits = Limits { side: u32::MAX, pixels: IMAGE_PIXELS };
+
+/// The sizes of every level of a `w × h` image, level 0 first.
+pub fn level_sizes(w: u32, h: u32) -> Vec<[u32; 2]> {
+	let mut sizes = vec![[w, h]];
+	let mut s = [w, h];
+	while s[0].max(s[1]) > MIN_SIDE && (s[0] > 1 || s[1] > 1) {
+		s = [s[0].div_ceil(2), s[1].div_ceil(2)];
+		sizes.push(s);
+	}
+	sizes
+}
+
+/// The cover among levels of `sizes`: the first that fits one tile.
+fn cover_level(sizes: &[[u32; 2]]) -> usize {
+	sizes.iter().position(|s| s[0].max(s[1]) <= IMAGE_TILE).unwrap_or(sizes.len() - 1)
+}
+
+/// `full` reduced `f` times (a power of two) on each axis, premultiplied:
+/// every output pixel the average of the `f × f` block it covers (fewer at
+/// the right and bottom edges), so it is `⌈w/f⌉ × ⌈h/f⌉` like the halving
+/// chain's level of that size. One pass with integer sums per output row.
+pub fn reduce(full: &Bitmap, f: u32) -> PremulBitmap {
+	let (w, h) = (full.width as usize, full.height as usize);
+	let f = f.max(1) as usize;
+	let (ow, oh) = (w.div_ceil(f), h.div_ceil(f));
+	let mut pixels = Vec::with_capacity(ow * oh);
+	// Per output column: Σ r·a, Σ g·a, Σ b·a, Σ a (at most 64² · 255² per
+	// channel for the largest reduction a cover needs: fits u64 easily).
+	let mut sums = vec![[0u64; 4]; ow];
+	for band in full.pixels.chunks(w * f) {
+		sums.fill([0; 4]);
+		for row in band.chunks_exact(w) {
+			for (sum, block) in sums.iter_mut().zip(row.chunks(f)) {
+				for px in block {
+					let [r, g, b, a] = px.0.map(u64::from);
+					sum[0] += r * a;
+					sum[1] += g * a;
+					sum[2] += b * a;
+					sum[3] += a;
+				}
+			}
+		}
+		let rows = (band.len() / w) as u64;
+		for (ox, sum) in sums.iter().enumerate() {
+			let cols = (w - ox * f).min(f) as u64;
+			let n = rows * cols;
+			// Premultiplied: Σ c·a / 255 / n, rounded; alpha Σ a / n.
+			let div = |s: u64, d: u64| ((s + d / 2) / d) as u8;
+			pixels.push(PremulRgba8([div(sum[0], 255 * n), div(sum[1], 255 * n), div(sum[2], 255 * n), div(sum[3], n)]));
+		}
+	}
+	Bitmap { width: ow as u32, height: oh as u32, pixels }
+}
+
+/// What the decode task reports, in order.
+pub enum Decoded {
+	/// The headers.
+	Info(Box<Info>),
+	/// The image is animated: the player takes over (nothing else follows).
+	Animated,
+	/// The embedded thumbnail, upright: shown until the cover arrives.
+	Thumb(PremulBitmap),
+	/// A reduced decode took `ms` on the worker; its levels follow.
+	Preview {
+		/// Decode time.
+		ms: f64,
+	},
+	/// The exact pixels, and how long decoding took (ms).
+	Full {
+		/// Straight RGBA, upright.
+		full:   Arc<Bitmap>,
+		/// No pixel is transparent.
+		opaque: bool,
+		/// Decode time.
+		ms:     f64,
+	},
+	/// Mip level `n`, premultiplied, in tiles.
+	Level {
+		/// The level.
+		n:     usize,
+		/// Its tiles.
+		tiles: Vec<Tile<PremulRgba8>>,
+	},
+	/// The pyramid is complete, `ms` after the task started.
+	Done {
+		/// Time since the task started.
+		ms: f64,
+	},
+	/// It cannot be shown.
+	Failed(Failure),
+}
+
+/// Where the decode task is.
+enum Stage {
+	/// Reading the headers.
+	Info,
+	/// The EXIF thumbnail.
+	Thumb,
+	/// The reduced decode.
+	Preview,
+	/// Decoding pixels.
+	Decode,
+	/// The cover, straight from the decoded pixels (the first thing shown).
+	Cover,
+	/// Building level 1 from the decoded pixels.
+	First,
+	/// Level `n` is built and not sent yet.
+	Levels { n: usize, level: PremulBitmap },
+	/// Nothing left.
+	Over,
+}
+
+/// Decodes a still and builds its pyramid (see the module docs).
+pub struct Decode {
+	/// The file.
+	bytes:   Arc<[u8]>,
+	/// Its format (once the headers are read).
+	format:  Format,
+	/// The upright size.
+	size:    [u32; 2],
+	/// Device px the fitted image may cover (the view when loading).
+	target:  [f32; 2],
+	/// Where it is.
+	stage:   Stage,
+	/// The decoded pixels.
+	full:    Option<Arc<Bitmap>>,
+	/// The cover's level (sent first, not again).
+	cover:   usize,
+	/// The level the preview filled, it and every coarser one sent: the
+	/// full decode builds only finer ones.
+	preview: Option<usize>,
+	/// When it started.
+	started: Instant,
+}
+
+impl Decode {
+	/// A task decoding `bytes`, shown fitted in `target` device px.
+	pub fn new(bytes: Arc<[u8]>, target: [f32; 2]) -> Self {
+		Self {
+			bytes,
+			format: Format::Png,
+			size: [0, 0],
+			target,
+			stage: Stage::Info,
+			full: None,
+			cover: 0,
+			preview: None,
+			started: Instant::now(),
+		}
+	}
+}
+
+/// Milliseconds since `at`.
+fn since(at: Instant) -> f64 {
+	at.elapsed().as_secs_f64() * 1000.0
+}
+
+/// A failure of kind `kind` saying `detail`.
+fn failure(kind: FailureKind, detail: impl Into<String>) -> Failure {
+	Failure { kind, detail: detail.into() }
+}
+
+impl Task for Decode {
+	type Out = Decoded;
+
+	fn run(&mut self, budget: &Budget, out: &mut Vec<Decoded>) -> bool {
+		loop {
+			match std::mem::replace(&mut self.stage, Stage::Over) {
+				Stage::Info => {
+					let info = match info(&self.bytes) {
+						Ok(info) => info,
+						Err(err) => {
+							out.push(Decoded::Failed(failure(FailureKind::Unsupported, err.to_string())));
+							return true;
+						},
+					};
+					let pixels = u64::from(info.width) * u64::from(info.height);
+					if pixels > IMAGE_PIXELS {
+						let detail = format!(
+							"{} × {} px is over the {}-megapixel limit",
+							info.width,
+							info.height,
+							IMAGE_PIXELS / 1_000_000
+						);
+						out.push(Decoded::Failed(failure(FailureKind::TooLarge(self.bytes.len() as u64), detail)));
+						return true;
+					}
+					let animated = info.frames > 1;
+					(self.format, self.size) = (info.format, [info.width, info.height]);
+					self.cover = cover_level(&level_sizes(info.width, info.height));
+					out.push(Decoded::Info(Box::new(info)));
+					if animated {
+						out.push(Decoded::Animated);
+						return true;
+					}
+					self.stage = Stage::Thumb;
+				},
+				Stage::Thumb => {
+					if let Some(thumb) = thumbnail(self.format, &self.bytes) {
+						out.push(Decoded::Thumb(thumb.premultiply()));
+					}
+					self.stage = Stage::Preview;
+					// On screen before the preview decodes.
+					return false;
+				},
+				Stage::Preview => {
+					self.stage = Stage::Decode;
+					let shift = preview_shift(self.size, self.target);
+					let at = Instant::now();
+					// A failed preview leaves the full decode to report why.
+					let Ok(Some(reduced)) = decode_reduced(self.format, &self.bytes, LIMITS, shift) else {
+						continue;
+					};
+					let n = reduced.shift as usize;
+					let [w, h] = level_sizes(self.size[0], self.size[1]).get(n).copied().unwrap_or_default();
+					if n > self.cover || [reduced.bitmap.width, reduced.bitmap.height] != [w, h] {
+						continue;
+					}
+					out.push(Decoded::Preview { ms: since(at) });
+					// The cover straight from it, then the level itself and
+					// the chain below it.
+					let cover = if n < self.cover {
+						reduce(&reduced.bitmap, 1 << (self.cover - n))
+					} else {
+						reduced.bitmap.clone().premultiply()
+					};
+					out.push(Decoded::Level { n: self.cover, tiles: tile(cover, IMAGE_TILE) });
+					self.preview = Some(n);
+					self.stage = Stage::Levels { n, level: reduced.bitmap.premultiply() };
+					return false;
+				},
+				Stage::Decode => {
+					let (format, at) = (self.format, Instant::now());
+					let full = match decode(format, &self.bytes, LIMITS) {
+						Ok(full) => full,
+						Err(err) => {
+							out.push(Decoded::Failed(failure(FailureKind::Unsupported, err.to_string())));
+							return true;
+						},
+					};
+					let opaque = format == Format::Jpeg || full.pixels.iter().all(|px| px.a() == u8::MAX);
+					let full = Arc::new(full);
+					let ms = since(at);
+					out.push(Decoded::Full { full: Arc::clone(&full), opaque, ms });
+					self.full = Some(full);
+					self.stage = match self.preview {
+						// Everything from the preview's level down is sent.
+						Some(1) => {
+							out.push(Decoded::Done { ms: since(self.started) });
+							return true;
+						},
+						Some(_) => Stage::First,
+						None => Stage::Cover,
+					};
+				},
+				Stage::Cover => {
+					let Some(full) = &self.full else {
+						return true;
+					};
+					let cover = cover_level(&level_sizes(full.width, full.height));
+					// One integer pass over the pixels: the fitted picture is
+					// on screen long before the halving chain gets there.
+					out.push(Decoded::Level { n: cover, tiles: tile(reduce(full, 1 << cover), IMAGE_TILE) });
+					self.cover = cover;
+					if full.width.max(full.height) <= MIN_SIDE {
+						out.push(Decoded::Done { ms: since(self.started) });
+						return true;
+					}
+					// The cover goes out with this slice; the chain starts in
+					// the next.
+					self.stage = Stage::First;
+					return false;
+				},
+				Stage::First => {
+					let Some(full) = &self.full else {
+						return true;
+					};
+					self.stage = Stage::Levels { n: 1, level: halve_premul(full) };
+				},
+				Stage::Levels { n, level } => {
+					// Past the full decode, the chain stops above the
+					// preview's level (sent already).
+					let last = self.full.is_some() && self.preview.is_some_and(|p| n + 1 >= p);
+					// The next level first, so this one moves into its tiles
+					// without a copy.
+					let next = (!last && level.width.max(level.height) > MIN_SIDE).then(|| halve(&level));
+					if n != self.cover {
+						out.push(Decoded::Level { n, tiles: tile(level, IMAGE_TILE) });
+					}
+					let Some(next) = next else {
+						if self.full.is_none() {
+							// The preview's chain is out: now the pixels.
+							self.stage = Stage::Decode;
+							return false;
+						}
+						out.push(Decoded::Done { ms: since(self.started) });
+						return true;
+					};
+					self.stage = Stage::Levels { n: n + 1, level: next };
+				},
+				Stage::Over => return true,
+			}
+			if budget.over() {
+				return false;
+			}
+		}
+	}
+}
+
+/// Crops and premultiplies full-resolution tiles on demand.
+pub struct Crop {
+	/// The straight pixels.
+	full: Arc<Bitmap>,
+	/// Tiles still to cut (column, row), the next last.
+	want: Vec<(u32, u32)>,
+}
+
+impl Task for Crop {
+	type Out = (u32, u32, PremulBitmap);
+
+	fn run(&mut self, budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
+		while let Some((col, row)) = self.want.pop() {
+			let rect = stencil_image::PixelRect::new(col * IMAGE_TILE, row * IMAGE_TILE, IMAGE_TILE, IMAGE_TILE);
+			out.push((col, row, self.full.crop(rect).premultiply()));
+			if budget.over() {
+				return self.want.is_empty();
+			}
+		}
+		true
+	}
+}
+
+/// A tile on the GPU.
+#[derive(Debug)]
+struct Resident {
+	/// Its texture.
+	key:  ImageKey,
+	/// Its size in bytes.
+	size: usize,
+	/// The last frame it was needed.
+	used: u64,
+}
+
+/// A tile: level, column, row.
+type Cell3 = (usize, u32, u32);
+
+/// A texture waiting for its upload slot.
+struct Upload {
+	/// Which tile.
+	cell:   Cell3,
+	/// Its pixels.
+	bitmap: PremulBitmap,
+}
+
+/// The view's side of a still: the exact pixels, the pyramid and what of it
+/// is on the GPU (see the module docs).
+pub struct Pyramid {
+	/// The straight pixels (readout, copy), once decoded.
+	pub full:   Option<Arc<Bitmap>>,
+	/// No pixel is transparent.
+	pub opaque: bool,
+	/// The placeholder until the cover is up: waiting to upload, then on
+	/// the GPU.
+	thumb:      Option<PremulBitmap>,
+	/// The placeholder's texture.
+	thumb_key:  Option<ImageKey>,
+	/// The needed level's tiles were all on the GPU last frame.
+	sharp:      bool,
+	/// Every level's size.
+	sizes:      Vec<[u32; 2]>,
+	/// Levels' premultiplied tiles as they arrive (level 0 only when small).
+	levels:     Vec<Option<Vec<Tile<PremulRgba8>>>>,
+	/// Tiles on the GPU.
+	resident:   FxHashMap<Cell3, Resident>,
+	/// Bytes on the GPU.
+	bytes:      usize,
+	/// Frame counter for the LRU.
+	clock:      u64,
+	/// Pending uploads.
+	queue:      VecDeque<Upload>,
+	/// Full-resolution tiles being cut.
+	crop:       Option<crate::work::Handle<(u32, u32, PremulBitmap)>>,
+	/// Tiles the running crop was asked for.
+	asked:      FxHashSet<(u32, u32)>,
+	/// Scratch: the cells needed this frame.
+	needed:     Vec<Cell3>,
+}
+
+impl Pyramid {
+	/// The pyramid of a `size` image, filled as levels arrive.
+	pub fn new(size: [u32; 2], opaque: bool) -> Self {
+		let sizes = level_sizes(size[0], size[1]);
+		let levels = sizes.iter().map(|_| None).collect();
+		Self {
+			full: None,
+			opaque,
+			thumb: None,
+			thumb_key: None,
+			sharp: false,
+			sizes,
+			levels,
+			resident: FxHashMap::default(),
+			bytes: 0,
+			clock: 0,
+			queue: VecDeque::new(),
+			crop: None,
+			asked: FxHashSet::default(),
+			needed: Vec::new(),
+		}
+	}
+
+	/// The exact pixels arrived.
+	pub fn set_full(&mut self, full: Arc<Bitmap>, opaque: bool) {
+		self.full = Some(full);
+		self.opaque = opaque;
+	}
+
+	/// The placeholder arrived (ignored once the cover is up).
+	pub fn set_thumb(&mut self, thumb: PremulBitmap) {
+		if !self.visible() {
+			self.thumb = Some(thumb);
+		}
+	}
+
+	/// Whether the placeholder is on the GPU.
+	pub const fn placeholder(&self) -> bool {
+		self.thumb_key.is_some()
+	}
+
+	/// Whether the level the zoom needs is on the GPU wherever the view
+	/// looks (as of the last update).
+	pub const fn sharp(&self) -> bool {
+		self.sharp
+	}
+
+	/// Level `n`'s tiles arrived.
+	pub fn level(&mut self, n: usize, tiles: Vec<Tile<PremulRgba8>>) {
+		if let Some(slot) = self.levels.get_mut(n) {
+			*slot = Some(tiles);
+		}
+	}
+
+	/// The cover level: the first that fits one tile.
+	fn cover(&self) -> usize {
+		cover_level(&self.sizes)
+	}
+
+	/// Bytes on the GPU.
+	pub const fn gpu_bytes(&self) -> usize {
+		self.bytes
+	}
+
+	/// Whether the cover is on the GPU (something shows).
+	pub fn visible(&self) -> bool {
+		let c = self.cover();
+		self.resident.keys().any(|&(n, _, _)| n >= c)
+	}
+
+	/// Image px per level-`n` px on each axis.
+	fn factor(&self, n: usize) -> [f32; 2] {
+		let (s, full) = (self.sizes[n], self.sizes[0]);
+		[full[0] as f32 / s[0] as f32, full[1] as f32 / s[1] as f32]
+	}
+
+	/// Whether level `n`'s tiles can be had: built, or cut on demand from
+	/// the exact pixels (level 0).
+	fn built(&self, n: usize) -> bool {
+		if n == 0 { self.full.is_some() } else { self.levels[n].is_some() }
+	}
+
+	/// The image-px rectangle of tile `(n, col, row)`.
+	fn rect(&self, (n, col, row): Cell3) -> [f32; 4] {
+		let s = self.sizes[n];
+		let f = self.factor(n);
+		let x = col * IMAGE_TILE;
+		let y = row * IMAGE_TILE;
+		let w = IMAGE_TILE.min(s[0] - x);
+		let h = IMAGE_TILE.min(s[1] - y);
+		[x as f32 * f[0], y as f32 * f[1], w as f32 * f[0], h as f32 * f[1]]
+	}
+
+	/// The tiles of level `n` over image-px rectangle `vis`, with half a
+	/// tile of margin.
+	fn over(&self, n: usize, vis: [f32; 4]) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
+		let f = self.factor(n);
+		let m = IMAGE_TILE as f32 / 2.0;
+		let rect = [vis[0] / f[0] - m, vis[1] / f[1] - m, vis[2] / f[0] + m, vis[3] / f[1] + m];
+		if vis[2] <= vis[0] || vis[3] <= vis[1] {
+			return (0..0, 0..0);
+		}
+		camera::tiles_over(self.sizes[n], IMAGE_TILE, rect)
+	}
+
+	/// Brings the GPU up to date for `camera` at device scale `dpr`, and
+	/// writes the textures to draw into `draws`. Returns whether work is
+	/// still pending (uploads queued, tiles being cut).
+	pub fn update<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		camera: &Camera,
+		dpr: f32,
+		wake: &crate::Waker,
+		draws: &mut Vec<Draw>,
+	) -> bool {
+		self.clock += 1;
+		// Tiles cut since the last frame.
+		let mut cut = Vec::new();
+		let done = self.crop.as_ref().is_some_and(|crop| crop.drain(|t| cut.push(t)));
+		for (col, row, bitmap) in cut {
+			self.asked.remove(&(col, row));
+			self.queue.push_back(Upload { cell: (0, col, row), bitmap });
+		}
+		if done {
+			self.crop = None;
+			self.asked.clear();
+		}
+		let want = camera::level(camera.pose().k * dpr, self.sizes.len());
+		// Below the cover's scale (a glance-sized view) a smaller level is
+		// the whole picture on its own.
+		let cover = self.cover().max(want);
+		// The needed level, or the finest built one above it meanwhile.
+		let level = (want..cover).find(|&n| self.built(n)).unwrap_or(cover);
+		let vis = camera.visible();
+		// What this frame needs, nearest the centre first.
+		self.needed.clear();
+		self.needed.push((cover, 0, 0));
+		let centre = {
+			let c = camera.to_image(camera.center());
+			let f = self.factor(level);
+			[c[0] / f[0] / IMAGE_TILE as f32, c[1] / f[1] / IMAGE_TILE as f32]
+		};
+		if level != cover {
+			let (cols, rows) = self.over(level, vis);
+			let start = self.needed.len();
+			for row in rows {
+				for col in cols.clone() {
+					self.needed.push((level, col, row));
+				}
+			}
+			let dist = |&(_, c, r): &Cell3| (c as f32 + 0.5 - centre[0]).hypot(r as f32 + 0.5 - centre[1]);
+			self.needed[start..].sort_by(|a, b| dist(a).total_cmp(&dist(b)));
+		}
+		// Request what is missing.
+		let mut missing_full = Vec::new();
+		for i in 0..self.needed.len() {
+			let cell = self.needed[i];
+			if let Some(res) = self.resident.get_mut(&cell) {
+				res.used = self.clock;
+				continue;
+			}
+			if self.queue.iter().any(|u| u.cell == cell) {
+				continue;
+			}
+			let (n, col, row) = cell;
+			match &self.levels[n] {
+				Some(tiles) => {
+					let cols = self.sizes[n][0].div_ceil(IMAGE_TILE);
+					if let Some(t) = tiles.get((row * cols + col) as usize) {
+						self.queue.push_back(Upload { cell, bitmap: t.bitmap.clone() });
+					}
+				},
+				None if n == 0 && !self.asked.contains(&(col, row)) => missing_full.push((col, row)),
+				None => {},
+			}
+		}
+		if !missing_full.is_empty()
+			&& let Some(full) = &self.full
+		{
+			// One cutter at a time, asked for everything missing (nearest
+			// last: it pops from the end).
+			self.asked.extend(missing_full.iter().copied());
+			let mut want: Vec<(u32, u32)> = self.asked.iter().copied().collect();
+			let dist = |&(c, r): &(u32, u32)| (c as f32 + 0.5 - centre[0]).hypot(r as f32 + 0.5 - centre[1]);
+			want.sort_by(|a, b| dist(b).total_cmp(&dist(a)));
+			self.crop = Some(crate::work::spawn(Crop { full: Arc::clone(full), want }, Arc::clone(wake)));
+		}
+		// The placeholder until the cover is up, then gone.
+		let covered = self.resident.contains_key(&(cover, 0, 0));
+		if covered {
+			self.thumb = None;
+			if let Some(key) = self.thumb_key.take() {
+				ui.remove_image(key);
+			}
+		} else if let Some(thumb) = self.thumb.take() {
+			self.thumb_key = Some(ui.add_image(ImageData {
+				width:  thumb.width,
+				height: thumb.height,
+				format: ImageFormat::Rgba8Premul,
+				bytes:  bytemuck::allocation::cast_vec(thumb.pixels),
+			}));
+		}
+		// Uploads, cover first, then in need order.
+		self.queue.retain(|u| self.needed.contains(&u.cell));
+		let rank = |needed: &[Cell3], cell: Cell3| needed.iter().position(|&c| c == cell).unwrap_or(usize::MAX);
+		let mut sent = 0;
+		while sent < IMAGE_UPLOAD_BYTES {
+			let Some(next) = (0..self.queue.len()).min_by_key(|&i| rank(&self.needed, self.queue[i].cell)) else {
+				break;
+			};
+			let Some(up) = self.queue.remove(next) else {
+				break;
+			};
+			let size = up.bitmap.pixels.len() * 4;
+			let key = ui.add_image(ImageData {
+				width:  up.bitmap.width,
+				height: up.bitmap.height,
+				format: ImageFormat::Rgba8Premul,
+				bytes:  bytemuck::allocation::cast_vec(up.bitmap.pixels),
+			});
+			if let Some(old) = self.resident.insert(up.cell, Resident { key, size, used: self.clock }) {
+				ui.remove_image(old.key);
+				self.bytes -= old.size;
+			}
+			self.bytes += size;
+			sent += size;
+		}
+		self.evict(ui, level, cover);
+		self.sharp = level == want && self.needed.iter().all(|c| self.resident.contains_key(c));
+		// Coarse to fine: the placeholder or the cover, then whatever of
+		// the levels down to the needed one is resident.
+		draws.clear();
+		if let Some(key) = self.thumb_key {
+			let [w, h] = self.sizes[0];
+			draws.push(Draw { rect: [0.0, 0.0, w as f32, h as f32], key });
+		}
+		for n in (level..=cover).rev() {
+			let (cols, rows) = if n == cover { (0..1, 0..1) } else { self.over(n, vis) };
+			for row in rows {
+				for col in cols.clone() {
+					if let Some(res) = self.resident.get(&(n, col, row)) {
+						draws.push(Draw { rect: self.rect((n, col, row)), key: res.key });
+					}
+				}
+			}
+		}
+		!self.queue.is_empty() || self.crop.is_some()
+	}
+
+	/// Releases tiles: other levels once the needed one is complete, then
+	/// the least recently needed beyond the budget.
+	fn evict<A: 'static>(&mut self, ui: &mut Ui<A>, level: usize, cover: usize) {
+		let complete = self.needed.iter().all(|c| self.resident.contains_key(c));
+		let budget = budget();
+		if !complete && self.bytes <= budget {
+			return;
+		}
+		let clock = self.clock;
+		let needed = &self.needed;
+		let mut gone = Vec::new();
+		if complete {
+			gone.extend(
+				self.resident.keys().filter(|&&(n, _, _)| n != level && n != cover).copied(),
+			);
+		}
+		if self.bytes > budget {
+			let mut old: Vec<(u64, Cell3, usize)> = self
+				.resident
+				.iter()
+				.filter(|(cell, res)| res.used != clock && !needed.contains(cell) && !gone.contains(cell))
+				.map(|(&cell, res)| (res.used, cell, res.size))
+				.collect();
+			old.sort_unstable_by_key(|&(used, ..)| used);
+			let mut bytes = self.bytes - gone.iter().map(|c| self.resident[c].size).sum::<usize>();
+			for (_, cell, size) in old {
+				if bytes <= budget {
+					break;
+				}
+				bytes -= size;
+				gone.push(cell);
+			}
+		}
+		for cell in gone {
+			if let Some(res) = self.resident.remove(&cell) {
+				ui.remove_image(res.key);
+				self.bytes -= res.size;
+			}
+		}
+	}
+
+	/// Releases everything but the cover (the view is hidden).
+	pub fn park<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let cover = self.cover();
+		self.crop = None;
+		self.asked.clear();
+		self.queue.clear();
+		let gone: Vec<Cell3> = self.resident.keys().filter(|&&(n, ..)| n != cover).copied().collect();
+		for cell in gone {
+			if let Some(res) = self.resident.remove(&cell) {
+				ui.remove_image(res.key);
+				self.bytes -= res.size;
+			}
+		}
+	}
+
+	/// Releases every texture.
+	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		for (_, res) in self.resident.drain() {
+			ui.remove_image(res.key);
+		}
+		if let Some(key) = self.thumb_key.take() {
+			ui.remove_image(key);
+		}
+		self.bytes = 0;
+		self.queue.clear();
+		self.crop = None;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_cover_equals_the_halving_chain_it_skips() {
+		use stencil_color::Rgba8;
+		// Odd sides too: the edge blocks average what they cover.
+		for (w, h) in [(24u32, 16u32), (13, 9)] {
+			let full = Bitmap {
+				width:  w,
+				height: h,
+				pixels: (0..w * h)
+					.map(|i| Rgba8::new((i * 37 % 256) as u8, (i * 11 % 256) as u8, (i * 5 % 256) as u8, (i * 23 % 256) as u8))
+					.collect(),
+			};
+			let fast = reduce(&full, 4);
+			assert_eq!((fast.width, fast.height), (w.div_ceil(4), h.div_ceil(4)));
+			if w % 4 == 0 && h % 4 == 0 {
+				let chain = halve(&halve_premul(&full));
+				for (a, b) in fast.pixels.iter().zip(&chain.pixels) {
+					for c in 0..4 {
+						assert!(a.0[c].abs_diff(b.0[c]) <= 2, "{a:?} vs {b:?}");
+					}
+				}
+			}
+			// Never a colour above its alpha.
+			assert!(fast.pixels.iter().all(|p| p.0[..3].iter().all(|&c| c <= p.0[3])));
+		}
+	}
+
+	#[test]
+	fn previews_decode_at_the_fitted_level_within_the_slack() {
+		// 6000 px fitted in 1560 device px: ¼ (1500 px) is within 15%.
+		assert_eq!(preview_shift([6000, 4000], [1560.0, 1100.0]), 2);
+		assert_eq!(preview_shift([6000, 4000], [1800.0, 1300.0]), 1);
+		assert_eq!(preview_shift([6000, 4000], [3200.0, 2200.0]), 1);
+		// Never past ⅛ nor the cover; never above the image.
+		assert_eq!(preview_shift([6000, 4000], [100.0, 100.0]), 3);
+		assert_eq!(preview_shift([1500, 1000], [100.0, 100.0]), 1);
+		assert_eq!(preview_shift([6000, 4000], [8000.0, 8000.0]), 0);
+		assert_eq!(preview_shift([6000, 4000], [0.0, 0.0]), 3);
+	}
+
+	#[test]
+	fn levels_halve_down_to_the_minimum_side() {
+		assert_eq!(level_sizes(6000, 4000).last(), Some(&[47, 32]));
+		assert_eq!(level_sizes(6000, 4000)[1], [3000, 2000]);
+		assert_eq!(level_sizes(5, 3), [[5, 3]]);
+		assert_eq!(level_sizes(129, 1), [[129, 1], [65, 1], [33, 1]]);
+	}
+}

@@ -1,0 +1,5 @@
+# An automatic retry counting down in the dock working row: a ring meter, "Retrying · attempt 1 of 10", esc Cancel.
+ready
+surface-play "goldens/fixtures/omp-transcript-error.jsonl" until 92
+freeze-anims
+shot omp-transcript-retry

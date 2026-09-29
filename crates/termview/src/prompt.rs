@@ -1,0 +1,1095 @@
+//! Prompt bars ([`stencil_term::PromptBar`]): the information line of a
+//! shell prompt, which the grid draws itself in a gap of one row's height
+//! above the prompt's input line.
+//!
+//! The styled look (a prompt theme's own rendition) is laid out in cells
+//! ([`styled_runs`]) and painted into the gap with the rows, so its colours,
+//! bold text and powerline glyphs come out exactly as the same line printed
+//! by the shell would. The native look is a row of chips in the gap
+//! ([`Bars`]): one element per visible bar, kept while its bar stays the
+//! same, which fits the row by shortening the directory and dropping
+//! right-hand segments ([`plan`]); a past bar is drawn compact.
+//!
+//! A [`PromptSample`] draws a prompt the same way outside a terminal (a
+//! prompt style picker's preview).
+
+use std::{cell::RefCell, fmt::Write as _, rc::Rc, sync::Arc};
+
+use serde_json::Value;
+use stencil_icons::Icon;
+use stencil_term::{
+	Attrs, Color, Pen, Run, Screen, Underline,
+	prompt_bar::{BarLook, RowBar, Segment, Span, StyledBar, StyledRun, StyledText, Tone},
+	PromptBar,
+};
+use stencil_ui::{Component, NodeId, Tag, Ui};
+use unicode_width::UnicodeWidthChar;
+
+use crate::{
+	Metrics, PROBE, line_height,
+	paint::{Frame, Row, painter},
+};
+
+/// Cells kept between a native bar's left and right sides (its CSS rule
+/// takes no more).
+const SPACE_CELLS: f32 = 3.0;
+/// The [`rank`] of right-hand segments a narrow row keeps, clipping its left
+/// side instead: a failed status.
+const KEEP: u8 = 3;
+
+/// Columns `c` covers in the grid (0 for combining marks and controls).
+fn char_cols(c: char) -> usize {
+	c.width().unwrap_or(0)
+}
+
+/// Columns `text` covers.
+fn text_cols(text: &StyledText) -> usize {
+	text.0
+		.iter()
+		.flat_map(|run| run.text.chars())
+		.map(char_cols)
+		.sum()
+}
+
+/// The cells of styled bar `bar` on a `cols` wide row, as runs: prefix and
+/// left segments from the left edge, right segments and suffix against the
+/// right edge less the bar's indent (where the shell ends its right prompt),
+/// the gap repeated between them. Right segments that don't fit go whole,
+/// from the first one; a left side still too wide ends in `…` where the
+/// suffix starts, so a frame's corner stays (at the row's end when nothing
+/// is on the right).
+pub fn styled_runs(bar: &StyledBar, cols: u16) -> Vec<Run> {
+	let end = usize::from(cols.saturating_sub(bar.indent));
+	let left = text_cols(&bar.prefix) + bar.left.iter().map(text_cols).sum::<usize>();
+	let suffix = text_cols(&bar.suffix);
+	let width = |texts: &[StyledText]| texts.iter().map(text_cols).sum::<usize>() + suffix;
+	let mut first = 0;
+	let mut right = right_side(&bar.right, first);
+	while first < bar.right.len() && left + width(&right) > end {
+		first += 1;
+		right = right_side(&bar.right, first);
+	}
+	let start = end.saturating_sub(width(&right));
+	let stop = if width(&right) == 0 { usize::from(cols) } else { start };
+	let mut row = Cells { limit: stop, col: 0, runs: Vec::new() };
+	row.put(&bar.prefix);
+	for text in &bar.left {
+		row.put(text);
+	}
+	if left > stop {
+		row.ellipsis();
+	}
+	if let Some(gap) = &bar.gap {
+		row.fill(gap, start);
+	}
+	row.limit = usize::from(cols);
+	row.col = start;
+	for text in &right {
+		row.put(text);
+	}
+	row.put(&bar.suffix);
+	row.runs
+}
+
+/// The right-hand entries from `first` on. The first entry's separator opens
+/// the right side (a solid powerline arrow against the gap), so the entry
+/// that takes its place trades its own separator (a thin arrow between
+/// segments) for it, when both are powerline glyphs.
+fn right_side(right: &[StyledText], first: usize) -> Vec<StyledText> {
+	let mut shown = right.get(first..).unwrap_or_default().to_vec();
+	if first > 0
+		&& let Some(opening) = right.first().and_then(|t| lead(t).map(|at| split(t, at).0))
+		&& let Some(entry) = shown.first_mut()
+		&& let Some(at) = lead(entry)
+	{
+		let mut joined = opening;
+		joined.0.extend(split(entry, at).1.0);
+		*entry = joined;
+	}
+	shown
+}
+
+/// Where the separator leading `text` ends, as (run, byte): after its first
+/// powerline glyph (U+E0A0–U+E0D7) when only blanks come before it.
+fn lead(text: &StyledText) -> Option<(usize, usize)> {
+	for (r, run) in text.0.iter().enumerate() {
+		for (i, c) in run.text.char_indices() {
+			if ('\u{e0a0}'..='\u{e0d7}').contains(&c) {
+				return Some((r, i + c.len_utf8()));
+			}
+			if !c.is_whitespace() {
+				return None;
+			}
+		}
+	}
+	None
+}
+
+/// `text` split at (run, byte) `at`.
+fn split(text: &StyledText, (r, i): (usize, usize)) -> (StyledText, StyledText) {
+	let mut head = text.0[..=r].to_vec();
+	let mut tail = text.0[r..].to_vec();
+	head[r].text.truncate(i);
+	tail[0].text.drain(..i);
+	tail.retain(|run| !run.text.is_empty());
+	(StyledText(head), StyledText(tail))
+}
+
+/// A row of cells being filled from the left.
+struct Cells {
+	/// Columns in the row.
+	limit: usize,
+	/// The next column.
+	col:   usize,
+	/// The runs so far.
+	runs:  Vec<Run>,
+}
+
+impl Cells {
+	/// Appends `text` up to the row's end.
+	fn put(&mut self, text: &StyledText) {
+		for run in &text.0 {
+			for c in run.text.chars() {
+				if !self.push(c, run) {
+					return;
+				}
+			}
+		}
+	}
+
+	/// Marks a cut with `…` in the last character's colours: in the column
+	/// a wide character left free, else in place of the last character (a
+	/// wide one becomes `… `).
+	fn ellipsis(&mut self) {
+		let Some(last) = self.runs.last_mut() else {
+			return;
+		};
+		if self.col < self.limit {
+			let col = u16::try_from(self.col).unwrap_or(u16::MAX);
+			let run = Run { text: "…".to_owned(), col, cols: 1, ..last.clone() };
+			self.runs.push(run);
+			self.col += 1;
+			return;
+		}
+		let mut w = 0;
+		while w == 0 {
+			let Some(c) = last.text.pop() else { break };
+			w = char_cols(c);
+		}
+		let w = u16::try_from(w).unwrap_or(0);
+		match w {
+			0 => {},
+			1 => last.text.push('…'),
+			_ => {
+				last.cols -= w;
+				let run = Run { text: "… ".to_owned(), col: last.col + last.cols, cols: 2, ..last.clone() };
+				if last.text.is_empty() {
+					*last = run;
+				} else {
+					self.runs.push(run);
+				}
+			},
+		}
+	}
+
+	/// Repeats `text` from the next column up to column `until`.
+	fn fill(&mut self, text: &StyledText, until: usize) {
+		let chars: Vec<(char, &StyledRun)> = text
+			.0
+			.iter()
+			.flat_map(|run| run.text.chars().map(move |c| (c, run)))
+			.filter(|&(c, _)| char_cols(c) > 0)
+			.collect();
+		for &(c, run) in chars.iter().cycle() {
+			if self.col + char_cols(c) > until || !self.push(c, run) {
+				return;
+			}
+		}
+	}
+
+	/// Places `c` in `style`; false when it doesn't fit. Each run holds
+	/// characters of one width, which the painter pins to their columns.
+	fn push(&mut self, c: char, style: &StyledRun) -> bool {
+		let w = char_cols(c);
+		if self.col + w > self.limit {
+			return false;
+		}
+		let pen = pen(style);
+		let col = u16::try_from(self.col).unwrap_or(u16::MAX);
+		match self.runs.last_mut() {
+			Some(last)
+				if w == 0
+					|| (last.pen == pen
+						&& last.col + last.cols == col
+						&& usize::from(last.cols) == last.text.chars().count() * w) =>
+			{
+				last.text.push(c);
+				last.cols += u16::try_from(w).unwrap_or(0);
+			},
+			_ if w == 0 => {},
+			_ => self.runs.push(Run {
+				text: c.to_string(),
+				pen,
+				link: 0,
+				mark: 0,
+				selected: false,
+				col,
+				cols: u16::try_from(w).unwrap_or(1),
+				multicell: None,
+			}),
+		}
+		self.col += w;
+		true
+	}
+}
+
+/// The pen `style` draws with.
+const fn pen(style: &StyledRun) -> Pen {
+	let mut attrs = Attrs::EMPTY;
+	if style.bold {
+		attrs.insert(Attrs::BOLD);
+	}
+	if style.italic {
+		attrs.insert(Attrs::ITALIC);
+	}
+	Pen {
+		fg: style.fg,
+		bg: style.bg,
+		underline_color: Color::Default,
+		attrs,
+		underline: if style.underline { Underline::Straight } else { Underline::None },
+	}
+}
+
+// ---------------------------------------------------------------- native
+
+/// The icon of a segment of kind `kind` (powerlevel10k's element name);
+/// `None` for kinds without one.
+fn icon(segment: &Segment) -> Option<Icon> {
+	Some(match segment.kind.as_str() {
+		"dir" => Icon::Folder,
+		"vcs" => Icon::Branch,
+		"status" if failed(segment) => Icon::XCircle,
+		"status" => Icon::Check,
+		"command_execution_time" => Icon::Timer,
+		"background_jobs" => Icon::Layers,
+		"context" => Icon::User,
+		"time" | "timewarrior" => Icon::Clock,
+		"virtualenv" | "anaconda" | "pyenv" => Icon::AppPython,
+		"node_version" | "nvm" | "nodenv" | "nodeenv" => Icon::AppNode,
+		"go_version" | "goenv" => Icon::AppGo,
+		"direnv" => Icon::Sliders,
+		"load" => Icon::Gauge,
+		"ram" | "swap" => Icon::Cpu,
+		"disk_usage" => Icon::Database,
+		"vi_mode" => Icon::Keyboard,
+		"kubecontext" | "nix_shell" => Icon::Box,
+		"aws" | "gcloud" | "azure" | "ip" | "public_ip" | "vpn_ip" | "proxy" => Icon::Globe,
+		"battery" => Icon::Power,
+		"wifi" => Icon::Broadcast,
+		"todo" | "taskwarrior" => Icon::ListChecks,
+		"toolbox" => Icon::Wrench,
+		kind if kind.ends_with("_version") || kind.ends_with("env") => Icon::Code,
+		_ => return None,
+	})
+}
+
+/// Whether a `status` segment reports a failure.
+fn failed(segment: &Segment) -> bool {
+	segment.tone == Some(Tone::Error) || segment.spans.iter().any(|s| s.is("error"))
+}
+
+/// The glyph a git count token puts before its number (powerlevel10k's).
+fn glyph(span: &Span) -> &'static str {
+	[
+		("ahead", "⇡"),
+		("behind", "⇣"),
+		("stash", "*"),
+		("conflicted", "~"),
+		("staged", "+"),
+		("modified", "!"),
+		("untracked", "?"),
+		("commit", "@"),
+		("tag", "#"),
+	]
+	.into_iter()
+	.find(|&(token, _)| span.is(token))
+	.map_or("", |(_, glyph)| glyph)
+}
+
+/// How much a right-hand segment is worth keeping when the row is
+/// narrow: the clock goes first, a failure never ([`KEEP`]).
+fn rank(segment: &Segment) -> u8 {
+	match segment.kind.as_str() {
+		"time" => 0,
+		"status" if failed(segment) => KEEP,
+		"command_execution_time" | "background_jobs" => 2,
+		_ => 1,
+	}
+}
+
+/// The components of the `path` spans of a directory, which shortening
+/// replaces by an ellipsis from the root down (the first component, `~` or
+/// `/`, stays): (span, byte range in the span's text).
+fn components(spans: &[Span]) -> Vec<(usize, std::ops::Range<usize>)> {
+	let mut out = Vec::new();
+	let mut first = true;
+	for (i, span) in spans.iter().enumerate() {
+		let mut start = 0;
+		let text = &span.text;
+		while start < text.len() {
+			let end = text[start..].find('/').map_or(text.len(), |at| start + at + 1);
+			if span.is("path") && !first && &text[start..end] != "/" {
+				out.push((i, start..end));
+			}
+			first = false;
+			start = end;
+		}
+	}
+	out
+}
+
+/// The texts of directory spans `spans` with the first `cut` shortenable
+/// components ([`components`]) replaced: each run of them by one `…`.
+fn shorten(spans: &[Span], cut: usize) -> Vec<String> {
+	let gone = &components(spans)[..cut];
+	let mut ellipsis = false;
+	spans
+		.iter()
+		.enumerate()
+		.map(|(i, span)| {
+			let mut text = String::with_capacity(span.text.len());
+			let mut start = 0;
+			while start < span.text.len() {
+				let end = span.text[start..]
+					.find('/')
+					.map_or(span.text.len(), |at| start + at + 1);
+				let piece = &span.text[start..end];
+				if gone.iter().any(|(s, r)| *s == i && r.start == start) {
+					if !ellipsis {
+						text.push('…');
+						if piece.ends_with('/') {
+							text.push('/');
+						}
+					}
+					ellipsis = true;
+				} else {
+					text.push_str(piece);
+					ellipsis = false;
+				}
+				start = end;
+			}
+			text
+		})
+		.collect()
+}
+
+/// How a native bar fits its row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+	/// Directory components shortened ([`shorten`]).
+	pub cut:  usize,
+	/// Which right-hand segments show.
+	pub keep: Vec<bool>,
+}
+
+/// What a native bar measures.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Measure {
+	/// The left side's width with 0, 1, … directory components shortened.
+	pub left:  Vec<f32>,
+	/// Each right-hand segment's width and [`rank`].
+	pub right: Vec<(f32, u8)>,
+	/// Space between two right-hand segments.
+	pub gap:   f32,
+	/// Space kept between the sides.
+	pub space: f32,
+}
+
+/// How a bar measuring `m` fits `avail` px: the clock goes first, then the
+/// directory shortens component by component, then the other right-hand
+/// segments go, least useful first (the first of equals first), except the
+/// status. What still doesn't fit is clipped at the end of the left side.
+pub fn plan(m: &Measure, avail: f32) -> Plan {
+	let mut keep = vec![true; m.right.len()];
+	let mut cut = 0;
+	let fits = |cut: usize, keep: &[bool]| {
+		let (n, w) = m
+			.right
+			.iter()
+			.zip(keep)
+			.filter(|(_, k)| **k)
+			.fold((0.0f32, 0.0), |(n, w), ((rw, _), _)| (n + 1.0, w + rw));
+		let right = if n > 0.0 { w + m.gap * (n - 1.0) + m.space } else { 0.0 };
+		m.left[cut] + right <= avail + 0.5
+	};
+	let shed = |keep: &mut Vec<bool>, below: u8, cut: usize| {
+		for rank in 0..below {
+			for i in 0..keep.len() {
+				if fits(cut, keep) {
+					return;
+				}
+				if m.right[i].1 == rank {
+					keep[i] = false;
+				}
+			}
+		}
+	};
+	shed(&mut keep, 1, cut);
+	while !fits(cut, &keep) && cut + 1 < m.left.len() {
+		cut += 1;
+	}
+	shed(&mut keep, KEEP, cut);
+	Plan { cut, keep }
+}
+
+/// The native bars shown in the grid's prompt gaps.
+#[derive(Default)]
+pub struct Bars {
+	/// `.tv-pbars`.
+	host:  NodeId,
+	/// Bar elements, shown or kept for reuse.
+	slots: Vec<Slot>,
+}
+
+/// One bar element.
+struct Slot {
+	/// `.tv-pb`.
+	el:     NodeId,
+	/// The bar it shows.
+	bar:    RowBar,
+	/// Shown this draw.
+	used:   bool,
+	/// Its top as placed (px), `None` while hidden.
+	top:    Option<f32>,
+	/// The row width it was fitted to (px).
+	width:  f32,
+	/// The cell width it was measured at; `None` before measuring.
+	cell:   Option<f32>,
+	/// Its measurements.
+	fit:    Option<Measure>,
+	/// The directory's spans and their elements.
+	dir:    Vec<(Span, NodeId)>,
+	/// The right-hand chips.
+	right:  Vec<NodeId>,
+	/// The plan applied.
+	plan:   Option<Plan>,
+}
+
+impl Bars {
+	/// Bars in `host` (`.tv-pbars`).
+	pub const fn new(host: NodeId) -> Self {
+		Self { host, slots: Vec::new() }
+	}
+
+	/// Shows `shown` (each native bar's top in px and the bar) in gaps
+	/// `width` px wide of `cell` px cells. A bar keeps its element (and
+	/// needs no measuring) while it stays on screen.
+	pub fn sync<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		shown: &[(f32, RowBar)],
+		width: f32,
+		cell: f32,
+	) {
+		for slot in &mut self.slots {
+			slot.used = false;
+		}
+		let mut at: Vec<Option<usize>> = Vec::with_capacity(shown.len());
+		for (_, bar) in shown {
+			let found = self
+				.slots
+				.iter()
+				.position(|s| !s.used && ((Arc::ptr_eq(&s.bar.bar, &bar.bar) && s.bar.live == bar.live) || s.bar == *bar));
+			if let Some(i) = found {
+				self.slots[i].used = true;
+			}
+			at.push(found);
+		}
+		let mut fresh = false;
+		for ((_, bar), found) in shown.iter().zip(&mut at) {
+			if found.is_some() {
+				continue;
+			}
+			let i = self.slots.iter().position(|s| !s.used).unwrap_or_else(|| {
+				let el = ui.create(Tag::Div);
+				ui.add_class(el, "tv-pb");
+				ui.append(self.host, el);
+				self.slots.push(Slot {
+					el,
+					bar: bar.clone(),
+					used: false,
+					top: None,
+					width: 0.0,
+					cell: None,
+					fit: None,
+					dir: Vec::new(),
+					right: Vec::new(),
+					plan: None,
+				});
+				self.slots.len() - 1
+			});
+			let slot = &mut self.slots[i];
+			slot.used = true;
+			slot.bar = bar.clone();
+			slot.build(ui);
+			*found = Some(i);
+			fresh = true;
+		}
+		let stale = |s: &Slot| s.used && s.cell.map(f32::to_bits) != Some(cell.to_bits());
+		if fresh || self.slots.iter().any(stale) {
+			for slot in self.slots.iter_mut().filter(|s| stale(s)) {
+				slot.unfit(ui);
+			}
+			ui.flush();
+			// A grid not laid out (a hidden tab's) measures on a later draw.
+			if ui.box_size(self.host)[0] > 0.0 {
+				for slot in self.slots.iter_mut().filter(|s| stale(s)) {
+					slot.measure(ui, cell);
+				}
+			}
+		}
+		for ((top, _), found) in shown.iter().zip(&at) {
+			let Some(i) = *found else { continue };
+			self.slots[i].place(ui, *top, width);
+		}
+		for slot in self.slots.iter_mut().filter(|s| !s.used && s.top.is_some()) {
+			slot.top = None;
+			ui.add_class(slot.el, "gone");
+		}
+	}
+
+	/// Hides every bar (a reset grid).
+	pub fn hide<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		self.sync(ui, &[], 0.0, 0.0);
+	}
+}
+
+impl Slot {
+	/// Lays the element out whole for [`Slot::measure`]: every segment,
+	/// the directory in full.
+	fn unfit<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		ui.add_class(self.el, "measure");
+		ui.remove_class(self.el, "gone");
+		self.top = None;
+		if self.plan.take().is_some() {
+			for (span, node) in &self.dir {
+				if span.is("path") {
+					ui.set_text(*node, &span.text);
+				}
+			}
+			for &c in &self.right {
+				ui.remove_class(c, "cut");
+			}
+		}
+	}
+
+	/// Rebuilds the element for its bar.
+	fn build<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let el = self.el;
+		ui.clear_children(el);
+		ui.toggle_class(el, "past", !self.bar.live);
+		self.cell = None;
+		self.fit = None;
+		self.plan = None;
+		self.width = 0.0;
+		self.dir.clear();
+		self.right.clear();
+		let BarLook::Native { left, right } = &self.bar.bar.look else {
+			return;
+		};
+		let (l, rule, r) = (ui.create(Tag::Div), ui.create(Tag::Div), ui.create(Tag::Div));
+		ui.add_class(l, "tv-pb-l");
+		ui.add_class(rule, "tv-pb-rule");
+		ui.add_class(r, "tv-pb-r");
+		for side in [l, rule, r] {
+			ui.append(el, side);
+		}
+		for segment in left {
+			chip(ui, l, segment, &mut self.dir);
+		}
+		for segment in right {
+			let c = chip(ui, r, segment, &mut self.dir);
+			self.right.push(c);
+		}
+	}
+
+	/// Measures the built element (laid out in `.measure`) at `cell` px
+	/// cells.
+	fn measure<A: 'static>(&mut self, ui: &mut Ui<A>, cell: f32) {
+		self.plan = None;
+		let (Some(&l), Some(&r)) = (ui.children(self.el).first(), ui.children(self.el).last()) else {
+			return;
+		};
+		ui.remove_class(self.el, "measure");
+		self.cell = Some(cell);
+		let full = ui.box_size(l)[0];
+		let spans: Vec<Span> = self.dir.iter().map(|(s, _)| s.clone()).collect();
+		let chars = |cut: usize| -> usize { shorten(&spans, cut).iter().map(|t| t.chars().count()).sum() };
+		let whole = chars(0);
+		#[expect(clippy::cast_precision_loss, reason = "a directory's length")]
+		let left = (0..=components(&spans).len())
+			.map(|cut| full - (whole - chars(cut)) as f32 * cell)
+			.collect();
+		let BarLook::Native { right, .. } = &self.bar.bar.look else {
+			return;
+		};
+		let widths: Vec<(f32, u8)> = self
+			.right
+			.iter()
+			.zip(right)
+			.map(|(&c, s)| (ui.box_size(c)[0], rank(s)))
+			.collect();
+		let sum: f32 = widths.iter().map(|w| w.0).sum();
+		#[expect(clippy::cast_precision_loss, reason = "a few segments")]
+		let gap = if widths.len() > 1 {
+			((ui.box_size(r)[0] - sum) / (widths.len() - 1) as f32).max(0.0)
+		} else {
+			0.0
+		};
+		self.fit = Some(Measure { left, right: widths, gap, space: SPACE_CELLS * cell });
+	}
+
+	/// Puts the element at `top` px, `width` px wide, and fits it.
+	fn place<A: 'static>(&mut self, ui: &mut Ui<A>, top: f32, width: f32) {
+		let resized = self.width.to_bits() != width.to_bits();
+		if resized || self.top.map(f32::to_bits) != Some(top.to_bits()) {
+			if self.top.is_none() {
+				ui.remove_class(self.el, "gone");
+			}
+			ui.set_style(self.el, format!("top:{top}px;width:{width}px").as_str());
+			self.top = Some(top);
+		}
+		if !resized && self.plan.is_some() {
+			return;
+		}
+		self.width = width;
+		let Some(fit) = &self.fit else { return };
+		let plan = plan(fit, width);
+		if self.plan.as_ref() == Some(&plan) {
+			return;
+		}
+		let spans: Vec<Span> = self.dir.iter().map(|(s, _)| s.clone()).collect();
+		for ((span, node), text) in self.dir.iter().zip(shorten(&spans, plan.cut)) {
+			if span.is("path") && ui.text_content(*node) != text {
+				ui.set_text(*node, &text);
+			}
+		}
+		for (&c, &keep) in self.right.iter().zip(&plan.keep) {
+			ui.toggle_class(c, "cut", !keep);
+		}
+		self.plan = Some(plan);
+	}
+}
+
+// ---------------------------------------------------------------- samples
+
+/// Rows high a [`PromptSample`] is: the bar and the input line.
+const SAMPLE_ROWS: u16 = 2;
+
+/// A prompt drawn outside a terminal, as a pane draws it (a picker's
+/// preview).
+///
+/// A shell integration's sample is fed to a one-row screen as zsh prints
+/// the prompt at the element's width, then drawn: the bar in the gap above
+/// the input line, the input line, the cursor. The sample is one JSON
+/// object: a bar payload ([`stencil_term::prompt_bar`]) plus `input`, the
+/// input line zsh prints with the bar, and `rinput`, that line's right prompt (empty for none),
+/// both with their SGR sequences. zsh puts the right prompt `indent` columns
+/// short of the edge (the styled bar's indent, else zsh's default 1) and
+/// leaves it out when the line is too narrow for it.
+pub struct PromptSample {
+	/// The painted rows.
+	rows_el:     NodeId,
+	/// The cell-width probe.
+	probe:       NodeId,
+	/// The cursor after the input line.
+	cursor:      NodeId,
+	/// What the painter draws.
+	frame:       Rc<RefCell<Frame>>,
+	/// A native bar's chips.
+	bars:        Bars,
+	/// The sample's payload (as sent) and input line.
+	sample:      Sample,
+	/// Font size (px).
+	font:        u16,
+	/// Row height as a multiple of the font size.
+	line_height: f32,
+	/// The cell, once measured.
+	metrics:     Option<Metrics>,
+	/// The columns it was laid out at.
+	cols:        u16,
+}
+
+/// A parsed sample.
+struct Sample {
+	/// The whole object, which the bar message carries (the extra keys are
+	/// ignored there).
+	json:   String,
+	/// The input line.
+	input:  String,
+	/// Its right prompt.
+	rinput: String,
+	/// Columns the right prompt stops short of the edge.
+	indent: u16,
+}
+
+impl Sample {
+	/// Parses `json`; `None` unless it holds a bar.
+	fn parse(json: &str) -> Option<Self> {
+		let json = json.trim();
+		let bar = PromptBar::from_json(json)?;
+		let value: Value = serde_json::from_str(json).ok()?;
+		let text = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+		let indent = match &bar.look {
+			BarLook::Styled(styled) => styled.indent,
+			BarLook::Native { .. } => 1,
+		};
+		Some(Self { json: json.to_owned(), input: text("input"), rinput: text("rinput"), indent })
+	}
+
+	/// What zsh prints for the prompt on a `cols` wide screen.
+	fn bytes(&self, cols: u16) -> Vec<u8> {
+		let mut out = format!("\x1b_npp;b;{}\x1b\\{}", self.json, self.input);
+		let taken = text_cols(&StyledText::parse(&self.input));
+		let width = text_cols(&StyledText::parse(&self.rinput));
+		let cols = usize::from(cols);
+		let indent = usize::from(self.indent);
+		if width > 0 && taken + 1 + width + indent <= cols {
+			let col = cols - indent - width + 1;
+			let _ = write!(out, "\x1b7\x1b[{col}G{}\x1b[0m\x1b8", self.rinput);
+		}
+		out.into_bytes()
+	}
+}
+
+impl PromptSample {
+	/// Mounts sample `json` into `parent` at font size `font` px and rows
+	/// `line` times as tall; `None` when it holds no bar. It draws
+	/// once [`PromptSample::fit`] measures it.
+	pub fn mount<A: 'static>(
+		ui: &mut Ui<A>,
+		parent: NodeId,
+		json: &str,
+		font: u16,
+		line: f32,
+	) -> Option<Self> {
+		let sample = Sample::parse(json)?;
+		let root = ui.create(Tag::Div);
+		ui.add_class(root, "tv-mini");
+		ui.add_class(root, "tv-sample");
+		ui.set_attr(root, "aria-hidden", "true");
+		let probe = ui.create(Tag::Span);
+		ui.add_class(probe, "tv-probe");
+		ui.append_text(probe, &"0".repeat(PROBE));
+		let rows_el = ui.create(Tag::Div);
+		ui.add_class(rows_el, "tv-mini-rows");
+		let host = ui.create(Tag::Div);
+		ui.add_class(host, "tv-pbars");
+		let cursor = ui.create(Tag::Div);
+		ui.add_class(cursor, "tv-cursor");
+		for child in [probe, rows_el, host, cursor] {
+			ui.append(root, child);
+		}
+		ui.append(parent, root);
+		let frame = Rc::new(RefCell::new(Frame::default()));
+		ui.set_painter(rows_el, Some(painter(Rc::clone(&frame))));
+		let h = line_height(font, line);
+		ui.set_style_prop(root, "--tv-fs", &format!("{font}px"));
+		ui.set_style_prop(root, "--tv-lh", &format!("{h}px"));
+		ui.set_style_prop(root, "height", &format!("{}px", f32::from(SAMPLE_ROWS) * h));
+		Some(Self {
+			rows_el,
+			probe,
+			cursor,
+			frame,
+			bars: Bars::new(host),
+			sample,
+			font,
+			line_height: line,
+			metrics: None,
+			cols: 0,
+		})
+	}
+
+	/// The cell, measured once the element is laid out.
+	fn metrics<A: 'static>(&mut self, ui: &Ui<A>) -> Option<Metrics> {
+		if self.metrics.is_none() {
+			#[expect(clippy::cast_precision_loss, reason = "a small constant")]
+			let w = ui.box_size(self.probe)[0] / PROBE as f32;
+			if w <= 0.0 {
+				return None;
+			}
+			let m = Metrics { font: self.font, w, h: line_height(self.font, self.line_height) };
+			self.metrics = Some(m);
+			let mut frame = self.frame.borrow_mut();
+			frame.metrics = Some(m);
+			frame.invalidate();
+		}
+		self.metrics
+	}
+
+	/// Lays the prompt out for the element's width (measuring the cell
+	/// first); nothing to do while the width holds the same columns. False
+	/// while the element has no size (not laid out yet).
+	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+		ui.flush();
+		let Some(m) = self.metrics(ui) else {
+			return false;
+		};
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "clamped to u16 before the cast"
+		)]
+		let cols = (ui.box_size(self.rows_el)[0] / m.w).floor().clamp(0.0, f32::from(u16::MAX)) as u16;
+		if cols == 0 {
+			return false;
+		}
+		if cols == self.cols {
+			return true;
+		}
+		self.cols = cols;
+		let mut screen = Screen::new(cols, 1);
+		screen.feed(&self.sample.bytes(cols));
+		let width = f32::from(cols) * m.w;
+		let mut shown = Vec::new();
+		let mut frame = self.frame.borrow_mut();
+		frame.rows.resize_with(2, Row::default);
+		frame.tops = vec![m.h, 0.0];
+		let bar = match screen.prompt_bar(0) {
+			Some(bar) => match &bar.bar.look {
+				BarLook::Styled(styled) => styled_runs(styled, cols),
+				BarLook::Native { .. } => {
+					shown.push((0.0, bar));
+					Vec::new()
+				},
+			},
+			None => Vec::new(),
+		};
+		frame.rows[0].set(screen.runs(0));
+		frame.rows[1].set(bar);
+		drop(frame);
+		ui.set_style(self.rows_el, format!("top:0;height:{}px", f32::from(SAMPLE_ROWS) * m.h).as_str());
+		ui.mark_paint(self.rows_el);
+		self.bars.sync(ui, &shown, width, m.w);
+		match screen.cursor() {
+			Some((r, c)) => {
+				let (x, y) = (f32::from(c) * m.w, f32::from(r + 1) * m.h);
+				ui.set_style(
+					self.cursor,
+					format!("left:{x}px;top:{y}px;width:{}px;height:{}px", m.w, m.h).as_str(),
+				);
+				ui.remove_class(self.cursor, "gone");
+			},
+			None => ui.add_class(self.cursor, "gone"),
+		}
+		true
+	}
+}
+
+/// Appends a chip for `segment` to `parent`; a `dir` segment's spans and
+/// their elements go to `dir`.
+fn chip<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	segment: &Segment,
+	dir: &mut Vec<(Span, NodeId)>,
+) -> NodeId {
+	let el = ui.create(Tag::Span);
+	ui.add_class(el, "tv-pb-chip");
+	ui.add_class(el, &format!("k-{}", segment.kind.replace('_', "-")));
+	let tone = match segment.tone {
+		Some(tone) => tone,
+		None if segment.kind == "status" && failed(segment) => Tone::Error,
+		None => Tone::Neutral,
+	};
+	ui.add_class(el, &format!("t-{}", tone.name()));
+	ui.append(parent, el);
+	if let Some(icon) = icon(segment) {
+		let svg = Component::<A>::mount(icon, ui, el).root;
+		ui.set_attr(svg, "aria-hidden", "true");
+	}
+	let text = ui.create(Tag::Span);
+	ui.add_class(text, "tv-pb-t");
+	ui.append(el, text);
+	let vcs = segment.kind == "vcs";
+	let mut first = true;
+	for span in &segment.spans {
+		if span.is("lock") {
+			let svg = Component::<A>::mount(Icon::Lock, ui, el).root;
+			ui.set_attr(svg, "aria-hidden", "true");
+			ui.add_class(svg, "lock");
+			continue;
+		}
+		if span.text.is_empty() {
+			continue;
+		}
+		let node = ui.create(Tag::Span);
+		for token in span.style.split_ascii_whitespace() {
+			ui.add_class(node, &format!("s-{token}"));
+		}
+		// git's parts read as words: `main ⇡1 !2`.
+		ui.toggle_class(node, "sp", vcs && !first);
+		first = false;
+		ui.append_text(node, &format!("{}{}", glyph(span), span.text));
+		ui.append(text, node);
+		if segment.kind == "dir" {
+			dir.push((span.clone(), node));
+		}
+	}
+	el
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A span of `text` with style tokens `style`.
+	fn span(text: &str, style: &str) -> Span {
+		Span { text: text.to_owned(), style: style.to_owned() }
+	}
+
+	/// A styled bar from its payload.
+	fn styled(json: &str) -> StyledBar {
+		match PromptBar::from_json(json).map(|b| b.look) {
+			Some(BarLook::Styled(bar)) => bar,
+			other => panic!("not a styled bar: {other:?}"),
+		}
+	}
+
+	/// The row's text with blanks for the cells no run covers.
+	fn text(runs: &[Run], cols: usize) -> String {
+		let mut row = vec![' '; cols];
+		for run in runs {
+			for (i, c) in run.text.chars().enumerate() {
+				row[usize::from(run.col) + i] = c;
+			}
+		}
+		row.into_iter().collect()
+	}
+
+	#[test]
+	fn styled_fills_the_gap_between_the_sides_and_keeps_colours() {
+		let bar = styled(
+			r#"{"styled":{"prefix":"\u001b[38;5;240m╭─","left":["\u001b[48;5;236m ~/w \u001b[0m"],"gap":"\u001b[38;5;240m─","right":["\u001b[31m x"],"suffix":"─╮"}}"#,
+		);
+		let runs = styled_runs(&bar, 20);
+		assert_eq!(text(&runs, 20), "╭─ ~/w ───────── x─╮");
+		let dir = runs.iter().find(|r| r.text.contains('~')).expect("the left segment");
+		assert_eq!(dir.pen.bg, Color::Indexed(236));
+		let x = runs.iter().find(|r| r.text.contains('x')).expect("the right segment");
+		assert_eq!((x.col, x.pen.fg), (16, Color::Indexed(1)));
+	}
+
+	#[test]
+	fn styled_drops_whole_right_segments_from_the_first_then_cuts_the_left_before_the_suffix() {
+		let bar = styled(r#"{"styled":{"left":["abcdef"],"gap":"-","right":["[one]","[two]"],"suffix":"|"}}"#);
+		assert_eq!(text(&styled_runs(&bar, 18), 18), "abcdef-[one][two]|");
+		assert_eq!(text(&styled_runs(&bar, 16), 16), "abcdef----[two]|");
+		assert_eq!(text(&styled_runs(&bar, 9), 9), "abcdef--|");
+		assert_eq!(text(&styled_runs(&bar, 4), 4), "ab…|");
+	}
+
+	#[test]
+	fn the_indent_ends_the_right_side_and_the_gap_short_of_the_edge() {
+		let bar = styled(
+			r#"{"styled":{"left":["abc"],"gap":"-","right":["[one]","[two]"],"suffix":"|","indent":2}}"#,
+		);
+		assert_eq!(text(&styled_runs(&bar, 18), 18), "abc--[one][two]|  ");
+		// Room for the sides counts up to the indent: [one] goes a column
+		// earlier than without one.
+		assert_eq!(text(&styled_runs(&bar, 15), 15), "abc----[two]|  ");
+		let wide = styled(r#"{"styled":{"left":["abcdefgh"],"suffix":"|","indent":2}}"#);
+		assert_eq!(text(&styled_runs(&wide, 6), 6), "ab…|  ");
+		// With nothing on the right, the left side goes to the edge.
+		let lone = styled(r#"{"styled":{"left":["abcdefgh"],"indent":2}}"#);
+		assert_eq!(text(&styled_runs(&lone, 6), 6), "abcde…");
+		let han = styled(r#"{"styled":{"left":["a漢字"],"suffix":"|"}}"#);
+		let cells = |runs: Vec<Run>| -> Vec<(String, u16, u16)> {
+			runs.into_iter().map(|r| (r.text, r.col, r.cols)).collect()
+		};
+		let own = |t: &str, col, cols| (t.to_owned(), col, cols);
+		// A wide character that doesn't fit leaves its first column to `…`.
+		assert_eq!(cells(styled_runs(&han, 5)), [own("a", 0, 1), own("漢", 1, 2), own("…|", 3, 2)]);
+		// One that fits up to the suffix becomes `… `.
+		assert_eq!(cells(styled_runs(&han, 4)), [own("a", 0, 1), own("… |", 1, 3)]);
+	}
+
+	#[test]
+	fn a_samples_right_prompt_ends_where_the_bars_indent_does_and_goes_when_narrow() {
+		let sample = Sample::parse(
+			r#"{"styled":{"prefix":"╭─","left":["x"],"suffix":"─╮","indent":1},"input":"╰─❯ ","rinput":"\u001b[2m─╯"}"#,
+		)
+		.expect("a sample");
+		let row = |cols: u16| {
+			let mut screen = Screen::new(cols, 1);
+			screen.feed(&sample.bytes(cols));
+			let bar = match screen.prompt_bar(0).map(|b| b.bar.look.clone()) {
+				Some(BarLook::Styled(bar)) => bar,
+				other => panic!("no styled bar: {other:?}"),
+			};
+			let cols = usize::from(cols);
+			(text(&styled_runs(&bar, screen.cols()), cols), text(&screen.runs(0), cols), screen.cursor())
+		};
+		let (bar, input, cursor) = row(12);
+		assert_eq!(bar, "╭─x      ─╮ ");
+		assert_eq!(input, "╰─❯      ─╯ ");
+		assert_eq!(cursor, Some((0, 4)));
+		assert_eq!(row(7).1, "╰─❯    ");
+	}
+
+	#[test]
+	fn the_first_shown_right_segment_opens_with_the_dropped_ones_separator() {
+		let bar = styled(
+			"{\"styled\":{\"left\":[\"ab\"],\"right\":[\" \\u001b[31m\\ue0b2\\u001b[41;37m one \",\"\\u001b[41;90m\\ue0b3\\u001b[37m two \"]}}",
+		);
+		let runs = styled_runs(&bar, 10);
+		assert_eq!(text(&runs, 10), "ab  \u{e0b2} two ");
+		let opening = runs.iter().find(|r| r.text == "\u{e0b2}").expect("the opening separator");
+		assert_eq!((opening.pen.fg, opening.pen.bg), (Color::Indexed(1), Color::Default));
+	}
+
+	#[test]
+	fn wide_characters_take_two_columns_in_runs_of_their_own() {
+		let bar = styled(r#"{"styled":{"left":["a漢b"]}}"#);
+		let runs = styled_runs(&bar, 10);
+		let cells: Vec<(&str, u16, u16)> = runs.iter().map(|r| (r.text.as_str(), r.col, r.cols)).collect();
+		assert_eq!(cells, [("a", 0, 1), ("漢", 1, 2), ("b", 3, 1)]);
+	}
+
+	#[test]
+	fn directories_shorten_from_the_root_down_to_the_anchor() {
+		let spans = [span("~/work/stencil/crates/", "path"), span("term", "anchor strong")];
+		assert_eq!(components(&spans).len(), 3);
+		assert_eq!(shorten(&spans, 0).concat(), "~/work/stencil/crates/term");
+		assert_eq!(shorten(&spans, 1).concat(), "~/…/stencil/crates/term");
+		assert_eq!(shorten(&spans, 2).concat(), "~/…/crates/term");
+		assert_eq!(shorten(&spans, 3).concat(), "~/…/term");
+	}
+
+	#[test]
+	fn an_anchor_inside_the_path_stays_and_splits_the_ellipsis() {
+		let spans = [span("/src/a/", "path"), span("repo", "anchor"), span("/b/c/", "path"), span("x", "anchor")];
+		assert_eq!(shorten(&spans, 4).concat(), "/…/repo/…/x");
+	}
+
+	/// A measure with left widths `left`, right segments `right` (width,
+	/// rank), 2 px gaps and 10 px between the sides.
+	fn measure(left: &[f32], right: &[(f32, u8)]) -> Measure {
+		Measure { left: left.to_vec(), right: right.to_vec(), gap: 2.0, space: 10.0 }
+	}
+
+	#[test]
+	fn a_narrow_row_drops_the_clock_then_shortens_the_directory_then_drops_by_rank() {
+		// status (rank 3), took (2), time (0).
+		let m = measure(&[100.0, 80.0, 60.0], &[(20.0, 3), (30.0, 2), (40.0, 0)]);
+		let keep = |p: Plan| (p.cut, p.keep);
+		assert_eq!(keep(plan(&m, 204.0)), (0, vec![true, true, true]));
+		assert_eq!(keep(plan(&m, 203.0)), (0, vec![true, true, false]));
+		assert_eq!(keep(plan(&m, 150.0)), (1, vec![true, true, false]));
+		assert_eq!(keep(plan(&m, 122.0)), (2, vec![true, true, false]));
+		assert_eq!(keep(plan(&m, 121.0)), (2, vec![true, false, false]));
+		assert_eq!(keep(plan(&m, 50.0)), (2, vec![true, false, false]));
+	}
+}

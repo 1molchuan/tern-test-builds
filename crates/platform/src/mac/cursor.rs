@@ -127,10 +127,11 @@ fn hidden() -> Retained<NSCursor> {
 		static HIDDEN: OnceCell<Retained<NSCursor>> = const { OnceCell::new() };
 	}
 	HIDDEN.with(|cell| {
-		cell.get_or_init(|| {
-			let image = NSImage::initWithSize(NSImage::alloc(), NSSize::new(1.0, 1.0));
-			NSCursor::initWithImage_hotSpot(NSCursor::alloc(), &image, NSPoint::ZERO)
-		})
-		.clone()
+		cell
+			.get_or_init(|| {
+				let image = NSImage::initWithSize(NSImage::alloc(), NSSize::new(1.0, 1.0));
+				NSCursor::initWithImage_hotSpot(NSCursor::alloc(), &image, NSPoint::ZERO)
+			})
+			.clone()
 	})
 }

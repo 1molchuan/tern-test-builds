@@ -1,5 +1,6 @@
-//! The decoders: each checks the header against the [`Limits`], then
-//! converts the codec's native output to straight RGBA8.
+//! The decoders: each checks the header against the [`Limits`], converts
+//! the codec's native output to straight RGBA8, and reports the file's EXIF
+//! orientation, which [`decode`] then applies.
 
 use std::io::Cursor;
 
@@ -9,30 +10,34 @@ use zune_jpeg::{
 	zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
 };
 
-use crate::{Bitmap, Error, Format, Limits};
+use crate::{Bitmap, Error, Format, Limits, Orientation, exif, jpeg, malformed, orient};
 
-/// Decodes `bytes` as `format` into straight RGBA8.
+/// Decodes `bytes` as `format` into straight RGBA8, upright: the EXIF
+/// orientation of a JPEG (`APP1`), PNG (`eXIf`) or WebP (`EXIF`) is applied,
+/// as browsers do, so the size matches [`info`](crate::info).
 ///
 /// Fails with [`Error::TooLarge`] when the header's size exceeds `limits`
 /// (before any pixel is decoded), and with [`Error::Malformed`] for invalid
 /// or empty images.
 pub fn decode(format: Format, bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
-	let bitmap = match format {
+	let (bitmap, orientation) = match format {
 		Format::Png => png(bytes, limits),
 		Format::Jpeg => jpeg(bytes, limits),
-		Format::Gif => gif(bytes, limits),
+		Format::Gif => gif(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
 		Format::Webp => webp(bytes, limits),
 	}?;
 	let len = u64::from(bitmap.width) * u64::from(bitmap.height);
 	if bitmap.pixels.len() as u64 != len {
 		return Err(malformed("decoded pixels do not match the image size"));
 	}
-	Ok(bitmap)
+	Ok(orient(bitmap, orientation))
 }
 
-/// An [`Error::Malformed`] with `message`.
-fn malformed(message: impl ToString) -> Error {
-	Error::Malformed(message.to_string())
+/// The orientation an EXIF block states (normal when it states none).
+fn orientation(block: Option<&[u8]>) -> Orientation {
+	block
+		.and_then(|block| exif::parse(block).orientation)
+		.unwrap_or_default()
 }
 
 /// The header's `width × height` as `u32`s, when non-empty and within
@@ -67,12 +72,13 @@ fn expand<const N: usize>(samples: &[u8]) -> Vec<Rgba8> {
 
 /// PNG: palettes, low and 16-bit depths are normalized to 8-bit samples
 /// first.
-fn png(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
+fn png(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Error> {
 	let mut decoder = png::Decoder::new(Cursor::new(bytes));
 	decoder.set_transformations(png::Transformations::normalize_to_color8());
 	let mut reader = decoder.read_info().map_err(malformed)?;
 	let (width, height) = reader.info().size();
 	let (width, height) = admit(width as usize, height as usize, limits)?;
+	let orientation = orientation(reader.info().exif_metadata.as_deref());
 	let size = reader.output_buffer_size().ok_or(Error::TooLarge)?;
 	let mut buffer = vec![0; size];
 	let info = reader.next_frame(&mut buffer).map_err(malformed)?;
@@ -84,13 +90,33 @@ fn png(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 		png::ColorType::Grayscale => expand::<1>(&buffer),
 		png::ColorType::Indexed => return Err(malformed("unexpanded PNG palette")),
 	};
-	Ok(Bitmap { width, height, pixels })
+	Ok((Bitmap { width, height, pixels }, orientation))
 }
 
+/// Images at least this large (px) with restart markers decode in bands on
+/// several threads: below it, starting threads costs more than it saves.
+const BAND_PIXELS: usize = 1 << 21;
+
 /// JPEG: the decoder emits the file's own color space and this converts it.
-fn jpeg(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
-	let mut decoder = JpegDecoder::new(ZCursor::new(bytes));
+/// A large file with restart markers decodes in bands on several threads
+/// ([`jpeg::strips`]).
+fn jpeg(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Error> {
+	jpeg_in(bytes, limits, BAND_PIXELS, jpeg::threads())
+}
+
+/// [`jpeg`] in up to `threads` bands when the image has at least
+/// `band_pixels`.
+fn jpeg_in(bytes: &[u8], limits: Limits, band_pixels: usize, threads: usize) -> Result<(Bitmap, Orientation), Error> {
+	// The limits (checked below) bound the size, not the decoder's defaults.
+	// YCbCr converts to RGBA in the decoder, which picks its converter as
+	// it reads the headers.
+	let options = DecoderOptions::default()
+		.set_max_width(usize::MAX)
+		.set_max_height(usize::MAX)
+		.jpeg_set_out_colorspace(ColorSpace::RGBA);
+	let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
 	decoder.decode_headers().map_err(malformed)?;
+	let orientation = orientation(decoder.exif().map(Vec::as_slice));
 	let (width, height) = decoder
 		.dimensions()
 		.ok_or_else(|| malformed("JPEG without dimensions"))?;
@@ -104,32 +130,88 @@ fn jpeg(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 	) {
 		return Err(malformed(format_args!("unsupported JPEG color space {space:?}")));
 	}
-	decoder.set_options(DecoderOptions::default().jpeg_set_out_colorspace(space));
+	let (w, h) = (width as usize, height as usize);
+	let mut pixels = vec![Rgba8::TRANSPARENT; w * h];
+	let strips = if w * h >= band_pixels { jpeg::strips(bytes, threads) } else { None };
+	match strips {
+		Some(strips) => {
+			let mut jobs = Vec::with_capacity(strips.len());
+			let mut rest = pixels.as_mut_slice();
+			for (strip, _, rows) in &strips {
+				let (band, tail) = rest.split_at_mut((rows * w).min(rest.len()));
+				jobs.push((strip.as_slice(), *rows, band));
+				rest = tail;
+			}
+			let band = |(strip, rows, out): (&[u8], usize, &mut [Rgba8])| {
+				let mut decoder = JpegDecoder::new_with_options(ZCursor::new(strip), options);
+				decoder.decode_headers().map_err(malformed)?;
+				if decoder.dimensions() != Some((w, rows)) || decoder.input_colorspace() != Some(space) {
+					return Err(malformed("JPEG restart band does not match the image"));
+				}
+				jpeg_into(decoder, options, space, out)
+			};
+			let head = jobs.remove(0);
+			std::thread::scope(|scope| {
+				let spawned: Vec<_> = jobs.into_iter().map(|job| scope.spawn(|| band(job))).collect();
+				let mut result = band(head);
+				for handle in spawned {
+					result = result.and(handle.join().unwrap_or_else(|_| Err(malformed("JPEG band panicked"))));
+				}
+				result
+			})?;
+		},
+		None => jpeg_into(decoder, options, space, &mut pixels)?,
+	}
+	Ok((Bitmap { width, height, pixels }, orientation))
+}
+
+/// Decodes the image of `decoder` (headers read with RGBA output, of color
+/// space `space`) into `out`, one pixel per sample.
+fn jpeg_into(
+	mut decoder: JpegDecoder<ZCursor<&[u8]>>,
+	options: DecoderOptions,
+	space: ColorSpace,
+	out: &mut [Rgba8],
+) -> Result<(), Error> {
+	// YCbCr comes out as RGBA from the decoder's SIMD color conversion,
+	// straight into place; the rest are converted here.
+	if space == ColorSpace::YCbCr {
+		return decoder.decode_into(bytemuck::cast_slice_mut(out)).map_err(malformed);
+	}
+	decoder.set_options(options.jpeg_set_out_colorspace(space));
 	let samples = decoder.decode().map_err(malformed)?;
-	let pixels = match space {
-		ColorSpace::Luma => expand::<1>(&samples),
-		ColorSpace::RGB => expand::<3>(&samples),
-		ColorSpace::YCbCr => samples
-			.as_chunks::<3>()
-			.0
-			.iter()
-			.map(|&[y, cb, cr]| ycbcr_to_rgb(y, cb, cr).opaque())
-			.collect(),
-		// Adobe stores inverted inks: the channels are already `255 - ink`.
-		ColorSpace::CMYK => samples
-			.as_chunks::<4>()
-			.0
-			.iter()
-			.map(|&[c, m, y, k]| Rgba8::new(mul8(c, k), mul8(m, k), mul8(y, k), 255))
-			.collect(),
-		_ => samples
-			.as_chunks::<4>()
-			.0
-			.iter()
-			.map(|&[y, cb, cr, k]| Rgb8(ycbcr_to_rgb(y, cb, cr).0.map(|c| mul8(255 - c, k))).opaque())
-			.collect(),
+	let channels = match space {
+		ColorSpace::Luma => 1,
+		ColorSpace::RGB => 3,
+		_ => 4,
 	};
-	Ok(Bitmap { width, height, pixels })
+	if samples.len() != out.len() * channels {
+		return Err(malformed("decoded pixels do not match the image size"));
+	}
+	match space {
+		ColorSpace::Luma => {
+			for (px, &l) in out.iter_mut().zip(&samples) {
+				*px = Rgba8::new(l, l, l, 255);
+			}
+		},
+		ColorSpace::RGB => {
+			for (px, &[r, g, b]) in out.iter_mut().zip(samples.as_chunks::<3>().0) {
+				*px = Rgba8::new(r, g, b, 255);
+			}
+		},
+		// Adobe stores inverted inks: the channels are already `255 - ink`.
+		ColorSpace::CMYK => {
+			for (px, &[c, m, y, k]) in out.iter_mut().zip(samples.as_chunks::<4>().0) {
+				*px = Rgba8::new(mul8(c, k), mul8(m, k), mul8(y, k), 255);
+			}
+		},
+		_ => {
+			for (px, &[y, cb, cr, k]) in out.iter_mut().zip(samples.as_chunks::<4>().0) {
+				*px = Rgb8(ycbcr_to_rgb(y, cb, cr).0.map(|c| mul8(255 - c, k))).opaque();
+			}
+		},
+	}
+	Ok(())
 }
 
 /// JFIF (full-range BT.601) YCbCr → RGB.
@@ -176,10 +258,11 @@ fn gif(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 }
 
 /// WebP: the still image (or an animation's first frame).
-fn webp(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
+fn webp(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Error> {
 	let mut decoder = image_webp::WebPDecoder::new(Cursor::new(bytes)).map_err(malformed)?;
 	let (width, height) = decoder.dimensions();
 	let (width, height) = admit(width as usize, height as usize, limits)?;
+	let orientation = orientation(decoder.exif_metadata().map_err(malformed)?.as_deref());
 	let size = decoder.output_buffer_size().ok_or(Error::TooLarge)?;
 	let mut buffer = vec![0; size];
 	decoder.read_image(&mut buffer).map_err(malformed)?;
@@ -188,7 +271,7 @@ fn webp(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 	} else {
 		expand::<3>(&buffer)
 	};
-	Ok(Bitmap { width, height, pixels })
+	Ok((Bitmap { width, height, pixels }, orientation))
 }
 
 #[cfg(test)]
@@ -239,6 +322,53 @@ mod tests {
 			assert!(r.abs_diff(200) <= 4 && g.abs_diff(40) <= 4 && b.abs_diff(40) <= 4, "{r} {g} {b}");
 		}
 		assert!(decode(Format::Jpeg, &JPEG[..40], Limits::NONE).is_err());
+	}
+
+	#[test]
+	fn restart_bands_decode_like_one_pass() {
+		use crate::jpeg::tests::{Enc, encode, photo};
+		let (w, h) = (200, 120);
+		let rgb = photo(w, h);
+		// One interval per MCU row (25 MCUs of 8 px, 13 of 16 px, 13 of 16
+		// px) so every row can start a band.
+		for (enc, restart) in [(Enc::ycc(1, 1), 25), (Enc::ycc(2, 1), 13), (Enc::ycc(2, 2), 13)] {
+			let jpeg = encode(w, h, &rgb, Enc { restart, ..enc }, &[]);
+			assert!(jpeg::strips(&jpeg, 4).is_some());
+			let one = jpeg_in(&jpeg, Limits::NONE, usize::MAX, 1).unwrap().0;
+			let banded = jpeg_in(&jpeg, Limits::NONE, 0, 4).unwrap().0;
+			assert_eq!((banded.width, banded.height), (one.width, one.height));
+			let diff = |a: &Rgba8, b: &Rgba8| a.0.iter().zip(&b.0).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
+			let worst = one.pixels.iter().zip(&banded.pixels).map(|(a, b)| diff(a, b)).max().unwrap_or(0);
+			if enc.sampling.1 == 1 {
+				assert_eq!(worst, 0, "{enc:?}: bands are exact without vertical chroma upsampling");
+			} else {
+				// Chroma upsampled across band edges reads the band's own
+				// edge row instead of the next band's.
+				assert!(worst <= 16, "{enc:?}: {worst}");
+			}
+		}
+	}
+
+	#[test]
+	fn exif_orientation_turns_the_pixels_upright() {
+		// A stored 2×1 [red, blue] PNG tagged "rotate 90° clockwise".
+		let block = crate::exif::tests::tiff(
+			false,
+			&[(0x0112, 3, 1, crate::exif::tests::short(false, 6))],
+			&[],
+		);
+		let mut out = Vec::new();
+		let mut encoder = png::Encoder::new(&mut out, 2, 1);
+		encoder.set_color(png::ColorType::Rgb);
+		let mut writer = encoder.write_header().unwrap();
+		writer.write_chunk(png::chunk::eXIf, &block).unwrap();
+		writer.write_image_data(&[255, 0, 0, 0, 0, 255]).unwrap();
+		writer.finish().unwrap();
+		let bitmap = decode(Format::Png, &out, Limits::NONE).unwrap();
+		assert_eq!((bitmap.width, bitmap.height), (1, 2));
+		assert_eq!(bitmap.pixels, [Rgba8([255, 0, 0, 255]), Rgba8([0, 0, 255, 255])]);
+		let info = crate::info(&out).unwrap();
+		assert_eq!((info.width, info.height), (bitmap.width, bitmap.height));
 	}
 
 	#[test]

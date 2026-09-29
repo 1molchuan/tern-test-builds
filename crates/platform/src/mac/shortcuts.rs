@@ -16,7 +16,13 @@ use std::{
 
 use objc2::{Message, rc::Retained};
 
-use super::view::StencilView;
+use super::{
+	keyboard::{
+		TISCopyCurrentASCIICapableKeyboardLayoutInputSource, TISGetInputSourceProperty,
+		kTISPropertyUnicodeKeyLayoutData,
+	},
+	view::StencilView,
+};
 use crate::{Accelerator, Event, HostError, Key, conventions::Keymap, input::vk};
 
 /// `OSStatus`.
@@ -31,8 +37,6 @@ type EventRef = *mut c_void;
 type EventHandlerRef = *mut c_void;
 /// `EventHotKeyRef`.
 type EventHotKeyRef = *mut c_void;
-/// `TISInputSourceRef`.
-type InputSourceRef = *mut c_void;
 /// `EventHandlerUPP`.
 type EventHandler = extern "C" fn(EventHandlerCallRef, EventRef, *mut c_void) -> OsStatus;
 
@@ -128,10 +132,6 @@ unsafe extern "C" {
 		actual_size: *mut usize,
 		data: *mut c_void,
 	) -> OsStatus;
-	/// The most recently used ASCII-capable keyboard layout (+1 retained).
-	fn TISCopyCurrentASCIICapableKeyboardLayoutInputSource() -> InputSourceRef;
-	/// A property of an input source (not retained).
-	fn TISGetInputSourceProperty(source: InputSourceRef, key: *const c_void) -> *const c_void;
 	/// The physical keyboard type.
 	fn LMGetKbdType() -> u8;
 	/// Translates a virtual key code through a `uchr` keyboard layout.
@@ -147,9 +147,6 @@ unsafe extern "C" {
 		len: *mut usize,
 		chars: *mut u16,
 	) -> OsStatus;
-	/// `kTISPropertyUnicodeKeyLayoutData`: the layout's `uchr` data (a
-	/// `CFData`).
-	static kTISPropertyUnicodeKeyLayoutData: *const c_void;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]

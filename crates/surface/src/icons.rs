@@ -1,0 +1,220 @@
+//! The shared icon table (spec §13): icon names and roles to Tern's icons.
+//!
+//! Names and roles resolve to `crates/icons/svg`. Icon glyphs inside text
+//! arrive as Nerd Font codepoints in `icon` spans and render in the
+//! Nerd-patched mono face instead ([`crate::text`]).
+
+use stencil_icons::Icon;
+
+/// omp's icon names (its `symbols.ts` keys without the `icon.`/`status.`
+/// prefix, and common aliases) that differ from Tern's.
+const ALIASES: &[(&str, Icon)] = &[
+	("success", Icon::Check),
+	("done", Icon::Check),
+	("error", Icon::X),
+	("failed", Icon::X),
+	("warning", Icon::Warn),
+	("pending", Icon::Clock),
+	("running", Icon::Activity),
+	("aborted", Icon::Stop),
+	("cancelled", Icon::Stop),
+	("disabled", Icon::Minus),
+	("model", Icon::Sparkle),
+	("plan", Icon::List),
+	("goal", Icon::Pin),
+	("pause", Icon::Stop),
+	("loop", Icon::Redo),
+	("git", Icon::Branch),
+	("pr", Icon::Merge),
+	("tokens", Icon::Hash),
+	("context", Icon::Layers),
+	("cost", Icon::Hash),
+	("time", Icon::Clock),
+	("omp", Icon::AppOmp),
+	("agents", Icon::User),
+	("agent", Icon::User),
+	("job", Icon::Run),
+	("cache", Icon::Database),
+	("input", Icon::Download),
+	("output", Icon::Send),
+	("host", Icon::Laptop),
+	("session", Icon::History),
+	("worktree", Icon::Tree),
+	("bash", Icon::Terminal),
+	("shell", Icon::Terminal),
+	("python", Icon::AppPython),
+	("edit", Icon::Pen),
+	("write", Icon::Pen),
+	("read", Icon::Doc),
+	("web", Icon::Globe),
+	("url", Icon::Link),
+	("todo", Icon::List),
+	("task", Icon::Layers),
+	("thinking", Icon::Sparkle),
+	("image", Icon::Image),
+	("settings", Icon::Sliders),
+	// Settings pages (omp's `tab.*` symbols).
+	("appearance", Icon::Ink),
+	("interaction", Icon::Keyboard),
+	("memory", Icon::Brain),
+	("files", Icon::Folder),
+	("tools", Icon::Wand),
+	("tasks", Icon::List),
+	("providers", Icon::Server),
+	("plugins", Icon::Box),
+	("advisor", Icon::Sparkle),
+	("key", Icon::Key),
+	// Picker heads and scopes (§4.7).
+	("git-branch", Icon::Branch),
+	("sparkles", Icon::Sparkle),
+	("lock", Icon::Lock),
+	("warn", Icon::Warn),
+	// The TTSR notice's inline icon.
+	("shield-alert", Icon::Warn),
+	// Slash-command icons (omp's `SlashCommandIconName`) not named after a
+	// Tern icon.
+	("action", Icon::Terminal),
+	("extension", Icon::Puzzle),
+	("computer", Icon::Monitor),
+	("stats", Icon::Chart),
+	("news", Icon::Newspaper),
+	("export", Icon::Open),
+	("restart", Icon::Revert),
+	("compress", Icon::Shrink),
+	("handoff", Icon::Forward),
+	("question", Icon::Help),
+	("pencil", Icon::Pen),
+	("folderMove", Icon::FolderGo),
+	("folderPlus", Icon::FolderPlus),
+	("folderMinus", Icon::FolderMinus),
+	("hammer", Icon::AppHammer),
+	("prewalk", Icon::Footprints),
+	("jobs", Icon::Run),
+	("signIn", Icon::LogIn),
+	("signOut", Icon::LogOut),
+	("package", Icon::Box),
+	("fast", Icon::Bolt),
+	("voice", Icon::Mic),
+	("rule", Icon::Scale),
+	("skill", Icon::Lightbulb),
+	("mcp", Icon::Plug),
+	// Status segments (`omp.status.<id>`) without an explicit icon.
+	("path", Icon::Folder),
+	("token_total", Icon::Hash),
+	("time_spent", Icon::Clock),
+];
+
+/// Role suffixes (the segment after `omp.tool.` or the last segment) and
+/// their icons.
+const ROLES: &[(&str, Icon)] = &[
+	("bash", Icon::Terminal),
+	("shell", Icon::Terminal),
+	("eval", Icon::Code),
+	("python", Icon::AppPython),
+	("edit", Icon::Pen),
+	("write", Icon::FilePlus),
+	("apply_patch", Icon::Diff),
+	("ast-edit", Icon::Wand),
+	("ast_edit", Icon::Wand),
+	("read", Icon::Doc),
+	("grep", Icon::Search),
+	("search", Icon::Search),
+	("find", Icon::Sparkle),
+	("glob", Icon::Search),
+	("ls", Icon::Folder),
+	("web", Icon::Globe),
+	("fetch", Icon::Globe),
+	("browser", Icon::Globe),
+	("todo", Icon::ListChecks),
+	("task", Icon::Users),
+	("ask", Icon::Message),
+	("proc", Icon::Activity),
+	("lsp", Icon::Braces),
+	("irc", Icon::Message),
+	("notebook", Icon::Doc),
+	("image", Icon::Image),
+	("user", Icon::User),
+	("assistant", Icon::Sparkle),
+	("thinking", Icon::Sparkle),
+	("think", Icon::Sparkle),
+	("welcome", Icon::AppOmp),
+	("skill", Icon::Bolt),
+	("summary", Icon::History),
+	("context", Icon::Layers),
+	("jobs", Icon::Run),
+	// Transcript: the error frame, custom/hook/advisor messages.
+	("error", Icon::XCircle),
+	("custom", Icon::Box),
+	("hook", Icon::Link),
+	("advisor", Icon::Sparkle),
+];
+
+/// The icon named `name`: Tern's own name (`terminal`, `chev-r`), else an
+/// omp alias (`success`, `icon.folder`, `status.error`).
+pub fn named(name: &str) -> Option<Icon> {
+	let name = name.rsplit('.').next().unwrap_or(name);
+	Icon::ALL
+		.iter()
+		.copied()
+		.find(|icon| icon.name() == name)
+		.or_else(|| {
+			ALIASES
+				.iter()
+				.find(|(alias, _)| *alias == name)
+				.map(|(_, icon)| *icon)
+		})
+}
+
+/// The icon a node's `role` implies (`omp.tool.bash` → terminal), if any.
+pub fn for_role(role: &str) -> Option<Icon> {
+	let mut parts = role.split('.').skip(1);
+	let tool = if role.starts_with("omp.tool.") {
+		parts.nth(1)
+	} else {
+		parts.next()
+	};
+	tool
+		.and_then(|t| ROLES.iter().find(|(r, _)| *r == t).map(|(_, icon)| *icon))
+		.or_else(|| role.starts_with("omp.tool").then_some(Icon::Plug))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn roles_resolve_by_tool_then_fall_back_to_the_generic_tool_icon() {
+		assert_eq!(for_role("omp.tool.bash"), Some(Icon::Terminal));
+		assert_eq!(for_role("omp.tool.bash.output"), Some(Icon::Terminal));
+		assert_eq!(for_role("omp.tool.mystery"), Some(Icon::Plug));
+		assert_eq!(for_role("omp.user"), Some(Icon::User));
+		assert_eq!(for_role("omp.status.model"), None);
+	}
+
+	#[test]
+	fn names_accept_tern_names_and_omp_aliases() {
+		assert_eq!(named("chev-r"), Some(Icon::ChevR));
+		assert_eq!(named("status.error"), Some(Icon::X));
+		assert_eq!(named("icon.folder"), Some(Icon::Folder));
+		assert_eq!(named("nope"), None);
+	}
+
+	/// Every name in omp's `SlashCommandIconName` (`packages/tui/src/theme/symbols.ts`):
+	/// each slash command sends one (default `action`) for its autocomplete row.
+	#[test]
+	fn every_omp_slash_command_icon_resolves() {
+		const NAMES: &[&str] = &[
+			"action", "prompt", "extension", "settings", "gear", "shield", "wave", "compass",
+			"inbox", "swap", "expand", "computer", "eye", "todo", "stats", "news", "keyboard",
+			"export", "clipboard", "share", "broadcast", "globe", "copy", "plus", "restart",
+			"eraser", "trash", "compress", "vibrate", "handoff", "history", "question", "rocket",
+			"stethoscope", "redo", "bug", "memory", "pencil", "folderMove", "folderPlus",
+			"folderMinus", "hammer", "power", "cart", "model", "plan", "prewalk", "goal", "pause",
+			"loop", "session", "jobs", "gauge", "context", "agents", "branch", "tree", "signIn",
+			"signOut", "advisor", "host", "package", "fast", "voice", "tools", "rule", "skill",
+			"mcp", "pin",
+		];
+		let missing: Vec<_> = NAMES.iter().filter(|n| named(n).is_none()).collect();
+		assert!(missing.is_empty(), "unresolved slash-command icons: {missing:?}");
+	}
+}

@@ -257,7 +257,7 @@ mod tests {
 	/// tree selected once loaded.
 	fn wip_app(root: &Path) -> Kraken {
 		let waker = Waker::default();
-		let mut session = Session::new(Settings::default(), waker.clone(), None);
+		let mut session = Session::new(Settings::default(), waker.clone(), None, true);
 		let repo = RepoSession::open(root.to_path_buf(), session.git_config(), None, &waker);
 		session.tabs[session.active].repo = Some(repo);
 		let mut app = Kraken::new(session);

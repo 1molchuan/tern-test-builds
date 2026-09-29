@@ -889,6 +889,16 @@ impl KeyFlagStack {
 		Self { entries: [0; Self::DEPTH] }
 	}
 
+	/// The raw stack (snapshots).
+	pub(crate) const fn entries(&self) -> [u8; Self::DEPTH] {
+		self.entries
+	}
+
+	/// A stack from [`KeyFlagStack::entries`].
+	pub(crate) const fn from_entries(entries: [u8; Self::DEPTH]) -> Self {
+		Self { entries }
+	}
+
 	/// The flags in force: the topmost entry, or 0 when the stack is empty.
 	#[must_use]
 	pub(crate) fn current(&self) -> u8 {

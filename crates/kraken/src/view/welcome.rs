@@ -150,7 +150,7 @@ fn build(app: &mut Kraken, shown: &Shown) {
 /// The recent repositories list.
 fn recent(app: &mut Kraken, inner: NodeId, rows: &[Row]) {
 	let now = fmt::now();
-	let home = pathpick::home();
+	let home = stencil_platform::user::home();
 	let ui = &mut app.ui;
 	let sec = ui!(ui, inner =>
 		<section class="kw-recent">

@@ -58,6 +58,14 @@
 .kd-acts .btn{margin-right:4px}
 .kd-acts .btn[disabled]{opacity:.5;pointer-events:none}
 .kd-acts .icon-btn .ico{width:16px;height:16px}
+/* Edit: the unsaved dot (a turning ring while saving), Revert, Save ⌘S, Done */
+.kd-edit{display:flex;align-items:center;gap:4px}
+.kd-edit .btn .kbds{margin-left:6px}
+.kd-dot{display:none;width:7px;height:7px;margin:0 8px 0 2px;border-radius:50%;background:var(--t2);flex:none}
+.kd-edit.dirty .kd-dot{display:block;animation:kdDot .3s var(--out)}
+.kd-edit.saving .kd-dot{display:block;background:none;box-shadow:inset 0 0 0 1.5px var(--t3);animation:kdSave .8s linear infinite}
+@keyframes kdDot{from{transform:scale(0)}}
+@keyframes kdSave{to{transform:rotate(360deg)}}
 
 /* ---------- find (floating glass) */
 .kd-find{position:absolute;top:40px;right:14px;z-index:6;display:none;align-items:center;gap:4px;width:380px;height:40px;padding:0 5px 0 12px;border-radius:12px;color:var(--t3);background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:0 0 0 1px var(--l2),0 16px 40px -18px rgba(0,0,0,.35),inset 0 1px 0 var(--glass-hi)}
@@ -90,6 +98,16 @@
 .kd-state{display:none}
 .kd-view.st .kd-scroll,.kd-view.st .kd-cols{display:none}
 .kd-view.st .kd-state{display:flex;flex:1;min-height:0;align-items:center;justify-content:center;position:relative}
+/* The whole file: the editor's file view in place of the rows, on the
+   surface's own material; the surface's header is its toolbar. */
+.kd-view>.ed{display:none}
+.kd-view.whole>.ed{display:flex;background:none;color:var(--t1);--tv-font:var(--mono)}
+.kd-view.whole>.ed.kd-off,.kd-view.whole .kd-scroll{display:none}
+.kd-view .ed-bar{display:none}
+.kd-view .ed-prog{top:0}
+/* the find bar's host spans the text, so a bar moved low (off the current
+   match) sits at its bottom edge */
+.kd-view .ed-findhost{bottom:0}
 
 /* ---------- rows */
 .kd-r{position:absolute;left:0;right:0;height:var(--kd-rh,20px);display:flex;white-space:pre;overflow:hidden}
@@ -230,10 +248,15 @@
 [data-theme=dark] .kd-mcol{background:var(--raise);box-shadow:inset 0 0 0 1px var(--l2),inset 0 1px 0 rgba(255,255,255,.05)}
 .kd-mlab{display:flex;align-items:center;gap:7px;height:34px;padding:0 12px;flex:none;font-size:12px;font-weight:550;color:var(--t2);box-shadow:inset 0 -1px 0 var(--l1)}
 .kd-mlab .pm{font:600 13px/1 var(--mono)}
+.kd-mlab .lb{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kd-mtools{display:flex;align-items:center;margin-right:-7px;font-weight:400}
+.kd-mtools .ed-zoom{height:24px;min-width:58px;font-size:11.5px}
+.kd-mtools .icon-btn{width:24px;height:24px}
 .kd-mcol.o .pm{color:var(--bad)}
 .kd-mcol.n .pm{color:var(--ok)}
 .kd-mbox{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;margin:10px;border-radius:8px}
-.kd-mbox.img{background:var(--well);box-shadow:inset 0 0 0 1px var(--l1)}
+.kd-mbox.img{position:relative;align-items:stretch;overflow:hidden;background:var(--well);box-shadow:inset 0 0 0 1px var(--l1)}
+.kd-mbox.img .ed-img-stage:focus-visible{border-radius:8px}
 .kd-mbox.none{opacity:.75}
 .kd-mcard{display:flex;flex-direction:column;align-items:center;gap:6px;max-width:260px;padding:16px;text-align:center}
 .kd-mcard .t{font-size:13.5px;font-weight:550;color:var(--t1)}
@@ -245,3 +268,5 @@
 .kd-mmeta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:14px;padding:0 12px 11px;font-size:11px;color:var(--t3)}
 .kd-mmeta .mono{font-family:var(--mono)}
 .kd-mmeta .sep{color:var(--t4)}
+.kd-px{display:none;margin-left:auto;color:var(--t2);font-variant-numeric:tabular-nums;white-space:pre;user-select:text}
+.kd-px.on{display:inline}

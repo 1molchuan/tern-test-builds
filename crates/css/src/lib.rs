@@ -34,7 +34,7 @@ pub use crate::{
 	timing::{StepPosition, TimingFunction},
 	values::{
 		BgRepeat, BgSize, Calc, ColorStop, ContentItem, CssWide, FilterFn, FontFamily, GenericFamily,
-		Image, InsetRect, Length, LengthContext, LinearDirection, LinearGradient, Position,
+		GridLine, Image, InsetRect, Length, LengthContext, LinearDirection, LinearGradient, Position,
 		RadialGradient, RadialShape, RadialSize, RepeatStyle, Shadow, TrackSize, TransformFn,
 		TransitionTarget, Value,
 	},

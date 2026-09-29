@@ -1,0 +1,9 @@
+# The switcher's combined filter and create list: a name that matches no
+# session offers to create it, and ↵ creates and switches to it.
+ready
+session new "api"
+sessions "docs site"
+shot session-create
+key Enter
+ready
+shot session-created

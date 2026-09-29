@@ -1,0 +1,1102 @@
+//! Hosts in the window ([`crate::session::hosts`]):
+//!
+//! - **The host button** beside the session button (classic topbar and the bare
+//!   layouts' tab bar), shown while the current session runs on a remote host:
+//!   its connection dot and name. A press opens the host popover.
+//! - **The host popover**: the connection (live, reconnecting, failed with
+//!   Retry), the identity chain `tern whoami` prints there (who you are, how
+//!   you proved it, from where, acting as which user), and the host's actions
+//!   with their keycaps: new session there, switch host, disconnect; and who
+//!   else is attached there (presence): each other window, script or remote
+//!   client with its identity chain, its kind and since when.
+//! - **The peer stack** beside the host button: the initials of the other
+//!   windows and remote clients attached to the current session's host
+//!   (scripts come and go too fast to show there), shown only while there
+//!   are some; a press opens the host popover.
+//! - **Add remote host** (⌃⌘N): a dialog taking an address or a peer found on
+//!   the tailnet ([`remote::discover`](crate::daemon::remote::discover)), and
+//!   the user to act as. The first connection stops on the host key's
+//!   fingerprint for the user to compare and trust (the pin is kept; a changed
+//!   key later is refused). Once attached the dialog closes on the host's
+//!   sessions.
+//! - **The palette's Hosts scope** ([`Pick`]): Switch host (⌃⌘H), New session
+//!   on host, Disconnect from host.
+//!
+//! Connection states read calmly: a steady `--live` dot while connected,
+//! a slow shimmer while reconnecting (a still tint and the attempt count
+//! under reduced motion), a `--bad` dot with Retry once it gave up.
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc::{Receiver, channel};
+
+use stencil_icons::Icon;
+use stencil_kit::{Kbd, Kbds};
+use stencil_ui::{Component, Event, Key, NodeId, ui};
+
+use super::{Tern, commands::Command, palette, sessions, tabbar};
+use crate::session::hosts::{Host, HostId, HostState};
+
+/// Gap between the popover and the viewport edge (px).
+const EDGE: f32 = 8.0;
+
+/// What choosing a host in the palette's Hosts scope does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pick {
+	/// Show its sessions (Switch host).
+	#[default]
+	Switch,
+	/// Open a new session there.
+	NewSession,
+	/// Disconnect from it (remote hosts only).
+	Disconnect,
+}
+
+impl Pick {
+	/// The palette group its rows list under.
+	pub const fn group(self) -> &'static str {
+		match self {
+			Self::Switch => "Hosts",
+			Self::NewSession => "New session on",
+			Self::Disconnect => "Disconnect from",
+		}
+	}
+}
+
+/// A peer the dialog offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Peer {
+	/// Its name.
+	pub name:    String,
+	/// Its address (`host:port`).
+	pub address: String,
+	/// Where it was found (`tailnet · macOS · can@github`, `configured`).
+	pub detail:  String,
+}
+
+/// The Add remote host dialog.
+#[derive(Default)]
+struct Dialog {
+	/// `#hostdlg`, the backdrop; `[hidden]` while closed.
+	root:     NodeId,
+	/// Showing.
+	open:     bool,
+	/// The address step.
+	address:  NodeId,
+	/// Its host field.
+	host:     NodeId,
+	/// Its user field.
+	user:     NodeId,
+	/// The discovered peers' list.
+	peers:    NodeId,
+	/// The error line.
+	error:    NodeId,
+	/// The Connect button.
+	connect:  NodeId,
+	/// The verify step.
+	verify:   NodeId,
+	/// Its heading.
+	vtitle:   NodeId,
+	/// The fingerprint.
+	print:    NodeId,
+	/// The host it waits on.
+	pending:  Option<HostId>,
+	/// Peers found so far.
+	found:    Vec<Peer>,
+	/// Discovery running on a worker.
+	#[cfg(not(target_arch = "wasm32"))]
+	discover: Option<Receiver<Vec<Peer>>>,
+	/// The host state last shown (host, state).
+	shown:    Option<(Option<HostId>, Option<HostState>)>,
+	/// iOS: the row showing this device's public key, once built.
+	#[cfg(target_os = "ios")]
+	device:   Option<NodeId>,
+}
+
+/// What the host buttons show: the current remote host's name and state,
+/// nothing on this machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Shown(Option<(String, HostState)>);
+
+/// The host button, popover and dialog.
+#[derive(Default)]
+pub struct Hosts {
+	/// The topbar host button.
+	top:      NodeId,
+	/// Its dot.
+	top_dot:  NodeId,
+	/// Its name.
+	top_nm:   NodeId,
+	/// The tab bar host button.
+	bar:      NodeId,
+	/// Its dot.
+	bar_dot:  NodeId,
+	/// Its name.
+	bar_nm:   NodeId,
+	/// What the buttons last showed.
+	shown:    Option<Shown>,
+	/// The topbar peer stack.
+	top_peers: NodeId,
+	/// The tab bar peer stack.
+	bar_peers: NodeId,
+	/// What the peer stacks last showed.
+	stacked:   Option<Vec<Other>>,
+	/// The open popover (its backdrop) and its host.
+	popover:  Option<(NodeId, HostId)>,
+	/// The dialog.
+	dialog:   Dialog,
+	/// What the palette's Hosts scope does.
+	pub pick: Pick,
+}
+
+/// Mounts the host buttons (before the session buttons) and the hidden
+/// dialog.
+pub fn mount(app: &mut Tern) {
+	let (top_at, bar_at) = (sessions::top(app), sessions::bar(app));
+	let ui = &mut app.ui;
+	let (top_parent, bar_parent) = (ui.parent(top_at), ui.parent(bar_at));
+	let body = ui.body();
+	let top = ui!(ui, body =>
+		<button class="tb-btn tn-host" hidden aria-haspopup="dialog" on:click={|app: &mut Tern, _| toggle_popover(app)}>
+			<span ref=dot class="tn-hdot" aria-hidden="true"/>
+			<i:server/>
+			<span ref=nm class="nm"/>
+		</button>
+	);
+	let bar = ui!(ui, body =>
+		<button class="tn-host-tab" hidden aria-haspopup="dialog" on:click={|app: &mut Tern, _| toggle_popover(app)}>
+			<span ref=dot class="tn-hdot" aria-hidden="true"/>
+			<span ref=nm class="nm"/>
+		</button>
+	);
+	let stack = |ui: &mut stencil_ui::Ui<Tern>| {
+		ui!(ui, body =>
+			<button class="tn-peers" hidden aria-haspopup="dialog" on:click={|app: &mut Tern, _| toggle_popover(app)}/>
+		)
+		.root
+	};
+	let (top_peers, bar_peers) = (stack(ui), stack(ui));
+	if let Some(parent) = top_parent {
+		ui.insert_before(parent, top.root, Some(top_at));
+		ui.insert_before(parent, top_peers, Some(top_at));
+	}
+	if let Some(parent) = bar_parent {
+		ui.insert_before(parent, bar.root, Some(bar_at));
+		ui.insert_before(parent, bar_peers, Some(bar_at));
+	}
+	app.hosts.top_peers = top_peers;
+	app.hosts.bar_peers = bar_peers;
+	app.hosts.top = top.root;
+	app.hosts.top_dot = top.dot;
+	app.hosts.top_nm = top.nm;
+	app.hosts.bar = bar.root;
+	app.hosts.bar_dot = bar.dot;
+	app.hosts.bar_nm = bar.nm;
+	mount_dialog(app);
+}
+
+/// Shows `state` on connection dot `dot` (`.tn-hdot` plus its state
+/// class: host buttons, heads, the popover).
+pub(super) fn set_dot(ui: &mut stencil_ui::Ui<Tern>, dot: NodeId, state: &HostState) {
+	let on = match state {
+		HostState::Connected => "live",
+		HostState::Connecting | HostState::Reconnecting { .. } => "busy",
+		HostState::Verify(_) => "wait",
+		HostState::Failed(_) => "failed",
+	};
+	ui.add_class(dot, "tn-hdot");
+	for class in ["live", "busy", "wait", "failed"] {
+		ui.toggle_class(dot, class, class == on);
+	}
+}
+
+/// The title of a host control: name, state, then the action.
+fn host_title(host: &Host, action: &str) -> String {
+	format!("{} · {} · {action}", host.name, host.state.describe())
+}
+
+/// Shows the current session's host on the buttons (hidden on this
+/// machine), and keeps the popover and the dialog in step.
+pub fn sync(app: &mut Tern) {
+	let s = &app.session;
+	let current = s.host(s.current_host()).filter(|h| !h.is_local());
+	let next = Shown(current.map(|h| (h.name.clone(), h.state.clone())));
+	if app.hosts.shown.as_ref() != Some(&next) {
+		let title = current
+			.map(|h| host_title(h, "Host details"))
+			.unwrap_or_default();
+		let h = &app.hosts;
+		let (top, bar, dots, names) = (h.top, h.bar, [h.top_dot, h.bar_dot], [h.top_nm, h.bar_nm]);
+		let ui = &mut app.ui;
+		for button in [top, bar] {
+			ui.set_attr(button, "hidden", next.0.is_none());
+			ui.set_attr(button, "title", title.clone());
+			let label = next
+				.0
+				.as_ref()
+				.map(|(name, _)| format!("Host {name}"))
+				.unwrap_or_default();
+			ui.set_attr(button, "aria-label", label);
+		}
+		if let Some((name, state)) = &next.0 {
+			for dot in dots {
+				set_dot(ui, dot, state);
+			}
+			for nm in names {
+				ui.set_text(nm, name);
+			}
+		}
+		app.hosts.shown = Some(next);
+	}
+	sync_stack(app);
+	if let Some((_, host)) = app.hosts.popover
+		&& app.session.host(host).is_some()
+	{
+		render_popover(app);
+	} else if app.hosts.popover.is_some() {
+		close_popover(app);
+	}
+	sync_dialog(app);
+}
+
+/// Where the host popover opens: the visible host button, else the
+/// visible peer stack (this machine's host button is hidden).
+fn anchor(app: &Tern) -> NodeId {
+	let h = &app.hosts;
+	let (host, stack) = if tabbar::shows(app) {
+		(h.bar, h.bar_peers)
+	} else {
+		(h.top, h.top_peers)
+	};
+	if matches!(h.shown, Some(Shown(Some(_)))) {
+		host
+	} else {
+		stack
+	}
+}
+
+// --------------------------------------------------------------- presence
+
+/// Another client attached to a host, as the views show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Other {
+	/// Its connection id.
+	conn:    u64,
+	/// Who it is: its origin's principal.
+	name:    String,
+	/// What it is (`window`, `script`, `remote`).
+	kind:    &'static str,
+	/// Its identity chain as `tern whoami` prints it.
+	chain:   String,
+	/// Since when, relative (`just now`, `5 min`, `2 h`, `3 d`).
+	since:   String,
+	/// It changed the structure last.
+	editing: bool,
+}
+
+/// The others attached to host `host`, in the order they came.
+fn others(app: &Tern, host: HostId) -> Vec<Other> {
+	use crate::daemon::wire::ClientKind;
+
+	let now = web_time::SystemTime::now()
+		.duration_since(web_time::UNIX_EPOCH)
+		.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+	let editor = app.session.peer_editor(host);
+	app.session
+		.peers(host)
+		.iter()
+		.map(|c| Other {
+			conn:    c.conn,
+			name:    c
+				.identity
+				.hops
+				.first()
+				.map(|h| h.principal.clone())
+				.unwrap_or_default(),
+			kind:    match c.kind {
+				ClientKind::Window => "window",
+				ClientKind::Cli => "script",
+				ClientKind::Remote => "remote",
+			},
+			chain:   c.identity.to_string(),
+			since:   ago(now.saturating_sub(c.since) / 1000),
+			editing: editor == Some(c.conn),
+		})
+		.collect()
+}
+
+/// `secs` ago, coarsely (`just now`, `5 min`, `2 h`, `3 d`).
+fn ago(secs: u64) -> String {
+	match secs {
+		0..60 => String::from("just now"),
+		60..3600 => format!("{} min", secs / 60),
+		3600..86_400 => format!("{} h", secs / 3600),
+		_ => format!("{} d", secs / 86_400),
+	}
+}
+
+/// `name`'s initial for an avatar (`?` without a letter or digit).
+fn initial(name: &str) -> String {
+	name.chars()
+		.find(|c| c.is_alphanumeric())
+		.map_or_else(|| String::from("?"), |c| c.to_uppercase().collect())
+}
+
+/// Most initials a peer stack shows before `+N`.
+const STACK: usize = 3;
+
+/// Shows the other windows and remote clients on the current session's
+/// host as the peer stacks (hidden when there are none).
+fn sync_stack(app: &mut Tern) {
+	let next: Vec<Other> = others(app, app.session.current_host())
+		.into_iter()
+		.filter(|o| o.kind != "script")
+		.collect();
+	if app.hosts.stacked.as_ref() == Some(&next) {
+		return;
+	}
+	let names: Vec<&str> = next.iter().map(|o| o.name.as_str()).collect();
+	let title = format!("Also here: {}", names.join(", "));
+	let ui = &mut app.ui;
+	for stack in [app.hosts.top_peers, app.hosts.bar_peers] {
+		ui.clear_children(stack);
+		ui.set_attr(stack, "hidden", next.is_empty());
+		ui.set_attr(stack, "title", title.clone());
+		ui.set_attr(stack, "aria-label", title.clone());
+		for other in next.iter().take(STACK) {
+			let av = ui!(ui, stack => <span class="tn-peer-av" aria-hidden="true">{initial(&other.name)}</span>).root;
+			ui.add_class(av, &tint(other.conn));
+		}
+		if next.len() > STACK {
+			let more = format!("+{}", next.len() - STACK);
+			ui!(ui, stack => <span class="tn-peer-more" aria-hidden="true">{more}</span>);
+		}
+	}
+	app.hosts.stacked = Some(next);
+}
+
+/// The popover's presence section: who else is attached to its host.
+fn render_others(ui: &mut stencil_ui::Ui<Tern>, card: NodeId, others: Vec<Other>) {
+	if others.is_empty() {
+		return;
+	}
+	ui!(ui, card => <div class="tn-hp-sec">"Also here"</div>);
+	let list = ui!(ui, card => <ul class="tn-hp-peers" aria-label="Also attached"/>).root;
+	for other in others {
+		let when = if other.editing {
+			format!("{} · changed tabs", other.since)
+		} else {
+			other.since.clone()
+		};
+		let row = ui!(ui, list =>
+			<li class="tn-hp-peer" title={other.chain.clone()}>
+				<span ref=av class="tn-peer-av" aria-hidden="true">{initial(&other.name)}</span>
+				<span class="tn-hp-pid">
+					<span class="tn-hp-who">{other.name.clone()}</span>
+					<span class="tn-hp-where">{other.chain}</span>
+				</span>
+				<span class="tn-hp-how">{other.kind.to_owned()}</span>
+				<span class="tn-hp-since">{when}</span>
+			</li>
+		);
+		ui.add_class(row.av, &tint(other.conn));
+	}
+}
+
+/// The avatar tint class of connection `conn` (`c0`–`c5`). A class
+/// attribute from an expression stays one token, so the tint is added on
+/// its own.
+fn tint(conn: u64) -> String {
+	format!("c{}", conn % 6)
+}
+
+// ---------------------------------------------------------------- popover
+
+/// Opens the current host's popover, or closes it.
+fn toggle_popover(app: &mut Tern) {
+	if app.hosts.popover.is_some() {
+		close_popover(app);
+		return;
+	}
+	let host = app.session.current_host();
+	let button = anchor(app);
+	let at = app.ui.rect(button);
+	open_popover(app, host, at.x, at.y + at.h + 6.0);
+}
+
+/// Opens host `host`'s popover with its top-left at viewport (`x`, `y`).
+pub fn open_popover(app: &mut Tern, host: HostId, x: f32, y: f32) {
+	close_popover(app);
+	super::menus::close(app);
+	let body = app.ui.body();
+	let ui = &mut app.ui;
+	let back = ui!(ui, body =>
+		<div class="tn-hp-back" on:pointerdown={|app: &mut Tern, ev| {
+			if app.hosts.popover.is_some_and(|(back, _)| ev.target == back) {
+				close_popover(app);
+			}
+		}}>
+			<div class="tn-hp" role="dialog" aria-label="Host" on:keydown={popover_key}/>
+		</div>
+	)
+	.root;
+	app.hosts.popover = Some((back, host));
+	render_popover(app);
+	let Some(card) = app.ui.children(back).first().copied() else {
+		return;
+	};
+	let r = app.ui.rect(card);
+	let [vw, vh] = app.ui.viewport;
+	let left = x.min(vw - r.w - EDGE).max(EDGE);
+	let top = y.min(vh - r.h - EDGE).max(EDGE);
+	app.ui
+		.set_style(card, format!("left:{left}px;top:{top}px").as_str());
+	let first = app
+		.ui
+		.query_all(".tn-hp .tn-hp-act")
+		.ok()
+		.and_then(|n| n.first().copied());
+	if let Some(first) = first {
+		app.ui.focus(first);
+	}
+}
+
+/// Closes the host popover.
+pub fn close_popover(app: &mut Tern) {
+	if let Some((back, _)) = app.hosts.popover.take()
+		&& app.ui.contains(back)
+	{
+		app.ui.remove(back);
+		super::stage::focus_grid(app);
+	}
+}
+
+/// Whether the host popover shows (automation).
+pub const fn popover_open(app: &Tern) -> bool {
+	app.hosts.popover.is_some()
+}
+
+/// Esc closes the popover.
+fn popover_key(app: &mut Tern, ev: &mut Event) {
+	if ev.key == Some(Key::Escape) {
+		close_popover(app);
+		ev.prevent();
+		ev.stop();
+	}
+}
+
+/// Fills the popover for its host: head, identity chain, actions.
+fn render_popover(app: &mut Tern) {
+	let Some((back, id)) = app.hosts.popover else {
+		return;
+	};
+	let Some(card) = app.ui.children(back).first().copied() else {
+		return;
+	};
+	let Some(host) = app.session.host(id) else {
+		return;
+	};
+	let current = app.session.current_host() == id;
+	let rtt = host_rtt(app, id);
+	let name = host.name.clone();
+	let state = host.state.clone();
+	let address = host.address().to_owned();
+	let chain = host.identity.clone();
+	let local = host.is_local();
+	let here = others(app, id);
+	let ui = &mut app.ui;
+	ui.clear_children(card);
+	ui.set_attr(card, "aria-label", format!("Host {name}"));
+	let head = ui!(ui, card =>
+		<div class="tn-hp-head">
+			<span class="tn-hp-ic" aria-hidden="true"/>
+			<div class="tn-hp-id">
+				<div class="tn-hp-name">{name.clone()}</div>
+				<div ref=line class="tn-hp-state"><span ref=dot aria-hidden="true"/></div>
+			</div>
+		</div>
+	);
+	set_dot(ui, head.dot, &state);
+	let ic = ui.children(head.root).first().copied().unwrap_or(head.root);
+	Component::<Tern>::mount(if local { Icon::Laptop } else { Icon::Server }, ui, ic);
+	let mut line = state.describe();
+	if let Some(ms) = rtt.filter(|_| state == HostState::Connected) {
+		line = format!("{line} · {ms} ms");
+	}
+	if !address.is_empty() {
+		line = format!("{line} · {address}");
+	}
+	ui.append_text(head.line, &line);
+	ui!(ui, card => <div class="tn-hp-sec">"Signed in as"</div>);
+	match &chain {
+		Some(chain) => {
+			let list = ui!(ui, card => <ol class="tn-hp-chain" aria-label="Identity chain"/>).root;
+			for hop in &chain.hops {
+				let method = hop.method.to_string();
+				let r = ui!(ui, list =>
+					<li class="tn-hp-hop">
+						<span class="tn-hp-who">{hop.principal.clone()}</span>
+						<span class="tn-hp-how">{method}</span>
+						<span ref=rest class="tn-hp-where"/>
+					</li>
+				);
+				let from = if hop.from.is_empty() {
+					String::new()
+				} else {
+					format!("from {} ", hop.from)
+				};
+				ui.append_text(r.rest, &format!("{from}→ {}@{}", hop.user, hop.host));
+			}
+			let whoami = chain.to_string();
+			ui!(ui, card => <div class="tn-hp-whoami" title="What `tern whoami` prints in its panes">{whoami}</div>);
+		},
+		None => {
+			ui!(ui, card => <div class="tn-hp-none">"Known once connected"</div>);
+		},
+	}
+	render_others(ui, card, here);
+	let acts = ui!(ui, card => <div class="tn-hp-acts"/>).root;
+	if let HostState::Failed(error) = &state {
+		if !error.is_empty() {
+			ui!(ui, card => <div class="tn-hp-err">{error.clone()}</div>);
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		action(ui, acts, Icon::Rewind, "Retry", &[], move |app| {
+			app.session.retry_host(id);
+			app.render();
+		});
+	}
+	let new = format!("New session on {name}");
+	action(ui, acts, Icon::Plus, &new, &[], move |app| {
+		close_popover(app);
+		app.session.new_space_on(id, None);
+		app.render();
+	});
+	if !current {
+		let show = format!("Show {name}");
+		action(ui, acts, Icon::Layers, &show, &[], move |app| {
+			close_popover(app);
+			app.session.switch_host(id);
+			app.render();
+		});
+	}
+	action(ui, acts, Icon::Server, "Switch host…", Command::SwitchHost.keys(), |app| {
+		close_popover(app);
+		Command::SwitchHost.run(app);
+	});
+	if !local {
+		let r = action(ui, acts, Icon::X, "Disconnect", &[], move |app| {
+			close_popover(app);
+			disconnect(app, id);
+		});
+		ui.add_class(r, "danger");
+	}
+}
+
+/// One popover action row: icon, label, keycaps; returns the row.
+fn action(
+	ui: &mut stencil_ui::Ui<Tern>,
+	host: NodeId,
+	icon: Icon,
+	label: &str,
+	keys: &'static [&'static str],
+	run: impl Fn(&mut Tern) + 'static,
+) -> NodeId {
+	let title = if keys.is_empty() {
+		label.to_owned()
+	} else {
+		format!("{label}  {}", keys.concat())
+	};
+	let r = ui!(ui, host =>
+		<button class="tn-hp-act" title={title} on:click={move |app: &mut Tern, _| run(app)}>
+			<span ref=ic class="tn-hp-act-ic" aria-hidden="true"/>
+			<span class="lbl">{label.to_owned()}</span>
+		</button>
+	);
+	Component::<Tern>::mount(icon, ui, r.ic);
+	if !keys.is_empty() {
+		ui!(ui, r.root => <span class="tn-keys"><Kbds keys={keys}/></span>);
+	}
+	r.root
+}
+
+/// Host `id`'s round-trip time in whole ms, while connected.
+fn host_rtt(app: &Tern, id: HostId) -> Option<u128> {
+	let pane = app
+		.session
+		.panes
+		.iter()
+		.find(|p| crate::session::hosts::host_of(p.id) == id)?;
+	app.session.pane_rtt(pane.id).map(|d| d.as_millis())
+}
+
+/// Disconnects from host `id` and says so.
+pub fn disconnect(app: &mut Tern, id: HostId) {
+	let Some(name) = app
+		.session
+		.host(id)
+		.filter(|h| !h.is_local())
+		.map(|h| h.name.clone())
+	else {
+		return;
+	};
+	#[cfg(not(target_arch = "wasm32"))]
+	app.session.disconnect_host(id);
+	stencil_kit::toast(
+		&mut app.ui,
+		&format!("Disconnected from {name}"),
+		"Its sessions keep running there",
+	);
+	app.render();
+}
+
+// ------------------------------------------------------------ the palette
+
+/// Opens the palette's Hosts scope to `pick` a host.
+pub fn open_pick(app: &mut Tern, pick: Pick) {
+	palette::open(app);
+	app.hosts.pick = pick;
+	palette::set_scope(app, palette::Scope::Hosts);
+}
+
+/// Runs the palette's pick on host `id`.
+pub fn pick(app: &mut Tern, id: HostId) {
+	match app.hosts.pick {
+		Pick::Switch => app.session.switch_host(id),
+		Pick::NewSession => {
+			app.session.new_space_on(id, None);
+		},
+		Pick::Disconnect => return disconnect(app, id),
+	}
+	app.hosts.pick = Pick::Switch;
+	app.render();
+}
+
+/// The sub-label of host `host` in the palette: its state, its sessions,
+/// whether it is the current one.
+pub fn describe(app: &Tern, host: &Host) -> String {
+	let n = app.session.host_spaces(host.id).len();
+	let sessions = if n == 1 {
+		String::from("1 session")
+	} else {
+		format!("{n} sessions")
+	};
+	let current = if app.session.current_host() == host.id {
+		" · current"
+	} else {
+		""
+	};
+	let state = match &host.state {
+		HostState::Connected if host.is_local() => String::from("This Mac"),
+		state => state.describe(),
+	};
+	format!("{state} · {sessions}{current}")
+}
+
+// -------------------------------------------------------------- the dialog
+
+/// Mounts the hidden Add remote host dialog into `<body>`.
+fn mount_dialog(app: &mut Tern) {
+	let ui = &mut app.ui;
+	let body = ui.body();
+	let add = Command::AddRemoteHost.keys();
+	let r = ui!(ui, body =>
+		<div id="hostdlg" class="tn-hd-back" hidden on:pointerdown={|app: &mut Tern, ev| if ev.target == app.hosts.dialog.root { cancel_dialog(app); }}>
+			<div class="tn-hd" role="dialog" aria-label="Add remote host" on:keydown={dialog_key}>
+				<div ref=address class="tn-hd-step">
+					<div class="tn-hd-head">
+						<span class="tn-hd-ic" aria-hidden="true"><i:server/></span>
+						<div>
+							<div class="tn-hd-t">"Add remote host"</div>
+							<div class="tn-hd-s">"A machine running " <code>"tern remote serve"</code> ". Its sessions join this window."</div>
+						</div>
+					</div>
+					<label class="tn-hd-f">
+						<span class="tn-hd-l">"Host"</span>
+						<input ref=host class="tn-hd-in" spellcheck="false" autocomplete="off" placeholder="devbox or devbox.tail1234.ts.net:8376" aria-label="Host address"/>
+					</label>
+					<label class="tn-hd-f">
+						<span class="tn-hd-l">"Act as"</span>
+						<input ref=user class="tn-hd-in" spellcheck="false" autocomplete="off" placeholder="your user there" aria-label="User to act as"/>
+					</label>
+					<div class="tn-hd-sec">"On your tailnet"</div>
+					<div ref=peers class="tn-hd-peers" role="listbox" aria-label="Discovered hosts"/>
+					<div ref=error class="tn-hd-err" hidden/>
+					<div class="tn-hd-foot">
+						<span class="tn-hd-keys"><Kbds keys={add}/></span>
+						<span class="grow"/>
+						<button class="btn sm quiet" on:click={|app: &mut Tern, _| cancel_dialog(app)}>"Cancel"<Kbd key="esc"/></button>
+						<button ref=connect class="btn sm" on:click={|app: &mut Tern, _| submit(app)}>"Connect"<Kbd key="↵"/></button>
+					</div>
+				</div>
+				<div ref=verify class="tn-hd-step" hidden>
+					<div class="tn-hd-head">
+						<span class="tn-hd-ic warn" aria-hidden="true"><i:key/></span>
+						<div>
+							<div ref=vtitle class="tn-hd-t"/>
+							<div class="tn-hd-s">"First connection. Compare this fingerprint with the one " <code>"tern remote serve"</code> " printed on that machine. Tern remembers it and refuses a different key later."</div>
+						</div>
+					</div>
+					<div ref=print class="tn-hd-print"/>
+					<div class="tn-hd-foot">
+						<span class="grow"/>
+						<button class="btn sm quiet" on:click={|app: &mut Tern, _| cancel_dialog(app)}>"Cancel"<Kbd key="esc"/></button>
+						<button class="btn sm" on:click={|app: &mut Tern, _| trust(app)}>"Trust and connect"<Kbd key="↵"/></button>
+					</div>
+				</div>
+			</div>
+		</div>
+	);
+	app.hosts.dialog = Dialog {
+		root: r.root,
+		address: r.address,
+		host: r.host,
+		user: r.user,
+		peers: r.peers,
+		error: r.error,
+		connect: r.connect,
+		verify: r.verify,
+		vtitle: r.vtitle,
+		print: r.print,
+		..Dialog::default()
+	};
+}
+
+/// Opens Add remote host with `address` filled in (and, in a window, looks
+/// for peers on the tailnet).
+pub fn open_dialog(app: &mut Tern, address: &str) {
+	palette::close(app);
+	close_popover(app);
+	let d = &mut app.hosts.dialog;
+	d.pending = None;
+	d.shown = None;
+	d.open = true;
+	let (root, host, user) = (d.root, d.host, d.user);
+	app.ui.remove_attr(root, "hidden");
+	app.ui.set_input_value(host, address);
+	app.ui.set_input_value(user, "");
+	#[cfg(not(target_arch = "wasm32"))]
+	if !app.session.is_ephemeral() {
+		discover(app);
+	}
+	#[cfg(target_os = "ios")]
+	show_device_key(app);
+	render_peers(app);
+	sync_dialog(app);
+	app.ui.focus(host);
+}
+
+/// iOS: shows this device's public key (the line the host's
+/// `authorized_keys` needs) under the address fields, with a Copy button;
+/// built the first time the dialog opens.
+#[cfg(target_os = "ios")]
+fn show_device_key(app: &mut Tern) {
+	if app.hosts.dialog.device.is_some() {
+		return;
+	}
+	let Ok(key) = crate::device::key(&stencil_window::secrets()) else {
+		return;
+	};
+	let line = crate::device::public_line(&key);
+	let (address, user) = (app.hosts.dialog.address, app.hosts.dialog.user);
+	let ui = &mut app.ui;
+	let copied = line.clone();
+	let r = ui!(ui, address =>
+		<div class="tn-hd-dev">
+			<span class="tn-hd-l">"This device"</span>
+			<code class="tn-hd-key" title={line.clone()}>{line}</code>
+			<button class="btn sm quiet" on:click={move |app: &mut Tern, _| {
+				app.ui.input.copied = Some(copied.clone());
+				stencil_kit::toast_level(
+					&mut app.ui,
+					stencil_kit::ToastLevel::Info,
+					"Copied this device's key",
+					"Add it to ~/.ssh/authorized_keys on the host",
+				);
+			}}>"Copy"</button>
+		</div>
+	);
+	// Right after the "Act as" field.
+	let next = ui.parent(user).and_then(|field| {
+		let rows = ui.children(address);
+		let at = rows.iter().position(|&row| row == field)?;
+		rows.get(at + 1).copied()
+	});
+	ui.insert_before(address, r.root, next);
+	app.hosts.dialog.device = Some(r.root);
+}
+
+/// Whether the dialog shows.
+pub const fn dialog_open(app: &Tern) -> bool {
+	app.hosts.dialog.open
+}
+
+/// Looks for peers on a worker thread (`poll` takes them).
+#[cfg(not(target_arch = "wasm32"))]
+fn discover(app: &mut Tern) {
+	let (tx, rx) = channel();
+	let wake = app.session.waker();
+	let spawned = std::thread::Builder::new()
+		.name(String::from("tern-discover"))
+		.spawn(move || {
+			let peers = crate::daemon::remote::discover()
+				.into_iter()
+				.map(|p| {
+					let detail = match &p.source {
+						crate::daemon::remote::PeerSource::Configured => String::from("configured"),
+						crate::daemon::remote::PeerSource::Tailscale { os, login, online } => {
+							let seen = if *online { "" } else { " · offline" };
+							format!("tailnet · {os} · {login}{seen}")
+						},
+					};
+					Peer { name: p.name, address: p.spec.to_string(), detail }
+				})
+				.collect();
+			let _ = tx.send(peers);
+			if let Some(wake) = wake {
+				wake();
+			}
+		});
+	if spawned.is_ok() {
+		app.hosts.dialog.discover = Some(rx);
+	}
+}
+
+/// Takes discovered peers (called on wakes).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn poll(app: &mut Tern) {
+	if let Some(rx) = &app.hosts.dialog.discover
+		&& let Ok(peers) = rx.try_recv()
+	{
+		app.hosts.dialog.discover = None;
+		set_peers(app, peers);
+	}
+}
+
+/// Lists `peers` in the dialog.
+pub fn set_peers(app: &mut Tern, peers: Vec<Peer>) {
+	app.hosts.dialog.found = peers;
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		app.hosts.dialog.discover = None;
+	}
+	render_peers(app);
+}
+
+/// Whether discovery still runs.
+const fn discovering(app: &Tern) -> bool {
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		app.hosts.dialog.discover.is_some()
+	}
+	#[cfg(target_arch = "wasm32")]
+	{
+		let _ = app;
+		false
+	}
+}
+
+/// Rebuilds the peers list: skeleton rows while looking, the peers, or a
+/// calm empty line.
+fn render_peers(app: &mut Tern) {
+	let looking = discovering(app);
+	let d = &app.hosts.dialog;
+	let (list, found) = (d.peers, d.found.clone());
+	let ui = &mut app.ui;
+	ui.clear_children(list);
+	if found.is_empty() {
+		if looking {
+			for _ in 0..2 {
+				ui!(ui, list => <div class="tn-hd-skel" aria-hidden="true"><span/><span/></div>);
+			}
+		} else {
+			ui!(ui, list => <div class="tn-hd-none">"No Tern hosts on your tailnet. Type an address above."</div>);
+		}
+		return;
+	}
+	for peer in found {
+		let address = peer.address.clone();
+		let title = format!("{} · {}", peer.address, peer.detail);
+		ui!(ui, list =>
+			<button class="tn-hd-peer" role="option" aria-selected="false" title={title}
+				on:click={move |app: &mut Tern, _| {
+					let host = app.hosts.dialog.host;
+					app.ui.set_input_value(host, &address);
+					app.ui.focus(host);
+				}}>
+				<i:server/>
+				<span class="nm">{peer.name}</span>
+				<span class="sub">{peer.detail}</span>
+			</button>
+		);
+	}
+}
+
+/// The address to connect to: the host field with the user field's user.
+fn address(app: &Tern) -> String {
+	let d = &app.hosts.dialog;
+	let host = app.ui.input_value(d.host).trim().to_owned();
+	let user = app.ui.input_value(d.user).trim().to_owned();
+	match host.split_once('@') {
+		_ if user.is_empty() => host,
+		Some((_, rest)) => format!("{user}@{rest}"),
+		None => format!("{user}@{host}"),
+	}
+}
+
+/// Connect: adds the host (or retries the one waiting).
+fn submit(app: &mut Tern) {
+	let address = address(app);
+	if address.is_empty() {
+		show_error(app, "Type a host name or pick one below");
+		return;
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	match app.session.add_host(&address) {
+		Ok(id) => app.hosts.dialog.pending = Some(id),
+		Err(error) => show_error(app, &error),
+	}
+	#[cfg(target_arch = "wasm32")]
+	show_error(app, "A browser tab reaches only the machine serving it: add hosts in the Tern app");
+	app.render();
+}
+
+/// Trust and connect: pins the waiting host's key.
+fn trust(app: &mut Tern) {
+	#[cfg(not(target_arch = "wasm32"))]
+	if let Some(id) = app.hosts.dialog.pending {
+		app.session.trust_host(id);
+	}
+	app.render();
+}
+
+/// Cancel: a host still waiting on its key is dropped.
+fn cancel_dialog(app: &mut Tern) {
+	let d = &mut app.hosts.dialog;
+	let root = d.root;
+	d.open = false;
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		d.discover.take();
+		if let Some(id) = d.pending.take()
+			&& app
+				.session
+				.host(id)
+				.is_some_and(|h| h.state != HostState::Connected)
+		{
+			app.session.disconnect_host(id);
+		}
+	}
+	app.ui.set_attr(root, "hidden", true);
+	app.ui.blur();
+	app.render();
+	super::stage::focus_grid(app);
+}
+
+/// The dialog's keys: ↵ connects (or trusts), Esc cancels.
+fn dialog_key(app: &mut Tern, ev: &mut Event) {
+	match ev.key {
+		Some(Key::Enter) => {
+			let verifying = app
+				.hosts
+				.dialog
+				.pending
+				.and_then(|id| app.session.host(id))
+				.is_some_and(|h| matches!(h.state, HostState::Verify(_)));
+			if verifying { trust(app) } else { submit(app) }
+		},
+		Some(Key::Escape) => cancel_dialog(app),
+		_ => return,
+	}
+	ev.prevent();
+	ev.stop();
+}
+
+/// Waits on host `id` (automation: the dialog follows a staged host).
+pub fn follow(app: &mut Tern, id: HostId) {
+	app.hosts.dialog.pending = Some(id);
+	sync_dialog(app);
+}
+
+/// Shows `error` under the fields.
+fn show_error(app: &mut Tern, error: &str) {
+	let line = app.hosts.dialog.error;
+	app.ui.remove_attr(line, "hidden");
+	app.ui.set_text(line, error);
+}
+
+/// Follows the waiting host: busy while connecting, the fingerprint to
+/// verify, the error when it failed; closed on its sessions once attached.
+fn sync_dialog(app: &mut Tern) {
+	if !dialog_open(app) {
+		return;
+	}
+	let pending = app.hosts.dialog.pending;
+	let host = pending.and_then(|id| app.session.host(id));
+	let next = (pending, host.map(|h| h.state.clone()));
+	if app.hosts.dialog.shown.as_ref() == Some(&next) {
+		return;
+	}
+	let name = host.map(|h| h.name.clone()).unwrap_or_default();
+	app.hosts.dialog.shown = Some(next.clone());
+	let d = &app.hosts.dialog;
+	let (address, verify, connect, error, vtitle, print) =
+		(d.address, d.verify, d.connect, d.error, d.vtitle, d.print);
+	let ui = &mut app.ui;
+	let state = next.1;
+	let verifying = matches!(state, Some(HostState::Verify(_)));
+	ui.set_attr(address, "hidden", verifying);
+	ui.set_attr(verify, "hidden", !verifying);
+	let busy = matches!(state, Some(HostState::Connecting | HostState::Reconnecting { .. }));
+	ui.toggle_class(connect, "busy", busy);
+	ui.set_attr(connect, "aria-busy", if busy { "true" } else { "false" });
+	match state {
+		Some(HostState::Verify(fingerprint)) => {
+			ui.set_text(vtitle, &format!("Verify {name}’s host key"));
+			ui.set_text(print, &fingerprint);
+		},
+		Some(HostState::Failed(message)) => {
+			ui.remove_attr(error, "hidden");
+			ui.set_text(error, &message);
+		},
+		Some(HostState::Connected) => {
+			ui.set_attr(error, "hidden", true);
+			let root = app.hosts.dialog.root;
+			app.hosts.dialog.pending = None;
+			app.hosts.dialog.open = false;
+			app.ui.set_attr(root, "hidden", true);
+			stencil_kit::toast(
+				&mut app.ui,
+				&format!("Connected to {name}"),
+				"Its sessions are in the tab list",
+			);
+			super::stage::focus_grid(app);
+		},
+		_ => ui.set_attr(error, "hidden", true),
+	}
+}
+
+/// The host popover's state for automation: its host, and the dialog's
+/// step.
+pub fn state(app: &Tern) -> serde_json::Value {
+	let dialog = dialog_open(app).then(|| {
+		let host = app.hosts.dialog.pending.and_then(|id| app.session.host(id));
+		serde_json::json!({
+			"address": address(app),
+			"host": host.map(|h| h.name.clone()),
+			"state": host.map(|h| h.state.describe()),
+			"peers": app.hosts.dialog.found.len(),
+		})
+	});
+	serde_json::json!({
+		"current": app.session.host(app.session.current_host()).map(|h| h.name.clone()),
+		"hosts": app.session.hosts().iter().map(|h| serde_json::json!({
+			"name": h.name,
+			"address": h.address(),
+			"state": h.state.describe(),
+			"sessions": app.session.host_spaces(h.id).len(),
+			"identity": h.identity.as_ref().map(ToString::to_string),
+		})).collect::<Vec<_>>(),
+		"popover": app.hosts.popover.and_then(|(_, id)| app.session.host(id)).map(|h| h.name.clone()),
+		"dialog": dialog,
+	})
+}

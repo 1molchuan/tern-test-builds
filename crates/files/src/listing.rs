@@ -1,0 +1,480 @@
+//! One folder's entries in a compact, sorted form: a names buffer plus a
+//! small record per entry, in [`crate::sort::order`]. The engine reads it
+//! with [`read`] (no `stat` per entry: the kind comes from the directory
+//! entry itself), sends it to the front end whole or as a delta, and the
+//! model merges it ([`crate::model::Tree::merge`]).
+
+use std::cmp::Ordering;
+
+use crate::sort;
+
+/// What an entry is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Kind {
+	/// A regular file.
+	#[default]
+	File        = 0,
+	/// A folder.
+	Dir         = 1,
+	/// A symlink to a folder (it expands like one).
+	SymlinkDir  = 2,
+	/// A symlink to a file, or a dangling one.
+	SymlinkFile = 3,
+	/// A socket, FIFO or device.
+	Other       = 4,
+}
+
+impl Kind {
+	/// Whether it lists children (a folder or a symlink to one).
+	pub const fn is_dir(self) -> bool {
+		matches!(self, Self::Dir | Self::SymlinkDir)
+	}
+
+	/// Whether it is a symlink.
+	pub const fn is_link(self) -> bool {
+		matches!(self, Self::SymlinkDir | Self::SymlinkFile)
+	}
+
+	/// The kind stored as `byte`.
+	pub const fn from_u8(byte: u8) -> Self {
+		match byte {
+			1 => Self::Dir,
+			2 => Self::SymlinkDir,
+			3 => Self::SymlinkFile,
+			4 => Self::Other,
+			_ => Self::File,
+		}
+	}
+}
+
+/// Per-entry facts found while listing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Flags(pub u8);
+
+impl Flags {
+	/// Ignored by git (`.gitignore`s, `info/exclude`, `core.excludesFile`),
+	/// or inside an ignored folder.
+	pub const IGNORED: u8 = 1;
+	/// A dotfile.
+	pub const HIDDEN: u8 = 2;
+	/// A file with an executable bit.
+	pub const EXEC: u8 = 4;
+
+	/// Whether `bit` is set.
+	pub const fn has(self, bit: u8) -> bool {
+		self.0 & bit != 0
+	}
+}
+
+/// One entry's record; its name lives in the listing's buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Rec {
+	/// Name offset in `names`.
+	off:   u32,
+	/// Name length.
+	len:   u32,
+	/// What it is.
+	kind:  Kind,
+	/// Facts.
+	flags: Flags,
+}
+
+/// An entry of a [`Listing`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntryRef<'a> {
+	/// Its name (raw bytes; not always UTF-8).
+	pub name:  &'a [u8],
+	/// What it is.
+	pub kind:  Kind,
+	/// Facts.
+	pub flags: Flags,
+}
+
+/// A folder's entries, sorted by [`sort::order`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listing {
+	/// Every name, back to back.
+	names:   Vec<u8>,
+	/// One record per entry.
+	entries: Vec<Rec>,
+}
+
+impl Listing {
+	/// An empty listing with room for `entries` entries of about 16 bytes.
+	pub fn with_capacity(entries: usize) -> Self {
+		Self { names: Vec::with_capacity(entries * 16), entries: Vec::with_capacity(entries) }
+	}
+
+	/// Appends an entry (call [`sort`](Self::sort) after pushing out of
+	/// order).
+	pub fn push(&mut self, name: &[u8], kind: Kind, flags: Flags) {
+		self.entries.push(Rec {
+			off: self.names.len() as u32,
+			len: name.len() as u32,
+			kind,
+			flags,
+		});
+		self.names.extend_from_slice(name);
+	}
+
+	/// Sorts the entries into [`sort::order`] (names are rewritten in entry
+	/// order, so equal listings are equal values and
+	/// [`parts`](Self::parts) streams names in order).
+	pub fn sort(&mut self) {
+		let names = &self.names;
+		if self.entries.is_sorted_by(|a, b| cmp_recs(names, a, b) != Ordering::Greater) {
+			return;
+		}
+		self.entries.sort_unstable_by(|a, b| cmp_recs(names, a, b));
+		let mut sorted = Vec::with_capacity(self.names.len());
+		for rec in &mut self.entries {
+			let off = sorted.len() as u32;
+			sorted.extend_from_slice(&self.names[rec.off as usize..(rec.off + rec.len) as usize]);
+			rec.off = off;
+		}
+		self.names = sorted;
+	}
+
+	/// How many entries it has.
+	pub const fn len(&self) -> usize {
+		self.entries.len()
+	}
+
+	/// Whether it has none.
+	pub const fn is_empty(&self) -> bool {
+		self.entries.is_empty()
+	}
+
+	/// The `i`th entry.
+	pub fn get(&self, i: usize) -> EntryRef<'_> {
+		let rec = self.entries[i];
+		EntryRef {
+			name:  &self.names[rec.off as usize..(rec.off + rec.len) as usize],
+			kind:  rec.kind,
+			flags: rec.flags,
+		}
+	}
+
+	/// The entries in order.
+	pub fn iter(&self) -> impl ExactSizeIterator<Item = EntryRef<'_>> + '_ {
+		(0..self.entries.len()).map(|i| self.get(i))
+	}
+
+	/// The position of the entry named `name` of kind `dir`, by binary
+	/// search.
+	pub fn find(&self, name: &[u8], dir: bool) -> Option<usize> {
+		self
+			.entries
+			.binary_search_by(|rec| {
+				let other = &self.names[rec.off as usize..(rec.off + rec.len) as usize];
+				sort::order(rec.kind.is_dir(), other, dir, name)
+			})
+			.ok()
+	}
+
+	/// Heap bytes held.
+	pub fn bytes(&self) -> usize {
+		self.names.capacity() + self.entries.capacity() * size_of::<Rec>()
+	}
+
+	/// What changed from `self` to `new` (both sorted): entries only in
+	/// `new` (or whose kind or flags changed), and names only in `self`
+	/// (with whether each was a folder).
+	pub fn diff(&self, new: &Self) -> (Self, Vec<(Vec<u8>, bool)>) {
+		let (mut added, mut removed) = (Self::default(), Vec::new());
+		let (mut i, mut j) = (0, 0);
+		while i < self.len() || j < new.len() {
+			let order = match (i < self.len(), j < new.len()) {
+				(true, true) => {
+					let (a, b) = (self.get(i), new.get(j));
+					sort::order(a.kind.is_dir(), a.name, b.kind.is_dir(), b.name)
+				},
+				(true, false) => Ordering::Less,
+				_ => Ordering::Greater,
+			};
+			match order {
+				Ordering::Less => {
+					let a = self.get(i);
+					removed.push((a.name.to_vec(), a.kind.is_dir()));
+					i += 1;
+				},
+				Ordering::Greater => {
+					let b = new.get(j);
+					added.push(b.name, b.kind, b.flags);
+					j += 1;
+				},
+				Ordering::Equal => {
+					let (a, b) = (self.get(i), new.get(j));
+					if a.kind != b.kind || a.flags != b.flags {
+						added.push(b.name, b.kind, b.flags);
+					}
+					(i, j) = (i + 1, j + 1);
+				},
+			}
+		}
+		(added, removed)
+	}
+
+	/// `self` with `added` merged in (replacing same-named entries) and
+	/// `removed` (in listing order, as [`diff`](Self::diff) gives it) taken
+	/// out: the inverse of [`diff`](Self::diff).
+	pub fn patched(&self, added: &Self, removed: &[(Vec<u8>, bool)]) -> Self {
+		let mut out = Self::with_capacity(self.len() + added.len());
+		let (mut i, mut j) = (0, 0);
+		// Both in listing order: one pass over `removed` alongside `self`.
+		let mut k = 0;
+		let mut gone = |e: EntryRef<'_>| {
+			let dir = e.kind.is_dir();
+			while let Some((n, d)) = removed.get(k) {
+				match sort::order(*d, n, dir, e.name) {
+					Ordering::Less => k += 1,
+					Ordering::Equal => return true,
+					Ordering::Greater => return false,
+				}
+			}
+			false
+		};
+		while i < self.len() || j < added.len() {
+			let order = match (i < self.len(), j < added.len()) {
+				(true, true) => {
+					let (a, b) = (self.get(i), added.get(j));
+					sort::order(a.kind.is_dir(), a.name, b.kind.is_dir(), b.name)
+				},
+				(true, false) => Ordering::Less,
+				_ => Ordering::Greater,
+			};
+			match order {
+				Ordering::Less => {
+					let a = self.get(i);
+					if !gone(a) {
+						out.push(a.name, a.kind, a.flags);
+					}
+					i += 1;
+				},
+				Ordering::Greater => {
+					let b = added.get(j);
+					out.push(b.name, b.kind, b.flags);
+					j += 1;
+				},
+				Ordering::Equal => {
+					let b = added.get(j);
+					out.push(b.name, b.kind, b.flags);
+					(i, j) = (i + 1, j + 1);
+				},
+			}
+		}
+		out
+	}
+
+	/// The raw parts, for a wire codec: the names buffer and per entry
+	/// `(name length, kind, flags)`.
+	pub fn parts(&self) -> (&[u8], impl ExactSizeIterator<Item = (u32, u8, u8)> + '_) {
+		(&self.names, self.entries.iter().map(|r| (r.len, r.kind as u8, r.flags.0)))
+	}
+
+	/// Rebuilds a listing from [`parts`](Self::parts) (names back to back
+	/// in entry order); `None` when the lengths don't add up.
+	pub fn from_parts(names: Vec<u8>, entries: impl IntoIterator<Item = (u32, u8, u8)>) -> Option<Self> {
+		let mut recs = Vec::new();
+		let mut off = 0_u32;
+		for (len, kind, flags) in entries {
+			recs.push(Rec { off, len, kind: Kind::from_u8(kind), flags: Flags(flags) });
+			off = off.checked_add(len)?;
+		}
+		(off as usize == names.len()).then_some(Self { names, entries: recs })
+	}
+}
+
+/// Two records by [`sort::order`].
+fn cmp_recs(names: &[u8], a: &Rec, b: &Rec) -> Ordering {
+	let name = |r: &Rec| &names[r.off as usize..(r.off + r.len) as usize];
+	sort::order(a.kind.is_dir(), name(a), b.kind.is_dir(), name(b))
+}
+
+/// Names never listed: git's own folder, Finder's litter and the headless
+/// trash sandbox ([`crate::ops::Trash::Sandbox`]).
+pub fn never_shown(name: &[u8]) -> bool {
+	matches!(name, b".git" | b".DS_Store" | b".tern-trash")
+}
+
+/// Reads folder `dir` (`rel` below the root, `/`-separated, empty for the
+/// root) into a sorted listing: kinds from the directory entries, a `stat`
+/// only for symlinks (to tell folders) and for extension-less files (their
+/// executable bit picks the icon). `ignored` answers git's excludes for a
+/// root-relative path; a folder that is itself ignored (`parent_ignored`)
+/// marks everything in it ignored without asking.
+///
+/// # Errors
+/// The folder can't be read (missing, permission, not a folder).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read(
+	dir: &std::path::Path,
+	rel: &[u8],
+	parent_ignored: bool,
+	ignored: &mut dyn FnMut(&[u8], bool) -> bool,
+) -> std::io::Result<Listing> {
+	let mut out = Listing::with_capacity(64);
+	let mut path = Vec::with_capacity(rel.len() + 64);
+	path.extend_from_slice(rel);
+	if !path.is_empty() {
+		path.push(b'/');
+	}
+	let base = path.len();
+	for entry in std::fs::read_dir(dir)? {
+		let Ok(entry) = entry else { continue };
+		let os_name = entry.file_name();
+		let name = os_bytes(&os_name);
+		if never_shown(&name) {
+			continue;
+		}
+		let Ok(file_type) = entry.file_type() else { continue };
+		let kind = if file_type.is_dir() {
+			Kind::Dir
+		} else if file_type.is_file() {
+			Kind::File
+		} else if file_type.is_symlink() {
+			if std::fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()) {
+				Kind::SymlinkDir
+			} else {
+				Kind::SymlinkFile
+			}
+		} else {
+			Kind::Other
+		};
+		let mut flags = 0;
+		if name.first() == Some(&b'.') {
+			flags |= Flags::HIDDEN;
+		}
+		path.truncate(base);
+		path.extend_from_slice(&name);
+		if parent_ignored || ignored(&path, kind.is_dir()) {
+			flags |= Flags::IGNORED;
+		}
+		if kind == Kind::File && needs_exec_bit(&name) && is_exec(&entry) {
+			flags |= Flags::EXEC;
+		}
+		out.push(&name, kind, Flags(flags));
+	}
+	out.sort();
+	Ok(out)
+}
+
+/// A name's raw bytes (lossless on unix; UTF-8 elsewhere).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn os_bytes(name: &std::ffi::OsStr) -> std::borrow::Cow<'_, [u8]> {
+	#[cfg(unix)]
+	{
+		use std::os::unix::ffi::OsStrExt as _;
+		std::borrow::Cow::Borrowed(name.as_bytes())
+	}
+	#[cfg(not(unix))]
+	{
+		match name.to_string_lossy() {
+			std::borrow::Cow::Borrowed(s) => std::borrow::Cow::Borrowed(s.as_bytes()),
+			std::borrow::Cow::Owned(s) => std::borrow::Cow::Owned(s.into_bytes()),
+		}
+	}
+}
+
+/// The path of raw name bytes (the inverse of [`os_bytes`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn bytes_os(bytes: &[u8]) -> std::borrow::Cow<'_, std::ffi::OsStr> {
+	#[cfg(unix)]
+	{
+		use std::os::unix::ffi::OsStrExt as _;
+		std::borrow::Cow::Borrowed(std::ffi::OsStr::from_bytes(bytes))
+	}
+	#[cfg(not(unix))]
+	{
+		match String::from_utf8_lossy(bytes) {
+			std::borrow::Cow::Borrowed(s) => std::borrow::Cow::Borrowed(std::ffi::OsStr::new(s)),
+			std::borrow::Cow::Owned(s) => std::borrow::Cow::Owned(s.into()),
+		}
+	}
+}
+
+/// Whether a file's icon depends on its executable bit (its name alone
+/// doesn't classify it).
+#[cfg(not(target_arch = "wasm32"))]
+fn needs_exec_bit(name: &[u8]) -> bool {
+	crate::kind::FileKind::of(name, false, false) == crate::kind::FileKind::Other
+}
+
+/// Whether a directory entry has an executable bit.
+#[cfg(not(target_arch = "wasm32"))]
+fn is_exec(entry: &std::fs::DirEntry) -> bool {
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt as _;
+		entry.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+	}
+	#[cfg(not(unix))]
+	{
+		let _ = entry;
+		false
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn listing(names: &[(&str, Kind)]) -> Listing {
+		let mut l = Listing::default();
+		for (n, k) in names {
+			l.push(n.as_bytes(), *k, Flags(0));
+		}
+		l.sort();
+		l
+	}
+
+	#[test]
+	fn diff_then_patch_reaches_the_new_listing() {
+		let old = listing(&[("a", Kind::File), ("b", Kind::Dir), ("c", Kind::File), ("d", Kind::File)]);
+		let new = listing(&[("b", Kind::File), ("c", Kind::File), ("e", Kind::Dir), ("f10", Kind::File)]);
+		let (added, removed) = old.diff(&new);
+		assert_eq!(old.patched(&added, &removed), new);
+		assert_eq!(new.find(b"e", true), Some(0));
+		assert_eq!(new.find(b"e", false), None);
+		let (names, parts) = new.parts();
+		let back = Listing::from_parts(names.to_vec(), parts.collect::<Vec<_>>()).unwrap();
+		assert_eq!(back, new);
+		// Many removals among kept names, across folders and natural order.
+		let names: Vec<(String, Kind)> =
+			(0..300).map(|i| (format!("f{i}"), if i % 7 == 0 { Kind::Dir } else { Kind::File })).collect();
+		let all: Vec<(&str, Kind)> = names.iter().map(|(n, k)| (n.as_str(), *k)).collect();
+		let kept: Vec<(&str, Kind)> = all.iter().copied().enumerate().filter(|(i, _)| i % 3 != 1).map(|(_, e)| e).collect();
+		let (old, new) = (listing(&all), listing(&kept));
+		let (added, removed) = old.diff(&new);
+		assert_eq!(removed.len(), 100);
+		assert_eq!(old.patched(&added, &removed), new);
+	}
+
+	#[test]
+	fn reading_marks_kinds_dotfiles_ignores_and_skips_git() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path();
+		std::fs::create_dir_all(root.join("src/.git")).unwrap();
+		std::fs::create_dir(root.join("target")).unwrap();
+		std::fs::write(root.join(".env"), "").unwrap();
+		std::fs::write(root.join("file10"), "").unwrap();
+		std::fs::write(root.join("file9.rs"), "").unwrap();
+		#[cfg(unix)]
+		std::os::unix::fs::symlink(root.join("src"), root.join("link")).unwrap();
+		let mut asked = Vec::new();
+		let l = read(root, b"", false, &mut |rel, dir| {
+			asked.push(String::from_utf8_lossy(rel).into_owned());
+			rel == b"target" && dir
+		})
+		.unwrap();
+		let names: Vec<_> = l.iter().map(|e| String::from_utf8_lossy(e.name).into_owned()).collect();
+		#[cfg(unix)]
+		assert_eq!(names, ["link", "src", "target", ".env", "file9.rs", "file10"]);
+		assert!(l.get(l.find(b"target", true).unwrap()).flags.has(Flags::IGNORED));
+		assert!(l.get(l.find(b".env", false).unwrap()).flags.has(Flags::HIDDEN));
+		assert!(asked.contains(&String::from("target")));
+		let inner = read(&root.join("src"), b"src", false, &mut |_, _| false).unwrap();
+		assert!(inner.is_empty(), ".git is never listed");
+	}
+}

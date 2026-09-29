@@ -1,0 +1,10 @@
+# Files under islands density: one more card with the settings sheet's gutters.
+layout classic
+style islands
+ready
+files fixture git
+ready
+files expand src src/view
+files select src/view/rows.rs
+files wait
+shot files-islands

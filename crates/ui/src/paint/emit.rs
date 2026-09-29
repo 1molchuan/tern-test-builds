@@ -76,14 +76,25 @@ pub struct Emitter<'a> {
 	pub animating: bool,
 	/// Snapping origin of the item being painted ([`super::order::Geo::snap`]).
 	pub snap:      [f32; 2],
-	/// Clips pushed in the current layer, outermost first.
-	active:        Vec<u32>,
+	/// Clip bookkeeping, reused across builds.
+	clips:         &'a mut Clips,
+	/// Where the current layer's clips start in [`Clips::active`].
+	start:         usize,
 	/// Clip chain at the current layer's boundary.
 	base:          u32,
-	/// Saved `(base, active, scale, offset)` of enclosing layers.
-	stack:         Vec<(u32, Vec<u32>, f32, [f32; 2])>,
+}
+
+/// Clip bookkeeping of an [`Emitter`], kept in [`Caches`] so a build
+/// allocates nothing once the buffers have grown.
+#[derive(Default)]
+pub struct Clips {
+	/// Clips pushed in every open layer, outermost first; the current
+	/// layer's are `active[start..]`.
+	active: Vec<u32>,
+	/// Saved `(base, start, scale, offset)` of enclosing layers.
+	layers: Vec<(u32, usize, f32, [f32; 2])>,
 	/// Scratch chain for clip syncing.
-	chain:         Vec<u32>,
+	chain:  Vec<u32>,
 }
 
 impl<'a> Emitter<'a> {
@@ -98,7 +109,7 @@ impl<'a> Emitter<'a> {
 		frame: u64,
 		timed: &'a mut Vec<NodeId>,
 	) -> Self {
-		let Caches { masks, svgs, ink, texts, raster, glyphs, spans, nodes } = caches;
+		let Caches { masks, svgs, ink, texts, raster, glyphs, spans, nodes, clips } = caches;
 		Self {
 			doc,
 			scene,
@@ -121,15 +132,16 @@ impl<'a> Emitter<'a> {
 			timed,
 			animating: false,
 			snap: [0.0, 0.0],
-			active: Vec::new(),
+			clips,
+			start: 0,
 			base: NO_CLIP,
-			stack: Vec::new(),
-			chain: Vec::new(),
 		}
 	}
 
 	/// Paints every item of `plan`.
 	pub fn run(&mut self, plan: &Plan) {
+		self.clips.active.clear();
+		self.clips.layers.clear();
 		for item in &plan.items {
 			match *item {
 				Item::Push { node, geo, transform } => {
@@ -146,20 +158,22 @@ impl<'a> Emitter<'a> {
 					layer.raster_scale = Some(scale);
 					layer.raster_offset = Some(offset);
 					self.scene.push_layer(layer);
-					let active = std::mem::take(&mut self.active);
 					self
-						.stack
-						.push((self.base, active, self.scale, self.offset));
+						.clips
+						.layers
+						.push((self.base, self.start, self.scale, self.offset));
+					self.start = self.clips.active.len();
 					self.scale = scale;
 					self.offset = offset;
 					self.base = geo.clip;
 				},
 				Item::Pop => {
+					// Pops the layer's own clips: `active` ends at `start`.
 					self.sync(plan, self.base);
 					self.scene.pop_layer();
-					if let Some((base, active, scale, offset)) = self.stack.pop() {
+					if let Some((base, start, scale, offset)) = self.clips.layers.pop() {
 						self.base = base;
-						self.active = active;
+						self.start = start;
 						self.scale = scale;
 						self.offset = offset;
 					}
@@ -182,27 +196,27 @@ impl<'a> Emitter<'a> {
 	/// Makes the pushed clips of the current layer equal the chain of `target`
 	/// below the layer boundary.
 	fn sync(&mut self, plan: &Plan, target: u32) {
-		self.chain.clear();
+		let Clips { active, chain, .. } = &mut *self.clips;
+		chain.clear();
 		let mut at = target;
 		while at != self.base && at != NO_CLIP {
-			self.chain.push(at);
+			chain.push(at);
 			at = plan.clips[at as usize].parent;
 		}
-		self.chain.reverse();
-		let common = self
-			.active
+		chain.reverse();
+		let common = active[self.start..]
 			.iter()
-			.zip(&self.chain)
+			.zip(&*chain)
 			.take_while(|(a, b)| a == b)
 			.count();
-		while self.active.len() > common {
-			self.active.pop();
+		while active.len() > self.start + common {
+			active.pop();
 			self.scene.pop_clip();
 		}
-		for &c in &self.chain[common..] {
+		for &c in &chain[common..] {
 			let clip = &plan.clips[c as usize];
 			self.scene.push_clip(clip.rect, clip.radii);
-			self.active.push(c);
+			active.push(c);
 		}
 	}
 
@@ -237,12 +251,16 @@ impl<'a> Emitter<'a> {
 			&lens,
 			&mut layer.filters,
 		);
-		convert::filters(
-			style,
-			convert::filter_list(style, Property::BackdropFilter),
-			&lens,
-			&mut layer.backdrop,
-		);
+		// A `visibility: hidden` element paints no backdrop (its visible
+		// descendants still take its filters, opacity and mask).
+		if !convert::hidden(style) {
+			convert::filters(
+				style,
+				convert::filter_list(style, Property::BackdropFilter),
+				&lens,
+				&mut layer.backdrop,
+			);
+		}
 		if !layer.backdrop.is_empty() {
 			layer.backdrop_shape = Some((border, convert::radii(style, w, h)));
 		}
@@ -458,7 +476,11 @@ impl<'a> Emitter<'a> {
 					.scene
 					.fill(rect, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
 			},
-			crate::layout::SymbolShape::Circle => self.scene.border(rect, round, [1.0; 4], [color; 4]),
+			crate::layout::SymbolShape::Circle => {
+				self
+					.scene
+					.border(rect, round, [1.0; 4], [color; 4], [gfx::LineStyle::Solid; 4]);
+			},
 		}
 	}
 
@@ -567,17 +589,29 @@ fn paint_border(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 	];
 	let mut widths = g.widths;
 	let mut colors = [Rgba::TRANSPARENT; 4];
+	let mut styles = [gfx::LineStyle::Solid; 4];
 	let mut any = false;
 	for (i, (sp, cp)) in SIDES.iter().enumerate() {
 		let visible = !matches!(style.keyword(*sp), Some(Keyword::None | Keyword::Hidden) | None);
 		colors[i] = style.color(*cp);
+		styles[i] = line_style(style.keyword(*sp));
 		if !visible {
 			widths[i] = 0.0;
 		}
 		any |= widths[i] > 0.0 && colors[i].a() > 0.0;
 	}
 	if any {
-		e.scene.border(g.border, g.radii, widths, colors);
+		e.scene.border(g.border, g.radii, widths, colors, styles);
+	}
+}
+
+/// The stroke pattern of a `border-style` / `outline-style` keyword; styles
+/// without a pattern of their own (`double`, `groove`, ...) paint solid.
+const fn line_style(k: Option<Keyword>) -> gfx::LineStyle {
+	match k {
+		Some(Keyword::Dashed) => gfx::LineStyle::Dashed,
+		Some(Keyword::Dotted) => gfx::LineStyle::Dotted,
+		_ => gfx::LineStyle::Solid,
 	}
 }
 
@@ -621,7 +655,9 @@ fn paint_outline(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 		bl: grow(g.radii.bl),
 	}
 	.clamped(&rect);
-	e.scene.border(rect, radii, [width; 4], [color; 4]);
+	let line = line_style(style.keyword(Property::OutlineStyle));
+	e.scene
+		.border(rect, radii, [width; 4], [color; 4], [line; 4]);
 }
 
 /// Paint extent of `node`'s subtree in its border-box space: border box,

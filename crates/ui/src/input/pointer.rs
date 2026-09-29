@@ -17,9 +17,9 @@ use crate::{Document, NodeId, Tag, css::Property};
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PointerInput {
 	/// Viewport CSS px.
-	pub(super) pos:    [f32; 2],
+	pub(super) pos:     [f32; 2],
 	/// Button pressed or released (primary for moves).
-	pub(super) button: PointerButton,
+	pub(super) button:  PointerButton,
 	/// Platform click count (presses only).
 	pub(super) clicks:  u32,
 	/// The pointer behind the event.
@@ -57,8 +57,7 @@ const fn event(kind: EventKind, target: NodeId, p: &PointerInput) -> Event {
 /// under the pointer, whose own `cursor` applies.
 pub(super) fn target(doc: &mut Document, hit: Option<NodeId>) -> Option<NodeId> {
 	let pseudo = hit.and_then(|node| {
-		std::iter::once(node)
-			.chain(doc.ancestors(node))
+		doc.inclusive_ancestors(node)
 			.find(|&n| !doc.node(n).is_text())
 			.filter(|&n| doc.node(n).pseudo.is_some())
 	});
@@ -172,8 +171,8 @@ pub(super) fn down<A: 'static>(
 /// (or blur), then place the caret in a focused field or start a document
 /// selection (or clear it).
 fn default_down(doc: &mut Document, target: NodeId, p: &PointerInput) -> bool {
-	let focus_target = std::iter::once(target)
-		.chain(doc.ancestors(target))
+	let focus_target = doc
+		.inclusive_ancestors(target)
 		.find(|&n| focus::focusable(doc, n));
 	match focus_target {
 		// Mouse focus shows a ring only on text fields until a key goes down.
@@ -249,11 +248,8 @@ pub(super) fn moved<A: 'static>(
 
 /// The nearest common inclusive ancestor of `a` and `b`.
 fn common_ancestor(doc: &Document, a: NodeId, b: NodeId) -> Option<NodeId> {
-	let chain: smallvec::SmallVec<[NodeId; 32]> =
-		std::iter::once(a).chain(doc.ancestors(a)).collect();
-	std::iter::once(b)
-		.chain(doc.ancestors(b))
-		.find(|n| chain.contains(n))
+	let chain: smallvec::SmallVec<[NodeId; 32]> = doc.inclusive_ancestors(a).collect();
+	doc.inclusive_ancestors(b).find(|n| chain.contains(n))
 }
 
 /// Button released over `hit`: `PointerUp` to the capture target (to `hit`
@@ -369,7 +365,7 @@ fn explicit_capture(doc: &Document) -> Option<NodeId> {
 
 /// The cursor over `node` at `pos`: the computed `cursor` of the generated
 /// box `pseudo` under the pointer, else of `node` (`auto`: I-beam over text
-/// fields and selectable text, else the arrow).
+/// fields, edit contexts and selectable text, else the arrow).
 fn cursor_for(doc: &Document, node: NodeId, pseudo: Option<NodeId>, pos: [f32; 2]) -> Cursor {
 	let n = doc.node(node);
 	let source = pseudo.map_or(n, |p| doc.node(p));
@@ -381,7 +377,10 @@ fn cursor_for(doc: &Document, node: NodeId, pseudo: Option<NodeId>, pos: [f32; 2
 	{
 		return cursor;
 	}
-	if n.tag().is_some_and(Tag::is_text_field) || select::over_text(doc, node, pos) {
+	if n.tag().is_some_and(Tag::is_text_field)
+		|| n.input.edit.is_some()
+		|| select::over_text(doc, node, pos)
+	{
 		Cursor::Text
 	} else {
 		Cursor::Default
@@ -395,9 +394,10 @@ pub(super) fn update_cursor(doc: &mut Document, pos: [f32; 2]) {
 		(Some(capture), None)
 	} else {
 		let hovered = doc.input.hovered.filter(|&n| doc.contains(n));
-		let pseudo = doc.input.hovered_pseudo.filter(|&p| {
-			doc.contains(p) && hovered.is_some() && element_of(doc, p) == hovered
-		});
+		let pseudo = doc
+			.input
+			.hovered_pseudo
+			.filter(|&p| doc.contains(p) && hovered.is_some() && element_of(doc, p) == hovered);
 		(hovered, pseudo)
 	};
 	doc.input.cursor = node.map_or(Cursor::Default, |n| cursor_for(doc, n, pseudo, pos));

@@ -342,7 +342,7 @@ fn head_label(app: &Kraken) -> String {
 /// The folder new paths start in: the active repository's parent, else
 /// the home directory (tilde form, trailing `/`).
 fn start_dir(app: &Kraken) -> String {
-	let home = pathpick::home();
+	let home = stencil_platform::user::home();
 	app.session
 		.repo()
 		.and_then(|r| r.root.parent().map(|p| pathpick::tilde(p, home.as_deref())))
@@ -748,7 +748,7 @@ fn input(
 	let r = ui!(ui, parent =>
 		<div class="dlg-field">
 			<div class="dlg-lbl">{label.to_owned()}if optional { <em>"optional"</em> }</div>
-			<input ref=input class="dlg-in" class:mono={mono} placeholder={placeholder.to_owned()} autocomplete="off" spellcheck="false"
+			<input ref=input class="dlg-in" class:mono={mono} aria-label={label.to_owned()} placeholder={placeholder.to_owned()} autocomplete="off" spellcheck="false"
 				on:input={move |app: &mut Kraken, _| changed(app, f)}/>
 		</div>
 	);
@@ -770,7 +770,7 @@ fn textarea(
 	let r = ui!(ui, parent =>
 		<div class="dlg-field">
 			<div class="dlg-lbl">{label.to_owned()}</div>
-			<textarea ref=input class="dlg-in dlg-area" placeholder={placeholder.to_owned()} spellcheck="false"
+			<textarea ref=input class="dlg-in dlg-area" aria-label={label.to_owned()} placeholder={placeholder.to_owned()} spellcheck="false"
 				on:input={move |app: &mut Kraken, _| changed(app, f)}/>
 		</div>
 	);
@@ -889,7 +889,7 @@ fn check(app: &Kraken) -> Result<Submit, Problem> {
 				.any(|b| b.remote.is_none() && b.name == name)
 		})
 	};
-	let home = pathpick::home();
+	let home = stencil_platform::user::home();
 	let path = |f: F| pathpick::expand(&value(app, f), home.as_deref());
 	match form {
 		Form::CreateBranch { at } => {

@@ -24,6 +24,8 @@ use stencil_ui::{
 
 use crate::js::{clamp, fixed, js_num, js_round};
 
+pub mod fling;
+
 /// One WAAPI keyframe under construction; converts into [`KeyframeSpec`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Frame(KeyframeSpec);
@@ -308,6 +310,173 @@ pub fn centre(r: Rect) -> (f64, f64) {
 	(f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0))
 }
 
+// ---------------------------------------------------------- layout motion
+
+/// `--out` (.16, 1, .3, 1), the house curve for arrivals and for things
+/// settling into a new place: most of the way in the first third, no
+/// overshoot.
+pub const OUT: TimingFunction = TimingFunction::CubicBezier(0.16, 1.0, 0.3, 1.0);
+
+/// FLIP: `node`, already laid out at `to`, travels from `from` (where it
+/// was) back into place on `transform` alone, starting at opacity `fade`
+/// (1: no fade). Its box keeps its new size throughout. `None` (nothing
+/// started) when it neither moved nor fades.
+pub fn flip<A: 'static>(
+	ui: &mut Ui<A>,
+	node: NodeId,
+	from: Rect,
+	to: Rect,
+	fade: f32,
+	timing: Timing,
+) -> Option<AnimId> {
+	let (dx, dy) = (f64::from(from.x - to.x), f64::from(from.y - to.y));
+	if dx.abs() < 0.5 && dy.abs() < 0.5 && fade >= 1.0 {
+		return None;
+	}
+	let keys = frames([
+		Frame::new()
+			.set(Property::Transform, translate(dx, dy))
+			.set(Property::Opacity, format!("{fade}")),
+		Frame::new()
+			.set(Property::Transform, translate(0.0, 0.0))
+			.set(Property::Opacity, "1"),
+	]);
+	Some(ui.animate(node, keys, timing))
+}
+
+/// [`flip`] on a spring (stiffness `k`, damping `c`, [`spring_frames`]):
+/// `node`, laid out at `to`, travels from `from` on `transform` alone.
+/// Returns the animation and its duration in ms; `None` when it didn't
+/// move.
+pub fn flip_spring<A: 'static>(
+	ui: &mut Ui<A>,
+	node: NodeId,
+	from: Rect,
+	to: Rect,
+	(k, c): (f64, f64),
+	fill: Fill,
+) -> Option<(AnimId, f64)> {
+	let (dx, dy) = (f64::from(from.x - to.x), f64::from(from.y - to.y));
+	if dx.abs() < 0.5 && dy.abs() < 0.5 {
+		return None;
+	}
+	let (keys, ms) = spring_frames(k, c, |x, _, _| {
+		Frame::new().set(Property::Transform, translate(dx * (1.0 - x), dy * (1.0 - x)))
+	});
+	Some((ui.animate(node, keys, timing(ms, TimingFunction::Linear, fill)), ms))
+}
+
+/// Which edge of a moving rectangle a node's content keeps to along one
+/// axis ([`reveal`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pin {
+	/// The left (top) edge.
+	#[default]
+	Start,
+	/// The right (bottom) edge.
+	End,
+}
+
+/// Shows `node` as exactly the rectangle `from`, moving to `to`, while its
+/// box stays laid out at `layout`: a `transform` places the content and a
+/// `clip-path: inset()` crops it to the rectangle. All three rectangles are
+/// in one coordinate space (CSS px; only differences matter).
+///
+/// Along each axis the content keeps to one edge of the moving rectangle
+/// (`pin`: x, y). A pane sliding in from the right pins [`Pin::Start`], so
+/// its content rides the moving left edge; a pane giving way pins the edge
+/// that stays put, so it is cropped rather than moved.
+///
+/// Nothing about the box changes while this plays, so a terminal grid
+/// inside keeps its columns and rows mid-motion; lay the node out at its
+/// new size once the motion ends (one resize, no reflow on the way). Both
+/// properties are linear in the rectangle, so the two keyframes on
+/// `timing`'s easing trace the rectangle's eased path exactly. A rectangle
+/// larger than `layout` along an axis shows the box uncropped there.
+///
+/// `radius` rounds the crop's corners (px; 0: square, as for panes). A
+/// pill that slides and changes width at once is this with the pill laid
+/// out over both places and its own radius: the crop is the pill.
+pub fn reveal<A: 'static>(
+	ui: &mut Ui<A>,
+	node: NodeId,
+	layout: Rect,
+	from: Rect,
+	to: Rect,
+	pin: (Pin, Pin),
+	radius: f32,
+	timing: Timing,
+) -> AnimId {
+	let keys =
+		frames([reveal_frame(layout, from, pin, radius), reveal_frame(layout, to, pin, radius)]);
+	ui.animate(node, keys, timing)
+}
+
+/// [`reveal`] on a spring (stiffness `k`, damping `c`, sampled by
+/// [`spring_frames`]) rather than an eased curve, for a shape the eye
+/// follows as it settles: a tab's fill gliding to a new tab (critically
+/// damped, `c = 2√k`, lands without overshoot). Returns the animation and
+/// its duration in ms.
+pub fn reveal_spring<A: 'static>(
+	ui: &mut Ui<A>,
+	node: NodeId,
+	layout: Rect,
+	(from, to): (Rect, Rect),
+	pin: (Pin, Pin),
+	radius: f32,
+	(k, c): (f64, f64),
+	fill: Fill,
+) -> (AnimId, f64) {
+	#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
+	let at = |x: f64| {
+		Rect::new(
+			lerp(from.x, to.x, x) as f32,
+			lerp(from.y, to.y, x) as f32,
+			lerp(from.w, to.w, x) as f32,
+			lerp(from.h, to.h, x) as f32,
+		)
+	};
+	let (keys, ms) = spring_frames(k, c, |x, _, _| reveal_frame(layout, at(x), pin, radius));
+	(ui.animate(node, keys, timing(ms, TimingFunction::Linear, fill)), ms)
+}
+
+/// How [`reveal`] shows rectangle `v` of a box laid out at `l`: the
+/// content's offset (`dx`, `dy`) and the crop `[top, right, bottom, left]`
+/// in the box's own px, the content keeping to the `pin` edges. For
+/// callers composing the reveal with more of their own transform.
+pub fn reveal_geometry(l: Rect, v: Rect, (pin_x, pin_y): (Pin, Pin)) -> ((f64, f64), [f64; 4]) {
+	// Per axis: where the content box starts, and the crop before and
+	// after the visible span (in the box's own coordinates).
+	let axis = |l0: f32, lw: f32, v0: f32, vw: f32, pin: Pin| {
+		let a = if pin == Pin::End { 1.0 } else { 0.0 };
+		let at = v0 + a * (vw - lw);
+		let before = (v0 - at).max(0.0);
+		let after = (lw - (v0 - at) - vw).max(0.0);
+		(f64::from(at - l0), f64::from(before), f64::from(after))
+	};
+	let (dx, left, right) = axis(l.x, l.w, v.x, v.w, pin_x);
+	let (dy, top, bottom) = axis(l.y, l.h, v.y, v.h, pin_y);
+	((dx, dy), [top, right, bottom, left])
+}
+
+/// [`reveal`]'s keyframe showing rectangle `v` of a box laid out at `l`.
+fn reveal_frame(l: Rect, v: Rect, pin: (Pin, Pin), radius: f32) -> Frame {
+	let ((dx, dy), [top, right, bottom, left]) = reveal_geometry(l, v, pin);
+	Frame::new()
+		.set(Property::Transform, translate(dx, dy))
+		.set(
+			Property::ClipPath,
+			format!(
+				"inset({} {} {} {} round {})",
+				px(top),
+				px(right),
+				px(bottom),
+				px(left),
+				px(f64::from(radius))
+			),
+		)
+}
+
 /// The progress math of a sidebar ⇄ rail morph.
 ///
 /// It is written against `r`, how far along the way to the rail things
@@ -500,6 +669,46 @@ mod tests {
 		assert!((ms - expected).abs() < 0.5, "{ms} vs {expected}");
 		assert!(ms < 2400.0, "an underdamped 190/15.5 spring settles well before the cap");
 		assert_eq!(frames.last().unwrap().props[0].1, "1");
+	}
+
+	/// The (transform, clip-path) texts of [`reveal_frame`].
+	fn reveal_text(l: Rect, v: Rect, pin: (Pin, Pin)) -> (String, String) {
+		let spec = KeyframeSpec::from(reveal_frame(l, v, pin, 0.0));
+		(spec.props[0].1.clone(), spec.props[1].1.clone())
+	}
+
+	#[test]
+	fn reveal_pins_content_to_the_chosen_edge_and_crops_to_the_rectangle() {
+		let box_ = Rect::new(100.0, 0.0, 400.0, 300.0);
+		// Riding in from the right edge, pinned to the moving left edge: the
+		// content starts one box width right, cropped to nothing.
+		let entering = Rect::new(500.0, 0.0, 0.0, 300.0);
+		assert_eq!(
+			reveal_text(box_, entering, (Pin::Start, Pin::Start)),
+			(
+				String::from("translate(400.00px,0.00px)"),
+				String::from("inset(0.00px 400.00px 0.00px 0.00px round 0.00px)"),
+			)
+		);
+		// Giving way to the right, pinned to the edge that stays put: not
+		// moved, cropped on the right.
+		let half = Rect::new(100.0, 0.0, 200.0, 300.0);
+		assert_eq!(
+			reveal_text(box_, half, (Pin::Start, Pin::Start)),
+			(
+				String::from("translate(0.00px,0.00px)"),
+				String::from("inset(0.00px 200.00px 0.00px 0.00px round 0.00px)"),
+			)
+		);
+		// The same span pinned to its right edge: the box shifts left so its
+		// right half shows.
+		assert_eq!(
+			reveal_text(box_, half, (Pin::End, Pin::Start)),
+			(
+				String::from("translate(-200.00px,0.00px)"),
+				String::from("inset(0.00px 0.00px 0.00px 200.00px round 0.00px)"),
+			)
+		);
 	}
 
 	#[test]

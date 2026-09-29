@@ -19,18 +19,33 @@
 //! Math is only delimited here ([`Inline::Math`], [`Block::Math`]); the TeX
 //! is typeset by `stencil-math`. Fenced code keeps its text verbatim
 //! ([`Block::Code`]); views highlight it (`stencil_kit::highlight`).
+//!
+//! Editors and incremental views: [`parse_mapped`] also returns a
+//! [`SourceMap`] (every block's span, every piece of drawn text's source,
+//! caret-position mapping); [`chunk_iter`] / [`chunks`] split a document
+//! into top-level chunks that parse independently, and [`definitions`]
+//! collects the link reference definitions a chunk parse
+//! ([`parse_with`]) resolves against, so chunked parsing renders exactly
+//! as a whole parse does.
 
 mod block;
+mod chunk;
 mod content;
 mod entity;
 mod inline;
 mod link;
+mod map;
 mod math;
 mod tag;
 
 use std::borrow::Cow;
 
 use stencil_color::Rgba8;
+
+pub use self::{
+	chunk::{ChunkIter, Definitions, chunk_iter, chunks, definitions},
+	map::{AtomKind, BlockKind, BlockSpan, Marks, Pair, Pos, Run, RunKind, SourceMap},
+};
 
 /// Parse options.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -106,6 +121,10 @@ pub enum Block<'a> {
 		index:  usize,
 		/// Diagram source.
 		source: Cow<'a, str>,
+		/// Whether the fence ended (at its closing fence or its container's
+		/// end); `false` when the source ends inside it, as a streamed
+		/// message does while the diagram is still arriving.
+		closed: bool,
 	},
 	/// Display math: an own-line `$$ … $$` / `\[ … \]` block, a bare
 	/// `\begin{env} … \end{env}` math environment, or a paragraph that is a
@@ -307,7 +326,36 @@ pub enum Inline<'a> {
 	reason = "options are passed by reference so new non-Copy options do not change the signature"
 )]
 pub fn parse<'a>(src: &'a str, opts: &Options) -> Document<'a> {
-	block::parse(src, opts.skip_title)
+	block::parse(src, opts.skip_title, &Definitions::default(), None)
+}
+
+/// Parses a chunk of a larger document ([`chunks`]).
+///
+/// Reference links also resolve against the whole document's `defs`
+/// ([`definitions`]), which win over the chunk's own, as the first
+/// definition of a label does in a whole parse.
+#[allow(
+	clippy::trivially_copy_pass_by_ref,
+	reason = "options are passed by reference so new non-Copy options do not change the signature"
+)]
+pub fn parse_with<'a>(src: &'a str, opts: &Options, defs: &Definitions) -> Document<'a> {
+	block::parse(src, opts.skip_title, defs, None)
+}
+
+/// [`parse_with`], also mapping the document to its source (see
+/// [`SourceMap`]); offsets are relative to `src`.
+#[allow(
+	clippy::trivially_copy_pass_by_ref,
+	reason = "options are passed by reference so new non-Copy options do not change the signature"
+)]
+pub fn parse_mapped<'a>(
+	src: &'a str,
+	opts: &Options,
+	defs: &Definitions,
+) -> (Document<'a>, SourceMap) {
+	let mut map = SourceMap::default();
+	let doc = block::parse(src, opts.skip_title, defs, Some(&mut map));
+	(doc, map)
 }
 
 /// The diagram kind shown in a mermaid figure header: the first word of the

@@ -1,0 +1,5 @@
+# Usage sheet with nothing to show: only 'Untouched: Zai' and an empty heatmap summarised 'No activity in the last 53 weeks'.
+ready
+surface-play "goldens/fixtures/omp-panel-usage-empty.jsonl" until 2
+freeze-anims
+shot omp-panel-usage-empty

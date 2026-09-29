@@ -29,8 +29,8 @@ pub enum Error {
 		message: String,
 	},
 
-	/// A reftable ref read through the git CLI exceeded its deadline and was
-	/// killed.
+	/// A read through the git CLI (reftable refs, the working-tree summary)
+	/// exceeded its deadline and was killed.
 	#[error("timed out: {command}")]
 	CliTimeout {
 		/// Rendered command line.

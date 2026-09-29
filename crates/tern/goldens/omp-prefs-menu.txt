@@ -1,0 +1,5 @@
+# Dark theme popup open under its button, current option checked, `nord` highlighted mid-preview (omp's editing.option).
+ready
+surface-play "goldens/fixtures/omp-prefs-menu.jsonl" until s:2#1
+wait 500
+shot omp-prefs-menu

@@ -1,0 +1,509 @@
+//! Layout kinds (spec §8.1): `col`, `row`, `card`, `section`, `rule`,
+//! `spacer`.
+//!
+//! DOM:
+//! - `col`/`row`: the element is the slot, with `gap-*`, `al-*`, `js-*` and
+//!   `wrap` classes.
+//! - `card`: `div.sf-card[data-tone] > div.sf-card-head(role=button when
+//!   collapsible) > [span.sf-card-ic (role icon), div.sf-head (head spans or
+//!   the `head` child), span.sf-chip.st-<status>, span.sf-chev] +
+//!   div.sf-card-body (the other children) + button.sf-more ("N more lines")`.
+//!   Collapsed with a `preview` the body is clamped to that many lines under a
+//!   fade (`.clamped`, decided in [`fit`]); collapsed without one it is hidden
+//!   (`.nopreview`). `variant:"bare"` (`.bare`) drops the ring, fill and
+//!   insets: a plain head row over its body, for grouped and compact
+//!   presentations (a read group, a file inside a multi-file edit) that keep a
+//!   card's status, collapse and preview.
+//! - `section`: `div.sf-section > div.sf-section-head(chevron, head) +
+//!   div.sf-section-body`.
+//! - `rule`: a hairline with an optional centred label; `spacer`: vertical
+//!   space.
+//!
+//! Collapse is view state the user owns locally (`toggle`, §11.2): a click on
+//! the head (or "N more lines") flips it at once, remembered by the node's
+//! `key` so it survives rebuilds with new ids, and the program hears a
+//! `toggle` event. A later `collapsed` prop from the program wins again.
+
+use stencil_icons::Icon;
+use stencil_term::{Kind, Node};
+use stencil_ui::{Component, EventKind, HasUi, Key, NodeId, Tag, Ui};
+
+use crate::{
+	icons,
+	kinds::chips,
+	props::Props,
+	text::{self, Span},
+	view::{Cx, FitWhen, Mounted, Pass, State},
+};
+
+/// Lines a collapsed card shows for `preview:"auto"`.
+const AUTO_PREVIEW: usize = 10;
+
+/// A drawn card or section.
+#[derive(Default)]
+struct Fold {
+	/// The header row.
+	head:        Option<NodeId>,
+	/// Where the head spans or head child go.
+	title:       Option<NodeId>,
+	/// The role icon holder (cards).
+	icon:        Option<NodeId>,
+	/// The icon shown.
+	shown_icon:  Option<Icon>,
+	/// The status chip (cards).
+	chip:        Option<NodeId>,
+	/// The status shown.
+	shown_chip:  Option<String>,
+	/// The body (children slot).
+	body:        Option<NodeId>,
+	/// "N more lines" (cards).
+	more:        Option<NodeId>,
+	/// The node's `key` (local collapse survives rebuilds under it).
+	key:         Option<String>,
+	/// Whether the head toggles.
+	collapsible: bool,
+	/// Whether it is collapsed now.
+	collapsed:   bool,
+	/// Preview lines while collapsed (`None`: the body hides).
+	preview:     Option<usize>,
+	/// The `collapsed` prop last seen (a change from the program resets the
+	/// local state).
+	prop:        Option<bool>,
+	/// Head spans drawn (inline heads).
+	spans:       Vec<Span>,
+	/// The head child drawn.
+	head_child:  Option<String>,
+}
+
+/// A local collapse flip ([`toggle`]).
+pub struct Toggle {
+	/// The node's `key`.
+	pub key:       Option<String>,
+	/// The new state.
+	pub collapsed: bool,
+}
+
+/// Builds or patches a layout node.
+pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+	let p = Props(node.props());
+	match node.kind() {
+		Kind::Col | Kind::Row => {
+			if pass.props {
+				flex(cx.ui, m.el, p);
+			}
+		},
+		Kind::Card | Kind::Section => fold(cx, node, m, pass),
+		Kind::Rule => {
+			if pass.props {
+				cx.ui.clear_children(m.el);
+				cx.ui.set_attr(m.el, "role", "separator");
+				let label = p.text("label");
+				cx.ui.toggle_class(m.el, "bare", label.is_empty());
+				if !label.is_empty() {
+					let el = cx.ui.create(Tag::Span);
+					cx.ui.add_class(el, "sf-rule-label");
+					text::append(cx.ui, el, &label);
+					cx.ui.append(m.el, el);
+				}
+			}
+		},
+		Kind::Spacer if pass.props => {
+			swap_class(cx.ui, m.el, "sz-", p.str("size").unwrap_or("md"));
+			cx.ui.set_attr(m.el, "aria-hidden", "true");
+		},
+		_ => {},
+	}
+}
+
+/// Applies `col`/`row` props.
+fn flex<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
+	swap_class(ui, el, "gap-", p.str("gap").unwrap_or("none"));
+	match p.str("align") {
+		Some(a @ ("start" | "center" | "end" | "baseline" | "stretch")) => {
+			swap_class(ui, el, "al-", a)
+		},
+		_ => swap_class(ui, el, "al-", ""),
+	}
+	match p.str("justify") {
+		Some(j @ ("between" | "end")) => swap_class(ui, el, "js-", j),
+		_ => swap_class(ui, el, "js-", ""),
+	}
+	ui.toggle_class(el, "wrap", p.flag("wrap"));
+}
+
+/// Replaces `el`'s class starting with `prefix` by `prefix + value` (none
+/// when `value` is empty).
+fn swap_class<A: 'static>(ui: &mut Ui<A>, el: NodeId, prefix: &str, value: &str) {
+	let old: Vec<String> = ui
+		.node(el)
+		.classes
+		.iter()
+		.map(|c| c.text().to_string())
+		.filter(|c| c.starts_with(prefix))
+		.collect();
+	let new = format!("{prefix}{value}");
+	for class in old {
+		if class != new {
+			ui.remove_class(el, &class);
+		}
+	}
+	if !value.is_empty() {
+		ui.add_class(el, &new);
+	}
+}
+
+/// Builds or patches a card or section (see the module docs).
+fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+	let card = node.kind() == Kind::Card;
+	if pass.first {
+		build(cx, node.id(), m, card);
+	}
+	let p = Props(node.props());
+	let head_child = match p.get("head") {
+		Some(serde_json::Value::String(id)) if node.children().iter().any(|c| **c == **id) => {
+			Some(id.clone())
+		},
+		_ => None,
+	};
+	if pass.props {
+		let spans = if head_child.is_some() {
+			Vec::new()
+		} else {
+			p.text("head")
+		};
+		let ui = &mut *cx.ui;
+		let el = m.el;
+		let s = m.state::<Fold>();
+		s.key = p.str("key").map(str::to_owned);
+		s.collapsible = p.flag("collapsible");
+		let prop = p.bool("collapsed");
+		if prop != s.prop {
+			s.prop = prop;
+			if !pass.first {
+				// The program set it: its word wins over a local toggle.
+				cx.st
+					.collapsed
+					.remove(s.key.as_deref().unwrap_or_else(|| node.id()));
+			}
+		}
+		s.preview = match p.get("preview") {
+			Some(serde_json::Value::String(a)) if a == "auto" => Some(AUTO_PREVIEW),
+			Some(serde_json::Value::Object(o)) => Props(o).count("lines").filter(|&n| n > 0),
+			_ => None,
+		};
+		if s.spans != spans
+			&& let Some(title) = s.title
+		{
+			if head_child.is_none() {
+				text::render(ui, title, &spans);
+			}
+			s.spans = spans;
+		}
+		let has_head = head_child.is_some() || !s.spans.is_empty();
+		if card {
+			ui.toggle_class(el, "selected", p.flag("selected"));
+			ui.toggle_class(el, "inset", p.flag("inset"));
+			ui.toggle_class(el, "bare", p.str("variant") == Some("bare"));
+			let icon = p.str("role").and_then(icons::for_role);
+			if icon != s.shown_icon
+				&& let Some(holder) = s.icon
+			{
+				chips::set_icon(ui, holder, icon);
+				ui.toggle_class(holder, "sf-hidden", icon.is_none());
+				s.shown_icon = icon;
+			}
+			let status = p
+				.str("status")
+				.filter(|st| STATUSES.contains(st))
+				.map(str::to_owned);
+			if status != s.shown_chip
+				&& let Some(chip) = s.chip
+			{
+				status_chip(ui, chip, status.as_deref());
+				s.shown_chip = status;
+			}
+			// The role icon alone makes no header.
+			let bare = !has_head && s.shown_chip.is_none() && !s.collapsible;
+			ui.toggle_class(el, "nohead", bare);
+			if let Some(head) = s.head {
+				ui.toggle_class(head, "sf-hidden", bare);
+			}
+		}
+		ui.toggle_class(el, "collapsible", s.collapsible);
+		if let Some(head) = s.head {
+			if s.collapsible {
+				ui.set_attr(head, "role", "button");
+				ui.set_attr(head, "tabindex", "0");
+			} else {
+				ui.remove_attr(head, "role");
+				ui.remove_attr(head, "tabindex");
+				ui.remove_attr(head, "aria-expanded");
+			}
+		}
+	}
+	let collapsed = m.get::<Fold>().is_some_and(|s| s.collapsible) && cx.collapsed(node);
+	let flipped = !pass.first && m.get::<Fold>().is_some_and(|s| s.collapsed != collapsed);
+	apply_collapsed(cx.ui, m, collapsed);
+	// Children: the head child into the head, the rest into the body.
+	let (title, body) = {
+		let s = m.state::<Fold>();
+		(s.title, s.body)
+	};
+	let mut kids = Vec::new();
+	if let (Some(id), Some(title)) = (&head_child, title) {
+		kids.extend(cx.place_children(title, std::slice::from_ref(id)));
+	} else if let Some(old) = m.state::<Fold>().head_child.take()
+		&& let Some(title) = title
+	{
+		// The head went back to spans: redraw them over the old child.
+		cx.drop_node(&old);
+		let spans = m.state::<Fold>().spans.clone();
+		text::render(cx.ui, title, &spans);
+	}
+	m.state::<Fold>().head_child.clone_from(&head_child);
+	let rest: Vec<&str> = node
+		.children()
+		.iter()
+		.map(|id| &**id)
+		.filter(|id| head_child.as_deref() != Some(*id))
+		.collect();
+	if let Some(body) = body {
+		kids.extend(cx.place_children(body, &rest));
+	}
+	m.kids = kids;
+	if flipped {
+		// Previews below follow the open state (the program set `collapsed`).
+		cx.st.refit_below(node.id());
+	}
+	m.slot = body;
+	m.fit = card.then_some(FitWhen { resize: true, scroll: false, always: false });
+}
+
+/// Card statuses the chip knows.
+const STATUSES: &[&str] = &["pending", "running", "done", "error", "cancelled"];
+
+/// Mounts the card/section skeleton and its toggle handlers.
+fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool) {
+	let prefix = if card { "sf-card" } else { "sf-section" };
+	let ui = &mut *cx.ui;
+	let head = ui.create(Tag::Div);
+	ui.add_class(head, &format!("{prefix}-head"));
+	ui.append(m.el, head);
+	let mut s = Fold { head: Some(head), ..Fold::default() };
+	let chev = ui.create(Tag::Span);
+	ui.add_class(chev, "sf-chev");
+	ui.set_attr(chev, "aria-hidden", "true");
+	chips::set_icon(ui, chev, Some(Icon::Chev));
+	if card {
+		let icon = ui.create(Tag::Span);
+		ui.add_class(icon, "sf-card-ic");
+		ui.add_class(icon, "sf-hidden");
+		ui.set_attr(icon, "aria-hidden", "true");
+		ui.append(head, icon);
+		s.icon = Some(icon);
+	} else {
+		ui.append(head, chev);
+	}
+	let title = ui.create(Tag::Div);
+	ui.add_class(title, "sf-head");
+	ui.append(head, title);
+	s.title = Some(title);
+	if card {
+		let chip = ui.create(Tag::Span);
+		ui.add_class(chip, "sf-chip");
+		ui.add_class(chip, "sf-hidden");
+		ui.append(head, chip);
+		s.chip = Some(chip);
+		ui.append(head, chev);
+	}
+	let body = ui.create(Tag::Div);
+	ui.add_class(body, &format!("{prefix}-body"));
+	ui.append(m.el, body);
+	s.body = Some(body);
+	if card {
+		let more = ui.create(Tag::Button);
+		ui.add_class(more, "sf-more");
+		ui.append(m.el, more);
+		s.more = Some(more);
+		let id = id.to_owned();
+		cx.on(more, EventKind::Click, move |st: &mut State, ui, ev| {
+			ev.stop();
+			st.toggle(ui, &id);
+		});
+	}
+	m.state = Some(Box::new(s));
+	let key = id.to_owned();
+	cx.on(head, EventKind::Click, move |st: &mut State, ui, ev| {
+		let collapsible = st
+			.nodes
+			.get(&key)
+			.and_then(|m| m.get::<Fold>())
+			.is_some_and(|s| s.collapsible);
+		// Links and controls inside the head keep their own clicks.
+		if collapsible && !ev.mods.meta {
+			st.toggle(ui, &key);
+		}
+	});
+	let key = id.to_owned();
+	cx.on(head, EventKind::KeyDown, move |st: &mut State, ui, ev| {
+		if matches!(ev.key, Some(Key::Enter | Key::Space)) {
+			ev.prevent();
+			st.toggle(ui, &key);
+		}
+	});
+}
+
+/// Shows collapse state `collapsed` on `m`'s element.
+fn apply_collapsed<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, collapsed: bool) {
+	let el = m.el;
+	let s = m.state::<Fold>();
+	s.collapsed = collapsed;
+	ui.toggle_class(el, "collapsed", collapsed);
+	ui.toggle_class(el, "nopreview", collapsed && s.preview.is_none());
+	if !collapsed {
+		ui.remove_class(el, "clamped");
+	}
+	if let Some(head) = s.head
+		&& s.collapsible
+	{
+		ui.set_attr(head, "aria-expanded", if collapsed { "false" } else { "true" });
+	}
+	if let Some(more) = s.more {
+		ui.set_attr(more, "aria-hidden", if collapsed { "false" } else { "true" });
+	}
+}
+
+/// Draws the status chip for `status` (hidden when none).
+fn status_chip<A: 'static>(ui: &mut Ui<A>, chip: NodeId, status: Option<&str>) {
+	ui.clear_children(chip);
+	for st in STATUSES {
+		ui.remove_class(chip, &format!("st-{st}"));
+	}
+	let Some(status) = status else {
+		ui.add_class(chip, "sf-hidden");
+		return;
+	};
+	ui.remove_class(chip, "sf-hidden");
+	ui.add_class(chip, &format!("st-{status}"));
+	let (icon, label) = match status {
+		"pending" => (Some(Icon::Clock), "Pending"),
+		"running" => (None, "Running"),
+		"done" => (Some(Icon::Check), "Done"),
+		"error" => (Some(Icon::X), "Failed"),
+		_ => (Some(Icon::Stop), "Cancelled"),
+	};
+	if let Some(icon) = icon {
+		let svg = Component::<A>::mount(icon, ui, chip).root;
+		ui.set_attr(svg, "aria-hidden", "true");
+	} else {
+		let dot = ui.create(Tag::Span);
+		ui.add_class(dot, "dot");
+		ui.append(chip, dot);
+	}
+	ui.append_text(chip, label);
+}
+
+/// Flips `m`'s collapse state in the DOM (the `toggle` action); `None` when
+/// the node does not collapse.
+pub fn toggle<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> Option<Toggle> {
+	let s = m.get::<Fold>()?;
+	if !s.collapsible {
+		return None;
+	}
+	let collapsed = !s.collapsed;
+	let key = s.key.clone();
+	apply_collapsed(ui, m, collapsed);
+	Some(Toggle { key, collapsed })
+}
+
+/// Collapsed cards with a preview: clamps the body to the preview when it
+/// is taller, with the "N more lines" affordance.
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+	let el = m.el;
+	let line = cx.st.line;
+	let s = m.state::<Fold>();
+	let (Some(body), Some(more)) = (s.body, s.more) else {
+		return;
+	};
+	let Some(lines) = s.preview.filter(|_| s.collapsed) else {
+		cx.ui.remove_class(el, "clamped");
+		return;
+	};
+	#[expect(clippy::cast_precision_loss, reason = "a small line count")]
+	let clamp = lines as f32 * line;
+	let natural = content_height(cx.ui, body);
+	match clamp_state(natural, clamp, line) {
+		Some(hidden) => {
+			cx.ui.add_class(el, "clamped");
+			cx.ui
+				.set_style_prop(el, "--sf-clamp", &format!("{clamp}px"));
+			let label = if hidden == 1 {
+				"1 more line".to_owned()
+			} else {
+				format!("{hidden} more lines")
+			};
+			cx.ui.clear_children(more);
+			cx.ui.append_text(more, &label);
+			chips::append_icon(cx.ui, more, Icon::Chev);
+			cx.ui.set_attr(more, "title", format!("Show all  {label}"));
+		},
+		None => cx.ui.remove_class(el, "clamped"),
+	}
+}
+
+/// Height of `body`'s content: from its first laid-out child's top to its
+/// last one's bottom.
+///
+/// Unlike the body's scroll size it leaves out the body's
+/// padding and does not change once the body is clamped (a tail clamp aligns
+/// the content to the bottom, and the overflow above it does not scroll).
+pub fn content_height<A: 'static>(ui: &Ui<A>, body: NodeId) -> f32 {
+	let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
+	for &kid in ui.children(body) {
+		let l = &ui.node(kid).layout;
+		if l.has_box && l.height > 0.0 {
+			top = top.min(l.y);
+			bottom = bottom.max(l.y + l.height);
+		}
+	}
+	(bottom - top).max(0.0)
+}
+
+/// Whether content `natural` px tall overflows a `clamp` px preview of
+/// `line` px lines: the lines it hides, `None` when it fits.
+///
+/// A partial line
+/// counts once it shows more than a quarter line, so rounding noise in the
+/// measured height never adds a line.
+pub fn clamp_state(natural: f32, clamp: f32, line: f32) -> Option<usize> {
+	if line <= 0.0 || natural <= clamp + line * 0.25 {
+		return None;
+	}
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "positive, small")]
+	Some(((natural - clamp) / line - 0.25).ceil().max(1.0) as usize)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::clamp_state;
+
+	#[test]
+	fn a_body_within_the_preview_is_not_clamped() {
+		assert_eq!(clamp_state(170.0, 170.0, 17.0), None);
+		assert_eq!(clamp_state(174.0, 170.0, 17.0), None, "a sliver under a quarter line fits");
+		assert_eq!(clamp_state(0.0, 170.0, 17.0), None);
+	}
+
+	#[test]
+	fn overflow_counts_hidden_lines_rounding_partial_ones_up() {
+		assert_eq!(clamp_state(187.0, 170.0, 17.0), Some(1));
+		assert_eq!(clamp_state(340.0, 170.0, 17.0), Some(10));
+		assert_eq!(
+			clamp_state(341.0, 170.0, 17.0),
+			Some(10),
+			"a sliver past whole lines is not a line"
+		);
+		assert_eq!(clamp_state(346.0, 170.0, 17.0), Some(11));
+		assert_eq!(clamp_state(500.0, 170.0, 0.0), None);
+	}
+}

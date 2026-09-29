@@ -242,6 +242,21 @@ fn parse_lab(spec: &str) -> Option<Rgb8> {
 	Some(rgb_from_unit(gamut_map(lab_to_oklch([lightness.clamp(0.0, 100.0), a, b]))))
 }
 
+/// An `Oklch` color as sRGB bytes, gamut-mapped as [`parse`] maps
+/// `oklch(…)` (backs [`Rgb8::from_oklch`]), except that grays convert
+/// it were linear light (Oklab gray is `L³`), which only `oklch()` in a
+/// kitty config keeps, for parity.
+pub(crate) fn oklch_to_rgb8(Oklch([lightness, chroma, hue]): Oklch) -> Rgb8 {
+	if chroma < ACHROMATIC {
+		return rgb_from_unit(oklch_to_srgb(lightness.clamp(0.0, 1.0), 0.0, 0.0));
+	}
+	rgb_from_unit(gamut_map(Oklch([
+		lightness.clamp(0.0, 1.0),
+		chroma.max(0.0),
+		hue.rem_euclid(360.0),
+	])))
+}
+
 /// An sRGB color in `0..=1` as bytes.
 fn rgb_from_unit(Srgb([r, g, b]): Srgb) -> Rgb8 {
 	Rgb8::new(byte_from_unit(r), byte_from_unit(g), byte_from_unit(b))
@@ -255,6 +270,9 @@ fn scaled_float(field: &str, divider: f64) -> Option<f64> {
 	}
 }
 
+/// Chroma below which an `OKLCH` color counts as achromatic.
+const ACHROMATIC: f64 = 0.00001;
+
 /// Convert an `OKLCH` color to sRGB, reducing the chroma until the result fits
 /// in the sRGB gamut (the CSS Color 4 gamut-mapping algorithm).
 fn gamut_map(Oklch([lightness, chroma, hue]): Oklch) -> Srgb {
@@ -262,8 +280,6 @@ fn gamut_map(Oklch([lightness, chroma, hue]): Oklch) -> Srgb {
 	const JND: f64 = 0.02;
 	/// Chroma precision of the search.
 	const CONVERGENCE: f64 = 0.0001;
-	/// Chroma below which a color counts as achromatic.
-	const ACHROMATIC: f64 = 0.00001;
 	if !lightness.is_finite() || !chroma.is_finite() || !hue.is_finite() || lightness <= 0.0 {
 		return Srgb([0.0; 3]);
 	}

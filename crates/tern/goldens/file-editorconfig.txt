@@ -1,0 +1,7 @@
+# .editorconfig asks for two-space indents: Tab inserts two spaces; the status shows Spaces: 2.
+ready
+file fixture editorconfig split
+file select 12 12
+key Tab
+type "x"
+shot file-editorconfig

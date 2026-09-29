@@ -1,0 +1,5 @@
+# A terminal and a code block side by side in the classic layout.
+layout classic
+ready
+file open sample.rs split
+shot file-layout-classic

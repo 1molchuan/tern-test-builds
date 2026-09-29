@@ -16,8 +16,13 @@ thiserror.workspace = true
 web-time.workspace = true
 wgpu.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2-quartz-core.workspace = true
+
+# Vulkan (Mesa's drivers, lavapipe without a GPU) with GL (EGL) as the
+# fallback; only Linux compiles them.
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { workspace = true, features = ["gles", "vulkan"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster.workspace = true

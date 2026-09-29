@@ -12,13 +12,13 @@
 
 use std::borrow::Cow;
 
-use super::{
-	Drag, EditCommand, EventKind, NodeInput, Preedit, Unit, dispatch::queue, spelling, textops,
-};
+use stencil_textbuf::segment;
+
+use super::{Drag, EditCommand, EventKind, NodeInput, Preedit, Unit, dispatch::queue, spelling};
 use crate::{Document, NodeId, Tag, paint, text::Paragraph};
 
 /// Caret width in CSS px.
-const CARET_WIDTH: f32 = 1.0;
+pub(super) const CARET_WIDTH: f32 = 1.0;
 /// Undo steps kept per field.
 const UNDO_LIMIT: usize = 100;
 
@@ -168,10 +168,7 @@ fn splice(
 	input.caret = from + text.len();
 	input.anchor = input.caret;
 	input.goal_x = None;
-	let typing = matches!(
-		group,
-		Group::Typing | Group::DeletingBackward | Group::DeletingForward
-	);
+	let typing = matches!(group, Group::Typing | Group::DeletingBackward | Group::DeletingForward);
 	spelling::edited(doc, node, from, to, text, typing);
 	touched(doc, node, true);
 	true
@@ -215,7 +212,7 @@ pub(super) fn compose(
 	if from != to {
 		splice(doc, node, from, to, "", Group::None);
 	}
-	let cursor = cursor.map(|(a, b)| (textops::floor_char(&text, a), textops::floor_char(&text, b)));
+	let cursor = cursor.map(|(a, b)| (segment::floor_char(&text, a), segment::floor_char(&text, b)));
 	doc.node_mut(node).input.preedit = Some(Preedit { text, cursor });
 	doc.mark_layout(node);
 	touched(doc, node, false);
@@ -303,7 +300,7 @@ fn line_at(para: &Paragraph, y: f32) -> usize {
 /// First value offset on line `line` of `para`.
 fn line_start(para: &Paragraph, value: &str, line: usize) -> usize {
 	let l = &para.lines[line];
-	textops::snap(value, para.hit(f32::NEG_INFINITY, l.y + l.height * 0.5).1)
+	segment::snap(value, para.hit(f32::NEG_INFINITY, l.y + l.height * 0.5).1)
 }
 
 /// `offset`, hit on line `line`, kept on that line: the end of a soft-wrapped
@@ -313,7 +310,7 @@ fn keep_on_line(para: &Paragraph, value: &str, line: usize, offset: usize) -> us
 	if line + 1 < para.lines.len() {
 		let next = line_start(para, value, line + 1);
 		if offset >= next && next > line_start(para, value, line) {
-			return textops::prev_grapheme(value, next);
+			return segment::prev_grapheme(value, next);
 		}
 	}
 	offset
@@ -322,7 +319,7 @@ fn keep_on_line(para: &Paragraph, value: &str, line: usize, offset: usize) -> us
 /// The value offset nearest paragraph x `x` on line `line` of `para`.
 fn hit_line(para: &Paragraph, value: &str, line: usize, x: f32) -> usize {
 	let l = &para.lines[line];
-	let offset = textops::snap(value, para.hit(x, l.y + l.height * 0.5).1);
+	let offset = segment::snap(value, para.hit(x, l.y + l.height * 0.5).1);
 	keep_on_line(para, value, line, offset)
 }
 
@@ -396,7 +393,7 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 	match command {
 		MoveLeft { extend } => {
 			let to = if extend || collapsed {
-				textops::prev_grapheme(value, caret)
+				segment::prev_grapheme(value, caret)
 			} else {
 				start
 			};
@@ -404,18 +401,18 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 		},
 		MoveRight { extend } => {
 			let to = if extend || collapsed {
-				textops::next_grapheme(value, caret)
+				segment::next_grapheme(value, caret)
 			} else {
 				end
 			};
 			move_to(doc, node, to, extend)
 		},
 		MoveWordLeft { extend } => {
-			let to = textops::word_left(value, if extend || collapsed { caret } else { start });
+			let to = segment::word_left(value, if extend || collapsed { caret } else { start });
 			move_to(doc, node, to, extend)
 		},
 		MoveWordRight { extend } => {
-			let to = textops::word_right(value, if extend || collapsed { caret } else { end });
+			let to = segment::word_right(value, if extend || collapsed { caret } else { end });
 			move_to(doc, node, to, extend)
 		},
 		MoveLineStart { extend } if textarea => {
@@ -447,26 +444,26 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 			move_to(doc, node, len, extend)
 		},
 		DeleteBackward => {
-			let from = textops::prev_grapheme(value, caret);
+			let from = segment::prev_grapheme(value, caret);
 			delete(doc, node, from, caret, Group::DeletingBackward)
 		},
 		DeleteForward => {
-			let to = textops::next_grapheme(value, caret);
+			let to = segment::next_grapheme(value, caret);
 			delete(doc, node, caret, to, Group::DeletingForward)
 		},
 		DeleteWordBackward => {
-			let from = textops::word_left(value, caret);
+			let from = segment::word_left(value, caret);
 			delete(doc, node, from, caret, Group::None)
 		},
 		DeleteWordForward => {
-			let to = textops::word_right(value, caret);
+			let to = segment::word_right(value, caret);
 			delete(doc, node, caret, to, Group::None)
 		},
 		DeleteToLineStart if textarea => {
 			// At a line start it joins the line to the previous one.
 			let (from, _) = visual_line(doc, node, caret);
 			let from = if from == caret {
-				textops::prev_grapheme(value, caret)
+				segment::prev_grapheme(value, caret)
 			} else {
 				from
 			};
@@ -524,7 +521,7 @@ pub(super) fn offset_at(doc: &Document, node: NodeId, pos: [f32; 2]) -> Option<u
 		[input.scroll_x, 0.0]
 	};
 	let (x, y) = (x - inline.origin[0] + scroll[0], y - inline.origin[1] + scroll[1]);
-	let offset = textops::snap(&input.value, para.hit(x, y).1);
+	let offset = segment::snap(&input.value, para.hit(x, y).1);
 	if textarea && !para.lines.is_empty() {
 		return Some(keep_on_line(para, &input.value, line_at(para, y), offset));
 	}
@@ -538,8 +535,8 @@ fn unit_at(doc: &Document, node: NodeId, unit: Unit, offset: usize) -> (usize, u
 	let value = doc.node(node).input.value.as_str();
 	match unit {
 		Unit::Char => (offset, offset),
-		Unit::Word => textops::word_at(value, offset),
-		Unit::Paragraph if is_textarea(doc, node) => textops::line_at(value, offset),
+		Unit::Word => segment::word_at(value, offset),
+		Unit::Paragraph if is_textarea(doc, node) => segment::line_at(value, offset),
 		Unit::Paragraph => (0, value.len()),
 	}
 }
@@ -761,5 +758,27 @@ impl Document {
 		spelling::replaced(self, node);
 		self.mark_layout(node);
 		self.input.reveal = true;
+	}
+
+	/// Selects the whole value of text field `node` (DOM `input.select()`).
+	pub fn select_input(&mut self, node: NodeId) {
+		select_all(self, node);
+	}
+
+	/// Selects chars `start..end` of text field `node`'s value, caret at `end`
+	/// (DOM `input.setSelectionRange(start, end)` in chars, not UTF-16
+	/// units): both clamp to the value's length and a `start` past `end`
+	/// collapses to `end`.
+	pub fn select_input_range(&mut self, node: NodeId, start: usize, end: usize) {
+		let value = &self.node(node).input.value;
+		let byte = |chars: usize| {
+			value
+				.char_indices()
+				.nth(chars)
+				.map_or(value.len(), |(i, _)| i)
+		};
+		let end = byte(end);
+		let start = byte(start).min(end);
+		select(self, node, end, start);
 	}
 }

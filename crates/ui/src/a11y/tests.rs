@@ -372,3 +372,21 @@ fn scroll_containers_scroll() {
 	assert_eq!(app.ui.node(scroller).scroll[1], 40.0, "a page, at least an item");
 	assert!(!act(&mut app, tall, Action::ScrollDown, None), "not a scroll container");
 }
+
+#[test]
+fn set_size_and_one_based_position_map_to_accesskit() {
+	let mut app = app();
+	let body = app.ui.body();
+	let tree_el = el(&mut app, body, Tag::Div, &[("role", "tree")]);
+	let attrs = [("role", "treeitem"), ("aria-setsize", "40"), ("aria-posinset", "1")];
+	let first = el(&mut app, tree_el, Tag::Div, &attrs);
+	app.ui.append_text(first, "a.rs");
+	let attrs = [("role", "treeitem"), ("aria-setsize", "0"), ("aria-posinset", "0")];
+	let invalid = el(&mut app, tree_el, Tag::Div, &attrs);
+	app.ui.append_text(invalid, "b.rs");
+	let update = tree(&mut app);
+	assert_eq!(node(&update, first).size_of_set(), Some(40));
+	assert_eq!(node(&update, first).position_in_set(), Some(0));
+	assert_eq!(node(&update, invalid).size_of_set(), None, "sets have a member");
+	assert_eq!(node(&update, invalid).position_in_set(), None, "positions start at 1");
+}

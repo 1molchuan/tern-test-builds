@@ -11,16 +11,62 @@ name = "tern"
 path = "src/main.rs"
 
 [dependencies]
+base64.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 stencil-color.workspace = true
+stencil-diff.workspace = true
+stencil-editor.workspace = true
+stencil-files.workspace = true
 stencil-icons.workspace = true
 stencil-kit.workspace = true
 stencil-platform.workspace = true
+stencil-surface.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
+stencil-textbuf.workspace = true
 stencil-ui.workspace = true
+stencil-vcs.workspace = true
 stencil-window.workspace = true
+web-time.workspace = true
+yaml-rust.workspace = true
+
+# Programs, sockets and the network: a browser tab has none of them (its
+# panes live in the daemon `tern web serve` fronts).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+getrandom.workspace = true
+jiff.workspace = true
+libc.workspace = true
+# The file hub: hot-exit journals (deflate) and content identity (FxHash).
+miniz_oxide.workspace = true
+quinn.workspace = true
+rustc-hash.workspace = true
+rustls.workspace = true
+sha1.workspace = true
+ssh-key.workspace = true
+tokio.workspace = true
+
+# The remote service's host key and access policy: it serves from a Unix
+# host; iOS and Windows are only clients.
+[target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
+rcgen.workspace = true
+toml.workspace = true
+
+# The session daemon's named pipe, its DACL and user checks on Windows.
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+# The web client: the daemon's WebSocket and the page's timers.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

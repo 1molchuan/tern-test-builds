@@ -51,28 +51,26 @@ use windows_sys::{
 				GetClientRect, GetCursorPos, GetMenu, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
 				GetWindowPlacement, HMENU, HTCAPTION, HTCLIENT, HWND_TOP, IDC_APPSTARTING, IDC_ARROW,
 				IDC_CROSS, IDC_HAND, IDC_HELP, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
-				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IDI_APPLICATION, IsWindowVisible,
-				IsZoomed,
-				KillTimer, LoadCursorW, LoadIconW, MB_ICONINFORMATION, MB_OK, MINMAXINFO, MSG,
-				MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-				SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SM_MENUDROPALIGNMENT,
-				SPI_GETCLIENTAREAANIMATION, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
-				SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-				SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetMenu, SetTimer,
-				SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow, SystemParametersInfoW,
-				TPM_LEFTALIGN, TPM_RIGHTALIGN, TPM_TOPALIGN, TranslateMessage, WA_INACTIVE,
-				WINDOWPLACEMENT, WM_ACTIVATE, WM_APP,
-				WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
-				WM_DISPLAYCHANGE, WM_DWMCOLORIZATIONCOLORCHANGED, WM_HOTKEY, WM_POWERBROADCAST,
-				WM_WTSSESSION_CHANGE,
-				WM_DPICHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP,
-				WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_GETOBJECT, WM_IME_COMPOSITION,
-				WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
-				WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-				WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCLBUTTONDOWN, WM_NULL,
-				WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP,
-				WM_POINTERUPDATE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS,
-				WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
+				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IDI_APPLICATION, IsChild,
+				IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, LoadIconW, MB_ICONINFORMATION,
+				MB_OK, MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW,
+				RegisterWindowMessageW, SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
+				SM_MENUDROPALIGNMENT, SPI_GETCLIENTAREAANIMATION, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+				SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+				SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetMenu,
+				SetTimer, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
+				SystemParametersInfoW, TPM_LEFTALIGN, TPM_RIGHTALIGN, TPM_TOPALIGN, TranslateMessage,
+				WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
+				WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+				WM_DWMCOLORIZATIONCOLORCHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND,
+				WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_GETOBJECT, WM_HOTKEY,
+				WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION,
+				WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+				WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
+				WM_NCLBUTTONDOWN, WM_NULL, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
+				WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_POWERBROADCAST, WM_RBUTTONDOWN,
+				WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR,
+				WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
 				WS_OVERLAPPEDWINDOW, WS_POPUP,
 			},
 		},
@@ -96,6 +94,7 @@ use super::{
 	system::{self, SystemState},
 	taskbar::Taskbar,
 	tray::TrayIcon,
+	webview::WebViews,
 };
 use crate::{
 	App, Cursor, DragData, DragOps, EditCommand, Event, FrameTime, Image, Menu, MouseButton, Point,
@@ -122,6 +121,8 @@ pub const WM_TOAST: u32 = WM_APP + 4;
 pub const WM_SECOND_INSTANCE: u32 = WM_APP + 5;
 /// Posted to show the share sheet and when a share ends ([`Sharing`]).
 pub const WM_SHARE: u32 = WM_APP + 6;
+/// Posted when web view stills were decoded ([`WebViews::snapshot`]).
+pub const WM_WEBVIEW: u32 = WM_APP + 7;
 /// Timer id of [`Host::request_frame_after`].
 const FRAME_TIMER: usize = 1;
 /// The window class.
@@ -279,6 +280,8 @@ pub struct Shared {
 	pub toasts:        Toasts,
 	/// The share sheet and the share in flight.
 	pub sharing:       Sharing,
+	/// The app's web views (`WebView2`).
+	pub webviews:      WebViews,
 }
 
 /// Sets up the process and window and runs the message loop; exits the
@@ -442,12 +445,19 @@ impl Shared {
 			system: SystemState::new(),
 			toasts: Toasts::new(),
 			sharing: Sharing::new(),
+			webviews: WebViews::new(),
 		}
 	}
 
 	/// The window handle.
 	pub const fn hwnd(&self) -> HWND {
 		self.hwnd.get()
+	}
+
+	/// Whether `other` is one of the window's child windows (a web view's).
+	fn owns(&self, other: HWND) -> bool {
+		// SAFETY: plain query; a null or stale handle answers false.
+		!other.is_null() && unsafe { IsChild(self.hwnd(), other) } != 0
 	}
 
 	/// The app's name (the window's initial title).
@@ -510,6 +520,7 @@ impl Shared {
 			WM_EXITMENULOOP => self.a11y.window_focus(self.has_focus()),
 			WM_GETOBJECT => return self.a11y.get_object(self.hwnd(), wparam, lparam),
 			WM_ACCESSIBILITY => self.accessibility(),
+			WM_WEBVIEW => self.webviews.deliver_stills(self),
 			WM_SETCURSOR if (lparam & 0xffff) as u32 == HTCLIENT => {
 				self.apply_cursor();
 				return Some(1);
@@ -574,7 +585,9 @@ impl Shared {
 			},
 			// Default processing sets the keyboard focus.
 			WM_ACTIVATE => {
-				self.sharing.activated(self.hwnd(), wparam & 0xffff != WA_INACTIVE as usize);
+				self
+					.sharing
+					.activated(self.hwnd(), wparam & 0xffff != WA_INACTIVE as usize);
 				return None;
 			},
 			WM_HOTKEY => self.hot_key(wparam),
@@ -596,9 +609,14 @@ impl Shared {
 				if self.caret.get().is_some() {
 					self.place_ime();
 				}
-				self.a11y.window_focus(true);
-				self.dispatch(Event::WindowFocus(true));
+				// Back from one of its web views: the window kept focus.
+				if !self.owns(wparam as HWND) {
+					self.a11y.window_focus(true);
+					self.dispatch(Event::WindowFocus(true));
+				}
 			},
+			// Focus moving into one of its web views stays in the window.
+			WM_KILLFOCUS if self.owns(wparam as HWND) => {},
 			WM_KILLFOCUS => {
 				self.a11y.window_focus(false);
 				self.dispatch(Event::WindowFocus(false));
@@ -712,6 +730,7 @@ impl Shared {
 		self.retired_bar.replace(None);
 		self.shortcuts.clear(self.hwnd());
 		self.taskbar.detach();
+		self.webviews.close_all();
 		system::detach(self.hwnd());
 		if let Some(pacer) = self.pacer.get() {
 			pacer.stop();
@@ -748,6 +767,7 @@ impl Shared {
 		}
 		let measured = self.measure();
 		self.a11y.rescale(self.scale.get());
+		self.webviews.rescale(self.scale.get());
 		if measured.0 <= 0 || measured.1 <= 0 || self.delivered.get() == Some(measured) {
 			return;
 		}
@@ -1028,7 +1048,7 @@ impl Shared {
 	/// is on, and F11 full screen.
 	/// Returns `true` when the key is used up (no `WM_CHAR`, no default
 	/// processing); keys the IME is processing are left alone.
-	fn key_down(&self, msg: &MSG) -> bool {
+	pub(super) fn key_down(&self, msg: &MSG) -> bool {
 		if msg.hwnd != self.hwnd()
 			|| !matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN)
 			|| !self.attached.get()

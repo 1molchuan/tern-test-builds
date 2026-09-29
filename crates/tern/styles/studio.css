@@ -1,0 +1,202 @@
+/* Studio (html.lay-studio, Layout::Studio).
+   The whole window is one tinted surface: #panel (with the theme's wash)
+   runs under a 38px titlebar holding the session button, the tabs as
+   pills (the active one softly filled, the rest plain text between
+   hairlines, shrinking evenly and scrolling past their minimum) and a
+   `+` at the far right. Every pane has a slim header, even alone: a
+   terminal glyph, its title (split tabs only: alone, the pill names it,
+   place.css), its place and split-right / split-down buttons.
+   Islands make each pane a rounded card on the tint; compact keeps them
+   flush with hairline dividers. Vertical tabs become a sidebar of
+   session groups under the traffic lights with a gear (Preferences) and
+   a filter at its foot. The pieces other layouts leave out of the pane
+   header and filter row are hidden here by default. The active pill is
+   tinted with the theme; overflowing tabs fade out at the strip's far
+   edge; the inbox bell stays out of the strip (alerts ride on the tabs,
+   the inbox opens from its shortcut or the palette). Motion (tabbar.rs,
+   stage.rs): the fill glides to a new tab as a .tb-pill, panes slide in
+   and give way. Overlays (the ⌘K palette and pickers, omp's picker
+   sheets, popovers and panels) speak the same language: glass carrying
+   the window's wash, the search a soft pill, the selection the active
+   tab's tinted pill (no edge bar), controls and tags as pills. The inbox,
+   peek, rename, kit menus and the hosts popover and dialog follow; the
+   theme picker (its live preview must read untinted) and the find bar
+   (quiet over terminal content) keep the plain look. */
+
+.tn-glyph,.tn-hb.tn-split,.tn-vt-gear{display:none}
+.tn-vt-q{flex:1;min-width:0;height:100%;display:flex;align-items:center;gap:8px}
+
+/* ---------- the window: one tinted surface under the titlebar */
+html.lay-studio #panel{top:0}
+html.lay-studio .tn-stage{top:38px}
+
+/* ---------- titlebar */
+html.lay-studio #tabbar{top:0;left:0;right:0;height:38px;padding:0 6px 0 max(78px,var(--tl-inset,0px))}
+html.lay-studio .tb-in{gap:0}
+html.lay-studio .tb-tabs{flex:1;align-self:stretch;gap:0;padding:0 6px;overflow-x:auto;scrollbar-width:none}
+html.lay-studio .tb-sp,html.lay-studio .tb-tools{display:none}
+html.lay-studio .tb-add{margin-left:4px}
+
+html.lay-studio .tn-session-tab{flex:none;width:28px;height:28px;margin-right:2px;padding:0;justify-content:center;border-radius:8px;color:var(--t3)}
+html.lay-studio .tn-session-tab .nm,html.lay-studio .tn-session-tab::after{display:none}
+html.lay-studio .tn-session-tab .ico{width:15px;height:15px;color:inherit}
+html.lay-studio .tn-session-tab:hover{color:var(--t1)}
+
+html.lay-studio .tt{flex:1 1 0;min-width:84px;max-width:400px;height:28px;padding:0 12px 0 8px;gap:9px;border-radius:999px;color:var(--t2)}
+html.lay-studio .tt>.dk{display:inline-block;--dk:18px}
+html.lay-studio .tt .tx{flex:0 1 auto}
+html.lay-studio .tt .nm{max-width:none}
+html.lay-studio .tt::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:1px;background:var(--l2);pointer-events:none}
+html.lay-studio .tt:first-child::before,html.lay-studio .tt.on::before,html.lay-studio .tt.post::before,
+html.lay-studio .tt:hover::before{display:none}
+html.lay-studio .tt:hover{color:var(--t1);background:var(--l1)}
+/* hover fades in fast and out faster */
+html.lay-studio .tt{transition:background-color .05s var(--ease),color .05s var(--ease)}
+html.lay-studio .tt:hover{transition-duration:.085s}
+html.lay-studio .tt.on,html.lay-studio .tb-pill{color:var(--t1);background:var(--l2);box-shadow:inset 0 0 0 1px var(--l1),inset 0 1px 0 var(--glass-hi)}
+html.lay-studio .tb-pill{border-radius:999px}
+html.lay-studio.tn-themed .tt.on,html.lay-studio.tn-themed .tb-pill{
+  background-image:linear-gradient(rgba(var(--tn-wash-a-rgb),.16),rgba(var(--tn-wash-a-rgb),.16))}
+html.lay-studio .tt:active{transform:scale(.98)}
+html.lay-studio .tt.leaving::before{display:none}
+html.lay-studio .tb-tabs.flying .tt.on{background:transparent;box-shadow:none}
+html.lay-studio .tb-tabs.over{mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
+html.lay-studio #tabbar .tn-ib-badge{display:none}
+
+/* ---------- pane header: glyph, title, the place (directory unless the
+   caption says it, git part: place.css), split buttons; on every pane */
+html.lay-studio .tn-head,html.lay-studio .tn-pane.multi .tn-head{display:flex;height:30px;gap:7px;padding:0 5px 0 10px;box-shadow:none;cursor:grab}
+html.lay-studio .tn-stage .tn-pane.multi.on .tn-head::before{display:none}
+html.lay-studio .tn-glyph{display:inline-flex;flex:none;color:var(--t3)}
+html.lay-studio .tn-glyph .ico{width:15px;height:15px}
+html.lay-studio .tn-title{font-weight:550;letter-spacing:-.006em}
+html.lay-studio .tn-size,html.lay-studio .tn-hb{display:none}
+html.lay-studio .tn-hb.tn-split{display:inline-flex;align-items:center;justify-content:center;opacity:1;color:var(--t3)}
+html.lay-studio .tn-hb.tn-split:hover{color:var(--t1);background:var(--l1)}
+html.lay-studio .tn-hb.tn-split .ico{width:14px;height:14px}
+html.lay-studio .tn-pane.multi .tn-grip{display:none}
+html.lay-studio .tn-prog,html.lay-studio .tn-pane.multi .tn-prog{top:30px}
+html.lay-studio .tn-find,html.lay-studio .tn-find.below-head{margin-top:30px}
+html.lay-studio.tn-themed .tn-head{transition:background-color .4s var(--ease),color .4s var(--ease)}
+
+/* ---------- file blocks: the location in the soft --l1 pill, the mode
+   control and chips as the active tab's tinted pills */
+html.lay-studio .tn-pane.file .tn-head .ed-bar{gap:6px}
+html.lay-studio .tn-pane.file .ed-loc{background:var(--l1);border-radius:999px;padding:0 10px}
+html.lay-studio .tn-pane.file .ed-loc-in{border-radius:999px}
+html.lay-studio .tn-pane.file .ed-modes .seg{border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
+html.lay-studio .tn-pane.file .ed-modes .seg .mthumb{border-radius:999px;background:rgba(var(--accent-rgb),.14);box-shadow:none}
+html.lay-studio.tn-themed .tn-pane.file .ed-modes .seg .mthumb{background:rgba(var(--tn-wash-a-rgb),.2)}
+html.lay-studio .tn-pane.file .ed-modes .seg button{border-radius:999px}
+html.lay-studio .tn-pane.file .ed-mode-t .icon-btn{border-radius:999px;box-shadow:inset 0 0 0 1px var(--l2)}
+/* no size facts in studio headers (terminals show no grid size either) */
+html.lay-studio .tn-pane.file .ed-facts{display:none}
+
+/* ---------- compact: flush panes, the header a hairline above the grid */
+html.lay-studio.dense-compact .tn-head{box-shadow:inset 0 -1px 0 var(--l1)}
+
+/* ---------- islands: every pane a rounded card on the tint, 8px apart;
+   the card is one shape behind the header and the grid (::before), so
+   they read as one surface with one hairline */
+html.lay-studio.dense-islands .tn-stage{top:34px;left:4px;right:calc(var(--tn-sheet) + 4px);bottom:4px}
+html.lay-studio.dense-islands.tn-status .tn-stage{bottom:30px}
+html.lay-studio.dense-islands .tn-pane{padding:4px}
+html.lay-studio.dense-islands .tn-pane::before{content:"";position:absolute;inset:4px;border-radius:12px;pointer-events:none;background:var(--panel);
+  box-shadow:0 0 0 1px var(--l1),0 16px 36px -24px rgba(0,0,0,.45)}
+html.lay-studio.dense-islands[data-theme=dark] .tn-pane::before{box-shadow:0 0 0 1px var(--l2)}
+html.lay-studio.dense-islands .tn-head,html.lay-studio.dense-islands .tn-pane.multi .tn-head{border-radius:12px 12px 0 0;background:none;box-shadow:none}
+html.lay-studio.dense-islands .tn-body,html.lay-studio.dense-islands .tn-pane.multi .tn-body{overflow:hidden;border-radius:0 0 12px 12px}
+html.lay-studio.dense-islands .tn-prog,html.lay-studio.dense-islands .tn-pane.multi .tn-prog{top:34px;left:4px}
+
+/* ---------- vertical: session groups down the left under the lights; the
+   titlebar shrinks to the sidebar's width (session button, `+`) */
+html.lay-studio.tabs-v #tabbar{right:auto;width:var(--vt-w);padding-right:10px}
+html.lay-studio.tabs-v .tb-add{margin-left:auto}
+html.lay-studio.tabs-v #panel{left:0}
+html.lay-studio.tabs-v #sidebar{padding:42px 6px 8px 10px}
+html.lay-studio.tabs-v .tn-stage{top:0;left:var(--vt-w)}
+html.lay-studio.tabs-v .tn-head,html.lay-studio.tabs-v .tn-pane.multi .tn-head{height:38px}
+html.lay-studio.tabs-v .tn-prog,html.lay-studio.tabs-v .tn-pane.multi .tn-prog{top:38px}
+html.lay-studio.tabs-v .tn-find,html.lay-studio.tabs-v .tn-find.below-head{margin-top:38px}
+html.lay-studio.tabs-v.dense-islands .tn-stage{top:4px;left:calc(var(--vt-w) - 4px)}
+html.lay-studio.tabs-v.dense-islands .tn-head,html.lay-studio.tabs-v.dense-islands .tn-pane.multi .tn-head{height:32px}
+html.lay-studio.tabs-v.dense-islands .tn-prog,html.lay-studio.tabs-v.dense-islands .tn-pane.multi .tn-prog{top:36px}
+html.lay-studio.tabs-v.dense-islands .tn-find,html.lay-studio.tabs-v.dense-islands .tn-find.below-head{margin-top:32px}
+html.bare.tabs-v.lay-studio.tn-status #statusline{left:var(--vt-w)}
+
+/* the foot: a gear for Preferences, then the filter as a soft pill */
+html.lay-studio .tn-vt-find{height:28px;margin:6px 0 0;padding:0;gap:6px;background:none}
+html.lay-studio .tn-vt-gear{display:inline-flex;flex:none;width:28px;height:28px;align-items:center;justify-content:center;border-radius:8px;color:var(--t3)}
+html.lay-studio .tn-vt-gear:hover{color:var(--t1);background:var(--l1)}
+html.lay-studio .tn-vt-find .tn-vt-gear .ico{width:15px;height:15px}
+html.lay-studio .tn-vt-q{padding:0 10px;border-radius:999px;background:var(--l1)}
+
+/* ---------- overlays: glass that carries the wash, pills, tinted selection */
+html.lay-studio .tn-cmdk,html.lay-studio .pk-sheet,html.lay-studio .sf-ov-card,
+html.lay-studio .tn-ib,html.lay-studio .tn-hp,html.lay-studio .tn-hd,html.lay-studio .pop{
+  background:radial-gradient(560px 360px at 0% 0%,rgba(var(--tn-wash-a-rgb),.1),rgba(var(--tn-wash-a-rgb),0) 70%),
+    radial-gradient(520px 360px at 100% 100%,rgba(var(--tn-wash-b-rgb),.06),rgba(var(--tn-wash-b-rgb),0) 70%),var(--pop-bg)}
+html.lay-studio .tn-cmdk,html.lay-studio .pk-sheet,html.lay-studio .tn-hd{border-radius:16px}
+html.lay-studio .pop{border-radius:14px}
+html.lay-studio .sf-ov-card,html.lay-studio .sf-overlay[data-role="omp.autocomplete"] .sf-ov-card{border-radius:14px}
+
+/* the selection: the active tab's pill, tinted with the theme */
+html.lay-studio .pk-selbar,
+html.lay-studio .tn-cmdk .ck-item[aria-selected=true],
+html.lay-studio .sf-ov-card .sf-item.sel,html.lay-studio .sf-ov-card .sf-list .sf-item.sel:hover,
+html.lay-studio .pk-scope.nav-row.on,html.lay-studio .pk-tabs .pk-tab.on,html.lay-studio .pk-tabs.seg .pk-tab.on,
+html.lay-studio .tn-pl-scope[aria-selected=true],html.lay-studio .pk-btn.primary,html.lay-studio .pk-btn.primary:hover,
+html.lay-studio .sf-row[data-role="omp.btn"][data-tone=accent],
+html.lay-studio .sf-list[data-role="omp.plan.options"] .sf-item:first-child,
+html.lay-studio .tn-ib-row[aria-selected=true],html.lay-studio .pop .mi.sel,
+html.lay-studio .tn-hd-foot .btn:not(.quiet),html.lay-studio .tn-hd-foot .btn:not(.quiet):hover,
+html.lay-studio .tp-card.sel .tp-label{
+  color:var(--t1);background-color:var(--l2);
+  background-image:linear-gradient(rgba(var(--tn-wash-a-rgb),.16),rgba(var(--tn-wash-a-rgb),.16));
+  box-shadow:inset 0 0 0 1px var(--l1),inset 0 1px 0 var(--glass-hi)}
+html.lay-studio .pk-selbar::before,html.lay-studio .tn-cmdk .ck-item[aria-selected=true]::before,
+html.lay-studio .sf-ov-card .sf-list .sf-item.sel::after,html.lay-studio .tn-ib-row[aria-selected=true]::before{display:none}
+html.lay-studio .pk-selbar,html.lay-studio .pk-row:not(.grp),html.lay-studio .pk-confirm,html.lay-studio .tn-cmdk .ck-item,
+html.lay-studio .sf-ov-card .sf-list .sf-item,html.lay-studio .pk-scope.nav-row,
+html.lay-studio .tn-ib-row,html.lay-studio .pop .mi,html.lay-studio .tn-hp-act,html.lay-studio .tn-hd-peer{border-radius:10px}
+/* peek: the selected tab's label is the pill, its thumbnail ringed quietly */
+html.lay-studio .tp-label{padding:0 8px;border-radius:999px}
+html.lay-studio .tp-card.sel .tp-thumb,html.lay-studio .tp-card.sel:hover .tp-thumb{
+  box-shadow:0 0 0 1px var(--l3),0 0 0 4px rgba(var(--tn-wash-a-rgb),.18),0 10px 26px -14px rgba(0,0,0,.4)}
+/* inputs: soft pills */
+html.lay-studio .tn-rename-in,html.lay-studio .tn-hd-in{height:32px;padding:0 14px;border-radius:999px;background:var(--l1);box-shadow:none}
+html.lay-studio .tn-rename-in:focus,html.lay-studio .tn-hd-in:focus{box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgba(var(--accent-rgb),.16)}
+/* hover fades in fast and out faster, as on the tabs */
+html.lay-studio .pk-row,html.lay-studio .sf-ov-card .sf-list .sf-item,html.lay-studio .tn-cmdk .ck-item{transition:background-color .05s var(--ease)}
+html.lay-studio .pk-row:not(.grp):hover,html.lay-studio .sf-ov-card .sf-list .sf-item:hover,
+html.lay-studio .tn-cmdk .ck-item:not([aria-selected=true]):hover{background-color:var(--l1);transition-duration:.085s}
+html.lay-studio .pk-row.sel:not(.grp):hover{background-color:transparent}
+/* keyboard focus in another part of a sheet keeps its ring over the pill */
+html.lay-studio .pk-sheet.f-tabs .pk-tab.on,html.lay-studio .pk-sheet.f-scopes .pk-scope.nav-row.on{
+  box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgba(var(--accent-rgb),.16)}
+
+/* heads: the pane header's glyph and title, then the search as a soft pill */
+html.lay-studio .pk-head{height:52px;gap:9px;padding:0 12px 0 16px}
+html.lay-studio .pk-title .t{font-size:13.5px;letter-spacing:-.006em}
+html.lay-studio .pk-search{height:32px;margin-left:4px;padding:0 14px;border-radius:999px;background:var(--l1);box-shadow:none;font-size:14px}
+html.lay-studio .pk-count{margin-left:4px}
+html.lay-studio .tn-cmdk .ck-top{height:52px;padding:0 10px}
+html.lay-studio .tn-cmdk .ck-top>.ico{display:none}
+html.lay-studio .tn-cmdk .ck-top input{height:32px;padding:0 14px;border-radius:999px;background:var(--l1);font-size:14px}
+html.lay-studio .tn-cmdk .ck-ic{width:20px;background:none;box-shadow:none;color:var(--t3)}
+html.lay-studio .tn-pl-item[aria-selected=true] .ck-ic{box-shadow:none;color:var(--t1)}
+html.lay-studio .tn-cmdk .ck-item[aria-selected=true] .ck-sub{color:var(--t3)}
+
+/* controls and tags: pills */
+html.lay-studio .pk-tab,html.lay-studio .pk-btn,html.lay-studio .pk-schip,html.lay-studio .pk-scopebtn,
+html.lay-studio .pk-badge,html.lay-studio .pk-chip,html.lay-studio .pk-pv-slot .sf-badge,
+html.lay-studio .tn-hd-foot .btn,html.lay-studio .tn-ib-clear,
+html.lay-studio .sf-row[data-role="omp.btn"]{border-radius:999px}
+html.lay-studio .pk-tabs.seg .pk-tabs-in{padding:0;background:none}
+html.lay-studio .pk-tab{height:28px;padding:0 12px}
+html.lay-studio .pk-btn{height:28px;padding:0 10px}
+html.lay-studio .pk-btn.primary{height:30px;padding:0 6px 0 14px}
+html.lay-studio .pk-badge,html.lay-studio .pk-chip{padding:0 7px}
+/* the hero action is the same tinted pill as every primary here, not the brand gradient */
+html.lay-studio .sf-row[data-role="omp.btn"][data-tone=accent]:hover{filter:none;background-color:var(--l3)}
+html.lay-studio .sf-row[data-role="omp.btn"][data-tone=accent] .sf-kbd .kbd{color:var(--t2);background:var(--l1)}

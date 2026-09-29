@@ -29,8 +29,16 @@ impl Handler for Screen {
 		self.dcs_dispatch(data);
 	}
 
+	/// TSP messages (`tsp;`) go to the surfaces, prompt bars (`npp;`) to the
+	/// prompt's rows, the rest to the graphics protocol.
 	fn apc(&mut self, data: &[u8]) {
-		self.apc_dispatch(data);
+		if let Some(inner) = data.strip_prefix(crate::surface::wire::PREFIX) {
+			self.surface_apc(inner);
+		} else if let Some(inner) = data.strip_prefix(crate::prompt_bar::PREFIX) {
+			self.prompt_bar_apc(inner);
+		} else {
+			self.apc_dispatch(data);
+		}
 	}
 
 	/// kitty ignores privacy messages.

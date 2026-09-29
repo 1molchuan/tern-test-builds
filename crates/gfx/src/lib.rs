@@ -12,6 +12,8 @@ mod atlas;
 mod damage;
 mod gpu_types;
 mod image;
+pub mod melt;
+mod options;
 mod plan;
 mod raster;
 mod renderer;
@@ -21,17 +23,19 @@ mod timing;
 
 pub use atlas::AtlasGeometry;
 pub use image::{Image, ImageData, ImageFormat};
+pub use options::RenderOptions;
 pub use raster::{axis_aligned, raster_scale, transform_scale};
 pub use renderer::Renderer;
 pub use scene::{
 	BlendMode, Dash, Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, ImageId, Layer,
-	LinearGradient, Mask, Paint, RadialGradient, Radii, Rect, Scene, Shadow, Stop, Tile,
+	LineStyle, LinearGradient, Mask, Paint, RadialGradient, Radii, Rect, Sampling, Scene, Shadow,
+	Stop, Tile,
 };
 pub use surface::Surface;
 pub use timing::FrameTimings;
 
 /// The only wgpu backend compiled for the target.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const BACKENDS: wgpu::Backends = wgpu::Backends::METAL;
 /// The only wgpu backend compiled for the target.
 #[cfg(windows)]
@@ -39,6 +43,9 @@ const BACKENDS: wgpu::Backends = wgpu::Backends::DX12;
 /// The only wgpu backend compiled for the target.
 #[cfg(target_arch = "wasm32")]
 const BACKENDS: wgpu::Backends = wgpu::Backends::BROWSER_WEBGPU;
+/// Vulkan, with GL (EGL) where no Vulkan driver is installed.
+#[cfg(target_os = "linux")]
+const BACKENDS: wgpu::Backends = wgpu::Backends::VULKAN.union(wgpu::Backends::GL);
 
 /// Errors from device, surface and frame setup.
 #[derive(Debug, thiserror::Error)]
@@ -46,8 +53,8 @@ pub enum Error {
 	/// `STENCIL_GPU` names no known adapter preference.
 	#[error("STENCIL_GPU={0:?}: expected `high-performance` or `low-power`")]
 	Preference(String),
-	/// No GPU adapter (Metal on macOS, DX12 on Windows, WebGPU in the
-	/// browser) was found.
+	/// No GPU adapter (Metal on macOS, DX12 on Windows, Vulkan or GL on
+	/// Linux, WebGPU in the browser) was found.
 	#[error("no GPU adapter: {0}")]
 	Adapter(#[from] wgpu::RequestAdapterError),
 	/// The adapter refused the device request.
@@ -67,8 +74,8 @@ pub enum Error {
 /// The wgpu instance, adapter, device and queue shared by every renderer.
 #[derive(Debug)]
 pub struct Gpu {
-	/// wgpu instance (Metal on macOS, DX12 on Windows, the browser's WebGPU
-	/// on wasm32).
+	/// wgpu instance (Metal on macOS, DX12 on Windows, Vulkan or GL on
+	/// Linux, the browser's WebGPU on wasm32).
 	pub instance: wgpu::Instance,
 	/// The GPU adapter.
 	pub adapter:  wgpu::Adapter,
@@ -95,23 +102,55 @@ impl Gpu {
 		)
 	)]
 	pub async fn open() -> Result<Self, Error> {
+		Self::open_with(wgpu::InstanceDescriptor::new_without_display_handle()).await
+	}
+
+	/// [`Self::new`] on the Wayland connection `display` (a `wl_display`),
+	/// which windows' surfaces ([`Surface::from_wayland`]) then present to.
+	/// Vulkan needs no display up front, but GL does: EGL binds its display
+	/// to the connection when the instance is created. Offscreen rendering
+	/// works either way.
+	///
+	/// # Safety
+	///
+	/// `display` must be a live `wl_display` that outlives the device.
+	#[cfg(target_os = "linux")]
+	pub unsafe fn new_on_wayland(
+		display: std::ptr::NonNull<std::ffi::c_void>,
+	) -> Result<Self, Error> {
+		let display = Box::new(surface::WaylandDisplay(display));
+		pollster::block_on(Self::open_with(wgpu::InstanceDescriptor::new_with_display_handle(
+			display,
+		)))
+	}
+
+	/// [`Self::open`] with `descriptor`'s display handle.
+	#[cfg_attr(
+		target_arch = "wasm32",
+		expect(
+			clippy::future_not_send,
+			reason = "WebGPU handles are JS objects of the page's thread"
+		)
+	)]
+	async fn open_with(descriptor: wgpu::InstanceDescriptor) -> Result<Self, Error> {
 		let power_preference = match std::env::var("STENCIL_GPU").as_deref() {
 			Err(_) | Ok("high-performance") => wgpu::PowerPreference::HighPerformance,
 			Ok("low-power") => wgpu::PowerPreference::LowPower,
 			Ok(other) => return Err(Error::Preference(other.to_owned())),
 		};
-		let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-			backends: BACKENDS,
-			..wgpu::InstanceDescriptor::new_without_display_handle()
-		});
+		let instance =
+			wgpu::Instance::new(wgpu::InstanceDescriptor { backends: BACKENDS, ..descriptor });
 		let adapter = instance
 			.request_adapter(&wgpu::RequestAdapterOptions { power_preference, ..Default::default() })
 			.await?;
 		let (device, queue) = adapter
 			.request_device(&wgpu::DeviceDescriptor {
 				label: Some("stencil-gfx"),
-				// Timestamp queries back the opt-in GPU frame timer.
-				required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+				// Timestamp queries back the opt-in GPU frame timer; the
+				// adapter's own format features allow MSAA counts beyond 4.
+				required_features: adapter.features()
+					& (wgpu::Features::TIMESTAMP_QUERY
+						| wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES),
 				required_limits: adapter.limits(),
 				..Default::default()
 			})

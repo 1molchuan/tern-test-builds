@@ -1,0 +1,5 @@
+# omp git in a narrow pane (60 columns): the changes sheet stacks under the diff, the toolbar drops its whitespace/wrap toggles.
+size 700 820
+ready
+surface-play "goldens/fixtures/omp-app-git-narrow.jsonl" until s:2#2
+shot omp-app-git-narrow

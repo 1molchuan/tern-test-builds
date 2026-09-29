@@ -1,0 +1,23 @@
+# Predictive echo on a slow link (mosh-style): typing at a remote shell prompt draws the
+# guessed characters at once, underlined while the round trip is long, before the host's echo
+# arrives; once it does, the program's own characters replace the guesses. The host is an
+# in-process daemon (see remote-hosts): `remote rtt` gives its link a 400 ms round trip and
+# `remote hold` stalls it, so the echo of what is typed next is still on its way at the shot.
+ready
+remote loopback can@devbox
+# A plain shell there, zoomed to fill the tab, so the shot does not depend on this machine's
+# shell setup (history suggestions, highlighting, prompt); remote-echo-zsh shows the account's
+# own zsh.
+agent-command "env -i HOME=$HOME TERM=$TERM PS1='devbox$ ' /bin/sh -i"
+block agent
+zoom
+ready
+remote rtt devbox 400
+# The first keystroke shows only once its echo confirms guessing works here (a password
+# prompt's never would); hold lets that echo land before stalling the link.
+type "e"
+remote hold devbox
+type "cho hello"
+shot remote-echo
+remote release devbox
+shot remote-echo-landed

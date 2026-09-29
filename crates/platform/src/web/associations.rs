@@ -84,7 +84,11 @@ pub fn deliver_launch_url(shared: &Shared) {
 	};
 	params.delete(PARAMETER);
 	if let Ok(history) = shared.window.history() {
-		let _ = history.replace_state_with_url(&history.state().unwrap_or(JsValue::NULL), "", Some(&url.href()));
+		let _ = history.replace_state_with_url(
+			&history.state().unwrap_or(JsValue::NULL),
+			"",
+			Some(&url.href()),
+		);
 	}
 	shared.dispatch(Event::OpenUrl(opened));
 }

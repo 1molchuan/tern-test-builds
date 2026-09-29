@@ -1,0 +1,331 @@
+//! The daemon's local transport (see the [module docs](super)): a Unix
+//! domain socket on Unix, a named pipe on Windows. Everything above it —
+//! the daemon's accept thread, windows, scripts, `tern whoami`, the
+//! `ssh-agent` client — speaks through [`Stream`], which has `UnixStream`'s
+//! calls on both (`connect`, `try_clone`, `set_read_timeout`,
+//! `set_write_timeout`, `shutdown`, `Read`, `Write`), and the daemon
+//! listens through [`bind`].
+//!
+//! Only the daemon's own user reaches it. On Unix the socket is `0600` in a
+//! directory created `0700` (or a root-owned sticky one like `/tmp`), each
+//! connection's peer uid is checked as it is accepted (root passes: the
+//! network service's proxy), and a lock file beside the socket makes one
+//! daemon per socket. On Windows the pipe (`\\.\pipe\tern-<user>`) has a
+//! protected DACL granting the user's SID alone and refuses remote
+//! clients; its first instance is the lock (another daemon's makes
+//! creating one fail), and a client checks that the pipe's server runs as
+//! its own user before it says anything, since anyone could have created
+//! the name first.
+
+use std::{io, path::Path};
+
+#[cfg(unix)]
+use std::{
+	fs::File,
+	os::{
+		fd::AsRawFd,
+		unix::{
+			fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _},
+			net::UnixListener,
+		},
+	},
+	path::PathBuf,
+};
+
+#[cfg(windows)]
+mod pipe;
+#[cfg(windows)]
+pub(in crate::daemon) mod sid;
+
+/// A connection to the daemon (or to another local service, like
+/// `ssh-agent`).
+#[cfg(unix)]
+pub(in crate::daemon) use std::os::unix::net::UnixStream as Stream;
+/// A connection to the daemon (or to another local service, like
+/// `ssh-agent`).
+#[cfg(windows)]
+pub(in crate::daemon) use pipe::Pipe as Stream;
+
+/// Connects to the daemon on `socket`.
+///
+/// # Errors
+/// When nothing listens there (`NotFound` or `ConnectionRefused`), or, on
+/// Windows, when the pipe's server is another user's process.
+pub(in crate::daemon) fn connect(socket: &Path) -> io::Result<Stream> {
+	#[cfg(unix)]
+	{
+		Stream::connect(socket)
+	}
+	#[cfg(windows)]
+	{
+		pipe::Pipe::connect_own(socket)
+	}
+}
+
+/// The daemon's hold on its socket: dropping it gives the socket up (on
+/// Unix the socket file goes, then the lock; on Windows the listener stops
+/// and closes its waiting instance).
+pub(in crate::daemon) struct Claim {
+	/// The socket file.
+	#[cfg(unix)]
+	socket: PathBuf,
+	/// The lock file, locked.
+	#[cfg(unix)]
+	_lock:  File,
+	/// Stops the listener.
+	#[cfg(windows)]
+	_stop:  pipe::Stop,
+}
+
+#[cfg(unix)]
+impl Drop for Claim {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_file(&self.socket);
+	}
+}
+
+/// The connections the daemon's user makes, as they arrive (others are
+/// closed unheard); an item is an error when accepting one failed, and the
+/// iteration ends once the [`Claim`] is dropped (Windows).
+pub(in crate::daemon) struct Listener {
+	/// The socket.
+	#[cfg(unix)]
+	socket: UnixListener,
+	/// The daemon's user.
+	#[cfg(unix)]
+	me:     libc::uid_t,
+	/// The pipe's server side.
+	#[cfg(windows)]
+	pipe:   pipe::Server,
+}
+
+impl Iterator for Listener {
+	type Item = io::Result<Stream>;
+
+	fn next(&mut self) -> Option<io::Result<Stream>> {
+		#[cfg(unix)]
+		{
+			loop {
+				let stream = match self.socket.accept() {
+					Ok((stream, _)) => stream,
+					Err(error) => return Some(Err(error)),
+				};
+				// Another user's connection is closed unheard.
+				if peer_uid(&stream).is_ok_and(|peer| admits(peer, self.me)) {
+					return Some(Ok(stream));
+				}
+			}
+		}
+		#[cfg(windows)]
+		{
+			self.pipe.accept()
+		}
+	}
+}
+
+/// Claims `socket` and listens on it; `None` when another daemon holds it.
+///
+/// # Errors
+/// When its directory is not private ([`prepare_dir`]), or the lock or the
+/// socket cannot be set up.
+#[cfg(unix)]
+pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listener)>> {
+	if let Some(dir) = socket.parent().filter(|d| !d.as_os_str().is_empty()) {
+		prepare_dir(dir)?;
+	}
+	let lock = File::create(lock_path(socket))?;
+	match lock.try_lock() {
+		Ok(()) => {},
+		Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+		Err(std::fs::TryLockError::Error(error)) => return Err(error),
+	}
+	// Holding the lock, any socket file left is a dead daemon's.
+	let _ = std::fs::remove_file(socket);
+	let claim = Claim { socket: socket.to_path_buf(), _lock: lock };
+	let listener = UnixListener::bind(socket)?;
+	std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
+	// SAFETY: geteuid has no preconditions.
+	let me = unsafe { libc::geteuid() };
+	Ok(Some((claim, Listener { socket: listener, me })))
+}
+
+/// Claims the pipe `socket` names and listens on it; `None` when another
+/// daemon serves it.
+///
+/// # Errors
+/// When the user's SID, the pipe's DACL or its first instance cannot be
+/// made.
+#[cfg(windows)]
+pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listener)>> {
+	Ok(pipe::Server::bind(socket)?.map(|(stop, pipe)| (Claim { _stop: stop }, Listener { pipe })))
+}
+
+/// The lock file guarding `socket`.
+#[cfg(unix)]
+fn lock_path(socket: &Path) -> PathBuf {
+	let mut name = socket.as_os_str().to_owned();
+	name.push(".lock");
+	PathBuf::from(name)
+}
+
+/// Makes `dir` ready for the socket: created `0700` when missing; when it
+/// exists, this user's and writable by nobody else, or a root-owned sticky
+/// directory like `/tmp` (where nobody can replace another's socket).
+///
+/// # Errors
+/// When it cannot be created or is not safe.
+#[cfg(unix)]
+fn prepare_dir(dir: &Path) -> io::Result<()> {
+	std::fs::DirBuilder::new()
+		.recursive(true)
+		.mode(0o700)
+		.create(dir)?;
+	let meta = std::fs::metadata(dir)?;
+	// SAFETY: geteuid has no preconditions.
+	let me = unsafe { libc::geteuid() };
+	let sticky = meta.mode() & u32::from(libc::S_ISVTX) != 0;
+	if (meta.uid() == me && meta.mode() & 0o022 == 0) || (meta.uid() == 0 && sticky) {
+		return Ok(());
+	}
+	Err(io::Error::new(
+		io::ErrorKind::PermissionDenied,
+		format!(
+			"{}: owned by uid {} with mode {:o}; the socket needs a private directory",
+			dir.display(),
+			meta.uid(),
+			meta.mode() & 0o7777
+		),
+	))
+}
+
+/// Whether a connection from `peer` may talk to a daemon run by `me`: the
+/// same user, or root (the network service's proxy).
+#[cfg(unix)]
+const fn admits(peer: libc::uid_t, me: libc::uid_t) -> bool {
+	peer == me || peer == 0
+}
+
+/// The user id of the process at the other end of `stream`.
+///
+/// # Errors
+/// When the system call fails.
+#[cfg(unix)]
+pub(in crate::daemon) fn peer_uid(stream: &impl AsRawFd) -> io::Result<libc::uid_t> {
+	#[cfg(target_os = "linux")]
+	{
+		Ok(peer_cred(stream)?.uid)
+	}
+	#[cfg(not(target_os = "linux"))]
+	{
+		let (mut uid, mut gid) = (0, 0);
+		// SAFETY: a valid socket and two out-parameters.
+		if unsafe { libc::getpeereid(stream.as_raw_fd(), &raw mut uid, &raw mut gid) } != 0 {
+			return Err(io::Error::last_os_error());
+		}
+		Ok(uid)
+	}
+}
+
+/// The process at the other end of `stream`: on the client side, the
+/// daemon (to stop it when it is another build's, [`super::client::Client::replace`]).
+///
+/// # Errors
+/// When the system call fails, or the platform does not say.
+#[cfg(unix)]
+pub(in crate::daemon) fn peer_pid(stream: &impl AsRawFd) -> io::Result<u32> {
+	#[cfg(target_os = "linux")]
+	{
+		u32::try_from(peer_cred(stream)?.pid).map_err(io::Error::other)
+	}
+	#[cfg(target_vendor = "apple")]
+	{
+		let mut pid: libc::pid_t = 0;
+		let mut len =
+			libc::socklen_t::try_from(std::mem::size_of::<libc::pid_t>()).map_err(io::Error::other)?;
+		// SAFETY: a valid socket and out-buffer of `len` bytes.
+		let rc = unsafe {
+			libc::getsockopt(
+				stream.as_raw_fd(),
+				libc::SOL_LOCAL,
+				libc::LOCAL_PEERPID,
+				(&raw mut pid).cast(),
+				&raw mut len,
+			)
+		};
+		if rc != 0 {
+			return Err(io::Error::last_os_error());
+		}
+		u32::try_from(pid).map_err(io::Error::other)
+	}
+	#[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+	{
+		let _ = stream;
+		Err(io::Error::from(io::ErrorKind::Unsupported))
+	}
+}
+
+/// The credentials of the process at the other end of `stream`.
+///
+/// # Errors
+/// When the system call fails.
+#[cfg(target_os = "linux")]
+fn peer_cred(stream: &impl AsRawFd) -> io::Result<libc::ucred> {
+	// SAFETY: ucred is plain data; getsockopt fills at most `len` bytes.
+	let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+	let mut len =
+		libc::socklen_t::try_from(std::mem::size_of::<libc::ucred>()).map_err(io::Error::other)?;
+	// SAFETY: a valid socket and out-buffer of `len` bytes.
+	let rc = unsafe {
+		libc::getsockopt(
+			stream.as_raw_fd(),
+			libc::SOL_SOCKET,
+			libc::SO_PEERCRED,
+			(&raw mut cred).cast(),
+			&raw mut len,
+		)
+	};
+	if rc != 0 {
+		return Err(io::Error::last_os_error());
+	}
+	Ok(cred)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+	use std::os::unix::net::UnixStream;
+
+	use super::*;
+
+	#[test]
+	fn only_the_daemons_user_and_root_are_admitted() {
+		assert!(admits(501, 501));
+		assert!(admits(0, 501), "the network service's proxy");
+		assert!(!admits(502, 501));
+		// Our own connection passes the real check.
+		let (a, _b) = UnixStream::pair().expect("pair");
+		// SAFETY: geteuid has no preconditions.
+		let me = unsafe { libc::geteuid() };
+		assert_eq!(peer_uid(&a).expect("peer"), me);
+	}
+
+	#[test]
+	fn a_socket_directory_others_can_write_is_refused() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let open = tmp.path().join("open");
+		std::fs::create_dir(&open).expect("mkdir");
+		std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).expect("chmod");
+		assert_eq!(prepare_dir(&open).expect_err("unsafe").kind(), io::ErrorKind::PermissionDenied);
+		assert!(bind(&open.join("daemon.sock")).is_err());
+	}
+
+	#[test]
+	fn a_second_claim_on_a_held_socket_yields_to_the_first() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let socket = tmp.path().join("d/daemon.sock");
+		let (claim, _listener) = bind(&socket).expect("binds").expect("free");
+		assert!(bind(&socket).expect("no error").is_none(), "another daemon holds it");
+		drop(claim);
+		assert!(!socket.exists(), "the socket goes with the claim");
+		assert!(bind(&socket).expect("binds again").is_some());
+	}
+}

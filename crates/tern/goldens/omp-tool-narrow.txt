@@ -1,0 +1,5 @@
+# Narrow pane (700px): inline read, edit card with long path truncating, auto diff stays unified, bash head wraps/ellipsizes command.
+size 700 820
+ready
+surface-play "goldens/fixtures/omp-tool-narrow.jsonl" until 6
+shot omp-tool-narrow

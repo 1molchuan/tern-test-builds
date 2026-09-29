@@ -69,6 +69,9 @@ fn ink(bx: &MathBox) -> (f32, f32, f32, f32) {
 			Item::Rule { rect, .. } | Item::Background { rect, .. } | Item::Frame { rect, .. } => {
 				(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height)
 			},
+			Item::Line { from, to, .. } => {
+				(from.0.min(to.0), from.1.min(to.1), from.0.max(to.0), from.1.max(to.1))
+			},
 		};
 		out = (out.0.min(x0), out.1.min(y0), out.2.max(x1), out.3.max(y1));
 	}
@@ -337,6 +340,7 @@ fn boxes_cover_their_ink() {
 		r"\left[\sum_{i=1}^{n} i\right]^2 + \int_0^1 x\,dx",
 		r"\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix} \overbrace{a+b}^{n} \underline{c}",
 		r"\boxed{x} \colorbox{red}{y} \xrightarrow[n]{f}",
+		r"\cancel{x} + \xcancel{\frac{a}{b}}",
 	] {
 		let bx = hlist(tex, DISPLAY);
 		let (x0, y0, x1, y1) = ink(&bx);
@@ -375,6 +379,54 @@ fn shapes_merge_per_color_with_backgrounds_first_and_frames_last() {
 		.map(|(color, _)| *color)
 		.collect();
 	assert_eq!(fills, [None, Some(blue)], "one merged path per color");
+}
+
+#[test]
+fn cancel_strokes_span_the_padded_box_corner_to_corner() {
+	let bx = hlist(r"\xcancel{x}", TEXT);
+	let lines: Vec<_> = bx
+		.items
+		.iter()
+		.filter_map(|item| match *item {
+			Item::Line { from, to, .. } => Some((from, to)),
+			_ => None,
+		})
+		.collect();
+	let (w, top, bottom) = (bx.width, -bx.height, bx.depth);
+	assert_eq!(lines, [((0.0, bottom), (w, top)), ((0.0, top), (w, bottom))]);
+	let letter = hlist("x", TEXT);
+	assert!(bx.width > letter.width && bx.height > letter.height, "padded around the letter");
+}
+
+#[test]
+#[expect(clippy::literal_string_with_formatting_args, reason = "TeX groups, not format arguments")]
+fn laps_take_no_width_and_overhang_their_side() {
+	let x = hlist("x", TEXT).width;
+	for (tex, left) in [(r"\mathllap{x}", -x), (r"\mathrlap{x}", 0.0), (r"\mathclap{x}", -x / 2.0)] {
+		let bx = hlist(tex, TEXT);
+		assert!(bx.width.abs() < 1e-6, "{tex}: zero width");
+		let [(glyph_x, _)] = glyphs_of(&bx, '𝑥')[..] else {
+			panic!("{tex}: one x")
+		};
+		assert!((glyph_x - left).abs() < 1e-4, "{tex}: x at {glyph_x}, want {left}");
+	}
+	// A whole formula keeps an overhang at its start in view.
+	let math = render(r"\mathllap{x}", Style::Inline).unwrap();
+	assert!(math.width > x * 0.8, "widened to the ink: {}", math.width);
+}
+
+#[test]
+fn letters_the_font_lacks_are_rebuilt_not_dropped() {
+	// No lowercase script and no precomposed ǎ in Latin Modern Math: the
+	// plain letter, and the letter under a caron accent.
+	for tex in [r"\mathcal{x}", r"\mathscr{e}", r"\text{ǎ}", r"\text{\v{a}}"] {
+		let bx = hlist(tex, TEXT);
+		assert!(!bx.items.is_empty(), "{tex}: drawn");
+	}
+	let accented = hlist(r"\text{ǎ}", TEXT);
+	let plain = hlist(r"\text{a}", TEXT);
+	assert!((accented.width - plain.width).abs() < 1e-4, "the accent takes no width");
+	assert!(accented.height > plain.height, "the accent sits above the letter");
 }
 
 #[test]

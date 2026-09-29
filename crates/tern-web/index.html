@@ -1,0 +1,43 @@
+<!doctype html>
+<!-- Tern's web client, as `tern web serve` serves it from target/tern-web
+     (`just tern-web`): the terminal filling the page, attached to the daemon
+     over /wire with the token the page's own address carries (?token=…). -->
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Tern</title>
+	<style>
+		html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1f; }
+		canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+		#status { position: fixed; inset: 0; display: grid; place-items: center; font: 14px system-ui; color: #9a9aa2; white-space: pre-line; text-align: center; }
+		#status.error { color: #e5484d; }
+	</style>
+</head>
+<body>
+	<canvas id="tern" tabindex="0"></canvas>
+	<div id="status">Connecting…</div>
+	<script type="module">
+		import init, { mount } from "./pkg/stencil_tern_web.js";
+
+		const status = document.getElementById("status");
+		const token = new URLSearchParams(location.search).get("token");
+		const scheme = location.protocol === "https:" ? "wss" : "ws";
+		const wire = new URL(`${scheme}://${location.host}/wire`);
+		if (token) wire.searchParams.set("token", token);
+
+		try {
+			await init();
+			const canvas = document.getElementById("tern");
+			window.tern = await mount(canvas, wire.href);
+			status.remove();
+			canvas.focus();
+		} catch (err) {
+			status.textContent = `Tern could not start: ${err.message ?? err}` +
+				(token ? "" : "\nOpen the address `tern web serve` printed (it carries ?token=…).");
+			status.className = "error";
+			throw err;
+		}
+	</script>
+</body>
+</html>

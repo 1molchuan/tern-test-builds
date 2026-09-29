@@ -1,0 +1,543 @@
+//! Tern Surface Protocol (TSP) surfaces: program-owned documents shown in a
+//! pane (`crates/tern/SURFACE_PROTOCOL.md`).
+//!
+//! A program describes its UI as a tree of semantic components over in-band
+//! APC (`ESC _ tsp;… ESC \`); the screen parses the messages
+//! ([`wire`]), keeps one [`Document`] per [`Surface`] and applies frames op by
+//! op ([`doc`]). An inline surface is anchored in the grid by one row
+//! carrying its [`SurfaceId`] and scrolls into history with it; everything in
+//! it stays editable by id wherever it sits. Renderers read the documents
+//! through [`crate::Screen::surfaces`] and diff by the nodes' stamps.
+//!
+//! The screen side (dispatch, anchoring, crash-close, snapshots) lives in
+//! `screen/surface.rs`; this module holds the model.
+
+pub(crate) mod doc;
+#[cfg(test)]
+mod tests;
+pub(crate) mod wire;
+
+use std::{
+	collections::{BTreeMap, HashMap},
+	num::NonZeroU32,
+	sync::Arc,
+};
+
+pub use self::doc::{Document, Kind, Node, Reveal, RevealAt};
+
+/// A screen-local handle of a surface: what an anchor row carries. Not the
+/// program's wire id, which several closed surfaces in one scrollback may
+/// share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SurfaceId(NonZeroU32);
+
+impl SurfaceId {
+	/// The handle numbered `n` (0 has none).
+	pub(crate) fn new(n: u32) -> Option<Self> {
+		NonZeroU32::new(n).map(Self)
+	}
+
+	/// The handle's number (packed lines and snapshots store it).
+	pub(crate) const fn get(self) -> u32 {
+		self.0.get()
+	}
+}
+
+/// How a surface sits in its pane.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SurfaceMode {
+	/// Anchored at a grid row of the main screen, flowing with scrollback.
+	#[default]
+	Inline,
+	/// Filling the pane like the alternate screen; discarded on close.
+	Screen,
+}
+
+/// A surface's lifecycle state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SurfaceState {
+	/// Receiving frames; `dock` and `layer` are shown.
+	#[default]
+	Live,
+	/// Live, but the pane is handed back to the grid (`suspend` op): keeps
+	/// its place, takes no pointer focus.
+	Suspended,
+	/// Closed with `keep`: `main` stays in scrollback, not editable until
+	/// adopted.
+	Closed,
+}
+
+/// Which screen buffer a surface belongs to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum Buffer {
+	/// The main screen.
+	#[default]
+	Main,
+	/// The alternate screen.
+	Alt,
+}
+
+/// One program-owned document in a pane.
+#[derive(Clone, Debug)]
+pub struct Surface {
+	/// The screen-local handle.
+	pub(crate) key:     SurfaceId,
+	/// The program's id.
+	pub(crate) id:      String,
+	/// Inline or full-screen.
+	pub(crate) mode:    SurfaceMode,
+	/// Live, suspended or closed.
+	pub(crate) closed:  bool,
+	/// The buffer it belongs to.
+	pub(crate) buffer:  Buffer,
+	/// `o`'s `title`.
+	pub(crate) title:   Option<String>,
+	/// `o`'s `role`.
+	pub(crate) role:    Option<String>,
+	/// The document.
+	pub(crate) doc:     Document,
+	/// The last applied frame's `s`.
+	pub(crate) seq:     u64,
+	/// The highest `s` acknowledged to the program.
+	pub(crate) acked:   u64,
+	/// The program palette its `t` messages sent.
+	pub(crate) palette: Option<ProgramPalette>,
+}
+
+impl Surface {
+	/// A fresh live surface.
+	pub(crate) fn new(key: SurfaceId, id: &str, mode: SurfaceMode, buffer: Buffer) -> Self {
+		Self {
+			key,
+			id: id.to_owned(),
+			mode,
+			closed: false,
+			buffer,
+			title: None,
+			role: None,
+			doc: Document::new(id),
+			seq: 0,
+			acked: 0,
+			palette: None,
+		}
+	}
+
+	/// The program palette (`t`) that colours this surface, if one arrived.
+	/// It stays with the surface after close, so its scrollback keeps its
+	/// colours.
+	#[must_use]
+	pub const fn palette(&self) -> Option<&ProgramPalette> {
+		self.palette.as_ref()
+	}
+
+	/// The screen-local handle anchor rows carry.
+	#[must_use]
+	pub const fn key(&self) -> SurfaceId {
+		self.key
+	}
+
+	/// The program's id (`sf` of its frames).
+	#[must_use]
+	pub fn id(&self) -> &str {
+		&self.id
+	}
+
+	/// Inline or full-screen.
+	#[must_use]
+	pub const fn mode(&self) -> SurfaceMode {
+		self.mode
+	}
+
+	/// Live, suspended or closed.
+	#[must_use]
+	pub const fn state(&self) -> SurfaceState {
+		if self.closed {
+			SurfaceState::Closed
+		} else if self.doc.suspended() {
+			SurfaceState::Suspended
+		} else {
+			SurfaceState::Live
+		}
+	}
+
+	/// Whether frames reach it (live or suspended).
+	#[must_use]
+	pub const fn is_open(&self) -> bool {
+		!self.closed
+	}
+
+	/// The title `o` gave.
+	#[must_use]
+	pub fn title(&self) -> Option<&str> {
+		self.title.as_deref()
+	}
+
+	/// The role `o` gave.
+	#[must_use]
+	pub fn role(&self) -> Option<&str> {
+		self.role.as_deref()
+	}
+
+	/// The document.
+	#[must_use]
+	pub const fn doc(&self) -> &Document {
+		&self.doc
+	}
+
+	/// The last applied frame's sequence number.
+	#[must_use]
+	pub const fn seq(&self) -> u64 {
+		self.seq
+	}
+
+	/// The latest `reveal` request (compare its `serial`).
+	#[must_use]
+	pub const fn reveal(&self) -> Option<&Reveal> {
+		self.doc.reveal()
+	}
+}
+
+/// A content-addressed binary blob (`b` verb) for `image` nodes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Blob {
+	/// The MIME type the program gave (`mime=`), possibly empty.
+	mime:  String,
+	/// The bytes.
+	bytes: Arc<[u8]>,
+	/// Use stamp for least-recently-used eviction.
+	used:  u64,
+}
+
+impl Blob {
+	/// The MIME type the program gave, possibly empty.
+	#[must_use]
+	pub fn mime(&self) -> &str {
+		&self.mime
+	}
+
+	/// The bytes.
+	#[must_use]
+	pub fn bytes(&self) -> &[u8] {
+		&self.bytes
+	}
+
+	/// The bytes, shared.
+	#[must_use]
+	pub fn shared(&self) -> Arc<[u8]> {
+		Arc::clone(&self.bytes)
+	}
+}
+
+/// The lowercase hex sha256 of `bytes`: a blob's id.
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+	use std::fmt::Write as _;
+
+	use sha2::Digest as _;
+	sha2::Sha256::digest(bytes)
+		.iter()
+		.fold(String::with_capacity(64), |mut out, b| {
+			let _ = write!(out, "{b:02x}");
+			out
+		})
+}
+
+/// Largest blob (spec §16).
+pub(crate) const MAX_BLOB: usize = 16 << 20;
+/// Most blob bytes a screen keeps; unreferenced ones are evicted oldest
+/// first beyond it (spec §16).
+pub(crate) const MAX_BLOBS: usize = 256 << 20;
+
+/// A surface's program palette (`t` verb, spec §10).
+///
+/// The program's whole resolved theme as colour strings (`#rrggbb`) keyed by
+/// its token names, one map per appearance. Each `t` replaces it wholesale.
+/// The renderer decides what to honour and how (tints, contrast correction).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProgramPalette {
+	/// Colours for dark appearances.
+	pub dark:       BTreeMap<String, String>,
+	/// Colours for light appearances.
+	pub light:      BTreeMap<String, String>,
+	/// The program's name for its dark theme (`name.dark`).
+	pub dark_name:  Option<String>,
+	/// The program's name for its light theme (`name.light`).
+	pub light_name: Option<String>,
+	/// Increases with every `t` message on the screen, whichever surface it
+	/// colours, so a renderer compares it instead of the maps.
+	pub version:    u64,
+}
+
+/// What the host tells programs in the `hello` reply, settable at runtime.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SurfaceEnv {
+	/// Model surfaces and answer `hello`; when false every TSP message is
+	/// ignored.
+	pub enabled:       bool,
+	/// The appearance is dark.
+	pub dark:          bool,
+	/// Reduce Motion is on.
+	pub reduce_motion: bool,
+}
+
+/// The program name and version a host announces to its children
+/// (`TERM_PROGRAM`, `TERM_PROGRAM_VERSION`) and in the `hello` reply.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TermProgram {
+	/// `TERM_PROGRAM` (`tern`).
+	pub name:    String,
+	/// `TERM_PROGRAM_VERSION`.
+	pub version: String,
+}
+
+/// Every surface of a screen, plus the state their messages share (blobs,
+/// chunk reassembly, the host clock).
+#[derive(Clone, Debug, Default)]
+pub struct Surfaces {
+	/// Surfaces in open order, which is handle order (handles are
+	/// allocated increasing and snapshots keep them).
+	pub(crate) list:      Vec<Surface>,
+	/// The next handle number.
+	pub(crate) next:      u32,
+	/// Whether the alternate buffer is active.
+	pub(crate) alt:       bool,
+	/// Blobs by sha256 hex.
+	pub(crate) blobs:     HashMap<String, Blob>,
+	/// Bytes of blobs kept.
+	pub(crate) blob_len:  usize,
+	/// Blob use counter.
+	pub(crate) blob_use:  u64,
+	/// Palette messages received (the next [`ProgramPalette::version`]).
+	pub(crate) palettes:  u64,
+	/// Chunk reassembly.
+	pub(crate) chunks:    wire::Reassembler,
+	/// Host clock (ms).
+	pub(crate) clock:     u64,
+	/// Whether the host set the clock yet.
+	pub(crate) clock_set: bool,
+	/// The host's hello inputs.
+	pub(crate) env:       SurfaceEnv,
+	/// Retention budget in bytes.
+	pub(crate) budget:    usize,
+	/// Surfaces restored from a snapshot whose anchor is expected in
+	/// scrollback that hasn't arrived yet.
+	pub(crate) awaiting:  Vec<SurfaceId>,
+	/// The program is known to be gone (a shell prompt, the pane's process
+	/// exiting, RIS) and nothing has asked (`q`) or opened (`o`) since: an
+	/// answer would reach the shell as typed text, so none is sent.
+	pub(crate) gone:      bool,
+}
+
+impl Surfaces {
+	/// An empty store.
+	pub(crate) fn new(enabled: bool, budget: usize) -> Self {
+		Self {
+			next: 1,
+			env: SurfaceEnv { enabled, ..SurfaceEnv::default() },
+			budget,
+			..Self::default()
+		}
+	}
+
+	/// A surface by handle.
+	#[must_use]
+	pub fn get(&self, key: SurfaceId) -> Option<&Surface> {
+		self
+			.list
+			.binary_search_by_key(&key, Surface::key)
+			.ok()
+			.map(|at| &self.list[at])
+	}
+
+	/// A surface by handle, for view-side changes.
+	pub fn get_mut(&mut self, key: SurfaceId) -> Option<&mut Surface> {
+		self
+			.list
+			.binary_search_by_key(&key, Surface::key)
+			.ok()
+			.map(|at| &mut self.list[at])
+	}
+
+	/// Adds a surface in handle order.
+	pub(crate) fn insert(&mut self, surface: Surface) {
+		let at = self.list.partition_point(|s| s.key < surface.key);
+		self.list.insert(at, surface);
+	}
+
+	/// Every surface, in open order.
+	pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Surface> + ExactSizeIterator {
+		self.list.iter()
+	}
+
+	/// Surfaces kept.
+	#[must_use]
+	pub const fn len(&self) -> usize {
+		self.list.len()
+	}
+
+	/// Whether there are none.
+	#[must_use]
+	pub const fn is_empty(&self) -> bool {
+		self.list.is_empty()
+	}
+
+	/// The live (or suspended) surface on top of the active buffer: its
+	/// screen-mode surface while one covers the pane (the inline surface
+	/// stays live beneath it), else its inline one.
+	#[must_use]
+	pub fn live(&self) -> Option<&Surface> {
+		let buffer = self.active();
+		self
+			.list
+			.iter()
+			.filter(|s| s.is_open() && s.buffer == buffer)
+			.max_by_key(|s| s.mode == SurfaceMode::Screen)
+	}
+
+	/// The handle of [`Surfaces::live`].
+	#[must_use]
+	pub fn live_id(&self) -> Option<SurfaceId> {
+		self.live().map(Surface::key)
+	}
+
+	/// Whether a program reads the events the host originates (acks, view
+	/// and pointer events): some surface is open, in either buffer. Once
+	/// every one is closed, by the program or by the crash rules, the pty's
+	/// reader may be a shell that would take events as typed text.
+	#[must_use]
+	pub fn listening(&self) -> bool {
+		self.list.iter().any(Surface::is_open)
+	}
+
+	/// A blob by its sha256 hex id.
+	#[must_use]
+	pub fn blob(&self, id: &str) -> Option<&Blob> {
+		self.blobs.get(id)
+	}
+
+	/// The host clock (ms) as last set.
+	#[must_use]
+	pub const fn clock(&self) -> u64 {
+		self.clock
+	}
+
+	/// The host's hello inputs.
+	#[must_use]
+	pub const fn env(&self) -> SurfaceEnv {
+		self.env
+	}
+
+	/// The active buffer.
+	pub(crate) const fn active(&self) -> Buffer {
+		if self.alt { Buffer::Alt } else { Buffer::Main }
+	}
+
+	/// The open surface of `buffer` in `mode` (a buffer holds at most one
+	/// of each).
+	pub(crate) fn open_in(&self, buffer: Buffer, mode: SurfaceMode) -> Option<SurfaceId> {
+		self
+			.list
+			.iter()
+			.find(|s| s.is_open() && s.buffer == buffer && s.mode == mode)
+			.map(Surface::key)
+	}
+
+	/// The open surface frames with `sf` address: the active buffer's
+	/// first.
+	pub(crate) fn open_by_id(&self, sf: &str) -> Option<SurfaceId> {
+		let active = self.active();
+		self
+			.list
+			.iter()
+			.filter(|s| s.is_open() && s.id == sf)
+			.min_by_key(|s| s.buffer != active)
+			.map(Surface::key)
+	}
+
+	/// A fresh handle.
+	pub(crate) fn allocate(&mut self) -> SurfaceId {
+		loop {
+			let n = self.next.max(1);
+			self.next = n.wrapping_add(1);
+			if let Some(key) = SurfaceId::new(n)
+				&& self.get(key).is_none()
+			{
+				return key;
+			}
+		}
+	}
+
+	/// Removes a surface, returning it.
+	pub(crate) fn remove(&mut self, key: SurfaceId) -> Option<Surface> {
+		let at = self.list.binary_search_by_key(&key, Surface::key).ok()?;
+		self.awaiting.retain(|k| *k != key);
+		Some(self.list.remove(at))
+	}
+
+	/// Total retention weight of every document.
+	pub(crate) fn weight(&self) -> usize {
+		self.list.iter().map(|s| s.doc.weight()).sum()
+	}
+
+	/// Stores a blob, evicting unreferenced ones beyond [`MAX_BLOBS`].
+	pub(crate) fn store_blob(&mut self, id: String, mime: String, bytes: Vec<u8>) {
+		self.blob_use += 1;
+		let used = self.blob_use;
+		if let Some(blob) = self.blobs.get_mut(&id) {
+			blob.used = used;
+			return;
+		}
+		self.blob_len += bytes.len();
+		self
+			.blobs
+			.insert(id, Blob { mime, bytes: Arc::from(bytes), used });
+		if self.blob_len <= MAX_BLOBS {
+			return;
+		}
+		let mut referenced = std::collections::HashSet::new();
+		for surface in &self.list {
+			for node in surface.doc.nodes() {
+				if let Some(blob) = node.prop("blob").and_then(serde_json::Value::as_str) {
+					referenced.insert(blob.to_owned());
+				}
+			}
+		}
+		let mut victims: Vec<(u64, String)> = self
+			.blobs
+			.iter()
+			.filter(|(id, blob)| !referenced.contains(*id) && blob.used != used)
+			.map(|(id, blob)| (blob.used, id.clone()))
+			.collect();
+		victims.sort_unstable();
+		for (_, id) in victims {
+			if self.blob_len <= MAX_BLOBS {
+				break;
+			}
+			if let Some(blob) = self.blobs.remove(&id) {
+				self.blob_len -= blob.bytes.len();
+			}
+		}
+	}
+
+	/// Marks a blob used (a `q blobs` hit).
+	pub(crate) fn touch_blob(&mut self, id: &str) -> bool {
+		self.blob_use += 1;
+		let used = self.blob_use;
+		self
+			.blobs
+			.get_mut(id)
+			.map(|blob| blob.used = used)
+			.is_some()
+	}
+
+	/// Forgets everything (RIS).
+	pub(crate) fn reset(&mut self) -> Vec<SurfaceId> {
+		let keys = self.list.iter().map(Surface::key).collect();
+		self.list.clear();
+		self.blobs.clear();
+		self.blob_len = 0;
+		self.chunks.reset();
+		self.awaiting.clear();
+		self.gone = true;
+		keys
+	}
+}

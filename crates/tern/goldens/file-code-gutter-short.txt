@@ -1,0 +1,4 @@
+# A short file keeps the minimum three-digit column (no shift at line 10).
+ready
+file open crlf.txt split 3
+shot file-code-gutter-short

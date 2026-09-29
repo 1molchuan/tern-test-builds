@@ -16,7 +16,9 @@
 //! ```
 //! use stencil_platform::{Action, Menu, Role, Submenu};
 //! let bar = Menu::new()
-//! 	.item(Submenu::app_menu(Menu::new().item(Action::new("prefs", "Settings…").keys("CmdOrCtrl+,"))))
+//! 	.item(Submenu::app_menu(
+//! 		Menu::new().item(Action::new("prefs", "Settings…").keys("CmdOrCtrl+,")),
+//! 	))
 //! 	.submenu("&File", Menu::new().item(Action::new("open", "&Open…").keys("CmdOrCtrl+O")))
 //! 	.item(Submenu::edit_menu())
 //! 	.submenu(
@@ -36,7 +38,6 @@
 use std::sync::Arc;
 
 use stencil_color::Rgba8;
-
 
 use crate::{Accelerator, Key, Modifiers, ShareMenu, conventions::Keymap};
 
@@ -482,6 +483,8 @@ pub enum Target {
 	Mac,
 	/// Win32.
 	Windows,
+	/// Wayland: no menu bar is shown; accelerators apply.
+	Linux,
 	/// A browser, with the page's keyboard convention.
 	Web(Keymap),
 }
@@ -491,7 +494,7 @@ impl Target {
 	pub const fn keymap(self) -> Keymap {
 		match self {
 			Self::Mac => Keymap::Apple,
-			Self::Windows => Keymap::Pc,
+			Self::Windows | Self::Linux => Keymap::Pc,
 			Self::Web(keymap) => keymap,
 		}
 	}
@@ -600,7 +603,11 @@ pub fn resolve(menu: &Menu, target: Target, app: &str) -> Vec<Entry> {
 				if entries.is_empty() && !keep_empty {
 					continue;
 				}
-				let title = if kind == BranchKind::App { app } else { &sub.label };
+				let title = if kind == BranchKind::App {
+					app
+				} else {
+					&sub.label
+				};
 				Entry::Branch(Branch {
 					label: label(title, target),
 					enabled: sub.enabled,
@@ -613,7 +620,9 @@ pub fn resolve(menu: &Menu, target: Target, app: &str) -> Vec<Entry> {
 					continue;
 				}
 				Entry::Branch(Branch {
-					label:   custom.as_deref().map_or_else(|| "Services".to_owned(), |l| label(l, target)),
+					label:   custom
+						.as_deref()
+						.map_or_else(|| "Services".to_owned(), |l| label(l, target)),
 					enabled: true,
 					kind:    BranchKind::Services,
 					entries: Vec::new(),
@@ -648,7 +657,10 @@ pub fn resolve(menu: &Menu, target: Target, app: &str) -> Vec<Entry> {
 				if share.data.is_empty() {
 					continue;
 				}
-				Entry::Share(ShareMenu { label: label(&share.label, target), data: share.data.clone() })
+				Entry::Share(ShareMenu {
+					label: label(&share.label, target),
+					data:  share.data.clone(),
+				})
 			},
 		};
 		entries.push(entry);
@@ -712,6 +724,7 @@ fn role_default(role: Role, target: Target, app: &str) -> Option<(String, Option
 	let keys = |s: &str| s.parse::<Accelerator>().ok();
 	let mac = target == Target::Mac;
 	let windows = target == Target::Windows;
+	let linux = target == Target::Linux;
 	let (label, accel): (String, Option<Accelerator>) = match role {
 		About if mac => (format!("About {app}"), None),
 		About if windows => (format!("&About {app}"), None),
@@ -720,6 +733,7 @@ fn role_default(role: Role, target: Target, app: &str) -> Option<(String, Option
 		ShowAll if mac => ("Show All".into(), None),
 		Quit if mac => (format!("Quit {app}"), keys("Cmd+Q")),
 		Quit if windows => ("E&xit".into(), None),
+		Quit if linux => ("Quit".into(), keys("CmdOrCtrl+Q")),
 		Undo => (label("&Undo", target), keys("CmdOrCtrl+Z")),
 		Redo => {
 			let accel = match target.keymap() {
@@ -732,13 +746,15 @@ fn role_default(role: Role, target: Target, app: &str) -> Option<(String, Option
 		Copy => (label("&Copy", target), keys("CmdOrCtrl+C")),
 		Paste if !matches!(target, Target::Web(_)) => (label("&Paste", target), keys("CmdOrCtrl+V")),
 		SelectAll => (label("Select &All", target), keys("CmdOrCtrl+A")),
-		Minimize if mac || windows => (label("Mi&nimize", target), keys("CmdOrCtrl+M")),
+		Minimize if mac || windows || linux => (label("Mi&nimize", target), keys("CmdOrCtrl+M")),
 		Zoom if mac => ("Zoom".into(), None),
 		Close if mac => ("Close Window".into(), keys("Cmd+W")),
 		Close if windows => ("&Close".into(), keys("CmdOrCtrl+W")),
+		Close if linux => ("Close".into(), keys("CmdOrCtrl+W")),
 		BringAllToFront if mac => ("Bring All to Front".into(), None),
 		ToggleFullScreen if mac => ("Enter Full Screen".into(), keys("Cmd+Ctrl+F")),
 		ToggleFullScreen if windows => ("Toggle &Full Screen".into(), keys("F11")),
+		ToggleFullScreen if linux => ("Toggle Full Screen".into(), keys("F11")),
 		ToggleFullScreen => ("Toggle Full Screen".into(), None),
 		_ => return None,
 	};
@@ -755,7 +771,9 @@ mod tests {
 			.iter()
 			.map(|entry| match entry {
 				Entry::Item(item) => item.label.clone(),
-				Entry::Branch(branch) => format!("{}[{}]", branch.label, outline(&branch.entries).join(",")),
+				Entry::Branch(branch) => {
+					format!("{}[{}]", branch.label, outline(&branch.entries).join(","))
+				},
 				Entry::Separator => "-".into(),
 				Entry::Header(text) => format!("#{text}"),
 				Entry::Share(share) => format!("share:{}", share.label),
@@ -814,7 +832,9 @@ mod tests {
 			.item(RoleItem::new(Role::Quit).label("Leave").keys("Cmd+Shift+Q"))
 			.role(Role::Redo);
 		let entries = resolve(&menu, Target::Mac, "App");
-		let Entry::Item(quit) = &entries[0] else { panic!("{entries:?}") };
+		let Entry::Item(quit) = &entries[0] else {
+			panic!("{entries:?}")
+		};
 		assert_eq!(quit.label, "Leave");
 		assert_eq!(quit.accelerator, "Cmd+Shift+Q".parse().ok());
 		let redo = |target| match &resolve(&menu, target, "App")[..] {
@@ -829,7 +849,13 @@ mod tests {
 	fn accelerators_skip_disabled_items_and_submenus() {
 		let menu = Menu::new()
 			.item(Action::new("off", "Off").keys("CmdOrCtrl+D").enabled(false))
-			.item(Submenu::new("Closed", Menu::new().item(Action::new("hidden", "H").keys("CmdOrCtrl+H"))).enabled(false))
+			.item(
+				Submenu::new(
+					"Closed",
+					Menu::new().item(Action::new("hidden", "H").keys("CmdOrCtrl+H")),
+				)
+				.enabled(false),
+			)
 			.submenu("Open", Menu::new().item(Action::new("on", "On").keys("CmdOrCtrl+Shift+D")))
 			.role(Role::SelectAll);
 		let entries = resolve(&menu, Target::Windows, "App");
@@ -837,7 +863,10 @@ mod tests {
 		let find = |key, mods| find_accelerator(&entries, key, mods, Keymap::Pc).cloned();
 		assert_eq!(find(Key::Char('d'), cmd), None);
 		assert_eq!(find(Key::Char('h'), cmd), None);
-		assert_eq!(find(Key::Char('D'), Modifiers { shift: true, ..cmd }), Some(Command::Id("on".into())));
+		assert_eq!(
+			find(Key::Char('D'), Modifiers { shift: true, ..cmd }),
+			Some(Command::Id("on".into()))
+		);
 		assert_eq!(find(Key::Char('a'), cmd), Some(Command::Role(Role::SelectAll)));
 	}
 

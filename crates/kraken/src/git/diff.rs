@@ -12,7 +12,8 @@ use std::{borrow::Cow, fs, process::Command};
 use crate::git::{
 	Encoding, GitError, Repo, asset, formatting,
 	model::{
-		DiffDoc, DiffRequest, DiffRow, FileDoc, Hunk, Line, Rev, RowKind, Scope, Whitespace, short,
+		DiffDoc, DiffRequest, DiffRow, FileBases, FileDoc, Hunk, Line, Rev, RowKind, Scope, Whitespace,
+		short,
 	},
 };
 
@@ -655,9 +656,10 @@ pub fn diff(repo: &Repo, req: &DiffRequest) -> Result<DiffDoc, GitError> {
 	Ok(doc)
 }
 
-/// The whole of `path` at `rev`: lines decoded with `repo.config.encoding`
-/// and tab-expanded, or `binary` (a NUL in the first 8000 bytes) with no
-/// lines. A worktree symlink reads as its target, like git stores it.
+/// The whole of `path` at `rev`, decoded with `repo.config.encoding`
+/// ([`decode`]), or `binary` (a NUL in the first 8000 bytes) with no text;
+/// no bases ([`whole`] adds them). A worktree symlink reads as its target,
+/// like git stores it.
 pub fn file(repo: &Repo, path: &str, rev: &Rev) -> Result<FileDoc, GitError> {
 	let bytes = match rev {
 		Rev::Worktree => worktree_bytes(repo, path)?,
@@ -665,16 +667,85 @@ pub fn file(repo: &Repo, path: &str, rev: &Rev) -> Result<FileDoc, GitError> {
 		Rev::Commit(id) => repo.git_bytes(&["cat-file", "blob", &format!("{id}:{path}")], None)?,
 	};
 	let binary = is_binary(&bytes);
-	let lines = if binary {
-		Vec::new()
+	let size = bytes.len() as u64;
+	let (text, stored, lossy) = if binary {
+		(stencil_textbuf::Rope::new(), stencil_textbuf::encoding::Meta::default(), false)
 	} else {
-		text_lines(&bytes, repo.config.encoding)
+		decode(&bytes, repo.config.encoding)
 	};
-	Ok(FileDoc { path: path.to_owned(), rev: rev.clone(), lines, binary })
+	Ok(FileDoc {
+		path: path.to_owned(),
+		rev: rev.clone(),
+		text,
+		stored,
+		lossy,
+		size,
+		binary,
+		bases: FileBases::default(),
+	})
+}
+
+/// The whole file `req` names at its scope's new side ([`file`]) with the
+/// versions its changes show against ([`bases`]).
+pub fn whole(repo: &Repo, req: &DiffRequest) -> Result<FileDoc, GitError> {
+	let rev = match &req.scope {
+		Scope::Unstaged => Rev::Worktree,
+		Scope::Staged => Rev::Index,
+		Scope::Commit(id) => Rev::Commit(id.clone()),
+		Scope::Range { newest, .. } => Rev::Commit(newest.clone()),
+	};
+	let mut doc = file(repo, &req.path, &rev)?;
+	if !doc.binary {
+		doc.bases = bases(repo, req)?;
+	}
+	Ok(doc)
+}
+
+/// The versions the whole file of `req` shows its changes against (see
+/// [`FileBases`]): the index and `HEAD` for the worktree, else the old
+/// side of the scope's diff (`HEAD`, or the first parent of the commit or
+/// the range's oldest commit) at the old path of a rename.
+pub fn bases(repo: &Repo, req: &DiffRequest) -> Result<FileBases, GitError> {
+	let old = req.old_path.as_deref().unwrap_or(&req.path);
+	let blob = |spec: String| -> Option<stencil_textbuf::Rope> {
+		let bytes = repo.git_bytes(&["cat-file", "blob", &spec], None).ok()?;
+		Some(decode(&bytes, repo.config.encoding).0)
+	};
+	// A side the path is missing from shows every line as added.
+	let old_side = |tree: Option<String>| {
+		let text = tree.and_then(|tree| blob(format!("{tree}:{old}"))).unwrap_or_default();
+		FileBases { index: Some(text.snapshot()), head: Some(text) }
+	};
+	Ok(match &req.scope {
+		Scope::Unstaged => FileBases {
+			// Untracked: every line is an unstaged addition.
+			index: Some(blob(format!(":0:{}", req.path)).unwrap_or_default()),
+			head:  blob(format!("HEAD:{}", req.path)),
+		},
+		Scope::Staged => old_side(Some(String::from("HEAD"))),
+		Scope::Commit(id) => old_side(first_parent(repo, id)?),
+		Scope::Range { oldest, .. } => old_side(first_parent(repo, oldest)?),
+	})
+}
+
+/// Decodes a file's `bytes` for the code view: UTF-8 (a byte order mark
+/// names UTF-16; invalid UTF-8 falls back to Windows-1252), or Latin-1 as
+/// Windows-1252 when that is the repository's encoding. Returns the text,
+/// how it is stored and whether bytes were replaced.
+pub fn decode(
+	bytes: &[u8],
+	encoding: Encoding,
+) -> (stencil_textbuf::Rope, stencil_textbuf::encoding::Meta, bool) {
+	use stencil_textbuf::encoding;
+	let decoded = match encoding {
+		Encoding::Utf8 => encoding::decode(bytes),
+		Encoding::Latin1 => encoding::decode_as(bytes, encoding::WINDOWS_1252),
+	};
+	(decoded.rope, decoded.meta, decoded.lossy)
 }
 
 /// The worktree content of `path` (a symlink's target path).
-fn worktree_bytes(repo: &Repo, path: &str) -> Result<Vec<u8>, GitError> {
+pub(crate) fn worktree_bytes(repo: &Repo, path: &str) -> Result<Vec<u8>, GitError> {
 	let abs = repo.abs(path);
 	if fs::symlink_metadata(&abs)?.file_type().is_symlink() {
 		return Ok(fs::read_link(&abs)?.into_os_string().into_encoded_bytes());
@@ -683,21 +754,8 @@ fn worktree_bytes(repo: &Repo, path: &str) -> Result<Vec<u8>, GitError> {
 }
 
 /// Whether `bytes` has a NUL within the probe window.
-fn is_binary(bytes: &[u8]) -> bool {
+pub(crate) fn is_binary(bytes: &[u8]) -> bool {
 	bytes[..bytes.len().min(BINARY_PROBE)].contains(&0)
-}
-
-/// Display lines of text content: split at LF, CR dropped, decoded, tabs
-/// expanded; a final newline does not start an empty line.
-fn text_lines(bytes: &[u8], encoding: Encoding) -> Vec<String> {
-	let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
-	if bytes.is_empty() {
-		return Vec::new();
-	}
-	bytes
-		.split(|&byte| byte == b'\n')
-		.map(|line| display(line, encoding))
-		.collect()
 }
 
 #[cfg(test)]
@@ -707,6 +765,8 @@ pub(crate) mod tests {
 		process::Command,
 		sync::atomic::{AtomicUsize, Ordering},
 	};
+
+	use stencil_textbuf::Rope;
 
 	use super::*;
 	use crate::git::GitConfig;
@@ -1018,13 +1078,38 @@ pub(crate) mod tests {
 		temp.git(&["add", "f.txt"]);
 		temp.write("f.txt", "worktree\r\nonly");
 		let repo = temp.repo();
-		let commit = file(&repo, "f.txt", &Rev::Commit(id)).unwrap();
-		assert_eq!(commit.lines, ["a", "    b"]);
-		assert_eq!(file(&repo, "f.txt", &Rev::Index).unwrap().lines, ["a", "staged"]);
-		assert_eq!(file(&repo, "f.txt", &Rev::Worktree).unwrap().lines, ["worktree", "only"]);
+		let commit = file(&repo, "f.txt", &Rev::Commit(id.clone())).unwrap();
+		assert_eq!(commit.text, "a\n\tb\n");
+		assert_eq!(file(&repo, "f.txt", &Rev::Index).unwrap().text, "a\nstaged\n");
+		let worktree = file(&repo, "f.txt", &Rev::Worktree).unwrap();
+		assert_eq!(worktree.text, "worktree\r\nonly");
+		assert!(!worktree.stored.final_newline);
 		temp.write("bin", [b'x', 0, b'y']);
 		let bin = file(&repo, "bin", &Rev::Worktree).unwrap();
-		assert!(bin.binary && bin.lines.is_empty());
+		assert!(bin.binary && bin.text.is_empty());
 		assert!(file(&repo, "missing", &Rev::Index).is_err());
+
+		// Each scope's whole file shows its changes against its diff's
+		// old side.
+		let req = |scope: Scope| DiffRequest {
+			path: String::from("f.txt"),
+			old_path: None,
+			scope,
+			whitespace: Whitespace::Exact,
+		};
+		let unstaged = whole(&repo, &req(Scope::Unstaged)).unwrap().bases;
+		assert_eq!(unstaged.index.unwrap(), "a\nstaged\n");
+		assert_eq!(unstaged.head.unwrap(), "a\n\tb\n");
+		let staged = whole(&repo, &req(Scope::Staged)).unwrap();
+		assert_eq!((staged.text, staged.bases.index.unwrap()), (Rope::from("a\nstaged\n"), Rope::from("a\n\tb\n")));
+		// A root commit's files were all added.
+		let root = whole(&repo, &req(Scope::Commit(id))).unwrap().bases;
+		assert_eq!((root.index.unwrap(), root.head.unwrap()), (Rope::new(), Rope::new()));
+		// An untracked file is all unstaged additions, with nothing at HEAD.
+		temp.write("new.txt", "fresh\n");
+		let mut untracked = req(Scope::Unstaged);
+		untracked.path = String::from("new.txt");
+		let bases = whole(&repo, &untracked).unwrap().bases;
+		assert_eq!((bases.index, bases.head), (Some(Rope::new()), None));
 	}
 }

@@ -1,0 +1,4 @@
+# Semantic find: inline, query head, '2 hits · 8 files'; per hit a score meter, path, '12 lines judged', snippet code.
+ready
+surface-play "goldens/fixtures/omp-tool-find.jsonl" until 4
+shot omp-tool-find

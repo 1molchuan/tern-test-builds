@@ -1,14 +1,15 @@
 //! Assistive-technology actions (AccessKit requests, see [`crate::a11y`])
 //! performed through the paths user input takes: presses dispatch the
 //! pointer events a click or a secondary press would, edits go through the
-//! text field's edit path, scrolling through the programmatic scroll API.
+//! text field's edit path (an edit context's app gets them as
+//! [`super::BeforeInput`]), scrolling through the programmatic scroll API.
 
 use accesskit::{Action, ActionData, ActionRequest, ScrollHint, ScrollUnit};
 
 use super::{
-	ChainKind, Event, EventKind, Key, Pointer, PointerButton, UiOf,
+	BeforeInput, ChainKind, Event, EventKind, Key, Pointer, PointerButton, UiOf,
 	dispatch::{dispatch, flush_pending},
-	field, focus, set_chain,
+	edit, field, focus, set_chain,
 };
 use crate::{Document, NodeId, ScrollBehavior, ScrollBlock, Tag, a11y, paint};
 
@@ -58,6 +59,19 @@ pub fn perform<A: 'static>(app: &mut A, ui_of: UiOf<A>, request: &ActionRequest)
 			Some(ActionData::SetScrollOffset(p)) if super::scroll_range(doc, target).is_some() => {
 				doc.scroll_to(target, p.x as f32, p.y as f32, ScrollBehavior::Auto);
 				true
+			},
+			_ => false,
+		},
+		Action::ReplaceSelectedText if !disabled && edit_writable(doc, target) => match data {
+			Some(ActionData::Value(value)) => {
+				edit::deliver(app, ui_of, target, BeforeInput::Insert(value.to_string()));
+				true
+			},
+			_ => false,
+		},
+		Action::SetTextSelection if !disabled && edit::is_edit(doc, target) => match data {
+			Some(ActionData::SetTextSelection(selection)) => {
+				edit_select(app, ui_of, target, selection.anchor, selection.focus)
 			},
 			_ => false,
 		},
@@ -116,6 +130,40 @@ fn editable(doc: &Document, node: NodeId) -> bool {
 	field::is_field(doc, node) && doc.attr(node, "readonly").is_none()
 }
 
+/// Whether `node` has an edit context that takes edits (not read-only).
+fn edit_writable(doc: &Document, node: NodeId) -> bool {
+	doc.edit_context(node)
+		.is_some_and(|context| !context.read_only)
+}
+
+/// Moves edit context `target`'s selection to the run positions `anchor`
+/// and `focus`: its app gets them as a [`BeforeInput::Select`] in its text
+/// window. False before the app reported a window, or for positions in
+/// another node.
+fn edit_select<A: 'static>(
+	app: &mut A,
+	ui_of: UiOf<A>,
+	target: NodeId,
+	anchor: accesskit::TextPosition,
+	focus: accesskit::TextPosition,
+) -> bool {
+	let doc: &mut Document = ui_of(app);
+	let Some(window) = edit::state(doc, target).and_then(|s| s.text.as_ref()) else {
+		return false;
+	};
+	let mut runs = Vec::new();
+	a11y::text::edit_runs(window, &mut runs);
+	let (value, base) = (window.text.as_str(), a11y::text::edit_base(window));
+	let (Some(anchor), Some(focus)) = (
+		a11y::text::byte_of(value, target, &runs, base, anchor),
+		a11y::text::byte_of(value, target, &runs, base, focus),
+	) else {
+		return false;
+	};
+	edit::deliver(app, ui_of, target, BeforeInput::Select { anchor, focus });
+	true
+}
+
 /// A pointer event of `kind` with `button` at the center of `target`.
 fn pointer_event(doc: &Document, kind: EventKind, target: NodeId, button: PointerButton) -> Event {
 	let rect = paint::client_rect(doc, target);
@@ -137,8 +185,8 @@ fn click<A: 'static>(app: &mut A, ui_of: UiOf<A>, target: NodeId) {
 	dispatch(app, ui_of, &mut down);
 	let doc: &mut Document = ui_of(app);
 	if !down.is_prevented() && doc.contains(target) {
-		let focus_target = std::iter::once(target)
-			.chain(doc.ancestors(target))
+		let focus_target = doc
+			.inclusive_ancestors(target)
 			.find(|&n| focus::focusable(doc, n));
 		if let Some(node) = focus_target {
 			focus::set_focus(doc, Some(node), focus::FocusType::Keyboard);
@@ -253,8 +301,8 @@ fn select(
 	a11y::text::runs(doc, target, &mut runs);
 	let value = doc.input_value(target);
 	let (Some(anchor), Some(caret)) = (
-		a11y::text::byte_of(value, target, &runs, anchor),
-		a11y::text::byte_of(value, target, &runs, focus),
+		a11y::text::byte_of(value, target, &runs, 0, anchor),
+		a11y::text::byte_of(value, target, &runs, 0, focus),
 	) else {
 		return false;
 	};

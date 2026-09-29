@@ -107,6 +107,42 @@ fn renders_page_components() {
 }
 
 #[test]
+fn inline_hits_discard_obsolete_anonymous_paragraphs() {
+	let mut doc = Document::new();
+	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+	doc.fonts
+		.add_face("Geist", &fonts.join("GeistVariable.ttf"), (100.0, 900.0), false)
+		.unwrap();
+	assert!(
+		doc.add_sheet("inline.css", "body{margin:0;font:14px/20px Geist}", 0)
+			.is_empty()
+	);
+	let block = doc.create(Tag::Div);
+	doc.append(doc.body(), block);
+	let label = doc.create(Tag::Span);
+	doc.append(block, label);
+	doc.append_text(label, "same text");
+	doc.update(0.0);
+	let r = doc.rect(label);
+	let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+	assert_eq!(stencil_ui::paint::hit_test(&doc, x, y), Some(label));
+
+	// Mixed block/inline content publishes anonymous paragraphs instead.
+	let sibling = doc.create(Tag::Div);
+	doc.append_text(sibling, "block sibling");
+	doc.append(block, sibling);
+	doc.flush();
+	assert_eq!(stencil_ui::paint::hit_test(&doc, x, y), Some(label));
+
+	// Returning to a single inline context must retire the anonymous output.
+	doc.remove(sibling);
+	doc.clear_children(label);
+	doc.append_text(label, "replacement text");
+	doc.flush();
+	assert_eq!(stencil_ui::paint::hit_test(&doc, x, y), Some(label));
+}
+
+#[test]
 fn nested_transforms_compose_with_origins() {
 	const SHEET: &str = "
 		*{box-sizing:border-box}
@@ -252,6 +288,80 @@ fn renders_textarea_lines_clipped_to_the_box() {
 }
 
 #[test]
+fn hidden_elements_paint_no_backdrop() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		eprintln!("no GPU; skipping");
+		return;
+	};
+	let mut doc = Document::new();
+	let errors = doc.add_sheet(
+		"t.css",
+		"body{margin:0;background:#fff}
+		#line{position:absolute;left:0;top:40px;width:200px;height:4px;background:#000}
+		#glass{position:absolute;left:20px;top:10px;width:160px;height:60px;backdrop-filter:blur(12px)}
+		.off{visibility:hidden}",
+		0,
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	doc.set_viewport(200.0, 80.0, 1.0);
+	let body = doc.body();
+	let line = doc.create(Tag::Div);
+	doc.set_attr(line, "id", "line");
+	doc.append(body, line);
+	// The glass hides through an ancestor, as a covered pane's layer does.
+	let wrap = doc.create(Tag::Div);
+	doc.append(body, wrap);
+	let glass = doc.create(Tag::Div);
+	doc.set_attr(glass, "id", "glass");
+	doc.append(wrap, glass);
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let mut line_at = |doc: &mut Document, at: f64| {
+		doc.update(at);
+		let scene = doc.scene(&gpu, &mut renderer).clone();
+		let image =
+			renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 200, 80, 1.0, Rgba::WHITE);
+		image.pixel(100, 41)
+	};
+	assert_ne!(line_at(&mut doc, 0.0), Rgba8([0, 0, 0, 255]), "a shown glass blurs the line");
+	doc.add_class(wrap, "off");
+	assert_eq!(line_at(&mut doc, 16.0), Rgba8([0, 0, 0, 255]), "a hidden glass leaves it sharp");
+}
+
+#[test]
+fn resizing_an_opacity_layer_updates_its_ink_bounds() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		eprintln!("no GPU; skipping");
+		return;
+	};
+	let mut doc = Document::new();
+	assert!(
+		doc.add_sheet(
+			"resize.css",
+			"body{margin:0;background:#fff}
+			div{position:absolute;inset:0;background:#000;opacity:.5}",
+			0,
+		)
+		.is_empty()
+	);
+	let pane = doc.create(Tag::Div);
+	doc.append(doc.body(), pane);
+	doc.set_viewport(100.0, 80.0, 1.0);
+	let mut renderer = gfx::Renderer::new(&gpu);
+	doc.update(0.0);
+	let scene = doc.scene(&gpu, &mut renderer).clone();
+	renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 100, 80, 1.0, Rgba::WHITE);
+
+	doc.set_viewport(200.0, 160.0, 1.0);
+	doc.set_style(pane, "opacity:.25");
+	doc.update(16.0);
+	let scene = doc.scene(&gpu, &mut renderer).clone();
+	let image =
+		renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 200, 160, 1.0, Rgba::WHITE);
+	assert_eq!(doc.rect(pane), gfx::Rect::new(0.0, 0.0, 200.0, 160.0));
+	assert_eq!(image.pixel(150, 120), Rgba8([191, 191, 191, 255]));
+}
+
+#[test]
 fn renders_outlines_with_offsets() {
 	let Ok(gpu) = gfx::Gpu::new() else {
 		eprintln!("no GPU; skipping");
@@ -291,4 +401,53 @@ fn renders_outlines_with_offsets() {
 	assert_eq!(px(94, 30), Rgba8([255, 255, 255, 255]));
 	// `outline-style: none` paints nothing.
 	assert_eq!(px(178, 30), Rgba8([255, 255, 255, 255]));
+}
+
+#[test]
+fn renders_dashed_and_dotted_outlines() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		eprintln!("no GPU; skipping");
+		return;
+	};
+	let mut doc = Document::new();
+	let errors = doc.add_sheet(
+		"t.css",
+		"body{margin:0;background:#fff}
+		div{position:absolute;top:20px;width:60px;height:20px}
+		.dashed{left:20px;outline:2px dashed #f00}
+		.dotted{left:120px;outline:4px dotted #00f}",
+		0,
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	doc.set_viewport(240.0, 60.0, 1.0);
+	let body = doc.body();
+	for class in ["dashed", "dotted"] {
+		let d = doc.create(Tag::Div);
+		doc.add_class(d, class);
+		doc.append(body, d);
+	}
+	doc.update(0.0);
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let scene = doc.scene(&gpu, &mut renderer).clone();
+	let image =
+		renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 240, 60, 1.0, Rgba::WHITE);
+	let px = |x: u32, y: u32| image.pixel(x, y);
+	let white = Rgba8([255, 255, 255, 255]);
+	let red = Rgba8([255, 0, 0, 255]);
+	let blue = Rgba8([0, 0, 255, 255]);
+	// Dashed: 2px ring over x 18..82, y 18..42; the 62px top centerline fits
+	// five 12.4px periods, a dash centred on each corner.
+	assert_eq!(px(18, 18), red);
+	assert_eq!(px(19, 18), red);
+	assert_eq!(px(25, 18), white);
+	assert_eq!(px(31, 18), red);
+	assert_eq!(px(37, 18), white);
+	// The 22px right side: two 11px periods, dashes at its ends and middle.
+	assert_eq!(px(81, 30), red);
+	assert_eq!(px(81, 25), white);
+	// Dotted: 4px dots every 8px along the top centerline (y 18, from x 118).
+	assert_eq!(px(118, 18), blue);
+	assert_eq!(px(126, 18), blue);
+	assert_eq!(px(130, 18), white);
+	assert_eq!(px(122, 18), white);
 }

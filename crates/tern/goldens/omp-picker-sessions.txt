@@ -1,0 +1,4 @@
+# /resume as a `picker lg` cards sheet: four sessions grouped Today (2) / Earlier (2) with status dots, ages and sizes, a fork badge, and the selected session's preview (title, facts, Conversation with the first prompt and the latest answer).
+ready
+surface-play "goldens/fixtures/omp-picker-sessions.jsonl" until s:1#11
+shot omp-picker-sessions

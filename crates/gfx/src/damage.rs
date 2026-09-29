@@ -2,6 +2,9 @@
 //! (per scene command, per layer subtree, per drawn item) so unchanged layer
 //! rasters and backdrop results are reused and the persistent frame is only
 //! redrawn where its pixels can differ.
+//! Layer filters participate in both raster-cache keys and propagated item
+//! damage: a new shadow direction or color can leave the raster extent
+//! unchanged.
 
 use std::hash::Hasher;
 
@@ -192,6 +195,12 @@ impl Feed for Filter {
 				scale.feed(h);
 				pre_blur.feed(h);
 			},
+			Self::Melt { progress, column, seed } => {
+				h.write_u8(6);
+				progress.feed(h);
+				column.feed(h);
+				h.write_u32(seed);
+			},
 		}
 	}
 }
@@ -327,12 +336,15 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd) -> u64 {
 			radii.feed(&mut h);
 			paint.feed(&mut h);
 		},
-		Cmd::Border { rect, radii, widths, colors } => {
+		Cmd::Border { rect, radii, widths, colors, styles } => {
 			h.write_u8(4);
 			rect.feed(&mut h);
 			radii.feed(&mut h);
 			widths.feed(&mut h);
 			colors.feed(&mut h);
+			for s in styles {
+				h.write_u8(*s as u8);
+			}
 		},
 		Cmd::Ring { rect, radii, width, paint } => {
 			h.write_u8(5);
@@ -356,12 +368,13 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd) -> u64 {
 			}
 			paint.feed(&mut h);
 		},
-		Cmd::Image { rect, radii, image, opacity } => {
+		Cmd::Image { rect, radii, image, opacity, sampling } => {
 			h.write_u8(8);
 			rect.feed(&mut h);
 			radii.feed(&mut h);
 			h.write_u64(image.0);
 			opacity.feed(&mut h);
+			h.write_u8(*sampling as u8);
 		},
 		Cmd::Mask { rect, mask, paint } => {
 			h.write_u8(9);

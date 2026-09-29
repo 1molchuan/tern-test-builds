@@ -87,7 +87,10 @@ impl Screen {
 		let marker = marker.map(Marker::clamped);
 		self.marker.clone_from(&marker);
 		let Some(marker) = marker else {
-			for line in self.history.iter_mut().chain(self.grid.iter_mut()) {
+			self
+				.history
+				.for_each_mut(|line| clear_marks(&mut line.cells));
+			for line in &mut self.grid {
 				clear_marks(&mut line.cells);
 			}
 			if let Some(main) = &mut self.main_stash {
@@ -97,7 +100,10 @@ impl Screen {
 			}
 			return;
 		};
-		for line in self.history.iter_mut().chain(self.grid.iter_mut()) {
+		self
+			.history
+			.for_each_mut(|line| mark_cells(&mut line.cells, &marker));
+		for line in &mut self.grid {
 			mark_cells(&mut line.cells, &marker);
 		}
 		if let Some(main) = self.main_stash.as_mut() {
@@ -122,7 +128,8 @@ impl Screen {
 			return 0;
 		};
 		let alt = self.alt_screen();
-		self.history
+		self
+			.history
 			.iter()
 			.filter(|_| !alt)
 			.chain(self.grid.iter())
@@ -135,6 +142,49 @@ impl Screen {
 					.sum::<usize>()
 			})
 			.sum()
+	}
+
+	/// Every match of the marker in the active screen's lines, oldest first,
+	/// as (range row, first column, columns): grid rows count from 0 at the
+	/// top of the grid and scrollback lines from -1 (the newest) down, so a
+	/// match shows at visible row `row + display_offset` (see
+	/// [`Screen::display_offset`], [`Screen::scroll_display`]). Empty
+	/// without a marker; lines are matched one at a time, as they are marked.
+	#[must_use]
+	pub fn marker_hits(&self) -> Vec<(i64, u16, u16)> {
+		let Some(marker) = &self.marker else {
+			return Vec::new();
+		};
+		let history = if self.alt_screen() {
+			0
+		} else {
+			self.history.len()
+		};
+		let lines = self
+			.history
+			.iter()
+			.skip(self.history.len() - history)
+			.chain(self.grid.iter());
+		let mut out = Vec::new();
+		for (i, line) in lines.enumerate() {
+			let row = i as i64 - history as i64;
+			let (text, columns) = line_text(&line.cells);
+			for (_, regex) in &marker.patterns {
+				for found in regex.find_iter(&text) {
+					let mut cells = columns
+						.iter()
+						.filter(|&&(start, end, ..)| start < found.end() && end > found.start());
+					let Some(&(_, _, first, width)) = cells.next() else {
+						continue;
+					};
+					let last = cells
+						.next_back()
+						.map_or(first + width, |&(_, _, col, w)| col + w);
+					out.push((row, first as u16, (last - first) as u16));
+				}
+			}
+		}
+		out
 	}
 
 	/// The marks of the visible rows, as (row, column, group), oldest first.
@@ -278,6 +328,19 @@ mod tests {
 		s.feed(b"\x1b[?1049h\x1b[2J\x1b[Hxa");
 		s.set_marker(Some(Marker::text("a", 1).unwrap()));
 		assert_eq!(s.marker_matches(), 1);
+	}
+
+	#[test]
+	fn hits_carry_their_range_row_and_columns() {
+		let mut s = screen(10, "a moo\r\nmoo\r\nx\r\nmoo moo");
+		assert_eq!(s.marker_hits(), []);
+		s.set_marker(Some(Marker::text("moo", 1).unwrap()));
+		// Two lines in the scrollback (-2, -1), two on the grid (0, 1).
+		assert_eq!(s.marker_hits(), [(-2, 2, 3), (-1, 0, 3), (1, 0, 3), (1, 4, 3)]);
+		// A wide character counts both of its columns.
+		let mut s = screen(10, "中moo");
+		s.set_marker(Some(Marker::text("中m", 1).unwrap()));
+		assert_eq!(s.marker_hits(), [(0, 0, 3)]);
 	}
 
 	#[test]

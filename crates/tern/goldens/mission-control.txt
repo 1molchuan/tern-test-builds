@@ -1,0 +1,26 @@
+# Mission Control: every tab of every session in a grid, grouped by session (the
+# current one first), all live; the selection moves with the arrows.
+ready
+run "ls -G"
+tab new
+run "git log --oneline -12 --color=always"
+split right
+run "git status -sb"
+tab new
+rename "logs"
+run "printf 'GET /api/health 200 1ms\\nGET /api/users 200 12ms\\n'"
+session new "website"
+ready
+run "ls -la"
+tab new
+split down
+run "git log --oneline -6"
+peek mission
+shot mission-control
+key ArrowDown
+wait 300
+shot mission-control-select
+# Three fingers moving up go back to the peek.
+swipe up 640 400 to 0.3
+wait 700
+shot mission-control-back

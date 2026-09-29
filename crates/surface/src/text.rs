@@ -1,0 +1,517 @@
+//! Text (spec §7): styled spans, their DOM and the fitting rules.
+//!
+//! The terminal owns truncation at the end, start or middle (path-aware:
+//! whole directory components go first) and clamping to a number of lines.
+//!
+//! Surface text is set in the terminal's monospace face, so fitting counts
+//! characters against the cell width; the pure functions here
+//! ([`truncate`], [`clamp_lines`]) do the counting and the text kind applies
+//! their result after layout.
+//!
+//! Span DOM: a span with no style is a bare text node; a styled one is
+//! `span.sf-t-<token>…` (omp theme tokens mapped by [`crate::tokens`],
+//! coloured by the program palette's variable when it has one);
+//! `href` spans are `span.sf-link` that open on ⌘-click; `fx:"shimmer"` and
+//! `fx:"pulse"` add `sf-fx-*`. `icon` spans hold a Nerd Font codepoint and
+//! render at icon metrics in the Nerd-patched mono face, with a small gap
+//! when text follows. A Nerd codepoint anywhere else (an editor's buffer,
+//! markdown prose) becomes such an `icon` span too ([`icon_runs`]): drawn
+//! inline, a Nerd glyph is wider than its advance and covers the space after
+//! it.
+
+use serde_json::Value;
+use stencil_ui::{NodeId, Tag, Ui};
+
+use crate::tokens;
+
+/// One styled run (`TspSpan`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Span {
+	/// The text.
+	pub t:    String,
+	/// Style tokens, space-separated (`"muted path"`).
+	pub s:    String,
+	/// Effect: `shimmer`, `pulse` or empty.
+	pub fx:   String,
+	/// Link target.
+	pub href: Option<String>,
+}
+
+/// How a text that does not fit is cut (§7 `truncate`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Truncate {
+	/// Keep the start: `abcd…`.
+	#[default]
+	End,
+	/// Keep the end: `…wxyz`.
+	Start,
+	/// Keep both ends: `ab…yz`; path spans drop directories first.
+	Middle,
+}
+
+impl Truncate {
+	/// Parses the wire value; unknown values read as `End`.
+	pub fn parse(value: Option<&str>) -> Self {
+		match value {
+			Some("start") => Self::Start,
+			Some("middle") => Self::Middle,
+			_ => Self::End,
+		}
+	}
+}
+
+/// The ellipsis every cut shows.
+pub const ELLIPSIS: char = '…';
+
+impl Span {
+	/// An unstyled span.
+	pub fn plain(text: &str) -> Self {
+		Self { t: text.to_owned(), ..Self::default() }
+	}
+
+	/// Parses a `TspText`: a string is one plain span, an array holds span
+	/// objects (strings inside it are plain spans too); anything else is
+	/// empty.
+	pub fn parse(value: &Value) -> Vec<Self> {
+		match value {
+			Value::String(s) => vec![Self::plain(s)],
+			Value::Array(items) => items
+				.iter()
+				.filter_map(|item| match item {
+					Value::String(s) => Some(Self::plain(s)),
+					Value::Object(o) => Some(Self {
+						t:    o
+							.get("t")
+							.and_then(Value::as_str)
+							.unwrap_or_default()
+							.to_owned(),
+						s:    o
+							.get("s")
+							.and_then(Value::as_str)
+							.unwrap_or_default()
+							.to_owned(),
+						fx:   o
+							.get("fx")
+							.and_then(Value::as_str)
+							.unwrap_or_default()
+							.to_owned(),
+						href: o.get("href").and_then(Value::as_str).map(str::to_owned),
+					}),
+					_ => None,
+				})
+				.collect(),
+			_ => Vec::new(),
+		}
+	}
+
+	/// Whether the span's style names `token`.
+	pub fn has(&self, token: &str) -> bool {
+		self.s.split_ascii_whitespace().any(|t| t == token)
+	}
+
+	/// Width in cells (characters; the surface face is monospace).
+	pub fn width(&self) -> usize {
+		self.t.chars().count()
+	}
+}
+
+/// The spans' text joined.
+pub fn plain(spans: &[Span]) -> String {
+	spans.iter().map(|s| s.t.as_str()).collect()
+}
+
+/// Width of `spans` in cells.
+pub fn width(spans: &[Span]) -> usize {
+	spans.iter().map(Span::width).sum()
+}
+
+/// Replaces `parent`'s children with `spans`.
+pub fn render<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
+	ui.clear_children(parent);
+	append(ui, parent, spans);
+}
+
+/// Whether `c` is a Private Use Area codepoint: a Nerd Font icon in omp's
+/// text (the ranges omp's `normalizeIconSpans` splits out).
+pub const fn is_icon(c: char) -> bool {
+	matches!(c as u32, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD)
+}
+
+/// `spans` with every run of Nerd codepoints outside an `icon` span moved
+/// into its own span, keeping the style and adding `icon`; `None` when there
+/// is none.
+pub fn icon_runs(spans: &[Span]) -> Option<Vec<Span>> {
+	let bare = |s: &Span| !s.has("icon") && s.t.chars().any(is_icon);
+	if !spans.iter().any(bare) {
+		return None;
+	}
+	let mut out = Vec::with_capacity(spans.len() + 2);
+	for span in spans {
+		if !bare(span) {
+			out.push(span.clone());
+			continue;
+		}
+		let mut rest = span.t.as_str();
+		while let Some(start) = rest.find(is_icon) {
+			let end = rest[start..]
+				.find(|c| !is_icon(c))
+				.map_or(rest.len(), |n| start + n);
+			if start > 0 {
+				out.push(Span { t: rest[..start].to_owned(), ..span.clone() });
+			}
+			let s = if span.s.is_empty() {
+				"icon".to_owned()
+			} else {
+				format!("{} icon", span.s)
+			};
+			out.push(Span { t: rest[start..end].to_owned(), s, ..span.clone() });
+			rest = &rest[end..];
+		}
+		if !rest.is_empty() {
+			out.push(Span { t: rest.to_owned(), ..span.clone() });
+		}
+	}
+	Some(out)
+}
+
+/// Appends `spans` to `parent` (see the module docs for the DOM).
+pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
+	if let Some(split) = icon_runs(spans) {
+		return append(ui, parent, &split);
+	}
+	for (i, span) in spans.iter().enumerate() {
+		if span.t.is_empty() {
+			continue;
+		}
+		let classes = tokens::span_classes(&span.s);
+		let fx = matches!(span.fx.as_str(), "shimmer" | "pulse");
+		let program = tokens::program_color(&span.s).is_some();
+		if classes.is_empty() && !fx && span.href.is_none() && !program {
+			ui.append_text(parent, &span.t);
+			continue;
+		}
+		let el = ui.create(Tag::Span);
+		for class in &classes {
+			ui.add_class(el, &format!("sf-t-{class}"));
+		}
+		if classes.contains(&"icon") {
+			let next = spans[i + 1..].iter().find(|s| !s.t.is_empty());
+			if next.is_some_and(|s| !s.t.starts_with(char::is_whitespace)) {
+				ui.add_class(el, "gap");
+			}
+			ui.set_attr(el, "aria-hidden", "true");
+		}
+		if fx {
+			ui.add_class(el, &format!("sf-fx-{}", span.fx));
+		}
+		if let Some(href) = &span.href {
+			ui.add_class(el, "sf-link");
+			ui.set_attr(el, "data-href", href.clone());
+			ui.set_attr(el, "title", format!("{href}  ⌘-click to open"));
+		}
+		if let Some(color) = tokens::program_color(&span.s) {
+			ui.set_style_prop(el, "color", &color);
+		}
+		if span.fx == "shimmer" {
+			shimmer_chars(ui, el, &span.t, 0);
+		} else if classes.contains(&"key") && is_key_id(&span.t) {
+			// A key id (`ctrl+r`, `shift+enter`) reads as its platform keycap
+			// (`⌃R`).
+			let cap: String = span.t.split('+').map(crate::kinds::chips::keycap).collect();
+			ui.set_attr(el, "title", span.t.clone());
+			ui.append_text(el, &cap);
+		} else if classes.contains(&"path")
+			&& let Some(slash) = span.t.rfind('/')
+		{
+			// Dim directory, strong file name.
+			let dir = ui.create(Tag::Span);
+			ui.add_class(dir, "dir");
+			ui.append_text(dir, &span.t[..=slash]);
+			ui.append(el, dir);
+			ui.append_text(el, &span.t[slash + 1..]);
+		} else {
+			ui.append_text(el, &span.t);
+		}
+		ui.append(parent, el);
+	}
+}
+
+/// Whether `text` is a key id in omp's syntax: `+`-joined names without
+/// spaces (`ctrl+r`, `f5`), not a lone `+` or free text.
+fn is_key_id(text: &str) -> bool {
+	!text.is_empty()
+		&& !text.contains(char::is_whitespace)
+		&& text.split('+').all(|part| !part.is_empty())
+}
+
+/// Fills `el` with one `span` per character, each delayed by its index
+/// counted from `start` (`--i`), so the shimmer keyframes sweep across the
+/// text. Returns the index after the last character.
+pub fn shimmer_chars<A: 'static>(ui: &mut Ui<A>, el: NodeId, text: &str, start: usize) -> usize {
+	let mut i = start;
+	for ch in text.chars() {
+		let c = ui.create(Tag::Span);
+		ui.add_class(c, "sf-sh");
+		ui.set_style_prop(c, "--i", &i.to_string());
+		let mut buf = [0; 4];
+		ui.append_text(c, ch.encode_utf8(&mut buf));
+		ui.append(el, c);
+		i += 1;
+	}
+	i
+}
+
+/// `spans` cut to at most `max` cells by `mode`, an ellipsis where text went.
+///
+/// Unchanged when they fit. [`Truncate::Middle`] first shortens a
+/// `path` span by whole leading directory components (`…/src/cell.rs`),
+/// then cuts the middle of the whole text if that was not enough.
+pub fn truncate(spans: &[Span], max: usize, mode: Truncate) -> Vec<Span> {
+	let total = width(spans);
+	if total <= max {
+		return spans.to_vec();
+	}
+	if max == 0 {
+		return Vec::new();
+	}
+	if mode == Truncate::Middle
+		&& let Some(at) = spans.iter().position(|s| s.has("path"))
+	{
+		let excess = total - max;
+		let path = &spans[at].t;
+		if let Some(short) = shorten_path(path, excess) {
+			let mut out = spans.to_vec();
+			out[at].t = short;
+			if width(&out) <= max {
+				return out;
+			}
+			return cut(&out, max, mode);
+		}
+	}
+	cut(spans, max, mode)
+}
+
+/// `path` with leading directory components replaced by `…/` until it is at
+/// least `excess` cells shorter; `None` when even `…/<file>` is not.
+fn shorten_path(path: &str, excess: usize) -> Option<String> {
+	let len = path.chars().count();
+	let parts: Vec<&str> = path.split('/').collect();
+	// Drop 1..n-1 leading components; the file name always stays.
+	(1..parts.len()).find_map(|drop| {
+		let rest = parts[drop..].join("/");
+		let short = format!("{ELLIPSIS}/{rest}");
+		(len.saturating_sub(short.chars().count()) >= excess).then_some(short)
+	})
+}
+
+/// `spans` cut by characters to `max` cells, the ellipsis counted.
+fn cut(spans: &[Span], max: usize, mode: Truncate) -> Vec<Span> {
+	let total = width(spans);
+	let keep = max.saturating_sub(1);
+	let (head, tail) = match mode {
+		Truncate::End => (keep, 0),
+		Truncate::Start => (0, keep),
+		Truncate::Middle => (keep.div_ceil(2), keep / 2),
+	};
+	// Keep chars [0, head) and [total - tail, total); the ellipsis goes at
+	// the cut, styled like the span it interrupts.
+	let mut out = Vec::new();
+	let mut pos = 0;
+	let mut placed = false;
+	for span in spans {
+		let n = span.width();
+		let (start, end) = (pos, pos + n);
+		pos = end;
+		let kept: String = span
+			.t
+			.chars()
+			.enumerate()
+			.filter(|(i, _)| {
+				let at = start + i;
+				at < head || at >= total - tail
+			})
+			.map(|(_, c)| c)
+			.collect();
+		let cut_here = !placed && head < end && (head >= start || mode == Truncate::Start);
+		if cut_here {
+			placed = true;
+			// Split the kept text around the ellipsis.
+			let before = head.saturating_sub(start).min(kept.chars().count());
+			let mut text: String = kept.chars().take(before).collect();
+			text.push(ELLIPSIS);
+			text.extend(kept.chars().skip(before));
+			out.push(Span { t: text, ..span.clone() });
+		} else if !kept.is_empty() {
+			out.push(Span { t: kept, ..span.clone() });
+		}
+	}
+	out
+}
+
+/// How lines wrap (§7 `wrap`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Wrap {
+	/// Break between words, words longer than a line by character.
+	#[default]
+	Word,
+	/// Break anywhere.
+	Char,
+	/// Never break (the text is one line per `\n`).
+	None,
+}
+
+impl Wrap {
+	/// Parses the wire value; unknown values read as `Word`.
+	pub fn parse(value: Option<&str>) -> Self {
+		match value {
+			Some("char") => Self::Char,
+			Some("none") => Self::None,
+			_ => Self::Word,
+		}
+	}
+}
+
+/// How many leading characters of `text` fit in `lines` lines of `cols`
+/// cells when wrapped by `wrap`; `None` when all of it fits.
+pub fn fits_in_lines(text: &str, cols: usize, lines: usize, wrap: Wrap) -> Option<usize> {
+	let cols = cols.max(1);
+	let chars: Vec<char> = text.chars().collect();
+	let mut line = 0;
+	let mut at = 0;
+	while at < chars.len() {
+		if line == lines {
+			return Some(at);
+		}
+		// The characters of this visual line: up to `cols`, stopping at `\n`.
+		let rest = &chars[at..];
+		let newline = rest.iter().position(|&c| c == '\n');
+		let limit = newline.unwrap_or(rest.len());
+		let take = if wrap == Wrap::None {
+			// One visual line per logical line; the overflow is clipped.
+			limit
+		} else if limit <= cols {
+			limit
+		} else if wrap == Wrap::Char {
+			cols
+		} else {
+			// Break after the last space within the line, else mid-word.
+			rest[..=cols]
+				.iter()
+				.rposition(|c| c.is_whitespace())
+				.map_or(cols, |space| space + 1)
+		};
+		at += take;
+		if at < chars.len() && chars[at] == '\n' && take == limit {
+			at += 1;
+		}
+		line += 1;
+	}
+	None
+}
+
+/// `spans` clamped to `lines` lines of `cols` cells (§7 `lines`), ending in
+/// an ellipsis when cut; unchanged when they fit.
+pub fn clamp_lines(spans: &[Span], cols: usize, lines: usize, wrap: Wrap) -> Vec<Span> {
+	let text = plain(spans);
+	let Some(keep) = fits_in_lines(&text, cols, lines, wrap) else {
+		return spans.to_vec();
+	};
+	// Leave room for the ellipsis on the last line and drop trailing space.
+	let kept: Vec<char> = text.chars().take(keep).collect();
+	let mut end = keep.saturating_sub(1);
+	while end > 0 && kept[end - 1].is_whitespace() {
+		end -= 1;
+	}
+	cut(spans, end + 1, Truncate::End)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn span(t: &str, s: &str) -> Span {
+		Span { t: t.into(), s: s.into(), ..Span::default() }
+	}
+
+	#[test]
+	fn nerd_runs_split_into_icon_spans_keeping_the_style() {
+		let spans = [span("\u{f03e} #1 and \u{f15c}\u{f0219}", "accent"), span("x", "")];
+		assert_eq!(icon_runs(&spans).expect("split"), [
+			span("\u{f03e}", "accent icon"),
+			span(" #1 and ", "accent"),
+			span("\u{f15c}\u{f0219}", "accent icon"),
+			span("x", ""),
+		]);
+		assert_eq!(icon_runs(&[span("\u{f03e}", "")]).expect("split"), [span("\u{f03e}", "icon")]);
+		assert_eq!(icon_runs(&[span("\u{f03e}", "icon"), span("plain", "")]), None);
+	}
+
+	#[test]
+	fn fitting_text_is_untouched() {
+		let spans = [span("hello", "")];
+		assert_eq!(truncate(&spans, 5, Truncate::Middle), spans);
+	}
+
+	#[test]
+	fn end_start_and_middle_keep_their_ends_and_count_the_ellipsis() {
+		let spans = [span("abcdefghij", "")];
+		assert_eq!(plain(&truncate(&spans, 5, Truncate::End)), "abcd…");
+		assert_eq!(plain(&truncate(&spans, 5, Truncate::Start)), "…ghij");
+		assert_eq!(plain(&truncate(&spans, 5, Truncate::Middle)), "ab…ij");
+		assert_eq!(plain(&truncate(&spans, 1, Truncate::End)), "…");
+		assert!(truncate(&spans, 0, Truncate::End).is_empty());
+	}
+
+	#[test]
+	fn cuts_across_spans_keep_each_spans_style() {
+		let spans = [span("Edited ", "muted"), span("main.rs", "path")];
+		let out = truncate(&spans, 10, Truncate::End);
+		assert_eq!(out, [span("Edited ", "muted"), span("ma…", "path")]);
+	}
+
+	#[test]
+	fn middle_drops_whole_directories_of_a_path_span_first() {
+		let spans = [span("Edited ", "muted"), span("crates/term/src/cell.rs", "path")];
+		// 30 cells; 25 allowed: dropping `crates/` alone saves 5 (… plus /).
+		let out = truncate(&spans, 25, Truncate::Middle);
+		assert_eq!(plain(&out), "Edited …/term/src/cell.rs");
+		let out = truncate(&spans, 20, Truncate::Middle);
+		assert_eq!(plain(&out), "Edited …/src/cell.rs");
+	}
+
+	#[test]
+	fn middle_falls_back_to_a_plain_middle_cut_when_the_file_name_alone_is_too_long() {
+		let spans = [span("a/very-long-file-name.rs", "path")];
+		let out = truncate(&spans, 10, Truncate::Middle);
+		assert_eq!(plain(&out).chars().count(), 10);
+		assert!(plain(&out).contains('…'));
+	}
+
+	#[test]
+	fn word_wrap_breaks_after_spaces_and_counts_newlines_as_breaks() {
+		// A word ending exactly at the edge stays on the line.
+		assert_eq!(fits_in_lines("aaa bbb ccc", 7, 1, Wrap::Word), Some(8));
+		assert_eq!(fits_in_lines("aaa bbb ccc", 7, 2, Wrap::Word), None);
+		assert_eq!(fits_in_lines("aaaa bbbb cccc", 7, 1, Wrap::Word), Some(5));
+		assert_eq!(fits_in_lines("aaaa bbbb cccc", 7, 2, Wrap::Word), Some(10));
+		assert_eq!(
+			fits_in_lines("abcdefghijk", 4, 1, Wrap::Word),
+			Some(4),
+			"a long word breaks mid-word"
+		);
+		assert_eq!(fits_in_lines("abcdefghij", 4, 2, Wrap::Char), Some(8));
+		assert_eq!(fits_in_lines("one\ntwo\nthree", 80, 2, Wrap::Word), Some(8));
+		assert_eq!(fits_in_lines("", 10, 0, Wrap::Word), None);
+	}
+
+	#[test]
+	fn clamp_ends_the_last_kept_line_in_an_ellipsis() {
+		let spans = [span("one two three four five", "")];
+		assert_eq!(plain(&clamp_lines(&spans, 9, 2, Wrap::Word)), "one two three…");
+		assert_eq!(
+			plain(&clamp_lines(&[span("line one\nline two\nline three", "")], 40, 2, Wrap::Word)),
+			"line one\nline two…"
+		);
+		assert_eq!(clamp_lines(&spans, 80, 2, Wrap::Word), spans);
+	}
+}

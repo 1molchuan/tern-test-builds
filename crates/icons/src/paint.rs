@@ -48,18 +48,33 @@ impl<A: 'static> Component<A> for Icon {
 	type Handle = IconHandle;
 
 	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> IconHandle {
-		let root = ui.create(Tag::Svg);
-		match self.style() {
-			IconStyle::Stroke => ui.add_class(root, "ico"),
+		let handle = IconHandle { root: ui.create(Tag::Svg) };
+		handle.show(ui, self);
+		ui.append(parent, handle.root);
+		handle
+	}
+}
+
+impl IconHandle {
+	/// Shows `icon` in the mounted `<svg>`: between icons of one style a
+	/// repaint only, no element replaced (pooled rows swap icons as they
+	/// scroll).
+	pub fn show<A: 'static>(self, ui: &mut Ui<A>, icon: Icon) {
+		let root = self.root;
+		match icon.style() {
+			IconStyle::Stroke => {
+				ui.add_class(root, "ico");
+				ui.clear_style_value(root, Property::Width);
+				ui.clear_style_value(root, Property::Height);
+			},
 			IconStyle::Fill => {
-				let [w, h] = self.size();
+				ui.remove_class(root, "ico");
+				let [w, h] = icon.size();
 				ui.set_style_prop(root, "width", &format!("{w}px"));
 				ui.set_style_prop(root, "height", &format!("{h}px"));
 			},
 		}
-		ui.set_painter(root, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(self, cx))));
-		ui.append(parent, root);
-		IconHandle { root }
+		ui.set_painter(root, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(icon, cx))));
 	}
 }
 
@@ -211,7 +226,8 @@ fn paint(icon: Icon, cx: &mut PaintCx<'_>) {
 		},
 		None => {
 			if let Some(image) = cx.raster_image(key, size, &draw) {
-				cx.scene.image(rect, gfx::Radii::ZERO, image, 1.0);
+				cx.scene
+					.image(rect, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
 			}
 		},
 	}

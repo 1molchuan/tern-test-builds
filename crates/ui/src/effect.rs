@@ -1,0 +1,198 @@
+//! Screen transitions: a one-shot effect played over a captured frame.
+//!
+//! [`Document::play_effect`] (or [`Ui::play_effect`](crate::Ui::play_effect)
+//! with the change to reveal) asks for one. At the next paint
+//! ([`Document::scene`]) the document renders its display list as it stands
+//! into a GPU texture ([`gfx::Renderer::render_to_texture`]); from then on
+//! every scene ends with two full-viewport layers over that texture until
+//! the effect's duration has passed on the document clock, so drivers need
+//! nothing new, headless shots are deterministic and `freeze-anims` stops an
+//! effect mid-way like any animation.
+//!
+//! The captured frame replaces what lies under it rather than blending over
+//! it (a translucent window would otherwise double its glass): a
+//! [`gfx::BlendMode::DestinationOut`] layer erases the new frame where the
+//! old one still is, and a [`gfx::BlendMode::Plus`] layer adds the old
+//! frame there. For the melt both carry the same [`gfx::Filter::Melt`], a
+//! pass over the layer's texture on the GPU (the renderer's filter
+//! pipeline, the only place a whole captured frame can be displaced per
+//! pixel); the fade gives both the fading opacity, which makes the pair an
+//! exact crossfade.
+//!
+//! Under `prefers-reduced-motion` every effect plays as [`Effect::Fade`].
+
+use crate::{Document, color::Rgba, gfx, paint};
+
+/// A screen transition.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Effect {
+	/// Doom's screen wipe: the old frame melts down in ragged strips
+	/// ([`gfx::melt`]), uncovering the new one from the top.
+	#[default]
+	Melt,
+	/// The old frame fades out over the new one.
+	Fade,
+}
+
+impl Effect {
+	/// How long it plays, in ms of document time.
+	pub const fn duration(self) -> f64 {
+		match self {
+			Self::Melt => 1400.0,
+			Self::Fade => 260.0,
+		}
+	}
+}
+
+/// Width (CSS px) of the melt's strips.
+pub const MELT_STRIP: f32 = 5.0;
+
+/// A playing effect.
+#[derive(Clone, Copy, Debug)]
+struct Playing {
+	effect: Effect,
+	/// The captured frame.
+	image:  gfx::ImageId,
+	/// Document time it was captured at.
+	start:  f64,
+	/// Strip pattern seed.
+	seed:   u32,
+}
+
+/// A document's effect bookkeeping.
+#[derive(Debug, Default)]
+pub struct EffectState {
+	/// Requested; captured at the next paint.
+	pending: Option<Effect>,
+	playing: Option<Playing>,
+	/// Captured frames the last scene may still draw, freed at the next
+	/// paint.
+	retired: Vec<gfx::ImageId>,
+	/// Effects captured so far (seeds the strip pattern).
+	plays:   u32,
+}
+
+impl EffectState {
+	/// Whether an effect waits for its capture or is playing (the document
+	/// wants frames).
+	pub const fn active(&self) -> bool {
+		self.pending.is_some() || self.playing.is_some()
+	}
+}
+
+impl Document {
+	/// Plays `effect` over what the document shows now: the next paint
+	/// captures the frame, later ones composite the effect over whatever the
+	/// document shows then. Change the document only after that capture
+	/// ([`Ui::play_effect`](crate::Ui::play_effect) runs the change at the
+	/// right time), or the capture shows the change already. A request while
+	/// another effect plays captures that one mid-way and takes over.
+	pub const fn play_effect(&mut self, effect: Effect) {
+		self.effect.pending = Some(effect);
+	}
+
+	/// Whether a [`Self::play_effect`] request still waits for the paint that
+	/// captures the frame.
+	pub const fn effect_capture_pending(&self) -> bool {
+		self.effect.pending.is_some()
+	}
+
+	/// The playing effect (as played: [`Effect::Fade`] under reduced motion)
+	/// and its progress from 0 to 1.
+	pub fn effect_playing(&self) -> Option<(Effect, f32)> {
+		self
+			.effect
+			.playing
+			.map(|p| (p.effect, progress(&p, self.now)))
+	}
+
+	/// Moves the playing effect to `ms` into its play
+	/// ([`Self::seek_animations`]).
+	pub(crate) fn seek_effect(&mut self, ms: f64) {
+		if let Some(playing) = &mut self.effect.playing {
+			playing.start = self.now - ms;
+		}
+	}
+}
+
+/// Share of `playing`'s duration elapsed at `now`.
+fn progress(playing: &Playing, now: f64) -> f32 {
+	((now - playing.start) / playing.effect.duration()).clamp(0.0, 1.0) as f32
+}
+
+/// Frees the frames retired by the last paint (the renderer has drawn them
+/// for the last time).
+pub(crate) fn release(doc: &mut Document, renderer: &mut gfx::Renderer) {
+	for image in doc.effect.retired.drain(..) {
+		renderer.remove_image(image);
+	}
+}
+
+/// Appends the playing effect to the freshly built scene, or ends it when
+/// its time is up; then honours a pending request by capturing that scene.
+pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
+	if let Some(playing) = doc.effect.playing {
+		let t = progress(&playing, doc.now);
+		if t >= 1.0 {
+			doc.effect.playing = None;
+			renderer.remove_image(playing.image);
+		} else {
+			compose(&mut doc.paint.scene, &playing, t, doc.viewport);
+		}
+	}
+	let Some(effect) = doc.effect.pending.take() else {
+		return;
+	};
+	let px = |v: f32| (v * doc.scale).round() as u32;
+	let [w, h] = doc.viewport;
+	let clear = paint::canvas_color(doc);
+	let mut glyphs = crate::frame::GlyphSource { fonts: &mut doc.fonts };
+	let image = renderer.render_to_texture(
+		gpu,
+		&doc.paint.scene,
+		&mut glyphs,
+		px(w),
+		px(h),
+		doc.scale,
+		clear,
+	);
+	// This scene still draws the effect it replaces (showing exactly the
+	// captured frame); its texture goes after this frame.
+	if let Some(old) = doc.effect.playing.take() {
+		doc.effect.retired.push(old.image);
+	}
+	doc.effect.plays = doc.effect.plays.wrapping_add(1);
+	let effect = if doc.reduced_motion {
+		Effect::Fade
+	} else {
+		effect
+	};
+	doc.effect.playing = Some(Playing { effect, image, start: doc.now, seed: doc.effect.plays });
+}
+
+/// The knockout and the captured frame over the whole `viewport` at
+/// progress `t`.
+fn compose(scene: &mut gfx::Scene, playing: &Playing, t: f32, [w, h]: [f32; 2]) {
+	let bounds = gfx::Rect::new(0.0, 0.0, w, h);
+	let (filters, opacity) = match playing.effect {
+		Effect::Melt => {
+			let melt = gfx::Filter::Melt { progress: t, column: MELT_STRIP, seed: playing.seed };
+			(vec![melt], 1.0)
+		},
+		Effect::Fade => (Vec::new(), 1.0 - t),
+	};
+	let mut knockout = gfx::Layer::new(bounds);
+	knockout.filters.clone_from(&filters);
+	knockout.opacity = opacity;
+	knockout.blend = gfx::BlendMode::DestinationOut;
+	scene.push_layer(knockout);
+	scene.fill(bounds, gfx::Radii::ZERO, &gfx::Paint::Solid(Rgba::BLACK));
+	scene.pop_layer();
+	let mut frame = gfx::Layer::new(bounds);
+	frame.filters = filters;
+	frame.opacity = opacity;
+	frame.blend = gfx::BlendMode::Plus;
+	scene.push_layer(frame);
+	scene.image(bounds, gfx::Radii::ZERO, playing.image, 1.0, gfx::Sampling::Linear);
+	scene.pop_layer();
+}

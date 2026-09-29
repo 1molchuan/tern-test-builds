@@ -39,6 +39,7 @@ pub fn mount(app: &mut Kraken) {
 				<section ref=center class="k-center">
 					<div ref=graph class="k-graph"/>
 					<div ref=surface class="k-surface"/>
+					<div ref=web class="k-web"/>
 					<div ref=drawer class="k-drawer">
 						<div class="k-grip k-grip-y" title="Drag to resize"
 							on:pointerdown={|app: &mut Kraken, ev| {
@@ -66,6 +67,7 @@ pub fn mount(app: &mut Kraken) {
 		center:    r.center,
 		graph:     r.graph,
 		surface:   r.surface,
+		web:       r.web,
 		drawer:    r.drawer,
 		inspector: r.inspector,
 		page:      r.page,
@@ -76,6 +78,7 @@ pub fn mount(app: &mut Kraken) {
 	super::inspector::mount(app);
 	super::diff::mount(app);
 	super::terminal::mount(app);
+	super::web::mount(app);
 	super::welcome::mount(app);
 	super::prefs::mount(app);
 	super::palette::mount(app);
@@ -95,6 +98,7 @@ pub fn sync(app: &mut Kraken) {
 	let inspector = repo.is_some_and(|r| r.sel != crate::session::repo::Selection::None);
 	let surface = repo.is_some_and(|r| r.open.is_some());
 	let drawer = tab.term_open;
+	let web = app.web.open;
 	let (width, height) = (s.settings.inspector_width, s.settings.terminal_height);
 	let ui = &mut app.ui;
 	let panel = app.regions.panel;
@@ -102,6 +106,7 @@ pub fn sync(app: &mut Kraken) {
 	ui.toggle_class(panel, "insp-open", inspector && !prefs);
 	ui.toggle_class(panel, "surface-open", surface);
 	ui.toggle_class(panel, "drawer-open", drawer);
+	ui.toggle_class(panel, "web-open", web);
 	ui.set_style_prop(panel, "--insp", &format!("{width}px"));
 	ui.set_style_prop(panel, "--drawer", &format!("{height}px"));
 }

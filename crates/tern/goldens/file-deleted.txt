@@ -1,0 +1,5 @@
+# The file was deleted on disk: the bar offers to recreate it.
+ready
+file scratch crlf.txt split
+file delete-on-disk
+shot file-deleted

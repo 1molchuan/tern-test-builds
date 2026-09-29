@@ -1,0 +1,10 @@
+\e]133;C\a> termview@0.1.0 test
+> vitest run
+
+ \e[31m\e[1mFAIL\e[22m\e[39m src/prompt.test.ts\e[2m > \e[22mbar\e[2m > \e[22mkeeps the frame aligned
+\e[31mAssertionError: expected 79 to be 78\e[39m
+ \e[36m❯\e[39m src/prompt.test.ts:\e[33m42:24\e[39m
+
+\e[2m Test Files \e[22m \e[1m\e[31m1 failed\e[39m\e[22m\e[90m (1)\e[39m
+\e[2m      Tests \e[22m \e[1m\e[31m1 failed\e[39m\e[22m\e[2m | \e[22m\e[1m\e[32m11 passed\e[39m\e[22m\e[90m (12)\e[39m
+\e]133;D;1\a\e]133;A\a\e_npp;b;{"v":1,"ephemeral":false,"left":[{"k":"dir","t":[{"t":"~/work/stencil/crates/","s":"path"},{"t":"termview","s":"anchor"}]},{"k":"vcs","tone":"warning","t":[{"t":"main","s":"branch"},{"t":"2","s":"ahead"},{"t":"2","s":"modified"},{"t":"1","s":"untracked"}]}],"right":[{"k":"status","tone":"error","t":[{"t":"1","s":"num"}]},{"k":"command_execution_time","t":[{"t":"2.3s","s":"num"}]},{"k":"background_jobs","tone":"info","t":[]},{"k":"node_version","t":[{"t":"22.11.0"}]},{"k":"time","tone":"muted","t":[{"t":"10:42:31"}]}]}\e\\e[31m❯\e[39m \e]133;B\a

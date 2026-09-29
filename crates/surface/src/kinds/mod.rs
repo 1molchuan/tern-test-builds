@@ -1,0 +1,146 @@
+//! One module per family of kinds (spec §8).
+//!
+//! Each module has
+//! `render(cx, node, m, pass)` for its kinds; the ones listed below also
+//! have `fit(cx, node, m)` (runs after layout when [`Mounted::fit`] says)
+//! and `unmount(ui, m)` (releases what dropping the element does not).
+//!
+//! Contract for a kind's `render`:
+//! - `m.el` is the node's element (`.sf.sf-<kind>`, common props applied by the
+//!   view). Build inside it on `pass.first`, patch on `pass.props`. Never
+//!   `set_style` on `m.el` (inline style there is the common props'); classes,
+//!   attributes and `set_style_prop` are fine.
+//! - Container kinds set `m.slot` (default `m.el`) and the view reconciles
+//!   children into it after `render`.
+//! - Kinds that own their children ([`Children::Own`]) are rendered on every
+//!   change below them, call [`Cx::child`] for the children they show and set
+//!   `m.kids` to exactly those ids; the view drops the rest.
+//! - Kind state lives in `m.state::<T>()`.
+
+use stencil_term::{Kind, Node};
+use stencil_ui::{HasUi, Tag, Ui};
+
+use crate::view::{Cx, Mounted, Pass};
+
+pub mod chart;
+pub mod chips;
+pub mod chrome;
+pub mod code;
+pub mod data;
+pub mod diff;
+pub mod editor;
+pub mod layout;
+pub mod list;
+pub mod md;
+pub mod media;
+pub mod meter;
+pub mod motion;
+pub mod overlay;
+pub mod picker;
+pub mod prefs;
+pub mod term;
+pub mod text;
+pub mod tool;
+pub mod work;
+
+/// How a kind's children are drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Children {
+	/// Leaf: children are ignored.
+	None,
+	/// The view reconciles them, in order, into the kind's slot.
+	Slot,
+	/// The kind places them itself (lists virtualize, status bars split).
+	Own,
+}
+
+/// How `kind` draws its children.
+pub const fn children(kind: Kind) -> Children {
+	match kind {
+		Kind::Col | Kind::Row | Kind::Overlay => Children::Slot,
+		// A picker's children are its preview.
+		Kind::Picker => Children::Slot,
+		// A segment's children (a context `meter`) sit between its icon and text.
+		Kind::Seg => Children::Slot,
+		// Cards and sections put their `head` child in the header row.
+		Kind::Card | Kind::Section | Kind::List | Kind::Status => Children::Own,
+		// Preview children go where their role says (§5.3).
+		Kind::Prefs => Children::Own,
+		// A tool's body and an agent's expanded content (§7.2, §7.6).
+		Kind::Tool | Kind::Agent => Children::Own,
+		_ => Children::None,
+	}
+}
+
+/// The element a node of `kind` gets.
+pub const fn tag(kind: Kind) -> Tag {
+	match kind {
+		Kind::Badge
+		| Kind::Kbd
+		| Kind::Icon
+		| Kind::Spinner
+		| Kind::Shimmer
+		| Kind::Elapsed
+		| Kind::Rate => Tag::Span,
+		_ => Tag::Div,
+	}
+}
+
+/// Builds or patches `node` (see the module docs).
+pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+	match node.kind() {
+		Kind::Col | Kind::Row | Kind::Card | Kind::Section | Kind::Rule | Kind::Spacer => {
+			layout::render(cx, node, m, pass);
+		},
+		Kind::Text => text::render(cx, node, m, pass),
+		Kind::Md => md::render(cx, node, m, pass),
+		Kind::Code => code::render(cx, node, m, pass),
+		Kind::Diff => diff::render(cx, node, m, pass),
+		Kind::Ansi | Kind::Rows => term::render(cx, node, m, pass),
+		Kind::Math | Kind::Image => media::render(cx, node, m, pass),
+		Kind::Kv | Kind::Table | Kind::Tree => data::render(cx, node, m, pass),
+		Kind::Badge | Kind::Kbd | Kind::Icon => chips::render(cx, node, m, pass),
+		Kind::Spinner | Kind::Shimmer | Kind::Elapsed | Kind::Progress | Kind::Rate => {
+			motion::render(cx, node, m, pass);
+		},
+		Kind::List | Kind::Item | Kind::Tabs => list::render(cx, node, m, pass),
+		Kind::Editor | Kind::Input => editor::render(cx, node, m, pass),
+		Kind::Status | Kind::Seg | Kind::Toast => chrome::render(cx, node, m, pass),
+		Kind::Overlay => overlay::render(cx, node, m, pass),
+		Kind::Picker => picker::render(cx, node, m, pass),
+		Kind::Prefs => prefs::render(cx, node, m, pass),
+		Kind::Chart => chart::render_chart(cx, node, m, pass),
+		Kind::Meter => meter::render(cx, node, m, pass),
+		Kind::Tool => tool::render(cx, node, m, pass),
+		Kind::Checklist | Kind::Agent => work::render(cx, node, m, pass),
+	}
+}
+
+/// Fits `node` to its measured size (layout is up to date).
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	match node.kind() {
+		Kind::Card => layout::fit(cx, node, m),
+		Kind::Text => text::fit(cx, node, m),
+		Kind::Code => code::fit(cx, node, m),
+		Kind::Diff => diff::fit(cx, node, m),
+		Kind::Ansi | Kind::Rows => term::fit(cx, node, m),
+		Kind::Table => data::fit(cx, node, m),
+		Kind::Editor | Kind::Input => editor::fit(cx, node, m),
+		Kind::List => list::fit(cx, node, m),
+		Kind::Status | Kind::Seg => chrome::fit(cx, node, m),
+		Kind::Overlay => overlay::fit(cx, node, m),
+		Kind::Picker => picker::fit(cx, node, m),
+		Kind::Prefs => prefs::fit(cx, node, m),
+		Kind::Tool => tool::fit(cx, node, m),
+		_ => {},
+	}
+}
+
+/// Releases what dropping `m`'s element does not (images, toasts).
+pub fn unmount<A: 'static>(ui: &mut Ui<A>, m: &Mounted) {
+	match m.kind {
+		Kind::Image => media::unmount(ui, m),
+		Kind::Toast => chrome::unmount(ui, m),
+		_ => {},
+	}
+}

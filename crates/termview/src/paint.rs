@@ -5,13 +5,17 @@
 //! Shaping is cached per row and dropped when the row's runs or the cell
 //! metrics change; the theme's colours are read from the element's custom
 //! properties on each paint so theme switches need no redraw from the grid.
+//! With `--tv-contrast` set, text colours too faint for their cell's
+//! background are corrected ([`crate::contrast`], cached per pair); with
+//! `--tv-sel-a`/`--tv-sel-b` the selection takes the wash's colour at its
+//! height in the window.
 
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_term::{Attrs, Palette, Run, Underline};
 use stencil_ui::{
 	PaintCx, Painter,
-	color::Rgba,
+	color::{Rgb8, Rgba},
 	gfx,
 	style::{font_smoothing, text_style},
 	text::{self, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle, WhiteSpace},
@@ -19,7 +23,8 @@ use stencil_ui::{
 
 use crate::{
 	Metrics,
-	look::{Inks, Look, char_cols, look},
+	contrast::{Corrector, selection_tint},
+	look::{Back, Inks, Look, char_cols, look},
 };
 
 /// Opacity of dim (SGR 2) text.
@@ -33,6 +38,10 @@ const MARK_RADIUS: f32 = 2.0;
 pub struct Frame {
 	/// The visible rows, top to bottom.
 	pub rows:        Vec<Row>,
+	/// Each row's top (px from the content box's top) when rows are not
+	/// evenly spaced (surface blocks between them, a pixel scroll); empty:
+	/// row `r` at `r` rows down.
+	pub tops:        Vec<f32>,
 	/// The cell; nothing paints before it is measured.
 	pub metrics:     Option<Metrics>,
 	/// Resolves 256-colour entries.
@@ -41,6 +50,10 @@ pub struct Frame {
 	pub bold_bright: bool,
 	/// Blinking (SGR 5) text is in its hidden phase.
 	pub blink_off:   bool,
+	/// Contrast corrections for the current theme.
+	pub corrector:   Corrector,
+	/// The emphasised search hit on screen: (row, column, columns).
+	pub hit:         Option<(u16, u16, u16)>,
 }
 
 /// One visible row.
@@ -53,8 +66,23 @@ pub struct Row {
 }
 
 impl Row {
+	/// Shows nothing (a surface anchor or a row outside the content); false
+	/// when it already showed nothing.
+	pub fn clear(&mut self) -> bool {
+		if self.runs.as_ref().is_some_and(Vec::is_empty) {
+			return false;
+		}
+		self.runs = Some(Vec::new());
+		self.shaped = None;
+		true
+	}
+
 	/// Shows `runs`, dropping the shaping; false when they are unchanged.
-	pub fn set(&mut self, runs: Vec<Run>) -> bool {
+	/// Powerline separators get runs of their own ([`joins`]).
+	pub fn set(&mut self, mut runs: Vec<Run>) -> bool {
+		if runs.iter().any(|run| run.text.chars().any(separator)) {
+			runs = runs.into_iter().flat_map(split_joins).collect();
+		}
 		if self.runs.as_ref() == Some(&runs) {
 			return false;
 		}
@@ -93,14 +121,25 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	let scale = cx.scale;
 	let snap = |v: f32| (v * scale).round() / scale;
 	let para = ParagraphStyle { white_space: WhiteSpace::Pre, ..ParagraphStyle::default() };
-	let Frame { rows, palette, bold_bright, blink_off, .. } = frame;
+	let Frame { rows, tops: frame_tops, palette, bold_bright, blink_off, corrector, hit, .. } =
+		frame;
+	let hit = *hit;
+	let grid_bg = inks.tone(crate::look::Tone::Bg).to_rgba8().rgb();
+	if let Some(min) = inks.contrast {
+		let anchors: Vec<Rgb8> = (1..=6)
+			.chain(9..=14)
+			.map(|i| inks.tone(crate::look::Tone::Ansi(i)).to_rgba8().rgb())
+			.collect();
+		corrector.prepare(min, grid_bg, &anchors);
+	}
+	let window_h = cx.doc.viewport[1].max(1.0);
 	let mut glyphs = Vec::new();
 	for (r, row) in rows.iter_mut().enumerate() {
 		let Some(runs) = &row.runs else {
 			continue;
 		};
 		#[expect(clippy::cast_precision_loss, reason = "row index of a visible grid")]
-		let top = oy + r as f32 * m.h;
+		let top = oy + frame_tops.get(r).copied().unwrap_or(r as f32 * m.h);
 		let looks: Vec<Look> = runs
 			.iter()
 			.map(|run| look(run, palette, *bold_bright))
@@ -109,14 +148,30 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			let Some(back) = look.back else {
 				continue;
 			};
-			let rect =
-				gfx::Rect::new(ox + f32::from(run.col) * m.w, top, f32::from(run.cols) * m.w, m.h);
+			// Edges on device pixels: neighbouring fills meet without a seam.
+			let (x0, x1) = (
+				snap(ox + f32::from(run.col) * m.w),
+				snap(ox + f32::from(run.col + run.cols) * m.w),
+			);
+			let (y0, y1) = (snap(top), snap(top + m.h));
+			let rect = gfx::Rect::new(x0, y0, x1 - x0, y1 - y0);
 			let radii = match back {
-				crate::look::Back::Mark(_) => gfx::Radii::all(MARK_RADIUS),
+				Back::Mark(_) => gfx::Radii::all(MARK_RADIUS),
 				_ => gfx::Radii::ZERO,
 			};
+			let fill = match (back, inks.sel_grad) {
+				(Back::Selected, Some((a, b))) => {
+					let t = f64::from((top + m.h * 0.5) / window_h);
+					Rgba::from(selection_tint(a, b, t, grid_bg))
+				},
+				_ => inks.back(back),
+			};
+			cx.scene.fill(rect, radii, &gfx::Paint::Solid(fill));
+		}
+		if let Some((_, col, cols)) = hit.filter(|h| usize::from(h.0) == r) {
+			let rect = gfx::Rect::new(ox + f32::from(col) * m.w, top, f32::from(cols) * m.w, m.h);
 			cx.scene
-				.fill(rect, radii, &gfx::Paint::Solid(inks.back(back)));
+				.fill(rect, gfx::Radii::all(MARK_RADIUS), &gfx::Paint::Solid(inks.hit));
 		}
 		let shaped = row.shaped.get_or_insert_with(|| {
 			runs
@@ -140,6 +195,17 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			let left = ox + f32::from(run.col) * m.w;
 			let baseline = snap(top + line.baseline);
 			let mut fg = inks.tone(look.fg);
+			let cell_bg = match look.back {
+				None => Some(grid_bg),
+				Some(Back::Tone(tone)) => Some(inks.tone(tone).to_rgba8().rgb()),
+				Some(Back::Selected | Back::Mark(_)) => None,
+			};
+			if let (Some(_), Some(bg)) = (inks.contrast, cell_bg)
+				&& !joins(&run.text)
+			{
+				let fixed = corrector.get(fg.to_rgba8().rgb(), bg);
+				fg = Rgba::from(fixed).with_alpha(fg.a());
+			}
 			if look.attrs.contains(Attrs::DIM) {
 				fg = fg.fade(DIM);
 			}
@@ -207,6 +273,42 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	}
 }
 
+/// Whether `c` is a powerline separator (U+E0B0–U+E0D7: the solid and thin
+/// arrows, curves and slants between prompt segments).
+fn separator(c: char) -> bool {
+	('\u{e0b0}'..='\u{e0d7}').contains(&c)
+}
+
+/// Whether `text` is only powerline separators and blanks: shapes drawn in
+/// the colour of the neighbouring segment's background, which contrast
+/// correction would pull away from it.
+fn joins(text: &str) -> bool {
+	text.chars().any(separator) && text.chars().all(|c| c == ' ' || separator(c))
+}
+
+/// `run` split where powerline separators start and end (a separator and
+/// the segment text after it often share a pen), so [`joins`] sees the
+/// separators alone. Runs of mixed widths or multicell text stay whole.
+fn split_joins(run: Run) -> Vec<Run> {
+	let mixed = run.text.chars().any(separator) && !run.text.chars().all(separator);
+	let Some(w) = char_cols(&run).filter(|_| mixed && run.multicell.is_none()) else {
+		return vec![run];
+	};
+	let mut out: Vec<Run> = Vec::new();
+	let mut col = run.col;
+	for c in run.text.chars() {
+		match out.last_mut() {
+			Some(last) if last.text.chars().next_back().map(separator) == Some(separator(c)) => {
+				last.text.push(c);
+				last.cols += w;
+			},
+			_ => out.push(Run { text: c.to_string(), col, cols: w, ..run.clone() }),
+		}
+		col += w;
+	}
+	out
+}
+
 /// Draws an underline of `style` across `width` px from (`x`, `y`), `t` px
 /// thick.
 fn underline(
@@ -259,5 +361,40 @@ fn underline(
 			let dash = gfx::Dash { pattern: vec![3.0 * t, 2.0 * t], offset: 0.0 };
 			cx.scene.stroke(&line, t, &paint, Some(dash), false);
 		},
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_term::Pen;
+
+	use super::*;
+
+	#[test]
+	fn a_separator_sharing_a_pen_with_text_gets_a_run_of_its_own() {
+		let run = Run {
+			text: "\u{e0b0} ~/w \u{e0b1}\u{e0b1}x".to_owned(),
+			pen: Pen::default(),
+			link: 0,
+			mark: 0,
+			selected: false,
+			col: 3,
+			cols: 9,
+			multicell: None,
+		};
+		let mut row = Row::default();
+		row.set(vec![run]);
+		let parts: Vec<(&str, u16, u16, bool)> = row
+			.runs
+			.iter()
+			.flatten()
+			.map(|r| (r.text.as_str(), r.col, r.cols, joins(&r.text)))
+			.collect();
+		assert_eq!(parts, [
+			("\u{e0b0}", 3, 1, true),
+			(" ~/w ", 4, 5, false),
+			("\u{e0b1}\u{e0b1}", 9, 2, true),
+			("x", 11, 1, false),
+		]);
 	}
 }

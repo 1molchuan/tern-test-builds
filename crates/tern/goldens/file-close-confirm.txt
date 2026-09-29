@@ -1,0 +1,11 @@
+# Closing a dirty block asks Save / Don't save / Cancel; Don't save closes it.
+ready
+file scratch sample.rs split
+file select 0 0
+type "// unsaved\n"
+key Meta+w
+wait 300
+shot file-close-confirm
+dialog button 1
+wait 300
+shot file-close-confirm-after

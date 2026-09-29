@@ -57,13 +57,27 @@ pub fn info_plist(
 				FileRole::Viewer => "Viewer",
 			};
 			entry(&mut out, 3, "CFBundleTypeRole", role);
-			let rank = if kind.uti.is_some() { "Owner" } else { "Alternate" };
+			let rank = if kind.uti.is_some() {
+				"Owner"
+			} else {
+				"Alternate"
+			};
 			entry(&mut out, 3, "LSHandlerRank", rank);
 			if let Some(uti) = &kind.uti {
 				strings(&mut out, 3, "LSItemContentTypes", [uti.as_str()]);
 			} else {
-				strings(&mut out, 3, "CFBundleTypeExtensions", kind.extensions.iter().map(String::as_str));
-				strings(&mut out, 3, "CFBundleTypeMIMETypes", kind.mime_types.iter().map(String::as_str));
+				strings(
+					&mut out,
+					3,
+					"CFBundleTypeExtensions",
+					kind.extensions.iter().map(String::as_str),
+				);
+				strings(
+					&mut out,
+					3,
+					"CFBundleTypeMIMETypes",
+					kind.mime_types.iter().map(String::as_str),
+				);
 			}
 			if let Some(icon) = kind.icon.as_ref().and_then(|icon| icon.file_name()) {
 				entry(&mut out, 3, "CFBundleTypeIconFile", &icon.to_string_lossy());
@@ -87,7 +101,12 @@ pub fn info_plist(
 			strings(&mut out, 3, "UTTypeConformsTo", ["public.data"]);
 			line(&mut out, 3, "<key>UTTypeTagSpecification</key>");
 			line(&mut out, 3, "<dict>");
-			strings(&mut out, 4, "public.filename-extension", kind.extensions.iter().map(String::as_str));
+			strings(
+				&mut out,
+				4,
+				"public.filename-extension",
+				kind.extensions.iter().map(String::as_str),
+			);
 			strings(&mut out, 4, "public.mime-type", kind.mime_types.iter().map(String::as_str));
 			line(&mut out, 3, "</dict>");
 			if let Some(icon) = kind.icon.as_ref().and_then(|icon| icon.file_name()) {
@@ -117,7 +136,12 @@ fn entry(out: &mut String, depth: usize, key: &str, value: &str) {
 }
 
 /// Appends a string-array entry (nothing for no values).
-fn strings<'a>(out: &mut String, depth: usize, key: &str, values: impl IntoIterator<Item = &'a str>) {
+fn strings<'a>(
+	out: &mut String,
+	depth: usize,
+	key: &str,
+	values: impl IntoIterator<Item = &'a str>,
+) {
 	let mut values = values.into_iter().peekable();
 	if values.peek().is_none() {
 		return;
@@ -159,7 +183,10 @@ mod tests {
 	#[test]
 	fn declares_schemes_and_both_kinds_of_file_types() {
 		let associations = Associations {
-			schemes:    vec![UrlScheme { scheme: String::from("kraken"), name: String::from("Kraken link") }],
+			schemes:    vec![UrlScheme {
+				scheme: String::from("kraken"),
+				name:   String::from("Kraken link"),
+			}],
 			file_types: vec![
 				FileType {
 					name:       String::from("Kraken workspace"),
@@ -181,15 +208,24 @@ mod tests {
 		};
 		let plist = info_plist(&app(), &associations, "kraken", "0.1.0");
 		assert!(plist.contains("<string>Kraken &amp; Co</string>"));
-		assert!(plist.contains("<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n\t\t\t\t<string>kraken</string>"));
+		assert!(plist.contains(
+			"<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n\t\t\t\t<string>kraken</string>"
+		));
 		// A type the app defines is owned, named by its UTI and exported.
 		assert!(plist.contains("<string>Owner</string>"));
-		assert!(plist.contains("<key>LSItemContentTypes</key>\n\t\t\t<array>\n\t\t\t\t<string>so.stencil.kraken.workspace</string>"));
-		assert!(plist.contains("<key>UTTypeIdentifier</key>\n\t\t\t<string>so.stencil.kraken.workspace</string>"));
+		assert!(plist.contains(
+			"<key>LSItemContentTypes</key>\n\t\t\t<array>\n\t\t\t\t<string>so.stencil.kraken.\
+			 workspace</string>"
+		));
+		assert!(plist.contains(
+			"<key>UTTypeIdentifier</key>\n\t\t\t<string>so.stencil.kraken.workspace</string>"
+		));
 		assert!(plist.contains("<key>UTTypeIconFile</key>\n\t\t\t<string>doc.icns</string>"));
 		// An existing type is an alternate handler found by extension.
 		assert!(plist.contains("<string>Alternate</string>"));
-		assert!(plist.contains("<key>CFBundleTypeExtensions</key>\n\t\t\t<array>\n\t\t\t\t<string>md</string>"));
+		assert!(plist.contains(
+			"<key>CFBundleTypeExtensions</key>\n\t\t\t<array>\n\t\t\t\t<string>md</string>"
+		));
 		assert_eq!(plist.matches("<key>UTTypeIdentifier</key>").count(), 1);
 	}
 

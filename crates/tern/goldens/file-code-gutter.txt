@@ -1,0 +1,7 @@
+# The gutter across the 99→100 digit boundary: numbers right-aligned in a
+# three-digit column after a lead, the caret line's number in the secondary ink,
+# the git and fold lanes reserved between the numbers and the text.
+ready
+file open sample.rs split
+file goto 100
+shot file-code-gutter

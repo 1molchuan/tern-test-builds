@@ -1,0 +1,107 @@
+//! Glyph pixels survive font-key churn, atlas eviction and retained layers.
+
+use glam::{Mat4, Vec3};
+use stencil_color::{Rgba, Rgba8};
+use stencil_gfx::{
+	AtlasGeometry, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, Layer, Paint, Rect,
+	Renderer, Scene,
+};
+
+struct Glyphs;
+
+fn key(font: u32, glyph: u32) -> GlyphKey {
+	GlyphKey((u64::from(font) << 32) | (u64::from(glyph) << 8) | u64::from(font & 3))
+}
+
+const fn metrics(key: GlyphKey) -> (u32, u32, i32, i32, bool) {
+	let font = (key.0 >> 32) as u32;
+	let glyph = ((key.0 >> 8) & 0xffff) as u32;
+	let width = 5 + glyph % 4;
+	let height = 5 + font % 4;
+	(
+		width,
+		height,
+		(glyph % 5) as i32 - 2,
+		(height + (font >> 2) % 3) as i32,
+		!glyph.is_multiple_of(2),
+	)
+}
+
+const fn ink(key: GlyphKey, x: u32, y: u32) -> bool {
+	(x * 3 + y * 5 + (key.0 >> 32) as u32 + ((key.0 >> 8) & 0xffff) as u32) % 7 < 3
+}
+
+impl GlyphSource for Glyphs {
+	fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage> {
+		let (width, height, left, top, color) = metrics(key);
+		let mut data = Vec::new();
+		for y in 0..height {
+			for x in 0..width {
+				let alpha = if ink(key, x, y) { 255 } else { 0 };
+				if color {
+					data.extend_from_slice(&[0, 0, 0, alpha]);
+				} else {
+					data.push(alpha);
+				}
+			}
+		}
+		Some(GlyphImage { width, height, left, top, data, color })
+	}
+}
+
+#[test]
+fn cached_and_redrawn_glyphs_survive_font_and_atlas_churn() {
+	let gpu = Gpu::new().expect("Metal device");
+	// More pages than live glyphs per sheet keeps page pinning from exhausting
+	// this frame's budget; successive font sizes still evict pages many times.
+	// A layer cache hit must remain independent of the overwritten atlas slots.
+	let geometry = AtlasGeometry { page: 16, mono_pages: 8, color_pages: 8 };
+	let mut renderer = Renderer::with_atlas_geometry(&gpu, geometry);
+	for frame in 0..96_u32 {
+		let width = if frame % 2 == 0 { 128 } else { 160 };
+		// Revisit the original font after eviction, and alternate the cached
+		// row's bounds to force its retained pixels to be regenerated too.
+		let font = if frame % 17 == 16 { 0 } else { frame + 1 };
+		let cached_width = if (frame / 16) % 2 == 0 { 112 } else { 120 };
+		let shift = (frame % 3) * 2;
+		let mut scene = Scene::new();
+		for (row, face, extent, dx) in [(0, 0, cached_width, 0), (1, font, width, shift)] {
+			let mut layer = Layer::new(Rect::new(0.0, (row * 24) as f32, extent as f32, 24.0));
+			layer.transform = Mat4::from_translation(Vec3::new(dx as f32, 0.0, 0.0));
+			scene.push_layer(layer);
+			let glyphs: Vec<_> = (0..6)
+				.map(|glyph| GlyphInstance {
+					key: key(face, glyph),
+					x:   (8 + glyph * 16) as f32,
+					y:   (16 + row * 24) as f32,
+				})
+				.collect();
+			scene.glyphs(&glyphs, &Paint::Solid(Rgba::BLACK));
+			scene.pop_layer();
+		}
+		let image = renderer.render_to_image(&gpu, &scene, &mut Glyphs, width, 56, 1.0, Rgba::WHITE);
+		for (row, face, dx) in [(0, 0, 0), (1, font, shift)] {
+			for glyph in 0..6 {
+				let key = key(face, glyph);
+				let (w, h, left, top, _) = metrics(key);
+				let x0 = (8 + glyph * 16 + dx) as i32 + left;
+				let y0 = 16 + row * 24 - top;
+				for y in -1..=h as i32 {
+					for x in -1..=w as i32 {
+						let inside = x >= 0 && y >= 0 && x < w as i32 && y < h as i32;
+						let shade = if inside && ink(key, x as u32, y as u32) {
+							0
+						} else {
+							255
+						};
+						assert_eq!(
+							image.pixel((x0 + x) as u32, (y0 + y) as u32),
+							Rgba8([shade, shade, shade, 255]),
+							"frame {frame}, row {row}, font {face}, glyph {glyph}, texel ({x}, {y})"
+						);
+					}
+				}
+			}
+		}
+	}
+}

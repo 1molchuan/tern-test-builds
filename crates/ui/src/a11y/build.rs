@@ -19,7 +19,9 @@ use super::{
 use crate::{
 	AttrValue, Document, Node as DomNode, NodeId, NodeKind, Tag,
 	css::{Keyword, Property},
-	gfx, input, layout, paint,
+	gfx,
+	input::{self, edit::EditState},
+	layout, paint,
 };
 
 /// Buffers reused across builds.
@@ -273,8 +275,18 @@ impl Builder<'_, '_> {
 		let invisible =
 			matches!(style.keyword(Property::Visibility), Some(Keyword::Hidden | Keyword::Collapse));
 		let focusable = input::focusable(doc, id);
+		let edit = n.input.edit.as_deref();
 		let role = if invisible || matches!(tag, Tag::Html | Tag::Body) {
 			None
+		} else if let Some(edit) = edit
+			&& n.attr(names.role).is_none()
+		{
+			// An edit context is a text box unless the author says otherwise.
+			Some(if edit.context.multiline {
+				Role::MultilineTextInput
+			} else {
+				Role::TextInput
+			})
 		} else {
 			self.role(id, n, tag, listeners, focusable, ctx)
 		};
@@ -287,6 +299,8 @@ impl Builder<'_, '_> {
 		let disabled = self.fill(&mut node, id, n, tag, role, listeners, focusable, ctx);
 		if tag.is_text_field() {
 			self.field(&mut node, id, n, role, disabled);
+		} else if let Some(edit) = edit {
+			self.edit(&mut node, id, edit, disabled, ctx);
 		} else if !roles::leaf(role) && !matches!(tag, Tag::Img | Tag::Svg | Tag::Hr) {
 			self.children(id, ctx);
 		}
@@ -371,6 +385,14 @@ impl Builder<'_, '_> {
 			.or_else(|| (role == Role::Heading).then_some(2));
 		if let Some(level) = level {
 			node.set_level(level);
+		}
+		// ARIA's one-based position is AccessKit's zero-based one; AccessKit
+		// reads the set size from the item before its container.
+		if let Some(size) = number(n.attr(names.aria_setsize)).filter(|size| *size >= 1.0) {
+			node.set_size_of_set(size as usize);
+		}
+		if let Some(pos) = number(n.attr(names.aria_posinset)).filter(|pos| *pos >= 1.0) {
+			node.set_position_in_set(pos as usize - 1);
 		}
 		let checked = tristate(n.attr(names.aria_checked));
 		if roles::checkable(role) {
@@ -552,7 +574,13 @@ impl Builder<'_, '_> {
 		{
 			node.set_placeholder(placeholder.trim());
 		}
-		node.set_text_selection(text::selection(&input.value, id, &runs, input.anchor, input.caret));
+		node.set_text_selection(text::selection(
+			&input.value,
+			id,
+			&runs,
+			0,
+			(input.anchor, input.caret),
+		));
 		if !disabled {
 			node.add_action(Action::SetTextSelection);
 			if !node.is_read_only() {
@@ -562,6 +590,34 @@ impl Builder<'_, '_> {
 		}
 		let m = self.matrix(id);
 		text::push_runs(self.doc, id, &runs, &m, masked, &mut self.out, &mut self.scratch.kids);
+		self.scratch.runs = runs;
+	}
+
+	/// An edit context's read-only state and, once its app reported a text
+	/// window, that window as value, selection and text runs (in place of
+	/// the element's DOM content); before that, its DOM content.
+	fn edit(&mut self, node: &mut Node, id: NodeId, edit: &EditState, disabled: bool, ctx: Ctx) {
+		let read_only = edit.context.read_only || node.is_read_only();
+		if read_only {
+			node.set_read_only();
+		}
+		let Some(window) = &edit.text else {
+			self.children(id, ctx);
+			return;
+		};
+		let mut runs = std::mem::take(&mut self.scratch.runs);
+		text::edit_runs(window, &mut runs);
+		node.set_value(window.text.as_str());
+		let base = text::edit_base(window);
+		node.set_text_selection(text::selection(&window.text, id, &runs, base, window.selection));
+		if !disabled {
+			node.add_action(Action::SetTextSelection);
+			if !read_only {
+				node.add_action(Action::ReplaceSelectedText);
+			}
+		}
+		let m = self.matrix(id);
+		text::push_edit_runs(self.doc, id, window, &runs, &m, &mut self.out, &mut self.scratch.kids);
 		self.scratch.runs = runs;
 	}
 

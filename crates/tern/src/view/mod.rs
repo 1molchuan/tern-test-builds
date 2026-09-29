@@ -10,31 +10,90 @@
 //! ([`tabbar`]). The panel holds the active tab's panes ([`stage`]: one
 //! `stencil_termview::Grid` per pane, dividers, exit and error cards, the
 //! empty state). Overlays: the ⌘K palette ([`palette`]), the find bar
-//! ([`find`]), the rename field and context menus ([`menus`]).
+//! ([`find`]), the rename field and context menus ([`menus`]), the
+//! needs-attention inbox under its chrome badge ([`inbox`]), the quick
+//! pickers ([`picker`]: interface style, go to directory, insert path,
+//! move pane to tab), the glass HUD's opacity and blur sliders ([`glass`]),
+//! the host popover and the Add remote host dialog ([`hosts`]), and the FPS
+//! meter ([`fps`]). Tabs lie along the top or down the
+//! side ([`vtabs`], ⇧⌘S), each with its Deck icon ([`deck`]); panes are dragged
+//! onto each other or onto tabs ([`panedrag`]); the status line shows in
+//! every layout on request ([`status`]); tab peek and Mission Control
+//! float over the panel ([`peek`]). Settings… (⌘,) docks the preferences
+//! as a sheet at the stage's right edge, the panes live beside it
+//! ([`prefs`], the kit's scaffold).
 //!
 //! State lives in the [`Session`]; handlers call session methods and then
 //! [`Tern::render`], which lets every module sync its DOM from the session
 //! (each keeps what it last rendered and rebuilds only what changed).
 
+pub mod automation;
+pub mod browser;
 pub mod commands;
+pub mod csd;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod daemon;
+pub mod deck;
+pub mod file;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod fileworld;
+pub mod files;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod filesworld;
 pub mod find;
+pub mod fps;
+pub mod glass;
+pub mod hosts;
+pub mod inbox;
 mod keys;
+pub mod melt;
 pub mod menus;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod navworld;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod open;
 pub mod palette;
+pub mod panedrag;
+pub mod peek;
+pub mod picker;
+pub mod pip;
+pub mod place;
+pub mod prefs;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod qol;
+pub mod quicklook;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod remoteworld;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod screenshot;
+pub mod sessions;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod sessworld;
 pub mod shell;
 pub mod sidebar;
 pub mod stage;
+pub mod status;
+pub mod surface;
 pub mod tabbar;
+#[cfg(target_os = "linux")]
+pub mod tabwindows;
+pub mod termlinks;
+pub mod theme_picker;
 pub mod topbar;
+pub mod vtabs;
 pub mod window;
+// The app's command line, scenarios and world commands: native binaries only.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod world;
+pub mod zoom;
 
 use stencil_kit::Theme;
+use stencil_platform::Backdrop;
 use stencil_termview::{GridMut, TermHost};
 use stencil_ui::{HasUi, NodeId, Ui};
 
 use crate::{
-	session::Session,
+	session::{Polled, Session},
 	settings::{Layout, ThemePref},
 };
 
@@ -43,8 +102,22 @@ const SHEETS: &[(&str, &str)] = &[
 	stencil_termview::SHEET,
 	("shell.css", include_str!("../../styles/shell.css")),
 	("stage.css", include_str!("../../styles/stage.css")),
+	("place.css", include_str!("../../styles/place.css")),
 	("overlays.css", include_str!("../../styles/overlays.css")),
 	("layouts.css", include_str!("../../styles/layouts.css")),
+	("themes.css", include_str!("../../styles/themes.css")),
+	("inbox.css", include_str!("../../styles/inbox.css")),
+	("peek.css", include_str!("../../styles/peek.css")),
+	("deck.css", include_str!("../../styles/deck.css")),
+	("tabs.css", include_str!("../../styles/tabs.css")),
+	("picker.css", include_str!("../../styles/picker.css")),
+	("sessions.css", include_str!("../../styles/sessions.css")),
+	("hosts.css", include_str!("../../styles/hosts.css")),
+	("style.css", include_str!("../../styles/style.css")),
+	("prefs.css", include_str!("../../styles/prefs.css")),
+	("files.css", include_str!("../../styles/files.css")),
+	("studio.css", include_str!("../../styles/studio.css")),
+	("pip.css", include_str!("../../styles/pip.css")),
 ];
 
 /// Cascade order base for [`SHEETS`]: after every kit rule; each sheet gets
@@ -67,39 +140,102 @@ pub struct Regions {
 /// The app: its document, the session and every mounted view.
 pub struct Tern {
 	/// The document.
-	pub ui:      Ui<Self>,
+	pub ui:           Ui<Self>,
 	/// App state.
-	pub session: Session,
+	pub session:      Session,
 	/// The applied theme.
-	pub theme:   Theme,
+	pub theme:        Theme,
 	/// The system appearance is dark (for [`ThemePref::System`]).
-	pub dark:    bool,
+	pub dark:         bool,
 	/// Mount points.
-	pub regions: Regions,
+	pub regions:      Regions,
 	/// Topbar refs.
-	pub topbar:  topbar::Topbar,
+	pub topbar:       topbar::Topbar,
 	/// Sidebar refs.
-	pub sidebar: sidebar::Sidebar,
+	pub sidebar:      sidebar::Sidebar,
 	/// Tab bar and status line refs.
-	pub tabbar:  tabbar::Tabbar,
+	pub tabbar:       tabbar::Tabbar,
 	/// The layout the window's traffic lights were last placed for.
-	pub lights:  Option<Layout>,
+	pub lights:       Option<Layout>,
+	/// What the window was last told to show behind its content.
+	pub backdrop:     Option<Backdrop>,
 	/// The panes.
-	pub stage:   stage::Stage,
+	pub stage:        stage::Stage,
 	/// The ⌘K palette.
-	pub palette: palette::Palette,
+	pub palette:      palette::Palette,
 	/// The find bar.
-	pub find:    find::Find,
+	pub find:         find::Find,
 	/// The open context menu or rename field.
-	pub menus:   menus::Menus,
+	pub menus:        menus::Menus,
 	/// ⌘Q or the window asked to quit.
-	pub quit:    bool,
+	pub quit:         bool,
 	/// The running world command's real-time state.
-	pub script:  world::Script,
-	/// A clipboard paste waits for the host ([`Doc::sync`](stencil_window::Doc::sync)).
-	pub paste:   bool,
+	#[cfg(not(target_arch = "wasm32"))]
+	pub script:       world::Script,
+	/// A clipboard paste waits for the host
+	/// ([`Doc::sync`](stencil_window::Doc::sync)).
+	pub paste:        bool,
 	/// Shell calls to the system (open files and links).
-	pub system:  stencil_window::System,
+	pub system:       stencil_window::System,
+	/// Quick pickers (interface style, go to directory, insert path, move
+	/// pane).
+	pub picker:       picker::Picker,
+	/// The vertical tab list.
+	pub vtabs:        vtabs::Vtabs,
+	/// A pane being dragged to a new place.
+	pub pane_drag:    panedrag::PaneDrag,
+	/// The classic layout's status bar.
+	pub statusbar:    status::Statusbar,
+	/// The theme picker.
+	pub theme_picker: theme_picker::ThemePicker,
+	/// The glass HUD.
+	pub glass:        glass::Hud,
+	/// The FPS meter.
+	pub fps:          fps::Meter,
+	/// The colours the window is tinted with (compared, not the catalogue
+	/// index: omp's themes reload while Tern runs).
+	pub tint:         Option<crate::themes::Variant>,
+	/// The needs-attention inbox: its badges and popover.
+	pub inbox:        inbox::Inbox,
+	/// Tab peek and Mission Control.
+	pub peek:         peek::Peek,
+	/// The window's wake until the first frame is up (then the session's
+	/// shells start; see [`window`]).
+	pub launch:       window::Launch,
+	/// The session buttons.
+	pub sessions:     sessions::Sessions,
+	/// The host buttons, popover and Add remote host dialog.
+	pub hosts:        hosts::Hosts,
+	/// The preferences page.
+	pub prefs:        prefs::Prefs,
+	/// The Files pane (the file tree).
+	pub tree:         files::TreeView,
+	/// The native menu bar ([`window::menu_bar`]).
+	pub bar:          stencil_window::Menus,
+	/// The window controls drawn without server-side decorations.
+	pub csd:          csd::Csd,
+	/// Linux: this window's tab and the other tabs' windows
+	/// ([`tabwindows`]).
+	#[cfg(target_os = "linux")]
+	pub tab_window:   tabwindows::TabWindow,
+	/// Pinching the font size.
+	pub zoom:         zoom::Zoom,
+	/// Pictures in picture: drags, flights, decks, stash tabs.
+	pub pip:          pip::Pips,
+	/// Open files: their documents and the file service.
+	pub files:        file::Files,
+	/// The force-click peek over a file block.
+	pub quicklook:    quicklook::QuickLook,
+	/// Scripts driving browser blocks' pages ([`automation`]).
+	pub automation:   automation::Automation,
+	/// `tern open --wait` commands of the programs this window runs.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub opens:        open::Opens,
+	/// ⌘-click on file paths in terminal output.
+	pub links:        termlinks::TermLinks,
+	/// The open question whether to replace a stale daemon ([`daemon::ask`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub daemon_ask:   Option<stencil_window::DialogId>,
 }
 
 impl Tern {
@@ -112,6 +248,13 @@ impl Tern {
 			let errors = ui.add_sheet(name, css, SHEET_LINE * (i as u32 + 1));
 			debug_assert!(errors.is_empty(), "{name}: {errors:?}");
 		}
+		stencil_surface::add_sheets(&mut ui);
+		// The file views' sheets, after Tern's own bands.
+		let base = SHEET_LINE * (SHEETS.len() as u32 + 1);
+		for (i, (name, css)) in stencil_editor::SHEETS.iter().enumerate() {
+			let errors = ui.add_sheet(name, css, base + SHEET_LINE * i as u32);
+			debug_assert!(errors.is_empty(), "{name}: {errors:?}");
+		}
 		let mut app = Self {
 			ui,
 			session,
@@ -122,47 +265,148 @@ impl Tern {
 			sidebar: sidebar::Sidebar::default(),
 			tabbar: tabbar::Tabbar::default(),
 			lights: None,
+			backdrop: None,
 			stage: stage::Stage::default(),
 			palette: palette::Palette::default(),
 			find: find::Find::default(),
 			menus: menus::Menus::default(),
 			quit: false,
+			#[cfg(not(target_arch = "wasm32"))]
 			script: world::Script::default(),
 			paste: false,
 			system: stencil_window::System::default(),
+			picker: picker::Picker::default(),
+			vtabs: vtabs::Vtabs::default(),
+			pane_drag: panedrag::PaneDrag::default(),
+			statusbar: status::Statusbar::default(),
+			theme_picker: theme_picker::ThemePicker::default(),
+			glass: glass::Hud::default(),
+			fps: fps::Meter::default(),
+			tint: None,
+			inbox: inbox::Inbox::default(),
+			peek: peek::Peek::default(),
+			launch: window::Launch::default(),
+			sessions: sessions::Sessions::default(),
+			hosts: hosts::Hosts::default(),
+			prefs: prefs::Prefs::default(),
+			tree: files::TreeView::default(),
+			bar: stencil_window::Menus::default(),
+			csd: csd::Csd::default(),
+			#[cfg(target_os = "linux")]
+			tab_window: tabwindows::TabWindow::default(),
+			zoom: zoom::Zoom::default(),
+			pip: pip::Pips::default(),
+			files: file::Files::default(),
+			quicklook: quicklook::QuickLook::default(),
+			automation: automation::Automation::default(),
+			#[cfg(not(target_arch = "wasm32"))]
+			opens: open::Opens::default(),
+			links: termlinks::TermLinks::default(),
+			#[cfg(not(target_arch = "wasm32"))]
+			daemon_ask: None,
 		};
+		app.bar.set_bar(window::menu_bar(app.session.settings.file_tree.open));
 		shell::mount(&mut app);
+		picker::mount(&mut app);
+		panedrag::mount(&mut app);
+		status::mount(&mut app);
+		theme_picker::mount(&mut app);
+		glass::mount(&mut app);
+		fps::mount(&mut app);
+		inbox::mount(&mut app);
+		peek::mount(&mut app);
+		zoom::mount(&mut app);
+		pip::mount(&mut app);
+		sessions::mount(&mut app);
+		hosts::mount(&mut app);
+		prefs::mount(&mut app);
 		app.render();
 		app
 	}
 
 	/// Re-renders every view from the session and shows queued toasts and
-	/// clipboard writes.
+	/// clipboard writes; waits a frame while the melt captures the last
+	/// one ([`melt::hold`]).
 	pub fn render(&mut self) {
+		// Blocks closed since: what scripts did with them goes.
+		automation::forget_gone(self);
+		if melt::hold(self) {
+			return;
+		}
 		self.apply_theme();
 		shell::sync(self);
+		picker::sync_style(self);
+		vtabs::sync(self);
+		status::sync(self);
+		// The topbar measures the session and host buttons beside its crumbs.
+		sessions::sync(self);
+		hosts::sync(self);
 		topbar::sync(self);
 		sidebar::sync(self);
 		tabbar::sync(self);
 		stage::sync(self);
+		// The stage fits the grids to their panes: the views naming grid
+		// sizes (the status line, the pane rows, the tabs' details) catch up
+		// in this same render rather than with whatever renders next.
+		status::sync(self);
+		sidebar::sync(self);
+		tabbar::sync(self);
+		prefs::sync(self);
+		files::sync(self);
+		peek::sync(self);
 		find::sync(self);
 		palette::sync(self);
+		inbox::sync(self);
 		for toast in std::mem::take(&mut self.session.toasts) {
 			stencil_kit::toast_level(&mut self.ui, toast.level, &toast.text, &toast.sub);
 		}
 		if let Some(text) = self.session.clipboard.take() {
 			self.ui.input.copied = Some(text);
 		}
+		#[cfg(not(target_arch = "wasm32"))]
+		open::sync(self);
+		self.session.publish();
 	}
 
-	/// Applies terminal output and re-renders when anything changed.
+	/// Applies terminal output and re-renders what changed: output alone
+	/// re-syncs only the views that show screens ([`Self::render_screens`]).
 	pub fn poll(&mut self) {
-		if self.session.poll() {
-			self.render();
+		picker::poll(self);
+		files::poll(self);
+		palette::poll(self);
+		file::poll(self);
+		termlinks::poll(self);
+		#[cfg(not(target_arch = "wasm32"))]
+		hosts::poll(self);
+		#[cfg(not(target_arch = "wasm32"))]
+		open::poll(self);
+		match self.session.poll() {
+			Polled::State => self.render(),
+			Polled::Screens => self.render_screens(),
+			Polled::Nothing => {},
 		}
+		automation::run(self);
 	}
 
-	/// The theme the settings and the system appearance select.
+	/// Re-syncs the views that read panes' screens after output that
+	/// changed nothing else: the stage's grids, then the line counts and
+	/// sizes the status line, the pane rows and the tabs show, the peek's
+	/// thumbnails and find's matches. The rest of the chrome, the theme and
+	/// the published structure depend on the session's state alone.
+	fn render_screens(&mut self) {
+		if melt::hold(self) {
+			return;
+		}
+		stage::sync(self);
+		status::sync(self);
+		sidebar::sync(self);
+		tabbar::sync(self);
+		peek::sync(self);
+		find::sync(self);
+	}
+
+	/// The appearance the settings and the system select: which of the dark
+	/// and light theme choices applies ([`crate::session::Session::theme`]).
 	pub const fn wanted_theme(&self) -> Theme {
 		match self.session.settings.theme {
 			ThemePref::Light => Theme::Light,
@@ -177,16 +421,43 @@ impl Tern {
 		}
 	}
 
-	/// Sets `data-theme` when the wanted theme changed.
+	/// Whether the dark theme choice applies.
+	pub const fn dark_slot(&self) -> bool {
+		matches!(self.wanted_theme(), Theme::Dark)
+	}
+
+	/// Sets `data-theme` to the shown theme's own appearance (the picker's
+	/// preview, else the preferences gallery's, else the choice for the
+	/// wanted appearance), and re-tints the window and the programs when
+	/// the shown colours changed.
 	fn apply_theme(&mut self) {
-		let theme = self.wanted_theme();
+		theme_picker::catalogue(self);
+		let shown = theme_picker::shown(self);
+		let Some(chosen) = self.session.themes.get(shown) else {
+			return;
+		};
+		let (variant, theme) = (
+			chosen.variant,
+			if chosen.dark {
+				Theme::Dark
+			} else {
+				Theme::Light
+			},
+		);
 		if theme != self.theme || Theme::current(&self.ui) != theme {
 			self.theme = theme;
 			theme.apply(&mut self.ui);
-			let dark = theme == Theme::Dark;
-			self.session.set_dark(dark);
-			stage::apply_theme(self, dark);
 		}
+		theme_picker::contrast(self, self.session.settings.contrast.applies(theme == Theme::Dark));
+		if self.tint != Some(variant) {
+			let fade = self.tint.is_some();
+			self.tint = Some(variant);
+			theme_picker::tint(self, &variant, fade);
+			self.session.set_colors(crate::profile::theme(&variant));
+		}
+		self
+			.session
+			.set_surface_view(theme == Theme::Dark, self.ui.reduced_motion);
 	}
 }
 
@@ -212,13 +483,30 @@ impl TermHost for Tern {
 		keys::kept(self, key, mods)
 	}
 
-	fn grid_typed(&mut self, _id: u64) {
+	fn grid_typed(&mut self, id: u64) {
 		tabbar::typed(self);
+		pip::typed(self, id);
 	}
 
-	/// Through the window's system integration (a failure becomes a toast).
-	fn open_url(&mut self, url: &str) {
-		self.system.open_url(url);
+	/// A `file://` link opens the file in a file block (⌥: beside, else the
+	/// default place; a host that is not this machine resolves to the pane's
+	/// host). Anything else goes through the window's system integration (a
+	/// failure becomes a toast); ⌥⌘-click opens it in a browser block beside
+	/// pane `id`.
+	fn open_url(&mut self, id: u64, url: &str, mods: stencil_ui::Modifiers) {
+		if let Some((path, line, col)) = file::file_url(url) {
+			let host = crate::session::hosts::host_of(id);
+			self.session.focus(id);
+			let how = if mods.alt { file::Where::Beside } else { file::Where::Default };
+			file::open(self, file::Open { file: file::FileRef { host, path }, line, col, how });
+			return;
+		}
+		if mods.alt {
+			self.session.focus(id);
+			browser::open(self, url);
+		} else {
+			self.system.open_url(url);
+		}
 	}
 
 	fn grid_pressed(&mut self, id: u64) {
@@ -228,13 +516,20 @@ impl TermHost for Tern {
 			self.render();
 		}
 	}
+
+	/// Copy on select, when the setting asks for it.
+	fn grid_selected(&mut self, id: u64) {
+		if self.session.settings.copy_on_select {
+			keys::copy(self, id);
+		}
+	}
 }
 
 #[cfg(test)]
 mod tests {
 	#[test]
 	fn stylesheets_parse() {
-		for (name, css) in super::SHEETS {
+		for (name, css) in super::SHEETS.iter().chain(stencil_editor::SHEETS) {
 			let (_, errors) = stencil_ui::css::parse_stylesheet(css, name, 0);
 			assert!(errors.is_empty(), "{name}: {errors:?}");
 		}

@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use stencil_icons::Icon;
-use stencil_kit::fuzzy::fuzzy;
+use stencil_kit::{fuzzy::fuzzy, prefs::Page as _};
 
 use super::Scope;
 use crate::{
@@ -148,6 +148,14 @@ pub enum Action {
 	StageOpen(bool),
 	/// Open the open file in the external editor.
 	EditOpen,
+	/// Edit the open working-tree file in place.
+	EditFile,
+	/// Save the edited file.
+	SaveFile,
+	/// Revert the edited file to its saved text.
+	RevertFile,
+	/// Stop editing.
+	DoneEditing,
 	/// Stage, unstage or discard the picked diff rows.
 	Rows(RowAction),
 	/// Commit the composer (and push).
@@ -363,6 +371,10 @@ pub struct OpenCtx {
 	pub picked:   bool,
 	/// The diff has hunks to step through.
 	pub has_hunk: bool,
+	/// The working-tree file can be edited here.
+	pub can_edit: bool,
+	/// It is being edited.
+	pub editing:  bool,
 }
 
 /// The active repository, as the palette sees it.
@@ -584,7 +596,7 @@ fn editor(ctx: &Context<'_>) -> Vec<Item> {
 	};
 	let g = Group::Editor;
 	let mut items = Vec::new();
-	if open.has_hunk && open.mode != OpenMode::File {
+	if open.has_hunk {
 		items.push(Item::new(g, "Next change", Icon::Chev, Action::NextChange).keys("hunk down"));
 		items.push(Item::new(g, "Previous change", Icon::ChevUp, Action::PrevChange).keys("hunk up"));
 	}
@@ -644,11 +656,15 @@ fn editor(ctx: &Context<'_>) -> Vec<Item> {
 	items.push(
 		Item::new(g, history, Icon::History, Action::ToggleHistory).keys("toggle file history log"),
 	);
-	items.push(
-		Item::new(g, "Find in diff", Icon::Search, Action::FindInDiff)
-			.kbd(&["⌘", "F"])
-			.keys("search"),
-	);
+	let find = if open.mode == OpenMode::File { "Find in file" } else { "Find in diff" };
+	items.push(Item::new(g, find, Icon::Search, Action::FindInDiff).kbd(&["⌘", "F"]).keys("search"));
+	if open.editing {
+		items.push(Item::new(g, "Save file", Icon::Save, Action::SaveFile).kbd(&["⌘", "S"]).keys("write"));
+		items.push(Item::new(g, "Revert file", Icon::Revert, Action::RevertFile).keys("discard edits unsaved"));
+		items.push(Item::new(g, "Done editing", Icon::Check, Action::DoneEditing).kbd(&["esc"]).keys("stop read-only"));
+	} else if open.can_edit {
+		items.push(Item::new(g, "Edit file", Icon::Pen, Action::EditFile).kbd(&["E"]).keys("change modify write text"));
+	}
 	items.push(
 		Item::new(g, "Larger text", Icon::Plus, Action::Zoom(Zoom::In))
 			.kbd(&["⌘", "+"])
@@ -1136,7 +1152,7 @@ const TAB_KEYS: [&[&str]; 9] = [
 
 /// `path` with the home directory as `~`.
 fn tilde(path: &std::path::Path) -> String {
-	let home = std::env::var_os("HOME").map(PathBuf::from);
+	let home = stencil_platform::user::home();
 	match home.as_deref().and_then(|h| path.strip_prefix(h).ok()) {
 		Some(rest) if rest.as_os_str().is_empty() => String::from("~"),
 		Some(rest) => format!("~/{}", rest.display()),
@@ -1393,6 +1409,8 @@ mod tests {
 			wip:      Some(false),
 			picked:   false,
 			has_hunk: true,
+			can_edit: true,
+			editing:  false,
 		};
 		let ctx = f.ctx(Some(open));
 		let sections = search(&ctx, Scope::Commands, "");

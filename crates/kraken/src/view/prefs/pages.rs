@@ -1,12 +1,10 @@
 //! The preferences pages' contents.
 
 use stencil_icons::Icon;
+use stencil_kit::prefs::{Steps, actions, segmented, stepper, switch, text, text_input};
 use stencil_ui::{Event, ui};
 
-use super::{
-	Get, Kraken, Page, Set, Steps, actions, path, refresh, row, save, save_soon, section, segmented,
-	stepper, switch, text, text_input,
-};
+use super::{Get, Kraken, Page, Set, path, refresh, row, save, save_soon, section};
 use crate::{
 	ai::{ENDPOINT_ENV, KEY_ENV, MODEL_ENV},
 	git::{
@@ -339,9 +337,9 @@ fn profiles(app: &mut Kraken) {
 	let r = ui!(ui, sec =>
 		<div class="kp-add">
 			<div class="kp-add-grid">
-				<label class="kp-fld"><span>"Profile"</span><input ref=name class="kp-in" placeholder="Work" autocomplete="off" spellcheck="false"/></label>
-				<label class="kp-fld"><span>"Author name"</span><input ref=author class="kp-in" placeholder="Ada Lovelace" autocomplete="off" spellcheck="false"/></label>
-				<label class="kp-fld"><span>"Email"</span><input ref=email class="kp-in mono" placeholder="ada@example.com" autocomplete="off" spellcheck="false"/></label>
+				<label class="kp-fld"><span>"Profile"</span><input ref=name class="pf-in" placeholder="Work" autocomplete="off" spellcheck="false"/></label>
+				<label class="kp-fld"><span>"Author name"</span><input ref=author class="pf-in" placeholder="Ada Lovelace" autocomplete="off" spellcheck="false"/></label>
+				<label class="kp-fld"><span>"Email"</span><input ref=email class="pf-in mono" placeholder="ada@example.com" autocomplete="off" spellcheck="false"/></label>
 			</div>
 			<div class="kp-add-foot">
 				<span ref=error class="kp-err"/>
@@ -435,7 +433,7 @@ fn ssh(app: &mut Kraken) {
 	ui!(ui, ctl =>
 		<button class="btn sm" on:click={|app: &mut Kraken, _| {
 			let text = app.session.settings.ssh_public_key.clone();
-			let file = crate::view::pathpick::expand(&text, crate::view::pathpick::home().as_deref());
+			let file = crate::view::pathpick::expand(&text, stencil_platform::user::home().as_deref());
 			match std::fs::read_to_string(&file) {
 				Ok(key) if !text.trim().is_empty() => menus::copy(app, key.trim()),
 				_ => {
@@ -538,7 +536,7 @@ fn tools(app: &mut Kraken) {
 	let ctl = actions(app, sec, "Try them", hint);
 	let ui = &mut app.ui;
 	let r = ui!(ui, ctl =>
-		<div class="kp-btns">
+		<div class="pf-btns">
 			<button ref=editor class="btn sm" on:click={|app: &mut Kraken, _| menus::external_editor(app, None)}><i:open/>"Open editor"</button>
 			<button ref=term class="btn sm" on:click={|app: &mut Kraken, _| menus::external_terminal(app)}><i:terminal/>"Open terminal"</button>
 		</div>
@@ -680,7 +678,7 @@ fn ai(app: &mut Kraken) {
 	};
 	let icon = if ok { Icon::Check } else { Icon::Info };
 	ui!(ui, sec =>
-		<div class="kp-status" class:ok={ok}>
+		<div class="pf-status" class:ok={ok}>
 			{icon}
 			<span>{line}</span>
 			<span class="mono dim">{config.endpoint}</span>
@@ -823,9 +821,9 @@ fn loading(app: &mut Kraken) -> bool {
 	if app.session.repo().is_some_and(|r| r.prefs.is_some()) {
 		return false;
 	}
-	let doc = app.prefs.doc;
+	let doc = app.prefs.kit.doc();
 	let ui = &mut app.ui;
-	ui!(ui, doc => <div class="kp-status loading"><i class="kp-spin"/><span>"Reading repository settings…"</span></div>);
+	ui!(ui, doc => <div class="pf-status loading"><i class="kp-spin"/><span>"Reading repository settings…"</span></div>);
 	true
 }
 
@@ -863,16 +861,16 @@ fn gitflow(app: &mut Kraken) {
 	let ui = &mut app.ui;
 	if let Some(flow) = &current {
 		ui!(ui, sec =>
-			<div class="kp-status ok"><i:check/><span>"Initialized in this repository"</span>
+			<div class="pf-status ok"><i:check/><span>"Initialized in this repository"</span>
 				<span class="mono dim">{format!("{} · {}", flow.main, flow.develop)}</span></div>
 		);
-		let grid = ui!(ui, sec => <dl class="kp-dl"/>).root;
+		let grid = ui!(ui, sec => <dl class="pf-dl"/>).root;
 		for (k, v) in flow_rows(flow) {
 			ui!(ui, grid => <dt>{k}</dt>);
 			ui!(ui, grid => <dd class="mono">{v}</dd>);
 		}
 	} else {
-		ui!(ui, sec => <div class="kp-status"><i:info/><span>"git-flow is not set up here yet"</span></div>);
+		ui!(ui, sec => <div class="pf-status"><i:info/><span>"git-flow is not set up here yet"</span></div>);
 	}
 	let sec = section(
 		app,
@@ -936,10 +934,10 @@ fn lfs(app: &mut Kraken) {
 	let sec = section(app, "Status");
 	let ui = &mut app.ui;
 	if prefs.lfs_installed {
-		ui!(ui, sec => <div class="kp-status ok"><i:check/><span>"Git LFS is set up for this repository"</span></div>);
+		ui!(ui, sec => <div class="pf-status ok"><i:check/><span>"Git LFS is set up for this repository"</span></div>);
 	} else {
 		ui!(ui, sec =>
-			<div class="kp-status warn"><i:warn/><span>"Git LFS isn't set up. Install it, then run"</span>
+			<div class="pf-status warn"><i:warn/><span>"Git LFS isn't set up. Install it, then run"</span>
 				<code class="mono">"git lfs install"</code>
 				<button class="icon-btn" title="Copy" on:click={|app: &mut Kraken, _| menus::copy(app, "git lfs install")}><i:copy/></button>
 			</div>
@@ -947,22 +945,22 @@ fn lfs(app: &mut Kraken) {
 	}
 	let sec = section(app, "Tracked patterns");
 	let ui = &mut app.ui;
-	let list = ui!(ui, sec => <div class="kp-list"/>).root;
+	let list = ui!(ui, sec => <div class="pf-list"/>).root;
 	if prefs.lfs_patterns.is_empty() {
-		ui!(ui, list => <div class="kp-empty">"No patterns yet: files are stored in git as usual."</div>);
+		ui!(ui, list => <div class="pf-empty">"No patterns yet: files are stored in git as usual."</div>);
 	}
 	for pattern in &prefs.lfs_patterns {
 		let p = pattern.clone();
 		ui!(ui, list =>
-			<div class="kp-item"><i:database/><span class="mono">{pattern.clone()}</span>
+			<div class="pf-item"><i:database/><span class="mono">{pattern.clone()}</span>
 				<button class="icon-btn" title="Stop tracking"
 					on:click={move |app: &mut Kraken, _| run(app, Op::LfsUntrack(p.clone()))}><i:x/></button>
 			</div>
 		);
 	}
 	let r = ui!(ui, sec =>
-		<div class="kp-inline">
-			<input ref=input class="kp-in mono" placeholder="*.psd" autocomplete="off" spellcheck="false"/>
+		<div class="pf-inline">
+			<input ref=input class="pf-in mono" placeholder="*.psd" autocomplete="off" spellcheck="false"/>
 			<button ref=add class="btn sm"><i:plus/>"Track"</button>
 		</div>
 	);
@@ -984,7 +982,7 @@ fn lfs(app: &mut Kraken) {
 	let sec = section(app, "Transfers");
 	let ctl = actions(app, sec, "Objects", "Download, upload or clean up LFS content.");
 	let ui = &mut app.ui;
-	let group = ui!(ui, ctl => <div class="kp-btns"/>).root;
+	let group = ui!(ui, ctl => <div class="pf-btns"/>).root;
 	for op in LfsOp::ALL {
 		let (label, icon) = match op {
 			LfsOp::Checkout => ("Checkout", Icon::Download),
@@ -1009,17 +1007,17 @@ fn sparse(app: &mut Kraken) {
 	let sec = section(app, "Status");
 	let ui = &mut app.ui;
 	if sparse.is_some() {
-		ui!(ui, sec => <div class="kp-status ok"><i:check/><span>"Sparse checkout is on"</span></div>);
+		ui!(ui, sec => <div class="pf-status ok"><i:check/><span>"Sparse checkout is on"</span></div>);
 	} else {
-		ui!(ui, sec => <div class="kp-status"><i:info/><span>"Every file is checked out"</span></div>);
+		ui!(ui, sec => <div class="pf-status"><i:info/><span>"Every file is checked out"</span></div>);
 	}
 	let sec = section(app, "Directories");
 	let ui = &mut app.ui;
 	let r = ui!(ui, sec =>
 		<div class="kp-sparse">
-			<textarea ref=area class="kp-area mono" spellcheck="false"/>
-			<div class="kp-hint">"One directory per line; files at the top level always stay."</div>
-			<div class="kp-btns">
+			<textarea ref=area class="pf-area mono" spellcheck="false"/>
+			<div class="pf-hint">"One directory per line; files at the top level always stay."</div>
+			<div class="pf-btns">
 				<button ref=apply class="btn sm accent"><i:check/>"Apply"</button>
 				<button ref=off class="btn sm"><i:x/>"Disable"</button>
 			</div>

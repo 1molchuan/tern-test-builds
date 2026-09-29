@@ -1,0 +1,216 @@
+//! The stage's painter: the checkerboard under transparent images, the
+//! image's textures (tiles, mip levels, frames, SVG rasters) with their
+//! seams snapped to device pixels, nearest or linear sampling, and the pixel
+//! grid at high zoom. It reads a [`Scene`] the view rewrites on change and
+//! draws in paint only: panning and zooming never restyle or lay out.
+
+use std::{cell::RefCell, hash::Hasher, rc::Rc};
+
+use rustc_hash::FxHasher;
+use stencil_color::{PremulRgba8, Rgba, css::parse_rgb};
+use stencil_ui::{
+	ImageKey, PaintCx, Painter,
+	gfx::{self, Radii, Rect, Sampling},
+};
+
+use super::camera::Pose;
+
+/// Side of the checkerboard's squares (CSS px).
+const CHECK: f32 = 8.0;
+/// Side of the cached checkerboard texture (CSS px, a multiple of two
+/// squares); the board is drawn as a grid of these.
+const CHECK_TILE: f32 = 256.0;
+/// Corner radius of the image (CSS px).
+const RADIUS: f32 = 2.0;
+/// Zoom where the pixel grid starts fading in, and where it is fully shown.
+const GRID: (f32, f32) = (4.0, 8.0);
+
+/// One texture to draw: where it lies in image px `[x, y, w, h]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Draw {
+	/// Its rectangle in image px.
+	pub rect: [f32; 4],
+	/// The uploaded texture.
+	pub key:  ImageKey,
+}
+
+/// What the painter draws (the view writes it, then marks paint).
+#[derive(Debug, Default)]
+pub struct Scene {
+	/// Textures bottom to top.
+	pub draws:   Vec<Draw>,
+	/// Where the image is.
+	pub pose:    Option<Pose>,
+	/// The image's size (image px).
+	pub size:    [f32; 2],
+	/// Nearest sampling (zoom ≥ 100%).
+	pub nearest: bool,
+	/// The zoom (1 = 100%), for the pixel grid.
+	pub zoom:    f32,
+	/// Image px per grid cell (1 for rasters; 0: no grid, as for SVG).
+	pub cell:    f32,
+	/// The image may have transparent pixels (checkerboard under it).
+	pub alpha:   bool,
+}
+
+/// The view's end of the painter.
+pub type Shared = Rc<RefCell<Scene>>;
+
+/// A painter drawing `scene`.
+pub fn painter(scene: &Shared) -> Painter {
+	let scene = Rc::clone(scene);
+	Rc::new(move |cx: &mut PaintCx<'_>| paint(&scene.borrow(), cx))
+}
+
+/// The grid's opacity at `zoom`: none below 400%, full from 800%.
+pub fn grid_alpha(zoom: f32) -> f32 {
+	((zoom - GRID.0) / (GRID.1 - GRID.0)).clamp(0.0, 1.0)
+}
+
+/// A custom property's colour (`rgba(…)` tokens), transparent when unset.
+fn token(cx: &PaintCx<'_>, name: &str) -> Rgba {
+	cx.style.var(name).and_then(parse_rgb).unwrap_or_default()
+}
+
+/// `v` snapped to the device pixel grid.
+fn snap(v: f32, scale: f32) -> f32 {
+	(v * scale).round() / scale
+}
+
+/// Paints `scene` into the stage.
+fn paint(scene: &Scene, cx: &mut PaintCx<'_>) {
+	let Some(pose) = scene.pose else {
+		return;
+	};
+	let content = cx.content;
+	let scale = cx.scale.max(0.1);
+	let (x, y) = (content.x + pose.origin[0], content.y + pose.origin[1]);
+	let (w, h) = (scene.size[0] * pose.k, scene.size[1] * pose.k);
+	let x0 = snap(x, scale);
+	let y0 = snap(y, scale);
+	let image = Rect { x: x0, y: y0, w: snap(x + w, scale) - x0, h: snap(y + h, scale) - y0 };
+	let shown = image.intersect(&content);
+	if shown.is_empty() {
+		return;
+	}
+	cx.scene.push_clip(content, Radii::ZERO);
+	cx.scene.push_clip(image, Radii::all(RADIUS));
+	if scene.alpha {
+		checkerboard(cx, image, shown);
+	}
+	let sampling = if scene.nearest { Sampling::Nearest } else { Sampling::Linear };
+	for draw in &scene.draws {
+		let Some(id) = cx.image(draw.key) else {
+			continue;
+		};
+		let [dx, dy, dw, dh] = draw.rect;
+		// Both edges snapped the same way: abutting tiles share their seam.
+		let l = snap(x + dx * pose.k, scale);
+		let t = snap(y + dy * pose.k, scale);
+		let r = snap(x + (dx + dw) * pose.k, scale);
+		let b = snap(y + (dy + dh) * pose.k, scale);
+		let rect = Rect { x: l, y: t, w: r - l, h: b - t };
+		if rect.intersects(&shown) {
+			cx.scene.image(rect, Radii::ZERO, id, 1.0, sampling);
+		}
+	}
+	let alpha = grid_alpha(scene.zoom);
+	if alpha > 0.0 && scene.cell > 0.0 {
+		grid(cx, scene, pose, [x, y], shown, alpha);
+	}
+	cx.scene.pop_clip();
+	cx.scene.pop_clip();
+}
+
+/// The checkerboard behind the image: 8 px squares of `--l1` and `--l2`
+/// anchored at the image's corner, drawn from one cached texture.
+fn checkerboard(cx: &mut PaintCx<'_>, image: Rect, shown: Rect) {
+	let (a, b) = (token(cx, "--l1").to_rgba8().premultiply(), token(cx, "--l2").to_rgba8().premultiply());
+	let scale = cx.scale.max(0.1);
+	let side = (CHECK_TILE * scale).round() as u32;
+	let square = (CHECK * scale).round().max(1.0) as u32;
+	let mut hash = FxHasher::default();
+	hash.write(b"ed-img-check");
+	hash.write(&a.0);
+	hash.write(&b.0);
+	hash.write_u32(square);
+	let key = hash.finish();
+	let Some(id) = cx.raster_image(key, [side, side], &|pixmap| fill_check(pixmap.data_mut(), side, square, a, b)) else {
+		return;
+	};
+	let step = side as f32 / scale;
+	let first = |from: f32, at: f32| from + ((at - from) / step).floor().max(0.0) * step;
+	let mut ty = first(image.y, shown.y);
+	while ty < shown.bottom() {
+		let mut tx = first(image.x, shown.x);
+		while tx < shown.right() {
+			cx.scene.image(Rect { x: tx, y: ty, w: step, h: step }, Radii::ZERO, id, 1.0, Sampling::Nearest);
+			tx += step;
+		}
+		ty += step;
+	}
+}
+
+/// Fills a `side`² RGBA8 premultiplied buffer with `square`-px squares of
+/// `a` (even) and `b` (odd).
+fn fill_check(data: &mut [u8], side: u32, square: u32, a: PremulRgba8, b: PremulRgba8) {
+	for (row, line) in data.chunks_exact_mut(side as usize * 4).enumerate() {
+		let odd_row = (row as u32 / square) & 1;
+		for (col, px) in line.chunks_exact_mut(4).enumerate() {
+			let odd = ((col as u32 / square) & 1) ^ odd_row;
+			px.copy_from_slice(if odd == 0 { &a.0 } else { &b.0 });
+		}
+	}
+}
+
+/// The pixel grid over the shown part: one device px lines in `--l2` at
+/// every image pixel boundary.
+fn grid(cx: &mut PaintCx<'_>, scene: &Scene, pose: Pose, at: [f32; 2], shown: Rect, alpha: f32) {
+	let color = token(cx, "--l2");
+	let paint = gfx::Paint::Solid(color.with_alpha(color.a() * alpha));
+	let scale = cx.scale.max(0.1);
+	let line = 1.0 / scale;
+	let step = scene.cell * pose.k;
+	let first = |from: f32, lo: f32| ((lo - from) / step).ceil().max(1.0);
+	let mut i = first(at[0], shown.x);
+	loop {
+		let gx = snap(at[0] + i * step, scale);
+		if gx >= shown.right() || i * scene.cell >= scene.size[0] {
+			break;
+		}
+		cx.scene.fill(Rect { x: gx, y: shown.y, w: line, h: shown.h }, Radii::ZERO, &paint);
+		i += 1.0;
+	}
+	let mut j = first(at[1], shown.y);
+	loop {
+		let gy = snap(at[1] + j * step, scale);
+		if gy >= shown.bottom() || j * scene.cell >= scene.size[1] {
+			break;
+		}
+		cx.scene.fill(Rect { x: shown.x, y: gy, w: shown.w, h: line }, Radii::ZERO, &paint);
+		j += 1.0;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn grid_fades_in_between_400_and_800_percent() {
+		assert_eq!(grid_alpha(3.0), 0.0);
+		assert_eq!(grid_alpha(4.0), 0.0);
+		assert!((grid_alpha(6.0) - 0.5).abs() < 1e-6);
+		assert_eq!(grid_alpha(8.0), 1.0);
+		assert_eq!(grid_alpha(32.0), 1.0);
+	}
+
+	#[test]
+	fn checkerboard_alternates_squares() {
+		let (a, b) = (PremulRgba8([1, 1, 1, 1]), PremulRgba8([2, 2, 2, 2]));
+		let mut data = vec![0; 4 * 4 * 4];
+		fill_check(&mut data, 4, 2, a, b);
+		let at = |x: usize, y: usize| data[(y * 4 + x) * 4];
+		assert_eq!([at(0, 0), at(1, 1), at(2, 0), at(0, 2), at(2, 2), at(3, 3)], [1, 1, 2, 2, 1, 1]);
+	}
+}

@@ -146,12 +146,15 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 		MainThreadMarker::new().expect("stencil_platform::run must be called on the main thread");
 	let ns_app = NSApplication::sharedApplication(mtm);
 	ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+	crate::launch_mark("appkit");
 	NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
 	menu::install_standard(mtm);
+	crate::launch_mark("menus");
 	app_events::install();
 	system::install(mtm);
 	let delegate = AppDelegate::new(mtm, options, app);
 	ns_app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+	crate::launch_mark("platform");
 	ns_app.run();
 	drop(delegate);
 	std::process::exit(0)
@@ -159,7 +162,7 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 
 /// Instance variables of [`AppDelegate`].
 struct AppDelegateIvars {
-	/// First window's options and app, consumed when launching finishes.
+	/// First window's options and app, consumed as launching finishes.
 	pending: RefCell<Option<(WindowOptions, Box<dyn App>)>>,
 }
 
@@ -177,12 +180,23 @@ define_class!(
 
 	// SAFETY: the method signatures match `NSApplicationDelegate`.
 	unsafe impl NSApplicationDelegate for AppDelegate {
-		#[unsafe(method(applicationDidFinishLaunching:))]
-		fn did_finish_launching(&self, _notification: &NSNotification) {
+		// The first window opens as launching starts to finish, not once it
+		// did: what AppKit does between the two (the launch's Apple events,
+		// state restoration, registering with the Dock) overlaps the first
+		// frame instead of preceding it.
+		#[unsafe(method(applicationWillFinishLaunching:))]
+		fn will_finish_launching(&self, _notification: &NSNotification) {
+			crate::launch_mark("launching");
 			let Some((options, app)) = self.ivars().pending.take() else {
 				return;
 			};
 			open_window(self.mtm(), &options, app);
+		}
+
+		// The launch's open requests (queued meanwhile) reach the window.
+		#[unsafe(method(applicationDidFinishLaunching:))]
+		fn did_finish_launching(&self, _notification: &NSNotification) {
+			crate::launch_mark("launched");
 			app_events::flush(self.mtm());
 		}
 
@@ -204,7 +218,7 @@ define_class!(
 );
 
 impl AppDelegate {
-	/// Creates the delegate holding what `applicationDidFinishLaunching:`
+	/// Creates the delegate holding what `applicationWillFinishLaunching:`
 	/// needs to open the window.
 	fn new(mtm: MainThreadMarker, options: WindowOptions, app: Box<dyn App>) -> Retained<Self> {
 		let this = Self::alloc(mtm)
@@ -419,6 +433,7 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 			.push(OpenWindow { window: window.clone(), delegate });
 	});
 	let handle = Window::new(window.clone(), view.clone());
+	crate::launch_mark("window");
 	view.attach(app, Host::new(window, view.clone(), layer, effect));
 	if options.visible {
 		handle.show(true);

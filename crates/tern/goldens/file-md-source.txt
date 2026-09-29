@@ -1,0 +1,5 @@
+# The same file in Source mode: highlighted Markdown source.
+ready
+file open notes.md split
+file mode source
+shot file-md-source

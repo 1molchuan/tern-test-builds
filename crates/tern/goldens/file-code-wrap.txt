@@ -1,0 +1,8 @@
+# Soft wrap on (the ⋯ menu's Wrap) in a narrow code block: long lines wrap under their indent.
+ready
+split right
+file open sample.rs split
+file choose wrap
+file goto 118
+wait 300
+shot file-code-wrap

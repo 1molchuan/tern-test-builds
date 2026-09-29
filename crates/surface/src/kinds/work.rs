@@ -1,0 +1,787 @@
+//! `checklist` and `agent`: omp's todo list
+//! and subagent rows as live data.
+//!
+//! `checklist` DOM, by `mode`:
+//! - `full` (default): `div.sf-checklist.full > div.sf-ck-phase[.done]
+//!   [.folded] > [div.sf-ck-ph(role=button when done) > svg.sf-ring + span.t +
+//!   span.n] + div.sf-ck-items > div.sf-ck-item.st-<status>[.fresh]
+//!   > [span.sf-ck-g, span.sf-ck-t, div.sf-ck-note]`. A lone untitled phase
+//!   drops its phase row. Completed phases fold to their row; a click on
+//!   the row unfolds it (local state by phase id).
+//! - `hud`: `button.sf-ck-pill > svg.sf-ring + span.t (the active item) +
+//!   span.n` over a glass `div.sf-ck-pop` holding the `full` list; a click
+//!   opens or closes the popover and tells the program (`activate`, item
+//!   `hud`).
+//! - `reminder`: `div.sf-ck-rem > [div.sf-ck-rh(role=button) > icon + span.t
+//!   ("4 todos still open") + span.n (`note`) + chevron] + div.sf-ck-items`
+//!   (the open items only, disclosed on click).
+//!
+//! Items that turned `done` since the last draw get `.fresh`: the check
+//! scales in and the strike draws once, never again on redraws.
+//!
+//! `agent` DOM: `div.sf-agent.st-<status>[.collapsible][.collapsed] >
+//! [div.sf-agent-row(role=button when collapsible) > span.sf-agent-g +
+//! span.sf-agent-name + span.sf-badge… + span.sf-agent-task + span.sf-sp +
+//! span.sf-agent-stats > (span.tools, span.req, span.sf-agent-meter,
+//! span.cost, span.time)] + div.sf-agent-now (running: tool icon, name,
+//! shimmering intent, the tool's timer; or the retry countdown) +
+//! div.sf-agent-kids (children)]`. The row's timer runs in the view's table
+//! under the node id; the tool/retry timer under [`sub_timer`].
+
+use std::collections::HashSet;
+
+use serde_json::Value;
+use stencil_icons::Icon;
+use stencil_term::{Kind, Node};
+use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui};
+
+use crate::{
+	clock::{Format, Timer},
+	icons,
+	kinds::{chips, layout},
+	props::Props,
+	text::{self, Span},
+	view::{Cx, Mounted, Pass, State},
+};
+
+/// Builds or patches a `checklist` or `agent`.
+pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+	match node.kind() {
+		Kind::Checklist => {
+			if pass.props {
+				checklist(cx, node, m);
+			}
+		},
+		Kind::Agent => agent(cx, node, m, pass),
+		_ => {},
+	}
+}
+
+/// Creates a `tag` element with `class` under `parent`.
+fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+	let e = ui.create(tag);
+	ui.add_class(e, class);
+	ui.append(parent, e);
+	e
+}
+
+/// A 14px progress ring for `done` of `total` (`success` fill).
+fn ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, done: usize, total: usize) -> NodeId {
+	let svg = el(ui, parent, Tag::Svg, "sf-ring");
+	ui.set_attr(svg, "viewBox", "0 0 16 16");
+	ui.set_attr(svg, "aria-hidden", "true");
+	let track = el(ui, svg, Tag::Circle, "tr");
+	let fill = el(ui, svg, Tag::Circle, "fl");
+	for c in [track, fill] {
+		ui.set_attr(c, "cx", "8");
+		ui.set_attr(c, "cy", "8");
+		ui.set_attr(c, "r", "6");
+		ui.set_attr(c, "fill", "none");
+	}
+	ui.set_attr(fill, "pathLength", "1");
+	ui.set_attr(fill, "transform", "rotate(-90 8 8)");
+	#[expect(clippy::cast_precision_loss, reason = "small counts")]
+	let frac = if total == 0 {
+		0.0
+	} else {
+		done as f32 / total as f32
+	};
+	ui.set_style_prop(fill, "stroke-dasharray", &format!("{frac} 1"));
+	ui.toggle_class(svg, "full", total > 0 && done == total);
+	svg
+}
+
+// ─── checklist ─────────────────────────────────────────────────────────────
+
+/// One item as drawn.
+struct Item {
+	/// Its id.
+	id:     String,
+	/// Its text.
+	text:   Vec<Span>,
+	/// `pending`, `active`, `done`, `dropped` or `blocked`.
+	status: String,
+	/// The note under it.
+	note:   Vec<Span>,
+}
+
+/// One phase as read.
+struct Phase {
+	/// Its id.
+	id:        String,
+	/// Its title.
+	title:     Vec<Span>,
+	/// Its items.
+	items:     Vec<Item>,
+	/// The program folds it.
+	collapsed: Option<bool>,
+}
+
+impl Phase {
+	/// Items done or dropped, and the total.
+	fn progress(&self) -> (usize, usize) {
+		let done = self
+			.items
+			.iter()
+			.filter(|i| matches!(i.status.as_str(), "done" | "dropped"))
+			.count();
+		(done, self.items.len())
+	}
+}
+
+/// A drawn checklist.
+#[derive(Default)]
+struct Checklist {
+	/// Items drawn done (freshly done ones animate once).
+	done:  HashSet<String>,
+	/// Whether it was drawn before.
+	drawn: bool,
+	/// Phase folds the user flipped (id → folded).
+	folds: Vec<(String, bool)>,
+	/// Reminder or HUD popover open.
+	open:  bool,
+	/// The props last drawn (redraws after a local flip).
+	last:  Option<Value>,
+}
+
+/// Reads the `phases` prop.
+fn phases(p: Props<'_>) -> Vec<Phase> {
+	p.arr("phases")
+		.iter()
+		.filter_map(|ph| {
+			let ph = Props(ph.as_object()?);
+			let items = ph
+				.arr("items")
+				.iter()
+				.filter_map(|it| {
+					let it = Props(it.as_object()?);
+					Some(Item {
+						id:     it.str("id")?.to_owned(),
+						text:   it.text("text"),
+						status: it.str("status").unwrap_or("pending").to_owned(),
+						note:   it.text("note"),
+					})
+				})
+				.collect();
+			Some(Phase {
+				id: ph.str("id").unwrap_or_default().to_owned(),
+				title: ph.text("title"),
+				items,
+				collapsed: ph.bool("collapsed"),
+			})
+		})
+		.collect()
+}
+
+/// Draws a checklist (see the module docs).
+fn checklist<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let value = Value::Object(node.props().clone());
+	m.state::<Checklist>().last = Some(value);
+	draw_checklist(cx.ui, m, node.id(), cx.rc);
+}
+
+/// (Re)draws a checklist from its last props.
+fn draw_checklist<A: HasUi>(
+	ui: &mut Ui<A>,
+	m: &mut Mounted,
+	id: &str,
+	rc: &std::rc::Rc<std::cell::RefCell<State>>,
+) {
+	let root = m.el;
+	let s = m.state::<Checklist>();
+	let Some(Value::Object(props)) = s.last.clone() else {
+		return;
+	};
+	let p = Props(&props);
+	let mode = match p.str("mode") {
+		Some(m @ ("hud" | "reminder")) => m,
+		_ => "full",
+	};
+	for m in ["full", "hud", "reminder"] {
+		ui.toggle_class(root, m, m == mode);
+	}
+	let phases = phases(p);
+	let fresh: HashSet<String> = phases
+		.iter()
+		.flat_map(|ph| ph.items.iter())
+		.filter(|i| i.status == "done" && s.drawn && !s.done.contains(&i.id))
+		.map(|i| i.id.clone())
+		.collect();
+	s.done = phases
+		.iter()
+		.flat_map(|ph| ph.items.iter())
+		.filter(|i| i.status == "done")
+		.map(|i| i.id.clone())
+		.collect();
+	s.drawn = true;
+	let folds = s.folds.clone();
+	let open = s.open;
+	ui.clear_children(root);
+	let (done, total) = phases.iter().fold((0, 0), |(d, t), ph| {
+		let (a, b) = ph.progress();
+		(d + a, t + b)
+	});
+	match mode {
+		"hud" => {
+			let pill = el(ui, root, Tag::Button, "sf-ck-pill");
+			ring(ui, pill, done, total);
+			let active = phases
+				.iter()
+				.flat_map(|ph| ph.items.iter())
+				.find(|i| i.status == "active")
+				.or_else(|| {
+					phases
+						.iter()
+						.flat_map(|ph| ph.items.iter())
+						.find(|i| i.status == "pending")
+				});
+			let t = el(ui, pill, Tag::Span, "t");
+			match active {
+				Some(item) => text::append(ui, t, &item.text),
+				None => {
+					ui.append_text(
+						t,
+						if total > 0 && done == total {
+							"All done"
+						} else {
+							"Todos"
+						},
+					);
+				},
+			}
+			let n = el(ui, pill, Tag::Span, "n");
+			ui.append_text(n, &format!("{done}/{total}"));
+			ui.set_attr(pill, "aria-expanded", if open { "true" } else { "false" });
+			ui.set_attr(pill, "aria-label", format!("Todos, {done} of {total} done"));
+			let pop = el(ui, root, Tag::Div, "sf-ck-pop");
+			ui.toggle_class(pop, "sf-hidden", !open);
+			full(ui, pop, &phases, &folds, &fresh, id, rc);
+			let key = id.to_owned();
+			on(ui, rc, pill, move |st, ui| {
+				flip_open(st, ui, &key);
+				st.event(serde_json::json!({ "ev": "activate", "id": key, "item": "hud" }));
+			});
+		},
+		"reminder" => {
+			let open_items: Vec<&Item> = phases
+				.iter()
+				.flat_map(|ph| ph.items.iter())
+				.filter(|i| matches!(i.status.as_str(), "pending" | "active" | "blocked"))
+				.collect();
+			let head = el(ui, root, Tag::Div, "sf-ck-rh");
+			ui.set_attr(head, "role", "button");
+			ui.set_attr(head, "tabindex", "0");
+			ui.set_attr(head, "aria-expanded", if open { "true" } else { "false" });
+			let ic = el(ui, head, Tag::Span, "ic");
+			chips::append_icon(ui, ic, Icon::Warn);
+			let t = el(ui, head, Tag::Span, "t");
+			let n = open_items.len();
+			ui.append_text(
+				t,
+				&if n == 1 {
+					"1 todo still open".to_owned()
+				} else {
+					format!("{n} todos still open")
+				},
+			);
+			let note = p.text("note");
+			if !note.is_empty() {
+				let nn = el(ui, head, Tag::Span, "n");
+				text::append(ui, nn, &note);
+			}
+			let chev = el(ui, head, Tag::Span, "sf-chev");
+			chips::append_icon(ui, chev, Icon::Chev);
+			let items = el(ui, root, Tag::Div, "sf-ck-items");
+			ui.toggle_class(root, "open", open);
+			for item in open_items {
+				item_row(ui, items, item, false);
+			}
+			let key = id.to_owned();
+			on(ui, rc, head, move |st, ui| {
+				flip_open(st, ui, &key);
+			});
+		},
+		_ => full(ui, root, &phases, &folds, &fresh, id, rc),
+	}
+	ui.set_attr(root, "role", "group");
+	ui.set_attr(root, "aria-label", format!("Todos, {done} of {total} done"));
+}
+
+/// Subscribes a click and Enter/Space on `el` to `f`.
+fn on<A: HasUi>(
+	ui: &mut Ui<A>,
+	rc: &std::rc::Rc<std::cell::RefCell<State>>,
+	target: NodeId,
+	f: impl Fn(&mut State, &mut Ui<A>) + 'static,
+) {
+	let f = std::rc::Rc::new(f);
+	let (rc1, f1) = (std::rc::Rc::clone(rc), std::rc::Rc::clone(&f));
+	ui.on(target, EventKind::Click, move |app: &mut A, ev| {
+		ev.stop();
+		if let Ok(mut st) = rc1.try_borrow_mut() {
+			f1(&mut st, app.ui());
+		}
+	});
+	let rc2 = std::rc::Rc::clone(rc);
+	ui.on(target, EventKind::KeyDown, move |app: &mut A, ev| {
+		if matches!(ev.key, Some(Key::Enter | Key::Space)) {
+			ev.prevent();
+			if let Ok(mut st) = rc2.try_borrow_mut() {
+				f(&mut st, app.ui());
+			}
+		}
+	});
+}
+
+/// Flips a checklist's popover/reminder disclosure.
+fn flip_open<A: HasUi>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+	let Some(m) = st.nodes.get_mut(id) else {
+		return;
+	};
+	let s = m.state::<Checklist>();
+	s.open = !s.open;
+	let open = s.open;
+	let root = m.el;
+	// Cheap flip without a full redraw: the classes carry it.
+	ui.toggle_class(root, "open", open);
+	if let Some(&pop) = ui.children(root).iter().find(|&&c| {
+		ui.node(c)
+			.classes
+			.iter()
+			.any(|k| k.text().as_ref() == "sf-ck-pop")
+	}) {
+		ui.toggle_class(pop, "sf-hidden", !open);
+	}
+	if let Some(&head) = ui.children(root).first() {
+		ui.set_attr(head, "aria-expanded", if open { "true" } else { "false" });
+	}
+	st.dirty = true;
+}
+
+/// Draws the `full` list into `parent`.
+fn full<A: HasUi>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	phases: &[Phase],
+	folds: &[(String, bool)],
+	fresh: &HashSet<String>,
+	id: &str,
+	rc: &std::rc::Rc<std::cell::RefCell<State>>,
+) {
+	let lone = phases.len() == 1 && text::plain(&phases[0].title).trim().is_empty();
+	for ph in phases {
+		let (done, total) = ph.progress();
+		let complete = total > 0 && done == total;
+		let folded = folds
+			.iter()
+			.find(|(p, _)| *p == ph.id)
+			.map_or_else(|| ph.collapsed.unwrap_or(complete), |(_, f)| *f);
+		let box_ = el(ui, parent, Tag::Div, "sf-ck-phase");
+		ui.toggle_class(box_, "done", complete);
+		ui.toggle_class(box_, "folded", folded && !lone);
+		if !lone {
+			let head = el(ui, box_, Tag::Div, "sf-ck-ph");
+			ring(ui, head, done, total);
+			let t = el(ui, head, Tag::Span, "t");
+			text::append(ui, t, &ph.title);
+			let n = el(ui, head, Tag::Span, "n");
+			ui.append_text(n, &format!("{done}/{total}"));
+			ui.set_attr(head, "role", "button");
+			ui.set_attr(head, "tabindex", "0");
+			ui.set_attr(head, "aria-expanded", if folded { "false" } else { "true" });
+			let (key, phase, own) = (id.to_owned(), ph.id.clone(), std::rc::Rc::clone(rc));
+			on(ui, rc, head, move |st, ui| {
+				let Some(m) = st.nodes.get_mut(&key) else {
+					return;
+				};
+				let s = m.state::<Checklist>();
+				match s.folds.iter().position(|(p, _)| *p == phase) {
+					Some(i) => s.folds[i].1 = !s.folds[i].1,
+					None => s.folds.push((phase.clone(), !folded)),
+				}
+				draw_checklist(ui, m, &key, &own);
+				st.dirty = true;
+			});
+		}
+		let items = el(ui, box_, Tag::Div, "sf-ck-items");
+		for item in &ph.items {
+			item_row(ui, items, item, fresh.contains(&item.id));
+		}
+	}
+}
+
+/// One item row.
+fn item_row<A: 'static>(ui: &mut Ui<A>, parent: NodeId, item: &Item, fresh: bool) {
+	let row = el(ui, parent, Tag::Div, "sf-ck-item");
+	let status = match item.status.as_str() {
+		s @ ("active" | "done" | "dropped" | "blocked") => s,
+		_ => "pending",
+	};
+	ui.add_class(row, &format!("st-{status}"));
+	ui.toggle_class(row, "fresh", fresh);
+	let g = el(ui, row, Tag::Span, "sf-ck-g");
+	ui.set_attr(g, "aria-hidden", "true");
+	match status {
+		"done" => {
+			chips::append_icon(ui, g, Icon::Check);
+		},
+		"dropped" => {
+			chips::append_icon(ui, g, Icon::Minus);
+		},
+		"blocked" => {
+			chips::append_icon(ui, g, Icon::Warn);
+		},
+		"active" => {
+			el(ui, g, Tag::I, "dot");
+		},
+		_ => {},
+	}
+	let t = el(ui, row, Tag::Span, "sf-ck-t");
+	text::append(ui, t, &item.text);
+	ui.set_attr(row, "aria-label", format!("{}, {status}", text::plain(&item.text)));
+	if !item.note.is_empty() {
+		let n = el(ui, row, Tag::Div, "sf-ck-note");
+		text::append(ui, n, &item.note);
+	}
+}
+
+// ─── agent ─────────────────────────────────────────────────────────────────
+
+/// The timer key of an agent's tool or retry timer in the view's table (its
+/// own row timer uses the node id).
+pub fn sub_timer(id: &str) -> String {
+	format!("{id}\u{1f}now")
+}
+
+/// A drawn agent row.
+#[derive(Default)]
+struct Agent {
+	/// The row (line 1).
+	row:         Option<NodeId>,
+	/// Line 2.
+	now:         Option<NodeId>,
+	/// The children slot.
+	kids:        Option<NodeId>,
+	/// The node's `key`.
+	key:         Option<String>,
+	/// Whether the row toggles.
+	collapsible: bool,
+	/// Collapsed now.
+	collapsed:   bool,
+	/// The `collapsed` prop last seen.
+	prop:        Option<bool>,
+}
+
+/// Statuses the row knows.
+const AGENT_STATUSES: &[&str] =
+	&["pending", "running", "done", "failed", "aborted", "idle", "parked"];
+
+/// Builds or patches an agent row (see the module docs).
+fn agent<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+	let id = node.id().to_owned();
+	if pass.first {
+		let ui = &mut *cx.ui;
+		let row = el(ui, m.el, Tag::Div, "sf-agent-row");
+		let now = el(ui, m.el, Tag::Div, "sf-agent-now");
+		let kids = el(ui, m.el, Tag::Div, "sf-agent-kids");
+		m.state = Some(Box::new(Agent {
+			row: Some(row),
+			now: Some(now),
+			kids: Some(kids),
+			..Agent::default()
+		}));
+		let key = id.clone();
+		cx.on(row, EventKind::Click, move |st: &mut State, ui, ev| {
+			let collapsible = st
+				.nodes
+				.get(&key)
+				.and_then(|m| m.get::<Agent>())
+				.is_some_and(|s| s.collapsible);
+			if collapsible && !ev.mods.meta {
+				st.toggle(ui, &key);
+			}
+		});
+		let key = id.clone();
+		cx.on(row, EventKind::KeyDown, move |st: &mut State, ui, ev| {
+			if matches!(ev.key, Some(Key::Enter | Key::Space)) {
+				ev.prevent();
+				st.toggle(ui, &key);
+			}
+		});
+	}
+	if pass.props {
+		agent_props(cx, node, m, pass.first);
+	}
+	let collapsed = m.get::<Agent>().is_some_and(|s| s.collapsible) && cx.collapsed(node);
+	apply_agent_collapsed(cx.ui, m, collapsed);
+	let kids = m.state::<Agent>().kids;
+	if let Some(kids) = kids {
+		let ids: Vec<&str> = node.children().iter().map(|c| &**c).collect();
+		m.kids = cx.place_children(kids, &ids);
+		cx.ui.toggle_class(kids, "sf-hidden", m.kids.is_empty());
+	}
+	m.slot = kids;
+}
+
+/// Applies an agent's props.
+fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool) {
+	let p = Props(node.props());
+	let id = node.id().to_owned();
+	let status = p
+		.str("status")
+		.filter(|s| AGENT_STATUSES.contains(s))
+		.unwrap_or("pending");
+	let now = cx.env.now;
+	let stats = p.obj("stats");
+	let el_ = m.el;
+	let s = m.state::<Agent>();
+	s.key = p.str("key").map(str::to_owned);
+	s.collapsible = p.flag("collapsible");
+	let prop = p.bool("collapsed");
+	if prop != s.prop {
+		s.prop = prop;
+		if !first {
+			cx.st.collapsed.remove(s.key.as_deref().unwrap_or(&id));
+		}
+	}
+	let (Some(row), Some(line2)) = (s.row, s.now) else {
+		return;
+	};
+	let collapsible = s.collapsible;
+	let ui = &mut *cx.ui;
+	for st in AGENT_STATUSES {
+		ui.toggle_class(el_, &format!("st-{st}"), *st == status);
+	}
+	ui.toggle_class(el_, "collapsible", collapsible);
+	let depth = p.count("depth").unwrap_or(0).min(6);
+	ui.set_style_prop(el_, "--sf-depth", &depth.to_string());
+	// Line 1.
+	ui.clear_children(row);
+	let g = el(ui, row, Tag::Span, "sf-agent-g");
+	ui.set_attr(g, "aria-hidden", "true");
+	match status {
+		"running" => {
+			el(ui, g, Tag::I, "live");
+		},
+		"done" => {
+			chips::append_icon(ui, g, Icon::Check);
+		},
+		"failed" => {
+			chips::append_icon(ui, g, Icon::X);
+		},
+		"aborted" => {
+			chips::append_icon(ui, g, Icon::Slash);
+		},
+		_ => {
+			el(ui, g, Tag::I, "hollow");
+		},
+	}
+	let name = p.str("name").unwrap_or_default();
+	let n = el(ui, row, Tag::Span, "sf-agent-name");
+	ui.append_text(n, name);
+	if let Some(kind) = p.str("agent").filter(|a| !a.is_empty()) {
+		let b = el(ui, row, Tag::Span, "sf-badge");
+		ui.append_text(b, kind);
+	}
+	for badge in p.arr("badges") {
+		let Some(b) = badge.as_object().map(Props) else {
+			continue;
+		};
+		let Some(label) = b.str("text") else { continue };
+		let chip = el(ui, row, Tag::Span, "sf-badge");
+		ui.append_text(chip, label);
+		if let Some(tone) = b.tone() {
+			ui.set_attr(chip, "data-tone", tone.to_owned());
+		}
+	}
+	let task = p.text("task");
+	if !task.is_empty() {
+		let t = el(ui, row, Tag::Span, "sf-agent-task");
+		text::append(ui, t, &task);
+		ui.set_attr(t, "title", text::plain(&task));
+	}
+	el(ui, row, Tag::Span, "sf-sp");
+	let stats_el = el(ui, row, Tag::Span, "sf-agent-stats");
+	if let Some(model) = p.str("model").filter(|m| !m.is_empty()) {
+		let mc = el(ui, stats_el, Tag::Span, "model");
+		if let Some(tok) = p.str("thinking") {
+			let dot = el(ui, mc, Tag::I, "dot");
+			ui.set_style_prop(dot, "background", &format!("var(--sf-p-{tok},var(--t4))"));
+		}
+		ui.append_text(mc, model.rsplit('/').next().unwrap_or(model));
+		ui.set_attr(mc, "title", model.to_owned());
+	}
+	let mut timer = None;
+	if let Some(st) = stats {
+		if let Some(tools) = st.count("tools").filter(|&n| n > 0) {
+			let t = el(ui, stats_el, Tag::Span, "tools");
+			chips::append_icon(ui, t, Icon::Wrench);
+			ui.append_text(t, &tools.to_string());
+			ui.set_attr(t, "title", format!("{tools} tool calls"));
+		}
+		if let Some(req) = st.count("requests").filter(|&n| n > 0) {
+			let r = el(ui, stats_el, Tag::Span, "req");
+			ui.append_text(r, &format!("{req} req"));
+		}
+		if let Some(ctx) = st.num("context") {
+			let frac = if ctx > 1.0 { ctx / 100.0 } else { ctx }.clamp(0.0, 1.0);
+			let meter = el(ui, stats_el, Tag::Span, "sf-agent-meter");
+			ui.toggle_class(meter, "warn", frac >= 0.75);
+			ui.toggle_class(meter, "bad", frac >= 0.9);
+			let fill = el(ui, meter, Tag::I, "fill");
+			ui.set_style_prop(fill, "width", &format!("{:.0}%", frac * 100.0));
+			let label = st
+				.str("contextLabel")
+				.map_or_else(|| format!("{:.0}% context", frac * 100.0), str::to_owned);
+			ui.set_attr(meter, "title", label.clone());
+			ui.set_attr(meter, "role", "meter");
+			ui.set_attr(meter, "aria-label", label);
+			ui.set_attr(meter, "aria-valuenow", format!("{:.0}", frac * 100.0));
+		} else if let Some(tokens) = st.num("tokens").filter(|t| *t > 0.0) {
+			let t = el(ui, stats_el, Tag::Span, "tok");
+			ui.append_text(t, &compact(tokens));
+		}
+		if let Some(cost) = st.num("cost").filter(|c| *c > 0.0) {
+			let c = el(ui, stats_el, Tag::Span, "cost");
+			ui.append_text(
+				c,
+				&if cost < 0.01 {
+					"<$0.01".to_owned()
+				} else {
+					format!("${cost:.2}")
+				},
+			);
+		}
+		let live = matches!(status, "running" | "pending");
+		timer = match (live, st.num("age"), st.num("took")) {
+			(true, Some(age), _) => Some(Timer::new(now, age, None, Format::Short)),
+			(false, _, Some(took)) | (false, Some(took), None) => {
+				Some(Timer::new(now, took, Some(took), Format::Short))
+			},
+			_ => None,
+		};
+	}
+	cx.st.timers.remove(&id);
+	if let Some(t) = timer {
+		let time = el(cx.ui, stats_el, Tag::Span, "time");
+		cx.ui.set_text(time, &t.text(now));
+		cx.ui.set_attr(time, "role", "timer");
+		if t.stopped.is_none() {
+			cx.st.timers.insert(id.clone(), (time, t));
+		}
+	}
+	// Line 2: the tool running now, or the retry countdown.
+	let ui = &mut *cx.ui;
+	ui.clear_children(line2);
+	let sub = sub_timer(&id);
+	cx.st.timers.remove(&sub);
+	let retry = p.obj("retry");
+	let tool = p.obj("tool");
+	let mut sub_t = None;
+	if let Some(r) = retry {
+		let (attempt, max) = (r.count("attempt").unwrap_or(1), r.count("max").unwrap_or(1));
+		let left = r.num("delay").unwrap_or(0.0) - r.num("age").unwrap_or(0.0);
+		let w = el(ui, line2, Tag::Span, "retry");
+		ui.append_text(w, &format!("\u{21bb} retry {attempt}/{max} in "));
+		let t = el(ui, w, Tag::Span, "time");
+		let timer = Timer::new(now, -left.max(0.0), None, Format::Short);
+		ui.set_text(t, &timer.text(now));
+		sub_t = Some((t, timer));
+		if let Some(err) = r.str("error") {
+			ui.set_attr(w, "title", err.to_owned());
+		}
+	} else if let (Some(t), "running") = (tool, status) {
+		let tname = t.str("name").unwrap_or_default();
+		let ic = el(ui, line2, Tag::Span, "ic");
+		if let Some(icon) = icons::for_role(&format!("omp.tool.{tname}")) {
+			chips::append_icon(ui, ic, icon);
+		}
+		let tn = el(ui, line2, Tag::Span, "tn");
+		ui.append_text(tn, tname);
+		let intent = t.text("intent");
+		if !intent.is_empty() {
+			let i = el(ui, line2, Tag::Span, "intent");
+			let shimmer: Vec<Span> = intent
+				.into_iter()
+				.map(|mut s| {
+					if s.fx.is_empty() {
+						"shimmer".clone_into(&mut s.fx);
+					}
+					s
+				})
+				.collect();
+			text::append(ui, i, &shimmer);
+		}
+		if let Some(age) = t.num("age") {
+			let tt = el(ui, line2, Tag::Span, "time");
+			let timer = Timer::new(now, age, None, Format::Short);
+			ui.set_text(tt, &timer.text(now));
+			sub_t = Some((tt, timer));
+		}
+	}
+	let shown = !ui.children(line2).is_empty();
+	ui.toggle_class(line2, "sf-hidden", !shown);
+	if let Some((el_t, t)) = sub_t {
+		cx.st.timers.insert(sub, (el_t, t));
+	}
+	let ui = &mut *cx.ui;
+	// Accessibility.
+	ui.set_attr(row, "aria-label", format!("{name}, {status}"));
+	if collapsible {
+		ui.set_attr(row, "role", "button");
+		ui.set_attr(row, "tabindex", "0");
+	} else {
+		ui.remove_attr(row, "role");
+		ui.remove_attr(row, "tabindex");
+		ui.remove_attr(row, "aria-expanded");
+	}
+}
+
+/// `12345` → `12K`, `1234567` → `1.2M`.
+pub fn compact(n: f64) -> String {
+	if n >= 1_000_000.0 {
+		format!("{:.1}M", n / 1_000_000.0)
+	} else if n >= 1000.0 {
+		format!("{:.0}K", n / 1000.0)
+	} else {
+		format!("{n:.0}")
+	}
+}
+
+/// Shows an agent's collapse state.
+fn apply_agent_collapsed<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, collapsed: bool) {
+	let el_ = m.el;
+	let s = m.state::<Agent>();
+	s.collapsed = collapsed;
+	ui.toggle_class(el_, "collapsed", collapsed);
+	if let Some(row) = s.row
+		&& s.collapsible
+	{
+		ui.set_attr(row, "aria-expanded", if collapsed { "false" } else { "true" });
+	}
+}
+
+/// Flips an agent's local collapse state (the `toggle` action); `None` for
+/// anything else.
+pub fn toggle<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> Option<layout::Toggle> {
+	let s = m.get::<Agent>()?;
+	if !s.collapsible {
+		return None;
+	}
+	let collapsed = !s.collapsed;
+	let key = s.key.clone();
+	apply_agent_collapsed(ui, m, collapsed);
+	Some(layout::Toggle { key, collapsed })
+}
+
+#[cfg(test)]
+mod tests {
+	use super::compact;
+
+	#[test]
+	fn token_counts_read_compactly() {
+		assert_eq!(compact(950.0), "950");
+		assert_eq!(compact(19_400.0), "19K");
+		assert_eq!(compact(1_250_000.0), "1.2M");
+	}
+}

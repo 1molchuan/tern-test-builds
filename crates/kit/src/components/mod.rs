@@ -9,14 +9,17 @@
 
 mod avatar;
 mod badge;
+pub mod browser;
 mod button;
 mod diagram;
 mod dock;
 mod kbd;
-mod markdown;
+pub mod markdown;
 mod menu;
 mod nav;
 mod navigator;
+pub mod prefs;
+mod rows;
 mod search;
 mod segmented;
 mod status;
@@ -29,8 +32,24 @@ use stencil_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui};
 
 pub use self::{
-	avatar::*, badge::*, button::*, diagram::*, dock::*, kbd::*, markdown::*, menu::*, nav::*,
-	navigator::*, search::*, segmented::*, status::*, statusbar::*, toast::*, tooltip::*, tree::*,
+	avatar::*,
+	badge::*,
+	button::*,
+	diagram::*,
+	dock::*,
+	kbd::*,
+	markdown::{MarkdownHandle, MarkdownView},
+	menu::*,
+	nav::*,
+	navigator::*,
+	rows::*,
+	search::*,
+	segmented::*,
+	status::*,
+	statusbar::*,
+	toast::*,
+	tooltip::*,
+	tree::*,
 };
 
 /// Mounts `icon` under `parent` as decoration (`aria-hidden="true"`, as the

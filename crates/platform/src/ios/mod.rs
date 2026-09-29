@@ -1,0 +1,43 @@
+//! UIKit host: one window (on the app's scene) whose root view controller
+//! lays the app's `CAMetalLayer`-backed view out inside the safe area and
+//! above the software keyboard, a display-link frame clock, and the app's
+//! services through UIKit: the general pasteboard, action-sheet context
+//! menus, alerts and document pickers, the share sheet, notifications
+//! (`UNUserNotificationCenter`), the Keychain, `UITextChecker` and
+//! `WKWebView`s over the view. There is no accessibility adapter, Dock,
+//! tray, global shortcut, cursor or drag and drop out of the view.
+//!
+//! Input: fingers and Apple Pencil are touch and pen pointers; a second
+//! finger turns the contact into a pinch
+//! ([`Event::Magnify`](crate::Event::Magnify)) or a two-finger swipe
+//! ([`Event::FingerSwipe`](crate::Event::FingerSwipe)) (see `gesture`).
+//! Hardware keyboards arrive as keys with their `kVK_*` codes like the macOS
+//! host's (see `keys`), the software keyboard and IMEs through `UITextInput`,
+//! and the app can put a row of keys above the software keyboard
+//! ([`Host::set_key_row`](crate::Host::set_key_row)).
+
+mod app;
+pub mod associations;
+mod clipboard;
+mod dialog;
+mod gesture;
+mod host;
+mod keyrow;
+mod keys;
+mod menu;
+#[path = "../mac/notify.rs"]
+mod notify;
+#[path = "../mac/secrets.rs"]
+pub mod secrets;
+mod share;
+mod shell;
+pub mod spelling;
+mod system;
+mod text;
+mod uikit;
+mod view;
+mod webview;
+
+pub use app::run;
+pub use host::{Host, Proxy};
+pub use keyrow::RowKey;

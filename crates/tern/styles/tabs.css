@@ -1,0 +1,123 @@
+/* Tabs: orientation (html.tabs-h / html.tabs-v, view/vtabs.rs), the
+   grouped vertical list and its filter, the classic layout's horizontal
+   strip, the status line in every layout (html.tn-status), and split drag
+   and drop (view/panedrag.rs): the pane grips, the drop overlay and tabs
+   lit as drop targets. */
+
+:root{--vt-w:236px}
+
+/* ---------- the classic status bar shows only on request (view/status.rs) */
+#statusbar{display:none}
+html.has-statusbar #statusbar{display:flex}
+
+/* ---------- the vertical list: sessions as sidebar groups */
+html.tabs-h .tn-vt,html.tabs-h .tn-vt-find,html.tabs-h .tn-vt-ghosts{display:none}
+.tn-vt{flex:1 1 auto;min-height:0;overflow-y:auto;scrollbar-width:none;display:flex;flex-direction:column;gap:6px}
+html.tabs-v .tn-vt{animation:vtIn .38s var(--out)}
+/* rows that go fade out here, where they were (vtabs.rs); a .tn-vt too,
+   so they keep the list's row styles */
+html .tn-vt.tn-vt-ghosts{position:absolute;inset:0;z-index:3;overflow:visible;pointer-events:none;animation:none}
+@keyframes vtIn{from{opacity:0;transform:translateX(-10px)}}
+.tn-vt .nav-row{gap:9px}
+.tn-vt .nav-row .dk{--dk:18px}
+/* hits are tinted, never heavier, so matched text keeps its width */
+.tn-vt .nav-row .lbl mark{background:rgba(var(--accent-rgb),.16);color:var(--accent-ink);font-weight:inherit;border-radius:3px}
+.tn-vt .g-sp-cur .nav-head{color:var(--t2)}
+.tn-vt-none{padding:2px 10px 8px 30px;font-size:12.5px;color:var(--t4)}
+.tn-vt-find{flex:none;display:flex;align-items:center;gap:8px;height:30px;margin:2px 4px 4px;padding:0 10px;border-radius:8px;
+  background:var(--l1);color:var(--t3)}
+.tn-vt-find .ico{width:13px;height:13px;flex:none}
+.tn-vt-find input{all:unset;flex:1;min-width:0;height:100%;font-size:12.5px;color:var(--t1);cursor:text}
+.tn-vt-find input::placeholder{color:var(--t4)}
+html.lay-classic.tabs-v #sidebar .g-panes{flex:none}
+
+/* ---------- classic, horizontal: the tabs sit on the page between the
+   topbar and the panel; the active one is panel-coloured and joins it */
+html.lay-classic.tabs-h #tabbar{display:flex;position:fixed;z-index:30;top:var(--top);left:calc(var(--side) + 12px);right:20px;height:34px;
+  align-items:flex-end;gap:2px;transition:left .5s var(--out)}
+html.lay-classic.tabs-h.side-collapsed #tabbar{left:68px}
+html.lay-classic.tabs-h #panel{top:calc(var(--top) + 34px)}
+html.lay-classic.tabs-h .tb-in{align-items:flex-end}
+html.lay-classic.tabs-h .tb-tabs{align-self:stretch;align-items:flex-end}
+html.lay-classic.tabs-h .tb-tools,html.lay-classic.tabs-h .tb-sp{display:none}
+html.lay-classic.tabs-h .tb-add{align-self:center;margin:2px 0 0 4px}
+html.lay-classic.tabs-h .tt{height:32px;padding:0 13px 0 10px;gap:8px;border-radius:10px 10px 0 0;color:var(--t2)}
+html.lay-classic.tabs-h .tt>.dk{display:inline-block}
+html.lay-classic.tabs-h .tt:hover{background:var(--l1)}
+html.lay-classic.tabs-h .tt.on{color:var(--t1);background:var(--panel)}
+html.lay-classic.tabs-h .tt.on::before,html.lay-classic.tabs-h .tt.on::after{content:"";position:absolute;bottom:0;width:10px;height:10px;pointer-events:none}
+html.lay-classic.tabs-h .tt.on::before{left:-10px;background:radial-gradient(circle at 0 0,transparent 9.5px,var(--panel) 10px)}
+html.lay-classic.tabs-h .tt.on::after{right:-10px;background:radial-gradient(circle at 100% 0,transparent 9.5px,var(--panel) 10px)}
+
+/* ---------- terminal-first layouts, vertical: #sidebar becomes a tab
+   column at the left edge (list and filter only); the bar keeps its tools */
+html.bare.tabs-v #sidebar{display:flex;position:fixed;z-index:25;top:0;left:0;bottom:0;width:var(--vt-w);padding:52px 6px 10px 10px}
+html.bare.tabs-v #sidebar .g-panes,html.bare.tabs-v #sidebar .side-foot{display:none}
+html.bare.tabs-v #panel{left:var(--vt-w)}
+html.bare.tabs-v .tb-tabs{display:none}
+html.lay-edge.tabs-v #tabbar,html.lay-strip.tabs-v #tabbar,html.lay-float.tabs-v #tabbar,html.lay-tiles.tabs-v #tabbar{left:var(--vt-w)}
+html.lay-edge.tabs-v .tb-in{padding:0 12px}
+html.lay-rail.tabs-v #tabbar{display:none}
+html.bare.tabs-v.tn-status #statusline{left:var(--vt-w)}
+html.lay-rail.tabs-h.tn-status #statusline{left:212px}
+
+/* ---------- split drag and drop */
+.tn-grip{position:absolute;z-index:12;top:6px;left:50%;width:34px;height:16px;margin-left:-17px;border-radius:6px;display:none;place-items:center;
+  color:var(--t3);background:var(--pop-bg);box-shadow:0 0 0 1px var(--l2);cursor:grab;opacity:0;transition:opacity .15s var(--ease)}
+.tn-grip .ico{width:16px;height:16px}
+.tn-grip:hover{color:var(--t1)}
+html.bare .tn-pane.multi .tn-grip{display:grid}
+html.bare .tn-stage .tn-pane.multi:hover .tn-grip,html.tn-dragging .tn-pane.lifted .tn-grip{opacity:1}
+html.lay-classic .tn-pane.multi .tn-head{cursor:grab}
+.tn-pane.lifted .tn-body{opacity:.5;transition:opacity .2s var(--ease)}
+
+/* where the pane (or dropped files, files/drag.rs) will land: a half (a
+   split on that side) or the centre (swap; files: typed at the prompt), a
+   translucent accent card over the target; it glides between zones
+   (~140 ms, no overshoot), and the drop itself flies
+   the panes to their slots (stage.rs, MOVE_MS) */
+.tn-drop{position:absolute;z-index:30;display:none;pointer-events:none;
+  transition:left .14s var(--out),top .14s var(--out),width .14s var(--out),height .14s var(--out)}
+.tn-drop.on{display:block}
+.tn-drop::before{content:"";position:absolute;left:6px;top:6px;right:6px;bottom:6px;border-radius:12px;
+  background:rgba(var(--accent-rgb),.16);box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.7),0 0 0 4px rgba(var(--accent-rgb),.08);
+  animation:dropIn .22s var(--out)}
+.tn-drop.swap::before{left:18%;top:18%;right:18%;bottom:18%;border-radius:16px}
+@keyframes dropIn{from{opacity:0;transform:scale(.97)}}
+.tn-drop-l{position:absolute;left:50%;top:50%;height:24px;transform:translate(-50%,-50%);min-width:60px;padding:0 10px;border-radius:999px;
+  display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:500;color:#fff;background:var(--accent);
+  box-shadow:0 6px 18px -6px rgba(var(--accent-rgb),.7)}
+
+/* Linux: each tab is its own window (view/tabwindows.rs), titled by the
+   tab; the tab strips and counts go, New tab opens a window */
+html.tab-windows .tb-tabs,html.tab-windows .tn-rail-tabs,html.tab-windows .tab-btn .tabs-n{display:none}
+
+/* window controls the app draws when the compositor grants no decorations
+   (view/csd.rs): top right, the top bar keeps clear of them */
+.csd-ctl{display:none}
+html.csd .csd-ctl{position:fixed;top:14px;right:8px;z-index:70;display:flex;align-items:center;gap:2px;-webkit-app-region:no-drag}
+html.csd.lay-edge .csd-ctl{top:6px}
+html.csd.lay-strip .csd-ctl,html.csd.lay-tiles .csd-ctl{top:9px}
+html.csd.lay-float .csd-ctl{top:8px}
+html.csd.lay-studio .csd-ctl{top:5px}
+html.csd .csd-ctl .csd-close:hover{background:#e5484d;color:#fff}
+html.csd #topbar{padding-right:112px}
+html.csd.bare #tabbar{padding-right:112px}
+/* the rail has no top bar: the controls take the top of its tab column, the
+   room it keeps above the tabs, never the terminal's */
+html.csd.lay-rail #tabbar{padding-right:0}
+html.csd.lay-rail .csd-ctl{top:12px;left:10px;right:auto}
+
+/* tab numbers: while ⌥ alone is held (view/keys.rs) .tn-nums sits on each
+   tab list's host (#tabbar's tabs, #sidebar, #rail; tabbar.rs
+   show_numbers) and the current session's first nine tabs show the digit
+   ⌥N picks them with, a kit keycap in place of their alert, dot or
+   shortcut; the rail's buttons wear it in the corner */
+.kbd.tn-num{display:none}
+.tn-nums .kbd.tn-num{display:inline-flex;flex:none;height:17px;min-width:17px;padding:0 4px;font-size:10px}
+.tn-nums .tn-num+.mk,.tn-nums .tn-num+.meta,.tn-nums .tn-num+.dot{display:none}
+#rail.tn-nums .kbd.tn-num{position:absolute;right:1px;bottom:1px}
+
+/* tabs take dropped panes */
+.tt.drop,.nav-row.drop,#rail .icon-btn.drop{background:rgba(var(--accent-rgb),.12);box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.7)}
+#rail .icon-btn .dk{--dk:20px}

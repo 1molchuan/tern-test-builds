@@ -1,0 +1,13 @@
+# Studio motion, a new tab held half-way: the active pill glides from the tab that was
+# active to the new one (a critically damped spring), the new tab's contents drift in from
+# the right as they fade in. `freeze-anims` before the trigger keeps the end-of-motion timers
+# from firing while the shell starts; `motion-at 73` puts the motion 73 ms in (the pill half-way).
+layout studio
+ready
+run "ls -G"
+tab new
+run "git log --oneline -6 --color=always"
+freeze-anims
+tab new
+motion-at 73
+shot studio-anim-newtab-50

@@ -7,8 +7,12 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-gix.workspace = true
 thiserror.workspace = true
+
+# A browser has no filesystem to discover repositories in: only `types` and
+# `error` build for wasm32.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+gix.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

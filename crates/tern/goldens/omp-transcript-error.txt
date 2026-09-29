@@ -1,0 +1,4 @@
+# A request that failed after its retries: one error frame (x-circle, "Request failed" with a mono 500 chip, a 2px leading bar), the message once, then Retry F5 · Copy error · Switch model ⌥P. No pinned banner repeats it.
+ready
+surface-play "goldens/fixtures/omp-transcript-error.jsonl" until 93
+shot omp-transcript-error

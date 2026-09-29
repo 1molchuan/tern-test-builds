@@ -26,9 +26,10 @@
 //! - States: disabled (`disabled` on controls, `aria-disabled`), focusable and
 //!   focused, `aria-checked` (with `mixed`), `aria-pressed`, `aria-expanded`,
 //!   `aria-selected`, `aria-current`, `aria-haspopup`, `aria-level`,
-//!   `aria-value*`, `aria-modal`, live regions (`aria-live`, `aria-atomic`,
-//!   `aria-busy`, and the implicit ones of `alert`, `status`, `log`),
-//!   read-only, required, placeholder.
+//!   `aria-setsize` / `aria-posinset` (set on each item; the position becomes
+//!   AccessKit's zero-based `position_in_set`), `aria-value*`, `aria-modal`,
+//!   live regions (`aria-live`, `aria-atomic`, `aria-busy`, and the implicit
+//!   ones of `alert`, `status`, `log`), read-only, required, placeholder.
 //! - Text nodes are `Label` nodes whose value is their (whitespace-collapsed)
 //!   text; content of roles with presentational children (buttons, tabs,
 //!   options, checkboxes, images, …) only feeds their name.
@@ -46,7 +47,13 @@
 //! visual line (split every 255 characters) with character lengths
 //! (grapheme clusters), per-character positions and widths from the shaped
 //! paragraph, and word starts matching option-arrow motion, so a screen
-//! reader can read and move by character, word and line.
+//! reader can read and move by character, word and line. Elements with an
+//! edit context ([`crate::input::edit`]) are text boxes (multi-line and
+//! read-only per the context) exposing the window of text their app reports
+//! the same way, one run per line bounded by the line boxes the app gives,
+//! in place of their DOM content; `SetTextSelection` and
+//! `ReplaceSelectedText` on them reach the app as
+//! [`crate::BeforeInput::Select`] and [`crate::BeforeInput::Insert`].
 //!
 //! Node ids are stable per element ([`node_id`]: the slotmap key); the
 //! window is [`WINDOW`]. Every update carries every node (simple and
@@ -231,6 +238,8 @@ struct Names {
 	aria_orientation:     Atom,
 	/// `aria-placeholder`.
 	aria_placeholder:     Atom,
+	/// `aria-posinset`.
+	aria_posinset:        Atom,
 	/// `aria-pressed`.
 	aria_pressed:         Atom,
 	/// `aria-readonly`.
@@ -241,6 +250,8 @@ struct Names {
 	aria_roledescription: Atom,
 	/// `aria-selected`.
 	aria_selected:        Atom,
+	/// `aria-setsize`.
+	aria_setsize:         Atom,
 	/// `aria-valuemax`.
 	aria_valuemax:        Atom,
 	/// `aria-valuemin`.
@@ -298,11 +309,13 @@ impl Names {
 			aria_multiselectable: Atom::new("aria-multiselectable"),
 			aria_orientation:     Atom::new("aria-orientation"),
 			aria_placeholder:     Atom::new("aria-placeholder"),
+			aria_posinset:        Atom::new("aria-posinset"),
 			aria_pressed:         Atom::new("aria-pressed"),
 			aria_readonly:        Atom::new("aria-readonly"),
 			aria_required:        Atom::new("aria-required"),
 			aria_roledescription: Atom::new("aria-roledescription"),
 			aria_selected:        Atom::new("aria-selected"),
+			aria_setsize:         Atom::new("aria-setsize"),
 			aria_valuemax:        Atom::new("aria-valuemax"),
 			aria_valuemin:        Atom::new("aria-valuemin"),
 			aria_valuenow:        Atom::new("aria-valuenow"),

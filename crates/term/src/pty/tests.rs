@@ -146,6 +146,68 @@ fn child_gets_kitty_environment() {
 }
 
 #[test]
+fn a_named_host_sets_term_program() {
+	let dir = std::env::temp_dir();
+	let script = "printf 'PROGRAM=%s/%s.\\n' \"$TERM_PROGRAM\" \"$TERM_PROGRAM_VERSION\"";
+	let config = Config {
+		term_program: Some(crate::TermProgram { name: "tern".into(), version: "0.1.0".into() }),
+		..Config::default()
+	};
+	let options = SpawnOptions {
+		program: "/bin/sh",
+		args: &["-c", script],
+		cwd: &dir,
+		cols: 80,
+		rows: 5,
+		config,
+		shell_integration: ShellIntegration::Disabled,
+		env: &[],
+	};
+	let mut term = Terminal::spawn_with(options, || {}).expect("spawn /bin/sh");
+	assert!(
+		wait_for_text(&mut term, "PROGRAM=tern/0.1.0.", Duration::from_secs(10)),
+		"{}",
+		screen_text(&term)
+	);
+}
+
+/// A program that asks for the surface `hello` in raw mode and prints
+/// whether the reply came before the DA1 answer; it never gets other input.
+const HELLO_PROBE: &str = "stty raw -echo; printf \
+                           '\\033_tsp;q;{\"q\":\"hello\",\"v\":[1],\"app\":\"probe\"}\\033\\\\\\\
+                           033[c'; reply=$(dd bs=1 count=8 2>/dev/null); stty sane; case \
+                           \"$reply\" in *'tsp;r;'*) echo \"HELLO-OK $TERM_PROGRAM\" ;; *) echo \
+                           NO-HELLO ;; esac";
+
+#[test]
+fn the_hello_reply_reaches_the_program_without_further_input() {
+	let dir = std::env::temp_dir();
+	let config = Config {
+		surfaces: true,
+		term_program: Some(crate::TermProgram { name: "tern".into(), version: "0.1.0".into() }),
+		..Config::default()
+	};
+	let options = SpawnOptions {
+		program: "/bin/sh",
+		args: &["-c", HELLO_PROBE],
+		cwd: &dir,
+		cols: 80,
+		rows: 5,
+		config,
+		shell_integration: ShellIntegration::Disabled,
+		env: &[],
+	};
+	let mut term = Terminal::spawn_with(options, || {}).expect("spawn /bin/sh");
+	// Only pumps, as the UI loop does: nothing is ever written to the program.
+	assert!(
+		wait_until(&mut term, Duration::from_secs(10), |t| screen_text(t).contains("HELLO")),
+		"the program never heard back: {}",
+		screen_text(&term)
+	);
+	assert!(screen_text(&term).contains("HELLO-OK tern"), "{}", screen_text(&term));
+}
+
+#[test]
 fn terminfo_entry_resolves_with_infocmp() {
 	let dir = terminfo_dir().expect("the terminfo entry is installed");
 	assert!(dir.join("x").join("xterm-kitty").is_file());
@@ -335,6 +397,7 @@ fn zsh_shell_integration_is_sourced_when_spawned() {
 			rows:              24,
 			config:            Config::default(),
 			shell_integration: ShellIntegration::Enabled,
+			env:               &[],
 		},
 		|| {},
 	)
@@ -350,6 +413,255 @@ fn zsh_shell_integration_is_sourced_when_spawned() {
 	);
 }
 
+/// A startup directory for zsh with a stand-in for powerlevel10k: enabled,
+/// with a precmd hook that draws `STUB-P10K>`, the teardown the native
+/// prompt calls, and `swift_version` as one of its own segments (one the native
+/// prompt can't draw). `.p10k.zsh` shows `dir` and `vcs` over `prompt_char` on
+/// the left and `status`, `time` and the elements in `extra` on the right,
+/// a `─╯` frame end at the right of the input line, and the transient prompt
+/// on. `.zshrc` first prints whether p10k's instant
+/// prompt was turned off before it ran. The directory is a git repository on
+/// branch `trunk` when git is installed.
+fn p10k_fixture(name: &str, extra: &str) -> PathBuf {
+	let dir = std::env::temp_dir().join(format!("stencil-npp-{name}-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	std::fs::create_dir_all(dir.join("p10k")).unwrap();
+	let stub = [
+		"typeset -gi __p9k_enabled=1",
+		"_p9k_precmd() { PROMPT='STUB-P10K> ' }",
+		"prompt_powerlevel9k_setup() { __p9k_enabled=1; precmd_functions+=(_p9k_precmd) }",
+		"prompt_powerlevel9k_teardown() {",
+		"\tprecmd_functions=(${precmd_functions:#_p9k_*})",
+		"\tPROMPT='%m%# '",
+		"\t__p9k_enabled=0",
+		"}",
+		"prompt_swift_version() { :; }",
+		"precmd_functions+=(_p9k_precmd)",
+	];
+	std::fs::write(dir.join("p10k/p10k.zsh"), stub.join("\n") + "\n").unwrap();
+	let config = [
+		"typeset -g POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(dir vcs newline prompt_char)".to_owned(),
+		format!("typeset -g POWERLEVEL9K_RIGHT_PROMPT_ELEMENTS=(status time {extra})"),
+		"typeset -g POWERLEVEL9K_TIME_FORMAT=T42".to_owned(),
+		"typeset -g POWERLEVEL9K_MULTILINE_LAST_PROMPT_SUFFIX='%240F─╯'".to_owned(),
+		"typeset -g POWERLEVEL9K_TRANSIENT_PROMPT=always".to_owned(),
+		"typeset -g POWERLEVEL9K_CONFIG_FILE=${${(%):-%x}:a}".to_owned(),
+	];
+	std::fs::write(dir.join(".p10k.zsh"), config.join("\n") + "\n").unwrap();
+	let zshrc = [
+		"print -r -- \"INSTANT-PROMPT-OFF=${+__p9k_instant_prompt_disabled}\"",
+		"typeset -g __p9k_root_dir=$ZDOTDIR/p10k",
+		"source $__p9k_root_dir/p10k.zsh",
+		"source $ZDOTDIR/.p10k.zsh",
+	];
+	std::fs::write(dir.join(".zshrc"), zshrc.join("\n") + "\n").unwrap();
+	let _ = std::process::Command::new("git")
+		.args(["init", "-q", "-b", "trunk"])
+		.current_dir(&dir)
+		.status();
+	dir
+}
+
+/// An interactive zsh reading its startup files from `fixture`, drawing its
+/// prompt in `style`, with its cache below `fixture`.
+fn spawn_native_prompt_zsh(fixture: &Path, style: crate::PromptStyle, cols: u16) -> Terminal {
+	let env = [
+		("ZDOTDIR".to_owned(), fixture.to_string_lossy().into_owned()),
+		("XDG_CACHE_HOME".to_owned(), fixture.join("cache").to_string_lossy().into_owned()),
+	];
+	Terminal::spawn_with(
+		SpawnOptions {
+			program:           "/bin/zsh",
+			args:              &["-i"],
+			cwd:               fixture,
+			cols,
+			rows:              24,
+			config:            Config::default(),
+			shell_integration: ShellIntegration::NativePrompt(style),
+			env:               &env,
+		},
+		|| {},
+	)
+	.expect("spawn zsh")
+}
+
+/// The bars on the screen, top to bottom, with the rows they stand above.
+fn bars(term: &Terminal) -> Vec<(u16, crate::prompt_bar::RowBar)> {
+	(0..term.screen().rows())
+		.filter_map(|row| Some((row, term.screen().prompt_bar(row)?)))
+		.collect()
+}
+
+/// The first bar on the screen, if any.
+fn find_bar(term: &Terminal) -> Option<std::sync::Arc<crate::PromptBar>> {
+	bars(term).into_iter().next().map(|(_, row_bar)| row_bar.bar)
+}
+
+/// The rows showing text that starts with `prefix`, after any blanks.
+fn rows_starting_with(term: &Terminal, prefix: &str) -> Vec<u16> {
+	screen_text(term)
+		.lines()
+		.enumerate()
+		.filter(|(_, line)| line.trim_start().starts_with(prefix))
+		.map(|(row, _)| row as u16)
+		.collect()
+}
+
+/// The row and column of the input line's frame end (`╯`), if any.
+fn frame_end(term: &Terminal) -> Option<(u16, usize)> {
+	screen_text(term).lines().enumerate().find_map(|(row, line)| {
+		Some((u16::try_from(row).ok()?, line.chars().position(|c| c == '╯')?))
+	})
+}
+
+/// The plain text of a styled bar's left side.
+fn styled_left(bar: &crate::PromptBar) -> String {
+	match &bar.look {
+		crate::prompt_bar::BarLook::Styled(styled) => styled.left.iter().map(|entry| entry.plain()).collect(),
+		other => panic!("not styled: {other:?}"),
+	}
+}
+
+/// Whether the screen holds exactly one prompt as p10k leaves it: one bar, the
+/// live one, standing above the input line (`❯`), which is the last text on
+/// the screen and follows the previous text (or the top) with no row left over.
+fn one_live_prompt(term: &Terminal) -> bool {
+	let bars = bars(term);
+	let [(row, row_bar)] = bars.as_slice() else { return false };
+	let text = screen_text(term);
+	let lines: Vec<&str> = text.lines().collect();
+	let row = usize::from(*row);
+	row_bar.live
+		&& lines.get(row).is_some_and(|line| line.trim_start().starts_with('❯'))
+		&& (row == 0 || !lines[row - 1].trim().is_empty())
+		&& lines[row + 1..].iter().all(|line| line.trim().is_empty())
+}
+
+/// Pumps until `one_live_prompt` and `check` hold; the screen text on failure.
+fn settle(term: &mut Terminal, check: impl Fn(&Terminal) -> bool) -> Result<(), String> {
+	if wait_until(term, Duration::from_secs(10), |term| one_live_prompt(term) && check(term)) {
+		Ok(())
+	} else {
+		let rows: Vec<_> = bars(term).iter().map(|(row, row_bar)| (*row, row_bar.live)).collect();
+		Err(format!("bars (row, live) {rows:?}:\n{}", screen_text(term)))
+	}
+}
+
+#[test]
+fn an_imported_p10k_config_is_drawn_as_a_prompt_bar_with_p10k_torn_down() {
+	if !Path::new("/bin/zsh").exists() {
+		return;
+	}
+	let fixture = p10k_fixture("imported", "");
+	let name = fixture.file_name().unwrap().to_string_lossy().into_owned();
+	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Imported, 100);
+	settle(&mut term, |_| true).unwrap();
+	let bar = find_bar(&term).unwrap();
+	assert!(bar.ephemeral, "{bar:?}");
+	let crate::prompt_bar::BarLook::Styled(styled) = &bar.look else { panic!("{bar:?}") };
+	let right: String = styled.right.iter().map(|entry| entry.plain()).collect();
+	assert!(styled_left(&bar).contains(&name), "{bar:?}");
+	assert!(right.contains("T42"), "{right:?}");
+	assert_eq!(styled.indent, 1);
+	assert!(wait_for_text(&mut term, "INSTANT-PROMPT-OFF=1", Duration::from_secs(5)));
+	term.write(b"print -r -- HOOKS=${(j:,:)precmd_functions}=$__p9k_enabled\n");
+	// The accepted prompt collapsed to p10k's transient `❯ cmd` and its bar
+	// went with it: the grid holds that line, the output and the new prompt.
+	settle(&mut term, |term| rows_starting_with(term, "HOOKS=") == [2]).unwrap();
+	let text = screen_text(&term);
+	assert!(text.lines().nth(1).unwrap().starts_with("❯ print -r -- HOOKS="), "{text}");
+	assert!(!text.contains(&name), "{text}");
+	let hooks = text.lines().find(|line| line.starts_with("HOOKS=")).unwrap().trim_end();
+	assert!(
+		hooks.contains("_npp_precmd") && !hooks.contains("_p9k_") && hooks.ends_with("=0"),
+		"{hooks}"
+	);
+	assert!(!text.contains("STUB-P10K>"), "{text}");
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
+#[test]
+fn one_prompt_stays_on_screen_through_resizes_git_updates_interrupts_and_clears() {
+	if !Path::new("/bin/zsh").exists() {
+		return;
+	}
+	let fixture = p10k_fixture("single", "");
+	let git = fixture.join(".git").is_dir();
+	// Spawned at one width and fitted to another at once, as the terminal does.
+	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Imported, 80);
+	term.resize(100, 24);
+	// The git status arrives after the prompt, as an update of its bar.
+	settle(&mut term, |term| !git || find_bar(term).is_some_and(|bar| styled_left(&bar).contains("trunk")))
+		.unwrap();
+	assert_eq!(rows_starting_with(&term, "❯"), [1], "{}", screen_text(&term));
+	// The frame's `╯` stops ZLE_RPROMPT_INDENT (1) short of the last column.
+	assert_eq!(frame_end(&term), Some((1, 98)), "{}", screen_text(&term));
+	let cursor = term.screen().cursor();
+	// A storm of resizes whose redraws are read only afterwards, some back to
+	// back: each is written for a width the screen no longer has.
+	for (step, cols) in [70, 120, 60, 100].repeat(6).into_iter().enumerate() {
+		term.resize(cols, 24);
+		thread::sleep(Duration::from_millis([0, 10, 40, 100][step % 4]));
+	}
+	// Once zsh has redrawn for the last size, the frame and the cursor are
+	// where they were before.
+	settle(&mut term, |term| {
+		rows_starting_with(term, "❯") == [1]
+			&& frame_end(term) == Some((1, 98))
+			&& term.screen().cursor() == cursor
+	})
+	.unwrap();
+	// Ctrl+C collapses the prompt to its transient line like Enter does.
+	// (Typed first: the tty discards unread input on the interrupt.)
+	term.write(b"abc");
+	assert!(wait_for_text(&mut term, "abc", Duration::from_secs(5)), "{}", screen_text(&term));
+	term.write(b"\x03");
+	settle(&mut term, |term| rows_starting_with(term, "❯") == [1, 2]).unwrap();
+	assert!(screen_text(&term).lines().nth(1).unwrap().starts_with("❯ abc"), "{}", screen_text(&term));
+	// `clear` leaves the next prompt alone at the top.
+	term.write(b"clear\n");
+	settle(&mut term, |term| rows_starting_with(term, "❯") == [0] && !screen_text(term).contains("abc")).unwrap();
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
+#[test]
+fn an_unsupported_p10k_element_leaves_p10k_alone_and_later_shells_keep_its_instant_prompt() {
+	if !Path::new("/bin/zsh").exists() {
+		return;
+	}
+	let fixture = p10k_fixture("fallback", "swift_version");
+	for instant_prompt_off in ["INSTANT-PROMPT-OFF=1", "INSTANT-PROMPT-OFF=0"] {
+		let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Imported, 100);
+		assert!(
+			wait_for_text(&mut term, "STUB-P10K>", Duration::from_secs(20)),
+			"p10k did not draw its prompt: {}",
+			screen_text(&term)
+		);
+		assert!(screen_text(&term).contains(instant_prompt_off), "{}", screen_text(&term));
+		assert!(find_bar(&term).is_none());
+		let verdicts =
+			std::fs::read_to_string(fixture.join("cache/stencil-term/native-prompt-fallback"))
+				.expect("the fallback is cached");
+		assert!(verdicts.contains("element:swift_version"), "{verdicts}");
+	}
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
+#[test]
+fn a_preset_takes_over_a_zsh_without_powerlevel10k() {
+	if !Path::new("/bin/zsh").exists() {
+		return;
+	}
+	let fixture = std::env::temp_dir().join(format!("stencil-npp-preset-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&fixture);
+	std::fs::create_dir_all(&fixture).unwrap();
+	std::fs::write(fixture.join(".zshrc"), "PROMPT='PLAIN> '\n").unwrap();
+	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Lean, 100);
+	settle(&mut term, |_| true).unwrap();
+	assert!(!screen_text(&term).contains("PLAIN>"), "{}", screen_text(&term));
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
 #[test]
 fn shell_integration_can_be_declined() {
 	let dir = std::env::temp_dir();
@@ -362,6 +674,7 @@ fn shell_integration_can_be_declined() {
 			rows:              5,
 			config:            Config::default(),
 			shell_integration: ShellIntegration::Disabled,
+			env:               &[],
 		},
 		|| {},
 	)

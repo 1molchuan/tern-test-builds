@@ -1,0 +1,103 @@
+/* Tern Surface Protocol (stencil-surface): text input (editor, input),
+   chrome (status, seg, toast) and overlays. Variables from surface.css:
+   --sf-fs/--sf-lh/--sf-cw, --tc (tone rgb). */
+
+/* ---------- editor / input: a quiet field, mono text */
+.sf-editor,.sf-input{position:relative;display:flex;align-items:flex-start;gap:8px;min-width:0;flex:none;cursor:text;
+  color:var(--tv-fg,var(--t1));transition:box-shadow .15s var(--ease),background .15s var(--ease)}
+/* editor: paper with a hairline top; a soft accent ring while focused */
+.sf-editor{padding:6px 10px;border-radius:var(--r-ctl);box-shadow:inset 0 1px 0 var(--l1)}
+.sf-editor.focused{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.3),0 0 0 3px rgba(var(--accent-rgb),.08)}
+[data-theme=dark] .sf-editor.focused{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.42),0 0 0 3px rgba(var(--accent-rgb),.14)}
+/* input: one line in a tinted well */
+.sf-input{align-items:center;height:calc(var(--sf-lh) + 8px);padding:0 8px;background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1)}
+.sf-input.focused{background:transparent;box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.45),0 0 0 3px rgba(var(--accent-rgb),.12)}
+[data-theme=dark] .sf-input.focused{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.18)}
+.sf-editor.readonly,.sf-input.readonly{cursor:default}
+.sf-ed-scroll{flex:1;min-width:0}
+.sf-editor.capped .sf-ed-scroll{overflow-y:auto;scrollbar-width:thin}
+.sf-input .sf-ed-scroll{overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.sf-ed-text{min-height:var(--sf-lh);white-space:pre-wrap;overflow-wrap:anywhere}
+.sf-input .sf-ed-text{white-space:pre;overflow-wrap:normal}
+.sf-ed-prompt{color:var(--t3)}
+.sf-ed-ghost,.sf-ed-ph{color:var(--t4)}
+.sf-ed-sel{border-radius:2px;background:rgba(var(--accent-rgb),.2)}
+[data-theme=dark] .sf-ed-sel{background:rgba(var(--accent-rgb),.34)}
+/* the caret: a 2px beam that takes no room; blinks while focused, dim otherwise */
+.sf-caret{display:inline-block;width:2px;height:var(--sf-lh);margin-right:-2px;vertical-align:top;border-radius:1px;
+  background:var(--tv-cur,var(--accent));opacity:.3}
+.sf-editor.focused .sf-caret,.sf-input.focused .sf-caret{opacity:1;animation:sf-blink 1.06s linear infinite}
+.sf-editor.readonly .sf-caret,.sf-input.readonly .sf-caret{visibility:hidden}
+.sf-editor.readonly.focused .sf-caret,.sf-input.readonly.focused .sf-caret{visibility:visible}
+@keyframes sf-blink{0%,48%{opacity:1}52%,100%{opacity:0}}
+/* vim mode chip, right */
+.sf-ed-mode{display:none;flex:none;align-items:center;height:18px;margin-top:1px;padding:0 7px;border-radius:999px;
+  font:500 10.5px/1 var(--sans);letter-spacing:-.003em;white-space:nowrap;color:var(--t3);background:var(--chip-bg);box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-ed-mode.on{display:inline-flex}
+.sf-input .sf-ed-mode{margin-top:0}
+.sf-ed-mode[data-mode=insert]{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
+
+/* ---------- status strip (kit status bar look) */
+.sf-status{display:flex;align-items:center;flex:none;min-width:0;height:24px;padding:0 6px;overflow:hidden;white-space:nowrap;
+  font-size:11.5px;color:var(--t3);background:var(--sf-status-bg,var(--page));box-shadow:inset 0 1px 0 var(--l1)}
+.sf-status.transparent{background:none}
+.sf-st-row{flex:1;min-width:0;display:flex;align-items:center;overflow:hidden}
+.sf-st-l,.sf-st-r{flex:0 1 auto;min-width:0;display:flex;align-items:center}
+.sf-st-r{margin-left:auto;justify-content:flex-end}
+.sf-seg{flex:none;display:inline-flex;align-items:center;gap:5px;min-width:0;height:20px;padding:0 6px;border-radius:5px;
+  color:var(--t3);white-space:nowrap;transition:background .15s var(--ease),color .15s var(--ease)}
+.sf-seg.sf-act:hover{background:var(--l1);color:var(--t1)}
+.sf-seg.sf-drop{display:none}
+.sf-seg.shrinks{flex:0 1 auto;overflow:hidden}
+.sf-seg-ic{flex:none;display:inline-grid;place-items:center;width:12px;height:12px}
+.sf-seg-ic .ico{width:12px;height:12px}
+.sf-seg[data-tone] .sf-seg-ic{color:rgb(var(--tc))}
+.sf-seg[data-tone=neutral] .sf-seg-ic{color:inherit}
+.sf-seg-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre;font-variant-numeric:tabular-nums}
+.sf-seg-k{display:inline-flex;align-items:center}
+.sf-seg-k .sf-meter{gap:0}
+.sf-seg[data-tone] .sf-seg-t{color:var(--t2)}
+
+/* ---------- toast: kit's toast layer shows it; the node itself is empty */
+.sf-toast{display:none}
+
+/* ---------- overlays: glass in the layer region */
+.sf-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;padding:12px;pointer-events:none}
+.sf-overlay.at-center{justify-content:center}
+.sf-overlay.at-top{justify-content:flex-start;padding-top:40px}
+.sf-overlay.at-bottom{justify-content:flex-end;padding-bottom:16px}
+.sf-ov-dim{position:absolute;inset:0;background:var(--dim);pointer-events:auto;animation:sf-fade .2s var(--out)}
+/* the card: the same glass as pickers and the kit ⌘K palette */
+.sf-ov-card{position:relative;isolation:isolate;display:flex;flex-direction:column;min-height:0;max-height:100%;width:480px;max-width:100%;
+  border-radius:12px;background:var(--pop-bg);-webkit-backdrop-filter:blur(32px) saturate(190%);backdrop-filter:blur(32px) saturate(190%);
+  box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 24px 64px -18px rgba(0,0,0,.32),0 2px 6px -2px rgba(0,0,0,.06);
+  color:var(--tv-fg,var(--t1));pointer-events:auto;transform-origin:50% 0;animation:sf-pop .22s var(--out)}
+[data-theme=dark] .sf-ov-card{box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 28px 72px -16px rgba(0,0,0,.78)}
+/* rim: the edge catches light */
+.sf-ov-card::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;z-index:20;
+  background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(24,26,44,.05) 140px,rgba(24,26,44,.07));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+[data-theme=dark] .sf-ov-card::after{background:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,.06) 120px,rgba(255,255,255,.04))}
+.sf-overlay.sz-sm .sf-ov-card{width:320px}
+.sf-overlay.sz-md .sf-ov-card{width:480px}
+.sf-overlay.sz-lg .sf-ov-card{width:720px}
+.sf-overlay.sz-full{padding:8px}
+.sf-overlay.sz-full .sf-ov-card{flex:1;align-self:stretch;width:auto;border-radius:var(--r-panel)}
+/* node and caret anchors: fit sets left/top (and a max-height when short of room) */
+.sf-overlay.at-node .sf-ov-card,.sf-overlay.at-caret .sf-ov-card{position:absolute;left:0;top:0;transform-origin:0 0}
+.sf-ov-card.above{transform-origin:0 100%}
+.sf-ov-card.lost{visibility:hidden}
+.sf-ov-head{flex:none;display:flex;align-items:center;gap:10px;min-height:40px;padding:0 14px;overflow:hidden;white-space:nowrap;
+  font:550 13px/1.3 var(--sans);letter-spacing:-.01em;color:var(--t1);box-shadow:inset 0 -1px 0 var(--l1)}
+.sf-ov-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:4px;padding:6px;overflow-y:auto;scrollbar-width:thin}
+.sf-overlay.at-caret .sf-ov-body,.sf-overlay.at-node .sf-ov-body{padding:4px}
+@keyframes sf-pop{from{opacity:0;transform:scale(.97) translateY(-3px)}}
+@keyframes sf-fade{from{opacity:0}}
+
+/* ---------- reduced motion: a steady caret, no arrivals */
+.sf-still .sf-editor.focused .sf-caret,.sf-still .sf-input.focused .sf-caret,
+.sf-paused .sf-editor.focused .sf-caret,.sf-paused .sf-input.focused .sf-caret,
+.sf-still .sf-ov-card,.sf-still .sf-ov-dim{animation:none}
+@media (prefers-reduced-motion:reduce){
+  .sf-caret,.sf-ov-card,.sf-ov-dim{animation:none!important}
+}

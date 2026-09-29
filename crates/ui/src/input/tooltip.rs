@@ -108,7 +108,7 @@ fn shows_text(doc: &Document, node: NodeId) -> bool {
 /// control on the way.
 pub(super) fn source(doc: &Document, node: NodeId) -> Option<(NodeId, Cow<'_, str>)> {
 	let (title, label) = (Atom::new("title"), Atom::new("aria-label"));
-	for n in std::iter::once(node).chain(doc.ancestors(node)) {
+	for n in doc.inclusive_ancestors(node) {
 		let el = doc.node(n);
 		if let Some(text) = el.attr(title).and_then(AttrValue::text) {
 			return (!text.is_empty()).then_some((n, text));

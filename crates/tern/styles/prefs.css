@@ -1,0 +1,82 @@
+/* Preferences (src/view/prefs): the kit's sheet (kit styles/prefs.css,
+   .pf.sheet) docked at the stage's right edge; the theme gallery (tn-pg),
+   the prompt style picker (tn-ps), host rows (tn-ph), pinned keys (tn-pk)
+   and copyable values (tn-pf-val). */
+
+/* ---------- the sheet: --tn-sheet (set from Rust, 0 while closed) is taken off the stage's right (stage.css) and the sheet
+   hangs just outside it (left:100%), so it keeps the stage's top and bottom under every layout's tab bar and status line */
+:root{--tn-sheet:0px}
+.tn-stage>.pf{position:absolute;top:0;bottom:0;left:100%;width:var(--tn-sheet);z-index:30}
+html.tn-themed .pf.sheet{background:rgba(var(--tn-ink-rgb),.03)}
+/* islands and tiles: the sheet is one more card, a gutter from the panes and the window */
+html.dense-islands .tn-stage>.pf{top:4px;bottom:4px;margin-left:4px;width:calc(var(--tn-sheet) - 8px)}
+html.lay-tiles .tn-stage>.pf{top:3px;bottom:3px;margin-left:3px;width:calc(var(--tn-sheet) - 6px)}
+html.dense-islands .tn-stage>.pf,html.lay-tiles .tn-stage>.pf{border-radius:12px;background:var(--panel);box-shadow:0 0 0 1px var(--l1)}
+html.dense-islands[data-theme=dark] .tn-stage>.pf,html.lay-tiles[data-theme=dark] .tn-stage>.pf{box-shadow:0 0 0 1px var(--l2)}
+/* the edge grip: drag to resize, a hairline of accent while held or hovered */
+.tn-pf-grip{position:absolute;z-index:6;top:0;bottom:0;left:-4px;width:7px;cursor:col-resize;transition:background .15s}
+.tn-pf-grip:hover,.tn-pf-grip.dragging{background:linear-gradient(90deg,transparent 3px,rgba(var(--accent-rgb),.45) 3px 4px,transparent 4px)}
+
+/* ---------- prompt styles (prompt.rs): each style's name over a sample of its prompt, drawn by the grid's renderer on the
+   terminal's background; the chosen one ringed in accent with a check, like the theme gallery's tiles */
+.tn-ps{display:flex;flex-direction:column;gap:8px;width:100%}
+.tn-ps-o{display:flex;flex-direction:column;gap:6px;padding:6px 6px 6px;border-radius:10px;text-align:left;box-shadow:0 0 0 1px var(--l1);
+  transition:box-shadow .2s var(--out)}
+.tn-ps-o:hover{box-shadow:0 0 0 1px var(--l4)}
+.tn-ps-o.on{box-shadow:0 0 0 2px var(--accent),0 0 0 5px rgba(var(--accent-rgb),.13)}
+.tn-ps-o:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
+.tn-ps-h{display:flex;align-items:center;gap:6px;min-width:0;padding:0 4px;font-size:12px;font-weight:500;color:var(--t2);white-space:nowrap}
+.tn-ps-h .cap{min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:400;color:var(--t3)}
+.tn-ps-h .ico{display:none;flex:none;width:12px;height:12px;margin-left:auto;color:var(--accent-ink)}
+.tn-ps-o.on .tn-ps-h{color:var(--t1)}
+.tn-ps-o.on .tn-ps-h .ico{display:block}
+.tn-ps-sw{display:block;padding:7px 9px;border-radius:7px;background:var(--tv-bg);box-shadow:inset 0 0 0 1px var(--l2)}
+
+/* ---------- theme gallery: each theme's background, text and hues */
+.tn-pg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px;max-height:392px;overflow-y:auto;scrollbar-width:thin}
+.tn-pg-t{display:flex;flex-direction:column;gap:7px;padding:4px 4px 7px;border-radius:10px;text-align:left;box-shadow:0 0 0 1px var(--l1);
+  transition:box-shadow .2s var(--out),transform .2s var(--out)}
+.tn-pg-t:hover{box-shadow:0 0 0 1px var(--l4)}
+.tn-pg-t.sel{box-shadow:0 0 0 1px rgba(var(--accent-rgb),.55),0 0 0 4px rgba(var(--accent-rgb),.12);transform:translateY(-1px)}
+.tn-pg-t.on{box-shadow:0 0 0 2px var(--accent),0 0 0 5px rgba(var(--accent-rgb),.13)}
+.tn-pg-t:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
+.tn-pg-sw{display:flex;flex-direction:column;justify-content:space-between;height:52px;padding:8px 9px;border-radius:7px;box-shadow:inset 0 0 0 1px var(--l2)}
+.tn-pg-fg{font:600 12px/1 var(--mono)}
+.tn-pg-dots{display:flex;gap:4px}
+.tn-pg-dots i{width:8px;height:8px;border-radius:50%}
+.tn-pg-n{display:flex;align-items:center;gap:5px;min-width:0;padding:0 4px;font-size:12px;font-weight:500;color:var(--t2);white-space:nowrap}
+.tn-pg-n .nm{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.tn-pg-t.on .tn-pg-n,.tn-pg-t.sel .tn-pg-n{color:var(--t1)}
+/* a theme made for the other appearance: after the rest, dimmed, still pickable */
+.tn-pg-t.other .tn-pg-sw,.tn-pg-t.other .tn-pg-n{opacity:.5}
+.tn-pg-t.other:hover .tn-pg-sw,.tn-pg-t.other:hover .tn-pg-n,.tn-pg-t.other.sel .tn-pg-sw,.tn-pg-t.other.sel .tn-pg-n,
+.tn-pg-t.other.on .tn-pg-sw,.tn-pg-t.other.on .tn-pg-n{opacity:.8}
+.tn-pg-n .ico{display:none;width:12px;height:12px;flex:none;color:var(--accent-ink)}
+.tn-pg-t.on .tn-pg-n .ico{display:block}
+
+/* ---------- facts and copyable values */
+.tn-pf-facts{padding:14px 16px 14px 16px}
+.tn-pf-facts dd{user-select:text}
+.tn-pf-val{flex:1;display:flex;align-items:center;gap:6px;min-width:0;height:32px;padding:0 4px 0 10px;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--l2)}
+.tn-pf-val .mono{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--t2);user-select:text}
+.tn-pf-val .icon-btn{width:26px;height:26px}
+.tn-pf-val .icon-btn .ico{width:13px;height:13px}
+
+/* ---------- hosts */
+.tn-ph{display:flex;align-items:center;gap:12px;min-height:54px;padding:8px 8px 8px 14px;border-radius:9px;transition:background .15s}
+.tn-ph:hover{background:var(--l1)}
+.tn-ph.off .tn-ph-who{opacity:.7}
+.tn-ph-who{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.tn-ph-who .t{display:flex;align-items:baseline;gap:8px;min-width:0}
+.tn-ph-who .nm{font-size:13.5px;font-weight:550;color:var(--t1)}
+.tn-ph-who .dim{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--t4)}
+.tn-ph-who .s{font-size:12px;color:var(--t3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:text}
+.tn-ph-acts{flex:none;display:flex;align-items:center;gap:4px}
+.tn-ph-acts .icon-btn{width:26px;height:26px;opacity:0;transition:opacity .15s}
+.tn-ph-acts .icon-btn .ico{width:13px;height:13px}
+.tn-ph:hover .tn-ph-acts .icon-btn,.tn-ph-acts .icon-btn:focus-visible{opacity:1}
+
+/* ---------- pinned host keys */
+.tn-pk{gap:12px}
+.tn-pk .tn-pk-host{flex:none;width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t1)}
+.tn-pk .tn-pk-fp{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--t3);user-select:text}

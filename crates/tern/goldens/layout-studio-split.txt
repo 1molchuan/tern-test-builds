@@ -1,0 +1,12 @@
+# Studio, split: two headed panes under three tabs with mixed programs, so the Deck icons show.
+layout studio
+ready
+running "btop"
+tab new
+running "top"
+split right
+running "claude"
+tab new
+run "ls -G"
+tab 2
+shot layout-studio-split

@@ -15,8 +15,18 @@
 [data-theme=dark] .md .chip{box-shadow:inset 0 0 0 1px rgba(255,255,255,.2)}
 .md code .chip{width:.82em;height:.82em;margin-right:.36em;border-radius:2.5px}
 .md .swatch{white-space:nowrap;font-variant-numeric:tabular-nums}
-.md .md-img{display:inline-flex;align-items:center;gap:5px;padding:0 7px 0 6px;border-radius:6px;font-size:.9em;line-height:1.6;color:var(--t3);background:var(--chip-bg);box-shadow:inset 0 0 0 1px var(--l1)}
-.md .md-img .ico{width:13px;height:13px;color:var(--t3)}
+.md .md-img{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:0 7px 0 6px;border-radius:6px;font-size:.9em;line-height:1.6;color:var(--t3);background:var(--chip-bg);box-shadow:inset 0 0 0 1px var(--l1);vertical-align:bottom}
+.md .md-img .ico{flex:none;width:13px;height:13px;color:var(--t3)}
+.md .md-img-alt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.md .md-img.framed{display:inline-block;padding:0;background:none;box-shadow:none;line-height:0}
+.md .md-img-frame{display:block;max-width:100%;border-radius:6px;box-shadow:0 0 0 1px var(--l1)}
+.md .md-img.loading .md-img-frame{background:var(--well)}
+.md .md-img.loading{animation:mdImgWait 1.6s ease-in-out .4s infinite}
+@keyframes mdImgWait{50%{opacity:.55}}
+.md .cb.toggle{cursor:pointer;transition:box-shadow .15s var(--ease),background .15s var(--ease)}
+.md .cb.toggle:hover{box-shadow:inset 0 0 0 1.25px var(--t3)}
+.md .cb.on.toggle:hover{background:var(--accent);box-shadow:inset 0 0 0 20px rgba(255,255,255,.12)}
+.md .cb.toggle:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
 .md .md-html{margin:4px 0 18px;padding:10px 14px;border-radius:10px;white-space:pre-wrap;font:12.5px/1.6 var(--mono);color:var(--t3);background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l1);overflow-wrap:anywhere}
 .md .math svg{display:inline-block;font-size:1.18em}
 .md .math.display svg{margin-left:.15em;margin-right:.15em}

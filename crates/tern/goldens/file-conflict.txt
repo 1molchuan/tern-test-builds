@@ -1,0 +1,7 @@
+# Unsaved edits and a change on disk: the conflict bar (Keep mine, Use disk, Compare).
+ready
+file scratch sample.rs split
+file select 0 0
+type "// mine\n"
+file disk "// theirs\n"
+shot file-conflict

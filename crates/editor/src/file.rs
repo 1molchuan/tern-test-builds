@@ -1,0 +1,2124 @@
+//! The file view: one file block's body (`.ed`), hosting whichever view
+//! shows its file — the code view for text and source, the hex view for
+//! binaries, the image view, the editorial Markdown editor — under a slim
+//! toolbar, with the block's bars, chips and cards.
+//!
+//! DOM: `<div class="ed" data-kind data-mode>` holding `.ed-bar`
+//! (`role=toolbar`: back and forward through the files the block showed,
+//! hidden until there is history; the location field, a mono dim directory
+//! that gives way in the middle and the strong name that never does, with
+//! the dirty dot; an `input` while editing; the chips; a spacer; the view's
+//! own tools slot; the facts; the mode control and its folded toggle;
+//! `⋯`), `.ed-bars` (the conflict or
+//! deleted bar), `.ed-body` (the view, or a card: loading skeleton,
+//! failure, metadata) and `.ed-prog` (the load hairline). A host with its
+//! own block header may move `.ed-bar` into it ([`FileView::toolbar`]):
+//! the bar carries its own state classes and handlers.
+//!
+//! The toolbar's controls follow one spec per kind and mode ([`Chrome`]),
+//! applied whenever the view shows, changes kind or changes mode: nothing
+//! of a previous file's controls survives a switch. On a narrow block the
+//! toolbar gives way in steps ([`fit`]): the facts, then back/forward, then
+//! the mode control folds into one toggle; the mode control and `⋯` stay.
+//!
+//! The app owns everything the view shows about the file's life
+//! ([`Status`]: loading, failures, disk conflicts, read-only reasons,
+//! history) and pushes it with [`FileView::status`]; the view renders only
+//! what changed. Buttons the app must carry out come back as
+//! [`FileAction`]s through [`EditorHost::action`]; mode switches through
+//! [`EditorHost::mode`], the location field through [`EditorHost::open`].
+
+mod fit;
+
+use std::{path::Path, sync::Arc};
+
+use stencil_kit::{Kbds, Segmented, SegmentedHandle};
+use stencil_textbuf::Rope;
+use stencil_ui::{Component, Event, Key, NodeId, Ui, ui};
+
+use crate::{
+	FileAction, Kind, Mode, OpenTarget,
+	code::{Anchor, CodeView, Layout as CodeLayout},
+	compare::CompareView,
+	document::Document,
+	hex::HexView,
+	host::{EditorHost, MenuContext, MenuEntry, Waker, encoding_entries, line_ending_entries},
+	media::{ExternalView, ImageView},
+};
+
+/// How long a load may take before the skeleton shows (ms): quick loads
+/// never flash it.
+const SKELETON_MS: f64 = 50.0;
+/// How long the "Updated from disk" chip stays (ms) before it fades.
+const UPDATED_MS: f64 = 2_000.0;
+/// How long SVG source edits rest before the preview beside them redraws
+/// (ms).
+const SVG_REDRAW_MS: f64 = 150.0;
+/// Markdown source reads as prose: a taller line than code.
+const PROSE_LINE_HEIGHT: f32 = 1.55;
+
+/// What the host's settings say about text views ([`FileView::set_prefs`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Prefs {
+	/// The shared text size (CSS px; the terminal's).
+	pub font:         u16,
+	/// Soft wrap for this block's kind (code or prose).
+	pub wrap:         bool,
+	/// Line numbers in the gutter.
+	pub line_numbers: bool,
+}
+
+/// A save that failed, shown inline with its fix ([`Status::save_failed`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaveFailed {
+	/// The system's message.
+	pub message:        String,
+	/// The folder to save into is missing (the fix is Create folders).
+	pub missing_parent: bool,
+}
+
+/// Where a file's load stands.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Load {
+	/// Asked for; nothing arrived yet.
+	#[default]
+	Opening,
+	/// Arriving: `done` of `total` bytes.
+	Loading {
+		/// Bytes received.
+		done:  u64,
+		/// The file's size.
+		total: u64,
+	},
+	/// All of it arrived.
+	Ready,
+	/// It could not be read.
+	Failed(Failure),
+}
+
+/// Why a file could not be shown, with the one action that fixes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+	/// What went wrong.
+	pub kind:   FailureKind,
+	/// The system's own message (mono in the card).
+	pub detail: String,
+}
+
+/// The kinds of [`Failure`] the error card knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureKind {
+	/// No such file (a new file opens a buffer instead; this is a missing
+	/// file the block showed before).
+	NotFound,
+	/// No permission to read it.
+	Denied,
+	/// The path names a directory.
+	IsDirectory,
+	/// Larger than any view shows (bytes).
+	TooLarge(u64),
+	/// An image format no decoder here reads.
+	Unsupported,
+	/// Its host is unreachable.
+	Disconnected,
+	/// Anything else (I/O errors).
+	Other,
+}
+
+/// The bar under the toolbar, when the disk disagrees with the buffer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Bar {
+	/// None.
+	#[default]
+	None,
+	/// Changed on disk while the buffer has unsaved edits.
+	Conflict,
+	/// Deleted on disk (`dirty`: the buffer keeps unsaved text).
+	Deleted {
+		/// The buffer has unsaved text Save would recreate.
+		dirty: bool,
+	},
+}
+
+/// Where a text view stands, in source offsets (so it holds across
+/// Rendered ↔ Source and across windows): its primary selection, and the
+/// scroll anchor, an offset shown `y` px below the viewport's top (the
+/// caret when it is on screen, else the top of the first visible line or
+/// block). [`FileView::position`] reads it, [`FileView::restore`] puts
+/// the view back there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Position {
+	/// The primary selection (`anchor == head`: a caret).
+	pub selection: stencil_textbuf::Selection,
+	/// The scroll anchor's source offset.
+	pub top:       usize,
+	/// Its distance below the viewport's top, px.
+	pub y:         f32,
+}
+
+/// Everything the app knows about a block's file that the view shows
+/// ([`FileView::status`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+	/// The file's path (the location field shows its directory dim and its
+	/// name strong).
+	pub path:      String,
+	/// The file's directory as the app writes paths (`~/src/`), for the
+	/// location field.
+	pub dir:       String,
+	/// The load.
+	pub load:      Load,
+	/// The disk bar.
+	pub bar:       Bar,
+	/// The path did not exist: the first save creates it.
+	pub new_file:  bool,
+	/// Why the file can't be edited (`None`: it can).
+	pub read_only: Option<String>,
+	/// Unsaved text restored after a quit.
+	pub restored:  bool,
+	/// Reloaded from disk just now (the quiet chip; the app clears it).
+	pub updated:   bool,
+	/// The text was decoded with this fallback encoding's name.
+	pub fallback:  Option<String>,
+	/// Why some features are off for a large file.
+	pub large:     Option<String>,
+	/// There are files to go back to.
+	pub back:      bool,
+	/// There are files to go forward to.
+	pub forward:   bool,
+	/// The file's size (bytes; metadata cards).
+	pub size:      Option<u64>,
+	/// When it was last modified (the app's own wording; metadata cards).
+	pub modified:  Option<String>,
+	/// It is the tab's preview block (italic name).
+	pub preview:   bool,
+	/// The buffer differs from the file on disk (the location's dot).
+	pub dirty:     bool,
+	/// A save has run longer than a moment (the dirty dot turns into a
+	/// ring).
+	pub saving:    bool,
+	/// The last save failed.
+	pub save_failed: Option<SaveFailed>,
+	/// A note: `path` is its title, it has no directory, and its `⋯` menu
+	/// offers Save As… and Copy as Markdown.
+	pub note:      bool,
+}
+
+/// A file block's view (see the module docs).
+pub struct FileView {
+	/// Block id (the host's key).
+	id:       u64,
+	/// `.ed`.
+	root:     NodeId,
+	/// `.ed-bar`.
+	bar:      NodeId,
+	/// Back button.
+	back:     NodeId,
+	/// Forward button.
+	forward:  NodeId,
+	/// `.ed-loc`: the location as text.
+	loc:      NodeId,
+	/// `.ed-loc-dir`: the directory, shortened to its room between folders
+	/// ([`fit::shorten`]).
+	loc_dir:  NodeId,
+	/// `.ed-loc-name`.
+	loc_name: NodeId,
+	/// `.ed-dirty`: the unsaved dot (a ring while saving).
+	loc_dot:  NodeId,
+	/// `input.ed-loc-in`: the location being edited.
+	loc_in:   NodeId,
+	/// `.ed-chips`.
+	chips:    NodeId,
+	/// `.ed-chip.git`: the git baseline and change count.
+	git_chip: NodeId,
+	/// The git bases, for the text views (and views mounted later).
+	git:      Option<crate::code::git::Bases>,
+	/// What the git chip shows: baseline and change count.
+	git_shown: Option<(crate::code::git::Baseline, usize)>,
+	/// `.ed-tools`: the shown view's own controls (image zoom).
+	tools:    NodeId,
+	/// `.ed-modes`: the mode control's slot.
+	modes:    NodeId,
+	/// The mode control, when the kind has several shown modes.
+	seg:      Option<SegmentedHandle>,
+	/// `.ed-mode-t`: the mode control folded into one toggle button (a
+	/// narrow block).
+	mode_t:   NodeId,
+	/// `.ed-facts`: the host's facts (`Ln 12, Col 4`, `1920 × 1080`).
+	facts:    NodeId,
+	/// How the toolbar fits its room.
+	fitting:  Fitting,
+	/// The toolbar spec last applied.
+	chrome:   Option<Chrome>,
+	/// `.ed-bars`.
+	bars:     NodeId,
+	/// `.ed-body`.
+	body:     NodeId,
+	/// `.ed-card`: loading skeleton, failure and metadata cards.
+	card:     NodeId,
+	/// `.ed-prog`.
+	prog:     NodeId,
+	/// What the file is.
+	kind:     Kind,
+	/// How it is shown.
+	mode:     Mode,
+	/// The status last shown.
+	shown:    Option<Status>,
+	/// When the load started (for the skeleton's delay); `None` once
+	/// shown or done.
+	opening:  Option<f64>,
+	/// When the "Updated from disk" chip appeared, and the chip.
+	updated:  Option<(f64, NodeId)>,
+	/// Markdown opens rendered (the mode control lists that first).
+	rendered: bool,
+	/// The image view (images; SVG in Image mode, and its live preview
+	/// beside the source in Source mode), mounted on first need.
+	image:    Option<ImageView>,
+	/// The platform reader/player of PDFs, video and audio (External
+	/// mode), mounted on first need.
+	external: Option<ExternalView>,
+	/// The code view (text, Markdown and SVG source), mounted on first
+	/// need.
+	code:     Option<CodeView>,
+	/// The rendered Markdown editor.
+	markdown: Option<crate::markdown::MarkdownEditor>,
+	/// The hex view (binaries, "View as hex"), mounted on first need.
+	hex:      Option<HexView>,
+	/// Compare with the disk version, while open.
+	compare:  Option<CompareView>,
+	/// The window's waker, for the views' background work.
+	waker:    Waker,
+	/// The host's text settings (applied to text views as they mount).
+	prefs:    Option<Prefs>,
+	/// The bytes the image view shows.
+	image_bytes: Option<Arc<[u8]>>,
+	/// The bytes the hex view shows.
+	hex_bytes: Option<Arc<[u8]>>,
+	/// The source the hex view pages.
+	hex_source: Option<Arc<dyn crate::hex::ByteSource>>,
+	/// The document version the hex view shows (text viewed as hex).
+	hex_seen: Option<u64>,
+	/// The document version the SVG drawing shows, and since when a newer
+	/// one waits (Source mode redraws once edits rest).
+	svg_seen: Option<u64>,
+	/// When the SVG source last changed without a redraw.
+	svg_since: Option<f64>,
+	/// A mode switch's anchor and selection for the view shown next:
+	/// source offset, its y below the viewport's top, the selection.
+	pending_anchor: Option<(usize, f32, Option<stencil_textbuf::Selection>)>,
+}
+
+impl FileView {
+	/// Mounts a view of block `id` showing a `kind` file in `mode` under
+	/// `parent` (`rendered`: Markdown's default mode is Rendered).
+	pub fn mount<A: EditorHost>(
+		ui: &mut Ui<A>,
+		parent: NodeId,
+		id: u64,
+		kind: Kind,
+		mode: Mode,
+		rendered: bool,
+		waker: Waker,
+	) -> Self {
+		let r = ui!(ui, parent =>
+			<div class="ed"
+				on:focusin={move |app: &mut A, _| app.activate(id)}
+				on:focusout={move |app: &mut A, _| app.focus_left(id)}
+				on:pointerdown={move |app: &mut A, _| app.activate(id)}>
+				<div ref=bar class="ed-bar" role="toolbar" aria-label="File"
+					on:focusin={move |app: &mut A, _| app.activate(id)}
+					on:focusout={move |app: &mut A, _| app.focus_left(id)}>
+					<button ref=back class="icon-btn ed-nav" title="Back  ⌃⌘←" aria-label="Back"
+						on:pointerdown={|_app: &mut A, ev| ev.stop()}
+						on:click={move |app: &mut A, _| { app.history(id, false); }}><i:back/></button>
+					<button ref=forward class="icon-btn ed-nav" title="Forward  ⌃⌘→" aria-label="Forward"
+						on:pointerdown={|_app: &mut A, ev| ev.stop()}
+						on:click={move |app: &mut A, _| { app.history(id, true); }}><i:chev-r/></button>
+					<div ref=loc class="ed-loc" title="Location  ⌘L" role="button" aria-label="Location"
+						on:pointerdown={|_app: &mut A, ev| ev.stop()}
+						on:click={move |app: &mut A, _| focus_location(app, id)}>
+						<span ref=loc_dir class="ed-loc-dir"/>
+						<span ref=loc_name class="ed-loc-name"/>
+						<span ref=loc_dot class="ed-dirty" aria-hidden="true"/>
+					</div>
+					<input ref=loc_in class="ed-loc-in" autocomplete="off" spellcheck="false"
+						aria-label="Open a path, or :line to go to a line"
+						placeholder="Path, or :line[:column]"
+						on:keydown={move |app: &mut A, ev| location_key(app, id, ev)}
+						on:blur={move |app: &mut A, _| close_location(app, id)}/>
+					<span ref=chips class="ed-chips"/>
+					<button ref=git_chip class="ed-chip git"
+						on:pointerdown={|_app: &mut A, ev| ev.stop()}
+						on:click={move |app: &mut A, _| step_change(app, id, false)}/>
+					<span class="ed-sp"/>
+					<span ref=tools class="ed-tools"/>
+					<span ref=facts class="ed-facts"/>
+					<span ref=modes class="ed-modes"/>
+					<span ref=mode_t class="ed-mode-t"/>
+					<button ref=more class="icon-btn ed-more" title="More" aria-label="More" aria-haspopup="menu"
+						on:pointerdown={|_app: &mut A, ev| ev.stop()}
+						on:click={move |app: &mut A, ev| more_menu(app, id, ev)}><i:more/></button>
+				</div>
+				<div ref=bars class="ed-bars"/>
+				<div ref=body class="ed-body">
+					<div ref=card class="ed-card"/>
+				</div>
+				<div ref=prog class="ed-prog"/>
+			</div>
+		);
+		let mut view = Self {
+			id,
+			root: r.root,
+			bar: r.bar,
+			back: r.back,
+			forward: r.forward,
+			loc: r.loc,
+			loc_dir: r.loc_dir,
+			loc_name: r.loc_name,
+			loc_dot: r.loc_dot,
+			loc_in: r.loc_in,
+			chips: r.chips,
+			git_chip: r.git_chip,
+			git: None,
+			git_shown: None,
+			tools: r.tools,
+			modes: r.modes,
+			seg: None,
+			mode_t: r.mode_t,
+			facts: r.facts,
+			fitting: Fitting {
+				parts: fit::Parts {
+					bar:    r.bar,
+					back:   r.back,
+					loc:    r.loc,
+					dir:    r.loc_dir,
+					facts:  r.facts,
+					modes:  r.modes,
+					toggle: r.mode_t,
+					more:   r.more,
+				},
+				widths: None,
+				seen: None,
+				step: fit::Step::Whole,
+				facts: 0,
+				dir: String::new(),
+			},
+			chrome: None,
+			bars: r.bars,
+			body: r.body,
+			card: r.card,
+			prog: r.prog,
+			kind,
+			mode,
+			shown: None,
+			opening: None,
+			updated: None,
+			rendered,
+			image: None,
+			external: None,
+			code: None,
+			markdown: None,
+			hex: None,
+			compare: None,
+			waker,
+			prefs: None,
+			image_bytes: None,
+			hex_bytes: None,
+			hex_source: None,
+			hex_seen: None,
+			svg_seen: None,
+			svg_since: None,
+			pending_anchor: None,
+		};
+		view.apply_chrome(ui);
+		view
+	}
+
+	/// `.ed`, the view's root.
+	pub const fn root(&self) -> NodeId {
+		self.root
+	}
+
+	/// `.ed-body`, where the shown view mounts.
+	pub const fn body(&self) -> NodeId {
+		self.body
+	}
+
+	/// The image view, when mounted.
+	pub const fn image_mut(&mut self) -> Option<&mut ImageView> {
+		self.image.as_mut()
+	}
+
+	/// Mounts the image view into the body (and its controls into the
+	/// tools slot) unless it is there.
+	pub fn ensure_image<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ImageView {
+		let (body, tools, id) = (self.body, self.tools, self.id);
+		if self.image.is_none() {
+			// Its controls join the bar.
+			self.fitting.widths = None;
+		}
+		self.image.get_or_insert_with(|| ImageView::mount(ui, body, tools, id))
+	}
+
+	/// The external view, when mounted.
+	pub const fn external_mut(&mut self) -> Option<&mut ExternalView> {
+		self.external.as_mut()
+	}
+
+	/// The external view, when mounted (the app's covering and focus policy
+	/// for its page).
+	pub const fn external(&self) -> Option<&ExternalView> {
+		self.external.as_ref()
+	}
+
+	/// Shows the file in External mode from its local copy `local` (the file
+	/// itself on this machine, or the host's copy of a remote one; `None`:
+	/// none to hand over, and the External card says `reason`). Cheap when
+	/// nothing changed.
+	pub fn show_external<A: EditorHost>(&mut self, ui: &mut Ui<A>, local: Option<&Path>, reason: &str) {
+		self.sync_views(ui);
+		if self.mode != Mode::External {
+			return;
+		}
+		let name = self.shown.as_ref().map_or_else(String::new, |s| {
+			Path::new(&s.path).file_name().map_or_else(|| s.path.clone(), |n| n.to_string_lossy().into_owned())
+		});
+		let fresh = self.external.is_none();
+		let external = self.ensure_external(ui);
+		let url = local.and_then(crate::media::file_url);
+		let same = !fresh && url.as_deref().is_some_and(|u| ui.web_slot(external.page()).is_some_and(|s| s.url == u))
+			|| url.is_none() && external.unavailable() == Some(reason);
+		if !same {
+			external.show(ui, local, &name, reason);
+		}
+		self.sync_external(ui);
+	}
+
+	/// Swaps the External card in or out when the external view's
+	/// availability changed (the engine failed, or a local copy arrived).
+	fn sync_external<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		let Some(external) = self.external.as_mut() else {
+			return;
+		};
+		if !external.take_changed() {
+			return;
+		}
+		let reason = external.unavailable().map(str::to_owned);
+		ui.toggle_class(external.root(), "ed-off", reason.is_some() || self.mode != Mode::External);
+		if let Some(status) = self.shown.clone()
+			&& status.load == Load::Ready
+		{
+			ui.clear_children(self.card);
+			if let Some(reason) = reason {
+				self.metadata_card(ui, &status, Some(&reason));
+			}
+			let shown = !ui.children(self.card).is_empty();
+			ui.toggle_class(self.card, "on", shown);
+		}
+	}
+
+	/// Mounts the external view into the body unless it is there.
+	pub fn ensure_external<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ExternalView {
+		let (body, id) = (self.body, self.id);
+		self.external.get_or_insert_with(|| ExternalView::mount(ui, body, id))
+	}
+
+	/// Code view `slot`: 0 is the block's own (when mounted); inline code
+	/// views of rendered Markdown have slots from 1.
+	pub fn code_mut(&mut self, slot: u32) -> Option<&mut CodeView> {
+		match slot {
+			0 => self.code.as_mut(),
+			_ => self.markdown.as_mut()?.code_mut(slot),
+		}
+	}
+
+	/// The rendered Markdown editor, when mounted.
+	pub const fn markdown_mut(&mut self) -> Option<&mut crate::markdown::MarkdownEditor> {
+		self.markdown.as_mut()
+	}
+
+	/// Mounts the block's code view into the body unless it is there.
+	pub fn ensure_code<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut CodeView {
+		let (body, id) = (self.body, self.id);
+		self.code.get_or_insert_with(|| CodeView::mount(ui, body, id, 0, CodeLayout::Block))
+	}
+
+	/// Sets the stored versions of the file its host read from the
+	/// repository (the index and `HEAD`; `None`: not in one, no git
+	/// changes): the code view shows the changes inline and rendered
+	/// Markdown marks changed blocks in its margin, against the baseline
+	/// [`crate::code::git::pick_first`] picks, named by the toolbar's chip.
+	pub fn set_git_bases<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>, bases: Option<crate::code::git::Bases>) {
+		self.git = bases;
+		let Some(doc) = doc else {
+			return;
+		};
+		if let Some(code) = self.code.as_mut() {
+			code.set_git_bases(ui, doc, self.git.clone());
+		}
+		if let Some(md) = self.markdown.as_mut() {
+			md.set_git_bases(ui, doc, self.git.clone());
+		}
+	}
+
+	/// Moves to the next git change (`back`: the previous one), wrapping;
+	/// false without changes.
+	pub fn step_change<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, back: bool) -> bool {
+		match self.mode {
+			Mode::Text | Mode::Source => self.code.as_mut().is_some_and(|c| c.step_change(ui, doc, back)),
+			Mode::Rendered => self.markdown.as_mut().is_some_and(|md| md.step_change(ui, doc, back)),
+			_ => false,
+		}
+	}
+
+	/// Whether the shown view's git changes are current for `doc` (its diff
+	/// ran on this version and landed; trivially without bases).
+	pub fn git_settled(&self, doc: &Document) -> bool {
+		match self.mode {
+			Mode::Text | Mode::Source => self.code.as_ref().is_none_or(|c| c.changes().settled(doc)),
+			Mode::Rendered => self.markdown.as_ref().is_none_or(|m| m.changes().settled(doc)),
+			_ => true,
+		}
+	}
+
+	/// Whether the shown binary views finished their background work: the
+	/// image decoded and on screen (or failed), the SVG drawing redrawn
+	/// after edits, the hex view's pages read and its find counted.
+	pub fn media_settled(&self) -> bool {
+		let image = self.mode == Mode::Image || (self.kind == Kind::Vector && self.mode == Mode::Source);
+		let image = !image || (self.svg_since.is_none() && self.image.as_ref().is_none_or(ImageView::settled));
+		let hex = self.mode != Mode::Hex || self.hex.as_ref().is_none_or(HexView::settled);
+		image && hex
+	}
+
+	/// The shown view's git baseline and change count, as the chip shows
+	/// them (`None`: no changes).
+	pub const fn git_changes(&self) -> Option<(crate::code::git::Baseline, usize)> {
+		self.git_shown
+	}
+
+	/// Syncs the git chip with the shown view's changes: "vs index" or
+	/// "vs HEAD" and how many changes; hidden without any.
+	fn sync_git_chip<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		let changes = match self.mode {
+			Mode::Text | Mode::Source => self.code.as_ref().map(CodeView::changes),
+			Mode::Rendered => self.markdown.as_ref().map(crate::markdown::MarkdownEditor::changes),
+			_ => None,
+		};
+		let now = changes.and_then(|c| Some((c.baseline()?, c.hunks().len()))).filter(|(_, n)| *n > 0);
+		if now == self.git_shown {
+			return;
+		}
+		self.git_shown = now;
+		self.fitting.widths = None;
+		ui.toggle_class(self.git_chip, "on", now.is_some());
+		ui.clear_children(self.git_chip);
+		let Some((baseline, n)) = now else {
+			return;
+		};
+		let (what, against) = match baseline {
+			crate::code::git::Baseline::Index => ("unstaged", "the index"),
+			crate::code::git::Baseline::Head => ("staged", "HEAD"),
+		};
+		let plural = if n == 1 { "change" } else { "changes" };
+		ui.set_attr(self.git_chip, "title", format!("{n} {what} {plural} against {against} · next change  ⌥F5"));
+		ui!(ui, self.git_chip => <span class="ed-chip-n">{n.to_string()}</span>);
+		ui!(ui, self.git_chip => <span>{baseline.label()}</span>);
+	}
+
+	/// The hex view, when mounted.
+	pub const fn hex_mut(&mut self) -> Option<&mut HexView> {
+		self.hex.as_mut()
+	}
+
+	/// The hex view, when mounted.
+	pub const fn hex(&self) -> Option<&HexView> {
+		self.hex.as_ref()
+	}
+
+	/// Mounts the hex view into the body unless it is there.
+	pub fn ensure_hex<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut HexView {
+		let (body, id) = (self.body, self.id);
+		self.hex.get_or_insert_with(|| HexView::mount(ui, body, id))
+	}
+
+	/// `.ed-tools`, where the shown view puts its toolbar controls.
+	pub const fn tools(&self) -> NodeId {
+		self.tools
+	}
+
+	/// Shows the host's facts about the file in the toolbar (`Ln 12, Col
+	/// 4`, `1920 × 1080`; empty for none), between the view's tools and
+	/// the mode control. The first to give way to a narrow block.
+	pub fn set_facts<A: 'static>(&mut self, ui: &mut Ui<A>, facts: &str) {
+		let n = cells(facts);
+		// The slot has no box while empty: its showing or going changes
+		// the gaps around it, so the bar is measured again.
+		if (n == 0) != (self.fitting.facts == 0) {
+			self.fitting.widths = None;
+		}
+		self.fitting.facts = n;
+		ui.set_text(self.facts, facts);
+	}
+
+	/// Fits the toolbar to its room ([`fit`]): measures its parts after a
+	/// content change, then applies the least giving way that fits and
+	/// shortens the directory to the room left, between folders. Reads
+	/// this frame's layout (brought up to date here, as the frame's update
+	/// would; a no-op when nothing changed), so a resize or a pane's new
+	/// size is fitted in the frame that shows it.
+	fn fit_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let f = &mut self.fitting;
+		let bar = f.parts.bar;
+		ui.flush();
+		// Hidden (a PiP strip, another tab), or the location being typed
+		// (the field stands in for the location until it closes).
+		if !ui.node(bar).layout.has_box || ui.has_class(bar, "loc-edit") {
+			return;
+		}
+		let dir = self.shown.as_ref().map_or("", |s| s.dir.as_str());
+		if f.widths.is_none() {
+			fit::Step::Whole.apply(ui, bar);
+			f.widths = fit::measure(ui, &f.parts, dir).map(|w| fit::Widths { cells: f.facts, ..w });
+			f.seen = None;
+			f.step = fit::Step::Whole;
+		}
+		let Some(widths) = f.widths else {
+			return;
+		};
+		let seen = (ui.box_size(bar)[0], f.facts);
+		if f.seen == Some(seen) {
+			return;
+		}
+		f.seen = Some(seen);
+		let fit = widths.fit(seen.0, seen.1, dir);
+		if fit.step != f.step {
+			f.step = fit.step;
+			fit.step.apply(ui, bar);
+		}
+		if f.dir != fit.dir {
+			set_text(ui, f.parts.dir, &fit.dir);
+			f.dir = fit.dir.into_owned();
+		}
+	}
+
+	/// The toolbar. A host with its own block header may move it there: it
+	/// keeps its handlers and state classes (`loc-edit`) on itself.
+	pub const fn toolbar(&self) -> NodeId {
+		self.bar
+	}
+
+	/// The block id.
+	pub const fn id(&self) -> u64 {
+		self.id
+	}
+
+	/// What the file is.
+	pub const fn kind(&self) -> Kind {
+		self.kind
+	}
+
+	/// Whether a save is running (from the last [`Status`]).
+	pub fn saving(&self) -> bool {
+		self.shown.as_ref().is_some_and(|s| s.saving)
+	}
+
+	/// The shown view's one-line summary for the block's header: where the
+	/// caret is (`Ln 12, Col 4`), the image's size (`1920 × 1080`), the
+	/// hex offset; empty while nothing is shown.
+	pub fn summary(&self) -> String {
+		match self.mode {
+			Mode::Text | Mode::Source => self.code.as_ref().map(CodeView::summary),
+			Mode::Rendered => self.markdown.as_ref().map(|md| md.summary().to_owned()),
+			Mode::Image => self.image.as_ref().map(ImageView::summary),
+			Mode::Hex => self.hex.as_ref().map(HexView::summary),
+			Mode::External | Mode::Card => None,
+		}
+		.unwrap_or_default()
+	}
+
+	/// The image's status facts while the image is shown (the status bar's
+	/// file variant for images: `1920 × 1080` · `PNG · 8-bit RGBA` ·
+	/// `2.4 MB` · `150%` · `812, 330  #3B6CFFFF`); `None` in other modes.
+	pub fn image_facts(&self) -> Option<crate::ImageFacts> {
+		(self.mode == Mode::Image).then(|| self.image.as_ref().map(ImageView::facts)).flatten()
+	}
+
+	/// The image's size at 100% in CSS px (images and SVG drawings), so a
+	/// picture-in-picture keeps its aspect; `None` for other kinds.
+	pub fn intrinsic(&self) -> Option<(f32, f32)> {
+		if self.mode == Mode::Image || self.kind == Kind::Image {
+			self.image.as_ref().and_then(ImageView::intrinsic)
+		} else {
+			None
+		}
+	}
+
+	/// Applies the host's text settings to the text views (now, and to
+	/// views mounted later).
+	pub fn set_prefs<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>, prefs: Prefs) {
+		if self.prefs == Some(prefs) {
+			return;
+		}
+		self.prefs = Some(prefs);
+		if let (Some(code), Some(doc)) = (self.code.as_mut(), doc) {
+			apply_prefs(ui, code, doc, prefs, self.kind);
+		}
+		if let Some(hex) = self.hex.as_mut() {
+			hex.set_font(ui, prefs.font);
+		}
+	}
+
+	/// Shows `doc` (text kinds; `None` until its metadata arrived) in the
+	/// current mode. Cheap when nothing changed: views replay only the
+	/// document's changes since the version they show.
+	pub fn show<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>) {
+		self.apply_chrome(ui);
+		self.sync_views(ui);
+		let Some(doc) = doc else {
+			return;
+		};
+		match self.mode {
+			Mode::Rendered => {
+				let (body, id, waker) = (self.body, self.id, self.waker.clone());
+				let fresh = self.markdown.is_none();
+				let md = self.markdown.get_or_insert_with(|| crate::markdown::MarkdownEditor::mount(ui, body, id, waker));
+				if fresh && self.git.is_some() {
+					md.set_git_bases(ui, doc, self.git.clone());
+				}
+				md.set_editable(ui, !doc.read_only());
+				md.show(ui, doc);
+				if let Some((at, y, sel)) = self.pending_anchor.take() {
+					if let Some(sel) = sel {
+						md.take_selection(sel);
+					}
+					md.set_anchor(ui, doc, crate::markdown::Anchor { offset: at, y });
+				}
+			},
+			Mode::Text | Mode::Source => {
+				let fresh = self.code.is_none();
+				let (kind, prefs) = (self.kind, self.prefs);
+				let pending = self.pending_anchor.take();
+				let git = if fresh { self.git.clone() } else { None };
+				let code = self.ensure_code(ui);
+				if fresh && let Some(prefs) = prefs {
+					apply_prefs(ui, code, doc, prefs, kind);
+				}
+				if git.is_some() {
+					code.set_git_bases(ui, doc, git);
+				}
+				code.show(ui, doc);
+				match pending {
+					// A view that has not laid out yet cannot scroll: the
+					// place waits for its first tick after layout.
+					Some(pending) if !code.laid_out() => self.pending_anchor = Some(pending),
+					Some((at, y, sel)) => {
+						if let Some(sel) = sel {
+							code.set_selections(ui, doc, stencil_textbuf::Selections::single(sel));
+						}
+						code.place(ui, doc, at, y);
+					},
+					None => {},
+				}
+				if self.kind == Kind::Vector && self.mode == Mode::Source {
+					// The drawing beside the source follows once edits rest.
+					let first = self.image.is_none();
+					self.ensure_image(ui);
+					if first {
+						self.redraw_svg(ui, doc);
+					} else if self.svg_seen != Some(doc.version) && self.svg_since.is_none() {
+						self.svg_since = Some(ui.now);
+					}
+				}
+			},
+			Mode::Image if self.kind == Kind::Vector => {
+				self.ensure_image(ui);
+				if self.svg_seen != Some(doc.version) {
+					self.redraw_svg(ui, doc);
+				}
+			},
+			Mode::Hex if self.hex_seen != Some(doc.version) => {
+				// Text viewed as hex: its bytes as they would be saved.
+				let bytes: Vec<u8> = stencil_textbuf::encoding::encode(&doc.text, &doc.meta.stored)
+					.flat_map(|chunk| chunk.into_owned())
+					.collect();
+				self.hex_seen = Some(doc.version);
+				self.hex_source = None;
+				let waker = self.waker.clone();
+				let font = self.prefs.map(|p| p.font);
+				let hex = self.ensure_hex(ui);
+				if let Some(font) = font {
+					hex.set_font(ui, font);
+				}
+				hex.set_bytes(ui, Arc::from(bytes), waker);
+			},
+			_ => {},
+		}
+		if let Some(compare) = self.compare.as_mut() {
+			compare.show(doc, &self.waker);
+		}
+	}
+
+	/// Shows a binary file's `bytes` (images, hex); cheap when they are the
+	/// bytes already shown.
+	pub fn show_bytes<A: EditorHost>(&mut self, ui: &mut Ui<A>, bytes: &Arc<[u8]>) {
+		self.apply_chrome(ui);
+		self.sync_views(ui);
+		let same = |shown: &Option<Arc<[u8]>>| shown.as_ref().is_some_and(|s| Arc::ptr_eq(s, bytes));
+		match self.mode {
+			Mode::Image if !same(&self.image_bytes) => {
+				self.image_bytes = Some(Arc::clone(bytes));
+				let name = self.shown.as_ref().map(|s| s.path.clone()).unwrap_or_default();
+				let waker = self.waker.clone();
+				self.ensure_image(ui).load(ui, Arc::clone(bytes), &name, &waker);
+			},
+			Mode::Hex if !same(&self.hex_bytes) => {
+				self.hex_bytes = Some(Arc::clone(bytes));
+				self.hex_source = None;
+				let waker = self.waker.clone();
+				let font = self.prefs.map(|p| p.font);
+				let hex = self.ensure_hex(ui);
+				if let Some(font) = font {
+					hex.set_font(ui, font);
+				}
+				hex.set_bytes(ui, Arc::clone(bytes), waker);
+			},
+			_ => {},
+		}
+	}
+
+	/// Shows a file paged from `source` in the hex view (a binary or a text
+	/// past the text limit on this machine); cheap when it is the source
+	/// already shown.
+	pub fn show_pages<A: EditorHost>(&mut self, ui: &mut Ui<A>, source: &Arc<dyn crate::hex::ByteSource>) {
+		self.apply_chrome(ui);
+		self.sync_views(ui);
+		if self.mode != Mode::Hex || self.hex_source.as_ref().is_some_and(|s| Arc::ptr_eq(s, source)) {
+			return;
+		}
+		self.hex_source = Some(Arc::clone(source));
+		self.hex_bytes = None;
+		let waker = self.waker.clone();
+		let font = self.prefs.map(|p| p.font);
+		let hex = self.ensure_hex(ui);
+		if let Some(font) = font {
+			hex.set_font(ui, font);
+		}
+		hex.set_source(ui, Arc::clone(source), waker);
+	}
+
+	/// Redraws the SVG drawing from `doc`'s source.
+	fn redraw_svg<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		self.svg_seen = Some(doc.version);
+		self.svg_since = None;
+		let text = doc.text.text(0..doc.text.len());
+		let waker = self.waker.clone();
+		self.ensure_image(ui).set_svg_source(ui, &text, &waker);
+	}
+
+	/// Shows the mounted view the mode shows and hides the others (they
+	/// keep their state for the way back).
+	fn sync_views<A: EditorHost>(&self, ui: &mut Ui<A>) {
+		let text = matches!(self.mode, Mode::Text | Mode::Source);
+		let svg_split = self.kind == Kind::Vector && self.mode == Mode::Source;
+		if let Some(code) = &self.code {
+			ui.toggle_class(code.root(), "ed-off", !text);
+		}
+		if let Some(md) = &self.markdown {
+			ui.toggle_class(md.root(), "ed-off", self.mode != Mode::Rendered);
+		}
+		if let Some(image) = &self.image {
+			ui.toggle_class(image.root(), "ed-off", self.mode != Mode::Image && !svg_split);
+		}
+		if let Some(hex) = &self.hex {
+			ui.toggle_class(hex.root(), "ed-off", self.mode != Mode::Hex);
+		}
+		if let Some(external) = &self.external {
+			ui.toggle_class(external.root(), "ed-off", self.mode != Mode::External || external.unavailable().is_some());
+		}
+		ui.toggle_class(self.root, "split", svg_split);
+	}
+
+	/// Moves the caret to 0-based `line`, `col` and shows it (flashing the
+	/// line); binaries in hex go to that byte offset of `line` rows; a
+	/// rendered Markdown document puts its caret on the nearest stop.
+	pub fn goto<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, line: u32, col: u32) {
+		if self.mode == Mode::Rendered && self.markdown.is_none() {
+			// Not shown yet (the goto came with the open): mount it first.
+			self.show(ui, Some(doc));
+		}
+		if self.mode == Mode::Rendered
+			&& let Some(md) = self.markdown.as_mut()
+		{
+			let line = (line as usize).min(doc.text.len_lines().saturating_sub(1));
+			let text = doc.text.line(line);
+			let text = text.trim_end_matches(['\n', '\r']);
+			let at = text.char_indices().nth(col as usize).map_or(text.len(), |(i, _)| i);
+			md.goto(ui, doc, doc.text.line_to_byte(line) + at);
+			return;
+		}
+		if let Some(code) = self.code.as_mut().filter(|_| self.mode.is_text()) {
+			code.goto(ui, doc, line as usize + 1, Some(col + 1));
+		}
+	}
+
+	/// Where the text view stands ([`Position`]); `None` without a text
+	/// view in the current mode (images, hex) or before it showed.
+	pub fn position<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) -> Option<Position> {
+		match self.mode {
+			Mode::Rendered => self.markdown.as_mut().map(|md| {
+				let anchor = md.anchor(ui);
+				Position { selection: md.selection(), top: anchor.offset, y: anchor.y }
+			}),
+			Mode::Text | Mode::Source => self.code.as_mut().map(|code| {
+				let (top, y) = code.source_anchor(doc);
+				Position { selection: code.selections().primary(), top, y }
+			}),
+			_ => None,
+		}
+	}
+
+	/// Puts the text view where `position` says: now when `doc` is given
+	/// (and the view can show it), else at the next [`FileView::show`]; a
+	/// code view that has not laid out yet places it at its first tick
+	/// after layout. Offsets past the text are clamped.
+	pub fn restore<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>, position: Position) {
+		if !matches!(self.mode, Mode::Rendered | Mode::Text | Mode::Source) {
+			return;
+		}
+		self.pending_anchor = Some((position.top, position.y, Some(position.selection)));
+		if let Some(doc) = doc {
+			self.show(ui, Some(doc));
+		}
+	}
+
+	/// Scrolls to the heading `#slug` names (Markdown).
+	pub fn goto_anchor<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, slug: &str) {
+		let slug = slug.trim_start_matches('#');
+		if self.mode == Mode::Rendered
+			&& let Some(md) = self.markdown.as_mut()
+		{
+			md.goto_anchor(ui, doc, slug);
+			return;
+		}
+		// ATX headings, slugged exactly as the renderer slugs them.
+		let line = (0..doc.text.len_lines()).find(|&i| {
+			let line = doc.text.line(i);
+			line.trim_start().starts_with('#')
+				&& stencil_markdown::parse(&line, &stencil_markdown::Options::default())
+					.blocks
+					.first()
+					.is_some_and(|b| matches!(b, stencil_markdown::Block::Heading { id, .. } if id == slug))
+		});
+		if let (Some(line), Some(code)) = (line, self.code.as_mut()) {
+			code.goto(ui, doc, line + 1, None);
+		}
+	}
+
+	/// The block now shows another file: drops the views and what they
+	/// showed (the status follows from the host).
+	pub fn reset<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		if let Some(code) = self.code.take() {
+			ui.remove(code.root());
+		}
+		if let Some(mut md) = self.markdown.take() {
+			md.release(ui);
+			ui.remove(md.root());
+		}
+		self.pending_anchor = None;
+		if let Some(hex) = self.hex.take() {
+			ui.remove(hex.root());
+		}
+		if let Some(image) = self.image.take() {
+			image.unmount(ui);
+		}
+		if let Some(external) = self.external.take() {
+			external.unmount(ui);
+		}
+		self.close_compare(ui);
+		ui.clear_children(self.tools);
+		self.shown = None;
+		self.opening = None;
+		self.updated = None;
+		self.image_bytes = None;
+		self.hex_bytes = None;
+		self.hex_source = None;
+		self.hex_seen = None;
+		self.svg_seen = None;
+		self.svg_since = None;
+		self.git = None;
+		self.git_shown = None;
+		ui.remove_class(self.git_chip, "on");
+	}
+
+	/// Whether keyboard focus is anywhere in this block: its views, bars
+	/// and fields, or its toolbar (which may live in the host's header).
+	pub fn contains_focus<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		ui.focused()
+			.is_some_and(|f| [self.root, self.bar].into_iter().any(|root| f == root || ui.ancestors(f).any(|a| a == root)))
+	}
+
+	/// Whether keyboard focus is where typing goes in this block: the shown
+	/// view (or Compare), or a field of the block (location, find). A
+	/// toolbar button that took focus with a click does not count: the
+	/// keys go back to the text.
+	pub fn holds_focus<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		let Some(f) = ui.focused() else {
+			return false;
+		};
+		let within = |root: NodeId| f == root || ui.ancestors(f).any(|a| a == root);
+		// The toolbar may live in the host's header, outside the root.
+		if within(self.bar) {
+			return ui.closest(f, "input,textarea").is_some();
+		}
+		if !within(self.root) {
+			return false;
+		}
+		if ui.closest(f, "input,textarea").is_some() {
+			return true;
+		}
+		let shown = match self.mode {
+			Mode::Rendered => self.markdown.as_ref().map(crate::markdown::MarkdownEditor::root),
+			Mode::Text | Mode::Source => self.code.as_ref().map(CodeView::root),
+			Mode::Image => self.image.as_ref().map(ImageView::root),
+			Mode::Hex => self.hex.as_ref().map(HexView::root),
+			Mode::External | Mode::Card => Some(self.root),
+		};
+		shown.is_some_and(within) || self.compare.as_ref().is_some_and(|c| within(c.root()))
+	}
+
+	/// Gives the shown view keyboard focus.
+	pub fn focus<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		match self.mode {
+			Mode::Rendered => {
+				if let Some(md) = self.markdown.as_mut() {
+					md.focus(ui);
+				}
+			},
+			Mode::Text | Mode::Source => {
+				if let Some(code) = self.code.as_mut() {
+					code.focus(ui);
+				}
+			},
+			Mode::Image => {
+				if let Some(image) = &self.image {
+					image.focus(ui);
+				}
+			},
+			Mode::Hex => {
+				if let Some(hex) = self.hex.as_mut() {
+					hex.focus(ui);
+				}
+			},
+			Mode::External | Mode::Card => ui.focus(self.root),
+		}
+	}
+
+	/// An asset the document referenced arrived (`Err`: why it could not
+	/// be read): rendered Markdown shows it in place.
+	pub fn asset<A: EditorHost>(&mut self, ui: &mut Ui<A>, path: &str, bytes: Result<Arc<[u8]>, String>) {
+		if let Some(md) = self.markdown.as_mut() {
+			md.asset(ui, path, bytes);
+		}
+	}
+
+	/// The text view's scroll anchor (kept across mode switches).
+	pub fn anchor(&self) -> Option<Anchor> {
+		self.code.as_ref().map(CodeView::anchor)
+	}
+
+	/// Opens Compare: `disk` (decoded like the buffer) beside `doc`.
+	pub fn compare<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, disk: &Rope) {
+		self.close_compare(ui);
+		let mut view = CompareView::mount(ui, self.body, self.id, disk.snapshot());
+		view.show(doc, &self.waker);
+		ui.add_class(self.root, "comparing");
+		self.compare = Some(view);
+	}
+
+	/// Closes Compare.
+	pub fn close_compare<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		if let Some(view) = self.compare.take() {
+			ui.remove(view.root());
+		}
+		ui.remove_class(self.root, "comparing");
+	}
+
+	/// The Compare panel, when open.
+	pub(crate) const fn compare_ref(&self) -> Option<&CompareView> {
+		self.compare.as_ref()
+	}
+
+	/// The Compare panel, mutably, when open.
+	pub(crate) const fn compare_mut(&mut self) -> Option<&mut CompareView> {
+		self.compare.as_mut()
+	}
+
+	/// How it is shown.
+	pub const fn mode(&self) -> Mode {
+		self.mode
+	}
+
+	/// The file's kind turned out different (its first bytes): shows it in
+	/// `mode`.
+	pub fn set_kind<A: EditorHost>(&mut self, ui: &mut Ui<A>, kind: Kind, mode: Mode) {
+		if self.kind == kind && self.mode == mode {
+			return;
+		}
+		self.kind = kind;
+		self.mode = mode;
+		self.apply_chrome(ui);
+	}
+
+	/// Shows the file in `mode` (the host calls it after
+	/// [`EditorHost::mode`] persisted the choice). Rendered ↔ Source keeps
+	/// the caret and selection (both are source offsets) and holds the
+	/// anchor line at the same viewport y (plan §4.7.3); the next
+	/// [`FileView::show`] applies it once the other view laid out.
+	pub fn set_mode<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>, mode: Mode) {
+		if self.mode == mode {
+			return;
+		}
+		self.pending_anchor = match (self.mode, doc) {
+			(Mode::Rendered, Some(_)) => self.markdown.as_mut().map(|md| {
+				let a = md.anchor(ui);
+				(a.offset, a.y, Some(md.selection()))
+			}),
+			(Mode::Source | Mode::Text, Some(doc)) => self.code.as_mut().map(|code| {
+				let (at, y) = code.source_anchor(doc);
+				(at, y, Some(code.selections().primary()))
+			}),
+			_ => None,
+		};
+		let external = self.mode == Mode::External || mode == Mode::External;
+		self.mode = mode;
+		self.apply_chrome(ui);
+		self.sync_views(ui);
+		// The External card belongs to External mode only.
+		if external && let Some(status) = self.shown.clone().filter(|s| s.load == Load::Ready) {
+			let now = ui.now;
+			self.sync_load(ui, &status, now);
+		}
+		if let Some(doc) = doc {
+			self.show(ui, Some(doc));
+			self.focus(ui);
+		}
+	}
+
+	/// Whether the location field is being edited.
+	pub fn editing_location<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		ui.focused() == Some(self.loc_in)
+	}
+
+	/// Gives the location field keyboard focus with its text selected (the
+	/// app's ⌘L).
+	pub fn focus_location<A: 'static>(&self, ui: &mut Ui<A>) {
+		let path = self.shown.as_ref().map(|s| s.path.clone()).unwrap_or_default();
+		ui.add_class(self.bar, "loc-edit");
+		ui.set_input_value(self.loc_in, &path);
+		ui.focus(self.loc_in);
+		ui.select_input(self.loc_in);
+	}
+
+	/// Gives the location field focus holding `:` (⌃G: type a line, or
+	/// `line:col`).
+	pub fn focus_goto<A: 'static>(&self, ui: &mut Ui<A>) {
+		ui.add_class(self.bar, "loc-edit");
+		ui.set_input_value(self.loc_in, ":");
+		ui.focus(self.loc_in);
+		ui.select_input_range(self.loc_in, 1, 1);
+	}
+
+	/// Flashes the read-only lock (typing into a read-only file).
+	pub fn flash_lock<A: stencil_ui::HasUi>(&self, ui: &mut Ui<A>) {
+		let chips: Vec<NodeId> = ui.children(self.chips).to_vec();
+		let lock = chips.into_iter().find(|&c| ui.has_class(c, "lock"));
+		if let Some(lock) = lock {
+			ui.add_class(lock, "flash");
+			ui.after(500.0, move |app: &mut A| {
+				let ui = app.ui();
+				if ui.contains(lock) {
+					ui.remove_class(lock, "flash");
+				}
+			});
+		}
+	}
+
+	/// Shows `status`: toolbar, chips, bars, cards and the load hairline
+	/// (only what changed since the last call). `now` is the app's clock
+	/// (ms) for the skeleton delay and the chip's fade.
+	pub fn status<A: EditorHost>(&mut self, ui: &mut Ui<A>, status: &Status, now: f64) {
+		if self.shown.as_ref() == Some(status) {
+			return;
+		}
+		let first = self.shown.is_none();
+		let old = self.shown.take().unwrap_or_default();
+		if first
+			|| old.path != status.path
+			|| old.dir != status.dir
+			|| old.preview != status.preview
+			|| old.note != status.note
+		{
+			let name = if status.note {
+				status.path.as_str()
+			} else {
+				Path::new(&status.path)
+					.file_name()
+					.and_then(|n| n.to_str())
+					.unwrap_or(&status.path)
+			};
+			// Whole until the bar is fitted (`fit_bar` shortens it).
+			set_text(ui, self.loc_dir, &status.dir);
+			self.fitting.dir.clone_from(&status.dir);
+			set_text(ui, self.loc_name, name);
+			ui.set_attr(self.loc, "title", format!("{}  ⌘L", status.path));
+			ui.set_attr(self.loc, "aria-label", format!("Location: {}", status.path));
+			ui.toggle_class(self.loc, "preview", status.preview);
+			ui.toggle_class(self.loc, "note", status.note);
+		}
+		if first || old.dirty != status.dirty || old.saving != status.saving {
+			let on = status.dirty || status.saving;
+			ui.toggle_class(self.loc_dot, "on", on);
+			ui.toggle_class(self.loc_dot, "saving", status.saving);
+			if on {
+				ui.remove_attr(self.loc_dot, "aria-hidden");
+				ui.set_attr(self.loc_dot, "role", "img");
+				ui.set_attr(self.loc_dot, "aria-label", if status.saving { "Saving" } else { "Edited" });
+				ui.set_attr(self.loc_dot, "title", if status.saving { "Saving…" } else { "Unsaved changes  ⌘S" });
+			} else {
+				ui.set_attr(self.loc_dot, "aria-hidden", "true");
+			}
+		}
+		let chips = |s: &Status| (s.new_file, s.restored, s.updated, (s.read_only.is_some(), s.fallback.clone(), s.large.is_some()));
+		if first
+			|| old.path != status.path
+			|| old.dir != status.dir
+			|| old.note != status.note
+			|| old.dirty != status.dirty
+			|| old.saving != status.saving
+			|| chips(&old) != chips(status)
+		{
+			// Something in the bar changed width: measure it again.
+			self.fitting.widths = None;
+		}
+		ui.toggle_class(self.back, "on", status.back);
+		ui.toggle_class(self.forward, "on", status.forward);
+		ui.set_attr(self.back, "disabled", !status.back);
+		ui.set_attr(self.forward, "disabled", !status.forward);
+		if first || old.load != status.load || old.size != status.size || old.modified != status.modified {
+			self.sync_load(ui, status, now);
+		}
+		if first || old.bar != status.bar || old.save_failed != status.save_failed {
+			self.sync_bar(ui, status.bar, status.save_failed.as_ref());
+		}
+		if let Some(chip) = self.sync_chips(ui, status, (!first).then_some(&old))
+			&& !old.updated
+		{
+			self.updated = Some((now, chip));
+		}
+		ui.toggle_class(self.root, "read-only", status.read_only.is_some());
+		self.shown = Some(status.clone());
+	}
+
+	/// Advances the shown view (caret blink, highlight batches, decoded
+	/// frames, background measurements) and the block's own timers (the
+	/// skeleton's delay, the updated chip's fade, the SVG redraw); returns
+	/// whether frames are needed. `window`: the window has focus.
+	pub fn tick<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: Option<&mut Document>,
+		now: f64,
+		window: bool,
+	) -> bool {
+		let mut more = false;
+		let text = matches!(self.mode, Mode::Text | Mode::Source);
+		if let Some(doc) = doc {
+			// A place waiting for the code view's first layout.
+			if self.pending_anchor.is_some() && text {
+				self.show(ui, Some(doc));
+				more |= self.pending_anchor.is_some();
+			}
+			if let Some(code) = self.code.as_mut().filter(|_| text) {
+				more |= code.tick(ui, doc, now, window);
+			}
+			if let Some(md) = self.markdown.as_mut().filter(|_| self.mode == Mode::Rendered) {
+				more |= md.tick(ui, doc, now);
+			}
+			self.sync_git_chip(ui);
+			if let Some(since) = self.svg_since {
+				if now - since >= SVG_REDRAW_MS {
+					self.redraw_svg(ui, doc);
+				} else {
+					more = true;
+				}
+			}
+		}
+		if let Some(image) = self.image.as_mut().filter(|i| !ui.has_class(i.root(), "ed-off")) {
+			more |= image.tick(ui, now);
+		}
+		if let Some(hex) = self.hex.as_mut().filter(|_| self.mode == Mode::Hex) {
+			more |= hex.tick(ui, now, window);
+		}
+		self.sync_external(ui);
+		if let Some(compare) = self.compare.as_mut() {
+			more |= compare.tick(ui);
+		}
+		if let Some(at) = self.opening {
+			if now - at >= SKELETON_MS {
+				self.opening = None;
+				ui.add_class(self.card, "skeleton-on");
+			} else {
+				more = true;
+			}
+		}
+		if let Some((at, chip)) = self.updated {
+			if now - at >= UPDATED_MS {
+				self.updated = None;
+				if ui.contains(chip) {
+					ui.add_class(chip, "gone");
+				}
+			} else {
+				more = true;
+			}
+		}
+		self.fit_bar(ui);
+		more
+	}
+
+	/// Applies the toolbar spec of the current kind and mode ([`chrome`]):
+	/// the root's `data-kind`/`data-mode`, the view tools' visibility and
+	/// the mode control (rebuilt when its options differ, never relabelled;
+	/// else only its selection moves). A no-op while the spec is the one
+	/// applied.
+	fn apply_chrome<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		let spec = chrome(self.kind, self.mode, self.rendered);
+		let old = self.chrome.replace(spec);
+		if old == Some(spec) {
+			return;
+		}
+		ui.set_attr(self.root, "data-kind", kind_name(spec.kind));
+		ui.set_attr(self.root, "data-mode", spec.mode.name());
+		ui.toggle_class(self.tools, "ed-off", !spec.tools);
+		self.fitting.widths = None;
+		self.sync_mode_toggle(ui, spec);
+		if let (Some(old), Some(seg)) = (old, self.seg)
+			&& old.modes == spec.modes
+			&& old.seg_title == spec.seg_title
+		{
+			seg.set_value(ui, spec.mode.name());
+			return;
+		}
+		self.seg = None;
+		ui.clear_children(self.modes);
+		if spec.modes.is_empty() {
+			return;
+		}
+		let id = self.id;
+		let mut seg = Segmented::<A>::default()
+			.value(spec.mode.name())
+			.on_change(move |app: &mut A, value: &str| {
+				if let Some(mode) = Mode::parse(value) {
+					app.mode(id, mode);
+				}
+			});
+		for &mode in spec.modes {
+			seg = seg.option(mode.name(), mode_label(mode));
+		}
+		let handle = seg.mount(ui, self.modes);
+		ui.add_class(handle.root, "mode-seg");
+		ui.set_attr(handle.root, "aria-label", "View");
+		ui.set_attr(handle.root, "title", spec.seg_title);
+		self.seg = Some(handle);
+	}
+
+	/// Syncs the folded mode control: one button switching to the mode
+	/// not shown (`Show Source  ⌘E`), shown instead of the control when
+	/// the block is narrow ([`fit::Step::Compact`]).
+	fn sync_mode_toggle<A: EditorHost>(&self, ui: &mut Ui<A>, spec: Chrome) {
+		ui.clear_children(self.mode_t);
+		let Some(&next) = spec.modes.iter().find(|&&m| m != spec.mode) else {
+			return;
+		};
+		let id = self.id;
+		let label = format!("Show {}", mode_label(next));
+		let r = ui!(ui, self.mode_t =>
+			<button class="icon-btn" title={format!("{label}  ⌘E")} aria-label={label}
+				on:pointerdown={|_app: &mut A, ev| ev.stop()}
+				on:click={move |app: &mut A, _| app.mode(id, next)}/>
+		);
+		let icon = match next {
+			Mode::Rendered => stencil_icons::Icon::Eye,
+			Mode::Image => stencil_icons::Icon::Image,
+			_ => stencil_icons::Icon::Code,
+		};
+		Component::<A>::mount(icon, ui, r.root);
+	}
+
+	/// Syncs the card (skeleton, failure, metadata) and the load hairline.
+	fn sync_load<A: EditorHost>(&mut self, ui: &mut Ui<A>, status: &Status, now: f64) {
+		ui.clear_children(self.card);
+		ui.remove_class(self.card, "skeleton-on");
+		ui.remove_class(self.card, "skeleton");
+		let id = self.id;
+		let (width, busy) = match status.load {
+			Load::Opening => (0.0, true),
+			Load::Loading { done, total } if total > 0 => {
+				#[expect(clippy::cast_precision_loss, reason = "a percentage")]
+				let pct = (done as f64 / total as f64 * 100.0).clamp(4.0, 100.0);
+				(pct, true)
+			},
+			Load::Loading { .. } => (4.0, true),
+			Load::Ready | Load::Failed(_) => (0.0, false),
+		};
+		ui.toggle_class(self.prog, "on", busy);
+		ui.set_style_prop(self.prog, "width", &format!("{width}%"));
+		ui.toggle_class(self.root, "loading", busy && self.shows_skeleton());
+		match &status.load {
+			Load::Opening | Load::Loading { .. } if self.shows_skeleton() => {
+				// Skeleton rows at the text's rhythm, shown only past the
+				// delay so quick loads never flash it.
+				ui.add_class(self.card, "skeleton");
+				self.opening = Some(now);
+				let widths = [62, 48, 71, 35, 0, 58, 44, 66, 27, 53, 0, 40];
+				for w in widths {
+					let row = ui!(ui, self.card => <div class="ed-skel"/>).root;
+					ui.set_style_prop(row, "--w", &format!("{w}%"));
+				}
+			},
+			Load::Failed(failure) => {
+				self.opening = None;
+				let (title, action) = failure_text(failure);
+				let r = ui!(ui, self.card =>
+					<div class="ed-err" role="alert">
+						<span class="ed-err-ic"><i:warn/></span>
+						<div class="ed-err-t">{title}</div>
+						<div class="ed-err-s">{failure.detail.clone()}</div>
+						<div ref=row class="ed-err-row"/>
+					</div>
+				);
+				for (label, action, quiet) in action {
+					let b = ui!(ui, r.row =>
+						<button class="btn sm" class:quiet={quiet} on:click={move |app: &mut A, _| app.action(id, action)}>{label}</button>
+					)
+					.root;
+					let _ = b;
+				}
+			},
+			Load::Ready if matches!(self.kind, Kind::External | Kind::Unsupported)
+				&& self.mode == Mode::Card =>
+			{
+				self.opening = None;
+				self.metadata_card(ui, status, None);
+			},
+			Load::Ready if self.mode == Mode::External => {
+				self.opening = None;
+				if let Some(reason) = self.external.as_ref().and_then(ExternalView::unavailable) {
+					let reason = reason.to_owned();
+					self.metadata_card(ui, status, Some(&reason));
+				}
+			},
+			_ => self.opening = None,
+		}
+		let shown = !ui.children(self.card).is_empty();
+		ui.toggle_class(self.card, "on", shown);
+	}
+
+	/// Whether the loading state shows skeleton rows (text) rather than a
+	/// quiet card (images show their own placeholder).
+	const fn shows_skeleton(&self) -> bool {
+		self.mode.is_text() || matches!(self.mode, Mode::Hex)
+	}
+
+	/// The metadata card of a file no view here shows (`reason`: why the
+	/// platform's reader or player cannot show it here).
+	fn metadata_card<A: EditorHost>(&self, ui: &mut Ui<A>, status: &Status, reason: Option<&str>) {
+		let id = self.id;
+		let name = Path::new(&status.path)
+			.file_name()
+			.map_or_else(|| status.path.clone(), |n| n.to_string_lossy().into_owned());
+		let kind = Path::new(&status.path)
+			.extension()
+			.map_or_else(|| String::from("File"), |e| format!("{} file", e.to_string_lossy().to_uppercase()));
+		let size = status.size.map(human_size).unwrap_or_default();
+		let modified = status.modified.clone().unwrap_or_default();
+		let note = match reason {
+			Some(reason) if !reason.is_empty() => {
+				format!("{}. Plays in the default app.", reason.trim_end_matches('.'))
+			},
+			_ if self.kind == Kind::External => String::from("Plays in the default app."),
+			_ => String::from("No preview for this format."),
+		};
+		ui!(ui, self.card =>
+			<div class="ed-meta">
+				<span class="ed-meta-ic"><i:file/></span>
+				<div class="ed-meta-t">{name}</div>
+				<dl class="ed-meta-dl">
+					<dt>"Kind"</dt><dd>{kind}</dd>
+					<dt>"Size"</dt><dd>{size}</dd>
+					<dt>"Modified"</dt><dd>{modified}</dd>
+				</dl>
+				<div class="ed-meta-note">{note}</div>
+				<div class="ed-err-row">
+					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::OpenOutside)}>"Open in default app"</button>
+					<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Reveal)}>"Reveal"</button>
+					<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::ViewAsHex)}>"View as hex"</button>
+				</div>
+			</div>
+		);
+	}
+
+	/// Syncs the conflict, deleted and save-failed bars.
+	fn sync_bar<A: EditorHost>(&self, ui: &mut Ui<A>, bar: Bar, failed: Option<&SaveFailed>) {
+		ui.clear_children(self.bars);
+		ui.toggle_class(self.root, "barred", bar != Bar::None || failed.is_some());
+		let id = self.id;
+		if let Some(failed) = failed {
+			let r = ui!(ui, self.bars =>
+				<div class="ed-conflict failed" role="alert">
+					<span class="ed-bar-ic"><i:warn/></span>
+					<span class="ed-bar-t">"Couldn't save."</span>
+					<span class="ed-bar-d">{failed.message.clone()}</span>
+					<span class="ed-sp"/>
+					<span ref=fix/>
+					<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::SaveAs)}>"Save As…"</button>
+				</div>
+			);
+			if failed.missing_parent {
+				ui!(ui, r.fix =>
+					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::CreateFolders)}>"Create folders"</button>
+				);
+			} else {
+				ui!(ui, r.fix =>
+					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::Retry)}>"Retry"</button>
+				);
+			}
+		}
+		match bar {
+			Bar::None => {},
+			Bar::Conflict => {
+				ui!(ui, self.bars =>
+					<div class="ed-conflict" role="alert">
+						<span class="ed-bar-ic"><i:warn/></span>
+						<span class="ed-bar-t">"Changed on disk since you edited it."</span>
+						<span class="ed-sp"/>
+						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Compare)}>"Compare"</button>
+						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::KeepMine)}>"Keep mine"</button>
+						<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::UseDisk)}>"Use disk version"</button>
+					</div>
+				);
+			},
+			Bar::Deleted { dirty } => {
+				let r = ui!(ui, self.bars =>
+					<div class="ed-conflict deleted" role="alert">
+						<span class="ed-bar-ic"><i:trash/></span>
+						<span class="ed-bar-t">"Deleted on disk."</span>
+						<span class="ed-sp"/>
+						<span ref=keep/>
+						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Close)}>"Close"</button>
+					</div>
+				);
+				if dirty {
+					ui!(ui, r.keep =>
+						<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::Recreate)}>"Save to recreate"<Kbds keys={&["⌘", "S"]}/></button>
+					);
+				}
+			},
+		}
+	}
+
+	/// Syncs the toolbar chips; returns the "Updated from disk" chip when
+	/// it was mounted now.
+	fn sync_chips<A: EditorHost>(
+		&self,
+		ui: &mut Ui<A>,
+		status: &Status,
+		old: Option<&Status>,
+	) -> Option<NodeId> {
+		let same = old.is_some_and(|o| {
+			o.new_file == status.new_file
+				&& o.read_only == status.read_only
+				&& o.restored == status.restored
+				&& o.updated == status.updated
+				&& o.fallback == status.fallback
+				&& o.large == status.large
+		});
+		if same {
+			return None;
+		}
+		ui.clear_children(self.chips);
+		let id = self.id;
+		if let Some(reason) = &status.read_only {
+			let chip = ui!(ui, self.chips =>
+				<span class="ed-chip lock" role="img" aria-label="Read-only"><i:lock/></span>
+			)
+			.root;
+			ui.set_attr(chip, "title", reason.clone());
+		}
+		if status.new_file {
+			ui!(ui, self.chips => <span class="ed-chip" title="Saving creates it  ⌘S">"New file"</span>);
+		}
+		if let Some(name) = &status.fallback {
+			let chip = ui!(ui, self.chips =>
+				<button class="ed-chip warn" on:click={move |app: &mut A, ev| encoding_menu(app, id, ev)}>
+					{format!("Opened as {name}")}<i:chev/>
+				</button>
+			)
+			.root;
+			ui.set_attr(chip, "title", "Not valid UTF-8: reopen with another encoding");
+		}
+		if let Some(reason) = &status.large {
+			let chip = ui!(ui, self.chips => <span class="ed-chip">"Large file — some features off"</span>).root;
+			ui.set_attr(chip, "title", reason.clone());
+		}
+		if status.restored {
+			ui!(ui, self.chips =>
+				<span class="ed-chip accent" title="Unsaved changes kept from your last session · Discard in ⋯">"Restored unsaved changes"</span>
+			);
+		}
+		status
+			.updated
+			.then(|| ui!(ui, self.chips => <span class="ed-chip updated">"Updated from disk"</span>).root)
+	}
+}
+
+/// Applies `prefs` to `code` (Markdown source gets the prose line height
+/// and wraps with prose).
+fn apply_prefs<A: 'static>(ui: &mut Ui<A>, code: &mut CodeView, doc: &Document, prefs: Prefs, kind: Kind) {
+	code.set_font(ui, prefs.font);
+	code.set_line_numbers(ui, prefs.line_numbers);
+	code.set_line_height(ui, if kind == Kind::Markdown { PROSE_LINE_HEIGHT } else { 1.0 });
+	code.set_wrap(ui, doc, prefs.wrap);
+}
+
+/// How the toolbar fits its room ([`FileView::fit_bar`]).
+struct Fitting {
+	/// The parts it measures.
+	parts:    fit::Parts,
+	/// Their natural widths; `None` once the content changed (measured
+	/// again at the next tick).
+	widths:   Option<fit::Widths>,
+	/// The room and the facts' length last fitted.
+	seen:     Option<(f32, usize)>,
+	/// The step applied.
+	step:     fit::Step,
+	/// The facts' length (mono cells).
+	facts:    usize,
+	/// The directory as shown.
+	dir:      String,
+}
+
+/// What a file block's toolbar shows for a kind in a mode: the one place
+/// that decides it ([`FileView::apply_chrome`]). The `⋯` menu is built from
+/// the same kind and mode when it opens ([`FileView::more_entries`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Chrome {
+	/// What the file is.
+	kind:      Kind,
+	/// How it is shown.
+	mode:      Mode,
+	/// The mode control's options, in order (empty: no control).
+	modes:     &'static [Mode],
+	/// The mode control's tooltip.
+	seg_title: &'static str,
+	/// The shown view's own tools (the image's zoom menu and `ⓘ`) show.
+	tools:     bool,
+}
+
+/// The toolbar spec for `kind` shown in `mode` (`rendered`: Markdown lists
+/// Rendered first). The mode control offers only the kind's everyday
+/// views; hex and the metadata card are `⋯` choices, and while one of them
+/// shows the control steps aside.
+const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
+	let (modes, seg_title): (&'static [Mode], &'static str) = match kind {
+		Kind::Markdown if rendered => (&[Mode::Rendered, Mode::Source], "Rendered or source  ⌘E"),
+		Kind::Markdown => (&[Mode::Source, Mode::Rendered], "Rendered or source  ⌘E"),
+		Kind::Vector => (&[Mode::Image, Mode::Source], "Image or source  ⌘E"),
+		_ => (&[], ""),
+	};
+	let offered = matches!(mode, Mode::Rendered | Mode::Source | Mode::Image) && !modes.is_empty();
+	Chrome {
+		kind,
+		mode,
+		modes: if offered { modes } else { &[] },
+		seg_title: if offered { seg_title } else { "" },
+		tools: matches!(mode, Mode::Image),
+	}
+}
+
+/// How many monospace cells `text` takes (wide characters take two).
+fn cells(text: &str) -> usize {
+	unicode_width::UnicodeWidthStr::width(text)
+}
+
+/// The kind's `data-kind` value (styles).
+const fn kind_name(kind: Kind) -> &'static str {
+	match kind {
+		Kind::Code => "code",
+		Kind::Markdown => "markdown",
+		Kind::Image => "image",
+		Kind::Vector => "svg",
+		Kind::Hex => "hex",
+		Kind::External => "external",
+		Kind::Unsupported => "unsupported",
+	}
+}
+
+/// A mode's label on the mode control.
+const fn mode_label(mode: Mode) -> &'static str {
+	match mode {
+		Mode::Text => "Text",
+		Mode::Rendered => "Rendered",
+		Mode::Source => "Source",
+		Mode::Image => "Image",
+		Mode::Hex => "Hex",
+		Mode::External => "Preview",
+		Mode::Card => "Info",
+	}
+}
+
+/// A failure card's title and its buttons (label, action, quiet).
+fn failure_text(failure: &Failure) -> (String, Vec<(&'static str, FileAction, bool)>) {
+	match failure.kind {
+		FailureKind::NotFound => (
+			String::from("File not found"),
+			vec![("Close", FileAction::Close, true)],
+		),
+		FailureKind::Denied => (
+			String::from("Permission denied"),
+			vec![("Try again", FileAction::Retry, false), ("Reveal", FileAction::Reveal, true)],
+		),
+		FailureKind::IsDirectory => (String::from("This is a folder"), vec![("Close", FileAction::Close, true)]),
+		FailureKind::TooLarge(size) => (
+			format!("Too large to preview ({})", human_size(size)),
+			vec![
+				("Open in default app", FileAction::OpenOutside, false),
+				("View as hex", FileAction::ViewAsHex, true),
+			],
+		),
+		FailureKind::Unsupported => (
+			String::from("Unsupported image format"),
+			vec![
+				("Open in default app", FileAction::OpenOutside, false),
+				("View as hex", FileAction::ViewAsHex, true),
+			],
+		),
+		FailureKind::Disconnected => (
+			String::from("Host disconnected"),
+			vec![("Try again", FileAction::Retry, false)],
+		),
+		FailureKind::Other => (
+			String::from("Couldn't open the file"),
+			vec![("Try again", FileAction::Retry, false), ("Open in default app", FileAction::OpenOutside, true)],
+		),
+	}
+}
+
+/// `bytes` as people read sizes: `812 B`, `2.4 KB`, `18 MB`, `1.2 GB`
+/// (decimal units, as Finder shows them).
+pub fn human_size(bytes: u64) -> String {
+	const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+	if bytes < 1000 {
+		return format!("{bytes} B");
+	}
+	#[expect(clippy::cast_precision_loss, reason = "a display value")]
+	let mut value = bytes as f64 / 1000.0;
+	let mut unit = 0;
+	while value >= 1000.0 && unit < UNITS.len() - 1 {
+		value /= 1000.0;
+		unit += 1;
+	}
+	if value < 10.0 {
+		format!("{value:.1} {}", UNITS[unit])
+	} else {
+		format!("{value:.0} {}", UNITS[unit])
+	}
+}
+
+/// Replaces element `node`'s text (no text node while empty).
+fn set_text<A: 'static>(ui: &mut Ui<A>, node: NodeId, text: &str) {
+	ui.clear_children(node);
+	if !text.is_empty() {
+		ui.append_text(node, text);
+	}
+}
+
+/// A click on the location: the field takes focus with the path selected.
+fn focus_location<A: EditorHost>(app: &mut A, id: u64) {
+	if let Some(e) = app.editor(id) {
+		e.view.focus_location(e.ui);
+	}
+}
+
+/// Moves block `id` to its next git change (`back`: the previous one),
+/// wrapping: the git chip and the host's palette commands.
+pub fn step_change<A: EditorHost>(app: &mut A, id: u64, back: bool) {
+	let moved = match app.editor(id) {
+		Some(crate::EditorMut { ui, view, doc: Some(doc) }) => view.step_change(ui, &doc, back),
+		_ => false,
+	};
+	if moved {
+		app.selection_changed(id);
+	}
+}
+
+/// Leaves the location field: the location shows as text again.
+fn close_location<A: EditorHost>(app: &mut A, id: u64) {
+	if let Some(e) = app.editor(id) {
+		e.ui.remove_class(e.view.bar, "loc-edit");
+	}
+}
+
+/// The location field's keys: ⏎ opens the typed path in this block, or
+/// goes to `:line[:col]`; Esc puts the path back. Either way the text takes
+/// focus again.
+fn location_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let key = ev.key.clone();
+	let Some(e) = app.editor(id) else {
+		return;
+	};
+	let field = e.view.loc_in;
+	match key {
+		Some(Key::Enter) => {
+			ev.prevent();
+			let text = e.ui.input_value(field).to_owned();
+			e.ui.remove_class(e.view.bar, "loc-edit");
+			e.ui.blur();
+			drop(e);
+			if let Some(target) = location_target(&text) {
+				app.open(id, &target, stencil_ui::Modifiers::default());
+			}
+		},
+		Some(Key::Escape) => {
+			ev.prevent();
+			e.ui.remove_class(e.view.bar, "loc-edit");
+			e.ui.blur();
+		},
+		_ => {},
+	}
+}
+
+/// What the location field's text asks for: `:line[:col]` in this file,
+/// else a path (with an optional `:line[:col]` suffix).
+pub fn location_target(text: &str) -> Option<OpenTarget> {
+	let text = text.trim();
+	if text.is_empty() {
+		return None;
+	}
+	let (path, line, col) = split_position(text);
+	Some(OpenTarget::Path { path: path.to_owned(), line, col })
+}
+
+/// Splits `path[:line[:col]]` (a bare `:line[:col]` has an empty path).
+pub fn split_position(text: &str) -> (&str, Option<u32>, Option<u32>) {
+	let mut parts = text.rsplitn(3, ':');
+	let last = parts.next().unwrap_or_default();
+	let mid = parts.next();
+	let first = parts.next();
+	match (first, mid, last.parse::<u32>().ok()) {
+		(Some(path), Some(line), Some(col)) if line.parse::<u32>().is_ok() => {
+			(path, line.parse().ok(), Some(col))
+		},
+		(Some(_), Some(_), Some(line)) | (None, Some(_), Some(line)) => {
+			let cut = text.len() - last.len() - 1;
+			(&text[..cut], Some(line), None)
+		},
+		_ => (text, None, None),
+	}
+}
+
+/// The `⋯` button: the host shows [`FileView::more_entries`] as a native
+/// menu under it (the platform places, clamps and dismisses it).
+fn more_menu<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let rect = app.ui().rect(ev.current);
+	app.menu(id, rect.x, rect.y + rect.h + 4.0, MenuContext::More);
+}
+
+impl FileView {
+	/// The `⋯` menu's rows for the file's kind and mode: the mode
+	/// control's choices first (radio rows; the control may be folded),
+	/// then the file's actions.
+	pub fn more_entries(&self, doc: Option<&Document>) -> Vec<MenuEntry> {
+		let mut rows = Vec::new();
+		if let Some(spec) = self.chrome.filter(|c| !c.modes.is_empty()) {
+			for &mode in spec.modes {
+				rows.push(MenuEntry::new(mode_label(mode), "", FileAction::Show(mode)).radio(mode == spec.mode));
+			}
+			rows.push(MenuEntry::separator());
+		}
+		if self.shown.as_ref().is_some_and(|s| s.note) {
+			rows.push(MenuEntry::new("Save As…", "Alt+Shift+CmdOrCtrl+S", FileAction::SaveAs));
+			rows.push(MenuEntry::new("Copy as Markdown", "", FileAction::CopyAsMarkdown));
+			return rows;
+		}
+		let text = self.kind.is_text() && self.mode != Mode::Hex;
+		if text {
+			rows.push(MenuEntry::new("Save", "CmdOrCtrl+S", FileAction::Save));
+			rows.push(MenuEntry::new("Save As…", "Alt+Shift+CmdOrCtrl+S", FileAction::SaveAs));
+			// Only when there is something to revert: unsaved edits, or a
+			// file that changed or went on disk.
+			let diverged = self.shown.as_ref().is_some_and(|s| s.dirty || s.bar != Bar::None);
+			rows.push(MenuEntry::new("Revert to Saved", "", FileAction::Revert).enabled(diverged));
+			rows.push(MenuEntry::separator());
+			let stored = doc.map(|d| d.meta.stored);
+			rows.push(MenuEntry::submenu("Reopen with Encoding", encoding_entries(stored.map(|m| m.encoding))));
+			rows.push(MenuEntry::submenu("Line Endings", line_ending_entries(stored.map(|m| m.eol))));
+			let wraps = self.code.as_ref().is_some_and(CodeView::wraps);
+			rows.push(MenuEntry::new("Wrap Lines", "Alt+Z", FileAction::ToggleWrap).checked(wraps));
+		}
+		rows.push(if self.mode == Mode::Hex {
+			MenuEntry::new("Open as Text Anyway", "", FileAction::ViewAsText)
+		} else {
+			MenuEntry::new("View as Hex", "", FileAction::ViewAsHex)
+		});
+		rows.push(MenuEntry::separator());
+		rows.push(MenuEntry::new(REVEAL, "", FileAction::Reveal));
+		rows.push(MenuEntry::new("Open in Default App", "", FileAction::OpenOutside));
+		rows.push(MenuEntry::new("Copy Path", "", FileAction::CopyPath));
+		rows.push(MenuEntry::new("Copy Relative Path", "", FileAction::CopyRelativePath));
+		if self.shown.as_ref().is_some_and(|s| s.restored) {
+			rows.push(MenuEntry::separator());
+			rows.push(MenuEntry::new("Discard Restored Changes", "", FileAction::Discard));
+		}
+		rows
+	}
+}
+
+/// The byte offset of 0-based `line`, `col` (characters) in `text`,
+/// clamped to the text.
+pub fn offset_at(text: &stencil_textbuf::Rope, line: u32, col: u32) -> usize {
+	let line = (line as usize).min(text.len_lines().saturating_sub(1));
+	let start = text.line_to_byte(line);
+	let chars = text.line(line);
+	start + chars.char_indices().nth(col as usize).map_or(chars.len(), |(i, _)| i)
+}
+
+/// The 0-based line and column (characters) of byte offset `at` in
+/// `text` (clamped to the text).
+pub fn line_col(text: &stencil_textbuf::Rope, at: usize) -> (u32, u32) {
+	let at = text.floor_char(at.min(text.len()));
+	let line = text.byte_to_line(at);
+	let start = text.line_to_byte(line);
+	let col = text.text(start..at).chars().count();
+	(u32::try_from(line).unwrap_or(u32::MAX), u32::try_from(col).unwrap_or(u32::MAX))
+}
+
+/// "Reveal in Finder" where there is a Finder.
+const REVEAL: &str = if cfg!(target_os = "macos") {
+	"Reveal in Finder"
+} else if cfg!(windows) {
+	"Show in Explorer"
+} else {
+	"Show in folder"
+};
+
+/// Encodings a reopen offers, by `encoding_rs` label and name.
+pub const ENCODINGS: &[(&str, &str)] = &[
+	("utf-8", "UTF-8"),
+	("utf-16le", "UTF-16 LE"),
+	("utf-16be", "UTF-16 BE"),
+	("windows-1252", "Western (Windows 1252)"),
+	("iso-8859-1", "Western (ISO Latin 1)"),
+	("iso-8859-15", "Western (ISO Latin 9)"),
+	("macintosh", "Western (Mac OS Roman)"),
+	("windows-1250", "Central European (Windows 1250)"),
+	("windows-1251", "Cyrillic (Windows 1251)"),
+	("koi8-r", "Cyrillic (KOI8-R)"),
+	("windows-1253", "Greek (Windows 1253)"),
+	("windows-1254", "Turkish (Windows 1254)"),
+	("windows-1255", "Hebrew (Windows 1255)"),
+	("windows-1256", "Arabic (Windows 1256)"),
+	("shift_jis", "Japanese (Shift JIS)"),
+	("euc-jp", "Japanese (EUC)"),
+	("euc-kr", "Korean (EUC)"),
+	("gbk", "Chinese Simplified (GBK)"),
+	("gb18030", "Chinese Simplified (GB 18030)"),
+	("big5", "Chinese Traditional (Big5)"),
+];
+
+/// Converts every line break of block `id`'s text to `eol` as one
+/// undoable edit, and makes `eol` what Enter inserts from now on
+/// ([`FileAction::LineEndings`]).
+pub fn convert_eol<A: EditorHost>(app: &mut A, id: u64, eol: stencil_textbuf::encoding::Eol) {
+	use stencil_textbuf::{ChangeSet, EditKind, encoding::Eol};
+	let Some(mut e) = app.editor(id) else {
+		return;
+	};
+	let Some(doc) = e.doc.as_mut() else {
+		return;
+	};
+	let want = if eol == Eol::CrLf { "\r\n" } else { "\n" };
+	let text = &doc.text;
+	let mut changes = ChangeSet::builder(text.len());
+	for line in 0..text.len_lines() {
+		let end = text.line_range(line).end;
+		let len = text.line_end_len(line);
+		if len == 0 {
+			continue;
+		}
+		let is = if len == 2 { "\r\n" } else if text.byte(end) == b'\r' { "\r" } else { "\n" };
+		if is != want {
+			changes.replace(end..end + len, want);
+		}
+	}
+	let changes = changes.finish();
+	doc.meta.stored.eol = eol;
+	if changes.is_empty() {
+		return;
+	}
+	// One undo group; views map their carets through the document's log.
+	let tx = stencil_textbuf::Transaction {
+		changes,
+		before: stencil_textbuf::Selections::default(),
+		after: stencil_textbuf::Selections::default(),
+		kind: EditKind::Other,
+		at_ms: e.ui.now,
+	};
+	doc.apply(&tx);
+	drop(e);
+	app.edited(id, &tx);
+}
+
+/// The encoding chip: the host's native reopen menu under it.
+fn encoding_menu<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let rect = app.ui().rect(ev.current);
+	app.menu(id, rect.x, rect.y + rect.h + 4.0, MenuContext::Encoding);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn mode_control_follows_kind_and_mode() {
+		// Another kind's options never linger: an image offers none, a
+		// Markdown file its own, and hex steps the control aside.
+		assert!(chrome(Kind::Image, Mode::Image, true).modes.is_empty());
+		assert!(chrome(Kind::Image, Mode::Image, true).tools);
+		assert_eq!(chrome(Kind::Markdown, Mode::Rendered, true).modes, &[Mode::Rendered, Mode::Source]);
+		assert!(!chrome(Kind::Markdown, Mode::Rendered, true).tools);
+		assert_eq!(chrome(Kind::Vector, Mode::Source, true).modes, &[Mode::Image, Mode::Source]);
+		assert!(!chrome(Kind::Vector, Mode::Source, true).tools);
+		assert!(chrome(Kind::Markdown, Mode::Hex, true).modes.is_empty());
+		assert!(chrome(Kind::Code, Mode::Text, true).modes.is_empty());
+	}
+
+	#[test]
+	fn positions_split_off_paths() {
+		assert_eq!(split_position("src/a.rs"), ("src/a.rs", None, None));
+		assert_eq!(split_position("src/a.rs:12"), ("src/a.rs", Some(12), None));
+		assert_eq!(split_position("src/a.rs:12:4"), ("src/a.rs", Some(12), Some(4)));
+		assert_eq!(split_position(":120"), ("", Some(120), None));
+		assert_eq!(split_position(":120:8"), ("", Some(120), Some(8)));
+		// A Windows drive or a URL-ish colon stays in the path.
+		assert_eq!(split_position("C:/x"), ("C:/x", None, None));
+	}
+
+	#[test]
+	fn sizes_read_like_finder() {
+		assert_eq!(human_size(812), "812 B");
+		assert_eq!(human_size(2_400), "2.4 KB");
+		assert_eq!(human_size(18_000_000), "18 MB");
+		assert_eq!(human_size(1_200_000_000), "1.2 GB");
+	}
+}

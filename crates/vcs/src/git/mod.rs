@@ -1,22 +1,29 @@
 //! Git backend: gitoxide-powered reads, diffs and patch application.
 //!
-//! Git subprocesses are reserved for reftable ref reads.
+//! Git subprocesses are reserved for reftable ref reads and the working-tree
+//! status ([`GitRepo::status`], [`GitRepo::summary`]); ignore rules
+//! ([`GitRepo::excludes`]) are gitoxide's.
 //!
 //! Repository discovery is a pure filesystem walk (no subprocess, no gix open):
 //! it follows `.git` pointer
 //! files, `commondir` indirection, reftable detection — and is cheap enough for
 //! synchronous render paths.
 
+mod blob;
 mod cli;
 mod diff;
+mod excludes;
 mod open;
 mod patch;
 mod read;
+mod status;
 
 use std::{
 	path::{Path, PathBuf},
 	sync::OnceLock,
 };
+
+pub use excludes::Excludes;
 
 use crate::{
 	error::{Error, Result},

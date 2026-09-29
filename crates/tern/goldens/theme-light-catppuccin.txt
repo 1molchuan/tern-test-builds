@@ -1,0 +1,9 @@
+# omp's light-catppuccin theme: terminal colours grown from its tokens, the chrome tint and the wash behind the panes.
+# The light shot shows it; the dark shot keeps omp's default dark theme (a light choice never leaks into dark).
+theme "light-catppuccin"
+ready
+run "ls -G"
+run "printf '\\e[31mred \\e[32mgreen \\e[33myellow \\e[34mblue \\e[35mmagenta \\e[36mcyan\\n\\e[91mred \\e[92mgreen \\e[93myellow \\e[94mblue \\e[95mmagenta \\e[96mcyan \\e[90mdim\\e[0m\\n'"
+split right
+run "git log --oneline -12 --color=always"
+shot theme-light-catppuccin

@@ -14,15 +14,20 @@ const EDGE: f32 = 8.0;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Menus {
 	/// The open menu.
-	open:   Option<MenuHandle>,
+	open:    Option<MenuHandle>,
 	/// The rename popover and its input.
-	rename: Option<(NodeId, NodeId)>,
+	rename:  Option<(NodeId, NodeId)>,
+	/// The rename field names the current session, not the tab.
+	session: bool,
 }
 
 impl Menus {
 	/// The open popover's root (menu or rename field).
 	pub fn root(&self) -> Option<NodeId> {
-		self.open.map(|m| m.root).or_else(|| self.rename.map(|(root, _)| root))
+		self
+			.open
+			.map(|m| m.root)
+			.or_else(|| self.rename.map(|(root, _)| root))
 	}
 }
 
@@ -31,17 +36,26 @@ impl Menus {
 pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) {
 	close(app);
 	let menu = items.into_iter().fold(Menu::default(), Menu::item);
-	let handle = menu.on_close(|app: &mut Tern| app.menus.open = None).open(&mut app.ui, x, y);
+	let handle = menu
+		.on_close(|app: &mut Tern| app.menus.open = None)
+		.open(&mut app.ui, x, y);
 	place(app, handle.root, x, y);
 	app.menus.open = Some(handle);
 }
 
 /// Moves popover `root` to (`x`, `y`), kept inside the viewport.
 fn place(app: &mut Tern, root: NodeId, x: f32, y: f32) {
-	let r = app.ui.rect(root);
+	// Laid out, measured by its box: its bounding rect is still scaled
+	// down by the opening animation.
+	app.ui.rect(root);
+	let [w, h] = app.ui.box_size(root);
 	let [vw, vh] = app.ui.viewport;
-	let left = x.min(vw - r.w - EDGE).max(EDGE);
-	let top = if y + r.h > vh - EDGE { (y - r.h).max(EDGE) } else { y };
+	let left = x.min(vw - w - EDGE).max(EDGE);
+	let top = if y + h > vh - EDGE {
+		(y - h).max(EDGE)
+	} else {
+		y
+	};
 	app.ui.set_style_prop(root, "left", &format!("{left}px"));
 	app.ui.set_style_prop(root, "top", &format!("{top}px"));
 }
@@ -83,9 +97,18 @@ fn item(command: Command) -> MenuItem<Tern> {
 /// The pane menu: copy and paste, splits, zoom, find, clear, restart,
 /// close. It acts on pane `id`, which the press focused.
 pub fn pane_menu(app: &mut Tern, id: u64, x: f32, y: f32, selected: bool) {
+	// A picture in picture has its own menu (return to split, dock, corners).
+	if app.session.is_pip(id) {
+		super::pip::pip_menu(app, id, x, y);
+		return;
+	}
 	if app.session.focus_id() != Some(id) {
 		app.session.focus(id);
 		app.render();
+	}
+	if app.session.pane(id).and_then(|p| p.file()).is_some() {
+		super::file::menu(app, id, x, y, &stencil_editor::MenuContext::Block);
+		return;
 	}
 	let multi = app.session.tab().is_some_and(|t| t.root.leaves().len() > 1);
 	let zoomed = app.session.tab().is_some_and(|t| t.zoomed);
@@ -98,6 +121,9 @@ pub fn pane_menu(app: &mut Tern, id: u64, x: f32, y: f32, selected: bool) {
 	items.push(item(Command::SplitRight));
 	items.push(item(Command::SplitDown));
 	if multi {
+		items.push(item(Command::Pip));
+	}
+	if multi {
 		let zoom = if zoomed {
 			MenuItem::new("Restore pane")
 				.lead(Icon::Shrink)
@@ -108,6 +134,7 @@ pub fn pane_menu(app: &mut Tern, id: u64, x: f32, y: f32, selected: bool) {
 		};
 		items.push(zoom);
 	}
+	items.push(item(Command::MovePaneToTab));
 	items.push(MenuItem::separator());
 	items.push(item(Command::Find));
 	items.push(item(Command::OpenScrollback));
@@ -118,21 +145,31 @@ pub fn pane_menu(app: &mut Tern, id: u64, x: f32, y: f32, selected: bool) {
 	open_at(app, x, y, items);
 }
 
-/// The tab menu: every tab (⌘1…9), then new, rename and close.
+/// The tab menu: the current session's tabs (⌘1…9), then new, rename and
+/// close.
 pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 	let s = &app.session;
 	let mut items: Vec<MenuItem<Tern>> = s
-		.tabs
-		.iter()
+		.space_tabs(s.space)
+		.into_iter()
 		.enumerate()
-		.map(|(i, t)| {
-			let icon = if i == s.active { Icon::Check } else { Icon::Terminal };
-			let item = MenuItem::new(s.tab_title(t)).lead(icon).on_click(move |app: &mut Tern| {
-				app.session.select_tab(i);
-				app.render();
-			});
-			match i {
-				0..9 => item.sub(format!("⌃⇧{}", i + 1)),
+		.map(|(nth, i)| {
+			let icon = if i == s.active {
+				Icon::Check
+			} else {
+				s.pane(s.tabs[i].focus)
+					.and_then(crate::session::Pane::file)
+					.map_or(Icon::Terminal, |b| b.glyph().icon())
+			};
+			let item =
+				MenuItem::new(s.tab_title(&s.tabs[i]))
+					.lead(icon)
+					.on_click(move |app: &mut Tern| {
+						app.session.select_tab(i);
+						app.render();
+					});
+			match nth {
+				0..9 => item.sub(format!("⌃⇧{}", nth + 1)),
 				9 => item.sub("⌃⇧0"),
 				_ => item,
 			}
@@ -144,6 +181,7 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 	items.push(item(Command::NewTab));
 	if s.tab().is_some() {
 		items.push(item(Command::Rename));
+		items.push(item(Command::TidyTabTitle));
 		items.push(item(Command::MoveTabLeft));
 		items.push(item(Command::MoveTabRight));
 		items.push(item(Command::CloseTab));
@@ -158,22 +196,41 @@ pub fn rename(app: &mut Tern) {
 	let Some(tab) = app.session.tab() else {
 		return;
 	};
-	let current = tab.name.clone().unwrap_or_else(|| app.session.tab_title(tab));
+	let current = tab
+		.name
+		.clone()
+		.unwrap_or_else(|| app.session.tab_title(tab));
+	let anchor = tabbar::anchor(app);
+	open_rename(app, "Rename tab", &current, "empty follows the pane", anchor);
+}
+
+/// Opens the rename field under the session button, holding the current
+/// session's name.
+pub fn rename_session(app: &mut Tern) {
+	close(app);
+	let current = app.session.current_space().name.clone();
+	let anchor = super::sessions::anchor(app);
+	open_rename(app, "Rename session", &current, "empty keeps the name", anchor);
+	app.menus.session = true;
+}
+
+/// The rename field titled `title` holding `current`, under `anchor`.
+fn open_rename(app: &mut Tern, title: &str, current: &str, empty: &str, anchor: NodeId) {
 	let body = app.ui.body();
 	let ui = &mut app.ui;
 	let r = ui!(ui, body =>
-		<div class="pop tn-rename" role="dialog" aria-label="Rename tab">
-			<div class="tn-rename-t">"Rename tab"</div>
+		<div class="pop tn-rename" role="dialog" aria-label={title.to_owned()}>
+			<div class="tn-rename-t">{title.to_owned()}</div>
 			<input ref=input class="tn-rename-in" spellcheck="false" autocomplete="off" on:keydown={rename_key}/>
-			<div class="tn-rename-s"><span>"↵ save"</span><span>"esc cancel"</span><span>"empty follows the pane"</span></div>
+			<div class="tn-rename-s"><span>"↵ save"</span><span>"esc cancel"</span><span>{empty.to_owned()}</span></div>
 		</div>
 	);
-	ui.set_input_value(r.input, &current);
-	let anchor = tabbar::anchor(app);
+	ui.set_input_value(r.input, current);
 	let anchor = app.ui.rect(anchor);
 	place(app, r.root, anchor.x, anchor.y + anchor.h + 6.0);
 	app.ui.focus(r.input);
 	app.menus.rename = Some((r.root, r.input));
+	app.menus.session = false;
 }
 
 /// The rename field's keys: Enter saves, Esc cancels.
@@ -184,7 +241,12 @@ fn rename_key(app: &mut Tern, ev: &mut Event) {
 	match ev.key {
 		Some(Key::Enter) => {
 			let name = app.ui.input_value(input).to_owned();
-			app.session.rename_tab(Some(&name));
+			if app.menus.session {
+				let space = app.session.space;
+				app.session.rename_space(space, name);
+			} else {
+				app.session.rename_tab(Some(&name));
+			}
 		},
 		Some(Key::Escape) => {},
 		_ => return,

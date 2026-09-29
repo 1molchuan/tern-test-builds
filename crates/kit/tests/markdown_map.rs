@@ -1,0 +1,246 @@
+//! The markdown [`Builder`] with a source-map sink records the DOM of every
+//! block and every drawn run: over every oracle fixture, each visible run is
+//! drawn by exactly one recorded node, in source order, and each text node's
+//! text is exactly its runs' visible text at the recorded offsets. Images
+//! follow their host's answers in place; task boxes are toggles only for an
+//! editable view.
+
+use std::{cell::RefCell, fs, path::PathBuf, rc::Rc};
+
+use serde_json::Value;
+use stencil_kit::markdown::{Builder, Hooks, Images, Picture, Sink, TaskToggle};
+use stencil_markdown::{Definitions, Options, RunKind, parse_mapped};
+use stencil_ui::{
+	Component, HasUi, ImageKey, InputEvent, Key, Modifiers, NodeId, Tag, Ui,
+	gfx::{ImageData, ImageFormat},
+};
+
+/// Minimal app hosting the view.
+struct App {
+	/// The UI under test.
+	ui:  Ui<Self>,
+	/// Task toggles reported.
+	log: Vec<TaskToggle>,
+}
+
+impl HasUi for App {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
+/// A fresh app with the kit installed and a `div.md` to build into.
+fn app() -> (App, NodeId) {
+	let mut app = App { ui: Ui::new(), log: Vec::new() };
+	stencil_kit::install(&mut app.ui);
+	app.ui.set_viewport(800.0, 600.0, 1.0);
+	let root = app.ui.create(Tag::Div);
+	app.ui.add_class(root, "md");
+	let body = app.ui.body();
+	app.ui.append(body, root);
+	(app, root)
+}
+
+/// The nodes matching `selector`.
+fn q(ui: &Ui<App>, selector: &str) -> Vec<NodeId> {
+	ui.query_all(selector).expect("selector")
+}
+
+/// Every fixture source.
+fn sources() -> Vec<(String, String)> {
+	let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../markdown/tests/fixtures");
+	let mut out: Vec<_> = fs::read_dir(dir)
+		.expect("fixtures dir")
+		.map(|e| e.expect("dir entry").path())
+		.filter(|p| p.extension().is_some_and(|e| e == "json"))
+		.map(|path| {
+			let fx: Value =
+				serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("fixture JSON");
+			let name = path
+				.file_stem()
+				.and_then(|s| s.to_str())
+				.unwrap_or_default()
+				.to_owned();
+			(name, fx["src"].as_str().expect("src").to_owned())
+		})
+		.collect();
+	out.sort();
+	out.push((
+		"corpus".into(),
+		"# T\n\n- [ ] a *b* `c\nd`\n- [x] ![i](x.png) &amp; \\*\n\n| a | b \\| c |\n|-|-|\n| high | \
+		 $x$ |\n\n```\n\tcode\r\nmore\n```\n\n> quote  \n> break <br> #fff <b>x</b>\n"
+			.into(),
+	));
+	out
+}
+
+#[test]
+fn a_mapped_build_records_every_block_and_drawn_run() {
+	for (name, src) in sources() {
+		let (mut app, root) = app();
+		let (doc, map) = parse_mapped(&src, &Options::default(), &Definitions::default());
+		let (mut runs, mut blocks, mut highlights) = (Vec::new(), Vec::new(), Vec::new());
+		let hooks = Hooks::default();
+		let sink = Sink { src: &src, map: &map, runs: &mut runs, blocks: &mut blocks };
+		Builder::new(&mut app.ui, &hooks, &mut highlights)
+			.sink(sink)
+			.build(root, &doc);
+
+		let mut indices: Vec<u32> = blocks.iter().map(|&(_, b)| b).collect();
+		indices.sort_unstable();
+		let all: Vec<u32> = (0..u32::try_from(map.blocks.len()).expect("few")).collect();
+		assert_eq!(indices, all, "{name}: every block has one element");
+
+		let drawn: Vec<u32> = runs.iter().map(|&(_, r, _)| r).collect();
+		let visible: Vec<u32> = (0..u32::try_from(map.runs.len()).expect("few"))
+			.filter(|&r| map.runs[r as usize].kind != RunKind::Marker)
+			.collect();
+		assert_eq!(drawn, visible, "{name}: each drawn run recorded once, in order");
+
+		let mut k = 0;
+		while k < runs.len() {
+			let (node, first, _) = runs[k];
+			let run = &map.runs[first as usize];
+			if !run.is_text() {
+				// Raw inline HTML is literal text: its atom is that text node.
+				let text_atom = run.kind == RunKind::Atom(stencil_markdown::AtomKind::Html);
+				assert_eq!(app.ui.node(node).tag().is_none(), text_atom, "{name}: run {first}'s node");
+				k += 1;
+				continue;
+			}
+			let mut text = String::new();
+			while k < runs.len() && runs[k].0 == node {
+				let (_, r, at) = runs[k];
+				assert_eq!(at as usize, text.len(), "{name}: run {r} starts where the last ended");
+				text.push_str(&map.runs[r as usize].visible(&src));
+				k += 1;
+			}
+			assert_eq!(app.ui.text_content(node), text, "{name}: text node draws its runs");
+		}
+	}
+}
+
+/// A tiny opaque upload.
+fn upload(ui: &mut Ui<App>) -> ImageKey {
+	ui.add_image(ImageData {
+		width:  2,
+		height: 1,
+		format: ImageFormat::Rgba8Premul,
+		bytes:  vec![255; 8],
+	})
+}
+
+#[test]
+fn images_hold_their_size_while_loading_and_fill_in_place() {
+	let (mut app, root) = app();
+	let answer = Rc::new(RefCell::new(Picture::Loading { size: Some([240.0, 120.0]) }));
+	let asked = Rc::clone(&answer);
+	let hooks = Hooks::<App> {
+		on_image: Some(Rc::new(move |_: &mut Ui<App>, src: &str| {
+			assert_eq!(src, "pics/a.png");
+			*asked.borrow()
+		})),
+		..Hooks::default()
+	};
+	let src = "![A chart](pics/a.png)\n";
+	let doc = stencil_markdown::parse(src, &Options::default());
+	let mut highlights = Vec::new();
+	let mut images: Images = Builder::new(&mut app.ui, &hooks, &mut highlights)
+		.build(root, &doc)
+		.images;
+	let ui = &mut app.ui;
+	let img = q(ui, ".md-img")[0];
+	assert_eq!(ui.attr(img, "aria-label").and_then(|v| v.text()).as_deref(), Some("A chart"));
+	assert!(ui.has_class(img, "loading") && ui.has_class(img, "framed"));
+	let frame = ui.children(img)[0];
+	assert_eq!(ui.node(frame).intrinsic, Some([240.0, 120.0]), "the placeholder holds the size");
+	assert_eq!(images.len(), 1);
+
+	images.refresh(ui, &hooks);
+	assert_eq!(images.len(), 1, "still loading");
+
+	let key = upload(ui);
+	*answer.borrow_mut() = Picture::Ready { key, size: [240.0, 120.0] };
+	images.refresh(ui, &hooks);
+	assert!(images.is_empty(), "shown images stop waiting");
+	assert!(!ui.has_class(img, "loading"));
+	assert_eq!(ui.children(img), [frame], "the frame stays in place");
+	assert!(ui.node(frame).painter.is_some(), "the frame paints the upload");
+}
+
+#[test]
+fn images_without_a_host_or_pixels_show_their_alt_text() {
+	let (mut app, root) = app();
+	let src = "![](docs/pic.png) ![Logo](x.png)\n";
+	let doc = stencil_markdown::parse(src, &Options::default());
+	let hooks = Hooks::<App> {
+		on_image: Some(Rc::new(|_: &mut Ui<App>, src: &str| {
+			if src == "x.png" {
+				Picture::Missing
+			} else {
+				Picture::Loading { size: None }
+			}
+		})),
+		..Hooks::default()
+	};
+	let mut highlights = Vec::new();
+	let built = Builder::new(&mut app.ui, &hooks, &mut highlights).build(root, &doc);
+	assert_eq!(built.images.len(), 1, "only the loading image waits");
+	let ui = &app.ui;
+	let imgs = q(ui, ".md-img");
+	assert_eq!(ui.text_content(imgs[0]), "docs/pic.png");
+	assert_eq!(
+		ui.attr(imgs[0], "aria-label")
+			.and_then(|v| v.text())
+			.as_deref(),
+		Some("pic.png")
+	);
+	assert!(ui.has_class(imgs[0], "loading") && !ui.has_class(imgs[0], "framed"));
+	assert_eq!(ui.text_content(imgs[1]), "Logo");
+	assert!(ui.has_class(imgs[1], "missing"));
+}
+
+/// Presses `key` on the focused node.
+fn press(app: &mut App, key: Key) {
+	let event = InputEvent::KeyDown { key, mods: Modifiers::default(), repeat: false };
+	Ui::handle_input(app, |app| &mut app.ui, event);
+}
+
+#[test]
+fn task_boxes_toggle_only_in_editable_views() {
+	let src = "- [ ] one\n- [x] two\n";
+	let (mut app, root) = app();
+	let (doc, map) = parse_mapped(src, &Options::default(), &Definitions::default());
+	let hooks = Hooks::<App> {
+		on_task: Some(Rc::new(|app: &mut App, t| app.log.push(t))),
+		..Hooks::default()
+	};
+	let (mut runs, mut blocks, mut highlights) = (Vec::new(), Vec::new(), Vec::new());
+	let sink = Sink { src, map: &map, runs: &mut runs, blocks: &mut blocks };
+	Builder::new(&mut app.ui, &hooks, &mut highlights)
+		.sink(sink)
+		.build(root, &doc);
+	app.ui.update(0.0);
+	let boxes = q(&app.ui, ".cb");
+	assert_eq!(boxes.len(), 2);
+	assert_eq!(app.ui.attr(boxes[1], "aria-readonly"), None);
+	app.ui.focus(boxes[1]);
+	press(&mut app, Key::Space);
+	let [toggle] = app.log.as_slice() else {
+		panic!("one toggle, got {:?}", app.log)
+	};
+	assert_eq!((toggle.el, toggle.index, toggle.checked), (boxes[1], 1, false));
+	let item = &map.blocks[toggle.block.expect("mapped") as usize];
+	let task = match &item.kind {
+		stencil_markdown::BlockKind::ListItem { task: Some(task), .. } => task.clone(),
+		other => panic!("a task item, got {other:?}"),
+	};
+	assert_eq!(&src[task.start as usize..task.end as usize], "[x]");
+
+	let (mut app, root) = self::app();
+	Component::mount(stencil_kit::MarkdownView::default().source(src), &mut app.ui, root);
+	for cb in q(&app.ui, ".cb") {
+		assert!(app.ui.attr(cb, "aria-readonly").is_some(), "read-only views keep read-only boxes");
+		assert!(app.ui.attr(cb, "tabindex").is_none());
+	}
+}

@@ -7,30 +7,38 @@
 //! scrollback plus the grid row — so a selection stays on its text while
 //! output scrolls it into history.
 
+mod bar;
 mod colors;
 mod csi;
 mod dcs;
 mod dispatch;
 mod embedder;
+mod export;
 mod graphics;
 mod history;
 mod links;
 mod marks;
 mod modes;
 mod osc;
+mod pack;
 mod print;
 mod reports;
+mod scrollback;
 mod selection;
 mod sgr;
+mod snapshot;
+mod surface;
 mod url;
 
-use std::{collections::VecDeque, path::PathBuf};
+use std::path::PathBuf;
 
 use stencil_color::Rgb8;
 
 pub use self::{
+	export::CaptureFormat,
 	history::CommandOutput,
 	marks::{MAX_MARK_GROUP, Marker},
+	pack::Corrupt,
 	reports::ExtraCursor,
 	selection::SelectionMode,
 };
@@ -51,6 +59,7 @@ use crate::{
 	parser::Parser,
 	pointer::PointerStack,
 	reflow,
+	surface::{SurfaceId, Surfaces},
 	transfer::Transfers,
 };
 
@@ -367,7 +376,7 @@ pub struct Screen {
 	/// The main grid while the alternate screen is active.
 	main_stash:          Option<Vec<Line>>,
 	/// Lines scrolled off the main screen, oldest first.
-	history:             VecDeque<Line>,
+	history:             scrollback::Scrollback,
 	/// Lines ever pushed into `history` (the absolute number of grid row 0).
 	pushed:              u64,
 	/// Most lines `history` keeps: `scrollback_lines`, or the height the
@@ -444,6 +453,9 @@ pub struct Screen {
 	links:               HyperlinkPool,
 	/// OSC 7 working directory reported by the shell.
 	cwd:                 Option<PathBuf>,
+	/// The host of the OSC 7 URL that reported `cwd` (`None` when empty or
+	/// `localhost`).
+	cwd_host:            Option<String>,
 	/// OSC 1337 user variables, oldest first (at most 64).
 	user_vars:           Vec<(String, String)>,
 	/// OSC 133 prompt options.
@@ -478,6 +490,19 @@ pub struct Screen {
 	graphics_cell_px:    CellSize,
 	/// Whether the alternate screen was active at the last buffer switch, so
 	graphics_alt_active: bool,
+	/// TSP surfaces (see `screen/surface.rs`).
+	surfaces:            Surfaces,
+	/// Anchor rows in `history`: (absolute line, surface), oldest first.
+	surface_anchors:     std::collections::VecDeque<(u64, SurfaceId)>,
+	/// Prompt bars in `history`: (absolute line, bar), oldest first (see
+	/// `screen/bar.rs`).
+	bar_index:           std::collections::VecDeque<(u64, crate::prompt_bar::RowBar)>,
+	/// Host-originated TSP events waiting to be written to the program.
+	surface_input:       Vec<u8>,
+	/// Frames rendered but not yet acknowledged: (surface, highest seq).
+	surface_acks:        Vec<(SurfaceId, u64)>,
+	/// Whether a snapshot's surfaces are being replayed.
+	surfaces_restoring:  bool,
 }
 
 impl std::fmt::Debug for Screen {
@@ -505,13 +530,14 @@ impl Screen {
 	pub fn with_config(cols: u16, rows: u16, config: Config) -> Self {
 		let (cols, rows) = (usize::from(cols.max(1)), usize::from(rows.max(1)));
 		let clipboard = Clipboard::new(config.clipboard);
+		let surfaces = Surfaces::new(config.surfaces, config.surface_budget);
 		Self {
 			parser: Parser::new(),
 			cols,
 			rows,
 			grid: blank_grid(cols, rows),
 			main_stash: None,
-			history: VecDeque::new(),
+			history: scrollback::Scrollback::new(),
 			pushed: 0,
 			history_cap: config.scrollback_lines.max(rows),
 			offset: 0,
@@ -546,6 +572,7 @@ impl Screen {
 			visibility: Visibility::Unknown,
 			links: HyperlinkPool::new(),
 			cwd: None,
+			cwd_host: None,
 			user_vars: Vec::new(),
 			prompt_settings: PromptSettings::default(),
 			last_exit_status: 0,
@@ -562,6 +589,12 @@ impl Screen {
 			graphics_rows: vec![false; rows],
 			graphics_cell_px: CellSize::default(),
 			graphics_alt_active: false,
+			surfaces,
+			surface_anchors: std::collections::VecDeque::new(),
+			bar_index: std::collections::VecDeque::new(),
+			surface_input: Vec::new(),
+			surface_acks: Vec::new(),
+			surfaces_restoring: false,
 		}
 	}
 
@@ -581,6 +614,7 @@ impl Screen {
 		let mut parser = std::mem::take(&mut self.parser);
 		parser.advance(self, bytes);
 		self.parser = parser;
+		self.sweep_surface_anchors();
 	}
 
 	/// Columns.
@@ -626,6 +660,14 @@ impl Screen {
 		if !self.modes.show_cursor {
 			return None;
 		}
+		self.cursor_cell()
+	}
+
+	/// The cursor's (row, column) in the viewport, shown or hidden (programs
+	/// hide it while they redraw), or `None` when scrolled out of the
+	/// viewport.
+	#[must_use]
+	pub fn cursor_cell(&self) -> Option<(u16, u16)> {
 		let row = self.cursor.row + self.offset;
 		(row < self.rows).then_some((row as u16, self.cursor.col as u16))
 	}
@@ -748,7 +790,7 @@ impl Screen {
 			(history_len + cursor.0, cursor.1),
 			(history_len, 0),
 		];
-		let mut source: Vec<Line> = self.history.drain(..).collect();
+		let mut source: Vec<Line> = self.history.take_all();
 		source.extend(main_grid);
 		let mut reflowed = reflow::reflow(source, cols, &mut track);
 		let main_len = reflowed.len();
@@ -770,7 +812,13 @@ impl Screen {
 		};
 		let split = main_len.saturating_sub(rows).max(grid_start).min(main_len);
 		let mut main_grid = reflowed.split_off(split);
-		self.history = reflowed.into();
+		// The rewrap changes how many lines the scrollback holds, not how
+		// many left it before: absolute numbers keep counting from there, so
+		// `pushed` never falls below the scrollback's length.
+		self.pushed = self.pushed - history_len as u64 + reflowed.len() as u64;
+		self.surface_history_rebuilt(&reflowed);
+		self.bar_history_rebuilt(&reflowed);
+		self.history = scrollback::Scrollback::from_lines(reflowed);
 		main_grid.resize_with(rows, || Line::blank(cols, Color::Default));
 		// A tracked row of the reflow is a row of the whole stream: the grid's
 		// rows start at `grid_start`.
@@ -885,27 +933,9 @@ impl Screen {
 	}
 
 	/// Takes the rows of the prompt the cursor is on out of the grid, blanking
-	/// `prevent_current_prompt_from_rewrapping`). Nothing is taken when the
-	/// shell does not redraw prompts, when no prompt mark is found above the
-	/// cursor, or when the search reaches command output (the cursor is not on
-	/// a prompt then).
+	/// [`Screen::current_prompt`].
 	fn take_current_prompt(&mut self) -> (Vec<Line>, usize) {
-		if !self.prompt_settings().redraws_prompts {
-			return (Vec::new(), 0);
-		}
-		let mut row = self.cursor.row;
-		let found = loop {
-			match self.grid[row].prompt {
-				Prompt::Start | Prompt::Secondary => break Some(row),
-				Prompt::Output => return (Vec::new(), 0),
-				Prompt::None => {},
-			}
-			if row == 0 {
-				break None;
-			}
-			row -= 1;
-		};
-		let Some(first) = found else {
+		let Some(first) = self.current_prompt() else {
 			return (Vec::new(), 0);
 		};
 		let mut saved = Vec::with_capacity(self.rows - first);
@@ -924,6 +954,36 @@ impl Screen {
 			}
 		}
 		(saved, above)
+	}
+
+	/// The first row of the prompt the cursor is on when the shell redraws
+	/// it on a resize: `None` when the shell does not redraw prompts, when
+	/// no prompt mark is found above the cursor, or when the search reaches
+	/// command output first.
+	fn current_prompt(&self) -> Option<usize> {
+		if !self.prompt_settings().redraws_prompts {
+			return None;
+		}
+		let mut row = self.cursor.row;
+		loop {
+			match self.grid[row].prompt {
+				Prompt::Start | Prompt::Secondary => return Some(row),
+				Prompt::Output => return None,
+				Prompt::None => {},
+			}
+			row = row.checked_sub(1)?;
+		}
+	}
+
+	/// Whether the shell sits at a prompt it redraws when told a new size
+	/// (shell integration, main screen): [`Screen::resize`] keeps the
+	/// prompt's rows out of the reflow for it. A redraw written for one
+	/// width that lands on a screen of another leaves a copy of the prompt
+	/// behind, so views resizing continuously tell such a shell only the
+	/// size they settle on ([`crate::Terminal::reflow_pixels`]).
+	#[must_use]
+	pub fn redraws_prompt(&self) -> bool {
+		!self.alt_screen() && self.current_prompt().is_some()
 	}
 
 	/// Takes the pending answers to terminal queries.
@@ -1258,9 +1318,11 @@ impl Screen {
 	/// absolute line numbers of what is left and the viewport on its text.
 	fn pop_history(&mut self) -> Option<Line> {
 		let line = self.history.pop_back();
-		if line.is_some() {
+		if let Some(line) = &line {
 			self.pushed -= 1;
 			self.offset = self.offset.saturating_sub(1).min(self.history.len());
+			self.surface_line_popped(line);
+			self.bar_index_trim();
 		}
 		line
 	}
@@ -1345,6 +1407,7 @@ impl Screen {
 			}
 			line.wrapped = false;
 			line.prompt = Prompt::None;
+			line.bar = None;
 		}
 	}
 
@@ -1456,6 +1519,7 @@ impl Screen {
 		self.selection = None;
 		self.extra_cursors.clear();
 		self.graphics_switch_buffer();
+		self.surface_buffer_switched();
 	}
 
 	/// origin.
@@ -1482,6 +1546,7 @@ impl Screen {
 	/// the scrollback and the graphics are dropped and the alternate screen
 	/// is left.
 	fn full_reset(&mut self) {
+		self.surfaces_reset();
 		if self.alt_screen() {
 			self.toggle_alt(true);
 		}

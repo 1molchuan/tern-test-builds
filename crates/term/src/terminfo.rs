@@ -10,7 +10,11 @@
 //! [`xtgettcap`] answers the `DCS + q` query, which programs use to ask the
 //! terminal about one capability at a time (the modern replacement for
 //! reading the database). It answers for the entry this module compiles.
+//!
+//! The compiled entry only matters to a child on a local pseudoterminal, so
+//! the compiler and `install` do not exist on wasm32.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
 	fs, io,
 	path::{Path, PathBuf},
@@ -47,16 +51,19 @@ pub(crate) struct Cap {
 	/// The slot this capability occupies in the standard section of the
 	/// compiled entry, or `None` for an extended capability, which the entry
 	/// stores by name.
+	#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "only the compiler reads slots"))]
 	pub(crate) index: Option<u16>,
 }
 
 impl Cap {
 	/// The bytes a string capability compiles to.
+	#[cfg(not(target_arch = "wasm32"))]
 	fn bytes(self) -> Vec<u8> {
 		decode_source(self.value)
 	}
 
 	/// The number a numeric capability holds (zero for other kinds).
+	#[cfg(not(target_arch = "wasm32"))]
 	fn number(self) -> u16 {
 		self.value.parse().unwrap_or(0)
 	}
@@ -77,6 +84,7 @@ impl Cap {
 }
 
 /// Magic number of the compiled format (0432 octal), little-endian.
+#[cfg(not(target_arch = "wasm32"))]
 const MAGIC: u16 = 0o432;
 
 /// `ESC P`, which opens a DCS reply.
@@ -85,6 +93,7 @@ const DCS: &[u8] = b"\x1bP";
 const ST: &[u8] = b"\x1b\\";
 
 /// The compiled entry, built at most once per process.
+#[cfg(not(target_arch = "wasm32"))]
 static BLOB: LazyLock<Vec<u8>> = LazyLock::new(compile);
 
 /// The terminal's name, which is the first alias of the entry.
@@ -95,6 +104,7 @@ pub(crate) fn term_name() -> &'static str {
 /// Compiles the entry into the binary terminfo format: the header, the
 /// standard capability sections, and the extended section ncurses uses for
 /// capabilities its own tables do not know.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn compile() -> Vec<u8> {
 	let (bools, nums, offsets, strings) = standard_sections();
 	let mut out = Vec::with_capacity(4 * 1024);
@@ -148,6 +158,7 @@ pub(crate) fn compile() -> Vec<u8> {
 
 /// The standard sections: the boolean flags, the numbers, and the string
 /// offsets and string table, each sized up to the last slot the entry fills.
+#[cfg(not(target_arch = "wasm32"))]
 fn standard_sections() -> (Vec<u8>, Vec<u16>, Vec<u16>, Vec<u8>) {
 	let mut bools = vec![0u8; last_index(Kind::Bool).map_or(0, |i| i as usize + 1)];
 	let mut nums = vec![u16::MAX; last_index(Kind::Num).map_or(0, |i| i as usize + 1)];
@@ -182,6 +193,7 @@ fn standard_sections() -> (Vec<u8>, Vec<u16>, Vec<u16>, Vec<u8>) {
 }
 
 /// The highest standard slot used by any capability of `kind`.
+#[cfg(not(target_arch = "wasm32"))]
 fn last_index(kind: Kind) -> Option<u16> {
 	table::CAPS
 		.iter()
@@ -192,6 +204,7 @@ fn last_index(kind: Kind) -> Option<u16> {
 
 /// The extended section: the capabilities ncurses has no slot for, stored with
 /// their names instead of their position.
+#[cfg(not(target_arch = "wasm32"))]
 struct Extended {
 	/// The extended booleans, in name order.
 	bools:         Vec<&'static Cap>,
@@ -208,6 +221,7 @@ struct Extended {
 	table:         Vec<u8>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Extended {
 	/// Collects the extended capabilities. The table is sorted by name, so
 	/// every list comes out in the order the entry stores it.
@@ -254,6 +268,7 @@ impl Extended {
 
 /// Appends a NUL if the output is not an even number of bytes long, which the
 /// 16-bit sections that follow require.
+#[cfg(not(target_arch = "wasm32"))]
 fn align(out: &mut Vec<u8>) {
 	if !out.len().is_multiple_of(2) {
 		out.push(0);
@@ -261,6 +276,7 @@ fn align(out: &mut Vec<u8>) {
 }
 
 /// Appends a little-endian 16-bit value.
+#[cfg(not(target_arch = "wasm32"))]
 fn put_short(out: &mut Vec<u8>, v: u16) {
 	out.extend_from_slice(&v.to_le_bytes());
 }
@@ -270,6 +286,7 @@ fn put_short(out: &mut Vec<u8>, v: u16) {
 ///
 /// Covers what the entry uses: `\E`, `\0nn`, `^X`, the single-letter escapes,
 /// and the backslashed punctuation that quotes a comma or a colon.
+#[cfg(not(target_arch = "wasm32"))]
 fn decode_source(s: &str) -> Vec<u8> {
 	let b = s.as_bytes();
 	let mut out = Vec::with_capacity(b.len());
@@ -623,6 +640,7 @@ fn find(name: &str) -> Option<&'static Cap> {
 }
 
 /// The name of the operating system, as `uname` reports it.
+#[cfg(unix)]
 fn os_name() -> String {
 	// SAFETY: `uname` only writes into the `utsname` we own, and returns zero
 	// on success; its `sysname` is a NUL-terminated array inside that value.
@@ -638,6 +656,13 @@ fn os_name() -> String {
 		.map(|c| *c as u8)
 		.collect();
 	String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// The name of the operating system where there is no `uname` (Rust's
+/// target name; empty on wasm32).
+#[cfg(not(unix))]
+fn os_name() -> String {
+	std::env::consts::OS.to_owned()
 }
 
 /// Decodes a hex string, which `XTGETTCAP` uses for both names and values.
@@ -667,6 +692,7 @@ fn hex_decode(s: &[u8]) -> Option<Vec<u8>> {
 ///
 /// # Errors
 /// When the directories cannot be created or the entry cannot be written.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn install(dir: &Path) -> io::Result<PathBuf> {
 	let entry = term_name();
 	let hashed = dir.join("78").join(entry);
@@ -676,6 +702,7 @@ pub(crate) fn install(dir: &Path) -> io::Result<PathBuf> {
 }
 
 /// Writes `data` to `path` through a temporary file in the same directory.
+#[cfg(not(target_arch = "wasm32"))]
 fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 	if let Ok(current) = fs::read(path)
 		&& current == data

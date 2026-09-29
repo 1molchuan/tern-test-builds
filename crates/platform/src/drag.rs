@@ -60,16 +60,16 @@ pub enum DropOp {
 pub struct DragOps(u8);
 
 impl DragOps {
-	/// No operation.
-	pub const NONE: Self = Self(0);
-	/// Copy only.
-	pub const COPY: Self = Self(1);
-	/// Move only.
-	pub const MOVE: Self = Self(2);
-	/// Link only.
-	pub const LINK: Self = Self(4);
 	/// Copy, move and link.
 	pub const ALL: Self = Self(7);
+	/// Copy only.
+	pub const COPY: Self = Self(1);
+	/// Link only.
+	pub const LINK: Self = Self(4);
+	/// Move only.
+	pub const MOVE: Self = Self(2);
+	/// No operation.
+	pub const NONE: Self = Self(0);
 
 	/// The set with `op` added.
 	#[must_use]

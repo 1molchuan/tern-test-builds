@@ -5,60 +5,11 @@ use std::{cell::RefCell, ops::Range, sync::LazyLock};
 
 use rustc_hash::FxHashMap;
 use syntect::{
-	parsing::{ParseState, Scope, ScopeStack, SyntaxDefinition, SyntaxReference, SyntaxSet},
+	parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet},
 	util::LinesWithEndings,
 };
 
-/// A semantic highlighting category.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Token {
-	/// Comments.
-	Comment,
-	/// Keywords, storage types and modifiers, diff headers.
-	Keyword,
-	/// Function names and calls.
-	Function,
-	/// Variables and other names.
-	Variable,
-	/// String and character literals.
-	String,
-	/// Numbers and constants.
-	Number,
-	/// Type, class, struct, enum, interface and trait names.
-	Type,
-	/// Operators and accessors.
-	Operator,
-	/// Other punctuation.
-	Punctuation,
-	/// Diff insertions (`markup.inserted`).
-	Inserted,
-	/// Diff deletions (`markup.deleted`).
-	Deleted,
-}
-
-impl Token {
-	/// Its `.tk-*` class.
-	pub const fn class(self) -> &'static str {
-		match self {
-			Self::Comment => "tk-comment",
-			Self::Keyword => "tk-keyword",
-			Self::Function => "tk-function",
-			Self::Variable => "tk-variable",
-			Self::String => "tk-string",
-			Self::Number => "tk-number",
-			Self::Type => "tk-type",
-			Self::Operator => "tk-operator",
-			Self::Punctuation => "tk-punct",
-			Self::Inserted => "tk-inserted",
-			Self::Deleted => "tk-deleted",
-		}
-	}
-}
-
-/// The highlighted spans of one line: byte ranges on char boundaries, in
-/// order, not overlapping, adjacent spans of one token merged; bytes outside
-/// every span are plain.
-pub type Spans = Vec<(Token, Range<usize>)>;
+use super::token::{Spans, Token};
 
 /// A resolved grammar.
 #[derive(Clone, Copy)]
@@ -68,6 +19,11 @@ impl Lang {
 	/// The grammar's name (`Rust`, `TypeScriptReact`, …).
 	pub fn name(self) -> &'static str {
 		&self.0.name
+	}
+
+	/// A fresh parser state for this grammar (the start of a text).
+	pub(super) fn fresh(self) -> (ParseState, ScopeStack) {
+		(ParseState::new(self.0), ScopeStack::new())
 	}
 }
 
@@ -85,31 +41,16 @@ impl PartialEq for Lang {
 
 impl Eq for Lang {}
 
-/// Syntaxes bundled beyond syntect's defaults, which ship none of these.
-const EXTRA_SYNTAXES: &[&str] = &[
-	include_str!("syntaxes/Julia.sublime-syntax"),
-	include_str!("syntaxes/Nix.sublime-syntax"),
-	include_str!("syntaxes/Mermaid.sublime-syntax"),
-	include_str!("syntaxes/TypeScript.sublime-syntax"),
-	include_str!("syntaxes/TypeScriptReact.sublime-syntax"),
-	include_str!("syntaxes/Astro.sublime-syntax"),
-];
-
-/// The grammars, built on first use.
+/// The grammars: syntect's defaults plus the vendored `syntaxes/`,
+/// precompiled by `build.rs`; each grammar's contexts decompress on its
+/// first use.
 static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
-	let mut builder = SyntaxSet::load_defaults_newlines().into_builder();
-	// A vendored syntax that fails to parse is skipped rather than breaking
-	// all highlighting; the tests guard against its absence.
-	for src in EXTRA_SYNTAXES {
-		if let Ok(def) = SyntaxDefinition::load_from_str(src, true, None) {
-			builder.add(def);
-		}
-	}
-	builder.build()
+	syntect::dumps::from_uncompressed_data(include_bytes!(concat!(env!("OUT_DIR"), "/syntaxes.packdump")))
+		.expect("the grammar dump build.rs wrote")
 });
 
 /// The grammars.
-fn syntax_set() -> &'static SyntaxSet {
+pub(super) fn syntax_set() -> &'static SyntaxSet {
 	&SYNTAX_SET
 }
 
@@ -127,8 +68,8 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["rs", "rust"], "Rust"),
 	(&["go", "golang"], "Go"),
 	(&["java"], "Java"),
-	(&["kt", "kotlin"], "Java"),
-	(&["swift"], "Objective-C"),
+	(&["kt", "kts", "kotlin"], "Kotlin"),
+	(&["swift"], "Swift"),
 	(&["c", "h"], "C"),
 	(&["cpp", "cc", "cxx", "c++", "hpp", "hxx", "hh"], "C++"),
 	(&["cs", "csharp"], "C#"),
@@ -140,7 +81,9 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["css"], "CSS"),
 	(&["scss"], "SCSS"),
 	(&["sass"], "Sass"),
-	(&["less"], "LESS"),
+	// No licensed Less grammar loads in syntect (the maintained one uses
+	// `extends`); SCSS shares its nesting, `//` comments and most syntax.
+	(&["less"], "SCSS"),
 	(&["json"], "JSON"),
 	(&["yaml", "yml"], "YAML"),
 	(&["toml"], "TOML"),
@@ -152,13 +95,13 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["scala"], "Scala"),
 	(&["clj", "clojure"], "Clojure"),
 	(&["el", "elisp", "emacs-lisp", "emacslisp"], "Lisp"),
-	(&["ex", "exs", "elixir"], "Ruby"),
+	(&["ex", "exs", "elixir"], "Elixir"),
 	(&["erl", "erlang"], "Erlang"),
 	(&["hs", "haskell"], "Haskell"),
 	(&["ml", "ocaml"], "OCaml"),
 	(&["vim"], "VimL"),
 	(&["graphql", "gql"], "GraphQL"),
-	(&["proto", "protobuf"], "Protocol Buffers"),
+	(&["proto", "protobuf"], "Protocol Buffer"),
 	(&["tf", "hcl", "terraform"], "Terraform"),
 	(&["dockerfile", "docker", "containerfile"], "Dockerfile"),
 	(&["makefile", "make", "just", "justfile"], "Makefile"),
@@ -235,6 +178,8 @@ const SCOPE_TOKENS: &[(&[&str], Token)] = &[
 	(&["meta.diff.header", "meta.diff.range"], Token::Keyword),
 	(&["string", "constant.character", "meta.string"], Token::String),
 	(&["constant.numeric", "constant.integer"], Token::Number),
+	// Before `keyword`, which prefixes `keyword.operator`.
+	(&["keyword.operator", "punctuation.accessor"], Token::Operator),
 	(&["keyword", "storage.type", "storage.modifier"], Token::Keyword),
 	(
 		&["entity.name.function", "support.function", "meta.function-call", "variable.function"],
@@ -245,6 +190,8 @@ const SCOPE_TOKENS: &[(&[&str], Token)] = &[
 			"entity.name.type",
 			"support.type",
 			"support.class",
+			"entity.name.table",
+			"entity.name.section",
 			"entity.name.class",
 			"entity.name.struct",
 			"entity.name.enum",
@@ -253,7 +200,6 @@ const SCOPE_TOKENS: &[(&[&str], Token)] = &[
 		],
 		Token::Type,
 	),
-	(&["keyword.operator", "punctuation.accessor"], Token::Operator),
 	(&["punctuation"], Token::Punctuation),
 	(&["variable", "entity.name", "meta.path"], Token::Variable),
 	(&["constant"], Token::Number),
@@ -343,47 +289,74 @@ fn highlight_line(
 	parse: &mut ParseState,
 	stack: &mut ScopeStack,
 ) -> Spans {
-	// A parse error leaves the line plain.
+	let mut spans: Spans = Vec::new();
+	scan_line(
+		line,
+		ss,
+		parse,
+		stack,
+		Some(&mut |token, range| push_merged(&mut spans, token, range)),
+	);
+	spans
+}
+
+/// Parses `line` (with its line break), advancing `parse` and `stack`, and
+/// hands `emit` each categorized run in order (within the line's body,
+/// unmerged); without `emit` it only advances the state. A parse error
+/// leaves the line plain.
+pub(super) fn scan_line(
+	line: &str,
+	ss: &SyntaxSet,
+	parse: &mut ParseState,
+	stack: &mut ScopeStack,
+	mut emit: Option<&mut dyn FnMut(Token, Range<usize>)>,
+) {
 	let Ok(ops) = parse.parse_line(line, ss) else {
-		return Vec::new();
+		return;
 	};
 	let body = line.trim_end_matches(['\n', '\r']).len();
-	let mut spans: Spans = Vec::new();
-	let mut emit = |range: Range<usize>, stack: &ScopeStack| {
+	let mut run = |range: Range<usize>, stack: &ScopeStack| {
+		let Some(emit) = emit.as_deref_mut() else {
+			return;
+		};
 		let range = range.start.min(body)..range.end.min(body);
 		if range.is_empty() {
 			return;
 		}
-		let Some(token) = stack_token(stack) else {
-			return;
-		};
-		// Adjacent spans of the same token merge.
-		let merge = spans.last().is_some_and(|(last, prev)| {
-			let touches = prev.end == range.start;
-			*last == token && touches
-		});
-		if merge {
-			if let Some((_, prev)) = spans.last_mut() {
-				prev.end = range.end;
-			}
-		} else {
-			spans.push((token, range));
+		if let Some(token) = stack_token(stack) {
+			emit(token, range);
 		}
 	};
 	let mut prev = 0;
 	for (offset, op) in ops {
 		let offset = offset.min(line.len());
 		if offset > prev {
-			emit(prev..offset, stack);
+			run(prev..offset, stack);
 		}
 		prev = offset;
 		// A malformed op sequence only loses styling.
 		let _ = stack.apply(&op);
 	}
 	if prev < line.len() {
-		emit(prev..line.len(), stack);
+		run(prev..line.len(), stack);
 	}
-	spans
+}
+
+/// Appends a run to a line's spans, merging it into the previous span when
+/// that one has the same token and touches it.
+pub(super) fn push_merged<P: Copy + PartialEq>(
+	spans: &mut Vec<(Token, Range<P>)>,
+	token: Token,
+	range: Range<P>,
+) {
+	if let Some((last, prev)) = spans.last_mut()
+		&& *last == token
+		&& prev.end == range.start
+	{
+		prev.end = range.end;
+		return;
+	}
+	spans.push((token, range));
 }
 
 /// Shared TypeScript warm source; a macro so `concat!` can extend it for TSX.
@@ -597,6 +570,78 @@ mod tests {
 		assert_eq!(token_at("rust", code, 1, "let"), Some(Token::Keyword));
 	}
 
+	/// An alias whose target resolves to nothing leaves its language plain
+	/// without any error (TOML did, before its grammar was vendored).
+	#[test]
+	fn every_alias_target_resolves() {
+		let ss = syntax_set();
+		for (aliases, target) in LANG_ALIASES {
+			let found = ss
+				.find_syntax_by_name(target)
+				.or_else(|| ss.find_syntax_by_token(target));
+			assert!(found.is_some(), "alias target {target} ({aliases:?}) has no grammar");
+			for alias in *aliases {
+				assert!(lookup(alias).is_some(), "{alias} resolves to no grammar");
+			}
+		}
+	}
+
+	/// Every vendored grammar parses a representative line without a parse
+	/// error (an unresolved cross-grammar include would fail here).
+	#[test]
+	fn vendored_grammars_parse() {
+		for (lang, code) in [
+			("toml", "[a.b]\nk = \"v\" # c\n"),
+			("dockerfile", "FROM rust:1 AS build\nRUN cargo build\n"),
+			("tf", "resource \"x\" \"y\" { count = 2 }\n"),
+			("graphql", "query Q($id: ID!) { user(id: $id) { name } }\n"),
+			("ps1", "$x = Get-Item -Path 'a' # c\n"),
+			("proto", "syntax = \"proto3\";\nmessage M { int32 a = 1; }\n"),
+			("cmake", "cmake_minimum_required(VERSION 3.10)\nstring(REGEX MATCH \"a+\" out \"aa\")\n"),
+			("ini", "[s]\nk=v ; c\n"),
+			("gitignore", "# c\n!/target/*.rs\n"),
+			("scss", "$c: #fff; a { b { color: $c; } }\n"),
+			("sass", "a\n  color: red\n"),
+			("less", "@c: #fff; .m() { color: @c; }\n"),
+			("vim", "let g:x = 1 \" c\n"),
+			("kt", "fun main() { val s = \"x$y\" }\n"),
+			("swift", "func f() -> Int { return 1 }\n"),
+			("ex", "defmodule M do\n  def f(x), do: ~r/a+/\nend\n"),
+		] {
+			let lang_ref = lookup(lang).unwrap_or_else(|| panic!("{lang}"));
+			let (mut parse, _) = lang_ref.fresh();
+			for line in LinesWithEndings::from(code) {
+				assert!(parse.parse_line(line, syntax_set()).is_ok(), "{lang}: {line:?}");
+			}
+		}
+	}
+
+	#[test]
+	fn ini_folds_into_tokens() {
+		let code = "; top\n[core]\nname = \"x y\" # c\nsize: 12\nbare = some value\nok=true\n";
+		assert_eq!(token_at("ini", code, 0, "top"), Some(Token::Comment));
+		assert_eq!(token_at("ini", code, 1, "core"), Some(Token::Type));
+		assert_eq!(token_at("ini", code, 2, "name"), Some(Token::Variable));
+		assert_eq!(token_at("ini", code, 2, "x y"), Some(Token::String));
+		assert_eq!(token_at("ini", code, 2, "c"), Some(Token::Comment));
+		assert_eq!(token_at("ini", code, 3, "12"), Some(Token::Number));
+		assert_eq!(token_at("ini", code, 4, "some value"), Some(Token::String));
+		assert_eq!(token_at("ini", code, 5, "true"), Some(Token::Number));
+	}
+
+	#[test]
+	fn toml_folds_into_tokens() {
+		let code = "# top\n[package]\nname = \"stencil\"\nversion = 3\nok = true\n[[bin]]\n";
+		assert_eq!(token_at("toml", code, 0, "top"), Some(Token::Comment));
+		assert_eq!(token_at("toml", code, 1, "package"), Some(Token::Type));
+		assert_eq!(token_at("toml", code, 1, "["), Some(Token::Punctuation));
+		assert_eq!(token_at("toml", code, 2, "name"), Some(Token::Variable));
+		assert_eq!(token_at("toml", code, 2, "stencil"), Some(Token::String));
+		assert_eq!(token_at("toml", code, 3, "3"), Some(Token::Number));
+		assert_eq!(token_at("toml", code, 4, "true"), Some(Token::Number));
+		assert_eq!(token_at("toml", code, 5, "bin"), Some(Token::Type));
+	}
+
 	#[test]
 	fn language_by_path() {
 		let name = |path: &str| language(path).map(Lang::name);
@@ -626,7 +671,7 @@ mod tests {
 		let code = "graph TD\n  A[\"Start\"] --> B\n  %% note\n";
 		assert_eq!(token_at("mermaid", code, 0, "graph"), Some(Token::Keyword));
 		assert_eq!(token_at("mermaid", code, 1, "Start"), Some(Token::String));
-		assert_eq!(token_at("mermaid", code, 1, "-->"), Some(Token::Keyword));
+		assert_eq!(token_at("mermaid", code, 1, "-->"), Some(Token::Operator));
 		assert_eq!(token_at("mermaid", code, 2, "note"), Some(Token::Comment));
 	}
 
@@ -654,5 +699,17 @@ mod tests {
 		assert_eq!(token_at("astro", code, 2, "localeOf"), Some(Token::Function));
 		assert_eq!(token_at("astro", code, 5, "a "), Some(Token::Variable));
 		assert_eq!(token_at("astro", code, 5, "tr"), Some(Token::String));
+	}
+
+	/// syntect's bundled Rust grammar opened a generic at `<` after `=>`,
+	/// and a `"` inside it popped the generic while eating the quote, so
+	/// `ui!` markup inverted string state for the rest of the file.
+	#[test]
+	fn rust_macro_markup_does_not_leak_string_state() {
+		let code = "fn f() {\n\tui!(ui, parent => <span class=\"who\">{by}</span>);\n\tlet x = \
+		            1;\n}\n";
+		assert_eq!(token_at("rust", code, 1, "who"), Some(Token::String));
+		assert_eq!(token_at("rust", code, 2, "let"), Some(Token::Keyword));
+		assert_eq!(token_at("rust", code, 2, "1"), Some(Token::Number));
 	}
 }

@@ -85,7 +85,9 @@ fn query(service: &str, account: &str, extra: &[(&CFString, &CFType)]) -> Query 
 fn failure(status: OSStatus) -> HostError {
 	// SAFETY: `reserved` must be null; the function accepts any status.
 	let message = unsafe { SecCopyErrorMessageString(status, ptr::null_mut()) };
-	HostError::Failed(message.map_or_else(|| format!("keychain error {status}"), |message| message.to_string()))
+	HostError::Failed(
+		message.map_or_else(|| format!("keychain error {status}"), |message| message.to_string()),
+	)
 }
 
 /// Adds the item for `service` + `account` holding `secret`.
@@ -122,7 +124,7 @@ pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 				.downcast::<CFData>()
 				.map(|data| Some(data.to_vec()))
 				.map_err(|_| HostError::Failed("the keychain returned no data".into()))
-		}
+		},
 		NOT_FOUND => Ok(None),
 		status => Err(failure(status)),
 	}
@@ -141,12 +143,12 @@ pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), HostError>
 		// SAFETY: both dictionaries are valid for the call.
 		match unsafe { SecItemUpdate(existing.as_ref(), update.as_ref()) } {
 			SUCCESS => return Ok(()),
-			NOT_FOUND => {}
+			NOT_FOUND => {},
 			status => return Err(failure(status)),
 		}
 		match add(service, account, secret) {
 			SUCCESS => return Ok(()),
-			DUPLICATE => {}
+			DUPLICATE => {},
 			status => return Err(failure(status)),
 		}
 	}
@@ -202,7 +204,7 @@ fn key(service: &str, create: bool) -> Result<Option<Key>, HostError> {
 				DUPLICATE => parse(get(service, KEY_ACCOUNT)?)?,
 				status => return Err(failure(status)),
 			}
-		}
+		},
 		None => return Ok(None),
 	};
 	keys.insert(service.to_owned(), key);
@@ -242,7 +244,8 @@ fn open(key: &Key, sealed: &[u8]) -> Result<Vec<u8>, HostError> {
 
 /// Encrypts `plain` with `service`'s key (created on first use).
 pub fn encrypt(service: &str, plain: &[u8]) -> Result<Vec<u8>, HostError> {
-	let key = key(service, true)?.ok_or_else(|| HostError::Failed(format!("no {KEY_ACCOUNT} key")))?;
+	let key =
+		key(service, true)?.ok_or_else(|| HostError::Failed(format!("no {KEY_ACCOUNT} key")))?;
 	let mut nonce = [0; NONCE_LEN];
 	random(&mut nonce)?;
 	seal(&key, nonce, plain)

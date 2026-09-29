@@ -1,0 +1,405 @@
+//! Appearance: the theme gallery, appearance, text, interface style,
+//! program colours and the chat style.
+//!
+//! The gallery shows every omp theme (the current appearance's first) as a
+//! tile: its background, text and swatch colours. Hovering or arrowing onto
+//! a tile previews it on the whole window (as the theme picker does,
+//! [`super::super::theme_picker::shown`]); leaving the gallery restores the
+//! current theme; a click or ⏎ keeps it as the current appearance's theme.
+//! While Tern follows omp's choice the section says so, naming the omp
+//! profile it reads; once a theme is kept here, a button goes back to
+//! following omp.
+
+use stencil_kit::prefs::{Steps, actions, section, segmented, stack, stepper, switch};
+use stencil_surface::Chat;
+use stencil_termview::FONT_RANGE;
+use stencil_ui::{Event, Key, NodeId, ScrollBlock, Ui, ui};
+
+use super::Tern;
+use crate::settings::{
+	Contrast, Density, DiffLayout, Headings, Layout, MAX_BLUR, Material, TabOrientation, ThemePref,
+};
+
+/// Tiles per gallery row (`prefs.css`), for ↑↓.
+const COLUMNS: usize = 3;
+
+/// Builds the page.
+pub fn build(app: &mut Tern) {
+	let sec = section(app, "Theme");
+	gallery(app, sec);
+	follow(app, sec);
+
+	let sec = section(app, "Appearance");
+	segmented(
+		app,
+		sec,
+		"Appearance",
+		"Light, dark, or following the system.",
+		&[(ThemePref::System, "System"), (ThemePref::Light, "Light"), (ThemePref::Dark, "Dark")],
+		|s| s.theme,
+		|s, v| s.theme = v,
+	);
+	stepper(
+		app,
+		sec,
+		"Font size",
+		"The terminal grid (⌘+ and ⌘− too).",
+		|s| i64::from(s.font_size),
+		|s, v| s.font_size = u16::try_from(v).unwrap_or(FONT_RANGE.1),
+		Steps {
+			min:  i64::from(FONT_RANGE.0),
+			max:  i64::from(FONT_RANGE.1),
+			step: 1,
+			unit: "px",
+			zero: None,
+		},
+	);
+	segmented(
+		app,
+		sec,
+		"Contrast correction",
+		"Relights program text that reads too faintly on its background, to WCAG AA.",
+		&[(Contrast::Light, "Light themes"), (Contrast::Always, "Always"), (Contrast::Off, "Off")],
+		|s| s.contrast,
+		|s, v| s.contrast = v,
+	);
+
+	let sec = section(app, "Interface style");
+	let layouts: Vec<(Layout, &str)> = Layout::ALL.iter().map(|&l| (l, l.label())).collect();
+	let ctl = segmented(
+		app,
+		sec,
+		"Layout",
+		"How much chrome frames the terminals (⌃⌘L cycles them).",
+		&layouts,
+		|s| s.layout,
+		|s, v| s.layout = v,
+	);
+	stack(app, ctl);
+	let materials: Vec<(Material, &str)> = Material::ALL.iter().map(|&m| (m, m.label())).collect();
+	segmented(
+		app,
+		sec,
+		"Material",
+		"What the window's surfaces are made of.",
+		&materials,
+		|s| s.material,
+		|s, v| {
+			s.material = v;
+		},
+	);
+	stepper(
+		app,
+		sec,
+		"Opacity",
+		"How much the terminal's background hides the desktop behind glass.",
+		|s| i64::from(s.opacity),
+		|s, v| s.opacity = u8::try_from(v).unwrap_or(100),
+		Steps { min: 0, max: 100, step: 5, unit: "%", zero: None },
+	);
+	stepper(
+		app,
+		sec,
+		"Blur",
+		"How far Clear blurs the desktop behind the window.",
+		|s| i64::from(s.blur),
+		|s, v| s.blur = u8::try_from(v).unwrap_or(MAX_BLUR),
+		Steps { min: 0, max: i64::from(MAX_BLUR), step: 4, unit: "pt", zero: Some("Off") },
+	);
+	let densities: Vec<(Density, &str)> = Density::ALL.iter().map(|&d| (d, d.label())).collect();
+	segmented(
+		app,
+		sec,
+		"Density",
+		"Blocks flush against each other, or each a card.",
+		&densities,
+		|s| s.density,
+		|s, v| s.density = v,
+	);
+	segmented(
+		app,
+		sec,
+		"Tabs",
+		"Along the top, or down the side with every session's tabs (⇧⌘S).",
+		&[(TabOrientation::Horizontal, "Top"), (TabOrientation::Vertical, "Side")],
+		|s| s.tabs,
+		|s, v| s.tabs = v,
+	);
+	segmented(
+		app,
+		sec,
+		"Status bar",
+		"Automatic shows it where the layout has one (Strip).",
+		&[(None, "Automatic"), (Some(true), "Show"), (Some(false), "Hide")],
+		|s| s.status_bar,
+		|s, v| s.status_bar = v,
+	);
+	switch(
+		app,
+		sec,
+		"Compact sidebar",
+		"Classic layout: the sidebar shrinks to an icon rail (⌃⌘S).",
+		|s| s.sidebar_collapsed,
+		|s, v| s.sidebar_collapsed = v,
+	);
+
+	let sec = section(app, "Programs");
+	switch(
+		app,
+		sec,
+		"Use program colours",
+		"Native surfaces take the palette the program sends (omp's theme) instead of Tern's.",
+		|s| s.program_colors,
+		|s, v| s.program_colors = v,
+	);
+	let chats: Vec<(Chat, &str)> = Chat::ALL.iter().map(|&c| (c, c.label())).collect();
+	segmented(
+		app,
+		sec,
+		"Chat style",
+		"How omp's conversation reads: Reader in a centred column, Spine as a timeline of steps, \
+		 Console in omp's own terminal look.",
+		&chats,
+		|s| s.surface_chat,
+		|s, v| s.surface_chat = v,
+	);
+	switch(
+		app,
+		sec,
+		"Fold tool calls",
+		"Runs of tool calls and thoughts collapse under one \"Worked · Read ×2 · 1 thought\" row \
+		 once the answer follows, in every chat style.",
+		|s| s.surface_fold,
+		|s, v| s.surface_fold = v,
+	);
+	segmented(
+		app,
+		sec,
+		"Markdown headings",
+		"Annotated keeps headings at text size, bold with a dim # marker, as omp's terminal view \
+		 does. Automatic follows the chat style: Sized in Reader, Annotated in Spine and Console.",
+		&[
+			(None, "Automatic"),
+			(Some(Headings::Annotated), "Annotated"),
+			(Some(Headings::Sized), "Sized"),
+		],
+		|s| s.surface_headings,
+		|s, v| s.surface_headings = v,
+	);
+	segmented(
+		app,
+		sec,
+		"Edits",
+		"How native surfaces show diffs. Split puts old and new side by side when the pane is wide \
+		 enough.",
+		&[(DiffLayout::Inline, "Inline"), (DiffLayout::Split, "Split")],
+		|s| s.surface_diffs,
+		|s, v| s.surface_diffs = v,
+	);
+}
+
+/// The tile grid: every theme, the current appearance's first; the other
+/// appearance's dimmed (`.other`), their tooltip and description saying so.
+fn gallery(app: &mut Tern, sec: NodeId) {
+	let dark = app.dark_slot();
+	let saved = app.session.theme(dark);
+	let previewing = app.prefs.preview;
+	let mut order: Vec<(usize, String, crate::themes::Variant, bool)> = app
+		.session
+		.themes
+		.iter()
+		.enumerate()
+		.map(|(i, t)| (i, t.name.clone(), t.variant, t.dark != dark))
+		.collect();
+	order.sort_by_key(|&(i, _, _, other)| (other, i));
+	let ui = &mut app.ui;
+	let grid = ui!(ui, sec =>
+		<div class="tn-pg" role="radiogroup" aria-label="Themes"
+			on:pointerleave={|app: &mut Tern, _| preview_pointer(app, None)}
+			on:keydown={gallery_key}/>
+	)
+	.root;
+	for (i, name, variant, other) in order {
+		let on = i == saved;
+		let title = match (other, dark) {
+			(false, _) => name.clone(),
+			(true, true) => format!("{name} · Light theme"),
+			(true, false) => format!("{name} · Dark theme"),
+		};
+		let r = ui!(ui, grid =>
+			<button class="tn-pg-t" class:on={on} class:sel={previewing == Some(i)} class:other={other} role="radio"
+				aria-checked={on.to_string()} aria-label={name.clone()} title={title} data-i={i.to_string()}
+				on:pointerenter={move |app: &mut Tern, _| preview_pointer(app, Some(i))}
+				on:focus={move |app: &mut Tern, _| preview(app, Some(i))}
+				on:click={move |app: &mut Tern, _| commit(app, i)}>
+				<span ref=sw class="tn-pg-sw" aria-hidden="true">
+					<span ref=fg class="tn-pg-fg">"Aa"</span>
+					<span ref=dots class="tn-pg-dots"/>
+				</span>
+				<span class="tn-pg-n"><span class="nm">{name}</span><i:check/></span>
+			</button>
+		);
+		ui.set_style(r.sw, format!("background:{}", variant.background).as_str());
+		ui.set_style(r.fg, format!("color:{}", variant.foreground).as_str());
+		for color in variant.swatch() {
+			let dot = ui!(ui, r.dots => <i/>).root;
+			ui.set_style(dot, format!("background:{color}").as_str());
+		}
+	}
+}
+
+/// Where the themes come from: following omp's choice (what a running omp
+/// shows, else its `config.yml`, else its defaults) from the omp profile
+/// Tern reads, or Tern's own with a way back to omp's.
+fn follow(app: &mut Tern, sec: NodeId) {
+	let themes = &app.session.themes;
+	let from = themes.source().map_or_else(String::new, |source| {
+		let dir = crate::session::display_path(&source.dir);
+		match &source.profile {
+			Some(name) => format!(" From omp profile {name} ({dir})."),
+			None => format!(" From omp's default profile ({dir})."),
+		}
+	});
+	let s = &app.session.settings;
+	if s.theme_dark.is_none() && s.theme_light.is_none() {
+		let omp = themes.omp();
+		let named = |dark: bool| {
+			themes
+				.get(app.session.theme(dark))
+				.map_or_else(String::new, |t| t.name.clone())
+		};
+		let lead = if themes.heard() {
+			"The themes omp shows"
+		} else if omp.dark.is_some() || omp.light.is_some() {
+			"The themes omp's config.yml chooses"
+		} else {
+			"omp's default themes"
+		};
+		let detail = format!("{lead}: {} when dark, {} when light.{from}", named(true), named(false));
+		actions(app, sec, "Following omp", &detail);
+		return;
+	}
+	let detail =
+		format!("Use the dark and light themes omp shows instead of the ones kept here.{from}");
+	let ctl = actions(app, sec, "Follow omp", &detail);
+	let ui = &mut app.ui;
+	ui!(ui, ctl =>
+		<button class="btn sm" on:click={|app: &mut Tern, _| {
+			app.session.follow_omp_themes();
+			app.render();
+		}}><i:undo/>"Follow omp"</button>
+	);
+}
+
+/// Shows theme `index` on the whole window (`None`: the saved one again)
+/// and marks its tile.
+pub fn preview(app: &mut Tern, index: Option<usize>) {
+	if app.prefs.preview == index {
+		return;
+	}
+	app.prefs.preview = index;
+	for (tile, i) in tiles(app) {
+		let sel = Some(i) == index;
+		app.ui.toggle_class(tile, "sel", sel);
+		if sel {
+			app.ui.scroll_into_view(tile, ScrollBlock::Nearest);
+		}
+	}
+	app.render();
+}
+
+/// The gallery's tiles with their catalogue indices.
+fn tiles(app: &Tern) -> Vec<(NodeId, usize)> {
+	let Some(grid) = find(&app.ui, app.prefs.kit.doc(), "tn-pg") else {
+		return Vec::new();
+	};
+	app.ui
+		.children(grid)
+		.iter()
+		.filter_map(|&tile| Some((tile, index_of(app, tile)?)))
+		.collect()
+}
+
+/// Tile `tile`'s catalogue index.
+fn index_of(app: &Tern, tile: NodeId) -> Option<usize> {
+	app.ui.attr(tile, "data-i")?.text()?.parse().ok()
+}
+
+/// The pointer's preview: none while a tile has keyboard focus (arrowing
+/// keeps its own).
+fn preview_pointer(app: &mut Tern, index: Option<usize>) {
+	let focused = app
+		.ui
+		.focused()
+		.is_some_and(|n| app.ui.has_class(n, "tn-pg-t"));
+	if index.is_some() || !focused {
+		preview(app, index);
+	}
+}
+
+/// Keeps theme `index` and ends the preview; the tiles update in place, so
+/// the gallery keeps its scroll and focus.
+fn commit(app: &mut Tern, index: usize) {
+	if app.session.themes.get(index).is_none() {
+		return;
+	}
+	app.prefs.preview = None;
+	for (tile, i) in tiles(app) {
+		app.ui.toggle_class(tile, "on", i == index);
+		app.ui.toggle_class(tile, "sel", false);
+		app.ui
+			.set_attr(tile, "aria-checked", (i == index).to_string());
+	}
+	let dark = app.dark_slot();
+	app.session.set_theme(dark, index);
+	super::seen(app);
+	app.render();
+}
+
+/// Arrows move between tiles (previewing each), ⏎ keeps the focused one.
+fn gallery_key(app: &mut Tern, ev: &mut Event) {
+	let Some(tile) = app.ui.focused().filter(|&n| app.ui.has_class(n, "tn-pg-t")) else {
+		return;
+	};
+	let Some(grid) = app.ui.parent(tile) else {
+		return;
+	};
+	let tiles = app.ui.children(grid).to_vec();
+	let Some(at) = tiles.iter().position(|&t| t == tile) else {
+		return;
+	};
+	let to = match ev.key {
+		Some(Key::Left) => at.checked_sub(1),
+		Some(Key::Right) => Some(at + 1),
+		Some(Key::Up) => at.checked_sub(COLUMNS),
+		Some(Key::Down) => Some(at + COLUMNS),
+		Some(Key::Home) => Some(0),
+		Some(Key::End) => tiles.len().checked_sub(1),
+		Some(Key::Enter) => {
+			ev.prevent();
+			ev.stop();
+			if let Some(index) = index_of(app, tile) {
+				commit(app, index);
+			}
+			return;
+		},
+		_ => return,
+	};
+	ev.prevent();
+	ev.stop();
+	if let Some(&next) = to.and_then(|i| tiles.get(i)) {
+		app.ui.focus(next);
+		app.ui.scroll_into_view(next, ScrollBlock::Nearest);
+	}
+}
+
+/// The first descendant of `root` with `class`.
+fn find(ui: &Ui<Tern>, root: NodeId, class: &str) -> Option<NodeId> {
+	ui.children(root).iter().find_map(|&n| {
+		if ui.has_class(n, class) {
+			Some(n)
+		} else {
+			find(ui, n, class)
+		}
+	})
+}

@@ -379,7 +379,11 @@ fn average(image: &Image, tint: Rgb8, (x0, x1): (f64, f64), (y0, y1): (f64, f64)
 		while x < x1 && x <= last_x {
 			let weight = wy * ((x + 1.0).min(x1) - x.max(x0));
 			let px = image.pixels[y as usize * width + x as usize];
-			let color = if image.template { tint.with_alpha(px.a()) } else { px };
+			let color = if image.template {
+				tint.with_alpha(px.a())
+			} else {
+				px
+			};
 			let color = Rgba::from(color).premultiply();
 			for (channel, value) in sum.iter_mut().zip(color.0) {
 				*channel += weight * f64::from(value);
@@ -389,6 +393,10 @@ fn average(image: &Image, tint: Rgb8, (x0, x1): (f64, f64), (y0, y1): (f64, f64)
 		}
 		y += 1.0;
 	}
-	let sum = if total > 0.0 { sum.map(|channel| channel / total) } else { sum };
+	let sum = if total > 0.0 {
+		sum.map(|channel| channel / total)
+	} else {
+		sum
+	};
 	PremulRgba(sum.map(|channel| channel as f32))
 }

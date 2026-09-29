@@ -702,17 +702,39 @@ pub enum Rev {
 	Commit(Oid),
 }
 
-/// A whole file at one revision.
+/// A whole file at one revision, decoded for the code view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileDoc {
 	/// Path.
 	pub path:   String,
 	/// Revision.
 	pub rev:    Rev,
-	/// Lines with tabs expanded, without newlines (empty when binary).
-	pub lines:  Vec<String>,
+	/// The text (empty when binary).
+	pub text:   stencil_textbuf::Rope,
+	/// How it is stored: encoding, byte order mark, line endings.
+	pub stored: stencil_textbuf::encoding::Meta,
+	/// The decode replaced invalid bytes with U+FFFD.
+	pub lossy:  bool,
+	/// Its size in bytes.
+	pub size:   u64,
 	/// Binary content.
 	pub binary: bool,
+	/// The versions its changes show against.
+	pub bases:  FileBases,
+}
+
+/// The stored versions a whole file's changes are shown against, as the
+/// code view's git bases take them: the index first, then `HEAD`. A
+/// worktree file gets both (its unstaged changes, else its staged ones);
+/// an index or commit revision gets its diff's old side as both (the
+/// parent's version, or `HEAD`'s for the index); a version that does not
+/// exist there is empty (every line added).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileBases {
+	/// Compared first (`None`: nothing to compare with).
+	pub index: Option<stencil_textbuf::Rope>,
+	/// Compared when the text equals `index`.
+	pub head:  Option<stencil_textbuf::Rope>,
 }
 
 /// How `git pull` integrates.

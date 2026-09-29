@@ -1,0 +1,8 @@
+# HUD pills above the working row: the todo checklist (ring, active item, 2/5) and 2 agents running; the todo popover opened by a click.
+ready
+surface-play "goldens/fixtures/omp-composer-hud.jsonl" until 1
+wait 700
+shot omp-composer-hud
+click .sf-checklist
+wait 400
+shot omp-composer-hud-open

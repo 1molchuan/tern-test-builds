@@ -1,0 +1,5 @@
+# Idle dock: the glass composer with its placeholder, thinking chip and send keycap over the status strip with the 9% context ring.
+ready
+surface-play "goldens/fixtures/omp-composer-idle.jsonl" until 1
+wait 700
+shot omp-composer-idle

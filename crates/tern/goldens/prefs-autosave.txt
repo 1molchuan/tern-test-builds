@@ -1,0 +1,7 @@
+# Settings › General › Saving: Auto-save (Off, After a delay, On focus change) and, after a delay,
+# its Delay row.
+ready
+file autosave 1000
+prefs general
+prefs search "save"
+shot prefs-autosave

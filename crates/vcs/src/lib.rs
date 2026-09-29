@@ -3,31 +3,44 @@
 //!
 //! - [`git::GitRepo`]: filesystem-only discovery, ref/revision resolution
 //!   ([`GitRepo::resolve_ref`]), git-format patch rendering
-//!   ([`GitRepo::diff_text`]) and `git apply` ([`GitRepo::apply_patch`]).
-//!   Reftable repositories read refs through the git binary, since no
-//!   in-process reftable implementation exists.
+//!   ([`GitRepo::diff_text`]), `git apply` ([`GitRepo::apply_patch`]), a
+//!   file's stored contents at `HEAD` or in the index ([`GitRepo::blob`]), the
+//!   working tree's state ([`GitRepo::status`]: every changed path;
+//!   [`GitRepo::summary`]: branch, upstream distance, change counts) and git's
+//!   ignore rules ([`GitRepo::excludes`]). Reftable repositories read refs
+//!   through the git binary, since no in-process reftable implementation
+//!   exists.
 //! - [`jj::JjWorkspace`]: Jujutsu workspace discovery, so callers can tell a
 //!   pure jj workspace from a colocated one ([`detect`],
 //!   [`detect_for_display`]).
 //!
 //! Discovery is a pure filesystem walk, cheap enough to call from synchronous
-//! render paths.
+//! render paths. On wasm32 there is no filesystem: only the plain data types
+//! and [`Error`] exist there.
 //!
 //! [`GitRepo::resolve_ref`]: git::GitRepo::resolve_ref
 //! [`GitRepo::diff_text`]: git::GitRepo::diff_text
 //! [`GitRepo::apply_patch`]: git::GitRepo::apply_patch
+//! [`GitRepo::blob`]: git::GitRepo::blob
+//! [`GitRepo::summary`]: git::GitRepo::summary
+//! [`GitRepo::status`]: git::GitRepo::status
+//! [`GitRepo::excludes`]: git::GitRepo::excludes
 
 pub mod error;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod git;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod jj;
 pub mod types;
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::{path::Path, sync::Arc};
 
 pub use error::{Error, Result};
 pub use types::*;
 
 /// The version control that owns a directory.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone)]
 pub enum Repo {
 	/// Git owns the directory (including jj-git colocated workspaces).
@@ -45,6 +58,7 @@ pub enum Repo {
 /// Colocated jj-git workspaces (same root) resolve to [`Repo::Git`] — git
 /// automation is safe there. Returns `Ok(None)` for directories backed by
 /// neither tool.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn detect(dir: &Path) -> Result<Option<Repo>> {
 	let jj = jj::JjWorkspace::discover(dir)?;
 	let Some(jj) = jj else {
@@ -64,6 +78,7 @@ pub fn detect(dir: &Path) -> Result<Option<Repo>> {
 /// colocated workspaces resolve to [`Repo::Jj`]. A strictly deeper nested
 /// git checkout still wins (it is the tree the user works in). Git-mutating
 /// policy keeps using [`detect`].
+#[cfg(not(target_arch = "wasm32"))]
 pub fn detect_for_display(dir: &Path) -> Result<Option<Repo>> {
 	let jj = jj::JjWorkspace::discover(dir)?;
 	let Some(jj) = jj else {
@@ -79,11 +94,12 @@ pub fn detect_for_display(dir: &Path) -> Result<Option<Repo>> {
 
 /// Whether `child` is a strict descendant of `ancestor` (equal paths are not).
 /// Both must be absolute; the comparison is lexical.
+#[cfg(not(target_arch = "wasm32"))]
 fn is_strict_descendant(child: &Path, ancestor: &Path) -> bool {
 	child != ancestor && child.starts_with(ancestor)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
 	use std::{fs, path::Path, process::Command};
 

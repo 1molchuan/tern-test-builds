@@ -23,6 +23,7 @@ use super::{
 	menu::{PendingPopup, Popup},
 	notify::{self, Notifications},
 	system::{self, System},
+	webview::WebViews,
 };
 use crate::{
 	App, Cursor, Event, FrameTime, Point, Rect, Size,
@@ -189,6 +190,11 @@ pub struct Shared {
 	pub dialogs:         Dialogs,
 	/// Posted notifications.
 	pub notifications:   Notifications,
+	/// The app's web views (frames over the canvas).
+	pub webviews:        WebViews,
+	/// `timeStamp` of the DOM event being handled (seconds on the
+	/// `performance.now()` clock).
+	pub event_time:      Cell<Option<f64>>,
 }
 
 impl Shared {
@@ -270,6 +276,8 @@ impl Shared {
 			system: System::default(),
 			dialogs: Dialogs::default(),
 			notifications: Notifications::default(),
+			webviews: WebViews::default(),
+			event_time: Cell::new(None),
 		})
 	}
 
@@ -335,7 +343,9 @@ impl Shared {
 		let shared = Weak::clone(&self.this);
 		let callback = Callback::<web_sys::Event>::new(move |event: web_sys::Event| {
 			if let Some(shared) = shared.upgrade() {
+				let outer = shared.event_time.replace(Some(event.time_stamp() / 1000.0));
 				handler(&shared, &event);
+				shared.event_time.set(outer);
 			}
 		});
 		let options = AddEventListenerOptions::new();
@@ -706,7 +716,7 @@ impl Shared {
 
 	/// Top-left corner of the canvas's content box in its offset parent (CSS
 	/// px): the origin of the elements placed over it.
-	fn canvas_origin(&self) -> Point {
+	pub fn canvas_origin(&self) -> Point {
 		Point {
 			x: f64::from(self.canvas.offset_left() + self.canvas.client_left()),
 			y: f64::from(self.canvas.offset_top() + self.canvas.client_top()),
@@ -779,6 +789,7 @@ impl Shared {
 		system::release(self);
 		dialog::unmount(self);
 		notify::unmount(self);
+		self.webviews.unmount();
 		let _ = self.canvas.remove_attribute("title");
 		let _ = self.canvas.style().remove_property("cursor");
 		self.queued.take();

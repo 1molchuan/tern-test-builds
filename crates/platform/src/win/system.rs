@@ -27,9 +27,7 @@ use windows_sys::{
 			},
 		},
 		System::{
-			Power::{
-				ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
-			},
+			Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState},
 			RemoteDesktop::{
 				NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
 				WTSUnRegisterSessionNotification,
@@ -233,7 +231,11 @@ fn monitor_scale(monitor: HMONITOR) -> f64 {
 	let (mut x, mut y) = (0u32, 0u32);
 	// SAFETY: both pointers are writable.
 	let status = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) };
-	if status < 0 || x == 0 { 1.0 } else { f64::from(x) / BASE_DPI }
+	if status < 0 || x == 0 {
+		1.0
+	} else {
+		f64::from(x) / BASE_DPI
+	}
 }
 
 /// A virtual-screen pixel rect in points at `scale`.

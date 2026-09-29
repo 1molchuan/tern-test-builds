@@ -1,0 +1,5 @@
+# Ask: a bottom-anchored md sheet over the composer: the question, three radio options with descriptions (the recommended one badged), Other…, and Note n / Skip esc / Submit ⏎.
+ready
+surface-play "goldens/fixtures/omp-panel-ask.jsonl" until 1
+freeze-anims
+shot omp-panel-ask

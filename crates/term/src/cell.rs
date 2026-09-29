@@ -4,6 +4,8 @@ use std::num::NonZeroU32;
 
 use stencil_color::Rgb8;
 
+use crate::{prompt_bar::RowBar, surface::SurfaceId};
+
 /// A foreground or background color as the program asked for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Color {
@@ -62,6 +64,16 @@ impl Attrs {
 	#[must_use]
 	pub const fn is_empty(self) -> bool {
 		self.0 == 0
+	}
+
+	/// The raw flag bits (snapshots).
+	pub(crate) const fn bits(self) -> u8 {
+		self.0
+	}
+
+	/// Flags from [`Attrs::bits`].
+	pub(crate) const fn from_bits(bits: u8) -> Self {
+		Self(bits)
 	}
 }
 
@@ -140,6 +152,19 @@ const MC_HALIGN: u32 = 0b11 << 25;
 const MC_NATURAL: u32 = 1 << 27;
 
 impl Multicell {
+	/// The packed description (snapshots).
+	pub(crate) const fn bits(self) -> u32 {
+		self.0.get()
+	}
+
+	/// A description from [`Multicell::bits`]; `None` for zero.
+	pub(crate) const fn from_bits(bits: u32) -> Option<Self> {
+		match NonZeroU32::new(bits) {
+			Some(bits) => Some(Self(bits)),
+			None => None,
+		}
+	}
+
 	/// A block with its origin at the cell it is stored in.
 	///
 	/// `width` is clamped to 1–7, `scale` to 1–7, the fractional scale to
@@ -389,12 +414,25 @@ pub struct Line {
 	pub wrapped: bool,
 	/// Shell-integration mark.
 	pub prompt:  Prompt,
+	/// The TSP surface this row anchors: its block is drawn in the row's
+	/// place, and the row never joins, splits or holds text.
+	pub surface: Option<SurfaceId>,
+	/// The shell prompt bar drawn above the row ([`crate::prompt_bar`]): the
+	/// prompt's information line, laid out by the terminal in a block of its
+	/// own. The row keeps its text (the prompt's input line).
+	pub bar:     Option<RowBar>,
 }
 
 impl Line {
 	/// A blank row of `cols` cells with background `bg`.
 	pub fn blank(cols: usize, bg: Color) -> Self {
-		Self { cells: vec![Cell::blank(bg); cols], wrapped: false, prompt: Prompt::None }
+		Self {
+			cells:   vec![Cell::blank(bg); cols],
+			wrapped: false,
+			prompt:  Prompt::None,
+			surface: None,
+			bar:     None,
+		}
 	}
 
 	/// Pads or truncates to exactly `cols` cells, neither splitting a wide

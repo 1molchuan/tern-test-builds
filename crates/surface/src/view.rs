@@ -1,0 +1,1462 @@
+//! The [`View`]: one surface document diffed into retained DOM.
+//!
+//! # Sync
+//!
+//! Every document node has a `version` (its own props, text or child list
+//! changed) and a `subtree` stamp (anything at or below it changed). The view
+//! keeps a [`Mounted`] record per node it drew with the stamps it drew, and
+//! [`View::sync`] walks down from the three regions only into subtrees whose
+//! stamp moved:
+//!
+//! - a new node gets its element (`.sf.sf-<kind>`, `data-id`, `data-role`) and
+//!   its kind builds its insides ([`kinds::render`] with `first`);
+//! - a node whose version moved gets its common props (§6) re-applied and its
+//!   kind patches what changed (`props`);
+//! - container kinds get their children reconciled into their slot (new ones
+//!   mounted, gone ones dropped, moved ones re-inserted), and kinds that own
+//!   their children (`list`, `status`) place them themselves through
+//!   [`Cx::child`].
+//!
+//! After the walk a **fit** pass runs, with layout flushed, for the nodes
+//! whose look depends on measured size: truncation, priority dropping,
+//! preview clamps, mini terminal widths, and windows of virtualized content
+//! (which also re-run when the host's viewport over `main` moves). Fits run
+//! deepest node first, so a card clamps the body its children already fit.
+//!
+//! `main` itself is virtualized once it holds many blocks and the host gives
+//! a viewport: only blocks near the viewport are mounted, the rest are two
+//! spacers sized from measured (or estimated) heights.
+//!
+//! # Events
+//!
+//! Handlers need nothing from the host but [`HasUi`]: they share the view's
+//! state through an `Rc`, record local view changes (a card collapsing) and
+//! queue [`Output`]s. Actions that need the document (copy, open, select)
+//! are resolved on the next [`View::sync`].
+
+use std::{any::Any, cell::RefCell, fmt::Write as _, rc::Rc};
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde_json::{Value, json};
+use stencil_term::{Document, Kind, Node, RevealAt, Surface, Surfaces};
+use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui, color::Rgb8, gfx};
+
+use crate::{
+	clock::{Rate, Timer},
+	fold,
+	kinds::{self, Children},
+	palette,
+	props::{Extent, Props},
+	text,
+};
+
+/// Blocks in `main` before it virtualizes (with a viewport).
+const VIRTUAL_MIN: usize = 64;
+/// Height assumed for a `main` block never measured, in lines.
+const ESTIMATE_LINES: f32 = 3.0;
+/// The gap between `main`'s blocks and its top padding (px; `surface.css`
+/// `.sf-main`).
+pub const MAIN_GAP: f32 = 6.0;
+/// `main`'s top padding (px).
+const MAIN_PAD: f32 = 4.0;
+
+/// The host elements the regions mount into (see the crate docs).
+#[derive(Clone, Copy, Debug)]
+pub struct Hosts {
+	/// Where `main` flows (the host's block in the pane; host sets the width).
+	pub main:  NodeId,
+	/// Pinned at the pane's bottom while the surface is live.
+	pub dock:  NodeId,
+	/// Covers the pane; overlays float in it.
+	pub layer: NodeId,
+}
+
+/// Host state for one [`View::sync`].
+#[derive(Clone, Copy)]
+pub struct Env<'a> {
+	/// The screen's surfaces: blobs and the clock.
+	pub surfaces:       &'a Surfaces,
+	/// Dark theme.
+	pub dark:           bool,
+	/// Reduce Motion (Tern's setting or the system's): static spinners and
+	/// no shimmer; timers still tick.
+	pub reduce_motion:  bool,
+	/// "Use program colors" (on by default): the surface's program palette
+	/// colours its text, tones and tints (§10, [`crate::palette`]).
+	pub program_colors: bool,
+	/// The terminal's font size (px).
+	pub font:           f32,
+	/// The terminal's cell (w, h) in px.
+	pub cell:           (f32, f32),
+	/// Document time (ms, `ui.now`).
+	pub now:            f64,
+	/// The visible `[top, bottom)` of `main` in its own px, or `None` to
+	/// mount everything.
+	pub viewport:       Option<(f32, f32)>,
+	/// Whether the pane is shown (motion pauses when not).
+	pub visible:        bool,
+	/// Tern's "Markdown headings" setting: `md` headings scale with their
+	/// level; off (the default), they stay body size and are annotated
+	/// (`.sf-h-annotated` on the regions: a dim `#` marker, bold heading
+	/// colour), as omp's terminal render does.
+	pub sized_headings: bool,
+	/// Tern's "Edits" setting for `diff` nodes whose `mode` is absent or
+	/// `auto`: side by side when the block is wide enough; off (the
+	/// default), inline (unified). A program's explicit `mode` wins.
+	pub split_diffs:    bool,
+	/// Tern's "Fold tool calls" setting: runs of tool calls and thoughts in
+	/// `main` fold under one "Worked · …" head ([`crate::fold`]), in every
+	/// chat style; off (the default), every block shows.
+	pub fold_work:      bool,
+	/// Tern's "Chat style": how a transcript reads (the regions' `sf-chat-*`
+	/// class; `omp-chat-*.css` draw each).
+	pub chat:           Chat,
+}
+
+/// How a chat transcript (omp's `main`, composer and status) is drawn. One
+/// document, three skins: each sets its region class and its own sheet
+/// restyles the same DOM.
+#[derive(
+	Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum Chat {
+	/// A conversation to read: Geist prose on a centred measure, tool calls
+	/// as quiet rows with source cards, a rounded two-row composer and a
+	/// footer of facts (`omp-chat-reader.css`).
+	#[default]
+	Reader,
+	/// An activity timeline: every block a node on one rail, results as a
+	/// tight table, the composer docked flush with the status line as its
+	/// toolbar (`omp-chat-spine.css`).
+	Spine,
+	/// omp's terminal look: one mono face, a glyph gutter, tree rules,
+	/// a prompt line and a flat segmented status bar
+	/// (`omp-chat-console.css`).
+	Console,
+}
+
+impl Chat {
+	/// Every style, in the picker's order.
+	pub const ALL: [Self; 3] = [Self::Reader, Self::Spine, Self::Console];
+
+	/// The name users see.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Reader => "Reader",
+			Self::Spine => "Spine",
+			Self::Console => "Console",
+		}
+	}
+
+	/// The class the regions carry.
+	const fn class(self) -> &'static str {
+		match self {
+			Self::Reader => "sf-chat-reader",
+			Self::Spine => "sf-chat-spine",
+			Self::Console => "sf-chat-console",
+		}
+	}
+}
+
+/// What the view hands the host ([`View::take`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Output {
+	/// A TSP event for the program (`Screen::surface_event`), `sf` set.
+	Event(Value),
+	/// Put this text on the clipboard (§11.2 `copy`).
+	Copy(String),
+	/// Open this URL or path through the system (§11.2 `open`, ⌘-click).
+	Open(String),
+	/// Show a context menu at viewport (`x`, `y`); answer with
+	/// [`View::menu_chosen`].
+	Menu {
+		/// The node the menu is for.
+		node:  String,
+		/// Viewport x (CSS px).
+		x:     f32,
+		/// Viewport y (CSS px).
+		y:     f32,
+		/// The node's `menu` actions, then Copy.
+		items: Vec<MenuItem>,
+	},
+	/// Scroll the pane so node `id` shows ([`View::rect`]).
+	Reveal {
+		/// The node.
+		id: String,
+		/// Where it should land.
+		at: RevealAt,
+	},
+}
+
+/// One context-menu entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuItem {
+	/// The action id ([`View::menu_chosen`] takes it back).
+	pub act:   String,
+	/// Its label.
+	pub label: String,
+}
+
+/// One rendered surface (see the module docs).
+pub struct View {
+	/// State shared with the DOM handlers.
+	st: Rc<RefCell<State>>,
+}
+
+/// When a kind's fit runs besides after its own render.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FitWhen {
+	/// When the region's width changed.
+	pub resize: bool,
+	/// When the host's viewport over `main` moved (virtual windows).
+	pub scroll: bool,
+	/// On every sync that ran a pass (overlays following anchors).
+	pub always: bool,
+}
+
+/// What a render call is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pass {
+	/// The node was just mounted: build everything.
+	pub first: bool,
+	/// The node's own props or text changed (always true with `first`).
+	pub props: bool,
+}
+
+/// The view's record of one drawn node.
+pub struct Mounted {
+	/// Its kind when drawn.
+	pub kind:    Kind,
+	/// The node's element.
+	pub el:      NodeId,
+	/// Where container kinds put their children (default: `el`).
+	pub slot:    Option<NodeId>,
+	/// The `version` drawn.
+	pub version: u64,
+	/// The `subtree` stamp drawn.
+	pub subtree: u64,
+	/// Children drawn, in order.
+	pub kids:    Vec<String>,
+	/// When the kind's fit runs (see [`FitWhen`]); `None`: never.
+	pub fit:     Option<FitWhen>,
+	/// Editors: the caret element (IME placement, `{caret}` anchors).
+	pub caret:   Option<NodeId>,
+	/// Whether the pointer handlers of `actions` are attached.
+	handlers:    bool,
+	/// Kind-specific state.
+	pub state:   Option<Box<dyn Any>>,
+}
+
+impl Mounted {
+	/// The kind state as `T`, created by `Default` when absent (or of another
+	/// type).
+	pub fn state<T: Default + 'static>(&mut self) -> &mut T {
+		if !self.state.as_ref().is_some_and(|s| s.is::<T>()) {
+			self.state = Some(Box::new(T::default()));
+		}
+		self
+			.state
+			.as_mut()
+			.and_then(|s| s.downcast_mut::<T>())
+			.expect("state of type T")
+	}
+
+	/// The kind state as `T`, if present.
+	pub fn get<T: 'static>(&self) -> Option<&T> {
+		self.state.as_ref()?.downcast_ref::<T>()
+	}
+}
+
+/// A pointer action waiting for the document (resolved in the next sync).
+struct Act {
+	/// The node.
+	id:   String,
+	/// The action (`copy`, `open`, `select`, `activate` or custom).
+	name: String,
+	/// Modifier names held.
+	mods: Vec<&'static str>,
+}
+
+/// A node's `actions` prop (§6).
+#[derive(Clone, Debug, Default)]
+struct Actions {
+	/// Primary click.
+	click:    Option<String>,
+	/// Double click.
+	dblclick: Option<String>,
+	/// Context-menu entries.
+	menu:     Vec<String>,
+}
+
+/// Everything the view keeps between syncs, shared with its handlers.
+pub struct State {
+	/// The surface's wire id (`sf` of events).
+	pub sf:        String,
+	/// `.sf-main`, `.sf-dock`, `.sf-layer`.
+	pub regions:   [NodeId; 3],
+	/// Drawn nodes by id.
+	pub nodes:     FxHashMap<String, Mounted>,
+	/// Queued output.
+	pub out:       Vec<Output>,
+	/// DOM changed outside a sync (local toggles); the next sync reports it.
+	pub dirty:     bool,
+	/// Local collapse state by `key` (or id): survives rebuilds with new ids.
+	pub collapsed: FxHashMap<String, bool>,
+	/// Mounted `elapsed` timers: element and clock.
+	pub timers:    FxHashMap<String, (NodeId, Timer)>,
+	/// Mounted `rate` values: element, easing and unit.
+	pub rates:     FxHashMap<String, (NodeId, Rate, String)>,
+	/// Nodes whose fit must run next sync (local changes).
+	pub refit:     Vec<String>,
+	/// Pointer actions waiting for the document.
+	acts:          Vec<Act>,
+	/// `actions` of nodes that have them.
+	actions:       FxHashMap<String, Actions>,
+	/// Fits due in this pass, children before parents.
+	fits:          Vec<String>,
+	/// Nodes whose fit follows width, viewport or every pass.
+	fitters:       FxHashMap<String, FitWhen>,
+	/// Region widths at the last fit.
+	widths:        [f32; 3],
+	/// The host viewport at the last sync.
+	viewport:      Option<(f32, f32)>,
+	/// `main`: spacers above and below the mounted window.
+	pads:          [NodeId; 2],
+	/// `main`: measured block heights.
+	heights:       FxHashMap<String, f32>,
+	/// `main`: the work fold's heads by their run's first block
+	/// ([`crate::fold`]).
+	pub folds:     FxHashMap<String, fold::Head>,
+	/// Last `reveal` serial handled.
+	reveal:        u64,
+	/// Focused node drawn.
+	pub focus:     Option<String>,
+	/// Node shown as the find hit.
+	hit:           Option<String>,
+	/// Font and cell (1/100 px) the DOM was drawn with.
+	look:          (u32, u32, u32),
+	/// Program palette applied to the regions: on, palette version, dark
+	/// variant (`None`: not applied).
+	palette:       Option<(u64, bool)>,
+	/// Whether the next pass re-renders every node (look changed).
+	force:         bool,
+	/// [`Env::split_diffs`] the DOM was drawn with.
+	split_diffs:   bool,
+	/// [`Env::fold_work`] the DOM was drawn with.
+	fold_work:     bool,
+	/// [`Env::chat`] the DOM was drawn with.
+	chat:          Chat,
+	/// The line height (px) for estimates.
+	pub line:      f32,
+}
+
+impl State {
+	/// Queues TSP event `value` with this surface's `sf`.
+	pub fn event(&mut self, mut value: Value) {
+		if let Some(obj) = value.as_object_mut() {
+			obj.insert("sf".into(), Value::String(self.sf.clone()));
+		}
+		self.out.push(Output::Event(value));
+	}
+
+	/// Queues a refit of every drawn node below `id` (previews inside a
+	/// disclosure follow its open state).
+	pub fn refit_below(&mut self, id: &str) {
+		let mut stack: Vec<String> = self
+			.nodes
+			.get(id)
+			.map(|m| m.kids.clone())
+			.unwrap_or_default();
+		while let Some(kid) = stack.pop() {
+			if let Some(m) = self.nodes.get(&kid) {
+				stack.extend(m.kids.iter().cloned());
+				if m.fit.is_some() {
+					self.refit.push(kid);
+				}
+			}
+		}
+	}
+
+	/// Flips the local collapse state of card/section `id` (the `toggle`
+	/// action): updates the DOM, tells the program and asks for a refit.
+	pub fn toggle<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str) {
+		let Some(m) = self.nodes.get_mut(id) else {
+			return;
+		};
+		let flipped = match m.kind {
+			Kind::Tool => kinds::tool::toggle(ui, m),
+			Kind::Agent | Kind::Checklist => kinds::work::toggle(ui, m),
+			_ => kinds::layout::toggle(ui, m),
+		};
+		let Some(toggle) = flipped else {
+			return;
+		};
+		self
+			.collapsed
+			.insert(toggle.key.clone().unwrap_or_else(|| id.to_owned()), toggle.collapsed);
+		self.refit_below(id);
+		let mut ev = json!({ "ev": "toggle", "id": id, "collapsed": toggle.collapsed });
+		if let Some(key) = toggle.key {
+			ev["key"] = Value::String(key);
+		}
+		self.event(ev);
+		self.refit.push(id.to_owned());
+		self.dirty = true;
+	}
+}
+
+/// The context of one sync: the document, the DOM and the view state.
+pub struct Cx<'a, A: 'static> {
+	/// The DOM.
+	pub ui:      &'a mut Ui<A>,
+	/// View state (borrowed from `rc` for the sync).
+	pub st:      &'a mut State,
+	/// The shared state, for handlers.
+	pub rc:      &'a Rc<RefCell<State>>,
+	/// Host state.
+	pub env:     &'a Env<'a>,
+	/// The surface drawn.
+	pub surface: &'a Surface,
+}
+
+impl<'a, A: HasUi> Cx<'a, A> {
+	/// The document (borrowed from the surface, not from the context, so
+	/// nodes stay usable while the context mutates the DOM).
+	pub const fn doc(&self) -> &'a Document {
+		self.surface.doc()
+	}
+
+	/// Draws (mounts or patches) node `id` and returns its element; `None`
+	/// when the document has no such node. Kinds that own their children
+	/// call this for each child they place and list the placed ids in their
+	/// [`Mounted::kids`].
+	pub fn child(&mut self, id: &str) -> Option<NodeId> {
+		sync_node(self, id)
+	}
+
+	/// Draws children `ids` into `slot`, in order, and returns the ids drawn
+	/// (unknown ones are skipped). `slot` holds nothing else: whatever else is
+	/// in it is detached. Kinds that own their children add the result to
+	/// [`Mounted::kids`].
+	pub fn place_children<S: AsRef<str>>(&mut self, slot: NodeId, ids: &[S]) -> Vec<String> {
+		let mut els = Vec::with_capacity(ids.len());
+		let mut placed = Vec::with_capacity(ids.len());
+		for id in ids {
+			let id = id.as_ref();
+			if let Some(el) = sync_node(self, id) {
+				els.push(el);
+				placed.push(id.to_owned());
+			}
+		}
+		place(self.ui, slot, &els);
+		placed
+	}
+
+	/// Removes node `id`'s element and forgets it and its drawn
+	/// descendants.
+	pub fn drop_node(&mut self, id: &str) {
+		drop_node(self.ui, self.st, id);
+	}
+
+	/// Queues a TSP event.
+	pub fn event(&mut self, value: Value) {
+		self.st.event(value);
+	}
+
+	/// Subscribes `f` to `kind` on `el`; it gets the view state and the DOM.
+	pub fn on(
+		&mut self,
+		el: NodeId,
+		kind: EventKind,
+		f: impl Fn(&mut State, &mut Ui<A>, &mut Event) + 'static,
+	) {
+		let rc = Rc::clone(self.rc);
+		self.ui.on(el, kind, move |app: &mut A, ev| {
+			if let Ok(mut st) = rc.try_borrow_mut() {
+				f(&mut st, app.ui(), ev);
+			}
+		});
+	}
+
+	/// The part of `el` inside the host viewport, in px from `el`'s top:
+	/// `None` when `el` is not in `main` or there is no viewport (all of it
+	/// shows). Needs layout (fits have it).
+	pub fn visible_part(&mut self, el: NodeId) -> Option<(f32, f32)> {
+		let (top, bottom) = self.env.viewport?;
+		let main = self.st.regions[0];
+		if !self.ui.ancestors(el).any(|a| a == main) {
+			return None;
+		}
+		let (r, m) = (self.ui.rect(el), self.ui.rect(main));
+		let y = r.y - m.y;
+		Some(((top - y).clamp(0.0, r.h), (bottom - y).clamp(0.0, r.h)))
+	}
+
+	/// Whether `node` sits inside a collapsible card or section that is
+	/// open: its own previews give way then (§17: `preview` applies while
+	/// collapsed).
+	pub fn opened(&self, node: &Node) -> bool {
+		let doc = self.doc();
+		let mut at = node.parent().and_then(|p| doc.get(p));
+		while let Some(n) = at {
+			if matches!(n.kind(), Kind::Card | Kind::Section) && Props(n.props()).flag("collapsible") {
+				return !self.collapsed(n);
+			}
+			at = n.parent().and_then(|p| doc.get(p));
+		}
+		false
+	}
+
+	/// Whether node `id`'s card or section is collapsed: the local state by
+	/// `key` (or id) when the user toggled it, else the `collapsed` prop.
+	pub fn collapsed(&self, node: &Node) -> bool {
+		let p = Props(node.props());
+		let key = p.str("key").unwrap_or_else(|| node.id());
+		self
+			.st
+			.collapsed
+			.get(key)
+			.copied()
+			.unwrap_or_else(|| p.flag("collapsed"))
+	}
+}
+
+impl View {
+	/// Mounts the three region elements into `hosts`.
+	pub fn mount<A: HasUi>(ui: &mut Ui<A>, hosts: Hosts) -> Self {
+		let region = |ui: &mut Ui<A>, host: NodeId, class: &str| {
+			let el = ui.create(Tag::Div);
+			ui.add_class(el, "sf-region");
+			ui.add_class(el, class);
+			ui.append(host, el);
+			el
+		};
+		let main = region(ui, hosts.main, "sf-main");
+		let dock = region(ui, hosts.dock, "sf-dock");
+		let layer = region(ui, hosts.layer, "sf-layer");
+		let pad = |ui: &mut Ui<A>| {
+			let el = ui.create(Tag::Div);
+			ui.add_class(el, "sf-pad");
+			ui.set_attr(el, "aria-hidden", "true");
+			el
+		};
+		let pads = [pad(ui), pad(ui)];
+		let st = Rc::new(RefCell::new(State {
+			sf: String::new(),
+			regions: [main, dock, layer],
+			nodes: FxHashMap::default(),
+			out: Vec::new(),
+			dirty: false,
+			collapsed: FxHashMap::default(),
+			timers: FxHashMap::default(),
+			rates: FxHashMap::default(),
+			refit: Vec::new(),
+			acts: Vec::new(),
+			actions: FxHashMap::default(),
+			fits: Vec::new(),
+			fitters: FxHashMap::default(),
+			widths: [0.0; 3],
+			viewport: None,
+			pads,
+			heights: FxHashMap::default(),
+			folds: FxHashMap::default(),
+			reveal: 0,
+			focus: None,
+			hit: None,
+			look: (0, 0, 0),
+			palette: None,
+			force: true,
+			split_diffs: false,
+			fold_work: false,
+			chat: Chat::default(),
+			line: 17.0,
+		}));
+		for el in [main, dock, layer] {
+			let rc = Rc::clone(&st);
+			// ⌘-click on an `href` span opens it (§7).
+			ui.on(el, EventKind::Click, move |app: &mut A, ev| {
+				if !ev.mods.meta {
+					return;
+				}
+				let ui = app.ui();
+				let href = ui.ancestors(ev.target).find_map(|n| {
+					ui.attr(n, "data-href")
+						.and_then(|v| v.text())
+						.map(|v| v.into_owned())
+				});
+				if let (Some(href), Ok(mut st)) = (href, rc.try_borrow_mut()) {
+					st.out.push(Output::Open(href));
+					ev.stop();
+				}
+			});
+		}
+		Self { st }
+	}
+
+	/// Diffs `surface` into the DOM (see the module docs). Returns whether
+	/// the DOM changed, so the host re-measures `main`.
+	pub fn sync<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_>) -> bool {
+		let rc = Rc::clone(&self.st);
+		let mut guard = rc.borrow_mut();
+		let st = &mut *guard;
+		let mut changed = std::mem::take(&mut st.dirty);
+		if st.sf != surface.id() {
+			surface.id().clone_into(&mut st.sf);
+		}
+		// A new font or cell redraws every node; colours are CSS variables.
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "px sizes, rounded to 1/100"
+		)]
+		let look = ((env.font * 100.0) as u32, (env.cell.0 * 100.0) as u32, (env.cell.1 * 100.0) as u32);
+		let palette = env
+			.program_colors
+			.then(|| surface.palette())
+			.flatten()
+			.map(|p| (p.version, env.dark));
+		if st.look != look || st.palette != palette {
+			st.force |= st.look != look;
+			st.look = look;
+			st.palette = palette;
+			st.line = env.cell.1.max(1.0);
+			let vars =
+				palette.map_or_else(Vec::new, |_| program_vars(ui, st.regions[0], surface, env.dark));
+			let mut style =
+				format!("--sf-fs:{}px;--sf-lh:{}px;--sf-cw:{}px;", env.font, env.cell.1, env.cell.0);
+			for (name, value) in &vars {
+				let _ = write!(style, "{name}:{value};");
+			}
+			for &el in &st.regions {
+				ui.set_style(el, style.as_str());
+				ui.toggle_class(el, "sf-pal", palette.is_some());
+			}
+			changed = true;
+		}
+		// Diffs pick their layout while rendering: a new choice redraws them.
+		if st.split_diffs != env.split_diffs {
+			st.split_diffs = env.split_diffs;
+			st.force = true;
+			changed = true;
+		}
+		// `main` heads and folds its runs while rendering: a new choice
+		// redraws it and measures it again.
+		if st.fold_work != env.fold_work {
+			st.fold_work = env.fold_work;
+			st.force = true;
+			changed = true;
+		}
+		// A new chat style changes every block's size: measure and fit again.
+		if st.chat != env.chat {
+			st.chat = env.chat;
+			st.force = true;
+			changed = true;
+		}
+		for &el in &st.regions {
+			ui.toggle_class(el, "sf-still", env.reduce_motion);
+			ui.toggle_class(el, "sf-paused", !env.visible);
+			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
+			for chat in Chat::ALL {
+				ui.toggle_class(el, chat.class(), chat == env.chat);
+			}
+		}
+		let mut cx = Cx { ui, st, rc: &rc, env, surface };
+		resolve_acts(&mut cx);
+		let doc = surface.doc();
+		let viewport_moved = cx.st.viewport != env.viewport;
+		cx.st.viewport = env.viewport;
+		let force = cx.st.force;
+		for (i, region) in ["main", "dock", "layer"].into_iter().enumerate() {
+			let el = cx.st.regions[i];
+			let stale = match (doc.get(region), cx.st.nodes.get(region)) {
+				(Some(node), Some(m)) => force || m.subtree != node.subtree(),
+				(Some(_), None) | (None, Some(_)) => true,
+				(None, None) => false,
+			};
+			if stale || (i == 0 && viewport_moved) {
+				changed = true;
+				sync_region(&mut cx, region, el);
+			}
+		}
+		cx.st.force = false;
+		changed |= refocus(&mut cx);
+		reveal(&mut cx);
+		changed |= fit_pass(&mut cx, viewport_moved);
+		changed
+	}
+
+	/// Advances terminal-clocked text (timers, rates). Returns when it next
+	/// needs a call (document ms), `None` when nothing moves.
+	pub fn tick<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
+		let st = self.st.borrow();
+		let mut next: Option<f64> = None;
+		let mut due = |t: f64| next = Some(next.map_or(t, |n| n.min(t)));
+		for (el, timer) in st.timers.values() {
+			let text = timer.text(now);
+			if ui.text_content(*el) != text {
+				ui.set_text(*el, &text);
+			}
+			if let Some(t) = timer.due(now) {
+				due(t);
+			}
+		}
+		for (el, rate, unit) in st.rates.values() {
+			let text = crate::clock::rate_text(rate.value(now), unit);
+			if ui.text_content(*el) != text {
+				ui.set_text(*el, &text);
+			}
+			if rate.moving(now) {
+				due(now + 16.0);
+			}
+		}
+		next
+	}
+
+	/// The natural height of `main` (px, after layout).
+	pub fn height<A: 'static>(&self, ui: &mut Ui<A>) -> f32 {
+		let main = self.st.borrow().regions[0];
+		ui.flush();
+		ui.box_size(main)[1]
+	}
+
+	/// Everything queued since the last call, oldest first.
+	pub fn take(&mut self) -> Vec<Output> {
+		std::mem::take(&mut self.st.borrow_mut().out)
+	}
+
+	/// The host's answer to an [`Output::Menu`]: runs action `act` on
+	/// `node` (resolved on the next sync).
+	pub fn menu_chosen(&mut self, node: &str, act: &str) {
+		self.st.borrow_mut().acts.push(Act {
+			id:   node.to_owned(),
+			name: act.to_owned(),
+			mods: Vec::new(),
+		});
+	}
+
+	/// Whether `layer` holds a `prefs` page, which draws as a sheet docked
+	/// at the pane's right edge: the host reserves that edge
+	/// (`stencil_termview::Grid::set_aside`) so `main` and `dock` end beside
+	/// it.
+	pub fn aside<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		let st = self.st.borrow();
+		let layer = st.regions[2];
+		st.nodes.values().any(|m| {
+			m.kind == Kind::Prefs && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == layer)
+		})
+	}
+
+	/// The viewport rect of the focused editor's caret, if any.
+	pub fn caret<A: 'static>(&self, ui: &mut Ui<A>) -> Option<gfx::Rect> {
+		let st = self.st.borrow();
+		let caret = st.nodes.get(st.focus.as_deref()?)?.caret?;
+		ui.contains(caret).then(|| ui.rect(caret))
+	}
+
+	/// The viewport rect of node `id`, `None` when not drawn (virtualized
+	/// away or unknown).
+	pub fn rect<A: 'static>(&self, ui: &mut Ui<A>, id: &str) -> Option<gfx::Rect> {
+		let el = self.st.borrow().nodes.get(id)?.el;
+		ui.contains(el).then(|| ui.rect(el))
+	}
+
+	/// Node `id`'s `(top, height)` in `main`'s px: exact when drawn, else
+	/// estimated from its top-level block's measured (or estimated) height,
+	/// so a host can scroll to a virtualized node and refine with
+	/// [`View::rect`] once it is drawn. `None` when `id` is not in `main`.
+	pub fn offset<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		surface: &Surface,
+		id: &str,
+	) -> Option<(f32, f32)> {
+		let st = self.st.borrow();
+		let main = st.regions[0];
+		if let Some(m) = st.nodes.get(id)
+			&& ui.contains(m.el)
+			&& ui.ancestors(m.el).any(|a| a == main)
+		{
+			let (r, top) = (ui.rect(m.el), ui.rect(main));
+			return Some((r.y - top.y, r.h));
+		}
+		let doc = surface.doc();
+		let mut block = doc.get(id)?;
+		while block.parent() != Some("main") {
+			block = doc.get(block.parent()?)?;
+		}
+		let estimate = st.line * ESTIMATE_LINES + MAIN_GAP;
+		let mut top = MAIN_PAD;
+		for kid in doc.get("main")?.children() {
+			let h = st.heights.get(&**kid).copied().unwrap_or(estimate);
+			if **kid == *block.id() {
+				return Some((top, h - MAIN_GAP));
+			}
+			top += h;
+		}
+		None
+	}
+
+	/// Shows node `id` as the current find hit (`None` clears).
+	pub fn set_hit<A: 'static>(&mut self, ui: &mut Ui<A>, id: Option<&str>) {
+		let mut st = self.st.borrow_mut();
+		if st.hit.as_deref() == id {
+			return;
+		}
+		if let Some(old) = st.hit.take().and_then(|h| st.nodes.get(&h).map(|m| m.el)) {
+			ui.remove_class(old, "sf-hit");
+		}
+		if let Some(id) = id
+			&& let Some(m) = st.nodes.get(id)
+		{
+			ui.add_class(m.el, "sf-hit");
+		}
+		st.hit = id.map(str::to_owned);
+	}
+
+	/// Removes the regions and their handlers.
+	pub fn unmount<A: 'static>(self, ui: &mut Ui<A>) {
+		let st = self.st.borrow();
+		for &el in &st.regions {
+			ui.remove(el);
+		}
+		for pad in st.pads {
+			if ui.contains(pad) {
+				ui.remove(pad);
+			}
+		}
+	}
+}
+
+/// The program palette of `surface` as custom properties for the `dark`
+/// variant, contrast-corrected against the surface background the regions
+/// show (`--tv-bg` on `region`) and the theme's ANSI colours.
+fn program_vars<A: 'static>(
+	ui: &mut Ui<A>,
+	region: NodeId,
+	surface: &Surface,
+	dark: bool,
+) -> Vec<(String, String)> {
+	let Some(p) = surface.palette() else {
+		return Vec::new();
+	};
+	ui.flush();
+	let style = std::rc::Rc::clone(&ui.node(region).style.computed);
+	let color = |name: &str| {
+		let value = style.var(name)?;
+		match stencil_ui::css::parse_value(stencil_ui::css::Property::Color, value.trim()).ok()? {
+			stencil_ui::css::Value::Color(c) => Some(c.to_rgba8().rgb()),
+			_ => None,
+		}
+	};
+	let fallback = if dark {
+		Rgb8([11, 11, 12])
+	} else {
+		Rgb8([252, 252, 251])
+	};
+	let bg = color("--tv-bg").unwrap_or(fallback);
+	let anchors: Vec<Rgb8> = (1..=6)
+		.chain(9..=14)
+		.filter_map(|i| color(&format!("--ansi{i}")))
+		.collect();
+	palette::resolve(palette::variant(&p.dark, &p.light, dark), bg, &anchors)
+}
+
+/// Resolves queued pointer actions against the document.
+fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
+	for Act { id, name: act, mods } in std::mem::take(&mut cx.st.acts) {
+		let Some(node) = cx.doc().get(&id) else {
+			continue;
+		};
+		match act.as_str() {
+			"toggle" => cx.st.toggle(cx.ui, &id),
+			"copy" => {
+				// A node with an `href` (a "Copy link" button) copies the link, not
+				// its label.
+				let text = Props(node.props())
+					.str("href")
+					.map_or_else(|| copy_text(cx.doc(), node), str::to_owned);
+				cx.st.out.push(Output::Copy(text));
+			},
+			"open" => {
+				let p = Props(node.props());
+				if let Some(target) = p.str("href").or_else(|| p.str("path")) {
+					cx.st.out.push(Output::Open(target.to_owned()));
+				}
+			},
+			"select" | "activate" => {
+				// The list an item belongs to; a lone node is its own list.
+				let list = node
+					.parent()
+					.filter(|p| cx.doc().get(p).is_some_and(|n| n.kind() == Kind::List));
+				cx.st
+					.event(json!({ "ev": act, "id": list.unwrap_or(&id), "item": id }));
+			},
+			_ => {
+				// `act=value` (a picker's scope menu) sends the value apart.
+				let mut ev = match act.split_once('=') {
+					Some((act, value)) => {
+						json!({ "ev": "action", "id": id, "act": act, "value": value })
+					},
+					None => json!({ "ev": "action", "id": id, "act": act }),
+				};
+				if !mods.is_empty() {
+					ev["mods"] = json!(mods);
+				}
+				cx.st.event(ev);
+			},
+		}
+	}
+}
+
+/// The text `copy` puts on the clipboard: markdown source for `md`, raw
+/// text for `code`/`ansi`/`text`, else the subtree's leaf text.
+fn copy_text(doc: &Document, node: &Node) -> String {
+	if !node.text().is_empty() {
+		return node.text().to_owned();
+	}
+	let p = Props(node.props());
+	let own = text::plain(&p.spans_or_text());
+	let mut out = own;
+	for child in doc.children(node) {
+		let t = copy_text(doc, child);
+		if !t.is_empty() {
+			if !out.is_empty() {
+				out.push('\n');
+			}
+			out.push_str(&t);
+		}
+	}
+	out
+}
+
+/// Draws region `id` (`main`, `dock` or `layer`) into its element.
+fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId) {
+	let Some(node) = cx.doc().get(id) else {
+		if let Some(m) = cx.st.nodes.remove(id) {
+			for kid in m.kids {
+				drop_node(cx.ui, cx.st, &kid);
+			}
+		}
+		if id == "main" {
+			for (_, head) in cx.st.folds.drain() {
+				cx.ui.remove(head.el);
+			}
+		}
+		return;
+	};
+	let mut m = cx
+		.st
+		.nodes
+		.remove(id)
+		.unwrap_or_else(|| Mounted::new(node.kind(), el));
+	if m.version != node.version() || cx.st.force {
+		let p = Props(node.props());
+		set_attr_opt(cx.ui, el, "data-role", p.str("role"));
+	}
+	if id == "main" && cx.env.viewport.is_some() && node.children().len() > VIRTUAL_MIN {
+		sync_window(cx, node, &mut m);
+	} else {
+		// The spacers belong to a virtualized `main`: `dock` and `layer`
+		// redraws leave them be.
+		if id == "main" {
+			for pad in cx.st.pads {
+				if cx.ui.contains(pad) && cx.ui.parent(pad).is_some() {
+					cx.ui.detach(pad);
+				}
+			}
+		}
+		reconcile(cx, node, &mut m, el);
+	}
+	m.version = node.version();
+	m.subtree = node.subtree();
+	cx.st.nodes.insert(id.to_owned(), m);
+	if id == "main" {
+		fold::sync(cx, node, el);
+	}
+}
+
+/// `main` virtualized: mounts the blocks near the viewport between two
+/// spacers sized from measured (or estimated) heights.
+fn sync_window<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let (top, bottom) = cx.env.viewport.unwrap_or((0.0, f32::MAX));
+	let over = (bottom - top).max(cx.st.line * 20.0);
+	let estimate = cx.st.line * ESTIMATE_LINES + MAIN_GAP;
+	let ids = node.children();
+	let mut y = 0.0;
+	let (mut first, mut last) = (ids.len(), 0);
+	let (mut above, mut below) = (0.0, 0.0);
+	let heights: Vec<f32> = ids
+		.iter()
+		.map(|id| cx.st.heights.get(&**id).copied().unwrap_or(estimate))
+		.collect();
+	for (i, h) in heights.iter().enumerate() {
+		if y + h >= top - over && y <= bottom + over {
+			first = first.min(i);
+			last = i + 1;
+		}
+		y += h;
+	}
+	if first > last {
+		first = last;
+	}
+	for (i, h) in heights.iter().enumerate() {
+		if i < first {
+			above += h;
+		} else if i >= last {
+			below += h;
+		}
+	}
+	let region = m.el;
+	let window: Vec<String> = ids[first..last].iter().map(|id| id.to_string()).collect();
+	for old in std::mem::take(&mut m.kids) {
+		if !window.contains(&old) {
+			drop_node(cx.ui, cx.st, &old);
+		}
+	}
+	let [pad_top, pad_bottom] = cx.st.pads;
+	let mut order = vec![pad_top];
+	for id in &window {
+		if let Some(el) = sync_node(cx, id) {
+			order.push(el);
+		}
+	}
+	order.push(pad_bottom);
+	// Heights include the gap after each block; a spacer takes one gap of
+	// its own, and an empty one is not laid out at all.
+	for (pad, space) in [(pad_top, above), (pad_bottom, below)] {
+		cx.ui
+			.set_style(pad, format!("height:{}px", (space - MAIN_GAP).max(0.0)).as_str());
+		cx.ui.toggle_class(pad, "sf-hidden", space <= 0.0);
+	}
+	place(cx.ui, region, &order);
+	m.kids = window;
+	cx.st.fits.push(node.id().to_owned());
+	cx.st.fitters.insert(node.id().to_owned(), FitWhen {
+		resize: true,
+		scroll: true,
+		always: false,
+	});
+}
+
+/// Puts `els` under `slot` in order, moving only what is out of place;
+/// anything else in `slot` is detached, except generated pseudo-elements and
+/// the view's own `.sf-deco` elements (the work fold's heads, placed after).
+fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
+	let mut cur: Vec<NodeId> = ui
+		.children(slot)
+		.iter()
+		.copied()
+		.filter(|&c| ui.node(c).pseudo.is_none() && !ui.has_class(c, "sf-deco"))
+		.collect();
+	if cur == els {
+		return;
+	}
+	for stale in cur.iter().copied().filter(|c| !els.contains(c)) {
+		ui.detach(stale);
+	}
+	cur.retain(|c| els.contains(c));
+	for (i, &el) in els.iter().enumerate() {
+		if cur.get(i) == Some(&el) {
+			continue;
+		}
+		ui.insert_before(slot, el, cur.get(i).copied());
+		if let Some(at) = cur.iter().position(|&c| c == el) {
+			cur.remove(at);
+		}
+		cur.insert(i, el);
+	}
+}
+
+/// Reconciles `node`'s children into `slot`.
+fn reconcile<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slot: NodeId) {
+	let ids = node.children();
+	for old in std::mem::take(&mut m.kids) {
+		if !ids.iter().any(|id| **id == *old) {
+			drop_node(cx.ui, cx.st, &old);
+		}
+	}
+	m.kids = cx.place_children(slot, ids);
+}
+
+impl Mounted {
+	/// A fresh record for element `el`.
+	fn new(kind: Kind, el: NodeId) -> Self {
+		Self {
+			kind,
+			el,
+			slot: None,
+			version: u64::MAX,
+			subtree: u64::MAX,
+			kids: Vec::new(),
+			fit: None,
+			caret: None,
+			handlers: false,
+			state: None,
+		}
+	}
+}
+
+/// Draws node `id` (see the module docs) and returns its element.
+fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
+	let Some(node) = cx.doc().get(id) else {
+		drop_node(cx.ui, cx.st, id);
+		return None;
+	};
+	let kind = node.kind();
+	let existing = cx.st.nodes.remove(id);
+	let (mut m, first) = match existing {
+		Some(m) if m.kind == kind => {
+			if m.subtree == node.subtree() && !cx.st.force {
+				let el = m.el;
+				cx.st.nodes.insert(id.to_owned(), m);
+				return Some(el);
+			}
+			(m, false)
+		},
+		old => {
+			if let Some(old) = old {
+				// The kind changed under the same id: start over.
+				cx.st.nodes.insert(id.to_owned(), old);
+				drop_node(cx.ui, cx.st, id);
+			}
+			let el = cx.ui.create(kinds::tag(kind));
+			cx.ui.add_class(el, "sf");
+			cx.ui.add_class(el, &format!("sf-{}", kind.as_str()));
+			cx.ui.set_attr(el, "data-id", id.to_owned());
+			(Mounted::new(kind, el), true)
+		},
+	};
+	let props = first || m.version != node.version() || cx.st.force;
+	if props {
+		common(cx, node, &mut m);
+	}
+	let pass = Pass { first, props };
+	match kinds::children(kind) {
+		Children::Slot => {
+			if props {
+				kinds::render(cx, node, &mut m, pass);
+			}
+			let slot = m.slot.unwrap_or(m.el);
+			reconcile(cx, node, &mut m, slot);
+			if matches!(kind, Kind::Col | Kind::Row) {
+				// A stack showing nothing takes no room, gaps of its parent
+				// included.
+				let void = m.kids.iter().all(|kid| {
+					cx.st.nodes.get(kid).is_none_or(|k| {
+						cx.ui.has_class(k.el, "sf-void") || cx.ui.has_class(k.el, "sf-hidden")
+					})
+				});
+				cx.ui.toggle_class(m.el, "sf-void", void);
+			}
+		},
+		Children::Own => {
+			let old = std::mem::take(&mut m.kids);
+			kinds::render(cx, node, &mut m, pass);
+			for kid in old {
+				if !m.kids.contains(&kid) {
+					drop_node(cx.ui, cx.st, &kid);
+				}
+			}
+		},
+		Children::None => {
+			if props {
+				kinds::render(cx, node, &mut m, pass);
+			}
+		},
+	}
+	if let Some(when) = m.fit {
+		cx.st.fitters.insert(id.to_owned(), when);
+		if props || kinds::children(kind) != Children::None {
+			cx.st.fits.push(id.to_owned());
+		}
+	}
+	m.version = node.version();
+	m.subtree = node.subtree();
+	let el = m.el;
+	cx.st.nodes.insert(id.to_owned(), m);
+	Some(el)
+}
+
+/// Removes node `id`'s element and every drawn descendant's record.
+fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str) {
+	let Some(m) = st.nodes.remove(id) else {
+		return;
+	};
+	for kid in &m.kids {
+		drop_node(ui, st, kid);
+	}
+	kinds::unmount(ui, &m);
+	st.timers.remove(id);
+	if m.kind == Kind::Agent {
+		st.timers.remove(&kinds::work::sub_timer(id));
+	}
+	st.rates.remove(id);
+	st.fitters.remove(id);
+	st.actions.remove(id);
+	if !st.regions.contains(&m.el) && ui.contains(m.el) {
+		ui.remove(m.el);
+	}
+}
+
+/// Sets or removes attribute `name`.
+fn set_attr_opt<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, value: Option<&str>) {
+	match value {
+		Some(v) => ui.set_attr(el, name, v.to_owned()),
+		None => ui.remove_attr(el, name),
+	}
+}
+
+/// Applies the common props (§6) to `m.el`.
+fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let p = Props(node.props());
+	let el = m.el;
+	let ui = &mut *cx.ui;
+	set_attr_opt(ui, el, "data-role", p.str("role"));
+	set_attr_opt(ui, el, "data-tone", p.tone());
+	// Like an `href` span: ⌘-click opens it, and sheets can tell URLs from
+	// paths (`[data-href^="http"]`).
+	set_attr_opt(ui, el, "data-href", p.str("href"));
+	set_attr_opt(ui, el, "title", p.str("title"));
+	set_attr_opt(ui, el, "aria-label", p.str("aria"));
+	ui.toggle_class(el, "sf-hidden", p.flag("hidden"));
+	let mut style = String::new();
+	if let Some(g) = p.num("grow") {
+		let _ = write!(style, "flex-grow:{g};");
+	}
+	if let Some(s) = p.num("shrink") {
+		let _ = write!(style, "flex-shrink:{s};");
+	}
+	match p.get("basis") {
+		Some(Value::Number(n)) => {
+			let _ = write!(style, "flex-basis:{}%;", n.as_f64().unwrap_or(0.0) * 100.0);
+		},
+		Some(Value::String(s)) if s == "content" => style.push_str("flex-basis:auto;flex-shrink:0;"),
+		_ => {},
+	}
+	for (prop, css) in [("min", "min"), ("max", "max")] {
+		let Some(bounds) = p.obj(prop) else { continue };
+		for (axis, dim) in [("w", "width"), ("h", "height")] {
+			if let Some(e) = bounds.get(axis).and_then(Extent::parse) {
+				let _ = write!(style, "{css}-{dim}:{};", e.css());
+			}
+		}
+	}
+	// Inline style is common-prop territory; kinds style children instead.
+	ui.set_style(el, style.as_str());
+	common_actions(cx, node, m);
+}
+
+/// Records `actions` and attaches the pointer handlers once.
+fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let id = node.id().to_owned();
+	let Some(a) = Props(node.props()).obj("actions") else {
+		cx.st.actions.remove(&id);
+		cx.ui.remove_class(m.el, "sf-act");
+		return;
+	};
+	let actions = Actions {
+		click:    a.str("click").map(str::to_owned),
+		dblclick: a.str("dblclick").map(str::to_owned),
+		menu:     a
+			.arr("menu")
+			.iter()
+			.filter_map(Value::as_str)
+			.map(str::to_owned)
+			.collect(),
+	};
+	cx.ui
+		.toggle_class(m.el, "sf-act", actions.click.is_some() || actions.dblclick.is_some());
+	cx.st.actions.insert(id.clone(), actions);
+	if m.handlers {
+		return;
+	}
+	m.handlers = true;
+	let (click_id, dbl_id, menu_id) = (id.clone(), id.clone(), id);
+	cx.on(m.el, EventKind::Click, move |st, ui, ev| {
+		let Some(act) = st.actions.get(&click_id).and_then(|a| a.click.clone()) else {
+			return;
+		};
+		ev.stop();
+		run_action(st, ui, &click_id, &act, ev);
+	});
+	cx.on(m.el, EventKind::DblClick, move |st, ui, ev| {
+		let Some(act) = st.actions.get(&dbl_id).and_then(|a| a.dblclick.clone()) else {
+			return;
+		};
+		ev.stop();
+		run_action(st, ui, &dbl_id, &act, ev);
+	});
+	cx.on(m.el, EventKind::PointerDown, move |st, _ui, ev| {
+		if ev.button != PointerButton::Secondary {
+			return;
+		}
+		let Some(actions) = st.actions.get(&menu_id) else {
+			return;
+		};
+		if actions.menu.is_empty() {
+			return;
+		}
+		let mut items: Vec<MenuItem> = actions
+			.menu
+			.iter()
+			.map(|act| MenuItem { act: act.clone(), label: label(act) })
+			.collect();
+		if !actions.menu.iter().any(|a| a == "copy") {
+			items.push(MenuItem { act: "copy".into(), label: "Copy".into() });
+		}
+		ev.stop();
+		st.out
+			.push(Output::Menu { node: menu_id.clone(), x: ev.x, y: ev.y, items });
+	});
+}
+
+/// Runs a pointer action: `toggle` locally at once, the rest on the next
+/// sync.
+pub fn run_action<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &str, ev: &Event) {
+	if act == "toggle" {
+		st.toggle(ui, id);
+		return;
+	}
+	let mut mods = Vec::new();
+	for (on, name) in [
+		(ev.mods.shift, "shift"),
+		(ev.mods.ctrl, "ctrl"),
+		(ev.mods.alt, "alt"),
+		(ev.mods.meta, "meta"),
+	] {
+		if on {
+			mods.push(name);
+		}
+	}
+	st.acts
+		.push(Act { id: id.to_owned(), name: act.to_owned(), mods });
+	st.dirty = true;
+}
+
+/// A menu label for action id `act` (`open-file` → `Open file`).
+fn label(act: &str) -> String {
+	let words = act.replace(['-', '_'], " ");
+	let mut chars = words.chars();
+	chars
+		.next()
+		.map(|c| c.to_uppercase().chain(chars).collect())
+		.unwrap_or_default()
+}
+
+/// Redraws the nodes whose focus changed (editors show their caret).
+fn refocus<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let focus = cx.doc().focus().map(str::to_owned);
+	if focus == cx.st.focus {
+		return false;
+	}
+	let old = std::mem::replace(&mut cx.st.focus, focus.clone());
+	for id in [old, focus].into_iter().flatten() {
+		let Some(node) = cx.doc().get(&id) else {
+			continue;
+		};
+		let Some(mut m) = cx.st.nodes.remove(&id) else {
+			continue;
+		};
+		kinds::render(cx, node, &mut m, Pass { first: false, props: true });
+		cx.st.nodes.insert(id, m);
+	}
+	true
+}
+
+/// Handles a new `reveal` request: lists scroll their own item; the host
+/// scrolls the pane.
+fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
+	let surface = cx.surface;
+	let Some(r) = surface.reveal() else { return };
+	if r.serial <= cx.st.reveal {
+		return;
+	}
+	cx.st.reveal = r.serial;
+	let doc = cx.doc();
+	let mut at = doc.get(&r.id).and_then(Node::parent);
+	while let Some(parent) = at {
+		let Some(node) = doc.get(parent) else { break };
+		if node.kind() == Kind::List
+			&& let Some(mut m) = cx.st.nodes.remove(parent)
+		{
+			kinds::list::reveal(cx, node, &mut m, &r.id, r.at);
+			cx.st.nodes.insert(parent.to_owned(), m);
+			break;
+		}
+		at = node.parent();
+	}
+	cx.st
+		.out
+		.push(Output::Reveal { id: r.id.clone(), at: r.at });
+}
+
+/// Runs the fits due (see the module docs); true when any ran.
+fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>, viewport_moved: bool) -> bool {
+	cx.ui.flush();
+	let widths = cx.st.regions.map(|el| cx.ui.box_size(el)[0]);
+	let resized = widths != cx.st.widths;
+	cx.st.widths = widths;
+	let mut due = std::mem::take(&mut cx.st.refit);
+	due.append(&mut cx.st.fits);
+	for (id, when) in &cx.st.fitters {
+		if (resized && when.resize) || (viewport_moved && when.scroll) || when.always {
+			due.push(id.clone());
+		}
+	}
+	let mut seen = FxHashSet::default();
+	due.retain(|id| seen.insert(id.clone()));
+	// Deepest first (stable, so siblings keep their queue order): a card
+	// measures its body only after the output inside it rewrapped, whatever
+	// order the fitters map yields on a resize.
+	let doc = cx.doc();
+	due.sort_by_cached_key(|id| {
+		let mut depth = 0_usize;
+		let mut at = doc.get(id).and_then(Node::parent);
+		while let Some(parent) = at {
+			depth += 1;
+			at = doc.get(parent).and_then(Node::parent);
+		}
+		std::cmp::Reverse(depth)
+	});
+	let ran = !due.is_empty();
+	for id in due {
+		if id == "main" {
+			measure_main(cx);
+			continue;
+		}
+		let Some(node) = cx.doc().get(&id) else {
+			continue;
+		};
+		let Some(mut m) = cx.st.nodes.remove(&id) else {
+			continue;
+		};
+		cx.ui.flush();
+		kinds::fit(cx, node, &mut m);
+		cx.st.nodes.insert(id, m);
+	}
+	ran
+}
+
+/// Records the heights of `main`'s mounted blocks for the next window.
+fn measure_main<A: HasUi>(cx: &mut Cx<'_, A>) {
+	let Some(m) = cx.st.nodes.get("main") else {
+		return;
+	};
+	let kids: Vec<(String, NodeId)> = m
+		.kids
+		.iter()
+		.filter_map(|id| cx.st.nodes.get(id).map(|k| (id.clone(), k.el)))
+		.collect();
+	cx.ui.flush();
+	for (id, el) in kids {
+		// A folded block takes no room; a fold head counts toward the block
+		// it heads.
+		let own = if cx.ui.has_class(el, "sf-folded") {
+			0.0
+		} else {
+			cx.ui.box_size(el)[1] + MAIN_GAP
+		};
+		let h = own + fold::head_height(cx.ui, cx.st, &id);
+		cx.st.heights.insert(id, h);
+	}
+}

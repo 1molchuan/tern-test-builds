@@ -1,0 +1,1363 @@
+//! The Files pane's state (the view is [`crate::view::files`]): the roots
+//! shown recently, each an arena tree with its visible rows, selection and
+//! filter; which root the active tab shows (it follows the focused block's
+//! project unless the tab pins one); the engines that list, watch and
+//! change files (in-process for this machine, the host's daemon for a
+//! remote one); undo history; and what survives restarts
+//! ([`persist`]).
+//!
+//! Nothing here blocks: requests go to an engine
+//! ([`stencil_files::worker::Worker`] or a daemon session), answers arrive
+//! through [`poll`], which merges them and reports what the view must do
+//! beyond redrawing ([`Effect`]).
+
+pub mod persist;
+
+use std::{
+	collections::{HashMap, HashSet},
+	path::{Path, PathBuf},
+};
+
+use stencil_files::{
+	listing::{Flags, Kind, Listing},
+	model::{Flat, Load, NodeIx, Row, Splice, Tree, View},
+	ops::{Op, Outcome, UndoRecord},
+	proto::{Change, Event, Match, Opts, Prio, RelPath, Request, join, rel_of},
+	status::StatusMap,
+};
+use stencil_kit::Selection;
+use web_time::Instant;
+
+use crate::session::{
+	Session,
+	hosts::{HostId, LOCAL},
+};
+
+/// Roots kept in memory (a switch back is instant and in place).
+const KEPT_ROOTS: usize = 8;
+/// Most rows ⌥→ opens at once.
+pub const DEEP_LIMIT: usize = 10_000;
+/// The toast (headline, detail) ⌥→ shows when it stops at [`DEEP_LIMIT`].
+pub const DEEP_STOPPED: (&str, &str) =
+	("Opened 10,000 rows — stopped", "⌥→ opens folders up to 10,000 rows at a time");
+/// Most filter results shown.
+pub const MATCH_CAP: usize = 5_000;
+/// Longest run of listings spliced into the rows one at a time. Each splice
+/// passes over every row, so a longer run (a root switched back to, a ⌥→
+/// cascade, a watcher storm) merges all its listings and rebuilds the rows
+/// once ([`apply_run`]).
+const SPLICED_RUN: usize = 4;
+
+/// A root: a folder on a host.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RootKey {
+	/// The host.
+	pub host: HostId,
+	/// The folder (absolute on that host).
+	pub path: PathBuf,
+}
+
+/// An engine: this machine's threads, or a remote daemon's session.
+pub enum Backend {
+	/// In-process.
+	#[cfg(not(target_arch = "wasm32"))]
+	Local(stencil_files::worker::Worker),
+	/// A daemon's.
+	Remote(crate::daemon::client::FsSession),
+}
+
+impl Backend {
+	/// Sends a request.
+	fn send(&self, request: Request) {
+		match self {
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::Local(worker) => worker.send(request),
+			Self::Remote(session) => session.send(request),
+		}
+	}
+
+	/// The next event.
+	fn try_recv(&self) -> Option<Event> {
+		match self {
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::Local(worker) => worker.try_recv(),
+			Self::Remote(session) => session.try_recv(),
+		}
+	}
+}
+
+/// The filter's results as a tree of their own.
+pub struct Filtered {
+	/// What was typed.
+	pub query:      String,
+	/// The generation the engine answers for.
+	pub generation: u32,
+	/// The matches with their folders.
+	pub tree:       Tree,
+	/// Its rows.
+	pub flat:       Flat,
+	/// Selection among them.
+	pub sel:        Selection,
+	/// Matches in total.
+	pub total:      u32,
+	/// Paths indexed so far.
+	pub indexed:    u32,
+	/// The index is complete.
+	pub done:       bool,
+	/// How long the last match took (ms).
+	pub ms:         f32,
+	/// Results arrived for this query.
+	pub answered:   bool,
+	/// The paths matched (for highlights), by node.
+	pub matched:    HashSet<NodeIx>,
+	/// The scroll the tree had before filtering.
+	pub scroll:     f32,
+}
+
+/// One root's state.
+pub struct Root {
+	/// Which root.
+	pub key:          RootKey,
+	/// Everything listed.
+	pub tree:         Tree,
+	/// Its visible rows.
+	pub flat:         Flat,
+	/// Selection over the rows.
+	pub sel:          Selection,
+	/// The engine confirmed it.
+	pub opened:       bool,
+	/// Its repository's root.
+	pub repo:         Option<PathBuf>,
+	/// Why it can't show.
+	pub error:        Option<String>,
+	/// Changes arrive live.
+	pub live:         bool,
+	/// The filter, while one is typed.
+	pub filter:       Option<Filtered>,
+	/// Folders to open again as they list (restored from the last session).
+	pub restore:      HashSet<RelPath>,
+	/// The row to scroll to once it lists, with its offset (restored).
+	pub restore_top:  Option<(RelPath, f32)>,
+	/// Paths to select once they list (restored).
+	pub restore_sel:  Vec<RelPath>,
+	/// Folders whose listing opens their folders too (⌥→), and how many
+	/// rows that may still add.
+	pub deep:         (HashSet<NodeIx>, usize),
+	/// A path being revealed: its ancestors are listing.
+	pub reveal:       Option<(RelPath, bool)>,
+	/// The body's scroll offset (px), kept while another root shows.
+	pub scroll:       f32,
+	/// When listings were asked for, per folder.
+	asked:            HashMap<NodeIx, Instant>,
+	/// When the root was asked to open.
+	opened_at:        Instant,
+	/// Time to the first rows (ms).
+	pub first_rows:   Option<f32>,
+	/// The last listing's round trip (ms).
+	pub last_list:    f32,
+	/// Status runs and the last one's duration (ms).
+	pub status:       (u32, f32),
+	/// The repository at a glance (the header's git part).
+	pub summary:      Option<crate::gitinfo::Summary>,
+	/// When folders were collapsed (auto-reveal leaves them alone for 2 s).
+	pub collapsed_at: HashMap<NodeIx, Instant>,
+	/// Rows shown need a full refill (statuses changed).
+	pub repaint:      u64,
+	/// How the rows changed since the view last drew them, oldest first
+	/// (it plays them: [`crate::view::files::rows::Motion`]); a rebuild
+	/// clears them.
+	pub moved:        Vec<Splice>,
+}
+
+impl Root {
+	/// A root not listed yet.
+	fn new(key: RootKey) -> Self {
+		Self {
+			key,
+			tree: Tree::new(),
+			flat: Flat::default(),
+			sel: Selection::default(),
+			opened: false,
+			repo: None,
+			error: None,
+			live: true,
+			filter: None,
+			restore: HashSet::new(),
+			restore_top: None,
+			restore_sel: Vec::new(),
+			deep: (HashSet::new(), 0),
+			reveal: None,
+			scroll: 0.0,
+			asked: HashMap::new(),
+			opened_at: Instant::now(),
+			first_rows: None,
+			last_list: 0.0,
+			status: (0, 0.0),
+			summary: None,
+			collapsed_at: HashMap::new(),
+			repaint: 0,
+			moved: Vec::new(),
+		}
+	}
+
+	/// The rows shown now (the filter's while filtering) with their tree and
+	/// selection.
+	pub fn shown(&self) -> (&Tree, &Flat, &Selection) {
+		match &self.filter {
+			Some(f) if f.answered => (&f.tree, &f.flat, &f.sel),
+			_ => (&self.tree, &self.flat, &self.sel),
+		}
+	}
+
+	/// [`Self::shown`], mutably.
+	pub fn shown_mut(&mut self) -> (&mut Tree, &mut Flat, &mut Selection) {
+		match &mut self.filter {
+			Some(f) if f.answered => (&mut f.tree, &mut f.flat, &mut f.sel),
+			_ => (&mut self.tree, &mut self.flat, &mut self.sel),
+		}
+	}
+
+	/// Rebuilds the rows from the tree at once (a bulk change: nothing
+	/// animates; the selection is the caller's to fix).
+	pub fn rebuild(&mut self, view: View) {
+		self.flat.rebuild(&self.tree, view);
+		let _ = self.flat.take_splices();
+		self.moved.clear();
+	}
+
+	/// Whether the filter's results show.
+	pub fn filtering(&self) -> bool {
+		self.filter.as_ref().is_some_and(|f| f.answered)
+	}
+
+	/// Path `rel` on the root's host.
+	pub fn abs(&self, rel: &[u8]) -> PathBuf {
+		join(&self.key.path, rel)
+	}
+
+	/// Whether the root's first listing arrived.
+	pub fn loaded(&self) -> bool {
+		self.tree.load(self.tree.root()) == Load::Loaded
+	}
+
+	/// Keeps the selection's indices valid across the rows' changes, and
+	/// records them for the view to play.
+	pub fn follow_splices(&mut self) {
+		for s in self.flat.take_splices() {
+			self.sel.splice(s.at, s.removed, s.inserted);
+			self.moved.push(s);
+		}
+		if let Some(f) = &mut self.filter {
+			for s in f.flat.take_splices() {
+				f.sel.splice(s.at, s.removed, s.inserted);
+			}
+		}
+	}
+}
+
+/// What the view does after [`poll`] beyond redrawing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+	/// A toast.
+	Toast {
+		/// Headline.
+		text:  String,
+		/// Mono detail.
+		sub:   String,
+		/// An error.
+		error: bool,
+		/// Offers Undo.
+		undo:  bool,
+	},
+	/// Scroll row `row` into view (centered when far).
+	Scroll(usize),
+	/// Scroll to the root's restored offset ([`Root::scroll`]).
+	Restored,
+	/// Files moved: open blocks follow.
+	Moved(HostId, PathBuf, PathBuf),
+	/// Files went away: open blocks learn.
+	Removed(HostId, PathBuf),
+	/// Open this new file in a preview block.
+	Preview(HostId, PathBuf),
+	/// Start renaming the row showing this path.
+	Rename(PathBuf),
+}
+
+/// Why an operation was asked for.
+#[derive(Clone, Debug)]
+struct Pending {
+	/// Its root.
+	host:   HostId,
+	/// Do, undo or redo.
+	kind:   Step,
+	/// What the toast says ("Moved 3 items to Trash").
+	label:  String,
+	/// Open a single new file as a preview once made.
+	open:   bool,
+	/// A single suffixed paste opens rename.
+	rename: bool,
+}
+
+/// What an operation was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+	/// A new operation (joins the undo history).
+	Do,
+	/// Undoing one (joins redo).
+	Undo,
+	/// Redoing one (joins undo).
+	Redo,
+}
+
+/// An undoable step.
+#[derive(Clone, Debug)]
+pub struct Undoable {
+	/// Its host.
+	pub host:   HostId,
+	/// How to revert it.
+	pub record: UndoRecord,
+	/// What it did ("Rename files.rs").
+	pub label:  String,
+}
+
+/// Every root's state, the engines and the history.
+#[derive(Default)]
+pub struct Files {
+	/// Roots, most recent first; the first is the one shown.
+	pub roots:      Vec<Root>,
+	/// One engine per host in use.
+	backends:       Vec<(HostId, Backend)>,
+	/// Tabs pinned to a root (tab id → root).
+	pub pins:       HashMap<u64, RootKey>,
+	/// Resolved projects: a block's directory → its workspace root.
+	projects:       HashMap<(HostId, PathBuf), PathBuf>,
+	/// The directory the root follows (host, dir), resolved or not.
+	pub following:  Option<(HostId, PathBuf)>,
+	/// A resolution in flight per host.
+	resolving:      HashMap<HostId, PathBuf>,
+	/// Undo history.
+	pub undo:       Vec<Undoable>,
+	/// Redo history.
+	pub redo:       Vec<Undoable>,
+	/// Operations in flight.
+	pending:        HashMap<u32, Pending>,
+	/// Operation ids.
+	next_op:        u32,
+	/// Filter generations.
+	next_filter:    u32,
+	/// Paths cut to the pasteboard (dimmed until pasted).
+	pub cut:        Option<(HostId, Vec<PathBuf>)>,
+	/// Bumps on every change the view shows.
+	pub generation: u64,
+	/// The pane shows (told to the engines).
+	shown:          bool,
+	/// Saved expansion per root.
+	pub store:      persist::Store,
+	/// Headless: trash into a sandbox, no `files.json`.
+	pub headless:   bool,
+	/// Events applied and folders re-listed (for `state`).
+	pub counts:     (u64, u64),
+	/// Changes arrive live on the shown root.
+	pub live:       bool,
+	/// A row to scroll into view at the next sync.
+	pub pending_scroll: Option<usize>,
+	/// Answers wait in the engines (automation: shoot loading states).
+	pub hold:       bool,
+	/// Polling instead of watching (automation: the "Not live" state).
+	pub polling:    bool,
+}
+
+impl Files {
+	/// Nothing shown yet (no thread, no file read until the pane first
+	/// shows); `headless` sessions keep no `files.json` and trash into a
+	/// sandbox.
+	pub fn new(headless: bool) -> Self {
+		let dir = if headless { None } else { crate::settings::config_dir() };
+		Self { headless, live: true, store: persist::Store::new(dir), ..Self::default() }
+	}
+
+	/// The shown root.
+	pub fn root(&self) -> Option<&Root> {
+		self.roots.first()
+	}
+
+	/// The shown root, mutably.
+	pub fn root_mut(&mut self) -> Option<&mut Root> {
+		self.roots.first_mut()
+	}
+
+	/// Whether any operation, listing or filter is still on its way.
+	pub fn busy(&self) -> bool {
+		!self.pending.is_empty()
+			|| !self.resolving.is_empty()
+			|| self.root().is_some_and(|r| {
+				!r.opened
+					|| (r.repo.is_some() && r.status.0 == 0)
+					|| !r.asked.is_empty()
+					|| r.reveal.is_some()
+					|| r.filter.as_ref().is_some_and(|f| !f.done && !f.query.is_empty())
+			})
+	}
+
+	/// Sends `request` to host `host`'s engine.
+	fn send(&self, host: HostId, request: Request) {
+		if let Some((_, b)) = self.backends.iter().find(|(h, _)| *h == host) {
+			b.send(request);
+		}
+	}
+
+	/// Asks for folder `node`'s listing.
+	pub fn list(&mut self, node: NodeIx, prio: Prio) {
+		let Some(root) = self.roots.first_mut() else { return };
+		if root.tree.load(node) == Load::Loading && root.asked.contains_key(&node) {
+			return;
+		}
+		root.tree.set_loading(node);
+		root.asked.insert(node, Instant::now());
+		let dir = root.tree.rel(node);
+		let host = root.key.host;
+		self.send(host, Request::List { dir, prio });
+		self.generation += 1;
+	}
+
+	/// The listing options the engines use.
+	fn opts(session_settings: &crate::settings::FileTreeSettings) -> Opts {
+		Opts { hidden: session_settings.hidden, search_ignored: session_settings.search_ignored }
+	}
+}
+
+/// The row view settings.
+pub fn view_of(settings: &crate::settings::FileTreeSettings) -> View {
+	View { hidden: settings.hidden, ignored: settings.ignored, compact: settings.compact }
+}
+
+/// Starts host `host`'s engine when it has none.
+fn ensure_backend(session: &mut Session, host: HostId) -> bool {
+	if session.files.backends.iter().any(|(h, _)| *h == host) {
+		return true;
+	}
+	let backend = if host == LOCAL && crate::session::hosts::on_this_machine(host) {
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			let Some(wake) = session.waker() else { return false };
+			let trash = if session.files.headless {
+				let sandbox = session.files.store.sandbox();
+				stencil_files::ops::Trash::Sandbox(sandbox)
+			} else {
+				stencil_files::ops::Trash::System
+			};
+			let config = stencil_files::worker::Config { trash, ..Default::default() };
+			match stencil_files::worker::Worker::start(config, wake) {
+				Ok(worker) => Backend::Local(worker),
+				Err(_) => return false,
+			}
+		}
+		#[cfg(target_arch = "wasm32")]
+		return false;
+	} else {
+		let Some(client) = session.files_client(host) else { return false };
+		Backend::Remote(client.fs_session())
+	};
+	let shown = session.files.shown;
+	backend.send(Request::Shown(shown));
+	if session.files.polling {
+		backend.send(Request::Watch(false));
+	}
+	session.files.backends.push((host, backend));
+	true
+}
+
+/// Tells the engines whether the pane shows (hidden, watchers stop after a
+/// grace period).
+pub fn set_shown(session: &mut Session, shown: bool) {
+	let files = &mut session.files;
+	if files.shown == shown {
+		return;
+	}
+	files.shown = shown;
+	for (_, b) in &files.backends {
+		b.send(Request::Shown(shown));
+	}
+}
+
+/// Watches for changes (`true`) or polls shown folders instead.
+pub fn set_watching(session: &mut Session, on: bool) {
+	let files = &mut session.files;
+	files.polling = !on;
+	for (_, b) in &files.backends {
+		b.send(Request::Watch(on));
+	}
+}
+
+/// The folder the active tab's root should be: its pin, else the focused
+/// block's directory (an editor block's file's folder) on its host.
+pub fn wanted(session: &Session) -> Option<(HostId, PathBuf, bool)> {
+	let tab = session.tab()?;
+	if let Some(pin) = session.files.pins.get(&tab.id) {
+		return Some((pin.host, pin.path.clone(), true));
+	}
+	let pane = session.pane(tab.focus)?;
+	let host = crate::session::hosts::host_of(pane.id);
+	if let Some(file) = pane.file() {
+		return Some((file.file.host, file.file.dir(), false));
+	}
+	if pane.cwd_host.is_some() {
+		// The shell reports a directory on another machine (ssh): keep
+		// the last root.
+		return None;
+	}
+	if !pane.cwd.has_root() {
+		// `~` until the shell reports where it is (a browser tab, a remote
+		// host: the home is the daemon's to resolve). `has_root`, not
+		// `is_absolute`: wasm32 paths have no absolute form.
+		return None;
+	}
+	Some((host, pane.cwd.clone(), false))
+}
+
+/// Follows the active tab: resolves the focused block's project (cached,
+/// off the UI thread) or its pin, and shows that root.
+pub fn follow(session: &mut Session) {
+	let Some((host, dir, pinned)) = wanted(session) else { return };
+	if pinned {
+		show_root(session, RootKey { host, path: dir });
+		return;
+	}
+	if let Some(root) = session.files.projects.get(&(host, dir.clone())).cloned() {
+		session.files.following = Some((host, dir));
+		show_root(session, RootKey { host, path: root });
+		return;
+	}
+	if session.files.following.as_ref() == Some(&(host, dir.clone())) && session.files.resolving.contains_key(&host) {
+		return;
+	}
+	session.files.following = Some((host, dir.clone()));
+	if session.files.resolving.contains_key(&host) {
+		// One resolution per host at a time: the latest wanted goes next.
+		return;
+	}
+	if ensure_backend(session, host) {
+		session.files.resolving.insert(host, dir.clone());
+		session.files.send(host, Request::Resolve { dir });
+	}
+}
+
+/// Shows root `key` (reusing its kept state).
+pub fn show_root(session: &mut Session, key: RootKey) {
+	if session.files.roots.first().is_some_and(|r| r.key == key) {
+		return;
+	}
+	if !ensure_backend(session, key.host) {
+		return;
+	}
+	let identity = host_identity(session, key.host);
+	let old_identity = session.files.root().map(|r| host_identity(session, r.key.host));
+	let files = &mut session.files;
+	if let Some(old) = old_identity {
+		remember(files, &old, 0);
+	}
+	let at = files.roots.iter().position(|r| r.key == key);
+	let mut root = match at {
+		Some(i) => files.roots.remove(i),
+		None => {
+			let mut root = Root::new(key.clone());
+			if let Some(saved) = files.store.get(&identity, &key.path) {
+				root.restore = saved.open.iter().map(|p| p.as_bytes().to_vec()).collect();
+				root.restore_top = saved.top.as_ref().map(|(p, off)| (p.as_bytes().to_vec(), *off));
+				root.restore_sel = saved.sel.iter().map(|p| p.as_bytes().to_vec()).collect();
+			}
+			root
+		},
+	};
+	root.opened = false;
+	root.opened_at = Instant::now();
+	root.asked.clear();
+	let opts = Files::opts(&session.settings.file_tree);
+	let files = &mut session.files;
+	files.roots.insert(0, root);
+	files.roots.truncate(KEPT_ROOTS);
+	files.send(key.host, Request::Open { root: key.path, opts });
+	files.generation += 1;
+}
+
+/// The persistence key of host `host`: `local`, or who acts there.
+fn host_identity(session: &Session, host: HostId) -> String {
+	if host == LOCAL {
+		return String::from("local");
+	}
+	session
+		.host(host)
+		.map_or_else(String::new, |h| h.identity.as_ref().map_or_else(|| h.address().to_owned(), ToString::to_string))
+}
+
+/// Records root `i`'s expansion, scroll anchor and selection in the store.
+fn remember(files: &mut Files, identity: &str, i: usize) {
+	let Some(root) = files.roots.get(i) else { return };
+	if !root.loaded() {
+		return;
+	}
+	let tree = &root.tree;
+	let mut open = Vec::new();
+	let mut stack = vec![tree.root()];
+	while let Some(at) = stack.pop() {
+		for &kid in tree.kids(at) {
+			if tree.kind(kid).is_dir() && tree.is_open(kid) && tree.load(kid) == Load::Loaded {
+				open.push(String::from_utf8_lossy(&tree.rel(kid)).into_owned());
+				stack.push(kid);
+			}
+		}
+		if open.len() >= persist::MAX_OPEN {
+			break;
+		}
+	}
+	let top_row = (root.scroll / stencil_kit::TREE_ROW) as usize;
+	let top = root.flat.get(top_row).map(|r| {
+		(String::from_utf8_lossy(&tree.rel(r.node)).into_owned(), root.scroll - top_row as f32 * stencil_kit::TREE_ROW)
+	});
+	let sel = root
+		.sel
+		.iter()
+		.take(64)
+		.filter_map(|i| root.flat.get(i))
+		.map(|r| String::from_utf8_lossy(&tree.rel(r.tail)).into_owned())
+		.collect();
+	let path = root.key.path.clone();
+	files.store.put(identity, &path, persist::Saved { open, top, sel });
+}
+
+/// Saves the shown root's state (debounced to disk by the store).
+pub fn save_state(session: &mut Session) {
+	let Some(host) = session.files.root().map(|r| r.key.host) else { return };
+	let identity = host_identity(session, host);
+	remember(&mut session.files, &identity, 0);
+}
+
+/// Pins (or unpins with `None`) the active tab's root.
+pub fn pin(session: &mut Session, key: Option<RootKey>) {
+	let Some(tab) = session.tab().map(|t| t.id) else { return };
+	match key {
+		Some(key) => {
+			session.files.pins.insert(tab, key.clone());
+			show_root(session, key);
+		},
+		None => {
+			session.files.pins.remove(&tab);
+			session.files.following = None;
+			follow(session);
+		},
+	}
+	session.files.generation += 1;
+}
+
+/// Drains the engines, merges what they sent and says what the view must
+/// do; `None` when nothing changed.
+pub fn poll(session: &mut Session) -> Option<Vec<Effect>> {
+	if session.files.hold {
+		return None;
+	}
+	let mut effects = Vec::new();
+	let mut changed = false;
+	let hosts: Vec<HostId> = session.files.backends.iter().map(|(h, _)| *h).collect();
+	let view = view_of(&session.settings.file_tree);
+	for host in hosts {
+		let backend = session.files.backends.iter().find(|(h, _)| *h == host).map(|(_, b)| b);
+		let events: Vec<Event> = backend.map(|b| std::iter::from_fn(|| b.try_recv()).collect()).unwrap_or_default();
+		changed |= !events.is_empty();
+		session.files.counts.0 += events.len() as u64;
+		// Listings gather into runs; anything else applies alone, in order.
+		let mut run = Vec::new();
+		for event in events {
+			if matches!(event, Event::Listed { .. } | Event::Delta { .. } | Event::Failed { .. }) {
+				run.push(event);
+				continue;
+			}
+			apply_run(session, host, &mut run, view, &mut effects);
+			apply(session, host, event, view, Rows::Now, &mut effects);
+		}
+		apply_run(session, host, &mut run, view, &mut effects);
+	}
+	session.files.persist_tick();
+	if changed {
+		session.files.generation += 1;
+		Some(effects)
+	} else {
+		None
+	}
+}
+
+impl Files {
+	/// Writes the store when it is due.
+	fn persist_tick(&mut self) {
+		if !self.headless {
+			self.store.flush_due(false);
+		}
+	}
+}
+
+/// When a merged listing reaches the rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rows {
+	/// At once, as splices (a short run).
+	Now,
+	/// Once the run is merged: [`apply_run`] rebuilds them.
+	Later,
+}
+
+/// Applies a run of listing events (drained): one by one when short,
+/// else merged into the tree first and the rows rebuilt once, with the
+/// selection carried over by node ([`Held`]) and restores and reveals
+/// finished on the new rows.
+fn apply_run(session: &mut Session, host: HostId, run: &mut Vec<Event>, view: View, effects: &mut Vec<Effect>) {
+	if run.len() <= SPLICED_RUN {
+		for event in run.drain(..) {
+			apply(session, host, event, view, Rows::Now, effects);
+		}
+		return;
+	}
+	let Some(held) = session.files.roots.first().filter(|r| r.key.host == host).map(Held::of) else {
+		run.clear();
+		return;
+	};
+	for event in run.drain(..) {
+		apply(session, host, event, view, Rows::Later, effects);
+	}
+	let Some(root) = session.files.roots.first_mut() else { return };
+	root.rebuild(view);
+	held.restore(root);
+	restore_view(root, effects);
+	finish_reveal(root, view, effects);
+}
+
+/// A root's selection by node while its rows are rebuilt: each node with
+/// a fingerprint of its folder and name, so a slot a merge freed and
+/// reused for another entry is not taken for it.
+struct Held {
+	/// Selected rows' nodes, ascending by row.
+	rows:   Vec<(NodeIx, u64)>,
+	/// The cursor row's node.
+	cursor: Option<(NodeIx, u64)>,
+	/// The anchor row's node.
+	anchor: Option<(NodeIx, u64)>,
+}
+
+impl Held {
+	/// Holds `root`'s selection (its rows must match its tree).
+	fn of(root: &Root) -> Self {
+		let (tree, flat) = (&root.tree, &root.flat);
+		let at = |i: usize| flat.get(i).map(|r| (r.tail, fingerprint(tree, r.tail)));
+		Self {
+			rows:   root.sel.iter().filter_map(at).collect(),
+			cursor: root.sel.cursor().and_then(at),
+			anchor: root.sel.anchor().and_then(at),
+		}
+	}
+
+	/// Selects the held nodes' rows in `root`'s rebuilt rows (a row holds a
+	/// node anywhere along its compact chain); nodes gone drop out.
+	fn restore(self, root: &mut Root) {
+		let tree = &root.tree;
+		let alive = |&(n, print): &(NodeIx, u64)| tree.is_live(n) && fingerprint(tree, n) == print;
+		let mut want: HashMap<NodeIx, usize> = HashMap::new();
+		for held in self.rows.iter().chain(&self.cursor).chain(&self.anchor).filter(|h| alive(h)) {
+			want.insert(held.0, usize::MAX);
+		}
+		if !want.is_empty() {
+			for (i, row) in root.flat.rows().iter().enumerate() {
+				let mut at = row.tail;
+				for _ in 0..=row.span {
+					if let Some(slot) = want.get_mut(&at) {
+						*slot = i;
+					}
+					at = tree.parent(at);
+				}
+			}
+		}
+		let row_of = |h: &(NodeIx, u64)| want.get(&h.0).copied().filter(|&i| i != usize::MAX);
+		let mut rows: Vec<usize> = self.rows.iter().filter_map(row_of).collect();
+		rows.sort_unstable();
+		root.sel.reset(rows, self.cursor.as_ref().and_then(row_of), self.anchor.as_ref().and_then(row_of));
+	}
+}
+
+/// A node's folder and name, hashed.
+fn fingerprint(tree: &Tree, ix: NodeIx) -> u64 {
+	use std::hash::{Hash, Hasher};
+	let mut h = std::hash::DefaultHasher::new();
+	tree.parent(ix).hash(&mut h);
+	tree.name(ix).hash(&mut h);
+	h.finish()
+}
+
+/// Applies one event from host `host`'s engine; a listing reaches the rows
+/// per `rows`.
+fn apply(session: &mut Session, host: HostId, event: Event, view: View, rows: Rows, effects: &mut Vec<Effect>) {
+	if let Event::Resolved { dir, root } = event {
+		session.files.resolving.remove(&host);
+		session.files.projects.insert((host, dir.clone()), root);
+		// The latest wanted directory may differ: follow again.
+		follow(session);
+		return;
+	}
+	if let Event::OpDone { id, outcome } = event {
+		op_done(session, id, outcome, effects);
+		return;
+	}
+	let files = &mut session.files;
+	let Some(root) = files.roots.first_mut().filter(|r| r.key.host == host) else { return };
+	match event {
+		Event::Opened { root: path, repo, error } => {
+			if path != root.key.path {
+				return;
+			}
+			root.opened = true;
+			root.repo = repo;
+			root.error = error;
+			root.tree.set_statuses(StatusMap::default());
+			if root.error.is_some() {
+				return;
+			}
+			// Re-list everything listed before (a switch back, a reconnect):
+			// merges keep every node, so nothing jumps.
+			let mut dirs = vec![root.tree.root()];
+			let mut i = 0;
+			while i < dirs.len() {
+				let at = dirs[i];
+				i += 1;
+				for &kid in root.tree.kids(at) {
+					if root.tree.kind(kid).is_dir() && root.tree.load(kid) == Load::Loaded {
+						dirs.push(kid);
+					}
+				}
+			}
+			let top = root.tree.root();
+			let asks: Vec<(NodeIx, Prio)> = dirs
+				.into_iter()
+				.map(|dir| (dir, if dir == top || root.tree.is_open(dir) { Prio::Visible } else { Prio::Prefetch }))
+				.collect();
+			for (dir, prio) in asks {
+				files.list(dir, prio);
+			}
+		},
+		Event::Listed { dir, listing } => {
+			listed(files, &dir, &listing, view, rows, effects);
+		},
+		Event::Delta { dir, added, removed } => {
+			let Some(node) = root.tree.resolve(&dir).filter(|&n| root.tree.load(n) == Load::Loaded) else {
+				return;
+			};
+			let current = kids_listing(&root.tree, node);
+			let full = current.patched(&added, &removed);
+			files.counts.1 += 1;
+			listed(files, &dir, &full, view, rows, effects);
+		},
+		Event::Failed { dir, error } => {
+			let Some(node) = root.tree.resolve(&dir) else { return };
+			root.asked.remove(&node);
+			root.tree.fail(node, error);
+			if rows == Rows::Now {
+				root.flat.refresh(&root.tree, view, node);
+				root.follow_splices();
+			}
+			if root.reveal.as_ref().is_some_and(|(p, _)| p.starts_with(&dir)) {
+				root.reveal = None;
+			}
+		},
+		Event::Status { delta, summary, ms } => {
+			root.status = (root.status.0 + 1, ms);
+			root.summary = Some(summary);
+			if !delta.is_empty() {
+				root.tree.apply_status(&delta);
+				root.repaint += 1;
+			}
+		},
+		Event::Matches { generation, items, total, indexed, done, ms } => {
+			let Some(filter) = root.filter.as_mut().filter(|f| f.generation == generation) else { return };
+			matches(filter, &root.tree, &items, total, indexed, done, ms, effects);
+		},
+		Event::Live(on) => {
+			root.live = on;
+			files.live = on;
+		},
+		Event::Resolved { .. } | Event::OpDone { .. } => {},
+	}
+}
+
+/// A folder's listing arrived (first, full or patched): merge it, keep
+/// rows and selection in step (with [`Rows::Now`]; [`apply_run`] does it
+/// after a run), and carry on restores, reveals and ⌥→.
+fn listed(files: &mut Files, dir: &[u8], listing: &Listing, view: View, rows: Rows, effects: &mut Vec<Effect>) {
+	let Some(root) = files.roots.first_mut() else { return };
+	let Some(node) = root.tree.resolve(dir) else { return };
+	if !root.tree.kind(node).is_dir() {
+		return;
+	}
+	if let Some(at) = root.asked.remove(&node) {
+		root.last_list = at.elapsed().as_secs_f32() * 1000.0;
+	}
+	let first = !root.loaded();
+	root.tree.merge(node, listing);
+	if first && node == root.tree.root() {
+		root.first_rows = Some(root.opened_at.elapsed().as_secs_f32() * 1000.0);
+	}
+	if rows == Rows::Now {
+		if first && node == root.tree.root() {
+			root.flat.rebuild(&root.tree, view);
+		} else {
+			root.flat.refresh(&root.tree, view, node);
+		}
+		root.follow_splices();
+	}
+	let mut asks: Vec<(NodeIx, Prio)> = Vec::new();
+	// ⌥→ spends its row budget on what each folder it opened lists, and
+	// stops opening folders once that runs out.
+	let deep = root.deep.0.remove(&node);
+	if deep {
+		let before = root.deep.1;
+		root.deep.1 = before.saturating_sub(root.tree.kids(node).len());
+		if before > 0 && root.deep.1 == 0 {
+			let (text, sub) = DEEP_STOPPED;
+			effects.push(Effect::Toast { text: text.to_owned(), sub: sub.to_owned(), error: false, undo: false });
+		}
+	}
+	for j in 0..root.tree.kids(node).len() {
+		let kid = root.tree.kids(node)[j];
+		if !root.tree.kind(kid).is_dir() || !view.shows(&root.tree, kid) {
+			continue;
+		}
+		let rel = root.tree.rel(kid);
+		let restoring = root.restore.remove(&rel);
+		let revealing = root
+			.reveal
+			.as_ref()
+			.is_some_and(|(p, _)| p.len() > rel.len() && p.starts_with(&rel) && p[rel.len()] == b'/');
+		let deeper = deep && !root.tree.flags(kid).has(Flags::IGNORED) && root.deep.1 > 0;
+		if restoring || revealing || deeper {
+			root.tree.set_open(kid, true);
+			if deeper {
+				root.deep.0.insert(kid);
+				root.deep.1 = root.deep.1.saturating_sub(root.tree.kids(kid).len());
+			}
+			if root.tree.load(kid) == Load::Loaded {
+				if rows == Rows::Now
+					&& let Some(i) = root.flat.find(&root.tree, kid)
+				{
+					root.flat.expand(&root.tree, view, i);
+				}
+			} else {
+				asks.push((kid, if revealing { Prio::Reveal } else if restoring { Prio::Restore } else { Prio::Visible }));
+			}
+		}
+	}
+	// Compact folders: an open folder holding one folder lists it too, so
+	// the chain shows as one row.
+	if view.compact && root.tree.is_open(node) {
+		let mut shown = root.tree.kids(node).iter().filter(|&&k| view.shows(&root.tree, k));
+		if let (Some(&only), None) = (shown.next(), shown.next())
+			&& root.tree.kind(only) == Kind::Dir
+			&& root.tree.load(only) == Load::Unloaded
+		{
+			root.tree.set_open(only, true);
+			asks.push((only, Prio::Visible));
+		}
+	}
+	if rows == Rows::Now {
+		root.follow_splices();
+		restore_view(root, effects);
+		finish_reveal(root, view, effects);
+	}
+	for (kid, prio) in asks {
+		files.list(kid, prio);
+	}
+}
+
+/// Applies a restored scroll anchor and selection once their rows exist.
+fn restore_view(root: &mut Root, effects: &mut Vec<Effect>) {
+	if let Some((path, off)) = root.restore_top.clone()
+		&& let Some(node) = root.tree.resolve(&path)
+		&& let Some(i) = root.flat.find(&root.tree, node)
+	{
+		root.restore_top = None;
+		root.scroll = i as f32 * stencil_kit::TREE_ROW + off;
+		effects.push(Effect::Restored);
+	}
+	if !root.restore_sel.is_empty() {
+		let found: Vec<usize> = root
+			.restore_sel
+			.iter()
+			.filter_map(|p| root.tree.resolve(p))
+			.filter_map(|n| root.flat.find(&root.tree, n))
+			.collect();
+		if !found.is_empty() && found.len() == root.restore_sel.len() {
+			root.restore_sel.clear();
+			root.sel.clear();
+			for (k, i) in found.into_iter().enumerate() {
+				if k == 0 {
+					root.sel.select_only(i);
+				} else {
+					root.sel.toggle(i);
+				}
+			}
+		}
+	}
+}
+
+/// Finishes a reveal whose ancestors are listed: selects the row and
+/// scrolls it into view.
+fn finish_reveal(root: &mut Root, view: View, effects: &mut Vec<Effect>) {
+	let Some((path, _)) = root.reveal.clone() else { return };
+	let (node, exact) = root.tree.nearest(&path);
+	if !exact {
+		// Ask for the next ancestor when it isn't listing yet.
+		return;
+	}
+	root.reveal = None;
+	let _ = view;
+	if let Some(i) = root.flat.find(&root.tree, node) {
+		// A restored multi-selection holding the row stays.
+		if !root.sel.contains(i) {
+			root.sel.select_only(i);
+		}
+		effects.push(Effect::Scroll(i));
+	}
+}
+
+/// Builds `node`'s current children as a listing (to patch deltas onto).
+fn kids_listing(tree: &Tree, node: NodeIx) -> Listing {
+	let mut out = Listing::with_capacity(tree.kids(node).len());
+	for &kid in tree.kids(node) {
+		out.push(tree.name(kid), tree.kind(kid), tree.flags(kid));
+	}
+	out
+}
+
+/// Filter results arrived: rebuild the results tree, cursor on the best.
+#[expect(clippy::too_many_arguments, reason = "one event's fields")]
+fn matches(
+	filter: &mut Filtered,
+	main: &Tree,
+	items: &[Match],
+	total: u32,
+	indexed: u32,
+	done: bool,
+	ms: f32,
+	effects: &mut Vec<Effect>,
+) {
+	filter.total = total;
+	filter.indexed = indexed;
+	filter.done = done;
+	filter.ms = ms;
+	filter.answered = true;
+	let best = items.first().map(|m| m.path.clone());
+	let mut paths: Vec<(&[u8], bool)> = items.iter().take(MATCH_CAP).map(|m| (m.path.as_slice(), m.dir)).collect();
+	paths.sort_unstable_by(|a, b| a.0.cmp(b.0));
+	// The builder hands back each match's node: resolving 5 000 paths
+	// again took most of the UI thread's share.
+	let (tree, nodes) = Tree::from_paths(paths.iter().copied(), main.statuses());
+	filter.tree = tree;
+	filter.matched = nodes.into_iter().collect();
+	let view = View { hidden: true, ignored: true, compact: false };
+	filter.flat.rebuild(&filter.tree, view);
+	let _ = filter.flat.take_splices();
+	filter.sel.clear();
+	if let Some(i) = best.and_then(|p| filter.tree.resolve(&p)).and_then(|n| filter.flat.find(&filter.tree, n)) {
+		filter.sel.select_only(i);
+		effects.push(Effect::Scroll(i));
+	}
+}
+
+/// Types `query` into the filter (empty clears it).
+pub fn set_filter(session: &mut Session, query: &str) {
+	let files = &mut session.files;
+	let Some(host) = files.root().map(|r| r.key.host) else { return };
+	files.next_filter += 1;
+	let generation = files.next_filter;
+	let Some(root) = files.roots.first_mut() else { return };
+	if query.is_empty() {
+		root.filter = None;
+	} else {
+		let scroll = root.filter.as_ref().map_or(root.scroll, |f| f.scroll);
+		let old = root.filter.take();
+		let mut filter = Filtered {
+			query: query.to_owned(),
+			generation,
+			tree: Tree::new(),
+			flat: Flat::default(),
+			sel: Selection::default(),
+			total: 0,
+			indexed: 0,
+			done: false,
+			ms: 0.0,
+			answered: false,
+			matched: HashSet::new(),
+			scroll,
+		};
+		// Keep showing the last results until the new ones arrive.
+		if let Some(old) = old.filter(|o| o.answered) {
+			filter.tree = old.tree;
+			filter.flat = old.flat;
+			filter.sel = old.sel;
+			filter.matched = old.matched;
+			filter.answered = true;
+			filter.indexed = old.indexed;
+		}
+		root.filter = Some(filter);
+	}
+	files.send(host, Request::Filter { generation, query: query.to_owned() });
+	files.generation += 1;
+}
+
+/// Starts revealing `rel` (listing its ancestors as needed).
+pub fn reveal(session: &mut Session, rel: RelPath, focus: bool) {
+	if let Some(root) = session.files.roots.first_mut() {
+		root.filter = None;
+	}
+	open_to(session, rel, focus);
+}
+
+/// Opens `rel`'s ancestors in the shown root's rows, listing the first
+/// unlisted one, and selects `rel` once it shows (at once when it does).
+fn open_to(session: &mut Session, rel: RelPath, focus: bool) {
+	let view = view_of(&session.settings.file_tree);
+	let files = &mut session.files;
+	let Some(root) = files.roots.first_mut() else { return };
+	// Open every listed ancestor; list the first unlisted one.
+	let mut at = root.tree.root();
+	let mut asks = Vec::new();
+	let parts: Vec<&[u8]> = rel.split(|&c| c == b'/').filter(|p| !p.is_empty()).collect();
+	for (k, part) in parts.iter().enumerate() {
+		let last = k + 1 == parts.len();
+		let next = root.tree.child(at, part, true).or_else(|| if last { root.tree.child(at, part, false) } else { None });
+		let Some(next) = next else {
+			if root.tree.load(at) != Load::Loaded {
+				asks.push(at);
+			}
+			break;
+		};
+		if !last {
+			root.tree.set_open(next, true);
+			if root.tree.load(next) == Load::Loaded {
+				if let Some(i) = root.flat.find(&root.tree, next)
+					&& root.flat.subtree_end(i) == i + 1
+				{
+					root.flat.expand(&root.tree, view, i);
+				}
+			} else {
+				asks.push(next);
+				break;
+			}
+		}
+		at = next;
+	}
+	root.follow_splices();
+	root.reveal = Some((rel, focus));
+	let mut effects = Vec::new();
+	finish_reveal(root, view, &mut effects);
+	for node in asks {
+		files.list(node, Prio::Reveal);
+	}
+	if let Some(Effect::Scroll(i)) = effects.first() {
+		session.files.pending_scroll = Some(*i);
+	}
+	session.files.generation += 1;
+}
+
+/// Runs a file operation; its outcome arrives through [`poll`].
+pub fn run_op(session: &mut Session, op: Op, label: String, open: bool, rename: bool) {
+	let Some(host) = session.files.root().map(|r| r.key.host) else { return };
+	let files = &mut session.files;
+	files.next_op += 1;
+	let id = files.next_op;
+	files.pending.insert(id, Pending { host, kind: Step::Do, label, open, rename });
+	files.send(host, Request::Op { id, change: Change::Run(op) });
+	files.generation += 1;
+}
+
+/// Undoes (`redo == false`) or redoes the last step; `false` when there is
+/// none.
+pub fn undo(session: &mut Session, redo: bool) -> bool {
+	let files = &mut session.files;
+	let Some(step) = (if redo { files.redo.pop() } else { files.undo.pop() }) else { return false };
+	files.next_op += 1;
+	let id = files.next_op;
+	let kind = if redo { Step::Redo } else { Step::Undo };
+	files.pending.insert(id, Pending { host: step.host, kind, label: step.label, open: false, rename: false });
+	files.send(step.host, Request::Op { id, change: Change::Revert(step.record) });
+	files.generation += 1;
+	true
+}
+
+/// An operation finished: history, toast, selection and editor blocks.
+fn op_done(session: &mut Session, id: u32, outcome: Outcome, effects: &mut Vec<Effect>) {
+	let files = &mut session.files;
+	let Some(pending) = files.pending.remove(&id) else { return };
+	let host = pending.host;
+	let ok = outcome.errors.is_empty();
+	if let Some(record) = outcome.record.clone() {
+		let step = Undoable { host, record: record.clone(), label: pending.label.clone() };
+		match pending.kind {
+			Step::Do => {
+				files.undo.push(step);
+				files.redo.clear();
+			},
+			Step::Undo => files.redo.push(step),
+			Step::Redo => files.undo.push(step),
+		}
+		follow_record(host, &record, effects);
+	}
+	let (text, error) = match (pending.kind, ok) {
+		(Step::Do, true) => (pending.label.clone(), false),
+		(Step::Undo, true) => (format!("Undid: {}", pending.label), false),
+		(Step::Redo, true) => (format!("Redid: {}", pending.label), false),
+		(_, false) if outcome.done.is_empty() && outcome.record.is_none() => {
+			(format!("Couldn't {}", lower_first(&pending.label)), true)
+		},
+		(_, false) => (format!("{} (with errors)", pending.label), true),
+	};
+	// Paths under the shown root read relative to it (the name stays in
+	// view where a long absolute path would cut it off).
+	let base = files.roots.first().filter(|r| r.key.host == host).map(|r| r.key.path.clone());
+	let shown = |p: &PathBuf| {
+		base.as_ref()
+			.and_then(|b| rel_of(b, p))
+			.filter(|rel| !rel.is_empty())
+			.map_or_else(|| p.display().to_string(), |rel| String::from_utf8_lossy(&rel).into_owned())
+	};
+	let sub = outcome
+		.errors
+		.first()
+		.map(|(p, e)| format!("{} — {e}", shown(p)))
+		.or_else(|| outcome.done.first().map(shown))
+		.unwrap_or_default();
+	effects.push(Effect::Toast {
+		text,
+		sub,
+		error,
+		undo: pending.kind == Step::Do && outcome.record.is_some(),
+	});
+	// Select what the operation made: its rows may show already (the
+	// watcher can beat the outcome) or wait for a listing, maybe of a
+	// folder nobody listed yet (a paste into a closed folder).
+	let mut made = None;
+	if let Some(root) = files.roots.first_mut().filter(|r| r.key.host == host) {
+		let rels: Vec<RelPath> = outcome.done.iter().filter_map(|p| rel_of(&root.key.path, p)).collect();
+		if let Some(first) = rels.first().cloned() {
+			root.restore_sel = rels;
+			made = Some(first);
+		}
+	}
+	if pending.open
+		&& let [one] = outcome.done.as_slice()
+	{
+		effects.push(Effect::Preview(host, one.clone()));
+	}
+	if pending.rename
+		&& let [one] = outcome.done.as_slice()
+	{
+		effects.push(Effect::Rename(one.clone()));
+	}
+	if let Some(first) = made {
+		open_to(session, first, false);
+		if let Some(root) = session.files.roots.first_mut() {
+			restore_view(root, effects);
+		}
+	}
+	let files = &mut session.files;
+	if let Some((cut_host, cut)) = &files.cut
+		&& *cut_host == host
+		&& matches!(outcome.record, Some(UndoRecord::Moved { .. }))
+	{
+		let _ = cut;
+		files.cut = None;
+	}
+}
+
+/// Editor blocks follow what a record did.
+fn follow_record(host: HostId, record: &UndoRecord, effects: &mut Vec<Effect>) {
+	match record {
+		UndoRecord::Renamed { from, to } => effects.push(Effect::Moved(host, from.clone(), to.clone())),
+		UndoRecord::Moved { pairs } => {
+			for (from, to) in pairs {
+				effects.push(Effect::Moved(host, from.clone(), to.clone()));
+			}
+		},
+		UndoRecord::Trashed { items } => {
+			for t in items {
+				effects.push(Effect::Removed(host, t.from.clone()));
+			}
+		},
+		UndoRecord::Created { .. } | UndoRecord::Copied { .. } | UndoRecord::Restored { .. } => {},
+	}
+}
+
+/// `text` with its first letter lowercased ("Move 3 items" → "move 3
+/// items").
+fn lower_first(text: &str) -> String {
+	let mut chars = text.chars();
+	chars.next().map_or_else(String::new, |c| c.to_lowercase().chain(chars).collect())
+}
+
+/// Rebuilds every root's rows (a view setting changed).
+pub fn rebuild_rows(session: &mut Session) {
+	let view = view_of(&session.settings.file_tree);
+	let opts = Files::opts(&session.settings.file_tree);
+	let files = &mut session.files;
+	for root in &mut files.roots {
+		root.rebuild(view);
+		root.sel.clear();
+	}
+	for (_, b) in &files.backends {
+		b.send(Request::SetOpts(opts));
+	}
+	files.generation += 1;
+}
+
+/// Asks the shown root's engine to re-read git status (window focus, a
+/// finished command under the root).
+pub fn refresh_status(session: &Session) {
+	if let Some(root) = session.files.root() {
+		session.files.send(root.key.host, Request::Refresh);
+	}
+}
+
+/// Every open-state flag along a row's chain.
+pub fn set_row_open(tree: &mut Tree, row: Row, open: bool) {
+	let mut at = row.tail;
+	loop {
+		tree.set_open(at, open);
+		if at == row.node || at == NodeIx::NONE {
+			break;
+		}
+		at = tree.parent(at);
+	}
+}
+
+/// Absolute paths of rows `rows` (the tails of compact rows).
+pub fn paths_of(root: &Root, rows: impl IntoIterator<Item = usize>) -> Vec<PathBuf> {
+	let (tree, flat, _) = root.shown();
+	rows
+		.into_iter()
+		.filter_map(|i| flat.get(i))
+		.map(|r| root.abs(&tree.rel(r.tail)))
+		.collect()
+}
+
+/// The selection normalized to top-most rows (a selected folder swallows
+/// its selected descendants).
+pub fn top_most(root: &Root) -> Vec<usize> {
+	let (_, flat, sel) = root.shown();
+	let mut out: Vec<usize> = Vec::new();
+	let mut end = 0;
+	for i in sel.iter() {
+		if i < end {
+			continue;
+		}
+		out.push(i);
+		end = flat.subtree_end(i);
+	}
+	out
+}
+
+/// Whether `path` is on host `host` under root `root` (for reveal).
+pub fn under_root(root: &Root, host: HostId, path: &Path) -> Option<RelPath> {
+	(root.key.host == host).then(|| rel_of(&root.key.path, path)).flatten()
+}
