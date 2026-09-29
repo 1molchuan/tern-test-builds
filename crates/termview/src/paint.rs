@@ -221,6 +221,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				// The cluster being placed and its first glyph's shaped x.
 				let mut cluster = (u32::MAX, 0.0);
 				for grun in &line.runs {
+					let run_glyphs = para.run_glyphs(cx.fonts, grun, mask, scale);
 					for g in &grun.glyphs {
 						if g.cluster != cluster.0 {
 							cluster = (g.cluster, g.x);
@@ -235,7 +236,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 							},
 							None => left + g.x,
 						};
-						let (key, pen) = para.glyph_key(cx.fonts, grun, g, mask, scale, x * scale);
+						let (key, pen) = run_glyphs.key(g, x * scale);
 						glyphs.push(gfx::GlyphInstance {
 							key: gfx::GlyphKey(key.0),
 							x:   pen / scale,

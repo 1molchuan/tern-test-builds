@@ -68,7 +68,8 @@
 //! what it shows (a node under its top keeps its place), and at the end the
 //! view stays tail-locked above the dock. A focused surface editor's caret
 //! takes the IME field ([`Grid::set_caret`]); keys go to the program as
-//! always.
+//! always, and a plain Return in the dock's editor (sending, in a chat)
+//! tail-locks the view again. The scrollbar's track ends above the dock.
 //!
 //! A shell prompt's bar ([`stencil_term::PromptBar`]) is a gap of one row's
 //! height the layout inserts above the prompt's input line (no grid row, no
@@ -370,6 +371,9 @@ pub struct Grid {
 	/// The focused surface editor's caret (viewport px): the IME field
 	/// follows it instead of the terminal cursor.
 	caret_at:  Option<gfx::Rect>,
+	/// The focused surface editor sits in the dock (the program's
+	/// composer): a plain Return in it sends, so it re-locks the tail.
+	composer:  bool,
 	/// Predictive local echo for a far-away program ([`predict`]).
 	predict:   predict::Predictor,
 	/// Width reserved at the right edge for a sheet in the layer (px,
@@ -683,9 +687,13 @@ impl Grid {
 		Some(((-top).clamp(0.0, h), (view - top).clamp(0.0, h)))
 	}
 
-	/// Puts the IME field at a focused surface editor's caret (viewport
-	/// px), or back at the terminal cursor with `None`.
-	pub fn set_caret<A: 'static>(&mut self, ui: &mut Ui<A>, caret: Option<gfx::Rect>) {
+	/// Puts the IME field at a focused surface editor's caret element, or
+	/// back at the terminal cursor with `None`. A caret inside the dock
+	/// marks that editor as the composer: sending from it (a plain Return)
+	/// follows the live end again.
+	pub fn set_caret<A: 'static>(&mut self, ui: &mut Ui<A>, caret: Option<NodeId>) {
+		self.composer = caret.is_some_and(|c| ui.ancestors(c).any(|a| a == self.dock));
+		let caret = caret.map(|c| ui.rect(c));
 		if self.caret_at == caret {
 			return;
 		}
@@ -1078,6 +1086,13 @@ impl Grid {
 		// on `.tv` would restyle every surface block whenever the dock grows.
 		let bottom = format!("calc({dock}px + var(--tv-py, 0px))");
 		ui.set_style_prop(self.blocks_el, "bottom", &bottom);
+		// The scrollbar's track is the viewport's: it ends above the dock.
+		let bar = if dock > 0.0 {
+			format!("calc({dock}px + var(--tv-py, 0px) + 2px)")
+		} else {
+			String::new()
+		};
+		ui.set_style_prop(self.bar, "bottom", &bar);
 		ui.set_style_prop(self.pill, "--tv-dock-h", &format!("{dock}px"));
 		let first = owner.map_or_else(|| -i64::try_from(history).unwrap_or(i64::MAX), |(row, _)| row);
 		self.live = prompts.iter().find(|(_, b)| b.live).map(|&(row, _)| row);
@@ -1236,10 +1251,15 @@ impl Grid {
 
 	/// Back to the live end, tail-locked.
 	pub fn scroll_to_end<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
-		self.pos.follow = true;
-		self.anchor = None;
+		self.follow();
 		term.scroll(i32::MIN);
 		self.draw(ui, term);
+	}
+
+	/// Tail-locks the view from the next layout on.
+	fn follow(&mut self) {
+		self.pos.follow = true;
+		self.anchor = None;
 	}
 
 	/// Scrolls `target` into view, placed by `align`.
@@ -1672,6 +1692,11 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		},
 		Press::Send(key, mods) => {
 			if let Some(term) = term.as_deref_mut() {
+				// Sending from the composer brings the reply into view, like
+				// a chat: the view follows the transcript's end again.
+				if key == TermKey::Enter && mods == Mods::EMPTY && grid.composer {
+					grid.follow();
+				}
 				grid.predict.key(stroke(key, mods), term.screen(), ui.now);
 				send_key(term, key, mods);
 			}
