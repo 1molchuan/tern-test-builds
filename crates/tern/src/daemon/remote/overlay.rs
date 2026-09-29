@@ -51,15 +51,27 @@ impl Infra {
 	}
 }
 
+/// The least idle timeout of an iroh connection: iroh keeps the relay path
+/// open this long (its `RELAY_PATH_MAX_IDLE_TIMEOUT`), so a connection
+/// that dies sooner never fails over to it when its direct path goes.
+const CONNECTION_IDLE: Duration = Duration::from_secs(30);
+/// How long a direct path may go silent (three [`KEEP_ALIVE`]s missed)
+/// before it is abandoned and the connection carries on over the relay.
+const PATH_IDLE: Duration = Duration::from_millis(6_500);
+
 /// iroh's transport settings with ours: keep-alives as for direct
-/// connections, the idle timeout, and stream limits (see
-/// [`super::tls`]).
+/// connections on the connection and on every path, dead direct paths
+/// dropped after [`PATH_IDLE`], the idle timeout (`idle`, at least
+/// [`CONNECTION_IDLE`]: losing a path is iroh's to survive, not a lost
+/// connection), and stream limits (see [`super::tls`]).
 pub(super) fn transport(idle: Duration, bidi: u32, uni: u32) -> QuicTransportConfig {
 	let mut config = QuicTransportConfig::builder()
 		.keep_alive_interval(KEEP_ALIVE)
+		.default_path_keep_alive_interval(KEEP_ALIVE)
+		.default_path_max_idle_timeout(PATH_IDLE)
 		.max_concurrent_bidi_streams(bidi.into())
 		.max_concurrent_uni_streams(uni.into());
-	if let Ok(idle) = idle.try_into() {
+	if let Ok(idle) = idle.max(CONNECTION_IDLE).try_into() {
 		config = config.max_idle_timeout(Some(idle));
 	}
 	config.build()

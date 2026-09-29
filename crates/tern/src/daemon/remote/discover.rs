@@ -150,9 +150,6 @@ async fn probe(addr: SocketAddr) -> bool {
 	};
 	if let Ok(connecting) = endpoint.connect_with(config, addr, "tern") {
 		let _ = tokio::time::timeout(PROBE_TIMEOUT, connecting).await;
-		// Let the refusal's close go out, so the host drops the connection
-		// at once instead of holding a handshake slot until its deadline.
-		let _ = tokio::time::timeout(PROBE_TIMEOUT, endpoint.wait_idle()).await;
 	}
 	seen.lock().is_some()
 }
