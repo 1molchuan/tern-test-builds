@@ -47,7 +47,7 @@ use crate::{
 		paint::{self, Frame, Row, ink},
 	},
 	find::{FindBar, Mode, Target},
-	keys::{Chord, chord},
+	keys::Chord,
 	limits,
 	work::{self, Budget, Handle, Task},
 };
@@ -1316,6 +1316,7 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	if app.keeps(&key, ev.mods) {
 		return;
 	}
+	let chord = app.chord(&key, ev.mods);
 	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
 		return;
 	};
@@ -1323,7 +1324,7 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	match key {
 		stencil_ui::Key::PageUp => view.move_by(ui, -page, ev.mods.shift),
 		stencil_ui::Key::PageDown => view.move_by(ui, page, ev.mods.shift),
-		_ => match chord(&key, ev.mods) {
+		_ => match chord {
 			Some(Chord::Find(_)) => view.find.show(ui, Mode::Find, false, None),
 			Some(Chord::Goto) => {
 				view.find.show(ui, Mode::Goto, false, None);

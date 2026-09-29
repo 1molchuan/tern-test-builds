@@ -37,10 +37,14 @@
 //!   subtrees, generated pseudo-elements, SVG content, unnamed `svg` icons and
 //!   generic leaves with nothing to say. `visibility: hidden` elements are
 //!   skipped but their visible descendants stay.
-//! - Bounds are the border boxes in viewport CSS px (the host's view points)
-//!   through transforms and scroll offsets; scroll containers report their
-//!   scroll position and range and clip their children (AccessKit drops
-//!   children scrolled far out of view).
+//! - Bounds are the border boxes through transforms and scroll offsets, in
+//!   viewport CSS px (the host's view points) composed with the `transform`s
+//!   of their ancestors: an exposed element clipping its content (a scroll
+//!   container) whose place is a translation and axis-aligned scale carries
+//!   its position and scroll offset as its `transform`, and its own bounds
+//!   and those below it are in its unscrolled content space. Scroll
+//!   containers report their scroll position and range and clip their
+//!   children (AccessKit drops children scrolled far out of view).
 //!
 //! Text fields expose their value (masked for `type="password"`), their
 //! caret and selection as a `text_selection`, and one `TextRun` child per
@@ -67,13 +71,14 @@
 //! changed nodes and their ancestors (whose names may come from their
 //! content), the elements naming or describing themselves after them by
 //! `id` or `<label>`, and scroll containers around moved content; moved
-//! subtrees only refresh their bounds. Everything else is reused as the
-//! last update left it. The update carries the nodes whose value changed
-//! (a parent whose children changed among them) and every node newly
-//! reachable; the platform drops what is no longer reachable. The first
-//! update, and one asked for with `full` (an assistive technology just
-//! activated), carries the complete tree and its
-//! [`TreeInfo`](accesskit::TreeInfo); incremental ones leave it out.
+//! subtrees only refresh their bounds, down to content whose place in its
+//! scroll container's content space stands (scrolling one sends it alone).
+//! Everything else is reused as the last update left it. The update
+//! carries the nodes whose value changed (a parent whose children changed
+//! among them) and every node newly reachable; the platform drops what is
+//! no longer reachable. The first update, and one asked for with `full`
+//! (an assistive technology just activated), carries the complete tree and
+//! its [`TreeInfo`](accesskit::TreeInfo); incremental ones leave it out.
 //!
 //! # Actions
 //!

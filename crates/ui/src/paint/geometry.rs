@@ -173,13 +173,31 @@ pub fn sticky_offset(doc: &Document, node: NodeId) -> [f32; 2] {
 /// space: position, the parent's scroll offset, the node's transform and the
 /// parent's perspective. Also returns the layout parent.
 pub fn to_parent(doc: &Document, node: NodeId) -> (Option<NodeId>, Mat4) {
+	to_parent_in(doc, node, false)
+}
+
+/// Matrix from `node`'s border-box space to its layout parent's content
+/// space (the parent's border-box space before its painted scroll offset
+/// shifts it): [`to_parent`] without the parent's scroll, so the matrix
+/// stays put while the parent scrolls. A `position: fixed` box, which the
+/// parent's scroll does not move, sits at that offset in it. Also returns
+/// the layout parent.
+pub fn to_parent_content(doc: &Document, node: NodeId) -> (Option<NodeId>, Mat4) {
+	to_parent_in(doc, node, true)
+}
+
+/// [`to_parent`] (`content`: [`to_parent_content`]).
+fn to_parent_in(doc: &Document, node: NodeId, content: bool) -> (Option<NodeId>, Mat4) {
 	let n = doc.node(node);
 	let l = &n.layout;
 	let parent = layout::layout_parent(doc, node);
 	let fixed = n.style.computed.is(Property::Position, css::Keyword::Fixed);
-	let scroll = parent
-		.filter(|_| !fixed)
-		.map_or([0.0; 2], |p| doc.node(p).painted_scroll());
+	let painted = parent.map_or([0.0; 2], |p| doc.node(p).painted_scroll());
+	let scroll = match (content, fixed) {
+		(false, false) => painted,
+		(true, true) => [-painted[0], -painted[1]],
+		_ => [0.0; 2],
+	};
 	let sticky = sticky_offset(doc, node);
 	let mut m = translate(l.x + sticky[0] - scroll[0], l.y + sticky[1] - scroll[1]);
 	if let Some(t) = transform(&n.style.computed, l.width, l.height) {

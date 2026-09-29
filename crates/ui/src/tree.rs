@@ -3,7 +3,7 @@
 
 use std::{
 	borrow::Cow,
-	ops::{Deref, DerefMut},
+	ops::{Deref, DerefMut, Index, IndexMut},
 	rc::Rc,
 };
 
@@ -17,11 +17,11 @@ use crate::{
 
 slotmap::new_key_type! {
 	/// Handle to a node in a [`Document`]. Stays valid until the node is removed; a removed
-	/// node's id never aliases a later node (slotmap versioning). Navigation treats a removed
-	/// id as a lone detached node ([`Document::parent`], [`Document::children`], the
-	/// ancestor walks and [`Document::closest`] find nothing), so ids held across events and
-	/// handlers are safe to walk; the other accessors ([`Document::node`], attributes, classes,
-	/// mutators) panic on one.
+	/// node's id never aliases a later node (slotmap versioning). A removed id is still safe to
+	/// use: it reads as an empty, detached text node (no parent, children, classes, attributes
+	/// or text; [`Document::contains`] is false), changes through it are dropped and a node
+	/// appended under it is removed too, so ids held across handlers, timers and re-renders
+	/// never panic.
 	pub struct NodeId;
 }
 
@@ -463,6 +463,12 @@ impl Node {
 		}
 	}
 
+	/// What a removed id reads as ([`Nodes`]): an empty, detached text node
+	/// with no pending work.
+	fn vacant() -> Self {
+		Self { dirty: Dirty::default(), ..Self::new(NodeKind::Text(String::new())) }
+	}
+
 	/// The element tag (`None` for text nodes).
 	pub const fn tag(&self) -> Option<Tag> {
 		match self.kind {
@@ -501,10 +507,95 @@ impl Node {
 	}
 }
 
+/// A document's nodes by [`NodeId`], attached or not. Indexing never panics:
+/// a removed id reads as a vacant node, and writes through one land in a
+/// scratch node reset on every use, so they are dropped.
+pub struct Nodes {
+	/// The live nodes.
+	map:     SlotMap<NodeId, Node>,
+	/// What a removed id reads as.
+	vacant:  Node,
+	/// Where writes through a removed id go.
+	scratch: Node,
+}
+
+impl Default for Nodes {
+	fn default() -> Self {
+		Self { map: SlotMap::with_key(), vacant: Node::vacant(), scratch: Node::vacant() }
+	}
+}
+
+impl Nodes {
+	/// The node for `id` while it is live.
+	pub fn get(&self, id: NodeId) -> Option<&Node> {
+		self.map.get(id)
+	}
+
+	/// The node for `id` while it is live, mutably.
+	pub(crate) fn get_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+		self.map.get_mut(id)
+	}
+
+	/// Whether `id` is live.
+	pub fn contains_key(&self, id: NodeId) -> bool {
+		self.map.contains_key(id)
+	}
+
+	/// How many nodes are live.
+	#[expect(clippy::len_without_is_empty, reason = "a document always holds its root and body")]
+	pub fn len(&self) -> usize {
+		self.map.len()
+	}
+
+	/// The live ids.
+	pub fn keys(&self) -> impl Iterator<Item = NodeId> + '_ {
+		self.map.keys()
+	}
+
+	/// The live nodes with their ids.
+	pub fn iter(&self) -> impl Iterator<Item = (NodeId, &Node)> + '_ {
+		self.map.iter()
+	}
+
+	/// The live nodes with their ids, mutably.
+	pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (NodeId, &mut Node)> + '_ {
+		self.map.iter_mut()
+	}
+
+	/// Stores `node` under a fresh id.
+	fn insert(&mut self, node: Node) -> NodeId {
+		self.map.insert(node)
+	}
+
+	/// Frees `id`'s node.
+	fn remove(&mut self, id: NodeId) -> Option<Node> {
+		self.map.remove(id)
+	}
+}
+
+impl Index<NodeId> for Nodes {
+	type Output = Node;
+
+	fn index(&self, id: NodeId) -> &Node {
+		self.map.get(id).unwrap_or(&self.vacant)
+	}
+}
+
+impl IndexMut<NodeId> for Nodes {
+	fn index_mut(&mut self, id: NodeId) -> &mut Node {
+		if let Some(node) = self.map.get_mut(id) {
+			node
+		} else {
+			self.scratch = Node::vacant();
+			&mut self.scratch
+		}
+	}
+}
+
 /// A retained document: `html > body > …`, styled by registered stylesheets.
 pub struct Document {
 	/// All nodes, attached or not.
-	pub nodes:             SlotMap<NodeId, Node>,
+	pub nodes:             Nodes,
 	root:                  NodeId,
 	body:                  NodeId,
 	/// Viewport size in CSS px.
@@ -549,6 +640,8 @@ pub struct Document {
 	pub(crate) web:        Vec<crate::WebSlot>,
 	/// Change counter (see [`Document::generation`]).
 	generation:            u64,
+	/// See [`Document::structure_generation`].
+	structure:             u64,
 }
 
 impl Default for Document {
@@ -560,7 +653,7 @@ impl Default for Document {
 impl Document {
 	/// An empty `html > body` document with a 800×600 viewport at scale 1.
 	pub fn new() -> Self {
-		let mut nodes = SlotMap::with_key();
+		let mut nodes = Nodes::default();
 		let root = nodes.insert(Node::new(NodeKind::Element(Tag::Html)));
 		let body = nodes.insert(Node::new(NodeKind::Element(Tag::Body)));
 		nodes[body].parent = Some(root);
@@ -589,6 +682,7 @@ impl Document {
 			screenshot: crate::screenshot::ScreenshotState::default(),
 			web: Vec::new(),
 			generation: 0,
+			structure: 0,
 		}
 	}
 
@@ -600,10 +694,18 @@ impl Document {
 		self.generation
 	}
 
+	/// [`Document::generation`] as of the last change other than to a scroll
+	/// offset or overscroll: equal values mean nothing changed in between
+	/// but where scroll containers are scrolled to.
+	pub(crate) const fn structure_generation(&self) -> u64 {
+		self.structure
+	}
+
 	/// Bumps [`Document::generation`] for a change the accessibility tree
 	/// does not show (or records elsewhere).
 	pub(crate) const fn bump(&mut self) {
 		self.generation = self.generation.wrapping_add(1);
+		self.structure = self.generation;
 	}
 
 	/// Bumps [`Document::generation`] for a change to `id` (its content,
@@ -635,13 +737,13 @@ impl Document {
 		self.body
 	}
 
-	/// The node for `id`. Panics on a removed id.
+	/// The node for `id` (a vacant one once removed: see [`NodeId`]).
 	pub fn node(&self, id: NodeId) -> &Node {
 		&self.nodes[id]
 	}
 
-	/// Mutable node access. Callers that change styling inputs must mark the
-	/// node dirty.
+	/// Mutable node access (writes through a removed id are dropped).
+	/// Callers that change styling inputs must mark the node dirty.
 	pub fn node_mut(&mut self, id: NodeId) -> &mut Node {
 		&mut self.nodes[id]
 	}
@@ -656,17 +758,17 @@ impl Document {
 		self.inclusive_ancestors(id).any(|n| n == self.root)
 	}
 
-	/// Parent of `id` (`None` once removed).
+	/// Parent of `id`.
 	pub fn parent(&self, id: NodeId) -> Option<NodeId> {
-		self.nodes.get(id).and_then(|n| n.parent)
+		self.nodes[id].parent
 	}
 
-	/// Children of `id` in order (none once removed).
+	/// Children of `id` in order.
 	pub fn children(&self, id: NodeId) -> &[NodeId] {
-		self.nodes.get(id).map_or(&[], |n| n.children.as_slice())
+		&self.nodes[id].children
 	}
 
-	/// Ancestors of `id`, nearest first (excluding `id`); none once removed.
+	/// Ancestors of `id`, nearest first (excluding `id`).
 	pub fn ancestors(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
 		std::iter::successors(self.parent(id), |&n| self.parent(n))
 	}
@@ -726,9 +828,18 @@ impl Document {
 	}
 
 	/// Inserts `child` into `parent` before `before` (or last when `None`),
-	/// detaching it first.
+	/// detaching it first. A removed `child` inserts nothing; under a removed
+	/// `parent`, `child` is removed with it (a removed tree takes nothing
+	/// back, so rendering into one leaves nothing behind).
 	pub fn insert_before(&mut self, parent: NodeId, child: NodeId, before: Option<NodeId>) {
 		debug_assert!(parent != child, "a node cannot contain itself");
+		if !self.contains(child) {
+			return;
+		}
+		if !self.contains(parent) {
+			self.remove(child);
+			return;
+		}
 		self.detach(child);
 		let children = &self.nodes[parent].children;
 		let index = before
@@ -1033,7 +1144,7 @@ impl Document {
 	pub fn set_scroll(&mut self, id: NodeId, left: f32, top: f32) {
 		if self.nodes[id].scroll != [left, top] {
 			self.nodes[id].scroll = [left, top];
-			self.mark_moved(id);
+			self.mark_scrolled(id);
 		}
 	}
 
@@ -1133,6 +1244,17 @@ impl Document {
 		self.mark_repaint(id);
 	}
 
+	/// Marks scroll container `id` for repaint after its scroll offset or
+	/// overscroll changed: bumps [`Document::generation`] but not
+	/// [`Document::structure_generation`], and the accessibility tree
+	/// refreshes bounds as for [`Document::moved`].
+	pub(crate) fn mark_scrolled(&mut self, id: NodeId) {
+		self.generation = self.generation.wrapping_add(1);
+		let nodes = self.nodes.len();
+		self.a11y.record(id, a11y::Change::Geometry, nodes);
+		self.mark_repaint(id);
+	}
+
 	/// Marks `id` for a repaint that changes nothing the accessibility tree
 	/// shows (caret blink, overlay scrollbar fade): leaves
 	/// [`Document::generation`] alone.
@@ -1203,6 +1325,10 @@ impl<A: 'static> Ui<A> {
 		kind: EventKind,
 		handler: impl Fn(&mut A, &mut Event) + 'static,
 	) {
+		// A removed node never gets another event.
+		if !self.doc.contains(id) {
+			return;
+		}
 		let list = self.handlers.entry(id).or_default();
 		list.push((kind, Rc::new(handler)));
 		let kinds = a11y::Listeners::of(list.iter().map(|(k, _)| *k));
@@ -1300,13 +1426,15 @@ impl<A: 'static> DerefMut for Ui<A> {
 mod tests {
 	use super::{Document, Tag};
 
-	/// Ids held past their node's removal (a drag origin, an event target an
-	/// earlier handler re-rendered) walk as a lone detached node.
+	/// Ids held past their node's removal (an event target an earlier handler
+	/// re-rendered, a timer's element) read as an empty, detached node.
 	#[test]
-	fn navigation_from_a_removed_subtree_finds_nothing() {
+	fn a_removed_subtree_reads_as_empty_detached_nodes() {
 		let mut doc = Document::new();
 		let list = doc.create(Tag::Ul);
 		doc.append(doc.body(), list);
+		doc.add_class(list, "rows");
+		doc.set_attr(list, "data-k", "1");
 		let item = doc.create(Tag::Li);
 		doc.append(list, item);
 		let text = doc.append_text(item, "row");
@@ -1322,9 +1450,46 @@ mod tests {
 			assert!(!doc.contains(gone) && !doc.is_attached(gone));
 			assert_eq!(doc.parent(gone), None);
 			assert!(doc.children(gone).is_empty());
-			assert_eq!(doc.ancestors(gone).count(), 0);
 			assert_eq!(doc.inclusive_ancestors(gone).count(), 0);
 			assert_eq!(doc.closest(gone, "*"), None);
+			assert!(!doc.has_class(gone, "rows") && !doc.matches(gone, "ul"));
+			assert_eq!(doc.attr(gone, "data-k"), None);
+			assert_eq!(doc.text_content(gone), "");
+			assert_eq!(doc.node(gone).tag(), None);
 		}
+	}
+
+	/// Changes through a removed id change nothing: no live node moves or
+	/// changes, and nothing removed comes back.
+	#[test]
+	fn changes_through_a_removed_id_change_nothing() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let gone = doc.create(Tag::Div);
+		doc.append(body, gone);
+		doc.remove(gone);
+		let kept = doc.create(Tag::P);
+		doc.append(body, kept);
+
+		doc.add_class(gone, "x");
+		doc.set_attr(gone, "title", "t");
+		doc.set_text(gone, "text");
+		doc.set_style_prop(gone, "color", "red");
+		doc.node_mut(gone).scroll = [1.0, 2.0];
+		doc.clear_children(gone);
+		doc.remove(gone);
+		doc.append(body, gone);
+		assert!(!doc.contains(gone));
+		assert!(!doc.has_class(gone, "x") && doc.attr(gone, "title").is_none());
+		assert_eq!(doc.text_content(gone), "");
+		assert_eq!(doc.node(gone).scroll, [0.0; 2]);
+		assert_eq!(doc.children(body), [kept]);
+
+		// Under a removed parent, what is appended goes with it.
+		doc.append(gone, kept);
+		assert!(!doc.contains(kept));
+		assert!(doc.children(body).is_empty());
+		let late = doc.append_text(gone, "late");
+		assert!(!doc.contains(late));
 	}
 }

@@ -746,11 +746,11 @@ impl View {
 		})
 	}
 
-	/// The viewport rect of the focused editor's caret, if any.
-	pub fn caret<A: 'static>(&self, ui: &mut Ui<A>) -> Option<gfx::Rect> {
+	/// The focused editor's drawn caret element, if any.
+	pub fn caret<A: 'static>(&self, ui: &Ui<A>) -> Option<NodeId> {
 		let st = self.st.borrow();
 		let caret = st.nodes.get(st.focus.as_deref()?)?.caret?;
-		ui.contains(caret).then(|| ui.rect(caret))
+		ui.contains(caret).then_some(caret)
 	}
 
 	/// The viewport rect of node `id`, `None` when not drawn (virtualized

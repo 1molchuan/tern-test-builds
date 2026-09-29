@@ -159,6 +159,7 @@ fn shown(doc: &Document, plan: &Plan, at: usize) -> Option<(gfx::Rect, NodeId)> 
 	let Item::Box { node, geo } = plan.items[at] else {
 		return None;
 	};
+	let geo = plan.geos[geo as usize];
 	let n = doc.node(node);
 	if !n.layout.has_box {
 		return None;
@@ -175,6 +176,7 @@ fn transform(plan: &Plan, at: usize) -> (Option<[f32; 16]>, f32) {
 	let Item::Box { geo, .. } = plan.items[at] else {
 		return (None, 1.0);
 	};
+	let geo = plan.geos[geo as usize];
 	let m = plan.spaces[geo.space as usize].to_viewport
 		* Mat4::from_translation(Vec3::new(geo.origin[0], geo.origin[1], 0.0));
 	match uniform_scale(&m) {
@@ -209,7 +211,7 @@ fn scale(plan: &Plan, at: usize) -> f32 {
 	let Item::Box { geo, .. } = plan.items[at] else {
 		return 1.0;
 	};
-	plan.spaces[geo.space as usize]
+	plan.spaces[plan.geos[geo as usize].space as usize]
 		.to_viewport
 		.x_axis
 		.truncate()
@@ -225,7 +227,7 @@ fn clip(plan: &Plan, at: usize) -> Option<gfx::Rect> {
 		return None;
 	};
 	let mut out: Option<gfx::Rect> = None;
-	let mut at = geo.clip;
+	let mut at = plan.geos[geo as usize].clip;
 	while at != NO_CLIP {
 		let clip = &plan.clips[at as usize];
 		let to_viewport = &plan.spaces[clip.space as usize].to_viewport;

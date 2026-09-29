@@ -23,7 +23,7 @@ use super::{
 };
 use crate::{
 	CodeMut, EditorHost, FileAction, MenuContext, OpenTarget, find,
-	keys::{Chord, chord},
+	keys::Chord,
 };
 
 /// Attaches the view's handlers.
@@ -599,7 +599,7 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	if app.keeps(&key, mods) {
 		return;
 	}
-	let Some(c) = chord(&key, mods) else {
+	let Some(c) = app.chord(&key, mods) else {
 		return;
 	};
 	if c == Chord::Escape {

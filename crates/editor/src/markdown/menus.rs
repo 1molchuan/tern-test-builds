@@ -483,24 +483,27 @@ fn source_input<A: EditorHost>(app: &mut A, id: u64) {
 }
 
 /// Keys in the source popover: Esc and ⌘⏎ close it and give the text its
-/// focus back.
+/// focus back (the host acts on neither).
 fn source_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let close = matches!(ev.key, Some(Key::Escape)) || (matches!(ev.key, Some(Key::Enter)) && ev.mods.meta);
 	if !close {
 		return;
 	}
 	ev.prevent();
+	ev.stop();
 	let _ = with(app, id, |ed, ui, _| {
 		ed.menus.close_source(ui);
 		ed.focus(ui);
 	});
 }
 
-/// Keys in the link card's field: ⏎ applies, Esc cancels.
+/// Keys in the link card's field: ⏎ applies, Esc cancels (the host acts on
+/// neither).
 fn card_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	match ev.key {
 		Some(Key::Enter) => {
 			ev.prevent();
+			ev.stop();
 			let did = with(app, id, |ed, ui, doc| {
 				let Some(card) = &ed.menus.card else {
 					return Did::Nothing;
@@ -520,6 +523,7 @@ fn card_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		},
 		Some(Key::Escape) => {
 			ev.prevent();
+			ev.stop();
 			let _ = with(app, id, |ed, ui, _| {
 				ed.menus.close_card(ui);
 				ed.focus(ui);

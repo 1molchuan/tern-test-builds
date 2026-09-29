@@ -16,7 +16,7 @@ use stencil_ui::{BeforeInput, DropOp, EditCommand, Event, EventKind, Key, NodeId
 
 use super::{
 	MarkdownEditor, Preedit,
-	keys::{self, Chord},
+	keys::Chord,
 	ops::{
 		self, Ctx, Pending,
 		block::{self, Unit},
@@ -758,7 +758,7 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		report(app, id, did);
 		return;
 	}
-	let Some(chord) = keys::chord(&key, ev.mods) else {
+	let Some(chord) = app.markdown_chord(&key, ev.mods) else {
 		return;
 	};
 	let did = with(app, id, |ed, ui, doc| {

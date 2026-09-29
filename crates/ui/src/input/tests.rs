@@ -1425,6 +1425,41 @@ fn rerender(app: &mut App, node: NodeId) {
 	app.ui.append_text(node, &text);
 }
 
+/// [`select::Bounds::excludes_subtree`]: a subtree wholly before the
+/// selection's start or after its end holds nothing selectable, while one
+/// containing an endpoint or lying between the endpoints does.
+#[test]
+fn selection_bounds_exclude_subtrees_outside_the_selection() {
+	let mut app = app();
+	let body = app.ui.body();
+	let blocks: Vec<NodeId> = ["pre", "start", "mid", "end", "post"]
+		.iter()
+		.map(|label| {
+			let node = el(&mut app, body, Tag::Div);
+			app.ui.append_text(node, label);
+			node
+		})
+		.collect();
+	let (pre, a, mid, b, post) = (blocks[0], blocks[1], blocks[2], blocks[3], blocks[4]);
+	let start_text = app.ui.children(a)[0];
+	let end_text = app.ui.children(b)[0];
+	app.ui.update(0.0);
+	super::select::set_selection(
+		&mut app.ui,
+		Some(Selection {
+			anchor: TextPos::new(start_text, 0),
+			focus:  TextPos::new(end_text, 3),
+		}),
+	);
+	let doc = app.ui.document();
+	let bounds = super::select::Bounds::new(doc).expect("the selection has bounds");
+	assert!(bounds.excludes_subtree(doc, pre), "a subtree before the start");
+	assert!(bounds.excludes_subtree(doc, post), "a subtree after the end");
+	assert!(!bounds.excludes_subtree(doc, a), "a subtree containing the start");
+	assert!(!bounds.excludes_subtree(doc, b), "a subtree containing the end");
+	assert!(!bounds.excludes_subtree(doc, mid), "a subtree between the endpoints");
+}
+
 /// Text re-rendered under a drag selection (a live view refreshing) takes
 /// the selection's start with it: the drag selects nothing from then on.
 #[test]

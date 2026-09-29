@@ -721,9 +721,10 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 					let mark = if cluster == "\t" { "→" } else { "·" };
 					let idx = cache.clusters.get(cx.fonts, style, mark);
 					for run in &cache.clusters.arena[idx] {
+						let run_glyphs = cache.para.run_glyphs(cx.fonts, run, cache.inks.masks[ink::DIM as usize], scale);
 						for g in &run.glyphs {
 							let dx = (dcol as f32).mul_add(m.w, g.x) * scale;
-							let (k, pen) = cache.para.glyph_key(cx.fonts, run, g, cache.inks.masks[ink::DIM as usize], scale, (origin_dev - origin_floor) + dx);
+							let (k, pen) = run_glyphs.key(g, (origin_dev - origin_floor) + dx);
 							cache.buckets[ink::DIM as usize].push(gfx::GlyphInstance {
 								key: gfx::GlyphKey(k.0),
 								x:   (origin_floor + pen) / scale,
@@ -844,9 +845,10 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				let idx = cache.clusters.get(cx.fonts, style, digit);
 				let cell_x = digits_end - k as f32 * m.w;
 				for run in &cache.clusters.arena[idx] {
+					let run_glyphs = cache.para.run_glyphs(cx.fonts, run, cache.inks.masks[slot as usize], scale);
 					for g in &run.glyphs {
 						let dev = (cell_x + g.x) * scale;
-						let (key, pen) = cache.para.glyph_key(cx.fonts, run, g, cache.inks.masks[slot as usize], scale, dev);
+						let (key, pen) = run_glyphs.key(g, dev);
 						cache.buckets[slot as usize].push(gfx::GlyphInstance { key: gfx::GlyphKey(key.0), x: pen / scale, y: snap(base + g.y) });
 					}
 				}
@@ -894,9 +896,10 @@ fn place(
 		};
 		let idx = clusters.get(fonts, style, draw);
 		for run in &clusters.arena[idx] {
+			let run_glyphs = para.run_glyphs(fonts, run, masks[ink as usize], scale);
 			for g in &run.glyphs {
 				let dev = frac + (dcol as f32).mul_add(m.w, g.x) * scale;
-				let (key, pen) = para.glyph_key(fonts, run, g, masks[ink as usize], scale, dev);
+				let (key, pen) = run_glyphs.key(g, dev);
 				glyphs.push(Placed { key: key.0, pen, y: g.y, ink });
 			}
 		}

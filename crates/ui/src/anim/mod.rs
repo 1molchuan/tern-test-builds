@@ -24,12 +24,11 @@ mod waapi;
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
-use slotmap::SlotMap;
 
 use self::effect::{Effect, Kind};
 pub use self::timing::{Direction, Fill, Timing};
 use crate::{
-	ComputedStyle, Document, Node, NodeId,
+	ComputedStyle, Document, NodeId, Nodes,
 	css::{self, Keyframes, Keyword, Property, Value},
 };
 
@@ -208,7 +207,7 @@ pub(crate) fn style_changed(
 /// `@keyframes` lookup: the first style change after a re-insertion has no
 /// before-change style.
 fn restyled<'k>(
-	nodes: &mut SlotMap<NodeId, Node>,
+	nodes: &mut Nodes,
 	state: &mut AnimState,
 	now: f64,
 	node: NodeId,
@@ -307,7 +306,7 @@ fn reinserted(doc: &mut Document) {
 /// Starts, retargets and cancels the node's CSS effects for a base style
 /// change `old` → `new`; returns whether the overlay changed.
 fn update<'k>(
-	nodes: &mut SlotMap<NodeId, Node>,
+	nodes: &mut Nodes,
 	state: &mut AnimState,
 	now: f64,
 	node: NodeId,
@@ -347,7 +346,7 @@ fn update<'k>(
 }
 
 /// Whether an ancestor's computed style is `display: none`.
-fn hidden_by_ancestor(nodes: &SlotMap<NodeId, Node>, node: NodeId) -> bool {
+fn hidden_by_ancestor(nodes: &Nodes, node: NodeId) -> bool {
 	let mut at = nodes.get(node).and_then(|n| n.parent);
 	while let Some(id) = at {
 		let Some(n) = nodes.get(id) else {
@@ -384,7 +383,7 @@ struct Refresh {
 /// the node's overlay against `base` (the node's stored base style when
 /// `None`) and queues the node when it keeps running.
 fn refresh(
-	nodes: &mut SlotMap<NodeId, Node>,
+	nodes: &mut Nodes,
 	state: &mut AnimState,
 	now: f64,
 	node: NodeId,

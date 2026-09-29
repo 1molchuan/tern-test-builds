@@ -475,18 +475,18 @@ fn repaint(doc: &mut Document, (start, end): (TextPos, TextPos)) {
 	}
 }
 
-/// Tree order of two nodes (ancestors first).
-fn cmp_nodes(doc: &Document, a: NodeId, b: NodeId) -> Ordering {
-	if a == b {
-		return Ordering::Equal;
-	}
-	let chain = |node: NodeId| {
-		let mut chain: SmallVec<[NodeId; 32]> = doc.inclusive_ancestors(node).collect();
-		chain.reverse();
-		chain
-	};
-	let (ca, cb) = (chain(a), chain(b));
-	let common = ca.iter().zip(&cb).take_while(|(x, y)| x == y).count();
+/// Root-first ancestor chain of `node`, including it: the form
+/// [`compare_chains`] and [`Bounds`] order.
+fn chain_of(doc: &Document, node: NodeId) -> SmallVec<[NodeId; 32]> {
+	let mut chain: SmallVec<[NodeId; 32]> = doc.inclusive_ancestors(node).collect();
+	chain.reverse();
+	chain
+}
+
+/// Tree order of two nodes from their root-first ancestor chains, ancestors
+/// first; the chains belong to different nodes.
+fn compare_chains(doc: &Document, ca: &[NodeId], cb: &[NodeId]) -> Ordering {
+	let common = ca.iter().zip(cb).take_while(|(x, y)| x == y).count();
 	if common == ca.len() {
 		return Ordering::Less;
 	}
@@ -506,6 +506,14 @@ fn cmp_nodes(doc: &Document, a: NodeId, b: NodeId) -> Ordering {
 		}
 	}
 	Ordering::Equal
+}
+
+/// Tree order of two nodes (ancestors first).
+fn cmp_nodes(doc: &Document, a: NodeId, b: NodeId) -> Ordering {
+	if a == b {
+		return Ordering::Equal;
+	}
+	compare_chains(doc, &chain_of(doc, a), &chain_of(doc, b))
 }
 
 /// Document order of two text positions.
@@ -553,67 +561,107 @@ fn walk(doc: &Document, from: NodeId, to: NodeId, mut visit: impl FnMut(NodeId))
 	}
 }
 
-/// The selected byte range of text node `text` (see
-/// [`super::selection_range`]).
-pub(super) fn range_in(doc: &Document, text: NodeId) -> Option<(usize, usize)> {
-	let (start, end) = doc.input.ordered?;
-	if start == end || !doc.contains(start.node) || !doc.contains(end.node) {
-		return None;
+/// The document selection's endpoints with their ancestor chains
+/// precomputed, so paint can ask the selected range of each text span, and
+/// skip whole subtrees outside it, without rebuilding chains per span.
+pub(crate) struct Bounds {
+	/// Selection start in tree order.
+	start:       TextPos,
+	/// Selection end in tree order.
+	end:         TextPos,
+	/// Root-first ancestor chain of `start.node`.
+	start_chain: SmallVec<[NodeId; 32]>,
+	/// Root-first ancestor chain of `end.node`.
+	end_chain:   SmallVec<[NodeId; 32]>,
+}
+
+impl Bounds {
+	/// The current selection's bounds: `None` when nothing is selected or an
+	/// endpoint's node is gone (the conditions [`Bounds::range_in`] applies).
+	pub(crate) fn new(doc: &Document) -> Option<Self> {
+		let (start, end) = doc.input.ordered?;
+		if start == end || !doc.contains(start.node) || !doc.contains(end.node) {
+			return None;
+		}
+		Some(Self {
+			start,
+			end,
+			start_chain: chain_of(doc, start.node),
+			end_chain:   chain_of(doc, end.node),
+		})
 	}
-	let len = text_of(doc, text)?.len();
-	let from = if text == start.node {
-		start.offset
-	} else if cmp_nodes(doc, text, start.node) == Ordering::Greater {
-		0
-	} else {
-		return None;
-	};
-	let to = if text == end.node {
-		end.offset.min(len)
-	} else if cmp_nodes(doc, text, end.node) == Ordering::Less {
-		len
-	} else {
-		return None;
-	};
-	(from < to && doc.parent(text).is_some_and(|p| selectable(doc, p))).then_some((from, to))
+
+	/// The selected byte range of text node `text` (see
+	/// [`super::selection_range`]).
+	pub(crate) fn range_in(&self, doc: &Document, text: NodeId) -> Option<(usize, usize)> {
+		let len = text_of(doc, text)?.len();
+		let from = if text == self.start.node {
+			self.start.offset
+		} else {
+			let chain = chain_of(doc, text);
+			if compare_chains(doc, &chain, &self.start_chain) != Ordering::Greater {
+				return None;
+			}
+			0
+		};
+		let to = if text == self.end.node {
+			self.end.offset.min(len)
+		} else {
+			let chain = chain_of(doc, text);
+			if compare_chains(doc, &chain, &self.end_chain) != Ordering::Less {
+				return None;
+			}
+			len
+		};
+		(from < to && doc.parent(text).is_some_and(|p| selectable(doc, p))).then_some((from, to))
+	}
+
+	/// Whether no node in `root`'s subtree can be selected: `root` follows
+	/// the selection's end in tree order, or precedes its start, without
+	/// being an ancestor of that endpoint (an ancestor's subtree still
+	/// holds it).
+	pub(crate) fn excludes_subtree(&self, doc: &Document, root: NodeId) -> bool {
+		if root == self.start.node || root == self.end.node {
+			return false;
+		}
+		let chain = chain_of(doc, root);
+		let after_end = compare_chains(doc, &chain, &self.end_chain) == Ordering::Greater
+			&& !self.end_chain.contains(&root);
+		let before_start = compare_chains(doc, &chain, &self.start_chain) == Ordering::Less
+			&& !self.start_chain.contains(&root);
+		after_end || before_start
+	}
 }
 
 /// The selected text (see [`super::selection_text`]).
 pub(super) fn text(doc: &Document) -> String {
 	let mut out = String::new();
-	let Some((start, end)) = doc.input.ordered else {
+	let Some(bounds) = Bounds::new(doc) else {
 		return out;
 	};
-	if start == end || !doc.contains(start.node) || !doc.contains(end.node) {
-		return out;
-	}
 	let mut last_holder = None;
-	walk(doc, start.node, end.node, |node| {
+	walk(doc, bounds.start.node, bounds.end.node, |node| {
 		let Some(text) = text_of(doc, node) else {
 			return;
 		};
 		let Some(parent) = doc.parent(node) else {
 			return;
 		};
-		if !selectable(doc, parent)
-			|| doc
-				.node(parent)
-				.style
-				.computed
-				.is(Property::Display, Keyword::None)
+		if doc
+			.node(parent)
+			.style
+			.computed
+			.is(Property::Display, Keyword::None)
 		{
 			return;
 		}
-		let from = if node == start.node {
-			segment::floor_char(text, start.offset)
-		} else {
-			0
+		let Some((from, to)) = bounds.range_in(doc, node) else {
+			return;
 		};
-		let to = if node == end.node {
-			segment::floor_char(text, end.offset)
-		} else {
-			text.len()
-		};
+		let (from, to) = (
+			segment::floor_char(text, from),
+			segment::floor_char(text, to),
+		);
 		if from >= to {
 			return;
 		}
@@ -631,14 +679,11 @@ pub(super) fn text(doc: &Document) -> String {
 /// [`super::selection_rects`]).
 pub(super) fn rects(doc: &Document) -> Vec<gfx::Rect> {
 	let mut out = Vec::new();
-	let Some((start, end)) = doc.input.ordered else {
+	let Some(bounds) = Bounds::new(doc) else {
 		return out;
 	};
-	if start == end || !doc.contains(start.node) || !doc.contains(end.node) {
-		return out;
-	}
-	walk(doc, start.node, end.node, |node| {
-		let Some((a, b)) = range_in(doc, node) else {
+	walk(doc, bounds.start.node, bounds.end.node, |node| {
+		let Some((a, b)) = bounds.range_in(doc, node) else {
 			return;
 		};
 		let Some((holder, inline, span)) = span_of(doc, node) else {

@@ -61,6 +61,7 @@ mod momentum;
 mod pointer;
 mod scroll;
 mod select;
+mod shortcut;
 mod smooth;
 mod snap;
 pub mod spelling;
@@ -73,10 +74,12 @@ mod touch;
 use std::collections::VecDeque;
 
 pub(crate) use assist::perform as perform_action;
+pub(crate) use select::Bounds;
 pub use drag::{Blob, DragData, DragImage, DragKinds, DragOps, DragOut, DropOp};
 pub use edit::{AccessibleText, BeforeInput, EditContext, MAX_ACCESSIBLE_TEXT};
 pub use momentum::{FLING_DECAY, FLING_MIN, FLING_STOP, RUBBER_BAND, SPRING_RATE};
 pub use scroll::{ScrollBehavior, ScrollBlock};
+pub use shortcut::{Shortcut, ShortcutError};
 use smallvec::SmallVec;
 pub use swipe::{SWIPE_COMMIT, SWIPE_DECIDE, SWIPE_DISTANCE, SWIPE_FLICK};
 pub use tooltip::{TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS, Tooltip};
@@ -1056,7 +1059,7 @@ fn set_chain(doc: &mut Document, kind: ChainKind, node: Option<NodeId>) -> Optio
 /// The byte range of text node `text` covered by the document selection, if
 /// any (paint draws `::selection` highlights from it).
 pub fn selection_range(doc: &crate::Document, text: NodeId) -> Option<(usize, usize)> {
-	select::range_in(doc, text)
+	select::Bounds::new(doc)?.range_in(doc, text)
 }
 
 /// The document selection as text (DOM `getSelection().toString()`): text

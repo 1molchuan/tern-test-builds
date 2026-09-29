@@ -76,7 +76,7 @@ pub use frame::{FlushTimes, WorkTrace};
 pub use input::{
 	AccessibleText, BeforeInput, Cursor, DragData, DragOps, DropOp, EditCommand, EditContext, Event,
 	EventKind, InputEvent, Key, Modifiers, Pointer, PointerButton, PointerType, ScrollBehavior,
-	ScrollBlock, ScrollPhase, SwipeDirection, TextPos,
+	ScrollBlock, ScrollPhase, Shortcut, ShortcutError, SwipeDirection, TextPos,
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
 pub use paint::{PaintCx, Painter};
@@ -88,6 +88,7 @@ pub use stencil_macros::ui;
 pub use stencil_text as text;
 pub use style::ComputedStyle;
 pub use tree::{
-	AttrValue, Dirty, Document, ElementState, ImageKey, InlineStyle, Node, NodeId, NodeKind, Tag, Ui,
+	AttrValue, Dirty, Document, ElementState, ImageKey, InlineStyle, Node, NodeId, NodeKind, Nodes,
+	Tag, Ui,
 };
 pub use webview::{WebEvent, WebHole, WebLayer, WebNav, WebRequests, WebSlot};

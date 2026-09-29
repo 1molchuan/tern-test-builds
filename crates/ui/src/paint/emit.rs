@@ -144,7 +144,9 @@ impl<'a> Emitter<'a> {
 		self.clips.layers.clear();
 		for item in &plan.items {
 			match *item {
-				Item::Push { node, geo, transform } => {
+				Item::Push { node, geo, space } => {
+					let geo = plan.geos[geo as usize];
+					let transform = space.map(|s| plan.spaces[s as usize].transform);
 					self.sync(plan, geo.clip);
 					self.snap = if transform.is_some() {
 						[0.0, 0.0]
@@ -152,8 +154,7 @@ impl<'a> Emitter<'a> {
 						geo.snap
 					};
 					let mut layer = self.layer(node, geo.origin, transform);
-					let to_screen =
-						transform.map(|_| plan.spaces[geo.space as usize].to_viewport * layer.transform);
+					let to_screen = space.map(|s| plan.spaces[s as usize].to_viewport);
 					let (scale, offset) = self.raster(node, &layer, to_screen);
 					layer.raster_scale = Some(scale);
 					layer.raster_offset = Some(offset);
@@ -179,11 +180,13 @@ impl<'a> Emitter<'a> {
 					}
 				},
 				Item::Box { node, geo } => {
+					let geo = plan.geos[geo as usize];
 					self.sync(plan, geo.clip);
 					self.snap = geo.snap;
 					self.paint_box(node, geo.origin);
 				},
 				Item::Scrollbar { node, geo } => {
+					let geo = plan.geos[geo as usize];
 					self.sync(plan, geo.clip);
 					self.snap = geo.snap;
 					self.scrollbar(node, geo.origin);

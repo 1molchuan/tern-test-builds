@@ -6,8 +6,10 @@
 //! bindings work): arrows, ⌥ word moves, ⌘←/→ row start/end, ⌘↑/↓ document
 //! ends, ⇞/⇟, ⇧ variants extending, ⌫ ⌦ ⌥⌫ ⌘⌫, ⏎, ⌘A, ⌘C ⌘X ⌘V, ⌘Z ⇧⌘Z,
 //! Esc. The chords below have no text-system command, so the view takes
-//! them from the key press itself ([`chord`]); the host sees every key first
-//! and keeps its own chords (`EditorHost::keeps`).
+//! them from the key press itself (`EditorHost::chord`, by default
+//! [`chord`] over [`DEFAULTS`]; a host that rebinds keys names chords by
+//! [`Chord::id`]); the host sees every key first and keeps its own chords
+//! (`EditorHost::keeps`).
 //!
 //! | Keys | Code view | Hex view |
 //! |---|---|---|
@@ -43,7 +45,9 @@
 //! diff shows in the gutter only); the pointer over a change shows its
 //! hover bar (Show old / Hide old, Stage, Revert).
 
-use stencil_ui::{Key, Modifiers};
+use std::{collections::HashMap, sync::LazyLock};
+
+use stencil_ui::{Key, Modifiers, Shortcut};
 
 /// An editor chord ([`chord`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,51 +94,86 @@ pub enum Chord {
 	StepChange(bool),
 }
 
-/// The macOS key code of F5 (`kVK_F5`).
-const F5: u16 = 0x60;
+impl Chord {
+	/// Its name in a host's keymap (`add_next_occurrence`).
+	pub const fn id(self) -> &'static str {
+		match self {
+			Self::MoveLines(false) => "move_lines_up",
+			Self::MoveLines(true) => "move_lines_down",
+			Self::DuplicateLines(false) => "duplicate_lines_up",
+			Self::DuplicateLines(true) => "duplicate_lines_down",
+			Self::AddCaret(false) => "add_caret_above",
+			Self::AddCaret(true) => "add_caret_below",
+			Self::AddNext => "add_next_occurrence",
+			Self::SkipNext => "skip_occurrence",
+			Self::SelectAllMatches => "select_all_occurrences",
+			Self::LineEnds => "carets_at_line_ends",
+			Self::Comment => "toggle_comment",
+			Self::Indent(false) => "indent",
+			Self::Indent(true) => "outdent",
+			Self::Undo => "undo",
+			Self::Redo => "redo",
+			Self::Escape => "escape",
+			Self::Leave => "leave_inline_block",
+			Self::Wrap => "toggle_wrap",
+			Self::Find(false) => "find",
+			Self::Find(true) => "find_replace",
+			Self::Goto => "go_to_line",
+			Self::FindStep(false) => "find_next",
+			Self::FindStep(true) => "find_previous",
+			Self::UseSelection => "use_selection_for_find",
+			Self::KillLine => "delete_to_line_end",
+			Self::StepChange(false) => "next_change",
+			Self::StepChange(true) => "previous_change",
+		}
+	}
 
-/// The editor chord `key` with `mods` presses, if any.
+	/// The chord named `id` ([`Chord::id`]).
+	pub fn from_id(id: &str) -> Option<Self> {
+		DEFAULTS.iter().map(|&(_, c)| c).find(|c| c.id() == id)
+	}
+}
+
+/// The default keys: every chord once, as a [`Shortcut`] string.
+pub const DEFAULTS: [(&str, Chord); 27] = [
+	("alt+up", Chord::MoveLines(false)),
+	("alt+down", Chord::MoveLines(true)),
+	("alt+shift+up", Chord::DuplicateLines(false)),
+	("alt+shift+down", Chord::DuplicateLines(true)),
+	("ctrl+shift+up", Chord::AddCaret(false)),
+	("ctrl+shift+down", Chord::AddCaret(true)),
+	("cmd+d", Chord::AddNext),
+	("alt+cmd+d", Chord::SkipNext),
+	("shift+cmd+l", Chord::SelectAllMatches),
+	("alt+shift+i", Chord::LineEnds),
+	("cmd+/", Chord::Comment),
+	("tab", Chord::Indent(false)),
+	("shift+tab", Chord::Indent(true)),
+	("cmd+z", Chord::Undo),
+	("shift+cmd+z", Chord::Redo),
+	("escape", Chord::Escape),
+	("cmd+enter", Chord::Leave),
+	("alt+z", Chord::Wrap),
+	("cmd+f", Chord::Find(false)),
+	("alt+cmd+f", Chord::Find(true)),
+	("ctrl+g", Chord::Goto),
+	("cmd+g", Chord::FindStep(false)),
+	("shift+cmd+g", Chord::FindStep(true)),
+	("cmd+e", Chord::UseSelection),
+	("ctrl+k", Chord::KillLine),
+	("alt+f5", Chord::StepChange(false)),
+	("alt+shift+f5", Chord::StepChange(true)),
+];
+
+/// The editor chord `key` with `mods` presses under [`DEFAULTS`], if any.
 pub fn chord(key: &Key, mods: Modifiers) -> Option<Chord> {
-	let Modifiers { shift, ctrl, alt, meta, .. } = mods;
-	Some(match key {
-		Key::Up | Key::Down => {
-			let down = *key == Key::Down;
-			match (shift, ctrl, alt, meta) {
-				(false, false, true, false) => Chord::MoveLines(down),
-				(true, false, true, false) => Chord::DuplicateLines(down),
-				(true, true, false, false) => Chord::AddCaret(down),
-				_ => return None,
-			}
-		},
-		Key::Char('d') if meta && !ctrl && !shift => {
-			if alt {
-				Chord::SkipNext
-			} else {
-				Chord::AddNext
-			}
-		},
-		Key::Char('l') if meta && shift && !ctrl && !alt => Chord::SelectAllMatches,
-		Key::Char('i') if alt && shift && !meta && !ctrl => Chord::LineEnds,
-		Key::Char('/') if meta && !ctrl && !alt => Chord::Comment,
-		Key::Tab if !meta && !ctrl && !alt => Chord::Indent(shift),
-		Key::Char('z') if meta && !ctrl && !alt => {
-			if shift {
-				Chord::Redo
-			} else {
-				Chord::Undo
-			}
-		},
-		Key::Char('z') if alt && !meta && !ctrl && !shift => Chord::Wrap,
-		Key::Escape if !meta && !ctrl && !alt && !shift => Chord::Escape,
-		Key::Enter if meta && !ctrl && !alt && !shift => Chord::Leave,
-		Key::Char('f') if meta && !ctrl && !shift => Chord::Find(alt),
-		Key::Char('g') if ctrl && !meta && !alt && !shift => Chord::Goto,
-		Key::Char('g') if meta && !ctrl && !alt => Chord::FindStep(shift),
-		Key::Char('e') if meta && !ctrl && !alt && !shift => Chord::UseSelection,
-		Key::Char('k') if ctrl && !meta && !alt && !shift => Chord::KillLine,
-		Key::Other(F5) if alt && !meta && !ctrl => Chord::StepChange(shift),
-		_ => return None,
-	})
+	static KEYS: LazyLock<HashMap<Shortcut, Chord>> = LazyLock::new(|| {
+		DEFAULTS
+			.iter()
+			.map(|&(keys, c)| (keys.parse().expect("default editor chords parse"), c))
+			.collect()
+	});
+	KEYS.get(&Shortcut::new(key, mods)).copied()
 }
 
 #[cfg(test)]
@@ -156,5 +195,16 @@ mod tests {
 		assert_eq!(chord(&Key::Char('d'), m(false, false, true, true)), Some(Chord::SkipNext));
 		assert_eq!(chord(&Key::Char('z'), m(true, false, false, true)), Some(Chord::Redo));
 		assert_eq!(chord(&Key::Char('z'), m(false, false, true, false)), Some(Chord::Wrap));
+	}
+
+	#[test]
+	fn every_default_parses_to_its_own_keys_and_names_its_chord() {
+		let mut seen = Vec::new();
+		for (keys, c) in DEFAULTS {
+			let shortcut: Shortcut = keys.parse().expect(keys);
+			assert!(!seen.contains(&shortcut), "{keys} is bound twice");
+			seen.push(shortcut);
+			assert_eq!(Chord::from_id(c.id()), Some(c));
+		}
 	}
 }

@@ -89,7 +89,7 @@ fn bounces(doc: &Document, node: NodeId, axis: usize) -> bool {
 fn set_overscroll(doc: &mut Document, node: NodeId, over: [f32; 2]) {
 	if doc.node(node).input.overscroll != over {
 		doc.node_mut(node).input.overscroll = over;
-		doc.mark_moved(node);
+		doc.mark_scrolled(node);
 	}
 }
 

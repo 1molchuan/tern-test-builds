@@ -274,7 +274,7 @@ fn incremental_updates_match_a_complete_build() {
 
 	app.ui.set_scroll(scroller, 0.0, 30.0);
 	let count = platform.sync(&mut app, "scroll");
-	assert!(count > 1, "scrolled rows move");
+	assert_eq!(count, 1, "a scroll sends its container alone");
 
 	app.ui.set_style(aside, "display:none");
 	platform.sync(&mut app, "display none");
@@ -364,6 +364,78 @@ fn incremental_updates_match_a_complete_build() {
 	platform.sync(&mut app, "clear children");
 	app.ui.remove(scroller);
 	platform.sync(&mut app, "remove scroller");
+}
+
+/// Checks the platform's bounds of `nodes` (through the transforms of their
+/// ancestors) against their border boxes in viewport CSS px.
+fn check_rects(platform: &Platform, app: &App, nodes: &[NodeId], step: &str) {
+	let state = platform.tree.state();
+	for &id in nodes {
+		let held = state
+			.node_by_tree_local_id(node_id(id), TreeId::ROOT)
+			.expect("held");
+		let b = held.bounding_box().expect("bounds");
+		let r = crate::paint::client_rect(&app.ui, id);
+		let near = |a: f64, b: f32| (a - f64::from(b)).abs() < 1e-3;
+		assert!(
+			near(b.x0, r.x) && near(b.y0, r.y) && near(b.x1, r.right()) && near(b.y1, r.bottom()),
+			"{step}: {id:?} {b:?} vs {r:?}"
+		);
+	}
+}
+
+#[test]
+fn scrolled_content_keeps_its_bounds_in_the_container_space() {
+	let mut app = app();
+	let body = app.ui.body();
+	let scroller = el(&mut app, body, Tag::Div, &[]);
+	app.ui.add_class(scroller, "scroll");
+	let region = el(&mut app, scroller, Tag::Section, &[("aria-label", "Rows")]);
+	// A sticky heading deep in the container, and a box placed by a
+	// containing block above it: both move in its content space as it
+	// scrolls, without their parents' frames changing.
+	let sticky = el(&mut app, region, Tag::H2, &[]);
+	app.ui
+		.set_style(sticky, "position:sticky;top:0;height:10px;margin:0");
+	app.ui.append_text(sticky, "Pinned");
+	let placed = el(&mut app, region, Tag::Button, &[]);
+	app.ui
+		.set_style(placed, "position:absolute;left:10px;top:10px;width:20px;height:10px");
+	app.ui.append_text(placed, "Placed");
+	let mut rows = Vec::new();
+	for row in 0..8 {
+		let p = el(&mut app, region, Tag::P, &[]);
+		app.ui.append_text(p, &format!("row {row}"));
+		rows.push(p);
+	}
+	let mut boxes = vec![scroller, region, sticky, placed];
+	boxes.extend(&rows);
+	let mut platform = Platform::new(&mut app);
+	check_rects(&platform, &app, &boxes, "start");
+
+	for (step, y) in [("scroll", 30.0), ("scroll further", 57.25), ("scroll back", 0.5)] {
+		app.ui.set_scroll(scroller, 0.0, y);
+		let count = platform.sync(&mut app, step);
+		assert!(count <= 4, "{step}: the container and what moves in it, not the rows: {count}");
+		check_rects(&platform, &app, &boxes, step);
+	}
+
+	let spacer = app.ui.create(Tag::Div);
+	app.ui.set_style(spacer, "height:25px");
+	app.ui.insert_before(body, spacer, Some(scroller));
+	platform.sync(&mut app, "container moved");
+	check_rects(&platform, &app, &boxes, "container moved");
+
+	// Rotated, the container's content is no longer in its space.
+	app.ui.set_style(scroller, "transform:rotate(10deg)");
+	platform.sync(&mut app, "rotated");
+	check_rects(&platform, &app, &boxes, "rotated");
+	app.ui.set_scroll(scroller, 0.0, 20.0);
+	platform.sync(&mut app, "rotated scroll");
+	check_rects(&platform, &app, &boxes, "rotated scroll");
+	app.ui.set_style(scroller, "");
+	platform.sync(&mut app, "unrotated");
+	check_rects(&platform, &app, &boxes, "unrotated");
 }
 
 #[test]

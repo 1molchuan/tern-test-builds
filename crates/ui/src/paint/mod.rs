@@ -42,7 +42,7 @@ use std::{
 use rustc_hash::FxHashMap;
 use stencil_color::{PremulRgba8, Rgba};
 
-pub(crate) use self::geometry::{map_rect, to_parent, to_viewport};
+pub(crate) use self::geometry::{map_rect, to_parent, to_parent_content, to_viewport};
 pub use self::{
 	hit::{client_rect, hit_test, to_local},
 	masks::MaskCache,
@@ -206,34 +206,64 @@ pub struct PaintState {
 	dirty_nodes:   Vec<NodeId>,
 }
 
-/// The paint order of the document as it is, built once per change and
-/// shared by painting, hit testing and web view placement.
+/// The paint order of the document as it is, built once per change to what
+/// it orders and shared by painting, hit testing and web view placement.
+///
+/// `plan` is what [`order::Plan::build`] makes of the document as it was at
+/// `built`. While the [`Key::structure`] of the document's [`plan_key`] stays
+/// `built`'s, only scroll offsets changed since, and
+/// [`order::Plan::rescroll`] brings the plan up to date without rebuilding
+/// it.
 #[derive(Default)]
 struct Order {
 	/// The last built order.
 	plan:  RefCell<order::Plan>,
-	/// The [`plan_key`] `plan` was built at: `None` before the first build
-	/// and after one over pending style or layout work.
-	built: Cell<Option<u64>>,
+	/// The [`plan_key`] `plan` is up to date at: `None` before the first
+	/// build and after one over pending style or layout work.
+	built: Cell<Option<Key>>,
 }
 
-/// The key a paint order built now stays valid under: the document's
-/// [`Document::generation`], which every change to what [`order::Plan`]
-/// reads (tree, styles, layout, scroll offsets, viewport) bumps. `None`
-/// while style or layout work is pending: the flush applying it changes
-/// what the order reads after the generation that announced it.
-fn plan_key(doc: &Document) -> Option<u64> {
-	(!doc.styles.dirty && !doc.layout.dirty).then(|| doc.generation())
+/// A document state a paint order is up to date at (see [`plan_key`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Key {
+	/// [`Document::structure_generation`]: every change to what
+	/// [`order::Plan`] reads (tree, styles, layout, viewport) but scroll
+	/// offsets bumps it.
+	structure:  u64,
+	/// [`Document::generation`]: scroll offsets bump it too.
+	generation: u64,
 }
 
-/// The paint order of `doc` as it is: the cached one while its key still
-/// holds, otherwise rebuilt in place.
+/// The key a paint order built now stays valid under. `None` while style or
+/// layout work is pending: the flush applying it changes what the order
+/// reads after the generation that announced it.
+fn plan_key(doc: &Document) -> Option<Key> {
+	(!doc.styles.dirty && !doc.layout.dirty)
+		.then(|| Key { structure: doc.structure_generation(), generation: doc.generation() })
+}
+
+/// Brings `plan`, up to date at `built`, up to date with `doc`: kept while
+/// the key holds, rescrolled when only scroll offsets changed, otherwise
+/// rebuilt. Returns the key it is now up to date at.
+fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<Key> {
+	let key = plan_key(doc);
+	match (built, key) {
+		(Some(built), Some(key)) if built == key => {},
+		(Some(built), Some(key)) if built.structure == key.structure && plan.rescroll(doc) => {},
+		_ => plan.build(doc),
+	}
+	key
+}
+
+/// The paint order of `doc` as it is: the cached one brought up to date in
+/// place.
 fn plan(doc: &Document) -> Ref<'_, order::Plan> {
 	let order = &doc.paint.order;
-	let key = plan_key(doc);
-	if key.is_none() || order.built.get() != key {
-		order.plan.borrow_mut().build(doc);
-		order.built.set(key);
+	let built = order.built.get();
+	if built.is_none() || built != plan_key(doc) {
+		order
+			.built
+			.set(update(doc, &mut order.plan.borrow_mut(), built));
 	}
 	order.plan.borrow()
 }
@@ -304,7 +334,7 @@ fn invalidate(doc: &mut Document) {
 			n.dirty.insert(Dirty::PAINT | Dirty::CONTENT);
 		}
 	}
-	for (id, n) in &mut doc.nodes {
+	for (id, n) in doc.nodes.iter_mut() {
 		if n.dirty.contains(Dirty::PAINT) {
 			n.dirty.remove(Dirty::PAINT);
 			dirty.push(id);
@@ -335,8 +365,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	doc.paint.dirty = false;
 	doc.paint.frame += 1;
 	let frame = doc.paint.frame;
-	let key = plan_key(doc);
-	let fresh = key.is_some() && doc.paint.order.built.get() == key;
+	let built = doc.paint.order.built.get();
 	let mut scene = std::mem::take(&mut doc.paint.scene);
 	// Out of the cell while painting: a painter hit-testing meanwhile
 	// builds its own into the emptied one.
@@ -347,9 +376,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	let mut fonts = std::mem::take(&mut doc.fonts);
 	scene.clear();
 	timed.clear();
-	if !fresh {
-		plan.build(doc);
-	}
+	let key = update(doc, &mut plan, built);
 	let animating = {
 		let mut e = emit::Emitter::new(
 			doc,

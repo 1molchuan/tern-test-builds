@@ -74,6 +74,7 @@ fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Option<NodeId> {
 		let Item::Box { node, geo } = *item else {
 			continue;
 		};
+		let geo = plan.geos[geo as usize];
 		let Some(p) = in_space(plan, geo.space, x, y) else {
 			continue;
 		};
@@ -310,6 +311,73 @@ mod tests {
 		doc.remove(second);
 		doc.flush();
 		hit(&doc, 250.0, 50.0);
+	}
+
+	/// Asserts the cached paint order equals one built afresh.
+	fn up_to_date(doc: &Document) {
+		let cached = doc.paint.order.plan.borrow();
+		let mut fresh = Plan::default();
+		fresh.build(doc);
+		assert_eq!(cached.items, fresh.items);
+		assert_eq!(cached.geos, fresh.geos);
+		assert_eq!(cached.clips, fresh.clips);
+		assert_eq!(cached.spaces, fresh.spaces);
+	}
+
+	/// Paint orders built for `doc`'s cache so far.
+	fn builds(doc: &Document) -> usize {
+		doc.paint.order.plan.borrow().builds
+	}
+
+	#[test]
+	fn scrolling_updates_the_order_without_rebuilding_it() {
+		let mut doc = Document::new();
+		let _ = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.s{position:absolute;left:0;top:0;width:200px;height:200px;overflow:auto}
+			.head{position:sticky;top:0;height:20px}
+			.moved{width:50px;height:50px;transform:translateX(10px)}
+			.stage{perspective:500px}
+			.turned{width:50px;height:50px;transform:rotate(10deg);clip-path:inset(5px round 4px)}
+			.inner{height:60px;overflow:hidden}
+			.tall{height:1000px}
+			.pinned{position:fixed;right:0;bottom:0;width:10px;height:10px}",
+			0,
+		);
+		let div = |doc: &mut Document, parent: NodeId, class: &str| {
+			let n = doc.create(Tag::Div);
+			doc.add_class(n, class);
+			doc.append(parent, n);
+			n
+		};
+		let body = doc.body();
+		let s = div(&mut doc, body, "s");
+		let head = div(&mut doc, s, "head");
+		let moved = div(&mut doc, s, "moved");
+		let stage = div(&mut doc, s, "stage");
+		let turned = div(&mut doc, stage, "turned");
+		let inner = div(&mut doc, s, "inner");
+		let deep = div(&mut doc, inner, "tall");
+		div(&mut doc, s, "tall");
+		div(&mut doc, s, "pinned");
+		doc.update(0.0);
+		assert_eq!(hit(&doc, 30.0, 60.0), Some(moved));
+		let built = builds(&doc);
+
+		doc.set_scroll(s, 0.0, 30.5);
+		doc.set_scroll(inner, 0.0, 7.25);
+		assert_eq!(hit(&doc, 5.0, 5.0), Some(head), "the sticky header stays");
+		assert_eq!(hit(&doc, 30.0, 60.0), Some(turned));
+		assert_eq!(hit(&doc, 100.0, 100.0), Some(deep));
+		up_to_date(&doc);
+		assert_eq!(builds(&doc), built, "scrolling reuses the order");
+
+		doc.set_style_prop(moved, "transform", "rotate(45deg)");
+		doc.flush();
+		hit(&doc, 30.0, 30.0);
+		up_to_date(&doc);
+		assert_eq!(builds(&doc), built + 1, "other changes rebuild it");
 	}
 
 	#[test]

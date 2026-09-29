@@ -33,7 +33,7 @@ use std::{
 };
 
 use serde_json::{Map, Value, json};
-use stencil_ui::a11y::accesskit::{Action, AriaCurrent, Live, Node, NodeId, Role, Toggled};
+use stencil_ui::a11y::accesskit::{Action, Affine, AriaCurrent, Live, Node, NodeId, Role, Toggled};
 
 use crate::scenario;
 
@@ -613,16 +613,20 @@ pub fn a11y_json(doc: &mut stencil_ui::Document, title: Option<&str>) -> Value {
 		.as_ref()
 		.map_or(stencil_ui::a11y::WINDOW, |info| info.root);
 	let nodes: HashMap<NodeId, &Node> = tree.nodes.iter().map(|(id, node)| (*id, node)).collect();
-	a11y_node(&nodes, root, tree.focus)
+	a11y_node(&nodes, root, tree.focus, Affine::IDENTITY)
 }
 
-/// One node of [`a11y_json`] and its subtree.
-fn a11y_node(nodes: &HashMap<NodeId, &Node>, id: NodeId, focus: NodeId) -> Value {
+/// One node of [`a11y_json`] and its subtree; `space` maps its parent's
+/// coordinates to viewport CSS px.
+fn a11y_node(nodes: &HashMap<NodeId, &Node>, id: NodeId, focus: NodeId, space: Affine) -> Value {
 	let mut out = Map::new();
 	out.insert("id".to_owned(), id.0.into());
 	let Some(node) = nodes.get(&id) else {
 		return out.into();
 	};
+	let space = node
+		.transform()
+		.map_or(space, |transform| space * *transform);
 	out.insert("role".to_owned(), format!("{:?}", node.role()).into());
 	let texts = [
 		("name", node.label()),
@@ -653,7 +657,7 @@ fn a11y_node(nodes: &HashMap<NodeId, &Node>, id: NodeId, focus: NodeId) -> Value
 	if let Some(size) = node.size_of_set() {
 		out.insert("setsize".to_owned(), size.into());
 	}
-	if let Some(b) = node.bounds() {
+	if let Some(b) = node.bounds().map(|b| space.transform_rect_bbox(b)) {
 		let round = |v: f64| (v * 10.0).round() / 10.0;
 		let bounds = [round(b.x0), round(b.y0), round(b.x1 - b.x0), round(b.y1 - b.y0)];
 		out.insert("bounds".to_owned(), json!(bounds));
@@ -670,7 +674,7 @@ fn a11y_node(nodes: &HashMap<NodeId, &Node>, id: NodeId, focus: NodeId) -> Value
 		.children()
 		.iter()
 		.filter(|child| nodes.get(child).is_none_or(|n| n.role() != Role::TextRun))
-		.map(|child| a11y_node(nodes, *child, focus))
+		.map(|child| a11y_node(nodes, *child, focus, space))
 		.collect();
 	if !children.is_empty() {
 		out.insert("children".to_owned(), children.into());

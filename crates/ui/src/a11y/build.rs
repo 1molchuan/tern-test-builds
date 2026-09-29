@@ -13,12 +13,23 @@
 //! the bounds of a moved one, descends through one with invalidated
 //! descendants and reuses the rest as is. The update carries the nodes whose
 //! value changed and every node that became reachable.
+//!
+//! Geometry is relative. Exposed scroll containers (any element clipping
+//! its content) are space roots ([`Walk::root`]): their content lays out in
+//! their unscrolled content space, which their AccessKit `transform` maps
+//! to their parent's (position, scale and scroll offset), and the bounds
+//! below them are in that space. Scrolling one changes its transform and
+//! bounds, not its content's, so a scroll sends the container alone, and
+//! the walk stops below content whose frame in its space stands. Boxes whose
+//! place in their space follows what the walk does not descend for (sticky
+//! boxes, boxes placed outside their space root) are [`Cache::dependents`],
+//! refreshed on every geometry change.
 
 use accesskit::{
-	Action, AriaCurrent, HasPopup, Live, Node, NodeId as AkId, Orientation, Rect, Role, Toggled,
-	TreeId, TreeInfo, TreeUpdate,
+	Action, Affine, AriaCurrent, HasPopup, Live, Node, NodeId as AkId, Orientation, Rect, Role,
+	Toggled, TreeId, TreeInfo, TreeUpdate,
 };
-use glam::Mat4;
+use glam::{Mat4, Vec3, Vec4};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
@@ -79,6 +90,19 @@ pub(super) fn ak_rect(r: gfx::Rect) -> Rect {
 		x1: f64::from(r.x + r.w),
 		y1: f64::from(r.y + r.h),
 	}
+}
+
+/// `d` (a translation and axis-aligned scale in the plane, see
+/// [`Walk::root`]) as an AccessKit transform.
+fn ak_affine(d: &Mat4) -> Affine {
+	Affine::new([
+		f64::from(d.x_axis.x),
+		0.0,
+		0.0,
+		f64::from(d.y_axis.y),
+		f64::from(d.w_axis.x),
+		f64::from(d.w_axis.y),
+	])
 }
 
 /// Whether an ARIA boolean attribute is `true` (a present flag counts).
@@ -142,6 +166,17 @@ fn scrolls(n: &DomNode) -> bool {
 			.any(|p| matches!(style.keyword(p), Some(Keyword::Auto | Keyword::Scroll)))
 }
 
+/// Whether exposed element `n` (a `tag`) may be a space root: it clips its
+/// content (as scroll containers do) and has no text runs of its own.
+fn spaced(n: &DomNode, tag: Tag) -> bool {
+	let style = &n.style.computed;
+	[Property::OverflowX, Property::OverflowY]
+		.into_iter()
+		.any(|p| !matches!(style.keyword(p), None | Some(Keyword::Visible)))
+		&& !tag.is_text_field()
+		&& n.input.edit.is_none()
+}
+
 /// Whether AccessKit id `id` is an element's or a text node's (not the
 /// window's or a text run's).
 const fn is_node(id: AkId) -> bool {
@@ -161,7 +196,8 @@ struct Ctx {
 /// What a node's children's geometry derives from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Frame {
-	/// Border box → viewport CSS px.
+	/// Border box → its space ([`Walk::matrix`]); the identity for a space
+	/// root, whose children are placed in its own content space.
 	m:       Mat4,
 	/// Scroll offset (inline content is placed by it).
 	scroll:  [f32; 2],
@@ -223,6 +259,11 @@ struct Entry {
 	walked: bool,
 	/// Its frame when built or refreshed (`None` without a box).
 	frame:  Option<Frame>,
+	/// It may be a space root ([`spaced`], exposed or an empty generic).
+	spaced: bool,
+	/// Its content space → its space matrix while it is a space root
+	/// ([`Walk::root`]).
+	space:  Option<Mat4>,
 	/// The platform holds it (reachable from the window in the last update).
 	live:   bool,
 	/// Its output.
@@ -250,8 +291,14 @@ impl Entry {
 /// Buffers reused across updates.
 #[derive(Default)]
 struct Scratch {
-	/// Border box → viewport matrices of the nodes visited so far.
+	/// Border box → space matrices of the nodes visited so far
+	/// ([`Walk::matrix`]).
 	matrices: FxHashMap<NodeId, Mat4>,
+	/// Spaces of the nodes visited so far ([`Walk::space`]).
+	spaces:   FxHashMap<NodeId, Option<NodeId>>,
+	/// The space roots on the walk's path with their content space → space
+	/// matrix ([`Walk::root`]).
+	roots:    FxHashMap<NodeId, Mat4>,
 	/// Child ids of the nodes being built (a stack of sibling lists).
 	kids:     Vec<AkId>,
 	/// A text field's runs.
@@ -262,22 +309,27 @@ struct Scratch {
 #[derive(Default)]
 pub(super) struct Cache {
 	/// What the walk made of each node it visited.
-	entries:   FxHashMap<NodeId, Entry>,
+	entries:    FxHashMap<NodeId, Entry>,
 	/// The window node the platform holds (`None` before the first update).
-	window:    Option<Node>,
+	window:     Option<Node>,
 	/// The focus the platform holds.
-	focus:     Option<AkId>,
+	focus:      Option<AkId>,
 	/// Invalidation pass counter.
-	pass:      u64,
+	pass:       u64,
 	/// `id` references.
-	refs:      Refs,
+	refs:       Refs,
 	/// Elements with an `id` and `<label for>`s, with their `id` and `for`
 	/// (what `refs` is collected from).
-	holders:   FxHashMap<NodeId, Held>,
+	holders:    FxHashMap<NodeId, Held>,
 	/// Elements with `aria-labelledby` or `aria-describedby`.
-	referrers: FxHashSet<NodeId>,
+	referrers:  FxHashSet<NodeId>,
+	/// Boxes whose place in their space follows the scroll or position of a
+	/// space root without their ancestors' frames changing: sticky boxes
+	/// and boxes placed outside their space root. Every geometry change
+	/// refreshes them.
+	dependents: FxHashSet<NodeId>,
 	/// Reused buffers.
-	scratch:   Scratch,
+	scratch:    Scratch,
 }
 
 /// A reference holder's `id` and `<label for>` values.
@@ -312,7 +364,7 @@ impl Cache {
 		let names = Names::new();
 		self.holders.clear();
 		self.referrers.clear();
-		for (id, n) in &doc.nodes {
+		for (id, n) in doc.nodes.iter() {
 			if let Some(held) = held(n, &names) {
 				self.holders.insert(id, held);
 			}
@@ -374,6 +426,15 @@ impl Cache {
 			if bits & MOVED != 0 {
 				self.touch_geometry(doc, id);
 			}
+		}
+		if !self.dependents.is_empty() && changes.values().any(|&bits| bits & MOVED != 0) {
+			let dependents = std::mem::take(&mut self.dependents);
+			for &id in &dependents {
+				if doc.contains(id) {
+					self.touch_geometry(doc, id);
+				}
+			}
+			self.dependents = dependents;
 		}
 		let mut renamed: Vec<NodeId> = Vec::new();
 		for &label in &labels {
@@ -586,6 +647,8 @@ pub(super) fn update(
 		cache.focus = None;
 	}
 	cache.scratch.matrices.clear();
+	cache.scratch.spaces.clear();
+	cache.scratch.roots.clear();
 	cache.scratch.kids.clear();
 	let mut w =
 		Walk { doc, names: Names::new(), cache, sink: Sink::default(), focused: doc.focused() };
@@ -613,6 +676,7 @@ pub(super) fn update(
 		cache.entries.retain(|&node, _| doc.contains(node));
 		cache.holders.retain(|&node, _| doc.contains(node));
 		cache.referrers.retain(|&node| doc.contains(node));
+		cache.dependents.retain(|&node| doc.contains(node));
 	}
 	if !full && sink.nodes.is_empty() && !refocused {
 		return None;
@@ -706,7 +770,8 @@ impl Walk<'_> {
 		match &doc.node(id).kind {
 			NodeKind::Text(text) => {
 				let node = self.text(id, text);
-				self.commit(id, ctx, node.map_or(Out::Nothing, Out::Exposed), Vec::new(), false, None);
+				let out = node.map_or(Out::Nothing, Out::Exposed);
+				self.commit(id, ctx, out, Vec::new(), false, None, false);
 			},
 			NodeKind::Element(tag) => self.element(id, *tag, ctx, moved, force),
 		}
@@ -726,8 +791,9 @@ impl Walk<'_> {
 		}
 	}
 
-	/// Stores what the walk made of `id`, pushes its contribution and sends
-	/// what changed of a node the platform holds.
+	/// Stores what the walk made of `id` (`spaced`: it may be a space root;
+	/// the walk registered it while it is one), pushes its contribution and
+	/// sends what changed of a node the platform holds.
 	fn commit(
 		&mut self,
 		id: NodeId,
@@ -736,7 +802,9 @@ impl Walk<'_> {
 		runs: Vec<(AkId, Node)>,
 		walked: bool,
 		frame: Option<Frame>,
+		spaced: bool,
 	) {
+		let space = self.cache.scratch.roots.get(&id).copied();
 		let ak = node_id(id);
 		out.contribute(id, &mut self.cache.scratch.kids);
 		let parent = self.doc.node(id).parent;
@@ -768,6 +836,8 @@ impl Walk<'_> {
 		e.below = false;
 		e.walked = walked;
 		e.frame = frame;
+		e.spaced = spaced;
+		e.space = space;
 		e.out = out;
 		e.runs = runs;
 	}
@@ -779,16 +849,31 @@ impl Walk<'_> {
 		let n = doc.node(id);
 		let e = &self.cache.entries[&id];
 		let (own, below, walked, old_frame) = (e.moved, e.below, e.walked, e.frame);
+		let (spaced, old_space) = (e.spaced, e.space);
 		let exposed = matches!(e.out, Out::Exposed(_));
 		let any = moved || own;
 		// Text runs and scroll positions follow geometry beyond bounds.
 		if any && (!e.runs.is_empty() || (own && scrolls(n))) {
 			return self.build(id, ctx, moved, false);
 		}
+		let space = if any && spaced {
+			self.root(id, n)
+		} else {
+			old_space
+		};
+		// Becoming or ceasing to be a space root moves the whole subtree
+		// between spaces.
+		if space.is_some() != old_space.is_some() {
+			return self.build(id, ctx, moved, false);
+		}
+		if let Some(space) = space {
+			self.cache.scratch.roots.insert(id, space);
+		}
 		let bounds = (any && exposed).then(|| match &n.kind {
 			NodeKind::Text(_) => self.inline_bounds(id),
 			NodeKind::Element(_) => self.bounds(id, n),
 		});
+		let transform = (any && exposed).then(|| space.as_ref().map(ak_affine));
 		let frame = match (any, n.layout.has_box && !n.is_text()) {
 			(true, true) => Some(self.frame(id, n)),
 			(true, false) => None,
@@ -845,6 +930,15 @@ impl Walk<'_> {
 					}
 					changed = true;
 				}
+				if let Some(transform) = transform
+					&& node.transform().copied() != transform
+				{
+					match transform {
+						Some(transform) => node.set_transform(transform),
+						None => node.clear_transform(),
+					}
+					changed = true;
+				}
 				if changed && e.live {
 					self.sink.nodes.push((ak, node.clone()));
 				}
@@ -857,6 +951,7 @@ impl Walk<'_> {
 			Out::Nothing => {},
 		}
 		e.frame = frame;
+		e.space = space;
 		e.moved = false;
 		e.below = false;
 		e.out.contribute(id, &mut self.cache.scratch.kids);
@@ -1020,13 +1115,14 @@ impl Walk<'_> {
 		// A moved subtree re-derives what follows ancestry (names, context).
 		let force = force || old.is_some_and(|e| e.parent != n.parent);
 		let held = old.map(|e| (e.walked, e.moved, e.frame));
+		self.cache.scratch.roots.remove(&id);
 		let style = &n.style.computed;
 		if tag.is_svg_content()
 			|| style.is(Property::Display, Keyword::None)
 			|| n.attr(names.inert).is_some()
 			|| is_true(n.attr(names.aria_hidden))
 		{
-			self.commit(id, ctx, Out::Nothing, Vec::new(), false, None);
+			self.commit(id, ctx, Out::Nothing, Vec::new(), false, None, false);
 			return;
 		}
 		let listeners = doc.a11y.listeners(id);
@@ -1049,6 +1145,11 @@ impl Walk<'_> {
 		} else {
 			self.role(id, n, tag, listeners, focusable, inner)
 		};
+		// Registered before its frame, bounds and content are placed.
+		let rootable = role.is_some() && spaced(n, tag);
+		if rootable && let Some(space) = self.root(id, n) {
+			self.cache.scratch.roots.insert(id, space);
+		}
 		let frame = n.layout.has_box.then(|| self.frame(id, n));
 		// The children refresh their bounds unless the frame they were
 		// placed in stands (an element without a box passes its holder's
@@ -1065,7 +1166,7 @@ impl Walk<'_> {
 		let Some(role) = role else {
 			self.children(id, inner, moved, force);
 			let kids = self.cache.scratch.kids.split_off(start);
-			self.commit(id, ctx, Out::Ignored(kids), Vec::new(), true, frame);
+			self.commit(id, ctx, Out::Ignored(kids), Vec::new(), true, frame, false);
 			return;
 		};
 		let mut node = Node::new(role);
@@ -1088,7 +1189,7 @@ impl Walk<'_> {
 			node.set_children(kids);
 			Out::Exposed(node)
 		};
-		self.commit(id, ctx, out, runs, walked, frame);
+		self.commit(id, ctx, out, runs, walked, frame, rootable);
 	}
 
 	/// Fills element `id`'s name, description, bounds, states and actions;
@@ -1123,6 +1224,9 @@ impl Walk<'_> {
 		}
 		if let Some(bounds) = self.bounds(id, n) {
 			node.set_bounds(ak_rect(bounds));
+		}
+		if let Some(space) = self.cache.scratch.roots.get(&id) {
+			node.set_transform(ak_affine(space));
 		}
 		let control = matches!(tag, Tag::Button | Tag::Input | Tag::Textarea);
 		let disabled =
@@ -1426,35 +1530,130 @@ impl Walk<'_> {
 
 	/// Element `id`'s frame (it has a box).
 	fn frame(&mut self, id: NodeId, n: &DomNode) -> Frame {
-		Frame { m: self.matrix(id), scroll: n.scroll, painted: n.painted_scroll() }
+		let m = if self.cache.scratch.roots.contains_key(&id) {
+			Mat4::IDENTITY
+		} else {
+			self.matrix(id)
+		};
+		Frame { m, scroll: n.scroll, painted: n.painted_scroll() }
 	}
 
-	/// Matrix from `id`'s border box to viewport CSS px (memoized).
+	/// The content space → space matrix of element `id` (with a box, exposed
+	/// and [`spaced`]) as a space root: its position and scroll offset. `None`
+	/// when its matrix is more than a translation and axis-aligned scale in
+	/// the plane, which the platform's 2D transforms could not compose with
+	/// its content's bounds exactly (its content then stays in its space).
+	fn root(&mut self, id: NodeId, n: &DomNode) -> Option<Mat4> {
+		if !n.layout.has_box {
+			return None;
+		}
+		let m = self.matrix(id);
+		let planar = m.x_axis.x != 0.0
+			&& m.y_axis.y != 0.0
+			&& m.x_axis.y == 0.0
+			&& m.x_axis.z == 0.0
+			&& m.x_axis.w == 0.0
+			&& m.y_axis.x == 0.0
+			&& m.y_axis.z == 0.0
+			&& m.y_axis.w == 0.0
+			&& m.z_axis == Vec4::Z
+			&& m.w_axis.z == 0.0
+			&& m.w_axis.w == 1.0;
+		let [x, y] = n.painted_scroll();
+		planar.then(|| m * Mat4::from_translation(Vec3::new(-x, -y, 0.0)))
+	}
+
+	/// The space of node `id` (memoized): its nearest ancestor that is a
+	/// space root, `None` for the viewport. Its bounds are in that root's
+	/// content space.
+	fn space(&mut self, id: NodeId) -> Option<NodeId> {
+		if let Some(space) = self.cache.scratch.spaces.get(&id) {
+			return *space;
+		}
+		let space = match self.doc.node(id).parent {
+			Some(p) if self.cache.scratch.roots.contains_key(&p) => Some(p),
+			Some(p) => self.space(p),
+			None => None,
+		};
+		self.cache.scratch.spaces.insert(id, space);
+		space
+	}
+
+	/// Matrix from space `space` to viewport CSS px.
+	fn viewport_of(&mut self, mut space: Option<NodeId>) -> Mat4 {
+		let mut m = Mat4::IDENTITY;
+		while let Some(root) = space {
+			m = self.cache.scratch.roots[&root] * m;
+			space = self.space(root);
+		}
+		m
+	}
+
+	/// `m`, a matrix into space `from`, as one into the space of `id`: the
+	/// same unless `id` is placed outside its space root (its layout parent
+	/// is above it). Records whether `id` (`sticky`: a sticky box) is one of
+	/// the [`Cache::dependents`].
+	fn in_space(&mut self, id: NodeId, from: Option<NodeId>, m: Mat4, sticky: bool) -> Mat4 {
+		let space = self.space(id);
+		let escaped = from != space;
+		let dependents = &mut self.cache.dependents;
+		if space.is_some() && (escaped || sticky) {
+			dependents.insert(id);
+		} else if !dependents.is_empty() {
+			dependents.remove(&id);
+		}
+		if escaped {
+			self.viewport_of(space).inverse() * self.viewport_of(from) * m
+		} else {
+			m
+		}
+	}
+
+	/// Matrix from `id`'s border box to its space ([`Self::space`];
+	/// memoized).
 	fn matrix(&mut self, id: NodeId) -> Mat4 {
 		if let Some(m) = self.cache.scratch.matrices.get(&id) {
 			return *m;
 		}
-		let (parent, local) = paint::to_parent(self.doc, id);
-		let m = match parent {
-			Some(parent) => self.matrix(parent) * local,
-			None => local,
+		let doc = self.doc;
+		let (from, m) = match layout::layout_parent(doc, id) {
+			// Placed in a space root's content space: its scroll is left out.
+			Some(p) if self.cache.scratch.roots.contains_key(&p) => {
+				(Some(p), paint::to_parent_content(doc, id).1)
+			},
+			Some(p) => {
+				let m = self.matrix(p);
+				(self.space(p), m * paint::to_parent(doc, id).1)
+			},
+			None => (None, paint::to_parent(doc, id).1),
 		};
+		let sticky = doc
+			.node(id)
+			.style
+			.computed
+			.is(Property::Position, Keyword::Sticky);
+		let m = self.in_space(id, from, m, sticky);
 		self.cache.scratch.matrices.insert(id, m);
 		m
 	}
 
-	/// Element `id`'s border box in viewport CSS px (inline elements: the
-	/// union of their fragments).
+	/// Element `id`'s border box in its space (inline elements: the union of
+	/// their fragments); a space root's in its own content space, at its
+	/// scroll offset.
 	fn bounds(&mut self, id: NodeId, n: &DomNode) -> Option<gfx::Rect> {
 		if !n.layout.has_box {
 			return self.inline_bounds(id);
 		}
-		let m = self.matrix(id);
 		let local = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
+		if self.cache.scratch.roots.contains_key(&id) {
+			let [x, y] = n.painted_scroll();
+			return Some(local.translate(x, y));
+		}
+		let m = self.matrix(id);
 		Some(paint::map_rect(&m, &local))
 	}
 
-	/// The union of inline content `id`'s fragments in viewport CSS px.
+	/// The union of inline content `id`'s fragments in its space.
 	fn inline_bounds(&mut self, id: NodeId) -> Option<gfx::Rect> {
 		let doc = self.doc;
 		let mut holder = layout::layout_parent(doc, id);
@@ -1463,15 +1662,28 @@ impl Walk<'_> {
 		}
 		let holder = holder?;
 		let h = doc.node(holder);
+		// A space root holds its content unscrolled in its content space,
+		// where its painted scroll offset leaves the overscroll.
+		let root = self.cache.scratch.roots.contains_key(&holder);
+		let shift = if root {
+			h.input.overscroll
+		} else {
+			[-h.scroll[0], -h.scroll[1]]
+		};
 		let mut union: Option<gfx::Rect> = None;
 		for inline in h.layout.inline.iter().chain(&h.layout.anonymous) {
 			for (x, y, w, height) in inline.span_rects(id) {
-				let r = gfx::Rect::new(x - h.scroll[0], y - h.scroll[1], w, height);
+				let r = gfx::Rect::new(x + shift[0], y + shift[1], w, height);
 				union = Some(union.map_or(r, |u| u.union(&r)));
 			}
 		}
 		let union = union?;
-		let m = self.matrix(holder);
+		let (from, m) = if root {
+			(Some(holder), Mat4::IDENTITY)
+		} else {
+			(self.space(holder), self.matrix(holder))
+		};
+		let m = self.in_space(id, from, m, false);
 		Some(paint::map_rect(&m, &union))
 	}
 }

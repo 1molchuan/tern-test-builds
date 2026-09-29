@@ -115,10 +115,10 @@ fn paragraph(
 			let (underline, strike, style_of, mask) =
 				(info.underline, info.strike, info.style_of, info.mask);
 			e.glyphs.clear();
+			let run_glyphs = para.run_glyphs(e.fonts, run, mask, scale);
+			let ox = e.offset[0];
 			for glyph in &run.glyphs {
-				let ox = e.offset[0];
-				let (key, pen) =
-					para.glyph_key(e.fonts, run, glyph, mask, scale, (dx + glyph.x) * scale + ox);
+				let (key, pen) = run_glyphs.key(glyph, (dx + glyph.x) * scale + ox);
 				e.glyphs.push(gfx::GlyphInstance {
 					key: gfx::GlyphKey(key.0),
 					x:   (pen - ox) / scale,
@@ -383,7 +383,10 @@ fn selections(e: &mut Emitter<'_>, root: NodeId, inline: &layout::InlineLayout, 
 		}
 		return;
 	}
-	if doc.input.selection.is_none() {
+	let Some(bounds) = input::Bounds::new(doc) else {
+		return;
+	};
+	if bounds.excludes_subtree(doc, root) {
 		return;
 	}
 	for (i, &span) in inline.spans.iter().enumerate() {
@@ -391,7 +394,7 @@ fn selections(e: &mut Emitter<'_>, root: NodeId, inline: &layout::InlineLayout, 
 		if !sn.is_text() {
 			continue;
 		}
-		let Some((a, b)) = input::selection_range(doc, span) else {
+		let Some((a, b)) = bounds.range_in(doc, span) else {
 			continue;
 		};
 		if a >= b {

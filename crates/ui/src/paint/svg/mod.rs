@@ -1471,10 +1471,10 @@ fn paint_text(cx: &mut Cx<'_, '_>, node: NodeId, m: Affine2, alpha: f32) {
 	let e = &mut *cx.e;
 	e.glyphs.clear();
 	for run in &line.runs {
+		let run_glyphs = para.run_glyphs(e.fonts, run, mask, scale);
+		let ox = e.offset[0];
 		for glyph in &run.glyphs {
-			let ox = e.offset[0];
-			let (key, pen) =
-				para.glyph_key(e.fonts, run, glyph, mask, scale, (o.x + glyph.x) * scale + ox);
+			let (key, pen) = run_glyphs.key(glyph, (o.x + glyph.x) * scale + ox);
 			e.glyphs.push(gfx::GlyphInstance {
 				key: gfx::GlyphKey(key.0),
 				x:   (pen - ox) / scale,

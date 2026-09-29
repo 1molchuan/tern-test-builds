@@ -84,6 +84,20 @@ pub trait EditorHost: HasUi + Sized + 'static {
 		false
 	}
 
+	/// The code or hex view chord `key` with `mods` presses (asked after
+	/// [`EditorHost::keeps`]). Hosts that let users rebind keys answer
+	/// from their keymap.
+	fn chord(&self, key: &Key, mods: Modifiers) -> Option<crate::keys::Chord> {
+		crate::keys::chord(key, mods)
+	}
+
+	/// The rendered Markdown chord `key` with `mods` presses (asked after
+	/// [`EditorHost::keeps`]). Hosts that let users rebind keys answer
+	/// from their keymap.
+	fn markdown_chord(&self, key: &Key, mods: Modifiers) -> Option<crate::markdown::keys::Chord> {
+		crate::markdown::keys::chord(key, mods)
+	}
+
 	/// The user asked for text size `px` in `id` (pinch, ⌘+/−): the app
 	/// changes its shared size and sets it on every text view.
 	fn set_font_size(&mut self, id: u64, px: u16);
