@@ -192,7 +192,7 @@ fn rasterizes_capital_a() {
 	let run = &paragraph.lines[0].runs[0];
 	let glyph = &run.glyphs[0];
 	let (key, origin) =
-		paragraph.glyph_key(&mut fonts, run, glyph, GlyphMask::Antialiased, 2.0, 10.3);
+		paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, 2.0).key(glyph, 10.3);
 	assert_eq!(origin, 10.0);
 	let bitmap = fonts.rasterize(key).expect("raster");
 	assert!(!bitmap.color);
@@ -209,7 +209,7 @@ fn smoothing_masks_rasterize_separately() {
 	let run = &paragraph.lines[0].runs[0];
 	let glyph = &run.glyphs[0];
 	let mut raster = |mask| {
-		let (key, _) = paragraph.glyph_key(&mut fonts, run, glyph, mask, 1.0, 0.0);
+		let (key, _) = paragraph.run_glyphs(&mut fonts, run, mask, 1.0).key(glyph, 0.0);
 		(key, fonts.rasterize(key).expect("raster"))
 	};
 	let ink = |data: &[u8]| data.iter().map(|&c| u32::from(c)).sum::<u32>();

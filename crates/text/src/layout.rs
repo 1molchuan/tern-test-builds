@@ -223,6 +223,32 @@ pub struct PlacedBox {
 	pub y:    f32,
 }
 
+/// Per-run glyph key parameters, uniform across the run's glyphs: the interned
+/// sized font and the effective coverage mask.
+#[derive(Clone, Copy, Debug)]
+pub struct RunGlyphs {
+	/// Interned sized font id.
+	sized: u32,
+	/// Effective coverage mask (color faces override to antialiased).
+	mask:  GlyphMask,
+}
+
+impl RunGlyphs {
+	/// Atlas key and integer device-pixel pen origin for drawing `glyph` at
+	/// device x `device_x`. The fractional part selects one of four x bins
+	/// (`round(frac * 4)`); the bitmap's `left` is relative to the returned
+	/// origin.
+	pub fn key(&self, glyph: &PlacedGlyph, device_x: f32) -> (GlyphKey, f32) {
+		let mut origin = device_x.floor();
+		let mut bin = ((device_x - origin) * 4.0).round() as u8;
+		if bin >= 4 {
+			bin = 0;
+			origin += 1.0;
+		}
+		(GlyphKey::new(self.sized, glyph.glyph, bin, self.mask), origin)
+	}
+}
+
 /// A caret stop: one grapheme cluster or box on a line.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Stop {
@@ -1386,21 +1412,18 @@ fn shape_flags(style: &TextStyle) -> u8 {
 }
 
 impl Paragraph {
-	/// Atlas key and integer device-pixel pen origin for drawing `glyph` of
-	/// `run` with coverage `mask` at device x `device_x` with `scale` device
-	/// px per CSS px. The fractional part selects one of four x bins
-	/// (`round(frac * 4)`); the bitmap's `left` is relative to the returned
-	/// origin. Color faces ignore `mask` (Skia draws them as color bitmaps).
+	/// [`RunGlyphs`] for `run` with coverage `mask` at `scale` device px per
+	/// CSS px: interns the run's sized font and resolves the effective mask
+	/// once for the whole run. Color faces ignore `mask` (Skia draws them as
+	/// color bitmaps).
 	#[allow(clippy::unused_self, reason = "keeps glyph lookup on the paragraph that owns the runs")]
-	pub fn glyph_key(
+	pub fn run_glyphs(
 		&self,
 		fonts: &mut FontSystem,
 		run: &GlyphRun,
-		glyph: &PlacedGlyph,
 		mask: GlyphMask,
 		scale: f32,
-		device_x: f32,
-	) -> (GlyphKey, f32) {
+	) -> RunGlyphs {
 		let sized = fonts.sized_font(run.font, run.size * scale);
 		let face = fonts.fonts[run.font as usize].face;
 		let mask = if fonts.faces[face as usize].color {
@@ -1408,13 +1431,7 @@ impl Paragraph {
 		} else {
 			mask
 		};
-		let mut origin = device_x.floor();
-		let mut bin = ((device_x - origin) * 4.0).round() as u8;
-		if bin >= 4 {
-			bin = 0;
-			origin += 1.0;
-		}
-		(GlyphKey::new(sized, glyph.glyph, bin, mask), origin)
+		RunGlyphs { sized, mask }
 	}
 
 	/// Per-line rectangles `(x, y, width, height)` covering span `span`'s
