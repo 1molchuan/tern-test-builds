@@ -53,13 +53,13 @@ impl Kind {
 pub struct Flags(pub u8);
 
 impl Flags {
+	/// A file with an executable bit.
+	pub const EXEC: u8 = 4;
+	/// A dotfile.
+	pub const HIDDEN: u8 = 2;
 	/// Ignored by git (`.gitignore`s, `info/exclude`, `core.excludesFile`),
 	/// or inside an ignored folder.
 	pub const IGNORED: u8 = 1;
-	/// A dotfile.
-	pub const HIDDEN: u8 = 2;
-	/// A file with an executable bit.
-	pub const EXEC: u8 = 4;
 
 	/// Whether `bit` is set.
 	pub const fn has(self, bit: u8) -> bool {
@@ -109,12 +109,9 @@ impl Listing {
 	/// Appends an entry (call [`sort`](Self::sort) after pushing out of
 	/// order).
 	pub fn push(&mut self, name: &[u8], kind: Kind, flags: Flags) {
-		self.entries.push(Rec {
-			off: self.names.len() as u32,
-			len: name.len() as u32,
-			kind,
-			flags,
-		});
+		self
+			.entries
+			.push(Rec { off: self.names.len() as u32, len: name.len() as u32, kind, flags });
 		self.names.extend_from_slice(name);
 	}
 
@@ -123,7 +120,10 @@ impl Listing {
 	/// [`parts`](Self::parts) streams names in order).
 	pub fn sort(&mut self) {
 		let names = &self.names;
-		if self.entries.is_sorted_by(|a, b| cmp_recs(names, a, b) != Ordering::Greater) {
+		if self
+			.entries
+			.is_sorted_by(|a, b| cmp_recs(names, a, b) != Ordering::Greater)
+		{
 			return;
 		}
 		self.entries.sort_unstable_by(|a, b| cmp_recs(names, a, b));
@@ -270,12 +270,21 @@ impl Listing {
 	/// The raw parts, for a wire codec: the names buffer and per entry
 	/// `(name length, kind, flags)`.
 	pub fn parts(&self) -> (&[u8], impl ExactSizeIterator<Item = (u32, u8, u8)> + '_) {
-		(&self.names, self.entries.iter().map(|r| (r.len, r.kind as u8, r.flags.0)))
+		(
+			&self.names,
+			self
+				.entries
+				.iter()
+				.map(|r| (r.len, r.kind as u8, r.flags.0)),
+		)
 	}
 
 	/// Rebuilds a listing from [`parts`](Self::parts) (names back to back
 	/// in entry order); `None` when the lengths don't add up.
-	pub fn from_parts(names: Vec<u8>, entries: impl IntoIterator<Item = (u32, u8, u8)>) -> Option<Self> {
+	pub fn from_parts(
+		names: Vec<u8>,
+		entries: impl IntoIterator<Item = (u32, u8, u8)>,
+	) -> Option<Self> {
 		let mut recs = Vec::new();
 		let mut off = 0_u32;
 		for (len, kind, flags) in entries {
@@ -328,7 +337,9 @@ pub fn read(
 		if never_shown(&name) {
 			continue;
 		}
-		let Ok(file_type) = entry.file_type() else { continue };
+		let Ok(file_type) = entry.file_type() else {
+			continue;
+		};
 		let kind = if file_type.is_dir() {
 			Kind::Dir
 		} else if file_type.is_file() {
@@ -407,7 +418,9 @@ fn is_exec(entry: &std::fs::DirEntry) -> bool {
 	#[cfg(unix)]
 	{
 		use std::os::unix::fs::PermissionsExt as _;
-		entry.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+		entry
+			.metadata()
+			.is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
 	}
 	#[cfg(not(unix))]
 	{
@@ -431,8 +444,10 @@ mod tests {
 
 	#[test]
 	fn diff_then_patch_reaches_the_new_listing() {
-		let old = listing(&[("a", Kind::File), ("b", Kind::Dir), ("c", Kind::File), ("d", Kind::File)]);
-		let new = listing(&[("b", Kind::File), ("c", Kind::File), ("e", Kind::Dir), ("f10", Kind::File)]);
+		let old =
+			listing(&[("a", Kind::File), ("b", Kind::Dir), ("c", Kind::File), ("d", Kind::File)]);
+		let new =
+			listing(&[("b", Kind::File), ("c", Kind::File), ("e", Kind::Dir), ("f10", Kind::File)]);
 		let (added, removed) = old.diff(&new);
 		assert_eq!(old.patched(&added, &removed), new);
 		assert_eq!(new.find(b"e", true), Some(0));
@@ -441,10 +456,17 @@ mod tests {
 		let back = Listing::from_parts(names.to_vec(), parts.collect::<Vec<_>>()).unwrap();
 		assert_eq!(back, new);
 		// Many removals among kept names, across folders and natural order.
-		let names: Vec<(String, Kind)> =
-			(0..300).map(|i| (format!("f{i}"), if i % 7 == 0 { Kind::Dir } else { Kind::File })).collect();
+		let names: Vec<(String, Kind)> = (0..300)
+			.map(|i| (format!("f{i}"), if i % 7 == 0 { Kind::Dir } else { Kind::File }))
+			.collect();
 		let all: Vec<(&str, Kind)> = names.iter().map(|(n, k)| (n.as_str(), *k)).collect();
-		let kept: Vec<(&str, Kind)> = all.iter().copied().enumerate().filter(|(i, _)| i % 3 != 1).map(|(_, e)| e).collect();
+		let kept: Vec<(&str, Kind)> = all
+			.iter()
+			.copied()
+			.enumerate()
+			.filter(|(i, _)| i % 3 != 1)
+			.map(|(_, e)| e)
+			.collect();
 		let (old, new) = (listing(&all), listing(&kept));
 		let (added, removed) = old.diff(&new);
 		assert_eq!(removed.len(), 100);
@@ -468,11 +490,22 @@ mod tests {
 			rel == b"target" && dir
 		})
 		.unwrap();
-		let names: Vec<_> = l.iter().map(|e| String::from_utf8_lossy(e.name).into_owned()).collect();
+		let names: Vec<_> = l
+			.iter()
+			.map(|e| String::from_utf8_lossy(e.name).into_owned())
+			.collect();
 		#[cfg(unix)]
 		assert_eq!(names, ["link", "src", "target", ".env", "file9.rs", "file10"]);
-		assert!(l.get(l.find(b"target", true).unwrap()).flags.has(Flags::IGNORED));
-		assert!(l.get(l.find(b".env", false).unwrap()).flags.has(Flags::HIDDEN));
+		assert!(
+			l.get(l.find(b"target", true).unwrap())
+				.flags
+				.has(Flags::IGNORED)
+		);
+		assert!(
+			l.get(l.find(b".env", false).unwrap())
+				.flags
+				.has(Flags::HIDDEN)
+		);
 		assert!(asked.contains(&String::from("target")));
 		let inner = read(&root.join("src"), b"src", false, &mut |_, _| false).unwrap();
 		assert!(inner.is_empty(), ".git is never listed");

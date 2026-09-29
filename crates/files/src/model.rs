@@ -2,19 +2,18 @@
 //! ([`Tree`]), and its visible rows ([`Flat`]), updated incrementally.
 //!
 //! - Nodes live in one `Vec` and are named by [`NodeIx`]; freed slots are
-//!   reused. A folder's children are one contiguous run of `Tree::kids`
-//!   sorted by [`crate::sort::order`], so resolving a path is a binary
-//!   search per component and merging a new listing is a linear walk.
-//! - Merging keeps the index of every entry whose name and folder-ness
-//!   survive, so selection, open state and scroll anchors stay put through
-//!   watcher refreshes and reconnects.
-//! - Names are raw bytes in one buffer (non-UTF-8 names survive); the kids
-//!   and names buffers are compacted when more than half of them is
-//!   garbage.
+//!   reused. A folder's children are one contiguous run of `Tree::kids` sorted
+//!   by [`crate::sort::order`], so resolving a path is a binary search per
+//!   component and merging a new listing is a linear walk.
+//! - Merging keeps the index of every entry whose name and folder-ness survive,
+//!   so selection, open state and scroll anchors stay put through watcher
+//!   refreshes and reconnects.
+//! - Names are raw bytes in one buffer (non-UTF-8 names survive); the kids and
+//!   names buffers are compacted when more than half of them is garbage.
 //! - [`Flat`] is the visible order: expanding splices the folder's visible
-//!   subtree in, collapsing removes its range, and a folder's refresh
-//!   rewrites only its own range. Chains of folders that each hold one
-//!   folder show as one row (compact folders) when [`View::compact`] is on.
+//!   subtree in, collapsing removes its range, and a folder's refresh rewrites
+//!   only its own range. Chains of folders that each hold one folder show as
+//!   one row (compact folders) when [`View::compact`] is on.
 
 use std::{
 	borrow::Cow,
@@ -69,12 +68,12 @@ pub enum Load {
 struct Bits;
 
 impl Bits {
-	/// Shown open (expanded).
-	const OPEN: u8 = 1;
-	/// The slot is free.
-	const FREE: u8 = 2;
 	/// Cut to the pasteboard (rendered dim until pasted).
 	const CUT: u8 = 4;
+	/// The slot is free.
+	const FREE: u8 = 2;
+	/// Shown open (expanded).
+	const OPEN: u8 = 1;
 }
 
 /// One entry (32 bytes).
@@ -188,7 +187,10 @@ impl Tree {
 
 	/// Whether `ix` names a live node.
 	pub fn is_live(&self, ix: NodeIx) -> bool {
-		self.nodes.get(ix.at()).is_some_and(|n| n.bits & Bits::FREE == 0)
+		self
+			.nodes
+			.get(ix.at())
+			.is_some_and(|n| n.bits & Bits::FREE == 0)
 	}
 
 	/// Its raw name (empty for the root).
@@ -290,7 +292,11 @@ impl Tree {
 			n += 1;
 			at = self.parent(at);
 		}
-		for &node in deep.iter().rev().chain(chain[..n.min(chain.len())].iter().rev()) {
+		for &node in deep
+			.iter()
+			.rev()
+			.chain(chain[..n.min(chain.len())].iter().rev())
+		{
 			if !out.is_empty() {
 				out.push(b'/');
 			}
@@ -311,12 +317,19 @@ impl Tree {
 		if rel.is_empty() {
 			return Some(at);
 		}
-		let mut parts = rel.split(|&c| c == b'/').filter(|p| !p.is_empty()).peekable();
+		let mut parts = rel
+			.split(|&c| c == b'/')
+			.filter(|p| !p.is_empty())
+			.peekable();
 		while let Some(part) = parts.next() {
 			let last = parts.peek().is_none();
-			at = self
-				.child(at, part, true)
-				.or_else(|| if last { self.child(at, part, false) } else { None })?;
+			at = self.child(at, part, true).or_else(|| {
+				if last {
+					self.child(at, part, false)
+				} else {
+					None
+				}
+			})?;
 		}
 		Some(at)
 	}
@@ -334,12 +347,19 @@ impl Tree {
 	/// itself.
 	pub fn nearest(&self, rel: &[u8]) -> (NodeIx, bool) {
 		let mut at = self.root();
-		let mut parts = rel.split(|&c| c == b'/').filter(|p| !p.is_empty()).peekable();
+		let mut parts = rel
+			.split(|&c| c == b'/')
+			.filter(|p| !p.is_empty())
+			.peekable();
 		while let Some(part) = parts.next() {
 			let last = parts.peek().is_none();
-			let next = self
-				.child(at, part, true)
-				.or_else(|| if last { self.child(at, part, false) } else { None });
+			let next = self.child(at, part, true).or_else(|| {
+				if last {
+					self.child(at, part, false)
+				} else {
+					None
+				}
+			});
 			match next {
 				Some(n) => at = n,
 				None => return (at, false),
@@ -368,7 +388,11 @@ impl Tree {
 	/// [`Flat::expand`] / [`Flat::collapse`]).
 	pub fn set_open(&mut self, dir: NodeIx, open: bool) {
 		let node = &mut self.nodes[dir.at()];
-		let bits = if open { node.bits | Bits::OPEN } else { node.bits & !Bits::OPEN };
+		let bits = if open {
+			node.bits | Bits::OPEN
+		} else {
+			node.bits & !Bits::OPEN
+		};
 		if bits != node.bits {
 			node.bits = bits;
 			self.generation = next_generation();
@@ -378,7 +402,11 @@ impl Tree {
 	/// Marks or unmarks `ix` as cut.
 	pub fn set_cut(&mut self, ix: NodeIx, cut: bool) {
 		let node = &mut self.nodes[ix.at()];
-		let bits = if cut { node.bits | Bits::CUT } else { node.bits & !Bits::CUT };
+		let bits = if cut {
+			node.bits | Bits::CUT
+		} else {
+			node.bits & !Bits::CUT
+		};
 		if bits != node.bits {
 			node.bits = bits;
 			self.generation = next_generation();
@@ -395,7 +423,11 @@ impl Tree {
 	pub fn merge(&mut self, dir: NodeIx, listing: &Listing) -> Merged {
 		let mut merged = Merged::default();
 		let mut reusable = std::mem::take(&mut self.free);
-		let depth = if dir == self.root() { 0 } else { self.depth(dir) + 1 };
+		let depth = if dir == self.root() {
+			0
+		} else {
+			self.depth(dir) + 1
+		};
 		let (old_start, old_len) = {
 			let n = &self.nodes[dir.at()];
 			(n.kids_start as usize, n.kids_len as usize)
@@ -429,7 +461,11 @@ impl Tree {
 					path.truncate(base);
 					path.extend_from_slice(e.name);
 					let status = self.status.own(&path);
-					let agg = if e.kind.is_dir() { self.status.aggregate(&path) } else { status };
+					let agg = if e.kind.is_dir() {
+						self.status.aggregate(&path)
+					} else {
+						status
+					};
 					let ix = self.alloc_from(&mut reusable, Node {
 						parent: dir,
 						name_off: 0,
@@ -532,7 +568,11 @@ impl Tree {
 			self.rel_path(at, &mut path);
 			let own = self.status.own(&path);
 			let dir = self.kind(at).is_dir();
-			let agg = if dir { self.status.aggregate(&path) } else { own };
+			let agg = if dir {
+				self.status.aggregate(&path)
+			} else {
+				own
+			};
 			let node = &mut self.nodes[at.at()];
 			node.status = own;
 			node.agg = agg;
@@ -574,7 +614,10 @@ impl Tree {
 		let mut nodes = Vec::with_capacity(paths.size_hint().0);
 		for (path, is_dir) in paths {
 			let mut at = tree.root();
-			let mut parts = path.split(|&c| c == b'/').filter(|p| !p.is_empty()).peekable();
+			let mut parts = path
+				.split(|&c| c == b'/')
+				.filter(|p| !p.is_empty())
+				.peekable();
 			let mut end = 0;
 			while let Some(part) = parts.next() {
 				end += part.len() + usize::from(end > 0);
@@ -589,12 +632,20 @@ impl Tree {
 					parent:     at,
 					name_off:   0,
 					name_len:   0,
-					depth:      if at == tree.root() { 0 } else { tree.depth(at) + 1 },
+					depth:      if at == tree.root() {
+						0
+					} else {
+						tree.depth(at) + 1
+					},
 					kids_start: 0,
 					kids_len:   0,
 					kind:       if dir { Kind::Dir } else { Kind::File },
 					load:       Load::Loaded,
-					flags:      Flags(if part.first() == Some(&b'.') { Flags::HIDDEN } else { 0 }),
+					flags:      Flags(if part.first() == Some(&b'.') {
+						Flags::HIDDEN
+					} else {
+						0
+					}),
 					bits:       Bits::OPEN,
 					status:     own,
 					agg:        if dir { status.aggregate(rel) } else { own },
@@ -644,7 +695,9 @@ impl Tree {
 		let node = &mut self.nodes[ix.at()];
 		node.name_off = self.names.len() as u32;
 		node.name_len = name.len().min(usize::from(u16::MAX)) as u16;
-		self.names.extend_from_slice(&name[..node.name_len as usize]);
+		self
+			.names
+			.extend_from_slice(&name[..node.name_len as usize]);
 	}
 
 	/// Frees `ix` and everything under it.
@@ -883,7 +936,11 @@ impl Flat {
 			let only_child = parent != NodeIx::NONE
 				&& parent != tree.root()
 				&& tree.kind(at) == Kind::Dir
-				&& tree.kids(parent).iter().filter(|&&k| view.shows(tree, k)).eq([&at]);
+				&& tree
+					.kids(parent)
+					.iter()
+					.filter(|&&k| view.shows(tree, k))
+					.eq([&at]);
 			if !only_child {
 				return;
 			}
@@ -913,7 +970,14 @@ impl Flat {
 	/// `dir`'s current children, copying the rows of surviving children.
 	/// Splices name only the groups that went, came or changed, so rows
 	/// that survive (and a selection on them) keep their identity.
-	fn merge_groups(&mut self, tree: &Tree, view: View, dir: NodeIx, depth: u16, range: std::ops::Range<usize>) {
+	fn merge_groups(
+		&mut self,
+		tree: &Tree,
+		view: View,
+		dir: NodeIx,
+		depth: u16,
+		range: std::ops::Range<usize>,
+	) {
 		let mut rows = std::mem::take(&mut self.scratch);
 		rows.clear();
 		let mut splices = Vec::new();
@@ -931,7 +995,10 @@ impl Flat {
 			}
 			// Drop old groups of children that went away or no longer show
 			// (they sort before `kid`, or left the tree).
-			while at < range.end && self.rows[at].node != kid && precedes_or_gone(tree, self.rows[at].node, kid) {
+			while at < range.end
+				&& self.rows[at].node != kid
+				&& precedes_or_gone(tree, self.rows[at].node, kid)
+			{
 				let end = self.group_end(at, range.end);
 				splice(rows.len(), end - at, 0);
 				at = end;
@@ -979,8 +1046,12 @@ impl Flat {
 fn precedes_or_gone(tree: &Tree, old: NodeIx, kid: NodeIx) -> bool {
 	!tree.is_live(old)
 		|| tree.parent(old) != tree.parent(kid)
-		|| sort::order(tree.kind(old).is_dir(), tree.name(old), tree.kind(kid).is_dir(), tree.name(kid))
-			== std::cmp::Ordering::Less
+		|| sort::order(
+			tree.kind(old).is_dir(),
+			tree.name(old),
+			tree.kind(kid).is_dir(),
+			tree.name(kid),
+		) == std::cmp::Ordering::Less
 }
 
 /// The last folder of the compact chain starting at `ix`.
@@ -993,7 +1064,11 @@ pub fn chain_end(tree: &Tree, view: View, ix: NodeIx) -> NodeIx {
 		if tree.load(at) != Load::Loaded {
 			return at;
 		}
-		let mut shown = tree.kids(at).iter().copied().filter(|&k| view.shows(tree, k));
+		let mut shown = tree
+			.kids(at)
+			.iter()
+			.copied()
+			.filter(|&k| view.shows(tree, k));
 		match (shown.next(), shown.next()) {
 			(Some(only), None) if tree.kind(only) == Kind::Dir => at = only,
 			_ => return at,
@@ -1092,7 +1167,8 @@ mod tests {
 		let src = tree.resolve(b"src").unwrap();
 		let a = tree.resolve(b"a.rs").unwrap();
 		tree.merge(src, &listing(&[("main.rs", false)]));
-		let merged = tree.merge(tree.root(), &listing(&[("src", true), ("a.rs", false), ("c.rs", false)]));
+		let merged =
+			tree.merge(tree.root(), &listing(&[("src", true), ("a.rs", false), ("c.rs", false)]));
 		assert_eq!(merged, Merged { added: 1, removed: 1 });
 		assert_eq!(tree.resolve(b"src"), Some(src));
 		assert_eq!(tree.resolve(b"a.rs"), Some(a));
@@ -1125,7 +1201,14 @@ mod tests {
 		// A sibling appears in `crates`: the chain breaks, open state stays.
 		tree.merge(crates, &listing(&[("tern", true), ("kit", true)]));
 		flat.refresh(&tree, view, crates);
-		assert_eq!(names(&tree, &flat), ["crates", "  kit", "  tern", "    src", "    Cargo.toml", "README"]);
+		assert_eq!(names(&tree, &flat), [
+			"crates",
+			"  kit",
+			"  tern",
+			"    src",
+			"    Cargo.toml",
+			"README"
+		]);
 		assert_eq!(flat.rows(), naive(&tree, view));
 	}
 
@@ -1146,12 +1229,18 @@ mod tests {
 		flat.refresh(&tree, view, tree.root());
 		let splices = flat.take_splices();
 		assert_eq!(names(&tree, &flat), ["docs", "  guide.md", "  notes.txt", "z.txt"]);
-		assert_eq!([0, 1, 2, 3, 4].map(|i| follow(i, &splices)), [Some(0), Some(1), Some(2), None, Some(3)]);
+		assert_eq!([0, 1, 2, 3, 4].map(|i| follow(i, &splices)), [
+			Some(0),
+			Some(1),
+			Some(2),
+			None,
+			Some(3)
+		]);
 	}
 
 	#[test]
 	fn random_expand_collapse_and_refresh_match_a_naive_flatten() {
-		let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+		let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
 		for round in 0..40 {
 			let mut tree = Tree::new();
 			let view = View { hidden: round % 3 != 0, ignored: true, compact: round % 2 == 0 };
@@ -1170,7 +1259,11 @@ mod tests {
 						let n = rng.next(6);
 						let names: Vec<(String, bool)> = (0..n)
 							.map(|_| {
-								let name = format!("{}{}", [".", "", "", ""][rng.next(4)], ["a", "b", "c", "d", "e"][rng.next(5)]);
+								let name = format!(
+									"{}{}",
+									[".", "", "", ""][rng.next(4)],
+									["a", "b", "c", "d", "e"][rng.next(5)]
+								);
 								(name, rng.next(2) == 0)
 							})
 							.collect();
@@ -1238,7 +1331,10 @@ mod tests {
 		tree.merge(src, &listing(&[("a.rs", false), ("b.rs", false)]));
 		assert_eq!(tree.status(tree.resolve(b"src/a.rs").unwrap()), Status::Modified);
 		let old = tree.statuses().clone();
-		let new = StatusMap::build([(&b"src/b.rs"[..], Status::Staged, false), (&b"new"[..], Status::Untracked, true)]);
+		let new = StatusMap::build([
+			(&b"src/b.rs"[..], Status::Staged, false),
+			(&b"new"[..], Status::Untracked, true),
+		]);
 		tree.apply_status(&old.diff(&new));
 		assert_eq!(tree.status(tree.resolve(b"src/a.rs").unwrap()), Status::Clean);
 		assert_eq!(tree.status(tree.resolve(b"src/b.rs").unwrap()), Status::Staged);
@@ -1250,7 +1346,12 @@ mod tests {
 
 	#[test]
 	fn filter_trees_hold_matches_and_their_folders_in_order() {
-		let paths = [(&b"src/view/b.rs"[..], false), (&b"src/a.rs"[..], false), (&b"Cargo.toml"[..], false), (&b"src/view"[..], true)];
+		let paths = [
+			(&b"src/view/b.rs"[..], false),
+			(&b"src/a.rs"[..], false),
+			(&b"Cargo.toml"[..], false),
+			(&b"src/view"[..], true),
+		];
 		let (tree, nodes) = Tree::from_paths(paths, &StatusMap::default());
 		let mut flat = Flat::default();
 		flat.rebuild(&tree, View { compact: false, ..View::default() });

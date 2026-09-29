@@ -417,10 +417,8 @@ impl Event {
 		let d = &mut Dec(bytes);
 		let event = match d.u8()? {
 			0 => Self::Resolved { dir: d.path()?, root: d.path()? },
-			1 => Self::Opened {
-				root:  d.path()?,
-				repo:  d.opt(Dec::path)?,
-				error: d.opt(Dec::string)?,
+			1 => {
+				Self::Opened { root: d.path()?, repo: d.opt(Dec::path)?, error: d.opt(Dec::string)? }
 			},
 			2 => Self::Listed { dir: d.bytes()?, listing: d.listing()? },
 			3 => {
@@ -675,7 +673,10 @@ impl Dec<'_> {
 		(0..n).map(|_| self.path()).collect()
 	}
 
-	fn opt<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, Malformed>) -> Result<Option<T>, Malformed> {
+	fn opt<T>(
+		&mut self,
+		f: impl FnOnce(&mut Self) -> Result<T, Malformed>,
+	) -> Result<Option<T>, Malformed> {
 		match self.u8()? {
 			0 => Ok(None),
 			1 => f(self).map(Some),
@@ -751,7 +752,11 @@ impl Dec<'_> {
 	}
 
 	fn end(&self) -> Result<(), Malformed> {
-		if self.0.is_empty() { Ok(()) } else { Err(Malformed) }
+		if self.0.is_empty() {
+			Ok(())
+		} else {
+			Err(Malformed)
+		}
 	}
 }
 
@@ -827,7 +832,13 @@ mod tests {
 			Request::List { dir: b"src/x".to_vec(), prio: Prio::Prefetch },
 			Request::Forget { dir: b"src".to_vec() },
 			Request::Filter { generation: 7, query: "carg".into() },
-			Request::Op { id: 3, change: Change::Run(Op::Move { items: vec!["/a".into(), "/b".into()], into: "/c".into() }) },
+			Request::Op {
+				id:     3,
+				change: Change::Run(Op::Move {
+					items: vec!["/a".into(), "/b".into()],
+					into:  "/c".into(),
+				}),
+			},
 			Request::Op {
 				id:     4,
 				change: Change::Revert(UndoRecord::Trashed {
@@ -851,10 +862,14 @@ mod tests {
 			Event::Resolved { dir: "/w/p/src".into(), root: "/w/p".into() },
 			Event::Opened { root: "/w".into(), repo: Some("/w".into()), error: None },
 			Event::Listed { dir: Vec::new(), listing: listing.clone() },
-			Event::Delta { dir: b"src".to_vec(), added: listing, removed: vec![(b"old".to_vec(), true)] },
+			Event::Delta {
+				dir:     b"src".to_vec(),
+				added:   listing,
+				removed: vec![(b"old".to_vec(), true)],
+			},
 			Event::Failed { dir: b"x".to_vec(), error: "No permission".into() },
 			Event::Status {
-				delta: StatusDelta {
+				delta:   StatusDelta {
 					changed:    vec![(b"a.rs".to_vec(), Status::Modified)],
 					dirs:       vec![(b"new".to_vec(), true)],
 					aggregates: vec![(Vec::new(), Status::Modified)],
@@ -865,7 +880,7 @@ mod tests {
 					modified: 1,
 					..WorktreeSummary::default()
 				},
-				ms:    12.5,
+				ms:      12.5,
 			},
 			Event::Matches {
 				generation: 2,

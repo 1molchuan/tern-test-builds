@@ -145,7 +145,11 @@ impl StatusMap {
 	pub fn aggregate(&self, rel: &[u8]) -> Status {
 		self.agg.get(rel).copied().unwrap_or_else(|| {
 			// Inside an untracked folder every folder reads untracked.
-			if self.own(rel) == Status::Untracked { Status::Untracked } else { Status::Clean }
+			if self.own(rel) == Status::Untracked {
+				Status::Untracked
+			} else {
+				Status::Clean
+			}
 		})
 	}
 
@@ -225,7 +229,9 @@ fn raise(map: &mut FxHashMap<Box<[u8]>, Status>, at: &[u8], status: Status) {
 
 /// `rel`'s parent (`b""` for a top-level path).
 pub fn parent(rel: &[u8]) -> &[u8] {
-	rel.iter().rposition(|&c| c == b'/').map_or(&[], |at| &rel[..at])
+	rel.iter()
+		.rposition(|&c| c == b'/')
+		.map_or(&[], |at| &rel[..at])
 }
 
 #[cfg(test)]

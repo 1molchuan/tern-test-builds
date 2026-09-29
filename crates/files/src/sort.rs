@@ -68,13 +68,19 @@ fn cmp_numbers(a: &[u8], b: &[u8]) -> Ordering {
 /// itself (above every real character, so such names sort last).
 fn decode(s: &[u8], at: usize) -> (u32, usize) {
 	let len = match s[at] {
-		0xC2..=0xDF => 2,
-		0xE0..=0xEF => 3,
-		0xF0..=0xF4 => 4,
+		0xc2..=0xdf => 2,
+		0xe0..=0xef => 3,
+		0xf0..=0xf4 => 4,
 		_ => 1,
 	};
-	match s.get(at..at + len).and_then(|b| std::str::from_utf8(b).ok()) {
-		Some(text) => text.chars().next().map_or((u32::from(s[at]), 1), |c| (c as u32, len)),
+	match s
+		.get(at..at + len)
+		.and_then(|b| std::str::from_utf8(b).ok())
+	{
+		Some(text) => text
+			.chars()
+			.next()
+			.map_or((u32::from(s[at]), 1), |c| (c as u32, len)),
 		None => (0x11_0000 + u32::from(s[at]), 1),
 	}
 }
@@ -117,7 +123,11 @@ mod tests {
 				for z in names {
 					let yz = natural_cmp(y.as_bytes(), z.as_bytes());
 					if xy == Ordering::Less && yz == Ordering::Less {
-						assert_eq!(natural_cmp(x.as_bytes(), z.as_bytes()), Ordering::Less, "{x} {y} {z}");
+						assert_eq!(
+							natural_cmp(x.as_bytes(), z.as_bytes()),
+							Ordering::Less,
+							"{x} {y} {z}"
+						);
 					}
 				}
 			}
