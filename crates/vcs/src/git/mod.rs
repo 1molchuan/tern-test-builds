@@ -23,6 +23,7 @@ use std::{
 	sync::OnceLock,
 };
 
+pub use blob::Stored;
 pub use excludes::Excludes;
 
 use crate::{

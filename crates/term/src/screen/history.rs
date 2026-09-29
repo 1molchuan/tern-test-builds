@@ -82,6 +82,16 @@ impl Screen {
 		}
 	}
 
+	/// Whether visible row `row`'s text continues on the next row (it
+	/// autowrapped rather than ending in a newline), so readers of the
+	/// screen's text (link detection) can join the rows.
+	#[must_use]
+	pub fn wrapped(&self, row: u16) -> bool {
+		self
+			.visible_line(usize::from(row))
+			.is_some_and(|line| line.wrapped)
+	}
+
 	/// The line shown at visible row `row`.
 	pub(super) fn visible_line(&self, row: usize) -> Option<&Line> {
 		if row >= self.rows {

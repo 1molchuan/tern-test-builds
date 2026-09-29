@@ -669,7 +669,7 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 	if !tested && (name.is("title") || name.text().starts_with("aria-")) {
 		// Only the tooltip and the accessibility tree read it (ARIA: only
 		// the accessibility tree), both from the document as it is.
-		doc.changed();
+		doc.changed(node);
 	} else if !svg || tested {
 		doc.mark_style(node);
 	} else if presentation_property(tag, name).is_some() {
@@ -1090,10 +1090,21 @@ fn finalize(
 	};
 	match invalidation {
 		// SVG content has no CSS box: layout-affecting values only repaint.
-		Invalidation::Layout if !doc.is_svg_content(node) => doc.mark_layout(node),
-		Invalidation::Layout | Invalidation::Paint => doc.mark_paint(node),
-		Invalidation::Composite => doc.mark_composite(node),
+		Invalidation::Layout if !doc.is_svg_content(node) => doc.relayout(node),
+		Invalidation::Layout | Invalidation::Paint => doc.mark_repaint(node),
+		Invalidation::Composite => doc.recomposite(node),
 		Invalidation::None => {},
+	}
+	if invalidation != Invalidation::None {
+		// The accessibility tree reads a few longhands; geometry (transforms,
+		// boxes) only moves bounds, and relayout records the boxes it moves.
+		if crate::a11y::reads_style(&old, &computed) {
+			doc.changed(node);
+		} else if matches!(invalidation, Invalidation::Layout | Invalidation::Composite) {
+			doc.moved(node);
+		} else {
+			doc.bump();
+		}
 	}
 	let style = &mut doc.nodes[node].style;
 	style.last_change = invalidation;

@@ -1,0 +1,19 @@
+# ⌘ over a path the terminal autowrapped across two rows: it links whole whichever row the pointer is
+# on, the accent underline runs along both rows (`sample` at the right edge, `.rs:120:4` below), and
+# ⌘-click on the second row opens the file at 120:4.
+ready
+run "cd '{fixtures}' && clear && printf '%*s%s\\n' $((COLUMNS-6)) '' 'sample.rs:120:4'"
+ready
+expect ".rs:120:4"
+move 1230 107
+keydown Meta
+link-read
+shot term-path-wrap
+move 270 123
+link-read
+shot term-path-wrap-lower
+keyup Meta
+click 270 123 meta
+link-read
+file wait loaded
+shot term-path-wrap-open

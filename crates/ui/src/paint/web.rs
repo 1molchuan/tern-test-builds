@@ -8,6 +8,7 @@ use glam::{Mat4, Vec3};
 use super::{
 	convert, geometry,
 	order::{Item, NO_CLIP, Plan},
+	plan,
 };
 use crate::{
 	Atom, Document, NodeId, WebHole, WebLayer,
@@ -18,8 +19,6 @@ use crate::{
 /// Reusable buffers of [`layers`].
 #[derive(Default)]
 pub struct Scratch {
-	/// A paint order built for a document changed since its last paint.
-	plan:  Plan,
 	/// Slots and holes in paint order: item index, element, whether it is a
 	/// hole.
 	marks: Vec<(usize, NodeId, bool)>,
@@ -44,25 +43,19 @@ pub fn layers(doc: &mut Document, layers: &mut Vec<WebLayer>, holes: &mut Vec<We
 	}
 	doc.flush();
 	let mut scratch = std::mem::take(&mut doc.paint.web);
-	// The last paint's order serves while nothing changed since.
-	let fresh = doc.paint.built == Some(doc.generation());
-	if !fresh {
-		scratch.plan.build(doc);
-	}
-	fill(doc, &mut scratch, fresh, layers, holes);
+	fill(doc, &mut scratch, layers, holes);
 	doc.paint.web = scratch;
 }
 
-/// [`layers`] over the last paint's order (`fresh`) or the scratch one.
+/// [`layers`] over the document's paint order.
 fn fill(
 	doc: &Document,
 	scratch: &mut Scratch,
-	fresh: bool,
 	layers: &mut Vec<WebLayer>,
 	holes: &mut Vec<WebHole>,
 ) {
-	let Scratch { plan, marks, holes: boxes } = scratch;
-	let plan = if fresh { &doc.paint.plan } else { &*plan };
+	let Scratch { marks, holes: boxes } = scratch;
+	let plan = &*plan(doc);
 	let (hole, wheel) = (Atom::new(HOLE), Atom::new(WHEEL));
 	marks.clear();
 	for (at, item) in plan.items.iter().enumerate() {

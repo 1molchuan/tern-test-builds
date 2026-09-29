@@ -1,13 +1,17 @@
 //! Tree mapping (roles, names, pruning, states), change detection and
 //! actions over small laid-out documents.
 
+use std::collections::BTreeMap;
+
 use accesskit::{
 	Action, ActionData, ActionRequest, Node, Role, TextPosition, TextSelection, Toggled, TreeId,
 	TreeUpdate,
 };
+use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
+use rustc_hash::FxHashSet;
 
 use super::{WINDOW, node_id};
-use crate::{Event, EventKind, NodeId, PointerButton, Tag, Ui};
+use crate::{AccessibleText, EditContext, Event, EventKind, NodeId, PointerButton, Tag, Ui, gfx};
 
 struct App {
 	ui:  Ui<Self>,
@@ -63,6 +67,323 @@ fn request(target: NodeId, action: Action, data: Option<ActionData>) -> ActionRe
 fn act(app: &mut App, target: NodeId, action: Action, data: Option<ActionData>) -> bool {
 	app.ui.update(0.0);
 	Ui::accessibility_action(app, ui_of, &request(target, action, data))
+}
+
+/// Ignores a consumer tree's change notifications.
+struct Quiet;
+
+impl TreeChangeHandler for Quiet {
+	fn node_added(&mut self, _: &NodeRef) {}
+
+	fn node_updated(&mut self, _: &NodeRef, _: &NodeRef) {}
+
+	fn focus_moved(&mut self, _: Option<&NodeRef>, _: Option<&NodeRef>) {}
+
+	fn node_removed(&mut self, _: &NodeRef) {}
+}
+
+/// The tree a platform adapter holds (AccessKit's consumer), fed the
+/// document's incremental updates.
+struct Platform {
+	tree: Tree,
+	/// Every id an update carried.
+	sent: FxHashSet<accesskit::NodeId>,
+}
+
+impl Platform {
+	/// Lays out and takes the first (complete) update.
+	fn new(app: &mut App) -> Self {
+		app.ui.update(0.0);
+		let update = app
+			.ui
+			.accessibility_update(Some("Test"), false)
+			.expect("first update");
+		assert!(update.tree.is_some(), "the first update is complete");
+		let sent = update.nodes.iter().map(|(id, _)| *id).collect();
+		Self { tree: Tree::new(update, true), sent }
+	}
+
+	/// Lays out, applies the update (the consumer panics on an inconsistent
+	/// one) and checks the platform's tree equals a fresh complete build.
+	/// Returns how many nodes the update carried.
+	fn sync(&mut self, app: &mut App, step: &str) -> usize {
+		app.ui.update(0.0);
+		let count = match app.ui.accessibility_update(Some("Test"), false) {
+			Some(update) => {
+				assert!(update.tree.is_none(), "{step}: incremental updates leave the tree info out");
+				let count = update.nodes.len();
+				self.sent.extend(update.nodes.iter().map(|(id, _)| *id));
+				self.tree.update_and_process_changes(update, &mut Quiet);
+				count
+			},
+			None => 0,
+		};
+		let fresh = app.ui.accessibility_tree(Some("Test"));
+		let expected: BTreeMap<_, _> = fresh.nodes.into_iter().collect();
+		let state = self.tree.state();
+		let mut held = BTreeMap::new();
+		let mut stack = vec![state.root()];
+		while let Some(node) = stack.pop() {
+			held.insert(node.locate().0, node.data().clone());
+			stack.extend(node.children());
+		}
+		for (id, node) in &expected {
+			assert_eq!(held.get(id), Some(node), "{step}: node {id:?}");
+		}
+		for (id, node) in &held {
+			assert!(expected.contains_key(id), "{step}: stale node {id:?} {node:?}");
+		}
+		for &id in &self.sent {
+			if !expected.contains_key(&id) {
+				let orphan = state.node_by_tree_local_id(id, TreeId::ROOT);
+				assert!(orphan.is_none(), "{step}: unreachable node {id:?} kept");
+			}
+		}
+		let focus = state.focus().map(|node| node.locate().0);
+		assert_eq!(focus, Some(fresh.focus), "{step}: focus");
+		count
+	}
+}
+
+#[test]
+fn incremental_updates_match_a_complete_build() {
+	let mut app = app();
+	let body = app.ui.body();
+	let nav = el(&mut app, body, Tag::Nav, &[]);
+	let list = el(&mut app, nav, Tag::Ul, &[]);
+	let mut items = Vec::new();
+	for name in ["Home", "Docs", "Blog"] {
+		let li = el(&mut app, list, Tag::Li, &[]);
+		let link = el(&mut app, li, Tag::A, &[("href", "#")]);
+		app.ui.append_text(link, name);
+		items.push(li);
+	}
+	let main = el(&mut app, body, Tag::Main, &[]);
+	let heading = el(&mut app, main, Tag::H1, &[]);
+	let title = app.ui.append_text(heading, "Title");
+	let caption = el(&mut app, main, Tag::Span, &[("id", "cap")]);
+	let caption_text = app.ui.append_text(caption, "Caption");
+	let labelled = el(&mut app, main, Tag::Button, &[("aria-labelledby", "cap")]);
+	app.ui.append_text(labelled, "content");
+	let scroller = el(&mut app, main, Tag::Div, &[]);
+	app.ui.add_class(scroller, "scroll");
+	for row in 0..8 {
+		let p = el(&mut app, scroller, Tag::P, &[]);
+		app.ui.append_text(p, &format!("row {row}"));
+	}
+	let label = el(&mut app, main, Tag::Label, &[("for", "name")]);
+	let label_text = app.ui.append_text(label, "Your name");
+	let field = el(&mut app, main, Tag::Input, &[("id", "name")]);
+	let wrapper = el(&mut app, main, Tag::Label, &[]);
+	let wrapped_text = app.ui.append_text(wrapper, "Wrapped");
+	let wrapped = el(&mut app, wrapper, Tag::Input, &[]);
+	// A field moving out of a label to the same spot (only its name changes).
+	let pinned = "position:absolute;left:0;top:300px;width:200px";
+	let holder = el(&mut app, main, Tag::Label, &[]);
+	app.ui.set_style(holder, pinned);
+	let spot = el(&mut app, main, Tag::Div, &[]);
+	app.ui.set_style(spot, pinned);
+	let loose = el(&mut app, holder, Tag::Div, &[]);
+	let inner = el(&mut app, loose, Tag::Div, &[]);
+	let loose_field = el(&mut app, inner, Tag::Input, &[("title", "Loose")]);
+	app.ui.append_text(holder, "Held");
+	let fake = el(&mut app, main, Tag::Div, &[("role", "button")]);
+	let fake_item = el(&mut app, fake, Tag::Div, &[("role", "listitem")]);
+	app.ui.append_text(fake_item, "inside");
+	app.ui
+		.on(fake, EventKind::Click, |_: &mut App, _: &mut Event| {});
+	let para = el(&mut app, main, Tag::P, &[]);
+	app.ui.append_text(para, "Some ");
+	let emphasis = el(&mut app, para, Tag::Span, &[("aria-label", "inline")]);
+	app.ui.append_text(emphasis, "inline");
+	app.ui.append_text(para, " text");
+	let aside = el(&mut app, body, Tag::Aside, &[]);
+	let note = el(&mut app, aside, Tag::P, &[]);
+	app.ui.append_text(note, "Aside");
+	// A generic element exposed only once it gets a name (and its wrapper
+	// only once it has something to say).
+	let source = el(&mut app, body, Tag::Span, &[("id", "late")]);
+	let generic = el(&mut app, body, Tag::Div, &[]);
+	let named = el(&mut app, generic, Tag::Div, &[("aria-labelledby", "late")]);
+	let presentational = el(&mut app, body, Tag::Ul, &[("role", "presentation")]);
+	let flat = el(&mut app, presentational, Tag::Li, &[]);
+	let flat_text = app.ui.append_text(flat, "flattened");
+	let editor = el(&mut app, body, Tag::Div, &[]);
+	app.ui.set_style(editor, "height:60px");
+	app.ui
+		.set_edit_context(editor, Some(EditContext { multiline: true, read_only: false }));
+	let window = |text: &str| AccessibleText {
+		text:       text.to_owned(),
+		start_line: 0,
+		selection:  (0, 0),
+		line_rects: vec![
+			gfx::Rect::new(0.0, 0.0, 100.0, 20.0),
+			gfx::Rect::new(0.0, 20.0, 100.0, 20.0),
+		],
+	};
+	app.ui.set_edit_text(editor, window("fn main() {\n}"));
+	let mut platform = Platform::new(&mut app);
+	let total = app.ui.accessibility_tree(Some("Test")).nodes.len();
+
+	assert_eq!(platform.sync(&mut app, "unchanged"), 0, "no change, no update");
+
+	app.ui.set_attr(labelled, "aria-pressed", "true");
+	let count = platform.sync(&mut app, "attribute");
+	assert!(count <= 2, "an attribute change sends its element: {count} of {total}");
+
+	app.ui.set_text(title, "A longer title");
+	let count = platform.sync(&mut app, "text");
+	assert!(count <= 3, "a text change sends its text and heading: {count} of {total}");
+
+	app.ui.set_text(caption_text, "Renamed caption");
+	platform.sync(&mut app, "labelledby target text");
+	let button = app.ui.accessibility_tree(Some("Test"));
+	assert_eq!(node(&button, labelled).label(), Some("Renamed caption"));
+
+	app.ui.set_attr(caption, "id", "other");
+	platform.sync(&mut app, "labelledby target id");
+	app.ui.set_attr(labelled, "aria-labelledby", "other");
+	platform.sync(&mut app, "labelledby list");
+	app.ui.detach(caption);
+	platform.sync(&mut app, "labelledby target detached");
+	app.ui.insert_before(main, caption, Some(labelled));
+	platform.sync(&mut app, "labelledby target attached");
+
+	app.ui.set_text(label_text, "Full name");
+	platform.sync(&mut app, "label for text");
+	app.ui.set_text(wrapped_text, "Enclosing");
+	platform.sync(&mut app, "enclosing label text");
+	app.ui.set_attr(label, "for", "missing");
+	platform.sync(&mut app, "label for target");
+	app.ui.set_input_value(wrapped, "typed value");
+	platform.sync(&mut app, "field value");
+	app.ui.append(spot, loose);
+	platform.sync(&mut app, "field moved out of a label");
+	assert_eq!(node(&app.ui.accessibility_tree(Some("Test")), loose_field).label(), Some("Loose"));
+	let first = app.ui.children(holder).first().copied();
+	app.ui.insert_before(holder, loose, first);
+	platform.sync(&mut app, "field moved into a label");
+	assert_eq!(node(&app.ui.accessibility_tree(Some("Test")), loose_field).label(), Some("Held"));
+
+	let li = el(&mut app, list, Tag::Li, &[]);
+	let link = el(&mut app, li, Tag::A, &[("href", "#new")]);
+	app.ui.append_text(link, "New");
+	platform.sync(&mut app, "insert subtree");
+	app.ui.remove(items[1]);
+	platform.sync(&mut app, "remove subtree");
+
+	app.ui.set_scroll(scroller, 0.0, 30.0);
+	let count = platform.sync(&mut app, "scroll");
+	assert!(count > 1, "scrolled rows move");
+
+	app.ui.set_style(aside, "display:none");
+	platform.sync(&mut app, "display none");
+	app.ui.set_text(note, "Changed while hidden");
+	platform.sync(&mut app, "hidden change");
+	app.ui.set_style(aside, "");
+	platform.sync(&mut app, "display restored");
+	app.ui.set_style(nav, "visibility:hidden");
+	platform.sync(&mut app, "visibility hidden");
+	app.ui.set_style(link, "visibility:visible");
+	platform.sync(&mut app, "visible inside hidden");
+	app.ui.set_style(nav, "");
+	platform.sync(&mut app, "visibility restored");
+	app.ui.set_attr(main, "aria-hidden", "true");
+	platform.sync(&mut app, "aria-hidden");
+	app.ui.set_text(title, "Changed under aria-hidden");
+	platform.sync(&mut app, "aria-hidden change");
+	app.ui.remove_attr(main, "aria-hidden");
+	platform.sync(&mut app, "aria-hidden removed");
+
+	app.ui.focus(field);
+	platform.sync(&mut app, "focus");
+	app.ui.focus(labelled);
+	platform.sync(&mut app, "focus moved");
+	app.ui.set_style(labelled, "display:none");
+	platform.sync(&mut app, "focused hidden");
+	app.ui.set_style(labelled, "");
+	platform.sync(&mut app, "focused shown");
+
+	app.ui.set_attr(fake, "role", "list");
+	platform.sync(&mut app, "leaf role to container");
+	app.ui
+		.on(main, EventKind::PointerDown, |_: &mut App, _: &mut Event| {});
+	platform.sync(&mut app, "context menu handler");
+	app.ui.off(main, EventKind::PointerDown);
+	platform.sync(&mut app, "context menu handler removed");
+
+	app.ui.append(aside, para);
+	platform.sync(&mut app, "reparent");
+	app.ui.set_style(main, "transform:translateX(12px)");
+	platform.sync(&mut app, "transform");
+	let spacer = app.ui.create(Tag::Div);
+	app.ui.set_style(spacer, "height:50px");
+	app.ui.insert_before(body, spacer, Some(nav));
+	platform.sync(&mut app, "layout shift");
+	app.ui.set_style(para, "color:red");
+	assert_eq!(platform.sync(&mut app, "color"), 0, "color is not in the tree");
+
+	let late = app.ui.append_text(source, "Late name");
+	platform.sync(&mut app, "generic named");
+	assert_eq!(node(&app.ui.accessibility_tree(Some("Test")), named).label(), Some("Late name"));
+	app.ui.set_text(late, "");
+	platform.sync(&mut app, "generic unnamed");
+	app.ui.set_attr(presentational, "role", "list");
+	platform.sync(&mut app, "presentation dropped");
+	app.ui.set_text(flat_text, "listed");
+	platform.sync(&mut app, "listed text");
+	app.ui.set_attr(presentational, "role", "presentation");
+	platform.sync(&mut app, "presentation again");
+	app.ui
+		.set_edit_text(editor, window("fn main() {\n\tprintln!();\n}"));
+	platform.sync(&mut app, "edit text");
+	app.ui.set_style(spacer, "height:80px");
+	platform.sync(&mut app, "edit context moved");
+
+	app.ui.detach(note);
+	platform.sync(&mut app, "detach");
+	app.ui.set_text(note, "Edited while detached");
+	platform.sync(&mut app, "detached change");
+	app.ui.append(main, note);
+	platform.sync(&mut app, "reattach");
+	// More changes than nodes: every node is rebuilt.
+	let churn: Vec<NodeId> = (0..150)
+		.map(|i| {
+			let p = el(&mut app, body, Tag::P, &[]);
+			app.ui.append_text(p, &format!("churn {i}"));
+			p
+		})
+		.collect();
+	for p in churn {
+		app.ui.remove(p);
+	}
+	app.ui.set_text(title, "After churn");
+	platform.sync(&mut app, "churn");
+
+	app.ui.clear_children(list);
+	platform.sync(&mut app, "clear children");
+	app.ui.remove(scroller);
+	platform.sync(&mut app, "remove scroller");
+}
+
+#[test]
+fn full_updates_resend_the_tree() {
+	let mut app = app();
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::P, &[]);
+	let text = app.ui.append_text(p, "one");
+	let mut platform = Platform::new(&mut app);
+	app.ui.set_text(text, "two");
+	app.ui.update(0.0);
+	let full = app
+		.ui
+		.accessibility_update(Some("Test"), true)
+		.expect("full update");
+	assert!(full.tree.is_some());
+	assert_eq!(full.nodes.len(), app.ui.accessibility_tree(Some("Test")).nodes.len());
+	platform.tree = Tree::new(full, true);
+	app.ui.set_text(text, "three");
+	platform.sync(&mut app, "after full");
 }
 
 #[test]

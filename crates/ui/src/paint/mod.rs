@@ -34,7 +34,10 @@ mod text;
 mod turbulence;
 pub(crate) mod web;
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+	cell::{Cell, Ref, RefCell},
+	rc::Rc,
+};
 
 use rustc_hash::FxHashMap;
 use stencil_color::{PremulRgba8, Rgba};
@@ -194,16 +197,45 @@ pub struct PaintState {
 	/// Whether the last build painted something time-based (caret, scrollbar
 	/// fade, animating painters) and wants another frame.
 	pub animating: bool,
-	plan:          order::Plan,
-	/// [`Document::generation`] when `plan` was built (`None` before the
-	/// first paint).
-	built:         Option<u64>,
+	order:         Order,
 	/// Buffers of [`Document::web_layers`](crate::Document::web_layers).
 	web:           web::Scratch,
 	caches:        Caches,
 	frame:         u64,
 	timed:         Vec<NodeId>,
 	dirty_nodes:   Vec<NodeId>,
+}
+
+/// The paint order of the document as it is, built once per change and
+/// shared by painting, hit testing and web view placement.
+#[derive(Default)]
+struct Order {
+	/// The last built order.
+	plan:  RefCell<order::Plan>,
+	/// The [`plan_key`] `plan` was built at: `None` before the first build
+	/// and after one over pending style or layout work.
+	built: Cell<Option<u64>>,
+}
+
+/// The key a paint order built now stays valid under: the document's
+/// [`Document::generation`], which every change to what [`order::Plan`]
+/// reads (tree, styles, layout, scroll offsets, viewport) bumps. `None`
+/// while style or layout work is pending: the flush applying it changes
+/// what the order reads after the generation that announced it.
+fn plan_key(doc: &Document) -> Option<u64> {
+	(!doc.styles.dirty && !doc.layout.dirty).then(|| doc.generation())
+}
+
+/// The paint order of `doc` as it is: the cached one while its key still
+/// holds, otherwise rebuilt in place.
+fn plan(doc: &Document) -> Ref<'_, order::Plan> {
+	let order = &doc.paint.order;
+	let key = plan_key(doc);
+	if key.is_none() || order.built.get() != key {
+		order.plan.borrow_mut().build(doc);
+		order.built.set(key);
+	}
+	order.plan.borrow()
 }
 
 /// A displacement filter for `url(#id)` references (an SVG `feImage` +
@@ -303,14 +335,21 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	doc.paint.dirty = false;
 	doc.paint.frame += 1;
 	let frame = doc.paint.frame;
+	let key = plan_key(doc);
+	let fresh = key.is_some() && doc.paint.order.built.get() == key;
 	let mut scene = std::mem::take(&mut doc.paint.scene);
-	let mut plan = std::mem::take(&mut doc.paint.plan);
+	// Out of the cell while painting: a painter hit-testing meanwhile
+	// builds its own into the emptied one.
+	let mut plan = std::mem::take(doc.paint.order.plan.get_mut());
+	doc.paint.order.built.set(None);
 	let mut caches = std::mem::take(&mut doc.paint.caches);
 	let mut timed = std::mem::take(&mut doc.paint.timed);
 	let mut fonts = std::mem::take(&mut doc.fonts);
 	scene.clear();
 	timed.clear();
-	plan.build(doc);
+	if !fresh {
+		plan.build(doc);
+	}
 	let animating = {
 		let mut e = emit::Emitter::new(
 			doc,
@@ -331,11 +370,10 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	caches.texts.retain(|id, _| doc.nodes.contains_key(*id));
 	caches.raster.retain(|id, _| doc.nodes.contains_key(*id));
 	doc.fonts = fonts;
-	let built = doc.generation();
 	let ps = &mut doc.paint;
 	ps.scene = scene;
-	ps.plan = plan;
-	ps.built = Some(built);
+	*ps.order.plan.get_mut() = plan;
+	ps.order.built.set(key);
 	ps.caches = caches;
 	ps.animating = animating || !timed.is_empty();
 	ps.dirty = ps.animating;

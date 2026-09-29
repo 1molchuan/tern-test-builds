@@ -1,6 +1,7 @@
-//! Stored file contents: [`GitRepo::blob`] reads a file as committed at
+//! Stored file contents: [`Stored::blob`] reads a file as committed at
 //! `HEAD` or as staged in the index, for gutter diffs against the working
-//! copy.
+//! copy. One [`GitRepo::stored`] reads any number of files against one load
+//! of the index and one resolution of `HEAD`.
 //!
 //! The bytes are the stored (clean) form: worktree conversions (line-ending
 //! filters, `ident`, LFS smudging) are not applied, and no filter process
@@ -9,33 +10,65 @@
 
 use std::path::{Component, Path};
 
-use gix::bstr::{BString, ByteSlice};
+use gix::{
+	ObjectId,
+	bstr::{BString, ByteSlice},
+};
 
-use super::{GitRepo, open::load_index_or_empty};
+use super::{GitRepo, open::load_index_unverified};
 use crate::{
 	error::{Error, Result},
 	types::BlobRev,
 };
 
+/// A repository's stored file versions as of one moment.
+///
+/// The index is read fresh from disk and `HEAD` resolved on the first
+/// [`blob`](Self::blob) of each kind, then reused for every later file, so
+/// reading many files costs one index load. Take a new one to see later
+/// changes.
+pub struct Stored<'a> {
+	git:   &'a GitRepo,
+	repo:  gix::Repository,
+	/// The index, once a [`BlobRev::Index`] read loaded it.
+	index: Option<gix::index::File>,
+	/// `HEAD`'s tree (the empty tree when unborn), once a [`BlobRev::Head`]
+	/// read resolved it.
+	head:  Option<ObjectId>,
+}
+
 impl GitRepo {
+	/// Reads stored file versions ([`Stored::blob`]). Errors on reftable
+	/// repositories, like every other in-process read.
+	pub fn stored(&self) -> Result<Stored<'_>> {
+		Ok(Stored { git: self, repo: self.gix()?, index: None, head: None })
+	}
+}
+
+impl Stored<'_> {
 	/// The contents of the file at `path` (absolute, or relative to the
 	/// checkout root) at `rev`; `None` when it is untracked there, not a
 	/// regular file, outside the checkout, or `HEAD` is unborn.
 	///
-	/// [`BlobRev::Index`] reads the index file fresh from disk, and during a
-	/// merge conflict gives "ours" (stage 2). Errors on reftable
-	/// repositories, like every other in-process read.
-	pub fn blob(&self, path: &Path, rev: BlobRev) -> Result<Option<Vec<u8>>> {
-		let Some(relative) = self.repo_path(path) else {
+	/// [`BlobRev::Index`] gives "ours" (stage 2) during a merge conflict. The
+	/// index's trailing checksum is not verified: it only locates blobs.
+	pub fn blob(&mut self, path: &Path, rev: BlobRev) -> Result<Option<Vec<u8>>> {
+		let Some(relative) = self.git.repo_path(path) else {
 			return Ok(None);
 		};
-		let repo = self.gix()?;
+		let repo = &self.repo;
 		let id = match rev {
 			BlobRev::Head => {
 				let context = "git show HEAD:<path>";
-				let tree_id = repo
-					.head_tree_id_or_empty()
-					.map_err(|err| Error::backend(context, err))?;
+				let tree_id = if let Some(id) = self.head {
+					id
+				} else {
+					let id = repo
+						.head_tree_id_or_empty()
+						.map_err(|err| Error::backend(context, err))?
+						.detach();
+					*self.head.insert(id)
+				};
 				let tree = repo
 					.find_tree(tree_id)
 					.map_err(|err| Error::backend(context, err))?;
@@ -48,8 +81,11 @@ impl GitRepo {
 				}
 			},
 			BlobRev::Index => {
-				let index = load_index_or_empty(&repo, "git show :<path>")?;
-				match index.entry_by_path(relative.as_bstr()) {
+				let index = match self.index.take() {
+					Some(index) => index,
+					None => load_index_unverified(repo, "git show :<path>")?,
+				};
+				match self.index.insert(index).entry_by_path(relative.as_bstr()) {
 					Some(entry)
 						if entry
 							.mode
@@ -67,7 +103,9 @@ impl GitRepo {
 			.map_err(|err| Error::backend("git cat-file blob", err))?;
 		Ok(Some(blob.detach().data))
 	}
+}
 
+impl GitRepo {
 	/// `path` as the slash-separated, root-relative path git stores; `None`
 	/// outside the checkout or through `..`.
 	fn repo_path(&self, path: &Path) -> Option<BString> {
@@ -144,13 +182,14 @@ mod tests {
 		fs::write(root.join("src/a.txt"), "working\n").unwrap();
 		fs::write(root.join("new.txt"), "untracked\n").unwrap();
 		let repo = GitRepo::require(root).unwrap();
+		let mut stored = repo.stored().unwrap();
 
 		let a = root.join("src/a.txt");
-		assert_eq!(repo.blob(&a, BlobRev::Head).unwrap().as_deref(), Some(&b"committed\n"[..]));
-		assert_eq!(repo.blob(&a, BlobRev::Index).unwrap().as_deref(), Some(&b"staged\n"[..]));
+		assert_eq!(stored.blob(&a, BlobRev::Head).unwrap().as_deref(), Some(&b"committed\n"[..]));
+		assert_eq!(stored.blob(&a, BlobRev::Index).unwrap().as_deref(), Some(&b"staged\n"[..]));
 		// Relative paths name the same file.
 		assert_eq!(
-			repo
+			stored
 				.blob(Path::new("src/a.txt"), BlobRev::Head)
 				.unwrap()
 				.as_deref(),
@@ -163,19 +202,20 @@ mod tests {
 			root.join("src"),
 			root.join("../elsewhere.txt"),
 		] {
-			assert_eq!(repo.blob(&path, BlobRev::Head).unwrap(), None, "{path:?}");
-			assert_eq!(repo.blob(&path, BlobRev::Index).unwrap(), None, "{path:?}");
+			assert_eq!(stored.blob(&path, BlobRev::Head).unwrap(), None, "{path:?}");
+			assert_eq!(stored.blob(&path, BlobRev::Index).unwrap(), None, "{path:?}");
 		}
 		// Staging the new file makes it exist in the index only.
 		git(root, &["add", "new.txt"]);
+		let mut stored = repo.stored().unwrap();
 		assert_eq!(
-			repo
+			stored
 				.blob(&root.join("new.txt"), BlobRev::Index)
 				.unwrap()
 				.as_deref(),
 			Some(&b"untracked\n"[..])
 		);
-		assert_eq!(repo.blob(&root.join("new.txt"), BlobRev::Head).unwrap(), None);
+		assert_eq!(stored.blob(&root.join("new.txt"), BlobRev::Head).unwrap(), None);
 	}
 
 	#[test]
@@ -184,9 +224,10 @@ mod tests {
 		fs::write(dir.path().join("a.txt"), "first\n").unwrap();
 		git(dir.path(), &["add", "a.txt"]);
 		let repo = GitRepo::require(dir.path()).unwrap();
+		let mut stored = repo.stored().unwrap();
 		let a = dir.path().join("a.txt");
-		assert_eq!(repo.blob(&a, BlobRev::Head).unwrap(), None);
-		assert_eq!(repo.blob(&a, BlobRev::Index).unwrap().as_deref(), Some(&b"first\n"[..]));
+		assert_eq!(stored.blob(&a, BlobRev::Head).unwrap(), None);
+		assert_eq!(stored.blob(&a, BlobRev::Index).unwrap().as_deref(), Some(&b"first\n"[..]));
 	}
 
 	#[test]
@@ -200,15 +241,16 @@ mod tests {
 		git(root, &["commit", "-qm", "raw"]);
 		fs::remove_file(root.join("raw.bin")).unwrap();
 		let repo = GitRepo::require(root).unwrap();
+		let mut stored = repo.stored().unwrap();
 		assert_eq!(
-			repo
+			stored
 				.blob(&root.join("raw.bin"), BlobRev::Head)
 				.unwrap()
 				.as_deref(),
 			Some(&bytes[..])
 		);
 		assert_eq!(
-			repo
+			stored
 				.blob(&root.join("raw.bin"), BlobRev::Index)
 				.unwrap()
 				.as_deref(),
@@ -226,7 +268,8 @@ mod tests {
 		git(root, &["add", "."]);
 		git(root, &["commit", "-qm", "link"]);
 		let repo = GitRepo::require(root).unwrap();
-		assert_eq!(repo.blob(&root.join("link"), BlobRev::Head).unwrap(), None);
-		assert_eq!(repo.blob(&root.join("link"), BlobRev::Index).unwrap(), None);
+		let mut stored = repo.stored().unwrap();
+		assert_eq!(stored.blob(&root.join("link"), BlobRev::Head).unwrap(), None);
+		assert_eq!(stored.blob(&root.join("link"), BlobRev::Index).unwrap(), None);
 	}
 }

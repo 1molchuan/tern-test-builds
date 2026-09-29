@@ -44,8 +44,10 @@ stencil-vcs = { path = "crates/vcs" }
 stencil-window = { path = "crates/window" }
 
 # Accessibility trees (stencil-ui builds them) and the platform adapters that
-# expose them to VoiceOver (AppKit) and UI Automation (Windows).
+# expose them to VoiceOver (AppKit) and UI Automation (Windows); the adapters'
+# tree (stencil-ui's tests apply its incremental updates to it).
 accesskit = "0.25.1"
+accesskit_consumer = "0.39.1"
 accesskit_macos = "0.27.1"
 accesskit_windows = "0.35.1"
 # stencil-platform (macOS, Linux): `safeStorage` encryption with a key the
@@ -496,7 +498,7 @@ debug = false
 incremental = true
 lto = "thin"
 codegen-units = 1
-strip = true
+strip = "debuginfo"
 [profile.release.package."*"]
 opt-level = 3
 # Same codegen as `release` split across 16 codegen units so a one-crate edit

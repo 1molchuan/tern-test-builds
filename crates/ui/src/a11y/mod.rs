@@ -56,9 +56,24 @@
 //! [`crate::BeforeInput::Select`] and [`crate::BeforeInput::Insert`].
 //!
 //! Node ids are stable per element ([`node_id`]: the slotmap key); the
-//! window is [`WINDOW`]. Every update carries every node (simple and
-//! correct); [`Document::generation`] tells whether anything changed since
-//! the last one.
+//! window is [`WINDOW`].
+//!
+//! # Updates
+//!
+//! Updates are incremental. The document records every node it changes
+//! (DOM, attributes, text, state, handlers, the longhands the tree reads)
+//! and every node whose geometry changes (boxes moved or resized by layout,
+//! inline content reflowed, scrolling, transforms). An update rebuilds the
+//! changed nodes and their ancestors (whose names may come from their
+//! content), the elements naming or describing themselves after them by
+//! `id` or `<label>`, and scroll containers around moved content; moved
+//! subtrees only refresh their bounds. Everything else is reused as the
+//! last update left it. The update carries the nodes whose value changed
+//! (a parent whose children changed among them) and every node newly
+//! reachable; the platform drops what is no longer reachable. The first
+//! update, and one asked for with `full` (an assistive technology just
+//! activated), carries the complete tree and its
+//! [`TreeInfo`](accesskit::TreeInfo); incremental ones leave it out.
 //!
 //! # Actions
 //!
@@ -84,7 +99,7 @@ use accesskit::{ActionRequest, TextSelection, TreeUpdate};
 use rustc_hash::FxHashMap;
 use slotmap::{Key, KeyData};
 
-use crate::{Atom, Document, EventKind, NodeId, Ui};
+use crate::{Atom, ComputedStyle, Document, EventKind, NodeId, Ui, css::Property};
 
 /// The id of the tree's root `Window` node.
 pub const WINDOW: accesskit::NodeId = accesskit::NodeId(0);
@@ -102,11 +117,42 @@ pub fn node_id(id: NodeId) -> accesskit::NodeId {
 /// The element behind AccessKit id `id`; `None` for [`WINDOW`], text runs and
 /// removed elements.
 pub fn element(doc: &Document, id: accesskit::NodeId) -> Option<NodeId> {
-	if id.0 & ELEMENT_BIT == 0 {
-		return None;
-	}
-	let node = NodeId::from(KeyData::from_ffi(id.0));
-	doc.contains(node).then_some(node)
+	key(id).filter(|&node| doc.contains(node))
+}
+
+/// The document node AccessKit id `id` was made from (live or not); `None`
+/// for [`WINDOW`] and text runs.
+fn key(id: accesskit::NodeId) -> Option<NodeId> {
+	(id.0 & ELEMENT_BIT != 0).then(|| NodeId::from(KeyData::from_ffi(id.0)))
+}
+
+/// What a recorded change of a node touched (see
+/// [`A11yState::record`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Change {
+	/// Its content, attributes, state, handlers, children or a longhand the
+	/// tree reads: rebuild it and whatever reads it.
+	Node,
+	/// Its geometry only (its box moved or resized, its inline content
+	/// reflowed, it scrolled, its transform changed): refresh the bounds of
+	/// its subtree.
+	Geometry,
+}
+
+/// Whether a computed style change from `old` to `new` changes what the
+/// accessibility tree shows of an element beyond geometry: the longhands
+/// the tree reads (pruning, visibility, text whitespace, scroll
+/// containers).
+pub(crate) fn reads_style(old: &ComputedStyle, new: &ComputedStyle) -> bool {
+	[
+		Property::Display,
+		Property::Visibility,
+		Property::WhiteSpace,
+		Property::OverflowX,
+		Property::OverflowY,
+	]
+	.into_iter()
+	.any(|p| old.get(p) != new.get(p))
 }
 
 /// Text field `field`'s selection between two character indices, as
@@ -167,21 +213,61 @@ impl Listeners {
 	}
 }
 
-/// Per-document accessibility state: handler subscriptions, change
-/// tracking of [`Document::accessibility_update`] and reused buffers.
+/// Per-document accessibility state: handler subscriptions, the changes
+/// since the last [`Document::accessibility_update`] and what it built.
 #[derive(Default)]
 pub struct A11yState {
 	/// Elements with handlers that make them actionable.
 	listeners: FxHashMap<NodeId, Listeners>,
-	/// [`Document::generation`] of the last update.
-	built:     Option<u64>,
+	/// Changes since the last update.
+	changes:   Changes,
 	/// Window title of the last update.
 	title:     Option<String>,
-	/// Buffers reused across builds.
-	scratch:   build::Scratch,
+	/// The incremental walk's state.
+	cache:     build::Cache,
+}
+
+/// Changes recorded for the next incremental update.
+#[derive(Default)]
+enum Changes {
+	/// No update built yet: nothing to be incremental against.
+	#[default]
+	Off,
+	/// What changed.
+	Some(build::Record),
+	/// More nodes changed than the document holds (no update ran for a
+	/// while): every node is rebuilt.
+	All,
 }
 
 impl A11yState {
+	/// Records a change of node `id` (`nodes`: the document's node count,
+	/// bounding the record).
+	pub(crate) fn record(&mut self, id: NodeId, change: Change, nodes: usize) {
+		let Changes::Some(record) = &mut self.changes else {
+			return;
+		};
+		*record.nodes.entry(id).or_default() |= match change {
+			Change::Node => build::CHANGED,
+			Change::Geometry => build::MOVED,
+		};
+		if record.nodes.len() > nodes.max(64) {
+			self.changes = Changes::All;
+		}
+	}
+
+	/// Records that subtree `root` was attached or detached (the `id`
+	/// references inside it resolve or stop resolving).
+	pub(crate) fn reparented(&mut self, root: NodeId) {
+		let Changes::Some(record) = &mut self.changes else {
+			return;
+		};
+		record.subtrees.push(root);
+		if record.subtrees.len() > 2 * record.nodes.len() + 64 {
+			self.changes = Changes::All;
+		}
+	}
+
 	/// Records `node`'s subscriptions; returns whether they changed.
 	pub(crate) fn set_listeners(&mut self, node: NodeId, kinds: Listeners) -> bool {
 		if kinds == Listeners::default() {
@@ -337,32 +423,49 @@ impl Names {
 }
 
 impl Document {
-	/// The accessibility tree for a window titled `title`, when the document
-	/// changed since the last call (see [`Document::generation`]) or `full`
-	/// asks for it (an assistive technology just activated); `None` otherwise.
-	/// The update is complete (every node, the tree info, the focus). Layout
+	/// The accessibility tree changes since the last call, for a window
+	/// titled `title` (see [Updates](self#updates)): `None` when nothing
+	/// the tree shows changed. `full` (an assistive technology just
+	/// activated) asks for the complete tree, as does the first call. Layout
 	/// must be current: call after the frame's [`Document::update`].
 	pub fn accessibility_update(&mut self, title: Option<&str>, full: bool) -> Option<TreeUpdate> {
-		let generation = self.generation();
-		if !full && self.a11y.built == Some(generation) && self.a11y.title.as_deref() == title {
-			return None;
-		}
-		let mut scratch = std::mem::take(&mut self.a11y.scratch);
-		let update = build::tree(self, title, &mut scratch);
+		let changes = std::mem::take(&mut self.a11y.changes);
+		let retitled = self.a11y.title.as_deref() != title;
+		let mut cache = std::mem::take(&mut self.a11y.cache);
+		let (update, mut record) = match changes {
+			Changes::Some(record) if !full && cache.built() => {
+				if record.is_empty() && !retitled {
+					self.a11y.cache = cache;
+					self.a11y.changes = Changes::Some(record);
+					return None;
+				}
+				cache.invalidate(self, &record);
+				(build::update(self, title, &mut cache, false, false), record)
+			},
+			Changes::All if !full && cache.built() => {
+				cache.scan(self);
+				(build::update(self, title, &mut cache, true, false), build::Record::default())
+			},
+			_ => {
+				cache.scan(self);
+				(build::update(self, title, &mut cache, true, true), build::Record::default())
+			},
+		};
+		record.clear();
 		let state = &mut self.a11y;
-		state.scratch = scratch;
-		state.built = Some(generation);
-		if state.title.as_deref() != title {
+		state.cache = cache;
+		state.changes = Changes::Some(record);
+		if retitled {
 			state.title = title.map(str::to_owned);
 		}
-		Some(update)
+		update
 	}
 
 	/// The complete accessibility tree for a window titled `title`, for
 	/// inspection: leaves [`Document::accessibility_update`]'s change tracking
 	/// alone.
 	pub fn accessibility_tree(&self, title: Option<&str>) -> TreeUpdate {
-		build::tree(self, title, &mut build::Scratch::default())
+		build::tree(self, title)
 	}
 }
 

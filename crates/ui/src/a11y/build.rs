@@ -1,16 +1,28 @@
 //! The tree walk: document order from the root, exposing, ignoring (content
 //! kept) or pruning (subtree dropped) each node, and filling each exposed
 //! element's name, description, bounds, states and actions.
+//!
+//! The walk is incremental. [`Cache`] keeps what it made of every node it
+//! visited (an [`Entry`]) and which of those nodes the platform holds.
+//! [`Cache::invalidate`] marks what recorded changes affect: a changed node
+//! goes stale with its ancestors (whose names may come from its content)
+//! and the elements naming or describing themselves after it (by `id` or
+//! `<label>`); a moved node refreshes its subtree's bounds and makes its
+//! scroll-container ancestors stale (their range follows their content).
+//! A visit rebuilds a stale entry or one built in another context, refreshes
+//! the bounds of a moved one, descends through one with invalidated
+//! descendants and reuses the rest as is. The update carries the nodes whose
+//! value changed and every node that became reachable.
 
 use accesskit::{
 	Action, AriaCurrent, HasPopup, Live, Node, NodeId as AkId, Orientation, Rect, Role, Toggled,
 	TreeId, TreeInfo, TreeUpdate,
 };
 use glam::Mat4;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
-	Listeners, Names, WINDOW, names,
+	Listeners, Names, WINDOW, key, names,
 	names::{Refs, attr_text},
 	node_id,
 	roles::{self, Explicit},
@@ -24,18 +36,40 @@ use crate::{
 	layout, paint,
 };
 
-/// Buffers reused across builds.
+/// A recorded change bit: the node changed (see [`super::Change::Node`]).
+pub(super) const CHANGED: u8 = 1;
+/// A recorded change bit: the node moved (see [`super::Change::Geometry`]).
+pub(super) const MOVED: u8 = 1 << 1;
+
+/// Changes recorded since the last update.
 #[derive(Default)]
-pub(super) struct Scratch {
-	/// Border box → viewport matrices of the nodes visited so far.
-	matrices: FxHashMap<NodeId, Mat4>,
-	/// Child ids of the nodes being built (a stack of sibling lists).
-	kids:     Vec<AkId>,
-	/// A text field's runs.
-	runs:     Vec<text::Run>,
-	/// Node count of the last build (capacity hint).
-	count:    usize,
+pub(super) struct Record {
+	/// Changed nodes ([`CHANGED`] / [`MOVED`] bits).
+	pub(super) nodes:    FxHashMap<NodeId, u8>,
+	/// Roots of the subtrees attached or detached.
+	pub(super) subtrees: Vec<NodeId>,
 }
+
+impl Record {
+	/// Whether nothing was recorded.
+	pub(super) fn is_empty(&self) -> bool {
+		self.nodes.is_empty() && self.subtrees.is_empty()
+	}
+
+	/// Forgets everything recorded (keeping the allocations).
+	pub(super) fn clear(&mut self) {
+		self.nodes.clear();
+		self.subtrees.clear();
+	}
+}
+
+/// Walk-up marks of one invalidation pass ([`Entry::marks`]): the entry
+/// and its ancestors were marked for a changed node below or at it.
+const MARK_NODE: u8 = 1;
+/// … for a moved node.
+const MARK_GEOMETRY: u8 = 1 << 1;
+/// … for a renamed node.
+const MARK_NAME: u8 = 1 << 2;
 
 /// `r` as an AccessKit rect.
 pub(super) fn ak_rect(r: gfx::Rect) -> Rect {
@@ -98,8 +132,24 @@ fn keyword(value: Option<&AttrValue>) -> Option<String> {
 	}
 }
 
+/// Whether element `n` scrolls its content on user input (`overflow: auto`
+/// or `scroll`): its scroll range and role follow its content's geometry.
+fn scrolls(n: &DomNode) -> bool {
+	let style = &n.style.computed;
+	!n.is_text()
+		&& [Property::OverflowX, Property::OverflowY]
+			.into_iter()
+			.any(|p| matches!(style.keyword(p), Some(Keyword::Auto | Keyword::Scroll)))
+}
+
+/// Whether AccessKit id `id` is an element's or a text node's (not the
+/// window's or a text run's).
+const fn is_node(id: AkId) -> bool {
+	id.0 & super::ELEMENT_BIT != 0
+}
+
 /// State inherited down the walk.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Ctx {
 	/// The element or an ancestor has a `PointerDown` handler (secondary
 	/// presses may open a context menu).
@@ -108,94 +158,802 @@ struct Ctx {
 	sectioned: bool,
 }
 
-/// One build.
-struct Builder<'a, 's> {
-	/// The document.
-	doc:     &'a Document,
-	/// Interned attribute names.
-	names:   Names,
-	/// `id` references.
-	refs:    Refs<'a>,
-	/// Reused buffers.
-	scratch: &'s mut Scratch,
-	/// Nodes built so far.
-	out:     Vec<(AkId, Node)>,
-	/// The focused element.
-	focused: Option<NodeId>,
-	/// The tree's focus: the focused element once exposed, else the window.
-	focus:   AkId,
+/// What a node's children's geometry derives from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Frame {
+	/// Border box → viewport CSS px.
+	m:       Mat4,
+	/// Scroll offset (inline content is placed by it).
+	scroll:  [f32; 2],
+	/// Painted scroll offset (child boxes are placed by it).
+	painted: [f32; 2],
 }
 
-/// Builds the complete tree of `doc` for a window titled `title`.
-pub(super) fn tree(doc: &Document, title: Option<&str>, scratch: &mut Scratch) -> TreeUpdate {
-	scratch.matrices.clear();
-	scratch.kids.clear();
+/// What the walk made of a node.
+#[derive(Default)]
+enum Out {
+	/// Pruned, or an element with nothing to say: contributes nothing.
+	#[default]
+	Nothing,
+	/// Ignored (not exposed itself): contributes its content's nodes.
+	Ignored(Vec<AkId>),
+	/// Exposed: contributes itself.
+	Exposed(Node),
+}
+
+impl Out {
+	/// The exposed node.
+	const fn node(&self) -> Option<&Node> {
+		match self {
+			Self::Exposed(node) => Some(node),
+			_ => None,
+		}
+	}
+
+	/// Pushes what node `id` contributes to its nearest exposed ancestor's
+	/// children to `kids`.
+	fn contribute(&self, id: NodeId, kids: &mut Vec<AkId>) {
+		match self {
+			Self::Nothing => {},
+			Self::Ignored(ids) => kids.extend_from_slice(ids),
+			Self::Exposed(_) => kids.push(node_id(id)),
+		}
+	}
+}
+
+/// What the walk made of one node, and what changed since.
+#[derive(Default)]
+struct Entry {
+	/// DOM parent it was built under (a move re-derives its subtree: names
+	/// and context follow ancestry).
+	parent: Option<NodeId>,
+	/// Context it was built in.
+	ctx:    Ctx,
+	/// Its output is out of date: rebuild it.
+	stale:  bool,
+	/// Its geometry changed: refresh its bounds and its subtree's.
+	moved:  bool,
+	/// A descendant is stale or moved: descend.
+	below:  bool,
+	/// Invalidation pass of `marks`.
+	pass:   u64,
+	/// Walk-ups through it in `pass` ([`MARK_NODE`], …).
+	marks:  u8,
+	/// Its children were walked (exposed with content, or ignored).
+	walked: bool,
+	/// Its frame when built or refreshed (`None` without a box).
+	frame:  Option<Frame>,
+	/// The platform holds it (reachable from the window in the last update).
+	live:   bool,
+	/// Its output.
+	out:    Out,
+	/// Text runs of a text field or edit context (its node's children).
+	runs:   Vec<(AkId, Node)>,
+}
+
+impl Entry {
+	/// Whether a walk-up of pass `pass` marked it with one of `marks`.
+	const fn marked(&self, pass: u64, marks: u8) -> bool {
+		self.pass == pass && self.marks & marks != 0
+	}
+
+	/// Marks it for walk-up `mark` of pass `pass`.
+	const fn mark(&mut self, pass: u64, mark: u8) {
+		if self.pass != pass {
+			self.pass = pass;
+			self.marks = 0;
+		}
+		self.marks |= mark;
+	}
+}
+
+/// Buffers reused across updates.
+#[derive(Default)]
+struct Scratch {
+	/// Border box → viewport matrices of the nodes visited so far.
+	matrices: FxHashMap<NodeId, Mat4>,
+	/// Child ids of the nodes being built (a stack of sibling lists).
+	kids:     Vec<AkId>,
+	/// A text field's runs.
+	runs:     Vec<text::Run>,
+}
+
+/// What the incremental walk keeps between updates.
+#[derive(Default)]
+pub(super) struct Cache {
+	/// What the walk made of each node it visited.
+	entries:   FxHashMap<NodeId, Entry>,
+	/// The window node the platform holds (`None` before the first update).
+	window:    Option<Node>,
+	/// The focus the platform holds.
+	focus:     Option<AkId>,
+	/// Invalidation pass counter.
+	pass:      u64,
+	/// `id` references.
+	refs:      Refs,
+	/// Elements with an `id` and `<label for>`s, with their `id` and `for`
+	/// (what `refs` is collected from).
+	holders:   FxHashMap<NodeId, Held>,
+	/// Elements with `aria-labelledby` or `aria-describedby`.
+	referrers: FxHashSet<NodeId>,
+	/// Reused buffers.
+	scratch:   Scratch,
+}
+
+/// A reference holder's `id` and `<label for>` values.
+type Held = (Option<Box<str>>, Option<Box<str>>);
+
+/// Element `n`'s `id` and `<label for>` values; `None` for neither.
+fn held(n: &DomNode, names: &Names) -> Option<Held> {
+	let id = names::id_of(n, names);
+	let label_for = names::label_for(n, names);
+	(id.is_some() || label_for.is_some()).then(|| (id.map(Into::into), label_for.map(Into::into)))
+}
+
+impl Cache {
+	/// Whether it holds a tree the platform has.
+	pub(super) const fn built(&self) -> bool {
+		self.window.is_some()
+	}
+
+	/// Whether the platform holds node `id`.
+	fn live(&self, id: AkId) -> bool {
+		if id == WINDOW {
+			return self.window.is_some();
+		}
+		key(id)
+			.and_then(|node| self.entries.get(&node))
+			.is_some_and(|e| e.live)
+	}
+
+	/// Collects the references of all of `doc` (for a rebuild of every
+	/// node).
+	pub(super) fn scan(&mut self, doc: &Document) {
+		let names = Names::new();
+		self.holders.clear();
+		self.referrers.clear();
+		for (id, n) in &doc.nodes {
+			if let Some(held) = held(n, &names) {
+				self.holders.insert(id, held);
+			}
+			if names::refers(n, &names) {
+				self.referrers.insert(id);
+			}
+		}
+		self.refs = Refs::collect(doc, &names, doc.nodes.keys());
+	}
+
+	/// Marks what the `record`ed changes affect.
+	pub(super) fn invalidate(&mut self, doc: &Document, record: &Record) {
+		let names = Names::new();
+		self.pass += 1;
+		let changes = &record.nodes;
+		let mut refs_dirty = false;
+		for (&id, &bits) in changes {
+			let Some(n) = doc.nodes.get(id).filter(|_| bits & CHANGED != 0) else {
+				continue;
+			};
+			match held(n, &names) {
+				Some(held) if self.holders.get(&id) != Some(&held) => {
+					self.holders.insert(id, held);
+					refs_dirty = true;
+				},
+				Some(_) => {},
+				None => refs_dirty |= self.holders.remove(&id).is_some(),
+			}
+			if names::refers(n, &names) {
+				self.referrers.insert(id);
+			} else {
+				self.referrers.remove(&id);
+			}
+		}
+		refs_dirty = refs_dirty || self.holds_within(doc, &record.subtrees);
+		// Ids whose target changed, `<label for>` values whose label did.
+		let mut keys: FxHashSet<Box<str>> = FxHashSet::default();
+		let mut label_keys: Vec<Box<str>> = Vec::new();
+		if refs_dirty {
+			self.holders.retain(|&h, _| doc.contains(h));
+			let mut order: Vec<NodeId> = self.holders.keys().copied().collect();
+			order.sort_unstable();
+			let refs = Refs::collect(doc, &names, order.into_iter());
+			changed_keys(&self.refs.ids, &refs.ids, |k| {
+				keys.insert(k.into());
+			});
+			changed_keys(&self.refs.labels, &refs.labels, |k| label_keys.push(k.into()));
+			self.refs = refs;
+		}
+		let mut ids: FxHashSet<&str> = FxHashSet::default();
+		let mut labels: Vec<NodeId> = Vec::new();
+		for (&id, &bits) in changes {
+			if doc.nodes.get(id).is_none_or(|n| n.pseudo.is_some()) {
+				continue;
+			}
+			if bits & CHANGED != 0 {
+				self.touch_node(doc, &names, id, &mut ids, &mut labels);
+			}
+			if bits & MOVED != 0 {
+				self.touch_geometry(doc, id);
+			}
+		}
+		let mut renamed: Vec<NodeId> = Vec::new();
+		for &label in &labels {
+			if let Some(target) = names::label_for(doc.node(label), &names) {
+				label_keys.push(target.into());
+			}
+			fields_in(doc, label, &mut renamed);
+		}
+		for key in &label_keys {
+			renamed.extend(self.holders.keys().copied().filter(|&h| {
+				doc.nodes.get(h).is_some_and(|n| {
+					n.tag().is_some_and(Tag::is_text_field) && names::id_of(n, &names) == Some(&**key)
+				})
+			}));
+		}
+		if !ids.is_empty() || !keys.is_empty() {
+			renamed.extend(self.referrers.iter().copied().filter(|&r| {
+				doc.nodes.get(r).is_some_and(|n| {
+					names::refers_to(n, &names, |id| ids.contains(id) || keys.contains(id))
+				})
+			}));
+		}
+		for id in renamed {
+			self.touch_name(doc, id);
+		}
+	}
+
+	/// Whether a reference holder is inside one of subtrees `roots` (which
+	/// were attached or detached), or left with a freed one.
+	fn holds_within(&self, doc: &Document, roots: &[NodeId]) -> bool {
+		if self.holders.is_empty() {
+			return false;
+		}
+		let mut seen = FxHashSet::default();
+		let mut freed = false;
+		let mut stack = Vec::new();
+		for &root in roots {
+			if !doc.contains(root) {
+				freed = true;
+				continue;
+			}
+			if !seen.insert(root) {
+				continue;
+			}
+			stack.push(root);
+			while let Some(node) = stack.pop() {
+				if self.holders.contains_key(&node) {
+					return true;
+				}
+				stack.extend_from_slice(&doc.node(node).children);
+			}
+		}
+		freed && self.holders.keys().any(|&h| !doc.contains(h))
+	}
+
+	/// Node `id` changed: it goes stale with its ancestors (whose names may
+	/// come from its content). Collects the ids and `<label>`s among them
+	/// (elements naming themselves after those are renamed).
+	fn touch_node<'d>(
+		&mut self,
+		doc: &'d Document,
+		names: &Names,
+		id: NodeId,
+		ids: &mut FxHashSet<&'d str>,
+		labels: &mut Vec<NodeId>,
+	) {
+		let pass = self.pass;
+		let mut at = Some(id);
+		while let Some(node) = at {
+			let n = doc.node(node);
+			if let Some(key) = names::id_of(n, names) {
+				ids.insert(key);
+			}
+			if n.tag() == Some(Tag::Label) && !labels.contains(&node) {
+				labels.push(node);
+			}
+			if let Some(e) = self.entries.get_mut(&node) {
+				let done = e.marked(pass, MARK_NODE);
+				e.stale = true;
+				e.below |= node != id;
+				e.mark(pass, MARK_NODE);
+				if done {
+					break;
+				}
+			}
+			at = n.parent;
+		}
+	}
+
+	/// Node `id` moved: it refreshes its subtree's bounds; its ancestors
+	/// descend to it, scroll containers among them go stale.
+	fn touch_geometry(&mut self, doc: &Document, id: NodeId) {
+		let pass = self.pass;
+		if let Some(e) = self.entries.get_mut(&id) {
+			e.moved = true;
+		}
+		let mut at = doc.node(id).parent;
+		while let Some(node) = at {
+			let n = doc.node(node);
+			if let Some(e) = self.entries.get_mut(&node) {
+				let done = e.marked(pass, MARK_NODE | MARK_GEOMETRY);
+				e.below = true;
+				e.stale |= scrolls(n);
+				e.mark(pass, MARK_GEOMETRY);
+				if done {
+					break;
+				}
+			}
+			at = n.parent;
+		}
+	}
+
+	/// Element `id`'s name or description may have changed: it goes stale,
+	/// its ancestors descend to it.
+	fn touch_name(&mut self, doc: &Document, id: NodeId) {
+		let pass = self.pass;
+		if let Some(e) = self.entries.get_mut(&id) {
+			e.stale = true;
+		}
+		let mut at = doc.node(id).parent;
+		while let Some(node) = at {
+			if let Some(e) = self.entries.get_mut(&node) {
+				let done = e.marked(pass, MARK_NODE | MARK_GEOMETRY | MARK_NAME);
+				e.below = true;
+				e.mark(pass, MARK_NAME);
+				if done {
+					break;
+				}
+			}
+			at = doc.node(node).parent;
+		}
+	}
+}
+
+/// Calls `f` with every key whose value differs between `old` and `new`.
+fn changed_keys(
+	old: &FxHashMap<Box<str>, NodeId>,
+	new: &FxHashMap<Box<str>, NodeId>,
+	mut f: impl FnMut(&str),
+) {
+	for (k, v) in new {
+		if old.get(k) != Some(v) {
+			f(k);
+		}
+	}
+	for k in old.keys() {
+		if !new.contains_key(k) {
+			f(k);
+		}
+	}
+}
+
+/// Pushes the text fields inside `node` to `out`.
+fn fields_in(doc: &Document, node: NodeId, out: &mut Vec<NodeId>) {
+	for &child in &doc.node(node).children {
+		let c = doc.node(child);
+		if c.tag().is_some_and(Tag::is_text_field) {
+			out.push(child);
+		}
+		fields_in(doc, child, out);
+	}
+}
+
+/// What one update sends.
+#[derive(Default)]
+struct Sink {
+	/// The update's nodes.
+	nodes:    Vec<(AkId, Node)>,
+	/// Ids that joined the children of a node the platform holds.
+	added:    Vec<AkId>,
+	/// Ids that left the children of a node the platform holds.
+	dropped:  Vec<AkId>,
+	/// The children the platform holds of nodes whose children changed or
+	/// that stopped being exposed.
+	old_kids: FxHashMap<AkId, Vec<AkId>>,
+}
+
+impl Sink {
+	/// Records node `id`'s children changing from `old` to `new`.
+	fn diff(&mut self, id: AkId, old: &[AkId], new: &[AkId]) {
+		if old == new {
+			return;
+		}
+		let old_set: FxHashSet<AkId> = old.iter().copied().collect();
+		let new_set: FxHashSet<AkId> = new.iter().copied().collect();
+		self
+			.added
+			.extend(new.iter().copied().filter(|k| !old_set.contains(k)));
+		self
+			.dropped
+			.extend(old.iter().copied().filter(|k| !new_set.contains(k)));
+		self.old_kids.insert(id, old.to_vec());
+	}
+}
+
+/// Updates the tree of `doc` for a window titled `title` from `cache` (see
+/// the module docs): `force` rebuilds every node; `full` sends the
+/// complete tree (for a fresh platform tree). `None` when nothing the
+/// platform holds changed.
+pub(super) fn update(
+	doc: &Document,
+	title: Option<&str>,
+	cache: &mut Cache,
+	force: bool,
+	full: bool,
+) -> Option<TreeUpdate> {
+	if full {
+		cache.entries.clear();
+		cache.window = None;
+		cache.focus = None;
+	}
+	cache.scratch.matrices.clear();
+	cache.scratch.kids.clear();
+	let mut w =
+		Walk { doc, names: Names::new(), cache, sink: Sink::default(), focused: doc.focused() };
+	w.visit(doc.root(), Ctx::default(), false, force);
+	let window = window(doc, title, w.cache.scratch.kids.split_off(0));
+	let mut claimed = FxHashSet::default();
+	match w.cache.window.replace(window) {
+		Some(old) => {
+			let window = w.cache.window.as_ref().expect("window");
+			if old != *window {
+				w.sink.diff(WINDOW, old.children(), window.children());
+				w.sink.nodes.push((WINDOW, window.clone()));
+			}
+		},
+		None => w.reach(WINDOW, &mut claimed),
+	}
+	w.settle(claimed);
+	let Walk { cache, sink, focused, .. } = w;
+	let focus = focused
+		.map(node_id)
+		.filter(|&id| cache.live(id))
+		.unwrap_or(WINDOW);
+	let refocused = cache.focus.replace(focus) != Some(focus);
+	if cache.entries.len() > 2 * doc.nodes.len() + 64 {
+		cache.entries.retain(|&node, _| doc.contains(node));
+		cache.holders.retain(|&node, _| doc.contains(node));
+		cache.referrers.retain(|&node| doc.contains(node));
+	}
+	if !full && sink.nodes.is_empty() && !refocused {
+		return None;
+	}
+	Some(TreeUpdate { nodes: sink.nodes, tree: full.then(info), tree_id: TreeId::ROOT, focus })
+}
+
+/// The complete tree of `doc` for a window titled `title`, built from
+/// scratch without keeping anything.
+pub(super) fn tree(doc: &Document, title: Option<&str>) -> TreeUpdate {
 	let names = Names::new();
-	let refs = Refs::new(doc, &names);
-	let out = Vec::with_capacity(scratch.count + 1);
-	let mut b = Builder { doc, names, refs, scratch, out, focused: doc.focused(), focus: WINDOW };
-	b.visit(doc.root(), Ctx::default());
+	let mut cache = Cache { refs: Refs::collect(doc, &names, doc.nodes.keys()), ..Cache::default() };
+	let mut w =
+		Walk { doc, names, cache: &mut cache, sink: Sink::default(), focused: doc.focused() };
+	w.visit(doc.root(), Ctx::default(), false, true);
+	let window = window(doc, title, std::mem::take(&mut cache.scratch.kids));
+	// Everything a fresh walk exposes is reachable.
+	let mut nodes = Vec::with_capacity(cache.entries.len() + 1);
+	nodes.push((WINDOW, window));
+	let mut focus = WINDOW;
+	for (id, e) in cache.entries.drain() {
+		if let Out::Exposed(node) = e.out {
+			if doc.focused() == Some(id) {
+				focus = node_id(id);
+			}
+			nodes.push((node_id(id), node));
+			nodes.extend(e.runs);
+		}
+	}
+	TreeUpdate { nodes, tree: Some(info()), tree_id: TreeId::ROOT, focus }
+}
+
+/// The root `Window` node of `doc` titled `title` with children `kids`.
+fn window(doc: &Document, title: Option<&str>, kids: Vec<AkId>) -> Node {
 	let mut window = Node::new(Role::Window);
 	if let Some(title) = title.filter(|t| !t.is_empty()) {
 		window.set_label(title);
 	}
 	window.set_bounds(ak_rect(gfx::Rect::new(0.0, 0.0, doc.viewport[0], doc.viewport[1])));
-	window.set_children(std::mem::take(&mut b.scratch.kids));
-	b.out.push((WINDOW, window));
-	b.scratch.count = b.out.len();
-	TreeUpdate {
-		nodes:   b.out,
-		tree:    Some(TreeInfo {
-			root:            WINDOW,
-			toolkit_name:    Some("Stencil".to_owned()),
-			toolkit_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
-		}),
-		tree_id: TreeId::ROOT,
-		focus:   b.focus,
+	window.set_children(kids);
+	window
+}
+
+/// The tree's information.
+fn info() -> TreeInfo {
+	TreeInfo {
+		root:            WINDOW,
+		toolkit_name:    Some("Stencil".to_owned()),
+		toolkit_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
 	}
 }
 
-impl Builder<'_, '_> {
-	/// Visits `id` and its subtree, pushing exposed nodes' ids to the current
-	/// sibling list.
-	fn visit(&mut self, id: NodeId, ctx: Ctx) {
+/// One update's walk.
+struct Walk<'a> {
+	/// The document.
+	doc:     &'a Document,
+	/// Interned attribute names.
+	names:   Names,
+	/// What the walk keeps.
+	cache:   &'a mut Cache,
+	/// What the update sends.
+	sink:    Sink,
+	/// The focused element.
+	focused: Option<NodeId>,
+}
+
+impl Walk<'_> {
+	/// Visits `id` and its subtree in context `ctx` (`moved`: an ancestor's
+	/// frame moved; `force`: rebuild everything), pushing what it
+	/// contributes to the current sibling list.
+	fn visit(&mut self, id: NodeId, ctx: Ctx, moved: bool, force: bool) {
 		let n = self.doc.node(id);
 		if n.pseudo.is_some() {
 			return;
 		}
-		match &n.kind {
-			NodeKind::Text(text) => self.text(id, text),
-			NodeKind::Element(tag) => self.element(id, *tag, ctx),
+		let Some(e) = self.cache.entries.get(&id) else {
+			return self.build(id, ctx, moved, force);
+		};
+		if force || e.stale || e.ctx != ctx || e.parent != n.parent {
+			self.build(id, ctx, moved, force);
+		} else if moved || e.moved || e.below {
+			self.refresh(id, ctx, moved);
+		} else {
+			e.out.contribute(id, &mut self.cache.scratch.kids);
 		}
 	}
 
-	/// Visits `id`'s children.
-	fn children(&mut self, id: NodeId, ctx: Ctx) {
+	/// Builds `id` anew (its subtree is visited).
+	fn build(&mut self, id: NodeId, ctx: Ctx, moved: bool, force: bool) {
+		let doc = self.doc;
+		match &doc.node(id).kind {
+			NodeKind::Text(text) => {
+				let node = self.text(id, text);
+				self.commit(id, ctx, node.map_or(Out::Nothing, Out::Exposed), Vec::new(), false, None);
+			},
+			NodeKind::Element(tag) => self.element(id, *tag, ctx, moved, force),
+		}
+	}
+
+	/// Visits the children of an element being built (its text children
+	/// are rebuilt: they show its style).
+	fn children(&mut self, id: NodeId, ctx: Ctx, moved: bool, force: bool) {
 		let doc = self.doc;
 		for &child in &doc.node(id).children {
-			self.visit(child, ctx);
+			let c = doc.node(child);
+			if c.is_text() && c.pseudo.is_none() {
+				self.build(child, ctx, moved, force);
+			} else {
+				self.visit(child, ctx, moved, force);
+			}
 		}
 	}
 
-	/// Adds built node `node` for element or text `id`.
-	fn push(&mut self, id: NodeId, node: Node) {
+	/// Stores what the walk made of `id`, pushes its contribution and sends
+	/// what changed of a node the platform holds.
+	fn commit(
+		&mut self,
+		id: NodeId,
+		ctx: Ctx,
+		out: Out,
+		runs: Vec<(AkId, Node)>,
+		walked: bool,
+		frame: Option<Frame>,
+	) {
 		let ak = node_id(id);
-		if self.focused == Some(id) {
-			self.focus = ak;
+		out.contribute(id, &mut self.cache.scratch.kids);
+		let parent = self.doc.node(id).parent;
+		let e = self.cache.entries.entry(id).or_default();
+		if e.live {
+			match (&e.out, &out) {
+				(Out::Exposed(old), Out::Exposed(new)) => {
+					self.sink.diff(ak, old.children(), new.children());
+					if old != new {
+						self.sink.nodes.push((ak, new.clone()));
+					}
+					for (run, node) in &runs {
+						let held = e.runs.iter().find(|(id, _)| id == run);
+						if held.is_none_or(|(_, held)| held != node) {
+							self.sink.nodes.push((*run, node.clone()));
+						}
+					}
+				},
+				(Out::Exposed(old), _) => {
+					self.sink.old_kids.insert(ak, old.children().to_vec());
+				},
+				_ => {},
+			}
 		}
-		self.out.push((ak, node));
-		self.scratch.kids.push(ak);
+		e.parent = parent;
+		e.ctx = ctx;
+		e.stale = false;
+		e.moved = false;
+		e.below = false;
+		e.walked = walked;
+		e.frame = frame;
+		e.out = out;
+		e.runs = runs;
 	}
 
-	/// A text node: a `Label` whose value is its text.
-	fn text(&mut self, id: NodeId, text: &str) {
+	/// Revisits valid entry `id` whose frame or subtree changed: refreshes
+	/// its bounds (`moved`: an ancestor's frame moved) and its children.
+	fn refresh(&mut self, id: NodeId, ctx: Ctx, moved: bool) {
 		let doc = self.doc;
-		let Some(parent) = doc.node(id).parent else {
-			return;
+		let n = doc.node(id);
+		let e = &self.cache.entries[&id];
+		let (own, below, walked, old_frame) = (e.moved, e.below, e.walked, e.frame);
+		let exposed = matches!(e.out, Out::Exposed(_));
+		let any = moved || own;
+		// Text runs and scroll positions follow geometry beyond bounds.
+		if any && (!e.runs.is_empty() || (own && scrolls(n))) {
+			return self.build(id, ctx, moved, false);
+		}
+		let bounds = (any && exposed).then(|| match &n.kind {
+			NodeKind::Text(_) => self.inline_bounds(id),
+			NodeKind::Element(_) => self.bounds(id, n),
+		});
+		let frame = match (any, n.layout.has_box && !n.is_text()) {
+			(true, true) => Some(self.frame(id, n)),
+			(true, false) => None,
+			(false, _) => old_frame,
 		};
+		let inner = match &n.kind {
+			NodeKind::Element(tag) => self.inner(id, *tag, ctx),
+			NodeKind::Text(_) => ctx,
+		};
+		// The children's frame is this one, or (without a box) the holder's.
+		let shifted = match frame {
+			Some(_) => frame != old_frame,
+			None => moved,
+		};
+		let children_moved = own || (any && shifted);
+		let kids = (walked && (below || children_moved)).then(|| {
+			let start = self.cache.scratch.kids.len();
+			for &child in &n.children {
+				self.visit(child, inner, children_moved, false);
+			}
+			self.cache.scratch.kids.split_off(start)
+		});
+		let e = self.cache.entries.get_mut(&id).expect("refreshed entry");
+		// Exposure follows the children of generic elements.
+		let regroup = kids.as_ref().is_some_and(|kids| match &e.out {
+			Out::Nothing => !kids.is_empty(),
+			Out::Exposed(node) => {
+				kids.is_empty() && node.role() == Role::GenericContainer && node.label().is_none()
+			},
+			Out::Ignored(_) => false,
+		});
+		if regroup {
+			return self.build(id, ctx, moved, false);
+		}
+		let ak = node_id(id);
+		let mut changed = false;
+		match &mut e.out {
+			Out::Exposed(node) => {
+				if let Some(kids) = kids
+					&& node.children() != kids.as_slice()
+				{
+					if e.live {
+						self.sink.diff(ak, node.children(), &kids);
+					}
+					node.set_children(kids);
+					changed = true;
+				}
+				if let Some(bounds) = bounds.map(|b| b.map(ak_rect))
+					&& node.bounds() != bounds
+				{
+					match bounds {
+						Some(bounds) => node.set_bounds(bounds),
+						None => node.clear_bounds(),
+					}
+					changed = true;
+				}
+				if changed && e.live {
+					self.sink.nodes.push((ak, node.clone()));
+				}
+			},
+			Out::Ignored(ids) => {
+				if let Some(kids) = kids {
+					*ids = kids;
+				}
+			},
+			Out::Nothing => {},
+		}
+		e.frame = frame;
+		e.moved = false;
+		e.below = false;
+		e.out.contribute(id, &mut self.cache.scratch.kids);
+	}
+
+	/// Element `id`'s context for its children.
+	fn inner(&self, id: NodeId, tag: Tag, ctx: Ctx) -> Ctx {
+		Ctx {
+			menu:      ctx.menu || self.doc.a11y.listeners(id).pointer_down(),
+			sectioned: ctx.sectioned
+				|| matches!(tag, Tag::Article | Tag::Aside | Tag::Main | Tag::Nav | Tag::Section),
+		}
+	}
+
+	/// Sends node `start` and everything below it the platform does not hold
+	/// yet, marking it held; its children are `claimed` (they stay held).
+	fn reach(&mut self, start: AkId, claimed: &mut FxHashSet<AkId>) {
+		let mut stack = vec![start];
+		while let Some(id) = stack.pop() {
+			let node = if id == WINDOW {
+				self.cache.window.as_ref()
+			} else {
+				let Some(e) = key(id).and_then(|node| self.cache.entries.get_mut(&node)) else {
+					continue;
+				};
+				if e.live || !matches!(e.out, Out::Exposed(_)) {
+					continue;
+				}
+				e.live = true;
+				self.sink.nodes.extend(e.runs.iter().cloned());
+				e.out.node()
+			};
+			let Some(node) = node else {
+				continue;
+			};
+			self.sink.nodes.push((id, node.clone()));
+			for &child in node.children() {
+				if is_node(child) {
+					claimed.insert(child);
+					stack.push(child);
+				}
+			}
+		}
+	}
+
+	/// Forgets that the platform holds node `start` and the nodes below it
+	/// not `claimed` by another parent.
+	fn release(&mut self, start: AkId, claimed: &FxHashSet<AkId>) {
+		let mut stack = vec![start];
+		while let Some(id) = stack.pop() {
+			let Some(e) = key(id).and_then(|node| self.cache.entries.get_mut(&node)) else {
+				continue;
+			};
+			if !e.live {
+				continue;
+			}
+			e.live = false;
+			let kids = match self.sink.old_kids.get(&id) {
+				Some(kids) => kids.as_slice(),
+				None => e.out.node().map_or(&[][..], Node::children),
+			};
+			stack.extend(
+				kids
+					.iter()
+					.copied()
+					.filter(|&k| is_node(k) && !claimed.contains(&k)),
+			);
+		}
+	}
+
+	/// Settles which nodes the platform holds after the children of held
+	/// nodes changed: sends the subtrees that joined, releases those that
+	/// left without joining another parent.
+	fn settle(&mut self, mut claimed: FxHashSet<AkId>) {
+		let added = std::mem::take(&mut self.sink.added);
+		let dropped = std::mem::take(&mut self.sink.dropped);
+		claimed.extend(added.iter().copied());
+		for &id in &added {
+			if is_node(id) {
+				self.reach(id, &mut claimed);
+			}
+		}
+		for id in dropped {
+			if is_node(id) && !claimed.contains(&id) {
+				self.release(id, &claimed);
+			}
+		}
+	}
+
+	/// A text node: a `Label` whose value is its text; `None` when it shows
+	/// nothing.
+	fn text(&mut self, id: NodeId, text: &str) -> Option<Node> {
+		let doc = self.doc;
+		let parent = doc.node(id).parent?;
 		let style = &doc.node(parent).style.computed;
 		if matches!(style.keyword(Property::Visibility), Some(Keyword::Hidden | Keyword::Collapse)) {
-			return;
+			return None;
 		}
 		let preserve = matches!(
 			style.keyword(Property::WhiteSpace),
@@ -207,14 +965,14 @@ impl Builder<'_, '_> {
 			names::collapse(text)
 		};
 		if value.trim().is_empty() {
-			return;
+			return None;
 		}
 		let mut node = Node::new(Role::Label);
 		node.set_value(value);
 		if let Some(bounds) = self.inline_bounds(id) {
 			node.set_bounds(ak_rect(bounds));
 		}
-		self.push(id, node);
+		Some(node)
 	}
 
 	/// The role element `n` is exposed with; `None` when it is ignored (its
@@ -253,25 +1011,26 @@ impl Builder<'_, '_> {
 		}
 	}
 
-	/// An element: pruned, ignored or exposed with its subtree.
-	fn element(&mut self, id: NodeId, tag: Tag, ctx: Ctx) {
+	/// Builds element `id`: pruned, ignored or exposed with its subtree.
+	fn element(&mut self, id: NodeId, tag: Tag, ctx: Ctx, moved: bool, force: bool) {
 		let doc = self.doc;
 		let names = self.names;
 		let n = doc.node(id);
+		let old = self.cache.entries.get(&id);
+		// A moved subtree re-derives what follows ancestry (names, context).
+		let force = force || old.is_some_and(|e| e.parent != n.parent);
+		let held = old.map(|e| (e.walked, e.moved, e.frame));
 		let style = &n.style.computed;
 		if tag.is_svg_content()
 			|| style.is(Property::Display, Keyword::None)
 			|| n.attr(names.inert).is_some()
 			|| is_true(n.attr(names.aria_hidden))
 		{
+			self.commit(id, ctx, Out::Nothing, Vec::new(), false, None);
 			return;
 		}
 		let listeners = doc.a11y.listeners(id);
-		let ctx = Ctx {
-			menu:      ctx.menu || listeners.pointer_down(),
-			sectioned: ctx.sectioned
-				|| matches!(tag, Tag::Article | Tag::Aside | Tag::Main | Tag::Nav | Tag::Section),
-		};
+		let inner = self.inner(id, tag, ctx);
 		let invisible =
 			matches!(style.keyword(Property::Visibility), Some(Keyword::Hidden | Keyword::Collapse));
 		let focusable = input::focusable(doc, id);
@@ -288,29 +1047,48 @@ impl Builder<'_, '_> {
 				Role::TextInput
 			})
 		} else {
-			self.role(id, n, tag, listeners, focusable, ctx)
+			self.role(id, n, tag, listeners, focusable, inner)
 		};
+		let frame = n.layout.has_box.then(|| self.frame(id, n));
+		// The children refresh their bounds unless the frame they were
+		// placed in stands (an element without a box passes its holder's
+		// on).
+		let placed = |(walked, own, held): (bool, bool, Option<Frame>)| {
+			let stands = match frame {
+				Some(_) => frame == held,
+				None => !moved && held.is_none(),
+			};
+			walked && !own && stands
+		};
+		let moved = !held.is_some_and(placed);
+		let start = self.cache.scratch.kids.len();
 		let Some(role) = role else {
-			self.children(id, ctx);
+			self.children(id, inner, moved, force);
+			let kids = self.cache.scratch.kids.split_off(start);
+			self.commit(id, ctx, Out::Ignored(kids), Vec::new(), true, frame);
 			return;
 		};
-		let start = self.scratch.kids.len();
 		let mut node = Node::new(role);
-		let disabled = self.fill(&mut node, id, n, tag, role, listeners, focusable, ctx);
+		let disabled = self.fill(&mut node, id, n, tag, role, listeners, focusable, inner);
+		let mut runs = Vec::new();
+		let mut walked = false;
 		if tag.is_text_field() {
-			self.field(&mut node, id, n, role, disabled);
+			self.field(&mut node, id, n, role, disabled, &mut runs);
 		} else if let Some(edit) = edit {
-			self.edit(&mut node, id, edit, disabled, ctx);
+			walked = self.edit(&mut node, id, edit, disabled, inner, moved, force, &mut runs);
 		} else if !roles::leaf(role) && !matches!(tag, Tag::Img | Tag::Svg | Tag::Hr) {
-			self.children(id, ctx);
+			self.children(id, inner, moved, force);
+			walked = true;
 		}
-		let kids: Vec<AkId> = self.scratch.kids.drain(start..).collect();
-		if role == Role::GenericContainer && kids.is_empty() && node.label().is_none() {
+		let kids = self.cache.scratch.kids.split_off(start);
+		let out = if role == Role::GenericContainer && kids.is_empty() && node.label().is_none() {
 			// Nothing to say (spacers, decorative painter icons).
-			return;
-		}
-		node.set_children(kids);
-		self.push(id, node);
+			Out::Nothing
+		} else {
+			node.set_children(kids);
+			Out::Exposed(node)
+		};
+		self.commit(id, ctx, out, runs, walked, frame);
 	}
 
 	/// Fills element `id`'s name, description, bounds, states and actions;
@@ -332,8 +1110,9 @@ impl Builder<'_, '_> {
 	) -> bool {
 		let doc = self.doc;
 		let names = self.names;
-		let name = names::name(doc, &names, &self.refs, id, role);
-		if let Some(description) = names::description(doc, &names, &self.refs, id, name.as_deref()) {
+		let refs = &self.cache.refs;
+		let name = names::name(doc, &names, refs, id, role);
+		if let Some(description) = names::description(doc, &names, refs, id, name.as_deref()) {
 			node.set_description(description);
 		}
 		if let Some(name) = name {
@@ -548,12 +1327,20 @@ impl Builder<'_, '_> {
 	}
 
 	/// A text field's value, placeholder, selection, editing actions and text
-	/// runs.
-	fn field(&mut self, node: &mut Node, id: NodeId, n: &DomNode, role: Role, disabled: bool) {
+	/// runs (into `out`).
+	fn field(
+		&mut self,
+		node: &mut Node,
+		id: NodeId,
+		n: &DomNode,
+		role: Role,
+		disabled: bool,
+		out: &mut Vec<(AkId, Node)>,
+	) {
 		let names = self.names;
 		let input = &n.input;
 		let masked = role == Role::PasswordInput;
-		let mut runs = std::mem::take(&mut self.scratch.runs);
+		let mut runs = std::mem::take(&mut self.cache.scratch.runs);
 		text::runs(self.doc, id, &mut runs);
 		if masked {
 			let chars = runs.iter().fold(0, |count, run| {
@@ -589,23 +1376,38 @@ impl Builder<'_, '_> {
 			}
 		}
 		let m = self.matrix(id);
-		text::push_runs(self.doc, id, &runs, &m, masked, &mut self.out, &mut self.scratch.kids);
-		self.scratch.runs = runs;
+		text::push_runs(self.doc, id, &runs, &m, masked, out, &mut self.cache.scratch.kids);
+		self.cache.scratch.runs = runs;
 	}
 
 	/// An edit context's read-only state and, once its app reported a text
-	/// window, that window as value, selection and text runs (in place of
-	/// the element's DOM content); before that, its DOM content.
-	fn edit(&mut self, node: &mut Node, id: NodeId, edit: &EditState, disabled: bool, ctx: Ctx) {
+	/// window, that window as value, selection and text runs (into `out`,
+	/// in place of the element's DOM content); before that, its DOM content.
+	/// Returns whether the DOM content was walked.
+	#[expect(
+		clippy::too_many_arguments,
+		reason = "the element's facts and the walk's flags, computed once by the caller"
+	)]
+	fn edit(
+		&mut self,
+		node: &mut Node,
+		id: NodeId,
+		edit: &EditState,
+		disabled: bool,
+		ctx: Ctx,
+		moved: bool,
+		force: bool,
+		out: &mut Vec<(AkId, Node)>,
+	) -> bool {
 		let read_only = edit.context.read_only || node.is_read_only();
 		if read_only {
 			node.set_read_only();
 		}
 		let Some(window) = &edit.text else {
-			self.children(id, ctx);
-			return;
+			self.children(id, ctx, moved, force);
+			return true;
 		};
-		let mut runs = std::mem::take(&mut self.scratch.runs);
+		let mut runs = std::mem::take(&mut self.cache.scratch.runs);
 		text::edit_runs(window, &mut runs);
 		node.set_value(window.text.as_str());
 		let base = text::edit_base(window);
@@ -617,13 +1419,19 @@ impl Builder<'_, '_> {
 			}
 		}
 		let m = self.matrix(id);
-		text::push_edit_runs(self.doc, id, window, &runs, &m, &mut self.out, &mut self.scratch.kids);
-		self.scratch.runs = runs;
+		text::push_edit_runs(self.doc, id, window, &runs, &m, out, &mut self.cache.scratch.kids);
+		self.cache.scratch.runs = runs;
+		false
+	}
+
+	/// Element `id`'s frame (it has a box).
+	fn frame(&mut self, id: NodeId, n: &DomNode) -> Frame {
+		Frame { m: self.matrix(id), scroll: n.scroll, painted: n.painted_scroll() }
 	}
 
 	/// Matrix from `id`'s border box to viewport CSS px (memoized).
 	fn matrix(&mut self, id: NodeId) -> Mat4 {
-		if let Some(m) = self.scratch.matrices.get(&id) {
+		if let Some(m) = self.cache.scratch.matrices.get(&id) {
 			return *m;
 		}
 		let (parent, local) = paint::to_parent(self.doc, id);
@@ -631,7 +1439,7 @@ impl Builder<'_, '_> {
 			Some(parent) => self.matrix(parent) * local,
 			None => local,
 		};
-		self.scratch.matrices.insert(id, m);
+		self.cache.scratch.matrices.insert(id, m);
 		m
 	}
 

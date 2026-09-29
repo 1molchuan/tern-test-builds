@@ -1006,7 +1006,7 @@ fn set_flag(doc: &mut Document, node: NodeId, flag: ElementState, on: bool) {
 	if doc.styles.tests_state(doc.node(node), flag) {
 		doc.mark_style(node);
 	} else {
-		doc.changed();
+		doc.changed(node);
 	}
 }
 

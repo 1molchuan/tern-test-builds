@@ -600,9 +600,29 @@ impl Document {
 		self.generation
 	}
 
-	/// Bumps [`Document::generation`].
-	pub(crate) const fn changed(&mut self) {
+	/// Bumps [`Document::generation`] for a change the accessibility tree
+	/// does not show (or records elsewhere).
+	pub(crate) const fn bump(&mut self) {
 		self.generation = self.generation.wrapping_add(1);
+	}
+
+	/// Bumps [`Document::generation`] for a change to `id` (its content,
+	/// attributes, state, style or children) and records it for the next
+	/// incremental accessibility update.
+	pub(crate) fn changed(&mut self, id: NodeId) {
+		self.bump();
+		let nodes = self.nodes.len();
+		self.a11y.record(id, a11y::Change::Node, nodes);
+	}
+
+	/// Bumps [`Document::generation`] for a change of `id`'s geometry only
+	/// (its box moved or resized, its inline content reflowed, it scrolled
+	/// or its transform changed): the accessibility tree refreshes bounds,
+	/// not names or roles.
+	pub(crate) fn moved(&mut self, id: NodeId) {
+		self.bump();
+		let nodes = self.nodes.len();
+		self.a11y.record(id, a11y::Change::Geometry, nodes);
 	}
 
 	/// The `html` element (`:root`).
@@ -729,6 +749,7 @@ impl Document {
 			&& style::is_empty(self, parent);
 		self.nodes[parent].children.insert(index, child);
 		self.nodes[child].parent = Some(parent);
+		self.a11y.reparented(child);
 		self.mark_style(child);
 		if filled {
 			self.mark_style(parent);
@@ -750,6 +771,7 @@ impl Document {
 			return;
 		};
 		self.nodes[parent].children.retain(|&c| c != id);
+		self.a11y.reparented(id);
 		self.children_dirty(parent);
 		style::children_changed(self, parent);
 		// The last content leaving flips the parent's `:empty`.
@@ -782,6 +804,7 @@ impl Document {
 			} else {
 				emptied |= style::has_content(self, child);
 				self.nodes[child].parent = None;
+				self.a11y.reparented(child);
 				self.remove(child);
 				removed = true;
 			}
@@ -875,7 +898,7 @@ impl Document {
 		if self.styles.tests_class(atom) {
 			self.mark_style(id);
 		} else {
-			self.changed();
+			self.changed(id);
 		}
 	}
 
@@ -1010,7 +1033,7 @@ impl Document {
 	pub fn set_scroll(&mut self, id: NodeId, left: f32, top: f32) {
 		if self.nodes[id].scroll != [left, top] {
 			self.nodes[id].scroll = [left, top];
-			self.mark_paint(id);
+			self.mark_moved(id);
 		}
 	}
 
@@ -1037,7 +1060,7 @@ impl Document {
 	/// Marks `id` for a cascade re-run (and its ancestors as having dirty
 	/// descendants).
 	pub fn mark_style(&mut self, id: NodeId) {
-		self.changed();
+		self.changed(id);
 		self.nodes[id].dirty.insert(Dirty::STYLE);
 		self.mark_ancestors(id);
 	}
@@ -1045,14 +1068,15 @@ impl Document {
 	/// Marks `id` for a cascade re-run with its cached selector matches (SVG
 	/// presentation attributes changed).
 	pub fn mark_hints(&mut self, id: NodeId) {
-		self.changed();
+		self.changed(id);
 		self.nodes[id].dirty.insert(Dirty::HINTS);
 		self.mark_ancestors(id);
 	}
 
-	/// Marks `id` as having changed animated values.
+	/// Marks `id` as having changed animated values (the restyle records what
+	/// changed for the accessibility tree).
 	pub fn mark_animated(&mut self, id: NodeId) {
-		self.changed();
+		self.bump();
 		self.nodes[id].dirty.insert(Dirty::ANIMATED);
 		self.mark_ancestors(id);
 	}
@@ -1065,7 +1089,13 @@ impl Document {
 	/// `display` change marks it) finds the flagged descendants again. `id`'s
 	/// own style is not consulted (it may be mid-update in `style::finalize`).
 	pub fn mark_layout(&mut self, id: NodeId) {
-		self.changed();
+		self.changed(id);
+		self.relayout(id);
+	}
+
+	/// [`Document::mark_layout`] without bumping [`Document::generation`]
+	/// (for callers that record the change themselves).
+	pub(crate) fn relayout(&mut self, id: NodeId) {
 		self.nodes[id]
 			.dirty
 			.insert(Dirty::LAYOUT | Dirty::PAINT | Dirty::CONTENT);
@@ -1092,7 +1122,14 @@ impl Document {
 
 	/// Marks `id` for repaint.
 	pub fn mark_paint(&mut self, id: NodeId) {
-		self.changed();
+		self.changed(id);
+		self.mark_repaint(id);
+	}
+
+	/// Marks `id` for repaint after its geometry changed (see
+	/// [`Document::moved`]).
+	pub(crate) fn mark_moved(&mut self, id: NodeId) {
+		self.moved(id);
 		self.mark_repaint(id);
 	}
 
@@ -1104,9 +1141,10 @@ impl Document {
 		self.paint.dirty = true;
 	}
 
-	/// Re-composites unchanged content without invalidating its ink bounds.
-	pub(crate) fn mark_composite(&mut self, id: NodeId) {
-		self.changed();
+	/// Re-composites unchanged content without invalidating its ink bounds
+	/// (without bumping [`Document::generation`]: the caller records the
+	/// change).
+	pub(crate) fn recomposite(&mut self, id: NodeId) {
 		self.nodes[id].dirty.insert(Dirty::PAINT);
 		self.paint.dirty = true;
 	}
@@ -1169,7 +1207,7 @@ impl<A: 'static> Ui<A> {
 		list.push((kind, Rc::new(handler)));
 		let kinds = a11y::Listeners::of(list.iter().map(|(k, _)| *k));
 		if self.doc.a11y.set_listeners(id, kinds) {
-			self.doc.changed();
+			self.doc.changed(id);
 		}
 	}
 
@@ -1179,7 +1217,7 @@ impl<A: 'static> Ui<A> {
 			list.retain(|(k, _)| *k != kind);
 			let kinds = a11y::Listeners::of(list.iter().map(|(k, _)| *k));
 			if self.doc.a11y.set_listeners(id, kinds) {
-				self.doc.changed();
+				self.doc.changed(id);
 			}
 		}
 	}

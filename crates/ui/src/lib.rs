@@ -41,9 +41,10 @@
 //! | [`a11y`] | — | [`a11y::A11yState`] | the AccessKit tree, assistive-technology actions |
 //!
 //! [`a11y`] turns the laid-out document into an AccessKit tree the way a
-//! browser maps HTML and WAI-ARIA to platform accessibility APIs; drivers push
-//! it to the window while an assistive technology is active and route its
-//! actions back through [`Ui::accessibility_action`].
+//! browser maps HTML and WAI-ARIA to platform accessibility APIs, updated
+//! incrementally from the nodes that changed; drivers push the updates to the
+//! window while an assistive technology is active and route its actions back
+//! through [`Ui::accessibility_action`].
 //!
 //! Web views are a document concept too: [`Document::embed_web`] makes an
 //! element's box show a web page, drivers keep native web views in step with

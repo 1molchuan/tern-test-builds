@@ -90,6 +90,30 @@ pub fn load_index_or_empty(repo: &gix::Repository, op: &'static str) -> Result<g
 	}
 }
 
+/// Load the persisted worktree index straight from disk without verifying its
+/// trailing checksum, falling back to an empty index when no index file
+/// exists: for reads of entries that tolerate an undetected corruption, never
+/// for an index that is written back.
+///
+/// Verification hashes the whole file with collision-detecting SHA-1, the bulk
+/// of loading a large index; git replaces the index atomically through a lock
+/// file, so skipping it never exposes a half-written index. Same
+/// snapshot-bypass rationale as [`load_index_or_head`], and the same
+/// `index.threads` setting as [`gix::Repository::open_index`].
+pub fn load_index_unverified(repo: &gix::Repository, op: &'static str) -> Result<gix::index::File> {
+	let thread_limit = repo
+		.config_snapshot()
+		.string("index.threads")
+		.and_then(|value| gix::config::tree::Index::THREADS.try_into_index_threads(value).ok());
+	let options = gix::index::decode::Options {
+		thread_limit,
+		min_extension_block_in_bytes_for_threading: 0,
+		..Default::default()
+	};
+	gix::index::File::at_or_default(repo.index_path(), repo.object_hash(), true, options)
+		.map_err(|err| Error::backend(op, err))
+}
+
 /// Start a status query over an explicitly supplied index.
 pub fn status_with_index<'repo>(
 	repo: &'repo gix::Repository,

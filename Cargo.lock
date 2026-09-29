@@ -5084,6 +5084,7 @@ name = "stencil-ui"
 version = "0.1.0"
 dependencies = [
  "accesskit",
+ "accesskit_consumer",
  "bytemuck",
  "glam",
  "resvg",

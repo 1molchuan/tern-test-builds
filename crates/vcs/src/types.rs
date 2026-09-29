@@ -43,9 +43,9 @@ pub enum HeadState {
 	},
 }
 
-/// Which stored version of a file [`GitRepo::blob`] reads.
+/// Which stored version of a file [`Stored::blob`] reads.
 ///
-/// [`GitRepo::blob`]: crate::git::GitRepo::blob
+/// [`Stored::blob`]: crate::git::Stored::blob
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BlobRev {
 	/// As committed at `HEAD`.

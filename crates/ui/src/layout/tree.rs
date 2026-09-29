@@ -673,7 +673,7 @@ impl Tree<'_> {
 		nl.parent = parent;
 		nl.data.visible = true;
 		if changed {
-			self.doc.mark_paint(n);
+			self.doc.mark_moved(n);
 		}
 
 		if kind == Kind::Input {
@@ -863,7 +863,7 @@ impl Tree<'_> {
 			} else {
 				ifcs.push(ifc);
 			}
-			self.doc.mark_paint(owner);
+			self.doc.mark_moved(owner);
 		}
 		let count = self.doc.layout.anon[k].children.len();
 		for i in 0..count {
@@ -882,7 +882,7 @@ impl Tree<'_> {
 				if nl.has_box || nl.parent != Some(owner) {
 					nl.has_box = false;
 					nl.parent = Some(owner);
-					self.doc.mark_paint(c);
+					self.doc.mark_moved(c);
 				}
 				let nl = &mut self.doc.nodes[c].layout;
 				nl.x = 0.0;
@@ -937,7 +937,7 @@ impl Tree<'_> {
 				elements: Vec::new(),
 			};
 			self.doc.nodes[n].layout.inline = Some(ifc);
-			self.doc.mark_paint(n);
+			self.doc.mark_moved(n);
 		}
 		if textarea {
 			self.emit_textarea(n);
@@ -995,7 +995,7 @@ impl Tree<'_> {
 		nl.has_box = false;
 		nl.inline = None;
 		nl.anonymous.clear();
-		self.doc.mark_paint(n);
+		self.doc.mark_moved(n);
 		let count = self.doc.nodes[n].children.len();
 		for i in 0..count {
 			let c = self.doc.nodes[n].children[i];

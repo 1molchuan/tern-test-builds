@@ -51,7 +51,9 @@
 //! `HEAD`, [`Reply::Git`]) read on a worker (`super::git`); the index,
 //! `HEAD`, the branch's ref and the packed refs are watched with the same
 //! watch, and any change re-reads them for every buffer of that
-//! repository. Windows attaching later get the last read. A window's
+//! repository in one job (one load of its index and `HEAD`; a buffer
+//! whose read is running reads once more after it, covering every change
+//! meanwhile). Windows attaching later get the last read. A window's
 //! [`Request::Stage`] applies one hunk to the index on a worker; the
 //! stager learns how it went with the fresh versions.
 //!
@@ -579,15 +581,19 @@ enum Msg {
 	},
 	/// Watched files changed.
 	Watch(Vec<PathBuf>),
-	/// A file's stored versions were read (after a stage by `staged`'s
-	/// connection, with how it went).
-	Git {
+	/// Buffers' stored versions were read: each buffer and what was read.
+	Git(Vec<(u64, super::git::Read)>),
+	/// A hunk was staged into a buffer's file's index and its stored
+	/// versions read again.
+	Staged {
 		/// The buffer.
 		handle: u64,
 		/// What was read.
 		read:   super::git::Read,
-		/// The connection that staged, and the outcome.
-		staged: Option<(u64, Result<(), String>)>,
+		/// The connection that staged.
+		conn:   u64,
+		/// How it went.
+		result: Result<(), String>,
 	},
 	/// A buffer was compared with its file.
 	Checked {
@@ -1097,12 +1103,21 @@ impl State {
 						.filter(|(_, e)| e.git_files.iter().any(|f| paths.contains(f)))
 						.map(|(&h, _)| h)
 						.collect();
-					for handle in stale {
-						self.read_git(handle);
-					}
+					self.read_git(stale);
 				}
 			},
-			Msg::Git { handle, read, staged } => self.git_read(handle, read, staged),
+			Msg::Git(reads) => {
+				let again: Vec<u64> = reads
+					.into_iter()
+					.filter_map(|(handle, read)| self.git_read(handle, read, None).then_some(handle))
+					.collect();
+				self.read_git(again);
+			},
+			Msg::Staged { handle, read, conn, result } => {
+				if self.git_read(handle, read, Some((conn, result))) {
+					self.read_git([handle]);
+				}
+			},
 			Msg::Checked { handle, version, check } => self.checked(handle, version, check),
 			Msg::Journaled { handle, path, version } => self.journaled(handle, &path, version),
 			Msg::Stop => {},
@@ -1270,9 +1285,9 @@ impl State {
 				entry.git_busy = true;
 				let (path, text, tx) = (entry.path.clone(), entry.text, self.tx.clone());
 				self.pool.run(move || {
-					let staged = super::git::stage(&path, &hunk);
-					let read = super::git::read(&path, text);
-					let _ = tx.send(Msg::Git { handle, read, staged: Some((conn, staged)) });
+					let result = super::git::stage(&path, &hunk);
+					let read = super::git::read(&[(path, text)]).pop().unwrap_or_default();
+					let _ = tx.send(Msg::Staged { handle, read, conn, result });
 				});
 			},
 			Request::DeleteNote { path } => {
@@ -1384,7 +1399,7 @@ impl State {
 				last: true,
 			});
 			// Untracked, but `git add` after its first save changes that.
-			self.read_git(handle);
+			self.read_git([handle]);
 			return;
 		}
 		let mut entry = Entry::new(path.clone(), Rope::new(), TextMeta::default());
@@ -1449,36 +1464,50 @@ impl State {
 		if recheck {
 			self.changed_on_disk(handle);
 		}
-		self.read_git(handle);
+		self.read_git([handle]);
 	}
 
-	/// Reads `handle`'s stored versions on a worker (after the read that
-	/// runs, when one does). Notes are in no repository.
-	fn read_git(&mut self, handle: u64) {
-		let Some(entry) = self.files.get_mut(&handle) else {
-			return;
-		};
-		if entry.note.is_some() || entry.loading.is_some() {
-			return;
+	/// Reads `handles`' stored versions on workers, one job per repository
+	/// they were last read in (a buffer whose read runs reads again after
+	/// it). Notes are in no repository.
+	fn read_git(&mut self, handles: impl IntoIterator<Item = u64>) {
+		// Handles and what to read for them, keyed by the repository's index
+		// file (`Read::files` names it first); buffers not read yet share
+		// one job, which finds theirs.
+		type Job = (Vec<u64>, Vec<(PathBuf, TextMeta)>);
+		let mut jobs: HashMap<Option<PathBuf>, Job> = HashMap::new();
+		for handle in handles {
+			let Some(entry) = self.files.get_mut(&handle) else {
+				continue;
+			};
+			if entry.note.is_some() || entry.loading.is_some() {
+				continue;
+			}
+			if entry.git_busy {
+				entry.git_again = true;
+				continue;
+			}
+			entry.git_busy = true;
+			let (handles, files) = jobs.entry(entry.git_files.first().cloned()).or_default();
+			handles.push(handle);
+			files.push((entry.path.clone(), entry.text));
 		}
-		if entry.git_busy {
-			entry.git_again = true;
-			return;
+		for (handles, files) in jobs.into_values() {
+			let tx = self.tx.clone();
+			self.pool.run(move || {
+				let reads = super::git::read(&files);
+				let _ = tx.send(Msg::Git(handles.into_iter().zip(reads).collect()));
+			});
 		}
-		entry.git_busy = true;
-		let (path, text, tx) = (entry.path.clone(), entry.text, self.tx.clone());
-		self.pool.run(move || {
-			let read = super::git::read(&path, text);
-			let _ = tx.send(Msg::Git { handle, read, staged: None });
-		});
 	}
 
 	/// `handle`'s stored versions were read: watch its repository's files,
 	/// tell its windows when the versions changed (the stager always, with
-	/// how its stage went), and read again if asked meanwhile.
-	fn git_read(&mut self, handle: u64, read: super::git::Read, staged: Option<(u64, Result<(), String>)>) {
+	/// how its stage went); whether to read again, as asked meanwhile.
+	#[must_use]
+	fn git_read(&mut self, handle: u64, read: super::git::Read, staged: Option<(u64, Result<(), String>)>) -> bool {
 		let Some(entry) = self.files.get_mut(&handle) else {
-			return;
+			return false;
 		};
 		entry.git_busy = false;
 		let again = std::mem::take(&mut entry.git_again);
@@ -1501,9 +1530,7 @@ impl State {
 		if let (Some(conn), Some(result)) = (stager, result) {
 			self.send(conn, Reply::Git { handle, bases: entry.git.clone(), staged: Some(result) });
 		}
-		if again {
-			self.read_git(handle);
-		}
+		again
 	}
 
 	/// Starts watching repository files `add` and stops watching `remove`
@@ -1804,7 +1831,7 @@ impl State {
 					self.paths.insert(to, handle);
 					self.broadcast_meta(handle);
 					// Another path: maybe another repository.
-					self.read_git(handle);
+					self.read_git([handle]);
 				}
 				self.broadcast(handle, &Reply::Saved { handle, version, disk: written.disk });
 			},
@@ -1956,7 +1983,7 @@ impl State {
 		if meta_changed {
 			self.broadcast_meta(handle);
 			// The stored versions decode like the buffer.
-			self.read_git(handle);
+			self.read_git([handle]);
 		}
 		self.broadcast(handle, &Reply::Edited { handle, version, origin: DISK, seq: 0, changes });
 		self.broadcast(handle, &Reply::Changed {

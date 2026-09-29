@@ -7,6 +7,7 @@ use super::{
 	convert,
 	geometry::{self, BoxGeom},
 	order::{Item, NO_CLIP, Plan},
+	plan,
 };
 use crate::{
 	Atom, Document, NodeId,
@@ -63,17 +64,20 @@ fn inert(doc: &Document, node: NodeId, name: Atom) -> bool {
 
 /// Topmost element at viewport `(x, y)`.
 pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
-	let mut plan = Plan::default();
-	plan.build(doc);
+	hit_in(doc, &plan(doc), x, y)
+}
+
+/// [`hit_test`] over paint order `plan`.
+fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Option<NodeId> {
 	let name = Atom::new("inert");
 	for item in plan.items.iter().rev() {
 		let Item::Box { node, geo } = *item else {
 			continue;
 		};
-		let Some(p) = in_space(&plan, geo.space, x, y) else {
+		let Some(p) = in_space(plan, geo.space, x, y) else {
 			continue;
 		};
-		if !clipped_in(&plan, geo.clip, x, y) {
+		if !clipped_in(plan, geo.clip, x, y) {
 			continue;
 		}
 		let n = doc.node(node);
@@ -215,7 +219,98 @@ impl Document {
 
 #[cfg(test)]
 mod tests {
-	use crate::{Document, Tag};
+	use super::{Plan, hit_in, hit_test};
+	use crate::{Document, NodeId, Tag};
+
+	/// [`hit_test`] at `(x, y)`, checked against a paint order built afresh.
+	fn hit(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
+		let mut fresh = Plan::default();
+		fresh.build(doc);
+		let hit = hit_test(doc, x, y);
+		assert_eq!(hit, hit_in(doc, &fresh, x, y), "hit at ({x}, {y}) went stale");
+		hit
+	}
+
+	#[test]
+	fn hits_follow_changes_between_frames() {
+		let mut doc = Document::new();
+		let _ = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.box{position:absolute;left:0;top:0;width:100px;height:100px}
+			.s{position:absolute;left:200px;top:0;width:100px;height:100px;overflow:auto}
+			.s div{height:100px}
+			.w{position:absolute;left:0;top:200px}
+			img{display:block}
+			.w div{width:100px;height:100px}",
+			0,
+		);
+		let body = doc.body();
+		let [a, b] = [(); 2].map(|()| {
+			let n = doc.create(Tag::Div);
+			doc.add_class(n, "box");
+			doc.append(body, n);
+			n
+		});
+		let s = doc.create(Tag::Div);
+		doc.add_class(s, "s");
+		doc.append(body, s);
+		let [first, second] = [(); 2].map(|()| {
+			let n = doc.create(Tag::Div);
+			doc.append(s, n);
+			n
+		});
+		let w = doc.create(Tag::Div);
+		doc.add_class(w, "w");
+		doc.append(body, w);
+		let img = doc.create(Tag::Img);
+		doc.append(w, img);
+		let below = doc.create(Tag::Div);
+		doc.append(w, below);
+		doc.update(0.0);
+		assert_eq!(hit(&doc, 50.0, 50.0), Some(b));
+		assert_eq!(hit(&doc, 250.0, 50.0), Some(first));
+		assert_eq!(hit(&doc, 150.0, 250.0), Some(img));
+
+		// A layout-only change moves the next box.
+		doc.set_intrinsic(img, Some([100.0, 100.0]));
+		hit(&doc, 50.0, 320.0);
+		doc.flush();
+		assert_eq!(hit(&doc, 50.0, 320.0), Some(below));
+
+		// Scrolling needs no flush.
+		doc.set_scroll(s, 0.0, 100.0);
+		assert_eq!(hit(&doc, 250.0, 50.0), Some(second));
+
+		// Style changes: before and after the flush that applies them.
+		doc.set_style_prop(a, "z-index", "1");
+		hit(&doc, 50.0, 50.0);
+		doc.flush();
+		assert_eq!(hit(&doc, 50.0, 50.0), Some(a));
+		doc.set_style_prop(a, "transform", "translateX(300px)");
+		hit(&doc, 50.0, 50.0);
+		doc.flush();
+		assert_eq!(hit(&doc, 50.0, 50.0), Some(b));
+		assert_eq!(hit(&doc, 350.0, 50.0), Some(a));
+		doc.set_style_prop(b, "display", "none");
+		doc.flush();
+		assert_ne!(hit(&doc, 50.0, 50.0), Some(b));
+
+		// DOM changes, a removal included (a stale order names freed nodes).
+		let c = doc.create(Tag::Div);
+		doc.add_class(c, "box");
+		doc.append(body, c);
+		hit(&doc, 50.0, 50.0);
+		doc.flush();
+		assert_eq!(hit(&doc, 50.0, 50.0), Some(c));
+		doc.remove(c);
+		hit(&doc, 50.0, 50.0);
+		doc.flush();
+		assert_ne!(hit(&doc, 50.0, 50.0), Some(c));
+		doc.remove(second);
+		doc.flush();
+		hit(&doc, 250.0, 50.0);
+	}
 
 	#[test]
 	fn nearest_app_region_decides() {

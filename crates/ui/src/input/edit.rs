@@ -229,7 +229,7 @@ impl Document {
 				}
 			},
 		}
-		self.changed();
+		self.changed(node);
 		if self.focused() == Some(node) {
 			if context.is_some() {
 				publish_caret(self, node);
@@ -286,6 +286,6 @@ impl Document {
 			return;
 		}
 		state.text = Some(text);
-		self.changed();
+		self.changed(node);
 	}
 }

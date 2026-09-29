@@ -14,35 +14,71 @@ use crate::{
 
 /// `id` references of the document: `id` → element, and `<label for>`
 /// targets.
-pub(super) struct Refs<'a> {
-	/// Attached elements by `id` (the first one seen wins).
-	ids:    FxHashMap<&'a str, NodeId>,
-	/// `<label>` elements by their `for` value.
-	labels: FxHashMap<&'a str, NodeId>,
+#[derive(Default)]
+pub(super) struct Refs {
+	/// Attached elements by `id` (the first in slot order wins).
+	pub(super) ids:    FxHashMap<Box<str>, NodeId>,
+	/// `<label>` elements by their `for` value (the first in slot order
+	/// wins).
+	pub(super) labels: FxHashMap<Box<str>, NodeId>,
 }
 
-impl<'a> Refs<'a> {
-	/// Collects the references of `doc`.
-	pub(super) fn new(doc: &'a Document, names: &Names) -> Self {
+impl Refs {
+	/// Collects the references of the attached elements among `holders`
+	/// (in slot order, as [`Document::nodes`] iterates).
+	pub(super) fn collect(
+		doc: &Document,
+		names: &Names,
+		holders: impl Iterator<Item = NodeId>,
+	) -> Self {
 		let mut ids = FxHashMap::default();
 		let mut labels = FxHashMap::default();
-		for (node, n) in &doc.nodes {
-			let id = n.attr(names.id).and_then(str_value);
-			let label_for = (n.tag() == Some(Tag::Label))
-				.then(|| n.attr(names.for_).and_then(str_value))
-				.flatten();
+		for node in holders {
+			let Some(n) = doc.nodes.get(node) else {
+				continue;
+			};
+			let id = id_of(n, names);
+			let label_for = label_for(n, names);
 			if (id.is_none() && label_for.is_none()) || !doc.is_attached(node) {
 				continue;
 			}
 			if let Some(id) = id {
-				ids.entry(id).or_insert(node);
+				ids.entry(id.into()).or_insert(node);
 			}
 			if let Some(target) = label_for {
-				labels.entry(target).or_insert(node);
+				labels.entry(target.into()).or_insert(node);
 			}
 		}
 		Self { ids, labels }
 	}
+}
+
+/// Element `n`'s `id`, when it is a string (numbers and flags are not
+/// references).
+pub(super) fn id_of<'a>(n: &'a Node, names: &Names) -> Option<&'a str> {
+	n.attr(names.id).and_then(str_value)
+}
+
+/// The `for` value of `<label>` `n`.
+pub(super) fn label_for<'a>(n: &'a Node, names: &Names) -> Option<&'a str> {
+	(n.tag() == Some(Tag::Label))
+		.then(|| n.attr(names.for_).and_then(str_value))
+		.flatten()
+}
+
+/// Whether `n`'s name or description reads other elements by id
+/// (`aria-labelledby`, `aria-describedby`).
+pub(super) fn refers(n: &Node, names: &Names) -> bool {
+	n.attr(names.aria_labelledby).is_some() || n.attr(names.aria_describedby).is_some()
+}
+
+/// Whether `n`'s `aria-labelledby` or `aria-describedby` lists an id `hit`
+/// accepts.
+pub(super) fn refers_to(n: &Node, names: &Names, hit: impl Fn(&str) -> bool) -> bool {
+	[names.aria_labelledby, names.aria_describedby]
+		.into_iter()
+		.filter_map(|attr| n.attr(attr).and_then(AttrValue::text))
+		.any(|list| list.split_ascii_whitespace().any(&hit))
 }
 
 /// A string attribute's text (numbers and flags are not references).
@@ -86,7 +122,7 @@ pub(super) fn hidden(n: &Node, names: &Names) -> bool {
 pub(super) fn name(
 	doc: &Document,
 	names: &Names,
-	refs: &Refs<'_>,
+	refs: &Refs,
 	id: NodeId,
 	role: Role,
 ) -> Option<String> {
@@ -119,7 +155,7 @@ pub(super) fn name(
 
 /// The name from `aria-labelledby`: the referenced elements' text alternatives
 /// joined by spaces.
-fn labelledby(doc: &Document, names: &Names, refs: &Refs<'_>, n: &Node) -> Option<String> {
+fn labelledby(doc: &Document, names: &Names, refs: &Refs, n: &Node) -> Option<String> {
 	referenced(doc, names, refs, n, names.aria_labelledby)
 }
 
@@ -128,7 +164,7 @@ fn labelledby(doc: &Document, names: &Names, refs: &Refs<'_>, n: &Node) -> Optio
 fn referenced(
 	doc: &Document,
 	names: &Names,
-	refs: &Refs<'_>,
+	refs: &Refs,
 	n: &Node,
 	attr: crate::Atom,
 ) -> Option<String> {
@@ -154,11 +190,9 @@ fn referenced(
 
 /// A text field's name: its `<label>` (by `for`, else the enclosing one),
 /// then `title`, then `placeholder`.
-fn field_name(doc: &Document, names: &Names, refs: &Refs<'_>, field: NodeId) -> Option<String> {
+fn field_name(doc: &Document, names: &Names, refs: &Refs, field: NodeId) -> Option<String> {
 	let n = doc.node(field);
-	let label = n
-		.attr(names.id)
-		.and_then(str_value)
+	let label = id_of(n, names)
 		.and_then(|id| refs.labels.get(id).copied())
 		.or_else(|| {
 			doc.ancestors(field)
@@ -226,7 +260,7 @@ fn content(doc: &Document, names: &Names, node: NodeId, skip: NodeId, out: &mut 
 pub(super) fn description(
 	doc: &Document,
 	names: &Names,
-	refs: &Refs<'_>,
+	refs: &Refs,
 	id: NodeId,
 	name: Option<&str>,
 ) -> Option<String> {

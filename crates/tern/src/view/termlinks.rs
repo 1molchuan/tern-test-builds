@@ -20,8 +20,9 @@
 //! A pointer move with the modifier held reuses the row it read (the row's
 //! characters and columns, read again only when the row, the scroll or the
 //! screen changed) and the resolved path of the link it is still on: the
-//! steady state allocates nothing. Paths wrapped across rows are not
-//! joined.
+//! steady state allocates nothing. Rows the terminal autowrapped are read
+//! as one line (at most [`MAX_ROWS`] of them), so a path wrapped across
+//! rows links whole and is underlined on each row it covers.
 
 use std::{ops::Range, path::PathBuf};
 
@@ -45,6 +46,9 @@ const ARM_MS: f64 = 800.0;
 /// The underline's distance above the cell's bottom edge, in cell heights
 /// (just under the baseline at any font size).
 const UNDERLINE_LIFT: f32 = 0.18;
+/// The most visible rows one autowrapped line is read across: a path
+/// longer than this many rows links only in part.
+const MAX_ROWS: u16 = 8;
 
 /// The terminal links' state.
 #[derive(Default)]
@@ -90,13 +94,17 @@ struct Over {
 	cells: bool,
 }
 
-/// What a row read depends on.
+/// What a line read depends on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RowKey {
 	/// The pane.
 	pane:    u64,
-	/// Visible row.
+	/// First visible row of the line.
 	row:     u16,
+	/// Visible rows it spans (autowrapped ones joined).
+	rows:    u16,
+	/// The screen's width in columns.
+	width:   u16,
 	/// The screen's scroll offset.
 	offset:  usize,
 	/// The screen's history length (output scrolled it).
@@ -105,47 +113,50 @@ struct RowKey {
 	epoch:   u64,
 }
 
-/// A visible row's text.
+/// A visible line's text, across the rows it autowrapped over.
 #[derive(Default)]
 struct Row {
 	/// What it was read for.
 	key:   Option<RowKey>,
 	/// Its characters.
 	chars: Vec<char>,
-	/// The first column of each character, then where the last one ends.
-	cols:  Vec<u16>,
+	/// The first cell of each character ([`RowKey::cell`]), then where the
+	/// last one ends.
+	cells: Vec<u32>,
 }
 
 /// The link under the pointer.
 #[derive(Default)]
 struct Target {
 	/// There is one.
-	on:   bool,
-	/// The row it was found in.
-	key:  Option<RowKey>,
-	/// Its characters in the row.
-	span: Range<usize>,
-	/// First column.
-	from: u16,
-	/// Columns covered.
-	cols: u16,
+	on:    bool,
+	/// The line it was found in.
+	key:   Option<RowKey>,
+	/// Its characters in the line.
+	span:  Range<usize>,
+	/// First cell ([`RowKey::cell`]).
+	start: u32,
+	/// Cell after the last.
+	end:   u32,
 	/// Where it points.
-	path: PathBuf,
+	path:  PathBuf,
 	/// Line (1-based).
-	line: Option<u32>,
+	line:  Option<u32>,
 	/// Column (1-based).
-	col:  Option<u32>,
+	col:   Option<u32>,
 }
 
 /// The underline on screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shown {
 	/// Its pane's `.tn-body`.
-	body:  NodeId,
+	body: NodeId,
 	/// The underline.
-	line:  NodeId,
-	/// Left, top and width in the body (px).
-	place: [f32; 3],
+	line: NodeId,
+	/// Left, top and width in the body (px) of each row's segment.
+	segs: [[f32; 3]; MAX_ROWS as usize],
+	/// Segments in use.
+	n:    u8,
 }
 
 /// Whether `mods` hold the link modifier: ⌘ on Apple systems, else Ctrl
@@ -307,14 +318,33 @@ fn update(app: &mut Tern) {
 		match links.exists.get(&links.target.path) {
 			Some(Kind::File | Kind::Dir) => {
 				let grid = stage.grid(over.pane)?;
-				let row = links.target.key?.row;
-				let r = grid.cell_rect(ui, row, links.target.from, links.target.cols)?;
+				let t = &links.target;
+				let key = t.key?;
+				let width = u32::from(key.width);
 				let b = ui.rect(over.body);
-				Some(Shown {
-					body:  over.body,
-					line:  over.line,
-					place: [r.x - b.x, r.y - b.y + r.h * (1.0 - UNDERLINE_LIFT), r.w],
-				})
+				let mut shown = Shown {
+					body: over.body,
+					line: over.line,
+					segs: [[0.0; 3]; MAX_ROWS as usize],
+					n:    0,
+				};
+				// One segment per row the path covers.
+				let mut at = t.start;
+				while at < t.end {
+					let (row, col) = (at / width, at % width);
+					let stop = t.end.min((row + 1) * width);
+					let r = grid.cell_rect(
+						ui,
+						key.row + u16::try_from(row).ok()?,
+						u16::try_from(col).ok()?,
+						u16::try_from(stop - at).ok()?,
+					)?;
+					shown.segs[usize::from(shown.n)] =
+						[r.x - b.x, r.y - b.y + r.h * (1.0 - UNDERLINE_LIFT), r.w];
+					shown.n += 1;
+					at = stop;
+				}
+				Some(shown)
 			},
 			Some(Kind::Missing) => None,
 			None => {
@@ -347,8 +377,19 @@ fn show(app: &mut Tern, shown: Option<Shown>) {
 	if let Some(s) = shown
 		&& app.links.shown != shown
 	{
-		let [x, y, w] = s.place;
-		ui.set_style(s.line, format!("left:{x}px;top:{y}px;width:{w}px").as_str());
+		// A segment per row the path covers; spares from a longer path hide.
+		while ui.children(s.line).len() < usize::from(s.n) {
+			ui!(ui, s.line => <span/>);
+		}
+		for k in 0..ui.children(s.line).len() {
+			let seg = ui.children(s.line)[k];
+			if k < usize::from(s.n) {
+				let [x, y, w] = s.segs[k];
+				ui.set_style(seg, format!("left:{x}px;top:{y}px;width:{w}px").as_str());
+			} else {
+				ui.set_style(seg, "display:none");
+			}
+		}
 		ui.add_class(s.line, "on");
 		ui.add_class(s.body, "link");
 	}
@@ -374,9 +415,12 @@ fn find(app: &mut Tern) -> Option<Over> {
 		}
 		let screen = pane.term.as_ref().or(pane.ended.as_ref())?.screen();
 		let (row, col) = cell_at(ui, grid, screen, over.x, over.y)?;
+		let (first, rows) = wrapped_span(screen, row);
 		let key = RowKey {
 			pane: over.pane,
-			row,
+			row: first,
+			rows,
+			width: screen.cols(),
 			offset: screen.display_offset(),
 			history: screen.history_len(),
 			epoch: links.epoch,
@@ -384,7 +428,7 @@ fn find(app: &mut Tern) -> Option<Over> {
 		if links.row.key != Some(key) {
 			links.row.read(screen, key);
 		}
-		let i = links.row.index(col)?;
+		let i = links.row.index(key.cell(row, col))?;
 		let t = &mut links.target;
 		if t.on && t.key == Some(key) && t.span.contains(&i) {
 			return Some(());
@@ -399,16 +443,16 @@ fn find(app: &mut Tern) -> Option<Over> {
 		links.written.extend(&links.row.chars[link.path.clone()]);
 		let home = links.home.get_or_insert_with(crate::session::home_dir);
 		pathlink::resolve(&mut t.path, &links.written, &pane.cwd, home);
-		let cols = &links.row.cols;
+		let cells = &links.row.cells;
 		*t = Target {
-			on:   true,
-			key:  Some(key),
-			from: cols[link.span.start],
-			cols: cols[link.span.end] - cols[link.span.start],
-			span: link.span,
-			path: std::mem::take(&mut t.path),
-			line: link.line,
-			col:  link.col,
+			on:    true,
+			key:   Some(key),
+			start: cells[link.span.start],
+			end:   cells[link.span.end],
+			span:  link.span,
+			path:  std::mem::take(&mut t.path),
+			line:  link.line,
+			col:   link.col,
 		};
 		Some(())
 	})();
@@ -416,6 +460,28 @@ fn find(app: &mut Tern) -> Option<Over> {
 		links.target.on = false;
 	}
 	found.map(|()| over)
+}
+
+/// The visible rows of the line visible row `row` is on, joining rows the
+/// terminal autowrapped: the first and how many (at most [`MAX_ROWS`]).
+fn wrapped_span(screen: &Screen, row: u16) -> (u16, u16) {
+	let mut first = row;
+	while first > 0 && row - first + 1 < MAX_ROWS && screen.wrapped(first - 1) {
+		first -= 1;
+	}
+	let mut last = row;
+	while last + 1 < screen.rows() && last - first + 1 < MAX_ROWS && screen.wrapped(last) {
+		last += 1;
+	}
+	(first, last - first + 1)
+}
+
+impl RowKey {
+	/// Visible cell (`row`, `col`) of the line as one offset: rows run on
+	/// from each other's ends.
+	fn cell(self, row: u16, col: u16) -> u32 {
+		u32::from(row - self.row) * u32::from(self.width) + u32::from(col)
+	}
 }
 
 /// The visible cell under viewport point (`x`, `y`) of `grid`.
@@ -457,51 +523,58 @@ fn cell_at(ui: &mut Ui<Tern>, grid: &Grid, screen: &Screen, x: f32, y: f32) -> O
 }
 
 impl Row {
-	/// Reads visible row `key.row` of `screen`.
+	/// Reads the line `key` names: its visible rows, one after another.
 	fn read(&mut self, screen: &Screen, key: RowKey) {
 		self.key = Some(key);
 		self.chars.clear();
-		self.cols.clear();
-		let mut next = 0u16;
-		for run in screen.runs(key.row) {
-			// Cells no run reports (a wide block's others) read as blanks.
-			while next < run.col {
-				self.chars.push(' ');
-				self.cols.push(next);
-				next += 1;
-			}
-			next = run.col + run.cols;
-			if run.multicell.is_some() {
-				self.chars.push(' ');
-				self.cols.push(run.col);
-				continue;
-			}
-			// Wide characters take two columns: where the run is wider than
-			// its characters, non-ASCII ones are taken as the wide ones.
-			let count = run.text.chars().count();
-			let mut wide = usize::from(run.cols).saturating_sub(count);
-			let mut at = run.col;
-			for c in run.text.chars() {
-				self.chars.push(c);
-				self.cols.push(at);
-				at += if zero_width(c) {
-					0
-				} else if wide > 0 && !c.is_ascii() {
-					wide -= 1;
-					2
-				} else {
-					1
-				};
+		self.cells.clear();
+		let mut next = 0u32;
+		for r in 0..key.rows {
+			// A row's unreported tail (the blank a wide character left when it
+			// wrapped) is not text: the next row's text follows on directly.
+			let base = u32::from(r) * u32::from(key.width);
+			next = next.max(base);
+			for run in screen.runs(key.row + r) {
+				let col = base + u32::from(run.col);
+				// Cells no run reports (a wide block's others) read as blanks.
+				while next < col {
+					self.chars.push(' ');
+					self.cells.push(next);
+					next += 1;
+				}
+				next = col + u32::from(run.cols);
+				if run.multicell.is_some() {
+					self.chars.push(' ');
+					self.cells.push(col);
+					continue;
+				}
+				// Wide characters take two columns: where the run is wider than
+				// its characters, non-ASCII ones are taken as the wide ones.
+				let count = run.text.chars().count();
+				let mut wide = usize::from(run.cols).saturating_sub(count);
+				let mut at = col;
+				for c in run.text.chars() {
+					self.chars.push(c);
+					self.cells.push(at);
+					at += if zero_width(c) {
+						0
+					} else if wide > 0 && !c.is_ascii() {
+						wide -= 1;
+						2
+					} else {
+						1
+					};
+				}
 			}
 		}
-		self.cols.push(next);
+		self.cells.push(next);
 	}
 
-	/// The character at column `col`.
-	fn index(&self, col: u16) -> Option<usize> {
-		let starts = &self.cols[..self.chars.len()];
-		let i = starts.partition_point(|&c| c <= col).checked_sub(1)?;
-		(col < self.cols[i + 1].max(starts[i] + 1)).then_some(i)
+	/// The character at `cell` ([`RowKey::cell`]).
+	fn index(&self, cell: u32) -> Option<usize> {
+		let starts = &self.cells[..self.chars.len()];
+		let i = starts.partition_point(|&c| c <= cell).checked_sub(1)?;
+		(cell < self.cells[i + 1].max(starts[i] + 1)).then_some(i)
 	}
 }
 
@@ -526,11 +599,13 @@ pub fn state(app: &Tern) -> Value {
 	if !links.held || !t.on {
 		return Value::Null;
 	}
+	let width = t.key.map_or(1, |k| u32::from(k.width).max(1));
 	json!({
 		"pane": t.key.map(|k| k.pane),
-		"row": t.key.map(|k| k.row),
-		"from": t.from,
-		"cols": t.cols,
+		"row": t.key.map(|k| u32::from(k.row) + t.start / width),
+		"from": t.start % width,
+		"cols": t.end - t.start,
+		"rows": (t.end.max(t.start + 1) - 1) / width - t.start / width + 1,
 		"path": t.path.to_string_lossy(),
 		"line": t.line,
 		"col": t.col,

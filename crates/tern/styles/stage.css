@@ -28,9 +28,10 @@
 .tn-hb.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
 .tn-body{position:relative;flex:1;min-height:0;min-width:0;display:flex}
 
-/* ⌘ over a path in terminal output (termlinks): an accent underline under the path, a hand pointer */
-.tn-link{position:absolute;z-index:4;height:1px;display:none;pointer-events:none;border-radius:1px;background:var(--accent)}
+/* ⌘ over a path in terminal output (termlinks): an accent underline under the path (a segment per row it wraps over), a hand pointer */
+.tn-link{position:absolute;inset:0;z-index:4;display:none;pointer-events:none}
 .tn-link.on{display:block}
+.tn-link>span{position:absolute;height:1px;border-radius:1px;background:var(--accent)}
 .tn-body.link .tv{cursor:pointer}
 
 /* unfocused panes recede to 80% (the profile's unfocused-split-opacity) */

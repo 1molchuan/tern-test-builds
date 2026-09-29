@@ -26,6 +26,7 @@ usvg.workspace = true
 web-time.workspace = true
 
 [dev-dependencies]
+accesskit_consumer.workspace = true
 resvg.workspace = true
 
 [lints]
