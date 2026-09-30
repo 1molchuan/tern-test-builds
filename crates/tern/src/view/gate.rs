@@ -1,0 +1,705 @@
+//! The closed-beta gate: a full-window overlay over everything until the
+//! window is signed in to a Stencil account with Tern access
+//! ([`crate::account`]).
+//!
+//! Only desktop windows are gated ([`launch`] runs from their boot):
+//! headless sessions, the web client and iOS never are, except when a
+//! scenario puts the gate in a state (`account …`, [`Script`]). While it
+//! shows, it holds keyboard focus (Tab cycles its buttons, the document's
+//! shortcuts stand down, the panes never take focus back) and covers the
+//! panes against the pointer; its backdrop still moves the window.
+//!
+//! States ([`Phase`]): signed out (the beta pitch, "Sign in with Stencil",
+//! "Request access"), waiting for the browser (Cancel, open the page
+//! again), waitlisted (who, "Join the waitlist", "Check again", "Use
+//! another account") and failed (the message, "Try again"). The account
+//! worker reports on its own thread; [`poll`] applies what it found. The
+//! palette's "Sign out of Stencil" ([`sign_out`]) shows the gate again.
+
+use std::fmt;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use std::sync::{
+	Arc,
+	atomic::{AtomicBool, Ordering},
+};
+
+use serde_json::{Value, json};
+use stencil_icons::Icon;
+use stencil_kit::{Button, DotState, Kbd, StatusDot, ToastLevel};
+use stencil_ui::{Component, Event, Key, NodeId, ui};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_window::{CommandError, Settle};
+
+use super::{Tern, menus, palette};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use crate::account::{self, Check, Flow, SignIn, Stored, Worker};
+
+/// The public beta's landing page ("Request access").
+const LANDING_URL: &str = "https://stencil.so/tern";
+
+/// What the gate shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Phase {
+	/// Nothing: signed in, or not gated.
+	#[default]
+	Off,
+	/// Nobody signed in.
+	SignedOut,
+	/// Waiting for the browser to come back.
+	Waiting,
+	/// The account has no Tern access yet.
+	Waitlisted,
+	/// Signing in failed: the message.
+	Failed(String),
+}
+
+impl Phase {
+	/// Its name in `state` and scenarios.
+	const fn name(&self) -> &'static str {
+		match self {
+			Self::Off => "off",
+			Self::SignedOut => "signed-out",
+			Self::Waiting => "waiting",
+			Self::Waitlisted => "waitlisted",
+			Self::Failed(_) => "failed",
+		}
+	}
+}
+
+/// What the gate last rendered: the phase, who and where.
+type Shown = (Phase, Option<String>, Option<String>);
+
+/// The gate's state and nodes.
+#[derive(Default)]
+pub struct Gate {
+	/// `#gate`, the backdrop.
+	root:      NodeId,
+	/// The card whose content follows the phase.
+	card:      NodeId,
+	/// The window is gated (a desktop window, or a scenario said so).
+	applies:   bool,
+	/// What shows.
+	phase:     Phase,
+	/// Where Cancel goes back to from [`Phase::Waiting`].
+	before:    Phase,
+	/// Someone is signed in.
+	signed_in: bool,
+	/// Who (`@username`), when known: the signed-in or waitlisted account.
+	handle:    Option<String>,
+	/// The authorize URL of the sign-in being waited for.
+	url:       Option<String>,
+	/// The current sign-in's id (older sign-ins' results are ignored).
+	flow:      u64,
+	/// What was rendered last.
+	shown:     Option<Shown>,
+	/// Cancels the sign-in being waited for.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	cancel:    Option<Arc<AtomicBool>>,
+	/// The account worker, once the window can be woken.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	worker:    Option<Worker>,
+	/// The secret store, taken on the UI thread at launch.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	secrets:   Option<stencil_window::Secrets>,
+	/// The launch check waiting for the worker to start.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	check:     Option<Stored>,
+}
+
+/// Mounts the hidden gate into `<body>`, after every other region.
+pub fn mount(app: &mut Tern) {
+	let ui = &mut app.ui;
+	let body = ui.body();
+	let r = ui!(ui, body =>
+		<div id="gate" class="tn-gate" hidden on:keydown={key}>
+			<div ref=card class="tn-gate-card" role="dialog" aria-modal="true" aria-labelledby="gate-title"/>
+		</div>
+	);
+	app.gate.root = r.root;
+	app.gate.card = r.card;
+}
+
+/// Whether the gate shows (the rest of the window is out of reach).
+pub fn is_shown(app: &Tern) -> bool {
+	app.gate.phase != Phase::Off
+}
+
+/// Whether a gated window is signed in (the palette offers signing out).
+pub const fn signed_in(app: &Tern) -> bool {
+	app.gate.applies && app.gate.signed_in
+}
+
+/// Shows the gate for the phase, rebuilding its card when what it shows
+/// changed; takes focus when it appears and gives it back when it goes.
+pub fn sync(app: &mut Tern) {
+	let key = (app.gate.phase.clone(), app.gate.handle.clone(), app.gate.url.clone());
+	if app.gate.shown.as_ref() == Some(&key) {
+		return;
+	}
+	let was = app.gate.shown.as_ref().is_some_and(|(p, ..)| *p != Phase::Off);
+	app.gate.shown = Some(key);
+	let (root, html) = (app.gate.root, app.ui.root());
+	if app.gate.phase == Phase::Off {
+		app.ui.set_attr(root, "hidden", "");
+		app.ui.remove_class(html, "gated");
+		if was {
+			super::stage::focus_grid(app);
+		}
+		return;
+	}
+	if !was {
+		palette::close(app);
+		menus::close(app);
+	}
+	app.ui.remove_attr(root, "hidden");
+	app.ui.add_class(html, "gated");
+	let primary = build(app);
+	app.ui.focus(primary);
+}
+
+/// The issuer host the sign-in goes through (`auth.stencil.so`).
+fn issuer(app: &Tern) -> String {
+	let url = app.gate.url.clone().unwrap_or_else(origin);
+	let rest = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
+	rest.split(['/', '?']).next().unwrap_or(rest).to_owned()
+}
+
+/// The issuer origin sign-ins go to.
+fn origin() -> String {
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	{
+		account::origin()
+	}
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	{
+		String::from("https://auth.stencil.so")
+	}
+}
+
+/// The waitlist page at the issuer.
+fn waitlist_url() -> String {
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	{
+		account::waitlist_url(&origin())
+	}
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	{
+		format!("{}/waitlist?app=tern", origin())
+	}
+}
+
+/// Fills the card for the phase; the node that takes focus.
+fn build(app: &mut Tern) -> NodeId {
+	let phase = app.gate.phase.clone();
+	let handle = app.gate.handle.clone();
+	let issuer = issuer(app);
+	let ui = &mut app.ui;
+	let card = app.gate.card;
+	ui.clear_children(card);
+	let head = |ui: &mut stencil_ui::Ui<Tern>, tone: &str, icon: Icon, pill: &str| {
+		let r = ui!(ui, card =>
+			<div class="tn-gate-head">
+				<span ref=mark class="tn-gate-mark" aria-hidden="true"/>
+				<span class="tn-gate-pill">{pill.to_owned()}</span>
+			</div>
+		);
+		for tone in tone.split(' ') {
+			ui.add_class(r.mark, tone);
+		}
+		Component::<Tern>::mount(icon, ui, r.mark);
+	};
+	let body = |ui: &mut stencil_ui::Ui<Tern>, title: &str, lead: String| {
+		ui!(ui, card =>
+			<h1 id="gate-title" class="tn-gate-t">{title.to_owned()}</h1>
+		);
+		ui!(ui, card => <p class="tn-gate-s">{lead}</p>);
+	};
+	let by = |ui: &mut stencil_ui::Ui<Tern>| {
+		ui!(ui, card =>
+			<div class="tn-gate-by">
+				"Stencil account"<span class="sep" aria-hidden="true">"·"</span><span class="host">{issuer.clone()}</span>
+			</div>
+		);
+	};
+	match phase {
+		Phase::Off => card,
+		Phase::SignedOut => {
+			head(ui, "brand", Icon::Tern, "Closed beta");
+			body(
+				ui,
+				"Tern is in closed beta",
+				String::from(
+					"Sign in with a Stencil account that has beta access. Tern opens your browser to sign in.",
+				),
+			);
+			let r = ui!(ui, card =>
+				<div class="tn-gate-acts">
+					<Button ref=go accent icon={Some(Icon::LogIn)} label="Sign in with Stencil"
+						on:click={|app: &mut Tern, _| sign_in(app, false)}/>
+				</div>
+			);
+			ui!(ui, card =>
+				<div class="tn-gate-alt">
+					"No access yet?"
+					<button class="tn-gate-link" title="Opens stencil.so/tern" on:click={|app: &mut Tern, _| app.system.open_url(LANDING_URL)}>
+						"Request access"<i:open/>
+					</button>
+				</div>
+			);
+			by(ui);
+			r.go.root
+		},
+		Phase::Waiting => {
+			head(ui, "brand live", Icon::Tern, "Signing in");
+			body(
+				ui,
+				"Finish signing in in your browser",
+				format!("Tern opened {issuer} in your browser. Approve Tern there, then come back to this window."),
+			);
+			ui!(ui, card =>
+				<div class="tn-gate-wait" role="status">
+					<StatusDot state={DotState::Live}/>"Waiting for your browser…"
+				</div>
+			);
+			let r = ui!(ui, card =>
+				<div class="tn-gate-acts">
+					<button ref=cancel class="btn" on:click={|app: &mut Tern, _| cancel(app)}>"Cancel"<Kbd key="esc"/></button>
+				</div>
+			);
+			ui!(ui, card =>
+				<div class="tn-gate-alt">
+					"Browser didn't open?"
+					<button class="tn-gate-link" title="Open the sign-in page again" on:click={|app: &mut Tern, _| reopen(app)}>
+						"Open the page again"<i:open/>
+					</button>
+				</div>
+			);
+			by(ui);
+			r.cancel
+		},
+		Phase::Waitlisted => {
+			head(ui, "wait", Icon::Clock, "On the waitlist");
+			ui!(ui, card => <h1 id="gate-title" class="tn-gate-t">"You're on the waitlist"</h1>);
+			let lead = ui!(ui, card => <p class="tn-gate-s"/>).root;
+			match handle {
+				Some(h) => {
+					ui!(ui, lead => <span class="who">{h}</span>);
+					ui.append_text(lead, " doesn't have access to Tern yet.");
+				},
+				None => {
+					ui.append_text(lead, "This Stencil account doesn't have access to Tern yet.");
+				},
+			}
+			ui.append_text(
+				lead,
+				" We're letting people in as the beta grows: join the waitlist, then check again once you're in.",
+			);
+			let r = ui!(ui, card =>
+				<div class="tn-gate-acts">
+					<Button ref=join accent icon={Some(Icon::Open)} label="Join the waitlist"
+						on:click={|app: &mut Tern, _| {
+							let url = waitlist_url();
+							app.system.open_url(url);
+						}}/>
+					<Button icon={Some(Icon::Repeat)} label="Check again"
+						on:click={|app: &mut Tern, _| sign_in(app, false)}/>
+				</div>
+			);
+			ui!(ui, card =>
+				<div class="tn-gate-alt">
+					"Access on another account?"
+					<button class="tn-gate-link" title="Sign in with another Stencil account" on:click={|app: &mut Tern, _| sign_in(app, true)}>
+						"Use another account"
+					</button>
+				</div>
+			);
+			by(ui);
+			r.join.root
+		},
+		Phase::Failed(message) => {
+			head(ui, "bad", Icon::Warn, "Not signed in");
+			body(
+				ui,
+				"Couldn't sign in",
+				String::from("Tern couldn't finish signing you in to Stencil."),
+			);
+			ui!(ui, card => <div class="tn-gate-err">{message}</div>);
+			let r = ui!(ui, card =>
+				<div class="tn-gate-acts">
+					<Button ref=retry accent icon={Some(Icon::LogIn)} label="Try again"
+						on:click={|app: &mut Tern, _| sign_in(app, false)}/>
+				</div>
+			);
+			ui!(ui, card =>
+				<div class="tn-gate-alt">
+					"No access yet?"
+					<button class="tn-gate-link" title="Opens stencil.so/tern" on:click={|app: &mut Tern, _| app.system.open_url(LANDING_URL)}>
+						"Request access"<i:open/>
+					</button>
+				</div>
+			);
+			by(ui);
+			r.retry.root
+		},
+	}
+}
+
+/// The gate's keys: Tab and ⇧Tab cycle its buttons, Esc cancels a
+/// sign-in being waited for; nothing reaches the document's shortcuts.
+fn key(app: &mut Tern, ev: &mut Event) {
+	match ev.key {
+		Some(Key::Tab) => {
+			let buttons = app.ui.query_all("#gate button").unwrap_or_default();
+			if !buttons.is_empty() {
+				let at = app
+					.ui
+					.focused()
+					.and_then(|f| buttons.iter().position(|&b| b == f));
+				let len = buttons.len();
+				let next = match (at, ev.mods.shift) {
+					(Some(i), false) => (i + 1) % len,
+					(Some(i), true) => (i + len - 1) % len,
+					(None, false) => 0,
+					(None, true) => len - 1,
+				};
+				app.ui.focus(buttons[next]);
+			}
+			ev.prevent();
+		},
+		Some(Key::Escape) => {
+			if app.gate.phase == Phase::Waiting {
+				cancel(app);
+			}
+			ev.prevent();
+		},
+		// A button's own Enter and Space activate it.
+		Some(Key::Enter | Key::Space) => return,
+		_ => {},
+	}
+	ev.stop();
+}
+
+/// Starts a sign-in: listens on the loopback, opens the authorize page in
+/// the browser and waits there; `prompt_login` asks for another account.
+pub fn sign_in(app: &mut Tern, prompt_login: bool) {
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	start(app, prompt_login);
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	{
+		let _ = prompt_login;
+		app.gate.phase = Phase::Failed(String::from("Signing in needs Tern for the desktop."));
+	}
+	app.render();
+}
+
+/// [`sign_in`] on the desktop.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn start(app: &mut Tern, prompt_login: bool) {
+	stop_waiting(app);
+	if prompt_login {
+		app.gate.handle = None;
+	}
+	let Some(worker) = &app.gate.worker else {
+		app.gate.phase =
+			Phase::Failed(String::from("Tern isn't ready to sign in yet. Try again in a moment."));
+		return;
+	};
+	app.gate.flow += 1;
+	match Flow::start(app.gate.flow, &account::origin(), prompt_login) {
+		Ok(flow) => {
+			let url = flow.url().to_owned();
+			app.gate.cancel = Some(flow.canceller());
+			worker.sign_in(flow);
+			app.system.open_url(url.clone());
+			app.gate.url = Some(url);
+			app.gate.before = if app.gate.phase == Phase::Waitlisted {
+				Phase::Waitlisted
+			} else {
+				Phase::SignedOut
+			};
+			app.gate.phase = Phase::Waiting;
+		},
+		Err(e) => {
+			app.gate.phase =
+				Phase::Failed(format!("Tern couldn't listen for the browser on 127.0.0.1: {e}"));
+		},
+	}
+}
+
+/// Gives up the sign-in being waited for, if any.
+fn stop_waiting(app: &mut Tern) {
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if let Some(cancel) = app.gate.cancel.take() {
+		cancel.store(true, Ordering::Relaxed);
+	}
+	app.gate.url = None;
+}
+
+/// Cancels the sign-in being waited for: back to where it started.
+pub fn cancel(app: &mut Tern) {
+	stop_waiting(app);
+	app.gate.phase = std::mem::take(&mut app.gate.before);
+	if app.gate.phase == Phase::Off {
+		app.gate.phase = Phase::SignedOut;
+	}
+	app.render();
+}
+
+/// Opens the authorize page of the sign-in being waited for again.
+fn reopen(app: &mut Tern) {
+	if let Some(url) = app.gate.url.clone() {
+		app.system.open_url(url);
+	}
+}
+
+/// Signs out: the worker deletes the stored session and revokes its token
+/// (best effort), and the gate shows.
+pub fn sign_out(app: &mut Tern) {
+	if !signed_in(app) {
+		return;
+	}
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if let Some(worker) = &app.gate.worker {
+		worker.sign_out();
+	}
+	app.gate.signed_in = false;
+	app.gate.handle = None;
+	app.gate.phase = Phase::SignedOut;
+	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Signed out of Stencil", "");
+	app.render();
+}
+
+/// A desktop window's launch: gates it and reads the stored session.
+///
+/// None: the gate shows. One: the window is usable at once, and a session
+/// last checked a day ago is refreshed once the worker runs ([`attach`]).
+/// A session without a token (access was withdrawn) shows who is
+/// waitlisted.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn launch(app: &mut Tern) {
+	let secrets = stencil_window::secrets();
+	let gate = &mut app.gate;
+	gate.applies = true;
+	match Stored::load(&secrets) {
+		Ok(None) => gate.phase = Phase::SignedOut,
+		Ok(Some(stored)) => {
+			gate.handle = stored.account.handle();
+			if stored.refresh_token.is_none() {
+				gate.phase = Phase::Waitlisted;
+			} else {
+				gate.signed_in = true;
+				if stored.is_stale(account::now()) {
+					gate.check = Some(stored);
+				}
+			}
+		},
+		Err(e) => {
+			gate.phase = Phase::Failed(format!(
+				"Tern couldn't read your sign-in from the system's secret store: {e}"
+			));
+		},
+	}
+	gate.secrets = Some(secrets);
+	app.render();
+}
+
+/// Starts the account worker once the window can be woken, with the
+/// launch check if one is due.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn attach(app: &mut Tern, wake: stencil_window::Wake) {
+	let gate = &mut app.gate;
+	if !gate.applies || gate.worker.is_some() {
+		return;
+	}
+	let Some(secrets) = gate.secrets.clone() else {
+		return;
+	};
+	match Worker::start(secrets, wake) {
+		Ok(worker) => {
+			if let Some(stored) = gate.check.take() {
+				worker.check(stored);
+			}
+			gate.worker = Some(worker);
+		},
+		Err(e) => eprintln!("tern: cannot start the account worker: {e}"),
+	}
+}
+
+/// Applies what the account worker found.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn poll(app: &mut Tern) {
+	let events = app.gate.worker.as_ref().map(Worker::poll).unwrap_or_default();
+	if events.is_empty() {
+		return;
+	}
+	for event in events {
+		match event {
+			// A check only speaks for the session it checked: one signed
+			// out meanwhile stays so.
+			account::Event::Checked(check) if app.gate.signed_in => match check {
+				Check::Refreshed(account) => app.gate.handle = account.handle(),
+				Check::Denied => {
+					app.gate.signed_in = false;
+					app.gate.phase = Phase::Waitlisted;
+				},
+				Check::SignedOut => {
+					app.gate.signed_in = false;
+					app.gate.handle = None;
+					app.gate.phase = Phase::SignedOut;
+				},
+				Check::Unreachable(message) => {
+					eprintln!("tern: cannot check the Stencil session (kept): {message}");
+				},
+			},
+			account::Event::SignIn { flow, outcome } if flow == app.gate.flow => {
+				finished(app, outcome);
+			},
+			account::Event::Checked(_) | account::Event::SignIn { .. } => {},
+		}
+	}
+	app.render();
+}
+
+/// Applies how the current sign-in ended.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn finished(app: &mut Tern, outcome: SignIn) {
+	let phase = match outcome {
+		// Cancelling already went back.
+		SignIn::Cancelled => return,
+		SignIn::SignedIn { account, saved } => {
+			app.gate.signed_in = true;
+			app.gate.handle = account.handle();
+			let who = app.gate.handle.clone().unwrap_or_default();
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Signed in to Stencil", &who);
+			if let Some(error) = saved {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Error,
+					"Tern couldn't keep you signed in",
+					&error,
+				);
+			}
+			Phase::Off
+		},
+		SignIn::Waitlisted => Phase::Waitlisted,
+		SignIn::Failed(message) => Phase::Failed(message),
+		SignIn::TimedOut => {
+			Phase::Failed(String::from("The browser didn't come back within 10 minutes."))
+		},
+	};
+	app.gate.cancel = None;
+	app.gate.url = None;
+	app.gate.phase = phase;
+}
+
+/// The gate for `state`.
+pub fn state(app: &Tern) -> Value {
+	let error = match &app.gate.phase {
+		Phase::Failed(message) => Some(message.clone()),
+		_ => None,
+	};
+	json!({
+		"applies": app.gate.applies,
+		"phase": app.gate.phase.name(),
+		"signed_in": app.gate.signed_in,
+		"handle": app.gate.handle,
+		"error": error,
+	})
+}
+
+/// The `account` world command: puts the gate in a state (as if this
+/// window were gated), without the network.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Script {
+	/// `account signed-out`.
+	SignedOut,
+	/// `account waiting`: a sign-in waiting for the browser.
+	Waiting,
+	/// `account waitlisted ["<username>"]`.
+	Waitlisted(Option<String>),
+	/// `account failed "<message>"`.
+	Failed(String),
+	/// `account signed-in ["<username>"]`: the gate goes; the palette
+	/// offers signing out.
+	SignedIn(Option<String>),
+}
+
+impl Script {
+	/// Parses the words after `account`.
+	///
+	/// # Errors
+	/// An unknown state, or `failed` without a message.
+	pub fn parse(words: &[&str]) -> Result<Self, String> {
+		let rest = words
+			.get(1..)
+			.map(|w| w.join(" "))
+			.filter(|w| !w.trim().is_empty());
+		match words.first().copied() {
+			Some("signed-out") => Ok(Self::SignedOut),
+			Some("waiting") => Ok(Self::Waiting),
+			Some("waitlisted") => Ok(Self::Waitlisted(rest)),
+			Some("failed") => rest
+				.map(Self::Failed)
+				.ok_or_else(|| String::from("account failed takes a message")),
+			Some("signed-in") => Ok(Self::SignedIn(rest)),
+			_ => Err(String::from(
+				"account takes signed-out, waiting, waitlisted [\"<username>\"], failed \"<message>\" or signed-in [\"<username>\"]",
+			)),
+		}
+	}
+
+	/// Puts the gate in the state and settles.
+	///
+	/// # Errors
+	/// None: every state applies.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		stop_waiting(app);
+		let gate = &mut app.gate;
+		gate.applies = true;
+		let handle = |name: &Option<String>| name.as_ref().map(|n| format!("@{}", n.trim_start_matches('@')));
+		match self {
+			Self::SignedOut => {
+				gate.signed_in = false;
+				gate.handle = None;
+				gate.phase = Phase::SignedOut;
+			},
+			Self::Waiting => {
+				gate.signed_in = false;
+				gate.url = Some(format!("{}/oauth/authorize?client_id=tern", origin()));
+				gate.before = Phase::SignedOut;
+				gate.phase = Phase::Waiting;
+			},
+			Self::Waitlisted(name) => {
+				gate.signed_in = false;
+				gate.handle = handle(name);
+				gate.phase = Phase::Waitlisted;
+			},
+			Self::Failed(message) => {
+				gate.signed_in = false;
+				gate.phase = Phase::Failed(message.clone());
+			},
+			Self::SignedIn(name) => {
+				gate.signed_in = true;
+				gate.handle = handle(name).or_else(|| Some(String::from("@ada")));
+				gate.phase = Phase::Off;
+			},
+		}
+		app.render();
+		Ok(Settle::After(450.0))
+	}
+}
+
+impl fmt::Display for Script {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::SignedOut => write!(f, "account signed-out"),
+			Self::Waiting => write!(f, "account waiting"),
+			Self::Waitlisted(None) => write!(f, "account waitlisted"),
+			Self::Waitlisted(Some(name)) => write!(f, "account waitlisted {name:?}"),
+			Self::Failed(message) => write!(f, "account failed {message:?}"),
+			Self::SignedIn(None) => write!(f, "account signed-in"),
+			Self::SignedIn(Some(name)) => write!(f, "account signed-in {name:?}"),
+		}
+	}
+}

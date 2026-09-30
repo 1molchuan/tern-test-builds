@@ -294,6 +294,10 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else {
 		return;
 	};
+	// The closed-beta gate keeps every shortcut from the window behind it.
+	if super::gate::is_shown(app) {
+		return;
+	}
 	super::termlinks::modifiers(app, ev.mods);
 	let shown = tabbar::numbers(app);
 	tabbar::show_numbers(app, numbers(shown, &key, ev.mods, true));

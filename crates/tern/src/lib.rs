@@ -11,7 +11,10 @@
 //! control of splits, focus and zoom.
 //!
 //! [`daemon`] keeps the programs running between windows; [`device`] is the
-//! key a client without `~/.ssh` (iOS) signs in to remote hosts with.
+//! key a client without `~/.ssh` (iOS) signs in to remote hosts with;
+//! `account` is the Stencil account a desktop window signs in with during
+//! the closed beta (OAuth with PKCE, the session in the secret store; the
+//! gate in `view::gate` shows it).
 //! [`layout`] is the split tree, [`session`] the tabs, panes and their
 //! programs, [`profile`] the baked-in setup (font, glass, shell),
 //! [`themes`] omp's themes that tint the terminal and the chrome,
@@ -21,6 +24,8 @@
 //! document; `web` boots it in a browser tab (wasm32), its panes in the
 //! daemon `tern web serve` fronts.
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod account;
 pub mod browse;
 pub mod daemon;
 #[cfg(not(target_arch = "wasm32"))]

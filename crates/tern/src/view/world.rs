@@ -62,6 +62,10 @@
 //! - `peek [strip|mission|close]`: tab peek (default) or Mission Control at
 //!   rest, or back to the terminal (the gesture is the harness's `swipe up|down
 //!   [X Y] [to P] [hold]`).
+//! - `account signed-out|waiting|waitlisted ["<username>"]|failed
+//!   "<message>"|signed-in ["<username>"]`: the closed-beta gate in that state,
+//!   as if the window were gated (headless runs never are; see
+//!   [`super::gate::Script`]).
 
 use std::{
 	fmt,
@@ -164,6 +168,8 @@ pub enum World {
 	Files(super::filesworld::Files),
 	/// File blocks: `file …`.
 	File(super::fileworld::File),
+	/// The closed-beta gate: `account …`.
+	Account(super::gate::Script),
 }
 
 /// Where `focus` moves.
@@ -333,6 +339,7 @@ impl scenario::World for World {
 			"pip" => super::pip::Script::parse(&words(a)).map(Self::Pip),
 			"files" => super::filesworld::Files::parse(&words(a)).map(Self::Files),
 			"file" => super::fileworld::File::parse(&words(a), fixture).map(Self::File),
+			"account" => super::gate::Script::parse(&words(a)).map(Self::Account),
 			_ => return None,
 		};
 		Some(parsed)
@@ -448,6 +455,7 @@ impl scenario::World for World {
 			Self::Pip(script) => return script.run(app),
 			Self::Files(command) => return command.run(app),
 			Self::File(command) => return command.run(app),
+			Self::Account(script) => return script.run(app),
 		}
 		app.render();
 		// New shells start in the background: wait for their prompts.
@@ -524,6 +532,7 @@ impl fmt::Display for World {
 			Self::Feed(path) => write!(f, "feed {:?}", path.display().to_string()),
 			Self::Browser(script) => write!(f, "{script}"),
 			Self::Pip(script) => write!(f, "{script}"),
+			Self::Account(script) => write!(f, "{script}"),
 		}
 	}
 }
@@ -620,7 +629,10 @@ const USAGE: &str =
 	 loopback|state|identity|add|stage|peers|popover|hosts|switch|disconnect …, prefs \
 	 [<page>|search \"<query>\"|preview \"<theme>\"|known-hosts \"<file>\"|close], browser \
 	 open [\"<address>\"]|address, file \
-	 open|mode|goto|select|zoom|find|save|disk|delete-on-disk|fixture|scratch|menu|choose|wait …\n\ntern daemon \
+	 open|mode|goto|select|zoom|find|save|disk|delete-on-disk|fixture|scratch|menu|choose|wait …, \
+	 account signed-out|waiting|waitlisted [\"<username>\"]|failed \"<message>\"|signed-in \
+	 [\"<username>\"]\n\nTERN_AUTH_URL=ORIGIN: sign in to the Stencil account the closed beta \
+	 requires at ORIGIN (default https://auth.stencil.so)\n\ntern daemon \
 	 [--socket PATH]: the session daemon (windows start it)\n\ntern \
 	 ls|inspect|new|split|run|move|pip|dock|rename|focus|close|kill|wait|keep-open|send|capture|process|events \
 	 …: script sessions through the daemon, every window following live (tern ls --help)";
@@ -713,6 +725,12 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 			col,
 			how: super::file::Where::Tab,
 		});
+	}
+	// The closed beta: a desktop window needs a Stencil account with Tern
+	// access (shots, goldens and `serve` render ungated).
+	#[cfg(not(target_os = "ios"))]
+	if !headless {
+		super::gate::launch(&mut app);
 	}
 	Ok(app)
 }
@@ -861,6 +879,7 @@ impl Tern {
 		// Past `json!`'s recursion limit: set on its own.
 		state["quicklook"] = super::quicklook::state(self);
 		state["term_link"] = super::termlinks::state(self);
+		state["gate"] = super::gate::state(self);
 		state
 	}
 }

@@ -156,6 +156,10 @@ impl Doc for Tern {
 	}
 
 	fn menu_action(&mut self, id: &str) {
+		// The closed-beta gate keeps the window's commands out of reach.
+		if super::gate::is_shown(self) {
+			return;
+		}
 		if id == SETTINGS_ITEM {
 			Command::Preferences.run(self);
 		} else if id == FILES_ITEM {
@@ -183,6 +187,8 @@ impl Doc for Tern {
 
 	fn waker(&mut self, wake: Wake) {
 		self.files.set_wake(wake.clone());
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		super::gate::attach(self, wake.clone());
 		self.launch = Launch { wake: Some(wake), frames: 0 };
 	}
 

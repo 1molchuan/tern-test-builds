@@ -56,6 +56,11 @@ tokio.workspace = true
 rcgen.workspace = true
 toml.workspace = true
 
+# Signing in to the Stencil account the closed beta requires (`account`):
+# desktop windows only.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
+ureq.workspace = true
+
 # The session daemon's named pipe, its DACL and user checks on Windows.
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

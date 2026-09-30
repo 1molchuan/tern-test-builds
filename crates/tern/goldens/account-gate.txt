@@ -1,0 +1,18 @@
+# The closed-beta gate over a window (headless runs are never gated; `account` puts it in a state):
+# signed out, waiting for the browser, waitlisted, failed, then signed in with Sign out in the palette,
+# and signed out again by it.
+ready
+account signed-out
+shot account-signed-out
+account waiting
+shot account-waiting
+account waitlisted "ada"
+shot account-waitlisted
+account failed "The sign-in server answered 500 (server_error)"
+shot account-failed
+account signed-in "ada"
+palette "sign out"
+shot account-sign-out
+key Enter
+wait 450
+shot account-signed-out-again

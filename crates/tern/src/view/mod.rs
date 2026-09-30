@@ -22,7 +22,9 @@
 //! every layout on request ([`status`]); tab peek and Mission Control
 //! float over the panel ([`peek`]). Settings… (⌘,) docks the preferences
 //! as a sheet at the stage's right edge, the panes live beside it
-//! ([`prefs`], the kit's scaffold).
+//! ([`prefs`], the kit's scaffold). Over everything, a desktop window's
+//! closed-beta gate ([`gate`]): signed out, waiting for the browser,
+//! waitlisted or failed, until a Stencil account with Tern access signs in.
 //!
 //! State lives in the [`Session`]; handlers call session methods and then
 //! [`Tern::render`], which lets every module sync its DOM from the session
@@ -44,6 +46,7 @@ pub mod filesworld;
 pub mod fileworld;
 pub mod find;
 pub mod fps;
+pub mod gate;
 pub mod glass;
 pub mod hosts;
 pub mod inbox;
@@ -122,6 +125,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("studio.css", include_str!("../../styles/studio.css")),
 	("pip.css", include_str!("../../styles/pip.css")),
 	("complete.css", include_str!("../../styles/complete.css")),
+	("gate.css", include_str!("../../styles/gate.css")),
 ];
 
 /// Cascade order base for [`SHEETS`]: after every kit rule; each sheet gets
@@ -251,6 +255,8 @@ pub struct Tern {
 	/// The open question whether to replace a stale daemon ([`daemon::ask`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub daemon_ask:   Option<stencil_window::DialogId>,
+	/// The closed-beta gate and the Stencil account behind it.
+	pub gate:         gate::Gate,
 }
 
 impl Tern {
@@ -320,6 +326,7 @@ impl Tern {
 			links: termlinks::TermLinks::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_ask: None,
+			gate: gate::Gate::default(),
 		};
 		shell::mount(&mut app);
 		picker::mount(&mut app);
@@ -336,6 +343,7 @@ impl Tern {
 		sessions::mount(&mut app);
 		hosts::mount(&mut app);
 		prefs::mount(&mut app);
+		gate::mount(&mut app);
 		app.render();
 		app
 	}
@@ -374,6 +382,7 @@ impl Tern {
 		palette::sync(self);
 		inbox::sync(self);
 		complete::sync(self);
+		gate::sync(self);
 		for toast in std::mem::take(&mut self.session.toasts) {
 			stencil_kit::toast_level(&mut self.ui, toast.level, &toast.text, &toast.sub);
 		}
@@ -397,6 +406,8 @@ impl Tern {
 		hosts::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		open::poll(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		gate::poll(self);
 		match self.session.poll() {
 			Polled::State => self.render(),
 			Polled::Screens => self.render_screens(),

@@ -265,11 +265,14 @@ pub enum Command {
 	OpenFileOutside,
 	/// Copy the focused file's path.
 	CopyFilePath,
+	/// Sign out of the Stencil account the closed beta needs (the gate
+	/// shows).
+	SignOut,
 }
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 137] = [
+	pub const ALL: [Self; 138] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -407,6 +410,7 @@ impl Command {
 		Self::RevealFile,
 		Self::OpenFileOutside,
 		Self::CopyFilePath,
+		Self::SignOut,
 	];
 
 	/// Palette label.
@@ -549,6 +553,7 @@ impl Command {
 			Self::RevealFile => "Reveal file in Finder",
 			Self::OpenFileOutside => "Open file in default app",
 			Self::CopyFilePath => "Copy file path",
+			Self::SignOut => "Sign out of Stencil",
 		}
 	}
 
@@ -692,6 +697,7 @@ impl Command {
 			Self::RevealFile => "reveal_file",
 			Self::OpenFileOutside => "open_file_outside",
 			Self::CopyFilePath => "copy_file_path",
+			Self::SignOut => "sign_out",
 		}
 	}
 
@@ -836,6 +842,7 @@ impl Command {
 			Self::RevealFile => Icon::FolderGo,
 			Self::OpenFileOutside => Icon::Open,
 			Self::CopyFilePath => Icon::Copy,
+			Self::SignOut => Icon::LogOut,
 		}
 	}
 
@@ -858,6 +865,8 @@ impl Command {
 			// These act on a focused picture in picture.
 			Self::PipDock(_) | Self::PipCorner(_) => super::pip::focused(app),
 			Self::PipStashAll => app.session.tab().is_some_and(|t| !t.pips.is_empty()),
+			// A gated window with someone signed in.
+			Self::SignOut => super::gate::signed_in(app),
 			_ => true,
 		}
 	}
@@ -1227,6 +1236,11 @@ impl Command {
 			| Self::CopyFilePath => {
 				palette::close(app);
 				super::file::command(app, self);
+				return;
+			},
+			Self::SignOut => {
+				palette::close(app);
+				super::gate::sign_out(app);
 				return;
 			},
 		}

@@ -1,0 +1,971 @@
+//! The Stencil account Tern's closed beta signs in with.
+//!
+//! OAuth 2.0 authorization code + PKCE against `auth.stencil.so` (or
+//! [`AUTH_URL_ENV`]), the session kept in the system's secret store, and
+//! the worker thread that talks to the network. No DOM: the gate
+//! (`view::gate`) drives it and shows what it reports.
+//!
+//! Sign-in ([`Flow`]): a listener on `127.0.0.1:0` is the redirect URI; the
+//! browser opens the authorize URL (a random PKCE verifier and `state`),
+//! the account's owner approves, and the browser comes back to
+//! `GET /callback?code=…&state=…`. The worker checks `state`, trades the
+//! code for tokens, keeps the refresh token and the `id_token`'s claims
+//! ([`Stored`]) and answers the browser with a small page. An account
+//! without the `tern` grant comes back as `error=access_denied`: the
+//! browser is sent on to the waitlist. Anything else on the listener
+//! (a favicon) gets a 404 and the wait goes on, for [`SIGN_IN_TIMEOUT`] or
+//! until cancelled.
+//!
+//! The session ([`Stored`]): one JSON blob under [`SECRET_ACCOUNT`] with
+//! the refresh token, the account's claims and when it last checked out.
+//! Launch refreshes it in the background once it is [`CHECK_EVERY`] old
+//! ([`Worker::check`]): refresh tokens rotate and are single-use, so the
+//! new one is stored before anything else. `access_denied` keeps the
+//! claims without a token (the gate shows who is waitlisted),
+//! `invalid_grant` deletes the blob, and network or server errors keep the
+//! session (offline never locks anyone out) until the next launch.
+
+use std::{
+	fmt::Write as _,
+	io::{self, Read, Write as _},
+	net::{Ipv4Addr, TcpListener, TcpStream},
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+		mpsc::{self, Receiver, Sender},
+	},
+	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use stencil_window::{Secrets, Wake};
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+
+/// Environment variable naming another issuer origin (a local auth server
+/// in development: `TERN_AUTH_URL=http://127.0.0.1:8080 just tern`).
+pub const AUTH_URL_ENV: &str = "TERN_AUTH_URL";
+
+/// The issuer origin when [`AUTH_URL_ENV`] is unset.
+pub const DEFAULT_ORIGIN: &str = "https://auth.stencil.so";
+
+/// Tern's OAuth client id (a public client: no secret, PKCE required).
+pub const CLIENT_ID: &str = "tern";
+
+/// The scopes Tern asks for, space-separated.
+pub const SCOPE: &str = "openid profile email offline_access";
+
+/// The secret store account holding the [`Stored`] blob.
+pub const SECRET_ACCOUNT: &str = "stencil-account";
+
+/// How long a sign-in waits for the browser (the authorize request lives
+/// as long).
+pub const SIGN_IN_TIMEOUT: Duration = Duration::from_mins(10);
+
+/// Past this age a launch refreshes the session in the background.
+pub const CHECK_EVERY: Duration = Duration::from_hours(24);
+
+/// Each HTTP request's budget (connecting within 10 s of it).
+const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a browser gets to send its request line and headers.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The longest request head the loopback reads.
+const MAX_REQUEST: usize = 16 * 1024;
+
+/// How often the waiting listener looks at the clock and the cancel flag.
+const ACCEPT_POLL: Duration = Duration::from_millis(100);
+
+/// `User-Agent` of Tern's requests to the issuer.
+const USER_AGENT: &str = concat!("Tern/", env!("CARGO_PKG_VERSION"));
+
+/// The issuer origin: [`AUTH_URL_ENV`] when set, else [`DEFAULT_ORIGIN`];
+/// without a trailing slash.
+pub fn origin() -> String {
+	std::env::var(AUTH_URL_ENV)
+		.ok()
+		.map(|v| v.trim().trim_end_matches('/').to_owned())
+		.filter(|v| !v.is_empty())
+		.unwrap_or_else(|| DEFAULT_ORIGIN.to_owned())
+}
+
+/// The waitlist page for Tern at `origin`.
+pub fn waitlist_url(origin: &str) -> String {
+	format!("{origin}/waitlist?app=tern")
+}
+
+/// Who is signed in: the `id_token`'s claims.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+	/// The account's stable id (`sub`).
+	pub sub:      String,
+	/// `preferred_username`.
+	#[serde(default)]
+	pub username: String,
+	/// Display name.
+	#[serde(default)]
+	pub name:     String,
+	/// Email address.
+	#[serde(default)]
+	pub email:    String,
+}
+
+impl Account {
+	/// What to call the account: `@username`, else the email, else the name.
+	pub fn handle(&self) -> Option<String> {
+		if !self.username.is_empty() {
+			Some(format!("@{}", self.username))
+		} else if !self.email.is_empty() {
+			Some(self.email.clone())
+		} else if !self.name.is_empty() {
+			Some(self.name.clone())
+		} else {
+			None
+		}
+	}
+}
+
+/// The session in the secret store: the refresh token (none once the
+/// account lost access: the gate still names who is waitlisted), the
+/// account and when the issuer last vouched for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stored {
+	/// The current refresh token.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub refresh_token: Option<String>,
+	/// Who.
+	#[serde(flatten)]
+	pub account:       Account,
+	/// Unix seconds of the last successful sign-in or refresh.
+	pub checked:       u64,
+}
+
+impl Stored {
+	/// The stored session, `None` when there is none (an unreadable blob
+	/// counts as none).
+	///
+	/// # Errors
+	/// The secret store is unavailable or locked.
+	pub fn load(secrets: &Secrets) -> Result<Option<Self>, String> {
+		let bytes = secrets.get(SECRET_ACCOUNT).map_err(|e| e.to_string())?;
+		Ok(bytes.and_then(|b| serde_json::from_slice(&b).ok()))
+	}
+
+	/// Replaces the stored session with this one.
+	///
+	/// # Errors
+	/// The secret store refused (locked, or the blob is too large: Windows
+	/// keeps at most 2560 bytes).
+	pub fn save(&self, secrets: &Secrets) -> Result<(), String> {
+		let json = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+		secrets.set(SECRET_ACCOUNT, &json).map_err(|e| e.to_string())
+	}
+
+	/// Deletes the stored session.
+	///
+	/// # Errors
+	/// The secret store is unavailable or locked.
+	pub fn delete(secrets: &Secrets) -> Result<(), String> {
+		secrets
+			.delete(SECRET_ACCOUNT)
+			.map(drop)
+			.map_err(|e| e.to_string())
+	}
+
+	/// Whether a launch at `now` (Unix seconds) should refresh it: last
+	/// checked more than [`CHECK_EVERY`] ago, or in the future (the clock
+	/// moved back).
+	pub const fn is_stale(&self, now: u64) -> bool {
+		now < self.checked || now - self.checked > CHECK_EVERY.as_secs()
+	}
+}
+
+/// The clock in Unix seconds.
+pub fn now() -> u64 {
+	SystemTime::now()
+		.duration_since(UNIX_EPOCH)
+		.map_or(0, |d| d.as_secs())
+}
+
+// ------------------------------------------------------------------ tokens
+
+/// What the token endpoint answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tokens {
+	/// The new refresh token (rotated on every refresh).
+	pub refresh_token: Option<String>,
+	/// The claims of the `id_token`, when one came.
+	pub account:       Option<Account>,
+}
+
+/// A failed token request, by what it means for the session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TokenError {
+	/// `access_denied`: the account has no Tern access (waitlisted or
+	/// revoked).
+	Denied(String),
+	/// `invalid_grant`: the token or code expired, was revoked or is
+	/// unknown: signed out.
+	Invalid(String),
+	/// The network, the server or anything unexpected: try again later.
+	Transient(String),
+}
+
+impl TokenError {
+	/// The message to show.
+	pub fn message(&self) -> &str {
+		match self {
+			Self::Denied(m) | Self::Invalid(m) | Self::Transient(m) => m,
+		}
+	}
+}
+
+/// Classifies a failed token response by its status and OAuth error body
+/// (`{"error", "error_description"}`).
+pub fn classify(status: u16, body: &[u8]) -> TokenError {
+	let json: Option<Value> = serde_json::from_slice(body).ok();
+	let field = |key: &str| {
+		json
+			.as_ref()
+			.and_then(|j| j.get(key))
+			.and_then(Value::as_str)
+			.map(str::to_owned)
+	};
+	let error = field("error").unwrap_or_default();
+	let message = field("error_description")
+		.filter(|d| !d.is_empty())
+		.unwrap_or_else(|| {
+			if error.is_empty() {
+				format!("The sign-in server answered {status}")
+			} else {
+				format!("The sign-in server answered {status} ({error})")
+			}
+		});
+	match error.as_str() {
+		"access_denied" => TokenError::Denied(message),
+		"invalid_grant" => TokenError::Invalid(message),
+		_ => TokenError::Transient(message),
+	}
+}
+
+/// The claims of an `id_token` (a JWT), read from its payload without
+/// checking the signature: it came straight from the token endpoint.
+///
+/// # Errors
+/// Not a JWT, or its payload is not JSON with a `sub`.
+pub fn claims(id_token: &str) -> Result<Account, String> {
+	let payload = id_token
+		.split('.')
+		.nth(1)
+		.ok_or_else(|| String::from("The id_token is not a JWT"))?;
+	let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+		.decode(payload.trim_end_matches('='))
+		.map_err(|e| format!("The id_token's payload is not base64url: {e}"))?;
+	let json: Value = serde_json::from_slice(&bytes)
+		.map_err(|e| format!("The id_token's payload is not JSON: {e}"))?;
+	let text = |key: &str| json.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+	let sub = text("sub");
+	if sub.is_empty() {
+		return Err(String::from("The id_token names no account (sub)"));
+	}
+	Ok(Account { sub, username: text("preferred_username"), name: text("name"), email: text("email") })
+}
+
+/// The HTTP agent for the issuer: native TLS with the platform's trust
+/// store, [`HTTP_TIMEOUT`] per request, non-2xx statuses as responses.
+fn http_agent() -> ureq::Agent {
+	let tls = TlsConfig::builder()
+		.provider(TlsProvider::NativeTls)
+		.root_certs(RootCerts::PlatformVerifier)
+		.build();
+	ureq::Agent::config_builder()
+		.tls_config(tls)
+		.timeout_global(Some(HTTP_TIMEOUT))
+		.timeout_connect(Some(HTTP_TIMEOUT.min(Duration::from_secs(10))))
+		.http_status_as_error(false)
+		.user_agent(USER_AGENT)
+		.build()
+		.into()
+}
+
+/// Posts `form` to `{origin}{path}`: the status and body.
+fn post(origin: &str, path: &str, form: &[(&str, &str)]) -> Result<(u16, Vec<u8>), String> {
+	let body = form
+		.iter()
+		.map(|(k, v)| format!("{}={}", encode(k), encode(v)))
+		.collect::<Vec<_>>()
+		.join("&");
+	let mut response = http_agent()
+		.post(format!("{origin}{path}"))
+		.header("Content-Type", "application/x-www-form-urlencoded")
+		.header("Accept", "application/json")
+		.send(body)
+		.map_err(|e| format!("Could not reach {origin}: {e}"))?;
+	let status = response.status().as_u16();
+	let bytes = response
+		.body_mut()
+		.read_to_vec()
+		.map_err(|e| format!("Could not read the answer from {origin}: {e}"))?;
+	Ok((status, bytes))
+}
+
+/// Posts a token request: the tokens, or what the failure means.
+fn token_request(origin: &str, form: &[(&str, &str)]) -> Result<Tokens, TokenError> {
+	let (status, body) = post(origin, "/oauth/token", form).map_err(TokenError::Transient)?;
+	if !(200..300).contains(&status) {
+		return Err(classify(status, &body));
+	}
+	let json: Value = serde_json::from_slice(&body)
+		.map_err(|e| TokenError::Transient(format!("The token answer is not JSON: {e}")))?;
+	let text = |key: &str| {
+		json
+			.get(key)
+			.and_then(Value::as_str)
+			.filter(|t| !t.is_empty())
+			.map(str::to_owned)
+	};
+	let account = match text("id_token") {
+		Some(token) => Some(claims(&token).map_err(TokenError::Transient)?),
+		None => None,
+	};
+	Ok(Tokens { refresh_token: text("refresh_token"), account })
+}
+
+/// Trades an authorization `code` for tokens.
+///
+/// # Errors
+/// See [`TokenError`].
+pub fn exchange(origin: &str, code: &str, redirect: &str, verifier: &str) -> Result<Tokens, TokenError> {
+	token_request(origin, &[
+		("grant_type", "authorization_code"),
+		("code", code),
+		("redirect_uri", redirect),
+		("code_verifier", verifier),
+		("client_id", CLIENT_ID),
+	])
+}
+
+/// Trades a refresh token for new tokens (the old one is spent).
+///
+/// # Errors
+/// See [`TokenError`].
+pub fn refresh(origin: &str, refresh_token: &str) -> Result<Tokens, TokenError> {
+	token_request(origin, &[
+		("grant_type", "refresh_token"),
+		("refresh_token", refresh_token),
+		("client_id", CLIENT_ID),
+	])
+}
+
+/// Revokes a refresh token (best effort: the answer is ignored).
+pub fn revoke(origin: &str, refresh_token: &str) {
+	let _ = post(origin, "/oauth/revoke", &[("token", refresh_token), ("client_id", CLIENT_ID)]);
+}
+
+// ----------------------------------------------------------------- sign-in
+
+/// `n` random bytes as base64url without padding.
+fn random(n: usize) -> io::Result<String> {
+	let mut bytes = vec![0; n];
+	getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+	Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+}
+
+/// The S256 PKCE challenge of `verifier`.
+pub fn challenge(verifier: &str) -> String {
+	base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
+
+/// The authorize URL at `origin` for these parameters; `prompt_login`
+/// asks the issuer to sign in afresh ("use another account").
+pub fn authorize_url(
+	origin: &str,
+	redirect: &str,
+	state: &str,
+	challenge: &str,
+	prompt_login: bool,
+) -> String {
+	let mut url = format!(
+		"{origin}/oauth/authorize?response_type=code&client_id={CLIENT_ID}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256",
+		encode(redirect),
+		encode(SCOPE),
+		encode(state),
+		encode(challenge),
+	);
+	if prompt_login {
+		url.push_str("&prompt=login");
+	}
+	url
+}
+
+/// One sign-in: the loopback listener and the secrets the callback must
+/// match.
+#[derive(Debug)]
+pub struct Flow {
+	/// Which sign-in this is (events name it).
+	pub id:   u64,
+	/// The issuer origin.
+	origin:   String,
+	/// The loopback listener (non-blocking).
+	listener: TcpListener,
+	/// `http://127.0.0.1:<port>/callback`.
+	redirect: String,
+	/// The PKCE verifier.
+	verifier: String,
+	/// The `state` the callback must carry.
+	state:    String,
+	/// The authorize URL the browser opens.
+	url:      String,
+	/// Set to give up waiting.
+	cancel:   Arc<AtomicBool>,
+}
+
+impl Flow {
+	/// Listens on `127.0.0.1:0` and makes the verifier, `state` and the
+	/// authorize URL for sign-in `id` at `origin`.
+	///
+	/// # Errors
+	/// No loopback port, or no randomness.
+	pub fn start(id: u64, origin: &str, prompt_login: bool) -> io::Result<Self> {
+		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+		listener.set_nonblocking(true)?;
+		let port = listener.local_addr()?.port();
+		let redirect = format!("http://127.0.0.1:{port}/callback");
+		let verifier = random(32)?;
+		let state = random(16)?;
+		let url = authorize_url(origin, &redirect, &state, &challenge(&verifier), prompt_login);
+		Ok(Self {
+			id,
+			origin: origin.to_owned(),
+			listener,
+			redirect,
+			verifier,
+			state,
+			url,
+			cancel: Arc::default(),
+		})
+	}
+
+	/// The authorize URL to open in the browser.
+	pub fn url(&self) -> &str {
+		&self.url
+	}
+
+	/// The flag that cancels the wait.
+	pub fn canceller(&self) -> Arc<AtomicBool> {
+		Arc::clone(&self.cancel)
+	}
+
+	/// Waits for the browser's callback and finishes the sign-in: stores the
+	/// session in `secrets` and answers the browser.
+	fn run(&self, secrets: &Secrets) -> SignIn {
+		let deadline = Instant::now() + SIGN_IN_TIMEOUT;
+		loop {
+			if self.cancel.load(Ordering::Relaxed) {
+				return SignIn::Cancelled;
+			}
+			if Instant::now() >= deadline {
+				return SignIn::TimedOut;
+			}
+			match self.listener.accept() {
+				Ok((stream, _)) => {
+					if let Some(done) = self.answer(stream, secrets) {
+						return done;
+					}
+				},
+				Err(e) if e.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(ACCEPT_POLL),
+				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
+				Err(e) => return SignIn::Failed(format!("The sign-in listener failed: {e}")),
+			}
+		}
+	}
+
+	/// Answers one request on the listener; `Some` when it ended the
+	/// sign-in.
+	fn answer(&self, mut stream: TcpStream, secrets: &Secrets) -> Option<SignIn> {
+		let _ = stream.set_nonblocking(false);
+		let _ = stream.set_read_timeout(Some(REQUEST_TIMEOUT));
+		let (method, target) = read_request(&mut stream)?;
+		match parse_callback(&method, &target, &self.state) {
+			Callback::Other => {
+				respond(&mut stream, "404 Not Found", &[], "Not found");
+				None
+			},
+			Callback::StateMismatch => {
+				respond_page(
+					&mut stream,
+					"400 Bad Request",
+					"This sign-in link is out of date",
+					"It doesn't belong to the sign-in Tern is waiting for. Start again from Tern.",
+				);
+				None
+			},
+			Callback::Denied(_) => {
+				let waitlist = waitlist_url(&self.origin);
+				respond(&mut stream, "303 See Other", &[("Location", &waitlist)], "");
+				Some(SignIn::Waitlisted)
+			},
+			Callback::Error { code, description } => {
+				let message = description.unwrap_or_else(|| format!("The sign-in server answered {code}."));
+				respond_page(&mut stream, "400 Bad Request", "Couldn't sign in to Tern", &message);
+				Some(SignIn::Failed(message))
+			},
+			Callback::Code(code) => Some(self.finish(&mut stream, &code, secrets)),
+		}
+	}
+
+	/// Trades `code` for tokens, stores the session and answers the browser.
+	fn finish(&self, stream: &mut TcpStream, code: &str, secrets: &Secrets) -> SignIn {
+		let tokens = match exchange(&self.origin, code, &self.redirect, &self.verifier) {
+			Ok(tokens) => tokens,
+			Err(TokenError::Denied(_)) => {
+				let waitlist = waitlist_url(&self.origin);
+				respond(stream, "303 See Other", &[("Location", &waitlist)], "");
+				return SignIn::Waitlisted;
+			},
+			Err(e) => {
+				let message = e.message().to_owned();
+				respond_page(stream, "502 Bad Gateway", "Couldn't sign in to Tern", &message);
+				return SignIn::Failed(message);
+			},
+		};
+		let (Some(refresh_token), Some(account)) = (tokens.refresh_token, tokens.account) else {
+			let message = String::from("The sign-in server sent no refresh token or id_token.");
+			respond_page(stream, "502 Bad Gateway", "Couldn't sign in to Tern", &message);
+			return SignIn::Failed(message);
+		};
+		let stored = Stored { refresh_token: Some(refresh_token), account, checked: now() };
+		let saved = stored.save(secrets).err();
+		respond_page(stream, "200 OK", "Signed in to Tern", "You can close this tab and go back to Tern.");
+		SignIn::SignedIn { account: stored.account, saved }
+	}
+}
+
+/// What arrived on the loopback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Callback {
+	/// Not `GET /callback` (a favicon): 404, keep waiting.
+	Other,
+	/// A callback whose `state` is not this sign-in's.
+	StateMismatch,
+	/// The authorization code.
+	Code(String),
+	/// `error=access_denied`: no Tern access (or the user said no).
+	Denied(Option<String>),
+	/// Another `error`.
+	Error {
+		/// The `error` code.
+		code:        String,
+		/// `error_description`, when given.
+		description: Option<String>,
+	},
+}
+
+/// Reads the callback in request line `method target` for a sign-in whose
+/// state is `state`.
+pub fn parse_callback(method: &str, target: &str, state: &str) -> Callback {
+	let (path, query) = target.split_once('?').unwrap_or((target, ""));
+	if method != "GET" || path != "/callback" {
+		return Callback::Other;
+	}
+	let mut got_state = None;
+	let mut code = None;
+	let mut error = None;
+	let mut description = None;
+	for pair in query.split('&').filter(|p| !p.is_empty()) {
+		let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+		let value = decode(value);
+		match decode(key).as_str() {
+			"state" => got_state = Some(value),
+			"code" => code = Some(value),
+			"error" => error = Some(value),
+			"error_description" => description = Some(value),
+			_ => {},
+		}
+	}
+	if got_state.as_deref() != Some(state) {
+		return Callback::StateMismatch;
+	}
+	let description = description.filter(|d| !d.is_empty());
+	match (error, code) {
+		(Some(e), _) if e == "access_denied" => Callback::Denied(description),
+		(Some(code), _) => Callback::Error { code, description },
+		(None, Some(code)) if !code.is_empty() => Callback::Code(code),
+		(None, _) => Callback::Error {
+			code:        String::from("invalid_request"),
+			description: Some(String::from("The browser came back without a code.")),
+		},
+	}
+}
+
+/// The method and target of the HTTP request on `stream`; `None` when it
+/// sent no complete request line in time.
+fn read_request(stream: &mut TcpStream) -> Option<(String, String)> {
+	let mut head = Vec::new();
+	let mut buf = [0; 2048];
+	while !head.windows(4).any(|w| w == b"\r\n\r\n") && head.len() < MAX_REQUEST {
+		match stream.read(&mut buf) {
+			Ok(0) | Err(_) => break,
+			Ok(n) => head.extend_from_slice(&buf[..n]),
+		}
+	}
+	let text = String::from_utf8_lossy(&head);
+	let line = text.lines().next()?;
+	let mut words = line.split(' ');
+	let method = words.next()?.to_owned();
+	let target = words.next()?.to_owned();
+	words.next()?.starts_with("HTTP/").then_some((method, target))
+}
+
+/// Writes a complete response and closes.
+fn respond(stream: &mut TcpStream, status: &str, headers: &[(&str, &str)], body: &str) {
+	let mut out = format!(
+		"HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n",
+		body.len()
+	);
+	for (name, value) in headers {
+		let _ = write!(out, "{name}: {value}\r\n");
+	}
+	if !body.is_empty() && !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("Content-Type")) {
+		out.push_str("Content-Type: text/plain; charset=utf-8\r\n");
+	}
+	out.push_str("\r\n");
+	out.push_str(body);
+	let _ = stream.write_all(out.as_bytes());
+	let _ = stream.flush();
+}
+
+/// Answers with the small self-contained page Tern shows in the browser.
+fn respond_page(stream: &mut TcpStream, status: &str, title: &str, message: &str) {
+	let body = page(title, message);
+	respond(stream, status, &[("Content-Type", "text/html; charset=utf-8")], &body);
+}
+
+/// A self-contained HTML page: a title and one line, light or dark.
+fn page(title: &str, message: &str) -> String {
+	let (title, message) = (escape(title), escape(message));
+	format!(
+		"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport \
+		 content=\"width=device-width\"><title>{title}</title><style>\
+		 :root{{color-scheme:light dark}}\
+		 body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#efefec;color:#171717;\
+		 font:14px/1.5 -apple-system,BlinkMacSystemFont,\"Segoe UI\",system-ui,sans-serif}}\
+		 main{{max-width:380px;padding:28px 30px;border-radius:16px;background:#fff;\
+		 box-shadow:0 0 0 1px rgba(0,0,0,.06),0 24px 60px -24px rgba(0,0,0,.25);text-align:center}}\
+		 h1{{margin:0 0 6px;font-size:17px;font-weight:600;letter-spacing:-.014em}}\
+		 p{{margin:0;color:#666}}\
+		 @media (prefers-color-scheme:dark){{body{{background:#000;color:#ededed}}\
+		 main{{background:#0a0a0a;box-shadow:0 0 0 1px rgba(255,255,255,.1)}}p{{color:#a1a1a1}}}}\
+		 </style><main><h1>{title}</h1><p>{message}</p></main></html>"
+	)
+}
+
+/// `text` escaped for HTML.
+fn escape(text: &str) -> String {
+	text
+		.replace('&', "&amp;")
+		.replace('<', "&lt;")
+		.replace('>', "&gt;")
+		.replace('"', "&quot;")
+}
+
+/// Percent-encodes `text` for a URL query or form value (everything but
+/// RFC 3986's unreserved characters).
+fn encode(text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	for b in text.bytes() {
+		if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+			out.push(char::from(b));
+		} else {
+			let _ = write!(out, "%{b:02X}");
+		}
+	}
+	out
+}
+
+/// Decodes a query value: `%XX` escapes and `+` as a space.
+fn decode(text: &str) -> String {
+	let bytes = text.as_bytes();
+	let mut out = Vec::with_capacity(bytes.len());
+	let mut i = 0;
+	while i < bytes.len() {
+		let hex = bytes
+			.get(i + 1..i + 3)
+			.filter(|h| h.iter().all(u8::is_ascii_hexdigit))
+			.and_then(|h| std::str::from_utf8(h).ok())
+			.and_then(|h| u8::from_str_radix(h, 16).ok());
+		match (bytes[i], hex) {
+			(b'%', Some(b)) => {
+				out.push(b);
+				i += 3;
+				continue;
+			},
+			(b'+', _) => out.push(b' '),
+			(b, _) => out.push(b),
+		}
+		i += 1;
+	}
+	String::from_utf8_lossy(&out).into_owned()
+}
+
+// ------------------------------------------------------------------ worker
+
+/// How a sign-in ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignIn {
+	/// Signed in; `saved` is the secret store's refusal, if it refused.
+	SignedIn {
+		/// Who.
+		account: Account,
+		/// Why the session could not be stored (it lasts this run only).
+		saved:   Option<String>,
+	},
+	/// The account has no Tern access yet.
+	Waitlisted,
+	/// Something failed: the message.
+	Failed(String),
+	/// Cancelled from the gate.
+	Cancelled,
+	/// The browser never came back.
+	TimedOut,
+}
+
+/// What the launch check found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Check {
+	/// Still signed in (the rotated session is stored).
+	Refreshed(Account),
+	/// The account lost Tern access.
+	Denied,
+	/// The session is gone: signed out.
+	SignedOut,
+	/// Could not ask (offline, server trouble): the session stays.
+	Unreachable(String),
+}
+
+/// What the worker reports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+	/// The launch check's result.
+	Checked(Check),
+	/// Sign-in `flow` ended.
+	SignIn {
+		/// [`Flow::id`].
+		flow:    u64,
+		/// How.
+		outcome: SignIn,
+	},
+}
+
+/// Work for the worker, done in order.
+enum Job {
+	/// Refresh this session.
+	Check(Stored),
+	/// Wait for this sign-in.
+	SignIn(Flow),
+	/// Revoke and delete the stored session.
+	SignOut,
+}
+
+/// The account worker: one thread doing the secret store and network work
+/// in order, reporting [`Event`]s and waking the window.
+#[derive(Debug)]
+pub struct Worker {
+	/// Work to do.
+	jobs:   Sender<Job>,
+	/// What it found.
+	events: Receiver<Event>,
+}
+
+impl Worker {
+	/// Starts the worker on `secrets`; `wake` wakes the window when an
+	/// event arrives.
+	///
+	/// # Errors
+	/// The thread could not start.
+	pub fn start(secrets: Secrets, wake: Wake) -> io::Result<Self> {
+		let (jobs, rx) = mpsc::channel();
+		let (tx, events) = mpsc::channel();
+		std::thread::Builder::new()
+			.name(String::from("tern-account"))
+			.spawn(move || work(&rx, &tx, &secrets, &wake))?;
+		Ok(Self { jobs, events })
+	}
+
+	/// Refreshes `stored` (the launch check).
+	pub fn check(&self, stored: Stored) {
+		let _ = self.jobs.send(Job::Check(stored));
+	}
+
+	/// Waits for sign-in `flow` to finish.
+	pub fn sign_in(&self, flow: Flow) {
+		let _ = self.jobs.send(Job::SignIn(flow));
+	}
+
+	/// Deletes the stored session and revokes its token (best effort).
+	pub fn sign_out(&self) {
+		let _ = self.jobs.send(Job::SignOut);
+	}
+
+	/// The events since the last poll.
+	pub fn poll(&self) -> Vec<Event> {
+		self.events.try_iter().collect()
+	}
+}
+
+/// The worker loop; ends when the [`Worker`] goes.
+fn work(jobs: &Receiver<Job>, events: &Sender<Event>, secrets: &Secrets, wake: &Wake) {
+	for job in jobs {
+		let event = match job {
+			Job::Check(stored) => Event::Checked(check(&origin(), secrets, stored)),
+			Job::SignIn(flow) => Event::SignIn { flow: flow.id, outcome: flow.run(secrets) },
+			Job::SignOut => {
+				sign_out(&origin(), secrets);
+				continue;
+			},
+		};
+		if events.send(event).is_err() {
+			return;
+		}
+		wake();
+	}
+}
+
+/// Refreshes `stored` at `origin`, storing what it means first.
+fn check(origin: &str, secrets: &Secrets, stored: Stored) -> Check {
+	let Some(token) = stored.refresh_token.as_deref() else {
+		return Check::Denied;
+	};
+	match refresh(origin, token) {
+		Ok(tokens) => {
+			// The old token is spent: keep the new one before anything else.
+			let fresh = Stored {
+				refresh_token: tokens.refresh_token.or(stored.refresh_token),
+				account:       tokens.account.unwrap_or(stored.account),
+				checked:       now(),
+			};
+			if let Err(e) = fresh.save(secrets) {
+				eprintln!("tern: cannot store the refreshed Stencil session: {e}");
+			}
+			Check::Refreshed(fresh.account)
+		},
+		Err(TokenError::Denied(_)) => {
+			let waitlisted = Stored { refresh_token: None, checked: now(), ..stored };
+			if let Err(e) = waitlisted.save(secrets) {
+				eprintln!("tern: cannot store the Stencil session: {e}");
+			}
+			Check::Denied
+		},
+		Err(TokenError::Invalid(_)) => {
+			if let Err(e) = Stored::delete(secrets) {
+				eprintln!("tern: cannot delete the Stencil session: {e}");
+			}
+			Check::SignedOut
+		},
+		Err(TokenError::Transient(message)) => Check::Unreachable(message),
+	}
+}
+
+/// Deletes the stored session, then revokes its token at `origin`.
+fn sign_out(origin: &str, secrets: &Secrets) {
+	let stored = Stored::load(secrets).ok().flatten();
+	if let Err(e) = Stored::delete(secrets) {
+		eprintln!("tern: cannot delete the Stencil session: {e}");
+	}
+	if let Some(token) = stored.and_then(|s| s.refresh_token) {
+		revoke(origin, &token);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	const STATE: &str = "s1";
+
+	#[test]
+	fn callback_reads_code_and_errors() {
+		assert_eq!(
+			parse_callback("GET", "/callback?code=a%2Bb&state=s1", STATE),
+			Callback::Code(String::from("a+b"))
+		);
+		assert_eq!(
+			parse_callback(
+				"GET",
+				"/callback?error=access_denied&error_description=Not+yet%21&state=s1",
+				STATE
+			),
+			Callback::Denied(Some(String::from("Not yet!")))
+		);
+		assert_eq!(
+			parse_callback("GET", "/callback?error=server_error&state=s1", STATE),
+			Callback::Error { code: String::from("server_error"), description: None }
+		);
+		assert!(matches!(
+			parse_callback("GET", "/callback?state=s1", STATE),
+			Callback::Error { .. }
+		));
+	}
+
+	#[test]
+	fn callback_rejects_other_requests_and_foreign_state() {
+		assert_eq!(parse_callback("GET", "/favicon.ico", STATE), Callback::Other);
+		assert_eq!(parse_callback("POST", "/callback?code=x&state=s1", STATE), Callback::Other);
+		assert_eq!(parse_callback("GET", "/callbackx?code=x&state=s1", STATE), Callback::Other);
+		assert_eq!(parse_callback("GET", "/callback?code=x&state=s2", STATE), Callback::StateMismatch);
+		assert_eq!(parse_callback("GET", "/callback?code=x", STATE), Callback::StateMismatch);
+		// An error with a foreign state must not end this sign-in either.
+		assert_eq!(
+			parse_callback("GET", "/callback?error=access_denied&state=nope", STATE),
+			Callback::StateMismatch
+		);
+	}
+
+	#[test]
+	fn token_errors_classify_by_code() {
+		let body = br#"{"error":"access_denied","error_description":"Waitlisted"}"#;
+		assert_eq!(classify(400, body), TokenError::Denied(String::from("Waitlisted")));
+		assert!(matches!(classify(400, br#"{"error":"invalid_grant"}"#), TokenError::Invalid(_)));
+		assert!(matches!(classify(400, br#"{"error":"invalid_request"}"#), TokenError::Transient(_)));
+		assert!(matches!(classify(503, b"<html>down</html>"), TokenError::Transient(_)));
+		assert!(matches!(classify(500, br#"{"error":"server_error"}"#), TokenError::Transient(_)));
+	}
+
+	#[test]
+	fn id_token_claims_decode_without_padding() {
+		let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+			br#"{"sub":"u_1","preferred_username":"ada","name":"Ada L\u00f6ve","email":"ada@x.io","email_verified":true}"#,
+		);
+		let account = claims(&format!("eyJhbGciOiJSUzI1NiJ9.{payload}.sig")).expect("claims");
+		assert_eq!(account, Account {
+			sub:      String::from("u_1"),
+			username: String::from("ada"),
+			name:     String::from("Ada Löve"),
+			email:    String::from("ada@x.io"),
+		});
+		assert!(claims("not-a-jwt").is_err());
+		let no_sub = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"name":"x"}"#);
+		assert!(claims(&format!("h.{no_sub}.s")).is_err());
+	}
+
+	#[test]
+	fn stored_round_trips_and_goes_stale_after_a_day() {
+		let secrets = stencil_window::secrets();
+		let stored = Stored {
+			refresh_token: Some(String::from("rt")),
+			account:       Account { sub: String::from("u"), username: String::from("ada"), ..Account::default() },
+			checked:       1_000_000,
+		};
+		stored.save(&secrets).expect("save");
+		assert_eq!(Stored::load(&secrets).expect("load"), Some(stored.clone()));
+		let day = CHECK_EVERY.as_secs();
+		assert!(!stored.is_stale(1_000_000 + day));
+		assert!(stored.is_stale(1_000_000 + day + 1));
+		assert!(stored.is_stale(999_999));
+		Stored::delete(&secrets).expect("delete");
+		assert_eq!(Stored::load(&secrets).expect("load"), None);
+	}
+}

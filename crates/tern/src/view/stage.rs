@@ -1318,7 +1318,8 @@ fn sync_progress(
 /// Gives the focused pane's grid keyboard focus unless an overlay or
 /// another text field holds it.
 pub fn focus_grid(app: &mut Tern) {
-	if palette::is_open(app)
+	if super::gate::is_shown(app)
+		|| palette::is_open(app)
 		|| menus::editing(app)
 		|| find::has_focus(app)
 		|| super::inbox::is_open(app)

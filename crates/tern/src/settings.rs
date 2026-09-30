@@ -38,7 +38,7 @@ pub const COMPLETE_ENV: &str = "TERN_COMPLETE";
 pub const DEFAULT_FONT: u16 = 13;
 
 /// What agent blocks run by default.
-pub const DEFAULT_AGENT: &str = "claude";
+pub const DEFAULT_AGENT: &str = "omp";
 
 /// The default background opacity (%): the baked profile's
 /// `background-opacity = 0.6` ([`crate::profile`]).
@@ -426,7 +426,7 @@ pub struct Settings {
 	pub font_size:         u16,
 	/// The sidebar is collapsed to the rail.
 	pub sidebar_collapsed: bool,
-	/// What an agent block runs, through the login shell (`claude`).
+	/// What an agent block runs, through the login shell (`omp`).
 	pub agent_command:     String,
 	/// Where the tab list sits.
 	pub tabs:              TabOrientation,
