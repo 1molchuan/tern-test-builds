@@ -293,7 +293,7 @@ pub fn toggle_title(open: bool) -> String {
 /// shows. Toolbars mounted later read the state themselves.
 fn sync_toggles(app: &mut Tern, open: bool) {
 	app.tree.toggles = Some(open);
-	app.bar.set_bar(super::window::menu_bar(open));
+	app.bar.set_bar(super::window::menu_bar(app));
 	let title = toggle_title(open);
 	for button in app.ui.query_all(".tn-files-t").unwrap_or_default() {
 		app.ui

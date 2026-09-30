@@ -92,8 +92,8 @@ html.lay-classic .tn-pane.multi .tn-head{cursor:grab}
    tab; the tab strips and counts go, New tab opens a window */
 html.tab-windows .tb-tabs,html.tab-windows .tn-rail-tabs,html.tab-windows .tab-btn .tabs-n{display:none}
 
-/* window controls the app draws when the compositor grants no decorations
-   (view/csd.rs): top right, the top bar keeps clear of them */
+/* window controls the app draws in place of a system title bar (Linux,
+   Windows; view/csd.rs): top right, the top bar keeps clear of them */
 .csd-ctl{display:none}
 html.csd .csd-ctl{position:fixed;top:14px;right:8px;z-index:70;display:flex;align-items:center;gap:2px;-webkit-app-region:no-drag}
 html.csd.lay-edge .csd-ctl{top:6px}

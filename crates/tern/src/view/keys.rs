@@ -242,8 +242,7 @@ pub fn markdown_chord(app: &Tern, key: &Key, mods: Modifiers) -> Option<Markdown
 /// which shows them; entries that do not parse raise an error toast.
 pub fn apply(app: &mut Tern) {
 	let errors = keymap::apply(&app.session.settings.keybinds);
-	app.bar
-		.set_bar(super::window::menu_bar(app.session.settings.file_tree.open));
+	app.bar.set_bar(super::window::menu_bar(app));
 	if let Some(first) = errors.first() {
 		let more = match errors.len() {
 			1 => String::new(),

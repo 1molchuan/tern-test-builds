@@ -20,7 +20,7 @@
 
 use std::cell::RefCell;
 
-use stencil_platform::{Decorations, Host, Window};
+use stencil_platform::{Host, Window};
 
 use super::Tern;
 use crate::session::{Session, hosts};
@@ -139,17 +139,6 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 	if app.tab_window.window.is_none() {
 		return;
 	}
-	super::csd::sync(app, host.decorations() == Decorations::Client);
-	match app.csd.action.take() {
-		Some(super::csd::Action::Minimize) => host.minimize(),
-		Some(super::csd::Action::Maximize) => host.titlebar_double_click(),
-		Some(super::csd::Action::Close) => {
-			close_requested(app);
-			host.close();
-			return;
-		},
-		None => {},
-	}
 	let on = app.session.attached();
 	let root = app.ui.root();
 	app.ui.toggle_class(root, "tab-windows", on);
@@ -246,6 +235,8 @@ fn show(app: &Tern, host: &mut Host, tab: TabKey) {
 	let mut session = Session::new(app.session.settings.clone(), crate::session::home_dir(), false);
 	session.attach_daemon();
 	let mut tern = Tern::new(session);
+	// Glass like the launch window (`world`).
+	stencil_kit::set_glass(&mut tern.ui);
 	tern.tab_window.want = Some(tab);
 	let number = WINDOWS.with_borrow(|windows| {
 		(2..)
