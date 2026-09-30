@@ -21,6 +21,7 @@ stencil-diff.workspace = true
 stencil-editor.workspace = true
 stencil-files.workspace = true
 stencil-icons.workspace = true
+stencil-image.workspace = true
 stencil-kit.workspace = true
 stencil-platform.workspace = true
 stencil-lens.workspace = true

@@ -918,6 +918,7 @@ impl Tern {
 		});
 		// Past `json!`'s recursion limit: set on its own.
 		state["quicklook"] = super::quicklook::state(self);
+		state["lightbox"] = super::lightbox::state(self);
 		state["term_link"] = super::termlinks::state(self);
 		state["gate"] = super::gate::state(self);
 		#[cfg(not(target_os = "ios"))]

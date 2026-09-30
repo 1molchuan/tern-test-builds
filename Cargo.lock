@@ -6497,6 +6497,7 @@ dependencies = [
  "stencil-editor",
  "stencil-files",
  "stencil-icons",
+ "stencil-image",
  "stencil-kit",
  "stencil-lens",
  "stencil-platform",

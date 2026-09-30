@@ -52,7 +52,7 @@ use stencil_ui::{NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
-use super::{Tern, menus};
+use super::{Tern, lightbox, menus};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::session::Pane;
 
@@ -157,7 +157,7 @@ pub struct PaneCx<'a> {
 	pub caption: &'a str,
 }
 
-/// What a view asked the window to do (menus, the clipboard, URLs).
+/// What a view asked the window to do (menus, the clipboard, URLs, images).
 pub enum Ask {
 	/// Show node `node`'s context menu from surface `key` of pane `pane`.
 	Menu {
@@ -178,6 +178,13 @@ pub enum Ask {
 	Copy(String),
 	/// Open this URL or path.
 	Open(String),
+	/// Show these images large, from the one at `at` ([`super::lightbox`]).
+	Zoom {
+		/// The images, their bytes from the screen's blob store.
+		shots: Vec<lightbox::Shot>,
+		/// The one clicked.
+		at:    usize,
+	},
 }
 
 impl Views {
@@ -335,6 +342,17 @@ impl Views {
 					Output::Reveal { id, at } => reveals.push((m.key, id, at)),
 					Output::Copy(text) => asks.push(Ask::Copy(text)),
 					Output::Open(url) => asks.push(Ask::Open(url)),
+					Output::Zoom { images, at } => {
+						let surfaces = term.screen().surfaces();
+						let shots = images
+							.into_iter()
+							.filter_map(|z| {
+								let bytes = surfaces.blob(&z.blob)?.shared();
+								Some(lightbox::Shot { bytes, name: z.name, href: z.href })
+							})
+							.collect();
+						asks.push(Ask::Zoom { shots, at });
+					},
 					Output::Menu { node, x, y, items } => asks.push(Ask::Menu {
 						pane,
 						key: m.key,
@@ -557,6 +575,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 		match ask {
 			Ask::Copy(text) => app.ui.input.copied = Some(text),
 			Ask::Open(url) => app.system.open_url(&url),
+			Ask::Zoom { shots, at } => lightbox::open(app, shots, at),
 			Ask::Menu { pane, key, node, x, y, items } => {
 				let items = items
 					.into_iter()

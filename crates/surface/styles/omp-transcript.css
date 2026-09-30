@@ -40,11 +40,10 @@
 [data-theme=light] .sf-card[data-role="omp.user"]{box-shadow:inset 0 0 0 1px var(--l1)}
 .sf-card[data-role="omp.user"]>.sf-card-body{gap:var(--sf-inner-gap);padding:10px 14px}
 .sf-card[data-role="omp.user"] .sf-md .md{color:var(--sf-p-userMessageText,var(--t1))}
-/* attached images over the prompt: thumbnails at most 160px tall, a click opens the file */
+/* attached images over the prompt: thumbnails at most 160px tall, a click zooms them (the lightbox) */
 [data-role="omp.user.images"]{gap:6px}
 [data-role="omp.user.images"]>.sf-image{max-width:360px}
 [data-role="omp.user.images"]>.sf-image .sf-img-frame{max-height:160px}
-[data-role="omp.user.images"]>.sf-image.sf-act{cursor:zoom-in}
 /* hover toolbar: time · Copy · Rewind, top-right, fades in */
 [data-role="omp.user.tools"]{position:absolute;top:6px;right:8px;z-index:1;gap:2px;height:22px;padding:0 2px;border-radius:7px;
   background:var(--pop-bg,var(--panel));box-shadow:inset 0 0 0 1px var(--l2),0 4px 14px -6px rgba(0,0,0,.3);opacity:0;transform:translateY(-2px);

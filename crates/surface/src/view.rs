@@ -221,6 +221,26 @@ pub enum Output {
 		/// Where it should land.
 		at: RevealAt,
 	},
+	/// Show an image large (§11.2 `zoom`, a click on an `image`): `images`
+	/// are it and the images beside it (an attachment row), in order, the
+	/// host stepping through them from `at`.
+	Zoom {
+		/// The images; each blob is in the screen's store.
+		images: Vec<Zoomed>,
+		/// The one clicked.
+		at:     usize,
+	},
+}
+
+/// One image of an [`Output::Zoom`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Zoomed {
+	/// Its blob id ([`stencil_term::Surfaces::blob`]).
+	pub blob: String,
+	/// What it is called (`alt`, else `title`; may be empty).
+	pub name: String,
+	/// Its file or page (`href`, else `path`), which the host may offer to open.
+	pub href: Option<String>,
 }
 
 /// One context-menu entry.
@@ -415,6 +435,12 @@ struct Prompt {
 }
 
 impl State {
+	/// Whether node `id` has a click action of its own (`actions.click`),
+	/// which a kind's default click gives way to.
+	pub fn has_click(&self, id: &str) -> bool {
+		self.actions.get(id).is_some_and(|a| a.click.is_some())
+	}
+
 	/// Queues TSP event `value` with this surface's `sf`.
 	pub fn event(&mut self, mut value: Value) {
 		if let Some(obj) = value.as_object_mut() {
@@ -1099,6 +1125,38 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 				if let Some(target) = p.str("href").or_else(|| p.str("path")) {
 					cx.st.out.push(Output::Open(target.to_owned()));
 				}
+			},
+			"zoom" => {
+				// The images beside it step with it (a message's attachments).
+				let zoomed = |n: &Node| {
+					let p = Props(n.props());
+					let blob = p.str("blob").filter(|_| n.kind() == Kind::Image)?;
+					cx.env.surfaces.blob(blob)?;
+					Some((n.id().to_owned(), Zoomed {
+						blob: blob.to_owned(),
+						name: p
+							.str("alt")
+							.or_else(|| p.str("title"))
+							.unwrap_or_default()
+							.to_owned(),
+						href: p.str("href").or_else(|| p.str("path")).map(str::to_owned),
+					}))
+				};
+				let doc = cx.doc();
+				let row: Vec<(String, Zoomed)> = node
+					.parent()
+					.and_then(|p| doc.get(p))
+					.map(|p| doc.children(p).filter_map(zoomed).collect())
+					.unwrap_or_default();
+				let at = row.iter().position(|(n, _)| *n == id);
+				let (images, at) = match at {
+					Some(at) => (row.into_iter().map(|(_, z)| z).collect(), at),
+					None => match zoomed(node) {
+						Some((_, z)) => (vec![z], 0),
+						None => continue,
+					},
+				};
+				cx.st.out.push(Output::Zoom { images, at });
 			},
 			"select" | "activate" => {
 				// The list an item belongs to; a lone node is its own list.

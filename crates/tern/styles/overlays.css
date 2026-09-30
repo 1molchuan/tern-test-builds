@@ -107,6 +107,39 @@
   box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.45),0 0 0 3px rgba(var(--accent-rgb),.12)}
 .tn-rename-s{display:flex;gap:10px;padding:0 2px;font:11px var(--mono);color:var(--t4)}
 
+/* ---------- image lightbox (lightbox.rs): the image over a dark scrim, a quiet bar on
+   top, round side buttons for the images beside it; under menus (95) and toasts */
+.tn-lb{position:fixed;inset:0;z-index:92;display:flex;flex-direction:column;outline:none;
+  background:rgba(6,6,8,.95);-webkit-backdrop-filter:blur(14px) saturate(120%);backdrop-filter:blur(14px) saturate(120%);
+  animation:tnLbIn .2s var(--out)}
+@keyframes tnLbIn{from{opacity:0}}
+.tn-lb-bar{flex:none;display:flex;align-items:center;gap:10px;height:48px;padding:0 10px 0 20px}
+.tn-lb-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:550 13px/1 var(--sans);letter-spacing:-.006em;color:var(--t1)}
+.tn-lb-count{flex:none;font:12px/1 var(--mono);font-variant-numeric:tabular-nums;color:var(--t3)}
+.tn-lb-tools{flex:none;margin-left:auto;display:flex;align-items:center}
+.tn-lb-open{flex:none;gap:6px}
+.tn-lb-open.off{display:none}
+.tn-lb-open .ico{width:13px;height:13px}
+.tn-lb-close{flex:none;width:30px;height:30px;border-radius:8px}
+.tn-lb-close .ico{width:15px;height:15px}
+.tn-lb-frame{position:relative;flex:1;min-height:0;display:flex;margin:0 72px 32px;animation:tnLbZoom .24s var(--out)}
+@keyframes tnLbZoom{from{opacity:0;transform:scale(.96)}}
+.tn-lb .ed-img{flex:1}
+/* the stage holds focus for its keys the whole time: no ring around the frame */
+.tn-lb .ed-img-stage:focus-visible{box-shadow:none}
+.tn-lb-nav{position:absolute;top:50%;display:none;width:40px;height:40px;margin-top:-4px;border-radius:50%;
+  background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);color:var(--t1)}
+.tn-lb.gallery .tn-lb-nav{display:grid;place-items:center}
+.tn-lb-nav:hover{background:rgba(255,255,255,.16)}
+.tn-lb-nav .ico{width:18px;height:18px}
+.tn-lb-nav.prev{left:16px}
+.tn-lb-nav.prev .ico{transform:scaleX(-1)}
+.tn-lb-nav.next{right:16px}
+.tn-lb-err{margin:auto;display:flex;flex-direction:column;align-items:center;gap:6px;max-width:420px;text-align:center}
+.tn-lb-err-t{font:550 14px var(--sans);color:var(--t1)}
+.tn-lb-err-s{font:12px var(--mono);color:var(--t3);overflow-wrap:anywhere}
+@media (prefers-reduced-motion:reduce){.tn-lb,.tn-lb-frame{animation:none}}
+
 /* ---------- menus */
 .pop .mi{height:32px;font-size:13px;white-space:nowrap}
 .pop .mi .ico{width:15px;height:15px;flex:none}

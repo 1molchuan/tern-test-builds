@@ -584,6 +584,7 @@ pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
 		frames |= view.tick(ui, doc.as_deref_mut(), now, window);
 	}
 	frames |= super::quicklook::tick(app, window);
+	frames |= super::lightbox::tick(app);
 	stencil_editor::work::drive(&mut app.ui);
 	frames
 }
@@ -2688,6 +2689,12 @@ impl EditorHost for Tern {
 	}
 
 	fn menu(&mut self, id: u64, x: f32, y: f32, at: MenuContext) {
+		if id == super::lightbox::BLOCK {
+			if let MenuContext::Image { pixel } = at {
+				super::lightbox::menu(self, x, y, pixel.is_some());
+			}
+			return;
+		}
 		menu(self, id, x, y, &at);
 	}
 
@@ -2756,7 +2763,7 @@ impl EditorHost for Tern {
 	}
 
 	fn activate(&mut self, id: u64) {
-		if id == super::quicklook::BLOCK {
+		if id == super::quicklook::BLOCK || id == super::lightbox::BLOCK {
 			return;
 		}
 		super::menus::close(self);
@@ -2764,6 +2771,27 @@ impl EditorHost for Tern {
 			self.session.focus(id);
 			self.render();
 		}
+	}
+
+	fn image(&mut self, id: u64) -> Option<stencil_editor::ImageMut<'_, Self>> {
+		if id == super::lightbox::BLOCK {
+			return super::lightbox::image(self);
+		}
+		let EditorMut { ui, view, .. } = self.editor(id)?;
+		Some(stencil_editor::ImageMut { ui, view: view.image_mut()? })
+	}
+
+	fn copy_image(&mut self, _id: u64, image: &stencil_image::Bitmap) {
+		self.system.set_clipboard(stencil_window::ClipboardData {
+			image: Some(stencil_window::Image {
+				width:    image.width,
+				height:   image.height,
+				scale:    1.0,
+				pixels:   Arc::from(image.pixels.as_slice()),
+				template: false,
+			}),
+			..stencil_window::ClipboardData::default()
+		});
 	}
 
 	fn request_paste(&mut self, _id: u64) {

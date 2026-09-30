@@ -50,6 +50,7 @@ pub mod hosts;
 pub mod inbox;
 mod keymap;
 mod keys;
+pub mod lightbox;
 pub mod melt;
 pub mod menus;
 #[cfg(not(target_arch = "wasm32"))]
@@ -236,6 +237,8 @@ pub struct Tern {
 	pub files:        file::Files,
 	/// The force-click peek over a file block.
 	pub quicklook:    quicklook::QuickLook,
+	/// A surface image shown large.
+	pub lightbox:     lightbox::Lightbox,
 	/// Scripts driving browser blocks' pages ([`automation`]).
 	pub automation:   automation::Automation,
 	/// `tern open --wait` commands of the programs this window runs.
@@ -315,6 +318,7 @@ impl Tern {
 			pip: pip::Pips::default(),
 			files: file::Files::default(),
 			quicklook: quicklook::QuickLook::default(),
+			lightbox: lightbox::Lightbox::default(),
 			automation: automation::Automation::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			opens: open::Opens::default(),

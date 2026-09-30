@@ -26,7 +26,7 @@
 //!         Output::Event(ev) => screen.surface_event(&ev),
 //!         Output::Copy(text) => clipboard.write(text),
 //!         Output::Open(url) => system.open(url),
-//!         Output::Menu { .. } | Output::Reveal { .. } => { /* host UI */ },
+//!         Output::Menu { .. } | Output::Reveal { .. } | Output::Zoom { .. } => { /* host UI */ },
 //!     }
 //! }
 //! ```

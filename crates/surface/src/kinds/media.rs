@@ -15,7 +15,9 @@
 //!   DOM when shown: `div.sf-img > div.sf-img-frame[role=img]`. The upload is
 //!   released in [`unmount`] or when the blob changes. A blob arriving after
 //!   its image drew shows on the node's next change. `builtin` names an image
-//!   Tern ships ([`BUILTIN_IMAGES`]), drawn instead of any blob.
+//!   Tern ships ([`BUILTIN_IMAGES`]), drawn instead of any blob. A click on a
+//!   drawn blob image (`.sf-zoom`, a zoom-in cursor) zooms it (§11.2 `zoom`:
+//!   [`crate::Output::Zoom`]) unless the node has a click action of its own.
 
 use std::rc::Rc;
 
@@ -24,7 +26,7 @@ use stencil_image::{Format, Limits};
 use stencil_kit::MarkdownHandle;
 use stencil_term::{Kind, Node};
 use stencil_ui::{
-	HasUi, ImageKey, NodeId, PaintCx, Tag, Ui,
+	EventKind, HasUi, ImageKey, NodeId, PaintCx, Tag, Ui,
 	gfx::{self, ImageData, ImageFormat},
 };
 
@@ -47,9 +49,26 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	match node.kind() {
 		Kind::Math => math(cx, node, m),
-		Kind::Image => image(cx, node, m),
+		Kind::Image => {
+			if pass.first {
+				zoom_on_click(cx, node, m);
+			}
+			image(cx, node, m);
+		},
 		_ => {},
 	}
+}
+
+/// A click on the drawn image zooms it (see the module docs).
+fn zoom_on_click<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
+	let (id, el) = (node.id().to_owned(), m.el);
+	cx.on(el, EventKind::Click, move |st, ui, ev| {
+		if st.has_click(&id) || !ui.has_class(el, "sf-zoom") {
+			return;
+		}
+		ev.stop();
+		crate::view::run_action(st, ui, &id, "zoom", ev);
+	});
 }
 
 /// The markdown source that typesets `tex`: a `$$` block for display math,
@@ -118,13 +137,13 @@ struct Shown {
 	/// The `builtin` name, empty for none.
 	builtin: String,
 	/// The blob id.
-	blob:  String,
+	blob:    String,
 	/// `alt`.
-	alt:   String,
+	alt:     String,
 	/// `w`, `h` (source px).
-	size:  (Option<f32>, Option<f32>),
+	size:    (Option<f32>, Option<f32>),
 	/// The `max.h` bound in px.
-	max_h: Option<f32>,
+	max_h:   Option<f32>,
 }
 
 /// A drawn `image` node.
@@ -220,15 +239,13 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				.map(stencil_term::Blob::bytes)
 		});
 		let missing = match (svg, blob) {
-			(Some(svg), _) => {
-				match mount_svg(ui, el, svg, &format!("sf{}", node.id())) {
-					None => Some(Missing::Undecodable),
-					Some(pixels) => {
-						s.vector = true;
-						s.pixels = pixels;
-						None
-					},
-				}
+			(Some(svg), _) => match mount_svg(ui, el, svg, &format!("sf{}", node.id())) {
+				None => Some(Missing::Undecodable),
+				Some(pixels) => {
+					s.vector = true;
+					s.pixels = pixels;
+					None
+				},
 			},
 			(None, None) => Some(Missing::Absent),
 			(None, Some(blob)) => match decode(blob.bytes()) {
@@ -251,6 +268,7 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			(None, Some(why)) => placeholder(ui, el, &shown.alt, why),
 		}
 		ui.toggle_class(el, "missing", s.key.is_none() && !s.vector);
+		ui.toggle_class(el, "sf-zoom", builtin.is_none() && (s.key.is_some() || s.vector));
 	}
 	if s.vector
 		&& let Some(&svg) = ui.children(el).first()
@@ -604,7 +622,12 @@ mod tests {
 		let mut classes = Vec::new();
 		let mut stack = vec![&omp.root];
 		while let Some(el) = stack.pop() {
-			classes.extend(el.attrs.iter().filter(|(n, _)| *n == "class").map(|(_, v)| v.as_str()));
+			classes.extend(
+				el.attrs
+					.iter()
+					.filter(|(n, _)| *n == "class")
+					.map(|(_, v)| v.as_str()),
+			);
 			stack.extend(el.children.iter().filter_map(|c| match c {
 				SvgChild::El(el) => Some(el),
 				SvgChild::Text(_) => None,

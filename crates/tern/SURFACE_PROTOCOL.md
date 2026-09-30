@@ -336,6 +336,7 @@ Keys still reach the program as pty input: kitty keyboard protocol, bracketed pa
 | `toggle` | Tern flips `collapsed` locally | `{"ev":"toggle","id","key","collapsed"}` |
 | `copy` | Tern copies the node's text (markdown source for `md`, raw text for `code`/`ansi`) | none |
 | `open` | Tern opens the node's `href`/path through the system | none |
+| `zoom` | Tern shows the `image` large in its viewer (zoom, pan, ←/→ through the images beside it; Esc closes). An image without a click action of its own zooms on click. | none |
 | `select` | program | `{"ev":"select","id","item"}` |
 | `activate` | program | `{"ev":"activate","id","item"}` (double-click / ⏎-equivalent) |
 | `<custom>` | program | `{"ev":"action","id","act","mods"}` |

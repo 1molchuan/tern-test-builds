@@ -138,6 +138,11 @@
 /* ---------- image */
 .sf-img{display:block;min-width:0}
 .sf-img-frame{display:block;max-width:100%;border-radius:6px;box-shadow:0 0 0 1px var(--l1)}
+/* a click zooms it (Output::Zoom): the frame brightens its ring on hover */
+.sf-image.sf-zoom{cursor:zoom-in}
+.sf-image.sf-zoom .sf-img-frame{transition:box-shadow .15s var(--ease),opacity .15s var(--ease)}
+.sf-image.sf-zoom:hover .sf-img-frame{box-shadow:0 0 0 1px var(--l3)}
+.sf-image.sf-zoom:active .sf-img-frame{opacity:.85}
 .sf-img-card{display:inline-flex;align-items:center;gap:8px;max-width:100%;height:calc(2 * var(--sf-lh));padding:0 12px 0 10px;border-radius:8px;
   border:1px dashed var(--l3);background:var(--sf-shade);font:12px/1.3 var(--sans);color:var(--t3);user-select:none;-webkit-user-select:none}
 .sf-img-ic{flex:none;display:grid;place-items:center;width:16px;height:16px}
