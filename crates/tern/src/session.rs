@@ -401,6 +401,22 @@ pub struct Toast {
 	pub sub:   String,
 }
 
+/// Shell completion traffic for the window's popover
+/// ([`crate::view::complete`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Completing {
+	/// The focused pane's shell asked, and the request was acked.
+	Asked {
+		/// The pane.
+		pane:    u64,
+		/// Its candidates.
+		request: stencil_term::completion::Request,
+	},
+	/// Pane `.0`'s shell moved on (a command started or finished): its
+	/// completion widget is gone, so an open popover closes unanswered.
+	Moved(u64),
+}
+
 /// Everything Tern shows.
 pub struct Session {
 	/// Named sessions, in the order the switcher lists them (never empty).
@@ -423,6 +439,8 @@ pub struct Session {
 	pub toasts:         Vec<Toast>,
 	/// Text a program copied (OSC 52) for the view to put on the clipboard.
 	pub clipboard:      Option<String>,
+	/// Completion requests and prompt changes for the view, oldest first.
+	pub completions:    Vec<Completing>,
 	/// Browser automation ops the daemons relayed, oldest first, for the
 	/// view to run ([`Self::take_browser_calls`]).
 	browser_calls:      Vec<web::BrowserCall>,
@@ -495,6 +513,8 @@ impl Session {
 	/// [`Self::set_wake`]). `ephemeral`: never save settings.
 	pub fn new(settings: Settings, dir: PathBuf, ephemeral: bool) -> Self {
 		let native_surfaces = settings.native_surfaces;
+		let command_lenses = settings.command_lenses;
+		let native_completion = settings.native_completion;
 		let names = if ephemeral {
 			NAME_SEED
 		} else {
@@ -516,6 +536,7 @@ impl Session {
 			},
 			toasts: Vec::new(),
 			clipboard: None,
+			completions: Vec::new(),
 			browser_calls: Vec::new(),
 			window_focused: true,
 			colors: stencil_term::Theme::default(),
@@ -543,6 +564,8 @@ impl Session {
 				enabled:       native_surfaces,
 				dark:          true,
 				reduce_motion: false,
+				lenses:        command_lenses,
+				complete:      native_completion,
 			},
 			clock_origin: (!ephemeral).then(Instant::now),
 			git: crate::gitinfo::GitInfo::default(),
@@ -838,7 +861,13 @@ impl Session {
 			return;
 		};
 		let surfaces = self.surface_env;
-		let env = self.open_env(id);
+		let mut env = self.open_env(id);
+		if self.settings.command_lenses {
+			env.push((String::from(crate::settings::LENSES_ENV), String::from("1")));
+		}
+		if self.settings.native_completion {
+			env.push((String::from(crate::settings::COMPLETE_ENV), String::from("1")));
+		}
 		let args: Vec<&str> = args.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
 			program,
@@ -1720,8 +1749,13 @@ impl Session {
 	/// and programs with an open surface get `theme`/`motion` events when
 	/// they flip.
 	pub fn set_surface_view(&mut self, dark: bool, reduce_motion: bool) {
-		let env =
-			stencil_term::SurfaceEnv { enabled: self.settings.native_surfaces, dark, reduce_motion };
+		let env = stencil_term::SurfaceEnv {
+			enabled: self.settings.native_surfaces,
+			dark,
+			reduce_motion,
+			lenses: self.settings.command_lenses,
+			complete: self.settings.native_completion,
+		};
 		let was = self.surface_env;
 		if env == was {
 			return;
@@ -2013,6 +2047,7 @@ impl Session {
 						pane.cwd = path;
 					},
 					Event::CommandStarted { cmdline } => {
+						self.completions.push(Completing::Moved(pane.id));
 						pane.running = Some(Running { line: cmdline, started: Instant::now() });
 						pane.surfaced = false;
 					},
@@ -2030,6 +2065,7 @@ impl Session {
 						}
 					},
 					Event::CommandFinished { exit_status } => {
+						self.completions.push(Completing::Moved(pane.id));
 						let Some(run) = pane.running.take() else {
 							continue;
 						};
@@ -2077,6 +2113,15 @@ impl Session {
 					Event::ClipboardPermission(request) => {
 						term
 							.respond(|s| s.resolve_clipboard_permission(&request, PermissionAnswer::Deny));
+					},
+					// Only the window showing the focused pane answers (the
+					// daemon never does); unanswered, the widget falls back to
+					// the shell's own listing.
+					Event::Completion(request) if seen && self.settings.native_completion => {
+						term.write(&stencil_term::completion::ack(request.id));
+						self
+							.completions
+							.push(Completing::Asked { pane: pane.id, request });
 					},
 					Event::TransferRequest(request) => {
 						term.respond(|s| s.permit_transfer(&request.id, false));

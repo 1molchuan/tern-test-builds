@@ -95,6 +95,8 @@
 .sf-ln.mk{background:rgba(var(--tc),.08);box-shadow:inset 2px 0 0 rgba(var(--tc),.7)}
 .sf-ln.mk .sf-gut{color:rgb(var(--tc))}
 [data-theme=dark] .sf-ln.mk{background:rgba(var(--tc),.11)}
+.sf-ln.mk .sf-em{background:rgba(var(--tc),.24);border-radius:3px}
+[data-theme=dark] .sf-ln.mk .sf-em{background:rgba(var(--tc),.3)}
 
 /* ---------- diff */
 /* inside a card the card is the frame: the diff sits flush in its body */

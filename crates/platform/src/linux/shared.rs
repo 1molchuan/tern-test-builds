@@ -3,22 +3,31 @@
 //! the event loop [`run`] drives until the last window closes.
 
 use std::{
-	cell::{Cell, RefCell},
-	io,
+	cell::{Cell, OnceCell, RefCell},
+	fs::File,
+	io::{self, Write},
 	os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
 	rc::Rc,
 	sync::Arc,
 };
 
 use parking_lot::Mutex;
+use stencil_color::Rgba8;
 use wayland_client::{
 	Connection, EventQueue, QueueHandle,
 	backend::WaylandError,
 	globals::{GlobalList, registry_queue_init},
 	protocol::{
-		wl_compositor::WlCompositor, wl_data_device::WlDataDevice,
-		wl_data_device_manager::WlDataDeviceManager, wl_keyboard::WlKeyboard, wl_output::WlOutput,
-		wl_pointer::WlPointer, wl_seat::WlSeat, wl_shm::WlShm, wl_touch::WlTouch,
+		wl_buffer::WlBuffer,
+		wl_compositor::WlCompositor,
+		wl_data_device::WlDataDevice,
+		wl_data_device_manager::WlDataDeviceManager,
+		wl_keyboard::WlKeyboard,
+		wl_output::WlOutput,
+		wl_pointer::WlPointer,
+		wl_seat::WlSeat,
+		wl_shm::{self, WlShm},
+		wl_touch::WlTouch,
 	},
 };
 use wayland_protocols::{
@@ -44,6 +53,10 @@ use wayland_protocols::{
 		decoration::zv1::client::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
 		shell::client::xdg_wm_base::XdgWmBase,
 		system_bell::v1::client::xdg_system_bell_v1::XdgSystemBellV1,
+		toplevel_icon::v1::client::{
+			xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1,
+			xdg_toplevel_icon_v1::XdgToplevelIconV1,
+		},
 	},
 };
 
@@ -57,7 +70,11 @@ use super::{
 	now,
 	window::{self, Win},
 };
-use crate::{App, Event, Point, WindowOptions, conventions::Held};
+use crate::{App, Event, Point, WindowOptions, app_identity, conventions::Held};
+
+/// Largest app icon render handed to the compositor as a toplevel icon
+/// (the 1024 px one would take 4 MiB of shared memory).
+const TOPLEVEL_ICON_MAX: u32 = 512;
 
 /// The globals the host binds once.
 pub struct Globals {
@@ -65,7 +82,7 @@ pub struct Globals {
 	pub compositor:   WlCompositor,
 	/// Toplevel windows.
 	pub wm_base:      XdgWmBase,
-	/// Shared-memory buffers (cursor themes, drag icons).
+	/// Shared-memory buffers (cursor themes, drag icons, toplevel icons).
 	pub shm:          Option<WlShm>,
 	/// The seat (the first one the compositor announces).
 	pub seat:         Option<WlSeat>,
@@ -89,6 +106,17 @@ pub struct Globals {
 	pub gestures:     Option<ZwpPointerGesturesV1>,
 	/// The system bell.
 	pub bell:         Option<XdgSystemBellV1>,
+	/// Window icons (`xdg_toplevel_icon_manager_v1`, staging).
+	pub icons:        Option<XdgToplevelIconManagerV1>,
+}
+
+/// The app's icon as an `xdg_toplevel_icon_v1`, made once and set on
+/// every window.
+struct ToplevelIcon {
+	/// The icon.
+	icon:     XdgToplevelIconV1,
+	/// Its pixel data, which must outlive it.
+	_buffers: Vec<WlBuffer>,
 }
 
 /// A connected output (monitor).
@@ -307,6 +335,8 @@ pub struct Shared {
 	pub waker:      Arc<Waker>,
 	/// The desktop's appearance.
 	pub appearance: Cell<Appearance>,
+	/// The app's toplevel icon, made with the first window.
+	icon:           OnceCell<Option<ToplevelIcon>>,
 	/// Id of the next window.
 	next_window:    Cell<u64>,
 	/// The app asked to quit.
@@ -336,6 +366,7 @@ impl Shared {
 			activation:   list.bind(&qh, 1..=1, ()).ok(),
 			gestures:     list.bind(&qh, 1..=1, ()).ok(),
 			bell:         list.bind(&qh, 1..=1, ()).ok(),
+			icons:        list.bind(&qh, 1..=1, ()).ok(),
 		};
 		let waker =
 			Waker::new().map_err(|err| format!("cannot create the event loop's waker: {err}"))?;
@@ -351,6 +382,7 @@ impl Shared {
 			cursors,
 			waker: Arc::new(waker),
 			appearance: Cell::new(Appearance::default()),
+			icon: OnceCell::new(),
 			next_window: Cell::new(1),
 			quitting: Cell::new(false),
 		};
@@ -378,6 +410,85 @@ impl Shared {
 			refresh: 0,
 			scale: 1,
 		});
+	}
+
+	/// A `width` × `height` shared-memory buffer holding straight-alpha
+	/// `pixels` (as premultiplied ARGB); `None` without `wl_shm` or when
+	/// `pixels` falls short.
+	pub fn shm_buffer(&self, width: u32, height: u32, pixels: &[Rgba8]) -> Option<WlBuffer> {
+		let shm = self.globals.shm.as_ref()?;
+		let count = width as usize * height as usize;
+		let stride = width as usize * 4;
+		let size = stride * height as usize;
+		if count == 0 || pixels.len() < count {
+			return None;
+		}
+		// SAFETY: the name is NUL-terminated; the result is checked.
+		let fd = unsafe { libc::memfd_create(c"stencil-shm".as_ptr(), libc::MFD_CLOEXEC) };
+		if fd < 0 {
+			return None;
+		}
+		// SAFETY: a new descriptor owned by nobody else.
+		let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+		let mut bytes = Vec::with_capacity(size);
+		for pixel in &pixels[..count] {
+			let [r, g, b, a] = pixel.0;
+			let premul = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
+			bytes.extend_from_slice(&[premul(b), premul(g), premul(r), a]);
+		}
+		let mut file = File::from(fd);
+		file.write_all(&bytes).ok()?;
+		let pool = shm.create_pool(file.as_fd(), size as i32, &self.qh, ());
+		let buffer = pool.create_buffer(
+			0,
+			width as i32,
+			height as i32,
+			stride as i32,
+			wl_shm::Format::Argb8888,
+			&self.qh,
+			(),
+		);
+		pool.destroy();
+		Some(buffer)
+	}
+
+	/// The app's icon for toplevels: named after the app id (the themed
+	/// icon `register_associations` installs) with the app's square PNG
+	/// renders up to [`TOPLEVEL_ICON_MAX`] as pixel data. `None` when the
+	/// compositor lacks `xdg_toplevel_icon_manager_v1` or the app has no
+	/// icon; docks then match windows by app id to the desktop entry.
+	pub fn toplevel_icon(&self) -> Option<&XdgToplevelIconV1> {
+		self
+			.icon
+			.get_or_init(|| {
+				let manager = self.globals.icons.as_ref()?;
+				let app = app_identity();
+				let art = app.icon?;
+				let icon = manager.create_icon(&self.qh, ());
+				icon.set_name(app.id.clone());
+				let buffers = art
+					.png
+					.iter()
+					.filter(|&&(px, _)| px <= TOPLEVEL_ICON_MAX)
+					.filter_map(|&(_, png)| {
+						let image = stencil_image::decode(
+							stencil_image::Format::Png,
+							png,
+							stencil_image::Limits::NONE,
+						)
+						.ok()?;
+						if image.width != image.height {
+							return None;
+						}
+						let buffer = self.shm_buffer(image.width, image.height, &image.pixels)?;
+						icon.add_buffer(&buffer, 1);
+						Some(buffer)
+					})
+					.collect();
+				Some(ToplevelIcon { icon, _buffers: buffers })
+			})
+			.as_ref()
+			.map(|icon| &icon.icon)
 	}
 
 	/// A fresh window id.

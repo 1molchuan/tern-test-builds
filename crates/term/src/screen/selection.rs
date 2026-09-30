@@ -289,7 +289,8 @@ impl Screen {
 				continue;
 			};
 			if let Some(surface) = line.surface.and_then(|key| self.surfaces.get(key)) {
-				let mut text = surface.doc().text();
+				// A lens block reads as its output, not its native view.
+				let mut text = surface.block_text().unwrap_or_else(|| surface.doc().text());
 				if !insert_newlines || abs == y_limit {
 					text.truncate(text.trim_end_matches('\n').len());
 				} else if !text.ends_with('\n') {

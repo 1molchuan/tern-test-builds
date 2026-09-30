@@ -197,14 +197,21 @@ impl Screen {
 	}
 
 	/// The shell printed a prompt (OSC 133;A), so the program is gone and the
-	/// shell has the pane back: every surface is discarded, the ones the
-	/// program already closed with `keep:true` included, the way leaving the
-	/// alternate screen takes the program's screen with it. Nothing answers
-	/// the program any more until something asks or opens a surface (an
-	/// `adopt` after `fg` hears `gone` and starts over).
+	/// shell has the pane back: every program surface is discarded, the ones
+	/// the program already closed with `keep:true` included, the way leaving
+	/// the alternate screen takes the program's screen with it. Lens blocks
+	/// are command output and stay. Nothing answers the program any more
+	/// until something asks or opens a surface (an `adopt` after `fg` hears
+	/// `gone` and starts over).
 	pub(super) fn discard_surfaces(&mut self) {
 		self.surfaces.gone = true;
-		let all: Vec<SurfaceId> = self.surfaces.list.iter().map(Surface::key).collect();
+		let all: Vec<SurfaceId> = self
+			.surfaces
+			.list
+			.iter()
+			.filter(|s| s.mode != SurfaceMode::Block)
+			.map(Surface::key)
+			.collect();
 		for key in all {
 			self.remove_surface(key);
 		}
@@ -338,7 +345,7 @@ impl Screen {
 	}
 
 	/// `o`: open, adopt, or (with the private `key=` parameter of a
-	/// snapshot) restore a surface.
+	/// snapshot) restore a surface; lens blocks only come back this way.
 	fn surface_open(&mut self, message: &Message, body: &Value) {
 		let Some(id) = body
 			.get("id")
@@ -351,6 +358,7 @@ impl Screen {
 		let mode = match body.get("mode").and_then(Value::as_str) {
 			None | Some("inline") => SurfaceMode::Inline,
 			Some("screen") => SurfaceMode::Screen,
+			Some("block") if self.surfaces_restoring => SurfaceMode::Block,
 			Some(other) => {
 				self.surface_error(Some(id), None, format!("unknown mode {other}"));
 				return;
@@ -382,16 +390,19 @@ impl Screen {
 					self.surface_error(Some(id), None, "inline surfaces need the main screen".into());
 					return;
 				},
-				SurfaceMode::Inline => Buffer::Main,
+				SurfaceMode::Inline | SurfaceMode::Block => Buffer::Main,
 				SurfaceMode::Screen => self.surfaces.active(),
 			};
 			(self.surfaces.allocate(), buffer)
 		};
-		self.crash_close(buffer, mode);
+		if mode != SurfaceMode::Block {
+			self.crash_close(buffer, mode);
+		}
 		if restored.is_none() && mode == SurfaceMode::Inline {
 			self.anchor_inline(key);
 		}
 		let mut surface = Surface::new(key, id, mode, buffer);
+		surface.closed = mode == SurfaceMode::Block;
 		surface.title = title;
 		surface.role = role;
 		self.surfaces.insert(surface);
@@ -437,7 +448,16 @@ impl Screen {
 			return;
 		};
 		let seq = body.get("s").and_then(Value::as_u64).unwrap_or(0);
-		let Some(key) = self.surfaces.open_by_id(sf) else {
+		let restored_block = || {
+			self
+				.surfaces
+				.list
+				.iter()
+				.rfind(|s| s.mode == SurfaceMode::Block && s.id == sf)
+				.map(Surface::key)
+				.filter(|_| self.surfaces_restoring)
+		};
+		let Some(key) = self.surfaces.open_by_id(sf).or_else(restored_block) else {
 			self.surface_error(Some(sf), Some(seq), format!("unknown surface {sf}"));
 			return;
 		};
@@ -583,10 +603,14 @@ impl Screen {
 		}
 	}
 
-	/// Removes `key` and forgets its anchors.
-	fn remove_surface(&mut self, key: SurfaceId) {
+	/// Removes `key` and forgets its anchors; a block still capturing stops
+	/// (its output goes to the grid from here on).
+	pub(super) fn remove_surface(&mut self, key: SurfaceId) {
 		if self.surfaces.remove(key).is_none() {
 			return;
+		}
+		if self.lens.as_ref().is_some_and(|c| c.key() == key) {
+			self.lens = None;
 		}
 		self.surface_anchors.retain(|(_, k)| *k != key);
 		for line in self
@@ -617,7 +641,10 @@ impl Screen {
 
 	/// Turns the cursor row into the anchor row of `key` (after ending a row
 	/// that holds text) and moves the cursor to the start of the next row.
-	fn anchor_inline(&mut self, key: SurfaceId) {
+	/// Returns what that replaced, so a lens block can take it back.
+	pub(super) fn anchor_inline(&mut self, key: SurfaceId) -> Anchored {
+		let cursor = (self.cursor.row, self.cursor.col, self.cursor.wrap_pending);
+		let start = self.pushed;
 		let row = self.cursor.row;
 		let occupied = self.cursor.col > 0
 			|| self.cursor.wrap_pending
@@ -628,20 +655,31 @@ impl Screen {
 			self.control(b'\r');
 			self.index();
 		}
+		let before = self.pushed - start;
 		let row = self.cursor.row;
 		self.clear_selection_on_line(row);
 		let mut line = self.default_line();
 		line.surface = Some(key);
-		self.grid[row] = line;
-		if let Some(above) = row.checked_sub(1) {
-			self.grid[above].wrapped = false;
-		}
+		let replaced = std::mem::replace(&mut self.grid[row], line);
+		let above_wrapped = row
+			.checked_sub(1)
+			.map(|above| std::mem::replace(&mut self.grid[above].wrapped, false));
 		self.control(b'\r');
 		self.index();
+		Anchored {
+			row,
+			replaced,
+			above_wrapped,
+			cursor,
+			before,
+			after: self.pushed - start - before,
+			pushed: self.pushed,
+			size: (self.cols, self.rows),
+		}
 	}
 
-	/// After a feed: drops inline surfaces whose anchor row was erased or
-	/// scrolled away inside the grid.
+	/// After a feed: drops anchored surfaces (inline ones and blocks) whose
+	/// anchor row was erased or scrolled away inside the grid.
 	pub(super) fn sweep_surface_anchors(&mut self) {
 		if self.surfaces_restoring {
 			return;
@@ -650,7 +688,7 @@ impl Screen {
 			.surfaces
 			.list
 			.iter()
-			.filter(|s| s.mode == SurfaceMode::Inline)
+			.filter(|s| s.mode != SurfaceMode::Screen)
 			.count();
 		if inline == 0 {
 			return;
@@ -670,7 +708,7 @@ impl Screen {
 			.surfaces
 			.list
 			.iter()
-			.filter(|s| s.mode == SurfaceMode::Inline)
+			.filter(|s| s.mode != SurfaceMode::Screen)
 			.map(Surface::key)
 			.filter(|key| {
 				!in_grid.contains(key)
@@ -741,8 +779,10 @@ impl Screen {
 		}
 	}
 
-	/// RIS: every surface, blob and chunk is forgotten; nothing is reported.
+	/// RIS: every surface, blob and chunk is forgotten, a capture included;
+	/// nothing is reported.
 	pub(super) fn surfaces_reset(&mut self) {
+		self.lens = None;
 		for key in self.surfaces.reset() {
 			self.events.push(Event::SurfaceChanged(key));
 		}
@@ -757,17 +797,19 @@ impl Screen {
 		}
 	}
 
-	/// Evicts under the retention budget: closed surfaces whole, oldest
-	/// first, then the oldest settled `main` children of open ones (which
-	/// their programs hear about with `gone`).
-	fn enforce_surface_budget(&mut self) {
+	/// Evicts under the retention budget: closed surfaces whole (lens blocks
+	/// included, bar the one capturing), oldest first, then the oldest
+	/// settled `main` children of open ones (which their programs hear about
+	/// with `gone`).
+	pub(super) fn enforce_surface_budget(&mut self) {
 		let budget = self.surfaces.budget;
+		let capturing = self.lens.as_ref().map(|c| c.key());
 		while self.surfaces.weight() > budget {
 			let closed = self
 				.surfaces
 				.list
 				.iter()
-				.find(|s| s.closed)
+				.find(|s| s.closed && Some(s.key) != capturing)
 				.map(Surface::key);
 			if let Some(key) = closed {
 				self.remove_surface(key);
@@ -829,7 +871,7 @@ impl Screen {
 	}
 
 	/// Tells the embedder `key` changed, once per run of changes.
-	fn surface_changed(&mut self, key: SurfaceId) {
+	pub(super) fn surface_changed(&mut self, key: SurfaceId) {
 		if self.events.last() != Some(&Event::SurfaceChanged(key)) {
 			self.events.push(Event::SurfaceChanged(key));
 		}
@@ -877,10 +919,11 @@ impl Screen {
 		self.surface_messages(order, false)
 	}
 
-	/// The main screen's inline surfaces as [`Screen::seed_surfaces`]
-	/// replays them (the next surface handle, then the TSP messages), every
-	/// one closed and kept: a screen whose program is gone (a pane restored
-	/// after its daemon crashed) shows their last documents read-only in its
+	/// The main screen's inline surfaces and lens blocks as
+	/// [`Screen::seed_surfaces`] replays them (the next surface handle, then
+	/// the TSP messages), every one closed and kept (a block still running
+	/// is restored done): a screen whose program is gone (a pane restored after
+	/// its daemon crashed) shows their last documents read-only in its
 	/// scrollback, where their anchor rows went.
 	#[must_use]
 	pub fn history_surfaces(&self) -> (u32, Vec<u8>) {
@@ -888,7 +931,7 @@ impl Screen {
 			.surfaces
 			.list
 			.iter()
-			.filter(|s| s.mode == SurfaceMode::Inline && s.buffer == Buffer::Main);
+			.filter(|s| s.mode != SurfaceMode::Screen && s.buffer == Buffer::Main);
 		(self.surfaces.next, self.surface_messages(order, true))
 	}
 
@@ -896,11 +939,13 @@ impl Screen {
 	/// scrollback holding their anchor rows arrives
 	/// ([`Screen::restore_history`]), which binds them there.
 	pub fn seed_surfaces(&mut self, next: u32, bytes: &[u8]) {
-		self.restore_surfaces(next, bytes);
+		self.restore_surfaces(next, bytes, false);
 	}
 
 	/// `order`'s surfaces as TSP messages ([`Screen::surfaces_snapshot`]);
-	/// with `close`, each closes (kept on screen) after its document.
+	/// with `close`, each closes (kept on screen) after its document. Lens
+	/// blocks are `o` with `mode:"block"` and their document, never closed
+	/// by message (they are closed from the start).
 	fn surface_messages<'a>(
 		&self,
 		order: impl Iterator<Item = &'a Surface>,
@@ -913,6 +958,7 @@ impl Screen {
 			let mode = match surface.mode {
 				SurfaceMode::Inline => "inline",
 				SurfaceMode::Screen => "screen",
+				SurfaceMode::Block => "block",
 			};
 			open.insert("mode".into(), mode.into());
 			if let Some(title) = &surface.title {
@@ -974,21 +1020,23 @@ impl Screen {
 			}
 			let frame = json!({"sf": surface.id, "s": surface.seq, "ops": ops});
 			chunked(&mut out, "f", &format!("c=snap{n}"), frame.to_string().as_bytes());
-			if surface.closed || close {
+			if (surface.closed || close) && surface.mode != SurfaceMode::Block {
 				out.extend_from_slice(&wire::encode("x", &json!({"id": surface.id, "keep": true})));
 			}
 		}
 		out
 	}
 
-	/// Rewrites the `age` of the `elapsed` nodes in `wire` to the current
-	/// clock.
+	/// Rewrites the `age` of the `elapsed` nodes (and running lens blocks)
+	/// in `wire` to the current clock.
 	fn advance_ages(&self, doc: &crate::surface::Document, wire: &mut Value) {
 		let Some(object) = wire.as_object_mut() else {
 			return;
 		};
 		let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
-		if let Some(node) = doc.get(id).filter(|n| n.kind() == Kind::Elapsed)
+		if let Some(node) = doc
+			.get(id)
+			.filter(|n| matches!(n.kind(), Kind::Elapsed | Kind::Block))
 			&& let Some(age) = node.age_at(self.surfaces.clock)
 			&& let Some(Value::Object(props)) = object.get_mut("p")
 		{
@@ -1002,9 +1050,10 @@ impl Screen {
 	}
 
 	/// Replays [`Screen::surfaces_snapshot`] bytes into a freshly restored
-	/// screen. Inline surfaces whose anchor isn't in the grid wait for the
-	/// scrollback ([`Screen::restore_history`]).
-	pub(super) fn restore_surfaces(&mut self, next: u32, bytes: &[u8]) {
+	/// screen. Anchored surfaces whose anchor isn't in the grid wait for the
+	/// scrollback ([`Screen::restore_history`]). With `resume`, a lens block
+	/// that was still running captures again; without, it is done.
+	pub(super) fn restore_surfaces(&mut self, next: u32, bytes: &[u8], resume: bool) {
 		self.surfaces.alt = self.alt_screen();
 		self.surfaces_restoring = true;
 		self.feed(bytes);
@@ -1018,7 +1067,7 @@ impl Screen {
 			.surfaces
 			.list
 			.iter()
-			.filter(|s| s.mode == SurfaceMode::Inline && !in_grid.contains(&s.key))
+			.filter(|s| s.mode != SurfaceMode::Screen && !in_grid.contains(&s.key))
 			.map(Surface::key)
 			.collect();
 		let surfaces = &self.surfaces;
@@ -1031,7 +1080,29 @@ impl Screen {
 				line.surface = None;
 			}
 		}
+		self.lens_restored(resume);
 	}
+}
+
+/// What [`Screen::anchor_inline`] replaced, so a lens block that aborts or
+/// unwraps can give the grid back exactly as it was.
+pub(super) struct Anchored {
+	/// The grid row the anchor was written to.
+	pub(super) row:           usize,
+	/// The line the anchor replaced.
+	pub(super) replaced:      Line,
+	/// The wrap flag of the row above the anchor, which anchoring cleared.
+	pub(super) above_wrapped: Option<bool>,
+	/// The cursor (row, column, wrap pending) before anchoring.
+	pub(super) cursor:        (usize, usize, bool),
+	/// Lines pushed into the scrollback ending a partial row first.
+	pub(super) before:        u64,
+	/// Lines pushed into the scrollback moving below the anchor.
+	pub(super) after:         u64,
+	/// `pushed` once anchored: the grid only still matches while it holds.
+	pub(super) pushed:        u64,
+	/// The grid's (columns, rows) once anchored.
+	pub(super) size:          (usize, usize),
 }
 
 /// Appends `body` as `verb` messages of at most [`SNAPSHOT_CHUNK`] bytes

@@ -61,7 +61,13 @@ mod ui;
 /// before anything else runs; `associations = crate::associations` (a
 /// `fn() -> Associations`) declares its URL schemes and file types
 /// (`App::ASSOCIATIONS`: `register`, `bundle`,
-/// `System::register_associations`). The bare `single_instance` flag makes the
+/// `System::register_associations`). `icon = "assets/icon/tern"` (a path
+/// prefix under the crate) embeds the app icon (`App::ICON`), each target
+/// only what it reads: `assets/icon/tern.icns` on macOS,
+/// `assets/icon/tern.ico` on Windows and
+/// `assets/icon/png/tern-{16,32,48,64,128,256,512,1024}.png` off Apple
+/// platforms. The bare
+/// `single_instance` flag makes the
 /// window mode single-instance under the app id (`App::SINGLE_INSTANCE`): a
 /// launch while another instance runs hands its arguments to that one (its
 /// `SystemEvent::SecondInstance`, plus `OpenUrl` / `OpenFiles` for its open

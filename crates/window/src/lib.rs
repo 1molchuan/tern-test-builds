@@ -8,7 +8,8 @@
 //!   (`STENCIL_PERF`), frozen timelines and, with a control endpoint, the live
 //!   control channel.
 //! - [`Session`] runs the same app offscreen on a virtual clock, driven by
-//!   [`scenario`] commands (`shot`, `serve`).
+//!   [`scenario`] commands (`shot`, `serve`); between commands `serve` still
+//!   applies background results as they arrive, a frame each.
 //! - [`cli::run`] is every app's command line (window, `shot`, `serve`, `ctl`,
 //!   `register` / `unregister` of its URL schemes and file types for the
 //!   current user, `bundle` into a macOS `.app`); [`#[app]`](app) on an app's
@@ -222,11 +223,11 @@ pub use spelling::{text_field_action, text_field_menu};
 pub use stencil_macros::app;
 use stencil_platform::{self as platform, Event, Host};
 pub use stencil_platform::{
-	AccelMods, Accelerator, Action, AppIdentity, Associations, Check, ClipboardData, Contents,
-	DialogId, DialogResult, Display, FileFilter, FileRole, FileType, HostError, Image, KeepAwake,
-	Menu, MenuItem, MessageBox, MessageKind, Notification, OpenDialog, Pick, PowerEvent, Progress,
-	Rect, Role, RoleItem, SaveDialog, ShareData, ShareMenu, Submenu, SubmenuKind, Tray, UrlScheme,
-	WindowOptions,
+	AccelMods, Accelerator, Action, AppIcon, AppIdentity, Associations, Check, ClipboardData,
+	Contents, DialogId, DialogResult, Display, FileFilter, FileRole, FileType, HostError, Image,
+	KeepAwake, Menu, MenuItem, MessageBox, MessageKind, Notification, OpenDialog, Pick, PowerEvent,
+	Progress, Rect, Role, RoleItem, SaveDialog, ShareData, ShareMenu, Submenu, SubmenuKind, Tray,
+	UrlScheme, WindowOptions,
 };
 pub use stencil_ui::gfx::RenderOptions;
 use stencil_ui::{HasUi, Ui, color::Rgba, input::InputState, paint};

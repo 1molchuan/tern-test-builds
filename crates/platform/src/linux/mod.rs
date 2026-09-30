@@ -13,7 +13,10 @@
 //! inside the edges resizes them. Keys go through xkbcommon (keymap,
 //! compose sequences, client-side repeat); text input through
 //! `zwp_text_input_v3`; cursors through `wp_cursor_shape_v1` or the cursor
-//! theme; the clipboard and drag and drop through the data device.
+//! theme; the clipboard and drag and drop through the data device. Windows
+//! carry the app icon through `xdg_toplevel_icon_v1` where the compositor
+//! has it; elsewhere docks find it through the app id, the desktop entry's
+//! `StartupWMClass` and the `hicolor` theme icon registration installs.
 //!
 //! Host services beyond the compositor go through the desktop's command
 //! line tools: `xdg-open` and the file manager's D-Bus interface (`gdbus`),

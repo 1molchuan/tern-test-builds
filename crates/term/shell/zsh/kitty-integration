@@ -106,11 +106,95 @@ _ksi_mark_prompt() {
 	[[ $PS2 == *$marks[3]* ]] || PS2="$marks[3]$PS2"
 }
 
+# Pager and progress variables exported for the command that is running, each
+# followed by what it was before: `x` exported, `s` set but not exported, `u`
+# unset, then the old value.
+'builtin' 'typeset' -ga _ksi_hinted
+
+# With `TERN_LENSES=1`, the variables that keep command line `$1` from paging
+# or redrawing its progress, as name/value pairs in `reply`, so Tern can show
+# its output natively. Lines with pipes, lists or redirections get none.
+_ksi_hints() {
+	'builtin' 'setopt' local_options extended_glob
+	reply=()
+	[[ $TERN_LENSES == 1 && $1 != *[\|\;\&\<\>]* ]] || return 0
+	'builtin' 'local' -a w
+	w=(${(z)1})
+	while (( $#w )) && [[ $w[1] == [[:alpha:]_][[:alnum:]_]#=* ||
+		$w[1] == (sudo|env|time|command|nice|nohup) ]]; do
+		if [[ $w[1] == (sudo|env|time|command|nice|nohup) ]]; then
+			shift w
+			while [[ $w[1] == -* ]]; do shift w; done
+		else
+			shift w
+		fi
+	done
+	'builtin' 'local' prog=${w[1]:t}
+	shift w
+	case $prog in
+		git)
+			while [[ $w[1] == -* ]]; do
+				[[ $w[1] == -[Cc] ]] && shift w
+				shift w
+			done
+			[[ $w[1] == (log|show|diff|branch|tag|stash|reflog|blame|shortlog|grep|ls-files|ls-tree) ]] &&
+				reply=(GIT_PAGER cat)
+			;;
+		gh) reply=(GH_PAGER cat) ;;
+		man) reply=(MANPAGER cat) ;;
+		systemctl|journalctl) reply=(SYSTEMD_PAGER cat) ;;
+		aws) reply=(AWS_PAGER '') ;;
+		bat) reply=(BAT_PAGING never) ;;
+		psql) reply=(PSQL_PAGER cat) ;;
+		ls) reply=(CLICOLOR 1) ;;
+		docker)
+			[[ $w[1] == build || ( $w[1] == (compose|buildx) && $w[2] == build ) ]] &&
+				reply=(BUILDKIT_PROGRESS plain)
+			;;
+	esac
+}
+
+# Exports the hints for command line `$1`, remembering what they replace.
+_ksi_hint() {
+	'builtin' 'local' -a reply
+	_ksi_hints "$1"
+	'builtin' 'local' name value
+	for name value in "${reply[@]}"; do
+		case ${parameters[$name]-} in
+			'') _ksi_hinted+=("$name" u '') ;;
+			*export*) _ksi_hinted+=("$name" x "${(P)name}") ;;
+			*) _ksi_hinted+=("$name" s "${(P)name}") ;;
+		esac
+		'builtin' 'export' "$name=$value"
+	done
+}
+
+# Puts back what the hints replaced.
+_ksi_unhint() {
+	(( $#_ksi_hinted )) || return 0
+	'builtin' 'local' name state value
+	for name state value in "${_ksi_hinted[@]}"; do
+		'builtin' 'unset' "$name"
+		case $state in
+			x) 'builtin' 'export' "$name=$value" ;;
+			s) 'builtin' 'typeset' -g "$name=$value" ;;
+		esac
+	done
+	_ksi_hinted=()
+}
+
+# Runs first before each prompt, so no other hook sees a hint.
+_ksi_unhint_hook() {
+	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
+	_ksi_unhint
+}
+
 # Runs just before each prompt is printed: close the command that just ended,
 # then report where we are and put the marks back.
 _ksi_precmd() {
 	'builtin' 'local' -i code=$?
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
+	_ksi_unhint
 	if (( _ksi_running )); then
 		(( _ksi_marks )) && _ksi_osc "133;D;$code"
 	fi
@@ -122,24 +206,36 @@ _ksi_precmd() {
 }
 
 # Reports the start of a command's output, with the command line the shell read,
-# shell-quoted so that the terminal can show it and run it again.
+# shell-quoted so that the terminal can show it and run it again, and the line
+# with aliases expanded (`$2`) when the line starts with an alias (`$3` also
+# differs for plain lines: zsh rewrites `a; b` as two lines).
 _ksi_command_start() {
-	{ 'builtin' 'print' -nr -f $'\e]133;C;cmdline=%q\a' -- "$1" >/dev/tty } 2>/dev/null ||
-		'builtin' 'print' -nru 1 -f $'\e]133;C;cmdline=%q\a' -- "$1"
+	'builtin' 'local' fmt=$'\e]133;C;cmdline=%q\a'
+	'builtin' 'local' -a args
+	args=("$1")
+	'builtin' 'local' first=${${(z)1}[1]}
+	if [[ -n $2 && $2 != "$1" ]] && (( ${+aliases[$first]} )); then
+		fmt=$'\e]133;C;cmdline=%q;cmdline_expanded=%q\a'
+		args+=("$2")
+	fi
+	{ 'builtin' 'print' -nr -f "$fmt" -- "${args[@]}" >/dev/tty } 2>/dev/null ||
+		'builtin' 'print' -nru 1 -f "$fmt" -- "${args[@]}"
 }
 
 # Runs just before a command starts, which is when its output is about to
-# follow. The command line is the first argument.
+# follow. The command line is the first argument, with aliases expanded the
+# third.
 _ksi_preexec() {
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
 	(( _ksi_running = 1 ))
-	(( _ksi_marks )) && _ksi_command_start "$1"
+	(( _ksi_marks )) && _ksi_command_start "$1" "$3"
+	_ksi_hint "${3:-$1}"
 	_ksi_set_title "$1"
 	_ksi_set_cursor $'\e[2 q'
 }
 
 'builtin' 'typeset' -ga precmd_functions preexec_functions
-precmd_functions=(${precmd_functions:#_ksi_precmd} _ksi_precmd)
+precmd_functions=(_ksi_unhint_hook ${${precmd_functions:#_ksi_precmd}:#_ksi_unhint_hook} _ksi_precmd)
 preexec_functions=(${preexec_functions:#_ksi_preexec} _ksi_preexec)
 
 if [[ -n $_ksi_native_prompt ]]; then
@@ -150,3 +246,7 @@ if [[ -n $_ksi_native_prompt ]]; then
 	'builtin' 'unset' '_ksi_dir'
 fi
 'builtin' 'unset' '_ksi_native_prompt'
+
+# Tab opens Tern's native completion list: see tern-complete, next to this file.
+[[ ${TERN_COMPLETE-} != 1 || ! -r "${${(%):-%x}:A:h}/tern-complete" ]] ||
+	'builtin' 'source' '--' "${${(%):-%x}:A:h}/tern-complete"

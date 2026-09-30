@@ -68,6 +68,7 @@ pub const SHEETS: &[(&str, &str)] = &[
 	("surface-data.css", include_str!("../styles/data.css")),
 	("surface-list.css", include_str!("../styles/list.css")),
 	("surface-input.css", include_str!("../styles/input.css")),
+	("surface-lens.css", include_str!("../styles/lens.css")),
 	("omp.css", include_str!("../styles/omp.css")),
 	("omp-pickers.css", include_str!("../styles/omp-pickers.css")),
 	("omp-prefs.css", include_str!("../styles/omp-prefs.css")),

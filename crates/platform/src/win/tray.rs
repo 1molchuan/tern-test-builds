@@ -1,7 +1,8 @@
 //! The window's notification-area (tray) icon: `Shell_NotifyIconW` with
 //! `NOTIFYICON_VERSION_4` callbacks ([`WM_TRAY`]), an icon from the
 //! [`Tray`]'s [`Image`](crate::Image) (template images white on a dark
-//! taskbar, black on a light one) or the window class icon, and the tooltip.
+//! taskbar, black on a light one) or the window class's (the app's) icon,
+//! and the tooltip.
 //! The notification area shows no text next to icons: [`Tray::title`] is not
 //! shown.
 
@@ -19,8 +20,8 @@ use windows_sys::{
 				Shell_NotifyIconW,
 			},
 			WindowsAndMessaging::{
-				CreateIconIndirect, DestroyIcon, GCLP_HICON, GetClassLongPtrW, GetSystemMetrics, HICON,
-				ICONINFO, SM_CXSMICON,
+				CreateIconIndirect, DestroyIcon, GCLP_HICON, GCLP_HICONSM, GetClassLongPtrW,
+				GetSystemMetrics, HICON, ICONINFO, SM_CXSMICON,
 			},
 		},
 	},
@@ -109,7 +110,8 @@ impl TrayIcon {
 	}
 
 	/// Replaces the icon handle with one built from `tray.icon`, or the
-	/// window class icon.
+	/// window class's small icon (the app's icon, see
+	/// [`icon`](super::icon)), else its large one.
 	fn load_icon(&mut self) {
 		self.release_icon();
 		if let Some(icon) = self
@@ -121,8 +123,13 @@ impl TrayIcon {
 			self.icon = icon;
 			self.owned = true;
 		} else {
-			// SAFETY: plain class query; the class icon is shared, not owned.
-			self.icon = unsafe { GetClassLongPtrW(self.hwnd, GCLP_HICON) } as HICON;
+			// SAFETY: plain class queries; class icons are shared, not owned.
+			self.icon = unsafe {
+				match GetClassLongPtrW(self.hwnd, GCLP_HICONSM) {
+					0 => GetClassLongPtrW(self.hwnd, GCLP_HICON),
+					small => small,
+				}
+			} as HICON;
 			self.owned = false;
 		}
 	}

@@ -1,7 +1,8 @@
 //! Win32 host: one per-monitor-DPI-aware window with the native title bar
-//! (dark when apps use the dark theme), a DXGI swapchain on its client area,
-//! and a frame clock that ticks on display refreshes (`DwmFlush`) while
-//! frames are requested. Input comes from window messages, typing and IME
+//! (dark when apps use the dark theme) and the app's icon at its DPI (see
+//! `icon`), a DXGI swapchain on its client area, and a frame clock that
+//! ticks on display refreshes (`DwmFlush`) while frames are requested.
+//! Input comes from window messages, typing and IME
 //! composition from `WM_CHAR` and IMM32. Menus are native `HMENU`s: the
 //! window's menu bar (with its
 //! accelerators matched against unconsumed key-downs), context menus from
@@ -71,6 +72,7 @@ mod clock;
 mod dialog;
 mod drag;
 mod host;
+mod icon;
 mod ime;
 mod input;
 mod menu;

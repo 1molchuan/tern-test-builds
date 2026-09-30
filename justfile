@@ -225,6 +225,12 @@ tern-omp-themes:
 tern-prompt-previews:
     for f in crates/term/shell/zsh/prompt-styles/*.zsh; do s=$(basename "$f" .zsh); NPP_SAMPLE=1 zsh -f crates/term/shell/zsh/native-prompt "$s" > "crates/tern/assets/prompt-previews/$s.json" || exit 1; done
 
+# Re-render Tern's app icon (crates/tern/assets/icon) from its art (tern.svg, tern-small.svg for
+# 16–32 px, tern-full.svg, web/favicon.svg): png/tern-N.png, tern.icns, tern.ico, web/ and ios/.
+[group('tern')]
+tern-icons:
+    cargo run -p stencil-image --example app-icon --locked -- crates/tern/assets/icon tern
+
 # ---------------------------------------------------------------------------
 # Web
 # ---------------------------------------------------------------------------
@@ -240,12 +246,13 @@ web:
 web-serve port="8080": web
     python3 -m http.server {{ port }} --bind 127.0.0.1 --directory target/web
 
-# Build Tern's web client (`stencil-tern-web`) and its page into target/tern-web, which
+# Build Tern's web client (`stencil-tern-web`), its page, web manifest and icons
+# (crates/tern/assets/icon/web) into target/tern-web, which
 # `tern web serve` serves (open the address it prints; needs a WebGPU browser).
 [group('web')]
 tern-web:
     wasm-pack build crates/tern-web --release --target web --no-pack --out-dir ../../target/tern-web/pkg
-    cp crates/tern-web/index.html target/tern-web/index.html
+    cp crates/tern-web/index.html crates/tern-web/manifest.webmanifest crates/tern/assets/icon/web/* target/tern-web/
 
 # Typecheck Tern's web client for wasm32 (the tern library and its web entry).
 [group('web')]

@@ -22,6 +22,7 @@ use stencil_ui::{HasUi, Tag, Ui};
 
 use crate::view::{Cx, Mounted, Pass};
 
+pub mod block;
 pub mod chart;
 pub mod chips;
 pub mod chrome;
@@ -68,6 +69,8 @@ pub const fn children(kind: Kind) -> Children {
 		Kind::Prefs => Children::Own,
 		// A tool's body and an agent's expanded content (§7.2, §7.6).
 		Kind::Tool | Kind::Agent => Children::Own,
+		// A command block shows its native view or its raw output.
+		Kind::Block => Children::Own,
 		_ => Children::None,
 	}
 }
@@ -113,6 +116,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Meter => meter::render(cx, node, m, pass),
 		Kind::Tool => tool::render(cx, node, m, pass),
 		Kind::Checklist | Kind::Agent => work::render(cx, node, m, pass),
+		Kind::Block => block::render(cx, node, m, pass),
 	}
 }
 

@@ -16,6 +16,9 @@
 //! - `expect "<text>"`: wait (real time) until the focused pane's grid shows
 //!   `text` on one row: a shell's echo of typed or dropped input, a command's
 //!   output. Fails at the harness timeout.
+//! - `completing`: wait (real time) until the completion popover is open: the
+//!   focused pane's shell answered Tab ([`super::complete`]). Fails at the
+//!   harness timeout.
 //! - `split right|down`, `close`, `zoom`, `equalize`, `focus
 //!   left|right|up|down|next|prev`, `resize left|right|up|down`.
 //! - `tab new|next|prev|close|<n>`, `rename "<name>"`.
@@ -97,6 +100,8 @@ pub enum World {
 	Run(String),
 	/// `expect "<text>"`.
 	Expect(String),
+	/// `completing`.
+	Completing,
 	/// `split right|down`.
 	Split(Axis),
 	/// `close`.
@@ -225,6 +230,7 @@ impl scenario::World for World {
 			"link-read" => Ok(Self::LinkRead),
 			"run" => text().map(Self::Run),
 			"expect" => text().map(Self::Expect),
+			"completing" => Ok(Self::Completing),
 			"split" => word().and_then(|w| match w.as_str() {
 				"right" => Ok(Self::Split(Axis::Row)),
 				"down" => Ok(Self::Split(Axis::Column)),
@@ -363,6 +369,9 @@ impl scenario::World for World {
 				app.script.expect = Some(text.clone());
 				return Ok(Settle::Until { done: expected, then: 100.0 });
 			},
+			Self::Completing => {
+				return Ok(Settle::Until { done: super::complete::is_open, then: SETTLED_MS });
+			},
 			Self::Split(axis) => s.split(*axis),
 			Self::Close => s.close_focused(),
 			Self::Zoom => s.toggle_zoom(),
@@ -472,6 +481,7 @@ impl fmt::Display for World {
 			Self::LinkRead => write!(f, "link-read"),
 			Self::Run(line) => write!(f, "run {line:?}"),
 			Self::Expect(text) => write!(f, "expect {text:?}"),
+			Self::Completing => write!(f, "completing"),
 			Self::Split(Axis::Row) => write!(f, "split right"),
 			Self::Split(Axis::Column) => write!(f, "split down"),
 			Self::Close => write!(f, "close"),
@@ -598,7 +608,7 @@ fn words<'a>(a: &'a Args<'_>) -> Vec<&'a str> {
 /// Usage of Tern's own arguments.
 const USAGE: &str =
 	"tern [DIR] [--dir DIR]: open a terminal in DIR (default: the current directory)\n\nworld \
-	 commands: ready, git-read, link-read, run \"<command>\" ({fixtures}: the file fixtures' directory), split right|down, close, zoom, equalize, focus \
+	 commands: ready, git-read, link-read, run \"<command>\" ({fixtures}: the file fixtures' directory), completing, split right|down, close, zoom, equalize, focus \
 	 left|right|up|down|next|prev, resize left|right|up|down, tab new|next|prev|close|<n>, rename \
 	 \"<name>\", palette [\"<query>\"], find \"<query>\", context pane|tab, sidebar, font <px>, \
 	 decorations client|server, \
@@ -623,6 +633,7 @@ const USAGE: &str =
 /// flags (launch services' `-psn_…`) are ignored.
 #[stencil_window::app(
 	name = "tern",
+	icon = "assets/icon/tern",
 	world = World,
 	window = super::window::options,
 	usage = USAGE,

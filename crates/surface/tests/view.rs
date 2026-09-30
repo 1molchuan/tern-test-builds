@@ -24,6 +24,8 @@ struct Pane {
 	seq:    u64,
 	/// The chat style synced with.
 	chat:   Chat,
+	/// The grid cell synced with (px).
+	cell:   (f32, f32),
 }
 
 impl Pane {
@@ -43,7 +45,7 @@ impl Pane {
 		let view = View::mount(ui, hosts);
 		let mut screen = Screen::with_config(100, 30, Config { surfaces: true, ..Config::default() });
 		screen.feed(&apc("o", &json!({"id": "s1", "mode": "inline"})));
-		Self { app, screen, view, seq: 0, chat: Chat::Reader }
+		Self { app, screen, view, seq: 0, chat: Chat::Reader, cell: (7.2, 17.0) }
 	}
 
 	/// Applies `ops` as one frame.
@@ -63,7 +65,7 @@ impl Pane {
 			reduce_motion: false,
 			program_colors: false,
 			font: 12.0,
-			cell: (7.2, 17.0),
+			cell: self.cell,
 			now: 0.0,
 			viewport,
 			visible: true,
@@ -350,6 +352,178 @@ fn typing_in_the_dock_leaves_the_transcript_alone() {
 		(t.restyled, t.laid_out, t.emitted)
 	};
 	assert_eq!(keystroke(3), keystroke(60), "(restyled, laid out, emitted) grew with main");
+}
+
+#[test]
+fn a_block_shows_its_native_view_and_switches_to_raw_locally() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "b", "k": "block", "p": {"cmd": "ll", "line": "ls -la", "lens": "files.ls", "state": "done", "exit": 2, "took": 1500}, "c": [
+			{"id": "native", "k": "text", "p": {"text": "native view"}},
+			{"id": "raw", "k": "ansi", "p": {"text": "\u{1b}[1mraw\u{1b}[0m output"}},
+		]},
+	]}]]));
+	pane.sync(None);
+	let block = pane.el("b").expect("block drawn");
+	let ui = &pane.app.ui;
+	let attr = |name: &str| {
+		ui.attr(block, name)
+			.and_then(|v| v.text())
+			.map(|v| v.into_owned())
+	};
+	assert_eq!(attr("data-role").as_deref(), Some("lens.files.ls"));
+	assert_eq!(attr("data-view").as_deref(), Some("native"));
+	assert!(ui.has_class(block, "failed"), "a non-zero exit tones the block");
+	assert!(
+		pane.el("native").is_some() && pane.el("raw").is_none(),
+		"only the native view is mounted"
+	);
+	let foot = pane.child_text(block, "sf-block-foot");
+	assert!(foot.contains("exit 2") && foot.contains("1.5s"), "{foot}");
+	let bar = pane.child_text(block, "sf-block-bar");
+	assert!(bar.contains("ls") && bar.contains("Native") && bar.contains("Raw"), "{bar}");
+	let raw = ui
+		.nodes
+		.iter()
+		.find_map(|(nid, _)| {
+			(ui.is_attached(nid) && ui.has_class(nid, "sf-block-opt") && ui.text_content(nid) == "Raw")
+				.then_some(nid)
+		})
+		.expect("raw button");
+	let r = pane.app.ui.rect(raw);
+	Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerMove {
+		x:       r.x + 4.0,
+		y:       r.y + r.h / 2.0,
+		pointer: Pointer::default(),
+		mods:    Modifiers::default(),
+	});
+	pane.app.ui.update(0.0);
+	pane.click(raw);
+	assert!(pane.sync(None), "the choice redraws the block");
+	assert!(pane.el("raw").is_some() && pane.el("native").is_none(), "raw replaces native");
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.attr(block, "data-view")
+			.and_then(|v| v.text())
+			.map(|v| v.into_owned())
+			.as_deref(),
+		Some("raw")
+	);
+	assert!(pane.view.take().is_empty(), "switching views tells no program anything");
+	// New output keeps the user's choice.
+	pane.frame(json!([["text", "raw", "append", "\nmore"]]));
+	pane.sync(None);
+	assert!(pane.el("raw").is_some() && pane.el("native").is_none());
+}
+
+#[test]
+fn ids_and_heads_beside_a_long_command_show_whole() {
+	// `ps`: a grid cell snapped under the face's real advance (7.2px), and
+	// `%CPU` in the sans head wider than four cells.
+	let mut pane = Pane::new();
+	pane.cell = (7.0, 17.0);
+	let cmd = "/usr/bin/some-long-command --flag ".repeat(12);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "t", "k": "table", "p": {
+			"cols": [
+				{"id": "pid", "head": "PID", "align": "end", "priority": 9},
+				{"id": "cpu", "head": "%CPU", "align": "end", "priority": 8},
+				{"id": "cmd", "head": "COMMAND", "grow": 1, "priority": 10},
+			],
+			"rows": [
+				{"id": "r1", "cells": {"pid": "14512345", "cpu": "3.4", "cmd": cmd}},
+				{"id": "r2", "cells": {"pid": "99", "cpu": "42.0", "cmd": "zsh"}},
+			],
+		}},
+	]}]]));
+	pane.sync(None);
+	pane.sync(None);
+	let ui = &mut pane.app.ui;
+	ui.flush();
+	let cells: Vec<NodeId> = ui
+		.nodes
+		.iter()
+		.filter_map(|(nid, _)| {
+			(ui.is_attached(nid)
+				&& (ui.has_class(nid, "sf-tbl-c") || ui.has_class(nid, "sf-tbl-h"))
+				&& ui.closest(nid, ".sf-tbl-probe").is_none())
+			.then_some(nid)
+		})
+		.collect();
+	assert_eq!(cells.len(), 9, "every column shows");
+	for (i, &cell) in cells.iter().enumerate() {
+		if i % 3 == 2 {
+			continue; // the command cuts
+		}
+		let shown = ui.client_size(cell)[0] - 14.0;
+		let needed = ui
+			.node(cell)
+			.layout
+			.inline
+			.as_ref()
+			.map_or(0.0, |i| i.paragraph.max_content);
+		assert!(needed <= shown, "{:?} needs {needed}px in {shown}px", ui.text_content(cell));
+	}
+}
+
+#[test]
+fn meter_cells_draw_a_bar_sized_to_their_column_and_patch_back_to_text() {
+	let mut pane = Pane::new();
+	pane.cell = (7.0, 17.0);
+	let table = |use_cell: Value| {
+		json!({"id": "t", "k": "table", "p": {
+			"cols": [
+				{"id": "fs", "head": "Filesystem"},
+				{"id": "use", "head": "Use"},
+				{"id": "pct", "head": "%", "align": "end"},
+			],
+			"rows": [
+				{"id": "r1", "cells": {"fs": "/dev/disk1", "use": use_cell, "pct": "95%"}},
+				{"id": "r2", "cells": {"fs": "/dev/disk2", "use": {"meter": {
+					"parts": [{"value": 0.25, "token": "toolDiffAdded"}, {"value": 0.5, "token": "toolDiffRemoved"}],
+				}}, "pct": "75%"}},
+			],
+		}})
+	};
+	let full = json!({"meter": {"value": 0.95, "thresholds": {"warn": 0.8, "bad": 0.9}}});
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [table(full)]}]]));
+	pane.sync(None);
+	pane.sync(None);
+	let meters = |ui: &Ui<App>| -> Vec<NodeId> {
+		ui.nodes
+			.iter()
+			.filter_map(|(nid, _)| {
+				(ui.is_attached(nid) && ui.has_class(nid, "sf-meter")).then_some(nid)
+			})
+			.collect()
+	};
+	let ui = &mut pane.app.ui;
+	ui.flush();
+	let bars = meters(ui);
+	assert_eq!(bars.len(), 2, "each meter cell draws one bar");
+	let attr = |ui: &Ui<App>, el: NodeId, name: &str| {
+		ui.attr(el, name)
+			.and_then(|v| v.text())
+			.map(|v| v.into_owned())
+	};
+	assert_eq!(attr(ui, bars[0], "data-level").as_deref(), Some("bad"), "thresholds tint the fill");
+	assert_eq!(attr(ui, bars[0], "aria-valuenow").as_deref(), Some("95"));
+	assert_eq!(attr(ui, bars[1], "aria-valuenow").as_deref(), Some("75"), "parts sum to the value");
+	assert!(attr(ui, bars[1], "data-level").is_none());
+	let cell = ui.parent(bars[0]).expect("cell");
+	assert!(ui.has_class(cell, "sf-tbl-c") && ui.has_class(cell, "meter"));
+	assert!(ui.client_size(cell)[0] >= 8.0 * 7.0, "a meter column keeps the bar's floor");
+	assert!(ui.client_size(bars[0])[0] > 40.0, "the bar spans its cell");
+	// Back to text: the cell drops the bar and shows spans.
+	pane.frame(json!([["set", "t", table(json!("n/a"))["p"].clone()]]));
+	pane.sync(None);
+	let ui = &mut pane.app.ui;
+	ui.flush();
+	assert_eq!(meters(ui).len(), 1, "the text cell no longer draws a bar");
+	assert!(!ui.has_class(cell, "meter"));
+	assert_eq!(ui.text_content(cell), "n/a");
 }
 
 #[test]

@@ -302,6 +302,8 @@ impl Session {
 		if let Some(wake) = &self.wake {
 			client.set_wake(wake.clone());
 		}
+		// Panes its scripts start from now on get this window's settings.
+		client.surfaces(self.surface_env);
 		// Scripts on this machine drive pages through windows that can.
 		if host == LOCAL && super::web::DRIVES_PAGES {
 			client.offer_browsers();

@@ -13,14 +13,18 @@ use std::io::{self, Read, Write};
 
 use serde::{Serialize, Serializer};
 use stencil_color::Rgb8;
-use stencil_term::{CaptureFormat, Key, Mods, MouseAction, MouseButton, PromptStyle, Theme};
+use stencil_term::{
+	CaptureFormat, Key, Mods, MouseAction, MouseButton, PromptStyle, SurfaceEnv, Theme,
+};
 
 use super::identity::{Hop, Identity, Method};
 use crate::browse::Entry;
 
-/// The protocol version a window and the daemon must share (6: the browser
-/// automation relay, [`Request::Browser`] and its answers).
-pub const VERSION: u32 = 6;
+/// The protocol version a window and the daemon must share (7: command
+/// lenses and native completion, [`Request::Surfaces`]' `lenses`/`complete`
+/// flags; an older daemon spawns panes without `TERN_LENSES`/`TERN_COMPLETE`
+/// and with older shell integration, so a window replaces it).
+pub const VERSION: u32 = 7;
 
 /// The prefix of every [`version_refusal`].
 const REFUSAL: &str = "the session daemon speaks protocol ";
@@ -127,6 +131,11 @@ pub enum Request {
 		dark:          bool,
 		/// Reduce Motion is on.
 		reduce_motion: bool,
+		/// Show recognized commands' output as native blocks.
+		lenses:        bool,
+		/// The window shows native completion: shells start with
+		/// `TERN_COMPLETE=1`.
+		complete:      bool,
 	},
 	/// Keep pane `pane` after its program exits (its screen and exit status
 	/// stay until it is killed), or let it go as usual.
@@ -829,11 +838,14 @@ pub enum Reply {
 
 /// The first bytes of a daemon state file ([`State::encode`]), with its
 /// format version.
-const STATE_MAGIC: &[u8; 4] = b"TDS5";
+const STATE_MAGIC: &[u8; 4] = b"TDS6";
 
-/// The previous format's magic: the same file without the panes' arguments
-/// and omp session files, still read so a restart across the upgrade
-/// restores its panes.
+/// The previous format's magic: the same file without the surface
+/// settings, still read so a restart across the upgrade restores its panes.
+const STATE_MAGIC_V5: &[u8; 4] = b"TDS5";
+
+/// The format before that: without the panes' arguments and omp session
+/// files either.
 const STATE_MAGIC_V4: &[u8; 4] = b"TDS4";
 
 /// The format before that: without the panes' prompt looks either.
@@ -846,11 +858,12 @@ const PANE_FRAMING: usize = 256;
 /// What the daemon keeps on disk so that a daemon started after it crashed
 /// can offer its sessions again.
 ///
-/// The file is the magic `TDS5`, the next id block, the structure, the
-/// theme ([`encode_theme`]) and the pane count; then per pane its program,
-/// directory, pixel size, identity, prompt style, arguments and omp session
-/// file, followed by its screen
-/// and its scrollback as the very [`Reply::Snapshot`] and
+/// The file is the magic `TDS6`, the next id block, the structure, the
+/// theme ([`encode_theme`]), the surface settings (optional, the
+/// [`Request::Surfaces`] flags byte) and the pane count; then per pane its
+/// program, directory, pixel size, identity, prompt style, arguments and
+/// omp session file, followed by its screen and its scrollback as the very
+/// [`Reply::Snapshot`] and
 /// [`Reply::History`] payloads a welcome sends, each length-prefixed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
@@ -860,6 +873,10 @@ pub struct State {
 	pub layout:     String,
 	/// The colours programs had ([`encode_theme`]).
 	pub theme:      Vec<u8>,
+	/// What the last window said about surfaces, lenses and completion
+	/// ([`Request::Surfaces`]): the restored panes' environment. `None` in
+	/// files from before it was kept.
+	pub surfaces:   Option<SurfaceEnv>,
 	/// Every pane.
 	pub panes:      Vec<PaneState>,
 }
@@ -911,6 +928,7 @@ impl State {
 		e.u64(self.next_block);
 		e.str(&self.layout);
 		e.bytes(&self.theme);
+		e.opt(self.surfaces, Enc::surfaces);
 		e.u32(u32::try_from(self.panes.len()).unwrap_or(u32::MAX));
 		for p in &self.panes {
 			e.str(&p.program);
@@ -930,19 +948,25 @@ impl State {
 	/// Reads a state file's bytes.
 	///
 	/// # Errors
-	/// When they are not a state file of this format version or the two
+	/// When they are not a state file of this format version or the three
 	/// before.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Malformed> {
 		let mut d = Dec { buf: bytes, at: 0 };
-		let (prompts, args) = match d.take(4)? {
-			magic if magic == STATE_MAGIC => (true, true),
-			magic if magic == STATE_MAGIC_V4 => (true, false),
-			magic if magic == STATE_MAGIC_V2 => (false, false),
+		let (surfaces, prompts, args) = match d.take(4)? {
+			magic if magic == STATE_MAGIC => (true, true, true),
+			magic if magic == STATE_MAGIC_V5 => (false, true, true),
+			magic if magic == STATE_MAGIC_V4 => (false, true, false),
+			magic if magic == STATE_MAGIC_V2 => (false, false, false),
 			_ => return Err(Malformed),
 		};
 		let next_block = d.u64()?;
 		let layout = d.string()?;
 		let theme = d.bytes()?;
+		let surfaces = if surfaces {
+			d.opt(Dec::surfaces)?
+		} else {
+			None
+		};
 		let count = d.u32()?;
 		let panes = (0..count)
 			.map(|_| {
@@ -986,7 +1010,7 @@ impl State {
 			})
 			.collect::<Result<_, _>>()?;
 		d.end()?;
-		Ok(Self { next_block, layout, theme, panes })
+		Ok(Self { next_block, layout, theme, surfaces, panes })
 	}
 
 	/// About how many bytes [`State::encode`] writes (for caps and
@@ -1135,9 +1159,9 @@ impl Request {
 				e.u8(10);
 				e.u64(*pane);
 			},
-			Self::Surfaces { enabled, dark, reduce_motion } => {
+			&Self::Surfaces { enabled, dark, reduce_motion, lenses, complete } => {
 				e.u8(11);
-				e.u8(u8::from(*enabled) | u8::from(*dark) << 1 | u8::from(*reduce_motion) << 2);
+				e.surfaces(SurfaceEnv { enabled, dark, reduce_motion, lenses, complete });
 			},
 			Self::SetKeepOpen { pane, on } => {
 				e.u8(12);
@@ -1299,12 +1323,8 @@ impl Request {
 			9 => Self::CancelList { id: d.u64()? },
 			10 => Self::Whoami { pane: d.u64()? },
 			11 => {
-				let bits = d.u8()?;
-				Self::Surfaces {
-					enabled:       bits & 1 != 0,
-					dark:          bits & 2 != 0,
-					reduce_motion: bits & 4 != 0,
-				}
+				let SurfaceEnv { enabled, dark, reduce_motion, lenses, complete } = d.surfaces()?;
+				Self::Surfaces { enabled, dark, reduce_motion, lenses, complete }
 			},
 			12 => Self::SetKeepOpen { pane: d.u64()?, on: d.u8()? != 0 },
 			13 => Self::Inspect { id: d.u64()? },
@@ -1876,6 +1896,18 @@ impl Enc {
 	fn prompt(&mut self, style: Option<PromptStyle>) {
 		self.opt(style, |e, style| e.str(style.name()));
 	}
+
+	/// A [`SurfaceEnv`] as one byte of flags.
+	fn surfaces(&mut self, env: SurfaceEnv) {
+		let SurfaceEnv { enabled, dark, reduce_motion, lenses, complete } = env;
+		self.u8(
+			u8::from(enabled)
+				| u8::from(dark) << 1
+				| u8::from(reduce_motion) << 2
+				| u8::from(lenses) << 3
+				| u8::from(complete) << 4,
+		);
+	}
 }
 
 /// A payload being read (the file messages, `crate::files::wire`, read
@@ -1966,6 +1998,18 @@ impl Dec<'_> {
 	/// A native prompt style ([`Enc::prompt`]).
 	fn prompt(&mut self) -> Result<Option<PromptStyle>, Malformed> {
 		self.opt(|d| PromptStyle::parse(&d.string()?).ok_or(Malformed))
+	}
+
+	/// A [`SurfaceEnv`] ([`Enc::surfaces`]).
+	fn surfaces(&mut self) -> Result<SurfaceEnv, Malformed> {
+		let bits = self.u8()?;
+		Ok(SurfaceEnv {
+			enabled:       bits & 1 != 0,
+			dark:          bits & 2 != 0,
+			reduce_motion: bits & 4 != 0,
+			lenses:        bits & 8 != 0,
+			complete:      bits & 16 != 0,
+		})
 	}
 
 	/// A [`ClientInfo`] ([`Enc::client`]).
@@ -2121,7 +2165,20 @@ mod tests {
 			},
 			Request::CancelList { id: 3 },
 			Request::Whoami { pane: 7 },
-			Request::Surfaces { enabled: true, dark: false, reduce_motion: true },
+			Request::Surfaces {
+				enabled:       true,
+				dark:          false,
+				reduce_motion: true,
+				lenses:        false,
+				complete:      true,
+			},
+			Request::Surfaces {
+				enabled:       false,
+				dark:          true,
+				reduce_motion: false,
+				lenses:        true,
+				complete:      false,
+			},
 			Request::SetKeepOpen { pane: 7, on: true },
 			Request::SetKeepOpen { pane: 7, on: false },
 			Request::Inspect { id: 1 },
@@ -2429,7 +2486,7 @@ mod tests {
 		// A script (omp) writes its hello and ops without this crate: pin the
 		// exact bytes of both, and that the relay frames are not pane-scoped.
 		let mut hello = vec![0];
-		hello.extend_from_slice(&6u32.to_le_bytes());
+		hello.extend_from_slice(&7u32.to_le_bytes());
 		hello.extend_from_slice(&[0, 1]);
 		assert_eq!(
 			Request::Hello { version: VERSION, identity: None, kind: ClientKind::Cli }.encode(),
@@ -2507,6 +2564,7 @@ mod tests {
 			next_block: 3 << 32,
 			layout:     String::from("{}"),
 			theme:      Vec::new(),
+			surfaces:   Some(SurfaceEnv { lenses: true, dark: true, ..SurfaceEnv::default() }),
 			panes:      vec![
 				pane(1, true, None),
 				pane(2, false, Some(PromptStyle::Imported)),

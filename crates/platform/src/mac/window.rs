@@ -26,7 +26,7 @@ use objc2_foundation::{
 };
 
 use super::{
-	app_events,
+	app_events, dock,
 	host::{Host, Window},
 	menu, system,
 	view::{StencilView, ViewConfig},
@@ -198,6 +198,13 @@ define_class!(
 		fn did_finish_launching(&self, _notification: &NSNotification) {
 			crate::launch_mark("launched");
 			app_events::flush(self.mtm());
+			// Rendering the icon for the Dock takes tens of milliseconds:
+			// after the launch, off the first frame's path.
+			DispatchQueue::main().exec_async(|| {
+				if let Some(mtm) = MainThreadMarker::new() {
+					dock::install_app_icon(mtm);
+				}
+			});
 		}
 
 		#[unsafe(method(application:openURLs:))]

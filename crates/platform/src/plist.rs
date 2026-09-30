@@ -12,6 +12,7 @@ pub fn info_plist(
 	associations: &Associations,
 	executable: &str,
 	version: &str,
+	icon: Option<&str>,
 ) -> String {
 	let mut out = String::from(concat!(
 		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
@@ -31,6 +32,9 @@ pub fn info_plist(
 		("LSMinimumSystemVersion", "13.0"),
 	] {
 		entry(&mut out, 1, key, value);
+	}
+	if let Some(icon) = icon {
+		entry(&mut out, 1, "CFBundleIconFile", icon);
 	}
 	line(&mut out, 1, "<key>NSHighResolutionCapable</key>");
 	line(&mut out, 1, "<true/>");
@@ -177,7 +181,11 @@ mod tests {
 	use crate::{FileType, UrlScheme};
 
 	fn app() -> AppIdentity {
-		AppIdentity { id: String::from("so.stencil.kraken"), name: String::from("Kraken & Co") }
+		AppIdentity {
+			id:   String::from("so.stencil.kraken"),
+			name: String::from("Kraken & Co"),
+			icon: None,
+		}
 	}
 
 	#[test]
@@ -206,7 +214,8 @@ mod tests {
 				},
 			],
 		};
-		let plist = info_plist(&app(), &associations, "kraken", "0.1.0");
+		let plist = info_plist(&app(), &associations, "kraken", "0.1.0", Some("Kraken"));
+		assert!(plist.contains("<key>CFBundleIconFile</key>\n\t<string>Kraken</string>"));
 		assert!(plist.contains("<string>Kraken &amp; Co</string>"));
 		assert!(plist.contains(
 			"<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n\t\t\t\t<string>kraken</string>"
@@ -231,7 +240,8 @@ mod tests {
 
 	#[test]
 	fn nothing_to_declare_leaves_the_keys_out() {
-		let plist = info_plist(&app(), &Associations::default(), "kraken", "1");
+		let plist = info_plist(&app(), &Associations::default(), "kraken", "1", None);
+		assert!(!plist.contains("CFBundleIconFile"));
 		assert!(!plist.contains("CFBundleURLTypes"));
 		assert!(!plist.contains("CFBundleDocumentTypes"));
 		assert!(!plist.contains("UTExportedTypeDeclarations"));

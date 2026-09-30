@@ -4,14 +4,19 @@
 //! A capture covers the active screen's rows, under the scrollback when
 //! asked (the alternate screen has none). Rows a program wrapped join into
 //! their logical line, trailing blanks are trimmed and the empty lines below
-//! the last written one are left out.
+//! the last written one are left out. A lens block's anchor row reads as the
+//! block's output: its lines as a terminal shows them for text and HTML, its
+//! raw bytes for ANSI.
 
 use std::fmt::Write as _;
 
 use stencil_color::Rgb8;
 
 use super::{Screen, history::write_sgr};
-use crate::cell::{Attrs, Cell, Color, Pen, Underline};
+use crate::{
+	cell::{Attrs, Cell, Color, Pen, Underline},
+	surface::{SurfaceId, SurfaceMode},
+};
 
 /// How [`Screen::capture`] writes the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,7 +35,13 @@ impl Screen {
 	/// one logical line per line of output, each ending in a newline.
 	#[must_use]
 	pub fn capture(&self, format: CaptureFormat, scrollback: bool) -> String {
-		let lines = self.capture_lines(scrollback);
+		let raw = format == CaptureFormat::Ansi;
+		let blocks = if raw {
+			Vec::new()
+		} else {
+			self.block_screens(self.capture_first(scrollback))
+		};
+		let lines = self.capture_lines(self.capture_first(scrollback), &blocks, raw);
 		match format {
 			CaptureFormat::Text => capture_text(&lines),
 			CaptureFormat::Html => self.capture_html(&lines),
@@ -38,39 +49,83 @@ impl Screen {
 		}
 	}
 
-	/// The logical lines a capture covers, their trailing blanks trimmed,
-	/// without the empty lines at the end.
-	fn capture_lines(&self, scrollback: bool) -> Vec<Vec<&Cell>> {
-		let first = if scrollback && !self.alt_screen() {
+	/// The first range row a capture covers.
+	fn capture_first(&self, scrollback: bool) -> i64 {
+		if scrollback && !self.alt_screen() {
 			-(self.history.len() as i64)
 		} else {
 			0
-		};
-		let mut lines: Vec<Vec<&Cell>> = Vec::new();
+		}
+	}
+
+	/// Every lens block anchored from range row `first` down, its output
+	/// replayed on a screen of its own.
+	fn block_screens(&self, first: i64) -> Vec<(SurfaceId, Self)> {
+		(first..self.rows as i64)
+			.filter_map(|row| {
+				let surface = self.surfaces.get(self.line_at_range(row)?.surface?)?;
+				let raw = surface.block_raw()?;
+				Some((surface.key(), Self::block_screen(raw, surface.block_cols())))
+			})
+			.collect()
+	}
+
+	/// The logical lines a capture covers from range row `first`, their
+	/// trailing blanks trimmed, without the empty lines at the end. A block's
+	/// anchor row stands for its output: the lines of its screen in `blocks`,
+	/// or with `raw` its raw bytes.
+	fn capture_lines<'a>(
+		&'a self,
+		first: i64,
+		blocks: &'a [(SurfaceId, Self)],
+		raw: bool,
+	) -> Vec<Captured<'a>> {
+		let mut lines: Vec<Captured<'a>> = Vec::new();
 		let mut current: Vec<&Cell> = Vec::new();
 		let mut open = false;
 		for row in first..self.rows as i64 {
 			let Some(line) = self.line_at_range(row) else {
 				continue;
 			};
+			let block = line
+				.surface
+				.and_then(|key| self.surfaces.get(key))
+				.filter(|s| s.mode() == SurfaceMode::Block);
+			if let Some(block) = block {
+				if open {
+					lines.push(Captured::Cells(std::mem::take(&mut current)));
+					open = false;
+				}
+				if raw {
+					lines.push(Captured::Raw(block.block_raw().unwrap_or_default()));
+				} else if let Some((_, screen)) = blocks.iter().find(|(key, _)| *key == block.key()) {
+					lines.extend(screen.capture_lines(screen.capture_first(true), &[], false));
+				}
+				continue;
+			}
 			// A row anchoring a surface holds no text.
 			if line.surface.is_none() {
 				current.extend(line.cells.iter());
 			}
 			open = line.wrapped;
 			if !open {
-				lines.push(std::mem::take(&mut current));
+				lines.push(Captured::Cells(std::mem::take(&mut current)));
 			}
 		}
 		if open {
-			lines.push(current);
+			lines.push(Captured::Cells(current));
 		}
 		for line in &mut lines {
-			while line.last().is_some_and(|cell| plain_blank(cell)) {
-				line.pop();
+			if let Captured::Cells(cells) = line {
+				while cells.last().is_some_and(|cell| plain_blank(cell)) {
+					cells.pop();
+				}
 			}
 		}
-		while lines.last().is_some_and(Vec::is_empty) {
+		while lines
+			.last()
+			.is_some_and(|line| matches!(line, Captured::Cells(cells) if cells.is_empty()))
+		{
 			lines.pop();
 		}
 		lines
@@ -78,7 +133,7 @@ impl Screen {
 
 	/// `lines` as a `<pre>` in the screen's default colours, a `<span>`
 	/// styling each run of cells that differs from them.
-	fn capture_html(&self, lines: &[Vec<&Cell>]) -> String {
+	fn capture_html(&self, lines: &[Captured<'_>]) -> String {
 		let base = self.resolve(&Pen::default(), false);
 		let mut out = String::new();
 		let _ =
@@ -88,7 +143,13 @@ impl Screen {
 			if index > 0 {
 				out.push('\n');
 			}
-			let mut rest = line.as_slice();
+			let mut rest = match line {
+				Captured::Cells(cells) => cells.as_slice(),
+				Captured::Raw(raw) => {
+					escape_html(raw, &mut out);
+					continue;
+				},
+			};
 			while let Some(first) = rest.first() {
 				let pen = first.pen;
 				let len = rest.iter().take_while(|cell| cell.pen == pen).count();
@@ -157,6 +218,14 @@ impl Screen {
 	}
 }
 
+/// One line of a capture.
+enum Captured<'a> {
+	/// A logical line's cells.
+	Cells(Vec<&'a Cell>),
+	/// A lens block's raw output, as the command wrote it.
+	Raw(&'a str),
+}
+
 /// Whether `cell` shows nothing: a blank or a space in the default
 /// background, neither underlined nor inverse.
 fn plain_blank(cell: &Cell) -> bool {
@@ -169,13 +238,18 @@ fn plain_blank(cell: &Cell) -> bool {
 }
 
 /// `lines` as plain text, trailing whitespace trimmed.
-fn capture_text(lines: &[Vec<&Cell>]) -> String {
+fn capture_text(lines: &[Captured<'_>]) -> String {
 	let mut out = String::new();
 	let mut text = String::new();
 	for line in lines {
 		text.clear();
-		for cell in line {
-			cell.push_text(&mut text);
+		match line {
+			Captured::Cells(cells) => {
+				for cell in cells {
+					cell.push_text(&mut text);
+				}
+			},
+			Captured::Raw(raw) => text.push_str(raw),
 		}
 		out.push_str(text.trim_end());
 		out.push('\n');
@@ -184,10 +258,24 @@ fn capture_text(lines: &[Vec<&Cell>]) -> String {
 }
 
 /// `lines` with an SGR sequence wherever the pen changes, reset at the end
-/// of each line that is not in the default pen.
-fn capture_ansi(lines: &[Vec<&Cell>]) -> String {
+/// of each line that is not in the default pen; a block's raw output is
+/// written as it came, reset after when it holds escape sequences.
+fn capture_ansi(lines: &[Captured<'_>]) -> String {
 	let mut out = String::new();
 	for line in lines {
+		let line = match line {
+			Captured::Cells(cells) => cells,
+			Captured::Raw(raw) => {
+				out.push_str(raw);
+				if raw.contains('\x1b') {
+					out.push_str("\x1b[m");
+				}
+				if !raw.is_empty() && !out.ends_with('\n') {
+					out.push('\n');
+				}
+				continue;
+			},
+		};
 		let mut pen = Pen::default();
 		for cell in line {
 			if cell.pen != pen {

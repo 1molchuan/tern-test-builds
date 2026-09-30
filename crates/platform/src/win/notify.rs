@@ -4,10 +4,10 @@
 //! Toasts need an `AppUserModelID`. [`set_app_id`] gives the process the
 //! app's id ([`app_identity`]) at startup; the first notification
 //! registers it for the user (`HKCU\Software\Classes\AppUserModelId\<id>`
-//! with the app's display name), which lets an app without a package or
-//! Start-menu shortcut post toasts. Windows asks for no permission: the
-//! user turns an app's notifications off in Settings, where posts are then
-//! silently dropped.
+//! with the app's display name and icon), which lets an app without a
+//! package or Start-menu shortcut post toasts. Windows asks for no
+//! permission: the user turns an app's notifications off in Settings, where
+//! posts are then silently dropped.
 //!
 //! Each toast is tagged with its notification id (hashed when longer than
 //! the 64 characters a tag holds) in a group per window, so posting an id
@@ -16,7 +16,7 @@
 //! which posts them to the window ([`WM_TOAST`]); they are only reported
 //! while the app runs (no COM activator relaunches it).
 
-use std::{cell::RefCell, fmt::Write};
+use std::{cell::RefCell, fmt::Write, fs, path::PathBuf};
 
 use windows::{
 	Data::Xml::Dom::XmlDocument,
@@ -58,17 +58,40 @@ pub fn set_app_id() {
 }
 
 /// Registers [`app_id`] for the current user with `name` as its display
-/// name (the toasts' header and the Settings entry).
+/// name (the toasts' header and the Settings entry) and the app's icon, if
+/// any, as its logo ([`icon_file`]; toasts post without it when it can't be
+/// written).
 fn register(name: &str) -> Result<(), HostError> {
+	set_value("DisplayName", name)?;
+	if let Some(icon) = icon_file() {
+		let _ = set_value("IconUri", &icon.to_string_lossy());
+	}
+	Ok(())
+}
+
+/// The app's icon as a PNG file for toasts: `icon.png` in the app's state
+/// folder (`%LOCALAPPDATA%\<app id>`), rewritten on every registration so a
+/// new build's icon replaces an old one.
+fn icon_file() -> Option<PathBuf> {
+	let png = app_identity().icon?.png_for(256);
+	let dir = crate::user::Env::current().state_dir(app_id())?;
+	let path = dir.join("icon.png");
+	fs::create_dir_all(&dir).ok()?;
+	fs::write(&path, png).ok()?;
+	Some(path)
+}
+
+/// Sets the string `name` of the app id's registration to `value`.
+fn set_value(name: &str, value: &str) -> Result<(), HostError> {
 	let key = wide(&format!(r"Software\Classes\AppUserModelId\{}", app_id()));
-	let value = wide(name);
+	let value = wide(value);
 	// SAFETY: every string is NUL-terminated; the data is `value` with its
 	// NUL, as `REG_SZ` expects.
 	let status = unsafe {
 		RegSetKeyValueW(
 			HKEY_CURRENT_USER,
 			key.as_ptr(),
-			wide("DisplayName").as_ptr(),
+			wide(name).as_ptr(),
 			REG_SZ,
 			value.as_ptr().cast(),
 			(value.len() * 2) as u32,

@@ -15,11 +15,17 @@
 //! hidden or shown (the appearance and Reduce Motion go out from
 //! [`crate::session::Session::set_surface_view`]).
 //!
+//! Command blocks (`SurfaceMode::Block`) are closed, program-less
+//! surfaces: they mount in their anchor row's place like a closed inline
+//! surface, are never acknowledged, and what their views would tell a
+//! program is dropped.
+//!
 //! Thumbnails (tab peek, Mission Control) mount views of the same surfaces
 //! into the grid's mirrors ([`mirror`]), so they show the transcript live.
 //!
 //! Find searches surface text too ([`find_hits`]): each node whose text
-//! holds the query is a hit, revealed in the pane and ringed by its view.
+//! holds the query is a hit, revealed in the pane and ringed by its view. A
+//! command block is one hit when its raw output's plain text holds it.
 //!
 //! World command (`surface-play`, see `world`): `surface-play
 //! "<file.jsonl>" [from <frame>] [until <frame>]` feeds a recording of a
@@ -268,6 +274,9 @@ impl Views {
 				continue;
 			};
 			let (open, seq) = (surface.is_open(), surface.seq());
+			// A command block's program has exited (or never listened): its
+			// view's events (a card folding inside it) go nowhere.
+			let block = surface.mode() == SurfaceMode::Block;
 			if let Some(r) = surface.reveal()
 				&& r.serial > m.reveal
 			{
@@ -283,6 +292,7 @@ impl Views {
 			}
 			for out in m.view.take() {
 				match out {
+					Output::Event(_) if block => {},
 					Output::Event(event) => events.push(event),
 					Output::Reveal { id, at } => reveals.push((m.key, id, at)),
 					Output::Copy(text) => asks.push(Ask::Copy(text)),
@@ -599,6 +609,18 @@ pub fn find_hits(term: &Terminal, query: &str) -> Vec<NodeHit> {
 		let Some(main) = doc.get("main") else {
 			continue;
 		};
+		// A command block is found by its raw output's text, whichever of
+		// its views shows, and rings as a whole.
+		if surface.mode() == SurfaceMode::Block {
+			if let Some(block) = main.children().first()
+				&& surface
+					.block_text()
+					.is_some_and(|text| text.to_lowercase().contains(&query))
+			{
+				hits.push(NodeHit { key, row, id: block.to_string() });
+			}
+			continue;
+		}
 		let mut stack = vec![main];
 		while let Some(node) = stack.pop() {
 			if node_text(node).to_lowercase().contains(&query) {

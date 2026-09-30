@@ -26,6 +26,14 @@ const FILE: &str = "settings.json";
 /// Environment variable that relocates the config directory.
 pub const CONFIG_DIR_ENV: &str = "TERN_CONFIG_DIR";
 
+/// Set to `1` in a pane's environment while command lenses are on, so the
+/// shell integration exports pager hints for recognized commands.
+pub const LENSES_ENV: &str = "TERN_LENSES";
+
+/// Set to `1` in a pane's environment while native completion is on, so the
+/// shell's Tab widget sends its candidates to Tern.
+pub const COMPLETE_ENV: &str = "TERN_COMPLETE";
+
 /// The default grid font size (px).
 pub const DEFAULT_FONT: u16 = 13;
 
@@ -439,6 +447,12 @@ pub struct Settings {
 	/// Programs that speak the Tern Surface Protocol (omp) draw native
 	/// surfaces; off, Tern never answers their `hello` and they paint cells.
 	pub native_surfaces:   bool,
+	/// Recognized commands (git, ls, cargo, docker…) show their output as
+	/// native blocks, the raw output one toggle away; off, they print cells.
+	pub command_lenses:    bool,
+	/// The shell's Tab completions show in a native popover at the cursor
+	/// (the shell still decides what completes); off, the shell lists them.
+	pub native_completion: bool,
 	/// Surfaces use the palette the program sends with its surface (omp's
 	/// theme: text tokens, tones and card tints); off, Tern's theme colours
 	/// them.
@@ -638,6 +652,8 @@ impl Default for Settings {
 			blur:              DEFAULT_BLUR,
 			density:           Density::default(),
 			native_surfaces:   true,
+			command_lenses:    true,
+			native_completion: true,
 			program_colors:    true,
 			surface_headings:  None,
 			surface_diffs:     DiffLayout::default(),

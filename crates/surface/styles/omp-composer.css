@@ -206,6 +206,8 @@
 /* ---------- meter: bar, ring, blocks */
 .sf-meter{display:inline-flex;align-items:center;gap:8px;flex:none;min-width:0;--mt:var(--accent)}
 .sf-meter[data-style=bar]{flex:1 1 60px}
+/* in a column the basis would be a 60px height: stretch across instead */
+:is(.sf-col,.sf-card-body,.sf-section-body,.sf-main,.sf-block-body)>.sf-meter[data-style=bar]{flex:none}
 .sf-meter[data-level=warn]{--mt:var(--warn)}
 .sf-meter[data-level=bad]{--mt:var(--bad)}
 .sf-meter[data-tone]:not([data-tone=neutral]){--mt:rgb(var(--tc))}

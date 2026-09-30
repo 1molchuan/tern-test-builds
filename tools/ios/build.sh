@@ -36,8 +36,8 @@ for arg in "$@"; do
 	esac
 done
 case $kind in
-sim) target=aarch64-apple-ios-sim platform=iPhoneSimulator ;;
-device) target=aarch64-apple-ios platform=iPhoneOS ;;
+sim) target=aarch64-apple-ios-sim platform=iPhoneSimulator sdk=iphonesimulator ;;
+device) target=aarch64-apple-ios platform=iPhoneOS sdk=iphoneos ;;
 *) echo "build.sh: expected sim or device, got $kind" >&2; exit 2 ;;
 esac
 
@@ -54,11 +54,53 @@ mkdir -p "$app"
 cp "target/$target/$profile/tern" "$app/Tern"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 sed -e "s/@VERSION@/$version/g" -e "s/@PLATFORM@/$platform/g" tools/ios/Info.plist >"$app/Info.plist"
-plutil -lint "$app/Info.plist" >/dev/null
 # The page and terminal fonts: stencil-kit finds `assets/` beside the
 # executable (the flat iOS bundle's root).
 mkdir -p "$app/assets"
 cp -R assets/fonts "$app/assets/fonts"
+
+# The app icon (crates/tern/assets/icon/ios, `just tern-icons`): an asset
+# catalog compiled into Assets.car, whose Info.plist keys (CFBundleIcons,
+# CFBundleIconName) actool reports in a partial plist merged into the app's.
+# Without actool, the 60 pt iPhone and 76/83.5 pt iPad renders as loose
+# files that CFBundleIconFiles names.
+icon=crates/tern/assets/icon/ios/AppIcon-1024.png
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+if xcrun --sdk "$sdk" --find actool >/dev/null 2>&1; then
+	set_dir="$work/Assets.xcassets/AppIcon.appiconset"
+	mkdir -p "$set_dir"
+	printf '{"info":{"author":"xcode","version":1}}\n' >"$work/Assets.xcassets/Contents.json"
+	cat >"$set_dir/Contents.json" <<-'EOF'
+	{
+	  "images" : [
+	    { "filename" : "AppIcon-1024.png", "idiom" : "universal", "platform" : "ios", "size" : "1024x1024" }
+	  ],
+	  "info" : { "author" : "xcode", "version" : 1 }
+	}
+	EOF
+	cp "$icon" "$set_dir/AppIcon-1024.png"
+	xcrun --sdk "$sdk" actool --compile "$app" --platform "$sdk" \
+		--minimum-deployment-target "$IPHONEOS_DEPLOYMENT_TARGET" --target-device iphone --target-device ipad \
+		--app-icon AppIcon --output-partial-info-plist "$work/partial.plist" \
+		--errors --warnings --notices --output-format human-readable-text \
+		"$work/Assets.xcassets" >"$work/actool.log" || { cat "$work/actool.log" >&2; exit 1; }
+	/usr/libexec/PlistBuddy -c "Merge $work/partial.plist" "$app/Info.plist" >/dev/null
+else
+	sips -z 120 120 "$icon" --out "$app/AppIcon60x60@2x.png" >/dev/null
+	sips -z 180 180 "$icon" --out "$app/AppIcon60x60@3x.png" >/dev/null
+	sips -z 152 152 "$icon" --out "$app/AppIcon76x76@2x~ipad.png" >/dev/null
+	sips -z 167 167 "$icon" --out "$app/AppIcon83.5x83.5@2x~ipad.png" >/dev/null
+	/usr/libexec/PlistBuddy \
+		-c 'Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles array' \
+		-c 'Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles:0 string AppIcon60x60' \
+		-c 'Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles array' \
+		-c 'Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:0 string AppIcon60x60' \
+		-c 'Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:1 string AppIcon76x76' \
+		-c 'Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:2 string AppIcon83.5x83.5' \
+		"$app/Info.plist" >/dev/null
+fi
+plutil -lint "$app/Info.plist" >/dev/null
 
 if [[ $kind == sim ]]; then
 	codesign --force --sign - --timestamp=none "$app"

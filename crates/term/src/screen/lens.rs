@@ -1,0 +1,638 @@
+//! Command lenses on the screen.
+//!
+//! At `OSC 133;C` a recognized command gets a block surface anchored at the
+//! cursor row, and until `133;D` its output is diverted there: the parser's
+//! callbacks are re-encoded to canonical bytes, streamed into the block's
+//! `raw` node and fed to a scratch screen (pane width, a few rows) whose rows
+//! become [`OutputLine`]s for the [`Lens`] as they scroll off. The grid is
+//! not touched meanwhile, so when the command turns interactive (alternate
+//! screen, input modes, cursor reports, DCS/APC, the byte cap) or the lens
+//! can't read its output, the block goes and every captured byte replays
+//! into the grid exactly as a plain terminal would have shown it.
+
+use std::{fmt::Write as _, path::PathBuf};
+
+use serde_json::{Map, Value, json};
+
+use super::{Screen, surface::Anchored};
+use crate::{
+	Config,
+	cell::{Line, Pen},
+	lens::{Invocation, LENS_CAP, LENS_TICK, Lens, OutputLine},
+	parser::{Csi, Handler, Osc, Parser},
+	surface::{Buffer, Document, Surface, SurfaceId, SurfaceMode},
+};
+
+/// Rows of a capture's scratch screen.
+const SCRATCH_ROWS: u16 = 8;
+/// Scrollback of a scratch screen: the rows a capture hasn't read yet, or
+/// the whole output when a block's text is wanted.
+const SCRATCH_HISTORY: usize = 1 << 20;
+
+/// A command's output being diverted into its block.
+pub(super) struct Capture {
+	/// The block surface.
+	key:     SurfaceId,
+	/// The command's reader.
+	lens:    Box<dyn Lens>,
+	/// The terminal the output is replayed on to resolve it into lines.
+	scratch: Box<Screen>,
+	/// The logical line being joined from wrapped rows.
+	line:    OutputLine,
+	/// Captured bytes not yet appended to the `raw` node.
+	pending: String,
+	/// Bytes captured so far.
+	len:     usize,
+	/// A line or the finish reached the lens since its last view.
+	dirty:   bool,
+	/// The surface clock at the last view.
+	viewed:  Option<u64>,
+	/// Ids handed to view nodes that had none.
+	ids:     u64,
+	/// What the anchor row replaced; `None` for a capture resumed from a
+	/// snapshot, whose grid state before anchoring is unknown.
+	undo:    Option<Anchored>,
+}
+
+/// Where a CSI sequence goes while a command's output is diverted.
+enum Route {
+	/// Captured into the block.
+	Block,
+	/// Answered or applied by the screen as usual (queries, window ops).
+	Screen,
+	/// The command turned interactive: replay into the grid.
+	Abort,
+}
+
+impl Capture {
+	/// A capture into `key` resolved at `cols` columns.
+	fn new(key: SurfaceId, lens: Box<dyn Lens>, cols: u16, undo: Option<Anchored>) -> Self {
+		Self {
+			key,
+			lens,
+			scratch: Box::new(Screen::scratch(cols)),
+			line: OutputLine::default(),
+			pending: String::new(),
+			len: 0,
+			dirty: false,
+			viewed: None,
+			ids: 0,
+			undo,
+		}
+	}
+
+	/// The block surface.
+	pub(super) const fn key(&self) -> SurfaceId {
+		self.key
+	}
+
+	/// Hands the rows the scratch screen scrolled off to the lens.
+	fn drain_history(&mut self) {
+		if self.scratch.history.len() == 0 {
+			return;
+		}
+		for row in self.scratch.history.take_all() {
+			self.push_row(&row);
+		}
+	}
+
+	/// Hands every remaining row to the lens: the scrolled-off ones, then
+	/// the scratch grid down to its last row with visible text (zsh's
+	/// `PROMPT_SP` padding, written before 133;D, is only spaces).
+	fn drain_all(&mut self) {
+		self.drain_history();
+		let grid = std::mem::take(&mut self.scratch.grid);
+		let used = grid
+			.iter()
+			.rposition(|row| {
+				row.cells
+					.iter()
+					.any(|c| !c.is_blank() && !c.ch.is_whitespace())
+			})
+			.map_or(0, |row| row + 1);
+		for row in &grid[..used] {
+			self.push_row(row);
+		}
+		if !self.line.text.is_empty() {
+			self.end_line();
+		}
+	}
+
+	/// Appends a scratch row to the line being joined, ending the line
+	/// unless the row wraps.
+	fn push_row(&mut self, row: &Line) {
+		let cells = if row.wrapped {
+			row.cells.as_slice()
+		} else {
+			let used = row
+				.cells
+				.iter()
+				.rposition(|c| !c.is_blank())
+				.map_or(0, |i| i + 1);
+			&row.cells[..used]
+		};
+		let line = &mut self.line;
+		for cell in cells {
+			let start = line.text.len();
+			cell.push_text(&mut line.text);
+			let end = line.text.len();
+			if end == start {
+				continue;
+			}
+			if cell.pen != Pen::default() {
+				match line.styles.last_mut() {
+					Some((range, pen)) if range.end == start && *pen == cell.pen => range.end = end,
+					_ => line.styles.push((start..end, cell.pen)),
+				}
+			}
+			if cell.link != 0
+				&& let Some(url) = self.scratch.hyperlink(cell.link)
+			{
+				match line.links.last_mut() {
+					Some((range, href)) if range.end == start && href == url => range.end = end,
+					_ => line.links.push((start..end, url.to_owned())),
+				}
+			}
+		}
+		if !row.wrapped {
+			self.end_line();
+		}
+	}
+
+	/// Delivers the joined line, its trailing blanks trimmed.
+	fn end_line(&mut self) {
+		let mut line = std::mem::take(&mut self.line);
+		let len = line.text.trim_end_matches(' ').len();
+		line.text.truncate(len);
+		line.styles.retain_mut(|(range, _)| {
+			range.end = range.end.min(len);
+			range.start < range.end
+		});
+		line.links.retain_mut(|(range, _)| {
+			range.end = range.end.min(len);
+			range.start < range.end
+		});
+		self.lens.line(&line);
+		self.dirty = true;
+		line.text.clear();
+		line.styles.clear();
+		line.links.clear();
+		self.line = line;
+	}
+
+	/// The op appending the pending bytes to `raw`, if any.
+	fn flush(&mut self, ops: &mut Vec<Value>) {
+		if !self.pending.is_empty() {
+			let bytes = Value::String(std::mem::take(&mut self.pending));
+			ops.push(Value::Array(vec!["text".into(), "raw".into(), "append".into(), bytes]));
+		}
+	}
+
+	/// The ops putting `view` in as the block's `native` child (before
+	/// `raw`), replacing the one there with `replace`.
+	fn native(&mut self, mut view: Value, replace: bool, ops: &mut Vec<Value>) {
+		assign_ids(&mut view, &mut self.ids);
+		if replace {
+			ops.push(json!(["del", "native"]));
+		}
+		let mut native = Map::new();
+		native.insert("id".into(), "native".into());
+		native.insert("k".into(), "col".into());
+		native.insert("c".into(), Value::Array(vec![view]));
+		ops.push(Value::Array(vec![
+			"add".into(),
+			"native".into(),
+			"b".into(),
+			"raw".into(),
+			Value::Object(native),
+		]));
+	}
+}
+
+impl Screen {
+	/// An empty scratch screen `cols` wide that keeps what scrolls off.
+	fn scratch(cols: u16) -> Self {
+		let config = Config { scrollback_lines: SCRATCH_HISTORY, ..Config::default() };
+		Self::with_config(cols, SCRATCH_ROWS, config)
+	}
+
+	/// A block's `raw` output replayed on a scratch screen `cols` wide, for
+	/// its text.
+	pub(crate) fn block_screen(raw: &str, cols: u16) -> Self {
+		let mut screen = Self::scratch(cols);
+		screen.feed(raw.as_bytes());
+		screen
+	}
+
+	/// `OSC 133;C`: asks the lenses about the command (`expanded` is the
+	/// alias-expanded line, when the shell sent one) and, when one reads
+	/// it, anchors a block at the cursor and starts diverting. Only on the
+	/// main screen, with lenses on, while no program surface is live.
+	pub(super) fn lens_open(&mut self, typed: &str, expanded: Option<&str>) {
+		if self.lens.is_some()
+			|| !self.surfaces.env.lenses
+			|| self.surfaces_restoring
+			|| self.alt_screen()
+			|| self.surfaces.live().is_some()
+		{
+			return;
+		}
+		let Some(lenses) = self.config.lenses.clone() else {
+			return;
+		};
+		let line = expanded.unwrap_or(typed);
+		let run = Invocation { line, typed, cwd: self.cwd.as_deref() };
+		let Some(lens) = lenses.open(&run) else {
+			return;
+		};
+		let key = self.surfaces.allocate();
+		let id = format!("lens{}", key.get());
+		let anchored = self.anchor_inline(key);
+		if let Some(row) = anchored
+			.row
+			.checked_sub(usize::try_from(anchored.after).unwrap_or(0))
+		{
+			self.grid[row].prompt = anchored.replaced.prompt;
+		}
+		let mut props = Map::new();
+		props.insert("cmd".into(), typed.into());
+		props.insert("line".into(), line.into());
+		if let Some(cwd) = &self.cwd {
+			props.insert("cwd".into(), cwd.to_string_lossy().into());
+		}
+		props.insert("lens".into(), lens.id().into());
+		props.insert("state".into(), "running".into());
+		props.insert("age".into(), 0.into());
+		props.insert("cols".into(), self.cols.into());
+		let raw = json!({"id": "raw", "k": "ansi", "p": {"text": ""}});
+		let block = json!({"id": "b", "k": "block", "p": props, "c": [raw]});
+		let main = json!({"id": "main", "k": "col", "c": [block]});
+		let mut surface = Surface::new(key, &id, SurfaceMode::Block, Buffer::Main);
+		surface.closed = true;
+		surface.title = Some(typed.to_owned());
+		surface.role = Some(format!("lens.{}", lens.id()));
+		surface
+			.doc
+			.apply_frame(&[json!(["add", "main", id, null, main])], self.surfaces.clock);
+		self.surfaces.insert(surface);
+		self.surface_changed(key);
+		let cols = self.cols();
+		self.lens = Some(Box::new(Capture::new(key, lens, cols, Some(anchored))));
+	}
+
+	/// Diverted text.
+	pub(super) fn lens_print(&mut self, text: &str) {
+		self.lens_take(|out| out.push_str(text), |s| s.print(text));
+	}
+
+	/// A diverted C0 control.
+	pub(super) fn lens_execute(&mut self, byte: u8) {
+		self.lens_take(|out| out.push(char::from(byte)), |s| s.execute(byte));
+	}
+
+	/// A CSI sequence while diverting; `false` when the screen handles it
+	/// (a query, or after an abort).
+	pub(super) fn lens_csi(&mut self, csi: &Csi<'_>) -> bool {
+		match route(csi) {
+			Route::Block => {
+				self.lens_take(|out| encode_csi(csi, out), |s| s.csi(csi));
+				true
+			},
+			Route::Screen => false,
+			Route::Abort => {
+				self.lens_abort();
+				false
+			},
+		}
+	}
+
+	/// An ESC sequence while diverting; `false` when the screen handles it
+	/// (after `ESC =` aborts, or a final byte no sequence uses).
+	pub(super) fn lens_esc(&mut self, intermediates: &[u8], final_byte: u8) -> bool {
+		if intermediates.is_empty() && final_byte == b'=' {
+			self.lens_abort();
+			return false;
+		}
+		if !(0x20..=0x7e).contains(&final_byte) {
+			return false;
+		}
+		self.lens_take(
+			|out| {
+				out.push('\x1b');
+				out.extend(intermediates.iter().copied().map(char::from));
+				out.push(char::from(final_byte));
+			},
+			|s| s.esc(intermediates, final_byte),
+		);
+		true
+	}
+
+	/// An OSC string while diverting: hyperlinks (8) and sized text (66)
+	/// are output, everything else (titles, cwd, notifications, marks,
+	/// clipboard, colours) goes to the screen.
+	pub(super) fn lens_osc(&mut self, osc: &Osc<'_>) -> bool {
+		let code = osc.data.split(|&b| b == b';').next().unwrap_or_default();
+		if !matches!(code, b"8" | b"66") {
+			return false;
+		}
+		self.lens_take(
+			|out| {
+				out.push_str("\x1b]");
+				out.push_str(&String::from_utf8_lossy(osc.data));
+				out.push_str(if osc.bell { "\x07" } else { "\x1b\\" });
+			},
+			|s| s.osc(osc),
+		);
+		true
+	}
+
+	/// Captures one callback: `encode` appends its canonical bytes, `feed`
+	/// applies it to the scratch screen. Past [`LENS_CAP`] the capture
+	/// aborts.
+	fn lens_take(&mut self, encode: impl FnOnce(&mut String), feed: impl FnOnce(&mut Self)) {
+		let Some(cap) = self.lens.as_deref_mut() else {
+			return;
+		};
+		let before = cap.pending.len();
+		encode(&mut cap.pending);
+		cap.len += cap.pending.len() - before;
+		feed(&mut cap.scratch);
+		cap.scratch.replies.clear();
+		cap.scratch.events.clear();
+		cap.drain_history();
+		if cap.len > LENS_CAP {
+			self.lens_abort();
+		}
+	}
+
+	/// After a feed: streams the captured bytes into `raw` and, at most
+	/// every [`LENS_TICK`] and only after new lines, refreshes the native
+	/// view.
+	pub(super) fn lens_fed(&mut self) {
+		let now = self.surfaces.clock;
+		let Some(cap) = self.lens.as_deref_mut() else {
+			return;
+		};
+		let mut ops = Vec::new();
+		cap.flush(&mut ops);
+		let due = cap
+			.viewed
+			.is_none_or(|at| u128::from(now.saturating_sub(at)) >= LENS_TICK.as_millis());
+		if cap.dirty && due {
+			cap.dirty = false;
+			cap.viewed = Some(now);
+			if let Some(view) = cap.lens.view() {
+				let replace = self
+					.surfaces
+					.get(cap.key)
+					.is_some_and(|s| s.doc.get("native").is_some());
+				cap.native(view, replace, &mut ops);
+			}
+		}
+		let key = cap.key;
+		self.lens_apply(key, &ops);
+	}
+
+	/// `133;D` (or a `133;A` that came without one): the lens reads the
+	/// rest and finishes; with a view the block is done, without one it
+	/// unwraps into the grid.
+	pub(super) fn lens_finish(&mut self, status: i32) {
+		let Some(mut cap) = self.lens.take() else {
+			return;
+		};
+		cap.drain_all();
+		cap.lens.finish(status);
+		let Some(view) = cap.lens.view() else {
+			self.lens_unwind(*cap);
+			return;
+		};
+		let clock = self.surfaces.clock;
+		let (took, replace) = self.surfaces.get(cap.key).map_or((0, false), |s| {
+			let took = s.doc.get("b").and_then(|b| b.age_at(clock)).unwrap_or(0);
+			(took, s.doc.get("native").is_some())
+		});
+		let mut ops = Vec::new();
+		cap.flush(&mut ops);
+		cap.native(view, replace, &mut ops);
+		ops.push(json!(["set", "b", {"state": "done", "exit": status, "took": took, "age": null}]));
+		self.lens_apply(cap.key, &ops);
+		self.enforce_surface_budget();
+	}
+
+	/// The command turned interactive: the block goes and its output
+	/// replays into the grid.
+	pub(super) fn lens_abort(&mut self) {
+		if let Some(cap) = self.lens.take() {
+			self.lens_unwind(*cap);
+		}
+	}
+
+	/// Removes the block and its anchor row, then replays every captured
+	/// byte through a parser of its own, as if the output had never been
+	/// diverted.
+	fn lens_unwind(&mut self, cap: Capture) {
+		let Capture { key, pending, undo, .. } = cap;
+		let mut raw = self
+			.surfaces
+			.get(key)
+			.and_then(Surface::block_raw)
+			.unwrap_or_default()
+			.to_owned();
+		raw.push_str(&pending);
+		self.unanchor(key, undo);
+		self.remove_surface(key);
+		let mut parser = Parser::new();
+		parser.advance(self, raw.as_bytes());
+	}
+
+	/// Gives the anchor row of `key` back: exactly as it was before
+	/// anchoring while the grid hasn't moved since, else as a blank row with
+	/// the cursor at its start.
+	fn unanchor(&mut self, key: SurfaceId, undo: Option<Anchored>) {
+		let Some(at) = self.grid.iter().position(|line| line.surface == Some(key)) else {
+			return;
+		};
+		self.clear_selection_on_line(at);
+		match undo {
+			Some(a)
+				if a.pushed == self.pushed
+					&& a.size == (self.cols, self.rows)
+					&& a
+						.row
+						.checked_sub(usize::try_from(a.after).unwrap_or(usize::MAX))
+						== Some(at) =>
+			{
+				for _ in 0..a.after {
+					self.pull_down_from_history();
+				}
+				if let Some(wrapped) = a.above_wrapped {
+					self.grid[a.row - 1].wrapped = wrapped;
+				}
+				self.grid[a.row] = a.replaced;
+				for _ in 0..a.before {
+					self.pull_down_from_history();
+				}
+				(self.cursor.row, self.cursor.col, self.cursor.wrap_pending) = a.cursor;
+			},
+			_ => {
+				let prompt = self.grid[at].prompt;
+				self.grid[at] = Line { prompt, ..self.default_line() };
+				self.cursor.row = at;
+				self.cursor.col = 0;
+				self.cursor.wrap_pending = false;
+			},
+		}
+	}
+
+	/// Applies `ops` to the block `key` and tells the embedder.
+	fn lens_apply(&mut self, key: SurfaceId, ops: &[Value]) {
+		if ops.is_empty() {
+			return;
+		}
+		let clock = self.surfaces.clock;
+		let Some(surface) = self.surfaces.get_mut(key) else {
+			return;
+		};
+		surface.doc.apply_frame(ops, clock);
+		self.surface_changed(key);
+	}
+
+	/// After a snapshot's surfaces are replayed: the newest block that was
+	/// still running reopens its lens (with `resume`, through
+	/// `Config::lenses`), is re-read from its `raw` output and captures
+	/// again; any other running block is done.
+	pub(super) fn lens_restored(&mut self, resume: bool) {
+		#[expect(
+			clippy::needless_collect,
+			reason = "the loop mutates `self`, which the iterator borrows"
+		)]
+		let running: Vec<SurfaceId> = self
+			.surfaces
+			.list
+			.iter()
+			.filter(|s| s.mode == SurfaceMode::Block && block_running(&s.doc))
+			.map(Surface::key)
+			.collect();
+		for key in running.into_iter().rev() {
+			if resume && self.lens.is_none() && self.lens_resume(key) {
+				continue;
+			}
+			self.lens_apply(key, &[json!(["set", "b", {"state": "done", "age": null}])]);
+		}
+	}
+
+	/// Reopens the lens of the running block `key` and feeds it the output
+	/// captured so far; `false` when no lens reads it any more.
+	fn lens_resume(&mut self, key: SurfaceId) -> bool {
+		let Some(lenses) = self.config.lenses.clone() else {
+			return false;
+		};
+		let Some(surface) = self.surfaces.get(key) else {
+			return false;
+		};
+		let Some(b) = surface.doc.get("b") else {
+			return false;
+		};
+		let text = |prop: &str| b.prop(prop).and_then(Value::as_str).map(str::to_owned);
+		let typed = text("cmd").unwrap_or_default();
+		let line = text("line").unwrap_or_else(|| typed.clone());
+		let cwd = text("cwd").map(PathBuf::from);
+		let raw = surface.block_raw().unwrap_or_default().to_owned();
+		let cols = surface.block_cols();
+		let run = Invocation { line: &line, typed: &typed, cwd: cwd.as_deref() };
+		let Some(lens) = lenses.open(&run) else {
+			return false;
+		};
+		let mut cap = Capture::new(key, lens, cols, None);
+		cap.len = raw.len();
+		cap.scratch.feed(raw.as_bytes());
+		cap.scratch.replies.clear();
+		cap.scratch.events.clear();
+		cap.drain_history();
+		cap.dirty = true;
+		self.lens = Some(Box::new(cap));
+		true
+	}
+}
+
+/// Whether a block document's command is still running.
+fn block_running(doc: &Document) -> bool {
+	doc.get("b")
+		.and_then(|b| b.prop("state"))
+		.and_then(Value::as_str)
+		== Some("running")
+}
+
+/// Where `csi` goes while diverting (§4.3 lists the aborts).
+fn route(csi: &Csi<'_>) -> Route {
+	let first = csi.params.get(0);
+	match (csi.leader, csi.intermediates, csi.final_byte) {
+		(Some(b'?'), [], b'h' | b'l')
+			if csi
+				.params
+				.iter()
+				.any(|group| group.first().copied().is_some_and(aborts)) =>
+		{
+			Route::Abort
+		},
+		(Some(b'>' | b'=' | b'?' | b'<'), [], b'u') => Route::Abort,
+		(None | Some(b'?'), [], b'n') if first == 6 => Route::Abort,
+		(_, [], b'c' | b'n') | (_, [b'$'], b'p') | (None, [], b't' | b'x') => Route::Screen,
+		(Some(b'>'), [], b'q') if csi.params.len() <= 1 && first == 0 => Route::Screen,
+		_ => Route::Block,
+	}
+}
+
+/// Whether setting or resetting DEC private mode `mode` makes a command
+/// interactive: cursor keys, the alternate screen, mouse reporting,
+/// bracketed paste.
+const fn aborts(mode: u32) -> bool {
+	matches!(mode, 1 | 9 | 47 | 1047 | 1049 | 1000..=1016 | 2004)
+}
+
+/// Appends `csi` as canonical bytes: the parser reads them back as the same
+/// sequence.
+fn encode_csi(csi: &Csi<'_>, out: &mut String) {
+	out.push_str("\x1b[");
+	if let Some(leader) = csi.leader {
+		out.push(char::from(leader));
+	}
+	for (i, group) in csi.params.iter().enumerate() {
+		if i > 0 {
+			out.push(';');
+		}
+		for (j, value) in group.iter().enumerate() {
+			if j > 0 {
+				out.push(':');
+			}
+			let _ = write!(out, "{value}");
+		}
+	}
+	out.extend(csi.intermediates.iter().copied().map(char::from));
+	out.push(char::from(csi.final_byte));
+}
+
+/// Gives every node of the wire tree `node` that has no id one
+/// (`b.n<counter>`).
+fn assign_ids(node: &mut Value, next: &mut u64) {
+	let Some(object) = node.as_object_mut() else {
+		return;
+	};
+	if object
+		.get("id")
+		.and_then(Value::as_str)
+		.is_none_or(str::is_empty)
+	{
+		*next += 1;
+		object.insert("id".into(), format!("b.n{next}").into());
+	}
+	if let Some(Value::Array(children)) = object.get_mut("c") {
+		for child in children {
+			assign_ids(child, next);
+		}
+	}
+}
+
+#[cfg(test)]
+#[path = "lens_tests.rs"]
+mod tests;

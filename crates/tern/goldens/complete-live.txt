@@ -1,0 +1,13 @@
+# Native completion from a live zsh (compsys plus this checkout's tern-complete, none of the user's startup files) in the file fixtures: Tab on `cat l` opens the popover with latin1.txt and links.txt; the filter `k` leaves links.txt, and ↵ has the shell insert it.
+ready
+run "cd {fixtures} && clear && exec env ZDOTDIR={fixtures}/../complete-zsh zsh -i"
+expect "files %"
+type "cat l"
+expect "cat l"
+key Tab
+completing
+shot complete-live
+type "k"
+key Enter
+expect "cat links.txt"
+shot complete-live-picked

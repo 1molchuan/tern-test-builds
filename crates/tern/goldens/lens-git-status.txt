@@ -1,0 +1,9 @@
+# Command lenses: `git status` in this repository as branch head plus Staged / Unstaged / Untracked sections with status badges and path links; scrolled back, the head of the block.
+ready
+run "git status"
+wait 400
+shot lens-git-status
+move 900 400
+wheel 0 -3000
+wait 300
+shot lens-git-status-top

@@ -68,6 +68,7 @@
 //! | ⌃⇧⇥ | show the previous tab (the last one shown; again: back) |
 //! | ⇧⌘G | go to directory (a new tab there; ⌘↵ a split), or the newer find match while the find bar is open (in a code or hex view, its previous match) |
 //! | ⌘P | insert a path at the cursor |
+//! | ↑↓ ⌃P ⌃N ⇥ ⇧⇥ / ↵ → / Esc ⌃G / ⌃W | with the shell's Tab completions open (`complete`): move / accept / dismiss / clear the filter; ⌫ on an empty filter dismisses and erases on the line |
 //! | ⌃⌘P, ⌃⌥⇧P | picture in picture: pop the focused split pane out over the block taking its place; on a focused picture in picture, return it to its split |
 //! | ⌃⌥⌘P | hide every picture in picture of the tab against its edge, or show them |
 //! | ⌥⇧⌘B | new browser picture in picture over the focused block |
@@ -285,6 +286,7 @@ fn pointerdown(app: &mut Tern, ev: &mut Event) {
 	}
 	super::inbox::press_outside(app, ev.target);
 	super::quicklook::press_outside(app, ev.target);
+	super::complete::press_outside(app, ev.target);
 }
 
 /// The document keydown listener.
@@ -298,7 +300,11 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	if matches!(key, Key::Other(OPTION)) {
 		super::pip::option(app, true);
 	}
-	if palette::is_open(app) || super::theme_picker::is_open(app) || super::picker::is_open(app) {
+	if palette::is_open(app)
+		|| super::theme_picker::is_open(app)
+		|| super::picker::is_open(app)
+		|| super::complete::is_open(app)
+	{
 		return;
 	}
 	// The HUD's slider takes its own keys; Esc still dismisses it when a

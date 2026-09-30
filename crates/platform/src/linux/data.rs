@@ -25,8 +25,6 @@ use wayland_client::{
 		wl_data_device_manager::{DndAction, WlDataDeviceManager},
 		wl_data_offer::{self, WlDataOffer},
 		wl_data_source::{self, WlDataSource},
-		wl_shm::Format,
-		wl_shm_pool::WlShmPool,
 		wl_surface::WlSurface,
 	},
 };
@@ -733,39 +731,8 @@ fn drop_op(action: DndAction) -> Option<DropOp> {
 /// A drag icon: `image` in a shared-memory buffer on its own surface,
 /// offset so the pointer holds it at `grab`.
 fn icon(shared: &Shared, image: &Image, grab: Point) -> Option<(WlSurface, WlBuffer)> {
-	let shm = shared.globals.shm.as_ref()?;
-	let (width, height) = (image.width as usize, image.height as usize);
-	let stride = width * 4;
-	let size = stride * height;
-	if size == 0 || image.pixels.len() < width * height {
-		return None;
-	}
-	// SAFETY: the name is NUL-terminated; the result is checked.
-	let fd = unsafe { libc::memfd_create(c"stencil-drag-icon".as_ptr(), libc::MFD_CLOEXEC) };
-	if fd < 0 {
-		return None;
-	}
-	// SAFETY: a new descriptor owned by nobody else.
-	let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-	let mut bytes = Vec::with_capacity(size);
-	for pixel in image.pixels.iter().take(width * height) {
-		let [r, g, b, a] = pixel.0;
-		let premul = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
-		bytes.extend_from_slice(&[premul(b), premul(g), premul(r), a]);
-	}
-	let mut file = File::from(fd);
-	file.write_all(&bytes).ok()?;
-	let pool = shm.create_pool(file.as_fd(), size as i32, &shared.qh, ());
-	let buffer = pool.create_buffer(
-		0,
-		width as i32,
-		height as i32,
-		stride as i32,
-		Format::Argb8888,
-		&shared.qh,
-		(),
-	);
-	pool.destroy();
+	let (width, height) = (image.width as i32, image.height as i32);
+	let buffer = shared.shm_buffer(image.width, image.height, &image.pixels)?;
 	let surface = shared.globals.compositor.create_surface(&shared.qh, 0);
 	let scale = image.scale.round().max(1.0) as i32;
 	surface.set_buffer_scale(scale);
@@ -776,14 +743,12 @@ fn icon(shared: &Shared, image: &Image, grab: Point) -> Option<(WlSurface, WlBuf
 	} else {
 		surface.attach(Some(&buffer), x, y);
 	}
-	surface.damage_buffer(0, 0, width as i32, height as i32);
+	surface.damage_buffer(0, 0, width, height);
 	surface.commit();
 	Some((surface, buffer))
 }
 
 delegate_noop!(State: WlDataDeviceManager);
-delegate_noop!(State: WlShmPool);
-delegate_noop!(State: ignore WlBuffer);
 
 impl Dispatch<WlDataDevice, ()> for State {
 	event_created_child!(State, WlDataDevice, [

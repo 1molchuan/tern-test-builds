@@ -41,8 +41,50 @@ struct Args {
 	display_name:  Option<LitStr>,
 	/// `associations = crate::associations` (a `fn() -> Associations`).
 	associations:  Option<Path>,
+	/// `icon = "assets/icon/tern"` (relative to the crate's manifest
+	/// directory).
+	icon:          Option<LitStr>,
 	/// The bare `single_instance` flag.
 	single:        bool,
+}
+
+/// Pixel sizes of the PNG renders an `icon` provides.
+const ICON_PNG_SIZES: [u32; 8] = [16, 32, 48, 64, 128, 256, 512, 1024];
+
+/// The files of `icon = "<dir>/<stem>"`, relative to the manifest directory:
+/// `<dir>/<stem>.icns`, `<dir>/<stem>.ico` and `<dir>/png/<stem>-<px>.png`
+/// for every [`ICON_PNG_SIZES`].
+struct IconFiles {
+	/// macOS icon family.
+	icns: String,
+	/// Windows icon.
+	ico:  String,
+	/// PNG renders by pixel size, ascending.
+	png:  Vec<(u32, String)>,
+}
+
+impl IconFiles {
+	/// The files of `prefix`; `None` when it names no file (empty, absolute
+	/// or ending in `/`).
+	fn new(prefix: &str) -> Option<Self> {
+		let (dir, stem) = prefix.rsplit_once('/').unwrap_or(("", prefix));
+		if stem.is_empty() || prefix.starts_with('/') {
+			return None;
+		}
+		let png_dir = if dir.is_empty() {
+			String::from("png")
+		} else {
+			format!("{dir}/png")
+		};
+		Some(Self {
+			icns: format!("{prefix}.icns"),
+			ico:  format!("{prefix}.ico"),
+			png:  ICON_PNG_SIZES
+				.iter()
+				.map(|&px| (px, format!("{png_dir}/{stem}-{px}.png")))
+				.collect(),
+		})
+	}
 }
 
 /// A path value (`key = some::path`).
@@ -107,10 +149,21 @@ impl Args {
 				"id" => args.id = Some(string(value)?),
 				"display_name" => args.display_name = Some(string(value)?),
 				"associations" => args.associations = Some(path(value)?),
+				"icon" => {
+					let icon = string(value)?;
+					if IconFiles::new(&icon.value()).is_none() {
+						return Err(syn::Error::new(
+							icon.span(),
+							"expected the icon files' path prefix relative to the crate \
+							 (`assets/icon/tern`)",
+						));
+					}
+					args.icon = Some(icon);
+				},
 				_ => {
 					return Err(syn::Error::new(
 						nv.path.span(),
-						"unknown key; expected name, id, display_name, world, window, usage, \
+						"unknown key; expected name, id, display_name, icon, world, window, usage, \
 						 value_flags, default_shots, appearances, timeout, goldens, argv, companions, \
 						 state, associations or single_instance",
 					));
@@ -181,6 +234,39 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	let associations = args
 		.associations
 		.map(|f| quote!(const ASSOCIATIONS: fn() -> #rt::Associations = #f;));
+	let icon = args.icon.and_then(|prefix| {
+		let files = IconFiles::new(&prefix.value())?;
+		let include = |file: &str| {
+			let file = LitStr::new(&format!("/{file}"), prefix.span());
+			quote!(::std::include_bytes!(::std::concat!(::std::env!("CARGO_MANIFEST_DIR"), #file)))
+		};
+		let (icns, ico) = (include(&files.icns), include(&files.ico));
+		let png = files.png.iter().map(|(px, file)| {
+			let bytes = include(file);
+			quote!((#px, #bytes))
+		});
+		// Each target embeds only the encodings its platform reads: the
+		// `.icns` on macOS (bundle, Dock), the `.ico` on Windows, the PNGs
+		// elsewhere but Apple's (iOS icons come from its asset catalog).
+		Some(quote! {
+			const ICON: ::std::option::Option<&'static #rt::AppIcon> = {
+				#[cfg(target_os = "macos")]
+				const ICNS: &[u8] = #icns;
+				#[cfg(not(target_os = "macos"))]
+				const ICNS: &[u8] = &[];
+				#[cfg(windows)]
+				const ICO: &[u8] = #ico;
+				#[cfg(not(windows))]
+				const ICO: &[u8] = &[];
+				#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+				const PNG: &[(u32, &[u8])] = &[#(#png),*];
+				#[cfg(any(target_os = "macos", target_os = "ios"))]
+				const PNG: &[(u32, &[u8])] = &[];
+				static ICON: #rt::AppIcon = #rt::AppIcon { png: PNG, icns: ICNS, ico: ICO };
+				::std::option::Option::Some(&ICON)
+			};
+		})
+	});
 	let goldens = args.goldens.map(|dir| {
 		quote! {
 			fn goldens() -> ::std::option::Option<::std::path::PathBuf> {
@@ -220,6 +306,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			const NAME: &'static str = #name;
 			#id
 			#display_name
+			#icon
 			#associations
 			#usage
 			#value_flags
@@ -299,5 +386,22 @@ mod tests {
 		);
 		assert_eq!(parse_error(quote!(id = so::stencil)), "expected a string literal");
 		assert!(parse_error(quote!(bundle_id = "x")).starts_with("unknown key"));
+	}
+
+	#[test]
+	fn an_icon_prefix_names_the_icns_the_ico_and_the_png_renders() {
+		let files = IconFiles::new("assets/icon/tern").expect("a prefix with a stem");
+		assert_eq!(files.icns, "assets/icon/tern.icns");
+		assert_eq!(files.ico, "assets/icon/tern.ico");
+		assert_eq!(files.png.first(), Some(&(16, String::from("assets/icon/png/tern-16.png"))));
+		assert_eq!(files.png.last(), Some(&(1024, String::from("assets/icon/png/tern-1024.png"))));
+		let bare = IconFiles::new("tern").expect("a bare stem");
+		assert_eq!(bare.png[0].1, "png/tern-16.png");
+
+		let rejected =
+			"expected the icon files' path prefix relative to the crate (`assets/icon/tern`)";
+		assert_eq!(parse_error(quote!(icon = "assets/icon/")), rejected);
+		assert_eq!(parse_error(quote!(icon = "/abs/tern")), rejected);
+		assert_eq!(parse_error(quote!(icon = "")), rejected);
 	}
 }

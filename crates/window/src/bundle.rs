@@ -1,7 +1,7 @@
 //! `<app> bundle`: packages the running executable as a macOS app bundle
-//! (`<Name>.app`) declaring the app's identity, URL schemes and file types
-//! ([`stencil_platform::info_plist`]), so Launch Services, the Dock and
-//! notifications know it.
+//! (`<Name>.app`) declaring the app's identity, icon, URL schemes and file
+//! types ([`stencil_platform::info_plist`]), so Launch Services, the Dock
+//! and notifications know it.
 
 use std::{
 	fs, io,
@@ -45,7 +45,8 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> BundleError + '_ {
 /// Writes `<out>/<name>.app` for `app` (replacing an earlier bundle there):
 /// `Contents/MacOS/<exe>` copied from the running executable,
 /// `Contents/Info.plist` declaring `associations` at `version`,
-/// `Contents/PkgInfo`, and the file types' document icons in
+/// `Contents/PkgInfo`, and the app icon (`<exe>.icns`, from
+/// [`AppIdentity::icon`]) and the file types' document icons in
 /// `Contents/Resources`. Returns the bundle's path.
 ///
 /// # Errors
@@ -73,7 +74,8 @@ pub fn write(
 	let binary = macos.join(&exe_name);
 	fs::copy(&exe, &binary).map_err(at(&binary))?;
 	let plist = contents.join("Info.plist");
-	let text = stencil_platform::info_plist(app, associations, &exe_name, version);
+	let icon = app.icon.map(|_| exe_name.as_str());
+	let text = stencil_platform::info_plist(app, associations, &exe_name, version, icon);
 	fs::write(&plist, text).map_err(at(&plist))?;
 	let pkg_info = contents.join("PkgInfo");
 	fs::write(&pkg_info, "APPL????").map_err(at(&pkg_info))?;
@@ -82,9 +84,13 @@ pub fn write(
 		.iter()
 		.filter_map(|kind| kind.icon.as_ref())
 		.collect();
-	if !icons.is_empty() {
+	if app.icon.is_some() || !icons.is_empty() {
 		let resources = contents.join("Resources");
 		fs::create_dir_all(&resources).map_err(at(&resources))?;
+		if let Some(icon) = app.icon {
+			let icns = resources.join(format!("{exe_name}.icns"));
+			fs::write(&icns, icon.icns).map_err(at(&icns))?;
+		}
 		for icon in icons {
 			let Some(name) = icon.file_name() else {
 				let source = io::Error::new(io::ErrorKind::InvalidInput, "not a file");

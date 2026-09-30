@@ -9,6 +9,7 @@ use wayland_client::{
 	Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
 	globals::GlobalListContents,
 	protocol::{
+		wl_buffer::WlBuffer,
 		wl_callback::{self, WlCallback},
 		wl_compositor::WlCompositor,
 		wl_keyboard::{self, WlKeyboard},
@@ -17,6 +18,7 @@ use wayland_client::{
 		wl_registry::{self, WlRegistry},
 		wl_seat::{self, WlSeat},
 		wl_shm::WlShm,
+		wl_shm_pool::WlShmPool,
 		wl_surface::{self, WlSurface},
 		wl_touch::{self, WlTouch},
 	},
@@ -61,6 +63,10 @@ use wayland_protocols::{
 			xdg_wm_base::{self, XdgWmBase},
 		},
 		system_bell::v1::client::xdg_system_bell_v1::XdgSystemBellV1,
+		toplevel_icon::v1::client::{
+			xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1,
+			xdg_toplevel_icon_v1::XdgToplevelIconV1,
+		},
 	},
 };
 
@@ -101,6 +107,8 @@ impl State {
 
 delegate_noop!(State: WlCompositor);
 delegate_noop!(State: ignore WlShm);
+delegate_noop!(State: WlShmPool);
+delegate_noop!(State: ignore WlBuffer);
 delegate_noop!(State: ZxdgDecorationManagerV1);
 delegate_noop!(State: WpFractionalScaleManagerV1);
 delegate_noop!(State: WpViewporter);
@@ -113,6 +121,8 @@ delegate_noop!(State: ZwpIdleInhibitorV1);
 delegate_noop!(State: XdgActivationV1);
 delegate_noop!(State: ZwpPointerGesturesV1);
 delegate_noop!(State: XdgSystemBellV1);
+delegate_noop!(State: ignore XdgToplevelIconManagerV1);
+delegate_noop!(State: XdgToplevelIconV1);
 
 impl Dispatch<WlRegistry, GlobalListContents> for State {
 	fn event(

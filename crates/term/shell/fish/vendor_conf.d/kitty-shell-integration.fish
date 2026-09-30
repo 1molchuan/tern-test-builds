@@ -88,14 +88,103 @@ function __ksi_wrap_prompt --on-event fish_prompt --description "Wraps the promp
 	end
 end
 
+# With `TERN_LENSES=1`, the variables that keep command line `$argv[1]` from
+# paging or redrawing its progress, as name/value pairs, so Tern can show its
+# output natively. Lines with pipes, lists or redirections get none.
+function __ksi_hints --description "Pager hints for a command line"
+	test "$TERN_LENSES" = 1; or return
+	string match -qr '[|;&<>]' -- $argv[1]; and return
+	set --local w (string split --no-empty ' ' -- $argv[1])
+	while set -q w[1]
+		switch $w[1]
+			case sudo env time command nice nohup
+				set -e w[1]
+				while string match -q -- '-*' $w[1]
+					set -e w[1]
+				end
+			case '*=*'
+				string match -qr '^[A-Za-z_][A-Za-z0-9_]*=' -- $w[1]; or break
+				set -e w[1]
+			case '*'
+				break
+		end
+	end
+	set -q w[1]; or return
+	set --local prog (string replace -r '.*/' '' -- $w[1])
+	set -e w[1]
+	switch $prog
+		case git
+			while string match -q -- '-*' $w[1]
+				contains -- $w[1] -C -c; and set -e w[1]
+				set -e w[1]
+			end
+			contains -- "$w[1]" log show diff branch tag stash reflog blame shortlog grep ls-files ls-tree
+			and echo GIT_PAGER cat
+		case gh
+			echo GH_PAGER cat
+		case man
+			echo MANPAGER cat
+		case systemctl journalctl
+			echo SYSTEMD_PAGER cat
+		case aws
+			echo AWS_PAGER ''
+		case bat
+			echo BAT_PAGING never
+		case psql
+			echo PSQL_PAGER cat
+		case ls
+			echo CLICOLOR 1
+		case docker
+			if test "$w[1]" = build; or begin; contains -- "$w[1]" compose buildx; and test "$w[2]" = build; end
+				echo BUILDKIT_PROGRESS plain
+			end
+	end
+end
+
+# Pager and progress variables exported for the command that is running, each
+# followed by what it was before: `x` exported, `s` set but not exported, `u`
+# unset, then the old value.
+set --global __ksi_hinted
+
+function __ksi_hint --description "Exports the pager hints for a command line"
+	for hint in (__ksi_hints $argv[1])
+		set --local pair (string split --max 1 ' ' -- $hint)
+		set --local name $pair[1]
+		if set -qx $name
+			set --append __ksi_hinted $name x "$$name"
+		else if set -q $name
+			set --append __ksi_hinted $name s "$$name"
+		else
+			set --append __ksi_hinted $name u ''
+		end
+		set --global --export $name "$pair[2]"
+	end
+end
+
+function __ksi_unhint --description "Puts back what the pager hints replaced"
+	while set -q __ksi_hinted[3]
+		set --local name $__ksi_hinted[1]
+		set --erase --global $name
+		switch $__ksi_hinted[2]
+			case x
+				set --global --export $name $__ksi_hinted[3]
+			case s
+				set --global $name $__ksi_hinted[3]
+		end
+		set --erase __ksi_hinted[1..3]
+	end
+end
+
 function __ksi_preexec --on-event fish_preexec --description "Marks the start of a command's output"
 	test "$__ksi_marks_on" = 1; and __ksi_printf '\e]133;C;cmdline_url=%s\a' (string escape --style=url -- "$argv[1]")
+	__ksi_hint "$argv[1]"
 	__ksi_title "$argv[1]"
 	test "$__ksi_cursor_on" = 1; and __ksi_printf '\e[2 q'
 end
 
 function __ksi_postexec --on-event fish_postexec --description "Reports how a command ended"
 	set --local code $status
+	__ksi_unhint
 	test "$__ksi_marks_on" = 1; and __ksi_printf '\e]133;D;%s\a' $code
 end
 
@@ -119,3 +208,6 @@ function __ksi_setup --on-event fish_prompt --description "Turns the integration
 	end
 	set --erase KITTY_SHELL_INTEGRATION
 end
+
+# Tab opens Tern's native completion list: see ../tern-complete.fish.
+test "$TERN_COMPLETE" = 1; and source (status dirname)/../tern-complete.fish

@@ -10,7 +10,9 @@
 //! through [`crate::Screen::surfaces`] and diff by the nodes' stamps.
 //!
 //! The screen side (dispatch, anchoring, crash-close, snapshots) lives in
-//! `screen/surface.rs`; this module holds the model.
+//! `screen/surface.rs`; this module holds the model. Command lens blocks
+//! ([`SurfaceMode::Block`]) are the terminal's own surfaces, holding a shell
+//! command's output (`screen/lens.rs`).
 
 pub(crate) mod doc;
 #[cfg(test)]
@@ -51,6 +53,10 @@ pub enum SurfaceMode {
 	Inline,
 	/// Filling the pane like the alternate screen; discarded on close.
 	Screen,
+	/// A shell command's diverted output read by a command lens: anchored
+	/// like `Inline`, terminal-originated and closed (no program talks to
+	/// it), kept past the next prompt (`crate::Lens`).
+	Block,
 }
 
 /// A surface's lifecycle state.
@@ -195,6 +201,37 @@ impl Surface {
 	pub const fn reveal(&self) -> Option<&Reveal> {
 		self.doc.reveal()
 	}
+
+	/// A block's captured output as the command wrote it (the `raw` node's
+	/// text); `None` unless the surface is a [`SurfaceMode::Block`].
+	#[must_use]
+	pub fn block_raw(&self) -> Option<&str> {
+		(self.mode == SurfaceMode::Block).then(|| self.doc.node_text("raw").unwrap_or_default())
+	}
+
+	/// A block's output as plain text, as a terminal of the capture's width
+	/// shows it (wrapped rows joined, trailing blanks and empty lines at the
+	/// end trimmed, lines joined by `\n`); `None` unless the surface is a
+	/// [`SurfaceMode::Block`]. Copy, find and captures read blocks this way.
+	#[must_use]
+	pub fn block_text(&self) -> Option<String> {
+		let raw = self.block_raw()?;
+		let mut text = crate::Screen::block_screen(raw, self.block_cols())
+			.capture(crate::CaptureFormat::Text, true);
+		text.pop();
+		Some(text)
+	}
+
+	/// The pane width a block captured at (its `b` node's `cols`).
+	pub(crate) fn block_cols(&self) -> u16 {
+		self
+			.doc
+			.get("b")
+			.and_then(|b| b.prop("cols"))
+			.and_then(serde_json::Value::as_u64)
+			.and_then(|cols| u16::try_from(cols).ok())
+			.unwrap_or(80)
+	}
 }
 
 /// A content-addressed binary blob (`b` verb) for `image` nodes.
@@ -277,6 +314,12 @@ pub struct SurfaceEnv {
 	pub dark:          bool,
 	/// Reduce Motion is on.
 	pub reduce_motion: bool,
+	/// Divert recognized shell commands' output into lens blocks (with
+	/// `Config::lenses` installed).
+	pub lenses:        bool,
+	/// The host answers native completion requests ([`crate::completion`]);
+	/// hosts that start programs say so in their environment.
+	pub complete:      bool,
 }
 
 /// The program name and version a host announces to its children

@@ -40,13 +40,20 @@
 .sf-kv.inline .sf-kv-v{white-space:nowrap}
 
 /* ---------- table: a grid with hairline rows; rows are display:contents, cells carry the hairlines */
-.sf-table{min-width:0}
+.sf-table{position:relative;min-width:0}
+/* measured by kinds/data.rs fit, never seen: zeros in the cells' face (their real advance), then each head at its natural width */
+.sf-tbl-probe{position:absolute;left:0;top:0;display:flex;align-items:flex-start;visibility:hidden;white-space:pre;pointer-events:none;user-select:none;-webkit-user-select:none}
+.sf-tbl-probe>*{flex:none}
 .sf-tbl{display:grid;margin:0 -7px;min-width:0}
 .sf-tbl-row{display:contents}
 .sf-tbl-h,.sf-tbl-c{min-width:0;padding:0 7px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .sf-tbl-h{height:24px;line-height:24px;font:500 11.5px/24px var(--sans);letter-spacing:-.003em;color:var(--t3);box-shadow:inset 0 -1px 0 var(--l2);user-select:none;-webkit-user-select:none}
 .sf-tbl-c{padding-top:3px;padding-bottom:3px;box-shadow:inset 0 -1px 0 var(--l1)}
 .sf-tbl-row:last-child>.sf-tbl-c{box-shadow:none}
+/* meter cells: a thin bar across the cell, centred on the row's text (the meter sheet sits later: these win by specificity) */
+.sf-tbl-c.meter{display:flex;align-items:center;min-height:var(--sf-lh,17px);text-overflow:clip}
+.sf-tbl-c.meter>.sf-meter{flex:1 1 auto;min-width:0;gap:0}
+.sf-tbl-c.meter .sf-mt-track{min-width:0}
 .sf-tbl-h.off,.sf-tbl-c.off{display:none}
 .ta-center{text-align:center}
 .ta-end{text-align:right}

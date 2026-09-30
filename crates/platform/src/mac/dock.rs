@@ -1,19 +1,22 @@
-//! The Dock tile — badge, attention requests and a progress bar drawn over
-//! the app icon — and the recent-documents list the Dock menu shows.
-//! App-wide: the last call from any window wins.
+//! The Dock tile — the app icon of unbundled runs, badge, attention requests
+//! and a progress bar drawn over the app icon — and the recent-documents list
+//! the Dock menu shows. App-wide: the last call from any window wins.
 
 use std::{
 	cell::{Cell, RefCell},
 	mem::ManuallyDrop,
 	path::Path,
+	ptr::NonNull,
 };
 
-use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained};
+use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::{
 	NSApplication, NSBezierPath, NSColor, NSDockTile, NSDocumentController, NSGraphicsContext,
-	NSImageScaling, NSImageView, NSRequestUserAttentionType, NSResponder, NSView,
+	NSImage, NSImageScaling, NSImageView, NSRequestUserAttentionType, NSResponder, NSView,
 };
-use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{
+	MainThreadMarker, NSBundle, NSData, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL,
+};
 
 use crate::Progress;
 
@@ -105,6 +108,48 @@ impl ProgressBar {
 			}
 		}
 		NSGraphicsContext::restoreGraphicsState_class();
+	}
+}
+
+/// Makes the app's icon ([`AppIdentity::icon`](crate::AppIdentity::icon),
+/// its `.icns`) the application icon the Dock, the app switcher and the
+/// progress bar show, unless the main bundle declares its own
+/// (`CFBundleIconFile` / `CFBundleIconName`): unbundled runs (`cargo run`,
+/// `target/release/<app>`) would show the generic executable icon.
+pub fn install_app_icon(mtm: MainThreadMarker) {
+	let Some(icon) = crate::app_identity().icon else {
+		return;
+	};
+	let bundle = NSBundle::mainBundle();
+	let declared = ["CFBundleIconFile", "CFBundleIconName"]
+		.into_iter()
+		.any(|key| {
+			bundle
+				.objectForInfoDictionaryKey(&NSString::from_str(key))
+				.is_some()
+		});
+	if declared {
+		return;
+	}
+	// SAFETY: the bytes are `'static` and only read; `freeWhenDone: false`
+	// leaves them alone when the data goes.
+	let data = unsafe {
+		NSData::dataWithBytesNoCopy_length_freeWhenDone(
+			NonNull::from(icon.icns).cast(),
+			icon.icns.len(),
+			false,
+		)
+	};
+	let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
+		return;
+	};
+	// SAFETY: the image is non-nil.
+	unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
+	// A progress bar shown before this drew over the generic icon: redraw it
+	// over this one.
+	let shown = BAR.with(|bar| bar.borrow_mut().take().map(|bar| bar.ivars().get()));
+	if let Some(progress) = shown {
+		set_progress(mtm, progress);
 	}
 }
 

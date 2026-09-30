@@ -100,6 +100,7 @@ kinds! {
 	Agent = "agent": "One subagent row with live status and stats.",
 	Chart = "chart": "Series data: a heatmap, bars or a sparkline.",
 	Meter = "meter": "A value as a bar, ring or block grid (context %, usage).",
+	Block = "block": "A shell command's output: its `native` lens view and its `raw` ANSI bytes.",
 }
 
 impl Kind {

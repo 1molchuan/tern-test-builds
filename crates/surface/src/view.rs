@@ -38,7 +38,7 @@ use std::{any::Any, cell::RefCell, fmt::Write as _, rc::Rc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
-use stencil_term::{Document, Kind, Node, RevealAt, Surface, Surfaces};
+use stencil_term::{Document, Kind, Node, RevealAt, Surface, SurfaceMode, Surfaces};
 use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui, color::Rgb8, gfx};
 
 use crate::{
@@ -109,7 +109,7 @@ pub struct Env<'a> {
 	/// chat style; off (the default), every block shows.
 	pub fold_work:      bool,
 	/// Tern's "Chat style": how a transcript reads (the regions' `sf-chat-*`
-	/// class; `omp-chat-*.css` draw each).
+	/// class; `omp-chat-*.css` draw each). Command blocks take none.
 	pub chat:           Chat,
 }
 
@@ -302,6 +302,9 @@ pub struct State {
 	pub dirty:     bool,
 	/// Local collapse state by `key` (or id): survives rebuilds with new ids.
 	pub collapsed: FxHashMap<String, bool>,
+	/// Local Native/Raw choice of `block`s by `key` (or id): true shows the
+	/// raw output.
+	pub raw:       FxHashMap<String, bool>,
 	/// Mounted `elapsed` timers: element and clock.
 	pub timers:    FxHashMap<String, (NodeId, Timer)>,
 	/// Mounted `rate` values: element, easing and unit.
@@ -375,6 +378,24 @@ impl State {
 				}
 			}
 		}
+	}
+
+	/// Renders node `id` again on the next sync with its props unchanged: a
+	/// local choice its kind draws (a block's Native/Raw) that the document
+	/// does not know about.
+	pub fn redraw(&mut self, id: &str) {
+		let mut at = Some(id.to_owned());
+		while let Some(id) = at {
+			if let Some(m) = self.nodes.get_mut(&id) {
+				m.subtree = u64::MAX;
+			}
+			at = self
+				.nodes
+				.iter()
+				.find(|(_, m)| m.kids.contains(&id))
+				.map(|(parent, _)| parent.clone());
+		}
+		self.dirty = true;
 	}
 
 	/// Flips the local collapse state of card/section `id` (the `toggle`
@@ -548,6 +569,7 @@ impl View {
 			out: Vec::new(),
 			dirty: false,
 			collapsed: FxHashMap::default(),
+			raw: FxHashMap::default(),
 			timers: FxHashMap::default(),
 			rates: FxHashMap::default(),
 			refit: Vec::new(),
@@ -652,12 +674,15 @@ impl View {
 			st.force = true;
 			changed = true;
 		}
+		// A command block is terminal output, not a transcript: no chat skin,
+		// whose measure would centre and narrow it; it spans the pane.
+		let block = surface.mode() == SurfaceMode::Block;
 		for &el in &st.regions {
 			ui.toggle_class(el, "sf-still", env.reduce_motion);
 			ui.toggle_class(el, "sf-paused", !env.visible);
 			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
 			for chat in Chat::ALL {
-				ui.toggle_class(el, chat.class(), chat == env.chat);
+				ui.toggle_class(el, chat.class(), !block && chat == env.chat);
 			}
 		}
 		let mut cx = Cx { ui, st, rc: &rc, env, surface };
@@ -871,10 +896,14 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 			"toggle" => cx.st.toggle(cx.ui, &id),
 			"copy" => {
 				// A node with an `href` (a "Copy link" button) copies the link, not
-				// its label.
-				let text = Props(node.props())
-					.str("href")
-					.map_or_else(|| copy_text(cx.doc(), node), str::to_owned);
+				// its label; a command block copies its raw output as plain text.
+				let text = if node.kind() == Kind::Block {
+					cx.surface.block_text().unwrap_or_default()
+				} else {
+					Props(node.props())
+						.str("href")
+						.map_or_else(|| copy_text(cx.doc(), node), str::to_owned)
+				};
 				cx.st.out.push(Output::Copy(text));
 			},
 			"open" => {

@@ -1,16 +1,18 @@
 //! Embedder-chosen terminal settings: the kitty.conf options that shape
 //! terminal behaviour (not rendering).
 
+use std::{fmt, sync::Arc};
+
 use crate::{
-	clipboard::ClipboardPolicy, colors::Theme, pointer::PointerShape, surface::TermProgram,
-	terminfo::QueryInfo,
+	clipboard::ClipboardPolicy, colors::Theme, lens::Lenses, pointer::PointerShape,
+	surface::TermProgram, terminfo::QueryInfo,
 };
 
 /// Terminal settings, kitty.conf equivalents. `Default` is kitty's defaults.
 ///
 /// Passed to [`crate::Terminal`] / [`crate::Screen`] at creation and
 /// replaceable later (config reload).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Config {
 	/// Lines of scrollback kept for the main screen (`scrollback_lines`).
 	pub scrollback_lines: usize,
@@ -74,6 +76,36 @@ pub struct Config {
 	/// Bytes of TSP document state a screen keeps before evicting (closed
 	/// surfaces first, then settled blocks of open ones).
 	pub surface_budget: usize,
+	/// The command-lens registry that reads shell commands' output into
+	/// native blocks while [`crate::SurfaceEnv::lenses`] is on; `None` never
+	/// diverts output.
+	pub lenses: Option<Arc<dyn Lenses>>,
+}
+
+impl fmt::Debug for Config {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("Config")
+			.field("scrollback_lines", &self.scrollback_lines)
+			.field("theme", &self.theme)
+			.field("clipboard", &self.clipboard)
+			.field("word_characters", &self.word_characters)
+			.field("word_characters_forward", &self.word_characters_forward)
+			.field("strip_trailing_spaces", &self.strip_trailing_spaces)
+			.field("detect_urls", &self.detect_urls)
+			.field("url_prefixes", &self.url_prefixes)
+			.field("url_excluded_characters", &self.url_excluded_characters)
+			.field("scrollback_pager_history_size", &self.scrollback_pager_history_size)
+			.field("scrollback_fill_enlarged_window", &self.scrollback_fill_enlarged_window)
+			.field("allow_hyperlinks", &self.allow_hyperlinks)
+			.field("default_pointer_shape", &self.default_pointer_shape)
+			.field("pointer_shape_when_grabbed", &self.pointer_shape_when_grabbed)
+			.field("query", &self.query)
+			.field("surfaces", &self.surfaces)
+			.field("term_program", &self.term_program)
+			.field("surface_budget", &self.surface_budget)
+			.field("lenses", &self.lenses.is_some())
+			.finish()
+	}
 }
 
 /// The default [`Config::surface_budget`]: 64 MiB.
@@ -123,6 +155,7 @@ impl Default for Config {
 			surfaces: false,
 			term_program: None,
 			surface_budget: SURFACE_BUDGET,
+			lenses: None,
 		}
 	}
 }

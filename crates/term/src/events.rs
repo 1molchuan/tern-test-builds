@@ -112,4 +112,8 @@ pub enum Event {
 	/// A TSP surface opened, applied a frame, changed state, was adopted, or
 	/// was dropped ([`crate::Surfaces::get`] then answers `None`).
 	SurfaceChanged(SurfaceId),
+	/// APC `cmp;q`: the shell asks for a native completion popover. Only the
+	/// window showing the pane answers, with [`crate::completion::ack`] and
+	/// then [`crate::completion::pick`] or [`crate::completion::dismiss`].
+	Completion(crate::completion::Request),
 }

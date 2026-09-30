@@ -37,6 +37,8 @@
 use std::{
 	path::{Path, PathBuf},
 	process::ExitCode,
+	sync::mpsc,
+	time::Duration,
 };
 
 use stencil_platform::Associations;
@@ -48,6 +50,10 @@ use crate::{
 	session::{self, Session, SizeOverride},
 	system,
 };
+
+/// How often an idle `serve` applies background results (pane output,
+/// fetches) between commands.
+const SERVE_IDLE: Duration = Duration::from_millis(10);
 
 /// A command-line error: printed with the usage, exit code 2.
 struct Usage(String);
@@ -478,7 +484,16 @@ fn serve<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	listener.announce(A::NAME);
 	let endpoint = listener.endpoint.clone();
 	eprintln!("{}: serving (`{} ctl quit` stops)", A::NAME, A::NAME);
-	for request in listener.spawn(|| {}) {
+	let requests = listener.spawn(|| {});
+	loop {
+		let request = match requests.recv_timeout(SERVE_IDLE) {
+			Ok(request) => request,
+			Err(mpsc::RecvTimeoutError::Timeout) => {
+				session.idle();
+				continue;
+			},
+			Err(mpsc::RecvTimeoutError::Disconnected) => break,
+		};
 		let (result, quit) = session.control(&request.line);
 		let reply = control::reply(result);
 		eprintln!("> {}\n< {}", request.line, reply.chars().take(200).collect::<String>());

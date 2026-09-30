@@ -199,7 +199,7 @@ pub use dialog::{
 	SaveDialog,
 };
 pub use drag::{Blob, DragData, DragKinds, DragOps, DropOp};
-pub use identity::{AppIdentity, app_identity, set_app_identity};
+pub use identity::{AppIcon, AppIdentity, app_identity, set_app_identity};
 pub use input::{
 	Cursor, EditCommand, Event, Key, Modifiers, MouseButton, Pointer, PointerKind, ScrollPhase,
 	SwipeDirection, keyboard_layout,

@@ -199,6 +199,9 @@ pub fn open(shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> 
 	let toplevel = xdg.get_toplevel(qh, id);
 	toplevel.set_title(options.title.clone());
 	toplevel.set_app_id(app_identity().id.clone());
+	if let (Some(manager), Some(icon)) = (&globals.icons, shared.toplevel_icon()) {
+		manager.set_icon(&toplevel, Some(icon));
+	}
 	let points = |v: f64| v.round().max(0.0) as i32;
 	toplevel.set_min_size(points(options.min_size.width), points(options.min_size.height));
 	if !options.resizable {

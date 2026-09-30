@@ -131,15 +131,99 @@ _ksi_report_cwd() {
 	_ksi_osc "7;file://${HOSTNAME:-localhost}$(_ksi_url "$PWD")"
 }
 
+# Pager and progress variables exported for the command that is running, each
+# followed by what it was before: `x` exported, `s` set but not exported, `u`
+# unset, then the old value.
+_ksi_hinted=()
+
+# With `TERN_LENSES=1`, the variables that keep command line `$1` from paging
+# or redrawing its progress, as name/value pairs in `_ksi_reply`, so Tern can
+# show its output natively. Lines with pipes, lists or redirections get none.
+_ksi_hints() {
+	_ksi_reply=()
+	[[ ${TERN_LENSES-} == 1 && $1 != *[\|\;\&\<\>]* ]] || return 0
+	builtin local -a w
+	builtin read -ra w <<< "$1"
+	while (( ${#w[@]} )); do
+		case ${w[0]} in
+			sudo|env|time|command|nice|nohup)
+				w=("${w[@]:1}")
+				while [[ ${w[0]-} == -* ]]; do w=("${w[@]:1}"); done
+				;;
+			[[:alpha:]_]*=*) w=("${w[@]:1}") ;;
+			*) break ;;
+		esac
+	done
+	builtin local prog=${w[0]-}
+	prog=${prog##*/}
+	w=("${w[@]:1}")
+	case $prog in
+		git)
+			while [[ ${w[0]-} == -* ]]; do
+				[[ ${w[0]} == -[Cc] ]] && w=("${w[@]:1}")
+				w=("${w[@]:1}")
+			done
+			case ${w[0]-} in
+				log|show|diff|branch|tag|stash|reflog|blame|shortlog|grep|ls-files|ls-tree)
+					_ksi_reply=(GIT_PAGER cat) ;;
+			esac
+			;;
+		gh) _ksi_reply=(GH_PAGER cat) ;;
+		man) _ksi_reply=(MANPAGER cat) ;;
+		systemctl|journalctl) _ksi_reply=(SYSTEMD_PAGER cat) ;;
+		aws) _ksi_reply=(AWS_PAGER '') ;;
+		bat) _ksi_reply=(BAT_PAGING never) ;;
+		psql) _ksi_reply=(PSQL_PAGER cat) ;;
+		ls) _ksi_reply=(CLICOLOR 1) ;;
+		docker)
+			if [[ ${w[0]-} == build || ( ( ${w[0]-} == compose || ${w[0]-} == buildx ) && ${w[1]-} == build ) ]]; then
+				_ksi_reply=(BUILDKIT_PROGRESS plain)
+			fi
+			;;
+	esac
+}
+
+# Exports the hints for command line `$1`, remembering what they replace.
+_ksi_hint() {
+	builtin local -a _ksi_reply
+	_ksi_hints "$1"
+	builtin local i name
+	for (( i = 0; i < ${#_ksi_reply[@]}; i += 2 )); do
+		name=${_ksi_reply[i]}
+		if [[ -z ${!name+x} ]]; then
+			_ksi_hinted+=("$name" u '')
+		elif [[ $(builtin declare -p "$name" 2>/dev/null) == 'declare -'*x* ]]; then
+			_ksi_hinted+=("$name" x "${!name}")
+		else
+			_ksi_hinted+=("$name" s "${!name}")
+		fi
+		builtin export "$name=${_ksi_reply[i + 1]}"
+	done
+}
+
+# Puts back what the hints replaced.
+_ksi_unhint() {
+	builtin local i name
+	for (( i = 0; i < ${#_ksi_hinted[@]}; i += 3 )); do
+		name=${_ksi_hinted[i]}
+		builtin unset "$name"
+		case ${_ksi_hinted[i + 1]} in
+			x) builtin export "$name=${_ksi_hinted[i + 2]}" ;;
+			s) builtin printf -v "$name" '%s' "${_ksi_hinted[i + 2]}" ;;
+		esac
+	done
+	_ksi_hinted=()
+}
+
 # Runs before each prompt: close the command that just finished, then say where
 # we are and put the bar cursor back. The status is the one the prompt command
 # saved first thing, since the guard in front of this function would otherwise
 # overwrite it with its own.
 _ksi_prompt_command() {
+	_ksi_unhint
 	if (( _ksi_state )) && (( _ksi_seen_prompt )) && (( _ksi_marks )); then
 		_ksi_osc "133;D;$_ksi_status"
 	fi
-	_ksi_state=0
 	_ksi_seen_prompt=1
 	_ksi_report_cwd
 	_ksi_set_title "$PWD"
@@ -174,9 +258,10 @@ _ksi_preexec() {
 	if [[ -n $_ksi_prev_debug ]]; then
 		builtin eval "$_ksi_prev_debug"
 	fi
-	if (( _ksi_marks )); then
-		_ksi_command_start "$(_ksi_last_command)"
-	fi
+	builtin local line
+	line=$(_ksi_last_command)
+	(( _ksi_marks )) && _ksi_command_start "$line"
+	_ksi_hint "$line"
 	_ksi_set_title "${BASH_COMMAND-}"
 	(( _ksi_cursor )) && _ksi_emit "$_ksi_block"
 	return 0
@@ -211,11 +296,18 @@ builtin trap '_ksi_preexec' DEBUG
 # guard or any user code has a chance to replace `$?`.
 _ksi_status=$?
 _ksi_pc='_ksi_status=$?; builtin declare -F _ksi_prompt_command > /dev/null 2> /dev/null && _ksi_prompt_command'
+# The next command starts only once every prompt command has run, since the
+# trap fires for those too.
+_ksi_armed='_ksi_state=0'
 if [[ -z ${PROMPT_COMMAND[*]} ]]; then
-	PROMPT_COMMAND=$_ksi_pc
+	PROMPT_COMMAND="$_ksi_pc; $_ksi_armed"
 elif [[ $(builtin declare -p PROMPT_COMMAND 2> /dev/null) == 'declare -a '* ]]; then
-	PROMPT_COMMAND=("$_ksi_pc" "${PROMPT_COMMAND[@]}")
+	PROMPT_COMMAND=("$_ksi_pc" "${PROMPT_COMMAND[@]}" "$_ksi_armed")
 else
-	PROMPT_COMMAND="$_ksi_pc; $PROMPT_COMMAND"
+	PROMPT_COMMAND="$_ksi_pc; $PROMPT_COMMAND; $_ksi_armed"
 fi
-builtin unset _ksi_pc
+builtin unset _ksi_pc _ksi_armed
+
+# Tab opens Tern's native completion list: see tern-complete.bash, next to this file.
+[[ ${TERN_COMPLETE-} != 1 || ! -r ${BASH_SOURCE[0]%/*}/tern-complete.bash ]] ||
+	builtin source "${BASH_SOURCE[0]%/*}/tern-complete.bash"

@@ -972,10 +972,10 @@ impl Client {
 
 	/// Tells the daemon's screens what to answer a surface `hello` with.
 	pub fn surfaces(&self, env: stencil_term::SurfaceEnv) {
-		let stencil_term::SurfaceEnv { enabled, dark, reduce_motion } = env;
+		let stencil_term::SurfaceEnv { enabled, dark, reduce_motion, lenses, complete } = env;
 		self
 			.shared
-			.send(&Request::Surfaces { enabled, dark, reduce_motion });
+			.send(&Request::Surfaces { enabled, dark, reduce_motion, lenses, complete });
 	}
 
 	/// The window gained or lost focus; gaining it makes its sizes apply.

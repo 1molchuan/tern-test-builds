@@ -68,6 +68,7 @@ pub fn config(theme: Theme) -> Config {
 		scrollback_lines: SCROLLBACK_LINES,
 		theme,
 		surfaces: true,
+		lenses: Some(stencil_lens::registry()),
 		term_program: Some(TermProgram {
 			name:    String::from("tern"),
 			version: String::from(env!("CARGO_PKG_VERSION")),

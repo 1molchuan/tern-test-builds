@@ -1,9 +1,10 @@
-//! The app's identity: a reverse-DNS id and a display name, set once at
-//! startup and used wherever the system needs to know who the app is (macOS
-//! bundle id of generated bundles, Windows `AppUserModelID`, registry
-//! `ProgIDs`, keychain services, single-instance locks).
+//! The app's identity: a reverse-DNS id, a display name and an icon, set
+//! once at startup and used wherever the system needs to know who the app is
+//! (macOS bundle id and icon of generated bundles, the Dock icon of unbundled
+//! runs, Windows `AppUserModelID`, registry `ProgIDs`, keychain services,
+//! single-instance locks).
 
-use std::sync::OnceLock;
+use std::{fmt, sync::OnceLock};
 
 /// Who the app is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,6 +14,46 @@ pub struct AppIdentity {
 	pub id:   String,
 	/// Name shown to people (`Kraken`).
 	pub name: String,
+	/// The app's icon (`None`: the system's generic one).
+	pub icon: Option<&'static AppIcon>,
+}
+
+/// An app's icon in every encoding a platform asks for. `#[app(icon)]`
+/// embeds only the target's: an encoding no host of the target reads is
+/// empty.
+#[derive(PartialEq, Eq)]
+pub struct AppIcon {
+	/// PNG renders by pixel size, ascending (16…1024); empty on macOS and
+	/// iOS.
+	pub png:  &'static [(u32, &'static [u8])],
+	/// macOS icon family (`.icns`); empty elsewhere.
+	pub icns: &'static [u8],
+	/// Windows icon (`.ico`); empty elsewhere.
+	pub ico:  &'static [u8],
+}
+
+impl AppIcon {
+	/// The smallest PNG at least `px` wide (else the largest; empty without
+	/// PNGs).
+	pub fn png_for(&self, px: u32) -> &'static [u8] {
+		self
+			.png
+			.iter()
+			.find(|&&(size, _)| size >= px)
+			.or_else(|| self.png.last())
+			.map_or(&[], |&(_, bytes)| bytes)
+	}
+}
+
+impl fmt::Debug for AppIcon {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let sizes: Vec<u32> = self.png.iter().map(|&(size, _)| size).collect();
+		f.debug_struct("AppIcon")
+			.field("png", &sizes)
+			.field("icns", &format_args!("{} bytes", self.icns.len()))
+			.field("ico", &format_args!("{} bytes", self.ico.len()))
+			.finish()
+	}
 }
 
 static IDENTITY: OnceLock<AppIdentity> = OnceLock::new();
@@ -45,6 +86,27 @@ pub fn app_identity() -> &'static AppIdentity {
 				}
 			})
 			.collect();
-		AppIdentity { id: format!("so.stencil.{id}"), name: exe }
+		AppIdentity { id: format!("so.stencil.{id}"), name: exe, icon: None }
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::AppIcon;
+
+	#[test]
+	fn png_for_picks_the_smallest_render_at_least_that_wide() {
+		const ICON: AppIcon =
+			AppIcon { png: &[(16, b"16"), (32, b"32"), (256, b"256")], icns: &[], ico: &[] };
+		assert_eq!(ICON.png_for(1), b"16");
+		assert_eq!(ICON.png_for(16), b"16");
+		assert_eq!(ICON.png_for(17), b"32");
+		assert_eq!(ICON.png_for(64), b"256");
+		assert_eq!(ICON.png_for(1024), b"256");
+		assert!(
+			AppIcon { png: &[], icns: &[], ico: &[] }
+				.png_for(16)
+				.is_empty()
+		);
+	}
 }

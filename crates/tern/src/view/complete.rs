@@ -1,0 +1,806 @@
+//! Native shell completion.
+//!
+//! The focused pane's shell sends its Tab candidates (`cmp;q`); the session
+//! acks them and queues them ([`Completing`]), and this popover shows them
+//! under the terminal cursor (over it when there is no room below), the
+//! words' first column lined up with the word being completed. Rows carry
+//! an icon by kind (a file's by its name), the word in mono with its fuzzy
+//! hits tinted and the parent of a path dim, and the description muted on
+//! the right; several groups get headings. Unfiltered, the rows are listed
+//! as the shell would list them: its groups in turn, a sorted group's words
+//! in order. Keys stay here while it is open:
+//! the filter field under its head takes focus.
+//!
+//! | keys | action |
+//! |---|---|
+//! | ↑ ↓, ⌃P ⌃N, ⇧⇥ ⇥ | move |
+//! | ↵, → | accept (`cmp;pick`) |
+//! | Esc, ⌃G | dismiss (`cmp;none`) |
+//! | letters, ⌫ | edit the filter; ⌫ on an empty one dismisses, then erases on the line |
+//! | ⌃W | clear the filter |
+//!
+//! Hover selects, a click accepts, the wheel scrolls, a press outside
+//! dismisses. Every reply carries `q`, the word as the user left it (the
+//! request's prefix and what they typed), so dismissing never loses typing.
+//! The popover closes without a reply when the shell moves on (a command
+//! starts or finishes), the pane's program ends or the pane closes, or a
+//! new request replaces it; it dismisses (replying, so the shell unblocks)
+//! when focus leaves the pane or the window.
+//!
+//! No preview panel: Quick Look peeks at file blocks in their own overlay,
+//! which a popover cannot host.
+
+use std::cmp::Ordering;
+
+use stencil_files::{kind::FileKind, sort::natural_cmp};
+use stencil_icons::Icon;
+use stencil_kit::fuzzy::fuzzy;
+use stencil_term::completion::{self, Item, ItemKind, Request};
+use stencil_ui::{
+	Component, Event, EventKind, Key, Modifiers, NodeId, PointerType, ScrollBlock, Ui, ui,
+};
+
+use super::{Tern, palette::mark_hits};
+use crate::session::Completing;
+
+/// Most rows listed at once; the rest are a filter away.
+const LIMIT: usize = 200;
+
+/// From the popover's left edge to its words' first column (px): the
+/// list's padding, the row's, the icon and the gap after it
+/// (`styles/complete.css`).
+const WORD_INSET: f32 = 36.0;
+
+/// Between the cursor's cell and the popover (px).
+const GAP: f32 = 4.0;
+
+/// The popover keeps this far from the window's edges (px).
+const EDGE: f32 = 8.0;
+
+/// The mounted popover and the request it shows.
+#[derive(Default)]
+pub struct Complete {
+	/// `#cmp`, the glass card; `[hidden]` while closed.
+	root:   NodeId,
+	/// The word being completed, before the filter.
+	prefix: NodeId,
+	/// The filter field.
+	input:  NodeId,
+	/// How many candidates show.
+	count:  NodeId,
+	/// The scrolling rows.
+	list:   NodeId,
+	/// The open request (`None`: closed).
+	open:   Option<Open>,
+}
+
+/// An open popover.
+struct Open {
+	/// The pane whose shell asked.
+	pane:    u64,
+	/// What it asked with.
+	request: Request,
+	/// The rows shown, in order.
+	hits:    Vec<Hit>,
+	/// `.tn-cmp-row`s, parallel to `hits`.
+	rows:    Vec<NodeId>,
+	/// The selected row.
+	sel:     usize,
+}
+
+/// A candidate the filter matches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Hit {
+	/// Its index in the request's items.
+	item: usize,
+	/// Matched char indices into its word.
+	word: Vec<usize>,
+	/// Matched char indices into its description (when only it matched).
+	desc: Vec<usize>,
+}
+
+/// What a key does while the popover is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+	/// Move the selection this many rows (wrapping).
+	Move(isize),
+	/// Pick the selected candidate.
+	Accept,
+	/// Close, keeping what was typed.
+	Dismiss,
+	/// Dismiss, then erase a character on the shell's line (⌫ on an empty
+	/// filter).
+	Erase,
+	/// Empty the filter.
+	Clear,
+}
+
+/// Mounts the hidden popover into `<body>`.
+pub fn mount(app: &mut Tern) {
+	let ui = &mut app.ui;
+	let body = ui.body();
+	let r = ui!(ui, body =>
+		<div id="cmp" class="tn-cmp" role="dialog" aria-label="Completions" hidden
+			on:pointerdown={keep_focus}>
+			<div class="tn-cmp-q">
+				<i:search/>
+				<span ref=prefix class="tn-cmp-pre"/>
+				<input ref=input autocomplete="off" spellcheck="false" aria-label="Filter completions"
+					on:input={|app: &mut Tern, _| render(app)}
+					on:keydown={keydown}/>
+				<span ref=count class="tn-cmp-n"/>
+			</div>
+			<div ref=list class="tn-cmp-list" role="listbox" aria-label="Completions"></div>
+		</div>
+	);
+	app.complete = Complete {
+		root:   r.root,
+		prefix: r.prefix,
+		input:  r.input,
+		count:  r.count,
+		list:   r.list,
+		open:   None,
+	};
+}
+
+/// Whether the popover shows.
+pub const fn is_open(app: &Tern) -> bool {
+	app.complete.open.is_some()
+}
+
+/// Applies the session's completion traffic, then closes a popover whose
+/// pane is gone or ended and dismisses one whose pane lost focus.
+pub fn sync(app: &mut Tern) {
+	for event in std::mem::take(&mut app.session.completions) {
+		match event {
+			Completing::Asked { pane, request } => open(app, pane, request),
+			Completing::Moved(pane) => {
+				if app.complete.open.as_ref().is_some_and(|o| o.pane == pane) {
+					close(app);
+				}
+			},
+		}
+	}
+	let Some(pane) = app.complete.open.as_ref().map(|o| o.pane) else {
+		return;
+	};
+	if app.session.pane(pane).is_none_or(|p| p.term.is_none()) {
+		close(app);
+	} else if app.session.focus_id() != Some(pane) || !app.session.window_focused {
+		dismiss(app);
+	}
+}
+
+/// A press outside the popover dismisses it.
+pub fn press_outside(app: &mut Tern, target: NodeId) {
+	let root = app.complete.root;
+	if is_open(app) && target != root && !app.ui.ancestors(target).any(|a| a == root) {
+		dismiss(app);
+	}
+}
+
+/// Shows `request` from pane `pane`'s shell, replacing an open popover (its
+/// widget asked again, so it waits no more).
+fn open(app: &mut Tern, pane: u64, request: Request) {
+	let c = &app.complete;
+	let (root, prefix, input) = (c.root, c.prefix, c.input);
+	let ui = &mut app.ui;
+	ui.set_text(prefix, &request.prefix);
+	ui.set_input_value(input, "");
+	ui.set_style(root, "");
+	ui.remove_attr(root, "hidden");
+	app.complete.open = Some(Open { pane, request, hits: Vec::new(), rows: Vec::new(), sel: 0 });
+	render(app);
+	place(app);
+	app.ui.focus(input);
+}
+
+/// Places the popover under the cursor's cell (over it when there is more
+/// room above), its words lined up with the word being completed, and
+/// keeps its width while the filter narrows it. Without a visible cursor it
+/// floats near the top of the window.
+fn place(app: &mut Tern) {
+	let Some(o) = &app.complete.open else {
+		return;
+	};
+	let (pane, back) = (o.pane, o.request.prefix.chars().count());
+	let Tern { ui, stage, session, complete, .. } = app;
+	let root = complete.root;
+	let cell = session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref())
+		.and_then(|t| t.screen().cursor_cell());
+	let anchor = cell.and_then(|(row, col)| {
+		let start = col.saturating_sub(u16::try_from(back).unwrap_or(u16::MAX));
+		stage.grid(pane)?.cell_rect(ui, row, start, 1)
+	});
+	let size = ui.rect(root);
+	let [vw, vh] = ui.viewport;
+	let style = if let Some(r) = anchor {
+		let left = (r.x - WORD_INSET).min(vw - size.w - EDGE).max(EDGE);
+		let top = r.y + r.h + GAP;
+		let (below, above) = (vh - EDGE - top, r.y - GAP - EDGE);
+		let up = size.h > below && above > below;
+		ui.toggle_class(root, "up", up);
+		if up {
+			format!(
+				"left:{left}px;bottom:{}px;min-width:{}px;max-height:{above}px",
+				vh - r.y + GAP,
+				size.w
+			)
+		} else {
+			format!("left:{left}px;top:{top}px;min-width:{}px;max-height:{below}px", size.w)
+		}
+	} else {
+		ui.remove_class(root, "up");
+		format!(
+			"left:{}px;top:{}px;min-width:{}px",
+			((vw - size.w) / 2.0).max(EDGE),
+			vh * 0.2,
+			size.w
+		)
+	};
+	ui.set_style(root, style.as_str());
+}
+
+/// Hides the popover without replying; focus returns to the pane.
+fn close(app: &mut Tern) {
+	if app.complete.open.take().is_none() {
+		return;
+	}
+	let root = app.complete.root;
+	app.ui.set_attr(root, "hidden", true);
+	app.ui.blur();
+	super::stage::focus_grid(app);
+}
+
+/// The word as the user left it: the request's prefix and the filter.
+fn query(app: &Tern, request: &Request) -> String {
+	format!("{}{}", request.prefix, app.ui.input_value(app.complete.input))
+}
+
+/// Writes `bytes` to pane `pane`'s program.
+fn send(app: &mut Tern, pane: u64, bytes: &[u8]) {
+	if let Some(term) = app.session.pane_mut(pane).and_then(|p| p.term.as_mut()) {
+		term.write(bytes);
+	}
+}
+
+/// Closes, telling the shell nothing was picked (`cmp;none`) and what the
+/// word became.
+fn dismiss(app: &mut Tern) {
+	let Some(o) = &app.complete.open else {
+		return;
+	};
+	let (pane, bytes) = (o.pane, completion::dismiss(o.request.id, &query(app, &o.request)));
+	close(app);
+	send(app, pane, &bytes);
+}
+
+/// Picks row `i` (`cmp;pick`); with no rows, dismisses.
+fn accept(app: &mut Tern, i: usize) {
+	let Some(o) = &app.complete.open else {
+		return;
+	};
+	let pane = o.pane;
+	let picked = o.hits.get(i).map(|h| {
+		completion::pick(o.request.id, &o.request.items[h.item].word, &query(app, &o.request))
+	});
+	match picked {
+		Some(bytes) => {
+			close(app);
+			send(app, pane, &bytes);
+		},
+		None => dismiss(app),
+	}
+}
+
+/// Rebuilds the rows for the filter; the selection goes to the first.
+fn render(app: &mut Tern) {
+	let filter = app.ui.input_value(app.complete.input).to_owned();
+	let c = &mut app.complete;
+	let (list, count) = (c.list, c.count);
+	let Some(o) = &mut c.open else {
+		return;
+	};
+	let mut hits = rank(&o.request, &filter);
+	let found = hits.len();
+	hits.truncate(LIMIT);
+	o.sel = 0;
+	let total = o.request.items.len();
+	let groups = {
+		let mut seen: Vec<Option<usize>> =
+			hits.iter().map(|h| o.request.items[h.item].group).collect();
+		seen.dedup();
+		seen.len() > 1
+	};
+	let ui = &mut app.ui;
+	ui.clear_children(list);
+	let label = if filter.is_empty() {
+		total.to_string()
+	} else {
+		format!("{found} of {total}")
+	};
+	ui.set_text(count, &label);
+	let mut rows = Vec::with_capacity(hits.len());
+	let mut group = None;
+	for (i, hit) in hits.iter().enumerate() {
+		let item = &o.request.items[hit.item];
+		if groups && (i == 0 || item.group != group) {
+			group = item.group;
+			let name = item
+				.group
+				.and_then(|g| o.request.groups.get(g))
+				.map_or("Other", |g| heading(&g.name));
+			ui!(ui, list => <div class="tn-cmp-g">{name.to_owned()}</div>);
+		}
+		rows.push(mount_row(ui, list, item, hit, i == 0));
+	}
+	if hits.is_empty() {
+		ui!(ui, list => <div class="tn-cmp-empty">"No matches"</div>);
+	} else if found > hits.len() || o.request.more {
+		let more = if found > hits.len() {
+			format!("{} more · type to narrow", found - hits.len())
+		} else {
+			String::from("The shell sent the first ones · type to narrow")
+		};
+		ui!(ui, list => <div class="tn-cmp-more">{more}</div>);
+	}
+	o.hits = hits;
+	o.rows = rows;
+	ui.set_scroll(list, 0.0, 0.0);
+}
+
+/// One `.tn-cmp-row`: the kind's icon, the word (a path's parent dim) and
+/// the description.
+fn mount_row(ui: &mut Ui<Tern>, list: NodeId, item: &Item, hit: &Hit, on: bool) -> NodeId {
+	let r = ui!(ui, list =>
+		<div class="tn-cmp-row" role="option" aria-selected={if on { "true" } else { "false" }}>
+			<span ref=ic class="tn-cmp-ic"/>
+			<span ref=word class="tn-cmp-w"/>
+		</div>
+	);
+	Component::<Tern>::mount(icon(item), ui, r.ic);
+	let split = if is_path(item.kind) {
+		parent_len(&item.word)
+	} else {
+		0
+	};
+	let (parent, name) = item
+		.word
+		.char_indices()
+		.nth(split)
+		.map_or((item.word.as_str(), ""), |(at, _)| item.word.split_at(at));
+	let (dim_hits, name_hits): (Vec<usize>, Vec<usize>) = hit.word.iter().partition(|&&h| h < split);
+	if !parent.is_empty() {
+		let dim = ui!(ui, r.word => <span class="dim"/>).root;
+		mark_hits(ui, dim, parent, &dim_hits);
+	}
+	let name_hits: Vec<usize> = name_hits.into_iter().map(|h| h - split).collect();
+	mark_hits(ui, r.word, name, &name_hits);
+	if let Some(desc) = item.desc.as_deref().filter(|d| !d.is_empty()) {
+		let d = ui!(ui, r.root => <span class="tn-cmp-d"/>).root;
+		mark_hits(ui, d, desc, &hit.desc);
+	}
+	let root = r.root;
+	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, _| {
+		if let Some(i) = row_of(app, root) {
+			select(app, i, false);
+		}
+	});
+	ui.on(root, EventKind::Click, move |app: &mut Tern, _| {
+		if let Some(i) = row_of(app, root) {
+			accept(app, i);
+		}
+	});
+	root
+}
+
+/// Row `node`'s index.
+fn row_of(app: &Tern, node: NodeId) -> Option<usize> {
+	app.complete
+		.open
+		.as_ref()?
+		.rows
+		.iter()
+		.position(|&r| r == node)
+}
+
+/// Selects row `i` (`reveal`: scrolls it into view).
+fn select(app: &mut Tern, i: usize, reveal: bool) {
+	let Some(o) = &mut app.complete.open else {
+		return;
+	};
+	if i == o.sel || i >= o.rows.len() {
+		return;
+	}
+	let (was, now) = (o.rows[o.sel], o.rows[i]);
+	o.sel = i;
+	app.ui.set_attr(was, "aria-selected", "false");
+	app.ui.set_attr(now, "aria-selected", "true");
+	if reveal {
+		app.ui.scroll_into_view(now, ScrollBlock::Nearest);
+	}
+}
+
+/// The filter's keys (see the module docs); the rest edit it.
+fn keydown(app: &mut Tern, ev: &mut Event) {
+	let Some(key) = &ev.key else {
+		return;
+	};
+	let empty = app.ui.input_value(app.complete.input).is_empty();
+	let Some(act) = act(key, ev.mods, empty) else {
+		return;
+	};
+	ev.prevent();
+	ev.stop();
+	match act {
+		Act::Move(step) => {
+			if let Some(o) = &app.complete.open
+				&& !o.rows.is_empty()
+			{
+				let n = o.rows.len() as isize;
+				let to = (o.sel as isize + step).rem_euclid(n) as usize;
+				select(app, to, true);
+			}
+		},
+		Act::Accept => {
+			let sel = app.complete.open.as_ref().map_or(0, |o| o.sel);
+			accept(app, sel);
+		},
+		Act::Dismiss => dismiss(app),
+		Act::Erase => {
+			let pane = app.complete.open.as_ref().map(|o| o.pane);
+			dismiss(app);
+			if let Some(pane) = pane {
+				send(app, pane, b"\x7f");
+			}
+		},
+		Act::Clear => {
+			let input = app.complete.input;
+			app.ui.set_input_value(input, "");
+			render(app);
+		},
+	}
+}
+
+/// A mouse or pen press inside the popover keeps focus in the filter (rows
+/// still click); a finger's is left alone, so it pans the list.
+fn keep_focus(app: &mut Tern, ev: &mut Event) {
+	if ev.target != app.complete.input && ev.pointer.kind != PointerType::Touch {
+		ev.prevent();
+	}
+}
+
+/// What `key` with `mods` does; `empty`: the filter is empty.
+const fn act(key: &Key, mods: Modifiers, empty: bool) -> Option<Act> {
+	let ctrl = mods.ctrl && !mods.meta && !mods.alt;
+	let plain = !(mods.ctrl || mods.meta || mods.alt || mods.shift);
+	Some(match key {
+		Key::Up => Act::Move(-1),
+		Key::Down => Act::Move(1),
+		Key::Tab if mods.shift => Act::Move(-1),
+		Key::Tab => Act::Move(1),
+		Key::Char('p') if ctrl => Act::Move(-1),
+		Key::Char('n') if ctrl => Act::Move(1),
+		Key::Enter => Act::Accept,
+		Key::Right if plain => Act::Accept,
+		Key::Escape => Act::Dismiss,
+		Key::Char('g') if ctrl => Act::Dismiss,
+		Key::Char('w') if ctrl => Act::Clear,
+		Key::Backspace if empty && plain => Act::Erase,
+		_ => return None,
+	})
+}
+
+/// A group's heading without the decoration a shell's format put around it
+/// (`-- external command --`); a name that is all decoration stays whole.
+fn heading(name: &str) -> &str {
+	let deco = |c: char| c.is_whitespace() || matches!(c, '-' | '=' | '*' | ':');
+	match name.trim_matches(deco) {
+		"" => name,
+		plain => plain,
+	}
+}
+
+/// Each candidate's place in the list the shell would show (by index in
+/// `request.items`): the groups in the order they first come, a sorted
+/// group's words in natural order ignoring case, the others' (and
+/// ungrouped ones) as they came.
+fn listed(request: &Request) -> Vec<usize> {
+	let items = &request.items;
+	let mut groups: Vec<Option<usize>> = Vec::new();
+	let turn: Vec<usize> = items
+		.iter()
+		.map(|item| {
+			groups
+				.iter()
+				.position(|&g| g == item.group)
+				.unwrap_or_else(|| {
+					groups.push(item.group);
+					groups.len() - 1
+				})
+		})
+		.collect();
+	let sorted = |i: usize| {
+		items[i]
+			.group
+			.and_then(|g| request.groups.get(g))
+			.is_some_and(|g| g.sorted)
+	};
+	let mut order: Vec<usize> = (0..items.len()).collect();
+	order.sort_by(|&a, &b| {
+		turn[a]
+			.cmp(&turn[b])
+			.then_with(|| {
+				if sorted(a) {
+					natural_cmp(items[a].word.as_bytes(), items[b].word.as_bytes())
+				} else {
+					Ordering::Equal
+				}
+			})
+			.then(a.cmp(&b))
+	});
+	let mut place = vec![0; items.len()];
+	for (at, &i) in order.iter().enumerate() {
+		place[i] = at;
+	}
+	place
+}
+
+/// The candidates `filter` matches, best first within groups, the groups
+/// in the order of their best candidate. Without a filter, every
+/// candidate as the shell would list it ([`listed`]). Ranked in tiers:
+/// words the typing continues (`prefix` + `filter`), words (or their last
+/// path part) starting with the filter, other fuzzy hits in words, hits in
+/// descriptions; by fuzzy score within a tier, then as listed.
+fn rank(request: &Request, filter: &str) -> Vec<Hit> {
+	let place = listed(request);
+	let typed = format!("{}{filter}", request.prefix);
+	let skip = request.prefix.chars().count();
+	let width = filter.chars().count();
+	let mut ranked: Vec<((u8, f64, usize), Hit)> = request
+		.items
+		.iter()
+		.enumerate()
+		.filter_map(|(i, item)| {
+			let word = item.word.as_str();
+			let at = place[i];
+			if filter.is_empty() {
+				return Some(((0, 0.0, at), Hit { item: i, word: Vec::new(), desc: Vec::new() }));
+			}
+			if starts_with(word, &typed) {
+				let hits = (skip..skip + width).collect();
+				return Some(((0, 0.0, at), Hit { item: i, word: hits, desc: Vec::new() }));
+			}
+			if let Some(m) = fuzzy(filter, word) {
+				let tier = if starts_with(word, filter) || starts_with(last_part(word), filter) {
+					1
+				} else {
+					2
+				};
+				return Some(((tier, -m.score, at), Hit { item: i, word: m.hits, desc: Vec::new() }));
+			}
+			let m = fuzzy(filter, item.desc.as_deref()?)?;
+			Some(((3, -m.score, at), Hit { item: i, word: Vec::new(), desc: m.hits }))
+		})
+		.collect();
+	ranked.sort_by(|(a, _), (b, _)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+	let mut order: Vec<Option<usize>> = Vec::new();
+	for (_, hit) in &ranked {
+		let group = request.items[hit.item].group;
+		if !order.contains(&group) {
+			order.push(group);
+		}
+	}
+	let mut hits: Vec<Hit> = ranked.into_iter().map(|(_, hit)| hit).collect();
+	hits.sort_by_key(|h| order.iter().position(|&g| g == request.items[h.item].group));
+	hits
+}
+
+/// Whether `word` starts with `start`, ignoring case.
+fn starts_with(word: &str, start: &str) -> bool {
+	let mut chars = word.chars().flat_map(char::to_lowercase);
+	start
+		.chars()
+		.flat_map(char::to_lowercase)
+		.all(|c| chars.next() == Some(c))
+}
+
+/// A path's last part (`src/view/` → `view/`).
+fn last_part(word: &str) -> &str {
+	let body = word.strip_suffix('/').unwrap_or(word);
+	body.rfind('/').map_or(word, |at| &word[at + 1..])
+}
+
+/// How many chars of `word` are its parent directory (`src/view/` → 4).
+fn parent_len(word: &str) -> usize {
+	word[..word.len() - last_part(word).len()].chars().count()
+}
+
+/// Whether words of `kind` are paths.
+const fn is_path(kind: ItemKind) -> bool {
+	matches!(kind, ItemKind::File | ItemKind::Dir | ItemKind::Link | ItemKind::Exec)
+}
+
+/// A candidate's icon: a file's by its name (the Files pane's icons), else
+/// its kind's.
+fn icon(item: &Item) -> Icon {
+	match item.kind {
+		ItemKind::File | ItemKind::Exec => {
+			let name = last_part(&item.word);
+			match FileKind::of(name.as_bytes(), false, item.kind == ItemKind::Exec) {
+				FileKind::Folder => Icon::Folder,
+				FileKind::Code => Icon::FileCode,
+				FileKind::Markdown => Icon::Markdown,
+				FileKind::Data => Icon::Braces,
+				FileKind::Lock => Icon::Lock,
+				FileKind::Image => Icon::Image,
+				FileKind::Archive => Icon::Box,
+				FileKind::Script => Icon::Terminal,
+				FileKind::Docker => Icon::AppDocker,
+				FileKind::Build => Icon::AppHammer,
+				FileKind::Node => Icon::AppNode,
+				FileKind::Git => Icon::Branch,
+				FileKind::Text => Icon::Doc,
+				FileKind::Other => Icon::File,
+			}
+		},
+		ItemKind::Dir => Icon::Folder,
+		ItemKind::Link => Icon::Link,
+		ItemKind::Command => Icon::Terminal,
+		ItemKind::Builtin => Icon::Prompt,
+		ItemKind::Alias => Icon::CornerDownRight,
+		ItemKind::Function => Icon::Code,
+		ItemKind::Option => Icon::Sliders,
+		ItemKind::Value => Icon::Hash,
+		ItemKind::Branch => Icon::Branch,
+		ItemKind::Tag => Icon::Tag,
+		ItemKind::Remote => Icon::Globe,
+		ItemKind::Host => Icon::Server,
+		ItemKind::User => Icon::User,
+		ItemKind::Process => Icon::Activity,
+		ItemKind::Env => Icon::Key,
+		ItemKind::Other => Icon::Type,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_term::completion::{Group, Item, ItemKind, Request};
+	use stencil_ui::{Key, Modifiers};
+
+	use super::{Act, act, heading, rank};
+
+	fn item(word: &str, desc: Option<&str>, group: Option<usize>) -> Item {
+		Item {
+			word: word.to_owned(),
+			desc: desc.map(str::to_owned),
+			group,
+			kind: ItemKind::Branch,
+			suffix: None,
+		}
+	}
+
+	fn request(prefix: &str, items: Vec<Item>, groups: &[&str]) -> Request {
+		Request {
+			id: 1,
+			prefix: prefix.to_owned(),
+			line: String::new(),
+			cursor: 0,
+			groups: groups
+				.iter()
+				.map(|g| Group { name: (*g).to_owned(), sorted: true })
+				.collect(),
+			items,
+			more: false,
+		}
+	}
+
+	fn words(r: &Request, filter: &str) -> Vec<String> {
+		rank(r, filter)
+			.into_iter()
+			.map(|h| r.items[h.item].word.clone())
+			.collect()
+	}
+
+	#[test]
+	fn no_filter_keeps_the_shells_order_and_a_filter_ranks_continuations_then_fuzzy_then_descriptions()
+	 {
+		let r = request(
+			"fe",
+			vec![
+				item("feature/lens-x", None, None),
+				item("fetch-all", Some("download everything"), None),
+				item("feature/lens", None, None),
+				item("fe-owl", Some("the lens owl"), None),
+			],
+			&[],
+		);
+		assert_eq!(words(&r, ""), ["feature/lens-x", "fetch-all", "feature/lens", "fe-owl"]);
+		// "fet" continues "fetch-all"; "t" is a fuzzy hit in the features;
+		// the owl has no "t" in its word, only in its description.
+		assert_eq!(words(&r, "t"), ["fetch-all", "feature/lens-x", "feature/lens", "fe-owl"]);
+		assert_eq!(rank(&r, "t")[0].word, [2], "the typed char continues the prefix");
+		assert_eq!(rank(&r, "t")[3].desc, [0]);
+		// Last path parts starting with the filter, then a description hit.
+		assert_eq!(words(&r, "lens"), ["feature/lens-x", "feature/lens", "fe-owl"]);
+		assert_eq!(words(&r, "zz"), Vec::<String>::new());
+	}
+
+	#[test]
+	fn groups_stay_together_ordered_by_their_best_candidate() {
+		let r = request(
+			"",
+			vec![
+				item("main", None, Some(0)),
+				item("origin/lens", None, Some(1)),
+				item("doctor", None, Some(0)),
+				item("origin/main", None, Some(1)),
+			],
+			&["local branch", "remote branch"],
+		);
+		assert_eq!(words(&r, ""), ["doctor", "main", "origin/lens", "origin/main"]);
+		// The remote branches start with "or", the local one only has it
+		// scattered: the remote group leads, whole.
+		assert_eq!(words(&r, "or"), ["origin/lens", "origin/main", "doctor"]);
+		// A continued word beats a last path part starting alike.
+		assert_eq!(words(&r, "ma"), ["main", "origin/main"]);
+	}
+
+	#[test]
+	fn sorted_groups_list_by_word_and_unsorted_ones_as_the_shell_sent_them() {
+		let mut r = request(
+			"l",
+			vec![
+				item("libnetcfg5.34", None, Some(0)),
+				item("lzless", None, Some(0)),
+				item("Lake", None, Some(0)),
+				item("lame10", None, Some(0)),
+				item("lame9", None, Some(0)),
+				item("ls-last", None, Some(1)),
+				item("ls-first", None, Some(1)),
+			],
+			&["external command", "recent"],
+		);
+		r.groups[1].sorted = false;
+		assert_eq!(words(&r, ""), [
+			"Lake",
+			"lame9",
+			"lame10",
+			"libnetcfg5.34",
+			"lzless",
+			"ls-last",
+			"ls-first",
+		]);
+		// Continuations of the typed word tie, so they keep that order,
+		// sorted or as sent.
+		assert_eq!(words(&r, "a"), ["Lake", "lame9", "lame10", "ls-last"]);
+		assert_eq!(words(&r, "s"), ["ls-last", "ls-first", "lzless"]);
+	}
+
+	#[test]
+	fn headings_lose_a_formats_decoration_only() {
+		assert_eq!(heading("-- external command --"), "external command");
+		assert_eq!(heading("== files:"), "files");
+		assert_eq!(heading("local-directories"), "local-directories");
+		assert_eq!(heading("---"), "---");
+	}
+
+	#[test]
+	fn keys_move_accept_dismiss_and_erase_only_on_an_empty_filter() {
+		let none = Modifiers::default();
+		let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+		let shift = Modifiers { shift: true, ..Modifiers::default() };
+		assert_eq!(act(&Key::Tab, none, false), Some(Act::Move(1)));
+		assert_eq!(act(&Key::Tab, shift, false), Some(Act::Move(-1)));
+		assert_eq!(act(&Key::Char('p'), ctrl, false), Some(Act::Move(-1)));
+		assert_eq!(act(&Key::Char('p'), none, false), None, "a letter edits the filter");
+		assert_eq!(act(&Key::Right, none, false), Some(Act::Accept));
+		assert_eq!(act(&Key::Right, shift, false), None, "⇧→ selects in the field");
+		assert_eq!(act(&Key::Char('g'), ctrl, true), Some(Act::Dismiss));
+		assert_eq!(act(&Key::Char('w'), ctrl, false), Some(Act::Clear));
+		assert_eq!(act(&Key::Backspace, none, true), Some(Act::Erase));
+		assert_eq!(act(&Key::Backspace, none, false), None, "⌫ edits a non-empty filter");
+	}
+}

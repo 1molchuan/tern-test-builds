@@ -172,8 +172,8 @@ impl AutoSaveKind {
 	}
 }
 
-/// Terminal: native program surfaces, the native prompt and its style, and
-/// the profile Tern is built with.
+/// Terminal: native program surfaces, command output and completion, the
+/// native prompt and its style, and the profile Tern is built with.
 pub fn terminal(app: &mut Tern) {
 	let sec = section(app, "Programs");
 	switch(
@@ -184,6 +184,23 @@ pub fn terminal(app: &mut Tern) {
 		 cells.",
 		|s| s.native_surfaces,
 		|s, v| s.native_surfaces = v,
+	);
+	switch(
+		app,
+		sec,
+		"Native command output",
+		"Show recognized commands (git, ls, cargo, docker…) as native views; the raw output stays \
+		 one click away.",
+		|s| s.command_lenses,
+		|s, v| s.command_lenses = v,
+	);
+	switch(
+		app,
+		sec,
+		"Native completion",
+		"Show Tab completions in a native popover; the shell still decides what completes.",
+		|s| s.native_completion,
+		|s, v| s.native_completion = v,
 	);
 
 	let sec = section(app, "Prompt");

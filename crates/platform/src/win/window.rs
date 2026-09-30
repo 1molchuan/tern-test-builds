@@ -51,17 +51,17 @@ use windows_sys::{
 				GetClientRect, GetCursorPos, GetMenu, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
 				GetWindowPlacement, HMENU, HTCAPTION, HTCLIENT, HWND_TOP, IDC_APPSTARTING, IDC_ARROW,
 				IDC_CROSS, IDC_HAND, IDC_HELP, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
-				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IDI_APPLICATION, IsChild,
-				IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, LoadIconW, MB_ICONINFORMATION,
-				MB_OK, MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW,
-				RegisterWindowMessageW, SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
-				SM_MENUDROPALIGNMENT, SPI_GETCLIENTAREAANIMATION, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
-				SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-				SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetMenu,
-				SetTimer, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
-				SystemParametersInfoW, TPM_LEFTALIGN, TPM_RIGHTALIGN, TPM_TOPALIGN, TranslateMessage,
-				WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
-				WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsChild, IsWindowVisible, IsZoomed,
+				KillTimer, LoadCursorW, MB_ICONINFORMATION, MB_OK, MINMAXINFO, MSG, MessageBoxW,
+				PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+				SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SM_MENUDROPALIGNMENT,
+				SPI_GETCLIENTAREAANIMATION, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
+				SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+				SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetMenu, SetTimer,
+				SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow, SystemParametersInfoW,
+				TPM_LEFTALIGN, TPM_RIGHTALIGN, TPM_TOPALIGN, TranslateMessage, WA_INACTIVE,
+				WINDOWPLACEMENT, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND,
+				WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
 				WM_DWMCOLORIZATIONCOLORCHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND,
 				WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_GETOBJECT, WM_HOTKEY,
 				WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION,
@@ -85,6 +85,7 @@ use super::{
 	dialog,
 	drag::{self, Drag},
 	host::Host,
+	icon::{self, WindowIcons},
 	ime,
 	input::{self, KeyMessage},
 	menu::{Chosen, MenuBar, NativeMenu, colorref, wide},
@@ -266,6 +267,8 @@ pub struct Shared {
 	open_menu:         Cell<Option<OpenMenu>>,
 	/// The tray icon.
 	tray:              RefCell<Option<TrayIcon>>,
+	/// The window's icons at its DPI.
+	icons:             WindowIcons,
 	/// The accessibility adapter and its state.
 	pub a11y:          Accessibility,
 	/// Drag and drop in both directions.
@@ -342,8 +345,10 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 }
 
 /// Registers the window class (no background brush: the app paints every
-/// pixel, and `WM_PAINT` fills the background before the first frame).
+/// pixel, and `WM_PAINT` fills the background before the first frame) with
+/// the app's icon.
 fn register_class(instance: HINSTANCE) {
+	let (large_icon, small_icon) = icon::class_icons();
 	let class = WNDCLASSEXW {
 		cbSize:        mem::size_of::<WNDCLASSEXW>() as u32,
 		style:         0,
@@ -351,14 +356,13 @@ fn register_class(instance: HINSTANCE) {
 		cbClsExtra:    0,
 		cbWndExtra:    0,
 		hInstance:     instance,
-		// SAFETY: shared system icon and cursor resources.
-		hIcon:         unsafe { LoadIconW(ptr::null_mut(), IDI_APPLICATION) },
-		// SAFETY: as above.
+		hIcon:         large_icon,
+		// SAFETY: a shared system cursor.
 		hCursor:       unsafe { LoadCursorW(ptr::null_mut(), IDC_ARROW) },
 		hbrBackground: ptr::null_mut(),
 		lpszMenuName:  ptr::null(),
 		lpszClassName: CLASS,
-		hIconSm:       ptr::null_mut(),
+		hIconSm:       small_icon,
 	};
 	// SAFETY: `class` is fully initialized and its strings are static.
 	let atom = unsafe { RegisterClassExW(&class) };
@@ -438,6 +442,7 @@ impl Shared {
 			popup: RefCell::new(None),
 			open_menu: Cell::new(None),
 			tray: RefCell::new(None),
+			icons: WindowIcons::new(),
 			a11y: Accessibility::new(),
 			drag: Drag::new(),
 			taskbar: Taskbar::new(),
@@ -496,6 +501,7 @@ impl Shared {
 					);
 				}
 				self.notify_resize();
+				self.icons.update(self.hwnd());
 				self.taskbar.dpi_changed(self.hwnd());
 				self.displays_changed();
 			},
@@ -698,6 +704,7 @@ impl Shared {
 		self.dark.set(dark_theme());
 		self.reduce_motion.set(reduce_motion());
 		set_dark_title_bar(hwnd, self.dark.get());
+		self.icons.update(hwnd);
 		let _ = self.pacer.set(Pacer::start(hwnd, WM_TICK));
 		ime::enable(hwnd, false);
 		self.a11y.attach(hwnd, self.has_focus());
@@ -730,6 +737,7 @@ impl Shared {
 		self.retired_bar.replace(None);
 		self.shortcuts.clear(self.hwnd());
 		self.taskbar.detach();
+		self.icons.release(self.hwnd());
 		self.webviews.close_all();
 		system::detach(self.hwnd());
 		if let Some(pacer) = self.pacer.get() {

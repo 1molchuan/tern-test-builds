@@ -15,7 +15,9 @@
 //! is: after the screen state come the TSP messages that rebuild every
 //! surface (`Screen::surfaces_snapshot`), which [`Screen::restore`] replays
 //! through the parser. An inline surface anchored in the scrollback waits
-//! for [`Screen::restore_history`] to bring its row.
+//! for [`Screen::restore_history`] to bring its row. Lens blocks ride along
+//! the same way (`o` with `mode:"block"`); one still running reopens its lens
+//! and captures on (`screen/lens.rs`).
 //!
 //! Lines use the packing in [`super::pack`]. Not carried: images, user
 //! marks, program palette overrides, pushed titles, the viewport's scroll
@@ -205,8 +207,8 @@ impl Screen {
 			return Err(Corrupt);
 		}
 		match surfaces {
-			Some((next, messages)) => s.restore_surfaces(next, messages),
-			None => s.restore_surfaces(1, &[]),
+			Some((next, messages)) => s.restore_surfaces(next, messages, true),
+			None => s.restore_surfaces(1, &[], true),
 		}
 		Ok(s)
 	}

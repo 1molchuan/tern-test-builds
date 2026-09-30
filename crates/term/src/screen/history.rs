@@ -144,15 +144,16 @@ impl Screen {
 	}
 
 	/// Appends a line to the scrollback, trimming its trailing default blanks
-	/// and keeping a scrolled-back viewport on the same text. The line leaving
-	/// the buffer goes to the pager history. A surface anchor row is kept
-	/// (with no cells); evicting one drops its surface. A prompt bar goes
-	/// with its row.
+	/// (never the spacer of a wide character ending the row, which would
+	/// leave half a character) and keeping a scrolled-back viewport on the
+	/// same text. The line leaving the buffer goes to the pager history. A
+	/// surface anchor row is kept (with no cells); evicting one drops its
+	/// surface. A prompt bar goes with its row.
 	pub(super) fn push_history(&mut self, mut line: Line) {
 		let keep = line
 			.cells
 			.iter()
-			.rposition(|c| !c.is_default_blank())
+			.rposition(|c| !c.is_default_blank() || c.width == Width::Spacer)
 			.map_or(0, |i| i + 1);
 		line.cells.truncate(keep);
 		line.cells.shrink_to_fit();
@@ -191,14 +192,16 @@ impl Screen {
 		self.forget_evicted_selection();
 	}
 
-	/// Moves the newest scrollback line into the top of the grid, shifting the
+	/// Moves the newest scrollback line into the top of the grid, padded back
+	/// to the grid's width (the scrollback trims trailing blanks), shifting
 	/// empty.
 	pub(super) fn pull_down_from_history(&mut self) -> bool {
 		// `pop_history` keeps every remaining line's absolute number and the
 		// viewport on its text.
-		let Some(line) = self.pop_history() else {
+		let Some(mut line) = self.pop_history() else {
 			return false;
 		};
+		line.fit(self.cols);
 		self.grid.pop();
 		self.grid.insert(0, line);
 		self.forget_evicted_selection();
@@ -337,7 +340,7 @@ impl Screen {
 	/// The active screen's plain text, oldest line first: the scrollback and
 	/// the grid (only the grid on the alternate screen, which has none).
 	/// Wrapped rows join into their logical line, each line ends in a
-	/// `show_scrollback` without formatting).
+	/// output's text.
 	#[must_use]
 	pub fn scrollback_text(&self) -> String {
 		let oldest = if self.alt_screen() {

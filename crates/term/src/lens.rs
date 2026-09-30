@@ -1,0 +1,63 @@
+//! Command lenses: the host-provided readers of a shell command's output.
+//!
+//! At `OSC 133;C` the screen asks [`Lenses::open`] for a [`Lens`] for the
+//! reported command line; with one, the command's output is diverted into a
+//! terminal-originated block surface (`SurfaceMode::Block`) that keeps the
+//! raw bytes and shows the lens's native view. The screen machinery lives in
+//! `screen/lens.rs`.
+
+use std::{ops::Range, path::Path, time::Duration};
+
+use crate::cell::Pen;
+
+/// Least time between two [`Lens::view`] calls while the command runs.
+pub const LENS_TICK: Duration = Duration::from_millis(250);
+
+/// Most bytes one block captures; beyond it the capture aborts into the grid.
+pub const LENS_CAP: usize = 16 << 20;
+
+/// Recognizes command lines; hosts install one in `Config::lenses`.
+pub trait Lenses: Send + Sync {
+	/// A lens for the command about to run, or `None` to leave its output in the
+	/// grid.
+	fn open(&self, run: &Invocation<'_>) -> Option<Box<dyn Lens>>;
+}
+
+/// The command a shell reported at OSC 133;C.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Invocation<'a> {
+	/// The line to recognize: alias-expanded when the shell sent
+	/// `cmdline_expanded`, else as typed.
+	pub line:  &'a str,
+	/// The line as typed.
+	pub typed: &'a str,
+	/// The shell's working directory (OSC 7), when known.
+	pub cwd:   Option<&'a Path>,
+}
+
+/// One command's reading of its output.
+pub trait Lens: Send {
+	/// Stable id, `family.name` (`git.log`); the block's role is `lens.<id>`.
+	fn id(&self) -> &'static str;
+	/// A finished logical output line: wrapped rows joined, `\r` overwrites and
+	/// cursor moves resolved.
+	fn line(&mut self, line: &OutputLine);
+	/// The command exited with `status`; every line has been delivered.
+	fn finish(&mut self, status: i32);
+	/// The native view as a TSP wire node (`{"k", "p", "c"}`; ids optional, the
+	/// screen assigns missing ones), or `None` while there is nothing to show /
+	/// when the output isn't recognized. Called only after `line`/`finish`
+	/// since the last call, at most every `LENS_TICK` while running.
+	fn view(&mut self) -> Option<serde_json::Value>;
+}
+
+/// A finished output line with its styling.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutputLine {
+	/// Plain text (no escapes, trailing blanks trimmed).
+	pub text:   String,
+	/// Styled byte ranges of `text` whose pen isn't the default.
+	pub styles: Vec<(Range<usize>, Pen)>,
+	/// OSC 8 hyperlinks by byte range.
+	pub links:  Vec<(Range<usize>, String)>,
+}

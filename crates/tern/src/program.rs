@@ -13,29 +13,12 @@
 
 use std::path::Path;
 
+use stencil_lens::command::{program_name, words};
+
 use crate::session::{Pane, dir_name, file::FileGlyph};
 
 /// Longest tidy label (chars) before it ends in `…`.
 const TIDY_MAX: usize = 32;
-
-/// Words a command line starts with before the program it runs.
-const WRAPPERS: &[&str] = &[
-	"sudo",
-	"doas",
-	"exec",
-	"time",
-	"nice",
-	"nohup",
-	"env",
-	"command",
-	"builtin",
-	"caffeinate",
-	"npx",
-	"bunx",
-	"pnpx",
-	"uvx",
-	"pipx",
-];
 
 /// Shells: a pane running one of these (or nothing) shows the prompt.
 const SHELLS: &[&str] =
@@ -222,47 +205,6 @@ fn strip_login(line: &str) -> &str {
 	}
 }
 
-/// `word` without leading status glyphs (`✳`, spinner dots, bullets).
-fn unglyph(word: &str) -> &str {
-	word.trim_start_matches(|c: char| {
-		!c.is_alphanumeric() && !matches!(c, '/' | '~' | '.' | '-' | '_')
-	})
-}
-
-/// The words of `line` from the program on: environment assignments and
-/// wrappers (`sudo`, `env`, `npx` and their flags) skipped.
-fn words(line: &str) -> Vec<&str> {
-	let mut out = Vec::new();
-	let mut leading = true;
-	let mut wrapper = false;
-	for word in line
-		.split_whitespace()
-		.map(unglyph)
-		.filter(|w| !w.is_empty())
-	{
-		if leading {
-			let assignment = word.contains('=') && !word.starts_with('-') && !word.contains('/');
-			if WRAPPERS.contains(&word) {
-				wrapper = true;
-				continue;
-			}
-			if assignment || (wrapper && word.starts_with('-')) {
-				continue;
-			}
-			leading = false;
-		}
-		out.push(word);
-	}
-	out
-}
-
-/// The program a command line runs, without directories (`nvim`).
-fn program_name(line: &str) -> Option<&str> {
-	words(line)
-		.first()
-		.map(|w| w.rsplit('/').next().unwrap_or(w))
-}
-
 /// Whether `word` reads as a path.
 fn is_path(word: &str) -> bool {
 	word.contains('/') || word.starts_with('~')
@@ -301,7 +243,7 @@ pub fn tidy(pane: &Pane) -> String {
 fn tidy_text(text: &str, cwd: &Path) -> String {
 	let text = strip_login(text);
 	let words = words(text);
-	let Some(&first) = words.first() else {
+	let Some(first) = words.first().map(String::as_str) else {
 		return dir_name(cwd);
 	};
 	if words.len() == 1 && is_path(first) {

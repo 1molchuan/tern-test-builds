@@ -1,0 +1,17 @@
+# Command lenses: `git log` in this repository as a native commit table spanning the pane from the prompt's left edge. `--oneline` prints sha and subject (with ref chips); the default format adds author and relative date. Hovered, the toolbar (lens · Native/Raw · Copy) fades in top-right; a narrower window re-fits the columns.
+ready
+run "git log --oneline --decorate -12"
+wait 400
+shot lens-git-log
+hover .sf-block
+wait 300
+shot lens-git-log-hover
+run "clear"
+wait 200
+move 1 1
+run "git log --decorate -12"
+wait 400
+shot lens-git-log-full
+size 900 700
+wait 400
+shot lens-git-log-narrow

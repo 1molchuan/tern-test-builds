@@ -149,6 +149,29 @@ const ROLES: &[(&str, Icon)] = &[
 	("advisor", Icon::Sparkle),
 ];
 
+/// Command lens families (the segment after `lens.` in a block's role)
+/// and their icons.
+const LENSES: &[(&str, Icon)] = &[
+	("git", Icon::Branch),
+	("gh", Icon::Merge),
+	("jj", Icon::Commit),
+	("files", Icon::Folder),
+	("view", Icon::File),
+	("search", Icon::Search),
+	("rust", Icon::AppHammer),
+	("build", Icon::AppHammer),
+	("js", Icon::AppNode),
+	("py", Icon::AppPython),
+	("go", Icon::AppGo),
+	("sys", Icon::Cpu),
+	("net", Icon::Globe),
+	("docker", Icon::AppDocker),
+	("k8s", Icon::Box),
+	("tf", Icon::Layers),
+	("cloud", Icon::Server),
+	("docs", Icon::Doc),
+];
+
 /// The icon named `name`: Tern's own name (`terminal`, `chev-r`), else an
 /// omp alias (`success`, `icon.folder`, `status.error`).
 pub fn named(name: &str) -> Option<Icon> {
@@ -165,8 +188,19 @@ pub fn named(name: &str) -> Option<Icon> {
 		})
 }
 
-/// The icon a node's `role` implies (`omp.tool.bash` → terminal), if any.
+/// The icon a node's `role` implies (`omp.tool.bash` → terminal,
+/// `lens.git.log` → branch), if any. Every lens role has one: an unknown
+/// family reads as a terminal command.
 pub fn for_role(role: &str) -> Option<Icon> {
+	if let Some(lens) = role.strip_prefix("lens.") {
+		let family = lens.split('.').next().unwrap_or(lens);
+		return Some(
+			LENSES
+				.iter()
+				.find(|(f, _)| *f == family)
+				.map_or(Icon::Terminal, |(_, icon)| *icon),
+		);
+	}
 	let mut parts = role.split('.').skip(1);
 	let tool = if role.starts_with("omp.tool.") {
 		parts.nth(1)
@@ -192,6 +226,15 @@ mod tests {
 	}
 
 	#[test]
+	fn lens_roles_resolve_by_family_and_fall_back_to_the_terminal() {
+		assert_eq!(for_role("lens.git.log"), Some(Icon::Branch));
+		assert_eq!(for_role("lens.sys.ps"), Some(Icon::Cpu));
+		assert_eq!(for_role("lens.jj"), Some(Icon::Commit));
+		assert_eq!(for_role("lens.mystery.thing"), Some(Icon::Terminal));
+		assert_eq!(for_role("lens."), Some(Icon::Terminal));
+	}
+
+	#[test]
 	fn names_accept_tern_names_and_omp_aliases() {
 		assert_eq!(named("chev-r"), Some(Icon::ChevR));
 		assert_eq!(named("status.error"), Some(Icon::X));
@@ -199,20 +242,81 @@ mod tests {
 		assert_eq!(named("nope"), None);
 	}
 
-	/// Every name in omp's `SlashCommandIconName` (`packages/tui/src/theme/symbols.ts`):
-	/// each slash command sends one (default `action`) for its autocomplete row.
+	/// Every name in omp's `SlashCommandIconName`
+	/// (`packages/tui/src/theme/symbols.ts`): each slash command sends one
+	/// (default `action`) for its autocomplete row.
 	#[test]
 	fn every_omp_slash_command_icon_resolves() {
 		const NAMES: &[&str] = &[
-			"action", "prompt", "extension", "settings", "gear", "shield", "wave", "compass",
-			"inbox", "swap", "expand", "computer", "eye", "todo", "stats", "news", "keyboard",
-			"export", "clipboard", "share", "broadcast", "globe", "copy", "plus", "restart",
-			"eraser", "trash", "compress", "vibrate", "handoff", "history", "question", "rocket",
-			"stethoscope", "redo", "bug", "memory", "pencil", "folderMove", "folderPlus",
-			"folderMinus", "hammer", "power", "cart", "model", "plan", "prewalk", "goal", "pause",
-			"loop", "session", "jobs", "gauge", "context", "agents", "branch", "tree", "signIn",
-			"signOut", "advisor", "host", "package", "fast", "voice", "tools", "rule", "skill",
-			"mcp", "pin",
+			"action",
+			"prompt",
+			"extension",
+			"settings",
+			"gear",
+			"shield",
+			"wave",
+			"compass",
+			"inbox",
+			"swap",
+			"expand",
+			"computer",
+			"eye",
+			"todo",
+			"stats",
+			"news",
+			"keyboard",
+			"export",
+			"clipboard",
+			"share",
+			"broadcast",
+			"globe",
+			"copy",
+			"plus",
+			"restart",
+			"eraser",
+			"trash",
+			"compress",
+			"vibrate",
+			"handoff",
+			"history",
+			"question",
+			"rocket",
+			"stethoscope",
+			"redo",
+			"bug",
+			"memory",
+			"pencil",
+			"folderMove",
+			"folderPlus",
+			"folderMinus",
+			"hammer",
+			"power",
+			"cart",
+			"model",
+			"plan",
+			"prewalk",
+			"goal",
+			"pause",
+			"loop",
+			"session",
+			"jobs",
+			"gauge",
+			"context",
+			"agents",
+			"branch",
+			"tree",
+			"signIn",
+			"signOut",
+			"advisor",
+			"host",
+			"package",
+			"fast",
+			"voice",
+			"tools",
+			"rule",
+			"skill",
+			"mcp",
+			"pin",
 		];
 		let missing: Vec<_> = NAMES.iter().filter(|n| named(n).is_none()).collect();
 		assert!(missing.is_empty(), "unresolved slash-command icons: {missing:?}");

@@ -187,6 +187,11 @@ pub struct Session<A: App> {
 	input_ms:   f64,
 	/// Thread CPU time (ms) of that input handling.
 	input_cpu:  f64,
+	/// `serve` between commands: when the documents were last brought up
+	/// to date ([`Session::idle`]).
+	idle_at:    Option<Instant>,
+	/// The last idle frame animated.
+	idle_more:  bool,
 }
 
 /// Why a scenario run failed.
@@ -316,6 +321,8 @@ impl<A: App> Session<A> {
 			timings: Timings::default(),
 			perf: None,
 			wants: true,
+			idle_at: None,
+			idle_more: false,
 			input_ms: 0.0,
 			input_cpu: 0.0,
 		};
@@ -512,7 +519,9 @@ impl<A: App> Session<A> {
 				self.set_viewport(self.target, Viewport { width: *w, height: *h, scale });
 				self.advance(RESIZE_MS);
 			},
-			Op::Wait(ms) => self.advance(*ms),
+			Op::Wait(ms) => {
+				self.advance(*ms);
+			},
 			Op::Move { x, y } => self.move_to([*x, *y], MOVE_STEPS, Modifiers::default()),
 			Op::Down(at) | Op::Up(at) => {
 				if let Some(at) = at {
@@ -859,10 +868,16 @@ impl<A: App> Session<A> {
 				self.wants = true;
 			}
 			// No page shows headless: every web call fails at once.
-			let calls = self.pane(i).web_calls().map(WebCalls::take).unwrap_or_default();
+			let calls = self
+				.pane(i)
+				.web_calls()
+				.map(WebCalls::take)
+				.unwrap_or_default();
 			for (node, call, _) in calls {
 				let result = Err(String::from("a headless session shows no pages"));
-				self.pane(i).web_report(node, WebReport::Answer { call, result });
+				self
+					.pane(i)
+					.web_report(node, WebReport::Answer { call, result });
 				self.wants = true;
 			}
 			let Some(system) = self.pane(i).system() else {
@@ -956,6 +971,38 @@ impl<A: App> Session<A> {
 		}
 	}
 
+	/// Between `serve`'s commands, as a window between inputs: virtual time
+	/// follows the wall clock whenever something happens, background results
+	/// (a pane's output, a finished fetch) are applied as they arrive,
+	/// animations they start run on and timers fire when due. A shell waiting
+	/// for the terminal's answer gets it while no command runs. Quiet
+	/// stretches pass in one step, without frames.
+	pub fn idle(&mut self) {
+		let now = Instant::now();
+		let at = *self.idle_at.get_or_insert(now);
+		let elapsed = (now - at).as_secs_f64() * 1000.0;
+		let woke = self.wakes.try_iter().count() > 0;
+		let due = self
+			.app
+			.next_timer_due()
+			.is_some_and(|due| due <= self.doc_now + elapsed);
+		if !woke && !due && !self.idle_more {
+			return;
+		}
+		self.idle_at = Some(now);
+		if woke {
+			self.refresh();
+		}
+		let quiet = elapsed - FRAME_MS;
+		if !self.idle_more && quiet > 0.0 {
+			self.now += quiet;
+			if !self.frozen {
+				self.doc_now += quiet;
+			}
+		}
+		self.idle_more = self.advance(if self.idle_more { elapsed } else { FRAME_MS });
+	}
+
 	/// Refreshes every document.
 	fn refresh(&mut self) {
 		while self.wakes.try_recv().is_ok() {}
@@ -974,7 +1021,8 @@ impl<A: App> Session<A> {
 	}
 
 	/// Advances virtual time by `ms` in 120 Hz frames (at least one frame).
-	fn advance(&mut self, ms: f64) {
+	/// Returns whether the last frame animated.
+	fn advance(&mut self, ms: f64) -> bool {
 		let target = self.now + ms.max(0.0);
 		loop {
 			let next = (self.now + FRAME_MS).min(target);
@@ -983,19 +1031,21 @@ impl<A: App> Session<A> {
 			}
 			self.now = next;
 			self.poll_wakes();
-			if self.perf.is_some() {
+			let more = if self.perf.is_some() {
 				self.timed_frame();
+				self.wants
 			} else {
+				let mut ticking = false;
 				for i in 0..self.slots.len() {
 					let (now, doc_now) = (self.now, self.doc_now);
 					let pane = self.pane(i);
 					pane.doc().set_time(doc_now);
-					pane.tick(now);
+					ticking |= pane.tick(now);
 				}
-				self.frame();
-			}
+				self.frame() || ticking
+			};
 			if self.now >= target {
-				break;
+				return more;
 			}
 		}
 	}
@@ -1221,6 +1271,9 @@ impl<A: App> Session<A> {
 	/// Runs one control-protocol line (a [`Control`] command or a scenario
 	/// line). Returns the reply result and whether it was `quit`.
 	pub fn control(&mut self, line: &str) -> (Result<Option<Value>, String>, bool) {
+		// The command keeps its own time; animations it starts run on after.
+		self.idle_at = None;
+		self.idle_more = true;
 		let Some(control) = Control::parse(line) else {
 			let result = match scenario::parse_line::<A::World>(line) {
 				Ok(None) => Ok(None),

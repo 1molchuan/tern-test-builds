@@ -1,0 +1,1685 @@
+//! Git history lenses: `git log` and `git reflog` as commit tables (graph
+//! lanes, ref chips, relative dates), `git show`/`log -p`/`log --stat` as a
+//! card per commit with its diffs or stat table, `git show rev:path` as
+//! code, `git stash` as a list and diffs, `git blame` as a table gutter beside
+//! the lines, and `git shortlog -s` as an author bar chart.
+
+use std::{
+	cmp::Reverse,
+	path::{Path, PathBuf},
+	time::{SystemTime, UNIX_EPOCH},
+};
+
+use stencil_term::{Lens, OutputLine};
+
+use crate::{
+	build::{self, Align, Col, Item, MAX_ROWS, Node, NodeExt, Span, span},
+	command::Command,
+	git_tree::{self, StatRow},
+};
+
+/// Options of `git` itself that take a value, so `git -C dir log` finds `log`.
+const GLOBAL: &[&str] = &["-C", "-c", "--git-dir", "--work-tree"];
+
+/// Options that add per-commit file output (diffs, stats, name lists) after
+/// each message.
+const FILE_OUTPUT: &[&str] = &[
+	"-p",
+	"-u",
+	"--patch",
+	"--patch-with-stat",
+	"--patch-with-raw",
+	"--stat",
+	"--numstat",
+	"--shortstat",
+	"--name-only",
+	"--name-status",
+	"--raw",
+	"--summary",
+	"--compact-summary",
+	"--dirstat",
+	"--cc",
+];
+
+/// Most commit cards a view shows; each may hold several diffs, so far fewer
+/// than [`MAX_ROWS`].
+const MAX_CARDS: usize = 200;
+
+/// Characters `--graph` draws its lanes with.
+const LANES: &[char] = &['*', '|', '/', '\\', '_', '-', '.', ' '];
+
+/// What a history command prints, fixed when it opens.
+#[derive(Debug)]
+enum View {
+	/// `git log`: a table, or cards when file output was asked for.
+	Log { oneline: bool, graph: bool, cards: bool },
+	/// `git show <rev>…`: a card per commit.
+	Show { oneline: bool },
+	/// `git show <rev>:<path>`: the blob (or tree listing) at `path`.
+	File(String),
+	/// `git reflog [show]`.
+	Reflog,
+	/// `git stash list`.
+	StashList,
+	/// `git stash show [-p]`.
+	StashShow,
+	/// `git blame <path>`.
+	Blame,
+	/// `git shortlog`.
+	Shortlog,
+}
+
+/// A history lens: collects the output text and reads it according to its
+/// [`View`] on every tick.
+struct History {
+	id:     &'static str,
+	view:   View,
+	cwd:    Option<PathBuf>,
+	lines:  Vec<String>,
+	status: Option<i32>,
+}
+
+impl Lens for History {
+	fn id(&self) -> &'static str {
+		self.id
+	}
+
+	fn line(&mut self, line: &OutputLine) {
+		self.lines.push(line.text.clone());
+	}
+
+	fn finish(&mut self, status: i32) {
+		self.status = Some(status);
+	}
+
+	fn view(&mut self) -> Option<Node> {
+		let now = now();
+		let cwd = self.cwd.as_deref();
+		match &self.view {
+			View::Log { oneline, graph, cards } => {
+				let log = history(&self.lines, *oneline, *graph);
+				if *cards {
+					commit_cards(&log, cwd, now)
+				} else {
+					log_table(&log, now)
+				}
+			},
+			View::Show { oneline } => commit_cards(&history(&self.lines, *oneline, false), cwd, now),
+			View::File(path) => {
+				if self.status.is_some_and(|s| s != 0) {
+					return None;
+				}
+				blob(&self.lines, path, cwd)
+			},
+			View::Reflog => reflog(&self.lines),
+			View::StashList => stash_list(&self.lines),
+			View::StashShow => {
+				let files = files("stash", &self.lines, cwd);
+				(!files.is_empty()).then(|| build::col(files))
+			},
+			View::Blame => blame(&self.lines, now),
+			View::Shortlog => shortlog(&self.lines),
+		}
+	}
+}
+
+/// Opens `git.log`, `git.show`, `git.reflog`, `git.stash`, `git.blame` or
+/// `git.shortlog` for a history command whose output keeps git's own layout (no
+/// custom `--format`, no `-z`, no `--graph` beside diffs).
+pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
+	if cmd.program != "git" || cmd.flag(&["-z", "--null"]) {
+		return None;
+	}
+	let oneline = oneline(cmd)?;
+	let rest = cmd.rest(GLOBAL);
+	let (id, view) = match cmd.sub(GLOBAL)? {
+		"log" => {
+			let graph = cmd.flag(&["--graph"]);
+			let cards = cmd.flag(FILE_OUTPUT);
+			if graph && cards {
+				return None;
+			}
+			("git.log", View::Log { oneline, graph, cards })
+		},
+		"show" => match blob_path(rest) {
+			Some(path) => ("git.show", View::File(path.to_owned())),
+			None => ("git.show", View::Show { oneline }),
+		},
+		"reflog" => {
+			let action = rest
+				.iter()
+				.find(|a| !a.starts_with('-'))
+				.map(String::as_str);
+			if matches!(action, Some("expire" | "delete" | "exists" | "drop"))
+				|| (has_format(cmd) && !oneline)
+			{
+				return None;
+			}
+			("git.reflog", View::Reflog)
+		},
+		"stash" => match rest.first().map(String::as_str) {
+			Some("list") if !has_format(cmd) && !cmd.flag(FILE_OUTPUT) => {
+				("git.stash", View::StashList)
+			},
+			Some("show") => ("git.stash", View::StashShow),
+			_ => return None,
+		},
+		"blame" => {
+			let porcelain =
+				["-p", "--porcelain", "--line-porcelain", "--incremental", "-s", "-t", "--score-debug"];
+			if cmd.flag(&porcelain) || rest.iter().any(|a| a == "-c") {
+				return None;
+			}
+			("git.blame", View::Blame)
+		},
+		"shortlog" => {
+			if has_format(cmd) {
+				return None;
+			}
+			("git.shortlog", View::Shortlog)
+		},
+		_ => return None,
+	};
+	Some(Box::new(History {
+		id,
+		view,
+		cwd: cmd.cwd.map(Path::to_path_buf),
+		lines: Vec::new(),
+		status: None,
+	}))
+}
+
+/// Whether commits print one per line (`--oneline`, `--pretty=oneline`), or
+/// `None` for a format the lenses can't read (`--format=%h`,
+/// `--pretty=format:…`, `email`, `raw`, …). The last format option wins, as in
+/// git.
+fn oneline(cmd: &Command<'_>) -> Option<bool> {
+	let mut oneline = false;
+	for arg in &cmd.args {
+		let name = match arg.as_str() {
+			"--oneline" => "oneline",
+			"--pretty" => "medium",
+			arg => match arg
+				.strip_prefix("--pretty=")
+				.or_else(|| arg.strip_prefix("--format="))
+			{
+				Some(name) => name,
+				None => continue,
+			},
+		};
+		oneline = match name {
+			"oneline" => true,
+			"short" | "medium" | "full" | "fuller" => false,
+			_ => return None,
+		};
+	}
+	Some(oneline)
+}
+
+/// Whether any commit format option was given.
+fn has_format(cmd: &Command<'_>) -> bool {
+	cmd.args
+		.iter()
+		.any(|a| a == "--oneline" || a.starts_with("--pretty") || a.starts_with("--format"))
+}
+
+/// The `path` of a `git show <rev>:<path>` argument (empty for the root tree).
+fn blob_path(rest: &[String]) -> Option<&str> {
+	rest
+		.iter()
+		.take_while(|a| *a != "--")
+		.filter(|a| !a.starts_with('-'))
+		.find_map(|a| a.split_once(':').map(|(_, path)| path))
+}
+
+/// A ref decoration: `HEAD -> main`, `origin/main`, `tag: v1.0`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Ref {
+	/// `HEAD`, pointing at the named branch (`HEAD` itself when detached).
+	Head(String),
+	/// A local branch.
+	Branch(String),
+	/// A remote-tracking branch.
+	Remote(String),
+	/// A tag.
+	Tag(String),
+	/// Anything else (`grafted`, `refs/stash`, `replaced`).
+	Other(String),
+}
+
+impl Ref {
+	/// Reads the refs inside a decoration's parentheses.
+	fn parse_list(inner: &str) -> Vec<Self> {
+		inner
+			.split(", ")
+			.map(str::trim)
+			.filter(|r| !r.is_empty())
+			.map(Self::parse)
+			.collect()
+	}
+
+	/// Reads one decoration entry.
+	fn parse(name: &str) -> Self {
+		if let Some(tag) = name.strip_prefix("tag: ") {
+			return Self::Tag(tag.to_owned());
+		}
+		if let Some(branch) = name.strip_prefix("HEAD -> ") {
+			return Self::Head(branch.to_owned());
+		}
+		if name == "HEAD" {
+			return Self::Head(name.to_owned());
+		}
+		let remote = ["origin/", "upstream/", "refs/remotes/"]
+			.iter()
+			.any(|p| name.starts_with(p))
+			|| name.ends_with("/HEAD");
+		if remote {
+			Self::Remote(name.to_owned())
+		} else if name.contains(' ') || name.starts_with("refs/") || name == "grafted" {
+			Self::Other(name.to_owned())
+		} else {
+			Self::Branch(name.to_owned())
+		}
+	}
+
+	/// The ref as a chip span.
+	fn chip(&self) -> Span {
+		match self {
+			Self::Head(branch) if branch == "HEAD" => span("HEAD", "mark accent strong"),
+			Self::Head(branch) => span(format!("HEAD → {branch}"), "mark accent strong"),
+			Self::Branch(name) => span(name.clone(), "mark accent"),
+			Self::Remote(name) => span(name.clone(), "mark info"),
+			Self::Tag(name) => span(name.clone(), "mark warning"),
+			Self::Other(name) => span(name.clone(), "mark muted"),
+		}
+	}
+}
+
+/// `refs` as chips, each preceded by a space.
+fn chips(refs: &[Ref]) -> Vec<Span> {
+	refs
+		.iter()
+		.flat_map(|r| [span(" ", ""), r.chip()])
+		.collect()
+}
+
+/// Splits a leading `(refs)` decoration off `s`: the refs and what follows.
+fn decorations(s: &str) -> (Vec<Ref>, &str) {
+	s.strip_prefix('(')
+		.and_then(|s| s.split_once(')'))
+		.map_or((Vec::new(), s), |(inner, rest)| (Ref::parse_list(inner), rest.trim_start()))
+}
+
+/// Whether `s` is an abbreviated (7+ digits, git's default) or full object
+/// name.
+fn is_sha(s: &str) -> bool {
+	(7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The first 8 characters of a full object name; abbreviated names as git
+/// printed them.
+fn short(sha: &str) -> &str {
+	if sha.len() > 12 { &sha[..8] } else { sha }
+}
+
+/// One commit of `log`/`show` output.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Commit {
+	/// The `--graph` lanes left of the commit's row, trailing blanks trimmed.
+	graph:   String,
+	sha:     String,
+	refs:    Vec<Ref>,
+	/// Parents from the `Merge:` header.
+	merge:   Vec<String>,
+	author:  String,
+	date:    String,
+	/// Message lines, indentation removed.
+	message: Vec<String>,
+	/// Lines after the message: diffs, stats, name lists.
+	files:   Vec<String>,
+}
+
+impl Commit {
+	/// The first non-blank message line.
+	fn subject(&self) -> &str {
+		self
+			.message
+			.iter()
+			.map(|l| l.trim())
+			.find(|l| !l.is_empty())
+			.unwrap_or_default()
+	}
+
+	/// The message after the subject, blank lines around it trimmed.
+	fn body(&self) -> String {
+		let start = self
+			.message
+			.iter()
+			.position(|l| !l.trim().is_empty())
+			.map_or(self.message.len(), |i| i + 1);
+		self.message[start..]
+			.join("\n")
+			.trim_matches('\n')
+			.trim_end()
+			.to_owned()
+	}
+
+	/// The author's name without the `<email>`.
+	fn author_name(&self) -> &str {
+		self
+			.author
+			.split_once(" <")
+			.map_or(self.author.as_str(), |(name, _)| name)
+	}
+}
+
+/// A row of `log` output: a commit, or a `--graph` line that only draws lanes
+/// (`|\`, `|/`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Entry {
+	Commit(Commit),
+	Lanes(String),
+}
+
+/// Parsed `log`/`show` output.
+#[derive(Debug, Default)]
+struct Log {
+	entries: Vec<Entry>,
+	/// Lines before the first commit (a tag's header and message in `git show
+	/// v1.0`).
+	pre:     Vec<String>,
+}
+
+impl Log {
+	/// The commits, in output order.
+	fn commits(&self) -> impl Iterator<Item = &Commit> {
+		self.entries.iter().filter_map(|e| match e {
+			Entry::Commit(c) => Some(c),
+			Entry::Lanes(_) => None,
+		})
+	}
+}
+
+/// Where the medium-format reader is inside a commit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+	Header,
+	Message,
+	Files,
+}
+
+/// Reads `log`/`show` output: commits in the medium family (`commit <sha>`,
+/// `Merge:`, `Author:`, `Date:`, a blank line, the indented message, then file
+/// output) or one per line (`--oneline`, file output following), with `--graph`
+/// lanes split off every line.
+fn history(lines: &[String], oneline: bool, graph: bool) -> Log {
+	let mut log = Log::default();
+	let mut part = Part::Header;
+	let mut width = 0;
+	let mut current: Option<usize> = None;
+	for text in lines {
+		let run = if graph {
+			text.len() - text.trim_start_matches(LANES).len()
+		} else {
+			0
+		};
+		let (lanes, rest) = text.split_at(run);
+		let head = if graph && !lanes.contains('*') {
+			None
+		} else if oneline {
+			oneline_commit(rest)
+		} else {
+			medium_commit(rest)
+		};
+		if let Some(mut commit) = head {
+			width = run;
+			lanes.trim_end().clone_into(&mut commit.graph);
+			current = Some(log.entries.len());
+			log.entries.push(Entry::Commit(commit));
+			part = if oneline { Part::Files } else { Part::Header };
+			continue;
+		}
+		if graph && rest.is_empty() && lanes.contains(['/', '\\', '_']) {
+			log.entries.push(Entry::Lanes(lanes.trim_end().to_owned()));
+			continue;
+		}
+		let Some(Entry::Commit(commit)) = current.and_then(|i| log.entries.get_mut(i)) else {
+			log.pre.push(text.clone());
+			continue;
+		};
+		let rest = &text[run.min(width)..];
+		match part {
+			Part::Header if rest.trim().is_empty() => part = Part::Message,
+			Part::Header => {
+				if let Some((key, value)) = rest.split_once(':') {
+					let value = value.trim();
+					match key {
+						"Merge" => commit.merge = value.split_whitespace().map(str::to_owned).collect(),
+						"Author" => value.clone_into(&mut commit.author),
+						"Date" | "AuthorDate" => value.clone_into(&mut commit.date),
+						_ => {},
+					}
+				}
+			},
+			Part::Message if graph || rest.is_empty() || rest.starts_with("    ") => {
+				let line = rest
+					.strip_prefix("    ")
+					.unwrap_or_else(|| rest.trim_start());
+				commit.message.push(line.to_owned());
+			},
+			Part::Message | Part::Files => {
+				part = Part::Files;
+				commit.files.push(text.clone());
+			},
+		}
+	}
+	log
+}
+
+/// A `commit <sha> [(refs)]` header.
+fn medium_commit(line: &str) -> Option<Commit> {
+	let rest = line.strip_prefix("commit ")?;
+	let (sha, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+	if !is_sha(sha) {
+		return None;
+	}
+	let (refs, _) = decorations(rest.trim());
+	Some(Commit { sha: sha.to_owned(), refs, ..Commit::default() })
+}
+
+/// A `<sha> [(refs)] <subject>` line.
+fn oneline_commit(line: &str) -> Option<Commit> {
+	let (sha, rest) = line.split_once(' ').unwrap_or((line, ""));
+	if !is_sha(sha) {
+		return None;
+	}
+	let (refs, subject) = decorations(rest);
+	Some(Commit {
+		sha: sha.to_owned(),
+		refs,
+		message: vec![subject.to_owned()],
+		..Commit::default()
+	})
+}
+
+/// The commit table of `git log`: graph lanes (with `--graph`), sha, subject
+/// with ref chips, author and relative date (when the format prints them).
+fn log_table(log: &Log, now: i64) -> Option<Node> {
+	log.commits().next()?;
+	let entries = &log.entries;
+	let graph = entries
+		.iter()
+		.any(|e| !matches!(e, Entry::Commit(c) if c.graph.is_empty()));
+	let authors = log.commits().any(|c| !c.author.is_empty());
+	let dates = log.commits().any(|c| !c.date.is_empty());
+	let mut cols = Vec::new();
+	if graph {
+		cols.push(Col { priority: 6, ..Col::new("graph", "") });
+	}
+	cols.push(Col { priority: 8, ..Col::new("sha", "Commit") });
+	cols.push(Col { priority: 10, grow: 1.0, ..Col::new("subject", "Subject") });
+	if authors {
+		cols.push(Col { priority: 2, ..Col::new("author", "Author") });
+	}
+	if dates {
+		cols.push(Col { priority: 1, align: Align::End, ..Col::new("date", "Date") });
+	}
+	let rows = entries
+		.iter()
+		.take(MAX_ROWS)
+		.map(|entry| {
+			let mut row = Vec::with_capacity(cols.len());
+			let commit = match entry {
+				Entry::Commit(c) => c,
+				Entry::Lanes(lanes) => {
+					row.push(vec![span(lanes.clone(), "mono muted")]);
+					row.resize(cols.len(), Vec::new());
+					return row;
+				},
+			};
+			if graph {
+				row.push(vec![span(commit.graph.clone(), "mono muted")]);
+			}
+			row.push(vec![span(short(&commit.sha), "mono muted")]);
+			let tone = if commit.merge.is_empty() { "" } else { "muted" };
+			let mut subject = vec![span(commit.subject(), tone)];
+			subject.extend(chips(&commit.refs));
+			row.push(subject);
+			if authors {
+				row.push(vec![span(commit.author_name(), "muted")]);
+			}
+			if dates {
+				row.push(vec![span(when(&commit.date, now), "muted")]);
+			}
+			row
+		})
+		.collect();
+	Some(with_overflow(build::table(cols, rows), entries.len()))
+}
+
+/// `node`, followed by an overflow line when `total` exceeds what a view shows.
+fn with_overflow(node: Node, total: usize) -> Node {
+	if total > MAX_ROWS {
+		build::col(vec![node, build::overflow(total - MAX_ROWS)])
+	} else {
+		node
+	}
+}
+
+/// A bare card per commit (`log -p`/`--stat`, `show`): sha, subject and refs in
+/// the head; author, date and parents as kv; the message body as markdown; then
+/// the commit's diffs or stats.
+fn commit_cards(log: &Log, cwd: Option<&Path>, now: i64) -> Option<Node> {
+	let total = log.commits().count();
+	if total == 0 {
+		return None;
+	}
+	let mut nodes = Vec::new();
+	let pre = log.pre.join("\n");
+	if !pre.trim().is_empty() {
+		nodes.push(build::text(vec![span(pre.trim_end(), "muted")]).prop("wrap", true));
+	}
+	nodes.extend(
+		log.commits()
+			.take(MAX_CARDS)
+			.map(|c| commit_card(c, cwd, now)),
+	);
+	if total > MAX_CARDS {
+		nodes.push(build::overflow(total - MAX_CARDS));
+	}
+	Some(build::col(nodes))
+}
+
+/// One commit as a bare card.
+fn commit_card(commit: &Commit, cwd: Option<&Path>, now: i64) -> Node {
+	let mut head =
+		vec![span(short(&commit.sha), "mono muted"), span(" ", ""), span(commit.subject(), "strong")];
+	head.extend(chips(&commit.refs));
+	let mut meta = Vec::new();
+	if !commit.author.is_empty() {
+		meta.push((vec![span("Author", "")], vec![span(commit.author.clone(), "")]));
+	}
+	if !commit.date.is_empty() {
+		let mut date = vec![span(commit.date.clone(), "")];
+		let ago = when(&commit.date, now);
+		if ago != commit.date {
+			date.push(span(format!("  {ago}"), "muted"));
+		}
+		meta.push((vec![span("Date", "")], date));
+	}
+	if !commit.merge.is_empty() {
+		let parents = commit
+			.merge
+			.iter()
+			.flat_map(|p| [span(p.clone(), "mono"), span(" ", "")])
+			.collect();
+		meta.push((vec![span("Merge", "")], parents));
+	}
+	let mut children = Vec::new();
+	if !meta.is_empty() {
+		children.push(build::kv(meta));
+	}
+	let body = commit.body();
+	if !body.is_empty() {
+		children.push(build::md(body));
+	}
+	children.extend(files(&commit.sha, &commit.files, cwd));
+	build::card(head, children)
+		.prop("variant", "bare")
+		.key(commit.sha.clone())
+}
+
+/// File output of a commit or stash: stat lines as one table with change
+/// meters, name lists as a list, summary lines muted, and a native diff per
+/// `diff --git` section keyed `key:path`.
+fn files(key: &str, lines: &[String], cwd: Option<&Path>) -> Vec<Node> {
+	let start = lines
+		.iter()
+		.position(|l| is_diff_header(l))
+		.unwrap_or(lines.len());
+	let (pre, diffs) = lines.split_at(start);
+	let mut stats = Vec::new();
+	let mut items = Vec::new();
+	let mut notes = Vec::new();
+	for line in pre
+		.iter()
+		.map(|l| l.trim_end())
+		.filter(|l| !l.trim().is_empty())
+	{
+		if let Some(stat) = stat(line) {
+			stats.push(stat);
+		} else if let Some(item) = name_status(line, cwd) {
+			items.push(item);
+		} else if line.starts_with(' ') {
+			notes.push(line.trim());
+		} else {
+			items.push(Item { label: vec![path_span(line, cwd)], ..Item::default() });
+		}
+	}
+	let mut nodes = Vec::new();
+	if !stats.is_empty() {
+		nodes.extend(git_tree::stat_table(&stats, cwd));
+	}
+	if !items.is_empty() {
+		nodes.push(build::list(items));
+	}
+	if !notes.is_empty() {
+		nodes.push(build::text(vec![span(notes.join("\n"), "muted")]));
+	}
+	let mut sections = diffs
+		.iter()
+		.enumerate()
+		.filter(|(_, l)| is_diff_header(l))
+		.map(|(i, _)| i)
+		.peekable();
+	while let Some(from) = sections.next() {
+		let to = sections.peek().copied().unwrap_or(diffs.len());
+		let end = diffs[from..to]
+			.iter()
+			.rposition(|l| !l.is_empty())
+			.map_or(from + 1, |i| from + i + 1);
+		let section = &diffs[from..end];
+		let path = diff_path(section);
+		let mut text = section.join("\n");
+		text.push('\n');
+		nodes.push(build::diff(text, Some(path)).key(format!("{key}:{path}")));
+	}
+	nodes
+}
+
+/// Whether `line` starts a file's diff.
+fn is_diff_header(line: &str) -> bool {
+	["diff --git ", "diff --cc ", "diff --combined "]
+		.iter()
+		.any(|p| line.starts_with(p))
+}
+
+/// The path a diff section is about: its `+++ b/…` side, the `--- a/…` side for
+/// deletions, else the header's.
+fn diff_path(section: &[String]) -> &str {
+	let side = |prefix: &str, strip: &str| {
+		section
+			.iter()
+			.take_while(|l| !l.starts_with("@@"))
+			.find_map(|l| l.strip_prefix(prefix))
+			.filter(|p| *p != "/dev/null")
+			.map(|p| p.strip_prefix(strip).unwrap_or(p))
+	};
+	side("+++ ", "b/")
+		.or_else(|| side("--- ", "a/"))
+		.unwrap_or_else(|| {
+			let header = section[0].as_str();
+			let rest = header.splitn(3, ' ').nth(2).unwrap_or(header);
+			rest.rsplit_once(" b/").map_or(rest, |(_, b)| b)
+		})
+}
+
+/// A `path` span: a link unless it's a stat's shortened (`.../x`) or rename (`a
+/// => b`) form.
+fn path_span(path: &str, cwd: Option<&Path>) -> Span {
+	if path.starts_with("...") || path.contains(" => ") {
+		span(path, "path")
+	} else {
+		build::path(path, cwd)
+	}
+}
+
+/// A `--name-status` line (`M  path`, `R100  old  new`; the tabs arrive as
+/// spaces) as a list item with its status letter.
+fn name_status(line: &str, cwd: Option<&Path>) -> Option<Item> {
+	let (status, paths) = line.split_once(char::is_whitespace)?;
+	let letter = status.chars().next()?;
+	if !"ACDMRTUXB".contains(letter) || !status[1..].bytes().all(|b| b.is_ascii_digit()) {
+		return None;
+	}
+	let tone = match letter {
+		'A' => "success",
+		'D' => "error",
+		'R' | 'C' => "info",
+		'U' => "warning",
+		_ => "accent",
+	};
+	let paths = paths.trim();
+	let path = if matches!(letter, 'R' | 'C') {
+		paths.rsplit(char::is_whitespace).next().unwrap_or(paths)
+	} else {
+		paths
+	};
+	Some(Item {
+		label: vec![path_span(path, cwd)],
+		value: vec![span(letter.to_string(), &format!("mono {tone}"))],
+		..Item::default()
+	})
+}
+
+/// A `--stat` (` path | 12 +++--`) or `--numstat` (`12  3  path`, exact counts)
+/// line, or `None` when `line` isn't one.
+fn stat(line: &str) -> Option<StatRow> {
+	if line.contains(" | ") {
+		return git_tree::stat_row(line);
+	}
+	let mut words = line.split_whitespace();
+	let (ins, del) = (words.next()?, words.next()?);
+	let count = |s: &str| {
+		if s == "-" {
+			Some(0)
+		} else {
+			s.parse::<usize>().ok()
+		}
+	};
+	let (added, removed) = (count(ins)?, count(del)?);
+	let path = line.trim_start()[ins.len()..].trim_start()[del.len()..].trim();
+	if path.is_empty() {
+		return None;
+	}
+	let (path, from) = git_tree::stat_path(path);
+	if ins == "-" {
+		return Some(StatRow {
+			path,
+			from,
+			count: None,
+			ins: 0,
+			del: 0,
+			note: Some("binary".into()),
+		});
+	}
+	Some(StatRow { path, from, count: Some(added + removed), ins: added, del: removed, note: None })
+}
+
+/// `git show <rev>:<path>`: a tree listing as a path list, a blob as code
+/// highlighted by its path.
+fn blob(lines: &[String], path: &str, cwd: Option<&Path>) -> Option<Node> {
+	let first = lines.first()?;
+	if first.starts_with("tree ") && lines.get(1).is_some_and(|l| l.is_empty()) {
+		let dir = path.trim_end_matches('/');
+		let items = lines[2..]
+			.iter()
+			.filter(|l| !l.is_empty())
+			.take(MAX_ROWS)
+			.map(|name| {
+				let full = if dir.is_empty() {
+					name.clone()
+				} else {
+					format!("{dir}/{name}")
+				};
+				Item { label: vec![path_span(&full, cwd)], ..Item::default() }
+			})
+			.collect();
+		return Some(with_overflow(build::list(items), lines.len() - 2));
+	}
+	let shown = &lines[..lines.len().min(MAX_ROWS)];
+	let code = build::code(shown.join("\n"), None, Some(1)).prop("path", path);
+	Some(with_overflow(code, lines.len()))
+}
+
+/// One `git reflog` line: `<sha> [(refs)] <selector>: <action>: <message>`.
+#[derive(Debug, PartialEq, Eq)]
+struct RefEntry<'a> {
+	sha:      &'a str,
+	refs:     Vec<Ref>,
+	selector: &'a str,
+	action:   &'a str,
+	message:  &'a str,
+}
+
+impl<'a> RefEntry<'a> {
+	/// Reads a reflog line, or `None` when `line` isn't one.
+	fn parse(line: &'a str) -> Option<Self> {
+		let (sha, rest) = line.split_once(' ')?;
+		if !is_sha(sha) {
+			return None;
+		}
+		let (refs, rest) = decorations(rest);
+		let (selector, rest) = rest
+			.split_once(": ")
+			.or_else(|| rest.strip_suffix(':').map(|s| (s, "")))?;
+		if !selector.contains("@{") {
+			return None;
+		}
+		let (action, message) = rest.split_once(": ").unwrap_or((rest, ""));
+		Some(Self { sha, refs, selector, action, message })
+	}
+
+	/// The action's tone: new commits succeed, resets are destructive, rebases
+	/// rewrite, checkouts move.
+	fn tone(&self) -> &'static str {
+		match self.action.split([' ', ':']).next().unwrap_or_default() {
+			"commit" | "initial" => "success",
+			"checkout" | "switch" | "branch" | "clone" => "info",
+			"rebase" | "cherry-pick" | "revert" => "warning",
+			"reset" => "error",
+			"merge" | "pull" | "fetch" => "accent",
+			_ => "muted",
+		}
+	}
+}
+
+/// The reflog as a table: sha, selector, action chip, message.
+fn reflog(lines: &[String]) -> Option<Node> {
+	let entries: Vec<RefEntry<'_>> = lines.iter().filter_map(|l| RefEntry::parse(l)).collect();
+	if entries.is_empty() {
+		return None;
+	}
+	let cols = vec![
+		Col { priority: 8, ..Col::new("sha", "Commit") },
+		Col { priority: 6, ..Col::new("selector", "Ref") },
+		Col { priority: 7, ..Col::new("action", "Action") },
+		Col { priority: 10, grow: 1.0, ..Col::new("message", "Message") },
+	];
+	let rows = entries
+		.iter()
+		.take(MAX_ROWS)
+		.map(|e| {
+			let mut message = vec![span(e.message, "")];
+			message.extend(chips(&e.refs));
+			let action = if e.action.is_empty() {
+				Vec::new()
+			} else {
+				vec![span(e.action, &format!("mark {}", e.tone()))]
+			};
+			vec![vec![span(e.sha, "mono muted")], vec![span(e.selector, "mono")], action, message]
+		})
+		.collect();
+	Some(with_overflow(build::table(cols, rows), entries.len()))
+}
+
+/// `git stash list` as a list: message, the branch and base commit it was made
+/// on, and its `stash@{n}`.
+fn stash_list(lines: &[String]) -> Option<Node> {
+	let items: Vec<Item> = lines
+		.iter()
+		.filter_map(|line| {
+			let (selector, rest) = line.split_once(": ")?;
+			if !selector.contains("@{") {
+				return None;
+			}
+			let (label, detail) = if let Some(rest) = rest.strip_prefix("WIP on ") {
+				let (branch, commit) = rest.split_once(": ").unwrap_or((rest, ""));
+				let (sha, subject) = commit
+					.split_once(' ')
+					.filter(|(s, _)| is_sha(s))
+					.unwrap_or(("", commit));
+				let mut detail = vec![span(format!("WIP on {branch}"), "muted")];
+				if !sha.is_empty() {
+					detail.push(span(" · ", "muted"));
+					detail.push(span(sha, "mono muted"));
+				}
+				(subject, detail)
+			} else if let Some(rest) = rest.strip_prefix("On ") {
+				let (branch, message) = rest.split_once(": ").unwrap_or(("", rest));
+				(message, vec![span(format!("on {branch}"), "muted")])
+			} else {
+				(rest, Vec::new())
+			};
+			Some(Item {
+				label: vec![span(label, "")],
+				detail,
+				value: vec![span(selector, "mono muted")],
+				..Item::default()
+			})
+		})
+		.take(MAX_ROWS)
+		.collect();
+	(!items.is_empty()).then(|| build::list(items))
+}
+
+/// One line of default `git blame` output: `[^]<sha> [path] [orig] (<author>
+/// <date> <line>) <code>`.
+#[derive(Debug, PartialEq, Eq)]
+struct BlameLine<'a> {
+	sha:      &'a str,
+	/// A `^sha` boundary commit: the line predates the blamed range.
+	boundary: bool,
+	author:   &'a str,
+	date:     &'a str,
+	line:     u32,
+	code:     &'a str,
+}
+
+impl<'a> BlameLine<'a> {
+	/// Reads a blame line, or `None` when `text` isn't one.
+	fn parse(text: &'a str) -> Option<Self> {
+		let (sha, rest) = text.split_once(' ')?;
+		let (boundary, sha) = sha.strip_prefix('^').map_or((false, sha), |s| (true, s));
+		if !is_sha(sha) {
+			return None;
+		}
+		let inner = &rest[rest.find('(')? + 1..];
+		let mut from = 0;
+		let (meta, number, code) = loop {
+			let close = from + inner[from..].find(')')?;
+			let head = &inner[..close];
+			let meta = head.trim_end_matches(|c: char| c.is_ascii_digit());
+			if meta.len() < head.len() && meta.ends_with(' ') {
+				break (meta.trim(), &head[meta.len()..], &inner[close + 1..]);
+			}
+			from = close + 1;
+		};
+		let (author, date) = meta
+			.match_indices(' ')
+			.find(|(i, _)| meta[i + 1..].starts_with(|c: char| c.is_ascii_digit()))
+			.map_or((meta, ""), |(i, _)| (meta[..i].trim_end(), &meta[i + 1..]));
+		Some(Self {
+			sha,
+			boundary,
+			author,
+			date,
+			line: number.parse().ok()?,
+			code: code.strip_prefix(' ').unwrap_or(code),
+		})
+	}
+}
+
+/// `git blame` as a table: the commit (sha and author) and its age on the first
+/// line of each run of lines from the same commit, the line number, and the
+/// code.
+fn blame(lines: &[String], now: i64) -> Option<Node> {
+	let parsed: Vec<BlameLine<'_>> = lines
+		.iter()
+		.map(|l| BlameLine::parse(l))
+		.collect::<Option<_>>()?;
+	if parsed.is_empty() {
+		return None;
+	}
+	let cols = vec![
+		Col { priority: 6, ..Col::new("commit", "Commit") },
+		Col { priority: 4, align: Align::End, ..Col::new("age", "Age") },
+		Col { priority: 8, align: Align::End, ..Col::new("line", "Line") },
+		Col { priority: 10, grow: 1.0, ..Col::new("code", "") },
+	];
+	let rows = parsed
+		.iter()
+		.enumerate()
+		.take(MAX_ROWS)
+		.map(|(i, b)| {
+			let first = i == 0 || parsed[i - 1].sha != b.sha;
+			let (commit, age) = if first {
+				let sha = if b.boundary {
+					format!("^{}", short(b.sha))
+				} else {
+					short(b.sha).to_owned()
+				};
+				let commit = vec![span(sha, "mono muted"), span(" ", ""), span(b.author, "")];
+				let age = match epoch(b.date) {
+					Some(t) => span(ago(now - t, true), age_tone(now - t)),
+					None => span(b.date, "muted"),
+				};
+				(commit, vec![age])
+			} else {
+				(Vec::new(), Vec::new())
+			};
+			vec![commit, age, vec![span(b.line.to_string(), "num muted")], vec![span(b.code, "mono")]]
+		})
+		.collect();
+	Some(with_overflow(build::table(cols, rows), parsed.len()))
+}
+
+/// Style of an age: this week's changes stand out, older ones fade.
+const fn age_tone(secs: i64) -> &'static str {
+	const DAY: i64 = 86_400;
+	match secs {
+		s if s < 7 * DAY => "accent",
+		s if s < 30 * DAY => "info",
+		s if s < 365 * DAY => "",
+		_ => "muted",
+	}
+}
+
+/// `git shortlog`: with `-s`, an author bar chart and a count table; otherwise
+/// a section per author listing the subjects.
+fn shortlog(lines: &[String]) -> Option<Node> {
+	let counts: Option<Vec<(&str, u64)>> = lines
+		.iter()
+		.filter(|l| !l.trim().is_empty())
+		.map(|l| {
+			let (count, name) = l.trim_start().split_once(char::is_whitespace)?;
+			Some((name.trim(), count.parse().ok()?))
+		})
+		.collect();
+	match counts {
+		Some(counts) if !counts.is_empty() => Some(author_counts(&counts)),
+		_ => author_groups(lines),
+	}
+}
+
+/// Authors that make the bar chart (the rest stay in the table).
+const MAX_BARS: usize = 20;
+
+/// `shortlog -s` counts as bars and a table with each author's share.
+fn author_counts(counts: &[(&str, u64)]) -> Node {
+	let total = counts.iter().map(|(_, n)| n).sum::<u64>().max(1) as f64;
+	let name = |author: &str| {
+		author
+			.split_once(" <")
+			.map_or(author, |(name, _)| name)
+			.to_owned()
+	};
+	let mut top = counts.to_vec();
+	top.sort_by_key(|&(_, n)| Reverse(n));
+	let bars = build::bars(
+		top.iter()
+			.take(MAX_BARS)
+			.map(|&(a, n)| (name(a), n as f64))
+			.collect(),
+	);
+	let cols = vec![
+		Col { priority: 10, grow: 1.0, ..Col::new("author", "Author") },
+		Col { priority: 8, align: Align::End, ..Col::new("commits", "Commits") },
+		Col { priority: 4, align: Align::End, ..Col::new("share", "Share") },
+	];
+	let rows = counts
+		.iter()
+		.take(MAX_ROWS)
+		.map(|&(author, n)| {
+			let mut who = vec![span(name(author), "")];
+			if let Some((_, email)) = author.split_once(" <") {
+				who.push(span(format!(" <{email}"), "muted"));
+			}
+			let share = format!("{:.1}%", n as f64 * 100.0 / total);
+			vec![who, vec![span(n.to_string(), "num")], vec![span(share, "num muted")]]
+		})
+		.collect();
+	build::col(vec![bars, with_overflow(build::table(cols, rows), counts.len())])
+}
+
+/// Default `shortlog` output (`Author (N):` then indented subjects) as a
+/// section per author.
+fn author_groups(lines: &[String]) -> Option<Node> {
+	let mut sections: Vec<(Vec<Span>, Vec<Item>)> = Vec::new();
+	for line in lines {
+		if let Some(subject) = line.strip_prefix(' ') {
+			let (_, items) = sections.last_mut()?;
+			items.push(Item { label: vec![span(subject.trim(), "")], ..Item::default() });
+		} else if let Some(head) = line.strip_suffix("):") {
+			let (author, count) = head.rsplit_once(" (")?;
+			sections.push((
+				vec![span(author, "strong"), span(format!("  {count}"), "num muted")],
+				Vec::new(),
+			));
+		} else if !line.is_empty() {
+			return None;
+		}
+	}
+	if sections.is_empty() {
+		return None;
+	}
+	let nodes = sections
+		.into_iter()
+		.take(MAX_CARDS)
+		.map(|(head, items)| build::section(head, vec![build::list(items)]))
+		.collect();
+	Some(build::col(nodes))
+}
+
+/// `date` as a relative age (`3 days ago`), unchanged when it already is one or
+/// can't be read.
+fn when(date: &str, now: i64) -> String {
+	match epoch(date) {
+		Some(t) if !date.ends_with(" ago") => ago(now - t, false),
+		_ => date.to_owned(),
+	}
+}
+
+/// Seconds since the Unix epoch now.
+fn now() -> i64 {
+	SystemTime::now()
+		.duration_since(UNIX_EPOCH)
+		.map_or(0, |d| d.as_secs() as i64)
+}
+
+/// A span of `secs` in the largest fitting unit: `3 days ago`, or `3d` when
+/// `short`.
+fn ago(secs: i64, short: bool) -> String {
+	const DAY: i64 = 86_400;
+	const UNITS: [(i64, i64, &str, &str); 6] = [
+		(3_600, 60, "minute", "m"),
+		(DAY, 3_600, "hour", "h"),
+		(14 * DAY, DAY, "day", "d"),
+		(60 * DAY, 7 * DAY, "week", "w"),
+		(365 * DAY, 30 * DAY, "month", "mo"),
+		(i64::MAX, 365 * DAY, "year", "y"),
+	];
+	let secs = secs.max(0);
+	if secs < 60 {
+		return if short { "now" } else { "just now" }.to_owned();
+	}
+	let (_, per, long, abbr) = UNITS.into_iter().find(|u| secs < u.0).unwrap_or(UNITS[5]);
+	let n = secs / per;
+	if short {
+		format!("{n}{abbr}")
+	} else {
+		format!("{n} {long}{} ago", if n == 1 { "" } else { "s" })
+	}
+}
+
+/// Seconds since the Unix epoch of a date as git prints it (default `Wed Sep 30
+/// 00:27:48 2026 +0200`, `iso`, `iso-strict`, `rfc`, `short`), or `None`
+/// without a year, month and day.
+fn epoch(date: &str) -> Option<i64> {
+	const MONTHS: [&str; 12] =
+		["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+	let (mut year, mut month, mut day) = (None, None, None);
+	let (mut clock, mut zone) = (0, 0);
+	for word in date.split([' ', ',', 'T']).filter(|w| !w.is_empty()) {
+		let digits = |s: &str| {
+			s.parse::<i64>()
+				.ok()
+				.filter(|_| s.bytes().all(|b| b.is_ascii_digit()))
+		};
+		if let [y, m, d] = word.split('-').collect::<Vec<_>>()[..]
+			&& y.len() == 4
+		{
+			(year, month, day) = (digits(y), digits(m), digits(d));
+		} else if word.starts_with(|c: char| c.is_ascii_digit()) && word.contains(':') {
+			let split = word.find(['+', '-']).unwrap_or(word.len());
+			let mut hms = word[..split].split(':').map(digits);
+			clock = hms.next()?? * 3_600
+				+ hms.next().flatten().unwrap_or(0) * 60
+				+ hms.next().flatten().unwrap_or(0);
+			zone = offset(&word[split..]).unwrap_or(0);
+		} else if word.starts_with(['+', '-']) {
+			zone = offset(word)?;
+		} else if let Some(m) = MONTHS
+			.iter()
+			.position(|m| word.get(..3).is_some_and(|w| w.eq_ignore_ascii_case(m)))
+		{
+			month = Some(m as i64 + 1);
+		} else if let Some(n) = digits(word) {
+			if word.len() == 4 {
+				year = Some(n);
+			} else {
+				day = Some(n);
+			}
+		}
+	}
+	Some(days(year?, month?, day?) * 86_400 + clock - zone)
+}
+
+/// A `+0200`/`-07:00` zone as seconds east of UTC.
+fn offset(zone: &str) -> Option<i64> {
+	let sign = match zone.as_bytes().first()? {
+		b'+' => 1,
+		b'-' => -1,
+		_ => return None,
+	};
+	let hhmm: String = zone[1..].chars().filter(|c| *c != ':').collect();
+	if hhmm.len() != 4 || !hhmm.bytes().all(|b| b.is_ascii_digit()) {
+		return None;
+	}
+	let n: i64 = hhmm.parse().ok()?;
+	Some(sign * (n / 100 * 3_600 + n % 100 * 60))
+}
+
+/// Days from 1970-01-01 to a proleptic Gregorian date.
+const fn days(year: i64, month: i64, day: i64) -> i64 {
+	let year = if month <= 2 { year - 1 } else { year };
+	let era = year.div_euclid(400);
+	let yoe = year - era * 400;
+	let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+	let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+	use serde_json::Value;
+	use stencil_term::Invocation;
+
+	use super::*;
+	use crate::testing;
+
+	const LOG_MEDIUM: &str = include_str!("../tests/fixtures/git_history/log_medium.txt");
+	const LOG_MERGE: &str = include_str!("../tests/fixtures/git_history/log_merge.txt");
+	const LOG_GRAPH: &str = include_str!("../tests/fixtures/git_history/log_graph.txt");
+	const LOG_ONELINE: &str = include_str!("../tests/fixtures/git_history/log_oneline.txt");
+	const LOG_PATCH: &str = include_str!("../tests/fixtures/git_history/log_patch.txt");
+	const LOG_STAT: &str = include_str!("../tests/fixtures/git_history/log_stat.txt");
+	const SHOW_STAT: &str = include_str!("../tests/fixtures/git_history/show_stat.txt");
+	const SHOW_PATCH: &str = include_str!("../tests/fixtures/git_history/show_patch.txt");
+	const SHOW_FILE: &str = include_str!("../tests/fixtures/git_history/show_file.txt");
+	const REFLOG: &str = include_str!("../tests/fixtures/git_history/reflog.txt");
+	const STASH_LIST: &str = include_str!("../tests/fixtures/git_history/stash_list.txt");
+	const STASH_SHOW: &str = include_str!("../tests/fixtures/git_history/stash_show.txt");
+	const STASH_SHOW_P: &str = include_str!("../tests/fixtures/git_history/stash_show_p.txt");
+	const BLAME: &str = include_str!("../tests/fixtures/git_history/blame.txt");
+	const SHORTLOG: &str = include_str!("../tests/fixtures/git_history/shortlog.txt");
+
+	fn lens(line: &str) -> Option<Box<dyn Lens>> {
+		let run = Invocation { line, typed: line, cwd: Some(Path::new("/work/stencil")) };
+		open(&Command::parse(&run)?)
+	}
+
+	fn view(line: &str, output: &str) -> Node {
+		testing::view(lens(line).expect("recognized"), output, 0).expect("a view")
+	}
+
+	/// Output text as the lens receives it.
+	fn texts(output: &str) -> Vec<String> {
+		testing::lines(output).into_iter().map(|l| l.text).collect()
+	}
+
+	fn rows(node: &Node) -> &Vec<Value> {
+		let table = testing::find(node, "table")[0];
+		table["p"]["rows"].as_array().expect("rows")
+	}
+
+	fn cell(row: &Value, col: &str) -> String {
+		row["cells"][col]
+			.as_array()
+			.map_or_else(String::new, |spans| spans.iter().filter_map(|s| s["t"].as_str()).collect())
+	}
+
+	fn styles(row: &Value, col: &str) -> Vec<String> {
+		row["cells"][col]
+			.as_array()
+			.into_iter()
+			.flatten()
+			.filter_map(|s| s["s"].as_str().map(str::to_owned))
+			.collect()
+	}
+
+	#[test]
+	fn recognizes_history_commands_and_ids() {
+		for (line, id) in [
+			("git log", "git.log"),
+			("git -C /tmp --no-pager log --oneline --graph --decorate", "git.log"),
+			("git log --pretty=fuller -n 3", "git.log"),
+			("git show HEAD --stat", "git.show"),
+			("git show HEAD:Cargo.toml", "git.show"),
+			("git reflog", "git.reflog"),
+			("git reflog show main", "git.reflog"),
+			("git stash list", "git.stash"),
+			("git stash show -p stash@{1}", "git.stash"),
+			("git blame -L 1,40 Cargo.toml", "git.blame"),
+			("git shortlog -sn", "git.shortlog"),
+		] {
+			assert_eq!(lens(line).map(|l| l.id()), Some(id), "{line}");
+		}
+	}
+
+	#[test]
+	fn declines_custom_formats_nul_output_and_graph_beside_diffs() {
+		for line in [
+			"git log --format=%h",
+			"git log --pretty=format:%h%x09%s",
+			"git log --pretty=tformat:%H",
+			"git log --pretty=email",
+			"git log --oneline --format=%s",
+			"git log --graph -p",
+			"git log --graph --stat",
+			"git log -z",
+			"git show --format=%B HEAD",
+			"git stash",
+			"git stash pop",
+			"git stash list --format=%gd",
+			"git reflog expire --all",
+			"git blame --porcelain Cargo.toml",
+			"git blame -s Cargo.toml",
+			"git shortlog --format=%h",
+			"git status",
+		] {
+			assert!(lens(line).is_none(), "{line}");
+		}
+		assert!(lens("git log --format=oneline").is_some(), "a named format is still readable");
+	}
+
+	#[test]
+	fn log_medium_is_a_table_with_refs_authors_and_dates() {
+		let node = view("git log -n 20", LOG_MEDIUM);
+		let rows = rows(&node);
+		assert_eq!(rows.len(), 20);
+		assert!(rows[0]["cells"].get("graph").is_none());
+		let subject = cell(&rows[0], "subject");
+		assert!(
+			subject.starts_with("feat(daemon): implemented client-side error reporting"),
+			"{subject}"
+		);
+		assert!(subject.contains("HEAD → main") && subject.contains("origin/main"), "{subject}");
+		assert_eq!(cell(&rows[0], "sha"), "2d8aedcd");
+		assert_eq!(cell(&rows[0], "author"), "can1357");
+		let date = cell(&rows[0], "date");
+		assert!(!date.is_empty() && !date.contains("2026"), "{date}");
+		assert!(testing::find(&node, "card").is_empty());
+	}
+
+	#[test]
+	fn merge_commits_keep_their_parents_and_full_message() {
+		let log = history(&texts(LOG_MERGE), false, false);
+		let commits: Vec<&Commit> = log.commits().collect();
+		assert_eq!(commits.len(), 3);
+		assert_eq!(commits[0].merge, ["49eaf1ae", "64d6c0af"]);
+		assert_eq!(
+			commits[0].subject(),
+			"feat(canvas): merged wgpu canvas prototype with history"
+		);
+		assert!(
+			commits[0]
+				.body()
+				.starts_with("git-subtree-dir: crates/canvas")
+		);
+		assert_eq!(commits[1].merge, ["dbd9586d", "e78ac22b"]);
+		assert!(commits[2].merge.is_empty());
+		assert!(commits.iter().all(|c| c.files.is_empty()));
+		let node = view("git log -n 3 910b12e1", LOG_MERGE);
+		let rows = rows(&node);
+		assert_eq!(styles(&rows[0], "subject"), ["muted"]);
+		assert!(styles(&rows[2], "subject").is_empty());
+	}
+
+	#[test]
+	fn graph_keeps_lanes_per_row_and_lane_only_rows() {
+		let node = view("git log --oneline --graph --decorate -n 20", LOG_GRAPH);
+		let rows = rows(&node);
+		assert_eq!(rows.len(), 22);
+		let graphs: Vec<String> = rows.iter().take(4).map(|r| cell(r, "graph")).collect();
+		assert_eq!(graphs, ["*", "|\\", "| *", "*"]);
+		assert_eq!(cell(&rows[1], "sha"), "");
+		assert_eq!(cell(&rows[2], "sha"), "64d6c0af");
+		assert_eq!(cell(&rows[2], "subject"), "Initial commit");
+		assert!(rows[0]["cells"].get("author").is_none());
+	}
+
+	#[test]
+	fn graph_in_medium_format_strips_lanes_but_keeps_message_indentation() {
+		let lines: Vec<String> = [
+			"*   commit 910b12e10a89f06e493d84f3baf3fa8fe7eded6f",
+			"|\\  Merge: 49eaf1ae 64d6c0af",
+			"| | Author: can1357 <me@can.ac>",
+			"| | Date:   Sat Aug 22 03:41:15 2026 +0200",
+			"| |",
+			"| |     merged canvas",
+			"| |",
+			"| |     - kept history",
+			"| |",
+			"| * commit 64d6c0af10a7751626e729b69c3a8dec4109aa0d",
+			"|   Author: can1357 <me@can.ac>",
+			"|",
+			"|       Initial commit",
+			"|/",
+		]
+		.map(str::to_owned)
+		.to_vec();
+		let log = history(&lines, false, true);
+		let commits: Vec<&Commit> = log.commits().collect();
+		assert_eq!(commits.len(), 2);
+		assert_eq!(commits[0].graph, "*");
+		assert_eq!(commits[0].merge.len(), 2);
+		assert_eq!(commits[0].body(), "- kept history");
+		assert_eq!(commits[1].graph, "| *");
+		assert_eq!(commits[1].subject(), "Initial commit");
+		assert_eq!(log.entries.last(), Some(&Entry::Lanes("|/".to_owned())));
+	}
+
+	#[test]
+	fn oneline_reads_decorations_and_leaves_parenthesized_subjects_alone() {
+		let node = view("git log --oneline -n 20", LOG_ONELINE);
+		let rows = rows(&node);
+		assert_eq!(rows.len(), 20);
+		assert!(cell(&rows[0], "subject").contains("origin/HEAD"));
+		assert!(rows[0]["cells"].get("date").is_none());
+		let commit = oneline_commit("abc1234 (tag: v1.0, feat/x, upstream/main) fix (again)")
+			.expect("a commit");
+		assert_eq!(commit.refs, [
+			Ref::Tag("v1.0".to_owned()),
+			Ref::Branch("feat/x".to_owned()),
+			Ref::Remote("upstream/main".to_owned())
+		]);
+		assert_eq!(commit.subject(), "fix (again)");
+		assert!(oneline_commit("not-a-sha subject").is_none());
+	}
+
+	#[test]
+	fn patch_log_is_a_card_per_commit_with_a_keyed_diff_per_file() {
+		let node = view("git log -p -n 2", LOG_PATCH);
+		let cards = testing::find(&node, "card");
+		assert_eq!(cards.len(), 2);
+		assert_eq!(cards[0]["p"]["variant"], "bare");
+		let diffs = testing::find(&node, "diff");
+		let paths: Vec<&str> = diffs
+			.iter()
+			.filter_map(|d| d["p"]["path"].as_str())
+			.collect();
+		assert_eq!(paths, [
+			"ARCHITECTURE.md",
+			"crates/ui/bindgen/.cargo/config.toml",
+			"crates/canvas/examples/gpu-editor/.cargo/config.toml"
+		]);
+		let text = diffs[0]["p"]["text"].as_str().expect("text");
+		assert!(
+			text.starts_with("diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md\n")
+				&& text.contains("\n@@ -78,15 +78,15 @@")
+		);
+		assert_eq!(testing::find(&node, "md").len(), 2);
+	}
+
+	#[test]
+	fn stat_log_shows_a_stat_table_per_commit_scaled_to_its_largest_change() {
+		let node = view("git log --stat -n 3", LOG_STAT);
+		let cards = testing::find(&node, "card");
+		assert_eq!(cards.len(), 3);
+		// ARCHITECTURE.md: 8 changes, 4 each way (the graph's `++++----`, not repeated as
+		// text).
+		let plan = rows(cards[0]);
+		assert_eq!(cell(&plan[0], "count"), "+4 −4");
+		assert_eq!(bar_parts(&plan[0]), [0.5, 0.5]);
+		let configs = rows(cards[1]);
+		assert_eq!(configs.len(), 2, "one table holds the commit's files");
+		assert!(configs.iter().all(|r| bar_parts(r) == [0.0, 1.0]));
+		let api = stat(" web/relay/ui/src/api.ts             | 51 ++++++++++---").expect("stat");
+		assert_eq!(
+			(api.path.as_str(), api.count, api.ins, api.del),
+			("web/relay/ui/src/api.ts", Some(51), 39, 12)
+		);
+		let binary = stat(" logo.png | Bin 0 -> 1234 bytes").expect("binary stat");
+		assert_eq!((binary.count, binary.note.as_deref()), (None, Some("Bin 0 -> 1234 bytes")));
+		let numstat = stat("12\t3\tsrc/{a => b}/lib.rs").expect("numstat");
+		assert_eq!(
+			(numstat.path.as_str(), numstat.from.as_deref()),
+			("src/b/lib.rs", Some("src/a/lib.rs"))
+		);
+		assert_eq!(
+			(numstat.count, numstat.ins, numstat.del),
+			(Some(15), 12, 3),
+			"numstat counts are exact"
+		);
+		assert!(stat(" 9 files changed, 171 insertions(+), 32 deletions(-)").is_none());
+	}
+
+	/// The insertion and deletion shares of a stat row's meter.
+	fn bar_parts(row: &Value) -> Vec<f64> {
+		row["cells"]["bar"]["meter"]["parts"]
+			.as_array()
+			.expect("parts")
+			.iter()
+			.filter_map(|p| p["value"].as_f64())
+			.collect()
+	}
+
+	#[test]
+	fn show_is_a_commit_card_with_meta_message_and_files() {
+		let node = view("git show HEAD --stat", SHOW_STAT);
+		let cards = testing::find(&node, "card");
+		assert_eq!(cards.len(), 1);
+		assert_eq!(rows(cards[0]).len(), 9);
+		assert!(
+			rows(cards[0])
+				.iter()
+				.all(|r| r["cells"]["bar"]["meter"].is_object())
+		);
+		assert_eq!(testing::find(&node, "kv").len(), 1);
+		let md = testing::find(&node, "md");
+		assert!(
+			md[0]["p"]["text"]
+				.as_str()
+				.expect("md")
+				.starts_with("- Introduced a `client-errors` channel")
+		);
+		let note = testing::find(&node, "text");
+		assert!(
+			note
+				.iter()
+				.any(|t| t.to_string().contains("9 files changed"))
+		);
+
+		let node = view("git show 179e3174", SHOW_PATCH);
+		let diffs = testing::find(&node, "diff");
+		assert_eq!(diffs.len(), 1);
+		assert_eq!(diffs[0]["p"]["path"], "rust-toolchain.toml");
+	}
+
+	#[test]
+	fn show_rev_path_is_code_named_by_its_path_and_fails_quietly() {
+		let node = view("git show HEAD:rust-toolchain.toml", SHOW_FILE);
+		let code = testing::find(&node, "code");
+		assert_eq!(code[0]["p"]["path"], "rust-toolchain.toml");
+		assert!(
+			code[0]["p"]["text"]
+				.as_str()
+				.expect("text")
+				.starts_with("[toolchain]\nchannel")
+		);
+		let failed = lens("git show HEAD:missing.rs").expect("recognized");
+		assert!(
+			testing::view(failed, "fatal: path 'missing.rs' does not exist in 'HEAD'\n", 128)
+				.is_none()
+		);
+		let tree = view("git show HEAD:crates/", "tree HEAD:crates/\n\nlens/\nterm/\n");
+		let items = testing::find(&tree, "item");
+		assert_eq!(items.len(), 2);
+		assert_eq!(items[1]["p"]["label"][0]["t"], "crates/term/");
+	}
+
+	#[test]
+	fn reflog_rows_carry_selector_and_toned_action() {
+		let node = view("git reflog -n 20", REFLOG);
+		let rows = rows(&node);
+		assert_eq!(rows.len(), 20);
+		assert_eq!(cell(&rows[0], "selector"), "HEAD@{0}");
+		assert!(cell(&rows[0], "message").contains("HEAD → main"));
+		assert_eq!(cell(&rows[2], "action"), "");
+		assert_eq!(cell(&rows[5], "action"), "reset");
+		assert_eq!(styles(&rows[5], "action"), ["mark error"]);
+		assert_eq!(cell(&rows[6], "action"), "commit (amend)");
+		assert_eq!(styles(&rows[6], "action"), ["mark success"]);
+		let merge = RefEntry::parse("abc1234 HEAD@{3}: merge feat: Fast-forward").expect("entry");
+		assert_eq!(
+			(merge.action, merge.message, merge.tone()),
+			("merge feat", "Fast-forward", "accent")
+		);
+		assert!(RefEntry::parse("abc1234 not a reflog line").is_none());
+	}
+
+	#[test]
+	fn stash_list_and_show() {
+		let node = view("git stash list", STASH_LIST);
+		let items = testing::find(&node, "item");
+		assert_eq!(items.len(), 3);
+		assert_eq!(
+			items[0]["p"]["label"][0]["t"],
+			"feat(daemon): implemented client-side error reporting and network retries"
+		);
+		assert!(items[0]["p"]["detail"].to_string().contains("2d8aedcd"));
+		assert_eq!(items[1]["p"]["label"][0]["t"], "lens experiments");
+		assert_eq!(items[1]["p"]["detail"][0]["t"], "on feat/lenses");
+		assert_eq!(items[2]["p"]["value"][0]["t"], "stash@{2}");
+
+		let node = view("git stash show", STASH_SHOW);
+		assert_eq!(rows(&node).len(), 2);
+		assert!(
+			rows(&node)
+				.iter()
+				.all(|r| r["cells"]["bar"]["meter"].is_object())
+		);
+		let node = view("git stash show -p", STASH_SHOW_P);
+		let diffs = testing::find(&node, "diff");
+		assert_eq!(diffs.len(), 2);
+		assert_eq!(diffs[1]["p"]["path"], "notes/lenses.txt");
+	}
+
+	#[test]
+	fn blame_groups_runs_of_one_commit() {
+		let node = view("git blame -L 1,40 Cargo.toml", BLAME);
+		let rows = rows(&node);
+		assert_eq!(rows.len(), 40);
+		let starts: Vec<usize> = rows
+			.iter()
+			.enumerate()
+			.filter(|(_, r)| !cell(r, "commit").is_empty())
+			.map(|(i, _)| i)
+			.collect();
+		assert_eq!(&starts[..3], [0, 2, 5]);
+		assert_eq!(cell(&rows[0], "commit"), "a2cbd77f4 can1357");
+		assert!(cell(&rows[1], "age").is_empty());
+		assert_eq!(cell(&rows[39], "line"), "40");
+		assert_eq!(
+			cell(&rows[2], "code"),
+			"# Patched third-party sources (see `[patch.crates-io]`) and the repo's standalone"
+		);
+	}
+
+	#[test]
+	fn blame_reads_boundaries_emails_relative_dates_and_parens_in_code() {
+		let line =
+			BlameLine::parse("^a2cbd77 (<me@can.ac> 2026-09-28 07:48:33 +0200 12) fn main() { (1) }")
+				.expect("blame");
+		assert!(line.boundary);
+		assert_eq!(
+			(line.sha, line.author, line.line, line.code),
+			("a2cbd77", "<me@can.ac>", 12, "fn main() { (1) }")
+		);
+		let relative =
+			BlameLine::parse("a2cbd77f4 native/Cargo.toml (can1357 2 days ago             2) x")
+				.expect("blame");
+		assert_eq!((relative.author, relative.date, relative.line), ("can1357", "2 days ago", 2));
+		assert!(BlameLine::parse("a2cbd77f4 native/Cargo.toml 1) [workspace]").is_none());
+		let failed = lens("git blame Cargo.toml").expect("recognized");
+		assert!(testing::view(failed, "fatal: no such path 'x' in HEAD\n", 128).is_none());
+	}
+
+	#[test]
+	fn shortlog_summary_is_bars_and_a_share_table() {
+		let node = view("git shortlog -sn HEAD", SHORTLOG);
+		let chart = testing::find(&node, "chart");
+		assert_eq!(chart[0]["p"]["series"].as_array().map(Vec::len), Some(3));
+		let rows = rows(&node);
+		assert_eq!(rows.len(), 3);
+		assert_eq!(cell(&rows[0], "author"), "can1357");
+		assert_eq!(cell(&rows[0], "commits"), "626");
+		assert_eq!(cell(&rows[0], "share"), "99.4%");
+		let grouped = view(
+			"git shortlog",
+			"can1357 (2):\n      feat: a\n      fix: b\n\nhubot (1):\n      docs: c\n",
+		);
+		let sections = testing::find(&grouped, "section");
+		assert_eq!(sections.len(), 2);
+		assert_eq!(testing::find(sections[0], "item").len(), 2);
+	}
+
+	#[test]
+	fn dates_in_git_formats_share_one_instant() {
+		let instant = epoch("Wed Sep 30 00:27:48 2026 +0200");
+		assert!(instant.is_some());
+		for date in [
+			"2026-09-30 00:27:48 +0200",
+			"2026-09-30T00:27:48+02:00",
+			"Wed, 30 Sep 2026 00:27:48 +0200",
+			"2026-09-29 22:27:48 +0000",
+		] {
+			assert_eq!(epoch(date), instant, "{date}");
+		}
+		assert_eq!(epoch("1970-01-02"), Some(86_400));
+		assert_eq!(epoch("2 days ago"), None);
+		assert_eq!(when("2 days ago", 0), "2 days ago");
+	}
+
+	#[test]
+	fn ages_pick_the_largest_unit() {
+		assert_eq!(ago(30, false), "just now");
+		assert_eq!(ago(3_600, false), "1 hour ago");
+		assert_eq!(ago(3 * 86_400, false), "3 days ago");
+		assert_eq!(ago(20 * 86_400, true), "2w");
+		assert_eq!(ago(400 * 86_400, true), "1y");
+		assert_eq!(age_tone(86_400), "accent");
+		assert_eq!(age_tone(800 * 86_400), "muted");
+	}
+}

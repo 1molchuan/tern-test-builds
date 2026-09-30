@@ -14,7 +14,8 @@
 //! needs-attention inbox under its chrome badge ([`inbox`]), the quick
 //! pickers ([`picker`]: interface style, go to directory, insert path,
 //! move pane to tab), the glass HUD's opacity and blur sliders ([`glass`]),
-//! the host popover and the Add remote host dialog ([`hosts`]), and the FPS
+//! the host popover and the Add remote host dialog ([`hosts`]), the shell's
+//! Tab completions under the cursor ([`complete`]), and the FPS
 //! meter ([`fps`]). Tabs lie along the top or down the
 //! side ([`vtabs`], ⇧⌘S), each with its Deck icon ([`deck`]); panes are dragged
 //! onto each other or onto tabs ([`panedrag`]); the status line shows in
@@ -30,6 +31,7 @@
 pub mod automation;
 pub mod browser;
 pub mod commands;
+pub mod complete;
 pub mod csd;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod daemon;
@@ -119,6 +121,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("files.css", include_str!("../../styles/files.css")),
 	("studio.css", include_str!("../../styles/studio.css")),
 	("pip.css", include_str!("../../styles/pip.css")),
+	("complete.css", include_str!("../../styles/complete.css")),
 ];
 
 /// Cascade order base for [`SHEETS`]: after every kit rule; each sheet gets
@@ -190,6 +193,8 @@ pub struct Tern {
 	/// Quick pickers (interface style, go to directory, insert path, move
 	/// pane).
 	pub picker:       picker::Picker,
+	/// The native shell completion popover.
+	pub complete:     complete::Complete,
 	/// The vertical tab list.
 	pub vtabs:        vtabs::Vtabs,
 	/// A pane being dragged to a new place.
@@ -286,6 +291,7 @@ impl Tern {
 			paste: None,
 			system: stencil_window::System::default(),
 			picker: picker::Picker::default(),
+			complete: complete::Complete::default(),
 			vtabs: vtabs::Vtabs::default(),
 			pane_drag: panedrag::PaneDrag::default(),
 			statusbar: status::Statusbar::default(),
@@ -317,6 +323,7 @@ impl Tern {
 		};
 		shell::mount(&mut app);
 		picker::mount(&mut app);
+		complete::mount(&mut app);
 		panedrag::mount(&mut app);
 		status::mount(&mut app);
 		theme_picker::mount(&mut app);
@@ -366,6 +373,7 @@ impl Tern {
 		find::sync(self);
 		palette::sync(self);
 		inbox::sync(self);
+		complete::sync(self);
 		for toast in std::mem::take(&mut self.session.toasts) {
 			stencil_kit::toast_level(&mut self.ui, toast.level, &toast.text, &toast.sub);
 		}

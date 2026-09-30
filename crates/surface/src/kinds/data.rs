@@ -6,16 +6,21 @@
 //!   [span.sf-kv-sep, div.sf-kv-k, div.sf-kv-v]` (items are `display:contents`
 //!   in the grid).
 //! - `table`: `cols [{id, head, align, truncate, priority, grow}]` and `rows
-//!   [{id, cells:{col: text}}]` as a CSS grid with hairline rows and a small
-//!   sans header. [`fit`] sizes the columns from their natural widths in cells:
-//!   when they do not fit the element, the lowest `priority` columns hide first
-//!   (ties: the rightmost first; a missing priority is 0) until they do or one
-//!   is left ([`visible_columns`]); spare width goes to `grow` columns. Cells
-//!   cut with an ellipsis per their column's `truncate` (`end` in CSS,
-//!   `start`/`middle` by [`text::truncate`]). DOM: `div.sf-table >
-//!   div.sf-tbl(role=table) > [div.sf-tbl-row.head > div.sf-tbl-h*] +
-//!   div.sf-tbl-row(role=row) > div.sf-tbl-c(role=cell)*` (rows are
-//!   `display:contents`).
+//!   [{id, cells:{col: text | {meter}}}]` as a CSS grid with hairline rows and
+//!   a small sans header. [`fit`] sizes the columns from their natural widths
+//!   in cells: when they do not fit the element, the lowest `priority` columns
+//!   hide first (ties: the rightmost first; a missing priority is 0) until they
+//!   do or one is left ([`visible_columns`]); spare width goes to `grow`
+//!   columns. Cells cut with an ellipsis per their column's `truncate` (`end`
+//!   in CSS, `start`/`middle` by [`text::truncate`]). A cell `{"meter": {value,
+//!   parts, thresholds, tone, title}}` is a thin bar across the cell instead of
+//!   text, read as the `meter` kind reads those props ([`meter::parts`],
+//!   [`meter::level`]): [`METER_CELLS`] wide naturally, as wide as the track in
+//!   a `grow` column. DOM: `div.sf-table > div.sf-tbl(role=table) >
+//!   [div.sf-tbl-row.head > div.sf-tbl-h*] + div.sf-tbl-row(role=row) >
+//!   div.sf-tbl-c(role=cell)*` (rows are `display:contents`); a meter cell is
+//!   `div.sf-tbl-c.meter > div.sf-meter[data-style=bar][data-level][data-tone]
+//!   (role=meter) > div.sf-mt-track > (div.sf-mt-fill | div.sf-mt-part…)`.
 //! - `tree`: `nodes [{id, label, icon, open, children}]` as a disclosure tree
 //!   with 14px indents, guides and chevrons that turn. A chevron click opens or
 //!   closes the item locally (remembered by item id until the program sends a
@@ -36,7 +41,10 @@ use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
 
 use crate::{
 	icons,
-	kinds::chips,
+	kinds::{
+		chips,
+		meter::{self, Part},
+	},
 	props::Props,
 	text::{self, Span, Truncate},
 	view::{Cx, FitWhen, Mounted, Pass, State},
@@ -181,13 +189,21 @@ impl Col {
 struct Table {
 	/// `.sf-tbl`: the grid.
 	grid:     Option<NodeId>,
+	/// `.sf-tbl-probe`: a hidden row measured by [`fit`]: [`PROBE`] zeros
+	/// in the cells' face, then each column's head at its natural width.
+	probe:    Option<NodeId>,
+	/// The probe's zeros.
+	zeros:    Option<NodeId>,
+	/// The probe's heads, by column (empty without heads).
+	measures: Vec<NodeId>,
 	/// Columns drawn.
 	cols:     Vec<Col>,
 	/// The header row and its cells (when any column has a head).
 	head:     Option<(NodeId, Vec<NodeId>)>,
 	/// Rows drawn, in order.
 	rows:     Vec<Row>,
-	/// Natural width of each column in cells (widest head or cell).
+	/// Natural width of each column's cells, in cells (widest cell; heads
+	/// are measured by [`fit`]).
 	natural:  Vec<usize>,
 	/// Which columns show.
 	shown:    Vec<bool>,
@@ -213,6 +229,115 @@ struct Cell {
 	spans: Vec<Span>,
 	/// The width (cells) its text is cut to, `None` when shown whole.
 	cut:   Option<usize>,
+	/// The meter it shows instead of text: what it shows, its `.sf-meter`
+	/// and its fills.
+	meter: Option<(CellMeter, NodeId, Vec<NodeId>)>,
+}
+
+/// Natural width of a meter cell, in cells: the bar's floor; a `grow`
+/// column stretches it.
+const METER_CELLS: usize = 8;
+
+/// A cell's `{"meter": {value, parts, thresholds, tone, title}}`: a thin
+/// bar across the cell.
+#[derive(Clone, Debug, PartialEq)]
+struct CellMeter {
+	/// The value (0–1), `None` with neither `value` nor `parts`.
+	value: Option<f64>,
+	/// What fills the bar ([`meter::parts`]).
+	parts: Vec<Part>,
+	/// `warn`/`bad` under `thresholds` ([`meter::level`]).
+	level: Option<&'static str>,
+	/// A known tone colouring the fill.
+	tone:  Option<String>,
+	/// Tooltip: `title`, else the labelled parts ([`meter::tip`]).
+	title: String,
+}
+
+impl CellMeter {
+	/// Reads a cell value, `None` unless it is a meter object.
+	fn parse(cell: &Value) -> Option<Self> {
+		let p = Props(cell.as_object()?.get("meter")?.as_object()?);
+		let raw = p.arr("parts");
+		let parts = meter::parts(p.num("value"), raw);
+		let value = p
+			.num("value")
+			.or_else(|| (!raw.is_empty()).then(|| parts.iter().map(|p| p.value).sum()))
+			.map(|v| v.clamp(0.0, 1.0));
+		let th = p.obj("thresholds");
+		Some(Self {
+			value,
+			level: meter::level(value, th.and_then(|t| t.num("warn")), th.and_then(|t| t.num("bad"))),
+			tone: p.tone().map(str::to_owned),
+			title: p
+				.str("title")
+				.map_or_else(|| meter::tip(&parts), str::to_owned),
+			parts,
+		})
+	}
+
+	/// Whether `other` can be drawn by refilling this meter's bar.
+	fn same_bar(&self, other: &Self) -> bool {
+		self.parts.len() == other.parts.len()
+			&& self
+				.parts
+				.iter()
+				.zip(&other.parts)
+				.all(|(a, b)| a.token == b.token && a.hatch == b.hatch && a.label == b.label)
+	}
+}
+
+/// Shows `next` in `cell`: builds `div.sf-meter > div.sf-mt-track > fills`
+/// when the bar's structure changed, else refills and retints it in place.
+fn draw_meter<A: 'static>(ui: &mut Ui<A>, cell: &mut Cell, next: CellMeter) {
+	if cell.meter.as_ref().is_some_and(|(m, ..)| *m == next) {
+		return;
+	}
+	let (bar, fills) = match cell.meter.take() {
+		Some((old, bar, fills)) if old.same_bar(&next) => {
+			meter::fill_bar(ui, &fills, &next.parts, false);
+			(bar, fills)
+		},
+		_ => {
+			ui.clear_children(cell.el);
+			let bar = ui.create(Tag::Div);
+			ui.add_class(bar, "sf-meter");
+			ui.set_attr(bar, "data-style", "bar");
+			ui.set_attr(bar, "data-size", "sm");
+			ui.set_attr(bar, "role", "meter");
+			ui.set_attr(bar, "aria-valuemin", "0");
+			ui.set_attr(bar, "aria-valuemax", "100");
+			let fills = meter::build_bar(ui, bar, &next.parts, &[]);
+			meter::fill_bar(ui, &fills, &next.parts, false);
+			ui.append(cell.el, bar);
+			(bar, fills)
+		},
+	};
+	if let Some(v) = next.value {
+		ui.set_attr(bar, "aria-valuenow", format!("{}", (v * 100.0).round()));
+		ui.remove_class(bar, "unknown");
+	} else {
+		ui.remove_attr(bar, "aria-valuenow");
+		ui.add_class(bar, "unknown");
+	}
+	if let Some(l) = next.level {
+		ui.set_attr(bar, "data-level", l);
+	} else {
+		ui.remove_attr(bar, "data-level");
+	}
+	match &next.tone {
+		Some(t) => ui.set_attr(bar, "data-tone", t.clone()),
+		None => ui.remove_attr(bar, "data-tone"),
+	}
+	if next.title.is_empty() {
+		ui.remove_attr(bar, "title");
+	} else {
+		ui.set_attr(bar, "title", next.title.clone());
+	}
+	ui.add_class(cell.el, "meter");
+	cell.spans.clear();
+	cell.cut = None;
+	cell.meter = Some((next, bar, fills));
 }
 
 /// Draws a `table`, reconciling rows by id and patching changed cells.
@@ -227,6 +352,15 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		ui.set_attr(grid, "role", "table");
 		ui.append(el, grid);
 		s.grid = Some(grid);
+		let probe = ui.create(Tag::Div);
+		ui.add_class(probe, "sf-tbl-probe");
+		ui.set_attr(probe, "aria-hidden", "true");
+		let zeros = ui.create(Tag::Span);
+		ui.append_text(zeros, &"0".repeat(PROBE));
+		ui.append(probe, zeros);
+		ui.append(el, probe);
+		s.probe = Some(probe);
+		s.zeros = Some(zeros);
 	}
 	let Some(grid) = s.grid else { return };
 	let cols: Vec<Col> = p.arr("cols").iter().filter_map(Col::parse).collect();
@@ -237,6 +371,9 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		s.head = None;
 		s.shown = vec![true; cols.len()];
 		s.template.clear();
+		for gone in s.measures.drain(..) {
+			ui.remove(gone);
+		}
 		if cols.iter().any(|c| !c.head.is_empty()) {
 			let row = ui.create(Tag::Div);
 			ui.add_class(row, "sf-tbl-row");
@@ -251,6 +388,13 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 				text::render(ui, h, &col.head);
 				ui.append(row, h);
 				heads.push(h);
+				if let Some(probe) = s.probe {
+					let h = ui.create(Tag::Div);
+					ui.add_class(h, "sf-tbl-h");
+					text::render(ui, h, &col.head);
+					ui.append(probe, h);
+					s.measures.push(h);
+				}
 			}
 			s.head = Some((row, heads));
 		}
@@ -286,14 +430,22 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 					align_class(ui, c, &col.align);
 					ui.toggle_class(c, "off", !s.shown.get(i).copied().unwrap_or(true));
 					ui.append(el, c);
-					Cell { el: c, spans: Vec::new(), cut: None }
+					Cell { el: c, spans: Vec::new(), cut: None, meter: None }
 				})
 				.collect();
 			Row { id: id.to_owned(), el, cells }
 		});
 		for (col, cell) in s.cols.iter().zip(&mut drawn.cells) {
-			let spans = cells.map(|c| c.text(&col.id)).unwrap_or_default();
-			if cell.spans != spans {
+			let value = cells.and_then(|c| c.0.get(&col.id));
+			if let Some(next) = value.and_then(CellMeter::parse) {
+				draw_meter(ui, cell, next);
+				continue;
+			}
+			let spans = value.map(Span::parse).unwrap_or_default();
+			if cell.spans != spans || cell.meter.is_some() {
+				if cell.meter.take().is_some() {
+					ui.remove_class(cell.el, "meter");
+				}
 				text::render(ui, cell.el, &spans);
 				cell.spans = spans;
 				cell.cut = None;
@@ -306,16 +458,19 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		ui.remove(gone.el);
 	}
 	place(ui, grid, &order);
-	s.natural = s
-		.cols
-		.iter()
-		.enumerate()
-		.map(|(i, col)| {
+	s.natural = (0..s.cols.len())
+		.map(|i| {
 			s.rows
 				.iter()
 				.filter_map(|r| r.cells.get(i))
-				.map(|c| text::width(&c.spans))
-				.fold(text::width(&col.head), usize::max)
+				.map(|c| {
+					if c.meter.is_some() {
+						METER_CELLS
+					} else {
+						text::width(&c.spans)
+					}
+				})
+				.fold(0, usize::max)
 		})
 		.collect();
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
@@ -349,19 +504,64 @@ pub fn visible_columns(widths: &[f32], priorities: &[f64], available: f32) -> Ve
 	shown
 }
 
+/// Cells a `grow` column keeps before other columns give up width.
+const ELASTIC_CELLS: f32 = 24.0;
+
+/// Width (px) a column needs to show: its natural width, or for a `grow`
+/// column at most `floor` (it cuts its cells instead of pushing others out).
+fn needed(natural: f32, grow: f64, floor: f32) -> f32 {
+	if grow > 0.0 {
+		natural.min(floor)
+	} else {
+		natural
+	}
+}
+
 /// Track widths (px) for the shown columns: natural widths, spare width
-/// shared by `grow`, overflow (a lone column too wide) taken proportionally.
-fn track_widths(natural: &[f32], grow: &[f64], available: f32) -> Vec<f32> {
+/// shared by `grow`. Overflow comes out of the `grow` columns first, each
+/// down to `floor`, so ids and numbers beside a long command never cut;
+/// what still overflows is taken from every column proportionally.
+fn track_widths(natural: &[f32], grow: &[f64], available: f32, floor: f32) -> Vec<f32> {
 	let sum: f32 = natural.iter().sum();
 	let spare = available - sum;
 	let weight: f64 = grow.iter().sum();
+	if spare < 0.0 && sum > 0.0 {
+		let room: Vec<f32> = natural
+			.iter()
+			.zip(grow)
+			.map(|(&w, &g)| if g > 0.0 { (w - floor).max(0.0) } else { 0.0 })
+			.collect();
+		let elastic: f32 = room.iter().sum();
+		let taken = (-spare).min(elastic);
+		let widths: Vec<f32> = natural
+			.iter()
+			.zip(&room)
+			.map(|(&w, &r)| {
+				if elastic > 0.0 {
+					w - taken * r / elastic
+				} else {
+					w
+				}
+			})
+			.collect();
+		let rest = -spare - taken;
+		let left: f32 = widths.iter().sum();
+		return widths
+			.iter()
+			.map(|&w| {
+				if rest > 0.0 && left > 0.0 {
+					(w - rest * w / left).max(0.0)
+				} else {
+					w
+				}
+			})
+			.collect();
+	}
 	natural
 		.iter()
 		.zip(grow)
 		.map(|(&w, &g)| {
-			if spare < 0.0 && sum > 0.0 {
-				(w + spare * w / sum).max(0.0)
-			} else if spare > 0.0 && weight > 0.0 {
+			if spare > 0.0 && weight > 0.0 {
 				#[expect(clippy::cast_possible_truncation, reason = "a share in 0..=1")]
 				let share = (g / weight) as f32;
 				w + spare * share
@@ -372,23 +572,48 @@ fn track_widths(natural: &[f32], grow: &[f64], available: f32) -> Vec<f32> {
 		.collect()
 }
 
+/// Characters in a table's advance probe.
+const PROBE: usize = 32;
+
 /// Hides low-priority columns that do not fit, sizes the tracks and cuts
 /// `start`/`middle` cells to their column.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let el = m.el;
-	let cw = cx.env.cell.0.max(1.0);
+	let cell = cx.env.cell.0;
 	let available = cx.ui.box_size(el)[0] + CELL_PAD;
 	let ui = &mut *cx.ui;
 	let s = m.state::<Table>();
 	let Some(grid) = s.grid else { return };
+	// The cells' text advance, not the grid's cell: a cell a hair under the
+	// face's advance sizes a track that ellipsizes eight sha digits or a
+	// five-digit PID.
+	#[expect(clippy::cast_precision_loss, reason = "a small constant")]
+	let cw = s
+		.zeros
+		.map(|z| ui.box_size(z)[0] / PROBE as f32)
+		.filter(|w| *w > 0.0)
+		.unwrap_or(cell)
+		.max(1.0);
+	// Whole pixels, rounded up: a track written to one decimal must not
+	// fall a hair under its text. Heads are sans and measured as drawn.
 	#[expect(clippy::cast_precision_loss, reason = "cell counts far below 2^24")]
 	let natural: Vec<f32> = s
 		.natural
 		.iter()
-		.map(|&n| n as f32 * cw + CELL_PAD)
+		.enumerate()
+		.map(|(i, &n)| {
+			let head = s.measures.get(i).map_or(0.0, |&h| ui.box_size(h)[0]);
+			(n as f32 * cw + CELL_PAD).max(head).ceil()
+		})
 		.collect();
+	let floor = ELASTIC_CELLS * cw + CELL_PAD;
 	let priorities: Vec<f64> = s.cols.iter().map(|c| c.priority).collect();
-	let shown = visible_columns(&natural, &priorities, available);
+	let needs: Vec<f32> = natural
+		.iter()
+		.zip(&s.cols)
+		.map(|(&w, c)| needed(w, c.grow, floor))
+		.collect();
+	let shown = visible_columns(&needs, &priorities, available);
 	if shown != s.shown {
 		for (i, &on) in shown.iter().enumerate() {
 			if s.shown.get(i) == Some(&on) {
@@ -406,7 +631,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let idx: Vec<usize> = (0..shown.len()).filter(|&i| shown[i]).collect();
 	let nat: Vec<f32> = idx.iter().map(|&i| natural[i]).collect();
 	let grow: Vec<f64> = idx.iter().map(|&i| s.cols[i].grow).collect();
-	let tracks = track_widths(&nat, &grow, available);
+	let tracks = track_widths(&nat, &grow, available, floor);
 	let template: String = tracks
 		.iter()
 		.map(|w| format!("{w:.1}px"))
@@ -426,7 +651,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			clippy::cast_sign_loss,
 			reason = "non-negative, small"
 		)]
-		let room = ((w - CELL_PAD).max(0.0) / cw).floor() as usize;
+		let room = ((w - CELL_PAD).max(0.0) / cw + 0.01).floor() as usize;
 		for row in &mut s.rows {
 			let cell = &mut row.cells[i];
 			let cut = (text::width(&cell.spans) > room).then_some(room);
@@ -711,8 +936,19 @@ mod tests {
 
 	#[test]
 	fn spare_width_goes_to_grow_columns_and_overflow_shrinks_proportionally() {
-		assert_eq!(track_widths(&[20.0, 30.0], &[0.0, 1.0], 100.0), [20.0, 80.0]);
-		assert_eq!(track_widths(&[20.0, 30.0], &[0.0, 0.0], 100.0), [20.0, 30.0]);
-		assert_eq!(track_widths(&[200.0], &[0.0], 100.0), [100.0]);
+		assert_eq!(track_widths(&[20.0, 30.0], &[0.0, 1.0], 100.0, 10.0), [20.0, 80.0]);
+		assert_eq!(track_widths(&[20.0, 30.0], &[0.0, 0.0], 100.0, 10.0), [20.0, 30.0]);
+		assert_eq!(track_widths(&[200.0], &[0.0], 100.0, 10.0), [100.0]);
+	}
+
+	#[test]
+	fn a_long_grow_column_gives_way_before_its_neighbours_cut() {
+		// `ps`: PID beside a long command keeps its width; the command cuts.
+		assert_eq!(track_widths(&[40.0, 400.0], &[0.0, 1.0], 200.0, 100.0), [40.0, 160.0]);
+		// Past the command's floor, the rest shrinks proportionally.
+		assert_eq!(track_widths(&[100.0, 300.0], &[0.0, 1.0], 100.0, 100.0), [50.0, 50.0]);
+		// Counting the command at its floor, the PID column stays shown.
+		let needs = [needed(40.0, 0.0, 100.0), needed(400.0, 1.0, 100.0)];
+		assert_eq!(visible_columns(&needs, &[3.0, 3.0], 200.0), [true, true]);
 	}
 }

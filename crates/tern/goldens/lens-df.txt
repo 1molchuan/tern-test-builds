@@ -1,0 +1,5 @@
+# Command lenses: `df -h` as a filesystem table with usage meters.
+ready
+run "df -h"
+wait 400
+shot lens-df

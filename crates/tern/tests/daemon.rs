@@ -13,7 +13,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use stencil_term::{CaptureFormat, Config, Terminal, Theme};
+use stencil_term::{CaptureFormat, Config, SurfaceEnv, Terminal, Theme};
 use stencil_tern::daemon::{
 	client::{Client, ConnectError, Update, Welcome},
 	wire::{self, ClientKind, Event, Events, Reply, Spawn, Until, encode_theme},
@@ -525,6 +525,53 @@ fn capture_reads_the_daemons_screen_as_text_html_and_ansi() {
 		.capture(id, CaptureFormat::Ansi, false)
 		.expect("ansi");
 	assert!(ansi.contains("marker <tag> & \x1b[0;1mbold\x1b[m"), "{ansi:?}");
+}
+
+/// A settings directory of its own holding `json` as `settings.json`.
+fn settings_dir(name: &str, json: &str) -> PathBuf {
+	let dir = std::env::temp_dir().join(format!("tern-{name}-{}-config", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	std::fs::create_dir_all(&dir).expect("the settings directory");
+	std::fs::write(dir.join("settings.json"), json).expect("the settings");
+	dir
+}
+
+/// Starts pane `id` printing whether its shell got the lens and completion
+/// variables.
+fn env_probe(client: &Client, id: u64) {
+	let print = "echo \"lens[$TERN_LENSES] complete[$TERN_COMPLETE]\"; sleep 30";
+	client.start(pane(id, "/bin/sh", &["-c", print]));
+}
+
+#[test]
+fn panes_a_daemon_starts_before_any_window_speaks_get_the_lens_and_completion_variables() {
+	let config = settings_dir("envdefault", "{}");
+	let d = daemon_with("envdefault", &[("TERN_CONFIG_DIR", config.to_str().expect("UTF-8"))]);
+	// A script, which never sends the window's surface settings.
+	let (script, welcome) = connect_cli(&d.socket);
+	let id = welcome.ids + 1;
+	env_probe(&script, id);
+	capture_until(&script, id, "both variables, the settings being on", |t| {
+		t.contains("lens[1] complete[1]")
+	});
+	let _ = std::fs::remove_dir_all(&config);
+}
+
+#[test]
+fn a_setting_turned_off_keeps_its_variable_out_of_new_panes() {
+	let config = settings_dir("envoff", r#"{"command_lenses": false}"#);
+	let d = daemon_with("envoff", &[("TERN_CONFIG_DIR", config.to_str().expect("UTF-8"))]);
+	let (window, welcome) = connect(&d.socket);
+	let id = welcome.ids + 1;
+	env_probe(&window, id);
+	capture_until(&window, id, "completion without lenses", |t| t.contains("lens[] complete[1]"));
+	// What a window says wins over the settings file.
+	window.surfaces(SurfaceEnv { enabled: true, lenses: true, ..SurfaceEnv::default() });
+	env_probe(&window, id + 1);
+	capture_until(&window, id + 1, "lenses without completion", |t| {
+		t.contains("lens[1] complete[]")
+	});
+	let _ = std::fs::remove_dir_all(&config);
 }
 
 #[test]

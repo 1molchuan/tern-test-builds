@@ -16,6 +16,7 @@ mod embedder;
 mod export;
 mod graphics;
 mod history;
+mod lens;
 mod links;
 mod marks;
 mod modes;
@@ -503,6 +504,9 @@ pub struct Screen {
 	surface_acks:        Vec<(SurfaceId, u64)>,
 	/// Whether a snapshot's surfaces are being replayed.
 	surfaces_restoring:  bool,
+	/// The command output being diverted into a lens block (see
+	/// `screen/lens.rs`).
+	lens:                Option<Box<lens::Capture>>,
 }
 
 impl std::fmt::Debug for Screen {
@@ -595,6 +599,7 @@ impl Screen {
 			surface_input: Vec::new(),
 			surface_acks: Vec::new(),
 			surfaces_restoring: false,
+			lens: None,
 		}
 	}
 
@@ -614,6 +619,7 @@ impl Screen {
 		let mut parser = std::mem::take(&mut self.parser);
 		parser.advance(self, bytes);
 		self.parser = parser;
+		self.lens_fed();
 		self.sweep_surface_anchors();
 	}
 

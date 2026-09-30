@@ -496,6 +496,7 @@ mod tests {
 			next_block: 1,
 			layout:     String::from("{}"),
 			theme:      Vec::new(),
+			surfaces:   None,
 			panes:      vec![pane(1, 20_000), pane(2, 50)],
 		};
 		let all = lines(&state.panes[0]);

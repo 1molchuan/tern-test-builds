@@ -1,0 +1,45 @@
+/* Command lens blocks (kinds/block.rs): a shell command's
+   output read by a lens. The chrome stays quiet so the block reads as command
+   output, not a card: a faint left edge (live while running, error-tinted
+   after a failed exit), a glass toolbar top-right that shows on hover or
+   keyboard focus (lens label · Native/Raw · Copy), and a muted foot line with
+   the exit status and duration only when they matter. Tokens only, so both
+   themes follow the kit's. */
+
+.sf-block{position:relative;display:flex;flex-direction:column;min-width:0;padding:1px 0 1px 10px}
+.sf-block::before{content:"";position:absolute;left:0;top:2px;bottom:2px;width:2px;border-radius:1px;background:var(--l1);transition:background .2s var(--ease)}
+.sf-block:hover::before{background:var(--l3)}
+.sf-block[data-state=running]::before{background:rgba(var(--live-rgb),.4)}
+.sf-block.failed::before{background:rgba(var(--sf-bad-rgb),.5)}
+.sf-block-body{display:flex;flex-direction:column;gap:var(--sf-inner-gap);min-width:0}
+
+/* toolbar: fades in over the output's top-right corner */
+.sf-block-bar{position:absolute;top:0;right:0;z-index:2;display:flex;align-items:center;gap:4px;height:24px;padding:0 2px 0 8px;border-radius:8px;
+  font:500 11.5px/1 var(--sans);letter-spacing:-.003em;color:var(--t3);white-space:nowrap;user-select:none;-webkit-user-select:none;
+  background:var(--pop-bg,var(--panel));-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+  box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi,transparent);
+  opacity:0;transform:translateY(-2px);pointer-events:none;transition:opacity .15s var(--ease),transform .15s var(--ease)}
+.sf-block:hover>.sf-block-bar,.sf-block-bar:focus-within{opacity:1;transform:none;pointer-events:auto}
+.sf-block-lens{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:220px;padding-right:4px;overflow:hidden;
+  font:11px/1 var(--mono);color:var(--t3)}
+.sf-block-lens .lbl{overflow:hidden;text-overflow:ellipsis}
+.sf-block-ic{flex:none;display:grid;place-items:center;width:14px;height:14px;color:var(--t3)}
+.sf-block-ic .ico{width:12px;height:12px}
+
+/* Native / Raw: a small segmented pill, the chosen side lifted */
+.sf-block-seg{display:inline-flex;align-items:center;gap:1px;height:20px;padding:1px;border-radius:6px;background:var(--l1)}
+.sf-block-opt{height:18px;padding:0 7px;border-radius:5px;font:inherit;color:var(--t3);cursor:pointer;
+  transition:background .12s var(--ease),color .12s var(--ease),box-shadow .12s var(--ease)}
+.sf-block-opt:hover{color:var(--t1)}
+.sf-block-opt.on{color:var(--t1);background:var(--card);box-shadow:0 0 0 1px var(--l2)}
+.sf-block-copy{display:grid;place-items:center;width:22px;height:20px;border-radius:5px;color:var(--t3);cursor:pointer;
+  transition:background .12s var(--ease),color .12s var(--ease)}
+.sf-block-copy:hover{background:var(--l1);color:var(--t1)}
+.sf-block-copy .ico{width:13px;height:13px}
+.sf-block-opt:active,.sf-block-copy:active{transform:scale(.97)}
+.sf-block-opt:focus-visible,.sf-block-copy:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgba(var(--accent-rgb),.18)}
+
+/* foot: exit status and duration, persistent but muted */
+.sf-block-foot{display:flex;align-items:center;gap:8px;height:var(--sf-lh);margin-top:2px;
+  font:11px/1 var(--mono);color:var(--t4);font-variant-numeric:tabular-nums;user-select:none;-webkit-user-select:none}
+.sf-block-foot>.sf-badge{height:16px;padding:0 6px;font-size:10.5px}

@@ -50,10 +50,18 @@ const SCRIPTS: &[(&str, &str)] = &[
 	("zsh/prompt-styles/pure.zsh", include_str!("../shell/zsh/prompt-styles/pure.zsh")),
 	("zsh/prompt-styles/starship.zsh", include_str!("../shell/zsh/prompt-styles/starship.zsh")),
 	("zsh/prompt-styles/spaceship.zsh", include_str!("../shell/zsh/prompt-styles/spaceship.zsh")),
-	("zsh/prompt-styles/robbyrussell.zsh", include_str!("../shell/zsh/prompt-styles/robbyrussell.zsh")),
+	(
+		"zsh/prompt-styles/robbyrussell.zsh",
+		include_str!("../shell/zsh/prompt-styles/robbyrussell.zsh"),
+	),
 	("zsh/prompt-styles/agnoster.zsh", include_str!("../shell/zsh/prompt-styles/agnoster.zsh")),
+	("zsh/tern-complete", include_str!("../shell/zsh/tern-complete")),
 	("bash/kitty.bash", BASH),
+	("bash/tern-complete.bash", include_str!("../shell/bash/tern-complete.bash")),
 	("fish/vendor_conf.d/kitty-shell-integration.fish", FISH),
+	// Outside vendor_conf.d, which fish would read on its own: the integration
+	// reads it at the first prompt, when the pane asks for native completion.
+	("fish/tern-complete.fish", include_str!("../shell/fish/tern-complete.fish")),
 ];
 
 /// The shells integration can be injected into.

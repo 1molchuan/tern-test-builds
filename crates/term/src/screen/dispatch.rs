@@ -1,41 +1,72 @@
 //! Routes parsed input into the screen: the [`Handler`] side of [`Screen`].
-//! Each kind of sequence is handled in its topic module.
+//! Each kind of sequence is handled in its topic module. While a command
+//! lens captures, what it takes goes to its block instead (`screen/lens.rs`).
 
 use super::Screen;
 use crate::parser::{Csi, Handler, Osc};
 
 impl Handler for Screen {
 	fn print(&mut self, text: &str) {
+		if self.lens.is_some() {
+			self.lens_print(text);
+			return;
+		}
 		self.print_text(text);
 	}
 
 	fn execute(&mut self, byte: u8) {
+		if self.lens.is_some() {
+			self.lens_execute(byte);
+			return;
+		}
 		self.control(byte);
 	}
 
 	fn csi(&mut self, csi: &Csi<'_>) {
+		if self.lens.is_some() && self.lens_csi(csi) {
+			return;
+		}
 		self.csi_dispatch(csi);
 	}
 
 	fn esc(&mut self, intermediates: &[u8], final_byte: u8) {
+		if self.lens.is_some() && self.lens_esc(intermediates, final_byte) {
+			return;
+		}
 		self.esc_dispatch(intermediates, final_byte);
 	}
 
 	fn osc(&mut self, osc: &Osc<'_>) {
+		if self.lens.is_some() && self.lens_osc(osc) {
+			return;
+		}
 		self.osc_dispatch(osc);
 	}
 
 	fn dcs(&mut self, data: &[u8]) {
+		if self.lens.is_some() {
+			self.lens_abort();
+		}
 		self.dcs_dispatch(data);
 	}
 
 	/// TSP messages (`tsp;`) go to the surfaces, prompt bars (`npp;`) to the
-	/// prompt's rows, the rest to the graphics protocol.
+	/// prompt's rows, completion requests (`cmp;`) to the host as
+	/// [`Event::Completion`](crate::Event::Completion), the rest to the
+	/// graphics protocol. Anything but a prompt bar ends a lens capture first.
 	fn apc(&mut self, data: &[u8]) {
+		let bar = data.strip_prefix(crate::prompt_bar::PREFIX);
+		if self.lens.is_some() && bar.is_none() {
+			self.lens_abort();
+		}
 		if let Some(inner) = data.strip_prefix(crate::surface::wire::PREFIX) {
 			self.surface_apc(inner);
-		} else if let Some(inner) = data.strip_prefix(crate::prompt_bar::PREFIX) {
+		} else if let Some(inner) = bar {
 			self.prompt_bar_apc(inner);
+		} else if let Some(inner) = data.strip_prefix(crate::completion::PREFIX) {
+			if let Some(request) = crate::completion::Request::parse_message(inner) {
+				self.events.push(crate::Event::Completion(request));
+			}
 		} else {
 			self.apc_dispatch(data);
 		}

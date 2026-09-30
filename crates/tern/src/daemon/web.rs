@@ -488,6 +488,7 @@ fn content_type(path: &Path) -> &'static str {
 		Some("wasm") => "application/wasm",
 		Some("css") => "text/css; charset=utf-8",
 		Some("json" | "map") => "application/json",
+		Some("webmanifest") => "application/manifest+json",
 		Some("svg") => "image/svg+xml",
 		Some("png") => "image/png",
 		Some("ico") => "image/x-icon",

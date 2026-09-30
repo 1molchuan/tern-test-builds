@@ -464,10 +464,14 @@ fn write_launcher(
 	let layout = LauncherLayout::new(&bundle, &executable);
 	fs::create_dir_all(&layout.executable_dir)?;
 	fs::create_dir_all(&layout.resources)?;
+	let icon = app.icon.map(|_| executable.as_str());
 	write_if_changed(
 		&layout.info_plist,
-		crate::info_plist(app, associations, &executable, LAUNCHER_VERSION).as_bytes(),
+		crate::info_plist(app, associations, &executable, LAUNCHER_VERSION, icon).as_bytes(),
 	)?;
+	if let Some(icon) = app.icon {
+		write_if_changed(&layout.resources.join(format!("{executable}.icns")), icon.icns)?;
+	}
 	// Point the executable at the binary (again, after it moved).
 	if fs::read_link(&layout.executable).ok().as_deref() != Some(binary.as_path()) {
 		remove_if_present(&layout.executable)?;
@@ -494,7 +498,7 @@ struct LauncherLayout {
 	executable_dir: PathBuf,
 	/// `Contents/MacOS/<executable>`: the link to the binary.
 	executable:     PathBuf,
-	/// `Contents/Resources`: document icons.
+	/// `Contents/Resources`: the app and document icons.
 	resources:      PathBuf,
 }
 
@@ -666,7 +670,11 @@ mod tests {
 	use crate::{FileRole, UrlScheme};
 
 	fn app() -> AppIdentity {
-		AppIdentity { id: String::from("so.stencil.kraken"), name: String::from("Kraken") }
+		AppIdentity {
+			id:   String::from("so.stencil.kraken"),
+			name: String::from("Kraken"),
+			icon: None,
+		}
 	}
 
 	#[test]
@@ -692,8 +700,11 @@ mod tests {
 	#[test]
 	fn names_that_are_not_file_names_still_make_one_bundle() {
 		let home = Path::new("/h");
-		let named =
-			|name: &str| AppIdentity { id: String::from("so.stencil.x"), name: name.to_owned() };
+		let named = |name: &str| AppIdentity {
+			id:   String::from("so.stencil.x"),
+			name: name.to_owned(),
+			icon: None,
+		};
 		let bundle = |name: &str| {
 			launcher_path(home, &named(name))
 				.file_name()

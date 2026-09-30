@@ -176,10 +176,9 @@ impl Screen {
 		}
 		self.cwd = path;
 		self.cwd_host = host;
-		self.events.push(Event::CwdChanged {
-			path: self.cwd.clone(),
-			host: self.cwd_host.clone(),
-		});
+		self
+			.events
+			.push(Event::CwdChanged { path: self.cwd.clone(), host: self.cwd_host.clone() });
 	}
 
 	/// OSC 8: `params;url`, where `params` is a colon separated list that may
@@ -362,6 +361,12 @@ impl Screen {
 				self.prompt_settings = PROMPT_REDRAWS_DEFAULT;
 				let mut kind = Prompt::Start;
 				parse_prompt_mark(&text[1..], &mut kind, &mut self.prompt_settings);
+				if kind == Prompt::Start {
+					// A capture the shell never ended with `D` ends here,
+					// before the prompt's row is marked (an unwrapped one
+					// moves the cursor).
+					self.lens_finish(0);
+				}
 				self.grid[self.cursor.row].prompt = kind;
 				if kind == Prompt::Start {
 					// The previous command's output ended here.
@@ -374,12 +379,13 @@ impl Screen {
 				// The prompt is over before the command's output arrives.
 				self.end_live_bar();
 				self.grid[self.cursor.row].prompt = Prompt::Output;
-				let cmdline = text
+				let (cmdline, expanded) = text
 					.get(2..)
 					.filter(|_| text.as_bytes().get(1) == Some(&b';'))
 					.filter(|rest| rest.starts_with("cmdline"))
-					.map_or_else(String::new, decode_cmdline);
+					.map_or_else(|| (String::new(), None), command_lines);
 				self.command_running = true;
+				self.lens_open(&cmdline, expanded.as_deref());
 				self.events.push(Event::CommandStarted { cmdline });
 			},
 			b'D' => {
@@ -388,6 +394,7 @@ impl Screen {
 					.filter(|_| text.as_bytes().get(1) == Some(&b';'))
 					.and_then(|rest| rest.parse::<i32>().ok())
 					.unwrap_or(0);
+				self.lens_finish(status);
 				self.finish_command(status);
 			},
 			_ => {},
@@ -591,6 +598,53 @@ fn parse_prompt_mark(text: &str, kind: &mut Prompt, settings: &mut PromptSetting
 			_ => {},
 		}
 	}
+}
+
+/// The typed and, when the shell sent one, the alias-expanded command line
+/// of a `133;C` mark's parameters: `cmdline=` (or `cmdline_url=`, which
+/// takes the rest of the mark as kitty does) and `cmdline_expanded=`, each
+/// `%q`-quoted and separated by unquoted `;`.
+fn command_lines(params: &str) -> (String, Option<String>) {
+	if params.starts_with("cmdline_url=") {
+		return (decode_cmdline(params), None);
+	}
+	let mut typed = String::new();
+	let mut expanded = None;
+	for param in split_quoted(params) {
+		match param.split_once('=') {
+			Some(("cmdline_expanded", value)) => expanded = Some(first_shell_word(value)),
+			Some(("cmdline" | "cmdline_url", _)) => typed = decode_cmdline(param),
+			_ => {},
+		}
+	}
+	(typed, expanded)
+}
+
+/// `text` split at every `;` outside shell quotes and backslash escapes.
+fn split_quoted(text: &str) -> Vec<&str> {
+	let mut out = Vec::new();
+	let mut quote: Option<u8> = None;
+	let mut start = 0;
+	let mut escaped = false;
+	for (i, byte) in text.bytes().enumerate() {
+		if escaped {
+			escaped = false;
+			continue;
+		}
+		match (quote, byte) {
+			(Some(b'\''), b'\'') | (Some(b'"'), b'"') => quote = None,
+			(Some(b'\''), _) => {},
+			(_, b'\\') => escaped = true,
+			(None, b'\'' | b'"') => quote = Some(byte),
+			(None, b';') => {
+				out.push(&text[start..i]);
+				start = i + 1;
+			},
+			_ => {},
+		}
+	}
+	out.push(&text[start..]);
+	out
 }
 
 /// with its quoting removed (the shells send the whole command line as one

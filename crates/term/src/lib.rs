@@ -16,11 +16,13 @@
 mod cell;
 mod clipboard;
 mod colors;
+pub mod completion;
 mod config;
 mod dnd;
 mod events;
 mod graphics;
 mod keys;
+mod lens;
 mod mods;
 mod mouse;
 mod notify;
@@ -56,6 +58,7 @@ pub use self::{
 		Scroll, placeholders_in_row,
 	},
 	keys::{Key, KeyAction, KeyEvent, Keypad, Media, ModifierKey, encode_key, encode_paste},
+	lens::{Invocation, LENS_CAP, LENS_TICK, Lens, Lenses, OutputLine},
 	mods::Mods,
 	mouse::{MouseAction, MouseButton, MouseEvent},
 	notify::{Notification, NotifyActions, NotifySupport, Occasion, ProgressState, Urgency},

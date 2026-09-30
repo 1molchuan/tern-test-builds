@@ -116,7 +116,9 @@ pub fn is_default_for_scheme(app: &AppIdentity, scheme: &str) -> bool {
 /// The `Info.plist` of a macOS bundle for `app`.
 ///
 /// It holds the identity, `version`, the
-/// bundle's `executable` name, `CFBundleURLTypes`, `CFBundleDocumentTypes`
+/// bundle's `executable` name, the `icon` file in `Contents/Resources`
+/// (`CFBundleIconFile`, without `.icns`), `CFBundleURLTypes`,
+/// `CFBundleDocumentTypes`
 /// and `UTExportedTypeDeclarations` for the types with a
 /// [`uti`](FileType::uti), `NSHighResolutionCapable`, `LSMinimumSystemVersion`
 /// 13.0.
@@ -125,8 +127,9 @@ pub fn info_plist(
 	associations: &Associations,
 	executable: &str,
 	version: &str,
+	icon: Option<&str>,
 ) -> String {
-	crate::plist::info_plist(app, associations, executable, version)
+	crate::plist::info_plist(app, associations, executable, version, icon)
 }
 
 /// A launch's open requests, taken out of its arguments.

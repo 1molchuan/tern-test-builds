@@ -1,0 +1,5 @@
+# Command lenses: `rg -n` as results grouped by file (path head, line-numbered snippets with the match marked).
+ready
+run "rg -n 'fn track_widths' crates/surface"
+wait 400
+shot lens-rg

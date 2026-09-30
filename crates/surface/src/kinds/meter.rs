@@ -160,6 +160,22 @@ pub fn parts(value: Option<f64>, raw: &[Value]) -> Vec<Part> {
 		.collect()
 }
 
+/// The tooltip a meter without a `title` shows: its labelled parts and
+/// their shares (`used 42% · cache 8%`), empty when none is labelled.
+pub fn tip(parts: &[Part]) -> String {
+	let mut tip = String::new();
+	for part in parts.iter().filter(|p| !p.label.is_empty()) {
+		let _ = write!(
+			tip,
+			"{}{} {:.0}%",
+			if tip.is_empty() { "" } else { " · " },
+			part.label,
+			part.value * 100.0
+		);
+	}
+	tip
+}
+
 /// Cells per block grid for size `size` (10 columns × rows).
 pub fn block_cells(size: &str) -> usize {
 	BLOCK_COLS
@@ -266,16 +282,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		None => ui.remove_attr(el, "data-level"),
 	}
 	if p.str("title").is_none() {
-		let mut tip = String::new();
-		for part in next.parts.iter().filter(|p| !p.label.is_empty()) {
-			let _ = write!(
-				tip,
-				"{}{} {:.0}%",
-				if tip.is_empty() { "" } else { " · " },
-				part.label,
-				part.value * 100.0
-			);
-		}
+		let tip = tip(&next.parts);
 		if tip.is_empty() {
 			ui.remove_attr(el, "title");
 		} else {
@@ -306,7 +313,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		}
 		st.cells.clear();
 		st.fills = match next.style {
-			Style::Bar => build_bar(ui, el, &next),
+			Style::Bar => build_bar(ui, el, &next.parts, &next.marks),
 			Style::Ring => build_ring(ui, el, &next),
 			Style::Blocks => {
 				let grid = ui.create(Tag::Div);
@@ -362,18 +369,24 @@ impl Part {
 	}
 }
 
-/// Builds a bar: the track with one element per part, then the marks.
-fn build_bar<A: 'static>(ui: &mut Ui<A>, el: NodeId, d: &Drawn) -> Vec<NodeId> {
+/// Builds a bar: the track with one element per part, then the marks (a
+/// table's meter cells draw theirs with it too, `kinds::data`).
+pub(crate) fn build_bar<A: 'static>(
+	ui: &mut Ui<A>,
+	el: NodeId,
+	parts: &[Part],
+	marks: &[Mark],
+) -> Vec<NodeId> {
 	let track = ui.create(Tag::Div);
 	ui.add_class(track, "sf-mt-track");
-	let mut fills = Vec::with_capacity(d.parts.len());
-	for (i, part) in d.parts.iter().enumerate() {
+	let mut fills = Vec::with_capacity(parts.len());
+	for (i, part) in parts.iter().enumerate() {
 		let f = ui.create(Tag::Div);
 		ui.toggle_class(f, "first", i == 0);
-		ui.toggle_class(f, "last", i + 1 == d.parts.len());
+		ui.toggle_class(f, "last", i + 1 == parts.len());
 		ui.add_class(
 			f,
-			if d.parts.len() > 1 || !part.token.is_empty() {
+			if parts.len() > 1 || !part.token.is_empty() {
 				"sf-mt-part"
 			} else {
 				"sf-mt-fill"
@@ -390,7 +403,7 @@ fn build_bar<A: 'static>(ui: &mut Ui<A>, el: NodeId, d: &Drawn) -> Vec<NodeId> {
 		ui.append(track, f);
 		fills.push(f);
 	}
-	for mark in &d.marks {
+	for mark in marks {
 		let t = ui.create(Tag::Div);
 		ui.add_class(t, "sf-mt-mark");
 		ui.set_style_prop(t, "left", &format!("{:.2}%", mark.at * 100.0));
@@ -407,7 +420,7 @@ fn build_bar<A: 'static>(ui: &mut Ui<A>, el: NodeId, d: &Drawn) -> Vec<NodeId> {
 }
 
 /// Positions the bar's parts side by side (growing from zero on `grow`).
-fn fill_bar<A: 'static>(ui: &mut Ui<A>, fills: &[NodeId], parts: &[Part], grow: bool) {
+pub(crate) fn fill_bar<A: 'static>(ui: &mut Ui<A>, fills: &[NodeId], parts: &[Part], grow: bool) {
 	let mut at = 0.0;
 	for (&f, part) in fills.iter().zip(parts) {
 		let left = format!("{:.2}%", at * 100.0);

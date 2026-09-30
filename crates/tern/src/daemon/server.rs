@@ -60,7 +60,21 @@ use crate::{
 		hub::{Access, Hub, Sink, expand_home},
 	},
 	profile,
+	settings::Settings,
 };
+
+/// What panes learn before a window says ([`Request::Surfaces`]):
+/// `settings`' native surfaces, command lenses and native completion, in
+/// the dark.
+fn surfaces_of(settings: &Settings) -> SurfaceEnv {
+	SurfaceEnv {
+		enabled:       settings.native_surfaces,
+		dark:          true,
+		reduce_motion: false,
+		lenses:        settings.command_lenses,
+		complete:      settings.native_completion,
+	}
+}
 
 /// How long the daemon lingers with no window and nothing running.
 const IDLE_EXIT: Duration = Duration::from_secs(10);
@@ -307,8 +321,13 @@ struct Daemon {
 	/// The daemon's own user at this machine (local windows' identity).
 	local:      Identity,
 	/// What the screens tell programs in the surface `hello` (the daemon's
-	/// screens answer it).
+	/// screens answer it), and whether new panes' shells get
+	/// `TERN_LENSES`/`TERN_COMPLETE`: the user's settings until a window
+	/// says ([`Request::Surfaces`]; kept in the state file).
 	surfaces:   SurfaceEnv,
+	/// A window said [`Self::surfaces`] (or the state file kept what one
+	/// said): saved with the state, overriding the settings next start.
+	told:       bool,
 	/// The surface clock's origin (TSP chunk timeouts, `elapsed` ages).
 	started:    Instant,
 	/// The state file.
@@ -376,6 +395,9 @@ fn serve_with(socket: &Path, signals: bool) -> io::Result<Option<i32>> {
 		stop::catch(&notes.poke)?;
 	}
 	let mut daemon = Daemon::new(socket, Store::new(state::path(socket)), notes.try_clone()?);
+	// Panes started before any window says (restored ones, scripts') follow
+	// the settings.
+	daemon.surfaces = surfaces_of(&Settings::load());
 	accept(listener, notes)?;
 	// Holding the socket, a state file left is a crashed daemon's.
 	if let Some(saved) = daemon.store.load() {
@@ -464,7 +486,8 @@ impl Daemon {
 			socket: socket.to_path_buf(),
 			listings: HashMap::new(),
 			local: Identity::local(),
-			surfaces: SurfaceEnv { enabled: true, dark: true, reduce_motion: false },
+			surfaces: surfaces_of(&Settings::default()),
+			told: false,
 			started: Instant::now(),
 			store,
 			dirty: false,
@@ -694,6 +717,7 @@ impl Daemon {
 			next_block: self.next_block,
 			layout,
 			theme: wire::encode_theme(&self.theme),
+			surfaces: self.told.then_some(self.surfaces),
 			panes,
 		})
 	}
@@ -709,6 +733,11 @@ impl Daemon {
 		self.next_block = self.next_block.max(saved.next_block);
 		if let Some(theme) = wire::decode_theme(&saved.theme) {
 			self.theme = theme;
+		}
+		// The restored shells get what the last window said.
+		if let Some(surfaces) = saved.surfaces {
+			self.surfaces = surfaces;
+			self.told = true;
 		}
 		let login: Vec<String> = profile::SHELL.1.iter().map(|a| (*a).to_owned()).collect();
 		let mut restored = Vec::new();
@@ -902,8 +931,11 @@ impl Daemon {
 					}
 				}
 			},
-			Request::Surfaces { enabled, dark, reduce_motion } => {
-				self.surfaces = SurfaceEnv { enabled, dark, reduce_motion };
+			Request::Surfaces { enabled, dark, reduce_motion, lenses, complete } => {
+				let surfaces = SurfaceEnv { enabled, dark, reduce_motion, lenses, complete };
+				self.dirty |= !self.told || surfaces != self.surfaces;
+				self.surfaces = surfaces;
+				self.told = true;
 				for pane in self.panes.values_mut() {
 					pane.term.screen_mut().set_surface_env(self.surfaces);
 				}
@@ -1266,7 +1298,7 @@ impl Daemon {
 		let cwd = Some(expand_home(&spawn.cwd))
 			.filter(|dir| dir.is_dir())
 			.unwrap_or_else(crate::session::home_dir);
-		let env = [
+		let mut env = vec![
 			(String::from(IDENTITY_ENV), identity.to_env()),
 			(String::from(PANE_ENV), spawn.pane.to_string()),
 			(String::from(PANE_SOCKET_ENV), self.socket.to_string_lossy().into_owned()),
@@ -1274,6 +1306,12 @@ impl Daemon {
 			// daemon's own environment came from.
 			(String::from(super::open::WINDOW_SOCKET_ENV), String::new()),
 		];
+		if self.surfaces.lenses {
+			env.push((String::from(crate::settings::LENSES_ENV), String::from("1")));
+		}
+		if self.surfaces.complete {
+			env.push((String::from(crate::settings::COMPLETE_ENV), String::from("1")));
+		}
 		let options = SpawnOptions {
 			program:           &program,
 			args:              &argv,

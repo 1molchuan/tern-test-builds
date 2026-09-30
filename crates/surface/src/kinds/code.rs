@@ -3,8 +3,10 @@
 //!
 //! Props: `text`, `lang` (a language name) or `path` (its grammar by file
 //! name), `numbers` (a gutter counting from `start`, default 1), `marks`
-//! (`[{line, tone}]`: `line` in the gutter's numbering; the row gets a tone
-//! bar and tint), `wrap` (soft-wrap instead of scrolling sideways).
+//! (`[{line, tone, ranges}]`: `line` in the gutter's numbering; the row gets
+//! a tone bar and tint, and the optional byte `ranges` (`[[start, end]…]`,
+//! e.g. search matches) a stronger tint), `wrap` (soft-wrap instead of
+//! scrolling sideways).
 //!
 //! DOM: `div.sf-code[.numbers][.wrap][.virtual] > div.sf-code-head (file
 //! icon + dim directory + file name; hidden without `path`) +
@@ -298,6 +300,8 @@ struct Gutter {
 	num:  Option<usize>,
 	/// The mark's tone.
 	tone: Option<String>,
+	/// The mark's emphasized byte ranges.
+	emph: Vec<Range<usize>>,
 }
 
 /// A mounted row.
@@ -337,8 +341,8 @@ struct CodeState {
 	numbers: bool,
 	/// The first line's number.
 	start:   usize,
-	/// Marked lines (by index) and their tones.
-	marks:   FxHashMap<usize, String>,
+	/// Marked lines (by index): tone and emphasized byte ranges.
+	marks:   FxHashMap<usize, (String, Vec<Range<usize>>)>,
 	/// Virtualized.
 	virt:    bool,
 	/// The mounted lines.
@@ -367,7 +371,7 @@ impl Lit for CodeState {
 		l.rev = self.rev;
 		let at = line.wrapping_sub(self.window.start);
 		if let Some(row) = self.rows.get_mut(at).filter(|r| r.index == line) {
-			paint_line(ui, row.txt, &l.text, l.spans.as_ref(), &[]);
+			paint_line(ui, row.txt, &l.text, l.spans.as_ref(), &row.gutter.emph);
 			row.rev = l.rev;
 		}
 	}
@@ -376,7 +380,8 @@ impl Lit for CodeState {
 impl CodeState {
 	/// The gutter of line `i`.
 	fn gutter(&self, i: usize) -> Gutter {
-		Gutter { num: self.numbers.then(|| self.start + i), tone: self.marks.get(&i).cloned() }
+		let (tone, emph) = self.marks.get(&i).cloned().unzip();
+		Gutter { num: self.numbers.then(|| self.start + i), tone, emph: emph.unwrap_or_default() }
 	}
 
 	/// Takes `text`: changed lines lose their spans; whether it changed.
@@ -434,11 +439,11 @@ impl CodeState {
 				},
 			};
 			let line = &self.lines[i];
-			if row.rev != line.rev {
-				paint_line(ui, row.txt, &line.text, line.spans.as_ref(), &[]);
+			let gutter = self.gutter(i);
+			if row.rev != line.rev || row.gutter.emph != gutter.emph {
+				paint_line(ui, row.txt, &line.text, line.spans.as_ref(), &gutter.emph);
 				row.rev = line.rev;
 			}
-			let gutter = self.gutter(i);
 			if row.gutter != gutter {
 				let num = gutter.num.map(|n| n.to_string()).unwrap_or_default();
 				ui.set_text(row.gut, &num);
@@ -503,8 +508,9 @@ fn build<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Dom {
 	Dom { head, path, lines, pads }
 }
 
-/// Marks by line index: `[{line, tone}]` with `line` counted from `start`.
-fn marks(p: Props<'_>, start: usize) -> FxHashMap<usize, String> {
+/// Marks by line index: `[{line, tone, ranges}]` with `line` counted from
+/// `start`; ranges sorted.
+fn marks(p: Props<'_>, start: usize) -> FxHashMap<usize, (String, Vec<Range<usize>>)> {
 	p.arr("marks")
 		.iter()
 		.filter_map(|v| {
@@ -514,7 +520,17 @@ fn marks(p: Props<'_>, start: usize) -> FxHashMap<usize, String> {
 				.str("tone")
 				.filter(|t| TONES.contains(t))
 				.unwrap_or("accent");
-			Some((index, tone.to_owned()))
+			let mut ranges: Vec<Range<usize>> = m
+				.arr("ranges")
+				.iter()
+				.filter_map(|r| {
+					let r = r.as_array()?;
+					let (s, e) = (r.first()?.as_u64()? as usize, r.get(1)?.as_u64()? as usize);
+					(s < e).then_some(s..e)
+				})
+				.collect();
+			ranges.sort_by_key(|r| r.start);
+			Some((index, (tone.to_owned(), ranges)))
 		})
 		.collect()
 }

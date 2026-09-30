@@ -23,6 +23,7 @@ stencil-files.workspace = true
 stencil-icons.workspace = true
 stencil-kit.workspace = true
 stencil-platform.workspace = true
+stencil-lens.workspace = true
 stencil-surface.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
@@ -65,6 +66,13 @@ js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys.workspace = true
+
+# The Windows executable's icon resource. A host-side dependency: Cargo
+# matches build dependencies' `cfg` against the host, so it can't be limited
+# to Windows targets without losing cross-compiled (cargo-xwin) builds;
+# `build.rs` does nothing for other targets.
+[build-dependencies]
+embed-resource.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
