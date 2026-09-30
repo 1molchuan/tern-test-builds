@@ -286,10 +286,10 @@
 .sf-chat-spine [data-role="omp.welcome.new"]{height:18px;padding:0 6px;border-radius:5px;font:500 11px/18px var(--sans);color:var(--t2);background:none;box-shadow:inset 0 0 0 1px var(--l2)}
 
 /* ---------- screen surfaces (apps, prefs, screen pickers) own the whole cover: no column, no rail */
-.tv-cover>.sf-chat-spine.sf-region.sf-main:not([data-role="omp.rewind"]){max-width:none;margin:0;padding:6px 0;gap:var(--sf-block-gap)}
-.tv-cover>.sf-chat-spine.sf-region.sf-main:not([data-role="omp.rewind"])::before{content:none}
-.tv-cover>.sf-chat-spine.sf-region.sf-main:not([data-role="omp.rewind"])>*{margin-left:0}
-.tv-cover>.sf-chat-spine.sf-region.sf-main:not([data-role="omp.rewind"])>:is(.sf,.sf-section,.sf-row,.sf-text,.sf-checklist,.sf-card:not([data-role^="omp.user"]):not([data-role="omp.welcome"]))::before{content:none}
+.tv-cover>.sf-chat-spine.sf-region.sf-main:not([data-surface="omp.rewind"]){max-width:none;margin:0;padding:6px 0;gap:var(--sf-block-gap)}
+.tv-cover>.sf-chat-spine.sf-region.sf-main:not([data-surface="omp.rewind"])::before{content:none}
+.tv-cover>.sf-chat-spine.sf-region.sf-main:not([data-surface="omp.rewind"])>*{margin-left:0}
+.tv-cover>.sf-chat-spine.sf-region.sf-main:not([data-surface="omp.rewind"])>:is(.sf,.sf-section,.sf-row,.sf-text,.sf-checklist,.sf-card:not([data-role^="omp.user"]):not([data-role="omp.welcome"]))::before{content:none}
 
 /* ---------- shared vocabulary: keycaps, tabs, buttons, lists */
 /* keycaps: 10.5px mono in a hairline ring (reference .src .more kbd) */

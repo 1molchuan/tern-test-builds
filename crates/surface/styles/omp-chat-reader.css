@@ -13,8 +13,8 @@
 .sf-chat-reader.sf-main>*{align-self:center;width:100%;max-width:720px}
 .sf-chat-reader.sf-main>.sf-card[data-role="omp.welcome"]{max-width:736px}
 /* the pane cover (prefs, full-screen apps, screen pickers) is a page of its own: no measure, edge to edge */
-.tv-cover .sf-chat-reader.sf-main:not([data-role="omp.rewind"]){align-items:stretch;gap:var(--sf-block-gap);padding:6px 0}
-.tv-cover .sf-chat-reader.sf-main:not([data-role="omp.rewind"])>*{align-self:stretch;max-width:none}
+.tv-cover .sf-chat-reader.sf-main:not([data-surface="omp.rewind"]){align-items:stretch;gap:var(--sf-block-gap);padding:6px 0}
+.tv-cover .sf-chat-reader.sf-main:not([data-surface="omp.rewind"])>*{align-self:stretch;max-width:none}
 
 /* ---------- user: a right-hand bubble */
 .sf-chat-reader .sf-card[data-role="omp.user"]{display:flex;flex-direction:column;align-items:flex-end;background:none;box-shadow:none;border-radius:0}

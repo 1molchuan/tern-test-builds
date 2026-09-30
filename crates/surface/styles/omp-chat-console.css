@@ -368,7 +368,7 @@
   font-size:var(--cn-fs,var(--sf-fs))!important;font-variant-numeric:tabular-nums}
 
 /* ---------- full-screen covers (apps, the prefs page, screen pickers) span the pane, off the transcript's measure */
-.tv-cover>.sf-chat-console.sf-main:not([data-role="omp.rewind"]){max-width:none;margin:0;padding-left:0}
+.tv-cover>.sf-chat-console.sf-main:not([data-surface="omp.rewind"]){max-width:none;margin:0;padding-left:0}
 
 /* ---------- frames: a hairline box on the pane's colour; no glass, rim light or drop */
 .sf-chat-console .pk-dim{-webkit-backdrop-filter:none;backdrop-filter:none}

@@ -676,6 +676,13 @@ impl View {
 		let mut changed = std::mem::take(&mut st.dirty);
 		if st.sf != surface.id() {
 			surface.id().clone_into(&mut st.sf);
+			// The `o` role names the page (`omp.rewind`): sheets style a
+			// screen by it. Not `data-role`, which the region nodes' props own.
+			if let Some(role) = surface.role() {
+				for &el in &st.regions {
+					ui.set_attr(el, "data-surface", role.to_owned());
+				}
+			}
 		}
 		// A new font or cell redraws every node; colours are CSS variables.
 		#[expect(
@@ -730,9 +737,6 @@ impl View {
 		// whose measure would centre and narrow it; it spans the pane.
 		let block = surface.mode() == SurfaceMode::Block;
 		for &el in &st.regions {
-			// The `o` role names the page (`omp.rewind`): sheets style a screen by
-			// it.
-			set_attr_opt(ui, el, "data-role", surface.role());
 			ui.toggle_class(el, "sf-still", env.reduce_motion);
 			ui.toggle_class(el, "sf-paused", !env.visible);
 			ui.toggle_class(el, "sf-unfocused", !env.focused);
