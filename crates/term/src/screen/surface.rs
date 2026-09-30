@@ -127,9 +127,14 @@ impl Screen {
 	}
 
 	/// Rows of the active grid in use: up to the cursor, the last row with
-	/// text and the last anchor row, whichever is lowest.
+	/// text and the last anchor row, whichever is lowest; all of them on a
+	/// main screen erased whole (`clear`) that hasn't scrolled since, whose
+	/// top row stays the view's top.
 	#[must_use]
 	pub fn used_rows(&self) -> u16 {
+		if self.cleared && !self.alt_screen() {
+			return u16::try_from(self.rows).unwrap_or(u16::MAX);
+		}
 		let content = self
 			.grid
 			.iter()

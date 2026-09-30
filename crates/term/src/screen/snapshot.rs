@@ -2,7 +2,8 @@
 //! what a window attaching to it restores to draw at once.
 //!
 //! [`Screen::save`] covers everything on screen: both grids (main and, while
-//! a full-screen program runs, alternate), the cursor and its saved copies,
+//! a full-screen program runs, alternate), whether the main one was cleared
+//! since it last scrolled, the cursor and its saved copies,
 //! the scroll region, modes, keyboard flags, character sets, tab stops,
 //! titles, the working directory, shell-integration state and hyperlinks.
 //! [`Screen::save_history`] is the scrollback: its cold pages are copied as
@@ -40,7 +41,10 @@ use crate::{
 };
 
 /// The first bytes of a screen snapshot (with its format version).
-const MAGIC: &[u8; 4] = b"TSS4";
+const MAGIC: &[u8; 4] = b"TSS5";
+/// The first bytes of a screen snapshot from before it carried whether the
+/// screen was cleared (which it reads like [`MAGIC`]: not cleared).
+const MAGIC_V4: &[u8; 4] = b"TSS4";
 /// The first bytes of a screen snapshot from before prompt bars were live
 /// (which it reads like [`MAGIC`]: its bars are past ones).
 const MAGIC_V3: &[u8; 4] = b"TSS3";
@@ -115,6 +119,7 @@ impl Screen {
 		}
 		w.uint(u64::from(self.surfaces.next));
 		w.bytes(&self.surfaces_snapshot());
+		w.bool(self.cleared);
 		w.0
 	}
 
@@ -126,7 +131,8 @@ impl Screen {
 	pub fn restore(bytes: &[u8], config: Config) -> Result<Self, Corrupt> {
 		let mut r = Reader::new(bytes);
 		let magic = r.take(4)?;
-		let carries_surfaces = magic == MAGIC || magic == MAGIC_V3 || magic == MAGIC_V2;
+		let carries_surfaces =
+			magic == MAGIC || magic == MAGIC_V4 || magic == MAGIC_V3 || magic == MAGIC_V2;
 		if !carries_surfaces && magic != MAGIC_V1 {
 			return Err(Corrupt);
 		}
@@ -204,6 +210,9 @@ impl Screen {
 		} else {
 			None
 		};
+		if magic == MAGIC {
+			s.cleared = r.bool()?;
+		}
 		if !r.done() {
 			return Err(Corrupt);
 		}
@@ -588,10 +597,13 @@ mod tests {
 	}
 
 	#[test]
-	fn snapshots_from_before_prompt_bars_and_live_bars_still_restore() {
+	fn snapshots_from_before_prompt_bars_live_bars_and_clears_still_restore() {
 		let s = busy();
-		for (magic, history_magic) in [(MAGIC_V2, HISTORY_MAGIC_V1), (MAGIC_V3, HISTORY_MAGIC_V2)] {
+		let old = [(MAGIC_V2, HISTORY_MAGIC_V1), (MAGIC_V3, HISTORY_MAGIC_V2), (MAGIC_V4, HISTORY_MAGIC)];
+		for (magic, history_magic) in old {
 			let mut screen = s.save();
+			// Older snapshots end before the cleared flag.
+			screen.pop();
 			screen[..4].copy_from_slice(magic);
 			let mut history = s.save_history();
 			history[..4].copy_from_slice(history_magic);

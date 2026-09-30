@@ -161,6 +161,7 @@ impl Screen {
 		self.bar_line_pushed(self.pushed, &line);
 		self.history.push_back(line);
 		self.pushed += 1;
+		self.cleared = false;
 		if let Some(key) = anchor {
 			self
 				.surface_anchors

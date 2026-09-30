@@ -457,6 +457,9 @@ impl Screen {
 		if how == 3 && !self.alt_screen() {
 			self.clear_history();
 		}
+		if how >= 2 && !self.alt_screen() {
+			self.cleared = true;
+		}
 	}
 
 	/// ED 22: copies the screen into the scrollback first
@@ -789,6 +792,24 @@ mod tests {
 		// ED 3 clears the scrollback too.
 		let s = screen(5, 3, "one\r\ntwo\r\nthree\r\nfour\x1b[3J");
 		assert_eq!(s.history_len(), 0);
+	}
+
+	#[test]
+	fn a_cleared_screen_keeps_every_row_in_use_until_it_scrolls() {
+		// `clear` (ED 2, no ED 3) over a scrollback, then a prompt on the top
+		// row: a view trimmed to the rows in use must not show the scrollback
+		// above it.
+		let mut s = screen(10, 4, &format!("{}\x1b[H\x1b[2J$ ", "x\r\n".repeat(8)));
+		assert!(s.history_len() > 0);
+		assert_eq!(s.used_rows(), 4);
+		let copy = Screen::restore(&s.save(), crate::Config::default()).expect("restores");
+		assert_eq!(copy.used_rows(), 4, "carried by snapshots");
+		// Scrolled, the screen is no longer a cleared one.
+		s.feed(b"1\r\n2\r\n3\r\n4\r\n5\x1b[2;1H\x1b[J");
+		assert_eq!(s.used_rows(), 2);
+		// A full-screen program's clears leave the main screen's rows alone.
+		s.feed(b"\x1b[?1049h\x1b[2J\x1b[?1049l");
+		assert_eq!(s.used_rows(), 2);
 	}
 
 	#[test]
