@@ -2,21 +2,24 @@
 # Publishes a build of a Stencil product to build.stencil.so from GitHub
 # Actions.
 #
-#   tools/build/upload.sh PRODUCT VERSION FILE:PLATFORM:ARCH...
+#   tools/build/upload.sh PRODUCT VERSION FILE:PLATFORM:ARCH[:KIND]...
 #
-#   tools/build/upload.sh tern 0.1.0 dist/Tern-0.1.0-macos-arm64.zip:macos:arm64
+#   tools/build/upload.sh tern 0.1.0 dist/Tern-0.1.0-macos-arm64.zip:macos:arm64 \
+#     dist/Tern-0.1.0-macos-arm64.dmg:macos:arm64:installer
 #
 # Authenticates with the job's GitHub OIDC token (the workflow needs
 # `permissions: id-token: write`) for audience $BUILD_AUDIENCE (default
 # build.stencil.so), declares the build with each file's name, size and
 # sha256, PUTs every file straight to R2 through the presigned URL the service
 # returns, then publishes the build. PLATFORM is macos, linux, linux-musl or
-# windows; ARCH is arm64, x86_64 or universal. $BUILD_URL (default
-# https://build.stencil.so) selects the service.
+# windows; ARCH is arm64, x86_64 or universal; KIND is archive (the default:
+# the portable package the app updates itself from) or installer (what people
+# download and run). $BUILD_URL (default https://build.stencil.so) selects the
+# service.
 set -euo pipefail
 
 if (($# < 3)); then
-	echo "usage: $0 PRODUCT VERSION FILE:PLATFORM:ARCH..." >&2
+	echo "usage: $0 PRODUCT VERSION FILE:PLATFORM:ARCH[:KIND]..." >&2
 	exit 2
 fi
 product=$1
@@ -42,14 +45,22 @@ token=$(request --header "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN"
 	"$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$(jq -rn --arg a "$audience" '$a | @uri')")
 token=$(jq -r .value <<<"$token")
 
-# Splits FILE:PLATFORM:ARCH into $file, $platform and $arch.
+# Splits FILE:PLATFORM:ARCH[:KIND] into $file, $platform, $arch and $kind,
+# from the right, so FILE may hold `:`. A last field naming a kind is KIND
+# (no arch is named archive or installer); otherwise KIND is archive.
 parse() {
-	arch=${1##*:}
-	local rest=${1%:*}
+	local spec=$1
+	kind=${spec##*:}
+	case $kind in
+	archive | installer) spec=${spec%:*} ;;
+	*) kind=archive ;;
+	esac
+	arch=${spec##*:}
+	local rest=${spec%:*}
 	platform=${rest##*:}
 	file=${rest%:*}
-	if [[ $file == "$1" || $platform == "$rest" || ! -f $file ]]; then
-		echo "$0: $1: expected FILE:PLATFORM:ARCH naming an existing file" >&2
+	if [[ $rest == "$spec" || $file == "$rest" || -z $platform || -z $arch || ! -f $file ]]; then
+		echo "$0: $1: expected FILE:PLATFORM:ARCH[:KIND] naming an existing file" >&2
 		exit 2
 	fi
 }
@@ -60,8 +71,8 @@ for spec in "$@"; do
 	size=$(stat -c%s "$file" 2>/dev/null || stat -f%z "$file")
 	sha256=$(shasum -a 256 "$file" | cut -d' ' -f1)
 	files=$(jq -c --arg name "$(basename "$file")" --arg platform "$platform" --arg arch "$arch" \
-		--argjson size "$size" --arg sha256 "$sha256" \
-		'. + [{name: $name, platform: $platform, arch: $arch, size: $size, sha256: $sha256}]' <<<"$files")
+		--arg kind "$kind" --argjson size "$size" --arg sha256 "$sha256" \
+		'. + [{name: $name, platform: $platform, arch: $arch, kind: $kind, size: $size, sha256: $sha256}]' <<<"$files")
 done
 
 created=$(jq -n --arg version "$version" --argjson files "$files" '{version: $version, files: $files}' |
@@ -84,4 +95,4 @@ published=$(request --retry 3 --header "Authorization: Bearer $token" \
 	--data-binary '' \
 	"$url/api/products/$product/builds/$id/publish")
 echo "published $product build $id"
-jq -r --arg url "$url" '.build.files[] | "  \($url)\(.url)"' <<<"$published"
+jq -r --arg url "$url" '.build.files[] | "  \(.kind)\t\($url)\(.url)"' <<<"$published"
