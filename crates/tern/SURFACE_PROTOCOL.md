@@ -80,6 +80,8 @@ ESC _ tsp;f;{"sf":"s1","s":812,"ops":[["text","a41","append"," and then the pars
 
    A terminal that answers DA1 without a `tsp;r` reply first doesn't support TSP. omp keeps its ANSI renderer.
 
+   `app` names the program. While any of its surfaces is open, Tern shows that program as the pane's (the Deck icon on its tab and in the ⌘K palette), even in a window that attached after the command started and never saw its command line. A screen snapshot replays the hello first, so the name survives (§14).
+
    **Optimistic start.** When the environment names Tern (`TERM_PROGRAM=tern`, item 3), outside a multiplexer and without `PI_TUI_NATIVE=0`, omp doesn't wait for the reply: its very first frame is `o` + `f`, sent on assumed v1 capabilities (every kind, the default `apc` and `credits`, `cols` from the terminal size, `dark` from what omp already detected, `reduceMotion` false). It takes raw input at once so the query goes out alongside the first frame and Tern's events aren't echoed by a cooked tty. The handshake still decides: the reply's `kinds`, `apc`, `credits`, `cell` and appearance replace the assumptions when it arrives (components re-describe, so missing kinds fall back); a DA1 answer without a reply, or no reply within 1 s of responsive event loop, closes the surface (`x`, `keep:false`) and repaints with the ANSI renderer, logging why. Without the variable (ssh, other terminals), omp paints ANSI until the reply switches it.
 2. **Reply.**
 

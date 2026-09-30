@@ -438,6 +438,25 @@ trait Pipe: Sized {
 impl<T> Pipe for T {}
 
 #[test]
+fn the_hello_names_the_program_while_it_listens_and_across_a_snapshot() {
+	let mut s = screen(80, 24, 100, 1 << 20);
+	s.feed(&msg("q", &json!({"q": "hello", "v": [1], "app": "omp"})));
+	s.take_replies();
+	assert_eq!(s.surfaces().app(), None, "no surface open yet");
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	assert_eq!(s.surfaces().app(), Some("omp"));
+	// A window attaching later restores the name without answering it.
+	let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+	assert_eq!(copy.surfaces().app(), Some("omp"));
+	assert!(copy.take_replies().is_empty());
+	// The shell's prompt: the program is gone, and so is its name.
+	s.feed(b"\x1b]133;A\x07$ ");
+	assert_eq!(s.surfaces().app(), None);
+	s.feed(&msg("o", &json!({"id": "s2"})));
+	assert_eq!(s.surfaces().app(), None, "a program that never said hello is nameless");
+}
+
+#[test]
 fn hello_is_answered_only_when_enabled_and_for_version_one() {
 	let hello = msg("q", &json!({"q": "hello", "v": [1], "app": "omp", "ver": "14.2.0"}));
 	let mut off = Screen::new(80, 24);

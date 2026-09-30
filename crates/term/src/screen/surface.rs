@@ -184,6 +184,7 @@ impl Screen {
 	/// something asks or opens a surface.
 	pub fn close_live_surfaces(&mut self) {
 		self.surfaces.gone = true;
+		self.surfaces.app = None;
 		let open: Vec<SurfaceId> = self
 			.surfaces
 			.list
@@ -205,6 +206,7 @@ impl Screen {
 	/// `gone` and starts over).
 	pub(super) fn discard_surfaces(&mut self) {
 		self.surfaces.gone = true;
+		self.surfaces.app = None;
 		let all: Vec<SurfaceId> = self
 			.surfaces
 			.list
@@ -302,6 +304,7 @@ impl Screen {
 				if !speaks {
 					return;
 				}
+				self.surfaces.app = body.get("app").and_then(Value::as_str).map(str::to_owned);
 				let (term, ver) = self.config.term_program.as_ref().map_or_else(
 					|| ("stencil-term".to_owned(), env!("CARGO_PKG_VERSION").to_owned()),
 					|p| (p.name.clone(), p.version.clone()),
@@ -898,8 +901,15 @@ impl Screen {
 	/// synthetic `o` binding its anchor row (`key=`), one `f` adding the
 	/// document with its settle hints, focus and suspension, and `x` for
 	/// closed ones. Closed surfaces come first so the open ones end up open.
-	/// `elapsed` ages are advanced to the current clock.
+	/// `elapsed` ages are advanced to the current clock. A listening
+	/// program's `hello` goes first, so the restored screen knows its name
+	/// ([`Surfaces::app`]; the restore drops the reply).
 	pub(super) fn surfaces_snapshot(&self) -> Vec<u8> {
+		let mut out = Vec::new();
+		if let Some(app) = self.surfaces.app() {
+			let hello = json!({"q": "hello", "v": [VERSION], "app": app});
+			out.extend_from_slice(&wire::encode("q", &hello));
+		}
 		let order = self
 			.surfaces
 			.list
@@ -919,7 +929,8 @@ impl Screen {
 					.iter()
 					.filter(|s| s.is_open() && s.buffer == Buffer::Alt),
 			);
-		self.surface_messages(order, false)
+		out.extend(self.surface_messages(order, false));
+		out
 	}
 
 	/// The main screen's inline surfaces and lens blocks as

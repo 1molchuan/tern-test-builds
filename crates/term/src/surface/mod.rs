@@ -370,6 +370,8 @@ pub struct Surfaces {
 	/// exiting, RIS) and nothing has asked (`q`) or opened (`o`) since: an
 	/// answer would reach the shell as typed text, so none is sent.
 	pub(crate) gone:      bool,
+	/// What the program's `hello` called it (`app`), until it is gone.
+	pub(crate) app:       Option<String>,
 }
 
 impl Surfaces {
@@ -442,6 +444,15 @@ impl Surfaces {
 	#[must_use]
 	pub fn live_id(&self) -> Option<SurfaceId> {
 		self.live().map(Surface::key)
+	}
+
+	/// The program speaking the protocol, by the name its `hello` gave
+	/// (`omp`), while it listens ([`Surfaces::listening`]): hosts show which
+	/// program runs in a pane after its command line is lost (a window that
+	/// attached after it started).
+	#[must_use]
+	pub fn app(&self) -> Option<&str> {
+		self.app.as_deref().filter(|_| self.listening())
 	}
 
 	/// Whether a program reads the events the host originates (acks, view
@@ -605,6 +616,7 @@ impl Surfaces {
 		self.chunks.reset();
 		self.awaiting.clear();
 		self.gone = true;
+		self.app = None;
 		keys
 	}
 }

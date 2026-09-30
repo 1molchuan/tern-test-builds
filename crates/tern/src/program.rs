@@ -1,9 +1,10 @@
 //! What runs in a pane, as an application of a catalogue, and a short name
 //! for it.
 //!
-//! [`Program::of`] reads the running command line (OSC 133;C), else the
-//! title the program set (OSC 0/2): `nvim`, `btop` and `lazygit` by their
-//! names, Claude Code by its `✳ Claude Code` title. Common tools have
+//! [`Program::of`] reads the name a surface-protocol program's `hello` gave
+//! (omp), else the running command line (OSC 133;C), else the title the
+//! program set (OSC 0/2): `nvim`, `btop` and `lazygit` by their names,
+//! Claude Code by its `✳ Claude Code` title. Common tools have
 //! their own entry (the Deck icon draws each with its own icon and tile,
 //! `view::deck`); the rest fall into a family (editor, monitor, agent,
 //! build) or [`Program::Other`]. A file block "runs" its file
@@ -82,12 +83,22 @@ pub enum Program {
 }
 
 impl Program {
-	/// The program pane `pane` runs: a file block's file, else its command
-	/// line's, else its title's (an unknown command may still title
-	/// itself), else the shell's.
+	/// The program pane `pane` runs: a file block's file, else the program
+	/// speaking the surface protocol by the name its `hello` gave (omp,
+	/// even when this window attached after it started and never saw its
+	/// command line), else its command line's, else its title's (an unknown
+	/// command may still title itself), else the shell's.
 	pub fn of(pane: &Pane) -> Self {
 		if let Some(block) = pane.file() {
 			return Self::File(block.glyph());
+		}
+		let app = pane
+			.term
+			.as_ref()
+			.and_then(|t| t.screen().surfaces().app())
+			.map(|app| Self::named(&app.to_lowercase()));
+		if let Some(program) = app.filter(|&p| p != Self::Other) {
+			return program;
 		}
 		let running = pane
 			.running
