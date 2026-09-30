@@ -1,0 +1,34 @@
+# Who may log in through `tern remote serve`, as which local user. Nothing
+# is allowed until a rule says so. Each [[allow]] names an identity — an SSH
+# key's SHA256 fingerprint (`ssh-keygen -lf key.pub`), a Tailscale login
+# (user@github) or a tagged node's first tag (tag:ci), or "*" for any — the
+# method that must have verified it ("ssh-key" or "tailscale"; either when
+# left out), and the users it may act as ("*" is any user except root, or
+# any other account with uid 0). SSH keys must also be listed in the target
+# user's ~/.ssh/authorized_keys.
+#
+# Tailscale identities count only with `tailscale = true`, and only for
+# connections that arrive on this host's Tailscale interface. Turn it on
+# only where nothing but tailscaled can deliver packets from tailnet
+# addresses (100.64.0.0/10, fd7a:115c:a1e0::/48): tailscaled's own firewall
+# rules on Linux, or an equivalent firewall elsewhere.
+#
+# A host without libpam refuses every login unless `pam = "optional"`.
+#
+# tailscale = true
+# pam = "optional"
+#
+# [[allow]]
+# method = "tailscale"
+# identity = "alice@github"
+# users = ["alice"]
+#
+# [[allow]]
+# method = "ssh-key"
+# identity = "*"
+# users = ["*"]
+#
+# [[allow]]
+# method = "ssh-key"
+# identity = "SHA256:qkBSm3pQ0yH0M0Z8n4y5c5b9ZrWm0Zp0n5b6Q1a2b3c"
+# users = ["root"]

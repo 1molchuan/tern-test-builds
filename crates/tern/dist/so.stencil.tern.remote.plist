@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Tern's remote service: logs clients in as local users and serves their
+     session daemons over QUIC (UDP 8376, and iroh through iroh.stencil.so).
+     Written by `tern remote install`. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>so.stencil.tern.remote</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@TERN@</string>
+		<string>remote</string>
+		<string>serve</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/var/log/tern-remote.log</string>
+</dict>
+</plist>

@@ -7,10 +7,12 @@ node_modules/
 **/.next/
 **/.next.test/
 **/out/
-**/build/
 
 # Production / bundler output
 **/dist/
+# Tern's remote-service install files (PAM, access policy, service units),
+# compiled in with include_str!.
+!/crates/tern/dist/
 
 # SolidStart / Vinxi (apps/web dev cache + production build)
 **/.vinxi/
