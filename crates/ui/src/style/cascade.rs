@@ -321,9 +321,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 			*k = blockified(*k);
 		}
 	}
-		ComputedStyle {
-		values: values.into(),
-		vars, reads_viewport: units.read_viewport }
+	ComputedStyle { values: values.into(), vars, reads_viewport: units.read_viewport }
 }
 
 /// Sets animated values over `style` with their `em` (against `style`'s font

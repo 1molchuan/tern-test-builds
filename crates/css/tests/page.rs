@@ -4,8 +4,9 @@ use std::collections::HashMap;
 
 use stencil_css::{
 	BgSize, DeclValue, Declaration, FilterFn, Length, MediaQuery, Property, PseudoClass, StyleRule,
-	Stylesheet, TimingFunction, TransitionTarget, Value, interpolate, pack_specificity,
-	parse_selectors, parse_stylesheet, parse_value, resolve_unresolved, substitute_vars,
+	Stylesheet, TimingFunction, TransitionTarget, Value, for_each_var, interpolate,
+	pack_specificity, parse_selectors, parse_stylesheet, parse_value, resolve_unresolved,
+	substitute_vars,
 };
 
 /// The page's stylesheet, verbatim.
@@ -228,6 +229,16 @@ fn missing_var_without_fallback_is_unresolvable() {
 	);
 	assert_eq!(substitute_vars("var(--b)", &lookup), None);
 	assert_eq!(substitute_vars("var(--mx,30%) -10%", &lookup).as_deref(), Some("30% -10%"));
+}
+
+#[test]
+fn var_references_include_fallbacks_but_not_strings() {
+	let mut names = Vec::new();
+	for_each_var(
+		"calc(var( --a) + var(--b-c, var(--d))) \"var(--e)\" /* var(--f) */ novar(--g) VAR(--h)",
+		|name| names.push(name.to_owned()),
+	);
+	assert_eq!(names, ["--a", "--b-c", "--d", "--h"]);
 }
 
 #[test]

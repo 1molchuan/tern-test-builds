@@ -212,7 +212,7 @@ pub type Vars = FxHashMap<Rc<str>, Rc<str>>;
 pub struct ComputedStyle {
 	/// Shared, so a style that only takes new custom properties
 	/// ([`cascade::custom_vars`]) keeps its values without copying them.
-	values:       Rc<[Value]>,
+	values:             Rc<[Value]>,
 	/// Custom properties in scope.
 	pub vars:           Rc<Vars>,
 	/// Some value read the viewport (`vw`/`vh`, resolved to px like every
@@ -1388,12 +1388,12 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 	let base = &n.style.base;
 	let hints = presentational_hints(n);
 	let input = CascadeInput {
-		matched: &n.style.cache.matched,
-		pseudo: None,
-		inline: &n.inline_style,
-		hints: &hints,
-		parent: n.parent.map(|p| &*doc.nodes[p].style.computed),
-		initial: &doc.styles.initial,
+		matched:  &n.style.cache.matched,
+		pseudo:   None,
+		inline:   &n.inline_style,
+		hints:    &hints,
+		parent:   n.parent.map(|p| &*doc.nodes[p].style.computed),
+		initial:  &doc.styles.initial,
 		viewport: doc.viewport,
 		blockify: false,
 		old_vars: Some(&base.vars),
@@ -1419,11 +1419,8 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 	if reads {
 		return Revar::Cascade;
 	}
-	let style = ComputedStyle {
-		values: Rc::clone(&base.values),
-		vars,
-		reads_viewport: base.reads_viewport,
-	};
+	let style =
+		ComputedStyle { values: Rc::clone(&base.values), vars, reads_viewport: base.reads_viewport };
 	Revar::Swapped(style, changed)
 }
 

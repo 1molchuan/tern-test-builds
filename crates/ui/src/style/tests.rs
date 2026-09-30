@@ -306,7 +306,11 @@ fn media_flip_restyles_only_what_flipped_rules_match() {
 	assert_eq!(px(&style(&mut doc, s), Property::Width), 244.0);
 	let restyled = restyled_by(&mut doc, |doc| doc.set_viewport(450.0, 500.0, 1.0));
 	assert!(restyled.contains(&doc.root()) && restyled.contains(&s), "{restyled:?}");
-	assert_eq!(px(&style(&mut doc, s), Property::Width), 224.0, "`:root` vars reach `var()` readers");
+	assert_eq!(
+		px(&style(&mut doc, s), Property::Width),
+		224.0,
+		"`:root` vars reach `var()` readers"
+	);
 }
 
 #[test]
@@ -330,7 +334,11 @@ fn changed_variables_recascade_only_their_readers() {
 	assert_eq!(px(&style(&mut doc, x), Property::Width), 226.0);
 	assert_eq!(rgba(style(&mut doc, p).color(Property::Color)), [1, 2, 3, 100]);
 	let filler = doc.children(p)[0];
-	assert_eq!(style(&mut doc, filler).var("--side"), Some("224px"), "non-readers take the new variables");
+	assert_eq!(
+		style(&mut doc, filler).var("--side"),
+		Some("224px"),
+		"non-readers take the new variables"
+	);
 	assert_eq!(style(&mut doc, w).var("--w"), Some("calc(224px + 2px)"));
 }
 
