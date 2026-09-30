@@ -140,8 +140,8 @@
 //! Everything happens on the main thread; the app receives a [`Host`] handle
 //! in every callback. The exceptions need no [`Host`] and run on any
 //! thread: [`trash`] (and [`untrash`]), the file system [`watch`]es, which
-//! deliver on threads of their own, and the [`user`]'s name, host and
-//! directories.
+//! deliver on threads of their own, the [`user`]'s name, host and
+//! directories, and the Windows [`console`] of a GUI-subsystem program.
 // Unix-domain sockets for the single-instance handoff on Windows.
 #![cfg_attr(windows, feature(windows_unix_domain_sockets))]
 
@@ -156,6 +156,8 @@ compile_error!("stencil-platform supports macOS, iOS, Windows, Linux (Wayland) a
 
 mod accelerator;
 mod associations;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod console;
 #[cfg_attr(
 	target_os = "macos",
 	allow(

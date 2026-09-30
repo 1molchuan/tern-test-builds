@@ -149,6 +149,9 @@ jobs:
                  echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/notary.p8"
               } >>"$GITHUB_ENV"
 
+         # Windows legs also build the tern.com console launcher
+         # (stencil-tern-console) for their arch and fetch the pinned NuGet
+         # ConPTY (conpty.dll, OpenConsole.exe) into the package.
          - name: Build and package
            env:
               MACOS_SIGN_IDENTITY: ${{ runner.os == 'macOS' && 'Developer ID Application' || '' }}

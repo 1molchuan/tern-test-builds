@@ -6522,6 +6522,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-tern-console"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "stencil-tern-web"
 version = "0.1.0"
 dependencies = [

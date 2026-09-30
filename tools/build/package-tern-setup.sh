@@ -5,7 +5,8 @@
 #
 #   tools/build/package-tern-setup.sh dist/Tern-0.1.0-windows-arm64.zip 0.1.0 arm64 dist
 #
-# ARCH is x86_64 or arm64. Unpacks ZIP (package-tern.sh's tern\ folder),
+# ARCH is x86_64 or arm64. Unpacks ZIP (package-tern.sh's tern\ folder:
+# tern.exe, tern.com, conpty.dll, OpenConsole.exe, assets\),
 # compiles tools/build/tern-setup.iss around it and writes
 # OUT_DIR/Tern-VERSION-windows-ARCH-setup.exe, printing its path last. Runs on
 # Windows (Git Bash) with Inno Setup 6.3 or later, installed through
@@ -41,10 +42,12 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 powershell.exe -NoProfile -Command \
 	"Expand-Archive -LiteralPath '$(cygpath -w "$zip")' -DestinationPath '$(cygpath -w "$stage")'" >&2
-if [[ ! -f $stage/tern/tern.exe ]]; then
-	echo "$0: $zip holds no tern/tern.exe" >&2
-	exit 1
-fi
+for file in tern.exe tern.com conpty.dll OpenConsole.exe; do
+	if [[ ! -f $stage/tern/$file ]]; then
+		echo "$0: $zip holds no tern/$file" >&2
+		exit 1
+	fi
+done
 
 name=Tern-$version-windows-$arch-setup
 # Git Bash would rewrite the /D… switches as paths.

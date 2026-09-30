@@ -313,7 +313,7 @@ fn local_api(path: &str, deadline: Instant) -> Result<Vec<u8>, String> {
 fn cli(args: &[&str], deadline: Instant) -> Result<Vec<u8>, String> {
 	for exe in CLIS {
 		let mut command = Command::new(exe);
-		command.args(args);
+		stencil_platform::console::windowless(&mut command).args(args);
 		match bounded(command, deadline) {
 			Err(Bounded::NotFound) => {},
 			Ok(out) => return Ok(out),

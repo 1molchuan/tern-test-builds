@@ -307,7 +307,9 @@ windows-collections = "0.3.2"
 windows-core = { version = "0.62.2", default-features = false }
 # The Win32 host (stencil-platform on Windows); Tern's session daemon on
 # Windows (named pipes, their DACL and the server's user, the pane's process
-# tree) and stencil-term's ConPTY panes (exit and foreground process).
+# tree), stencil-term's ConPTY panes (exit and foreground process), the
+# console a command-line `tern.exe` borrows (stencil-platform) and
+# stencil-tern-console, the `tern.com` launcher (a job object).
 windows-sys = { version = "0.61.2", features = [
 	"Win32_Foundation",
 	"Win32_Graphics_Dwm",
@@ -319,10 +321,12 @@ windows-sys = { version = "0.61.2", features = [
 	"Win32_Storage_FileSystem",
 	"Win32_System_ApplicationInstallationAndServicing",
 	"Win32_System_Com",
+	"Win32_System_Console",
 	"Win32_System_DataExchange",
 	"Win32_System_Diagnostics_Debug",
 	"Win32_System_Diagnostics_ToolHelp",
 	"Win32_System_IO",
+	"Win32_System_JobObjects",
 	"Win32_System_LibraryLoader",
 	"Win32_System_Memory",
 	"Win32_System_Ole",

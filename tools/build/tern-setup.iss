@@ -1,6 +1,8 @@
 ; Tern's Windows installer: a per-user Inno Setup 6 wizard, like VS Code's
 ; User Setup (no administrator rights). Built by tools/build/package-tern-setup.sh
-; from a portable package's tern\ folder:
+; from a portable package's tern\ folder (tern.exe, the GUI-subsystem app;
+; tern.com, the console launcher a typed `tern` runs; conpty.dll and
+; OpenConsole.exe, the ConPTY Tern's panes run on; assets\):
 ;
 ;   iscc /DAppVersion=0.1.0 /DArch=x64|arm64 /DSource=<dir with tern.exe>
 ;        /DOutputDir=<dir> /DOutputName=<file name without .exe> tern-setup.iss
@@ -12,8 +14,9 @@
 ; schemes and file types (`tern register`) and an Add/Remove Programs entry
 ; whose uninstaller undoes all of it. Tern then updates itself in that folder
 ; (crates/tern/src/update.rs); installing over a running Tern renames the
-; running executable and assets aside the way the updater does, so the
-; session daemon keeps every program alive.
+; running executables, ConPTY and assets aside the way the updater does, so
+; the session daemon (holding conpty.dll, running OpenConsole.exe per pane)
+; keeps every program alive.
 
 #ifndef AppVersion
   #error Pass /DAppVersion=...
@@ -82,7 +85,8 @@ Filename: "{app}\tern.exe"; Description: "Open Tern"; Flags: nowait postinstall 
 Filename: "{app}\tern.exe"; Parameters: "unregister"; Flags: runhidden; RunOnceId: "unregister"
 
 [UninstallDelete]
-; What installs and updates set aside (.tern.exe.old-*, .assets.old-*).
+; What installs and updates set aside (.tern.exe.old-*, .conpty.dll.old-*,
+; .assets.old-*, …).
 Type: filesandordirs; Name: "{app}\.*.old-*"
 Type: filesandordirs; Name: "{app}\.*.new-*"
 
@@ -132,8 +136,9 @@ begin
 end;
 
 { Renames Name in the install folder aside (.<name>.old-<stamp>), as the
-  updater does: a running tern.exe (a window, the session daemon) keeps
-  running from the renamed file, and the new one takes its place. }
+  updater does: a running tern.exe (a window, the session daemon), a
+  loaded conpty.dll or a running OpenConsole.exe keeps going from the
+  renamed file, and the new one takes its place. }
 procedure SetAside(Name, Stamp: String);
 var
   Existing: String;
@@ -149,6 +154,9 @@ var
 begin
   Stamp := GetDateTimeString('yyyymmddhhnnss', #0, #0);
   SetAside('tern.exe', Stamp);
+  SetAside('tern.com', Stamp);
+  SetAside('conpty.dll', Stamp);
+  SetAside('OpenConsole.exe', Stamp);
   SetAside('assets', Stamp);
   Result := '';
 end;

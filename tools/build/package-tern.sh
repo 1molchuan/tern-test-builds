@@ -18,8 +18,11 @@
 #            Tern-VERSION-TARGET.dmg: the disk image people install from
 #            (Tern.app beside an Applications link to drag it onto)
 #   Linux    Tern-VERSION-TARGET.tar.gz: tern/tern, tarred
-#   Windows  Tern-VERSION-TARGET.zip: tern/tern.exe, zipped (its installer
-#            is package-tern-setup.sh's)
+#   Windows  Tern-VERSION-TARGET.zip: tern/tern.exe (GUI subsystem: no
+#            console window), tern/tern.com (stencil-tern-console, the
+#            console launcher a typed `tern` runs), and tern/conpty.dll and
+#            tern/OpenConsole.exe (the pinned NuGet ConPTY, below), zipped
+#            (its installer is package-tern-setup.sh's)
 # Each carries assets/fonts where stencil-kit's assets::dir() finds them: the
 # bundle's Resources/assets, else an assets/ beside the executable.
 #
@@ -92,7 +95,9 @@ fi
 
 cd "$root"
 rustup target add "$triple" >&2
-cargo build -p stencil-tern --profile ci --locked --target "$triple" >&2
+packages=(-p stencil-tern)
+[[ $target == windows-* ]] && packages+=(-p stencil-tern-console)
+cargo build "${packages[@]}" --profile ci --locked --target "$triple" >&2
 bin=${CARGO_TARGET_DIR:-target}/$triple/ci/tern
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -199,6 +204,7 @@ windows-*)
 
 	mkdir -p "$stage/tern/assets"
 	cp "$bin.exe" "$stage/tern/tern.exe"
+	cp "$(dirname "$bin")/tern-console.exe" "$stage/tern/tern.com"
 	cp "$stage/conpty/$dll" "$stage/conpty/$console" "$stage/tern/"
 	cp -R assets/fonts "$stage/tern/assets/fonts"
 	artifact=$out/$name.zip

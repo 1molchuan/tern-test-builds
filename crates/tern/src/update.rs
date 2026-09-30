@@ -17,11 +17,13 @@
 //!
 //! What is installed where ([`Install`]): on macOS the `.app` bundle the
 //! executable runs from; elsewhere the entries of the package's `tern/`
-//! folder (the executable, `assets/`) in the executable's folder. Each old
+//! folder (the executable, `assets/`, on Windows also `tern.com`,
+//! `conpty.dll` and `OpenConsole.exe`) in the executable's folder. Each old
 //! entry is renamed aside to `.<name>.old-<stamp>` first (running programs,
-//! the session daemon among them, keep their open files), the new one
-//! renamed into place (copied across volumes), and a failure renames
-//! everything back. The next updater start deletes what was set aside.
+//! the session daemon and its `OpenConsole.exe`s among them, keep their
+//! open files), the new one renamed into place (copied across volumes), and
+//! a failure renames everything back. The next updater start deletes what
+//! was set aside.
 //!
 //! Every window is a process of its own, so what they share lives in
 //! `<cache>/updates/state.json` ([`Shared`]): when the last check was (a
@@ -260,6 +262,13 @@ pub struct Install {
 /// The executable's name inside a package's `tern/` folder.
 const PACKAGED_EXE: &str = if cfg!(windows) { "tern.exe" } else { "tern" };
 
+/// What a Windows package holds beside the executable and `assets/`
+/// (`tools/build/package-tern.sh`): the console launcher and the ConPTY
+/// panes run on (`conpty.dll`, loaded by the session daemon, starts an
+/// `OpenConsole.exe` per pane). An install replaces them like the rest.
+const SIDECARS: &[&str] =
+	if cfg!(windows) { &["tern.com", "conpty.dll", "OpenConsole.exe"] } else { &[] };
+
 impl Install {
 	/// Where the running executable is installed; the reason when it
 	/// cannot update itself (not packaged, or its folder is read-only).
@@ -407,7 +416,10 @@ impl Install {
 			.file_name()
 			.map(|n| n.to_string_lossy().into_owned())
 			.unwrap_or_default();
-		vec![exe, String::from("assets")]
+		[exe, String::from("assets")]
+			.into_iter()
+			.chain(SIDECARS.iter().map(|&n| n.to_owned()))
+			.collect()
 	}
 
 	/// Deletes what earlier installs set aside (on Windows an executable
@@ -577,7 +589,7 @@ fn unpack(archive: &Path, root: &Path) -> Result<(), String> {
 		c.arg("-xzf").arg(archive).arg("-C").arg(root);
 		c
 	};
-	let output = command
+	let output = stencil_platform::console::windowless(&mut command)
 		.stdin(Stdio::null())
 		.output()
 		.map_err(|e| format!("Couldn't unpack the update: {e}"))?;

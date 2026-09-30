@@ -28,6 +28,16 @@
 //!   in, starting Tern when none runs; `--wait` returns once they close, so
 //!   `EDITOR='tern open --wait'` works for `git commit`
 //!   (`stencil_tern::daemon::open`).
+//!
+//! On Windows `tern.exe` is a GUI-subsystem program, so launching Tern opens
+//! no console window. Its command-line modes print through the handles they
+//! were given (pipes, or the console `tern.com` hands down: the launcher in
+//! `crates/tern-console` that a typed `tern` runs, which waits for them);
+//! run as `tern.exe` from a console without any, they borrow that console
+//! (`stencil_platform::console::attach_parent`). A window opened through
+//! `tern.com` is handed to a fresh `tern.exe` (`hand_off`), so the
+//! console gets its prompt back and closing it leaves the window open.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::process::ExitCode;
 
@@ -35,7 +45,20 @@ use std::process::ExitCode;
 /// commands serve, inspect and drive sessions ([`stencil_tern::daemon`]);
 /// everything else is the app's command line.
 fn main() -> ExitCode {
-	match std::env::args().nth(1).as_deref() {
+	let command = std::env::args().nth(1);
+	#[cfg(windows)]
+	{
+		let launched = std::env::var_os(LAUNCHER_ENV).is_some();
+		// SAFETY: no other thread runs yet. The marker is for this process
+		// alone, not the daemon, windows and shells it starts.
+		unsafe { std::env::remove_var(LAUNCHER_ENV) };
+		if command.as_deref().is_some_and(is_command_line) {
+			stencil_platform::console::attach_parent();
+		} else if launched && hand_off() {
+			return ExitCode::SUCCESS;
+		}
+	}
+	match command.as_deref() {
 		#[cfg(not(target_arch = "wasm32"))]
 		Some("daemon") => stencil_tern::daemon::main(),
 		#[cfg(not(target_arch = "wasm32"))]
@@ -48,4 +71,52 @@ fn main() -> ExitCode {
 		Some(command) if stencil_tern::daemon::cli::handles(command) => stencil_tern::daemon::cli::main(),
 		_ => stencil_tern::view::world::main(),
 	}
+}
+
+/// Set by `tern.com` (`crates/tern-console`, which names it too) on the
+/// `tern.exe` it runs and waits for.
+#[cfg(windows)]
+const LAUNCHER_ENV: &str = "TERN_CONSOLE_LAUNCHER";
+
+/// Restarts a window launch that came through `tern.com` as a `tern.exe` of
+/// its own and says whether it did: the launcher waits for its child and
+/// ends it with the console, which suits commands but not windows. The new
+/// process leaves the launcher's job (`SILENT_BREAKAWAY_OK`). When it can't
+/// start, this process opens the window itself.
+#[cfg(windows)]
+fn hand_off() -> bool {
+	let Ok(exe) = std::env::current_exe() else {
+		return false;
+	};
+	let mut command = std::process::Command::new(exe);
+	command
+		.args(std::env::args_os().skip(1))
+		.stdin(std::process::Stdio::null())
+		.stdout(std::process::Stdio::null())
+		.stderr(std::process::Stdio::null());
+	command.spawn().is_ok()
+}
+
+/// Whether `tern COMMAND …` runs on the command line rather than opening a
+/// window: [`stencil_tern::daemon`]'s commands and the runtime's own
+/// (`stencil_window::cli::run`: `shot`, `serve`, `ctl`, `register`,
+/// `unregister`, `bundle`, `help`).
+#[cfg(windows)]
+fn is_command_line(command: &str) -> bool {
+	matches!(
+		command,
+		"daemon"
+			| "remote"
+			| "web"
+			| "whoami"
+			| "shot"
+			| "serve"
+			| "ctl"
+			| "register"
+			| "unregister"
+			| "bundle"
+			| "help"
+			| "-h"
+			| "--help"
+	) || stencil_tern::daemon::cli::handles(command)
 }
