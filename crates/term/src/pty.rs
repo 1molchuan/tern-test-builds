@@ -13,6 +13,8 @@
 //!
 //! wasm32 has no pseudoterminals or processes: there every terminal is remote.
 
+#[cfg(any(windows, test))]
+mod conpty_input;
 #[cfg(all(test, unix))]
 mod tests;
 #[cfg(windows)]
@@ -401,6 +403,10 @@ impl Terminal {
 			.master
 			.take_writer()
 			.map_err(|e| TermError::Io(e.to_string()))?;
+		// ConPTY's input parser drops APC strings: TSP replies and events
+		// travel to the program as OSC 877 instead.
+		#[cfg(windows)]
+		let writer: Box<dyn Write + Send> = Box::new(conpty_input::TspOverOsc::new(writer));
 		let term = Self {
 			backend:         Backend::Pty { master: pair.master, writer, child, unread: None },
 			inbox:           Arc::new(Mutex::new(Vec::new())),

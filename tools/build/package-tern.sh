@@ -23,6 +23,14 @@
 # Each carries assets/fonts where stencil-kit's assets::dir() finds them: the
 # bundle's Resources/assets, else an assets/ beside the executable.
 #
+# Windows' own ConPTY (conhost) re-renders a program's output and drops the
+# APC strings Tern's surface protocol travels in; the ConPTY Windows Terminal
+# ships passes them through. It comes from NuGet (Microsoft.Windows.Console.ConPTY,
+# the version and SHA-256 pinned below, checked before anything is taken
+# out of it): conpty.dll beside tern.exe, which portable-pty loads in
+# preference to the system's, and OpenConsole.exe beside the dll, which the
+# dll starts.
+#
 # The binary carries the commit it was built from ($TERN_BUILD_COMMIT, else
 # $GITHUB_SHA in CI): Tern updates itself to the newest build.stencil.so
 # build of another commit (crates/tern/src/update.rs). Unset outside CI, the
@@ -168,15 +176,36 @@ linux-*)
 	tar -C "$stage" -czf "$artifact" tern
 	;;
 windows-*)
+	conpty_version=1.24.260710001
+	conpty_sha256=175640566a3b59c4b132070ee96c2c77e5ab7edd2e92732a5eb3610bbf63d90e
+	case $target in
+	windows-x86_64) conpty_arch=x64 ;;
+	windows-arm64) conpty_arch=arm64 ;;
+	esac
+	# Windows' bsdtar reads the package (a zip) and, below, writes Tern's.
+	bsdtar=$(cygpath -u "$SYSTEMROOT")/System32/tar.exe
+	nupkg=$stage/conpty.nupkg
+	curl -fsSL -o "$nupkg" \
+		"https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/$conpty_version/microsoft.windows.console.conpty.$conpty_version.nupkg"
+	sum=$(sha256sum "$nupkg" | cut -d ' ' -f 1)
+	if [[ $sum != "$conpty_sha256" ]]; then
+		echo "$0: ConPTY $conpty_version has SHA-256 $sum, not $conpty_sha256" >&2
+		exit 1
+	fi
+	dll=runtimes/win-$conpty_arch/native/conpty.dll
+	console=build/native/runtimes/$conpty_arch/OpenConsole.exe
+	mkdir "$stage/conpty"
+	"$bsdtar" -x -f "$(cygpath -w "$nupkg")" -C "$(cygpath -w "$stage/conpty")" "$dll" "$console"
+
 	mkdir -p "$stage/tern/assets"
 	cp "$bin.exe" "$stage/tern/tern.exe"
+	cp "$stage/conpty/$dll" "$stage/conpty/$console" "$stage/tern/"
 	cp -R assets/fonts "$stage/tern/assets/fonts"
 	artifact=$out/$name.zip
 	rm -f "$artifact"
 	# Windows' bsdtar (the one the updater unpacks with) writes a zip with
 	# portable `/` paths, which PowerShell 5's Compress-Archive does not.
-	"$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -a -c -f "$(cygpath -w "$artifact")" \
-		-C "$(cygpath -w "$stage")" tern
+	"$bsdtar" -a -c -f "$(cygpath -w "$artifact")" -C "$(cygpath -w "$stage")" tern
 	;;
 esac
 echo "$artifact"

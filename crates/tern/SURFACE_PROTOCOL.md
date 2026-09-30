@@ -9,7 +9,7 @@ TSP lets a terminal program describe its UI as a tree of semantic components. Th
 | Question | Decision | Why |
 | --- | --- | --- |
 | At what level does omp describe its UI? | **A closed vocabulary of generic components** (card, text spans, markdown, code, diff, ANSI output, list, editor, status bar, spinner, …). Every node can carry a `role` (`omp.tool.bash`) that styling can target. | omp's agent-event model (`AgentSessionEvent`/`SessionEntry`, what collab-web renders) would force Tern to re-implement ~50 tool renderers, ~90 overlays and the status line, and to track every omp release. A component vocabulary keeps omp the authority on *what* to show while Tern owns *how*, and it works for any TUI, not only omp. |
-| Transport | **In-band APC on the pty** (`ESC _ tsp;… ESC \`). | Works over ssh. It stays ordered with every other byte the program writes. The Tern daemon (`crates/tern/src/daemon`) already tees raw pty bytes and snapshots the screen, so surfaces persist and re-attach with no second channel. omp already has an APC protocol with the same shape (the Glyph Protocol, `packages/tui/src/glyph-protocol.ts`, `ESC _ 25a1;…`). |
+| Transport | **In-band APC on the pty** (`ESC _ tsp;… ESC \`; into a Windows ConPTY, OSC 877, §2.1.1). | Works over ssh. It stays ordered with every other byte the program writes. The Tern daemon (`crates/tern/src/daemon`) already tees raw pty bytes and snapshots the screen, so surfaces persist and re-attach with no second channel. omp already has an APC protocol with the same shape (the Glyph Protocol, `packages/tui/src/glyph-protocol.ts`, `ESC _ 25a1;…`). |
 | Encoding | **UTF-8 JSON** in the APC body; base64 only for binary blobs. | JSON escapes every control character (`\u001b`, `\u0007`), so a body can never contain ESC or BEL. `stencil-term` treats 8-bit `0x9C` inside a string as payload, not a terminator (`crates/term/src/parser.rs` test `osc_terminators`), so raw UTF-8 is safe. JSON is also debuggable and native to omp. |
 | Who owns layout? | **Tern.** The program never measures text and never learns the width in cells, except for the fallback node (§8.12). | This is the whole point. |
 | Who owns animation? | **Tern.** Nodes declare motion (`spinner`, `shimmer`, `elapsed`); Tern runs the clock and honours Reduce Motion. | omp's frame timers (`Loader` at 30 fps, `shimmer.ts`, the thinking starburst) disappear, and so does their render traffic. |
@@ -61,6 +61,19 @@ ESC _ tsp ; <verb> [; <key>=<value>]* ; <body> ESC \
 | `e` | terminal → program | event (ack, pointer, toggle, resize, error, …) |
 
 Terminal → program messages travel on the pty's *input* side, like DA or OSC 11 replies. omp's `StdinBuffer` already reassembles APC strings up to 16 MiB (`packages/tui/src/stdin-buffer.ts:60`) before they reach key handling.
+
+#### 2.1.1 Windows: OSC 877 on a ConPTY's input
+
+On Windows the pty is a ConPTY, whose host (`OpenConsole.exe`/conhost) sits between Tern and the program in both directions.
+
+- **Terminal → program.** ConPTY's VT input parser discards SOS, PM and APC strings (microsoft/terminal `src/terminal/parser/stateMachine.cpp`, `StateMachine::_EventSosPmApcString`), so `ESC _ tsp;…` input never reaches the program. It passes every OSC string through raw (`InputStateMachineEngine::ActionOscDispatch` returns false and the string is flushed with `WriteStringRaw`). Tern therefore writes terminal → program messages into a ConPTY as
+
+  ```
+  ESC ] 877 ; tsp ; <verb> [; <key>=<value>]* ; <body> ESC \
+  ```
+
+  with the body byte-identical except for U+0080–U+009F: the parser takes C1 controls inside the string and U+009C would end it, so those code points (only ever inside a JSON string) travel as their JSON escapes `\u0080`…`\u009f`. `stencil-term` rewrites the stream in the ConPTY's input writer (`crates/term/src/pty/conpty_input.rs`), so screen replies, events and daemon-forwarded input are all covered and everything else is untouched. omp accepts both framings (and a BEL-terminated OSC 877) and hands the message on in APC form. 877 is only ever terminal → program; Tern never parses it in program output. Terminals on macOS and Linux keep APC.
+- **Program → terminal.** Messages stay APC. The inbox conhost of Windows re-renders the program's output and drops APC, so TSP needs the ConPTY that Tern bundles (`conpty.dll` and `OpenConsole.exe` from NuGet `Microsoft.Windows.Console.ConPTY`, installed next to `tern.exe`, which `portable-pty` loads in preference to the system one). That host writes the program's VT output to the terminal verbatim (`src/host/_stream.cpp`, `WriteCharsVT`) and leaves queries such as DA1 to the terminal, so the hello and its DA1 sentinel (§3) reach Tern in order and are answered in order. Without it, omp's hello goes unanswered, DA1 resolves the probe to no support and omp renders rows.
 
 ### 2.2 Example
 
@@ -359,7 +372,7 @@ Hover, scrolling, text selection, tooltips and the context menu are Tern-local. 
 | `error` | `s`, `op`, `msg` | A rejected op, a dropped chunk. |
 | `gone` | `ids` | Tern dropped these nodes or surfaces under its retention budget (§12), or an `adopt` found nothing. The program stops referencing them. |
 
-Events are APC on the input side: `ESC _ tsp;e;{…} ESC \`. omp's TUI routes complete `tsp` APC strings to the native backend before key matching, like `isGlyphProtocolSequence` today.
+Events are APC on the input side: `ESC _ tsp;e;{…} ESC \` (OSC 877 through a ConPTY, §2.1.1). omp's TUI routes complete `tsp` APC strings to the native backend before key matching, like `isGlyphProtocolSequence` today.
 
 **Only to a listening program.** Whatever the terminal sends is typed text to a shell, so it sends only what a program reads:
 
