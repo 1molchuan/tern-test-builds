@@ -79,7 +79,7 @@ pub use input::{
 	ScrollBlock, ScrollPhase, Shortcut, ShortcutError, SwipeDirection, TextPos,
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
-pub use paint::{PaintCx, Painter};
+pub use paint::{PaintCx, Painter, WindowCorners};
 pub use screenshot::Framing;
 pub use stencil_color as color;
 pub use stencil_css as css;

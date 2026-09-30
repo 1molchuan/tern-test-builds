@@ -137,7 +137,14 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 			doc.effect.playing = None;
 			renderer.remove_image(playing.image);
 		} else {
+			let clip = doc.window_corners().map(|c| c.shape(doc.viewport));
+			if let Some((rect, radii)) = clip {
+				doc.paint.scene.push_clip(rect, radii);
+			}
 			compose(&mut doc.paint.scene, &playing, t, doc.viewport);
+			if clip.is_some() {
+				doc.paint.scene.pop_clip();
+			}
 		}
 	}
 	let Some(effect) = doc.effect.pending.take() else {

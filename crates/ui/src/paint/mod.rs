@@ -49,6 +49,49 @@ pub use self::{
 };
 use crate::{ComputedStyle, Dirty, Document, ImageKey, NodeId, css::Property, gfx, text as txt};
 
+/// Rounded corners of the window the document fills, which the document
+/// draws itself ([`Document::set_window_corners`]): a window whose system
+/// frame is the app's own (Linux client-side decorations).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowCorners {
+	/// Corner radius in CSS px.
+	pub radius: f32,
+	/// What fills the rounded viewport under the document: the color the
+	/// window would otherwise be cleared to, since the corners outside it
+	/// must stay transparent.
+	pub fill:   Rgba,
+}
+
+impl WindowCorners {
+	/// The rounded viewport of a `width` × `height` document.
+	pub(crate) fn shape(self, [width, height]: [f32; 2]) -> (gfx::Rect, gfx::Radii) {
+		let rect = gfx::Rect::new(0.0, 0.0, width, height);
+		(rect, gfx::Radii::all(self.radius).clamped(&rect))
+	}
+}
+
+impl Document {
+	/// Rounds the viewport's corners (`None`: square, the default): every
+	/// scene then starts with the rounded viewport filled with
+	/// [`WindowCorners::fill`] and clips everything to it, screen transitions
+	/// ([`crate::effect`]) included, so the renderer clears the corners
+	/// outside it to transparent. Screenshots ([`crate::screenshot`]) keep
+	/// their own framing: the corners come out in the page's canvas color.
+	/// Takes effect with the next [`Document::scene`].
+	pub fn set_window_corners(&mut self, corners: Option<WindowCorners>) {
+		let corners = corners.filter(|c| c.radius > 0.0);
+		if self.paint.corners != corners {
+			self.paint.corners = corners;
+			self.paint.dirty = true;
+		}
+	}
+
+	/// The rounded viewport [`Document::set_window_corners`] set.
+	pub const fn window_corners(&self) -> Option<WindowCorners> {
+		self.paint.corners
+	}
+}
+
 /// Custom content painter installed with [`Document::set_painter`].
 pub type Painter = Rc<dyn Fn(&mut PaintCx<'_>)>;
 
@@ -189,6 +232,8 @@ pub struct PaintState {
 	pub dirty:     bool,
 	/// The last built display list.
 	pub scene:     gfx::Scene,
+	/// The window's rounded corners ([`Document::set_window_corners`]).
+	corners:       Option<WindowCorners>,
 	/// SVG filters referenced by `backdrop-filter: url(#id)` / `filter:
 	/// url(#id)`, keyed by id without `#`: displacement lenses the app
 	/// registers (the page's `#lens` / `#xlens`). Unregistered or not yet
@@ -376,6 +421,11 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	let mut fonts = std::mem::take(&mut doc.fonts);
 	scene.clear();
 	timed.clear();
+	let corners = doc.paint.corners.map(|c| (c.shape(doc.viewport), c.fill));
+	if let Some(((rect, radii), fill)) = corners {
+		scene.fill(rect, radii, &gfx::Paint::Solid(fill));
+		scene.push_clip(rect, radii);
+	}
 	let key = update(doc, &mut plan, built);
 	let animating = {
 		let mut e = emit::Emitter::new(
@@ -391,6 +441,9 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		e.run(&plan);
 		e.animating
 	};
+	if corners.is_some() {
+		scene.pop_clip();
+	}
 	caches.svgs.evict(renderer, frame);
 	caches.masks.evict(renderer, frame);
 	caches.ink.retain(|id, _| doc.nodes.contains_key(*id));
