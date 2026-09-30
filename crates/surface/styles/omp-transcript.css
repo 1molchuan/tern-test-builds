@@ -190,8 +190,7 @@
    read like the live one. The turn Enter continues from is `pick`: an accent bar down its blocks' left edge,
    one run across the gaps, under the omp.rewind.here caption the page scrolls to; what the rewind drops is
    `drop`, dimmed. At a fork the rest is a strip of branch columns, the current path first. */
-.sf-main[data-role="omp.rewind"]{padding:18px 0 32px;scroll-padding-top:24%;scroll-behavior:smooth}
-.sf-still.sf-main[data-role="omp.rewind"]{scroll-behavior:auto}
+.sf-main[data-surface="omp.rewind"]{padding:18px 0 32px;scroll-padding-top:24%}
 /* blocks keep their height: the page scrolls, it never squeezes a clipped block to nothing */
 .sf-main[data-surface="omp.rewind"]>*{flex-shrink:0}
 .sf-main[data-surface="omp.rewind"]>*,.sf-main[data-surface="omp.rewind"] [data-role="omp.rewind.branch"]>*{animation:none}

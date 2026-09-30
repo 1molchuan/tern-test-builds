@@ -49,7 +49,7 @@
 .tv-layer{position:absolute;inset:0;z-index:6;pointer-events:none}
 .tv-cover{position:absolute;inset:var(--tv-py) var(--tv-px);z-index:3;display:none;overflow:hidden;cursor:auto}
 .tv.covered .tv-cover{display:flex;flex-direction:column}
-.tv.covered .tv-rows,.tv.covered .tv-blocks,.tv.covered .tv-cursor,.tv.covered .tv-dock,.tv.covered .tv-layer{visibility:hidden}
+.tv.covered .tv-rows,.tv.covered .tv-blocks,.tv.covered .tv-cursor,.tv.covered .tv-dock,.tv.covered .tv-layer,.tv.covered .tv-back{visibility:hidden}
 .tv.scrolled .tv-back{bottom:calc(12px + var(--tv-dock-h,0px))}
 
 /* ---------- cursor and input */

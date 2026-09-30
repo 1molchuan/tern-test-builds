@@ -367,6 +367,10 @@ pub struct State {
 	pub folds:     FxHashMap<String, fold::Head>,
 	/// Last `reveal` serial handled.
 	reveal:        u64,
+	/// A screen surface's last `reveal`, kept in view while blocks above
+	/// it settle to their heights (see [`repin`]): the node, where it
+	/// lands, and `main`'s scroll after the last pin (`None`: not yet).
+	pin:           Option<(String, ScrollBlock, Option<[f32; 2]>)>,
 	/// Focused node drawn.
 	pub focus:     Option<String>,
 	/// Node shown as the find hit.
@@ -634,6 +638,7 @@ impl View {
 			spacing: (0.0, 0.0),
 			folds: FxHashMap::default(),
 			reveal: 0,
+			pin: None,
 			focus: None,
 			hit: None,
 			look: (0, 0, 0),
@@ -788,6 +793,7 @@ impl View {
 		changed |= refocus(&mut cx);
 		reveal(&mut cx);
 		changed |= fit_pass(&mut cx, viewport_moved);
+		repin(&mut cx);
 		changed
 	}
 
@@ -1754,18 +1760,37 @@ fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 		at = node.parent();
 	}
 	if surface.mode() == SurfaceMode::Screen {
-		if let Some(el) = cx.st.nodes.get(&r.id).map(|m| m.el) {
-			cx.ui.scroll_into_view(el, match r.at {
-				RevealAt::Start => ScrollBlock::Start,
-				RevealAt::End => ScrollBlock::End,
-				RevealAt::Nearest => ScrollBlock::Nearest,
-			});
-		}
+		let block = match r.at {
+			RevealAt::Start => ScrollBlock::Start,
+			RevealAt::End => ScrollBlock::End,
+			RevealAt::Nearest => ScrollBlock::Nearest,
+		};
+		cx.st.pin = Some((r.id.clone(), block, None));
 		return;
 	}
 	cx.st
 		.out
 		.push(Output::Reveal { id: r.id.clone(), at: r.at });
+}
+
+/// Scrolls a screen surface's `main` to its pinned `reveal` node, after
+/// the fits, on every sync: blocks above it keep settling to their
+/// heights (fits, highlighting, images) after the first scroll. A scroll
+/// the view didn't make (the wheel) unpins it.
+fn repin<A: HasUi>(cx: &mut Cx<'_, A>) {
+	let Some((id, block, at)) = cx.st.pin.take() else {
+		return;
+	};
+	let main = cx.st.regions[0];
+	if at.is_some_and(|a| a != cx.ui.node(main).scroll) {
+		return;
+	}
+	let Some(el) = cx.st.nodes.get(&id).map(|m| m.el) else {
+		return;
+	};
+	cx.ui.scroll_into_view(el, block);
+	let now = cx.ui.node(main).scroll;
+	cx.st.pin = Some((id, block, Some(now)));
 }
 
 /// Runs the fits due (see the module docs); true when any ran.

@@ -111,6 +111,7 @@ Everything in a live surface is editable at any time, including parts that scrol
 ```
 
 - `mode:"inline"` anchors the surface at the cursor row in the main screen. It flows with scrollback, which is how omp runs today. `mode:"screen"` fills the pane like the alternate screen and is used for omp's full-screen apps (`src/apps/*`, full-screen overlays). It is discarded on close whatever `keep` says, never kept.
+- **Role.** `o`'s `role` names the surface and is exposed on its three region elements as `[data-surface]`, so sheets style a screen by what it is: omp's session is `omp.session`, and its esc-esc rewind page is a screen surface with role `omp.rewind` (the replayed transcript, which the chat styles keep on their transcript measure instead of spanning the pane like other screens).
 - **Screen over inline.** A program that doesn't use the alternate screen (omp in native mode) shows a full-screen view by opening a screen surface while its inline surface is live. The screen surface *covers* the pane: the grid rows and the inline surface's `main`, `dock` and overlays are hidden, and pointer input, the caret and view events (`resize`, `visible`) go to the screen surface. It never closes or changes the inline surface. The inline document, `dock`, `layer`, focus and frame sequence stay as they were, and frames addressed to the inline surface are still applied (the program usually sends none while covered). When the screen surface closes, the inline surface shows again exactly as it was and takes the caret and events back. Nothing has to be resent.
 - **Replacement.** A buffer holds at most one live surface of each mode. A new `o` replaces the buffer's live surface of the same mode: an inline one is closed as if `keep:true`, a screen one is discarded. A new inline `o` (a program starting its session) also discards any screen surface still covering the buffer. A screen `o` never touches the inline surface.
 - `x` with `{"id":"s1","keep":true}` closes the surface: the live-only regions (§4.3 `dock`, overlays, focus) are removed and the `main` document stays in scrollback until the shell's next prompt (**Back at the prompt**). `keep:false` removes it.
@@ -147,6 +148,8 @@ A surface's root has three optional children with fixed ids:
 - `dock`: sticky at the pane's bottom edge while the surface is live (omp's editor, status line, HUDs, working indicator). It is removed on close. The pane's scroll view lays out `main` above it and keeps the tail visible (tail-lock) until the user scrolls up; a plain Return in an editor in `dock` (omp sending a prompt) tail-locks it again.
 - `layer`: overlays (§8.7), floating above everything and removed on close.
 
+A screen surface's regions share the cover: `main` takes its height and scrolls itself (a `reveal` scrolls it, not the pane, and keeps the node there while the blocks above it settle to their heights, until the user scrolls), and its `dock` sits under `main` (omp's rewind bar).
+
 **Aside** (feature `aside`). A `prefs` node in an inline surface's `layer` is a sheet docked at the pane's right edge, not an overlay: the pane reserves the width of the terminal's own settings sheet for it (Tern: the width the user dragged its Settings sheet to, 440 px by default; at most 60 % of the pane), the grid rows, `main` and `dock` end beside it, and the program gets the narrower `cols` in a `resize`. The transcript stays live and scrollable next to the sheet; keys still go wherever the program's `focus` says. Closing the node (or the surface) gives the width back. omp's `/settings` opens this way when the terminal advertises `aside`, and as a screen surface's `main` (a full page over the pane) otherwise.
 
 ## 5. Document model
@@ -171,7 +174,7 @@ A frame is `{"sf": surface, "s": seq, "ops": [op…]}`, applied atomically: Tern
 | `del` | `["del", id]` | Remove a subtree. |
 | `settle` | `["settle", id]` | A hint that the subtree is unlikely to change soon. Tern may flatten it to a cached layer and free its per-node view state. Any later op on the subtree (from any depth) transparently re-materializes it; `settle` never restricts what the program may do. |
 | `focus` | `["focus", id\|null]` | The node that owns the caret and IME (an `editor`/`input`), or none. |
-| `reveal` | `["reveal", id, "start"\|"end"\|"nearest"]` | Scroll a node into view (selected list items, search hits). |
+| `reveal` | `["reveal", id, "start"\|"end"\|"nearest"]` | Scroll a node into view (selected list items, search hits, the rewind page's caption). `start` honours the scroller's `scroll-padding`. |
 | `suspend`/`resume` | `["suspend"]` / `["resume"]` | §4.1. |
 
 Ops address nodes by id alone, so updating a node in scrollback costs the same as updating one on screen: `["set","t9",{"collapsed":false}]` expands a tool card wherever it is. A frame that references an unknown id or has a kind outside the vocabulary is rejected *op by op*, not as a whole frame. Each rejected op yields `{"ev":"error","s":…,"op":i,"msg":…}`.
@@ -184,6 +187,7 @@ Ops address nodes by id alone, so updating a node in scrollback costs the same a
 | `key` | string | Stable identity for view state that must survive a rebuild with new ids (collapse, scroll), e.g. a tool call id. |
 | `tone` | `neutral`\|`accent`\|`info`\|`success`\|`warning`\|`error`\|`pending`\|`muted`\|`user` | Semantic colour of the node's chrome (card ring, badge, status dot). |
 | `hidden` | bool | Keep the node mounted but not laid out (cheap toggling). |
+| `mark` | `pick`\|`drop` | Transient selection state drawn over the node without restyling it, exposed as `[data-mark]`: on omp's rewind page `pick` marks the turn Enter continues from (an accent bar down the blocks' left edge, adjacent picks one run) and `drop` dims what the rewind discards. |
 | `grow`, `shrink`, `basis` | number, number, `auto`\|`content`\|fraction | Flex participation inside `row`/`col`. |
 | `min`, `max` | `{"w":…, "h":…}` in `ch`/`lines`/fraction units (`"40ch"`, `"10lines"`, `0.4`) | Size bounds. Never pixels or cells. |
 | `actions` | `{"click": act, "dblclick": act, "menu": [act…]}` | Pointer affordances (§11). |
