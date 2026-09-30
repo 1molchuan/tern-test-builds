@@ -5,7 +5,10 @@ name: Tern
 # workspace, and publishes the eight packages as one build to
 # build.stencil.so (tools/build/upload.sh), where granted Stencil accounts
 # download them. The binaries carry $GITHUB_SHA (package-tern.sh): installed
-# Tern updates itself to the newest build of another commit.
+# Tern updates itself to the newest build of another commit from the
+# portable archives (.zip, .tar.gz); people install from the installers: a
+# signed and notarized .dmg on macOS, a per-user setup .exe on Windows
+# (package-tern-setup.sh), the .tar.gz itself on Linux.
 on:
    push:
       branches: [main]
@@ -172,6 +175,8 @@ jobs:
                  ~/.cargo/git/db
               key: tern-${{ matrix.target }}-${{ needs.version.outputs.cache-epoch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
+         # macOS: the .zip installed Terns update from and the .dmg people
+         # install from; elsewhere the portable package alone.
          - uses: actions/upload-artifact@v4
            with:
               name: tern-${{ matrix.target }}
@@ -180,9 +185,45 @@ jobs:
               if-no-files-found: error
               compression-level: 0
 
+   # The per-user Windows installers, wrapped around the portable packages on
+   # one x86-64 runner (Inno Setup compiles for either architecture).
+   windows-installer:
+      name: Windows installers
+      needs: [version, build]
+      runs-on: windows-2025
+      defaults:
+         run:
+            shell: bash
+      steps:
+         - uses: actions/checkout@v4
+
+         # The installer's icon.
+         - name: Fetch LFS assets
+           run: git lfs pull --include "crates/tern/assets/icon/**"
+
+         - uses: actions/download-artifact@v4
+           with:
+              pattern: tern-windows-*
+              path: dist
+              merge-multiple: true
+
+         - name: Build the installers
+           run: |
+              version="${{ needs.version.outputs.version }}"
+              for arch in x86_64 arm64; do
+                 tools/build/package-tern-setup.sh "dist/Tern-$version-windows-$arch.zip" "$version" "$arch" setup
+              done
+
+         - uses: actions/upload-artifact@v4
+           with:
+              name: tern-windows-setup
+              path: setup/Tern-*-setup.exe
+              if-no-files-found: error
+              compression-level: 0
+
    publish:
       name: Publish to build.stencil.so
-      needs: [version, build]
+      needs: [version, build, windows-installer]
       runs-on: ubuntu-24.04
       permissions:
          contents: read
@@ -197,16 +238,24 @@ jobs:
               path: dist
               merge-multiple: true
 
-         # Tern-<version>-<platform>-<arch>.<ext>: the platform may hold a
-         # dash (linux-musl), the arch does not.
+         # Tern-<version>-<platform>-<arch>[-setup].<ext>: the platform may
+         # hold a dash (linux-musl), the arch does not. Disk images and
+         # setup programs are installers; zips and tarballs the archives
+         # installed Terns update from.
          - name: Upload
            run: |
               version="${{ needs.version.outputs.version }}"
               specs=()
               for file in dist/Tern-"$version"-*; do
                  target=${file#dist/Tern-"$version"-}
+                 kind=archive
+                 case $target in
+                 *.dmg | *-setup.exe) kind=installer ;;
+                 esac
                  target=${target%.zip}
                  target=${target%.tar.gz}
-                 specs+=("$file:${target%-*}:${target##*-}")
+                 target=${target%.dmg}
+                 target=${target%-setup.exe}
+                 specs+=("$file:${target%-*}:${target##*-}:$kind")
               done
               tools/build/upload.sh tern "$version" "${specs[@]}"
