@@ -19,7 +19,7 @@ html.tabs-v .tn-vt{animation:vtIn .38s var(--out)}
 html .tn-vt.tn-vt-ghosts{position:absolute;inset:0;z-index:3;overflow:visible;pointer-events:none;animation:none}
 @keyframes vtIn{from{opacity:0;transform:translateX(-10px)}}
 .tn-vt .nav-row{gap:9px}
-.tn-vt .nav-row .dk{--dk:18px}
+.tn-vt .nav-row .tn-dk{--dk:18px}
 /* hits are tinted, never heavier, so matched text keeps its width */
 .tn-vt .nav-row .lbl mark{background:rgba(var(--accent-rgb),.16);color:var(--accent-ink);font-weight:inherit;border-radius:3px}
 .tn-vt .g-sp-cur .nav-head{color:var(--t2)}

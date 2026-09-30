@@ -51,7 +51,7 @@
 /* label: Deck icon · title · alert or live dot */
 .tp-label{display:flex;align-items:center;gap:7px;height:30px;padding:0 2px;font-size:12.5px;color:var(--t2)}
 .tp-dk{display:inline-flex;flex:none}
-.tp-dk .dk{--dk:16px}
+.tp-dk .tn-dk{--dk:16px}
 .tp-t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500;letter-spacing:-.003em}
 .tp-card.cur .tp-t{color:var(--t1)}
 .tp-meta{flex:none;display:inline-flex;align-items:center}

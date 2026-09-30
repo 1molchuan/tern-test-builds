@@ -43,7 +43,7 @@ html.lay-studio .tn-session-tab .ico{width:15px;height:15px;color:inherit}
 html.lay-studio .tn-session-tab:hover{color:var(--t1)}
 
 html.lay-studio .tt{flex:1 1 0;min-width:84px;max-width:400px;height:28px;padding:0 12px 0 8px;gap:9px;border-radius:999px;color:var(--t2)}
-html.lay-studio .tt>.dk{display:inline-block;--dk:18px}
+html.lay-studio .tt>.tn-dk{display:inline-block;--dk:18px}
 html.lay-studio .tt .tx{flex:0 1 auto}
 html.lay-studio .tt .nm{max-width:none}
 html.lay-studio .tt::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:1px;background:var(--l2);pointer-events:none}

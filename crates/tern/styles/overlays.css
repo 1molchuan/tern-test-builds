@@ -13,7 +13,7 @@
 .tn-pl-list{max-height:min(460px,58vh);padding:4px 8px 8px}
 .tn-cmdk .ck-group{padding:12px 10px 6px;font-size:11.5px;font-weight:500;color:var(--t3)}
 .tn-pl-item{height:40px;gap:11px;padding:0 10px 0 8px}
-.tn-pl-item .ck-ic .ico{width:14px;height:14px}
+.tn-pl-item .ck-ic>.ico{width:14px;height:14px}
 .tn-pl-item[aria-selected=true] .ck-ic{color:var(--t1);box-shadow:inset 0 0 0 1px var(--l3)}
 .tn-pl-item .ck-label{font-size:13.5px}
 .tn-pl-item .ck-sub{font-size:11.5px}

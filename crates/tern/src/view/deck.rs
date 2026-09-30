@@ -217,9 +217,9 @@ const fn from_class(depth: usize) -> &'static str {
 	}
 }
 
-/// Appends one `.dk-c` tile for `card` at `depth` to deck `root`.
+/// Appends one `.tn-dk-c` tile for `card` at `depth` to deck `root`.
 fn tile(ui: &mut Ui<Tern>, root: NodeId, card: &Card, depth: usize) -> NodeId {
-	let node = ui!(ui, root => <span class="dk-c">{glyph(card.program)}</span>).root;
+	let node = ui!(ui, root => <span class="tn-dk-c">{glyph(card.program)}</span>).root;
 	ui.add_class(node, depth_class(depth));
 	ui.add_class(node, finish(card.program));
 	ui.toggle_class(node, "busy", card.busy);
@@ -227,12 +227,12 @@ fn tile(ui: &mut Ui<Tern>, root: NodeId, card: &Card, depth: usize) -> NodeId {
 	node
 }
 
-/// Appends deck `deck` to `parent` as a decorative `span.dk` (18 px; CSS
+/// Appends deck `deck` to `parent` as a decorative `span.tn-dk` (18 px; CSS
 /// `--dk` resizes it) and returns it. With `before`, the deck last shown
 /// for the same tab, new cards slide in, gone ones slide out and moved ones
 /// glide.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, deck: &Deck, before: Option<&Deck>) -> NodeId {
-	let root = ui!(ui, parent => <span class="dk" aria-hidden="true"/>).root;
+	let root = ui!(ui, parent => <span class="tn-dk" aria-hidden="true"/>).root;
 	let shown = deck.cards.len().min(MAX_CARDS);
 	ui.add_class(root, match shown {
 		0 | 1 => "n1",
@@ -267,7 +267,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, deck: &Deck, before: Option<&Dec
 	}
 	// Pictures in picture: a small floating card in the corner.
 	if deck.pips > 0 {
-		let mark = ui!(ui, root => <span class="dk-pip"/>).root;
+		let mark = ui!(ui, root => <span class="tn-dk-pip"/>).root;
 		ui.toggle_class(mark, "in", before.is_some_and(|b| b.pips == 0));
 	}
 	root

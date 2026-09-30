@@ -49,7 +49,7 @@ html.bare .tn-find.below-head{margin-top:0}
   font-size:12.5px;color:var(--t3);white-space:nowrap;transition:background .15s var(--ease),color .15s var(--ease)}
 .tt:hover{color:var(--t1);background:var(--l1)}
 .tt.on{color:var(--t1);background:var(--l1)}
-.tt>.dk{display:none;--dk:16px}
+.tt>.tn-dk{display:none;--dk:16px}
 .tt .tx{display:flex;flex-direction:column;min-width:0}
 .tt .nm{max-width:220px;overflow:hidden;text-overflow:ellipsis}
 .tt .sub{display:none}
@@ -105,7 +105,7 @@ html.lay-rail #tabbar{top:0;left:0;bottom:0;width:212px;flex-direction:column;al
 html.lay-rail .tb-in{flex-direction:column;align-items:stretch;gap:0;min-height:0}
 html.lay-rail .tb-tabs{flex-direction:column;align-items:stretch;gap:2px;min-height:0;margin:-10px 0;padding:10px 0;overflow-y:auto;scrollbar-width:none}
 html.lay-rail .tt{flex:none;height:46px;padding:0 12px;gap:10px;border-radius:10px 0 0 10px;color:var(--t2)}
-html.lay-rail .tt>.dk{display:inline-block;--dk:20px}
+html.lay-rail .tt>.tn-dk{display:inline-block;--dk:20px}
 html.lay-rail .tt .tx{flex:1;gap:1px}
 html.lay-rail .tt .nm{max-width:none;font-size:13px;font-weight:500}
 html.lay-rail .tt .sub{display:block;overflow:hidden;text-overflow:ellipsis;font:11px var(--mono);color:var(--t3)}
