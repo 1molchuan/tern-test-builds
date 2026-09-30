@@ -5,11 +5,13 @@
 //! outside any repository never runs git, and a pure Jujutsu workspace shows
 //! no git part) and summarizes it (`GitRepo::summary`: one `git status`).
 //! One worker thread does the reading. The session tells it which
-//! directories are on screen ([`GitInfo::watch`]), asks again for one when
-//! something may have changed there ([`GitInfo::refresh`]: the shell
-//! reported a new directory, or a command finished), and the worker reads
-//! every watched directory again each [`POLL`] (edits from an editor or
-//! another window). A directory coming into sight is always sent, after
+//! directories are on screen once per poll ([`GitInfo::watch`]); one coming
+//! into sight is read then (a pane that changed directory included). A
+//! command finishing marks its directory to read again
+//! ([`GitInfo::refresh`]), and the mark travels with the next watch, so one
+//! poll's reasons for reading a directory cost one `git status`. The worker
+//! also reads every watched directory each [`POLL`] (edits from an editor
+//! or another window). A directory coming into sight is always sent, after
 //! that only a result that differs from the last one; a send wakes the
 //! window, and [`GitInfo::poll`] takes it on the UI thread.
 //!
@@ -52,13 +54,12 @@ pub fn root_of(path: &Path) -> Option<PathBuf> {
 		.map(Path::to_path_buf)
 }
 
-/// A request to the worker.
+/// A request to the worker: the directories on screen (those new to it are
+/// read now) and which of them to read again.
 #[cfg(not(target_arch = "wasm32"))]
-enum Ask {
-	/// These directories are on screen.
-	Watch(Vec<PathBuf>),
-	/// Read this one again now.
-	Refresh(PathBuf),
+struct Ask {
+	watched: Vec<PathBuf>,
+	stale:   Vec<PathBuf>,
 }
 
 /// A directory and what it shows (`None`: not in a git checkout).
@@ -78,6 +79,9 @@ pub struct GitInfo {
 	known:   HashMap<PathBuf, Option<Summary>>,
 	/// The directories on screen, as last told.
 	watched: Vec<PathBuf>,
+	/// Watched directories to read again, sent with the next watch.
+	#[cfg(not(target_arch = "wasm32"))]
+	stale:   Vec<PathBuf>,
 }
 
 impl GitInfo {
@@ -97,7 +101,7 @@ impl GitInfo {
 			return;
 		}
 		if !self.watched.is_empty() {
-			let _ = tx.send(Ask::Watch(self.watched.clone()));
+			let _ = tx.send(Ask { watched: self.watched.clone(), stale: Vec::new() });
 		}
 		self.tx = Some(tx);
 		self.rx = Some(rx);
@@ -113,27 +117,34 @@ impl GitInfo {
 		self.known.contains_key(dir)
 	}
 
-	/// Names the directories on screen: a new one is read now, and all of
-	/// them every [`POLL`].
+	/// Names the directories on screen: a new one is read now, those
+	/// [`Self::refresh`] marked since the last call too, and all of them
+	/// every [`POLL`].
 	pub fn watch(&mut self, mut dirs: Vec<PathBuf>) {
 		dirs.sort();
 		dirs.dedup();
-		if dirs == self.watched {
-			return;
-		}
-		self.watched = dirs;
-		if self.known.len() > KEEP {
-			let watched = &self.watched;
-			self.known.retain(|dir, _| watched.contains(dir));
+		let moved = dirs != self.watched;
+		if moved {
+			self.watched = dirs;
+			if self.known.len() > KEEP {
+				let watched = &self.watched;
+				self.known.retain(|dir, _| watched.contains(dir));
+			}
 		}
 		#[cfg(not(target_arch = "wasm32"))]
-		self.send(Ask::Watch(self.watched.clone()));
+		if moved || !self.stale.is_empty() {
+			let stale = std::mem::take(&mut self.stale);
+			self.send(Ask { watched: self.watched.clone(), stale });
+		}
 	}
 
-	/// Reads `dir` again now.
+	/// Marks `dir` to read again with the next [`Self::watch`]; a directory
+	/// out of sight is left alone (it is read when it comes into sight).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn refresh(&self, dir: &Path) {
-		self.send(Ask::Refresh(dir.to_path_buf()));
+	pub fn refresh(&mut self, dir: &Path) {
+		if self.watched.iter().any(|d| d == dir) && !self.stale.iter().any(|d| d == dir) {
+			self.stale.push(dir.to_path_buf());
+		}
 	}
 
 	/// Sends `ask` to the worker, when it runs.
@@ -178,22 +189,18 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
 			next = Instant::now() + POLL;
 		}
 		// Whatever queued up meanwhile joins this round.
-		for ask in first.into_iter().chain(asks.try_iter()) {
-			match ask {
-				Ask::Watch(dirs) => {
-					// What comes into sight is read and sent afresh; what
-					// leaves it is forgotten.
-					let fresh: Vec<PathBuf> = dirs
-						.iter()
-						.filter(|d| !watched.contains(*d))
-						.cloned()
-						.collect();
-					last.retain(|dir, _| dirs.contains(dir) && !fresh.contains(dir));
-					due.extend(fresh);
-					watched = dirs;
-				},
-				Ask::Refresh(dir) => due.push(dir),
-			}
+		for Ask { watched: dirs, stale } in first.into_iter().chain(asks.try_iter()) {
+			// What comes into sight is read and sent afresh; what leaves it
+			// is forgotten.
+			let fresh: Vec<PathBuf> = dirs
+				.iter()
+				.filter(|d| !watched.contains(*d))
+				.cloned()
+				.collect();
+			last.retain(|dir, _| dirs.contains(dir) && !fresh.contains(dir));
+			due.extend(fresh);
+			due.extend(stale.into_iter().filter(|d| dirs.contains(d)));
+			watched = dirs;
 		}
 		due.sort();
 		due.dedup();

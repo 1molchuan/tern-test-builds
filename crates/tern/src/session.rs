@@ -2048,10 +2048,8 @@ impl Session {
 						};
 						let at = hosts::host_of(pane.id);
 						pane.cwd_host = host.filter(|h| !hosts::names_machine_of(&self.hosts, at, h));
-						#[cfg(not(target_arch = "wasm32"))]
-						if local && pane.cwd_host.is_none() {
-							self.git.refresh(&path);
-						}
+						// A new directory is read as it comes into sight
+						// (`watch_git` below).
 						pane.cwd = path;
 					},
 					Event::CommandStarted { cmdline } => {
