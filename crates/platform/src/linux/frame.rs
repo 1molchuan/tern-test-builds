@@ -21,8 +21,7 @@ use stencil_color::Rgba8;
 use wayland_client::{
 	QueueHandle,
 	protocol::{
-		wl_buffer::WlBuffer, wl_region::WlRegion, wl_subsurface::WlSubsurface,
-		wl_surface::WlSurface,
+		wl_buffer::WlBuffer, wl_region::WlRegion, wl_subsurface::WlSubsurface, wl_surface::WlSurface,
 	},
 };
 use wayland_protocols::{
@@ -62,10 +61,11 @@ const ACTIVE: [Layer; 3] = [
 	Layer { blur: 0.0, spread: 1.0, alpha: 0.05 },
 ];
 /// libadwaita's `window.csd:backdrop` shadows (an inactive window).
-const BACKDROP: [Layer; 2] = [
-	Layer { blur: 10.0, spread: 5.0, alpha: 0.08 },
-	Layer { blur: 0.0, spread: 1.0, alpha: 0.05 },
-];
+const BACKDROP: [Layer; 2] = [Layer { blur: 10.0, spread: 5.0, alpha: 0.08 }, Layer {
+	blur:   0.0,
+	spread: 1.0,
+	alpha:  0.05,
+}];
 
 /// The user data of a strip's surface: its window and which strip.
 #[derive(Clone, Copy, Debug)]
@@ -102,7 +102,7 @@ struct Strip {
 /// The shadow and resize handles around a client-decorated window.
 pub struct Frame {
 	/// Top, bottom, left and right.
-	strips: [Strip; 4],
+	strips:  [Strip; 4],
 	/// The buffers attached, one per strip (the compositor may read them
 	/// until replaced).
 	buffers: RefCell<[Option<WlBuffer>; 4]>,
@@ -116,9 +116,7 @@ impl Frame {
 	pub fn new(shared: &Shared, parent: &WlSurface, window: u64) -> Option<Self> {
 		let globals = &shared.globals;
 		let subcompositor = globals.subcompositor.as_ref()?;
-		if globals.shm.is_none() {
-			return None;
-		}
+		globals.shm.as_ref()?;
 		let qh: &QueueHandle<State> = &shared.qh;
 		let strips = std::array::from_fn(|strip| {
 			let surface = globals
@@ -132,11 +130,7 @@ impl Frame {
 				.map(|viewporter| viewporter.get_viewport(&surface, qh, ()));
 			Strip { surface, subsurface, viewport }
 		});
-		Some(Self {
-			strips,
-			buffers: RefCell::new([None, None, None, None]),
-			drawn: Cell::new(None),
-		})
+		Some(Self { strips, buffers: RefCell::new([None, None, None, None]), drawn: Cell::new(None) })
 	}
 
 	/// Shows the frame as `look`, or hides it (`None`). Returns whether
@@ -159,13 +153,14 @@ impl Frame {
 		};
 		let (width, height) = look.size;
 		let rects = strips(width, height);
-		for ((strip, buffer), (index, rect)) in
-			self.strips.iter().zip(buffers.iter_mut()).zip(rects.into_iter().enumerate())
+		for ((strip, buffer), (index, rect)) in self
+			.strips
+			.iter()
+			.zip(buffers.iter_mut())
+			.zip(rects.into_iter().enumerate())
 		{
 			let [x, y, w, h] = rect;
-			let drawn = (w > 0 && h > 0)
-				.then(|| draw(shared, look, rect))
-				.flatten();
+			let drawn = (w > 0 && h > 0).then(|| draw(shared, look, rect)).flatten();
 			let Some((new, px)) = drawn else {
 				strip.surface.attach(None, 0, 0);
 				strip.surface.commit();
@@ -177,7 +172,9 @@ impl Frame {
 			strip.subsurface.set_position(x, y);
 			match &strip.viewport {
 				Some(viewport) => viewport.set_destination(w, h),
-				None => strip.surface.set_buffer_scale(look.scale.round().max(1.0) as i32),
+				None => strip
+					.surface
+					.set_buffer_scale(look.scale.round().max(1.0) as i32),
 			}
 			strip.surface.attach(Some(&new), 0, 0);
 			strip.surface.damage_buffer(0, 0, px.0, px.1);
@@ -320,8 +317,9 @@ fn shadow(layers: &[Layer], d: f64, pixel: f64) -> f64 {
 fn erfc(x: f64) -> f64 {
 	let z = x.abs();
 	let t = 1.0 / 0.327_591_1f64.mul_add(z, 1.0);
-	let poly = t * (0.254_829_592
-		+ t * (-0.284_496_736 + t * (1.421_413_741 + t * (-1.453_152_027 + t * 1.061_405_429))));
+	let poly = t
+		* (0.254_829_592
+			+ t * (-0.284_496_736 + t * (1.421_413_741 + t * (-1.453_152_027 + t * 1.061_405_429))));
 	let value = poly * (-z * z).exp();
 	if x >= 0.0 { value } else { 2.0 - value }
 }
@@ -354,7 +352,13 @@ pub fn edge(pos: Point, size: Size) -> Option<ResizeEdge> {
 	} else if y < 0.0 {
 		side(near_left, near_right, ResizeEdge::TopLeft, ResizeEdge::TopRight, ResizeEdge::Top)
 	} else if y > h {
-		side(near_left, near_right, ResizeEdge::BottomLeft, ResizeEdge::BottomRight, ResizeEdge::Bottom)
+		side(
+			near_left,
+			near_right,
+			ResizeEdge::BottomLeft,
+			ResizeEdge::BottomRight,
+			ResizeEdge::Bottom,
+		)
 	} else {
 		let radius = RADIUS.min(w.min(h) / 2.0);
 		if rounded_distance(pos, w, h, radius) <= 0.0 {
@@ -435,9 +439,11 @@ mod tests {
 	#[test]
 	fn a_radius_past_half_the_size_is_limited() {
 		let slices = rounded_slices(40, 20, 50);
-		assert!(slices.iter().all(|&[x, y, w, h]| {
-			x >= 0 && y >= 0 && w > 0 && h == 1 && x + w <= 40 && y < 20
-		}));
+		assert!(
+			slices
+				.iter()
+				.all(|&[x, y, w, h]| { x >= 0 && y >= 0 && w > 0 && h == 1 && x + w <= 40 && y < 20 })
+		);
 		assert_eq!(slices.len(), 20, "one slice per row: the corners meet in the middle");
 		assert!(slices.iter().any(|&[_, y, ..]| y == 9) && slices.iter().any(|&[_, y, ..]| y == 10));
 	}

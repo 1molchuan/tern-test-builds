@@ -1,10 +1,11 @@
-//! Window controls the app draws itself (`html.csd`): minimize, maximize
-//! and close at the trailing end of the top bar, where the window has no
-//! system title bar: every Linux compositor that honours Tern's request for
-//! client-side decorations, and Windows, whose caption the host removes.
-//! The top bar already moves the window (`app-region: drag`: drag,
-//! double-click maximizes, right-click opens the window menu on Linux),
-//! and the host resizes from the window's edges.
+//! Window controls the app draws itself (`html.csd`).
+//!
+//! Minimize, maximize and close sit at the trailing end of the top bar,
+//! where the window has no system title bar: every Linux compositor that
+//! honours Tern's request for client-side decorations, and Windows, whose
+//! caption the host removes. The top bar already moves the window
+//! (`app-region: drag`: drag, double-click maximizes, right-click opens the
+//! window menu on Linux), and the host resizes from the window's edges.
 //!
 //! The host says which decorations the window got ([`apply`]); headless
 //! shots have no compositor, so the `decorations client|server` world

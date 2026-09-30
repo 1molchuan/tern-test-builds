@@ -286,12 +286,11 @@ pub struct Rect {
 /// the ones opened through `Host::open_window`.
 ///
 /// On the web only `background` applies: the page lays out the canvas. On
-/// Windows the title bar is native, so `titlebar_height`,
-/// `traffic_lights_x`, `chrome`, `resizable`, `material`, `level`, `visible`
-/// and `position` do not apply. On Linux the compositor places windows and
-/// draws their decorations (asked for with [`Chrome::Integrated`]), so
-/// `background`, `titlebar_height`, `traffic_lights_x`, `material`,
-/// `level`, `visible` and `position` do not apply.
+/// Windows `titlebar_height`, `traffic_lights_x`, `resizable`, `level`,
+/// `visible` and `position` do not apply, and `background` only fills
+/// windows without a `material` until the first frame. On Linux the
+/// compositor places windows, so `background`, `titlebar_height`,
+/// `traffic_lights_x`, `level`, `visible` and `position` do not apply.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowOptions {
 	/// Window title (hidden in the titlebar, shown in Mission Control and the
@@ -308,17 +307,20 @@ pub struct WindowOptions {
 	pub titlebar_height:  f64,
 	/// Left edge of the close button in points from the window's left edge.
 	pub traffic_lights_x: f64,
-	/// Window chrome: traffic lights integrated into the app's topbar, or
-	/// none at all.
+	/// Window chrome: the system's controls in or above the app's topbar,
+	/// the app's own controls, or none at all.
 	pub chrome:           Chrome,
 	/// Whether the user can resize the window.
 	pub resizable:        bool,
-	/// Vibrancy behind the content (macOS). `Some` makes the window, the view
-	/// and its `CAMetalLayer` non-opaque over a clear background (ignoring
-	/// `background`), so the app's translucent pixels show the material;
-	/// render into a non-opaque swapchain. `Host::set_material_clip` limits
-	/// the material to an animated rounded rect; `Host::set_backdrop` trades
-	/// it for a plain blur.
+	/// What shows through the app's translucent pixels; render into a
+	/// non-opaque swapchain. macOS: vibrancy, the window, the view and its
+	/// `CAMetalLayer` non-opaque over a clear background (ignoring
+	/// `background`); `Host::set_material_clip` limits the material to an
+	/// animated rounded rect. Windows: a window without a redirection
+	/// surface over the DWM system backdrop (Windows 11 22H2 and later;
+	/// the desktop, sharp, before). Linux: a translucent surface the
+	/// compositor blurs behind where it offers `ext-background-effect-v1`
+	/// (sharp elsewhere). `Host::set_backdrop` trades it for a plain blur.
 	pub material:         Option<Material>,
 	/// Stacking level (macOS).
 	pub level:            Level,
@@ -362,29 +364,35 @@ pub enum Chrome {
 	/// No traffic lights (Electron `frame: false`): still a titled,
 	/// rounded-corner, shadowed window that can become key, whose whole
 	/// content the app draws. Moving it is up to the app
-	/// (`Host::begin_window_drag`).
+	/// (`Host::begin_window_drag`). Linux: frameless, resized from a band
+	/// inside its edges; Windows keeps the native caption.
 	None,
 }
 
-/// macOS vibrancy material behind a window's content (`NSVisualEffectView`,
-/// blending behind the window, always active).
+/// The system material behind a window's content.
+///
+/// macOS vibrancy (`NSVisualEffectView`, blending behind the window, always
+/// active), Windows' DWM system backdrop. Linux has no material of its own:
+/// the compositor's blur stands in for either.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Material {
-	/// `NSVisualEffectMaterialSidebar`.
+	/// `NSVisualEffectMaterialSidebar`; Mica (`DWMSBT_MAINWINDOW`).
 	Sidebar,
-	/// `NSVisualEffectMaterialHUDWindow`.
+	/// `NSVisualEffectMaterialHUDWindow`; Acrylic (`DWMSBT_TRANSIENTWINDOW`).
 	Hud,
 }
 
 /// What a window opened with a [`Material`] shows behind its content
-/// (`Host::set_backdrop`, macOS).
+/// (`Host::set_backdrop`; macOS, Windows and Linux).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Backdrop {
 	/// The window's material: the system's vibrancy, tint and blur.
 	#[default]
 	Material,
 	/// No material: the desktop behind the window blurred by the window
-	/// server with this radius in points (0: sharp).
+	/// server with this radius in points (0: sharp). Only macOS takes the
+	/// radius: Windows blurs any non-zero radius with Acrylic, a Linux
+	/// compositor with its own strength.
 	Blur(u32),
 }
 

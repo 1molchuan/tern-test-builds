@@ -13,10 +13,10 @@ use super::{
 	window::{self, Win},
 };
 use crate::{
-	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display, DragData,
-	DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox, Notification, OpenDialog,
-	Point, Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewEvent, WebViewId,
-	WindowOptions,
+	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
+	DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox, Notification,
+	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewEvent,
+	WebViewId, WindowOptions,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
@@ -128,9 +128,9 @@ impl Host {
 	/// nothing for `Blur(0)`, which leaves the desktop sharp. The blur
 	/// covers the window, less its rounded corners, and follows its size;
 	/// it applies with the window's next frame. Needs the compositor's
-	/// `ext_background_effect_v1` with its blur capability (KWin); elsewhere
-	/// (GNOME, Weston) and for windows without a material this is a no-op
-	/// and the desktop shows through unblurred.
+	/// `ext_background_effect_v1` with its blur capability (KDE Plasma);
+	/// elsewhere (GNOME, Weston) and for windows without a material this is
+	/// a no-op and the desktop shows through unblurred.
 	pub fn set_backdrop(&mut self, backdrop: Backdrop) {
 		self.win.set_backdrop(backdrop);
 	}
@@ -547,7 +547,13 @@ impl Host {
 	pub const fn destroy_webview(&mut self, _id: WebViewId) {}
 
 	/// No-op: see [`create_webview`](Self::create_webview).
-	pub const fn place_webview(&mut self, _id: WebViewId, _rect: Rect, _look: Option<&crate::WebViewLook>) {}
+	pub const fn place_webview(
+		&mut self,
+		_id: WebViewId,
+		_rect: Rect,
+		_look: Option<&crate::WebViewLook>,
+	) {
+	}
 
 	/// No-op: see [`create_webview`](Self::create_webview).
 	pub const fn order_webviews(&mut self, _order: &[WebViewId]) {}

@@ -9,12 +9,12 @@ use stencil_platform::{
 	App as PlatformApp, Chrome, EditCommand, Event, FrameTime, Host, MouseButton, Size,
 	WebViewEvent, WebViewId, WindowOptions,
 };
-#[cfg(target_os = "linux")]
-use stencil_ui::{WindowCorners, color::Rgba};
 use stencil_ui::{
 	InputEvent, PointerButton, Ui,
 	gfx::{Gpu, Renderer, Surface},
 };
+#[cfg(target_os = "linux")]
+use stencil_ui::{WindowCorners, color::Rgba};
 use web_time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -288,7 +288,11 @@ impl<D: Doc> DocWindow<D> {
 		};
 		let alpha = self.transparent || radius > 0.0;
 		let applied = surface.set_opaque(&self.gpu, !alpha);
-		self.rounded = if applied && radius > 0.0 { radius as f32 } else { 0.0 };
+		self.rounded = if applied && radius > 0.0 {
+			radius as f32
+		} else {
+			0.0
+		};
 	}
 
 	/// The frame's clear color for `clear`, the window's background: with
@@ -297,7 +301,8 @@ impl<D: Doc> DocWindow<D> {
 	#[cfg(target_os = "linux")]
 	fn round_corners(&mut self, host: &Host, clear: Rgba) -> Rgba {
 		self.sync_corners(host);
-		let corners = (self.rounded > 0.0).then_some(WindowCorners { radius: self.rounded, fill: clear });
+		let corners =
+			(self.rounded > 0.0).then_some(WindowCorners { radius: self.rounded, fill: clear });
 		self.doc.ui().set_window_corners(corners);
 		if corners.is_some() {
 			Rgba::TRANSPARENT

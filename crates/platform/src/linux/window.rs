@@ -32,8 +32,8 @@ use super::{
 	shared::{Axes, Shared, Touch},
 };
 use crate::{
-	App, Backdrop, Chrome, Cursor, EditCommand, Event, FrameTime, KeepAwake, Key, Menu, MouseButton, Point,
-	Pointer, PointerKind, Rect, Role, ScrollPhase, Size, WindowOptions, app_identity,
+	App, Backdrop, Chrome, Cursor, EditCommand, Event, FrameTime, KeepAwake, Key, Menu, MouseButton,
+	Point, Pointer, PointerKind, Rect, Role, ScrollPhase, Size, WindowOptions, app_identity,
 	conventions::{self, Binding, Held, Keymap, MultiClick, Press, TextInput},
 	input::vk,
 	menu::{Command, Entry, Target, find_accelerator, resolve},
@@ -490,7 +490,7 @@ impl Win {
 	/// Whether the window shows its client-side frame: decorations are the
 	/// client's, the chrome is not [`Chrome::None`], and the window floats
 	/// (not maximized, full screen or tiled).
-	fn framed(&self) -> bool {
+	const fn framed(&self) -> bool {
 		let states = self.states.get();
 		self.frame.is_some()
 			&& !self.decorated.get()
@@ -515,11 +515,11 @@ impl Win {
 		if width <= 0 || height <= 0 {
 			return false;
 		}
-		let mut changed = false;
-		if self.geometry.replace(Some((width, height))) != Some((width, height)) {
+		let resized = self.geometry.replace(Some((width, height))) != Some((width, height));
+		if resized {
 			self.xdg.set_window_geometry(0, 0, width, height);
-			changed = true;
 		}
+		let mut changed = resized;
 		if let Some(frame) = &self.frame {
 			let look = self.framed().then(|| Look {
 				size:      (width, height),

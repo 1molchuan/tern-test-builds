@@ -661,6 +661,7 @@ const USAGE: &str =
 /// flags (launch services' `-psn_…`) are ignored.
 #[stencil_window::app(
 	name = "tern",
+	display_name = "Tern",
 	icon = "assets/icon/tern",
 	world = World,
 	window = super::window::options,

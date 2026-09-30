@@ -81,38 +81,38 @@ const TOPLEVEL_ICON_MAX: u32 = 512;
 /// The globals the host binds once.
 pub struct Globals {
 	/// Surfaces.
-	pub compositor:   WlCompositor,
+	pub compositor:        WlCompositor,
 	/// Subsurfaces (the client-side frame's shadow).
-	pub subcompositor: Option<WlSubcompositor>,
+	pub subcompositor:     Option<WlSubcompositor>,
 	/// Toplevel windows.
-	pub wm_base:      XdgWmBase,
+	pub wm_base:           XdgWmBase,
 	/// Shared-memory buffers (cursor themes, drag icons, toplevel icons,
 	/// window shadows).
-	pub shm:          Option<WlShm>,
+	pub shm:               Option<WlShm>,
 	/// The seat (the first one the compositor announces).
-	pub seat:         Option<WlSeat>,
+	pub seat:              Option<WlSeat>,
 	/// The clipboard and drag and drop.
-	pub data:         Option<WlDataDeviceManager>,
+	pub data:              Option<WlDataDeviceManager>,
 	/// Server-side decorations.
-	pub decorations:  Option<ZxdgDecorationManagerV1>,
+	pub decorations:       Option<ZxdgDecorationManagerV1>,
 	/// Fractional scales.
-	pub fractional:   Option<WpFractionalScaleManagerV1>,
+	pub fractional:        Option<WpFractionalScaleManagerV1>,
 	/// Surface scaling (fractional scales need it).
-	pub viewporter:   Option<WpViewporter>,
+	pub viewporter:        Option<WpViewporter>,
 	/// Named cursor shapes.
-	pub cursor_shape: Option<WpCursorShapeManagerV1>,
+	pub cursor_shape:      Option<WpCursorShapeManagerV1>,
 	/// Input methods.
-	pub text_input:   Option<ZwpTextInputManagerV3>,
+	pub text_input:        Option<ZwpTextInputManagerV3>,
 	/// Keeping the screen awake.
-	pub idle_inhibit: Option<ZwpIdleInhibitManagerV1>,
+	pub idle_inhibit:      Option<ZwpIdleInhibitManagerV1>,
 	/// Raising windows and asking for attention.
-	pub activation:   Option<XdgActivationV1>,
+	pub activation:        Option<XdgActivationV1>,
 	/// Touchpad pinches and swipes.
-	pub gestures:     Option<ZwpPointerGesturesV1>,
+	pub gestures:          Option<ZwpPointerGesturesV1>,
 	/// The system bell.
-	pub bell:         Option<XdgSystemBellV1>,
+	pub bell:              Option<XdgSystemBellV1>,
 	/// Window icons (`xdg_toplevel_icon_manager_v1`, staging).
-	pub icons:        Option<XdgToplevelIconManagerV1>,
+	pub icons:             Option<XdgToplevelIconManagerV1>,
 	/// Background blur (`ext_background_effect_manager_v1`, staging).
 	pub background_effect: Option<ExtBackgroundEffectManagerV1>,
 }
@@ -358,26 +358,26 @@ impl Shared {
 	fn new(conn: Connection, qh: QueueHandle<State>, list: &GlobalList) -> Result<Self, String> {
 		let required = |what: &str, err| format!("the compositor lacks {what}: {err}");
 		let globals = Globals {
-			compositor:   list
+			compositor:        list
 				.bind(&qh, 4..=6, ())
 				.map_err(|err| required("wl_compositor", err))?,
-			subcompositor: list.bind(&qh, 1..=1, ()).ok(),
-			wm_base:      list
+			subcompositor:     list.bind(&qh, 1..=1, ()).ok(),
+			wm_base:           list
 				.bind(&qh, 2..=6, ())
 				.map_err(|err| required("xdg_wm_base", err))?,
-			shm:          list.bind(&qh, 1..=1, ()).ok(),
-			seat:         list.bind(&qh, 5..=9, ()).ok(),
-			data:         list.bind(&qh, 3..=3, ()).ok(),
-			decorations:  list.bind(&qh, 1..=1, ()).ok(),
-			fractional:   list.bind(&qh, 1..=1, ()).ok(),
-			viewporter:   list.bind(&qh, 1..=1, ()).ok(),
-			cursor_shape: list.bind(&qh, 1..=1, ()).ok(),
-			text_input:   list.bind(&qh, 1..=1, ()).ok(),
-			idle_inhibit: list.bind(&qh, 1..=1, ()).ok(),
-			activation:   list.bind(&qh, 1..=1, ()).ok(),
-			gestures:     list.bind(&qh, 1..=1, ()).ok(),
-			bell:         list.bind(&qh, 1..=1, ()).ok(),
-			icons:        list.bind(&qh, 1..=1, ()).ok(),
+			shm:               list.bind(&qh, 1..=1, ()).ok(),
+			seat:              list.bind(&qh, 5..=9, ()).ok(),
+			data:              list.bind(&qh, 3..=3, ()).ok(),
+			decorations:       list.bind(&qh, 1..=1, ()).ok(),
+			fractional:        list.bind(&qh, 1..=1, ()).ok(),
+			viewporter:        list.bind(&qh, 1..=1, ()).ok(),
+			cursor_shape:      list.bind(&qh, 1..=1, ()).ok(),
+			text_input:        list.bind(&qh, 1..=1, ()).ok(),
+			idle_inhibit:      list.bind(&qh, 1..=1, ()).ok(),
+			activation:        list.bind(&qh, 1..=1, ()).ok(),
+			gestures:          list.bind(&qh, 1..=1, ()).ok(),
+			bell:              list.bind(&qh, 1..=1, ()).ok(),
+			icons:             list.bind(&qh, 1..=1, ()).ok(),
 			background_effect: list.bind(&qh, 1..=1, ()).ok(),
 		};
 		let waker =
