@@ -1,6 +1,5 @@
 # Live: files created and removed on disk arrive through the watcher, in place; then the Not live
 # fallback (polling) in the header.
-layout edge
 ready
 files fixture small
 ready

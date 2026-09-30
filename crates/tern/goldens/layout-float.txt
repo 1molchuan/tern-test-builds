@@ -1,4 +1,5 @@
-# The float layout: a glass pill of tabs over a full-window terminal; the unfocused pane wears a corner tag.
+# The float layout: a glass pill of tabs over a full-window terminal; split panes wear the same
+# headers as every layout (Preferences › Panes), the veil marks the unfocused one.
 layout float
 ready
 run "ls -G"

@@ -1,13 +1,7 @@
-/* Sessions: the session button (topbar, tab bar) and the palette's scope
-   tabs. The topbar button reuses the kit's .tb-btn switcher with an initials
-   disc on the session's own gradient; the tab bar one is a quiet tab-height
-   chip that ends in a hairline before the tabs. */
+/* Sessions: the session button in the tab bar and the palette's scope
+   tabs. The button is a quiet tab-height chip that ends in a hairline
+   before the tabs. */
 
-.tb-btn.tn-session .ws-av{color:#fff;font:600 10px/1 var(--mono);letter-spacing:-.02em}
-.tb-btn.tn-session .nm{max-width:160px;overflow:hidden;text-overflow:ellipsis}
-.tb-btn.tn-session .tabs-n{font:500 11px/1 var(--mono);color:var(--t3);padding:3px 5px;border-radius:5px;background:var(--l1);
-  font-variant-numeric:tabular-nums}
-.tb-btn.tn-session{margin-right:2px}
 
 .tn-session-tab{position:relative;display:flex;align-items:center;gap:6px;flex:none;height:26px;padding:0 10px 0 8px;
   margin-right:6px;border-radius:8px;font-size:12.5px;font-weight:500;color:var(--t2);white-space:nowrap;
@@ -18,7 +12,6 @@
 .tn-session-tab .ico{width:13px;height:13px;color:var(--t3)}
 .tn-session-tab .nm{max-width:150px;overflow:hidden;text-overflow:ellipsis}
 .tn-session-tab:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
-html.lay-strip .tn-session-tab{align-self:center}
 html.lay-rail .tn-session-tab{margin:0 0 6px;width:100%}
 html.lay-rail .tn-session-tab::after{display:none}
 

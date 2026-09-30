@@ -1,5 +1,4 @@
 # A row's tooltip: its relative path and git state.
-layout edge
 ready
 files fixture git
 ready

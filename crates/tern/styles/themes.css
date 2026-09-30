@@ -32,7 +32,7 @@ html.lay-tiles.tn-themed #panel::before{border-radius:0}
 
 /* ---------- retint: a short cross-fade of the chrome when the theme or
    appearance changes (the class is only set when motion is allowed) */
-html.tn-retint body,html.tn-retint #panel,html.tn-retint #sidebar,html.tn-retint #topbar,html.tn-retint #tabbar,
+html.tn-retint body,html.tn-retint #panel,html.tn-retint #sidebar,html.tn-retint #tabbar,
 html.tn-retint #statusline,html.tn-retint .tt,html.tn-retint .nav-row,html.tn-retint .tn-head,html.tn-retint .tn-body,
 html.tn-retint .cmdk{transition:background-color .4s var(--ease),color .4s var(--ease),box-shadow .4s var(--ease)}
 

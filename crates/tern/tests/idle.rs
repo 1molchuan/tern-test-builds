@@ -73,7 +73,7 @@ fn idle(session: &mut Session<Tern>, layout: &str, files: bool) -> (u64, f64, f6
 #[test]
 fn an_idle_window_draws_only_for_the_cursor_blink() {
 	let mut session = hermetic::session("idle");
-	for layout in ["classic", "tiles", "studio"] {
+	for layout in ["tiles", "studio", "float"] {
 		let (hidden, ..) = idle(&mut session, layout, false);
 		for files in [false, true] {
 			let (frames, restyled, laid_out, since) = idle(&mut session, layout, files);

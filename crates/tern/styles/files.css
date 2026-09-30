@@ -194,12 +194,11 @@ html.ft-over .ft-grip{display:none}
 html.lay-studio .ft-head{height:30px;padding-left:10px}
 html.lay-studio.tabs-v .ft-head{height:38px}
 
-/* the Files toggles (topbar Blocks group, tab bar tools, the classic rail; edge and rail get their own beside New tab) */
+/* the Files toggles (tab bar tools; rail gets its own beside New tab) */
 .tn-files-t[aria-pressed=true]{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
 .tb-files{display:none}
 .tb-files .lbl,.tb-files .kbds{display:none}
-html.lay-edge .tb-files{display:inline-flex;position:absolute;top:6px;right:42px}
-html.lay-edge .tb-tools .tn-files-t,html.lay-rail .tb-tools .tn-files-t{display:none}
+html.lay-rail .tb-tools .tn-files-t{display:none}
 html.lay-rail #tabbar .tb-files{flex:none;width:auto;height:30px;display:flex;align-items:center;gap:9px;margin:2px 10px 0 0;padding:0 12px;font-size:12.5px}
 html.lay-rail #tabbar .tb-files .ico{width:14px;height:14px}
 html.lay-rail .tb-files .lbl{display:inline;flex:1;text-align:left}

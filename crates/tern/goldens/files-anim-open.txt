@@ -1,5 +1,4 @@
 # The pane sliding in over the stage, held mid-way.
-layout edge
 ready
 files fixture small
 ready

@@ -1,21 +1,20 @@
-//! The tabs of every layout, and the tab bar and status line of the layouts
-//! without the classic shell (see [`Layout`]).
+//! The tabs of every layout, and the tab bar and status line (see
+//! [`Layout`]).
 //!
 //! [`tab_rows`] is what a tab shows anywhere (the sidebar's rows too):
 //! its Deck icon (`deck`), title, the focused pane's directory, pane
 //! count, an unseen alert or a live dot, else the tab's shortcut
 //! ([`meta`]); while ⌥ alone is held, its number instead, the digit ⌥N
-//! picks it by ([`number`], [`show_numbers`]). One `#tabbar` serves the edge,
-//! strip, rail, float, tiles and studio layouts, and the classic one while
-//! tabs are horizontal (`vtabs` has the orientation rule): its tabs, a
-//! new-tab button and the pane tools,
+//! picks it by ([`number`], [`show_numbers`]). One `#tabbar` serves every
+//! layout (`vtabs` has the orientation rule; rail with vertical tabs hides
+//! it for the tab column): its tabs, a new-tab button and the pane tools,
 //! which `layouts.css` (studio: `studio.css`) places and styles per layout
 //! (`html.lay-*`) and hides where a layout leaves them out. Tabs take
 //! dropped panes
 //! (`panedrag::attach_tab`). `#statusline` holds the focused pane's
-//! directory, last run, scrollback and size in the terminal-first layouts
-//! while the status bar shows (`status`). Both rebuild only when what they
-//! show changes, and skip syncing while hidden.
+//! directory, last run, scrollback and size while the status bar shows
+//! ([`Session::status_bar`], `html.tn-status`). Both rebuild only when what
+//! they show changes.
 //!
 //! In the float layout the tab pill fades while you type into a grid
 //! ([`typed`]) and returns when the pointer moves.
@@ -23,7 +22,7 @@
 //! **Motion** (none under reduced motion). When
 //! tabs open, close or move, each tab that stays slides from where it was
 //! to its new place (FLIP on `transform`) and, where the active tab is a
-//! floating fill (edge, float, tiles, studio), the fill glides from the tab
+//! floating fill (float, tiles, studio), the fill glides from the tab
 //! that was active to the new one as a `.tb-pill`, changing width on the
 //! way (the tabs' own fill hides meanwhile, `.tb-tabs.flying`); both ride
 //! [`TAB_SPRING`], critically damped (~280 ms, no
@@ -49,7 +48,7 @@ use super::{
 	Tern,
 	commands::Command,
 	deck::{self, Deck},
-	menus, palette, panedrag, topbar, vtabs,
+	menus, palette, panedrag,
 };
 use crate::{
 	session::{Alert, Session, display_path, duration},
@@ -99,8 +98,7 @@ pub struct TabRow {
 	pub peer:  u32,
 }
 
-/// What the status line (and the classic status bar) shows about the
-/// focused pane.
+/// What the status line shows about the focused pane.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
 	/// Working directory, `~`-abbreviated.
@@ -231,11 +229,6 @@ pub const fn tabs_host(app: &Tern) -> NodeId {
 	app.tabbar.tabs
 }
 
-/// Whether `#tabbar` shows: every layout but classic with vertical tabs.
-pub(super) fn shows(app: &Tern) -> bool {
-	app.session.settings.layout != Layout::Classic || !vtabs::vertical(app)
-}
-
 /// Tab `index`'s shortcut (`⌃⇧1` … `⌃⇧0`; none past ten).
 pub fn hint(index: usize) -> String {
 	match index {
@@ -265,15 +258,15 @@ pub const fn numbers(app: &Tern) -> bool {
 }
 
 /// Shows or hides the tabs' numbers (`keys`: while ⌥ alone is held) with
-/// `.tn-nums` on each tab list's host — the tab bar's tabs, `#sidebar`
-/// (the vertical list) and `#rail` — set only when it changes, so only
-/// those lists restyle.
+/// `.tn-nums` on each tab list's host — the tab bar's tabs and `#sidebar`
+/// (the vertical list) — set only when it changes, so only those lists
+/// restyle.
 pub fn show_numbers(app: &mut Tern, on: bool) {
 	if app.tabbar.nums == on {
 		return;
 	}
 	app.tabbar.nums = on;
-	for host in [app.tabbar.tabs, app.regions.sidebar, app.regions.rail] {
+	for host in [app.tabbar.tabs, app.regions.sidebar] {
 		app.ui.toggle_class(host, "tn-nums", on);
 	}
 }
@@ -333,12 +326,8 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 	}
 }
 
-/// Where popovers about the active tab open: the classic switcher, else
-/// the active tab.
+/// Where popovers about the active tab open: the active tab.
 pub fn anchor(app: &Tern) -> NodeId {
-	if app.session.settings.layout == Layout::Classic && !shows(app) {
-		return topbar::anchor(app);
-	}
 	let s = &app.session;
 	s.space_tabs(s.space)
 		.iter()
@@ -348,13 +337,9 @@ pub fn anchor(app: &Tern) -> NodeId {
 }
 
 /// The traffic lights' centre line, as the height the platform centres them
-/// in: each layout's top bar (the rail: above its first tab; strip: the
-/// tabs' middle, which sit low in the bar).
+/// in: each layout's top bar (the rail: above its first tab).
 pub const fn titlebar_height(layout: Layout) -> f64 {
 	match layout {
-		Layout::Classic => 56.0,
-		Layout::Edge => 40.0,
-		Layout::Strip => 58.0,
 		Layout::Rail => 48.0,
 		Layout::Float => 44.0,
 		Layout::Tiles => 46.0,
@@ -419,16 +404,11 @@ pub fn mount(app: &mut Tern) {
 		size: s.size,
 		..Tabbar::default()
 	};
-	super::inbox::badge(app, super::inbox::Slot::Tabbar, r.inner, None);
+	super::inbox::badge(app, r.inner, None);
 }
 
-/// Syncs the tabs while the bar shows, and the status line outside the
-/// classic layout (which has its own status bar).
+/// Syncs the tabs and the status line.
 pub fn sync(app: &mut Tern) {
-	if !shows(app) {
-		app.tabbar.shown = None;
-		return;
-	}
 	let rows = tab_rows(&app.session);
 	if app.tabbar.shown.as_ref() != Some(&rows) {
 		let before = app.tabbar.shown.take();
@@ -438,13 +418,13 @@ pub fn sync(app: &mut Tern) {
 	sync_line(app);
 }
 
-/// Fills `#statusline` (terminal-first layouts): the focused pane's status,
-/// or the focused image block's facts.
+/// Shows `#statusline` while the status bar is on (`html.tn-status`) and
+/// fills it: the focused pane's status, or the focused image block's facts.
 pub fn sync_line(app: &mut Tern) {
-	if app.session.settings.layout == Layout::Classic || !shows(app) {
-		return;
-	}
-	if let Some(facts) = super::status::focused_image(app) {
+	let html = app.ui.root();
+	app.ui
+		.toggle_class(html, "tn-status", app.session.status_bar());
+	if let Some(facts) = focused_image(app) {
 		if app.tabbar.facts.as_ref() != Some(&facts) {
 			sync_image(app, &facts);
 			app.tabbar.facts = Some(facts);
@@ -458,6 +438,15 @@ pub fn sync_line(app: &mut Tern) {
 		sync_status(app, &status);
 		app.tabbar.status = Some(status);
 	}
+}
+
+/// The focused block's image facts while it shows an image (the status line
+/// shows them in place of the terminal's).
+fn focused_image(app: &Tern) -> Option<stencil_editor::ImageFacts> {
+	app.session
+		.focus_id()
+		.and_then(|id| app.stage.file(id))
+		.and_then(stencil_editor::FileView::image_facts)
 }
 
 /// Fills the status line with an image's facts: the pixel under the
@@ -491,7 +480,7 @@ fn sync_image(app: &mut Tern, facts: &stencil_editor::ImageFacts) {
 /// fades its far edge); every frame, as the window resizes.
 pub fn follow(app: &mut Tern) {
 	let host = app.tabbar.tabs;
-	let over = shows(app) && {
+	let over = {
 		let ([sw, sh], [cw, ch]) = (app.ui.scroll_size(host), app.ui.client_size(host));
 		sw > cw + 1.0 || sh > ch + 1.0
 	};
@@ -707,7 +696,7 @@ fn placed(app: &mut Tern, rows: &[TabRow]) -> Vec<(u64, Rect)> {
 /// Whether `layout` draws the active tab as a floating fill (the pill that
 /// glides) rather than a tab joined to the panel.
 const fn pill_layout(layout: Layout) -> bool {
-	matches!(layout, Layout::Edge | Layout::Float | Layout::Tiles | Layout::Studio)
+	matches!(layout, Layout::Float | Layout::Tiles | Layout::Studio)
 }
 
 /// The strip's motion after a rebuild from `was` (where the tabs shown

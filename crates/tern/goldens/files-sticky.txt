@@ -1,5 +1,4 @@
 # Sticky ancestors: scrolled inside a folder, its ancestors pin over the top of the body.
-layout edge
 ready
 files fixture wide
 ready

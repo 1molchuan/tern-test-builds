@@ -3,7 +3,8 @@
 //! - `tabs horizontal|vertical|toggle`: the tab orientation, switched as ⇧⌘S
 //!   switches it (the tabs travel); `filter "<query>"`: type into the vertical
 //!   list's filter.
-//! - `status-bar [on|off]`: Show status bar (default: toggle).
+//! - `status-bar [on|off]`: Show status line (default: toggle);
+//!   `pane-headers never|split|always`: when panes wear their headers.
 //! - `style <layout>|glass|clear|solid|islands|compact`: keep that interface
 //!   style option; `interface-style`: open Change interface style; `picker
 //!   up|down [n]|enter|split|esc`: arrow the open picker (a style previews),
@@ -31,7 +32,7 @@ use super::{Tern, panedrag, picker, vtabs};
 use crate::{
 	layout::{Dir, Place},
 	session::Running,
-	settings::{Density, Layout, Material, TabOrientation},
+	settings::{Density, Layout, Material, PaneHeaders, TabOrientation},
 };
 
 /// Settle after a command (ms).
@@ -48,6 +49,8 @@ pub enum Nav {
 	Filter(String),
 	/// `status-bar [on|off]` (`None`: toggle).
 	StatusBar(Option<bool>),
+	/// `pane-headers never|split|always`.
+	PaneHeaders(PaneHeaders),
 	/// `style <option>`.
 	Style(picker::StyleOption),
 	/// `interface-style`.
@@ -165,6 +168,12 @@ impl Nav {
 				"off" => Ok(Self::StatusBar(Some(false))),
 				_ => Err(String::from("status-bar takes on or off")),
 			},
+			"pane-headers" => match text.as_str() {
+				"never" => Ok(Self::PaneHeaders(PaneHeaders::Never)),
+				"split" => Ok(Self::PaneHeaders(PaneHeaders::Split)),
+				"always" => Ok(Self::PaneHeaders(PaneHeaders::Always)),
+				_ => Err(String::from("pane-headers takes never, split or always")),
+			},
 			"style" => style_option(&text.to_lowercase())
 				.map(Self::Style)
 				.ok_or_else(|| {
@@ -236,6 +245,7 @@ impl Nav {
 					app.session.toggle_status_bar();
 				}
 			},
+			Self::PaneHeaders(heads) => app.session.set_pane_headers(*heads),
 			Self::Style(option) => {
 				let s = &mut app.session.settings;
 				match *option {
@@ -338,6 +348,9 @@ impl fmt::Display for Nav {
 			Self::Filter(q) => write!(f, "filter {q:?}"),
 			Self::StatusBar(None) => write!(f, "status-bar"),
 			Self::StatusBar(Some(on)) => write!(f, "status-bar {}", if *on { "on" } else { "off" }),
+			Self::PaneHeaders(PaneHeaders::Never) => write!(f, "pane-headers never"),
+			Self::PaneHeaders(PaneHeaders::Split) => write!(f, "pane-headers split"),
+			Self::PaneHeaders(PaneHeaders::Always) => write!(f, "pane-headers always"),
 			Self::Style(o) => write!(f, "style {}", style_word(*o)),
 			Self::InterfaceStyle => write!(f, "interface-style"),
 			Self::Picker(PickerOp::Step(n)) if *n < 0 => write!(f, "picker up {}", -n),

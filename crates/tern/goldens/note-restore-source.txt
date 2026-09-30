@@ -1,7 +1,6 @@
 # A note shown as Markdown source, scrolled to its end with the last two
 # lines selected: closed and brought back (⌘Z) it shows the same lines
 # with the same selection.
-layout classic
 ready
 key Alt+Meta+n
 wait 300

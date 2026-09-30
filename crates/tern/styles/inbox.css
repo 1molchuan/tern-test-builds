@@ -1,25 +1,18 @@
-/* The needs-attention inbox: the bell badge with its count pip (classic
-   topbar, bare layouts' tab bar) and the glass popover under it. */
+/* The needs-attention inbox: the bell badge with its count pip in the tab
+   bar and the glass popover under it. */
 
 /* ---------- badge */
 .tn-ib-badge{position:relative}
-#topbar .tn-ib-badge{margin:0 2px 0 6px;color:var(--t3)}
-#topbar .tn-ib-badge .ico{width:15px;height:15px}
 .tn-ib-badge.has{color:var(--t2)}
-.tn-ib-badge.on,#topbar .tn-ib-badge.on,#tabbar .tn-ib-badge.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
+.tn-ib-badge.on,#tabbar .tn-ib-badge.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
 .tn-ib-pip-host{display:contents}
 .tn-ib-pip{position:absolute;top:1px;right:-1px;min-width:15px;height:15px;padding:0 4px;border-radius:999px;background:var(--ink-pen);color:#fff;pointer-events:none;
-  font:550 9.5px/15px var(--mono);text-align:center;font-variant-numeric:tabular-nums;box-shadow:0 0 0 2px var(--page)}
+  font:550 9.5px/15px var(--mono);text-align:center;font-variant-numeric:tabular-nums;box-shadow:0 1px 3px rgba(0,0,0,.22)}
+html[data-theme=dark] .tn-ib-pip{box-shadow:0 1px 3px rgba(0,0,0,.6)}
 .tn-ib-pip.pop{animation:tnIbPip .45s var(--out)}
 @keyframes tnIbPip{from{opacity:0;transform:scale(.4)}}
-html.bare .tn-ib-pip{box-shadow:0 1px 3px rgba(0,0,0,.22)}
-html.bare[data-theme=dark] .tn-ib-pip{box-shadow:0 1px 3px rgba(0,0,0,.6)}
-/* per layout: tools are hidden in edge and rail, so the badge stands alone */
+/* per layout: tools are hidden in the rail, so the badge stands alone */
 #tabbar .tn-ib-badge{flex:none;margin-left:2px}
-/* classic keeps its badge in the topbar, even while tabs show in #tabbar */
-html.lay-classic #tabbar .tn-ib-badge{display:none}
-html.lay-edge #tabbar .tn-ib-badge{position:absolute;right:10px;top:6px}
-html.lay-strip #tabbar .tn-ib-badge{align-self:center;margin-top:12px}
 html.lay-rail #tabbar .tn-ib-badge{align-self:flex-start;margin:6px 0 0 2px}
 
 /* a tab's waiting mark: a hollow pen ring (bells are solid) */

@@ -1,7 +1,6 @@
 # New note (⌥⌘N): an empty Markdown block beside the shell, rendered, its
 # caret ready; the first heading names it in the header and the tab. The
 # hub saves it by itself (no dirty dot).
-layout classic
 ready
 key Alt+Meta+n
 wait 300

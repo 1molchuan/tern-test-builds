@@ -7,8 +7,7 @@
    frame edge), --pip-r (radius), --pip-head-top (an owner header the frame
    starts below). */
 
-.tn-stage{--pip-inset:12px;--pip-r:12px;--pip-head-top:0px}
-html.lay-classic .tn-stage,html.lay-studio .tn-stage{--pip-head-top:30px}
+.tn-stage{--pip-inset:12px;--pip-r:12px;--pip-head-top:30px}
 html.lay-studio.tabs-v .tn-stage{--pip-head-top:38px}
 html.lay-studio.tabs-v.dense-islands .tn-stage{--pip-head-top:32px}
 html.lay-tiles .tn-stage{--pip-inset:10px;--pip-r:11px}
@@ -46,7 +45,7 @@ html.dense-islands .tn-stage .tn-pane.pip::before{display:none}
 .tn-stage .tn-pane.pip-expanded .kit-web-page{border-radius:0 0 var(--pip-r) var(--pip-r)}
 
 /* ---------- the head strip (the pane's own .tn-head, restyled) */
-.tn-stage .tn-pane.pip .tn-head,html.bare .tn-stage .tn-pane.pip .tn-head,html.lay-studio .tn-stage .tn-pane.pip .tn-head{
+.tn-stage .tn-pane.pip .tn-head,html.lay-studio .tn-stage .tn-pane.pip .tn-head{
   display:flex;flex:none;height:24px;gap:6px;padding:0 3px 0 9px;font-size:11.5px;color:var(--t3);cursor:inherit;
   box-shadow:inset 0 -1px 0 var(--l1);background:none;border-radius:0;transition:opacity .3s var(--ease)}
 .tn-stage .tn-pane.pip .tn-glyph{display:inline-flex;flex:none;color:var(--t3)}

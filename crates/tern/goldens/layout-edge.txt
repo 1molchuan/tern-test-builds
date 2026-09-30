@@ -1,9 +1,0 @@
-# The edge layout: the window is the terminal, tabs centred in the titlebar, panes without headers.
-layout edge
-ready
-run "ls -G"
-tab new
-run "git log --oneline -6 --color=always"
-split right
-run "git status -sb"
-shot layout-edge

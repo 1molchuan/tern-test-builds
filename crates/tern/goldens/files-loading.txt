@@ -1,5 +1,4 @@
 # Loading: listings held back, the root shows skeleton rows (after 120 ms, no flash).
-layout edge
 ready
 files hold
 files fixture small

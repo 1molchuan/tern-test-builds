@@ -1,5 +1,6 @@
-//! Appearance: the theme gallery, appearance, text, interface style,
-//! program colours and the chat style.
+//! Appearance: the theme gallery, appearance, text, interface style, panes
+//! (headers and the status line: what a pane says about itself, the same
+//! in every layout), program colours and the chat style.
 //!
 //! The gallery shows every omp theme (the current appearance's first) as a
 //! tile: its background, text and swatch colours. Hovering or arrowing onto
@@ -17,7 +18,8 @@ use stencil_ui::{Event, Key, NodeId, ScrollBlock, Ui, ui};
 
 use super::Tern;
 use crate::settings::{
-	Contrast, Density, DiffLayout, Headings, Layout, MAX_BLUR, Material, TabOrientation, ThemePref,
+	Contrast, Density, DiffLayout, Headings, Layout, MAX_BLUR, Material, PaneHeaders,
+	TabOrientation, ThemePref,
 };
 
 /// Tiles per gallery row (`prefs.css`), for ↑↓.
@@ -125,22 +127,32 @@ pub fn build(app: &mut Tern) {
 		|s| s.tabs,
 		|s, v| s.tabs = v,
 	);
+
+	// What a pane says about itself, the same in every layout: its
+	// directory and branch have one home — the status line while it shows,
+	// else the pane headers.
+	let sec = section(app, "Panes");
+	let heads: Vec<(PaneHeaders, &str)> =
+		PaneHeaders::ALL.iter().map(|&h| (h, h.label())).collect();
 	segmented(
 		app,
 		sec,
-		"Status bar",
-		"Automatic shows it where the layout has one (Strip).",
-		&[(None, "Automatic"), (Some(true), "Show"), (Some(false), "Hide")],
-		|s| s.status_bar,
-		|s, v| s.status_bar = v,
+		"Pane headers",
+		"The pane's title with its split, float, zoom and close buttons; never, once a tab is \
+		 split, or on every pane. Without the status line, the header also names the directory \
+		 and branch.",
+		&heads,
+		|s| s.pane_headers,
+		|s, v| s.pane_headers = v,
 	);
 	switch(
 		app,
 		sec,
-		"Compact sidebar",
-		"Classic layout: the sidebar shrinks to an icon rail (⌃⌘S).",
-		|s| s.sidebar_collapsed,
-		|s, v| s.sidebar_collapsed = v,
+		"Status line",
+		"The focused pane's directory and branch, last run, scrollback and size under the panes. \
+		 While it shows, pane headers keep to the title.",
+		|s| s.status_bar,
+		|s, v| s.status_bar = v,
 	);
 
 	let sec = section(app, "Programs");

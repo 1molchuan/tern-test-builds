@@ -686,6 +686,9 @@ pub fn sync(app: &mut Tern) {
 		.unwrap_or_default();
 	let font = app.session.settings.font_size;
 	let studio = app.session.settings.layout == crate::settings::Layout::Studio;
+	// Whether a tree pane wears its header (Preferences › Panes); a file
+	// block's header is its toolbar, worn in any case.
+	let headed = app.session.settings.pane_headers.shows(multi);
 	let mut asks = Vec::new();
 	let shown = super::surface::Cx::of(app, true);
 	let mut unfloated = Vec::new();
@@ -731,6 +734,7 @@ pub fn sync(app: &mut Tern) {
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
+		ui.toggle_class(view.root, "headed", !floating && (headed || pane.file().is_some()));
 		if let (Some(web_view), Some(web)) = (view.body.web_mut(), pane.page()) {
 			web_view.show(ui, web);
 		}

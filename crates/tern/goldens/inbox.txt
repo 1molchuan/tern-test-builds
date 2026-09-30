@@ -1,5 +1,5 @@
 # The needs-attention inbox: entries from two sessions (the current one
-# first), open under the topbar bell with the newest entry selected.
+# first), open under the tab bar's bell with the newest entry selected.
 ready
 rename "build"
 alert done 1 "cargo test --workspace" 84

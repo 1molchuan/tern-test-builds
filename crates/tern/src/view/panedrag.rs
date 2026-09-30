@@ -1,10 +1,9 @@
 //! Split drag and drop: rearranging panes by dragging them.
 //!
-//! **Handles.** In the classic layout a pane is dragged by its header. The
-//! terminal-first layouts have no headers, and the grid itself owns the
-//! mouse (selection, and mouse reporting for full-screen programs), so an
-//! ⌥-drag would fight both; instead each pane of a split tab shows a small
-//! grip (`.tn-grip`, top centre) on hover, which is the handle. A press on
+//! **Handles.** The grid itself owns the mouse (selection, and mouse
+//! reporting for full-screen programs), so an ⌥-drag would fight both;
+//! instead each pane of a split tab shows a small grip (`.tn-grip`, top
+//! centre) on hover, which is the handle. A press on
 //! a handle arms the drag; past [`THRESHOLD`] px of travel the pane leaves
 //! as a system drag (`Document::start_drag`, HTML5 semantics) carrying
 //! `tern-pane:<id>` text.
@@ -14,8 +13,8 @@
 //! half nearest the pointer (left, right, top, bottom: a split on that
 //! side) or the centre (swap). Dropping moves the pane in the split tree
 //! ([`Session::move_pane`](crate::session::Session::move_pane)) and the
-//! panes fly to their new slots (`stage`'s motion). Tabs in the tab bar,
-//! the vertical tab list and the rail accept
+//! panes fly to their new slots (`stage`'s motion). Tabs in the tab bar
+//! and the vertical tab list accept
 //! it too ([`attach_tab`]): the pane moves into that tab. A pane dropped on
 //! itself or its own tab changes nothing; Esc or dropping elsewhere cancels.
 //! Files dragged over a pane show where they land on the same overlay

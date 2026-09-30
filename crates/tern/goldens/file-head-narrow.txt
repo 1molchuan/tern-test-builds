@@ -6,7 +6,6 @@
 # mode control folds into one toggle ("Show Rendered  ⌘E" on hover). The
 # file name, the mode control, ⋯ and the block buttons never leave;
 # nothing overlaps or wraps away.
-layout classic
 ready
 size 1440 720
 file open notes.md split

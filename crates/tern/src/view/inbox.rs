@@ -2,8 +2,8 @@
 //! inbox"): a glass popover under a bell badge in the chrome listing what
 //! panes did out of sight ([`crate::inbox`]) across every tab and session.
 //!
-//! The badge sits in the classic topbar after the ⌘K trigger and at the end
-//! of the bare layouts' `#tabbar` tools ([`badge`]); it carries the count in
+//! The badge sits at the end of the `#tabbar` tools ([`badge`]); it
+//! carries the count in
 //! a pen-orange pip and toggles the popover. The popover groups entries by
 //! session (the current one first), one line each: kind icon · tab (and
 //! pane) · mono detail, then a repeat count and, outside headless runs, how
@@ -22,7 +22,6 @@ use super::{Tern, commands::Command, menus, palette, picker, stage};
 use crate::{
 	inbox::{done_detail, exited_detail},
 	session::{Alert, Session, display_path},
-	settings::Layout,
 };
 
 /// Gap between the badge and the popover, and the popover and the window
@@ -30,15 +29,6 @@ use crate::{
 const GAP: f32 = 6.0;
 /// Least distance from the window edge (px).
 const EDGE: f32 = 8.0;
-
-/// Where a badge sits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Slot {
-	/// The classic topbar.
-	Topbar,
-	/// The bare layouts' tab bar tools.
-	Tabbar,
-}
 
 /// A mounted count badge.
 #[derive(Clone, Copy, Debug, Default)]
@@ -92,8 +82,6 @@ pub struct Inbox {
 	clear:  NodeId,
 	/// The listbox.
 	list:   NodeId,
-	/// The topbar badge.
-	top:    Option<Badge>,
 	/// The tab bar badge.
 	bar:    Option<Badge>,
 	/// Showing.
@@ -136,9 +124,8 @@ pub fn mount(app: &mut Tern) {
 	app.inbox.list = r.list;
 }
 
-/// Mounts a count badge into `parent` (before `before`, else last) for
-/// the chrome at `slot`.
-pub fn badge(app: &mut Tern, slot: Slot, parent: NodeId, before: Option<NodeId>) {
+/// Mounts the count badge into `parent` (before `before`, else last).
+pub fn badge(app: &mut Tern, parent: NodeId, before: Option<NodeId>) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, parent =>
 		<button class="icon-btn tn-ib-badge" aria-label="Needs attention" aria-haspopup="dialog"
@@ -151,21 +138,13 @@ pub fn badge(app: &mut Tern, slot: Slot, parent: NodeId, before: Option<NodeId>)
 	if before.is_some() {
 		ui.insert_before(parent, r.root, before);
 	}
-	let badge = Badge { button: r.root, pip: r.pip };
-	match slot {
-		Slot::Topbar => app.inbox.top = Some(badge),
-		Slot::Tabbar => app.inbox.bar = Some(badge),
-	}
+	app.inbox.bar = Some(Badge { button: r.root, pip: r.pip });
 	app.inbox.badged = None;
 }
 
-/// The badge at `slot`, once mounted (the update pill sits before it).
-pub fn badge_button(app: &Tern, slot: Slot) -> Option<NodeId> {
-	match slot {
-		Slot::Topbar => app.inbox.top,
-		Slot::Tabbar => app.inbox.bar,
-	}
-	.map(|badge| badge.button)
+/// The badge, once mounted (the update pill sits before it).
+pub fn badge_button(app: &Tern) -> Option<NodeId> {
+	app.inbox.bar.map(|badge| badge.button)
 }
 
 /// Whether the popover shows.
@@ -212,20 +191,19 @@ pub fn close(app: &mut Tern) {
 	stage::focus_grid(app);
 }
 
-/// Closes the popover on a press outside it and its badges (from the
+/// Closes the popover on a press outside it and its badge (from the
 /// document's press handler).
 pub fn press_outside(app: &mut Tern, target: NodeId) {
 	if !app.inbox.open {
 		return;
 	}
 	let inside = |node: NodeId| node == target || app.ui.ancestors(target).any(|a| a == node);
-	let badges = [app.inbox.top, app.inbox.bar];
-	if !inside(app.inbox.root) && !badges.iter().flatten().any(|b| inside(b.button)) {
+	if !inside(app.inbox.root) && !app.inbox.bar.is_some_and(|b| inside(b.button)) {
 		close(app);
 	}
 }
 
-/// Syncs the badges' count and, while open, the list and placement.
+/// Syncs the badge's count and, while open, the list and placement.
 pub fn sync(app: &mut Tern) {
 	let count = app.session.inbox.len();
 	if app.inbox.badged != Some(count) {
@@ -233,7 +211,7 @@ pub fn sync(app: &mut Tern) {
 		app.inbox.badged = Some(count);
 		sync_badges(app, count, grew);
 	}
-	for badge in [app.inbox.top, app.inbox.bar].into_iter().flatten() {
+	if let Some(badge) = app.inbox.bar {
 		app.ui.toggle_class(badge.button, "on", app.inbox.open);
 		app.ui
 			.set_attr(badge.button, "aria-expanded", if app.inbox.open { "true" } else { "false" });
@@ -249,19 +227,19 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// Shows `count` on every badge; `grew`: the pip pops.
+/// Shows `count` on the badge; `grew`: the pip pops.
 fn sync_badges(app: &mut Tern, count: usize, grew: bool) {
 	let keys = Command::Inbox.shortcut();
 	let (title, label) = match count {
 		0 => (format!("Nothing needs you  {keys}"), String::from("Needs attention")),
 		n => (format!("{n} need attention  {keys}"), format!("Needs attention, {n}")),
 	};
-	for badge in [app.inbox.top, app.inbox.bar].into_iter().flatten() {
+	if let Some(badge) = app.inbox.bar {
 		let ui = &mut app.ui;
 		ui.clear_children(badge.pip);
 		ui.toggle_class(badge.button, "has", count > 0);
-		ui.set_attr(badge.button, "title", title.clone());
-		ui.set_attr(badge.button, "aria-label", label.clone());
+		ui.set_attr(badge.button, "title", title);
+		ui.set_attr(badge.button, "aria-label", label);
 		if count > 0 {
 			let text = if count > 99 {
 				String::from("99+")
@@ -584,17 +562,14 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	ev.stop();
 }
 
-/// Puts the popover under the current layout's badge, its right edge on
-/// the badge's, kept inside the window (above the badge when it would run
-/// off the bottom; the top-right corner when no badge shows).
+/// Puts the popover under the badge, its right edge on the badge's, kept
+/// inside the window (above the badge when it would run off the bottom;
+/// the top-right corner when no badge shows).
 fn place(app: &mut Tern) {
 	let root = app.inbox.root;
-	let badge = if app.session.settings.layout == Layout::Classic {
-		app.inbox.top
-	} else {
-		app.inbox.bar
-	};
-	let anchor = badge
+	let anchor = app
+		.inbox
+		.bar
 		.map(|b| app.ui.rect(b.button))
 		.filter(|r| r.w > 0.0 && r.h > 0.0);
 	let r = app.ui.rect(root);

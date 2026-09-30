@@ -23,8 +23,8 @@
 //!   left|right|up|down|next|prev`, `resize left|right|up|down`.
 //! - `tab new|next|prev|close|<n>`, `rename "<name>"`.
 //! - `palette ["<query>"]`, `find "<query>"`, `context pane|tab` (the pane or
-//!   tab popover menu), `sidebar`, `font <px>`.
-//! - `layout classic|edge|strip|rail|float|tiles`.
+//!   tab popover menu), `font <px>`.
+//! - `layout rail|float|tiles|studio`.
 //! - `decorations client|server`: show or hide the window controls Tern draws
 //!   on Linux and Windows in place of a system title bar (see [`super::csd`]).
 //! - `alert bell ["<detail>"]|done <status> "<command>" [<seconds>]|exited
@@ -36,7 +36,7 @@
 //! - `melt [progress]`: close the current session (the melt plays over its last
 //!   frame) and let `progress` (0–1, default 1) of the melt play;
 //!   `freeze-anims` after it holds the frame mid-melt.
-//! - `tabs …`, `filter …`, `status-bar …`, `style …`, `interface-style`,
+//! - `tabs …`, `filter …`, `status-bar …`, `pane-headers …`, `style …`, `interface-style`,
 //!   `picker …`, `goto …`, `insert-path …`, `running …`, `drag-pane …`,
 //!   `move-pane …`, `tidy`, `previous-tab`: see [`super::navworld`].
 //! - `session new|switch|rename|close …`, `sessions ["<query>"]`, `block
@@ -132,8 +132,6 @@ pub enum World {
 	Find(String),
 	/// `context pane|tab`.
 	Context(bool),
-	/// `sidebar`.
-	Sidebar,
 	/// `font <px>`.
 	Font(u16),
 	/// `decorations client|server`: the window controls Tern draws in place
@@ -284,7 +282,6 @@ impl scenario::World for World {
 				"tab" => Ok(Self::Context(false)),
 				_ => Err(String::from("context takes pane or tab")),
 			}),
-			"sidebar" => Ok(Self::Sidebar),
 			"decorations" => word().and_then(|w| match w.as_str() {
 				"client" => Ok(Self::Decorations(true)),
 				"server" => Ok(Self::Decorations(false)),
@@ -301,7 +298,7 @@ impl scenario::World for World {
 					.find(|l| l.label().eq_ignore_ascii_case(&w))
 					.map(Self::Layout)
 					.ok_or_else(|| {
-						String::from("layout takes classic, edge, strip, rail, float or tiles")
+						String::from("layout takes rail, float, tiles or studio")
 					})
 			}),
 			"alert" => super::inbox::Seed::parse(&words(a)).map(Self::Alert),
@@ -324,7 +321,7 @@ impl scenario::World for World {
 			head @ ("theme" | "themes" | "scroll" | "copy") => {
 				return super::qol::Qol::parse(head, &words(a)).map(|q| q.map(Self::Qol));
 			},
-			head @ ("tabs" | "filter" | "status-bar" | "style" | "interface-style" | "picker"
+			head @ ("tabs" | "filter" | "status-bar" | "pane-headers" | "style" | "interface-style" | "picker"
 			| "goto" | "insert-path" | "running" | "drag-pane" | "move-pane" | "tidy"
 			| "previous-tab") => {
 				let text: Vec<&str> = a.args.iter().map(|t| t.text.as_str()).collect();
@@ -420,7 +417,6 @@ impl scenario::World for World {
 				open_menu(app, *pane);
 				return Ok(Settle::After(SETTLED_MS));
 			},
-			Self::Sidebar => s.toggle_sidebar(),
 			Self::Decorations(client) => super::csd::force(app, *client),
 			Self::Font(px) => s.set_font(*px),
 			Self::Layout(layout) => s.set_layout(*layout),
@@ -518,7 +514,6 @@ impl fmt::Display for World {
 			Self::Palette(q) => write!(f, "palette {q:?}"),
 			Self::Find(q) => write!(f, "find {q:?}"),
 			Self::Context(pane) => write!(f, "context {}", if *pane { "pane" } else { "tab" }),
-			Self::Sidebar => write!(f, "sidebar"),
 			Self::Decorations(client) => {
 				write!(f, "decorations {}", if *client { "client" } else { "server" })
 			},
@@ -632,9 +627,9 @@ const USAGE: &str =
 	"tern [DIR] [--dir DIR]: open a terminal in DIR (default: the current directory)\n\nworld \
 	 commands: ready, git-read, link-read, run \"<command>\" ({fixtures}: the file fixtures' directory), completing, split right|down, close, zoom, equalize, focus \
 	 left|right|up|down|next|prev, resize left|right|up|down, tab new|next|prev|close|<n>, rename \
-	 \"<name>\", palette [\"<query>\"], find \"<query>\", context pane|tab, sidebar, font <px>, \
+	 \"<name>\", palette [\"<query>\"], find \"<query>\", context pane|tab, font <px>, \
 	 decorations client|server, \
-	 layout classic|edge|strip|rail|float|tiles, alert bell|done|exited|waiting …, inbox \
+	 layout rail|float|tiles|studio, alert bell|done|exited|waiting …, inbox \
 	 [go|clear|close], melt [progress], peek [strip|mission|close], theme [dark|light] \"<name>\", \
 	 themes [\"<name>\"], scroll <lines>, copy, session new|switch|rename|close [\"<name>\"], \
 	 sessions [\"<query>\"], block shell|agent, agent-command \"<command>\", surface-play \
@@ -712,8 +707,8 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	}
 	let settings = if headless {
 		// Shots follow the `appearance` command; goldens are written against
-		// the classic shell and pick other layouts with `layout`.
-		Settings { theme: ThemePref::System, layout: Layout::Classic, ..Settings::default() }
+		// the default layout (tiles) and pick others with `layout`.
+		Settings { theme: ThemePref::System, ..Settings::default() }
 	} else {
 		Settings::load()
 	};
@@ -888,11 +883,11 @@ impl Tern {
 			"theme_light": s.themes.get(s.theme(false)).map(|t| t.name.clone()),
 			"theme_preview": super::theme_picker::state(self),
 			"menu": menus::is_open(self),
-			"sidebar_collapsed": s.settings.sidebar_collapsed,
 			"layout": s.settings.layout.label().to_lowercase(),
 			"tab_orientation": if s.settings.tabs == crate::settings::TabOrientation::Vertical { "vertical" } else { "horizontal" },
 			"tab_badges": super::tabbar::numbers(self),
 			"status_bar": s.status_bar(),
+			"pane_headers": s.settings.pane_headers.label(),
 			"material": s.settings.material.label(),
 			"opacity": s.settings.opacity,
 			"blur": s.settings.blur,

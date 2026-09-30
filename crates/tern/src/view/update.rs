@@ -51,8 +51,8 @@ pub struct View {
 	relaunch:  bool,
 	/// Automatic checks as the updater was last told.
 	auto:      bool,
-	/// The chrome's Restart to update pills (topbar, tab bar, the vertical
-	/// tab column).
+	/// The chrome's Restart to update pills (tab bar, the vertical tab
+	/// column).
 	pills:     Vec<NodeId>,
 	/// What the pills and the menu bar last showed: whether the window
 	/// updates, and the pending release.
@@ -75,16 +75,11 @@ struct Rows {
 
 /// Mounts the hidden Restart to update pills.
 ///
-/// One in the classic topbar and one in the terminal-first layouts' tab
-/// bar, before the inbox bell, and one at the foot of the vertical tab
-/// column (the rail layout with vertical tabs has no tab bar);
-/// `update.css` shows the one the layout has.
+/// One in the tab bar, before the inbox bell, and one at the foot of the
+/// vertical tab column (the rail layout with vertical tabs has no tab
+/// bar); `update.css` shows the one the layout has.
 pub fn mount(app: &mut Tern) {
-	let slots = [
-		inbox::badge_button(app, inbox::Slot::Topbar),
-		inbox::badge_button(app, inbox::Slot::Tabbar),
-		None,
-	];
+	let slots = [inbox::badge_button(app), None];
 	let sidebar = app.regions.sidebar;
 	for before in slots {
 		let parent = before.and_then(|b| app.ui.parent(b)).unwrap_or(sidebar);

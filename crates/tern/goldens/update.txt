@@ -5,10 +5,6 @@ update downloading 42
 update ready
 shot update-ready
 wait 7000
-layout edge
-shot update-edge
-layout strip
-shot update-strip
 layout rail
 shot update-rail
 tabs vertical
@@ -20,6 +16,6 @@ layout tiles
 shot update-tiles
 layout studio
 shot update-studio
-layout classic
+layout tiles
 palette "update"
 shot update-palette

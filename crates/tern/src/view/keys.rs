@@ -49,7 +49,6 @@
 //! | ⇧⌘K | clear screen and scrollback |
 //! | ⌃⇧= ⌃⇧− ⌃⇧⌫, ⌘+ ⌘− ⌘0 | font size up / down / reset |
 //! | ⌃⇧F2 / ⌃⇧F5 | open / reload `settings.json` |
-//! | ⌃⌘S | toggle the sidebar |
 //! | ⌃⌘E / ⇧⌘E | show/hide Files, focus unchanged / toggle Files with focus (hidden: show and focus; shown: focus; focused: hide, focus back to the focused block) |
 //! | With focus in Files: ↑↓ ⇧↑↓ ⌥↑↓ ⌘↑ ←→ ⌥←→ ⌘←→ Home End ⇞⇟ | move, extend, siblings, parent, fold, fold deep, collapse/expand all, first/last, page |
 //! | … ⏎ ⌘↓ / ⌘⏎ / ⌥⌘⏎ / Space | open / open beside / open in a new tab / preview (focus stays) |
@@ -57,7 +56,7 @@
 //! | … F2 / ⌘N / ⇧⌘N / ⌘⌫ / ⌘Z ⇧⌘Z | rename / new file / new folder / move to Trash / undo, redo the last file operation |
 //! | … ⌘C ⌘X ⌘V / ⌥⌘C ⌥⇧⌘C / ⌥⌘R | copy, cut, paste files / copy absolute, relative paths / reveal in Finder |
 //! | … ⌘A / ⌘F or / / ⇧⌘. / ⌘W / Esc / letters | select all / filter / hidden files / hide Files / one layer back / type-ahead |
-//! | ⌃⌘L | next layout (classic, edge, strip, rail, float, tiles) |
+//! | ⌃⌘L | next layout (rail, float, tiles, studio) |
 //! | ⌃⌘T | change theme (the picker previews live; ↵ keeps, Esc restores) |
 //! | ⇧↵ | sends `ESC CR` |
 //! | ⌃← / ⌃→ | word left / right (`ESC b` / `ESC f`) |
@@ -74,7 +73,7 @@
 //! | ⌥⇧⌘B | new browser picture in picture over the focused block |
 //! | ⇧⌥⌘←↑→↓ / ⌃⌘←↑→↓ / ⇧⌘↵ on a focused picture in picture | move it to the next corner (at the side: stash it) / grow or shrink it 32px / expand it to its frame, or back |
 //! | ⌥ held over a picture in picture | see-through and click-through while held |
-//! | ⇧⌥⌘←↑→↓ | move the focused pane past its neighbour that way (or to that edge of the tab); the palette's Move pane to tab… moves it into another tab. With the mouse: drag a pane's header (classic) or its grip (other layouts) |
+//! | ⇧⌥⌘←↑→↓ | move the focused pane past its neighbour that way (or to that edge of the tab); the palette's Move pane to tab… moves it into another tab. With the mouse: drag a pane's grip |
 //! | ⌘, | settings (the preferences page; on macOS the menu bar's Settings… item takes it first). Open: ⌘F searches, Esc clears the search or closes, ⌘W closes |
 //! | ⌘O | open a file (the palette's Files scope: fuzzy over the focused pane's directory) |
 //! | ⌥⌘N | new note: an empty Markdown block beside the focused one, rendered, kept with the session (no file to name; closing it offers Undo) |

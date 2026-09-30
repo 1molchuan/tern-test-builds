@@ -19,7 +19,7 @@ use super::{
 use crate::{
 	layout::{Axis, Corner, Dir},
 	session::Scroll,
-	settings::{self, Headings, Layout, TabOrientation, ThemePref},
+	settings::{self, Headings, Layout, PaneHeaders, TabOrientation, ThemePref},
 };
 
 /// One-step font size change (px).
@@ -144,8 +144,6 @@ pub enum Command {
 	NativePrompt,
 	/// Open Settings at the Prompt section to pick the native prompt's style.
 	PromptStyle,
-	/// Collapse or expand the sidebar.
-	Sidebar,
 	/// Switch to the next layout.
 	NextLayout,
 	/// Switch to this layout.
@@ -172,6 +170,8 @@ pub enum Command {
 	ShowPreviousTab,
 	/// Name the active tab after its panes' programs.
 	TidyTabTitle,
+	/// When panes wear their headers.
+	PaneHeaders(PaneHeaders),
 	/// Show or hide the status line.
 	StatusBar,
 	/// Pick the layout, material and density with a live preview.
@@ -278,7 +278,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 140] = [
+	pub const ALL: [Self; 139] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -348,14 +348,10 @@ impl Command {
 		Self::NativePrompt,
 		Self::PromptStyle,
 		Self::NextLayout,
-		Self::Layout(Layout::Classic),
-		Self::Layout(Layout::Edge),
-		Self::Layout(Layout::Strip),
 		Self::Layout(Layout::Rail),
 		Self::Layout(Layout::Float),
 		Self::Layout(Layout::Tiles),
 		Self::Layout(Layout::Studio),
-		Self::Sidebar,
 		Self::Preferences,
 		Self::OpenConfig,
 		Self::ReloadConfig,
@@ -396,6 +392,9 @@ impl Command {
 		Self::ToggleTabOrientation,
 		Self::Tabs(TabOrientation::Horizontal),
 		Self::Tabs(TabOrientation::Vertical),
+		Self::PaneHeaders(PaneHeaders::Never),
+		Self::PaneHeaders(PaneHeaders::Split),
+		Self::PaneHeaders(PaneHeaders::Always),
 		Self::StatusBar,
 		Self::InterfaceStyle,
 		Self::Screenshot,
@@ -486,11 +485,7 @@ impl Command {
 			Self::Chat(Chat::Console) => "Chat style: Console",
 			Self::NativePrompt => "Native prompt",
 			Self::PromptStyle => "Prompt style…",
-			Self::Sidebar => "Toggle sidebar",
 			Self::NextLayout => "Next layout",
-			Self::Layout(Layout::Classic) => "Layout: Classic",
-			Self::Layout(Layout::Edge) => "Layout: Edge",
-			Self::Layout(Layout::Strip) => "Layout: Strip",
 			Self::Layout(Layout::Rail) => "Layout: Rail",
 			Self::Layout(Layout::Float) => "Layout: Float",
 			Self::Layout(Layout::Tiles) => "Layout: Tiles",
@@ -508,7 +503,10 @@ impl Command {
 			Self::Tabs(TabOrientation::Vertical) => "Vertical tabs",
 			Self::ShowPreviousTab => "Show previous tab",
 			Self::TidyTabTitle => "Tidy tab title",
-			Self::StatusBar => "Show status bar",
+			Self::PaneHeaders(PaneHeaders::Never) => "Pane headers: Never",
+			Self::PaneHeaders(PaneHeaders::Split) => "Pane headers: When split",
+			Self::PaneHeaders(PaneHeaders::Always) => "Pane headers: Always",
+			Self::StatusBar => "Show status line",
 			Self::InterfaceStyle => "Change interface style…",
 			Self::GotoDirectory => "Go to directory…",
 			Self::InsertPath => "Insert path…",
@@ -632,11 +630,7 @@ impl Command {
 			Self::Chat(Chat::Console) => "chat:console",
 			Self::NativePrompt => "native_prompt",
 			Self::PromptStyle => "prompt_style",
-			Self::Sidebar => "sidebar",
 			Self::NextLayout => "next_layout",
-			Self::Layout(Layout::Classic) => "layout:classic",
-			Self::Layout(Layout::Edge) => "layout:edge",
-			Self::Layout(Layout::Strip) => "layout:strip",
 			Self::Layout(Layout::Rail) => "layout:rail",
 			Self::Layout(Layout::Float) => "layout:float",
 			Self::Layout(Layout::Tiles) => "layout:tiles",
@@ -653,6 +647,9 @@ impl Command {
 			Self::Tabs(TabOrientation::Vertical) => "tabs:vertical",
 			Self::ShowPreviousTab => "show_previous_tab",
 			Self::TidyTabTitle => "tidy_tab_title",
+			Self::PaneHeaders(PaneHeaders::Never) => "pane_headers:never",
+			Self::PaneHeaders(PaneHeaders::Split) => "pane_headers:split",
+			Self::PaneHeaders(PaneHeaders::Always) => "pane_headers:always",
 			Self::StatusBar => "status_bar",
 			Self::InterfaceStyle => "interface_style",
 			Self::GotoDirectory => "goto_directory",
@@ -812,13 +809,13 @@ impl Command {
 			Self::Chat(_) => Icon::Message,
 			Self::NativePrompt => Icon::Terminal,
 			Self::PromptStyle => Icon::Ink,
-			Self::Sidebar => Icon::Sidebar,
 			Self::NextLayout | Self::Layout(_) => Icon::Layers,
 			Self::Preferences | Self::OpenConfig | Self::ReloadConfig => Icon::Sliders,
 			Self::ToggleTabOrientation | Self::Tabs(TabOrientation::Vertical) => Icon::TabsV,
 			Self::Tabs(TabOrientation::Horizontal) => Icon::TabsH,
 			Self::ShowPreviousTab => Icon::History,
 			Self::TidyTabTitle => Icon::Wand,
+			Self::PaneHeaders(_) => Icon::Layers,
 			Self::StatusBar => Icon::Minus,
 			Self::InterfaceStyle => Icon::Layers,
 			Self::GotoDirectory => Icon::FolderGo,
@@ -899,6 +896,7 @@ impl Command {
 		match self {
 			Self::PipStashAll => s.pips_hidden(),
 			Self::Tabs(tabs) => s.settings.tabs == tabs,
+			Self::PaneHeaders(heads) => s.settings.pane_headers == heads,
 			Self::StatusBar => s.status_bar(),
 			Self::Fps => fps::is_open(app),
 			Self::Layout(layout) => s.settings.layout == layout,
@@ -1087,7 +1085,6 @@ impl Command {
 				prefs::open(app, Some(prefs::Page::Terminal));
 				return;
 			},
-			Self::Sidebar => s.toggle_sidebar(),
 			Self::NextLayout => s.set_layout(s.settings.layout.next()),
 			Self::Layout(layout) => s.set_layout(layout),
 			Self::OpenConfig => open_config(app),
@@ -1134,6 +1131,7 @@ impl Command {
 					stencil_kit::toast(&mut app.ui, &format!("Tab is now “{name}”"), &sub);
 				}
 			},
+			Self::PaneHeaders(heads) => s.set_pane_headers(heads),
 			Self::StatusBar => s.toggle_status_bar(),
 			Self::InterfaceStyle => {
 				picker::open_style(app);

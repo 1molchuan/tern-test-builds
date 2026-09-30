@@ -760,13 +760,10 @@ pub(super) fn laid_rects(tab: &crate::session::Tab) -> Vec<(u64, Rect)> {
 	}
 }
 
-/// Whether owners show a header the frame starts below.
+/// Whether owners show a header the frame starts below (Preferences ›
+/// Panes; a file block's toolbar in any case).
 fn heads(app: &Tern, multi: bool) -> bool {
-	match app.session.settings.layout {
-		Layout::Studio => true,
-		Layout::Classic => multi,
-		_ => false,
-	}
+	app.session.settings.pane_headers.shows(multi)
 }
 
 /// PiP `pane`'s content aspect in `mode`, when its content has one: a

@@ -1,7 +1,10 @@
 /* The stage: the active tab's panes at percentages of the panel, 1px
-   divider lines with 7px grips, pane headers once a tab is split (the
-   focused one carries the brand bar), a veil over unfocused panes, the bell
-   flash, the OSC 9;4 progress bar, the exit/error card and the empty state. */
+   divider lines with 7px grips, pane headers on `.headed` panes (Preferences
+   › Panes: never, once a tab is split, or always; file blocks in any case;
+   the focused one carries the brand bar), a veil over unfocused panes, the
+   bell flash, the OSC 9;4 progress bar, the exit/error card and the empty
+   state. The header names the pane's directory and branch unless the status
+   line shows (html.tn-status), which is then their one home. */
 
 /* right: the settings sheet's width while it shows (prefs.css); the Files pane's width is an inline margin-left
    (view/files/mod.rs), so it adds to each layout's left and changing it restyles the stage alone */
@@ -13,8 +16,10 @@
 .tn-pane.leaving{pointer-events:none}
 .tn-head{position:relative;display:none;flex:none;height:30px;align-items:center;gap:8px;padding:0 5px 0 12px;
   font-size:12.5px;color:var(--t3);cursor:default;box-shadow:inset 0 -1px 0 var(--l1)}
-.tn-pane.multi .tn-head{display:flex}
-.tn-stage .tn-pane.multi.on .tn-head::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--grad);opacity:.85}
+.tn-pane.headed .tn-head{display:flex}
+.tn-pane.multi .tn-head{cursor:grab}
+.tn-stage .tn-pane.headed.multi.on .tn-head::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--grad);opacity:.85}
+html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 .tn-pane.on .tn-head{color:var(--t2)}
 .tn-title{font-weight:500;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
 .tn-pane.on .tn-title{color:var(--t1)}
@@ -46,7 +51,7 @@
 /* progress (OSC 9;4) */
 .tn-prog{position:absolute;left:0;top:0;z-index:7;height:2px;width:0;border-radius:0 2px 2px 0;pointer-events:none;
   background:var(--accent);opacity:0;transition:width .3s var(--ease),opacity .2s var(--ease)}
-.tn-pane.multi .tn-prog{top:28px}
+.tn-pane.headed .tn-prog{top:28px}
 .tn-prog.on{opacity:1}
 .tn-prog.err{background:var(--bad)}
 .tn-prog.paused{background:var(--warn)}

@@ -1,5 +1,4 @@
 # A fold opening mid-motion: the rows below slide down, the new rows fade in staggered.
-layout edge
 ready
 files fixture small
 ready

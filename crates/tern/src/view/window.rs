@@ -1,6 +1,6 @@
 //! Tern as a `stencil-window` [`Doc`]: its window options and hooks.
 //!
-//! The traffic lights sit in the topbar, re-centred for each layout's bar
+//! The traffic lights sit in the tab bar, re-centred for each layout's bar
 //! ([`tabbar::titlebar_height`]); the theme follows the system
 //! appearance (unless pinned); terminal output wakes the window, which
 //! parses it on the UI thread ([`Tern::poll`]).
@@ -22,7 +22,7 @@ use stencil_window::{
 	Call, Doc, Menus, RenderOptions, System, SystemEvent, Wake, WebCalls, WebReport,
 };
 
-use super::{Tern, commands::Command, fps, peek, stage, tabbar, topbar};
+use super::{Tern, commands::Command, fps, peek, stage, tabbar};
 use crate::settings;
 
 /// The menu bar's Settings… item.
@@ -45,7 +45,7 @@ pub struct Launch {
 	frames: u8,
 }
 
-/// The window: a 56 px topbar holding the traffic lights, over HUD
+/// The window: a tab bar holding the traffic lights, over HUD
 /// vibrancy that the translucent page and panel (`html.glass`) blur the
 /// desktop through.
 ///
@@ -62,7 +62,7 @@ pub fn options() -> WindowOptions {
 		// macOS's vibrancy, Windows' Acrylic, or on Linux a translucent
 		// surface the compositor blurs where it can.
 		material: (!cfg!(target_os = "ios")).then_some(Material::Hud),
-		// The topbar is the title bar everywhere: Linux and Windows get
+		// The tab bar is the title bar everywhere: Linux and Windows get
 		// Tern's own window controls ([`super::csd`]).
 		chrome: Chrome::Client,
 		..WindowOptions::default()
@@ -277,7 +277,6 @@ impl Doc for Tern {
 		}
 		fps::tick(self);
 		tabbar::follow(self);
-		topbar::follow(self);
 		let stage = stage::tick(self);
 		let pip = super::pip::tick(self);
 		let peek = peek::tick(self, now_ms);

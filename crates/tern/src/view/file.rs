@@ -2722,7 +2722,7 @@ impl EditorHost for Tern {
 
 	fn selection_changed(&mut self, _id: u64) {
 		super::stage::sync_heads(self);
-		super::status::sync(self);
+		super::tabbar::sync_line(self);
 		record_soon(self);
 	}
 

@@ -361,7 +361,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+shift+backspace", "reset_font_size"),
 	("cmd+0", "reset_font_size"),
 	("ctrl+cmd+t", "theme"),
-	("ctrl+cmd+s", "sidebar"),
 	("ctrl+cmd+l", "next_layout"),
 	("ctrl+cmd+e", "files"),
 	("shift+cmd+e", "focus_files"),
@@ -573,7 +572,7 @@ mod tests {
 		assert_eq!(cmd(Key::Char('0')), run(Command::FontReset));
 		assert_eq!(shift_cmd(Key::Char('D')), run(Command::SplitDown));
 		assert_eq!(shift_cmd(Key::Char('S')), run(Command::ToggleTabOrientation));
-		assert_eq!(first(Key::Char('s'), false, true, false, true), run(Command::Sidebar));
+		assert_eq!(first(Key::Char('l'), false, true, false, true), run(Command::NextLayout));
 		assert_eq!(shift_cmd(Key::Char('G')), Some(Action::FindStep(false)));
 		assert_eq!(cmd(Key::Char('g')), Some(Action::FindStep(true)));
 		assert_eq!(cmd(Key::Char('p')), run(Command::InsertPath));

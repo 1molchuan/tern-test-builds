@@ -1,5 +1,5 @@
-# Tab orientation applies in every layout: vertical puts the grouped list in classic's sidebar and
-# gives the terminal-first layouts a tab column at the left edge (rail swaps its own column for it).
+# Tab orientation applies in every layout: vertical gives the layouts a tab column at the left edge
+# (rail swaps its own column for it). Shot in tiles first, then the other layouts.
 ready
 run "ls -G"
 tab new
@@ -8,19 +8,15 @@ running "btop"
 session new "website"
 ready
 session switch "Default"
-shot tabs-horizontal-classic
+shot tabs-horizontal-tiles
 tabs vertical
-shot tabs-vertical-classic
-layout edge
-shot tabs-vertical-edge
-layout strip
-shot tabs-vertical-strip
+shot tabs-vertical-tiles
 layout rail
 shot tabs-vertical-rail
 layout float
 shot tabs-vertical-float
-layout tiles
-shot tabs-vertical-tiles
+layout studio
+shot tabs-vertical-studio
 tabs horizontal
 layout rail
 shot tabs-horizontal-rail

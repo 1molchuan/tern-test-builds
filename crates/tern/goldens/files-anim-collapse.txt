@@ -1,5 +1,4 @@
 # A fold closing mid-motion: the rows below slide back up over where its rows were.
-layout edge
 ready
 files fixture small
 ready

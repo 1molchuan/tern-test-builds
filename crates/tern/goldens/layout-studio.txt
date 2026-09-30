@@ -1,7 +1,9 @@
 # The studio layout: tabs as pills in a 38px titlebar after the session button,
-# the active one filled, the others plain text between hairlines, `+` at the far right; every
-# pane headed by a terminal glyph, its title and split buttons; the window one tinted surface.
+# the active one filled, the others plain text between hairlines, `+` at the far right; panes
+# headed (Pane headers: Always) by a terminal glyph, their place and split buttons; the window
+# one tinted surface.
 layout studio
+pane-headers always
 ready
 running "btop"
 tab new

@@ -36,7 +36,7 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 use crate::{
 	layout::{Axis, Dir, Node, Place},
 	profile, program,
-	settings::{Headings, Layout, Settings, TabDir, TabOrientation, ThemePref},
+	settings::{Headings, Layout, PaneHeaders, Settings, TabDir, TabOrientation, ThemePref},
 };
 
 /// A command running at least this long is announced when it finishes
@@ -1925,12 +1925,6 @@ impl Session {
 		self.save_settings();
 	}
 
-	/// Collapses or expands the sidebar and saves it.
-	pub fn toggle_sidebar(&mut self) {
-		self.settings.sidebar_collapsed = !self.settings.sidebar_collapsed;
-		self.save_settings();
-	}
-
 	/// Marks settings changed in memory without saving them (a live
 	/// preview), so views re-render.
 	pub fn settings_changed(&mut self) {
@@ -1943,18 +1937,20 @@ impl Session {
 		self.save_settings();
 	}
 
-	/// Whether the status line shows: as set, else where the layout has
-	/// one (strip).
-	pub fn status_bar(&self) -> bool {
-		self
-			.settings
-			.status_bar
-			.unwrap_or(self.settings.layout == Layout::Strip)
+	/// Whether the status line shows.
+	pub const fn status_bar(&self) -> bool {
+		self.settings.status_bar
 	}
 
-	/// Shows or hides the status line in every layout, and saves it.
+	/// Sets when panes wear their headers, and saves it.
+	pub fn set_pane_headers(&mut self, heads: PaneHeaders) {
+		self.settings.pane_headers = heads;
+		self.save_settings();
+	}
+
+	/// Shows or hides the status line, and saves it.
 	pub fn toggle_status_bar(&mut self) {
-		self.settings.status_bar = Some(!self.status_bar());
+		self.settings.status_bar = !self.settings.status_bar;
 		self.save_settings();
 	}
 

@@ -1,5 +1,4 @@
 # An empty root: the calm message and New file.
-layout edge
 ready
 files fixture empty
 ready

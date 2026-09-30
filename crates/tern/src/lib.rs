@@ -2,9 +2,10 @@
 //! system.
 //!
 //! Tabs of split panes, each a shell on a pseudoterminal parsed by
-//! `stencil-term` and drawn by `stencil-termview`, in the kit's inverted-L
-//! shell: tabs and panes in the sidebar, the focused pane's directory and
-//! running command in the topbar, a ⌘K palette over every command, find in
+//! `stencil-term` and drawn by `stencil-termview`, the window the terminal
+//! under a tab bar (four layouts: rail, float, tiles, studio), the focused
+//! pane's directory and running command in a status line on request, a
+//! ⌘K palette over every command, find in
 //! scrollback, shell-integration alerts (bells and long commands finishing
 //! out of sight), a native zsh prompt (the user's powerlevel10k config or a
 //! built-in style, drawn as a bar that never wraps on resize) and keyboard

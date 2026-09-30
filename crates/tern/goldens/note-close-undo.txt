@@ -1,7 +1,6 @@
 # Closing a note with text hides it behind a "Note closed" toast whose
 # Undo (⌘Z) brings it back beside the focused block, with every keystroke
 # typed right before the close.
-layout classic
 ready
 key Alt+Meta+n
 wait 300

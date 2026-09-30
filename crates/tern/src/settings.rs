@@ -93,18 +93,12 @@ impl ThemePref {
 }
 
 /// How much chrome frames the terminals, switched at runtime (palette,
-/// ⌃⌘L). Every layout shows the same tabs and panes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// ⌃⌘L). Every layout is terminal-first (the window is the terminal, a
+/// tab bar above it) and shows the same tabs and panes. A layout name a
+/// settings file no longer knows loads as the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum Layout {
-	/// The kit shell: topbar with crumbs, sidebar (tabs, panes, the focused
-	/// pane's foot), the panel card and pane headers.
-	Classic,
-	/// The window is the terminal, tabs centred in a slim titlebar.
-	Edge,
-	/// Chrome/Zed: a tab strip whose active tab flows into the terminal,
-	/// and a status line.
-	Strip,
-	/// Arc: two-line tabs down the left edge on the glass, no topbar.
+	/// Arc: two-line tabs down the left edge on the glass, no top bar.
 	Rail,
 	/// Zen: the terminal fills the window; a glass pill holds the tabs and
 	/// fades while you type.
@@ -119,8 +113,7 @@ pub enum Layout {
 
 impl Layout {
 	/// Every layout, in the order ⌃⌘L cycles them.
-	pub const ALL: [Self; 7] =
-		[Self::Classic, Self::Edge, Self::Strip, Self::Rail, Self::Float, Self::Tiles, Self::Studio];
+	pub const ALL: [Self; 4] = [Self::Rail, Self::Float, Self::Tiles, Self::Studio];
 
 	/// The next layout ⌃⌘L switches to.
 	pub fn next(self) -> Self {
@@ -131,13 +124,59 @@ impl Layout {
 	/// Label for the palette.
 	pub const fn label(self) -> &'static str {
 		match self {
-			Self::Classic => "Classic",
-			Self::Edge => "Edge",
-			Self::Strip => "Strip",
 			Self::Rail => "Rail",
 			Self::Float => "Float",
 			Self::Tiles => "Tiles",
 			Self::Studio => "Studio",
+		}
+	}
+}
+
+/// When a pane wears its header (its title and split, float, zoom and
+/// close buttons), the same in every layout (`html.tn-heads-*`).
+///
+/// The header also names the pane's directory and branch — unless the
+/// status line shows ([`Settings::status_bar`]), which is then their one
+/// home; nothing is said twice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PaneHeaders {
+	/// Never: the tab names what runs, the veil marks the unfocused pane.
+	Never,
+	/// Once a tab is split: the default.
+	#[default]
+	Split,
+	/// On every pane, lone ones too.
+	Always,
+}
+
+impl PaneHeaders {
+	/// Every choice, in the picker's order.
+	pub const ALL: [Self; 3] = [Self::Never, Self::Split, Self::Always];
+
+	/// Label for the picker and the palette.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Never => "Never",
+			Self::Split => "When split",
+			Self::Always => "Always",
+		}
+	}
+
+	/// Whether a pane shows its header, `multi` when its tab is split.
+	pub const fn shows(self, multi: bool) -> bool {
+		match self {
+			Self::Never => false,
+			Self::Split => multi,
+			Self::Always => true,
+		}
+	}
+
+	/// The `html` class the sheets read.
+	pub const fn class(self) -> &'static str {
+		match self {
+			Self::Never => "tn-heads-never",
+			Self::Split => "tn-heads-split",
+			Self::Always => "tn-heads-always",
 		}
 	}
 }
@@ -331,6 +370,25 @@ pub const fn prompt_style_label(style: PromptStyle) -> &'static str {
 	}
 }
 
+impl<'de> Deserialize<'de> for Layout {
+	/// The variant's name; a name Tern no longer has (an earlier release's
+	/// `Classic`, `Edge` or `Strip`) loads the default rather than failing
+	/// the whole settings file.
+	fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+		let name = String::deserialize(d)?;
+		Ok(Self::ALL
+			.into_iter()
+			.find(|l| l.label() == name)
+			.unwrap_or_default())
+	}
+}
+
+/// [`Settings::status_bar`] tolerating the `null` earlier releases wrote
+/// for "automatic": `null` is off.
+fn status_bar_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+	Ok(Option::<bool>::deserialize(d)?.unwrap_or(false))
+}
+
 /// [`Settings::prompt_style`] stored by [`PromptStyle::name`]; an unknown
 /// name loads the default.
 mod prompt_style_serde {
@@ -425,14 +483,17 @@ pub struct Settings {
 	pub layout:            Layout,
 	/// Grid font size (px, within [`FONT_RANGE`]).
 	pub font_size:         u16,
-	/// The sidebar is collapsed to the rail.
-	pub sidebar_collapsed: bool,
 	/// What an agent block runs, through the login shell (`omp`).
 	pub agent_command:     String,
 	/// Where the tab list sits.
 	pub tabs:              TabOrientation,
-	/// The status line shows (`None`: where the layout has one, strip).
-	pub status_bar:        Option<bool>,
+	/// When panes wear their headers.
+	pub pane_headers:      PaneHeaders,
+	/// The status line under the panes shows: the focused pane's
+	/// directory and branch, last run, scrollback and size. While it does,
+	/// the pane headers drop the directory and branch.
+	#[serde(deserialize_with = "status_bar_lenient")]
+	pub status_bar:        bool,
 	/// Glass, clear or solid surfaces.
 	pub material:          Material,
 	/// How much of the terminal's background covers the desktop through
@@ -651,10 +712,10 @@ impl Default for Settings {
 			contrast:          Contrast::default(),
 			layout:            Layout::default(),
 			font_size:         DEFAULT_FONT,
-			sidebar_collapsed: false,
 			agent_command:     String::from(DEFAULT_AGENT),
 			tabs:              TabOrientation::default(),
-			status_bar:        None,
+			pane_headers:      PaneHeaders::default(),
+			status_bar:        false,
 			material:          Material::default(),
 			opacity:           DEFAULT_OPACITY,
 			blur:              DEFAULT_BLUR,
@@ -813,7 +874,7 @@ mod tests {
 			theme_light: Some(String::from("dark-nord")),
 			layout: Layout::Rail,
 			font_size: 15,
-			sidebar_collapsed: true,
+			status_bar: true,
 			native_prompt: false,
 			prompt_style: PromptStyle::Starship,
 			msaa: Msaa::X4,
@@ -847,5 +908,21 @@ mod tests {
 		std::fs::write(dir.join(FILE), b"not json").expect("write");
 		assert_eq!(Settings::load_from(&dir), Settings::default());
 		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn removed_layout_names_and_null_status_bar_load_leniently() {
+		let loaded: Settings =
+			serde_json::from_str(r#"{"layout":"Classic","font_size":15,"status_bar":null}"#).expect("parse");
+		assert_eq!(loaded.layout, Layout::default());
+		assert_eq!(loaded.font_size, 15);
+		assert!(!loaded.status_bar);
+		for name in ["Edge", "Strip", "bogus"] {
+			let loaded: Settings = serde_json::from_str(&format!(r#"{{"layout":"{name}"}}"#)).expect("parse");
+			assert_eq!(loaded.layout, Layout::Tiles, "{name}");
+		}
+		let loaded: Settings = serde_json::from_str(r#"{"layout":"Studio","status_bar":true}"#).expect("parse");
+		assert_eq!(loaded.layout, Layout::Studio);
+		assert!(loaded.status_bar);
 	}
 }

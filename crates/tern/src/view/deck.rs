@@ -1,6 +1,6 @@
 //! The Deck icon: a tab's icon as a small stack of app-icon cards, one per
 //! pane, each wearing its program's icon on its own tile. Reusable: the tab
-//! bar, the vertical tab list, the collapsed sidebar's rail, the palette's
+//! bar, the vertical tab list, the palette's
 //! pane rows (one tile each, [`Deck::pane`]) and the peek thumbnails all
 //! mount decks through [`mount`].
 //!

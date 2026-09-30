@@ -779,9 +779,6 @@ fn style_rows(current: Style, query: &str) -> Vec<Row> {
 /// One line on what a style option looks like.
 const fn style_detail(option: StyleOption) -> &'static str {
 	match option {
-		StyleOption::Layout(Layout::Classic) => "sidebar, topbar and a panel",
-		StyleOption::Layout(Layout::Edge) => "tabs in a slim titlebar",
-		StyleOption::Layout(Layout::Strip) => "a tab strip over the terminal",
 		StyleOption::Layout(Layout::Rail) => "tabs down the left edge",
 		StyleOption::Layout(Layout::Float) => "a glass pill that hides while you type",
 		StyleOption::Layout(Layout::Tiles) => "every pane its own card",

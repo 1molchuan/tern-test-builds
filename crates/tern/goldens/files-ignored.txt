@@ -1,5 +1,4 @@
 # Ignored entries dim (label and icon --t4, icon at .6); expanding one lists normally.
-layout edge
 ready
 files fixture git
 ready

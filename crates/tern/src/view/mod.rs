@@ -1,13 +1,9 @@
 //! Tern's views on the Stencil design system.
 //!
 //! One document ([`Tern`]) whose chrome follows the layout setting
-//! ([`Layout`](crate::settings::Layout), `html.lay-*`). The classic layout
-//! is the kit's inverted-L shell: the topbar ([`topbar`]: tab switcher, the
-//! focused pane's directory as crumbs, split and zoom tools, ⌘K) and
-//! sidebar ([`sidebar`]: tabs, the active tab's panes, the focused pane's
-//! foot; the icon rail when collapsed) on the page. The others (edge,
-//! strip, rail, float, tiles) hide both for the tab bar and status line
-//! ([`tabbar`]). The panel holds the active tab's panes ([`stage`]: one
+//! ([`Layout`](crate::settings::Layout), `html.lay-*`). Every layout is
+//! terminal-first: the tab bar and status line ([`tabbar`]) frame the
+//! panel, which holds the active tab's panes ([`stage`]: one
 //! `stencil_termview::Grid` per pane, dividers, exit and error cards, the
 //! empty state). Overlays: the ⌘K palette ([`palette`]), the find bar
 //! ([`find`]), the rename field and context menus ([`menus`]), the
@@ -15,11 +11,11 @@
 //! pickers ([`picker`]: interface style, go to directory, insert path,
 //! move pane to tab), the glass HUD's opacity and blur sliders ([`glass`]),
 //! the host popover and the Add remote host dialog ([`hosts`]), the shell's
-//! Tab completions under the cursor ([`complete`]), and the FPS
-//! meter ([`fps`]). Tabs lie along the top or down the
+//! Tab completions under the cursor ([`complete`]), a program's image shown
+//! large ([`lightbox`]), and the FPS meter ([`fps`]). Tabs lie along the top or down the
 //! side ([`vtabs`], ⇧⌘S), each with its Deck icon ([`deck`]); panes are dragged
 //! onto each other or onto tabs ([`panedrag`]); the status line shows in
-//! every layout on request ([`status`]); tab peek and Mission Control
+//! every layout on request ([`tabbar::sync_line`]); tab peek and Mission Control
 //! float over the panel ([`peek`]). Settings… (⌘,) docks the preferences
 //! as a sheet at the stage's right edge, the panes live beside it
 //! ([`prefs`], the kit's scaffold). Over everything, a desktop window's
@@ -82,14 +78,12 @@ pub mod sessworld;
 pub mod shell;
 pub mod sidebar;
 pub mod stage;
-pub mod status;
 pub mod surface;
 pub mod tabbar;
 #[cfg(target_os = "linux")]
 pub mod tabwindows;
 pub mod termlinks;
 pub mod theme_picker;
-pub mod topbar;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod update;
 pub mod vtabs;
@@ -151,12 +145,8 @@ pub enum Paste {
 /// Where the regions mount (see [`shell`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Regions {
-	/// `#topbar`.
-	pub topbar:  NodeId,
-	/// `#sidebar`.
+	/// `#sidebar`, the vertical tab column.
 	pub sidebar: NodeId,
-	/// `#rail`, the collapsed sidebar.
-	pub rail:    NodeId,
 	/// `#panel`.
 	pub panel:   NodeId,
 }
@@ -173,10 +163,6 @@ pub struct Tern {
 	pub dark:         bool,
 	/// Mount points.
 	pub regions:      Regions,
-	/// Topbar refs.
-	pub topbar:       topbar::Topbar,
-	/// Sidebar refs.
-	pub sidebar:      sidebar::Sidebar,
 	/// Tab bar and status line refs.
 	pub tabbar:       tabbar::Tabbar,
 	/// The layout the window's traffic lights were last placed for.
@@ -210,8 +196,6 @@ pub struct Tern {
 	pub vtabs:        vtabs::Vtabs,
 	/// A pane being dragged to a new place.
 	pub pane_drag:    panedrag::PaneDrag,
-	/// The classic layout's status bar.
-	pub statusbar:    status::Statusbar,
 	/// The theme picker.
 	pub theme_picker: theme_picker::ThemePicker,
 	/// The glass HUD.
@@ -296,8 +280,6 @@ impl Tern {
 			theme: Theme::Light,
 			dark: false,
 			regions: Regions::default(),
-			topbar: topbar::Topbar::default(),
-			sidebar: sidebar::Sidebar::default(),
 			tabbar: tabbar::Tabbar::default(),
 			lights: None,
 			backdrop: None,
@@ -314,7 +296,6 @@ impl Tern {
 			complete: complete::Complete::default(),
 			vtabs: vtabs::Vtabs::default(),
 			pane_drag: panedrag::PaneDrag::default(),
-			statusbar: status::Statusbar::default(),
 			theme_picker: theme_picker::ThemePicker::default(),
 			glass: glass::Hud::default(),
 			fps: fps::Meter::default(),
@@ -350,7 +331,6 @@ impl Tern {
 		picker::mount(&mut app);
 		complete::mount(&mut app);
 		panedrag::mount(&mut app);
-		status::mount(&mut app);
 		theme_picker::mount(&mut app);
 		glass::mount(&mut app);
 		fps::mount(&mut app);
@@ -381,19 +361,13 @@ impl Tern {
 		shell::sync(self);
 		picker::sync_style(self);
 		vtabs::sync(self);
-		status::sync(self);
-		// The topbar measures the session and host buttons beside its crumbs.
 		sessions::sync(self);
 		hosts::sync(self);
-		topbar::sync(self);
-		sidebar::sync(self);
 		tabbar::sync(self);
 		stage::sync(self);
 		// The stage fits the grids to their panes: the views naming grid
-		// sizes (the status line, the pane rows, the tabs' details) catch up
-		// in this same render rather than with whatever renders next.
-		status::sync(self);
-		sidebar::sync(self);
+		// sizes (the status line, the tabs' details) catch up in this same
+		// render rather than with whatever renders next.
 		tabbar::sync(self);
 		prefs::sync(self);
 		files::sync(self);
@@ -450,8 +424,6 @@ impl Tern {
 			return;
 		}
 		stage::sync(self);
-		status::sync(self);
-		sidebar::sync(self);
 		tabbar::sync(self);
 		peek::sync(self);
 		find::sync(self);

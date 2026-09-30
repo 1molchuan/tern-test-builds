@@ -1,8 +1,8 @@
 /* Where a pane is (view/place.rs): its directory as a dim parent path and a
    strong leaf, then the git part (branch icon, branch, counts tinted by what
    they mean, upstream distance), all mono. In the pane headers
-   (stage.rs; studio.css adjusts the studio header), the classic crumbs
-   (topbar.rs) and both status lines (tabbar.rs, status.rs). */
+   (stage.rs; studio.css adjusts the studio header) and the status line
+   (tabbar.rs). */
 
 /* ---------- the directory: dim parents, strong leaf */
 .tn-cwd .dim{color:var(--t4)}
@@ -25,22 +25,16 @@
 .tn-git.sep::before{content:"›";flex:none;margin-right:1px;color:var(--t4)}
 
 /* ---------- pane header of a tab's only pane: the tab pill names it, the
-   header leads with the place (title kept in the header's tooltip) */
+   header leads with the place (title kept in the header's tooltip) — unless
+   the place lives in the status line, when the title is all it has to say */
 .tn-pane.lone .tn-head .tn-title{display:none}
+html.tn-status .tn-pane.lone .tn-head .tn-title{display:block}
 .tn-stage .tn-pane.lone.on .tn-cwd .leaf{color:var(--t1)}
 
 /* ---------- pane header: the branch lifts with the focused pane */
 .tn-head .tn-git{flex-shrink:2}
 .tn-pane.on .tn-head .tn-git .ico{color:var(--t3)}
 .tn-pane.on .tn-head .tn-git .br{color:var(--t1)}
-
-/* ---------- classic crumbs: after the leaf, on the crumb baseline */
-#crumbs .tb-git{height:32px;margin-left:4px;padding:0 4px;font-size:12px}
-#crumbs .tb-git .ico{width:13px;height:13px}
-/* giving way (topbar.rs `Tail`): the counters go, then the branch shortens */
-#crumbs .tb-git.bare .n,#crumbs .tb-git.bare .ab{display:none}
-#crumbs .tb-git.fit{flex-shrink:1;min-width:56px}
-#crumbs .tb-git.min{max-width:56px}
 
 /* ---------- status lines */
 .sl-git{flex:0 1 auto}

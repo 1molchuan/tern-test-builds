@@ -1,6 +1,5 @@
 # A narrow window: the pane overlays the stage (glass) instead of pushing the terminals.
 size 700 700
-layout classic
 ready
 files fixture git
 ready

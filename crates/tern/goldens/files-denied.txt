@@ -1,5 +1,4 @@
 # A folder without permission: its row carries the lock badge and "No permission" when opened.
-layout edge
 ready
 files fixture denied
 ready

@@ -1,5 +1,5 @@
 # Settings › Appearance mid-preview: the pointer rests on dark-nord in the theme gallery, and the
-# whole window (tab bar, sidebar, the terminal beside the sheet, the sheet itself) wears it until the
+# whole window (tab bar, the terminal beside the sheet, the sheet itself) wears it until the
 # pointer leaves; a click keeps it.
 ready
 prefs appearance

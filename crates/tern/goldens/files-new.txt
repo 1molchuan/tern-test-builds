@@ -1,5 +1,4 @@
 # New file (⌘N): a phantom row where the entry will sort, in rename mode.
-layout edge
 ready
 files fixture small
 ready

@@ -1,5 +1,4 @@
 # Files under islands density: one more card with the settings sheet's gutters.
-layout classic
 style islands
 ready
 files fixture git

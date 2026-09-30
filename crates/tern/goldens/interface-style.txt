@@ -9,7 +9,5 @@ picker down 10
 shot interface-style
 picker enter
 shot islands
-layout edge
-shot islands-edge
 layout float
 shot islands-float

@@ -85,7 +85,7 @@ pub struct Variant {
 /// The chrome tint of a [`Variant`]: what the kit tokens become.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chrome {
-	/// `--page`: behind the sidebar, topbar and tab bar.
+	/// `--page`: behind the sidebar and tab bar.
 	pub page:       Rgb8,
 	/// `--card`: lifted rows and buttons.
 	pub card:       Rgb8,

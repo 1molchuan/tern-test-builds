@@ -1,5 +1,4 @@
 # Move to Trash (⌘⌫), the toast with Undo, then ⌘Z puts it back (headless: a trash sandbox).
-layout edge
 ready
 files fixture small
 ready

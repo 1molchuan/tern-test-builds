@@ -1,7 +1,7 @@
 //! Hosts in the window ([`crate::session::hosts`]):
 //!
-//! - **The host button** beside the session button (classic topbar and the bare
-//!   layouts' tab bar), shown while the current session runs on a remote host:
+//! - **The host button** beside the session button in the tab bar, shown
+//!   while the current session runs on a remote host:
 //!   its connection dot and name. A press opens the host popover.
 //! - **The host popover**: the connection (live, reconnecting, failed with
 //!   Retry), the identity chain `tern whoami` prints there (who you are, how
@@ -34,7 +34,7 @@ use stencil_icons::Icon;
 use stencil_kit::{Kbd, Kbds};
 use stencil_ui::{Component, Event, Key, NodeId, ui};
 
-use super::{Tern, commands::Command, palette, sessions, tabbar};
+use super::{Tern, commands::Command, palette, sessions};
 use crate::session::hosts::{Host, HostId, HostState};
 
 /// Gap between the popover and the viewport edge (px).
@@ -121,25 +121,17 @@ struct Shown(Option<(String, HostState)>);
 /// The host button, popover and dialog.
 #[derive(Default)]
 pub struct Hosts {
-	/// The topbar host button.
-	top:       NodeId,
-	/// Its dot.
-	top_dot:   NodeId,
-	/// Its name.
-	top_nm:    NodeId,
 	/// The tab bar host button.
 	bar:       NodeId,
 	/// Its dot.
 	bar_dot:   NodeId,
 	/// Its name.
 	bar_nm:    NodeId,
-	/// What the buttons last showed.
+	/// What the button last showed.
 	shown:     Option<Shown>,
-	/// The topbar peer stack.
-	top_peers: NodeId,
 	/// The tab bar peer stack.
 	bar_peers: NodeId,
-	/// What the peer stacks last showed.
+	/// What the peer stack last showed.
 	stacked:   Option<Vec<Other>>,
 	/// The open popover (its backdrop) and its host.
 	popover:   Option<(NodeId, HostId)>,
@@ -149,46 +141,28 @@ pub struct Hosts {
 	pub pick:  Pick,
 }
 
-/// Mounts the host buttons (before the session buttons) and the hidden
+/// Mounts the host button (before the session button) and the hidden
 /// dialog.
 pub fn mount(app: &mut Tern) {
-	let (top_at, bar_at) = (sessions::top(app), sessions::bar(app));
+	let bar_at = sessions::bar(app);
 	let ui = &mut app.ui;
-	let (top_parent, bar_parent) = (ui.parent(top_at), ui.parent(bar_at));
+	let bar_parent = ui.parent(bar_at);
 	let body = ui.body();
-	let top = ui!(ui, body =>
-		<button class="tb-btn tn-host" hidden aria-haspopup="dialog" on:click={|app: &mut Tern, _| toggle_popover(app)}>
-			<span ref=dot class="tn-hdot" aria-hidden="true"/>
-			<i:server/>
-			<span ref=nm class="nm"/>
-		</button>
-	);
 	let bar = ui!(ui, body =>
 		<button class="tn-host-tab" hidden aria-haspopup="dialog" on:click={|app: &mut Tern, _| toggle_popover(app)}>
 			<span ref=dot class="tn-hdot" aria-hidden="true"/>
 			<span ref=nm class="nm"/>
 		</button>
 	);
-	let stack = |ui: &mut stencil_ui::Ui<Tern>| {
-		ui!(ui, body =>
-			<button class="tn-peers" hidden aria-haspopup="dialog" on:click={|app: &mut Tern, _| toggle_popover(app)}/>
-		)
-		.root
-	};
-	let (top_peers, bar_peers) = (stack(ui), stack(ui));
-	if let Some(parent) = top_parent {
-		ui.insert_before(parent, top.root, Some(top_at));
-		ui.insert_before(parent, top_peers, Some(top_at));
-	}
+	let bar_peers = ui!(ui, body =>
+		<button class="tn-peers" hidden aria-haspopup="dialog" on:click={|app: &mut Tern, _| toggle_popover(app)}/>
+	)
+	.root;
 	if let Some(parent) = bar_parent {
 		ui.insert_before(parent, bar.root, Some(bar_at));
 		ui.insert_before(parent, bar_peers, Some(bar_at));
 	}
-	app.hosts.top_peers = top_peers;
 	app.hosts.bar_peers = bar_peers;
-	app.hosts.top = top.root;
-	app.hosts.top_dot = top.dot;
-	app.hosts.top_nm = top.nm;
 	app.hosts.bar = bar.root;
 	app.hosts.bar_dot = bar.dot;
 	app.hosts.bar_nm = bar.nm;
@@ -226,25 +200,19 @@ pub fn sync(app: &mut Tern) {
 			.map(|h| host_title(h, "Host details"))
 			.unwrap_or_default();
 		let h = &app.hosts;
-		let (top, bar, dots, names) = (h.top, h.bar, [h.top_dot, h.bar_dot], [h.top_nm, h.bar_nm]);
+		let (button, dot, nm) = (h.bar, h.bar_dot, h.bar_nm);
 		let ui = &mut app.ui;
-		for button in [top, bar] {
-			ui.set_attr(button, "hidden", next.0.is_none());
-			ui.set_attr(button, "title", title.clone());
-			let label = next
-				.0
-				.as_ref()
-				.map(|(name, _)| format!("Host {name}"))
-				.unwrap_or_default();
-			ui.set_attr(button, "aria-label", label);
-		}
+		ui.set_attr(button, "hidden", next.0.is_none());
+		ui.set_attr(button, "title", title);
+		let label = next
+			.0
+			.as_ref()
+			.map(|(name, _)| format!("Host {name}"))
+			.unwrap_or_default();
+		ui.set_attr(button, "aria-label", label);
 		if let Some((name, state)) = &next.0 {
-			for dot in dots {
-				set_dot(ui, dot, state);
-			}
-			for nm in names {
-				ui.set_text(nm, name);
-			}
+			set_dot(ui, dot, state);
+			ui.set_text(nm, name);
 		}
 		app.hosts.shown = Some(next);
 	}
@@ -259,19 +227,14 @@ pub fn sync(app: &mut Tern) {
 	sync_dialog(app);
 }
 
-/// Where the host popover opens: the visible host button, else the
-/// visible peer stack (this machine's host button is hidden).
+/// Where the host popover opens: the host button, else the peer stack
+/// (this machine's host button is hidden).
 fn anchor(app: &Tern) -> NodeId {
 	let h = &app.hosts;
-	let (host, stack) = if tabbar::shows(app) {
-		(h.bar, h.bar_peers)
-	} else {
-		(h.top, h.top_peers)
-	};
 	if matches!(h.shown, Some(Shown(Some(_)))) {
-		host
+		h.bar
 	} else {
-		stack
+		h.bar_peers
 	}
 }
 
@@ -359,19 +322,18 @@ fn sync_stack(app: &mut Tern) {
 	let names: Vec<&str> = next.iter().map(|o| o.name.as_str()).collect();
 	let title = format!("Also here: {}", names.join(", "));
 	let ui = &mut app.ui;
-	for stack in [app.hosts.top_peers, app.hosts.bar_peers] {
-		ui.clear_children(stack);
-		ui.set_attr(stack, "hidden", next.is_empty());
-		ui.set_attr(stack, "title", title.clone());
-		ui.set_attr(stack, "aria-label", title.clone());
-		for other in next.iter().take(STACK) {
-			let av = ui!(ui, stack => <span class="tn-peer-av" aria-hidden="true">{initial(&other.name)}</span>).root;
-			ui.add_class(av, &tint(other.conn));
-		}
-		if next.len() > STACK {
-			let more = format!("+{}", next.len() - STACK);
-			ui!(ui, stack => <span class="tn-peer-more" aria-hidden="true">{more}</span>);
-		}
+	let stack = app.hosts.bar_peers;
+	ui.clear_children(stack);
+	ui.set_attr(stack, "hidden", next.is_empty());
+	ui.set_attr(stack, "title", title.clone());
+	ui.set_attr(stack, "aria-label", title);
+	for other in next.iter().take(STACK) {
+		let av = ui!(ui, stack => <span class="tn-peer-av" aria-hidden="true">{initial(&other.name)}</span>).root;
+		ui.add_class(av, &tint(other.conn));
+	}
+	if next.len() > STACK {
+		let more = format!("+{}", next.len() - STACK);
+		ui!(ui, stack => <span class="tn-peer-more" aria-hidden="true">{more}</span>);
 	}
 	app.hosts.stacked = Some(next);
 }

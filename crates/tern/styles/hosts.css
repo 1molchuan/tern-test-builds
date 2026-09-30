@@ -13,10 +13,7 @@
 [data-theme=dark] .tn-hdot.failed{box-shadow:0 0 0 3px rgba(255,97,102,.18)}
 @keyframes tnHdot{50%{opacity:.35}}
 
-/* ---------- host buttons */
-.tb-btn.tn-host{gap:6px;margin-right:2px;color:var(--t2)}
-.tb-btn.tn-host .ico{width:14px;height:14px;color:var(--t3)}
-.tb-btn.tn-host .nm{font:500 12.5px/1 var(--mono);max-width:140px;overflow:hidden;text-overflow:ellipsis}
+/* ---------- host button */
 .tn-host-tab{position:relative;display:flex;align-items:center;gap:6px;flex:none;height:26px;padding:0 10px 0 9px;
   margin-right:6px;border-radius:8px;font:500 12px/1 var(--mono);color:var(--t2);white-space:nowrap;
   transition:background .15s var(--ease),color .15s var(--ease)}
@@ -25,8 +22,7 @@
 .tn-host-tab:active{transform:scale(.97)}
 .tn-host-tab:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
 .tn-host-tab .nm{max-width:120px;overflow:hidden;text-overflow:ellipsis}
-.tn-host-tab[hidden],.tn-host[hidden]{display:none}
-html.lay-strip .tn-host-tab{align-self:center}
+.tn-host-tab[hidden]{display:none}
 html.lay-rail .tn-host-tab{margin:0 0 4px;width:100%}
 html.lay-rail .tn-host-tab::after{display:none}
 

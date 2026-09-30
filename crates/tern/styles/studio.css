@@ -63,10 +63,11 @@ html.lay-studio .tb-tabs.flying .tt.on{background:transparent;box-shadow:none}
 html.lay-studio .tb-tabs.over{mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
 html.lay-studio #tabbar .tn-ib-badge{display:none}
 
-/* ---------- pane header: glyph, title, the place (directory unless the
-   caption says it, git part: place.css), split buttons; on every pane */
-html.lay-studio .tn-head,html.lay-studio .tn-pane.multi .tn-head{display:flex;height:30px;gap:7px;padding:0 5px 0 10px;box-shadow:none;cursor:grab}
-html.lay-studio .tn-stage .tn-pane.multi.on .tn-head::before{display:none}
+/* ---------- pane header (on .headed panes, stage.css): glyph, title, the
+   place (directory unless the caption says it, git part: place.css), split
+   buttons */
+html.lay-studio .tn-head{height:30px;gap:7px;padding:0 5px 0 10px;box-shadow:none;cursor:grab}
+html.lay-studio .tn-stage .tn-pane.headed.multi.on .tn-head::before{display:none}
 html.lay-studio .tn-glyph{display:inline-flex;flex:none;color:var(--t3)}
 html.lay-studio .tn-glyph .ico{width:15px;height:15px}
 html.lay-studio .tn-title{font-weight:550;letter-spacing:-.006em}
@@ -74,9 +75,8 @@ html.lay-studio .tn-size,html.lay-studio .tn-hb{display:none}
 html.lay-studio .tn-hb.tn-split{display:inline-flex;align-items:center;justify-content:center;opacity:1;color:var(--t3)}
 html.lay-studio .tn-hb.tn-split:hover{color:var(--t1);background:var(--l1)}
 html.lay-studio .tn-hb.tn-split .ico{width:14px;height:14px}
-html.lay-studio .tn-pane.multi .tn-grip{display:none}
-html.lay-studio .tn-prog,html.lay-studio .tn-pane.multi .tn-prog{top:30px}
-html.lay-studio .tn-find,html.lay-studio .tn-find.below-head{margin-top:30px}
+html.lay-studio .tn-pane.headed .tn-prog{top:30px}
+html.lay-studio .tn-find.below-head{margin-top:30px}
 html.lay-studio.tn-themed .tn-head{transition:background-color .4s var(--ease),color .4s var(--ease)}
 
 /* ---------- file blocks: the location in the soft --l1 pill, the mode
@@ -104,9 +104,10 @@ html.lay-studio.dense-islands .tn-pane{padding:4px}
 html.lay-studio.dense-islands .tn-pane::before{content:"";position:absolute;inset:4px;border-radius:12px;pointer-events:none;background:var(--panel);
   box-shadow:0 0 0 1px var(--l1),0 16px 36px -24px rgba(0,0,0,.45)}
 html.lay-studio.dense-islands[data-theme=dark] .tn-pane::before{box-shadow:0 0 0 1px var(--l2)}
-html.lay-studio.dense-islands .tn-head,html.lay-studio.dense-islands .tn-pane.multi .tn-head{border-radius:12px 12px 0 0;background:none;box-shadow:none}
-html.lay-studio.dense-islands .tn-body,html.lay-studio.dense-islands .tn-pane.multi .tn-body{overflow:hidden;border-radius:0 0 12px 12px}
-html.lay-studio.dense-islands .tn-prog,html.lay-studio.dense-islands .tn-pane.multi .tn-prog{top:34px;left:4px}
+html.lay-studio.dense-islands .tn-pane.headed .tn-head{border-radius:12px 12px 0 0;background:none;box-shadow:none}
+html.lay-studio.dense-islands .tn-body{overflow:hidden;border-radius:12px}
+html.lay-studio.dense-islands .tn-pane.headed .tn-body{border-radius:0 0 12px 12px}
+html.lay-studio.dense-islands .tn-pane.headed .tn-prog{top:34px;left:4px}
 
 /* ---------- vertical: session groups down the left under the lights; the
    titlebar shrinks to the sidebar's width (session button, `+`) */
@@ -115,14 +116,13 @@ html.lay-studio.tabs-v .tb-add{margin-left:auto}
 html.lay-studio.tabs-v #panel{left:0}
 html.lay-studio.tabs-v #sidebar{padding:42px 6px 8px 10px}
 html.lay-studio.tabs-v .tn-stage{top:0;left:var(--vt-w)}
-html.lay-studio.tabs-v .tn-head,html.lay-studio.tabs-v .tn-pane.multi .tn-head{height:38px}
-html.lay-studio.tabs-v .tn-prog,html.lay-studio.tabs-v .tn-pane.multi .tn-prog{top:38px}
-html.lay-studio.tabs-v .tn-find,html.lay-studio.tabs-v .tn-find.below-head{margin-top:38px}
+html.lay-studio.tabs-v .tn-head{height:38px}
+html.lay-studio.tabs-v .tn-pane.headed .tn-prog{top:38px}
+html.lay-studio.tabs-v .tn-find.below-head{margin-top:38px}
 html.lay-studio.tabs-v.dense-islands .tn-stage{top:4px;left:calc(var(--vt-w) - 4px)}
-html.lay-studio.tabs-v.dense-islands .tn-head,html.lay-studio.tabs-v.dense-islands .tn-pane.multi .tn-head{height:32px}
-html.lay-studio.tabs-v.dense-islands .tn-prog,html.lay-studio.tabs-v.dense-islands .tn-pane.multi .tn-prog{top:36px}
-html.lay-studio.tabs-v.dense-islands .tn-find,html.lay-studio.tabs-v.dense-islands .tn-find.below-head{margin-top:32px}
-html.bare.tabs-v.lay-studio.tn-status #statusline{left:var(--vt-w)}
+html.lay-studio.tabs-v.dense-islands .tn-head{height:32px}
+html.lay-studio.tabs-v.dense-islands .tn-pane.headed .tn-prog{top:36px}
+html.lay-studio.tabs-v.dense-islands .tn-find.below-head{margin-top:32px}
 
 /* the foot: a gear for Preferences, then the filter as a soft pill */
 html.lay-studio .tn-vt-find{height:28px;margin:6px 0 0;padding:0;gap:6px;background:none}

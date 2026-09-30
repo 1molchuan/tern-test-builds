@@ -303,7 +303,7 @@ fn huge_trees_scroll_and_step_within_the_frame_budget() {
 		.open("files-perf", std::env::temp_dir().join("stencil-files-perf"), viewport, false, "")
 		.expect("tern boots");
 	for line in
-		["layout edge", "window-focus on", "ready", "files fixture empty", "ready", "files wait"]
+		["layout tiles", "window-focus on", "ready", "files fixture empty", "ready", "files wait"]
 	{
 		run(&mut session, line);
 	}

@@ -1,6 +1,5 @@
 # Git decorations: ● modified in --warn, + staged in --ok, ? untracked, ! conflicted, folders a dot in
 # their strongest descendant's tone; ignored target/ and build.log dimmed.
-layout edge
 ready
 files fixture git
 ready

@@ -1,9 +1,0 @@
-# The strip layout: the active tab flows into the terminal; the status line under it.
-layout strip
-ready
-run "ls -G"
-tab new
-run "git log --oneline -6 --color=always"
-split right
-run "git status -sb"
-shot layout-strip

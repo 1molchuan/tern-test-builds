@@ -1,5 +1,4 @@
 # Rename (F2): the field over the row's label, the stem selected.
-layout edge
 ready
 files fixture small
 ready

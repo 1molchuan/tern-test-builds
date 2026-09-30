@@ -14,10 +14,6 @@ layout tiles
 shot csd-tiles
 layout studio
 shot csd-studio
-layout strip
-shot csd-strip
-layout edge
-shot csd-edge
 layout float
 shot csd-float
 layout rail

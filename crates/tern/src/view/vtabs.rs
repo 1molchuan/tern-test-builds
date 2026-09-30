@@ -1,19 +1,15 @@
 //! Tab orientation (⇧⌘S, [`TabOrientation`]) and the vertical tab list.
 //!
 //! **The rule, per layout.** Horizontal puts the tabs along the top in the
-//! layout's own tab bar: `#tabbar` (`tabbar`), which in the classic layout
-//! becomes a strip on the page between the topbar and the panel (the
-//! sidebar then keeps the panes and the foot). Vertical puts every
+//! layout's own tab bar: `#tabbar` (`tabbar`). Vertical puts every
 //! session's tabs down the left edge, grouped by session (the current one
 //! first), each row a Deck icon, the title and the alert or live dot, with
 //! a filter at the foot. With sessions on remote hosts the list spans
 //! hosts: each host heads its sessions (this Mac first) with its name and
 //! connection — a steady dot while live, a shimmer while reconnecting, a
 //! red dot and Retry once it gave up — and a press on the head opens the
-//! host popover ([`super::hosts`]). Classic already has a sidebar, so the
-//! grouped list is the sidebar's top section and the filter sits above its
-//! foot. The terminal-first layouts (edge, strip, float, tiles, studio) get a
-//! vertical tab column of the same list: `#sidebar` shown at the window's
+//! host popover ([`super::hosts`]). Float, tiles and studio get a vertical
+//! tab column of the list: `#sidebar` shown at the window's
 //! left edge with only the list and the filter, the tab bar keeping its
 //! tools (and the traffic lights) but not its tabs; studio adds a
 //! Preferences gear before the filter. Rail's bar is already a column of
