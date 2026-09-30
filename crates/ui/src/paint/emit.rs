@@ -11,6 +11,7 @@ use stencil_color::Rgba;
 use super::{
 	Caches, PaintCx, background, convert,
 	geometry::{self, BoxGeom},
+	look::Look,
 	order::{Item, NO_CLIP, Plan},
 	svg_image::SvgCache,
 	text,
@@ -76,12 +77,18 @@ pub struct Emitter<'a> {
 	pub animating: bool,
 	/// Snapping origin of the item being painted ([`super::order::Geo::snap`]).
 	pub snap:      [f32; 2],
+	/// The element whose background paints the canvas
+	/// ([`super::canvas_source`]).
+	canvas:        NodeId,
 	/// Clip bookkeeping, reused across builds.
 	clips:         &'a mut Clips,
 	/// Where the current layer's clips start in [`Clips::active`].
 	start:         usize,
 	/// Clip chain at the current layer's boundary.
 	base:          u32,
+	/// The clip chain the current layer's pushed clips were last synced to
+	/// ([`Self::sync`]), when still known.
+	synced:        Option<u32>,
 }
 
 /// Clip bookkeeping of an [`Emitter`], kept in [`Caches`] so a build
@@ -99,7 +106,7 @@ pub struct Clips {
 
 impl<'a> Emitter<'a> {
 	/// A writer over `scene` for `doc`.
-	pub const fn new(
+	pub fn new(
 		doc: &'a Document,
 		scene: &'a mut gfx::Scene,
 		fonts: &'a mut txt::FontSystem,
@@ -132,9 +139,11 @@ impl<'a> Emitter<'a> {
 			timed,
 			animating: false,
 			snap: [0.0, 0.0],
+			canvas: super::canvas_source(doc),
 			clips,
 			start: 0,
 			base: NO_CLIP,
+			synced: None,
 		}
 	}
 
@@ -167,6 +176,8 @@ impl<'a> Emitter<'a> {
 					self.scale = scale;
 					self.offset = offset;
 					self.base = geo.clip;
+					// No clips pushed in the new layer yet: its boundary chain.
+					self.synced = Some(geo.clip);
 				},
 				Item::Pop => {
 					// Pops the layer's own clips: `active` ends at `start`.
@@ -178,6 +189,7 @@ impl<'a> Emitter<'a> {
 						self.scale = scale;
 						self.offset = offset;
 					}
+					self.synced = None;
 				},
 				Item::Box { node, geo } => {
 					let geo = plan.geos[geo as usize];
@@ -199,6 +211,10 @@ impl<'a> Emitter<'a> {
 	/// Makes the pushed clips of the current layer equal the chain of `target`
 	/// below the layer boundary.
 	fn sync(&mut self, plan: &Plan, target: u32) {
+		if self.synced == Some(target) {
+			return;
+		}
+		self.synced = Some(target);
 		let Clips { active, chain, .. } = &mut *self.clips;
 		chain.clear();
 		let mut at = target;
@@ -386,14 +402,28 @@ impl<'a> Emitter<'a> {
 	fn paint_box(&mut self, node: NodeId, origin: [f32; 2]) {
 		let doc = self.doc;
 		let n = doc.node(node);
-		let style = &*n.style.computed;
-		if convert::hidden(style) {
+		let look = Look::of_node(n);
+		if look.hidden {
 			return;
 		}
-		let g = BoxGeom::of(doc, node, origin, self.snap);
-		let source = super::canvas_source(doc);
+		let source = self.canvas;
 		let propagated = source != doc.root();
-		if node == doc.root() && propagated {
+		let paints_canvas = node == doc.root() && propagated;
+		let has_inline = n.layout.inline.is_some() || !n.layout.anonymous.is_empty();
+		let svg = n.tag() == Some(crate::Tag::Svg) && !n.children.is_empty();
+		let content = n.painter.is_some() || has_inline || svg;
+		if !(paints_canvas
+			|| look.decorated
+			|| look.outline
+			|| content
+			|| n.layout.symbol.is_some())
+		{
+			// Nothing of its own to paint.
+			return;
+		}
+		let style = &*n.style.computed;
+		let g = BoxGeom::of(doc, node, origin, self.snap);
+		if paints_canvas {
 			let canvas = BoxGeom {
 				border:  gfx::Rect::new(0.0, 0.0, doc.viewport[0], doc.viewport[1]),
 				radii:   gfx::Radii::ZERO,
@@ -402,14 +432,16 @@ impl<'a> Emitter<'a> {
 			};
 			background::paint_background(self, &doc.node(source).style.computed, &canvas);
 		}
-		paint_decorations(self, style, &g, !(propagated && node == source));
+		if look.decorated {
+			paint_decorations(self, style, &g, !(propagated && node == source));
+		}
 		if let Some(symbol) = n.layout.symbol {
 			self.marker_symbol(style, &g, symbol);
 		}
-		let has_inline = n.layout.inline.is_some() || !n.layout.anonymous.is_empty();
-		let svg = n.tag() == Some(crate::Tag::Svg) && !n.children.is_empty();
-		if n.painter.is_none() && !has_inline && !svg {
-			paint_outline(self, style, &g);
+		if !content {
+			if look.outline {
+				paint_outline(self, style, &g);
+			}
 			return;
 		}
 		let axes = convert::overflow_clip(style);
@@ -455,7 +487,9 @@ impl<'a> Emitter<'a> {
 		if clipped {
 			self.scene.pop_clip();
 		}
-		paint_outline(self, style, &g);
+		if look.outline {
+			paint_outline(self, style, &g);
+		}
 	}
 
 	/// Paints a `disc`/`circle`/`square` list marker symbol in the marker's
@@ -621,7 +655,7 @@ const fn line_style(k: Option<Keyword>) -> gfx::LineStyle {
 /// The outline's outer edge distance from the border box (`outline-offset`
 /// plus `outline-width`) and its width and color; `None` when no outline
 /// paints (`outline-width` computes to 0 for `none` / `hidden`).
-fn outline(style: &ComputedStyle) -> Option<(f32, f32, Rgba)> {
+pub(super) fn outline(style: &ComputedStyle) -> Option<(f32, f32, Rgba)> {
 	let width = style.px(Property::OutlineWidth, 0.0);
 	let color = style.color(Property::OutlineColor);
 	let visible = !matches!(

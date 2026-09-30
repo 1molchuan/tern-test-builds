@@ -338,12 +338,13 @@ impl BoxGeom {
 		let n = doc.node(node);
 		let l = &n.layout;
 		let border = snap_rect(gfx::Rect::new(origin[0], origin[1], l.width, l.height), at);
-		Self {
-			border,
-			radii: convert::radii(&n.style.computed, border.w, border.h),
-			widths: l.border,
-			padding: l.padding,
-		}
+		// A square box's cached look spares resolving its radii.
+		let radii = if super::look::Look::cached(n).is_none_or(|look| look.rounded) {
+			convert::radii(&n.style.computed, border.w, border.h)
+		} else {
+			gfx::Radii::ZERO
+		};
+		Self { border, radii, widths: l.border, padding: l.padding }
 	}
 
 	/// Rect inset by per-side amounts.

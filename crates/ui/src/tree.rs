@@ -643,6 +643,8 @@ pub struct Document {
 	generation:            u64,
 	/// See [`Document::structure_generation`].
 	structure:             u64,
+	/// See [`Document::tree_generation`].
+	tree:                  u64,
 }
 
 impl Default for Document {
@@ -684,6 +686,7 @@ impl Document {
 			web: Vec::new(),
 			generation: 0,
 			structure: 0,
+			tree: 0,
 		}
 	}
 
@@ -700,6 +703,21 @@ impl Document {
 	/// but where scroll containers are scrolled to.
 	pub(crate) const fn structure_generation(&self) -> u64 {
 		self.structure
+	}
+
+	/// A counter every element joining or leaving a child list bumps: equal
+	/// values mean every element kept its element children (text nodes may
+	/// have come and gone).
+	pub(crate) const fn tree_generation(&self) -> u64 {
+		self.tree
+	}
+
+	/// Bumps [`Document::tree_generation`] when `child`, joining or leaving
+	/// a child list, is an element.
+	fn element_moved(&mut self, child: NodeId) {
+		if !self.nodes[child].is_text() {
+			self.tree = self.tree.wrapping_add(1);
+		}
 	}
 
 	/// Bumps [`Document::generation`] for a change the accessibility tree
@@ -861,6 +879,7 @@ impl Document {
 			&& style::is_empty(self, parent);
 		self.nodes[parent].children.insert(index, child);
 		self.nodes[child].parent = Some(parent);
+		self.element_moved(child);
 		self.a11y.reparented(child);
 		self.mark_style(child);
 		if filled {
@@ -883,11 +902,13 @@ impl Document {
 			return;
 		};
 		self.nodes[parent].children.retain(|&c| c != id);
+		self.element_moved(id);
 		self.a11y.reparented(id);
 		self.children_dirty(parent);
 		style::children_changed(self, parent);
 		// The last content leaving flips the parent's `:empty`.
-		if self.styles.tests_empty() && style::has_content(self, id) && style::is_empty(self, parent) {
+		if self.styles.tests_empty() && style::has_content(self, id) && style::is_empty(self, parent)
+		{
 			self.mark_style(parent);
 		}
 		anim::disconnected(self, id);
@@ -916,6 +937,7 @@ impl Document {
 			} else {
 				emptied |= style::has_content(self, child);
 				self.nodes[child].parent = None;
+				self.element_moved(child);
 				self.a11y.reparented(child);
 				self.remove(child);
 				removed = true;
@@ -943,7 +965,10 @@ impl Document {
 				if flips
 					&& self.styles.tests_empty()
 					&& let Some(parent) = self.nodes[id].parent
-					&& self.nodes[parent].children.iter().all(|&c| c == id || !style::has_content(self, c))
+					&& self.nodes[parent]
+						.children
+						.iter()
+						.all(|&c| c == id || !style::has_content(self, c))
 				{
 					self.mark_style(parent);
 				}

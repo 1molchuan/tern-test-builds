@@ -11,22 +11,20 @@
 //! fold into origins.
 //!
 //! Items point into a geometry arena. [`Plan::build`] records every
-//! geometry computation in the order it ran, so [`Plan::rescroll`] can redo
-//! them for new scroll offsets without re-deciding the order: scrolling
-//! moves boxes, sticky boxes and clips, never what paints in what order.
+//! geometry computation in the order it ran, so [`Plan::replay`] can redo
+//! them for new scroll offsets and layout without re-deciding the order:
+//! scrolling, resizing and moving boxes changes where boxes, sticky boxes,
+//! clips and transformed spaces are, not what paints in what order, as long
+//! as no node reads differently to the order ([`Plan::holds`]).
 
 use glam::Mat4;
 use slotmap::SecondaryMap;
 
 use super::{
-	convert,
 	geometry::{self, BoxGeom},
+	look::Look,
 };
-use crate::{
-	ComputedStyle, Document, NodeId,
-	css::{Keyword, Property, Value},
-	gfx, layout,
-};
+use crate::{Document, Node, NodeId, gfx, layout};
 
 /// "No clip" sentinel for clip chains.
 pub const NO_CLIP: u32 = u32::MAX;
@@ -119,20 +117,46 @@ enum Outcome {
 }
 
 /// A stacking context's transform: the inputs [`Plan::matrix`] computes
-/// it from that scrolling leaves alone.
+/// it from.
 #[derive(Clone, Copy, Debug)]
 struct Transform {
+	/// The context root.
+	node:  NodeId,
 	/// The context's outer geometry.
 	outer: u32,
 	/// The element's own transform ([`geometry::transform`]).
 	local: Mat4,
 	/// The layout parent's perspective in its own border-box space, with the
-	/// parent's geometry.
-	persp: Option<(u32, Mat4)>,
+	/// parent and its geometry.
+	persp: Option<(NodeId, u32, Mat4)>,
 }
 
-/// One geometry computation of [`Plan::build`]. Kept in the order it ran
-/// (every input before its users), so [`Plan::rescroll`] can redo them all.
+impl Transform {
+	/// Recomputes `local` and `persp` from the boxes' current sizes. `false`
+	/// when either is gone (an identity transform).
+	fn refresh(&mut self, doc: &Document) -> bool {
+		let n = doc.node(self.node);
+		let Some(local) = geometry::transform(&n.style.computed, n.layout.width, n.layout.height)
+		else {
+			return false;
+		};
+		self.local = local;
+		if let Some((parent, _, p)) = &mut self.persp {
+			let pn = doc.node(*parent);
+			let Some(persp) =
+				geometry::perspective(&pn.style.computed, pn.layout.width, pn.layout.height)
+			else {
+				return false;
+			};
+			*p = persp;
+		}
+		true
+	}
+}
+
+/// One geometry computation or order check of [`Plan::build`]. Kept in the
+/// order it ran (every input before its users), so [`Plan::replay`] can
+/// redo them all.
 #[derive(Clone, Copy, Debug)]
 enum Step {
 	/// The origin of box `node` in geometry `geo`: `base`'s origin (its
@@ -156,6 +180,45 @@ enum Step {
 	/// Geometry `geo` takes the origin and snapping origin of `from` (the same
 	/// box inside its `clip-path`).
 	Follow { geo: u32, from: u32 },
+	/// Transformed context `node` has no transform at its size (an identity:
+	/// no layer, no space); fits while that holds.
+	Untransformed { node: NodeId },
+	/// Scroll container `node` shows its overlay scrollbar item (`shown`) or
+	/// not; fits while [`wants_scrollbar`] agrees.
+	Scrollbar { node: NodeId, shown: bool },
+}
+
+/// What the order read of one walked node's own state: while every changed
+/// node reads the same, the order holds and only its geometry needs redoing
+/// ([`Plan::holds`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Sig {
+	/// The order's part of the node's look ([`Look::order`]).
+	look:           Look,
+	/// Whether it generates a box.
+	has_box:        bool,
+	/// Its layout parent ([`layout::layout_parent`]).
+	parent:         Option<NodeId>,
+	/// Whether `::-webkit-scrollbar { display: none }` hides its scrollbar.
+	hide_scrollbar: bool,
+}
+
+impl Sig {
+	/// What the order reads of `node` (`n`, whose style looks like `look`).
+	fn new(doc: &Document, node: NodeId, n: &Node, look: Look) -> Self {
+		Self {
+			look:           look.order(),
+			has_box:        n.layout.has_box,
+			parent:         layout::layout_parent(doc, node),
+			hide_scrollbar: n.style.hide_scrollbar,
+		}
+	}
+
+	/// What the order reads of `node` now.
+	fn of(doc: &Document, node: NodeId) -> Self {
+		let n = doc.node(node);
+		Self::new(doc, node, n, Look::of_node(n))
+	}
 }
 
 /// A deferred member of a stacking context's lists.
@@ -185,24 +248,29 @@ struct Lists {
 	pos:  Vec<Entry>,
 }
 
-/// Geometry index by node. The map allocates on its first insert, so an
-/// empty [`Plan`] (what `mem::take` leaves behind while a reused one is out)
-/// costs nothing.
-#[derive(Default)]
-struct NodeGeos(Option<SecondaryMap<NodeId, u32>>);
+/// Values by node. The map allocates on its first insert, so an empty
+/// [`Plan`] (what `mem::take` leaves behind while a reused one is out) costs
+/// nothing.
+struct NodeMap<T>(Option<SecondaryMap<NodeId, T>>);
 
-impl NodeGeos {
-	/// The geometry recorded for `node`.
-	fn get(&self, node: NodeId) -> Option<u32> {
+impl<T> Default for NodeMap<T> {
+	fn default() -> Self {
+		Self(None)
+	}
+}
+
+impl<T: Copy> NodeMap<T> {
+	/// The value recorded for `node`.
+	fn get(&self, node: NodeId) -> Option<T> {
 		self.0.as_ref()?.get(node).copied()
 	}
 
-	/// Records `geo` for `node`.
-	fn insert(&mut self, node: NodeId, geo: u32) {
+	/// Records `value` for `node`.
+	fn insert(&mut self, node: NodeId, value: T) {
 		self
 			.0
 			.get_or_insert_with(SecondaryMap::new)
-			.insert(node, geo);
+			.insert(node, value);
 	}
 
 	/// Forgets every node, keeping the capacity.
@@ -225,12 +293,15 @@ pub struct Plan {
 	pub clips:         Vec<Clip>,
 	/// Space arena (`0` is the viewport).
 	pub spaces:        Vec<Space>,
-	/// How the arenas were computed, in order ([`Plan::rescroll`]).
+	/// How the arenas were computed and which geometry-dependent decisions
+	/// the order made, in order ([`Plan::replay`]).
 	steps:             Vec<Step>,
 	/// Inputs of [`Step::Transform`].
 	transforms:        Vec<Transform>,
 	/// Geometry descendants position against (content side of each box).
-	by_node:           NodeGeos,
+	by_node:           NodeMap<u32>,
+	/// What the order read of each node it walked ([`Plan::holds`]).
+	walked:            NodeMap<Sig>,
 	/// Recycled lists.
 	lists:             Vec<Lists>,
 	/// Recycled item vectors.
@@ -240,55 +311,15 @@ pub struct Plan {
 	pub(crate) builds: usize,
 }
 
-/// Whether `style` establishes a stacking context.
-pub fn is_stacking_context(doc: &Document, node: NodeId, style: &ComputedStyle) -> bool {
-	let position = style.keyword(Property::Position);
-	let z = matches!(style.get(Property::ZIndex), Value::Integer(_));
-	let positioned = !matches!(position, Some(Keyword::Static) | None);
-	let flex_item = z
-		&& doc.parent(node).is_some_and(|p| {
-			matches!(
-				doc.node(p).style.computed.keyword(Property::Display),
-				Some(Keyword::Flex | Keyword::InlineFlex | Keyword::Grid | Keyword::InlineGrid)
-			)
-		});
-	(positioned && z)
-		|| flex_item
-		|| matches!(position, Some(Keyword::Fixed | Keyword::Sticky))
-		|| convert::opacity(style) < 1.0
-		|| geometry::has_transform(style)
-		|| !convert::filter_list(style, Property::Filter).is_empty()
-		|| !convert::filter_list(style, Property::BackdropFilter).is_empty()
-		|| has_mask(style)
-		|| style
-			.keyword(Property::MixBlendMode)
-			.is_some_and(|k| k != Keyword::Normal)
-		|| style.is(Property::Isolation, Keyword::Isolate)
-		|| convert::will_change(style, &[
-			"transform",
-			"translate",
-			"rotate",
-			"scale",
-			"opacity",
-			"filter",
-		]) || !style.is(Property::ClipPath, Keyword::None)
-		|| style.px_opt(Property::Perspective, 0.0).is_some()
-}
-
-/// Whether any `mask-image` layer is set.
-pub fn has_mask(style: &ComputedStyle) -> bool {
-	matches!(style.get(Property::MaskImage), Value::Images(list) if list.iter().any(|i| *i != crate::css::Image::None))
-}
-
-/// Whether `style` needs an offscreen layer for effects (transforms are
-/// decided separately).
-pub fn needs_effect_layer(style: &ComputedStyle) -> bool {
-	convert::opacity(style) < 1.0
-		|| convert::has_filters(style, Property::Filter)
-		|| convert::has_filters(style, Property::BackdropFilter)
-		|| (has_mask(style) && !super::background::is_ring_mask(style))
-		|| convert::blend(style) != gfx::BlendMode::Normal
-		|| convert::will_change(style, &["transform", "translate", "rotate", "scale", "opacity"])
+/// Whether `node`, whose style looks like `look`, establishes a stacking
+/// context: by its own style ([`Look::stacking`]), or as a flex or grid
+/// item with an integer `z-index`.
+pub fn is_stacking_context(doc: &Document, node: NodeId, look: &Look) -> bool {
+	look.stacking
+		|| (look.z_set
+			&& doc
+				.parent(node)
+				.is_some_and(|p| Look::of_node(doc.node(p)).items_stack))
 }
 
 /// Children that may generate paint items: none for `svg`, whose content its
@@ -301,28 +332,16 @@ pub fn box_children(doc: &Document, node: NodeId) -> &[NodeId] {
 	}
 }
 
-/// `z-index` as an integer (`auto` is 0).
-fn z_index(style: &ComputedStyle) -> i32 {
-	match style.get(Property::ZIndex) {
-		Value::Integer(z) => *z,
-		_ => 0,
-	}
+/// Whether box `n`, whose style looks like `look`, may show an overlay
+/// scrollbar: it scrolls along an axis and its scrollbars are not hidden.
+fn scrollable(n: &Node, look: &Look) -> bool {
+	!n.style.hide_scrollbar && !look.no_scrollbar && (look.scroll[0] || look.scroll[1])
 }
 
-/// Whether the box is positioned.
-fn positioned(style: &ComputedStyle) -> bool {
-	!matches!(style.keyword(Property::Position), Some(Keyword::Static) | None)
-}
-
-/// Whether the overlay scrollbar item is needed (scrollable overflow and
-/// scrollbars not hidden).
-fn wants_scrollbar(doc: &Document, node: NodeId) -> bool {
-	let n = doc.node(node);
-	let style = &n.style.computed;
-	if n.style.hide_scrollbar || style.is(Property::ScrollbarWidth, Keyword::None) {
-		return false;
-	}
-	let [sx, sy] = convert::overflow_scroll(style);
+/// Whether the overlay scrollbar item of scrollable box `n` is needed: it
+/// overflows along an axis it scrolls.
+fn wants_scrollbar(n: &Node, look: &Look) -> bool {
+	let [sx, sy] = look.scroll;
 	let l = &n.layout;
 	let cw = l.width - l.border[1] - l.border[3];
 	let ch = l.height - l.border[0] - l.border[2];
@@ -343,28 +362,54 @@ impl Plan {
 		self.steps.clear();
 		self.transforms.clear();
 		self.by_node.clear();
+		self.walked.clear();
 		self.spaces.push(Space::VIEWPORT);
+		// The viewport's origin, the root's base.
+		let viewport = self.geo(Geo { origin: [0.0; 2], clip: NO_CLIP, space: 0, snap: [0.0; 2] });
 		let root = doc.root();
 		let n = doc.node(root);
-		if convert::display_none(&n.style.computed) {
+		let look = Look::of_node(n);
+		self.walked.insert(root, Sig::new(doc, root, n, look));
+		if look.none {
 			return;
 		}
-		let geo = self.geo(Geo {
-			origin: [n.layout.x, n.layout.y],
-			clip:   NO_CLIP,
-			space:  0,
-			snap:   [0.0; 2],
-		});
+		let geo = self.place(doc, root, &look, viewport, NO_CLIP);
 		self.context(doc, root, geo);
 	}
 
-	/// Brings the geometry of the order up to date with `doc`'s scroll
-	/// offsets (overscroll included) by redoing the computations of the last
-	/// [`Plan::build`]: the plan a rebuild would make when nothing else
-	/// changed since. `false` when the order no longer holds (a transform
-	/// turned into or out of a pure translation); the plan then needs a
-	/// rebuild.
-	pub fn rescroll(&mut self, doc: &Document) -> bool {
+	/// Whether `self` and `other` paint alike: the same items over the same
+	/// geometry, clips and spaces.
+	#[cfg(test)]
+	pub(crate) fn same(&self, other: &Self) -> bool {
+		self.items == other.items
+			&& self.geos == other.geos
+			&& self.clips == other.clips
+			&& self.spaces == other.spaces
+	}
+
+	/// Whether the order still holds for `doc` when every node whose own
+	/// state may have changed since it was built is among `changed` and the
+	/// DOM is unchanged: each changed node the order walked still reads the
+	/// same ([`Sig`]). Nodes it did not walk (inside `display: none` or `svg`
+	/// content) cannot change it while the walked ancestor that cut them off
+	/// reads the same.
+	pub fn holds(&self, doc: &Document, changed: impl IntoIterator<Item = NodeId>) -> bool {
+		changed.into_iter().all(|node| {
+			self
+				.walked
+				.get(node)
+				.is_none_or(|sig| sig == Sig::of(doc, node))
+		})
+	}
+
+	/// Brings the geometry of the order up to date with `doc`'s layout and
+	/// scroll offsets (overscroll included) by redoing the computations of
+	/// the last [`Plan::build`]: the plan a rebuild would make while the
+	/// order [holds](Plan::holds). `false` when a decision the order made
+	/// from geometry no longer does (a transform turned into or out of a
+	/// pure translation or an identity, a scrollbar came or went); the plan
+	/// then needs a rebuild.
+	pub fn replay(&mut self, doc: &Document) -> bool {
 		let steps = std::mem::take(&mut self.steps);
 		let fits = steps.iter().all(|&step| self.run(doc, step));
 		self.steps = steps;
@@ -392,7 +437,8 @@ impl Plan {
 				true
 			},
 			Step::Transform { transform, outcome } => {
-				let t = self.transforms[transform as usize];
+				let t = &mut self.transforms[transform as usize];
+				let t = *t;
 				let m = self.matrix(&t);
 				self.apply(outcome, t.outer, m)
 			},
@@ -411,6 +457,14 @@ impl Plan {
 				g.origin = from.origin;
 				g.snap = from.snap;
 				true
+			},
+			Step::Untransformed { node } => {
+				let n = doc.node(node);
+				geometry::transform(&n.style.computed, n.layout.width, n.layout.height).is_none()
+			},
+			Step::Scrollbar { node, shown } => {
+				let n = doc.node(node);
+				wants_scrollbar(n, &Look::of_node(n)) == shown
 			},
 		}
 	}
@@ -434,11 +488,11 @@ impl Plan {
 		(self.clips.len() - 1) as u32
 	}
 
-	/// The clip chain for the children of `node` at geometry `geo`: its own
-	/// chain plus its overflow clip.
-	fn child_clip(&mut self, doc: &Document, node: NodeId, geo: u32) -> u32 {
+	/// The clip chain for the children of `node` (looking like `look`) at
+	/// geometry `geo`: its own chain plus its overflow clip.
+	fn child_clip(&mut self, doc: &Document, node: NodeId, look: &Look, geo: u32) -> u32 {
 		let g = self.geos[geo as usize];
-		let axes = convert::overflow_clip(&doc.node(node).style.computed);
+		let axes = look.clip;
 		if !axes[0] && !axes[1] {
 			return g.clip;
 		}
@@ -447,17 +501,16 @@ impl Plan {
 		clip
 	}
 
-	/// The geometry of box `node`, walked from the box with geometry `parent`
-	/// inside clip chain `clip`: its origin from its layout parent's geometry
-	/// (when placed yet; `parent`'s otherwise).
-	fn place(&mut self, doc: &Document, node: NodeId, parent: u32, clip: u32) -> u32 {
-		let style = &doc.node(node).style.computed;
+	/// The geometry of box `node` (looking like `look`), walked from the box
+	/// with geometry `parent` inside clip chain `clip`: its origin from its
+	/// layout parent's geometry (when placed yet; `parent`'s otherwise).
+	fn place(&mut self, doc: &Document, node: NodeId, look: &Look, parent: u32, clip: u32) -> u32 {
 		let placed = layout::layout_parent(doc, node).and_then(|p| Some((p, self.by_node.get(p)?)));
 		let (base, scroll) = match placed {
-			Some((p, g)) => (g, (!style.is(Property::Position, Keyword::Fixed)).then_some(p)),
+			Some((p, g)) => (g, (!look.fixed).then_some(p)),
 			None => (parent, None),
 		};
-		let sticky = style.is(Property::Position, Keyword::Sticky);
+		let sticky = look.sticky;
 		let space = self.geos[parent as usize].space;
 		let geo = self.geo(Geo { origin: [0.0; 2], clip, space, snap: [0.0; 2] });
 		self.record(doc, Step::Place { node, geo, base, parent, scroll, sticky });
@@ -468,7 +521,7 @@ impl Plan {
 	/// `t` at the current geometry.
 	fn matrix(&self, t: &Transform) -> Mat4 {
 		// The parent's perspective, in this box's outer space.
-		let persp = t.persp.map_or(Mat4::IDENTITY, |(parent, p)| {
+		let persp = t.persp.map_or(Mat4::IDENTITY, |(_, parent, p)| {
 			let [x, y] = self.geos[parent as usize].origin;
 			let to = geometry::translate(x, y);
 			to * p * to.inverse()
@@ -507,18 +560,28 @@ impl Plan {
 	/// Emits stacking context `node` whose untransformed geometry is `outer`.
 	fn context(&mut self, doc: &Document, node: NodeId, outer: u32) {
 		let n = doc.node(node);
+		let look = Look::of_node(n);
 		let style = &*n.style.computed;
 		let (w, h) = (n.layout.width, n.layout.height);
 		let mut geo = outer;
 		let mut space = None;
-		if let Some(local) = geometry::transform(style, w, h) {
+		let local = if look.transform {
+			let local = geometry::transform(style, w, h);
+			if local.is_none() {
+				self.steps.push(Step::Untransformed { node });
+			}
+			local
+		} else {
+			None
+		};
+		if let Some(local) = local {
 			let persp = layout::layout_parent(doc, node).and_then(|parent| {
 				let pg = self.by_node.get(parent)?;
-				let pl = &doc.node(parent).layout;
-				geometry::perspective(&doc.node(parent).style.computed, pl.width, pl.height)
-					.map(|p| (pg, p))
+				let pn = doc.node(parent);
+				geometry::perspective(&pn.style.computed, pn.layout.width, pn.layout.height)
+					.map(|p| (parent, pg, p))
 			});
-			let t = Transform { outer, local, persp };
+			let t = Transform { node, outer, local, persp };
 			let m = self.matrix(&t);
 			let outcome = if geometry::as_translation(&m).is_some() {
 				geo = self.geo(self.geos[outer as usize]);
@@ -534,7 +597,7 @@ impl Plan {
 			self.steps.push(Step::Transform { transform, outcome });
 			self.apply(outcome, outer, m);
 		}
-		let layered = space.is_some() || needs_effect_layer(style);
+		let layered = space.is_some() || look.layer;
 		if layered {
 			self.items.push(Item::Push { node, geo, space });
 		}
@@ -543,7 +606,9 @@ impl Plan {
 			geo = self.geo(Geo { origin: [0.0, 0.0], clip, space, snap: [0.0, 0.0] });
 		}
 		let g = self.geos[geo as usize];
-		if let Some((rect, radii)) = clip_shape(doc, node, g, None) {
+		if look.clip_inset
+			&& let Some((rect, radii)) = clip_shape(doc, node, g, None)
+		{
 			let clip = self.clip(rect, radii, g.clip, g.space);
 			self.steps.push(Step::Clip { node, clip, geo, axes: None });
 			let inner = self.geo(Geo { clip, ..g });
@@ -554,7 +619,7 @@ impl Plan {
 		self.items.push(Item::Box { node, geo });
 
 		let mut lists = self.lists.pop().unwrap_or_default();
-		let clip = self.child_clip(doc, node, geo);
+		let clip = self.child_clip(doc, node, &look, geo);
 		for &c in box_children(doc, node) {
 			self.collect(doc, c, geo, clip, &mut lists, Target::Flow);
 		}
@@ -571,12 +636,24 @@ impl Plan {
 		self.emit(doc, &mut lists.zero);
 		self.emit(doc, &mut lists.pos);
 		self.lists.push(lists);
-		if wants_scrollbar(doc, node) {
+		if self.scrollbar(node, n, &look) {
 			self.items.push(Item::Scrollbar { node, geo });
 		}
 		if layered {
 			self.items.push(Item::Pop);
 		}
+	}
+
+	/// Whether box `node` (`n`, looking like `look`) shows an overlay
+	/// scrollbar item, recording the decision for [`Plan::replay`] when it
+	/// depends on its overflow.
+	fn scrollbar(&mut self, node: NodeId, n: &Node, look: &Look) -> bool {
+		if !scrollable(n, look) {
+			return false;
+		}
+		let shown = wants_scrollbar(n, look);
+		self.steps.push(Step::Scrollbar { node, shown });
+		shown
 	}
 
 	/// Emits and drains deferred entries.
@@ -619,8 +696,9 @@ impl Plan {
 		if n.is_text() {
 			return;
 		}
-		let style = &*n.style.computed;
-		if convert::display_none(style) {
+		let look = Look::of_node(n);
+		self.walked.insert(node, Sig::new(doc, node, n, look));
+		if look.none {
 			return;
 		}
 		if !n.layout.has_box {
@@ -629,9 +707,9 @@ impl Plan {
 			}
 			return;
 		}
-		let geo = self.place(doc, node, parent, clip);
-		if is_stacking_context(doc, node, style) {
-			let z = z_index(style);
+		let geo = self.place(doc, node, &look, parent, clip);
+		if is_stacking_context(doc, node, &look) {
+			let z = look.z;
 			let entry = Entry::Context { node, geo, z };
 			match z {
 				..0 => lists.neg.push(entry),
@@ -641,7 +719,7 @@ impl Plan {
 			return;
 		}
 		self.by_node.insert(node, geo);
-		let target = if positioned(style) {
+		let target = if look.positioned {
 			let mut items = self.vecs.pop().unwrap_or_default();
 			items.clear();
 			lists.zero.push(Entry::Positioned { items });
@@ -650,11 +728,11 @@ impl Plan {
 			target
 		};
 		Self::push(lists, target, Item::Box { node, geo });
-		let clip = self.child_clip(doc, node, geo);
+		let clip = self.child_clip(doc, node, &look, geo);
 		for &c in box_children(doc, node) {
 			self.collect(doc, c, geo, clip, lists, target);
 		}
-		if wants_scrollbar(doc, node) {
+		if self.scrollbar(node, n, &look) {
 			Self::push(lists, target, Item::Scrollbar { node, geo });
 		}
 	}

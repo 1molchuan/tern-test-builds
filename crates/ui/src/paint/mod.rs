@@ -26,6 +26,7 @@ mod convert;
 mod emit;
 mod geometry;
 mod hit;
+mod look;
 mod masks;
 mod order;
 pub mod svg;
@@ -191,6 +192,11 @@ pub struct NodePaint {
 	/// Bumped whenever the node's painted output changes (keys cached ink
 	/// bounds).
 	pub generation: u64,
+	/// The computed style `look` was derived from (held, so its address
+	/// cannot name another style while cached).
+	style:          Option<Rc<ComputedStyle>>,
+	/// What painting reads of `style` ([`look::Look::of_node`]).
+	look:           look::Look,
 }
 
 /// How a transformed layer was rasterized at the last build (for the
@@ -255,10 +261,11 @@ pub struct PaintState {
 /// it orders and shared by painting, hit testing and web view placement.
 ///
 /// `plan` is what [`order::Plan::build`] makes of the document as it was at
-/// `built`. While the [`Key::structure`] of the document's [`plan_key`] stays
-/// `built`'s, only scroll offsets changed since, and
-/// [`order::Plan::rescroll`] brings the plan up to date without rebuilding
-/// it.
+/// `built`. While the DOM stays as it was ([`Key::tree`]) and every node
+/// changed since reads the same to the order ([`order::Plan::holds`]; only
+/// scroll offsets changed while [`Key::structure`] stays `built`'s),
+/// [`order::Plan::replay`] brings the plan up to date with new layout and
+/// scroll offsets without rebuilding it.
 #[derive(Default)]
 struct Order {
 	/// The last built order.
@@ -277,24 +284,57 @@ struct Key {
 	structure:  u64,
 	/// [`Document::generation`]: scroll offsets bump it too.
 	generation: u64,
+	/// [`Document::tree_generation`]: child list changes bump it.
+	tree:       u64,
 }
 
 /// The key a paint order built now stays valid under. `None` while style or
 /// layout work is pending: the flush applying it changes what the order
 /// reads after the generation that announced it.
 fn plan_key(doc: &Document) -> Option<Key> {
-	(!doc.styles.dirty && !doc.layout.dirty)
-		.then(|| Key { structure: doc.structure_generation(), generation: doc.generation() })
+	(!doc.styles.dirty && !doc.layout.dirty).then(|| Key {
+		structure:  doc.structure_generation(),
+		generation: doc.generation(),
+		tree:       doc.tree_generation(),
+	})
 }
 
 /// Brings `plan`, up to date at `built`, up to date with `doc`: kept while
-/// the key holds, rescrolled when only scroll offsets changed, otherwise
-/// rebuilt. Returns the key it is now up to date at.
-fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<Key> {
+/// the key holds, replayed while the order holds, otherwise rebuilt.
+/// `changed` lists every node flagged [`Dirty::PAINT`] since the last paint
+/// consumed the flags (`None`: they are still on the nodes). Returns the key
+/// the plan is now up to date at.
+fn update(
+	doc: &Document,
+	plan: &mut order::Plan,
+	built: Option<Key>,
+	changed: Option<&[NodeId]>,
+) -> Option<Key> {
 	let key = plan_key(doc);
+	let holds = |plan: &order::Plan| match changed {
+		Some(changed) => plan.holds(doc, changed.iter().copied()),
+		None => plan.holds(
+			doc,
+			doc.nodes
+				.iter()
+				.filter(|(_, n)| n.dirty.contains(Dirty::PAINT))
+				.map(|(id, _)| id),
+		),
+	};
 	match (built, key) {
 		(Some(built), Some(key)) if built == key => {},
-		(Some(built), Some(key)) if built.structure == key.structure && plan.rescroll(doc) => {},
+		(Some(built), Some(key))
+			if built.tree == key.tree
+				&& (built.structure == key.structure || holds(plan))
+				&& plan.replay(doc) =>
+		{
+			#[cfg(test)]
+			{
+				let mut fresh = order::Plan::default();
+				fresh.build(doc);
+				assert!(plan.same(&fresh), "a replayed paint order differs from a fresh one");
+			}
+		},
 		_ => plan.build(doc),
 	}
 	key
@@ -308,7 +348,7 @@ fn plan(doc: &Document) -> Ref<'_, order::Plan> {
 	if built.is_none() || built != plan_key(doc) {
 		order
 			.built
-			.set(update(doc, &mut order.plan.borrow_mut(), built));
+			.set(update(doc, &mut order.plan.borrow_mut(), built, None));
 	}
 	order.plan.borrow()
 }
@@ -368,9 +408,10 @@ pub fn canvas_color(doc: &Document) -> Rgba {
 		.color(Property::BackgroundColor)
 }
 
-/// Bumps generations for dirty nodes: the node itself (unless only its
+/// Collects the nodes flagged for repaint into [`PaintState::dirty_nodes`]
+/// and bumps generations for them: the node itself (unless only its
 /// composite properties changed) and every ancestor (whose rasters contain
-/// it).
+/// it). Brings every node's cached look up to date on the way.
 fn invalidate(doc: &mut Document) {
 	let mut dirty = std::mem::take(&mut doc.paint.dirty_nodes);
 	dirty.clear();
@@ -380,6 +421,7 @@ fn invalidate(doc: &mut Document) {
 		}
 	}
 	for (id, n) in doc.nodes.iter_mut() {
+		look::refresh(n);
 		if n.dirty.contains(Dirty::PAINT) {
 			n.dirty.remove(Dirty::PAINT);
 			dirty.push(id);
@@ -426,7 +468,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		scene.fill(rect, radii, &gfx::Paint::Solid(fill));
 		scene.push_clip(rect, radii);
 	}
-	let key = update(doc, &mut plan, built);
+	let key = update(doc, &mut plan, built, Some(&doc.paint.dirty_nodes));
 	let animating = {
 		let mut e = emit::Emitter::new(
 			doc,
@@ -458,4 +500,268 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	ps.animating = animating || !timed.is_empty();
 	ps.dirty = ps.animating;
 	ps.timed = timed;
+}
+
+#[cfg(test)]
+mod tests {
+	use super::hit_test;
+	use crate::{Document, NodeId, Tag, gfx};
+
+	/// A deterministic xorshift generator.
+	struct Rng(u64);
+
+	impl Rng {
+		fn next(&mut self) -> u64 {
+			self.0 ^= self.0 << 13;
+			self.0 ^= self.0 >> 7;
+			self.0 ^= self.0 << 17;
+			self.0
+		}
+
+		fn below(&mut self, n: usize) -> usize {
+			(self.next() % n as u64) as usize
+		}
+	}
+
+	/// An app shell: a scrolling side list, a tab bar, a scrolling pane with
+	/// a sticky header, a floating card and a perspective stage.
+	const CSS: &str = "body{margin:0;font:14px/20px sans-serif}
+		.app{position:absolute;inset:0;display:flex}
+		.side{width:25%;overflow:auto;background:#eee;border-right:1px solid #ccc}
+		.main{flex:1;display:flex;flex-direction:column;position:relative}
+		.bar{height:30px;display:flex;gap:4px;background:linear-gradient(#fff,#eee)}
+		.tab{padding:0 8px;border-radius:6px;background:#ddd}
+		.tab.on{background:#fff;box-shadow:0 1px 2px #0004;outline:1px solid #08f}
+		.grow{width:max(0px, calc(100% - 700px));height:10px;background:#f80}
+		.pane{flex:1;overflow:auto;position:relative}
+		.head{position:sticky;top:0;height:20px;background:#fffc}
+		.row{height:18px;white-space:nowrap}
+		.float{position:absolute;right:10px;bottom:10px;width:30%;height:20%;border-radius:8px;
+			background:#fff;box-shadow:0 4px 12px #0003;overflow:hidden}
+		.stage{height:60px;display:flex}
+		.card{width:25%;background:#abc}
+		.turn{transform:rotate(3deg)}
+		.slide{transform:translateX(10%)}
+		.fade{opacity:.5}
+		.clip{clip-path:inset(4px round 6px)}
+		.hide{display:none}
+		.stack{position:relative;z-index:2}
+		.under{position:relative;z-index:-1}
+		.persp{perspective:400px}
+		.wide{width:150%}
+		.pin{position:fixed;left:5px;top:5px;width:20px;height:20px}";
+
+	/// Classes the edits toggle.
+	const CLASSES: [&str; 12] =
+		["on", "turn", "slide", "fade", "clip", "hide", "stack", "under", "persp", "wide", "pin", "row"];
+
+	/// Transforms the edits set.
+	const TRANSFORMS: [&str; 5] =
+		["none", "translateX(10%)", "rotate(5deg)", "scale(1.5)", "translate(3px, 4.5px)"];
+
+	/// One change to the page.
+	#[derive(Clone, Copy, Debug)]
+	enum Edit {
+		Resize([f32; 2]),
+		Toggle(usize, &'static str, bool),
+		Text(usize, usize),
+		Scroll(usize, f32),
+		Insert(usize),
+		Remove(usize),
+		Width(usize),
+		Transform(usize, &'static str),
+	}
+
+	impl Edit {
+		fn random(rng: &mut Rng) -> Self {
+			match rng.below(9) {
+				0 | 1 => Self::Resize([(500 + rng.below(700)) as f32, (300 + rng.below(500)) as f32]),
+				2 | 3 => Self::Toggle(
+					rng.below(64),
+					CLASSES[rng.below(CLASSES.len())],
+					rng.below(2) == 0,
+				),
+				4 => Self::Text(rng.below(64), rng.below(80)),
+				5 => Self::Scroll(rng.below(2), rng.below(400) as f32 + 0.5),
+				6 => {
+					if rng.below(2) == 0 {
+						Self::Insert(rng.below(64))
+					} else {
+						Self::Remove(rng.below(64))
+					}
+				},
+				7 => Self::Width(rng.below(64)),
+				_ => Self::Transform(rng.below(64), TRANSFORMS[rng.below(TRANSFORMS.len())]),
+			}
+		}
+	}
+
+	/// The page's elements (edits pick from them) and its scrollers.
+	struct Page {
+		elements: Vec<NodeId>,
+		scrollers: [NodeId; 2],
+	}
+
+	impl Page {
+		fn new(doc: &mut Document) -> Self {
+			let errors = doc.add_sheet("t.css", CSS, 0);
+			assert!(errors.is_empty(), "{errors:?}");
+			let mut elements = Vec::new();
+			let mut el = |doc: &mut Document, parent: NodeId, class: &str| {
+				let n = doc.create(Tag::Div);
+				doc.add_class(n, class);
+				doc.append(parent, n);
+				elements.push(n);
+				n
+			};
+			let body = doc.body();
+			let app = el(doc, body, "app");
+			let side = el(doc, app, "side");
+			for i in 0..12 {
+				let row = el(doc, side, "row");
+				doc.append_text(row, &format!("entry {i}"));
+			}
+			let main = el(doc, app, "main");
+			let bar = el(doc, main, "bar");
+			for i in 0..4 {
+				let tab = el(doc, bar, "tab");
+				doc.append_text(tab, &format!("tab {i}"));
+			}
+			el(doc, bar, "grow");
+			let stage = el(doc, main, "stage");
+			for _ in 0..3 {
+				el(doc, stage, "card");
+			}
+			let pane = el(doc, main, "pane");
+			let head = el(doc, pane, "head");
+			doc.append_text(head, "header");
+			for i in 0..30 {
+				let row = el(doc, pane, "row");
+				doc.append_text(row, &format!("line {i}"));
+			}
+			let float = el(doc, main, "float");
+			doc.append_text(float, "a floating card");
+			Self { elements, scrollers: [side, pane] }
+		}
+
+		/// The live element `i` picks (wrapping).
+		fn pick(&self, doc: &Document, i: usize) -> Option<NodeId> {
+			let live: Vec<_> = self.elements.iter().copied().filter(|&n| doc.contains(n)).collect();
+			(!live.is_empty()).then(|| live[i % live.len()])
+		}
+
+		fn apply(&mut self, doc: &mut Document, edit: Edit) {
+			match edit {
+				Edit::Resize([w, h]) => doc.set_viewport(w, h, 2.0),
+				Edit::Toggle(i, class, on) => {
+					if let Some(n) = self.pick(doc, i) {
+						doc.toggle_class(n, class, on);
+					}
+				},
+				Edit::Text(i, len) => {
+					if let Some(n) = self.pick(doc, i)
+						&& doc.children(n).iter().all(|&c| doc.node(c).is_text())
+					{
+						doc.set_text(n, &"word ".repeat(len / 5 + 1)[..len]);
+					}
+				},
+				Edit::Scroll(i, top) => doc.set_scroll(self.scrollers[i], top * 0.1, top),
+				Edit::Insert(i) => {
+					if let Some(n) = self.pick(doc, i)
+						&& let Some(parent) = doc.parent(n)
+					{
+						let row = doc.create(Tag::Div);
+						doc.add_class(row, "row");
+						doc.append_text(row, "inserted");
+						doc.insert_before(parent, row, Some(n));
+						self.elements.push(row);
+					}
+				},
+				Edit::Remove(i) => {
+					if let Some(n) = self.pick(doc, i)
+						&& !self.scrollers.contains(&n)
+						&& doc.children(n).iter().all(|&c| doc.node(c).is_text())
+					{
+						doc.remove(n);
+					}
+				},
+				Edit::Width(i) => {
+					if let Some(n) = self.pick(doc, i) {
+						doc.set_style_prop(n, "width", &format!("{}%", 10 + i));
+					}
+				},
+				Edit::Transform(i, t) => {
+					if let Some(n) = self.pick(doc, i) {
+						doc.set_style_prop(n, "transform", t);
+					}
+				},
+			}
+		}
+	}
+
+	/// Paint orders built for `doc`'s cache so far.
+	fn builds(doc: &Document) -> usize {
+		doc.paint.order.plan.borrow().builds
+	}
+
+	/// Makes `doc`'s next paint derive its order and every look afresh.
+	fn forget(doc: &mut Document) {
+		for (_, n) in doc.nodes.iter_mut() {
+			n.paint.style = None;
+		}
+		doc.paint.order.built.set(None);
+	}
+
+	/// Random edits to a page painted (or hit-tested) after each keep its
+	/// paint order and display list equal to ones derived afresh, and replay
+	/// the order after the edits that change no decision of it.
+	#[test]
+	fn incremental_paint_matches_a_fresh_one() {
+		let gpu = gfx::Gpu::new().ok();
+		let mut renderers = gpu.as_ref().map(|gpu| [gfx::Renderer::new(gpu), gfx::Renderer::new(gpu)]);
+		// `doc` paints incrementally; `fresh` takes the same edits and paints
+		// everything afresh.
+		let mut doc = Document::new();
+		let mut fresh = Document::new();
+		doc.set_viewport(1000.0, 700.0, 2.0);
+		fresh.set_viewport(1000.0, 700.0, 2.0);
+		let mut page = Page::new(&mut doc);
+		let mut fresh_page = Page::new(&mut fresh);
+		let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+		let mut replays = 0;
+		for step in 0..400 {
+			let edit = Edit::random(&mut rng);
+			let (structure, built) = (doc.structure_generation(), builds(&doc));
+			page.apply(&mut doc, edit);
+			fresh_page.apply(&mut fresh, edit);
+			let t = f64::from(step) * 16.0;
+			doc.update(t);
+			fresh.update(t);
+			// Every other step hit-tests before painting: the order updates
+			// from the flags still on the nodes rather than the paint's list.
+			if step % 2 == 0 || gpu.is_none() {
+				let _ = hit_test(&doc, 300.0, 300.0);
+				let mut order = super::order::Plan::default();
+				order.build(&doc);
+				assert!(
+					doc.paint.order.plan.borrow().same(&order),
+					"step {step} ({edit:?}): the paint order differs from a fresh one"
+				);
+			}
+			if let (Some(gpu), Some([ours, theirs])) = (&gpu, &mut renderers) {
+				doc.scene(gpu, ours);
+				forget(&mut fresh);
+				fresh.scene(gpu, theirs);
+				assert_eq!(
+					format!("{:?}", doc.paint.scene),
+					format!("{:?}", fresh.paint.scene),
+					"step {step} ({edit:?}): the display list differs from a fresh one"
+				);
+			}
+			if builds(&doc) == built && doc.structure_generation() != structure {
+				replays += 1;
+			}
+		}
+		assert!(replays >= 40, "only {replays} of 400 edits replayed the order");
+	}
 }
