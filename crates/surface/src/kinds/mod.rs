@@ -120,6 +120,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 }
 
+/// Undoes `node`'s last fit so the next layout measures its whole content;
+/// only text truncation needs it ([`text::unfit`]).
+pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	if node.kind() == Kind::Text {
+		text::unfit(cx, node, m);
+	}
+}
+
 /// Fits `node` to its measured size (layout is up to date).
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	match node.kind() {

@@ -21,7 +21,10 @@
 //! whose look depends on measured size: truncation, priority dropping,
 //! preview clamps, mini terminal widths, and windows of virtualized content
 //! (which also re-run when the host's viewport over `main` moves). Fits run
-//! deepest node first, so a card clamps the body its children already fit.
+//! deepest node first, so a card clamps the body its children already fit;
+//! the texts at one depth share a single layout (all shown whole, measured,
+//! then cut), so a resize lays out once per depth rather than twice per
+//! truncated label.
 //!
 //! `main` itself is virtualized once it holds many blocks and the host gives
 //! a viewport: only blocks near the viewport are mounted, the rest are two
@@ -1766,32 +1769,62 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>, viewport_moved: bool) -> bool {
 	// measures its body only after the output inside it rewrapped, whatever
 	// order the fitters map yields on a resize.
 	let doc = cx.doc();
-	due.sort_by_cached_key(|id| {
-		let mut depth = 0_usize;
-		let mut at = doc.get(id).and_then(Node::parent);
-		while let Some(parent) = at {
-			depth += 1;
-			at = doc.get(parent).and_then(Node::parent);
-		}
-		std::cmp::Reverse(depth)
-	});
+	let mut due: Vec<(usize, String)> = due
+		.into_iter()
+		.map(|id| {
+			let mut depth = 0_usize;
+			let mut at = doc.get(&id).and_then(Node::parent);
+			while let Some(parent) = at {
+				depth += 1;
+				at = doc.get(parent).and_then(Node::parent);
+			}
+			(depth, id)
+		})
+		.collect();
+	due.sort_by_key(|(depth, _)| std::cmp::Reverse(*depth));
 	let ran = !due.is_empty();
-	for id in due {
-		if id == "main" {
-			measure_main(cx);
-			continue;
+	for level in due.chunk_by(|a, b| a.0 == b.0) {
+		// The level's texts share one layout: each shows its full value,
+		// then all cut to the widths that layout gave them. Texts sharing a
+		// row shrink together rather than the first taking the room.
+		let (texts, rest): (Vec<&str>, Vec<&str>) = level
+			.iter()
+			.map(|(_, id)| id.as_str())
+			.partition(|id| cx.doc().get(id).is_some_and(|n| n.kind() == Kind::Text));
+		for id in &texts {
+			with_mounted(cx, id, kinds::unfit);
 		}
-		let Some(node) = cx.doc().get(&id) else {
-			continue;
-		};
-		let Some(mut m) = cx.st.nodes.remove(&id) else {
-			continue;
-		};
 		cx.ui.flush();
-		kinds::fit(cx, node, &mut m);
-		cx.st.nodes.insert(id, m);
+		for id in &texts {
+			with_mounted(cx, id, kinds::fit);
+		}
+		// Other fits read the layout the previous one left.
+		for id in rest {
+			if id == "main" {
+				measure_main(cx);
+				continue;
+			}
+			cx.ui.flush();
+			with_mounted(cx, id, kinds::fit);
+		}
 	}
 	ran
+}
+
+/// Runs `f` on node `id` and its mounted state, when both exist.
+fn with_mounted<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	id: &str,
+	f: impl FnOnce(&mut Cx<'_, A>, &Node, &mut Mounted),
+) {
+	let Some(node) = cx.doc().get(id) else {
+		return;
+	};
+	let Some(mut m) = cx.st.nodes.remove(id) else {
+		return;
+	};
+	f(cx, node, &mut m);
+	cx.st.nodes.insert(id.to_owned(), m);
 }
 
 /// The space a laid-out transcript block or fold head occupies, including

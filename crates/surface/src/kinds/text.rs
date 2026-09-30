@@ -71,24 +71,36 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	m.fit = Fitting::of(p).map(|_| FitWhen { resize: true, scroll: false, always: false });
 }
 
-/// Truncates or clamps the spans to the element's width.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
-	let p = Props(node.props());
-	let Some(fitting) = Fitting::of(p) else {
-		return;
-	};
-	let cell = cx.env.cell.0;
-	if cell <= 0.0 {
+/// The fitting `node` gets now: `None` without one or before the cell is
+/// measured.
+fn fitting<A: HasUi>(cx: &Cx<'_, A>, node: &Node) -> Option<Fitting> {
+	Fitting::of(Props(node.props())).filter(|_| cx.env.cell.0 > 0.0)
+}
+
+/// Shows the full spans again where [`fit`] cut them, so the next layout
+/// measures the width the full text gets, not the cut text's.
+pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	if fitting(cx, node).is_none() {
 		return;
 	}
 	let el = m.el;
 	let s = m.state::<Shown>();
-	// Measure the width the full text gets, not the cut text's.
 	if s.shown != s.full {
 		text::render(cx.ui, el, &s.full);
 		s.shown.clone_from(&s.full);
-		cx.ui.flush();
 	}
+}
+
+/// Truncates or clamps the spans to the element's width, as laid out after
+/// [`unfit`].
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let p = Props(node.props());
+	let Some(fitting) = fitting(cx, node) else {
+		return;
+	};
+	let cell = cx.env.cell.0;
+	let el = m.el;
+	let s = m.state::<Shown>();
 	let [width, _] = cx.ui.client_size(el);
 	let cut = match (fitting.wrap, fitting.lines) {
 		(Wrap::None, _) | (_, Some(1)) => {

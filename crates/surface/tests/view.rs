@@ -786,6 +786,38 @@ fn meter_cells_draw_a_bar_sized_to_their_column_and_patch_back_to_text() {
 }
 
 #[test]
+fn truncated_labels_sharing_a_row_fit_it_and_regrow() {
+	let mut pane = Pane::new();
+	let a = "alpha bravo charlie delta echo foxtrot golf";
+	let b = "hotel india juliet kilo lima mike november";
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "r", "k": "row", "c": [
+			{"id": "a", "k": "text", "p": {"text": a, "wrap": "none"}},
+			{"id": "b", "k": "text", "p": {"text": b, "wrap": "none"}},
+		]},
+	]}]]));
+	let shown = |pane: &mut Pane, width: f32| {
+		pane.app.ui.set_viewport(width, 600.0, 1.0);
+		pane.sync(None);
+		let ui = &mut pane.app.ui;
+		ui.flush();
+		["a", "b"].map(|id| {
+			let el = pane.el(id).expect("label drawn");
+			let ui = &pane.app.ui;
+			assert!(
+				ui.scroll_size(el)[0] <= ui.client_size(el)[0] + 0.5,
+				"{id} fits its width at {width}px"
+			);
+			ui.text_content(el)
+		})
+	};
+	assert_eq!(shown(&mut pane, 800.0), [a, b], "room for both");
+	let narrow = shown(&mut pane, 260.0);
+	assert!(narrow[0] != a && narrow[1] != b, "both cut: {narrow:?}");
+	assert_eq!(shown(&mut pane, 800.0), [a, b], "widening shows them whole again");
+}
+
+#[test]
 fn clicks_resolve_actions_against_the_document() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
