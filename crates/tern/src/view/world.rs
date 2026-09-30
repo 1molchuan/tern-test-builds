@@ -717,12 +717,31 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	} else {
 		Settings::load()
 	};
+	// A bundle on a disk image, translocated or in Downloads offers to move
+	// to Applications first ([`super::relocate`]).
+	#[cfg(target_os = "macos")]
+	let relocation = (!headless && settings.ask_to_move)
+		.then(crate::firstrun::Relocation::current)
+		.flatten();
 	let mut session = Session::new(settings, dir, headless);
 	// Windows keep their programs in the session daemon; headless runs
-	// never touch it. iOS runs none: its panes are remote hosts'.
-	#[cfg(not(target_os = "ios"))]
+	// never touch it. iOS runs none: its panes are remote hosts'. While
+	// the move is offered it waits for the answer (no daemon from the
+	// copy that is leaving).
+	#[cfg(target_os = "macos")]
+	if relocation.is_some() {
+		session.defer_daemon();
+	} else if !headless {
+		session.attach_daemon();
+	}
+	#[cfg(not(any(target_os = "ios", target_os = "macos")))]
 	if !headless {
 		session.attach_daemon();
+	}
+	// A packaged Linux Tern runs wherever its tarball was extracted.
+	#[cfg(target_os = "linux")]
+	if !headless {
+		crate::firstrun::integrate();
 	}
 	#[cfg(target_os = "ios")]
 	if !headless {
@@ -737,6 +756,10 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	#[cfg(target_os = "ios")]
 	if !headless {
 		ios_launch(&mut app);
+	}
+	#[cfg(target_os = "macos")]
+	if let Some(relocation) = relocation {
+		super::relocate::ask(&mut app, relocation);
 	}
 	if let Some((path, line, col)) = file {
 		let path = std::fs::canonicalize(&path).map_err(|e| format!("{}: {e}", path.display()))?;

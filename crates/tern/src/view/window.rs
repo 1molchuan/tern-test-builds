@@ -361,6 +361,10 @@ impl Doc for Tern {
 	fn system_event(&mut self, event: &SystemEvent) {
 		match event {
 			SystemEvent::Dialog { id, result } => {
+				#[cfg(target_os = "macos")]
+				if super::relocate::dialog(self, *id, result) {
+					return;
+				}
 				#[cfg(not(target_arch = "wasm32"))]
 				if super::daemon::dialog(self, *id, result) {
 					return;

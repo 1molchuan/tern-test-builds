@@ -229,6 +229,38 @@ impl Session {
 		stencil_window::perf::launch_mark("daemon");
 	}
 
+	/// Holds [`Session::attach_daemon`] back until [`Session::resume_daemon`]
+	/// (boot, while Tern offers to move itself to Applications: a daemon
+	/// started now would run from the copy that is going away and keep its
+	/// disk image busy). This machine's panes wait meanwhile.
+	#[cfg(target_os = "macos")]
+	pub const fn defer_daemon(&mut self) {
+		self.daemon_deferred = true;
+	}
+
+	/// Attaches to this machine's daemon after [`Session::defer_daemon`]:
+	/// [`Session::attach_daemon`], and when the window is already up the
+	/// rest of [`Session::set_wake`]'s daemon work at once (connecting to a
+	/// daemon it started, reconnecting the last remote hosts, starting the
+	/// waiting panes).
+	#[cfg(target_os = "macos")]
+	pub fn resume_daemon(&mut self) {
+		if !std::mem::take(&mut self.daemon_deferred) {
+			return;
+		}
+		self.attach_daemon();
+		if self.wake.is_none() {
+			return;
+		}
+		self.finish_attach();
+		if let Some(restore) = self.restore.take()
+			&& self.settings.reconnect_hosts
+		{
+			self.restore_hosts(restore);
+		}
+		self.start_waiting();
+	}
+
 	/// Connects to the daemon [`Session::attach_daemon`] started, if it did.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn finish_attach(&mut self) {

@@ -70,6 +70,8 @@ pub mod prefs;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod qol;
 pub mod quicklook;
+#[cfg(target_os = "macos")]
+pub mod relocate;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod remoteworld;
 #[cfg(not(target_arch = "wasm32"))]
@@ -260,6 +262,10 @@ pub struct Tern {
 	/// The open question whether to replace a stale daemon ([`daemon::ask`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub daemon_ask:   Option<stencil_window::DialogId>,
+	/// The open question whether to move to Applications
+	/// ([`relocate::ask`]).
+	#[cfg(target_os = "macos")]
+	pub relocate:     Option<relocate::Asked>,
 	/// The closed-beta gate and the Stencil account behind it.
 	pub gate:         gate::Gate,
 	/// Auto update: the updater, where it stands, the Restart pills.
@@ -334,6 +340,8 @@ impl Tern {
 			links: termlinks::TermLinks::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_ask: None,
+			#[cfg(target_os = "macos")]
+			relocate: None,
 			gate: gate::Gate::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			update: update::View::default(),

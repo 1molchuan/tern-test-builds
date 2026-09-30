@@ -326,11 +326,7 @@ impl Install {
 	/// The package lacks the bundle or the executable.
 	fn entries(&self, root: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
 		if let Some(bundle) = &self.bundle {
-			let staged = root.join("tern.app");
-			if !staged.join("Contents/MacOS/tern").is_file() {
-				return Err(String::from("The update holds no tern.app."));
-			}
-			return Ok(vec![(staged, self.dir.join(bundle))]);
+			return Ok(vec![(staged_bundle(root)?, self.dir.join(bundle))]);
 		}
 		let folder = root.join("tern");
 		if !folder.join(PACKAGED_EXE).is_file() {
@@ -382,7 +378,7 @@ impl Install {
 		let verified = Command::new(CODESIGN)
 			.args(["--verify", "--strict", "-R"])
 			.arg(format!("={requirement}"))
-			.arg(root.join("tern.app"))
+			.arg(staged_bundle(root)?)
 			.output()
 			.map_err(|e| format!("Couldn't check the update's signature: {e}"))?;
 		if verified.status.success() {
@@ -429,6 +425,21 @@ impl Install {
 			}
 		}
 	}
+}
+
+/// The app bundle a macOS update unpacked in `root` (`Tern.app`; builds
+/// before the display name was set called it `tern.app`), whatever it is
+/// named: the installed bundle keeps its own name.
+///
+/// # Errors
+/// `root` holds no bundle with an executable.
+fn staged_bundle(root: &Path) -> Result<PathBuf, String> {
+	fs::read_dir(root)
+		.map_err(|e| e.to_string())?
+		.flatten()
+		.map(|e| e.path())
+		.find(|p| p.extension().is_some_and(|e| e == "app") && p.join("Contents/MacOS/tern").is_file())
+		.ok_or_else(|| String::from("The update holds no app bundle."))
 }
 
 /// The process's installation, found once (on Linux the executable's path

@@ -486,6 +486,10 @@ pub struct Settings {
 	/// Tern checks for new builds on its own and downloads them in the
 	/// background (`crate::update`); off, only Check for Updates asks.
 	pub auto_update:       bool,
+	/// macOS: a Tern started from a disk image, App Translocation or
+	/// Downloads offers to move itself to Applications (`view::relocate`);
+	/// its "Don't ask again" turns this off.
+	pub ask_to_move:       bool,
 	/// The settings sheet's width (px, at least [`MIN_PREFS_WIDTH`]; the
 	/// view also keeps it within the panel), set by dragging its edge. A
 	/// program's settings sheet (omp's `/settings`) docks as wide, within
@@ -668,6 +672,7 @@ impl Default for Settings {
 			new_tabs:          TabDir::default(),
 			reconnect_hosts:   true,
 			auto_update:       true,
+			ask_to_move:       true,
 			prefs_width:       DEFAULT_PREFS_WIDTH,
 			antialias:         true,
 			msaa:              Msaa::default(),

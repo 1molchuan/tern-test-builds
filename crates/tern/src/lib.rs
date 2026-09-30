@@ -15,7 +15,9 @@
 //! `account` is the Stencil account a desktop window signs in with during
 //! the closed beta (OAuth with PKCE, the session in the secret store; the
 //! gate in `view::gate` shows it), and `update` keeps a packaged desktop
-//! Tern on the newest build.stencil.so build (`view::update` shows it).
+//! Tern on the newest build.stencil.so build (`view::update` shows it);
+//! `firstrun` moves a downloaded macOS bundle to Applications
+//! (`view::relocate` asks) and integrates a Linux tarball with the desktop.
 //! [`layout`] is the split tree, [`session`] the tabs, panes and their
 //! programs, [`profile`] the baked-in setup (font, glass, shell),
 //! [`themes`] omp's themes that tint the terminal and the chrome,
@@ -33,6 +35,8 @@ pub mod daemon;
 pub mod device;
 pub mod files;
 pub mod filetree;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod firstrun;
 pub mod gitinfo;
 pub mod inbox;
 pub mod layout;

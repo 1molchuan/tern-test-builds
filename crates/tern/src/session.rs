@@ -478,6 +478,11 @@ pub struct Session {
 	/// [`Self::keep_stale_daemon`]); this machine's panes wait for the answer.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub stale_daemon:   Option<crate::daemon::client::Stale>,
+	/// This machine's daemon is not asked for until
+	/// [`Self::resume_daemon`] ([`Self::defer_daemon`]); this machine's
+	/// panes wait for it.
+	#[cfg(not(target_arch = "wasm32"))]
+	daemon_deferred:    bool,
 	/// Redialling this machine's lost daemon, the window size the structure
 	/// keeps, who else is attached to each host ([`attach`]).
 	attached:           attach::Attached,
@@ -555,6 +560,8 @@ impl Session {
 			daemon_starting: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			stale_daemon: None,
+			#[cfg(not(target_arch = "wasm32"))]
+			daemon_deferred: false,
 			attached: attach::Attached::default(),
 			shown_tab: None,
 			previous_tab: None,
@@ -781,9 +788,10 @@ impl Session {
 		let prompt = self.settings.prompt();
 		let host = hosts::host_of(id);
 		let here = hosts::on_this_machine(host);
-		// Where this machine's panes run waits on the stale daemon's answer.
+		// Where this machine's panes run waits on the stale daemon's answer
+		// and on a deferred daemon.
 		#[cfg(not(target_arch = "wasm32"))]
-		if here && self.stale_daemon.is_some() {
+		if here && (self.stale_daemon.is_some() || self.daemon_deferred) {
 			return;
 		}
 		let daemon = self

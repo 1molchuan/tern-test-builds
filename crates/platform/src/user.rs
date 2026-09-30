@@ -120,7 +120,7 @@ impl<'a> Env<'a> {
 
 	/// `$XDG_DATA_HOME`, else `~/.local/share`.
 	#[cfg(target_os = "linux")]
-	pub(crate) fn data_home(self) -> Option<PathBuf> {
+	pub fn data_home(self) -> Option<PathBuf> {
 		self
 			.xdg("XDG_DATA_HOME")
 			.or_else(|| self.home().map(|home| home.join(".local/share")))
