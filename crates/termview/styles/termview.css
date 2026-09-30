@@ -100,6 +100,21 @@
 .tv-thumb{position:absolute;right:3px;width:6px;min-height:28px;border-radius:999px;background:var(--ink3);
   transition:width .15s var(--ease),right .15s var(--ease),background .15s var(--ease)}
 .tv-bar:hover .tv-thumb,.tv-bar.drag .tv-thumb{right:3px;width:8px;background:var(--ink2)}
+/* marks (Grid::set_marks): a chat's prompts as a minimap of dashes that
+   stays on the track while the content scrolls; the one being read (.on)
+   is lit and longer, the hovered one longest and names itself (title).
+   The thumb becomes a soft lens over them, fading as the bar does */
+.tv-bar.marked{opacity:1}
+.tv-bar.marked .tv-thumb{right:2px;width:10px;border-radius:4px;background:var(--l2);opacity:0;
+  transition:opacity .35s var(--ease),width .15s var(--ease),right .15s var(--ease),background .15s var(--ease)}
+.tv-bar.marked.on .tv-thumb,.tv-bar.marked:hover .tv-thumb,.tv-bar.marked.drag .tv-thumb{opacity:1;transition:opacity .12s var(--ease)}
+.tv-bar.marked:hover .tv-thumb,.tv-bar.marked.drag .tv-thumb{right:2px;width:10px;background:var(--l3)}
+.tv-mark{position:absolute;left:0;right:0;height:9px;margin-top:-4.5px;cursor:pointer}
+.tv-mark::before{content:"";position:absolute;top:3.5px;right:4px;width:6px;height:2px;border-radius:1px;background:var(--ink3);
+  transition:width .18s var(--out),background .15s var(--ease)}
+.tv-mark.on::before{width:9px;background:var(--accent)}
+.tv-mark:hover::before{width:12px;background:var(--t1)}
+.tv-mark.on:hover::before{background:var(--accent)}
 /* rubber band: the cells spring back to rest after an overscroll */
 .tv-grid.settle{transition:transform .45s var(--out)}
 

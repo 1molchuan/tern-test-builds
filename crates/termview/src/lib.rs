@@ -22,13 +22,17 @@
 //! menu.
 //!
 //! Scrolling is native: pixel-precise trackpad deltas (and their momentum)
-//! add up to lines, the ends rubber-band under a trackpad, and an overlay
-//! scrollbar ([`bar`]) appears while scrolling or when the pointer nears
-//! the right edge, then fades; its thumb drags and a press in its track
-//! pages. A drag held past the top or bottom edge keeps selecting while the
-//! scrollback scrolls under it; double-click drags extend by words,
-//! triple-click drags by lines. Copying flashes the selection and raises a
-//! "Copied" chip from it in the same frame.
+//! add up to lines (a wheel with ⌥ held scrolls five times as far), the
+//! ends rubber-band under a trackpad, and an overlay scrollbar ([`bar`])
+//! appears while scrolling or when the pointer nears the right edge, then
+//! fades; its thumb drags and a press in its track pages. Landmarks a host
+//! puts in a surface block ([`Grid::set_marks`]: a chat's prompts) stay on
+//! the track as a minimap of ticks, the one being read lit, each naming
+//! itself in a tooltip and gliding the view to it when pressed. A drag held
+//! past the top or bottom edge keeps selecting while the scrollback scrolls
+//! under it; double-click drags extend by words, triple-click drags by
+//! lines. Copying flashes the selection and raises a "Copied" chip from it
+//! in the same frame.
 //!
 //! Hosts tune the look through custom properties on an ancestor:
 //! `--tv-contrast` (a WCAG ratio) turns on automatic contrast correction
@@ -131,6 +135,15 @@ const PROBE: usize = 64;
 pub const FONT_RANGE: (u16, u16) = (8, 32);
 /// Most arrow presses or wheel reports one wheel event sends to a program.
 const WHEEL_MAX: i32 = 24;
+/// How much faster the wheel scrolls the scrollback with ⌥ held.
+const FAST_WHEEL: f32 = 5.0;
+/// How long a glide to a mark takes (ms).
+const GLIDE_MS: f64 = 420.0;
+/// Room a mark glided to keeps above it at the viewport's top (px).
+const MARK_LEAD: f64 = 12.0;
+/// How far down the viewport a mark may start and still be the one being
+/// read (share of its height).
+const READING: f64 = 1.0 / 3.0;
 /// Width of the beam cursor and height of the underline cursor (px).
 const THIN: f32 = 2.0;
 /// How long the scrollbar stays after the last scroll before it fades (ms).
@@ -397,6 +410,52 @@ pub struct Grid {
 	aside:     f32,
 	/// The native prompt bars over their rows.
 	bars:      prompt::Bars,
+	/// `.tv-mark`s on the track, one per mark shown, in content order.
+	ticks:     Vec<NodeId>,
+	/// What each tick shows.
+	tick_at:   Vec<Tick>,
+	/// The tick of the mark being read, lit.
+	reading:   Option<usize>,
+	/// A glide to a mark under way.
+	glide:     Option<Glide>,
+}
+
+/// A landmark inside a surface block that the scrollbar's track shows as a
+/// tick ([`Grid::set_marks`]; a chat's prompts).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+	/// Its top inside the block (px).
+	pub top:   f32,
+	/// What its tick's tooltip says.
+	pub label: Rc<str>,
+}
+
+/// What one tick on the track shows.
+#[derive(Clone, Debug, PartialEq)]
+struct Tick {
+	/// The block of its mark.
+	key:   SurfaceId,
+	/// Its mark's index in the block's marks.
+	index: usize,
+	/// Its y on the track (px).
+	y:     f32,
+	/// Its tooltip.
+	label: Rc<str>,
+}
+
+/// A glide to a mark: the view eases from where it was to the mark, which
+/// is found again every frame so it follows the content settling under it
+/// (blocks measured on the way).
+#[derive(Clone, Copy, Debug)]
+struct Glide {
+	/// The scroll position it started from (content y).
+	from:  f64,
+	/// The mark's block.
+	key:   SurfaceId,
+	/// The mark's index in the block's marks.
+	index: usize,
+	/// Document time it started.
+	start: f64,
 }
 
 /// One surface block: the host element of a surface's `main` region, drawn
@@ -411,6 +470,8 @@ struct Block {
 	/// Its top in the viewport (px) and height as last drawn; `None`
 	/// while not laid out (no anchor on the main screen).
 	shown:  Option<(f32, f32)>,
+	/// Its landmarks, top to bottom ([`Grid::set_marks`]).
+	marks:  Vec<Mark>,
 }
 
 /// A finger on the grid (a primary touch off surface content): its pans
@@ -603,8 +664,17 @@ impl Grid {
 		let el = ui!(ui, parent => <div class="tv-block gone"/>).root;
 		self
 			.blocks
-			.push(Block { key, el, copies: Vec::new(), shown: None });
+			.push(Block { key, el, copies: Vec::new(), shown: None, marks: Vec::new() });
 		el
+	}
+
+	/// Sets the landmarks of surface `key`'s block, top to bottom: from the
+	/// next [`Grid::draw`] the track shows each as a tick. Nothing without
+	/// a block for `key`.
+	pub fn set_marks(&mut self, key: SurfaceId, marks: Vec<Mark>) {
+		if let Some(block) = self.blocks.iter_mut().find(|b| b.key == key) {
+			block.marks = marks;
+		}
 	}
 
 	/// Mirror `mirror`'s copy of surface `key`'s block host (a thumbnail's
@@ -1171,6 +1241,7 @@ impl Grid {
 		{
 			self.pos = Pos { lead: 0, px: 0.0, follow: offset == 0 };
 			self.anchor = None;
+			self.glide = None;
 		}
 		let top = self.pos.lead - back;
 		if !self.pos.follow
@@ -1274,9 +1345,16 @@ impl Grid {
 		(node != block.el).then(|| (key, node, ui.rect(node).y - base))
 	}
 
-	/// Scrolls the view to content y `s` (clamped) as the user asked:
-	/// tail-locked when it reaches the end.
+	/// Scrolls the view to content y `s` (clamped) as the user asked,
+	/// ending any glide: tail-locked when it reaches the end.
 	fn scroll_to<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, s: f64) {
+		self.glide = None;
+		self.place(ui, term, s);
+	}
+
+	/// Makes content y `s` (clamped) the viewport's top and draws:
+	/// tail-locked when it reaches the end.
+	fn place<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, s: f64) {
 		let tail = self.tail();
 		let s = s.clamp(0.0, tail);
 		self.pos.follow = s >= tail - 0.5;
@@ -1289,6 +1367,7 @@ impl Grid {
 	/// Scrolls `lines` rows back into the scrollback (negative: towards the
 	/// end), a surface block counting by the pixel.
 	pub fn scroll_by<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, lines: i32) {
+		self.glide = None;
 		if self.layout.segmented() {
 			let s = f64::from(lines).mul_add(-self.layout.row_h, self.scroll);
 			let (s, _) = self.layout.snap(s);
@@ -1301,6 +1380,7 @@ impl Grid {
 
 	/// Back to the live end, tail-locked.
 	pub fn scroll_to_end<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+		self.glide = None;
 		self.follow();
 		term.scroll(i32::MIN);
 		self.draw(ui, term);
@@ -1320,13 +1400,14 @@ impl Grid {
 		target: Target,
 		align: Align,
 	) {
+		self.glide = None;
 		let (top, h) = match target {
 			Target::Row(row) => (self.layout.y(row), self.layout.row_h),
 			Target::Block { key, top, h } => {
-				let Some(&(row, _)) = self.anchors.iter().find(|(_, k)| *k == key) else {
+				let Some(y) = self.block_y(key) else {
 					return;
 				};
-				(self.layout.y(row) + f64::from(top), f64::from(h))
+				(y + f64::from(top), f64::from(h))
 			},
 		};
 		let (s, view) = (self.scroll, self.view_h);
@@ -1352,6 +1433,122 @@ impl Grid {
 			term.scroll(i32::try_from(want - offset).unwrap_or(0));
 		}
 		self.draw(ui, term);
+	}
+
+	/// The content y of surface `key`'s block, while it is laid out.
+	fn block_y(&self, key: SurfaceId) -> Option<f64> {
+		let &(row, _) = self.anchors.iter().find(|(_, k)| *k == key)?;
+		Some(self.layout.y(row))
+	}
+
+	/// Where the view glides to for mark `index` of surface `key`'s block
+	/// (content y, snapped and clamped), while both exist.
+	fn mark_scroll(&self, key: SurfaceId, index: usize) -> Option<f64> {
+		let block = self.blocks.iter().find(|b| b.key == key)?;
+		let top = self.block_y(key)? + f64::from(block.marks.get(index)?.top) - MARK_LEAD;
+		Some(self.layout.snap(top.clamp(0.0, self.tail())).0)
+	}
+
+	/// Glides the view to mark `index` of surface `key`'s block (a tick
+	/// pressed), or jumps there under Reduce Motion.
+	fn glide_to<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		term: &mut Terminal,
+		key: SurfaceId,
+		index: usize,
+	) {
+		let Some(to) = self.mark_scroll(key, index) else {
+			return;
+		};
+		if ui.reduced_motion || !self.layout.segmented() || (to - self.scroll).abs() < 1.0 {
+			self.scroll_to(ui, term, to);
+			return;
+		}
+		self.glide = Some(Glide { from: self.scroll, key, index, start: ui.now });
+		self.show_bar(ui);
+	}
+
+	/// One frame of the glide: eases toward its mark (found again, so it
+	/// follows the content settling on the way) and lands on it at the
+	/// end. A mark or layout gone ends it where it is.
+	fn step_glide<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+		let Some(glide) = self.glide else {
+			return;
+		};
+		let to = self
+			.layout
+			.segmented()
+			.then(|| self.mark_scroll(glide.key, glide.index))
+			.flatten();
+		let Some(to) = to else {
+			self.glide = None;
+			return;
+		};
+		let t = ((ui.now - glide.start) / GLIDE_MS).clamp(0.0, 1.0);
+		if t >= 1.0 {
+			self.scroll_to(ui, term, to);
+			return;
+		}
+		#[expect(clippy::cast_possible_truncation, reason = "a progress in 0..1")]
+		let eased = f64::from(stencil_kit::motion::OUT.evaluate(t as f32));
+		let (s, _) = self.layout.snap((to - glide.from).mul_add(eased, glide.from));
+		self.place(ui, term, s);
+		self.show_bar(ui);
+	}
+
+	/// Places a tick on the track for every mark of the blocks laid out
+	/// (`track` px tall over `total` px of content) and lights the one
+	/// being read: the last starting above [`READING`] of the viewport.
+	/// Only ticks that changed are touched.
+	fn sync_ticks<A: 'static>(&mut self, ui: &mut Ui<A>, track: f32, total: f64) {
+		let lead = self.view_h.mul_add(READING, self.scroll);
+		let Self { anchors, blocks, layout, ticks, tick_at, bar, .. } = self;
+		let mut n = 0;
+		let mut reading = None;
+		for &(row, key) in anchors.iter() {
+			let Some(block) = blocks.iter().find(|b| b.key == key) else {
+				continue;
+			};
+			let base = layout.y(row);
+			for (index, mark) in block.marks.iter().enumerate() {
+				let content = base + f64::from(mark.top);
+				if content <= lead {
+					reading = Some(n);
+				}
+				let y = (px(content / total) * track).clamp(1.0, (track - 1.0).max(1.0));
+				if n == ticks.len() {
+					let parent = *bar;
+					ticks.push(ui!(ui, parent => <div class="tv-mark"/>).root);
+				}
+				let el = ticks[n];
+				let old = tick_at.get(n);
+				if old.is_none_or(|t| (t.y - y).abs() >= 0.5) {
+					ui.set_style(el, format!("top:{y}px").as_str());
+				}
+				if old.is_none_or(|t| t.label != mark.label) {
+					ui.set_attr(el, "title", mark.label.to_string());
+				}
+				let tick = Tick { key, index, y, label: Rc::clone(&mark.label) };
+				if n < tick_at.len() {
+					tick_at[n] = tick;
+				} else {
+					tick_at.push(tick);
+				}
+				n += 1;
+			}
+		}
+		for el in ticks.drain(n..) {
+			ui.remove(el);
+		}
+		tick_at.truncate(n);
+		ui.toggle_class(*bar, "marked", n > 0);
+		if reading != self.reading {
+			for (i, &el) in self.ticks.iter().enumerate() {
+				ui.toggle_class(el, "on", Some(i) == reading);
+			}
+			self.reading = reading;
+		}
 	}
 
 	/// Emphasises the search hit at (range row, column, columns) — the
@@ -1396,6 +1593,7 @@ impl Grid {
 			return;
 		}
 		let track = ui.rect(self.bar).h;
+		self.sync_ticks(ui, track, total);
 		let back = self.layout.max_scroll(self.view_h) - self.scroll;
 		let geo = scrollbar::thumb_back(track, self.view_h, total, back);
 		if geo != self.bar_geo {
@@ -1520,11 +1718,12 @@ impl Grid {
 		self.copied = ui.now + COPIED_MS;
 	}
 
-	/// A frame: follows element resizes (redrawing after one), shows IME
-	/// composition, reports focus changes to the program and blinks the
-	/// cursor. `window`: the window has key focus. Returns whether frames
-	/// are needed (an echo prediction awaits judging); the cursor's next
-	/// blink and the bar's and the chip's timeouts are wake-ups instead
+	/// A frame: follows element resizes (redrawing after one), moves a
+	/// glide on, shows IME composition, reports focus changes to the
+	/// program and blinks the cursor. `window`: the window has key focus.
+	/// Returns whether frames are needed (a glide, or an echo prediction
+	/// awaiting judging); the cursor's next blink and the bar's and the
+	/// chip's timeouts are wake-ups instead
 	/// ([`stencil_ui::Document::wake_at`]).
 	pub fn tick<A: 'static>(
 		&mut self,
@@ -1539,6 +1738,7 @@ impl Grid {
 			if self.fit(ui, term) || judged {
 				self.draw(ui, term);
 			}
+			self.step_glide(ui, term);
 			let _ = term.focus(window && self.focused(ui));
 		}
 		let composing = ui.node(self.input).input.preedit.is_some();
@@ -1565,7 +1765,7 @@ impl Grid {
 			}
 		}
 		self.blink(ui, true);
-		self.predict.pending()
+		self.predict.pending() || self.glide.is_some()
 	}
 
 	/// Sets the link to a far-away program for predictive local echo
@@ -2168,14 +2368,24 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 	}
 }
 
-/// Press on the scrollbar: grabs the thumb, or pages toward the press in
-/// the track. Never reaches the grid (no selection, no focus change).
+/// Press on the scrollbar: glides to a pressed mark's tick, grabs the
+/// thumb, or pages toward the press in the track. Never reaches the grid
+/// (no selection, no focus change).
 fn bar_down<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
 	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
 		return;
 	};
+	let tick = ui
+		.closest(ev.target, ".tv-mark")
+		.and_then(|el| grid.ticks.iter().position(|&t| t == el))
+		.and_then(|i| grid.tick_at.get(i));
+	if let Some(&Tick { key, index, .. }) = tick {
+		grid.glide_to(ui, term, key, index);
+		return;
+	}
+	grid.glide = None;
 	let Some((top, len)) = grid.bar_geo else {
 		return;
 	};
@@ -2331,9 +2541,10 @@ fn scroll_by<A: TermHost>(
 }
 
 /// The scrollback's share of [`scroll_by`]: precise deltas add up to whole
-/// lines; pushing past either end under a trackpad or finger rubber-bands
-/// the cells (unless motion is reduced). Returns false for programs that
-/// take the wheel themselves (mouse tracking, the alternate screen).
+/// lines, [`FAST_WHEEL`] times as many for a wheel with ⌥ held; pushing
+/// past either end under a trackpad or finger rubber-bands the cells
+/// (unless motion is reduced). Returns false for programs that take the
+/// wheel themselves (mouse tracking, the alternate screen).
 fn wheel_scrollback<A: TermHost>(
 	ui: &mut Ui<A>,
 	grid: &mut Grid,
@@ -2352,6 +2563,12 @@ fn wheel_scrollback<A: TermHost>(
 	};
 	let (offset, history) = (screen.display_offset(), screen.history_len());
 	let max = grid.tail();
+	// A finger's pan (a pointer move) always follows the finger.
+	let travel = if ev.kind == EventKind::Wheel && ev.mods.alt {
+		dy * FAST_WHEEL
+	} else {
+		dy
+	};
 	let past = if grid.layout.segmented() {
 		(dy < 0.0 && grid.scroll <= 0.0) || (dy > 0.0 && grid.scroll >= max)
 	} else {
@@ -2371,7 +2588,7 @@ fn wheel_scrollback<A: TermHost>(
 	if grid.layout.segmented() {
 		// Surface blocks scroll by the pixel, grid rows whole: the snap's
 		// remainder carries to the next event.
-		let target = grid.scroll + f64::from(dy + grid.wheel * m.h);
+		let target = grid.scroll + f64::from(travel + grid.wheel * m.h);
 		let (s, rest) = grid.layout.snap(target.clamp(0.0, max));
 		grid.wheel = px(rest) / m.h;
 		if (s - grid.scroll).abs() >= 0.5 {
@@ -2379,7 +2596,7 @@ fn wheel_scrollback<A: TermHost>(
 		}
 		return true;
 	}
-	grid.wheel += dy / m.h;
+	grid.wheel += travel / m.h;
 	let whole = grid.wheel.trunc();
 	if whole != 0.0 {
 		grid.wheel -= whole;

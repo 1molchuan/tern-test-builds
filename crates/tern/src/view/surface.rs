@@ -81,6 +81,9 @@ struct Mounted {
 	reveal: u64,
 	/// Views in thumbnails: the mirror and its view.
 	copies: Vec<(NodeId, View)>,
+	/// The part of its block shown when its marks were last read
+	/// ([`View::marks`]): a change (a reflow, a scroll) reads them again.
+	marked: Option<(f32, f32)>,
 }
 
 /// A pane's surface views (see the module docs).
@@ -226,9 +229,15 @@ impl Views {
 					(grid.block(ui, key), grid.layer())
 				};
 				let view = View::mount(ui, Hosts { main, dock: grid.dock(), layer });
-				self
-					.mounted
-					.push(Mounted { key, view, cover, seq: 0, reveal: 0, copies: Vec::new() });
+				self.mounted.push(Mounted {
+					key,
+					view,
+					cover,
+					seq: 0,
+					reveal: 0,
+					copies: Vec::new(),
+					marked: None,
+				});
 			}
 			let viewport = if cover { None } else { grid.block_view(key) };
 			let env = Env {
@@ -251,9 +260,18 @@ impl Views {
 			let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
 				continue;
 			};
-			changed |= m.view.sync(ui, surface, &env);
+			let drawn = m.view.sync(ui, surface, &env);
+			changed |= drawn;
 			for (_, copy) in &mut m.copies {
 				copy.sync(ui, surface, &env);
+			}
+			// The scrollbar's minimap: the transcript's prompts.
+			if !cover && (drawn || m.marked != viewport) {
+				m.marked = viewport;
+				if let Some(marks) = m.view.marks(ui, surface) {
+					grid.set_marks(key, marks);
+					changed = true;
+				}
 			}
 		}
 		let covered = surfaces

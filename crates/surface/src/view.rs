@@ -34,11 +34,12 @@
 //! queue [`Output`]s. Actions that need the document (copy, open, select)
 //! are resolved on the next [`View::sync`].
 
-use std::{any::Any, cell::RefCell, fmt::Write as _, rc::Rc};
+use std::{any::Any, cell::RefCell, fmt::Write as _, rc::Rc, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use stencil_term::{Document, Kind, Node, RevealAt, Surface, SurfaceMode, Surfaces};
+use stencil_termview::Mark;
 use stencil_ui::{
 	Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui, color::Rgb8, css::Property, gfx,
 };
@@ -56,6 +57,8 @@ use crate::{
 const VIRTUAL_MIN: usize = 64;
 /// Height assumed for a `main` block never measured, in lines.
 const ESTIMATE_LINES: f32 = 3.0;
+/// Most characters of a prompt's text a scroll mark's label keeps.
+const LABEL_CHARS: usize = 140;
 
 /// The host elements the regions mount into (see the crate docs).
 #[derive(Clone, Copy, Debug)]
@@ -379,6 +382,18 @@ pub struct State {
 	chat:          Chat,
 	/// The line height (px) for estimates.
 	pub line:      f32,
+	/// The prompts [`View::marks`] last reported.
+	prompts:       Vec<Prompt>,
+}
+
+/// A prompt as [`View::marks`] last reported it.
+struct Prompt {
+	/// Its block's id.
+	id:      Arc<str>,
+	/// The block's `subtree` stamp its label was read at.
+	subtree: u64,
+	/// What was reported.
+	mark:    Mark,
 }
 
 impl State {
@@ -624,6 +639,7 @@ impl View {
 			fold_work: false,
 			chat: Chat::default(),
 			line: 17.0,
+			prompts: Vec::new(),
 		}));
 		for el in [main, dock, layer] {
 			let rc = Rc::clone(&st);
@@ -867,6 +883,66 @@ impl View {
 		None
 	}
 
+	/// omp's prompts (the `omp.user` blocks of `main`) as the scrollbar
+	/// marks of the surface's block ([`stencil_termview::Grid::set_marks`]):
+	/// each one's top in `main` (exact when drawn, else estimated as
+	/// [`View::offset`] does) and its text. `None` while they are as last
+	/// reported.
+	pub fn marks<A: 'static>(&self, ui: &mut Ui<A>, surface: &Surface) -> Option<Vec<Mark>> {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		let doc = surface.doc();
+		let main = st.regions[0];
+		let origin = ui.rect(main).y;
+		let (gap, top) = st.spacing;
+		let estimate = st.line * ESTIMATE_LINES + gap;
+		let ids = doc.get("main").map_or(&[][..], Node::children);
+		let (mut n, mut y, mut changed) = (0, top, false);
+		for id in ids {
+			let below = y;
+			y += st.heights.get(&**id).copied().unwrap_or(estimate);
+			let Some(node) = doc
+				.get(id)
+				.filter(|n| Props(n.props()).str("role") == Some("omp.user"))
+			else {
+				continue;
+			};
+			let top = st
+				.nodes
+				.get(&**id)
+				.filter(|m| ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == main))
+				.map_or(below, |m| ui.rect(m.el).y - origin);
+			match st.prompts.get_mut(n) {
+				Some(p) if p.id == *id => {
+					if p.subtree != node.subtree() {
+						p.subtree = node.subtree();
+						let label = prompt_label(doc, node);
+						if *p.mark.label != *label {
+							p.mark.label = label.into();
+							changed = true;
+						}
+					}
+					if (p.mark.top - top).abs() >= 0.5 {
+						p.mark.top = top;
+						changed = true;
+					}
+				},
+				_ => {
+					let mark = Mark { top, label: prompt_label(doc, node).into() };
+					st.prompts
+						.insert(n, Prompt { id: Arc::clone(id), subtree: node.subtree(), mark });
+					changed = true;
+				},
+			}
+			n += 1;
+		}
+		if st.prompts.len() > n {
+			st.prompts.truncate(n);
+			changed = true;
+		}
+		changed.then(|| st.prompts.iter().map(|p| p.mark.clone()).collect())
+	}
+
 	/// Shows node `id` as the current find hit (`None` clears).
 	pub fn set_hit<A: 'static>(&mut self, ui: &mut Ui<A>, id: Option<&str>) {
 		let mut st = self.st.borrow_mut();
@@ -896,6 +972,37 @@ impl View {
 			}
 		}
 	}
+}
+
+/// A prompt's text for its scroll mark: its first Markdown's, on one line
+/// and cut at [`LABEL_CHARS`]; empty when it has none (only images).
+fn prompt_label(doc: &Document, node: &Node) -> String {
+	fn first_md<'a>(doc: &'a Document, node: &'a Node) -> Option<&'a Node> {
+		if node.kind() == Kind::Md {
+			return Some(node);
+		}
+		doc.children(node).find_map(|kid| first_md(doc, kid))
+	}
+	let text = first_md(doc, node).map_or("", Node::text);
+	let mut label = String::new();
+	let mut chars = 0;
+	for word in text.split_whitespace() {
+		let len = word.chars().count();
+		if chars + len >= LABEL_CHARS {
+			if chars == 0 {
+				label.extend(word.chars().take(LABEL_CHARS - 1));
+			}
+			label.push('…');
+			break;
+		}
+		if chars > 0 {
+			label.push(' ');
+			chars += 1;
+		}
+		label.push_str(word);
+		chars += len;
+	}
+	label
 }
 
 /// The program palette of `surface` as custom properties for the `dark`
