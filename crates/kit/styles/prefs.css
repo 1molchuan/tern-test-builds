@@ -58,8 +58,26 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-row.pf-key{min-height:44px;padding:8px 16px}
 .pf-row.pf-key .pf-lbl .t{font-weight:400}
 .pf-row.pf-key .pf-lbl .h{margin-top:0;font-size:12px}
-.pf-row.pf-key .pf-ctl{gap:12px}
-.pf-row.pf-key .pf-ctl>*:not(:first-child){opacity:.6}
+.pf-row.pf-key .pf-ctl{gap:10px}
+.pf-row.pf-key .pf-reset{width:20px;height:20px;padding:0;display:grid;place-items:center}
+.pf-row.pf-key .pf-reset .ico{width:12px;height:12px}
+/* each chord: its × on hover; the + recorder after the chords, then listening in place */
+.pf-chord{position:relative;display:inline-flex;gap:3px}
+.pf-chord+.pf-chord{opacity:.6}
+.pf-chord:hover{opacity:1}
+.pf-chord-x{position:absolute;top:-6px;right:-7px;width:15px;height:15px;display:grid;place-items:center;border-radius:50%;color:var(--t2);background:var(--card);box-shadow:0 0 0 1px var(--l3),0 1px 2px rgba(0,0,0,.12);opacity:0;transition:opacity .12s,color .12s,background .12s}
+.pf-chord-x .ico{width:9px;height:9px}
+.pf-chord:hover .pf-chord-x,.pf-chord-x:focus-visible{opacity:1}
+.pf-chord-x:hover{color:#fff;background:var(--bad);box-shadow:none}
+.pf-add{height:20px;min-width:20px;padding:0 4px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:5px;color:var(--t3);box-shadow:inset 0 0 0 1px var(--l2);opacity:0;transition:opacity .15s,color .15s,background .15s}
+.pf-add .ico{width:11px;height:11px}
+.pf-add .pf-rec{display:none;font-size:11.5px;white-space:nowrap}
+.pf-row:hover .pf-add,.pf-row.focus .pf-add,.pf-add:focus-visible{opacity:1}
+.pf-add:hover{color:var(--t1);background:var(--l1)}
+.pf-add.rec{opacity:1;padding:0 8px;color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
+.pf-add.rec .ico{display:none}
+.pf-add.rec .pf-rec{display:inline}
+.pf-add.rec.bad{color:var(--bad);background:rgba(229,72,77,.08);box-shadow:inset 0 0 0 1px rgba(229,72,77,.5)}
 
 /* text fields */
 .pf-in{width:260px;height:32px;padding:0 10px;border:0;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--l2);font-size:13px;color:var(--t1);transition:box-shadow .15s}

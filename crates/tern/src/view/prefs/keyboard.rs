@@ -1,17 +1,31 @@
-//! Keyboard: every bound shortcut, read off the keymap
+//! Keyboard: every command and its shortcuts, read off the keymap
 //! (`keymap::current`), by topic. Each row names the action, when it
 //! applies and the name `settings.json`'s `keybinds` binds it by, and shows
 //! its chords, the one menus and tooltips show first; the tab-by-number
 //! chords share one row.
+//!
+//! Rows edit their shortcuts ([`KeyEdit`]): a chord's × unbinds it, + records
+//! a new one (taking its keys from whatever ran them, which a toast names
+//! with an Undo), Reset gives a changed row its defaults back. Every edit
+//! is a `keybinds` entry (`keymap::bind`, `unbind`, `reset`) in effect at
+//! once; "Restore all defaults" drops them all.
 
-use stencil_kit::prefs::{keys, section};
+use std::{collections::BTreeMap, rc::Rc};
+
+use stencil_kit::{
+	ToastLevel,
+	prefs::{self as kit, KeyEdit, actions, keys, section},
+	toast_action,
+};
+use stencil_ui::{Key, KeyPress, Shortcut, ui};
 
 use super::Tern;
 use crate::{
 	layout::Dir,
+	settings::Binding,
 	view::{
 		commands::Command,
-		keymap::{self, Action},
+		keymap::{self, Action, Keymap},
 	},
 };
 
@@ -25,77 +39,285 @@ const TOPICS: [&str; 6] = [
 	"Editor",
 ];
 
-/// Most chords a row shows.
-const MAX_CHORDS: usize = 3;
+/// What a row edits.
+enum Target {
+	/// One action's shortcuts.
+	One(Action),
+	/// Every `goto_tab:N`, a modifier set at a time.
+	Tabs,
+}
+
+/// A chord a row shows and the bindings it stands for: one, or on the
+/// tab-by-number row a whole digit row.
+struct Chord {
+	/// Its keycaps.
+	caps:  Vec<&'static str>,
+	/// The bindings its × removes.
+	binds: Vec<(Shortcut, Action)>,
+}
 
 /// One shortcut row.
 struct Row {
 	/// Index into [`TOPICS`].
-	topic: usize,
+	topic:   usize,
 	/// Order within the topic.
-	order: usize,
+	order:   usize,
 	/// What it does.
-	label: String,
+	label:   String,
 	/// When it applies, and its keymap name.
-	hint:  String,
+	hint:    String,
+	/// What its edits change.
+	target:  Target,
 	/// Its chords, the primary first.
-	keys:  Vec<Vec<&'static str>>,
+	chords:  Vec<Chord>,
+	/// Its shortcuts differ from the defaults.
+	changed: bool,
 }
 
 /// Builds the page.
 pub fn build(app: &mut Tern) {
+	if !app.session.settings.keybinds.is_empty() {
+		let sec = section(app, "Your changes");
+		let ctl = actions(
+			app,
+			sec,
+			"Changed shortcuts",
+			"Kept as keybinds in settings.json, over the defaults. A dot marks each changed row.",
+		);
+		let ui = &mut app.ui;
+		ui!(ui, ctl =>
+			<button class="btn sm" on:click={|app: &mut Tern, _| reset_all(app)}><i:undo/>"Restore all defaults"</button>
+		);
+	}
 	let rows = rows();
 	for (topic, title) in TOPICS.iter().enumerate() {
-		let mine: Vec<&Row> = rows.iter().filter(|r| r.topic == topic).collect();
+		let mine: Vec<&Rc<Row>> = rows.iter().filter(|r| r.topic == topic).collect();
 		if mine.is_empty() {
 			continue;
 		}
 		let sec = section(app, title);
 		for row in mine {
-			let chords: Vec<&[&str]> = row.keys.iter().map(Vec::as_slice).collect();
-			keys(app, sec, &row.label, &row.hint, &chords);
+			let chords: Vec<&[&str]> = row.chords.iter().map(|c| c.caps.as_slice()).collect();
+			let reset: fn(&mut Tern, &Rc<Row>) = reset;
+			let edit = KeyEdit { key: Rc::clone(row), remove, add, reset: row.changed.then_some(reset) };
+			keys(app, sec, &row.label, &row.hint, &chords, edit);
 		}
 	}
 }
 
-/// Every row, by topic and order.
-fn rows() -> Vec<Row> {
+/// Every row, by topic and order: every action bound now or by default,
+/// and every palette command.
+fn rows() -> Vec<Rc<Row>> {
 	let keymap = keymap::current();
-	let mut found: Vec<(&Action, Vec<Vec<&'static str>>)> = Vec::new();
-	for (shortcut, actions) in keymap.binds() {
-		for action in actions {
-			match found.iter_mut().find(|(a, _)| *a == action) {
-				Some((_, list)) => list.push(shortcut.caps()),
-				None => found.push((action, vec![shortcut.caps()])),
-			}
+	let defaults = Keymap::defaults();
+	let mut all: Vec<&Action> = Vec::new();
+	let commands: Vec<Action> = Command::ALL.into_iter().map(Action::Run).collect();
+	let bound = keymap.binds().iter().chain(defaults.binds());
+	for action in bound.flat_map(|(_, actions)| actions).chain(&commands) {
+		if !all.contains(&action) {
+			all.push(action);
 		}
 	}
 	let mut rows = Vec::new();
-	let mut numbered: Vec<Vec<&'static str>> = Vec::new();
-	for (action, mut list) in found {
+	let mut tabs: Vec<Chord> = Vec::new();
+	let mut tabs_changed = false;
+	for action in all {
+		let now: Vec<&Shortcut> = keymap.keys(action).collect();
+		let was: Vec<&Shortcut> = defaults.keys(action).collect();
+		let changed = now.len() != was.len() || now.iter().any(|s| !was.contains(s));
 		if let Action::Tab(_) = action {
-			for chord in list {
-				let prefix = chord[..chord.len() - 1].to_vec();
-				if !numbered.iter().any(|c| c[..c.len() - 1] == prefix[..]) {
-					numbered.push([prefix, vec!["1–9"]].concat());
+			tabs_changed |= changed;
+			for &shortcut in &now {
+				let bind = (shortcut.clone(), action.clone());
+				if let Some(chord) = tabs.iter_mut().find(|c| c.binds[0].0.mods == shortcut.mods) {
+					chord.binds.push(bind);
+				} else {
+					let mut caps = keymap::caps(shortcut);
+					caps.pop();
+					caps.push("1–9");
+					tabs.push(Chord { caps, binds: vec![bind] });
 				}
 			}
 			continue;
 		}
-		list.truncate(MAX_CHORDS);
+		let chords = now
+			.iter()
+			.map(|&s| Chord { caps: keymap::caps(s), binds: vec![(s.clone(), action.clone())] })
+			.collect();
 		let (topic, order) = place(action);
-		rows.push(Row { topic, order, label: label(action), hint: hint(action), keys: list });
+		rows.push(Row {
+			topic,
+			order,
+			label: label(action),
+			hint: hint(action),
+			target: Target::One(action.clone()),
+			chords,
+			changed,
+		});
 	}
 	let (topic, order) = place(&Action::Run(Command::NextTab));
 	rows.push(Row {
 		topic,
 		order,
 		label: String::from("Show tab by number"),
-		hint: String::from("⌃⇧0 shows the tenth. · goto_tab:N"),
-		keys: numbered,
+		hint: format!(
+			"Record modifiers with a digit; {} shows the tenth. · goto_tab:N",
+			keymap::shown_label(&Action::Tab(9))
+		),
+		target: Target::Tabs,
+		chords: tabs,
+		changed: tabs_changed,
 	});
 	rows.sort_by_key(|r| (r.topic, r.order));
-	rows
+	rows.into_iter().map(Rc::new).collect()
+}
+
+/// A chord's ×: unbinds what it stands for.
+fn remove(app: &mut Tern, row: &Rc<Row>, i: usize) {
+	let Some(chord) = row.chords.get(i) else {
+		return;
+	};
+	let keybinds = &mut app.session.settings.keybinds;
+	for (shortcut, action) in &chord.binds {
+		keymap::unbind(keybinds, shortcut, action);
+	}
+	crate::view::keys::apply(app);
+}
+
+/// A chord recorded on a row: binds it (on the tab-by-number row, the
+/// whole digit row) and names what its keys ran before.
+fn add(app: &mut Tern, row: &Rc<Row>, press: &KeyPress) -> Result<(), String> {
+	let shortcut = Shortcut::recorded(press).ok_or_else(String::new)?;
+	bindable(&shortcut)?;
+	let keymap = keymap::current();
+	let binds: Vec<(Shortcut, Action)> = match &row.target {
+		Target::One(action) => vec![(shortcut.clone(), action.clone())],
+		Target::Tabs => digit_row(press)
+			.ok_or_else(|| String::from("Hold modifiers and type a digit"))?
+			.into_iter()
+			.enumerate()
+			.map(|(n, key)| (Shortcut { key, mods: shortcut.mods }, Action::Tab(n)))
+			.collect(),
+	};
+	let mut caps = keymap::caps(&shortcut);
+	if matches!(row.target, Target::Tabs) {
+		caps.pop();
+		caps.push("1–9");
+	}
+	let caps = keymap::label(&caps);
+	if binds.iter().all(|(s, a)| keymap.get(s).contains(a)) {
+		return Err(format!("{caps} already does this"));
+	}
+	let before = app.session.settings.keybinds.clone();
+	let mut taken: Vec<String> = Vec::new();
+	for (shortcut, action) in &binds {
+		for other in keymap::bind(&mut app.session.settings.keybinds, shortcut, action) {
+			let name = label(&other);
+			if !taken.contains(&name) {
+				taken.push(name);
+			}
+		}
+	}
+	crate::view::keys::apply(app);
+	if !taken.is_empty() {
+		toast_action(
+			&mut app.ui,
+			ToastLevel::Info,
+			&format!("{caps} now runs {}", row.label),
+			&format!("Instead of {}", taken.join(", ")),
+			"Undo",
+			"",
+			move |app: &mut Tern| restore(app, before.clone()),
+		);
+	}
+	Ok(())
+}
+
+/// Whether `shortcut` can run a command without taking a key programs and
+/// text fields need: characters (and Space) need ⌃, ⌥ or ⌘; ↵, ⇥, ⌫, ⌦
+/// and ⎋ need a modifier; other keys (arrows, F-keys, …) bind bare.
+fn bindable(shortcut: &Shortcut) -> Result<(), String> {
+	let m = shortcut.mods;
+	let chord = m.ctrl || m.alt || m.meta;
+	let ok = match shortcut.key {
+		Key::Char(_) | Key::Space => chord,
+		Key::Enter | Key::Tab | Key::Backspace | Key::Delete | Key::Escape => chord || m.shift,
+		_ => true,
+	};
+	if ok {
+		Ok(())
+	} else {
+		Err(format!("Add ⌃, ⌥ or ⌘: programs need {}", keymap::label(&keymap::caps(shortcut))))
+	}
+}
+
+/// The keys tabs 1–9 bind by for a press of a digit: the digit row's
+/// physical keys where the press names its key (any layout), else the
+/// digits typed; `None` for any other key.
+fn digit_row(press: &KeyPress) -> Option<Vec<Key>> {
+	let physical = |n: u8| {
+		format!("digit_{n}")
+			.parse::<Shortcut>()
+			.expect("digit keys parse")
+			.key
+	};
+	if press
+		.physical
+		.code
+		.is_some_and(|code| (0..=9).any(|n| physical(n) == Key::Other(code)))
+	{
+		return Some((1..=9).map(physical).collect());
+	}
+	match Shortcut::recorded(press)?.key {
+		Key::Char(c) if c.is_ascii_digit() => {
+			Some((b'1'..=b'9').map(|d| Key::Char(char::from(d))).collect())
+		},
+		_ => None,
+	}
+}
+
+/// A changed row's Reset: its actions' default shortcuts back.
+fn reset(app: &mut Tern, row: &Rc<Row>) {
+	let keybinds = &mut app.session.settings.keybinds;
+	match &row.target {
+		Target::One(action) => keymap::reset(keybinds, action),
+		Target::Tabs => {
+			let (now, defaults) = (keymap::current(), Keymap::defaults());
+			let mut tabs: Vec<&Action> = Vec::new();
+			for action in now.binds().iter().chain(defaults.binds()).flat_map(|(_, a)| a) {
+				if matches!(action, Action::Tab(_)) && !tabs.contains(&action) {
+					tabs.push(action);
+				}
+			}
+			for tab in tabs {
+				keymap::reset(keybinds, tab);
+			}
+		},
+	}
+	crate::view::keys::apply(app);
+}
+
+/// "Restore all defaults": drops every `keybinds` entry, with an Undo.
+fn reset_all(app: &mut Tern) {
+	let before = std::mem::take(&mut app.session.settings.keybinds);
+	restore(app, BTreeMap::new());
+	toast_action(
+		&mut app.ui,
+		ToastLevel::Success,
+		"Restored the default shortcuts",
+		"settings.json",
+		"Undo",
+		"",
+		move |app: &mut Tern| restore(app, before.clone()),
+	);
+}
+
+/// Puts `keybinds` in effect, saved, and rebuilds the page.
+fn restore(app: &mut Tern, keybinds: BTreeMap<String, Binding>) {
+	app.session.settings.keybinds = keybinds;
+	crate::view::keys::apply(app);
+	kit::refresh(app);
+	kit::save(app);
 }
 
 /// A keymap name as words (`add_next_occurrence`: "Add next occurrence").
@@ -242,28 +464,44 @@ const fn topic(command: Command) -> usize {
 
 #[cfg(test)]
 mod tests {
-	use super::{TOPICS, rows};
+	use stencil_ui::{Key, KeyPress, Modifiers, Physical};
+
+	use super::{Command, TOPICS, digit_row, rows};
 
 	#[test]
-	fn numbered_tabs_share_a_row_and_every_row_has_keys() {
+	fn numbered_tabs_share_a_row_and_every_command_has_one() {
 		let rows = rows();
 		let numbered: Vec<_> = rows
 			.iter()
 			.filter(|r| r.label.starts_with("Show tab"))
 			.collect();
 		assert_eq!(numbered.len(), 1, "one row for ⌥1…9, ⌘1…9 and ⌃⇧1…0");
-		assert_eq!(numbered[0].keys, [vec!["⌃", "⇧", "1–9"], vec!["⌘", "1–9"], vec![
-			"⌥", "1–9"
-		]]);
+		let caps: Vec<_> = numbered[0].chords.iter().map(|c| c.caps.clone()).collect();
+		assert_eq!(caps, [vec!["⌃", "⇧", "1–9"], vec!["⌘", "1–9"], vec!["⌥", "1–9"]]);
+		assert_eq!(numbered[0].chords[1].binds.len(), 18, "⌘ by character and by position");
 		let tab = rows
 			.iter()
 			.find(|r| r.label == "New tab")
 			.expect("new tab row");
-		assert_eq!(tab.keys[0], ["⌃", "⇧", "T"], "the chord menus show comes first");
-		assert!(
-			rows
-				.iter()
-				.all(|r| !r.keys.is_empty() && r.topic < TOPICS.len())
-		);
+		assert_eq!(tab.chords[0].caps, ["⌃", "⇧", "T"], "the chord menus show comes first");
+		// Unbound commands get a row to record a shortcut on.
+		assert!(rows.iter().any(|r| r.label == Command::SignOut.label() && r.chords.is_empty()));
+		assert!(rows.iter().all(|r| !r.changed && r.topic < TOPICS.len()));
+	}
+
+	#[test]
+	fn tabs_bind_by_the_digit_rows_position_where_the_key_is_known() {
+		let cmd = Modifiers { meta: true, ..Modifiers::default() };
+		// AZERTY: the key types `&` alone, its position is digit 1.
+		let azerty = KeyPress {
+			key:      Key::Char('&'),
+			mods:     cmd,
+			physical: Physical { code: Some(0x12), unshifted: Some('&') },
+		};
+		let keys = digit_row(&azerty).expect("a digit key");
+		assert_eq!(keys[0], "digit_1".parse::<stencil_ui::Shortcut>().expect("parses").key);
+		let typed = digit_row(&KeyPress::new(Key::Char('4'), cmd)).expect("a digit");
+		assert_eq!(typed[8], Key::Char('9'));
+		assert!(digit_row(&KeyPress::new(Key::Char('a'), cmd)).is_none());
 	}
 }

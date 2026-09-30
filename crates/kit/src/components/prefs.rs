@@ -9,8 +9,9 @@
 //! reason as its rows' title) under a brand line and, optionally, a search
 //! field. The document is an eyebrow (`01 · General`), a headline, a lead,
 //! then sections of rows, each a label, a hint and a control: [`switch`],
-//! [`stepper`], [`text`], [`segmented`], [`keys`] (a shortcut's keycaps) or
-//! any control the app mounts into [`row`]'s slot. Every change lands in the
+//! [`stepper`], [`text`], [`segmented`], [`keys`] (a command's shortcuts, to
+//! remove, record or reset) or any control the app mounts into [`row`]'s
+//! slot. Every change lands in the
 //! app's settings and goes through its persistence hook
 //! ([`PrefsApp::save_settings`]): discrete controls save at once, text
 //! fields shortly after the last keystroke ([`save_soon`]).
@@ -42,7 +43,7 @@
 //! ```
 
 use stencil_icons::Icon;
-use stencil_ui::{Event, EventKind, HasUi, Key, NodeId, ScrollBehavior, ui};
+use stencil_ui::{Event, EventKind, HasUi, Key, KeyPress, NodeId, ScrollBehavior, Shortcut, ui};
 
 use super::Kbds;
 
@@ -908,16 +909,43 @@ pub fn actions<A: PrefsApp>(app: &mut A, sec: NodeId, label: &str, hint: &str) -
 	ctl
 }
 
-/// A shortcut row: `label`, `hint` and each chord's keycaps, the first
-/// one strongest; returns its control slot. Search matches the keys too,
-/// as keycaps (`⌘T`) or spelled out (`cmd+t`).
-pub fn keys<A: PrefsApp>(
+/// How a [`keys`] row edits its shortcuts. The handlers get `key`, the
+/// app's own name for the row; after one changes the settings the page
+/// saves and rebuilds.
+pub struct KeyEdit<A, K> {
+	/// The row, as the handlers know it.
+	pub key:    K,
+	/// Removes the row's chord at this index (its × button).
+	pub remove: fn(&mut A, &K, usize),
+	/// Binds the shortcut pressed while recording (its + button) to the
+	/// row, or says why it can't; the recorder shows the reason and keeps
+	/// listening. Presses of a modifier alone and a bare Esc (which cancels)
+	/// never arrive.
+	pub add:    fn(&mut A, &K, &KeyPress) -> Result<(), String>,
+	/// Restores the row's default shortcuts; `None` while they are in
+	/// effect. `Some` marks the row changed (dot, Reset button).
+	pub reset:  Option<fn(&mut A, &K)>,
+}
+
+/// What the recorder says while it listens.
+const RECORD_PROMPT: &str = "Type a shortcut";
+
+/// An editable shortcut row; returns its control slot.
+///
+/// `label`, `hint` and each chord's keycaps, the first one strongest, each
+/// with a × that removes it, then a + that records a new one ([`KeyEdit`]).
+/// Search matches the keys too, as keycaps (`⌘T`) or spelled out
+/// (`cmd+t`).
+pub fn keys<A: PrefsApp, K: Clone + 'static>(
 	app: &mut A,
 	sec: NodeId,
 	label: &str,
 	hint: &str,
 	chords: &[&[&str]],
+	edit: KeyEdit<A, K>,
 ) -> NodeId {
+	let KeyEdit { key, remove, add, reset } = edit;
+	let recorder = format!("Add a shortcut for {label}");
 	let ctl = row(app, sec, label, hint);
 	let ui = app.ui();
 	if let Some(row) = ui.parent(ctl) {
@@ -928,11 +956,121 @@ pub fn keys<A: PrefsApp>(
 		let q = format!("{label} {hint} {}", typed.join(" ")).to_lowercase();
 		ui.set_attr(row, "data-q", q);
 		ui.add_class(row, "pf-key");
+		if let Some(reset) = reset {
+			ui.add_class(row, "changed");
+			let dot = ui!(ui, row => <span class="pf-dot" title="Changed from the defaults"/>).root;
+			let first = ui.children(row).first().copied();
+			ui.insert_before(row, dot, first);
+			let (key, back) = (key.clone(), recorder.clone());
+			ui!(ui, ctl =>
+				<button class="pf-reset" title="Restore the default shortcuts"
+					aria-label={format!("Restore the default shortcuts of {label}")}
+					on:click={move |app: &mut A, _| {
+						reset(app, &key);
+						edited(app, &back);
+					}}><i:undo/></button>
+			);
+		}
 	}
-	for &chord in chords {
-		ui!(ui, ctl => <Kbds keys={chord}/>);
+	for (i, &chord) in chords.iter().enumerate() {
+		let name = chord.concat();
+		let (key, back) = (key.clone(), recorder.clone());
+		ui!(ui, ctl =>
+			<span class="pf-chord">
+				<Kbds keys={chord}/>
+				<button class="pf-chord-x" title={format!("Remove {name}")}
+					aria-label={format!("Remove {name} from {label}")}
+					on:click={move |app: &mut A, _| {
+						remove(app, &key, i);
+						edited(app, &back);
+					}}><i:x/></button>
+			</span>
+		);
 	}
+	ui!(ui, ctl =>
+		<button class="pf-add" title="Add a shortcut" aria-label={recorder}
+			on:click={|app: &mut A, ev: &mut Event| record(app, ev.current, true)}
+			on:blur={|app: &mut A, ev: &mut Event| record(app, ev.current, false)}
+			on:keydown={move |app: &mut A, ev: &mut Event| recorded(app, ev, &key, add)}>
+			<i:plus/><span class="pf-rec">{RECORD_PROMPT}</span>
+		</button>
+	);
 	ctl
+}
+
+/// Starts (focusing it) or stops shortcut recorder `node` listening.
+fn record<A: PrefsApp>(app: &mut A, node: NodeId, on: bool) {
+	let ui = app.ui();
+	if !ui.contains(node) {
+		return;
+	}
+	ui.toggle_class(node, "rec", on);
+	ui.remove_class(node, "bad");
+	if let Some(&text) = ui.children(node).last() {
+		ui.set_text(text, RECORD_PROMPT);
+	}
+	if on {
+		ui.focus(node);
+	}
+}
+
+/// A key pressed on a shortcut recorder: while it listens, every key is
+/// its own; Esc alone stops it, a modifier alone waits for the key, any
+/// other chord goes to [`KeyEdit::add`].
+fn recorded<A: PrefsApp, K>(
+	app: &mut A,
+	ev: &mut Event,
+	key: &K,
+	add: fn(&mut A, &K, &KeyPress) -> Result<(), String>,
+) {
+	let node = ev.current;
+	if !app.ui().has_class(node, "rec") {
+		return;
+	}
+	let Some(press) = ev.key_press() else {
+		return;
+	};
+	ev.prevent();
+	ev.stop();
+	let m = press.mods;
+	if press.key == Key::Escape && !(m.ctrl || m.alt || m.shift || m.meta) {
+		record(app, node, false);
+		return;
+	}
+	if Shortcut::recorded(&press).is_none() {
+		return;
+	}
+	match add(app, key, &press) {
+		Ok(()) => {
+			let recorder = app.ui().attr(node, "aria-label").and_then(|v| v.text()).map(String::from);
+			edited(app, &recorder.unwrap_or_default());
+		},
+		Err(why) => {
+			let ui = app.ui();
+			ui.add_class(node, "bad");
+			if let Some(&text) = ui.children(node).last() {
+				ui.set_text(text, &why);
+			}
+		},
+	}
+}
+
+/// A [`keys`] row changed the settings: saves them, rebuilds the page and
+/// puts focus back on the row, on its recorder (aria-label `recorder`).
+fn edited<A: PrefsApp>(app: &mut A, recorder: &str) {
+	refresh(app);
+	save(app);
+	let ui = app.ui();
+	let found = ui.query_all(".pf-add").ok().and_then(|nodes| {
+		nodes.into_iter().find(|&n| {
+			ui.attr(n, "aria-label")
+				.and_then(|v| v.text())
+				.is_some_and(|l| l == recorder)
+		})
+	});
+	if let Some(node) = found {
+		ui.focus(node);
+	}
 }
 
 /// A chord with its modifiers spelled out (`cmd+shift+t`).

@@ -1,6 +1,6 @@
-//! Persisted preferences: theme, layout, font size, the shell and the
-//! rest, every one but [`Settings::keybinds`] editable on the preferences
-//! page (`view::prefs`).
+//! Persisted preferences: theme, layout, font size, the shell, the
+//! keybinds and the rest, all editable on the preferences page
+//! (`view::prefs`).
 //!
 //! Stored as pretty JSON in `settings.json` under [`config_dir`], written
 //! atomically (temporary file + rename); a browser tab keeps the same JSON in
@@ -580,7 +580,7 @@ pub struct Settings {
 	pub file_tree:         FileTreeSettings,
 	/// Keys bound over the defaults, by shortcut (`ctrl+a`): each replaces
 	/// every default binding of its keys (`view::keymap` names the
-	/// actions). Edited in `settings.json` only.
+	/// actions). Edited in `settings.json` or on the Keyboard page.
 	pub keybinds:          BTreeMap<String, Binding>,
 }
 

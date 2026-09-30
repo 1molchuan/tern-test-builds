@@ -50,6 +50,10 @@
 //!   `editor.toggle_comment`, …); `markdown.ID`: a rendered Markdown chord
 //!   ([`MarkdownChord::id`]: `markdown.bold`, …);
 //! - `unbind` (or `[]`): nothing, so the keys reach the view or program.
+//!
+//! The Keyboard preferences page writes these entries through [`bind`],
+//! [`unbind`] and [`reset`], each keeping only what differs from the
+//! defaults.
 
 use std::{
 	cell::RefCell,
@@ -646,6 +650,66 @@ pub fn apply(keybinds: &BTreeMap<String, Binding>) -> Vec<String> {
 	errors
 }
 
+/// Binds `shortcut` to `action` alone in `keybinds`, as recording it on the
+/// preferences page does; returns what else its keys ran, now unbound
+/// from them.
+pub fn bind(
+	keybinds: &mut BTreeMap<String, Binding>,
+	shortcut: &Shortcut,
+	action: &Action,
+) -> Vec<Action> {
+	let before = Keymap::new(keybinds).0.get(shortcut).to_vec();
+	rebind(keybinds, shortcut, vec![action.clone()]);
+	before.into_iter().filter(|a| a != action).collect()
+}
+
+/// Takes `action` off `shortcut` in `keybinds`; its keys keep running
+/// whatever else they did.
+pub fn unbind(keybinds: &mut BTreeMap<String, Binding>, shortcut: &Shortcut, action: &Action) {
+	let mut actions = Keymap::new(keybinds).0.get(shortcut).to_vec();
+	actions.retain(|a| a != action);
+	rebind(keybinds, shortcut, actions);
+}
+
+/// Gives `action` its default shortcuts back in `keybinds` and takes it
+/// off every other: a default shortcut of it bound to something else
+/// since runs its defaults again.
+pub fn reset(keybinds: &mut BTreeMap<String, Binding>, action: &Action) {
+	let defaults = Keymap::defaults();
+	let current = Keymap::new(keybinds).0;
+	let mut touched: Vec<&Shortcut> = Vec::new();
+	for (shortcut, _) in current.binds().iter().chain(defaults.binds()) {
+		let differs = current.get(shortcut).contains(action) != defaults.get(shortcut).contains(action);
+		if differs && !touched.contains(&shortcut) {
+			touched.push(shortcut);
+		}
+	}
+	for shortcut in touched {
+		let mut actions = defaults.get(shortcut).to_vec();
+		if !actions.contains(action) {
+			actions = current.get(shortcut).to_vec();
+			actions.retain(|a| a != action);
+		}
+		rebind(keybinds, shortcut, actions);
+	}
+}
+
+/// Makes `shortcut` run `actions` in priority order (none: nothing, so its
+/// keys reach the view or program) in `keybinds`: its entry, however
+/// spelled, is replaced, or dropped where the defaults run just that.
+fn rebind(keybinds: &mut BTreeMap<String, Binding>, shortcut: &Shortcut, actions: Vec<Action>) {
+	keybinds.retain(|keys, _| keybind_keys(Keyboard::HOST, keys).ok().as_ref() != Some(shortcut));
+	if Keymap::defaults().get(shortcut) == actions.as_slice() {
+		return;
+	}
+	let mut names: Vec<String> = actions.iter().map(ToString::to_string).collect();
+	let binding = match names.len() {
+		1 => Binding::One(names.remove(0)),
+		_ => Binding::Many(names),
+	};
+	keybinds.insert(keybind_name(Keyboard::HOST, shortcut), binding);
+}
+
 #[cfg(test)]
 mod tests {
 	use stencil_ui::{KeyPress, Physical};
@@ -918,6 +982,36 @@ mod tests {
 			"`hyper+a`: unknown modifier `hyper`"
 		]);
 		assert_eq!(map.get(&keys("ctrl+b")), [Action::Run(Command::NewTab)]);
+	}
+
+	#[test]
+	fn edits_write_only_what_differs_from_the_defaults_and_reset_undoes_them() {
+		let split = Action::Run(Command::SplitRight);
+		let new_tab = Action::Run(Command::NewTab);
+		let mut binds = BTreeMap::new();
+		// Off a shared key: the editor's chords keep it.
+		unbind(&mut binds, &keys("cmd+d"), &split);
+		assert_eq!(
+			binds.get("cmd+d"),
+			Some(&Binding::Many(vec![
+				"editor.add_next_occurrence".to_owned(),
+				"markdown.duplicate_block".to_owned()
+			]))
+		);
+		// Recording takes the keys over and says from what.
+		assert_eq!(bind(&mut binds, &keys("ctrl+shift+enter"), &new_tab), std::slice::from_ref(&split));
+		assert_eq!(binds.get("ctrl+shift+enter"), Some(&one("new_tab")));
+		let map = Keymap::new(&binds).0;
+		assert_eq!(map.keys(&split).count(), 0);
+		// Put back by hand, a default key's entry goes: spelling does not matter.
+		binds.insert("Shift+Cmd+T".to_owned(), one("new_tab"));
+		unbind(&mut binds, &keys("shift+cmd+t"), &new_tab);
+		bind(&mut binds, &keys("shift+cmd+t"), &Action::Run(Command::NewShellBlock));
+		assert!(!binds.contains_key("Shift+Cmd+T"));
+		assert!(!binds.contains_key("shift+cmd+t"));
+		reset(&mut binds, &split);
+		reset(&mut binds, &new_tab);
+		assert!(binds.is_empty(), "{binds:?}");
 	}
 
 	#[test]
