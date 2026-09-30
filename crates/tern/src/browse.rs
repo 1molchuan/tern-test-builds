@@ -411,9 +411,46 @@ pub fn insert_text(cwd: &Path, targets: &[PathBuf]) -> String {
 	out
 }
 
+/// `targets` as a macOS terminal types dropped files: absolute (relative ones joined onto `cwd`), backslash-escaped, space-separated.
+pub fn attach_text(cwd: &Path, targets: &[PathBuf]) -> String {
+	let mut out = String::new();
+	for target in targets {
+		if !out.is_empty() {
+			out.push(' ');
+		}
+		for c in cwd.join(target).to_string_lossy().chars() {
+			if matches!(
+				c,
+				' ' | '\t'
+					| '\\' | '\'' | '"' | '(' | ')' | '[' | ']' | '{' | '}' | '&' | ';' | '<'
+					| '>' | '|' | '?' | '*' | '!' | '$' | '`'
+			) {
+				out.push('\\');
+			}
+			out.push(c);
+		}
+	}
+	out
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn attached_paths_are_absolute_and_backslash_escaped() {
+		let cwd = Path::new("/w/My Stuff");
+		let targets = [
+			PathBuf::from("/Users/me/My Photos/shot 1.png"),
+			PathBuf::from("it's \"$HOME\".jpg"),
+			PathBuf::from("/a/(b)&c.png"),
+		];
+		assert_eq!(
+			attach_text(cwd, &targets),
+			r#"/Users/me/My\ Photos/shot\ 1.png /w/My\ Stuff/it\'s\ \"\$HOME\".jpg /a/\(b\)\&c.png"#
+		);
+		assert_eq!(attach_text(cwd, &[]), "");
+	}
 
 	#[test]
 	fn inserted_paths_are_relative_inside_the_cwd_and_tilde_outside() {

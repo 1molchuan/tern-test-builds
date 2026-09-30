@@ -22,7 +22,11 @@
 //! edge open in file blocks split off that side (plan §4.2); elsewhere
 //! they are typed at the prompt as quoted paths (relative to the pane's
 //! directory inside it) plus a space, and the pane takes focus; a browser
-//! block opens the first local file. While the drag is over the pane,
+//! block opens the first local file. A terminal whose screen shows a live
+//! surface (omp's chat) is one attach target instead: no edge splits, the
+//! overlay reads *Attach* (*Attach N files*), and the drop pastes the
+//! absolute paths, backslash-escaped as macOS terminals type dropped files,
+//! so the program can attach them. While the drag is over the pane,
 //! `panedrag`'s overlay (`.tn-drop`) shows where it lands: the half a
 //! split takes (*Open right*), or the pane's centre (*Insert path*, *Open
 //! here*). A drag from another host is refused, the pane showing
@@ -637,13 +641,23 @@ fn pane_edge(app: &mut Tern, pane: u64, body: NodeId, ev: &Event) -> Option<Dir>
 		.session
 		.as_ref()
 		.map_or(hosts::LOCAL, |s| s.host);
-	if host != hosts::host_of(pane) || app.session.is_pip(pane) {
+	if host != hosts::host_of(pane) || app.session.is_pip(pane) || has_surface(app, pane) {
 		return None;
 	}
 	let r = app.ui.rect(app.stage.pane_root(pane).unwrap_or(body));
 	(r.w > 0.0 && r.h > 0.0)
 		.then(|| edge_at((ev.x - r.x) / r.w, (ev.y - r.y) / r.h))
 		.flatten()
+}
+
+/// Whether pane `pane` is a terminal whose screen shows a live surface (a
+/// TSP program such as omp owns it): the whole pane takes drops as
+/// attachments.
+fn has_surface(app: &Tern, pane: u64) -> bool {
+	app.session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref())
+		.is_some_and(|t| t.screen().surfaces().live().is_some())
 }
 
 /// Where a drop on pane `pane` lands (an edge, or the pane: `Swap`) and
@@ -671,9 +685,14 @@ fn pane_zone(app: &mut Tern, pane: u64, body: NodeId, ev: &Event) -> (Place, Str
 		.session
 		.as_ref()
 		.map_or(ev.kinds.files, |s| s.paths.len());
+	let attach = has_surface(app, pane);
 	(
 		Place::Swap,
-		if n > 1 {
+		if attach && n > 1 {
+			format!("Attach {n} files")
+		} else if attach {
+			String::from("Attach")
+		} else if n > 1 {
 			format!("Insert {n} paths")
 		} else {
 			String::from("Insert path")
@@ -774,6 +793,9 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 	if p.page().is_some() {
 		let url = file_url(first);
 		app.session.navigate(pane, &url);
+	} else if has_surface(app, pane) {
+		let text = browse::attach_text(&p.cwd, &paths);
+		app.session.paste_into(pane, &text);
 	} else {
 		let mut text = browse::insert_text(&p.cwd, &paths);
 		text.push(' ');
