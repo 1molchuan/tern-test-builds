@@ -71,14 +71,17 @@ impl Surface {
 	/// `hwnd` must be a live window that outlives the returned surface.
 	#[cfg(windows)]
 	pub unsafe fn from_hwnd(gpu: &Gpu, hwnd: NonZeroIsize) -> Result<Self, Error> {
-		let window = wgpu::rwh::Win32WindowHandle::new(hwnd);
+		use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
+		let window = Win32WindowHandle::new(hwnd);
 		// SAFETY: the caller guarantees `hwnd` is a live window that outlives
 		// the surface.
 		let surface = unsafe {
 			gpu.instance
 				.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-					raw_display_handle: None,
-					raw_window_handle:  wgpu::rwh::RawWindowHandle::Win32(window),
+					// wgpu 30 needs a display handle for every surface; the
+					// instance has none, and Win32's carries no state.
+					raw_display_handle: Some(RawDisplayHandle::Windows(WindowsDisplayHandle::new())),
+					raw_window_handle:  RawWindowHandle::Win32(window),
 				})
 		}?;
 		let (config, caps) = configuration(gpu, &surface)?;
