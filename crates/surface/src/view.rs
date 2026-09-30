@@ -750,10 +750,18 @@ impl View {
 			main.layout.border[0] + main.layout.padding[0],
 		);
 		let reflow = cx.st.force || cx.st.spacing != spacing || cx.st.widths[0] != main.layout.width;
-		if reflow {
-			cx.st.heights.clear();
-			cx.st.spacing = spacing;
+		// Heights measured before a reflow stay the window's estimates until
+		// their blocks are measured again: dropping them would window `main`
+		// by guesses, unmounting the blocks on screen for a frame (they fade
+		// back in with their arrival) on every width a split animates through.
+		// Only the gap each extent includes is carried over exactly.
+		if cx.st.spacing.0 != spacing.0 {
+			let delta = spacing.0 - cx.st.spacing.0;
+			for h in cx.st.heights.values_mut().filter(|h| **h > 0.0) {
+				*h = (*h + delta).max(0.0);
+			}
 		}
+		cx.st.spacing = spacing;
 		let doc = surface.doc();
 		let viewport_moved = cx.st.viewport != env.viewport;
 		cx.st.viewport = env.viewport;

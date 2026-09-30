@@ -397,6 +397,30 @@ fn changing_chat_spacing_keeps_a_windowed_tail_stable() {
 }
 
 #[test]
+fn narrowing_keeps_a_windowed_tail_mounted() {
+	// A split narrows the pane frame by frame: every width must keep the
+	// blocks on screen mounted, or they drop out and replay their arrival.
+	let mut pane = Pane::new();
+	let blocks: Vec<Value> = (0..80)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": "first\nsecond"}}))
+		.collect();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	for _ in 0..16 {
+		let height = pane.view.height(&mut pane.app.ui);
+		pane.sync(Some(((height - 450.0).max(0.0), height.max(450.0))));
+	}
+	let tail: Vec<_> = (70..80).map(|i| pane.el(&format!("t{i}"))).collect();
+	assert!(tail.iter().all(Option::is_some));
+	for width in [760.0, 720.0, 680.0, 640.0] {
+		pane.app.ui.set_viewport(width, 600.0, 1.0);
+		let height = pane.view.height(&mut pane.app.ui);
+		pane.sync(Some((height - 450.0, height)));
+		let now: Vec<_> = (70..80).map(|i| pane.el(&format!("t{i}"))).collect();
+		assert_eq!(now, tail, "at {width}px the tail was remounted");
+	}
+}
+
+#[test]
 fn a_dock_redraw_keeps_a_virtualized_main_at_its_height() {
 	// A status line ticking in the dock while the transcript is windowed:
 	// `main`'s spacers must stay, or the block shrinks and the pane's
