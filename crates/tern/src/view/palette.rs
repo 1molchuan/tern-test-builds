@@ -1,5 +1,8 @@
-//! The ⌘K palette: one fuzzy finder over the current session's tabs, the
-//! sessions, the active tab's panes and every command (with its shortcut).
+//! The ⌘K palette: one fuzzy finder over the current session's panes (every
+//! tab's, in tab order: the program's tile, its title, a dot while it needs
+//! attention; ↵ goes there), the sessions and every command (with its
+//! shortcut).
+//!
 //! ↑/↓ (⌃P/⌃N) move, ↵ runs, Esc or a press outside closes, Tab and ⇧Tab
 //! cycle the scopes ([`Scope`]). The Sessions scope (⌃⌘K, the session
 //! button) is the session switcher: sessions with their tab counts, plus a
@@ -40,7 +43,7 @@ const FILE_ROWS: usize = 80;
 /// What the palette lists; Tab and ⇧Tab cycle through them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Scope {
-	/// Tabs, sessions, panes and commands.
+	/// Panes, sessions and commands.
 	#[default]
 	All,
 	/// Sessions, with a row creating one named after the query.
@@ -68,7 +71,7 @@ impl Scope {
 	/// The query field's placeholder.
 	const fn placeholder(self) -> &'static str {
 		match self {
-			Self::All => "Run a command or switch tab…",
+			Self::All => "Run a command or go to a pane…",
 			Self::Sessions => "Find or create a session…",
 			Self::Hosts => "Find a host…",
 			Self::Files => "Open a file…  (path:line)",
@@ -87,13 +90,11 @@ impl Scope {
 /// What a row does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
-	/// Activate tab `index`.
-	Tab(usize),
 	/// Switch to session `id`.
 	Space(u64),
 	/// Create a session named after the query.
 	CreateSpace,
-	/// Focus pane `id`.
+	/// Focus pane `id` (switching to its tab).
 	Pane(u64),
 	/// Run the Hosts scope's pick on host `id`.
 	Host(crate::session::hosts::HostId),
@@ -166,7 +167,7 @@ pub fn mount(app: &mut Tern) {
 			<div class="cmdk tn-cmdk" role="dialog" aria-label="Command palette">
 				<div class="ck-top">
 					<i:search/>
-					<input ref=input autocomplete="off" spellcheck="false" placeholder="Run a command or switch tab…"
+					<input ref=input autocomplete="off" spellcheck="false" placeholder={Scope::All.placeholder()}
 						aria-label="Search"
 						on:input={|app: &mut Tern, _| { app.palette.sel = 0; render(app); }}
 						on:keydown={keydown}/>
@@ -363,9 +364,8 @@ fn host_items(app: &Tern) -> Vec<Item> {
 	out
 }
 
-/// Every candidate of the scope: the current session's tabs, sessions, the
-/// active tab's panes and commands (All), sessions (Sessions) or hosts
-/// (Hosts).
+/// Every candidate of the scope: the current session's panes, sessions and
+/// commands (All), sessions (Sessions) or hosts (Hosts).
 fn items(app: &Tern, query: &str) -> Vec<Item> {
 	let s = &app.session;
 	match app.palette.scope {
@@ -389,60 +389,43 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			});
 		}
 	}
+	// Each tab's panes in reading order, a PiP right after its owner; the
+	// tab's chord shows on its focused pane, the one it lands on.
 	for (nth, i) in s.space_tabs(s.space).into_iter().enumerate() {
 		let tab = &s.tabs[i];
-		let sub = s
-			.pane(tab.focus)
-			.map(|p| display_path(&p.cwd))
-			.unwrap_or_default();
-		out.push(Item {
-			action: Action::Tab(i),
-			group: "Tabs",
-			icon: if tab.root.leaves().len() > 1 {
-				Icon::Split
-			} else {
-				s.pane(tab.focus)
-					.and_then(crate::session::Pane::file)
-					.map_or(Icon::Terminal, |b| b.glyph().icon())
-			},
-			label: s.tab_title(tab),
-			sub,
-			keys: tab_keys(nth),
-			danger: false,
-		});
-	}
-	out.extend(space_items(app, query, false));
-	if let Some(tab) = s.tab().filter(|t| t.blocks().len() > 1) {
 		for id in tab.blocks() {
 			let Some(pane) = s.pane(id) else {
 				continue;
 			};
-			// A PiP lists right after its owner, named for it.
-			let (icon, sub) = match tab.pip(id) {
-				Some(p) => (
-					Icon::Pip,
-					format!(
-						"Picture in picture · over {}",
-						s.pane(p.owner)
-							.map(crate::session::Pane::label)
-							.unwrap_or_default()
-					),
+			let place = match tab.pip(id) {
+				Some(p) => format!(
+					"Picture in picture · over {}",
+					s.pane(p.owner)
+						.map(crate::session::Pane::label)
+						.unwrap_or_default()
 				),
-				None => {
-					(pane.file().map_or(Icon::Terminal, |b| b.glyph().icon()), display_path(&pane.cwd))
-				},
+				None => display_path(&pane.cwd),
 			};
 			out.push(Item {
 				action: Action::Pane(id),
-				group: "Blocks",
-				icon,
+				group: "Panes",
+				// The row mounts the pane's tile over it.
+				icon: Icon::Terminal,
 				label: pane.label(),
-				sub,
-				keys: Vec::new(),
+				sub: match &tab.name {
+					Some(name) => format!("{name} · {place}"),
+					None => place,
+				},
+				keys: if id == tab.focus {
+					tab_keys(nth)
+				} else {
+					Vec::new()
+				},
 				danger: false,
 			});
 		}
 	}
+	out.extend(space_items(app, query, false));
 	for command in Command::ALL.into_iter().filter(|c| c.available(app)) {
 		let sub = match command {
 			Command::Theme => s
@@ -580,11 +563,10 @@ fn render(app: &mut Tern) {
 	let group_rank = |g: &str| match g {
 		"Recent" => -2,
 		"Open" => -1,
-		"Tabs" => 0,
+		"Panes" => 0,
 		"Sessions" => 1,
 		"Create" => 2,
-		"Blocks" => 3,
-		_ => 4,
+		_ => 3,
 	};
 	hits.sort_by(|a, b| {
 		group_rank(a.0.group)
@@ -605,7 +587,7 @@ fn render(app: &mut Tern) {
 			<div class="ck-empty tn-pl-empty">
 				<span class="tn-pl-empty-ic"><i:search/></span>
 				<div class="tn-pl-empty-t">{format!("Nothing matches “{query}”")}</div>
-				<div class="tn-pl-empty-s">"Try a command name, a tab title or a directory."</div>
+				<div class="tn-pl-empty-s">"Try a command name, a pane title or a directory."</div>
 			</div>
 		);
 	}
@@ -638,16 +620,21 @@ fn row(app: &mut Tern, list: NodeId, item: &Item, marks: &[usize], on: bool) -> 
 		</div>
 	);
 	let root = r.root;
-	// A tab's icon is its Deck.
-	if let Action::Tab(index) = item.action
-		&& let Some(tab) = app.session.tabs.get(index)
+	// A pane's icon is its program's tile; an unseen alert dots its title.
+	let pane = match item.action {
+		Action::Pane(id) => app.session.pane(id),
+		_ => None,
+	};
+	if let Some(pane) = pane
 		&& let Some(ic) = ui.children(root).first().copied()
 	{
-		let deck = super::deck::Deck::of(&app.session, tab);
 		ui.clear_children(ic);
-		super::deck::mount(ui, ic, &deck, None);
+		super::deck::mount(ui, ic, &super::deck::Deck::pane(pane), None);
 	}
 	mark_hits(ui, r.label, &item.label, marks);
+	if pane.is_some_and(|p| p.alert.is_some()) {
+		ui!(ui, r.label => <span class="tn-pl-dot" role="img" aria-label="Needs attention" title="Needs attention"/>);
+	}
 	if !item.sub.is_empty() {
 		ui!(ui, r.label => <span class="ck-sub">{item.sub.clone()}</span>);
 	}
@@ -734,10 +721,6 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 	let query = query(app).trim().to_owned();
 	close(app);
 	match action {
-		Action::Tab(index) => {
-			app.session.select_tab(index);
-			app.render();
-		},
 		Action::Space(id) => {
 			app.session.switch_space(id);
 			app.render();

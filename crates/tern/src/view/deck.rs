@@ -1,7 +1,8 @@
 //! The Deck icon: a tab's icon as a small stack of app-icon cards, one per
 //! pane, each wearing its program's icon on its own tile. Reusable: the tab
 //! bar, the vertical tab list, the collapsed sidebar's rail, the palette's
-//! tab rows and the peek thumbnails all mount decks through [`mount`].
+//! pane rows (one tile each, [`Deck::pane`]) and the peek thumbnails all
+//! mount decks through [`mount`].
 //!
 //! **Catalogue.** [`glyph`] and [`finish`] give every [`Program`] its icon
 //! (`crates/icons/svg`, `app-*` for the tools with a mark of their own) and
@@ -28,7 +29,7 @@ use super::Tern;
 use crate::{
 	layout::{Axis, Node},
 	program::Program,
-	session::{Session, Tab, file::FileGlyph},
+	session::{Pane, Session, Tab, file::FileGlyph},
 };
 
 /// Cards drawn; a tab with more panes shows its first three.
@@ -45,6 +46,18 @@ pub struct Card {
 	pub busy:    bool,
 	/// It has an unseen alert.
 	pub alert:   bool,
+}
+
+impl Card {
+	/// Pane `p`'s card.
+	pub fn of(p: &Pane) -> Self {
+		Self {
+			pane:    p.id,
+			program: Program::of(p),
+			busy:    p.running.is_some(),
+			alert:   p.alert.is_some(),
+		}
+	}
 }
 
 /// A tab's cards, the focused pane first, and how its panes are split.
@@ -66,18 +79,18 @@ impl Deck {
 		let cards = std::iter::once(tab.focus)
 			.chain(rest)
 			.filter_map(|id| s.pane(id))
-			.map(|p| Card {
-				pane:    p.id,
-				program: Program::of(p),
-				busy:    p.running.is_some(),
-				alert:   p.alert.is_some(),
-			})
+			.map(Card::of)
 			.collect();
 		let axis = match &tab.root {
 			Node::Split(split) => Some(split.axis),
 			Node::Leaf(_) => None,
 		};
 		Self { cards, axis, pips: tab.pips.len() }
+	}
+
+	/// Pane `p` alone: one centred tile (the palette's pane rows).
+	pub fn pane(p: &Pane) -> Self {
+		Self { cards: vec![Card::of(p)], axis: None, pips: 0 }
 	}
 
 	/// Where pane `pane`'s card sits (0: in front), when it shows.
