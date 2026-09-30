@@ -44,9 +44,9 @@ pub const DEFAULT_AGENT: &str = "omp";
 /// `background-opacity = 0.6` ([`crate::profile`]).
 pub const DEFAULT_OPACITY: u8 = 60;
 
-/// The default blur radius (pt) of [`Material::Clear`]: the baked
-/// profile's `background-blur = 64`.
-pub const DEFAULT_BLUR: u8 = 64;
+/// The default blur radius (pt) of [`Material::Clear`], a touch under the
+/// baked profile's `background-blur = 64`.
+pub const DEFAULT_BLUR: u8 = 56;
 
 /// Largest [`Settings::blur`] (pt).
 pub const MAX_BLUR: u8 = 100;
@@ -168,10 +168,11 @@ impl TabOrientation {
 pub enum Material {
 	/// Liquid Glass: translucent page and panel over the window's
 	/// vibrancy.
-	#[default]
 	Glass,
 	/// Clear glass: the same translucent page and panel over the desktop
-	/// blurred by [`Settings::blur`] alone, without the vibrancy's own tint.
+	/// blurred by [`Settings::blur`] alone, without the vibrancy's own tint:
+	/// the default.
+	#[default]
 	Clear,
 	/// Solid system colours: opaque kit surfaces paint over the material.
 	Solid,

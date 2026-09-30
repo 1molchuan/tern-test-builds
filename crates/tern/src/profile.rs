@@ -1,6 +1,6 @@
 //! Tern's baked-in profile: the owner's terminal setup, compiled in as Tern's defaults.
 //!
-//! | Config key | Tern |
+//! | Config | Tern |
 //! |---|---|
 //! | `font-family = "SF Mono"`, `font-size = 13` | [`FONT_FAMILY`], [`crate::settings::DEFAULT_FONT`] |
 //! | `font-feature = +calt, +liga` | on by default in the text stack |
@@ -12,7 +12,7 @@
 //! | `scrollback-limit = 500000000` | [`SCROLLBACK_LINES`] |
 //! | `cursor-style = block`, `cursor-style-blink = true` | the grid's default cursor |
 //! | `unfocused-split-opacity = 0.8` | the `.tn-veil` over unfocused panes (`stage.css`) |
-//! | `background-opacity = 0.6`, `background-blur = 64` | the glass window (`themes.css`, `Material::Hud`); the Opacity and Blur settings ([`crate::settings::DEFAULT_OPACITY`], [`crate::settings::DEFAULT_BLUR`], the Clear material) |
+//! | `background-opacity = 0.6`, `background-blur = 64` | the glass window (`themes.css`, `Material::Hud`); the Opacity and Blur settings ([`crate::settings::DEFAULT_OPACITY`], [`crate::settings::DEFAULT_BLUR`] (56), the default Clear material) |
 //! | `background`, `foreground`, `cursor-color`, `cursor-text`, `palette = 0…15` | the omp theme's ([`crate::themes`]) |
 //! | `window-inherit-working-directory = true` | new tabs and splits start in the focused pane's directory |
 //! | `quit-after-last-window-closed = false`, `confirm-close-surface = false` | closing the last tab leaves the empty state; no close confirmations |
