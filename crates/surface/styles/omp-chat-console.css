@@ -74,6 +74,11 @@
 .sf-chat-console .sf-section[data-role="omp.thinking.ghost"]>.sf-section-head{font-size:inherit;min-height:var(--sf-lh)}
 .sf-chat-console .sf-section[data-role="omp.thinking.live"]>.sf-section-head::before{color:var(--sf-p-thinkingMedium,var(--accent))}
 .sf-chat-console [data-role="omp.thinking.spin"]{display:none}
+/* the idle recap: ※ in the gutter, the line in the thought's colour */
+.sf-chat-console .sf-row[data-role="omp.recap"]{position:relative;font-size:inherit;line-height:var(--sf-lh)}
+.sf-chat-console .sf-row[data-role="omp.recap"]>.sf-icon{display:none}
+.sf-chat-console .sf-row[data-role="omp.recap"]::before{content:"※";position:absolute;left:calc(0px - var(--cn-gut));top:0;width:calc(2 * var(--sf-cw));
+  text-align:center;font-style:normal;color:var(--t4)}
 
 /* ---------- the work fold: the head is one dim line with ✻ in the gutter, as a
    thought's; the run's blocks keep their own gutter glyphs, no rule ties them */

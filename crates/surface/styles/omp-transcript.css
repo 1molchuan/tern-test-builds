@@ -83,6 +83,12 @@
 .sf-section[data-role="omp.thinking.ghost"]>.sf-section-head{color:var(--t4);min-height:16px;font-size:11.5px}
 .sf-section[data-role^="omp.thinking"]+*{margin-top:0}
 
+/* ---------- idle recap: a thought's face (italic, thinkingText) behind a history icon */
+.sf-row[data-role="omp.recap"]{gap:8px;color:var(--sf-p-thinkingText,var(--t3));font-style:italic;line-height:var(--sf-lh)}
+.sf-row[data-role="omp.recap"]>.sf-icon{flex:none;width:14px;height:14px;margin-top:calc((var(--sf-lh) - 14px) / 2);color:var(--t4)}
+.sf-row[data-role="omp.recap"]>.sf-icon .ico{width:14px;height:14px}
+.sf-row[data-role="omp.recap"]>.sf-text{flex:1 1 0;min-width:0;color:inherit;user-select:text}
+
 /* ---------- rewound (TTSR): the aborted text recedes, tagged */
 [data-role="omp.assistant.rewound"] .sf-md .md{color:var(--t4)}
 [data-role="omp.assistant.rewound-tag"]{align-self:flex-start}
