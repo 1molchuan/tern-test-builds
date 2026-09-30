@@ -124,7 +124,12 @@ impl Gpu {
 		)))
 	}
 
-	/// [`Self::open`] with `descriptor`'s display handle.
+	/// [`Self::open`] with `descriptor`'s display handle. On Windows, window
+	/// surfaces become DXGI swapchains on a `DirectComposition` visual over the
+	/// window (`Dx12SwapchainKind::DxgiFromVisual`) instead of swapchains
+	/// made from the `HWND`: only those offer premultiplied alpha, which
+	/// translucent windows ([`Surface::set_opaque`]) need. `RenderDoc` cannot
+	/// capture them.
 	#[cfg_attr(
 		target_arch = "wasm32",
 		expect(
@@ -137,6 +142,17 @@ impl Gpu {
 			Err(_) | Ok("high-performance") => wgpu::PowerPreference::HighPerformance,
 			Ok("low-power") => wgpu::PowerPreference::LowPower,
 			Ok(other) => return Err(Error::Preference(other.to_owned())),
+		};
+		#[cfg(windows)]
+		let descriptor = wgpu::InstanceDescriptor {
+			backend_options: wgpu::BackendOptions {
+				dx12: wgpu::Dx12BackendOptions {
+					presentation_system: wgpu::Dx12SwapchainKind::DxgiFromVisual,
+					..descriptor.backend_options.dx12
+				},
+				..descriptor.backend_options
+			},
+			..descriptor
 		};
 		let instance =
 			wgpu::Instance::new(wgpu::InstanceDescriptor { backends: BACKENDS, ..descriptor });

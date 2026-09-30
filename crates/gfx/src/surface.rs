@@ -1,6 +1,7 @@
 //! Window presentation target: a `CAMetalLayer` on macOS and iOS, a Win32
-//! window (DXGI flip-model swapchain) on Windows, a Wayland surface on Linux,
-//! an HTML canvas on wasm32.
+//! window (a DXGI flip-model swapchain on a `DirectComposition` visual over
+//! its client area, below its child windows) on Windows, a Wayland surface on
+//! Linux, an HTML canvas on wasm32.
 
 #[cfg(windows)]
 use std::num::NonZeroIsize;
@@ -58,7 +59,12 @@ impl Surface {
 		Ok(Self::new(surface, config, caps, layer))
 	}
 
-	/// Wraps the client area of the Win32 window `hwnd`.
+	/// Wraps the client area of the Win32 window `hwnd`: a `DirectComposition`
+	/// visual over it, below its child windows (web views), holding the
+	/// swapchain, which composites with alpha once [`Self::set_opaque`] makes
+	/// it translucent. Pixels it leaves transparent show the window's
+	/// redirection surface, or, for a window without one
+	/// (`WS_EX_NOREDIRECTIONBITMAP`), its DWM backdrop and the desktop.
 	///
 	/// # Safety
 	///
@@ -157,7 +163,8 @@ impl Surface {
 	/// Makes the swapchain opaque (the default: alpha is ignored) or
 	/// composited with its alpha, so a transparent clear color and
 	/// translucent content show what lies behind (e.g. a macOS vibrancy
-	/// material behind a non-opaque `CAMetalLayer`). The renderer's output is
+	/// material behind a non-opaque `CAMetalLayer`, a Windows DWM backdrop
+	/// behind a composition swapchain). The renderer's output is
 	/// premultiplied: the surface uses `PreMultiplied` where offered, else
 	/// `PostMultiplied` (Metal, where it only clears `CAMetalLayer.opaque` and
 	/// Core Animation composites the premultiplied contents). Returns whether
