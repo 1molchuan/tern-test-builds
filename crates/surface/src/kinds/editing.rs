@@ -1,0 +1,397 @@
+//! Native editing of a program-owned `editor`/`input` (spec §8.5, "Native
+//! editing"): the selection a GUI text field has, kept by the terminal over
+//! text the program owns.
+//!
+//! The program keeps the text and its caret; keys still reach it as pty
+//! input. The terminal adds what a terminal program cannot see: a selection
+//! made with ⇧ and the arrows (or the mouse), select all, copy and cut.
+//! [`plan`] decides what an editing operation does to it. Moving the
+//! selection is local (the view redraws); a change to the text or caret goes
+//! back to the program as one `edit` event ([`Plan::Replace`],
+//! [`Plan::Caret`]), after which the program's next frame shows the result.
+//!
+//! Offsets are UTF-16 code units, as on the wire.
+
+use stencil_textbuf::segment;
+use stencil_ui::EditCommand;
+
+use super::editor::utf16_to_byte;
+
+/// The terminal's selection: `anchor` stays, `head` moves (UTF-16 offsets
+/// into the program's text).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sel {
+	/// Where the selection started.
+	pub anchor: usize,
+	/// The moving end, where the caret draws.
+	pub head:   usize,
+}
+
+impl Sel {
+	/// The selected range, start first.
+	pub const fn range(self) -> (usize, usize) {
+		if self.anchor <= self.head {
+			(self.anchor, self.head)
+		} else {
+			(self.head, self.anchor)
+		}
+	}
+
+	/// Whether nothing is selected.
+	pub const fn is_empty(self) -> bool {
+		self.anchor == self.head
+	}
+}
+
+/// What an editing operation asks of the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op<'a> {
+	/// A text-editing command (a key the host maps, a keybind, a menu).
+	Command(EditCommand),
+	/// Text typed, committed by an IME or pasted.
+	Insert(&'a str),
+}
+
+/// A caret motion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motion {
+	/// One grapheme left.
+	Left,
+	/// One grapheme right.
+	Right,
+	/// To the start of the word before.
+	WordLeft,
+	/// To the end of the word after.
+	WordRight,
+	/// To the start of the line.
+	LineStart,
+	/// To the end of the line.
+	LineEnd,
+	/// One (visual) line up.
+	Up,
+	/// One (visual) line down.
+	Down,
+	/// To the start of the text.
+	DocStart,
+	/// To the end of the text.
+	DocEnd,
+}
+
+impl Motion {
+	/// The motion of a move command and whether it extends the selection.
+	pub const fn of(cmd: EditCommand) -> Option<(Self, bool)> {
+		Some(match cmd {
+			EditCommand::MoveLeft { extend } => (Self::Left, extend),
+			EditCommand::MoveRight { extend } => (Self::Right, extend),
+			EditCommand::MoveWordLeft { extend } => (Self::WordLeft, extend),
+			EditCommand::MoveWordRight { extend } => (Self::WordRight, extend),
+			EditCommand::MoveLineStart { extend } => (Self::LineStart, extend),
+			EditCommand::MoveLineEnd { extend } => (Self::LineEnd, extend),
+			EditCommand::MoveUp { extend } => (Self::Up, extend),
+			EditCommand::MoveDown { extend } => (Self::Down, extend),
+			EditCommand::MoveDocStart { extend } => (Self::DocStart, extend),
+			EditCommand::MoveDocEnd { extend } => (Self::DocEnd, extend),
+			_ => return None,
+		})
+	}
+
+	/// Whether the motion goes by visual lines (the view resolves it from
+	/// layout).
+	pub const fn is_vertical(self) -> bool {
+		matches!(self, Self::Up | Self::Down)
+	}
+
+	/// Whether the motion heads towards the text's start.
+	const fn backward(self) -> bool {
+		matches!(self, Self::Left | Self::WordLeft | Self::LineStart | Self::Up | Self::DocStart)
+	}
+}
+
+/// What an operation does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Plan {
+	/// The selection becomes this (drawn locally, the program not told).
+	Select(Sel),
+	/// Tell the program to replace `from..to` with `text` and put its caret
+	/// after it; `copy` goes on the clipboard first (cut). The selection
+	/// ends.
+	Replace {
+		/// Start (UTF-16).
+		from: usize,
+		/// End (UTF-16).
+		to:   usize,
+		/// The replacement.
+		text: String,
+		/// Text for the clipboard.
+		copy: Option<String>,
+	},
+	/// Tell the program to move its caret here; the selection ends.
+	Caret(usize),
+	/// Put this on the clipboard; the selection stays.
+	Copy(String),
+}
+
+/// What `op` does to an editor showing `text` with the program's caret at
+/// `cursor` and the terminal's selection `sel`; `None`: nothing here, the
+/// key goes on to the program. `vertical(at, down)` resolves a line up or
+/// down from `at` through layout.
+///
+/// With no selection, only the operations that start one apply (extending
+/// moves, select all); everything else is the program's own editing. With
+/// one, moves collapse it, and deletes, typing, cut and copy act on it. An
+/// empty text has nothing to select: every key stays the program's (omp's
+/// ⇧↑ recalls a queued message there).
+pub fn plan(
+	text: &str,
+	cursor: usize,
+	sel: Option<Sel>,
+	op: Op<'_>,
+	mut vertical: impl FnMut(usize, bool) -> usize,
+) -> Option<Plan> {
+	let len = len16(text);
+	if len == 0 {
+		return None;
+	}
+	let sel = sel.filter(|s| !s.is_empty());
+	let mut go = |at: usize, m: Motion| {
+		if m.is_vertical() {
+			vertical(at, m == Motion::Down).min(len)
+		} else {
+			step(text, at, m)
+		}
+	};
+	let cmd = match op {
+		Op::Insert(typed) => {
+			let (from, to) = sel?.range();
+			return Some(Plan::Replace { from, to, text: typed.to_owned(), copy: None });
+		},
+		Op::Command(cmd) => cmd,
+	};
+	if let Some((m, extend)) = Motion::of(cmd) {
+		return match (extend, sel) {
+			(true, _) => {
+				let from = sel.unwrap_or(Sel { anchor: cursor.min(len), head: cursor.min(len) });
+				Some(Plan::Select(Sel { anchor: from.anchor, head: go(from.head, m) }))
+			},
+			(false, Some(s)) => {
+				let (start, end) = s.range();
+				Some(Plan::Caret(match m {
+					Motion::Left => start,
+					Motion::Right => end,
+					_ if m.backward() => go(start, m),
+					_ => go(end, m),
+				}))
+			},
+			(false, None) => None,
+		};
+	}
+	let (from, to) = match (cmd, sel) {
+		(EditCommand::SelectAll, _) => return Some(Plan::Select(Sel { anchor: 0, head: len })),
+		(_, None) => return None,
+		(_, Some(s)) => s.range(),
+	};
+	let selected = || slice16(text, from, to).to_owned();
+	match cmd {
+		EditCommand::Copy => Some(Plan::Copy(selected())),
+		EditCommand::Cut => {
+			Some(Plan::Replace { from, to, text: String::new(), copy: Some(selected()) })
+		},
+		EditCommand::DeleteBackward
+		| EditCommand::DeleteForward
+		| EditCommand::DeleteWordBackward
+		| EditCommand::DeleteWordForward
+		| EditCommand::DeleteToLineStart => {
+			Some(Plan::Replace { from, to, text: String::new(), copy: None })
+		},
+		_ => None,
+	}
+}
+
+/// Moves `at` by motion `m` in `text` (UTF-16 offsets). `Up`/`Down` go by
+/// logical lines here, keeping the column: the fallback when layout cannot
+/// tell visual lines.
+pub fn step(text: &str, at: usize, m: Motion) -> usize {
+	let b = utf16_to_byte(text, at);
+	let line_start = |b: usize| text[..b].rfind('\n').map_or(0, |i| i + 1);
+	let line_end = |b: usize| text[b..].find('\n').map_or(text.len(), |i| b + i);
+	let to = match m {
+		Motion::Left => segment::prev_grapheme(text, b),
+		Motion::Right => segment::next_grapheme(text, b),
+		Motion::WordLeft => segment::word_left(text, b),
+		Motion::WordRight => segment::word_right(text, b),
+		Motion::LineStart => line_start(b),
+		Motion::LineEnd => line_end(b),
+		Motion::DocStart => 0,
+		Motion::DocEnd => text.len(),
+		Motion::Up | Motion::Down => {
+			let start = line_start(b);
+			let col = text[start..b].chars().count();
+			let (from, to) = if m == Motion::Up {
+				if start == 0 {
+					return 0;
+				}
+				let end = start - 1;
+				(line_start(end), end)
+			} else {
+				let end = line_end(b);
+				if end == text.len() {
+					return len16(text);
+				}
+				(end + 1, line_end(end + 1))
+			};
+			text[from..to]
+				.char_indices()
+				.nth(col)
+				.map_or(to, |(i, _)| from + i)
+		},
+	};
+	byte_to_utf16(text, to)
+}
+
+/// The UTF-16 length of `text`.
+pub fn len16(text: &str) -> usize {
+	text.encode_utf16().count()
+}
+
+/// The UTF-16 offset of byte index `byte` in `text` (clamped; inside a
+/// character rounds down to its start).
+pub fn byte_to_utf16(text: &str, byte: usize) -> usize {
+	let byte = segment::floor_char(text, byte);
+	len16(&text[..byte])
+}
+
+/// `text[from..to]` for UTF-16 offsets.
+fn slice16(text: &str, from: usize, to: usize) -> &str {
+	&text[utf16_to_byte(text, from)..utf16_to_byte(text, to)]
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// No layout: vertical motions take the logical-line fallback.
+	fn run(text: &str, cursor: usize, sel: Option<Sel>, op: Op<'_>) -> Option<Plan> {
+		plan(text, cursor, sel, op, |at, down| {
+			step(text, at, if down { Motion::Down } else { Motion::Up })
+		})
+	}
+
+	const fn sel(anchor: usize, head: usize) -> Option<Sel> {
+		Some(Sel { anchor, head })
+	}
+
+	fn cmd(c: EditCommand) -> Op<'static> {
+		Op::Command(c)
+	}
+
+	#[test]
+	fn without_a_selection_only_selecting_applies() {
+		let t = "hello world";
+		assert_eq!(
+			run(t, 5, None, cmd(EditCommand::MoveLeft { extend: true })),
+			Some(Plan::Select(Sel { anchor: 5, head: 4 }))
+		);
+		assert_eq!(
+			run(t, 5, None, cmd(EditCommand::SelectAll)),
+			Some(Plan::Select(Sel { anchor: 0, head: 11 }))
+		);
+		// The program keeps its own editing.
+		for c in [
+			EditCommand::MoveLeft { extend: false },
+			EditCommand::DeleteBackward,
+			EditCommand::Copy,
+			EditCommand::Cut,
+			EditCommand::InsertNewline,
+		] {
+			assert_eq!(run(t, 5, None, cmd(c)), None, "{c:?}");
+		}
+		assert_eq!(run(t, 5, None, Op::Insert("x")), None);
+		// An empty text keeps every key the program's.
+		assert_eq!(run("", 0, None, cmd(EditCommand::MoveUp { extend: true })), None);
+		assert_eq!(run("", 0, None, cmd(EditCommand::SelectAll)), None);
+		// An empty selection is none.
+		assert_eq!(run(t, 5, sel(3, 3), cmd(EditCommand::DeleteBackward)), None);
+	}
+
+	#[test]
+	fn extending_keeps_the_anchor() {
+		let t = "one two\nthree";
+		let s = run(t, 4, sel(4, 7), cmd(EditCommand::MoveWordLeft { extend: true }));
+		assert_eq!(s, Some(Plan::Select(Sel { anchor: 4, head: 4 })));
+		let s = run(t, 0, sel(2, 5), cmd(EditCommand::MoveDown { extend: true }));
+		assert_eq!(s, Some(Plan::Select(Sel { anchor: 2, head: 13 })));
+		let s = run(t, 0, sel(2, 10), cmd(EditCommand::MoveUp { extend: true }));
+		assert_eq!(s, Some(Plan::Select(Sel { anchor: 2, head: 2 })));
+		// With none, the program's caret anchors it.
+		let s = run(t, 9, None, cmd(EditCommand::MoveDocStart { extend: true }));
+		assert_eq!(s, Some(Plan::Select(Sel { anchor: 9, head: 0 })));
+	}
+
+	#[test]
+	fn plain_moves_collapse_to_the_edge_they_head_for() {
+		let t = "one two three";
+		let backward = sel(8, 4);
+		assert_eq!(
+			run(t, 0, backward, cmd(EditCommand::MoveLeft { extend: false })),
+			Some(Plan::Caret(4))
+		);
+		assert_eq!(
+			run(t, 0, backward, cmd(EditCommand::MoveRight { extend: false })),
+			Some(Plan::Caret(8))
+		);
+		// Other motions move on from that edge.
+		assert_eq!(
+			run(t, 0, backward, cmd(EditCommand::MoveWordRight { extend: false })),
+			Some(Plan::Caret(13))
+		);
+		assert_eq!(
+			run(t, 0, backward, cmd(EditCommand::MoveLineStart { extend: false })),
+			Some(Plan::Caret(0))
+		);
+	}
+
+	#[test]
+	fn edits_replace_the_selection() {
+		let t = "say hello";
+		assert_eq!(
+			run(t, 0, sel(9, 4), cmd(EditCommand::Cut)),
+			Some(Plan::Replace { from: 4, to: 9, text: String::new(), copy: Some("hello".into()) })
+		);
+		assert_eq!(run(t, 0, sel(4, 9), cmd(EditCommand::Copy)), Some(Plan::Copy("hello".into())));
+		assert_eq!(
+			run(t, 0, sel(4, 9), cmd(EditCommand::DeleteWordBackward)),
+			Some(Plan::Replace { from: 4, to: 9, text: String::new(), copy: None })
+		);
+		assert_eq!(
+			run(t, 0, sel(0, 3), Op::Insert("shout")),
+			Some(Plan::Replace { from: 0, to: 3, text: "shout".into(), copy: None })
+		);
+		// Enter, Tab, Escape stay the program's.
+		assert_eq!(run(t, 0, sel(0, 3), cmd(EditCommand::InsertNewline)), None);
+	}
+
+	#[test]
+	fn offsets_are_utf16_and_graphemes_move_whole() {
+		// "a😀b": the emoji is two units; 👍🏽 (thumb + skin tone) is one grapheme of four.
+		let t = "a😀b👍🏽";
+		assert_eq!(len16(t), 8);
+		assert_eq!(step(t, 1, Motion::Right), 3);
+		assert_eq!(step(t, 3, Motion::Left), 1);
+		assert_eq!(step(t, 4, Motion::Right), 8);
+		assert_eq!(
+			run(t, 0, sel(1, 3), cmd(EditCommand::Copy)),
+			Some(Plan::Copy("😀".into()))
+		);
+		assert_eq!(byte_to_utf16(t, 3), 1);
+	}
+
+	#[test]
+	fn logical_lines_keep_the_column_and_stop_at_the_ends() {
+		let t = "abcdef\nxy\nlonger";
+		assert_eq!(step(t, 5, Motion::Down), 9);
+		assert_eq!(step(t, 9, Motion::Down), 12);
+		assert_eq!(step(t, 12, Motion::Up), 9);
+		assert_eq!(step(t, 3, Motion::Up), 0);
+		assert_eq!(step(t, 12, Motion::Down), len16(t));
+	}
+}

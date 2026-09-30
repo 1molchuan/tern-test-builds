@@ -17,7 +17,7 @@
 //! let env = Env { surfaces: screen.surfaces(), dark, reduce_motion, program_colors: false,
 //!     font: 13.0, cell: (7.8, 17.0), now: ui.now, viewport: Some((top, bottom)), visible: true,
 //!     sized_headings: false, split_diffs: false, fold_work: false, chat: Chat::Reader,
-//!     focused: true, caption: "" };
+//!     focused: true, caption: "", native_editing: true };
 //! if view.sync(ui, surface, &env) {
 //!     let height = view.height(ui); // re-measure the block
 //! }
@@ -55,7 +55,10 @@ pub mod view;
 
 use stencil_ui::Ui;
 
-pub use self::view::{Chat, Env, Hosts, MenuItem, Output, View};
+pub use self::{
+	kinds::{editing::Op as EditOp, editor::Edited},
+	view::{Chat, Env, Hosts, MenuItem, Output, View, Zoomed},
+};
 
 /// The stylesheets (`name`, source) hosts load once, after kit's and
 /// termview's, in cascade order.

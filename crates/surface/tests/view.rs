@@ -2,10 +2,10 @@
 //! `stencil-term` screen and are drawn into a `stencil-ui` document.
 
 use serde_json::{Value, json};
-use stencil_surface::{Chat, Env, Hosts, Output, View};
+use stencil_surface::{Chat, EditOp, Env, Hosts, Output, View};
 use stencil_term::{Config, Screen};
 use stencil_ui::{
-	HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Tag, Ui,
+	EditCommand, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Tag, Ui,
 	css::{Keyword, Property},
 };
 
@@ -97,6 +97,7 @@ impl Pane {
 			chat: self.chat,
 			focused: self.focused,
 			caption: &self.caption,
+			native_editing: true,
 		};
 		let changed = self.view.sync(&mut self.app.ui, surface, &env);
 		self.app.ui.update(self.now);
@@ -576,6 +577,58 @@ fn typing_in_the_dock_leaves_the_transcript_alone() {
 		(t.restyled, t.laid_out, t.emitted)
 	};
 	assert_eq!(keystroke(3), keystroke(60), "(restyled, laid out, emitted) grew with main");
+}
+
+#[test]
+fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "alpha beta\ngamma delta", "cursor": 22}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync(None);
+	let selected = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let ed = pane.el("ed").expect("editor drawn");
+		let mut sel = String::new();
+		let mut stack = vec![ed];
+		while let Some(n) = stack.pop() {
+			if ui.has_class(n, "sf-ed-sel") {
+				sel.push_str(&ui.text_content(n));
+			} else {
+				stack.extend(ui.children(n).iter().rev());
+			}
+		}
+		sel
+	};
+	let up = EditOp::Command(EditCommand::MoveUp { extend: true });
+	// ⇧↑ from the end of the second line reaches the first line's end (its
+	// x is past it): a local selection, nothing for the program yet.
+	let edited = pane.view.edit(&mut pane.app.ui, up).expect("selecting applies");
+	assert_eq!(edited.event, None);
+	assert_eq!(selected(&pane), "\ngamma delta");
+	// Nothing left above: the text's start.
+	pane.view.edit(&mut pane.app.ui, up).expect("selecting applies");
+	assert_eq!(selected(&pane), "alpha beta\ngamma delta");
+	// ⌘X: the clipboard gets the text, the program one replacement.
+	let cut = pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Cut))
+		.expect("cut applies over a selection");
+	assert_eq!(cut.copy.as_deref(), Some("alpha beta\ngamma delta"));
+	assert_eq!(
+		cut.event,
+		Some(json!({"ev": "edit", "sf": "s1", "id": "ed", "from": 0, "to": 22, "text": "", "cursor": 0, "len": 22}))
+	);
+	assert_eq!(selected(&pane), "");
+	// Without a selection, deleting is the program's own key.
+	assert!(!pane.view.accepts(EditOp::Command(EditCommand::DeleteBackward)));
+	// In Vim mode the program keeps every key.
+	pane.frame(json!([["set", "ed", {"mode": "NORMAL"}]]));
+	pane.sync(None);
+	assert!(!pane.view.accepts(up));
 }
 
 #[test]

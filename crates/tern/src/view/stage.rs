@@ -382,6 +382,11 @@ impl Stage {
 			.filter_map(|v| Some((v.id, v.body.file()?)))
 	}
 
+	/// Pane `id`'s surface views.
+	pub fn surfaces(&self, id: u64) -> Option<&super::surface::Views> {
+		self.panes.iter().find(|v| v.id == id).map(|v| &v.surfaces)
+	}
+
 	/// Pane `id`'s grid with its surface views.
 	pub fn surfaces_mut(&mut self, id: u64) -> Option<(&mut Grid, &mut super::surface::Views)> {
 		self

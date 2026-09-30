@@ -274,6 +274,8 @@ Selection stays omp's state: arrows reach omp as keys, and omp sends `set select
 | `editor` | `text`, `cursor` (UTF-16 offset), `anchor` (selection anchor or `null`), `decor: [{from, to, s}]` (mentions, commands, paste markers, spelling), `ghost` (inline completion suffix), `placeholder`, `prompt` (spans before the first line), `mode` (vim mode label), `lang` (the text is code in this language: highlighted, mono face), `readonly`, `maxLines` | A multi-line input with a native caret (blink and shape from Tern), selection, soft wrap, decorations and ghost text. The IME composition window is placed at the caret Tern already knows. Keys go to omp, which answers with `text`/`splice` and `cursor`. |
 | `input` | same minus multi-line | A single-line field (`Input`, form fields). |
 
+**Native editing.** Unless the editor has a `mode` (vim) or is `readonly`, Tern also keeps a selection of its own over the text, as a GUI text field has (Settings › Terminal › Native composer editing, on by default). ⇧ with the arrows, ⌥/⌘ for words and lines, ⇧Home/End, or a drag in the text select; ⌘A selects all; ⌘C copies locally. Tern draws that selection instead of the program's `cursor`/`anchor` until the text changes. Once there is a selection, typing, pasting, ⌫/⌦ and ⌘X replace it, and a plain arrow collapses it. A click places the caret. Each of those goes to the program as one `edit` event (§11.3), never as keys. With no selection, or in an empty editor, every key is the program's as before (⇧↑ in omp's empty composer recalls a queued message).
+
 Autocomplete is an `overlay` anchored to the editor caret (`anchor:{"caret":"<editor id>"}`) containing a `list`.
 
 ### 8.6 Chrome
@@ -325,7 +327,7 @@ Tern draws them with the glass recipe of the design system. Keyboard focus stays
 
 ### 11.1 Keys
 
-Keys still reach the program as pty input: kitty keyboard protocol, bracketed paste, the existing `StdinBuffer`. A focused `editor`/`input` shows the caret, but the text model is omp's. IME composition happens in Tern's hidden textarea (the termview `.tv-input` path) and is committed to the pty as text, exactly as today. Tern draws the preedit inline at the editor caret.
+Keys still reach the program as pty input: kitty keyboard protocol, bracketed paste, the existing `StdinBuffer`. A focused `editor`/`input` shows the caret, but the text model is omp's. The exception is native editing (§8.5): keys acting on Tern's selection become an `edit` event. IME composition happens in Tern's hidden textarea (the termview `.tv-input` path) and is committed to the pty as text, exactly as today. Tern draws the preedit inline at the editor caret.
 
 ### 11.2 Pointer and view actions
 
@@ -353,6 +355,7 @@ Hover, scrolling, text selection, tooltips and the context menu are Tern-local. 
 | `motion` | `reduce` | Reduce Motion toggled. |
 | `visible` | `bool` | The pane was hidden or shown (omp may pause expensive work). |
 | `toggle` / `select` / `activate` / `action` | §11.2 | User action. |
+| `edit` | `id`, `from`, `to`, `text`, `cursor`, `len` | Native editing (§8.5): replace UTF-16 `[from, to)` of editor `id`'s text with `text` (one undo unit), then put the caret at `cursor` in the result. `from == to` with an empty `text` only moves the caret. `len` is the UTF-16 length of the text Tern saw: the program ignores the event when its text has changed since (keys in flight). |
 | `error` | `s`, `op`, `msg` | A rejected op, a dropped chunk. |
 | `gone` | `ids` | Tern dropped these nodes or surfaces under its retention budget (§12), or an `adopt` found nothing. The program stops referencing them. |
 

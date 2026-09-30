@@ -123,6 +123,8 @@ pub struct Cx {
 	/// How wide a program's settings sheet docks (px): Tern's own
 	/// settings sheet width ([`crate::settings::Settings::prefs_width`]).
 	pub aside:          f32,
+	/// Program composers keep a native selection ([`super::composer`]).
+	pub native_editing: bool,
 }
 
 impl Cx {
@@ -140,6 +142,7 @@ impl Cx {
 			font: f32::from(app.session.settings.font_size),
 			visible,
 			aside: f32::from(app.session.settings.prefs_width),
+			native_editing: app.session.settings.native_editing,
 		}
 	}
 }
@@ -270,6 +273,7 @@ impl Views {
 				chat: cx.chat,
 				focused: pane.focused,
 				caption: pane.caption,
+				native_editing: cx.native_editing,
 			};
 			let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
 				continue;
@@ -456,6 +460,19 @@ impl Views {
 			ui.after(due - now, |_: &mut A| {});
 		}
 		false
+	}
+
+	/// The view of `term`'s live surface: where the program's focused
+	/// editor is ([`super::composer`]).
+	pub fn live(&self, term: &Terminal) -> Option<&View> {
+		let live = term.screen().surfaces().live_id()?;
+		self.mounted.iter().find(|m| m.key == live).map(|m| &m.view)
+	}
+
+	/// [`Views::live`], to edit through.
+	pub fn live_mut(&mut self, term: &Terminal) -> Option<&mut View> {
+		let live = term.screen().surfaces().live_id()?;
+		self.mounted.iter_mut().find(|m| m.key == live).map(|m| &mut m.view)
 	}
 
 	/// Whether any surface is mounted.

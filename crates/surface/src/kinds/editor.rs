@@ -25,19 +25,28 @@
 //! `editor` soft-wraps (`pre-wrap`) and with `maxLines` scrolls inside
 //! itself; `input` never wraps and scrolls sideways; [`fit`] keeps the caret
 //! in view after layout.
+//!
+//! Native editing ([`super::editing`], [`edit`]): unless the program edits
+//! modally (a vim `mode`) or not at all (`readonly`), the terminal keeps a
+//! selection of its own over the drawn text, made with keys the host maps
+//! or by dragging in the text (`.selecting` while one shows, drawn as the
+//! program's selection is). A click places the program's caret.
 
 use std::{ops::Range, rc::Rc};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use stencil_kit::highlight::{Grammar, Spans, Token};
 use stencil_term::{Kind, Node};
-use stencil_ui::{HasUi, NodeId, Tag, Ui};
+use stencil_ui::{
+	Event, EventKind, HasUi, NodeId, NodeKind, PointerButton, Tag, TextPos, Ui, input::selection_range,
+};
 
+use super::editing::{self, Motion, Op, Plan, Sel, byte_to_utf16, len16};
 use crate::{
 	kinds::code::{Hl, Lit, poll},
 	props::Props,
 	text::{self, Span},
-	view::{Cx, FitWhen, Mounted, Pass},
+	view::{Cx, FitWhen, Mounted, Pass, State},
 };
 
 /// A decoration in UTF-16 offsets (`decor` entries).
@@ -269,9 +278,63 @@ struct Ed {
 	code:    Vec<Line>,
 	/// The running highlight.
 	hl:      Option<Hl>,
+	/// The program's caret (UTF-16, within the text) as last sent.
+	cursor:  usize,
+	/// The program's selection anchor as last sent.
+	anchor:  Option<usize>,
+	/// The decorations as last sent.
+	decor:   Vec<Decor>,
+	/// The program edits modally (a vim `mode`) or not at all (`readonly`):
+	/// native editing steps aside.
+	modal:   bool,
+	/// The native selection, drawn instead of the program's caret and
+	/// anchor; dropped when the text changes.
+	sel:     Option<Sel>,
+	/// The x (viewport px) a run of ↑/↓ keeps to.
+	goal:    Option<f32>,
+}
+
+/// One text node drawing part of the editor's text.
+#[derive(Clone, Copy, Debug)]
+struct Run {
+	/// The text node.
+	node:  NodeId,
+	/// Its first byte in the text.
+	start: usize,
+	/// Its length in bytes.
+	len:   usize,
+}
+
+/// What a native edit hands the host ([`crate::View::edit`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Edited {
+	/// The `edit` event for the program (its `sf` unset).
+	pub event: Option<Value>,
+	/// Text for the clipboard.
+	pub copy:  Option<String>,
 }
 
 impl Ed {
+	/// The caret and anchor drawn: the native selection's, else the
+	/// program's.
+	fn selection(&self) -> (usize, Option<usize>) {
+		self.sel.map_or((self.cursor, self.anchor), |s| (s.head, Some(s.anchor)))
+	}
+
+	/// Redraws the text after the native selection or the caret changed
+	/// locally.
+	fn reselect<A: 'static>(&mut self, ui: &mut Ui<A>, el: NodeId) {
+		ui.toggle_class(el, "selecting", self.sel.is_some());
+		let (cursor, anchor) = self.selection();
+		let (Some(flow), Some(caret), Some(d)) = (self.text, self.caret, self.drawn.as_mut()) else {
+			return;
+		};
+		let next = pieces(&d.text, cursor, anchor, &self.decor);
+		if d.pieces != next {
+			d.pieces = next;
+			draw(ui, flow, caret, d);
+		}
+	}
 	/// Takes `text` in `grammar`; starts a highlight when either changed and
 	/// returns its generation for [`poll`].
 	fn highlight(&mut self, text: &str, grammar: Option<Grammar>) -> Option<u64> {
@@ -358,8 +421,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	let multi = node.kind() == Kind::Editor;
 	let focused = cx.doc().focus() == Some(node.id());
-	let ui = &mut *cx.ui;
 	let el = m.el;
+	if pass.first {
+		let id = node.id().to_owned();
+		cx.on(el, EventKind::PointerUp, move |st, ui, ev| pointer_up(st, ui, ev, &id));
+	}
+	let ui = &mut *cx.ui;
 	if pass.first || m.get::<Ed>().is_none_or(|ed| ed.text.is_none()) {
 		build(ui, m);
 	}
@@ -401,22 +468,32 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		.filter(|l| !l.is_empty())
 		.map(|l| Grammar::Name(l.to_owned()));
 	ui.toggle_class(el, "code", grammar.is_some());
-	let started = m.state::<Ed>().highlight(text, grammar);
+	let mode = p.str("mode").filter(|s| !s.is_empty()).map(str::to_owned);
+	let ed = m.state::<Ed>();
+	let started = ed.highlight(text, grammar);
+	if ed.drawn.as_ref().is_some_and(|d| d.text != text) || mode.is_some() || readonly {
+		ed.sel = None;
+		ed.goal = None;
+	}
+	ed.cursor = cursor.min(len16(text));
+	ed.anchor = anchor;
+	ed.modal = mode.is_some() || readonly;
+	ed.decor = decor;
+	let (cursor, anchor) = ed.selection();
+	ui.toggle_class(el, "selecting", ed.sel.is_some());
 	let next = Drawn {
 		text:        text.to_owned(),
-		pieces:      pieces(text, cursor, anchor, &decor),
+		pieces:      pieces(text, cursor, anchor, &ed.decor),
 		ghost:       p.str("ghost").unwrap_or_default().to_owned(),
 		placeholder: placeholder.to_owned(),
 		prompt:      p.text("prompt"),
-		syntax:      m.state::<Ed>().syntax(),
+		syntax:      ed.syntax(),
 	};
-	let mode = p.str("mode").filter(|s| !s.is_empty()).map(str::to_owned);
 	let lines = if multi {
 		p.count("maxLines").filter(|&n| n > 0)
 	} else {
 		None
 	};
-	let ed = m.state::<Ed>();
 	let (Some(scroll), Some(flow), Some(caret), Some(chip)) =
 		(ed.scroll, ed.text, ed.caret, ed.mode)
 	else {
@@ -455,6 +532,202 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if let Some(epoch) = started {
 		poll::<A, Ed>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
 	}
+}
+
+/// Whether native editing applies `op` to editor `m` now.
+pub fn accepts(m: &Mounted, op: Op<'_>) -> bool {
+	let Some(ed) = m.get::<Ed>().filter(|ed| !ed.modal) else {
+		return false;
+	};
+	ed.drawn
+		.as_ref()
+		.is_some_and(|d| editing::plan(&d.text, ed.cursor, ed.sel, op, |at, _| at).is_some())
+}
+
+/// Applies `op` to editor `id` natively ([`super::editing::plan`]): moves
+/// its selection, or returns the `edit` event and clipboard text the host
+/// passes on. `None` when native editing does not apply (the key goes on to
+/// the program).
+pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -> Option<Edited> {
+	if !accepts(m, op) {
+		return None;
+	}
+	let el = m.el;
+	let ed = m.state::<Ed>();
+	let text = ed.drawn.as_ref()?.text.clone();
+	let flow = ed.text?;
+	ui.flush();
+	let runs = runs(ui, flow, text.len());
+	let mut goal = ed.goal;
+	let plan = editing::plan(&text, ed.cursor, ed.sel, op, |at, down| {
+		vertical(ui, runs.as_deref(), &text, at, down, &mut goal)
+	})?;
+	let upright = matches!(op, Op::Command(c) if Motion::of(c).is_some_and(|(m, _)| m.is_vertical()));
+	ed.goal = goal.filter(|_| upright);
+	let mut out = Edited::default();
+	match plan {
+		Plan::Select(s) => ed.sel = (!s.is_empty()).then_some(s),
+		Plan::Copy(copied) => out.copy = Some(copied),
+		// The caret moves at once; the program's next frame confirms it.
+		Plan::Caret(at) => {
+			ed.sel = None;
+			ed.cursor = at;
+			out.event = Some(edit_event(id, &text, (at, at), "", at));
+		},
+		// Keys typed before the program answers go to it as usual, landing
+		// after the replacement.
+		Plan::Replace { from, to, text: with, copy } => {
+			ed.sel = None;
+			out.copy = copy;
+			out.event = Some(edit_event(id, &text, (from, to), &with, from + len16(&with)));
+		},
+	}
+	ed.reselect(ui, el);
+	Some(out)
+}
+
+/// The `edit` event (§11.2): replace `from..to` of `text` with `with` and put
+/// the caret at `cursor`; `len` lets the program drop it when its text has
+/// moved on since.
+fn edit_event(id: &str, text: &str, (from, to): (usize, usize), with: &str, cursor: usize) -> Value {
+	json!({
+		"ev": "edit",
+		"id": id,
+		"from": from,
+		"to": to,
+		"text": with,
+		"cursor": cursor,
+		"len": len16(text),
+	})
+}
+
+/// A primary press ending in editor `id`: text selected by dragging (or a
+/// double or triple click) inside it becomes its native selection; a plain
+/// click places the program's caret.
+fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) {
+	if !st.native_edit || ev.button != PointerButton::Primary || st.focus.as_deref() != Some(id) {
+		return;
+	}
+	let Some(m) = st.nodes.get_mut(id) else {
+		return;
+	};
+	let el = m.el;
+	let Some(ed) = m.get::<Ed>().filter(|ed| !ed.modal) else {
+		return;
+	};
+	let (Some(flow), Some(d)) = (ed.text, &ed.drawn) else {
+		return;
+	};
+	let text = d.text.clone();
+	let Some(runs) = runs(ui, flow, text.len()) else {
+		return;
+	};
+	let mut picked: Option<(usize, usize)> = None;
+	for r in &runs {
+		if let Some((a, b)) = selection_range(ui, r.node).filter(|(a, b)| a < b) {
+			let (a, b) = (r.start + a, r.start + b);
+			picked = Some(picked.map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
+		}
+	}
+	let ed = m.state::<Ed>();
+	let mut event = None;
+	if let Some((a, b)) = picked {
+		ed.sel = Some(Sel { anchor: byte_to_utf16(&text, a), head: byte_to_utf16(&text, b) });
+		ui.clear_selection();
+	} else if let Some(b) = ui.text_position_at([ev.x, ev.y]).and_then(|p| byte_at(&runs, p)) {
+		let at = byte_to_utf16(&text, b);
+		ed.sel = None;
+		if at != ed.cursor {
+			ed.cursor = at;
+			event = Some(edit_event(id, &text, (at, at), "", at));
+		}
+	} else {
+		return;
+	}
+	ed.goal = None;
+	ed.reselect(ui, el);
+	if let Some(event) = event {
+		st.event(event);
+	}
+	st.refit.push(id.to_owned());
+	st.dirty = true;
+}
+
+/// The text nodes drawing the editor's text (not its prompt, ghost or
+/// placeholder), in order; `None` when they do not add up to the text's
+/// `len` bytes (a run drawn as other characters).
+fn runs<A: 'static>(ui: &Ui<A>, flow: NodeId, len: usize) -> Option<Vec<Run>> {
+	const APART: [&str; 4] = ["sf-ed-prompt", "sf-ed-ghost", "sf-ed-ph", "sf-caret"];
+	let mut out = Vec::new();
+	let mut at = 0;
+	let mut stack: Vec<NodeId> = ui.children(flow).iter().rev().copied().collect();
+	while let Some(n) = stack.pop() {
+		let node = ui.node(n);
+		if node.pseudo.is_some() {
+			continue;
+		}
+		match &node.kind {
+			NodeKind::Text(t) => {
+				out.push(Run { node: n, start: at, len: t.len() });
+				at += t.len();
+			},
+			NodeKind::Element(_) => {
+				if !APART.iter().any(|c| ui.has_class(n, c)) {
+					stack.extend(ui.children(n).iter().rev());
+				}
+			},
+		}
+	}
+	(at == len).then_some(out)
+}
+
+/// The text byte at document position `pos`, when it is in one of `runs`.
+fn byte_at(runs: &[Run], pos: TextPos) -> Option<usize> {
+	runs
+		.iter()
+		.find(|r| r.node == pos.node)
+		.map(|r| r.start + pos.offset.min(r.len))
+}
+
+/// The document position of text byte `byte`: in the run holding it, the
+/// earlier one at a boundary.
+fn pos_of(runs: &[Run], byte: usize) -> Option<TextPos> {
+	runs
+		.iter()
+		.find(|r| byte <= r.start + r.len)
+		.map(|r| TextPos::new(r.node, byte.saturating_sub(r.start)))
+}
+
+/// A visual line up or down from UTF-16 offset `at`, at x `goal` (set from
+/// the caret on the first of a run of ↑/↓): past the first or last line,
+/// the text's start or end. Without a layout to read ([`runs`] failed),
+/// logical lines ([`editing::step`]).
+fn vertical<A: 'static>(
+	ui: &Ui<A>,
+	runs: Option<&[Run]>,
+	text: &str,
+	at: usize,
+	down: bool,
+	goal: &mut Option<f32>,
+) -> usize {
+	let edge = if down { len16(text) } else { 0 };
+	let here = runs.and_then(|runs| {
+		let rect = ui.caret_rect(pos_of(runs, utf16_to_byte(text, at))?)?;
+		Some((runs, rect))
+	});
+	let Some((runs, r)) = here else {
+		return editing::step(text, at, if down { Motion::Down } else { Motion::Up });
+	};
+	let x = *goal.get_or_insert(r.x);
+	let y = if down { r.y + r.h * 1.5 } else { r.y - r.h * 0.5 };
+	ui.text_position_at([x, y])
+		.and_then(|p| {
+			let b = byte_at(runs, p)?;
+			// A hit on the same line: there is no line past it.
+			let line = ui.caret_rect(p)?;
+			((line.y - r.y).abs() >= r.h * 0.5).then(|| byte_to_utf16(text, b))
+		})
+		.unwrap_or(edge)
 }
 
 /// Builds the retained elements into `m.el`.

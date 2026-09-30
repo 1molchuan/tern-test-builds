@@ -29,6 +29,7 @@ pub mod chrome;
 pub mod code;
 pub mod data;
 pub mod diff;
+pub mod editing;
 pub mod editor;
 pub mod layout;
 pub mod list;

@@ -6428,6 +6428,7 @@ dependencies = [
  "stencil-markdown",
  "stencil-term",
  "stencil-termview",
+ "stencil-textbuf",
  "stencil-ui",
  "usvg",
 ]

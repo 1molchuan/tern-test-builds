@@ -315,7 +315,11 @@ impl Doc for Tern {
 			&& let Some(text) = host.clipboard_text()
 		{
 			match to {
-				super::Paste::Pane => self.session.paste(&text),
+				super::Paste::Pane => {
+					if !super::composer::insert(self, &text) {
+						self.session.paste(&text);
+					}
+				},
 				super::Paste::Text => {
 					Ui::handle_input(self, |app| &mut app.ui, InputEvent::Paste(text));
 				},

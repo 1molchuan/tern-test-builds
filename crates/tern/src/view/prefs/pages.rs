@@ -206,6 +206,15 @@ pub fn terminal(app: &mut Tern) {
 		|s| s.native_completion,
 		|s, v| s.native_completion = v,
 	);
+	switch(
+		app,
+		sec,
+		"Native composer editing",
+		"Select with ⇧ and the arrows or by dragging in omp's composer, then type over it, ⌘X, ⌘C \
+		 or ⌘A. Off, or in Vim mode, every key goes to the program.",
+		|s| s.native_editing,
+		|s, v| s.native_editing = v,
+	);
 
 	let sec = section(app, "Prompt");
 	switch(

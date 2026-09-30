@@ -157,12 +157,13 @@ fn applies(app: &Tern, action: &Action) -> bool {
 	match action {
 		Action::Code(_) => file.is_some_and(|m| m.is_code() || m == Mode::Hex),
 		Action::Markdown(_) => file == Some(Mode::Rendered),
-		Action::Edit(_) => {
-			!browser
+		Action::Edit(command) => {
+			(!browser
 				&& !grid && app
 				.ui
 				.focused()
-				.is_some_and(|n| is_field(app, n) || app.ui.edit_context(n).is_some())
+				.is_some_and(|n| is_field(app, n) || app.ui.edit_context(n).is_some()))
+				|| super::composer::accepts(app, stencil_surface::EditOp::Command(*command))
 		},
 		// Only while a closed note's Undo toast is up; else ⌘Z stays the
 		// focused view's (the editor's undo).
@@ -321,6 +322,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	}
 	let m = ev.mods;
 	let handled = prefs::key(app, &key, m)
+		|| super::composer::key(app, &key, m)
 		|| match resolve(app, &key, m) {
 			Some(action) if is_tern(&action) => {
 				run(app, action);
@@ -413,7 +415,9 @@ fn run(app: &mut Tern, action: Action) {
 		// The window reads the clipboard (`Doc::sync`).
 		Action::Edit(EditCommand::Paste) => app.paste = Some(super::Paste::Text),
 		Action::Edit(command) => {
-			Ui::handle_input(app, |app| &mut app.ui, InputEvent::Command(command));
+			if !super::composer::run(app, command) {
+				Ui::handle_input(app, |app| &mut app.ui, InputEvent::Command(command));
+			}
 		},
 		Action::Code(_) | Action::Markdown(_) => {},
 	}

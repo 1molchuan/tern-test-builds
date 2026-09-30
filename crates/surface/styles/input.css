@@ -17,10 +17,11 @@
 .sf-ed-scroll{flex:1;min-width:0}
 .sf-editor.capped .sf-ed-scroll{overflow-y:auto;scrollbar-width:thin}
 .sf-input .sf-ed-scroll{overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
-.sf-ed-text{min-height:var(--sf-lh);white-space:pre-wrap;overflow-wrap:anywhere}
+.sf-ed-text{min-height:var(--sf-lh);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
 .sf-input .sf-ed-text{white-space:pre;overflow-wrap:normal}
 .sf-ed-prompt{color:var(--t3)}
 .sf-ed-ghost,.sf-ed-ph{color:var(--t4)}
+.sf-ed-prompt,.sf-ed-ghost,.sf-ed-ph{user-select:none;-webkit-user-select:none}
 .sf-ed-sel{border-radius:2px;background:rgba(var(--accent-rgb),.2)}
 [data-theme=dark] .sf-ed-sel{background:rgba(var(--accent-rgb),.34)}
 /* the caret: a 2px beam that takes no room; blinks while focused, dim otherwise */
@@ -29,6 +30,8 @@
 .sf-editor.focused .sf-caret,.sf-input.focused .sf-caret{opacity:1;animation:sf-blink 1.06s linear infinite}
 .sf-editor.readonly .sf-caret,.sf-input.readonly .sf-caret{visibility:hidden}
 .sf-editor.readonly.focused .sf-caret,.sf-input.readonly.focused .sf-caret{visibility:visible}
+/* a native selection (kinds/editing.rs) shows as the highlight alone, as in a text field */
+.sf-editor.selecting .sf-caret,.sf-input.selecting .sf-caret{visibility:hidden}
 @keyframes sf-blink{0%,48%{opacity:1}52%,100%{opacity:0}}
 /* vim mode chip, right */
 .sf-ed-mode{display:none;flex:none;align-items:center;height:18px;margin-top:1px;padding:0 7px;border-radius:999px;

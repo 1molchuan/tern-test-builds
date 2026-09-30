@@ -32,6 +32,7 @@ pub mod automation;
 pub mod browser;
 pub mod commands;
 pub mod complete;
+mod composer;
 pub mod csd;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod daemon;
@@ -509,6 +510,10 @@ impl TermHost for Tern {
 
 	fn grid_keeps(&self, key: &stencil_ui::Key, mods: stencil_ui::Modifiers) -> bool {
 		keys::kept(self, key, mods)
+	}
+
+	fn grid_text(&mut self, _id: u64, text: &str) -> bool {
+		composer::insert(self, text)
 	}
 
 	fn grid_typed(&mut self, id: u64) {

@@ -18,6 +18,7 @@ stencil-kit.workspace = true
 stencil-markdown.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
+stencil-textbuf.workspace = true
 stencil-ui.workspace = true
 usvg.workspace = true
 

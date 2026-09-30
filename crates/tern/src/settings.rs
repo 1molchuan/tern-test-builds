@@ -515,6 +515,11 @@ pub struct Settings {
 	/// The shell's Tab completions show in a native popover at the cursor
 	/// (the shell still decides what completes); off, the shell lists them.
 	pub native_completion: bool,
+	/// Program composers (omp's) edit like text fields: ⇧ with the arrows
+	/// or a drag selects, ⌘A/⌘C/⌘X, typing replaces the selection
+	/// (`view::composer`); off, and while the program edits in Vim mode,
+	/// every key is the program's.
+	pub native_editing:    bool,
 	/// Surfaces use the palette the program sends with its surface (omp's
 	/// theme: text tokens, tones and card tints); off, Tern's theme colours
 	/// them.
@@ -723,6 +728,7 @@ impl Default for Settings {
 			native_surfaces:   true,
 			command_lenses:    true,
 			native_completion: true,
+			native_editing:    true,
 			program_colors:    true,
 			surface_headings:  None,
 			surface_diffs:     DiffLayout::default(),

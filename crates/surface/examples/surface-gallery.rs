@@ -114,6 +114,7 @@ fn main() {
 				chat: Chat::Reader,
 				focused: true,
 				caption: "",
+				native_editing: true,
 			};
 			// Twice: the second pass fits what the first laid out.
 			view.sync(&mut app.ui, surface, &env);

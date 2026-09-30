@@ -185,6 +185,13 @@ pub trait TermHost: HasUi + Sized + 'static {
 		false
 	}
 
+	/// Text typed, committed by an IME or pasted into grid `id`, before it
+	/// goes to the program: true when the host took it instead (Tern: over
+	/// a native selection in a program's composer).
+	fn grid_text(&mut self, _id: u64, _text: &str) -> bool {
+		false
+	}
+
 	/// The user typed into grid `id` (a key or text went to its program):
 	/// hosts hide chrome that would distract while typing (Tern's floating
 	/// tab pill).
@@ -2044,14 +2051,23 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 /// character typed as is, more — a paste or an IME commit — as a paste) and
 /// empties it.
 fn input<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
+	let text = {
+		let Some(GridMut { ui, .. }) = app.grid(id) else {
+			return;
+		};
+		let text = ui.input_value(ev.target).to_owned();
+		if text.is_empty() {
+			return;
+		}
+		ui.set_input_value(ev.target, "");
+		text
+	};
+	if app.grid_text(id, &text) {
+		return;
+	}
 	let Some(GridMut { ui, grid, term }) = app.grid(id) else {
 		return;
 	};
-	let text = ui.input_value(ev.target).to_owned();
-	if text.is_empty() {
-		return;
-	}
-	ui.set_input_value(ev.target, "");
 	grid.epoch = ui.now;
 	if let Some(term) = term {
 		let mut chars = text.chars();

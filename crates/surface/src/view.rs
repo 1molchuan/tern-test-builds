@@ -51,7 +51,7 @@ use stencil_ui::{
 use crate::{
 	clock::{Rate, Timer},
 	fold,
-	kinds::{self, Children},
+	kinds::{self, Children, editing::Op as EditOp, editor::Edited},
 	palette,
 	props::{Extent, Props},
 	text,
@@ -123,6 +123,10 @@ pub struct Env<'a> {
 	/// command): the folded composer's caption ([`fold`]'s sibling deco,
 	/// `.sf-caption`). Empty: none.
 	pub caption:        &'a str,
+	/// Tern's "Native composer editing" setting: editors keep a native
+	/// selection ([`crate::kinds::editing`], [`View::edit`]) and a click
+	/// places their caret; off, every key and click is the program's.
+	pub native_editing: bool,
 }
 
 /// How a chat transcript (omp's `main`, composer and status) is drawn. One
@@ -403,6 +407,8 @@ pub struct State {
 	pin:           Option<(String, ScrollBlock, Option<[f32; 2]>)>,
 	/// Focused node drawn.
 	pub focus:     Option<String>,
+	/// [`Env::native_editing`] at the last sync.
+	pub native_edit: bool,
 	/// Node shown as the find hit.
 	hit:           Option<String>,
 	/// Font and cell (1/100 px) the DOM was drawn with.
@@ -676,6 +682,7 @@ impl View {
 			reveal: 0,
 			pin: None,
 			focus: None,
+			native_edit: false,
 			hit: None,
 			look: (0, 0, 0),
 			palette: None,
@@ -715,6 +722,7 @@ impl View {
 		let mut guard = rc.borrow_mut();
 		let st = &mut *guard;
 		let mut changed = std::mem::take(&mut st.dirty);
+		st.native_edit = env.native_editing;
 		if st.sf != surface.id() {
 			surface.id().clone_into(&mut st.sf);
 			// The `o` role names the page (`omp.rewind`): sheets style a
@@ -892,6 +900,39 @@ impl View {
 		st.nodes.values().any(|m| {
 			m.kind == Kind::Prefs && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == layer)
 		})
+	}
+
+	/// Whether native editing ([`crate::kinds::editing`]) applies `op` to
+	/// the focused editor now: hosts keep the keys it applies to from the
+	/// program.
+	pub fn accepts(&self, op: EditOp<'_>) -> bool {
+		let st = self.st.borrow();
+		st.native_edit && st.focus.as_ref().and_then(|id| st.nodes.get(id)).is_some_and(|m| {
+			matches!(m.kind, Kind::Editor | Kind::Input) && kinds::editor::accepts(m, op)
+		})
+	}
+
+	/// Applies `op` to the focused editor natively: its selection moves, or
+	/// the host gets the `edit` event (its `sf` set) to send the program and
+	/// text for the clipboard. `None` when it does not apply ([`View::accepts`]).
+	pub fn edit<A: 'static>(&mut self, ui: &mut Ui<A>, op: EditOp<'_>) -> Option<Edited> {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		if !st.native_edit {
+			return None;
+		}
+		let id = st.focus.clone()?;
+		let m = st.nodes.get_mut(&id)?;
+		if !matches!(m.kind, Kind::Editor | Kind::Input) {
+			return None;
+		}
+		let mut edited = kinds::editor::edit(ui, m, &id, op)?;
+		if let Some(Value::Object(ev)) = &mut edited.event {
+			ev.insert("sf".into(), Value::String(st.sf.clone()));
+		}
+		st.refit.push(id);
+		st.dirty = true;
+		Some(edited)
 	}
 
 	/// The focused editor's drawn caret element, if any.
