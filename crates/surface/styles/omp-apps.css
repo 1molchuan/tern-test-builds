@@ -7,7 +7,7 @@
    (omp-panels.css). Tokens: --t* / --l* for text and hairlines, --tc for tones. */
 
 /* ---------- screen: a full-screen app fills the cover edge to edge */
-.tv-cover>.sf-main{height:100%;box-sizing:border-box}
+.tv-cover>.sf-main{box-sizing:border-box}
 .sf-main>[data-role="omp.app.git"],.sf-main>[data-role="omp.app.git-narrow"],.sf-main>[data-role="omp.app.ps"]{flex:1 1 0;min-height:0}
 
 /* ---------- shared app controls */

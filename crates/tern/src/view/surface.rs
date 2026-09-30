@@ -214,21 +214,27 @@ impl Views {
 			}
 			changed = true;
 		}
+		// Shown before the views sync: a screen surface's first `reveal`
+		// scrolls its `main`, which a hidden cover can't.
+		let covered = surfaces
+			.live()
+			.is_some_and(|s| s.mode() == SurfaceMode::Screen);
+		grid.set_covered(ui, covered);
 		let cell = screen.cell_size();
 		let cell = (px(cell.width), px(cell.height));
 		for surface in surfaces.iter() {
 			let key = surface.key();
 			let cover = surface.mode() == SurfaceMode::Screen;
 			if !self.mounted.iter().any(|m| m.key == key) {
-				// A screen surface's overlays live in the cover with it: the
-				// pane's layer holds the inline surface's, hidden with the
-				// rest of it while covered.
-				let (main, layer) = if cover {
-					(grid.cover(), grid.cover())
+				// A screen surface's dock and overlays live in the cover with
+				// it: the pane's dock and layer hold the inline surface's,
+				// hidden with the rest of it while covered.
+				let (main, dock, layer) = if cover {
+					(grid.cover(), grid.cover(), grid.cover())
 				} else {
-					(grid.block(ui, key), grid.layer())
+					(grid.block(ui, key), grid.dock(), grid.layer())
 				};
-				let view = View::mount(ui, Hosts { main, dock: grid.dock(), layer });
+				let view = View::mount(ui, Hosts { main, dock, layer });
 				self.mounted.push(Mounted {
 					key,
 					view,
@@ -274,10 +280,6 @@ impl Views {
 				}
 			}
 		}
-		let covered = surfaces
-			.live()
-			.is_some_and(|s| s.mode() == SurfaceMode::Screen);
-		grid.set_covered(ui, covered);
 		let focused = surfaces
 			.live_id()
 			.and_then(|live| self.mounted.iter().find(|m| m.key == live));

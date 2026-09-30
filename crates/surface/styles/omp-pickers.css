@@ -34,8 +34,6 @@
 .sf-picker.sz-screen .pk-sheet{width:100%;max-width:none;height:100%;max-height:none;margin:0;border-radius:0;animation:none;
   background:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
 .sf-picker.sz-screen .pk-sheet::after{display:none}
-/* a screen-mode surface's main fills the pane cover */
-.tv-cover>.sf-main{height:100%}
 @keyframes pk-sheet{from{opacity:0;transform:scale(.97) translateY(6px)}}
 
 /* ---------- head: icon · title │ query · count · esc */

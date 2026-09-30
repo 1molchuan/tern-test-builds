@@ -1,0 +1,6 @@
+# Esc-esc rewind at a fork: the shared history at full width, then the branches side by side ("1/2 · current" and "2/2 · bump the version…"), the alternate branch active (accent ring) with its prompt picked under "Rewind to here".
+size 1315 912
+ready
+surface-play "goldens/fixtures/omp-rewind.jsonl" until s:2#4
+wait 300
+shot omp-rewind-fork

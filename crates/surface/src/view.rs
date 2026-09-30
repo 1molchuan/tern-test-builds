@@ -41,7 +41,8 @@ use serde_json::{Value, json};
 use stencil_term::{Document, Kind, Node, RevealAt, Surface, SurfaceMode, Surfaces};
 use stencil_termview::Mark;
 use stencil_ui::{
-	Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui, color::Rgb8, css::Property, gfx,
+	Event, EventKind, HasUi, NodeId, PointerButton, ScrollBlock, Tag, Ui, color::Rgb8,
+	css::Property, gfx,
 };
 
 use crate::{
@@ -726,6 +727,9 @@ impl View {
 		// whose measure would centre and narrow it; it spans the pane.
 		let block = surface.mode() == SurfaceMode::Block;
 		for &el in &st.regions {
+			// The `o` role names the page (`omp.rewind`): sheets style a screen by
+			// it.
+			set_attr_opt(ui, el, "data-role", surface.role());
 			ui.toggle_class(el, "sf-still", env.reduce_motion);
 			ui.toggle_class(el, "sf-paused", !env.visible);
 			ui.toggle_class(el, "sf-unfocused", !env.focused);
@@ -1555,6 +1559,7 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	set_attr_opt(ui, el, "data-role", p.str("role"));
 	set_attr_opt(ui, el, "data-tone", p.tone());
+	set_attr_opt(ui, el, "data-mark", p.str("mark"));
 	// Like an `href` span: ⌘-click opens it, and sheets can tell URLs from
 	// paths (`[data-href^="http"]`).
 	set_attr_opt(ui, el, "data-href", p.str("href"));
@@ -1705,8 +1710,8 @@ fn refocus<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	true
 }
 
-/// Handles a new `reveal` request: lists scroll their own item; the host
-/// scrolls the pane.
+/// Handles a new `reveal` request: lists scroll their own item; a screen
+/// surface scrolls its own `main`; the host scrolls the pane.
 fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let surface = cx.surface;
 	let Some(r) = surface.reveal() else { return };
@@ -1726,6 +1731,16 @@ fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 			break;
 		}
 		at = node.parent();
+	}
+	if surface.mode() == SurfaceMode::Screen {
+		if let Some(el) = cx.st.nodes.get(&r.id).map(|m| m.el) {
+			cx.ui.scroll_into_view(el, match r.at {
+				RevealAt::Start => ScrollBlock::Start,
+				RevealAt::End => ScrollBlock::End,
+				RevealAt::Nearest => ScrollBlock::Nearest,
+			});
+		}
+		return;
 	}
 	cx.st
 		.out

@@ -1,4 +1,0 @@
-# Esc-esc rewind as a `picker lg` timeline sheet: nine turns (user prompts with times, grep/read/bash tool turns, answers), the bash tool turn of "Run it" selected, the preview showing that turn's own tool frame under the warning "Continue from here: everything below is dropped · 3 turns".
-ready
-surface-play "goldens/fixtures/omp-picker-rewind.jsonl" until s:1#114
-shot omp-picker-rewind
