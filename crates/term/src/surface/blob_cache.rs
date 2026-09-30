@@ -80,10 +80,12 @@ pub(crate) fn load(dir: &Path, id: &str) -> Option<(String, Vec<u8>)> {
 	Some((sniff_mime(&bytes).to_owned(), bytes))
 }
 
-/// Deletes the least recently used blobs in `dir` (by modification time,
-/// which [`load`] refreshes) until the rest fit in `max_bytes`, plus any
-/// temporary file a crashed writer left. Embedders call it now and then,
-/// off the UI thread (Tern: when its daemon starts).
+/// Deletes the least recently used blobs in `dir` until the rest fit in
+/// `max_bytes`.
+///
+/// Use is the modification time, which [`load`] refreshes; temporary files
+/// a crashed writer left go too. Embedders call it now and then, off the UI
+/// thread (Tern: when its daemon starts).
 ///
 /// # Errors
 /// `dir` can't be listed (a missing folder is not an error).
@@ -98,13 +100,15 @@ pub fn prune(dir: &Path, max_bytes: u64) -> std::io::Result<()> {
 		let name = entry.file_name();
 		let Some(name) = name.to_str() else { continue };
 		let Ok(meta) = entry.metadata() else { continue };
+		let used = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
 		if !is_id(name) {
-			if name.contains(".tmp") {
+			// An hour-old temporary file's writer is gone; a newer one may be mid-write.
+			let stale = used.elapsed().is_ok_and(|age| age.as_secs() > 3600);
+			if name.contains(".tmp") && stale {
 				let _ = fs::remove_file(entry.path());
 			}
 			continue;
 		}
-		let used = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
 		blobs.push((used, meta.len(), entry.path()));
 	}
 	let mut total: u64 = blobs.iter().map(|(_, len, _)| len).sum();
