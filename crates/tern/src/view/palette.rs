@@ -505,6 +505,12 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 				s.settings.material.label(),
 				s.settings.density.label()
 			),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Command::CheckForUpdates => super::update::this_build(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Command::RestartToUpdate => super::update::pending(app)
+				.map(crate::update::Release::label)
+				.unwrap_or_default(),
 			_ => String::new(),
 		};
 		out.push(Item {

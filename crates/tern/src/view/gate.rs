@@ -101,9 +101,9 @@ pub struct Gate {
 	/// The secret store, taken on the UI thread at launch.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	secrets:   Option<stencil_window::Secrets>,
-	/// The launch check waiting for the worker to start.
+	/// The launch check is due once the worker starts.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	check:     Option<Stored>,
+	check:     bool,
 }
 
 /// Mounts the hidden gate into `<body>`, after every other region.
@@ -488,9 +488,7 @@ pub fn launch(app: &mut Tern) {
 				gate.phase = Phase::Waitlisted;
 			} else {
 				gate.signed_in = true;
-				if stored.is_stale(account::now()) {
-					gate.check = Some(stored);
-				}
+				gate.check = stored.is_stale(account::now());
 			}
 		},
 		Err(e) => {
@@ -516,13 +514,20 @@ pub fn attach(app: &mut Tern, wake: stencil_window::Wake) {
 	};
 	match Worker::start(secrets, wake) {
 		Ok(worker) => {
-			if let Some(stored) = gate.check.take() {
-				worker.check(stored);
+			if std::mem::take(&mut gate.check) {
+				worker.check();
 			}
 			gate.worker = Some(worker);
 		},
 		Err(e) => eprintln!("tern: cannot start the account worker: {e}"),
 	}
+}
+
+/// How other threads (the updater) get access tokens for Stencil services:
+/// `None` until the account worker runs, and in ungated windows.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn access(app: &Tern) -> Option<account::Access> {
+	app.gate.worker.as_ref().map(Worker::access)
 }
 
 /// Applies what the account worker found.

@@ -1,0 +1,1354 @@
+//! Auto update: a packaged Tern keeps itself on the newest build of its
+//! target on `build.stencil.so` (or [`BUILD_URL_ENV`]), the way VS Code
+//! does.
+//!
+//! A build knows the commit CI built it from (`TERN_BUILD_COMMIT`, baked in
+//! by `tools/build/package-tern.sh`); a development build has none and
+//! never updates. The [`Updater`] thread asks the build service
+//! (`GET /api/products/tern/latest/{target}` with the account's access
+//! token, [`crate::account::Access`]) shortly after launch and then every
+//! [`CHECK_EVERY`], downloads a build of another commit into the cache
+//! (`<cache>/updates/<id>/`), checks its size and SHA-256, and unpacks it
+//! beside the archive with the platform's own tool (`ditto`, `tar`). On
+//! macOS a Developer ID–signed Tern takes only a bundle signed by the same
+//! team ([`Install::trusts`]). It is then [`Status::Ready`]: [`install`]
+//! swaps it in with renames, when the window quits or on Restart to Update
+//! ([`relaunch`] then starts it).
+//!
+//! What is installed where ([`Install`]): on macOS the `.app` bundle the
+//! executable runs from; elsewhere the entries of the package's `tern/`
+//! folder (the executable, `assets/`) in the executable's folder. Each old
+//! entry is renamed aside to `.<name>.old-<stamp>` first (running programs,
+//! the session daemon among them, keep their open files), the new one
+//! renamed into place (copied across volumes), and a failure renames
+//! everything back. The next updater start deletes what was set aside.
+//!
+//! Every window is a process of its own, so what they share lives in
+//! `<cache>/updates/state.json` ([`Shared`]): when the last check was (a
+//! window launching within [`CHECK_EVERY`] of another's check asks no
+//! one), the build ready to install, and the build installed on disk,
+//! with the executable's size and modification time right after, so the
+//! windows still running the old build offer to restart
+//! ([`Status::Installed`]). `check.lock` lets one window check at a time;
+//! `state.lock` guards the state file and installs.
+
+use std::{
+	fmt::Write as _,
+	fs::{self, File},
+	io::{self, Read as _, Write as _},
+	path::{Path, PathBuf},
+	process::{Command, Stdio},
+	sync::{
+		LazyLock,
+		mpsc::{self, Receiver, RecvTimeoutError, Sender},
+	},
+	time::{Duration, Instant, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use stencil_platform::user::Env;
+use stencil_window::Wake;
+
+use crate::account::{self, Access};
+
+/// Environment variable naming another build service origin (a local one
+/// in development).
+pub const BUILD_URL_ENV: &str = "TERN_BUILD_URL";
+
+/// The build service when [`BUILD_URL_ENV`] is unset.
+pub const DEFAULT_BUILD_URL: &str = "https://build.stencil.so";
+
+/// How often the windows together ask for a newer build.
+pub const CHECK_EVERY: Duration = Duration::from_hours(1);
+
+/// The product Tern's builds are published under.
+const PRODUCT: &str = "tern";
+
+/// How long after launch the first check waits (launch has the network
+/// and the disk first).
+const FIRST_CHECK: Duration = Duration::from_secs(15);
+
+/// How often the updater reads the shared state again (another window
+/// checked, downloaded or installed).
+const POLL: Duration = Duration::from_secs(10);
+
+/// The least time between two checks of one window (a failed one is not
+/// retried sooner).
+const RETRY: Duration = Duration::from_mins(10);
+
+/// How long a check waits for the account worker's access token.
+const TOKEN_WAIT: Duration = Duration::from_secs(60);
+
+/// The budget of a request to the build service.
+const API_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How often a download reports its progress at most.
+const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+
+/// The commit this build was made from; `None` for a development build.
+pub fn commit() -> Option<&'static str> {
+	option_env!("TERN_BUILD_COMMIT").filter(|c| !c.is_empty())
+}
+
+/// This build's target on the build service (`{platform}-{arch}`).
+pub const fn target() -> &'static str {
+	if cfg!(target_os = "macos") {
+		if cfg!(target_arch = "aarch64") {
+			"macos-arm64"
+		} else {
+			"macos-x86_64"
+		}
+	} else if cfg!(target_os = "windows") {
+		if cfg!(target_arch = "aarch64") {
+			"windows-arm64"
+		} else {
+			"windows-x86_64"
+		}
+	} else if cfg!(target_env = "musl") {
+		if cfg!(target_arch = "aarch64") {
+			"linux-musl-arm64"
+		} else {
+			"linux-musl-x86_64"
+		}
+	} else if cfg!(target_arch = "aarch64") {
+		"linux-arm64"
+	} else {
+		"linux-x86_64"
+	}
+}
+
+/// The build service origin: [`BUILD_URL_ENV`] when set, else
+/// [`DEFAULT_BUILD_URL`]; without a trailing slash.
+pub fn build_url() -> String {
+	std::env::var(BUILD_URL_ENV)
+		.ok()
+		.map(|v| v.trim().trim_end_matches('/').to_owned())
+		.filter(|v| !v.is_empty())
+		.unwrap_or_else(|| DEFAULT_BUILD_URL.to_owned())
+}
+
+/// The clock in Unix seconds.
+fn now() -> u64 {
+	account::now()
+}
+
+// ---------------------------------------------------------------- releases
+
+/// A published build: what an update installs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Release {
+	/// The build id (`YYYYMMDD-HHMMSS-<sha7>`).
+	pub id:         String,
+	/// The workspace version it carries.
+	pub version:    String,
+	/// The commit it was built from.
+	pub commit:     String,
+	/// When CI made it (RFC 3339).
+	pub created_at: String,
+}
+
+impl Release {
+	/// How to name it: `0.1.0 (abc1234)`.
+	pub fn label(&self) -> String {
+		format!("{} ({})", self.version, short(&self.commit))
+	}
+}
+
+/// A commit's first seven characters.
+pub fn short(commit: &str) -> &str {
+	commit.get(..7).unwrap_or(commit)
+}
+
+/// The build service's answer for this target: the release, its archive
+/// and a short-lived link to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Offer {
+	/// The build.
+	release:  Release,
+	/// The archive's file name.
+	name:     String,
+	/// Its size in bytes.
+	size:     u64,
+	/// Its SHA-256, lowercase hex.
+	sha256:   String,
+	/// A presigned GET for it.
+	download: String,
+}
+
+/// `GET /api/products/tern/latest/{target}`'s body.
+#[derive(Deserialize)]
+struct Latest {
+	build:    Release,
+	file:     LatestFile,
+	download: String,
+}
+
+/// The file in [`Latest`].
+#[derive(Deserialize)]
+struct LatestFile {
+	name:   String,
+	size:   u64,
+	sha256: String,
+}
+
+/// Reads the build service's answer, refusing names that could leave the
+/// updates folder.
+fn parse_offer(body: &[u8]) -> Result<Offer, String> {
+	let latest: Latest = serde_json::from_slice(body)
+		.map_err(|e| format!("The build service's answer is not a build: {e}"))?;
+	let plain = |s: &str| {
+		!s.is_empty()
+			&& !s.starts_with('.')
+			&& s
+				.bytes()
+				.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+	};
+	if !plain(&latest.build.id) || !plain(&latest.file.name) {
+		return Err(String::from("The build service named a build or file Tern won't write."));
+	}
+	let sha256 = latest.file.sha256.to_ascii_lowercase();
+	if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+		return Err(String::from("The build service sent no SHA-256 for the file."));
+	}
+	Ok(Offer {
+		release: latest.build,
+		name: latest.file.name,
+		size: latest.file.size,
+		sha256,
+		download: latest.download,
+	})
+}
+
+/// Asks `base` for the newest build of this target; `None` when it has
+/// none.
+fn latest(base: &str, token: &str) -> Result<Option<Offer>, String> {
+	let url = format!("{base}/api/products/{PRODUCT}/latest/{}", target());
+	let mut response = account::http_agent(Some(API_TIMEOUT))
+		.get(&url)
+		.header("Authorization", &format!("Bearer {token}"))
+		.header("Accept", "application/json")
+		.call()
+		.map_err(|e| format!("Could not reach {base}: {e}"))?;
+	let status = response.status().as_u16();
+	let body = response
+		.body_mut()
+		.read_to_vec()
+		.map_err(|e| format!("Could not read the answer from {base}: {e}"))?;
+	match status {
+		200 => parse_offer(&body).map(Some),
+		404 => Ok(None),
+		401 => Err(String::from("The build service did not accept Tern's sign-in.")),
+		403 => Err(String::from("This Stencil account has no access to Tern builds.")),
+		_ => Err(format!("The build service answered {status}.")),
+	}
+}
+
+// ------------------------------------------------------------ installation
+
+/// Where this Tern is installed and what an update replaces there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Install {
+	/// The folder holding the replaced entries.
+	dir:    PathBuf,
+	/// The executable, as launched (the path the installed build takes).
+	exe:    PathBuf,
+	/// macOS: the bundle's name in `dir` (`tern.app`).
+	bundle: Option<String>,
+}
+
+/// The executable's name inside a package's `tern/` folder.
+const PACKAGED_EXE: &str = if cfg!(windows) { "tern.exe" } else { "tern" };
+
+impl Install {
+	/// Where the running executable is installed; the reason when it
+	/// cannot update itself (not packaged, or its folder is read-only).
+	///
+	/// # Errors
+	/// The message to show.
+	pub fn locate(exe: &Path) -> Result<Self, String> {
+		let install = Self::of(exe)?;
+		install.probe()?;
+		Ok(install)
+	}
+
+	/// [`Install::locate`] without the write probe.
+	fn of(exe: &Path) -> Result<Self, String> {
+		let exe = exe.to_path_buf();
+		if cfg!(target_os = "macos") {
+			// …/<name>.app/Contents/MacOS/<exe>
+			let bundle = exe
+				.parent()
+				.filter(|p| p.ends_with("Contents/MacOS"))
+				.and_then(Path::parent)
+				.and_then(Path::parent)
+				.filter(|b| b.extension().is_some_and(|e| e == "app"))
+				.ok_or("This Tern isn't running from an app bundle, so it can't update itself.")?;
+			let name = bundle
+				.file_name()
+				.and_then(|n| n.to_str())
+				.ok_or("The app bundle's name isn't UTF-8.")?
+				.to_owned();
+			let dir = bundle
+				.parent()
+				.ok_or("The app bundle has no folder.")?
+				.to_path_buf();
+			return Ok(Self { dir, exe, bundle: Some(name) });
+		}
+		let dir = exe
+			.parent()
+			.ok_or("The executable has no folder.")?
+			.to_path_buf();
+		if !dir.join("assets").is_dir() {
+			return Err(String::from(
+				"This Tern isn't installed from a build.stencil.so package (no assets/ beside it), so \
+				 it can't update itself.",
+			));
+		}
+		Ok(Self { dir, exe, bundle: None })
+	}
+
+	/// Checks the folder takes new entries.
+	fn probe(&self) -> Result<(), String> {
+		let probe = self
+			.dir
+			.join(format!(".tern-update-probe-{}", std::process::id()));
+		File::create(&probe)
+			.map_err(|e| format!("Tern can't update itself in {}: {e}", self.dir.display()))?;
+		let _ = fs::remove_file(&probe);
+		Ok(())
+	}
+
+	/// What an update unpacked in `root` puts where: (staged, installed)
+	/// pairs.
+	///
+	/// # Errors
+	/// The package lacks the bundle or the executable.
+	fn entries(&self, root: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+		if let Some(bundle) = &self.bundle {
+			let staged = root.join("tern.app");
+			if !staged.join("Contents/MacOS/tern").is_file() {
+				return Err(String::from("The update holds no tern.app."));
+			}
+			return Ok(vec![(staged, self.dir.join(bundle))]);
+		}
+		let folder = root.join("tern");
+		if !folder.join(PACKAGED_EXE).is_file() {
+			return Err(format!("The update holds no tern/{PACKAGED_EXE}."));
+		}
+		let exe_name = self.exe.file_name().ok_or("The executable has no name.")?;
+		let mut pairs = Vec::new();
+		for entry in fs::read_dir(&folder).map_err(|e| e.to_string())? {
+			let name = entry.map_err(|e| e.to_string())?.file_name();
+			let installed = if name == PACKAGED_EXE {
+				exe_name.to_owned()
+			} else {
+				name.clone()
+			};
+			pairs.push((folder.join(&name), self.dir.join(installed)));
+		}
+		pairs.sort();
+		Ok(pairs)
+	}
+
+	/// Checks the update unpacked in `root` is signed as this Tern is. On
+	/// macOS a Tern signed with a Developer ID takes only a bundle meeting
+	/// its designated requirement (the same identifier and team): the
+	/// keychain then keeps trusting it without asking. An ad-hoc signed
+	/// Tern (no team) takes any bundle; other platforms check nothing.
+	///
+	/// # Errors
+	/// The update is unsigned or signed by someone else.
+	fn trusts(&self, root: &Path) -> Result<(), String> {
+		const CODESIGN: &str = "/usr/bin/codesign";
+		let Some(bundle) = &self.bundle else {
+			return Ok(());
+		};
+		// `designated => …` on stdout; an ad-hoc signature's implicit one
+		// is a comment (`# designated => cdhash …`).
+		let own = Command::new(CODESIGN)
+			.args(["-d", "-r-"])
+			.arg(self.dir.join(bundle))
+			.stderr(Stdio::null())
+			.output()
+			.map_err(|e| format!("Couldn't check the update's signature: {e}"))?;
+		let Some(requirement) = String::from_utf8_lossy(&own.stdout)
+			.lines()
+			.find_map(|l| l.strip_prefix("designated => ").map(str::to_owned))
+			.filter(|r| !r.starts_with("cdhash"))
+		else {
+			return Ok(());
+		};
+		let verified = Command::new(CODESIGN)
+			.args(["--verify", "--strict", "-R"])
+			.arg(format!("={requirement}"))
+			.arg(root.join("tern.app"))
+			.output()
+			.map_err(|e| format!("Couldn't check the update's signature: {e}"))?;
+		if verified.status.success() {
+			Ok(())
+		} else {
+			Err(format!(
+				"The update isn't signed like this Tern: {}",
+				String::from_utf8_lossy(&verified.stderr).trim()
+			))
+		}
+	}
+
+	/// The names of the entries an update replaces (their set-aside copies
+	/// are `.<name>.old-*`).
+	fn names(&self) -> Vec<String> {
+		if let Some(bundle) = &self.bundle {
+			return vec![bundle.clone()];
+		}
+		let exe = self
+			.exe
+			.file_name()
+			.map(|n| n.to_string_lossy().into_owned())
+			.unwrap_or_default();
+		vec![exe, String::from("assets")]
+	}
+
+	/// Deletes what earlier installs set aside (on Windows an executable
+	/// still running stays until a later start).
+	fn sweep(&self) {
+		let Ok(entries) = fs::read_dir(&self.dir) else {
+			return;
+		};
+		let names = self.names();
+		for entry in entries.flatten() {
+			let name = entry.file_name().to_string_lossy().into_owned();
+			let aside = names.iter().any(|n| {
+				name
+					.strip_prefix('.')
+					.and_then(|r| r.strip_prefix(n.as_str()))
+					.is_some_and(|r| r.starts_with(".old-") || r.starts_with(".new-"))
+			});
+			if aside {
+				let _ = remove(&entry.path());
+			}
+		}
+	}
+}
+
+/// The process's installation, found once (on Linux the executable's path
+/// changes once an install renamed it aside: [`locate`] runs at launch).
+static INSTALLATION: LazyLock<Result<Install, String>> = LazyLock::new(|| {
+	if commit().is_none() {
+		return Err(String::from("This is a development build: it doesn't update itself."));
+	}
+	let exe = std::env::current_exe().map_err(|e| format!("Tern can't find itself: {e}"))?;
+	Install::locate(&exe)
+});
+
+/// Deletes a file, a symlink or a folder with everything in it.
+fn remove(path: &Path) -> io::Result<()> {
+	if path.symlink_metadata()?.is_dir() {
+		fs::remove_dir_all(path)
+	} else {
+		fs::remove_file(path)
+	}
+}
+
+/// Copies `from` to `to` (a new path): folders with their contents, symlinks
+/// as symlinks, files with their permissions.
+fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+	let meta = from.symlink_metadata()?;
+	if meta.is_symlink() {
+		let target = fs::read_link(from)?;
+		#[cfg(unix)]
+		return std::os::unix::fs::symlink(target, to);
+		#[cfg(windows)]
+		return if from.is_dir() {
+			std::os::windows::fs::symlink_dir(target, to)
+		} else {
+			std::os::windows::fs::symlink_file(target, to)
+		};
+	}
+	if meta.is_dir() {
+		fs::create_dir(to)?;
+		for entry in fs::read_dir(from)? {
+			let entry = entry?;
+			copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+		}
+		return fs::set_permissions(to, meta.permissions());
+	}
+	fs::copy(from, to).map(drop)
+}
+
+/// `.<name>.<what>-<stamp>` beside `path`.
+fn beside(path: &Path, what: &str, stamp: u64) -> PathBuf {
+	let name = path
+		.file_name()
+		.map(|n| n.to_string_lossy().into_owned())
+		.unwrap_or_default();
+	path.with_file_name(format!(".{name}.{what}-{stamp}"))
+}
+
+/// Moves `from` to `to` (which does not exist): a rename, or across
+/// volumes a copy beside `to` renamed into place.
+fn place(from: &Path, to: &Path, stamp: u64) -> io::Result<()> {
+	match fs::rename(from, to) {
+		Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+			let tmp = beside(to, "new", stamp);
+			let _ = remove(&tmp);
+			copy_tree(from, &tmp)
+				.and_then(|()| fs::rename(&tmp, to))
+				.inspect_err(|_| {
+					let _ = remove(&tmp);
+				})
+		},
+		other => other,
+	}
+}
+
+/// Swaps each staged entry in for the installed one: the installed one is
+/// renamed aside first. On a failure every entry swapped so far goes back.
+///
+/// # Errors
+/// The first rename or copy that failed.
+fn swap(pairs: &[(PathBuf, PathBuf)], stamp: u64) -> Result<(), String> {
+	let mut done: Vec<(&Path, Option<PathBuf>)> = Vec::new();
+	let undo = |done: &[(&Path, Option<PathBuf>)]| {
+		for (installed, aside) in done.iter().rev() {
+			let _ = remove(installed);
+			if let Some(aside) = aside {
+				let _ = fs::rename(aside, installed);
+			}
+		}
+	};
+	for (staged, installed) in pairs {
+		let aside = installed
+			.symlink_metadata()
+			.is_ok()
+			.then(|| beside(installed, "old", stamp));
+		if let Some(aside) = &aside
+			&& let Err(e) = fs::rename(installed, aside)
+		{
+			undo(&done);
+			return Err(format!("Couldn't move {} aside: {e}", installed.display()));
+		}
+		if let Err(e) = place(staged, installed, stamp) {
+			if let Some(aside) = &aside {
+				let _ = fs::rename(aside, installed);
+			}
+			undo(&done);
+			return Err(format!("Couldn't install {}: {e}", installed.display()));
+		}
+		done.push((installed.as_path(), aside));
+	}
+	Ok(())
+}
+
+/// Unpacks `archive` into the empty folder `root` with the platform's tool.
+fn unpack(archive: &Path, root: &Path) -> Result<(), String> {
+	let mut command = if cfg!(target_os = "macos") {
+		// ditto keeps the bundle's symlinks, modes and signature intact.
+		let mut c = Command::new("/usr/bin/ditto");
+		c.arg("-x").arg("-k").arg(archive).arg(root);
+		c
+	} else if cfg!(windows) {
+		// bsdtar, shipped with Windows 10 and later, reads zips.
+		let system =
+			std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+		let mut c = Command::new(system.join(r"System32\tar.exe"));
+		c.arg("-xf").arg(archive).arg("-C").arg(root);
+		c
+	} else {
+		let mut c = Command::new("tar");
+		c.arg("-xzf").arg(archive).arg("-C").arg(root);
+		c
+	};
+	let output = command
+		.stdin(Stdio::null())
+		.output()
+		.map_err(|e| format!("Couldn't unpack the update: {e}"))?;
+	if output.status.success() {
+		Ok(())
+	} else {
+		Err(format!("Couldn't unpack the update: {}", String::from_utf8_lossy(&output.stderr).trim()))
+	}
+}
+
+/// The executable's size and modification time: which build is on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Stamp {
+	/// Bytes.
+	len:      u64,
+	/// Nanoseconds since the Unix epoch.
+	modified: u128,
+}
+
+impl Stamp {
+	/// `path`'s stamp, when it can be read.
+	fn of(path: &Path) -> Option<Self> {
+		let meta = fs::metadata(path).ok()?;
+		let modified = meta
+			.modified()
+			.ok()?
+			.duration_since(UNIX_EPOCH)
+			.ok()?
+			.as_nanos();
+		Some(Self { len: meta.len(), modified })
+	}
+}
+
+// ------------------------------------------------------------ shared state
+
+/// What every window shares, in `state.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Shared {
+	/// Unix seconds of the last check that got an answer.
+	#[serde(default)]
+	checked:   u64,
+	/// The build downloaded and unpacked in `<id>/root`, not installed yet.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	ready:     Option<Release>,
+	/// The build last installed, and its executable's stamp right after.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	installed: Option<Installed>,
+}
+
+/// An install [`Shared`] remembers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Installed {
+	/// What was installed.
+	release: Release,
+	/// Its executable's stamp: still on disk while it matches.
+	stamp:   Stamp,
+}
+
+/// The updates folder and its files.
+#[derive(Clone, Debug)]
+struct Store {
+	/// `<cache>/updates`.
+	dir: PathBuf,
+}
+
+impl Store {
+	/// The platform's cache folder for Tern.
+	fn open() -> Result<Self, String> {
+		let dir = Env::current()
+			.cache_dir("Tern")
+			.ok_or("Tern has no cache folder to download updates to.")?
+			.join("updates");
+		fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+		Ok(Self { dir })
+	}
+
+	/// The shared state; a missing or unreadable file is none.
+	fn load(&self) -> Shared {
+		fs::read(self.dir.join("state.json"))
+			.ok()
+			.and_then(|b| serde_json::from_slice(&b).ok())
+			.unwrap_or_default()
+	}
+
+	/// Replaces the shared state (a rename: readers never see half).
+	fn save(&self, shared: &Shared) -> io::Result<()> {
+		let tmp = self.dir.join(format!("state.json.{}", std::process::id()));
+		let json = serde_json::to_vec_pretty(shared).map_err(io::Error::other)?;
+		fs::write(&tmp, json)?;
+		fs::rename(&tmp, self.dir.join("state.json"))
+	}
+
+	/// Opens lock file `name`.
+	fn lock_file(&self, name: &str) -> io::Result<File> {
+		File::options()
+			.create(true)
+			.truncate(false)
+			.write(true)
+			.open(self.dir.join(name))
+	}
+
+	/// Holds the state lock until dropped (installs and state changes).
+	fn state_lock(&self) -> io::Result<File> {
+		let file = self.lock_file("state.lock")?;
+		file.lock()?;
+		Ok(file)
+	}
+
+	/// The check lock when no other window holds it.
+	fn try_check_lock(&self) -> Option<File> {
+		let file = self.lock_file("check.lock").ok()?;
+		file.try_lock().ok()?;
+		Some(file)
+	}
+
+	/// The check lock, once the window holding it is done.
+	fn check_lock(&self) -> Option<File> {
+		let file = self.lock_file("check.lock").ok()?;
+		file.lock().ok()?;
+		Some(file)
+	}
+
+	/// Build `id`'s folder.
+	fn build_dir(&self, id: &str) -> PathBuf {
+		self.dir.join(id)
+	}
+
+	/// Build `id`'s unpacked package.
+	fn root(&self, id: &str) -> PathBuf {
+		self.build_dir(id).join("root")
+	}
+
+	/// Deletes every build folder but `keep`'s.
+	fn prune(&self, keep: Option<&str>) {
+		let Ok(entries) = fs::read_dir(&self.dir) else {
+			return;
+		};
+		for entry in entries.flatten() {
+			let name = entry.file_name();
+			if entry.path().is_dir() && keep.is_none_or(|k| name != k) {
+				let _ = fs::remove_dir_all(entry.path());
+			}
+		}
+	}
+}
+
+/// Whether `shared` names an install on disk that this process doesn't run.
+fn restart_pending(shared: &Shared, install: &Install) -> Option<Release> {
+	let installed = shared.installed.as_ref()?;
+	(Some(installed.release.commit.as_str()) != commit()
+		&& Stamp::of(&install.exe) == Some(installed.stamp))
+	.then(|| installed.release.clone())
+}
+
+// ------------------------------------------------------------------ status
+
+/// Where the update stands, as the window shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+	/// This Tern doesn't update itself: why.
+	Unsupported(String),
+	/// Nothing to install; up to date as of `checked` (Unix seconds; 0:
+	/// never asked).
+	Idle {
+		/// When a check last got an answer.
+		checked: u64,
+	},
+	/// Asking the build service.
+	Checking,
+	/// Downloading `release`.
+	Downloading {
+		/// The build.
+		release:  Release,
+		/// Bytes so far.
+		received: u64,
+		/// Bytes in all.
+		total:    u64,
+	},
+	/// Downloaded and verified: installs when the window quits, or on
+	/// Restart to Update.
+	Ready(Release),
+	/// Installed on disk (by this window or another): restarting runs it.
+	Installed(Release),
+	/// The last check failed (retried later).
+	Failed(String),
+}
+
+impl Status {
+	/// The build a restart would bring, when there is one.
+	pub const fn pending(&self) -> Option<&Release> {
+		match self {
+			Self::Ready(release) | Self::Installed(release) => Some(release),
+			_ => None,
+		}
+	}
+}
+
+/// What the state says when nothing is under way.
+fn settled(store: &Store, install: &Install, shared: &Shared) -> Status {
+	if let Some(release) = restart_pending(shared, install) {
+		return Status::Installed(release);
+	}
+	match &shared.ready {
+		Some(release) if store.root(&release.id).is_dir() => Status::Ready(release.clone()),
+		_ => Status::Idle { checked: shared.checked },
+	}
+}
+
+// ------------------------------------------------------------------ worker
+
+/// Work for the updater.
+enum Job {
+	/// Check now (Check for Updates…).
+	Check,
+	/// Automatic checks on or off.
+	Auto(bool),
+}
+
+/// The updater: a thread that checks, downloads and unpacks, reporting
+/// [`Status`] changes and waking the window.
+#[derive(Debug)]
+pub struct Updater {
+	/// Work to do.
+	jobs:   Sender<Job>,
+	/// What it reports.
+	events: Receiver<Status>,
+}
+
+impl Updater {
+	/// Starts the updater: `access` gets the account's tokens, `auto`
+	/// checks on a schedule (else only on [`Updater::check`]), `wake` wakes
+	/// the window when the status changes.
+	///
+	/// # Errors
+	/// The thread could not start.
+	pub fn start(access: Access, auto: bool, wake: Wake) -> io::Result<Self> {
+		let (jobs, rx) = mpsc::channel();
+		let (tx, events) = mpsc::channel();
+		std::thread::Builder::new()
+			.name(String::from("tern-update"))
+			.spawn(move || run(&access, auto, &rx, &tx, &wake))?;
+		Ok(Self { jobs, events })
+	}
+
+	/// Checks now, whatever the schedule.
+	pub fn check(&self) {
+		let _ = self.jobs.send(Job::Check);
+	}
+
+	/// Turns automatic checks on or off.
+	pub fn set_auto(&self, on: bool) {
+		let _ = self.jobs.send(Job::Auto(on));
+	}
+
+	/// The latest status reported since the last poll.
+	pub fn poll(&self) -> Option<Status> {
+		self.events.try_iter().last()
+	}
+}
+
+/// The updater thread; ends when the [`Updater`] goes.
+fn run(
+	access: &Access,
+	mut auto: bool,
+	jobs: &Receiver<Job>,
+	events: &Sender<Status>,
+	wake: &Wake,
+) {
+	let mut last = None;
+	let mut emit = |status: Status| {
+		if last.as_ref() != Some(&status) {
+			last = Some(status.clone());
+			if events.send(status).is_ok() {
+				wake();
+			}
+		}
+	};
+	let (install, store) = match (&*INSTALLATION, Store::open()) {
+		(Ok(install), Ok(store)) => (install, store),
+		(Err(why), _) => {
+			emit(Status::Unsupported(why.clone()));
+			return;
+		},
+		(_, Err(why)) => {
+			emit(Status::Unsupported(why));
+			return;
+		},
+	};
+	install.sweep();
+	let base = build_url();
+	let mut next_try = Instant::now() + FIRST_CHECK;
+	loop {
+		let manual = match jobs.recv_timeout(POLL) {
+			Ok(Job::Check) => true,
+			Ok(Job::Auto(on)) => {
+				auto = on;
+				false
+			},
+			Err(RecvTimeoutError::Timeout) => false,
+			Err(RecvTimeoutError::Disconnected) => return,
+		};
+		let shared = store.load();
+		let stale = now().abs_diff(shared.checked) >= CHECK_EVERY.as_secs();
+		if manual || (auto && stale && Instant::now() >= next_try) {
+			next_try = Instant::now() + RETRY;
+			let status = check(&base, access, install, &store, &mut emit);
+			emit(status);
+		} else {
+			emit(settled(&store, install, &shared));
+		}
+	}
+}
+
+/// One check at build service `base`: asks for the newest build and
+/// downloads and unpacks it when it is another commit's; the status it ends
+/// in.
+fn check(
+	base: &str,
+	access: &Access,
+	install: &Install,
+	store: &Store,
+	emit: &mut impl FnMut(Status),
+) -> Status {
+	emit(Status::Checking);
+	// Another window is checking: its outcome is this one's.
+	let Some(_lock) = store.try_check_lock() else {
+		let _wait = store.check_lock();
+		return settled(store, install, &store.load());
+	};
+	match fetch(base, access, install, store, emit) {
+		Ok(()) => settled(store, install, &store.load()),
+		Err(why) => {
+			let shared = store.load();
+			match settled(store, install, &shared) {
+				Status::Idle { .. } => Status::Failed(why),
+				pending => pending,
+			}
+		},
+	}
+}
+
+/// [`check`]'s work under the check lock.
+fn fetch(
+	base: &str,
+	access: &Access,
+	install: &Install,
+	store: &Store,
+	emit: &mut impl FnMut(Status),
+) -> Result<(), String> {
+	let token = access.token(TOKEN_WAIT)?;
+	let offer = latest(base, &token)?;
+	let mut shared = store.load();
+	let wanted = offer.filter(|o| {
+		Some(o.release.commit.as_str()) != commit()
+			&& shared
+				.installed
+				.as_ref()
+				.is_none_or(|i| i.release.id != o.release.id)
+			&& shared
+				.ready
+				.as_ref()
+				.is_none_or(|r| r.id != o.release.id || !store.root(&r.id).is_dir())
+	});
+	if let Some(offer) = wanted {
+		stage(&offer, install, store, emit)?;
+		let _lock = store.state_lock().map_err(|e| e.to_string())?;
+		shared = store.load();
+		shared.ready = Some(offer.release.clone());
+		store.prune(Some(&offer.release.id));
+	} else {
+		let _lock = store.state_lock().map_err(|e| e.to_string())?;
+		shared = store.load();
+	}
+	shared.checked = now();
+	store.save(&shared).map_err(|e| e.to_string())
+}
+
+/// Downloads `offer` into its build folder, checks it and unpacks it into
+/// `root`.
+fn stage(
+	offer: &Offer,
+	install: &Install,
+	store: &Store,
+	emit: &mut impl FnMut(Status),
+) -> Result<(), String> {
+	let dir = store.build_dir(&offer.release.id);
+	let _ = fs::remove_dir_all(&dir);
+	fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+	let archive = dir.join(&offer.name);
+	download(offer, &archive, &mut |received| {
+		emit(Status::Downloading { release: offer.release.clone(), received, total: offer.size });
+	})?;
+	let root = store.root(&offer.release.id);
+	fs::create_dir(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+	let unpacked = unpack(&archive, &root)
+		.and_then(|()| install.entries(&root).map(drop))
+		.and_then(|()| install.trusts(&root));
+	let _ = fs::remove_file(&archive);
+	if unpacked.is_err() {
+		let _ = fs::remove_dir_all(&dir);
+	}
+	unpacked
+}
+
+/// Downloads `offer`'s archive to `to`, reporting bytes received, and
+/// checks its size and SHA-256.
+fn download(offer: &Offer, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<(), String> {
+	let mut response = account::http_agent(None)
+		.get(&offer.download)
+		.call()
+		.map_err(|e| format!("Couldn't download the update: {e}"))?;
+	let status = response.status().as_u16();
+	if status != 200 {
+		return Err(format!("The update's download answered {status}."));
+	}
+	let mut reader = response
+		.body_mut()
+		.with_config()
+		.limit(offer.size + 1)
+		.reader();
+	let mut out = File::create(to).map_err(|e| format!("{}: {e}", to.display()))?;
+	let mut hasher = Sha256::new();
+	let mut buf = vec![0; 256 * 1024];
+	let mut received = 0u64;
+	let mut reported = Instant::now();
+	progress(0);
+	loop {
+		let n = reader
+			.read(&mut buf)
+			.map_err(|e| format!("The update's download broke off: {e}"))?;
+		if n == 0 {
+			break;
+		}
+		hasher.update(&buf[..n]);
+		out.write_all(&buf[..n])
+			.map_err(|e| format!("{}: {e}", to.display()))?;
+		received += n as u64;
+		if reported.elapsed() >= PROGRESS_EVERY {
+			reported = Instant::now();
+			progress(received);
+		}
+	}
+	out.sync_all()
+		.map_err(|e| format!("{}: {e}", to.display()))?;
+	progress(received);
+	if received != offer.size || hex(&hasher.finalize()) != offer.sha256 {
+		return Err(String::from("The downloaded update doesn't match its checksum."));
+	}
+	Ok(())
+}
+
+/// `bytes` as lowercase hex.
+fn hex(bytes: &[u8]) -> String {
+	bytes
+		.iter()
+		.fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+			let _ = write!(out, "{b:02x}");
+			out
+		})
+}
+
+// ---------------------------------------------------------------- installs
+
+/// Installs the build that is ready, if any (the window is quitting or
+/// restarting); the release installed.
+///
+/// # Errors
+/// The install failed and was rolled back (the build stays ready).
+pub fn install() -> Result<Option<Release>, String> {
+	let Ok(install) = &*INSTALLATION else {
+		return Ok(None);
+	};
+	install_ready(install, &Store::open()?)
+}
+
+/// [`install`] into `install` from `store`.
+fn install_ready(install: &Install, store: &Store) -> Result<Option<Release>, String> {
+	let _lock = store.state_lock().map_err(|e| e.to_string())?;
+	let mut shared = store.load();
+	let Some(release) = shared.ready.clone() else {
+		return Ok(None);
+	};
+	let root = store.root(&release.id);
+	let Ok(pairs) = install.entries(&root) else {
+		// Gone or damaged: the next check downloads it again.
+		shared.ready = None;
+		store.save(&shared).map_err(|e| e.to_string())?;
+		return Ok(None);
+	};
+	swap(&pairs, now())?;
+	let stamp = Stamp::of(&install.exe).ok_or("The installed executable can't be read.")?;
+	shared.ready = None;
+	shared.installed = Some(Installed { release: release.clone(), stamp });
+	store.prune(None);
+	store.save(&shared).map_err(|e| e.to_string())?;
+	Ok(Some(release))
+}
+
+/// Starts the installed Tern again, detached from this process (which then
+/// quits): its window attaches to the session daemon and shows what it
+/// keeps.
+///
+/// # Errors
+/// This Tern doesn't update itself, or the process could not start.
+pub fn relaunch() -> Result<(), String> {
+	let install = INSTALLATION.as_ref().map_err(Clone::clone)?;
+	let mut command = Command::new(&install.exe);
+	command
+		.stdin(Stdio::null())
+		.stdout(Stdio::null())
+		.stderr(Stdio::null());
+	#[cfg(unix)]
+	{
+		use std::os::unix::process::CommandExt as _;
+		command.process_group(0);
+	}
+	command
+		.spawn()
+		.map(drop)
+		.map_err(|e| format!("Couldn't start Tern again: {e}"))
+}
+
+/// Finds the installation early (the path changes once an install renames
+/// the executable aside).
+pub fn locate() {
+	LazyLock::force(&INSTALLATION);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn release(id: &str, commit: &str) -> Release {
+		Release {
+			id:         id.to_owned(),
+			version:    String::from("0.1.0"),
+			commit:     commit.to_owned(),
+			created_at: String::from("2026-09-30T12:00:00Z"),
+		}
+	}
+
+	#[test]
+	fn offers_refuse_paths_and_missing_checksums() {
+		let body = |id: &str, name: &str, sha: &str| {
+			format!(
+				r#"{{"build":{{"id":"{id}","product":"tern","version":"0.1.0","commit":"abcdef0123","created_at":"2026-09-30T12:00:00Z","files":[]}},"file":{{"name":"{name}","platform":"macos","arch":"arm64","size":3,"sha256":"{sha}"}},"download":"https://r2/x"}}"#
+			)
+		};
+		let sha = "A".repeat(64);
+		let offer = parse_offer(
+			body("20260930-120000-abcdef0", "Tern-0.1.0-macos-arm64.zip", &sha).as_bytes(),
+		)
+		.expect("offer");
+		assert_eq!(offer.sha256, "a".repeat(64));
+		assert_eq!(offer.release.label(), "0.1.0 (abcdef0)");
+		assert!(parse_offer(body("../x", "a.zip", &sha).as_bytes()).is_err());
+		assert!(parse_offer(body("id", "../../a.zip", &sha).as_bytes()).is_err());
+		assert!(parse_offer(body("id", ".hidden", &sha).as_bytes()).is_err());
+		assert!(parse_offer(body("id", "a.zip", "abc").as_bytes()).is_err());
+	}
+
+	#[test]
+	fn swap_installs_every_entry_or_none() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (staged, dir) = (tmp.path().join("staged"), tmp.path().join("app"));
+		fs::create_dir_all(staged.join("assets/fonts")).expect("mkdir");
+		fs::create_dir_all(dir.join("assets")).expect("mkdir");
+		fs::write(staged.join("tern"), "new").expect("write");
+		fs::write(staged.join("assets/fonts/a.ttf"), "new").expect("write");
+		fs::write(dir.join("tern"), "old").expect("write");
+		fs::write(dir.join("assets/old.ttf"), "old").expect("write");
+		let pairs =
+			vec![(staged.join("assets"), dir.join("assets")), (staged.join("tern"), dir.join("tern"))];
+		swap(&pairs, 7).expect("swap");
+		assert_eq!(fs::read_to_string(dir.join("tern")).expect("read"), "new");
+		assert!(dir.join("assets/fonts/a.ttf").is_file());
+		assert!(!dir.join("assets/old.ttf").exists());
+		assert!(dir.join(".tern.old-7").is_file());
+
+		// A staged entry missing halfway: the first one goes back.
+		fs::create_dir_all(staged.join("assets")).expect("mkdir");
+		fs::write(staged.join("assets/b.ttf"), "newer").expect("write");
+		let pairs = vec![
+			(staged.join("assets"), dir.join("assets")),
+			(staged.join("missing"), dir.join("tern")),
+		];
+		assert!(swap(&pairs, 8).is_err());
+		assert!(dir.join("assets/fonts/a.ttf").is_file());
+		assert!(!dir.join("assets/b.ttf").exists());
+		assert_eq!(fs::read_to_string(dir.join("tern")).expect("read"), "new");
+	}
+
+	#[test]
+	fn sweep_deletes_only_what_installs_set_aside() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let dir = tmp.path();
+		fs::create_dir_all(dir.join("assets")).expect("mkdir");
+		for name in
+			["tern", ".tern.old-1", ".assets.old-1", ".tern.new-2", ".ternx.old-1", "notes.txt"]
+		{
+			fs::write(dir.join(name), "").expect("write");
+		}
+		let install = Install { dir: dir.to_path_buf(), exe: dir.join("tern"), bundle: None };
+		install.sweep();
+		let mut left: Vec<_> = fs::read_dir(dir)
+			.expect("read")
+			.map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+			.collect();
+		left.sort();
+		assert_eq!(left, [".ternx.old-1", "assets", "notes.txt", "tern"]);
+	}
+
+	/// A package of `exe_text` for this platform: the archive's name and
+	/// bytes, and the installation it updates in `dir` (holding "old").
+	#[cfg(unix)]
+	fn package(tmp: &Path, exe_text: &str) -> (String, Vec<u8>, Install) {
+		use std::os::unix::fs::PermissionsExt as _;
+		let (pkg, dir) = (tmp.join("pkg"), tmp.join("installed"));
+		let tool = |program: &str, args: &[&str]| {
+			let ok = Command::new(program)
+				.args(args)
+				.current_dir(tmp)
+				.status()
+				.expect("tool")
+				.success();
+			assert!(ok, "{program} {args:?}");
+		};
+		let write_exe = |path: &Path, text: &str| {
+			fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+			fs::write(path, text).expect("write");
+			fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
+		};
+		if cfg!(target_os = "macos") {
+			write_exe(&pkg.join("tern.app/Contents/MacOS/tern"), exe_text);
+			write_exe(&dir.join("Tern.app/Contents/MacOS/tern"), "old");
+			tool("/usr/bin/ditto", &["-c", "-k", "--keepParent", "pkg/tern.app", "pkg.zip"]);
+			let exe = dir.join("Tern.app/Contents/MacOS/tern");
+			let bytes = fs::read(tmp.join("pkg.zip")).expect("zip");
+			(String::from("Tern-0.2.0-macos-arm64.zip"), bytes, Install::of(&exe).expect("bundle"))
+		} else {
+			write_exe(&pkg.join("tern/tern"), exe_text);
+			fs::create_dir_all(pkg.join("tern/assets/fonts")).expect("mkdir");
+			write_exe(&dir.join("tern"), "old");
+			fs::create_dir_all(dir.join("assets")).expect("mkdir");
+			tool("tar", &["-C", "pkg", "-czf", "pkg.tar.gz", "tern"]);
+			let bytes = fs::read(tmp.join("pkg.tar.gz")).expect("tar");
+			(
+				String::from("Tern-0.2.0-linux-x86_64.tar.gz"),
+				bytes,
+				Install::of(&dir.join("tern")).expect("folder"),
+			)
+		}
+	}
+
+	/// Serves `latest` (to `Bearer good` only) and the archive `bytes` at
+	/// `/files/<name>` on the loopback; counts the downloads.
+	#[cfg(unix)]
+	fn serve(
+		name: &str,
+		bytes: Vec<u8>,
+		sha256: &str,
+	) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+		use std::{
+			io::BufRead as _,
+			net::TcpListener,
+			sync::{
+				Arc,
+				atomic::{AtomicUsize, Ordering},
+			},
+		};
+		let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+		let base = format!("http://{}", listener.local_addr().expect("addr"));
+		let latest = format!(
+			r#"{{"build":{{"id":"20260930-120000-abcdef0","version":"0.1.0","commit":"abcdef0123456789","created_at":"2026-09-30T12:00:00Z"}},"file":{{"name":"{name}","size":{},"sha256":"{sha256}"}},"download":"{base}/files/{name}"}}"#,
+			bytes.len()
+		);
+		let downloads = Arc::new(AtomicUsize::new(0));
+		let counter = Arc::clone(&downloads);
+		std::thread::spawn(move || {
+			for stream in listener.incoming().flatten() {
+				let mut reader = io::BufReader::new(&stream);
+				let (mut line, mut head) = (String::new(), String::new());
+				while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+					head.push_str(&line);
+					line.clear();
+				}
+				let path = head
+					.split_whitespace()
+					.nth(1)
+					.unwrap_or_default()
+					.to_owned();
+				let (status, body) = if path.starts_with("/api/products/tern/latest/") {
+					if head
+						.to_ascii_lowercase()
+						.contains("authorization: bearer good")
+					{
+						("200 OK", latest.clone().into_bytes())
+					} else {
+						("401 Unauthorized", br#"{"error":"unauthenticated"}"#.to_vec())
+					}
+				} else if path.starts_with("/files/") {
+					counter.fetch_add(1, Ordering::SeqCst);
+					("200 OK", bytes.clone())
+				} else {
+					("404 Not Found", Vec::new())
+				};
+				let mut out = &stream;
+				let _ = write!(
+					out,
+					"HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+					body.len()
+				);
+				let _ = out.write_all(&body);
+			}
+		});
+		(base, downloads)
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_check_downloads_verifies_unpacks_and_installs_the_new_build() {
+		use std::sync::atomic::Ordering;
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (name, bytes, install) = package(tmp.path(), "new");
+		let sha = hex(&Sha256::digest(&bytes));
+		let (base, downloads) = serve(&name, bytes, &sha);
+		let store = Store { dir: tmp.path().join("updates") };
+		fs::create_dir_all(&store.dir).expect("mkdir");
+
+		let mut seen = Vec::new();
+		assert!(matches!(
+			check(&base, &Access::fixed("bad"), &install, &store, &mut |s| seen.push(s)),
+			Status::Failed(_)
+		));
+		let status = check(&base, &Access::fixed("good"), &install, &store, &mut |s| seen.push(s));
+		let release = release("20260930-120000-abcdef0", "abcdef0123456789");
+		assert_eq!(status, Status::Ready(release.clone()));
+		assert!(
+			seen
+				.iter()
+				.any(|s| matches!(s, Status::Downloading { received, total, .. } if received == total))
+		);
+		assert!(store.load().checked > 0);
+		// Ready already: the next check downloads nothing.
+		check(&base, &Access::fixed("good"), &install, &store, &mut drop);
+		assert_eq!(downloads.load(Ordering::SeqCst), 1);
+
+		assert_eq!(install_ready(&install, &store).expect("install"), Some(release.clone()));
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
+		assert_eq!(settled(&store, &install, &store.load()), Status::Installed(release));
+		assert_eq!(install_ready(&install, &store).expect("again"), None);
+		assert!(!store.build_dir("20260930-120000-abcdef0").exists());
+		// The old build waits aside for the next start's sweep.
+		install.sweep();
+		assert_eq!(
+			fs::read_dir(&install.dir).expect("dir").count(),
+			if install.bundle.is_some() { 1 } else { 2 }
+		);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_download_that_fails_its_checksum_is_never_ready() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (name, bytes, install) = package(tmp.path(), "new");
+		let (base, _) = serve(&name, bytes, &"0".repeat(64));
+		let store = Store { dir: tmp.path().join("updates") };
+		fs::create_dir_all(&store.dir).expect("mkdir");
+		let status = check(&base, &Access::fixed("good"), &install, &store, &mut drop);
+		assert!(matches!(&status, Status::Failed(why) if why.contains("checksum")), "{status:?}");
+		assert_eq!(store.load().ready, None);
+		assert_eq!(install_ready(&install, &store).expect("install"), None);
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "old");
+	}
+
+	#[test]
+	fn a_restart_is_pending_only_while_the_install_is_on_disk() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let exe = tmp.path().join("tern");
+		fs::write(&exe, "build b").expect("write");
+		let install = Install { dir: tmp.path().to_path_buf(), exe: exe.clone(), bundle: None };
+		let stamp = Stamp::of(&exe).expect("stamp");
+		let shared = Shared {
+			installed: Some(Installed { release: release("b", "bbbbbbbbbb"), stamp }),
+			..Shared::default()
+		};
+		assert_eq!(restart_pending(&shared, &install), Some(release("b", "bbbbbbbbbb")));
+		// Something else was installed over it since.
+		fs::write(&exe, "build c, longer").expect("write");
+		assert_eq!(restart_pending(&shared, &install), None);
+	}
+}

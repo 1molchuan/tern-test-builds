@@ -14,7 +14,8 @@
 //! key a client without `~/.ssh` (iOS) signs in to remote hosts with;
 //! `account` is the Stencil account a desktop window signs in with during
 //! the closed beta (OAuth with PKCE, the session in the secret store; the
-//! gate in `view::gate` shows it).
+//! gate in `view::gate` shows it), and `update` keeps a packaged desktop
+//! Tern on the newest build.stencil.so build (`view::update` shows it).
 //! [`layout`] is the split tree, [`session`] the tabs, panes and their
 //! programs, [`profile`] the baked-in setup (font, glass, shell),
 //! [`themes`] omp's themes that tint the terminal and the chrome,
@@ -41,6 +42,8 @@ pub mod program;
 pub mod session;
 pub mod settings;
 pub mod themes;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod update;
 pub mod view;
 #[cfg(target_arch = "wasm32")]
 pub mod web;

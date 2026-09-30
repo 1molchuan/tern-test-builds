@@ -159,6 +159,15 @@ pub fn badge(app: &mut Tern, slot: Slot, parent: NodeId, before: Option<NodeId>)
 	app.inbox.badged = None;
 }
 
+/// The badge at `slot`, once mounted (the update pill sits before it).
+pub fn badge_button(app: &Tern, slot: Slot) -> Option<NodeId> {
+	match slot {
+		Slot::Topbar => app.inbox.top,
+		Slot::Tabbar => app.inbox.bar,
+	}
+	.map(|badge| badge.button)
+}
+
 /// Whether the popover shows.
 pub const fn is_open(app: &Tern) -> bool {
 	app.inbox.open

@@ -1,0 +1,25 @@
+# Auto update: a new build downloaded in the background is announced once ("Update ready", Restart),
+# then a Restart to update pill waits in the chrome of every layout; the palette offers it too.
+ready
+update downloading 42
+update ready
+shot update-ready
+wait 7000
+layout edge
+shot update-edge
+layout strip
+shot update-strip
+layout rail
+shot update-rail
+tabs vertical
+shot update-rail-vertical
+tabs horizontal
+layout float
+shot update-float
+layout tiles
+shot update-tiles
+layout studio
+shot update-studio
+layout classic
+palette "update"
+shot update-palette

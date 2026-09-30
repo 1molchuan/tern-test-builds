@@ -25,6 +25,8 @@
 //! ([`prefs`], the kit's scaffold). Over everything, a desktop window's
 //! closed-beta gate ([`gate`]): signed out, waiting for the browser,
 //! waitlisted or failed, until a Stencil account with Tern access signs in.
+//! Behind it, a desktop window updates itself ([`update`]): a Restart to
+//! update pill in the chrome once a new build is ready.
 //!
 //! State lives in the [`Session`]; handlers call session methods and then
 //! [`Tern::render`], which lets every module sync its DOM from the session
@@ -86,6 +88,8 @@ pub mod tabwindows;
 pub mod termlinks;
 pub mod theme_picker;
 pub mod topbar;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod update;
 pub mod vtabs;
 pub mod window;
 // The app's command line, scenarios and world commands: native binaries only.
@@ -126,6 +130,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("pip.css", include_str!("../../styles/pip.css")),
 	("complete.css", include_str!("../../styles/complete.css")),
 	("gate.css", include_str!("../../styles/gate.css")),
+	("update.css", include_str!("../../styles/update.css")),
 ];
 
 /// Cascade order base for [`SHEETS`]: after every kit rule; each sheet gets
@@ -257,6 +262,9 @@ pub struct Tern {
 	pub daemon_ask:   Option<stencil_window::DialogId>,
 	/// The closed-beta gate and the Stencil account behind it.
 	pub gate:         gate::Gate,
+	/// Auto update: the updater, where it stands, the Restart pills.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub update:       update::View,
 }
 
 impl Tern {
@@ -327,6 +335,8 @@ impl Tern {
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_ask: None,
 			gate: gate::Gate::default(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			update: update::View::default(),
 		};
 		shell::mount(&mut app);
 		picker::mount(&mut app);
@@ -344,6 +354,8 @@ impl Tern {
 		hosts::mount(&mut app);
 		prefs::mount(&mut app);
 		gate::mount(&mut app);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		update::mount(&mut app);
 		app.render();
 		app
 	}
@@ -383,6 +395,8 @@ impl Tern {
 		inbox::sync(self);
 		complete::sync(self);
 		gate::sync(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		update::sync(self);
 		for toast in std::mem::take(&mut self.session.toasts) {
 			stencil_kit::toast_level(&mut self.ui, toast.level, &toast.text, &toast.sub);
 		}
@@ -408,6 +422,8 @@ impl Tern {
 		open::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		gate::poll(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		update::poll(self);
 		match self.session.poll() {
 			Polled::State => self.render(),
 			Polled::Screens => self.render_screens(),

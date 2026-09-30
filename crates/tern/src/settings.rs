@@ -483,6 +483,9 @@ pub struct Settings {
 	pub new_tabs:          TabDir,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
 	pub reconnect_hosts:   bool,
+	/// Tern checks for new builds on its own and downloads them in the
+	/// background (`crate::update`); off, only Check for Updates asks.
+	pub auto_update:       bool,
 	/// The settings sheet's width (px, at least [`MIN_PREFS_WIDTH`]; the
 	/// view also keeps it within the panel), set by dragging its edge. A
 	/// program's settings sheet (omp's `/settings`) docks as wide, within
@@ -664,6 +667,7 @@ impl Default for Settings {
 			prompt_style:      PromptStyle::default(),
 			new_tabs:          TabDir::default(),
 			reconnect_hosts:   true,
+			auto_update:       true,
 			prefs_width:       DEFAULT_PREFS_WIDTH,
 			antialias:         true,
 			msaa:              Msaa::default(),

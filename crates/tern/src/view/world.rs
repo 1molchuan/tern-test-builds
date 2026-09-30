@@ -25,8 +25,8 @@
 //! - `palette ["<query>"]`, `find "<query>"`, `context pane|tab` (the pane or
 //!   tab popover menu), `sidebar`, `font <px>`.
 //! - `layout classic|edge|strip|rail|float|tiles`.
-//! - `decorations client|server`: show or hide the window controls Linux draws
-//!   when the compositor grants no decorations (see [`super::csd`]).
+//! - `decorations client|server`: show or hide the window controls Tern draws
+//!   on Linux and Windows in place of a system title bar (see [`super::csd`]).
 //! - `alert bell ["<detail>"]|done <status> "<command>" [<seconds>]|exited
 //!   <status>|waiting "<message>"`: a needs-attention entry on the focused
 //!   pane; `inbox [go|clear|close]`: open the inbox, go to its selected entry,
@@ -66,6 +66,10 @@
 //!   "<message>"|signed-in ["<username>"]`: the closed-beta gate in that state,
 //!   as if the window were gated (headless runs never are; see
 //!   [`super::gate::Script`]).
+//! - `update idle|checking|downloading <percent>|ready|installed|failed
+//!   "<message>"|unsupported "<message>"`: the auto update in that status, as
+//!   if the updater reported it (a fixed release, 0.2.0 (abcdef0); ready
+//!   announces it; see [`super::update::Script`]).
 
 use std::{
 	fmt,
@@ -132,8 +136,8 @@ pub enum World {
 	Sidebar,
 	/// `font <px>`.
 	Font(u16),
-	/// `decorations client|server`: the window controls Linux draws without
-	/// server-side decorations, shown or hidden ([`super::csd`]).
+	/// `decorations client|server`: the window controls Tern draws in place
+	/// of a system title bar, shown or hidden ([`super::csd`]).
 	Decorations(bool),
 	/// `layout <name>`.
 	Layout(Layout),
@@ -170,6 +174,9 @@ pub enum World {
 	File(super::fileworld::File),
 	/// The closed-beta gate: `account …`.
 	Account(super::gate::Script),
+	/// Auto update: `update …`.
+	#[cfg(not(target_os = "ios"))]
+	Update(super::update::Script),
 }
 
 /// Where `focus` moves.
@@ -340,6 +347,8 @@ impl scenario::World for World {
 			"files" => super::filesworld::Files::parse(&words(a)).map(Self::Files),
 			"file" => super::fileworld::File::parse(&words(a), fixture).map(Self::File),
 			"account" => super::gate::Script::parse(&words(a)).map(Self::Account),
+			#[cfg(not(target_os = "ios"))]
+			"update" => super::update::Script::parse(&words(a)).map(Self::Update),
 			_ => return None,
 		};
 		Some(parsed)
@@ -456,6 +465,8 @@ impl scenario::World for World {
 			Self::Files(command) => return command.run(app),
 			Self::File(command) => return command.run(app),
 			Self::Account(script) => return script.run(app),
+			#[cfg(not(target_os = "ios"))]
+			Self::Update(script) => return script.run(app),
 		}
 		app.render();
 		// New shells start in the background: wait for their prompts.
@@ -533,6 +544,8 @@ impl fmt::Display for World {
 			Self::Browser(script) => write!(f, "{script}"),
 			Self::Pip(script) => write!(f, "{script}"),
 			Self::Account(script) => write!(f, "{script}"),
+			#[cfg(not(target_os = "ios"))]
+			Self::Update(script) => write!(f, "{script}"),
 		}
 	}
 }
@@ -631,8 +644,11 @@ const USAGE: &str =
 	 open [\"<address>\"]|address, file \
 	 open|mode|goto|select|zoom|find|save|disk|delete-on-disk|fixture|scratch|menu|choose|wait …, \
 	 account signed-out|waiting|waitlisted [\"<username>\"]|failed \"<message>\"|signed-in \
-	 [\"<username>\"]\n\nTERN_AUTH_URL=ORIGIN: sign in to the Stencil account the closed beta \
-	 requires at ORIGIN (default https://auth.stencil.so)\n\ntern daemon \
+	 [\"<username>\"], update idle|checking|downloading <percent>|ready|installed|failed \
+	 \"<message>\"|unsupported \"<message>\"\n\nTERN_AUTH_URL=ORIGIN: sign in to the Stencil \
+	 account the closed beta requires at ORIGIN (default https://auth.stencil.so)\n\
+	 TERN_BUILD_URL=ORIGIN: take updates from the build service at ORIGIN (default \
+	 https://build.stencil.so)\n\ntern daemon \
 	 [--socket PATH]: the session daemon (windows start it)\n\ntern \
 	 ls|inspect|new|split|run|move|pip|dock|rename|focus|close|kill|wait|keep-open|send|capture|process|events \
 	 …: script sessions through the daemon, every window following live (tern ls --help)";
@@ -688,6 +704,11 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 		.unwrap_or_else(crate::session::home_dir);
 	let dir = std::fs::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 	let headless = mode == Mode::Headless;
+	// Where this Tern is installed, before an update could rename it.
+	#[cfg(not(target_os = "ios"))]
+	if !headless {
+		crate::update::locate();
+	}
 	let settings = if headless {
 		// Shots follow the `appearance` command; goldens are written against
 		// the classic shell and pick other layouts with `layout`.
@@ -708,8 +729,8 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	}
 	let mut app = Tern::new(session);
 	// Offscreen frames have no desktop behind them to show through (nor do
-	// iOS and Linux windows).
-	if !headless && !cfg!(any(target_os = "ios", target_os = "linux")) {
+	// iOS windows).
+	if !headless && !cfg!(target_os = "ios") {
 		stencil_kit::set_glass(&mut app.ui);
 	}
 	#[cfg(target_os = "ios")]
@@ -880,6 +901,10 @@ impl Tern {
 		state["quicklook"] = super::quicklook::state(self);
 		state["term_link"] = super::termlinks::state(self);
 		state["gate"] = super::gate::state(self);
+		#[cfg(not(target_os = "ios"))]
+		{
+			state["update"] = super::update::state(self);
+		}
 		state
 	}
 }

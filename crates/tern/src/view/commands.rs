@@ -268,11 +268,17 @@ pub enum Command {
 	/// Sign out of the Stencil account the closed beta needs (the gate
 	/// shows).
 	SignOut,
+	/// Ask the build service for a newer Tern now (desktop windows that
+	/// update: `super::update`).
+	CheckForUpdates,
+	/// Install the downloaded build and start it (offered while one is
+	/// pending).
+	RestartToUpdate,
 }
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 138] = [
+	pub const ALL: [Self; 140] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -411,6 +417,8 @@ impl Command {
 		Self::OpenFileOutside,
 		Self::CopyFilePath,
 		Self::SignOut,
+		Self::CheckForUpdates,
+		Self::RestartToUpdate,
 	];
 
 	/// Palette label.
@@ -554,6 +562,8 @@ impl Command {
 			Self::OpenFileOutside => "Open file in default app",
 			Self::CopyFilePath => "Copy file path",
 			Self::SignOut => "Sign out of Stencil",
+			Self::CheckForUpdates => "Check for updates",
+			Self::RestartToUpdate => "Restart to update",
 		}
 	}
 
@@ -698,6 +708,8 @@ impl Command {
 			Self::OpenFileOutside => "open_file_outside",
 			Self::CopyFilePath => "copy_file_path",
 			Self::SignOut => "sign_out",
+			Self::CheckForUpdates => "check_for_updates",
+			Self::RestartToUpdate => "restart_to_update",
 		}
 	}
 
@@ -843,6 +855,8 @@ impl Command {
 			Self::OpenFileOutside => Icon::Open,
 			Self::CopyFilePath => Icon::Copy,
 			Self::SignOut => Icon::LogOut,
+			Self::CheckForUpdates => Icon::Fetch,
+			Self::RestartToUpdate => Icon::Download,
 		}
 	}
 
@@ -867,6 +881,14 @@ impl Command {
 			Self::PipStashAll => app.session.tab().is_some_and(|t| !t.pips.is_empty()),
 			// A gated window with someone signed in.
 			Self::SignOut => super::gate::signed_in(app),
+			// A window that updates itself; Restart while a build is pending.
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::CheckForUpdates => super::update::applies(app),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::RestartToUpdate => super::update::pending(app).is_some(),
+			// The web client and iOS don't update themselves.
+			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			Self::CheckForUpdates | Self::RestartToUpdate => false,
 			_ => true,
 		}
 	}
@@ -1242,6 +1264,15 @@ impl Command {
 				palette::close(app);
 				super::gate::sign_out(app);
 				return;
+			},
+			Self::CheckForUpdates | Self::RestartToUpdate => {
+				palette::close(app);
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				if self == Self::RestartToUpdate {
+					super::update::restart(app);
+				} else {
+					super::update::check(app);
+				}
 			},
 		}
 		app.render();

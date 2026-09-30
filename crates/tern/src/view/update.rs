@@ -1,0 +1,539 @@
+//! Updates in the window: the [`Updater`] ([`crate::update`]) checks and
+//! downloads in the background; the window says so only when there is
+//! something to do.
+//!
+//! A gated desktop window starts the updater once it can be woken
+//! ([`start`], with the account's tokens from [`super::gate::access`]);
+//! headless runs, the web client and iOS never do, except when a scenario
+//! puts a status in place (`update …`, [`Script`]). [`poll`] applies what
+//! the updater reports. The first time a build is ready (or another
+//! window installed one) an "Update ready" toast offers Restart; from then
+//! on a "Restart to update" pill sits in the chrome of every layout
+//! (hidden behind the gate), the palette offers "Restart to update" and
+//! the macOS app menu's "Check for Updates…" reads "Restart to Update".
+//! Automatic checks and downloads say nothing; one the user asked for
+//! ([`check`]) answers with a toast once it settles.
+//!
+//! [`restart`] installs the ready build, starts it and quits (the session
+//! daemon keeps every program, so the new window reattaches to them);
+//! quitting installs it too (`window`). Preferences › General › Updates
+//! ([`section`]) shows this build, where the update stands, the Check or
+//! Restart button and "Update automatically".
+
+use std::fmt;
+
+use serde_json::{Value, json};
+use stencil_icons::Icon;
+use stencil_kit::{
+	ToastLevel,
+	prefs::{actions, section as prefs_section, switch},
+};
+use stencil_ui::{Component, NodeId, ui};
+use stencil_window::{CommandError, Settle, Wake};
+
+use super::{Tern, inbox};
+use crate::update::{self, Release, Status, Updater};
+
+/// The window's side of the updater.
+#[derive(Debug, Default)]
+pub struct View {
+	/// The updater, in a gated desktop window.
+	updater:   Option<Updater>,
+	/// What it last reported (or a scenario put in place).
+	status:    Option<Status>,
+	/// The user asked (Check for Updates): the next settled status
+	/// answers with a toast.
+	asked:     bool,
+	/// The release the "Update ready" toast announced.
+	announced: Option<String>,
+	/// Restart to Update installed the build: the quit starts it
+	/// ([`quitting`]).
+	relaunch:  bool,
+	/// Automatic checks as the updater was last told.
+	auto:      bool,
+	/// The chrome's Restart to update pills (topbar, tab bar, the vertical
+	/// tab column).
+	pills:     Vec<NodeId>,
+	/// What the pills and the menu bar last showed: whether the window
+	/// updates, and the pending release.
+	shown:     (bool, Option<String>),
+	/// The Updates section of the open preferences page.
+	rows:      Option<Rows>,
+}
+
+/// The Updates section's live nodes.
+#[derive(Clone, Debug)]
+struct Rows {
+	/// The status line.
+	line:   NodeId,
+	/// Check for Updates / Restart to Update.
+	button: NodeId,
+	/// What they last showed: the line's text and whether a restart was
+	/// pending.
+	shown:  Option<(String, bool)>,
+}
+
+/// Mounts the hidden Restart to update pills.
+///
+/// One in the classic topbar and one in the terminal-first layouts' tab
+/// bar, before the inbox bell, and one at the foot of the vertical tab
+/// column (the rail layout with vertical tabs has no tab bar);
+/// `update.css` shows the one the layout has.
+pub fn mount(app: &mut Tern) {
+	let slots = [
+		inbox::badge_button(app, inbox::Slot::Topbar),
+		inbox::badge_button(app, inbox::Slot::Tabbar),
+		None,
+	];
+	let sidebar = app.regions.sidebar;
+	for before in slots {
+		let parent = before.and_then(|b| app.ui.parent(b)).unwrap_or(sidebar);
+		let ui = &mut app.ui;
+		let pill = ui!(ui, parent =>
+			<button class="tn-up" aria-label="Restart to update" on:click={|app: &mut Tern, _| restart(app)}>
+				<i:download/><span class="lbl">"Restart to update"</span>
+			</button>
+		)
+		.root;
+		if before.is_some() {
+			ui.insert_before(parent, pill, before);
+		}
+		app.update.pills.push(pill);
+	}
+}
+
+/// Starts the updater in a gated desktop window (the account worker runs:
+/// [`super::gate::attach`]); elsewhere nothing.
+pub fn start(app: &mut Tern, wake: Wake) {
+	if app.update.updater.is_some() {
+		return;
+	}
+	let Some(access) = super::gate::access(app) else {
+		return;
+	};
+	let auto = app.session.settings.auto_update;
+	match Updater::start(access, auto, wake) {
+		Ok(updater) => {
+			app.update.updater = Some(updater);
+			app.update.auto = auto;
+			sync(app);
+		},
+		Err(e) => eprintln!("tern: cannot start the updater: {e}"),
+	}
+}
+
+/// Applies what the updater reported since the last poll.
+pub fn poll(app: &mut Tern) {
+	if let Some(status) = app.update.updater.as_ref().and_then(Updater::poll) {
+		apply(app, status);
+	}
+}
+
+/// Takes `status` in: announces a release the first time it is pending,
+/// answers a check the user asked for once it settles, and shows it.
+fn apply(app: &mut Tern, status: Status) {
+	let settled = !matches!(status, Status::Checking | Status::Downloading { .. });
+	app.update.status = Some(status);
+	let fresh = app
+		.update
+		.status
+		.as_ref()
+		.and_then(Status::pending)
+		.filter(|release| {
+			app.update.asked || app.update.announced.as_deref() != Some(release.id.as_str())
+		});
+	if let Some(release) = fresh.cloned() {
+		app.update.asked = false;
+		announce(app, &release);
+	} else if settled && std::mem::take(&mut app.update.asked) {
+		answer(app);
+	}
+	sync(app);
+}
+
+/// The "Update ready" toast, with Restart.
+fn announce(app: &mut Tern, release: &Release) {
+	app.update.announced = Some(release.id.clone());
+	stencil_kit::toast_action(
+		&mut app.ui,
+		ToastLevel::Info,
+		"Update ready",
+		&format!("Tern {} installs when you quit", release.label()),
+		"Restart",
+		"",
+		restart,
+	);
+}
+
+/// Answers Check for Updates with where the update stands.
+fn answer(app: &mut Tern) {
+	let (level, text, sub) = match app.update.status.clone() {
+		None => (
+			ToastLevel::Info,
+			"Tern can't check for updates",
+			String::from("Updates are off in this window"),
+		),
+		Some(Status::Idle { .. }) => (ToastLevel::Info, "Tern is up to date", this_build()),
+		Some(Status::Failed(message)) => (ToastLevel::Error, "Couldn't check for updates", message),
+		Some(Status::Unsupported(message)) => (ToastLevel::Info, "Updates aren't available", message),
+		Some(Status::Ready(release) | Status::Installed(release)) => {
+			announce(app, &release);
+			return;
+		},
+		Some(Status::Checking | Status::Downloading { .. }) => return,
+	};
+	stencil_kit::toast_level(&mut app.ui, level, text, &sub);
+}
+
+/// Check for Updates: asks the updater now and answers once it settles;
+/// a build already pending, or none that could be, answers at once.
+pub fn check(app: &mut Tern) {
+	let busy = matches!(app.update.status, Some(Status::Checking | Status::Downloading { .. }));
+	let settled = matches!(
+		app.update.status,
+		Some(Status::Unsupported(_) | Status::Ready(_) | Status::Installed(_))
+	);
+	if !settled && let Some(updater) = &app.update.updater {
+		updater.check();
+		app.update.asked = true;
+	} else if busy && app.update.updater.is_none() {
+		// A scenario's status: the next one it puts in place answers.
+		app.update.asked = true;
+	} else {
+		answer(app);
+	}
+}
+
+/// Restart to Update: installs the ready build, starts it and quits.
+pub fn restart(app: &mut Tern) {
+	if app.update.updater.is_none() {
+		// A scenario's status: nothing on disk to install.
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Tern can't restart to update",
+			"Updates are off in this window",
+		);
+		return;
+	}
+	if let Err(message) = update::install() {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			"Couldn't install the update",
+			&message,
+		);
+		return;
+	}
+	app.update.relaunch = true;
+	app.quit = true;
+	app.render();
+}
+
+/// The window quits, its unsaved text journaled: a build downloaded
+/// meanwhile installs, and after Restart to Update the installed Tern
+/// starts (only now, so it finds everything this window kept).
+pub fn quitting(app: &Tern) {
+	if let Err(message) = update::install() {
+		eprintln!("tern: cannot install the update: {message}");
+	}
+	if app.update.relaunch
+		&& let Err(message) = update::relaunch()
+	{
+		eprintln!("tern: {message}");
+	}
+}
+
+/// Whether the window updates: a running updater, or a scenario's status.
+pub const fn applies(app: &Tern) -> bool {
+	app.update.updater.is_some() || app.update.status.is_some()
+}
+
+/// The release a restart would bring, when there is one.
+pub fn pending(app: &Tern) -> Option<&Release> {
+	app.update.status.as_ref().and_then(Status::pending)
+}
+
+/// This build: `0.1.0 (abc1234)`, or `0.1.0 · Development build` without a
+/// baked commit.
+pub fn this_build() -> String {
+	let version = env!("CARGO_PKG_VERSION");
+	update::commit().map_or_else(
+		|| format!("{version} · Development build"),
+		|commit| format!("{version} ({})", update::short(commit)),
+	)
+}
+
+/// Brings the chrome in step: the pills and the menu bar with the pending
+/// release, the updater with the Update automatically setting, and the
+/// open Updates section with the status.
+pub fn sync(app: &mut Tern) {
+	let auto = app.session.settings.auto_update;
+	if app.update.auto != auto
+		&& let Some(updater) = &app.update.updater
+	{
+		updater.set_auto(auto);
+		app.update.auto = auto;
+	}
+	let html = app.ui.root();
+	let show = pending(app).is_some() && !super::gate::is_shown(app);
+	app.ui.toggle_class(html, "tn-update", show);
+	let shown = (applies(app), pending(app).map(Release::label));
+	if app.update.shown != shown {
+		let title = shown
+			.1
+			.as_ref()
+			.map_or_else(String::new, |l| format!("Tern {l} is ready · Restart to update"));
+		for &pill in &app.update.pills {
+			app.ui.set_attr(pill, "title", title.clone());
+		}
+		app.update.shown = shown;
+		app.bar.set_bar(super::window::menu_bar(app));
+	}
+	sync_rows(app);
+}
+
+/// Where the update stands, for the status line: a tone class, an icon and
+/// the words.
+fn describe(app: &Tern) -> (&'static str, Icon, String) {
+	match &app.update.status {
+		None if app.update.updater.is_none() => {
+			("", Icon::Info, String::from("Off in headless runs"))
+		},
+		None | Some(Status::Idle { checked: 0 }) => {
+			("", Icon::Clock, String::from("Not checked yet"))
+		},
+		Some(Status::Idle { checked }) => (
+			"ok",
+			Icon::Check,
+			format!("Up to date · checked {}", ago(crate::account::now(), *checked)),
+		),
+		Some(Status::Checking) => ("", Icon::Fetch, String::from("Checking for updates…")),
+		Some(Status::Downloading { release, received, total }) => {
+			let words = match received.saturating_mul(100).checked_div(*total) {
+				Some(percent) => format!("Downloading {} · {}%", release.label(), percent.min(100)),
+				None => format!("Downloading {}…", release.label()),
+			};
+			("", Icon::Download, words)
+		},
+		Some(Status::Ready(release) | Status::Installed(release)) => {
+			("ok", Icon::Download, format!("{} is ready — restart to update", release.label()))
+		},
+		Some(Status::Failed(message)) => ("warn", Icon::Warn, message.clone()),
+		Some(Status::Unsupported(message)) => ("", Icon::Info, message.clone()),
+	}
+}
+
+/// How long ago Unix second `then` was at `now`: `just now`, `5 min ago`,
+/// `3 h ago`, `2 days ago`.
+fn ago(now: u64, then: u64) -> String {
+	match now.saturating_sub(then) {
+		0..60 => String::from("just now"),
+		s @ 60..3_600 => format!("{} min ago", s / 60),
+		s @ 3_600..86_400 => format!("{} h ago", s / 3_600),
+		s if s < 2 * 86_400 => String::from("yesterday"),
+		s => format!("{} days ago", s / 86_400),
+	}
+}
+
+/// Preferences › General › Updates: the status line, this build with the
+/// Check or Restart button, and Update automatically.
+pub fn section(app: &mut Tern) {
+	let sec = prefs_section(app, "Updates");
+	let ui = &mut app.ui;
+	let line = ui!(ui, sec => <div class="pf-status tn-up-line"/>).root;
+	let ctl = actions(
+		app,
+		sec,
+		&format!("Tern {}", this_build()),
+		"New builds come from build.stencil.so and install when you quit.",
+	);
+	let ui = &mut app.ui;
+	let button =
+		ui!(ui, ctl => <button class="btn sm" on:click={|app: &mut Tern, _| press(app)}/>).root;
+	switch(
+		app,
+		sec,
+		"Update automatically",
+		"Check every hour and download new builds in the background. Off, only Check for Updates \
+		 asks.",
+		|s| s.auto_update,
+		|s, v| s.auto_update = v,
+	);
+	app.update.rows = Some(Rows { line, button, shown: None });
+	sync_rows(app);
+}
+
+/// The Updates section's button: Restart to Update while a build is
+/// pending, else Check for Updates.
+fn press(app: &mut Tern) {
+	if pending(app).is_some() {
+		restart(app);
+	} else {
+		check(app);
+		sync(app);
+	}
+}
+
+/// Shows where the update stands in the open Updates section.
+fn sync_rows(app: &mut Tern) {
+	let Some((line, button)) = app.update.rows.as_ref().map(|r| (r.line, r.button)) else {
+		return;
+	};
+	if !app.ui.contains(line) || !app.ui.contains(button) {
+		app.update.rows = None;
+		return;
+	}
+	let (tone, icon, words) = describe(app);
+	let restart = pending(app).is_some();
+	let key = (words.clone(), restart);
+	if app.update.rows.as_ref().and_then(|r| r.shown.as_ref()) == Some(&key) {
+		return;
+	}
+	let ui = &mut app.ui;
+	ui.clear_children(line);
+	ui.toggle_class(line, "ok", tone == "ok");
+	ui.toggle_class(line, "warn", tone == "warn");
+	Component::<Tern>::mount(icon, ui, line);
+	ui!(ui, line => <span class="tn-up-say">{words}</span>);
+	let (icon, label) = if restart {
+		(Icon::Download, "Restart to Update")
+	} else {
+		(Icon::Fetch, "Check for Updates")
+	};
+	ui.clear_children(button);
+	Component::<Tern>::mount(icon, ui, button);
+	ui.append_text(button, label);
+	app.update.rows = Some(Rows { line, button, shown: Some(key) });
+}
+
+/// The update for `state`.
+pub fn state(app: &Tern) -> Value {
+	let v = &app.update;
+	let (name, release, received, total, message) = match &v.status {
+		None if v.updater.is_none() => ("off", None, None, None, None),
+		None => ("idle", None, None, None, None),
+		Some(Status::Idle { .. }) => ("idle", None, None, None, None),
+		Some(Status::Checking) => ("checking", None, None, None, None),
+		Some(Status::Downloading { release, received, total }) => {
+			("downloading", Some(release), Some(*received), Some(*total), None)
+		},
+		Some(Status::Ready(release)) => ("ready", Some(release), None, None, None),
+		Some(Status::Installed(release)) => ("installed", Some(release), None, None, None),
+		Some(Status::Failed(message)) => ("failed", None, None, None, Some(message)),
+		Some(Status::Unsupported(message)) => ("unsupported", None, None, None, Some(message)),
+	};
+	json!({
+		"status": name,
+		"release": release.map(Release::label),
+		"received": received,
+		"total": total,
+		"message": message,
+		"asked": v.asked,
+		"announced": v.announced,
+	})
+}
+
+/// The `update` world command: puts a status in place as if the updater
+/// reported it (with a fixed release), without the network.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Script {
+	/// `update idle`: up to date, checked just now.
+	Idle,
+	/// `update checking`.
+	Checking,
+	/// `update downloading <percent>`.
+	Downloading(u8),
+	/// `update ready`: downloaded; the toast announces it.
+	Ready,
+	/// `update installed`: another window installed it.
+	Installed,
+	/// `update failed "<message>"`.
+	Failed(String),
+	/// `update unsupported "<message>"`.
+	Unsupported(String),
+}
+
+/// The fake release scenarios update to, and its size (bytes).
+fn sample() -> (Release, u64) {
+	let release = Release {
+		id:         String::from("20260930-120000-abcdef0"),
+		version:    String::from("0.2.0"),
+		commit:     String::from("abcdef0123456789"),
+		created_at: String::from("2026-09-30T12:00:00Z"),
+	};
+	(release, 48_000_000)
+}
+
+impl Script {
+	/// Parses the words after `update`.
+	///
+	/// # Errors
+	/// An unknown status, a percent over 100, or `failed`/`unsupported`
+	/// without a message.
+	pub fn parse(words: &[&str]) -> Result<Self, String> {
+		let rest = words
+			.get(1..)
+			.map(|w| w.join(" "))
+			.filter(|w| !w.trim().is_empty());
+		let message = |what: &str| {
+			rest
+				.clone()
+				.ok_or_else(|| format!("update {what} takes a message"))
+		};
+		match words.first().copied() {
+			Some("idle") => Ok(Self::Idle),
+			Some("checking") => Ok(Self::Checking),
+			Some("downloading") => rest
+				.as_deref()
+				.and_then(|p| p.trim().trim_end_matches('%').parse::<u8>().ok())
+				.filter(|&p| p <= 100)
+				.map(Self::Downloading)
+				.ok_or_else(|| String::from("update downloading takes a percent (0–100)")),
+			Some("ready") => Ok(Self::Ready),
+			Some("installed") => Ok(Self::Installed),
+			Some("failed") => message("failed").map(Self::Failed),
+			Some("unsupported") => message("unsupported").map(Self::Unsupported),
+			_ => Err(String::from(
+				"update takes idle, checking, downloading <percent>, ready, installed, failed \
+				 \"<message>\" or unsupported \"<message>\"",
+			)),
+		}
+	}
+
+	/// Puts the status in place and settles.
+	///
+	/// # Errors
+	/// None: every status applies.
+	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		let (release, size) = sample();
+		let status = match self {
+			Self::Idle => Status::Idle { checked: crate::account::now() },
+			Self::Checking => Status::Checking,
+			Self::Downloading(percent) => {
+				Status::Downloading { release, received: size / 100 * u64::from(*percent), total: size }
+			},
+			Self::Ready => Status::Ready(release),
+			Self::Installed => Status::Installed(release),
+			Self::Failed(message) => Status::Failed(message.clone()),
+			Self::Unsupported(message) => Status::Unsupported(message.clone()),
+		};
+		apply(app, status);
+		app.render();
+		Ok(Settle::After(450.0))
+	}
+}
+
+impl fmt::Display for Script {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Idle => write!(f, "update idle"),
+			Self::Checking => write!(f, "update checking"),
+			Self::Downloading(percent) => write!(f, "update downloading {percent}"),
+			Self::Ready => write!(f, "update ready"),
+			Self::Installed => write!(f, "update installed"),
+			Self::Failed(message) => write!(f, "update failed {message:?}"),
+			Self::Unsupported(message) => write!(f, "update unsupported {message:?}"),
+		}
+	}
+}

@@ -9,9 +9,9 @@
 //! default width.
 //!
 //! Pages: General (shell, agent command, where new tabs start, copy on
-//! select, the Files pane, auto-save), Appearance (the theme gallery with
-//! live preview, appearance, font size, contrast correction, interface
-//! style, program colours;
+//! select, the Files pane, auto-save, updates), Appearance (the theme
+//! gallery with live preview, appearance, font size, contrast correction,
+//! interface style, program colours;
 //! [`appearance`]), Terminal (native program surfaces, the native prompt and
 //! its style picker with rendered samples ([`prompt`]), the built-in profile),
 //! Keyboard (every shortcut, read off the bindings; [`keyboard`]), Sessions

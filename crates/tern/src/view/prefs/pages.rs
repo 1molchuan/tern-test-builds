@@ -12,7 +12,8 @@ use crate::{
 	view::commands::Command,
 };
 
-/// General: the shell, the agent command, new tabs, selection.
+/// General: the shell, the agent command, new tabs, selection, the Files
+/// pane, saving and (desktop) updates.
 pub fn general(app: &mut Tern) {
 	let sec = section(app, "Shell");
 	text(
@@ -137,6 +138,9 @@ pub fn general(app: &mut Tern) {
 			Steps { min: 250, max: 10_000, step: 250, unit: "ms", zero: None },
 		);
 	}
+
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	crate::view::update::section(app);
 }
 
 /// The auto-save choices the segmented control shows (the delay has its

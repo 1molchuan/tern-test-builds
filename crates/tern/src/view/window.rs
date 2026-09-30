@@ -14,7 +14,8 @@
 //! On Linux every tab is a window of its own ([`super::tabwindows`]).
 
 use stencil_platform::{
-	Accelerator, Action, Backdrop, Event, Host, Material, Menu, Role, Size, Submenu, WindowOptions,
+	Accelerator, Action, Backdrop, Chrome, Event, Host, Material, Menu, Role, Size, Submenu,
+	WindowOptions,
 };
 use stencil_ui::{InputEvent, Ui};
 use stencil_window::{
@@ -26,6 +27,8 @@ use crate::settings;
 
 /// The menu bar's Settings… item.
 const SETTINGS_ITEM: &str = "settings";
+/// The app menu's Check for Updates… / Restart to Update item.
+const UPDATE_ITEM: &str = "update";
 /// The View menu's Files item (⌃⌘E).
 const FILES_ITEM: &str = "view.files";
 /// The View menu's Reveal Active File item.
@@ -55,9 +58,13 @@ pub fn options() -> WindowOptions {
 		background: stencil_color::Rgba::TRANSPARENT,
 		titlebar_height: 56.0,
 		traffic_lights_x: 18.0,
-		// An iOS window has no desktop behind it to blur, and Wayland no
-		// standard blur behind a window: both stay opaque.
-		material: (!cfg!(any(target_os = "ios", target_os = "linux"))).then_some(Material::Hud),
+		// An iOS window has no desktop behind it. Elsewhere the material is
+		// macOS's vibrancy, Windows' Acrylic, or on Linux a translucent
+		// surface the compositor blurs where it can.
+		material: (!cfg!(target_os = "ios")).then_some(Material::Hud),
+		// The topbar is the title bar everywhere: Linux and Windows get
+		// Tern's own window controls ([`super::csd`]).
+		chrome: Chrome::Client,
 		..WindowOptions::default()
 	}
 }
@@ -91,16 +98,20 @@ fn backdrop(s: &settings::Settings) -> Backdrop {
 	}
 }
 
-/// The macOS menu bar: the platform's standard one with Settings… in the
-/// app menu (elsewhere none: its keys are `keys`'s). Items show their
-/// command's chord in the keymap. `files`: the Files pane shows (its View
-/// item reads Hide Files, checked).
-pub fn menu_bar(files: bool) -> Option<Menu> {
+/// The macOS menu bar (elsewhere none: its keys are `keys`'s).
+///
+/// The platform's standard one with Check for Updates… (Restart to Update
+/// while a build is pending) and Settings… in the app menu. Items show
+/// their command's chord in the keymap. The View menu's Files item reads
+/// Hide Files, checked, while the pane shows.
+pub fn menu_bar(app: &Tern) -> Option<Menu> {
+	let files = super::files::is_open(app);
 	cfg!(target_os = "macos").then(|| {
 		let settings =
 			with_keys(Action::new(SETTINGS_ITEM, Command::Preferences.label()), Command::Preferences);
+		let app_menu = update_item(app).map_or_else(Menu::new, |update| Menu::new().item(update));
 		Menu::new()
-			.item(Submenu::app_menu(Menu::new().item(settings)))
+			.item(Submenu::app_menu(app_menu.item(settings)))
 			.submenu(
 				"&File",
 				Menu::new()
@@ -125,6 +136,24 @@ pub fn menu_bar(files: bool) -> Option<Menu> {
 			)
 			.item(Submenu::window_menu())
 	})
+}
+
+/// The app menu's Check for Updates… item, reading Restart to Update while
+/// a build is pending; none where the window doesn't update.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn update_item(app: &Tern) -> Option<Action> {
+	let label = if super::update::pending(app).is_some() {
+		"Restart to Update"
+	} else {
+		"Check for Updates…"
+	};
+	super::update::applies(app).then(|| Action::new(UPDATE_ITEM, label))
+}
+
+/// The web client and iOS don't update themselves.
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+const fn update_item(_app: &Tern) -> Option<Action> {
+	None
 }
 
 /// Menu item `item` with `command`'s first chord in the keymap, when it has
@@ -162,6 +191,12 @@ impl Doc for Tern {
 		}
 		if id == SETTINGS_ITEM {
 			Command::Preferences.run(self);
+		} else if id == UPDATE_ITEM {
+			if Command::RestartToUpdate.available(self) {
+				Command::RestartToUpdate.run(self);
+			} else {
+				Command::CheckForUpdates.run(self);
+			}
 		} else if id == FILES_ITEM {
 			Command::Files.run(self);
 		} else if id == REVEAL_ITEM {
@@ -188,7 +223,10 @@ impl Doc for Tern {
 	fn waker(&mut self, wake: Wake) {
 		self.files.set_wake(wake.clone());
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		super::gate::attach(self, wake.clone());
+		{
+			super::gate::attach(self, wake.clone());
+			super::update::start(self, wake.clone());
+		}
 		self.launch = Launch { wake: Some(wake), frames: 0 };
 	}
 
@@ -290,6 +328,10 @@ impl Doc for Tern {
 		// Before the window brings the web views in step.
 		super::browser::sync(self);
 		super::automation::sync(self, host);
+		#[cfg(any(target_os = "linux", windows))]
+		if super::csd::apply(self, host) {
+			return;
+		}
 		#[cfg(target_os = "linux")]
 		super::tabwindows::sync(self, host);
 		if self.quit {
@@ -297,6 +339,8 @@ impl Doc for Tern {
 			crate::filetree::save_state(&mut self.session);
 			if !self.session.files.headless {
 				self.session.files.store.flush_due(true);
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				super::update::quitting(self);
 			}
 			host.quit();
 		}

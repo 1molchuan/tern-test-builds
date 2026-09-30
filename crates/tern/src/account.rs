@@ -24,9 +24,18 @@
 //! claims without a token (the gate shows who is waitlisted),
 //! `invalid_grant` deletes the blob, and network or server errors keep the
 //! session (offline never locks anyone out) until the next launch.
+//!
+//! Stencil services (the updater's `build.stencil.so`) take an access
+//! token: [`Access::token`] asks the worker for one, which it gets by the
+//! same refresh (reporting its [`Check`] like a launch check). Every window
+//! is a process of its own sharing the one stored session, and the issuer
+//! revokes the whole grant when a refresh token is spent twice, so each
+//! refresh (and each sign-in or sign-out) runs under an exclusive lock
+//! file beside the settings and reloads the session under it.
 
 use std::{
 	fmt::Write as _,
+	fs::File,
 	io::{self, Read, Write as _},
 	net::{Ipv4Addr, TcpListener, TcpStream},
 	sync::{
@@ -79,8 +88,12 @@ const MAX_REQUEST: usize = 16 * 1024;
 /// How often the waiting listener looks at the clock and the cancel flag.
 const ACCEPT_POLL: Duration = Duration::from_millis(100);
 
-/// `User-Agent` of Tern's requests to the issuer.
+/// `User-Agent` of Tern's requests to Stencil.
 const USER_AGENT: &str = concat!("Tern/", env!("CARGO_PKG_VERSION"));
+
+/// The lock file beside the settings that serializes session changes
+/// across Tern's processes.
+const LOCK_FILE: &str = "account.lock";
 
 /// The issuer origin: [`AUTH_URL_ENV`] when set, else [`DEFAULT_ORIGIN`];
 /// without a trailing slash.
@@ -161,7 +174,9 @@ impl Stored {
 	/// keeps at most 2560 bytes).
 	pub fn save(&self, secrets: &Secrets) -> Result<(), String> {
 		let json = serde_json::to_vec(self).map_err(|e| e.to_string())?;
-		secrets.set(SECRET_ACCOUNT, &json).map_err(|e| e.to_string())
+		secrets
+			.set(SECRET_ACCOUNT, &json)
+			.map_err(|e| e.to_string())
 	}
 
 	/// Deletes the stored session.
@@ -195,6 +210,8 @@ pub fn now() -> u64 {
 /// What the token endpoint answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tokens {
+	/// The access token Stencil services take as a bearer.
+	pub access_token:  Option<String>,
 	/// The new refresh token (rotated on every refresh).
 	pub refresh_token: Option<String>,
 	/// The claims of the `id_token`, when one came.
@@ -266,26 +283,42 @@ pub fn claims(id_token: &str) -> Result<Account, String> {
 		.map_err(|e| format!("The id_token's payload is not base64url: {e}"))?;
 	let json: Value = serde_json::from_slice(&bytes)
 		.map_err(|e| format!("The id_token's payload is not JSON: {e}"))?;
-	let text = |key: &str| json.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+	let text = |key: &str| {
+		json
+			.get(key)
+			.and_then(Value::as_str)
+			.unwrap_or_default()
+			.to_owned()
+	};
 	let sub = text("sub");
 	if sub.is_empty() {
 		return Err(String::from("The id_token names no account (sub)"));
 	}
-	Ok(Account { sub, username: text("preferred_username"), name: text("name"), email: text("email") })
+	Ok(Account {
+		sub,
+		username: text("preferred_username"),
+		name: text("name"),
+		email: text("email"),
+	})
 }
 
-/// The HTTP agent for the issuer: native TLS with the platform's trust
-/// store, [`HTTP_TIMEOUT`] per request, non-2xx statuses as responses.
-fn http_agent() -> ureq::Agent {
+/// The HTTP agent for Stencil (the issuer, the updater): native TLS with
+/// the platform's trust store, connecting within 10 s, non-2xx statuses as
+/// responses, redirects not followed. `total` bounds each request, headers
+/// and body (`None`: only the body, within an hour: a download).
+pub(crate) fn http_agent(total: Option<Duration>) -> ureq::Agent {
 	let tls = TlsConfig::builder()
 		.provider(TlsProvider::NativeTls)
 		.root_certs(RootCerts::PlatformVerifier)
 		.build();
 	ureq::Agent::config_builder()
 		.tls_config(tls)
-		.timeout_global(Some(HTTP_TIMEOUT))
-		.timeout_connect(Some(HTTP_TIMEOUT.min(Duration::from_secs(10))))
+		.timeout_global(total)
+		.timeout_connect(Some(Duration::from_secs(10)))
+		.timeout_recv_response(Some(HTTP_TIMEOUT))
+		.timeout_recv_body(total.is_none().then_some(Duration::from_hours(1)))
 		.http_status_as_error(false)
+		.max_redirects(0)
 		.user_agent(USER_AGENT)
 		.build()
 		.into()
@@ -298,7 +331,7 @@ fn post(origin: &str, path: &str, form: &[(&str, &str)]) -> Result<(u16, Vec<u8>
 		.map(|(k, v)| format!("{}={}", encode(k), encode(v)))
 		.collect::<Vec<_>>()
 		.join("&");
-	let mut response = http_agent()
+	let mut response = http_agent(Some(HTTP_TIMEOUT))
 		.post(format!("{origin}{path}"))
 		.header("Content-Type", "application/x-www-form-urlencoded")
 		.header("Accept", "application/json")
@@ -331,14 +364,19 @@ fn token_request(origin: &str, form: &[(&str, &str)]) -> Result<Tokens, TokenErr
 		Some(token) => Some(claims(&token).map_err(TokenError::Transient)?),
 		None => None,
 	};
-	Ok(Tokens { refresh_token: text("refresh_token"), account })
+	Ok(Tokens { access_token: text("access_token"), refresh_token: text("refresh_token"), account })
 }
 
 /// Trades an authorization `code` for tokens.
 ///
 /// # Errors
 /// See [`TokenError`].
-pub fn exchange(origin: &str, code: &str, redirect: &str, verifier: &str) -> Result<Tokens, TokenError> {
+pub fn exchange(
+	origin: &str,
+	code: &str,
+	redirect: &str,
+	verifier: &str,
+) -> Result<Tokens, TokenError> {
 	token_request(origin, &[
 		("grant_type", "authorization_code"),
 		("code", code),
@@ -389,7 +427,8 @@ pub fn authorize_url(
 	prompt_login: bool,
 ) -> String {
 	let mut url = format!(
-		"{origin}/oauth/authorize?response_type=code&client_id={CLIENT_ID}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256",
+		"{origin}/oauth/authorize?response_type=code&client_id={CLIENT_ID}&redirect_uri={}&scope={}&\
+		 state={}&code_challenge={}&code_challenge_method=S256",
 		encode(redirect),
 		encode(SCOPE),
 		encode(state),
@@ -509,7 +548,8 @@ impl Flow {
 				Some(SignIn::Waitlisted)
 			},
 			Callback::Error { code, description } => {
-				let message = description.unwrap_or_else(|| format!("The sign-in server answered {code}."));
+				let message =
+					description.unwrap_or_else(|| format!("The sign-in server answered {code}."));
 				respond_page(&mut stream, "400 Bad Request", "Couldn't sign in to Tern", &message);
 				Some(SignIn::Failed(message))
 			},
@@ -538,8 +578,16 @@ impl Flow {
 			return SignIn::Failed(message);
 		};
 		let stored = Stored { refresh_token: Some(refresh_token), account, checked: now() };
-		let saved = stored.save(secrets).err();
-		respond_page(stream, "200 OK", "Signed in to Tern", "You can close this tab and go back to Tern.");
+		let saved = {
+			let _lock = session_lock();
+			stored.save(secrets).err()
+		};
+		respond_page(
+			stream,
+			"200 OK",
+			"Signed in to Tern",
+			"You can close this tab and go back to Tern.",
+		);
 		SignIn::SignedIn { account: stored.account, saved }
 	}
 }
@@ -617,7 +665,10 @@ fn read_request(stream: &mut TcpStream) -> Option<(String, String)> {
 	let mut words = line.split(' ');
 	let method = words.next()?.to_owned();
 	let target = words.next()?.to_owned();
-	words.next()?.starts_with("HTTP/").then_some((method, target))
+	words
+		.next()?
+		.starts_with("HTTP/")
+		.then_some((method, target))
 }
 
 /// Writes a complete response and closes.
@@ -629,7 +680,11 @@ fn respond(stream: &mut TcpStream, status: &str, headers: &[(&str, &str)], body:
 	for (name, value) in headers {
 		let _ = write!(out, "{name}: {value}\r\n");
 	}
-	if !body.is_empty() && !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("Content-Type")) {
+	if !body.is_empty()
+		&& !headers
+			.iter()
+			.any(|(n, _)| n.eq_ignore_ascii_case("Content-Type"))
+	{
 		out.push_str("Content-Type: text/plain; charset=utf-8\r\n");
 	}
 	out.push_str("\r\n");
@@ -649,17 +704,17 @@ fn page(title: &str, message: &str) -> String {
 	let (title, message) = (escape(title), escape(message));
 	format!(
 		"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport \
-		 content=\"width=device-width\"><title>{title}</title><style>\
-		 :root{{color-scheme:light dark}}\
-		 body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#efefec;color:#171717;\
-		 font:14px/1.5 -apple-system,BlinkMacSystemFont,\"Segoe UI\",system-ui,sans-serif}}\
-		 main{{max-width:380px;padding:28px 30px;border-radius:16px;background:#fff;\
-		 box-shadow:0 0 0 1px rgba(0,0,0,.06),0 24px 60px -24px rgba(0,0,0,.25);text-align:center}}\
-		 h1{{margin:0 0 6px;font-size:17px;font-weight:600;letter-spacing:-.014em}}\
-		 p{{margin:0;color:#666}}\
-		 @media (prefers-color-scheme:dark){{body{{background:#000;color:#ededed}}\
-		 main{{background:#0a0a0a;box-shadow:0 0 0 1px rgba(255,255,255,.1)}}p{{color:#a1a1a1}}}}\
-		 </style><main><h1>{title}</h1><p>{message}</p></main></html>"
+		 content=\"width=device-width\"><title>{title}</title><style>:root{{color-scheme:light \
+		 dark}}body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#efefec;\
+		 color:#171717;font:14px/1.5 -apple-system,BlinkMacSystemFont,\"Segoe \
+		 UI\",system-ui,sans-serif}}main{{max-width:380px;padding:28px \
+		 30px;border-radius:16px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.06),0 24px 60px \
+		 -24px rgba(0,0,0,.25);text-align:center}}h1{{margin:0 0 \
+		 6px;font-size:17px;font-weight:600;letter-spacing:-.014em}}p{{margin:0;color:#666}}@media \
+		 (prefers-color-scheme:dark){{body{{background:#000;color:#ededed}}main{{background:#0a0a0a;\
+		 box-shadow:0 0 0 1px \
+		 rgba(255,255,255,.1)}}p{{color:#a1a1a1}}}}</style><main><h1>{title}</h1><p>{message}</p></\
+		 main></html>"
 	)
 }
 
@@ -746,6 +801,17 @@ pub enum Check {
 	Unreachable(String),
 }
 
+/// What a check with nothing to show for it means, as [`Access::token`]'s
+/// error.
+fn no_token(check: &Check) -> String {
+	match check {
+		Check::Refreshed(_) => String::from("The sign-in server sent no access token."),
+		Check::Denied => String::from("This Stencil account has no Tern access."),
+		Check::SignedOut => String::from("Tern is signed out of Stencil."),
+		Check::Unreachable(message) => message.clone(),
+	}
+}
+
 /// What the worker reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -762,12 +828,53 @@ pub enum Event {
 
 /// Work for the worker, done in order.
 enum Job {
-	/// Refresh this session.
-	Check(Stored),
+	/// Refresh the stored session if no process did for [`CHECK_EVERY`].
+	Check,
+	/// Refresh the stored session and send the access token it brings.
+	Token(Sender<Result<String, String>>),
 	/// Wait for this sign-in.
 	SignIn(Flow),
 	/// Revoke and delete the stored session.
 	SignOut,
+}
+
+/// Asks the account worker for access tokens from another thread (the
+/// updater's); it lives as long as the worker does.
+#[derive(Clone, Debug)]
+pub struct Access(Sender<Job>);
+
+impl Access {
+	/// A fresh access token: the worker refreshes the session (reporting
+	/// the [`Check`] to the window as a launch check would).
+	///
+	/// # Errors
+	/// Signed out, no Tern access, the issuer unreachable, the worker gone,
+	/// or no answer within `timeout` (a sign-in holds the worker while the
+	/// browser is out).
+	pub fn token(&self, timeout: Duration) -> Result<String, String> {
+		let (tx, rx) = mpsc::channel();
+		self
+			.0
+			.send(Job::Token(tx))
+			.map_err(|_| String::from("The account worker stopped."))?;
+		rx.recv_timeout(timeout)
+			.map_err(|_| String::from("The account worker is busy."))?
+	}
+
+	/// An `Access` whose worker answers every request with `token`.
+	#[cfg(test)]
+	pub(crate) fn fixed(token: &str) -> Self {
+		let (jobs, rx) = mpsc::channel();
+		let token = token.to_owned();
+		std::thread::spawn(move || {
+			for job in rx {
+				if let Job::Token(reply) = job {
+					let _ = reply.send(Ok(token.clone()));
+				}
+			}
+		});
+		Self(jobs)
+	}
 }
 
 /// The account worker: one thread doing the secret store and network work
@@ -795,9 +902,15 @@ impl Worker {
 		Ok(Self { jobs, events })
 	}
 
-	/// Refreshes `stored` (the launch check).
-	pub fn check(&self, stored: Stored) {
-		let _ = self.jobs.send(Job::Check(stored));
+	/// Refreshes the stored session unless another window did within
+	/// [`CHECK_EVERY`] (the launch check).
+	pub fn check(&self) {
+		let _ = self.jobs.send(Job::Check);
+	}
+
+	/// A handle other threads get access tokens through.
+	pub fn access(&self) -> Access {
+		Access(self.jobs.clone())
 	}
 
 	/// Waits for sign-in `flow` to finish.
@@ -820,7 +933,12 @@ impl Worker {
 fn work(jobs: &Receiver<Job>, events: &Sender<Event>, secrets: &Secrets, wake: &Wake) {
 	for job in jobs {
 		let event = match job {
-			Job::Check(stored) => Event::Checked(check(&origin(), secrets, stored)),
+			Job::Check => Event::Checked(check(&origin(), secrets, false).0),
+			Job::Token(reply) => {
+				let (check, token) = check(&origin(), secrets, true);
+				let _ = reply.send(token.ok_or_else(|| no_token(&check)));
+				Event::Checked(check)
+			},
 			Job::SignIn(flow) => Event::SignIn { flow: flow.id, outcome: flow.run(secrets) },
 			Job::SignOut => {
 				sign_out(&origin(), secrets);
@@ -834,13 +952,43 @@ fn work(jobs: &Receiver<Job>, events: &Sender<Event>, secrets: &Secrets, wake: &
 	}
 }
 
-/// Refreshes `stored` at `origin`, storing what it means first.
-fn check(origin: &str, secrets: &Secrets, stored: Stored) -> Check {
-	let Some(token) = stored.refresh_token.as_deref() else {
-		return Check::Denied;
+/// Holds [`LOCK_FILE`] exclusively until dropped, waiting for other
+/// processes; `None` (unlocked) when there is no settings directory or the
+/// lock cannot be taken.
+fn session_lock() -> Option<File> {
+	let dir = crate::settings::config_dir()?;
+	std::fs::create_dir_all(&dir).ok()?;
+	let file = File::options()
+		.create(true)
+		.truncate(false)
+		.write(true)
+		.open(dir.join(LOCK_FILE))
+		.ok()?;
+	file.lock().ok()?;
+	Some(file)
+}
+
+/// Refreshes the stored session at `origin` under the [`session_lock`],
+/// storing what it means first; with `token` false a session another
+/// process refreshed within [`CHECK_EVERY`] is taken as it is. The access
+/// token comes with a refresh.
+fn check(origin: &str, secrets: &Secrets, token: bool) -> (Check, Option<String>) {
+	let _lock = session_lock();
+	// Another process may have rotated, dropped or replaced it meanwhile.
+	let stored = match Stored::load(secrets) {
+		Ok(Some(stored)) => stored,
+		Ok(None) => return (Check::SignedOut, None),
+		Err(e) => return (Check::Unreachable(e), None),
 	};
-	match refresh(origin, token) {
+	let Some(refresh_token) = stored.refresh_token.as_deref() else {
+		return (Check::Denied, None);
+	};
+	if !token && !stored.is_stale(now()) {
+		return (Check::Refreshed(stored.account), None);
+	}
+	let check = match refresh(origin, refresh_token) {
 		Ok(tokens) => {
+			let access = tokens.access_token;
 			// The old token is spent: keep the new one before anything else.
 			let fresh = Stored {
 				refresh_token: tokens.refresh_token.or(stored.refresh_token),
@@ -850,7 +998,7 @@ fn check(origin: &str, secrets: &Secrets, stored: Stored) -> Check {
 			if let Err(e) = fresh.save(secrets) {
 				eprintln!("tern: cannot store the refreshed Stencil session: {e}");
 			}
-			Check::Refreshed(fresh.account)
+			return (Check::Refreshed(fresh.account), access);
 		},
 		Err(TokenError::Denied(_)) => {
 			let waitlisted = Stored { refresh_token: None, checked: now(), ..stored };
@@ -866,15 +1014,20 @@ fn check(origin: &str, secrets: &Secrets, stored: Stored) -> Check {
 			Check::SignedOut
 		},
 		Err(TokenError::Transient(message)) => Check::Unreachable(message),
-	}
+	};
+	(check, None)
 }
 
 /// Deletes the stored session, then revokes its token at `origin`.
 fn sign_out(origin: &str, secrets: &Secrets) {
-	let stored = Stored::load(secrets).ok().flatten();
-	if let Err(e) = Stored::delete(secrets) {
-		eprintln!("tern: cannot delete the Stencil session: {e}");
-	}
+	let stored = {
+		let _lock = session_lock();
+		let stored = Stored::load(secrets).ok().flatten();
+		if let Err(e) = Stored::delete(secrets) {
+			eprintln!("tern: cannot delete the Stencil session: {e}");
+		}
+		stored
+	};
 	if let Some(token) = stored.and_then(|s| s.refresh_token) {
 		revoke(origin, &token);
 	}
@@ -904,10 +1057,7 @@ mod tests {
 			parse_callback("GET", "/callback?error=server_error&state=s1", STATE),
 			Callback::Error { code: String::from("server_error"), description: None }
 		);
-		assert!(matches!(
-			parse_callback("GET", "/callback?state=s1", STATE),
-			Callback::Error { .. }
-		));
+		assert!(matches!(parse_callback("GET", "/callback?state=s1", STATE), Callback::Error { .. }));
 	}
 
 	#[test]
@@ -915,7 +1065,10 @@ mod tests {
 		assert_eq!(parse_callback("GET", "/favicon.ico", STATE), Callback::Other);
 		assert_eq!(parse_callback("POST", "/callback?code=x&state=s1", STATE), Callback::Other);
 		assert_eq!(parse_callback("GET", "/callbackx?code=x&state=s1", STATE), Callback::Other);
-		assert_eq!(parse_callback("GET", "/callback?code=x&state=s2", STATE), Callback::StateMismatch);
+		assert_eq!(
+			parse_callback("GET", "/callback?code=x&state=s2", STATE),
+			Callback::StateMismatch
+		);
 		assert_eq!(parse_callback("GET", "/callback?code=x", STATE), Callback::StateMismatch);
 		// An error with a foreign state must not end this sign-in either.
 		assert_eq!(
@@ -956,7 +1109,11 @@ mod tests {
 		let secrets = stencil_window::secrets();
 		let stored = Stored {
 			refresh_token: Some(String::from("rt")),
-			account:       Account { sub: String::from("u"), username: String::from("ada"), ..Account::default() },
+			account:       Account {
+				sub: String::from("u"),
+				username: String::from("ada"),
+				..Account::default()
+			},
 			checked:       1_000_000,
 		};
 		stored.save(&secrets).expect("save");
