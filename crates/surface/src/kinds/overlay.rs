@@ -298,6 +298,7 @@ fn sheet_icon(role: &str) -> Option<Icon> {
 		"planReview" => "list-checks",
 		"ask" => "message",
 		"context" => "layers",
+		"jobs" => "job",
 		_ => return None,
 	};
 	icons::named(name)
