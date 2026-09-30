@@ -1277,4 +1277,8 @@ impl Link for PaneLink {
 	fn exit_status(&mut self) -> Option<i32> {
 		self.shared.exits.lock().get(&self.pane).copied()
 	}
+
+	fn clear(&mut self) {
+		self.shared.send(&Request::Clear { pane: self.pane });
+	}
 }

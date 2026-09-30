@@ -45,8 +45,6 @@ const LONG_COMMAND: Duration = Duration::from_secs(5);
 /// How far one keyboard resize step moves a divider (fraction of the
 /// split's area).
 pub const RESIZE_STEP: f32 = 0.05;
-/// Clears the screen and scrollback when fed to a screen (ED 2, ED 3, home).
-const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
 
 /// How far to move a pane's view through its scrollback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1168,11 +1166,11 @@ impl Session {
 	}
 
 	/// Clears pane `id`'s screen and scrollback and has the shell redraw its
-	/// prompt (^L).
+	/// prompt (^L); a daemon's pane is cleared there, for every window.
 	pub fn clear(&mut self, id: u64) {
 		if let Some(term) = self.pane_mut(id).and_then(|p| p.term.as_mut()) {
-			term.respond(|screen| screen.feed(CLEAR));
-			term.write(b"\x0c");
+			term.clear();
+			term.pump();
 			self.touch();
 		}
 	}
@@ -2497,6 +2495,8 @@ mod tests {
 		fn exit_status(&mut self) -> Option<i32> {
 			None
 		}
+
+		fn clear(&mut self) {}
 	}
 
 	#[test]

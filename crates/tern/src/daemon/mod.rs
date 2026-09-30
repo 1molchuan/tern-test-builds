@@ -50,8 +50,10 @@
 //!
 //! Windows send input ([`Request::Input`](wire::Request::Input)), start and
 //! end programs (`Spawn`, `Kill`: closing a tab or session kills its
-//! programs; closing a window only disconnects), publish the structure
-//! (`Layout`, relayed to the other windows so they stay live) and the theme.
+//! programs; closing a window only disconnects), clear a pane (`Clear`: the
+//! daemon's screen and every window's, through the pane's output), publish
+//! the structure (`Layout`, relayed to the other windows so they stay live)
+//! and the theme.
 //! Sizes follow the window focused last: a window that gains focus says
 //! [`Request::Focus`](wire::Request::Focus) and resends its sizes, and the
 //! daemon ignores resizes from any other window.

@@ -108,6 +108,30 @@ fn program_output_reaches_the_screen_and_exit_is_reported() {
 }
 
 #[test]
+fn a_clear_reaches_mirrors_after_the_output_before_it() {
+	let dir = std::env::temp_dir();
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &["-c", "seq 1 30; exec cat"], &dir, 20, 5, || {}).unwrap();
+	let mut mirror = Screen::new(20, 5);
+	let mut tee = Vec::new();
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while !screen_text(&term).contains("30") {
+		assert!(Instant::now() < deadline, "{}", screen_text(&term));
+		term.pump_tee(&mut tee);
+		thread::sleep(Duration::from_millis(20));
+	}
+	assert!(term.screen().history_len() > 0);
+	term.clear();
+	term.pump_tee(&mut tee);
+	mirror.feed(&tee);
+	for screen in [term.screen(), &mirror] {
+		assert_eq!(screen.history_len(), 0);
+		let text: String = (0..5).flat_map(|row| screen.runs(row)).map(|run| run.text).collect();
+		assert!(!text.contains("30"), "{text}");
+	}
+}
+
+#[test]
 fn written_input_runs_in_the_shell() {
 	let dir = std::env::temp_dir();
 	let mut term = Terminal::spawn_command("/bin/sh", &[], &dir, 60, 10, || {}).unwrap();

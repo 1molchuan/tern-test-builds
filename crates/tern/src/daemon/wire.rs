@@ -20,11 +20,10 @@ use stencil_term::{
 use super::identity::{Hop, Identity, Method};
 use crate::browse::Entry;
 
-/// The protocol version a window and the daemon must share (7: command
-/// lenses and native completion, [`Request::Surfaces`]' `lenses`/`complete`
-/// flags; an older daemon spawns panes without `TERN_LENSES`/`TERN_COMPLETE`
-/// and with older shell integration, so a window replaces it).
-pub const VERSION: u32 = 7;
+/// The protocol version a window and the daemon must share (8:
+/// [`Request::Clear`], which an older daemon drops as malformed, so a window
+/// replaces it).
+pub const VERSION: u32 = 8;
 
 /// The prefix of every [`version_refusal`].
 const REFUSAL: &str = "the session daemon speaks protocol ";
@@ -87,6 +86,13 @@ pub enum Request {
 	},
 	/// End pane `pane`'s program and forget it.
 	Kill {
+		/// The pane.
+		pane: u64,
+	},
+	/// Clear pane `pane`'s screen and scrollback and have its program
+	/// redraw (tag 43): the clear reaches every window as
+	/// [`Reply::Output`], after the output before it.
+	Clear {
 		/// The pane.
 		pane: u64,
 	},
@@ -1246,6 +1252,10 @@ impl Request {
 				e.str(json);
 			},
 			Self::Browsers => e.u8(42),
+			Self::Clear { pane } => {
+				e.u8(43);
+				e.u64(*pane);
+			},
 		}
 		e.0
 	}
@@ -1380,6 +1390,7 @@ impl Request {
 			40 => Self::Browser { id: d.u64()?, json: d.string()? },
 			41 => Self::BrowserAnswer { call: d.u64()?, json: d.string()? },
 			42 => Self::Browsers,
+			43 => Self::Clear { pane: d.u64()? },
 			_ => return Err(Malformed),
 		};
 		d.end()?;
@@ -2148,6 +2159,7 @@ mod tests {
 			Request::Input { pane: 7, bytes: b"ls\r\x1b[A".to_vec() },
 			Request::Resize { pane: 7, cols: 120, rows: 40, width: 960, height: 640 },
 			Request::Kill { pane: 7 },
+			Request::Clear { pane: 7 },
 			Request::Layout(String::from("{\"spaces\":[]}")),
 			Request::Theme(Vec::new()),
 			Request::Focus,
@@ -2486,7 +2498,7 @@ mod tests {
 		// A script (omp) writes its hello and ops without this crate: pin the
 		// exact bytes of both, and that the relay frames are not pane-scoped.
 		let mut hello = vec![0];
-		hello.extend_from_slice(&7u32.to_le_bytes());
+		hello.extend_from_slice(&8u32.to_le_bytes());
 		hello.extend_from_slice(&[0, 1]);
 		assert_eq!(
 			Request::Hello { version: VERSION, identity: None, kind: ClientKind::Cli }.encode(),

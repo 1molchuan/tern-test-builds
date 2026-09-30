@@ -912,6 +912,12 @@ impl Daemon {
 					self.emit(&Event::PaneResized { pane, cols, rows });
 				}
 			},
+			Request::Clear { pane } => {
+				if let Some(p) = self.panes.get_mut(&pane) {
+					p.term.clear();
+					self.output(pane);
+				}
+			},
 			Request::Kill { pane } => {
 				if self.panes.remove(&pane).is_some() {
 					self.dirty = true;

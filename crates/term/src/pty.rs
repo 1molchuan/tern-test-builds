@@ -143,7 +143,14 @@ pub trait Link: Send {
 	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16);
 	/// The program's exit code once it has exited.
 	fn exit_status(&mut self) -> Option<i32>;
+	/// Clears the screen and scrollback at the far end ([`Terminal::clear`]
+	/// there), whose output then clears this mirror too.
+	fn clear(&mut self);
 }
+
+/// What [`Terminal::clear`] queues as program output: home, ED 2, ED 3.
+#[cfg(not(target_arch = "wasm32"))]
+const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
 
 /// Program output waiting to be parsed by a [`Terminal::remote`] terminal:
 /// the thread receiving it pushes, then wakes the UI, which pumps.
@@ -619,6 +626,25 @@ impl Terminal {
 	/// first.
 	pub fn events(&mut self) -> Vec<Event> {
 		self.screen.take_events()
+	}
+
+	/// Clears the screen and scrollback and has the program redraw (^L), as
+	/// a terminal's Clear command does. The clear is queued as program
+	/// output, after what the program wrote so far, so the next pump applies
+	/// it and [`Terminal::pump_tee`] passes it on to every mirror. A remote
+	/// terminal asks the far end instead ([`Link::clear`]).
+	pub fn clear(&mut self) {
+		match &mut self.backend {
+			Backend::Remote(link) => {
+				link.clear();
+				self.screen.scroll_display(i32::MIN);
+			},
+			#[cfg(not(target_arch = "wasm32"))]
+			Backend::Pty { .. } => {
+				self.inbox.lock().extend_from_slice(CLEAR);
+				self.write(b"\x0c");
+			},
+		}
 	}
 
 	/// Runs one embedder answer to a program request — clipboard data,
