@@ -13,21 +13,11 @@ use super::{
 	window::{self, Win},
 };
 use crate::{
-	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, DialogId, Display, DragData,
+	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display, DragData,
 	DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox, Notification, OpenDialog,
 	Point, Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewEvent, WebViewId,
 	WindowOptions,
 };
-
-/// Who draws a window's title bar and borders.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Decorations {
-	/// The compositor (`xdg-decoration` granted server-side decorations).
-	Server,
-	/// The app: its `app-region: drag` areas move the window and it draws
-	/// its own window controls; the host resizes from the edges.
-	Client,
-}
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
 /// services.
@@ -121,8 +111,8 @@ impl Host {
 		self.win.states.get().fullscreen
 	}
 
-	/// Always 0: window controls are the compositor's, not in the app's
-	/// topbar.
+	/// Always 0: there are no traffic lights (the window controls are the
+	/// compositor's decorations or the app's own).
 	pub const fn traffic_lights_inset(&self) -> f64 {
 		0.0
 	}
@@ -130,8 +120,32 @@ impl Host {
 	/// No-op: there are no traffic lights to center.
 	pub const fn set_titlebar_height(&mut self, _height: f64) {}
 
-	/// No-op: Wayland has no standard background blur behind a window.
-	pub const fn set_backdrop(&mut self, _backdrop: Backdrop) {}
+	/// Sets what a window opened with a
+	/// [`material`](crate::WindowOptions::material) shows behind its
+	/// translucent content: the compositor blurs the desktop behind it for
+	/// [`Backdrop::Material`] (the default) and [`Backdrop::Blur`] with a
+	/// radius above 0 (the blur's strength is the compositor's policy), and
+	/// nothing for `Blur(0)`, which leaves the desktop sharp. The blur
+	/// covers the window, less its rounded corners, and follows its size;
+	/// it applies with the window's next frame. Needs the compositor's
+	/// `ext_background_effect_v1` with its blur capability (KWin); elsewhere
+	/// (GNOME, Weston) and for windows without a material this is a no-op
+	/// and the desktop shows through unblurred.
+	pub fn set_backdrop(&mut self, backdrop: Backdrop) {
+		self.win.set_backdrop(backdrop);
+	}
+
+	/// The radius of the window's rounded corners in points: libadwaita's
+	/// 15 while the window shows its client-side frame (decorations are the
+	/// client's, the chrome is not [`Chrome::None`](crate::Chrome::None), and
+	/// the window is neither maximized, full screen nor tiled), else 0 for
+	/// square corners. The host draws the frame's shadow and resize handles
+	/// outside the window to match; the app clips its content to the
+	/// rounded rect and leaves the corners transparent (which needs a
+	/// translucent swapchain). Changes arrive with a resize or a frame.
+	pub fn window_radius(&self) -> f64 {
+		self.win.radius()
+	}
 
 	/// Sets the mouse cursor shown over the window.
 	pub fn set_cursor(&mut self, cursor: Cursor) {
@@ -151,10 +165,18 @@ impl Host {
 		self.win.toggle_maximized();
 	}
 
-	/// Who draws the window's decorations: [`Decorations::Server`] once the
-	/// compositor granted them (asked for with
-	/// [`Chrome::Integrated`](crate::Chrome::Integrated)), else
-	/// [`Decorations::Client`] (Weston, GNOME, frameless windows).
+	/// Who draws the window's decorations (`zxdg_decoration_manager_v1`):
+	/// [`Decorations::Server`] once the compositor chose server-side ones,
+	/// which [`Chrome::Integrated`](crate::Chrome::Integrated) asks for and
+	/// a compositor may insist on even for
+	/// [`Chrome::Client`](crate::Chrome::Client); else
+	/// [`Decorations::Client`]: `Chrome::Client` windows where the
+	/// compositor honours the request, every window of compositors without
+	/// the protocol (GNOME, Weston), and frameless
+	/// [`Chrome::None`](crate::Chrome::None) windows. Client-side windows
+	/// other than frameless ones get a GTK-like frame from the host (see
+	/// [`window_radius`](Self::window_radius)); the app draws the title bar
+	/// and window controls.
 	pub fn decorations(&self) -> Decorations {
 		if self.win.decorated() {
 			Decorations::Server

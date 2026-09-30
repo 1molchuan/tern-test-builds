@@ -1,7 +1,18 @@
 //! Win32 host: one per-monitor-DPI-aware window with the native title bar
 //! (dark when apps use the dark theme) and the app's icon at its DPI (see
-//! `icon`), a DXGI swapchain on its client area, and a frame clock that
-//! ticks on display refreshes (`DwmFlush`) while frames are requested.
+//! `icon`), a DXGI swapchain on a `DirectComposition` visual over its client
+//! area, and a frame clock that ticks on display refreshes (`DwmFlush`)
+//! while frames are requested. A window opened with
+//! [`Chrome::Client`](crate::Chrome::Client) trades the title bar for a
+//! custom frame while it has no menu bar and is not in full screen (see
+//! `frame`): no caption, the side and bottom borders and a band along the
+//! top edge resize it, DWM keeps its shadow and rounded corners, the app's
+//! own controls minimize, maximize and close it, and the rect it reports
+//! for its maximize control is the maximize button to Windows (Snap
+//! Layouts). A window with a [`Material`](crate::Material) has no
+//! redirection surface: its swapchain's transparent pixels show a DWM
+//! system backdrop (Acrylic or Mica, Windows 11 22H2 and later) or the
+//! desktop.
 //! Input comes from window messages, typing and IME
 //! composition from `WM_CHAR` and IMM32. Menus are native `HMENU`s: the
 //! window's menu bar (with its
@@ -71,6 +82,7 @@ mod clipboard;
 mod clock;
 mod dialog;
 mod drag;
+mod frame;
 mod host;
 mod icon;
 mod ime;

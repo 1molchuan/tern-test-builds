@@ -40,7 +40,7 @@ use windows_sys::{
 				Ime::ISC_SHOWUICOMPOSITIONWINDOW,
 				KeyboardAndMouse::{
 					GetDoubleClickTime, GetFocus, ReleaseCapture, SetCapture, TME_LEAVE,
-					TRACKMOUSEEVENT, TrackMouseEvent, VK_F11, VK_PROCESSKEY,
+					TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_F11, VK_PROCESSKEY,
 				},
 				Pointer::POINTER_FLAG_CANCELED,
 			},
@@ -49,8 +49,8 @@ use windows_sys::{
 				CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
 				DispatchMessageW, DrawMenuBar, EndMenu, GWL_EXSTYLE, GWL_STYLE, GWLP_USERDATA,
 				GetClientRect, GetCursorPos, GetMenu, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
-				GetWindowPlacement, HMENU, HTCAPTION, HTCLIENT, HWND_TOP, IDC_APPSTARTING, IDC_ARROW,
-				IDC_CROSS, IDC_HAND, IDC_HELP, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
+				GetWindowPlacement, HMENU, HTCAPTION, HTCLIENT, HTMAXBUTTON, HWND_TOP, IDC_APPSTARTING,
+				IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_HELP, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
 				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsChild, IsWindowVisible, IsZoomed,
 				KillTimer, LoadCursorW, MB_ICONINFORMATION, MB_OK, MINMAXINFO, MSG, MessageBoxW,
 				PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
@@ -66,12 +66,14 @@ use windows_sys::{
 				WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_GETOBJECT, WM_HOTKEY,
 				WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION,
 				WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-				WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
-				WM_NCLBUTTONDOWN, WM_NULL, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
-				WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_POWERBROADCAST, WM_RBUTTONDOWN,
+				WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE,
+				WM_NCCALCSIZE, WM_NCCREATE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
+				WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NULL, WM_PAINT,
+				WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP,
+				WM_POINTERUPDATE, WM_POWERBROADCAST, WM_RBUTTONDOWN,
 				WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR,
 				WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
-				WS_OVERLAPPEDWINDOW, WS_POPUP,
+				WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW, WS_POPUP, WindowFromPoint,
 			},
 		},
 	},
@@ -84,6 +86,7 @@ use super::{
 	clock::{self, Pacer},
 	dialog,
 	drag::{self, Drag},
+	frame,
 	host::Host,
 	icon::{self, WindowIcons},
 	ime,
@@ -98,8 +101,9 @@ use super::{
 	webview::WebViews,
 };
 use crate::{
-	App, Cursor, DragData, DragOps, EditCommand, Event, FrameTime, Image, Menu, MouseButton, Point,
-	Pointer, PointerKind, Rect, Role, ScrollPhase, Size, Tray, WindowOptions,
+	App, Backdrop, Chrome, Cursor, Decorations, DragData, DragOps, EditCommand, Event, FrameTime,
+	Image, Material, Menu, MouseButton, Point, Pointer, PointerKind, Rect, Role, ScrollPhase, Size,
+	Tray, WindowOptions,
 	conventions::{self, Binding, Keymap, MultiClick, Press, TextInput},
 	menu::{Command, Entry, Target, find_accelerator, resolve},
 };
@@ -146,6 +150,8 @@ pub enum Deferred {
 	Drag,
 	/// Maximize or restore.
 	TitlebarDoubleClick,
+	/// Minimize.
+	Minimize,
 	/// Destroy the window, ending the message loop.
 	Quit,
 	/// Show the pending context menu.
@@ -197,8 +203,19 @@ pub struct Shared {
 	hwnd:              Cell<HWND>,
 	/// Minimum client size in points.
 	min_size:          Size,
-	/// Background painted until the first frame.
-	background:        HBRUSH,
+	/// Background painted until the first frame (`None` for a window with a
+	/// material, which has no redirection surface to paint).
+	background:        Option<HBRUSH>,
+	/// The window was opened with [`Chrome::Client`]: it has the custom
+	/// frame while [`Self::custom_frame`].
+	client_chrome:     bool,
+	/// The window's material: DWM draws a backdrop behind it.
+	material:          Option<Material>,
+	/// The app's maximize control in view points ([`Host::set_maximize_rect`]).
+	maximize_button:   Cell<Option<Rect>>,
+	/// The pointer is over the maximize control, a non-client area
+	/// (`HTMAXBUTTON`), and the app was told it moved there.
+	on_maximize:       Cell<bool>,
 	/// The app and host; `None` before attach and while a callback runs.
 	client:            RefCell<Option<Client>>,
 	/// `attach` ran and the window is not destroyed.
@@ -300,11 +317,18 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	notify::set_app_id();
 	let shared = Rc::new(Shared::new(&options));
 	let title: Vec<u16> = options.title.encode_utf16().chain([0]).collect();
+	// A window with a material has no redirection surface: what its
+	// composition swapchain leaves transparent shows the backdrop.
+	let ex_style = if options.material.is_some() {
+		WS_EX_NOREDIRECTIONBITMAP
+	} else {
+		0
+	};
 	// SAFETY: the class is registered; `shared` outlives the window (this
 	// function never returns) and is what `WM_NCCREATE` stores.
 	let hwnd = unsafe {
 		CreateWindowExW(
-			0,
+			ex_style,
 			CLASS,
 			title.as_ptr(),
 			WS_OVERLAPPEDWINDOW,
@@ -320,6 +344,7 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	};
 	assert!(!hwnd.is_null(), "CreateWindowExW failed: {}", std::io::Error::last_os_error());
 	input::disable_touch_feedback(hwnd);
+	shared.init_frame();
 	shared.place(options.size);
 	shared.attach(app);
 	// SAFETY: `hwnd` is the window created above.
@@ -401,14 +426,20 @@ impl Shared {
 	/// Host state before the window exists.
 	fn new(options: &WindowOptions) -> Self {
 		let color = colorref(options.background.to_rgba8().rgb());
-		// SAFETY: plain GDI object creation (lives for the process).
-		let background = unsafe { CreateSolidBrush(color) };
+		let background = options.material.is_none().then(|| {
+			// SAFETY: plain GDI object creation (lives for the process).
+			unsafe { CreateSolidBrush(color) }
+		});
 		// SAFETY: registers (or looks up) a named message; 0 on failure.
 		let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 		Self {
 			hwnd: Cell::new(ptr::null_mut()),
 			min_size: options.min_size,
 			background,
+			client_chrome: options.chrome == Chrome::Client,
+			material: options.material,
+			maximize_button: Cell::new(None),
+			on_maximize: Cell::new(false),
 			client: RefCell::new(None),
 			attached: Cell::new(false),
 			deferred: RefCell::new(Vec::new()),
@@ -468,6 +499,154 @@ impl Shared {
 	/// The app's name (the window's initial title).
 	pub fn app_name(&self) -> &str {
 		&self.title
+	}
+
+	/// Right after creation: the backdrop of a window with a material, and
+	/// for a [`Chrome::Client`] window rounded corners and the custom frame
+	/// (`SWP_FRAMECHANGED` has `WM_NCCALCSIZE` lay it out).
+	fn init_frame(&self) {
+		let hwnd = self.hwnd();
+		if let Some(material) = self.material {
+			frame::set_backdrop(hwnd, frame::backdrop_type(material, Backdrop::Material));
+		}
+		if self.client_chrome {
+			frame::round_corners(hwnd);
+			self.frame_changed();
+		}
+	}
+
+	/// Has the system recompute the non-client area (`WM_NCCALCSIZE`) and
+	/// redraw the frame.
+	fn frame_changed(&self) {
+		// SAFETY: a frame-only change of this window.
+		unsafe {
+			SetWindowPos(
+				self.hwnd(),
+				ptr::null_mut(),
+				0,
+				0,
+				0,
+				0,
+				SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE
+					| SWP_FRAMECHANGED,
+			);
+		}
+	}
+
+	/// Whether the window has the custom frame: opened with
+	/// [`Chrome::Client`], without a menu bar (which needs the caption) and
+	/// not in full screen.
+	pub fn custom_frame(&self) -> bool {
+		self.client_chrome && !self.is_fullscreen() && !self.has_bar()
+	}
+
+	/// Who draws the window's title bar and controls.
+	pub fn decorations(&self) -> Decorations {
+		if self.custom_frame() {
+			Decorations::Client
+		} else {
+			Decorations::Server
+		}
+	}
+
+	/// Shows `backdrop` behind a window with a material (see
+	/// [`Host::set_backdrop`]).
+	pub fn set_backdrop(&self, backdrop: Backdrop) {
+		if let Some(material) = self.material {
+			frame::set_backdrop(self.hwnd(), frame::backdrop_type(material, backdrop));
+		}
+	}
+
+	/// Where the app draws its maximize control (view points), which the
+	/// custom frame reports as the maximize button.
+	pub fn set_maximize_rect(&self, rect: Option<Rect>) {
+		self.maximize_button.set(rect);
+	}
+
+	/// `WM_NCHITTEST` with the custom frame (see [`frame::hit_test`]), with
+	/// the app's maximize control in client px.
+	fn hit_test(&self, lparam: LPARAM) -> LRESULT {
+		let scale = self.scale.get();
+		let maximize = self.maximize_button.get().map(|rect| RECT {
+			left:   (rect.x * scale).round() as i32,
+			top:    (rect.y * scale).round() as i32,
+			right:  ((rect.x + rect.width) * scale).round() as i32,
+			bottom: ((rect.y + rect.height) * scale).round() as i32,
+		});
+		frame::hit_test(self.hwnd(), lparam, maximize)
+	}
+
+	/// Whether a non-client mouse message's hit-test code `wparam` is the
+	/// app's maximize control: `HTMAXBUTTON` from the custom frame.
+	fn is_maximize_hit(&self, wparam: WPARAM) -> bool {
+		wparam == HTMAXBUTTON as WPARAM && self.custom_frame()
+	}
+
+	/// What the pointer is over now: the hit-test code at the cursor, or
+	/// `None` when another window (or a web view) is there.
+	fn cursor_hit(&self) -> Option<LRESULT> {
+		if !self.custom_frame() {
+			return None;
+		}
+		let mut cursor = POINT { x: 0, y: 0 };
+		// SAFETY: plain cursor and window queries.
+		let over = unsafe {
+			GetCursorPos(&mut cursor);
+			WindowFromPoint(cursor)
+		};
+		let packed = (cursor.x as u16 as LPARAM) | ((cursor.y as u16 as LPARAM) << 16);
+		(over == self.hwnd()).then(|| self.hit_test(packed))
+	}
+
+	/// The screen point packed in a non-client message's `lParam`, packed
+	/// the same way in client coordinates.
+	fn client_lparam(&self, lparam: LPARAM) -> LPARAM {
+		let (x, y) = input::lparam_point(lparam);
+		let mut point = POINT { x, y };
+		// SAFETY: converts a screen point for this window.
+		unsafe { ScreenToClient(self.hwnd(), &mut point) };
+		(point.x as u16 as LPARAM) | ((point.y as u16 as LPARAM) << 16)
+	}
+
+	/// `WM_NCMOUSEMOVE` over the app's maximize control: an ordinary
+	/// [`Event::PointerMove`] (the control hovers; Windows 11 opens the Snap
+	/// Layouts flyout meanwhile), watching for the pointer to leave the
+	/// non-client area.
+	fn maximize_hovered(&self, lparam: LPARAM) {
+		if !self.on_maximize.replace(true) {
+			let mut track = TRACKMOUSEEVENT {
+				cbSize:      mem::size_of::<TRACKMOUSEEVENT>() as u32,
+				dwFlags:     TME_LEAVE | TME_NONCLIENT,
+				hwndTrack:   self.hwnd(),
+				dwHoverTime: 0,
+			};
+			// SAFETY: `track` is sized and names this window.
+			unsafe { TrackMouseEvent(&mut track) };
+		}
+		self.dispatch(Event::PointerMove {
+			pos:     self.point(input::lparam_point(self.client_lparam(lparam))),
+			pressed: false,
+			pointer: Pointer::MOUSE,
+			mods:    input::held().modifiers(Keymap::Pc),
+		});
+	}
+
+	/// The pointer moved from the app's maximize control to another
+	/// non-client part (`WM_NCMOUSEMOVE`) or left the non-client area
+	/// (`left`, `WM_NCMOUSELEAVE`): [`Event::PointerLeave`], unless a button
+	/// is held or the pointer is back over the client area or the control
+	/// (whose own messages follow).
+	fn maximize_left(&self, left: bool) {
+		if !self.on_maximize.replace(false) || self.buttons.get() != 0 {
+			return;
+		}
+		let back = left
+			&& self
+				.cursor_hit()
+				.is_some_and(|hit| hit == HTCLIENT as LRESULT || hit == HTMAXBUTTON as LRESULT);
+		if !back {
+			self.dispatch(Event::PointerLeave);
+		}
 	}
 
 	/// Handles `msg`; `None` asks for default processing.
@@ -531,10 +710,40 @@ impl Shared {
 				self.apply_cursor();
 				return Some(1);
 			},
+			WM_NCCALCSIZE if wparam != 0 && self.custom_frame() => {
+				// SAFETY: this window's own `WM_NCCALCSIZE` with a non-zero
+				// `wParam`.
+				return Some(unsafe { frame::calc_size(self.hwnd(), wparam, lparam) });
+			},
+			WM_NCHITTEST if self.custom_frame() => return Some(self.hit_test(lparam)),
+			// Activation changes as usual, but repaints no caption (`lParam`
+			// -1).
+			WM_NCACTIVATE if self.custom_frame() => {
+				// SAFETY: default processing with the documented "don't repaint"
+				// `lParam`.
+				return Some(unsafe { DefWindowProcW(self.hwnd(), msg, wparam, -1) });
+			},
+			WM_NCMOUSEMOVE if self.is_maximize_hit(wparam) => self.maximize_hovered(lparam),
+			WM_NCMOUSEMOVE | WM_NCMOUSELEAVE => {
+				self.maximize_left(msg == WM_NCMOUSELEAVE);
+				return None;
+			},
+			WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if self.is_maximize_hit(wparam) => {
+				self.on_maximize.set(false);
+				self.pointer_button(MouseButton::Left, true, self.client_lparam(lparam));
+			},
+			WM_NCLBUTTONUP if self.is_maximize_hit(wparam) => {
+				if self.buttons.get() & 1 != 0 {
+					self.pointer_button(MouseButton::Left, false, self.client_lparam(lparam));
+				}
+			},
 			WM_MOUSEMOVE => self.pointer_moved(wparam, lparam),
 			WM_MOUSELEAVE => {
 				self.tracking.set(false);
-				if self.buttons.get() == 0 {
+				if self.buttons.get() == 0
+					&& !self.on_maximize.get()
+					&& self.cursor_hit() != Some(HTMAXBUTTON as LRESULT)
+				{
 					self.dispatch(Event::PointerLeave);
 				}
 			},
@@ -673,7 +882,8 @@ impl Shared {
 	}
 
 	/// Outer window size (px) whose client area is `size` points at the
-	/// window's DPI, styles and menu bar (one row).
+	/// window's DPI, styles and menu bar (one row); the custom frame has no
+	/// caption or top border.
 	fn frame_size(&self, size: Size) -> (i32, i32) {
 		let hwnd = self.hwnd();
 		// SAFETY: plain queries of this window.
@@ -694,6 +904,9 @@ impl Shared {
 		};
 		// SAFETY: `rect` is writable.
 		unsafe { AdjustWindowRectExForDpi(&mut rect, style, menu, ex_style, dpi) };
+		if self.custom_frame() {
+			rect.top = 0;
+		}
 		(rect.right - rect.left, rect.bottom - rect.top)
 	}
 
@@ -855,7 +1068,8 @@ impl Shared {
 	}
 
 	/// `WM_PAINT`: validates the window, fills the background until the app
-	/// has drawn, and asks for a frame (the window was exposed or restored).
+	/// has drawn (a window with a material shows its backdrop instead), and
+	/// asks for a frame (the window was exposed or restored).
 	fn paint(&self) {
 		// SAFETY: `PAINTSTRUCT` is plain data; all-zero is valid.
 		let mut paint: PAINTSTRUCT = unsafe { mem::zeroed() };
@@ -863,8 +1077,11 @@ impl Shared {
 		// the process.
 		unsafe {
 			let dc = BeginPaint(self.hwnd(), &mut paint);
-			if !self.framed.get() && !dc.is_null() {
-				FillRect(dc, &paint.rcPaint, self.background);
+			if let Some(brush) = self.background
+				&& !self.framed.get()
+				&& !dc.is_null()
+			{
+				FillRect(dc, &paint.rcPaint, brush);
 			}
 			EndPaint(self.hwnd(), &paint);
 		}
@@ -941,6 +1158,10 @@ impl Shared {
 					};
 					ShowWindow(hwnd, command);
 				}
+			},
+			// SAFETY: plain show-state change of this window.
+			Deferred::Minimize => unsafe {
+				ShowWindow(hwnd, SW_MINIMIZE);
 			},
 			// SAFETY: destroys this thread's window; `WM_DESTROY` ends the loop.
 			Deferred::Quit => unsafe {
@@ -1602,6 +1823,11 @@ impl Shared {
 				SetMenu(hwnd, handle);
 				DrawMenuBar(hwnd);
 			}
+			// The menu bar needs the caption: the custom frame goes while it
+			// shows.
+			if self.client_chrome {
+				self.frame_changed();
+			}
 		}
 		// The previous menu is detached now; the one before it is destroyed.
 		let previous = self.bar.replace(bar);
@@ -1837,7 +2063,7 @@ impl Shared {
 
 /// The rect of the monitor showing most of `hwnd`: its work area (without
 /// the taskbar) or the whole monitor.
-fn monitor_rect(hwnd: HWND, work: bool) -> RECT {
+pub fn monitor_rect(hwnd: HWND, work: bool) -> RECT {
 	// SAFETY: `MONITORINFO` is plain data; all-zero is valid.
 	let mut info: MONITORINFO = unsafe { mem::zeroed() };
 	info.cbSize = mem::size_of::<MONITORINFO>() as u32;

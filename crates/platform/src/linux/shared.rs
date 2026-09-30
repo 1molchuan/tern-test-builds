@@ -27,10 +27,12 @@ use wayland_client::{
 		wl_pointer::WlPointer,
 		wl_seat::WlSeat,
 		wl_shm::{self, WlShm},
+		wl_subcompositor::WlSubcompositor,
 		wl_touch::WlTouch,
 	},
 };
 use wayland_protocols::{
+	ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1,
 	wp::{
 		cursor_shape::v1::client::{
 			wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
@@ -80,9 +82,12 @@ const TOPLEVEL_ICON_MAX: u32 = 512;
 pub struct Globals {
 	/// Surfaces.
 	pub compositor:   WlCompositor,
+	/// Subsurfaces (the client-side frame's shadow).
+	pub subcompositor: Option<WlSubcompositor>,
 	/// Toplevel windows.
 	pub wm_base:      XdgWmBase,
-	/// Shared-memory buffers (cursor themes, drag icons, toplevel icons).
+	/// Shared-memory buffers (cursor themes, drag icons, toplevel icons,
+	/// window shadows).
 	pub shm:          Option<WlShm>,
 	/// The seat (the first one the compositor announces).
 	pub seat:         Option<WlSeat>,
@@ -108,6 +113,8 @@ pub struct Globals {
 	pub bell:         Option<XdgSystemBellV1>,
 	/// Window icons (`xdg_toplevel_icon_manager_v1`, staging).
 	pub icons:        Option<XdgToplevelIconManagerV1>,
+	/// Background blur (`ext_background_effect_manager_v1`, staging).
+	pub background_effect: Option<ExtBackgroundEffectManagerV1>,
 }
 
 /// The app's icon as an `xdg_toplevel_icon_v1`, made once and set on
@@ -335,6 +342,9 @@ pub struct Shared {
 	pub waker:      Arc<Waker>,
 	/// The desktop's appearance.
 	pub appearance: Cell<Appearance>,
+	/// The compositor blurs behind surfaces (`ext_background_effect_v1`'s
+	/// blur capability).
+	pub blur:       Cell<bool>,
 	/// The app's toplevel icon, made with the first window.
 	icon:           OnceCell<Option<ToplevelIcon>>,
 	/// Id of the next window.
@@ -351,6 +361,7 @@ impl Shared {
 			compositor:   list
 				.bind(&qh, 4..=6, ())
 				.map_err(|err| required("wl_compositor", err))?,
+			subcompositor: list.bind(&qh, 1..=1, ()).ok(),
 			wm_base:      list
 				.bind(&qh, 2..=6, ())
 				.map_err(|err| required("xdg_wm_base", err))?,
@@ -367,6 +378,7 @@ impl Shared {
 			gestures:     list.bind(&qh, 1..=1, ()).ok(),
 			bell:         list.bind(&qh, 1..=1, ()).ok(),
 			icons:        list.bind(&qh, 1..=1, ()).ok(),
+			background_effect: list.bind(&qh, 1..=1, ()).ok(),
 		};
 		let waker =
 			Waker::new().map_err(|err| format!("cannot create the event loop's waker: {err}"))?;
@@ -382,6 +394,7 @@ impl Shared {
 			cursors,
 			waker: Arc::new(waker),
 			appearance: Cell::new(Appearance::default()),
+			blur: Cell::new(false),
 			icon: OnceCell::new(),
 			next_window: Cell::new(1),
 			quitting: Cell::new(false),

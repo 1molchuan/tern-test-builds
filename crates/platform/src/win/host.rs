@@ -11,9 +11,9 @@ use super::{
 	window::{Deferred, Shared, WM_WAKE},
 };
 use crate::{
-	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, Display, DragData, DragOps,
-	DropOp, HostError, Image, KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point,
-	Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewId,
+	Accelerator, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
+	DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, Notification,
+	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewId,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
@@ -88,17 +88,65 @@ impl Host {
 		self.shared.is_fullscreen()
 	}
 
-	/// Always 0: the caption buttons sit in the native title bar, not in the
-	/// app's topbar.
+	/// Always 0: no system controls sit in the app's topbar (the native
+	/// caption's are above it; with the custom frame the app draws its own).
 	pub const fn traffic_lights_inset(&self) -> f64 {
 		0.0
 	}
 
-	/// No-op: the title bar is native.
+	/// No-op: the native caption has its own height, and the custom frame
+	/// has none (the app's `app-region: drag` areas move the window).
 	pub const fn set_titlebar_height(&mut self, _height: f64) {}
 
-	/// No-op: windows have no material to trade for a blur.
-	pub const fn set_backdrop(&mut self, _backdrop: Backdrop) {}
+	/// Who draws the window's title bar and controls:
+	/// [`Decorations::Client`] while a window opened with
+	/// [`Chrome::Client`](crate::Chrome::Client) has its custom frame (no
+	/// native menu bar, not in full screen). Then it has no caption: the
+	/// app's `app-region: drag` areas move it, the app's own controls
+	/// minimize ([`Self::minimize`]), maximize
+	/// ([`Self::titlebar_double_click`], [`Self::set_maximize_rect`]) and
+	/// close it ([`Self::close`]), and it resizes from its side and bottom
+	/// borders and a band along its top edge. Otherwise
+	/// [`Decorations::Server`]: the native caption.
+	pub fn decorations(&self) -> Decorations {
+		self.shared.decorations()
+	}
+
+	/// Minimizes the window after the current callback returns.
+	pub fn minimize(&mut self) {
+		self.shared.defer(Deferred::Minimize);
+	}
+
+	/// Closes the window after the current callback returns, like its
+	/// caption's close button (no
+	/// [`Event::CloseRequested`](crate::Event::CloseRequested)), ending
+	/// [`run`](crate::run).
+	pub fn close(&mut self) {
+		self.shared.defer(Deferred::Quit);
+	}
+
+	/// Where the app draws its maximize control (view points; `None`:
+	/// nowhere). The custom frame reports it to Windows as the maximize
+	/// button (`HTMAXBUTTON`), so resting the pointer on it opens Windows
+	/// 11's Snap Layouts flyout; hovers, presses and releases over it still
+	/// arrive as ordinary pointer events, so the control hovers and clicks
+	/// like the rest of the app. Update it whenever the control moves. No
+	/// effect without the custom frame ([`Self::decorations`]).
+	pub fn set_maximize_rect(&mut self, rect: Option<Rect>) {
+		self.shared.set_maximize_rect(rect);
+	}
+
+	/// Shows the window's [`material`](crate::WindowOptions::material) as a
+	/// DWM system backdrop (`Backdrop::Material`: Acrylic for
+	/// [`Material::Hud`](crate::Material::Hud), Mica for
+	/// [`Material::Sidebar`](crate::Material::Sidebar)), Acrylic for any
+	/// `Backdrop::Blur` radius above 0 (DWM takes no radius), or no backdrop
+	/// for `Backdrop::Blur(0)`, leaving the desktop sharp behind the app's
+	/// translucent pixels. No-op without a material. Before Windows 11 22H2
+	/// DWM draws no backdrop and the desktop always shows through sharp.
+	pub fn set_backdrop(&mut self, backdrop: Backdrop) {
+		self.shared.set_backdrop(backdrop);
+	}
 
 	/// Sets the mouse cursor shown over the client area.
 	pub fn set_cursor(&mut self, cursor: Cursor) {

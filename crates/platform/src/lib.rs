@@ -43,11 +43,19 @@
 //! - Windows: [`run`] owns the Win32 message loop, creates one
 //!   per-monitor-DPI-aware window with the native title bar (and the app's
 //!   native menu bar, context menus and notification-area icon), and drives an
-//!   [`App`] until the window closes. Input is the mouse and touchpad (wheel
-//!   steps; pinches as phaseless Ctrl+wheel magnify steps) plus pen and touch
-//!   contacts from `WM_POINTER*` messages (pressure, pen tilt); touch pinch and
-//!   rotate are the document's to recognize from the touches. Its accessibility
-//!   tree is exposed to Narrator and other UI Automation clients through
+//!   [`App`] until the window closes. With [`Chrome::Client`] the window has a
+//!   custom frame instead while it shows no menu bar and is not in full
+//!   screen: no caption, resize borders, the DWM shadow and rounded corners,
+//!   and the app's own window controls (`Host::decorations`), its maximize
+//!   control opening Snap Layouts (`Host::set_maximize_rect`). The GPU
+//!   presents through a `DirectComposition` swapchain; a window with a
+//!   [`Material`] has no redirection surface, so its transparent pixels show a
+//!   DWM system backdrop (Acrylic or Mica, Windows 11 22H2 and later) or else
+//!   the desktop. Input is the mouse and touchpad (wheel steps; pinches as
+//!   phaseless Ctrl+wheel magnify steps) plus pen and touch contacts from
+//!   `WM_POINTER*` messages (pressure, pen tilt); touch pinch and rotate are
+//!   the document's to recognize from the touches. Its accessibility tree is
+//!   exposed to Narrator and other UI Automation clients through
 //!   AccessKit's Windows adapter. Drag and drop goes through OLE: the window is
 //!   a drop target for files, text and URLs from other apps, and
 //!   `Host::start_drag` runs `DoDragDrop` with a shell data object and drag
@@ -70,21 +78,31 @@
 //!   a `Window` handle) and runs until the last closes. Frames follow the
 //!   compositor's frame callbacks; scales its fractional scale (with the
 //!   viewporter) or integer buffer scale. Windows ask for server-side
-//!   decorations when their chrome is integrated; frameless ones resize from a
-//!   band inside their edges. The compositor's close button arrives as
-//!   `Event::CloseRequested` first. Input is the pointer (wheel notches,
-//!   touchpad scrolls with phases, pinch, rotate and three-finger swipe
-//!   gestures), touch points and the keyboard through xkbcommon (compose
-//!   sequences, client-side repeat); text input goes through the input method
-//!   (`zwp_text_input_v3`), cursors through the cursor-shape protocol or the
-//!   cursor theme. There is no menu bar (its accelerators apply), no native
-//!   context menu (`Host::popup_menu` closes at once), no Dock, tray, badge or
-//!   global shortcuts, and no accessibility adapter. The clipboard and drag and
-//!   drop are the data device's (text, HTML, PNG images, files as URI lists);
-//!   dialogs, notifications, opening and revealing files, secrets and the
-//!   desktop's appearance go through the freedesktop tools (`zenity` or
-//!   `kdialog`, `notify-send`, `xdg-open`, `gdbus`, `secret-tool`); the trash
-//!   is the freedesktop.org trash specification's, implemented directly.
+//!   decorations when their chrome is integrated and for client-side ones
+//!   when it is `Chrome::Client` (`Host::decorations` reports what the
+//!   compositor chose). Client-decorated windows other than frameless ones
+//!   get a GTK-like frame while they float: libadwaita's shadow outside the
+//!   window on subsurfaces, resize handles in a band outside the edges, and
+//!   rounded corners (`Host::window_radius`) the app clips its content to;
+//!   maximized, tiled and full-screen windows are square without a shadow.
+//!   Frameless and tiled windows resize from a band inside their edges.
+//!   Windows with a material are translucent (the desktop shows through
+//!   unblurred), blurred behind by compositors with
+//!   `ext_background_effect_v1` (`Host::set_backdrop`). The compositor's
+//!   close button arrives as `Event::CloseRequested` first. Input is the
+//!   pointer (wheel notches, touchpad scrolls with phases, pinch, rotate and
+//!   three-finger swipe gestures), touch points and the keyboard through
+//!   xkbcommon (compose sequences, client-side repeat); text input goes
+//!   through the input method (`zwp_text_input_v3`), cursors through the
+//!   cursor-shape protocol or the cursor theme. There is no menu bar (its
+//!   accelerators apply), no native context menu (`Host::popup_menu` closes
+//!   at once), no Dock, tray, badge or global shortcuts, and no
+//!   accessibility adapter. The clipboard and drag and drop are the data
+//!   device's (text, HTML, PNG images, files as URI lists); dialogs,
+//!   notifications, opening and revealing files, secrets and the desktop's
+//!   appearance go through the freedesktop tools (`zenity` or `kdialog`,
+//!   `notify-send`, `xdg-open`, `gdbus`, `secret-tool`); the trash is the
+//!   freedesktop.org trash specification's, implemented directly.
 //! - wasm32: [`run`] attaches to an HTML canvas and returns a [`Mount`]; the
 //!   browser's event loop drives the [`App`] until it is unmounted. The window
 //!   menu has no visible bar (its accelerators apply), context menus are an
@@ -208,7 +226,7 @@ pub use instance::single_instance;
 #[cfg(target_os = "ios")]
 pub use ios::{Host, Proxy, RowKey};
 #[cfg(target_os = "linux")]
-pub use linux::{Decorations, Host, Proxy, Window, wayland_display};
+pub use linux::{Host, Proxy, Window, wayland_display};
 #[cfg(target_os = "macos")]
 pub use mac::{Host, Proxy, Window};
 pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind, Tray};
@@ -219,6 +237,8 @@ pub use system::{
 pub use trash::Trashed;
 #[cfg(not(target_arch = "wasm32"))]
 pub use trash::{has_trash, trash, untrash};
+#[cfg(any(target_vendor = "apple", target_os = "linux", windows))]
+pub use trash::rename_new;
 #[cfg(target_arch = "wasm32")]
 pub use web::{Host, Mount, Proxy};
 pub use webcall::{
@@ -311,14 +331,34 @@ pub struct WindowOptions {
 	pub position:         Option<Point>,
 }
 
+/// Who draws a window's title bar, controls and borders (`Host::decorations`,
+/// Linux and Windows).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decorations {
+	/// The system: the compositor's server-side decorations (Linux), or
+	/// the native caption (Windows).
+	Server,
+	/// The app: its `app-region: drag` areas move the window and it draws
+	/// its own window controls (minimize, maximize, close); the host
+	/// resizes from the edges.
+	Client,
+}
+
 /// Window chrome.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Chrome {
 	/// The native traffic lights sit inside the app's topbar
 	/// (`titlebar_height`, `traffic_lights_x`); the app draws everything
-	/// else.
+	/// else. Linux asks the compositor for server-side decorations, and
+	/// Windows keeps its native caption, above the app's topbar.
 	#[default]
 	Integrated,
+	/// The app's topbar is the title bar on every platform: macOS as
+	/// [`Chrome::Integrated`]; Linux and Windows show no system title bar,
+	/// and the app draws its own minimize, maximize and close controls
+	/// while `Host::decorations` is [`Decorations::Client`] (a Linux
+	/// compositor may insist on server-side decorations).
+	Client,
 	/// No traffic lights (Electron `frame: false`): still a titled,
 	/// rounded-corner, shadowed window that can become key, whose whole
 	/// content the app draws. Moving it is up to the app

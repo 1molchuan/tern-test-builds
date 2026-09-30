@@ -423,7 +423,7 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 	let delegate = WindowDelegate::new(mtm, view.clone());
 	window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 
-	if options.chrome == Chrome::Integrated {
+	if options.chrome != Chrome::None {
 		view.layout_traffic_lights();
 		view.observe_titlebar_frames(&titlebar_views(&window));
 	}

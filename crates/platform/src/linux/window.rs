@@ -10,6 +10,7 @@ use std::{
 
 use wayland_client::protocol::{wl_output::WlOutput, wl_surface::WlSurface};
 use wayland_protocols::{
+	ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
 	wp::{
 		fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
 		idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
@@ -25,12 +26,13 @@ use wayland_protocols::{
 };
 
 use super::{
+	frame::{self, Frame, Look},
 	host::Host,
 	now,
 	shared::{Axes, Shared, Touch},
 };
 use crate::{
-	App, Chrome, Cursor, EditCommand, Event, FrameTime, KeepAwake, Key, Menu, MouseButton, Point,
+	App, Backdrop, Chrome, Cursor, EditCommand, Event, FrameTime, KeepAwake, Key, Menu, MouseButton, Point,
 	Pointer, PointerKind, Rect, Role, ScrollPhase, Size, WindowOptions, app_identity,
 	conventions::{self, Binding, Held, Keymap, MultiClick, Press, TextInput},
 	input::vk,
@@ -41,7 +43,8 @@ use crate::{
 const MULTI_CLICK: MultiClick = MultiClick { interval: 0.4, slop: 5.0 };
 /// Points one wheel notch scrolls (Chromium's Linux wheel step).
 const NOTCH: f64 = 53.0;
-/// Width of the resize band inside a frameless window's edges, in points.
+/// Width of the resize band inside the edges of a window without a
+/// client-side frame (frameless, tiled), in points.
 const RESIZE_BAND: f64 = 6.0;
 /// Evdev codes of the mouse buttons (`BTN_LEFT`, `BTN_RIGHT`, `BTN_MIDDLE`).
 const BUTTONS: [(u32, MouseButton, u8); 3] =
@@ -82,6 +85,8 @@ pub struct States {
 	pub fullscreen: bool,
 	/// Being resized interactively.
 	pub resizing:   bool,
+	/// Active (focused): its frame casts the stronger shadow.
+	pub activated:  bool,
 	/// Tiled against some edge (size is the compositor's).
 	pub tiled:      bool,
 	/// Hidden from view (suspended).
@@ -97,6 +102,7 @@ impl States {
 				1 => states.maximized = true,
 				2 => states.fullscreen = true,
 				3 => states.resizing = true,
+				4 => states.activated = true,
 				5..=8 => states.tiled = true,
 				9 => states.suspended = true,
 				_ => {},
@@ -125,6 +131,20 @@ pub struct Win {
 	pub toplevel: XdgToplevel,
 	/// Server-side decoration negotiation.
 	decoration:   Option<ZxdgToplevelDecorationV1>,
+	/// The shadow and outer resize handles while decorations are the
+	/// client's (`None` for [`Chrome::None`] windows and without
+	/// subsurfaces or shared memory).
+	frame:        Option<Frame>,
+	/// Background blur behind a window with a material.
+	effect:       Option<ExtBackgroundEffectSurfaceV1>,
+	/// What the window shows behind its content.
+	backdrop:     Cell<Backdrop>,
+	/// The blur region last sent (`None`: none).
+	blurred:      RefCell<Option<Vec<[i32; 4]>>>,
+	/// The window geometry last set.
+	geometry:     Cell<Option<(i32, i32)>>,
+	/// The user may resize the window.
+	resizable:    bool,
 	/// Fractional scale notifications.
 	fractional:   Option<WpFractionalScaleV1>,
 	/// Buffer-to-surface scaling (with `fractional`).
@@ -171,8 +191,10 @@ pub struct Win {
 	composing:    Cell<bool>,
 	/// The cursor the app asked for.
 	pub cursor:   Cell<Cursor>,
-	/// The resize edge under the pointer (frameless windows).
+	/// The resize edge under the pointer.
 	edge:         Cell<Option<ResizeEdge>>,
+	/// The frame strip the pointer is over (`None`: the content).
+	on_frame:     Cell<Option<usize>>,
 	/// Previous press, for click counting.
 	last_press:   Cell<Option<Press>>,
 	/// Previous tap, for tap counting.
@@ -208,14 +230,25 @@ pub fn open(shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> 
 		toplevel.set_min_size(points(options.size.width), points(options.size.height));
 		toplevel.set_max_size(points(options.size.width), points(options.size.height));
 	}
-	let decoration = (options.chrome == Chrome::Integrated)
-		.then(|| globals.decorations.as_ref())
-		.flatten()
-		.map(|manager| {
+	let mode = match options.chrome {
+		Chrome::Integrated => Some(zxdg_toplevel_decoration_v1::Mode::ServerSide),
+		Chrome::Client => Some(zxdg_toplevel_decoration_v1::Mode::ClientSide),
+		Chrome::None => None,
+	};
+	let decoration = mode
+		.zip(globals.decorations.as_ref())
+		.map(|(mode, manager)| {
 			let decoration = manager.get_toplevel_decoration(&toplevel, qh, id);
-			decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+			decoration.set_mode(mode);
 			decoration
 		});
+	let frame = (options.chrome != Chrome::None)
+		.then(|| Frame::new(shared, &surface, id))
+		.flatten();
+	let effect = options
+		.material
+		.and(globals.background_effect.as_ref())
+		.map(|manager| manager.get_background_effect(&surface, qh, ()));
 	let (fractional, viewport) = match (&globals.fractional, &globals.viewporter) {
 		(Some(fractional), Some(viewporter)) => (
 			Some(fractional.get_fractional_scale(&surface, qh, id)),
@@ -231,6 +264,12 @@ pub fn open(shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> 
 		xdg,
 		toplevel,
 		decoration,
+		frame,
+		effect,
+		backdrop: Cell::new(Backdrop::Material),
+		blurred: RefCell::new(None),
+		geometry: Cell::new(None),
+		resizable: options.resizable,
 		fractional,
 		viewport,
 		client: RefCell::new(None),
@@ -255,6 +294,7 @@ pub fn open(shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> 
 		composing: Cell::new(false),
 		cursor: Cell::new(Cursor::Arrow),
 		edge: Cell::new(None),
+		on_frame: Cell::new(None),
 		last_press: Cell::new(None),
 		last_tap: Cell::new(None),
 		pressing: Cell::new(false),
@@ -380,6 +420,12 @@ impl Win {
 		if let Some(fractional) = &self.fractional {
 			fractional.destroy();
 		}
+		if let Some(effect) = &self.effect {
+			effect.destroy();
+		}
+		if let Some(frame) = &self.frame {
+			frame.destroy();
+		}
 		if let Some(decoration) = &self.decoration {
 			decoration.destroy();
 		}
@@ -435,7 +481,115 @@ impl Win {
 		if first || was.suspended != states.suspended {
 			self.frame_wanted.set(true);
 		}
+		if self.sync_frame() {
+			self.frame_wanted.set(true);
+		}
 		self.notify_resize();
+	}
+
+	/// Whether the window shows its client-side frame: decorations are the
+	/// client's, the chrome is not [`Chrome::None`], and the window floats
+	/// (not maximized, full screen or tiled).
+	fn framed(&self) -> bool {
+		let states = self.states.get();
+		self.frame.is_some()
+			&& !self.decorated.get()
+			&& !states.maximized
+			&& !states.fullscreen
+			&& !states.tiled
+	}
+
+	/// The corner radius of the window in points: [`frame::RADIUS`] while
+	/// [`framed`](Self::framed), else 0 (square).
+	pub fn radius(&self) -> f64 {
+		if self.framed() { frame::RADIUS } else { 0.0 }
+	}
+
+	/// Brings the window geometry (the content, without the shadow), the
+	/// client-side frame and the blur region in line with the size, scale
+	/// and states. Returns whether anything changed; the changes apply with
+	/// the surface's next commit.
+	fn sync_frame(&self) -> bool {
+		let size = self.size.get();
+		let (width, height) = (size.width.round() as i32, size.height.round() as i32);
+		if width <= 0 || height <= 0 {
+			return false;
+		}
+		let mut changed = false;
+		if self.geometry.replace(Some((width, height))) != Some((width, height)) {
+			self.xdg.set_window_geometry(0, 0, width, height);
+			changed = true;
+		}
+		if let Some(frame) = &self.frame {
+			let look = self.framed().then(|| Look {
+				size:      (width, height),
+				scale:     self.scale(),
+				active:    self.states.get().activated,
+				resizable: self.resizable,
+			});
+			changed |= frame.sync(&self.shared, look);
+		}
+		self.sync_blur() || changed
+	}
+
+	/// Sends the blur region the backdrop asks for when it changed: the
+	/// window (its rounded corners carved out) unless the backdrop is
+	/// `Blur(0)`. Nothing without the background-effect object or the
+	/// compositor's blur capability. Returns whether a request went out.
+	fn sync_blur(&self) -> bool {
+		let Some(effect) = &self.effect else {
+			return false;
+		};
+		if !self.shared.blur.get() || !self.configured.get() {
+			return false;
+		}
+		let size = self.size.get();
+		let slices = (self.backdrop.get() != Backdrop::Blur(0)).then(|| {
+			frame::rounded_slices(
+				size.width.round() as i32,
+				size.height.round() as i32,
+				self.radius().round() as i32,
+			)
+		});
+		let mut blurred = self.blurred.borrow_mut();
+		if *blurred == slices {
+			return false;
+		}
+		match &slices {
+			Some(slices) => {
+				let region = self
+					.shared
+					.globals
+					.compositor
+					.create_region(&self.shared.qh, ());
+				for &[x, y, width, height] in slices {
+					region.add(x, y, width, height);
+				}
+				effect.set_blur_region(Some(&region));
+				region.destroy();
+			},
+			None => effect.set_blur_region(None),
+		}
+		*blurred = slices;
+		true
+	}
+
+	/// Sets what the window shows behind its content: blur for
+	/// [`Backdrop::Material`] and `Blur(r > 0)`, none for `Blur(0)`.
+	pub fn set_backdrop(&self, backdrop: Backdrop) {
+		self.backdrop.set(backdrop);
+		if self.sync_blur() {
+			self.frame_wanted.set(true);
+		}
+	}
+
+	/// The compositor's blur capability came or went: the region is sent
+	/// afresh (the compositor forgets it while it cannot blur).
+	pub fn blur_changed(&self) {
+		self.blurred.replace(None);
+		if self.sync_blur() {
+			self.frame_wanted.set(true);
+		}
 	}
 
 	/// The compositor chose server-side (`true`) or client-side decorations.
@@ -508,6 +662,7 @@ impl Win {
 		if !self.configured.get() || !self.attached.get() {
 			return;
 		}
+		self.sync_frame();
 		let (size, scale) = (self.size.get(), self.scale());
 		if self.delivered.get() == Some((size, scale)) {
 			return;
@@ -943,19 +1098,24 @@ impl Win {
 
 	// ------------------------------------------------------------ pointer
 
-	/// The pointer entered at `pos`.
-	pub fn pointer_enter(&self, pos: Point) {
+	/// The pointer entered the content, or frame strip `strip`, at `pos`
+	/// (surface-local).
+	pub fn pointer_enter(&self, pos: Point, strip: Option<usize>) {
+		self.on_frame.set(strip);
 		self.shared.cursors.apply(&self.shared, self.shown_cursor());
 		self.pointer_motion(pos);
 	}
 
-	/// The pointer left.
+	/// The pointer left the content or a frame strip (the app hears only
+	/// the former).
 	pub fn pointer_leave(&self) {
 		self.edge.set(None);
-		self.dispatch(Event::PointerLeave);
+		if self.on_frame.take().is_none() {
+			self.dispatch(Event::PointerLeave);
+		}
 	}
 
-	/// The cursor to show: a resize arrow over a frameless edge, else the
+	/// The cursor to show: a resize arrow over a resize handle, else the
 	/// app's.
 	fn shown_cursor(&self) -> Cursor {
 		match self.edge.get() {
@@ -975,16 +1135,28 @@ impl Win {
 		}
 	}
 
-	/// The resize edge at `pos` when the window resizes from its own edges
-	/// (frameless, floating, resizable, no button held).
+	/// The resize edge at `pos` (relative to the content) when the window
+	/// resizes from its own edges (client-side decorations, resizable,
+	/// neither maximized nor full screen, no button held): the handles
+	/// outside a framed window's edges and in its cut-off corners, else a
+	/// band inside the edges.
 	fn edge_at(&self, pos: Point) -> Option<ResizeEdge> {
+		let states = self.states.get();
 		if self.decorated.get()
-			|| self.states.get().constrained()
+			|| !self.resizable
+			|| states.maximized
+			|| states.fullscreen
 			|| self.shared.seat.buttons.get() != 0
 		{
 			return None;
 		}
 		let size = self.size.get();
+		if self.framed() {
+			return frame::edge(pos, size);
+		}
+		if self.on_frame.get().is_some() {
+			return None;
+		}
 		let (left, right) = (pos.x < RESIZE_BAND, pos.x > size.width - RESIZE_BAND);
 		let (top, bottom) = (pos.y < RESIZE_BAND, pos.y > size.height - RESIZE_BAND);
 		Some(match (left, right, top, bottom) {
@@ -1000,15 +1172,21 @@ impl Win {
 		})
 	}
 
-	/// Pointer motion to `pos`.
+	/// Pointer motion to `pos` on the surface it entered (the content, or a
+	/// frame strip, which the app does not hear about).
 	pub fn pointer_motion(&self, pos: Point) {
 		let seat = &self.shared.seat;
+		let strip = self.on_frame.get();
+		let pos = match strip.and_then(|strip| self.frame.as_ref()?.origin(strip)) {
+			Some(origin) => Point { x: pos.x + origin.x, y: pos.y + origin.y },
+			None => pos,
+		};
 		seat.pointer_pos.set(pos);
 		let edge = self.edge_at(pos);
 		if self.edge.replace(edge) != edge {
 			self.shared.cursors.apply(&self.shared, self.shown_cursor());
 		}
-		if edge.is_some() {
+		if edge.is_some() || strip.is_some() {
 			return;
 		}
 		let mods = seat.held.get().modifiers(Keymap::Pc);
@@ -1037,6 +1215,9 @@ impl Win {
 				self.toplevel.resize(wl_seat, serial, edge);
 				return;
 			}
+			if self.on_frame.get().is_some() {
+				return;
+			}
 			seat.buttons.set(seat.buttons.get() | bit);
 			let press = Press::next(self.last_press.get(), now(), pos, button, MULTI_CLICK);
 			self.last_press.set(Some(press));
@@ -1058,8 +1239,12 @@ impl Win {
 		}
 	}
 
-	/// The end of a pointer frame: the scroll it carried.
+	/// The end of a pointer frame: the scroll it carried (none over the
+	/// frame).
 	pub fn pointer_frame(&self, axes: Axes) {
+		if self.on_frame.get().is_some() {
+			return;
+		}
 		let seat = &self.shared.seat;
 		let pos = seat.pointer_pos.get();
 		let held = seat.held.get();

@@ -15,15 +15,22 @@ use wayland_client::{
 		wl_keyboard::{self, WlKeyboard},
 		wl_output::{self, WlOutput},
 		wl_pointer::{self, WlPointer},
+		wl_region::WlRegion,
 		wl_registry::{self, WlRegistry},
 		wl_seat::{self, WlSeat},
 		wl_shm::WlShm,
 		wl_shm_pool::WlShmPool,
+		wl_subcompositor::WlSubcompositor,
+		wl_subsurface::WlSubsurface,
 		wl_surface::{self, WlSurface},
 		wl_touch::{self, WlTouch},
 	},
 };
 use wayland_protocols::{
+	ext::background_effect::v1::client::{
+		ext_background_effect_manager_v1::{self, ExtBackgroundEffectManagerV1},
+		ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
+	},
 	wp::{
 		cursor_shape::v1::client::{
 			wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
@@ -71,6 +78,7 @@ use wayland_protocols::{
 };
 
 use super::{
+	frame::StripOf,
 	keyboard::Keyboard,
 	shared::{Axes, Shared},
 	window::Win,
@@ -106,6 +114,10 @@ impl State {
 }
 
 delegate_noop!(State: WlCompositor);
+delegate_noop!(State: WlSubcompositor);
+delegate_noop!(State: WlSubsurface);
+delegate_noop!(State: WlRegion);
+delegate_noop!(State: ExtBackgroundEffectSurfaceV1);
 delegate_noop!(State: ignore WlShm);
 delegate_noop!(State: WlShmPool);
 delegate_noop!(State: ignore WlBuffer);
@@ -218,6 +230,41 @@ impl Dispatch<WlSurface, u64> for State {
 			wl_surface::Event::Leave { output } => win.output(&output, false),
 			wl_surface::Event::PreferredBufferScale { factor } => win.set_preferred_scale(factor),
 			_ => {},
+		}
+	}
+}
+
+impl Dispatch<WlSurface, StripOf> for State {
+	fn event(
+		_: &mut Self,
+		_: &WlSurface,
+		_: wl_surface::Event,
+		_: &StripOf,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+	}
+}
+
+impl Dispatch<ExtBackgroundEffectManagerV1, ()> for State {
+	fn event(
+		state: &mut Self,
+		_: &ExtBackgroundEffectManagerV1,
+		event: ext_background_effect_manager_v1::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let ext_background_effect_manager_v1::Event::Capabilities { flags } = event {
+			let blur = matches!(
+				flags,
+				WEnum::Value(flags) if flags.contains(ext_background_effect_manager_v1::Capability::Blur)
+			);
+			if state.shared.blur.replace(blur) != blur {
+				for win in state.shared.all_windows() {
+					win.blur_changed();
+				}
+			}
 		}
 	}
 }
@@ -422,12 +469,16 @@ impl Dispatch<WlPointer, ()> for State {
 		let seat = &state.shared.seat;
 		match event {
 			wl_pointer::Event::Enter { serial, surface, surface_x, surface_y } => {
-				let Some(win) = state.window_of(&surface) else {
+				let (win, strip) = match surface.data::<StripOf>() {
+					Some(of) => (state.window(of.window), Some(of.strip)),
+					None => (state.window_of(&surface), None),
+				};
+				let Some(win) = win else {
 					return;
 				};
 				seat.enter_serial.set(serial);
 				seat.pointer_focus.set(Some(win.id));
-				win.pointer_enter(Point { x: surface_x, y: surface_y });
+				win.pointer_enter(Point { x: surface_x, y: surface_y }, strip);
 			},
 			wl_pointer::Event::Leave { .. } => {
 				seat.axes.set(Axes::default());

@@ -7,10 +7,18 @@
 //! Vulkan or EGL swapchain. Frames follow the compositor's frame callbacks;
 //! sizes and scales follow `xdg_toplevel` configures, fractional scales
 //! (`wp_fractional_scale_v1` with `wp_viewporter`) or integer buffer
-//! scales. Server-side decorations are requested where the compositor
-//! offers them (`zxdg_decoration_manager_v1`); without, windows are
-//! frameless: the app's `app-region: drag` areas move them, and a thin band
-//! inside the edges resizes them. Keys go through xkbcommon (keymap,
+//! scales. Decorations are negotiated through `zxdg_decoration_manager_v1`
+//! where the compositor offers it: server-side for integrated chrome,
+//! client-side for `Chrome::Client`. Client-side windows are the app's to
+//! title (its `app-region: drag` areas move them, its controls minimize,
+//! maximize and close them); unless frameless they get a GTK-like frame
+//! while they float (see `frame`): libadwaita's shadow on subsurfaces below
+//! the window, drawn into shared memory, resize handles in a band outside
+//! the edges, and rounded corners the app clips its content to, all kept
+//! out of the window geometry. Frameless and tiled windows resize from a
+//! thin band inside their edges. Windows with a material are translucent;
+//! compositors with `ext_background_effect_v1` blur behind them (the blur
+//! region carves out the rounded corners). Keys go through xkbcommon (keymap,
 //! compose sequences, client-side repeat); text input through
 //! `zwp_text_input_v3`; cursors through `wp_cursor_shape_v1` or the cursor
 //! theme; the clipboard and drag and drop through the data device. Windows
@@ -35,6 +43,7 @@ mod data;
 mod desktop;
 mod dialog;
 mod dispatch;
+mod frame;
 mod host;
 mod keyboard;
 pub mod secrets;
@@ -43,7 +52,7 @@ pub mod spelling;
 mod window;
 
 pub use conn::wayland_display;
-pub use host::{Decorations, Host, Proxy, Window};
+pub use host::{Host, Proxy, Window};
 pub use shared::run;
 
 /// Seconds on `CLOCK_MONOTONIC`, the clock of the compositor's timestamps.
