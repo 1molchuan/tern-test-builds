@@ -96,12 +96,20 @@ pub enum Deferred {
 	StartDrag(Outgoing),
 }
 
+/// Display refreshes after a synchronous resize frame in which the display
+/// link holds requested frames back for the next resize (see
+/// [`StencilView::tick`]). A window manager animating a resize sends its
+/// steps every refresh, or every other one when it animates at 60 Hz on a
+/// 120 Hz display; the held-back frame draws once the stream ends.
+const RESIZE_STREAM: u64 = 2;
+
 /// Work that arrived while the app was already being called (re-entrancy).
 enum Queued {
 	/// An event to deliver.
 	Event(Event),
-	/// A resize (+ synchronous frame) to run.
-	Resize,
+	/// A resize (+ synchronous frame) to run; `coalesce` as passed to
+	/// [`StencilView::notify_resize`].
+	Resize { coalesce: bool },
 	/// A [`Proxy::wake`](crate::Proxy::wake) to deliver.
 	Wake,
 }
@@ -122,6 +130,13 @@ pub struct ViewIvars {
 	link:                  RefCell<Option<Retained<CADisplayLink>>>,
 	/// The app asked for another frame.
 	frame_requested:       Cell<bool>,
+	/// Display-link callbacks so far: numbers the refresh interval running
+	/// now (it only advances while the link runs).
+	refresh:               Cell<u64>,
+	/// The refresh in which the last synchronous resize frame ran.
+	resized_in:            Cell<Option<u64>>,
+	/// A resize waits for the next display-link frame (coalesced).
+	resize_deferred:       Cell<bool>,
 	/// Pending `request_frame_after` timer.
 	timer:                 RefCell<Option<Retained<NSTimer>>>,
 	/// `CACurrentMediaTime` at which `timer` fires.
@@ -190,6 +205,9 @@ impl ViewIvars {
 			queued: RefCell::new(Vec::new()),
 			link: RefCell::new(None),
 			frame_requested: Cell::new(false),
+			refresh: Cell::new(0),
+			resized_in: Cell::new(None),
+			resize_deferred: Cell::new(false),
 			timer: RefCell::new(None),
 			timer_deadline: Cell::new(0.0),
 			current_event: RefCell::new(None),
@@ -272,7 +290,7 @@ define_class!(
 			// SAFETY: forwarding the same selector and argument to NSView.
 			let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
 			if old != size {
-				self.notify_resize();
+				self.notify_resize(true);
 			}
 		}
 
@@ -288,7 +306,7 @@ define_class!(
 			// SAFETY: forwarding the same selector to NSView.
 			let _: () = unsafe { msg_send![super(self), viewDidChangeBackingProperties] };
 			self.update_contents_scale();
-			self.notify_resize();
+			self.notify_resize(false);
 			self.ivars().accessibility.rescale(self);
 		}
 
@@ -919,7 +937,7 @@ impl StencilView {
 		iv.client.replace(Some(Client { app, host }));
 		iv.attached.set(true);
 		self.with_client(|app, host| app.attached(host));
-		self.notify_resize();
+		self.notify_resize(false);
 		iv.accessibility.announce(self);
 	}
 
@@ -1486,27 +1504,60 @@ impl StencilView {
 		self.ivars().link.replace(Some(link));
 	}
 
-	/// Display-link tick: one `frame`, then pause unless another was
-	/// requested.
+	/// Display-link tick: starts the next refresh interval and runs one
+	/// `frame` when one was requested, except while resizes stream (a
+	/// synchronous resize frame ran within [`RESIZE_STREAM`] refreshes):
+	/// the next resize's frame draws the request with its size, so a window
+	/// manager's animation costs one frame per step instead of two. When
+	/// the stream ends, the first refresh past it draws. Pauses once nothing
+	/// is requested and the next refresh is past the stream.
 	fn tick(&self, link: &CADisplayLink) {
 		let iv = self.ivars();
-		if !iv.frame_requested.get() || !iv.attached.get() {
+		let refresh = iv.refresh.get() + 1;
+		iv.refresh.set(refresh);
+		let streaming = |refresh: u64| {
+			iv.resized_in
+				.get()
+				.is_some_and(|resized| refresh - resized <= RESIZE_STREAM)
+		};
+		if !iv.attached.get() {
 			link.setPaused(true);
 			return;
 		}
-		iv.frame_requested.set(false);
-		let time = FrameTime { now: CACurrentMediaTime(), target: link.targetTimestamp() };
-		if self
-			.with_client(|app, host| app.frame(host, time))
-			.is_none()
-		{
-			iv.frame_requested.set(true);
+		if iv.frame_requested.get() && (iv.resize_deferred.get() || !streaming(refresh)) {
+			iv.frame_requested.set(false);
+			let time = FrameTime { now: CACurrentMediaTime(), target: link.targetTimestamp() };
+			if self
+				.with_client(|app, host| app.frame(host, time))
+				.is_none()
+			{
+				iv.frame_requested.set(true);
+			} else {
+				iv.resize_deferred.set(false);
+			}
 		}
-		link.setPaused(!iv.frame_requested.get());
+		link.setPaused(!iv.frame_requested.get() && !streaming(refresh + 1));
 	}
 
-	/// Size or scale changed: `resized` then a synchronous `frame`.
-	fn notify_resize(&self) {
+	/// Size or scale changed: `resized`, then a synchronous `frame` so the
+	/// window shows the new size with content drawn for it.
+	///
+	/// A window manager resizing through the Accessibility API sends every
+	/// step as its own `setFrame`, and can send several within one display
+	/// refresh; only the last frame presented before the refresh reaches the
+	/// screen. So with `coalesce` set, outside a live resize, at most one
+	/// synchronous frame runs per refresh: a later resize within the same
+	/// refresh only runs `resized`, and the display link draws the latest
+	/// size at the next refresh. The tradeoff: for that one refresh the
+	/// window may show its newest frame with the content drawn for the
+	/// earlier size of the same refresh, pinned top-left (the layer never
+	/// stretches it), instead of blocking the main thread (and the resizing
+	/// app, which waits for the reply) on frames that are never shown. A
+	/// live resize (the user dragging an edge) keeps a synchronous frame per
+	/// `setFrame`: its transactional presents land in the same transaction
+	/// as the window's new frame. Scale changes and the first resize
+	/// (`coalesce` false) always draw at once.
+	fn notify_resize(&self, coalesce: bool) {
 		let iv = self.ivars();
 		if !iv.attached.get() {
 			return;
@@ -1518,19 +1569,36 @@ impl StencilView {
 		let scale = window.backingScaleFactor();
 		let bounds = self.bounds().size;
 		let size = Size { width: bounds.width, height: bounds.height };
+		let refresh = iv.refresh.get();
+		if coalesce && !iv.live_resizing.get() && iv.resized_in.get() == Some(refresh) {
+			if self
+				.with_client(|app, host| app.resized(host, size, scale))
+				.is_none()
+			{
+				iv.queued.borrow_mut().push(Queued::Resize { coalesce });
+				return;
+			}
+			iv.resize_deferred.set(true);
+			self.request_frame();
+			return;
+		}
 		let requested = iv.frame_requested.replace(false);
 		let now = CACurrentMediaTime();
 		let ran = self.with_client(|app, host| {
 			app.resized(host, size, scale);
 			app.frame(host, FrameTime { now, target: now });
+			iv.resized_in.set(Some(refresh));
+			iv.resize_deferred.set(false);
 		});
 		if ran.is_none() {
 			iv.frame_requested.set(requested);
-			iv.queued.borrow_mut().push(Queued::Resize);
+			iv.queued.borrow_mut().push(Queued::Resize { coalesce });
 			return;
 		}
+		// The link runs through the stream's refreshes even with nothing
+		// requested: its ticks number the refreshes coalescing counts.
 		if let Some(link) = iv.link.borrow().as_ref() {
-			link.setPaused(!iv.frame_requested.get());
+			link.setPaused(false);
 		}
 	}
 
@@ -1567,7 +1635,7 @@ impl StencilView {
 					Queued::Event(event) => {
 						self.dispatch(event);
 					},
-					Queued::Resize => self.notify_resize(),
+					Queued::Resize { coalesce } => self.notify_resize(coalesce),
 					Queued::Wake => self.wake(),
 				}
 			}

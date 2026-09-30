@@ -448,12 +448,18 @@ pub trait App: 'static {
 
 	/// The view's size or backing scale changed. The host calls
 	/// [`frame`](Self::frame) synchronously right after, so live resize stays
-	/// smooth.
+	/// smooth. On macOS a window resized again within the display refresh
+	/// that already drew a synchronous resize frame (another app resizing it
+	/// step by step, outside a live resize) gets its frame at the next
+	/// refresh instead.
 	fn resized(&mut self, host: &mut Host, size: Size, scale: f64);
 
 	/// Render a frame. Called on display refreshes (display link, DWM
 	/// composition, animation frames) while frames are requested
-	/// ([`Host::request_frame`]) and right after every resize.
+	/// ([`Host::request_frame`]) and right after a resize (see
+	/// [`resized`](Self::resized)). On macOS, for two refreshes after a
+	/// synchronous resize frame a requested frame is left to the next
+	/// resize's frame; with no further resize it draws on the third.
 	fn frame(&mut self, host: &mut Host, time: FrameTime);
 
 	/// Handle an input or environment event. Return `true` when consumed;
