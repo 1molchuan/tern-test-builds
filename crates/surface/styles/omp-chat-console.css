@@ -47,8 +47,10 @@
 .sf-chat-console .sf-card[data-role="omp.user.synthetic"]::before{content:"❯";position:absolute;left:calc(12px - var(--cn-gut));top:6px;width:calc(2 * var(--sf-cw));
   text-align:center;line-height:var(--sf-lh);color:var(--t4)}
 
-/* ---------- thinking: ✻ in the gutter, one dim line */
-.sf-chat-console .sf-section[data-role^="omp.thinking"]>.sf-section-head{position:relative;min-height:var(--sf-lh);gap:var(--sf-cw);margin:0;padding:0;
+/* ---------- thinking: full text while live, fading into the disclosure on completion */
+.sf-chat-console .sf-section[data-role^="omp.thinking"]{display:grid;grid-template-rows:min-content 1fr;row-gap:2px;
+  transition:grid-template-rows .28s var(--out),row-gap .28s var(--out)}
+.sf-chat-console .sf-section[data-role^="omp.thinking"]>.sf-section-head{position:relative;justify-self:start;min-height:var(--sf-lh);gap:var(--sf-cw);margin:0;padding:0;
   font-size:inherit;color:var(--t4)}
 .sf-chat-console .sf-section[data-role^="omp.thinking"]>.sf-section-head:hover{background:none;color:var(--t3)}
 .sf-chat-console .sf-section[data-role^="omp.thinking"]>.sf-section-head::before{content:"✻";position:absolute;left:calc(0px - var(--cn-gut));top:0;
@@ -56,8 +58,19 @@
 .sf-chat-console .sf-section[data-role^="omp.thinking"]>.sf-section-head .sf-chev{width:var(--sf-cw);opacity:1;color:var(--t4)}
 .sf-chat-console .sf-section[data-role^="omp.thinking"].collapsed>.sf-section-head .sf-chev{transform:rotate(-90deg)}
 .sf-chat-console .sf-section[data-role^="omp.thinking"]:not(.collapsed)>.sf-section-head .sf-chev{transform:none}
-.sf-chat-console .sf-section[data-role^="omp.thinking"]>.sf-section-body{margin:2px 0 0 calc(.5 * var(--sf-cw));padding:0 0 0 calc(2.5 * var(--sf-cw));
-  box-shadow:inset 1px 0 0 var(--l2);font-style:normal}
+.sf-chat-console .sf-section[data-role^="omp.thinking"]>.sf-section-body{display:flex;min-height:0;max-height:none;margin:0 0 0 calc(.5 * var(--sf-cw));padding:0 0 0 calc(2.5 * var(--sf-cw));
+  box-shadow:inset 1px 0 0 var(--l2);font-style:normal;overflow:hidden;justify-content:flex-start;mask-image:none;-webkit-mask-image:none;
+  opacity:1;transition:opacity .2s var(--ease)}
+.sf-chat-console .sf-section[data-role^="omp.thinking"]>.sf-section-body>*{flex-shrink:0}
+.sf-chat-console .sf-section[data-role^="omp.thinking"].collapsed{grid-template-rows:min-content 0fr;row-gap:0}
+.sf-chat-console .sf-section[data-role^="omp.thinking"].collapsed>.sf-section-body{opacity:0;visibility:hidden;animation:cn-think-hide .28s}
+/* Keep painting through the fold; hidden afterward also removes the content from keyboard navigation. */
+@keyframes cn-think-hide{from,to{visibility:visible}}
+.sf-chat-console.sf-still .sf-section[data-role^="omp.thinking"],.sf-chat-console.sf-still .sf-section[data-role^="omp.thinking"]>.sf-section-body{transition:none;animation:none}
+@media (prefers-reduced-motion:reduce){
+  .sf-chat-console .sf-section[data-role^="omp.thinking"],.sf-chat-console .sf-section[data-role^="omp.thinking"]>.sf-section-body{transition:none}
+  .sf-chat-console .sf-section[data-role^="omp.thinking"].collapsed>.sf-section-body{animation:none}
+}
 .sf-chat-console .sf-section[data-role="omp.thinking.ghost"]>.sf-section-head{font-size:inherit;min-height:var(--sf-lh)}
 .sf-chat-console .sf-section[data-role="omp.thinking.live"]>.sf-section-head::before{color:var(--sf-p-thinkingMedium,var(--accent))}
 .sf-chat-console [data-role="omp.thinking.spin"]{display:none}

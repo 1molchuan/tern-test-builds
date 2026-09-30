@@ -4,7 +4,10 @@
 use serde_json::{Value, json};
 use stencil_surface::{Chat, Env, Hosts, Output, View};
 use stencil_term::{Config, Screen};
-use stencil_ui::{HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Tag, Ui};
+use stencil_ui::{
+	HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Tag, Ui,
+	css::{Keyword, Property},
+};
 
 struct App {
 	ui: Ui<Self>,
@@ -26,6 +29,10 @@ struct Pane {
 	chat:    Chat,
 	/// The grid cell synced with (px).
 	cell:    (f32, f32),
+	/// Animation clock in milliseconds.
+	now:     f64,
+	/// The surface's reduced-motion preference.
+	still:   bool,
 	/// The host pane is its tab's focus.
 	focused: bool,
 	/// The host's caption for the composer.
@@ -56,6 +63,8 @@ impl Pane {
 			seq: 0,
 			chat: Chat::Reader,
 			cell: (7.2, 17.0),
+			now: 0.0,
+			still: false,
 			focused: true,
 			caption: String::new(),
 		}
@@ -75,11 +84,11 @@ impl Pane {
 		let env = Env {
 			surfaces: self.screen.surfaces(),
 			dark: false,
-			reduce_motion: false,
+			reduce_motion: self.still,
 			program_colors: false,
 			font: 12.0,
 			cell: self.cell,
-			now: 0.0,
+			now: self.now,
 			viewport,
 			visible: true,
 			sized_headings: false,
@@ -90,7 +99,7 @@ impl Pane {
 			caption: &self.caption,
 		};
 		let changed = self.view.sync(&mut self.app.ui, surface, &env);
-		self.app.ui.update(0.0);
+		self.app.ui.update(self.now);
 		changed
 	}
 
@@ -205,6 +214,88 @@ fn a_card_toggles_locally_and_tells_the_program() {
 	pane.frame(json!([["set", "c2", {"collapsed": true}]]));
 	pane.sync(None);
 	assert!(pane.app.ui.has_class(card, "collapsed"));
+}
+
+#[test]
+fn console_thinking_stays_whole_then_folds_and_reopens() {
+	for (still, reduced) in [(false, false), (true, false), (false, true)] {
+		let mut pane = Pane::new();
+		pane.chat = Chat::Console;
+		pane.still = still;
+		pane.app.ui.reduced_motion = reduced;
+		let text = "An opening paragraph that must remain visible.\n\n".repeat(8);
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "thought", "k": "section", "p": {"role": "omp.thinking.live",
+				"head": "Thinking…", "collapsible": true, "collapsed": false}, "c": [
+				{"id": "reason", "k": "md", "p": {"text": text, "stream": true}},
+			]},
+		]}]]));
+		pane.sync(None);
+		let thought = pane.el("thought").expect("thought drawn");
+		let head = pane.app.ui.children(thought)[0];
+		let body = pane.app.ui.children(thought)[1];
+		let reason = pane.el("reason").expect("reason drawn");
+		pane.frame(json!([["text", "reason", "append", "The final streamed paragraph."]]));
+		pane.now = 400.0;
+		pane.sync(None);
+		let full = pane.app.ui.rect(body);
+		let content = pane.app.ui.rect(reason);
+		assert!(content.h > 4.0 * pane.cell.1, "the thought exceeds the old clamp");
+		assert!(
+			content.y >= full.y && content.y + content.h <= full.y + full.h + 0.1,
+			"the entire streamed thought fits inside its body"
+		);
+		pane.now = 500.0;
+		pane.frame(json!([
+			["set", "thought", {"role": "omp.thinking", "head": "Thought for 7s", "collapsed": true}],
+			["set", "reason", {"stream": null}],
+		]));
+		pane.sync(None);
+		if !still && !reduced {
+			pane.app.ui.update(540.0);
+			let folding = pane.app.ui.rect(body);
+			assert!(folding.h > 0.0 && folding.h < full.h, "completion folds rather than snaps");
+			assert!(
+				pane
+					.app
+					.ui
+					.node(body)
+					.style
+					.computed
+					.is(Property::Visibility, Keyword::Visible),
+				"the thought keeps painting during its exit"
+			);
+		}
+		pane.app.ui.update(900.0);
+		assert!(pane.app.ui.rect(body).h < 0.1, "the completed thought leaves no body space");
+		assert!(
+			pane
+				.app
+				.ui
+				.node(body)
+				.style
+				.computed
+				.is(Property::Visibility, Keyword::Hidden),
+			"collapsed content is hidden from focus and accessibility"
+		);
+		pane.now = 900.0;
+		pane.click(head);
+		pane.sync(None);
+		pane.app.ui.update(1300.0);
+		assert!(
+			(pane.app.ui.rect(body).h - full.h).abs() < 0.1,
+			"reopening restores the full thought"
+		);
+		assert!(
+			pane
+				.app
+				.ui
+				.node(body)
+				.style
+				.computed
+				.is(Property::Visibility, Keyword::Visible)
+		);
+	}
 }
 
 #[test]
