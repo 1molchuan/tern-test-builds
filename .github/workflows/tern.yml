@@ -24,9 +24,17 @@ on:
 permissions:
    contents: read
 
+# A newer push waits for the running build instead of cancelling it: a
+# cancelled build saves no cache, and pushes landing minutes apart would
+# otherwise leave every run cold.
 concurrency:
    group: tern-${{ github.ref }}
-   cancel-in-progress: true
+   cancel-in-progress: false
+
+env:
+   # Incremental artifacts only bloat the caches; nothing reuses them here.
+   CARGO_INCREMENTAL: "0"
+   HOMEBREW_NO_AUTO_UPDATE: "1"
 
 defaults:
    run:
@@ -76,9 +84,12 @@ jobs:
            if: runner.os == 'macOS'
            run: brew install lld
 
+         # The runner images ship them; install only when an image stops.
          - name: Install OpenSSL headers
            if: startsWith(matrix.target, 'linux-') && !startsWith(matrix.target, 'linux-musl-')
-           run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+           run: |
+              dpkg -s libssl-dev pkg-config >/dev/null 2>&1 ||
+                 { sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config; }
 
          # The pinned nightly, components and targets of rust-toolchain.toml
          # (musl legs install it inside their container).
@@ -86,10 +97,27 @@ jobs:
            if: ${{ !startsWith(matrix.target, 'linux-musl-') }}
            run: rustup toolchain install
 
+         # Workspace crates too: .cargo/config.toml's checksum freshness
+         # reuses them across checkouts, so a push rebuilds only the crates it
+         # changed and their dependents. Saved even when the build fails.
          - uses: Swatinem/rust-cache@v2
            if: ${{ !startsWith(matrix.target, 'linux-musl-') }}
            with:
               key: ${{ matrix.target }}
+              cache-workspace-crates: true
+              cache-on-failure: true
+
+         # musl legs build in a container: package-tern.sh keeps their target
+         # directory and Cargo home in target/alpine.
+         - name: Restore the musl build cache
+           if: startsWith(matrix.target, 'linux-musl-')
+           uses: actions/cache/restore@v4
+           with:
+              path: target/alpine
+              key: musl-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}
+              restore-keys: |
+                 musl-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+                 musl-${{ matrix.target }}-
 
          # The Developer ID identity in a keychain of its own (codesign may use
          # its key without asking), and the App Store Connect API key
@@ -125,6 +153,18 @@ jobs:
               APPLE_API_KEY_ID: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_ID || '' }}
               APPLE_API_ISSUER_ID: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER_ID || '' }}
            run: tools/build/package-tern.sh "${{ matrix.target }}" "${{ needs.version.outputs.version }}" dist
+
+         # Saved even when the build fails; the container wrote it as root.
+         - name: Own the musl build cache
+           if: always() && startsWith(matrix.target, 'linux-musl-') && hashFiles('target/alpine/cargo/env') != ''
+           run: sudo chown -R "$(id -u):$(id -g)" target/alpine
+
+         - name: Save the musl build cache
+           if: always() && startsWith(matrix.target, 'linux-musl-') && hashFiles('target/alpine/cargo/env') != ''
+           uses: actions/cache/save@v4
+           with:
+              path: target/alpine
+              key: musl-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
          - uses: actions/upload-artifact@v4
            with:

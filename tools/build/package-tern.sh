@@ -61,12 +61,14 @@ name=Tern-$version-$target
 export TERN_BUILD_COMMIT=${TERN_BUILD_COMMIT:-${GITHUB_SHA:-}}
 if [[ $target == linux-musl-* ]]; then
 	if [[ ! -e /etc/alpine-release ]]; then
+		# Cargo's home (registry, git checkouts) sits beside the target
+		# directory so one cache of target/alpine keeps both.
 		docker run --rm -v "$root:/src" -v "$out:/out" -w /src -e CARGO_TARGET_DIR=/src/target/alpine \
-			-e TERN_BUILD_COMMIT \
+			-e CARGO_HOME=/src/target/alpine/cargo -e CARGO_INCREMENTAL -e TERN_BUILD_COMMIT \
 			alpine:3.22 sh -euc '
 				apk add --no-cache bash build-base curl git linux-headers openssl-dev pkgconf >/dev/null
 				curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain none
-				. "$HOME/.cargo/env"
+				. "$CARGO_HOME/env"
 				rustup toolchain install
 				tools/build/package-tern.sh "$@" >/dev/null' sh "$target" "$version" /out >&2
 		echo "$out/$name.tar.gz"
