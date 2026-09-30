@@ -7,19 +7,21 @@
 //! app headlessly and audits each document at every `shot` and at the end,
 //! so an app's test fails on the first unnamed control. An app with many
 //! goldens splits them into [`Shard`]s, one test each, so the shards run in
-//! parallel and each stays under the test runners' per-test time limit:
+//! parallel and each stays under the test runners' per-test time limit.
+//! Boot arguments reach the app for every golden (a start directory away
+//! from the developer's checkout, say):
 //!
 //! ```ignore
 //! use stencil_window::audit::{Shard, check_goldens};
 //!
 //! #[test]
 //! fn goldens_name_every_control() {
-//! 	check_goldens::<MyApp>(Shard::ALL);
+//! 	check_goldens::<MyApp>(Shard::ALL, &[]);
 //! }
 //!
 //! #[test]
 //! fn goldens_name_every_control_1_of_2() {
-//! 	check_goldens::<BigApp>(Shard { index: 0, count: 2 });
+//! 	check_goldens::<BigApp>(Shard { index: 0, count: 2 }, &["--dir".into(), "/tmp/empty".into()]);
 //! }
 //! ```
 
@@ -160,15 +162,16 @@ impl Shard {
 /// Audits the app's goldens in `shard`; returns sorted
 /// `scenario[/doc]: finding` lines.
 ///
-/// Each `*.txt` in [`App::goldens`] plays headlessly in the light theme
-/// (shots to `$TMPDIR/stencil-audit/<app>`); every document is audited at
-/// each `shot` and at the end, and findings are deduplicated per scenario.
+/// Each `*.txt` in [`App::goldens`] plays headlessly in the light theme on
+/// an app booted with `args` (shots to `$TMPDIR/stencil-audit/<app>`);
+/// every document is audited at each `shot` and at the end, and findings
+/// are deduplicated per scenario.
 /// A scenario that fails to run adds a `scenario: did not run: …` line (and
 /// is audited up to the failure).
 ///
 /// # Errors
 /// No GPU, no goldens directory, or `shard.index` not below `shard.count`.
-pub fn audit_goldens<A: App>(shard: Shard) -> Result<Vec<String>, String> {
+pub fn audit_goldens<A: App>(shard: Shard, args: &[String]) -> Result<Vec<String>, String> {
 	if shard.index >= shard.count {
 		return Err(format!("shard {} of {} does not exist", shard.index, shard.count));
 	}
@@ -186,7 +189,7 @@ pub fn audit_goldens<A: App>(shard: Shard) -> Result<Vec<String>, String> {
 		.map(|(_, f)| f)
 		.collect();
 	let out_dir = std::env::temp_dir().join("stencil-audit").join(A::NAME);
-	let mut session = Session::<A>::new(Vec::new())?;
+	let mut session = Session::<A>::new(args.to_vec())?;
 	let mut lines = std::collections::BTreeSet::new();
 	for file in &files {
 		let scenario = file
@@ -224,8 +227,8 @@ pub fn audit_goldens<A: App>(shard: Shard) -> Result<Vec<String>, String> {
 ///
 /// # Panics
 /// A golden did not run or a control is unnamed or untitled.
-pub fn check_goldens<A: App>(shard: Shard) {
-	let findings = audit_goldens::<A>(shard).unwrap_or_else(|e| panic!("{}: {e}", A::NAME));
+pub fn check_goldens<A: App>(shard: Shard, args: &[String]) {
+	let findings = audit_goldens::<A>(shard, args).unwrap_or_else(|e| panic!("{}: {e}", A::NAME));
 	assert!(
 		findings.is_empty(),
 		"{}: {} accessibility finding(s):\n{}",

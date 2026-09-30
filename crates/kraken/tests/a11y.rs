@@ -11,7 +11,7 @@ macro_rules! shards {
 	($count:literal: $($name:ident = $index:literal),+) => {$(
 		#[test]
 		fn $name() {
-			check_goldens::<stencil_kraken::view::Kraken>(Shard { index: $index, count: $count });
+			check_goldens::<stencil_kraken::view::Kraken>(Shard { index: $index, count: $count }, &[]);
 		}
 	)+};
 }
