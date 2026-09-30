@@ -9,6 +9,8 @@ use stencil_platform::{
 	App as PlatformApp, Chrome, EditCommand, Event, FrameTime, Host, MouseButton, Size,
 	WebViewEvent, WebViewId, WindowOptions,
 };
+#[cfg(target_os = "linux")]
+use stencil_ui::{WindowCorners, color::Rgba};
 use stencil_ui::{
 	InputEvent, PointerButton, Ui,
 	gfx::{Gpu, Renderer, Surface},
@@ -80,6 +82,14 @@ pub struct DocWindow<D: Doc> {
 	pub(crate) transparent: bool,
 	/// The traffic lights sit in the app's topbar (`--tl-inset` is synced).
 	integrated:             bool,
+	/// The host's window corner radius (pt) last seen (Linux client-side
+	/// frames).
+	#[cfg(target_os = "linux")]
+	corners:                f64,
+	/// The corner radius the document is clipped to: the host's, when the
+	/// swapchain could turn translucent for the transparent corners, else 0.
+	#[cfg(target_os = "linux")]
+	rounded:                f32,
 	/// Host clock (s) at attach; app time is ms since then.
 	start:                  f64,
 	/// App time (ms) of the last frame, kept monotonic.
@@ -183,7 +193,11 @@ impl<D: Doc> DocWindow<D> {
 			title: options.title.clone(),
 			a11y_full: false,
 			transparent: options.material.is_some(),
-			integrated: options.chrome == Chrome::Integrated,
+			integrated: options.chrome != Chrome::None,
+			#[cfg(target_os = "linux")]
+			corners: 0.0,
+			#[cfg(target_os = "linux")]
+			rounded: 0.0,
 			start: 0.0,
 			now: 0.0,
 			frozen: None,
@@ -254,6 +268,41 @@ impl<D: Doc> DocWindow<D> {
 			let ui = self.doc.ui();
 			let root = ui.root();
 			ui.set_style_prop(root, "--tl-inset", &format!("{inset}px"));
+		}
+	}
+
+	/// Follows the host's window corner radius (Linux client-side frames,
+	/// 0 while square): rounded corners need a swapchain that composites
+	/// with alpha, so it turns translucent while they are (and opaque again
+	/// after, unless the window has a material). Without a translucent
+	/// swapchain the corners stay square.
+	#[cfg(target_os = "linux")]
+	fn sync_corners(&mut self, host: &Host) {
+		let radius = host.window_radius();
+		if self.corners == radius {
+			return;
+		}
+		self.corners = radius;
+		let Some(surface) = &mut self.surface else {
+			return;
+		};
+		let alpha = self.transparent || radius > 0.0;
+		let applied = surface.set_opaque(&self.gpu, !alpha);
+		self.rounded = if applied && radius > 0.0 { radius as f32 } else { 0.0 };
+	}
+
+	/// The frame's clear color for `clear`, the window's background: with
+	/// rounded corners the document fills and clips to the rounded viewport
+	/// with it and the corners outside clear transparent.
+	#[cfg(target_os = "linux")]
+	fn round_corners(&mut self, host: &Host, clear: Rgba) -> Rgba {
+		self.sync_corners(host);
+		let corners = (self.rounded > 0.0).then_some(WindowCorners { radius: self.rounded, fill: clear });
+		self.doc.ui().set_window_corners(corners);
+		if corners.is_some() {
+			Rgba::TRANSPARENT
+		} else {
+			clear
 		}
 	}
 
@@ -604,8 +653,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let surface = Surface::from_canvas(&self.gpu, host.canvas());
 		match surface {
 			Ok(mut surface) => {
+				// An opaque swapchain ignores alpha: clearing it transparent
+				// would show black, so the background composites over white.
 				if self.transparent && !surface.set_opaque(&self.gpu, false) {
 					eprintln!("stencil-window: no transparent swapchain; the window stays opaque");
+					self.transparent = false;
 				}
 				self.surface = Some(surface);
 			},
@@ -649,6 +701,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			#[cfg(target_os = "macos")]
 			surface.set_present_with_transaction(host.live_resizing());
 		}
+		#[cfg(target_os = "linux")]
+		self.sync_corners(host);
 		self.sync_inset(host);
 	}
 
@@ -672,6 +726,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		sample.update = ms(start);
 		sample.flushed(std::mem::take(&mut self.doc.ui().flush_times));
 		let clear = clear_color(self.doc.background(), self.transparent);
+		#[cfg(target_os = "linux")]
+		let clear = self.round_corners(host, clear);
 		let options = self.doc.render_options();
 		// Around the view (status bar, home indicator) shows the page's color.
 		#[cfg(target_os = "ios")]
