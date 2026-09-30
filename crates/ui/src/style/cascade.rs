@@ -107,34 +107,49 @@ pub(super) fn cascade(input: &CascadeInput<'_>) -> ComputedStyle {
 		customs:    SmallVec::new(),
 		unresolved: SmallVec::new(),
 	};
+	each_declaration(input, |d| declared.apply(d));
+	let vars = custom_properties(&declared.customs, input.parent.map(|p| &p.vars), input.old_vars);
+	compute(input, &declared, vars)
+}
+
+/// The custom properties [`cascade`] would compute, without computing the
+/// longhands: an element keeping its values under changed inherited
+/// variables takes these.
+pub(super) fn custom_vars(input: &CascadeInput<'_>) -> Rc<Vars> {
+	let mut customs: SmallVec<[(&str, &str); 4]> = SmallVec::new();
+	each_declaration(input, |d| {
+		if let DeclValue::Custom { name, value } = &d.value {
+			customs.push((name.as_str(), value.as_str()));
+		}
+	});
+	custom_properties(&customs, input.parent.map(|p| &p.vars), input.old_vars)
+}
+
+/// Calls `f` with every declaration that applies, in ascending cascade
+/// priority: normal then `!important`, each with presentational hints
+/// before the first author rule and inline declarations last.
+fn each_declaration<'a>(input: &CascadeInput<'a>, mut f: impl FnMut(&'a Declaration)) {
 	for important in [false, true] {
 		let mut hints = (!important).then_some(input.hints);
 		for m in input.matched.iter().filter(|m| m.pseudo == input.pseudo) {
 			if m.rule.origin == Origin::Author
 				&& let Some(hints) = hints.take()
 			{
-				for d in hints {
-					declared.apply(d);
-				}
+				hints.iter().for_each(&mut f);
 			}
-			for d in m
-				.rule
+			m.rule
 				.declarations
 				.iter()
 				.filter(|d| d.important == important)
-			{
-				declared.apply(d);
-			}
+				.for_each(&mut f);
 		}
-		for d in hints.unwrap_or_default() {
-			declared.apply(d);
-		}
-		for d in input.inline.iter().filter(|d| d.important == important) {
-			declared.apply(d);
-		}
+		hints.unwrap_or_default().iter().for_each(&mut f);
+		input
+			.inline
+			.iter()
+			.filter(|d| d.important == important)
+			.for_each(&mut f);
 	}
-	let vars = custom_properties(&declared.customs, input.parent.map(|p| &p.vars), input.old_vars);
-	compute(input, &declared, vars)
 }
 
 /// Builds the custom property map: inherited from the parent, with this
@@ -248,28 +263,24 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 		values.push(value);
 	}
 	let is_fresh = |p: Property| fresh[p as usize / 64] & (1 << (p as usize % 64)) != 0;
-	let [vw, vh] = input.viewport;
 	let parent_size = parent.font_size();
-	if is_fresh(Property::FontSize) {
-		let cx = LengthContext {
-			em:              parent_size,
-			percent_base:    parent_size,
-			viewport_width:  vw,
-			viewport_height: vh,
-		};
-		if let Value::Length(l) = &values[Property::FontSize as usize] {
-			let px = l.resolve(&cx);
-			values[Property::FontSize as usize] = Value::Length(Length::Px(px));
-		}
+	let mut units = Units::new(parent_size, input.viewport);
+	if is_fresh(Property::FontSize)
+		&& let Value::Length(l) = &mut values[Property::FontSize as usize]
+	{
+		// Percentages of the parent's size are left for `resolve`.
+		units.cx.percent_base = parent_size;
+		length(l, &mut units);
+		*l = Length::Px(l.resolve(&units.cx));
+		units.cx.percent_base = 0.0;
 	}
-	let em = match &values[Property::FontSize as usize] {
+	units.cx.em = match &values[Property::FontSize as usize] {
 		Value::Length(Length::Px(px)) => *px,
 		_ => 16.0,
 	};
-	let cx = LengthContext { em, percent_base: 0.0, viewport_width: vw, viewport_height: vh };
 	for (i, &p) in Property::LONGHANDS.iter().enumerate() {
 		if p != Property::FontSize && is_fresh(p) {
-			absolutize(&mut values[i], &cx);
+			absolutize(&mut values[i], &mut units);
 		}
 	}
 	if is_fresh(Property::Color)
@@ -280,7 +291,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	if is_fresh(Property::LineHeight)
 		&& let Value::Length(Length::Percent(pc)) = values[Property::LineHeight as usize]
 	{
-		values[Property::LineHeight as usize] = Value::Length(Length::Px(pc / 100.0 * em));
+		values[Property::LineHeight as usize] = Value::Length(Length::Px(pc / 100.0 * units.cx.em));
 	}
 	if let Value::Keyword(k @ (Keyword::Bolder | Keyword::Lighter)) =
 		values[Property::FontWeight as usize]
@@ -310,7 +321,46 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 			*k = blockified(*k);
 		}
 	}
-	ComputedStyle { values: values.into_boxed_slice(), vars, viewport: input.viewport }
+		ComputedStyle {
+		values: values.into(),
+		vars, reads_viewport: units.read_viewport }
+}
+
+/// Sets animated values over `style` with their `em` (against `style`'s font
+/// size, as used-value resolution reads it), `vw` and `vh` in px, as the
+/// cascade leaves every computed length; keyframes carry declared values.
+pub(super) fn apply_overlay(
+	style: &mut ComputedStyle,
+	overlay: &[(Property, Value)],
+	viewport: [f32; 2],
+) {
+	let values = Rc::make_mut(&mut style.values);
+	for (property, value) in overlay {
+		values[*property as usize] = value.clone();
+	}
+	let mut units = Units::new(style.em(), viewport);
+	let values = Rc::make_mut(&mut style.values);
+	for (property, _) in overlay {
+		absolutize(&mut values[*property as usize], &mut units);
+	}
+	style.reads_viewport |= units.read_viewport;
+}
+
+/// What [`absolutize`] converts lengths with, and whether it read the viewport.
+struct Units {
+	/// `em` and the viewport (`percent_base` unused: percentages stay).
+	cx:            LengthContext,
+	/// Some `vw` / `vh` was converted.
+	read_viewport: bool,
+}
+
+impl Units {
+	const fn new(em: f32, [viewport_width, viewport_height]: [f32; 2]) -> Self {
+		Self {
+			cx:            LengthContext { em, percent_base: 0.0, viewport_width, viewport_height },
+			read_viewport: false,
+		}
+	}
 }
 
 /// The blockified `display` of a flex/grid item or out-of-flow box.
@@ -350,7 +400,7 @@ fn relative_weight(parent: f32, bolder: bool) -> f32 {
 
 /// Converts `em`, `vw` and `vh` (also inside `calc()`) to px throughout a
 /// value; percentages stay.
-pub(super) fn absolutize(value: &mut Value, cx: &LengthContext) {
+fn absolutize(value: &mut Value, cx: &mut Units) {
 	match value {
 		Value::Length(l) => length(l, cx),
 		Value::Radius(h, v) => {
@@ -402,11 +452,17 @@ pub(super) fn absolutize(value: &mut Value, cx: &LengthContext) {
 }
 
 /// Absolutizes one length.
-fn length(l: &mut Length, cx: &LengthContext) {
+fn length(l: &mut Length, cx: &mut Units) {
 	match l {
-		Length::Em(e) => *l = Length::Px(*e * cx.em),
-		Length::Vw(v) => *l = Length::Px(*v / 100.0 * cx.viewport_width),
-		Length::Vh(v) => *l = Length::Px(*v / 100.0 * cx.viewport_height),
+		Length::Em(e) => *l = Length::Px(*e * cx.cx.em),
+		Length::Vw(v) => {
+			cx.read_viewport = true;
+			*l = Length::Px(*v / 100.0 * cx.cx.viewport_width);
+		},
+		Length::Vh(v) => {
+			cx.read_viewport = true;
+			*l = Length::Px(*v / 100.0 * cx.cx.viewport_height);
+		},
 		Length::Calc(_) => {
 			let Length::Calc(boxed) = std::mem::replace(l, Length::ZERO) else {
 				return;
@@ -424,7 +480,7 @@ fn length(l: &mut Length, cx: &LengthContext) {
 }
 
 /// Absolutizes the leaves of a calc tree.
-fn calc(tree: &mut Calc, cx: &LengthContext) {
+fn calc(tree: &mut Calc, cx: &mut Units) {
 	match tree {
 		Calc::Leaf(l) => length(l, cx),
 		Calc::Number(_) => {},
@@ -437,14 +493,14 @@ fn calc(tree: &mut Calc, cx: &LengthContext) {
 }
 
 /// Absolutizes a shadow.
-fn shadow(s: &mut Shadow, cx: &LengthContext) {
+fn shadow(s: &mut Shadow, cx: &mut Units) {
 	for l in [&mut s.x, &mut s.y, &mut s.blur, &mut s.spread] {
 		length(l, cx);
 	}
 }
 
 /// Absolutizes a transform function.
-fn transform(t: &mut TransformFn, cx: &LengthContext) {
+fn transform(t: &mut TransformFn, cx: &mut Units) {
 	match t {
 		TransformFn::Translate(x, y, z) => {
 			length(x, cx);
@@ -463,7 +519,7 @@ fn transform(t: &mut TransformFn, cx: &LengthContext) {
 }
 
 /// Absolutizes a grid track size.
-fn track(t: &mut TrackSize, cx: &LengthContext) {
+fn track(t: &mut TrackSize, cx: &mut Units) {
 	match t {
 		TrackSize::Length(l) => length(l, cx),
 		TrackSize::MinMax(a, b) => {
@@ -475,7 +531,7 @@ fn track(t: &mut TrackSize, cx: &LengthContext) {
 }
 
 /// Absolutizes gradient geometry.
-fn image(image: &mut Image, cx: &LengthContext) {
+fn image(image: &mut Image, cx: &mut Units) {
 	match image {
 		Image::Linear(g) => g
 			.stops

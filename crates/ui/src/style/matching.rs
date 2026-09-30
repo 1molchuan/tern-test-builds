@@ -323,7 +323,10 @@ impl AncestorDeps {
 			let Some(subject) = &entry.subject else {
 				return false;
 			};
-			if !out.iter().any(|(s, r)| *r == root && Rc::ptr_eq(s, subject)) {
+			if !out
+				.iter()
+				.any(|(s, r)| *r == root && Rc::ptr_eq(s, subject))
+			{
 				out.push((Rc::clone(subject), root));
 			}
 		}
@@ -707,7 +710,9 @@ impl CompiledCompound {
 		for pseudo in &self.pseudo {
 			match pseudo {
 				CompiledPseudo::State(state) => {
-					let Some(i) = state_index(*state) else { continue };
+					let Some(i) = state_index(*state) else {
+						continue;
+					};
 					match alternatives {
 						Some(list) => {
 							for alt in list.iter().filter(|alt| !alt.never) {

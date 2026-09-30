@@ -332,15 +332,16 @@ impl Dirty {
 	/// Animated values changed: re-apply the animation overlay onto the base
 	/// style.
 	pub const ANIMATED: Self = Self(1 << 2);
+	/// Re-run the cascade with the cached selector matches (no re-match):
+	/// SVG presentation attributes or the viewport its values read changed
+	/// ([`Document::mark_cascade`]).
+	pub const CASCADE: Self = Self(1 << 5);
 	/// Painted content or geometry changed; consumed by paint, independently
 	/// of layout and composite-only invalidation.
 	pub const CONTENT: Self = Self(1 << 6);
 	/// Some descendant has `STYLE` or `ANIMATED` set (lets restyle skip clean
 	/// subtrees).
 	pub const DESCENDANT: Self = Self(1 << 1);
-	/// SVG presentation attributes changed: re-run the cascade with the cached
-	/// selector matches (no re-match), set by [`Document::set_attr`].
-	pub const HINTS: Self = Self(1 << 5);
 	/// Box geometry must be recomputed.
 	pub const LAYOUT: Self = Self(1 << 3);
 	/// Some descendant has `LAYOUT` set (lets layout find dirty nodes without
@@ -1177,10 +1178,10 @@ impl Document {
 	}
 
 	/// Marks `id` for a cascade re-run with its cached selector matches (SVG
-	/// presentation attributes changed).
-	pub fn mark_hints(&mut self, id: NodeId) {
+	/// presentation attributes or the viewport its values read changed).
+	pub fn mark_cascade(&mut self, id: NodeId) {
 		self.changed(id);
-		self.nodes[id].dirty.insert(Dirty::HINTS);
+		self.nodes[id].dirty.insert(Dirty::CASCADE);
 		self.mark_ancestors(id);
 	}
 

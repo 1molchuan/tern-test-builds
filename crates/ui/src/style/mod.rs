@@ -115,6 +115,10 @@ struct NodeCache {
 	sig:        MatchSig,
 	/// Inline declarations were present at the last cascade.
 	had_inline: bool,
+	/// The element's custom properties are not simply its parent's (it
+	/// declares some): what changed in them is not what changed in the
+	/// parent's ([`VarMask::between`]).
+	own_vars:   bool,
 	/// First and last element children at the last restyle (`:first-child` /
 	/// `:last-child` invalidation).
 	edges:      (Option<NodeId>, Option<NodeId>),
@@ -206,12 +210,15 @@ pub type Vars = FxHashMap<Rc<str>, Rc<str>>;
 /// Computed values of every longhand for one element or pseudo-element.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComputedStyle {
-	values:       Box<[Value]>,
+	/// Shared, so a style that only takes new custom properties
+	/// ([`cascade::custom_vars`]) keeps its values without copying them.
+	values:       Rc<[Value]>,
 	/// Custom properties in scope.
-	pub vars:     Rc<Vars>,
-	/// Viewport size the values were computed against (for used-value `vw`/`vh`
-	/// in calc).
-	pub viewport: [f32; 2],
+	pub vars:           Rc<Vars>,
+	/// Some value read the viewport (`vw`/`vh`, resolved to px like every
+	/// computed length): a resize re-cascades the element
+	/// ([`viewport_changed`]).
+	pub reads_viewport: bool,
 }
 
 impl Default for ComputedStyle {
@@ -228,7 +235,7 @@ thread_local! {
 			.map(|p| p.initial().unwrap_or(Value::Keyword(Keyword::Auto)))
 			.collect(),
 		vars: Rc::default(),
-		viewport: [0.0, 0.0],
+		reads_viewport: false,
 	});
 }
 
@@ -250,7 +257,7 @@ impl ComputedStyle {
 
 	/// Replaces the computed value of longhand `p`.
 	pub fn set(&mut self, p: Property, value: Value) {
-		self.values[p as usize] = value;
+		Rc::make_mut(&mut self.values)[p as usize] = value;
 	}
 
 	/// Iterates `(property, value)` over every longhand.
@@ -324,17 +331,18 @@ impl ComputedStyle {
 	}
 
 	/// Length context for used-value resolution with `percent_base` for
-	/// percentages.
+	/// percentages. It carries no viewport: computed values hold no `vw`/`vh`
+	/// (the cascade and the animation overlay resolve them).
 	pub fn length_context(&self, percent_base: f32) -> LengthContext {
-		let em = match self.get(Property::FontSize) {
+		LengthContext { em: self.em(), percent_base, ..LengthContext::default() }
+	}
+
+	/// The px `em` of lengths in this style: its font size, 16 while that is
+	/// not px yet.
+	fn em(&self) -> f32 {
+		match self.get(Property::FontSize) {
 			Value::Length(Length::Px(px)) => *px,
 			_ => 16.0,
-		};
-		LengthContext {
-			em,
-			percent_base,
-			viewport_width: self.viewport[0],
-			viewport_height: self.viewport[1],
 		}
 	}
 
@@ -479,8 +487,56 @@ struct Pass {
 	/// With `recascade`, the parent's changed longhands when a child whose
 	/// own declarations do not read them keeps its style ([`keeps_style`]).
 	prune:          Option<Longhands>,
+	/// The parent's custom properties that changed: a child keeping its
+	/// values takes the new ones ([`revar`]).
+	vars:           VarMask,
 	/// The parent's computed style `Rc` changed (text nodes re-share it).
 	parent_changed: bool,
+}
+
+/// Custom property names as a 64-bit hash filter: the variables a restyle
+/// changed, so descendants whose declarations read none of them keep their
+/// values. A false positive only recascades an element needlessly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct VarMask(u64);
+
+impl VarMask {
+	/// The filter bit of `name`.
+	fn bit(name: &str) -> u64 {
+		let mut hasher = FxHasher::default();
+		name.hash(&mut hasher);
+		1 << (hasher.finish() % 64)
+	}
+
+	/// Whether no variable changed.
+	const fn is_empty(self) -> bool {
+		self.0 == 0
+	}
+
+	/// The names whose values differ between `old` and `new` (empty when
+	/// they are the same map).
+	fn between(old: &Rc<Vars>, new: &Rc<Vars>) -> Self {
+		if Rc::ptr_eq(old, new) {
+			return Self::default();
+		}
+		let mut mask = 0;
+		for (name, value) in old.iter() {
+			if new.get(name) != Some(value) {
+				mask |= Self::bit(name);
+			}
+		}
+		for name in new.keys().filter(|name| !old.contains_key(*name)) {
+			mask |= Self::bit(name);
+		}
+		Self(mask)
+	}
+
+	/// Whether declared value `raw` may read one of the variables.
+	fn read_by(self, raw: &str) -> bool {
+		let mut hit = false;
+		css::for_each_var(raw, |name| hit |= self.0 & Self::bit(name) != 0);
+		hit
+	}
 }
 
 /// A set of longhands (bit `i` is `Property::LONGHANDS[i]`).
@@ -497,6 +553,8 @@ const fn has_longhand(set: &Longhands, p: Property) -> bool {
 struct Change {
 	/// `computed` was replaced.
 	changed: bool,
+	/// Its custom properties that changed ([`Pass::vars`] of the children).
+	vars:    VarMask,
 	/// Children must recompute inherited values.
 	inherit: bool,
 	/// With `inherit`, the changed longhands when children may keep their
@@ -532,6 +590,7 @@ pub(crate) fn restyle(doc: &mut Document) {
 		prev: None,
 		recascade: full,
 		prune: None,
+		vars: VarMask::default(),
 		parent_changed: full,
 	};
 	visit(doc, root, pass, &mut walk);
@@ -552,7 +611,7 @@ fn clear_style_flags(doc: &mut Document, node: NodeId) {
 	dirty.remove(Dirty::STYLE);
 	dirty.remove(Dirty::DESCENDANT);
 	dirty.remove(Dirty::ANIMATED);
-	dirty.remove(Dirty::HINTS);
+	dirty.remove(Dirty::CASCADE);
 }
 
 /// SVG presentation attributes and the longhands they set, as hints. Values
@@ -673,7 +732,7 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 	} else if !svg || tested {
 		doc.mark_style(node);
 	} else if presentation_property(tag, name).is_some() {
-		doc.mark_hints(node);
+		doc.mark_cascade(node);
 	} else {
 		doc.mark_paint(node);
 	}
@@ -701,7 +760,10 @@ pub(crate) fn children_changed(doc: &mut Document, parent: NodeId) {
 /// Whether element `node` matches `:empty`: no children but generated ones
 /// and zero-length text.
 pub(crate) fn is_empty(doc: &Document, node: NodeId) -> bool {
-	doc.nodes[node].children.iter().all(|&c| !has_content(doc, c))
+	doc.nodes[node]
+		.children
+		.iter()
+		.all(|&c| !has_content(doc, c))
 }
 
 /// Whether child `node` makes its parent non-`:empty` (an element that is
@@ -728,7 +790,7 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 	let styled = n.style.cache.styled;
 	let style_dirty = flags.contains(Dirty::STYLE) || !styled;
 	let animated = flags.contains(Dirty::ANIMATED);
-	let hints_dirty = flags.contains(Dirty::HINTS);
+	let cascade_dirty = flags.contains(Dirty::CASCADE);
 	// A sibling change re-matches only what selectors testing an element's
 	// place can reach: the node when one tests the subject's, its subtree
 	// when one tests an ancestor's. Toggling a class on one child does not
@@ -754,27 +816,31 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 		&& matches_any(doc, node, &walk.subjects);
 	// A change of the parent's inherited values leaves alone a child whose
 	// own declarations do not read the changed ones.
-	let recascade = pass.recascade
-		&& !(styled
-			&& n.pseudo.is_none()
-			&& !(pass.rematch
-				|| resibling
-				|| resibling_below
-				|| subject
-				|| animated
-				|| hints_dirty
-				|| flags.contains(Dirty::STYLE))
-			&& pass
-				.prune
-				.is_some_and(|changed| keeps_style(doc, node, &changed)));
+	let keep = pass.recascade
+		&& styled
+		&& n.pseudo.is_none()
+		&& !(pass.rematch
+			|| resibling
+			|| resibling_below
+			|| subject
+			|| animated
+			|| cascade_dirty
+			|| flags.contains(Dirty::STYLE))
+		&& pass
+			.prune
+			.is_some_and(|changed| keeps_style(doc, node, &changed));
+	let recascade = pass.recascade && !keep;
+	// A kept style still takes the parent's changed custom properties.
+	let revar = keep && !pass.vars.is_empty();
 	if !(pass.rematch
 		|| resibling
 		|| resibling_below
 		|| subject
 		|| recascade
+		|| revar
 		|| style_dirty
 		|| animated
-		|| hints_dirty
+		|| cascade_dirty
 		|| flags.contains(Dirty::DESCENDANT))
 	{
 		// Nothing here or below is dirty; only active subjects reach below.
@@ -792,7 +858,7 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 	let parent = n.parent;
 	let mut rematch_children = pass.rematch || resibling_below;
 	let rematch = pass.rematch || resibling || subject;
-	let mut need_cascade = recascade || !styled || hints_dirty;
+	let mut need_cascade = recascade || !styled || cascade_dirty;
 	let subjects = walk.subjects.len();
 	if rematch || style_dirty {
 		let matched = sheet::match_rules(doc, node, &walk.bloom);
@@ -812,8 +878,7 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 					&doc.styles.deps,
 					node,
 					&mut walk.subjects,
-				)))
-		{
+				))) {
 			rematch_children = true;
 		}
 		// A moved element inherits from a new parent.
@@ -837,6 +902,28 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 		}
 	}
 	let mut base_changed = false;
+	// What changed in the element's custom properties.
+	let mut vars = VarMask::default();
+	if revar && !need_cascade {
+		match self::revar(doc, node, pass.vars) {
+			Revar::Same => {},
+			Revar::Cascade => need_cascade = true,
+			Revar::Swapped(new, changed) => {
+				base_changed = true;
+				vars = changed;
+				let new = Rc::new(new);
+				let old = Rc::clone(&doc.nodes[node].style.base);
+				anim::style_changed(doc, node, Some(&old), &new);
+				doc.nodes[node].style.base = new;
+			},
+		}
+		if need_cascade {
+			doc.flush_times.restyled += 1;
+			if let Some(trace) = &mut doc.work_trace {
+				trace.restyled.push(node);
+			}
+		}
+	}
 	if need_cascade {
 		let root = doc.root();
 		let n = &doc.nodes[node];
@@ -854,6 +941,19 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 			blockify,
 			old_vars: styled.then_some(&n.style.base.vars),
 		});
+		let own_vars = parent_style
+			.as_deref()
+			.is_none_or(|p| !Rc::ptr_eq(&new.vars, &p.vars));
+		let cache = &n.style.cache;
+		if styled && !Rc::ptr_eq(&n.style.base.vars, &new.vars) {
+			// Unless the element declares variables (now or before), its are
+			// the parent's, which changed as `pass.vars` says.
+			vars = if cache.own_vars || own_vars || pass.vars.is_empty() {
+				VarMask::between(&n.style.base.vars, &new.vars)
+			} else {
+				pass.vars
+			};
+		}
 		if !styled || *n.style.base != new {
 			base_changed = true;
 			let new = Rc::new(new);
@@ -861,8 +961,9 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 			anim::style_changed(doc, node, old.as_deref(), &new);
 			doc.nodes[node].style.base = new;
 		}
+		doc.nodes[node].style.cache.own_vars = own_vars;
 	}
-	let change = finalize(doc, node, base_changed, animated, !styled);
+	let change = finalize(doc, node, base_changed, animated, !styled, vars);
 	doc.nodes[node].style.cache.styled = true;
 
 	if need_cascade || change.inherit || style_dirty || rematch {
@@ -936,6 +1037,7 @@ fn visit_children(
 			prev,
 			recascade: plan.full || plan.change.inherit,
 			prune: if plan.full { None } else { plan.change.prune },
+			vars: plan.change.vars,
 			parent_changed: plan.full || plan.change.changed,
 		};
 		visit(doc, child, child_pass, walk);
@@ -1016,12 +1118,17 @@ fn visit_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool,
 		return;
 	};
 	let base_changed = !styled || !Rc::ptr_eq(&new, &n.style.base);
+	let vars = if styled {
+		VarMask::between(&n.style.base.vars, &new.vars)
+	} else {
+		VarMask::default()
+	};
 	if base_changed {
 		let old = styled.then(|| Rc::clone(&n.style.base));
 		anim::style_changed(doc, node, old.as_deref(), &new);
 		doc.nodes[node].style.base = new;
 	}
-	let change = finalize(doc, node, base_changed, animated, !styled);
+	let change = finalize(doc, node, base_changed, animated, !styled, vars);
 	doc.nodes[node].style.cache.styled = true;
 	let children: SmallVec<[NodeId; 2]> = doc.nodes[node].children.iter().copied().collect();
 	for child in children {
@@ -1032,6 +1139,7 @@ fn visit_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool,
 			prev:           None,
 			recascade:      change.inherit || pass.full,
 			prune:          None,
+			vars:           VarMask::default(),
 			parent_changed: change.changed || pass.full,
 		};
 		visit(doc, child, child_pass, walk);
@@ -1052,13 +1160,15 @@ fn sync_text(doc: &mut Document, node: NodeId) {
 }
 
 /// Applies the animation overlay onto the base style, stores the result and
-/// marks layout/paint according to what changed.
+/// marks layout/paint according to what changed; `vars` are the custom
+/// properties that changed with the base style.
 fn finalize(
 	doc: &mut Document,
 	node: NodeId,
 	base_changed: bool,
 	animated: bool,
 	first: bool,
+	vars: VarMask,
 ) -> Change {
 	if !(base_changed || animated || first) {
 		return Change::default();
@@ -1074,7 +1184,7 @@ fn finalize(
 		.any(|(property, value)| base.get(*property) != value);
 	let computed = if overlaid {
 		let mut effective = (*base).clone();
-		anim::apply_overlay(doc, node, &mut effective);
+		cascade::apply_overlay(&mut effective, n.anim.overlay(), doc.viewport);
 		Rc::new(effective)
 	} else {
 		base
@@ -1086,7 +1196,7 @@ fn finalize(
 	let (invalidation, inherit, prune) = if first {
 		(Invalidation::Layout, true, None)
 	} else {
-		diff(&old, &computed, &doc.styles.explicit_inherit)
+		diff(&old, &computed, &doc.styles.explicit_inherit, vars)
 	};
 	match invalidation {
 		// SVG content has no CSS box: layout-affecting values only repaint.
@@ -1109,53 +1219,51 @@ fn finalize(
 	let style = &mut doc.nodes[node].style;
 	style.last_change = invalidation;
 	style.computed = computed;
-	Change { changed: true, inherit, prune }
+	Change { changed: true, vars, inherit, prune }
 }
 
 /// The most expensive invalidation among changed longhands; whether
 /// children must recompute (inherited values, `display`, explicitly inherited
-/// values, custom properties or the viewport changed); and the changed
-/// longhands, unless custom properties, the viewport, `font-size` or
-/// `font-weight` changed: children's cascades read those beyond inheriting
-/// them (`var()`, `vw`, `em`, `bolder`), so no child may keep its style
-/// ([`keeps_style`]). A `display` change (blockification) spares the
-/// children that declare only displays blockification keeps.
+/// values or the custom properties `vars` changed); and the changed
+/// longhands, unless `font-size` or `font-weight` changed: children's
+/// cascades read those beyond inheriting them (`em`, `bolder`), so no child
+/// may keep its style ([`keeps_style`]). A child keeping its style under
+/// changed custom properties takes the new ones ([`revar`]). A `display`
+/// change (blockification) spares the children that declare only displays
+/// blockification keeps.
 fn diff(
 	old: &ComputedStyle,
 	new: &ComputedStyle,
 	explicit_inherit: &[bool],
+	vars: VarMask,
 ) -> (Invalidation, bool, Option<Longhands>) {
 	let mut invalidation = Invalidation::None;
 	let mut inherit = false;
 	let mut changed: Longhands = [0; WORDS];
+	let same_values = Rc::ptr_eq(&old.values, &new.values);
 	for (i, (a, b)) in old.values.iter().zip(new.values.iter()).enumerate() {
-		if a != b {
+		if !same_values && a != b {
 			let p = Property::LONGHANDS[i];
 			invalidation = invalidation.max(p.invalidation());
 			inherit |= p.inherited() || explicit_inherit[i] || p == Property::Display;
 			changed[i / 64] |= 1 << (i % 64);
 		}
 	}
-	let mut prunable = ![Property::FontSize, Property::FontWeight]
+	let prunable = ![Property::FontSize, Property::FontWeight]
 		.into_iter()
 		.any(|p| has_longhand(&changed, p));
-	if !Rc::ptr_eq(&old.vars, &new.vars) && *old.vars != *new.vars {
+	if !vars.is_empty() {
 		inherit = true;
-		prunable = false;
 		// Painters read custom properties (`PaintCx::style.var`).
 		invalidation = invalidation.max(Invalidation::Paint);
-	}
-	if old.viewport != new.viewport {
-		inherit = true;
-		prunable = false;
 	}
 	(invalidation, inherit, prunable.then_some(changed))
 }
 
 /// Whether styled element `node`, its selector matches current, computes the
 /// same style again after its parent's computed style changed in the
-/// `changed` longhands only (custom properties, viewport, `font-size` and
-/// `font-weight` unchanged).
+/// `changed` longhands only (`font-size` and `font-weight` unchanged; changed
+/// custom properties are [`revar`]'s to check).
 ///
 /// Its own declarations (element rules, inline style, presentational hints)
 /// must set every changed inherited longhand, and all of their declarations
@@ -1164,7 +1272,7 @@ fn diff(
 /// `var()` that substitutes to one of those or fails (`unset`). Then
 /// whichever declaration wins the cascade computes independently of the
 /// parent (`em` reads the element's own, unchanged font size; `var()` its
-/// own, unchanged custom properties). The parent's `display` changing
+/// own custom properties). The parent's `display` changing
 /// (whether its children are blockified flex or grid items) spares an
 /// element that declares `display`, only values blockification keeps
 /// (`block`, `flex`, `grid`, `none`, …).
@@ -1259,6 +1367,64 @@ fn is_flex_or_grid(style: &ComputedStyle) -> bool {
 		style.keyword(Property::Display),
 		Some(Keyword::Flex | Keyword::InlineFlex | Keyword::Grid | Keyword::InlineGrid)
 	)
+}
+
+/// Outcome of [`revar`].
+enum Revar {
+	/// The element's custom properties did not change.
+	Same,
+	/// Its kept values with its new custom properties, and which changed.
+	Swapped(ComputedStyle, VarMask),
+	/// One of its declarations reads a changed variable: a cascade is due.
+	Cascade,
+}
+
+/// Element `node`'s kept values (its parent's change spared them,
+/// [`keeps_style`]) under the parent's changed custom properties `parent`:
+/// recomputes only its own variables, then checks that none of its
+/// declarations (pseudo-elements' included) reads a changed one.
+fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
+	let n = &doc.nodes[node];
+	let base = &n.style.base;
+	let hints = presentational_hints(n);
+	let input = CascadeInput {
+		matched: &n.style.cache.matched,
+		pseudo: None,
+		inline: &n.inline_style,
+		hints: &hints,
+		parent: n.parent.map(|p| &*doc.nodes[p].style.computed),
+		initial: &doc.styles.initial,
+		viewport: doc.viewport,
+		blockify: false,
+		old_vars: Some(&base.vars),
+	};
+	let vars = cascade::custom_vars(&input);
+	if Rc::ptr_eq(&vars, &base.vars) {
+		return Revar::Same;
+	}
+	let changed = if n.style.cache.own_vars {
+		VarMask::between(&base.vars, &vars)
+	} else {
+		parent
+	};
+	let reads = n
+		.style
+		.cache
+		.matched
+		.iter()
+		.flat_map(|m| m.rule.declarations.iter())
+		.chain(&n.inline_style)
+		.chain(&hints)
+		.any(|d| matches!(&d.value, DeclValue::Unresolved(raw) if changed.read_by(raw)));
+	if reads {
+		return Revar::Cascade;
+	}
+	let style = ComputedStyle {
+		values: Rc::clone(&base.values),
+		vars,
+		reads_viewport: base.reads_viewport,
+	};
+	Revar::Swapped(style, changed)
 }
 
 /// Whether a `::before`/`::after` style generates a box.
@@ -1659,10 +1825,68 @@ pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
 	}
 }
 
-/// Viewport or reduced-motion preference changed: re-evaluate `@media` and
-/// `vw`/`vh`.
+/// The reduced-motion preference changed: re-evaluate `@media`.
 pub(crate) fn environment_changed(doc: &mut Document) {
 	doc.styles.invalidate_all();
 	let root = doc.root();
 	doc.mark_style(root);
+}
+
+/// The viewport resized from `old`: elements a rule whose `@media` condition
+/// flipped matches re-match, elements whose values read the viewport
+/// ([`ComputedStyle::reads_viewport`]) re-cascade, and those whose animation
+/// overlay alone read it re-apply it. A window resize restyles those
+/// elements (and whatever their changes reach) instead of the document.
+pub(crate) fn viewport_changed(doc: &mut Document, old: [f32; 2]) {
+	let [w, h] = doc.viewport;
+	let reduced = doc.reduced_motion;
+	let flipped: Vec<Rc<sheet::Rule>> = doc
+		.styles
+		.sheets
+		.iter()
+		.flat_map(|s| &s.rules)
+		.filter(|r| {
+			r.media
+				.as_ref()
+				.is_some_and(|m| m.matches(old[0], old[1], reduced) != m.matches(w, h, reduced))
+		})
+		.cloned()
+		.collect();
+	// `::selection` styles are shared across hosts, keyed by their rules and
+	// the host's vars: a flip that changes either misses the cache, so only
+	// entries whose values read the viewport can go stale. Their hosts
+	// re-cascade below and refill them.
+	doc.styles
+		.selection_cache
+		.retain(|_, (_, style)| !style.reads_viewport);
+	let mut stack = vec![doc.root()];
+	while let Some(node) = stack.pop() {
+		let n = &doc.nodes[node];
+		stack.extend(n.children.iter().copied());
+		// Generated nodes follow their host's pseudo-element styles; text
+		// shares its parent's.
+		if n.is_text() || n.pseudo.is_some() {
+			continue;
+		}
+		// A selector's subject is the host for pseudo-element rules.
+		let flips = flipped
+			.iter()
+			.any(|r| r.selectors.iter().any(|s| s.matches(doc, node, None)));
+		if flips {
+			doc.mark_style(node);
+			continue;
+		}
+		let n = &doc.nodes[node];
+		let s = &n.style;
+		let recascade = s.base.reads_viewport
+			|| [&s.before, &s.after, &s.marker, &s.placeholder, &s.selection]
+				.into_iter()
+				.flatten()
+				.any(|p| p.reads_viewport);
+		if recascade {
+			doc.mark_cascade(node);
+		} else if s.computed.reads_viewport {
+			doc.mark_animated(node);
+		}
+	}
 }

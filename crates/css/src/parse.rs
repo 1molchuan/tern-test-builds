@@ -648,6 +648,32 @@ pub fn substitute_vars(raw: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Op
 	substitute_depth(raw, lookup, 0)
 }
 
+/// Calls `f` with the name (`--x`) of every `var()` reference in `raw`,
+/// references in fallbacks included; strings and comments are skipped.
+pub fn for_each_var(raw: &str, mut f: impl FnMut(&str)) {
+	let bytes = raw.as_bytes();
+	let mut i = 0;
+	while i < bytes.len() {
+		match bytes[i] {
+			b'"' | b'\'' => i = skip_string(bytes, i),
+			b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_comment(bytes, i),
+			_ if var_at(bytes, i) => {
+				let mut j = i + 4;
+				while bytes.get(j).is_some_and(u8::is_ascii_whitespace) {
+					j += 1;
+				}
+				let start = j;
+				while bytes.get(j).copied().is_some_and(is_ident_byte) {
+					j += 1;
+				}
+				f(&raw[start..j]);
+				i = j;
+			},
+			_ => i += 1,
+		}
+	}
+}
+
 /// Whether a byte can continue an identifier.
 const fn is_ident_byte(b: u8) -> bool {
 	b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b >= 0x80

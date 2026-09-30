@@ -406,7 +406,7 @@ fn attribute_writes_invalidate_minimally() {
 
 	doc.set_attr(line, "stroke-opacity", "0.25");
 	let dirty = doc.node(line).dirty;
-	assert!(dirty.contains(Dirty::HINTS) && !dirty.contains(Dirty::STYLE), "{dirty:?}");
+	assert!(dirty.contains(Dirty::CASCADE) && !dirty.contains(Dirty::STYLE), "{dirty:?}");
 	doc.update(16.0);
 	assert_eq!(
 		doc.node(line)
@@ -421,7 +421,7 @@ fn attribute_writes_invalidate_minimally() {
 	let dirty = doc.node(line).dirty;
 	assert!(
 		dirty.contains(Dirty::PAINT)
-			&& !dirty.intersects(Dirty::STYLE | Dirty::HINTS | Dirty::LAYOUT)
+			&& !dirty.intersects(Dirty::STYLE | Dirty::CASCADE | Dirty::LAYOUT)
 	);
 	assert!(doc.paint.dirty && !doc.layout.dirty);
 

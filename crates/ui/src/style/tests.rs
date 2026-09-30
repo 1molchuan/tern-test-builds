@@ -246,6 +246,95 @@ fn media_query_follows_viewport() {
 }
 
 #[test]
+fn resize_recascades_only_viewport_readers() {
+	let mut doc = doc_with(
+		".w{width:50vw} .v{--g:10vh} .u{margin-left:var(--g)} .f{width:10px}
+		 @media (max-width:600px){.f{width:5px}}",
+	);
+	let body = doc.body();
+	let w = el(&mut doc, body, Tag::Div, "w");
+	let v = el(&mut doc, body, Tag::Div, "v");
+	let u = el(&mut doc, v, Tag::Div, "u");
+	let f = el(&mut doc, body, Tag::Div, "f");
+	fillers(&mut doc, body, 3);
+	doc.set_viewport(1000.0, 800.0, 1.0);
+	assert_eq!(px(&style(&mut doc, u), Property::MarginLeft), 80.0);
+
+	let restyled = restyled_by(&mut doc, |doc| doc.set_viewport(900.0, 700.0, 1.0));
+	assert_eq!(restyled, [w, u], "`vw`/`vh` users, `var()` included; not the rest");
+	assert_eq!(px(&style(&mut doc, w), Property::Width), 450.0);
+	assert_eq!(px(&style(&mut doc, u), Property::MarginLeft), 70.0);
+
+	let restyled = restyled_by(&mut doc, |doc| doc.set_viewport(500.0, 700.0, 1.0));
+	assert_eq!(restyled, [w, u, f], "a flipped `@media` re-matches what its rules match");
+	assert_eq!(px(&style(&mut doc, f), Property::Width), 5.0);
+	assert_eq!(px(&style(&mut doc, w), Property::Width), 250.0);
+
+	doc.set_viewport(700.0, 700.0, 1.0);
+	assert_eq!(px(&style(&mut doc, f), Property::Width), 10.0, "and back");
+}
+
+#[test]
+fn media_flip_restyles_only_what_flipped_rules_match() {
+	let mut doc = doc_with(
+		".w{width:50vw} #a .b{width:10px} :root{--side:244px}
+		 .s{width:var(--side)}
+		 @media (max-height:600px){.nothing{display:none}}
+		 @media (max-width:600px){#a .b{width:5px}}
+		 @media (max-width:500px){:root{--side:224px}}",
+	);
+	let body = doc.body();
+	let w = el(&mut doc, body, Tag::Div, "w");
+	let a = el(&mut doc, body, Tag::Div, "");
+	doc.set_attr(a, "id", "a");
+	let mid = el(&mut doc, a, Tag::Div, "");
+	let b = el(&mut doc, mid, Tag::Div, "b");
+	let stray = el(&mut doc, body, Tag::Div, "b");
+	let s = el(&mut doc, body, Tag::Div, "s");
+	fillers(&mut doc, body, 3);
+	doc.set_viewport(1000.0, 800.0, 1.0);
+	assert_eq!(px(&style(&mut doc, b), Property::Width), 10.0);
+
+	let restyled = restyled_by(&mut doc, |doc| doc.set_viewport(1000.0, 500.0, 1.0));
+	assert_eq!(restyled, [w], "a flipped rule matching nothing adds no element");
+
+	let restyled = restyled_by(&mut doc, |doc| doc.set_viewport(550.0, 500.0, 1.0));
+	assert_eq!(restyled, [w, b], "`#a .b` re-matches under `#a` only");
+	assert_eq!(px(&style(&mut doc, b), Property::Width), 5.0);
+	assert!(!restyled.contains(&stray));
+
+	assert_eq!(px(&style(&mut doc, s), Property::Width), 244.0);
+	let restyled = restyled_by(&mut doc, |doc| doc.set_viewport(450.0, 500.0, 1.0));
+	assert!(restyled.contains(&doc.root()) && restyled.contains(&s), "{restyled:?}");
+	assert_eq!(px(&style(&mut doc, s), Property::Width), 224.0, "`:root` vars reach `var()` readers");
+}
+
+#[test]
+fn changed_variables_recascade_only_their_readers() {
+	let mut doc = doc_with(
+		"body{--side:244px;--c:#010203} body.narrow{--side:224px}
+		 .s{width:var(--side)} .p{color:var(--c)}
+		 .w{--w:calc(var(--side) + 2px)} .x{width:var(--w)}",
+	);
+	let body = doc.body();
+	let s = el(&mut doc, body, Tag::Div, "s");
+	let p = el(&mut doc, body, Tag::Div, "p");
+	let w = el(&mut doc, body, Tag::Div, "w");
+	let x = el(&mut doc, w, Tag::Div, "x");
+	fillers(&mut doc, p, 3);
+	assert_eq!(px(&style(&mut doc, x), Property::Width), 246.0);
+
+	let restyled = restyled_by(&mut doc, |doc| doc.add_class(body, "narrow"));
+	assert_eq!(restyled, [body, s, x], "readers of `--side`, directly or through `--w`");
+	assert_eq!(px(&style(&mut doc, s), Property::Width), 224.0);
+	assert_eq!(px(&style(&mut doc, x), Property::Width), 226.0);
+	assert_eq!(rgba(style(&mut doc, p).color(Property::Color)), [1, 2, 3, 100]);
+	let filler = doc.children(p)[0];
+	assert_eq!(style(&mut doc, filler).var("--side"), Some("224px"), "non-readers take the new variables");
+	assert_eq!(style(&mut doc, w).var("--w"), Some("calc(224px + 2px)"));
+}
+
+#[test]
 fn before_generates_and_removes_node() {
 	let mut doc = doc_with(
 		".p::before{content:\"\";position:absolute;inset:0;border-radius:inherit}

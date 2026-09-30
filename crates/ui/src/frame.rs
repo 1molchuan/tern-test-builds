@@ -46,12 +46,15 @@ fn ms_since(start: Instant) -> f64 {
 
 impl Document {
 	/// Sets the viewport (CSS px) and device scale; re-evaluates `@media` and
-	/// viewport units.
+	/// viewport units ([`style::viewport_changed`]; style never reads the
+	/// scale).
 	pub fn set_viewport(&mut self, width: f32, height: f32, scale: f32) {
 		if self.viewport != [width, height] || self.scale != scale {
-			self.viewport = [width, height];
+			let old = std::mem::replace(&mut self.viewport, [width, height]);
 			self.scale = scale;
-			style::environment_changed(self);
+			if old != self.viewport {
+				style::viewport_changed(self, old);
+			}
 			let root = self.root();
 			self.mark_layout(root);
 		}

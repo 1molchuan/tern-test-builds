@@ -360,16 +360,6 @@ fn hidden_by_ancestor(nodes: &Nodes, node: NodeId) -> bool {
 	false
 }
 
-/// Applies `node`'s current overlay onto `style` (called by the style stage).
-pub(crate) fn apply_overlay(doc: &Document, node: NodeId, style: &mut ComputedStyle) {
-	let Some(n) = doc.nodes.get(node) else {
-		return;
-	};
-	for (property, value) in &n.anim.overlay {
-		style.set(*property, value.clone());
-	}
-}
-
 /// Outcome of [`refresh`].
 #[derive(Clone, Copy, Debug, Default)]
 struct Refresh {

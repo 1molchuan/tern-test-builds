@@ -23,7 +23,7 @@ pub use crate::{
 	},
 	keywords::Keyword,
 	parse::{
-		contains_var, parse_expanded, parse_inline, parse_stylesheet, parse_value,
+		contains_var, for_each_var, parse_expanded, parse_inline, parse_stylesheet, parse_value,
 		resolve_unresolved, substitute_vars,
 	},
 	properties::{IGNORED_PROPERTIES, Invalidation, Property, translate_webkit_mask_composite},
