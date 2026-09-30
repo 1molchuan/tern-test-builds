@@ -69,7 +69,9 @@
 //! view stays tail-locked above the dock. A focused surface editor's caret
 //! takes the IME field ([`Grid::set_caret`]); keys go to the program as
 //! always, and a plain Return in the dock's editor (sending, in a chat)
-//! tail-locks the view again. The scrollbar's track ends above the dock.
+//! tail-locks the view again. The scrollbar's track ends above the dock;
+//! the blocks may run on under its top edge, fading out
+//! ([`Grid::set_underlap`]).
 //!
 //! A shell prompt's bar ([`stencil_term::PromptBar`]) is a gap of one row's
 //! height the layout inserts above the prompt's input line (no grid row, no
@@ -373,6 +375,12 @@ pub struct Grid {
 	scroll:    f64,
 	/// Height of the viewport the content ends in (above the dock, px).
 	view_h:    f64,
+	/// How far the blocks may run on under the dock, fading out (px,
+	/// [`Grid::set_underlap`]).
+	underlap:  Option<f32>,
+	/// The part of that in effect as last laid out (px): none without a
+	/// dock.
+	under:     f32,
 	/// Scroll anchoring inside the top block: its surface, a node under the
 	/// viewport's top and that node's y from the block's top when drawn.
 	anchor:    Option<(SurfaceId, NodeId, f32)>,
@@ -686,12 +694,22 @@ impl Grid {
 		true
 	}
 
-	/// The part of surface `key`'s block inside the viewport, as
-	/// (top, bottom) px from the block's top (a view's virtualization
-	/// window); `None` while the block is not laid out.
+	/// Lets the surface blocks run `fade` px on under the dock, fading out
+	/// across that band (a chat whose dock keeps it clear: messages slide
+	/// under the composer), or ends them at the dock's top edge with
+	/// `None`. The viewport (tail lock, reveals, the scroll bar) still ends
+	/// above the dock. Applies from the next [`Grid::draw`].
+	pub const fn set_underlap(&mut self, fade: Option<f32>) {
+		self.underlap = fade;
+	}
+
+	/// The part of surface `key`'s block drawn in the pane (the viewport and
+	/// the band under the dock it fades out in), as (top, bottom) px from
+	/// the block's top (a view's virtualization window); `None` while the
+	/// block is not laid out.
 	pub fn block_view(&self, key: SurfaceId) -> Option<(f32, f32)> {
 		let (top, h) = self.blocks.iter().find(|b| b.key == key)?.shown?;
-		let view = px(self.view_h.max(self.layout.row_h));
+		let view = px(self.view_h.max(self.layout.row_h)) + self.under;
 		Some(((-top).clamp(0.0, h), (view - top).clamp(0.0, h)))
 	}
 
@@ -1101,8 +1119,23 @@ impl Grid {
 		};
 		// What ends above the dock takes its height itself: a custom property
 		// on `.tv` would restyle every surface block whenever the dock grows.
-		let bottom = format!("calc({dock}px + var(--tv-py, 0px))");
+		// Underlapping blocks end inside the dock and fade out over the band.
+		let under = if dock > 0.0 {
+			self.underlap.map_or(0.0, |fade| fade.min(dock))
+		} else {
+			0.0
+		};
+		let bottom = format!("calc({}px + var(--tv-py, 0px))", dock - under);
 		ui.set_style_prop(self.blocks_el, "bottom", &bottom);
+		if (under - self.under).abs() >= 0.5 {
+			self.under = under;
+			let mask = if under > 0.0 {
+				format!("linear-gradient(180deg,#000 calc(100% - {under}px),transparent)")
+			} else {
+				String::new()
+			};
+			ui.set_style_prop(self.blocks_el, "mask-image", &mask);
+		}
 		// The scrollbar's track is the viewport's: it ends above the dock.
 		let bar = if dock > 0.0 {
 			format!("calc({dock}px + var(--tv-py, 0px) + 2px)")

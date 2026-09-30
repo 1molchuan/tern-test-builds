@@ -36,9 +36,10 @@
 /* ---------- surface hosts (Tern Surface Protocol): blocks drawn in their
    anchor rows' place (the grid sets top; height is the content's), the live
    surface's dock pinned to the bottom, overlays over the pane, and a
-   screen-mode surface covering it. The blocks end above the dock: the grid
-   sets their bottom inline (and --tv-dock-h on the back pill), never a
-   custom property on .tv, which every block would inherit */
+   screen-mode surface covering it. The blocks end above the dock, or a
+   fading band into it (Grid::set_underlap: bottom and mask-image): the grid
+   sets them inline (and --tv-dock-h on the back pill), never a custom
+   property on .tv, which every block would inherit */
 .tv-blocks{position:absolute;left:0;right:0;top:0;bottom:var(--tv-py,0px);z-index:1;overflow:hidden;pointer-events:none}
 .tv-block{position:absolute;left:0;right:var(--tv-px,0px);pointer-events:auto;cursor:auto}
 .tv-block.gone{visibility:hidden;pointer-events:none}

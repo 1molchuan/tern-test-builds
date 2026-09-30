@@ -9,7 +9,7 @@
    status line a quiet mono footer under it. */
 
 /* ---------- the measure */
-.sf-chat-reader.sf-main{align-items:center;gap:20px;padding:24px 16px 8px}
+.sf-chat-reader.sf-main{align-items:center;gap:20px;padding:24px 16px 0}
 .sf-chat-reader.sf-main>*{align-self:center;width:100%;max-width:720px}
 .sf-chat-reader.sf-main>.sf-card[data-role="omp.welcome"]{max-width:736px}
 /* the pane cover (prefs, full-screen apps, screen pickers) is a page of its own: no measure, edge to edge */
@@ -144,7 +144,10 @@
 .sf-chat-reader .sf-row[data-role="omp.tool.file"] .sf-t-path .dir{color:var(--t4)}
 
 /* ---------- dock: quiet rows over a 736px glass composer, a mono footer under it;
-   whatever else omp docks (a pending diff, a live tool) sits on the measure too */
+   whatever else omp docks (a pending diff, a live tool) sits on the measure too.
+   Its top 24px stay clear: the transcript slides under and fades out there
+   (Chat::underlap) */
+.sf-chat-reader.sf-dock{padding-top:24px}
 .sf-chat-reader.sf-dock>.sf-col:not([data-role])>:not([data-role^="omp.editor"]){align-self:center;width:calc(100% - 32px);max-width:720px}
 .sf-chat-reader :is(.sf-row[data-role="omp.working"],.sf-row[data-role="omp.working.idle"],.sf-col[data-role="omp.queue"],.sf-row[data-role="omp.hud"],.sf-row[data-role="omp.track"]){
   align-self:center;width:calc(100% - 32px);max-width:720px;margin-left:auto;margin-right:auto}

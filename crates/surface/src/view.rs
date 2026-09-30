@@ -153,6 +153,19 @@ impl Chat {
 		}
 	}
 
+	/// How far the transcript runs on under the dock, fading out (px): the
+	/// band this style's sheet keeps clear at the dock's top (its
+	/// `.sf-dock` padding), so messages slide under the composer instead of
+	/// ending at a hard edge above it. `None`: the transcript ends at the
+	/// dock (Console's flush prompt line).
+	pub const fn underlap(self) -> Option<f32> {
+		match self {
+			Self::Reader => Some(24.0),
+			Self::Spine => Some(20.0),
+			Self::Console => None,
+		}
+	}
+
 	/// The class the regions carry.
 	const fn class(self) -> &'static str {
 		match self {

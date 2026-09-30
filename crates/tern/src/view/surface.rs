@@ -191,6 +191,7 @@ impl Views {
 	) -> bool {
 		let screen = term.screen();
 		let surfaces = screen.surfaces();
+		grid.set_underlap(cx.chat.underlap());
 		let mut changed = false;
 		let mut at = 0;
 		while at < self.mounted.len() {
