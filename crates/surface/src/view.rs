@@ -39,7 +39,9 @@ use std::{any::Any, cell::RefCell, fmt::Write as _, rc::Rc};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use stencil_term::{Document, Kind, Node, RevealAt, Surface, SurfaceMode, Surfaces};
-use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui, color::Rgb8, gfx};
+use stencil_ui::{
+	Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui, color::Rgb8, css::Property, gfx,
+};
 
 use crate::{
 	clock::{Rate, Timer},
@@ -54,11 +56,6 @@ use crate::{
 const VIRTUAL_MIN: usize = 64;
 /// Height assumed for a `main` block never measured, in lines.
 const ESTIMATE_LINES: f32 = 3.0;
-/// The gap between `main`'s blocks and its top padding (px; `surface.css`
-/// `.sf-main`).
-pub const MAIN_GAP: f32 = 6.0;
-/// `main`'s top padding (px).
-const MAIN_PAD: f32 = 4.0;
 
 /// The host elements the regions mount into (see the crate docs).
 #[derive(Clone, Copy, Debug)]
@@ -325,8 +322,10 @@ pub struct State {
 	viewport:      Option<(f32, f32)>,
 	/// `main`: spacers above and below the mounted window.
 	pads:          [NodeId; 2],
-	/// `main`: measured block heights.
+	/// `main`: measured block extents, including margins and the following gap.
 	heights:       FxHashMap<String, f32>,
+	/// `main`: resolved row gap and content top, in px.
+	spacing:       (f32, f32),
 	/// `main`: the work fold's heads by their run's first block
 	/// ([`crate::fold`]).
 	pub folds:     FxHashMap<String, fold::Head>,
@@ -581,6 +580,7 @@ impl View {
 			viewport: None,
 			pads,
 			heights: FxHashMap::default(),
+			spacing: (0.0, 0.0),
 			folds: FxHashMap::default(),
 			reveal: 0,
 			focus: None,
@@ -687,6 +687,17 @@ impl View {
 		}
 		let mut cx = Cx { ui, st, rc: &rc, env, surface };
 		resolve_acts(&mut cx);
+		cx.ui.flush();
+		let main = cx.ui.node(cx.st.regions[0]);
+		let spacing = (
+			main.style.computed.px(Property::RowGap, 0.0),
+			main.layout.border[0] + main.layout.padding[0],
+		);
+		let reflow = cx.st.force || cx.st.spacing != spacing || cx.st.widths[0] != main.layout.width;
+		if reflow {
+			cx.st.heights.clear();
+			cx.st.spacing = spacing;
+		}
 		let doc = surface.doc();
 		let viewport_moved = cx.st.viewport != env.viewport;
 		cx.st.viewport = env.viewport;
@@ -698,7 +709,7 @@ impl View {
 				(Some(_), None) | (None, Some(_)) => true,
 				(None, None) => false,
 			};
-			if stale || (i == 0 && viewport_moved) {
+			if stale || (i == 0 && (viewport_moved || reflow)) {
 				changed = true;
 				sync_region(&mut cx, region, el);
 			}
@@ -809,12 +820,12 @@ impl View {
 		while block.parent() != Some("main") {
 			block = doc.get(block.parent()?)?;
 		}
-		let estimate = st.line * ESTIMATE_LINES + MAIN_GAP;
-		let mut top = MAIN_PAD;
+		let (gap, mut top) = st.spacing;
+		let estimate = st.line * ESTIMATE_LINES + gap;
 		for kid in doc.get("main")?.children() {
 			let h = st.heights.get(&**kid).copied().unwrap_or(estimate);
 			if **kid == *block.id() {
-				return Some((top, h - MAIN_GAP));
+				return Some((top, (h - gap).max(0.0)));
 			}
 			top += h;
 		}
@@ -1001,6 +1012,10 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId) {
 	cx.st.nodes.insert(id.to_owned(), m);
 	if id == "main" {
 		fold::sync(cx, node, el);
+		cx.st.fits.push(id.to_owned());
+		cx.st
+			.fitters
+			.insert(id.to_owned(), FitWhen { resize: true, scroll: true, always: false });
 	}
 }
 
@@ -1009,9 +1024,9 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId) {
 fn sync_window<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let (top, bottom) = cx.env.viewport.unwrap_or((0.0, f32::MAX));
 	let over = (bottom - top).max(cx.st.line * 20.0);
-	let estimate = cx.st.line * ESTIMATE_LINES + MAIN_GAP;
+	let (gap, mut y) = cx.st.spacing;
+	let estimate = cx.st.line * ESTIMATE_LINES + gap;
 	let ids = node.children();
-	let mut y = 0.0;
 	let (mut first, mut last) = (ids.len(), 0);
 	let (mut above, mut below) = (0.0, 0.0);
 	let heights: Vec<f32> = ids
@@ -1043,28 +1058,26 @@ fn sync_window<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		}
 	}
 	let [pad_top, pad_bottom] = cx.st.pads;
-	let mut order = vec![pad_top];
+	let mut order = Vec::with_capacity(window.len() + 2);
+	if above > 0.0 {
+		order.push(pad_top);
+	}
 	for id in &window {
 		if let Some(el) = sync_node(cx, id) {
 			order.push(el);
 		}
 	}
-	order.push(pad_bottom);
-	// Heights include the gap after each block; a spacer takes one gap of
-	// its own, and an empty one is not laid out at all.
+	if below > 0.0 {
+		order.push(pad_bottom);
+	}
+	// A spacer replaces the omitted blocks' extents minus its own gap.
+	// Empty spacers stay detached so :first-child still names the first block.
 	for (pad, space) in [(pad_top, above), (pad_bottom, below)] {
 		cx.ui
-			.set_style(pad, format!("height:{}px", (space - MAIN_GAP).max(0.0)).as_str());
-		cx.ui.toggle_class(pad, "sf-hidden", space <= 0.0);
+			.set_style(pad, format!("height:{}px", (space - gap).max(0.0)).as_str());
 	}
 	place(cx.ui, region, &order);
 	m.kids = window;
-	cx.st.fits.push(node.id().to_owned());
-	cx.st.fitters.insert(node.id().to_owned(), FitWhen {
-		resize: true,
-		scroll: true,
-		always: false,
-	});
 }
 
 /// Puts `els` under `slot` in order, moving only what is out of place;
@@ -1466,26 +1479,42 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>, viewport_moved: bool) -> bool {
 	ran
 }
 
+/// The space a laid-out transcript block or fold head occupies, including
+/// its margins and following gap; hidden blocks contribute neither.
+pub(crate) fn block_height<A: 'static>(ui: &Ui<A>, el: NodeId, gap: f32) -> f32 {
+	let node = ui.node(el);
+	if !node.layout.has_box {
+		return 0.0;
+	}
+	let width = ui.parent(el).map_or(0.0, |parent| {
+		let layout = &ui.node(parent).layout;
+		layout.width - layout.border[1] - layout.border[3] - layout.padding[1] - layout.padding[3]
+	});
+	node.layout.height
+		+ node.style.computed.px(Property::MarginTop, width)
+		+ node.style.computed.px(Property::MarginBottom, width)
+		+ gap
+}
+
 /// Records the heights of `main`'s mounted blocks for the next window.
 fn measure_main<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let Some(m) = cx.st.nodes.get("main") else {
 		return;
 	};
-	let kids: Vec<(String, NodeId)> = m
-		.kids
-		.iter()
-		.filter_map(|id| cx.st.nodes.get(id).map(|k| (id.clone(), k.el)))
-		.collect();
 	cx.ui.flush();
-	for (id, el) in kids {
+	let gap = cx.st.spacing.0;
+	for id in &m.kids {
+		let Some(node) = cx.st.nodes.get(id) else {
+			continue;
+		};
 		// A folded block takes no room; a fold head counts toward the block
 		// it heads.
-		let own = if cx.ui.has_class(el, "sf-folded") {
-			0.0
+		let own = block_height(cx.ui, node.el, gap);
+		let h = own + fold::head_height(cx.ui, cx.st, id, gap);
+		if let Some(height) = cx.st.heights.get_mut(id) {
+			*height = h;
 		} else {
-			cx.ui.box_size(el)[1] + MAIN_GAP
-		};
-		let h = own + fold::head_height(cx.ui, cx.st, &id);
-		cx.st.heights.insert(id, h);
+			cx.st.heights.insert(id.clone(), h);
+		}
 	}
 }

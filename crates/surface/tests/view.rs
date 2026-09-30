@@ -221,6 +221,76 @@ fn a_long_main_mounts_only_the_blocks_near_the_viewport() {
 }
 
 #[test]
+fn windowing_preserves_transcript_extent_and_settles_at_the_tail() {
+	for chat in Chat::ALL {
+		let mut pane = Pane::new();
+		pane.chat = chat;
+		pane.app.ui.add_sheet(
+			"windowing.css",
+			".sf-main>[data-role=probe]{height:52px;margin:3px 0 5px}
+			 .sf-main>[data-role=probe]:first-child{margin-top:0}",
+			stencil_surface::END_LINE + 1,
+		);
+		let blocks: Vec<Value> = (0..80)
+			.map(|i| {
+				json!({
+					"id": format!("t{i}"), "k": "text",
+					"p": {"text": format!("block {i}"), "role": "probe", "hidden": i % 9 == 1},
+				})
+			})
+			.collect();
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+		pane.sync(None);
+		let full = pane.view.height(&mut pane.app.ui);
+		for view_h in [200.0, 450.0, 650.0] {
+			for top in [0.0, full / 2.0, full - view_h] {
+				pane.sync(Some((top, top + view_h)));
+				let windowed = pane.view.height(&mut pane.app.ui);
+				assert!(
+					(windowed - full).abs() < 0.1,
+					"{chat:?}: window at {top} changed transcript height from {full} to {windowed}"
+				);
+			}
+			let drawn: Vec<_> = (0..80).map(|i| pane.el(&format!("t{i}"))).collect();
+			assert!(drawn[0].is_none() && drawn[79].is_some());
+			for _ in 0..8 {
+				let height = pane.view.height(&mut pane.app.ui);
+				pane.sync(Some((height - view_h, height)));
+				let next: Vec<_> = (0..80).map(|i| pane.el(&format!("t{i}"))).collect();
+				assert_eq!(next, drawn, "{chat:?}: an unchanged tail remounted blocks");
+			}
+		}
+	}
+}
+
+#[test]
+fn changing_chat_spacing_keeps_a_windowed_tail_stable() {
+	let mut pane = Pane::new();
+	let blocks: Vec<Value> = (0..80)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": "first\nsecond"}}))
+		.collect();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	for chat in Chat::ALL {
+		pane.chat = chat;
+		for _ in 0..16 {
+			let height = pane.view.height(&mut pane.app.ui);
+			pane.sync(Some(((height - 450.0).max(0.0), height.max(450.0))));
+		}
+		let height = pane.view.height(&mut pane.app.ui);
+		let drawn: Vec<_> = (0..80).map(|i| pane.el(&format!("t{i}"))).collect();
+		assert!(drawn[0].is_none() && drawn[79].is_some());
+		assert!(!pane.sync(Some((height - 450.0, height))), "{chat:?}: tail never settled");
+		assert_eq!(
+			(0..80)
+				.map(|i| pane.el(&format!("t{i}")))
+				.collect::<Vec<_>>(),
+			drawn,
+			"{chat:?}: changing chat style left an unstable window"
+		);
+	}
+}
+
+#[test]
 fn a_dock_redraw_keeps_a_virtualized_main_at_its_height() {
 	// A status line ticking in the dock while the transcript is windowed:
 	// `main`'s spacers must stay, or the block shrinks and the pane's

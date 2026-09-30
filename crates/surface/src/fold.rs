@@ -127,11 +127,11 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId) {
 }
 
 /// The height (px) the head of the run starting at `id` adds above it.
-pub fn head_height<A: 'static>(ui: &Ui<A>, st: &State, id: &str) -> f32 {
+pub fn head_height<A: 'static>(ui: &Ui<A>, st: &State, id: &str, gap: f32) -> f32 {
 	st.folds
 		.get(id)
 		.filter(|h| ui.contains(h.el) && ui.parent(h.el).is_some())
-		.map_or(0.0, |h| ui.box_size(h.el)[1] + crate::view::MAIN_GAP)
+		.map_or(0.0, |h| crate::view::block_height(ui, h.el, gap))
 }
 
 /// Mounts a head for the run starting at `key`, with its toggle handlers.
