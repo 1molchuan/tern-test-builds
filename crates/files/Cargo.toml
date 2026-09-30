@@ -21,10 +21,6 @@ stencil-vcs.workspace = true
 libc.workspace = true
 parking_lot.workspace = true
 
-# No-replace renames (`MoveFileExW`) for file operations.
-[target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
-
 [dev-dependencies]
 tempfile.workspace = true
 

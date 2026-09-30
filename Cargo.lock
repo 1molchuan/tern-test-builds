@@ -6211,7 +6211,6 @@ dependencies = [
  "stencil-platform",
  "stencil-vcs",
  "tempfile",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6511,6 +6510,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
+ "ureq",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

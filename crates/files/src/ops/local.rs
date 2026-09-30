@@ -8,6 +8,8 @@ use std::{
 };
 
 use stencil_platform::Trashed;
+#[cfg(any(target_vendor = "apple", target_os = "linux", windows))]
+use stencil_platform::rename_new;
 
 use super::{Op, Outcome, Trash, UndoRecord};
 
@@ -489,78 +491,10 @@ fn move_path(from: &Path, to: &Path) -> io::Result<()> {
 	}
 }
 
-/// `rename` that fails with `AlreadyExists` instead of replacing `to`.
-#[cfg(target_vendor = "apple")]
-fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-	let (from_c, to_c) = (c_path(from)?, c_path(to)?);
-	// SAFETY: both are NUL-terminated paths that outlive the call.
-	let rc = unsafe { libc::renamex_np(from_c.as_ptr(), to_c.as_ptr(), libc::RENAME_EXCL) };
-	if rc == 0 {
-		Ok(())
-	} else {
-		Err(io::Error::last_os_error())
-	}
-}
-
-/// `rename` that fails with `AlreadyExists` instead of replacing `to`.
-#[cfg(target_os = "linux")]
-fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-	let (from_c, to_c) = (c_path(from)?, c_path(to)?);
-	// SAFETY: both are NUL-terminated paths that outlive the call.
-	let rc = unsafe {
-		libc::renameat2(
-			libc::AT_FDCWD,
-			from_c.as_ptr(),
-			libc::AT_FDCWD,
-			to_c.as_ptr(),
-			libc::RENAME_NOREPLACE,
-		)
-	};
-	if rc == 0 {
-		return Ok(());
-	}
-	let e = io::Error::last_os_error();
-	match e.raw_os_error() {
-		// A filesystem (or kernel) without RENAME_NOREPLACE.
-		Some(libc::EINVAL | libc::ENOSYS) => rename_checked(from, to),
-		_ => Err(e),
-	}
-}
-
-/// `rename` that fails with `AlreadyExists` instead of replacing `to`.
-#[cfg(windows)]
-fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-	use std::os::windows::ffi::OsStrExt;
-	let wide = |p: &Path| {
-		p.as_os_str()
-			.encode_wide()
-			.chain(Some(0))
-			.collect::<Vec<u16>>()
-	};
-	let (from_w, to_w) = (wide(from), wide(to));
-	// Without MOVEFILE_REPLACE_EXISTING the move fails when `to` exists;
-	// without MOVEFILE_COPY_ALLOWED it fails across volumes, which
-	// `move_path` handles.
-	// SAFETY: both are NUL-terminated wide paths that outlive the call.
-	let ok = unsafe {
-		windows_sys::Win32::Storage::FileSystem::MoveFileExW(from_w.as_ptr(), to_w.as_ptr(), 0)
-	};
-	if ok == 0 {
-		Err(io::Error::last_os_error())
-	} else {
-		Ok(())
-	}
-}
-
-/// `rename` that fails with `AlreadyExists` instead of replacing `to`.
+/// A no-replace rename for systems without [`stencil_platform::rename_new`]:
+/// checks, then renames.
 #[cfg(not(any(target_vendor = "apple", target_os = "linux", windows)))]
 fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-	rename_checked(from, to)
-}
-
-/// A no-replace rename for systems without one: checks, then renames.
-#[cfg(not(any(target_vendor = "apple", windows)))]
-fn rename_checked(from: &Path, to: &Path) -> io::Result<()> {
 	if taken(to) {
 		return Err(io::Error::from(io::ErrorKind::AlreadyExists));
 	}
@@ -568,7 +502,7 @@ fn rename_checked(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// `path` as a C string for a libc call.
-#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+#[cfg(target_vendor = "apple")]
 fn c_path(path: &Path) -> io::Result<std::ffi::CString> {
 	use std::os::unix::ffi::OsStrExt;
 	std::ffi::CString::new(path.as_os_str().as_bytes())

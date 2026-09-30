@@ -52,6 +52,21 @@ pub fn has_trash(path: &Path) -> bool {
 	std::path::absolute(path).is_ok_and(|path| imp::has_trash(&path))
 }
 
+/// Renames `from` to `to` without replacing anything at `to`.
+///
+/// `renamex_np` with `RENAME_EXCL` on Apple platforms, the `renameat2` system call with
+/// `RENAME_NOREPLACE` on Linux (called directly: musl and glibc before 2.28
+/// have no wrapper; checked first on file systems without the flag), and
+/// `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` on Windows.
+///
+/// # Errors
+/// [`io::ErrorKind::AlreadyExists`] when `to` exists,
+/// [`io::ErrorKind::CrossesDevices`] across volumes, or the rename's error.
+#[cfg(any(target_vendor = "apple", target_os = "linux", windows))]
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+	imp::rename_new(from, to)
+}
+
 /// Puts a trashed item back where it was.
 ///
 /// Also drops the trash's record of it. Fails with
