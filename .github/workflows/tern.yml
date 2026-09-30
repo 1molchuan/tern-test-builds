@@ -120,19 +120,17 @@ jobs:
               } >>"$GITHUB_ENV"
 
          - name: Build and package
-           id: package
            env:
               MACOS_SIGN_IDENTITY: ${{ runner.os == 'macOS' && 'Developer ID Application' || '' }}
               APPLE_API_KEY_ID: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_ID || '' }}
               APPLE_API_ISSUER_ID: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER_ID || '' }}
-           run: |
-              artifact=$(tools/build/package-tern.sh "${{ matrix.target }}" "${{ needs.version.outputs.version }}" dist | tail -n 1)
-              echo "path=$artifact" >>"$GITHUB_OUTPUT"
+           run: tools/build/package-tern.sh "${{ matrix.target }}" "${{ needs.version.outputs.version }}" dist
 
          - uses: actions/upload-artifact@v4
            with:
               name: tern-${{ matrix.target }}
-              path: ${{ steps.package.outputs.path }}
+              # Relative: Git Bash's /c/… paths mean nothing to the action on Windows.
+              path: dist/Tern-${{ needs.version.outputs.version }}-${{ matrix.target }}.*
               if-no-files-found: error
               compression-level: 0
 
