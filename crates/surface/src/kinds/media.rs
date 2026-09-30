@@ -14,7 +14,8 @@
 //!   card instead: `div.sf-img.missing > div.sf-img-card > (image icon + alt)`.
 //!   DOM when shown: `div.sf-img > div.sf-img-frame[role=img]`. The upload is
 //!   released in [`unmount`] or when the blob changes. A blob arriving after
-//!   its image drew shows on the node's next change.
+//!   its image drew shows on the node's next change. `builtin` names an image
+//!   Tern ships ([`BUILTIN_IMAGES`]), drawn instead of any blob.
 
 use std::rc::Rc;
 
@@ -105,9 +106,17 @@ fn math<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	s.source = source;
 }
 
-/// What an image shows: the blob and the sizing props.
+/// Images Tern ships, by `builtin` name, as SVG: `omp` is omp's gradient
+/// mark, whose classes are animation hooks for the welcome card
+/// (`omp-transcript.css`): `trace` (the outline, `pathLength=1` for a
+/// draw-on), `mark` (the fills) and the gradient stops `s0`–`s2`.
+const BUILTIN_IMAGES: &[(&str, &[u8])] = &[("omp", include_bytes!("../../images/omp.svg"))];
+
+/// What an image shows: the builtin or blob and the sizing props.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Shown {
+	/// The `builtin` name, empty for none.
+	builtin: String,
 	/// The blob id.
 	blob:  String,
 	/// `alt`.
@@ -177,6 +186,7 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			Extent::Fraction(_) => None,
 		});
 	let shown = Shown {
+		builtin: p.str("builtin").unwrap_or_default().to_owned(),
 		blob: p.str("blob").unwrap_or_default().to_owned(),
 		alt: p.str("alt").unwrap_or_default().to_owned(),
 		size,
@@ -184,7 +194,10 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	};
 	let el = m.el;
 	let s = m.state::<ImageState>();
-	let blob_changed = s.shown.as_ref().is_none_or(|old| old.blob != shown.blob);
+	let blob_changed = s
+		.shown
+		.as_ref()
+		.is_none_or(|old| (&old.builtin, &old.blob) != (&shown.builtin, &shown.blob));
 	if !blob_changed && s.shown.as_ref() == Some(&shown) && (s.key.is_some() || s.vector) {
 		return;
 	}
@@ -196,10 +209,19 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		}
 		s.vector = false;
 		ui.clear_children(el);
-		let missing = match cx.env.surfaces.blob(&shown.blob) {
-			None => Some(Missing::Absent),
-			Some(blob) if blob.mime() == SVG_MIME => {
-				match mount_svg(ui, el, blob.bytes(), &format!("sf{}", node.id())) {
+		let builtin = BUILTIN_IMAGES
+			.iter()
+			.find(|(name, _)| *name == shown.builtin)
+			.map(|(_, svg)| *svg);
+		let blob = cx.env.surfaces.blob(&shown.blob);
+		let svg = builtin.or_else(|| {
+			blob
+				.filter(|blob| blob.mime() == SVG_MIME)
+				.map(stencil_term::Blob::bytes)
+		});
+		let missing = match (svg, blob) {
+			(Some(svg), _) => {
+				match mount_svg(ui, el, svg, &format!("sf{}", node.id())) {
 					None => Some(Missing::Undecodable),
 					Some(pixels) => {
 						s.vector = true;
@@ -208,7 +230,8 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 					},
 				}
 			},
-			Some(blob) => match decode(blob.bytes()) {
+			(None, None) => Some(Missing::Absent),
+			(None, Some(blob)) => match decode(blob.bytes()) {
 				None => Some(Missing::Undecodable),
 				Some((width, height, bytes)) => {
 					s.key = Some(ui.add_image(ImageData {
@@ -569,6 +592,27 @@ mod tests {
 		assert_eq!(path.attrs, [("d", "M0 0h1".to_owned()), ("fill", "url(#n1-g)".to_owned())]);
 		assert!(sanitize_svg(b"<html/>", "n1").is_none());
 		assert!(sanitize_svg(&vec![b' '; SVG_MAX_BYTES + 1], "n1").is_none());
+	}
+
+	#[test]
+	fn builtin_images_keep_their_animation_hooks() {
+		for (name, svg) in BUILTIN_IMAGES {
+			let svg = sanitize_svg(svg, "b").unwrap_or_else(|| panic!("{name} sanitizes"));
+			assert!(svg.size.0 > 0.0 && svg.size.1 > 0.0, "{name}");
+		}
+		let omp = sanitize_svg(BUILTIN_IMAGES[0].1, "b").expect("omp");
+		let mut classes = Vec::new();
+		let mut stack = vec![&omp.root];
+		while let Some(el) = stack.pop() {
+			classes.extend(el.attrs.iter().filter(|(n, _)| *n == "class").map(|(_, v)| v.as_str()));
+			stack.extend(el.children.iter().filter_map(|c| match c {
+				SvgChild::El(el) => Some(el),
+				SvgChild::Text(_) => None,
+			}));
+		}
+		for hook in ["trace", "mark", "s0", "s1", "s2"] {
+			assert!(classes.contains(&hook), "{hook} in {classes:?}");
+		}
 	}
 
 	#[test]
