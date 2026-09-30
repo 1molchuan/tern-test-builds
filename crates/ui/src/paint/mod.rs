@@ -14,6 +14,15 @@
 //! consumes them, even after layout clears its own flags. Composite-only
 //! changes preserve local ink bounds but invalidate ancestor content.
 //!
+//! Work per build follows what changed: the flagged nodes are listed as
+//! they are flagged; what painting reads of each computed style is derived
+//! once per style (`look`); and the paint order is rebuilt only when the DOM
+//! or a flagged node's decisions changed, while resizing, moving and
+//! scrolling replay its geometry (see `Order`). Every box is still visited
+//! each build, but boxes that paint nothing of their own cost a lookup, and
+//! boxes, inline fragments and glyph runs wholly outside the clips pushed in
+//! their layer are culled (see `emit`).
+//!
 //! Layer policy: a stacking context gets a layer when it has opacity < 1, a
 //! non-translation transform (translations fold into coordinates), a
 //! filter, backdrop filter, gradient mask (not the rim idiom, which paints
@@ -192,6 +201,8 @@ pub struct NodePaint {
 	/// Bumped whenever the node's painted output changes (keys cached ink
 	/// bounds).
 	pub generation: u64,
+	/// The paint that last bumped `generation` ([`PaintState::frame`]).
+	bumped:         u64,
 	/// The computed style `look` was derived from (held, so its address
 	/// cannot name another style while cached).
 	style:          Option<Rc<ComputedStyle>>,
@@ -252,9 +263,37 @@ pub struct PaintState {
 	/// Buffers of [`Document::web_layers`](crate::Document::web_layers).
 	web:           web::Scratch,
 	caches:        Caches,
+	/// Builds so far.
 	frame:         u64,
 	timed:         Vec<NodeId>,
+	/// Nodes flagged [`Dirty::PAINT`] since the last build, each listed once
+	/// (removed ones may linger).
+	flagged:       Vec<NodeId>,
+	/// The live nodes the last build found flagged.
 	dirty_nodes:   Vec<NodeId>,
+	/// Paints what builds cull outside the clips too (tests compare both).
+	#[cfg(test)]
+	pub unculled:  bool,
+}
+
+impl PaintState {
+	/// Lists node `id`, created flagged [`Dirty::PAINT`], for the next build.
+	pub(crate) fn created(&mut self, id: NodeId) {
+		self.flagged.push(id);
+	}
+}
+
+impl Document {
+	/// Flags `id` for repaint with `flags` (which include [`Dirty::PAINT`]),
+	/// listing it for the next build unless it already is.
+	pub(crate) fn flag_paint(&mut self, id: NodeId, flags: Dirty) {
+		let n = &mut self.nodes[id];
+		if !n.dirty.contains(Dirty::PAINT) {
+			self.paint.flagged.push(id);
+		}
+		n.dirty.insert(flags);
+		self.paint.dirty = true;
+	}
 }
 
 /// The paint order of the document as it is, built once per change to what
@@ -301,31 +340,21 @@ fn plan_key(doc: &Document) -> Option<Key> {
 
 /// Brings `plan`, up to date at `built`, up to date with `doc`: kept while
 /// the key holds, replayed while the order holds, otherwise rebuilt.
-/// `changed` lists every node flagged [`Dirty::PAINT`] since the last paint
-/// consumed the flags (`None`: they are still on the nodes). Returns the key
-/// the plan is now up to date at.
+/// `changed` lists every node flagged [`Dirty::PAINT`] since the last build
+/// of the display list (at or before `built`). Returns the key the plan is
+/// now up to date at.
 fn update(
 	doc: &Document,
 	plan: &mut order::Plan,
 	built: Option<Key>,
-	changed: Option<&[NodeId]>,
+	changed: &[NodeId],
 ) -> Option<Key> {
 	let key = plan_key(doc);
-	let holds = |plan: &order::Plan| match changed {
-		Some(changed) => plan.holds(doc, changed.iter().copied()),
-		None => plan.holds(
-			doc,
-			doc.nodes
-				.iter()
-				.filter(|(_, n)| n.dirty.contains(Dirty::PAINT))
-				.map(|(id, _)| id),
-		),
-	};
 	match (built, key) {
 		(Some(built), Some(key)) if built == key => {},
 		(Some(built), Some(key))
 			if built.tree == key.tree
-				&& (built.structure == key.structure || holds(plan))
+				&& (built.structure == key.structure || plan.holds(doc, changed.iter().copied()))
 				&& plan.replay(doc) =>
 		{
 			#[cfg(test)]
@@ -348,7 +377,7 @@ fn plan(doc: &Document) -> Ref<'_, order::Plan> {
 	if built.is_none() || built != plan_key(doc) {
 		order
 			.built
-			.set(update(doc, &mut order.plan.borrow_mut(), built, None));
+			.set(update(doc, &mut order.plan.borrow_mut(), built, &doc.paint.flagged));
 	}
 	order.plan.borrow()
 }
@@ -408,25 +437,31 @@ pub fn canvas_color(doc: &Document) -> Rgba {
 		.color(Property::BackgroundColor)
 }
 
-/// Collects the nodes flagged for repaint into [`PaintState::dirty_nodes`]
-/// and bumps generations for them: the node itself (unless only its
+/// Takes the nodes flagged for repaint (time-based ones included) into
+/// [`PaintState::dirty_nodes`], brings their cached looks up to date and
+/// bumps generations for build `frame`: the node itself (unless only its
 /// composite properties changed) and every ancestor (whose rasters contain
-/// it). Brings every node's cached look up to date on the way.
-fn invalidate(doc: &mut Document) {
+/// it), once each.
+fn invalidate(doc: &mut Document, frame: u64) {
+	let timed = std::mem::take(&mut doc.paint.timed);
+	for &id in &timed {
+		if doc.nodes.contains_key(id) {
+			doc.flag_paint(id, Dirty::PAINT | Dirty::CONTENT);
+		}
+	}
+	doc.paint.timed = timed;
+	// The last build's list becomes the buffer the next one's collects in.
 	let mut dirty = std::mem::take(&mut doc.paint.dirty_nodes);
 	dirty.clear();
-	for &id in &doc.paint.timed {
-		if let Some(n) = doc.nodes.get_mut(id) {
-			n.dirty.insert(Dirty::PAINT | Dirty::CONTENT);
-		}
-	}
-	for (id, n) in doc.nodes.iter_mut() {
+	std::mem::swap(&mut dirty, &mut doc.paint.flagged);
+	dirty.retain(|&id| {
+		let Some(n) = doc.nodes.get_mut(id) else {
+			return false;
+		};
+		n.dirty.remove(Dirty::PAINT);
 		look::refresh(n);
-		if n.dirty.contains(Dirty::PAINT) {
-			n.dirty.remove(Dirty::PAINT);
-			dirty.push(id);
-		}
-	}
+		true
+	});
 	for &id in &dirty {
 		let Some(n) = doc.nodes.get_mut(id) else {
 			continue;
@@ -434,11 +469,17 @@ fn invalidate(doc: &mut Document) {
 		if n.dirty.contains(Dirty::CONTENT) {
 			n.dirty.remove(Dirty::CONTENT);
 			n.paint.generation += 1;
+			n.paint.bumped = frame;
 		}
+		// Ancestors up from one bumped in this build are bumped already.
 		let mut at = n.parent;
 		while let Some(p) = at {
 			let pn = &mut doc.nodes[p];
+			if pn.paint.bumped == frame {
+				break;
+			}
 			pn.paint.generation += 1;
+			pn.paint.bumped = frame;
 			at = pn.parent;
 		}
 	}
@@ -448,10 +489,10 @@ fn invalidate(doc: &mut Document) {
 /// Rebuilds [`PaintState::scene`], rasterizing and uploading images on first
 /// use.
 pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
-	invalidate(doc);
-	doc.paint.dirty = false;
 	doc.paint.frame += 1;
 	let frame = doc.paint.frame;
+	invalidate(doc, frame);
+	doc.paint.dirty = false;
 	let built = doc.paint.order.built.get();
 	let mut scene = std::mem::take(&mut doc.paint.scene);
 	// Out of the cell while painting: a painter hit-testing meanwhile
@@ -468,7 +509,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		scene.fill(rect, radii, &gfx::Paint::Solid(fill));
 		scene.push_clip(rect, radii);
 	}
-	let key = update(doc, &mut plan, built, Some(&doc.paint.dirty_nodes));
+	let key = update(doc, &mut plan, built, &doc.paint.dirty_nodes);
 	let animating = {
 		let mut e = emit::Emitter::new(
 			doc,
@@ -552,8 +593,10 @@ mod tests {
 		.pin{position:fixed;left:5px;top:5px;width:20px;height:20px}";
 
 	/// Classes the edits toggle.
-	const CLASSES: [&str; 12] =
-		["on", "turn", "slide", "fade", "clip", "hide", "stack", "under", "persp", "wide", "pin", "row"];
+	const CLASSES: [&str; 12] = [
+		"on", "turn", "slide", "fade", "clip", "hide", "stack", "under", "persp", "wide", "pin",
+		"row",
+	];
 
 	/// Transforms the edits set.
 	const TRANSFORMS: [&str; 5] =
@@ -576,11 +619,9 @@ mod tests {
 		fn random(rng: &mut Rng) -> Self {
 			match rng.below(9) {
 				0 | 1 => Self::Resize([(500 + rng.below(700)) as f32, (300 + rng.below(500)) as f32]),
-				2 | 3 => Self::Toggle(
-					rng.below(64),
-					CLASSES[rng.below(CLASSES.len())],
-					rng.below(2) == 0,
-				),
+				2 | 3 => {
+					Self::Toggle(rng.below(64), CLASSES[rng.below(CLASSES.len())], rng.below(2) == 0)
+				},
 				4 => Self::Text(rng.below(64), rng.below(80)),
 				5 => Self::Scroll(rng.below(2), rng.below(400) as f32 + 0.5),
 				6 => {
@@ -598,7 +639,7 @@ mod tests {
 
 	/// The page's elements (edits pick from them) and its scrollers.
 	struct Page {
-		elements: Vec<NodeId>,
+		elements:  Vec<NodeId>,
 		scrollers: [NodeId; 2],
 	}
 
@@ -646,7 +687,12 @@ mod tests {
 
 		/// The live element `i` picks (wrapping).
 		fn pick(&self, doc: &Document, i: usize) -> Option<NodeId> {
-			let live: Vec<_> = self.elements.iter().copied().filter(|&n| doc.contains(n)).collect();
+			let live: Vec<_> = self
+				.elements
+				.iter()
+				.copied()
+				.filter(|&n| doc.contains(n))
+				.collect();
 			(!live.is_empty()).then(|| live[i % live.len()])
 		}
 
@@ -712,13 +758,30 @@ mod tests {
 		doc.paint.order.built.set(None);
 	}
 
+	/// Renders the scene `doc` built last.
+	fn render(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> gfx::Image {
+		let [w, h] = doc.viewport;
+		let scale = doc.scale;
+		let (scene, mut glyphs) = doc.painted();
+		let (w, h) = ((w * scale) as u32, (h * scale) as u32);
+		renderer.render_to_image(gpu, scene, &mut glyphs, w, h, scale, stencil_color::Rgba::WHITE)
+	}
+
+	/// Glyph runs in the scene `doc` built last.
+	fn runs(doc: &Document) -> usize {
+		format!("{:?}", doc.paint.scene).matches("Glyphs {").count()
+	}
+
 	/// Random edits to a page painted (or hit-tested) after each keep its
 	/// paint order and display list equal to ones derived afresh, and replay
-	/// the order after the edits that change no decision of it.
+	/// the order after the edits that change no decision of it. Every tenth
+	/// paint derives the fresh one without culling: it renders alike.
 	#[test]
 	fn incremental_paint_matches_a_fresh_one() {
 		let gpu = gfx::Gpu::new().ok();
-		let mut renderers = gpu.as_ref().map(|gpu| [gfx::Renderer::new(gpu), gfx::Renderer::new(gpu)]);
+		let mut renderers = gpu
+			.as_ref()
+			.map(|gpu| [gfx::Renderer::new(gpu), gfx::Renderer::new(gpu)]);
 		// `doc` paints incrementally; `fresh` takes the same edits and paints
 		// everything afresh.
 		let mut doc = Document::new();
@@ -729,6 +792,7 @@ mod tests {
 		let mut fresh_page = Page::new(&mut fresh);
 		let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
 		let mut replays = 0;
+		let mut culled = 0;
 		for step in 0..400 {
 			let edit = Edit::random(&mut rng);
 			let (structure, built) = (doc.structure_generation(), builds(&doc));
@@ -737,31 +801,42 @@ mod tests {
 			let t = f64::from(step) * 16.0;
 			doc.update(t);
 			fresh.update(t);
+			forget(&mut fresh);
 			// Every other step hit-tests before painting: the order updates
 			// from the flags still on the nodes rather than the paint's list.
 			if step % 2 == 0 || gpu.is_none() {
 				let _ = hit_test(&doc, 300.0, 300.0);
 				let mut order = super::order::Plan::default();
-				order.build(&doc);
+				order.build(&fresh);
 				assert!(
 					doc.paint.order.plan.borrow().same(&order),
 					"step {step} ({edit:?}): the paint order differs from a fresh one"
 				);
 			}
 			if let (Some(gpu), Some([ours, theirs])) = (&gpu, &mut renderers) {
+				let whole = step % 10 == 0;
+				fresh.paint.unculled = whole;
 				doc.scene(gpu, ours);
-				forget(&mut fresh);
 				fresh.scene(gpu, theirs);
-				assert_eq!(
-					format!("{:?}", doc.paint.scene),
-					format!("{:?}", fresh.paint.scene),
-					"step {step} ({edit:?}): the display list differs from a fresh one"
-				);
+				if whole {
+					culled += usize::from(runs(&doc) < runs(&fresh));
+					assert!(
+						render(&mut doc, gpu, ours) == render(&mut fresh, gpu, theirs),
+						"step {step} ({edit:?}): culling changed the rendered pixels"
+					);
+				} else {
+					assert_eq!(
+						format!("{:?}", doc.paint.scene),
+						format!("{:?}", fresh.paint.scene),
+						"step {step} ({edit:?}): the display list differs from a fresh one"
+					);
+				}
 			}
 			if builds(&doc) == built && doc.structure_generation() != structure {
 				replays += 1;
 			}
 		}
 		assert!(replays >= 40, "only {replays} of 400 edits replayed the order");
+		assert!(gpu.is_none() || culled >= 10, "culling skipped runs in only {culled} of 40 paints");
 	}
 }

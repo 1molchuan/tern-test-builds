@@ -661,6 +661,9 @@ impl Document {
 		let body = nodes.insert(Node::new(NodeKind::Element(Tag::Body)));
 		nodes[body].parent = Some(root);
 		nodes[root].children.push(body);
+		let mut paint = paint::PaintState::default();
+		paint.created(root);
+		paint.created(body);
 		Self {
 			nodes,
 			root,
@@ -676,7 +679,7 @@ impl Document {
 			styles: style::Styles::default(),
 			anim: anim::AnimState::default(),
 			layout: layout::LayoutState::default(),
-			paint: paint::PaintState::default(),
+			paint,
 			input: input::InputState::default(),
 			a11y: a11y::A11yState::default(),
 			flush_times: crate::FlushTimes::default(),
@@ -805,7 +808,9 @@ impl Document {
 			// SVG content is never laid out.
 			node.dirty.remove(Dirty::LAYOUT);
 		}
-		self.nodes.insert(node)
+		let id = self.nodes.insert(node);
+		self.paint.created(id);
+		id
 	}
 
 	/// Whether `id` is SVG content (an element with [`Tag::is_svg_content`] or
@@ -834,9 +839,11 @@ impl Document {
 
 	/// Creates a detached text node.
 	pub fn create_text(&mut self, text: &str) -> NodeId {
-		self
+		let id = self
 			.nodes
-			.insert(Node::new(NodeKind::Text(text.to_owned())))
+			.insert(Node::new(NodeKind::Text(text.to_owned())));
+		self.paint.created(id);
+		id
 	}
 
 	/// Appends `child` as the last child of `parent`, detaching it from any
@@ -1233,10 +1240,7 @@ impl Document {
 	/// [`Document::mark_layout`] without bumping [`Document::generation`]
 	/// (for callers that record the change themselves).
 	pub(crate) fn relayout(&mut self, id: NodeId) {
-		self.nodes[id]
-			.dirty
-			.insert(Dirty::LAYOUT | Dirty::PAINT | Dirty::CONTENT);
-		self.paint.dirty = true;
+		self.flag_paint(id, Dirty::LAYOUT | Dirty::PAINT | Dirty::CONTENT);
 		let mut at = self.nodes[id].parent;
 		while let Some(node) = at {
 			let n = &mut self.nodes[node];
@@ -1285,16 +1289,14 @@ impl Document {
 	/// shows (caret blink, overlay scrollbar fade): leaves
 	/// [`Document::generation`] alone.
 	pub(crate) fn mark_repaint(&mut self, id: NodeId) {
-		self.nodes[id].dirty.insert(Dirty::PAINT | Dirty::CONTENT);
-		self.paint.dirty = true;
+		self.flag_paint(id, Dirty::PAINT | Dirty::CONTENT);
 	}
 
 	/// Re-composites unchanged content without invalidating its ink bounds
 	/// (without bumping [`Document::generation`]: the caller records the
 	/// change).
 	pub(crate) fn recomposite(&mut self, id: NodeId) {
-		self.nodes[id].dirty.insert(Dirty::PAINT);
-		self.paint.dirty = true;
+		self.flag_paint(id, Dirty::PAINT);
 	}
 
 	fn mark_ancestors(&mut self, id: NodeId) {

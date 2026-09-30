@@ -1,6 +1,16 @@
 //! Replays a [`Plan`] into a [`gfx::Scene`]: clip stack management, layers
 //! (transforms, opacity, filters, backdrop filters, masks, blend modes and
 //! raster caching), box decorations, custom painters and scrollbars.
+//!
+//! Boxes, inline decoration fragments and glyph runs lying wholly outside
+//! the clips pushed inside the current layer are skipped (culled): they
+//! would paint no pixel. Only those clips count, never the layer's outer
+//! ones, so a layer's content never depends on where the layer lands
+//! (filters spill, transforms move and cached rasters get reused outside
+//! them); within a layer everything moves with its clips, since every build
+//! emits the whole plan at its current geometry. Culling tests conservative
+//! ink bounds against the clips' bounding rect in the same space, grown by
+//! [`CULL_SLACK`].
 
 use std::{cell::Cell, rc::Rc};
 
@@ -17,8 +27,8 @@ use super::{
 	text,
 };
 use crate::{
-	ComputedStyle, Document, NodeId,
-	css::{Keyword, Property, Value},
+	ComputedStyle, Document, Node, NodeId,
+	css::{Keyword, Property, PseudoElement, Value},
 	gfx, text as txt,
 };
 
@@ -30,6 +40,11 @@ const THUMB_INSET: f32 = 2.0;
 const SCROLLBAR_HOLD: f64 = 1000.0;
 /// Then fades out over this long (ms).
 const SCROLLBAR_FADE: f64 = 300.0;
+/// Margin around the clip bounds culling tests against, CSS px, plus as
+/// many texels of the current layer's raster: covers pixel snapping (box
+/// edges move up to half a CSS px), anti-aliased edges of shapes and clips
+/// and the renderer's texel of shadow outset.
+const CULL_SLACK: f32 = 2.0;
 
 /// Scene writer for one build.
 pub struct Emitter<'a> {
@@ -89,6 +104,14 @@ pub struct Emitter<'a> {
 	/// The clip chain the current layer's pushed clips were last synced to
 	/// ([`Self::sync`]), when still known.
 	synced:        Option<u32>,
+	/// Whether boxes outside the clips are culled (tests turn it off).
+	cull:          bool,
+	/// Whether the document has a selection: its highlights may paint
+	/// where the text does not, so no paragraph is culled whole.
+	pub selecting: bool,
+	/// Bounds of the clips pushed in the current layer with the space they
+	/// are in ([`clip_bounds`]); `None` when it pushed none.
+	view:          Option<(gfx::Rect, u32)>,
 }
 
 /// Clip bookkeeping of an [`Emitter`], kept in [`Caches`] so a build
@@ -117,6 +140,10 @@ impl<'a> Emitter<'a> {
 		timed: &'a mut Vec<NodeId>,
 	) -> Self {
 		let Caches { masks, svgs, ink, texts, raster, glyphs, spans, nodes, clips } = caches;
+		#[cfg(test)]
+		let cull = !doc.paint.unculled;
+		#[cfg(not(test))]
+		let cull = true;
 		Self {
 			doc,
 			scene,
@@ -144,6 +171,9 @@ impl<'a> Emitter<'a> {
 			start: 0,
 			base: NO_CLIP,
 			synced: None,
+			cull,
+			selecting: crate::input::Bounds::new(doc).is_some(),
+			view: None,
 		}
 	}
 
@@ -178,6 +208,7 @@ impl<'a> Emitter<'a> {
 					self.base = geo.clip;
 					// No clips pushed in the new layer yet: its boundary chain.
 					self.synced = Some(geo.clip);
+					self.view = None;
 				},
 				Item::Pop => {
 					// Pops the layer's own clips: `active` ends at `start`.
@@ -195,7 +226,10 @@ impl<'a> Emitter<'a> {
 					let geo = plan.geos[geo as usize];
 					self.sync(plan, geo.clip);
 					self.snap = geo.snap;
-					self.paint_box(node, geo.origin);
+					let view = self
+						.view
+						.and_then(|(rect, space)| (space == geo.space).then_some(rect));
+					self.paint_box(node, geo.origin, view);
 				},
 				Item::Scrollbar { node, geo } => {
 					let geo = plan.geos[geo as usize];
@@ -209,12 +243,13 @@ impl<'a> Emitter<'a> {
 	}
 
 	/// Makes the pushed clips of the current layer equal the chain of `target`
-	/// below the layer boundary.
+	/// below the layer boundary, and [`Self::view`] their bounds.
 	fn sync(&mut self, plan: &Plan, target: u32) {
 		if self.synced == Some(target) {
 			return;
 		}
 		self.synced = Some(target);
+		let slack = self.slack();
 		let Clips { active, chain, .. } = &mut *self.clips;
 		chain.clear();
 		let mut at = target;
@@ -237,6 +272,17 @@ impl<'a> Emitter<'a> {
 			self.scene.push_clip(clip.rect, clip.radii);
 			active.push(c);
 		}
+		self.view = if self.cull {
+			clip_bounds(plan, chain, slack)
+		} else {
+			None
+		};
+	}
+
+	/// The margin culling keeps around clip bounds in the current layer
+	/// ([`CULL_SLACK`]).
+	fn slack(&self) -> f32 {
+		CULL_SLACK + CULL_SLACK / self.scale
 	}
 
 	/// The layer for stacking context `node` with its box at `origin` (outer
@@ -398,8 +444,10 @@ impl<'a> Emitter<'a> {
 	}
 
 	/// Paints one box: outer shadows, backgrounds (or the gradient rim),
-	/// inset shadows, borders, custom painter and inline content.
-	fn paint_box(&mut self, node: NodeId, origin: [f32; 2]) {
+	/// inset shadows, borders, custom painter and inline content. What of it
+	/// lies wholly outside `view` (clip bounds in its space) is culled when
+	/// the box [`cullable`].
+	fn paint_box(&mut self, node: NodeId, origin: [f32; 2], view: Option<gfx::Rect>) {
 		let doc = self.doc;
 		let n = doc.node(node);
 		let look = Look::of_node(n);
@@ -412,13 +460,22 @@ impl<'a> Emitter<'a> {
 		let has_inline = n.layout.inline.is_some() || !n.layout.anonymous.is_empty();
 		let svg = n.tag() == Some(crate::Tag::Svg) && !n.children.is_empty();
 		let content = n.painter.is_some() || has_inline || svg;
-		if !(paints_canvas
-			|| look.decorated
-			|| look.outline
-			|| content
-			|| n.layout.symbol.is_some())
+		if !(paints_canvas || look.decorated || look.outline || content || n.layout.symbol.is_some())
 		{
 			// Nothing of its own to paint.
+			return;
+		}
+		let cull = self.cull && cullable(doc, node, n);
+		let view = view.filter(|_| cull);
+		// Whether the box's decorations and outline may show.
+		let own = view.is_none_or(|v| {
+			let border = gfx::Rect::new(origin[0], origin[1], n.layout.width, n.layout.height);
+			!outside(&border.outset(look.spill as f32), &v)
+		});
+		if let Some(v) = view
+			&& !own
+			&& !(has_inline && text::may_paint(self, node, origin, v))
+		{
 			return;
 		}
 		let style = &*n.style.computed;
@@ -432,20 +489,22 @@ impl<'a> Emitter<'a> {
 			};
 			background::paint_background(self, &doc.node(source).style.computed, &canvas);
 		}
-		if look.decorated {
+		if own && look.decorated {
 			paint_decorations(self, style, &g, !(propagated && node == source));
 		}
 		if let Some(symbol) = n.layout.symbol {
 			self.marker_symbol(style, &g, symbol);
 		}
 		if !content {
-			if look.outline {
+			if own && look.outline {
 				paint_outline(self, style, &g);
 			}
 			return;
 		}
 		let axes = convert::overflow_clip(style);
 		let clipped = axes[0] || axes[1] || n.tag().is_some_and(crate::Tag::is_text_field);
+		// The box's own clip bounds its content too.
+		let mut inner = view;
 		if clipped {
 			let (r, radii) = if axes[0] || axes[1] {
 				g.overflow_clip(axes)
@@ -453,6 +512,10 @@ impl<'a> Emitter<'a> {
 				(g.padding_box(), g.padding_radii())
 			};
 			self.scene.push_clip(r, radii);
+			if cull {
+				let r = r.outset(self.slack());
+				inner = Some(view.map_or(r, |v| v.intersect(&r)));
+			}
 		}
 		if let Some(painter) = n.painter.as_ref().map(Rc::clone) {
 			let animate = Cell::new(false);
@@ -482,12 +545,12 @@ impl<'a> Emitter<'a> {
 			super::svg::paint(self, node, &g);
 		}
 		if has_inline {
-			text::paint_inline(self, node, origin, &g);
+			text::paint_inline(self, node, origin, &g, inner);
 		}
 		if clipped {
 			self.scene.pop_clip();
 		}
-		if look.outline {
+		if own && look.outline {
 			paint_outline(self, style, &g);
 		}
 	}
@@ -578,6 +641,43 @@ impl<'a> Emitter<'a> {
 			self.scene.fill(r, radii, &paint);
 		}
 	}
+}
+
+/// Whether box `node` (`n`) may be culled: not the root (it paints the
+/// canvas), a custom painter (it draws anywhere and may animate), `svg`
+/// content (its text is measured while painting), a text field (caret,
+/// spelling marks) or a list marker.
+fn cullable(doc: &Document, node: NodeId, n: &Node) -> bool {
+	node != doc.root()
+		&& n.painter.is_none()
+		&& n.layout.symbol.is_none()
+		&& n.pseudo != Some(PseudoElement::Marker)
+		&& !n
+			.tag()
+			.is_some_and(|t| t == crate::Tag::Svg || t.is_text_field())
+}
+
+/// The bounding rect of `plan`'s clips `chain` in the innermost one's
+/// space, grown by `slack`, with that space: nothing painted in that space
+/// under the clips shows outside it. `None` without clips. Clips in another
+/// space and degenerate ones (non-finite, negative size) are left out.
+fn clip_bounds(plan: &Plan, chain: &[u32], slack: f32) -> Option<(gfx::Rect, u32)> {
+	let space = plan.clips[*chain.last()? as usize].space;
+	let mut bounds: Option<gfx::Rect> = None;
+	for &c in chain {
+		let clip = &plan.clips[c as usize];
+		let r = clip.rect;
+		let sound = [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite()) && r.w >= 0.0 && r.h >= 0.0;
+		if clip.space == space && sound {
+			bounds = Some(bounds.map_or(r, |b| b.intersect(&r)));
+		}
+	}
+	Some((bounds?.outset(slack), space))
+}
+
+/// Whether `ink` lies wholly outside `view` (never for NaN edges).
+pub(super) fn outside(ink: &gfx::Rect, view: &gfx::Rect) -> bool {
+	ink.right() < view.x || view.right() < ink.x || ink.bottom() < view.y || view.bottom() < ink.y
 }
 
 /// Paints box decorations of `style` over `g`: outer shadows, background (or
@@ -765,4 +865,351 @@ fn grid_offset(to_screen: &Mat4, scale: f32, device: f32) -> [f32; 2] {
 		return [0.0; 2];
 	}
 	[(tx * device).rem_euclid(1.0), (ty * device).rem_euclid(1.0)]
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_color::{Rgba, Rgba8};
+
+	use crate::{
+		Document, InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, ScrollPhase,
+		Tag, Ui, gfx,
+	};
+
+	/// An app driving a document by input.
+	struct App {
+		ui: Ui<Self>,
+	}
+
+	fn ui_of(app: &mut App) -> &mut Ui<App> {
+		&mut app.ui
+	}
+
+	/// A bordered scroll pane of long rows under a sticky header: rows with
+	/// blurred shadows, outlines, decorated inline spans, glyphs overflowing
+	/// their line box, an opacity layer and a rotated one. Below it a
+	/// scroller holding one long paragraph of its own.
+	const SCROLL_CSS: &str = "body{margin:0;font:14px/18px sans-serif;color:#222;background:#fff}
+		.pane{position:absolute;left:20px;top:24px;width:280px;height:170px;overflow:auto;
+			scrollbar-width:none;background:#f3f3f3;border:2px solid #999}
+		.prose{position:absolute;left:20px;top:214px;width:300px;height:120px;overflow:auto;
+			scrollbar-width:none;background:#eef}
+		.head{position:sticky;top:0;height:18px;background:#cde;box-shadow:0 2px 6px #0006}
+		.row{height:18px;white-space:nowrap}
+		.glow{box-shadow:0 0 10px 4px #e22a}
+		.ring{outline:2px solid #22e;outline-offset:5px}
+		.mark{background:#fe8;padding:3px;box-shadow:0 0 0 6px #2c28}
+		.big{font-size:44px;line-height:6px}
+		.fade{opacity:.6}
+		.turn{transform:rotate(2deg)}";
+
+	/// Builds the [`SCROLL_CSS`] page into `doc`; returns the pane and the
+	/// prose scroller.
+	fn scroll_page(doc: &mut Document) -> [NodeId; 2] {
+		let errors = doc.add_sheet("t.css", SCROLL_CSS, 0);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(360.0, 360.0, 2.0);
+		let body = doc.body();
+		let pane = doc.create(Tag::Div);
+		doc.add_class(pane, "pane");
+		doc.append(body, pane);
+		let head = doc.create(Tag::Div);
+		doc.add_class(head, "head");
+		doc.append_text(head, "header");
+		doc.append(pane, head);
+		let classes = [(7, "glow"), (11, "ring"), (13, "big"), (17, "fade"), (19, "turn")];
+		for i in 0..80 {
+			let row = doc.create(Tag::Div);
+			doc.add_class(row, "row");
+			for (every, class) in classes {
+				if i % every == 3 {
+					doc.add_class(row, class);
+				}
+			}
+			doc.append(pane, row);
+			doc.append_text(row, &format!("row {i}: "));
+			if i % 5 == 0 {
+				let mark = doc.create(Tag::Span);
+				doc.add_class(mark, "mark");
+				doc.append_text(mark, "marked");
+				doc.append(row, mark);
+			}
+			doc.append_text(row, " fn item(x: u32) -> Option<String> { None } // past the right edge");
+		}
+		let prose = doc.create(Tag::Div);
+		doc.add_class(prose, "prose");
+		doc.append(body, prose);
+		for i in 0..40 {
+			doc.append_text(prose, &format!("Sentence {i} of a paragraph that wraps over lines. "));
+			if i % 9 == 4 {
+				let mark = doc.create(Tag::Span);
+				doc.add_class(mark, "mark");
+				doc.append_text(mark, "a marked phrase");
+				doc.append(prose, mark);
+			}
+		}
+		[pane, prose]
+	}
+
+	/// Renders the scene `doc` built last.
+	fn render(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> gfx::Image {
+		let [w, h] = doc.viewport;
+		let scale = doc.scale;
+		let (scene, mut glyphs) = doc.painted();
+		let (w, h) = ((w * scale) as u32, (h * scale) as u32);
+		renderer.render_to_image(gpu, scene, &mut glyphs, w, h, scale, Rgba::WHITE)
+	}
+
+	/// Glyph runs in the scene `doc` built last.
+	fn runs(doc: &Document) -> usize {
+		format!("{:?}", doc.paint.scene).matches("Glyphs {").count()
+	}
+
+	/// Asserts `a` and `b` hold the same pixels.
+	fn same(a: &gfx::Image, b: &gfx::Image, what: &str) {
+		assert_eq!((a.width, a.height), (b.width, b.height), "{what}");
+		let differ = |(p, q): &(&Rgba8, &Rgba8)| p != q;
+		let count = a.pixels.iter().zip(&b.pixels).filter(differ).count();
+		if let Some(i) = a.pixels.iter().zip(&b.pixels).position(|pq| differ(&pq)) {
+			let (x, y) = (i as u32 % a.width, i as u32 / a.width);
+			panic!("{what}: {count} pixels differ, the first at device ({x}, {y})");
+		}
+	}
+
+	/// Paints `doc`, then again without culling and with it (the scene it
+	/// keeps; both at rest after the first, as transformed layers settle
+	/// their rasters): both render alike, and culling skipped glyph runs.
+	/// Returns the render.
+	fn paint(
+		doc: &mut Document,
+		gpu: &gfx::Gpu,
+		renderer: &mut gfx::Renderer,
+		what: &str,
+	) -> gfx::Image {
+		doc.scene(gpu, renderer);
+		doc.paint.unculled = true;
+		doc.scene(gpu, renderer);
+		let full = render(doc, gpu, renderer);
+		let all = runs(doc);
+		doc.paint.unculled = false;
+		doc.scene(gpu, renderer);
+		let culled = render(doc, gpu, renderer);
+		assert!(runs(doc) < all, "{what}: culling skips runs ({} of {all} left)", runs(doc));
+		same(&culled, &full, what);
+		culled
+	}
+
+	/// Renders a fresh [`scroll_page`] with its scrollers scrolled and
+	/// overscrolled like `scrollers` of `doc`.
+	fn fresh(doc: &Document, scrollers: [NodeId; 2], gpu: &gfx::Gpu) -> gfx::Image {
+		let mut renderer = gfx::Renderer::new(gpu);
+		let mut f = Document::new();
+		assert_eq!(scroll_page(&mut f), scrollers);
+		f.update(doc.now);
+		for s in scrollers {
+			let n = doc.node(s);
+			f.set_scroll(s, n.scroll[0], n.scroll[1]);
+			f.node_mut(s).input.overscroll = n.input.overscroll;
+			f.mark_scrolled(s);
+		}
+		f.scene(gpu, &mut renderer);
+		render(&mut f, gpu, &mut renderer)
+	}
+
+	/// A wheel event at viewport height `y` (over the pane, or over the prose
+	/// below it); precise ones are a trackpad's.
+	fn wheel(y: f32, dx: f32, dy: f32, precise: bool, phase: ScrollPhase) -> InputEvent {
+		InputEvent::Wheel {
+			x: 150.0,
+			y,
+			dx,
+			dy,
+			precise,
+			phase,
+			momentum: ScrollPhase::None,
+			mods: Modifiers::default(),
+		}
+	}
+
+	/// Runs 16 ms frames from `t` until the document settles, painting each
+	/// ([`paint`]).
+	fn settle(app: &mut App, t: &mut f64, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, what: &str) {
+		let end = *t + 5000.0;
+		loop {
+			*t += 16.0;
+			let more = app.ui.update(*t);
+			paint(&mut app.ui, gpu, renderer, &format!("{what} at {t} ms"));
+			if !more {
+				return;
+			}
+			assert!(*t < end, "{what}: frames never settle");
+		}
+	}
+
+	/// Scrolling culled scrollers (trackpad and mouse wheel, `set_scroll`, a
+	/// touch pan into overscroll and its spring back) keeps painting what
+	/// painting without culling does, sticky header included, and what a
+	/// fresh page scrolled alike paints.
+	#[test]
+	fn culled_scrolling_paints_like_unculled_and_fresh() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut app = App { ui: Ui::new() };
+		let scrollers = scroll_page(&mut app.ui);
+		let [pane, prose] = scrollers;
+		let mut t = 0.0;
+		app.ui.update(t);
+		paint(&mut app.ui, &gpu, &mut renderer, "at rest");
+
+		let trackpad = [
+			(0.0, 6.0, ScrollPhase::Began),
+			(0.0, 37.5, ScrollPhase::Changed),
+			(0.0, 41.0, ScrollPhase::Changed),
+			(13.0, 29.25, ScrollPhase::Changed),
+			(24.0, 0.0, ScrollPhase::Changed),
+			(0.0, 0.0, ScrollPhase::Ended),
+		];
+		for (at, scroller) in [(100.0, pane), (270.0, prose)] {
+			for (dx, dy, phase) in trackpad {
+				Ui::handle_input(&mut app, ui_of, wheel(at, dx, dy, true, phase));
+				t += 16.0;
+				app.ui.update(t);
+				paint(&mut app.ui, &gpu, &mut renderer, &format!("trackpad {phase:?} {dx} {dy}"));
+			}
+			settle(&mut app, &mut t, &gpu, &mut renderer, "trackpad");
+			let scroll = app.ui.node(scroller).scroll;
+			assert!(scroll[1] > 100.0, "the trackpad scrolled: {scroll:?}");
+			let ours = render(&mut app.ui, &gpu, &mut renderer);
+			same(&fresh(&app.ui, scrollers, &gpu), &ours, "trackpad");
+		}
+
+		let top = app.ui.node(pane).scroll[1];
+		Ui::handle_input(&mut app, ui_of, wheel(100.0, 0.0, 120.0, false, ScrollPhase::None));
+		settle(&mut app, &mut t, &gpu, &mut renderer, "wheel tick");
+		assert!(app.ui.node(pane).scroll[1] > top, "the wheel tick scrolled");
+		let ours = render(&mut app.ui, &gpu, &mut renderer);
+		same(&fresh(&app.ui, scrollers, &gpu), &ours, "wheel tick");
+
+		let offsets: [[f32; 2]; 5] =
+			[[0.0, 0.5], [30.0, 95.25], [7.5, 400.0], [0.0, 1000.0], [0.0; 2]];
+		for [left, top] in offsets {
+			for s in scrollers {
+				let max = app.ui.max_scroll(s);
+				app.ui.set_scroll(s, left.min(max[0]), top.min(max[1]));
+			}
+			t += 16.0;
+			app.ui.update(t);
+			let what = format!("set_scroll({left}, {top})");
+			let ours = paint(&mut app.ui, &gpu, &mut renderer, &what);
+			same(&fresh(&app.ui, scrollers, &gpu), &ours, &what);
+		}
+
+		let finger = Pointer {
+			kind:     PointerType::Touch,
+			id:       1,
+			pressure: 0.5,
+			tilt:     [0.0; 2],
+			primary:  true,
+		};
+		let mods = Modifiers::default();
+		let (button, x) = (PointerButton::Primary, 150.0);
+		let down = InputEvent::PointerDown { x, y: 60.0, button, clicks: 1, pointer: finger, mods };
+		Ui::handle_input(&mut app, ui_of, down);
+		for y in [90.0, 130.0, 170.0] {
+			t += 16.0;
+			Ui::handle_input(&mut app, ui_of, InputEvent::PointerMove { x, y, pointer: finger, mods });
+			app.ui.update(t);
+			paint(&mut app.ui, &gpu, &mut renderer, &format!("pulled to {y}"));
+		}
+		let over = app.ui.node(pane).input.overscroll;
+		assert!(over[1] < -20.0, "the pan overscrolls: {over:?}");
+		let ours = render(&mut app.ui, &gpu, &mut renderer);
+		same(&fresh(&app.ui, scrollers, &gpu), &ours, "overscrolled");
+		let up = InputEvent::PointerUp { x, y: 170.0, button, pointer: finger, mods };
+		Ui::handle_input(&mut app, ui_of, up);
+		settle(&mut app, &mut t, &gpu, &mut renderer, "spring back");
+		assert_eq!(app.ui.node(pane).input.overscroll, [0.0; 2], "sprung back");
+	}
+
+	/// Clips holding probes whose ink spills into them from outside:
+	/// shadows, outlines, inline decorations and glyphs overflowing their
+	/// line box; in the viewport, in an opacity layer and in a rotated one.
+	const SPILL_CSS: &str = "body{margin:0;font:14px/18px sans-serif;color:#000;background:#fff}
+		.clip{position:relative;width:200px;height:100px;overflow:hidden;background:#eee;margin:20px}
+		.shadow{position:absolute;left:10px;top:110px;width:40px;height:20px;background:#888;
+			box-shadow:0 -14px 0 4px #f00}
+		.ring{position:absolute;left:206px;top:30px;width:20px;height:20px;background:#888;
+			outline:4px solid #00f;outline-offset:6px}
+		.line{position:absolute;white-space:nowrap}
+		.lift{background:#ccc;box-shadow:0 -100px 0 0 #0c0}
+		.blur{position:absolute;left:60px;top:-24px;width:40px;height:20px;background:#f0f;
+			filter:blur(6px)}
+		.big{font-size:48px;line-height:2px}
+		.fade{opacity:.8}
+		.turn{transform:rotate(4deg)}";
+
+	/// Box shadows, outlines, inline box shadows, blurs and glyphs of boxes
+	/// lying outside a clip still paint where they spill into it, while
+	/// culling skips what lies farther out.
+	#[test]
+	fn ink_spilling_into_a_clip_paints() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet("t.css", SPILL_CSS, 0);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(300.0, 450.0, 2.0);
+		let body = doc.body();
+		let el = |doc: &mut Document, parent: NodeId, class: &str| {
+			let n = doc.create(Tag::Div);
+			doc.add_class(n, class);
+			doc.append(parent, n);
+			n
+		};
+		let mut clips = Vec::new();
+		for wrap in ["plain", "fade", "turn"] {
+			let parent = el(&mut doc, body, wrap);
+			let clip = el(&mut doc, parent, "clip");
+			el(&mut doc, clip, "shadow");
+			el(&mut doc, clip, "ring");
+			el(&mut doc, clip, "blur");
+			let lifted = el(&mut doc, clip, "line");
+			doc.set_style_prop(lifted, "left", "70px");
+			doc.set_style_prop(lifted, "top", "180px");
+			let lift = doc.create(Tag::Span);
+			doc.add_class(lift, "lift");
+			doc.append_text(lift, "lifted");
+			doc.append(lifted, lift);
+			let big = el(&mut doc, clip, "line");
+			doc.add_class(big, "big");
+			doc.set_style_prop(big, "left", "130px");
+			doc.set_style_prop(big, "top", "104px");
+			doc.append_text(big, "Hlg");
+			for i in 0..4 {
+				let far = el(&mut doc, clip, "line");
+				doc.set_style_prop(far, "left", "10px");
+				doc.set_style_prop(far, "top", &format!("{}px", 300 + 40 * i));
+				doc.append_text(far, "far below the clip");
+			}
+			clips.push(clip);
+		}
+		doc.update(0.0);
+		let image = paint(&mut doc, &gpu, &mut renderer, "spilling");
+		let r = doc.rect(clips[0]);
+		let at = |x: f32, y: f32| image.pixel(((r.x + x) * 2.0) as u32, ((r.y + y) * 2.0) as u32);
+		assert_eq!(at(30.0, 96.0), Rgba8([255, 0, 0, 255]), "the shadow spills up");
+		assert_eq!(at(198.0, 40.0), Rgba8([0, 0, 255, 255]), "the outline spills left");
+		assert_eq!(at(72.0, 90.0), Rgba8([0, 204, 0, 255]), "the span's shadow spills up");
+		assert_ne!(at(80.0, 1.0), Rgba8([0xee, 0xee, 0xee, 255]), "the blur spills down");
+		let inked = (130..190)
+			.flat_map(|x| (70..98).map(move |y| (x as f32, y as f32)))
+			.any(|(x, y)| at(x, y).0[0] < 0x80);
+		assert!(inked, "glyphs overflowing their line box paint into the clip");
+	}
 }

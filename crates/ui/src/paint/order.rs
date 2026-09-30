@@ -334,7 +334,7 @@ pub fn box_children(doc: &Document, node: NodeId) -> &[NodeId] {
 
 /// Whether box `n`, whose style looks like `look`, may show an overlay
 /// scrollbar: it scrolls along an axis and its scrollbars are not hidden.
-fn scrollable(n: &Node, look: &Look) -> bool {
+const fn scrollable(n: &Node, look: &Look) -> bool {
 	!n.style.hide_scrollbar && !look.no_scrollbar && (look.scroll[0] || look.scroll[1])
 }
 
@@ -365,7 +365,8 @@ impl Plan {
 		self.walked.clear();
 		self.spaces.push(Space::VIEWPORT);
 		// The viewport's origin, the root's base.
-		let viewport = self.geo(Geo { origin: [0.0; 2], clip: NO_CLIP, space: 0, snap: [0.0; 2] });
+		let viewport =
+			self.geo(Geo { origin: [0.0; 2], clip: NO_CLIP, space: 0, snap: [0.0; 2] });
 		let root = doc.root();
 		let n = doc.node(root);
 		let look = Look::of_node(n);
@@ -438,6 +439,9 @@ impl Plan {
 			},
 			Step::Transform { transform, outcome } => {
 				let t = &mut self.transforms[transform as usize];
+				if !t.refresh(doc) {
+					return false;
+				}
 				let t = *t;
 				let m = self.matrix(&t);
 				self.apply(outcome, t.outer, m)

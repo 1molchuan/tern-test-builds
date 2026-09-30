@@ -20,48 +20,51 @@ use crate::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Look {
 	/// `display: none`.
-	pub none:        bool,
+	pub none:         bool,
 	/// Establishes a stacking context by its own style. A flex or grid item
 	/// with an integer `z-index` does too (see
 	/// [`super::order::is_stacking_context`]).
-	pub stacking:    bool,
+	pub stacking:     bool,
 	/// `z-index` is an integer (not `auto`).
-	pub z_set:       bool,
+	pub z_set:        bool,
 	/// `z-index` as an integer (`auto` is 0).
-	pub z:           i32,
+	pub z:            i32,
 	/// A flex or grid container: its items with an integer `z-index`
 	/// establish stacking contexts.
-	pub items_stack: bool,
+	pub items_stack:  bool,
 	/// Needs an offscreen layer for effects (transforms are decided
 	/// separately).
-	pub layer:       bool,
+	pub layer:        bool,
 	/// Any of `translate`, `rotate`, `scale` or `transform` is set.
-	pub transform:   bool,
+	pub transform:    bool,
 	/// `position` other than `static`.
-	pub positioned:  bool,
+	pub positioned:   bool,
 	/// `position: fixed`.
-	pub fixed:       bool,
+	pub fixed:        bool,
 	/// `position: sticky`.
-	pub sticky:      bool,
+	pub sticky:       bool,
 	/// Overflow clipping per axis `[x, y]`.
-	pub clip:        [bool; 2],
+	pub clip:         [bool; 2],
 	/// Scrollable axes `[x, y]`.
-	pub scroll:      [bool; 2],
+	pub scroll:       [bool; 2],
 	/// `scrollbar-width: none`.
 	pub no_scrollbar: bool,
 	/// `clip-path` is an `inset()` shape, the one the paint order clips to
 	/// ([`geometry::clip_path`]).
-	pub clip_inset:  bool,
+	pub clip_inset:   bool,
 	/// `perspective` is set: transformed children see it.
-	pub perspective: bool,
+	pub perspective:  bool,
 	/// `visibility: hidden | collapse`.
-	pub hidden:      bool,
+	pub hidden:       bool,
 	/// Paints a box shadow, background, gradient rim or border.
-	pub decorated:   bool,
+	pub decorated:    bool,
 	/// Paints an outline.
-	pub outline:     bool,
+	pub outline:      bool,
 	/// Some corner radius is not a literal zero.
-	pub rounded:     bool,
+	pub rounded:      bool,
+	/// How far outside the border box outer box shadows and the outline may
+	/// paint, CSS px rounded up (`u32::MAX` when unbounded).
+	pub spill:        u32,
 }
 
 impl Look {
@@ -78,33 +81,32 @@ impl Look {
 		let transform = geometry::has_transform(style);
 		let clip_path = !style.is(Property::ClipPath, Keyword::None);
 		let perspective = style.px_opt(Property::Perspective, 0.0).is_some();
-		let stacking = (positioned && z.is_some())
-			|| fixed
-			|| sticky
-			|| convert::opacity(style) < 1.0
-			|| transform
-			|| !convert::filter_list(style, Property::Filter).is_empty()
-			|| !convert::filter_list(style, Property::BackdropFilter).is_empty()
-			|| has_mask(style)
-			|| style
+		let translucent = convert::opacity(style) < 1.0;
+		let mask = has_mask(style);
+		// `will-change` of what composites in a layer, and of `filter`.
+		let composites =
+			convert::will_change(style, &["transform", "translate", "rotate", "scale", "opacity"]);
+		let stacking =
+			(positioned && z.is_some())
+				|| fixed || sticky
+				|| translucent
+				|| transform
+				|| !convert::filter_list(style, Property::Filter).is_empty()
+				|| !convert::filter_list(style, Property::BackdropFilter).is_empty()
+				|| mask || style
 				.keyword(Property::MixBlendMode)
 				.is_some_and(|k| k != Keyword::Normal)
-			|| style.is(Property::Isolation, Keyword::Isolate)
-			|| convert::will_change(style, &[
-				"transform",
-				"translate",
-				"rotate",
-				"scale",
-				"opacity",
-				"filter",
-			]) || clip_path
-			|| perspective;
-		let layer = convert::opacity(style) < 1.0
+				|| style.is(Property::Isolation, Keyword::Isolate)
+				|| composites
+				|| convert::will_change(style, &["filter"])
+				|| clip_path
+				|| perspective;
+		let layer = translucent
 			|| convert::has_filters(style, Property::Filter)
 			|| convert::has_filters(style, Property::BackdropFilter)
-			|| (has_mask(style) && !background::is_ring_mask(style))
+			|| (mask && !background::is_ring_mask(style))
 			|| convert::blend(style) != gfx::BlendMode::Normal
-			|| convert::will_change(style, &["transform", "translate", "rotate", "scale", "opacity"]);
+			|| composites;
 		Self {
 			none: convert::display_none(style),
 			stacking,
@@ -128,6 +130,7 @@ impl Look {
 			decorated: decorated(style),
 			outline: super::emit::outline(style).is_some(),
 			rounded: rounded(style),
+			spill: spill(style),
 		}
 	}
 
@@ -135,7 +138,7 @@ impl Look {
 	/// only painting a box reads: boxes whose looks have equal order parts
 	/// are ordered alike.
 	pub const fn order(self) -> Self {
-		Self { hidden: false, decorated: false, outline: false, rounded: false, ..self }
+		Self { hidden: false, decorated: false, outline: false, rounded: false, spill: 0, ..self }
 	}
 
 	/// The look of `n`'s computed style (see the [module](self) docs).
@@ -192,6 +195,26 @@ fn decorated(style: &ComputedStyle) -> bool {
 			!matches!(style.keyword(sp), Some(Keyword::None | Keyword::Hidden) | None)
 				&& style.color(cp).a() > 0.0
 		})
+}
+
+/// How far outside the border box the outer box shadows
+/// ([`super::emit::paint_decorations`]) and the outline of `style` may
+/// paint, in whole CSS px: each shadow's offset plus its blur's reach
+/// (`1.5 × blur`, three sigmas) and spread, the outline's width and offset.
+fn spill(style: &ComputedStyle) -> u32 {
+	let mut spill = super::emit::outline(style).map_or(0.0, |(outset, ..)| outset.max(0.0));
+	for s in convert::shadows(style).iter().filter(|s| !s.inset) {
+		let s = convert::shadow(style, s);
+		if s.color.a() > 0.0 {
+			spill = spill
+				.max(s.offset[0].abs().max(s.offset[1].abs()) + s.blur.mul_add(1.5, s.spread).max(0.0));
+		}
+	}
+	if spill.is_finite() {
+		spill.ceil() as u32
+	} else {
+		u32::MAX
+	}
 }
 
 /// Whether some corner radius of `style` is not a literal zero (so

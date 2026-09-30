@@ -1,7 +1,9 @@
 //! Inline content: inline element decorations (backgrounds, inset shadows,
 //! borders per fragment), `::selection` highlights, glyph runs with
 //! `color` / `background-clip: text`, text decorations, and text-field
-//! spelling marks, carets and IME underlines.
+//! spelling marks, carets and IME underlines. Paragraphs, decoration
+//! fragments and glyph runs wholly outside the clip bounds are culled (see
+//! [`emit`]).
 
 use stencil_color::Rgba;
 
@@ -9,6 +11,7 @@ use super::{
 	background, convert,
 	emit::{self, Emitter},
 	geometry::BoxGeom,
+	look::Look,
 };
 use crate::{
 	ComputedStyle, NodeId, Tag,
@@ -24,6 +27,17 @@ const SPELLING_DOT: f32 = 2.0;
 const SPELLING_PITCH: f32 = 3.0;
 /// Spelling mark color unless `--spelling-error-color` sets one.
 const SPELLING_COLOR: Rgba = Rgba::new(1.0, 0.231, 0.188, 1.0);
+
+/// Least distance glyphs may paint outside their run's advance and line box,
+/// CSS px ([`reach`]).
+const REACH: f32 = 64.0;
+
+/// How far glyphs of font size `size` and their text decorations may paint
+/// outside their run's advance and line box, CSS px: tall ascenders and
+/// descenders, stacked marks, italic overhangs.
+fn reach(size: f32) -> f32 {
+	REACH.max(2.0 * size)
+}
 
 /// Per-span paint data of the paragraph being painted.
 #[derive(Clone, Debug, Default)]
@@ -48,8 +62,15 @@ pub struct SpanInfo {
 }
 
 /// Paints the inline content of IFC root `root` whose border box is at
-/// `origin` (`g` is its box geometry).
-pub fn paint_inline(e: &mut Emitter<'_>, root: NodeId, origin: [f32; 2], g: &BoxGeom) {
+/// `origin` (`g` is its box geometry), culling what lies wholly outside
+/// `view` (clip bounds in the same space).
+pub fn paint_inline(
+	e: &mut Emitter<'_>,
+	root: NodeId,
+	origin: [f32; 2],
+	g: &BoxGeom,
+	view: Option<gfx::Rect>,
+) {
 	let doc = e.doc;
 	let n = doc.node(root);
 	let is_field = n.tag().is_some_and(Tag::is_text_field);
@@ -64,7 +85,7 @@ pub fn paint_inline(e: &mut Emitter<'_>, root: NodeId, origin: [f32; 2], g: &Box
 	let bx = origin[0] - scroll_x;
 	let by = origin[1] - scroll[1];
 	for inline in n.layout.inline.iter().chain(&n.layout.anonymous) {
-		paragraph(e, root, inline, bx, by, g);
+		paragraph(e, root, inline, bx, by, g, view);
 	}
 	if is_field && let Some(inline) = &n.layout.inline {
 		spelling_marks(e, root, inline, bx, by);
@@ -72,7 +93,69 @@ pub fn paint_inline(e: &mut Emitter<'_>, root: NodeId, origin: [f32; 2], g: &Box
 	}
 }
 
-/// Paints one paragraph whose holder border box is at `(bx, by)`.
+/// Whether the inline content of IFC root `root` (not a text field), whose
+/// border box is at `origin`, may paint inside `view`: some paragraph
+/// [`shows`] in it, or the document has a selection.
+pub fn may_paint(e: &mut Emitter<'_>, root: NodeId, origin: [f32; 2], view: gfx::Rect) -> bool {
+	if e.selecting {
+		return true;
+	}
+	let doc = e.doc;
+	let n = doc.node(root);
+	let by = origin[1] - n.painted_scroll()[1];
+	n.layout
+		.inline
+		.iter()
+		.chain(&n.layout.anonymous)
+		.any(|inline| {
+			inline_elements(e, root, inline);
+			shows(e, root, inline, by, view)
+		})
+}
+
+/// Whether paragraph `inline` of IFC root `root`, whose holder border box
+/// is at `by` vertically, may paint inside `view`: its line boxes grown by
+/// the reach of their glyphs and of the decoration fragments of its inline
+/// elements (listed in `e.nodes`, see [`inline_elements`]) overlap it
+/// vertically.
+fn shows(
+	e: &Emitter<'_>,
+	root: NodeId,
+	inline: &layout::InlineLayout,
+	by: f32,
+	view: gfx::Rect,
+) -> bool {
+	let (mut top, mut bottom, mut grow) = (f32::INFINITY, f32::NEG_INFINITY, 0.0_f32);
+	for line in &inline.paragraph.lines {
+		top = top.min(line.y);
+		bottom = bottom.max(line.y + line.height);
+		for run in &line.runs {
+			grow = grow.max(reach(run.size));
+		}
+	}
+	if top > bottom {
+		return false;
+	}
+	let doc = e.doc;
+	let percent_base = doc.node(root).layout.width;
+	for &el in e.nodes.iter() {
+		let en = doc.node(el);
+		let style = &*en.style.computed;
+		if convert::hidden(style) || !decorated(style) {
+			continue;
+		}
+		// Fragments reach past the content area by the padding and border.
+		let geo = inline_geom(style, gfx::Rect::default(), percent_base, [0.0, 0.0]);
+		let edges = geo.padding[0] + geo.widths[0] + geo.padding[2] + geo.widths[2];
+		grow = grow.max(edges + Look::of_node(en).spill as f32 + reach(style.font_size()));
+	}
+	let y = by + inline.origin[1];
+	!(y + bottom + grow < view.y || view.bottom() < y + top - grow)
+}
+
+/// Paints one paragraph whose holder border box is at `(bx, by)`, culling
+/// what lies wholly outside `view`: the paragraph unless it [`shows`] (or
+/// the document has a selection), decoration fragments and glyph runs.
 fn paragraph(
 	e: &mut Emitter<'_>,
 	root: NodeId,
@@ -80,6 +163,7 @@ fn paragraph(
 	bx: f32,
 	by: f32,
 	g: &BoxGeom,
+	view: Option<gfx::Rect>,
 ) {
 	let para = &inline.paragraph;
 	if para.lines.is_empty() {
@@ -87,9 +171,16 @@ fn paragraph(
 	}
 	let dx = bx + inline.origin[0];
 	let dy = by + inline.origin[1];
+	inline_elements(e, root, inline);
+	if let Some(v) = view
+		&& !e.selecting
+		&& !shows(e, root, inline, by, v)
+	{
+		return;
+	}
 	e.spans.clear();
 	e.spans.resize(inline.spans.len(), SpanInfo::default());
-	decorate_inline(e, root, inline, bx, by);
+	decorate_inline(e, root, inline, bx, by, view);
 	selections(e, root, inline, dx, dy);
 	let scale = e.scale;
 	for line in &para.lines {
@@ -98,6 +189,12 @@ fn paragraph(
 			let si = run.span as usize;
 			if si >= inline.spans.len() || run.glyphs.is_empty() {
 				continue;
+			}
+			if let Some(v) = view {
+				let ink = gfx::Rect::new(dx + run.x, dy + line.y, run.width, line.height);
+				if emit::outside(&ink.outset(reach(run.size)), &v) {
+					continue;
+				}
 			}
 			resolve(e, root, inline, si, bx, by, g);
 			let info = &e.spans[si];
@@ -307,15 +404,10 @@ fn decorated(style: &ComputedStyle) -> bool {
 		.any(|p| !matches!(style.keyword(*p), Some(Keyword::None | Keyword::Hidden) | None))
 }
 
-/// Paints backgrounds, shadows and borders of the inline elements in the
-/// paragraph, outermost first, one box per line fragment.
-fn decorate_inline(
-	e: &mut Emitter<'_>,
-	root: NodeId,
-	inline: &layout::InlineLayout,
-	bx: f32,
-	by: f32,
-) {
+/// Lists the inline elements of paragraph `inline` of IFC root `root` (the
+/// ancestors of its spans below `root` generating no box of their own)
+/// into `e.nodes`, outermost first.
+fn inline_elements(e: &mut Emitter<'_>, root: NodeId, inline: &layout::InlineLayout) {
 	let doc = e.doc;
 	e.nodes.clear();
 	for &span in &inline.spans {
@@ -334,15 +426,35 @@ fn decorate_inline(
 		}
 		e.nodes[start..].reverse();
 	}
+}
+
+/// Paints backgrounds, shadows and borders of the inline elements of the
+/// paragraph (listed in `e.nodes`, see [`inline_elements`]), outermost
+/// first, one box per line fragment, but for fragments wholly outside
+/// `view`.
+fn decorate_inline(
+	e: &mut Emitter<'_>,
+	root: NodeId,
+	inline: &layout::InlineLayout,
+	bx: f32,
+	by: f32,
+	view: Option<gfx::Rect>,
+) {
+	let doc = e.doc;
 	let percent_base = doc.node(root).layout.width;
 	for i in 0..e.nodes.len() {
 		let el = e.nodes[i];
-		let style = &*doc.node(el).style.computed;
+		let en = doc.node(el);
+		let style = &*en.style.computed;
 		if convert::hidden(style) || !decorated(style) {
 			continue;
 		}
+		let spill = Look::of_node(en).spill as f32;
 		for r in inline.span_rects(el) {
 			let border = convert::rect4(r).translate(bx, by);
+			if view.is_some_and(|v| emit::outside(&border.outset(spill), &v)) {
+				continue;
+			}
 			let geo = inline_geom(style, border, percent_base, e.snap);
 			emit::paint_decorations(e, style, &geo, true);
 		}
@@ -381,6 +493,9 @@ fn selections(e: &mut Emitter<'_>, root: NodeId, inline: &layout::InlineLayout, 
 				&gfx::Paint::Solid(color),
 			);
 		}
+		return;
+	}
+	if !e.selecting {
 		return;
 	}
 	let Some(bounds) = input::Bounds::new(doc) else {
