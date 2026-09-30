@@ -330,6 +330,30 @@ fn a_resized_clamped_tool_counts_the_hidden_lines_of_a_fresh_mount() {
 }
 
 #[test]
+fn a_clamped_code_tool_stays_clamped_across_resizes() {
+	// A code body clips its own overflow, so as a flex item it may shrink to
+	// the clamp; a refit must still measure its full height.
+	let text: Vec<String> = (1..=20).map(|i| format!("let x{i} = {i};")).collect();
+	let mut pane = Pane::new();
+	pane.chat = Chat::Console;
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "t", "k": "tool", "p": {"name": "edit", "title": "Edit", "status": "done",
+			"collapsible": true, "collapsed": true, "preview": {"lines": 5}}, "c": [
+			{"id": "t.code", "k": "code", "p": {"text": text.join("\n"), "lang": "rust"}},
+		]},
+	]}]]));
+	pane.sync(None);
+	for width in [800.0, 760.0, 720.0, 680.0] {
+		pane.app.ui.set_viewport(width, 600.0, 1.0);
+		pane.sync(None);
+		let tool = pane.el("t").expect("tool drawn");
+		assert!(pane.app.ui.has_class(tool, "clamped"), "unclamped at {width}px");
+		let more = pane.child_text(tool, "sf-tool-more");
+		assert!(more.contains("more lines"), "at {width}px: {more:?}");
+	}
+}
+
+#[test]
 fn typing_in_the_dock_leaves_the_transcript_alone() {
 	// One keystroke in the composer: the work must not grow with `main`.
 	let keystroke = |blocks: usize| {

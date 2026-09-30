@@ -456,7 +456,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 ///
 /// Unlike the body's scroll size it leaves out the body's
 /// padding and does not change once the body is clamped (a tail clamp aligns
-/// the content to the bottom, and the overflow above it does not scroll).
+/// the content to the bottom, and the overflow above it does not scroll), as
+/// long as the clamped body's children do not shrink: the sheets give them
+/// `flex-shrink:0`, since a child that clips its own overflow (code, diff)
+/// would otherwise shrink to the clamp and read as fitting.
 pub fn content_height<A: 'static>(ui: &Ui<A>, body: NodeId) -> f32 {
 	let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
 	for &kid in ui.children(body) {
