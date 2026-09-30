@@ -316,9 +316,16 @@ pub fn meta(
 	}
 }
 
-/// A press on tab `index`: activates it; the secondary button opens its
-/// menu.
-pub fn tab_press(app: &mut Tern, index: usize, ev: &Event) {
+/// A press on tab `index`: the middle button closes it; any other
+/// activates it, and the secondary button then opens its menu.
+pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
+	if ev.button == PointerButton::Auxiliary {
+		ev.prevent();
+		ev.stop();
+		app.session.close_tab(index);
+		app.render();
+		return;
+	}
 	app.session.select_tab(index);
 	app.render();
 	if ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl) {
@@ -615,7 +622,8 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 		number(ui, r.root, Some(r.mk), i);
 		panedrag::attach_tab(ui, r.root, index);
 		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-			if ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl) {
+			// A plain primary press is left to `on:click` (and pane drags).
+			if ev.button != PointerButton::Primary || (cfg!(target_os = "macos") && ev.mods.ctrl) {
 				tab_press(app, index, ev);
 			}
 		});
