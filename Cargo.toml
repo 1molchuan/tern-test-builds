@@ -122,9 +122,12 @@ objc2-image-io = { version = "0.3.2", default-features = false, features = [
 	"objc2-core-graphics",
 ] }
 objc2-quartz-core = "0.3.2"
-# stencil-platform (macOS): keychain items and random bytes.
+# stencil-platform (macOS): keychain items, random bytes and the executable's
+# own code signature.
 objc2-security = { version = "0.3.2", default-features = false, features = [
 	"std",
+	"CSCommon",
+	"SecCode",
 	"SecBase",
 	"SecItem",
 	"SecRandom",

@@ -58,6 +58,25 @@ pub fn delete(service: &str, account: &str) -> Result<bool, HostError> {
 	imp::delete(service, account)
 }
 
+/// Whether the store knows this executable by an identity that outlives a
+/// rebuild, so access granted once holds.
+///
+/// Only macOS ties items to executables: its keychain trusts an ad-hoc
+/// signed or unsigned executable (every `cargo build`) by its code hash, so
+/// each rebuild asks the user again. A signed executable (Developer ID,
+/// Apple Development) keeps its designated requirement across builds. True
+/// everywhere else.
+pub fn stable_identity() -> bool {
+	#[cfg(target_os = "macos")]
+	{
+		imp::stable_identity()
+	}
+	#[cfg(not(target_os = "macos"))]
+	{
+		true
+	}
+}
+
 /// Encrypts `plain` with `service`'s per-user key (created on first use).
 ///
 /// # Errors

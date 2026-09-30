@@ -83,8 +83,11 @@
 //!   registration there only flips the recorded state.
 //! - [`Secrets`] ([`secrets()`]) is the app's secure storage (Electron's
 //!   `safeStorage` and keychain secrets), for handlers and workers: the
-//!   system's store under the app id in a window, a fresh in-memory store per
-//!   boot headless (`ctl system` lists its account names, never values).
+//!   system's store under the app id in a window (owner-only files under the
+//!   app's state directory instead in an ad-hoc signed or unsigned macOS
+//!   build, which the keychain would re-ask about after every rebuild), a
+//!   fresh in-memory store per boot headless (`ctl system` lists the account
+//!   names of both, never values).
 //! - Spell checking (Chromium's spellcheck in Electron text fields): windows
 //!   install the platform checker ([`stencil_platform::spelling`]) and check
 //!   the fields [`stencil_ui`] queues on a worker thread (debounced, latest

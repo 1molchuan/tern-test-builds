@@ -1,25 +1,36 @@
 //! [`Secrets`]: the app's secure storage (Electron's `safeStorage` plus
 //! keychain secrets), the same handle on every driver.
 //!
-//! [`secrets`] hands out the store of the running driver: in a window, the
-//! system's ([`stencil_platform::secrets`], the app id as the service: the
-//! login keychain, Credential Manager; unsupported on the web); in a headless
-//! session (`shot`, `serve`, tests), a fresh in-memory store per boot that
-//! never touches the system and whose account names (never values) the
-//! `system` control command lists under `secrets`.
+//! [`secrets`] hands out the store of the running driver:
+//! - a window: the system's ([`stencil_platform::secrets`], the app id as the
+//!   service: the login keychain, Credential Manager; unsupported on the web);
+//! - a window of a development build the system cannot recognize across
+//!   rebuilds (ad-hoc signed or unsigned on macOS, see
+//!   [`stencil_platform::secrets::stable_identity`]): one `0600` file per
+//!   account under `<state dir>/<app name>/dev-secrets`, so rebuilds neither
+//!   prompt for keychain access nor lose what earlier builds stored;
+//! - a headless session (`shot`, `serve`, tests): a fresh in-memory store per
+//!   boot that never touches the system.
+//!
+//! The `system` control command lists the account names (never values) of
+//! the latter two under `secrets`.
 //!
 //! Take the handle on the UI thread (in `boot` or a handler) and clone it
 //! into workers: a headless session's store belongs to the session's thread,
-//! and [`secrets`] called elsewhere gets the process's store (the system's
-//! in a window, else an in-memory one).
+//! and [`secrets`] called elsewhere gets the process's store (a window's,
+//! else an in-memory one).
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+	fmt::Write as _,
+	fs, io,
+	path::Path,
+	sync::OnceLock,
+};
 use std::{
 	cell::RefCell,
 	collections::BTreeMap,
-	sync::{
-		Arc, LazyLock,
-		atomic::{AtomicBool, Ordering},
-	},
+	sync::{Arc, LazyLock},
 };
 
 use parking_lot::Mutex;
@@ -27,17 +38,17 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use stencil_platform::HostError;
 
-/// Marks what an in-memory store's [`Secrets::encrypt`] produced.
-const MEMORY_MAGIC: &[u8] = b"stencil-headless:";
-/// What an in-memory store's [`Secrets::encrypt`] XORs bytes with (keeps
-/// plain text out of snapshots; not encryption).
-const MEMORY_MASK: u8 = 0xa5;
+/// Marks what an unprotected store's [`Secrets::encrypt`] produced.
+const MASK_MAGIC: &[u8] = b"stencil-masked:";
+/// What an unprotected store's [`Secrets::encrypt`] XORs bytes with (keeps
+/// plain text out of snapshots and files; not encryption).
+const MASK: u8 = 0xa5;
 
-/// Whether the process's store is the system's (window mode; always on the
-/// web, which has no headless driver).
-static PLATFORM: AtomicBool = AtomicBool::new(cfg!(target_arch = "wasm32"));
+/// The process's store once a window chose it ([`use_window_store`]).
+#[cfg(not(target_arch = "wasm32"))]
+static WINDOW: OnceLock<Secrets> = OnceLock::new();
 
-/// The process's in-memory store, when it is not the system's.
+/// The process's in-memory store, when no window chose one.
 static MEMORY: LazyLock<Secrets> = LazyLock::new(Secrets::memory);
 
 thread_local! {
@@ -50,6 +61,9 @@ thread_local! {
 enum Store {
 	/// The system's store, service = the app id.
 	Platform,
+	/// One file per account in this directory (development builds).
+	#[cfg(not(target_arch = "wasm32"))]
+	Files(Arc<Path>),
 	/// Accounts and their secrets in memory.
 	Memory(Arc<Mutex<BTreeMap<String, Vec<u8>>>>),
 }
@@ -62,10 +76,11 @@ enum Store {
 /// window.
 ///
 /// [`secrets`] hands out the running driver's store: in a window, the
-/// system's (the app id as the service); in a headless session, a fresh
-/// in-memory store per boot that never touches the system, whose account
-/// names the `system` control command lists. Take it on the UI thread (in
-/// `boot` or a handler) and clone it into workers.
+/// system's (the app id as the service), or plain files in a development
+/// build the system would re-ask about after every rebuild; in a headless
+/// session, a fresh in-memory store per boot that never touches the system.
+/// Take it on the UI thread (in `boot` or a handler) and clone it into
+/// workers.
 #[derive(Clone, Debug)]
 pub struct Secrets(Store);
 
@@ -89,10 +104,20 @@ impl Secrets {
 	///
 	/// # Errors
 	/// The system store is unavailable or locked (and the user refused to
-	/// unlock it), or the platform has none (the web).
+	/// unlock it), the platform has none (the web), or a development build's
+	/// file cannot be read.
 	pub fn get(&self, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 		match &self.0 {
 			Store::Platform => stencil_platform::secrets::get(Self::service(), account),
+			#[cfg(not(target_arch = "wasm32"))]
+			Store::Files(dir) => {
+				let path = dir.join(file_name(account));
+				match fs::read(&path) {
+					Ok(secret) => Ok(Some(secret)),
+					Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+					Err(e) => Err(file_failure(&path, &e)),
+				}
+			},
 			Store::Memory(map) => Ok(map.lock().get(account).cloned()),
 		}
 	}
@@ -105,6 +130,8 @@ impl Secrets {
 	pub fn set(&self, account: &str, secret: &[u8]) -> Result<(), HostError> {
 		match &self.0 {
 			Store::Platform => stencil_platform::secrets::set(Self::service(), account, secret),
+			#[cfg(not(target_arch = "wasm32"))]
+			Store::Files(dir) => write_file(dir, account, secret),
 			Store::Memory(map) => {
 				map.lock().insert(account.to_owned(), secret.to_owned());
 				Ok(())
@@ -119,24 +146,32 @@ impl Secrets {
 	pub fn delete(&self, account: &str) -> Result<bool, HostError> {
 		match &self.0 {
 			Store::Platform => stencil_platform::secrets::delete(Self::service(), account),
+			#[cfg(not(target_arch = "wasm32"))]
+			Store::Files(dir) => {
+				let path = dir.join(file_name(account));
+				match fs::remove_file(&path) {
+					Ok(()) => Ok(true),
+					Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+					Err(e) => Err(file_failure(&path, &e)),
+				}
+			},
 			Store::Memory(map) => Ok(map.lock().remove(account).is_some()),
 		}
 	}
 
 	/// Encrypts `plain` with the app's per-user key (Electron's
-	/// `safeStorage.encryptString`). Headless stores only mask the bytes.
+	/// `safeStorage.encryptString`). Development and headless stores only
+	/// mask the bytes.
 	///
 	/// # Errors
 	/// As [`Secrets::get`].
 	pub fn encrypt(&self, plain: &[u8]) -> Result<Vec<u8>, HostError> {
-		match &self.0 {
-			Store::Platform => stencil_platform::secrets::encrypt(Self::service(), plain),
-			Store::Memory(_) => {
-				let mut cipher = MEMORY_MAGIC.to_vec();
-				cipher.extend(plain.iter().map(|b| b ^ MEMORY_MASK));
-				Ok(cipher)
-			},
+		if matches!(self.0, Store::Platform) {
+			return stencil_platform::secrets::encrypt(Self::service(), plain);
 		}
+		let mut cipher = MASK_MAGIC.to_vec();
+		cipher.extend(plain.iter().map(|b| b ^ MASK));
+		Ok(cipher)
 	}
 
 	/// Decrypts what [`Secrets::encrypt`] returned.
@@ -145,50 +180,133 @@ impl Secrets {
 	/// As [`Secrets::get`], or `cipher` did not come from this kind of store
 	/// for this user (tampered, another user or machine).
 	pub fn decrypt(&self, cipher: &[u8]) -> Result<Vec<u8>, HostError> {
-		match &self.0 {
-			Store::Platform => stencil_platform::secrets::decrypt(Self::service(), cipher),
-			Store::Memory(_) => cipher
-				.strip_prefix(MEMORY_MAGIC)
-				.map(|masked| masked.iter().map(|b| b ^ MEMORY_MASK).collect())
-				.ok_or_else(|| HostError::Failed("not encrypted by the headless store".to_owned())),
+		if matches!(self.0, Store::Platform) {
+			return stencil_platform::secrets::decrypt(Self::service(), cipher);
 		}
+		cipher
+			.strip_prefix(MASK_MAGIC)
+			.map(|masked| masked.iter().map(|b| b ^ MASK).collect())
+			.ok_or_else(|| HostError::Failed("not encrypted by an unprotected store".to_owned()))
 	}
 
-	/// The accounts with a secret, sorted, for an in-memory store; `None`
-	/// for the system's (never listed).
+	/// The accounts with a secret, sorted, for a development or in-memory
+	/// store; `None` for the system's (never listed).
 	pub fn accounts(&self) -> Option<Vec<String>> {
 		match &self.0 {
 			Store::Platform => None,
+			#[cfg(not(target_arch = "wasm32"))]
+			Store::Files(dir) => {
+				// Missing directory: nothing stored yet. In-flight temporary
+				// files (`<name>.<pid>.tmp`) do not decode.
+				let mut accounts: Vec<String> = fs::read_dir(dir)
+					.into_iter()
+					.flatten()
+					.filter_map(|entry| account_name(entry.ok()?.file_name().to_str()?))
+					.collect();
+				accounts.sort();
+				Some(accounts)
+			},
 			Store::Memory(map) => Some(map.lock().keys().cloned().collect()),
 		}
 	}
 
-	/// The `system` control command's `secrets`: the account names of an
-	/// in-memory store, `null` for the system's.
+	/// The `system` control command's `secrets`: the account names of a
+	/// development or in-memory store, `null` for the system's.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn json(&self) -> Value {
 		json!(self.accounts())
 	}
 }
 
+/// `account`'s file name in a development store: its bytes in lowercase hex,
+/// so any account name is one safe path component.
+#[cfg(not(target_arch = "wasm32"))]
+fn file_name(account: &str) -> String {
+	let mut name = String::with_capacity(account.len() * 2);
+	for byte in account.bytes() {
+		let _ = write!(name, "{byte:02x}");
+	}
+	name
+}
+
+/// The account a development store's file `name` holds, `None` for other
+/// files.
+#[cfg(not(target_arch = "wasm32"))]
+fn account_name(name: &str) -> Option<String> {
+	if !name.len().is_multiple_of(2) {
+		return None;
+	}
+	let bytes = (0..name.len())
+		.step_by(2)
+		.map(|i| u8::from_str_radix(name.get(i..i + 2)?, 16).ok())
+		.collect::<Option<Vec<u8>>>()?;
+	String::from_utf8(bytes).ok()
+}
+
+/// Replaces `account`'s file in `dir` with `secret`: written owner-only to a
+/// temporary file, then renamed over, so readers never see half a secret.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_file(dir: &Path, account: &str, secret: &[u8]) -> Result<(), HostError> {
+	let name = file_name(account);
+	let path = dir.join(&name);
+	let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
+	let mut builder = fs::DirBuilder::new();
+	builder.recursive(true);
+	let mut options = fs::OpenOptions::new();
+	options.write(true).create(true).truncate(true);
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+		builder.mode(0o700);
+		options.mode(0o600);
+	}
+	builder.create(dir).map_err(|e| file_failure(dir, &e))?;
+	io::Write::write_all(&mut options.open(&tmp).map_err(|e| file_failure(&tmp, &e))?, secret)
+		.and_then(|()| fs::rename(&tmp, &path))
+		.map_err(|e| {
+			let _ = fs::remove_file(&tmp);
+			file_failure(&path, &e)
+		})
+}
+
+/// `e` on `path` as a store failure.
+#[cfg(not(target_arch = "wasm32"))]
+fn file_failure(path: &Path, e: &io::Error) -> HostError {
+	HostError::Failed(format!("{}: {e}", path.display()))
+}
+
 /// The running driver's secure storage (see [`Secrets`]): the headless
-/// session's on its thread, else the process's (the system's in a window
-/// and on the web, an in-memory one otherwise).
+/// session's on its thread, else the process's (a window's, the system's
+/// on the web, an in-memory one otherwise).
 pub fn secrets() -> Secrets {
 	SESSION.with_borrow(Clone::clone).unwrap_or_else(|| {
-		if PLATFORM.load(Ordering::Relaxed) {
+		#[cfg(target_arch = "wasm32")]
+		{
 			Secrets::platform()
-		} else {
-			MEMORY.clone()
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			WINDOW.get().unwrap_or(&MEMORY).clone()
 		}
 	})
 }
 
-/// Window mode: the process's store becomes the system's. Called by the
-/// command line before the app boots.
+/// Window mode: the process's store becomes the system's, or, when the
+/// system would not recognize this build after a rebuild
+/// ([`stencil_platform::secrets::stable_identity`]), the development store
+/// under the app's state directory (in memory without a home directory).
+/// Called by the command line before the app boots.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn use_platform() {
-	PLATFORM.store(true, Ordering::Relaxed);
+pub fn use_window_store() {
+	WINDOW.get_or_init(|| {
+		if stencil_platform::secrets::stable_identity() {
+			return Secrets::platform();
+		}
+		let name = &stencil_platform::app_identity().name;
+		stencil_platform::user::Env::current()
+			.state_dir(name)
+			.map_or_else(|| MEMORY.clone(), |dir| Secrets(Store::Files(dir.join("dev-secrets").into())))
+	});
 }
 
 /// A headless boot: a fresh in-memory store for this thread's session,

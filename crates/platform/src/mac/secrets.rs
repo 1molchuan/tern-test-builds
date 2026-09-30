@@ -19,7 +19,14 @@ use aes_gcm::{
 	Aes256Gcm, KeyInit,
 	aead::{AeadInOut, inout::InOutBuf},
 };
+#[cfg(target_os = "macos")]
+use objc2_core_foundation::CFNumber;
 use objc2_core_foundation::{CFBoolean, CFData, CFDictionary, CFRetained, CFString, CFType};
+#[cfg(target_os = "macos")]
+use objc2_security::{
+	SecCSFlags, SecCode, SecCodeSignatureFlags, SecStaticCode, kSecCSSigningInformation,
+	kSecCodeInfoFlags,
+};
 use objc2_security::{
 	SecCopyErrorMessageString, SecItemAdd, SecItemCopyMatching, SecItemDelete, SecItemUpdate,
 	SecRandomCopyBytes, errSecDuplicateItem, errSecItemNotFound, errSecSuccess, kSecAttrAccessible,
@@ -164,6 +171,62 @@ pub fn delete(service: &str, account: &str) -> Result<bool, HostError> {
 		NOT_FOUND => Ok(false),
 		status => Err(failure(status)),
 	}
+}
+
+/// Whether this executable's signature names a signer (signed, and not ad
+/// hoc), so the keychain recognizes its rebuilds; read once per process.
+/// See [`crate::secrets::stable_identity`].
+#[cfg(target_os = "macos")]
+pub fn stable_identity() -> bool {
+	static STABLE: LazyLock<bool> = LazyLock::new(|| {
+		signature_flags().is_some_and(|flags| !flags.contains(SecCodeSignatureFlags::Adhoc))
+	});
+	*STABLE
+}
+
+/// This executable's code signature flags, `None` when it is unsigned.
+#[cfg(target_os = "macos")]
+fn signature_flags() -> Option<SecCodeSignatureFlags> {
+	let mut code: *mut SecCode = ptr::null_mut();
+	// SAFETY: `code` is a valid out pointer; on success it holds a +1
+	// reference taken over below.
+	if unsafe { SecCode::copy_self(SecCSFlags::DefaultFlags, NonNull::from(&mut code)) } != SUCCESS {
+		return None;
+	}
+	// SAFETY: returned retained (the Copy rule); `CFRetained` releases it.
+	let code = unsafe { CFRetained::from_raw(NonNull::new(code)?) };
+	let mut on_disk: *const SecStaticCode = ptr::null();
+	// SAFETY: as above.
+	if unsafe { code.copy_static_code(SecCSFlags::DefaultFlags, NonNull::from(&mut on_disk)) }
+		!= SUCCESS
+	{
+		return None;
+	}
+	// SAFETY: returned retained (the Copy rule).
+	let on_disk = unsafe { CFRetained::from_raw(NonNull::new(on_disk.cast_mut())?) };
+	let mut info: *const CFDictionary = ptr::null();
+	// SAFETY: as above.
+	let status = unsafe {
+		SecCode::copy_signing_information(
+			&on_disk,
+			SecCSFlags(kSecCSSigningInformation),
+			NonNull::from(&mut info),
+		)
+	};
+	if status != SUCCESS {
+		return None;
+	}
+	// SAFETY: returned retained (the Copy rule); the signing information
+	// dictionary maps `CFString` keys to CF values.
+	let info = unsafe {
+		CFRetained::cast_unchecked::<CFDictionary<CFString, CFType>>(CFRetained::from_raw(
+			NonNull::new(info.cast_mut())?,
+		))
+	};
+	// SAFETY: immutable framework constant (see `query`).
+	let flags = info.get(unsafe { kSecCodeInfoFlags })?;
+	let flags = flags.downcast::<CFNumber>().ok()?.as_i64()?;
+	Some(SecCodeSignatureFlags(u32::try_from(flags).ok()?))
 }
 
 /// Fills `bytes` from the system's cryptographic random generator.

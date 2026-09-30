@@ -268,7 +268,7 @@ fn window<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		Ok(gpu) => gpu,
 		Err(err) => return Ok(fail::<A>(format!("no GPU: {err}"))),
 	};
-	crate::secrets::use_platform();
+	crate::secrets::use_window_store();
 	let app = A::boot(&app_args, Mode::Window).map_err(Usage)?;
 	crate::perf::launch_mark("boot");
 	let listener = match opts.control {
