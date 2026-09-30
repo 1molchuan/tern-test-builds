@@ -420,6 +420,8 @@ pub struct Pips {
 	crowded:    Vec<u64>,
 	/// The PiP under the pointer.
 	hover:      Option<u64>,
+	/// The pane wearing the owner ring (`.pip-owner`).
+	ring:       Option<u64>,
 	/// ⌥ held over this glance PiP: see-through.
 	see:        Option<u64>,
 	/// Typing under this glance PiP: it fades aside, until (ms).
@@ -1204,6 +1206,7 @@ pub fn sync(app: &mut Tern, motion: Option<f64>) {
 			leave(app, b, &tabs);
 		}
 	}
+	hover(app, app.pip.hover);
 	sync_tabs(app, &tabs, &prev);
 	sync_chips(app, &placed);
 	app.pip.laid = placed;
@@ -2669,19 +2672,23 @@ fn dblclick(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 }
 
-/// The pointer enters (`Some`) or leaves a PiP: its owner wears a ring.
+/// The pointer enters (`Some`) or leaves a PiP, or [`sync`] rechecks the
+/// one under it: the hovered PiP's owner wears a ring, and the pane that
+/// wore it last drops it. The ring's pane is tracked on its own, so a PiP
+/// docked, closed or rebound under the pointer (no leave follows, or it
+/// comes once the PiP is gone) never strands it.
 fn hover(app: &mut Tern, id: Option<u64>) {
-	let owner_of =
-		|app: &Tern, id: Option<u64>| id.and_then(|i| app.session.pip(i)).map(|p| p.owner);
-	let (old, new) = (owner_of(app, app.pip.hover), owner_of(app, id));
 	app.pip.hover = id.filter(|&i| app.session.is_pip(i));
-	if old != new {
-		if let Some(root) = old.and_then(|o| app.stage.pane_root(o)) {
-			app.ui.remove_class(root, "pip-owner");
-		}
-		if let Some(root) = new.and_then(|o| app.stage.pane_root(o)) {
-			app.ui.add_class(root, "pip-owner");
-		}
+	let owner = app.pip.hover.and_then(|i| app.session.pip(i)).map(|p| p.owner);
+	let old = std::mem::replace(&mut app.pip.ring, owner);
+	if old == owner {
+		return;
+	}
+	if let Some(root) = old.and_then(|o| app.stage.pane_root(o)) {
+		app.ui.remove_class(root, "pip-owner");
+	}
+	if let Some(root) = owner.and_then(|o| app.stage.pane_root(o)) {
+		app.ui.add_class(root, "pip-owner");
 	}
 }
 
