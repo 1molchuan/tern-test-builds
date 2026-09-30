@@ -1164,8 +1164,8 @@ fn composer<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
 /// transitions run as long.
 const FOLD_MS: f64 = 320.0;
 
-/// Folds the composer's text rows (its line, attachments, or a bare
-/// editor) while the pane is unfocused ([`Env::focused`]): their
+/// Folds the composer's text rows (its viewing header, line, attachments,
+/// or a bare editor) while the pane is unfocused ([`Env::focused`]): their
 /// `max-height` goes to 0 from their measured height, so the sheets'
 /// transitions glide there and back (the bar's chips and the caption
 /// cross-fade in CSS alone). Unfolded, the inline cap comes off once the
@@ -1189,7 +1189,9 @@ fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 					.ui
 					.attr(c, "data-role")
 					.and_then(|v| v.text())
-					.is_some_and(|r| r == "omp.composer.line" || r == "omp.composer.chips")
+					.is_some_and(|r| {
+						matches!(&*r, "omp.composer.focus" | "omp.composer.line" | "omp.composer.chips")
+					})
 		})
 		.collect();
 	let still = cx.env.reduce_motion;
@@ -1203,7 +1205,8 @@ fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 				if h > 0.0 {
 					cx.st.fold_h.insert(row, h);
 				}
-				cx.ui.set_style_prop(row, "max-height", &format!("{h:.2}px"));
+				cx.ui
+					.set_style_prop(row, "max-height", &format!("{h:.2}px"));
 			}
 			cx.ui.flush();
 		}
@@ -1217,7 +1220,8 @@ fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 			if still {
 				cx.ui.set_style_prop(row, "max-height", "");
 			} else {
-				cx.ui.set_style_prop(row, "max-height", &format!("{h:.2}px"));
+				cx.ui
+					.set_style_prop(row, "max-height", &format!("{h:.2}px"));
 			}
 		}
 		if !still {

@@ -174,7 +174,8 @@
 .sf-chat-reader :is([data-role="omp.composer.thinking"],.sf-row[data-role="omp.composer.model"],.sf-row[data-role="omp.composer.effort"]){
   display:inline-flex;align-items:center;flex:none;height:28px;gap:6px;padding:0 12px 0 10px;border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2);
   font:500 12.5px/1 var(--sans);letter-spacing:-.003em;color:var(--t2);white-space:pre;cursor:pointer;
-  transition:background-color .15s var(--ease),box-shadow .15s var(--ease),color .15s var(--ease),transform .1s var(--ease)}
+  transition:background-color .15s var(--ease),box-shadow .15s var(--ease),color .15s var(--ease),transform .2s var(--ease),
+    height .32s var(--ease),opacity .16s var(--ease)}
 .sf-chat-reader :is([data-role="omp.composer.thinking"],.sf-row[data-role="omp.composer.model"],.sf-row[data-role="omp.composer.effort"]):hover{
   background:var(--l1);box-shadow:inset 0 0 0 1px var(--l3);color:var(--t1)}
 .sf-chat-reader :is([data-role="omp.composer.thinking"],.sf-row[data-role="omp.composer.model"],.sf-row[data-role="omp.composer.effort"]):active{transform:scale(.97)}
@@ -197,11 +198,15 @@
 .sf-chat-reader [data-role="omp.composer.stop"]::before{content:"";position:absolute;left:11px;top:11px;width:10px;height:10px;border-radius:2px;background:var(--page)}
 .sf-chat-reader [data-role="omp.composer.stop"]:hover{background:var(--t2)}
 
-/* folded (omp-composer.css): a 36px glass pill — the caption and the usage */
-.sf-chat-reader.sf-unfocused .sf-col[data-role^="omp.editor"]{min-height:36px;padding:0 16px 0 18px;gap:12px}
-.sf-chat-reader.sf-unfocused .sf-caption{font-size:12.5px;letter-spacing:-.006em}
-.sf-chat-reader.sf-unfocused .sf-row[data-role="omp.composer.bar"]{min-height:0;margin:0 0 0 auto}
-.sf-chat-reader.sf-unfocused [data-role="omp.composer.usage"]{padding:0}
+/* folded (omp-composer.css): the glass closes to a 36px pill — the caption
+   at the text's left edge, the usage at the right */
+.sf-chat-reader.sf-unfocused .sf-col[data-role^="omp.editor"]{min-height:36px;padding:6px 12px 6px 18px;gap:0}
+.sf-chat-reader .sf-caption{left:8px;font-size:12.5px;letter-spacing:-.006em}
+.sf-chat-reader.sf-unfocused .sf-row[data-role="omp.composer.bar"]{min-height:24px;margin:0 -2px 0 -8px}
+.sf-chat-reader.sf-unfocused :is([data-role="omp.composer.thinking"],.sf-row[data-role="omp.composer.model"],.sf-row[data-role="omp.composer.effort"]),
+.sf-chat-reader.sf-unfocused [data-role="omp.composer.stop"],.sf-chat-reader.sf-unfocused [data-role="omp.composer.send"] .kbd,
+.sf-chat-reader.sf-unfocused .sf-status[data-role="omp.composer.extras"]{height:24px}
+.sf-chat-reader [data-role="omp.composer.stop"],.sf-chat-reader [data-role="omp.composer.send"] .kbd{transition:height .32s var(--ease),background-color .15s var(--ease),color .15s var(--ease)}
 
 /* status line: a centred mono footer, no pill chrome */
 .sf-chat-reader .sf-status[data-role="omp.status"]{height:20px;margin:0 16px 8px;padding:0;background:none;box-shadow:none;font:11.5px/1 var(--tv-font,var(--mono));color:var(--t4)}

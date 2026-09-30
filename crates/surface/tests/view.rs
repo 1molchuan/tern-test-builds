@@ -600,8 +600,8 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 	pane.sync(None);
 	let caption = |pane: &Pane, id: &str| {
 		let ui = &pane.app.ui;
-		let col = pane.el(id).expect("composer drawn");
-		ui.children(col)
+		let bar = pane.el(&format!("{id}.bar")).expect("bar drawn");
+		ui.children(bar)
 			.iter()
 			.copied()
 			.find(|&c| ui.has_class(c, "sf-caption"))
@@ -612,15 +612,31 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 		.ancestors(pane.el("n").expect("composer drawn"))
 		.find(|&a| pane.app.ui.has_class(a, "sf-dock"))
 		.expect("the dock region");
-	let el = caption(&pane, "n").expect("the caption sits in the composer");
+	let el = caption(&pane, "n").expect("the caption sits in the composer's bar");
 	assert_eq!(pane.app.ui.text_content(el), "Ack path refactor");
 	assert!(pane.app.ui.has_class(dock, "sf-unfocused"));
+	// Folded: the text line glides shut on the cap the view measured.
+	let line = pane.el("n.line").expect("line drawn");
+	assert!(pane.app.ui.box_size(line)[1] > 0.0, "the line starts from its height");
+	pane.now += 400.0;
+	pane.app.ui.update(pane.now);
+	assert_eq!(pane.app.ui.box_size(line)[1], 0.0, "the line folds to nothing");
 	// Focus back: the element stays (CSS hides it); the name follows OSC 2.
 	pane.focused = true;
 	pane.caption = "Budget".into();
 	pane.sync(None);
 	assert_eq!(pane.app.ui.text_content(el), "Budget");
 	assert!(!pane.app.ui.has_class(dock, "sf-unfocused"));
+	// Unfolded: the cap lifts once the motion lands, so the line grows with its
+	// text again.
+	pane.now += 400.0;
+	pane.app.ui.update(pane.now);
+	pane.sync(None);
+	let back = pane.app.ui.box_size(line)[1];
+	assert!(back > 0.0, "the line is back");
+	pane.frame(json!([["set", "n.ed", {"text": "one\ntwo\nthree", "cursor": 13}]]));
+	pane.sync(None);
+	assert!(pane.app.ui.box_size(line)[1] > back, "three lines are taller than the cap");
 	// omp rebuilds its composer under a new id: the caption moves with it,
 	// and a program-driven redraw of the bar leaves it in place.
 	pane.frame(json!([["del", "n"], ["add", "n2", "g", null, composer("n2")]]));
