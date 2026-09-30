@@ -394,6 +394,9 @@ fn serve_with(socket: &Path, signals: bool) -> io::Result<Option<i32>> {
 		#[cfg(unix)]
 		stop::catch(&notes.poke)?;
 	}
+	if let Some(dir) = profile::blob_cache() {
+		std::thread::spawn(move || stencil_term::prune_blob_cache(&dir, profile::BLOB_CACHE_BYTES));
+	}
 	let mut daemon = Daemon::new(socket, Store::new(state::path(socket)), notes.try_clone()?);
 	// Panes started before any window says (restored ones, scripts') follow
 	// the settings.

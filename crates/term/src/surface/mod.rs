@@ -14,6 +14,7 @@
 //! ([`SurfaceMode::Block`]) are the terminal's own surfaces, holding a shell
 //! command's output (`screen/lens.rs`).
 
+pub(crate) mod blob_cache;
 pub(crate) mod doc;
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,7 @@ pub(crate) mod wire;
 use std::{
 	collections::{BTreeMap, HashMap},
 	num::NonZeroU32,
+	path::Path,
 	sync::Arc,
 };
 
@@ -519,6 +521,28 @@ impl Surfaces {
 	/// Total retention weight of every document.
 	pub(crate) fn weight(&self) -> usize {
 		self.list.iter().map(|s| s.doc.weight()).sum()
+	}
+
+	/// Reads the blobs `image` nodes reference back from the blob cache
+	/// `dir` ([`blob_cache`]) when the store lacks them: snapshots carry
+	/// documents, not blobs, so a restored screen gets its images back
+	/// without the program resending them.
+	pub(crate) fn recover_blobs(&mut self, dir: &Path) {
+		let wanted: Vec<String> = self
+			.list
+			.iter()
+			.flat_map(|s| s.doc.nodes())
+			.filter(|n| matches!(n.kind(), Kind::Image))
+			.filter_map(|n| n.prop("blob")?.as_str().map(str::to_owned))
+			.collect();
+		for id in wanted {
+			if self.blobs.contains_key(&id) {
+				continue;
+			}
+			if let Some((mime, bytes)) = blob_cache::load(dir, &id) {
+				self.store_blob(id, mime, bytes);
+			}
+		}
 	}
 
 	/// Stores a blob, evicting unreferenced ones beyond [`MAX_BLOBS`].

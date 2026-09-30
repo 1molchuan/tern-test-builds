@@ -71,7 +71,7 @@ pub use self::{
 	},
 	surface::{
 		Blob, Document, Kind, Node, ProgramPalette, Reveal, RevealAt, Surface, SurfaceEnv, SurfaceId,
-		SurfaceMode, SurfaceState, Surfaces, TermProgram,
+		SurfaceMode, SurfaceState, Surfaces, TermProgram, blob_cache::prune as prune_blob_cache,
 	},
 	terminfo::QueryInfo,
 	transfer::{TransferAction, TransferDirection, TransferPath, TransferRequest},

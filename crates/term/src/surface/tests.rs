@@ -505,6 +505,65 @@ fn blobs_are_content_addressed_and_queryable() {
 }
 
 #[test]
+fn restored_screens_reload_blobs_from_the_blob_cache() {
+	use base64::Engine as _;
+	let dir = std::env::temp_dir().join(format!("tern-blob-cache-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	let config = Config {
+		surfaces: true,
+		blob_cache: Some(dir.clone()),
+		..Config::default()
+	};
+	let png = b"\x89PNG\r\n\x1a\n not really";
+	let svg = br#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>"#;
+	let (png_id, svg_id) = (super::sha256_hex(png), super::sha256_hex(svg));
+	let corrupt_id = super::sha256_hex(b"what the program sent");
+	let upload = |id: &str, mime: &str, bytes: &[u8]| {
+		let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+		apc("b", &format!("id={id};mime={mime}"), b64.as_bytes())
+	};
+	let image = |id: &str, blob: &str| json!(["add", id, "main", null, {"id": id, "k": "image", "p": {"blob": blob}}]);
+	let mut s = Screen::with_config(20, 4, config.clone());
+	s.set_surface_env(SurfaceEnv { enabled: true, ..SurfaceEnv::default() });
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&upload(&png_id, "image/png", png));
+	s.feed(&upload(&svg_id, "image/svg+xml", svg));
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 1, "ops": [
+		["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		image("png", &png_id),
+		image("svg", &svg_id),
+		image("corrupt", &corrupt_id),
+	]})));
+	// The writes run in the background.
+	for _ in 0..200 {
+		if dir.join(&png_id).exists() && dir.join(&svg_id).exists() {
+			break;
+		}
+		std::thread::sleep(std::time::Duration::from_millis(5));
+	}
+	std::fs::write(dir.join(&corrupt_id), b"damaged on disk").expect("writes");
+
+	// Snapshots carry no blobs: a copy with the cache reads them back, one
+	// without has none.
+	let copy = Screen::restore(&s.save(), config).expect("restores");
+	let blob = copy.surfaces().blob(&png_id).expect("png from the cache");
+	assert_eq!((blob.mime(), blob.bytes()), ("image/png", &png[..]));
+	let blob = copy.surfaces().blob(&svg_id).expect("svg from the cache");
+	assert_eq!((blob.mime(), blob.bytes()), ("image/svg+xml", &svg[..]));
+	assert!(copy.surfaces().blob(&corrupt_id).is_none(), "a file that isn't its name is ignored");
+	let bare = Screen::restore(&s.save(), Config::default()).expect("restores");
+	assert!(bare.surfaces().blob(&png_id).is_none());
+
+	// Pruning drops the least recently used first: the restore's reads made
+	// the blobs written before the damaged file newer than it.
+	let len = |id: &str| std::fs::metadata(dir.join(id)).expect("kept").len();
+	crate::prune_blob_cache(&dir, len(&png_id) + len(&svg_id)).expect("prunes");
+	assert!(dir.join(&png_id).exists() && dir.join(&svg_id).exists());
+	assert!(!dir.join(&corrupt_id).exists());
+	std::fs::remove_dir_all(&dir).expect("cleans up");
+}
+
+#[test]
 fn program_palette_colours_its_surface_and_survives_close_and_snapshot() {
 	let mut s = screen(20, 4, 100, crate::SURFACE_BUDGET);
 	let palette = json!({

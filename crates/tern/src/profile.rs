@@ -18,6 +18,9 @@
 //! | `quit-after-last-window-closed = false`, `confirm-close-surface = false` | closing the last tab leaves the empty state; no close confirmations |
 //! | `keybind = …` | `view::keys` |
 
+use std::{path::PathBuf, sync::LazyLock};
+
+use stencil_platform::user::Env;
 use stencil_term::{Config, TermProgram, Theme};
 use stencil_termview::{OptionAsAlt, Options};
 
@@ -59,15 +62,30 @@ pub fn theme(variant: &Variant) -> Theme {
 	theme
 }
 
+/// Most bytes of surface images [`blob_cache`] keeps; the least recently
+/// shown go first when the daemon starts.
+pub const BLOB_CACHE_BYTES: u64 = 1 << 30;
+
+/// Where panes keep the images programs send their surfaces (Tern's cache
+/// folder, `blobs/`), so a window restarted over its daemon, or a pane
+/// restored after a crash, shows them again; `None` without a cache folder.
+pub fn blob_cache() -> Option<PathBuf> {
+	static DIR: LazyLock<Option<PathBuf>> =
+		LazyLock::new(|| Env::current().cache_dir("Tern").map(|dir| dir.join("blobs")));
+	DIR.clone()
+}
+
 /// A pane's screen settings with the colours `theme`: programs learn they
-/// run in Tern (`TERM_PROGRAM`, the surface `hello`), and surfaces are
+/// run in Tern (`TERM_PROGRAM`, the surface `hello`), surfaces are
 /// modelled (the "Native program surfaces" setting turns the answer off at
-/// runtime through [`stencil_term::SurfaceEnv`]).
+/// runtime through [`stencil_term::SurfaceEnv`]) and their images kept in
+/// [`blob_cache`].
 pub fn config(theme: Theme) -> Config {
 	Config {
 		scrollback_lines: SCROLLBACK_LINES,
 		theme,
 		surfaces: true,
+		blob_cache: blob_cache(),
 		lenses: Some(stencil_lens::registry()),
 		term_program: Some(TermProgram {
 			name:    String::from("tern"),

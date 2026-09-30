@@ -1,7 +1,7 @@
 //! Embedder-chosen terminal settings: the kitty.conf options that shape
 //! terminal behaviour (not rendering).
 
-use std::{fmt, sync::Arc};
+use std::{fmt, path::PathBuf, sync::Arc};
 
 use crate::{
 	clipboard::ClipboardPolicy, colors::Theme, lens::Lenses, pointer::PointerShape,
@@ -76,6 +76,11 @@ pub struct Config {
 	/// Bytes of TSP document state a screen keeps before evicting (closed
 	/// surfaces first, then settled blocks of open ones).
 	pub surface_budget: usize,
+	/// Folder keeping every TSP blob the screen receives on disk, one file
+	/// per sha256, so a screen restored from a snapshot
+	/// (which carries documents, not blobs) gets its images back; `None`
+	/// keeps blobs in memory only. [`crate::prune_blob_cache`] bounds it.
+	pub blob_cache: Option<PathBuf>,
 	/// The command-lens registry that reads shell commands' output into
 	/// native blocks while [`crate::SurfaceEnv::lenses`] is on; `None` never
 	/// diverts output.
@@ -103,6 +108,7 @@ impl fmt::Debug for Config {
 			.field("surfaces", &self.surfaces)
 			.field("term_program", &self.term_program)
 			.field("surface_budget", &self.surface_budget)
+			.field("blob_cache", &self.blob_cache)
 			.field("lenses", &self.lenses.is_some())
 			.finish()
 	}
@@ -155,6 +161,7 @@ impl Default for Config {
 			surfaces: false,
 			term_program: None,
 			surface_budget: SURFACE_BUDGET,
+			blob_cache: None,
 			lenses: None,
 		}
 	}

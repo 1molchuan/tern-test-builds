@@ -505,7 +505,10 @@ impl Screen {
 			return;
 		}
 		let mime = message.param("mime").unwrap_or_default().to_owned();
-		self.surfaces.store_blob(id, mime, bytes);
+		self.surfaces.store_blob(id.clone(), mime, bytes);
+		if let (Some(dir), Some(blob)) = (&self.config.blob_cache, self.surfaces.blob(&id)) {
+			crate::surface::blob_cache::save(dir, &id, blob.shared());
+		}
 		self.open_surfaces_changed();
 	}
 
@@ -1058,6 +1061,9 @@ impl Screen {
 		self.surfaces_restoring = true;
 		self.feed(bytes);
 		self.surfaces_restoring = false;
+		if let Some(dir) = self.config.blob_cache.clone() {
+			self.surfaces.recover_blobs(&dir);
+		}
 		self.surfaces.next = self.surfaces.next.max(next);
 		self.replies.clear();
 		self.surface_input.clear();
