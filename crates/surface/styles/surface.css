@@ -44,6 +44,9 @@
 /* a col/row with nothing to show (view.rs): no box, so no gap around it */
 .sf-void{display:none!important}
 .sf-act{cursor:pointer}
+/* a `max.h` bound (view.rs `common`) clamps the node: what runs past it is cut, never
+   drawn over its siblings (kinds that scroll their bound, `.sf-ansi.scroll`, win) */
+.sf-clip{overflow:hidden}
 .sf-hit{box-shadow:0 0 0 1px rgba(245,177,61,.9),0 0 0 4px rgba(245,177,61,.22);border-radius:6px}
 
 /* ---------- tones */

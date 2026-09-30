@@ -46,7 +46,7 @@ pub fn render_chart<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, 
 	ui.set_attr(el, "role", "figure");
 	let color = match p.str("token") {
 		None | Some("accent") => "var(--sf-p-accent, var(--accent))".to_owned(),
-		Some(token) => tokens::program_color(token).unwrap_or_else(|| "var(--accent)".to_owned()),
+		Some(token) => tokens::fill_color(token).unwrap_or_else(|| "var(--accent)".to_owned()),
 	};
 	ui.set_style_prop(el, "--chart-c", &color);
 	if kind == "heatmap" {

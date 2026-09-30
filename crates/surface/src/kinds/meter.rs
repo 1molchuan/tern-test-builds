@@ -4,7 +4,7 @@
 //! The level ([`level`]) comes from `thresholds` (`warn`, `bad`) and tints
 //! the fill unless the node sets its own `tone`. `marks` are ticks on the
 //! track (the auto-compaction threshold); `parts` replace the single fill
-//! and take their colour from an omp theme token ([`tokens::program_color`]).
+//! and take the colour a span of their token draws in ([`tokens::fill_color`]).
 //! On first show the fill grows from zero (`meter-fill`, .6s); later values
 //! ease (.4s, CSS). Reduced motion draws the value at once. A block grid
 //! with `steps` is one row of that many cells (`data-steps`: omp's effort
@@ -357,7 +357,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 /// The colour of part `part` as a CSS value, when it names a token.
 fn part_color(part: &Part) -> Option<String> {
 	(!part.token.is_empty() && !part.is_gap())
-		.then(|| tokens::program_color(&part.token))
+		.then(|| tokens::fill_color(&part.token))
 		.flatten()
 }
 

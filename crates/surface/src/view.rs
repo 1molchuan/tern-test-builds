@@ -1599,6 +1599,12 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			}
 		}
 	}
+	let clips = p
+		.obj("max")
+		.and_then(|max| max.get("h"))
+		.and_then(Extent::parse)
+		.is_some();
+	ui.toggle_class(el, "sf-clip", clips);
 	// Inline style is common-prop territory; kinds style children instead.
 	ui.set_style(el, style.as_str());
 	common_actions(cx, node, m);
