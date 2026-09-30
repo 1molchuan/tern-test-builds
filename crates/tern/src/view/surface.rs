@@ -141,6 +141,19 @@ impl Cx {
 	}
 }
 
+/// What one pane adds to the window's [`Cx`] for its views.
+#[derive(Clone, Copy, Debug)]
+pub struct PaneCx<'a> {
+	/// The pane.
+	pub id:      u64,
+	/// The pane is its tab's focus: the composer unfolds; elsewhere it
+	/// folds to its caption and usage ([`stencil_surface::Env::focused`]).
+	pub focused: bool,
+	/// What the pane is called ([`crate::session::Pane::label`]): the
+	/// folded composer's caption.
+	pub caption: &'a str,
+}
+
 /// What a view asked the window to do (menus, the clipboard, URLs).
 pub enum Ask {
 	/// Show node `node`'s context menu from surface `key` of pane `pane`.
@@ -174,6 +187,7 @@ impl Views {
 		grid: &mut Grid,
 		term: &Terminal,
 		cx: &Cx,
+		pane: &PaneCx<'_>,
 	) -> bool {
 		let screen = term.screen();
 		let surfaces = screen.surfaces();
@@ -230,6 +244,8 @@ impl Views {
 				split_diffs: cx.split_diffs,
 				fold_work: cx.fold_work,
 				chat: cx.chat,
+				focused: pane.focused,
+				caption: pane.caption,
 			};
 			let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
 				continue;
@@ -446,18 +462,18 @@ pub fn draw<A: stencil_ui::HasUi>(
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &mut Terminal,
-	pane: u64,
+	pane: &PaneCx<'_>,
 	cx: &Cx,
 	asks: &mut Vec<Ask>,
 ) {
-	sync(ui, grid, views, term, cx);
+	sync(ui, grid, views, term, cx, pane);
 	grid.draw(ui, term);
 	// Blocks just laid out tell their views which part shows (their
 	// virtualization window) and may settle to new heights.
-	if sync(ui, grid, views, term, cx) {
+	if sync(ui, grid, views, term, cx, pane) {
 		grid.draw(ui, term);
 	}
-	views.after_draw(ui, grid, term, pane, cx, asks);
+	views.after_draw(ui, grid, term, pane.id, cx, asks);
 }
 
 /// [`Views::sync`], then fits the grid again when the reserved aside
@@ -469,8 +485,9 @@ fn sync<A: stencil_ui::HasUi>(
 	views: &mut Views,
 	term: &mut Terminal,
 	cx: &Cx,
+	pane: &PaneCx<'_>,
 ) -> bool {
-	let changed = views.sync(ui, grid, term, cx);
+	let changed = views.sync(ui, grid, term, cx, pane);
 	if std::mem::take(&mut views.refit) {
 		grid.fit(ui, term);
 		return true;
@@ -486,15 +503,15 @@ pub fn tick<A: stencil_ui::HasUi>(
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &mut Terminal,
-	pane: u64,
+	pane: &PaneCx<'_>,
 	cx: &Cx,
 	asks: &mut Vec<Ask>,
 ) -> bool {
-	if sync(ui, grid, views, term, cx) {
+	if sync(ui, grid, views, term, cx, pane) {
 		grid.draw(ui, term);
-		views.after_draw(ui, grid, term, pane, cx, asks);
+		views.after_draw(ui, grid, term, pane.id, cx, asks);
 	} else if !views.is_empty() {
-		views.after_draw(ui, grid, term, pane, cx, asks);
+		views.after_draw(ui, grid, term, pane.id, cx, asks);
 	}
 	views.tick(ui)
 }

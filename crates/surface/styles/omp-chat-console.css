@@ -320,6 +320,17 @@
   height:auto;padding:0 10px;box-shadow:inset 1px 0 0 var(--l1)}
 .sf-chat-console [data-role="omp.composer.bar"]>[data-role="omp.composer.send"] .kbd{height:auto}
 .sf-chat-console [data-role="omp.composer.bar"]>[data-role="omp.composer.send"]:hover{background:var(--l1)}
+/* folded (omp-composer.css): the strip alone, the session's name as its lead
+   segment where `π omp` was, the usage at its right end */
+.sf-chat-console.sf-unfocused .sf-col[data-role^="omp.editor"]{align-items:stretch;height:26px;min-height:26px;padding:0;gap:0;
+  margin:0 calc(0px - var(--tv-px,0px)) calc(0px - var(--tv-py,0px));background:rgba(0,0,0,.25);box-shadow:inset 0 1px 0 var(--l2)}
+[data-theme=light] .sf-chat-console.sf-unfocused .sf-col[data-role^="omp.editor"]{background:rgba(0,0,0,.03)}
+.sf-chat-console.sf-unfocused .sf-caption{flex:none;max-width:50%;padding:0 10px;font:500 12px/26px var(--tv-font,var(--mono));letter-spacing:0;
+  color:var(--accent-ink);background:rgba(var(--accent-rgb),.16);box-shadow:inset -1px 0 0 var(--l1)}
+.sf-chat-console.sf-unfocused .sf-row[data-role="omp.composer.bar"]{flex:1;height:auto;min-height:0;margin:0;background:none;box-shadow:none}
+.sf-chat-console.sf-unfocused .sf-row[data-role="omp.composer.bar"]::before{display:none}
+.sf-chat-console.sf-unfocused [data-role="omp.composer.usage"]{margin-left:auto;box-shadow:none}
+
 /* a finished turn's usage line: one dim line */
 .sf-chat-console [data-role="omp.turn.usage"]{gap:var(--sf-cw);font:inherit;color:var(--t4)}
 .sf-chat-console [data-role="omp.turn.usage"] .sf-text{font:inherit}

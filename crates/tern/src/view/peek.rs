@@ -1029,13 +1029,18 @@ fn draw_thumbnails(app: &mut Tern) {
 	ids.sort_unstable();
 	ids.dedup();
 	let cx = super::surface::Cx::of(app, false);
+	// A thumbnail shows its tab as it is: the focused pane's composer open,
+	// the others' folded.
+	let focus: Vec<u64> = app.session.tabs.iter().map(|t| t.focus).collect();
 	let mut asks = Vec::new();
 	let Tern { ui, session, stage, .. } = app;
 	for id in ids {
-		if let (Some((grid, views)), Some(term)) =
-			(stage.surfaces_mut(id), session.pane_mut(id).and_then(|p| p.term.as_mut()))
-		{
-			super::surface::draw(ui, grid, views, term, id, &cx, &mut asks);
+		if let (Some((grid, views)), Some(pane)) = (stage.surfaces_mut(id), session.pane_mut(id)) {
+			let caption = pane.label();
+			let me = super::surface::PaneCx { id, focused: focus.contains(&id), caption: &caption };
+			if let Some(term) = pane.term.as_mut() {
+				super::surface::draw(ui, grid, views, term, &me, &cx, &mut asks);
+			}
 		}
 	}
 	super::surface::answer(app, asks);

@@ -1,0 +1,24 @@
+# A pane you aren't typing in folds its composer (tiles layout, two panes; the omp pane on the left
+# loses focus to the split): the glass bar keeps one row — the session's name (omp's OSC 2 title,
+# the pane's label) and the usage — under its context hairline, and the transcript takes the room.
+# Focus back and it unfolds. Then the same fold in Spine (a line on the paper) and Console (the
+# strip, the name as its lead segment).
+layout tiles
+ready
+surface-play "goldens/fixtures/omp-dissolve.jsonl" until 1
+wait 700
+split right
+wait 700
+shot omp-composer-folded
+focus left
+wait 700
+shot omp-composer-folded-back
+focus right
+palette "Chat style: Spine"
+key Enter
+wait 700
+shot omp-composer-folded-spine
+palette "Chat style: Console"
+key Enter
+wait 700
+shot omp-composer-folded-console

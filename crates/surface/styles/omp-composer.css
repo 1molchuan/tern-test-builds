@@ -147,6 +147,36 @@
 .sf-card[data-role="omp.composer.chip"]>.sf-card-body>.sf-text:first-child{place-items:start;padding:5px 4px;font:5px/7px var(--tv-font,var(--mono));
   color:var(--t3);white-space:pre}
 
+/* ---------- folded (.sf-unfocused: the pane isn't the one being typed in):
+   the composer gives its room to the transcript and keeps its bar as one
+   row — the host's caption for the session (`.sf-caption`, the view's deco
+   first in omp's bar) and the usage. The text rows glide shut on the
+   `max-height` the view measures (view.rs `sync_fold`, FOLD_MS) while the
+   chips shrink away and the caption fades in, and back. The context
+   hairline stays on its edge; the working row, queue and HUD above it stay
+   too, so a running pane still says what it is doing. The caption only
+   shows folded: focused, the tab (or the pane header) names the pane.
+   Each chat sheet sets --sf-fold-gap to its bar's gap: the hidden caption
+   gives that back so the chips start where they always did. */
+.sf-col[data-role^="omp.editor"]{--sf-fold-gap:6px;transition:box-shadow .3s var(--ease),padding .32s var(--ease),gap .32s var(--ease)}
+.sf-col[data-role^="omp.editor"]>:is([data-role="omp.composer.line"],[data-role="omp.composer.chips"],.sf-editor){min-height:0;overflow:hidden;
+  transition:max-height .32s var(--ease),opacity .18s var(--ease),margin .32s var(--ease)}
+.sf-unfocused .sf-col[data-role^="omp.editor"]{padding-top:6px;padding-bottom:6px;gap:0}
+.sf-unfocused .sf-col[data-role^="omp.editor"]>:is([data-role="omp.composer.line"],[data-role="omp.composer.chips"],.sf-editor){opacity:0;pointer-events:none;margin-bottom:0}
+.sf-caption{order:-1;flex:1 1 0;min-width:0;max-width:0;margin-right:calc(0px - var(--sf-fold-gap));overflow:hidden;opacity:0;text-overflow:ellipsis;white-space:pre;
+  font:500 12px/24px var(--sans);letter-spacing:-.003em;color:var(--t2);pointer-events:none;
+  transition:max-width .32s var(--ease),margin .32s var(--ease),opacity .16s var(--ease)}
+.sf-unfocused .sf-caption{max-width:100%;margin-right:0;opacity:1;transition:max-width .32s var(--ease),margin .32s var(--ease),opacity .22s var(--ease) .1s}
+/* the chips, facts and send shrink to nothing as they fade; the usage stays put */
+.sf-row[data-role="omp.composer.bar"]>:is([data-role="omp.composer.model"],[data-role="omp.composer.effort"],[data-role="omp.composer.extras"],[data-role="omp.composer.send"],[data-role="omp.composer.stop"]){
+  min-width:0;max-width:100%;overflow:hidden;transition:max-width .32s var(--ease),padding .32s var(--ease),margin .32s var(--ease),opacity .16s var(--ease),background-color .15s var(--ease),color .15s var(--ease)}
+.sf-unfocused .sf-row[data-role="omp.composer.bar"]>:is([data-role="omp.composer.model"],[data-role="omp.composer.effort"],[data-role="omp.composer.extras"],[data-role="omp.composer.send"],[data-role="omp.composer.stop"]){
+  flex:0 0 0;max-width:0;padding:0;margin:0;opacity:0;pointer-events:none}
+.sf-row[data-role="omp.composer.bar"]{transition:gap .32s var(--ease),margin .32s var(--ease)}
+.sf-unfocused .sf-row[data-role="omp.composer.bar"]{gap:0}
+.sf-unfocused [data-role="omp.composer.usage"]{color:var(--t3)}
+.sf-unfocused [data-role="omp.composer.send"] .kbd{box-shadow:none}
+
 /* ---------- working row: starburst · intent · elapsed. omp shows the row
    exactly while the composer's Stop is up, so the row's own stop button
    (`omp.working.stop`, the same `interrupt`) stays hidden */

@@ -108,6 +108,14 @@ pub struct Env<'a> {
 	/// Tern's "Chat style": how a transcript reads (the regions' `sf-chat-*`
 	/// class; `omp-chat-*.css` draw each). Command blocks take none.
 	pub chat:           Chat,
+	/// The host pane is the one being typed in (its tab's focus). Unfocused
+	/// (`.sf-unfocused` on the regions), the dock's composer folds to one
+	/// row — the caption and the usage — giving its room to the transcript.
+	pub focused:        bool,
+	/// What the host calls the program (omp's session name, else its
+	/// command): the folded composer's caption ([`fold`]'s sibling deco,
+	/// `.sf-caption`). Empty: none.
+	pub caption:        &'a str,
 }
 
 /// How a chat transcript (omp's `main`, composer and status) is drawn. One
@@ -291,6 +299,14 @@ pub struct State {
 	pub sf:        String,
 	/// `.sf-main`, `.sf-dock`, `.sf-layer`.
 	pub regions:   [NodeId; 3],
+	/// The caption deco ([`Env::caption`]): its element and the composer
+	/// bar it sits in, while it does.
+	caption:       Option<(NodeId, NodeId)>,
+	/// The composer is folded ([`Env::focused`] was false last sync).
+	folded:        bool,
+	/// The composer's text rows' heights when last measured open (px), to
+	/// unfold back to.
+	fold_h:        FxHashMap<NodeId, f32>,
 	/// Drawn nodes by id.
 	pub nodes:     FxHashMap<String, Mounted>,
 	/// Queued output.
@@ -564,6 +580,9 @@ impl View {
 		let st = Rc::new(RefCell::new(State {
 			sf: String::new(),
 			regions: [main, dock, layer],
+			caption: None,
+			folded: false,
+			fold_h: FxHashMap::default(),
 			nodes: FxHashMap::default(),
 			out: Vec::new(),
 			dirty: false,
@@ -680,6 +699,7 @@ impl View {
 		for &el in &st.regions {
 			ui.toggle_class(el, "sf-still", env.reduce_motion);
 			ui.toggle_class(el, "sf-paused", !env.visible);
+			ui.toggle_class(el, "sf-unfocused", !env.focused);
 			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
 			for chat in Chat::ALL {
 				ui.toggle_class(el, chat.class(), !block && chat == env.chat);
@@ -715,6 +735,8 @@ impl View {
 			}
 		}
 		cx.st.force = false;
+		changed |= sync_caption(&mut cx);
+		sync_fold(&mut cx);
 		changed |= refocus(&mut cx);
 		reveal(&mut cx);
 		changed |= fit_pass(&mut cx, viewport_moved);
@@ -967,6 +989,164 @@ fn copy_text(doc: &Document, node: &Node) -> String {
 		}
 	}
 	out
+}
+
+/// The first node under `root` whose role satisfies `role`, depth first.
+fn find_role<'d>(
+	doc: &'d Document,
+	root: &'d Node,
+	role: impl Fn(&str) -> bool,
+) -> Option<&'d Node> {
+	let mut stack = vec![root];
+	while let Some(node) = stack.pop() {
+		if Props(node.props()).str("role").is_some_and(&role) {
+			return Some(node);
+		}
+		let kids: Vec<&Node> = doc.children(node).collect();
+		stack.extend(kids.into_iter().rev());
+	}
+	None
+}
+
+/// The dock's composer (omp's `omp.editor*` column) as drawn.
+fn composer<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
+	let doc = cx.doc();
+	let node = find_role(doc, doc.get("dock")?, |r| r.starts_with("omp.editor"))?;
+	Some(cx.st.nodes.get(node.id())?.el)
+}
+
+/// How long the composer takes to fold or unfold (ms); the sheets'
+/// transitions run as long.
+const FOLD_MS: f64 = 320.0;
+
+/// Folds the composer's text rows (its line, attachments, or a bare
+/// editor) while the pane is unfocused ([`Env::focused`]): their
+/// `max-height` goes to 0 from their measured height, so the sheets'
+/// transitions glide there and back (the bar's chips and the caption
+/// cross-fade in CSS alone). Unfolded, the inline cap comes off once the
+/// motion lands, so the editor grows with its text again. Reduced motion
+/// jumps.
+fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
+	let folded = !cx.env.focused;
+	let flipped = cx.st.folded != folded;
+	cx.st.folded = folded;
+	let Some(col) = composer(cx) else {
+		return;
+	};
+	let rows: Vec<NodeId> = cx
+		.ui
+		.children(col)
+		.iter()
+		.copied()
+		.filter(|&c| {
+			cx.ui.has_class(c, "sf-editor")
+				|| cx
+					.ui
+					.attr(c, "data-role")
+					.and_then(|v| v.text())
+					.is_some_and(|r| r == "omp.composer.line" || r == "omp.composer.chips")
+		})
+		.collect();
+	let still = cx.env.reduce_motion;
+	if folded {
+		if flipped && !still {
+			// From where each row is: measured, then the cap set before the
+			// transition's target, so the style pass sees a length to leave.
+			cx.ui.flush();
+			for &row in &rows {
+				let h = cx.ui.box_size(row)[1];
+				if h > 0.0 {
+					cx.st.fold_h.insert(row, h);
+				}
+				cx.ui.set_style_prop(row, "max-height", &format!("{h:.2}px"));
+			}
+			cx.ui.flush();
+		}
+		// Every sync while folded: a row omp rebuilds meanwhile starts capped.
+		for &row in &rows {
+			cx.ui.set_style_prop(row, "max-height", "0px");
+		}
+	} else if flipped {
+		for &row in &rows {
+			let h = cx.st.fold_h.get(&row).copied().unwrap_or(cx.st.line + 4.0);
+			if still {
+				cx.ui.set_style_prop(row, "max-height", "");
+			} else {
+				cx.ui.set_style_prop(row, "max-height", &format!("{h:.2}px"));
+			}
+		}
+		if !still {
+			let rc = Rc::clone(cx.rc);
+			cx.ui.after(FOLD_MS + 40.0, move |app: &mut A| {
+				let Ok(st) = rc.try_borrow() else {
+					return;
+				};
+				if st.folded {
+					return;
+				}
+				let ui = app.ui();
+				for &row in &rows {
+					if ui.contains(row) {
+						ui.set_style_prop(row, "max-height", "");
+					}
+				}
+			});
+		}
+	}
+}
+
+/// Keeps the caption ([`Env::caption`]) as a `div.sf-deco.sf-caption` in
+/// the dock's composer bar (omp's `omp.composer.bar` row; `place` leaves
+/// `.sf-deco` children alone, `order` in CSS puts it first), or nowhere
+/// when there is no bar or no caption. True when the DOM changed.
+fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let doc = cx.doc();
+	let composer = (!cx.env.caption.is_empty())
+		.then(|| doc.get("dock"))
+		.flatten()
+		.and_then(|dock| find_role(doc, dock, |r| r.starts_with("omp.editor")))
+		.and_then(|col| find_role(doc, col, |r| r == "omp.composer.bar"))
+		.and_then(|n| cx.st.nodes.get(n.id()))
+		.map(|m| m.el);
+	let live = cx
+		.st
+		.caption
+		.filter(|&(el, host)| cx.ui.contains(el) && cx.ui.parent(el) == Some(host));
+	let mut changed = false;
+	match (live, composer) {
+		(Some((el, host)), Some(want)) if host == want => {
+			if cx.ui.text_content(el) != cx.env.caption {
+				cx.ui.set_text(el, cx.env.caption);
+				changed = true;
+			}
+		},
+		(_, Some(host)) => {
+			let el = live.map_or_else(
+				|| {
+					let el = cx.ui.create(Tag::Div);
+					cx.ui.add_class(el, "sf-deco");
+					cx.ui.add_class(el, "sf-caption");
+					el
+				},
+				|(el, _)| el,
+			);
+			cx.ui.set_text(el, cx.env.caption);
+			cx.ui.set_attr(el, "title", cx.env.caption.to_owned());
+			let first = cx.ui.children(host).first().copied();
+			cx.ui.insert_before(host, el, first);
+			cx.st.caption = Some((el, host));
+			changed = true;
+		},
+		(_, None) => {
+			if let Some((el, _)) = cx.st.caption.take() {
+				if cx.ui.contains(el) {
+					cx.ui.remove(el);
+				}
+				changed = true;
+			}
+		},
+	}
+	changed
 }
 
 /// Draws region `id` (`main`, `dock` or `layer`) into its element.

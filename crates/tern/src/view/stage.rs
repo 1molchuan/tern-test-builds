@@ -739,11 +739,13 @@ pub fn sync(app: &mut Tern) {
 		let ended = pane.term.is_none();
 		if let Some(grid) = view.body.grid_mut() {
 			grid.set_font(font);
+			let caption = pane.label();
+			let me = super::surface::PaneCx { id: view.id, focused: on, caption: &caption };
 			if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
 				if !ended {
 					grid.fit(ui, term);
 				}
-				super::surface::draw(ui, grid, &mut view.surfaces, term, view.id, &shown, &mut asks);
+				super::surface::draw(ui, grid, &mut view.surfaces, term, &me, &shown, &mut asks);
 			}
 		}
 		let float = session_pip.then_some(pip.expanded_is(me));
@@ -1367,6 +1369,7 @@ pub fn focus_grid(app: &mut Tern) {
 /// frames are needed.
 pub fn tick(app: &mut Tern) -> bool {
 	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
+	let focus = app.session.tab().map(|t| t.focus);
 	let window = app.session.window_focused;
 	let shown = super::surface::Cx::of(app, true);
 	let mut asks = Vec::new();
@@ -1386,9 +1389,17 @@ pub fn tick(app: &mut Tern) -> bool {
 		grid.set_echo(echo);
 		let term = session.pane_mut(view.id).and_then(|p| p.term.as_mut());
 		frames |= grid.tick(ui, term, window);
-		if let Some(term) = session.pane_mut(view.id).and_then(|p| p.term.as_mut()) {
-			frames |=
-				super::surface::tick(ui, grid, &mut view.surfaces, term, view.id, &shown, &mut asks);
+		if let Some(pane) = session.pane_mut(view.id) {
+			let caption = pane.label();
+			let me = super::surface::PaneCx {
+				id:      view.id,
+				focused: focus == Some(view.id),
+				caption: &caption,
+			};
+			if let Some(term) = pane.term.as_mut() {
+				frames |=
+					super::surface::tick(ui, grid, &mut view.surfaces, term, &me, &shown, &mut asks);
+			}
 		}
 	}
 	super::surface::answer(app, asks);

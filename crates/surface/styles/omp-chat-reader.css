@@ -191,6 +191,12 @@
 .sf-chat-reader [data-role="omp.composer.stop"]::before{content:"";position:absolute;left:11px;top:11px;width:10px;height:10px;border-radius:2px;background:var(--page)}
 .sf-chat-reader [data-role="omp.composer.stop"]:hover{background:var(--t2)}
 
+/* folded (omp-composer.css): a 36px glass pill — the caption and the usage */
+.sf-chat-reader.sf-unfocused .sf-col[data-role^="omp.editor"]{min-height:36px;padding:0 16px 0 18px;gap:12px}
+.sf-chat-reader.sf-unfocused .sf-caption{font-size:12.5px;letter-spacing:-.006em}
+.sf-chat-reader.sf-unfocused .sf-row[data-role="omp.composer.bar"]{min-height:0;margin:0 0 0 auto}
+.sf-chat-reader.sf-unfocused [data-role="omp.composer.usage"]{padding:0}
+
 /* status line: a centred mono footer, no pill chrome */
 .sf-chat-reader .sf-status[data-role="omp.status"]{height:20px;margin:0 16px 8px;padding:0;background:none;box-shadow:none;font:11.5px/1 var(--tv-font,var(--mono));color:var(--t4)}
 .sf-chat-reader .sf-status[data-role="omp.status"] .sf-st-row{justify-content:center}

@@ -18,14 +18,18 @@ impl HasUi for App {
 
 /// A pane: the app, its screen and view.
 struct Pane {
-	app:    App,
-	screen: Screen,
-	view:   View,
-	seq:    u64,
+	app:     App,
+	screen:  Screen,
+	view:    View,
+	seq:     u64,
 	/// The chat style synced with.
-	chat:   Chat,
+	chat:    Chat,
 	/// The grid cell synced with (px).
-	cell:   (f32, f32),
+	cell:    (f32, f32),
+	/// The host pane is its tab's focus.
+	focused: bool,
+	/// The host's caption for the composer.
+	caption: String,
 }
 
 impl Pane {
@@ -45,7 +49,16 @@ impl Pane {
 		let view = View::mount(ui, hosts);
 		let mut screen = Screen::with_config(100, 30, Config { surfaces: true, ..Config::default() });
 		screen.feed(&apc("o", &json!({"id": "s1", "mode": "inline"})));
-		Self { app, screen, view, seq: 0, chat: Chat::Reader, cell: (7.2, 17.0) }
+		Self {
+			app,
+			screen,
+			view,
+			seq: 0,
+			chat: Chat::Reader,
+			cell: (7.2, 17.0),
+			focused: true,
+			caption: String::new(),
+		}
 	}
 
 	/// Applies `ops` as one frame.
@@ -73,6 +86,8 @@ impl Pane {
 			split_diffs: false,
 			fold_work: false,
 			chat: self.chat,
+			focused: self.focused,
+			caption: &self.caption,
 		};
 		let changed = self.view.sync(&mut self.app.ui, surface, &env);
 		self.app.ui.update(0.0);
@@ -446,6 +461,65 @@ fn typing_in_the_dock_leaves_the_transcript_alone() {
 		(t.restyled, t.laid_out, t.emitted)
 	};
 	assert_eq!(keystroke(3), keystroke(60), "(restyled, laid out, emitted) grew with main");
+}
+
+#[test]
+fn the_caption_rides_the_composer_and_follows_its_rebuild() {
+	let mut pane = Pane::new();
+	let composer = |id: &str| {
+		json!({"id": id, "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": format!("{id}.line"), "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": format!("{id}.ed"), "k": "editor", "p": {"text": "", "cursor": 0, "maxLines": 8}},
+			]},
+			{"id": format!("{id}.bar"), "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": format!("{id}.usage"), "k": "text", "p": {"role": "omp.composer.usage", "text": "9% · $0.13"}},
+			]},
+		]})
+	};
+	// Nested under a wrapper column, as omp sends it.
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "g", "k": "col", "c": [composer("n")]},
+	]}]]));
+	pane.caption = "Ack path refactor".into();
+	pane.focused = false;
+	pane.sync(None);
+	let caption = |pane: &Pane, id: &str| {
+		let ui = &pane.app.ui;
+		let col = pane.el(id).expect("composer drawn");
+		ui.children(col)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-caption"))
+	};
+	let dock = pane
+		.app
+		.ui
+		.ancestors(pane.el("n").expect("composer drawn"))
+		.find(|&a| pane.app.ui.has_class(a, "sf-dock"))
+		.expect("the dock region");
+	let el = caption(&pane, "n").expect("the caption sits in the composer");
+	assert_eq!(pane.app.ui.text_content(el), "Ack path refactor");
+	assert!(pane.app.ui.has_class(dock, "sf-unfocused"));
+	// Focus back: the element stays (CSS hides it); the name follows OSC 2.
+	pane.focused = true;
+	pane.caption = "Budget".into();
+	pane.sync(None);
+	assert_eq!(pane.app.ui.text_content(el), "Budget");
+	assert!(!pane.app.ui.has_class(dock, "sf-unfocused"));
+	// omp rebuilds its composer under a new id: the caption moves with it,
+	// and a program-driven redraw of the bar leaves it in place.
+	pane.frame(json!([["del", "n"], ["add", "n2", "g", null, composer("n2")]]));
+	pane.sync(None);
+	assert!(pane.el("n").is_none());
+	let el = caption(&pane, "n2").expect("the caption follows the new composer");
+	pane.frame(json!([["set", "n2.usage", {"text": "10% · $0.14"}]]));
+	pane.sync(None);
+	assert_eq!(caption(&pane, "n2"), Some(el));
+	// No caption: nothing left behind.
+	pane.caption.clear();
+	pane.sync(None);
+	assert!(caption(&pane, "n2").is_none());
+	assert!(!pane.app.ui.contains(el));
 }
 
 #[test]
