@@ -69,7 +69,7 @@ if [[ $target == linux-musl-* ]]; then
 		# Cargo's home (registry, git checkouts) sits beside the target
 		# directory so one cache of target/alpine keeps both.
 		docker run --rm -v "$root:/src" -v "$out:/out" -w /src -e CARGO_TARGET_DIR=/src/target/alpine \
-			-e CARGO_HOME=/src/target/alpine/cargo -e CARGO_INCREMENTAL -e TERN_BUILD_COMMIT \
+			-e CARGO_HOME=/src/target/alpine/cargo -e TERN_BUILD_COMMIT \
 			alpine:3.22 sh -euc '
 				apk add --no-cache bash build-base curl git linux-headers openssl-dev pkgconf >/dev/null
 				curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain none
@@ -84,8 +84,8 @@ fi
 
 cd "$root"
 rustup target add "$triple" >&2
-cargo build -p stencil-tern --release --locked --target "$triple" >&2
-bin=${CARGO_TARGET_DIR:-target}/$triple/release/tern
+cargo build -p stencil-tern --profile ci --locked --target "$triple" >&2
+bin=${CARGO_TARGET_DIR:-target}/$triple/ci/tern
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 

@@ -26,8 +26,6 @@ concurrency:
    cancel-in-progress: false
 
 env:
-   # Incremental artifacts only bloat the caches; nothing reuses them here.
-   CARGO_INCREMENTAL: "0"
    HOMEBREW_NO_AUTO_UPDATE: "1"
 
 defaults:
@@ -118,10 +116,10 @@ jobs:
                  ~/.cargo/registry/index
                  ~/.cargo/registry/cache
                  ~/.cargo/git/db
-              key: tern-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+              key: tern-ci-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
               restore-keys: |
-                 tern-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
-                 tern-${{ matrix.target }}-
+                 tern-ci-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+                 tern-ci-${{ matrix.target }}-
 
          # The Developer ID identity in a keychain of its own (codesign may use
          # its key without asking), and the App Store Connect API key
@@ -172,7 +170,7 @@ jobs:
                  ~/.cargo/registry/index
                  ~/.cargo/registry/cache
                  ~/.cargo/git/db
-              key: tern-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+              key: tern-ci-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
          # macOS: the .zip installed Terns update from and the .dmg people
          # install from; elsewhere the portable package alone.

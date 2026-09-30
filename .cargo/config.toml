@@ -16,6 +16,9 @@ embed-metadata = false
 # Enables the `hint-mostly-unused` profile key: a broad API crate (objc2
 # framework bindings) defers codegen to the consumers that actually call it.
 profile-hint-mostly-unused = true
+# Enables the `rustflags` and `trim-paths` profile keys ([profile.ci]).
+profile-rustflags = true
+trim-paths = true
 # Freshness by content checksum instead of mtime: concurrent agent sessions,
 # git operations, and no-op formatter rewrites stop invalidating artifacts
 # whose sources did not actually change.

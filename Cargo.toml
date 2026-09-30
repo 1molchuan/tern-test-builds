@@ -517,6 +517,18 @@ opt-level = 3
 inherits = "release"
 codegen-units = 16
 
+# What CI ships (tools/build/package-tern.sh): `release` without the source
+# locations it still embeds despite carrying no DWARF. `-Zlocation-detail=none`
+# drops the file:line:col of panic and `#[track_caller]` locations (panics
+# report `<redacted>`), `trim-paths` rewrites the remaining `file!()` and
+# registry paths so no builder home directory leaks. No incremental state: a
+# CI target directory is never rebuilt in place. `cargo build --profile ci`.
+[profile.ci]
+inherits = "release"
+incremental = false
+trim-paths = "all"
+rustflags = ["-Zlocation-detail=none"]
+
 # `release` with symbols kept for `samply`/Instruments.
 # `cargo build --profile release-profiling`.
 [profile.release-profiling]
