@@ -73,9 +73,10 @@
 //! view stays tail-locked above the dock. A focused surface editor's caret
 //! takes the IME field ([`Grid::set_caret`]); keys go to the program as
 //! always, and a plain Return in the dock's editor (sending, in a chat)
-//! tail-locks the view again. The scrollbar's track ends above the dock;
-//! the blocks may run on under its top edge, fading out
-//! ([`Grid::set_underlap`]).
+//! tail-locks the view again. The scrollbar's track ends above the dock, or
+//! runs on beside a dock floating clear of the pane's right edge
+//! ([`Grid::set_bar_end`]); the blocks may run on under its top edge,
+//! fading out ([`Grid::set_underlap`]).
 //!
 //! A shell prompt's bar ([`stencil_term::PromptBar`]) is a gap of one row's
 //! height the layout inserts above the prompt's input line (no grid row, no
@@ -388,12 +389,18 @@ pub struct Grid {
 	scroll:    f64,
 	/// Height of the viewport the content ends in (above the dock, px).
 	view_h:    f64,
+	/// The element's height as last fitted (px): the dock rides its bottom
+	/// edge, so the content above it moves with every px, not whole rows.
+	box_h:     f32,
 	/// How far the blocks may run on under the dock, fading out (px,
 	/// [`Grid::set_underlap`]).
 	underlap:  Option<f32>,
 	/// The part of that in effect as last laid out (px): none without a
 	/// dock.
 	under:     f32,
+	/// Where the scrollbar's track ends while a dock shows
+	/// ([`Grid::set_bar_end`]).
+	bar_end:   BarEnd,
 	/// Scroll anchoring inside the top block: its surface, a node under the
 	/// viewport's top and that node's y from the block's top when drawn.
 	anchor:    Option<(SurfaceId, NodeId, f32)>,
@@ -485,6 +492,19 @@ struct Touch {
 	y:      f32,
 	/// It moved past [`stencil_ui::input::TOUCH_SLOP`]: a pan, not a tap.
 	panned: bool,
+}
+
+/// Where the scrollbar's track ends while the pane shows a dock
+/// ([`Grid::set_bar_end`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BarEnd {
+	/// At the dock's top edge: the track spans the viewport (a dock flush
+	/// across the pane).
+	#[default]
+	Dock,
+	/// At the pane's bottom, beside the dock (a dock floating clear of the
+	/// pane's right edge, like a chat's composer card).
+	Pane,
 }
 
 /// Where [`Grid::reveal`] puts its target.
@@ -767,10 +787,17 @@ impl Grid {
 	/// Lets the surface blocks run `fade` px on under the dock, fading out
 	/// across that band (a chat whose dock keeps it clear: messages slide
 	/// under the composer), or ends them at the dock's top edge with
-	/// `None`. The viewport (tail lock, reveals, the scroll bar) still ends
-	/// above the dock. Applies from the next [`Grid::draw`].
+	/// `None`. The viewport (tail lock, reveals) still ends above the dock.
+	/// Applies from the next [`Grid::draw`].
 	pub const fn set_underlap(&mut self, fade: Option<f32>) {
 		self.underlap = fade;
+	}
+
+	/// Ends the scrollbar's track at the dock's top or runs it on to the
+	/// pane's bottom beside the dock ([`BarEnd`]). Applies from the next
+	/// [`Grid::draw`].
+	pub const fn set_bar_end(&mut self, end: BarEnd) {
+		self.bar_end = end;
 	}
 
 	/// The part of surface `key`'s block drawn in the pane (the viewport and
@@ -901,7 +928,9 @@ impl Grid {
 
 	/// Measures the cell when the font size changed and resizes `term` to
 	/// the columns and rows that fit the element (telling the program the
-	/// cell's pixel size); true when the grid size changed.
+	/// cell's pixel size); true when it must draw again: the grid size
+	/// changed, or the element's height while surface blocks show (the
+	/// content ends above the dock on its bottom edge).
 	///
 	/// A shell waiting at its prompt
 	/// ([`stencil_term::Screen::redraws_prompt`]) hears of the size only
@@ -941,6 +970,8 @@ impl Grid {
 		let Some((cols, rows)) = grid_size(w - self.aside, h, m, self.options.padding) else {
 			return false;
 		};
+		let moved = (h - self.box_h).abs() >= 0.5 && !self.blocks.is_empty();
+		self.box_h = h;
 		let screen = term.screen();
 		#[expect(
 			clippy::cast_possible_truncation,
@@ -950,7 +981,7 @@ impl Grid {
 		let cell = CellSize::new(m.w.round() as u32, m.h.round() as u32);
 		let changed = (cols, rows) != (screen.cols(), screen.rows()) || screen.cell_size() != cell;
 		if !changed && !term.size_untold() {
-			return false;
+			return moved;
 		}
 		if changed {
 			self.sized = ui.now;
@@ -963,7 +994,7 @@ impl Grid {
 		} else {
 			term.resize_pixels(cols, rows, cell);
 		}
-		changed
+		changed || moved
 	}
 
 	/// Lays the content out (rows and surface blocks), keeps the scroll
@@ -1206,8 +1237,9 @@ impl Grid {
 			};
 			ui.set_style_prop(self.blocks_el, "mask-image", &mask);
 		}
-		// The scrollbar's track is the viewport's: it ends above the dock.
-		let bar = if dock > 0.0 {
+		// The scrollbar's track ends above the dock unless the dock floats
+		// clear of the bar's edge; the empty value falls back to the sheet's.
+		let bar = if dock > 0.0 && self.bar_end == BarEnd::Dock {
 			format!("calc({dock}px + var(--tv-py, 0px) + 2px)")
 		} else {
 			String::new()
@@ -1223,9 +1255,16 @@ impl Grid {
 			.map_or(end - 1, |(row, _)| i64::from(row) - i64::try_from(offset).unwrap_or(0));
 		let gaps: Vec<Span> = prompts.iter().map(|&(row, _)| Span { row, h: row_h }).collect();
 		self.layout = Layout::new(row_h, first, end, &spans, &gaps);
-		self.view_h = segments::rows(rows)
-			.mul_add(row_h, -f64::from(dock))
-			.max(row_h);
+		// The dock sits on the pane's bottom edge, not on its last whole row:
+		// ending at the rows instead would leave a gap above the dock that
+		// grows with the pane's height and snaps shut a row at a time, the
+		// tail-locked content lurching against a dock gliding with the edge.
+		let floor = if dock > 0.0 {
+			f64::from(ui.box_size(self.root)[1] - 2.0 * self.options.padding.1)
+		} else {
+			segments::rows(rows) * row_h
+		};
+		self.view_h = (floor - f64::from(dock)).max(row_h);
 		let back = i64::try_from(offset).unwrap_or(0);
 		if !self.layout.segmented() {
 			self.pos = Pos { lead: 0, px: 0.0, follow: offset == 0 };

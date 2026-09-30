@@ -42,7 +42,7 @@ use std::{any::Any, cell::RefCell, fmt::Write as _, rc::Rc, sync::Arc};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use stencil_term::{Document, Kind, Node, RevealAt, Surface, SurfaceMode, Surfaces};
-use stencil_termview::Mark;
+use stencil_termview::{BarEnd, Mark};
 use stencil_ui::{
 	Event, EventKind, HasUi, NodeId, PointerButton, ScrollBlock, Tag, Ui, color::Rgb8,
 	css::Property, gfx,
@@ -170,6 +170,16 @@ impl Chat {
 			Self::Reader => Some(24.0),
 			Self::Spine => Some(20.0),
 			Self::Console => None,
+		}
+	}
+
+	/// Where the pane's scrollbar ends under this style's dock: beside the
+	/// Reader's composer card, which floats clear of the pane's right edge,
+	/// it runs on to the pane's bottom; the flush docks end it at their top.
+	pub const fn bar_end(self) -> BarEnd {
+		match self {
+			Self::Reader => BarEnd::Pane,
+			Self::Spine | Self::Console => BarEnd::Dock,
 		}
 	}
 

@@ -195,6 +195,7 @@ impl Views {
 		let screen = term.screen();
 		let surfaces = screen.surfaces();
 		grid.set_underlap(cx.chat.underlap());
+		grid.set_bar_end(cx.chat.bar_end());
 		let mut changed = false;
 		let mut at = 0;
 		while at < self.mounted.len() {
