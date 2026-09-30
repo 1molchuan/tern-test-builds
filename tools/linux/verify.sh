@@ -11,13 +11,21 @@
 #      wgpu on lavapipe) into OUT_DIR/headless;
 #   3. starts a headless Weston (pixman renderer, --debug for the
 #      screenshooter), launches `tern` on it with a control socket, opens a
-#      second tab (which opens a second window), shoots both windows through
-#      the control channel into OUT_DIR/live and the whole compositor with
-#      weston-screenshooter into OUT_DIR/weston-*.png;
-#   4. clicks the windows' own maximize and minimize controls (Weston grants
-#      no server-side decorations) and screenshots the result
-#      (OUT_DIR/live/main-maximized.png, OUT_DIR/weston-maximized.png);
-#   5. writes the logs (build, weston, tern, the windows' state) to OUT_DIR.
+#      second tab (which opens a second window), lifts the first window's
+#      sign-in gate (`account signed-in`) so its glass shows, shoots both
+#      windows through the control channel into OUT_DIR/live and the whole
+#      compositor with weston-screenshooter into OUT_DIR/weston-*.png:
+#      Weston grants no server-side decorations, so the windows carry the
+#      host's client-side frame (shadow outside, rounded corners) over the
+#      desktop pattern their translucent glass shows through. Headless
+#      Weston has no seat and activates no window, so every shadow is
+#      libadwaita's lighter inactive one;
+#   4. clicks the windows' own maximize and minimize controls and
+#      screenshots the result (OUT_DIR/live/main-maximized.png,
+#      OUT_DIR/weston-maximized.png: square, no shadow);
+#   5. writes the logs (build, weston, tern, the windows' state, and the
+#      decoration, frame and blur requests of the protocol log in
+#      wayland.log) to OUT_DIR.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -58,7 +66,8 @@ weston --backend=headless --renderer=pixman --width=1920 --height=1200 \
 	--socket=wayland-tern --shell=desktop --idle-time=0 --debug --log="$out/weston.log" &
 weston_pid=$!
 cleanup() {
-	kill "${tern_pid:-}" "$weston_pid" 2>/dev/null || true
+	pkill -f "$tern --control" 2>/dev/null || true
+	kill "$weston_pid" 2>/dev/null || true
 	pkill -f "tern daemon" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -70,8 +79,12 @@ done
 export WAYLAND_DISPLAY=wayland-tern
 
 echo "== tern on weston"
-"$tern" --control /tmp/tern.sock --out "$out/live" >"$out/tern.log" 2>&1 &
-tern_pid=$!
+# The protocol log (stderr) keeps only the window-management requests and
+# events; everything else goes to tern.log.
+WAYLAND_DEBUG=1 "$tern" --control /tmp/tern.sock --out "$out/live" 2> >(
+	grep --line-buffered -E 'decoration|set_window_geometry|subsurface|set_input_region|background_effect|xdg_toplevel#[0-9]+\.configure' \
+		>"$out/wayland.log"
+) >"$out/tern.log" &
 for _ in $(seq 300); do
 	[[ -S /tmp/tern.sock ]] && break
 	sleep 0.1
@@ -84,6 +97,8 @@ ready
 tab new
 wait 2000
 target main
+account signed-in
+wait 500
 ready
 shot main-window
 state
