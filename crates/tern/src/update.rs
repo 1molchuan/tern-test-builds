@@ -313,8 +313,13 @@ impl Install {
 		let probe = self
 			.dir
 			.join(format!(".tern-update-probe-{}", std::process::id()));
-		File::create(&probe)
-			.map_err(|e| format!("Tern can't update itself in {}: {e}", self.dir.display()))?;
+		File::create(&probe).map_err(|e| {
+			if self.bundle.is_some() {
+				String::from("Move Tern to the Applications folder to keep it up to date.")
+			} else {
+				format!("Tern can't update itself in {}: {e}", self.dir.display())
+			}
+		})?;
 		let _ = fs::remove_file(&probe);
 		Ok(())
 	}
@@ -438,7 +443,9 @@ fn staged_bundle(root: &Path) -> Result<PathBuf, String> {
 		.map_err(|e| e.to_string())?
 		.flatten()
 		.map(|e| e.path())
-		.find(|p| p.extension().is_some_and(|e| e == "app") && p.join("Contents/MacOS/tern").is_file())
+		.find(|p| {
+			p.extension().is_some_and(|e| e == "app") && p.join("Contents/MacOS/tern").is_file()
+		})
 		.ok_or_else(|| String::from("The update holds no app bundle."))
 }
 
@@ -895,10 +902,19 @@ fn check(
 	emit: &mut impl FnMut(Status),
 ) -> Status {
 	emit(Status::Checking);
-	// Another window is checking: its outcome is this one's.
-	let Some(_lock) = store.try_check_lock() else {
-		let _wait = store.check_lock();
-		return settled(store, install, &store.load());
+	let before = store.load().checked;
+	// Another window is checking (or a process forked meanwhile holds the
+	// lock for a moment): once it lets go, its outcome is this one's, if
+	// it had one.
+	let _lock = if let Some(lock) = store.try_check_lock() {
+		Some(lock)
+	} else {
+		let lock = store.check_lock();
+		let shared = store.load();
+		if shared.checked != before {
+			return settled(store, install, &shared);
+		}
+		lock
 	};
 	match fetch(base, access, install, store, emit) {
 		Ok(()) => settled(store, install, &store.load()),
