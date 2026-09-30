@@ -1,0 +1,135 @@
+name: Tern
+
+# Builds Tern for every platform omp ships on (macOS, Linux glibc and musl,
+# Windows; arm64 and x86_64 each) on every main push touching the Rust
+# workspace, and publishes the eight packages as one build to
+# build.stencil.so (tools/build/upload.sh), where granted Stencil accounts
+# download them.
+on:
+   push:
+      branches: [main]
+      paths:
+         - "crates/**"
+         - "vendor/**"
+         - "assets/**"
+         - "Cargo.toml"
+         - "Cargo.lock"
+         - "rust-toolchain.toml"
+         - ".cargo/**"
+         - ".github/workflows/tern.yml"
+         - "tools/build/**"
+   workflow_dispatch:
+
+permissions:
+   contents: read
+
+concurrency:
+   group: tern-${{ github.ref }}
+   cancel-in-progress: true
+
+defaults:
+   run:
+      shell: bash
+
+jobs:
+   version:
+      runs-on: ubuntu-24.04
+      outputs:
+         version: ${{ steps.version.outputs.version }}
+      steps:
+         - uses: actions/checkout@v4
+         - id: version
+           run: |
+              python3 -c 'import tomllib; print("version=" + tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])' >>"$GITHUB_OUTPUT"
+
+   build:
+      name: Build ${{ matrix.target }}
+      needs: version
+      strategy:
+         fail-fast: false
+         matrix:
+            include:
+               - { target: macos-arm64, os: macos-15 }
+               # Cross-built on Apple silicon; `tern bundle` runs under Rosetta.
+               - { target: macos-x86_64, os: macos-15 }
+               # Ubuntu 22.04's glibc 2.35 keeps the binaries running on older distros.
+               - { target: linux-x86_64, os: ubuntu-22.04 }
+               - { target: linux-arm64, os: ubuntu-22.04-arm }
+               # Built in an alpine container of the runner's arch.
+               - { target: linux-musl-x86_64, os: ubuntu-24.04 }
+               - { target: linux-musl-arm64, os: ubuntu-24.04-arm }
+               - { target: windows-x86_64, os: windows-2025 }
+               - { target: windows-arm64, os: windows-11-arm }
+      runs-on: ${{ matrix.os }}
+      steps:
+         - uses: actions/checkout@v4
+
+         # Only the build's LFS files: fonts (assets/) and the crates' icons.
+         # `lfs: true` would also fetch research/'s ~10k objects.
+         - name: Fetch LFS assets
+           run: git lfs pull --include "assets/**,crates/**"
+
+         # .cargo/config.toml links aarch64-apple-darwin with
+         # /opt/homebrew/bin/ld64.lld.
+         - name: Install lld
+           if: runner.os == 'macOS'
+           run: brew install lld
+
+         - name: Install OpenSSL headers
+           if: startsWith(matrix.target, 'linux-') && !startsWith(matrix.target, 'linux-musl-')
+           run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+
+         # The pinned nightly, components and targets of rust-toolchain.toml
+         # (musl legs install it inside their container).
+         - name: Install Rust
+           if: ${{ !startsWith(matrix.target, 'linux-musl-') }}
+           run: rustup toolchain install
+
+         - uses: Swatinem/rust-cache@v2
+           if: ${{ !startsWith(matrix.target, 'linux-musl-') }}
+           with:
+              key: ${{ matrix.target }}
+
+         - name: Build and package
+           id: package
+           run: |
+              artifact=$(tools/build/package-tern.sh "${{ matrix.target }}" "${{ needs.version.outputs.version }}" dist | tail -n 1)
+              echo "path=$artifact" >>"$GITHUB_OUTPUT"
+
+         - uses: actions/upload-artifact@v4
+           with:
+              name: tern-${{ matrix.target }}
+              path: ${{ steps.package.outputs.path }}
+              if-no-files-found: error
+              compression-level: 0
+
+   publish:
+      name: Publish to build.stencil.so
+      needs: [version, build]
+      runs-on: ubuntu-24.04
+      permissions:
+         contents: read
+         # The OIDC token build.stencil.so authenticates publishes with.
+         id-token: write
+      steps:
+         - uses: actions/checkout@v4
+
+         - uses: actions/download-artifact@v4
+           with:
+              pattern: tern-*
+              path: dist
+              merge-multiple: true
+
+         # Tern-<version>-<platform>-<arch>.<ext>: the platform may hold a
+         # dash (linux-musl), the arch does not.
+         - name: Upload
+           run: |
+              version="${{ needs.version.outputs.version }}"
+              specs=()
+              for file in dist/Tern-"$version"-*; do
+                 target=${file#dist/Tern-"$version"-}
+                 target=${target%.zip}
+                 target=${target%.tar.gz}
+                 specs+=("$file:${target%-*}:${target##*-}")
+              done
+              tools/build/upload.sh tern "$version" "${specs[@]}"
