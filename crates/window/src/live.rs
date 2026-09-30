@@ -442,7 +442,9 @@ impl<D: crate::Doc> DocWindow<D> {
 				},
 				Wait::Answer(call) if self.live.answer.as_ref().is_some_and(|(id, _)| *id == call) => {
 					if let Some((_, result)) = self.live.answer.take() {
-						let _ = busy.reply.send(control::reply(result.map(|a| Some(webcall::answer_json(a)))));
+						let _ = busy
+							.reply
+							.send(control::reply(result.map(|a| Some(webcall::answer_json(a)))));
 					}
 					return None;
 				},
@@ -829,7 +831,9 @@ impl<D: crate::Doc> DocWindow<D> {
 					return done(Err(synth::drop_rejected(pos)));
 				};
 				if *hold {
-					return done(Ok(Some(json!({ "at": at, "op": scenario::drop_op_name(op), "held": true }))));
+					return done(Ok(Some(
+						json!({ "at": at, "op": scenario::drop_op_name(op), "held": true }),
+					)));
 				}
 				self.inject(host, Event::Drop { pos, data: data.clone(), op });
 				done(Ok(Some(json!({ "at": at, "op": scenario::drop_op_name(op) }))))
@@ -984,7 +988,9 @@ impl<D: crate::Doc> DocWindow<D> {
 			.map(String::from)
 			.or_else(|| synth::key_text(key, mods))
 			.unwrap_or_default();
-		let down = Event::Key { key, chars: chars.clone(), mods, repeat: false, down: true };
+		let (code, unshifted) = platform::us_physical(key);
+		let down =
+			Event::Key { key, code, unshifted, chars: chars.clone(), mods, repeat: false, down: true };
 		let handled = self.inject(host, down);
 		let field = self.doc.ui().input.caret.is_some();
 		let command = synth::edit_command(key, mods);
@@ -1011,7 +1017,15 @@ impl<D: crate::Doc> DocWindow<D> {
 				None => {},
 			}
 		}
-		self.inject(host, Event::Key { key, chars, mods, repeat: false, down: false });
+		self.inject(host, Event::Key {
+			key,
+			code,
+			unshifted,
+			chars,
+			mods,
+			repeat: false,
+			down: false,
+		});
 	}
 
 	/// `shot <name>`: brings the document up to date and renders it at the

@@ -592,14 +592,13 @@ fn escape<A: EditorHost>(app: &mut A, id: u64, slot: u32) -> bool {
 /// Keys the text system has no command for: the editor chords of
 /// [`crate::keys`].
 fn keydown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(press) = ev.key_press() else {
 		return;
 	};
-	let mods = ev.mods;
-	if app.keeps(&key, mods) {
+	if app.keeps(&press) {
 		return;
 	}
-	let Some(c) = app.chord(&key, mods) else {
+	let Some(c) = app.chord(&press) else {
 		return;
 	};
 	if c == Chord::Escape {

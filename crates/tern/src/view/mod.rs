@@ -508,8 +508,8 @@ impl TermHost for Tern {
 		menus::pane_menu(self, id, x, y, selected);
 	}
 
-	fn grid_keeps(&self, key: &stencil_ui::Key, mods: stencil_ui::Modifiers) -> bool {
-		keys::kept(self, key, mods)
+	fn grid_keeps(&self, press: &stencil_ui::KeyPress) -> bool {
+		composer::takes(self, &press.key, press.mods) || keys::kept(self, press)
 	}
 
 	fn grid_text(&mut self, _id: u64, text: &str) -> bool {

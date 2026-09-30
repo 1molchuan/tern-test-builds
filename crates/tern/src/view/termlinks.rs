@@ -159,14 +159,11 @@ struct Shown {
 	n:    u8,
 }
 
-/// Whether `mods` hold the link modifier: ⌘ on Apple systems, else Ctrl
-/// (the grid's own for URLs).
+/// Whether `mods` hold the link modifier (the grid's own for URLs): the
+/// platform's shortcut key, ⌘ on Apple systems, else Ctrl (which PC hosts
+/// report as `meta`).
 const fn link_mod(mods: Modifiers) -> bool {
-	if cfg!(any(target_os = "macos", target_os = "ios")) {
-		mods.meta
-	} else {
-		mods.ctrl
-	}
+	mods.meta
 }
 
 /// Mounts pane `pane`'s underline into its body and listens there.

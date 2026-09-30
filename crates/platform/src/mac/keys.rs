@@ -3,96 +3,7 @@
 //! page. Printable characters map to the US ANSI layout's keys (the physical
 //! key the DOM `code` reports), whatever layout is active.
 
-use crate::{Key, conventions, input::vk};
-
-/// The US ANSI layout's printable keys: the character typed without and
-/// with Shift, and the key's `kVK_ANSI_*` code.
-const ANSI: [(char, char, u16); 47] = [
-	('a', 'A', 0x00),
-	('s', 'S', 0x01),
-	('d', 'D', 0x02),
-	('f', 'F', 0x03),
-	('h', 'H', 0x04),
-	('g', 'G', 0x05),
-	('z', 'Z', 0x06),
-	('x', 'X', 0x07),
-	('c', 'C', 0x08),
-	('v', 'V', 0x09),
-	('b', 'B', 0x0b),
-	('q', 'Q', 0x0c),
-	('w', 'W', 0x0d),
-	('e', 'E', 0x0e),
-	('r', 'R', 0x0f),
-	('y', 'Y', 0x10),
-	('t', 'T', 0x11),
-	('1', '!', 0x12),
-	('2', '@', 0x13),
-	('3', '#', 0x14),
-	('4', '$', 0x15),
-	('6', '^', 0x16),
-	('5', '%', 0x17),
-	('=', '+', 0x18),
-	('9', '(', 0x19),
-	('7', '&', 0x1a),
-	('-', '_', 0x1b),
-	('8', '*', 0x1c),
-	('0', ')', 0x1d),
-	(']', '}', 0x1e),
-	('o', 'O', 0x1f),
-	('u', 'U', 0x20),
-	('[', '{', 0x21),
-	('i', 'I', 0x22),
-	('p', 'P', 0x23),
-	('l', 'L', 0x25),
-	('j', 'J', 0x26),
-	('\'', '"', 0x27),
-	('k', 'K', 0x28),
-	(';', ':', 0x29),
-	('\\', '|', 0x2a),
-	(',', '<', 0x2b),
-	('/', '?', 0x2c),
-	('n', 'N', 0x2d),
-	('m', 'M', 0x2e),
-	('.', '>', 0x2f),
-	('`', '~', 0x32),
-];
-
-/// DOM `code`s of the punctuation keys, by the unshifted character they
-/// type ([`ANSI`]).
-const PUNCTUATION_CODES: [(&str, char); 11] = [
-	("Minus", '-'),
-	("Equal", '='),
-	("BracketLeft", '['),
-	("BracketRight", ']'),
-	("Backslash", '\\'),
-	("Semicolon", ';'),
-	("Quote", '\''),
-	("Comma", ','),
-	("Period", '.'),
-	("Slash", '/'),
-	("Backquote", '`'),
-];
-
-/// The keypad's DOM `code`s, their `kVK_ANSI_Keypad*` codes and characters.
-const KEYPAD: [(&str, u16, char); 17] = [
-	("Numpad0", 0x52, '0'),
-	("Numpad1", 0x53, '1'),
-	("Numpad2", 0x54, '2'),
-	("Numpad3", 0x55, '3'),
-	("Numpad4", 0x56, '4'),
-	("Numpad5", 0x57, '5'),
-	("Numpad6", 0x58, '6'),
-	("Numpad7", 0x59, '7'),
-	("Numpad8", 0x5b, '8'),
-	("Numpad9", 0x5c, '9'),
-	("NumpadDecimal", 0x41, '.'),
-	("NumpadMultiply", 0x43, '*'),
-	("NumpadAdd", 0x45, '+'),
-	("NumpadDivide", 0x4b, '/'),
-	("NumpadSubtract", 0x4e, '-'),
-	("NumpadEqual", 0x51, '='),
-	("NumpadEnter", vk::KEYPAD_ENTER, '\u{3}'),
-];
+use crate::{Key, conventions, input::vk, keycodes};
 
 /// A modifier key: its `flagsChanged:` event sets or clears this flag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,7 +83,8 @@ pub fn stroke(key: &str, code: Option<&str>, text: Option<&str>) -> Result<Strok
 		.or_else(|| single(key).map(|ch| Stroke::new(ansi_code(ch).unwrap_or(vk::UNKNOWN), Some(ch))))
 		.ok_or_else(|| format!("unknown key {key:?}"))?;
 	if let Some(code) = code {
-		let (at, keypad) = physical(code).ok_or_else(|| format!("unknown key code {code:?}"))?;
+		let (at, keypad) =
+			keycodes::from_dom(code).ok_or_else(|| format!("unknown key code {code:?}"))?;
 		stroke.code = at;
 		stroke.keypad |= keypad;
 	}
@@ -194,10 +106,7 @@ fn ansi_code(ch: char) -> Option<u16> {
 	if ch == ' ' {
 		return Some(vk::SPACE);
 	}
-	ANSI
-		.iter()
-		.find(|(plain, shifted, _)| *plain == ch || *shifted == ch)
-		.map(|(_, _, code)| *code)
+	vk::ansi_key(ch).map(|(code, _)| code)
 }
 
 /// The stroke of a named DOM key (`Enter`, `ArrowLeft`, `Shift`, `F5`);
@@ -236,40 +145,6 @@ fn named(key: &str, code: Option<&str>) -> Option<Stroke> {
 			Stroke::new(code, conventions::function_key_characters(n)).function()
 		},
 	})
-}
-
-/// The virtual key code at DOM `code` and whether it is on the keypad.
-fn physical(code: &str) -> Option<(u16, bool)> {
-	if let Some((_, at, _)) = KEYPAD.iter().find(|(name, ..)| *name == code) {
-		return Some((*at, true));
-	}
-	let letter = code
-		.strip_prefix("Key")
-		.or_else(|| code.strip_prefix("Digit"))
-		.and_then(single)
-		.map(|ch| ch.to_ascii_lowercase());
-	let punctuation = PUNCTUATION_CODES
-		.iter()
-		.find(|(name, _)| *name == code)
-		.map(|(_, ch)| *ch);
-	if let Some(ch) = letter.or(punctuation) {
-		return ansi_code(ch).map(|at| (at, false));
-	}
-	let at = match code {
-		"Space" => vk::SPACE,
-		"ShiftLeft" => vk::SHIFT,
-		"ShiftRight" => vk::RIGHT_SHIFT,
-		"ControlLeft" => vk::CONTROL,
-		"ControlRight" => vk::RIGHT_CONTROL,
-		"AltLeft" => vk::OPTION,
-		"AltRight" => vk::RIGHT_OPTION,
-		"MetaLeft" | "OSLeft" => vk::COMMAND,
-		"MetaRight" | "OSRight" => vk::RIGHT_COMMAND,
-		"IntlBackslash" => 0x0a,
-		"NumLock" => 0x47,
-		other => named(other, None)?.code,
-	};
-	Some((at, false))
 }
 
 #[cfg(test)]

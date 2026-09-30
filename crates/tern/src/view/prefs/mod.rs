@@ -14,7 +14,8 @@
 //! interface style, program colours;
 //! [`appearance`]), Terminal (native program surfaces, the native prompt and
 //! its style picker with rendered samples ([`prompt`]), the built-in profile),
-//! Keyboard (every shortcut, read off the bindings; [`keyboard`]), Sessions
+//! Keyboard (every command's shortcuts, to unbind, record or reset;
+//! [`keyboard`]), Sessions
 //! (the daemon, what reconnects at launch), Hosts (remote hosts and pinned
 //! host keys; [`hosts`]) and Advanced (`settings.json`, the config
 //! directory, omp's folder). The nav's search finds settings
@@ -148,8 +149,9 @@ impl kit::Page for Page {
 				"How programs and the shell's prompt draw, and the profile Tern is built with."
 			},
 			Self::Keyboard => {
-				"Every shortcut, with the ⌃⇧ chord and the macOS one where both work. Search \
-				 finds a command by name or by its keys."
+				"Every command and its shortcuts, the ⌃⇧ chord and the macOS one where both \
+				 work. Hover a row: + records a shortcut, × on a chord removes it. Search finds a \
+				 command by name or by its keys."
 			},
 			Self::Sessions => {
 				"A session daemon owns every program, so closing a window only disconnects it. It \

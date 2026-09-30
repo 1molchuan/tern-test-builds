@@ -202,7 +202,12 @@ fn images_without_a_host_or_pixels_show_their_alt_text() {
 
 /// Presses `key` on the focused node.
 fn press(app: &mut App, key: Key) {
-	let event = InputEvent::KeyDown { key, mods: Modifiers::default(), repeat: false };
+	let event = InputEvent::KeyDown {
+		key,
+		mods: Modifiers::default(),
+		repeat: false,
+		physical: Default::default(),
+	};
 	Ui::handle_input(app, |app| &mut app.ui, event);
 }
 

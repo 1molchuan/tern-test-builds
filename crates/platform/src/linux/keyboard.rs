@@ -17,7 +17,7 @@ use xkbcommon_dl::{
 	xkb_state, xkb_state_component, xkbcommon_compose_option, xkbcommon_option,
 };
 
-use crate::{Key, conventions, conventions::Held, input::vk};
+use crate::{Key, conventions, conventions::Held, input::vk, keycodes};
 
 /// Offset of xkb key codes over evdev codes.
 const EVDEV_OFFSET: u32 = 8;
@@ -183,6 +183,21 @@ impl Keyboard {
 		if let Some(key) = named(self.sym(code)) {
 			return key;
 		}
+		self
+			.level_char(code, u32::from(held.shift))
+			.map_or_else(|| Key::Other(virtual_key(code).unwrap_or(vk::UNKNOWN)), Key::Char)
+	}
+
+	/// What evdev key `code` types with no modifier held in the current
+	/// layout: the printable character of its level-0 key symbol (`None`
+	/// for keys typing no character, dead keys included).
+	pub fn unshifted(&self, code: u32) -> Option<char> {
+		self.level_char(code, 0)
+	}
+
+	/// The printable character of evdev key `code`'s first key symbol at
+	/// shift level `level` of the current layout.
+	fn level_char(&self, code: u32, level: u32) -> Option<char> {
 		let keycode = code + EVDEV_OFFSET;
 		// SAFETY: `state` is live; any code is accepted.
 		let layout = unsafe { (self.lib.xkb_state_key_get_layout)(self.state.as_ptr(), keycode) };
@@ -194,15 +209,14 @@ impl Keyboard {
 				self.keymap.as_ptr(),
 				keycode,
 				layout,
-				u32::from(held.shift),
+				level,
 				&mut syms,
 			)
 		};
-		let base = (count > 0 && !syms.is_null())
+		(count > 0 && !syms.is_null())
 			// SAFETY: `count` > 0 symbols live at `syms`.
 			.then(|| unsafe { *syms })
-			.and_then(|sym| self.printable(sym));
-		base.map_or_else(|| Key::Other(virtual_key(code)), Key::Char)
+			.and_then(|sym| self.printable(sym))
 	}
 
 	/// `NSEvent.characters` of evdev key `code`: what it types with every
@@ -377,28 +391,11 @@ const fn named(sym: xkb_keysym_t) -> Option<Key> {
 	})
 }
 
-/// The `kVK_*` code of evdev key `code` (`linux/input-event-codes.h`),
-/// for keys without a logical [`Key`]. Ctrl and the Super key swap roles
-/// like the modifiers do (Ctrl is the shortcut key).
-const fn virtual_key(code: u32) -> u16 {
-	match code {
-		29 => vk::COMMAND,
-		97 => vk::RIGHT_COMMAND,
-		42 => vk::SHIFT,
-		54 => vk::RIGHT_SHIFT,
-		56 => vk::OPTION,
-		100 => vk::RIGHT_OPTION,
-		125 => vk::CONTROL,
-		126 => vk::RIGHT_CONTROL,
-		58 => vk::CAPS_LOCK,
-		127 => vk::CONTEXT_MENU,
-		110 | 138 => vk::HELP,
-		59..=68 => vk::FUNCTION_KEYS[(code - 59) as usize],
-		87 => vk::F11,
-		88 => vk::F12,
-		183..=190 => vk::FUNCTION_KEYS[(code - 183 + 12) as usize],
-		_ => vk::UNKNOWN,
-	}
+/// The `kVK_*` code of the physical key at evdev key `code`
+/// (`linux/input-event-codes.h`), whatever the layout. Ctrl and the Super
+/// key swap roles like the modifiers do (Ctrl is the shortcut key).
+pub fn virtual_key(code: u32) -> Option<u16> {
+	keycodes::from_evdev(code).map(keycodes::pc_roles)
 }
 
 #[cfg(test)]
@@ -407,13 +404,24 @@ mod tests {
 
 	#[test]
 	fn modifier_and_function_codes_map_like_the_pc_hosts() {
-		assert_eq!(virtual_key(29), vk::COMMAND, "left Ctrl is the shortcut key");
-		assert_eq!(virtual_key(125), vk::CONTROL, "Super plays macOS Control");
-		assert_eq!(virtual_key(59), vk::F1);
-		assert_eq!(virtual_key(88), vk::F12);
-		assert_eq!(virtual_key(183), vk::F13);
-		assert_eq!(virtual_key(190), vk::F20);
-		assert_eq!(virtual_key(1_000), vk::UNKNOWN);
+		assert_eq!(virtual_key(29), Some(vk::COMMAND), "left Ctrl is the shortcut key");
+		assert_eq!(virtual_key(125), Some(vk::CONTROL), "Super plays macOS Control");
+		assert_eq!(virtual_key(59), Some(vk::F1));
+		assert_eq!(virtual_key(88), Some(vk::F12));
+		assert_eq!(virtual_key(183), Some(vk::F13));
+		assert_eq!(virtual_key(190), Some(vk::F20));
+		assert_eq!(virtual_key(1_000), None);
+	}
+
+	#[test]
+	fn main_block_and_keypad_codes_are_physical_positions() {
+		assert_eq!(virtual_key(2), Some(0x12), "KEY_1 is kVK_ANSI_1");
+		assert_eq!(virtual_key(30), Some(0x00), "KEY_A is kVK_ANSI_A");
+		assert_eq!(virtual_key(16), Some(0x0c), "KEY_Q is kVK_ANSI_Q (AZERTY's A)");
+		assert_eq!(virtual_key(86), Some(vk::ISO_SECTION), "KEY_102ND");
+		assert_eq!(virtual_key(79), Some(0x53), "KEY_KP1 is kVK_ANSI_Keypad1");
+		assert_eq!(virtual_key(96), Some(vk::KEYPAD_ENTER));
+		assert_eq!(virtual_key(57), Some(vk::SPACE));
 	}
 
 	#[test]

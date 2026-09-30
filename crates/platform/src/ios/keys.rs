@@ -3,9 +3,10 @@
 //! host reports them.
 
 use crate::{
-	Key,
+	Event, Key, Modifiers,
 	conventions::{self, Held},
 	input::vk,
+	keycodes,
 };
 
 /// `UIKeyboardHIDUsage` values the host names.
@@ -20,14 +21,10 @@ pub mod hid {
 	pub const TAB: isize = 0x2b;
 	/// Space bar.
 	pub const SPACE: isize = 0x2c;
-	/// Caps Lock.
-	pub const CAPS_LOCK: isize = 0x39;
 	/// F1 (F2–F12 follow).
 	pub const F1: isize = 0x3a;
 	/// F12.
 	pub const F12: isize = 0x45;
-	/// Insert (Help on Apple keyboards).
-	pub const INSERT: isize = 0x49;
 	/// Home.
 	pub const HOME: isize = 0x4a;
 	/// Page Up.
@@ -48,32 +45,18 @@ pub mod hid {
 	pub const UP: isize = 0x52;
 	/// Keypad Enter.
 	pub const KEYPAD_ENTER: isize = 0x58;
-	/// Application (context menu).
-	pub const APPLICATION: isize = 0x65;
 	/// F13 (F14–F20 follow).
 	pub const F13: isize = 0x68;
 	/// F20.
 	pub const F20: isize = 0x6f;
-	/// Left Control.
-	pub const LEFT_CONTROL: isize = 0xe0;
-	/// Left Shift.
-	pub const LEFT_SHIFT: isize = 0xe1;
-	/// Left Option.
-	pub const LEFT_ALT: isize = 0xe2;
-	/// Left Command.
-	pub const LEFT_GUI: isize = 0xe3;
-	/// Right Control.
-	pub const RIGHT_CONTROL: isize = 0xe4;
-	/// Right Shift.
-	pub const RIGHT_SHIFT: isize = 0xe5;
 	/// Right Option.
 	pub const RIGHT_ALT: isize = 0xe6;
-	/// Right Command.
-	pub const RIGHT_GUI: isize = 0xe7;
 }
 
 /// `UIKeyModifierFlags` bits.
 mod flag {
+	/// Caps Lock.
+	pub const ALPHA_SHIFT: isize = 1 << 16;
 	/// Shift.
 	pub const SHIFT: isize = 1 << 17;
 	/// Control.
@@ -82,6 +65,26 @@ mod flag {
 	pub const ALTERNATE: isize = 1 << 19;
 	/// Command.
 	pub const COMMAND: isize = 1 << 20;
+}
+
+/// A key as [`Event::Key`] reports it, apart from its characters and
+/// modifiers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stroke {
+	/// The logical key.
+	pub key:       Key,
+	/// The physical key's `kVK_*` code.
+	pub code:      Option<u16>,
+	/// What the key types with no modifier held, when known.
+	pub unshifted: Option<char>,
+}
+
+impl Stroke {
+	/// The key going down or up, typing `chars` with `mods` held.
+	pub const fn event(self, chars: String, mods: Modifiers, down: bool) -> Event {
+		let Self { key, code, unshifted } = self;
+		Event::Key { key, code, unshifted, chars, mods, repeat: false, down }
+	}
 }
 
 /// Physical modifiers of `UIKeyModifierFlags`.
@@ -116,7 +119,7 @@ pub fn key(usage: isize, unmodified: &str, shift: bool) -> Key {
 		hid::PAGE_DOWN => Key::PageDown,
 		hid::SPACE => Key::Space,
 		_ => printable(unmodified).map_or_else(
-			|| Key::Other(virtual_key(usage)),
+			|| Key::Other(virtual_key(usage).unwrap_or(vk::UNKNOWN)),
 			|ch| {
 				if shift && ch.is_lowercase() {
 					Key::Char(ch.to_uppercase().next().unwrap_or(ch))
@@ -126,6 +129,17 @@ pub fn key(usage: isize, unmodified: &str, shift: bool) -> Key {
 			},
 		),
 	}
+}
+
+/// What the key types with no modifier held, from its
+/// `charactersIgnoringModifiers` `unmodified` under `UIKeyModifierFlags`
+/// `flags`: that applies Shift (and Caps Lock), so it is known only while
+/// neither is on.
+pub fn unshifted(unmodified: &str, flags: isize) -> Option<char> {
+	if flags & (flag::SHIFT | flag::ALPHA_SHIFT) != 0 {
+		return None;
+	}
+	printable(unmodified)
 }
 
 /// `NSEvent.characters` of a press of `key` that typed `typed`
@@ -145,25 +159,10 @@ pub const fn is_right_alt(usage: isize) -> bool {
 	usage == hid::RIGHT_ALT
 }
 
-/// The `kVK_*` code of a key without a logical [`Key`].
-const fn virtual_key(usage: isize) -> u16 {
-	match usage {
-		hid::LEFT_SHIFT => vk::SHIFT,
-		hid::RIGHT_SHIFT => vk::RIGHT_SHIFT,
-		hid::LEFT_CONTROL => vk::CONTROL,
-		hid::RIGHT_CONTROL => vk::RIGHT_CONTROL,
-		hid::LEFT_ALT => vk::OPTION,
-		hid::RIGHT_ALT => vk::RIGHT_OPTION,
-		hid::LEFT_GUI => vk::COMMAND,
-		hid::RIGHT_GUI => vk::RIGHT_COMMAND,
-		hid::CAPS_LOCK => vk::CAPS_LOCK,
-		hid::INSERT => vk::HELP,
-		hid::APPLICATION => vk::CONTEXT_MENU,
-		_ => match function_number(usage) {
-			Some(n) => vk::FUNCTION_KEYS[n as usize - 1],
-			None => vk::UNKNOWN,
-		},
-	}
+/// The `kVK_*` code of the physical key at HID usage `usage`, whatever the
+/// layout.
+pub fn virtual_key(usage: isize) -> Option<u16> {
+	keycodes::from_hid(u32::try_from(usage).ok()?)
 }
 
 /// The F-key number (1–20) of HID usage `usage`.
@@ -199,10 +198,30 @@ mod tests {
 		assert_eq!(key(0x04, "a", false), Key::Char('a'));
 		// Shift applies to letters like AppKit's `charactersIgnoringModifiers`.
 		assert_eq!(key(0x1d, "z", true), Key::Char('Z'));
-		assert_eq!(key(hid::LEFT_GUI, "", false), Key::Other(vk::COMMAND));
+		assert_eq!(key(0xe3, "", false), Key::Other(vk::COMMAND), "left Command");
 		assert_eq!(key(hid::F1 + 4, "\u{f708}", false), Key::Other(vk::F5));
 		assert_eq!(key(hid::F13 + 7, "", false), Key::Other(vk::F20));
 		assert_eq!(key(0x99, "", false), Key::Other(vk::UNKNOWN));
+	}
+
+	#[test]
+	fn physical_codes_follow_the_hid_position() {
+		assert_eq!(virtual_key(0x04), Some(0x00), "A");
+		assert_eq!(virtual_key(0x1e), Some(0x12), "main-row 1");
+		assert_eq!(virtual_key(0x59), Some(0x53), "keypad 1");
+		assert_eq!(virtual_key(0x64), Some(vk::ISO_SECTION));
+		assert_eq!(virtual_key(0xe0), Some(vk::CONTROL), "left Control");
+		assert_eq!(virtual_key(-1), None);
+	}
+
+	#[test]
+	fn unshifted_is_known_only_without_shift() {
+		assert_eq!(unshifted("a", 0), Some('a'));
+		assert_eq!(unshifted("a", flag::COMMAND), Some('a'));
+		assert_eq!(unshifted("A", flag::SHIFT), None);
+		assert_eq!(unshifted("A", flag::ALPHA_SHIFT), None);
+		assert_eq!(unshifted("\u{f700}", 0), None, "private-use arrow character");
+		assert_eq!(unshifted("\r", 0), None);
 	}
 
 	#[test]
@@ -211,6 +230,6 @@ mod tests {
 		assert_eq!(characters(hid::ESCAPE, Key::Escape, "\u{1b}"), "\u{1b}");
 		assert_eq!(characters(hid::UP, Key::Up, "\u{f700}"), "\u{f700}");
 		assert_eq!(characters(hid::F1, Key::Other(vk::F1), ""), "\u{f704}");
-		assert_eq!(characters(hid::LEFT_SHIFT, Key::Other(vk::SHIFT), ""), "");
+		assert_eq!(characters(0xe1, Key::Other(vk::SHIFT), ""), "", "left Shift");
 	}
 }

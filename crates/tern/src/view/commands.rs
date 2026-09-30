@@ -11,7 +11,6 @@
 
 use stencil_icons::Icon;
 use stencil_surface::Chat;
-use stencil_ui::Shortcut;
 
 use super::{
 	Tern, find, fps, hosts, keymap, menus, palette, picker, prefs, stage, theme_picker, vtabs,
@@ -718,17 +717,12 @@ impl Command {
 	/// The keycaps of the chord shown for it (the keymap's first), empty
 	/// when no key runs it.
 	pub fn keys(self) -> Vec<&'static str> {
-		let keymap = keymap::current();
-		keymap
-			.keys(&keymap::Action::Run(self))
-			.next()
-			.map(Shortcut::caps)
-			.unwrap_or_default()
+		keymap::shown_caps(&keymap::Action::Run(self))
 	}
 
 	/// Tooltip: the label and its shortcut (`Split right  ⌃⇧↵`).
 	pub fn title(self) -> String {
-		let keys = self.keys().concat();
+		let keys = self.shortcut();
 		if keys.is_empty() {
 			self.label().to_owned()
 		} else {
@@ -736,9 +730,10 @@ impl Command {
 		}
 	}
 
-	/// Menu sub-label: the shortcut's keycaps run together.
+	/// Menu sub-label: the shortcut as one label (`⌃⇧↵`, `Ctrl+Shift+Enter`
+	/// on PCs).
 	pub fn shortcut(self) -> String {
-		self.keys().concat()
+		keymap::shown_label(&keymap::Action::Run(self))
 	}
 
 	/// Palette icon.

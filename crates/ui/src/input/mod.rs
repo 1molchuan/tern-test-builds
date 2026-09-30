@@ -74,12 +74,12 @@ mod touch;
 use std::collections::VecDeque;
 
 pub(crate) use assist::perform as perform_action;
-pub(crate) use select::Bounds;
 pub use drag::{Blob, DragData, DragImage, DragKinds, DragOps, DragOut, DropOp};
 pub use edit::{AccessibleText, BeforeInput, EditContext, MAX_ACCESSIBLE_TEXT};
 pub use momentum::{FLING_DECAY, FLING_MIN, FLING_STOP, RUBBER_BAND, SPRING_RATE};
 pub use scroll::{ScrollBehavior, ScrollBlock};
-pub use shortcut::{Shortcut, ShortcutError};
+pub(crate) use select::Bounds;
+pub use shortcut::{KeyPress, Shortcut, ShortcutError};
 use smallvec::SmallVec;
 pub use swipe::{SWIPE_COMMIT, SWIPE_DECIDE, SWIPE_DISTANCE, SWIPE_FLICK};
 pub use tooltip::{TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS, Tooltip};
@@ -244,6 +244,21 @@ pub struct Modifiers {
 	/// The right Option key is among the held ones (macOS only), for
 	/// terminals that treat one side as Alt and let the other type.
 	pub right_alt: bool,
+}
+
+/// The physical side of a key press, as the host reports it: which key it
+/// was and what it types alone. Shortcuts match through it
+/// ([`Shortcut::pressed`]); the default knows neither.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Physical {
+	/// The key's macOS virtual key code (`kVK_*`): the key at that position
+	/// of a US ANSI keyboard, whatever the layout. Every host reports its
+	/// keys as these; `None` when the key has none.
+	pub code:      Option<u16>,
+	/// What the key types with no modifier held on the active layout (`2`
+	/// for the key whose Shift types `@` or `'`); `None` when it types no
+	/// character or the host cannot tell.
+	pub unshifted: Option<char>,
 }
 
 /// Keys the UI distinguishes.
@@ -531,8 +546,8 @@ pub enum InputEvent {
 		momentum: ScrollPhase,
 		mods:     Modifiers,
 	},
-	/// Key pressed (`repeat` for auto-repeat).
-	KeyDown { key: Key, mods: Modifiers, repeat: bool },
+	/// Key pressed (`repeat` for auto-repeat) at `physical`.
+	KeyDown { key: Key, mods: Modifiers, repeat: bool, physical: Physical },
 	/// Key released.
 	KeyUp { key: Key, mods: Modifiers },
 	/// Committed text for the focused field.
@@ -606,6 +621,8 @@ pub struct Event {
 	pub mods:         Modifiers,
 	/// Key for key events.
 	pub key:          Option<Key>,
+	/// The physical key of a `KeyDown`.
+	pub physical:     Physical,
 	/// What the drag carries (drag events).
 	pub kinds:        DragKinds,
 	/// Operations the drag source allows (drag events).
@@ -657,6 +674,7 @@ impl Event {
 				right_alt: false,
 			},
 			key: None,
+			physical: Physical { code: None, unshifted: None },
 			kinds: DragKinds { files: 0, text: false, urls: false },
 			allowed: DragOps::NONE,
 			data: None,
@@ -668,6 +686,13 @@ impl Event {
 			drop_op: None,
 			answered: None,
 		}
+	}
+
+	/// The key press of a key event, for keymap matching
+	/// ([`Shortcut::pressed`]); `None` for other events.
+	pub fn key_press(&self) -> Option<KeyPress> {
+		let key = self.key.clone()?;
+		Some(KeyPress { key, mods: self.mods, physical: self.physical })
 	}
 
 	/// Answers a `DragOver` (HTML `dropEffect` plus `preventDefault`): a drop
@@ -1300,7 +1325,9 @@ fn handle<A: 'static>(
 				mods,
 			})
 		},
-		InputEvent::KeyDown { key, mods, .. } => keys::down(app, ui_of, key, mods),
+		InputEvent::KeyDown { key, mods, physical, .. } => {
+			keys::down(app, ui_of, key, mods, physical)
+		},
 		InputEvent::KeyUp { key, mods } => keys::up(app, ui_of, key, mods),
 		InputEvent::Text(text) => keys::text(app, ui_of, text, false),
 		InputEvent::Paste(text) => keys::text(app, ui_of, text, true),

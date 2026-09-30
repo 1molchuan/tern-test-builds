@@ -1,6 +1,13 @@
 //! What a key press in a focused grid does: encoded for the program, left to
-//! the text input (typing, IME, paste), kept by the app (⌘ chords), copy, or
-//! a page of scrollback.
+//! the text input (typing, IME, paste), kept by the app (⌘ chords, the
+//! Windows/Super key's), copy, or a page of scrollback.
+//!
+//! Presses are read as the physical keys held ([`Keyboard::physical`]). The
+//! PC hosts (Windows, Linux) report Ctrl as [`Modifiers::meta`], the
+//! platform's shortcut key like ⌘, and the Windows/Super key as `ctrl`; a
+//! terminal swaps them back, so Ctrl+C sends `^C` and Ctrl+D, Ctrl+W and
+//! Ctrl+L reach the program, Ctrl+Shift+C / Ctrl+Shift+V copy and paste, and
+//! Super chords stay with the app.
 
 use stencil_term::{Key as TermKey, KeyAction, KeyEvent, Mods, Terminal};
 use stencil_ui::{Key, Modifiers};
@@ -8,12 +15,13 @@ use stencil_ui::{Key, Modifiers};
 /// What a key press in a grid does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
-	/// Left to the app's shortcuts (⌘ chords, keys the host keeps).
+	/// Left to the app's shortcuts (⌘ and Windows/Super chords, keys the
+	/// host keeps).
 	App,
-	/// Left to the platform's text input (typed characters, IME, ⌘V paste),
-	/// which fires `input`.
+	/// Left to the platform's text input (typed characters, IME, ⌘V paste,
+	/// `AltGr` characters on Windows), which fires `input`.
 	Text,
-	/// ⌘C (⌃⇧C off macOS): copy the selection.
+	/// ⌘C (Ctrl+Shift+C on PCs): copy the selection.
 	Copy,
 	/// Encoded and sent to the program.
 	Send(TermKey, Mods),
@@ -24,11 +32,61 @@ pub enum Press {
 	Page(i32),
 }
 
+/// Whose keyboard conventions a key event follows: which physical keys its
+/// [`Modifiers`] stand for, and how `AltGr` arrives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keyboard {
+	/// macOS and iOS: `meta` is ⌘, `ctrl` ⌃; Option types or is Alt
+	/// ([`OptionAsAlt`]).
+	Apple,
+	/// Windows: `meta` is Ctrl, `ctrl` the Windows key; `AltGr` arrives as
+	/// Ctrl+Alt.
+	Windows,
+	/// Linux: `meta` is Ctrl, `ctrl` the Super key; `AltGr` is a level of its
+	/// own (no modifier the grid sees).
+	Linux,
+	/// The web client, whose host picks Apple's or the PC convention per
+	/// browser at run time, out of the app's sight: modifiers are taken as
+	/// reported (`meta` the shortcut key, as on Apple keyboards), Alt is
+	/// always Alt, and Ctrl+Shift+C / V copy and paste.
+	Web,
+}
+
+impl Keyboard {
+	/// This host's.
+	pub const HOST: Self = if cfg!(windows) {
+		Self::Windows
+	} else if cfg!(target_os = "linux") {
+		Self::Linux
+	} else if cfg!(target_arch = "wasm32") {
+		Self::Web
+	} else {
+		Self::Apple
+	};
+
+	/// Whether it reports Ctrl as `meta` and the Windows/Super key as `ctrl`
+	/// (Windows, Linux).
+	pub const fn is_pc(self) -> bool {
+		matches!(self, Self::Windows | Self::Linux)
+	}
+
+	/// `mods` as the physical keys: `ctrl` the Control key, `meta` ⌘ or the
+	/// Windows/Super key. On PCs `ctrl` and `meta` trade places, which also
+	/// turns physical modifiers back into reported ones.
+	pub const fn physical(self, mods: Modifiers) -> Modifiers {
+		if self.is_pc() {
+			Modifiers { ctrl: mods.meta, meta: mods.ctrl, ..mods }
+		} else {
+			mods
+		}
+	}
+}
+
 /// Which Option keys act as Alt on macOS.
 ///
 /// An Option acting as Alt sends the key ESC-prefixed (Meta); the other
-/// types the layout's characters (`@`, `∫`, dead keys). Off macOS, Alt is
-/// always Alt.
+/// types the layout's characters (`@`, `∫`, dead keys). Off Apple keyboards,
+/// Alt is always Alt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptionAsAlt {
 	/// Both Option keys type characters.
@@ -52,10 +110,10 @@ impl OptionAsAlt {
 		}
 	}
 
-	/// Whether the Option key held in `mods` acts as Alt; when both are held
-	/// the right one decides.
-	const fn is_alt(self, mods: Modifiers) -> bool {
-		if !cfg!(any(target_os = "macos", target_os = "ios")) {
+	/// Whether the Option key held in `mods` acts as Alt on `keyboard`; when
+	/// both are held the right one decides.
+	const fn is_alt(self, keyboard: Keyboard, mods: Modifiers) -> bool {
+		if !matches!(keyboard, Keyboard::Apple) {
 			return mods.alt;
 		}
 		mods.alt
@@ -73,9 +131,26 @@ impl OptionAsAlt {
 /// `option` picks which Option key sends Alt+character instead of typing;
 /// Option still modifies control chords and editing keys either way.
 pub fn press(key: &Key, mods: Modifiers, composing: bool, option: OptionAsAlt) -> Press {
-	let m = term_mods(mods);
-	let alt = option.is_alt(mods);
+	press_on(Keyboard::HOST, key, mods, composing, option)
+}
+
+/// [`press`] with `mods` as `keyboard` reports them.
+fn press_on(
+	keyboard: Keyboard,
+	key: &Key,
+	mods: Modifiers,
+	composing: bool,
+	option: OptionAsAlt,
+) -> Press {
+	let alt = option.is_alt(keyboard, mods);
+	let mods = keyboard.physical(mods);
+	let m = encoded(mods);
 	if mods.meta {
+		// The Windows/Super key's chords are all the app's; ⌘ also copies
+		// and edits the line.
+		if keyboard.is_pc() {
+			return Press::App;
+		}
 		return match key {
 			Key::Char('c') if !mods.ctrl && !mods.alt && !mods.shift => Press::Copy,
 			Key::Left if !mods.ctrl && !mods.alt && !mods.shift => Press::Bytes(b"\x01"),
@@ -88,10 +163,14 @@ pub fn press(key: &Key, mods: Modifiers, composing: bool, option: OptionAsAlt) -
 		return Press::Text;
 	}
 	let send = |code| Press::Send(code, m);
-	// Elsewhere ⌃C is SIGINT, so copy and paste are ⌃⇧C / ⌃⇧V.
-	let shifted_clipboard =
-		!cfg!(any(target_os = "macos", target_os = "ios")) && mods.ctrl && mods.shift;
+	// Windows reports AltGr as Ctrl+Alt with the key's own character (`q`
+	// for German AltGr+Q, which types `@`): its characters come as text.
+	let altgr = matches!(keyboard, Keyboard::Windows) && mods.ctrl && mods.alt;
+	// Off Apple keyboards Ctrl+C is SIGINT, so copy and paste are
+	// Ctrl+Shift+C / V.
+	let shifted_clipboard = !matches!(keyboard, Keyboard::Apple) && mods.ctrl && mods.shift;
 	match key {
+		Key::Char(_) if altgr => Press::Text,
 		Key::Char('c' | 'C') if shifted_clipboard => Press::Copy,
 		Key::Char('v' | 'V') if shifted_clipboard => Press::App,
 		Key::Char(c) if mods.ctrl => send(TermKey::Char(*c)),
@@ -135,9 +214,8 @@ pub fn press(key: &Key, mods: Modifiers, composing: bool, option: OptionAsAlt) -
 	}
 }
 
-/// The function key number of a macOS virtual key code, which Apple
-/// keyboards on iOS report too (F1 stays the command palette's).
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+/// The function key number of a macOS virtual key code (`kVK_F2`…), which
+/// every host reports its function keys as (F1 stays the command palette's).
 const fn function_key(code: u16) -> Option<u8> {
 	match code {
 		0x78 => Some(2),
@@ -152,17 +230,6 @@ const fn function_key(code: u16) -> Option<u8> {
 		0x67 => Some(11),
 		0x6f => Some(12),
 		_ => None,
-	}
-}
-
-/// The function key number of a Windows virtual key code (`VK_F1`…`VK_F12`).
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-#[expect(clippy::cast_possible_truncation, reason = "0x70..=0x7b minus 0x6f fits a u8")]
-const fn function_key(code: u16) -> Option<u8> {
-	if cfg!(windows) && code >= 0x70 && code <= 0x7b {
-		Some((code - 0x6f) as u8)
-	} else {
-		None
 	}
 }
 
@@ -185,8 +252,14 @@ pub fn send_key(term: &mut Terminal, key: TermKey, mods: Mods) {
 	});
 }
 
-/// The terminal modifiers of a UI event (⌘ is never encoded).
+/// The terminal modifiers of a UI event: the Shift, Control and Alt keys
+/// held (⌘ and the Windows/Super key are never encoded).
 pub const fn term_mods(mods: Modifiers) -> Mods {
+	encoded(Keyboard::HOST.physical(mods))
+}
+
+/// The terminal modifiers of physical modifiers `mods`.
+const fn encoded(mods: Modifiers) -> Mods {
 	let mut out = Mods::EMPTY;
 	if mods.shift {
 		out.insert(Mods::SHIFT);
@@ -210,9 +283,15 @@ mod tests {
 		Modifiers { shift, ctrl, alt, meta, right_alt: false }
 	}
 
-	/// [`press`] with both Option keys typing characters.
+	/// [`press_on`] an Apple keyboard with both Option keys typing
+	/// characters.
 	fn typing(key: &Key, mods: Modifiers, composing: bool) -> Press {
-		press(key, mods, composing, OptionAsAlt::Off)
+		press_on(Keyboard::Apple, key, mods, composing, OptionAsAlt::Off)
+	}
+
+	/// [`press_on`] an Apple keyboard.
+	fn apple(key: &Key, mods: Modifiers, composing: bool, option: OptionAsAlt) -> Press {
+		press_on(Keyboard::Apple, key, mods, composing, option)
 	}
 
 	const NONE: Modifiers = mods(false, false, false, false);
@@ -241,7 +320,7 @@ mod tests {
 
 	#[test]
 	fn option_as_alt_sends_characters_escape_prefixed() {
-		let both = |key: char, mods| press(&Key::Char(key), mods, false, OptionAsAlt::Both);
+		let both = |key: char, mods| apple(&Key::Char(key), mods, false, OptionAsAlt::Both);
 		assert_eq!(both('b', ALT), Press::Send(TermKey::Char('b'), Mods::ALT));
 		assert_eq!(both('2', ALT), Press::Send(TermKey::Char('2'), Mods::ALT));
 		// Shift stays for letters (`ESC B`); a symbol already carries it.
@@ -249,21 +328,20 @@ mod tests {
 		assert_eq!(both('b', shift_alt), Press::Send(TermKey::Char('b'), Mods::ALT | Mods::SHIFT));
 		assert_eq!(both('@', shift_alt), Press::Send(TermKey::Char('@'), Mods::ALT));
 		assert_eq!(
-			press(&Key::Space, ALT, false, OptionAsAlt::Both),
+			apple(&Key::Space, ALT, false, OptionAsAlt::Both),
 			Press::Send(TermKey::Char(' '), Mods::ALT)
 		);
 		// Composition and ⌘ chords are unaffected.
-		assert_eq!(press(&Key::Char('e'), ALT, true, OptionAsAlt::Both), Press::Text);
+		assert_eq!(apple(&Key::Char('e'), ALT, true, OptionAsAlt::Both), Press::Text);
 		assert_eq!(
-			press(&Key::Char('k'), mods(false, false, true, true), false, OptionAsAlt::Both),
+			apple(&Key::Char('k'), mods(false, false, true, true), false, OptionAsAlt::Both),
 			Press::App
 		);
 	}
 
-	#[cfg(target_os = "macos")]
 	#[test]
 	fn only_the_chosen_option_key_is_alt() {
-		let q = |mods, option| press(&Key::Char('q'), mods, false, option);
+		let q = |mods, option| apple(&Key::Char('q'), mods, false, option);
 		let meta = Press::Send(TermKey::Char('q'), Mods::ALT);
 		assert_eq!(q(ALT, OptionAsAlt::Left), meta);
 		assert_eq!(q(RIGHT_ALT, OptionAsAlt::Left), Press::Text);
@@ -273,7 +351,7 @@ mod tests {
 		assert_eq!(q(ALT, OptionAsAlt::Off), Press::Text);
 		assert_eq!(q(RIGHT_ALT, OptionAsAlt::Off), Press::Text);
 		// A typing Option leaves Space to the text input too (⌥Space).
-		assert_eq!(press(&Key::Space, RIGHT_ALT, false, OptionAsAlt::Left), Press::Text);
+		assert_eq!(apple(&Key::Space, RIGHT_ALT, false, OptionAsAlt::Left), Press::Text);
 	}
 
 	#[test]
@@ -331,14 +409,57 @@ mod tests {
 	}
 
 	#[test]
+	fn pc_ctrl_chords_go_to_the_program_and_ctrl_shift_copies() {
+		// PC hosts report Ctrl as `meta` and the Windows/Super key as `ctrl`.
+		let ctrl = META;
+		let ctrl_shift = mods(true, false, false, true);
+		let win = CTRL;
+		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
+			let on = |key: Key, mods| press_on(keyboard, &key, mods, false, OptionAsAlt::Off);
+			let control = |c| Press::Send(TermKey::Char(c), Mods::CTRL);
+			assert_eq!(on(Key::Char('c'), ctrl), control('c'), "{keyboard:?}");
+			assert_eq!(on(Key::Char('d'), ctrl), control('d'));
+			assert_eq!(on(Key::Char('w'), ctrl), control('w'));
+			assert_eq!(on(Key::Space, ctrl), control(' '));
+			assert_eq!(on(Key::Left, ctrl), Press::Send(TermKey::Left, Mods::CTRL));
+			assert_eq!(on(Key::Char('C'), ctrl_shift), Press::Copy);
+			assert_eq!(on(Key::Char('V'), ctrl_shift), Press::App);
+			// Win/Super chords are the app's; ⌘'s copy and line editing are
+			// Apple's.
+			assert_eq!(on(Key::Char('c'), win), Press::App);
+			assert_eq!(on(Key::Left, win), Press::App);
+			assert_eq!(on(Key::Backspace, win), Press::App);
+			// Mouse reports carry Ctrl, never the Windows/Super key.
+			assert_eq!(encoded(keyboard.physical(ctrl_shift)), Mods::CTRL | Mods::SHIFT);
+			assert_eq!(encoded(keyboard.physical(win)), Mods::EMPTY);
+		}
+	}
+
+	#[test]
+	fn windows_altgr_types_while_linux_ctrl_alt_is_encoded() {
+		let ctrl_alt = mods(false, false, true, true);
+		let on = |keyboard, key: Key| press_on(keyboard, &key, ctrl_alt, false, OptionAsAlt::Off);
+		// German AltGr+Q types `@`; the key reads as its own `q`.
+		assert_eq!(on(Keyboard::Windows, Key::Char('q')), Press::Text);
+		assert_eq!(on(Keyboard::Windows, Key::Char('@')), Press::Text);
+		assert_eq!(
+			on(Keyboard::Windows, Key::Left),
+			Press::Send(TermKey::Left, Mods::CTRL | Mods::ALT)
+		);
+		assert_eq!(
+			on(Keyboard::Linux, Key::Char('q')),
+			Press::Send(TermKey::Char('q'), Mods::CTRL | Mods::ALT)
+		);
+	}
+
+	#[test]
 	fn unknown_platform_keys_are_not_consumed() {
 		// Modifier-only presses arrive as `Other` key codes.
 		assert_eq!(typing(&Key::Other(0x38), SHIFT, false), Press::App);
 	}
 
-	#[cfg(target_os = "macos")]
 	#[test]
-	fn mac_function_keys_are_encoded_except_the_palettes_f1() {
+	fn function_keys_are_encoded_except_the_palettes_f1() {
 		assert_eq!(typing(&Key::Other(0x60), NONE, false), Press::Send(TermKey::F(5), Mods::EMPTY));
 		assert_eq!(typing(&Key::Other(0x6f), NONE, false), Press::Send(TermKey::F(12), Mods::EMPTY));
 		assert_eq!(typing(&Key::Other(0x7a), NONE, false), Press::App);

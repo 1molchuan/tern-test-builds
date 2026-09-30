@@ -75,8 +75,8 @@ pub use effect::Effect;
 pub use frame::{FlushTimes, WorkTrace};
 pub use input::{
 	AccessibleText, BeforeInput, Cursor, DragData, DragOps, DropOp, EditCommand, EditContext, Event,
-	EventKind, InputEvent, Key, Modifiers, Pointer, PointerButton, PointerType, ScrollBehavior,
-	ScrollBlock, ScrollPhase, Shortcut, ShortcutError, SwipeDirection, TextPos,
+	EventKind, InputEvent, Key, KeyPress, Modifiers, Physical, Pointer, PointerButton, PointerType,
+	ScrollBehavior, ScrollBlock, ScrollPhase, Shortcut, ShortcutError, SwipeDirection, TextPos,
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
 pub use paint::{PaintCx, Painter, WindowCorners};

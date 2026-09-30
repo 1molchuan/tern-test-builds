@@ -169,6 +169,8 @@ mod drag;
 mod identity;
 mod input;
 mod instance;
+#[allow(dead_code, reason = "each host maps from a different column")]
+mod keycodes;
 #[cfg(target_os = "ios")]
 mod ios;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -220,7 +222,7 @@ pub use drag::{Blob, DragData, DragKinds, DragOps, DropOp};
 pub use identity::{AppIcon, AppIdentity, app_identity, set_app_identity};
 pub use input::{
 	Cursor, EditCommand, Event, Key, Modifiers, MouseButton, Pointer, PointerKind, ScrollPhase,
-	SwipeDirection, keyboard_layout,
+	SwipeDirection, keyboard_layout, vk::us_physical,
 };
 pub use instance::single_instance;
 #[cfg(target_os = "ios")]

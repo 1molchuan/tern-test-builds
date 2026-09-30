@@ -430,6 +430,8 @@ fn key_down(shared: &Shared, event: &web_sys::Event) {
 	let mods = held.modifiers(shared.keymap);
 	let translated = Event::Key {
 		key,
+		code: input::code(event, shared.keymap),
+		unshifted: input::unshifted(event),
 		chars: input::characters(event, key),
 		mods,
 		repeat: event.repeat(),
@@ -504,6 +506,8 @@ fn key_up(shared: &Shared, event: &web_sys::Event) {
 	let key = input::key(event, shared.keymap);
 	let translated = Event::Key {
 		key,
+		code: input::code(event, shared.keymap),
+		unshifted: input::unshifted(event),
 		chars: input::characters(event, key),
 		mods: Held::of_key(event).modifiers(shared.keymap),
 		repeat: false,

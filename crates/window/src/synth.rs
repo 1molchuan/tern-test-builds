@@ -259,7 +259,8 @@ pub fn key_event(combo: &str, down: bool) -> Result<Event, String> {
 		hold(&mut mods, code, down);
 	}
 	let chars = key_text(key, mods).unwrap_or_default();
-	Ok(Event::Key { key, chars, mods, repeat: false, down })
+	let (code, unshifted) = stencil_platform::us_physical(key);
+	Ok(Event::Key { key, code, unshifted, chars, mods, repeat: false, down })
 }
 
 /// [`parse_combo`] with the harness's error message.
@@ -438,6 +439,8 @@ mod tests {
 		assert_eq!(parse_combo("Alt+Shift"), Some((Key::Other(SHIFT), shift_alt)));
 		let release = |mods| Event::Key {
 			key: Key::Other(OPTION),
+			code: Some(OPTION),
+			unshifted: None,
 			chars: String::new(),
 			mods,
 			repeat: false,

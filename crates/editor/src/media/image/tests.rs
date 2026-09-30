@@ -83,21 +83,33 @@ fn app(kind: Kind, reduced: bool) -> App {
 impl App {
 	/// The image view.
 	fn image(&mut self) -> &mut ImageView {
-		self.view.as_mut().and_then(FileView::image_mut).expect("mounted")
+		self
+			.view
+			.as_mut()
+			.and_then(FileView::image_mut)
+			.expect("mounted")
 	}
 
 	/// Loads `bytes` named `name`.
 	fn load(&mut self, bytes: Vec<u8>, name: &str) {
 		let waker = self.waker();
 		let App { ui, view, .. } = self;
-		view.as_mut().and_then(FileView::image_mut).expect("mounted").load(ui, Arc::from(bytes), name, &waker);
+		view
+			.as_mut()
+			.and_then(FileView::image_mut)
+			.expect("mounted")
+			.load(ui, Arc::from(bytes), name, &waker);
 	}
 
 	/// One frame at `now`: layout, then the view's tick.
 	fn frame(&mut self, now: f64) -> bool {
 		self.ui.update(now);
 		let App { ui, view, .. } = self;
-		let more = view.as_mut().and_then(FileView::image_mut).expect("mounted").tick(ui, now);
+		let more = view
+			.as_mut()
+			.and_then(FileView::image_mut)
+			.expect("mounted")
+			.tick(ui, now);
 		self.ui.update(now);
 		more
 	}
@@ -137,15 +149,21 @@ impl App {
 
 	/// Presses `key` with `mods` on the focused image.
 	fn key(&mut self, key: Key, mods: Modifiers) {
-		self.send(InputEvent::KeyDown { key: key.clone(), mods, repeat: false });
+		self.send(InputEvent::KeyDown {
+			key: key.clone(),
+			mods,
+			repeat: false,
+			physical: Default::default(),
+		});
 		self.send(InputEvent::KeyUp { key, mods });
 	}
 }
 
 /// A `w × h` PNG whose pixel (x, y) is `(x, y, 7, 200)`.
 fn png(w: u32, h: u32) -> Vec<u8> {
-	let pixels: Vec<Rgba8> =
-		(0..h).flat_map(|y| (0..w).map(move |x| Rgba8::new(x as u8, y as u8, 7, 200))).collect();
+	let pixels: Vec<Rgba8> = (0..h)
+		.flat_map(|y| (0..w).map(move |x| Rgba8::new(x as u8, y as u8, 7, 200)))
+		.collect();
 	let mut out = Vec::new();
 	encode_png(w, h, &pixels, &mut out).expect("encodes");
 	out
@@ -172,9 +190,27 @@ fn gif(w: u16, h: u16, frames: usize, delay_cs: u16) -> Vec<u8> {
 	out
 }
 
-const META: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, meta: true, right_alt: false };
-const SHIFT_META: Modifiers = Modifiers { shift: true, ctrl: false, alt: false, meta: true, right_alt: false };
-const NONE: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, meta: false, right_alt: false };
+const META: Modifiers = Modifiers {
+	shift:     false,
+	ctrl:      false,
+	alt:       false,
+	meta:      true,
+	right_alt: false,
+};
+const SHIFT_META: Modifiers = Modifiers {
+	shift:     true,
+	ctrl:      false,
+	alt:       false,
+	meta:      true,
+	right_alt: false,
+};
+const NONE: Modifiers = Modifiers {
+	shift:     false,
+	ctrl:      false,
+	alt:       false,
+	meta:      false,
+	right_alt: false,
+};
 
 #[test]
 fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
@@ -188,19 +224,32 @@ fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
 	assert_eq!(app.image().intrinsic(), Some((150.0, 100.0)));
 	assert!((facts.zoom - 100.0).abs() < 0.01);
 	let stage = app.image().stage;
-	assert_eq!(app.ui.attr(stage, "aria-label").and_then(|v| v.text()).as_deref(), Some("shot@2x.png, 300 by 200"));
+	assert_eq!(
+		app.ui
+			.attr(stage, "aria-label")
+			.and_then(|v| v.text())
+			.as_deref(),
+		Some("shot@2x.png, 300 by 200")
+	);
 	// The pointer over image pixel (37, 21) reads its exact straight colour.
 	let origin = app.stage_at();
 	let pose = app.image().camera.as_ref().expect("camera").pose();
-	let at = [origin[0] + pose.origin[0] + 37.25 * pose.k, origin[1] + pose.origin[1] + 21.75 * pose.k];
-	app.send(InputEvent::PointerMove { x: at[0], y: at[1], pointer: Pointer::default(), mods: NONE });
+	let at =
+		[origin[0] + pose.origin[0] + 37.25 * pose.k, origin[1] + pose.origin[1] + 21.75 * pose.k];
+	app.send(InputEvent::PointerMove {
+		x:       at[0],
+		y:       at[1],
+		pointer: Pointer::default(),
+		mods:    NONE,
+	});
 	assert_eq!(app.image().facts().pointer, Some((37, 21, Rgba8::new(37, 21, 7, 200))));
 	assert_eq!(app.image().facts().readout().as_deref(), Some("37, 21  #251507C8"));
 	assert!(app.picks > 0);
 	// ⌘+ steps to 150% about the centre; ⌘0 fits again; ⌘C copies.
 	app.focus();
 	app.key(Key::Char('='), META);
-	let now = app.until(now, "the zoom flight", |a| !a.image().camera.as_ref().is_some_and(Camera::moving));
+	let now =
+		app.until(now, "the zoom flight", |a| !a.image().camera.as_ref().is_some_and(Camera::moving));
 	assert!((app.image().facts().zoom - 150.0).abs() < 0.01);
 	app.key(Key::Char('0'), META);
 	app.until(now, "the fit flight", |a| !a.image().camera.as_ref().is_some_and(Camera::moving));
@@ -233,14 +282,22 @@ fn a_gif_plays_within_the_ring_and_steps_frames() {
 	app.focus();
 	app.key(Key::Space, NONE);
 	app.frame(now);
-	let Content::Anim(p) = &app.image().content else { panic!("an animation") };
+	let Content::Anim(p) = &app.image().content else {
+		panic!("an animation")
+	};
 	assert!(!p.playing);
 	let first = app.image().facts().frame.map(|f| f.0).expect("frame");
 	app.key(Key::Right, NONE);
-	now = app.until(now, "the next frame", |a| a.image().facts().frame.map(|f| f.0) == Some(first % 30 + 1));
+	now = app.until(now, "the next frame", |a| {
+		a.image().facts().frame.map(|f| f.0) == Some(first % 30 + 1)
+	});
 	for _ in 0..(first % 30 + 1) {
 		app.key(Key::Left, NONE);
-		let want = app.image().facts().frame.map(|f| if f.0 == 1 { 30 } else { f.0 - 1 });
+		let want = app
+			.image()
+			.facts()
+			.frame
+			.map(|f| if f.0 == 1 { 30 } else { f.0 - 1 });
 		now = app.until(now, "the previous frame", |a| a.image().facts().frame.map(|f| f.0) == want);
 	}
 	assert_eq!(app.image().facts().frame, Some((30, 30)));
@@ -270,10 +327,15 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	assert_eq!((facts.width, facts.height, facts.format), (100, 50, "SVG"));
 	assert_eq!(app.image().intrinsic(), Some((100.0, 50.0)));
 	let waker = app.waker();
-	let edited = svg.replace("width=\"100\" height=\"50\"><rect", "width=\"200\" height=\"100\"><rect");
+	let edited =
+		svg.replace("width=\"100\" height=\"50\"><rect", "width=\"200\" height=\"100\"><rect");
 	{
 		let App { ui, view, .. } = &mut app;
-		view.as_mut().and_then(FileView::image_mut).expect("image").set_svg_source(ui, &edited, &waker);
+		view
+			.as_mut()
+			.and_then(FileView::image_mut)
+			.expect("image")
+			.set_svg_source(ui, &edited, &waker);
 	}
 	// Not before the typing pause.
 	app.frame(now + 100.0);
@@ -281,7 +343,11 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	let now = app.until(now + 160.0, "the re-render", |a| a.image().facts().width == 200);
 	{
 		let App { ui, view, .. } = &mut app;
-		view.as_mut().and_then(FileView::image_mut).expect("image").set_svg_source(ui, "<svg", &waker);
+		view
+			.as_mut()
+			.and_then(FileView::image_mut)
+			.expect("image")
+			.set_svg_source(ui, "<svg", &waker);
 	}
 	let err = app.image().err;
 	app.until(now + 160.0, "the error chip", |a| a.ui.has_class(err, "on"));
@@ -311,8 +377,17 @@ fn an_external_file_loads_scoped_and_falls_back_to_the_card() {
 	assert_eq!(app.ui.web_slot(page).map(|s| s.url.as_str()), Some("file:///tmp/Q3%20report.pdf"));
 	// The engine cannot open it (Linux has no web views): unavailable, the
 	// web view gone.
-	Ui::web_event(&mut app, |a| &mut a.ui, page, stencil_ui::WebEvent::Failed(String::from("web views are not supported")));
-	let ext = app.view.as_mut().and_then(FileView::external_mut).expect("external");
+	Ui::web_event(
+		&mut app,
+		|a| &mut a.ui,
+		page,
+		stencil_ui::WebEvent::Failed(String::from("web views are not supported")),
+	);
+	let ext = app
+		.view
+		.as_mut()
+		.and_then(FileView::external_mut)
+		.expect("external");
 	assert_eq!(ext.unavailable(), Some("web views are not supported"));
 	assert!(ext.take_changed());
 	assert!(app.ui.web_slot(page).is_none());
@@ -351,7 +426,10 @@ fn density_follows_the_name_then_png_phys() {
 #[test]
 #[ignore = "perf measurement, run in release with STENCIL_IMAGE_PERF"]
 fn perf() {
-	for path in std::env::var("STENCIL_IMAGE_PERF").iter().flat_map(|p| p.split(':')) {
+	for path in std::env::var("STENCIL_IMAGE_PERF")
+		.iter()
+		.flat_map(|p| p.split(':'))
+	{
 		let bytes = std::fs::read(path).expect("the JPEG");
 		let mut app = app(Kind::Image, false);
 		let clock = Instant::now();
@@ -370,8 +448,8 @@ fn perf() {
 		let facts = app.image().facts();
 		let at = |v: Option<f64>| v.map_or_else(|| "-".to_owned(), |v| format!("{v:.1} ms"));
 		println!(
-			"{path} {}×{}: EXIF thumbnail on screen {}, fitted preview on screen {} (reduced decode {}), \
-			 needed level everywhere {}, full decode {} (worker), pyramid {}, GPU {} MB",
+			"{path} {}×{}: EXIF thumbnail on screen {}, fitted preview on screen {} (reduced decode \
+			 {}), needed level everywhere {}, full decode {} (worker), pyramid {}, GPU {} MB",
 			facts.width,
 			facts.height,
 			at(t.placeholder_ms),
@@ -389,14 +467,14 @@ fn perf() {
 		for i in 0..240 {
 			let now = ms(clock);
 			app.send(InputEvent::Wheel {
-				x: 400.0,
-				y: 300.0,
-				dx: if i % 2 == 0 { 30.0 } else { -30.0 },
-				dy: 12.0,
-				precise: true,
-				phase: ScrollPhase::Changed,
+				x:        400.0,
+				y:        300.0,
+				dx:       if i % 2 == 0 { 30.0 } else { -30.0 },
+				dy:       12.0,
+				precise:  true,
+				phase:    ScrollPhase::Changed,
 				momentum: ScrollPhase::None,
-				mods: NONE,
+				mods:     NONE,
 			});
 			let at = Instant::now();
 			app.frame(now);
@@ -416,7 +494,11 @@ fn perf() {
 		now += 5.0;
 		let at = Instant::now();
 		let App { ui, view, .. } = &mut app;
-		view.as_mut().and_then(FileView::image_mut).expect("image").tick(ui, now);
+		view
+			.as_mut()
+			.and_then(FileView::image_mut)
+			.expect("image")
+			.tick(ui, now);
 		let t = at.elapsed().as_secs_f64() * 1000.0;
 		let frame = app.image().facts().frame;
 		if frame != last {
@@ -429,7 +511,8 @@ fn perf() {
 		std::thread::sleep(Duration::from_millis(1));
 	}
 	println!(
-		"GIF 480×270 × 500: UI per shown frame {:.3} ms mean, {worst:.3} ms worst; at most {max_ring} frames resident",
+		"GIF 480×270 × 500: UI per shown frame {:.3} ms mean, {worst:.3} ms worst; at most \
+		 {max_ring} frames resident",
 		total / f64::from(shown)
 	);
 	assert!(max_ring <= crate::limits::IMAGE_RING);

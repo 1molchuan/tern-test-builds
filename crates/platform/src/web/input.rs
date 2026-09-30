@@ -10,6 +10,7 @@ use crate::{
 	Key, Point, Pointer, PointerKind,
 	conventions::{self, Held, Keymap},
 	input::vk,
+	keycodes,
 };
 
 #[wasm_bindgen]
@@ -124,32 +125,34 @@ impl Held {
 	}
 }
 
-/// The `kVK_*` code of a key without a logical [`Key`], by DOM `code`. On
-/// [`Keymap::Pc`] Ctrl and the Windows key swap roles like the modifiers do.
-fn virtual_key(code: &str, keymap: Keymap) -> u16 {
-	let (control, right_control, command, right_command) = match keymap {
-		Keymap::Apple => (vk::CONTROL, vk::RIGHT_CONTROL, vk::COMMAND, vk::RIGHT_COMMAND),
-		Keymap::Pc => (vk::COMMAND, vk::RIGHT_COMMAND, vk::CONTROL, vk::RIGHT_CONTROL),
-	};
-	match code {
-		"ShiftLeft" => vk::SHIFT,
-		"ShiftRight" => vk::RIGHT_SHIFT,
-		"ControlLeft" => control,
-		"ControlRight" => right_control,
-		"AltLeft" => vk::OPTION,
-		"AltRight" => vk::RIGHT_OPTION,
-		"MetaLeft" | "OSLeft" => command,
-		"MetaRight" | "OSRight" => right_command,
-		"CapsLock" => vk::CAPS_LOCK,
-		"Fn" => vk::FUNCTION,
-		"ContextMenu" => vk::CONTEXT_MENU,
-		"Insert" | "Help" => vk::HELP,
-		function => function
-			.strip_prefix('F')
-			.and_then(|n| n.parse::<usize>().ok())
-			.and_then(|n| vk::FUNCTION_KEYS.get(n.checked_sub(1)?).copied())
-			.unwrap_or(vk::UNKNOWN),
+/// The `kVK_*` code of the physical key at DOM `code`, whatever the layout.
+/// On [`Keymap::Pc`] Ctrl and the Windows key swap roles like the modifiers
+/// do.
+fn virtual_key(code: &str, keymap: Keymap) -> Option<u16> {
+	let (at, _) = keycodes::from_dom(code)?;
+	Some(match keymap {
+		Keymap::Apple => at,
+		Keymap::Pc => keycodes::pc_roles(at),
+	})
+}
+
+/// The `kVK_*` code of a keyboard event's physical key.
+pub fn code(event: &KeyboardEvent, keymap: Keymap) -> Option<u16> {
+	virtual_key(&event.code(), keymap)
+}
+
+/// What a keyboard event's key types with no modifier held. The DOM has no
+/// synchronous layout query, so it is the typed character only when nothing
+/// could have changed it: no Shift, Caps Lock, Alt or `AltGr`, no dead key.
+pub fn unshifted(event: &KeyboardEvent) -> Option<char> {
+	let altered = event.shift_key()
+		|| event.alt_key()
+		|| event.get_modifier_state("AltGraph")
+		|| event.get_modifier_state("CapsLock");
+	if altered {
+		return None;
 	}
+	printable(&event.key())
 }
 
 /// The single printable character of a DOM `key` value.
@@ -207,7 +210,10 @@ pub fn key(event: &KeyboardEvent, keymap: Keymap) -> Key {
 					ch
 				}
 			});
-			ch.map_or_else(|| Key::Other(virtual_key(&code, keymap)), Key::Char)
+			ch.map_or_else(
+				|| Key::Other(virtual_key(&code, keymap).unwrap_or(vk::UNKNOWN)),
+				Key::Char,
+			)
 		},
 	}
 }

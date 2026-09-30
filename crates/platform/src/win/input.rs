@@ -42,6 +42,7 @@ use crate::{
 	EditCommand, Key, Pointer, PointerKind,
 	conventions::{self, Held},
 	input::vk,
+	keycodes,
 };
 
 /// Chrome's pixels per wheel line on Windows (`kScrollbarPixelsPerLine`).
@@ -147,9 +148,18 @@ impl KeyMessage {
 				self
 					.typed(&state)
 					.and_then(|text| single_printable(&text))
-					.map_or_else(|| Key::Other(self.virtual_key()), Key::Char)
+					.map_or_else(|| Key::Other(self.code().unwrap_or(vk::UNKNOWN)), Key::Char)
 			},
 		}
+	}
+
+	/// What the key types in the current layout with no modifier held (and
+	/// no lock key on): `ToUnicodeEx` under an empty keyboard state, leaving
+	/// dead-key composition alone. `None` for keys typing no character or a
+	/// control character, and for dead keys (they type nothing by
+	/// themselves).
+	pub fn unshifted(self) -> Option<char> {
+		self.typed(&[0; 256]).and_then(|text| single_printable(&text))
 	}
 
 	/// `NSEvent.characters`: the typed text (Ctrl alone does not turn
@@ -182,11 +192,18 @@ impl KeyMessage {
 			.unwrap_or_default()
 	}
 
-	/// The `kVK_*` code of a key without a logical [`Key`]. Ctrl and the
-	/// Windows key swap roles like the modifiers do.
-	fn virtual_key(self) -> u16 {
+	/// The `kVK_*` code of the physical key, whatever the layout: by scan
+	/// code, else (synthesized input without one) by virtual key for
+	/// modifiers and function keys. Ctrl and the Windows key swap roles
+	/// like the modifiers do.
+	pub fn code(self) -> Option<u16> {
+		keycodes::from_scan(self.scan()).map(keycodes::pc_roles).or_else(|| self.virtual_key())
+	}
+
+	/// The `kVK_*` code of a modifier or function key by virtual key.
+	fn virtual_key(self) -> Option<u16> {
 		let right = self.extended();
-		match self.vk {
+		Some(match self.vk {
 			VK_SHIFT => {
 				// SAFETY: plain scan-code translation.
 				let side = unsafe { MapVirtualKeyW(self.scan() & 0xff, MAPVK_VSC_TO_VK_EX) };
@@ -210,8 +227,8 @@ impl KeyMessage {
 			VK_APPS => vk::CONTEXT_MENU,
 			VK_INSERT | VK_HELP => vk::HELP,
 			VK_F1..=VK_F20 => vk::FUNCTION_KEYS[usize::from(self.vk - VK_F1)],
-			_ => vk::UNKNOWN,
-		}
+			_ => return None,
+		})
 	}
 }
 

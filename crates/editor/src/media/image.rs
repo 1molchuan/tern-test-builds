@@ -36,7 +36,8 @@ use stencil_color::Rgba8;
 use stencil_image::{Bitmap, Format, Info, svg::Svg};
 use stencil_kit::{Menu, MenuItem, motion::fling::VelocityTracker, toast};
 use stencil_ui::{
-	Event, EventKind, HasUi, Key, NodeId, PointerButton, PointerType, ScrollPhase, Ui, paint::to_local, ui,
+	Event, EventKind, HasUi, Key, KeyPress, NodeId, PointerButton, PointerType, ScrollPhase, Ui,
+	paint::to_local, ui,
 };
 
 use super::{
@@ -110,7 +111,9 @@ impl ImageFacts {
 
 	/// `812, 330  #3B6CFFFF` for the pixel under the pointer.
 	pub fn readout(&self) -> Option<String> {
-		self.pointer.map(|(x, y, c)| format!("{x}, {y}  {}", hex(c)))
+		self
+			.pointer
+			.map(|(x, y, c)| format!("{x}, {y}  {}", hex(c)))
 	}
 }
 
@@ -124,9 +127,14 @@ pub fn hex(c: Rgba8) -> String {
 /// of 72 dpi (144 dpi → 2); else 1. Other formats' densities are print
 /// metadata (a 300 dpi photo still shows at one pixel per point).
 pub fn density(name: &str, info: &Info) -> f32 {
-	let stem = Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+	let stem = Path::new(name)
+		.file_stem()
+		.and_then(|s| s.to_str())
+		.unwrap_or("");
 	if let Some(at) = stem.rfind('@')
-		&& let Some(n) = stem[at + 1..].strip_suffix('x').and_then(|n| n.parse::<u8>().ok())
+		&& let Some(n) = stem[at + 1..]
+			.strip_suffix('x')
+			.and_then(|n| n.parse::<u8>().ok())
 		&& (2..=4).contains(&n)
 	{
 		return f32::from(n);
@@ -280,7 +288,11 @@ fn within<A: 'static>(ui: &Ui<A>, node: NodeId, class: &str) -> bool {
 }
 
 /// Image view `id`, through the host.
-fn with<A: EditorHost, R>(app: &mut A, id: u64, f: impl FnOnce(&mut Ui<A>, &mut ImageView) -> R) -> Option<R> {
+fn with<A: EditorHost, R>(
+	app: &mut A,
+	id: u64,
+	f: impl FnOnce(&mut Ui<A>, &mut ImageView) -> R,
+) -> Option<R> {
 	let ImageMut { ui, view } = app.image(id)?;
 	Some(f(ui, view))
 }
@@ -319,7 +331,9 @@ impl ImageView {
 			</div>
 		);
 		ui.on(r.stage, EventKind::Magnify, move |app: &mut A, ev: &mut Event| magnify(app, id, ev));
-		ui.on(r.stage, EventKind::SmartMagnify, move |app: &mut A, ev: &mut Event| toggle_at(app, id, ev));
+		ui.on(r.stage, EventKind::SmartMagnify, move |app: &mut A, ev: &mut Event| {
+			toggle_at(app, id, ev)
+		});
 		let t = ui!(ui, tools =>
 			<span class="ed-img-tools">
 				<button ref=zoom class="ed-zoom" title="Zoom  ⌘+ · ⌘− · ⌘0" aria-label="Zoom" aria-haspopup="menu"
@@ -521,7 +535,11 @@ impl ImageView {
 	/// The header's `1920 × 1080` summary.
 	pub fn summary(&self) -> String {
 		let f = self.facts();
-		if f.width == 0 { String::new() } else { format!("{} × {}", f.width, f.height) }
+		if f.width == 0 {
+			String::new()
+		} else {
+			format!("{} × {}", f.width, f.height)
+		}
 	}
 
 	/// Whether the facts changed since the last call (zoom, frame, a
@@ -684,7 +702,11 @@ impl ImageView {
 					changed = *next != scene.draws;
 				},
 				Content::Anim(p) => {
-					let level = if cam.zoom() >= 1.0 { 0 } else { super::camera::level(cam.pose().k * dpr, 8) };
+					let level = if cam.zoom() >= 1.0 {
+						0
+					} else {
+						super::camera::level(cam.pose().k * dpr, 8)
+					};
 					changed = p.update(ui, now, level, wake, next);
 					if let Some(due) = p.due() {
 						ui.wake_at(due);
@@ -718,7 +740,11 @@ impl ImageView {
 			scene.size = cam.size();
 			scene.zoom = zoom;
 			scene.nearest = nearest;
-			scene.cell = if matches!(self.content, Content::Vector(_)) { 0.0 } else { 1.0 };
+			scene.cell = if matches!(self.content, Content::Vector(_)) {
+				0.0
+			} else {
+				1.0
+			};
 			drop(scene);
 			ui.mark_paint(self.stage);
 			// The pixel under a still pointer moves with the image.
@@ -823,7 +849,10 @@ impl ImageView {
 	/// Lands worker results: headers, pixels, levels, drawings.
 	fn land<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
 		let mut got = Vec::new();
-		let done = self.decode.as_ref().is_some_and(|d| d.drain(|out| got.push(out)));
+		let done = self
+			.decode
+			.as_ref()
+			.is_some_and(|d| d.drain(|out| got.push(out)));
 		if done {
 			self.decode = None;
 		}
@@ -855,14 +884,22 @@ impl ImageView {
 					self.facts_dirty = true;
 				},
 				Decoded::Animated => {
-					let Some((format, size, frames, plays)) =
-						self.info.as_ref().map(|i| (i.format, [i.width, i.height], i.frames, i.plays))
+					let Some((format, size, frames, plays)) = self
+						.info
+						.as_ref()
+						.map(|i| (i.format, [i.width, i.height], i.frames, i.plays))
 					else {
 						continue;
 					};
 					self.release(ui);
-					let player =
-						Player::new(Arc::clone(&self.bytes), format, size, frames, plays, ui.reduced_motion);
+					let player = Player::new(
+						Arc::clone(&self.bytes),
+						format,
+						size,
+						frames,
+						plays,
+						ui.reduced_motion,
+					);
 					let repeat = player.repeat;
 					self.content = Content::Anim(Box::new(player));
 					ui.add_class(self.root, "anim");
@@ -1033,7 +1070,11 @@ fn percent(zoom: f32) -> String {
 /// Writes [`percent`] into `out`.
 fn write_percent(out: &mut String, zoom: f32) {
 	let p = zoom * 100.0;
-	let _ = if p < 10.0 { write!(out, "{p:.1}%") } else { write!(out, "{}%", p.round()) };
+	let _ = if p < 10.0 {
+		write!(out, "{p:.1}%")
+	} else {
+		write!(out, "{}%", p.round())
+	};
 }
 
 /// Copies the image `id` shows (⌘C, Copy image): through
@@ -1074,19 +1115,23 @@ pub fn copy_color<A: EditorHost>(app: &mut A, id: u64) {
 
 /// The image's keys (see the module docs).
 fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(press) = ev.key_press() else {
 		return;
 	};
-	let mods = ev.mods;
-	if app.keeps(&key, mods) || app.ui().closest(ev.target, "input,textarea").is_some() {
+	if app.keeps(&press) || app.ui().closest(ev.target, "input,textarea").is_some() {
 		return;
 	}
+	let KeyPress { key, mods, .. } = press;
 	let chord = mods.meta || mods.ctrl;
 	let plain = !mods.meta && !mods.ctrl && !mods.alt;
 	let handled = match key {
-		Key::Char('=' | '+') if chord || plain => with(app, id, |ui, v| v.step_zoom(ui, true)).is_some(),
+		Key::Char('=' | '+') if chord || plain => {
+			with(app, id, |ui, v| v.step_zoom(ui, true)).is_some()
+		},
 		Key::Char('-') if chord || plain => with(app, id, |ui, v| v.step_zoom(ui, false)).is_some(),
-		Key::Char('0') if chord || plain => with(app, id, |ui, v| v.zoom(ui, Zoom::Fit, None)).is_some(),
+		Key::Char('0') if chord || plain => {
+			with(app, id, |ui, v| v.zoom(ui, Zoom::Fit, None)).is_some()
+		},
 		Key::Char('c') if chord && mods.shift => {
 			copy_color(app, id);
 			true
@@ -1127,19 +1172,21 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			})
 			.is_some()
 		},
-		Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End if plain => with(app, id, |ui, v| {
-			let h = v.camera.as_ref().map_or(0.0, |c| c.view()[1]);
-			let dy = match key {
-				Key::Up => NUDGE,
-				Key::Down => -NUDGE,
-				Key::PageUp => h * 0.9,
-				Key::PageDown => -h * 0.9,
-				Key::Home => f32::MAX / 4.0,
-				_ => -f32::MAX / 4.0,
-			};
-			nudge(ui, v, [0.0, dy]);
-		})
-		.is_some(),
+		Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End if plain => {
+			with(app, id, |ui, v| {
+				let h = v.camera.as_ref().map_or(0.0, |c| c.view()[1]);
+				let dy = match key {
+					Key::Up => NUDGE,
+					Key::Down => -NUDGE,
+					Key::PageUp => h * 0.9,
+					Key::PageDown => -h * 0.9,
+					Key::Home => f32::MAX / 4.0,
+					_ => -f32::MAX / 4.0,
+				};
+				nudge(ui, v, [0.0, dy]);
+			})
+			.is_some()
+		},
 		_ => false,
 	};
 	if handled {
@@ -1182,7 +1229,11 @@ fn key_up<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 fn down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let (x, y, time) = (ev.x, ev.y, ev.time);
 	if ev.button == PointerButton::Secondary {
-		let pixel = with(app, id, |ui, v| v.local(ui, x, y).and_then(|at| v.camera.as_ref()?.pixel_at(at))).flatten();
+		let pixel = with(app, id, |ui, v| {
+			v.local(ui, x, y)
+				.and_then(|at| v.camera.as_ref()?.pixel_at(at))
+		})
+		.flatten();
 		ev.prevent();
 		app.menu(id, x, y, MenuContext::Image { pixel });
 		return;
@@ -1405,7 +1456,11 @@ fn zoom_menu<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let item = |label: String, on: bool, z: Zoom| {
 		let row = MenuItem::<A>::new(label);
 		// Every row keeps the check's column, so the labels align.
-		let row = if on { row.lead(stencil_icons::Icon::Check) } else { row.lead(ui!(<span class="ico ed-mck"/>)) };
+		let row = if on {
+			row.lead(stencil_icons::Icon::Check)
+		} else {
+			row.lead(ui!(<span class="ico ed-mck"/>))
+		};
 		row.on_click(move |a: &mut A| {
 			with(a, id, |ui, v| v.zoom(ui, z, None));
 		})

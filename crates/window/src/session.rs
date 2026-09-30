@@ -1224,7 +1224,13 @@ impl<A: App> Session<A> {
 	/// `type`, which takes the harness's per-key delay.
 	fn press(&mut self, key: platform::Key, mods: platform::Modifiers, typed: Option<char>) {
 		let (ui_key, ui_mods) = (crate::key(key), crate::modifiers(mods));
-		let down = InputEvent::KeyDown { key: ui_key.clone(), mods: ui_mods, repeat: false };
+		let (code, unshifted) = platform::us_physical(key);
+		let down = InputEvent::KeyDown {
+			key:      ui_key.clone(),
+			mods:     ui_mods,
+			repeat:   false,
+			physical: stencil_ui::Physical { code, unshifted },
+		};
 		let handled = self.input(down);
 		if !handled && self.target().doc().input.caret.is_some() {
 			match synth::edit_command(key, mods) {

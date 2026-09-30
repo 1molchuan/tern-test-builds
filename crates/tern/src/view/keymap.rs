@@ -18,8 +18,23 @@
 //! }
 //! ```
 //!
+//! On Windows and Linux the keymap is read on the PC keyboard. The defaults
+//! there their ⌘ layer moves onto Ctrl+Shift and their ⌃ onto Ctrl, so
+//! plain Ctrl chords stay the program's: `cmd+d` splits on Ctrl+Shift+D
+//! while Ctrl+D is EOF, `cmd+f` finds on Ctrl+Shift+F. Where two defaults
+//! land on one chord the first listed that applies runs (Ctrl+Shift+T opens
+//! a tab, not a shell block). The editor's own chords keep ⌘ as Ctrl
+//! (Ctrl+F finds in a code view). In `keybinds` there `ctrl` is the Ctrl
+//! key and `cmd`/`super` the Windows or Super key, as menu accelerators
+//! name them: the example's `cmd+d` is Win+D.
+//!
 //! Keys are `+`-joined modifiers (`ctrl`, `alt`/`opt`, `shift`,
-//! `cmd`/`super`) and one key ([`Shortcut`]). Action names:
+//! `cmd`/`super`) and one key ([`Shortcut`]): a character as the layout
+//! types it (`ctrl+shift+2`, `cmd+plus`), a named key, `f1`–`f20`, or a
+//! physical key (`cmd+digit_1`, `ctrl+key_a`, `alt+bracket_left`). A press
+//! tries its physical key, the character it typed, then the
+//! character its key types alone, so `ctrl+shift+2` is ⌃⇧2 whether ⇧2
+//! types `@` (US) or `'` (Turkish). Action names:
 //!
 //! - every palette command by its [`Command::id`] (`new_tab`, `split_right`,
 //!   `layout:rail`, `move_pane:left`, …);
@@ -45,7 +60,8 @@ use std::{
 };
 
 use stencil_editor::{keys::Chord as CodeChord, markdown::keys::Chord as MarkdownChord};
-use stencil_ui::{EditCommand, Shortcut};
+use stencil_termview::Keyboard;
+use stencil_ui::{EditCommand, Key, Modifiers, Shortcut, ShortcutError};
 
 use super::commands::Command;
 use crate::{layout::Dir, settings::Binding};
@@ -237,7 +253,10 @@ fn escape(bytes: &[u8]) -> String {
 /// ([`stencil_editor::keys::DEFAULTS`],
 /// [`stencil_editor::markdown::keys::DEFAULTS`]) follow, after Tern's
 /// actions on shared keys unless listed here (`cmd+d` adds the next
-/// occurrence where text is edited, before splitting).
+/// occurrence where text is edited, before splitting). Written for Apple
+/// keyboards; on PCs the ⌘ layer shares Ctrl+Shift with kitty's chords
+/// (`default_keys`), which come first there, so Ctrl+Shift+← is the
+/// previous tab before a divider move.
 pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+shift+p", "palette"),
 	("cmd+k", "palette"),
@@ -247,6 +266,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+shift+n", "new_window"),
 	("ctrl+enter", "new_window"),
 	("ctrl+cmd+k", "switch_session"),
+	("ctrl+shift+h", "open_scrollback"),
 	("ctrl+cmd+h", "switch_host"),
 	("ctrl+cmd+n", "add_remote_host"),
 	("shift+cmd+t", "new_shell_block"),
@@ -279,6 +299,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("alt+cmd+up", "focus_pane:up"),
 	("ctrl+alt+shift+down", "focus_pane:down"),
 	("alt+cmd+down", "focus_pane:down"),
+	("ctrl+shift+right", "next_tab"),
+	("ctrl+shift+left", "previous_tab"),
+	("ctrl+shift+up", "scroll_line_up"),
+	("ctrl+shift+down", "scroll_line_down"),
 	("ctrl+cmd+left", "resize_split:left"),
 	("ctrl+cmd+right", "resize_split:right"),
 	("ctrl+cmd+up", "resize_split:up"),
@@ -290,9 +314,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+cmd+p", "pip"),
 	("ctrl+alt+shift+p", "pip"),
 	("ctrl+alt+cmd+p", "pip_stash_all"),
-	("ctrl+shift+right", "next_tab"),
 	("shift+cmd+]", "next_tab"),
-	("ctrl+shift+left", "previous_tab"),
 	("shift+cmd+[", "previous_tab"),
 	("ctrl+shift+1", "goto_tab:1"),
 	("cmd+1", "goto_tab:1"),
@@ -322,6 +344,27 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("cmd+9", "goto_tab:9"),
 	("alt+9", "goto_tab:9"),
 	("ctrl+shift+0", "goto_tab:10"),
+	// By physical key too: where the digit row types
+	// `&é"'…` alone (AZERTY), ⌘ and ⌥ still pick tabs by position. ⌃⇧N
+	// needs none: Shift types the digit there.
+	("cmd+digit_1", "goto_tab:1"),
+	("cmd+digit_2", "goto_tab:2"),
+	("cmd+digit_3", "goto_tab:3"),
+	("cmd+digit_4", "goto_tab:4"),
+	("cmd+digit_5", "goto_tab:5"),
+	("cmd+digit_6", "goto_tab:6"),
+	("cmd+digit_7", "goto_tab:7"),
+	("cmd+digit_8", "goto_tab:8"),
+	("cmd+digit_9", "goto_tab:9"),
+	("alt+digit_1", "goto_tab:1"),
+	("alt+digit_2", "goto_tab:2"),
+	("alt+digit_3", "goto_tab:3"),
+	("alt+digit_4", "goto_tab:4"),
+	("alt+digit_5", "goto_tab:5"),
+	("alt+digit_6", "goto_tab:6"),
+	("alt+digit_7", "goto_tab:7"),
+	("alt+digit_8", "goto_tab:8"),
+	("alt+digit_9", "goto_tab:9"),
 	("ctrl+shift+.", "move_tab_right"),
 	("ctrl+shift+,", "move_tab_left"),
 	("ctrl+alt+shift+t", "rename_tab"),
@@ -329,7 +372,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+shift+tab", "show_previous_tab"),
 	("ctrl+alt+down", "peek"),
 	("ctrl+alt+up", "mission_control"),
-	("shift+cmd+s", "toggle_tab_orientation"),
 	("ctrl+shift+c", "copy"),
 	("ctrl+shift+v", "paste"),
 	("ctrl+shift+s", "paste_selection"),
@@ -338,8 +380,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("shift+cmd+g", "find_newer"),
 	("shift+cmd+g", "editor.find_previous"),
 	("shift+cmd+g", "goto_directory"),
-	("ctrl+shift+up", "scroll_line_up"),
-	("ctrl+shift+down", "scroll_line_down"),
 	("ctrl+shift+page_up", "scroll_page_up"),
 	("ctrl+shift+page_down", "scroll_page_down"),
 	("ctrl+shift+home", "scroll_top"),
@@ -350,13 +390,14 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("cmd+up", "previous_prompt"),
 	("ctrl+shift+x", "next_prompt"),
 	("cmd+down", "next_prompt"),
-	("ctrl+shift+h", "open_scrollback"),
 	("shift+cmd+k", "clear"),
 	("cmd+p", "insert_path"),
-	("ctrl+shift+=", "increase_font_size"),
+	// ⌃⇧ font keys by position: where ⇧0 types `=` (Turkish Q), ⌃⇧0 stays
+	// tab 10.
+	("ctrl+shift+equal", "increase_font_size"),
 	("cmd+=", "increase_font_size"),
 	("shift+cmd+=", "increase_font_size"),
-	("ctrl+shift+-", "decrease_font_size"),
+	("ctrl+shift+minus", "decrease_font_size"),
 	("cmd+-", "decrease_font_size"),
 	("ctrl+shift+backspace", "reset_font_size"),
 	("cmd+0", "reset_font_size"),
@@ -373,6 +414,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("alt+cmd+n", "new_note"),
 	("cmd+z", "reopen_note"),
 	("cmd+s", "save"),
+	("shift+cmd+s", "toggle_tab_orientation"),
 	("alt+shift+cmd+s", "save_as"),
 	("cmd+e", "toggle_source"),
 	("ctrl+g", "go_to_line"),
@@ -395,13 +437,24 @@ pub struct Keymap {
 }
 
 impl Keymap {
+	/// The defaults alone.
+	pub fn defaults() -> Self {
+		Self::new(&BTreeMap::new()).0
+	}
+
 	/// The defaults with `keybinds` over them, and a message for each entry
 	/// (or action name) that does not parse and was left out.
 	pub fn new(keybinds: &BTreeMap<String, Binding>) -> (Self, Vec<String>) {
+		Self::on(Keyboard::HOST, keybinds)
+	}
+
+	/// [`Keymap::new`] for the modifiers `keyboard` reports.
+	fn on(keyboard: Keyboard, keybinds: &BTreeMap<String, Binding>) -> (Self, Vec<String>) {
 		let mut map = Self::default();
 		let parse = |keys: &str| keys.parse::<Shortcut>().expect("default shortcuts parse");
 		for &(keys, name) in DEFAULTS {
-			map.push(parse(keys), name.parse().expect("default actions parse"));
+			let action = name.parse().expect("default actions parse");
+			map.push(default_keys(keyboard, parse(keys)), action);
 		}
 		let editor = stencil_editor::keys::DEFAULTS
 			.iter()
@@ -415,7 +468,7 @@ impl Keymap {
 		let mut errors = Vec::new();
 		let mut user = Vec::new();
 		for (keys, binding) in keybinds {
-			let shortcut = match keys.parse::<Shortcut>() {
+			let shortcut = match keybind_keys(keyboard, keys) {
 				Ok(shortcut) => shortcut,
 				Err(err) => {
 					errors.push(format!("`{keys}`: {err}"));
@@ -480,9 +533,104 @@ impl Keymap {
 	}
 }
 
+/// A [`DEFAULTS`] chord on `keyboard`. On PCs, whose hosts report Ctrl as
+/// `meta`, the ⌘ layer moves onto Ctrl+Shift (keeping its ⌥) and ⌃ onto
+/// Ctrl, so plain Ctrl chords stay the program's and the Windows key has no
+/// defaults.
+fn default_keys(keyboard: Keyboard, shortcut: Shortcut) -> Shortcut {
+	if !keyboard.is_pc() {
+		return shortcut;
+	}
+	let Modifiers { shift, ctrl, alt, meta, right_alt } = shortcut.mods;
+	let mods = Modifiers { shift: shift || meta, ctrl: false, alt, meta: ctrl || meta, right_alt };
+	Shortcut { mods, ..shortcut }
+}
+
+/// The chord a `keybinds` entry's keys name on `keyboard`. On PCs `ctrl` is
+/// the Ctrl key and `cmd`/`super`/`meta` the Windows or Super key, as menu
+/// accelerators name them; their hosts report the two the other way round.
+fn keybind_keys(keyboard: Keyboard, keys: &str) -> Result<Shortcut, ShortcutError> {
+	let shortcut = keys.parse::<Shortcut>()?;
+	Ok(Shortcut { mods: keyboard.physical(shortcut.mods), ..shortcut })
+}
+
+/// `shortcut` as `keybinds` spells it on `keyboard` ([`keybind_keys`] reads
+/// it back).
+fn keybind_name(keyboard: Keyboard, shortcut: &Shortcut) -> String {
+	let mods = keyboard.physical(shortcut.mods);
+	Shortcut { key: shortcut.key.clone(), mods }.to_string()
+}
+
+/// How `shortcut` reads on this host's keyboard, as keycaps: macOS's glyphs
+/// on Apple keyboards (`⌃`, `⇧`, `T`), the key names on PCs (`Ctrl`,
+/// `Shift`, `T`).
+pub fn caps(shortcut: &Shortcut) -> Vec<&'static str> {
+	caps_on(Keyboard::HOST, shortcut)
+}
+
+/// `shortcut` as keycaps on `keyboard`: macOS's glyphs in its order on
+/// Apple keyboards ([`Shortcut::caps`]: `⌃`, `⇧`, `T`); on PCs the modifiers
+/// by name in Windows' order, Ctrl for `meta` and Win (Linux: Super) for
+/// `ctrl`, and named keys by name (`Ctrl`, `Shift`, `Enter`).
+fn caps_on(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<&'static str> {
+	let mut caps = shortcut.caps();
+	if !keyboard.is_pc() {
+		return caps;
+	}
+	let key = caps.pop().unwrap_or("?");
+	let m = shortcut.mods;
+	let win = if keyboard == Keyboard::Linux { "Super" } else { "Win" };
+	let mut out: Vec<&'static str> =
+		[(m.meta, "Ctrl"), (m.ctrl, win), (m.alt, "Alt"), (m.shift, "Shift")]
+			.into_iter()
+			.filter_map(|(held, name)| held.then_some(name))
+			.collect();
+	out.push(pc_key(&shortcut.key).unwrap_or(key));
+	out
+}
+
+/// What PC keyboards call named key `key`; `None` where its keycap reads
+/// the same (characters, arrows, Space, function keys).
+const fn pc_key(key: &Key) -> Option<&'static str> {
+	Some(match key {
+		Key::Enter => "Enter",
+		Key::Escape => "Esc",
+		Key::Tab => "Tab",
+		Key::Backspace => "Backspace",
+		Key::Delete => "Delete",
+		Key::Home => "Home",
+		Key::End => "End",
+		Key::PageUp => "PgUp",
+		Key::PageDown => "PgDn",
+		_ => return None,
+	})
+}
+
+/// The keycaps of the chord shown for `action` (the keymap's first), empty
+/// when no key runs it.
+pub fn shown_caps(action: &Action) -> Vec<&'static str> {
+	let keymap = current();
+	keymap.keys(action).next().map(caps).unwrap_or_default()
+}
+
+/// Keycaps ([`caps`]) as one label: run together on Apple keyboards
+/// (`⌃⇧T`), `+`-joined on PCs (`Ctrl+Shift+T`).
+pub fn label(caps: &[&str]) -> String {
+	if Keyboard::HOST.is_pc() {
+		caps.join("+")
+	} else {
+		caps.concat()
+	}
+}
+
+/// [`shown_caps`] as one [`label`]; empty when no key runs `action`.
+pub fn shown_label(action: &Action) -> String {
+	label(&shown_caps(action))
+}
+
 thread_local! {
 	/// The keymap in effect on this (the UI) thread.
-	static CURRENT: RefCell<Rc<Keymap>> = RefCell::new(Rc::new(Keymap::new(&BTreeMap::new()).0));
+	static CURRENT: RefCell<Rc<Keymap>> = RefCell::new(Rc::new(Keymap::defaults()));
 }
 
 /// The keymap in effect.
@@ -500,7 +648,7 @@ pub fn apply(keybinds: &BTreeMap<String, Binding>) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{Key, Modifiers};
+	use stencil_ui::{KeyPress, Physical};
 
 	use super::*;
 
@@ -521,7 +669,7 @@ mod tests {
 
 	#[test]
 	fn every_default_names_an_action_and_every_action_prints_its_name() {
-		let (map, errors) = Keymap::new(&BTreeMap::new());
+		let (map, errors) = Keymap::on(Keyboard::Apple, &BTreeMap::new());
 		assert!(errors.is_empty());
 		for (_, actions) in map.binds() {
 			for action in actions {
@@ -533,12 +681,47 @@ mod tests {
 		}
 	}
 
-	/// The first default action of `key` with modifiers from flags ⇧ ⌃ ⌥ ⌘.
+	/// The first default action of `press` on an Apple keyboard, through
+	/// its chords in order.
+	fn first_of(press: &KeyPress) -> Option<Action> {
+		let (map, _) = Keymap::on(Keyboard::Apple, &BTreeMap::new());
+		Shortcut::pressed(press).find_map(|chord| map.get(&chord).first().cloned())
+	}
+
+	/// A US keyboard's press of `key` (a character as typed, Shift applied)
+	/// with `mods`.
+	fn us_press(key: Key, mods: Modifiers) -> KeyPress {
+		let physical = match key {
+			Key::Char(c) => {
+				let (code, unshifted) = stencil_platform::us_physical(stencil_platform::Key::Char(c));
+				Physical { code, unshifted }
+			},
+			_ => Physical::default(),
+		};
+		KeyPress { key, mods, physical }
+	}
+
+	/// [`first_of`] a US keyboard's press of `key` with modifiers from flags
+	/// ⇧ ⌃ ⌥ ⌘.
 	#[expect(clippy::fn_params_excessive_bools, reason = "one flag per modifier key")]
 	fn first(key: Key, shift: bool, ctrl: bool, alt: bool, meta: bool) -> Option<Action> {
-		let (map, _) = Keymap::new(&BTreeMap::new());
-		let mods = Modifiers { shift, ctrl, alt, meta, right_alt: false };
-		map.get(&Shortcut::new(&key, mods)).first().cloned()
+		first_of(&us_press(key, Modifiers { shift, ctrl, alt, meta, right_alt: false }))
+	}
+
+	/// The first Tern action (the editor's chords apply only in their views)
+	/// `map` runs for a US PC keyboard's press of `key` with physical ⇧,
+	/// Ctrl, Alt and Win held, which PC hosts report with Ctrl as `meta` and
+	/// Win as `ctrl`.
+	#[expect(clippy::fn_params_excessive_bools, reason = "one flag per modifier key")]
+	fn pc(map: &Keymap, key: Key, shift: bool, ctrl: bool, alt: bool, win: bool) -> Option<Action> {
+		let press = us_press(key, Modifiers { shift, ctrl: win, alt, meta: ctrl, right_alt: false });
+		Shortcut::pressed(&press).find_map(|chord| {
+			let actions = map.get(&chord);
+			actions
+				.iter()
+				.find(|a| !matches!(a, Action::Code(_) | Action::Markdown(_)))
+				.cloned()
+		})
 	}
 
 	#[expect(clippy::unnecessary_wraps, reason = "compared with `first`'s result as is")]
@@ -547,7 +730,27 @@ mod tests {
 	}
 
 	#[test]
-	fn shifted_chords_match_either_shifted_form() {
+	fn other_layouts_reach_the_keys_by_their_own_character_or_position() {
+		let press = |key, mods, code, unshifted| KeyPress {
+			key: Key::Char(key),
+			mods,
+			physical: Physical { code: Some(code), unshifted: Some(unshifted) },
+		};
+		let cs = Modifiers { ctrl: true, shift: true, ..Modifiers::default() };
+		// Turkish Q: ⌃⇧3 types `^` (US ⇧6), ⌃⇧4 `+` (US ⇧=), ⌃⇧0 `=`; the
+		// font keys are where US `=` and `-` are.
+		assert_eq!(first_of(&press('^', cs, 0x14, '3')), Some(Action::Tab(2)));
+		assert_eq!(first_of(&press('+', cs, 0x15, '4')), Some(Action::Tab(3)));
+		assert_eq!(first_of(&press('=', cs, 0x1d, '0')), Some(Action::Tab(9)));
+		assert_eq!(first_of(&press('_', cs, 0x18, '-')), Some(Action::Run(Command::FontUp)));
+		assert_eq!(first_of(&press('?', cs, 0x1b, '*')), Some(Action::Run(Command::FontDown)));
+		// AZERTY: the digit row types `&` alone; ⌘ on it is still tab 1.
+		let cmd = Modifiers { meta: true, ..Modifiers::default() };
+		assert_eq!(first_of(&press('&', cmd, 0x12, '&')), Some(Action::Tab(0)));
+	}
+
+	#[test]
+	fn shifted_chords_match_the_keys_own_character() {
 		let cs = |key| first(key, true, true, false, false);
 		assert_eq!(cs(Key::Char('t')), run(Command::NewTab));
 		assert_eq!(cs(Key::Char('T')), run(Command::NewTab));
@@ -612,8 +815,65 @@ mod tests {
 	}
 
 	#[test]
+	fn pc_ctrl_chords_reach_programs_and_ctrl_shift_runs_tern() {
+		let (map, errors) = Keymap::on(Keyboard::Windows, &BTreeMap::new());
+		assert!(errors.is_empty(), "{errors:?}");
+		let ctrl = |key| pc(&map, key, false, true, false, false);
+		let ctrl_shift = |key| pc(&map, key, true, true, false, false);
+		for c in ['c', 'd', 'w', 'k', 'l', 't', 'f', 'z'] {
+			assert_eq!(ctrl(Key::Char(c)), None, "Ctrl+{c}");
+		}
+		assert_eq!(ctrl_shift(Key::Char('T')), run(Command::NewTab));
+		assert_eq!(ctrl_shift(Key::Char('W')), run(Command::ClosePane));
+		assert_eq!(ctrl_shift(Key::Char('C')), run(Command::Copy));
+		assert_eq!(ctrl_shift(Key::Char('V')), run(Command::Paste));
+		assert_eq!(ctrl_shift(Key::Char('F')), run(Command::Find));
+		assert_eq!(ctrl_shift(Key::Char('P')), Some(Action::Palette));
+		assert_eq!(ctrl_shift(Key::Char('H')), run(Command::OpenScrollback));
+		// ⌘'s chords land there too, behind kitty's.
+		assert_eq!(ctrl_shift(Key::Char('D')), run(Command::SplitRight));
+		assert_eq!(ctrl_shift(Key::Char('!')), Some(Action::Tab(0)));
+		assert_eq!(ctrl_shift(Key::Left), run(Command::PrevTab));
+		assert_eq!(ctrl_shift(Key::Up), run(Command::LineUp));
+		// ⌃ chords are Ctrl's; the Windows key has no defaults.
+		assert_eq!(ctrl(Key::Right), Some(Action::Send(b"\x1bf".as_slice().into())));
+		assert_eq!(pc(&map, Key::Char('t'), false, false, false, true), None);
+		assert_eq!(pc(&map, Key::Left, false, false, true, true), None);
+	}
+
+	#[test]
+	fn pc_keybinds_name_the_physical_keys() {
+		let (map, errors) = Keymap::on(Keyboard::Windows, &user(&[
+			("ctrl+d", one("split_right")),
+			("super+t", one("new_tab")),
+		]));
+		assert!(errors.is_empty(), "{errors:?}");
+		assert_eq!(pc(&map, Key::Char('d'), false, true, false, false), run(Command::SplitRight));
+		assert_eq!(pc(&map, Key::Char('t'), false, false, false, true), run(Command::NewTab));
+		// Recorded keys are written back the same way.
+		let split = Action::Run(Command::SplitRight);
+		let keys = map.keys(&split).next().expect("bound");
+		assert_eq!(keybind_name(Keyboard::Windows, keys), "ctrl+d");
+	}
+
+	#[test]
+	fn pc_chords_show_as_pc_keys() {
+		let (map, _) = Keymap::on(Keyboard::Windows, &BTreeMap::new());
+		let shown = |action: Action| {
+			let first = map.keys(&action).next().cloned();
+			first.map(|s| caps_on(Keyboard::Windows, &s))
+		};
+		assert_eq!(shown(Action::Run(Command::NewTab)), Some(vec!["Ctrl", "Shift", "T"]));
+		assert_eq!(shown(Action::Run(Command::SplitRight)), Some(vec!["Ctrl", "Shift", "Enter"]));
+		assert_eq!(shown(Action::Focus(Dir::Left)), Some(vec!["Ctrl", "Alt", "Shift", "←"]));
+		// The Super key (reported as `ctrl`) by Linux's name.
+		assert_eq!(caps_on(Keyboard::Linux, &keys("ctrl+k")), ["Super", "K"]);
+		assert_eq!(caps_on(Keyboard::Apple, &keys("ctrl+shift+t")), ["⌃", "⇧", "T"]);
+	}
+
+	#[test]
 	fn shared_keys_list_their_actions_in_priority_order() {
-		let (map, _) = Keymap::new(&BTreeMap::new());
+		let (map, _) = Keymap::on(Keyboard::Apple, &BTreeMap::new());
 		assert_eq!(map.get(&keys("cmd+d")), [
 			Action::Code(CodeChord::AddNext),
 			Action::Markdown(MarkdownChord::Duplicate),
@@ -630,7 +890,7 @@ mod tests {
 
 	#[test]
 	fn a_user_binding_replaces_every_default_of_its_keys_and_shows_first() {
-		let (map, errors) = Keymap::new(&user(&[
+		let (map, errors) = Keymap::on(Keyboard::Apple, &user(&[
 			("ctrl+a", one("edit.select_all")),
 			("cmd+d", one("split_right")),
 			("ctrl+shift+t", one("unbind")),
@@ -649,7 +909,7 @@ mod tests {
 
 	#[test]
 	fn bad_entries_are_reported_and_the_rest_still_bind() {
-		let (map, errors) = Keymap::new(&user(&[
+		let (map, errors) = Keymap::on(Keyboard::Apple, &user(&[
 			("hyper+a", one("new_tab")),
 			("ctrl+b", Binding::Many(vec!["nope".to_owned(), "new_tab".to_owned()])),
 		]));

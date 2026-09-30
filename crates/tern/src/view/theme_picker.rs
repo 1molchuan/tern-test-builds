@@ -374,9 +374,9 @@ fn step(app: &mut Tern, down: bool, by: usize) {
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	match ev.key {
 		Some(Key::Down) => step(app, true, 1),
-		Some(Key::Char('n')) if ev.mods.ctrl => step(app, true, 1),
+		Some(Key::Char('n')) if super::palette::ctrl_key(ev) => step(app, true, 1),
 		Some(Key::Up) => step(app, false, 1),
-		Some(Key::Char('p')) if ev.mods.ctrl => step(app, false, 1),
+		Some(Key::Char('p')) if super::palette::ctrl_key(ev) => step(app, false, 1),
 		Some(Key::PageDown) => step(app, true, PAGE),
 		Some(Key::PageUp) => step(app, false, PAGE),
 		Some(Key::Enter) => close(app, true),

@@ -587,7 +587,7 @@ impl Bounds {
 			start,
 			end,
 			start_chain: chain_of(doc, start.node),
-			end_chain:   chain_of(doc, end.node),
+			end_chain: chain_of(doc, end.node),
 		})
 	}
 
@@ -658,10 +658,7 @@ pub(super) fn text(doc: &Document) -> String {
 		let Some((from, to)) = bounds.range_in(doc, node) else {
 			return;
 		};
-		let (from, to) = (
-			segment::floor_char(text, from),
-			segment::floor_char(text, to),
-		);
+		let (from, to) = (segment::floor_char(text, from), segment::floor_char(text, to));
 		if from >= to {
 			return;
 		}

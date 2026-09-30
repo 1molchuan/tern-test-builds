@@ -429,7 +429,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	let empty = app.ui.input_value(app.complete.input).is_empty();
-	let Some(act) = act(key, ev.mods, empty) else {
+	let Some(act) = act(key, stencil_termview::Keyboard::HOST.physical(ev.mods), empty) else {
 		return;
 	};
 	ev.prevent();
@@ -472,7 +472,8 @@ fn keep_focus(app: &mut Tern, ev: &mut Event) {
 	}
 }
 
-/// What `key` with `mods` does; `empty`: the filter is empty.
+/// What `key` with physical `mods` ([`stencil_termview::Keyboard::physical`]:
+/// `ctrl` is the Ctrl key on every host) does; `empty`: the filter is empty.
 const fn act(key: &Key, mods: Modifiers, empty: bool) -> Option<Act> {
 	let ctrl = mods.ctrl && !mods.meta && !mods.alt;
 	let plain = !(mods.ctrl || mods.meta || mods.alt || mods.shift);

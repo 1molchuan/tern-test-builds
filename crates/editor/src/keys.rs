@@ -47,7 +47,7 @@
 
 use std::{collections::HashMap, sync::LazyLock};
 
-use stencil_ui::{Key, Modifiers, Shortcut};
+use stencil_ui::{KeyPress, Shortcut};
 
 /// An editor chord ([`chord`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,19 +165,21 @@ pub const DEFAULTS: [(&str, Chord); 27] = [
 	("alt+shift+f5", Chord::StepChange(true)),
 ];
 
-/// The editor chord `key` with `mods` presses under [`DEFAULTS`], if any.
-pub fn chord(key: &Key, mods: Modifiers) -> Option<Chord> {
+/// The editor chord `press` presses under [`DEFAULTS`], if any.
+pub fn chord(press: &KeyPress) -> Option<Chord> {
 	static KEYS: LazyLock<HashMap<Shortcut, Chord>> = LazyLock::new(|| {
 		DEFAULTS
 			.iter()
 			.map(|&(keys, c)| (keys.parse().expect("default editor chords parse"), c))
 			.collect()
 	});
-	KEYS.get(&Shortcut::new(key, mods)).copied()
+	Shortcut::pressed(press).find_map(|chord| KEYS.get(&chord).copied())
 }
 
 #[cfg(test)]
 mod tests {
+	use stencil_ui::{Key, Modifiers};
+
 	use super::*;
 
 	fn m(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Modifiers {
@@ -186,15 +188,33 @@ mod tests {
 
 	#[test]
 	fn arrow_chords_differ_only_by_modifiers() {
-		assert_eq!(chord(&Key::Up, m(false, false, true, false)), Some(Chord::MoveLines(false)));
-		assert_eq!(chord(&Key::Down, m(true, false, true, false)), Some(Chord::DuplicateLines(true)));
-		assert_eq!(chord(&Key::Up, m(true, true, false, false)), Some(Chord::AddCaret(false)));
+		assert_eq!(
+			chord(&KeyPress::new(Key::Up, m(false, false, true, false))),
+			Some(Chord::MoveLines(false))
+		);
+		assert_eq!(
+			chord(&KeyPress::new(Key::Down, m(true, false, true, false))),
+			Some(Chord::DuplicateLines(true))
+		);
+		assert_eq!(
+			chord(&KeyPress::new(Key::Up, m(true, true, false, false))),
+			Some(Chord::AddCaret(false))
+		);
 		// Plain and ⇧ arrows are the text system's.
-		assert_eq!(chord(&Key::Up, m(false, false, false, false)), None);
-		assert_eq!(chord(&Key::Down, m(true, false, false, false)), None);
-		assert_eq!(chord(&Key::Char('d'), m(false, false, true, true)), Some(Chord::SkipNext));
-		assert_eq!(chord(&Key::Char('z'), m(true, false, false, true)), Some(Chord::Redo));
-		assert_eq!(chord(&Key::Char('z'), m(false, false, true, false)), Some(Chord::Wrap));
+		assert_eq!(chord(&KeyPress::new(Key::Up, m(false, false, false, false))), None);
+		assert_eq!(chord(&KeyPress::new(Key::Down, m(true, false, false, false))), None);
+		assert_eq!(
+			chord(&KeyPress::new(Key::Char('d'), m(false, false, true, true))),
+			Some(Chord::SkipNext)
+		);
+		assert_eq!(
+			chord(&KeyPress::new(Key::Char('z'), m(true, false, false, true))),
+			Some(Chord::Redo)
+		);
+		assert_eq!(
+			chord(&KeyPress::new(Key::Char('z'), m(false, false, true, false))),
+			Some(Chord::Wrap)
+		);
 	}
 
 	#[test]

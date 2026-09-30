@@ -728,12 +728,13 @@ fn command<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, doc: &mut Doc
 
 /// Key presses: the Markdown chords the text system has no command for.
 fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(press) = ev.key_press() else {
 		return;
 	};
-	if app.keeps(&key, ev.mods) {
+	if app.keeps(&press) {
 		return;
 	}
+	let key = press.key.clone();
 	// The slash menu steers with the arrows while it is open.
 	let slash = with(app, id, |ed, ui, doc| {
 		if ed.menus.slash.is_none() {
@@ -758,7 +759,7 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		report(app, id, did);
 		return;
 	}
-	let Some(chord) = app.markdown_chord(&key, ev.mods) else {
+	let Some(chord) = app.markdown_chord(&press) else {
 		return;
 	};
 	let did = with(app, id, |ed, ui, doc| {

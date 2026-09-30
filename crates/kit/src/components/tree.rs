@@ -924,7 +924,12 @@ mod tests {
 
 	/// Presses `key` on the focused node.
 	fn press(app: &mut App, key: Key) {
-		let event = InputEvent::KeyDown { key, mods: Modifiers::default(), repeat: false };
+		let event = InputEvent::KeyDown {
+			key,
+			mods: Modifiers::default(),
+			repeat: false,
+			physical: Default::default(),
+		};
 		Ui::handle_input(app, |app| &mut app.ui, event);
 	}
 

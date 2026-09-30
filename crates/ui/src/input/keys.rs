@@ -5,8 +5,8 @@
 //! [`super::EventKind::BeforeInput`]) or text field.
 
 use super::{
-	BeforeInput, EditCommand, Event, EventKind, Key, Modifiers, Preedit, UiOf, dispatch::dispatch,
-	edit, field, focus, select,
+	BeforeInput, EditCommand, Event, EventKind, Key, Modifiers, Physical, Preedit, UiOf,
+	dispatch::dispatch, edit, field, focus, select,
 };
 use crate::{Document, NodeId, Tag};
 
@@ -34,7 +34,13 @@ fn activate<A: 'static>(app: &mut A, ui_of: UiOf<A>, button: NodeId) {
 /// prevent leave the key to the host's text input (so typing still reaches
 /// it). While an edit context's IME composition is open, keys without ⌘ or
 /// ⌃ belong to the IME and are not dispatched.
-pub(super) fn down<A: 'static>(app: &mut A, ui_of: UiOf<A>, key: Key, mods: Modifiers) -> bool {
+pub(super) fn down<A: 'static>(
+	app: &mut A,
+	ui_of: UiOf<A>,
+	key: Key,
+	mods: Modifiers,
+	physical: Physical,
+) -> bool {
 	let doc: &mut Document = ui_of(app);
 	focus::key_pressed(doc, mods.ctrl, mods.alt, mods.meta);
 	let editing = focus::edit_context(doc);
@@ -42,6 +48,7 @@ pub(super) fn down<A: 'static>(app: &mut A, ui_of: UiOf<A>, key: Key, mods: Modi
 		return false;
 	}
 	let mut event = key_event(doc, EventKind::KeyDown, &key, mods);
+	event.physical = physical;
 	let ran = dispatch(app, ui_of, &mut event);
 	if event.is_prevented() {
 		return true;

@@ -417,7 +417,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 					None => place,
 				},
 				keys: if id == tab.focus {
-					tab_keys(nth)
+					super::keymap::shown_caps(&super::keymap::Action::Tab(nth))
 				} else {
 					Vec::new()
 				},
@@ -515,17 +515,6 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 		});
 	}
 	out
-}
-
-/// The keycaps of the chord shown for tab `nth` (0-based; the keymap's
-/// first), empty when no key shows it.
-fn tab_keys(nth: usize) -> Vec<&'static str> {
-	let keymap = super::keymap::current();
-	keymap
-		.keys(&super::keymap::Action::Tab(nth))
-		.next()
-		.map(stencil_ui::Shortcut::caps)
-		.unwrap_or_default()
 }
 
 /// Rebuilds the list for the query: groups in order, rows ranked by match
@@ -929,6 +918,14 @@ fn set_targets(app: &Tern, targets: Vec<(FileRef, Option<u32>, Option<u32>)>) {
 	app.palette.targets.replace(targets);
 }
 
+/// Whether `ev` holds the Ctrl key alone of Ctrl, ⌘/Win and Alt: the list
+/// fields' ⌃N/⌃P, read physically ([`stencil_termview::Keyboard::physical`])
+/// since PC hosts report Ctrl as `meta`.
+pub(super) fn ctrl_key(ev: &Event) -> bool {
+	let mods = stencil_termview::Keyboard::HOST.physical(ev.mods);
+	mods.ctrl && !mods.meta && !mods.alt
+}
+
 /// The field's keys: ↑/↓ (⌃P/⌃N) move, ↵ runs, Esc closes.
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	let n = app.palette.rows.len();
@@ -940,9 +937,9 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	};
 	match ev.key {
 		Some(Key::Down) => step(app, 1),
-		Some(Key::Char('n')) if ev.mods.ctrl => step(app, 1),
+		Some(Key::Char('n')) if ctrl_key(ev) => step(app, 1),
 		Some(Key::Up) => step(app, -1),
-		Some(Key::Char('p')) if ev.mods.ctrl => step(app, -1),
+		Some(Key::Char('p')) if ctrl_key(ev) => step(app, -1),
 		Some(Key::Enter) => {
 			let sel = app.palette.sel;
 			let how = if ev.mods.meta {

@@ -11,7 +11,7 @@ use stencil_icons::Icon;
 use stencil_kit::MenuItem;
 use stencil_term::Terminal;
 use stencil_termview::{Grid, GridMut, TermHost};
-use stencil_ui::{Key, Modifiers, NodeId, ui};
+use stencil_ui::{Key, KeyPress, Modifiers, NodeId, ui};
 
 use super::{Kraken, menus};
 
@@ -51,8 +51,8 @@ impl TermHost for Kraken {
 	}
 
 	/// ⌃\` toggles the drawer.
-	fn grid_keeps(&self, key: &Key, mods: Modifiers) -> bool {
-		*key == Key::Char('`') && mods.ctrl
+	fn grid_keeps(&self, press: &KeyPress) -> bool {
+		press.key == Key::Char('`') && press.mods.ctrl
 	}
 
 	/// Through the window's system integration (a failure becomes a note).

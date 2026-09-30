@@ -4,8 +4,8 @@
 
 use stencil_platform::{self as platform, Event};
 use stencil_ui::{
-	InputEvent, Key, Modifiers, Pointer, PointerButton, PointerType, SwipeDirection, WebEvent,
-	WebNav,
+	InputEvent, Key, Modifiers, Physical, Pointer, PointerButton, PointerType, SwipeDirection,
+	WebEvent, WebNav,
 	input::{
 		Blob, Cursor, DragData, DragImage, DragKinds, DragOps, DropOp, EditCommand, ScrollPhase,
 	},
@@ -372,8 +372,11 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		Event::Pressure { pos, stage, pressure } => {
 			InputEvent::Pressure { x: pos.x as f32, y: pos.y as f32, stage, pressure }
 		},
-		Event::Key { key: k, mods, repeat, down: true, .. } => {
-			InputEvent::KeyDown { key: key(k), mods: modifiers(mods), repeat }
+		Event::Key { key: k, code, unshifted, mods, repeat, down: true, .. } => InputEvent::KeyDown {
+			key: key(k),
+			mods: modifiers(mods),
+			repeat,
+			physical: Physical { code, unshifted },
 		},
 		Event::Key { key: k, mods, down: false, .. } => {
 			InputEvent::KeyUp { key: key(k), mods: modifiers(mods) }

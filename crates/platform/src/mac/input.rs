@@ -2,8 +2,9 @@
 //! or tablet pen), gesture phases, scroll deltas, swipe directions, key
 //! codes, and key-binding selectors.
 
+use objc2::rc::Retained;
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventPhase, NSEventSubtype, NSEventType};
-use objc2_foundation::NSUInteger;
+use objc2_foundation::{NSString, NSUInteger};
 
 use crate::{
 	EditCommand, Event, Key, Modifiers, Pointer, PointerKind, ScrollPhase, SwipeDirection,
@@ -148,13 +149,16 @@ fn key_for(event: &NSEvent) -> Key {
 		vk::SPACE => return Key::Space,
 		_ => {},
 	}
-	let printable = event
-		.charactersIgnoringModifiers()
+	printable(event.charactersIgnoringModifiers()).map_or(Key::Other(code), Key::Char)
+}
+
+/// The first character of `chars` when it is a printable key's: control
+/// characters and the NSFunctionKey private-use block (U+F700–U+F8FF:
+/// arrows, F-keys, …) are not.
+fn printable(chars: Option<Retained<NSString>>) -> Option<char> {
+	chars
 		.and_then(|chars| chars.to_string().chars().next())
-		// Control characters and the NSFunctionKey private-use block
-		// (U+F700–U+F8FF: arrows, F-keys, …) are not printable keys.
-		.filter(|ch| !ch.is_control() && !('\u{f700}'..='\u{f8ff}').contains(ch));
-	printable.map_or(Key::Other(code), Key::Char)
+		.filter(|ch| !ch.is_control() && !('\u{f700}'..='\u{f8ff}').contains(ch))
 }
 
 /// Whether the modifier key behind a `flagsChanged:` event is now down.
@@ -175,6 +179,10 @@ pub const fn modifier_key_down(code: u16, flags: NSEventModifierFlags) -> bool {
 pub fn key_event(event: &NSEvent, down: bool) -> Event {
 	Event::Key {
 		key: key_for(event),
+		code: Some(event.keyCode()),
+		// Not `charactersIgnoringModifiers`, which keeps Shift (and acts
+		// differently under Control): the key's own character.
+		unshifted: printable(event.charactersByApplyingModifiers(NSEventModifierFlags::empty())),
 		chars: event
 			.characters()
 			.map(|chars| chars.to_string())

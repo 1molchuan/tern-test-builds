@@ -1310,13 +1310,14 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 
 /// Page keys and the find chords.
 fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(press) = ev.key_press() else {
 		return;
 	};
-	if app.keeps(&key, ev.mods) {
+	if app.keeps(&press) {
 		return;
 	}
-	let chord = app.chord(&key, ev.mods);
+	let chord = app.chord(&press);
+	let key = press.key;
 	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
 		return;
 	};

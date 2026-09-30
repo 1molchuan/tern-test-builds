@@ -471,15 +471,24 @@ pub enum Event {
 	/// Raw key transition, delivered before text input and menus.
 	Key {
 		/// Logical key.
-		key:    Key,
+		key:       Key,
+		/// The physical key: its `kVK_*` code (the key at that position of
+		/// a US ANSI keyboard, whatever the layout); `None` when macOS has
+		/// no such key.
+		code:      Option<u16>,
+		/// What the key types with no modifier held on the active layout
+		/// (`characters(byApplyingModifiers: [])`: `2` for the key whose
+		/// Shift types `@` or `'`); `None` when it types no character (named,
+		/// function and modifier keys) or the host cannot tell.
+		unshifted: Option<char>,
 		/// `NSEvent.characters` (empty for modifier-only transitions).
-		chars:  String,
+		chars:     String,
 		/// Modifier state.
-		mods:   Modifiers,
+		mods:      Modifiers,
 		/// Auto-repeat.
-		repeat: bool,
+		repeat:    bool,
 		/// `true` for key down, `false` for key up.
-		down:   bool,
+		down:      bool,
 	},
 	/// Committed text (typing or IME commit) for the focused text field.
 	Text(String),
@@ -637,6 +646,8 @@ pub const LINE_PIXELS: f64 = 40.0;
 /// [`Key::Other`] carries on every host.
 #[allow(dead_code, reason = "each host maps a different subset")]
 pub mod vk {
+	use super::Key;
+
 	pub const RETURN: u16 = 36;
 	pub const TAB: u16 = 48;
 	pub const SPACE: u16 = 49;
@@ -690,6 +701,107 @@ pub mod vk {
 	/// `kVK_F1`–`kVK_F20`, indexed by the F-key number minus one.
 	pub const FUNCTION_KEYS: [u16; 20] =
 		[F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15, F16, F17, F18, F19, F20];
+
+	/// `kVK_ISO_Section`: the extra key of ISO keyboards, left of Z.
+	pub const ISO_SECTION: u16 = 0x0a;
+
+	/// The US ANSI layout's printable keys: the character typed without and
+	/// with Shift, and the key's `kVK_ANSI_*` code.
+	pub const ANSI: [(char, char, u16); 47] = [
+		('a', 'A', 0x00),
+		('s', 'S', 0x01),
+		('d', 'D', 0x02),
+		('f', 'F', 0x03),
+		('h', 'H', 0x04),
+		('g', 'G', 0x05),
+		('z', 'Z', 0x06),
+		('x', 'X', 0x07),
+		('c', 'C', 0x08),
+		('v', 'V', 0x09),
+		('b', 'B', 0x0b),
+		('q', 'Q', 0x0c),
+		('w', 'W', 0x0d),
+		('e', 'E', 0x0e),
+		('r', 'R', 0x0f),
+		('y', 'Y', 0x10),
+		('t', 'T', 0x11),
+		('1', '!', 0x12),
+		('2', '@', 0x13),
+		('3', '#', 0x14),
+		('4', '$', 0x15),
+		('6', '^', 0x16),
+		('5', '%', 0x17),
+		('=', '+', 0x18),
+		('9', '(', 0x19),
+		('7', '&', 0x1a),
+		('-', '_', 0x1b),
+		('8', '*', 0x1c),
+		('0', ')', 0x1d),
+		(']', '}', 0x1e),
+		('o', 'O', 0x1f),
+		('u', 'U', 0x20),
+		('[', '{', 0x21),
+		('i', 'I', 0x22),
+		('p', 'P', 0x23),
+		('l', 'L', 0x25),
+		('j', 'J', 0x26),
+		('\'', '"', 0x27),
+		('k', 'K', 0x28),
+		(';', ':', 0x29),
+		('\\', '|', 0x2a),
+		(',', '<', 0x2b),
+		('/', '?', 0x2c),
+		('n', 'N', 0x2d),
+		('m', 'M', 0x2e),
+		('.', '>', 0x2f),
+		('`', '~', 0x32),
+	];
+
+	/// The US ANSI key typing `ch`, shifted or not: its code and what it
+	/// types alone (`@` → `(0x13, '2')`).
+	pub fn ansi_key(ch: char) -> Option<(u16, char)> {
+		ANSI
+			.iter()
+			.find(|&&(base, shifted, _)| base == ch || shifted == ch)
+			.map(|&(base, _, code)| (code, base))
+	}
+
+	/// What US ANSI key `code` types alone.
+	pub fn ansi_char(code: u16) -> Option<char> {
+		ANSI
+			.iter()
+			.find(|&&(.., at)| at == code)
+			.map(|&(base, ..)| base)
+	}
+
+	/// The physical key and unshifted character a US ANSI keyboard reports
+	/// for a press of `key` ([`Event::Key`](crate::Event::Key)'s `code` and
+	/// `unshifted`): for synthesized presses, which name keys by what they
+	/// type (`@` is ⇧2).
+	pub fn us_physical(key: Key) -> (Option<u16>, Option<char>) {
+		let code = match key {
+			Key::Char(ch) => {
+				return ansi_key(ch).map_or((None, None), |(code, base)| (Some(code), Some(base)));
+			},
+			Key::Space => return (Some(SPACE), Some(' ')),
+			Key::Enter => RETURN,
+			Key::Escape => ESCAPE,
+			Key::Tab => TAB,
+			Key::Backspace => DELETE,
+			Key::Delete => FORWARD_DELETE,
+			Key::Left => LEFT,
+			Key::Right => RIGHT,
+			Key::Up => UP,
+			Key::Down => DOWN,
+			Key::Home => HOME,
+			Key::End => END,
+			Key::PageUp => PAGE_UP,
+			Key::PageDown => PAGE_DOWN,
+			Key::Other(UNKNOWN) => return (None, None),
+			Key::Other(code) => code,
+		};
+		(Some(code), None)
+	}
 }
 
 /// Byte offset in `text` of the UTF-16 code unit index `index` (clamped).

@@ -73,7 +73,12 @@ fn move_to() -> InputEvent {
 }
 
 fn key(key: Key, shift: bool) -> InputEvent {
-	InputEvent::KeyDown { key, mods: Modifiers { shift, ..Modifiers::default() }, repeat: false }
+	InputEvent::KeyDown {
+		key,
+		mods: Modifiers { shift, ..Modifiers::default() },
+		repeat: false,
+		physical: Default::default(),
+	}
 }
 
 fn state(app: &App, node: NodeId, flag: ElementState) -> bool {
@@ -252,7 +257,11 @@ fn hover_restyles_only_elements_a_hover_rule_can_match() {
 	let mut app = app();
 	assert!(
 		app.ui
-			.add_sheet("hover.css", ".btn:hover { opacity: .5 } [data-role=go]:hover { opacity: .25 }", 0)
+			.add_sheet(
+				"hover.css",
+				".btn:hover { opacity: .5 } [data-role=go]:hover { opacity: .25 }",
+				0
+			)
 			.is_empty()
 	);
 	let body = app.ui.body();
@@ -804,6 +813,7 @@ fn focus_visible_follows_blinks_keyboard_heuristic() {
 		key,
 		mods: Modifiers { meta, ctrl, ..Modifiers::default() },
 		repeat: false,
+		physical: Default::default(),
 	};
 
 	app.ui.focus(b);
@@ -1446,10 +1456,7 @@ fn selection_bounds_exclude_subtrees_outside_the_selection() {
 	app.ui.update(0.0);
 	super::select::set_selection(
 		&mut app.ui,
-		Some(Selection {
-			anchor: TextPos::new(start_text, 0),
-			focus:  TextPos::new(end_text, 3),
-		}),
+		Some(Selection { anchor: TextPos::new(start_text, 0), focus: TextPos::new(end_text, 3) }),
 	);
 	let doc = app.ui.document();
 	let bounds = super::select::Bounds::new(doc).expect("the selection has bounds");

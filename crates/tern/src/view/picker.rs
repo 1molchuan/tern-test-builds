@@ -1102,9 +1102,9 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	let empty = app.ui.input_value(app.picker.input).is_empty();
 	match ev.key {
 		Some(Key::Down) => step(app, 1),
-		Some(Key::Char('n')) if ev.mods.ctrl => step(app, 1),
+		Some(Key::Char('n')) if super::palette::ctrl_key(ev) => step(app, 1),
 		Some(Key::Up) => step(app, -1),
-		Some(Key::Char('p')) if ev.mods.ctrl => step(app, -1),
+		Some(Key::Char('p')) if super::palette::ctrl_key(ev) => step(app, -1),
 		Some(Key::Enter) => choose_selected(app, ev.mods.meta),
 		Some(Key::Escape) => cancel(app),
 		Some(Key::Char('/') | Key::Tab) if browsing => {

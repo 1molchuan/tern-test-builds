@@ -37,7 +37,7 @@
 
 use std::{collections::HashMap, sync::LazyLock};
 
-use stencil_ui::{Key, Modifiers, Shortcut};
+use stencil_ui::{KeyPress, Shortcut};
 
 /// A Markdown chord ([`chord`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,30 +101,33 @@ pub const DEFAULTS: [(&str, Chord); 11] = [
 	("shift+down", Chord::ExtendBlocks(true)),
 ];
 
-/// The Markdown chord `key` with `mods` presses under [`DEFAULTS`], if any.
-pub fn chord(key: &Key, mods: Modifiers) -> Option<Chord> {
+/// The Markdown chord `press` presses under [`DEFAULTS`], if any.
+pub fn chord(press: &KeyPress) -> Option<Chord> {
 	static KEYS: LazyLock<HashMap<Shortcut, Chord>> = LazyLock::new(|| {
 		DEFAULTS
 			.iter()
 			.map(|&(keys, c)| (keys.parse().expect("default Markdown chords parse"), c))
 			.collect()
 	});
-	KEYS.get(&Shortcut::new(key, mods)).copied()
+	Shortcut::pressed(press).find_map(|chord| KEYS.get(&chord).copied())
 }
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{Key, Modifiers, Shortcut};
+	use stencil_ui::{Key, KeyPress, Modifiers, Shortcut};
 
 	use super::{Chord, DEFAULTS, chord};
 
 	#[test]
 	fn the_palette_and_mode_chords_stay_the_hosts() {
 		let meta = Modifiers { meta: true, ..Modifiers::default() };
-		assert_eq!(chord(&Key::Char('k'), meta), None, "⌘K is the palette");
-		assert_eq!(chord(&Key::Char('e'), meta), None, "⌘E toggles the mode");
-		assert_eq!(chord(&Key::Char('k'), Modifiers { shift: true, ..meta }), Some(Chord::Link));
-		assert_eq!(chord(&Key::Char('B'), meta), Some(Chord::Bold));
+		assert_eq!(chord(&KeyPress::new(Key::Char('k'), meta)), None, "⌘K is the palette");
+		assert_eq!(chord(&KeyPress::new(Key::Char('e'), meta)), None, "⌘E toggles the mode");
+		assert_eq!(
+			chord(&KeyPress::new(Key::Char('k'), Modifiers { shift: true, ..meta })),
+			Some(Chord::Link)
+		);
+		assert_eq!(chord(&KeyPress::new(Key::Char('B'), meta)), Some(Chord::Bold));
 	}
 
 	#[test]

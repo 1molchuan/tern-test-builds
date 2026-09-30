@@ -22,7 +22,7 @@ use std::{
 };
 
 use stencil_textbuf::Transaction;
-use stencil_ui::{HasUi, Key, Modifiers, Ui};
+use stencil_ui::{HasUi, KeyPress, Modifiers, Ui};
 
 use crate::{
 	FileView, Mode,
@@ -78,24 +78,24 @@ pub trait EditorHost: HasUi + Sized + 'static {
 		false
 	}
 
-	/// Whether the app keeps key `key` with `mods` (its own chords) instead
-	/// of the view.
-	fn keeps(&self, _key: &Key, _mods: Modifiers) -> bool {
+	/// Whether the app keeps key press `press` (its own chords) instead of
+	/// the view.
+	fn keeps(&self, _press: &KeyPress) -> bool {
 		false
 	}
 
-	/// The code or hex view chord `key` with `mods` presses (asked after
+	/// The code or hex view chord `press` presses (asked after
 	/// [`EditorHost::keeps`]). Hosts that let users rebind keys answer
 	/// from their keymap.
-	fn chord(&self, key: &Key, mods: Modifiers) -> Option<crate::keys::Chord> {
-		crate::keys::chord(key, mods)
+	fn chord(&self, press: &KeyPress) -> Option<crate::keys::Chord> {
+		crate::keys::chord(press)
 	}
 
-	/// The rendered Markdown chord `key` with `mods` presses (asked after
+	/// The rendered Markdown chord `press` presses (asked after
 	/// [`EditorHost::keeps`]). Hosts that let users rebind keys answer
 	/// from their keymap.
-	fn markdown_chord(&self, key: &Key, mods: Modifiers) -> Option<crate::markdown::keys::Chord> {
-		crate::markdown::keys::chord(key, mods)
+	fn markdown_chord(&self, press: &KeyPress) -> Option<crate::markdown::keys::Chord> {
+		crate::markdown::keys::chord(press)
 	}
 
 	/// The user asked for text size `px` in `id` (pinch, ⌘+/−): the app

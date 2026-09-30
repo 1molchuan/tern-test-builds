@@ -168,11 +168,8 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 						app.session.select_tab(i);
 						app.render();
 					});
-			match nth {
-				0..9 => item.sub(format!("⌃⇧{}", nth + 1)),
-				9 => item.sub("⌃⇧0"),
-				_ => item,
-			}
+			let keys = super::tabbar::hint(nth);
+			if keys.is_empty() { item } else { item.sub(keys) }
 		})
 		.collect();
 	if !items.is_empty() {

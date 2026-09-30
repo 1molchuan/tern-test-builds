@@ -765,11 +765,13 @@ impl Shared {
 				let held = input::held();
 				let logical = key.key(held);
 				let event = Event::Key {
-					key:    logical,
-					chars:  key.characters(logical, held),
-					mods:   held.modifiers(Keymap::Pc),
-					repeat: false,
-					down:   false,
+					key:       logical,
+					code:      key.code(),
+					unshifted: key.unshifted(),
+					chars:     key.characters(logical, held),
+					mods:      held.modifiers(Keymap::Pc),
+					repeat:    false,
+					down:      false,
 				};
 				if !self.dispatch(event) {
 					return None;
@@ -1293,6 +1295,8 @@ impl Shared {
 		let mods = held.modifiers(Keymap::Pc);
 		let event = Event::Key {
 			key: logical,
+			code: key.code(),
+			unshifted: key.unshifted(),
 			chars: key.characters(logical, held),
 			mods,
 			repeat: key.repeat(),

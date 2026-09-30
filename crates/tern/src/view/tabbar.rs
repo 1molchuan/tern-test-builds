@@ -48,7 +48,7 @@ use super::{
 	Tern,
 	commands::Command,
 	deck::{self, Deck},
-	menus, palette, panedrag,
+	keymap, menus, palette, panedrag,
 };
 use crate::{
 	session::{Alert, Session, display_path, duration},
@@ -229,13 +229,10 @@ pub const fn tabs_host(app: &Tern) -> NodeId {
 	app.tabbar.tabs
 }
 
-/// Tab `index`'s shortcut (`⌃⇧1` … `⌃⇧0`; none past ten).
+/// Tab `index`'s shortcut (the keymap's: `⌃⇧1` … `⌃⇧0`, `Ctrl+Shift+1` on
+/// PCs; none past ten).
 pub fn hint(index: usize) -> String {
-	match index {
-		0..9 => format!("⌃⇧{}", index + 1),
-		9 => String::from("⌃⇧0"),
-		_ => String::new(),
-	}
+	keymap::shown_label(&keymap::Action::Tab(index))
 }
 
 /// Mounts the number badge of the current session's `nth` tab into `tab`
@@ -377,7 +374,9 @@ pub fn mount(app: &mut Tern) {
 						on:click={|app: &mut Tern, _| Command::SplitDown.run(app)}><i:split-down/></button>
 					<button class="icon-btn" title={Command::Find.title()} aria-label="Find"
 						on:click={|app: &mut Tern, _| Command::Find.run(app)}><i:search/></button>
-					<button class="icon-btn tb-cmdk" title="Run a command…  ⌃⇧P" aria-label="Run a command"
+					<button class="icon-btn tb-cmdk"
+						title={format!("Run a command…  {}", keymap::shown_label(&keymap::Action::Palette))}
+						aria-label="Run a command"
 						on:click={|app: &mut Tern, _| palette::open(app)}><i:slash/></button>
 				</div>
 			</div>

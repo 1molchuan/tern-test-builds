@@ -28,7 +28,7 @@ use stencil_editor::{
 	Load, MenuContext, Mode, OpenTarget, SaveFailed, SaveRequest, Status, Waker,
 };
 use stencil_textbuf::{Rope, Transaction};
-use stencil_ui::{Key, Modifiers};
+use stencil_ui::{KeyPress, Modifiers};
 use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind, SaveDialog};
 
 use super::Tern;
@@ -2706,20 +2706,16 @@ impl EditorHost for Tern {
 		went
 	}
 
-	fn keeps(&self, key: &Key, mods: Modifiers) -> bool {
-		super::keys::kept_in_file(self, key, mods)
+	fn keeps(&self, press: &KeyPress) -> bool {
+		super::lightbox::keeps(self, &press.key, press.mods) || super::keys::kept_in_file(self, press)
 	}
 
-	fn chord(&self, key: &Key, mods: Modifiers) -> Option<stencil_editor::keys::Chord> {
-		super::keys::code_chord(self, key, mods)
+	fn chord(&self, press: &KeyPress) -> Option<stencil_editor::keys::Chord> {
+		super::keys::code_chord(self, press)
 	}
 
-	fn markdown_chord(
-		&self,
-		key: &Key,
-		mods: Modifiers,
-	) -> Option<stencil_editor::markdown::keys::Chord> {
-		super::keys::markdown_chord(self, key, mods)
+	fn markdown_chord(&self, press: &KeyPress) -> Option<stencil_editor::markdown::keys::Chord> {
+		super::keys::markdown_chord(self, press)
 	}
 
 	fn set_font_size(&mut self, _id: u64, px: u16) {

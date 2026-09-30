@@ -581,6 +581,8 @@ define_class!(
 			let flags = event.modifierFlags();
 			let key = Event::Key {
 				key: Key::Other(code),
+				code: Some(code),
+				unshifted: None,
 				chars: String::new(),
 				mods: modifiers(flags),
 				repeat: false,

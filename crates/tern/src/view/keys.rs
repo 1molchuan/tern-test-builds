@@ -12,7 +12,10 @@
 //! full-screen programs so editors keep them. Text fields keep every key
 //! without ⌘ or ⌃, so ⌥ chords (⌥1…9) type what Option makes there.
 //!
-//! The tables below are the defaults.
+//! The tables below are the defaults, as Apple keyboards press them. On
+//! Windows and Linux (`keymap`) a ⌘ chord is Ctrl+Shift and a ⌃ chord
+//! Ctrl (⌘D is Ctrl+Shift+D, ⌃⇧T Ctrl+Shift+T, ⌃← Ctrl+←), so plain Ctrl
+//! chords reach the program; the Windows/Super key has no defaults.
 //!
 //! While ⌥ alone is held, the tab lists show each of the current session's
 //! first nine tabs' numbers, the digits ⌥1…9 pick them with
@@ -102,7 +105,7 @@
 
 use stencil_editor::{Mode, keys::Chord as CodeChord, markdown::keys::Chord as MarkdownChord};
 use stencil_ui::{
-	EditCommand, Event, EventKind, InputEvent, Key, Modifiers, NodeId, Shortcut, Tag, Ui,
+	EditCommand, Event, EventKind, InputEvent, Key, KeyPress, Modifiers, NodeId, Shortcut, Tag, Ui,
 };
 
 use super::{
@@ -118,23 +121,23 @@ const FIRST_MODIFIER: u16 = 0x36;
 /// See [`FIRST_MODIFIER`].
 const LAST_MODIFIER: u16 = 0x3f;
 
-/// The action `key` with `mods` runs where focus is now: the first of its
-/// keymap bindings that [`applies`]. Text fields keep keys without ⌘ or ⌃
-/// (a terminal's input is no text field here), and the right Option types
-/// the layout's characters (`[` on German ⌥5; `macos-option-as-alt =
-/// left`).
-pub fn resolve(app: &Tern, key: &Key, mods: Modifiers) -> Option<Action> {
-	if mods.right_alt && !mods.ctrl && !mods.meta && matches!(key, Key::Char(_)) {
+/// The action `press` runs where focus is now: the first keymap binding
+/// that [`applies`] of the first of its chords bound
+/// ([`Shortcut::pressed`]: physical key, typed character, unshifted
+/// character). Text fields keep keys without ⌘ or ⌃ (a terminal's input
+/// is no text field here), and the right Option types the layout's
+/// characters (`[` on German ⌥5; `macos-option-as-alt = left`).
+pub fn resolve(app: &Tern, press: &KeyPress) -> Option<Action> {
+	let mods = press.mods;
+	if mods.right_alt && !mods.ctrl && !mods.meta && matches!(press.key, Key::Char(_)) {
 		return None;
 	}
 	if !mods.meta && !mods.ctrl && app.ui.focused().is_some_and(|n| is_field(app, n)) {
 		return None;
 	}
-	keymap::current()
-		.get(&Shortcut::new(key, mods))
-		.iter()
-		.find(|a| applies(app, a))
-		.cloned()
+	let keymap = keymap::current();
+	Shortcut::pressed(press)
+		.find_map(|chord| keymap.get(&chord).iter().find(|a| applies(app, a)).cloned())
 }
 
 /// Whether Tern runs `action` itself (the views run editor chords).
@@ -211,28 +214,28 @@ fn applies(app: &Tern, action: &Action) -> bool {
 	}
 }
 
-/// Whether a focused grid hands `key` to the app (`TermHost::grid_keeps`).
-pub fn kept(app: &Tern, key: &Key, mods: Modifiers) -> bool {
-	resolve(app, key, mods).is_some_and(|a| is_tern(&a))
+/// Whether a focused grid hands `press` to the app (`TermHost::grid_keeps`).
+pub fn kept(app: &Tern, press: &KeyPress) -> bool {
+	resolve(app, press).is_some_and(|a| is_tern(&a))
 }
 
-/// Whether a focused file view hands `key` to the app
+/// Whether a focused file view hands `press` to the app
 /// (`EditorHost::keeps`).
-pub fn kept_in_file(app: &Tern, key: &Key, mods: Modifiers) -> bool {
-	kept(app, key, mods)
+pub fn kept_in_file(app: &Tern, press: &KeyPress) -> bool {
+	kept(app, press)
 }
 
-/// The code or hex view chord `key` runs (`EditorHost::chord`).
-pub fn code_chord(app: &Tern, key: &Key, mods: Modifiers) -> Option<CodeChord> {
-	match resolve(app, key, mods)? {
+/// The code or hex view chord `press` runs (`EditorHost::chord`).
+pub fn code_chord(app: &Tern, press: &KeyPress) -> Option<CodeChord> {
+	match resolve(app, press)? {
 		Action::Code(chord) => Some(chord),
 		_ => None,
 	}
 }
 
-/// The rendered Markdown chord `key` runs (`EditorHost::markdown_chord`).
-pub fn markdown_chord(app: &Tern, key: &Key, mods: Modifiers) -> Option<MarkdownChord> {
-	match resolve(app, key, mods)? {
+/// The rendered Markdown chord `press` runs (`EditorHost::markdown_chord`).
+pub fn markdown_chord(app: &Tern, press: &KeyPress) -> Option<MarkdownChord> {
+	match resolve(app, press)? {
 		Action::Markdown(chord) => Some(chord),
 		_ => None,
 	}
@@ -290,9 +293,10 @@ fn pointerdown(app: &mut Tern, ev: &mut Event) {
 
 /// The document keydown listener.
 fn keydown(app: &mut Tern, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(press) = ev.key_press() else {
 		return;
 	};
+	let key = press.key.clone();
 	// The closed-beta gate keeps every shortcut from the window behind it.
 	if super::gate::is_shown(app) {
 		return;
@@ -323,7 +327,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	let m = ev.mods;
 	let handled = prefs::key(app, &key, m)
 		|| super::composer::key(app, &key, m)
-		|| match resolve(app, &key, m) {
+		|| match resolve(app, &press) {
 			Some(action) if is_tern(&action) => {
 				run(app, action);
 				true

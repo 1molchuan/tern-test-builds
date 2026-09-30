@@ -12,10 +12,13 @@
 //! Input: key presses are encoded for the program (xterm or the kitty
 //! keyboard protocol, whichever it asked for), typed and IME-committed text
 //! is written, pastes go through bracketed paste, ⌘ chords stay with the app
-//! except ⌘C (copy) and the macOS line-editing chords. The mouse selects
-//! (drag, double-click word, triple-click line, shift-click extends) unless
-//! the program tracks the mouse (then presses, drags and the wheel are
-//! reported to it; shift forces a local selection); ⌘-click opens a URL; the
+//! except ⌘C (copy) and the macOS line-editing chords. On Windows and Linux
+//! keys are read as the physical keys ([`Keyboard`]): Ctrl chords go to the
+//! program (Ctrl+C is `^C`), Ctrl+Shift+C copies, and the Windows/Super
+//! key's chords stay with the app. The mouse selects (drag, double-click
+//! word, triple-click line, shift-click extends) unless the program tracks
+//! the mouse (then presses, drags and the wheel are reported to it; shift
+//! forces a local selection); ⌘-click (Ctrl-click on PCs) opens a URL; the
 //! wheel scrolls the scrollback or sends arrows to full-screen programs. A
 //! finger never selects: its pan scrolls like the wheel (the content follows
 //! it), a tap clicks in a mouse-tracking program, a long press opens the
@@ -111,11 +114,14 @@ use stencil_term::{
 	SelectionMode, SurfaceId, Terminal, prompt_bar::BarLook,
 };
 use stencil_ui::{
-	Event, EventKind, HasUi, Key, Modifiers, NodeId, PointerButton, PointerType, TimerId, Ui, gfx,
-	ui,
+	Event, EventKind, HasUi, KeyPress, Modifiers, NodeId, PointerButton, PointerType, TimerId, Ui,
+	gfx, ui,
 };
 
-pub use self::{keys::OptionAsAlt, prompt::PromptSample};
+pub use self::{
+	keys::{Keyboard, OptionAsAlt},
+	prompt::PromptSample,
+};
 use self::{
 	keys::{Press, press, send_key, term_mods},
 	look::cell_text,
@@ -179,9 +185,10 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// with several grids make it the active one here.
 	fn grid_pressed(&mut self, _id: u64) {}
 
-	/// Keys the app keeps while a grid has focus, beyond the ⌘ chords that
-	/// always stay with it (Kraken's ⌃\` drawer toggle).
-	fn grid_keeps(&self, _key: &Key, _mods: Modifiers) -> bool {
+	/// Keys the app keeps while a grid has focus, beyond the ⌘ (on PCs the
+	/// Windows/Super key's) chords that always stay with it (Kraken's ⌃\`
+	/// drawer toggle).
+	fn grid_keeps(&self, _press: &KeyPress) -> bool {
 		false
 	}
 
@@ -1963,15 +1970,17 @@ fn grid_size(w: f32, h: f32, m: Metrics, (pad_x, pad_y): (f32, f32)) -> Option<(
 // ---------------------------------------------------------------- handlers
 
 /// The input's keydown: sends terminal keys (consuming them so the app's
-/// shortcuts don't fire), copies on ⌘C and leaves text to the text input.
+/// shortcuts don't fire), copies on ⌘C (Ctrl+Shift+C on PCs) and leaves text
+/// to the text input.
 /// Without a running program every key is left to the app.
 fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(pressed) = ev.key_press() else {
 		return;
 	};
-	if app.grid_keeps(&key, ev.mods) {
+	if app.grid_keeps(&pressed) {
 		return;
 	}
+	let key = pressed.key;
 	let Some(GridMut { ui, grid, mut term }) = app.grid(id) else {
 		return;
 	};
@@ -2201,12 +2210,8 @@ fn grid_press<A: 'static>(
 	let Some((at, px)) = grid.cell_at(ui, term, ev.x, ev.y) else {
 		return Pressed::Done;
 	};
-	let link = if cfg!(any(target_os = "macos", target_os = "ios")) {
-		ev.mods.meta
-	} else {
-		ev.mods.ctrl
-	};
-	if link
+	// The platform's shortcut key: ⌘, or Ctrl on PCs (reported as `meta`).
+	if ev.mods.meta
 		&& ev.button == PointerButton::Primary
 		&& let Some(url) = term.screen().url_at(at.0, at.1)
 	{

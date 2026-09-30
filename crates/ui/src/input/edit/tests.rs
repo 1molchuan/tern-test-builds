@@ -58,7 +58,7 @@ fn send(app: &mut App, event: InputEvent, hit: Option<NodeId>) -> bool {
 }
 
 fn key_with(key: Key, mods: Modifiers) -> InputEvent {
-	InputEvent::KeyDown { key, mods, repeat: false }
+	InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() }
 }
 
 fn key(key: Key) -> InputEvent {

@@ -28,7 +28,8 @@ use super::{
 	gesture::{Fingers, Touch},
 	host::Host,
 	keyrow::{KeyRowView, RowKey},
-	keys, menu as popup,
+	keys::{self, Stroke},
+	menu as popup,
 	text::{self, TextPosition, TextRange},
 	uikit::{
 		self, UIAccessibilityIsReduceMotionEnabled,
@@ -39,6 +40,7 @@ use super::{
 use crate::{
 	App, EditCommand, Event, FrameTime, Key, Modifiers, PointerKind, Rect, Size,
 	conventions::{self, Binding, Held, Keymap, TextInput},
+	input::vk,
 	menu::{self, Entry},
 };
 
@@ -947,7 +949,9 @@ impl StencilView {
 	}
 
 	/// Presses and releases `key` with `held` (the key row, the software
-	/// keyboard's Return and delete).
+	/// keyboard's Return and delete). Named keys report their keys' codes;
+	/// a software character key has no physical key, and what it would type
+	/// unshifted is unknown.
 	fn tap_key(&self, key: Key, held: Held) {
 		let chars = conventions::named_characters(key)
 			.or(match key {
@@ -957,17 +961,23 @@ impl StencilView {
 			.map(String::from)
 			.unwrap_or_default();
 		let mods = held.modifiers(Keymap::Apple);
-		self.press(key, chars.clone(), held, mods);
-		self.dispatch(Event::Key { key, chars, mods, repeat: false, down: false });
+		let (code, unshifted) = match key {
+			Key::Char(_) => (None, None),
+			key => vk::us_physical(key),
+		};
+		let stroke = Stroke { key, code, unshifted };
+		self.press(stroke, chars.clone(), held, mods);
+		self.dispatch(stroke.event(chars, mods, false));
 	}
 
 	/// A key-down: [`Event::Key`] first, then (unconsumed) the window
 	/// menu's accelerators, the Edit-menu equivalents and, with text input
 	/// on, the text system's key bindings. Returns whether anything took it.
-	fn press(&self, key: Key, chars: String, held: Held, mods: Modifiers) -> bool {
-		if self.dispatch(Event::Key { key, chars, mods, repeat: false, down: true }) {
+	fn press(&self, stroke: Stroke, chars: String, held: Held, mods: Modifiers) -> bool {
+		if self.dispatch(stroke.event(chars, mods, true)) {
 			return true;
 		}
+		let key = stroke.key;
 		let command =
 			menu::find_accelerator(&self.ivars().menu.borrow(), key, mods, Keymap::Apple).cloned();
 		if let Some(command) = command {
@@ -1034,14 +1044,20 @@ impl StencilView {
 			return false;
 		}
 		let held = keys::held(flags);
-		let key = keys::key(usage, &unmodified.to_string(), held.shift);
+		let unmodified = unmodified.to_string();
+		let key = keys::key(usage, &unmodified, held.shift);
+		let stroke = Stroke {
+			key,
+			code: keys::virtual_key(usage),
+			unshifted: keys::unshifted(&unmodified, flags),
+		};
 		let chars = keys::characters(usage, key, &typed.to_string());
 		let mut mods = held.modifiers(Keymap::Apple);
 		mods.right_alt = held.alt && self.ivars().right_alt.get();
 		if down {
-			self.press(key, chars, held, mods)
+			self.press(stroke, chars, held, mods)
 		} else {
-			self.dispatch(Event::Key { key, chars, mods, repeat: false, down: false })
+			self.dispatch(stroke.event(chars, mods, false))
 		}
 	}
 

@@ -943,13 +943,13 @@ impl Win {
 	pub fn key(&self, code: u32, down: bool, repeat: bool) {
 		let seat = &self.shared.seat;
 		let held = seat.held.get();
-		let (key, chars, repeats) = {
+		let (key, unshifted, chars, repeats) = {
 			let xkb = seat.xkb.borrow();
 			let Some(xkb) = xkb.as_ref() else {
 				return;
 			};
 			let key = xkb.key(code, held);
-			(key, xkb.characters(code, key), xkb.repeats(code))
+			(key, xkb.unshifted(code), xkb.characters(code, key), xkb.repeats(code))
 		};
 		if down && !repeat {
 			let (rate, delay) = seat.repeat_info.get();
@@ -965,7 +965,15 @@ impl Win {
 			seat.repeat.set(None);
 		}
 		let mods = held.modifiers(Keymap::Pc);
-		let consumed = self.dispatch(Event::Key { key, chars, mods, repeat, down });
+		let consumed = self.dispatch(Event::Key {
+			key,
+			code: super::keyboard::virtual_key(code),
+			unshifted,
+			chars,
+			mods,
+			repeat,
+			down,
+		});
 		if !down {
 			return;
 		}

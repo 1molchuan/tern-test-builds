@@ -37,16 +37,16 @@ use std::{
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use stencil_editor::{
-	Bar, DocMut, Document, EditorHost, EditorMut, FileAction, FileMeta, FileView, ImageMut, Kind,
-	MenuContext, Mode, Position, Prefs, SaveFailed, SaveRequest, Status, Waker,
+	Bar, ContextCommand, DocMut, Document, EditorHost, EditorMut, FileAction, FileMeta, FileView,
+	ImageMut, Kind, MenuContext, Mode, Position, Prefs, SaveFailed, SaveRequest, Status, Waker,
 	code::git::{self, Bases},
-	context_command, ContextCommand,
+	context_command,
 };
 use stencil_icons::Icon;
 use stencil_kit::MenuItem;
 use stencil_platform::{DialogId, DialogResult, MessageBox, MessageKind};
 use stencil_textbuf::{ChangeSet, EditKind, Rope, Transaction, encoding};
-use stencil_ui::{Key, Modifiers, NodeId};
+use stencil_ui::{Key, KeyPress, NodeId};
 
 use super::{Kraken, diff, menus};
 use crate::{
@@ -92,27 +92,27 @@ enum Shows {
 #[derive(Default)]
 pub struct Editors {
 	/// The block, mounted into the diff surface on first use.
-	view:     Option<FileView>,
+	view:         Option<FileView>,
 	/// What it shows.
-	shows:    Shows,
+	shows:        Shows,
 	/// The read-only document and the [`FileDoc`] it was made from.
-	file:     Option<(Rc<FileDoc>, Document)>,
+	file:         Option<(Rc<FileDoc>, Document)>,
 	/// The edit session.
-	edit:     Option<Edit>,
+	edit:         Option<Edit>,
 	/// Results of the I/O threads, drained by [`poll`].
-	inbox:    Arc<Mutex<Vec<Io>>>,
+	inbox:        Arc<Mutex<Vec<Io>>>,
 	/// The open Save / Don't Save / Cancel prompt and what follows it.
-	prompt:   Option<(DialogId, Then)>,
+	prompt:       Option<(DialogId, Then)>,
 	/// What follows the running save (the prompt's Save).
 	prompt_after: Option<Then>,
 	/// The context menu's Paste waits for the clipboard ([`paste`]).
-	pub paste: bool,
+	pub paste:    bool,
 	/// The read-only hint was shown for this file.
-	told:     Option<String>,
+	told:         Option<String>,
 	/// When the disk was last checked (ms).
-	checked:  f64,
+	checked:      f64,
 	/// What the minimap and the column header last showed.
-	marks:    Option<Marks>,
+	marks:        Option<Marks>,
 }
 
 /// The edited worktree file.
@@ -159,8 +159,8 @@ impl Edit {
 		let Some(doc) = &self.doc else {
 			return false;
 		};
-		let dirty =
-			doc.version != self.saved_at && (doc.text.len() != self.saved.len() || doc.text != self.saved);
+		let dirty = doc.version != self.saved_at
+			&& (doc.text.len() != self.saved.len() || doc.text != self.saved);
 		std::mem::replace(&mut self.dirty, dirty) != dirty
 	}
 
@@ -251,33 +251,59 @@ struct Marks {
 /// read-only text. Mounts the block on first use.
 pub fn show_file(app: &mut Kraken, file: &Rc<FileDoc>) {
 	let parent = diff::view_node(app);
-	let editing = app.session.repo().and_then(|r| r.open.as_ref()).is_some_and(|o| {
-		o.edit && o.mode == OpenMode::File && o.request.path == file.path && file.rev == Rev::Worktree
-	});
+	let editing = app
+		.session
+		.repo()
+		.and_then(|r| r.open.as_ref())
+		.is_some_and(|o| {
+			o.edit
+				&& o.mode == OpenMode::File
+				&& o.request.path == file.path
+				&& file.rev == Rev::Worktree
+		});
 	let waker = waker(app);
 	let prefs = prefs(app);
 	{
 		let Kraken { ui, editor, .. } = app;
-		let view = editor
-			.view
-			.get_or_insert_with(|| FileView::mount(ui, parent, BLOCK, Kind::Code, Mode::Text, false, waker.clone()));
+		let view = editor.view.get_or_insert_with(|| {
+			FileView::mount(ui, parent, BLOCK, Kind::Code, Mode::Text, false, waker.clone())
+		});
 		ui.remove_class(view.root(), "kd-off");
 	}
 	// The edit once its text arrived; until then the read-only text (the
 	// same bytes) stands in.
-	let edit_ready = editing && app.editor.edit.as_ref().is_some_and(|x| x.path == file.path && x.doc.is_some());
+	let edit_ready = editing
+		&& app
+			.editor
+			.edit
+			.as_ref()
+			.is_some_and(|x| x.path == file.path && x.doc.is_some());
 	let target = if edit_ready { Shows::Edit } else { Shows::File };
-	let fresh = target == Shows::File && app.editor.file.as_ref().is_none_or(|(f, _)| !Rc::ptr_eq(f, file));
+	let fresh = target == Shows::File
+		&& app
+			.editor
+			.file
+			.as_ref()
+			.is_none_or(|(f, _)| !Rc::ptr_eq(f, file));
 	let mut rebase = false;
 	if fresh {
-		let mut meta = FileMeta::new(file.path.clone(), Kind::Code, file.size, file.stored, file.lossy);
+		let mut meta =
+			FileMeta::new(file.path.clone(), Kind::Code, file.size, file.stored, file.lossy);
 		meta.read_only = Some(read_only_reason(&file.rev));
 		if let Some(indent) = encoding::Indent::detect(&file.text) {
 			meta.indent = indent;
 		}
-		let same_path = app.editor.file.as_ref().is_some_and(|(f, _)| f.path == file.path);
+		let same_path = app
+			.editor
+			.file
+			.as_ref()
+			.is_some_and(|(f, _)| f.path == file.path);
 		// A reload of the same file keeps its place.
-		let keep = if same_path && app.editor.shows == Shows::File { position(app) } else { None };
+		let keep = if same_path && app.editor.shows == Shows::File {
+			position(app)
+		} else {
+			None
+		};
 		app.editor.file = Some((Rc::clone(file), Document::new(file.text.clone(), meta, &waker)));
 		switch(app, Shows::File, keep);
 		rebase = true;
@@ -286,7 +312,14 @@ pub fn show_file(app: &mut Kraken, file: &Rc<FileDoc>) {
 		switch(app, target, keep);
 		rebase = true;
 	}
-	if target == Shows::Edit && app.editor.edit.as_ref().and_then(|x| x.bases.as_ref()).is_none_or(|b| !Rc::ptr_eq(b, file)) {
+	if target == Shows::Edit
+		&& app
+			.editor
+			.edit
+			.as_ref()
+			.and_then(|x| x.bases.as_ref())
+			.is_none_or(|b| !Rc::ptr_eq(b, file))
+	{
 		rebase = true;
 	}
 	if rebase {
@@ -314,7 +347,12 @@ pub fn show_file(app: &mut Kraken, file: &Rc<FileDoc>) {
 				} else {
 					format!("{}, read-only", file.path)
 				};
-				if ui.attr(code.root(), "aria-label").and_then(|v| v.text()).as_deref() != Some(name.as_str()) {
+				if ui
+					.attr(code.root(), "aria-label")
+					.and_then(|v| v.text())
+					.as_deref()
+					!= Some(name.as_str())
+				{
 					ui.set_attr(code.root(), "aria-label", name);
 				}
 			}
@@ -345,7 +383,11 @@ pub fn hide(app: &mut Kraken) {
 }
 
 /// The document `shows` names.
-fn shown_doc<'a>(shows: Shows, file: Option<&'a (Rc<FileDoc>, Document)>, edit: Option<&'a Edit>) -> Option<&'a Document> {
+fn shown_doc<'a>(
+	shows: Shows,
+	file: Option<&'a (Rc<FileDoc>, Document)>,
+	edit: Option<&'a Edit>,
+) -> Option<&'a Document> {
 	match shows {
 		Shows::None => None,
 		Shows::File => file.map(|(_, d)| d),
@@ -407,16 +449,27 @@ fn bases_of(bases: &FileBases, stage: bool) -> Bases {
 /// hunk by hunk).
 fn tracked(app: &Kraken, path: &str) -> bool {
 	app.session.repo().is_some_and(|r| {
-		r.snap.working.files.iter().find(|f| f.path == path).is_none_or(|f| {
-			f.unstaged != Some(Change::Untracked) && f.conflict.is_none() && f.unstaged != Some(Change::Conflicted)
-		})
+		r.snap
+			.working
+			.files
+			.iter()
+			.find(|f| f.path == path)
+			.is_none_or(|f| {
+				f.unstaged != Some(Change::Untracked)
+					&& f.conflict.is_none()
+					&& f.unstaged != Some(Change::Conflicted)
+			})
 	})
 }
 
 /// The text settings: the editor font size, wrap, line numbers.
 fn prefs(app: &Kraken) -> Prefs {
 	let s = &app.session.settings;
-	Prefs { font: s.editor_font_size.clamp(EDITOR_FONT_MIN, EDITOR_FONT_MAX), wrap: s.diff_wrap, line_numbers: true }
+	Prefs {
+		font:         s.editor_font_size.clamp(EDITOR_FONT_MIN, EDITOR_FONT_MAX),
+		wrap:         s.diff_wrap,
+		line_numbers: true,
+	}
 }
 
 /// The window's waker for the views' background work.
@@ -483,7 +536,12 @@ pub fn tick(app: &mut Kraken, now: f64) -> bool {
 		};
 		view.tick(ui, doc, now, window)
 	};
-	let saving = app.editor.edit.as_ref().and_then(|e| e.saving).is_some_and(|at| now - at < SAVING_MS);
+	let saving = app
+		.editor
+		.edit
+		.as_ref()
+		.and_then(|e| e.saving)
+		.is_some_and(|at| now - at < SAVING_MS);
 	if app.editor.edit.as_ref().is_some_and(|e| e.saving.is_some()) {
 		status(app);
 	}
@@ -507,8 +565,11 @@ fn marks(app: &mut Kraken) {
 		};
 		let lines = doc.text.len_lines();
 		let label = lines - usize::from(lines > 1 && doc.text.line_range(lines - 1).is_empty());
-		let hunks: Vec<(usize, usize, git::Kind)> =
-			code.hunks().iter().map(|h| (h.new.start, h.new.len().max(1), h.kind)).collect();
+		let hunks: Vec<(usize, usize, git::Kind)> = code
+			.hunks()
+			.iter()
+			.map(|h| (h.new.start, h.new.len().max(1), h.kind))
+			.collect();
 		let line = doc.text.byte_to_line(code.selections().primary().head);
 		let cur = git::find(code.hunks(), line);
 		let total = code.total().max(1.0);
@@ -545,7 +606,9 @@ pub fn counts(app: &Kraken) -> Option<(usize, usize)> {
 /// above it, changes)` (the header's `3/7`); `None` without a shown file.
 pub fn change_position(app: &Kraken) -> Option<(usize, usize)> {
 	let m = app.editor.marks.as_ref()?;
-	let at = m.cur.map_or_else(|| m.hunks.iter().take_while(|h| h.0 <= m.line).count(), |i| i + 1);
+	let at = m
+		.cur
+		.map_or_else(|| m.hunks.iter().take_while(|h| h.0 <= m.line).count(), |i| i + 1);
 	Some((at, m.hunks.len()))
 }
 
@@ -583,7 +646,8 @@ pub fn step_change(app: &mut Kraken, delta: isize) -> bool {
 				None => hunks.iter().rev().find(|h| h.new.start <= line),
 			}
 		};
-		let Some(target) = target.map(|h| h.new.start.min(doc.text.len_lines().saturating_sub(1))) else {
+		let Some(target) = target.map(|h| h.new.start.min(doc.text.len_lines().saturating_sub(1)))
+		else {
 			return false;
 		};
 		code.goto(ui, doc, target + 1, None);
@@ -635,10 +699,9 @@ pub fn open_find(app: &mut Kraken) -> bool {
 /// Searches the shown file for `query` (scenarios).
 pub fn search(app: &mut Kraken, query: &str) -> bool {
 	let Kraken { ui, editor, .. } = app;
-	let (Some(view), Some(doc)) = (
-		editor.view.as_mut(),
-		shown_doc(editor.shows, editor.file.as_ref(), editor.edit.as_ref()),
-	) else {
+	let (Some(view), Some(doc)) =
+		(editor.view.as_mut(), shown_doc(editor.shows, editor.file.as_ref(), editor.edit.as_ref()))
+	else {
 		return false;
 	};
 	let Some(code) = view.code_mut(0) else {
@@ -650,7 +713,12 @@ pub fn search(app: &mut Kraken, query: &str) -> bool {
 
 /// Gives the shown view keyboard focus.
 pub fn focus(app: &mut Kraken) {
-	if let Some(view) = app.editor.view.as_mut().filter(|_| app.editor.shows != Shows::None) {
+	if let Some(view) = app
+		.editor
+		.view
+		.as_mut()
+		.filter(|_| app.editor.shows != Shows::None)
+	{
 		view.focus(&mut app.ui);
 	}
 }
@@ -709,7 +777,8 @@ pub fn start(app: &mut Kraken, path: &str) {
 pub fn sync(app: &mut Kraken) {
 	let want = app.session.repo().and_then(|r| {
 		let o = r.open.as_ref()?;
-		(o.edit && o.mode == OpenMode::File).then(|| (o.request.path.clone(), r.root.join(&o.request.path)))
+		(o.edit && o.mode == OpenMode::File)
+			.then(|| (o.request.path.clone(), r.root.join(&o.request.path)))
 	});
 	let current = app.editor.edit.as_ref().map(|e| e.abs.clone());
 	match (&want, current) {
@@ -810,7 +879,13 @@ pub fn dialog(app: &mut Kraken, id: DialogId, result: &DialogResult) -> bool {
 		},
 		_ => {
 			// Cancel: back to the file with its buffer.
-			if let Some(path) = app.editor.edit.as_ref().filter(|_| then == Then::Leave).map(|e| e.path.clone()) {
+			if let Some(path) = app
+				.editor
+				.edit
+				.as_ref()
+				.filter(|_| then == Then::Leave)
+				.map(|e| e.path.clone())
+			{
 				app.session.with_repo(|repo, _| repo.edit_file(&path));
 			}
 		},
@@ -822,7 +897,12 @@ pub fn dialog(app: &mut Kraken, id: DialogId, result: &DialogResult) -> bool {
 /// ⌘Q: false when an edit with unsaved changes asks first (the answer
 /// quits).
 pub fn quit(app: &mut Kraken) -> bool {
-	if app.editor.edit.as_ref().is_some_and(|e| e.dirty || e.saving.is_some()) {
+	if app
+		.editor
+		.edit
+		.as_ref()
+		.is_some_and(|e| e.dirty || e.saving.is_some())
+	{
 		ask(app, Then::Quit);
 		return false;
 	}
@@ -857,7 +937,10 @@ fn load(app: &mut Kraken, path: String, abs: PathBuf) {
 		bases: None,
 	});
 	let encoding = app.session.settings.encoding;
-	io(app, move || Io::Loaded { result: read(&abs, encoding).and_then(|d| d.ok_or_else(|| String::from("The file is gone"))), abs });
+	io(app, move || Io::Loaded {
+		result: read(&abs, encoding).and_then(|d| d.ok_or_else(|| String::from("The file is gone"))),
+		abs,
+	});
 }
 
 /// Runs `job` on a `kraken-io` thread; its result lands in the inbox and
@@ -865,13 +948,17 @@ fn load(app: &mut Kraken, path: String, abs: PathBuf) {
 fn io(app: &mut Kraken, job: impl FnOnce() -> Io + Send + 'static) {
 	let inbox = Arc::clone(&app.editor.inbox);
 	let wake = app.session.waker.callback();
-	let spawned = std::thread::Builder::new().name(String::from("kraken-io")).spawn(move || {
-		let result = job();
-		inbox.lock().push(result);
-		wake();
-	});
+	let spawned = std::thread::Builder::new()
+		.name(String::from("kraken-io"))
+		.spawn(move || {
+			let result = job();
+			inbox.lock().push(result);
+			wake();
+		});
 	if let Err(error) = spawned {
-		app.session.notes.push(Level::Error, "Couldn't read or write the file", error.to_string());
+		app.session
+			.notes
+			.push(Level::Error, "Couldn't read or write the file", error.to_string());
 	}
 }
 
@@ -903,10 +990,16 @@ fn stamp_of(abs: &Path) -> Option<Stamp> {
 /// Writes `text` stored as `stored` to `abs` unless the disk moved off
 /// `expect` (`None`: write whatever is there): into a sibling temporary
 /// file, then renamed over, keeping the file's permissions.
-fn write(abs: &Path, text: &Rope, stored: &encoding::Meta, expect: Option<Option<Stamp>>) -> Result<Stamp, SaveError> {
+fn write(
+	abs: &Path,
+	text: &Rope,
+	stored: &encoding::Meta,
+	expect: Option<Option<Stamp>>,
+) -> Result<Stamp, SaveError> {
 	use std::io::Write as _;
 	let failed = |e: std::io::Error| {
-		let missing_parent = e.kind() == std::io::ErrorKind::NotFound && abs.parent().is_some_and(|p| !p.exists());
+		let missing_parent =
+			e.kind() == std::io::ErrorKind::NotFound && abs.parent().is_some_and(|p| !p.exists());
 		SaveError::Failed(SaveFailed { message: e.to_string(), missing_parent })
 	};
 	if let Some(expect) = expect
@@ -914,8 +1007,13 @@ fn write(abs: &Path, text: &Rope, stored: &encoding::Meta, expect: Option<Option
 	{
 		return Err(SaveError::Conflict);
 	}
-	let dir = abs.parent().ok_or_else(|| failed(std::io::Error::other("no folder")))?;
-	let name = abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+	let dir = abs
+		.parent()
+		.ok_or_else(|| failed(std::io::Error::other("no folder")))?;
+	let name = abs
+		.file_name()
+		.map(|n| n.to_string_lossy().into_owned())
+		.unwrap_or_default();
 	let tmp = dir.join(format!(".{name}.kraken-{}.tmp", std::process::id()));
 	let written = (|| {
 		let mut out = std::fs::File::create(&tmp)?;
@@ -955,13 +1053,19 @@ fn save_then(app: &mut Kraken, then: Option<Then>) {
 	if !edit.dirty && edit.bar == Bar::None && then.is_none() {
 		return;
 	}
-	let (abs, text, version, stored) = (edit.abs.clone(), doc.text.snapshot(), doc.version, doc.meta.stored);
+	let (abs, text, version, stored) =
+		(edit.abs.clone(), doc.text.snapshot(), doc.version, doc.meta.stored);
 	let expect = (!edit.over && !matches!(edit.bar, Bar::Deleted { .. })).then_some(edit.stamp);
 	edit.saving = Some(now);
 	edit.save_failed = None;
 	app.editor.prompt_after = then;
 	let job_text = text.snapshot();
-	io(app, move || Io::Saved { result: write(&abs, &job_text, &stored, expect), abs, version, text });
+	io(app, move || Io::Saved {
+		result: write(&abs, &job_text, &stored, expect),
+		abs,
+		version,
+		text,
+	});
 	status(app);
 	diff::sync_head(app);
 }
@@ -987,7 +1091,13 @@ pub fn revert(app: &mut Kraken) {
 /// outside them keeps its place); one replacement of everything when only
 /// line endings differ.
 fn changes_to(from: &Rope, to: &Rope) -> ChangeSet {
-	let at = |rope: &Rope, line: usize| if line >= rope.len_lines() { rope.len() } else { rope.line_to_byte(line) };
+	let at = |rope: &Rope, line: usize| {
+		if line >= rope.len_lines() {
+			rope.len()
+		} else {
+			rope.line_to_byte(line)
+		}
+	};
 	let mut b = ChangeSet::builder(from.len());
 	for h in git::hunks(to, from) {
 		let theirs = to.text(at(to, h.old.start)..at(to, h.old.end)).into_owned();
@@ -1044,7 +1154,11 @@ fn loaded(app: &mut Kraken, abs: &Path, result: Result<Disk, String>) {
 			if let Some(indent) = encoding::Indent::detect(&disk.text) {
 				meta.indent = indent;
 			}
-			meta.read_only = meta.tier().reason().filter(|_| !meta.tier().editable()).map(str::to_owned);
+			meta.read_only = meta
+				.tier()
+				.reason()
+				.filter(|_| !meta.tier().editable())
+				.map(str::to_owned);
 			edit.saved = disk.text.snapshot();
 			edit.stamp = Some(disk.stamp);
 			edit.seen = Some(disk.stamp);
@@ -1055,7 +1169,9 @@ fn loaded(app: &mut Kraken, abs: &Path, result: Result<Disk, String>) {
 			let name = edit.name().to_owned();
 			edit.failed = Some(error.clone());
 			app.editor.edit = None;
-			app.session.notes.push(Level::Error, format!("Couldn't edit {name}"), error);
+			app.session
+				.notes
+				.push(Level::Error, format!("Couldn't edit {name}"), error);
 			app.session.with_repo(|repo, _| repo.stop_editing());
 		},
 	}
@@ -1124,7 +1240,9 @@ fn saved(app: &mut Kraken, abs: &Path, version: u64, text: Rope, result: Result<
 			edit.disk = None;
 			edit.recheck();
 			let name = edit.name().to_owned();
-			app.session.notes.push(Level::Success, format!("Saved {name}"), "");
+			app.session
+				.notes
+				.push(Level::Success, format!("Saved {name}"), "");
 			app.session.refresh();
 			match then {
 				Some(Then::Leave) => drop_edit(app),
@@ -1184,7 +1302,11 @@ pub fn paste(app: &mut Kraken, text: &str) {
 		let Kraken { ui, editor, .. } = app;
 		let (Some(view), Some(doc)) = (
 			editor.view.as_mut(),
-			editor.edit.as_mut().filter(|_| editor.shows == Shows::Edit).and_then(|e| e.doc.as_mut()),
+			editor
+				.edit
+				.as_mut()
+				.filter(|_| editor.shows == Shows::Edit)
+				.and_then(|e| e.doc.as_mut()),
 		) else {
 			return;
 		};
@@ -1203,7 +1325,9 @@ pub fn paste(app: &mut Kraken, text: &str) {
 /// through and its git changes current (scenarios settle on it).
 pub fn settled(app: &Kraken) -> bool {
 	let e = &app.editor;
-	let (Some(view), Some(doc)) = (e.view.as_ref(), shown_doc(e.shows, e.file.as_ref(), e.edit.as_ref())) else {
+	let (Some(view), Some(doc)) =
+		(e.view.as_ref(), shown_doc(e.shows, e.file.as_ref(), e.edit.as_ref()))
+	else {
 		return false;
 	};
 	let lit = doc.highlighter().is_none_or(|h| {
@@ -1220,7 +1344,10 @@ pub fn edit_shown(app: &Kraken) -> bool {
 
 /// The edit's bar is the conflict bar.
 pub fn conflicted(app: &Kraken) -> bool {
-	app.editor.edit.as_ref().is_some_and(|e| e.bar == Bar::Conflict)
+	app.editor
+		.edit
+		.as_ref()
+		.is_some_and(|e| e.bar == Bar::Conflict)
 }
 
 /// Types `text` at the start of 1-based `line` of the edited file, as
@@ -1230,14 +1357,20 @@ pub fn type_at(app: &mut Kraken, line: usize, text: &str) {
 		let Kraken { ui, editor, .. } = app;
 		let (Some(view), Some(doc)) = (
 			editor.view.as_mut(),
-			editor.edit.as_ref().filter(|_| editor.shows == Shows::Edit).and_then(|e| e.doc.as_ref()),
+			editor
+				.edit
+				.as_ref()
+				.filter(|_| editor.shows == Shows::Edit)
+				.and_then(|e| e.doc.as_ref()),
 		) else {
 			return;
 		};
 		let Some(code) = view.code_mut(0) else {
 			return;
 		};
-		let at = doc.text.line_to_byte((line.max(1) - 1).min(doc.text.len_lines().saturating_sub(1)));
+		let at = doc
+			.text
+			.line_to_byte((line.max(1) - 1).min(doc.text.len_lines().saturating_sub(1)));
 		code.focus(ui);
 		code.set_caret(ui, doc, at);
 	}
@@ -1328,7 +1461,11 @@ impl EditorHost for Kraken {
 			},
 			FileAction::UseDisk => use_disk(self),
 			FileAction::CreateFolders => {
-				let parent = self.editor.edit.as_ref().and_then(|e| e.abs.parent().map(Path::to_owned));
+				let parent = self
+					.editor
+					.edit
+					.as_ref()
+					.and_then(|e| e.abs.parent().map(Path::to_owned));
 				if let Some(parent) = parent
 					&& std::fs::create_dir_all(&parent).is_ok()
 				{
@@ -1337,7 +1474,12 @@ impl EditorHost for Kraken {
 			},
 			FileAction::ToggleWrap => diff::toggle_wrap(self),
 			FileAction::CopyPath => {
-				if let Some(abs) = self.editor.edit.as_ref().map(|e| e.abs.display().to_string()) {
+				if let Some(abs) = self
+					.editor
+					.edit
+					.as_ref()
+					.map(|e| e.abs.display().to_string())
+				{
 					menus::copy(self, &abs);
 				}
 			},
@@ -1383,23 +1525,51 @@ impl EditorHost for Kraken {
 		let run = move |what: ContextCommand| move |app: &mut Self| context_command(app, id, what);
 		let mut items = Vec::new();
 		if !read_only {
-			items.push(MenuItem::new("Cut").sub("⌘X").on_click(run(ContextCommand::Cut)));
+			items.push(
+				MenuItem::new("Cut")
+					.sub("⌘X")
+					.on_click(run(ContextCommand::Cut)),
+			);
 		}
 		if selection || !read_only {
-			items.push(MenuItem::new("Copy").lead(Icon::Copy).sub("⌘C").on_click(run(ContextCommand::Copy)));
+			items.push(
+				MenuItem::new("Copy")
+					.lead(Icon::Copy)
+					.sub("⌘C")
+					.on_click(run(ContextCommand::Copy)),
+			);
 		}
 		if !read_only {
-			items.push(MenuItem::new("Paste").lead(Icon::Clipboard).sub("⌘V").on_click(run(ContextCommand::Paste)));
+			items.push(
+				MenuItem::new("Paste")
+					.lead(Icon::Clipboard)
+					.sub("⌘V")
+					.on_click(run(ContextCommand::Paste)),
+			);
 		}
-		items.push(MenuItem::new("Select all").sub("⌘A").on_click(run(ContextCommand::SelectAll)));
+		items.push(
+			MenuItem::new("Select all")
+				.sub("⌘A")
+				.on_click(run(ContextCommand::SelectAll)),
+		);
 		items.push(MenuItem::separator());
-		items.push(MenuItem::new("Find selection").lead(Icon::Search).sub("⌘E").on_click(run(ContextCommand::FindSelection)));
+		items.push(
+			MenuItem::new("Find selection")
+				.lead(Icon::Search)
+				.sub("⌘E")
+				.on_click(run(ContextCommand::FindSelection)),
+		);
 		menus::open_at(self, x, y, items);
 	}
 
-	fn keeps(&self, key: &Key, mods: Modifiers) -> bool {
+	fn keeps(&self, press: &KeyPress) -> bool {
 		// Change navigation, except while editing (there ⌥↑ / ⌥↓ move lines).
-		mods.alt && !mods.meta && !mods.ctrl && matches!(key, Key::Up | Key::Down) && self.editor.shows == Shows::File
+		let KeyPress { key, mods, .. } = press;
+		mods.alt
+			&& !mods.meta
+			&& !mods.ctrl
+			&& matches!(key, Key::Up | Key::Down)
+			&& self.editor.shows == Shows::File
 	}
 
 	fn set_font_size(&mut self, _id: u64, px: u16) {
