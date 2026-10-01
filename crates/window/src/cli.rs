@@ -356,7 +356,10 @@ fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		},
 	};
 	let app = stencil_platform::app_identity();
-	let read = match icns.map(|file| std::fs::read(&file).map_err(|err| (file, err))).transpose() {
+	let read = match icns
+		.map(|file| std::fs::read(&file).map_err(|err| (file, err)))
+		.transpose()
+	{
 		Ok(read) => read,
 		Err((file, err)) => return Ok(fail::<A>(format!("bundle: {}: {err}", file.display()))),
 	};

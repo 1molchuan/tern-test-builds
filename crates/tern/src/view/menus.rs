@@ -176,7 +176,8 @@ fn spelling_items(app: &Tern, id: u64, x: f32, y: f32) -> Vec<MenuItem<Tern>> {
 		.take(MAX_GUESSES)
 		.map(|guess| {
 			let (typo, guess) = (typo.clone(), guess.clone());
-			MenuItem::new(guess.clone()).on_click(move |app: &mut Tern| correct(app, id, &typo, &guess))
+			MenuItem::new(guess.clone())
+				.on_click(move |app: &mut Tern| correct(app, id, &typo, &guess))
 		})
 		.collect();
 	items.push(MenuItem::separator());

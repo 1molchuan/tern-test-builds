@@ -26,7 +26,6 @@ use std::{
 };
 
 use kanal::{Receiver, Sender};
-
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::{Condvar, Mutex};
 use stencil_ui::{HasUi, Ui};

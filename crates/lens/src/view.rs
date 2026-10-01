@@ -1830,7 +1830,9 @@ mod tests {
 		assert!(text.starts_with("//! Tern Surface Protocol documents rendered natively."));
 		assert_eq!(
 			text.lines().count(),
-			include_str!("../tests/fixtures/view/cat_rs.txt").lines().count()
+			include_str!("../tests/fixtures/view/cat_rs.txt")
+				.lines()
+				.count()
 		);
 
 		let numbered =

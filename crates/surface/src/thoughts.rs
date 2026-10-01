@@ -12,9 +12,9 @@
 //! The program keeps one section per thought; the view draws the chain:
 //! - the lead (`sf-thought-lead`) keeps its disclosure, its head reading the
 //!   chain's summed `took` from a `span.sf-deco.sf-thought-sum`;
-//! - the rest (`sf-thought-more`) lose their heads and open and close with
-//!   the lead ([`follow`]), each flip reaching the program as that section's
-//!   own `toggle`, so omp's collapse state stays in step;
+//! - the rest (`sf-thought-more`) lose their heads and open and close with the
+//!   lead ([`follow`]), each flip reaching the program as that section's own
+//!   `toggle`, so omp's collapse state stays in step;
 //! - a message whose first child follows the lead (`sf-thought-tail`) closes
 //!   the gap to it while the chain is open; one holding nothing else hides
 //!   while it is folded (`sf-thought-gone`).
@@ -146,7 +146,10 @@ fn draw_sum<A: 'static>(ui: &mut Ui<A>, st: &State, lead: &str, chain: &mut Chai
 		chain.sum = None;
 		return;
 	};
-	let sum = match chain.sum.filter(|&s| ui.contains(s) && ui.parent(s) == Some(title)) {
+	let sum = match chain
+		.sum
+		.filter(|&s| ui.contains(s) && ui.parent(s) == Some(title))
+	{
 		Some(sum) => sum,
 		None => {
 			let sum = ui.create(Tag::Span);
@@ -233,7 +236,7 @@ fn close(doc: &Document, out: &mut Vec<(String, Chain)>, cur: &mut Vec<(&str, &s
 	}
 	let took = links.iter().filter_map(|&(_, _, t)| t).reduce(|a, b| a + b);
 	let chain = Chain {
-		more: rest.iter().map(|&(id, _, _)| id.to_owned()).collect(),
+		more: rest.iter().map(|&(id, ..)| id.to_owned()).collect(),
 		tails,
 		gone,
 		label: label(took),

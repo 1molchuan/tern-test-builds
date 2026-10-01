@@ -331,7 +331,8 @@ impl ProcsView {
 
 	/// The processes selected, in table order.
 	fn picked<'a>(&self, snap: &'a Snapshot) -> Vec<&'a Proc> {
-		self.rows
+		self
+			.rows
 			.iter()
 			.map(|r| &snap.procs[r.at])
 			.filter(|p| self.selected.contains(&p.pid))
@@ -664,7 +665,9 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &mut ProcsView, block: ProcsBlock, procs: &
 		return;
 	}
 	view.headed = Some(block);
-	view.mode.set_value(ui, if block.tree { "tree" } else { "list" });
+	view
+		.mode
+		.set_value(ui, if block.tree { "tree" } else { "list" });
 	ui.toggle_class(view.root, "flat", !block.tree);
 	for (column, head) in Column::ALL.into_iter().zip(view.heads) {
 		let on = column == block.sort;
@@ -766,7 +769,9 @@ fn sync_foot(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot) {
 	ui.clear_children(foot.icon);
 	let icon = table::glyph(first).unwrap_or(Icon::Cpu);
 	Component::<Tern>::mount(icon, ui, foot.icon);
-	let stopped = picked.iter().all(|p| p.state == stencil_procs::State::Stopped);
+	let stopped = picked
+		.iter()
+		.all(|p| p.state == stencil_procs::State::Stopped);
 	ui.set_text(foot.pause, if stopped { "Continue" } else { "Stop" });
 	ui.set_attr(
 		foot.pause,
@@ -1099,7 +1104,11 @@ fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 			ev.stop();
 			// Typing filters: the pill pops up with the letter, keys go on there.
 			let filter = view.filter;
-			let text = if m.shift { ch.to_uppercase().collect() } else { ch.to_string() };
+			let text = if m.shift {
+				ch.to_uppercase().collect()
+			} else {
+				ch.to_string()
+			};
 			app.ui.set_input_value(filter, &text);
 			app.ui.focus(filter);
 			set_query(app, id, &text);
@@ -1262,9 +1271,19 @@ fn pause_selected(app: &mut Tern, id: u64) {
 		return;
 	};
 	let picked = view.picked(&snap);
-	let stopped = picked.iter().all(|p| p.state == stencil_procs::State::Stopped);
+	let stopped = picked
+		.iter()
+		.all(|p| p.state == stencil_procs::State::Stopped);
 	let targets: Vec<(u32, String)> = picked.iter().map(|p| (p.pid, p.name.clone())).collect();
-	signal(app, &targets, if stopped { Signal::Continue } else { Signal::Stop });
+	signal(
+		app,
+		&targets,
+		if stopped {
+			Signal::Continue
+		} else {
+			Signal::Stop
+		},
+	);
 }
 
 /// Sends `sig` to each of `targets` (id, name) and says how it went: one
@@ -1289,7 +1308,9 @@ pub fn signal(app: &mut Tern, targets: &[(u32, String)], sig: Signal) {
 	};
 	match done.as_slice() {
 		[] => {},
-		[one] => stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &format!("{verb} “{one}”"), ""),
+		[one] => {
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &format!("{verb} “{one}”"), "")
+		},
 		many => stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Success,
@@ -1326,7 +1347,9 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		return;
 	};
 	let one = picked.len() == 1;
-	let stopped = picked.iter().all(|p| p.state == stencil_procs::State::Stopped);
+	let stopped = picked
+		.iter()
+		.all(|p| p.state == stencil_procs::State::Stopped);
 	let name = first.name.clone();
 	let exe = first.exe.clone().filter(|_| one);
 	let pid = first.pid;
@@ -1336,10 +1359,14 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 			.lead(Icon::X)
 			.sub("⌫")
 			.on_click(move |app: &mut Tern| ask_quit(app, id, false)),
-		MenuItem::new(if one { "Force Quit…" } else { "Force Quit Processes…" })
-			.lead(Icon::Bolt)
-			.sub("⌘⌫")
-			.on_click(move |app: &mut Tern| ask_quit(app, id, true)),
+		MenuItem::new(if one {
+			"Force Quit…"
+		} else {
+			"Force Quit Processes…"
+		})
+		.lead(Icon::Bolt)
+		.sub("⌘⌫")
+		.on_click(move |app: &mut Tern| ask_quit(app, id, true)),
 	];
 	if !cfg!(windows) {
 		items.push(
@@ -1358,9 +1385,13 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 			}),
 	);
 	if one {
-		items.push(MenuItem::new("Copy PID").lead(Icon::Hash).on_click(move |app: &mut Tern| {
-			app.ui.input.copied = Some(pid.to_string());
-		}));
+		items.push(
+			MenuItem::new("Copy PID")
+				.lead(Icon::Hash)
+				.on_click(move |app: &mut Tern| {
+					app.ui.input.copied = Some(pid.to_string());
+				}),
+		);
 		if !cmd.is_empty() {
 			items.push(
 				MenuItem::new("Copy Command Line")
@@ -1383,13 +1414,17 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	}
 	items.push(MenuItem::separator());
 	let filter_to = format!("Filter to “{name}”");
-	items.push(MenuItem::new(filter_to).lead(Icon::Funnel).on_click(move |app: &mut Tern| {
-		if let Some(view) = app.stage.procs_mut(id) {
-			let filter = view.filter;
-			app.ui.set_input_value(filter, &name);
-		}
-		set_query(app, id, &name);
-	}));
+	items.push(
+		MenuItem::new(filter_to)
+			.lead(Icon::Funnel)
+			.on_click(move |app: &mut Tern| {
+				if let Some(view) = app.stage.procs_mut(id) {
+					let filter = view.filter;
+					app.ui.set_input_value(filter, &name);
+				}
+				set_query(app, id, &name);
+			}),
+	);
 	menus::open_at(app, x, y, items);
 }
 
@@ -1400,10 +1435,11 @@ fn speed_menu(app: &mut Tern, ev: &Event) {
 		.iter()
 		.enumerate()
 		.map(|(i, &ms)| {
-			let mut item = MenuItem::new(format!("Every {}", every_label(ms))).on_click(move |app: &mut Tern| {
-				app.procs.interval = i;
-				sync(app);
-			});
+			let mut item =
+				MenuItem::new(format!("Every {}", every_label(ms))).on_click(move |app: &mut Tern| {
+					app.procs.interval = i;
+					sync(app);
+				});
 			if i == app.procs.interval {
 				item = item.lead(Icon::Check);
 			}
@@ -1452,7 +1488,9 @@ impl Script {
 				.get(1)
 				.and_then(|w| Column::from_code(w))
 				.map(Self::Sort)
-				.ok_or_else(|| String::from("procs sort takes name, pid, user, cpu, memory, gpu, threads or disk")),
+				.ok_or_else(|| {
+					String::from("procs sort takes name, pid, user, cpu, memory, gpu, threads or disk")
+				}),
 			Some("tree") => match words.get(1).copied() {
 				Some("on") => Ok(Self::Tree(true)),
 				Some("off") => Ok(Self::Tree(false)),

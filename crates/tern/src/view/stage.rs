@@ -1215,7 +1215,8 @@ fn sync_head(
 	let head = Head {
 		title: if studio { pane.caption() } else { pane.label() },
 		// A note has no directory to name, nor has the process table.
-		cwd: if pane.file().is_some_and(crate::session::FileBlock::is_note) || pane.procs().is_some() {
+		cwd: if pane.file().is_some_and(crate::session::FileBlock::is_note) || pane.procs().is_some()
+		{
 			String::new()
 		} else {
 			web.map_or_else(|| display_path(&pane.cwd), Page::site)

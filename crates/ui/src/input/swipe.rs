@@ -160,13 +160,8 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 		// A new gesture; one that began without ending the claimed swipe
 		// cancels it.
 		if let Track::Claimed { target, direction, travel, .. } = doc.input.swipe {
-			let mut end = event(
-				target,
-				wheel.pos,
-				direction,
-				ScrollPhase::Canceled,
-				progress(direction, travel),
-			);
+			let mut end =
+				event(target, wheel.pos, direction, ScrollPhase::Canceled, progress(direction, travel));
 			doc.input.swipe = Track::Watching { travel: [0.0; 2], taken: false };
 			dispatch(app, ui_of, &mut end);
 		} else {

@@ -618,14 +618,15 @@ fn random_inline_edits_keep_other_bytes_and_the_intended_structure() {
 					.iter()
 					.chain(&before[c2..])
 					.all(|c| c.0.is_whitespace());
-			assert!(!(!emptied && !want(&after) && !before.iter().any(|c| c.1 & Marks::CODE.bits() != 0)), 
-   					"{name}: op {op} on {:?} gave {:?}\nbefore {:?}\nafter  {:?}",
-   					&src[allowed.clone()],
-   					&out[allowed.start
-   						..(allowed.end as isize + out.len() as isize - src.len() as isize) as usize],
-   					before.iter().map(|c| c.0).collect::<String>(),
-   					after.iter().map(|c| c.0).collect::<String>()
-   				);
+			assert!(
+				!(!emptied && !want(&after) && !before.iter().any(|c| c.1 & Marks::CODE.bits() != 0)),
+				"{name}: op {op} on {:?} gave {:?}\nbefore {:?}\nafter  {:?}",
+				&src[allowed.clone()],
+				&out[allowed.start
+					..(allowed.end as isize + out.len() as isize - src.len() as isize) as usize],
+				before.iter().map(|c| c.0).collect::<String>(),
+				after.iter().map(|c| c.0).collect::<String>()
+			);
 			checked += 1;
 		}
 	}

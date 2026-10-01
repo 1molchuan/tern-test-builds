@@ -18,13 +18,13 @@
 //! A browser tab reads nothing: its panes' directories are on the daemon's
 //! machine, and it has no worker threads.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
 use std::{
 	collections::HashMap,
 	path::{Path, PathBuf},
 	time::Duration,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use std::time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
 use kanal::{ReceiveErrorTimeout, Receiver, Sender};

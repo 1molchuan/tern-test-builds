@@ -98,16 +98,16 @@ impl Stream {
 /// The state shared with the thread.
 struct State {
 	/// Both streams.
-	streams:   [Stream; STREAMS],
+	streams:  [Stream; STREAMS],
 	/// The handle dropped: the thread exits.
 	canceled: bool,
 	/// Batches published since the view last synced.
-	fresh:     bool,
+	fresh:    bool,
 	/// The thread holds a taken batch it has not published yet.
-	busy:      bool,
+	busy:     bool,
 	/// The thread is gone (no grammar, canceled, or never started): queued
 	/// input stays unhighlighted.
-	exited:    bool,
+	exited:   bool,
 }
 
 impl State {
@@ -184,11 +184,11 @@ impl Job {
 	pub fn start(grammar: Grammar, wake: impl Fn() + Send + Sync + 'static) -> Self {
 		let shared = Arc::new(Shared {
 			state: Mutex::new(State {
-				streams:   Default::default(),
+				streams:  Default::default(),
 				canceled: false,
-				fresh:     false,
-				busy:      false,
-				exited:    false,
+				fresh:    false,
+				busy:     false,
+				exited:   false,
 			}),
 			ready: Condvar::new(),
 			idle:  Condvar::new(),

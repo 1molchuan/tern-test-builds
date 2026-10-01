@@ -47,7 +47,9 @@ use crate::{
 	ClipboardData, DialogKind, DownloadState, WebAnswer, WebCall, WebCookie, WebEdit, WebPageEvent,
 	WebScript, WebViewEvent, WebWorld,
 	linux::shared::Shared,
-	webdrive::{ARGS, FRAME, MESSAGE, allow_rules, eval_body, fnv, host_allowed, tagged, unique_path},
+	webdrive::{
+		ARGS, FRAME, MESSAGE, allow_rules, eval_body, fnv, host_allowed, tagged, unique_path,
+	},
 	webview::SCRIPT_WORLD,
 };
 
@@ -238,7 +240,9 @@ pub fn json_string(text: &str) -> String {
 fn host_of(uri: &str) -> Option<String> {
 	let rest = uri.split_once("://")?.1;
 	let authority = rest.split(['/', '?', '#']).next()?;
-	let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+	let authority = authority
+		.rsplit_once('@')
+		.map_or(authority, |(_, host)| host);
 	let host = if let Some(v6) = authority.strip_prefix('[') {
 		v6.split(']').next()?
 	} else {
@@ -337,7 +341,12 @@ pub struct Driver {
 impl Driver {
 	/// Starts driving `web`'s page, reporting through `report`; `None`
 	/// without a page.
-	pub fn new(engine: &'static Engine, web: &Rc<Web>, shared: &Rc<Shared>, report: Report) -> Option<Self> {
+	pub fn new(
+		engine: &'static Engine,
+		web: &Rc<Web>,
+		shared: &Rc<Shared>,
+		report: Report,
+	) -> Option<Self> {
 		let view = web.page.borrow().as_ref()?.view().raw();
 		let api = engine.webkit();
 		// SAFETY: a live view.
@@ -420,7 +429,9 @@ impl Inner {
 		] {
 			self.engine.register_handler(self.manager, &handler, world);
 		}
-		let page = WRAPPERS.replace("__HOST__", PAGE_HOST).replace("__CALLS__", "");
+		let page = WRAPPERS
+			.replace("__HOST__", PAGE_HOST)
+			.replace("__CALLS__", "");
 		let isolated = WRAPPERS
 			.replace("__HOST__", ISOLATED_HOST)
 			.replace("__CALLS__", CALLS)
@@ -439,25 +450,91 @@ impl Inner {
 		self.run(&isolated, None, WebWorld::Isolated, |_| {});
 		let data = self.data();
 		let (glib, view, manager) = (self.glib, self.view, self.manager);
-		connect!(glib, manager, c"script-message-received::stencilHost", on_isolated_message as unsafe extern "C" fn(_, _, _), data);
-		connect!(glib, manager, c"script-message-received::stencilPage", on_page_message as unsafe extern "C" fn(_, _, _), data);
-		connect!(glib, manager, c"script-message-received::stencil", on_bare_message as unsafe extern "C" fn(_, _, _), data);
-		connect!(glib, manager, c"script-message-received::stencilFrame", on_bare_frame as unsafe extern "C" fn(_, _, _), data);
+		connect!(
+			glib,
+			manager,
+			c"script-message-received::stencilHost",
+			on_isolated_message as unsafe extern "C" fn(_, _, _),
+			data
+		);
+		connect!(
+			glib,
+			manager,
+			c"script-message-received::stencilPage",
+			on_page_message as unsafe extern "C" fn(_, _, _),
+			data
+		);
+		connect!(
+			glib,
+			manager,
+			c"script-message-received::stencil",
+			on_bare_message as unsafe extern "C" fn(_, _, _),
+			data
+		);
+		connect!(
+			glib,
+			manager,
+			c"script-message-received::stencilFrame",
+			on_bare_frame as unsafe extern "C" fn(_, _, _),
+			data
+		);
 		connect!(glib, view, c"script-dialog", on_dialog as unsafe extern "C" fn(_, _, _) -> _, data);
-		connect!(glib, view, c"run-file-chooser", on_chooser as unsafe extern "C" fn(_, _, _) -> _, data);
-		connect!(glib, view, c"authenticate", on_authenticate as unsafe extern "C" fn(_, _, _) -> _, data);
-		connect!(glib, view, c"load-failed-with-tls-errors", on_tls_error as unsafe extern "C" fn(_, _, _, _, _) -> _, data);
-		connect!(glib, view, c"decide-policy", on_decide_policy as unsafe extern "C" fn(_, _, _, _) -> _, data);
+		connect!(
+			glib,
+			view,
+			c"run-file-chooser",
+			on_chooser as unsafe extern "C" fn(_, _, _) -> _,
+			data
+		);
+		connect!(
+			glib,
+			view,
+			c"authenticate",
+			on_authenticate as unsafe extern "C" fn(_, _, _) -> _,
+			data
+		);
+		connect!(
+			glib,
+			view,
+			c"load-failed-with-tls-errors",
+			on_tls_error as unsafe extern "C" fn(_, _, _, _, _) -> _,
+			data
+		);
+		connect!(
+			glib,
+			view,
+			c"decide-policy",
+			on_decide_policy as unsafe extern "C" fn(_, _, _, _) -> _,
+			data
+		);
 		connect!(glib, view, c"load-changed", on_load_changed as unsafe extern "C" fn(_, _, _), data);
-		connect!(glib, view, c"load-failed", on_load_failed as unsafe extern "C" fn(_, _, _, _, _) -> _, data);
+		connect!(
+			glib,
+			view,
+			c"load-failed",
+			on_load_failed as unsafe extern "C" fn(_, _, _, _, _) -> _,
+			data
+		);
 		if !self.source.is_null() {
-			connect!(glib, self.source, c"download-started", on_download as unsafe extern "C" fn(_, _, _), data);
+			connect!(
+				glib,
+				self.source,
+				c"download-started",
+				on_download as unsafe extern "C" fn(_, _, _),
+				data
+			);
 		}
 	}
 
 	/// A user script of `source` for `world`, in every frame or the main
 	/// one, at the document's start or end (a reference of the caller's).
-	fn user_script(&self, source: &str, world: WebWorld, all_frames: bool, at_end: bool) -> *mut c_void {
+	fn user_script(
+		&self,
+		source: &str,
+		world: WebWorld,
+		all_frames: bool,
+		at_end: bool,
+	) -> *mut c_void {
 		let source = glib::c_string(source);
 		let frames = if all_frames { ALL_FRAMES } else { TOP_FRAME };
 		let time = if at_end { AT_END } else { AT_START };
@@ -466,7 +543,9 @@ impl Inner {
 		// lists.
 		unsafe {
 			match world {
-				WebWorld::Page => (self.api.webkit_user_script_new)(source.as_ptr(), frames, time, none, none),
+				WebWorld::Page => {
+					(self.api.webkit_user_script_new)(source.as_ptr(), frames, time, none, none)
+				},
 				WebWorld::Isolated => {
 					let world = CString::new(SCRIPT_WORLD).unwrap_or_default();
 					(self.api.webkit_user_script_new_for_world)(
@@ -498,8 +577,11 @@ impl Inner {
 			// SAFETY: the call's view and result; the value and error are
 			// ours to release.
 			let outcome = unsafe {
-				let value =
-					(api.webkit_web_view_call_async_javascript_function_finish)(view, result, &raw mut error);
+				let value = (api.webkit_web_view_call_async_javascript_function_finish)(
+					view,
+					result,
+					&raw mut error,
+				);
 				if value.is_null() {
 					Err(glib::take_error(glib, error, "the script failed"))
 				} else {
@@ -530,7 +612,11 @@ impl Inner {
 			let dict = (g.g_variant_dict_new)(std::ptr::null_mut());
 			let key = glib::c_string(ARGS);
 			let text = glib::c_string(args.unwrap_or("[]"));
-			(g.g_variant_dict_insert_value)(dict, key.as_ptr(), (g.g_variant_new_string)(text.as_ptr()));
+			(g.g_variant_dict_insert_value)(
+				dict,
+				key.as_ptr(),
+				(g.g_variant_new_string)(text.as_ptr()),
+			);
 			let arguments = (g.g_variant_ref_sink)((g.g_variant_dict_end)(dict));
 			(g.g_variant_dict_unref)(dict);
 			(api.webkit_web_view_call_async_javascript_function)(
@@ -551,7 +637,13 @@ impl Inner {
 	/// Runs `body` like [`run`](Self::run), then `then` once it answered or
 	/// after `ms` milliseconds, whichever comes first (a page held by a
 	/// dialog answers nothing meanwhile).
-	pub fn run_patiently(self: &Rc<Self>, body: &str, world: WebWorld, ms: u32, then: impl FnOnce() + 'static) {
+	pub fn run_patiently(
+		self: &Rc<Self>,
+		body: &str,
+		world: WebWorld,
+		ms: u32,
+		then: impl FnOnce() + 'static,
+	) {
 		/// What runs once.
 		type Once = Rc<Cell<Option<Box<dyn FnOnce()>>>>;
 		let once: Once = Rc::new(Cell::new(Some(Box::new(then))));
@@ -580,7 +672,9 @@ impl Inner {
 	fn call(self: &Rc<Self>, call: u64, op: WebCall) -> Option<Result<WebAnswer, String>> {
 		let done = Some(Ok(WebAnswer::Done));
 		match op {
-			WebCall::Eval { function, args, world, frame } => self.eval(call, &function, &args, world, frame),
+			WebCall::Eval { function, args, world, frame } => {
+				self.eval(call, &function, &args, world, frame)
+			},
 			WebCall::Capture { rect, full, scale, format } => {
 				capture::capture(self, rect, full, scale, format, call)
 			},
@@ -589,7 +683,8 @@ impl Inner {
 			WebCall::Edit(edit) => self.edit(call, edit),
 			WebCall::Cookies => {
 				self.cookies(move |inner, result| {
-					let result = result.map(|list| WebAnswer::Cookies(list.iter().map(|c| inner.cookie(*c)).collect()));
+					let result = result
+						.map(|list| WebAnswer::Cookies(list.iter().map(|c| inner.cookie(*c)).collect()));
 					inner.answer(call, result);
 				});
 				None
@@ -717,7 +812,11 @@ impl Inner {
 			WebWorld::Page => "page",
 			WebWorld::Isolated => "isolated",
 		};
-		let path_json = path.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+		let path_json = path
+			.iter()
+			.map(u32::to_string)
+			.collect::<Vec<_>>()
+			.join(",");
 		let routed = format!(
 			// The id as text: call ids pass 2^53, past JavaScript's exact integers.
 			"[[{path_json}],{{\"id\":\"{call}\",\"body\":{},\"args\":{},\"world\":\"{world_name}\"}}]",
@@ -782,7 +881,10 @@ impl Inner {
 				} else if path.is_empty() {
 					Some(Vec::new())
 				} else {
-					path.split('.').map(|i| i.parse().ok()).collect::<Option<Vec<u32>>>()
+					path
+						.split('.')
+						.map(|i| i.parse().ok())
+						.collect::<Option<Vec<u32>>>()
 				};
 				self.drive.borrow_mut().frames.insert(body.clone(), path);
 				self.page(WebPageEvent::Frame { name: body, main, url });
@@ -797,7 +899,12 @@ impl Inner {
 	fn bare(&self, body: String, frame: bool) {
 		let url = self.address();
 		if frame {
-			self.drive.borrow_mut().frames.entry(body.clone()).or_insert(None);
+			self
+				.drive
+				.borrow_mut()
+				.frames
+				.entry(body.clone())
+				.or_insert(None);
 			self.page(WebPageEvent::Frame { name: body, main: false, url });
 		} else {
 			self.page(WebPageEvent::Message { body, world: WebWorld::Page, main: true, url });
@@ -857,9 +964,9 @@ impl Inner {
 				self.after_round_trip(call);
 				None
 			},
-			WebEdit::Undo | WebEdit::Redo if matches!(self.engine, Engine::Wpe(_)) => Some(Err(
-				String::from("edit: WPE WebKit keeps no undo history (WebKitGTK does)"),
-			)),
+			WebEdit::Undo | WebEdit::Redo if matches!(self.engine, Engine::Wpe(_)) => {
+				Some(Err(String::from("edit: WPE WebKit keeps no undo history (WebKitGTK does)")))
+			},
 			WebEdit::SelectAll | WebEdit::Undo | WebEdit::Redo => {
 				self.command(command);
 				self.after_round_trip(call);
@@ -935,7 +1042,10 @@ impl Inner {
 
 	/// Every cookie of the page's store, handed to `then` (as `SoupCookie`s
 	/// alive during the call).
-	fn cookies(self: &Rc<Self>, then: impl FnOnce(&Rc<Self>, Result<Vec<*mut c_void>, String>) + 'static) {
+	fn cookies(
+		self: &Rc<Self>,
+		then: impl FnOnce(&Rc<Self>, Result<Vec<*mut c_void>, String>) + 'static,
+	) {
 		let manager = self.engine.cookie_manager(self.view);
 		let this = Rc::downgrade(self);
 		let (callback, data) = glib::ready(move |manager, result| {
@@ -946,7 +1056,11 @@ impl Inner {
 			// SAFETY: the call's manager and result; the list and its cookies
 			// are ours, freed after `then`.
 			unsafe {
-				let list = (this.api.webkit_cookie_manager_get_all_cookies_finish)(manager, result, &raw mut error);
+				let list = (this.api.webkit_cookie_manager_get_all_cookies_finish)(
+					manager,
+					result,
+					&raw mut error,
+				);
 				if list.is_null() && !error.is_null() {
 					then(&this, Err(format!("cookies: {}", glib::take_error(this.glib, error, ""))));
 					return;
@@ -966,7 +1080,12 @@ impl Inner {
 		});
 		// SAFETY: a live manager; WebKit calls `callback` once.
 		unsafe {
-			(self.api.webkit_cookie_manager_get_all_cookies)(manager, std::ptr::null_mut(), callback, data);
+			(self.api.webkit_cookie_manager_get_all_cookies)(
+				manager,
+				std::ptr::null_mut(),
+				callback,
+				data,
+			);
 		}
 	}
 
@@ -977,8 +1096,8 @@ impl Inner {
 		unsafe {
 			let text = |s: *const c_char| glib::text(s).unwrap_or_default();
 			let expires = (api.soup_cookie_get_expires)(cookie);
-			let expires = (!expires.is_null())
-				.then(|| (self.glib.api.g_date_time_to_unix)(expires) as f64);
+			let expires =
+				(!expires.is_null()).then(|| (self.glib.api.g_date_time_to_unix)(expires) as f64);
 			let same_site = match (api.soup_cookie_get_same_site_policy)(cookie) {
 				0 => "None",
 				1 => "Lax",
@@ -998,16 +1117,32 @@ impl Inner {
 	}
 
 	/// [`WebCall::SetCookie`].
-	fn set_cookie(self: &Rc<Self>, call: u64, cookie: &WebCookie) -> Option<Result<WebAnswer, String>> {
+	fn set_cookie(
+		self: &Rc<Self>,
+		call: u64,
+		cookie: &WebCookie,
+	) -> Option<Result<WebAnswer, String>> {
 		if cookie.name.is_empty() || cookie.domain.is_empty() {
-			return Some(Err(format!("the cookie {:?} of {:?} is not valid", cookie.name, cookie.domain)));
+			return Some(Err(format!(
+				"the cookie {:?} of {:?} is not valid",
+				cookie.name, cookie.domain
+			)));
 		}
 		let api = self.api;
 		let g = &self.glib.api;
 		let text = glib::c_string;
 		let (name, value, domain) = (text(&cookie.name), text(&cookie.value), text(&cookie.domain));
-		let path = text(if cookie.path.is_empty() { "/" } else { &cookie.path });
-		let policy = match cookie.same_site.as_deref().map(str::to_ascii_lowercase).as_deref() {
+		let path = text(if cookie.path.is_empty() {
+			"/"
+		} else {
+			&cookie.path
+		});
+		let policy = match cookie
+			.same_site
+			.as_deref()
+			.map(str::to_ascii_lowercase)
+			.as_deref()
+		{
 			Some("strict") => Some(2),
 			Some("lax") => Some(1),
 			Some("none") => Some(0),
@@ -1020,7 +1155,9 @@ impl Inner {
 			};
 			let mut error: *mut GError = std::ptr::null_mut();
 			// SAFETY: the call's manager and result.
-			let added = unsafe { (this.api.webkit_cookie_manager_add_cookie_finish)(manager, result, &raw mut error) };
+			let added = unsafe {
+				(this.api.webkit_cookie_manager_add_cookie_finish)(manager, result, &raw mut error)
+			};
 			let result = if added != 0 {
 				Ok(WebAnswer::Done)
 			} else {
@@ -1032,9 +1169,18 @@ impl Inner {
 		// SAFETY: a fresh cookie of valid strings, copied by WebKit during the
 		// call, then freed; a live manager.
 		unsafe {
-			let soup = (api.soup_cookie_new)(name.as_ptr(), value.as_ptr(), domain.as_ptr(), path.as_ptr(), -1);
+			let soup = (api.soup_cookie_new)(
+				name.as_ptr(),
+				value.as_ptr(),
+				domain.as_ptr(),
+				path.as_ptr(),
+				-1,
+			);
 			if soup.is_null() {
-				return Some(Err(format!("the cookie {:?} of {:?} is not valid", cookie.name, cookie.domain)));
+				return Some(Err(format!(
+					"the cookie {:?} of {:?} is not valid",
+					cookie.name, cookie.domain
+				)));
 			}
 			if let Some(expires) = cookie.expires {
 				let date = (g.g_date_time_new_from_unix_utc)(expires as i64);
@@ -1049,7 +1195,13 @@ impl Inner {
 				(api.soup_cookie_set_same_site_policy)(soup, policy);
 			}
 			let manager = self.engine.cookie_manager(self.view);
-			(api.webkit_cookie_manager_add_cookie)(manager, soup, std::ptr::null_mut(), callback, data);
+			(api.webkit_cookie_manager_add_cookie)(
+				manager,
+				soup,
+				std::ptr::null_mut(),
+				callback,
+				data,
+			);
 			(api.soup_cookie_free)(soup);
 		}
 		None
@@ -1085,29 +1237,52 @@ impl Inner {
 			let (callback, data) = glib::ready(move |manager, result| {
 				let mut error: *mut GError = std::ptr::null_mut();
 				// SAFETY: the call's manager and result.
-				let deleted = unsafe { (api.webkit_cookie_manager_delete_cookie_finish)(manager, result, &raw mut error) };
+				let deleted = unsafe {
+					(api.webkit_cookie_manager_delete_cookie_finish)(manager, result, &raw mut error)
+				};
 				let result = if deleted != 0 || error.is_null() {
 					Ok(WebAnswer::Done)
 				} else {
 					// SAFETY: an error of ours.
-					Err(format!("delete cookie: {}", unsafe { glib::take_error(report, error, "refused") }))
+					Err(format!("delete cookie: {}", unsafe {
+						glib::take_error(report, error, "refused")
+					}))
 				};
 				answer(result);
 			});
 			let manager = this.engine.cookie_manager(this.view);
 			// SAFETY: a live manager and cookie (copied during the call).
-			unsafe { (api.webkit_cookie_manager_delete_cookie)(manager, found, std::ptr::null_mut(), callback, data) };
+			unsafe {
+				(api.webkit_cookie_manager_delete_cookie)(
+					manager,
+					found,
+					std::ptr::null_mut(),
+					callback,
+					data,
+				)
+			};
 		});
 	}
 
 	/// [`WebCall::Allow`]: in force (answered) once its content filter
 	/// compiled; `None` lifts the limits at once.
-	fn allow(self: &Rc<Self>, call: u64, hosts: Option<Vec<String>>) -> Option<Result<WebAnswer, String>> {
+	fn allow(
+		self: &Rc<Self>,
+		call: u64,
+		hosts: Option<Vec<String>>,
+	) -> Option<Result<WebAnswer, String>> {
 		let (generation, old) = {
 			let mut drive = self.drive.borrow_mut();
 			drive.allow_calls += 1;
 			drive.allow.clone_from(&hosts);
-			(drive.allow_calls, if hosts.is_none() { drive.filter.take() } else { None })
+			(
+				drive.allow_calls,
+				if hosts.is_none() {
+					drive.filter.take()
+				} else {
+					None
+				},
+			)
 		};
 		let Some(hosts) = hosts else {
 			if let Some(old) = old {
@@ -1133,12 +1308,16 @@ impl Inner {
 			};
 			let mut error: *mut GError = std::ptr::null_mut();
 			// SAFETY: the call's store and result; the filter is ours.
-			let filter = unsafe { (this.api.webkit_user_content_filter_store_save_finish)(store, result, &raw mut error) };
+			let filter = unsafe {
+				(this.api.webkit_user_content_filter_store_save_finish)(store, result, &raw mut error)
+			};
 			// SAFETY: the store `allow` made, released once its call is done.
 			unsafe { this.glib.unref(store) };
 			let answer = if filter.is_null() {
 				// SAFETY: an error of ours (or null).
-				Err(format!("allow: {}", unsafe { glib::take_error(this.glib, error, "the rules did not compile") }))
+				Err(format!("allow: {}", unsafe {
+					glib::take_error(this.glib, error, "the rules did not compile")
+				}))
 			} else {
 				let mut drive = this.drive.borrow_mut();
 				// SAFETY: a live manager; the filters are references of ours.
@@ -1162,7 +1341,14 @@ impl Inner {
 		unsafe {
 			let store = (self.api.webkit_user_content_filter_store_new)(dir.as_ptr());
 			let bytes = (self.glib.api.g_bytes_new)(rules.as_ptr().cast(), rules.len());
-			(self.api.webkit_user_content_filter_store_save)(store, id.as_ptr(), bytes, std::ptr::null_mut(), callback, data);
+			(self.api.webkit_user_content_filter_store_save)(
+				store,
+				id.as_ptr(),
+				bytes,
+				std::ptr::null_mut(),
+				callback,
+				data,
+			);
 			(self.glib.api.g_bytes_unref)(bytes);
 		}
 		None
@@ -1206,7 +1392,10 @@ impl Inner {
 		unsafe {
 			match paths {
 				Some(paths) => {
-					let paths: Vec<CString> = paths.iter().map(|p| glib::c_string(&p.to_string_lossy())).collect();
+					let paths: Vec<CString> = paths
+						.iter()
+						.map(|p| glib::c_string(&p.to_string_lossy()))
+						.collect();
 					let mut list: Vec<*const c_char> = paths.iter().map(|p| p.as_ptr()).collect();
 					list.push(std::ptr::null());
 					(self.api.webkit_file_chooser_request_select_files)(request, list.as_ptr());
@@ -1276,7 +1465,8 @@ impl Inner {
 			(ISOLATED_HOST, true),
 		] {
 			let name = CString::new(name).unwrap_or_default();
-			self.engine
+			self
+				.engine
 				.unregister_handler(self.manager, &name, in_world.then_some(world.as_c_str()));
 		}
 	}
@@ -1292,7 +1482,11 @@ unsafe fn inner<'a>(data: *mut c_void) -> &'a Inner {
 }
 
 /// `script-message-received::stencilHost`: the isolated world's wrappers.
-unsafe extern "C" fn on_isolated_message(_manager: *mut c_void, value: *mut c_void, data: *mut c_void) {
+unsafe extern "C" fn on_isolated_message(
+	_manager: *mut c_void,
+	value: *mut c_void,
+	data: *mut c_void,
+) {
 	// SAFETY: GObject passes the driver connected and the live value.
 	unsafe {
 		let inner = inner(data);
@@ -1337,7 +1531,11 @@ unsafe extern "C" fn on_bare_frame(_manager: *mut c_void, value: *mut c_void, da
 
 /// `script-dialog`: held and reported while dialogs are reported, else
 /// answered as the engine does; never shown.
-unsafe extern "C" fn on_dialog(_view: *mut c_void, dialog: *mut c_void, data: *mut c_void) -> c_int {
+unsafe extern "C" fn on_dialog(
+	_view: *mut c_void,
+	dialog: *mut c_void,
+	data: *mut c_void,
+) -> c_int {
 	// SAFETY: GObject passes the driver connected and the live dialog.
 	let inner = unsafe { inner(data) };
 	let api = inner.api;
@@ -1372,7 +1570,11 @@ unsafe extern "C" fn on_dialog(_view: *mut c_void, dialog: *mut c_void, data: *m
 }
 
 /// `run-file-chooser`: held for [`WebCall::Files`].
-unsafe extern "C" fn on_chooser(_view: *mut c_void, request: *mut c_void, data: *mut c_void) -> c_int {
+unsafe extern "C" fn on_chooser(
+	_view: *mut c_void,
+	request: *mut c_void,
+	data: *mut c_void,
+) -> c_int {
 	// SAFETY: GObject passes the driver connected and the live request,
 	// kept by a reference of ours until answered.
 	let (inner, multiple) = unsafe {
@@ -1391,7 +1593,11 @@ unsafe extern "C" fn on_chooser(_view: *mut c_void, request: *mut c_void, data: 
 
 /// `authenticate`: the credentials for HTTP authentication (once), the
 /// engine's default otherwise.
-unsafe extern "C" fn on_authenticate(_view: *mut c_void, request: *mut c_void, data: *mut c_void) -> c_int {
+unsafe extern "C" fn on_authenticate(
+	_view: *mut c_void,
+	request: *mut c_void,
+	data: *mut c_void,
+) -> c_int {
 	// SAFETY: GObject passes the driver connected and the live request.
 	let inner = unsafe { inner(data) };
 	let api = inner.api;
@@ -1411,7 +1617,8 @@ unsafe extern "C" fn on_authenticate(_view: *mut c_void, request: *mut c_void, d
 			let (user, password) = (glib::c_string(&user), glib::c_string(&password));
 			// SAFETY: a fresh credential, copied by the request, then freed.
 			unsafe {
-				let credential = (api.webkit_credential_new)(user.as_ptr(), password.as_ptr(), FOR_SESSION);
+				let credential =
+					(api.webkit_credential_new)(user.as_ptr(), password.as_ptr(), FOR_SESSION);
 				(api.webkit_authentication_request_authenticate)(request, credential);
 				(api.webkit_credential_free)(credential);
 			}
@@ -1531,7 +1738,8 @@ impl Inner {
 			// SAFETY: soup passes the header's strings and our vector.
 			unsafe {
 				let headers = &mut *data.cast::<Vec<(String, String)>>();
-				headers.push((glib::text(name).unwrap_or_default(), glib::text(value).unwrap_or_default()));
+				headers
+					.push((glib::text(name).unwrap_or_default(), glib::text(value).unwrap_or_default()));
 			}
 		}
 		let api = self.api;
@@ -1554,7 +1762,10 @@ impl Inner {
 		};
 		let attachment = headers.iter().any(|(k, v)| {
 			k.eq_ignore_ascii_case("content-disposition")
-				&& v.trim_start().to_ascii_lowercase().starts_with("attachment")
+				&& v
+					.trim_start()
+					.to_ascii_lowercase()
+					.starts_with("attachment")
 		});
 		self.page(WebPageEvent::Response { url, status, mime, headers, main });
 		let saving = self.drive.borrow().downloads.is_some();
@@ -1662,18 +1873,30 @@ unsafe extern "C" fn on_download(_source: *mut c_void, download: *mut c_void, da
 		}
 	};
 	let id = drive.last_load;
-	drive.loads.push(Download { engine: download, id, url, path: None });
+	drive
+		.loads
+		.push(Download { engine: download, id, url, path: None });
 	drop(drive);
 	let glib = inner.glib;
 	let data = inner.data();
-	connect!(glib, download, c"decide-destination", on_destination as unsafe extern "C" fn(_, _, _) -> _, data);
+	connect!(
+		glib,
+		download,
+		c"decide-destination",
+		on_destination as unsafe extern "C" fn(_, _, _) -> _,
+		data
+	);
 	connect!(glib, download, c"finished", on_download_finished as unsafe extern "C" fn(_, _), data);
 	connect!(glib, download, c"failed", on_download_failed as unsafe extern "C" fn(_, _, _), data);
 }
 
 /// `decide-destination`: a new file in the downloads directory (reported as
 /// started).
-unsafe extern "C" fn on_destination(download: *mut c_void, name: *const c_char, data: *mut c_void) -> c_int {
+unsafe extern "C" fn on_destination(
+	download: *mut c_void,
+	name: *const c_char,
+	data: *mut c_void,
+) -> c_int {
 	// SAFETY: GObject passes the driver connected, the download and the
 	// suggested name.
 	let (inner, name) = unsafe { (inner(data), glib::text(name).unwrap_or_default()) };
@@ -1730,7 +1953,11 @@ unsafe extern "C" fn on_download_finished(download: *mut c_void, data: *mut c_vo
 }
 
 /// A download's `failed` (its `finished` follows, finding it forgotten).
-unsafe extern "C" fn on_download_failed(download: *mut c_void, error: *mut GError, data: *mut c_void) {
+unsafe extern "C" fn on_download_failed(
+	download: *mut c_void,
+	error: *mut GError,
+	data: *mut c_void,
+) {
 	// SAFETY: GObject passes the driver connected and the (borrowed) error.
 	let (inner, message) = unsafe {
 		let message = if error.is_null() {

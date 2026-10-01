@@ -1173,7 +1173,8 @@ impl Shared {
 			// messages synchronously, which must not reach an app that quit.
 			Deferred::Quit => {
 				self.attached.set(false);
-				// SAFETY: destroys this thread's window; `WM_DESTROY` ends the loop.
+				// SAFETY: destroys this thread's window; `WM_DESTROY` ends the
+				// loop.
 				unsafe { DestroyWindow(hwnd) };
 			},
 			Deferred::Popup => self.show_popups(),

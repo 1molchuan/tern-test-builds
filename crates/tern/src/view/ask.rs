@@ -165,15 +165,8 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str) {
 pub fn quit(app: &mut Tern, targets: Vec<(u32, String)>, force: bool) {
 	let own = std::process::id();
 	let message = match targets.as_slice() {
-		[(pid, name)] => format!(
-			"{} “{name}” ({pid})?",
-			if force { "Force quit" } else { "Quit" }
-		),
-		many => format!(
-			"{} {} processes?",
-			if force { "Force quit" } else { "Quit" },
-			many.len()
-		),
+		[(pid, name)] => format!("{} “{name}” ({pid})?", if force { "Force quit" } else { "Quit" }),
+		many => format!("{} {} processes?", if force { "Force quit" } else { "Quit" }, many.len()),
 	};
 	let detail = if targets.iter().any(|(pid, _)| *pid == own) {
 		"This is Tern itself: this window closes."

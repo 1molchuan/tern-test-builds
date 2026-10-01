@@ -35,13 +35,13 @@ use wayland_protocols::{
 	ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1,
 	wp::{
 		alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1,
-		linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
 		cursor_shape::v1::client::{
 			wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
 			wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
 		},
 		fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
 		idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
+		linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
 		pointer_gestures::zv1::client::{
 			zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1,
 			zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1,

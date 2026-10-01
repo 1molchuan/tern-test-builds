@@ -264,20 +264,20 @@ impl Menus {
 			None => {},
 		}
 		if let Some((t, at)) = link {
-  				if self.hovering.as_ref().is_none_or(|h| h.0 != t) {
-  					let a = ui.closest(target, "a,.ilink").unwrap_or(target);
-  					let rect = ui.rect(a);
-  					self.hovering = Some((t, ui.now, rect, at));
-  				}
-  			} else {
-  				self.hovering = None;
-  				if let Some(card) = &self.card
-  					&& !card.editing
-  					&& !super::view::is_inside(ui, target, card.pop)
-  				{
-  					self.close_card(ui);
-  				}
-  			}
+			if self.hovering.as_ref().is_none_or(|h| h.0 != t) {
+				let a = ui.closest(target, "a,.ilink").unwrap_or(target);
+				let rect = ui.rect(a);
+				self.hovering = Some((t, ui.now, rect, at));
+			}
+		} else {
+			self.hovering = None;
+			if let Some(card) = &self.card
+				&& !card.editing
+				&& !super::view::is_inside(ui, target, card.pop)
+			{
+				self.close_card(ui);
+			}
+		}
 	}
 
 	/// Closes the topmost transient (Esc); true when one was open.
@@ -860,10 +860,10 @@ pub fn lang_chip<A: EditorHost>(
 		format!("Language: {}", if lang.is_empty() { "plain text" } else { lang }),
 	);
 	if editable {
- 		ui.remove_attr(chip, "disabled");
- 	} else {
- 		ui.set_attr(chip, "disabled", true);
- 	}
+		ui.remove_attr(chip, "disabled");
+	} else {
+		ui.set_attr(chip, "disabled", true);
+	}
 }
 
 /// Languages the chip offers (the info string written).

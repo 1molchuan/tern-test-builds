@@ -9,13 +9,7 @@
 //! user dictionaries of the preferred language and every language checked
 //! so far; ignored words apply to every checker for the process lifetime.
 
-use std::{
-	collections::HashMap,
-	iter,
-	ops::Range,
-	sync::LazyLock,
-	thread,
-};
+use std::{collections::HashMap, iter, ops::Range, sync::LazyLock, thread};
 
 use windows::{
 	Win32::{

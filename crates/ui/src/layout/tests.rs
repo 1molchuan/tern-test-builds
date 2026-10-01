@@ -488,8 +488,8 @@ fn absolute_max_content_width_ignores_insets_but_not_max_width() {
 	// Kit's toast: `left:50%` centered by a transform; shrink-to-fit would
 	// leave it half the viewport.
 	let mut d = doc(
-		".t{position:fixed;left:50%;bottom:0;width:max-content;display:flex}.cap{max-width:\
-		 700px}.c{flex:none;width:500px;height:10px}",
+		".t{position:fixed;left:50%;bottom:0;width:max-content;display:flex}.cap{max-width:700px}.\
+		 c{flex:none;width:500px;height:10px}",
 	);
 	let body = d.body();
 	let one = el(&mut d, body, Tag::Div, "t");

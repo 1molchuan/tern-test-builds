@@ -768,18 +768,20 @@ pub fn turn(ctx: &Ctx, sel: Selection, turn: Turn) -> Option<Transaction> {
 		return Some(tx(ctx, edits, sel, caret, EditKind::Replace));
 	}
 	// The block leaves its own list item or quote.
-	let (from, keep) = if let Some(item) = ctx.item_of(leaf) { (line_start(ctx.src, ix(ctx.block(item).span.start)), ctx.cont_prefix(item)) } else {
- 			let parent = ctx.block(leaf).parent;
- 			if parent != BlockSpan::ROOT
- 				&& matches!(ctx.block(parent).kind, BlockKind::Quote | BlockKind::Callout)
- 				&& turn != Turn::Quote
- 			{
- 				let q = ctx.block(parent).span.start;
- 				(line_start(ctx.src, ix(q)), ctx.cont_prefix(parent))
- 			} else {
- 				(line_start(ctx.src, ix(span.start)), ctx.cont_prefix(leaf))
- 			}
- 		};
+	let (from, keep) = if let Some(item) = ctx.item_of(leaf) {
+		(line_start(ctx.src, ix(ctx.block(item).span.start)), ctx.cont_prefix(item))
+	} else {
+		let parent = ctx.block(leaf).parent;
+		if parent != BlockSpan::ROOT
+			&& matches!(ctx.block(parent).kind, BlockKind::Quote | BlockKind::Callout)
+			&& turn != Turn::Quote
+		{
+			let q = ctx.block(parent).span.start;
+			(line_start(ctx.src, ix(q)), ctx.cont_prefix(parent))
+		} else {
+			(line_start(ctx.src, ix(span.start)), ctx.cont_prefix(leaf))
+		}
+	};
 	let first_line = line_start(ctx.src, ix(span.start));
 	let replace_from = from.max(first_line);
 	let mut new = String::new();
@@ -1131,11 +1133,7 @@ pub fn move_to(ctx: &Ctx, sel: Selection, unit: u32, to: usize) -> Option<Transa
 	};
 	let (ins, caret_at) = if to >= ctx.src.len() {
 		let ends = ctx.src.ends_with(['\n', '\r']);
-		let lead = if ends {
-			sep
-		} else {
-			format!("{eol}{sep}")
-		};
+		let lead = if ends { sep } else { format!("{eol}{sep}") };
 		let trail = if ends { eol } else { "" };
 		(format!("{lead}{body}{trail}"), lead.len())
 	} else {

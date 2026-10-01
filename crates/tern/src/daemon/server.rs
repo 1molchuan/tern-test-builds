@@ -35,9 +35,9 @@ use std::{
 	},
 };
 
-use kanal::{Receiver, Sender};
 #[cfg(windows)]
 use kanal::ReceiveErrorTimeout;
+use kanal::{Receiver, Sender};
 use stencil_files::{proto as fs, worker::Worker};
 use stencil_term::{
 	CellSize, Key, KeyAction, KeyEvent, Mods, MouseEvent, PromptStyle, ShellIntegration,

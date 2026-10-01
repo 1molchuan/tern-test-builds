@@ -25,10 +25,7 @@ use super::{
 	pack::{self, Codec, Corrupt, Reader, Writer},
 	packer::{Buffer, Packed},
 };
-use crate::{
-	cell::Line,
-	surface::SurfaceId,
-};
+use crate::{cell::Line, surface::SurfaceId};
 
 /// Lines per cold page.
 pub(crate) const PAGE: usize = 128;

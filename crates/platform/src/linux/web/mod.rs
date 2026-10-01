@@ -47,8 +47,8 @@ use wayland_client::{Proxy, protocol::wl_buffer::WlBuffer};
 
 use super::{shared::Shared, window::Win};
 use crate::{
-	Event, MouseButton, Point, Rect, WebAnswer, WebCall, WebNav, WebViewEvent, WebViewId, WebViewLook,
-	WebViewSnapshot,
+	Event, MouseButton, Point, Rect, WebAnswer, WebCall, WebNav, WebViewEvent, WebViewId,
+	WebViewLook, WebViewSnapshot,
 	conventions::{Held, MultiClick, Press},
 	linux::now,
 };
@@ -290,7 +290,13 @@ impl WebViews {
 
 	/// Runs `op` on web view `id`'s page (driven from its first call on);
 	/// `None` when the answer follows as [`WebViewEvent::Answer`].
-	pub fn call(&self, win: &Win, id: WebViewId, call: u64, op: WebCall) -> Option<Result<WebAnswer, String>> {
+	pub fn call(
+		&self,
+		win: &Win,
+		id: WebViewId,
+		call: u64,
+		op: WebCall,
+	) -> Option<Result<WebAnswer, String>> {
 		let Some(web) = self.find(id) else {
 			return Some(Err(format!("no web view {}", id.0)));
 		};
@@ -387,7 +393,8 @@ impl WebViews {
 	pub fn order(&self, win: &Win, order: &[WebViewId]) {
 		win.commit_soon();
 		let mut views = self.views.borrow_mut();
-		let (mut listed, rest): (Vec<_>, Vec<_>) = views.drain(..).partition(|w| order.contains(&w.id));
+		let (mut listed, rest): (Vec<_>, Vec<_>) =
+			views.drain(..).partition(|w| order.contains(&w.id));
 		listed.sort_by_key(|w| order.iter().position(|id| *id == w.id));
 		views.extend(rest);
 		views.extend(listed);
@@ -395,7 +402,9 @@ impl WebViews {
 		for web in views.iter() {
 			if let Some(below) = &below {
 				let present = web.present.borrow();
-				present.subsurface().place_above(below.present.borrow().container());
+				present
+					.subsurface()
+					.place_above(below.present.borrow().container());
 			}
 			below = Some(Rc::clone(web));
 		}
@@ -404,7 +413,9 @@ impl WebViews {
 	/// Queues a still of web view `id`'s frame ([`WebViewEvent::Snapshot`]);
 	/// nothing before its first frame.
 	pub fn snapshot(&self, id: WebViewId) {
-		let still = self.find(id).and_then(|web| web.present.borrow().snapshot());
+		let still = self
+			.find(id)
+			.and_then(|web| web.present.borrow().snapshot());
 		if let Some(still) = still {
 			self.report(id, WebViewEvent::Snapshot(still));
 		}
@@ -606,7 +617,15 @@ impl WebViews {
 
 	/// A finger touched down, moved or lifted on strip `strip` of `view` at
 	/// `local` (`None` for moves and lifts: the last strip touched).
-	pub fn touch(&self, win: &Win, view: WebViewId, strip: usize, id: i32, phase: TouchPhase, local: Point) {
+	pub fn touch(
+		&self,
+		win: &Win,
+		view: WebViewId,
+		strip: usize,
+		id: i32,
+		phase: TouchPhase,
+		local: Point,
+	) {
 		let Some(web) = self.find(view) else {
 			return;
 		};

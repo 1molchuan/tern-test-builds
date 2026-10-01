@@ -101,7 +101,12 @@ pub fn arrange(procs: &[Proc], block: ProcsBlock, filter: &str, shut: &HashSet<u
 				rows.push(Row { at: i, depth, kids: !kids[i].is_empty(), context: !matched[i] });
 			}
 			let open = shown && (!filter.is_empty() || !shut.contains(&procs[i].pid));
-			stack.extend(kids[i].iter().rev().map(|&k| (k, depth.saturating_add(1), open)));
+			stack.extend(
+				kids[i]
+					.iter()
+					.rev()
+					.map(|&k| (k, depth.saturating_add(1), open)),
+			);
 		}
 	};
 	for root in roots {
@@ -161,14 +166,8 @@ const CELLS: [Column; 7] = [
 ];
 
 /// Row state bits, each a class on the row.
-const BITS: [(u8, &str); 6] = [
-	(1, "on"),
-	(2, "cur"),
-	(4, "leaf"),
-	(8, "shut"),
-	(16, "dim"),
-	(32, "own"),
-];
+const BITS: [(u8, &str); 6] =
+	[(1, "on"), (2, "cur"), (4, "leaf"), (8, "shut"), (16, "dim"), (32, "own")];
 
 /// One pooled row's elements and what they show.
 pub struct Cells {
@@ -273,7 +272,11 @@ impl RowView<Tern> for Fill<'_> {
 			| flag(p.pid == self.own, 32);
 		if slot.bits != bits {
 			// `u8::MAX`: never filled, every class is written.
-			let changed = if slot.bits == u8::MAX { u8::MAX } else { slot.bits ^ bits };
+			let changed = if slot.bits == u8::MAX {
+				u8::MAX
+			} else {
+				slot.bits ^ bits
+			};
 			for (bit, class) in BITS {
 				if changed & bit != 0 {
 					ui.toggle_class(node, class, bits & bit != 0);
@@ -442,7 +445,8 @@ mod tests {
 		rows.iter().map(|r| (procs[r.at].pid, r.depth)).collect()
 	}
 
-	const BUSIEST: ProcsBlock = ProcsBlock { sort: Column::Cpu, descending: true, tree: false };
+	const BUSIEST: ProcsBlock =
+		ProcsBlock { sort: Column::Cpu, descending: true, tree: false };
 
 	#[test]
 	fn a_flat_list_sorts_by_the_column_with_ties_by_id() {

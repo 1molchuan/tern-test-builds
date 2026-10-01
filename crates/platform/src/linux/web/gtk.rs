@@ -399,7 +399,10 @@ impl Engine {
 		unsafe {
 			match world {
 				None => {
-					(gtk.webkit_user_content_manager_register_script_message_handler)(manager, name.as_ptr());
+					(gtk.webkit_user_content_manager_register_script_message_handler)(
+						manager,
+						name.as_ptr(),
+					);
 				},
 				Some(world) => {
 					(gtk.webkit_user_content_manager_register_script_message_handler_in_world)(
@@ -419,7 +422,10 @@ impl Engine {
 		unsafe {
 			match world {
 				None => {
-					(gtk.webkit_user_content_manager_unregister_script_message_handler)(manager, name.as_ptr());
+					(gtk.webkit_user_content_manager_unregister_script_message_handler)(
+						manager,
+						name.as_ptr(),
+					);
 				},
 				Some(world) => {
 					(gtk.webkit_user_content_manager_unregister_script_message_handler_in_world)(
@@ -747,7 +753,11 @@ impl Page {
 
 	/// WebKit's snapshot of the viewport, or of the whole document (`full`),
 	/// in device px (the view is device px, zoomed by the scale).
-	pub fn snapshot(&self, full: bool, then: impl FnOnce(Result<WebViewSnapshot, String>) + 'static) {
+	pub fn snapshot(
+		&self,
+		full: bool,
+		then: impl FnOnce(Result<WebViewSnapshot, String>) + 'static,
+	) {
 		let engine = self.engine;
 		let region = if full {
 			REGION_FULL_DOCUMENT
@@ -759,7 +769,8 @@ impl Page {
 			// SAFETY: the snapshot's view and result; the surface is ours
 			// to destroy, the error ours to free.
 			let still = unsafe {
-				let surface = (engine.gtk.webkit_web_view_get_snapshot_finish)(view, result, &raw mut error);
+				let surface =
+					(engine.gtk.webkit_web_view_get_snapshot_finish)(view, result, &raw mut error);
 				if surface.is_null() {
 					Err(format!(
 						"capture: {}",
@@ -821,7 +832,10 @@ impl Page {
 				let printing = &mut *data.cast::<Printing>();
 				let glib = printing.glib;
 				glib.disconnect_data(op, data);
-				let result = printing.failed.take().map_or(Ok(()), |why| Err(format!("pdf: {why}")));
+				let result = printing
+					.failed
+					.take()
+					.map_or(Ok(()), |why| Err(format!("pdf: {why}")));
 				if let Some(then) = printing.then.take() {
 					then(result);
 				}
@@ -847,10 +861,18 @@ impl Page {
 			let op = (gtk.webkit_print_operation_new)(self.view.raw());
 			(gtk.webkit_print_operation_set_print_settings)(op, settings);
 			self.engine.glib.unref(settings);
-			let on_failed: glib::Callback = std::mem::transmute(failed as unsafe extern "C" fn(_, _, _));
-			self.engine.glib.connect(op, c"failed", on_failed, printing.cast(), None);
-			let on_finished: glib::Callback = std::mem::transmute(finished as unsafe extern "C" fn(_, _));
-			self.engine.glib.connect(op, c"finished", on_finished, printing.cast(), None);
+			let on_failed: glib::Callback =
+				std::mem::transmute(failed as unsafe extern "C" fn(_, _, _));
+			self
+				.engine
+				.glib
+				.connect(op, c"failed", on_failed, printing.cast(), None);
+			let on_finished: glib::Callback =
+				std::mem::transmute(finished as unsafe extern "C" fn(_, _));
+			self
+				.engine
+				.glib
+				.connect(op, c"finished", on_finished, printing.cast(), None);
 			(gtk.webkit_print_operation_print)(op);
 		}
 	}

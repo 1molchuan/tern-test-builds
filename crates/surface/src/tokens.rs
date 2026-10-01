@@ -195,11 +195,7 @@ mod tests {
 			program_color("statusLineModel icon").as_deref(),
 			Some("var(--sf-p-statusLineModel, var(--sf-c-accent))")
 		);
-		assert_eq!(
-			program_color("muted path"),
-			None,
-			"semantic tokens are colored by their classes"
-		);
+		assert_eq!(program_color("muted path"), None, "semantic tokens are colored by their classes");
 		assert_eq!(program_color("userMessageBg"), None, "fills never color text");
 		assert_eq!(program_color("x;color:red"), None);
 	}

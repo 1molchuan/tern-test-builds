@@ -81,10 +81,7 @@ impl Packed {
 				let mut w = Writer::default();
 				pack::encode_lines(&mut w, &lines);
 				let mut packed = Self::new(Codec::Lz4.compress(&w.0), Codec::Lz4);
-				packed.spares = lines
-					.into_iter()
-					.map(Line::into_buffer)
-					.collect();
+				packed.spares = lines.into_iter().map(Line::into_buffer).collect();
 				packed
 			},
 		}
@@ -224,10 +221,7 @@ static PACKER: LazyLock<Option<Pool>> = LazyLock::new(|| {
 					raw.0.clear();
 					pack::encode_lines(&mut raw, &lines);
 					let bytes = Codec::Lz4.compress(&raw.0);
-					let spares = lines
-						.into_iter()
-						.map(Line::into_buffer)
-						.collect();
+					let spares = lines.into_iter().map(Line::into_buffer).collect();
 					// The page may be gone already; then nobody waits.
 					let _ = answer.send((bytes, spares));
 					drop(answer);

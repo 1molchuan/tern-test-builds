@@ -1274,7 +1274,11 @@ struct Service {
 
 impl Service {
 	/// A service reading `rx`.
-	fn new(emit: Box<dyn Fn(Found) + Send>, rx: kanal::Receiver<Command>, stats: Arc<Stats>) -> Self {
+	fn new(
+		emit: Box<dyn Fn(Found) + Send>,
+		rx: kanal::Receiver<Command>,
+		stats: Arc<Stats>,
+	) -> Self {
 		Self {
 			emit,
 			rx,

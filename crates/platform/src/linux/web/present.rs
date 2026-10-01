@@ -23,11 +23,9 @@ use std::{
 	sync::OnceLock,
 };
 
-use wayland_client::{
-	protocol::{
-		wl_buffer::WlBuffer, wl_region::WlRegion, wl_shm, wl_subsurface::WlSubsurface,
-		wl_surface::WlSurface,
-	},
+use wayland_client::protocol::{
+	wl_buffer::WlBuffer, wl_region::WlRegion, wl_shm, wl_subsurface::WlSubsurface,
+	wl_surface::WlSurface,
 };
 use wayland_protocols::wp::{
 	alpha_modifier::v1::client::wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
@@ -185,40 +183,40 @@ pub struct Effects {
 /// A web view's surfaces and frames.
 pub struct Presenter {
 	/// The window.
-	window:      u64,
+	window:     u64,
 	/// The web view.
-	view:        WebViewId,
+	view:       WebViewId,
 	/// The surfaces; the first is the container (always there).
-	strips:      Vec<Strip>,
+	strips:     Vec<Strip>,
 	/// The rectangles they show (window points), as last laid out.
-	rects:       Vec<[i32; 4]>,
+	rects:      Vec<[i32; 4]>,
 	/// The page's rectangle (window points).
-	page:        Rect,
+	page:       Rect,
 	/// The look in effect.
-	look:        WebViewLook,
+	look:       WebViewLook,
 	/// The app shows it.
-	visible:     bool,
+	visible:    bool,
 	/// The container has content (mapped).
-	mapped:      bool,
+	mapped:     bool,
 	/// The container is synchronized with the window (geometry pending).
-	synced:      bool,
+	synced:     bool,
 	/// Shared-memory slots.
-	shm:         [Option<ShmSlot>; SHM_SLOTS],
+	shm:        [Option<ShmSlot>; SHM_SLOTS],
 	/// Generation of the shared-memory slots (bumped when they are dropped).
-	generation:  u64,
+	generation: u64,
 	/// The compositor's buffers for the engine's GPU buffers.
-	dmabufs:     HashMap<usize, HostDmabuf>,
+	dmabufs:    HashMap<usize, HostDmabuf>,
 	/// The frame shown.
-	shown:       Shown,
+	shown:      Shown,
 	/// A GPU frame waiting for its buffer to be created.
-	waiting:     Option<usize>,
+	waiting:    Option<usize>,
 	/// A frame callback is outstanding since this time.
-	callback:    Option<f64>,
+	callback:   Option<f64>,
 	/// GPU buffers go through shared memory (the compositor refused one).
-	read_back:   bool,
+	read_back:  bool,
 	/// Frames are read instead of shown until one of this aspect (width
 	/// over height) comes ([`grab`](Self::grab)).
-	grab:        Option<f64>,
+	grab:       Option<f64>,
 }
 
 impl Presenter {
@@ -291,7 +289,10 @@ impl Presenter {
 
 	/// Where strip `strip` starts (window points).
 	pub fn strip_origin(&self, strip: usize) -> Option<(f64, f64)> {
-		self.rects.get(strip).map(|r| (f64::from(r[0]), f64::from(r[1])))
+		self
+			.rects
+			.get(strip)
+			.map(|r| (f64::from(r[0]), f64::from(r[1])))
 	}
 
 	/// The size in device px of the frame shown, if any.
@@ -299,7 +300,10 @@ impl Presenter {
 		match self.shown {
 			Shown::None => None,
 			Shown::Shm(slot) => self.shm[slot].as_ref().map(|s| (s.width, s.height)),
-			Shown::Dmabuf(key) => self.dmabufs.get(&key).map(|d| (d.frame.width, d.frame.height)),
+			Shown::Dmabuf(key) => self
+				.dmabufs
+				.get(&key)
+				.map(|d| (d.frame.width, d.frame.height)),
 		}
 	}
 
@@ -383,12 +387,13 @@ impl Presenter {
 					if i == 0 {
 						strip.subsurface.set_position(r[0], r[1]);
 					} else {
-						strip.subsurface.set_position(r[0] - origin[0], r[1] - origin[1]);
+						strip
+							.subsurface
+							.set_position(r[0] - origin[0], r[1] - origin[1]);
 					}
 					let (w, h) = (r[2] - r[0], r[3] - r[1]);
-					let crop = |at: f64, scale: f64, limit: u32| {
-						((at * scale).max(0.0)).min(f64::from(limit))
-					};
+					let crop =
+						|at: f64, scale: f64, limit: u32| ((at * scale).max(0.0)).min(f64::from(limit));
 					let x0 = crop(f64::from(r[0]) - page.x, sx, bw);
 					let y0 = crop(f64::from(r[1]) - page.y, sy, bh);
 					let x1 = crop(f64::from(r[2]) - page.x, sx, bw);
@@ -469,12 +474,17 @@ impl Presenter {
 	/// has the aspect waited for.
 	fn grabbed(&mut self, frame: &Frame<'_>, aspect: f64) -> Effects {
 		let mut effects = Effects { frame_done: true, ..Effects::default() };
-		let fits = |width: u32, height: u32| (f64::from(width) - aspect * f64::from(height)).abs() <= 2.0;
+		let fits =
+			|width: u32, height: u32| (f64::from(width) - aspect * f64::from(height)).abs() <= 2.0;
 		let still = match frame {
 			Frame::Shm(shm) => fits(shm.width, shm.height).then(|| {
 				let mut rgba = Vec::with_capacity(shm.width as usize * shm.height as usize * 4);
 				let opaque = shm.format == wl_shm::Format::Xrgb8888;
-				for row in shm.data.chunks(shm.stride as usize).take(shm.height as usize) {
+				for row in shm
+					.data
+					.chunks(shm.stride as usize)
+					.take(shm.height as usize)
+				{
 					for px in row[..shm.width as usize * 4].as_chunks::<4>().0 {
 						rgba.extend_from_slice(&[px[2], px[1], px[0], if opaque { 255 } else { px[3] }]);
 					}
@@ -572,17 +582,38 @@ impl Presenter {
 			return;
 		};
 		let data: BufferData = OnceLock::new();
-		let _ = data.set(WebBuffer { window: self.window, view: self.view, slot: Slot::Dmabuf(dmabuf.key) });
+		let _ = data.set(WebBuffer {
+			window: self.window,
+			view:   self.view,
+			slot:   Slot::Dmabuf(dmabuf.key),
+		});
 		let params = manager.create_params(&shared.qh, data);
 		for (i, plane) in dmabuf.planes.iter().enumerate() {
 			// SAFETY: the engine keeps the plane's descriptor open while its
 			// buffer lives; the request duplicates it as it is sent.
 			let fd = unsafe { BorrowedFd::borrow_raw(plane.fd) };
-			params.add(fd, i as u32, plane.offset, plane.stride, (plane.modifier >> 32) as u32, plane.modifier as u32);
+			params.add(
+				fd,
+				i as u32,
+				plane.offset,
+				plane.stride,
+				(plane.modifier >> 32) as u32,
+				plane.modifier as u32,
+			);
 		}
-		params.create(dmabuf.width as i32, dmabuf.height as i32, dmabuf.format, wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::Flags::empty());
-		self.dmabufs
-			.insert(dmabuf.key, HostDmabuf { buffer: None, failed: false, idle: false, frame: dmabuf });
+		params.create(
+			dmabuf.width as i32,
+			dmabuf.height as i32,
+			dmabuf.format,
+			wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::Flags::empty(
+			),
+		);
+		self.dmabufs.insert(dmabuf.key, HostDmabuf {
+			buffer: None,
+			failed: false,
+			idle:   false,
+			frame:  dmabuf,
+		});
 	}
 
 	/// The compositor created (`Some`) or refused GPU buffer `key`'s
@@ -604,7 +635,10 @@ impl Presenter {
 		if self.waiting == Some(key) {
 			self.waiting = None;
 			if self.read_back {
-				let pixels = self.dmabufs.get(&key).and_then(|d| egl::read_back(&d.frame));
+				let pixels = self
+					.dmabufs
+					.get(&key)
+					.and_then(|d| egl::read_back(&d.frame));
 				effects.release.push(key);
 				match pixels {
 					Some(shm) if self.copy_rgba(shared, &shm) => {},
@@ -670,7 +704,10 @@ impl Presenter {
 
 	/// A frame callback outstanding too long counts as done (`true`).
 	pub fn service(&mut self, now: f64) -> bool {
-		if self.callback.is_some_and(|since| now - since > CALLBACK_TIMEOUT) {
+		if self
+			.callback
+			.is_some_and(|since| now - since > CALLBACK_TIMEOUT)
+		{
 			self.callback = None;
 			return true;
 		}
@@ -699,9 +736,9 @@ impl Presenter {
 			Shown::Shm(slot) => Some(slot),
 			_ => None,
 		};
-		if let Some(free) = (0..SHM_SLOTS).find(|&i| {
-			Some(i) != current && self.shm[i].as_ref().is_some_and(|s| !s.busy)
-		}) {
+		if let Some(free) = (0..SHM_SLOTS)
+			.find(|&i| Some(i) != current && self.shm[i].as_ref().is_some_and(|s| !s.busy))
+		{
 			return Some(free);
 		}
 		let empty = (0..SHM_SLOTS).find(|&i| self.shm[i].is_none())?;
@@ -794,7 +831,12 @@ impl Presenter {
 		let slot = self.shm[index].as_mut().expect("just found");
 		// SAFETY: the slot holds `width * height` pixels.
 		let to = unsafe { std::slice::from_raw_parts_mut(slot.map, slot.len) };
-		for (to, from) in to.as_chunks_mut::<4>().0.iter_mut().zip(frame.rgba.as_chunks::<4>().0) {
+		for (to, from) in to
+			.as_chunks_mut::<4>()
+			.0
+			.iter_mut()
+			.zip(frame.rgba.as_chunks::<4>().0)
+		{
 			*to = [from[2], from[1], from[0], from[3]];
 		}
 		slot.busy = true;
@@ -863,7 +905,11 @@ pub fn region(page: Rect, look: &WebViewLook, round: bool) -> Vec<[i32; 4]> {
 		return Vec::new();
 	}
 	let zoom = if look.zoom > 0.0 { look.zoom } else { 1.0 };
-	let radius = if round { look.radius.map(|r| r * zoom) } else { [0.0; 4] };
+	let radius = if round {
+		look.radius.map(|r| r * zoom)
+	} else {
+		[0.0; 4]
+	};
 	let mut rects: Vec<[i32; 4]> = rounded(whole(page), radius)
 		.into_iter()
 		.filter_map(|r| intersect(r, bounds))
@@ -953,7 +999,9 @@ mod tests {
 
 	/// Whether point `(x, y)` (a pixel's top-left) is covered.
 	fn covers(rects: &[[i32; 4]], x: i32, y: i32) -> bool {
-		rects.iter().any(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3])
+		rects
+			.iter()
+			.any(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3])
 	}
 
 	#[test]

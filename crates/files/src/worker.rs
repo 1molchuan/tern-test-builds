@@ -527,7 +527,9 @@ impl Main {
 				None => inbox.recv().map_err(|_| ReceiveErrorTimeout::Closed),
 			};
 			match msg {
-				Ok(Msg::Quit) | Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => break,
+				Ok(Msg::Quit) | Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => {
+					break;
+				},
 				Ok(msg) => {
 					self.handle(msg);
 					while let Ok(Some(msg)) = inbox.try_recv() {

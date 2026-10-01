@@ -40,10 +40,6 @@ use wayland_protocols::{
 			wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
 			wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
 		},
-		linux_dmabuf::zv1::client::{
-			zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
-			zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
-		},
 		fractional_scale::v1::client::{
 			wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
 			wp_fractional_scale_v1::{self, WpFractionalScaleV1},
@@ -51,6 +47,10 @@ use wayland_protocols::{
 		idle_inhibit::zv1::client::{
 			zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
 			zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+		},
+		linux_dmabuf::zv1::client::{
+			zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
+			zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
 		},
 		pointer_gestures::zv1::client::{
 			zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
@@ -179,6 +179,10 @@ impl Dispatch<WlBuffer, BufferData> for State {
 }
 
 impl Dispatch<ZwpLinuxBufferParamsV1, BufferData> for State {
+	wayland_client::event_created_child!(State, ZwpLinuxBufferParamsV1, [
+		zwp_linux_buffer_params_v1::EVT_CREATED_OPCODE => (WlBuffer, BufferData::new()),
+	]);
+
 	fn event(
 		state: &mut Self,
 		params: &ZwpLinuxBufferParamsV1,
@@ -213,10 +217,6 @@ impl Dispatch<ZwpLinuxBufferParamsV1, BufferData> for State {
 			},
 		}
 	}
-
-	wayland_client::event_created_child!(State, ZwpLinuxBufferParamsV1, [
-		zwp_linux_buffer_params_v1::EVT_CREATED_OPCODE => (WlBuffer, BufferData::new()),
-	]);
 }
 
 impl Dispatch<WlCallback, WebFrame> for State {
@@ -752,8 +752,15 @@ impl Dispatch<WlTouch, ()> for State {
 					seat.serial.set(serial);
 					let pos = Point { x, y };
 					let web = Some((at.view, at.strip));
-					seat.touches.borrow_mut().push(Touch { id, window: win.id, pos, primary: false, web });
-					win.webviews.touch(&win, at.view, at.strip, id, TouchPhase::Down, pos);
+					seat.touches.borrow_mut().push(Touch {
+						id,
+						window: win.id,
+						pos,
+						primary: false,
+						web,
+					});
+					win.webviews
+						.touch(&win, at.view, at.strip, id, TouchPhase::Down, pos);
 					return;
 				}
 				if let Some(win) = state.window_of(&surface) {
@@ -772,7 +779,8 @@ impl Dispatch<WlTouch, ()> for State {
 				if let Some(win) = state.window(touch.window) {
 					match touch.web {
 						Some((view, strip)) => {
-							win.webviews.touch(&win, view, strip, id, TouchPhase::Motion, touch.pos);
+							win.webviews
+								.touch(&win, view, strip, id, TouchPhase::Motion, touch.pos);
 						},
 						None => win.touch_motion(touch),
 					}
@@ -789,7 +797,8 @@ impl Dispatch<WlTouch, ()> for State {
 				if let Some(win) = state.window(touch.window) {
 					match touch.web {
 						Some((view, strip)) => {
-							win.webviews.touch(&win, view, strip, id, TouchPhase::Up, touch.pos);
+							win.webviews
+								.touch(&win, view, strip, id, TouchPhase::Up, touch.pos);
 						},
 						None => win.touch_up(touch),
 					}
@@ -801,7 +810,8 @@ impl Dispatch<WlTouch, ()> for State {
 					if let Some(win) = state.window(touch.window) {
 						match touch.web {
 							Some((view, strip)) => {
-								win.webviews.touch(&win, view, strip, touch.id, TouchPhase::Up, touch.pos);
+								win.webviews
+									.touch(&win, view, strip, touch.id, TouchPhase::Up, touch.pos);
 							},
 							None => win.touch_cancel(touch.id),
 						}

@@ -1341,7 +1341,11 @@ impl Win {
 	pub fn web_pointer_frame(&self, axes: Axes) {
 		let (dx, dy) = if axes.wheel {
 			let notches = |steps: i32, value: f64| {
-				if steps == 0 { value / 10.0 } else { f64::from(steps) / 120.0 }
+				if steps == 0 {
+					value / 10.0
+				} else {
+					f64::from(steps) / 120.0
+				}
 			};
 			(notches(axes.steps.0, axes.dx) * NOTCH, notches(axes.steps.1, axes.dy) * NOTCH)
 		} else {

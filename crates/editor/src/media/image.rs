@@ -623,15 +623,15 @@ impl ImageView {
 		let cam = self.camera.as_ref()?;
 		let (x, y) = cam.pixel_at(at)?;
 		if let Content::Vector(v) = &mut self.content {
-  				let p = cam.to_image(at);
-  				if let Some(wake) = &self.wake {
-  					v.probe(p, cam.pose().k * dpr, wake);
-  				}
-  				v.read.map(|(_, c)| (x, y, c))
-  			} else {
-  				let b = self.bitmap()?;
-  				(x < b.width && y < b.height).then(|| (x, y, b.pixel(x, y)))
-  			}
+			let p = cam.to_image(at);
+			if let Some(wake) = &self.wake {
+				v.probe(p, cam.pose().k * dpr, wake);
+			}
+			v.read.map(|(_, c)| (x, y, c))
+		} else {
+			let b = self.bitmap()?;
+			(x < b.width && y < b.height).then(|| (x, y, b.pixel(x, y)))
+		}
 	}
 
 	/// Advances the view to `now` (ms): lands worker results, moves the
@@ -937,10 +937,12 @@ impl ImageView {
 		match parsed {
 			Some(Ok(svg)) => {
 				let size = svg.size();
-				if let Content::Vector(v) = &mut self.content { v.replace(svg) } else {
-    						self.release(ui);
-    						self.content = Content::Vector(Box::new(Vector::new(svg)));
-    					}
+				if let Content::Vector(v) = &mut self.content {
+					v.replace(svg)
+				} else {
+					self.release(ui);
+					self.content = Content::Vector(Box::new(Vector::new(svg)));
+				}
 				match &mut self.camera {
 					Some(cam) => cam.set_image(size, 1.0),
 					None => self.camera = Some(Camera::new(size, 1.0)),

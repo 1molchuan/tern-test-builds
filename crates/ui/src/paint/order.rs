@@ -761,10 +761,12 @@ fn clip_shape(
 	geo: Geo,
 	axes: Option<[bool; 2]>,
 ) -> Option<(gfx::Rect, gfx::Radii)> {
-	if let Some(axes) = axes { Some(BoxGeom::of(doc, node, geo.origin, geo.snap).overflow_clip(axes)) } else {
- 			let n = doc.node(node);
- 			geometry::clip_path(&n.style.computed, geo.origin, n.layout.width, n.layout.height)
- 		}
+	if let Some(axes) = axes {
+		Some(BoxGeom::of(doc, node, geo.origin, geo.snap).overflow_clip(axes))
+	} else {
+		let n = doc.node(node);
+		geometry::clip_path(&n.style.computed, geo.origin, n.layout.width, n.layout.height)
+	}
 }
 
 #[cfg(test)]

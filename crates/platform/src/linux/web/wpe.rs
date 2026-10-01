@@ -267,7 +267,8 @@ const IN_WINDOW: u32 = 4;
 const POINTER_MOTION: c_int = 1;
 /// `wpe_input_pointer_event_type_button`.
 const POINTER_BUTTON: c_int = 2;
-/// `wpe_input_axis_event_type_motion_smooth | wpe_input_axis_event_type_mask_2d`.
+/// `wpe_input_axis_event_type_motion_smooth |
+/// wpe_input_axis_event_type_mask_2d`.
 const AXIS_SMOOTH_2D: c_int = 2 | (1 << 16);
 /// `WL_SHM_FORMAT_XRGB8888`.
 const SHM_XRGB: u32 = 1;
@@ -302,7 +303,8 @@ impl Engine {
 	/// Loads WPE WebKit 2.0, libwpe and WPEBackend-fdo, and sets the backend
 	/// up for GPU buffers (`caps` permitting) or shared memory.
 	pub fn load(caps: Caps) -> Result<Self, String> {
-		let lib = Library::open(&[c"libWPEWebKit-2.0.so.1"]).ok_or("libWPEWebKit-2.0.so.1 not found")?;
+		let lib =
+			Library::open(&[c"libWPEWebKit-2.0.so.1"]).ok_or("libWPEWebKit-2.0.so.1 not found")?;
 		let fdo_lib = Library::open(&[c"libWPEBackend-fdo-1.0.so.1"])
 			.ok_or("libWPEBackend-fdo-1.0.so.1 not found")?;
 		let wpe = Wpe::load(lib)?;
@@ -318,7 +320,8 @@ impl Engine {
 				return Err(String::from("libwpe cannot load WPEBackend-fdo"));
 			}
 			let gpu = caps.dmabuf
-				&& egl::display(caps.display).is_some_and(|display| (fdo.wpe_fdo_initialize_for_egl_display)(display));
+				&& egl::display(caps.display)
+					.is_some_and(|display| (fdo.wpe_fdo_initialize_for_egl_display)(display));
 			if !gpu && !(fdo.wpe_fdo_initialize_shm)() {
 				return Err(String::from("WPEBackend-fdo cannot start"));
 			}
@@ -343,10 +346,10 @@ impl Engine {
 		let world = world.map_or(std::ptr::null(), CStr::as_ptr);
 		// SAFETY: a live manager and NUL-terminated names.
 		unsafe {
-			(self.wpe_kit.webkit_user_content_manager_register_script_message_handler)(
-				manager,
-				name.as_ptr(),
-				world,
+			(self
+				.wpe_kit
+				.webkit_user_content_manager_register_script_message_handler)(
+				manager, name.as_ptr(), world
 			);
 		}
 	}
@@ -356,10 +359,10 @@ impl Engine {
 		let world = world.map_or(std::ptr::null(), CStr::as_ptr);
 		// SAFETY: as above.
 		unsafe {
-			(self.wpe_kit.webkit_user_content_manager_unregister_script_message_handler)(
-				manager,
-				name.as_ptr(),
-				world,
+			(self
+				.wpe_kit
+				.webkit_user_content_manager_unregister_script_message_handler)(
+				manager, name.as_ptr(), world
 			);
 		}
 	}
@@ -373,14 +376,18 @@ impl Engine {
 	/// The cookie manager of `view`'s network session.
 	pub fn cookie_manager(&self, view: *mut c_void) -> *mut c_void {
 		// SAFETY: a live view's session.
-		unsafe { (self.wpe_kit.webkit_network_session_get_cookie_manager)(self.network_session(view)) }
+		unsafe {
+			(self.wpe_kit.webkit_network_session_get_cookie_manager)(self.network_session(view))
+		}
 	}
 
 	/// Accepts `certificate` for `host` in `view`'s network session.
 	pub fn allow_certificate(&self, view: *mut c_void, certificate: *mut c_void, host: &CStr) {
 		// SAFETY: a live session, a `GTlsCertificate` and a host name.
 		unsafe {
-			(self.wpe_kit.webkit_network_session_allow_tls_certificate_for_host)(
+			(self
+				.wpe_kit
+				.webkit_network_session_allow_tls_certificate_for_host)(
 				self.network_session(view),
 				certificate,
 				host.as_ptr(),
@@ -392,12 +399,11 @@ impl Engine {
 	/// `Paste` reads.
 	pub fn stage_paste(&self, text: &str, html: Option<&str>) {
 		let string = |s: &str| PasteboardString { data: s.as_ptr().cast(), length: s.len() as u64 };
-		let mut pairs = vec![PasteboardPair {
-			kind:  string("text/plain;charset=utf-8"),
-			value: string(text),
-		}];
+		let mut pairs =
+			vec![PasteboardPair { kind: string("text/plain;charset=utf-8"), value: string(text) }];
 		if let Some(html) = html {
-			pairs.push(PasteboardPair { kind: string("text/html;charset=utf-8"), value: string(html) });
+			pairs
+				.push(PasteboardPair { kind: string("text/html;charset=utf-8"), value: string(html) });
 		}
 		let mut map = PasteboardMap { pairs: pairs.as_ptr(), length: pairs.len() as u64 };
 		// SAFETY: libwpe copies the strings, which outlive the call.
@@ -416,7 +422,8 @@ impl Engine {
 			return session as *mut c_void;
 		}
 		let (data, cache) = profile_dirs(profile);
-		let path = |dir: Option<std::path::PathBuf>| dir.map(|d| glib::c_string(&d.to_string_lossy()));
+		let path =
+			|dir: Option<std::path::PathBuf>| dir.map(|d| glib::c_string(&d.to_string_lossy()));
 		let (data, cache) = (path(data), path(cache));
 		let ptr = |s: &Option<std::ffi::CString>| s.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
 		// SAFETY: NUL-terminated directories (or null: WebKit's defaults).
@@ -426,7 +433,12 @@ impl Engine {
 	}
 
 	/// A page in `profile`'s session.
-	pub fn page(&'static self, profile: Option<&str>, report: Report, sink: Sink) -> Result<Page, String> {
+	pub fn page(
+		&'static self,
+		profile: Option<&str>,
+		report: Report,
+		sink: Sink,
+	) -> Result<Page, String> {
 		let state = Rc::new(State {
 			fdo: &self.fdo,
 			sink,
@@ -436,7 +448,8 @@ impl Engine {
 		let data = Rc::into_raw(Rc::clone(&state)).cast_mut().cast::<c_void>();
 		// SAFETY: `CLIENT` is static; `data` (a reference on `state`) lives
 		// until the backend's destroy notification drops it.
-		let exportable = unsafe { (self.fdo.wpe_view_backend_exportable_fdo_create)(&CLIENT, data, 1, 1) };
+		let exportable =
+			unsafe { (self.fdo.wpe_view_backend_exportable_fdo_create)(&CLIENT, data, 1, 1) };
 		if exportable.is_null() {
 			// SAFETY: the reference made above, unused.
 			drop(unsafe { Rc::from_raw(data.cast::<State>()) });
@@ -444,11 +457,13 @@ impl Engine {
 		}
 		state.exportable.set(exportable);
 		// SAFETY: a live exportable.
-		let backend = unsafe { (self.fdo.wpe_view_backend_exportable_fdo_get_view_backend)(exportable) };
+		let backend =
+			unsafe { (self.fdo.wpe_view_backend_exportable_fdo_get_view_backend)(exportable) };
 		// SAFETY: WebKit takes the backend and calls `backend_destroyed`
 		// with `data` once done with it.
-		let view_backend =
-			unsafe { (self.wpe_kit.webkit_web_view_backend_new)(backend, Some(backend_destroyed), data) };
+		let view_backend = unsafe {
+			(self.wpe_kit.webkit_web_view_backend_new)(backend, Some(backend_destroyed), data)
+		};
 		let session = self.session(profile);
 		// SAFETY: the web view type with its construct properties, the list
 		// NUL-terminated; the backend is handed over.
@@ -633,7 +648,9 @@ impl Page {
 					y_axis: -dy,
 				};
 				// SAFETY: as above; a 2D event read through its base.
-				unsafe { (wpe.wpe_view_backend_dispatch_axis_event)(self.backend, (&raw mut event).cast()) };
+				unsafe {
+					(wpe.wpe_view_backend_dispatch_axis_event)(self.backend, (&raw mut event).cast())
+				};
 			},
 			Input::Key { code, sym, pressed, held, .. } => {
 				let mut event = KeyboardEvent {
@@ -679,9 +696,10 @@ impl Page {
 	pub fn frame_done(&self) {
 		// SAFETY: a live exportable.
 		unsafe {
-			(self.engine.fdo.wpe_view_backend_exportable_fdo_dispatch_frame_complete)(
-				self.state.exportable.get(),
-			);
+			(self
+				.engine
+				.fdo
+				.wpe_view_backend_exportable_fdo_dispatch_frame_complete)(self.state.exportable.get());
 		}
 	}
 
@@ -690,7 +708,10 @@ impl Page {
 		// SAFETY: a live exportable; `key` is a buffer resource it exported
 		// (an unknown one is ignored).
 		unsafe {
-			(self.engine.fdo.wpe_view_backend_exportable_fdo_dispatch_release_buffer)(
+			(self
+				.engine
+				.fdo
+				.wpe_view_backend_exportable_fdo_dispatch_release_buffer)(
 				self.state.exportable.get(),
 				key as *mut c_void,
 			);
@@ -741,8 +762,12 @@ unsafe extern "C" fn export_buffer_resource(data: *mut c_void, resource: *mut c_
 	let state = unsafe { &*data.cast::<State>() };
 	// SAFETY: the live exportable and the resource it exported.
 	unsafe {
-		(state.fdo.wpe_view_backend_exportable_fdo_dispatch_release_buffer)(state.exportable.get(), resource);
-		(state.fdo.wpe_view_backend_exportable_fdo_dispatch_frame_complete)(state.exportable.get());
+		(state
+			.fdo
+			.wpe_view_backend_exportable_fdo_dispatch_release_buffer)(state.exportable.get(), resource);
+		(state
+			.fdo
+			.wpe_view_backend_exportable_fdo_dispatch_frame_complete)(state.exportable.get());
 	}
 }
 
@@ -758,9 +783,9 @@ unsafe extern "C" fn export_dmabuf_resource(data: *mut c_void, resource: *const 
 	});
 	if !watched {
 		let listener = Box::into_raw(Box::new(Listener {
-			link:   WlList { prev: std::ptr::null_mut(), next: std::ptr::null_mut() },
+			link: WlList { prev: std::ptr::null_mut(), next: std::ptr::null_mut() },
 			notify: buffer_destroyed,
-			page:   std::ptr::from_ref(state),
+			page: std::ptr::from_ref(state),
 			key,
 		}));
 		// SAFETY: a live resource; the listener stays allocated until it

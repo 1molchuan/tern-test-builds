@@ -986,12 +986,10 @@ impl MarkdownEditor {
 		let c = self.chunks.list.get(i)?;
 		let dom = self.doms.get(&c.key)?;
 		let local = at - c.start;
-		let (el, _) = dom
-			.blocks
-			.iter().rfind(|(_, b)| {
-				let s = &dom.map.blocks[*b as usize].span;
-				s.start as usize <= local && local <= s.end as usize
-			})?;
+		let (el, _) = dom.blocks.iter().rfind(|(_, b)| {
+			let s = &dom.map.blocks[*b as usize].span;
+			s.start as usize <= local && local <= s.end as usize
+		})?;
 		Some(ui.rect(*el))
 	}
 

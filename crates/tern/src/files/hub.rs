@@ -999,7 +999,9 @@ impl State {
 				.next_deadline()
 				.map_or(Duration::from_secs(3600), |at| at.saturating_duration_since(Instant::now()));
 			match rx.recv_timeout(timeout) {
-				Ok(Msg::Stop) | Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => break,
+				Ok(Msg::Stop) | Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => {
+					break;
+				},
 				Ok(msg) => self.handle(msg),
 				Err(ReceiveErrorTimeout::Timeout) => {},
 			}

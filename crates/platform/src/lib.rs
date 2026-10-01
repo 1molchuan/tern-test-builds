@@ -80,28 +80,28 @@
 //!   decorations when their chrome is integrated and take the compositor's
 //!   preference when it is `Chrome::Client`, client-side without
 //!   `xdg-decoration` (`Host::decorations` reports what the compositor chose).
-//!   Client-decorated windows other than frameless ones get a GTK-like
-//!   frame while they float: libadwaita's shadow outside the window on
-//!   subsurfaces, resize handles in a band outside the edges, and rounded
-//!   corners (`Host::window_radius`) the app clips its content to; maximized,
-//!   tiled and full-screen windows are square without a shadow. Frameless and
-//!   tiled windows resize from a band inside their edges. Windows with a
-//!   material are translucent (the desktop shows through unblurred), blurred
-//!   behind by compositors with `ext_background_effect_v1`
-//!   (`Host::set_backdrop`). The compositor's close button arrives as
-//!   `Event::CloseRequested` first. Input is the pointer (wheel notches,
-//!   touchpad scrolls with phases, pinch, rotate and three-finger swipe
-//!   gestures), touch points and the keyboard through xkbcommon (compose
-//!   sequences, client-side repeat); text input goes through the input method
-//!   (`zwp_text_input_v3`), cursors through the cursor-shape protocol or the
-//!   cursor theme. There is no menu bar (its accelerators apply), no native
-//!   context menu (`Host::popup_menu` closes at once), no Dock, tray, badge or
-//!   global shortcuts, and no accessibility adapter. The clipboard and drag and
-//!   drop are the data device's (text, HTML, PNG images, files as URI lists);
-//!   dialogs, notifications, opening and revealing files, secrets and the
-//!   desktop's appearance go through the freedesktop tools (`zenity` or
-//!   `kdialog`, `notify-send`, `xdg-open`, `gdbus`, `secret-tool`); the trash
-//!   is the freedesktop.org trash specification's, implemented directly.
+//!   Client-decorated windows other than frameless ones get a GTK-like frame
+//!   while they float: libadwaita's shadow outside the window on subsurfaces,
+//!   resize handles in a band outside the edges, and rounded corners
+//!   (`Host::window_radius`) the app clips its content to; maximized, tiled and
+//!   full-screen windows are square without a shadow. Frameless and tiled
+//!   windows resize from a band inside their edges. Windows with a material are
+//!   translucent (the desktop shows through unblurred), blurred behind by
+//!   compositors with `ext_background_effect_v1` (`Host::set_backdrop`). The
+//!   compositor's close button arrives as `Event::CloseRequested` first. Input
+//!   is the pointer (wheel notches, touchpad scrolls with phases, pinch, rotate
+//!   and three-finger swipe gestures), touch points and the keyboard through
+//!   xkbcommon (compose sequences, client-side repeat); text input goes through
+//!   the input method (`zwp_text_input_v3`), cursors through the cursor-shape
+//!   protocol or the cursor theme. There is no menu bar (its accelerators
+//!   apply), no native context menu (`Host::popup_menu` closes at once), no
+//!   Dock, tray, badge or global shortcuts, and no accessibility adapter. The
+//!   clipboard and drag and drop are the data device's (text, HTML, PNG images,
+//!   files as URI lists); dialogs, notifications, opening and revealing files,
+//!   secrets and the desktop's appearance go through the freedesktop tools
+//!   (`zenity` or `kdialog`, `notify-send`, `xdg-open`, `gdbus`,
+//!   `secret-tool`); the trash is the freedesktop.org trash specification's,
+//!   implemented directly.
 //! - wasm32: [`run`] attaches to an HTML canvas and returns a [`Mount`]; the
 //!   browser's event loop drives the [`App`] until it is unmounted. The window
 //!   menu has no visible bar (its accelerators apply), context menus are an

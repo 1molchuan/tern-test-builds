@@ -28,7 +28,7 @@ use std::{
 #[cfg(not(target_arch = "wasm32"))]
 use std::{path::Path, thread, time::Instant};
 
-use kanal::{Receiver, ReceiveErrorTimeout, Sender};
+use kanal::{ReceiveErrorTimeout, Receiver, Sender};
 use parking_lot::Mutex;
 use stencil_files::proto as fs;
 use stencil_term::{

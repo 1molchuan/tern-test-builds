@@ -981,7 +981,11 @@ impl Session {
 				_ => {},
 			}
 		}
-		if let Some(list) = p.listed.as_ref().and_then(|rx| rx.try_recv().ok().flatten()) {
+		if let Some(list) = p
+			.listed
+			.as_ref()
+			.and_then(|rx| rx.try_recv().ok().flatten())
+		{
 			p.listed = None;
 			let before: Vec<ClientInfo> = std::mem::take(&mut p.peers);
 			p.peers = list

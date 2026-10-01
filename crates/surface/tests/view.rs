@@ -163,7 +163,12 @@ impl Pane {
 		let title = self.child(self.child(section, "sf-section-head"), "sf-head");
 		ui.children(title)
 			.iter()
-			.filter(|&&c| !ui.node(c).style.computed.is(Property::Display, Keyword::None))
+			.filter(|&&c| {
+				!ui.node(c)
+					.style
+					.computed
+					.is(Property::Display, Keyword::None)
+			})
 			.map(|&c| ui.text_content(c))
 			.collect()
 	}
@@ -328,7 +333,9 @@ fn consecutive_thoughts_read_as_one_disclosure() {
 		let out = pane.view.take();
 		for id in ["a.k0", "b.k0"] {
 			assert!(
-				out.contains(&Output::Event(json!({"ev": "toggle", "id": id, "collapsed": false, "sf": "s1"}))),
+				out.contains(&Output::Event(
+					json!({"ev": "toggle", "id": id, "collapsed": false, "sf": "s1"})
+				)),
 				"{chat:?}: the program hears {id} open: {out:?}"
 			);
 		}
@@ -356,7 +363,9 @@ fn consecutive_thoughts_read_as_one_disclosure() {
 	pane.sync(None);
 	assert_eq!(pane.shown_head(lead), "Thought for 3s");
 	// Anything between two thoughts keeps them apart.
-	pane.frame(json!([["add", "b.t1", "b", "b.k0", {"id": "b.t1", "k": "md", "p": {"text": "Note."}}]]));
+	pane.frame(
+		json!([["add", "b.t1", "b", "b.k0", {"id": "b.t1", "k": "md", "p": {"text": "Note."}}]]),
+	);
 	pane.sync(None);
 	assert_eq!(pane.shown_head(lead), "Thought for 1s");
 	let second = pane.el("b.k0").expect("second thought");

@@ -90,11 +90,11 @@ impl std::error::Error for SearchError {}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Found {
 	/// Matches reported.
-	pub count:     usize,
+	pub count:    usize,
 	/// Stopped at the cap (there may be more).
-	pub capped:    bool,
+	pub capped:   bool,
 	/// Stopped by the cancel flag.
-	pub canceled:  bool,
+	pub canceled: bool,
 }
 
 /// The engine behind a matcher.
@@ -409,19 +409,19 @@ enum State<'a> {
 /// Matches in order, see [`Matcher::matches`].
 pub struct Matches<'a> {
 	/// The matcher.
-	m:         &'a Matcher,
+	m:        &'a Matcher,
 	/// The text.
-	text:      &'a Rope,
+	text:     &'a Rope,
 	/// Next match starts at or after this.
-	from:      usize,
+	from:     usize,
 	/// Matches end at or before this.
-	bound:     usize,
+	bound:    usize,
 	/// Stop flag.
-	cancel:    Option<&'a AtomicBool>,
+	cancel:   Option<&'a AtomicBool>,
 	/// Stopped by `cancel`.
-	canceled:  bool,
+	canceled: bool,
 	/// Scan state.
-	state:     State<'a>,
+	state:    State<'a>,
 }
 
 impl Matches<'_> {

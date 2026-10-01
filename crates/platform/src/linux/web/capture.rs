@@ -192,7 +192,11 @@ fn still_of(
 		return;
 	};
 	let (width, height) = if full { doc } else { view };
-	let wpe = web.page.borrow().as_ref().is_some_and(super::engine::Page::is_wpe);
+	let wpe = web
+		.page
+		.borrow()
+		.as_ref()
+		.is_some_and(super::engine::Page::is_wpe);
 	if !wpe {
 		web.with_page(|page| {
 			page.snapshot(full, move |image| {
@@ -204,11 +208,9 @@ fn still_of(
 	if !full {
 		// The page's last frame (a driven page draws on while hidden),
 		// unless its shape is not the viewport's yet.
-		let last = web
-			.present
-			.borrow()
-			.snapshot()
-			.filter(|image| (f64::from(image.width) - width / height * f64::from(image.height)).abs() <= 2.0);
+		let last = web.present.borrow().snapshot().filter(|image| {
+			(f64::from(image.width) - width / height * f64::from(image.height)).abs() <= 2.0
+		});
 		match last {
 			Some(image) => then(Ok(Still { scale: f64::from(image.width) / width, image })),
 			None => grab(inner, (width, height), None, then),
@@ -218,8 +220,8 @@ fn still_of(
 	let scale = web.layout.get().2.max(1.0);
 	if width * scale > MAX_FRAME || height * scale > MAX_FRAME {
 		then(Err(format!(
-			"capture: WPE WebKit renders at most {MAX_FRAME} px a side; the document is {width}×{height} \
-			 CSS px at {scale} px each"
+			"capture: WPE WebKit renders at most {MAX_FRAME} px a side; the document is \
+			 {width}×{height} CSS px at {scale} px each"
 		)));
 		return;
 	}
@@ -256,7 +258,8 @@ fn grab(
 			}
 		}
 	};
-	let then = Rc::new(std::cell::Cell::new(Some(Box::new(then) as Box<dyn FnOnce(Result<Still, String>)>)));
+	let then =
+		Rc::new(std::cell::Cell::new(Some(Box::new(then) as Box<dyn FnOnce(Result<Still, String>)>)));
 	let glib = inner.glib;
 	let timeout = {
 		let then = Rc::clone(&then);
@@ -360,7 +363,12 @@ fn resample(still: &Still, area: Rect, width: u32, height: u32) -> Vec<[f32; 4]>
 }
 
 /// Premultiplied `pixels` encoded as `format`.
-fn encode(pixels: &[[f32; 4]], width: u32, height: u32, format: ImageEncoding) -> Result<WebAnswer, String> {
+fn encode(
+	pixels: &[[f32; 4]],
+	width: u32,
+	height: u32,
+	format: ImageEncoding,
+) -> Result<WebAnswer, String> {
 	let channel = |v: f32| v.round().clamp(0.0, 255.0) as u8;
 	let mut data = Vec::new();
 	let written = match format {
@@ -410,7 +418,12 @@ fn raster_pdf(still: &Still) -> Result<WebAnswer, String> {
 			.iter()
 			.map(|&[r, g, b, a]| {
 				let white = 255 - a;
-				Rgba8::new(r.saturating_add(white), g.saturating_add(white), b.saturating_add(white), 255)
+				Rgba8::new(
+					r.saturating_add(white),
+					g.saturating_add(white),
+					b.saturating_add(white),
+					255,
+				)
 			})
 			.collect();
 		let mut jpeg = Vec::new();
@@ -427,7 +440,9 @@ fn raster_pdf(still: &Still) -> Result<WebAnswer, String> {
 		out.extend_from_slice(body);
 		out.extend_from_slice(b"\nendobj\n");
 	};
-	let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", 3 + i * 3)).collect();
+	let kids: Vec<String> = (0..pages.len())
+		.map(|i| format!("{} 0 R", 3 + i * 3))
+		.collect();
 	object(&mut out, b"<< /Type /Catalog /Pages 2 0 R >>");
 	object(
 		&mut out,
@@ -439,8 +454,8 @@ fn raster_pdf(still: &Still) -> Result<WebAnswer, String> {
 		object(
 			&mut out,
 			format!(
-				"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /XObject << /Im \
-				 {} 0 R >> >> /Contents {} 0 R >>",
+				"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /XObject << \
+				 /Im {} 0 R >> >> /Contents {} 0 R >>",
 				first + 1,
 				first + 2
 			)
@@ -462,7 +477,9 @@ fn raster_pdf(still: &Still) -> Result<WebAnswer, String> {
 		);
 	}
 	let xref = out.len();
-	out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+	out.extend_from_slice(
+		format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes(),
+	);
 	for offset in &offsets {
 		out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
 	}
@@ -489,7 +506,11 @@ mod tests {
 		let area = Rect { x: 0.0, y: 0.0, width: 4.0, height: 3.0 };
 		for (w, h) in [(2, 1), (4, 3), (13, 9)] {
 			let out = resample(&flat, area, w, h);
-			assert!(out.iter().all(|p| p.iter().zip([200.0, 100.0, 50.0, 255.0]).all(|(a, b)| (a - b).abs() < 0.5)));
+			assert!(out.iter().all(|p| {
+				p.iter()
+					.zip([200.0, 100.0, 50.0, 255.0])
+					.all(|(a, b)| (a - b).abs() < 0.5)
+			}));
 		}
 		// Left half white, right half black: halved, the boundary pixel mixes.
 		let mut split = still(4, 1, 1.0, [0, 0, 0, 255]);

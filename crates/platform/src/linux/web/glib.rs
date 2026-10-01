@@ -104,11 +104,11 @@ const MATCH_DATA: c_uint = 1 << 4;
 /// The loaded GLib.
 pub struct Glib {
 	/// Its functions.
-	pub api:     Api,
+	pub api: Api,
 	/// The default main context (acquired by the main thread).
-	context:     *mut c_void,
+	context: *mut c_void,
 	/// Its descriptors for the current poll, and the priority it prepared.
-	polled:      RefCell<(Vec<libc::pollfd>, c_int)>,
+	polled:  RefCell<(Vec<libc::pollfd>, c_int)>,
 }
 
 impl Glib {
@@ -172,8 +172,12 @@ impl Glib {
 			// SAFETY: the context is acquired; `own` holds what `query`
 			// filled.
 			unsafe {
-				(self.api.g_main_context_check)(self.context, *priority, own.as_mut_ptr(), own.len() as c_int)
-					!= 0
+				(self.api.g_main_context_check)(
+					self.context,
+					*priority,
+					own.as_mut_ptr(),
+					own.len() as c_int,
+				) != 0
 			}
 		};
 		if ready {
@@ -198,7 +202,9 @@ impl Glib {
 		destroy: Option<Destroy>,
 	) {
 		// SAFETY: per the caller.
-		unsafe { (self.api.g_signal_connect_data)(instance, signal.as_ptr(), handler, data, destroy, 0) };
+		unsafe {
+			(self.api.g_signal_connect_data)(instance, signal.as_ptr(), handler, data, destroy, 0)
+		};
 	}
 
 	/// Disconnects every handler of `instance` connected with `data`.
@@ -359,7 +365,11 @@ pub unsafe fn take_text(glib: &Glib, ptr: *mut c_char) -> Option<String> {
 /// `ptr` is null or NUL-terminated.
 pub unsafe fn text(ptr: *const c_char) -> Option<String> {
 	// SAFETY: per the caller.
-	(!ptr.is_null()).then(|| unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned())
+	(!ptr.is_null()).then(|| {
+		unsafe { CStr::from_ptr(ptr) }
+			.to_string_lossy()
+			.into_owned()
+	})
 }
 
 /// `text` as a C string, cut at an interior NUL.

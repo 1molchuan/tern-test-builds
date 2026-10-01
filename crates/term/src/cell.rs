@@ -913,7 +913,8 @@ impl Line {
 			return;
 		};
 		self.cells[col].extra = 0;
-		if self.extras.len() >= self.cells().len().max(8) || self.extras.len() >= usize::from(u16::MAX)
+		if self.extras.len() >= self.cells().len().max(8)
+			|| self.extras.len() >= usize::from(u16::MAX)
 		{
 			self.compact_extras();
 		}

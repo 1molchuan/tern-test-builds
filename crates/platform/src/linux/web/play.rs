@@ -27,7 +27,9 @@ use super::{
 	engine::{Buttons, Input},
 	glib, keys,
 };
-use crate::{Modifiers, MouseButton, PointerAction, WebAnswer, WebInput, WebWorld, conventions::Held};
+use crate::{
+	Modifiers, MouseButton, PointerAction, WebAnswer, WebInput, WebWorld, conventions::Held,
+};
 
 /// The longest one wait for the page lasts (ms).
 const PATIENCE: u32 = 500;
@@ -43,13 +45,13 @@ enum Step {
 /// Input being played.
 struct Player {
 	/// The driver.
-	inner:   Weak<Inner>,
+	inner: Weak<Inner>,
 	/// The steps left.
-	steps:   RefCell<VecDeque<Step>>,
+	steps: RefCell<VecDeque<Step>>,
 	/// The page lacked keyboard focus: it is blurred again once done.
-	blur:    Cell<bool>,
+	blur:  Cell<bool>,
 	/// The call's id.
-	call:    u64,
+	call:  u64,
 }
 
 /// `mods` as the engines' held modifiers (⌘ is the Super key here).
@@ -68,7 +70,11 @@ const fn bit(button: MouseButton) -> Buttons {
 
 /// Plays `input` into the driven page, answered as call `call` once the
 /// page drew it; a key no keysym stands for answers at once.
-pub fn play(inner: &Rc<Inner>, input: Vec<WebInput>, call: u64) -> Option<Result<WebAnswer, String>> {
+pub fn play(
+	inner: &Rc<Inner>,
+	input: Vec<WebInput>,
+	call: u64,
+) -> Option<Result<WebAnswer, String>> {
 	let Some(web) = inner.web.upgrade() else {
 		return Some(Err(String::from("input: the page is gone")));
 	};
@@ -158,7 +164,9 @@ impl Player {
 				let (command, text) = (glib::c_string("InsertText"), glib::c_string(&text));
 				// SAFETY: a live view; WebKit copies the command and text.
 				unsafe {
-					(inner.api.webkit_web_view_execute_editing_command_with_argument)(
+					(inner
+						.api
+						.webkit_web_view_execute_editing_command_with_argument)(
 						inner.view,
 						command.as_ptr(),
 						text.as_ptr(),

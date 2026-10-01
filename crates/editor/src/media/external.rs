@@ -96,17 +96,17 @@ impl ExternalView {
 	) {
 		ui.set_attr(self.page, "aria-label", name.to_owned());
 		if let Some(url) = local.and_then(file_url) {
-  				let same = ui.web_slot(self.page).is_some_and(|s| s.url == url);
-  				if !same {
-  					self.loaded = false;
-  					ui.add_class(self.root, "loading");
-  				}
-  				self.set_unavailable(None);
-  				ui.embed_web(self.page, &url);
-  			} else {
-  				ui.unembed_web(self.page);
-  				self.set_unavailable(Some(reason.to_owned()));
-  			}
+			let same = ui.web_slot(self.page).is_some_and(|s| s.url == url);
+			if !same {
+				self.loaded = false;
+				ui.add_class(self.root, "loading");
+			}
+			self.set_unavailable(None);
+			ui.embed_web(self.page, &url);
+		} else {
+			ui.unembed_web(self.page);
+			self.set_unavailable(Some(reason.to_owned()));
+		}
 	}
 
 	/// What the web view reported.

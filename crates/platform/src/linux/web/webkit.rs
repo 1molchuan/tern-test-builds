@@ -157,13 +157,19 @@ impl View {
 	///
 	/// # Safety
 	/// `raw` is a live `WebKitWebView` of the engine `api` was loaded from.
-	pub unsafe fn new(api: &'static Api, glib: &'static Glib, raw: *mut c_void, report: Report) -> Self {
+	pub unsafe fn new(
+		api: &'static Api,
+		glib: &'static Glib,
+		raw: *mut c_void,
+		report: Report,
+	) -> Self {
 		let hooks = Box::into_raw(Box::new(Hooks { api, view: raw, report }));
 		let data = hooks.cast::<c_void>();
 		// SAFETY: a live view; each handler matches its signal's signature
 		// and `data` lives until `Drop` disconnects them.
 		unsafe {
-			let notify: glib::Callback = std::mem::transmute(on_notify as unsafe extern "C" fn(_, _, _));
+			let notify: glib::Callback =
+				std::mem::transmute(on_notify as unsafe extern "C" fn(_, _, _));
 			glib.connect(raw, c"notify::title", notify, data, None);
 			glib.connect(raw, c"notify::uri", notify, data, None);
 			glib.connect(raw, c"notify::estimated-load-progress", notify, data, None);
@@ -260,9 +266,9 @@ unsafe extern "C" fn on_notify(view: *mut c_void, pspec: *mut c_void, data: *mut
 		let name = glib::text((*pspec.cast::<ParamSpec>()).name).unwrap_or_default();
 		let api = hooks.api;
 		let event = match name.as_str() {
-			"title" => {
-				WebViewEvent::Title(glib::text((api.webkit_web_view_get_title)(view)).unwrap_or_default())
-			},
+			"title" => WebViewEvent::Title(
+				glib::text((api.webkit_web_view_get_title)(view)).unwrap_or_default(),
+			),
 			"uri" => match glib::text((api.webkit_web_view_get_uri)(view)) {
 				Some(uri) if !uri.is_empty() => WebViewEvent::Url(uri),
 				_ => return,
@@ -304,8 +310,8 @@ unsafe extern "C" fn on_load_failed(
 		if error.is_null() {
 			return 0;
 		}
-		let canceled = (*error).domain == (hooks.api.webkit_network_error_quark)()
-			&& (*error).code == CANCELED;
+		let canceled =
+			(*error).domain == (hooks.api.webkit_network_error_quark)() && (*error).code == CANCELED;
 		if !canceled {
 			let message = glib::text((*error).message).unwrap_or_default();
 			(hooks.report)(WebViewEvent::Failed(message));

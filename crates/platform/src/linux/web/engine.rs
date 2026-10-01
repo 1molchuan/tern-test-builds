@@ -126,15 +126,15 @@ pub enum Input {
 	/// bottom right, as the wheel moves the pointer's view down).
 	Scroll {
 		/// Position.
-		x:       f64,
+		x:    f64,
 		/// Position.
-		y:       f64,
+		y:    f64,
 		/// Horizontal travel.
-		dx:      f64,
+		dx:   f64,
 		/// Vertical travel.
-		dy:      f64,
+		dy:   f64,
 		/// Modifiers held.
-		held:    Held,
+		held: Held,
 	},
 	/// A key went down (`repeat`: auto-repeated) or up.
 	Key {
@@ -205,7 +205,10 @@ impl Engine {
 	/// The process's engine, loaded on first use (main thread), or why none
 	/// loads.
 	pub fn get(caps: Caps) -> Result<&'static Self, String> {
-		ENGINE.get_or_init(|| Self::load(caps)).as_ref().map_err(Clone::clone)
+		ENGINE
+			.get_or_init(|| Self::load(caps))
+			.as_ref()
+			.map_err(Clone::clone)
 	}
 
 	/// Loads the engine `STENCIL_WEBKIT` names, else WPE WebKit, else
@@ -221,9 +224,9 @@ impl Engine {
 				gtk().map_err(|gtk| {
 					format!(
 						"Web pages need WPE WebKit or WebKitGTK 4.1: install wpewebkit with \
-						 wpebackend-fdo (Debian, Ubuntu: libwpewebkit-2.0-1 \
-						 libwpebackend-fdo-1.0-1), or webkit2gtk-4.1 (Debian, Ubuntu: \
-						 libwebkit2gtk-4.1-0; Nix: webkitgtk_4_1) [WPE: {wpe}; GTK: {gtk}]"
+						 wpebackend-fdo (Debian, Ubuntu: libwpewebkit-2.0-1 libwpebackend-fdo-1.0-1), \
+						 or webkit2gtk-4.1 (Debian, Ubuntu: libwebkit2gtk-4.1-0; Nix: webkitgtk_4_1) \
+						 [WPE: {wpe}; GTK: {gtk}]"
 					)
 				})
 			}),
@@ -310,8 +313,7 @@ impl Engine {
 	pub fn set_dark(&self, dark: Option<bool>) -> Result<(), String> {
 		match self {
 			Self::Wpe(_) => Err(String::from(
-				"appearance: WPE WebKit has no appearance setting (WebKitGTK has: \
-				 STENCIL_WEBKIT=gtk)",
+				"appearance: WPE WebKit has no appearance setting (WebKitGTK has: STENCIL_WEBKIT=gtk)",
 			)),
 			Self::Gtk(engine) => {
 				engine.set_dark(dark);
@@ -331,7 +333,12 @@ impl Engine {
 
 	/// A page keeping its data in `profile`'s store (`None`: the default
 	/// one), reporting through `report` and handing frames to `sink`.
-	pub fn page(&'static self, profile: Option<&str>, report: Report, sink: Sink) -> Result<Page, String> {
+	pub fn page(
+		&'static self,
+		profile: Option<&str>,
+		report: Report,
+		sink: Sink,
+	) -> Result<Page, String> {
 		match self {
 			Self::Wpe(engine) => engine.page(profile, report, sink).map(Page::Wpe),
 			Self::Gtk(engine) => engine.page(profile, report, sink).map(Page::Gtk),
@@ -347,7 +354,13 @@ pub fn profile_dirs(profile: Option<&str>) -> (Option<PathBuf>, Option<PathBuf>)
 	let name: String = profile
 		.unwrap_or("default")
 		.chars()
-		.map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+		.map(|c| {
+			if c.is_alphanumeric() || c == '-' || c == '_' {
+				c
+			} else {
+				'_'
+			}
+		})
 		.collect();
 	let at = |dir: Option<PathBuf>| dir.map(|d| d.join("WebKit").join(&name));
 	(at(env.state_dir(app)), at(env.cache_dir(app)))
@@ -385,16 +398,26 @@ impl Page {
 	/// A snapshot of the viewport, or of the whole document (`full`), in
 	/// device px, handed to `then` (WebKitGTK only: WPE pages are captured
 	/// from their frames).
-	pub fn snapshot(&self, full: bool, then: impl FnOnce(Result<WebViewSnapshot, String>) + 'static) {
+	pub fn snapshot(
+		&self,
+		full: bool,
+		then: impl FnOnce(Result<WebViewSnapshot, String>) + 'static,
+	) {
 		match self {
-			Self::Wpe(_) => then(Err(String::from("capture: WPE pages snapshot through their frames"))),
+			Self::Wpe(_) => {
+				then(Err(String::from("capture: WPE pages snapshot through their frames")))
+			},
 			Self::Gtk(page) => page.snapshot(full, then),
 		}
 	}
 
 	/// Prints the document to a PDF file at `path`, then calls `then`
 	/// (WebKitGTK only: WPE WebKit cannot print).
-	pub fn print_pdf(&self, path: &std::path::Path, then: impl FnOnce(Result<(), String>) + 'static) {
+	pub fn print_pdf(
+		&self,
+		path: &std::path::Path,
+		then: impl FnOnce(Result<(), String>) + 'static,
+	) {
 		match self {
 			Self::Wpe(_) => then(Err(String::from("pdf: WPE WebKit cannot print"))),
 			Self::Gtk(page) => page.print_pdf(path, then),

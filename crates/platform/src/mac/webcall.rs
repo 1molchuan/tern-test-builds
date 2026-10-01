@@ -18,12 +18,7 @@
 //! result comes back as JSON text and a thrown value with its name,
 //! message and stack.
 
-use std::{
-	cell::RefCell,
-	collections::HashMap,
-	path::PathBuf,
-	rc::Rc,
-};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 
 use block2::{DynBlock, RcBlock};
 use objc2::{
@@ -54,7 +49,9 @@ use super::{
 };
 use crate::{
 	DialogKind, DownloadState, WebAnswer, WebCall, WebPageEvent, WebScript, WebViewEvent, WebWorld,
-	webdrive::{ARGS, FRAME, MESSAGE, allow_rules, eval_body, fnv, host_allowed, tagged, unique_path},
+	webdrive::{
+		ARGS, FRAME, MESSAGE, allow_rules, eval_body, fnv, host_allowed, tagged, unique_path,
+	},
 };
 
 /// A JavaScript dialog waiting for its answer.

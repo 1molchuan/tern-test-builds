@@ -142,6 +142,7 @@ mod tests {
 	use super::*;
 
 	const I915: &str = "pos:\t0\nflags:\t02100002\ndrm-driver:\ti915\ndrm-client-id:\t7\ndrm-pdev:\\
+	                    \
 	                    t0000:00:02.0\ndrm-engine-render:\t1000000000 ns\ndrm-engine-copy:\t0 \
 	                    ns\ndrm-engine-video:\t400000000 \
 	                    ns\ndrm-engine-capacity-video:\t2\ndrm-total-system0:\t2048 \
