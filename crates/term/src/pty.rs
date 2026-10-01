@@ -132,6 +132,9 @@ pub struct SpawnOptions<'a> {
 	pub config:            Config,
 	/// Whether and how to inject shell integration.
 	pub shell_integration: ShellIntegration,
+	/// The environment the child starts from, replacing this process's;
+	/// `None` inherits this process's environment.
+	pub base_env:          Option<&'a [(String, String)]>,
 	/// Variables set on top of the child's environment (a session daemon
 	/// tells each pane who started it and where to ask).
 	pub env:               &'a [(String, String)],
@@ -262,6 +265,7 @@ impl Terminal {
 				rows,
 				config: Config::default(),
 				shell_integration: ShellIntegration::Enabled,
+				base_env: None,
 				env: &[],
 			},
 			wake,
@@ -290,6 +294,7 @@ impl Terminal {
 				rows,
 				config: Config::default(),
 				shell_integration: ShellIntegration::Enabled,
+				base_env: None,
 				env: &[],
 			},
 			wake,
@@ -378,20 +383,34 @@ impl Terminal {
 	/// the caller's to drive.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn open(options: SpawnOptions<'_>) -> Result<(Self, Box<dyn Read + Send>), TermError> {
-		let SpawnOptions { program, args, cwd, cols, rows, config, shell_integration, env: extra } =
-			options;
+		let SpawnOptions {
+			program,
+			args,
+			cwd,
+			cols,
+			rows,
+			config,
+			shell_integration,
+			base_env,
+			env: extra,
+		} = options;
 		let (cols, rows) = (cols.max(1), rows.max(1));
 		let pair = native_pty_system()
 			.openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
 			.map_err(|e| TermError::Open(e.to_string()))?;
 
 		let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-		let mut env = child_env(cwd, &shell_integration, config.term_program.as_ref());
+		let mut env = child_env(base_env, cwd, &shell_integration, config.term_program.as_ref());
 		env.extend(extra.iter().cloned());
 		if let Some(dir) = shell_dir() {
 			shell::inject(program, &mut args, &mut env, dir);
 		}
 		let mut command = CommandBuilder::new(program);
+		// The builder starts from this process's environment: a given base
+		// replaces it entirely.
+		if base_env.is_some() {
+			command.env_clear();
+		}
 		command.args(&args);
 		command.cwd(cwd);
 		for (key, value) in &env {
@@ -1007,9 +1026,9 @@ fn hang_up(pid: libc::pid_t) {
 	}
 }
 
-/// The environment a child is started with: the parent's environment (the
-/// UTF-8 part of it; the rest is inherited from the process itself) with
-/// kitty's own additions.
+/// The environment a child is started with: `base` when given, else the
+/// parent's environment (the UTF-8 part of it; the rest is inherited from
+/// the process itself), with kitty's own additions.
 ///
 /// kitty's set is the terminal name and its generated terminfo entry, a
 /// true-color hint, this window's unique id, the terminal process's pid (kitty
@@ -1017,18 +1036,22 @@ fn hang_up(pid: libc::pid_t) {
 /// only), the working directory for shells that report it, a UTF-8 locale when
 /// the environment names none, and the shell-integration setting; a host that
 /// names itself (`Config::term_program`) adds `TERM_PROGRAM` and
-/// `TERM_PROGRAM_VERSION`. Passing the inherited variables through matters:
-/// `shell::inject` reads `HOME`, `ZDOTDIR` and `XDG_DATA_DIRS` to decide how
-/// to reach each shell.
+/// `TERM_PROGRAM_VERSION`. The starting variables matter: `shell::inject`
+/// reads `HOME`, `ZDOTDIR` and `XDG_DATA_DIRS` to decide how to reach each
+/// shell.
 #[cfg(not(target_arch = "wasm32"))]
 fn child_env(
+	base: Option<&[(String, String)]>,
 	cwd: &Path,
 	shell_integration: &ShellIntegration,
 	term_program: Option<&TermProgram>,
 ) -> Vec<(String, String)> {
-	let mut env: Vec<(String, String)> = std::env::vars_os()
-		.filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-		.collect();
+	let mut env: Vec<(String, String)> = match base {
+		Some(base) => base.to_vec(),
+		None => std::env::vars_os()
+			.filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+			.collect(),
+	};
 	set_env(&mut env, "TERM", terminfo::term_name());
 	set_env(&mut env, "COLORTERM", "truecolor");
 	set_env(&mut env, "KITTY_WINDOW_ID", &next_window_id().to_string());
@@ -1045,9 +1068,9 @@ fn child_env(
 		set_env(&mut env, "TERMINFO", &dir.to_string_lossy());
 	}
 	if cfg!(unix)
-		&& ["LANG", "LC_ALL", "LC_CTYPE"]
+		&& !env
 			.iter()
-			.all(|k| std::env::var_os(k).is_none())
+			.any(|(key, _)| ["LANG", "LC_ALL", "LC_CTYPE"].contains(&key.as_str()))
 	{
 		set_env(&mut env, "LANG", "en_US.UTF-8");
 	}

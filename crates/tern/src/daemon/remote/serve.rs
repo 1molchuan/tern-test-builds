@@ -49,15 +49,18 @@ use super::{
 	DEFAULT_PORT, auth,
 	conn::Conn,
 	limit::{Limiter, Source},
-	login::{self, Account},
+	login,
 	overlay::{self, Infra},
 	policy::{self, Pam, Policy},
 	proto::{self, ClientMsg, ServerMsg},
 	tailscale, tls,
 };
-use crate::daemon::{
-	identity::{self, Hop, Identity, Method, sanitize},
-	wire::{self, Request},
+use crate::{
+	daemon::{
+		identity::{self, Hop, Identity, Method, sanitize},
+		wire::{self, Request},
+	},
+	login_env::Account,
 };
 
 /// How long authentication may take.

@@ -208,6 +208,7 @@ fn a_named_host_sets_term_program() {
 		rows: 5,
 		config,
 		shell_integration: ShellIntegration::Disabled,
+		base_env: None,
 		env: &[],
 	};
 	let mut term = Terminal::spawn_with(options, || {}).expect("spawn /bin/sh");
@@ -242,6 +243,7 @@ fn the_hello_reply_reaches_the_program_without_further_input() {
 		rows: 5,
 		config,
 		shell_integration: ShellIntegration::Disabled,
+		base_env: None,
 		env: &[],
 	};
 	let mut term = Terminal::spawn_with(options, || {}).expect("spawn /bin/sh");
@@ -449,6 +451,7 @@ fn zsh_shell_integration_is_sourced_when_spawned() {
 			rows:              24,
 			config:            Config::default(),
 			shell_integration: ShellIntegration::Enabled,
+			base_env:          None,
 			env:               &[],
 		},
 		|| {},
@@ -531,6 +534,7 @@ fn spawn_native_prompt_zsh(fixture: &Path, style: crate::PromptStyle, cols: u16)
 			rows: 24,
 			config: Config::default(),
 			shell_integration: ShellIntegration::NativePrompt(style),
+			base_env: None,
 			env: &env,
 		},
 		|| {},
@@ -762,6 +766,7 @@ fn shell_integration_can_be_declined() {
 			rows:              5,
 			config:            Config::default(),
 			shell_integration: ShellIntegration::Disabled,
+			base_env:          None,
 			env:               &[],
 		},
 		|| {},

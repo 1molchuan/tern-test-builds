@@ -45,6 +45,8 @@ pub mod firstrun;
 pub mod gitinfo;
 pub mod inbox;
 pub mod layout;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod login_env;
 pub mod paste;
 pub mod pathlink;
 pub mod profile;

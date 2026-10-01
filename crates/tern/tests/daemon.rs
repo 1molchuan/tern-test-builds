@@ -593,6 +593,30 @@ fn a_setting_turned_off_keeps_its_variable_out_of_new_panes() {
 }
 
 #[test]
+fn panes_start_from_a_login_environment_not_the_daemons_starters() {
+	let d = daemon_with("cleanenv", &[
+		("NO_COLOR", "1"),
+		("CI", "true"),
+		("GIT_PAGER", "cat"),
+		("FOO_LEAK", "1"),
+	]);
+	let (script, welcome) = connect_cli(&d.socket);
+	let id = welcome.ids + 1;
+	let print = "echo \"leak[$NO_COLOR$CI$GIT_PAGER$FOO_LEAK] home[${HOME:+y}] user[${USER:+y}] \
+	             shell[${SHELL:+y}] agent[${SSH_AUTH_SOCK:+y}]\"; sleep 30";
+	script.start(pane(id, "/bin/sh", &["-c", print]));
+	let agent = if std::env::var_os("SSH_AUTH_SOCK").is_some_and(|s| !s.is_empty()) {
+		"y"
+	} else {
+		""
+	};
+	let expected = format!("leak[] home[y] user[y] shell[y] agent[{agent}]");
+	capture_until(&script, id, "the login variables without the daemon's", |t| {
+		t.replace('\n', "").contains(&expected)
+	});
+}
+
+#[test]
 fn a_key_is_encoded_in_the_programs_cursor_key_mode() {
 	let d = daemon("keys");
 	let (script, welcome) = connect_cli(&d.socket);

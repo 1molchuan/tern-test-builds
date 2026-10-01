@@ -1354,6 +1354,7 @@ impl Daemon {
 			shell_integration: spawn
 				.prompt
 				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
+			base_env:          crate::login_env::pane(&program, &argv),
 			env:               &env,
 		};
 		#[cfg(unix)]

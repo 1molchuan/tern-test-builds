@@ -29,7 +29,7 @@ use std::{
 	ffi::{CStr, CString, OsString},
 	io::{self, BufRead as _, Write as _},
 	os::unix::{fs::MetadataExt as _, net::UnixStream, process::CommandExt as _},
-	path::{Path, PathBuf},
+	path::Path,
 	process::{Command, ExitCode, Stdio},
 	time::{Duration, Instant},
 };
@@ -37,90 +37,15 @@ use std::{
 use stencil_platform::user::Env;
 
 use super::{pam, policy::Pam, utmp};
-use crate::daemon::identity::{IDENTITY_ENV, Identity};
+use crate::{
+	daemon::identity::{IDENTITY_ENV, Identity},
+	login_env::{Account, basics},
+};
 
-/// `PATH` of a fresh login (session modules and the login shell's profile
-/// extend it).
-const DEFAULT_PATH: &str = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 /// Variables the service's own environment passes on (locale, time zone).
 const KEPT: [&str; 3] = ["LANG", "LC_ALL", "TZ"];
 /// How long a freshly started daemon gets to answer.
 const STARTUP: Duration = Duration::from_secs(5);
-
-/// A local user, from the password database.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Account {
-	/// Login name.
-	pub name:  String,
-	/// User id.
-	pub uid:   libc::uid_t,
-	/// Primary group id.
-	pub gid:   libc::gid_t,
-	/// Home directory.
-	pub home:  PathBuf,
-	/// Login shell.
-	pub shell: PathBuf,
-}
-
-impl Account {
-	/// The user named `name`.
-	pub(super) fn lookup(name: &str) -> Option<Self> {
-		let name = CString::new(name).ok()?;
-		// SAFETY: getpwnam_r fills `pw` from `buf`, both valid for the
-		// call; `result` says whether it found an entry.
-		Self::read(|pw, buf, len, result| unsafe {
-			libc::getpwnam_r(name.as_ptr(), pw, buf, len, result)
-		})
-	}
-
-	/// The user this process runs as.
-	pub(super) fn current() -> Option<Self> {
-		// SAFETY: as in `lookup`.
-		Self::read(|pw, buf, len, result| unsafe {
-			libc::getpwuid_r(libc::geteuid(), pw, buf, len, result)
-		})
-	}
-
-	/// Runs a `getpw*_r` call, growing its buffer as it asks.
-	fn read(
-		call: impl Fn(
-			*mut libc::passwd,
-			*mut libc::c_char,
-			libc::size_t,
-			*mut *mut libc::passwd,
-		) -> libc::c_int,
-	) -> Option<Self> {
-		let mut len = 1024;
-		loop {
-			let mut buf = vec![libc::c_char::default(); len];
-			// SAFETY: passwd is plain data; zeroes are a valid empty entry.
-			let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
-			let mut result = std::ptr::null_mut();
-			let rc = call(&raw mut pw, buf.as_mut_ptr(), len, &raw mut result);
-			if rc == libc::ERANGE && len < 1 << 20 {
-				len *= 4;
-				continue;
-			}
-			if rc != 0 || result.is_null() {
-				return None;
-			}
-			// SAFETY: on success every string field points into `buf`.
-			let text =
-				|p: *const libc::c_char| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
-			return Some(Self {
-				name:  text(pw.pw_name),
-				uid:   pw.pw_uid,
-				gid:   pw.pw_gid,
-				home:  PathBuf::from(text(pw.pw_dir)),
-				shell: PathBuf::from(if pw.pw_shell.is_null() {
-					String::from("/bin/sh")
-				} else {
-					text(pw.pw_shell)
-				}),
-			});
-		}
-	}
-}
 
 /// The groups `account` belongs to at login (the group database's
 /// `getgrouplist`), its primary group first, without duplicates.
@@ -175,24 +100,18 @@ pub(super) fn groups(account: &Account) -> io::Result<Vec<libc::gid_t>> {
 	}
 }
 
-/// The environment of `account`'s login: the basics a login sets (`HOME`,
-/// `USER`, `LOGNAME`, `SHELL`, `PATH`, `MAIL`), the locale and time zone
-/// the service passes on (`kept` reads its environment), then whatever the
-/// PAM session set (it wins), then the identity chain.
+/// The environment of `account`'s login: the basics a login sets
+/// ([`basics`]: `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `MAIL`), the
+/// locale and time zone the service passes on (`kept` reads its
+/// environment), then whatever the PAM session set (it wins), then the
+/// identity chain.
 pub(super) fn login_env(
 	account: &Account,
 	pam: &[(String, String)],
 	identity: &Identity,
 	kept: impl Fn(&str) -> Option<String>,
 ) -> Vec<(String, String)> {
-	let mut env: Vec<(String, String)> = vec![
-		(String::from("HOME"), account.home.to_string_lossy().into_owned()),
-		(String::from("USER"), account.name.clone()),
-		(String::from("LOGNAME"), account.name.clone()),
-		(String::from("SHELL"), account.shell.to_string_lossy().into_owned()),
-		(String::from("PATH"), String::from(DEFAULT_PATH)),
-		(String::from("MAIL"), format!("/var/mail/{}", account.name)),
-	];
+	let mut env = basics(account);
 	env.extend(KEPT.iter().filter_map(|&k| Some((k.to_owned(), kept(k)?))));
 	env.extend(pam.iter().cloned());
 	env.push((String::from(IDENTITY_ENV), identity.to_env()));
@@ -477,6 +396,8 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+	use std::path::PathBuf;
+
 	use super::*;
 	use crate::daemon::identity::{Hop, Method};
 
