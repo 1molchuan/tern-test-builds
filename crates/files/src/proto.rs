@@ -789,17 +789,28 @@ pub fn bytes_path(bytes: Vec<u8>) -> PathBuf {
 	}
 }
 
-/// `root` joined with relative path `rel`.
+/// `root` joined with `/`-separated relative path `rel`.
+///
+/// On Windows the separators become `\`: a verbatim root (`\\?\C:\…`, what
+/// `fs::canonicalize` returns) disables `/` normalization, so `\\?\C:\a/b`
+/// fails with `ERROR_INVALID_NAME`.
 pub fn join(root: &std::path::Path, rel: &[u8]) -> PathBuf {
 	if rel.is_empty() {
 		return root.to_path_buf();
 	}
-	let mut path = path_bytes(root).into_owned();
-	if path.last() != Some(&b'/') {
-		path.push(b'/');
+	#[cfg(unix)]
+	{
+		let mut path = path_bytes(root).into_owned();
+		if path.last() != Some(&b'/') {
+			path.push(b'/');
+		}
+		path.extend_from_slice(rel);
+		bytes_path(path)
 	}
-	path.extend_from_slice(rel);
-	bytes_path(path)
+	#[cfg(not(unix))]
+	{
+		root.join(String::from_utf8_lossy(rel).replace('/', "\\"))
+	}
 }
 
 /// `path` relative to `root` as raw bytes, when it is under it.

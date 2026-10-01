@@ -614,15 +614,7 @@ impl<'a, 's> Walker<'a, 's> {
 	/// entries carry their kind (`FindFirstFileEx` data on Windows).
 	#[cfg(not(unix))]
 	fn list(&mut self, dir: &[u8]) {
-		let Ok(rel) = std::str::from_utf8(dir) else {
-			return;
-		};
-		let path = if rel.is_empty() {
-			self.root.to_path_buf()
-		} else {
-			self.root.join(rel)
-		};
-		let Ok(entries) = std::fs::read_dir(&path) else {
+		let Ok(entries) = std::fs::read_dir(crate::proto::join(&self.root, dir)) else {
 			return;
 		};
 		for (seen, entry) in entries.flatten().enumerate() {
