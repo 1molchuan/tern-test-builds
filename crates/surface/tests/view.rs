@@ -44,7 +44,13 @@ struct Pane {
 }
 
 impl Pane {
+	/// A pane whose program applies `edit` events.
 	fn new() -> Self {
+		Self::for_program(&["edit"])
+	}
+
+	/// A pane whose program's `hello` lists `features`.
+	fn for_program(features: &[&str]) -> Self {
 		let mut app = App { ui: Ui::new() };
 		let ui = &mut app.ui;
 		stencil_kit::install(ui);
@@ -62,6 +68,7 @@ impl Pane {
 		screen.feed(&apc("o", &json!({"id": "s1", "mode": "inline"})));
 		Self {
 			app,
+		screen.feed(&apc("q", &json!({"q": "hello", "v": [1], "app": "omp", "features": features})));
 			screen,
 			view,
 			seq: 0,
@@ -982,6 +989,58 @@ fn the_markdown_composer_hides_syntax_away_from_the_caret_and_keeps_every_byte()
 	pane.markdown = false;
 	pane.sync(None);
 	let ed = pane.el("ed").expect("editor drawn");
+#[test]
+fn a_program_that_does_not_apply_edits_keeps_every_key() {
+	// Its `hello` lists no `edit` (omp before native editing): a native
+	// selection would turn the next key into an event it drops, so the
+	// keys stay the program's and it moves its own caret.
+	let mut pane = Pane::for_program(&[]);
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "hello world", "cursor": 11}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync(None);
+	let all = EditOp::Command(EditCommand::SelectAll);
+	assert!(!pane.view.accepts(&pane.app.ui, all));
+	assert!(pane.view.edit(&mut pane.app.ui, all).is_none());
+}
+
+#[test]
+fn clicks_ask_for_the_keys_between_the_composer_and_a_settings_sheet() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "draft", "cursor": 5}},
+			{"id": "ro", "k": "editor", "p": {"text": "shown", "readonly": true}},
+		]}],
+		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+			{"id": "pf", "k": "prefs", "p": {
+				"title": "Settings", "page": "a", "pages": [{"id": "a", "label": "A"}], "sections": [],
+			}},
+		]}],
+	]));
+	pane.sync(None);
+	let focus = |id: &str| Output::Event(json!({"ev": "focus", "sf": "s1", "id": id}));
+	let sheet = |pane: &Pane| {
+		let pf = pane.el("pf").expect("prefs drawn");
+		pane.app.ui.children(pf)[0]
+	};
+	// The sheet has the keys (no field focused): a click in the composer
+	// asks for them, one in a read-only field never does, nor one in the
+	// sheet itself.
+	pane.click(pane.el("ed").expect("editor drawn"));
+	pane.click(pane.el("ro").expect("read-only editor drawn"));
+	pane.click(sheet(&pane));
+	assert_eq!(pane.view.take(), [focus("ed")]);
+	// The composer has them: a click in the sheet asks for them back.
+	pane.frame(json!([["focus", "ed"]]));
+	pane.sync(None);
+	pane.click(sheet(&pane));
+	assert_eq!(pane.view.take(), [focus("pf")]);
+}
+
 	assert!(!pane.app.ui.has_class(ed, "md"));
 	assert_eq!(classed(&pane, "ed", "md-hide"), "");
 	assert_eq!(pane.app.ui.text_content(ed), text);

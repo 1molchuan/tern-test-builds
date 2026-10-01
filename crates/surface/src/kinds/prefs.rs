@@ -22,6 +22,9 @@
 //!   → `action {act:"close", value: row}`;
 //! - an `action` control → `action {act, value: row}`; `esc` → `action
 //!   {act:"close"}`; a click on a row off its control → `select {item: row}`.
+//! - any click while the document's focus is a field outside the page (the
+//!   composer beside the sheet) first sends `focus` for the page, so the keys
+//!   come back to it.
 //!
 //! Keys stay the program's: `focus` (a row id, or a section id while the
 //! program's section rail has focus) draws the focus ring and scrolls there;
@@ -1228,6 +1231,16 @@ fn row_of<A: 'static>(ui: &Ui<A>, el: NodeId, root: NodeId) -> Option<String> {
 
 /// Pointer clicks (see the module docs).
 fn on_click<A: 'static>(st: &mut State, ui: &mut Ui<A>, e: &mut Event, id: &str, root: NodeId) {
+	// A sheet beside the transcript: a click in it while the keys are in a
+	// field outside (the composer) asks for them back before acting.
+	let focus_el = st
+		.focus
+		.as_deref()
+		.and_then(|f| st.nodes.get(f))
+		.map(|m| m.el);
+	if focus_el.is_some_and(|f| f != root && !ui.ancestors(f).any(|n| n == root)) {
+		st.event(json!({ "ev": "focus", "id": id }));
+	}
 	let chain = path(ui, e.target, root);
 	let act_el = chain
 		.iter()

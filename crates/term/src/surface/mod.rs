@@ -378,6 +378,9 @@ pub struct Surfaces {
 	pub(crate) gone:      bool,
 	/// What the program's `hello` called it (`app`), until it is gone.
 	pub(crate) app:       Option<String>,
+	/// The program's `hello` listed the `edit` feature: it applies `edit`
+	/// events (§8.5), until it is gone.
+	pub(crate) edits:     bool,
 }
 
 impl Surfaces {
@@ -459,6 +462,15 @@ impl Surfaces {
 	#[must_use]
 	pub fn app(&self) -> Option<&str> {
 		self.app.as_deref().filter(|_| self.listening())
+	}
+
+	/// Whether the program applies `edit` events (its `hello` listed the
+	/// `edit` feature) while it listens ([`Surfaces::listening`]): a host
+	/// keeps a native selection in its editors only then, since keys that
+	/// act on it reach the program as nothing but that event.
+	#[must_use]
+	pub fn edits(&self) -> bool {
+		self.edits && self.listening()
 	}
 
 	/// Whether a program reads the events the host originates (acks, view
@@ -623,6 +635,7 @@ impl Surfaces {
 		self.awaiting.clear();
 		self.gone = true;
 		self.app = None;
+		self.edits = false;
 		keys
 	}
 }

@@ -474,22 +474,27 @@ trait Pipe: Sized {
 impl<T> Pipe for T {}
 
 #[test]
-fn the_hello_names_the_program_while_it_listens_and_across_a_snapshot() {
+fn the_hello_names_the_program_and_its_features_while_it_listens_and_across_a_snapshot() {
 	let mut s = screen(80, 24, 100, 1 << 20);
-	s.feed(&msg("q", &json!({"q": "hello", "v": [1], "app": "omp"})));
+	s.feed(&msg("q", &json!({"q": "hello", "v": [1], "app": "omp", "features": ["edit"]})));
 	s.take_replies();
 	assert_eq!(s.surfaces().app(), None, "no surface open yet");
 	s.feed(&msg("o", &json!({"id": "s1"})));
 	assert_eq!(s.surfaces().app(), Some("omp"));
-	// A window attaching later restores the name without answering it.
+	assert!(s.surfaces().edits());
+	// A window attaching later restores the name and features without
+	// answering them.
 	let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
 	assert_eq!(copy.surfaces().app(), Some("omp"));
+	assert!(copy.surfaces().edits());
 	assert!(copy.take_replies().is_empty());
-	// The shell's prompt: the program is gone, and so is its name.
+	// The shell's prompt: the program is gone, and so are its name and
+	// features.
 	s.feed(b"\x1b]133;A\x07$ ");
 	assert_eq!(s.surfaces().app(), None);
 	s.feed(&msg("o", &json!({"id": "s2"})));
 	assert_eq!(s.surfaces().app(), None, "a program that never said hello is nameless");
+	assert!(!s.surfaces().edits(), "nor does it apply edits");
 }
 
 #[test]

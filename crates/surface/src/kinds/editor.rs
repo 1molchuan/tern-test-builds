@@ -29,8 +29,10 @@
 //! Native editing ([`super::editing`], [`edit`]): unless the program edits
 //! modally (a vim `mode`) or not at all (`readonly`), the terminal keeps a
 //! selection of its own over the drawn text, made with keys the host maps
-//! or by dragging in the text (`.selecting` while one shows, drawn as the
-//! program's selection is). A click places the program's caret.
+//! by dragging in the text (`.selecting` while one shows, drawn as the
+//! program's selection is). A click places the program's caret; on a field
+//! without the focus (and not `readonly`) it asks the program for the keys
+//! with a `focus` event instead.
 //!
 //! omp's composer may draw its Markdown as it will read ([`markdown`],
 //! `.md` on the field): each run then sits in a `span.md-*` inside its
@@ -692,11 +694,25 @@ fn edit_event(
 	})
 }
 
-/// A primary press ending in editor `id`: text selected by dragging (or a
-/// double or triple click) inside it becomes its native selection; a plain
-/// click places the program's caret.
+/// A primary press ending in editor `id`: on a field without the focus it
+/// asks the program for it (`focus`, §11.3); on the focused one, text
+/// selected by dragging (or a double or triple click) inside it becomes its
+/// native selection and a plain click places the program's caret.
 fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) {
-	if !st.native_edit || ev.button != PointerButton::Primary || st.focus.as_deref() != Some(id) {
+	if ev.button != PointerButton::Primary {
+		return;
+	}
+	if st.focus.as_deref() != Some(id) {
+		let readonly = st
+			.nodes
+			.get(id)
+			.is_some_and(|m| ui.has_class(m.el, "readonly"));
+		if !readonly {
+			st.event(json!({ "ev": "focus", "id": id }));
+		}
+		return;
+	}
+	if !st.native_edit {
 		return;
 	}
 	let Some(m) = st.nodes.get_mut(id) else {

@@ -143,7 +143,9 @@ pub struct Env<'a> {
 	pub caption:           &'a str,
 	/// Tern's "Native composer editing" setting: editors keep a native
 	/// selection ([`crate::kinds::editing`], [`View::edit`]) and a click
-	/// places their caret; off, every key and click is the program's.
+	/// places their caret, for a program that applies `edit` events
+	/// ([`Surfaces::edits`]); off, or for any other program, every key and
+	/// click is the program's.
 	pub native_editing:    bool,
 	/// Tern's "Composer" setting: omp's composer draws its Markdown as it
 	/// will read (emphasis, code, links, headings, lists, quotes styled; the
@@ -472,7 +474,8 @@ pub struct State {
 	pin:               Option<(String, ScrollBlock, Option<[f32; 2]>)>,
 	/// Focused node drawn.
 	pub focus:         Option<String>,
-	/// [`Env::native_editing`] at the last sync.
+	/// [`Env::native_editing`] at the last sync, for a program that applies
+	/// `edit` events.
 	pub native_edit:   bool,
 	/// [`Env::plain_links`] at the last sync.
 	plain_links:       bool,
@@ -814,7 +817,7 @@ impl View {
 		let mut guard = rc.borrow_mut();
 		let st = &mut *guard;
 		let mut changed = std::mem::take(&mut st.dirty);
-		st.native_edit = env.native_editing;
+		st.native_edit = env.native_editing && env.surfaces.edits();
 		st.plain_links = env.plain_links;
 		if st.sf != surface.id() {
 			surface.id().clone_into(&mut st.sf);
