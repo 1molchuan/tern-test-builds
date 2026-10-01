@@ -77,11 +77,13 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let ui = &mut *cx.ui;
 	let el = m.el;
 	let st = m.state::<Glyph>();
-	let arc = if let Some(arc) = st.arc { arc } else {
- 			let arc = build(ui, el);
- 			st.arc = Some(arc);
- 			arc
- 		};
+	let arc = if let Some(arc) = st.arc {
+		arc
+	} else {
+		let arc = build(ui, el);
+		st.arc = Some(arc);
+		arc
+	};
 	if st.level.as_deref() == Some(level.as_str()) {
 		return;
 	}

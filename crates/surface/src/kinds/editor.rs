@@ -562,16 +562,16 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	if ed.shown != mode {
 		if let Some(label) = &mode {
-  				ui.set_text(chip, label);
-  				ui.set_attr(chip, "data-mode", label.to_ascii_lowercase());
-  				ui.set_attr(chip, "title", format!("Mode: {label}"));
-  				// The caret's shape follows the mode (block in normal, beam in
-  				// insert).
-  				ui.set_attr(el, "data-mode", label.to_ascii_lowercase());
-  			} else {
-  				ui.remove_attr(chip, "data-mode");
-  				ui.remove_attr(el, "data-mode");
-  			}
+			ui.set_text(chip, label);
+			ui.set_attr(chip, "data-mode", label.to_ascii_lowercase());
+			ui.set_attr(chip, "title", format!("Mode: {label}"));
+			// The caret's shape follows the mode (block in normal, beam in
+			// insert).
+			ui.set_attr(el, "data-mode", label.to_ascii_lowercase());
+		} else {
+			ui.remove_attr(chip, "data-mode");
+			ui.remove_attr(el, "data-mode");
+		}
 		ui.toggle_class(chip, "on", mode.is_some());
 		ed.shown = mode;
 	}

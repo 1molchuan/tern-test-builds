@@ -1752,10 +1752,7 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node) -> Option<Vec<f32>> {
 		.map(|id| {
 			if !st.heights.contains_key(&**id)
 				&& let Some(block) = doc.get(id)
-				&& st
-					.guesses
-					.get(&**id)
-					.is_none_or(|g| g.0 != block.subtree())
+				&& st.guesses.get(&**id).is_none_or(|g| g.0 != block.subtree())
 			{
 				let rows = content_rows(doc, block, cols);
 				st.guesses
@@ -2299,8 +2296,12 @@ fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 fn scroll<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let request = cx.surface.scroll();
 	let serial = request.map_or(0, |s| s.serial);
-	let Some(handled) = cx.st.scroll.replace(serial) else { return };
-	let Some(s) = request.filter(|s| s.serial > handled) else { return };
+	let Some(handled) = cx.st.scroll.replace(serial) else {
+		return;
+	};
+	let Some(s) = request.filter(|s| s.serial > handled) else {
+		return;
+	};
 	// Key repeat between two syncs: every step since the last one handled.
 	let steps = (s.serial - handled).min(s.steps);
 	let (id, by) = (s.id.clone(), s.by);

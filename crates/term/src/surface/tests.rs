@@ -380,24 +380,33 @@ fn scroll_requests_count_up_and_reject_unknown_amounts() {
 	let mut s = screen(30, 6, 50, 1 << 16);
 	s.feed(&msg("o", &json!({"id": "s1"})));
 	s.feed(&msg("f", &regions()));
-	s.feed(&msg("f", &json!({"sf": "s1", "s": 1, "ops": [
-		["add", "log", "main", null, {"id": "log", "k": "ansi", "p": {"text": "a\nb"}}],
-		["scroll", "log", "page-up"],
-		["scroll", "log", "end"],
-	]})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "log", "main", null, {"id": "log", "k": "ansi", "p": {"text": "a\nb"}}],
+			["scroll", "log", "page-up"],
+			["scroll", "log", "end"],
+		]}),
+	));
 	let req = doc_of(&s).scroll().expect("scroll request").clone();
 	assert_eq!((req.serial, req.id.as_str(), req.by, req.steps), (2, "log", ScrollBy::End, 1));
-	s.feed(&msg("f", &json!({"sf": "s1", "s": 2, "ops": [
-		["scroll", "log", "end"],
-		["scroll", "log", "end"],
-	]})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 2, "ops": [
+			["scroll", "log", "end"],
+			["scroll", "log", "end"],
+		]}),
+	));
 	let req = doc_of(&s).scroll().expect("scroll request");
 	assert_eq!((req.serial, req.steps), (4, 3));
 	drop(s.take_replies());
-	s.feed(&msg("f", &json!({"sf": "s1", "s": 3, "ops": [
-		["scroll", "log", "sideways"],
-		["scroll", "nope", "end"],
-	]})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 3, "ops": [
+			["scroll", "log", "sideways"],
+			["scroll", "nope", "end"],
+		]}),
+	));
 	let errors: Vec<_> = messages(&s.take_replies())
 		.into_iter()
 		.filter(|(_, body)| body["ev"] == "error")
@@ -528,7 +537,16 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 	assert_eq!(reply["credits"], 2);
 	assert_eq!(
 		reply["features"],
-		json!(["blobs", "settle", "adopt", "dock", "program-palette", "reduce-motion", "aside", "scroll"])
+		json!([
+			"blobs",
+			"settle",
+			"adopt",
+			"dock",
+			"program-palette",
+			"reduce-motion",
+			"aside",
+			"scroll"
+		])
 	);
 	assert_eq!(reply["kinds"].as_array().map(Vec::len), Some(43));
 }

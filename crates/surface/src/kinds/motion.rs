@@ -12,8 +12,9 @@
 //!   `starburst` (a frame strip stepped through a one-line window), `orbit` (a
 //!   dot circling a ring). The starburst of omp's working row (`omp.working`)
 //!   is the Stencil mark's Spindle loop instead
-//!   (`company/brand/thinking.html`): `svg.sf-mark > [defs > mask#sf-mark-l0…l2,
-//!   line.pen, g.l0…l2(mask) > g.s0…s2 > (path.tint + path.ink), circle.nib]`.
+//!   (`company/brand/thinking.html`): `svg.sf-mark > [defs >
+//!   mask#sf-mark-l0…l2, line.pen, g.l0…l2(mask) > g.s0…s2 > (path.tint +
+//!   path.ink), circle.nib]`.
 //! - `span.sf-shimmer[.kitt]`: one `span.sf-sh` per character (inside
 //!   token-styled spans), each delayed by its index.
 //! - `span.sf-elapsed`, `span.sf-rate`: the formatted number.
@@ -230,7 +231,9 @@ fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 		ui.set_attr(keep, "fill", "#fff");
 		ui.append(mask, keep);
 		let gap = ui.create(Tag::Line);
-		for (attr, v) in [("x1", 100.0), ("y1", 0.0), ("x2", 100.0), ("y2", 200.0), ("stroke-width", 26.0)] {
+		for (attr, v) in
+			[("x1", 100.0), ("y1", 0.0), ("x2", 100.0), ("y2", 200.0), ("stroke-width", 26.0)]
+		{
 			ui.set_attr(gap, attr, v);
 		}
 		ui.set_attr(gap, "stroke", "#000");

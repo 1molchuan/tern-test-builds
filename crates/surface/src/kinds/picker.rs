@@ -1230,11 +1230,13 @@ fn changed(drawn: &mut FxHashMap<&'static str, Value>, key: &'static str, v: &Va
 /// Builds or patches a picker.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let root = m.el;
-	let dom = if let Some(dom) = m.get::<PickerState>().and_then(|ps| ps.dom) { dom } else {
- 			let dom = build(cx, node, root);
- 			m.state::<PickerState>().dom = Some(dom);
- 			dom
- 		};
+	let dom = if let Some(dom) = m.get::<PickerState>().and_then(|ps| ps.dom) {
+		dom
+	} else {
+		let dom = build(cx, node, root);
+		m.state::<PickerState>().dom = Some(dom);
+		dom
+	};
 	m.slot = Some(dom.pv_slot);
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
 	cx.ui
@@ -1489,20 +1491,20 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ps.reveal = true;
 	}
 	if let Some(i) = ps.selected_index() {
- 			let (y, h) = (ps.tops[i], ps.entry_h(i));
- 			ui.remove_class(dom.selbar, "sf-hidden");
- 			ui.set_style_prop(dom.selbar, "transform", &format!("translateY({y}px)"));
- 			ui.set_style_prop(dom.selbar, "height", &format!("{h}px"));
- 			set_attr_opt(
- 				ui,
- 				dom.spacer,
- 				"aria-activedescendant",
- 				ps.selected.as_deref().map(|s| format!("pk-{s}")).as_deref(),
- 			);
- 		} else {
- 			ui.add_class(dom.selbar, "sf-hidden");
- 			ui.remove_attr(dom.spacer, "aria-activedescendant");
- 		}
+		let (y, h) = (ps.tops[i], ps.entry_h(i));
+		ui.remove_class(dom.selbar, "sf-hidden");
+		ui.set_style_prop(dom.selbar, "transform", &format!("translateY({y}px)"));
+		ui.set_style_prop(dom.selbar, "height", &format!("{h}px"));
+		set_attr_opt(
+			ui,
+			dom.spacer,
+			"aria-activedescendant",
+			ps.selected.as_deref().map(|s| format!("pk-{s}")).as_deref(),
+		);
+	} else {
+		ui.add_class(dom.selbar, "sf-hidden");
+		ui.remove_attr(dom.spacer, "aria-activedescendant");
+	}
 
 	// Confirm strip over the selected row.
 	if changed(&mut ps.drawn, "confirm", &json!([get("confirm"), get("selected"), ps.generation])) {

@@ -15,10 +15,6 @@
 //! next rows scrolling in reuse them instead of allocating and filling.
 
 use std::cell::OnceCell;
-
-use kanal::Receiver;
-#[cfg(not(target_arch = "wasm32"))]
-use kanal::SendErrorTimeout;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
 	sync::{Arc, LazyLock},
@@ -26,6 +22,9 @@ use std::{
 	time::Duration,
 };
 
+use kanal::Receiver;
+#[cfg(not(target_arch = "wasm32"))]
+use kanal::SendErrorTimeout;
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::{Condvar, Mutex};
 
@@ -227,7 +226,10 @@ fn send(lines: Vec<Line>) -> Result<Receiver<Done>, Vec<Line>> {
 	let completion = packer.progress.begin();
 	let mut job = Some(Job { lines, answer, completion });
 	loop {
-		match packer.sender.send_option_timeout(&mut job, Duration::from_secs(1)) {
+		match packer
+			.sender
+			.send_option_timeout(&mut job, Duration::from_secs(1))
+		{
 			Ok(()) => return Ok(receiver),
 			Err(SendErrorTimeout::Timeout) => {},
 			Err(_) => break,

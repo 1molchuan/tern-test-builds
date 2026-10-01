@@ -279,16 +279,16 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ui.set_attr(el, "aria-valuemax", "100");
 	let total: f64 = next.parts.iter().map(|p| p.value).sum();
 	if let Some(v) = value.or_else(|| (!p.arr("parts").is_empty()).then_some(total)) {
- 			let pct = (v.clamp(0.0, 1.0) * 100.0).round();
- 			ui.set_attr(el, "aria-valuenow", format!("{pct}"));
- 			// The value (0–1) for sheets that redraw the meter (a chat
- 			// style's bar in place of the ring).
- 			ui.set_style_prop(el, "--sf-meter", &format!("{}", v.clamp(0.0, 1.0)));
- 			ui.remove_class(el, "unknown");
- 		} else {
- 			ui.remove_attr(el, "aria-valuenow");
- 			ui.add_class(el, "unknown");
- 		}
+		let pct = (v.clamp(0.0, 1.0) * 100.0).round();
+		ui.set_attr(el, "aria-valuenow", format!("{pct}"));
+		// The value (0–1) for sheets that redraw the meter (a chat
+		// style's bar in place of the ring).
+		ui.set_style_prop(el, "--sf-meter", &format!("{}", v.clamp(0.0, 1.0)));
+		ui.remove_class(el, "unknown");
+	} else {
+		ui.remove_attr(el, "aria-valuenow");
+		ui.add_class(el, "unknown");
+	}
 	match lvl {
 		Some(l) => ui.set_attr(el, "data-level", l),
 		None => ui.remove_attr(el, "data-level"),

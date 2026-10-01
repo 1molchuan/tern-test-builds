@@ -59,7 +59,8 @@ impl Screen {
 		self.history.len()
 	}
 
-	/// Waits on the shared packing pool, including evicted pages, in isolated benchmarks.
+	/// Waits on the shared packing pool, including evicted pages, in isolated
+	/// benchmarks.
 	#[cfg(feature = "bench")]
 	pub(crate) fn settle_history(&self) {
 		super::packer::settle();
