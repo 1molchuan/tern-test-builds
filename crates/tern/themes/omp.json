@@ -1,5 +1,5 @@
 {
-	"source": "e00163fdc114c9ddc2f7a53073efc1777a30c9a0",
+	"source": "8ebb7daf2ee0735c5f6047f4da93795355f8706b",
 	"themes": {
 		"alabaster": {
 			"name": "alabaster",
@@ -91,6 +91,30 @@
 				"pageBg": "#fdfcfb",
 				"cardBg": "#ffffff",
 				"infoBg": "#faf9f8"
+			},
+			"terminal": {
+				"background": "alabaster",
+				"foreground": "chiseledBlack",
+				"chrome": "lightShadow",
+				"widget": "#ffffff",
+				"ansi": [
+					"chiseledBlack",
+					"#8a3c3c",
+					"#405840",
+					"#7a6620",
+					"#3a5878",
+					"#6a4a70",
+					"#2f6670",
+					"#909098",
+					"shadowGray",
+					"#a85050",
+					"#587a58",
+					"#957d30",
+					"#50709a",
+					"#86608c",
+					"#4a8088",
+					"#c8c8ce"
+				]
 			}
 		},
 		"amethyst": {
@@ -186,6 +210,30 @@
 				"pageBg": "caveDark",
 				"cardBg": "#1b1520",
 				"infoBg": "#251d2b"
+			},
+			"terminal": {
+				"background": "caveDark",
+				"foreground": "quartz",
+				"chrome": "caveDeep",
+				"widget": "customMsgBg",
+				"ansi": [
+					"crystalFacet",
+					"#d96c75",
+					"#8eb897",
+					"gold",
+					"#7c9cf0",
+					"amethyst",
+					"#6cc4c8",
+					"#cfc4d8",
+					"#8b7a99",
+					"#f0909a",
+					"#a8c9b0",
+					"#e8cc6a",
+					"#a4baff",
+					"lavender",
+					"#9adfe0",
+					"quartz"
+				]
 			}
 		},
 		"anthracite": {
@@ -278,6 +326,30 @@
 				"pageBg": "#121419",
 				"cardBg": "#1a1e25",
 				"infoBg": "#2a2317"
+			},
+			"terminal": {
+				"background": "coal",
+				"foreground": "ash",
+				"chrome": "#0f1114",
+				"widget": "coalLighter",
+				"ansi": [
+					"steel",
+					"error",
+					"success",
+					"#e3c25e",
+					"#7ba8d4",
+					"#b88cc8",
+					"#67b8a8",
+					"#b4bac8",
+					"soot",
+					"#ef7a72",
+					"#9cc98a",
+					"#f0d88a",
+					"#9cc2e8",
+					"#d0aade",
+					"#8cd0c2",
+					"#eef0f6"
+				]
 			}
 		},
 		"basalt": {
@@ -368,6 +440,30 @@
 				"pageBg": "#171613",
 				"cardBg": "#1f1c19",
 				"infoBg": "#2a2520"
+			},
+			"terminal": {
+				"background": "charcoal",
+				"foreground": "dustyWhite",
+				"chrome": "obsidian",
+				"widget": "#1f1c19",
+				"ansi": [
+					"coolingLava",
+					"ironOxide",
+					"mineralGreen",
+					"#c9a24a",
+					"#6f8fae",
+					"#a87a9a",
+					"#6a9e9e",
+					"dustyWhite",
+					"#776e65",
+					"rustOrange",
+					"lichtenGreen",
+					"#e0c070",
+					"#93b0cc",
+					"#c69ab8",
+					"#8cbcbc",
+					"pumice"
+				]
 			}
 		},
 		"birch": {
@@ -462,6 +558,30 @@
 				"pageBg": "#f9f7f1",
 				"cardBg": "#fefdfb",
 				"infoBg": "#f5f8f3"
+			},
+			"terminal": {
+				"background": "barkCream",
+				"foreground": "deepBark",
+				"chrome": "userMsgBg",
+				"widget": "#fefdfb",
+				"ansi": [
+					"forestFloor",
+					"#b05248",
+					"mossSage",
+					"#8f7226",
+					"#466888",
+					"#865878",
+					"#3a7678",
+					"warmGray",
+					"barkCharcoal",
+					"#c0645a",
+					"#6a8a60",
+					"#a08436",
+					"#5a7ea0",
+					"#9a6a8c",
+					"#4a8a8c",
+					"barkStriation"
+				]
 			}
 		},
 		"dark": {
@@ -556,6 +676,30 @@
 				"pageBg": "#18181e",
 				"cardBg": "#1e1e24",
 				"infoBg": "#26262e"
+			},
+			"terminal": {
+				"background": "#18181e",
+				"foreground": "#cccccc",
+				"chrome": "#121212",
+				"widget": "#1e1e24",
+				"ansi": [
+					"#000000",
+					"#cd3131",
+					"#0dbc79",
+					"#e5e510",
+					"#2472c8",
+					"#bc3fbc",
+					"#11a8cd",
+					"#e5e5e5",
+					"#666666",
+					"#f14c4c",
+					"#23d18b",
+					"#f5f543",
+					"#3b8eea",
+					"#d670d6",
+					"#29b8db",
+					"#e5e5e5"
+				]
 			}
 		},
 		"dark-abyss": {
@@ -646,6 +790,30 @@
 				"pageBg": "#05070B",
 				"cardBg": "#0B111A",
 				"infoBg": "#142338"
+			},
+			"terminal": {
+				"background": "abyssBlack",
+				"foreground": "#c8d6e5",
+				"chrome": "abyssBlack",
+				"widget": "trenchBlue",
+				"ansi": [
+					"slateBlue",
+					"errorRed",
+					"kelpGreen",
+					"warningAmber",
+					"crystalBlue",
+					"#c77dff",
+					"abyssCyan",
+					"#a9b8c8",
+					"dimSteel",
+					"#ff8080",
+					"#6ee0ab",
+					"#ffd27a",
+					"#8cc0ff",
+					"#dda6ff",
+					"glowCyan",
+					"#e6eef7"
+				]
 			}
 		},
 		"dark-arctic": {
@@ -749,6 +917,30 @@
 				"pageBg": "#1a1f2b",
 				"cardBg": "#242933",
 				"infoBg": "#353a48"
+			},
+			"terminal": {
+				"background": "#1a1f2b",
+				"foreground": "snowStorm0",
+				"chrome": "#1a1f2b",
+				"widget": "deepPolar",
+				"ansi": [
+					"polarNight1",
+					"auroraRed",
+					"auroraGreen",
+					"auroraYellow",
+					"frost2",
+					"auroraPurple",
+					"frost1",
+					"snowStorm1",
+					"#616e88",
+					"auroraRed",
+					"auroraGreen",
+					"auroraYellow",
+					"frost2",
+					"auroraPurple",
+					"frost0",
+					"snowStorm2"
+				]
 			}
 		},
 		"dark-aurora": {
@@ -843,6 +1035,30 @@
 				"pageBg": "#0f0f1a",
 				"cardBg": "#131320",
 				"infoBg": "#0b161a"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "#d8d8e8",
+				"chrome": "#0a0a12",
+				"widget": "toolPendingBg",
+				"ansi": [
+					"#2a2a3e",
+					"red",
+					"green",
+					"yellow",
+					"#3a8dff",
+					"accent",
+					"blue",
+					"#c0c0d0",
+					"#6c6c86",
+					"#ff4d85",
+					"#5effc0",
+					"#fff566",
+					"#75b0ff",
+					"#d45cff",
+					"#33dcf0",
+					"#ffffff"
+				]
 			}
 		},
 		"dark-catppuccin": {
@@ -949,6 +1165,30 @@
 				"pageBg": "base",
 				"cardBg": "mantle",
 				"infoBg": "surface0"
+			},
+			"terminal": {
+				"background": "base",
+				"foreground": "text",
+				"chrome": "mantle",
+				"widget": "mantle",
+				"ansi": [
+					"surface1",
+					"red",
+					"green",
+					"yellow",
+					"blue",
+					"pink",
+					"teal",
+					"subtext1",
+					"#656881",
+					"red",
+					"green",
+					"yellow",
+					"blue",
+					"pink",
+					"teal",
+					"subtext0"
+				]
 			}
 		},
 		"dark-cavern": {
@@ -1039,6 +1279,30 @@
 				"pageBg": "#0B0D10",
 				"cardBg": "#14181D",
 				"infoBg": "#1D2229"
+			},
+			"terminal": {
+				"background": "#0b0d10",
+				"foreground": "#c9d1db",
+				"chrome": "#08090b",
+				"widget": "limestoneDark",
+				"ansi": [
+					"stalactite",
+					"errorRed",
+					"mineralGreen",
+					"amber",
+					"crystalBlue",
+					"#b88ad8",
+					"#56c2b8",
+					"mutedGray",
+					"dimGray",
+					"#ef9097",
+					"#94d090",
+					"#ecc46e",
+					"veinBlue",
+					"#d2aeea",
+					"#86dcd2",
+					"#e2e7ee"
+				]
 			}
 		},
 		"dark-celestial": {
@@ -1144,6 +1408,30 @@
 				"pageBg": "base",
 				"cardBg": "mantle",
 				"infoBg": "surface"
+			},
+			"terminal": {
+				"background": "base",
+				"foreground": "text",
+				"chrome": "crust",
+				"widget": "mantle",
+				"ansi": [
+					"surface",
+					"pink",
+					"#29d398",
+					"peach",
+					"blue",
+					"magenta",
+					"#59e1e3",
+					"text",
+					"#6c6f93",
+					"#ec6a88",
+					"#3fdaa4",
+					"#fbc3a7",
+					"#3fc4de",
+					"#f075b5",
+					"#6be4e6",
+					"#ffffff"
+				]
 			}
 		},
 		"dark-copper": {
@@ -1238,6 +1526,30 @@
 				"pageBg": "#242933",
 				"cardBg": "#323846",
 				"infoBg": "#2d333b"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "#d8dee9",
+				"chrome": "#1e222b",
+				"widget": "selectedBg",
+				"ansi": [
+					"#3b4252",
+					"red",
+					"green",
+					"yellow",
+					"#81a1c1",
+					"#b48ead",
+					"cyan",
+					"gray",
+					"#6a7894",
+					"red",
+					"green",
+					"yellow",
+					"#81a1c1",
+					"#b48ead",
+					"#8fbcbb",
+					"#eceff4"
+				]
 			}
 		},
 		"dark-cosmos": {
@@ -1327,6 +1639,30 @@
 				"pageBg": "#07070d",
 				"cardBg": "#0f1018",
 				"infoBg": "#17152a"
+			},
+			"terminal": {
+				"background": "#07070d",
+				"foreground": "#dcd8f0",
+				"chrome": "void",
+				"widget": "shadow",
+				"ansi": [
+					"#24213a",
+					"error",
+					"success",
+					"warning",
+					"starblue",
+					"#b77ee0",
+					"#5cc6d6",
+					"#bdb8d1",
+					"dim",
+					"#f08592",
+					"#8ee0bf",
+					"#f7cf86",
+					"#a3c1ff",
+					"#d1a6f2",
+					"#8adbe6",
+					"starlight"
+				]
 			}
 		},
 		"dark-cyberpunk": {
@@ -1428,6 +1764,30 @@
 				"pageBg": "#091833",
 				"cardBg": "#0D0D15",
 				"infoBg": "#1B0D2A"
+			},
+			"terminal": {
+				"background": "deepNavy",
+				"foreground": "electricCyan",
+				"chrome": "#000b1e",
+				"widget": "#0b2956",
+				"ansi": [
+					"#000b1e",
+					"#ff0000",
+					"#00e05a",
+					"acidYellow",
+					"#3a7bff",
+					"neonMagenta",
+					"electricCyan",
+					"#d7d7d5",
+					"#5a6b8c",
+					"#ff6f61",
+					"#00ff00",
+					"#ffff00",
+					"#7aa8ff",
+					"#ff6af0",
+					"#5ff4fa",
+					"#ffffff"
+				]
 			}
 		},
 		"dark-dracula": {
@@ -1525,6 +1885,30 @@
 				"pageBg": "#1e1f29",
 				"cardBg": "#282A36",
 				"infoBg": "#343746"
+			},
+			"terminal": {
+				"background": "background",
+				"foreground": "foreground",
+				"chrome": "toolPendingBg",
+				"widget": "toolPendingBg",
+				"ansi": [
+					"toolPendingBg",
+					"red",
+					"green",
+					"yellow",
+					"purple",
+					"pink",
+					"cyan",
+					"foreground",
+					"comment",
+					"#ff6e6e",
+					"#69ff94",
+					"#ffffa5",
+					"#d6acff",
+					"#ff92df",
+					"#a4ffff",
+					"#ffffff"
+				]
 			}
 		},
 		"dark-eclipse": {
@@ -1615,6 +1999,30 @@
 				"pageBg": "#08070d",
 				"cardBg": "#101018",
 				"infoBg": "#1a1523"
+			},
+			"terminal": {
+				"background": "#08070d",
+				"foreground": "silver",
+				"chrome": "void",
+				"widget": "obsidian",
+				"ansi": [
+					"#26232e",
+					"error",
+					"success",
+					"corona",
+					"#7096bf",
+					"#a77cc9",
+					"#5fb3b8",
+					"silver",
+					"dim",
+					"#e57584",
+					"#83d4a3",
+					"#f9d877",
+					"#98b6d6",
+					"#c6a0e0",
+					"#86cdd1",
+					"#f3eee4"
+				]
 			}
 		},
 		"dark-ember": {
@@ -1709,6 +2117,30 @@
 				"pageBg": "#21252b",
 				"cardBg": "#282c34",
 				"infoBg": "#23272e"
+			},
+			"terminal": {
+				"background": "toolPendingBg",
+				"foreground": "gray",
+				"chrome": "userMsgBg",
+				"widget": "userMsgBg",
+				"ansi": [
+					"#3f4451",
+					"red",
+					"green",
+					"yellow",
+					"blue",
+					"#c678dd",
+					"cyan",
+					"#d7dae0",
+					"#7f848e",
+					"accent",
+					"#a5e075",
+					"#f2d49b",
+					"#82aaf0",
+					"#de73ff",
+					"#4cd1e0",
+					"#f0f2f5"
+				]
 			}
 		},
 		"dark-equinox": {
@@ -1798,6 +2230,30 @@
 				"pageBg": "#0f1115",
 				"cardBg": "#161a20",
 				"infoBg": "#1b1f26"
+			},
+			"terminal": {
+				"background": "#0f1115",
+				"foreground": "light",
+				"chrome": "#0c0e11",
+				"widget": "#161a20",
+				"ansi": [
+					"#2a2e36",
+					"error",
+					"success",
+					"warning",
+					"#6f93d6",
+					"#9a85d6",
+					"cool",
+					"#b9bec6",
+					"dim",
+					"#e88a8a",
+					"#8fd4a7",
+					"#f2cb80",
+					"#93b1e6",
+					"#b8a6e6",
+					"#82c3d1",
+					"#f0f2f5"
+				]
 			}
 		},
 		"dark-forest": {
@@ -1893,6 +2349,30 @@
 				"pageBg": "#0A120E",
 				"cardBg": "#141F1A",
 				"infoBg": "#2A3526"
+			},
+			"terminal": {
+				"background": "#0a120e",
+				"foreground": "lichen",
+				"chrome": "#070c09",
+				"widget": "#141f1a",
+				"ansi": [
+					"shadow",
+					"#c44c3c",
+					"moss",
+					"#d1b46a",
+					"#6f95b8",
+					"#b07fa3",
+					"#4fa69a",
+					"#a9b39b",
+					"stone",
+					"#db6e5c",
+					"#a9d1a0",
+					"#e3cc8e",
+					"#93b3d1",
+					"#c9a0bf",
+					"#7cc4b8",
+					"#dfe6cf"
+				]
 			}
 		},
 		"dark-github": {
@@ -1997,6 +2477,30 @@
 				"pageBg": "#010409",
 				"cardBg": "bg",
 				"infoBg": "bgSubtle"
+			},
+			"terminal": {
+				"background": "bg",
+				"foreground": "text",
+				"chrome": "#010409",
+				"widget": "bgElevated",
+				"ansi": [
+					"#484f58",
+					"redLight",
+					"green",
+					"yellow",
+					"blue",
+					"#bc8cff",
+					"#39c5cf",
+					"#b1bac4",
+					"textDim",
+					"#ffa198",
+					"#56d364",
+					"#e3b341",
+					"blueLight",
+					"purple",
+					"#56d4dd",
+					"#ffffff"
+				]
 			}
 		},
 		"dark-gruvbox": {
@@ -2108,6 +2612,30 @@
 				"pageBg": "#1d2021",
 				"cardBg": "#282828",
 				"infoBg": "#3c3836"
+			},
+			"terminal": {
+				"background": "bg0",
+				"foreground": "fg1",
+				"chrome": "userMsgBg",
+				"widget": "bg1",
+				"ansi": [
+					"bg0",
+					"#da271f",
+					"neutralGreen",
+					"neutralYellow",
+					"neutralBlue",
+					"neutralPurple",
+					"neutralAqua",
+					"fg4",
+					"gray",
+					"red",
+					"green",
+					"yellow",
+					"blue",
+					"purple",
+					"aqua",
+					"fg1"
+				]
 			}
 		},
 		"dark-lavender": {
@@ -2202,6 +2730,30 @@
 				"pageBg": "#1e1f29",
 				"cardBg": "#252630",
 				"infoBg": "#202b28"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "gray",
+				"chrome": "#191a21",
+				"widget": "selectedBg",
+				"ansi": [
+					"darkGray",
+					"red",
+					"green",
+					"yellow",
+					"blue",
+					"#ff79c6",
+					"cyan",
+					"gray",
+					"dimGray",
+					"#ff6e6e",
+					"#69ff94",
+					"#ffffa5",
+					"#d6acff",
+					"#ff92df",
+					"#a4ffff",
+					"#ffffff"
+				]
 			}
 		},
 		"dark-lunar": {
@@ -2290,6 +2842,30 @@
 				"pageBg": "#0a0c11",
 				"cardBg": "#11151c",
 				"infoBg": "#161a24"
+			},
+			"terminal": {
+				"background": "#0a0c11",
+				"foreground": "moonlight",
+				"chrome": "#07080c",
+				"widget": "#11151c",
+				"ansi": [
+					"#252a35",
+					"error",
+					"success",
+					"warning",
+					"ice",
+					"#b294d4",
+					"#6cc0cc",
+					"#b9c2cf",
+					"dim",
+					"#ec8d8d",
+					"#93d6b5",
+					"#f6d6a3",
+					"glow",
+					"#ccb4e6",
+					"#95d6df",
+					"#f0f3f7"
+				]
 			}
 		},
 		"dark-midnight": {
@@ -2384,6 +2960,30 @@
 				"pageBg": "#000000",
 				"cardBg": "#050f16",
 				"infoBg": "#001008"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "#cfd8dc",
+				"chrome": "userMsgBg",
+				"widget": "toolPendingBg",
+				"ansi": [
+					"darkGray",
+					"red",
+					"green",
+					"yellow",
+					"blue",
+					"#d500f9",
+					"cyan",
+					"gray",
+					"dimGray",
+					"#ff5252",
+					"#69f0ae",
+					"#ffff00",
+					"#448aff",
+					"#e040fb",
+					"#18ffff",
+					"#eceff1"
+				]
 			}
 		},
 		"dark-monochrome": {
@@ -2477,6 +3077,30 @@
 				"pageBg": "#0d0d0d",
 				"cardBg": "gray1",
 				"infoBg": "gray3"
+			},
+			"terminal": {
+				"background": "#0d0d0d",
+				"foreground": "gray8",
+				"chrome": "#080808",
+				"widget": "gray1",
+				"ansi": [
+					"gray3",
+					"errorRed",
+					"successGreen",
+					"warningYellow",
+					"#55708a",
+					"#7a5a8a",
+					"#558a8a",
+					"gray7",
+					"gray5",
+					"#b07a7a",
+					"#7ab07a",
+					"#b0b07a",
+					"#7a95b0",
+					"#a07ab0",
+					"accent",
+					"gray9"
+				]
 			}
 		},
 		"dark-monokai": {
@@ -2574,6 +3198,30 @@
 				"pageBg": "#1a1b17",
 				"cardBg": "#1e1f1c",
 				"infoBg": "#3e3d32"
+			},
+			"terminal": {
+				"background": "monokaiBg",
+				"foreground": "monokaiText",
+				"chrome": "userMsgBg",
+				"widget": "userMsgBg",
+				"ansi": [
+					"#333333",
+					"#d32965",
+					"#86b42b",
+					"#b3b42b",
+					"#6a7ec8",
+					"#8c6bc8",
+					"#56adbc",
+					"#e3e3dd",
+					"#717171",
+					"monokaiPink",
+					"monokaiGreen",
+					"#e2e22e",
+					"#819aff",
+					"monokaiPurple",
+					"monokaiCyan",
+					"monokaiText"
+				]
 			}
 		},
 		"dark-nebula": {
@@ -2663,6 +3311,30 @@
 				"pageBg": "#0a0912",
 				"cardBg": "#12101c",
 				"infoBg": "#1b1530"
+			},
+			"terminal": {
+				"background": "#0a0912",
+				"foreground": "#e0d4ec",
+				"chrome": "void",
+				"widget": "#12101c",
+				"ansi": [
+					"nebula",
+					"error",
+					"success",
+					"warning",
+					"#7f8ff0",
+					"magenta",
+					"teal",
+					"#bdb2c9",
+					"dim",
+					"#ee8590",
+					"#84dcc3",
+					"#f7cc8a",
+					"#a6b0ff",
+					"#e99be9",
+					"#6fd0dc",
+					"star"
+				]
 			}
 		},
 		"dark-neon-noir": {
@@ -2762,6 +3434,30 @@
 				"pageBg": "#050507",
 				"cardBg": "#0d0d12",
 				"infoBg": "#1c0b1c"
+			},
+			"terminal": {
+				"background": "black",
+				"foreground": "ash",
+				"chrome": "black",
+				"widget": "panelBg",
+				"ansi": [
+					"soot",
+					"#ff3b5c",
+					"#39f58a",
+					"amber",
+					"#4d8bff",
+					"magenta",
+					"cyan",
+					"ash",
+					"smoke",
+					"#ff6b85",
+					"#7dffb5",
+					"#ffdd8f",
+					"#7aa9ff",
+					"#ff7ae6",
+					"paleCyan",
+					"#f4f4f8"
+				]
 			}
 		},
 		"dark-nord": {
@@ -2859,6 +3555,30 @@
 				"pageBg": "nord0",
 				"cardBg": "nord1",
 				"infoBg": "nord2"
+			},
+			"terminal": {
+				"background": "nord0",
+				"foreground": "nord4",
+				"chrome": "nord0",
+				"widget": "nord0",
+				"ansi": [
+					"nord1",
+					"nord11",
+					"nord14",
+					"nord13",
+					"nord9",
+					"nord15",
+					"nord8",
+					"nord5",
+					"#6f7d98",
+					"nord11",
+					"nord14",
+					"nord13",
+					"nord9",
+					"nord15",
+					"nord7",
+					"nord6"
+				]
 			}
 		},
 		"dark-ocean": {
@@ -2959,6 +3679,30 @@
 				"pageBg": "abyssBlack",
 				"cardBg": "deepWater",
 				"infoBg": "midWater"
+			},
+			"terminal": {
+				"background": "abyssBlack",
+				"foreground": "#e0e1dd",
+				"chrome": "abyssBlack",
+				"widget": "deepWater",
+				"ansi": [
+					"midWater",
+					"brightCoral",
+					"#7fd88f",
+					"#ffd166",
+					"#4f9de8",
+					"#c58fe0",
+					"teal",
+					"#c0cad6",
+					"dimTeal",
+					"#ff968a",
+					"#a3ecb0",
+					"#ffe09a",
+					"#8cc2f5",
+					"#ddb3f0",
+					"aquamarine",
+					"#f4f6f8"
+				]
 			}
 		},
 		"dark-one": {
@@ -3058,6 +3802,30 @@
 				"pageBg": "#1e2227",
 				"cardBg": "#282c34",
 				"infoBg": "#3e3428"
+			},
+			"terminal": {
+				"background": "syntaxBg",
+				"foreground": "mono1",
+				"chrome": "userMsgBg",
+				"widget": "userMsgBg",
+				"ansi": [
+					"#3f4451",
+					"#e05561",
+					"#8cc265",
+					"#d18f52",
+					"#4aa5f0",
+					"#c162de",
+					"#42b3c2",
+					"#d7dae0",
+					"#6b758a",
+					"#ff616e",
+					"#a5e075",
+					"#f0a45d",
+					"#4dc4ff",
+					"#de73ff",
+					"#4cd1e0",
+					"#e6e6e6"
+				]
 			}
 		},
 		"dark-poimandres": {
@@ -3173,6 +3941,30 @@
 				"pageBg": "poimandresBg",
 				"cardBg": "poimandresFocus",
 				"infoBg": "poimandresFocus"
+			},
+			"terminal": {
+				"background": "poimandresBg",
+				"foreground": "poimandresGray",
+				"chrome": "poimandresBg",
+				"widget": "poimandresBg",
+				"ansi": [
+					"poimandresBg",
+					"poimandresHotRed",
+					"poimandresBrightMint",
+					"poimandresBrightYellow",
+					"poimandresLowerBlue",
+					"poimandresPink",
+					"poimandresLowerBlue",
+					"poimandresWhite",
+					"poimandresGray",
+					"poimandresHotRed",
+					"poimandresBrightMint",
+					"poimandresBrightYellow",
+					"poimandresLightBlue",
+					"poimandresPink",
+					"poimandresLightBlue",
+					"poimandresWhite"
+				]
 			}
 		},
 		"dark-rainforest": {
@@ -3263,6 +4055,30 @@
 				"pageBg": "#080C0A",
 				"cardBg": "#101613",
 				"infoBg": "#172018"
+			},
+			"terminal": {
+				"background": "#080c0a",
+				"foreground": "#d4ddd5",
+				"chrome": "#080c0a",
+				"widget": "deepGreen",
+				"ansi": [
+					"vineGreen",
+					"errorRed",
+					"successGreen",
+					"fireflyGold",
+					"#6a9fd4",
+					"orchidPurple",
+					"#5fb8a8",
+					"mutedLeaf",
+					"dimLeaf",
+					"#f09a8b",
+					"#92d69a",
+					"#ecca6a",
+					"#8fbbe6",
+					"#c99ae6",
+					"#85d0c2",
+					"#e4ebe5"
+				]
 			}
 		},
 		"dark-reef": {
@@ -3353,6 +4169,30 @@
 				"pageBg": "#070B10",
 				"cardBg": "#101A22",
 				"infoBg": "#16242E"
+			},
+			"terminal": {
+				"background": "#070b10",
+				"foreground": "#d3dde6",
+				"chrome": "#070b10",
+				"widget": "abyssBlue",
+				"ansi": [
+					"currentBlue",
+					"errorRed",
+					"#79c27a",
+					"fishYellow",
+					"#5c9ee0",
+					"anemonePurple",
+					"#4fb8c9",
+					"mutedSea",
+					"dimSea",
+					"#f2909b",
+					"#9dd89e",
+					"#f7d88a",
+					"#8bbcef",
+					"#b994e6",
+					"#7fd3df",
+					"#e6edf3"
+				]
 			}
 		},
 		"dark-retro": {
@@ -3444,6 +4284,30 @@
 				"pageBg": "crtBlack",
 				"cardBg": "crtDarkBg",
 				"infoBg": "crtBg"
+			},
+			"terminal": {
+				"background": "crtBlack",
+				"foreground": "phosphor",
+				"chrome": "crtBlack",
+				"widget": "crtBg",
+				"ansi": [
+					"crtBg",
+					"errorRed",
+					"successGreen",
+					"warnYellow",
+					"glowBlue",
+					"#e07ad0",
+					"#66d9cc",
+					"#e6d6b8",
+					"#7a6e5c",
+					"#ff9090",
+					"#aaee88",
+					"crtGlow",
+					"#99ccff",
+					"#f0a0e8",
+					"#99eedd",
+					"#fff4dc"
+				]
 			}
 		},
 		"dark-rose-pine": {
@@ -3539,6 +4403,30 @@
 				"pageBg": "base",
 				"cardBg": "surface",
 				"infoBg": "overlay"
+			},
+			"terminal": {
+				"background": "base",
+				"foreground": "text",
+				"chrome": "base",
+				"widget": "surface",
+				"ansi": [
+					"overlay",
+					"love",
+					"pine",
+					"gold",
+					"foam",
+					"iris",
+					"rose",
+					"text",
+					"subtle",
+					"love",
+					"pine",
+					"gold",
+					"foam",
+					"iris",
+					"rose",
+					"text"
+				]
 			}
 		},
 		"dark-sakura": {
@@ -3633,6 +4521,30 @@
 				"pageBg": "#1e181a",
 				"cardBg": "#262022",
 				"infoBg": "#222622"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "#f2e4e8",
+				"chrome": "userMsgBg",
+				"widget": "toolPendingBg",
+				"ansi": [
+					"#3a3033",
+					"#e57373",
+					"#81c784",
+					"#ffe082",
+					"#64b5f6",
+					"cyan",
+					"#4dd0e1",
+					"#e0e0e0",
+					"#857a7d",
+					"red",
+					"green",
+					"yellow",
+					"blue",
+					"#f8bbd0",
+					"#80deea",
+					"#fafafa"
+				]
 			}
 		},
 		"dark-slate": {
@@ -3727,6 +4639,30 @@
 				"pageBg": "#2e3440",
 				"cardBg": "#434c5e",
 				"infoBg": "#374050"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "gray",
+				"chrome": "userMsgBg",
+				"widget": "darkGray",
+				"ansi": [
+					"darkGray",
+					"red",
+					"green",
+					"yellow",
+					"blue",
+					"#b48ead",
+					"cyan",
+					"#e5e9f0",
+					"#7b88a1",
+					"red",
+					"green",
+					"yellow",
+					"blue",
+					"#b48ead",
+					"#8fbcbb",
+					"#eceff4"
+				]
 			}
 		},
 		"dark-solarized": {
@@ -3823,6 +4759,30 @@
 				"pageBg": "base03",
 				"cardBg": "base02",
 				"infoBg": "base02"
+			},
+			"terminal": {
+				"background": "base03",
+				"foreground": "base0",
+				"chrome": "#00212b",
+				"widget": "#00212b",
+				"ansi": [
+					"base02",
+					"red",
+					"green",
+					"yellow",
+					"blue",
+					"magenta",
+					"cyan",
+					"base2",
+					"#5d747b",
+					"orange",
+					"#5d747b",
+					"base00",
+					"base0",
+					"violet",
+					"base1",
+					"base3"
+				]
 			}
 		},
 		"dark-solstice": {
@@ -3912,6 +4872,30 @@
 				"pageBg": "#0a0f1c",
 				"cardBg": "#111827",
 				"infoBg": "#141d2f"
+			},
+			"terminal": {
+				"background": "#0a0f1c",
+				"foreground": "ice",
+				"chrome": "#0a0f1c",
+				"widget": "#111827",
+				"ansi": [
+					"deepBlue",
+					"error",
+					"success",
+					"warning",
+					"#6b93d6",
+					"#c77dd8",
+					"#5cc4d6",
+					"#b4c0d2",
+					"dim",
+					"#f08d8d",
+					"#93e6bd",
+					"#f6d59e",
+					"frost",
+					"#d9a6e6",
+					"#8adbe6",
+					"#e8eef7"
+				]
 			}
 		},
 		"dark-starfall": {
@@ -4002,6 +4986,30 @@
 				"pageBg": "#0a0c10",
 				"cardBg": "#11141c",
 				"infoBg": "#171b25"
+			},
+			"terminal": {
+				"background": "#0a0c10",
+				"foreground": "#d6d9e0",
+				"chrome": "#0a0c10",
+				"widget": "#11141c",
+				"ansi": [
+					"sky",
+					"error",
+					"success",
+					"gold",
+					"blue",
+					"#a77fd6",
+					"#5fb8c9",
+					"#b8bcc6",
+					"dim",
+					"#f08a8a",
+					"#94dcae",
+					"spark",
+					"#7fa6d4",
+					"#c3a3e6",
+					"#8ad2de",
+					"#f2f3f6"
+				]
 			}
 		},
 		"dark-sunset": {
@@ -4100,6 +5108,30 @@
 				"pageBg": "#120d18",
 				"cardBg": "#1c1424",
 				"infoBg": "#2d1f28"
+			},
+			"terminal": {
+				"background": "#120d18",
+				"foreground": "#eadcd8",
+				"chrome": "#0f0a14",
+				"widget": "#1c1424",
+				"ansi": [
+					"darkPurple",
+					"emberRed",
+					"#89d281",
+					"golden",
+					"#6d8fe0",
+					"magenta",
+					"#6cc5d0",
+					"#cfc0c8",
+					"#7a6aa8",
+					"coral",
+					"#b0e6a8",
+					"#ffd97a",
+					"#9bb3f0",
+					"softPink",
+					"#9adfe5",
+					"#fbf0ec"
+				]
 			}
 		},
 		"dark-swamp": {
@@ -4189,6 +5221,30 @@
 				"pageBg": "#080D0C",
 				"cardBg": "#111A18",
 				"infoBg": "#182522"
+			},
+			"terminal": {
+				"background": "#080d0c",
+				"foreground": "#d0dcd6",
+				"chrome": "#080d0c",
+				"widget": "bogGreen",
+				"ansi": [
+					"mossGray",
+					"errorRed",
+					"algaeGreen",
+					"fireflyGold",
+					"#5f93c9",
+					"#b583c9",
+					"#5ab6c0",
+					"#b3c4bb",
+					"dimMoss",
+					"#f09090",
+					"#7fdcaf",
+					"#f7d78b",
+					"#8ab4e0",
+					"#cfa6e0",
+					"#8ad3da",
+					"#e6efea"
+				]
 			}
 		},
 		"dark-synthwave": {
@@ -4291,6 +5347,30 @@
 				"pageBg": "#0c0c0c",
 				"cardBg": "#1a0e2e",
 				"infoBg": "#2a1342"
+			},
+			"terminal": {
+				"background": "darkBg",
+				"foreground": "chrome",
+				"chrome": "darkBg",
+				"widget": "darkPurpleBg",
+				"ansi": [
+					"deepPurple",
+					"hotPink",
+					"#2ee59d",
+					"gold",
+					"neonBlue",
+					"neonMagenta",
+					"#00d4e6",
+					"chrome",
+					"chromeDark",
+					"#ff6b9a",
+					"#72f1b8",
+					"#ffe66d",
+					"#4da6ff",
+					"vaporPink",
+					"neonCyan",
+					"#f4f4f8"
+				]
 			}
 		},
 		"dark-taiga": {
@@ -4381,6 +5461,30 @@
 				"pageBg": "#080C0A",
 				"cardBg": "#121A16",
 				"infoBg": "#1B2620"
+			},
+			"terminal": {
+				"background": "nightPine",
+				"foreground": "snowWhite",
+				"chrome": "#080c0a",
+				"widget": "deepPine",
+				"ansi": [
+					"spruce",
+					"errorRed",
+					"auroraGreen",
+					"emberAmber",
+					"#7c9fd4",
+					"#c08fc6",
+					"frostBlue",
+					"#b8c2bb",
+					"dimWolf",
+					"#f08c88",
+					"#93e0a8",
+					"#ead07f",
+					"#9db8e6",
+					"#d6aedb",
+					"#a3d2e0",
+					"#f5f9f5"
+				]
 			}
 		},
 		"dark-terminal": {
@@ -4475,6 +5579,30 @@
 				"pageBg": "#050505",
 				"cardBg": "#0a0a0a",
 				"infoBg": "#001100"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "gray",
+				"chrome": "#000000",
+				"widget": "selectedBg",
+				"ansi": [
+					"darkGray",
+					"#cd0000",
+					"#00cd00",
+					"#cdcd00",
+					"#3b6cff",
+					"#cd00cd",
+					"#00cdcd",
+					"#e5e5e5",
+					"#7f7f7f",
+					"red",
+					"green",
+					"yellow",
+					"#5c8cff",
+					"#ff00ff",
+					"#00ffff",
+					"#ffffff"
+				]
 			}
 		},
 		"dark-tokyo-night": {
@@ -4575,6 +5703,30 @@
 				"pageBg": "#16161e",
 				"cardBg": "#1a1b26",
 				"infoBg": "#2a2639"
+			},
+			"terminal": {
+				"background": "bg",
+				"foreground": "lightBlue",
+				"chrome": "bgDark",
+				"widget": "bgDark",
+				"ansi": [
+					"#15161e",
+					"red",
+					"green",
+					"yellow",
+					"blue",
+					"purple",
+					"cyan",
+					"fg",
+					"#5b6591",
+					"#ff899d",
+					"#9fe044",
+					"#faba4a",
+					"#8db0ff",
+					"#c7a9ff",
+					"#a4daff",
+					"lightBlue"
+				]
 			}
 		},
 		"dark-tundra": {
@@ -4665,6 +5817,30 @@
 				"pageBg": "#080B0E",
 				"cardBg": "#11171C",
 				"infoBg": "#172028"
+			},
+			"terminal": {
+				"background": "frostBlack",
+				"foreground": "iceWhite",
+				"chrome": "#080b0e",
+				"widget": "iceCave",
+				"ansi": [
+					"coldBorder",
+					"errorRed",
+					"successGreen",
+					"warningGold",
+					"#6c9fd6",
+					"#b08fd2",
+					"#5fbfcf",
+					"mutedIce",
+					"dimIce",
+					"#e48c8c",
+					"auroraGreen",
+					"#e4cb75",
+					"#93bbe8",
+					"#cbb0e6",
+					"#8bd6e2",
+					"#f3f6fa"
+				]
 			}
 		},
 		"dark-twilight": {
@@ -4755,6 +5931,30 @@
 				"pageBg": "#0f0e21",
 				"cardBg": "#17142c",
 				"infoBg": "#241a36"
+			},
+			"terminal": {
+				"background": "indigo",
+				"foreground": "#e2dcea",
+				"chrome": "#0f0e21",
+				"widget": "deepIndigo",
+				"ansi": [
+					"violet",
+					"error",
+					"success",
+					"#e8c76a",
+					"#7d8fe0",
+					"#c46cb4",
+					"teal",
+					"#b8b1c6",
+					"muted",
+					"#ee8a8c",
+					"#93d9ae",
+					"#f2dc94",
+					"#a3b0f0",
+					"#de9ad0",
+					"#7cc8ca",
+					"#f3effa"
+				]
 			}
 		},
 		"dark-volcanic": {
@@ -4845,6 +6045,30 @@
 				"pageBg": "#0B0706",
 				"cardBg": "#1A100E",
 				"infoBg": "#261513"
+			},
+			"terminal": {
+				"background": "basaltBlack",
+				"foreground": "#ebdfd8",
+				"chrome": "#0b0706",
+				"widget": "craterDark",
+				"ansi": [
+					"emberBorder",
+					"fireRed",
+					"mossGreen",
+					"sulfurYellow",
+					"obsidianBlue",
+					"#c97bb6",
+					"#5bb8b0",
+					"#c9bab1",
+					"ashGray",
+					"#ff8a80",
+					"#7dd9a8",
+					"#f8d97f",
+					"#93b2c6",
+					"#e0a3d0",
+					"#8ad4cc",
+					"#f6ece6"
+				]
 			}
 		},
 		"graphite": {
@@ -4936,6 +6160,30 @@
 				"pageBg": "#1c1e22",
 				"cardBg": "#22242a",
 				"infoBg": "#2a2d32"
+			},
+			"terminal": {
+				"background": "graphiteBase",
+				"foreground": "sharpContrast",
+				"chrome": "#18191c",
+				"widget": "#22242a",
+				"ansi": [
+					"pencilStroke",
+					"#d88989",
+					"#85a882",
+					"pencilYellow",
+					"#8aa4d0",
+					"#b897c6",
+					"#82b3b8",
+					"#c4c8d0",
+					"smudgeGray",
+					"#e8a8a8",
+					"#a8c6a4",
+					"#f6e08a",
+					"#adc1e2",
+					"#d2b5dd",
+					"#a6d0d4",
+					"paperWhite"
+				]
 			}
 		},
 		"light": {
@@ -5028,6 +6276,30 @@
 				"pageBg": "#f8f8f8",
 				"cardBg": "#ffffff",
 				"infoBg": "#fffae6"
+			},
+			"terminal": {
+				"background": "#f8f8f8",
+				"foreground": "#3b3b3b",
+				"chrome": "#f8f8f8",
+				"widget": "#ffffff",
+				"ansi": [
+					"#000000",
+					"#cd3131",
+					"#107c10",
+					"#919514",
+					"#0451a5",
+					"#bc05bc",
+					"#0598bc",
+					"#555555",
+					"#666666",
+					"#f14c4c",
+					"#09a60a",
+					"#919516",
+					"#3b8eea",
+					"#ce68ce",
+					"#1a9cba",
+					"#a5a5a5"
+				]
 			}
 		},
 		"light-arctic": {
@@ -5134,6 +6406,30 @@
 				"pageBg": "#FAFBFC",
 				"cardBg": "#FFFFFF",
 				"infoBg": "#F0F4F8"
+			},
+			"terminal": {
+				"background": "#fafbfc",
+				"foreground": "polar1",
+				"chrome": "snow2",
+				"widget": "snow0",
+				"ansi": [
+					"polar1",
+					"aurora0",
+					"#718a5a",
+					"#9e7f3f",
+					"frost3",
+					"#9c7896",
+					"#548b9a",
+					"#a5abb6",
+					"polar3",
+					"#d3737c",
+					"#7f9868",
+					"#aa8c4d",
+					"#7493b3",
+					"#ab85a4",
+					"#6c9897",
+					"snow2"
+				]
 			}
 		},
 		"light-aurora-day": {
@@ -5224,6 +6520,30 @@
 				"pageBg": "#fbfcfd",
 				"cardBg": "#ffffff",
 				"infoBg": "#eef4f4"
+			},
+			"terminal": {
+				"background": "arctic",
+				"foreground": "ink",
+				"chrome": "#f1f6f6",
+				"widget": "#ffffff",
+				"ansi": [
+					"ink",
+					"error",
+					"#259564",
+					"#a1800b",
+					"#4c88c3",
+					"#ba67a4",
+					"#2c9196",
+					"#a9b6b4",
+					"dim",
+					"#e36b72",
+					"#36a170",
+					"#ae8c22",
+					"#5894d1",
+					"#c974b2",
+					"#3c9da2",
+					"ice"
+				]
 			}
 		},
 		"light-canyon": {
@@ -5314,6 +6634,30 @@
 				"pageBg": "#F8F1EA",
 				"cardBg": "#FFF8F1",
 				"infoBg": "#EEDCCB"
+			},
+			"terminal": {
+				"background": "canyonBg",
+				"foreground": "#4a3b33",
+				"chrome": "#f2e8dd",
+				"widget": "canyonSurface",
+				"ansi": [
+					"#3d302a",
+					"errorRed",
+					"#68823d",
+					"#967507",
+					"#55749f",
+					"#9a5a85",
+					"riverTeal",
+					"#bba897",
+					"dimBrown",
+					"#d96859",
+					"#78934e",
+					"#a88525",
+					"#6c8cb8",
+					"#b774a0",
+					"#619194",
+					"canyonSurface"
+				]
 			}
 		},
 		"light-catppuccin": {
@@ -5419,6 +6763,30 @@
 				"pageBg": "base",
 				"cardBg": "mantle",
 				"infoBg": "surface0"
+			},
+			"terminal": {
+				"background": "base",
+				"foreground": "text",
+				"chrome": "mantle",
+				"widget": "mantle",
+				"ansi": [
+					"subtext1",
+					"red",
+					"#3f9e2b",
+					"#c17b19",
+					"blue",
+					"#e44fbc",
+					"teal",
+					"surface2",
+					"subtext0",
+					"red",
+					"#3f9e2b",
+					"#c17b19",
+					"blue",
+					"#e44fbc",
+					"teal",
+					"surface1"
+				]
 			}
 		},
 		"light-cirrus": {
@@ -5508,6 +6876,30 @@
 				"pageBg": "#fafbfd",
 				"cardBg": "#ffffff",
 				"infoBg": "#eef2f7"
+			},
+			"terminal": {
+				"background": "#fafbfd",
+				"foreground": "charcoal",
+				"chrome": "#eef2f7",
+				"widget": "#ffffff",
+				"ansi": [
+					"charcoal",
+					"error",
+					"#259162",
+					"#a57710",
+					"blue",
+					"#8e57a5",
+					"#278c97",
+					"silver",
+					"dim",
+					"#ed5f5e",
+					"#25a16d",
+					"#b9850e",
+					"#4992d9",
+					"#b476cf",
+					"#299ca9",
+					"mist"
+				]
 			}
 		},
 		"light-coral": {
@@ -5602,6 +6994,30 @@
 				"pageBg": "#fff8e1",
 				"cardBg": "#fff5ec",
 				"infoBg": "#f1f8e9"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "#37474f",
+				"chrome": "selectedBg",
+				"widget": "#ffffff",
+				"ansi": [
+					"#37474f",
+					"#d32f2f",
+					"#388e3c",
+					"#a57507",
+					"#1976d2",
+					"#8e24aa",
+					"#00838f",
+					"darkGray",
+					"gray",
+					"red",
+					"green",
+					"#b78207",
+					"blue",
+					"#ab47bc",
+					"#0097a7",
+					"#eceff1"
+				]
 			}
 		},
 		"light-cyberpunk": {
@@ -5697,6 +7113,30 @@
 				"pageBg": "offWhite",
 				"cardBg": "#FFFFFF",
 				"infoBg": "purpleTint"
+			},
+			"terminal": {
+				"background": "offWhite",
+				"foreground": "darkNavy",
+				"chrome": "lightGray",
+				"widget": "#ffffff",
+				"ansi": [
+					"darkNavy",
+					"#e3014c",
+					"#068f57",
+					"#957907",
+					"#055eff",
+					"#c900ba",
+					"#0188a0",
+					"lightGray",
+					"mediumGray",
+					"neonPink",
+					"#059e61",
+					"#a78702",
+					"#4886fe",
+					"neonMagenta",
+					"#0097b2",
+					"#ffffff"
+				]
 			}
 		},
 		"light-dawn": {
@@ -5786,6 +7226,30 @@
 				"pageBg": "#faf7f2",
 				"cardBg": "#ffffff",
 				"infoBg": "#f3ece2"
+			},
+			"terminal": {
+				"background": "#faf7f2",
+				"foreground": "ink",
+				"chrome": "#f3ece2",
+				"widget": "#ffffff",
+				"ansi": [
+					"ink",
+					"error",
+					"#278e62",
+					"#a57505",
+					"#5c7fa8",
+					"#b85c8b",
+					"#248b90",
+					"#ddd5ca",
+					"dim",
+					"#eb5c5c",
+					"success",
+					"#b78205",
+					"#678ebd",
+					"#d1699e",
+					"#249aa0",
+					"#f3ece2"
+				]
 			}
 		},
 		"light-dunes": {
@@ -5876,6 +7340,30 @@
 				"pageBg": "#FBF3E6",
 				"cardBg": "#FFF8ED",
 				"infoBg": "#F2E3CC"
+			},
+			"terminal": {
+				"background": "dunesBg",
+				"foreground": "#3b2f25",
+				"chrome": "dunesPanel",
+				"widget": "dunesSurface",
+				"ansi": [
+					"#3b2f25",
+					"errorRed",
+					"#728330",
+					"#a07407",
+					"#477a9f",
+					"#9a587f",
+					"#4e8581",
+					"dunesBorder",
+					"dimText",
+					"#dd6456",
+					"successGreen",
+					"#b28108",
+					"#568fb9",
+					"#bd719e",
+					"#569490",
+					"dunesSurface"
+				]
 			}
 		},
 		"light-eucalyptus": {
@@ -5970,6 +7458,30 @@
 				"pageBg": "#e0f7fa",
 				"cardBg": "#e6f5f3",
 				"infoBg": "#e8f5e9"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "gray",
+				"chrome": "customMsgBg",
+				"widget": "#ffffff",
+				"ansi": [
+					"gray",
+					"red",
+					"green",
+					"#a17206",
+					"#1565c0",
+					"#8e24aa",
+					"#00838f",
+					"darkGray",
+					"dimGray",
+					"#e53935",
+					"#388e3c",
+					"#b37f07",
+					"#1e88e5",
+					"#ab47bc",
+					"#0097a7",
+					"#eceff1"
+				]
 			}
 		},
 		"light-forest": {
@@ -6069,6 +7581,30 @@
 				"pageBg": "#f5f3ed",
 				"cardBg": "#ffffff",
 				"infoBg": "cream"
+			},
+			"terminal": {
+				"background": "#f5f3ed",
+				"foreground": "twilightGreen",
+				"chrome": "lightEarth",
+				"widget": "#ffffff",
+				"ansi": [
+					"twilightGreen",
+					"#b94834",
+					"fernGreen",
+					"#a07307",
+					"#47769d",
+					"#8b4a70",
+					"#418686",
+					"lichen",
+					"earthGray",
+					"#e16149",
+					"#669557",
+					"#b38000",
+					"#598eba",
+					"#bd719c",
+					"#479595",
+					"morningDew"
+				]
 			}
 		},
 		"light-frost": {
@@ -6163,6 +7699,30 @@
 				"pageBg": "#f1faff",
 				"cardBg": "#e6f7ff",
 				"infoBg": "#e8f5e9"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "#37474f",
+				"chrome": "selectedBg",
+				"widget": "#ffffff",
+				"ansi": [
+					"#37474f",
+					"#d32f2f",
+					"#388e3c",
+					"#a67601",
+					"#1976d2",
+					"#8e24aa",
+					"#00838f",
+					"darkGray",
+					"gray",
+					"#e53935",
+					"#43a047",
+					"#b78308",
+					"#0288d1",
+					"#ab47bc",
+					"#0097a7",
+					"#eceff1"
+				]
 			}
 		},
 		"light-github": {
@@ -6277,6 +7837,30 @@
 				"pageBg": "#f6f8fa",
 				"cardBg": "#ffffff",
 				"infoBg": "#fff8c5"
+			},
+			"terminal": {
+				"background": "bgDefault",
+				"foreground": "fgDefault",
+				"chrome": "bgMuted",
+				"widget": "bgDefault",
+				"ansi": [
+					"#24292f",
+					"danger",
+					"#116329",
+					"#4d2d00",
+					"accent",
+					"done",
+					"#1b7c83",
+					"#6e7781",
+					"#57606a",
+					"#a40e26",
+					"#1a7f37",
+					"#633c01",
+					"#218bff",
+					"#a475f9",
+					"#3192aa",
+					"lightGray"
+				]
 			}
 		},
 		"light-glacier": {
@@ -6367,6 +7951,30 @@
 				"pageBg": "#F2F7FA",
 				"cardBg": "#FAFDFF",
 				"infoBg": "#E6EFF4"
+			},
+			"terminal": {
+				"background": "glacierBg",
+				"foreground": "#1f303b",
+				"chrome": "glacierPanel",
+				"widget": "glacierSurface",
+				"ansi": [
+					"#1f303b",
+					"errorRed",
+					"#408c58",
+					"#a47405",
+					"crevasseBlue",
+					"#8e5b99",
+					"#238994",
+					"glacierBorder",
+					"dimText",
+					"#dd6660",
+					"#459b61",
+					"#b68105",
+					"frostBlue",
+					"#b076bd",
+					"#2499a5",
+					"glacierSurface"
+				]
 			}
 		},
 		"light-gruvbox": {
@@ -6474,6 +8082,30 @@
 				"pageBg": "bg0Hard",
 				"cardBg": "bg0",
 				"infoBg": "bg1"
+			},
+			"terminal": {
+				"background": "bg0",
+				"foreground": "fg1",
+				"chrome": "bg0Soft",
+				"widget": "bg1",
+				"ansi": [
+					"fg3",
+					"red",
+					"#908f19",
+					"#b5811c",
+					"blue",
+					"purple",
+					"#629764",
+					"fg4",
+					"gray",
+					"redBright",
+					"greenBright",
+					"yellowBright",
+					"blueBright",
+					"purpleBright",
+					"aquaBright",
+					"fg1"
+				]
 			}
 		},
 		"light-haze": {
@@ -6563,6 +8195,30 @@
 				"pageBg": "#fbf6ee",
 				"cardBg": "#ffffff",
 				"infoBg": "#f3e9dc"
+			},
+			"terminal": {
+				"background": "#fbf6ee",
+				"foreground": "ink",
+				"chrome": "#f2eadf",
+				"widget": "#ffffff",
+				"ansi": [
+					"ink",
+					"error",
+					"#3d8c5e",
+					"#a47505",
+					"#5c81a3",
+					"#a0557b",
+					"#34898d",
+					"#e3d8c9",
+					"dim",
+					"#e46161",
+					"success",
+					"#b68205",
+					"#668fb6",
+					"#c6709b",
+					"#38989d",
+					"#fffaf3"
+				]
 			}
 		},
 		"light-honeycomb": {
@@ -6657,6 +8313,30 @@
 				"pageBg": "#fffde7",
 				"cardBg": "#fff3e0",
 				"infoBg": "#f9fbe7"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "gray",
+				"chrome": "toolPendingBg",
+				"widget": "#ffffff",
+				"ansi": [
+					"#4e342e",
+					"red",
+					"green",
+					"#ab7702",
+					"#1976d2",
+					"#8e24aa",
+					"#00838f",
+					"#d7ccc8",
+					"dimGray",
+					"#e53935",
+					"#43a047",
+					"#bd8409",
+					"#1e88e5",
+					"#ab47bc",
+					"cyan",
+					"#efebe9"
+				]
 			}
 		},
 		"light-lagoon": {
@@ -6747,6 +8427,30 @@
 				"pageBg": "#EEF6F8",
 				"cardBg": "#F7FBFD",
 				"infoBg": "#DDEBF0"
+			},
+			"terminal": {
+				"background": "lagoonBg",
+				"foreground": "#24434f",
+				"chrome": "sandMist",
+				"widget": "lagoonSurface",
+				"ansi": [
+					"#2b4450",
+					"errorRed",
+					"#25815f",
+					"#986a11",
+					"turquoise",
+					"#9253a0",
+					"#1a7f7a",
+					"#b8cbd3",
+					"mutedText",
+					"coral",
+					"#409875",
+					"#b57e0b",
+					"#3591bf",
+					"#b46ec0",
+					"#399690",
+					"lagoonElevated"
+				]
 			}
 		},
 		"light-lavender": {
@@ -6841,6 +8545,30 @@
 				"pageBg": "#f3e5f5",
 				"cardBg": "#f2eff9",
 				"infoBg": "#e8f5e9"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "#311b92",
+				"chrome": "selectedBg",
+				"widget": "toolPendingBg",
+				"ansi": [
+					"#3a2d55",
+					"#e13532",
+					"#2e8533",
+					"#916c03",
+					"#1774d0",
+					"#8e24aa",
+					"#13818c",
+					"darkGray",
+					"#6f6480",
+					"#e44947",
+					"#35933b",
+					"#a27a13",
+					"#1683e0",
+					"#ab47bc",
+					"#088e9f",
+					"selectedBg"
+				]
 			}
 		},
 		"light-meadow": {
@@ -6931,6 +8659,30 @@
 				"pageBg": "#F3F7F1",
 				"cardBg": "#FAFDF8",
 				"infoBg": "#E8EFE4"
+			},
+			"terminal": {
+				"background": "meadowBg",
+				"foreground": "#2f3a30",
+				"chrome": "meadowPanel",
+				"widget": "meadowSurface",
+				"ansi": [
+					"#2a332b",
+					"errorRed",
+					"grassGreen",
+					"#9c6c06",
+					"#3f6fa8",
+					"wildflowerPurple",
+					"skyTeal",
+					"meadowBorder",
+					"mutedText",
+					"#d06a5e",
+					"#4d9859",
+					"#b67f0f",
+					"#4f86c6",
+					"#9a6fcf",
+					"#3d968e",
+					"meadowPanel"
+				]
 			}
 		},
 		"light-mint": {
@@ -7025,6 +8777,30 @@
 				"pageBg": "#f0fdfa",
 				"cardBg": "#e6f7f5",
 				"infoBg": "#e0f5e8"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "#2f3d3b",
+				"chrome": "selectedBg",
+				"widget": "#ffffff",
+				"ansi": [
+					"#36403f",
+					"#be4e4f",
+					"#288653",
+					"#997010",
+					"#3a76a7",
+					"#9932cc",
+					"#0d837d",
+					"darkGray",
+					"#778180",
+					"red",
+					"#21a05f",
+					"#b18516",
+					"blue",
+					"#ba55d3",
+					"#009d95",
+					"selectedBg"
+				]
 			}
 		},
 		"light-monochrome": {
@@ -7125,6 +8901,30 @@
 				"pageBg": "#fafafa",
 				"cardBg": "white",
 				"infoBg": "gray50"
+			},
+			"terminal": {
+				"background": "bgToolSuccess",
+				"foreground": "gray900",
+				"chrome": "gray50",
+				"widget": "white",
+				"ansi": [
+					"gray800",
+					"#a75b5a",
+					"#4f7c58",
+					"#866e3b",
+					"#54739d",
+					"#8b658d",
+					"#2e7c80",
+					"gray200",
+					"gray500",
+					"#c8716c",
+					"#519962",
+					"#a98430",
+					"accent",
+					"#af76b2",
+					"#06999f",
+					"gray100"
+				]
 			}
 		},
 		"light-ocean": {
@@ -7223,6 +9023,30 @@
 				"pageBg": "lightSand",
 				"cardBg": "#ffffff",
 				"infoBg": "foam"
+			},
+			"terminal": {
+				"background": "lightSand",
+				"foreground": "#37474f",
+				"chrome": "sand",
+				"widget": "#ffffff",
+				"ansi": [
+					"#263238",
+					"#c94a40",
+					"#2e7d5b",
+					"#9b6c11",
+					"#0277bd",
+					"#8e4f9e",
+					"oceanDeep",
+					"shell",
+					"driftwood",
+					"#d8685f",
+					"#3c9670",
+					"#b48115",
+					"oceanTeal",
+					"#b06ab8",
+					"#389899",
+					"foam"
+				]
 			}
 		},
 		"light-one": {
@@ -7321,6 +9145,30 @@
 				"pageBg": "bg",
 				"cardBg": "#FFFFFF",
 				"infoBg": "#FFFAE6"
+			},
+			"terminal": {
+				"background": "bg",
+				"foreground": "#383a42",
+				"chrome": "#eaeaeb",
+				"widget": "#eaeaeb",
+				"ansi": [
+					"#383a42",
+					"red",
+					"green",
+					"orange",
+					"blue",
+					"purple",
+					"cyan",
+					"mono3",
+					"mono2",
+					"#ca1243",
+					"green",
+					"#986801",
+					"blue",
+					"purple",
+					"#0997b3",
+					"bg"
+				]
 			}
 		},
 		"light-opal": {
@@ -7411,6 +9259,30 @@
 				"pageBg": "#fbfaf9",
 				"cardBg": "#ffffff",
 				"infoBg": "#f2eeed"
+			},
+			"terminal": {
+				"background": "#fbfaf9",
+				"foreground": "ink",
+				"chrome": "opal",
+				"widget": "#ffffff",
+				"ansi": [
+					"ink",
+					"#c1535a",
+					"#258560",
+					"#9f6d01",
+					"#5978a7",
+					"#a95a98",
+					"#2f8090",
+					"pearl",
+					"dim",
+					"#d0666d",
+					"#5d9783",
+					"#b58228",
+					"#6e8ebf",
+					"#bb74b0",
+					"#5296a1",
+					"#efeceb"
+				]
 			}
 		},
 		"light-orchard": {
@@ -7501,6 +9373,30 @@
 				"pageBg": "#F7F2E8",
 				"cardBg": "#FFF9F0",
 				"infoBg": "#F2E8D9"
+			},
+			"terminal": {
+				"background": "orchardBg",
+				"foreground": "#3f3326",
+				"chrome": "orchardElevated",
+				"widget": "orchardSurface",
+				"ansi": [
+					"#3f3326",
+					"errorRed",
+					"#487e1e",
+					"#96690f",
+					"#4a6fa5",
+					"#af5476",
+					"#307c78",
+					"orchardBorder",
+					"#90806e",
+					"#d0604f",
+					"#5c9436",
+					"#af7c19",
+					"#5f87c0",
+					"#c6698a",
+					"#3e938c",
+					"orchardElevated"
+				]
 			}
 		},
 		"light-paper": {
@@ -7595,6 +9491,30 @@
 				"pageBg": "#f6f0e4",
 				"cardBg": "#f2ecdf",
 				"infoBg": "#e8f0e0"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "gray",
+				"chrome": "selectedBg",
+				"widget": "toolPendingBg",
+				"ansi": [
+					"#000000",
+					"red",
+					"green",
+					"#a68101",
+					"blue",
+					"#8959a8",
+					"#39949a",
+					"#bfbfbf",
+					"#848582",
+					"red",
+					"green",
+					"#a68101",
+					"blue",
+					"#8959a8",
+					"#39949a",
+					"#ffffff"
+				]
 			}
 		},
 		"light-poimandres": {
@@ -7710,6 +9630,30 @@
 				"pageBg": "poimandresOffWhite",
 				"cardBg": "poimandresBluishGrayBrighter",
 				"infoBg": "poimandresFocus"
+			},
+			"terminal": {
+				"background": "poimandresBg",
+				"foreground": "poimandresBluishGray",
+				"chrome": "poimandresMediumBg",
+				"widget": "poimandresWhite",
+				"ansi": [
+					"poimandresFocus",
+					"#bc3f53",
+					"#12836b",
+					"#90700f",
+					"#346ba6",
+					"#b04a80",
+					"#097e81",
+					"poimandresGray",
+					"poimandresDarkerGray",
+					"#d45d6b",
+					"#17957f",
+					"#a27e0b",
+					"#4f84ba",
+					"#c76298",
+					"#059395",
+					"poimandresWhite"
+				]
 			}
 		},
 		"light-prism": {
@@ -7799,6 +9743,30 @@
 				"pageBg": "#ffffff",
 				"cardBg": "#fbfbff",
 				"infoBg": "#f4f6fb"
+			},
+			"terminal": {
+				"background": "white",
+				"foreground": "#1f2937",
+				"chrome": "#f4f6fb",
+				"widget": "#fbfbff",
+				"ansi": [
+					"#374151",
+					"#dc2626",
+					"#15803d",
+					"#a16207",
+					"#2563eb",
+					"#c026d3",
+					"#0e7490",
+					"#d1d5db",
+					"dim",
+					"red",
+					"#16a34a",
+					"#c0830c",
+					"blue",
+					"#d946ef",
+					"#0891b2",
+					"#e5e7eb"
+				]
 			}
 		},
 		"light-retro": {
@@ -7896,6 +9864,30 @@
 				"pageBg": "paper",
 				"cardBg": "#ffffff",
 				"infoBg": "greenBar"
+			},
+			"terminal": {
+				"background": "paper",
+				"foreground": "printBlack",
+				"chrome": "paperHighlight",
+				"widget": "#fbf9f3",
+				"ansi": [
+					"printBlack",
+					"vintageRed",
+					"dotMatrixGreen",
+					"#9d7206",
+					"vintageBlue",
+					"#973787",
+					"#02787d",
+					"paperShadow",
+					"fadedInk",
+					"#e64343",
+					"#039c45",
+					"#ac8103",
+					"#427fd8",
+					"#be4daa",
+					"#09959b",
+					"#fbf9f3"
+				]
 			}
 		},
 		"light-sand": {
@@ -7990,6 +9982,30 @@
 				"pageBg": "#fffaf0",
 				"cardBg": "#fbf7f0",
 				"infoBg": "#f1f8e9"
+			},
+			"terminal": {
+				"background": "userMsgBg",
+				"foreground": "#3e2723",
+				"chrome": "customMsgBg",
+				"widget": "#ffffff",
+				"ansi": [
+					"#3e2723",
+					"red",
+					"green",
+					"#a17904",
+					"blue",
+					"#922492",
+					"cyan",
+					"darkGray",
+					"dimGray",
+					"#e53935",
+					"#43a047",
+					"#af8808",
+					"#1e88e5",
+					"#ba3bb4",
+					"#0097a7",
+					"toolPendingBg"
+				]
 			}
 		},
 		"light-savanna": {
@@ -8080,6 +10096,30 @@
 				"pageBg": "#F8F1E6",
 				"cardBg": "#FFF7EC",
 				"infoBg": "#F1E6D2"
+			},
+			"terminal": {
+				"background": "savannaBg",
+				"foreground": "#3d3226",
+				"chrome": "savannaPanel",
+				"widget": "savannaSurface",
+				"ansi": [
+					"#3d3226",
+					"errorRed",
+					"acaciaGreen",
+					"#a4802b",
+					"#446b9c",
+					"#944d77",
+					"riverBlue",
+					"savannaBorder",
+					"#988570",
+					"#db4241",
+					"#4e982e",
+					"#a98302",
+					"#5182c1",
+					"#b55d92",
+					"#4493a1",
+					"savannaSurface"
+				]
 			}
 		},
 		"light-solarized": {
@@ -8181,6 +10221,30 @@
 				"pageBg": "base3",
 				"cardBg": "#ffffff",
 				"infoBg": "base2"
+			},
+			"terminal": {
+				"background": "base3",
+				"foreground": "#5f747c",
+				"chrome": "base2",
+				"widget": "base2",
+				"ansi": [
+					"base02",
+					"red",
+					"#849800",
+					"#b48800",
+					"blue",
+					"magenta",
+					"#299e95",
+					"base2",
+					"base03",
+					"orange",
+					"base01",
+					"base00",
+					"#819294",
+					"violet",
+					"#829292",
+					"base3"
+				]
 			}
 		},
 		"light-soleil": {
@@ -8270,6 +10334,30 @@
 				"pageBg": "#fbf7ef",
 				"cardBg": "#ffffff",
 				"infoBg": "#f2e8d9"
+			},
+			"terminal": {
+				"background": "#fbf7ef",
+				"foreground": "ink",
+				"chrome": "sand",
+				"widget": "#ffffff",
+				"ansi": [
+					"ink",
+					"error",
+					"olive",
+					"#996f18",
+					"sea",
+					"#984979",
+					"#2e8383",
+					"#d7cfc1",
+					"dim",
+					"#de4f46",
+					"success",
+					"#b38325",
+					"#3e85c4",
+					"#b95a93",
+					"#379999",
+					"#ffffff"
+				]
 			}
 		},
 		"light-sunset": {
@@ -8368,6 +10456,30 @@
 				"pageBg": "#fffcf5",
 				"cardBg": "#ffffff",
 				"infoBg": "#fff8ed"
+			},
+			"terminal": {
+				"background": "#fffcf5",
+				"foreground": "#4a3830",
+				"chrome": "cream",
+				"widget": "#ffffff",
+				"ansi": [
+					"#4a3830",
+					"#c75d4f",
+					"#577e41",
+					"#a17924",
+					"#4c67a3",
+					"#8f4d89",
+					"#2d8387",
+					"lightWarm",
+					"mediumWarm",
+					"#e76250",
+					"#619d4c",
+					"#b6863b",
+					"#5d7dc8",
+					"#b761b1",
+					"#399ca1",
+					"cream"
+				]
 			}
 		},
 		"light-synthwave": {
@@ -8465,6 +10577,30 @@
 				"pageBg": "#fef6ff",
 				"cardBg": "#fff0fa",
 				"infoBg": "#fffae6"
+			},
+			"terminal": {
+				"background": "paleBackground",
+				"foreground": "#3b2a55",
+				"chrome": "cardBg",
+				"widget": "#ffffff",
+				"ansi": [
+					"#3b2a55",
+					"#d00159",
+					"#068854",
+					"#a57305",
+					"#3f4add",
+					"#d001dc",
+					"#0282a2",
+					"lightGray",
+					"mediumGray",
+					"#fa2564",
+					"#02a164",
+					"#ad8604",
+					"#4e73f6",
+					"#e357b4",
+					"#0698bd",
+					"cardBg"
+				]
 			}
 		},
 		"light-tokyo-night": {
@@ -8575,6 +10711,30 @@
 				"pageBg": "bg",
 				"cardBg": "bgDark",
 				"infoBg": "bgHighlight"
+			},
+			"terminal": {
+				"background": "bg",
+				"foreground": "fg",
+				"chrome": "bgDark",
+				"widget": "#e9e9ed",
+				"ansi": [
+					"#63656a",
+					"red",
+					"green",
+					"warning",
+					"blue",
+					"magenta",
+					"cyan",
+					"fgDark",
+					"#777eab",
+					"#ff0c47",
+					"#5c8524",
+					"#a27629",
+					"#1e7cff",
+					"#9f5aff",
+					"#007ea8",
+					"fg"
+				]
 			}
 		},
 		"light-wetland": {
@@ -8665,6 +10825,30 @@
 				"pageBg": "#F1F5F3",
 				"cardBg": "#F8FBF9",
 				"infoBg": "#E6EEEA"
+			},
+			"terminal": {
+				"background": "wetlandBg",
+				"foreground": "#2c3a34",
+				"chrome": "wetlandElevated",
+				"widget": "wetlandSurface",
+				"ansi": [
+					"#2c3a34",
+					"errorRed",
+					"#317a45",
+					"#95761a",
+					"heronBlue",
+					"#884b75",
+					"#2e7c7c",
+					"wetlandBorder",
+					"dimText",
+					"#e24947",
+					"#4b9767",
+					"#a88424",
+					"#4c83c0",
+					"#af6297",
+					"#3b9696",
+					"wetlandSurface"
+				]
 			}
 		},
 		"light-zenith": {
@@ -8753,6 +10937,30 @@
 				"pageBg": "#ffffff",
 				"cardBg": "#fbfcff",
 				"infoBg": "#f1f4f9"
+			},
+			"terminal": {
+				"background": "#ffffff",
+				"foreground": "ink",
+				"chrome": "paper",
+				"widget": "#ffffff",
+				"ansi": [
+					"ink",
+					"error",
+					"#21834f",
+					"#a1790c",
+					"blue",
+					"#8c3f91",
+					"#1c7e92",
+					"silver",
+					"dim",
+					"#db4241",
+					"success",
+					"#b68902",
+					"#4081d2",
+					"#ae59b4",
+					"#209dbc",
+					"paper"
+				]
 			}
 		},
 		"limestone": {
@@ -8846,6 +11054,30 @@
 				"pageBg": "#f5f1e8",
 				"cardBg": "#fcfaf5",
 				"infoBg": "#f0ece0"
+			},
+			"terminal": {
+				"background": "#f5f1e8",
+				"foreground": "darkEarth",
+				"chrome": "customMsgBg",
+				"widget": "#fcfaf5",
+				"ansi": [
+					"darkEarth",
+					"#a85840",
+					"#577249",
+					"#937636",
+					"#43668a",
+					"#84506e",
+					"#3b7474",
+					"sediment",
+					"#8c8c7c",
+					"#bf5542",
+					"sage",
+					"#a6832e",
+					"#4f7eae",
+					"#a46188",
+					"#488d8d",
+					"#fcfaf5"
+				]
 			}
 		},
 		"mahogany": {
@@ -8942,6 +11174,30 @@
 				"pageBg": "#181210",
 				"cardBg": "#1f1914",
 				"infoBg": "#2a221d"
+			},
+			"terminal": {
+				"background": "woodBase",
+				"foreground": "cream",
+				"chrome": "#120d0b",
+				"widget": "userMsgBg",
+				"ansi": [
+					"grain",
+					"#ba5e6a",
+					"#7b8e6e",
+					"brass",
+					"#698eb3",
+					"#b37598",
+					"#609894",
+					"mutedCream",
+					"dimCream",
+					"#da6a76",
+					"#92b074",
+					"#e2c06d",
+					"#89afd6",
+					"#d494b8",
+					"#8ac4c0",
+					"cream"
+				]
 			}
 		},
 		"marble": {
@@ -9034,6 +11290,30 @@
 				"pageBg": "#f9f7f5",
 				"cardBg": "#ffffff",
 				"infoBg": "#f2efec"
+			},
+			"terminal": {
+				"background": "carraraWhite",
+				"foreground": "carvedBlack",
+				"chrome": "userMsgBg",
+				"widget": "#ffffff",
+				"ansi": [
+					"carvedBlack",
+					"burgundy",
+					"forestGreen",
+					"#8d702f",
+					"#385984",
+					"#7f486e",
+					"#356e71",
+					"marbleVein",
+					"warmGray",
+					"#bc4852",
+					"#5d8754",
+					"#ab8632",
+					"#4a76ae",
+					"#9f5989",
+					"#42878b",
+					"#ffffff"
+				]
 			}
 		},
 		"obsidian": {
@@ -9124,6 +11404,30 @@
 				"pageBg": "black",
 				"cardBg": "glass",
 				"infoBg": "smoke"
+			},
+			"terminal": {
+				"background": "black",
+				"foreground": "silver",
+				"chrome": "#070706",
+				"widget": "glass",
+				"ansi": [
+					"#4a4642",
+					"crimson",
+					"jade",
+					"gold",
+					"#68a5ff",
+					"violet",
+					"#43dbea",
+					"#b8b4af",
+					"#6e6960",
+					"#fe8e98",
+					"#93f7c3",
+					"#ffe294",
+					"#96c0fe",
+					"prism",
+					"#87f2fe",
+					"pearl"
+				]
 			}
 		},
 		"onyx": {
@@ -9214,6 +11518,30 @@
 				"pageBg": "stone",
 				"cardBg": "band1",
 				"infoBg": "band2"
+			},
+			"terminal": {
+				"background": "stone",
+				"foreground": "cream",
+				"chrome": "#0a0a0e",
+				"widget": "band1",
+				"ansi": [
+					"#4c4c55",
+					"ruby",
+					"emerald",
+					"vein",
+					"#78a3cf",
+					"#c57fa6",
+					"#74b9b8",
+					"warmGray",
+					"#6a6760",
+					"#f29797",
+					"#8ed09c",
+					"#f2cc7a",
+					"#a1c1e4",
+					"#dda3c3",
+					"#9dd7d7",
+					"#faf7f2"
+				]
 			}
 		},
 		"pearl": {
@@ -9306,6 +11634,30 @@
 				"pageBg": "#f9f9fc",
 				"cardBg": "#ffffff",
 				"infoBg": "#f8f4fc"
+			},
+			"terminal": {
+				"background": "#f9f9fc",
+				"foreground": "deepOyster",
+				"chrome": "userMsgBg",
+				"widget": "#ffffff",
+				"ansi": [
+					"deepOyster",
+					"#a06060",
+					"#608060",
+					"#a08050",
+					"#6070a0",
+					"#805070",
+					"#508080",
+					"#a09ca8",
+					"#807880",
+					"#b87070",
+					"#709070",
+					"#aa8b56",
+					"oysterBlue",
+					"#a06090",
+					"#609494",
+					"shellLayer"
+				]
 			}
 		},
 		"porcelain": {
@@ -9396,6 +11748,30 @@
 				"pageBg": "porcelainWhite",
 				"cardBg": "#ffffff",
 				"infoBg": "paleBlue"
+			},
+			"terminal": {
+				"background": "porcelainWhite",
+				"foreground": "cobaltBlack",
+				"chrome": "paleBlue",
+				"widget": "#ffffff",
+				"ansi": [
+					"cobaltBlack",
+					"crimsonRed",
+					"#507050",
+					"darkGold",
+					"wedgwoodBlue",
+					"#864a81",
+					"#2f757c",
+					"mutedBlue",
+					"#606870",
+					"#d8625c",
+					"#69926a",
+					"#ab8b3c",
+					"softBlue",
+					"#a5679f",
+					"#4b8f97",
+					"delicateGray"
+				]
 			}
 		},
 		"quartz": {
@@ -9491,6 +11867,30 @@
 				"pageBg": "#fbf7f9",
 				"cardBg": "#ffffff",
 				"infoBg": "#faf5f7"
+			},
+			"terminal": {
+				"background": "#fbf7f9",
+				"foreground": "deepRoseGray",
+				"chrome": "palePink",
+				"widget": "#ffffff",
+				"ansi": [
+					"deepRoseGray",
+					"roseRed",
+					"#5f875f",
+					"#9e7943",
+					"#5174a0",
+					"#924b84",
+					"#41797c",
+					"lavenderGray",
+					"#816f76",
+					"#d66f71",
+					"#6f9a6e",
+					"#ae8953",
+					"#6a8bb6",
+					"#a8669a",
+					"#589194",
+					"softRose"
+				]
 			}
 		},
 		"sandstone": {
@@ -9585,6 +11985,30 @@
 				"pageBg": "#f5ede3",
 				"cardBg": "#faf6f0",
 				"infoBg": "#f0e6d8"
+			},
+			"terminal": {
+				"background": "sand",
+				"foreground": "shadow",
+				"chrome": "#ebe0d0",
+				"widget": "#faf6f0",
+				"ansi": [
+					"shadow",
+					"#ac473a",
+					"sage",
+					"#9d712d",
+					"#4e6c8b",
+					"#854e73",
+					"#3b7477",
+					"#a89888",
+					"mediumGray",
+					"#c96152",
+					"olive",
+					"#ac803e",
+					"#6583a3",
+					"#9e658b",
+					"#528b8e",
+					"erosion"
+				]
 			}
 		},
 		"titanium": {
@@ -9674,6 +12098,30 @@
 				"pageBg": "brushedTitanium",
 				"cardBg": "darkTitanium",
 				"infoBg": "subtleGray"
+			},
+			"terminal": {
+				"background": "brushedTitanium",
+				"foreground": "brightAluminum",
+				"chrome": "darkTitanium",
+				"widget": "#1c2029",
+				"ansi": [
+					"#3b424d",
+					"alertRed",
+					"readoutGreen",
+					"#f0c040",
+					"electricBlue",
+					"#d06fed",
+					"#13d1cd",
+					"#c3c9d3",
+					"#6b7280",
+					"#ff7b86",
+					"#6bffb0",
+					"#fddb72",
+					"#6ec9ff",
+					"#e69dfc",
+					"#75efea",
+					"#f7f9fc"
+				]
 			}
 		}
 	}

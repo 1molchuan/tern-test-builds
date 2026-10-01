@@ -1,6 +1,6 @@
 /* Studio (html.lay-studio, Layout::Studio).
-   The whole window is one tinted surface: #panel (with the theme's wash)
-   runs under a 38px titlebar holding the session button, the tabs as
+   The whole window is one surface: #panel runs under a 38px titlebar
+   holding the session button, the tabs as
    pills (the active one softly filled, the rest plain text between
    hairlines, shrinking evenly and scrolling past their minimum) and a
    `+` at the far right. Every pane has a slim header, even alone: a
@@ -16,8 +16,8 @@
    the inbox opens from its shortcut or the palette). Motion (tabbar.rs,
    stage.rs): the fill glides to a new tab as a .tb-pill, panes slide in
    and give way. Overlays (the ⌘K palette and pickers, omp's picker
-   sheets, popovers and panels) speak the same language: glass carrying
-   the window's wash, the search a soft pill, the selection the active
+   sheets, popovers and panels) speak the same language: the theme's
+   glass, the search a soft pill, the selection the active
    tab's tinted pill (no edge bar), controls and tags as pills. The inbox,
    peek, rename, kit menus and the hosts popover and dialog follow; the
    theme picker (its live preview must read untinted) and the find bar
@@ -26,7 +26,7 @@
 .tn-glyph,.tn-hb.tn-split,.tn-vt-gear{display:none}
 .tn-vt-q{flex:1;min-width:0;height:100%;display:flex;align-items:center;gap:8px}
 
-/* ---------- the window: one tinted surface under the titlebar */
+/* ---------- the window: one surface under the titlebar */
 html.lay-studio #panel{top:0}
 html.lay-studio .tn-stage{top:38px}
 
@@ -127,11 +127,9 @@ html.lay-studio .tn-vt-gear:hover{color:var(--t1);background:var(--l1)}
 html.lay-studio .tn-vt-find .tn-vt-gear .ico{width:15px;height:15px}
 html.lay-studio .tn-vt-q{padding:0 10px;border-radius:999px;background:var(--l1)}
 
-/* ---------- overlays: glass that carries the wash, pills, tinted selection */
+/* ---------- overlays: the theme's glass, pills, tinted selection */
 html.lay-studio .tn-cmdk,html.lay-studio .pk-sheet,html.lay-studio .sf-ov-card,
-html.lay-studio .tn-ib,html.lay-studio .tn-hp,html.lay-studio .tn-hd,html.lay-studio .pop{
-  background:radial-gradient(560px 360px at 0% 0%,rgba(var(--tn-wash-a-rgb),.1),rgba(var(--tn-wash-a-rgb),0) 70%),
-    radial-gradient(520px 360px at 100% 100%,rgba(var(--tn-wash-b-rgb),.06),rgba(var(--tn-wash-b-rgb),0) 70%),var(--pop-bg)}
+html.lay-studio .tn-ib,html.lay-studio .tn-hp,html.lay-studio .tn-hd,html.lay-studio .pop{background:var(--pop-bg)}
 html.lay-studio .tn-cmdk,html.lay-studio .pk-sheet,html.lay-studio .tn-hd{border-radius:16px}
 html.lay-studio .pop{border-radius:14px}
 html.lay-studio .sf-ov-card,html.lay-studio .sf-overlay[data-role="omp.autocomplete"] .sf-ov-card{border-radius:14px}

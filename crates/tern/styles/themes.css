@@ -1,8 +1,9 @@
 /* Themes (src/themes.rs): the root element carries the applied variant's
    tokens (kit colours outright, the grid's --tv and --ansi colours, and
    the --tn channels) and html.tn-themed turns the channels into glass-aware kit
-   surfaces and lines. The wash behind the terminal, the retint cross-fade
-   and the theme picker live here too. */
+   surfaces and lines. The terminal sits on the theme's background as is: no
+   accent glow behind it. The retint cross-fade and the theme picker live
+   here too. */
 
 /* ---------- tokens from the channels */
 html.tn-themed{
@@ -21,15 +22,8 @@ html.tn-themed[data-theme=dark]{--topbar-bg:rgba(var(--tn-page-rgb),.56);--tv-se
    the appearance) */
 html.tn-themed.glass{--page:rgba(var(--tn-page-rgb),var(--tn-page-a));--topbar-bg:transparent;--panel:rgba(var(--tn-panel-rgb),var(--tn-panel-a))}
 html.tn-themed .tn-cmdk{background:rgba(var(--tn-pop-rgb),.9)}
-
-/* ---------- the wash: two soft glows of the theme behind the terminal */
-html.tn-themed #panel::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
-  background:radial-gradient(900px 620px at 0% 0%,rgba(var(--tn-wash-a-rgb),.11),rgba(var(--tn-wash-a-rgb),0) 68%),
-    radial-gradient(1100px 760px at 100% 100%,rgba(var(--tn-wash-b-rgb),.09),rgba(var(--tn-wash-b-rgb),0) 64%)}
-html.tn-themed[data-theme=dark] #panel::before{
-  background:radial-gradient(900px 620px at 0% 0%,rgba(var(--tn-wash-a-rgb),.08),rgba(var(--tn-wash-a-rgb),0) 68%),
-    radial-gradient(1100px 760px at 100% 100%,rgba(var(--tn-wash-b-rgb),.07),rgba(var(--tn-wash-b-rgb),0) 64%)}
-html.lay-tiles.tn-themed #panel::before{border-radius:0}
+/* the kit's blue ambient glow is its own brand, not the theme's */
+html.tn-themed #ambient{display:none}
 
 /* ---------- retint: a short cross-fade of the chrome when the theme or
    appearance changes (the class is only set when motion is allowed) */

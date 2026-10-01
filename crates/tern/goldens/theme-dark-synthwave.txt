@@ -1,4 +1,4 @@
-# omp's dark-synthwave theme: terminal colours grown from its tokens, the chrome tint and the wash behind the panes.
+# omp's dark-synthwave theme: terminal colours grown from its tokens on its own background, and the chrome tint.
 # The dark shot shows it; the light shot keeps omp's default light theme (a dark choice never leaks into light).
 theme "dark-synthwave"
 ready

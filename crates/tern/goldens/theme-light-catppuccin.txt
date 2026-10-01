@@ -1,4 +1,4 @@
-# omp's light-catppuccin theme: terminal colours grown from its tokens, the chrome tint and the wash behind the panes.
+# omp's light-catppuccin theme: ported from Catppuccin Latte (its `terminal` section), its background, chrome tint and terminal palette.
 # The light shot shows it; the dark shot keeps omp's default dark theme (a light choice never leaks into dark).
 theme "light-catppuccin"
 ready

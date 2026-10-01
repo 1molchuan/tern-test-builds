@@ -24,10 +24,14 @@
 //! theme's colours nearest those hues), every text colour relit until it
 //! reads on the background.
 //!
+//! A theme may name the terminal it was made for in its `terminal` section
+//! (background, text, chrome, widgets, ANSI table: omp's ports of known
+//! schemes do); what it names wins over what [`derive`] would grow.
+//!
 //! The view applies a variant as custom properties on the root element
 //! ([`Variant::tokens`]); `styles/themes.css` turns the `--tn-*` channels
-//! into the kit tokens (glass-aware) and paints the wash. Programs see the
-//! same colours through `crate::profile::theme` (OSC 4/10/11/12 answers).
+//! into the kit tokens (glass-aware). Programs see the same colours
+//! through `crate::profile::theme` (OSC 4/10/11/12 answers).
 
 use std::{
 	collections::BTreeMap,
@@ -91,6 +95,9 @@ pub struct Chrome {
 	pub card:       Rgb8,
 	/// `--raise`: recessed fills.
 	pub raise:      Rgb8,
+	/// `--code-bg` and `--tbl-head`: code blocks, source cards and table
+	/// heads, a step off the background.
+	pub code:       Rgb8,
 	/// Glass popovers, the palette and the picker (`--pop-bg`, translucent).
 	pub pop:        Rgb8,
 	/// `--t1`: primary chrome text; the `--l*` lines derive from it.
@@ -104,7 +111,8 @@ pub struct Chrome {
 	pub accent_ink: Rgb8,
 	/// `--a1`, `--a2`: the brand gradient's two stops.
 	pub grad:       [Rgb8; 2],
-	/// The two glows of the wash behind the terminal.
+	/// The theme's two hues (accent, then its second): studio's tinted
+	/// pills, the selection gradient and the screenshot backdrop.
 	pub wash:       [Rgb8; 2],
 	/// `--ok`, `--bad`, `--warn`: omp's `success`, `error` and `warning`.
 	pub status:     [Rgb8; 3],
@@ -449,7 +457,8 @@ impl Themes {
 			.iter()
 			.map(|(k, v)| (k.clone(), Value::String(v.clone())))
 			.partition(|(k, _)| matches!(k.as_str(), "pageBg" | "cardBg" | "infoBg"));
-		let (dark, variant) = derive(&Json { vars: BTreeMap::new(), colors, export });
+		let json = Json { vars: BTreeMap::new(), colors, export, terminal: Terminal::default() };
+		let (dark, variant) = derive(&json);
 		self
 			.list
 			.push(Theme { name: name.to_owned(), dark, variant, path: None });
@@ -615,12 +624,35 @@ fn choice(yaml: &str, themes: &[Theme]) -> Option<Choice> {
 struct Json {
 	/// Named colours the tokens may refer to.
 	#[serde(default)]
-	vars:   BTreeMap<String, Value>,
+	vars:     BTreeMap<String, Value>,
 	/// Text and fill tokens.
-	colors: BTreeMap<String, Value>,
+	colors:   BTreeMap<String, Value>,
 	/// The HTML export's surfaces (`pageBg`, `cardBg`, `infoBg`).
 	#[serde(default)]
-	export: BTreeMap<String, Value>,
+	export:   BTreeMap<String, Value>,
+	/// The terminal the theme was made for.
+	#[serde(default)]
+	terminal: Terminal,
+}
+
+/// A theme's `terminal` section: the terminal it was made for, every field
+/// optional and resolved like a token.
+///
+/// omp's TUI draws on whatever background the terminal has, so most themes
+/// leave this out and [`derive`] grows it; a theme ported from a known
+/// scheme (GitHub, Nord, Celestial, …) names that scheme's own.
+#[derive(Default, Deserialize)]
+struct Terminal {
+	/// Terminal background, also the panel behind it.
+	background: Option<Value>,
+	/// Default text colour.
+	foreground: Option<Value>,
+	/// The window around the terminal: sidebar, tab bar and title bar.
+	chrome:     Option<Value>,
+	/// Lifted rows, buttons and popovers.
+	widget:     Option<Value>,
+	/// ANSI colours 0–15.
+	ansi:       Option<[Value; 16]>,
 }
 
 impl Json {
@@ -635,6 +667,21 @@ impl Json {
 	/// Export surface `key`, resolved like [`Self::color`].
 	fn export(&self, key: &str) -> Option<Rgb8> {
 		self.resolve(self.export.get(key)?, 0)
+	}
+
+	/// A `terminal` field, resolved like [`Self::color`].
+	fn terminal(&self, field: Option<&Value>) -> Option<Rgb8> {
+		self.resolve(field?, 0)
+	}
+
+	/// The `terminal` section's ANSI table; `None` when absent or an entry
+	/// does not resolve.
+	fn ansi(&self) -> Option<[Rgb8; 16]> {
+		let mut table = [Rgb8::BLACK; 16];
+		for (color, value) in table.iter_mut().zip(self.terminal.ansi.as_ref()?) {
+			*color = self.resolve(value, 0)?;
+		}
+		Some(table)
 	}
 
 	/// `value` resolved, following at most a few references.
@@ -720,23 +767,28 @@ fn relit(c: Rgb8, dl: f64) -> Rgb8 {
 	lch((l + dl).clamp(0.0, 1.0), ch, h)
 }
 
-/// A theme's [`Variant`] (and whether it is dark) grown from its omp tokens
-/// (see the module docs).
+/// A theme's [`Variant`] (and whether it is dark): its `terminal` section,
+/// the rest grown from its omp tokens (see the module docs).
 fn derive(json: &Json) -> (bool, Variant) {
 	let token = |name: &str| json.color(name);
+	let term = &json.terminal;
 	let background = json
-		.export("pageBg")
+		.terminal(term.background.as_ref())
+		.or_else(|| json.export("pageBg"))
 		.or_else(|| token("statusLineBg"))
 		.unwrap_or(Rgb8::from_u32(0x18_18_1e));
-	let dark = background.to_oklch().0[0] < 0.6;
-	// omp's HTML export defaults for text left at the terminal default.
-	let text = token("text").unwrap_or(if dark {
-		Rgb8::from_u32(0xe5_e5_e7)
-	} else {
-		Rgb8::BLACK
-	});
-	let foreground = correct(text, background, &[], 7.0);
-	let page = relit(background, if dark { -0.045 } else { -0.035 });
+	let Oklch([bg_l, bg_c, bg_h]) = background.to_oklch();
+	let dark = bg_l < 0.6;
+	// Text left at the terminal default is a neutral of the background's
+	// hue, as terminal schemes pair them.
+	let text = json
+		.terminal(term.foreground.as_ref())
+		.or_else(|| token("text"))
+		.unwrap_or_else(|| lch(if dark { 0.92 } else { 0.28 }, (bg_c * 0.5).min(0.012), bg_h));
+	let foreground = correct(text, background, &[], 4.5);
+	let page = json
+		.terminal(term.chrome.as_ref())
+		.unwrap_or_else(|| relit(background, if dark { -0.045 } else { -0.035 }));
 	let ink = correct(correct(text, page, &[], 7.0), background, &[], 7.0);
 	let readable = |c: Rgb8, min: f64| correct(c, background, &[], min);
 	let accent_raw = token("accent")
@@ -757,57 +809,36 @@ fn derive(json: &Json) -> (bool, Variant) {
 		readable(dim, 1.8),
 	];
 
-	// Red, green and yellow are the semantic tokens when their hue fits,
-	// then the theme's nearest colour; every hue falls back to one grown at
-	// the reds' lightness and chroma.
-	let pool = json.palette();
-	let semantic = [status[1], status[0], status[2]];
-	let (base_l, base_c) = {
-		let Oklch([l, c, _]) = semantic[0].to_oklch();
-		if c < 0.05 {
-			if dark { (0.7, 0.13) } else { (0.52, 0.15) }
-		} else {
-			(l, c)
-		}
-	};
-	let normal: [Rgb8; 6] = std::array::from_fn(|i| {
-		let hue = HUES[i];
-		let fits = |c: &Rgb8| hue_gap(c.to_oklch().0[2], hue) <= HUE_REACH;
-		let chosen = semantic
-			.get(i)
-			.copied()
-			.filter(fits)
-			.or_else(|| {
-				pool.iter().copied().filter(fits).min_by(|a, b| {
-					hue_gap(a.to_oklch().0[2], hue).total_cmp(&hue_gap(b.to_oklch().0[2], hue))
-				})
-			})
-			.unwrap_or_else(|| lch(base_l, base_c, hue));
-		readable(chosen, 3.0)
+	let mut ansi = json.ansi().unwrap_or_else(|| {
+		grow_ansi(json, background, foreground, [status[1], status[0], status[2]], dim)
 	});
-	let mut ansi = [Rgb8::BLACK; 16];
-	for (i, &c) in normal.iter().enumerate() {
-		ansi[i + 1] = c;
-		ansi[i + 9] = readable(relit(c, if dark { 0.08 } else { 0.05 }), 3.0);
-	}
-	ansi[8] = readable(dim, 3.0);
-	if dark {
-		ansi[0] = mix(background, foreground, 0.2);
-		ansi[7] = readable(mix(foreground, background, 0.15), 4.5);
-		ansi[15] = mix(foreground, Rgb8::WHITE, 0.6);
-	} else {
-		ansi[0] = readable(foreground, 4.5);
-		ansi[7] = mix(background, foreground, 0.25);
-		ansi[15] = mix(background, foreground, 0.1);
+	// Every colour programs write text in reads; black on dark and white on
+	// light are the background's own family, left for fills.
+	for (i, c) in ansi.iter_mut().enumerate() {
+		let floor = match (dark, i) {
+			(true, 0) | (false, 7 | 15) => continue,
+			(true, 7 | 15) | (false, 0) => 4.5,
+			_ => 3.0,
+		};
+		*c = readable(*c, floor);
 	}
 
+	// omp's export card when it is a surface of the background's family (a
+	// card far from it, like light-poimandres' slate blue, is an export
+	// accent, not a lift).
 	let card = json
-		.export("cardBg")
+		.terminal(term.widget.as_ref())
+		.or_else(|| {
+			json
+				.export("cardBg")
+				.filter(|c| (c.to_oklch().0[0] - bg_l).abs() <= 0.2)
+		})
 		.unwrap_or_else(|| mix(background, ink, 0.04));
 	let chrome = Chrome {
 		page,
 		card,
 		raise: mix(background, ink, 0.07),
+		code: mix(background, ink, if dark { 0.035 } else { 0.025 }),
 		pop: card,
 		ink,
 		tones,
@@ -827,6 +858,76 @@ fn derive(json: &Json) -> (bool, Variant) {
 		chrome,
 	};
 	(dark, variant)
+}
+
+/// The ANSI table of a theme whose `terminal` section names none, before
+/// contrast floors.
+///
+/// Red, green and yellow are the theme's `semantic` error, success and
+/// warning colours when their hue fits, then its nearest colour; blue,
+/// magenta and cyan its nearest colours; every hue falls back to one grown
+/// at the reds' lightness and chroma. The brights are the normals relit,
+/// black, white and bright black the text's family (`dim` for bright black).
+fn grow_ansi(
+	json: &Json,
+	background: Rgb8,
+	foreground: Rgb8,
+	semantic: [Rgb8; 3],
+	dim: Rgb8,
+) -> [Rgb8; 16] {
+	let dark = background.to_oklch().0[0] < 0.6;
+	let pool = json.palette();
+	let (base_l, base_c) = {
+		let Oklch([l, c, _]) = semantic[0].to_oklch();
+		if c < 0.05 {
+			if dark { (0.7, 0.13) } else { (0.52, 0.15) }
+		} else {
+			(l, c)
+		}
+	};
+	let normal: [Rgb8; 6] = std::array::from_fn(|i| {
+		let hue = HUES[i];
+		let fits = |c: &Rgb8| hue_gap(c.to_oklch().0[2], hue) <= HUE_REACH;
+		semantic
+			.get(i)
+			.copied()
+			.filter(fits)
+			.or_else(|| {
+				pool.iter().copied().filter(fits).min_by(|a, b| {
+					hue_gap(a.to_oklch().0[2], hue).total_cmp(&hue_gap(b.to_oklch().0[2], hue))
+				})
+			})
+			.unwrap_or_else(|| lch(base_l, base_c, hue))
+	})
+	.map(|c| correct(c, background, &[], 3.0));
+	let mut ansi = [Rgb8::BLACK; 16];
+	for (i, &c) in normal.iter().enumerate() {
+		ansi[i + 1] = c;
+		ansi[i + 9] = brightened(c, if dark { 0.08 } else { 0.05 });
+	}
+	ansi[8] = dim;
+	if dark {
+		ansi[0] = mix(background, foreground, 0.2);
+		ansi[7] = mix(foreground, background, 0.15);
+		ansi[15] = mix(foreground, Rgb8::WHITE, 0.6);
+	} else {
+		ansi[0] = foreground;
+		ansi[7] = mix(background, foreground, 0.25);
+		ansi[15] = mix(background, foreground, 0.1);
+	}
+	ansi
+}
+
+/// `c` relit by up to `dl` for its bright twin, less where sRGB runs out of
+/// room for its chroma: a bright yellow stays yellow instead of clipping to
+/// white.
+fn brightened(c: Rgb8, dl: f64) -> Rgb8 {
+	let chroma = c.to_oklch().0[1];
+	[1.0, 0.75, 0.5, 0.25]
+		.into_iter()
+		.map(|f| relit(c, dl * f))
+		.find(|b| b.to_oklch().0[1] >= chroma * 0.8)
+		.unwrap_or(c)
 }
 
 /// `--ansi0` … `--ansi15`.
@@ -858,6 +959,8 @@ impl Variant {
 			("--tn-wash-b-rgb", channels(c.wash[1])),
 			("--card", c.card.to_string()),
 			("--raise", c.raise.to_string()),
+			("--code-bg", c.code.to_string()),
+			("--tbl-head", c.code.to_string()),
 			("--ink", c.ink.to_string()),
 			("--t1", c.ink.to_string()),
 			("--t2", t2.to_string()),
@@ -1100,6 +1203,50 @@ mod tests {
 	}
 
 	#[test]
+	fn a_terminal_section_beats_the_grown_colours() {
+		let theme = json(
+			r##"{"vars":{"bg":"#0d1117","ink":"#c9d1d9"},"colors":{"accent":"#58a6ff","text":""},
+			"export":{"pageBg":"#010409"},
+			"terminal":{"background":"bg","foreground":"$ink","chrome":"#010409"}}"##,
+		);
+		let (dark, v) = derive(&theme);
+		assert!(dark);
+		assert_eq!(v.background, Rgb8::from_u32(0x0d_11_17));
+		assert_eq!(v.foreground, Rgb8::from_u32(0xc9_d1_d9));
+		assert_eq!(v.chrome.page, Rgb8::from_u32(0x01_04_09));
+		// No ANSI table named: grown as for any theme.
+		assert!(v.ansi[1].contrast(v.background) >= 3.0);
+		// One unresolvable entry drops the whole named table.
+		let mut ansi = vec![Value::from("#ff0000"); 16];
+		ansi[3] = Value::from("nope");
+		let mut broken = theme;
+		broken.terminal.ansi = Some(ansi.try_into().expect("16"));
+		assert_ne!(derive(&broken).1.ansi[1], Rgb8::from_u32(0xff_00_00));
+	}
+
+	#[test]
+	fn a_ported_scheme_keeps_its_own_colours() {
+		let themes = Themes::builtin();
+		let github = themes
+			.get(themes.position("dark-github").expect("github"))
+			.expect("theme");
+		let v = github.variant;
+		// GitHub's canvas, not omp's darker export page, which is its chrome.
+		assert_eq!(v.background, Rgb8::from_u32(0x0d_11_17));
+		assert_eq!(v.chrome.page, Rgb8::from_u32(0x01_04_09));
+		assert_eq!(v.foreground, Rgb8::from_u32(0xc9_d1_d9));
+		assert_eq!(v.ansi[6], Rgb8::from_u32(0x39_c5_cf));
+		// Solarized's bright black is its background's family: lifted until
+		// it reads.
+		let solarized = themes
+			.get(themes.position("dark-solarized").expect("solarized"))
+			.expect("theme");
+		let v = solarized.variant;
+		assert!(v.ansi[8].contrast(v.background) >= 3.0);
+		assert_eq!(v.foreground, Rgb8::from_u32(0x83_94_96));
+	}
+
+	#[test]
 	fn a_pinned_name_beats_omps_choice_which_beats_the_default() {
 		let mut themes = Themes::builtin();
 		themes.omp =
@@ -1140,7 +1287,7 @@ mod tests {
 			let (label, v) = (&t.name, t.variant);
 			let bg = v.background;
 			let fg = v.foreground.contrast(bg);
-			assert!(fg >= 7.0, "{label}: foreground {fg:.2}");
+			assert!(fg >= 4.5, "{label}: foreground {fg:.2}");
 			let ink = v.chrome.ink.contrast(bg);
 			assert!(ink >= 7.0, "{label}: chrome ink {ink:.2}");
 			let accent_ink = v.chrome.accent_ink.contrast(bg);

@@ -1,4 +1,4 @@
-# Studio overlays: omp's plan review in the studio layout. The lg sheet on the wash glass, its
+# Studio overlays: omp's plan review in the studio layout. The lg sheet on the theme's glass, its
 # head tools and decision bar as pills with Approve and execute as the tinted primary.
 layout studio
 ready

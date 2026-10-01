@@ -1,5 +1,5 @@
-# Studio overlays: omp's ask panel in the studio layout. The bottom-anchored md sheet carries the
-# window's wash, the options select as tinted pills and Submit is the tinted primary pill.
+# Studio overlays: omp's ask panel in the studio layout. The bottom-anchored md sheet on the theme's
+# glass, the options select as tinted pills and Submit is the tinted primary pill.
 layout studio
 ready
 surface-play "goldens/fixtures/omp-panel-ask.jsonl" until 1
