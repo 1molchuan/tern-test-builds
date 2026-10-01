@@ -79,7 +79,7 @@ impl Picture {
 		self.levels.first().map(|&(_, key)| key)
 	}
 
-	/// Paints the picture over avatar `node` (`.tn-peer-av.me`), its initial
+	/// Paints the picture over avatar `node` (`.tn-peer-av.tn-me`), its initial
 	/// hidden; nothing until there is one.
 	pub fn paint(&self, ui: &mut Ui<Tern>, node: NodeId) {
 		if self.levels.is_empty() {

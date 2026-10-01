@@ -373,7 +373,7 @@ fn sync_stack(app: &mut Tern) {
 	ui.set_attr(stack, "title", title.clone());
 	ui.set_attr(stack, "aria-label", title);
 	if let Some(me) = &me {
-		let av = ui!(ui, stack => <span class="tn-peer-av me" aria-hidden="true">{initial(me)}</span>).root;
+		let av = ui!(ui, stack => <span class="tn-peer-av tn-me" aria-hidden="true">{initial(me)}</span>).root;
 		app.picture.paint(ui, av);
 	}
 	for other in next.iter().take(STACK) {
@@ -394,7 +394,7 @@ fn render_account(ui: &mut stencil_ui::Ui<Tern>, picture: &Picture, card: NodeId
 	let r = ui!(ui, card =>
 		<div class="tn-hp-me">
 			<div class="tn-hp-acct">
-				<span ref=av class="tn-peer-av me" aria-hidden="true">{initial(me)}</span>
+				<span ref=av class="tn-peer-av tn-me" aria-hidden="true">{initial(me)}</span>
 				<span class="tn-hp-pid">
 					<span class="tn-hp-who">{me.to_owned()}</span>
 					<span class="tn-hp-where">{format!("Stencil account · {host}")}</span>

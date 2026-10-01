@@ -27,7 +27,7 @@ html.lay-rail .tn-host-tab{margin:0 0 4px;width:100%}
 html.lay-rail .tn-host-tab::after{display:none}
 
 /* ---------- peer stack: who else is attached (overlapping initials) */
-.tn-peers{display:flex;align-items:center;flex:none;height:26px;padding:0 6px 0 4px;margin-right:6px;border-radius:8px;
+.tn-peers{display:flex;align-items:center;flex:none;height:26px;padding:0 5px;margin-right:6px;border-radius:8px;
   transition:background .15s var(--ease)}
 .tn-peers:hover{background:var(--l1)}
 .tn-peers:active{transform:scale(.97)}
@@ -36,9 +36,9 @@ html.lay-rail .tn-host-tab::after{display:none}
 .tn-peers .tn-peer-av+.tn-peer-av,.tn-peers .tn-peer-more{margin-left:-5px}
 .tn-peer-av{width:20px;height:20px;border-radius:50%;flex:none;display:inline-grid;place-items:center;
   font:600 10.5px/1 var(--sans);color:#fff;background:var(--accent);box-shadow:0 0 0 2px var(--panel)}
-.tn-peer-av.me{box-shadow:0 0 0 2px var(--panel),0 0 0 3px rgba(var(--accent-rgb),.35)}
+.tn-peer-av.tn-me{box-shadow:0 0 0 2px var(--panel),0 0 0 3px rgba(var(--accent-rgb),.35)}
 .tn-peer-av.has-img{color:transparent}
-.tn-peers .tn-peer-av.me+.tn-peer-av{margin-left:-3px}
+.tn-peers .tn-peer-av.tn-me+.tn-peer-av{margin-left:-3px}
 .tn-peer-av.c1{background:var(--live)}
 .tn-peer-av.c2{background:var(--warn)}
 .tn-peer-av.c3{background:#8e6cf0}

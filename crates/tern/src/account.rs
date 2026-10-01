@@ -76,6 +76,10 @@ pub const SIGN_IN_TIMEOUT: Duration = Duration::from_mins(10);
 /// Past this age a launch refreshes the session in the background.
 pub const CHECK_EVERY: Duration = Duration::from_hours(24);
 
+/// The `id_token` claims a stored [`Account`] carries; a session stored with
+/// fewer is refreshed at the next launch. 1: `picture`.
+pub const CLAIMS: u32 = 1;
+
 /// Each HTTP request's budget (connecting within 10 s of it).
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -157,6 +161,9 @@ pub struct Stored {
 	pub account:       Account,
 	/// Unix seconds of the last successful sign-in or refresh.
 	pub checked:       u64,
+	/// The [`CLAIMS`] its account was read with (0: stored before them).
+	#[serde(default)]
+	pub claims:        u32,
 }
 
 impl Stored {
@@ -193,11 +200,12 @@ impl Stored {
 			.map_err(|e| e.to_string())
 	}
 
-	/// Whether a launch at `now` (Unix seconds) should refresh it: last
+	/// Whether a launch at `now` (Unix seconds) should refresh it: its
+	/// account lacks claims this Tern keeps ([`CLAIMS`]), or it was last
 	/// checked more than [`CHECK_EVERY`] ago, or in the future (the clock
 	/// moved back).
 	pub const fn is_stale(&self, now: u64) -> bool {
-		now < self.checked || now - self.checked > CHECK_EVERY.as_secs()
+		self.claims < CLAIMS || now < self.checked || now - self.checked > CHECK_EVERY.as_secs()
 	}
 }
 
@@ -581,7 +589,12 @@ impl Flow {
 			respond_page(stream, "502 Bad Gateway", "Couldn't sign in to Tern", &message);
 			return SignIn::Failed(message);
 		};
-		let stored = Stored { refresh_token: Some(refresh_token), account, checked: now() };
+		let stored = Stored {
+			refresh_token: Some(refresh_token),
+			account,
+			checked: now(),
+			claims: CLAIMS,
+		};
 		let saved = {
 			let _lock = session_lock();
 			stored.save(secrets).err()
@@ -994,10 +1007,15 @@ fn check(origin: &str, secrets: &Secrets, token: bool) -> (Check, Option<String>
 		Ok(tokens) => {
 			let access = tokens.access_token;
 			// The old token is spent: keep the new one before anything else.
+			let (account, claims) = match tokens.account {
+				Some(account) => (account, CLAIMS),
+				None => (stored.account, stored.claims),
+			};
 			let fresh = Stored {
 				refresh_token: tokens.refresh_token.or(stored.refresh_token),
-				account:       tokens.account.unwrap_or(stored.account),
-				checked:       now(),
+				account,
+				checked: now(),
+				claims,
 			};
 			if let Err(e) = fresh.save(secrets) {
 				eprintln!("tern: cannot store the refreshed Stencil session: {e}");
@@ -1120,6 +1138,7 @@ mod tests {
 				..Account::default()
 			},
 			checked:       1_000_000,
+			claims:        CLAIMS,
 		};
 		stored.save(&secrets).expect("save");
 		assert_eq!(Stored::load(&secrets).expect("load"), Some(stored.clone()));
@@ -1132,11 +1151,12 @@ mod tests {
 	}
 
 	#[test]
-	fn sessions_stored_before_pictures_still_load() {
+	fn sessions_stored_before_pictures_load_stale() {
 		let stored: Stored =
 			serde_json::from_str(r#"{"refresh_token":"rt","sub":"u","username":"ada","checked":7}"#)
 				.expect("an old blob loads");
 		assert_eq!(stored.account.username, "ada");
 		assert_eq!(stored.account.picture, "");
+		assert!(stored.is_stale(8), "a session without the picture claim refreshes at launch");
 	}
 }
