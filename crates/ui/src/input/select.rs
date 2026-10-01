@@ -92,7 +92,12 @@ fn paragraph_point(
 
 /// How far viewport point `pos` is above or below `inline` (held by
 /// `holder`), 0 within its lines; `None` when the point does not map.
-fn ifc_distance(doc: &Document, holder: NodeId, inline: &InlineLayout, pos: [f32; 2]) -> Option<f32> {
+fn ifc_distance(
+	doc: &Document,
+	holder: NodeId,
+	inline: &InlineLayout,
+	pos: [f32; 2],
+) -> Option<f32> {
 	let [_, y] = paragraph_point(doc, holder, inline, pos)?;
 	Some((-y).max(y - inline.paragraph.height).max(0.0))
 }
@@ -181,7 +186,9 @@ fn nearest_ifc(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<(NodeId
 	let mut stack: SmallVec<[NodeId; 32]> = SmallVec::new();
 	stack.push(element);
 	while let Some(node) = stack.pop() {
-		let mut held = ifcs(doc, node).filter(|inline| has_text(doc, inline)).peekable();
+		let mut held = ifcs(doc, node)
+			.filter(|inline| has_text(doc, inline))
+			.peekable();
 		if held.peek().is_some() {
 			let rect = paint::client_rect(doc, node);
 			let across = (rect.x - pos[0]).max(pos[0] - (rect.x + rect.w)).max(0.0);
