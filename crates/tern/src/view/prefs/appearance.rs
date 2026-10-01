@@ -416,16 +416,20 @@ fn index_of(app: &Tern, tile: NodeId) -> Option<usize> {
 	app.ui.attr(tile, "data-i")?.text()?.parse().ok()
 }
 
-/// The pointer's preview: none while a tile has keyboard focus (arrowing
-/// keeps its own).
+/// The pointer's preview. Leaving the gallery restores the saved theme
+/// unless the current preview is the focused tile's own (arrowing keeps it).
 fn preview_pointer(app: &mut Tern, index: Option<usize>) {
-	let focused = app
-		.ui
-		.focused()
-		.is_some_and(|n| app.ui.has_class(n, "tn-pg-t"));
-	if index.is_some() || !focused {
-		preview(app, index);
+	if index.is_none() {
+		let focused = app
+			.ui
+			.focused()
+			.filter(|&n| app.ui.has_class(n, "tn-pg-t"))
+			.and_then(|n| index_of(app, n));
+		if focused.is_some() && focused == app.prefs.preview {
+			return;
+		}
 	}
+	preview(app, index);
 }
 
 /// Keeps theme `index` and ends the preview; the tiles update in place, so
