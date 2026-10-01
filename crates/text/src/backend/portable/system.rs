@@ -1,0 +1,625 @@
+//! Installed fonts of the portable backend: the platform's font directories
+//! indexed by family from the files' headers (memory-mapped by fontdb, the
+//! font bytes are read only for faces actually used), CSS matching within a
+//! family, and cascade fallback by per-script family preference, then by
+//! codepoint coverage.
+
+use std::{
+	env,
+	path::{Path, PathBuf},
+	sync::{LazyLock, Once, OnceLock},
+	thread,
+};
+
+use fontdb::{Database, FaceInfo, ID, Source, Style};
+use rustc_hash::{FxHashMap, FxHashSet};
+use skrifa::MetadataProvider;
+use smallvec::SmallVec;
+
+use super::FaceHandle;
+use crate::fonts::{Face, FaceId, FontSystem, SYSTEM_MONO, SYSTEM_UI, weight_distance};
+
+/// Whether the target has platform font directories to scan: Windows, Linux
+/// and the BSDs. Apple targets leave installed fonts to CoreText (the
+/// `portable` feature there sees only [`FontSystem::add_font_dir`]); the web
+/// has no file system.
+const PLATFORM_FONTS: bool = cfg!(any(
+	windows,
+	all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))
+));
+
+/// Faces of the platform's font directories, scanned once per process (on a
+/// background thread started by the first [`Installed::new`]).
+static PLATFORM: LazyLock<Index> = LazyLock::new(|| Index::scan(&platform_dirs()));
+
+/// Unicode codepoints per coverage block.
+const BLOCK: u32 = 256;
+/// 64-bit words of a [`Blocks`] set over all of Unicode.
+const BLOCK_WORDS: usize = (0x11_0000 / BLOCK as usize).div_ceil(64);
+
+/// The [`BLOCK`]-sized codepoint ranges a face's cmap maps anything in.
+type Blocks = Box<[u64; BLOCK_WORDS]>;
+
+/// Font faces of a set of directories, indexed by family.
+struct Index {
+	/// Face headers (names, style, weight, file and collection index).
+	db:    Database,
+	/// [`family_key`] of every family and PostScript name → faces.
+	names: FxHashMap<String, SmallVec<[ID; 4]>>,
+	/// Every face once, in coverage-scan order (normal width, upright,
+	/// regular weight first) with its cmap blocks, computed on the first scan
+	/// that reaches the face.
+	scan:  Vec<(ID, OnceLock<Blocks>)>,
+}
+
+impl Index {
+	/// Indexes the font files under `dirs` (recursively).
+	fn scan(dirs: &[PathBuf]) -> Self {
+		let mut db = Database::new();
+		for dir in dirs {
+			db.load_fonts_dir(dir);
+		}
+		let mut names: FxHashMap<String, SmallVec<[ID; 4]>> = FxHashMap::default();
+		let mut seen = FxHashSet::default();
+		let mut order = Vec::new();
+		for face in db.faces() {
+			// Overlapping directories and symlinked files list a face twice.
+			if !seen.insert((file(face), face.index)) {
+				continue;
+			}
+			let keys = face
+				.families
+				.iter()
+				.map(|(name, _)| name.as_str())
+				.chain([face.post_script_name.as_str()]);
+			for key in keys {
+				let ids = names.entry(family_key(key)).or_default();
+				if !ids.contains(&face.id) {
+					ids.push(face.id);
+				}
+			}
+			order.push(face);
+		}
+		order.sort_by_key(|face| {
+			(width_distance(face), face.style != Style::Normal, face.weight.0.abs_diff(400))
+		});
+		let scan = order
+			.iter()
+			.map(|face| (face.id, OnceLock::new()))
+			.collect();
+		Self { db, names, scan }
+	}
+
+	/// The face CSS font matching picks from family `key` at `weight`/style,
+	/// plus whether italic must be synthesized.
+	fn family(&self, key: &str, weight: f32, italic: bool) -> Option<(Pick, bool)> {
+		let faces: SmallVec<[&FaceInfo; 8]> = self
+			.names
+			.get(key)?
+			.iter()
+			.filter_map(|&id| self.db.face(id))
+			.collect();
+		// CSS Fonts 4 §5.2: width closest to normal, then style, then weight.
+		let width = faces.iter().map(|face| width_distance(face)).min()?;
+		let has_style = faces
+			.iter()
+			.any(|face| width_distance(face) == width && (face.style != Style::Normal) == italic);
+		let face = faces
+			.iter()
+			.filter(|face| width_distance(face) == width)
+			.filter(|face| !has_style || (face.style != Style::Normal) == italic)
+			.min_by(|a, b| {
+				let da = weight_distance((f32::from(a.weight.0), f32::from(a.weight.0)), weight);
+				let db = weight_distance((f32::from(b.weight.0), f32::from(b.weight.0)), weight);
+				da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+			})?;
+		Some((Pick::new(face), italic && !has_style))
+	}
+
+	/// The first face in scan order whose cmap maps `ch`. Faces outside the
+	/// codepoint's block are rejected from their cached [`Blocks`] without
+	/// touching the file.
+	fn covering(&self, ch: char) -> Option<Pick> {
+		let block = (ch as u32 / BLOCK) as usize;
+		self.scan.iter().find_map(|(id, blocks)| {
+			let blocks = blocks.get_or_init(|| self.blocks(*id));
+			if blocks[block / 64] & (1 << (block % 64)) == 0 {
+				return None;
+			}
+			let maps = self.db.with_face_data(*id, |data, index| {
+				skrifa::FontRef::from_index(data, index)
+					.is_ok_and(|font| font.charmap().map(ch).is_some())
+			});
+			if maps != Some(true) {
+				return None;
+			}
+			self.db.face(*id).map(Pick::new)
+		})
+	}
+
+	/// The blocks the cmap of face `id` maps codepoints in (empty when the
+	/// file is gone or unparsable).
+	fn blocks(&self, id: ID) -> Blocks {
+		let mut blocks = Box::new([0u64; BLOCK_WORDS]);
+		self.db.with_face_data(id, |data, index| {
+			let Ok(font) = skrifa::FontRef::from_index(data, index) else {
+				return;
+			};
+			for (codepoint, _) in font.charmap().mappings() {
+				let block = (codepoint / BLOCK) as usize;
+				if let Some(word) = blocks.get_mut(block / 64) {
+					*word |= 1 << (block % 64);
+				}
+			}
+		});
+		blocks
+	}
+}
+
+/// File of a face (fontdb indexes files only, never in-memory data here).
+fn file(face: &FaceInfo) -> &Path {
+	match &face.source {
+		Source::File(path) | Source::SharedFile(path, _) => path,
+		Source::Binary(_) => Path::new(""),
+	}
+}
+
+/// Distance of a face's width from normal (CSS `font-stretch: normal`).
+fn width_distance(face: &FaceInfo) -> u16 {
+	face
+		.stretch
+		.to_number()
+		.abs_diff(fontdb::Stretch::Normal.to_number())
+}
+
+/// Family lookup key: lowercase without spaces, hyphens or underscores, so
+/// `Fira Code Nerd Font` finds the installed `FiraCode Nerd Font` and
+/// PostScript names match too.
+fn family_key(name: &str) -> String {
+	name
+		.trim()
+		.trim_matches(['"', '\''])
+		.chars()
+		.filter(|c| !c.is_whitespace() && !matches!(c, '-' | '_'))
+		.flat_map(char::to_lowercase)
+		.collect()
+}
+
+/// A face picked from an [`Index`], to be loaded into the [`FontSystem`].
+struct Pick {
+	/// Font file.
+	path:   PathBuf,
+	/// Face index inside a collection.
+	index:  u32,
+	/// Whether the face is italic or oblique.
+	italic: bool,
+}
+
+impl Pick {
+	/// The file, collection index and style of `face`.
+	fn new(face: &FaceInfo) -> Self {
+		Self {
+			path:   file(face).to_owned(),
+			index:  face.index,
+			italic: face.style != Style::Normal,
+		}
+	}
+}
+
+/// Installed fonts of one [`FontSystem`]: the platform's font directories
+/// plus the ones added with [`FontSystem::add_font_dir`], the faces loaded
+/// from them and the fallback caches over them.
+pub struct Installed {
+	/// Directories added with [`FontSystem::add_font_dir`].
+	dirs:      Vec<PathBuf>,
+	/// Faces of `dirs`, searched before the platform's.
+	extra:     Option<Index>,
+	/// (file, collection index) → loaded face.
+	loaded:    FxHashMap<(PathBuf, u32), FaceId>,
+	/// Faces loaded from installed files (not registered `@font-face`s).
+	faces:     FxHashSet<FaceId>,
+	/// Preferred fallback family → its regular face, when installed.
+	preferred: FxHashMap<&'static str, Option<FaceId>>,
+	/// Faces earlier coverage scans picked, tried before scanning again.
+	scanned:   Vec<FaceId>,
+	/// Codepoint → installed face covering it (or none), whatever the primary
+	/// face, so every codepoint is searched once.
+	chars:     FxHashMap<u32, Option<FaceId>>,
+}
+
+impl Installed {
+	/// No faces loaded yet; starts indexing the platform's font directories
+	/// on a background thread (once per process), so the first lookup rarely
+	/// waits for the scan.
+	pub fn new() -> Self {
+		static PREWARM: Once = Once::new();
+		if PLATFORM_FONTS {
+			PREWARM.call_once(|| {
+				// Without a thread the first lookup scans instead.
+				let _ = thread::Builder::new()
+					.name("font index".to_owned())
+					.spawn(|| LazyLock::force(&PLATFORM));
+			});
+		}
+		Self {
+			dirs:      Vec::new(),
+			extra:     None,
+			loaded:    FxHashMap::default(),
+			faces:     FxHashSet::default(),
+			preferred: FxHashMap::default(),
+			scanned:   Vec::new(),
+			chars:     FxHashMap::default(),
+		}
+	}
+
+	/// Indexes the font files under `dir` on top of the platform's; earlier
+	/// misses are searched again.
+	pub fn add_dir(&mut self, dir: &Path) {
+		self.dirs.push(dir.to_owned());
+		self.extra = Some(Index::scan(&dedupe(self.dirs.clone())));
+		self.preferred.clear();
+		self.chars.clear();
+	}
+
+	/// Added directories first, then the platform's.
+	fn indexes(&self) -> impl Iterator<Item = &Index> {
+		self.extra.iter().chain([&*PLATFORM])
+	}
+
+	/// CSS matching in the first index that has family `name`.
+	fn family(&self, name: &str, weight: f32, italic: bool) -> Option<(Pick, bool)> {
+		let key = family_key(name);
+		self
+			.indexes()
+			.find_map(|index| index.family(&key, weight, italic))
+	}
+}
+
+/// Loads `pick` into `fonts` (once per file and collection index).
+fn load(fonts: &mut FontSystem, pick: Pick) -> Option<FaceId> {
+	let key = (pick.path, pick.index);
+	if let Some(&id) = fonts.installed.loaded.get(&key) {
+		return Some(id);
+	}
+	let data = std::fs::read(&key.0).ok()?;
+	let face = Face::new(data, key.1, None, pick.italic, false, None, FaceHandle::default()).ok()?;
+	let id = fonts.push_face(face);
+	fonts.installed.loaded.insert(key, id);
+	fonts.installed.faces.insert(id);
+	Some(id)
+}
+
+/// Installed family `name` at CSS `weight` and style, plus whether italic
+/// must be synthesized. The system UI and monospace keys have no installed
+/// counterpart here: they resolve through [`FontSystem::alias`].
+pub fn system(
+	fonts: &mut FontSystem,
+	name: &str,
+	weight: f32,
+	italic: bool,
+) -> Option<(FaceId, bool)> {
+	if name == SYSTEM_UI || name == SYSTEM_MONO {
+		return None;
+	}
+	let (pick, synthetic) = fonts.installed.family(name, weight, italic)?;
+	load(fonts, pick).map(|face| (face, synthetic))
+}
+
+/// Cascade fallback for `ch` after `primary`: the first registered face that
+/// maps it, then installed faces: the preferred families of its script, faces
+/// earlier scans picked, then a coverage scan of every installed face. The
+/// installed pick is cached per codepoint.
+pub fn fallback(fonts: &mut FontSystem, primary: FaceId, ch: char) -> Option<FaceId> {
+	for id in 0..fonts.faces.len() as FaceId {
+		if id != primary
+			&& !fonts.installed.faces.contains(&id)
+			&& fonts.faces[id as usize].glyph(ch) != 0
+		{
+			return Some(id);
+		}
+	}
+	let found = if let Some(&found) = fonts.installed.chars.get(&(ch as u32)) {
+		found
+	} else {
+		let found = search(fonts, ch);
+		fonts.installed.chars.insert(ch as u32, found);
+		found
+	};
+	found.filter(|&id| id != primary)
+}
+
+/// Installed face for `ch` (see [`fallback`]).
+fn search(fonts: &mut FontSystem, ch: char) -> Option<FaceId> {
+	for &family in preferred(ch).iter().copied().flatten() {
+		let face = if let Some(&face) = fonts.installed.preferred.get(family) {
+			face
+		} else {
+			let face = fonts
+				.installed
+				.family(family, 400.0, false)
+				.and_then(|(pick, _)| load(fonts, pick));
+			fonts.installed.preferred.insert(family, face);
+			face
+		};
+		if let Some(face) = face
+			&& fonts.faces[face as usize].glyph(ch) != 0
+		{
+			return Some(face);
+		}
+	}
+	for i in 0..fonts.installed.scanned.len() {
+		let face = fonts.installed.scanned[i];
+		if fonts.faces[face as usize].glyph(ch) != 0 {
+			return Some(face);
+		}
+	}
+	let pick = fonts
+		.installed
+		.indexes()
+		.find_map(|index| index.covering(ch))?;
+	let face = load(fonts, pick)?;
+	fonts.installed.scanned.push(face);
+	Some(face)
+}
+
+/// Simplified Chinese families (Windows, Linux, macOS).
+const SC: &[&str] = &[
+	"Microsoft YaHei",
+	"Microsoft YaHei UI",
+	"DengXian",
+	"SimSun",
+	"Noto Sans CJK SC",
+	"Noto Sans SC",
+	"Source Han Sans SC",
+	"Source Han Sans CN",
+	"WenQuanYi Micro Hei",
+	"WenQuanYi Zen Hei",
+	"Droid Sans Fallback",
+	"AR PL UMing CN",
+	"PingFang SC",
+	"Hiragino Sans GB",
+];
+/// Traditional Chinese families.
+const TC: &[&str] = &[
+	"Microsoft JhengHei",
+	"Microsoft JhengHei UI",
+	"PMingLiU",
+	"MingLiU",
+	"Noto Sans CJK TC",
+	"Noto Sans CJK HK",
+	"Noto Sans TC",
+	"Source Han Sans TC",
+	"Source Han Sans TW",
+	"AR PL UMing TW",
+	"PingFang TC",
+];
+/// Japanese families.
+const JA: &[&str] = &[
+	"Yu Gothic UI",
+	"Yu Gothic",
+	"Meiryo",
+	"MS Gothic",
+	"Noto Sans CJK JP",
+	"Noto Sans JP",
+	"Source Han Sans JP",
+	"IPAexGothic",
+	"IPAGothic",
+	"TakaoGothic",
+	"VL Gothic",
+	"Hiragino Sans",
+];
+/// Korean families.
+const KO: &[&str] = &[
+	"Malgun Gothic",
+	"Noto Sans CJK KR",
+	"Noto Sans KR",
+	"Source Han Sans KR",
+	"NanumGothic",
+	"UnDotum",
+	"Apple SD Gothic Neo",
+];
+/// Emoji families, color first.
+const EMOJI: &[&str] = &[
+	"Segoe UI Emoji",
+	"Noto Color Emoji",
+	"Apple Color Emoji",
+	"Twemoji",
+	"Twitter Color Emoji",
+	"JoyPixels",
+	"OpenMoji",
+	"Segoe UI Symbol",
+	"Noto Emoji",
+	"Symbola",
+];
+/// Every other script and symbols: Windows' UI and script families, then
+/// the common Linux pan-Unicode families.
+const OTHER: &[&str] = &[
+	"Segoe UI",
+	"Segoe UI Symbol",
+	"Segoe UI Historic",
+	"Nirmala UI",
+	"Leelawadee UI",
+	"Ebrima",
+	"Gadugi",
+	"Myanmar Text",
+	"Mongolian Baiti",
+	"Microsoft Himalaya",
+	"Cambria Math",
+	"Noto Sans",
+	"DejaVu Sans",
+	"Noto Sans Symbols",
+	"Noto Sans Symbols 2",
+	"Noto Sans Math",
+	"Liberation Sans",
+	"FreeSans",
+	"FreeSerif",
+	"Symbola",
+];
+
+/// Han preference by the user's locale (`LC_ALL`, `LC_CTYPE`, `LANG`):
+/// Japanese, Korean or Traditional Chinese glyph forms first where the
+/// locale asks for them, Simplified Chinese otherwise.
+static HAN: LazyLock<[&[&str]; 4]> = LazyLock::new(|| {
+	let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+		.iter()
+		.filter_map(|key| env::var(key).ok())
+		.find(|value| !value.is_empty())
+		.unwrap_or_default()
+		.to_ascii_lowercase();
+	if locale.starts_with("ja") {
+		[JA, SC, TC, KO]
+	} else if locale.starts_with("ko") {
+		[KO, SC, TC, JA]
+	} else if ["zh_tw", "zh_hk", "zh_mo", "zh-tw", "zh-hk", "zh-mo"]
+		.iter()
+		.any(|prefix| locale.starts_with(prefix))
+	{
+		[TC, SC, JA, KO]
+	} else {
+		[SC, TC, JA, KO]
+	}
+});
+
+/// Preferred fallback family lists for `ch`'s script, in order.
+fn preferred(ch: char) -> &'static [&'static [&'static str]] {
+	match ch as u32 {
+		0x1100..=0x11ff | 0x3130..=0x318f | 0xa960..=0xa97f | 0xac00..=0xd7ff => &[KO, SC, TC, JA],
+		0x3040..=0x30ff | 0x31f0..=0x31ff | 0xff66..=0xff9f => &[JA, SC, TC, KO],
+		0x2e80..=0x2fdf
+		| 0x3000..=0x303f
+		| 0x3100..=0x312f
+		| 0x3190..=0x31ef
+		| 0x3200..=0x4dbf
+		| 0x4e00..=0x9fff
+		| 0xf900..=0xfaff
+		| 0xfe30..=0xfe4f
+		| 0xff00..=0xff65
+		| 0xffe0..=0xffef
+		| 0x2_0000..=0x3_ffff => &*HAN,
+		_ if emoji_presentation(ch) => &[EMOJI],
+		_ => &[OTHER],
+	}
+}
+
+/// Whether `ch` defaults to emoji presentation (Unicode `Emoji_Presentation`,
+/// approximated: the pictographic planes plus the BMP's listed codepoints).
+/// Text-presentation symbols (✓, ★, ☀) keep the [`OTHER`] families.
+const fn emoji_presentation(ch: char) -> bool {
+	matches!(
+		ch as u32,
+		0x1_F000..=0x1_FAFF
+			| 0x231A..=0x231B
+			| 0x23E9..=0x23EC
+			| 0x23F0
+			| 0x23F3
+			| 0x25FD..=0x25FE
+			| 0x2614..=0x2615
+			| 0x2648..=0x2653
+			| 0x267F
+			| 0x2693
+			| 0x26A1
+			| 0x26AA..=0x26AB
+			| 0x26BD..=0x26BE
+			| 0x26C4..=0x26C5
+			| 0x26CE
+			| 0x26D4
+			| 0x26EA
+			| 0x26F2..=0x26F3
+			| 0x26F5
+			| 0x26FA
+			| 0x26FD
+			| 0x2705
+			| 0x270A..=0x270B
+			| 0x2728
+			| 0x274C
+			| 0x274E
+			| 0x2753..=0x2755
+			| 0x2757
+			| 0x2795..=0x2797
+			| 0x27B0
+			| 0x27BF
+			| 0x2B1B..=0x2B1C
+			| 0x2B50
+			| 0x2B55
+	)
+}
+
+/// The platform's font directories, user directories first: on Linux and the
+/// BSDs the XDG data directories' `fonts` (NixOS profiles included) and the
+/// directories fontconfig's `fonts.conf` lists; on Windows the system and
+/// per-user font folders; none elsewhere (see [`PLATFORM_FONTS`]).
+fn platform_dirs() -> Vec<PathBuf> {
+	#[allow(unused_mut, reason = "empty on targets without platform font directories")]
+	let mut dirs = Vec::new();
+	#[cfg(windows)]
+	{
+		let windows = env::var_os("WINDIR")
+			.or_else(|| env::var_os("SystemRoot"))
+			.map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+		dirs.push(windows.join("Fonts"));
+		if let Some(local) = env::var_os("LOCALAPPDATA") {
+			dirs.push(PathBuf::from(local).join(r"Microsoft\Windows\Fonts"));
+		}
+	}
+	#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+	{
+		let home = env::var_os("HOME")
+			.filter(|home| !home.is_empty())
+			.map(PathBuf::from);
+		let data_home = env::var_os("XDG_DATA_HOME")
+			.filter(|dir| !dir.is_empty())
+			.map(PathBuf::from)
+			.or_else(|| home.as_ref().map(|home| home.join(".local/share")));
+		dirs.extend(data_home.map(|dir| dir.join("fonts")));
+		dirs.extend(home.as_ref().map(|home| home.join(".fonts")));
+		dirs.extend(fontconfig_dirs(home.as_deref()));
+		let data_dirs = env::var_os("XDG_DATA_DIRS")
+			.filter(|dirs| !dirs.is_empty())
+			.unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+		for dir in env::split_paths(&data_dirs) {
+			dirs.push(dir.join("fonts"));
+			// NixOS links `fonts.packages` here (`fonts.fontDir.enable`).
+			dirs.push(dir.join("X11/fonts"));
+		}
+		dirs.extend(["/usr/share/fonts", "/usr/local/share/fonts"].map(PathBuf::from));
+	}
+	dedupe(dirs)
+}
+
+/// The `<dir>`s of fontconfig's configuration (`$FONTCONFIG_FILE` or
+/// `/etc/fonts/fonts.conf` with its includes, the user's `fonts.conf`
+/// among them), `~` expanded against `home`.
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+fn fontconfig_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+	let mut config = fontconfig_parser::FontConfig::default();
+	let file = env::var_os("FONTCONFIG_FILE")
+		.filter(|file| !file.is_empty())
+		.map_or_else(|| PathBuf::from("/etc/fonts/fonts.conf"), PathBuf::from);
+	// A missing or broken configuration leaves the well-known directories.
+	let _ = config.merge_config(&file);
+	config
+		.dirs
+		.into_iter()
+		.filter_map(|dir| match dir.path.strip_prefix("~") {
+			Ok(rest) => home.map(|home| home.join(rest)),
+			Err(_) => Some(dir.path),
+		})
+		.collect()
+}
+
+/// Existing directories of `dirs`, canonical, in order, without ones nested
+/// in another (the scan is recursive).
+fn dedupe(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
+	let mut out: Vec<PathBuf> = Vec::new();
+	for dir in dirs {
+		let Ok(dir) = dir.canonicalize() else {
+			continue;
+		};
+		if !dir.is_dir() || out.iter().any(|kept| dir.starts_with(kept)) {
+			continue;
+		}
+		out.retain(|kept| !kept.starts_with(&dir));
+		out.push(dir);
+	}
+	out
+}

@@ -22,13 +22,15 @@ use objc2_core_graphics::{
 	CGTextDrawingMode,
 };
 use objc2_core_text::{CTFont, CTFontOrientation, CTFontUIFontType};
-use stencil_color::{Rgb8, linear_to_srgb, srgb_to_linear};
+use stencil_color::Rgb8;
 
 use super::{Cf, derive};
 use crate::{
 	backend::{MAX_EDGE, PAD, SKEW},
 	fonts::{Face, FontInstance, SizedFont},
-	raster::{FontSmoothing, GlyphBitmap, GlyphMask},
+	raster::{
+		DeviceGamma, FontSmoothing, GlyphBitmap, GlyphMask, gamma_table, luminance, mask_gamma_tables,
+	},
 };
 
 /// What CoreGraphics font smoothing does on this system
@@ -126,55 +128,9 @@ pub fn glyph_mask(smoothing: FontSmoothing, rgb: Rgb8) -> GlyphMask {
 	}
 }
 
-/// Snaps a channel to the 3 luminance bits of `SkMaskGamma` and scales it back
-/// to `0..=255` (`CanonicalColor`).
-const fn canonical(c: u32) -> u32 {
-	let base = (c >> 5) << 5;
-	base | (base >> 3) | (base >> 6)
-}
-
-/// Skia's A8 luminance (`SkComputeLuminance`): its own 8-bit fixed-point
-/// weights, kept verbatim so the gamma table choice matches Chrome's bit for
-/// bit.
-const fn luminance(r: u32, g: u32, b: u32) -> u32 {
-	(r * 54 + g * 183 + b * 19) >> 8
-}
-
-/// Index of the mask gamma table Skia pre-blends with for text color `rgb`:
-/// the canonical color (`MakeRecAndEffects`), scaled by `num / den` and
-/// re-canonicalized (`onFilterRec`), reduced to a canonical gray
-/// (`PreprocessRec` for A8), then its top 3 bits (`preBlend`).
-fn gamma_table(rgb: Rgb8, num: u32, den: u32) -> u8 {
-	let [r, g, b] = rgb
-		.0
-		.map(|c| canonical(canonical(u32::from(c)) * num / den));
-	(canonical(luminance(r, g, b)) >> 5) as u8
-}
-
-/// Skia's mask gamma pre-blend tables for the 8 canonical luminances
-/// (`SkTMaskGamma_build_correcting_lut` with sRGB gamma and contrast 0): each
-/// maps coverage so a gamma-space blend of the text luminance over its
-/// guessed opposite background matches a linear-space blend
-/// (`SkSRGBColorSpaceLuminance`'s `toLuma`/`fromLuma` are the sRGB curve).
-static GAMMA_TABLES: LazyLock<[[u8; 256]; 8]> = LazyLock::new(|| {
-	let mut tables = [[0u8; 256]; 8];
-	for (index, table) in (0u32..).zip(&mut tables) {
-		let src = canonical(index << 5) as f32 / 255.0;
-		let dst = 1.0 - src;
-		let (lin_src, lin_dst) = (srgb_to_linear(src), srgb_to_linear(dst));
-		for (i, out) in (0u8..=255).zip(table.iter_mut()) {
-			let a = f32::from(i) / 255.0;
-			let v = if (src - dst).abs() < 1.0 / 256.0 {
-				a
-			} else {
-				let blended = linear_to_srgb(lin_src * a + (1.0 - a) * lin_dst);
-				(blended - dst) / (src - dst)
-			};
-			*out = (255.0 * v + 0.5).floor().clamp(0.0, 255.0) as u8;
-		}
-	}
-	tables
-});
+/// Chrome's mask gamma on macOS (`SK_GAMMA_SRGB`, `SK_GAMMA_CONTRAST=0.0`).
+static GAMMA_TABLES: LazyLock<[[u8; 256]; 8]> =
+	LazyLock::new(|| mask_gamma_tables(DeviceGamma::Srgb, 0.0));
 
 /// Undoes CoreGraphics' 2.0 smoothing gamma on a channel of the black-on-white
 /// bitmap (`gLinearCoverageFromCGLCDValue`).
@@ -210,6 +166,7 @@ pub fn rasterize(
 			GlyphMask::Antialiased => Mask::Antialiased,
 			GlyphMask::Aliased => Mask::Aliased,
 			GlyphMask::Smoothed(table) => Mask::Smoothed(&GAMMA_TABLES[usize::from(table & 7)]),
+			GlyphMask::PreBlended(table) => Mask::PreBlended(&GAMMA_TABLES[usize::from(table & 7)]),
 		}
 	};
 	raster_glyph(ct, glyph, bin, skew, mask)
@@ -224,6 +181,8 @@ enum Mask {
 	Aliased,
 	/// A8 of smoothed output through a mask gamma table.
 	Smoothed(&'static [u8; 256]),
+	/// A8, antialiased without smoothing, through a mask gamma table.
+	PreBlended(&'static [u8; 256]),
 	/// Premultiplied RGBA of a color glyph.
 	Color,
 }
@@ -235,6 +194,7 @@ impl Mask {
 		match self {
 			Self::Color => p[3],
 			Self::Antialiased => 255 - p[1],
+			Self::PreBlended(table) => table[255 - p[1] as usize],
 			// `cgpixels_to_bits`: ink where the blue byte is below half.
 			Self::Aliased => {
 				if p[0] < 128 {

@@ -1,7 +1,7 @@
 //! Glyph atlas keys and bitmaps; rasterization itself lives in the platform
 //! backend.
 
-use stencil_color::Rgb8;
+use stencil_color::{Rgb8, linear_to_srgb, srgb_to_linear};
 
 use crate::{backend, fonts::FontSystem};
 
@@ -31,15 +31,14 @@ pub enum GlyphMask {
 	/// CoreGraphics font smoothing reduced to A8 through Skia's mask gamma
 	/// table `0..=7` (selected by the text color's luminance).
 	Smoothed(u8),
+	/// Grayscale antialiasing through the backend's mask gamma table `0..=7`
+	/// (selected by the text color's luminance): Chrome's A8 text on Linux.
+	PreBlended(u8),
 }
 
 impl GlyphMask {
 	/// The mask Chrome's Skia uses for text with `smoothing` painted in the
 	/// color `rgb` (Skia ignores the alpha).
-	#[cfg_attr(
-		not(coretext),
-		expect(clippy::missing_const_for_fn, reason = "CoreText probes the system at runtime")
-	)]
 	pub fn new(smoothing: FontSmoothing, rgb: Rgb8) -> Self {
 		backend::glyph_mask(smoothing, rgb)
 	}
@@ -50,14 +49,17 @@ impl GlyphMask {
 			Self::Antialiased => 0,
 			Self::Aliased => 1,
 			Self::Smoothed(table) => 2 | ((table as u64 & 7) << 2),
+			Self::PreBlended(table) => 3 | ((table as u64 & 7) << 2),
 		}
 	}
 
 	/// Inverse of [`Self::bits`].
 	const fn from_bits(bits: u64) -> Self {
+		let table = ((bits >> 2) & 7) as u8;
 		match bits & 3 {
 			1 => Self::Aliased,
-			2 => Self::Smoothed(((bits >> 2) & 7) as u8),
+			2 => Self::Smoothed(table),
+			3 => Self::PreBlended(table),
 			_ => Self::Antialiased,
 		}
 	}
@@ -134,4 +136,86 @@ impl FontSystem {
 			key.mask(),
 		)
 	}
+}
+
+/// The transfer curve Skia's mask gamma assumes for the device
+/// (`SkColorSpaceLuminance`).
+#[derive(Clone, Copy, Debug)]
+pub enum DeviceGamma {
+	/// The sRGB curve (`SK_GAMMA_SRGB`).
+	#[cfg_attr(not(coretext), expect(dead_code, reason = "Chrome's macOS gamma"))]
+	Srgb,
+	/// A power curve (`SK_GAMMA_EXPONENT`).
+	#[cfg_attr(coretext, expect(dead_code, reason = "Chrome's Linux gamma"))]
+	Power(f32),
+}
+
+impl DeviceGamma {
+	/// Encoded luminance to linear (`toLuma`).
+	fn to_linear(self, v: f32) -> f32 {
+		match self {
+			Self::Srgb => srgb_to_linear(v),
+			Self::Power(gamma) => v.powf(gamma),
+		}
+	}
+
+	/// Linear luminance to encoded (`fromLuma`).
+	fn to_encoded(self, v: f32) -> f32 {
+		match self {
+			Self::Srgb => linear_to_srgb(v),
+			Self::Power(gamma) => v.powf(gamma.recip()),
+		}
+	}
+}
+
+/// Snaps a channel to the 3 luminance bits of `SkMaskGamma` and scales it back
+/// to `0..=255` (`CanonicalColor`).
+const fn canonical(c: u32) -> u32 {
+	let base = (c >> 5) << 5;
+	base | (base >> 3) | (base >> 6)
+}
+
+/// Skia's A8 luminance (`SkComputeLuminance`): its own 8-bit fixed-point
+/// weights, kept verbatim so the gamma table choice matches Chrome's bit for
+/// bit.
+pub const fn luminance(r: u32, g: u32, b: u32) -> u32 {
+	(r * 54 + g * 183 + b * 19) >> 8
+}
+
+/// Index of the mask gamma table Skia pre-blends with for text color `rgb`:
+/// the canonical color (`MakeRecAndEffects`), scaled by `num / den` and
+/// re-canonicalized (`onFilterRec`), reduced to a canonical gray
+/// (`PreprocessRec` for A8), then its top 3 bits (`preBlend`).
+pub fn gamma_table(rgb: Rgb8, num: u32, den: u32) -> u8 {
+	let [r, g, b] = rgb
+		.0
+		.map(|c| canonical(canonical(u32::from(c)) * num / den));
+	(canonical(luminance(r, g, b)) >> 5) as u8
+}
+
+/// Skia's mask gamma pre-blend tables for the 8 canonical luminances
+/// (`SkTMaskGamma_build_correcting_lut`): each boosts coverage by
+/// `contrast` (tapering off as the text nears white), then maps it so a
+/// gamma-space blend of the text luminance over its guessed opposite
+/// background matches a blend in `gamma`'s linear space.
+pub fn mask_gamma_tables(gamma: DeviceGamma, contrast: f32) -> [[u8; 256]; 8] {
+	let mut tables = [[0u8; 256]; 8];
+	for (index, table) in (0u32..).zip(&mut tables) {
+		let src = canonical(index << 5) as f32 / 255.0;
+		let dst = 1.0 - src;
+		let (lin_src, lin_dst) = (gamma.to_linear(src), gamma.to_linear(dst));
+		let contrast = contrast * lin_dst;
+		for (i, out) in (0u8..=255).zip(table.iter_mut()) {
+			let raw = f32::from(i) / 255.0;
+			let a = raw + (1.0 - raw) * contrast * raw;
+			let v = if (src - dst).abs() < 1.0 / 256.0 {
+				a
+			} else {
+				let blended = gamma.to_encoded(lin_src * a + (1.0 - a) * lin_dst);
+				(blended - dst) / (src - dst)
+			};
+			*out = (255.0 * v + 0.5).floor().clamp(0.0, 255.0) as u8;
+		}
+	}
+	tables
 }

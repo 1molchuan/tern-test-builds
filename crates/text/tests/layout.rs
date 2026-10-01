@@ -156,6 +156,7 @@ fn tabular_nums_equalize_digits() {
 	assert!((ones.width - eights.width).abs() < 1e-3, "{} vs {}", ones.width, eights.width);
 }
 
+#[cfg(coretext)]
 #[test]
 fn missing_glyph_falls_back_through_coretext() {
 	let mut fonts = fonts();
@@ -233,10 +234,15 @@ fn smoothing_masks_rasterize_separately() {
 	let ink = |data: &[u8]| data.iter().map(|&c| u32::from(c)).sum::<u32>();
 	let (aa_key, aa) = raster(GlyphMask::Antialiased);
 	let none = GlyphMask::new(FontSmoothing::None, Rgb8::BLACK);
-	if none == GlyphMask::Antialiased {
+	if none == GlyphMask::new(FontSmoothing::Auto, Rgb8::BLACK) {
 		// The portable backend ignores `-webkit-font-smoothing` like Chrome
-		// off macOS.
-		assert_eq!(GlyphMask::new(FontSmoothing::Auto, Rgb8::BLACK), GlyphMask::Antialiased);
+		// off macOS, but pre-blends for the text luminance like it on Linux:
+		// light text on dark gains coverage.
+		let white = GlyphMask::new(FontSmoothing::Auto, Rgb8::WHITE);
+		assert_ne!(none, white, "the pre-blend depends on the text luminance");
+		let (white_key, light) = raster(white);
+		assert_ne!(white_key, aa_key);
+		assert!(ink(&light.data) > ink(&aa.data), "the light-text pre-blend thickens stems");
 		return;
 	}
 	let (aliased_key, aliased) = raster(none);
@@ -249,6 +255,34 @@ fn smoothing_masks_rasterize_separately() {
 		let (black_key, smoothed) = raster(black);
 		assert_ne!(black_key, aa_key);
 		assert!(ink(&smoothed.data) > ink(&aa.data), "smoothing dilates stems");
+	}
+}
+
+/// The portable backend hints like FreeType's light target: the flat tops and
+/// bottoms of `H`, `E` and `T` (cap height, baseline) land on whole device
+/// rows, so a glyph's first and last rows carry as much ink as their
+/// neighbours instead of fading out.
+#[cfg(not(coretext))]
+#[test]
+fn light_hinting_lands_flat_edges_on_whole_rows() {
+	let mut fonts = fonts();
+	for size in [11.0, 13.0, 16.25, 19.5, 26.0] {
+		let paragraph =
+			layout(&mut fonts, &text("HET", &mono(size)), None, &ParagraphStyle::default());
+		let run = &paragraph.lines[0].runs[0];
+		let glyphs = paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, 1.0);
+		let keys: Vec<_> = run.glyphs.iter().map(|g| glyphs.key(g, 0.0).0).collect();
+		for key in keys {
+			let bitmap = fonts.rasterize(key).expect("raster");
+			let rows: Vec<u32> = bitmap
+				.data
+				.chunks_exact(bitmap.width as usize)
+				.map(|row| row.iter().map(|&c| u32::from(c)).sum())
+				.collect();
+			let n = rows.len();
+			assert!(10 * rows[0] >= 9 * rows[1], "{size}px: faded top row in {rows:?}");
+			assert!(10 * rows[n - 1] >= 9 * rows[n - 2], "{size}px: faded bottom row in {rows:?}");
+		}
 	}
 }
 
@@ -358,6 +392,7 @@ fn space_before_end_edge_hangs_at_line_end() {
 	assert!((line.width - (width + 8.0)).abs() < 1.0 / 32.0, "{} vs {}", line.width, width + 8.0);
 }
 
+#[cfg(coretext)]
 #[test]
 fn return_symbol_walks_family_list_to_menlo() {
 	let mut fonts = fonts();
@@ -495,6 +530,7 @@ fn break_opportunities_follow_blink() {
 	]);
 }
 
+#[cfg(coretext)]
 #[test]
 fn intrinsic_widths_match_chrome_layout_units() {
 	// Chrome 148 max-content widths: CoreText advances in 16.16 (truncated),

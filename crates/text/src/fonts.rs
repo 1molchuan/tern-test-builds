@@ -187,7 +187,6 @@ pub struct Face {
 	/// Draws color glyphs.
 	pub color:    bool,
 	/// Platform backend state of the face.
-	#[cfg_attr(not(coretext), expect(dead_code, reason = "the portable backend is stateless"))]
 	pub platform: FaceHandle,
 	/// Codepoint → glyph (0 = missing) cache.
 	cmap:         FxHashMap<u32, u16>,
@@ -278,7 +277,6 @@ pub struct SizedFont {
 	/// Size in device px.
 	pub px:       f32,
 	/// Platform backend state at `px`.
-	#[cfg_attr(not(coretext), expect(dead_code, reason = "the portable backend is stateless"))]
 	pub platform: SizedHandle,
 }
 
@@ -296,6 +294,9 @@ pub struct FontSystem {
 	/// System family lookups: name → (weight, italic) → face and synthetic
 	/// italic.
 	system:                   FxHashMap<String, WeightCache>,
+	/// Installed fonts of the portable backend (CoreText owns them otherwise).
+	#[cfg(not(coretext))]
+	pub(crate) installed:     backend::Installed,
 	/// System faces by PostScript name.
 	#[cfg_attr(not(coretext), expect(dead_code, reason = "no system faces without CoreText"))]
 	pub(crate) by_postscript: FxHashMap<String, FaceId>,
@@ -328,18 +329,20 @@ impl FontSystem {
 	/// An empty registry; system fonts are loaded on demand.
 	pub fn new() -> Self {
 		Self {
-			faces:         Vec::new(),
-			families:      FxHashMap::default(),
-			system:        FxHashMap::default(),
+			faces: Vec::new(),
+			families: FxHashMap::default(),
+			system: FxHashMap::default(),
 			by_postscript: FxHashMap::default(),
-			aliases:       FxHashMap::default(),
-			fallbacks:     FxHashMap::default(),
-			fonts:         Vec::new(),
-			font_ids:      FxHashMap::default(),
-			sized:         Vec::new(),
-			sized_ids:     FxHashMap::default(),
-			metrics:       FxHashMap::default(),
-			shaping:       ShapeCache::default(),
+			#[cfg(not(coretext))]
+			installed: backend::Installed::new(),
+			aliases: FxHashMap::default(),
+			fallbacks: FxHashMap::default(),
+			fonts: Vec::new(),
+			font_ids: FxHashMap::default(),
+			sized: Vec::new(),
+			sized_ids: FxHashMap::default(),
+			metrics: FxHashMap::default(),
+			shaping: ShapeCache::default(),
 		}
 	}
 
@@ -376,6 +379,17 @@ impl FontSystem {
 			.or_default()
 			.push(id);
 		Ok(())
+	}
+
+	/// Adds the font files under `dir` (recursively) to the installed fonts the
+	/// platform's font directories provide: their families resolve by name
+	/// and cascade fallback searches them. Without CoreText only; macOS
+	/// enumerates installed fonts itself.
+	#[cfg(not(coretext))]
+	pub fn add_font_dir(&mut self, dir: &Path) {
+		self.installed.add_dir(dir);
+		self.system.clear();
+		self.fallbacks.clear();
 	}
 
 	/// Appends `face` to the registry.
@@ -518,7 +532,9 @@ impl FontSystem {
 		let found = match family {
 			Family::SystemUi => self.system(SYSTEM_UI, weight, italic),
 			Family::Monospace => self.system(SYSTEM_MONO, weight, italic),
-			Family::Cursive => self.system(CURSIVE, weight, italic),
+			// The macOS family of the generic; elsewhere aliases decide.
+			Family::Cursive if cfg!(coretext) => self.system(CURSIVE, weight, italic),
+			Family::Cursive => None,
 			Family::Named(name) => {
 				let key = normalize_family(name);
 				if let Some(ids) = self.families.get(&key) {
@@ -527,19 +543,24 @@ impl FontSystem {
 				if let Some(generic) = generic_family(&key) {
 					return self.resolve(&generic, weight, italic);
 				}
-				let system = match key.as_str() {
+				let generic = match key.as_str() {
 					// Chrome's default fixed-width family on macOS. Named families
 					// such as "SF Mono" or "Menlo" are real installed families and
 					// resolve by name below, like in Chrome's family walk.
-					"monospace" => MONOSPACE,
-					"sans-serif" => "Helvetica",
-					"serif" | "ui-serif" => "Times",
-					"fantasy" => "Papyrus",
-					_ => name.trim().trim_matches(['"', '\'']),
+					"monospace" => Some(MONOSPACE),
+					"sans-serif" => Some("Helvetica"),
+					"serif" | "ui-serif" => Some("Times"),
+					"fantasy" => Some("Papyrus"),
+					_ => None,
 				};
-				return self
-					.system(system, weight, italic)
-					.or_else(|| self.aliased(&Family::Named(key), weight, italic));
+				let found = match generic {
+					// The generics name macOS families; elsewhere aliases decide
+					// (an installed "Helvetica" must not become `sans-serif`).
+					Some(system) if cfg!(coretext) => self.system(system, weight, italic),
+					Some(_) => None,
+					None => self.system(name.trim().trim_matches(['"', '\'']), weight, italic),
+				};
+				return found.or_else(|| self.aliased(&Family::Named(key), weight, italic));
 			},
 		};
 		found.or_else(|| self.aliased(family, weight, italic))
@@ -709,7 +730,7 @@ pub fn interpolate(table: &[(f32, f64)], x: f32) -> f64 {
 }
 
 /// CSS Fonts 4 §5.2 weight preference: (tier, distance), smaller is better.
-fn weight_distance((lo, hi): (f32, f32), desired: f32) -> (u8, f32) {
+pub fn weight_distance((lo, hi): (f32, f32), desired: f32) -> (u8, f32) {
 	if (lo..=hi).contains(&desired) {
 		return (0, 0.0);
 	}

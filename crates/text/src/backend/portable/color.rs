@@ -1,0 +1,533 @@
+//! Color glyphs of the portable backend as premultiplied RGBA for the color
+//! atlas: COLRv0/v1 paint graphs drawn with tiny-skia (palette 0, the
+//! foreground color black like CoreText's emoji), and embedded PNG or BGRA
+//! bitmaps (CBDT, sbix) scaled to the size.
+
+use skrifa::{
+	FontRef, GlyphId, MetadataProvider,
+	bitmap::{BitmapData, BitmapGlyph, Origin},
+	color::{Brush, Color, ColorGlyph, ColorPainter, ColorStop, CompositeMode, Extend},
+	instance::{LocationRef, Size},
+	outline::{DrawSettings, OutlineGlyphCollection},
+	raw::types::BoundingBox,
+};
+use tiny_skia::{
+	BlendMode, FillRule, FilterQuality, GradientStop, IntSize, LinearGradient, Mask, Paint, Path,
+	PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient, Rect, Shader, SpreadMode,
+	SweepGradient, Transform,
+};
+
+use super::{MAX_EDGE, PAD, PathPen, SKEW};
+use crate::{
+	fonts::{Face, FontInstance},
+	raster::GlyphBitmap,
+};
+
+/// CPAL index standing for the text's foreground color.
+const FOREGROUND: u16 = 0xffff;
+
+/// Rasterizes the color form of `glyph` (COLR paint graph, else embedded
+/// bitmap) of `font` at `px` device px and x-subpixel `bin`; `None` when the
+/// glyph has no color form (its outline draws instead) or is too large.
+pub fn rasterize(
+	face: &Face,
+	font: &FontInstance,
+	px: f32,
+	glyph: u16,
+	bin: u8,
+) -> Option<GlyphBitmap> {
+	let font_ref = FontRef::from_index(&face.data, face.index).ok()?;
+	let id = GlyphId::from(glyph);
+	let skew = if font.synthetic_italic { SKEW } else { 0.0 };
+	let shift = f32::from(bin) * 0.25;
+	if let Some(color) = font_ref.color_glyphs().get(id) {
+		let location = LocationRef::new(&font.coords);
+		return colr(&font_ref, &color, location, px / face.upem, skew, shift);
+	}
+	let strike = font_ref
+		.bitmap_strikes()
+		.glyph_for_size(Size::new(px), id)?;
+	bitmap(&strike, px / face.upem, px, skew, shift)
+}
+
+/// Paints a COLR glyph at `scale` device px per font unit.
+fn colr(
+	font: &FontRef,
+	glyph: &ColorGlyph,
+	location: LocationRef,
+	scale: f32,
+	skew: f32,
+	shift: f32,
+) -> Option<GlyphBitmap> {
+	// Font units (y up) to device px (y down) around the pen; synthetic
+	// italic shears x by the glyph-space y.
+	let to_device = Transform::from_row(scale, 0.0, skew * scale, -scale, shift, 0.0);
+	let outlines = font.outline_glyphs();
+	let bounds = if let Some(clip) = glyph.bounding_box(location, Size::unscaled()) {
+		box_rect(clip)?.transform(to_device)?
+	} else {
+		let mut bounds =
+			Bounds { outlines: &outlines, location, transforms: vec![to_device], rect: None };
+		glyph.paint(location, &mut bounds).ok()?;
+		let Some(rect) = bounds.rect else {
+			return Some(GlyphBitmap { color: true, ..GlyphBitmap::default() });
+		};
+		rect
+	};
+	let (left, top, width, height) = canvas(bounds)?;
+	let palettes = font.color_palettes();
+	let palette = palettes.get(0);
+	let mut painter = Painter {
+		outlines: &outlines,
+		location,
+		colors: palette.as_ref().map_or(&[], |palette| palette.colors()),
+		transforms: vec![to_device.post_translate(-left, -top)],
+		clips: vec![None],
+		layers: vec![Pixmap::new(width, height)?],
+	};
+	glyph.paint(location, &mut painter).ok()?;
+	let pixmap = painter.layers.swap_remove(0);
+	Some(crop(pixmap.data(), width as usize, left as i32, -top as i32))
+}
+
+/// Draws an embedded bitmap glyph, scaled from its strike's ppem to `px`.
+fn bitmap(glyph: &BitmapGlyph, units: f32, px: f32, skew: f32, shift: f32) -> Option<GlyphBitmap> {
+	let mut image = match glyph.data {
+		BitmapData::Png(data) => Pixmap::decode_png(data).ok()?,
+		BitmapData::Bgra(data) => {
+			let size = IntSize::from_wh(glyph.width, glyph.height)?;
+			let rgba = data
+				.as_chunks::<4>()
+				.0
+				.iter()
+				.flat_map(|&[b, g, r, a]| [r, g, b, a])
+				.collect();
+			Pixmap::from_vec(rgba, size)?
+		},
+		BitmapData::Mask(_) => return None,
+	};
+	let (mut sx, mut sy) = (px / glyph.ppem_x, px / glyph.ppem_y);
+	// Left edge and top (y up) of the image around the pen, in device px.
+	let left = glyph.bearing_x * units + glyph.inner_bearing_x * sx;
+	let top = match glyph.placement_origin {
+		Origin::TopLeft => glyph.bearing_y * units + glyph.inner_bearing_y * sy,
+		Origin::BottomLeft => {
+			glyph.bearing_y * units + glyph.inner_bearing_y * sy + image.height() as f32 * sy
+		},
+	};
+	// Emoji strikes are 109–160 ppem: box-filter whole factors first so the
+	// filtered scale below never skips source pixels.
+	let factor = (1.0 / sx.max(sy)).floor();
+	if factor >= 2.0 {
+		image = downsample(&image, factor as u32)?;
+		sx *= factor;
+		sy *= factor;
+	}
+	// Image pixels (y down from the image's top) to device px around the pen.
+	let to_device = Transform::from_row(sx, 0.0, -skew * sy, sy, left + skew * top + shift, -top);
+	let image_rect = Rect::from_xywh(0.0, 0.0, image.width() as f32, image.height() as f32)?;
+	let (x0, y0, width, height) = canvas(image_rect.transform(to_device)?)?;
+	let mut pixmap = Pixmap::new(width, height)?;
+	let paint = PixmapPaint { quality: FilterQuality::Bicubic, ..PixmapPaint::default() };
+	pixmap.draw_pixmap(0, 0, image.as_ref(), &paint, to_device.post_translate(-x0, -y0), None);
+	Some(crop(pixmap.data(), width as usize, x0 as i32, -y0 as i32))
+}
+
+/// `image` shrunk by a whole `factor`, every output pixel the mean of its
+/// `factor`² source pixels (premultiplied, so the mean is exact).
+fn downsample(image: &Pixmap, factor: u32) -> Option<Pixmap> {
+	let (w, h) = (image.width().div_ceil(factor), image.height().div_ceil(factor));
+	let mut out = Pixmap::new(w, h)?;
+	let (src, stride) = (image.data(), image.width() as usize * 4);
+	let area = factor * factor;
+	for (i, pixel) in out.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+		let (ox, oy) = ((i as u32 % w) * factor, (i as u32 / w) * factor);
+		let mut sum = [0u32; 4];
+		for y in oy..(oy + factor).min(image.height()) {
+			let row = &src[y as usize * stride..][..stride];
+			for x in ox..(ox + factor).min(image.width()) {
+				let p = &row[x as usize * 4..][..4];
+				for (total, &channel) in sum.iter_mut().zip(p) {
+					*total += u32::from(channel);
+				}
+			}
+		}
+		for (channel, total) in pixel.iter_mut().zip(sum) {
+			*channel = ((total + area / 2) / area) as u8;
+		}
+	}
+	Some(out)
+}
+
+/// Integer canvas `(left, top, width, height)` around device `bounds` with
+/// [`PAD`]; `None` past [`MAX_EDGE`].
+fn canvas(bounds: Rect) -> Option<(f32, f32, u32, u32)> {
+	let left = (f64::from(bounds.left()) - PAD).floor();
+	let right = (f64::from(bounds.right()) + PAD).ceil();
+	let top = (f64::from(bounds.top()) - PAD).floor();
+	let bottom = (f64::from(bounds.bottom()) + PAD).ceil();
+	if right - left > MAX_EDGE || bottom - top > MAX_EDGE {
+		return None;
+	}
+	Some((left as f32, top as f32, (right - left) as u32, (bottom - top) as u32))
+}
+
+/// Crops premultiplied RGBA `pixels` (`width` px per row, top-left at
+/// `left`/`top` with `top` positive up) to the pixels with alpha.
+fn crop(pixels: &[u8], width: usize, left: i32, top: i32) -> GlyphBitmap {
+	let (mut x0, mut y0, mut x1, mut y1) = (width, usize::MAX, 0, 0);
+	for (y, row) in pixels.chunks_exact(width * 4).enumerate() {
+		let pixels = row.as_chunks::<4>().0;
+		if let Some(first) = pixels.iter().position(|p| p[3] != 0) {
+			let last = pixels.iter().rposition(|p| p[3] != 0).unwrap_or(first);
+			x0 = x0.min(first);
+			x1 = x1.max(last + 1);
+			y0 = y0.min(y);
+			y1 = y + 1;
+		}
+	}
+	if x0 >= x1 {
+		return GlyphBitmap { color: true, ..GlyphBitmap::default() };
+	}
+	let mut data = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
+	for row in pixels.chunks_exact(width * 4).take(y1).skip(y0) {
+		data.extend_from_slice(&row[x0 * 4..x1 * 4]);
+	}
+	GlyphBitmap {
+		width: (x1 - x0) as u32,
+		height: (y1 - y0) as u32,
+		left: left + x0 as i32,
+		top: top - y0 as i32,
+		data,
+		color: true,
+	}
+}
+
+/// A COLR transform as a tiny-skia one.
+fn affine(t: skrifa::color::Transform) -> Transform {
+	Transform::from_row(t.xx, t.yx, t.xy, t.yy, t.dx, t.dy)
+}
+
+/// A clip box as a rectangle (font units).
+fn box_rect(clip: BoundingBox<f32>) -> Option<Rect> {
+	Rect::from_ltrb(clip.x_min, clip.y_min, clip.x_max, clip.y_max)
+}
+
+/// Outline of glyph `id` in font units at `location`.
+fn glyph_path(
+	outlines: &OutlineGlyphCollection,
+	location: LocationRef,
+	id: GlyphId,
+) -> Option<Path> {
+	let outline = outlines.get(id)?;
+	let mut pen = PathPen(PathBuilder::new());
+	outline
+		.draw(DrawSettings::unhinted(Size::unscaled(), location), &mut pen)
+		.ok()?;
+	pen.0.finish()
+}
+
+/// Device bounds of a COLR glyph without a clip box: the union of every
+/// clip and filled glyph under its transform.
+struct Bounds<'a> {
+	/// Outlines the paint graph clips and fills with.
+	outlines:   &'a OutlineGlyphCollection<'a>,
+	/// Variation position.
+	location:   LocationRef<'a>,
+	/// Transform stack (font units to device px), never empty.
+	transforms: Vec<Transform>,
+	/// Union so far.
+	rect:       Option<Rect>,
+}
+
+impl Bounds<'_> {
+	/// Adds `rect` (in the current transform's space).
+	fn add(&mut self, rect: Rect) {
+		let current = *self.transforms.last().expect("base transform");
+		let Some(rect) = rect.transform(current) else {
+			return;
+		};
+		self.rect = Some(match self.rect {
+			Some(union) => Rect::from_ltrb(
+				union.left().min(rect.left()),
+				union.top().min(rect.top()),
+				union.right().max(rect.right()),
+				union.bottom().max(rect.bottom()),
+			)
+			.unwrap_or(union),
+			None => rect,
+		});
+	}
+
+	/// Adds glyph `id`'s outline bounds.
+	fn add_glyph(&mut self, id: GlyphId) {
+		if let Some(path) = glyph_path(self.outlines, self.location, id) {
+			self.add(path.bounds());
+		}
+	}
+}
+
+impl ColorPainter for Bounds<'_> {
+	fn push_transform(&mut self, transform: skrifa::color::Transform) {
+		let current = *self.transforms.last().expect("base transform");
+		self.transforms.push(current.pre_concat(affine(transform)));
+	}
+
+	fn pop_transform(&mut self) {
+		if self.transforms.len() > 1 {
+			self.transforms.pop();
+		}
+	}
+
+	fn push_clip_glyph(&mut self, glyph_id: GlyphId) {
+		self.add_glyph(glyph_id);
+	}
+
+	fn push_clip_box(&mut self, clip_box: BoundingBox<f32>) {
+		if let Some(rect) = box_rect(clip_box) {
+			self.add(rect);
+		}
+	}
+
+	fn pop_clip(&mut self) {}
+
+	fn fill(&mut self, _brush: Brush<'_>) {}
+
+	fn fill_glyph(
+		&mut self,
+		glyph_id: GlyphId,
+		_brush_transform: Option<skrifa::color::Transform>,
+		_brush: Brush<'_>,
+	) {
+		self.add_glyph(glyph_id);
+	}
+
+	fn push_layer(&mut self, _composite_mode: CompositeMode) {}
+}
+
+/// Draws a COLR paint graph into a pixmap with a transform stack, clip masks
+/// and compositing layers.
+struct Painter<'a> {
+	/// Outlines the paint graph clips and fills with.
+	outlines:   &'a OutlineGlyphCollection<'a>,
+	/// Variation position.
+	location:   LocationRef<'a>,
+	/// CPAL palette 0.
+	colors:     &'a [Color],
+	/// Transform stack (font units to canvas px), never empty.
+	transforms: Vec<Transform>,
+	/// Clip stack (`None`: unclipped), never empty.
+	clips:      Vec<Option<Mask>>,
+	/// Layer stack, never empty; the first is the result.
+	layers:     Vec<Pixmap>,
+}
+
+impl Painter<'_> {
+	/// Current transform.
+	fn transform(&self) -> Transform {
+		*self.transforms.last().expect("base transform")
+	}
+
+	/// Current clip.
+	fn clip(&self) -> Option<&Mask> {
+		self.clips.last().and_then(Option::as_ref)
+	}
+
+	/// Palette color `index` (or the foreground) with `alpha` applied.
+	fn color(&self, index: u16, alpha: f32) -> tiny_skia::Color {
+		let (r, g, b, a) = match self.colors.get(usize::from(index)) {
+			Some(c) if index != FOREGROUND => (c.red, c.green, c.blue, c.alpha),
+			_ => (0, 0, 0, 255),
+		};
+		let mut color = tiny_skia::Color::from_rgba8(r, g, b, a);
+		color.apply_opacity(alpha.clamp(0.0, 1.0));
+		color
+	}
+
+	/// Gradient stops of a color line.
+	fn stops(&self, stops: &[ColorStop]) -> Vec<GradientStop> {
+		stops
+			.iter()
+			.map(|stop| GradientStop::new(stop.offset, self.color(stop.palette_index, stop.alpha)))
+			.collect()
+	}
+
+	/// Paint for `brush` with its geometry under `transform`; `None` for a
+	/// degenerate gradient, which draws nothing.
+	fn paint(&self, brush: &Brush, transform: Transform) -> Option<Paint<'static>> {
+		let point = |p: skrifa::raw::types::Point<f32>| Point::from_xy(p.x, p.y);
+		let spread = |extend: &Extend| match extend {
+			Extend::Repeat => SpreadMode::Repeat,
+			Extend::Reflect => SpreadMode::Reflect,
+			_ => SpreadMode::Pad,
+		};
+		let shader = match brush {
+			Brush::Solid { palette_index, alpha } => {
+				Shader::SolidColor(self.color(*palette_index, *alpha))
+			},
+			Brush::LinearGradient { p0, p1, color_stops, extend } => LinearGradient::new(
+				point(*p0),
+				point(*p1),
+				self.stops(color_stops),
+				spread(extend),
+				transform,
+			)?,
+			// Negative radii (from stop normalization) are clamped rather than
+			// truncating the color line at zero.
+			Brush::RadialGradient { c0, r0, c1, r1, color_stops, extend } => RadialGradient::new(
+				point(*c0),
+				r0.max(0.0),
+				point(*c1),
+				r1.max(0.0),
+				self.stops(color_stops),
+				spread(extend),
+				transform,
+			)?,
+			Brush::SweepGradient { c0, start_angle, end_angle, color_stops, extend } => {
+				SweepGradient::new(
+					point(*c0),
+					*start_angle,
+					*end_angle,
+					self.stops(color_stops),
+					spread(extend),
+					transform,
+				)?
+			},
+		};
+		Some(Paint { shader, anti_alias: true, ..Paint::default() })
+	}
+
+	/// Intersects the current clip with `path` (font units; `None` clips
+	/// everything).
+	fn push_clip(&mut self, path: Option<Path>) {
+		let (width, height) = (self.layers[0].width(), self.layers[0].height());
+		let transform = self.transform();
+		let mask = match (self.clip().cloned(), path) {
+			(Some(mut mask), Some(path)) => {
+				mask.intersect_path(&path, FillRule::Winding, true, transform);
+				Some(mask)
+			},
+			(None, Some(path)) => Mask::new(width, height).map(|mut mask| {
+				mask.fill_path(&path, FillRule::Winding, true, transform);
+				mask
+			}),
+			(_, None) => Mask::new(width, height),
+		};
+		self.clips.push(mask);
+	}
+}
+
+impl ColorPainter for Painter<'_> {
+	fn push_transform(&mut self, transform: skrifa::color::Transform) {
+		let current = self.transform();
+		self.transforms.push(current.pre_concat(affine(transform)));
+	}
+
+	fn pop_transform(&mut self) {
+		if self.transforms.len() > 1 {
+			self.transforms.pop();
+		}
+	}
+
+	fn push_clip_glyph(&mut self, glyph_id: GlyphId) {
+		let path = glyph_path(self.outlines, self.location, glyph_id);
+		self.push_clip(path);
+	}
+
+	fn push_clip_box(&mut self, clip_box: BoundingBox<f32>) {
+		let path = box_rect(clip_box).map(PathBuilder::from_rect);
+		self.push_clip(path);
+	}
+
+	fn pop_clip(&mut self) {
+		if self.clips.len() > 1 {
+			self.clips.pop();
+		}
+	}
+
+	fn fill(&mut self, brush: Brush<'_>) {
+		let Some(paint) = self.paint(&brush, self.transform()) else {
+			return;
+		};
+		let clip = self.clips.last().and_then(Option::as_ref);
+		let layer = self.layers.last_mut().expect("base layer");
+		let Some(rect) = Rect::from_xywh(0.0, 0.0, layer.width() as f32, layer.height() as f32)
+		else {
+			return;
+		};
+		layer.fill_rect(rect, &paint, Transform::identity(), clip);
+	}
+
+	fn fill_glyph(
+		&mut self,
+		glyph_id: GlyphId,
+		brush_transform: Option<skrifa::color::Transform>,
+		brush: Brush<'_>,
+	) {
+		let Some(path) = glyph_path(self.outlines, self.location, glyph_id) else {
+			return;
+		};
+		let transform = self.transform();
+		let brush_space = brush_transform.map_or(transform, |t| transform.pre_concat(affine(t)));
+		let Some(paint) = self.paint(&brush, brush_space) else {
+			return;
+		};
+		let clip = self.clips.last().and_then(Option::as_ref);
+		let layer = self.layers.last_mut().expect("base layer");
+		layer.fill_path(&path, &paint, FillRule::Winding, transform, clip);
+	}
+
+	fn push_layer(&mut self, _composite_mode: CompositeMode) {
+		let (width, height) = (self.layers[0].width(), self.layers[0].height());
+		if let Some(layer) = Pixmap::new(width, height) {
+			self.layers.push(layer);
+		}
+	}
+
+	fn pop_layer_with_mode(&mut self, composite_mode: CompositeMode) {
+		if self.layers.len() < 2 {
+			return;
+		}
+		let Some(top) = self.layers.pop() else {
+			return;
+		};
+		let paint = PixmapPaint { blend_mode: blend(composite_mode), ..PixmapPaint::default() };
+		let clip = self.clips.last().and_then(Option::as_ref);
+		let layer = self.layers.last_mut().expect("base layer");
+		layer.draw_pixmap(0, 0, top.as_ref(), &paint, Transform::identity(), clip);
+	}
+}
+
+/// tiny-skia's blend mode for a COLR composite mode.
+const fn blend(mode: CompositeMode) -> BlendMode {
+	match mode {
+		CompositeMode::Clear => BlendMode::Clear,
+		CompositeMode::Src => BlendMode::Source,
+		CompositeMode::Dest => BlendMode::Destination,
+		CompositeMode::DestOver => BlendMode::DestinationOver,
+		CompositeMode::SrcIn => BlendMode::SourceIn,
+		CompositeMode::DestIn => BlendMode::DestinationIn,
+		CompositeMode::SrcOut => BlendMode::SourceOut,
+		CompositeMode::DestOut => BlendMode::DestinationOut,
+		CompositeMode::SrcAtop => BlendMode::SourceAtop,
+		CompositeMode::DestAtop => BlendMode::DestinationAtop,
+		CompositeMode::Xor => BlendMode::Xor,
+		CompositeMode::Plus => BlendMode::Plus,
+		CompositeMode::Screen => BlendMode::Screen,
+		CompositeMode::Overlay => BlendMode::Overlay,
+		CompositeMode::Darken => BlendMode::Darken,
+		CompositeMode::Lighten => BlendMode::Lighten,
+		CompositeMode::ColorDodge => BlendMode::ColorDodge,
+		CompositeMode::ColorBurn => BlendMode::ColorBurn,
+		CompositeMode::HardLight => BlendMode::HardLight,
+		CompositeMode::SoftLight => BlendMode::SoftLight,
+		CompositeMode::Difference => BlendMode::Difference,
+		CompositeMode::Exclusion => BlendMode::Exclusion,
+		CompositeMode::Multiply => BlendMode::Multiply,
+		CompositeMode::HslHue => BlendMode::Hue,
+		CompositeMode::HslSaturation => BlendMode::Saturation,
+		CompositeMode::HslColor => BlendMode::Color,
+		CompositeMode::HslLuminosity => BlendMode::Luminosity,
+		_ => BlendMode::SourceOver,
+	}
+}

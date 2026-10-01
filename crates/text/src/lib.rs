@@ -11,10 +11,15 @@
 //! system families, cascade fallback, advances and glyph rasterization with
 //! the setup of Skia's `SkScalerContext_Mac` for each
 //! `-webkit-font-smoothing` ([`GlyphMask`]). Elsewhere (and on macOS with the
-//! `portable` feature) it is pure Rust: only registered faces exist, generic
-//! families resolve through [`FontSystem::alias`], fallback walks the
-//! registered faces, advances come from skrifa and glyphs are skrifa outlines
-//! filled by tiny-skia (always antialiased, like Chrome off macOS).
+//! `portable` feature) it is pure Rust: installed families come from the
+//! platform's font directories (fontconfig's and the XDG ones on Linux, the
+//! system and per-user font folders on Windows, plus
+//! `FontSystem::add_font_dir`), generic families resolve through
+//! [`FontSystem::alias`], fallback walks the registered faces and then the
+//! installed ones (per-script preferred families, then codepoint coverage),
+//! advances come from skrifa, glyphs are skrifa outlines filled by tiny-skia
+//! (always antialiased, like Chrome off macOS) and color glyphs (COLR, CBDT
+//! and sbix bitmaps) paint in RGBA.
 //!
 //! Bidirectional reordering is not implemented: every run is shaped
 //! left-to-right.

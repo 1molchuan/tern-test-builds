@@ -1,6 +1,6 @@
 [package]
 name = "stencil-text"
-description = "Text stack: font matching and fallback, glyph rasterization (CoreText on macOS, skrifa + tiny-skia elsewhere), HarfBuzz-compatible shaping, line breaking and paragraph layout."
+description = "Text stack: font matching and fallback, glyph rasterization (CoreText on macOS, installed fonts plus skrifa + tiny-skia elsewhere), HarfBuzz-compatible shaping, line breaking and paragraph layout."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -8,9 +8,10 @@ authors.workspace = true
 
 [features]
 # Pure-Rust font backend (skrifa + tiny-skia) on macOS and iOS too, instead of CoreText.
-portable = ["dep:tiny-skia"]
+portable = ["dep:tiny-skia", "dep:fontdb"]
 
 [dependencies]
+fontdb = { workspace = true, optional = true }
 harfrust.workspace = true
 rustc-hash.workspace = true
 skrifa.workspace = true
@@ -22,7 +23,13 @@ unicode-linebreak.workspace = true
 unicode-segmentation.workspace = true
 
 [target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
+fontdb.workspace = true
 tiny-skia.workspace = true
+
+# The font directories fontconfig configures (NixOS lists its font packages
+# only there).
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+fontconfig-parser.workspace = true
 
 # CoreText: the system's faces and fallback cascade (the emoji, symbol and
 # CJK fonts pages do not bundle).

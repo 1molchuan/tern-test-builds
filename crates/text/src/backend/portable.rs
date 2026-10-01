@@ -1,5 +1,19 @@
-//! Pure-Rust backend: no system fonts, cascade fallback over the registered
-//! faces, advances from skrifa and skrifa outlines filled by tiny-skia.
+//! Pure-Rust backend: installed fonts from the platform's font directories
+//! ([`system`]), cascade fallback over the registered then the installed
+//! faces, advances from skrifa, skrifa outlines filled by tiny-skia and color
+//! glyphs (COLR, embedded bitmaps) painted by [`color`].
+//!
+//! Outlines rasterize like Chrome's text on Linux: hinted for fontconfig's
+//! default `hintslight` (Skia's `kSlight`, FreeType's `FT_LOAD_TARGET_LIGHT`),
+//! so horizontal stems, x-height and baseline snap to whole pixels vertically
+//! while x and the advances stay linear (glyphs keep their subpixel bins and
+//! layout), and pre-blended for the text luminance with Chrome's Linux mask
+//! gamma.
+
+mod color;
+mod system;
+
+use std::sync::LazyLock;
 
 use harfrust::font::{BuiltinFontFuncs, FontFuncs};
 use rustc_hash::FxHashMap;
@@ -7,44 +21,45 @@ use skrifa::{
 	GlyphId, MetadataProvider,
 	instance::{LocationRef, Size},
 	metrics::GlyphMetrics,
-	outline::{DrawSettings, OutlinePen},
+	outline::{
+		DrawError, DrawSettings, Engine, GlyphStyles, HintingInstance, HintingOptions,
+		OutlineGlyphCollection, OutlineGlyphFormat, OutlinePen, SmoothMode, Target,
+	},
 };
 use stencil_color::Rgb8;
 use tiny_skia::{FillRule, Mask, PathBuilder, Transform};
 
+pub use self::system::{Installed, fallback, system};
 use super::{MAX_EDGE, PAD, SKEW};
 use crate::{
-	fonts::{Face, FaceId, FontInstance, FontSystem, SizedFont},
-	raster::{FontSmoothing, GlyphBitmap, GlyphMask},
+	fonts::{Face, FontInstance, SizedFont},
+	raster::{DeviceGamma, FontSmoothing, GlyphBitmap, GlyphMask, gamma_table, mask_gamma_tables},
 };
 
-/// Per-face state; empty because faces are read straight from their bytes.
+/// Per-face state: faces are read straight from their bytes, plus the
+/// hinting engine every size of the face shares.
 #[derive(Default)]
-pub struct FaceHandle;
-
-/// Per-size state; empty because outlines are scaled when drawn.
-#[derive(Default)]
-pub struct SizedHandle;
-
-/// No installed families: generic families resolve through
-/// [`FontSystem::alias`] instead.
-pub const fn system(
-	_fonts: &mut FontSystem,
-	_name: &str,
-	_weight: f32,
-	_italic: bool,
-) -> Option<(FaceId, bool)> {
-	None
+pub struct FaceHandle {
+	/// The light target's engine (with the autohinter's per-glyph styles),
+	/// chosen when the face is first hinted.
+	engine: Option<Engine>,
 }
 
-/// First registered face other than `primary` that maps `ch`.
-pub fn fallback(fonts: &mut FontSystem, primary: FaceId, ch: char) -> Option<FaceId> {
-	(0..)
-		.zip(&mut fonts.faces)
-		.find_map(|(id, face): (FaceId, &mut Face)| {
-			(id != primary && face.glyph(ch) != 0).then_some(id)
-		})
+/// Per-size state: the hinter, created on the first raster.
+#[derive(Default)]
+pub struct SizedHandle {
+	/// Set by the first raster; an error when the face cannot be hinted (its
+	/// outlines then draw unhinted).
+	hinter: Option<Result<HintingInstance, DrawError>>,
 }
+
+/// FreeType's light target: vertical-only grid fitting with outlines kept at
+/// their linear x, like Skia's `kSlight` (which also keeps linear metrics).
+const LIGHT: Target = Target::Smooth {
+	mode:                    SmoothMode::Light,
+	symmetric_rendering:     true,
+	preserve_linear_metrics: true,
+};
 
 /// Glyph advances of one font instance at one size, in 16.16 px, from
 /// skrifa's unhinted metrics with HVAR deltas at full precision.
@@ -94,35 +109,59 @@ impl FontFuncs for AdvanceFuncs<'_> {
 	}
 }
 
-/// The coverage mask for `smoothing`: always antialiased, since Chrome honors
-/// `-webkit-font-smoothing` on macOS only.
-pub const fn glyph_mask(_smoothing: FontSmoothing, _rgb: Rgb8) -> GlyphMask {
-	GlyphMask::Antialiased
+/// Chrome's mask gamma on Linux (`SK_GAMMA_EXPONENT=1.2`,
+/// `SK_GAMMA_CONTRAST=0.2`).
+static PRE_BLEND: LazyLock<[[u8; 256]; 8]> =
+	LazyLock::new(|| mask_gamma_tables(DeviceGamma::Power(1.2), 0.2));
+
+/// The coverage mask for text color `rgb`: antialiased coverage pre-blended
+/// for its luminance like Chrome's A8 text on Linux. `smoothing` is ignored,
+/// since Chrome honors `-webkit-font-smoothing` on macOS only.
+pub fn glyph_mask(_smoothing: FontSmoothing, rgb: Rgb8) -> GlyphMask {
+	GlyphMask::PreBlended(gamma_table(rgb, 1, 1))
 }
 
 /// Rasterizes `glyph` of `sized` (an instance `font` of `face`) at x-subpixel
-/// `bin` as unhinted anti-aliased coverage; color glyphs draw their monochrome
-/// outline. `_mask` is always [`GlyphMask::Antialiased`] here (see
-/// [`glyph_mask`]). `None` when the outline fails to draw or is too large.
-#[expect(
-	clippy::needless_pass_by_ref_mut,
-	reason = "shared backend signature; CoreText caches its font handles here"
-)]
+/// `bin` as light-hinted anti-aliased coverage, mapped through Chrome's Linux
+/// mask gamma for [`GlyphMask::PreBlended`] (the masks [`glyph_mask`] never
+/// selects keep plain coverage). Color glyphs of color faces paint in RGBA
+/// ([`color::rasterize`]); the rest draw their outline. `None` when the
+/// outline fails to draw or is too large.
 pub fn rasterize(
 	face: &mut Face,
 	font: &FontInstance,
 	sized: &mut SizedFont,
 	glyph: u16,
 	bin: u8,
-	_mask: GlyphMask,
+	mask: GlyphMask,
 ) -> Option<GlyphBitmap> {
+	if face.color
+		&& let Some(bitmap) = color::rasterize(face, font, sized.px, glyph, bin)
+	{
+		return Some(bitmap);
+	}
 	let font_ref = skrifa::FontRef::from_index(&face.data, face.index).ok()?;
-	let Some(outline) = font_ref.outline_glyphs().get(GlyphId::from(glyph)) else {
+	let outlines = font_ref.outline_glyphs();
+	let Some(outline) = outlines.get(GlyphId::from(glyph)) else {
 		return Some(GlyphBitmap::default());
 	};
+	let hinter = sized
+		.platform
+		.hinter
+		.get_or_insert_with(|| light_hinter(&mut face.platform, &outlines, font, sized.px))
+		.as_ref()
+		.ok();
 	let mut pen = PathPen(PathBuilder::new());
-	let settings = DrawSettings::unhinted(Size::new(sized.px), LocationRef::new(&font.coords));
-	outline.draw(settings, &mut pen).ok()?;
+	// A glyph the hinter fails on draws as designed.
+	if hinter.is_none_or(|hinter| {
+		outline
+			.draw(DrawSettings::hinted(hinter, false), &mut pen)
+			.is_err()
+	}) {
+		pen = PathPen(PathBuilder::new());
+		let settings = DrawSettings::unhinted(Size::new(sized.px), LocationRef::new(&font.coords));
+		outline.draw(settings, &mut pen).ok()?;
+	}
 	// Glyph space is y-up and device rows run down; synthetic italic shears x
 	// by the glyph-space y, and the bin shifts right in quarter pixels.
 	let skew = if font.synthetic_italic { SKEW } else { 0.0 };
@@ -139,10 +178,43 @@ pub fn rasterize(
 		return None;
 	}
 	let (width, height) = ((right - left) as u32, (bottom - top) as u32);
-	let mut mask = Mask::new(width, height)?;
+	let mut coverage = Mask::new(width, height)?;
 	let origin = Transform::from_translate(-left as f32, -top as f32);
-	mask.fill_path(&path, FillRule::Winding, true, origin);
-	Some(crop(mask.data(), width as usize, left as i32, -top as i32))
+	coverage.fill_path(&path, FillRule::Winding, true, origin);
+	let mut bitmap = crop(coverage.data(), width as usize, left as i32, -top as i32);
+	if let GlyphMask::PreBlended(table) = mask {
+		let table = &PRE_BLEND[usize::from(table & 7)];
+		for c in &mut bitmap.data {
+			*c = table[usize::from(*c)];
+		}
+	}
+	Some(bitmap)
+}
+
+/// The light hinter for `font` at `px` device px, with the engine FreeType
+/// picks for `FT_LOAD_TARGET_LIGHT` (cached in `face`): the PostScript
+/// hinter for CFF outlines and the TrueType interpreter for "tricky" fonts,
+/// whose outlines only come out right through their instructions; the
+/// autohinter for everything else, TrueType instructions or not, since the
+/// TrueType driver does not hint lightly. Fails when the font's hinting
+/// programs do.
+fn light_hinter(
+	face: &mut FaceHandle,
+	outlines: &OutlineGlyphCollection<'_>,
+	font: &FontInstance,
+	px: f32,
+) -> Result<HintingInstance, DrawError> {
+	let engine = face.engine.get_or_insert_with(|| {
+		let postscript =
+			matches!(outlines.format(), Some(OutlineGlyphFormat::Cff | OutlineGlyphFormat::Cff2));
+		if postscript || outlines.require_interpreter() {
+			Engine::Interpreter
+		} else {
+			Engine::Auto(Some(GlyphStyles::new(outlines)))
+		}
+	});
+	let options = HintingOptions { engine: engine.clone(), target: LIGHT };
+	HintingInstance::new(outlines, Size::new(px), LocationRef::new(&font.coords), options)
 }
 
 /// skrifa outline commands collected into a tiny-skia path.
