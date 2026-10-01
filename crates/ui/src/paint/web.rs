@@ -156,7 +156,7 @@ const fn hidden(node: NodeId) -> WebLayer {
 /// Item `at`'s border box in viewport CSS px (through transforms) and its
 /// element, when it has a box.
 fn shown(doc: &Document, plan: &Plan, at: usize) -> Option<(gfx::Rect, NodeId)> {
-	let Item::Box { node, geo } = plan.items[at] else {
+	let Item::Box { node, geo, .. } = plan.items[at] else {
 		return None;
 	};
 	let geo = plan.geos[geo as usize];

@@ -516,62 +516,144 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 	output
 }
 
-/// Index of the line containing paragraph y `y`.
-fn line_at(p: &text::Paragraph, y: f32) -> usize {
-	p.lines
-		.iter()
-		.position(|l| y < l.y + l.height)
-		.unwrap_or_else(|| p.lines.len().saturating_sub(1))
+/// [`Placement::element`] of a node that is no inline element.
+const NO_ELEMENT: u32 = u32::MAX;
+
+/// [`Placement::lines`] before any line is found (empty, and the identity
+/// of uniting ranges).
+const NO_LINES: Range<u32> = Range { start: u32::MAX, end: 0 };
+
+/// Where the fragments of one node of an inline formatting context are: an
+/// inline element, or a node producing spans of its own (a text node, an
+/// atomic box, the holder's strut).
+#[derive(Clone, Debug)]
+pub(super) struct Placement {
+	/// The node.
+	node:    NodeId,
+	/// Spans it covers (an element's descendants' too).
+	spans:   Range<u32>,
+	/// Lines holding stops of those spans (empty when none does).
+	lines:   Range<u32>,
+	/// Index of its [`InlineElement`], or [`NO_ELEMENT`].
+	element: u32,
+}
+
+/// Indexes the fragments of the nodes of an IFC laid out as `paragraph`
+/// over `spans` and inline `elements`, by node: one pass over the stops,
+/// so [`span_rects`] visits only the lines a node is on.
+pub(super) fn placements(
+	paragraph: &text::Paragraph,
+	spans: &[NodeId],
+	elements: &[InlineElement],
+) -> Vec<Placement> {
+	let mut span_lines = vec![NO_LINES; spans.len()];
+	for line in 0..paragraph.lines.len() {
+		for (span, _) in paragraph.stop_boxes(line) {
+			if let Some(r) = span_lines.get_mut(span as usize) {
+				r.start = r.start.min(line as u32);
+				r.end = r.end.max(line as u32 + 1);
+			}
+		}
+	}
+	let unite = |a: &Range<u32>, b: &Range<u32>| a.start.min(b.start)..a.end.max(b.end);
+	let mut out = Vec::with_capacity(elements.len() + spans.len());
+	for (i, e) in elements.iter().enumerate() {
+		let lines = span_lines
+			.get(e.spans.start as usize..e.spans.end as usize)
+			.unwrap_or_default()
+			.iter()
+			.fold(NO_LINES, |a, b| unite(&a, b));
+		out.push(Placement { node: e.node, spans: e.spans.clone(), lines, element: i as u32 });
+	}
+	for (i, &node) in spans.iter().enumerate() {
+		let i = i as u32;
+		out.push(Placement {
+			node,
+			spans: i..i + 1,
+			lines: span_lines[i as usize].clone(),
+			element: NO_ELEMENT,
+		});
+	}
+	// An element's entry goes before the spans of its own edges, and wins.
+	out.sort_by_key(|p| (p.node, p.element == NO_ELEMENT));
+	out.dedup_by(|p, kept| {
+		if p.node != kept.node {
+			return false;
+		}
+		if kept.element == NO_ELEMENT {
+			kept.spans = unite(&kept.spans, &p.spans);
+			kept.lines = unite(&kept.lines, &p.lines);
+		}
+		true
+	});
+	out
 }
 
 /// Implements [`InlineLayout::span_rects`].
-pub(super) fn span_rects(ifc: &InlineLayout, node: NodeId) -> Vec<(f32, f32, f32, f32)> {
-	let [ox, oy] = ifc.origin;
-	let p = &ifc.paragraph;
-	if p.lines.is_empty() {
-		return Vec::new();
-	}
-	let Some(element) = ifc.elements.iter().find(|e| e.node == node) else {
-		let mut rects = Vec::new();
-		for (index, &span) in ifc.spans.iter().enumerate() {
-			if span == node {
-				rects.extend(
-					p.span_rects(index as u32)
-						.into_iter()
-						.map(|(x, y, w, h)| (x + ox, y + oy, w, h)),
-				);
+pub(super) fn span_rects(ifc: &InlineLayout, node: NodeId) -> Fragments<'_> {
+	let place = ifc
+		.placements
+		.binary_search_by_key(&node, |p| p.node)
+		.ok()
+		.map(|i| &ifc.placements[i]);
+	Fragments { ifc, line: place.map_or(0, |p| p.lines.start), place }
+}
+
+/// The per-line fragments of one node of an inline formatting context
+/// ([`InlineLayout::span_rects`]).
+#[derive(Clone, Debug)]
+pub struct Fragments<'a> {
+	ifc:   &'a InlineLayout,
+	place: Option<&'a Placement>,
+	/// The next line to look at.
+	line:  u32,
+}
+
+impl Iterator for Fragments<'_> {
+	type Item = (f32, f32, f32, f32);
+
+	fn next(&mut self) -> Option<Self::Item> {
+		let place = self.place?;
+		let ifc = self.ifc;
+		let element = ifc.elements.get(place.element as usize);
+		while self.line < place.lines.end {
+			let line = self.line;
+			self.line += 1;
+			let mut bounds: Option<[f32; 4]> = None;
+			for (span, (x, y, w, h)) in ifc.paragraph.stop_boxes(line as usize) {
+				// A node that is no element covers the spans it produced; an
+				// element every span in its range.
+				if !place.spans.contains(&span)
+					|| (element.is_none() && ifc.spans.get(span as usize) != Some(&place.node))
+				{
+					continue;
+				}
+				bounds = Some(bounds.map_or([x, y, x + w, y + h], |[x0, y0, x1, y1]| {
+					[x0.min(x), y0.min(y), x1.max(x + w), y1.max(y + h)]
+				}));
 			}
-		}
-		return rects;
-	};
-	let mut lines: Vec<Option<[f32; 4]>> = vec![None; p.lines.len()];
-	for span in element.spans.clone() {
-		for (x, y, w, h) in p.span_rects(span) {
-			let slot = &mut lines[line_at(p, y + h * 0.5)];
-			*slot = Some(slot.map_or([x, y, x + w, y + h], |[x0, y0, x1, y1]| {
-				[x0.min(x), y0.min(y), x1.max(x + w), y1.max(y + h)]
-			}));
-		}
-	}
-	let first = lines.iter().position(Option::is_some);
-	let last = lines.iter().rposition(Option::is_some);
-	lines
-		.iter()
-		.enumerate()
-		.filter_map(|(i, r)| {
-			let [mut x0, y0, mut x1, y1] = (*r)?;
-			if Some(i) == first && element.start_spacer {
-				x0 += element.margin[0];
+			let Some([mut x0, y0, mut x1, y1]) = bounds else {
+				continue;
+			};
+			let [ox, oy] = ifc.origin;
+			let Some(e) = element else {
+				return Some((ox + x0, oy + y0, x1 - x0, y1 - y0));
+			};
+			// The first and last lines hold the edges (`lines` spans exactly
+			// the lines with stops).
+			if line == place.lines.start && e.start_spacer {
+				x0 += e.margin[0];
 			}
-			if Some(i) == last && element.end_spacer {
-				x1 -= element.margin[1];
+			if line + 1 == place.lines.end && e.end_spacer {
+				x1 -= e.margin[1];
 			}
-			Some((
+			return Some((
 				ox + x0,
-				oy + y0 - element.top,
+				oy + y0 - e.top,
 				(x1 - x0).max(0.0),
-				y1 - y0 + element.top + element.bottom,
-			))
-		})
-		.collect()
+				y1 - y0 + e.top + e.bottom,
+			));
+		}
+		None
+	}
 }

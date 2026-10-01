@@ -9,7 +9,9 @@ use std::rc::Rc;
 
 use stencil_color::Rgba;
 
-use super::{ComputedStyle, font_smoothing, paragraph_style, restyle, text_style};
+use super::{
+	ComputedStyle, SELECTION_PRUNE_MIN, font_smoothing, paragraph_style, restyle, text_style,
+};
 use crate::{
 	Document, ElementState, NodeId, NodeKind, Tag,
 	css::{Keyword, Length, Property, PseudoElement, Value},
@@ -547,6 +549,43 @@ fn page_stylesheet_styles_nav_row() {
 	assert_eq!(rgba(doc.node(row).style.computed.color(Property::Color)), [0x1b, 0x1c, 0x20, 100]);
 	doc.update(1000.0);
 	assert_eq!(rgba(doc.node(row).style.computed.color(Property::Color)), [0x55, 0x57, 0x5f, 100]);
+}
+
+#[test]
+fn selection_styles_follow_vars_without_retaining_old_ones() {
+	let mut doc = doc_with(
+		":root{--accent-rgb:61,111,255} .red{--accent-rgb:255,0,0} .on{--n:1}
+		 ::selection{background:rgba(var(--accent-rgb),.22)}",
+	);
+	let body = doc.body();
+	let selection = |doc: &Document, node: NodeId| {
+		let style = doc.node(node).style.selection.as_ref();
+		rgba(style.expect("::selection style").color(Property::BackgroundColor))
+	};
+	let row = el(&mut doc, body, Tag::Div, "");
+	// Every toggle and every new item declaring `--n` brings new custom
+	// properties; the cache must not keep the superseded ones.
+	for i in 0..300 {
+		doc.toggle_class(row, "on", i % 2 == 0);
+		let item = el(&mut doc, body, Tag::Div, "on");
+		restyle(&mut doc);
+		assert_eq!(selection(&doc, item), [61, 111, 255, 22]);
+		assert_eq!(selection(&doc, row), [61, 111, 255, 22]);
+		doc.remove(item);
+		assert!(doc.styles.selection_cache.len() <= SELECTION_PRUNE_MIN, "iteration {i}");
+	}
+
+	let item = el(&mut doc, row, Tag::Span, "on");
+	doc.toggle_class(row, "red", true);
+	restyle(&mut doc);
+	assert_eq!(selection(&doc, body), [61, 111, 255, 22], "the host's own vars only");
+	assert_eq!(selection(&doc, row), [255, 0, 0, 22]);
+	assert_eq!(selection(&doc, item), [255, 0, 0, 22], "inherited var change");
+	doc.toggle_class(row, "red", false);
+	doc.toggle_class(body, "red", true);
+	restyle(&mut doc);
+	assert_eq!(selection(&doc, row), [255, 0, 0, 22]);
+	assert_eq!(selection(&doc, item), [255, 0, 0, 22]);
 }
 
 #[test]

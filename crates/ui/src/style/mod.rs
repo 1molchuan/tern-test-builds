@@ -41,7 +41,7 @@ mod tests;
 
 use std::{
 	hash::{Hash, Hasher},
-	rc::Rc,
+	rc::{Rc, Weak},
 };
 
 use rustc_hash::{FxHashMap, FxHasher};
@@ -372,6 +372,9 @@ impl ComputedStyle {
 /// properties in scope.
 type SelectionKey = (SmallVec<[usize; 2]>, usize);
 
+/// Smallest `::selection` cache size that sweeps entries whose vars went.
+const SELECTION_PRUNE_MIN: usize = 64;
+
 /// Stylesheets, rule index and document-wide cascade state.
 pub struct Styles {
 	/// Something needs restyling (set by [`Document::mark_style`] and friends).
@@ -401,8 +404,11 @@ pub struct Styles {
 	initial:          Rc<ComputedStyle>,
 	/// Restyle walk state, kept to reuse its allocations.
 	walk:             Walk,
-	/// Shared `::selection` styles (with the vars they were computed from).
-	selection_cache:  FxHashMap<SelectionKey, (Rc<Vars>, Rc<ComputedStyle>)>,
+	/// Shared `::selection` styles, with a weak handle on the vars they were
+	/// computed from ([`Styles::cache_selection`]).
+	selection_cache:  FxHashMap<SelectionKey, (Weak<Vars>, Rc<ComputedStyle>)>,
+	/// `selection_cache` size at which the next insert drops dead entries.
+	selection_prune:  usize,
 }
 
 impl Default for Styles {
@@ -422,6 +428,7 @@ impl Default for Styles {
 			initial:          initial_style(),
 			walk:             Walk::default(),
 			selection_cache:  FxHashMap::default(),
+			selection_prune:  SELECTION_PRUNE_MIN,
 		};
 		sheet::load_user_agent(&mut styles);
 		styles
@@ -458,6 +465,21 @@ impl Styles {
 		self.full = true;
 		self.dirty = true;
 		self.selection_cache.clear();
+	}
+
+	/// Caches the `::selection` style computed under `vars`. The entry holds
+	/// them weakly: their allocation stays reserved, so the address in `key`
+	/// cannot come back as other vars, yet the map itself goes with its last
+	/// element. Entries whose vars went are dropped whenever the cache has
+	/// doubled since the last sweep.
+	fn cache_selection(&mut self, key: SelectionKey, vars: &Rc<Vars>, style: Rc<ComputedStyle>) {
+		if self.selection_cache.len() >= self.selection_prune {
+			self.selection_cache
+				.retain(|_, (vars, _)| vars.strong_count() > 0);
+			self.selection_prune = (2 * self.selection_cache.len()).max(SELECTION_PRUNE_MIN);
+		}
+		self.selection_cache
+			.insert(key, (Rc::downgrade(vars), style));
 	}
 
 	/// Drops every sheet named `name`, its rules from the index and the
@@ -1553,7 +1575,16 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 			if !sets_color {
 				style.set(Property::Color, Value::Keyword(Keyword::CurrentColor));
 			}
-			let style = Rc::new(style);
+			// Only the colors are read: without the host's vars the style
+			// does not keep them alive, and hosts whose vars differ only in
+			// names the rules do not read (mostly a host and its parent)
+			// share it.
+			style.vars = Rc::clone(&styles.initial.vars);
+			let style = n
+				.parent
+				.and_then(|p| doc.nodes[p].style.selection.clone())
+				.filter(|s| **s == style)
+				.unwrap_or_else(|| Rc::new(style));
 			fresh_selection = Some((key, Rc::clone(&style)));
 			Some(style)
 		})
@@ -1561,11 +1592,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	// Ends the borrow of the node's matched rules before the node is mutated.
 	drop(selection_rules);
 	if let Some((key, style)) = fresh_selection {
-		// The cache holds the vars `Rc` so its address cannot be reused by
-		// different vars while the entry lives.
-		doc.styles
-			.selection_cache
-			.insert(key, (Rc::clone(&host.vars), style));
+		doc.styles.cache_selection(key, &host.vars, style);
 	}
 	let style = &mut doc.nodes[node].style;
 	style.before = keep_equal(style.before.as_ref(), before);

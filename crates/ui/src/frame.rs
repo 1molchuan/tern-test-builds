@@ -85,9 +85,10 @@ impl Document {
 	}
 
 	/// Advances the document to `now_ms` and brings style and layout up to date.
-	/// Returns whether another frame is needed (animations running, or the
-	/// last paint asked for one: settling layer rasters, scrollbar fades,
-	/// [`paint::PaintCx::request_frame`]).
+	/// Returns whether another frame is needed (animated values changing, or
+	/// the last paint asked for one: settling layer rasters, scrollbar fades,
+	/// [`paint::PaintCx::request_frame`]). Running animations that hold still
+	/// until a later time ask for a frame then ([`Self::wake_at`]).
 	pub fn update(&mut self, now_ms: f64) -> bool {
 		self.set_time(now_ms);
 		anim::tick(self);
@@ -95,7 +96,11 @@ impl Document {
 		self.flush();
 		// After the flush: a class change since the last frame starts its
 		// transitions and animations during this restyle.
-		!self.anim.running().is_empty()
+		let animating = self.animating();
+		if !animating && let Some(at) = self.anim.next_change() {
+			self.wake_at(at);
+		}
+		animating
 			|| scrolling
 			|| self.paint.animating
 			|| self.effect.active()
@@ -114,7 +119,21 @@ impl Document {
 			let start = Instant::now();
 			layout::layout(self);
 			self.flush_times.layout_ms += ms_since(start);
+			self.input.moved();
 		}
+	}
+
+	/// Whether the display list [`Self::scene`] built last no longer shows
+	/// the document: paint, style or layout work is pending, a screen
+	/// transition plays (each frame draws its next step) or a capture waits
+	/// for the next paint. Drivers keep presenting the last frame while it
+	/// is false.
+	pub fn needs_paint(&self) -> bool {
+		self.paint.dirty
+			|| self.styles.dirty
+			|| self.layout.dirty
+			|| self.effect.active()
+			|| self.capture_pending()
 	}
 
 	/// Uploads pending images, brings the display list up to date and returns

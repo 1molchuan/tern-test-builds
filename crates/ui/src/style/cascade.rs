@@ -185,14 +185,30 @@ fn custom_properties(
 			None => parent_map.get(name).map(|v| v.to_string()),
 		}
 	};
+	let values: SmallVec<[_; 4]> = own
+		.iter()
+		.map(|&(name, raw)| {
+			let value = match raw.trim() {
+				"initial" => None,
+				"inherit" | "unset" => parent_map.get(name).cloned(),
+				raw if css::contains_var(raw) => css::substitute_vars(raw, &lookup).map(Rc::from),
+				raw => Some(Rc::from(raw)),
+			};
+			(name, value)
+		})
+		.collect();
+	if let Some(old) = old
+		&& applies(old, parent_map, &values)
+	{
+		return Rc::clone(old);
+	}
+	if let Some(parent) = parent
+		&& values.iter().all(|(name, value)| parent.get(*name) == value.as_ref())
+	{
+		return Rc::clone(parent);
+	}
 	let mut map = parent_map.clone();
-	for &(name, raw) in &own {
-		let value = match raw.trim() {
-			"initial" => None,
-			"inherit" | "unset" => parent_map.get(name).cloned(),
-			raw if css::contains_var(raw) => css::substitute_vars(raw, &lookup).map(Rc::from),
-			raw => Some(Rc::from(raw)),
-		};
+	for (name, value) in values {
 		match value {
 			Some(v) => {
 				map.insert(Rc::from(name), v);
@@ -202,17 +218,25 @@ fn custom_properties(
 			},
 		}
 	}
-	if let Some(old) = old
-		&& **old == map
-	{
-		return Rc::clone(old);
-	}
-	if let Some(parent) = parent
-		&& **parent == map
-	{
-		return Rc::clone(parent);
-	}
 	Rc::new(map)
+}
+
+/// Whether `map` is `parent` with `own` set (`None` removes the name),
+/// checked without building that map.
+fn applies(map: &Vars, parent: &Vars, own: &[(&str, Option<Rc<str>>)]) -> bool {
+	let added = own
+		.iter()
+		.filter(|(name, value)| value.is_some() && !parent.contains_key(*name))
+		.count();
+	let removed = own
+		.iter()
+		.filter(|(name, value)| value.is_none() && parent.contains_key(*name))
+		.count();
+	map.len() + removed == parent.len() + added
+		&& own.iter().all(|(name, value)| map.get(*name) == value.as_ref())
+		&& parent
+			.iter()
+			.all(|(name, value)| own.iter().any(|(n, _)| **n == **name) || map.get(name) == Some(value))
 }
 
 /// Turns declared values into computed values.

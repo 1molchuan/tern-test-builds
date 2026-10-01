@@ -431,6 +431,32 @@ fn a_long_main_mounts_only_the_blocks_near_the_viewport() {
 }
 
 #[test]
+fn a_few_huge_blocks_virtualize_and_a_few_small_ones_do_not() {
+	let body = "a line\n".repeat(120);
+	let mut huge = Pane::new();
+	let blocks: Vec<Value> = (0..12)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": body}}))
+		.collect();
+	huge.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	// Windowed from the first sync, by the blocks' content alone.
+	huge.sync(Some((0.0, 300.0)));
+	assert!(huge.el("t0").is_some() && huge.el("t11").is_none());
+	let height = huge.view.height(&mut huge.app.ui);
+	huge.sync(Some((height - 300.0, height)));
+	huge.sync(Some((height - 300.0, height)));
+	assert!(huge.el("t11").is_some() && huge.el("t0").is_none());
+
+	let mut small = Pane::new();
+	let blocks: Vec<Value> = (0..12)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": "first\nsecond"}}))
+		.collect();
+	small.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	small.sync(Some((0.0, 100.0)));
+	small.sync(Some((0.0, 100.0)));
+	assert!((0..12).all(|i| small.el(&format!("t{i}")).is_some()));
+}
+
+#[test]
 fn windowing_preserves_transcript_extent_and_settles_at_the_tail() {
 	for chat in Chat::ALL {
 		let mut pane = Pane::new();

@@ -838,6 +838,12 @@ pub struct InputState {
 	drag:               Option<Drag>,
 	/// Last pointer position in the window.
 	pointer:            Option<[f32; 2]>,
+	/// Bumped by every layout pass and scroll offset change: content may have
+	/// moved under a still pointer ([`InputState::moved`]).
+	geometry:           u64,
+	/// [`InputState::geometry`] when hover was last hit-tested for a still
+	/// pointer.
+	hover_geometry:     u64,
 	/// The last user focus change was a click (Blink `LastFocusType() ==
 	/// kMouse`).
 	last_focus_mouse:   bool,
@@ -1203,15 +1209,26 @@ pub(crate) fn run_due<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 /// Hit testing used by [`handle`]: viewport point → topmost node.
 type HitTest<'a> = &'a dyn Fn(&Document, f32, f32) -> Option<NodeId>;
 
-/// [`Ui::update_hover`] with an injectable hit test.
+impl InputState {
+	/// Content may have moved under the pointer (a layout pass ran or a
+	/// scroll offset changed): the next [`Ui::update_hover`] hit-tests again.
+	pub(crate) const fn moved(&mut self) {
+		self.geometry = self.geometry.wrapping_add(1);
+	}
+}
+
+/// [`Ui::update_hover`] with an injectable hit test. Only layout and
+/// scrolling move content under a still pointer: paint-only changes
+/// (animated colors and opacity, a caret blink) skip the hit test.
 fn update_hover<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>) -> bool {
 	let doc: &mut Document = ui_of(app);
 	let Some(pos) = doc.input.pointer else {
 		return false;
 	};
-	if doc.input.press.is_some() || !doc.paint.dirty {
+	if doc.input.press.is_some() || doc.input.hover_geometry == doc.input.geometry {
 		return false;
 	}
+	doc.input.hover_geometry = doc.input.geometry;
 	let hit = pointer::target(doc, hit_test(doc, pos[0], pos[1]));
 	let before = doc.input.hovered;
 	pointer::hover(app, ui_of, hit, &pointer::PointerInput::at(pos, Modifiers::default()));
@@ -1256,6 +1273,9 @@ fn handle<A: 'static>(
 	let handled = match event {
 		InputEvent::PointerMove { x, y, pointer, mods } => {
 			let target = hit(app, x, y);
+			// The hit is fresh: hover is up to date with the flushed layout.
+			let input = &mut ui_of(app).input;
+			input.hover_geometry = input.geometry;
 			let p = pointer::PointerInput {
 				pos: [x, y],
 				button: PointerButton::Primary,
@@ -1388,8 +1408,10 @@ impl<A: 'static> Ui<A> {
 	/// flips `:hover` and fires `PointerLeave` / `PointerEnter` for the change,
 	/// without a `PointerMove`. Call once per frame after [`Document::update`]
 	/// (layout current). Skipped while the pointer is outside the window or a
-	/// button is down (capture), and when nothing was repainted since the last
-	/// scene. Returns whether the hovered element changed (style is flushed
+	/// button is down (capture), and when no layout pass ran and no scroll
+	/// offset changed since the last hit test (paint-only changes, like
+	/// animated opacity, move nothing). Returns whether the hovered element
+	/// changed (style is flushed
 	/// again then; the caller should request another frame).
 	pub fn update_hover(app: &mut A, ui_of: fn(&mut A) -> &mut Self) -> bool {
 		update_hover(app, ui_of, &crate::paint::hit_test)

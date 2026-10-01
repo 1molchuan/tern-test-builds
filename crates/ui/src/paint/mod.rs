@@ -211,6 +211,9 @@ pub struct NodePaint {
 	/// Paragraph bounds and inline ancestors, retained across unchanged
 	/// content and scroll-only repaints.
 	inline:         RefCell<text::InlineCache>,
+	/// `(generation, extent)` of the box's subtree culling bounds
+	/// ([`emit::flow_extent`]).
+	flow:           Cell<Option<(u64, Option<[f32; 2]>)>>,
 }
 
 /// How a transformed layer was rasterized at the last build (for the

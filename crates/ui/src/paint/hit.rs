@@ -72,7 +72,7 @@ pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
 fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Option<NodeId> {
 	let name = Atom::new("inert");
 	for item in plan.items.iter().rev() {
-		let Item::Box { node, geo } = *item else {
+		let Item::Box { node, geo, .. } = *item else {
 			continue;
 		};
 		let geo = plan.geos[geo as usize];
@@ -100,26 +100,13 @@ fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Option<NodeId> {
 		if !geometry::contains_rounded(&g.border, &g.radii, p.x, p.y) && n.layout.inline.is_none() {
 			continue;
 		}
-		let l = &n.layout;
 		let scroll = n.painted_scroll();
 		let (bx, by) = (geo.origin[0] - scroll[0], geo.origin[1] - scroll[1]);
-		let mut hit_span = None;
-		for inline in l.inline.iter().chain(&l.anonymous) {
-			for &span in inline.spans.iter().rev() {
-				if span == node || !doc.node(span).is_text() {
-					continue;
-				}
-				let inside = inline.span_rects(span).iter().any(|r| {
-					convert::rect4(*r)
-						.translate(bx, by)
-						.intersects(&gfx::Rect::new(p.x, p.y, 0.01, 0.01))
-				});
-				if inside {
-					hit_span = Some(span);
-					break;
-				}
-			}
-		}
+		let hit_span = if n.layout.inline.is_some() || !n.layout.anonymous.is_empty() {
+			super::text::hit_span(doc, node, bx, by, [p.x, p.y])
+		} else {
+			None
+		};
 		if let Some(span) = hit_span
 			&& let Some(t) = span_target(doc, span, node)
 			&& t != node
@@ -221,7 +208,7 @@ impl Document {
 
 #[cfg(test)]
 mod tests {
-	use super::{Plan, hit_in, hit_test};
+	use super::{Plan, client_rect, hit_in, hit_test};
 	use crate::{Document, NodeId, Tag};
 
 	/// [`hit_test`] at `(x, y)`, checked against a paint order built afresh.
@@ -379,6 +366,44 @@ mod tests {
 		hit(&doc, 30.0, 30.0);
 		up_to_date(&doc);
 		assert_eq!(builds(&doc), built + 1, "other changes rebuild it");
+	}
+
+	/// Hits on the text of inline elements deep in a long scrolled paragraph,
+	/// glyphs overflowing short line boxes included, find the elements.
+	#[test]
+	fn hits_find_inline_spans_of_long_scrolled_paragraphs() {
+		let mut doc = Document::new();
+		let _ = doc.add_sheet(
+			"t.css",
+			"body{margin:0;font:14px/18px sans-serif}
+			.s{position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto}
+			.m{white-space:nowrap;font-size:30px;line-height:4px}",
+			0,
+		);
+		let body = doc.body();
+		let s = doc.create(Tag::Div);
+		doc.add_class(s, "s");
+		doc.append(body, s);
+		let mut marks = Vec::new();
+		for i in 0..200 {
+			doc.append_text(s, &format!("Words of sentence {i} that wrap. "));
+			if i % 20 == 7 {
+				let m = doc.create(Tag::Span);
+				doc.add_class(m, "m");
+				doc.append_text(m, &format!("m{i}"));
+				doc.append(s, m);
+				marks.push(m);
+			}
+		}
+		doc.update(0.0);
+		for &m in &marks {
+			doc.set_scroll(s, 0.0, 0.0);
+			let top = client_rect(&doc, m).y;
+			doc.set_scroll(s, 0.0, top - 40.0);
+			let r = client_rect(&doc, m);
+			assert!(r.y > 0.0 && r.bottom() < 100.0, "{m:?} scrolled into view: {r:?}");
+			assert_eq!(hit(&doc, r.x + r.w * 0.5, r.y + r.h * 0.5), Some(m));
+		}
 	}
 
 	#[test]

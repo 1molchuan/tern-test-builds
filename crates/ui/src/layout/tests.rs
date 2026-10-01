@@ -177,8 +177,7 @@ fn ifc_wraps_and_chip_spacer_widens_line() {
 	assert!((w1 - w0 - 10.0).abs() < 0.05, "{w0} {w1}");
 	let (owner, ifc) = super::inline_layout(&d, code2).expect("code is inline");
 	assert_eq!(owner, chip);
-	let frags = ifc.span_rects(code2);
-	assert_eq!(frags.len(), 1);
+	assert_eq!(ifc.span_rects(code2).count(), 1);
 	assert!(!d.node(code2).layout.has_box);
 }
 

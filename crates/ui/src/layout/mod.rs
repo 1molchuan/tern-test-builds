@@ -64,6 +64,7 @@ use std::rc::Rc;
 
 use slotmap::SlotMap;
 
+pub use self::inline::Fragments;
 use self::inline::AnonBox;
 use crate::{ComputedStyle, Document, NodeId, text};
 
@@ -142,15 +143,30 @@ pub struct InlineLayout {
 	pub origin:    [f32; 2],
 	/// Inline elements with their span ranges and box edges.
 	elements:      Vec<inline::InlineElement>,
+	/// Where each node's fragments are, sorted by node.
+	placements:    Vec<inline::Placement>,
 }
 
 impl InlineLayout {
+	/// Laid-out `paragraph` over `spans` (span index → node) and inline
+	/// `elements`, at `origin`, with its fragments indexed by node.
+	fn new(
+		paragraph: text::Paragraph,
+		spans: Vec<NodeId>,
+		origin: [f32; 2],
+		elements: Vec<inline::InlineElement>,
+	) -> Self {
+		let placements = inline::placements(&paragraph, &spans, &elements);
+		Self { paragraph, spans, origin, elements, placements }
+	}
+
 	/// Fragments `(x, y, w, h)` of a node's inline content relative to the
-	/// owner's border box, one per line it touches: text nodes and atomic boxes
-	/// give their content area; inline elements the union of their content
-	/// expanded by their padding and border (for backgrounds, borders and hit
-	/// testing).
-	pub fn span_rects(&self, node: NodeId) -> Vec<(f32, f32, f32, f32)> {
+	/// owner's border box, one per line it touches, top to bottom: text nodes
+	/// and atomic boxes give their content area; inline elements the union
+	/// of their content expanded by their padding and border (for
+	/// backgrounds, borders and hit testing). Visits only the lines the node
+	/// is on.
+	pub fn span_rects(&self, node: NodeId) -> Fragments<'_> {
 		inline::span_rects(self, node)
 	}
 

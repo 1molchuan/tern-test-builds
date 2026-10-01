@@ -69,6 +69,12 @@ pub struct DocWindow<D: Doc> {
 	pub(crate) renderer:    Renderer,
 	/// Swapchain on the window (from [`PlatformApp::attached`] on).
 	surface:                Option<Surface>,
+	/// The surface may not show the document's last frame: before the first
+	/// frame, after a resize, and after a frame that did not present. While
+	/// it does and nothing changed, frames neither paint nor render.
+	stale:                  bool,
+	/// The render options and clear color of the last frame rendered.
+	look:                   Option<(stencil_ui::gfx::RenderOptions, stencil_ui::color::Rgba)>,
 	/// The app.
 	pub(crate) doc:         D,
 	/// Name for the control protocol's `target` (`main` for the first).
@@ -188,6 +194,8 @@ impl<D: Doc> DocWindow<D> {
 			gpu,
 			renderer,
 			surface: None,
+			stale: true,
+			look: None,
 			doc,
 			name: crate::MAIN,
 			title: options.title.clone(),
@@ -705,6 +713,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	}
 
 	fn resized(&mut self, host: &mut Host, size: Size, scale: f64) {
+		self.stale = true;
 		self
 			.doc
 			.ui()
@@ -755,14 +764,22 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// Around the view (status bar, home indicator) shows the page's color.
 		#[cfg(target_os = "ios")]
 		host.set_background(clear);
+		// Whether this frame paints and renders: when nothing changed, the
+		// surface keeps showing the last frame.
+		let mut drawn = false;
 		if let Some(surface) = &mut self.surface {
 			surface.set_options(&self.gpu, &options);
 			self.renderer.set_options(&self.gpu, &options);
+			let look = Some((options, clear));
 			let ui = self.doc.ui();
+			let stale = std::mem::take(&mut self.stale) || self.look != look || ui.needs_paint();
+			self.look = look;
 			let scale = ui.scale;
-			let start = Instant::now();
-			ui.scene(&self.gpu, &mut self.renderer);
-			sample.paint = ms(start);
+			if stale {
+				let start = Instant::now();
+				ui.scene(&self.gpu, &mut self.renderer);
+				sample.paint = ms(start);
+			}
 			// Web view geometry goes out with this frame: inside the Core
 			// Animation transaction the frame presents in, where the host
 			// has one, so a page never moves a frame ahead of its chrome.
@@ -778,29 +795,36 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 					host.request_frame_after(((due - now) / 1000.0).max(0.0));
 				}
 			}
-			let (scene, mut glyphs) = self.doc.ui().painted();
-			let presented = self
-				.renderer
-				.render(&self.gpu, surface, scene, &mut glyphs, scale, clear)
-				.unwrap_or_else(|err| {
-					eprintln!("stencil-window: frame skipped: {err}");
-					Presented::Hidden
-				});
-			if presented == Presented::Late {
-				self.perf.deferred();
-				host.request_frame();
-			}
-			if web {
-				#[cfg(any(target_os = "macos", target_os = "ios"))]
-				{
-					host.commit_geometry();
-					surface.set_present_with_transaction(host.live_resizing());
+			// Moved web views present with a frame (the last one again when
+			// the document is unchanged), in the transaction they commit in.
+			drawn = stale || web;
+			if drawn {
+				let (scene, mut glyphs) = self.doc.ui().painted();
+				let presented = self
+					.renderer
+					.render(&self.gpu, surface, scene, &mut glyphs, scale, clear)
+					.unwrap_or_else(|err| {
+						eprintln!("stencil-window: frame skipped: {err}");
+						Presented::Hidden
+					});
+				// Not on screen: the next frame renders again, changed or not.
+				self.stale = presented != Presented::Shown;
+				if presented == Presented::Late {
+					self.perf.deferred();
+					host.request_frame();
 				}
-				let in_step = presented == Presented::Shown && host.webviews_in_step();
-				self.webviews.committed(in_step);
+				if web {
+					#[cfg(any(target_os = "macos", target_os = "ios"))]
+					{
+						host.commit_geometry();
+						surface.set_present_with_transaction(host.live_resizing());
+					}
+					let in_step = presented == Presented::Shown && host.webviews_in_step();
+					self.webviews.committed(in_step);
+				}
+				sample.web = web;
+				sample.gfx = self.renderer.frame_timings();
 			}
-			sample.web = web;
-			sample.gfx = self.renderer.frame_timings();
 		}
 		sample.thread = perf::thread_cpu_ms() - cpu;
 		sample.why = perf::Why::of(self.doc.ui(), ticking, more);
@@ -812,8 +836,12 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				host.update_accessibility(update);
 			}
 		}
-		let gpu = self.renderer.take_gpu_times();
-		self.perf.record(sample, &gpu, Some(time.now), more);
+		if drawn {
+			let gpu = self.renderer.take_gpu_times();
+			self.perf.record(sample, &gpu, Some(time.now), more);
+		} else {
+			self.perf.idle(more);
+		}
 		// The launch is interactive at the run loop's next turn.
 		#[cfg(not(target_arch = "wasm32"))]
 		if self.perf.frames() == 1 {

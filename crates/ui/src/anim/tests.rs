@@ -487,3 +487,48 @@ fn update_requests_frames_for_transitions_its_own_restyle_starts() {
 	assert!(doc.update(16.0), "the transition started by this update's restyle needs frames");
 	assert!(!doc.update(200.0), "the finished transition needs none");
 }
+
+#[test]
+fn flat_keyframe_stretches_wake_at_their_next_change_instead_of_ticking() {
+	let mut doc = Document::new();
+	let errors = doc.add_sheet(
+		"test.css",
+		"@keyframes blink{0%,50%{opacity:1}75%,100%{opacity:0}}\
+		 @keyframes fade{from{opacity:0}to{opacity:1}}\
+		 @keyframes tick{from{opacity:1}to{opacity:0}}\
+		 .blink{animation:blink 1s linear infinite}\
+		 .fade{animation:fade 1s linear infinite}\
+		 .steps{animation:tick 1s steps(2) infinite}",
+		0,
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let node = doc.create(Tag::Div);
+	doc.add_class(node, "blink");
+	let body = doc.body();
+	doc.append(body, node);
+	let wake = |doc: &Document| doc.wake.expect("a wake-up is scheduled");
+	let opacity = |doc: &Document| doc.node(node).style.computed.number(P::Opacity);
+
+	assert!(!doc.update(0.0), "opacity holds at 1 until 50%: no frame per refresh");
+	assert!((wake(&doc) - 500.0).abs() < 1e-6, "woken where the fade starts");
+	assert!(!doc.update(100.0));
+	assert!(doc.update(600.0), "the fade changes on every frame");
+	assert_close(opacity(&doc), 0.6);
+	assert!(!doc.update(800.0), "opacity holds at 0 from 75%");
+	assert!((wake(&doc) - 1000.0).abs() < 1e-6, "the wrap back to 1 is a change");
+	assert!(!doc.update(1000.0));
+	assert_eq!(opacity(&doc), Some(1.0));
+	assert!((wake(&doc) - 1500.0).abs() < 1e-6, "the next iteration holds again");
+
+	doc.remove_class(node, "blink");
+	doc.add_class(node, "steps");
+	doc.update(1100.0);
+	assert!(!doc.update(1200.0), "a steps() plateau holds");
+	let next = doc.anim.next_change().expect("running");
+	assert!((next - 1600.0).abs() < 1e-6, "the next step is the next change");
+
+	doc.remove_class(node, "steps");
+	doc.add_class(node, "fade");
+	assert!(doc.update(1700.0), "a continuous animation ticks every frame");
+	assert!(doc.update(1708.0));
+}

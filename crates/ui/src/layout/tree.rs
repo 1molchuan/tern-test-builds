@@ -855,12 +855,8 @@ impl Tree<'_> {
 				.get(index)
 				.is_some_and(|old| old.origin == origin && old.spans == a.spans);
 		if !reusable {
-			let ifc = InlineLayout {
-				paragraph: a.paragraph.clone(),
-				spans: a.spans.clone(),
-				origin,
-				elements: a.elements.clone(),
-			};
+			let ifc =
+				InlineLayout::new(a.paragraph.clone(), a.spans.clone(), origin, a.elements.clone());
 			if index < ifcs.len() {
 				ifcs[index] = ifc;
 			} else {
@@ -933,12 +929,7 @@ impl Tree<'_> {
 			.as_ref()
 			.is_some_and(|old| old.origin == origin && old.paragraph == *paragraph);
 		if !same {
-			let ifc = InlineLayout {
-				paragraph: paragraph.clone(),
-				spans: vec![n],
-				origin,
-				elements: Vec::new(),
-			};
+			let ifc = InlineLayout::new(paragraph.clone(), vec![n], origin, Vec::new());
 			self.doc.nodes[n].layout.inline = Some(ifc);
 			self.doc.mark_moved(n);
 		}
@@ -1068,12 +1059,7 @@ impl Tree<'_> {
 		ml.has_box = true;
 		ml.parent = Some(item);
 		ml.data.visible = true;
-		ml.inline = Some(InlineLayout {
-			paragraph,
-			spans: vec![span],
-			origin: [0.0, 0.0],
-			elements: Vec::new(),
-		});
+		ml.inline = Some(InlineLayout::new(paragraph, vec![span], [0.0, 0.0], Vec::new()));
 		ml.symbol = None;
 		self.doc.mark_paint(marker);
 		self.mark_marker_text(marker);

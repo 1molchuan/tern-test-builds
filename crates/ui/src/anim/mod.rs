@@ -105,6 +105,10 @@ pub struct AnimState {
 	waapi:    FxHashMap<AnimId, NodeId>,
 	/// Nodes with effects that advance with time.
 	running:  Vec<NodeId>,
+	/// Earliest [`Effect::next_change`] of the running effects, gathered
+	/// since the last [`tick`] (an effect started or restyled after it
+	/// included).
+	next:     Option<f64>,
 	/// WAAPI animations finished since the last [`Document::take_finished`].
 	finished: Vec<AnimId>,
 	/// Reused overlay buffer.
@@ -123,6 +127,19 @@ impl AnimState {
 	/// Nodes whose effects advance with time (why the document needs frames).
 	pub fn running(&self) -> &[NodeId] {
 		&self.running
+	}
+
+	/// Timeline time (ms) at which the next running effect's value changes,
+	/// `None` while nothing runs: at or before the document's time while some
+	/// value changes continuously, later while every running effect holds
+	/// still (a start delay, a flat keyframe stretch, a `steps()` plateau).
+	pub fn next_change(&self) -> Option<f64> {
+		self.next.filter(|_| !self.running.is_empty())
+	}
+
+	/// Folds a running effect's next change into [`Self::next_change`].
+	fn changes_at(&mut self, at: f64) {
+		self.next = Some(self.next.map_or(at, |next| next.min(at)));
 	}
 }
 
@@ -153,6 +170,14 @@ impl Document {
 		}
 		self.seek_effect(ms);
 	}
+
+	/// Whether a running effect's value changes from one frame to the next:
+	/// the document then needs a frame on every refresh. Effects holding
+	/// still ask for a frame at their next change instead
+	/// ([`Document::update`] schedules it with [`Document::wake_at`]).
+	pub fn animating(&self) -> bool {
+		self.anim.next_change().is_some_and(|at| at <= self.now)
+	}
 }
 
 /// Issues the next effect id.
@@ -166,6 +191,7 @@ const fn next_id(counter: &mut u64) -> u64 {
 /// (needs another frame).
 pub(crate) fn tick(doc: &mut Document) -> bool {
 	let now = doc.now;
+	doc.anim.next = None;
 	if !doc.anim.moved.is_empty() {
 		reinserted(doc);
 	}
@@ -421,7 +447,16 @@ fn refresh(
 	}
 	remove_replaced(anim, state);
 
-	let running = anim.effects.iter().any(Effect::running);
+	let next = anim
+		.effects
+		.iter()
+		.filter(|e| e.running())
+		.map(|e| e.next_change(now))
+		.reduce(f64::min);
+	let running = next.is_some();
+	if let Some(at) = next {
+		state.changes_at(at);
+	}
 	let mut scratch = std::mem::take(&mut state.scratch);
 	scratch.clear();
 	effect::sample(&anim.effects, base, now, &mut scratch);

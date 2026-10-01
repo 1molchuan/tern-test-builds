@@ -26,9 +26,10 @@
 //! then cut), so a resize lays out once per depth rather than twice per
 //! truncated label.
 //!
-//! `main` itself is virtualized once it holds many blocks and the host gives
-//! a viewport: only blocks near the viewport are mounted, the rest are two
-//! spacers sized from measured (or estimated) heights.
+//! `main` itself is virtualized once it holds many blocks, or blocks whose
+//! extents add up to many lines, and the host gives a viewport: only blocks
+//! near the viewport are mounted, the rest are two spacers sized from
+//! measured heights, or estimates from the blocks' content while unmeasured.
 //!
 //! # Events
 //!
@@ -68,8 +69,13 @@ use crate::{
 pub const DESIGN_FONT: f32 = 12.0;
 /// Blocks in `main` before it virtualizes (with a viewport).
 const VIRTUAL_MIN: usize = 64;
-/// Height assumed for a `main` block never measured, in lines.
+/// Lines of measured or estimated block extents past which `main`
+/// virtualizes (with a viewport) however few blocks it holds.
+const VIRTUAL_LINES: f32 = 400.0;
+/// Least height assumed for a `main` block never measured, in lines.
 const ESTIMATE_LINES: f32 = 3.0;
+/// Fewest columns a content estimate wraps text at.
+const ESTIMATE_COLS: usize = 20;
 /// Most characters of a prompt's text a scroll mark's label keeps.
 const LABEL_CHARS: usize = 140;
 
@@ -444,6 +450,9 @@ pub struct State {
 	pads:              [NodeId; 2],
 	/// `main`: measured block extents, including margins and the following gap.
 	heights:           FxHashMap<String, f32>,
+	/// `main`: content rows of blocks not yet measured ([`content_rows`]),
+	/// with the `subtree` stamp and wrap columns they were counted at.
+	guesses:           FxHashMap<String, (u64, usize, f32)>,
 	/// `main`: resolved row gap and content top, in px.
 	spacing:           (f32, f32),
 	/// `main`: the work fold's heads by their run's first block
@@ -493,6 +502,15 @@ impl State {
 	/// multiplies back.
 	pub fn css(&self, px: f32) -> f32 {
 		px / self.zoom
+	}
+
+	/// The extent of `main`'s block `id` (px, its gap included): measured,
+	/// else estimated from its content rows, at least [`ESTIMATE_LINES`].
+	fn extent(&self, id: &str) -> f32 {
+		self.heights.get(id).copied().unwrap_or_else(|| {
+			let rows = self.guesses.get(id).map_or(0.0, |g| g.2);
+			self.line * rows.max(ESTIMATE_LINES) + self.spacing.0
+		})
 	}
 }
 
@@ -746,6 +764,7 @@ impl View {
 			viewport: None,
 			pads,
 			heights: FxHashMap::default(),
+			guesses: FxHashMap::default(),
 			spacing: (0.0, 0.0),
 			folds: FxHashMap::default(),
 			reveal: 0,
@@ -1067,9 +1086,8 @@ impl View {
 			block = doc.get(block.parent()?)?;
 		}
 		let (gap, mut top) = st.spacing;
-		let estimate = st.line * ESTIMATE_LINES + gap;
 		for kid in doc.get("main")?.children() {
-			let h = st.heights.get(&**kid).copied().unwrap_or(estimate);
+			let h = st.extent(kid);
 			if **kid == *block.id() {
 				return Some((top, (h - gap).max(0.0)));
 			}
@@ -1089,13 +1107,12 @@ impl View {
 		let doc = surface.doc();
 		let main = st.regions[0];
 		let origin = ui.rect(main).y;
-		let (gap, top) = st.spacing;
-		let estimate = st.line * ESTIMATE_LINES + gap;
+		let top = st.spacing.1;
 		let ids = doc.get("main").map_or(&[][..], Node::children);
 		let (mut n, mut y, mut changed) = (0, top, false);
 		for id in ids {
 			let below = y;
-			y += st.heights.get(&**id).copied().unwrap_or(estimate);
+			y += st.extent(id);
 			let Some(node) = doc
 				.get(id)
 				.filter(|n| Props(n.props()).str("role") == Some("omp.user"))
@@ -1670,8 +1687,11 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId) {
 		let p = Props(node.props());
 		set_attr_opt(cx.ui, el, "data-role", p.str("role"));
 	}
-	if id == "main" && cx.env.viewport.is_some() && node.children().len() > VIRTUAL_MIN {
-		sync_window(cx, node, &mut m);
+	if id == "main"
+		&& cx.env.viewport.is_some()
+		&& let Some(extents) = windowed(cx, node)
+	{
+		sync_window(cx, node, &mut m, &extents);
 	} else {
 		// The spacers belong to a virtualized `main`: `dock` and `layer`
 		// redraws leave them be.
@@ -1696,21 +1716,127 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId) {
 	}
 }
 
+/// `main`'s block extents ([`State::extent`]) when it virtualizes: it holds
+/// more than [`VIRTUAL_MIN`] blocks or they add up to more than
+/// [`VIRTUAL_LINES`] lines. Counts the content rows of blocks not yet
+/// measured, or whose content changed since they were counted.
+fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node) -> Option<Vec<f32>> {
+	let doc = cx.doc();
+	let ids = node.children();
+	let width = cx.ui.node(cx.st.regions[0]).layout.width;
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a column count")]
+	let cols = if width > 0.0 && cx.env.cell.0 > 0.0 {
+		((width / cx.env.cell.0) as usize).max(ESTIMATE_COLS)
+	} else {
+		usize::MAX
+	};
+	let st = &mut *cx.st;
+	// Measured blocks drop their guess: what is left past the block count
+	// belongs to blocks gone from `main`.
+	if st.guesses.len() > ids.len() {
+		let live: FxHashSet<&str> = ids.iter().map(|id| &**id).collect();
+		st.guesses.retain(|id, _| live.contains(id.as_str()));
+	}
+	let extents: Vec<f32> = ids
+		.iter()
+		.map(|id| {
+			if !st.heights.contains_key(&**id)
+				&& let Some(block) = doc.get(id)
+				&& st
+					.guesses
+					.get(&**id)
+					.is_none_or(|g| (g.0, g.1) != (block.subtree(), cols))
+			{
+				let rows = content_rows(doc, block, cols);
+				st.guesses.insert(id.to_string(), (block.subtree(), cols, rows));
+			}
+			st.extent(id)
+		})
+		.collect();
+	let total: f32 = extents.iter().sum();
+	(ids.len() > VIRTUAL_MIN || total > st.line * VIRTUAL_LINES).then_some(extents)
+}
+
+/// The rows `block`'s content takes wrapped at `cols` columns, roughly: the
+/// text, terminal lines and diff lines of its subtree.
+#[expect(clippy::cast_precision_loss, reason = "a row count")]
+fn content_rows(doc: &Document, block: &Node, cols: usize) -> f32 {
+	let mut rows = Wrapped { cols, rows: 0, col: 0 };
+	let mut stack = vec![block];
+	while let Some(node) = stack.pop() {
+		match node.prop("text") {
+			Some(Value::String(s)) => rows.text(s),
+			Some(Value::Array(spans)) => {
+				for span in spans {
+					let text = match span {
+						Value::String(s) => s.as_str(),
+						Value::Object(o) => o.get("t").and_then(Value::as_str).unwrap_or_default(),
+						_ => "",
+					};
+					rows.push(text);
+				}
+				rows.end();
+			},
+			_ => {},
+		}
+		if let Some(Value::Array(lines)) = node.prop("lines") {
+			rows.rows += lines.len();
+		}
+		if let Some(Value::Array(hunks)) = node.prop("hunks") {
+			for hunk in hunks {
+				rows.rows += 1 + hunk.get("lines").and_then(Value::as_array).map_or(0, Vec::len);
+			}
+		}
+		stack.extend(doc.children(node));
+	}
+	rows.rows as f32
+}
+
+/// Counts the rows of text wrapped at `cols` characters.
+struct Wrapped {
+	/// The wrap width.
+	cols: usize,
+	/// Rows ended so far.
+	rows: usize,
+	/// Characters on the open row.
+	col:  usize,
+}
+
+impl Wrapped {
+	/// Adds `s` to the open row, ending a row at each newline.
+	fn push(&mut self, s: &str) {
+		for (i, line) in s.split('\n').enumerate() {
+			if i > 0 {
+				self.rows += self.col.div_ceil(self.cols).max(1);
+				self.col = 0;
+			}
+			self.col += line.chars().count();
+		}
+	}
+
+	/// Ends the open row, if it holds anything.
+	const fn end(&mut self) {
+		self.rows += self.col.div_ceil(self.cols);
+		self.col = 0;
+	}
+
+	/// Counts the rows of one text.
+	fn text(&mut self, s: &str) {
+		self.push(s);
+		self.end();
+	}
+}
+
 /// `main` virtualized: mounts the blocks near the viewport between two
-/// spacers sized from measured (or estimated) heights.
-fn sync_window<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+/// spacers sized from the blocks' `extents` ([`windowed`]).
+fn sync_window<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, extents: &[f32]) {
 	let (top, bottom) = cx.env.viewport.unwrap_or((0.0, f32::MAX));
 	let over = (bottom - top).max(cx.st.line * 20.0);
 	let (gap, mut y) = cx.st.spacing;
-	let estimate = cx.st.line * ESTIMATE_LINES + gap;
 	let ids = node.children();
 	let (mut first, mut last) = (ids.len(), 0);
 	let (mut above, mut below) = (0.0, 0.0);
-	let heights: Vec<f32> = ids
-		.iter()
-		.map(|id| cx.st.heights.get(&**id).copied().unwrap_or(estimate))
-		.collect();
-	for (i, h) in heights.iter().enumerate() {
+	for (i, h) in extents.iter().enumerate() {
 		if y + h >= top - over && y <= bottom + over {
 			first = first.min(i);
 			last = i + 1;
@@ -1720,7 +1846,7 @@ fn sync_window<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if first > last {
 		first = last;
 	}
-	for (i, h) in heights.iter().enumerate() {
+	for (i, h) in extents.iter().enumerate() {
 		if i < first {
 			above += h;
 		} else if i >= last {
@@ -2284,6 +2410,7 @@ fn measure_main<A: HasUi>(cx: &mut Cx<'_, A>) {
 			*height = h;
 		} else {
 			cx.st.heights.insert(id.clone(), h);
+			cx.st.guesses.remove(id);
 		}
 	}
 }

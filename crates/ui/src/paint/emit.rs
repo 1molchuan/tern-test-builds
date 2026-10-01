@@ -178,8 +178,10 @@ impl<'a> Emitter<'a> {
 	pub fn run(&mut self, plan: &Plan) {
 		self.clips.active.clear();
 		self.clips.layers.clear();
-		for item in &plan.items {
-			match *item {
+		let mut at = 0;
+		while let Some(&item) = plan.items.get(at) {
+			at += 1;
+			match item {
 				Item::Push { node, geo, space } => {
 					let geo = plan.geos[geo as usize];
 					let transform = space.map(|s| plan.spaces[s as usize].transform);
@@ -219,13 +221,22 @@ impl<'a> Emitter<'a> {
 					}
 					self.synced = None;
 				},
-				Item::Box { node, geo } => {
+				Item::Box { node, geo, run } => {
 					let geo = plan.geos[geo as usize];
 					self.sync(plan, geo.clip);
 					self.snap = geo.snap;
 					let view = self
 						.view
 						.and_then(|(rect, space)| (space == geo.space).then_some(rect));
+					if let Some(v) = view
+						&& !self.selecting
+						&& flow_extent(self.doc, node).is_some_and(|[top, bottom]| {
+							geo.origin[1] + bottom < v.y || v.bottom() < geo.origin[1] + top
+						}) {
+						// Neither the box nor its run paints inside the clips.
+						at += run as usize;
+						continue;
+					}
 					self.paint_box(node, geo.origin, view);
 				},
 				Item::Scrollbar { node, geo } => {
@@ -651,6 +662,131 @@ fn cullable(doc: &Document, node: NodeId, n: &Node) -> bool {
 		&& !n
 			.tag()
 			.is_some_and(|t| t == crate::Tag::Svg || t.is_text_field())
+}
+
+/// Vertical extent `[top, bottom]` that box `node` and the items of its run
+/// ([`Item::Box`]) may paint over without a selection, relative to its
+/// border-box top in its coordinate space: its own box with outer shadows
+/// and outline, its inline content and `svg` content, and its in-flow
+/// descendants, those under its overflow clip bounded by it. Empty when
+/// nothing paints, infinite while unbounded; `None` when the run must paint
+/// wherever it lies (a custom painter draws anywhere and may animate, the
+/// root paints the canvas). Cached per content generation, which every
+/// change in the subtree bumps (scrolling included).
+pub(super) fn flow_extent(doc: &Document, node: NodeId) -> Option<[f32; 2]> {
+	let n = doc.node(node);
+	let generation = n.paint.generation;
+	if let Some((cached, extent)) = n.paint.flow.get()
+		&& cached == generation
+	{
+		return extent;
+	}
+	let extent = measure_flow(doc, node, n);
+	n.paint.flow.set(Some((generation, extent)));
+	extent
+}
+
+/// Computes [`flow_extent`].
+fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
+	if node == doc.root() || n.painter.is_some() {
+		return None;
+	}
+	let look = Look::of_node(n);
+	let l = &n.layout;
+	let mut out = if look.spill == u32::MAX {
+		[f32::NEG_INFINITY, f32::INFINITY]
+	} else {
+		let spill = look.spill as f32;
+		[-spill, l.height + spill]
+	};
+	if let Some(symbol) = l.symbol {
+		out = unite(out, [symbol.rect[1], symbol.rect[1] + symbol.rect[3]]);
+	}
+	// What paints under the box's own overflow clip: inline and `svg`
+	// content and in-flow descendants.
+	let scroll = n.painted_scroll()[1];
+	let mut content = [f32::INFINITY, f32::NEG_INFINITY];
+	if l.inline.is_some() || !l.anonymous.is_empty() {
+		let [top, bottom] = text::extent(doc, node);
+		content = [top - scroll, bottom - scroll];
+	}
+	let svg = n.tag() == Some(crate::Tag::Svg);
+	if svg && !n.children.is_empty() {
+		// Its content's ink (text measured while painting included) is not
+		// known here: only its clip bounds it.
+		content = [f32::NEG_INFINITY, f32::INFINITY];
+	}
+	if !svg && !members(doc, node, doc.children(node), scroll, &mut content) {
+		return None;
+	}
+	let field = n.tag().is_some_and(crate::Tag::is_text_field);
+	if look.clip[1] || field {
+		let g = BoxGeom::of(doc, node, [0.0; 2], [0.0; 2]);
+		let clip = if look.clip[1] {
+			g.overflow_clip(look.clip).0
+		} else {
+			g.padding_box()
+		};
+		content = [content[0].max(clip.y), content[1].min(clip.bottom())];
+	} else if svg && !n.children.is_empty() {
+		// Unclipped `svg` content paints wherever its shapes are.
+		return None;
+	}
+	if [out, content].iter().flatten().any(|v| v.is_nan()) {
+		return Some([f32::NEG_INFINITY, f32::INFINITY]);
+	}
+	if content[0] <= content[1] {
+		out = unite(out, content);
+	}
+	Some(out)
+}
+
+/// Unites into `content` the [`flow_extent`]s of the boxes among `children`
+/// (of box `node`, or of an inline-level descendant the paint order walks
+/// through) that paint in `node`'s run, at their layout position less
+/// `node`'s vertical `scroll` offset. `false` when one must paint wherever
+/// it lies, or is placed against another box than `node`.
+fn members(
+	doc: &Document,
+	node: NodeId,
+	children: &[NodeId],
+	scroll: f32,
+	content: &mut [f32; 2],
+) -> bool {
+	for &c in children {
+		let cn = doc.node(c);
+		if cn.is_text() {
+			continue;
+		}
+		let look = Look::of_node(cn);
+		if look.none {
+			continue;
+		}
+		if !cn.layout.has_box {
+			if !members(doc, node, doc.children(c), scroll, content) {
+				return false;
+			}
+			continue;
+		}
+		// Positioned boxes and stacking contexts paint outside the run.
+		if look.positioned || super::order::is_stacking_context(doc, c, &look) {
+			continue;
+		}
+		if crate::layout::layout_parent(doc, c) != Some(node) {
+			return false;
+		}
+		let Some([top, bottom]) = flow_extent(doc, c) else {
+			return false;
+		};
+		let y = cn.layout.y - scroll;
+		*content = unite(*content, [y + top, y + bottom]);
+	}
+	true
+}
+
+/// The union of vertical extents `a` and `b` (empty ones have `top > bottom`).
+fn unite(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+	[a[0].min(b[0]), a[1].max(b[1])]
 }
 
 /// The bounding rect of `plan`'s clips `chain` in the innermost one's
@@ -1141,6 +1277,33 @@ mod tests {
 		assert_eq!(app.ui.node(pane).input.overscroll, [0.0; 2], "sprung back");
 	}
 
+	/// A long paragraph of nested decorated spans for retained-geometry tests.
+	fn rich_page(doc: &mut Document) -> (NodeId, Vec<NodeId>) {
+		let [_, prose] = scroll_page(doc);
+		let mut marks = Vec::new();
+		for i in 0..160 {
+			let mark = doc.create(Tag::Span);
+			doc.add_class(mark, "mark");
+			doc.append(prose, mark);
+			let inner = doc.create(Tag::Span);
+			doc.append(mark, inner);
+			doc.append_text(inner, &format!("Rich phrase {i} with several wrapping words. "));
+			marks.push(mark);
+		}
+		(prose, marks)
+	}
+
+	/// Changes wrapping, glyph metrics and overflowing decoration fragments.
+	fn reflow_rich_page(doc: &mut Document, prose: NodeId, marks: &[NodeId]) {
+		doc.set_style_prop(prose, "width", "190px");
+		doc.set_style_prop(prose, "font-size", "22px");
+		for &mark in marks.iter().step_by(17) {
+			doc.set_style_prop(mark, "font-size", "48px");
+			doc.set_style_prop(mark, "line-height", "2px");
+			doc.set_style_prop(mark, "box-shadow", "0 -180px 0 0 #0c0");
+		}
+	}
+
 	/// A partially visible rich paragraph uses a glyph-only line slice:
 	/// scroll, reflow, inherited font changes and distant inline shadows
 	/// must all produce the same pixels as painting every line.
@@ -1152,17 +1315,7 @@ mod tests {
 		};
 		let mut renderer = gfx::Renderer::new(&gpu);
 		let mut doc = Document::new();
-		let [_, prose] = scroll_page(&mut doc);
-		let mut marks = Vec::new();
-		for i in 0..160 {
-			let mark = doc.create(Tag::Span);
-			doc.add_class(mark, "mark");
-			doc.append(prose, mark);
-			let inner = doc.create(Tag::Span);
-			doc.append(mark, inner);
-			doc.append_text(inner, &format!("Rich phrase {i} with several wrapping words. "));
-			marks.push(mark);
-		}
+		let (prose, marks) = rich_page(&mut doc);
 		doc.update(0.0);
 		paint(&mut doc, &gpu, &mut renderer, "rich paragraph at rest");
 		for (i, offset) in [0.5, 399.75, 2200.25, 500.0, 0.0].into_iter().enumerate() {
@@ -1170,18 +1323,28 @@ mod tests {
 			doc.update(i as f64 + 1.0);
 			paint(&mut doc, &gpu, &mut renderer, "rich paragraph scrolled");
 		}
-		doc.set_style_prop(prose, "width", "190px");
-		doc.set_style_prop(prose, "font-size", "22px");
-		for &mark in marks.iter().step_by(17) {
-			doc.set_style_prop(mark, "font-size", "48px");
-			doc.set_style_prop(mark, "line-height", "2px");
-			doc.set_style_prop(mark, "box-shadow", "0 -180px 0 0 #0c0");
-		}
+		reflow_rich_page(&mut doc, prose, &marks);
 		doc.update(10.0);
 		for (i, offset) in [600.25, 4200.5, 1200.0].into_iter().enumerate() {
 			doc.set_scroll(prose, 0.0, offset);
 			doc.update(11.0 + i as f64);
-			paint(&mut doc, &gpu, &mut renderer, "rich paragraph reflowed with spilling ink");
+			let changed =
+				paint(&mut doc, &gpu, &mut renderer, "rich paragraph reflowed with spilling ink");
+			// The culled and unculled paths share retained fragments; a fresh
+			// document independently checks that reflow replaced those fragments.
+			let mut fresh = Document::new();
+			let (fresh_prose, fresh_marks) = rich_page(&mut fresh);
+			reflow_rich_page(&mut fresh, fresh_prose, &fresh_marks);
+			fresh.update(10.0);
+			fresh.set_scroll(fresh_prose, 0.0, offset);
+			fresh.update(11.0 + i as f64);
+			let mut fresh_renderer = gfx::Renderer::new(&gpu);
+			fresh.scene(&gpu, &mut fresh_renderer);
+			same(
+				&changed,
+				&render(&mut fresh, &gpu, &mut fresh_renderer),
+				"retained rich paragraph matches freshly laid-out fragments",
+			);
 		}
 	}
 
@@ -1284,5 +1447,65 @@ mod tests {
 		doc.update(2.0);
 		let restored = paint(&mut doc, &gpu, &mut renderer, "inline spill restored");
 		same(&image, &restored, "descendant ink invalidates retained paragraph bounds");
+	}
+
+	/// A scroller holding a box scrolled far out of view with a translated
+	/// child and a `position: fixed` one that land in view, and a short box
+	/// out of view whose in-flow child overflows it into view.
+	const SUBTREE_CSS: &str = "body{margin:0;font:14px/18px sans-serif;color:#000;background:#fff}
+		.pane{position:absolute;left:0;top:0;width:300px;height:200px;overflow:auto;
+			scrollbar-width:none;background:#fff}
+		.row{height:18px;white-space:nowrap}
+		.box{height:20px}
+		.moved{width:100px;height:20px;background:#00c;transform:translateY(1430px)}
+		.pin{position:fixed;left:250px;top:150px;width:20px;height:20px;background:#c00}
+		.long{width:200px;height:1500px;background:#0c0}";
+
+	/// Skipping the runs of boxes out of view still paints what of their
+	/// subtrees lands in view: stacking contexts and fixed boxes, which paint
+	/// outside the run, and in-flow descendants overflowing the box.
+	#[test]
+	fn culled_subtrees_paint_what_lands_in_view() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet("t.css", SUBTREE_CSS, 0);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(320.0, 240.0, 2.0);
+		let body = doc.body();
+		let el = |doc: &mut Document, parent: NodeId, class: &str| {
+			let n = doc.create(Tag::Div);
+			doc.add_class(n, class);
+			doc.append(parent, n);
+			n
+		};
+		let pane = el(&mut doc, body, "pane");
+		let row = |doc: &mut Document, i: usize| {
+			let r = el(doc, pane, "row");
+			doc.append_text(r, &format!("row {i}: fn item(x: u32) -> Option<String> {{ None }}"));
+		};
+		for i in 0..5 {
+			row(&mut doc, i);
+		}
+		let gone = el(&mut doc, pane, "box");
+		el(&mut doc, gone, "moved");
+		el(&mut doc, gone, "pin");
+		for i in 5..40 {
+			row(&mut doc, i);
+		}
+		let short = el(&mut doc, pane, "box");
+		el(&mut doc, short, "long");
+		doc.update(0.0);
+		assert!(doc.max_scroll(pane)[1] >= 1500.0, "the overflow scrolls");
+		doc.set_scroll(pane, 0.0, 1500.0);
+		doc.update(1.0);
+		let image = paint(&mut doc, &gpu, &mut renderer, "subtrees scrolled away");
+		let at = |x: u32, y: u32| image.pixel(x * 2, y * 2);
+		assert_eq!(at(50, 30), Rgba8([0, 0, 204, 255]), "the translated child paints");
+		assert_eq!(at(260, 160), Rgba8([204, 0, 0, 255]), "the fixed child paints");
+		assert_eq!(at(150, 100), Rgba8([0, 204, 0, 255]), "the overflowing child paints");
 	}
 }

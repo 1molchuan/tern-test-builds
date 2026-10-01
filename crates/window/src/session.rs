@@ -1118,9 +1118,10 @@ impl<A: App> Session<A> {
 			None
 		};
 		self.wants = more;
-		if !draw {
+		// The window keeps presenting its last frame while nothing changed.
+		if !draw || !self.app.doc().needs_paint() {
 			if let Some(perf) = &mut self.perf {
-				perf.idle();
+				perf.idle(more);
 			}
 			return;
 		}

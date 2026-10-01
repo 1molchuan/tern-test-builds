@@ -7,6 +7,7 @@
 
 use std::{cell::Ref, cmp::Ordering, ops::Range};
 
+use smallvec::SmallVec;
 use stencil_color::Rgba;
 
 use super::{
@@ -37,6 +38,10 @@ pub(super) struct InlineCache {
 #[derive(Clone, Debug, Default)]
 struct ParagraphInfo {
 	nodes:       Vec<NodeId>,
+	/// Decoration fragments in paragraph holder coordinates, flattened so
+	/// every content generation reuses the same allocation.
+	rects:       Vec<gfx::Rect>,
+	decorations: Vec<Decoration>,
 	top:         f32,
 	bottom:      f32,
 	grow:        f32,
@@ -45,6 +50,14 @@ struct ParagraphInfo {
 	line_height: f32,
 	/// Line tops are finite and nondecreasing; heights finite and nonnegative.
 	ordered:     bool,
+}
+
+/// An inline element's contiguous fragment range, in decoration paint order.
+#[derive(Clone, Debug)]
+struct Decoration {
+	node:  NodeId,
+	rects: Range<usize>,
+	spill: f32,
 }
 
 impl ParagraphInfo {
@@ -68,6 +81,8 @@ impl ParagraphInfo {
 		}
 		self.glyph_reach = grow;
 		self.line_height = height;
+		self.rects.clear();
+		self.decorations.clear();
 		let percent_base = doc.node(root).layout.width;
 		for &el in &self.nodes {
 			let en = doc.node(el);
@@ -78,7 +93,15 @@ impl ParagraphInfo {
 			// Fragments reach past the content area by the padding and border.
 			let geo = inline_geom(style, gfx::Rect::default(), percent_base, [0.0, 0.0]);
 			let edges = geo.padding[0] + geo.widths[0] + geo.padding[2] + geo.widths[2];
-			grow = grow.max(edges + Look::of_node(en).spill as f32 + reach(style.font_size()));
+			let spill = Look::of_node(en).spill as f32;
+			grow = grow.max(edges + spill + reach(style.font_size()));
+			let start = self.rects.len();
+			self
+				.rects
+				.extend(inline.span_rects(el).map(convert::rect4));
+			self
+				.decorations
+				.push(Decoration { node: el, rects: start..self.rects.len(), spill });
 		}
 		self.top = top;
 		self.bottom = bottom;
@@ -89,12 +112,7 @@ impl ParagraphInfo {
 	/// decorations are painted separately: their ink need not follow glyphs.
 	/// A common height/reach makes both searches monotonic even when adjacent
 	/// line boxes have different heights or overlap.
-	fn lines(
-		&self,
-		para: &text::Paragraph,
-		dy: f32,
-		view: Option<gfx::Rect>,
-	) -> Range<usize> {
+	fn lines(&self, para: &text::Paragraph, dy: f32, view: Option<gfx::Rect>) -> Range<usize> {
 		let Some(view) = view.filter(|_| self.ordered && dy.is_finite()) else {
 			return 0..para.lines.len();
 		};
@@ -120,12 +138,14 @@ impl ParagraphInfo {
 /// Shares the same preparation between the box preflight and paragraph paint,
 /// and across builds whose content or non-scroll structure is unchanged.
 /// Rebuilding retains the vectors' capacity, like the emitter's other scratch.
-fn prepared(doc: &Document, root: NodeId) -> Ref<'_, [ParagraphInfo]> {
+/// Content generations are current only while painting (a build bumps them
+/// first), so other callers (`painting` false) reuse by structure alone.
+fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, [ParagraphInfo]> {
 	let n = doc.node(root);
 	let structure = (!doc.styles.dirty && !doc.layout.dirty).then(|| doc.structure_generation());
 	let cached = n.paint.inline.borrow();
-	if cached.generation == Some(n.paint.generation)
-		|| structure.is_some() && cached.structure == structure
+	if (painting && cached.generation == Some(n.paint.generation))
+		|| (structure.is_some() && cached.structure == structure)
 	{
 		return Ref::map(cached, |c| c.paragraphs.as_slice());
 	}
@@ -211,7 +231,7 @@ pub fn paint_inline(
 	};
 	let bx = origin[0] - scroll_x;
 	let by = origin[1] - scroll[1];
-	let prepared = prepared(doc, root);
+	let prepared = prepared(doc, root, true);
 	for (inline, info) in n
 		.layout
 		.inline
@@ -237,13 +257,102 @@ pub fn may_paint(e: &Emitter<'_>, root: NodeId, origin: [f32; 2], view: gfx::Rec
 	let doc = e.doc;
 	let n = doc.node(root);
 	let by = origin[1] - n.painted_scroll()[1];
-	let prepared = prepared(doc, root);
+	let prepared = prepared(doc, root, true);
 	n.layout
 		.inline
 		.iter()
 		.chain(&n.layout.anonymous)
 		.zip(prepared.iter())
 		.any(|(inline, info)| info.shows(by + inline.origin[1], view))
+}
+
+/// Vertical extent `[top, bottom]` the inline content of IFC root `root` may
+/// paint over without a selection, relative to its border box before its
+/// own scroll offset: the union of its paragraphs'
+/// [`ParagraphInfo::shows`] bounds. Empty (`top > bottom`) without lines,
+/// infinite when some bound is not finite.
+pub fn extent(doc: &Document, root: NodeId) -> [f32; 2] {
+	let n = doc.node(root);
+	let prepared = prepared(doc, root, true);
+	let mut out = [f32::INFINITY, f32::NEG_INFINITY];
+	for (inline, info) in n
+		.layout
+		.inline
+		.iter()
+		.chain(&n.layout.anonymous)
+		.zip(prepared.iter())
+	{
+		if inline.paragraph.lines.is_empty() || info.top > info.bottom {
+			continue;
+		}
+		let y = inline.origin[1];
+		let [top, bottom] = [y + info.top - info.grow, y + info.bottom + info.grow];
+		if !(top.is_finite() && bottom.is_finite()) {
+			return [f32::NEG_INFINITY, f32::INFINITY];
+		}
+		out = [out[0].min(top), out[1].max(bottom)];
+	}
+	out
+}
+
+/// The text node of IFC root `root` (border box at `(bx, by)`, scroll
+/// applied) whose fragment on some line
+/// ([`layout::InlineLayout::span_rects`]) holds point `p`: the last in span
+/// order, of the last paragraph holding one. Skips paragraphs whose retained
+/// bounds miss `p` and looks only at the lines near it.
+pub fn hit_span(doc: &Document, root: NodeId, bx: f32, by: f32, p: [f32; 2]) -> Option<NodeId> {
+	let n = doc.node(root);
+	let prepared = prepared(doc, root, false);
+	let probe = gfx::Rect::new(p[0], p[1], 0.01, 0.01);
+	// Each text span's fragment on the current line.
+	let mut boxes: SmallVec<[(u32, [f32; 4]); 32]> = SmallVec::new();
+	let mut hit = None;
+	for (inline, info) in n
+		.layout
+		.inline
+		.iter()
+		.chain(&n.layout.anonymous)
+		.zip(prepared.iter())
+	{
+		let para = &inline.paragraph;
+		let dy = by + inline.origin[1];
+		if para.lines.is_empty() || !info.shows(dy, probe) {
+			continue;
+		}
+		let [ox, oy] = inline.origin;
+		let mut best: Option<u32> = None;
+		for line in info.lines(para, dy, Some(probe)) {
+			boxes.clear();
+			for (span, (x, y, w, h)) in para.stop_boxes(line) {
+				let text = inline
+					.spans
+					.get(span as usize)
+					.is_some_and(|&s| s != root && doc.node(s).is_text());
+				if !text {
+					continue;
+				}
+				match boxes.iter_mut().rfind(|(s, _)| *s == span) {
+					Some((_, [x0, y0, x1, y1])) => {
+						*x0 = (*x0).min(x);
+						*y0 = (*y0).min(y);
+						*x1 = (*x1).max(x + w);
+						*y1 = (*y1).max(y + h);
+					},
+					None => boxes.push((span, [x, y, x + w, y + h])),
+				}
+			}
+			for &(span, [x0, y0, x1, y1]) in &boxes {
+				let r = gfx::Rect::new(ox + x0, oy + y0, x1 - x0, y1 - y0).translate(bx, by);
+				if r.intersects(&probe) && best.is_none_or(|b| span > b) {
+					best = Some(span);
+				}
+			}
+		}
+		if let Some(span) = best {
+			hit = inline.spans.get(span as usize).copied();
+		}
+	}
+	hit
 }
 
 /// Paints one paragraph whose holder border box is at `(bx, by)`, culling
@@ -273,7 +382,7 @@ fn paragraph(
 	}
 	e.spans.clear();
 	e.spans.resize(inline.spans.len(), SpanInfo::default());
-	decorate_inline(e, root, inline, &info.nodes, bx, by, view);
+	decorate_inline(e, root, info, bx, by, view);
 	selections(e, root, inline, dx, dy);
 	let scale = e.scale;
 	for line in &para.lines[info.lines(para, dy, view)] {
@@ -410,8 +519,8 @@ fn resolve(
 			clip_paint = if el == root {
 				background::text_paint(es, g)
 			} else if !doc.node(el).layout.has_box {
-				inline.span_rects(el).first().and_then(|r| {
-					let border = convert::rect4(*r).translate(bx, by);
+				inline.span_rects(el).next().and_then(|r| {
+					let border = convert::rect4(r).translate(bx, by);
 					background::text_paint(es, &inline_geom(es, border, percent_base, snap))
 				})
 			} else {
@@ -507,52 +616,58 @@ fn inline_elements(
 	nodes: &mut Vec<NodeId>,
 ) {
 	nodes.clear();
+	// The ancestors below `root` of the previous span (itself when not text),
+	// outermost first. Spans come in tree order, so the ancestors of a span
+	// listed before are those it shares with the previous one: the walk up
+	// stops at the first of these, in a few steps.
+	let mut open: SmallVec<[NodeId; 16]> = SmallVec::new();
+	let mut fresh: SmallVec<[NodeId; 16]> = SmallVec::new();
 	for &span in &inline.spans {
 		let sn = doc.node(span);
 		let mut at = if sn.is_text() { sn.parent } else { Some(span) };
-		let start = nodes.len();
+		let mut kept = 0;
 		while let Some(el) = at {
-			if el == root || nodes.contains(&el) {
-				// A previous span already listed this ancestor and its parents.
+			if el == root {
 				break;
 			}
-			let en = doc.node(el);
-			if !en.layout.has_box {
+			if let Some(i) = open.iter().rposition(|&o| o == el) {
+				kept = i + 1;
+				break;
+			}
+			fresh.push(el);
+			at = doc.node(el).parent;
+		}
+		open.truncate(kept);
+		for &el in fresh.iter().rev() {
+			open.push(el);
+			if !doc.node(el).layout.has_box {
 				nodes.push(el);
 			}
-			at = en.parent;
 		}
-		nodes[start..].reverse();
+		fresh.clear();
 	}
 }
 
 /// Paints backgrounds, shadows and borders of the inline elements of the
-/// paragraph (listed in `nodes`, see [`inline_elements`]), outermost
-/// first, one box per line fragment, but for fragments wholly outside
-/// `view`.
+/// paragraph, outermost first, one box per retained line fragment, but for
+/// fragments wholly outside `view`.
 fn decorate_inline(
 	e: &mut Emitter<'_>,
 	root: NodeId,
-	inline: &layout::InlineLayout,
-	nodes: &[NodeId],
+	info: &ParagraphInfo,
 	bx: f32,
 	by: f32,
 	view: Option<gfx::Rect>,
 ) {
 	let doc = e.doc;
 	let percent_base = doc.node(root).layout.width;
-	for &el in nodes {
-		let en = doc.node(el);
-		let style = &*en.style.computed;
-		if convert::hidden(style) || !decorated(style) {
-			continue;
-		}
-		let spill = Look::of_node(en).spill as f32;
-		for r in inline.span_rects(el) {
-			let border = convert::rect4(r).translate(bx, by);
-			if view.is_some_and(|v| emit::outside(&border.outset(spill), &v)) {
+	for decoration in &info.decorations {
+		for r in &info.rects[decoration.rects.clone()] {
+			let border = r.translate(bx, by);
+			if view.is_some_and(|v| emit::outside(&border.outset(decoration.spill), &v)) {
 				continue;
 			}
+			let style = &*doc.node(decoration.node).style.computed;
 			let geo = inline_geom(style, border, percent_base, e.snap);
 			emit::paint_decorations(e, style, &geo, true);
 		}

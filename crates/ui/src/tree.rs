@@ -1280,6 +1280,7 @@ impl Document {
 	/// refreshes bounds as for [`Document::moved`].
 	pub(crate) fn mark_scrolled(&mut self, id: NodeId) {
 		self.generation = self.generation.wrapping_add(1);
+		self.input.moved();
 		let nodes = self.nodes.len();
 		self.a11y.record(id, a11y::Change::Geometry, nodes);
 		self.mark_repaint(id);

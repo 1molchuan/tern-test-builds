@@ -157,7 +157,7 @@ impl Why {
 	/// Why `doc`'s update returned `more` (after it ran), and whether the
 	/// tick asked (`tick`).
 	pub fn of(doc: &stencil_ui::Document, tick: bool, more: bool) -> Self {
-		let anim = !doc.anim.running().is_empty();
+		let anim = doc.animating();
 		let paint = doc.paint.animating;
 		Self { tick, anim, paint, other: more && !anim && !paint, ..Self::default() }
 	}
@@ -529,13 +529,20 @@ impl Perf {
 		self.pending.1 = self.pending.1.saturating_add(1);
 	}
 
-	/// Counts a refresh the driver did not draw.
-	#[cfg(not(target_arch = "wasm32"))]
-	pub fn idle(&mut self) {
+	/// Counts a refresh the driver did not draw (nothing to draw, the last
+	/// frame still showing the document); `more` is whether it asked for the
+	/// next frame: one that did not settles a pending [`Perf::mark`] as a
+	/// drawn frame would.
+	pub fn idle(&mut self, more: bool) {
 		self.all.idle += 1;
 		self.print.idle += 1;
 		if let Some(mark) = &mut self.mark {
 			mark.window.idle += 1;
+			if !more && mark.settled.is_none() {
+				let drawn = mark.window.frames.len();
+				let ms = mark.at.elapsed().as_secs_f64() * 1000.0;
+				mark.settled = Some((drawn, ms));
+			}
 		}
 	}
 

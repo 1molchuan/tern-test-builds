@@ -317,9 +317,10 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 	send(&mut app, move_to(), Some(a));
 	app.log.clear();
 
-	app.ui.paint.dirty = false;
-	assert!(!update_hover(&mut app, ui_of, &at_b), "nothing repainted: no re-hit-test");
-	app.ui.paint.dirty = true;
+	assert!(!update_hover(&mut app, ui_of, &at_b), "nothing moved: no re-hit-test");
+	app.ui.mark_paint(a);
+	assert!(!update_hover(&mut app, ui_of, &at_b), "a repaint alone moves nothing");
+	app.ui.input.moved();
 	assert!(update_hover(&mut app, ui_of, &at_b));
 	assert_eq!(app.log, ["leave a", "enter b"], "boundary events only, no move");
 	assert!(state(&app, b, ElementState::HOVER) && !state(&app, a, ElementState::HOVER));
@@ -327,7 +328,7 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 
 	app.log.clear();
 	send(&mut app, down(1), Some(b));
-	app.ui.paint.dirty = true;
+	app.ui.input.moved();
 	assert!(
 		!update_hover(&mut app, ui_of, &|_: &Document, _: f32, _: f32| Some(a)),
 		"not while pressed"
@@ -335,7 +336,7 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 	send(&mut app, up(), Some(b));
 	send(&mut app, InputEvent::PointerLeave, None);
 	app.log.clear();
-	app.ui.paint.dirty = true;
+	app.ui.input.moved();
 	assert!(!update_hover(&mut app, ui_of, &at_b), "not outside the window");
 	assert!(app.log.is_empty());
 }

@@ -142,6 +142,51 @@ impl Effect {
 		!self.paused && !self.finished
 	}
 
+	/// Timeline time of the effect's next value change after `now`: until
+	/// then every track holds still (the start delay, keyframe segments whose
+	/// ends are equal, `steps()` plateaus, up to the iteration's end). At most
+	/// `now` while some value changes continuously. The end of the active
+	/// interval counts as a change: its finish is processed then.
+	pub fn next_change(&self, now: f64) -> f64 {
+		let timing = &self.timing;
+		let local = self.local(now);
+		let end = timing.end_time();
+		let start = timing.delay.min(end).max(0.0);
+		if local < start {
+			return now + (start - local);
+		}
+		if local >= end
+			|| timing.duration <= 0.0
+			|| !timing.duration.is_finite()
+			|| timing.easing != TimingFunction::Linear
+		{
+			return now;
+		}
+		let overall = (local - timing.delay) / timing.duration;
+		let iteration = overall.floor();
+		let simple = overall - iteration;
+		let odd = iteration.rem_euclid(2.0) == 1.0;
+		let forwards = match timing.direction {
+			Direction::Normal => true,
+			Direction::Reverse => false,
+			Direction::Alternate => !odd,
+			Direction::AlternateReverse => odd,
+		};
+		let p = if forwards { simple } else { 1.0 - simple };
+		// Simple progress left until something changes: the iteration's end
+		// at most (the next one starts over).
+		let mut remain = 1.0 - simple;
+		for track in &self.tracks {
+			let bound = hold_until(&track.frames, p, forwards);
+			let held = if forwards { bound - p } else { p - bound };
+			if held <= 0.0 {
+				return now;
+			}
+			remain = remain.min(held);
+		}
+		now + (remain * timing.duration).min(end - local)
+	}
+
 	/// Composite order: transitions, then CSS animations by list position, then
 	/// WAAPI animations by creation.
 	pub const fn order(&self) -> (u8, u64) {
@@ -213,24 +258,12 @@ impl Effect {
 /// value of a keyframe effect"); neutral keyframes take `underlying`.
 pub fn sample_track(frames: &[Frame], p: f64, underlying: &Value) -> Value {
 	let value = |f: &Frame| f.value.as_ref().unwrap_or(underlying).clone();
-	let n = frames.len();
-	if n < 2 {
+	if frames.len() < 2 {
 		return frames.first().map_or_else(|| underlying.clone(), value);
 	}
-	let (a, b) = if p < 0.0 {
-		if frames[1].offset == 0.0 {
-			return value(&frames[0]);
-		}
-		(0, 1)
-	} else if p >= 1.0 {
-		if frames[n - 2].offset == 1.0 {
-			return value(&frames[n - 1]);
-		}
-		(n - 2, n - 1)
-	} else {
-		let after = frames.partition_point(|f| f.offset <= p);
-		let start = after.saturating_sub(1).min(n - 2);
-		(start, start + 1)
+	let (a, b) = match segment(frames, p) {
+		Ok(segment) => segment,
+		Err(i) => return value(&frames[i]),
 	};
 	let (fa, fb) = (&frames[a], &frames[b]);
 	let span = fb.offset - fa.offset;
@@ -250,6 +283,60 @@ pub fn sample_track(frames: &[Frame], p: f64, underlying: &Value) -> Value {
 	let vb = fb.value.as_ref().unwrap_or(underlying);
 	css::interpolate(va, vb, eased)
 		.unwrap_or_else(|| if eased < 0.5 { va.clone() } else { vb.clone() })
+}
+
+/// The keyframe segment (its two keyframes' indices) `frames`, at least
+/// two, are sampled in at iteration progress `p`; `Err` with the keyframe
+/// whose value holds outright before the first or past the last offset.
+fn segment(frames: &[Frame], p: f64) -> Result<(usize, usize), usize> {
+	let n = frames.len();
+	if p < 0.0 {
+		if frames[1].offset == 0.0 {
+			return Err(0);
+		}
+		Ok((0, 1))
+	} else if p >= 1.0 {
+		if frames[n - 2].offset == 1.0 {
+			return Err(n - 1);
+		}
+		Ok((n - 2, n - 1))
+	} else {
+		let after = frames.partition_point(|f| f.offset <= p);
+		let start = after.saturating_sub(1).min(n - 2);
+		Ok((start, start + 1))
+	}
+}
+
+/// The iteration progress up to which a track sampled at `p` keeps its value
+/// while progress moves `forwards` (or back): the far end of a segment whose
+/// keyframes are equal, or the next jump of a `steps()` segment; `p` itself
+/// when the value changes at once.
+fn hold_until(frames: &[Frame], p: f64, forwards: bool) -> f64 {
+	/// How close (in steps) to a jump counts as at it: `steps()` evaluates in
+	/// `f32`, so the jump may land on either side of the exact `f64` point.
+	const AT_JUMP: f64 = 1e-4;
+	if frames.len() < 2 {
+		return if forwards { 1.0 } else { 0.0 };
+	}
+	let Ok((a, b)) = segment(frames, p) else {
+		return p;
+	};
+	let (fa, fb) = (&frames[a], &frames[b]);
+	if fa.value == fb.value {
+		return if forwards { fb.offset } else { fa.offset };
+	}
+	let span = fb.offset - fa.offset;
+	if let TimingFunction::Steps(steps, _) = fa.easing
+		&& span > 0.0
+	{
+		let steps = f64::from(steps.max(1));
+		let s = (p - fa.offset) / span * steps;
+		let jump = if forwards { s.ceil() } else { s.floor() };
+		if (s - s.round()).abs() > AT_JUMP {
+			return (jump / steps).mul_add(span, fa.offset);
+		}
+	}
+	p
 }
 
 /// Samples `effects` (in composite order) at `now` into `out`, a

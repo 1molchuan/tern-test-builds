@@ -1458,6 +1458,17 @@ impl Paragraph {
 		rects
 	}
 
+	/// Content-area boxes `(span, (x, y, width, height))` of line `line`'s
+	/// caret stops, forced breaks left out, in visual order: what
+	/// [`Self::span_rects`] unites per span and line.
+	pub fn stop_boxes(&self, line: usize) -> impl Iterator<Item = (u32, (f32, f32, f32, f32))> + '_ {
+		let range = self.line_stops.get(line).cloned().unwrap_or(0..0);
+		self.stops[range.start as usize..range.end as usize]
+			.iter()
+			.filter(|stop| !stop.newline)
+			.map(|stop| (stop.span, (stop.x0, stop.top, stop.x1 - stop.x0, stop.bottom - stop.top)))
+	}
+
 	/// Span and source byte offset of the caret position nearest to `(x, y)`.
 	pub fn hit(&self, x: f32, y: f32) -> (u32, usize) {
 		let Some(last) = self.lines.len().checked_sub(1) else {

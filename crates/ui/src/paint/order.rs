@@ -96,6 +96,12 @@ pub enum Item {
 		node: NodeId,
 		/// Geometry.
 		geo:  u32,
+		/// How many items right after this one paint the box's in-flow
+		/// descendants and scrollbars, all in its coordinate space (its
+		/// positioned descendants and stacking contexts paint elsewhere):
+		/// skipping them with it skips the box's subtree there. `0` for a
+		/// stacking context's root.
+		run:  u32,
 	},
 	/// Overlay scrollbar of a scroll container (above its content).
 	Scrollbar {
@@ -620,7 +626,7 @@ impl Plan {
 			geo = inner;
 		}
 		self.by_node.insert(node, geo);
-		self.items.push(Item::Box { node, geo });
+		self.items.push(Item::Box { node, geo, run: 0 });
 
 		let mut lists = self.lists.pop().unwrap_or_default();
 		let clip = self.child_clip(doc, node, &look, geo);
@@ -673,14 +679,13 @@ impl Plan {
 		}
 	}
 
-	/// Pushes an in-flow item to `target`.
-	fn push(lists: &mut Lists, target: Target, item: Item) {
+	/// The in-flow items of `target`.
+	fn target(lists: &mut Lists, target: Target) -> &mut Vec<Item> {
 		match target {
-			Target::Flow => lists.flow.push(item),
-			Target::Positioned(i) => {
-				if let Entry::Positioned { items } = &mut lists.zero[i] {
-					items.push(item);
-				}
+			Target::Flow => &mut lists.flow,
+			Target::Positioned(i) => match &mut lists.zero[i] {
+				Entry::Positioned { items } => items,
+				Entry::Context { .. } => unreachable!("a positioned target names a positioned entry"),
 			},
 		}
 	}
@@ -731,13 +736,19 @@ impl Plan {
 		} else {
 			target
 		};
-		Self::push(lists, target, Item::Box { node, geo });
+		let at = Self::target(lists, target).len();
+		Self::target(lists, target).push(Item::Box { node, geo, run: 0 });
 		let clip = self.child_clip(doc, node, &look, geo);
 		for &c in box_children(doc, node) {
 			self.collect(doc, c, geo, clip, lists, target);
 		}
+		let items = Self::target(lists, target);
 		if self.scrollbar(node, n, &look) {
-			Self::push(lists, target, Item::Scrollbar { node, geo });
+			items.push(Item::Scrollbar { node, geo });
+		}
+		let len = items.len();
+		if let Item::Box { run, .. } = &mut items[at] {
+			*run = (len - at - 1) as u32;
 		}
 	}
 }
