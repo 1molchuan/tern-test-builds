@@ -1,0 +1,10 @@
+# Chat style Spine, idle with the tok/s readout and a long billing summary (session cost plus subagent spend; omp-dissolve.jsonl with the readout docked above the composer): the readout sits in flow above the paper, never over the usage at the bar's right end, at a wide and a narrow pane.
+ready
+palette "Chat style: Spine"
+key Enter
+surface-play "goldens/fixtures/omp-dissolve-rate.jsonl" until 1
+wait 700
+shot omp-chat-spine-rate
+size 480 820
+wait 300
+shot omp-chat-spine-rate-narrow
