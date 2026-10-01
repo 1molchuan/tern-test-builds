@@ -631,7 +631,7 @@
 .sf-chat-spine .sf-list[data-role="omp.ps.processes"] .sf-item{min-height:30px;border-radius:7px}
 .sf-chat-spine .sf-list[data-role="omp.ps.processes"] .sf-item-label{font-weight:550}
 .sf-chat-spine .sf-list[data-role="omp.ps.processes"] .sf-item-value{font-size:11.5px;color:var(--t4)}
-.sf-chat-spine .sf-ansi[data-role="omp.ps.logs"]{border-radius:8px;box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-chat-spine .sf-ansi:is([data-role="omp.ps.logs"],[data-role="omp.jobs.output"]){border-radius:8px;box-shadow:inset 0 0 0 1px var(--l2)}
 .sf-chat-spine .sf-col[data-role="omp.app.ps"]>.sf-row[data-role="omp.actions"]{box-shadow:inset 0 1px 0 var(--l2)}
 /* cleanse: lanes are hairline rows, not tinted boxes */
 .sf-chat-spine [data-role="omp.cleanse.lane"]{padding:6px 0;border-radius:0;background:none;box-shadow:inset 0 -1px 0 var(--l2)}

@@ -940,7 +940,7 @@
 .sf-chat-console [data-role="omp.app.git.avatar"]{width:auto;height:auto;border-radius:0;background:none;font-weight:600;color:var(--accent-ink)}
 /* ps: the process list on the grid; logs in a hairline well */
 .sf-chat-console .sf-list[data-role="omp.ps.processes"] .sf-item{min-height:26px;gap:var(--sf-cw);padding-left:calc(3 * var(--sf-cw));border-radius:0}
-.sf-chat-console .sf-ansi[data-role="omp.ps.logs"]{border-radius:3px}
+.sf-chat-console .sf-ansi:is([data-role="omp.ps.logs"],[data-role="omp.jobs.output"]){border-radius:3px}
 /* cleanse board: lanes in hairline boxes */
 .sf-chat-console [data-role="omp.cleanse.lane"]{border-radius:3px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
 

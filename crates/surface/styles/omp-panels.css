@@ -226,6 +226,7 @@
 .sf-row[data-role="omp.jobs.row"]{gap:8px;height:24px}
 .sf-row[data-role="omp.jobs.row"] .sf-elapsed{margin-left:auto;font-size:11.5px;color:var(--t3)}
 [data-role="omp.jobs.empty"]{padding:6px 0;color:var(--t3);text-align:center}
+.sf-ansi[data-role="omp.jobs.output"]{padding:6px 10px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--l1)}
 [data-role="omp.stats"]{color:var(--t2)}
 
 /* ---------- reduced motion */
