@@ -554,7 +554,19 @@ impl Tree<'_> {
 
 		let min_w = adjust(cs.px_opt(P::MinWidth, cb[0]), 0).unwrap_or(0.0);
 		let max_w = adjust(cs.px_opt(P::MaxWidth, cb[0]), 0).unwrap_or(f32::INFINITY);
-		let width = adjust(cs.px_opt(P::Width, cb[0]), 0)
+		// `width: max-content`/`min-content` size the box to its content
+		// whatever its insets leave: a `left: 50%` box centered by a transform
+		// would otherwise shrink to fit half the containing block.
+		let intrinsic = if cs.is(P::Width, K::MaxContent) {
+			Some(AvailableSpace::MaxContent)
+		} else if cs.is(P::Width, K::MinContent) {
+			Some(AvailableSpace::MinContent)
+		} else {
+			None
+		};
+		let width = intrinsic
+			.map(|space| self.size_of(c, None, space, parent).size.width)
+			.or_else(|| adjust(cs.px_opt(P::Width, cb[0]), 0))
 			.or_else(|| Some(cb[0] - left? - right? - m[1] - m[3]))
 			.unwrap_or_else(|| {
 				let available = cb[0] - left.unwrap_or(0.0) - right.unwrap_or(0.0) - m[1] - m[3];

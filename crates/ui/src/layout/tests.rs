@@ -484,6 +484,25 @@ fn absolute_without_positioned_ancestor_uses_initial_containing_block() {
 }
 
 #[test]
+fn absolute_max_content_width_ignores_insets_but_not_max_width() {
+	// Kit's toast: `left:50%` centered by a transform; shrink-to-fit would
+	// leave it half the viewport.
+	let mut d = doc(
+		".t{position:fixed;left:50%;bottom:0;width:max-content;display:flex}.cap{max-width:\
+		 700px}.c{flex:none;width:500px;height:10px}",
+	);
+	let body = d.body();
+	let one = el(&mut d, body, Tag::Div, "t");
+	el(&mut d, one, Tag::Div, "c");
+	let two = el(&mut d, body, Tag::Div, "t cap");
+	el(&mut d, two, Tag::Div, "c");
+	el(&mut d, two, Tag::Div, "c");
+	d.flush();
+	assert_eq!(d.box_size(one), [500.0, 10.0]);
+	assert_eq!(d.box_size(two), [700.0, 10.0]);
+}
+
+#[test]
 fn absolute_inside_a_static_wrapper_uses_the_nearest_positioned_ancestor() {
 	// Tern's edge tab bar: the `+` sits in a padded flex wrapper of a fixed bar.
 	let mut d = doc(
