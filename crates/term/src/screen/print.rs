@@ -17,6 +17,8 @@ use crate::{
 const VS15: char = '\u{fe0e}';
 /// Variation selector 16: asks for the wide (emoji) presentation.
 const VS16: char = '\u{fe0f}';
+/// ASCII runs shorter than this print character by character.
+const SHORT_RUN: usize = 4;
 const REP_MAX: usize = 65_535;
 
 impl Screen {
@@ -28,7 +30,12 @@ impl Screen {
 		let mut state = TextLoop::new(self);
 		let mut i = 0;
 		while i < bytes.len() {
-			if is_printable_ascii(bytes[i]) && self.can_batch(&state) {
+			// A few ASCII characters between others cost less one by one than
+			// setting up the batch.
+			if is_printable_ascii(bytes[i])
+				&& self.can_batch(&state)
+				&& printable_ascii_prefix(&bytes[i..bytes.len().min(i + SHORT_RUN)]) == SHORT_RUN
+			{
 				// Two printable ASCII characters never share a cell, so the
 				// scalar path reduces to writing cells and moving the cursor,
 				// wrapping first when a wrap is pending.

@@ -154,7 +154,7 @@ impl Screen {
 	/// same text. The line leaving the buffer goes to the pager history. A
 	/// surface anchor row is kept (with no cells); evicting one drops its
 	/// surface. A prompt bar goes with its row. The cells keep their buffer:
-	/// once packed, the packer hands it back as a blank row
+	/// once packed, the packer hands it back for a row scrolling in
 	/// (`screen/packer.rs`).
 	pub(super) fn push_history(&mut self, mut line: Line) {
 		line.truncate(line.content_len());
