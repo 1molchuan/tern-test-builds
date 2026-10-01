@@ -14,11 +14,11 @@ html.tn-themed{
   --pop-bg:rgba(var(--tn-pop-rgb),.84);--topbar-bg:rgba(var(--tn-page-rgb),.72);
   --sf-neutral-rgb:var(--tn-ink-rgb);
   --tv-sel:rgba(var(--tn-sel-rgb),.22);
-  --tv-m2:rgba(var(--accent-rgb),.26);
+  --tv-m2:rgba(var(--accent-rgb),.26);--tv-m3:rgba(var(--accent-rgb),.24);
   /* running work (live tab dots, a turn's composer ring, tool spinners) glows warm; the accent marks what needs you */
   --live:var(--ink-pen);--live-rgb:var(--ink-pen-rgb)
 }
-html.tn-themed[data-theme=dark]{--topbar-bg:rgba(var(--tn-page-rgb),.56);--tv-sel:rgba(var(--tn-sel-rgb),.34);--tv-m2:rgba(var(--accent-rgb),.34)}
+html.tn-themed[data-theme=dark]{--topbar-bg:rgba(var(--tn-page-rgb),.56);--tv-sel:rgba(var(--tn-sel-rgb),.34);--tv-m2:rgba(var(--accent-rgb),.34);--tv-m3:rgba(var(--accent-rgb),.32)}
 /* glass windows: the page and the panel let the blurred desktop through,
    as much as the opacity setting says (view/picker.rs sets the alphas for
    the appearance) */

@@ -25,7 +25,7 @@
 //! - **The palette's Hosts scope** ([`Pick`]): Switch host (⌃⌘H), New session
 //!   on host, Disconnect from host.
 //!
-//! Connection states read calmly: a steady `--live` dot while connected,
+//! Connection states read calmly: a steady `--accent` dot while connected,
 //! a slow shimmer while reconnecting (a still tint and the attempt count
 //! under reduced motion), a `--bad` dot with Retry once it gave up.
 

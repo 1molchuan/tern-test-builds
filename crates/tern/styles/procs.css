@@ -15,7 +15,7 @@
 .pr-m.mem .pr-mv{min-width:0}
 .pr-trace{width:64px;height:18px;flex:none}
 .pr-m.cpu .pr-trace{color:var(--accent)}
-.pr-m.gpu .pr-trace{color:var(--live)}
+.pr-m.gpu .pr-trace{color:var(--accent)}
 .pr-bar{position:relative;width:52px;height:6px;border-radius:3px;background:var(--l2);overflow:hidden;flex:none}
 .pr-bar>i{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:3px;background:var(--accent);transition:width .4s var(--ease)}
 .pr-m.mem.high .pr-bar>i{background:var(--warn)}

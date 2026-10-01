@@ -2,7 +2,7 @@
    the window) and one glass card in the middle: the mark, a pill naming the
    state, title, lead, the actions (the accent button is the hero), an
    alternative link line and where the account lives. Waiting rings the mark
-   in --live; waitlisted is --ink-pen (a person's turn), failed --bad. */
+   in --accent; waitlisted is --ink-pen (a person's turn), failed --bad. */
 
 .tn-gate{position:fixed;inset:0;z-index:98;display:flex;flex-direction:column;align-items:center;padding:56px 16px 32px;
   box-sizing:border-box;overflow-y:auto;scrollbar-width:none;
@@ -35,7 +35,7 @@ html.gated .csd-ctl{z-index:99}
 .tn-gate-mark svg{width:26px;height:26px}
 .tn-gate-mark.brand{color:#fff;background:linear-gradient(135deg,var(--a1),var(--a2));
   box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 12px 28px -10px rgba(59,108,255,.6)}
-.tn-gate-mark.live::after{content:"";position:absolute;inset:-6px;border-radius:20px;box-shadow:0 0 0 1.5px rgba(var(--live-rgb),.55);
+.tn-gate-mark.live::after{content:"";position:absolute;inset:-6px;border-radius:20px;box-shadow:0 0 0 1.5px rgba(var(--accent-rgb),.55);
   animation:tnGateRing 1.8s var(--ease) infinite}
 @keyframes tnGateRing{0%{opacity:.9;transform:scale(.94)}100%{opacity:0;transform:scale(1.12)}}
 .tn-gate-mark.wait{color:var(--ink-pen);background:rgba(var(--ink-pen-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--ink-pen-rgb),.24)}
@@ -49,7 +49,7 @@ html.gated .csd-ctl{z-index:99}
 .tn-gate-s{margin:6px 0 0;max-width:310px;font-size:13px;line-height:1.5;letter-spacing:-.003em;color:var(--t2)}
 .tn-gate-s .who{font-weight:550;color:var(--t1);user-select:text}
 .tn-gate-wait{margin-top:16px;display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px;border-radius:999px;
-  font-size:12.5px;color:var(--t2);background:rgba(var(--live-rgb),.07);box-shadow:inset 0 0 0 1px rgba(var(--live-rgb),.2)}
+  font-size:12.5px;color:var(--t2);background:rgba(var(--accent-rgb),.07);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.2)}
 .tn-gate-err{margin-top:14px;width:100%;box-sizing:border-box;padding:8px 10px;border-radius:9px;text-align:left;
   font:11.5px/1.5 var(--mono);color:var(--bad);user-select:text;word-break:break-word;
   background:rgba(229,72,77,.07);box-shadow:inset 0 0 0 1px rgba(229,72,77,.2)}
