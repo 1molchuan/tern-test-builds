@@ -50,6 +50,10 @@
 .tn-dk-c.a-cargo{--a:#d88a52;--b:#a65a26;--g:#fff}
 .tn-dk-c.a-node{--a:#79c95a;--b:#468f2c;--g:#fff}
 .tn-dk-c.a-python{--a:#4a87d0;--b:#2e5f9e;--g:#ffd84d}
+.tn-dk-c.a-bun{--a:#fbf0df;--b:#e8d3b0;--g:#3b2a1a}
+.tn-dk-c.a-deno{--a:#3d3d42;--b:#1f1f23;--g:#fff}
+.tn-dk-c.a-ruby{--a:#e2463f;--b:#b0201c;--g:#fff}
+.tn-dk-c.a-java{--a:#f0913a;--b:#c4621a;--g:#fff}
 .tn-dk-c.a-docker{--a:#3aa6f4;--b:#1373c6;--g:#fff}
 .tn-dk-c.a-go{--a:#3fd0e0;--b:#0e9fb3;--g:#fff}
 .tn-dk-c.a-make{--a:#9aa3ad;--b:#6b747e;--g:#fff}
@@ -85,6 +89,10 @@
 [data-theme=dark] .tn-dk-c.a-cargo{--a:#c27744;--b:#8a4719}
 [data-theme=dark] .tn-dk-c.a-node{--a:#63b247;--b:#387520}
 [data-theme=dark] .tn-dk-c.a-python{--a:#3b74ba;--b:#234b80}
+[data-theme=dark] .tn-dk-c.a-bun{--a:#d9c6a3;--b:#b39a72}
+[data-theme=dark] .tn-dk-c.a-deno{--a:#2c2c31;--b:#151518}
+[data-theme=dark] .tn-dk-c.a-ruby{--a:#c63a34;--b:#8e1914}
+[data-theme=dark] .tn-dk-c.a-java{--a:#d67e2e;--b:#9c4c12}
 [data-theme=dark] .tn-dk-c.a-docker{--a:#2a92de;--b:#0e5ca3}
 [data-theme=dark] .tn-dk-c.a-go{--a:#2bb6c6;--b:#0a8294}
 [data-theme=dark] .tn-dk-c.a-make{--a:#7c858f;--b:#555d66}

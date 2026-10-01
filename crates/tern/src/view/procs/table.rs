@@ -301,7 +301,7 @@ impl RowView<Tern> for Fill<'_> {
 			ui.set_style_prop(node, "background-size", &format!("{indent}px 100%"));
 			ui.set_attr(node, "aria-level", u32::from(r.depth) + 1);
 		}
-		let icon = glyph(&p.name);
+		let icon = glyph(p);
 		if slot.icon != icon {
 			ui.toggle_class(slot.ic, "none", icon.is_none());
 			if let Some(icon) = icon {
@@ -389,12 +389,12 @@ fn arguments(p: &Proc) -> String {
 	out
 }
 
-/// The glyph of the program a process name names, when Tern knows it.
-pub fn glyph(name: &str) -> Option<Icon> {
-	let base = name.rsplit('/').next().unwrap_or(name).to_lowercase();
-	match Program::named(&base) {
+/// The glyph of the program a process runs ([`Program::of_process`]), when
+/// Tern knows it.
+pub fn glyph(p: &Proc) -> Option<Icon> {
+	match Program::of_process(&p.name, &p.cmd) {
 		Program::Other => None,
-		program => Some(super::super::deck::glyph(program)),
+		program => Some(program.icon()),
 	}
 }
 

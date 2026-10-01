@@ -764,7 +764,7 @@ fn sync_foot(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot) {
 		return;
 	};
 	ui.clear_children(foot.icon);
-	let icon = table::glyph(&first.name).unwrap_or(Icon::Cpu);
+	let icon = table::glyph(first).unwrap_or(Icon::Cpu);
 	Component::<Tern>::mount(icon, ui, foot.icon);
 	let stopped = picked.iter().all(|p| p.state == stencil_procs::State::Stopped);
 	ui.set_text(foot.pause, if stopped { "Continue" } else { "Stop" });

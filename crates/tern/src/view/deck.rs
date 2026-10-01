@@ -22,7 +22,6 @@
 //! an unseen alert rings it in the attention color. Reduced motion shows
 //! every state without the movement (`kit/styles/motion.css`).
 
-use stencil_icons::Icon;
 use stencil_ui::{NodeId, Ui, ui};
 
 use super::Tern;
@@ -104,37 +103,6 @@ impl Deck {
 	}
 }
 
-/// Program `program`'s icon.
-pub const fn glyph(program: Program) -> Icon {
-	match program {
-		Program::Shell => Icon::Prompt,
-		Program::Vim => Icon::AppVim,
-		Program::Helix => Icon::AppHelix,
-		Program::Editor => Icon::Code,
-		Program::Btop => Icon::AppBtop,
-		Program::Htop => Icon::AppHtop,
-		Program::Top | Program::Monitor => Icon::Activity,
-		Program::Git => Icon::Commit,
-		Program::Lazygit => Icon::Merge,
-		Program::Claude => Icon::AppClaude,
-		Program::Codex => Icon::AppCodex,
-		Program::Omp => Icon::AppOmp,
-		Program::Agent => Icon::Sparkle,
-		Program::Cargo => Icon::Box,
-		Program::Node => Icon::AppNode,
-		Program::Python => Icon::AppPython,
-		Program::Docker => Icon::AppDocker,
-		Program::Go => Icon::AppGo,
-		Program::Make => Icon::AppHammer,
-		Program::Build => Icon::Bolt,
-		Program::Ssh => Icon::Key,
-		Program::Pager => Icon::Doc,
-		Program::Database => Icon::Database,
-		Program::Other => Icon::Terminal,
-		Program::File(glyph) => glyph.icon(),
-	}
-}
-
 /// Program `program`'s tile finish: the `.a-*` class `deck.css` colors in
 /// both themes.
 pub const fn finish(program: Program) -> &'static str {
@@ -155,7 +123,11 @@ pub const fn finish(program: Program) -> &'static str {
 		Program::Agent => "a-agent",
 		Program::Cargo => "a-cargo",
 		Program::Node => "a-node",
+		Program::Bun => "a-bun",
+		Program::Deno => "a-deno",
 		Program::Python => "a-python",
+		Program::Ruby => "a-ruby",
+		Program::Java => "a-java",
 		Program::Docker => "a-docker",
 		Program::Go => "a-go",
 		Program::Make => "a-make",
@@ -214,7 +186,7 @@ const fn from_class(depth: usize) -> &'static str {
 
 /// Appends one `.tn-dk-c` tile for `card` at `depth` to deck `root`.
 fn tile(ui: &mut Ui<Tern>, root: NodeId, card: &Card, depth: usize) -> NodeId {
-	let node = ui!(ui, root => <span class="tn-dk-c">{glyph(card.program)}</span>).root;
+	let node = ui!(ui, root => <span class="tn-dk-c">{card.program.icon()}</span>).root;
 	ui.add_class(node, depth_class(depth));
 	ui.add_class(node, finish(card.program));
 	ui.toggle_class(node, "busy", card.busy);

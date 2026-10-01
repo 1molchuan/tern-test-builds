@@ -4,9 +4,11 @@
 //! [`Program::of`] reads the name a surface-protocol program's `hello` gave
 //! (omp), else the running command line (OSC 133;C), else the title the
 //! program set (OSC 0/2): `nvim`, `btop` and `lazygit` by their names,
-//! Claude Code by its `✳ Claude Code` title. Common tools have
-//! their own entry (the Deck icon draws each with its own icon and tile,
-//! `view::deck`); the rest fall into a family (editor, monitor, agent,
+//! Claude Code by its `✳ Claude Code` title; [`Program::of_process`] names
+//! a process block's rows the same way from their name and arguments.
+//! Common tools have their own entry and glyph ([`Program::icon`]: the Deck
+//! icon, `view::deck`, draws it on its own tile; process rows beside their
+//! names); the rest fall into a family (editor, monitor, agent,
 //! build) or [`Program::Other`]. A file block "runs" its file
 //! ([`Program::File`], by the file's type). [`tidy`] is Tidy tab title's label
 //! (`user@host:` gone, paths down to their last component, the program and
@@ -14,6 +16,7 @@
 
 use std::path::Path;
 
+use stencil_icons::Icon;
 use stencil_lens::command::{program_name, words};
 
 use crate::session::{Pane, dir_name, file::FileGlyph};
@@ -58,10 +61,18 @@ pub enum Program {
 	Agent,
 	/// Cargo.
 	Cargo,
-	/// Node and its package managers: node, npm, pnpm, yarn, bun, vite.
+	/// Node and its package managers: node, npm, pnpm, yarn, vite.
 	Node,
+	/// Bun.
+	Bun,
+	/// Deno.
+	Deno,
 	/// Python, pip, uv.
 	Python,
+	/// Ruby, gem, bundler, rake.
+	Ruby,
+	/// Java and the JVM's tools: java, javac, kotlin.
+	Java,
 	/// Docker, Podman, compose.
 	Docker,
 	/// Go.
@@ -122,6 +133,67 @@ impl Program {
 		}
 	}
 
+	/// The program a process runs, from its name and arguments: a runtime
+	/// running a known tool's script names the tool (`node …/bin/claude`,
+	/// `bun …/omp/cli.ts`, omp's `__omp_*` workers), else its name.
+	pub fn of_process(name: &str, cmd: &[String]) -> Self {
+		let named = Self::named(&base(name).to_lowercase());
+		if !matches!(named, Self::Node | Self::Bun | Self::Deno | Self::Python | Self::Other) {
+			return named;
+		}
+		for arg in cmd.iter().skip(1).take(6) {
+			let lower = arg.to_lowercase();
+			if lower.starts_with("__omp") || lower.contains("/omp/") {
+				return Self::Omp;
+			}
+			if lower.starts_with('-') {
+				continue;
+			}
+			let script = base(&lower);
+			let stem = script.split('.').next().unwrap_or(script);
+			let tool = Self::named(stem);
+			if !matches!(tool, Self::Other | Self::Node | Self::Bun | Self::Deno | Self::Python) {
+				return tool;
+			}
+		}
+		named
+	}
+
+	/// Its glyph: an app's own, else its family's.
+	pub const fn icon(self) -> Icon {
+		match self {
+			Self::Shell => Icon::Prompt,
+			Self::Vim => Icon::AppVim,
+			Self::Helix => Icon::AppHelix,
+			Self::Editor => Icon::Code,
+			Self::Btop => Icon::AppBtop,
+			Self::Htop => Icon::AppHtop,
+			Self::Top | Self::Monitor => Icon::Activity,
+			Self::Git => Icon::Commit,
+			Self::Lazygit => Icon::Merge,
+			Self::Claude => Icon::AppClaude,
+			Self::Codex => Icon::AppCodex,
+			Self::Omp => Icon::AppOmp,
+			Self::Agent => Icon::Sparkle,
+			Self::Cargo => Icon::AppRust,
+			Self::Node => Icon::AppNode,
+			Self::Bun => Icon::AppBun,
+			Self::Deno => Icon::AppDeno,
+			Self::Python => Icon::AppPython,
+			Self::Ruby => Icon::AppRuby,
+			Self::Java => Icon::AppJava,
+			Self::Docker => Icon::AppDocker,
+			Self::Go => Icon::AppGo,
+			Self::Make => Icon::AppHammer,
+			Self::Build => Icon::Bolt,
+			Self::Ssh => Icon::Key,
+			Self::Pager => Icon::Doc,
+			Self::Database => Icon::Database,
+			Self::Other => Icon::Terminal,
+			Self::File(glyph) => glyph.icon(),
+		}
+	}
+
 	/// The program a command line or title names.
 	pub fn of_line(line: &str) -> Self {
 		let line = strip_login(line);
@@ -156,12 +228,15 @@ impl Program {
 			"codex" => Self::Codex,
 			"omp" => Self::Omp,
 			"aider" | "gemini" | "opencode" | "amp" | "goose" | "cursor-agent" => Self::Agent,
-			"cargo" | "rustc" | "cango" | "bacon" => Self::Cargo,
-			"node" | "npm" | "pnpm" | "yarn" | "bun" | "deno" | "vite" | "next" | "nx" | "turbo"
-			| "tsx" => Self::Node,
-			"python" | "python3" | "ipython" | "pip" | "pip3" | "uv" | "uvicorn" | "gunicorn" => {
-				Self::Python
-			},
+			"cargo" | "rustc" | "cango" | "bacon" | "rust-analyzer" | "rustup" => Self::Cargo,
+			"node" | "npm" | "npx" | "pnpm" | "yarn" | "vite" | "next" | "nx" | "turbo" | "tsx"
+			| "tsserver" => Self::Node,
+			"bun" | "bunx" => Self::Bun,
+			"deno" => Self::Deno,
+			n if n == "python" || n.starts_with("python3") => Self::Python,
+			"ipython" | "pip" | "pip3" | "uv" | "uvicorn" | "gunicorn" | "jupyter" => Self::Python,
+			"ruby" | "irb" | "gem" | "bundle" | "bundler" | "rake" | "puma" => Self::Ruby,
+			"java" | "javac" | "kotlin" | "jshell" => Self::Java,
 			"docker" | "podman" | "docker-compose" | "lazydocker" => Self::Docker,
 			"go" | "air" => Self::Go,
 			"make" | "gmake" | "just" => Self::Make,
@@ -170,9 +245,8 @@ impl Program {
 			},
 			"ssh" | "mosh" | "et" | "sftp" | "telnet" | "tailscale" => Self::Ssh,
 			"less" | "more" | "most" | "man" | "bat" | "tldr" => Self::Pager,
-			"psql" | "pgcli" | "mysql" | "sqlite3" | "redis-cli" | "mongosh" | "duckdb" | "usql" => {
-				Self::Database
-			},
+			"psql" | "pgcli" | "mysql" | "sqlite3" | "redis-cli" | "mongosh" | "duckdb" | "usql"
+			| "postgres" | "mysqld" | "redis-server" | "mongod" => Self::Database,
 			_ => Self::Other,
 		}
 	}
@@ -196,7 +270,11 @@ impl Program {
 			Self::Agent => "Agent",
 			Self::Cargo => "Cargo",
 			Self::Node => "Node",
+			Self::Bun => "Bun",
+			Self::Deno => "Deno",
 			Self::Python => "Python",
+			Self::Ruby => "Ruby",
+			Self::Java => "Java",
 			Self::Docker => "Docker",
 			Self::Go => "Go",
 			Self::Make => "make",
@@ -208,6 +286,11 @@ impl Program {
 			Self::File(glyph) => glyph.label(),
 		}
 	}
+}
+
+/// `word` without directories.
+fn base(word: &str) -> &str {
+	word.rsplit(['/', '\\']).next().unwrap_or(word)
 }
 
 /// `line` without a shell title's `user@host:` prefix.
@@ -302,6 +385,18 @@ mod tests {
 		assert_eq!(Program::of_line("can@studio:~/src"), Program::Other);
 		assert_eq!(Program::of_line("-zsh"), Program::Shell);
 		assert_eq!(Program::of_line("frobnicate --all"), Program::Other);
+	}
+
+	#[test]
+	fn a_runtime_running_a_known_tools_script_is_named_for_the_tool() {
+		let argv = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+		let of = |name: &str, words: &[&str]| Program::of_process(name, &argv(words));
+		assert_eq!(of("node", &["node", "--no-warnings", "/opt/bin/claude"]), Program::Claude);
+		assert_eq!(of("bun", &["bun", "cli.ts", "__omp_worker_daemon"]), Program::Omp);
+		assert_eq!(of("bun", &["bun", "run", "dev"]), Program::Bun, "no tool: the runtime");
+		assert_eq!(of("python3.12", &["python3.12", "-m", "http.server"]), Program::Python);
+		assert_eq!(of("Google Chrome", &["/Applications/x", "--type=gpu"]), Program::Other);
+		assert_eq!(of("nvim", &["nvim", "bun.lock"]), Program::Vim, "a tool keeps its own name");
 	}
 
 	#[test]
