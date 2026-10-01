@@ -36,7 +36,7 @@
 .sf-still .sf-prefs .pf-caret{animation:none}
 
 /* status-line preview: the real status strip on a well */
-.sf-prefs .pf-preview{margin-top:10px;padding:10px 14px;border-radius:10px;background:var(--well);box-shadow:inset 0 0 0 1px var(--l1)}
+.sf-prefs .pf-preview{overflow:hidden;margin-top:10px;padding:10px 14px;border-radius:10px;background:var(--well);box-shadow:inset 0 0 0 1px var(--l1)}
 .sf-prefs .pf-preview:empty{display:none}
 .sf-prefs .pf-extra{margin-top:28px}
 
