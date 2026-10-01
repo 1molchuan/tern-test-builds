@@ -123,6 +123,10 @@ pub struct DocWindow<D: Doc> {
 	/// The last pointer event was injected: its cursor shape is not pushed
 	/// to the OS (the real pointer may be anywhere).
 	synthetic_pointer:      bool,
+	/// The latest host pointer move not yet dispatched, with its host event
+	/// time: moves arrive faster than frames and each one hit-tests, so only
+	/// the last one before a frame or any other event reaches the document.
+	pending_move:           Option<(Event, Option<f64>)>,
 	/// The control channel's per-window state.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) live:        Live<D>,
@@ -219,6 +223,7 @@ impl<D: Doc> DocWindow<D> {
 			input_cpu: 0.0,
 			injecting: false,
 			synthetic_pointer: false,
+			pending_move: None,
 			#[cfg(not(target_arch = "wasm32"))]
 			live: Live::default(),
 			opens: Vec::new(),
@@ -528,8 +533,8 @@ impl<D: Doc> DocWindow<D> {
 
 	/// [`PlatformApp::event`] for events the document may handle: presses
 	/// on `app-region: drag` areas move the window (a double click zooms it
-	/// like a titlebar).
-	fn input(&mut self, host: &mut Host, event: Event) -> bool {
+	/// like a titlebar). `time` is the event's host time, when known.
+	fn input(&mut self, host: &mut Host, event: Event, time: Option<f64>) -> bool {
 		// Linux title bars drawn by the app: a right-click opens the
 		// compositor's window menu.
 		#[cfg(target_os = "linux")]
@@ -554,7 +559,7 @@ impl<D: Doc> DocWindow<D> {
 				return true;
 			}
 		}
-		let time = host.event_time().filter(|_| !self.injecting);
+		let time = time.filter(|_| !self.injecting);
 		translate(event).is_some_and(|input| {
 			if let Some(secs) = time {
 				let at = self.doc_time(secs);
@@ -574,8 +579,27 @@ impl<D: Doc> DocWindow<D> {
 		}
 	}
 
-	/// Dispatches one platform event (see [`PlatformApp::event`]).
-	fn handle(&mut self, host: &mut Host, event: Event) -> bool {
+	/// Dispatches the pointer move held back by [`PlatformApp::event`], if
+	/// any, so it reaches the document before what follows it.
+	fn flush_move(&mut self, host: &mut Host) {
+		if let Some((event, time)) = self.pending_move.take() {
+			self.timed(host, event, time);
+		}
+	}
+
+	/// [`Self::handle`], adding its wall and CPU time to the input time the
+	/// next frame's sample reports.
+	fn timed(&mut self, host: &mut Host, event: Event, time: Option<f64>) -> bool {
+		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
+		let handled = self.handle(host, event, time);
+		self.input_ms += start.elapsed().as_secs_f64() * 1000.0;
+		self.input_cpu += perf::thread_cpu_ms() - cpu;
+		handled
+	}
+
+	/// Dispatches one platform event (see [`PlatformApp::event`]) that
+	/// happened at host time `time`, when known.
+	fn handle(&mut self, host: &mut Host, event: Event, time: Option<f64>) -> bool {
 		if matches!(
 			event,
 			Event::PointerMove { .. }
@@ -643,13 +667,13 @@ impl<D: Doc> DocWindow<D> {
 				.clipboard_text()
 				.is_some_and(|text| self.dispatch(InputEvent::Paste(text))),
 			Event::DragEnter { .. } | Event::DragOver { .. } => {
-				let handled = self.input(host, event);
+				let handled = self.input(host, event, time);
 				let op = self.doc.ui().input.drop_operation();
 				host.set_drop_operation(op.map(host_drop_op));
 				handled
 			},
 			Event::DragEnded(op) => self.drag_ended(op),
-			other => self.input(host, other),
+			other => self.input(host, other, time),
 		}
 	}
 }
@@ -739,6 +763,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			host.request_frame();
 			return;
 		}
+		self.flush_move(host);
 		self.perf.turn();
 		let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
 		let cpu = perf::thread_cpu_ms() - std::mem::take(&mut self.input_cpu);
@@ -859,10 +884,17 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	fn event(&mut self, host: &mut Host, event: Event) -> bool {
 		self.perf.turn();
 		self.perf.event();
-		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
-		let handled = self.handle(host, event);
-		self.input_ms += start.elapsed().as_secs_f64() * 1000.0;
-		self.input_cpu += perf::thread_cpu_ms() - cpu;
+		// Host hover moves wait for the next frame (the latest one wins).
+		// Moves with a button down apply at once: a drag out of the window
+		// begins from the event being dispatched (macOS). Injected ones too,
+		// as the control channel's next command expects.
+		if matches!(event, Event::PointerMove { pressed: false, .. }) && !self.injecting {
+			self.pending_move = Some((event, host.event_time()));
+			host.request_frame();
+			return true;
+		}
+		self.flush_move(host);
+		let handled = self.timed(host, event, host.event_time());
 		self.sync(host);
 		host.request_frame();
 		handled
