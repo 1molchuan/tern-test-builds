@@ -63,30 +63,61 @@ pub(super) const OMP_SESSION_VAR: &str = "omp_session_file";
 /// file is the shell's first positional parameter, never spliced into the
 /// command.
 const POSIX_RESUME: &str = " --resume \"$1\"";
-/// The `$0` a POSIX shell's relaunched agent command runs as.
+/// What a fish relaunched agent command gets appended: fish puts every
+/// argument after `-c COMMAND` in `$argv`, so the file is its second.
+const FISH_RESUME: &str = " --resume \"$argv[2]\"";
+/// The first argument after `-c COMMAND` in a POSIX shell's (its `$0`) or
+/// fish's (`$argv[1]`) relaunched agent command.
 const RELAUNCHED: &str = "tern";
 /// What a PowerShell relaunched agent command gets appended, before the
 /// session file's escaped text and a closing `'`: PowerShell joins all after
 /// `-c` into one command, so the file goes in as a single-quoted literal.
 const POWERSHELL_RESUME: &str = " --resume '";
 
-/// The shell a pane's `-c COMMAND` runs in ([`crate::profile::SHELL`]),
+/// The shell a pane's `-c COMMAND` runs in ([`crate::profile::shell`]),
 /// which decides how a relaunch passes it the session file.
 #[derive(Clone, Copy)]
 enum Flavour {
-	/// A POSIX shell (`zsh`): the file is its first positional parameter.
+	/// A POSIX shell (`zsh`, `bash`, `sh`): the file is its first positional
+	/// parameter.
 	Posix,
+	/// fish: the file is `$argv[2]`.
+	Fish,
 	/// PowerShell: the file is a single-quoted literal in the command.
 	PowerShell,
 }
 
 impl Flavour {
-	/// The flavour of this host's panes' shell.
-	const HOST: Self = if cfg!(windows) {
-		Self::PowerShell
-	} else {
-		Self::Posix
-	};
+	/// The flavour of `program` (a pane's program; empty: this host's
+	/// [`crate::profile::shell`]), by its file name; `None` for a shell Tern
+	/// can't pass the file to (nu, xonsh, …).
+	fn of(program: &str) -> Option<Self> {
+		let program = if program.is_empty() {
+			crate::profile::shell().0
+		} else {
+			program
+		};
+		let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+		let name = name
+			.strip_suffix(".exe")
+			.unwrap_or(name)
+			.trim_start_matches('-');
+		match name {
+			"sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash" | "yash" => Some(Self::Posix),
+			"fish" => Some(Self::Fish),
+			"pwsh" | "powershell" => Some(Self::PowerShell),
+			_ => None,
+		}
+	}
+
+	/// What a relaunched command gets appended before the file argument, in
+	/// the shells that pass it as one.
+	const fn resume(self) -> &'static str {
+		match self {
+			Self::Fish => FISH_RESUME,
+			Self::Posix | Self::PowerShell => POSIX_RESUME,
+		}
+	}
 }
 
 /// Whether PowerShell reads `c` as a single quote: `'` and the typographic
@@ -135,26 +166,27 @@ pub(super) fn session_file(value: &str) -> Option<&str> {
 }
 
 /// The arguments that run a saved agent pane's command again, resuming the
-/// omp session file it reported (`file`), in this host's shell
-/// ([`relaunch_in`]).
-pub(super) fn relaunch(args: &[String], file: Option<&str>) -> Option<Vec<String>> {
-	relaunch_in(Flavour::HOST, args, file)
+/// omp session file it reported (`file`), in its shell `program`
+/// ([`relaunch_in`]); `None` in a shell of no known [`Flavour`].
+pub(super) fn relaunch(program: &str, args: &[String], file: Option<&str>) -> Option<Vec<String>> {
+	relaunch_in(Flavour::of(program)?, args, file)
 }
 
 /// The arguments that run a saved agent pane's command again in a `shell`
 /// shell, resuming the omp session file it reported (`file`): `args` a
 /// login shell's `[FLAGS…, "-c", COMMAND]` (or such a relaunch, whose own
 /// file stands in when none was reported since) become
-/// `[FLAGS…, "-c", COMMAND --resume "$1", "tern", FILE]` in a POSIX shell,
+/// `[FLAGS…, "-c", COMMAND --resume "$1", "tern", FILE]` in a POSIX shell
+/// (`"$argv[2]"` in fish),
 /// `[FLAGS…, "-c", "COMMAND --resume 'FILE'"]` in PowerShell (each quote in
 /// FILE doubled). `None` (restore a login shell) when `args` run no command
 /// or more than it, or the file is not an existing [`session_file`].
 fn relaunch_in(shell: Flavour, args: &[String], file: Option<&str>) -> Option<Vec<String>> {
 	let at = args.iter().position(|a| a == "-c")?;
 	let (command, resumed) = match (shell, &args[at + 1..]) {
-		(Flavour::Posix, [command]) => (command.as_str(), None),
-		(Flavour::Posix, [command, name, resumed]) if name == RELAUNCHED => {
-			(command.strip_suffix(POSIX_RESUME)?, Some(Cow::Borrowed(resumed.as_str())))
+		(Flavour::Posix | Flavour::Fish, [command]) => (command.as_str(), None),
+		(Flavour::Posix | Flavour::Fish, [command, name, resumed]) if name == RELAUNCHED => {
+			(command.strip_suffix(shell.resume())?, Some(Cow::Borrowed(resumed.as_str())))
 		},
 		(Flavour::PowerShell, [command]) => match powershell_resumed(command) {
 			Some((command, resumed)) => (command, Some(Cow::Owned(resumed))),
@@ -168,8 +200,8 @@ fn relaunch_in(shell: Flavour, args: &[String], file: Option<&str>) -> Option<Ve
 	}
 	let mut relaunched = args[..=at].to_vec();
 	match shell {
-		Flavour::Posix => relaunched.extend([
-			format!("{command}{POSIX_RESUME}"),
+		Flavour::Posix | Flavour::Fish => relaunched.extend([
+			format!("{command}{}", shell.resume()),
 			RELAUNCHED.to_owned(),
 			file.to_owned(),
 		]),
@@ -547,6 +579,7 @@ mod tests {
 		let file = file.to_str().expect("UTF-8");
 		let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
 		let agent = own(&["-l", "-c", "printf '%s\\n'"]);
+		let relaunch = |args: &[String], file| relaunch("/bin/sh", args, file);
 		let args = relaunch(&agent, Some(file)).expect("relaunches");
 		let run = |args: &[String]| {
 			let out = std::process::Command::new("/bin/sh")
@@ -575,6 +608,28 @@ mod tests {
 		assert_eq!(relaunch(&agent, None), None);
 		assert_eq!(relaunch(&own(&["-l"]), Some(other)), None, "a shell runs no command");
 		assert_eq!(relaunch(&own(&["-l", "-c", "omp", "x"]), Some(other)), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_fish_relaunch_passes_the_file_in_argv_and_other_shells_restore_a_login_shell() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let file = dir.path().join("it's a \"session\" $HOME (x).jsonl");
+		std::fs::write(&file, b"{}\n").expect("writes");
+		let file = file.to_str().expect("UTF-8");
+		let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+		let agent = own(&["-l", "-c", "printf '%s\\n'"]);
+		let args = relaunch("/usr/bin/fish", &agent, Some(file)).expect("relaunches");
+		assert_eq!(args, own(&["-l", "-c", "printf '%s\\n' --resume \"$argv[2]\"", "tern", file]));
+		assert_eq!(relaunch("fish", &args, None), Some(args.clone()));
+		// Where fish is installed, it prints the file whole.
+		if let Ok(out) = std::process::Command::new("fish").args(&args[1..]).output() {
+			assert_eq!(String::from_utf8(out.stdout).expect("UTF-8"), format!("--resume\n{file}\n"));
+		}
+		for shell in ["/usr/bin/nu", "xonsh", "elvish"] {
+			assert_eq!(relaunch(shell, &agent, Some(file)), None, "{shell}");
+		}
+		assert!(relaunch("/bin/bash", &agent, Some(file)).is_some());
 	}
 
 	#[test]

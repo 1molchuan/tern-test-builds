@@ -19,7 +19,7 @@ use stencil_kit::{
 	prefs::{self as kit, KeyEdit, actions, keys, section, segmented},
 	toast_action,
 };
-use stencil_ui::{Key, KeyPress, Shortcut, ui};
+use stencil_ui::{Key, KeyPress, Modifiers, Shortcut, ui};
 
 use super::Tern;
 use crate::{
@@ -351,7 +351,18 @@ fn bindable(shortcut: &Shortcut) -> Result<(), String> {
 		Ok(())
 	} else {
 		let caps = keymap::caps(std::slice::from_ref(shortcut));
-		Err(format!("Add ⌃, ⌥ or ⌘: programs need {}", keymap::label(&caps)))
+		let held = |pick: fn(&mut Modifiers) -> &mut bool| {
+			let mut mods = Modifiers::default();
+			*pick(&mut mods) = true;
+			keymap::modifier_label(mods)
+		};
+		Err(format!(
+			"Add {}, {} or {}: programs need {}",
+			held(|m| &mut m.ctrl),
+			held(|m| &mut m.alt),
+			held(|m| &mut m.meta),
+			keymap::label(&caps)
+		))
 	}
 }
 

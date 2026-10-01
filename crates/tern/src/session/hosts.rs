@@ -66,6 +66,25 @@ pub const fn native(id: u64) -> u64 {
 	id & NATIVE
 }
 
+/// How prose names this machine mid-sentence: "this Mac", "this PC", else
+/// "this computer".
+pub const THIS_MACHINE: &str = if cfg!(target_os = "macos") {
+	"this Mac"
+} else if cfg!(windows) {
+	"this PC"
+} else {
+	"this computer"
+};
+
+/// [`THIS_MACHINE`] starting a sentence or label.
+pub const THIS_MACHINE_LABEL: &str = if cfg!(target_os = "macos") {
+	"This Mac"
+} else if cfg!(windows) {
+	"This PC"
+} else {
+	"This computer"
+};
+
 /// Whether host `host`'s programs run on this machine: this machine's own,
 /// except in a browser tab, whose one host is the machine serving the page
 /// (a directory, shell or home there is its daemon's to resolve).

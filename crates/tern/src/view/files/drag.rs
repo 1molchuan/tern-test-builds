@@ -609,11 +609,7 @@ fn pane_verdict(app: &Tern, pane: u64, ev: &Event) -> Option<Result<(), String>>
 /// How a hint names `host`.
 fn host_label(app: &Tern, host: HostId) -> String {
 	if hosts::on_this_machine(host) {
-		return String::from(if cfg!(target_os = "macos") {
-			"this Mac"
-		} else {
-			"this computer"
-		});
+		return String::from(hosts::THIS_MACHINE);
 	}
 	app.session
 		.host(host)

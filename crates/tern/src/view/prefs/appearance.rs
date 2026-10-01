@@ -17,9 +17,12 @@ use stencil_termview::FONT_RANGE;
 use stencil_ui::{Event, Key, NodeId, ScrollBlock, Ui, ui};
 
 use super::Tern;
-use crate::settings::{
-	ComposerText, Contrast, Density, DiffLayout, Headings, Layout, MAX_BLUR, Material, PaneHeaders,
-	TabOrientation, ThemePref,
+use crate::{
+	settings::{
+		ComposerText, Contrast, Density, DiffLayout, Headings, Layout, MAX_BLUR, Material,
+		PaneHeaders, TabOrientation, ThemePref,
+	},
+	view::{commands::Command, keymap},
 };
 
 /// Tiles per gallery row (`prefs.css`), for ↑↓.
@@ -45,7 +48,11 @@ pub fn build(app: &mut Tern) {
 		app,
 		sec,
 		"Font size",
-		"The terminal grid (⌘+ and ⌘− too).",
+		&format!(
+			"The terminal grid ({} and {} too).",
+			keymap::command_label(Command::FontUp, "cmd+="),
+			keymap::command_label(Command::FontDown, "cmd+-")
+		),
 		|s| i64::from(s.font_size),
 		|s, v| s.font_size = u16::try_from(v).unwrap_or(FONT_RANGE.1),
 		Steps {
@@ -72,7 +79,10 @@ pub fn build(app: &mut Tern) {
 		app,
 		sec,
 		"Layout",
-		"How much chrome frames the terminals (⌃⌘L cycles them).",
+		&format!(
+			"How much chrome frames the terminals ({} cycles them).",
+			keymap::command_label(Command::NextLayout, "ctrl+cmd+l")
+		),
 		&layouts,
 		|s| s.layout,
 		|s, v| s.layout = v,
@@ -122,7 +132,10 @@ pub fn build(app: &mut Tern) {
 		app,
 		sec,
 		"Tabs",
-		"Along the top, or down the side with every session's tabs (⇧⌘S).",
+		&format!(
+			"Along the top, or down the side with every session's tabs ({}).",
+			keymap::command_label(Command::ToggleTabOrientation, "cmd+shift+s")
+		),
 		&[(TabOrientation::Horizontal, "Top"), (TabOrientation::Vertical, "Side")],
 		|s| s.tabs,
 		|s, v| s.tabs = v,

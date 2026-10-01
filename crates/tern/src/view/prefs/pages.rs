@@ -3,14 +3,38 @@
 use stencil_icons::Icon;
 use stencil_kit::prefs::{Steps, actions, row, section, segmented, stack, stepper, switch, text};
 use stencil_termview::OptionAsAlt;
-use stencil_ui::{NodeId, ui};
+use stencil_ui::{Modifiers, NodeId, ui};
 
 use super::Tern;
 use crate::{
 	profile,
+	session::hosts,
 	settings::{self, AutoSave, BlockKind, DEFAULT_AGENT, LinkClick, LinkTarget, Msaa, TabDir},
-	view::commands::Command,
+	view::{
+		commands::Command,
+		keymap::{self, chord_label, command_label as key},
+	},
 };
+
+/// Modifier `pick` alone as this keyboard labels it (`⌘`, `Ctrl`).
+fn modifier(pick: fn(&mut Modifiers) -> &mut bool) -> String {
+	let mut mods = Modifiers::default();
+	*pick(&mut mods) = true;
+	keymap::modifier_label(mods)
+}
+
+/// The Shell setting's hint: what runs on this machine, and the login shell
+/// an empty setting runs.
+fn shell_hint() -> String {
+	let program = profile::shell().0;
+	let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+	let fallback = if name.is_empty() {
+		String::from("Empty runs your login shell.")
+	} else {
+		format!("Empty runs your login shell ({name}).")
+	};
+	format!("What new blocks on {} run, as a login shell. {fallback}", hosts::THIS_MACHINE)
+}
 
 /// General: the shell, the agent command, new tabs and splits, selection,
 /// links, the Files pane, saving and (desktop) updates.
@@ -20,8 +44,8 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Shell",
-		"What new blocks on this Mac run, as a login shell. Empty runs zsh.",
-		profile::SHELL.0,
+		&shell_hint(),
+		profile::shell().0,
 		|s| s.shell.clone(),
 		|s, v| s.shell = v,
 	);
@@ -29,7 +53,10 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Agent command",
-		"What agent blocks (⇧⌘A) run through the shell.",
+		&format!(
+			"What agent blocks ({}) run through the shell.",
+			key(Command::NewAgentBlock, "cmd+shift+a")
+		),
 		DEFAULT_AGENT,
 		|s| s.agent_command.clone(),
 		|s, v| s.agent_command = v,
@@ -40,7 +67,14 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"New tabs and splits open",
-		"What ⌘T, ⌘D and ⇧⌘D start. ⇧⌘T always opens a shell block, ⇧⌘A an agent block.",
+		&format!(
+			"What {}, {} and {} start. {} always opens a shell block, {} an agent block.",
+			key(Command::NewTab, "cmd+t"),
+			key(Command::SplitRight, "cmd+d"),
+			key(Command::SplitDown, "cmd+shift+d"),
+			key(Command::NewShellBlock, "cmd+shift+t"),
+			key(Command::NewAgentBlock, "cmd+shift+a")
+		),
 		&[(BlockKind::Shell, "Shell"), (BlockKind::Agent, "Agent")],
 		|s| s.new_blocks,
 		|s, v| s.new_blocks = v,
@@ -65,14 +99,18 @@ pub fn general(app: &mut Tern) {
 		|s, v| s.copy_on_select = v,
 	);
 
+	let command_click = format!("{}-click", modifier(|m| &mut m.meta));
 	let sec = section(app, "Links");
 	segmented(
 		app,
 		sec,
 		"Open links with",
-		"Links in terminal output and program views. ⌘-click always opens one; with Click, a drag \
-		 still selects and programs that use the mouse, such as vim and tmux, keep plain clicks.",
-		&[(LinkClick::Click, "Click"), (LinkClick::Command, "⌘-click")],
+		&format!(
+			"Links in terminal output and program views. {command_click} always opens one; with \
+			 Click, a drag still selects and programs that use the mouse, such as vim and tmux, keep \
+			 plain clicks."
+		),
+		&[(LinkClick::Click, "Click"), (LinkClick::Command, &command_click)],
 		|s| s.link_click,
 		|s, v| s.link_click = v,
 	);
@@ -80,7 +118,10 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Open web links in",
-		"⌥ with the click opens the other one. File links always open in Tern.",
+		&format!(
+			"{} with the click opens the other one. File links always open in Tern.",
+			modifier(|m| &mut m.alt)
+		),
 		&[(LinkTarget::Tern, "Tern"), (LinkTarget::Browser, "Default browser")],
 		|s| s.link_target,
 		|s, v| s.link_target = v,
@@ -91,7 +132,10 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Show hidden files",
-		"Dotfiles show in the Files pane (⇧⌘. there). .git and .DS_Store never do.",
+		&format!(
+			"Dotfiles show in the Files pane ({} there). .git and .DS_Store never do.",
+			chord_label("cmd+shift+.")
+		),
 		|s| s.file_tree.hidden,
 		|s, v| s.file_tree.hidden = v,
 	);
@@ -107,7 +151,10 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Search ignored files",
-		"The filter (⌘F in Files) also looks inside ignored folders such as node_modules.",
+		&format!(
+			"The filter ({} in Files) also looks inside ignored folders such as node_modules.",
+			key(Command::Find, "cmd+f")
+		),
 		|s| s.file_tree.search_ignored,
 		|s, v| s.file_tree.search_ignored = v,
 	);
@@ -141,8 +188,11 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Auto-save",
-		"File blocks save without ⌘S. Unsaved text survives quitting either way, and a file changed \
-		 on disk is never saved over.",
+		&format!(
+			"File blocks save without {}. Unsaved text survives quitting either way, and a file \
+			 changed on disk is never saved over.",
+			key(Command::Save, "cmd+s")
+		),
 		&[
 			(AutoSaveKind::Off, "Off"),
 			(AutoSaveKind::Delay, "After a delay"),
@@ -240,8 +290,14 @@ pub fn terminal(app: &mut Tern) {
 		app,
 		sec,
 		"Native composer editing",
-		"Select with ⇧ and the arrows or by dragging in omp's composer, then type over it, ⌘X, ⌘C \
-		 or ⌘A. Off, or in Vim mode, every key goes to the program.",
+		&format!(
+			"Select with {} and the arrows or by dragging in omp's composer, then type over it, {}, \
+			 {} or {}. Off, or in Vim mode, every key goes to the program.",
+			modifier(|m| &mut m.shift),
+			chord_label("cmd+x"),
+			chord_label("cmd+c"),
+			chord_label("cmd+a")
+		),
 		|s| s.native_editing,
 		|s, v| s.native_editing = v,
 	);
@@ -359,8 +415,11 @@ pub fn sessions(app: &mut Tern) {
 		app,
 		sec,
 		"Reconnect to remote hosts",
-		"Hosts the last window used attach again in the background. Sessions on this Mac always \
-		 come back: the daemon keeps them.",
+		&format!(
+			"Hosts the last window used attach again in the background. Sessions on {} always come \
+			 back: the daemon keeps them.",
+			hosts::THIS_MACHINE
+		),
 		|s| s.reconnect_hosts,
 		|s, v| s.reconnect_hosts = v,
 	);

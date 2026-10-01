@@ -747,11 +747,12 @@ impl Daemon {
 			self.surfaces = surfaces;
 			self.told = true;
 		}
-		let login: Vec<String> = profile::SHELL.1.iter().map(|a| (*a).to_owned()).collect();
+		let login: Vec<String> = profile::shell().1.iter().map(|a| (*a).to_owned()).collect();
 		let mut restored = Vec::new();
 		for pane in saved.panes {
 			let seed = state::seed(&pane, profile::config(self.theme));
-			let relaunch = state::relaunch(&pane.args, pane.omp_session_file.as_deref());
+			let relaunch =
+				state::relaunch(&pane.program, &pane.args, pane.omp_session_file.as_deref());
 			let relaunched = relaunch.is_some();
 			let spawn = Spawn {
 				pane:      pane.pane,
@@ -1456,22 +1457,17 @@ fn mark_restored(layout: &str, panes: &[u64]) -> String {
 	value.to_string()
 }
 
-/// The daemon user's login shell running `args`: `$SHELL` as the daemon
-/// sees it (else [`profile::SHELL`]), with the login flag in front unless
-/// `args` has it.
+/// The daemon user's login shell running `args` ([`profile::shell`] as the
+/// daemon resolves it), with the login flag in front unless `args` has it.
 fn login_shell(args: &[String]) -> (String, Vec<String>) {
-	let program = std::env::var("SHELL")
-		.ok()
-		.filter(|s| !s.is_empty())
-		.unwrap_or_else(|| profile::SHELL.0.to_owned());
-	let mut all: Vec<String> = profile::SHELL
-		.1
+	let (program, flags) = profile::shell();
+	let mut all: Vec<String> = flags
 		.iter()
 		.filter(|flag| !args.iter().any(|a| a.as_str() == **flag))
 		.map(|flag| (*flag).to_owned())
 		.collect();
 	all.extend_from_slice(args);
-	(program, all)
+	(program.to_owned(), all)
 }
 
 /// Types `key` with `mods` into `term` as a press, encoded in the

@@ -699,7 +699,7 @@ pub struct Settings {
 	pub surface_chat:      Chat,
 	/// The shell local blocks run as a login shell (`fish`,
 	/// `/opt/homebrew/bin/nu`); empty: the baked one
-	/// ([`crate::profile::SHELL`]).
+	/// ([`crate::profile::shell`]).
 	pub shell:             String,
 	/// Shells whose zsh runs powerlevel10k draw its prompt as a native bar
 	/// (p10k is turned off in them); applies to shells started afterwards.
@@ -940,7 +940,7 @@ impl Settings {
 	/// login shell.
 	pub fn shell_program(&self) -> &str {
 		match self.shell.trim() {
-			"" => crate::profile::SHELL.0,
+			"" => crate::profile::shell().0,
 			shell => shell,
 		}
 	}

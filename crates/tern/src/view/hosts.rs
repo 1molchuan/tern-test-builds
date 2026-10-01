@@ -39,7 +39,7 @@ use stencil_ui::{Component, Event, ImageKey, Key, NodeId, ui};
 use super::{Tern, commands::Command, gate, palette, picture::Picture, sessions};
 use crate::{
 	daemon::identity::Identity,
-	session::hosts::{Host, HostId, HostState},
+	session::hosts::{self, Host, HostId, HostState},
 };
 
 /// Gap between the popover and the viewport edge (px).
@@ -749,7 +749,7 @@ pub fn describe(app: &Tern, host: &Host) -> String {
 		""
 	};
 	let state = match &host.state {
-		HostState::Connected if host.is_local() => String::from("This Mac"),
+		HostState::Connected if host.is_local() => String::from(hosts::THIS_MACHINE_LABEL),
 		state => state.describe(),
 	};
 	format!("{state} · {sessions}{current}")

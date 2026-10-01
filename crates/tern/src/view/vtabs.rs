@@ -53,7 +53,7 @@ use super::{
 use crate::{
 	session::{
 		Alert, Session, TabColor,
-		hosts::{HostId, HostState, host_of},
+		hosts::{self, HostId, HostState, host_of},
 	},
 	settings::{Layout, TabOrientation},
 };
@@ -481,7 +481,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 fn mount_head(ui: &mut stencil_ui::Ui<Tern>, list: NodeId, head: &Head) {
 	let host = head.host;
 	let (class, state) = match &head.state {
-		HostState::Connected if head.local => ("tn-vt-host", String::from("This Mac")),
+		HostState::Connected if head.local => ("tn-vt-host", String::from(hosts::THIS_MACHINE_LABEL)),
 		HostState::Connected => ("tn-vt-host", String::new()),
 		HostState::Connecting | HostState::Reconnecting { .. } => {
 			("tn-vt-host busy", head.state.describe())

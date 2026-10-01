@@ -81,7 +81,7 @@ pub fn build(app: &mut Tern) {
 fn host(app: &mut Tern, list: NodeId, row: &Row) {
 	let Row { ref name, ref address, ref state, ref identity, local, .. } = *row;
 	let where_ = if local {
-		String::from("This Mac")
+		String::from(crate::session::hosts::THIS_MACHINE_LABEL)
 	} else {
 		address.clone()
 	};

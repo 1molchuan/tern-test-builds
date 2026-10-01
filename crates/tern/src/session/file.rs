@@ -401,20 +401,20 @@ impl FileBlock {
 	pub fn follow(&mut self, host: HostId, saved: &SavedFile) {
 		let file = FileRef { host, path: PathBuf::from(&saved.path) };
 		if file == self.file {
-  			if saved.goto.is_some() {
-  				self.goto = saved.goto;
-  			}
-  			if let Some(mode) = Mode::parse(&saved.mode).filter(|&m| self.allows(m)) {
-  				self.mode = mode;
-  			}
-  			self.preview = saved.preview;
-  			if self.is_note() && saved.title.is_some() {
-  				self.title.clone_from(&saved.title);
-  			}
-  		} else {
-  			self.show(file, true);
-  			self.apply(saved);
-  		}
+			if saved.goto.is_some() {
+				self.goto = saved.goto;
+			}
+			if let Some(mode) = Mode::parse(&saved.mode).filter(|&m| self.allows(m)) {
+				self.mode = mode;
+			}
+			self.preview = saved.preview;
+			if self.is_note() && saved.title.is_some() {
+				self.title.clone_from(&saved.title);
+			}
+		} else {
+			self.show(file, true);
+			self.apply(saved);
+		}
 	}
 
 	/// Takes a saved block's mode, view, preview state, note title and
@@ -752,9 +752,10 @@ impl Session {
 			},
 		};
 		if let Some(block) = self.pane_mut(opened.id).and_then(Pane::file_mut)
-			&& goto.is_some() {
-				block.goto = goto;
-			}
+			&& goto.is_some()
+		{
+			block.goto = goto;
+		}
 		self.note_file_focus();
 		self.touch();
 		Some(opened)

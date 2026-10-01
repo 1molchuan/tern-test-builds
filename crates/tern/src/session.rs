@@ -322,14 +322,17 @@ impl Pane {
 			.command
 			.as_deref()
 			.and_then(|c| c.split_whitespace().next())
-			.unwrap_or(profile::SHELL.0);
+			.unwrap_or(profile::shell().0);
+		if program.is_empty() {
+			return dir;
+		}
 		format!("{dir} - {}", base(program))
 	}
 
 	/// The arguments the block's login shell runs with: none beyond the
 	/// login flag, or an agent command through it.
 	pub fn args(&self) -> Vec<String> {
-		let mut args: Vec<String> = profile::SHELL.1.iter().map(|a| (*a).to_owned()).collect();
+		let mut args: Vec<String> = profile::shell().1.iter().map(|a| (*a).to_owned()).collect();
 		if let Some(command) = &self.command {
 			args.extend([String::from("-c"), command.clone()]);
 		}
@@ -888,12 +891,7 @@ impl Session {
 		let unreachable = !here && daemon.is_none();
 		let name = self.host(host).map(|h| h.name.clone()).unwrap_or_default();
 		// The shell setting names a program on this machine.
-		let program = if here {
-			self.settings.shell_program()
-		} else {
-			profile::SHELL.0
-		}
-		.to_owned();
+		let program = self.settings.shell_program().to_owned();
 		let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) else {
 			return;
 		};
@@ -917,10 +915,10 @@ impl Session {
 		};
 		// A remote shell is the remote account's login shell: an empty
 		// program, which that host's daemon resolves.
-		let (program, args) = if !here && pane.command.is_none() {
-			(String::new(), Vec::new())
-		} else {
-			(program, pane.args())
+		let (program, args) = match (here, &pane.command) {
+			(true, _) => (program, pane.args()),
+			(false, None) => (String::new(), Vec::new()),
+			(false, Some(_)) => (String::new(), pane.args()),
 		};
 		if let Some(daemon) = daemon {
 			let spawn = crate::daemon::wire::Spawn {
@@ -1133,25 +1131,25 @@ impl Session {
 		// Beside a PiP means beside the leaf it floats over.
 		let focus = focus.map(|f| self.pip(f).map_or(f, |p| p.owner));
 		if let Some(focus) = focus {
-  				if let Some(tab) = self.tab_mut() {
-  					tab.root.split(focus, pane, id, axis);
-  					tab.focus = pane;
-  					tab.zoomed = false;
-  				}
-  			} else {
-  				let space = self.space;
-  				self.tabs.push(Tab {
-  					id,
-  					space,
-  					name: None,
-  					color: None,
-  					root: Node::Leaf(pane),
-  					focus: pane,
-  					zoomed: false,
-  					pips: Vec::new(),
-  				});
-  				self.active = self.tabs.len() - 1;
-  			}
+			if let Some(tab) = self.tab_mut() {
+				tab.root.split(focus, pane, id, axis);
+				tab.focus = pane;
+				tab.zoomed = false;
+			}
+		} else {
+			let space = self.space;
+			self.tabs.push(Tab {
+				id,
+				space,
+				name: None,
+				color: None,
+				root: Node::Leaf(pane),
+				focus: pane,
+				zoomed: false,
+				pips: Vec::new(),
+			});
+			self.active = self.tabs.len() - 1;
+		}
 		self.touch();
 	}
 

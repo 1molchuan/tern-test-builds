@@ -901,6 +901,43 @@ fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<&'static str> {
 	out
 }
 
+/// Modifiers `mods` alone as one [`label`] on this host's keyboard, as a
+/// chord shows them: `⇧⌘` on Apple keyboards, `Ctrl+Shift` on PCs (where
+/// `meta` is Ctrl).
+pub fn modifier_label(mods: Modifiers) -> String {
+	label(&modifier_caps_on(Keyboard::HOST, mods))
+}
+
+/// The keycaps of modifiers `mods` alone on `keyboard`.
+fn modifier_caps_on(keyboard: Keyboard, mods: Modifiers) -> Vec<&'static str> {
+	let mut caps = chord_caps(keyboard, &Shortcut { key: Key::Char('a'), mods });
+	caps.pop();
+	caps
+}
+
+/// The key prose names for command `command`: `usual` (a chord spelled as
+/// keybinds are, `cmd+t`) when the keymap in effect runs the command by it,
+/// else the first key it shows ([`shown_label`]), else "no key".
+pub fn command_label(command: Command, usual: &str) -> String {
+	let keymap = current();
+	let action = Action::Run(command);
+	let usual: Option<Shortcut> = usual.parse().ok();
+	let keys = keymap
+		.keys(&action)
+		.find(|keys| usual.as_ref().is_some_and(|u| *keys == [u.clone()]))
+		.or_else(|| keymap.keys(&action).next());
+	keys.map_or_else(|| String::from("no key"), |keys| label(&caps(keys)))
+}
+
+/// A view's own fixed chord `spelled` as keybinds spell it (`cmd+shift+.`,
+/// `meta` the Ctrl key on PCs) as this keyboard labels it: `⇧⌘.`,
+/// `Ctrl+Shift+.`.
+pub fn chord_label(spelled: &str) -> String {
+	spelled
+		.parse::<Shortcut>()
+		.map_or_else(|_| spelled.to_owned(), |s| label(&caps(&[s])))
+}
+
 /// What PC keyboards call named key `key`; `None` where its keycap reads
 /// the same (characters, arrows, Space, function keys).
 const fn pc_key(key: &Key) -> Option<&'static str> {
@@ -1266,6 +1303,11 @@ mod tests {
 		// The Super key (reported as `ctrl`) by Linux's name.
 		assert_eq!(caps_on(Keyboard::Linux, &keys("ctrl+k")), ["Super", "K"]);
 		assert_eq!(caps_on(Keyboard::Apple, &keys("ctrl+shift+t")), ["⌃", "⇧", "T"]);
+		// Modifiers alone, as prose names them: ⌘ is Ctrl on PCs.
+		let mods = keys("cmd+shift+a")[0].mods;
+		assert_eq!(modifier_caps_on(Keyboard::Apple, mods), ["⇧", "⌘"]);
+		assert_eq!(modifier_caps_on(Keyboard::Windows, mods), ["Ctrl", "Shift"]);
+		assert_eq!(modifier_caps_on(Keyboard::Linux, keys("ctrl+a")[0].mods), ["Super"]);
 	}
 
 	#[test]

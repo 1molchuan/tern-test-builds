@@ -660,7 +660,7 @@ pub fn paste_clipboard(app: &mut Tern, data: ClipboardData) {
 		_ if host != hosts::LOCAL => stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Files on this Mac can't be pasted on a remote host",
+			&format!("Files on {} can't be pasted on a remote host", hosts::THIS_MACHINE),
 			&into.to_string_lossy(),
 		),
 		_ => copy_into(app, data.files, into),
