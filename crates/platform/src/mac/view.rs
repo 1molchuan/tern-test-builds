@@ -145,6 +145,8 @@ pub struct ViewIvars {
 	/// Key-down already delivered from `performKeyEquivalent:` that AppKit
 	/// will re-send to `keyDown:`.
 	passed_equivalent:     RefCell<Option<Retained<NSEvent>>>,
+	/// The visible-rect tracking area is installed for the view's lifetime.
+	tracking_installed:    Cell<bool>,
 	/// Requested cursor.
 	cursor:                Cell<Cursor>,
 	/// Caret rect of the focused text field; `Some` enables text input.
@@ -211,6 +213,7 @@ impl ViewIvars {
 			timer_deadline: Cell::new(0.0),
 			current_event: RefCell::new(None),
 			passed_equivalent: RefCell::new(None),
+			tracking_installed: Cell::new(false),
 			cursor: Cell::new(Cursor::Arrow),
 			caret: Cell::new(None),
 			marked: RefCell::new(String::new()),
@@ -1132,10 +1135,11 @@ impl StencilView {
 		iv.timer.replace(Some(timer));
 	}
 
-	/// Sets the cursor shape and applies it immediately.
+	/// Applies a changed cursor; tracking callbacks restore it on re-entry.
 	pub(crate) fn set_cursor(&self, cursor: Cursor) {
-		self.ivars().cursor.set(cursor);
-		ns_cursor(cursor).set();
+		if self.ivars().cursor.replace(cursor) != cursor {
+			ns_cursor(cursor).set();
+		}
 	}
 
 	/// The `NSEvent` currently being dispatched, if any.
@@ -1788,10 +1792,11 @@ impl StencilView {
 		self.dispatch_ns(event, moved);
 	}
 
-	/// Replaces the tracking area covering the visible rect.
+	/// Installs one tracking area; `InVisibleRect` follows bounds and clipping
+	/// without replacing it during AppKit's tracking updates.
 	fn install_tracking_area(&self) {
-		for area in self.trackingAreas().to_vec() {
-			self.removeTrackingArea(&area);
+		if self.ivars().tracking_installed.replace(true) {
+			return;
 		}
 		let options = NSTrackingAreaOptions::MouseMoved
 			| NSTrackingAreaOptions::MouseEnteredAndExited
