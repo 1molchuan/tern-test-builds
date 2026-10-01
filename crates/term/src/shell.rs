@@ -763,6 +763,28 @@ mod tests {
 	}
 
 	#[test]
+	fn zsh_keeps_what_the_users_zshenv_defines() {
+		// With no ZDOTDIR of its own, zsh reads `~/.zshenv`; the shim has to
+		// find it there too, and its aliases have to reach the prompt.
+		if !Path::new("/bin/zsh").exists() {
+			eprintln!("skipping: no /bin/zsh");
+			return;
+		}
+		let integration = scratch("zshenv-run");
+		install(&integration).expect("install");
+		let home = scratch("zshenv-run-home");
+		fs::create_dir_all(&home).expect("create home");
+		fs::write(home.join(".zshenv"), "alias from_zshenv='echo ZSHENV_ALIAS_RAN'\n")
+			.expect("write .zshenv");
+		fs::write(home.join(".zshrc"), "").expect("write .zshrc");
+		let output =
+			run_shell("/bin/zsh", &["-l"], &home, &home, &integration, "from_zshenv\nexit\n", "enabled");
+		assert!(output.contains("ZSHENV_ALIAS_RAN"), "~/.zshenv was not read:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
 	fn bash_reports_its_prompts_and_commands() {
 		if !Path::new("/bin/bash").exists() {
 			eprintln!("skipping: no /bin/bash");

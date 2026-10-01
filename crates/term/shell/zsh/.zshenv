@@ -11,8 +11,9 @@ else
 fi
 
 {
-	# zsh treats an empty ZDOTDIR as "/", and so do we.
-	'builtin' 'typeset' _ksi_zshenv="${ZDOTDIR-~}/.zshenv"
+	# zsh treats an empty ZDOTDIR as "/", and so do we. The `~` stays outside
+	# the quotes: quoted, it is not expanded and names no file.
+	'builtin' 'typeset' _ksi_zshenv=${ZDOTDIR-~}"/.zshenv"
 	[[ ! -r "$_ksi_zshenv" ]] || 'builtin' 'source' '--' "$_ksi_zshenv"
 } always {
 	if [[ -o interactive && -n "${KITTY_SHELL_INTEGRATION-}" ]]; then
