@@ -20,8 +20,8 @@ use super::Tern;
 use crate::{
 	profile::Face,
 	settings::{
-		ComposerText, Contrast, Density, DiffLayout, Headings, Layout, MAX_BLUR, Material,
-		PaneHeaders, TabOrientation, ThemePref,
+		ComposerText, Contrast, DEFAULT_BLUR, Density, DiffLayout, FIXED_BLUR, Headings, Layout,
+		MAX_BLUR, Material, PaneHeaders, TabOrientation, ThemePref,
 	},
 	view::{commands::Command, keymap},
 };
@@ -111,15 +111,26 @@ pub fn build(app: &mut Tern) {
 		|s, v| s.opacity = u8::try_from(v).unwrap_or(100),
 		Steps { min: 0, max: 100, step: 5, unit: "%", zero: None },
 	);
-	stepper(
-		app,
-		sec,
-		"Blur",
-		"How far Clear blurs the desktop behind the window.",
-		|s| i64::from(s.blur),
-		|s, v| s.blur = u8::try_from(v).unwrap_or(MAX_BLUR),
-		Steps { min: 0, max: i64::from(MAX_BLUR), step: 4, unit: "pt", zero: Some("Off") },
-	);
+	if FIXED_BLUR {
+		switch(
+			app,
+			sec,
+			"Blur",
+			"Whether Clear blurs the desktop behind the window.",
+			|s| s.blur > 0,
+			|s, v| s.blur = if v { DEFAULT_BLUR } else { 0 },
+		);
+	} else {
+		stepper(
+			app,
+			sec,
+			"Blur",
+			"How far Clear blurs the desktop behind the window.",
+			|s| i64::from(s.blur),
+			|s, v| s.blur = u8::try_from(v).unwrap_or(MAX_BLUR),
+			Steps { min: 0, max: i64::from(MAX_BLUR), step: 4, unit: "pt", zero: Some("Off") },
+		);
+	}
 	let densities: Vec<(Density, &str)> = Density::ALL.iter().map(|&d| (d, d.label())).collect();
 	segmented(
 		app,

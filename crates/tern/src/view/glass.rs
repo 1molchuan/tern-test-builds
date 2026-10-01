@@ -17,7 +17,7 @@
 use stencil_ui::{Event, Key, NodeId, PointerButton, ui};
 
 use super::{Tern, palette, picker, stage};
-use crate::settings::{MAX_BLUR, Material, Settings};
+use crate::settings::{DEFAULT_BLUR, FIXED_BLUR, MAX_BLUR, Material, Settings};
 
 /// Tick marks under each bar: every tenth of its range.
 const TICKS: usize = 11;
@@ -27,7 +27,7 @@ const TICKS: usize = 11;
 pub enum Knob {
 	/// [`Settings::opacity`], 0–100 %.
 	Opacity,
-	/// [`Settings::blur`], 0–[`MAX_BLUR`] pt.
+	/// [`Settings::blur`], 0–[`MAX_BLUR`] pt; off/on ([`DEFAULT_BLUR`]) where [`FIXED_BLUR`].
 	Blur,
 }
 
@@ -46,14 +46,21 @@ impl Knob {
 	const fn max(self) -> u8 {
 		match self {
 			Self::Opacity => 100,
+			Self::Blur if FIXED_BLUR => DEFAULT_BLUR,
 			Self::Blur => MAX_BLUR,
 		}
 	}
 
+	/// Whether the slider only has its two ends (on/off).
+	const fn binary(self) -> bool {
+		matches!(self, Self::Blur) && FIXED_BLUR
+	}
+
 	/// A keyboard step (⌥ steps by 1).
-	const fn step(self) -> i16 {
+	fn step(self) -> i16 {
 		match self {
 			Self::Opacity => 5,
+			Self::Blur if FIXED_BLUR => i16::from(DEFAULT_BLUR),
 			Self::Blur => 4,
 		}
 	}
@@ -62,6 +69,7 @@ impl Knob {
 	const fn get(self, s: &Settings) -> u8 {
 		match self {
 			Self::Opacity => s.opacity,
+			Self::Blur if FIXED_BLUR && s.blur > 0 => DEFAULT_BLUR,
 			Self::Blur => s.blur,
 		}
 	}
@@ -71,6 +79,7 @@ impl Knob {
 		match self {
 			Self::Opacity => format!("{v}%"),
 			Self::Blur if v == 0 => String::from("Off"),
+			Self::Blur if FIXED_BLUR => String::from("On"),
 			Self::Blur => format!("{v} pt"),
 		}
 	}
@@ -277,7 +286,7 @@ fn keydown(app: &mut Tern, ev: &mut Event, knob: Knob) {
 	if ev.mods.meta || ev.mods.ctrl {
 		return;
 	}
-	let step = if ev.mods.alt { 1 } else { knob.step() };
+	let step = if ev.mods.alt && !knob.binary() { 1 } else { knob.step() };
 	let now = i16::from(knob.get(&app.session.settings));
 	let max = i16::from(knob.max());
 	let to = match key {
@@ -348,5 +357,6 @@ fn release(app: &mut Tern, _ev: &mut Event) {
 fn at(app: &mut Tern, knob: Knob, x: f32) -> u8 {
 	let r = app.ui.rect(app.glass.sliders[knob.index()].bar);
 	let t = ((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
+	let t = if knob.binary() { t.round() } else { t };
 	(t * f32::from(knob.max())).round() as u8
 }
