@@ -218,7 +218,8 @@
 .pk-fact.f-price .sf-t-dim{color:var(--t4)}
 .pk-fact.f-bar{display:inline-flex;align-items:center;justify-content:flex-end}
 .pk-meter{position:relative;display:block;width:36px;height:4px;border-radius:2px;background:var(--l2);overflow:hidden}
-.pk-meter>i{position:absolute;left:0;top:0;bottom:0;border-radius:inherit;background:var(--t3);transition:background .16s var(--ease);animation:pk-fill .6s var(--out)}
+.pk-meter>i{position:absolute;left:0;top:0;bottom:0;border-radius:inherit;background:var(--t3);transition:background .16s var(--ease)}
+.pk-meter>i.grow{animation:pk-fill .6s var(--out)}
 .pk-row.sel .pk-meter>i{background:var(--accent)}
 @keyframes pk-fill{from{width:0}}
 .sf-picker.h0 .c0,.sf-picker.h1 .c1,.sf-picker.h2 .c2,.sf-picker.h3 .c3,

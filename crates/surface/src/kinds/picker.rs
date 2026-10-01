@@ -551,7 +551,10 @@ impl PickerState {
 				continue;
 			};
 			if row.key != Some((i, self.generation)) {
-				if row.key.is_none() {
+				// A redraw of a row already on screen (an update, a scroll)
+				// must not replay the fill growing from zero.
+				let fresh = row.key.is_none();
+				if fresh {
 					ui.remove_class(row.el, "sf-hidden");
 				}
 				let y = self.tops[i];
@@ -571,6 +574,7 @@ impl PickerState {
 					current: &self.current,
 					stagger,
 					generation: self.generation,
+					fresh,
 				});
 				row.key = Some((i, self.generation));
 				row.sel = false;
@@ -626,6 +630,8 @@ struct Ctx<'a> {
 	current:    &'a FxHashSet<String>,
 	stagger:    Option<usize>,
 	generation: u64,
+	/// The row was hidden until now: its meters grow in.
+	fresh:      bool,
 }
 
 // ---------------------------------------------------------------- helpers
@@ -996,7 +1002,7 @@ fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>
 			match (col.fmt, item.fact(&col.id)) {
 				(Fmt::Bar, Some(Fact::Num(v))) => {
 					let track = el(ui, f, Tag::Span, "pk-meter");
-					let fill = el(ui, track, Tag::I, "");
+					let fill = el(ui, track, Tag::I, if cx.fresh { "grow" } else { "" });
 					ui.set_style_prop(fill, "width", &format!("{:.1}%", v.clamp(0.0, 1.0) * 100.0));
 					if let Some(t) = &item.title {
 						ui.set_attr(f, "title", t.clone());
