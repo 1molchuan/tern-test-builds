@@ -1404,16 +1404,16 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 	let base = &n.style.base;
 	let hints = presentational_hints(n);
 	let input = CascadeInput {
-		matched:  &n.style.cache.matched,
-		pseudo:   None,
-		inline:   &n.inline_style,
-		hints:    &hints,
-		parent:   n.parent.map(|p| &*doc.nodes[p].style.computed),
-		initial:  &doc.styles.initial,
-		viewport: doc.viewport,
-		blockify: false,
+		matched:     &n.style.cache.matched,
+		pseudo:      None,
+		inline:      &n.inline_style,
+		hints:       &hints,
+		parent:      n.parent.map(|p| &*doc.nodes[p].style.computed),
+		initial:     &doc.styles.initial,
+		viewport:    doc.viewport,
+		blockify:    false,
 		svg_content: n.tag().is_some_and(Tag::is_svg_content),
-		old_vars: Some(&base.vars),
+		old_vars:    Some(&base.vars),
 	};
 	let vars = cascade::custom_vars(&input);
 	if Rc::ptr_eq(&vars, &base.vars) {

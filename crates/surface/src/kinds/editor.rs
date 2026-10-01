@@ -336,7 +336,9 @@ impl Ed {
 	/// The caret and anchor drawn: the native selection's, else the
 	/// program's.
 	fn selection(&self) -> (usize, Option<usize>) {
-		self.sel.map_or((self.cursor, self.anchor), |s| (s.head, Some(s.anchor)))
+		self
+			.sel
+			.map_or((self.cursor, self.anchor), |s| (s.head, Some(s.anchor)))
 	}
 
 	/// The Markdown looks of `text` around the caret and selection drawn;
@@ -642,7 +644,8 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 	let plan = editing::plan(&text, ed.cursor, ed.sel, op, |at, m| {
 		drawn(ui, runs.as_deref(), &text, at, m, &mut goal)
 	})?;
-	let upright = matches!(op, Op::Command(c) if Motion::of(c).is_some_and(|(m, _)| m.is_vertical()));
+	let upright =
+		matches!(op, Op::Command(c) if Motion::of(c).is_some_and(|(m, _)| m.is_vertical()));
 	ed.goal = goal.filter(|_| upright);
 	let mut out = Edited::default();
 	match plan {
@@ -674,7 +677,13 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 /// The `edit` event (§11.2): replace `from..to` of `text` with `with` and put
 /// the caret at `cursor`; `len` lets the program drop it when its text has
 /// moved on since.
-fn edit_event(id: &str, text: &str, (from, to): (usize, usize), with: &str, cursor: usize) -> Value {
+fn edit_event(
+	id: &str,
+	text: &str,
+	(from, to): (usize, usize),
+	with: &str,
+	cursor: usize,
+) -> Value {
 	json!({
 		"ev": "edit",
 		"id": id,
@@ -719,7 +728,10 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 	if let Some((a, b)) = picked {
 		ed.sel = Some(Sel { anchor: byte_to_utf16(&text, a), head: byte_to_utf16(&text, b) });
 		ui.clear_selection();
-	} else if let Some(b) = ui.text_position_at([ev.x, ev.y]).and_then(|p| byte_at(&runs, p)) {
+	} else if let Some(b) = ui
+		.text_position_at([ev.x, ev.y])
+		.and_then(|p| byte_at(&runs, p))
+	{
 		let at = byte_to_utf16(&text, b);
 		ed.sel = None;
 		if at != ed.cursor {
@@ -798,7 +810,8 @@ fn drawn<A: 'static>(
 	match m {
 		Motion::Up | Motion::Down => vertical(ui, runs, text, at, m == Motion::Down, goal),
 		_ => Some(
-			runs.and_then(|runs| line_edge(ui, runs, text, at, m == Motion::LineEnd))
+			runs
+				.and_then(|runs| line_edge(ui, runs, text, at, m == Motion::LineEnd))
 				.unwrap_or_else(|| editing::step(text, at, m)),
 		),
 	}
@@ -807,14 +820,24 @@ fn drawn<A: 'static>(
 /// The start or `end` of the drawn line holding UTF-16 offset `at`. At a soft
 /// wrap the end stops before the break, so the caret stays on the line.
 /// `None` when layout cannot tell (the point lands on a prompt or ghost).
-fn line_edge<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str, at: usize, end: bool) -> Option<usize> {
+fn line_edge<A: 'static>(
+	ui: &Ui<A>,
+	runs: &[Run],
+	text: &str,
+	at: usize,
+	end: bool,
+) -> Option<usize> {
 	let r = line_of(ui, runs, text, utf16_to_byte(text, at))?;
 	// The text's highlight is one rect per drawn line: this line's spans it.
 	let line = ui
 		.text_rects(pos_of(runs, 0)?, pos_of(runs, text.len())?)
 		.into_iter()
 		.find(|l| (l.y + l.h / 2.0 - (r.y + r.h / 2.0)).abs() < r.h * 0.5)?;
-	let x = if end { line.x + line.w - 0.5 } else { line.x + 0.5 };
+	let x = if end {
+		line.x + line.w - 0.5
+	} else {
+		line.x + 0.5
+	};
 	let mut b = byte_at(runs, ui.text_position_at([x, r.y + r.h / 2.0])?)?;
 	if end && line_of(ui, runs, text, b).is_some_and(|l| (l.y - r.y).abs() >= r.h * 0.5) {
 		b = segment::prev_grapheme(text, b);
@@ -839,7 +862,11 @@ fn vertical<A: 'static>(
 		return editing::line(text, at, down);
 	};
 	let x = *goal.get_or_insert(r.x);
-	let y = if down { r.y + r.h * 1.5 } else { r.y - r.h * 0.5 };
+	let y = if down {
+		r.y + r.h * 1.5
+	} else {
+		r.y - r.h * 0.5
+	};
 	let p = ui.text_position_at([x, y])?;
 	let b = byte_at(runs, p)?;
 	// A hit on the same line: there is no line past it.

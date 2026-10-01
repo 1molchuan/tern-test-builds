@@ -468,7 +468,9 @@ impl Fold {
 /// edge plus the bar's end padding. While they fit, the fill stretches and
 /// this is the bar's own width.
 fn bar_need<A: 'static>(ui: &Ui<A>, bar: NodeId) -> f32 {
-	let Some(&last) = ui.children(bar).last() else { return 0.0 };
+	let Some(&last) = ui.children(bar).last() else {
+		return 0.0;
+	};
 	ui.offset_in(last, bar)[0] + ui.box_size(last)[0] + ui.node(bar).layout.padding[1]
 }
 
@@ -1911,9 +1913,13 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		loop {
 			let need = bar_need(ui, dom.bar) / zoom;
 			let next = if need > bar_w + 0.5 {
-				ps.fold.tighter().inspect(|_| ps.fold_need[ps.fold as usize] = need)
+				ps.fold
+					.tighter()
+					.inspect(|_| ps.fold_need[ps.fold as usize] = need)
 			} else {
-				ps.fold.looser().filter(|l| bar_w >= ps.fold_need[*l as usize])
+				ps.fold
+					.looser()
+					.filter(|l| bar_w >= ps.fold_need[*l as usize])
 			};
 			let Some(next) = next else { break };
 			ps.fold = next;

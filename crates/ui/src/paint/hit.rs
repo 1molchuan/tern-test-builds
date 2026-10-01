@@ -59,7 +59,8 @@ fn span_target(doc: &Document, span: NodeId, holder: NodeId) -> Option<NodeId> {
 /// through it as through `pointer-events: none` (HTML `inert`), without
 /// the inherited property restyling the subtree when it is set.
 fn inert(doc: &Document, node: NodeId, name: Atom) -> bool {
-	doc.inclusive_ancestors(node).any(|el| doc.node(el).attr(name).is_some())
+	doc.inclusive_ancestors(node)
+		.any(|el| doc.node(el).attr(name).is_some())
 }
 
 /// Topmost element at viewport `(x, y)`.

@@ -639,7 +639,9 @@ fn arrows_move_between_the_lines_the_text_is_drawn_on() {
 	// The program wraps its draft at its own cell width; ↑/↓ must follow
 	// where the text wraps here. At 350px the first line wraps before
 	// "layout" and the second before "jumps".
-	let text = "resizing up|down feels rather _meh_ in the new layout\nspecifically, it goes down a bit, then it jumps (goes back up)\nwhereas resizing left<-> right is super smooth\ncan you fix this";
+	let text = "resizing up|down feels rather _meh_ in the new layout\nspecifically, it goes down \
+	            a bit, then it jumps (goes back up)\nwhereas resizing left<-> right is super \
+	            smooth\ncan you fix this";
 	let at = |s: &str| text.find(s).expect("in the text");
 	let mut pane = Pane::new();
 	pane.app.ui.set_viewport(350.0, 600.0, 1.0);
@@ -659,7 +661,9 @@ fn arrows_move_between_the_lines_the_text_is_drawn_on() {
 		let taken = pane.view.accepts(&pane.app.ui, op);
 		let edited = pane.view.edit(&mut pane.app.ui, op);
 		assert_eq!(taken, edited.is_some(), "a key taken from the program is applied");
-		edited.and_then(|e| e.event).map(|e| e["cursor"].as_u64().expect("a caret") as usize)
+		edited
+			.and_then(|e| e.event)
+			.map(|e| e["cursor"].as_u64().expect("a caret") as usize)
 	};
 	// Past the end of the wrapped-off "layout": its end, not the line above it.
 	assert_eq!(press(&mut pane, at("it goes") + 7, up), Some(at("layout") + 6));
@@ -679,7 +683,10 @@ fn arrows_move_between_the_lines_the_text_is_drawn_on() {
 		pane.app.ui.rect(el)
 	};
 	let (top, wrapped) = (caret_at(&mut pane, 0), caret_at(&mut pane, at("new layout")));
-	assert!(wrapped.y > top.y && (wrapped.x - top.x).abs() < 1.0, "{wrapped:?} starts the line below {top:?}");
+	assert!(
+		wrapped.y > top.y && (wrapped.x - top.x).abs() < 1.0,
+		"{wrapped:?} starts the line below {top:?}"
+	);
 	// ⌘←/⌘→ reach the drawn line's ends; the end stops before the soft wrap.
 	let start = EditOp::Command(EditCommand::MoveLineStart { extend: false });
 	let end = EditOp::Command(EditCommand::MoveLineEnd { extend: false });
@@ -722,11 +729,17 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 	let up = EditOp::Command(EditCommand::MoveUp { extend: true });
 	// ⇧↑ from the end of the second line reaches the first line's end (its
 	// x is past it): a local selection, nothing for the program yet.
-	let edited = pane.view.edit(&mut pane.app.ui, up).expect("selecting applies");
+	let edited = pane
+		.view
+		.edit(&mut pane.app.ui, up)
+		.expect("selecting applies");
 	assert_eq!(edited.event, None);
 	assert_eq!(selected(&pane), "\ngamma delta");
 	// Nothing left above: the text's start.
-	pane.view.edit(&mut pane.app.ui, up).expect("selecting applies");
+	pane
+		.view
+		.edit(&mut pane.app.ui, up)
+		.expect("selecting applies");
 	assert_eq!(selected(&pane), "alpha beta\ngamma delta");
 	// ⌘X: the clipboard gets the text, the program one replacement.
 	let cut = pane
@@ -736,11 +749,17 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 	assert_eq!(cut.copy.as_deref(), Some("alpha beta\ngamma delta"));
 	assert_eq!(
 		cut.event,
-		Some(json!({"ev": "edit", "sf": "s1", "id": "ed", "from": 0, "to": 22, "text": "", "cursor": 0, "len": 22}))
+		Some(
+			json!({"ev": "edit", "sf": "s1", "id": "ed", "from": 0, "to": 22, "text": "", "cursor": 0, "len": 22})
+		)
 	);
 	assert_eq!(selected(&pane), "");
 	// Without a selection, deleting is the program's own key.
-	assert!(!pane.view.accepts(&pane.app.ui, EditOp::Command(EditCommand::DeleteBackward)));
+	assert!(
+		!pane
+			.view
+			.accepts(&pane.app.ui, EditOp::Command(EditCommand::DeleteBackward))
+	);
 	// In Vim mode the program keeps every key.
 	pane.frame(json!([["set", "ed", {"mode": "NORMAL"}]]));
 	pane.sync(None);
@@ -787,7 +806,8 @@ fn the_markdown_composer_hides_syntax_away_from_the_caret_and_keeps_every_byte()
 	assert_eq!(classed(&pane, "ed", "md-hide"), "# ");
 	assert_eq!(classed(&pane, "ed", "md-syn"), "****");
 	// Native editing still maps every byte, hidden ones included.
-	pane.view
+	pane
+		.view
 		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::SelectAll))
 		.expect("select all applies");
 	let copied = pane
@@ -814,7 +834,8 @@ fn a_run_of_arrows_keeps_the_caret_x_across_a_short_row() {
 	// A line soft-wrapping over several rows, its last one short; the caret
 	// ends the longer line after it.
 	let long = format!("{}end", "wrapping words ".repeat(30));
-	let text = format!("one\n{long}\nand a last line that runs on well past the end of the row above");
+	let text =
+		format!("one\n{long}\nand a last line that runs on well past the end of the row above");
 	let n = text.encode_utf16().count();
 	let long_at = 4..4 + long.len();
 	pane.frame(json!([

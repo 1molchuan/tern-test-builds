@@ -326,8 +326,14 @@ mod tests {
 		// ↑/↓ reach the drawn line past, where there is one; the program
 		// keeps them on the first and last (its history).
 		let t2 = "one two\nthree";
-		assert_eq!(run(t2, 10, None, cmd(EditCommand::MoveUp { extend: false })), Some(Plan::Caret(2)));
-		assert_eq!(run(t2, 2, None, cmd(EditCommand::MoveDown { extend: false })), Some(Plan::Caret(10)));
+		assert_eq!(
+			run(t2, 10, None, cmd(EditCommand::MoveUp { extend: false })),
+			Some(Plan::Caret(2))
+		);
+		assert_eq!(
+			run(t2, 2, None, cmd(EditCommand::MoveDown { extend: false })),
+			Some(Plan::Caret(10))
+		);
 		assert_eq!(run(t2, 2, None, cmd(EditCommand::MoveUp { extend: false })), None);
 		assert_eq!(run(t2, 10, None, cmd(EditCommand::MoveDown { extend: false })), None);
 		// The program keeps its own editing.
@@ -407,16 +413,14 @@ mod tests {
 
 	#[test]
 	fn offsets_are_utf16_and_graphemes_move_whole() {
-		// "a😀b": the emoji is two units; 👍🏽 (thumb + skin tone) is one grapheme of four.
+		// "a😀b": the emoji is two units; 👍🏽 (thumb + skin tone) is one grapheme
+		// of four.
 		let t = "a😀b👍🏽";
 		assert_eq!(len16(t), 8);
 		assert_eq!(step(t, 1, Motion::Right), 3);
 		assert_eq!(step(t, 3, Motion::Left), 1);
 		assert_eq!(step(t, 4, Motion::Right), 8);
-		assert_eq!(
-			run(t, 0, sel(1, 3), cmd(EditCommand::Copy)),
-			Some(Plan::Copy("😀".into()))
-		);
+		assert_eq!(run(t, 0, sel(1, 3), cmd(EditCommand::Copy)), Some(Plan::Copy("😀".into())));
 		assert_eq!(byte_to_utf16(t, 3), 1);
 	}
 

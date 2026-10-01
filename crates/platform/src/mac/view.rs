@@ -10,7 +10,6 @@
 use std::cell::{Cell, RefCell};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
-
 use objc2::{
 	AnyThread, DefinedClass, MainThreadOnly, Message, define_class, msg_send,
 	rc::Retained,

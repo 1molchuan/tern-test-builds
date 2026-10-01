@@ -625,12 +625,7 @@ impl<'a> Emitter<'a> {
 			let len = (pb.h - start - end).max(0.0);
 			let thumb = (len * pb.h / l.scroll_height).max(24.0).min(len);
 			let t = (n.scroll[1] / (l.scroll_height - pb.h)).clamp(0.0, 1.0);
-			let r = gfx::Rect::new(
-				pb.right() - cross,
-				pb.y + start + t * (len - thumb),
-				THUMB,
-				thumb,
-			);
+			let r = gfx::Rect::new(pb.right() - cross, pb.y + start + t * (len - thumb), THUMB, thumb);
 			self.scene.fill(r, radii, &paint);
 		}
 		if hz {
@@ -640,12 +635,8 @@ impl<'a> Emitter<'a> {
 			let len = (pb.w - start - end).max(0.0);
 			let thumb = (len * pb.w / l.scroll_width).max(24.0).min(len);
 			let t = (n.scroll[0] / (l.scroll_width - pb.w)).clamp(0.0, 1.0);
-			let r = gfx::Rect::new(
-				pb.x + start + t * (len - thumb),
-				pb.bottom() - cross,
-				thumb,
-				THUMB,
-			);
+			let r =
+				gfx::Rect::new(pb.x + start + t * (len - thumb), pb.bottom() - cross, thumb, THUMB);
 			self.scene.fill(r, radii, &paint);
 		}
 	}

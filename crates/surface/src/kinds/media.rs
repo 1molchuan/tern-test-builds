@@ -324,14 +324,13 @@ fn frame<A: 'static>(ui: &mut Ui<A>, el: NodeId, key: ImageKey) {
 		frame,
 		Some(Rc::new(move |cx: &mut PaintCx<'_>| {
 			if let Some(image) = cx.image(key) {
-				cx.scene
-					.image(
-						cx.content,
-						gfx::Radii::all(RADIUS * cx.style.zoom()),
-						image,
-						1.0,
-						gfx::Sampling::Linear,
-					);
+				cx.scene.image(
+					cx.content,
+					gfx::Radii::all(RADIUS * cx.style.zoom()),
+					image,
+					1.0,
+					gfx::Sampling::Linear,
+				);
 			}
 		})),
 	);

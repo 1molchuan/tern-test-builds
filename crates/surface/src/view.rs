@@ -977,14 +977,19 @@ impl View {
 		let st = self.st.borrow();
 		st.native_edit
 			&& !lists_at_caret(ui, &st, op)
-			&& st.focus.as_ref().and_then(|id| st.nodes.get(id)).is_some_and(|m| {
-				matches!(m.kind, Kind::Editor | Kind::Input) && kinds::editor::accepts(ui, m, op)
-			})
+			&& st
+				.focus
+				.as_ref()
+				.and_then(|id| st.nodes.get(id))
+				.is_some_and(|m| {
+					matches!(m.kind, Kind::Editor | Kind::Input) && kinds::editor::accepts(ui, m, op)
+				})
 	}
 
 	/// Applies `op` to the focused editor natively: its selection moves, or
 	/// the host gets the `edit` event (its `sf` set) to send the program and
-	/// text for the clipboard. `None` when it does not apply ([`View::accepts`]).
+	/// text for the clipboard. `None` when it does not apply
+	/// ([`View::accepts`]).
 	pub fn edit<A: 'static>(&mut self, ui: &mut Ui<A>, op: EditOp<'_>) -> Option<Edited> {
 		let mut st = self.st.borrow_mut();
 		let st = &mut *st;
@@ -1362,9 +1367,10 @@ fn lists_at_caret<A: 'static>(ui: &Ui<A>, st: &State, op: EditOp<'_>) -> bool {
 		return false;
 	};
 	Motion::of(cmd).is_some_and(|(m, extend)| m.is_vertical() && !extend)
-		&& st.nodes.values().any(|m| {
-			m.kind == Kind::Overlay && ui.contains(m.el) && ui.has_class(m.el, "at-caret")
-		})
+		&& st
+			.nodes
+			.values()
+			.any(|m| m.kind == Kind::Overlay && ui.contains(m.el) && ui.has_class(m.el, "at-caret"))
 }
 
 /// How long the composer takes to fold or unfold (ms); the sheets'
@@ -1838,7 +1844,8 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 			if matches!(kind, Kind::Col | Kind::Row) {
 				// A stack showing nothing takes no room, gaps of its parent
 				// included; an empty one that grows is a spacer and stays.
-				let spacer = m.kids.is_empty() && Props(node.props()).num("grow").is_some_and(|g| g > 0.0);
+				let spacer =
+					m.kids.is_empty() && Props(node.props()).num("grow").is_some_and(|g| g > 0.0);
 				let void = !spacer
 					&& m.kids.iter().all(|kid| {
 						cx.st.nodes.get(kid).is_none_or(|k| {

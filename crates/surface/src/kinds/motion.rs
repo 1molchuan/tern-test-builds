@@ -10,8 +10,8 @@
 //! - `span.sf-spinner[data-tone](role=img) > indicator + span.lbl`, the
 //!   indicator by `style`: `dots` (three pulsing dots), `braille` and
 //!   `starburst` (a frame strip stepped through a one-line window), `orbit` (a
-//!   dot circling a ring). The starburst of omp's working row
-//!   (`omp.working`) is the Stencil mark's Cascade loop instead
+//!   dot circling a ring). The starburst of omp's working row (`omp.working`)
+//!   is the Stencil mark's Cascade loop instead
 //!   (`company/brand/thinking.html`): `svg.sf-mark > [line.pen, g.l0…l2 >
 //!   (path.tint + path.ink), circle.nib, circle.nib.tint]`.
 //! - `span.sf-shimmer[.kitt]`: one `span.sf-sh` per character (inside

@@ -22,27 +22,27 @@ pub(super) const WORDS: usize = LONGHANDS.div_ceil(64);
 /// Everything one cascade run reads.
 pub(super) struct CascadeInput<'a> {
 	/// Rules that matched the element, in ascending cascade priority.
-	pub matched:  &'a [Matched],
+	pub matched:     &'a [Matched],
 	/// Which rules apply: the element's (`None`) or a pseudo-element's.
-	pub pseudo:   Option<PseudoElement>,
+	pub pseudo:      Option<PseudoElement>,
 	/// Inline declarations (elements only).
-	pub inline:   &'a [Declaration],
+	pub inline:      &'a [Declaration],
 	/// Presentational hints (SVG presentation attributes): author-level
 	/// declarations ordered before every author rule.
-	pub hints:    &'a [Declaration],
+	pub hints:       &'a [Declaration],
 	/// The parent's (or, for pseudo-elements, the host's) computed style.
-	pub parent:   Option<&'a ComputedStyle>,
+	pub parent:      Option<&'a ComputedStyle>,
 	/// Every longhand at its initial value.
-	pub initial:  &'a ComputedStyle,
+	pub initial:     &'a ComputedStyle,
 	/// Viewport size in CSS px.
-	pub viewport: [f32; 2],
+	pub viewport:    [f32; 2],
 	/// The box is blockified (root, flex/grid item).
-	pub blockify: bool,
+	pub blockify:    bool,
 	/// SVG content (inside an outer `svg`): its lengths are user units the
 	/// outer `svg` maps, so it is never zoomed.
 	pub svg_content: bool,
 	/// The element's previous custom properties, reused when unchanged.
-	pub old_vars: Option<&'a Rc<Vars>>,
+	pub old_vars:    Option<&'a Rc<Vars>>,
 }
 
 /// A longhand's cascaded (declared) value.
@@ -398,7 +398,12 @@ impl Units {
 	/// Multiplies px by `zoom`, leaving relative units as they are.
 	const fn rescale(zoom: f32) -> Self {
 		Self {
-			cx: LengthContext { em: 0.0, percent_base: 0.0, viewport_width: 0.0, viewport_height: 0.0 },
+			cx: LengthContext {
+				em:              0.0,
+				percent_base:    0.0,
+				viewport_width:  0.0,
+				viewport_height: 0.0,
+			},
 			zoom,
 			relative: false,
 			read_viewport: false,
