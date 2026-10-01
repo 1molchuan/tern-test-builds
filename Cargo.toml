@@ -132,6 +132,13 @@ objc2-security = { version = "0.3.2", default-features = false, features = [
 	"SecItem",
 	"SecRandom",
 ] }
+# stencil-platform (macOS): the Bonjour local host name, standing in for a
+# kernel host name that is not a valid DNS name.
+objc2-system-configuration = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"SCDynamicStore",
+	"SCDynamicStoreCopySpecific",
+] }
 objc2-uniform-type-identifiers = "0.3.2"
 objc2-user-notifications = "0.3.2"
 # stencil-platform (macOS): web views (`WKWebView`).

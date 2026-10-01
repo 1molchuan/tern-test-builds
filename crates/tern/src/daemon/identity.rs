@@ -176,10 +176,10 @@ pub fn sanitize(s: &str) -> String {
 		.collect()
 }
 
-/// This machine's host name up to the first dot, [`sanitize`]d
-/// (`localhost` when the system reports none).
+/// This machine's name ([`user::display_host_name`]) up to the first dot,
+/// [`sanitize`]d (`localhost` when the system reports none).
 pub fn hostname() -> String {
-	let name = user::host_name().unwrap_or_default();
+	let name = user::display_host_name().unwrap_or_default();
 	match name.split('.').next() {
 		Some(short) if !short.is_empty() => sanitize(short),
 		_ => String::from("localhost"),

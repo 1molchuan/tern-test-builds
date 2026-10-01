@@ -6370,6 +6370,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
  "objc2-security",
+ "objc2-system-configuration",
  "objc2-uniform-type-identifiers",
  "objc2-user-notifications",
  "objc2-web-kit",

@@ -182,6 +182,9 @@ pub fn name() -> Option<String> {
 
 /// This machine's host name as the system reports it (possibly fully
 /// qualified: `box.lan`).
+///
+/// Shells see it as `$HOST`/`$HOSTNAME` and put it in OSC 7, so match those
+/// against it; to show people, prefer [`display_host_name`].
 #[cfg(unix)]
 pub fn host_name() -> Option<String> {
 	let mut buf = [0u8; 256];
@@ -202,6 +205,43 @@ pub fn host_name() -> Option<String> {
 		.filter(|name| !name.is_empty())
 }
 
+/// This machine's name for people and identity records: [`host_name`] when
+/// it is a DNS name, else on macOS the Bonjour local host name (Sharing
+/// settings, `scutil --get LocalHostName`).
+///
+/// A Unix kernel host name can be any bytes: macOS takes it from DHCP or
+/// reverse DNS unless one is set, and a router has handed out `Oï¿½ï¿½qU`.
+pub fn display_host_name() -> Option<String> {
+	let name = host_name();
+	if cfg!(not(unix)) {
+		return name;
+	}
+	name.filter(|name| dns_name(name)).or_else(local_host_name)
+}
+
+/// Whether `name` reads as a DNS host name: ASCII letters, digits, `-`, `_`
+/// and dots, nothing else.
+fn dns_name(name: &str) -> bool {
+	!name.is_empty()
+		&& name
+			.bytes()
+			.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// The Bonjour local host name (`box` of `box.local`), always a DNS label.
+#[cfg(target_os = "macos")]
+fn local_host_name() -> Option<String> {
+	objc2_system_configuration::SCDynamicStore::local_host_name(None)
+		.map(|name| name.to_string())
+		.filter(|name| !name.is_empty())
+}
+
+/// No system name stands in for a host name that is not a DNS name.
+#[cfg(not(target_os = "macos"))]
+fn local_host_name() -> Option<String> {
+	None
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -213,6 +253,16 @@ mod tests {
 				.iter()
 				.find(|(k, _)| *k == key)
 				.map(|(_, v)| OsString::from(v))
+		}
+	}
+
+	#[test]
+	fn dns_names_exclude_mojibake() {
+		for name in ["box", "box.lan", "build_box-2"] {
+			assert!(dns_name(name), "{name}");
+		}
+		for name in ["", "Oï¿½ï¿½qU", "O\u{fffd}qU", "my box", "box\n"] {
+			assert!(!dns_name(name), "{name:?}");
 		}
 	}
 
