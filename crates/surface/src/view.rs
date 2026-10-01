@@ -841,9 +841,9 @@ impl View {
 			let vars =
 				palette.map_or_else(Vec::new, |_| program_vars(ui, st.regions[0], surface, env.dark));
 			// The grid metrics in the regions' own (zoomed) px, so they come
-			// out exact.
+			// out exact; `--sf-zoom` unzooms the host's px (`--tv-aside`).
 			let mut style = format!(
-				"zoom:{};--sf-fs:{}px;--sf-lh:{}px;--sf-cw:{}px;",
+				"zoom:{0};--sf-zoom:{0};--sf-fs:{1}px;--sf-lh:{2}px;--sf-cw:{3}px;",
 				st.zoom,
 				st.css(env.font),
 				st.css(env.cell.1),

@@ -3,6 +3,8 @@
    defined here:
    - --sf-fs / --sf-lh / --sf-cw: the terminal's font size, line height and
      cell width (set by the view on each region, in its zoomed px);
+   - --sf-zoom: the region's CSS zoom, to divide a host length (--tv-aside) by
+     so it comes out in the host's px;
    - --tc: the node's tone as "r,g,b" ([data-tone] on the node's element),
      used as rgb(var(--tc)) / rgba(var(--tc),.1);
    - --sf-c-<token>: span token colours (both themes);

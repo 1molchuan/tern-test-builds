@@ -7,8 +7,9 @@
 .tv-cover .sf-main>.sf-prefs{margin-top:-6px}
 .sf-prefs>.pf{flex:1}
 /* in the layer: a sheet docked at the pane's right edge, as wide as the host reserves (--tv-aside, Grid::set_aside: Tern's
-   settings sheet width); 440px is Tern's default (DEFAULT_PREFS_WIDTH) for a host that reserves none */
-.sf-layer .sf-prefs{position:absolute;top:0;right:0;bottom:0;width:var(--tv-aside,440px);pointer-events:auto}
+   settings sheet width), unzoomed (--sf-zoom) so it ends where the grid and dock do; 440px is Tern's default
+   (DEFAULT_PREFS_WIDTH) for a host that reserves none */
+.sf-layer .sf-prefs{position:absolute;top:0;right:0;bottom:0;width:calc(var(--tv-aside,440px) / var(--sf-zoom,1));pointer-events:auto}
 .sf-prefs .pf-close,.sf-prefs .pf.sheet>.pf-top{display:none}
 .sf-prefs .pf.sheet .pf-close{display:grid}
 

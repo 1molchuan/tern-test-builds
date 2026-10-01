@@ -86,12 +86,14 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-in:focus,.pf-area:focus{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
 .pf-area{width:100%;height:150px;padding:10px 12px;border:0;border-radius:9px;background:var(--well);box-shadow:inset 0 0 0 1px var(--l2);font-size:12.5px;line-height:1.6;color:var(--t1);transition:box-shadow .15s}
 
-/* switch */
+/* switch: the knob slides on `left`, not a transform, so both ends snap to
+   whole px like the track under a fractional zoom (a transformed box snaps
+   from its unrounded translation and loses its inset on the right) */
 .pf-sw{position:relative;width:36px;height:22px;flex:none;border-radius:999px;background:var(--l3);box-shadow:inset 0 0 0 1px var(--l1);transition:background .25s var(--out)}
 [data-theme=dark] .pf-sw{background:rgba(255,255,255,.13)}
-.pf-sw .knob{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25),0 0 0 .5px rgba(0,0,0,.06);transition:transform .32s var(--out)}
+.pf-sw .knob{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25),0 0 0 .5px rgba(0,0,0,.06);transition:left .32s var(--out)}
 .pf-sw.on{background:var(--accent);box-shadow:inset 0 0 0 1px rgba(0,0,0,.04)}
-.pf-sw.on .knob{transform:translateX(14px)}
+.pf-sw.on .knob{left:16px}
 
 /* stepper */
 .pf-step{display:flex;align-items:center;height:32px;border-radius:9px;background:var(--well);box-shadow:inset 0 0 0 1px var(--l2)}
@@ -202,7 +204,7 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-grip .ico{width:13px;height:13px}
 .pf-sw.sm{width:30px;height:18px}
 .pf-sw.sm .knob{width:14px;height:14px}
-.pf-sw.sm.on .knob{transform:translateX(12px)}
+.pf-sw.sm.on .knob{left:14px}
 
 /* narrow: the nav collapses to an icon rail (the page sets .rail under its breakpoint) */
 .pf.rail .pf-nav{width:56px;padding:14px 8px;align-items:center}
