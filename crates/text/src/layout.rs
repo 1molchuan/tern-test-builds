@@ -1493,28 +1493,41 @@ impl Paragraph {
 	/// Line index and x of the caret at `offset` in span `span`. Right after
 	/// a hard break with no stop of the span there, the start of the next
 	/// line (another span's content, such as an inline caret box); the
-	/// break's own position when no line follows.
+	/// break's own position when no line follows. An offset no stop covers
+	/// (in spaces a line dropped at its soft wrap, or collapsed ones, even a
+	/// whole span of them) sits after the content before it in source order,
+	/// else at the first line's start; `None` only without stops.
 	fn locate(&self, span: u32, offset: usize) -> Option<(usize, f32)> {
-		let offset = offset as u32;
+		let at = (span, offset as u32);
 		let mut trailing = None;
+		let mut before: Option<((u32, u32), (usize, f32))> = None;
 		for (line, range) in self.line_stops.iter().enumerate() {
 			for stop in &self.stops[range.start as usize..range.end as usize] {
-				if stop.span != span {
-					continue;
-				}
-				if stop.start == offset || (stop.start < offset && offset < stop.end) {
-					return Some((line, stop.x0));
-				}
-				if stop.end == offset {
-					trailing = Some(if stop.newline {
+				let end = (stop.span, stop.end);
+				let after = || {
+					if stop.newline {
 						self.line_start(line + 1).unwrap_or((line, stop.x0))
 					} else {
 						(line, stop.x1)
-					});
+					}
+				};
+				if end <= at && before.is_none_or(|(last, _)| end > last) {
+					before = Some((end, after()));
+				}
+				if stop.span != span {
+					continue;
+				}
+				if stop.start == at.1 || (stop.start < at.1 && at.1 < stop.end) {
+					return Some((line, stop.x0));
+				}
+				if stop.end == at.1 {
+					trailing = Some(after());
 				}
 			}
 		}
 		trailing
+			.or(before.map(|(_, caret)| caret))
+			.or_else(|| self.line_start(0))
 	}
 
 	/// Line `line`'s index and the x of its first stop, when it exists.

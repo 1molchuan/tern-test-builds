@@ -235,6 +235,39 @@ fn caret_after_hard_break_starts_the_next_line() {
 	assert!(x > 0.0, "x {x}");
 }
 
+/// A span ending in the space a soft wrap drops, or holding nothing but
+/// it, still has a caret and a highlight there: up to its line's last
+/// glyph, so selecting through it never loses the line.
+#[test]
+fn ranges_into_a_space_dropped_at_a_soft_wrap_reach_the_line_end() {
+	let mut fonts = fonts();
+	let para = ParagraphStyle::default();
+	let line = layout(&mut fonts, &[run("from the chat (oost and", 1)], None, &para).width;
+	let items = [run("from the chat (", 1), run("oost", 2), run(" and ", 3), run("sweatsuite", 4)];
+	let wrapped = layout(&mut fonts, &items, Some(line + 1.0), &para);
+	assert_eq!(wrapped.lines.len(), 2);
+	let end = wrapped.caret(3, " and ".len());
+	assert_eq!(end.1, wrapped.lines[0].y, "the caret stays on the first line");
+	assert!((end.0 - line).abs() < 0.5, "at its end: {} vs {line}", end.0);
+	let rects = wrapped.selection_rects((3, 0), (3, " and ".len()));
+	let [(x, y, w, _)] = rects[..] else {
+		panic!("one rect on the first line: {rects:?}")
+	};
+	assert_eq!(y, wrapped.lines[0].y);
+	assert!((x + w - line).abs() < 0.5, "to the line end: {rects:?}");
+	// A span of only the dropped space: the range through it covers the
+	// text before it.
+	let word = layout(&mut fonts, &[run("from", 1)], None, &para).width;
+	let items = [run("from", 1), run(" ", 2), run("sweatsuite", 3)];
+	let wrapped = layout(&mut fonts, &items, Some(word + 1.0), &para);
+	assert_eq!(wrapped.lines.len(), 2);
+	let rects = wrapped.selection_rects((1, 0), (2, 1));
+	let [(x, _, w, _)] = rects[..] else {
+		panic!("one rect over `from`: {rects:?}")
+	};
+	assert!(x.abs() < 0.5 && (w - word).abs() < 0.5, "{rects:?} vs {word}");
+}
+
 #[test]
 fn rasterizes_capital_a() {
 	let mut fonts = fonts();
