@@ -1,20 +1,36 @@
-//! The keymap: which keys run which [`Action`], from the defaults
-//! ([`DEFAULTS`], then the editor's own tables) and the `keybinds` of
-//! `settings.json` ([`crate::settings::Settings::keybinds`]).
+//! The keymap: which keys run which [`Action`], in three layers: the
+//! defaults ([`DEFAULTS`], then the editor's own tables), the preset of
+//! `settings.json`'s `keymap` (another terminal's defaults, [`presets`]),
+//! then its `keybinds` ([`crate::settings::Settings::keybinds`]).
 //!
-//! A binding maps one [`Shortcut`] to actions in priority order; a press
-//! runs the first that applies where focus is (`keys::resolve`), else it
-//! goes on to the focused view, the text system or the program. Actions
-//! know where they apply, so one key can mean different things by focus:
-//! `cmd+f` finds in the scrollback, but in a code view it opens the
-//! editor's find bar. A `keybinds` entry replaces every default binding of
-//! its keys, and its first chord becomes the one menus and tooltips show:
+//! A binding maps keys to actions in priority order; a press runs the first
+//! that applies where focus is (`keys::resolve`), else it goes on to the
+//! focused view, the text system or the program. Actions know where they
+//! apply, so one key can mean different things by focus: `cmd+f` finds in
+//! the scrollback, but in a code view it opens the editor's find bar.
+//!
+//! Keys are one chord or a sequence of them, `>`-joined as in kitty:
+//! `ctrl+b>%` is ⌃B, then %. The chords before the last are a
+//! prefix: pressing one waits for the next key, which then belongs to the
+//! sequence (Esc, or any key no sequence goes on with, ends it unrun, as in
+//! tmux). After a sequence moves focus or a divider, its last key alone
+//! does it again for half a second (tmux's `bind -r`). A chord either
+//! starts sequences or runs actions, never both. Sequences run Tern's
+//! actions, not the editor's chords.
+//!
+//! Each layer takes its keys from the ones under it: an entry replaces
+//! every binding of its keys and of the sequences it starts or begins,
+//! and its first keys become the ones menus and tooltips show. A preset
+//! keeps the editor's chords on the keys it takes, ahead of its own
+//! actions; a `keybinds` entry replaces those too:
 //!
 //! ```json
+//! "keymap": "tmux",
+//! "keymap_prefix": "ctrl+a",
 //! "keybinds": {
-//!   "ctrl+a": "edit.select_all",
 //!   "ctrl+shift+enter": "unbind",
-//!   "cmd+d": ["editor.add_next_occurrence", "split_right"]
+//!   "cmd+d": ["editor.add_next_occurrence", "split_right"],
+//!   "ctrl+a>space": "next_layout"
 //! }
 //! ```
 //!
@@ -41,11 +57,12 @@
 //!
 //! - every palette command by its [`Command::id`] (`new_tab`, `split_right`,
 //!   `layout:rail`, `move_pane:left`, …);
-//! - `palette`; `goto_tab:N` (1-based); `focus_pane:DIR` and `resize_split:DIR`
-//!   (`left`, `right`, `up`, `down`); `find_older`, `find_newer` (while the
-//!   find bar is open); `scroll_top_at_shell`, `scroll_bottom_at_shell` (in a
-//!   terminal, outside full-screen programs); `text:BYTES` writes bytes to the
-//!   terminal's program (`\x1b`, `\e`, `\r`, `\n`, `\t`, `\\` escapes);
+//! - `palette`; `goto_tab:N` (1-based), `last_tab`; `focus_pane:DIR` and
+//!   `resize_split:DIR` (`left`, `right`, `up`, `down`); `find_older`,
+//!   `find_newer` (while the find bar is open); `scroll_top_at_shell`,
+//!   `scroll_bottom_at_shell` (in a terminal, outside full-screen programs);
+//!   `text:BYTES` writes bytes to the terminal's program (`\x1b`, `\e`, `\r`,
+//!   `\n`, `\t`, `\\` escapes);
 //! - `edit.select_all`, `edit.copy`, `edit.cut`, `edit.paste`, `edit.undo`,
 //!   `edit.redo`: the text editing command for the focused editor or text field
 //!   (never a terminal, whose program keeps the key);
@@ -56,22 +73,28 @@
 //!
 //! The Keyboard preferences page writes these entries through [`bind`],
 //! [`unbind`] and [`reset`], each keeping only what differs from the
-//! defaults.
+//! defaults and the preset.
+
+mod presets;
 
 use std::{
 	cell::RefCell,
-	collections::{BTreeMap, HashMap},
+	collections::{BTreeMap, HashMap, HashSet},
 	fmt::{self, Write},
 	rc::Rc,
 	str::FromStr,
 };
 
 use stencil_editor::{keys::Chord as CodeChord, markdown::keys::Chord as MarkdownChord};
+use stencil_kit::Kbds;
 use stencil_termview::Keyboard;
 use stencil_ui::{EditCommand, Key, Modifiers, Shortcut, ShortcutError};
 
 use super::commands::Command;
-use crate::{layout::Dir, settings::Binding};
+use crate::{
+	layout::Dir,
+	settings::{Binding, DEFAULT_PREFIX, Settings},
+};
 
 /// What a key runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +105,8 @@ pub enum Action {
 	Palette,
 	/// Activate the current session's tab `n` (0-based).
 	Tab(usize),
+	/// Activate the current session's last tab.
+	LastTab,
 	/// Focus the pane in a direction.
 	Focus(Dir),
 	/// Move the nearest divider.
@@ -177,6 +202,7 @@ impl FromStr for Action {
 		}
 		Ok(match s {
 			"palette" => Self::Palette,
+			"last_tab" => Self::LastTab,
 			"find_older" => Self::FindStep(true),
 			"find_newer" => Self::FindStep(false),
 			"scroll_top_at_shell" => Self::Edge(true),
@@ -192,6 +218,7 @@ impl fmt::Display for Action {
 			Self::Run(command) => f.write_str(command.id()),
 			Self::Palette => f.write_str("palette"),
 			Self::Tab(n) => write!(f, "goto_tab:{}", n + 1),
+			Self::LastTab => f.write_str("last_tab"),
 			Self::Focus(d) => write!(f, "focus_pane:{}", dir_name(*d)),
 			Self::Resize(d) => write!(f, "resize_split:{}", dir_name(*d)),
 			Self::FindStep(true) => f.write_str("find_older"),
@@ -466,167 +493,396 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+right", "text:\\x1bf"),
 ];
 
-/// Every binding: shortcuts with their actions in priority order.
+/// Bindings in display order: keys (one chord, or a sequence) with their
+/// actions in priority order.
+type Layer = Vec<(Vec<Shortcut>, Vec<Action>)>;
+
+/// What a layer's entry keeps of the bindings of its own keys under it
+/// ([`Keymap::over`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Under {
+	/// Nothing (`keybinds`).
+	Dropped,
+	/// The editor's chords, ahead of its actions (presets).
+	EditorKept,
+}
+
+/// Every binding: keys with their actions in priority order.
 #[derive(Debug, Default)]
 pub struct Keymap {
-	/// Bound shortcuts in display order: the user's first, then the
-	/// defaults'.
-	binds: Vec<(Shortcut, Vec<Action>)>,
-	/// Index into `binds` by shortcut.
-	index: HashMap<Shortcut, usize>,
+	/// Bound keys in display order: the user's first, then the preset's,
+	/// then the defaults'.
+	binds:    Layer,
+	/// Index into `binds` by keys.
+	index:    HashMap<Vec<Shortcut>, usize>,
+	/// Every bound sequence's chords before its last: keys that wait for
+	/// the next.
+	prefixes: HashSet<Vec<Shortcut>>,
 }
 
 impl Keymap {
-	/// The defaults alone.
-	pub fn defaults() -> Self {
-		Self::new(&BTreeMap::new()).0
+	/// The defaults with `settings`' preset over them, without its
+	/// `keybinds`: what the Keyboard page resets to.
+	pub fn defaults(settings: &Settings) -> Self {
+		Self::preset(Keyboard::HOST, settings, &mut Vec::new())
 	}
 
-	/// The defaults with `keybinds` over them, and a message for each entry
-	/// (or action name) that does not parse and was left out.
-	pub fn new(keybinds: &BTreeMap<String, Binding>) -> (Self, Vec<String>) {
-		Self::on(Keyboard::HOST, keybinds)
+	/// The defaults with `settings`' preset and `keybinds` over them, and a
+	/// message for each entry (or action name) that does not parse or was
+	/// left out.
+	pub fn new(settings: &Settings) -> (Self, Vec<String>) {
+		Self::on(Keyboard::HOST, settings)
 	}
 
 	/// [`Keymap::new`] for the modifiers `keyboard` reports.
-	fn on(keyboard: Keyboard, keybinds: &BTreeMap<String, Binding>) -> (Self, Vec<String>) {
-		let mut map = Self::default();
-		for &(keys, name) in DEFAULTS {
-			if let Some(shortcut) = default_keys(keyboard, keys) {
-				map.push(shortcut, name.parse().expect("default actions parse"));
-			}
-		}
-		let parse = |keys: &str| keys.parse::<Shortcut>().expect("default shortcuts parse");
-		let editor = stencil_editor::keys::DEFAULTS
-			.iter()
-			.map(|&(k, c)| (k, Action::Code(c)));
-		let markdown = stencil_editor::markdown::keys::DEFAULTS
-			.iter()
-			.map(|&(k, c)| (k, Action::Markdown(c)));
-		for (keys, action) in editor.chain(markdown) {
-			map.push(parse(keys), action);
-		}
+	fn on(keyboard: Keyboard, settings: &Settings) -> (Self, Vec<String>) {
 		let mut errors = Vec::new();
-		let mut user = Vec::new();
-		for (keys, binding) in keybinds {
-			let shortcut = match keybind_keys(keyboard, keys) {
-				Ok(shortcut) => shortcut,
-				Err(err) => {
-					errors.push(format!("`{keys}`: {err}"));
-					continue;
-				},
-			};
-			let actions = binding
-				.actions()
-				.iter()
-				.filter(|name| name.as_str() != "unbind")
-				.filter_map(|name| {
-					name
-						.parse::<Action>()
-						.map_err(|err| errors.push(format!("`{keys}`: {err}")))
-						.ok()
-				})
-				.collect();
-			user.push((shortcut, actions));
-		}
-		map.binds.retain(|(s, _)| !user.iter().any(|(u, _)| u == s));
-		user.append(&mut map.binds);
-		map.binds = user;
-		map.index = map
-			.binds
-			.iter()
-			.enumerate()
-			.map(|(i, (s, _))| (s.clone(), i))
-			.collect();
+		let mut map = Self::preset(keyboard, settings, &mut errors);
+		map.over(user_layer(keyboard, &settings.keybinds, &mut errors), Under::Dropped);
 		(map, errors)
 	}
 
-	/// Appends `action` to `shortcut`'s bindings (unless there already).
-	fn push(&mut self, shortcut: Shortcut, action: Action) {
-		let Self { binds, index } = self;
-		let i = *index.entry(shortcut.clone()).or_insert_with(|| {
-			binds.push((shortcut, Vec::new()));
-			binds.len() - 1
+	/// [`Keymap::defaults`] for the modifiers `keyboard` reports; a bad
+	/// prefix adds its message to `errors`.
+	fn preset(keyboard: Keyboard, settings: &Settings, errors: &mut Vec<String>) -> Self {
+		let spelled = prefix_spelled(keyboard, settings, errors);
+		let prefix = keybind_chord(keyboard, spelled).expect("the prefix parses");
+		let send_prefix = spelled
+			.parse::<Shortcut>()
+			.ok()
+			.and_then(|chord| control(&chord));
+		let parse = |keys: &str| vec![keys.parse::<Shortcut>().expect("default shortcuts parse")];
+		let defaults = DEFAULTS.iter().filter_map(|&(keys, name)| {
+			let action = name.parse().expect("default actions parse");
+			Some((default_keys(keyboard, keys, &prefix)?, action))
 		});
-		let actions = &mut binds[i].1;
-		if !actions.contains(&action) {
-			actions.push(action);
+		let editor = stencil_editor::keys::DEFAULTS
+			.iter()
+			.map(|&(k, c)| (parse(k), Action::Code(c)));
+		let markdown = stencil_editor::markdown::keys::DEFAULTS
+			.iter()
+			.map(|&(k, c)| (parse(k), Action::Markdown(c)));
+		let mut map = Self::default();
+		map.over(layer(defaults.chain(editor).chain(markdown)), Under::Dropped);
+		for table in presets::tables(settings.keymap) {
+			let rows = table.iter().filter_map(|&(keys, name)| {
+				let action = match name {
+					// tmux's `send-prefix`: the prefix's own control byte.
+					"send_prefix" => Action::Send(Rc::from([send_prefix?].as_slice())),
+					name => name.parse().expect("preset actions parse"),
+				};
+				Some((default_keys(keyboard, keys, &prefix)?, action))
+			});
+			map.over(layer(rows), Under::EditorKept);
 		}
+		map
 	}
 
-	/// `shortcut`'s actions in priority order (empty when unbound).
-	pub fn get(&self, shortcut: &Shortcut) -> &[Action] {
-		self.index.get(shortcut).map_or(&[], |&i| &self.binds[i].1)
+	/// Lays `layer` over the bindings: each of its entries replaces every
+	/// binding of its keys and of the sequences they start, and, when it
+	/// runs anything, of the chords that start it.
+	fn over(&mut self, mut layer: Layer, under: Under) {
+		let mut lower = std::mem::take(&mut self.binds);
+		if under == Under::EditorKept {
+			for (keys, actions) in &mut layer {
+				let Some((_, below)) = lower.iter().find(|(k, _)| k == keys) else {
+					continue;
+				};
+				let mut kept: Vec<Action> = below
+					.iter()
+					.filter(|a| {
+						matches!(a, Action::Code(_) | Action::Markdown(_)) && !actions.contains(a)
+					})
+					.cloned()
+					.collect();
+				kept.append(actions);
+				*actions = kept;
+			}
+		}
+		lower.retain(|(below, _)| {
+			!layer
+				.iter()
+				.any(|(keys, a)| takes(keys, !a.is_empty(), below))
+		});
+		layer.append(&mut lower);
+		self.binds = layer;
+		self.index = self
+			.binds
+			.iter()
+			.enumerate()
+			.map(|(i, (keys, _))| (keys.clone(), i))
+			.collect();
+		self.prefixes = self
+			.binds
+			.iter()
+			.filter(|(_, actions)| !actions.is_empty())
+			.flat_map(|(keys, _)| (1..keys.len()).map(|n| keys[..n].to_vec()))
+			.collect();
 	}
 
-	/// Every bound shortcut with its actions, in display order.
-	pub fn binds(&self) -> &[(Shortcut, Vec<Action>)] {
+	/// `keys`' actions in priority order (empty when unbound).
+	pub fn get(&self, keys: &[Shortcut]) -> &[Action] {
+		self.index.get(keys).map_or(&[], |&i| &self.binds[i].1)
+	}
+
+	/// Whether `keys` start a bound sequence, so a press of them waits for
+	/// the next key.
+	pub fn starts(&self, keys: &[Shortcut]) -> bool {
+		self.prefixes.contains(keys)
+	}
+
+	/// Every bound key with its actions, in display order.
+	pub fn binds(&self) -> &[(Vec<Shortcut>, Vec<Action>)] {
 		&self.binds
 	}
 
-	/// The shortcuts bound to `action`, the one to show first first.
-	pub fn keys<'a>(&'a self, action: &'a Action) -> impl Iterator<Item = &'a Shortcut> + 'a {
+	/// The keys bound to `action`, the ones to show first first.
+	pub fn keys<'a>(&'a self, action: &'a Action) -> impl Iterator<Item = &'a [Shortcut]> + 'a {
 		self
 			.binds
 			.iter()
 			.filter(move |(_, a)| a.contains(action))
-			.map(|(s, _)| s)
+			.map(|(keys, _)| keys.as_slice())
 	}
 }
 
-/// A [`DEFAULTS`] row's chord on `keyboard`; `None` where the row is the
-/// other keyboard's. `pc:` rows bind on PCs alone and name the physical
-/// keys as `keybinds` does there ([`keybind_keys`]: `ctrl` is the Ctrl
-/// key); `apple:` rows bind on Apple keyboards alone. The rest bind on
+/// [`Settings::keymap_prefix`] where it names one chord on `keyboard`, else
+/// the default, with a message in `errors`.
+fn prefix_spelled<'a>(
+	keyboard: Keyboard,
+	settings: &'a Settings,
+	errors: &mut Vec<String>,
+) -> &'a str {
+	let spelled = settings.keymap_prefix.as_str();
+	match keybind_keys(keyboard, spelled) {
+		Ok(keys) if keys.len() == 1 => return spelled,
+		Ok(_) => errors.push(format!("`keymap_prefix`: `{spelled}` is a sequence")),
+		Err(err) => errors.push(format!("`keymap_prefix`: {err}")),
+	}
+	DEFAULT_PREFIX
+}
+
+/// The prefix tmux's table follows on this host's keyboard
+/// ([`Settings::keymap_prefix`], or the default where that names no chord).
+pub fn prefix(settings: &Settings) -> Shortcut {
+	let spelled = prefix_spelled(Keyboard::HOST, settings, &mut Vec::new());
+	keybind_chord(Keyboard::HOST, spelled).expect("the prefix parses")
+}
+
+/// `keys` as `settings.json` spells them on this host's keyboard
+/// (`ctrl+b>%`).
+pub fn spelled(keys: &[Shortcut]) -> String {
+	keybind_name(Keyboard::HOST, keys)
+}
+
+/// Whether an entry of `keys` (running something: `runs`) takes the
+/// binding of `below` from a layer under it: its own keys, a sequence they
+/// start, or, when it runs something, a chord that starts it.
+fn takes(keys: &[Shortcut], runs: bool, below: &[Shortcut]) -> bool {
+	below.starts_with(keys) || (runs && keys.starts_with(below))
+}
+
+/// `rows` as one layer: the actions of the same keys gathered on the first
+/// row's entry, in order.
+fn layer(rows: impl Iterator<Item = (Vec<Shortcut>, Action)>) -> Layer {
+	let mut layer = Layer::new();
+	let mut index: HashMap<Vec<Shortcut>, usize> = HashMap::new();
+	for (keys, action) in rows {
+		let i = *index.entry(keys).or_insert_with_key(|keys| {
+			layer.push((keys.clone(), Vec::new()));
+			layer.len() - 1
+		});
+		let actions = &mut layer[i].1;
+		if !actions.contains(&action) {
+			actions.push(action);
+		}
+	}
+	layer
+}
+
+/// `keybinds` as a layer, with a message in `errors` for each entry or
+/// action left out: keys or names that do not parse, editor chords on a
+/// sequence (the views run them, a press at a time), and a chord bound
+/// beside sequences it starts.
+fn user_layer(
+	keyboard: Keyboard,
+	keybinds: &BTreeMap<String, Binding>,
+	errors: &mut Vec<String>,
+) -> Layer {
+	let mut layer = Layer::new();
+	let mut names: Vec<&str> = Vec::new();
+	for (spelled, binding) in keybinds {
+		let keys = match keybind_keys(keyboard, spelled) {
+			Ok(keys) => keys,
+			Err(err) => {
+				errors.push(format!("`{spelled}`: {err}"));
+				continue;
+			},
+		};
+		let actions = binding
+			.actions()
+			.iter()
+			.filter(|name| name.as_str() != "unbind")
+			.filter_map(|name| {
+				let action = name
+					.parse::<Action>()
+					.map_err(|err| errors.push(format!("`{spelled}`: {err}")))
+					.ok()?;
+				if keys.len() > 1 && matches!(action, Action::Code(_) | Action::Markdown(_)) {
+					errors.push(format!("`{spelled}`: `{name}` runs on one chord, not a sequence"));
+					return None;
+				}
+				Some(action)
+			})
+			.collect();
+		layer.push((keys, actions));
+		names.push(spelled);
+	}
+	let starts: Vec<bool> = layer
+		.iter()
+		.map(|(keys, actions)| {
+			!actions.is_empty()
+				&& layer
+					.iter()
+					.any(|(k, a)| !a.is_empty() && k.len() > keys.len() && k.starts_with(keys))
+		})
+		.collect();
+	let mut kept = Layer::new();
+	for ((entry, starts), spelled) in layer.into_iter().zip(starts).zip(names) {
+		if starts {
+			errors.push(format!("`{spelled}`: starts sequences, so it waits for their next key"));
+		} else {
+			kept.push(entry);
+		}
+	}
+	kept
+}
+
+/// The byte a terminal sends for `chord` when it is Ctrl and one key that
+/// has a control code (⌃A–⌃Z, ⌃Space, ⌃[ ⌃\ ⌃] ⌃^ ⌃_), as tmux's
+/// `send-prefix` does.
+const fn control(chord: &Shortcut) -> Option<u8> {
+	let m = chord.mods;
+	if !m.ctrl || m.alt || m.shift || m.meta {
+		return None;
+	}
+	match chord.key {
+		Key::Space => Some(0),
+		Key::Char(c @ 'a'..='z') => Some(c as u8 - b'a' + 1),
+		Key::Char(c @ ('[' | '\\' | ']' | '^' | '_')) => Some(c as u8 & 0x1f),
+		_ => None,
+	}
+}
+
+/// The chords of `keys`, `>`-joined (`ctrl+b>%`). A `>` is the `>` key
+/// where it starts the keys or a chord, or follows a `+` (`ctrl+b>>`,
+/// `ctrl+>`).
+fn split(keys: &str) -> Vec<&str> {
+	let mut chords = Vec::new();
+	let mut start = 0;
+	for (i, c) in keys.char_indices() {
+		let chord = &keys[start..i];
+		if c == '>' && !chord.is_empty() && !chord.ends_with('+') {
+			chords.push(chord);
+			start = i + 1;
+		}
+	}
+	chords.push(&keys[start..]);
+	chords
+}
+
+/// A [`DEFAULTS`] or preset row's keys on `keyboard`; `None` where the row
+/// is the other keyboard's. `prefix` stands for
+/// [`Settings::keymap_prefix`]. `pc:` rows bind on PCs alone and name the
+/// physical keys as `keybinds` does there ([`keybind_keys`]: `ctrl` is the
+/// Ctrl key); `apple:` rows bind on Apple keyboards alone. The rest bind on
 /// both: on PCs, whose hosts report Ctrl as `meta`, their ⌘ layer moves
 /// onto Ctrl+Shift (keeping its ⌥) and ⌃ onto Ctrl, so plain Ctrl chords
 /// stay the program's and the Windows key has no defaults.
-fn default_keys(keyboard: Keyboard, keys: &str) -> Option<Shortcut> {
+fn default_keys(keyboard: Keyboard, row: &str, prefix: &Shortcut) -> Option<Vec<Shortcut>> {
 	const PARSE: &str = "default shortcuts parse";
 	let pc = keyboard.is_pc();
-	if let Some(keys) = keys.strip_prefix("pc:") {
-		return pc.then(|| keybind_keys(keyboard, keys).expect(PARSE));
-	}
-	let apple = keys.strip_prefix("apple:");
-	if pc && apple.is_some() {
+	let (only_pc, keys) = match (row.strip_prefix("pc:"), row.strip_prefix("apple:")) {
+		(Some(keys), _) => (Some(true), keys),
+		(_, Some(keys)) => (Some(false), keys),
+		_ => (None, row),
+	};
+	if only_pc.is_some_and(|on| on != pc) {
 		return None;
 	}
-	let shortcut = apple.unwrap_or(keys).parse::<Shortcut>().expect(PARSE);
-	if !pc {
-		return Some(shortcut);
-	}
-	let Modifiers { shift, ctrl, alt, meta, right_alt } = shortcut.mods;
-	let mods = Modifiers { shift: shift || meta, ctrl: false, alt, meta: ctrl || meta, right_alt };
-	Some(Shortcut { mods, ..shortcut })
+	let chord = |spelled: &str| {
+		if spelled == "prefix" {
+			return prefix.clone();
+		}
+		if only_pc == Some(true) {
+			return keybind_chord(keyboard, spelled).expect(PARSE);
+		}
+		let shortcut = spelled.parse::<Shortcut>().expect(PARSE);
+		if !pc {
+			return shortcut;
+		}
+		let Modifiers { shift, ctrl, alt, meta, right_alt } = shortcut.mods;
+		let mods =
+			Modifiers { shift: shift || meta, ctrl: false, alt, meta: ctrl || meta, right_alt };
+		Shortcut { mods, ..shortcut }
+	};
+	Some(split(keys).into_iter().map(chord).collect())
 }
 
-/// The chord a `keybinds` entry's keys name on `keyboard`. On PCs `ctrl` is
-/// the Ctrl key and `cmd`/`super`/`meta` the Windows or Super key, as menu
+/// The keys a `keybinds` entry names on `keyboard`: chords `>`-joined
+/// ([`split`]), each read by [`keybind_chord`].
+fn keybind_keys(keyboard: Keyboard, keys: &str) -> Result<Vec<Shortcut>, ShortcutError> {
+	split(keys)
+		.into_iter()
+		.map(|chord| keybind_chord(keyboard, chord))
+		.collect()
+}
+
+/// The chord a `keybinds` chord names on `keyboard`. On PCs `ctrl` is the
+/// Ctrl key and `cmd`/`super`/`meta` the Windows or Super key, as menu
 /// accelerators name them; their hosts report the two the other way round.
-fn keybind_keys(keyboard: Keyboard, keys: &str) -> Result<Shortcut, ShortcutError> {
-	let shortcut = keys.parse::<Shortcut>()?;
+fn keybind_chord(keyboard: Keyboard, chord: &str) -> Result<Shortcut, ShortcutError> {
+	let shortcut = chord.parse::<Shortcut>()?;
 	Ok(Shortcut { mods: keyboard.physical(shortcut.mods), ..shortcut })
 }
 
-/// `shortcut` as `keybinds` spells it on `keyboard` ([`keybind_keys`] reads
-/// it back).
-fn keybind_name(keyboard: Keyboard, shortcut: &Shortcut) -> String {
-	let mods = keyboard.physical(shortcut.mods);
-	Shortcut { key: shortcut.key.clone(), mods }.to_string()
+/// `keys` as `keybinds` spells them on `keyboard` ([`keybind_keys`] reads
+/// them back).
+fn keybind_name(keyboard: Keyboard, keys: &[Shortcut]) -> String {
+	let chords: Vec<String> = keys
+		.iter()
+		.map(|chord| {
+			let mods = keyboard.physical(chord.mods);
+			Shortcut { key: chord.key.clone(), mods }.to_string()
+		})
+		.collect();
+	chords.join(">")
 }
 
-/// How `shortcut` reads on this host's keyboard, as keycaps: macOS's glyphs
-/// on Apple keyboards (`⌃`, `⇧`, `T`), the key names on PCs (`Ctrl`,
-/// `Shift`, `T`).
-pub fn caps(shortcut: &Shortcut) -> Vec<&'static str> {
-	caps_on(Keyboard::HOST, shortcut)
+/// How `keys` read on this host's keyboard, as keycaps: each chord's
+/// ([`chord_caps`]: `⌃`, `⇧`, `T` on Apple keyboards, `Ctrl`, `Shift`, `T`
+/// on PCs), [`Kbds::THEN`] between a sequence's chords.
+pub fn caps(keys: &[Shortcut]) -> Vec<&'static str> {
+	caps_on(Keyboard::HOST, keys)
+}
+
+/// [`caps`] on `keyboard`.
+fn caps_on(keyboard: Keyboard, keys: &[Shortcut]) -> Vec<&'static str> {
+	let mut caps = Vec::new();
+	for (i, chord) in keys.iter().enumerate() {
+		if i > 0 {
+			caps.push(Kbds::THEN);
+		}
+		caps.extend(chord_caps(keyboard, chord));
+	}
+	caps
 }
 
 /// `shortcut` as keycaps on `keyboard`: macOS's glyphs in its order on
 /// Apple keyboards ([`Shortcut::caps`]: `⌃`, `⇧`, `T`); on PCs the modifiers
 /// by name in Windows' order, Ctrl for `meta` and Win (Linux: Super) for
 /// `ctrl`, and named keys by name (`Ctrl`, `Shift`, `Enter`).
-fn caps_on(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<&'static str> {
+fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<&'static str> {
 	let mut caps = shortcut.caps();
 	if !keyboard.is_pc() {
 		return caps;
@@ -664,21 +920,28 @@ const fn pc_key(key: &Key) -> Option<&'static str> {
 	})
 }
 
-/// The keycaps of the chord shown for `action` (the keymap's first), empty
+/// The keycaps of the keys shown for `action` (the keymap's first), empty
 /// when no key runs it.
 pub fn shown_caps(action: &Action) -> Vec<&'static str> {
 	let keymap = current();
 	keymap.keys(action).next().map(caps).unwrap_or_default()
 }
 
-/// Keycaps ([`caps`]) as one label: run together on Apple keyboards
-/// (`⌃⇧T`), `+`-joined on PCs (`Ctrl+Shift+T`).
+/// Keycaps ([`caps`]) as one label: each chord run together on Apple
+/// keyboards (`⌃⇧T`), `+`-joined on PCs (`Ctrl+Shift+T`), a sequence's
+/// chords spaced (`⌃B %`).
 pub fn label(caps: &[&str]) -> String {
-	if Keyboard::HOST.is_pc() {
-		caps.join("+")
-	} else {
-		caps.concat()
-	}
+	let chords: Vec<String> = caps
+		.split(|&cap| cap == Kbds::THEN)
+		.map(|chord| {
+			if Keyboard::HOST.is_pc() {
+				chord.join("+")
+			} else {
+				chord.concat()
+			}
+		})
+		.collect();
+	chords.join(" ")
 }
 
 /// [`shown_caps`] as one [`label`]; empty when no key runs `action`.
@@ -688,7 +951,8 @@ pub fn shown_label(action: &Action) -> String {
 
 thread_local! {
 	/// The keymap in effect on this (the UI) thread.
-	static CURRENT: RefCell<Rc<Keymap>> = RefCell::new(Rc::new(Keymap::defaults()));
+	static CURRENT: RefCell<Rc<Keymap>> =
+		RefCell::new(Rc::new(Keymap::defaults(&Settings::default())));
 }
 
 /// The keymap in effect.
@@ -696,65 +960,79 @@ pub fn current() -> Rc<Keymap> {
 	CURRENT.with(|k| Rc::clone(&k.borrow()))
 }
 
-/// Puts the defaults with `keybinds` over them in effect; returns the
-/// entries that do not parse ([`Keymap::new`]).
-pub fn apply(keybinds: &BTreeMap<String, Binding>) -> Vec<String> {
-	let (keymap, errors) = Keymap::new(keybinds);
+/// Puts the defaults with `settings`' preset and `keybinds` over them in
+/// effect; returns the entries that do not parse or were left out
+/// ([`Keymap::new`]).
+pub fn apply(settings: &Settings) -> Vec<String> {
+	let (keymap, errors) = Keymap::new(settings);
 	CURRENT.with(|k| *k.borrow_mut() = Rc::new(keymap));
 	errors
 }
 
-/// Binds `shortcut` to `action` alone in `keybinds`, as recording it on the
-/// preferences page does; returns what else its keys ran, now unbound
-/// from them.
-pub fn bind(
-	keybinds: &mut BTreeMap<String, Binding>,
-	shortcut: &Shortcut,
-	action: &Action,
-) -> Vec<Action> {
-	let before = Keymap::new(keybinds).0.get(shortcut).to_vec();
-	rebind(keybinds, shortcut, vec![action.clone()]);
-	before.into_iter().filter(|a| a != action).collect()
-}
-
-/// Takes `action` off `shortcut` in `keybinds`; its keys keep running
-/// whatever else they did.
-pub fn unbind(keybinds: &mut BTreeMap<String, Binding>, shortcut: &Shortcut, action: &Action) {
-	let mut actions = Keymap::new(keybinds).0.get(shortcut).to_vec();
-	actions.retain(|a| a != action);
-	rebind(keybinds, shortcut, actions);
-}
-
-/// Gives `action` its default shortcuts back in `keybinds` and takes it
-/// off every other: a default shortcut of it bound to something else
-/// since runs its defaults again.
-pub fn reset(keybinds: &mut BTreeMap<String, Binding>, action: &Action) {
-	let defaults = Keymap::defaults();
-	let current = Keymap::new(keybinds).0;
-	let mut touched: Vec<&Shortcut> = Vec::new();
-	for (shortcut, _) in current.binds().iter().chain(defaults.binds()) {
-		let differs =
-			current.get(shortcut).contains(action) != defaults.get(shortcut).contains(action);
-		if differs && !touched.contains(&shortcut) {
-			touched.push(shortcut);
+/// Binds `keys` to `action` alone in `settings`' `keybinds`, as recording
+/// them on the preferences page does; returns what else they ran, and what
+/// the sequences they start or the chord starting them ran, now unbound.
+pub fn bind(settings: &mut Settings, keys: &[Shortcut], action: &Action) -> Vec<Action> {
+	let now = Keymap::new(settings).0;
+	let mut taken: Vec<Action> = Vec::new();
+	for (other, actions) in now.binds() {
+		if takes(keys, true, other) {
+			for a in actions {
+				if a != action && !taken.contains(a) {
+					taken.push(a.clone());
+				}
+			}
 		}
 	}
-	for shortcut in touched {
-		let mut actions = defaults.get(shortcut).to_vec();
+	rebind(settings, keys, vec![action.clone()]);
+	taken
+}
+
+/// Takes `action` off `keys` in `settings`' `keybinds`; they keep running
+/// whatever else they did.
+pub fn unbind(settings: &mut Settings, keys: &[Shortcut], action: &Action) {
+	let mut actions = Keymap::new(settings).0.get(keys).to_vec();
+	actions.retain(|a| a != action);
+	rebind(settings, keys, actions);
+}
+
+/// Gives `action` its default keys (the preset's, where it has them) back
+/// in `settings`' `keybinds` and takes it off every other: a default key of
+/// it bound to something else since runs its defaults again.
+pub fn reset(settings: &mut Settings, action: &Action) {
+	let defaults = Keymap::defaults(settings);
+	let current = Keymap::new(settings).0;
+	let mut touched: Vec<&[Shortcut]> = Vec::new();
+	for (keys, _) in current.binds().iter().chain(defaults.binds()) {
+		let differs = current.get(keys).contains(action) != defaults.get(keys).contains(action);
+		if differs && !touched.contains(&keys.as_slice()) {
+			touched.push(keys);
+		}
+	}
+	for keys in touched {
+		let mut actions = defaults.get(keys).to_vec();
 		if !actions.contains(action) {
-			actions = current.get(shortcut).to_vec();
+			actions = current.get(keys).to_vec();
 			actions.retain(|a| a != action);
 		}
-		rebind(keybinds, shortcut, actions);
+		rebind(settings, keys, actions);
 	}
 }
 
-/// Makes `shortcut` run `actions` in priority order (none: nothing, so its
-/// keys reach the view or program) in `keybinds`: its entry, however
-/// spelled, is replaced, or dropped where the defaults run just that.
-fn rebind(keybinds: &mut BTreeMap<String, Binding>, shortcut: &Shortcut, actions: Vec<Action>) {
-	keybinds.retain(|keys, _| keybind_keys(Keyboard::HOST, keys).ok().as_ref() != Some(shortcut));
-	if Keymap::defaults().get(shortcut) == actions.as_slice() {
+/// Makes `keys` run `actions` in priority order (none: nothing, so they
+/// reach the view or program) in `settings`' `keybinds`: their entry,
+/// however spelled, is replaced, along with, when they run anything, the
+/// entries they take ([`takes`]); it is dropped where the layers under it
+/// run just that.
+fn rebind(settings: &mut Settings, keys: &[Shortcut], actions: Vec<Action>) {
+	let host = Keyboard::HOST;
+	let runs = !actions.is_empty();
+	settings.keybinds.retain(|spelled, _| {
+		keybind_keys(host, spelled)
+			.ok()
+			.is_none_or(|other| other != keys && !(runs && takes(keys, true, &other)))
+	});
+	if Keymap::new(settings).0.get(keys) == actions.as_slice() {
 		return;
 	}
 	let mut names: Vec<String> = actions.iter().map(ToString::to_string).collect();
@@ -762,7 +1040,7 @@ fn rebind(keybinds: &mut BTreeMap<String, Binding>, shortcut: &Shortcut, actions
 		1 => Binding::One(names.remove(0)),
 		_ => Binding::Many(names),
 	};
-	keybinds.insert(keybind_name(Keyboard::HOST, shortcut), binding);
+	settings.keybinds.insert(keybind_name(host, keys), binding);
 }
 
 #[cfg(test)]
@@ -770,16 +1048,18 @@ mod tests {
 	use stencil_ui::{KeyPress, Physical};
 
 	use super::*;
+	use crate::settings::KeymapPreset;
 
-	fn keys(s: &str) -> Shortcut {
-		s.parse().expect(s)
+	fn keys(s: &str) -> Vec<Shortcut> {
+		split(s).into_iter().map(|c| c.parse().expect(s)).collect()
 	}
 
-	fn user(entries: &[(&str, Binding)]) -> BTreeMap<String, Binding> {
-		entries
+	fn user(entries: &[(&str, Binding)]) -> Settings {
+		let keybinds = entries
 			.iter()
 			.map(|(k, b)| ((*k).to_owned(), b.clone()))
-			.collect()
+			.collect();
+		Settings { keybinds, ..Settings::default() }
 	}
 
 	fn one(name: &str) -> Binding {
@@ -788,7 +1068,7 @@ mod tests {
 
 	#[test]
 	fn every_default_names_an_action_and_every_action_prints_its_name() {
-		let (map, errors) = Keymap::on(Keyboard::Apple, &BTreeMap::new());
+		let (map, errors) = Keymap::on(Keyboard::Apple, &Settings::default());
 		assert!(errors.is_empty());
 		for (_, actions) in map.binds() {
 			for action in actions {
@@ -803,8 +1083,8 @@ mod tests {
 	/// The first default action of `press` on an Apple keyboard, through
 	/// its chords in order.
 	fn first_of(press: &KeyPress) -> Option<Action> {
-		let (map, _) = Keymap::on(Keyboard::Apple, &BTreeMap::new());
-		Shortcut::pressed(press).find_map(|chord| map.get(&chord).first().cloned())
+		let (map, _) = Keymap::on(Keyboard::Apple, &Settings::default());
+		Shortcut::pressed(press).find_map(|chord| map.get(&[chord]).first().cloned())
 	}
 
 	/// A US keyboard's press of `key` (a character as typed, Shift applied)
@@ -835,7 +1115,7 @@ mod tests {
 	fn pc(map: &Keymap, key: Key, shift: bool, ctrl: bool, alt: bool, win: bool) -> Option<Action> {
 		let press = us_press(key, Modifiers { shift, ctrl: win, alt, meta: ctrl, right_alt: false });
 		Shortcut::pressed(&press).find_map(|chord| {
-			let actions = map.get(&chord);
+			let actions = map.get(&[chord]);
 			actions
 				.iter()
 				.find(|a| !matches!(a, Action::Code(_) | Action::Markdown(_)))
@@ -935,7 +1215,7 @@ mod tests {
 
 	#[test]
 	fn pc_ctrl_chords_reach_programs_and_ctrl_shift_runs_tern() {
-		let (map, errors) = Keymap::on(Keyboard::Windows, &BTreeMap::new());
+		let (map, errors) = Keymap::on(Keyboard::Windows, &Settings::default());
 		assert!(errors.is_empty(), "{errors:?}");
 		let ctrl = |key| pc(&map, key, false, true, false, false);
 		let ctrl_shift = |key| pc(&map, key, true, true, false, false);
@@ -977,10 +1257,10 @@ mod tests {
 
 	#[test]
 	fn pc_chords_show_as_pc_keys() {
-		let (map, _) = Keymap::on(Keyboard::Windows, &BTreeMap::new());
+		let (map, _) = Keymap::on(Keyboard::Windows, &Settings::default());
 		let shown = |action: Action| {
-			let first = map.keys(&action).next().cloned();
-			first.map(|s| caps_on(Keyboard::Windows, &s))
+			let first = map.keys(&action).next();
+			first.map(|keys| caps_on(Keyboard::Windows, keys))
 		};
 		assert_eq!(shown(Action::Run(Command::NewTab)), Some(vec!["Ctrl", "Shift", "T"]));
 		assert_eq!(shown(Action::Run(Command::SplitRight)), Some(vec!["Ctrl", "Shift", "Enter"]));
@@ -992,7 +1272,7 @@ mod tests {
 
 	#[test]
 	fn shared_keys_list_their_actions_in_priority_order() {
-		let (map, _) = Keymap::on(Keyboard::Apple, &BTreeMap::new());
+		let (map, _) = Keymap::on(Keyboard::Apple, &Settings::default());
 		assert_eq!(map.get(&keys("cmd+d")), [
 			Action::Code(CodeChord::AddNext),
 			Action::Markdown(MarkdownChord::Duplicate),
@@ -1024,8 +1304,12 @@ mod tests {
 		assert_eq!(map.get(&keys("ctrl+shift+t")), []);
 		assert_eq!(map.get(&keys("cmd+t")), []);
 		let split = Action::Run(Command::SplitRight);
-		assert_eq!(map.keys(&split).next(), Some(&keys("cmd+d")), "the user's chord shows first");
-		assert!(map.keys(&split).any(|k| *k == keys("ctrl+shift+enter")), "other defaults stay");
+		assert_eq!(
+			map.keys(&split).next(),
+			Some(keys("cmd+d").as_slice()),
+			"the user's chord shows first"
+		);
+		assert!(map.keys(&split).any(|k| k == keys("ctrl+shift+enter")), "other defaults stay");
 		assert_eq!(map.keys(&Action::Run(Command::NewTab)).count(), 0);
 	}
 
@@ -1049,11 +1333,11 @@ mod tests {
 	fn edits_write_only_what_differs_from_the_defaults_and_reset_undoes_them() {
 		let split = Action::Run(Command::SplitRight);
 		let new_tab = Action::Run(Command::NewTab);
-		let mut binds = BTreeMap::new();
+		let mut settings = Settings::default();
 		// Off a shared key: the editor's chords keep it.
-		unbind(&mut binds, &keys("cmd+d"), &split);
+		unbind(&mut settings, &keys("cmd+d"), &split);
 		assert_eq!(
-			binds.get("cmd+d"),
+			settings.keybinds.get("cmd+d"),
 			Some(&Binding::Many(vec![
 				"editor.add_next_occurrence".to_owned(),
 				"markdown.duplicate_block".to_owned()
@@ -1061,21 +1345,23 @@ mod tests {
 		);
 		// Recording takes the keys over and says from what.
 		assert_eq!(
-			bind(&mut binds, &keys("ctrl+shift+enter"), &new_tab),
+			bind(&mut settings, &keys("ctrl+shift+enter"), &new_tab),
 			std::slice::from_ref(&split)
 		);
-		assert_eq!(binds.get("ctrl+shift+enter"), Some(&one("new_tab")));
-		let map = Keymap::new(&binds).0;
+		assert_eq!(settings.keybinds.get("ctrl+shift+enter"), Some(&one("new_tab")));
+		let map = Keymap::new(&settings).0;
 		assert_eq!(map.keys(&split).count(), 0);
 		// Put back by hand, a default key's entry goes: spelling does not matter.
-		binds.insert("Shift+Cmd+T".to_owned(), one("new_tab"));
-		unbind(&mut binds, &keys("shift+cmd+t"), &new_tab);
-		bind(&mut binds, &keys("shift+cmd+t"), &Action::Run(Command::NewShellBlock));
-		assert!(!binds.contains_key("Shift+Cmd+T"));
-		assert!(!binds.contains_key("shift+cmd+t"));
-		reset(&mut binds, &split);
-		reset(&mut binds, &new_tab);
-		assert!(binds.is_empty(), "{binds:?}");
+		settings
+			.keybinds
+			.insert("Shift+Cmd+T".to_owned(), one("new_tab"));
+		unbind(&mut settings, &keys("shift+cmd+t"), &new_tab);
+		bind(&mut settings, &keys("shift+cmd+t"), &Action::Run(Command::NewShellBlock));
+		assert!(!settings.keybinds.contains_key("Shift+Cmd+T"));
+		assert!(!settings.keybinds.contains_key("shift+cmd+t"));
+		reset(&mut settings, &split);
+		reset(&mut settings, &new_tab);
+		assert!(settings.keybinds.is_empty(), "{:?}", settings.keybinds);
 	}
 
 	/// Where focus is, as far as which defaults apply goes.
@@ -1149,8 +1435,8 @@ mod tests {
 
 	#[test]
 	fn every_action_a_mac_key_runs_shows_a_pc_chord_that_runs_it() {
-		let (apple, _) = Keymap::on(Keyboard::Apple, &BTreeMap::new());
-		let (map, errors) = Keymap::on(Keyboard::Windows, &BTreeMap::new());
+		let (apple, _) = Keymap::on(Keyboard::Apple, &Settings::default());
+		let (map, errors) = Keymap::on(Keyboard::Windows, &Settings::default());
 		assert!(errors.is_empty(), "{errors:?}");
 		let on_mac = |action: &Action| apple.binds().iter().any(|(_, a)| runs(a, action));
 		for (_, actions) in apple.binds() {
@@ -1167,14 +1453,14 @@ mod tests {
 
 	#[test]
 	fn pc_chords_of_their_own_follow_windows_terminal_vs_code_and_kitty() {
-		let (map, _) = Keymap::on(Keyboard::Windows, &BTreeMap::new());
+		let (map, _) = Keymap::on(Keyboard::Windows, &Settings::default());
 		let get = |keys: &str| {
 			map.get(&keybind_keys(Keyboard::Windows, keys).expect(keys))
 				.to_vec()
 		};
 		let ctrl = |key| pc(&map, key, false, true, false, false);
 		let ctrl_shift = |key| pc(&map, key, true, true, false, false);
-		let f = |name: &str| keys(name).key;
+		let f = |name: &str| keys(name).remove(0).key;
 		assert_eq!(ctrl(Key::Char(',')), run(Command::Preferences));
 		assert_eq!(ctrl_shift(Key::Char('K')), run(Command::Clear));
 		assert_eq!(pc(&map, f("f4"), false, false, true, false), run(Command::Quit));
@@ -1223,5 +1509,162 @@ mod tests {
 		assert!("text:\\x1".parse::<Action>().is_err());
 		assert_eq!("goto_tab:10".parse(), Ok(Action::Tab(9)));
 		assert!("goto_tab:0".parse::<Action>().is_err());
+	}
+
+	fn preset(preset: KeymapPreset, prefix: &str) -> Settings {
+		Settings { keymap: preset, keymap_prefix: prefix.to_owned(), ..Settings::default() }
+	}
+
+	#[test]
+	fn sequences_spell_and_read_back_with_the_greater_than_key() {
+		assert_eq!(split("ctrl+b>%"), ["ctrl+b", "%"]);
+		assert_eq!(split("ctrl+b>>"), ["ctrl+b", ">"]);
+		assert_eq!(split("ctrl+>"), ["ctrl+>"]);
+		assert_eq!(split(">"), [">"]);
+		assert_eq!(split("ctrl+b>"), ["ctrl+b", ""]);
+		assert!(keybind_keys(Keyboard::Apple, "ctrl+b>").is_err(), "a sequence needs its last key");
+		for spelled in ["ctrl+b>%", "ctrl+b>>", "ctrl+a>shift+e", "ctrl+space>plus"] {
+			let keys = keybind_keys(Keyboard::Windows, spelled).expect(spelled);
+			assert_eq!(keybind_name(Keyboard::Windows, &keys), spelled);
+		}
+		assert_eq!(caps_on(Keyboard::Apple, &keys("ctrl+b>%")), ["⌃", "B", Kbds::THEN, "%"]);
+	}
+
+	#[test]
+	fn every_preset_parses_on_both_keyboards_and_never_binds_a_prefix() {
+		for keyboard in [Keyboard::Apple, Keyboard::Windows, Keyboard::Linux] {
+			for p in KeymapPreset::ALL {
+				let (map, errors) = Keymap::on(keyboard, &preset(p, DEFAULT_PREFIX));
+				assert!(errors.is_empty(), "{p:?}: {errors:?}");
+				for (keys, actions) in map.binds() {
+					assert!(
+						actions.is_empty() || !map.starts(keys),
+						"{p:?} on {keyboard:?}: {keys:?} both runs {actions:?} and starts sequences"
+					);
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn a_preset_takes_its_keys_and_leaves_the_editors_chords_ahead() {
+		let kitty = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Kitty, DEFAULT_PREFIX)).0;
+		assert_eq!(kitty.get(&keys("cmd+w")), [Action::Run(Command::CloseTab)]);
+		// Inline code blocks still leave on ⌘↵.
+		assert_eq!(kitty.get(&keys("cmd+enter")), [
+			Action::Code(CodeChord::Leave),
+			Action::Run(Command::SplitRight)
+		]);
+		assert_eq!(
+			kitty.keys(&Action::Run(Command::ClosePane)).next(),
+			Some(keys("ctrl+shift+w").as_slice())
+		);
+		// Keys kitty leaves alone keep Tern's: ⌘D still splits.
+		assert!(
+			kitty
+				.get(&keys("cmd+d"))
+				.contains(&Action::Run(Command::SplitRight))
+		);
+		let ghostty = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Ghostty, DEFAULT_PREFIX)).0;
+		assert_eq!(ghostty.get(&keys("cmd+k")), [Action::Run(Command::Clear)]);
+		assert_eq!(ghostty.get(&keys("cmd+digit_9")), [Action::LastTab]);
+		assert_eq!(ghostty.get(&keys("cmd+d")), [
+			Action::Code(CodeChord::AddNext),
+			Action::Markdown(MarkdownChord::Duplicate),
+			Action::Run(Command::SplitRight),
+		]);
+		// cmux over Ghostty: ⌘N is a workspace (tab), ⌘K still clears.
+		let cmux = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Cmux, DEFAULT_PREFIX)).0;
+		assert_eq!(cmux.get(&keys("cmd+n")), [Action::Run(Command::NewTab)]);
+		assert_eq!(cmux.get(&keys("cmd+k")), [Action::Run(Command::Clear)]);
+		// Ghostty's Linux keys on PCs, not its macOS ones moved to Ctrl+Shift.
+		let linux = Keymap::on(Keyboard::Linux, &preset(KeymapPreset::Ghostty, DEFAULT_PREFIX)).0;
+		let get = |spelled: &str| {
+			linux
+				.get(&keybind_keys(Keyboard::Linux, spelled).expect(spelled))
+				.to_vec()
+		};
+		assert_eq!(get("ctrl+shift+o"), [Action::Run(Command::SplitRight)]);
+		assert_eq!(get("ctrl+shift+e"), [Action::Run(Command::SplitDown)]);
+		assert_eq!(get("alt+9"), [Action::LastTab]);
+	}
+
+	#[test]
+	fn tmux_binds_its_table_behind_the_prefix_it_is_given() {
+		let map = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Tmux, "ctrl+a")).0;
+		assert!(map.starts(&keys("ctrl+a")));
+		assert!(!map.starts(&keys("ctrl+b")));
+		assert_eq!(map.get(&keys("ctrl+a>%")), [Action::Run(Command::SplitRight)]);
+		assert_eq!(map.get(&keys("ctrl+a>0")), [Action::Tab(0)]);
+		assert_eq!(map.get(&keys("ctrl+a>ctrl+a")), [Action::Send(Rc::from(b"\x01".as_slice()))]);
+		assert_eq!(
+			map.keys(&Action::Run(Command::NewTab)).next(),
+			Some(keys("ctrl+a>c").as_slice()),
+			"the preset's keys show first"
+		);
+		// Tern's own keys stay beside it.
+		assert!(
+			map.get(&keys("cmd+t"))
+				.contains(&Action::Run(Command::NewTab))
+		);
+		// A prefix without a control byte has no send-prefix; a bad one falls
+		// back to ⌃B and says so.
+		let alt = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Tmux, "alt+a")).0;
+		assert!(alt.starts(&keys("alt+a")));
+		assert_eq!(alt.get(&keys("alt+a>alt+a")), []);
+		let (bad, errors) = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Tmux, "ctrl+b>c"));
+		assert!(bad.starts(&keys("ctrl+b")));
+		assert_eq!(errors, ["`keymap_prefix`: `ctrl+b>c` is a sequence"]);
+		// On PCs the prefix is spelled as keybinds are: Ctrl is the Ctrl key.
+		let pc = Keymap::on(Keyboard::Windows, &preset(KeymapPreset::Tmux, "ctrl+a")).0;
+		assert_eq!(pc.get(&keybind_keys(Keyboard::Windows, "ctrl+a>%").expect("parses")), [
+			Action::Run(Command::SplitRight)
+		]);
+	}
+
+	#[test]
+	fn user_sequences_and_chords_take_each_others_keys() {
+		let mut settings = preset(KeymapPreset::Tmux, DEFAULT_PREFIX);
+		settings.keybinds = user(&[
+			("ctrl+b", one("palette")),
+			("cmd+d>x", one("close_pane")),
+			("ctrl+k>c", one("editor.toggle_comment")),
+			("ctrl+g", one("find")),
+			("ctrl+g>g", one("goto_directory")),
+		])
+		.keybinds;
+		let (map, errors) = Keymap::on(Keyboard::Apple, &settings);
+		assert_eq!(errors, [
+			"`ctrl+k>c`: `editor.toggle_comment` runs on one chord, not a sequence",
+			"`ctrl+g`: starts sequences, so it waits for their next key",
+		]);
+		// The user's ⌃B takes the prefix back from tmux's table.
+		assert_eq!(map.get(&keys("ctrl+b")), [Action::Palette]);
+		assert!(!map.starts(&keys("ctrl+b")));
+		assert_eq!(map.get(&keys("ctrl+b>c")), []);
+		// A sequence takes the chord that starts it, the editor's too.
+		assert!(map.starts(&keys("cmd+d")));
+		assert_eq!(map.get(&keys("cmd+d")), []);
+		assert_eq!(map.get(&keys("ctrl+g>g")), [Action::Run(Command::GotoDirectory)]);
+	}
+
+	#[test]
+	fn recording_over_a_prefix_says_what_it_took_and_reset_gives_it_back() {
+		let mut settings = preset(KeymapPreset::Tmux, DEFAULT_PREFIX);
+		let new_tab = Action::Run(Command::NewTab);
+		let taken = bind(&mut settings, &keys("ctrl+b"), &Action::Palette);
+		assert!(taken.contains(&new_tab) && taken.contains(&Action::Run(Command::SplitRight)));
+		assert_eq!(settings.keybinds.get("ctrl+b"), Some(&one("palette")));
+		reset(&mut settings, &new_tab);
+		assert!(settings.keybinds.is_empty(), "{:?}", settings.keybinds);
+		assert_eq!(Keymap::new(&settings).0.get(&keys("ctrl+b>c")), [new_tab]);
+		// A recorded sequence over a default chord takes the chord.
+		let split = Action::Run(Command::SplitRight);
+		assert_eq!(bind(&mut settings, &keys("cmd+d>d"), &split), [
+			Action::Code(CodeChord::AddNext),
+			Action::Markdown(MarkdownChord::Duplicate),
+		]);
+		assert_eq!(settings.keybinds.get("cmd+d>d"), Some(&one("split_right")));
+		assert!(Keymap::new(&settings).0.starts(&keys("cmd+d")));
 	}
 }

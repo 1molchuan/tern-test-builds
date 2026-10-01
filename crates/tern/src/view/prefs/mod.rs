@@ -150,9 +150,10 @@ impl kit::Page for Page {
 				"How programs and the shell's prompt draw, and the profile Tern is built with."
 			},
 			Self::Keyboard => {
-				"Every command and its shortcuts, the ⌃⇧ chord and the macOS one where both work. \
-				 Hover a row: + records a shortcut, × on a chord removes it. Search finds a command by \
-				 name or by its keys."
+				"Every command and its shortcuts: Tern's, or another terminal's over them. Hover a \
+				 row: + records a shortcut (keys typed one after another make a sequence, like a \
+				 prefix then a key), × on a chord removes it. Search finds a command by name or by its \
+				 keys."
 			},
 			Self::Sessions => {
 				"A session daemon owns every program, so closing a window only disconnects it. It \
@@ -230,9 +231,19 @@ impl PrefsApp for Tern {
 			.seen
 			.as_ref()
 			.is_some_and(|seen| delay(seen) != delay(&self.session.settings));
+		// A new preset or prefix changes every Keyboard row.
+		let keymap = |s: &Settings| (s.keymap, s.keymap_prefix.clone());
+		let keys = self
+			.prefs
+			.seen
+			.as_ref()
+			.is_some_and(|seen| keymap(seen) != keymap(&self.session.settings));
 		seen(self);
 		self.session.save_settings();
-		if rows {
+		if keys {
+			super::keys::apply(self);
+		}
+		if rows || keys {
 			kit::refresh(self);
 		}
 	}

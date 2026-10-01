@@ -58,7 +58,7 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-row.pf-key{min-height:44px;padding:8px 16px}
 .pf-row.pf-key .pf-lbl .t{font-weight:400}
 .pf-row.pf-key .pf-lbl .h{margin-top:0;font-size:12px}
-.pf-row.pf-key .pf-ctl{gap:10px}
+.pf-row.pf-key .pf-ctl{flex:0 1 auto;max-width:100%;min-width:0;flex-wrap:wrap;justify-content:flex-end;gap:6px 10px}
 .pf-row.pf-key .pf-reset{width:20px;height:20px;padding:0;display:grid;place-items:center}
 .pf-row.pf-key .pf-reset .ico{width:12px;height:12px}
 /* each chord: its × on hover; the + recorder after the chords, then listening in place */

@@ -1390,6 +1390,13 @@ impl Session {
 		}
 	}
 
+	/// Activates the current space's last tab (cmux's ⌘9).
+	pub fn select_last_space_tab(&mut self) {
+		if let Some(&index) = self.space_tabs(self.space).last() {
+			self.select_tab(index);
+		}
+	}
+
 	/// Where the active tab sits among the current space's tabs, with them.
 	fn space_position(&self) -> (Vec<usize>, Option<usize>) {
 		let tabs = self.space_tabs(self.space);

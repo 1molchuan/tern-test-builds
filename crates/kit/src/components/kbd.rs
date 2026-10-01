@@ -30,7 +30,9 @@ impl<A: 'static> Component<A> for Kbd {
 	}
 }
 
-/// A key chord: `<span class="kbds"><span class="kbd">⌘</span>…</span>`.
+/// A key chord: `<span class="kbds"><span class="kbd">⌘</span>…</span>`,
+/// or a sequence of them, [`Kbds::THEN`] between chords
+/// (`<span class="kbd-then">›</span>`).
 #[derive(Clone, Debug, Default)]
 pub struct Kbds {
 	/// The keys in order.
@@ -38,6 +40,9 @@ pub struct Kbds {
 }
 
 impl Kbds {
+	/// Stands between the chords of a sequence (⌃B, then %) among the keys.
+	pub const THEN: &str = "›";
+
 	/// Sets the keys in order.
 	#[must_use]
 	pub fn keys(mut self, keys: &[&str]) -> Self {
@@ -53,7 +58,14 @@ impl<A: 'static> Component<A> for Kbds {
 		let root = ui.create(Tag::Span);
 		ui.add_class(root, "kbds");
 		for key in self.keys {
-			Component::<A>::mount(Kbd { key }, ui, root);
+			if key == Self::THEN {
+				let then = ui.create(Tag::Span);
+				ui.add_class(then, "kbd-then");
+				ui.append_text(then, Self::THEN);
+				ui.append(root, then);
+			} else {
+				Component::<A>::mount(Kbd { key }, ui, root);
+			}
 		}
 		ui.append(parent, root);
 		root

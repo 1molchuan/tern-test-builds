@@ -157,13 +157,16 @@ const fn update_item(_app: &Tern) -> Option<Action> {
 }
 
 /// Menu item `item` with `command`'s first chord in the keymap, when it has
-/// one a menu can show.
+/// one a menu can show (a single chord: menus show no sequences).
 fn with_keys(item: Action, command: Command) -> Action {
 	let keymap = super::keymap::current();
 	let accelerator = keymap
 		.keys(&super::keymap::Action::Run(command))
-		.next()
-		.and_then(|keys| keys.to_string().parse::<Accelerator>().ok());
+		.find_map(|keys| match keys {
+			[chord] => Some(chord),
+			_ => None,
+		})
+		.and_then(|chord| chord.to_string().parse::<Accelerator>().ok());
 	match accelerator {
 		Some(accelerator) => item.accelerator(accelerator),
 		None => item,

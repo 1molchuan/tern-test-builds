@@ -180,6 +180,8 @@ pub struct Tern {
 	pub find:           find::Find,
 	/// The open context menu or rename field.
 	pub menus:          menus::Menus,
+	/// The key sequence under way (tmux's prefix, then a key).
+	pub sequence:       keys::Sequence,
 	/// ⌘Q or the window asked to quit.
 	pub quit:           bool,
 	/// The running world command's real-time state.
@@ -297,6 +299,7 @@ impl Tern {
 			palette: palette::Palette::default(),
 			find: find::Find::default(),
 			menus: menus::Menus::default(),
+			sequence: keys::Sequence::default(),
 			quit: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			script: world::Script::default(),

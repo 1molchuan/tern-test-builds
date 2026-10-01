@@ -33,6 +33,7 @@ html.review .mode-seg .mthumb{transform:translateX(100%)}
 .search-trigger .lbl{flex:1;text-align:left;white-space:nowrap}
 .kbd{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;border-radius:5px;font:500 11px/1 var(--mono);color:var(--t2);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2),inset 0 -1px 0 var(--l1)}
 .kbds{display:inline-flex;gap:3px}
+.kbd-then{display:inline-flex;align-items:center;font:500 11px/1 var(--mono);color:var(--t4)}
 .presence{display:flex;align-items:center;margin:0 10px 0 14px}
 .pav{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font:500 10.5px/1 var(--sans);color:#fff;box-shadow:0 0 0 2px var(--page);margin-left:-6px;position:relative}
 .pav:first-child{margin-left:0}

@@ -422,6 +422,69 @@ impl<'de> Deserialize<'de> for Layout {
 	}
 }
 
+/// Another terminal's default shortcuts, laid over Tern's (`view::keymap`).
+///
+/// A preset's chords take their keys from Tern's defaults, which keep
+/// every other key, so Tern's own commands stay reachable.
+/// [`Settings::keybinds`] go over both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeymapPreset {
+	/// Tern's defaults alone.
+	#[default]
+	Tern,
+	/// Ghostty's (its macOS keys on Apple keyboards, its Linux ones on PCs).
+	Ghostty,
+	/// kitty's (`kitty_mod` is ⌃⇧, plus its macOS ⌘ keys).
+	Kitty,
+	/// cmux's, over the Ghostty keys its terminals keep.
+	Cmux,
+	/// tmux's prefix table: [`Settings::keymap_prefix`], then a key.
+	Tmux,
+}
+
+impl KeymapPreset {
+	/// Every preset, in the order the Keyboard page lists them.
+	pub const ALL: [Self; 5] = [Self::Tern, Self::Ghostty, Self::Kitty, Self::Cmux, Self::Tmux];
+
+	/// Its name in `settings.json`.
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Tern => "tern",
+			Self::Ghostty => "ghostty",
+			Self::Kitty => "kitty",
+			Self::Cmux => "cmux",
+			Self::Tmux => "tmux",
+		}
+	}
+
+	/// The program's name, as it spells it.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Tern => "Tern",
+			Self::Ghostty => "Ghostty",
+			Self::Kitty => "kitty",
+			Self::Cmux => "cmux",
+			Self::Tmux => "tmux",
+		}
+	}
+}
+
+impl<'de> Deserialize<'de> for KeymapPreset {
+	/// The preset's name; an unknown one loads Tern's rather than failing
+	/// the whole settings file.
+	fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+		let name = String::deserialize(d)?;
+		Ok(Self::ALL
+			.into_iter()
+			.find(|p| p.name() == name)
+			.unwrap_or_default())
+	}
+}
+
+/// tmux's default prefix key, [`Settings::keymap_prefix`]'s default.
+pub const DEFAULT_PREFIX: &str = "ctrl+b";
+
 /// [`Settings::status_bar`] tolerating the `null` earlier releases wrote
 /// for "automatic": `null` is off.
 fn status_bar_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
@@ -655,6 +718,11 @@ pub struct Settings {
 	/// every default binding of its keys (`view::keymap` names the
 	/// actions). Edited in `settings.json` or on the Keyboard page.
 	pub keybinds:          BTreeMap<String, Binding>,
+	/// The preset the defaults come from, under [`Settings::keybinds`].
+	pub keymap:            KeymapPreset,
+	/// The key [`KeymapPreset::Tmux`]'s bindings follow, spelled like a
+	/// `keybinds` key (`ctrl+a`), as tmux's `prefix` option.
+	pub keymap_prefix:     String,
 }
 
 /// What a [`Settings::keybinds`] entry binds its keys to.
@@ -824,6 +892,8 @@ impl Default for Settings {
 			files:             FileSettings::default(),
 			file_tree:         FileTreeSettings::default(),
 			keybinds:          BTreeMap::new(),
+			keymap:            KeymapPreset::default(),
+			keymap_prefix:     String::from(DEFAULT_PREFIX),
 		}
 	}
 }
@@ -959,6 +1029,8 @@ mod tests {
 			native_prompt: false,
 			prompt_style: PromptStyle::Starship,
 			msaa: Msaa::X4,
+			keymap: KeymapPreset::Tmux,
+			keymap_prefix: String::from("ctrl+a"),
 			..Settings::default()
 		};
 		settings.save_to(&dir).expect("save");
@@ -966,11 +1038,12 @@ mod tests {
 		let saved = std::fs::read_to_string(dir.join(FILE)).expect("read");
 		assert!(saved.contains(r#""prompt_style": "starship""#), "{saved}");
 		assert!(saved.contains(r#""msaa": "4x""#), "{saved}");
+		assert!(saved.contains(r#""keymap": "tmux""#), "{saved}");
 		assert_eq!(settings.prompt(), None);
 		assert_eq!(settings.render_options().msaa, 4);
 		std::fs::write(
 			dir.join(FILE),
-			br#"{"font_size": 400, "frame_latency": 0, "prompt_look": "native", "prompt_style": "bogus",
+			br#"{"font_size": 400, "frame_latency": 0, "prompt_look": "native", "prompt_style": "bogus", "keymap": "zellij",
 			"keybinds": {"ctrl+a": "edit.select_all", "cmd+d": ["split_right", "new_tab"], "ctrl+b": []}}"#,
 		)
 		.expect("write");
@@ -985,6 +1058,7 @@ mod tests {
 		assert_eq!(loaded.font_size, FONT_RANGE.1);
 		assert_eq!(loaded.frame_latency, 1);
 		assert_eq!(loaded.theme, ThemePref::Dark);
+		assert_eq!(loaded.keymap, KeymapPreset::Tern);
 		assert_eq!(loaded.prompt(), Some(PromptStyle::Imported));
 		std::fs::write(dir.join(FILE), b"not json").expect("write");
 		assert_eq!(Settings::load_from(&dir), Settings::default());

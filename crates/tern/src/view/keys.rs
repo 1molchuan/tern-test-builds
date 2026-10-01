@@ -1,13 +1,16 @@
 //! Global shortcuts and outside-press dismissal.
 //!
 //! Keys resolve through the keymap (`keymap`): the baked profile's
-//! chords, all at once, with `settings.json`'s `keybinds` over them.
-//! [`resolve`] picks the first of a key's actions that applies where focus
-//! is. A focused grid hands every key that resolves to a Tern action to the
-//! app ([`kept`], through `TermHost::grid_keeps`); everything else goes to
-//! the program. A file view does the same ([`kept_in_file`], through
-//! `EditorHost::keeps`) and runs the editor chords the key resolves to
-//! ([`code_chord`], [`markdown_chord`]). What programs read (⇧↵, ⌃←/→,
+//! chords, all at once, under the preset of `settings.json`'s `keymap` and
+//! its `keybinds`. [`resolve`] picks the first of a key's actions that
+//! applies where focus is. A key that starts a sequence (tmux's prefix)
+//! waits for the next ([`Sequence`]); while one is under way every key but
+//! a modifier belongs to it. A focused grid hands every key that resolves
+//! to a Tern action or a sequence to the app ([`kept`], through
+//! `TermHost::grid_keeps`); everything else goes to the program. A file
+//! view does the same ([`kept_in_file`], through `EditorHost::keeps`) and
+//! runs the editor chords the key resolves to ([`code_chord`],
+//! [`markdown_chord`]). What programs read (⇧↵, ⌃←/→,
 //! Home/End) applies only while a grid has focus, Home/End only outside
 //! full-screen programs so editors keep them. Text fields keep every key
 //! without ⌘ or ⌃, so ⌥ chords (⌥1…9) type what Option makes there.
@@ -109,7 +112,11 @@ use stencil_ui::{
 };
 
 use super::{
-	Tern, commands, commands::Command, find, keymap, keymap::Action, menus, palette, prefs, tabbar,
+	Tern, commands,
+	commands::Command,
+	find, keymap,
+	keymap::{Action, Keymap},
+	menus, palette, prefs, tabbar,
 };
 
 /// The macOS key code of the left Option key (`kVK_Option`), which every
@@ -121,23 +128,142 @@ const FIRST_MODIFIER: u16 = 0x36;
 /// See [`FIRST_MODIFIER`].
 const LAST_MODIFIER: u16 = 0x3f;
 
-/// The action `press` runs where focus is now: the first keymap binding
-/// that [`applies`] of the first of its chords bound
-/// ([`Shortcut::pressed`]: physical key, typed character, unshifted
-/// character). Text fields keep keys without ⌘ or ⌃ (a terminal's input
-/// is no text field here), and the right Option types the layout's
-/// characters (`[` on German ⌥5; `macos-option-as-alt = left`).
-pub fn resolve(app: &Tern, press: &KeyPress) -> Option<Action> {
-	let mods = press.mods;
-	if mods.right_alt && !mods.ctrl && !mods.meta && matches!(press.key, Key::Char(_)) {
-		return None;
-	}
-	if !mods.meta && !mods.ctrl && app.ui.focused().is_some_and(|n| is_field(app, n)) {
-		return None;
+/// How long after a sequence moves focus or a divider its last key alone
+/// does it again (ms): tmux's `repeat-time` for its `bind -r` keys.
+const REPEAT_MS: f64 = 500.0;
+
+/// A key sequence under way (`keymap`): the chords pressed so far.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sequence {
+	/// The chords so far; empty while no sequence is under way.
+	keys:         Vec<Shortcut>,
+	/// Document time (ms) until which a repeating sequence's last key runs
+	/// again without the chords before it; `None` while the sequence waits
+	/// for its next key.
+	repeat_until: Option<f64>,
+}
+
+/// What a key press does in the keymap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resolved {
+	/// Runs a chord's action.
+	Run(Action),
+	/// Belongs to a sequence: starts or continues it (`None`), finishes it
+	/// with an action, or ends it with a key it has no binding for (`None`).
+	Sequence(Option<Action>),
+}
+
+/// What `press` does where focus is now ([`advance`]).
+pub fn resolve(app: &Tern, press: &KeyPress) -> Option<Resolved> {
+	advance(app, press).0
+}
+
+/// What `press` does where focus is now, and the sequence after it: the
+/// next key of the sequence under way ([`next`]), else the first keymap
+/// binding that [`applies`] of the first of its chords bound, or the first
+/// key of a sequence ([`first`]). A modifier alone changes nothing. Outside
+/// a sequence text fields keep keys without ⌘ or ⌃ (a terminal's input is
+/// no text field here), and the right Option types the layout's characters
+/// (`[` on German ⌥5; `macos-option-as-alt = left`).
+fn advance(app: &Tern, press: &KeyPress) -> (Option<Resolved>, Sequence) {
+	if matches!(press.key, Key::Other(FIRST_MODIFIER..=LAST_MODIFIER)) {
+		return (None, app.sequence.clone());
 	}
 	let keymap = keymap::current();
-	Shortcut::pressed(press)
-		.find_map(|chord| keymap.get(&chord).iter().find(|a| applies(app, a)).cloned())
+	let here = |action: &Action| applies(app, action);
+	if let Some((resolved, after)) = next(&keymap, &app.sequence, app.ui.now, press, here) {
+		return (Some(resolved), after);
+	}
+	let mods = press.mods;
+	let typed = mods.right_alt && !mods.ctrl && !mods.meta && matches!(press.key, Key::Char(_));
+	if typed || (!mods.meta && !mods.ctrl && app.ui.focused().is_some_and(|n| is_field(app, n))) {
+		return (None, Sequence::default());
+	}
+	first(&keymap, press, here)
+}
+
+/// The chords `press` may mean ([`Shortcut::pressed`]: physical key, typed
+/// character, unshifted character), then a symbol typed with ⇧ without the
+/// ⇧ that typed it, so tmux's `%` is ⇧5 on US keyboards and 5 itself on
+/// AZERTY.
+fn chords(press: &KeyPress) -> impl Iterator<Item = Shortcut> {
+	let typed = match press.key {
+		Key::Char(c) if press.mods.shift && !c.is_alphabetic() => Some(Shortcut {
+			key:  Key::Char(c),
+			mods: Modifiers { shift: false, right_alt: false, ..press.mods },
+		}),
+		_ => None,
+	};
+	Shortcut::pressed(press).chain(typed)
+}
+
+/// Whether a sequence's last key repeats `action` on its own for
+/// [`REPEAT_MS`] (tmux binds its pane keys `-r`).
+const fn repeats(action: &Action) -> bool {
+	matches!(action, Action::Focus(_) | Action::Resize(_))
+}
+
+/// `press` with no sequence under way: the first action that applies
+/// (`here`) of its first chord bound, or the first key of a sequence.
+fn first(
+	keymap: &Keymap,
+	press: &KeyPress,
+	here: impl Fn(&Action) -> bool,
+) -> (Option<Resolved>, Sequence) {
+	for chord in chords(press) {
+		let keys = [chord];
+		if let Some(action) = keymap.get(&keys).iter().find(|a| here(a)) {
+			return (Some(Resolved::Run(action.clone())), Sequence::default());
+		}
+		if keymap.starts(&keys) {
+			let after = Sequence { keys: keys.to_vec(), repeat_until: None };
+			return (Some(Resolved::Sequence(None)), after);
+		}
+	}
+	(None, Sequence::default())
+}
+
+/// `press` while `seq` is under way at document time `now`: the action
+/// that applies (`here`) of the first of its chords that finishes the
+/// sequence, else the sequence it continues, else its end. In a repeat
+/// window only a repeating action's key counts, and any other key goes on
+/// as one of its own (`None`, as also when no sequence is under way or its
+/// window has passed).
+fn next(
+	keymap: &Keymap,
+	seq: &Sequence,
+	now: f64,
+	press: &KeyPress,
+	here: impl Fn(&Action) -> bool,
+) -> Option<(Resolved, Sequence)> {
+	if seq.keys.is_empty() {
+		return None;
+	}
+	let repeating = match seq.repeat_until {
+		None => false,
+		Some(until) if now <= until => true,
+		Some(_) => return None,
+	};
+	for chord in chords(press) {
+		let mut keys = seq.keys.clone();
+		keys.push(chord);
+		let ran = keymap
+			.get(&keys)
+			.iter()
+			.find(|a| (!repeating || repeats(a)) && here(a));
+		if let Some(action) = ran {
+			let after = if repeats(action) {
+				Sequence { keys: seq.keys.clone(), repeat_until: Some(now + REPEAT_MS) }
+			} else {
+				Sequence::default()
+			};
+			return Some((Resolved::Sequence(Some(action.clone())), after));
+		}
+		if !repeating && keymap.starts(&keys) {
+			return Some((Resolved::Sequence(None), Sequence { keys, repeat_until: None }));
+		}
+	}
+	(!repeating).then(|| (Resolved::Sequence(None), Sequence::default()))
 }
 
 /// Whether Tern runs `action` itself (the views run editor chords).
@@ -214,9 +340,14 @@ fn applies(app: &Tern, action: &Action) -> bool {
 	}
 }
 
-/// Whether a focused grid hands `press` to the app (`TermHost::grid_keeps`).
+/// Whether a focused grid hands `press` to the app (`TermHost::grid_keeps`):
+/// Tern's actions and every key of a sequence.
 pub fn kept(app: &Tern, press: &KeyPress) -> bool {
-	resolve(app, press).is_some_and(|a| is_tern(&a))
+	match resolve(app, press) {
+		Some(Resolved::Run(action)) => is_tern(&action),
+		Some(Resolved::Sequence(_)) => true,
+		None => false,
+	}
 }
 
 /// Whether a focused file view hands `press` to the app
@@ -228,7 +359,7 @@ pub fn kept_in_file(app: &Tern, press: &KeyPress) -> bool {
 /// The code or hex view chord `press` runs (`EditorHost::chord`).
 pub fn code_chord(app: &Tern, press: &KeyPress) -> Option<CodeChord> {
 	match resolve(app, press)? {
-		Action::Code(chord) => Some(chord),
+		Resolved::Run(Action::Code(chord)) => Some(chord),
 		_ => None,
 	}
 }
@@ -236,15 +367,17 @@ pub fn code_chord(app: &Tern, press: &KeyPress) -> Option<CodeChord> {
 /// The rendered Markdown chord `press` runs (`EditorHost::markdown_chord`).
 pub fn markdown_chord(app: &Tern, press: &KeyPress) -> Option<MarkdownChord> {
 	match resolve(app, press)? {
-		Action::Markdown(chord) => Some(chord),
+		Resolved::Run(Action::Markdown(chord)) => Some(chord),
 		_ => None,
 	}
 }
 
-/// Puts `settings.json`'s `keybinds` in effect and rebuilds the menu bar,
-/// which shows them; entries that do not parse raise an error toast.
+/// Puts `settings.json`'s preset and `keybinds` in effect (ending a
+/// sequence under way) and rebuilds the menu bar, which shows them; entries
+/// that do not parse or were left out raise an error toast.
 pub fn apply(app: &mut Tern) {
-	let errors = keymap::apply(&app.session.settings.keybinds);
+	app.sequence = Sequence::default();
+	let errors = keymap::apply(&app.session.settings);
 	app.bar.set_bar(super::window::menu_bar(app));
 	if let Some(first) = errors.first() {
 		let more = match errors.len() {
@@ -325,25 +458,38 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	let m = ev.mods;
-	let handled = prefs::key(app, &key, m)
-		|| super::composer::key(app, &key, m)
-		|| match resolve(app, &press) {
-			Some(action) if is_tern(&action) => {
-				run(app, action);
+	let (resolved, after) = advance(app, &press);
+	let handled = prefs::key(app, &key, m) || {
+		app.sequence = after;
+		match resolved {
+			Some(Resolved::Sequence(action)) => {
+				if let Some(action) = action {
+					run(app, action);
+				}
 				true
 			},
-			_ if m.meta || m.ctrl => false,
-			_ => match key {
-				Key::Escape => {
-					super::panedrag::cancel(app)
-						|| menus::close(app)
-						|| prefs::escape(app)
-						|| close_find(app)
-				},
-				Key::Enter => !prefs::has_focus(app) && restart_ended(app),
-				_ => false,
+			resolved => {
+				super::composer::key(app, &key, m)
+					|| match resolved {
+						Some(Resolved::Run(action)) if is_tern(&action) => {
+							run(app, action);
+							true
+						},
+						_ if m.meta || m.ctrl => false,
+						_ => match key {
+							Key::Escape => {
+								super::panedrag::cancel(app)
+									|| menus::close(app)
+									|| prefs::escape(app)
+									|| close_find(app)
+							},
+							Key::Enter => !prefs::has_focus(app) && restart_ended(app),
+							_ => false,
+						},
+					}
 			},
-		};
+		}
+	};
 	if handled {
 		ev.prevent();
 		ev.stop();
@@ -392,6 +538,10 @@ fn run(app: &mut Tern, action: Action) {
 		Action::Palette => palette::open(app),
 		Action::Tab(n) => {
 			app.session.select_space_tab(n);
+			app.render();
+		},
+		Action::LastTab => {
+			app.session.select_last_space_tab();
 			app.render();
 		},
 		Action::Focus(dir) => commands::focus_dir(app, dir),
@@ -466,6 +616,58 @@ mod tests {
 	}
 
 	const NONE: Modifiers = mods(false, false, false, false);
+
+	/// A press of `key`, with Ctrl as this host reports it when `ctrl`.
+	fn press(key: Key, ctrl: bool) -> KeyPress {
+		KeyPress::new(key, stencil_termview::Keyboard::HOST.physical(Modifiers { ctrl, ..NONE }))
+	}
+
+	/// tmux's table behind ⌃B.
+	fn tmux() -> Keymap {
+		let settings = crate::settings::Settings {
+			keymap: crate::settings::KeymapPreset::Tmux,
+			..Default::default()
+		};
+		Keymap::new(&settings).0
+	}
+
+	#[test]
+	fn a_prefix_waits_for_its_next_key_and_an_unbound_one_ends_it() {
+		let map = tmux();
+		let all = |_: &Action| true;
+		let (started, seq) = first(&map, &press(Key::Char('b'), true), all);
+		assert_eq!(started, Some(Resolved::Sequence(None)));
+		// ⇧5 types `%` on US keyboards.
+		let percent = KeyPress::new(Key::Char('%'), mods(true, false, false, false));
+		let (ran, after) = next(&map, &seq, 0.0, &percent, all).expect("under way");
+		assert_eq!(ran, Resolved::Sequence(Some(Action::Run(Command::SplitRight))));
+		assert_eq!(after, Sequence::default());
+		let unbound = next(&map, &seq, 0.0, &press(Key::Char('y'), false), all);
+		assert_eq!(unbound, Some((Resolved::Sequence(None), Sequence::default())));
+		// Without a sequence the same key is the program's.
+		assert!(next(&map, &Sequence::default(), 0.0, &percent, all).is_none());
+		assert_eq!(first(&map, &percent, all).0, None);
+		// Where its action does not apply, the sequence still swallows it.
+		let nowhere = |_: &Action| false;
+		let swallowed = next(&map, &seq, 0.0, &percent, nowhere);
+		assert_eq!(swallowed, Some((Resolved::Sequence(None), Sequence::default())));
+	}
+
+	#[test]
+	fn pane_keys_repeat_without_the_prefix_for_a_moment() {
+		let map = tmux();
+		let all = |_: &Action| true;
+		let (_, seq) = first(&map, &press(Key::Char('b'), true), all);
+		let (ran, after) = next(&map, &seq, 1000.0, &press(Key::Left, false), all).expect("bound");
+		assert_eq!(ran, Resolved::Sequence(Some(Action::Focus(crate::layout::Dir::Left))));
+		let right = press(Key::Right, false);
+		let (ran, again) = next(&map, &after, 1000.0 + REPEAT_MS, &right, all).expect("repeats");
+		assert_eq!(ran, Resolved::Sequence(Some(Action::Focus(crate::layout::Dir::Right))));
+		// A key that does not repeat goes on as one of its own, as does any
+		// key once the window has passed.
+		assert!(next(&map, &again, 1100.0, &press(Key::Char('c'), false), all).is_none());
+		assert!(next(&map, &again, 1000.0 + 3.0 * REPEAT_MS, &right, all).is_none());
+	}
 
 	#[test]
 	fn numbers_show_while_left_option_alone_is_held() {

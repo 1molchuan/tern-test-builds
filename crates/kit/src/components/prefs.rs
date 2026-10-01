@@ -10,7 +10,8 @@
 //! field. The document is an eyebrow (`01 · General`), a headline, a lead,
 //! then sections of rows, each a label, a hint and a control: [`switch`],
 //! [`stepper`], [`text`], [`segmented`], [`keys`] (a command's shortcuts, to
-//! remove, record or reset) or any control the app mounts into [`row`]'s
+//! remove, record — a chord or a sequence of them — or reset) or any
+//! control the app mounts into [`row`]'s
 //! slot. Every change lands in the
 //! app's settings and goes through its persistence hook
 //! ([`PrefsApp::save_settings`]): discrete controls save at once, text
@@ -49,6 +50,10 @@ use super::Kbds;
 
 /// How long a text field waits after the last keystroke before saving (ms).
 const SAVE_DELAY_MS: f64 = 450.0;
+
+/// How long a sequence recorder ([`KeyEdit::then`]) waits after a chord for
+/// the next before it adds what it has (ms).
+pub const THEN_MS: f64 = 1_000.0;
 
 /// A preferences page of an app: its nav row and document header.
 pub trait Page: Copy + Eq + 'static {
@@ -147,49 +152,56 @@ type Shown<A> = (<A as PrefsApp>::Page, <A as PrefsApp>::Key, String, u64);
 /// The mounted page and its state (a field of the app, [`PrefsApp::prefs`]).
 pub struct Prefs<A: PrefsApp> {
 	/// The open page.
-	page:     Option<A::Page>,
+	page:      Option<A::Page>,
 	/// Page or sheet.
-	form:     Form,
+	form:      Form,
 	/// `.pf`, the page root.
-	root:     NodeId,
+	root:      NodeId,
 	/// The nav's groups.
-	groups:   NodeId,
+	groups:    NodeId,
 	/// The search field, when the page has one.
-	search:   Option<NodeId>,
+	search:    Option<NodeId>,
 	/// The document scroller.
-	scroll:   NodeId,
+	scroll:    NodeId,
 	/// The document.
-	doc:      NodeId,
+	doc:       NodeId,
 	/// Where [`section`] appends (the document, or a search result's page).
-	into:     NodeId,
+	into:      NodeId,
 	/// The search query.
-	query:    String,
+	query:     String,
 	/// What the document last showed.
-	shown:    Option<Shown<A>>,
+	shown:     Option<Shown<A>>,
 	/// Bumped to force a rebuild.
-	rev:      u64,
+	rev:       u64,
 	/// Debounced saves: the latest request.
-	save_seq: u64,
+	save_seq:  u64,
 	/// Settings changed but not yet saved.
-	dirty:    bool,
+	dirty:     bool,
+	/// The chords a sequence recorder has so far.
+	chords:    Vec<KeyPress>,
+	/// Bumped by each recorded chord and each start or stop of a recorder:
+	/// a pending add whose count is stale is dropped.
+	chord_seq: u64,
 }
 
 impl<A: PrefsApp> Default for Prefs<A> {
 	fn default() -> Self {
 		Self {
-			page:     None,
-			form:     Form::Page,
-			root:     NodeId::default(),
-			groups:   NodeId::default(),
-			search:   None,
-			scroll:   NodeId::default(),
-			doc:      NodeId::default(),
-			into:     NodeId::default(),
-			query:    String::new(),
-			shown:    None,
-			rev:      0,
-			save_seq: 0,
-			dirty:    false,
+			page:      None,
+			form:      Form::Page,
+			root:      NodeId::default(),
+			groups:    NodeId::default(),
+			search:    None,
+			scroll:    NodeId::default(),
+			doc:       NodeId::default(),
+			into:      NodeId::default(),
+			query:     String::new(),
+			shown:     None,
+			rev:       0,
+			save_seq:  0,
+			dirty:     false,
+			chords:    Vec::new(),
+			chord_seq: 0,
 		}
 	}
 }
@@ -915,16 +927,23 @@ pub fn actions<A: PrefsApp>(app: &mut A, sec: NodeId, label: &str, hint: &str) -
 pub struct KeyEdit<A, K> {
 	/// The row, as the handlers know it.
 	pub key:    K,
-	/// Removes the row's chord at this index (its × button).
-	pub remove: fn(&mut A, &K, usize),
-	/// Binds the shortcut pressed while recording (its + button) to the
-	/// row, or says why it can't; the recorder shows the reason and keeps
+	/// Removes the row's chord at this index (its × button); `None` shows
+	/// no × (a row that always has its one chord).
+	pub remove: Option<fn(&mut A, &K, usize)>,
+	/// Binds the keys pressed while recording (its + button) to the row:
+	/// one chord, or with [`KeyEdit::then`] the chords of a sequence; or
+	/// says why it can't, which the recorder shows while it keeps
 	/// listening. Presses of a modifier alone and a bare Esc (which cancels)
 	/// never arrive.
-	pub add:    fn(&mut A, &K, &KeyPress) -> Result<(), String>,
+	pub add:    fn(&mut A, &K, &[KeyPress]) -> Result<(), String>,
 	/// Restores the row's default shortcuts; `None` while they are in
 	/// effect. `Some` marks the row changed (dot, Reset button).
 	pub reset:  Option<fn(&mut A, &K)>,
+	/// Records sequences (⌃B, then %): after each chord the recorder shows
+	/// the chords so far, each spelled by this, and waits [`THEN_MS`] for
+	/// another before it adds them; a bare ↵ adds them at once. `None` adds
+	/// the first chord.
+	pub then:   Option<fn(&KeyPress) -> String>,
 }
 
 /// What the recorder says while it listens.
@@ -932,10 +951,11 @@ const RECORD_PROMPT: &str = "Type a shortcut";
 
 /// An editable shortcut row; returns its control slot.
 ///
-/// `label`, `hint` and each chord's keycaps, the first one strongest, each
-/// with a × that removes it, then a + that records a new one ([`KeyEdit`]).
-/// Search matches the keys too, as keycaps (`⌘T`) or spelled out
-/// (`cmd+t`).
+/// `label`, `hint` and each chord's keycaps (a sequence's chords with
+/// [`Kbds::THEN`](super::Kbds::THEN) between them), the first one
+/// strongest, each with a × that removes it, then a + that records a new
+/// one ([`KeyEdit`]). Search matches the keys too, as keycaps (`⌘T`) or
+/// spelled out (`cmd+t`, `ctrl+b>%`).
 pub fn keys<A: PrefsApp, K: Clone + 'static>(
 	app: &mut A,
 	sec: NodeId,
@@ -944,7 +964,7 @@ pub fn keys<A: PrefsApp, K: Clone + 'static>(
 	chords: &[&[&str]],
 	edit: KeyEdit<A, K>,
 ) -> NodeId {
-	let KeyEdit { key, remove, add, reset } = edit;
+	let KeyEdit { key, remove, add, reset, then } = edit;
 	let recorder = format!("Add a shortcut for {label}");
 	let ctl = row(app, sec, label, hint);
 	let ui = app.ui();
@@ -973,33 +993,47 @@ pub fn keys<A: PrefsApp, K: Clone + 'static>(
 		}
 	}
 	for (i, &chord) in chords.iter().enumerate() {
-		let name = chord.concat();
+		let span = ui!(ui, ctl => <span class="pf-chord"><Kbds keys={chord}/></span>).root;
+		let Some(remove) = remove else {
+			continue;
+		};
+		let name: String = chord
+			.split(|&k| k == super::Kbds::THEN)
+			.map(<[&str]>::concat)
+			.collect::<Vec<_>>()
+			.join(" ");
 		let (key, back) = (key.clone(), recorder.clone());
-		ui!(ui, ctl =>
-			<span class="pf-chord">
-				<Kbds keys={chord}/>
-				<button class="pf-chord-x" title={format!("Remove {name}")}
-					aria-label={format!("Remove {name} from {label}")}
-					on:click={move |app: &mut A, _| {
-						remove(app, &key, i);
-						edited(app, &back);
-					}}><i:x/></button>
-			</span>
+		ui!(ui, span =>
+			<button class="pf-chord-x" title={format!("Remove {name}")}
+				aria-label={format!("Remove {name} from {label}")}
+				on:click={move |app: &mut A, _| {
+					remove(app, &key, i);
+					edited(app, &back);
+				}}><i:x/></button>
 		);
 	}
 	ui!(ui, ctl =>
 		<button class="pf-add" title="Add a shortcut" aria-label={recorder}
-			on:click={|app: &mut A, ev: &mut Event| record(app, ev.current, true)}
+			on:click={|app: &mut A, ev: &mut Event| {
+				// Space and ↵ recorded in a sequence also activate the button.
+				if !app.ui().has_class(ev.current, "rec") {
+					record(app, ev.current, true);
+				}
+			}}
 			on:blur={|app: &mut A, ev: &mut Event| record(app, ev.current, false)}
-			on:keydown={move |app: &mut A, ev: &mut Event| recorded(app, ev, &key, add)}>
+			on:keydown={move |app: &mut A, ev: &mut Event| recorded(app, ev, &key, add, then)}>
 			<i:plus/><span class="pf-rec">{RECORD_PROMPT}</span>
 		</button>
 	);
 	ctl
 }
 
-/// Starts (focusing it) or stops shortcut recorder `node` listening.
+/// Starts (focusing it) or stops shortcut recorder `node` listening; either
+/// drops the chords of a sequence it had so far.
 fn record<A: PrefsApp>(app: &mut A, node: NodeId, on: bool) {
+	let p = app.prefs();
+	p.chords.clear();
+	p.chord_seq += 1;
 	let ui = app.ui();
 	if !ui.contains(node) {
 		return;
@@ -1016,12 +1050,15 @@ fn record<A: PrefsApp>(app: &mut A, node: NodeId, on: bool) {
 
 /// A key pressed on a shortcut recorder: while it listens, every key is
 /// its own; Esc alone stops it, a modifier alone waits for the key, any
-/// other chord goes to [`KeyEdit::add`].
-fn recorded<A: PrefsApp, K>(
+/// other chord goes to [`KeyEdit::add`], at once or, recording sequences
+/// ([`KeyEdit::then`]), with the chords after it once [`THEN_MS`] pass
+/// without another or ↵ is pressed.
+fn recorded<A: PrefsApp, K: Clone + 'static>(
 	app: &mut A,
 	ev: &mut Event,
 	key: &K,
-	add: fn(&mut A, &K, &KeyPress) -> Result<(), String>,
+	add: fn(&mut A, &K, &[KeyPress]) -> Result<(), String>,
+	then: Option<fn(&KeyPress) -> String>,
 ) {
 	let node = ev.current;
 	if !app.ui().has_class(node, "rec") {
@@ -1033,14 +1070,57 @@ fn recorded<A: PrefsApp, K>(
 	ev.prevent();
 	ev.stop();
 	let m = press.mods;
-	if press.key == Key::Escape && !(m.ctrl || m.alt || m.shift || m.meta) {
+	let bare = !(m.ctrl || m.alt || m.shift || m.meta);
+	if press.key == Key::Escape && bare {
 		record(app, node, false);
+		return;
+	}
+	if press.key == Key::Enter && bare && !app.prefs().chords.is_empty() {
+		let chords = std::mem::take(&mut app.prefs().chords);
+		app.prefs().chord_seq += 1;
+		commit(app, node, key, add, &chords);
 		return;
 	}
 	if Shortcut::recorded(&press).is_none() {
 		return;
 	}
-	match add(app, key, &press) {
+	let Some(spell) = then else {
+		commit(app, node, key, add, &[press]);
+		return;
+	};
+	let p = app.prefs();
+	p.chords.push(press);
+	p.chord_seq += 1;
+	let seq = p.chord_seq;
+	let so_far: Vec<String> = p.chords.iter().map(spell).collect();
+	let ui = app.ui();
+	ui.remove_class(node, "bad");
+	if let Some(&text) = ui.children(node).last() {
+		ui.set_text(text, &format!("{} …", so_far.join(" ")));
+	}
+	let key = key.clone();
+	ui.after(THEN_MS, move |app: &mut A| {
+		if app.prefs().chord_seq == seq {
+			let chords = std::mem::take(&mut app.prefs().chords);
+			commit(app, node, &key, add, &chords);
+		}
+	});
+}
+
+/// Adds the chords recorder `node` recorded ([`KeyEdit::add`]): rebuilds
+/// the page on success, else shows why on the recorder, which keeps
+/// listening.
+fn commit<A: PrefsApp, K>(
+	app: &mut A,
+	node: NodeId,
+	key: &K,
+	add: fn(&mut A, &K, &[KeyPress]) -> Result<(), String>,
+	chords: &[KeyPress],
+) {
+	if !app.ui().contains(node) {
+		return;
+	}
+	match add(app, key, chords) {
 		Ok(()) => {
 			let recorder = app
 				.ui()
@@ -1077,19 +1157,26 @@ fn edited<A: PrefsApp>(app: &mut A, recorder: &str) {
 	}
 }
 
-/// A chord with its modifiers spelled out (`cmd+shift+t`).
-fn spelled(chord: &[&str]) -> String {
-	let words: Vec<&str> = chord
-		.iter()
-		.map(|&key| match key {
-			"⌃" => "ctrl",
-			"⌥" => "opt",
-			"⇧" => "shift",
-			"⌘" => "cmd",
-			key => key,
+/// Keycaps with their modifiers spelled out (`cmd+shift+t`), a sequence's
+/// chords `>`-joined (`ctrl+b>%`).
+fn spelled(keys: &[&str]) -> String {
+	let chords: Vec<String> = keys
+		.split(|&key| key == super::Kbds::THEN)
+		.map(|chord| {
+			let words: Vec<&str> = chord
+				.iter()
+				.map(|&key| match key {
+					"⌃" => "ctrl",
+					"⌥" => "opt",
+					"⇧" => "shift",
+					"⌘" => "cmd",
+					key => key,
+				})
+				.collect();
+			words.join("+")
 		})
 		.collect();
-	words.join("+")
+	chords.join(">")
 }
 
 #[cfg(test)]
