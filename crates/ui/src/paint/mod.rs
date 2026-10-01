@@ -208,6 +208,8 @@ pub struct NodePaint {
 	style:          Option<Rc<ComputedStyle>>,
 	/// What painting reads of `style` ([`look::Look::of_node`]).
 	look:           look::Look,
+	/// Paragraph bounds and inline ancestors, retained per content generation.
+	inline:         RefCell<text::InlineCache>,
 }
 
 /// How a transformed layer was rasterized at the last build (for the
@@ -236,7 +238,6 @@ pub struct Caches {
 	raster: FxHashMap<NodeId, Raster>,
 	glyphs: Vec<gfx::GlyphInstance>,
 	spans:  Vec<text::SpanInfo>,
-	nodes:  Vec<NodeId>,
 	/// The emitter's clip bookkeeping: pushed clips, enclosing layers and
 	/// the chain scratch.
 	clips:  emit::Clips,

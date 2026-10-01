@@ -70,8 +70,6 @@ pub struct Emitter<'a> {
 	pub glyphs:    &'a mut Vec<gfx::GlyphInstance>,
 	/// Reused per-span scratch for inline painting.
 	pub spans:     &'a mut Vec<text::SpanInfo>,
-	/// Reused node list (inline decorations).
-	pub nodes:     &'a mut Vec<NodeId>,
 	/// Raster scales of layer roots at the last build: `(ideal, used)`.
 	raster:        &'a mut FxHashMap<NodeId, super::Raster>,
 	/// Texels per CSS px of the current layer's raster (the device scale at
@@ -139,7 +137,7 @@ impl<'a> Emitter<'a> {
 		frame: u64,
 		timed: &'a mut Vec<NodeId>,
 	) -> Self {
-		let Caches { masks, svgs, ink, texts, raster, glyphs, spans, nodes, clips } = caches;
+		let Caches { masks, svgs, ink, texts, raster, glyphs, spans, clips } = caches;
 		#[cfg(test)]
 		let cull = !doc.paint.unculled;
 		#[cfg(not(test))]
@@ -156,7 +154,6 @@ impl<'a> Emitter<'a> {
 			texts,
 			glyphs,
 			spans,
-			nodes,
 			raster,
 			scale: doc.scale,
 			offset: [0.0; 2],
@@ -1183,6 +1180,7 @@ mod tests {
 			n
 		};
 		let mut clips = Vec::new();
+		let mut lifts = Vec::new();
 		for wrap in ["plain", "fade", "turn"] {
 			let parent = el(&mut doc, body, wrap);
 			let clip = el(&mut doc, parent, "clip");
@@ -1196,6 +1194,7 @@ mod tests {
 			doc.add_class(lift, "lift");
 			doc.append_text(lift, "lifted");
 			doc.append(lifted, lift);
+			lifts.push(lift);
 			let big = el(&mut doc, clip, "line");
 			doc.add_class(big, "big");
 			doc.set_style_prop(big, "left", "130px");
@@ -1221,5 +1220,25 @@ mod tests {
 			.flat_map(|x| (70..98).map(move |y| (x as f32, y as f32)))
 			.any(|(x, y)| at(x, y).0[0] < 0x80);
 		assert!(inked, "glyphs overflowing their line box paint into the clip");
+
+		// Reuse the paragraph preparations, then change only descendant ink:
+		// the IFC's offscreen box and text layout do not move. Growing the
+		// shadow again must invalidate the previously non-overlapping bound.
+		for &lift in &lifts {
+			doc.set_style_prop(lift, "box-shadow", "none");
+		}
+		doc.update(1.0);
+		let removed = paint(&mut doc, &gpu, &mut renderer, "inline spill removed");
+		assert_ne!(
+			removed.pixel(((r.x + 72.0) * 2.0) as u32, ((r.y + 90.0) * 2.0) as u32),
+			Rgba8([0, 204, 0, 255]),
+			"the removed inline shadow no longer paints",
+		);
+		for &lift in &lifts {
+			doc.set_style_prop(lift, "box-shadow", "0 -100px 0 0 #0c0");
+		}
+		doc.update(2.0);
+		let restored = paint(&mut doc, &gpu, &mut renderer, "inline spill restored");
+		same(&image, &restored, "descendant ink invalidates retained paragraph bounds");
 	}
 }
