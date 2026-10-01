@@ -86,6 +86,14 @@ impl Host {
 		NonNull::from(&*self.layer).cast()
 	}
 
+	/// Whether a frame can be presented now without waiting for the display:
+	/// false while Core Animation holds every drawable of the layer, when the
+	/// frame should wait for the next refresh instead of blocking the main
+	/// thread (see [`crate::drawables`]).
+	pub fn can_present(&self) -> bool {
+		crate::drawables::can_present(&self.layer)
+	}
+
 	/// Current view size in points.
 	pub fn size(&self) -> Size {
 		let size = self.view.bounds().size;

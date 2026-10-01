@@ -11,7 +11,7 @@ use stencil_platform::{
 };
 use stencil_ui::{
 	InputEvent, PointerButton, Ui,
-	gfx::{Gpu, Renderer, Surface},
+	gfx::{Gpu, Presented, Renderer, Surface},
 };
 #[cfg(target_os = "linux")]
 use stencil_ui::{WindowCorners, color::Rgba};
@@ -712,6 +712,15 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	}
 
 	fn frame(&mut self, host: &mut Host, time: FrameTime) {
+		// The display has not taken the frames already presented: asking for
+		// a drawable would block the main thread, and input with it, until it
+		// does. This refresh waits for the next.
+		#[cfg(any(target_os = "macos", target_os = "ios"))]
+		if self.surface.is_some() && !host.can_present() {
+			self.perf.deferred();
+			host.request_frame();
+			return;
+		}
 		self.perf.turn();
 		let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
 		let cpu = perf::thread_cpu_ms() - std::mem::take(&mut self.input_cpu);
@@ -766,15 +775,19 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				.render(&self.gpu, surface, scene, &mut glyphs, scale, clear)
 				.unwrap_or_else(|err| {
 					eprintln!("stencil-window: frame skipped: {err}");
-					false
+					Presented::Hidden
 				});
+			if presented == Presented::Late {
+				self.perf.deferred();
+				host.request_frame();
+			}
 			if web {
 				#[cfg(any(target_os = "macos", target_os = "ios"))]
 				{
 					host.commit_geometry();
 					surface.set_present_with_transaction(host.live_resizing());
 				}
-				let in_step = presented && host.webviews_in_step();
+				let in_step = presented == Presented::Shown && host.webviews_in_step();
 				self.webviews.committed(in_step);
 			}
 			sample.web = web;

@@ -13,6 +13,28 @@ use objc2_quartz_core::CAMetalLayer;
 
 use crate::{Error, Gpu, RenderOptions};
 
+/// What became of a frame [`Renderer::render`](crate::Renderer::render) was
+/// asked to present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presented {
+	/// It is on its way to the screen.
+	Shown,
+	/// Skipped: the surface is unconfigured (zero size) or occluded. A
+	/// resize or the window showing again brings the next frame.
+	Hidden,
+	/// Skipped: no swapchain texture came in time, or the surface stayed
+	/// outdated. Nothing else asks for the next frame, so the caller should.
+	Late,
+}
+
+/// What [`Surface::acquire`] got.
+pub enum Acquired {
+	/// A swapchain texture to draw and present.
+	Texture(wgpu::SurfaceTexture),
+	/// Nothing this refresh ([`Presented::Hidden`] or [`Presented::Late`]).
+	Skip(Presented),
+}
+
 /// A presentable swapchain on a `CAMetalLayer`, a Win32 window, a Wayland
 /// surface or an HTML canvas.
 pub struct Surface {
@@ -186,7 +208,7 @@ impl Surface {
 		if self.config.alpha_mode != mode {
 			self.config.alpha_mode = mode;
 			if self.configured {
-				self.inner.configure(&gpu.device, &self.config);
+				self.reconfigure(gpu);
 			}
 		}
 		true
@@ -206,7 +228,7 @@ impl Surface {
 		self.config.present_mode = mode;
 		self.config.desired_maximum_frame_latency = latency;
 		if self.configured {
-			self.inner.configure(&gpu.device, &self.config);
+			self.reconfigure(gpu);
 		}
 	}
 
@@ -220,8 +242,25 @@ impl Surface {
 			self.configured = false;
 			return;
 		}
-		self.inner.configure(&gpu.device, &self.config);
+		self.reconfigure(gpu);
 		self.configured = true;
+	}
+
+	/// Applies the configuration. On a `CAMetalLayer` it then turns the
+	/// layer's one-second `nextDrawable` timeout back on, which wgpu turns off
+	/// with every configure: should a frame ask for a drawable while Core
+	/// Animation holds them all, the main thread waits at most that long
+	/// instead of until the display takes a frame (the hosts skip such
+	/// refreshes beforehand: `Host::can_present`).
+	fn reconfigure(&self, gpu: &Gpu) {
+		self.inner.configure(&gpu.device, &self.config);
+		#[cfg(any(target_os = "macos", target_os = "ios"))]
+		{
+			// SAFETY: `from_metal_layer`'s contract keeps the layer alive and
+			// it is a CAMetalLayer.
+			let layer = unsafe { self.layer.cast::<CAMetalLayer>().as_ref() };
+			layer.setAllowsNextDrawableTimeout(true);
+		}
 	}
 
 	/// Toggles `CAMetalLayer.presentsWithTransaction` (synchronous presentation
@@ -236,21 +275,22 @@ impl Surface {
 	}
 
 	/// Acquires the next swapchain texture, reconfiguring once when outdated.
-	/// `Ok(None)` means skip this frame (occluded, timed out, unconfigured).
-	pub(crate) fn acquire(&self, gpu: &Gpu) -> Result<Option<wgpu::SurfaceTexture>, Error> {
+	/// Skips the frame while unconfigured or occluded ([`Presented::Hidden`])
+	/// and when no texture came in time or the surface stayed outdated
+	/// ([`Presented::Late`]).
+	pub(crate) fn acquire(&self, gpu: &Gpu) -> Result<Acquired, Error> {
 		if !self.configured {
-			return Ok(None);
+			return Ok(Acquired::Skip(Presented::Hidden));
 		}
 		for attempt in 0..2 {
 			match self.inner.get_current_texture() {
 				wgpu::CurrentSurfaceTexture::Success(t)
-				| wgpu::CurrentSurfaceTexture::Suboptimal(t) => return Ok(Some(t)),
-				wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-					return Ok(None);
-				},
+				| wgpu::CurrentSurfaceTexture::Suboptimal(t) => return Ok(Acquired::Texture(t)),
+				wgpu::CurrentSurfaceTexture::Occluded => return Ok(Acquired::Skip(Presented::Hidden)),
+				wgpu::CurrentSurfaceTexture::Timeout => return Ok(Acquired::Skip(Presented::Late)),
 				wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
 					if attempt == 0 {
-						self.inner.configure(&gpu.device, &self.config);
+						self.reconfigure(gpu);
 					}
 				},
 				wgpu::CurrentSurfaceTexture::Validation => {
@@ -258,7 +298,7 @@ impl Surface {
 				},
 			}
 		}
-		Ok(None)
+		Ok(Acquired::Skip(Presented::Late))
 	}
 }
 

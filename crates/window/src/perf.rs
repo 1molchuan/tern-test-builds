@@ -276,13 +276,16 @@ struct Mark {
 #[derive(Debug, Default)]
 struct Window {
 	/// Drawn frames.
-	frames: Vec<Frame>,
+	frames:   Vec<Frame>,
 	/// GPU frame times (ms).
-	gpu:    Vec<f64>,
+	gpu:      Vec<f64>,
 	/// Frames the driver did not draw (nothing changed).
-	idle:   u64,
+	idle:     u64,
+	/// Refreshes that wanted a frame but waited for the display to take the
+	/// ones already presented ([`Perf::deferred`]).
+	deferred: u64,
 	/// When collection started.
-	since:  Option<Instant>,
+	since:    Option<Instant>,
 }
 
 impl Window {
@@ -340,6 +343,10 @@ impl Window {
 		json!({
 			"frames": self.frames.len(),
 			"idleFrames": self.idle,
+			// Refreshes that waited on the display instead of blocking on a
+			// drawable: steadily above zero, the display takes fewer frames
+			// than the display link asks for.
+			"deferred": self.deferred,
 			// Share of refreshes that drew a frame (the rest cost nothing).
 			"drawnShare": if drawn + idle > 0.0 { (drawn / (drawn + idle) * 1000.0).round() / 1000.0 } else { 0.0 },
 			"seconds": (secs * 1000.0).round() / 1000.0,
@@ -529,6 +536,16 @@ impl Perf {
 		self.print.idle += 1;
 		if let Some(mark) = &mut self.mark {
 			mark.window.idle += 1;
+		}
+	}
+
+	/// Counts a refresh that skipped its frame because the display still
+	/// held every drawable, or none came in time.
+	pub const fn deferred(&mut self) {
+		self.all.deferred += 1;
+		self.print.deferred += 1;
+		if let Some(mark) = &mut self.mark {
+			mark.window.deferred += 1;
 		}
 	}
 

@@ -48,6 +48,14 @@ impl Host {
 		NonNull::from(&*self.view.metal_layer()).cast()
 	}
 
+	/// Whether a frame can be presented now without waiting for the display:
+	/// false while Core Animation holds every drawable of the layer, when the
+	/// frame should wait for the next refresh instead of blocking the main
+	/// thread (see [`crate::drawables`]).
+	pub fn can_present(&self) -> bool {
+		crate::drawables::can_present(&self.view.metal_layer())
+	}
+
 	/// Current view size in points: the window without the safe-area
 	/// insets (status bar, notch, home indicator) and the software keyboard.
 	pub fn size(&self) -> Size {

@@ -168,6 +168,8 @@ pub mod console;
 mod conventions;
 mod dialog;
 mod drag;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod drawables;
 mod identity;
 mod input;
 mod instance;

@@ -49,7 +49,7 @@ use super::{
 };
 use crate::{
 	App, Chrome, Cursor, DragData, DragOps, DropOp, EditCommand, Event, FrameTime, Image, Key, Menu,
-	MouseButton, Point, Pointer, Rect, Size, Tray, input::utf16_to_byte,
+	MouseButton, Point, Pointer, Rect, Size, Tray, drawables::MetalLayer, input::utf16_to_byte,
 };
 
 /// `NSNotFound` (`NSIntegerMax`) as an `NSUInteger` range location.
@@ -1447,12 +1447,12 @@ impl StencilView {
 		}
 	}
 
-	/// Builds the sRGB `CAMetalLayer` returned from `makeBackingLayer`:
+	/// Builds the sRGB [`MetalLayer`] returned from `makeBackingLayer`:
 	/// opaque over the window background, or non-opaque and clear over a
 	/// vibrancy material.
 	fn create_layer(&self) -> Retained<CALayer> {
 		let config = &self.ivars().config;
-		let layer = CAMetalLayer::new();
+		let layer = MetalLayer::new();
 		layer.setOpaque(!config.translucent);
 		// SAFETY: immutable CoreGraphics color-space name constant.
 		let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
@@ -1469,7 +1469,7 @@ impl StencilView {
 		if let Some(window) = self.window() {
 			layer.setContentsScale(window.backingScaleFactor());
 		}
-		layer.into_super()
+		layer.into_super().into_super()
 	}
 
 	/// Keeps the layer's `contentsScale` equal to the window's backing scale.

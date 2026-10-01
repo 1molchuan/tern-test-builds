@@ -31,7 +31,7 @@ pub use scene::{
 	LineStyle, LinearGradient, Mask, Paint, RadialGradient, Radii, Rect, Sampling, Scene, Shadow,
 	Stop, Tile,
 };
-pub use surface::Surface;
+pub use surface::{Presented, Surface};
 pub use timing::FrameTimings;
 
 /// The only wgpu backend compiled for the target.

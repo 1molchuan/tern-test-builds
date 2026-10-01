@@ -9,11 +9,12 @@ use stencil_color::Rgba;
 use stencil_color::{PremulRgba8, Rgba8};
 
 use crate::{
-	Error, Gpu, RenderOptions, Surface,
+	Error, Gpu, Presented, RenderOptions, Surface,
 	atlas::{Atlas, AtlasGeometry},
 	gpu_types::{Comp, FParams, Globals, Prim, fmode},
 	image::{ImageData, ImageFormat},
 	scene::{BlendMode, GlyphSource, ImageId, Scene},
+	surface::Acquired,
 };
 
 /// Every internal render target uses this format (surfaces get a final blit).
@@ -1050,9 +1051,8 @@ impl Renderer {
 		self.images.remove(&id.0);
 	}
 
-	/// Renders `scene` at `scale` device px per logical px and presents it;
-	/// whether it did: frames are skipped (`false`) while the surface is
-	/// unconfigured or occluded.
+	/// Renders `scene` at `scale` device px per logical px and presents it,
+	/// unless the surface has nothing to present into ([`Presented`]).
 	pub fn render(
 		&mut self,
 		gpu: &Gpu,
@@ -1061,12 +1061,14 @@ impl Renderer {
 		glyphs: &mut dyn GlyphSource,
 		scale: f32,
 		clear: Rgba,
-	) -> Result<bool, Error> {
+	) -> Result<Presented, Error> {
 		let start = web_time::Instant::now();
-		let Some(frame) = surface.acquire(gpu)? else {
-			return Ok(false);
-		};
+		let acquired = surface.acquire(gpu)?;
 		self.timings.acquire_ms = ms_since(start);
+		let frame = match acquired {
+			Acquired::Texture(frame) => frame,
+			Acquired::Skip(skip) => return Ok(skip),
+		};
 		let view = frame
 			.texture
 			.create_view(&wgpu::TextureViewDescriptor::default());
@@ -1076,7 +1078,7 @@ impl Renderer {
 		gpu.queue.present(frame);
 		self.timings.present_ms = ms_since(start);
 		self.end_frame();
-		Ok(true)
+		Ok(Presented::Shown)
 	}
 
 	/// Renders `scene` exactly like [`Self::render`] (same planning, passes

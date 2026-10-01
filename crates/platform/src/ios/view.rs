@@ -38,6 +38,7 @@ use super::{
 	},
 };
 use crate::{
+	drawables::MetalLayer,
 	App, EditCommand, Event, FrameTime, Key, Modifiers, PointerKind, Rect, Size,
 	conventions::{self, Binding, Held, Keymap, TextInput},
 	input::vk,
@@ -147,7 +148,7 @@ define_class!(
 	impl StencilView {
 		#[unsafe(method(layerClass))]
 		fn layer_class() -> &'static AnyClass {
-			CAMetalLayer::class()
+			MetalLayer::class()
 		}
 
 		#[unsafe(method(canBecomeFirstResponder))]
@@ -714,7 +715,7 @@ impl StencilView {
 		view
 	}
 
-	/// The view's backing layer, a `CAMetalLayer` (`layerClass`).
+	/// The view's backing layer, a [`MetalLayer`] (`layerClass`).
 	pub(crate) fn metal_layer(&self) -> Retained<CAMetalLayer> {
 		// SAFETY: `layer` takes nothing and returns the backing `CALayer`,
 		// which `layerClass` makes a `CAMetalLayer`.
