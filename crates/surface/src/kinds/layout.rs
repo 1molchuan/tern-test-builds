@@ -58,6 +58,8 @@ struct Fold {
 	body:        Option<NodeId>,
 	/// "N more lines" (cards).
 	more:        Option<NodeId>,
+	/// Hidden line count last drawn in the affordance.
+	more_at:     Option<usize>,
 	/// The node's `key` (local collapse survives rebuilds under it).
 	key:         Option<String>,
 	/// Whether the head toggles.
@@ -437,6 +439,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			cx.ui.add_class(el, "clamped");
 			cx.ui
 				.set_style_prop(el, "--sf-clamp", &format!("{}px", cx.st.css(clamp)));
+			if s.more_at == Some(hidden) {
+				return;
+			}
+			s.more_at = Some(hidden);
 			let label = if hidden == 1 {
 				"1 more line".to_owned()
 			} else {

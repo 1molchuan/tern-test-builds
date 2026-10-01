@@ -67,6 +67,8 @@ struct Term {
 	more_at:  Option<usize>,
 	/// The line count the `rows` marker names.
 	marked:   usize,
+	/// Clip height, full height and tail offset last written by the fit.
+	geometry: Option<[f32; 3]>,
 }
 
 /// Builds or patches an `ansi` or `rows` node.
@@ -279,12 +281,18 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.toggle_class(clip, "fade-bottom", clamped && !t.follow);
 	#[expect(clippy::cast_precision_loss, reason = "line counts far below 2^24")]
 	let (total_h, shown_h, offset_h) = (lines as f32 * h, shown as f32 * h, offset as f32 * h);
-	cx.ui
-		.set_style_prop(clip, "--sf-clip", &format!("{}px", cx.st.css(shown_h)));
-	cx.ui
-		.set_style_prop(root, "height", &format!("{total_h}px"));
-	cx.ui
-		.set_style_prop(root, "margin-top", &format!("{}px", 0.0 - offset_h));
+	let geometry = [cx.st.css(shown_h), total_h, 0.0 - offset_h];
+	// Scrolling still repicks the painted window below, but does not rewrite
+	// the same geometry (or parse three inline declarations) on every fit.
+	if t.geometry != Some(geometry) {
+		cx.ui
+			.set_style_prop(clip, "--sf-clip", &format!("{}px", geometry[0]));
+		cx.ui
+			.set_style_prop(root, "height", &format!("{}px", geometry[1]));
+		cx.ui
+			.set_style_prop(root, "margin-top", &format!("{}px", geometry[2]));
+		t.geometry = Some(geometry);
+	}
 	if let Some(more) = t.more {
 		let note = clamp.map(|n| if t.expanded { 0 } else { lines - n });
 		if note != t.more_at {

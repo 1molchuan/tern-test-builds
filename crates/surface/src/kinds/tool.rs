@@ -67,6 +67,8 @@ struct Tool {
 	body:        Option<NodeId>,
 	/// The clamp affordance.
 	more:        Option<NodeId>,
+	/// Hidden line count and tail/head wording last drawn in the affordance.
+	more_at:     Option<(usize, bool)>,
 	/// Icon and status drawn.
 	shown:       (Option<Icon>, String),
 	/// Actions drawn (id, label).
@@ -626,6 +628,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			cx.ui.add_class(el_, "clamped");
 			cx.ui
 				.set_style_prop(el_, "--sf-clamp", &format!("{}px", cx.st.css(clamp)));
+			if s.more_at == Some((hidden, tail)) {
+				return;
+			}
+			s.more_at = Some((hidden, tail));
 			let noun = if tail { "earlier" } else { "more" };
 			let label = if hidden == 1 {
 				format!("1 {noun} line")
