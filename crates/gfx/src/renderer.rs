@@ -1,12 +1,13 @@
 //! GPU resources, per-frame buffers, command encoding and the public
 //! [`Renderer`] entry points. Scene traversal lives in `plan.rs`.
 
-use std::{borrow::Cow, ops::Range};
+use std::{borrow::Cow, collections::VecDeque, ops::Range};
 
 use rustc_hash::FxHashMap;
 use stencil_color::Rgba;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_color::{PremulRgba8, Rgba8};
+use wgpu::util::StagingBelt;
 
 use crate::{
 	Error, Gpu, Presented, RenderOptions, Surface,
@@ -19,8 +20,13 @@ use crate::{
 
 /// Every internal render target uses this format (surfaces get a final blit).
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// Most texel bytes of freed images [`Renderer::remove_image`] keeps for
+/// [`Renderer::upload_image`] to write into again.
+const FREE_IMAGE_BYTES: u64 = 16 << 20;
 /// Stride of one dynamic-offset uniform slot.
 pub const SLOT: u64 = 256;
+/// Staging belt chunk size: a typical frame's uploads share one chunk.
+const BELT_CHUNK: u64 = 1 << 20;
 
 /// A texture referenced by planned draws and filter passes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -147,9 +153,60 @@ pub struct BackdropAtlas {
 /// An uploaded image.
 #[derive(Debug)]
 pub struct ImageEntry {
-	pub view: wgpu::TextureView,
-	pub bind: wgpu::BindGroup,
-	pub a8:   bool,
+	pub texture: wgpu::Texture,
+	pub view:    wgpu::TextureView,
+	pub bind:    wgpu::BindGroup,
+	pub a8:      bool,
+	/// Texel size.
+	pub size:    [u32; 2],
+	pub format:  wgpu::TextureFormat,
+}
+
+impl ImageEntry {
+	/// Texel bytes.
+	fn bytes(&self) -> u64 {
+		let bpp = self.format.block_copy_size(None).unwrap_or(4);
+		u64::from(self.size[0]) * u64::from(self.size[1]) * u64::from(bpp)
+	}
+}
+
+/// Freed images whose textures, views and bind groups
+/// [`Renderer::upload_image`] reuses for an image of the same size and
+/// format (a raster replaced every frame then only writes texels), oldest
+/// first, at most [`FREE_IMAGE_BYTES`] of them.
+#[derive(Debug, Default)]
+struct FreeImages {
+	entries: VecDeque<ImageEntry>,
+	bytes:   u64,
+}
+
+impl FreeImages {
+	/// Keeps `entry` for reuse, dropping the oldest beyond the byte budget.
+	fn put(&mut self, entry: ImageEntry) {
+		let bytes = entry.bytes();
+		if bytes > FREE_IMAGE_BYTES {
+			return;
+		}
+		self.bytes += bytes;
+		self.entries.push_back(entry);
+		while self.bytes > FREE_IMAGE_BYTES {
+			let Some(old) = self.entries.pop_front() else {
+				break;
+			};
+			self.bytes -= old.bytes();
+		}
+	}
+
+	/// Takes the most recently freed image of `size` and `format`.
+	fn take(&mut self, size: [u32; 2], format: wgpu::TextureFormat) -> Option<ImageEntry> {
+		let i = self
+			.entries
+			.iter()
+			.rposition(|e| e.size == size && e.format == format)?;
+		let entry = self.entries.remove(i)?;
+		self.bytes -= entry.bytes();
+		Some(entry)
+	}
 }
 
 /// A growable GPU buffer.
@@ -181,9 +238,12 @@ impl Buf {
 		true
 	}
 
-	fn write(&self, queue: &wgpu::Queue, bytes: &[u8]) {
-		if !bytes.is_empty() {
-			queue.write_buffer(&self.raw, 0, bytes);
+	/// Records a copy of `bytes` (staged in `belt`) to the buffer's start.
+	fn stage(&self, belt: &mut StagingBelt, encoder: &mut wgpu::CommandEncoder, bytes: &[u8]) {
+		if let Some(size) = wgpu::BufferSize::new(bytes.len() as u64) {
+			belt
+				.write_buffer(encoder, &self.raw, 0, size)
+				.copy_from_slice(bytes);
 		}
 	}
 }
@@ -252,10 +312,17 @@ pub struct Renderer {
 	pub(crate) pool: Vec<Option<Target>>,
 	pub(crate) cache: FxHashMap<u64, CacheEntry>,
 	pub(crate) images: FxHashMap<u64, ImageEntry>,
+	free_images: FreeImages,
 	next_image: u64,
 	pub(crate) frame: u64,
 	pub(crate) max_dim: u32,
 	pub(crate) prims: Vec<Prim>,
+	/// The previous plan's instances, which its glyph runs index.
+	pub(crate) prev_prims: Vec<Prim>,
+	/// Glyph runs planned this frame, by content key.
+	pub(crate) runs: FxHashMap<u64, crate::plan::GlyphRun>,
+	/// The previous plan's glyph runs, reusable by identical runs.
+	pub(crate) prev_runs: FxHashMap<u64, crate::plan::GlyphRun>,
 	pub(crate) comps: Vec<Comp>,
 	pub(crate) data: Vec<[f32; 4]>,
 	pub(crate) globals: Vec<Globals>,
@@ -268,7 +335,8 @@ pub struct Renderer {
 	pub(crate) hold: u32,
 	/// Surfaces being planned, root first (backdrop see-through chain).
 	pub(crate) chain: Vec<crate::plan::ChainSurf>,
-	globals_bytes: Vec<u8>,
+	/// Reused, mapped staging memory for each frame's buffer uploads.
+	belt: StagingBelt,
 	prim_buf: Buf,
 	comp_buf: Buf,
 	data_buf: Buf,
@@ -743,10 +811,14 @@ impl Renderer {
 			pool: Vec::new(),
 			cache: FxHashMap::default(),
 			images: FxHashMap::default(),
+			free_images: FreeImages::default(),
 			next_image: 1,
 			frame: 0,
 			max_dim: device.limits().max_texture_dimension_2d,
 			prims: Vec::new(),
+			prev_prims: Vec::new(),
+			runs: FxHashMap::default(),
+			prev_runs: FxHashMap::default(),
 			comps: Vec::new(),
 			data: Vec::new(),
 			globals: Vec::new(),
@@ -754,7 +826,7 @@ impl Renderer {
 			ops: Vec::new(),
 			hold: 0,
 			chain: Vec::new(),
-			globals_bytes: Vec::new(),
+			belt: StagingBelt::new(device.clone(), BELT_CHUNK),
 			prim_buf,
 			comp_buf,
 			data_buf,
@@ -915,7 +987,9 @@ impl Renderer {
 	}
 
 	/// Uploads an image for [`Scene::image`] / [`Scene::mask`] and
-	/// [`Filter::Displacement`](crate::Filter::Displacement) maps.
+	/// [`Filter::Displacement`](crate::Filter::Displacement) maps. An image
+	/// freed by [`Self::remove_image`] with the same size and format lends
+	/// its texture, so replacing a raster only writes texels.
 	pub fn upload_image(&mut self, gpu: &Gpu, image: &ImageData) -> ImageId {
 		let (format, bpp) = match image.format {
 			ImageFormat::Rgba8Premul => (wgpu::TextureFormat::Rgba8Unorm, 4),
@@ -923,34 +997,48 @@ impl Renderer {
 		};
 		let w = image.width.clamp(1, self.max_dim);
 		let h = image.height.clamp(1, self.max_dim);
-		let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-			label: Some("stencil image"),
-			size: wgpu::Extent3d {
-				width:                 w,
-				height:                h,
-				depth_or_array_layers: 1,
-			},
-			mip_level_count: 1,
-			sample_count: 1,
-			dimension: wgpu::TextureDimension::D2,
-			format,
-			usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-			view_formats: &[],
+		let mut entry = self.free_images.take([w, h], format).unwrap_or_else(|| {
+			let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+				label: Some("stencil image"),
+				size: wgpu::Extent3d {
+					width:                 w,
+					height:                h,
+					depth_or_array_layers: 1,
+				},
+				mip_level_count: 1,
+				sample_count: 1,
+				dimension: wgpu::TextureDimension::D2,
+				format,
+				usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+				view_formats: &[],
+			});
+			let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+			let bind = tex_bind(&gpu.device, &self.pipes.tex_layout, &view);
+			ImageEntry { texture, view, bind, a8: false, size: [w, h], format }
 		});
-		let src_row = image.width as usize * bpp;
+		entry.a8 = image.format == ImageFormat::A8;
 		let row = w as usize * bpp;
-		let mut bytes = vec![0u8; row * h as usize];
-		for y in 0..h as usize {
-			let from = y * src_row;
-			let n = row.min(image.bytes.len().saturating_sub(from));
-			if n == 0 {
-				break;
+		let len = row * h as usize;
+		// Texels as given when they fit; else cropped to the size limit and
+		// zero-padded where short.
+		let bytes = if image.width == w && image.bytes.len() >= len {
+			Cow::Borrowed(&image.bytes[..len])
+		} else {
+			let src_row = image.width as usize * bpp;
+			let mut bytes = vec![0u8; len];
+			for y in 0..h as usize {
+				let from = y * src_row;
+				let n = row.min(image.bytes.len().saturating_sub(from));
+				if n == 0 {
+					break;
+				}
+				bytes[y * row..y * row + n].copy_from_slice(&image.bytes[from..from + n]);
 			}
-			bytes[y * row..y * row + n].copy_from_slice(&image.bytes[from..from + n]);
-		}
+			Cow::Owned(bytes)
+		};
 		gpu.queue.write_texture(
 			wgpu::TexelCopyTextureInfo {
-				texture:   &texture,
+				texture:   &entry.texture,
 				mip_level: 0,
 				origin:    wgpu::Origin3d::ZERO,
 				aspect:    wgpu::TextureAspect::All,
@@ -967,13 +1055,9 @@ impl Renderer {
 				depth_or_array_layers: 1,
 			},
 		);
-		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-		let bind = tex_bind(&gpu.device, &self.pipes.tex_layout, &view);
 		let id = self.next_image;
 		self.next_image += 1;
-		self
-			.images
-			.insert(id, ImageEntry { view, bind, a8: image.format == ImageFormat::A8 });
+		self.images.insert(id, entry);
 		ImageId(id)
 	}
 
@@ -1029,9 +1113,12 @@ impl Renderer {
 		self.full_redraw = true;
 	}
 
-	/// Frees an uploaded image; later references to it draw nothing.
+	/// Frees an uploaded image; later references to it draw nothing. Its
+	/// texture stays for a while for [`Self::upload_image`] to reuse.
 	pub fn remove_image(&mut self, id: ImageId) {
-		self.images.remove(&id.0);
+		if let Some(entry) = self.images.remove(&id.0) {
+			self.free_images.put(entry);
+		}
 	}
 
 	/// Renders `scene` at `scale` device px per logical px and presents it,
@@ -1133,12 +1220,12 @@ impl Renderer {
 		let start = web_time::Instant::now();
 		let root = self.plan_frame(gpu, scene, glyphs, w, h, scale, clear);
 		let blit_params = self.push_fparams(FParams::new(fmode::COPY));
-		self.upload(gpu);
-		self.timings.plan_ms = ms(start);
-		let start = web_time::Instant::now();
 		let mut encoder = gpu
 			.device
 			.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("stencil frame") });
+		self.upload(gpu, &mut encoder);
+		self.timings.plan_ms = ms(start);
+		let start = web_time::Instant::now();
 		if let Some(timer) = &mut self.gpu_timer {
 			timer.select();
 		}
@@ -1173,6 +1260,7 @@ impl Renderer {
 		if let Some(timer) = &self.gpu_timer {
 			timer.resolve(&mut encoder);
 		}
+		self.belt.finish_and_recall_on_submit(&encoder);
 		gpu.queue.submit([encoder.finish()]);
 		self.timings.passes = passes;
 		if let Some(timer) = &mut self.gpu_timer {
@@ -1199,12 +1287,12 @@ impl Renderer {
 		let w = width_px.clamp(1, self.max_dim);
 		let h = height_px.clamp(1, self.max_dim);
 		let root = self.plan_frame(gpu, scene, glyphs, w, h, scale, clear);
-		self.upload(gpu);
 		let mut encoder = gpu
 			.device
 			.create_command_encoder(&wgpu::CommandEncoderDescriptor {
 				label: Some("stencil capture"),
 			});
+		self.upload(gpu, &mut encoder);
 		self.timings.passes = self.encode(&mut encoder, &mut None);
 		let size = wgpu::Extent3d {
 			width:                 w,
@@ -1236,13 +1324,21 @@ impl Renderer {
 			},
 			size,
 		);
+		self.belt.finish_and_recall_on_submit(&encoder);
 		gpu.queue.submit([encoder.finish()]);
 		self.end_frame();
 		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 		let bind = tex_bind(&gpu.device, &self.pipes.tex_layout, &view);
 		let id = self.next_image;
 		self.next_image += 1;
-		self.images.insert(id, ImageEntry { view, bind, a8: false });
+		self.images.insert(id, ImageEntry {
+			texture,
+			view,
+			bind,
+			a8: false,
+			size: [w, h],
+			format: TARGET_FORMAT,
+		});
 		ImageId(id)
 	}
 
@@ -1263,12 +1359,12 @@ impl Renderer {
 		let w = width_px.clamp(1, self.max_dim);
 		let h = height_px.clamp(1, self.max_dim);
 		let root = self.plan_frame(gpu, scene, glyphs, w, h, scale, clear);
-		self.upload(gpu);
 		let mut encoder = gpu
 			.device
 			.create_command_encoder(&wgpu::CommandEncoderDescriptor {
 				label: Some("stencil offscreen"),
 			});
+		self.upload(gpu, &mut encoder);
 		self.timings.passes = self.encode(&mut encoder, &mut None);
 		let row = (w * 4).div_ceil(256) * 256;
 		let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1298,6 +1394,7 @@ impl Renderer {
 				depth_or_array_layers: 1,
 			},
 		);
+		self.belt.finish_and_recall_on_submit(&encoder);
 		gpu.queue.submit([encoder.finish()]);
 		self.end_frame();
 		let slice = readback.slice(..);
@@ -1572,9 +1669,11 @@ impl Renderer {
 		i
 	}
 
-	/// Writes this frame's instances, data and uniforms, growing buffers as
-	/// needed.
-	fn upload(&mut self, gpu: &Gpu) {
+	/// Stages this frame's instances, data and uniforms in the reused
+	/// staging belt and records their copies at the start of `encoder`,
+	/// growing buffers as needed. (`Queue::write_buffer` would allocate a
+	/// fresh staging buffer per call and frame.)
+	fn upload(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder) {
 		let device = &gpu.device;
 		if self.prims.is_empty() {
 			self.prims.push(Prim::default());
@@ -1591,14 +1690,7 @@ impl Renderer {
 		if self.fparams.is_empty() {
 			self.fparams.push(FParams::new(fmode::COPY));
 		}
-		self.globals_bytes.clear();
-		self
-			.globals_bytes
-			.resize(self.globals.len() * SLOT as usize, 0);
-		for (i, g) in self.globals.iter().enumerate() {
-			let at = i * SLOT as usize;
-			self.globals_bytes[at..at + size_of::<Globals>()].copy_from_slice(bytemuck::bytes_of(g));
-		}
+		let globals_len = self.globals.len() as u64 * SLOT;
 		let prims: &[u8] = bytemuck::cast_slice(&self.prims);
 		let comps: &[u8] = bytemuck::cast_slice(&self.comps);
 		let data: &[u8] = bytemuck::cast_slice(&self.data);
@@ -1606,9 +1698,7 @@ impl Renderer {
 		let mut main_dirty = self.prim_buf.ensure(device, prims.len() as u64);
 		main_dirty |= self.comp_buf.ensure(device, comps.len() as u64);
 		main_dirty |= self.data_buf.ensure(device, data.len() as u64);
-		main_dirty |= self
-			.globals_buf
-			.ensure(device, self.globals_bytes.len() as u64);
+		main_dirty |= self.globals_buf.ensure(device, globals_len);
 		if main_dirty {
 			self.main_bind = Self::make_main_bind(
 				device,
@@ -1623,11 +1713,22 @@ impl Renderer {
 		if self.fparams_buf.ensure(device, fparams.len() as u64) {
 			self.filter_bind = Self::make_filter_bind(device, &self.pipes, &self.fparams_buf);
 		}
-		self.prim_buf.write(&gpu.queue, prims);
-		self.comp_buf.write(&gpu.queue, comps);
-		self.data_buf.write(&gpu.queue, data);
-		self.fparams_buf.write(&gpu.queue, fparams);
-		self.globals_buf.write(&gpu.queue, &self.globals_bytes);
+		let belt = &mut self.belt;
+		self.prim_buf.stage(belt, encoder, prims);
+		self.comp_buf.stage(belt, encoder, comps);
+		self.data_buf.stage(belt, encoder, data);
+		self.fparams_buf.stage(belt, encoder, fparams);
+		if let Some(size) = wgpu::BufferSize::new(globals_len) {
+			// Each pass's globals open a dynamic-offset slot; the rest of the
+			// slot is never bound.
+			let mut view = belt.write_buffer(encoder, &self.globals_buf.raw, 0, size);
+			for (i, g) in self.globals.iter().enumerate() {
+				let at = i * SLOT as usize;
+				view
+					.slice(at..at + size_of::<Globals>())
+					.copy_from_slice(bytemuck::bytes_of(g));
+			}
+		}
 	}
 
 	/// Records every planned operation; the first pass it begins takes
