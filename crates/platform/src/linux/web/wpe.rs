@@ -10,11 +10,18 @@
 //! `WEBKIT_DISABLE_COMPOSITING_MODE` and `WEBKIT_DISABLE_DMABUF_RENDERER`
 //! (set to anything but `0`) are honored here: they keep the web process
 //! off GPU buffers, as they keep WebKitGTK's pages off the GPU.
+//!
+//! Its API also always sandboxes web processes with bubblewrap, and a
+//! `bwrap` that cannot make its namespaces aborts the process launching
+//! them (the app's) on the first page, so WPE WebKit counts as missing
+//! where `bwrap` does not run ([`sandbox_starts`]).
 
 use std::{
 	cell::{Cell, RefCell},
 	collections::HashMap,
 	ffi::{CStr, c_char, c_int, c_void},
+	path::Path,
+	process::{Command, Stdio},
 	rc::Rc,
 };
 
@@ -307,12 +314,13 @@ pub struct Engine {
 impl Engine {
 	/// Loads WPE WebKit 2.0, libwpe and WPEBackend-fdo, and sets the backend
 	/// up for GPU buffers (`caps` and [`gpu_disabled`] permitting) or shared
-	/// memory.
+	/// memory; fails where its sandbox cannot start ([`sandbox_starts`]).
 	pub fn load(caps: Caps) -> Result<Self, String> {
 		let lib =
 			Library::open(&[c"libWPEWebKit-2.0.so.1"]).ok_or("libWPEWebKit-2.0.so.1 not found")?;
 		let fdo_lib = Library::open(&[c"libWPEBackend-fdo-1.0.so.1"])
 			.ok_or("libWPEBackend-fdo-1.0.so.1 not found")?;
+		sandbox_starts()?;
 		let wpe = Wpe::load(lib)?;
 		let fdo = Fdo::load(fdo_lib)?;
 		let webkit = webkit::Api::load(lib)?;
@@ -735,6 +743,40 @@ fn gpu_disabled() -> bool {
 	["WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_DISABLE_DMABUF_RENDERER"]
 		.into_iter()
 		.any(|name| std::env::var_os(name).is_some_and(|value| value != "0"))
+}
+
+/// Whether WPE WebKit's web processes can start. Its API sandboxes them
+/// with bubblewrap unless `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` is set
+/// (to anything but `0`) or the app runs in Flatpak, Snap or a Podman
+/// container (where WebKit tries `bwrap` itself); a `bwrap` that is missing
+/// or cannot make its namespaces (unprivileged user namespaces restricted,
+/// a Docker container) makes WebKit abort the app on the first page. So
+/// `bwrap` is tried here first, as WebKit tries it in a container.
+fn sandbox_starts() -> Result<(), String> {
+	let set = |name: &str| std::env::var_os(name);
+	let off = set("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_some_and(|value| value != "0");
+	let snap = ["SNAP", "SNAP_NAME", "SNAP_REVISION"]
+		.into_iter()
+		.all(|name| set(name).is_some());
+	let elsewhere =
+		snap || Path::new("/.flatpak-info").exists() || Path::new("/run/.containerenv").exists();
+	if off || elsewhere {
+		return Ok(());
+	}
+	let ran = Command::new("bwrap")
+		.args(["--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--unshare-all", "true"])
+		.stdin(Stdio::null())
+		.stdout(Stdio::null())
+		.stderr(Stdio::null())
+		.status();
+	if ran.is_ok_and(|status| status.success()) {
+		Ok(())
+	} else {
+		Err(String::from(
+			"bubblewrap cannot sandbox its web processes here \
+			 (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 runs them unsandboxed)",
+		))
+	}
 }
 
 /// libwpe's modifier bits for `held` and `buttons`.
