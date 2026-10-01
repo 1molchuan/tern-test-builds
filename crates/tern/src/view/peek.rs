@@ -37,7 +37,6 @@ use stencil_ui::{
 use super::{Tern, deck, stage, tabbar};
 use crate::{
 	layout::Rect,
-	profile,
 	session::{Alert, Session},
 };
 
@@ -349,6 +348,13 @@ pub struct Peek {
 	pending:  bool,
 }
 
+impl Peek {
+	/// `.tp`, which wears the grid face (`--tv-font`) for its thumbnails.
+	pub const fn root(&self) -> NodeId {
+		self.root
+	}
+}
+
 /// Whether the peek or Mission Control is open (or closing).
 pub fn is_open(app: &Tern) -> bool {
 	app.peek.level != Level::Closed || app.peek.pos > 0.0
@@ -372,7 +378,6 @@ pub fn mount(app: &mut Tern) {
 			<div ref=mc class="tp-mc" role="listbox" aria-label="Every tab by session"/>
 		</div>
 	);
-	ui.set_style_prop(r.root, "--tv-font", profile::FONT_FAMILY);
 	app.peek.root = r.root;
 	app.peek.strip = r.strip;
 	app.peek.mc = r.mc;

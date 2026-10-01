@@ -642,6 +642,11 @@ pub struct Settings {
 	pub layout:            Layout,
 	/// Grid font size (px, within [`FONT_RANGE`]).
 	pub font_size:         u16,
+	/// The grid's font families as typed (Settings › Appearance › Font):
+	/// one name or a comma list, quotes optional; empty uses the built-in
+	/// faces, which always follow as the fallback
+	/// ([`crate::profile::font_family`]).
+	pub font_family:       String,
 	/// What an agent block runs, through the login shell (`omp`).
 	pub agent_command:     String,
 	/// Where the tab list sits.
@@ -888,6 +893,7 @@ impl Default for Settings {
 			contrast:          Contrast::default(),
 			layout:            Layout::default(),
 			font_size:         DEFAULT_FONT,
+			font_family:       String::new(),
 			agent_command:     String::from(DEFAULT_AGENT),
 			tabs:              TabOrientation::default(),
 			pane_headers:      PaneHeaders::default(),

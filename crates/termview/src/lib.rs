@@ -117,6 +117,7 @@ use stencil_term::{
 };
 use stencil_ui::{
 	Event, EventKind, HasUi, KeyPress, Modifiers, NodeId, PointerButton, PointerType, TimerId, Ui,
+	css::{Property, Value},
 	gfx, ui,
 };
 
@@ -358,6 +359,8 @@ pub struct Grid {
 	font:          u16,
 	/// The measured cell.
 	metrics:       Option<Metrics>,
+	/// The computed `font-family` the cell was measured in.
+	face:          Option<Value>,
 	/// What the cursor element shows.
 	caret:         Option<Caret>,
 	/// The program wants a blinking cursor.
@@ -989,7 +992,8 @@ impl Grid {
 		ui.remove_class(self.bar, "has");
 	}
 
-	/// Measures the cell when the font size changed and resizes `term` to
+	/// Measures the cell when the font size or face (the computed
+	/// `font-family`, `--tv-font`) changed and resizes `term` to
 	/// the columns and rows that fit the element (telling the program the
 	/// cell's pixel size); true when it must draw again: the grid size
 	/// changed, or the element's height while surface blocks show (the
@@ -1005,7 +1009,11 @@ impl Grid {
 	/// full-screen app) is told every size as it comes.
 	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) -> bool {
 		let font = self.font;
-		if self.metrics.is_none_or(|m| m.font != font) {
+		ui.flush();
+		let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
+		let refaced = self.face.as_ref() != Some(face);
+		if refaced || self.metrics.is_none_or(|m| m.font != font) {
+			let face = face.clone();
 			let h = line_height(font, self.options.line_height);
 			ui.set_style_prop(self.root, "--tv-fs", &format!("{font}px"));
 			ui.set_style_prop(self.root, "--tv-lh", &format!("{h}px"));
@@ -1017,6 +1025,7 @@ impl Grid {
 			if w <= 0.0 {
 				return false;
 			}
+			self.face = Some(face);
 			self.metrics = Some(Metrics { font, w, h });
 			let mut frame = self.frame.borrow_mut();
 			frame.metrics = self.metrics;

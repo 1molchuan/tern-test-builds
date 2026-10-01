@@ -1,8 +1,8 @@
 //! Tern's baked-in profile: the owner's terminal setup, compiled in as Tern's defaults.
 //!
-//! | Config key | Tern |
+//! | Config | Tern |
 //! |---|---|
-//! | `font-family = "SF Mono"`, `font-size = 13` | [`FONT_FAMILY`], [`crate::settings::DEFAULT_FONT`] |
+//! | `font-family = "SF Mono"`, `font-size = 13` | [`FONT_FAMILY`] after the Font setting ([`font_family`]), [`crate::settings::DEFAULT_FONT`] |
 //! | `font-feature = +calt, +liga` | on by default in the text stack |
 //! | `window-padding-x/y = 10` | [`GRID`] padding |
 //! | `adjust-cell-height = 0` | [`GRID`] line height (SF Mono's own ≈ 1.2) |
@@ -23,6 +23,7 @@ use std::{path::PathBuf, sync::LazyLock};
 use stencil_platform::user::Env;
 use stencil_term::{Config, TermProgram, Theme};
 use stencil_termview::{OptionAsAlt, Options};
+use stencil_ui::text::{Family, FontSystem, TextStyle};
 
 use crate::themes::Variant;
 
@@ -100,8 +101,99 @@ fn executable(path: &std::path::Path) -> bool {
 	std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-/// The grid face, most preferred first.
+/// The built-in grid faces, most preferred first: the grid's faces while
+/// the Font setting is empty, and the fallback after the families it names
+/// ([`font_family`]).
 pub const FONT_FAMILY: &str = "\"SF Mono\", \"Berkeley Mono\", monospace";
+
+/// CSS generic family keywords: typed bare, one stays a keyword.
+const GENERICS: [&str; 13] = [
+	"serif",
+	"sans-serif",
+	"monospace",
+	"cursive",
+	"fantasy",
+	"system-ui",
+	"ui-serif",
+	"ui-sans-serif",
+	"ui-monospace",
+	"ui-rounded",
+	"math",
+	"emoji",
+	"fangsong",
+];
+
+/// The families of `list` (a CSS family list, or names separated by
+/// commas with or without quotes), each trimmed and unquoted, empty ones
+/// dropped; a bare generic keyword comes as its keyword.
+fn families(list: &str) -> impl Iterator<Item = (&str, Option<&'static str>)> {
+	list.split(',').filter_map(|entry| {
+		let entry = entry.trim();
+		let name = entry.trim_matches(['"', '\'']).trim();
+		let bare = name.len() == entry.len();
+		let generic = GENERICS
+			.into_iter()
+			.find(|g| bare && g.eq_ignore_ascii_case(name));
+		(!name.is_empty()).then_some((name, generic))
+	})
+}
+
+/// The grid's CSS family list (`--tv-font`): the families `typed` names
+/// (the Font setting, [`crate::settings::Settings::font_family`]) quoted,
+/// then the built-in [`FONT_FAMILY`], so a face that isn't installed falls
+/// back to the default one.
+pub fn font_family(typed: &str) -> String {
+	let mut css = String::new();
+	for (name, generic) in families(typed) {
+		if let Some(generic) = generic {
+			css.push_str(generic);
+		} else {
+			css.push('"');
+			css.extend(
+				name
+					.chars()
+					.filter(|&c| !matches!(c, '"' | '\\') && !c.is_control()),
+			);
+			css.push('"');
+		}
+		css.push_str(", ");
+	}
+	css.push_str(FONT_FAMILY);
+	css
+}
+
+/// What the grid's families resolve to among the fonts there are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Face {
+	/// The family the Font setting's names resolve to; `None` when none
+	/// is installed (or the setting is empty).
+	pub chosen:   Option<String>,
+	/// The family the built-in [`FONT_FAMILY`] resolves to: the grid's
+	/// face without `chosen`.
+	pub fallback: Option<String>,
+}
+
+impl Face {
+	/// Resolves `typed` (the Font setting) and the built-in faces in
+	/// `fonts`, as the grid's text resolves its family list.
+	pub fn resolve(fonts: &mut FontSystem, typed: &str) -> Self {
+		let mut resolve = |list: &str| {
+			let families: Vec<Family> = families(list)
+				.map(|(name, generic)| Family::Named(generic.unwrap_or(name).to_owned()))
+				.collect();
+			if families.is_empty() {
+				return None;
+			}
+			fonts.resolved_family(&TextStyle { families, ..TextStyle::default() })
+		};
+		Self { chosen: resolve(typed), fallback: resolve(FONT_FAMILY) }
+	}
+
+	/// The family the grid draws in.
+	pub fn used(&self) -> Option<&str> {
+		self.chosen.as_deref().or(self.fallback.as_deref())
+	}
+}
 
 /// Grid drawing and key options.
 pub const GRID: Options = Options {
@@ -181,6 +273,24 @@ mod tests {
 		assert_eq!(seen.palette[..16], variant.ansi);
 		// Beyond the 16 base colours the xterm cube is untouched.
 		assert_eq!(seen.palette[200], Theme::default().palette[200]);
+	}
+
+	#[test]
+	fn the_typed_families_come_quoted_before_the_built_in_ones() {
+		let css = |typed: &str| font_family(typed);
+		assert_eq!(css(""), FONT_FAMILY);
+		assert_eq!(css(" , "), FONT_FAMILY);
+		assert_eq!(css("  Fira Code Nerd Font "), format!("\"Fira Code Nerd Font\", {FONT_FAMILY}"));
+		// A typed list, quoted or not, keeps its order; bare generics stay
+		// keywords, quoted ones are names.
+		assert_eq!(
+			css("'JetBrains Mono', \"Fira Code\",Iosevka, Monospace, \"serif\""),
+			format!(
+				"\"JetBrains Mono\", \"Fira Code\", \"Iosevka\", monospace, \"serif\", {FONT_FAMILY}"
+			)
+		);
+		// What would end the CSS string goes.
+		assert_eq!(css("Fira\"Code\\"), format!("\"FiraCode\", {FONT_FAMILY}"));
 	}
 
 	#[cfg(unix)]

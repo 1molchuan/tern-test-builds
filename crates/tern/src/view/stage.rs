@@ -299,6 +299,8 @@ pub struct Stage {
 	laid:     Option<Laid>,
 	/// A rearrangement under way.
 	motion:   Option<Motion>,
+	/// The Font setting `--tv-font` was last set from ([`sync_face`]).
+	face:     Option<String>,
 }
 
 impl Stage {
@@ -418,9 +420,23 @@ pub fn mount(app: &mut Tern) {
 			</div>
 		</div>
 	);
-	app.ui
-		.set_style_prop(r.root, "--tv-font", profile::FONT_FAMILY);
 	app.stage.root = r.root;
+}
+
+/// Sets the grid face (`--tv-font`: the Font setting's families, then the
+/// built-in ones) on the stage and the tab overview when the setting
+/// changed; grids and file views measure their cells again at their next
+/// fit.
+fn sync_face(app: &mut Tern) {
+	let typed = &app.session.settings.font_family;
+	if app.stage.face.as_ref() == Some(typed) {
+		return;
+	}
+	let css = profile::font_family(typed);
+	app.stage.face = Some(typed.clone());
+	for root in [app.stage.root, app.peek.root()] {
+		app.ui.set_style_prop(root, "--tv-font", &css);
+	}
 }
 
 /// Mounts pane `id`'s view: a terminal grid, a browser block's toolbar
@@ -571,6 +587,7 @@ fn head_press(app: &mut Tern, id: u64, ev: &mut Event) {
 /// Syncs panes, layout, dividers, headers, cards and grids with the
 /// session, and gives the focused pane keyboard focus.
 pub fn sync(app: &mut Tern) {
+	sync_face(app);
 	// The headers' git parts: read the directories now on screen.
 	app.session.watch_git();
 	let alive: Vec<u64> = app.session.panes.iter().map(|p| p.id).collect();

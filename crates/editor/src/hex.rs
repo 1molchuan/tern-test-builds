@@ -38,7 +38,9 @@ use std::{
 };
 
 use stencil_ui::{
-	BeforeInput, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton, Ui, ui,
+	BeforeInput, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton, Ui,
+	css::{Property, Value},
+	ui,
 };
 
 use crate::{
@@ -635,6 +637,8 @@ pub struct HexView {
 	scroll_x:  f64,
 	/// Cell metrics.
 	metrics:   Option<Metrics>,
+	/// The computed `font-family` the cell was measured in.
+	face:      Option<Value>,
 	/// Font size (px).
 	font:      u16,
 	/// Box size.
@@ -713,6 +717,7 @@ impl HexView {
 			offset: 0.0,
 			scroll_x: 0.0,
 			metrics: None,
+			face: None,
 			font: 12,
 			size: [0.0, 0.0],
 			dragging: false,
@@ -855,17 +860,23 @@ impl HexView {
 		(self.total() - f64::from(self.size[1])).max(0.0)
 	}
 
-	/// A frame: measures the cell and the box, pulls the find count, fades
-	/// the scrollbar. `window`: the window has key focus.
+	/// A frame: measures the cell (again when the font size or face
+	/// changed) and the box, pulls the find count, fades the scrollbar.
+	/// `window`: the window has key focus.
 	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, now: f64, window: bool) -> bool {
 		let mut relayout = false;
-		if self.metrics.is_none_or(|m| m.font != self.font) {
+		ui.flush();
+		let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
+		let refaced = self.face.as_ref() != Some(face);
+		if refaced || self.metrics.is_none_or(|m| m.font != self.font) {
+			let face = face.clone();
 			let h = (f32::from(self.font) * 1.42).round();
 			ui.set_style_prop(self.root, "--ed-fs", &format!("{}px", self.font));
 			ui.set_style_prop(self.root, "--ed-lh", &format!("{h}px"));
 			ui.flush();
 			let w = ui.box_size(self.probe)[0] / PROBE as f32;
 			if w > 0.0 {
+				self.face = Some(face);
 				self.metrics = Some(Metrics { font: self.font, w, h });
 				let mut frame = self.frame.borrow_mut();
 				frame.metrics = self.metrics;
@@ -1012,27 +1023,29 @@ impl HexView {
 		let mut old = std::mem::take(&mut frame.rows);
 		let mut chunk = [0u8; ROW];
 		for r in top..last {
-			let row = if let Some(i) = old.iter().position(|o| o.line == r as usize) { old.swap_remove(i) } else {
-   					let mut row = self.pool.pop().or_else(|| old.pop()).unwrap_or_default();
-   					row.clear();
-   					row.line = r as usize;
-   					let start = r as usize * ROW;
-   					let bytes = match &mut self.bytes {
-   						Bytes::Whole(bytes) => bytes.get(start..(start + ROW).min(bytes.len())),
-   						Bytes::Paged(pager) => pager.row(r, &mut chunk).map(|n| &chunk[..n]),
-   					};
-   					if let Some(bytes) = bytes {
-        							format_row(bytes, start as u64, cols, &mut row.text, &mut row.spans);
-        						} else {
-        							// On its way: the offset alone, formatted again when
-        							// the page lands.
-        							row.text.clear();
-        							row.spans.clear();
-        							let _ = write!(row.text, "{:0w$x}", start, w = cols.digits as usize);
-        							row.spans.push((ink::NUM, 0, cols.digits));
-        						}
-   					row
-   				};
+			let row = if let Some(i) = old.iter().position(|o| o.line == r as usize) {
+				old.swap_remove(i)
+			} else {
+				let mut row = self.pool.pop().or_else(|| old.pop()).unwrap_or_default();
+				row.clear();
+				row.line = r as usize;
+				let start = r as usize * ROW;
+				let bytes = match &mut self.bytes {
+					Bytes::Whole(bytes) => bytes.get(start..(start + ROW).min(bytes.len())),
+					Bytes::Paged(pager) => pager.row(r, &mut chunk).map(|n| &chunk[..n]),
+				};
+				if let Some(bytes) = bytes {
+					format_row(bytes, start as u64, cols, &mut row.text, &mut row.spans);
+				} else {
+					// On its way: the offset alone, formatted again when
+					// the page lands.
+					row.text.clear();
+					row.spans.clear();
+					let _ = write!(row.text, "{:0w$x}", start, w = cols.digits as usize);
+					row.spans.push((ink::NUM, 0, cols.digits));
+				}
+				row
+			};
 			frame.rows.push(row);
 		}
 		self.pool.append(&mut old);

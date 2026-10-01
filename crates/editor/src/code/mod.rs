@@ -64,7 +64,11 @@ use stencil_textbuf::{
 	ChangeSet, EditKind, Rope, Selection, Selections, Transaction,
 	encoding::{Eol, Indent},
 };
-use stencil_ui::{EditContext, NodeId, TimerId, Ui, gfx, ui};
+use stencil_ui::{
+	EditContext, NodeId, TimerId, Ui,
+	css::{Property, Value},
+	gfx, ui,
+};
 
 pub(crate) use self::input::command;
 use self::{
@@ -343,6 +347,8 @@ pub struct CodeView {
 	scroll_x:        f64,
 	/// The cell at the current font.
 	metrics:         Option<Metrics>,
+	/// The computed `font-family` the cell was measured in.
+	face:            Option<Value>,
 	/// Font size (px).
 	font:            u16,
 	/// Row height as a multiple of the font size.
@@ -485,6 +491,7 @@ impl CodeView {
 			anchor: Anchor::default(),
 			scroll_x: 0.0,
 			metrics: None,
+			face: None,
 			font: 12,
 			line_height: 1.42,
 			size: [0.0, 0.0],
@@ -1563,11 +1570,16 @@ impl CodeView {
 		changed
 	}
 
-	/// Measures the cell at the font size and follows the box size;
+	/// Measures the cell at the font size and face (the computed
+	/// `font-family`, the host's `--tv-font`) and follows the box size;
 	/// true when the layout must be redone.
 	fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, now: f64) -> bool {
 		let mut changed = false;
-		if self.metrics.is_none_or(|m| m.font != self.font) {
+		ui.flush();
+		let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
+		let refaced = self.face.as_ref() != Some(face);
+		if refaced || self.metrics.is_none_or(|m| m.font != self.font) {
+			let face = face.clone();
 			let h = (f32::from(self.font) * self.line_height).round();
 			ui.set_style_prop(self.root, "--ed-fs", &format!("{}px", self.font));
 			ui.set_style_prop(self.root, "--ed-lh", &format!("{h}px"));
@@ -1576,6 +1588,7 @@ impl CodeView {
 			if w <= 0.0 {
 				return false;
 			}
+			self.face = Some(face);
 			self.metrics = Some(Metrics { font: self.font, w, h });
 			{
 				let mut frame = self.frame.borrow_mut();
@@ -2488,15 +2501,17 @@ impl CodeView {
 	) {
 		let line = line.clamp(1, doc.text.len_lines()) - 1;
 		let row = self.map.row_of(line);
-		let at = if let Some(c) = col { self.map.hit(&doc.text, row, f64::from(c.saturating_sub(1))) } else {
-  				let range = doc.text.line_range(line);
-  				let blanks = doc
-  					.text
-  					.chars_at(range.start)
-  					.take_while(|c| *c == ' ' || *c == '\t')
-  					.count();
-  				range.start + blanks.min(range.len())
-  			};
+		let at = if let Some(c) = col {
+			self.map.hit(&doc.text, row, f64::from(c.saturating_sub(1)))
+		} else {
+			let range = doc.text.line_range(line);
+			let blanks = doc
+				.text
+				.chars_at(range.start)
+				.take_while(|c| *c == ' ' || *c == '\t')
+				.count();
+			range.start + blanks.min(range.len())
+		};
 		self.sels = Selections::caret(at);
 		self.epoch = ui.now;
 		// A fade, not motion: it plays under reduced motion too.

@@ -11,13 +11,14 @@
 //! profile it reads; once a theme is kept here, a button goes back to
 //! following omp.
 
-use stencil_kit::prefs::{Steps, actions, section, segmented, stack, stepper, switch};
+use stencil_kit::prefs::{Steps, actions, section, segmented, stack, stepper, switch, text};
 use stencil_surface::Chat;
 use stencil_termview::FONT_RANGE;
-use stencil_ui::{Event, Key, NodeId, ScrollBlock, Ui, ui};
+use stencil_ui::{Event, EventKind, Key, NodeId, ScrollBlock, Ui, ui};
 
 use super::Tern;
 use crate::{
+	profile::Face,
 	settings::{
 		ComposerText, Contrast, Density, DiffLayout, Headings, Layout, MAX_BLUR, Material,
 		PaneHeaders, TabOrientation, ThemePref,
@@ -44,6 +45,7 @@ pub fn build(app: &mut Tern) {
 		|s| s.theme,
 		|s, v| s.theme = v,
 	);
+	font(app, sec);
 	stepper(
 		app,
 		sec,
@@ -234,6 +236,57 @@ pub fn build(app: &mut Tern) {
 		|s| s.surface_diffs,
 		|s, v| s.surface_diffs = v,
 	);
+}
+
+/// The Font row: the grid's families as typed (the built-in face as the
+/// placeholder), applied once typing rests; its hint says which face the
+/// grid draws in, or that it falls back when none typed is installed.
+fn font(app: &mut Tern, sec: NodeId) {
+	let face = Face::resolve(&mut app.ui.fonts, &app.session.settings.font_family);
+	let hint = font_hint(&app.session.settings.font_family, &face);
+	let placeholder = face.fallback.unwrap_or_default();
+	let ctl = text(
+		app,
+		sec,
+		"Font",
+		&hint,
+		&placeholder,
+		|s| s.font_family.clone(),
+		|s, v| s.font_family = v,
+	);
+	if let Some(&input) = app.ui.children(ctl).first() {
+		app.ui.on(input, EventKind::Input, font_typed);
+	}
+}
+
+/// Says what the Font field's families resolve to as they are typed.
+fn font_typed(app: &mut Tern, ev: &mut Event) {
+	let typed = app.ui.input_value(ev.current).to_owned();
+	let face = Face::resolve(&mut app.ui.fonts, &typed);
+	if let Some(hint) = app
+		.ui
+		.closest(ev.current, ".pf-row")
+		.and_then(|row| find(&app.ui, row, "h"))
+	{
+		app.ui.set_text(hint, &font_hint(&typed, &face));
+	}
+}
+
+/// The Font row's hint for `typed`, resolved to `face`.
+fn font_hint(typed: &str, face: &Face) -> String {
+	let fallback = face.fallback.as_deref().unwrap_or("the system font");
+	match &face.chosen {
+		Some(chosen) => format!("The terminal grid draws in {chosen}."),
+		None if typed.trim().trim_matches(',').trim().is_empty() => {
+			format!(
+				"The terminal grid's family, or several, most wanted first; empty uses {fallback}."
+			)
+		},
+		None if typed.contains(',') => {
+			format!("None of these is installed: the grid falls back to {fallback}.")
+		},
+		None => format!("{} isn't installed: the grid falls back to {fallback}.", typed.trim()),
+	}
 }
 
 /// The tile grid: every theme, the current appearance's first; the other

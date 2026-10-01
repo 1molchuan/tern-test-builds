@@ -316,14 +316,11 @@ pub fn terminal(app: &mut Tern) {
 
 	let sec = section(app, "Built in");
 	let (x, y) = profile::GRID.padding;
-	let face = profile::FONT_FAMILY
-		.split(',')
-		.next()
-		.unwrap_or_default()
-		.trim_matches([' ', '"']);
+	let faces = profile::FONT_FAMILY.replace('"', "");
 	let facts = [
 		("Scrollback", format!("{} lines per block", thousands(profile::SCROLLBACK_LINES))),
-		("Font", format!("{face}, line height {}", profile::GRID.line_height)),
+		("Fonts after yours", faces),
+		("Line height", format!("{} × the font size", profile::GRID.line_height)),
 		("Padding", format!("{x} × {y} px")),
 		("Option key", String::from(option_key(profile::GRID.option_as_alt))),
 		(

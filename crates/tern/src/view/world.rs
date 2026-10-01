@@ -23,7 +23,7 @@
 //!   left|right|up|down|next|prev`, `resize left|right|up|down`.
 //! - `tab new|next|prev|close|<n>`, `rename "<name>"`.
 //! - `palette ["<query>"]`, `find "<query>"`, `context pane|tab` (the pane or
-//!   tab popover menu), `font <px>`.
+//!   tab popover menu), `font <px>`, `font-family "<families>"`.
 //! - `layout rail|float|tiles|studio`.
 //! - `decorations client|server`: show or hide the window controls Tern draws
 //!   on Linux and Windows in place of a system title bar (see [`super::csd`]).
@@ -136,6 +136,9 @@ pub enum World {
 	Context(bool),
 	/// `font <px>`.
 	Font(u16),
+	/// `font-family "<families>"`: the Font setting (empty: the built-in
+	/// faces).
+	FontFamily(String),
 	/// `decorations client|server`: the window controls Tern draws in place
 	/// of a system title bar, shown or hidden ([`super::csd`]).
 	Decorations(bool),
@@ -294,6 +297,7 @@ impl scenario::World for World {
 					.map(Self::Font)
 					.map_err(|_| String::from("font takes a size in px"))
 			}),
+			"font-family" => Ok(Self::FontFamily(a.text().unwrap_or_default())),
 			"layout" => word().and_then(|w| {
 				Layout::ALL
 					.into_iter()
@@ -419,6 +423,10 @@ impl scenario::World for World {
 			},
 			Self::Decorations(client) => super::csd::force(app, *client),
 			Self::Font(px) => s.set_font(*px),
+			Self::FontFamily(families) => {
+				s.settings.font_family.clone_from(families);
+				s.save_settings();
+			},
 			Self::Layout(layout) => s.set_layout(*layout),
 			Self::Alert(seed) => seed.apply(s).map_err(CommandError::Failed)?,
 			Self::Inbox(op) => {
@@ -518,6 +526,7 @@ impl fmt::Display for World {
 				write!(f, "decorations {}", if *client { "client" } else { "server" })
 			},
 			Self::Font(px) => write!(f, "font {px}"),
+			Self::FontFamily(families) => write!(f, "font-family {families:?}"),
 			Self::Layout(layout) => write!(f, "layout {}", layout.label().to_lowercase()),
 			Self::Alert(seed) => write!(f, "alert {seed}"),
 			Self::Inbox(op) => write!(f, "{op}"),
@@ -695,6 +704,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		("find \"<query>\"", "find in the focused pane's scrollback"),
 		("context pane|tab", "open the pane or tab popover menu"),
 		("font <px>", "set the font size"),
+		("font-family \"<families>\"", "set the Font setting (empty: the built-in faces)"),
 		(
 			"decorations client|server",
 			"show or hide the window controls Tern draws in place of a system title bar",
@@ -1051,11 +1061,15 @@ impl Tern {
 				json!({ "effect": format!("{effect:?}").to_lowercase(), "progress": progress })
 			}),
 		});
+		let face =
+			crate::profile::Face::resolve(&mut self.ui.fonts, &self.session.settings.font_family);
 		// Past `json!`'s recursion limit: set on its own.
 		state["quicklook"] = super::quicklook::state(self);
 		state["lightbox"] = super::lightbox::state(self);
 		state["term_link"] = super::termlinks::state(self);
 		state["gate"] = super::gate::state(self);
+		state["font_family"] = json!(self.session.settings.font_family);
+		state["face"] = json!(face.used());
 		#[cfg(not(target_os = "ios"))]
 		{
 			state["update"] = super::update::state(self);
