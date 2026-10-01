@@ -159,6 +159,9 @@ pub struct Kraken {
 	pub focused:   bool,
 	/// Progress of the `view` world command being staged.
 	pub stage:     world::Stage,
+	/// When the timer re-polling for a held synchronized update fires, so one
+	/// timer covers every terminal's hold ([`Self::wake_for_sync`]).
+	pub sync_wake: Option<std::time::Instant>,
 }
 
 impl Kraken {
@@ -204,6 +207,7 @@ impl Kraken {
 			quit: false,
 			focused: true,
 			stage: world::Stage::default(),
+			sync_wake: None,
 		};
 		shell::mount(&mut app);
 		app.apply_theme();
@@ -239,6 +243,23 @@ impl Kraken {
 		}
 		diff::poll(self);
 		editor::poll(self);
+		self.wake_for_sync();
+	}
+
+	/// Schedules a poll for when the earliest held synchronized update times
+	/// out: a shell that never ends its block would otherwise freeze the
+	/// terminal until some unrelated wake.
+	fn wake_for_sync(&mut self) {
+		let Some(due) = self.session.sync_deadline() else {
+			return;
+		};
+		let now = std::time::Instant::now();
+		if self.sync_wake.is_some_and(|w| w > now && w <= due) {
+			return;
+		}
+		self.sync_wake = Some(due);
+		let ms = due.saturating_duration_since(now).as_secs_f64() * 1000.0 + 1.0;
+		self.ui.after(ms, |app: &mut Self| app.poll());
 	}
 
 	/// The theme the preferences and the system appearance select.

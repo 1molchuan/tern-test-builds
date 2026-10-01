@@ -473,7 +473,18 @@ impl Terminal {
 		self.pump_inner(None)
 	}
 
+	/// When the held synchronized update times out, so the host can wake and
+	/// call [`Terminal::pump`] then; None when no update is held.
+	#[must_use]
+	pub fn sync_deadline(&self) -> Option<Instant> {
+		self.sync_started.map(|start| start + SYNC_TIMEOUT)
+	}
+
 	/// [`Terminal::pump`], copying the parsed output to `tee` when given.
+	///
+	/// A batch that ends one block and begins another (ESU then BSU) keeps the
+	/// old start: the completed frame is no longer on the screen to draw, and
+	/// restarting the timer would let back-to-back blocks starve drawing.
 	fn pump_inner(&mut self, tee: Option<&mut Vec<u8>>) -> bool {
 		let bytes = std::mem::take(&mut *self.inbox.lock());
 		let mut changed = !bytes.is_empty();
@@ -935,17 +946,6 @@ impl Drop for Terminal {
 	}
 }
 
-/// Hangs up on a dropped terminal's program `pid` as portable-pty's `kill`
-/// does (SIGHUP, SIGKILL when it still runs 200 ms later), reaping it, with
-/// the wait on a detached thread: that `kill` sleeps through the grace
-/// period on the caller's (the UI's) thread.
-#[cfg(unix)]
-fn hang_up(pid: libc::pid_t) {
-	/// Whether `pid` ended and is reaped now (or is gone already).
-	fn reaped(pid: libc::pid_t) -> bool {
-		let mut status = 0;
-		// SAFETY: waits on this process's own unreaped child without blocking.
-		(unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) }) != 0
 /// Writes each queued input to `writer` in order until the terminal drops its
 /// sender or a write fails (the program is gone; the bytes are dropped).
 #[cfg(not(target_arch = "wasm32"))]
@@ -957,6 +957,17 @@ fn write_loop(mut writer: Box<dyn Write + Send>, queued: &mpsc::Receiver<Vec<u8>
 	}
 }
 
+/// Hangs up on a dropped terminal's program `pid` as portable-pty's `kill`
+/// does (SIGHUP, SIGKILL when it still runs 200 ms later), reaping it, with
+/// the wait on a detached thread: that `kill` sleeps through the grace
+/// period on the caller's (the UI's) thread.
+#[cfg(unix)]
+fn hang_up(pid: libc::pid_t) {
+	/// Whether `pid` ended and is reaped now (or is gone already).
+	fn reaped(pid: libc::pid_t) -> bool {
+		let mut status = 0;
+		// SAFETY: waits on this process's own unreaped child without blocking.
+		(unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) }) != 0
 	}
 	// SAFETY: signals this process's own child, unreaped so its pid is its.
 	unsafe { libc::kill(pid, libc::SIGHUP) };

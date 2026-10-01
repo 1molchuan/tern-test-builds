@@ -386,9 +386,12 @@ fn synchronized_updates_hold_the_draw_and_time_out() {
 	// Parsed but not drawn: the renderer is told there is nothing to show.
 	assert!(screen_text(&term).contains("hidden"));
 	assert!(!term.pump(), "a synchronized update must hold the draw");
+	let deadline = term.sync_deadline().expect("a held update has a deadline");
+	assert!(deadline > std::time::Instant::now() && deadline <= std::time::Instant::now() + SYNC_TIMEOUT);
 	thread::sleep(SYNC_TIMEOUT + Duration::from_millis(100));
 	assert!(term.pump(), "the synchronized update never timed out");
 	assert!(!term.screen().synchronized());
+	assert_eq!(term.sync_deadline(), None, "an ended update keeps no deadline");
 }
 
 #[test]

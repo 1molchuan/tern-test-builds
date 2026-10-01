@@ -2097,6 +2097,18 @@ impl Session {
 
 	// ------------------------------------------------------------ output
 
+	/// When the first held synchronized update among the panes times out
+	/// ([`Terminal::sync_deadline`]); None when no pane holds one. Panes of
+	/// held-back hosts are left out: [`Self::poll`] does not pump them.
+	pub fn sync_deadline(&self) -> Option<std::time::Instant> {
+		let held = self.held_hosts();
+		self.panes
+			.iter()
+			.filter(|p| !held.contains(&hosts::host_of(p.id)))
+			.filter_map(|p| p.term.as_ref()?.sync_deadline())
+			.min()
+	}
+
 	/// Parses queued output of every pane, handles what the programs asked
 	/// for and notices exits; says what changed.
 	pub fn poll(&mut self) -> Polled {

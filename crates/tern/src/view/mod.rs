@@ -217,6 +217,9 @@ pub struct Tern {
 	/// The window's wake until the first frame is up (then the session's
 	/// shells start; see [`window`]).
 	pub launch:         window::Launch,
+	/// When the timer re-polling for a held synchronized update fires, so one
+	/// timer covers every pane's hold ([`Self::wake_for_sync`]).
+	pub sync_wake:      Option<std::time::Instant>,
 	/// The session buttons.
 	pub sessions:       sessions::Sessions,
 	/// The host buttons, popover and Add remote host dialog.
@@ -316,6 +319,7 @@ impl Tern {
 			inbox: inbox::Inbox::default(),
 			peek: peek::Peek::default(),
 			launch: window::Launch::default(),
+			sync_wake: None,
 			sessions: sessions::Sessions::default(),
 			hosts: hosts::Hosts::default(),
 			prefs: prefs::Prefs::default(),
@@ -445,7 +449,24 @@ impl Tern {
 			Polled::Screens => self.render_screens(),
 			Polled::Nothing => {},
 		}
+		self.wake_for_sync();
 		automation::run(self);
+	}
+
+	/// Schedules a poll for when the earliest held synchronized update times
+	/// out: a program that never ends its block would otherwise freeze its
+	/// pane until some unrelated wake.
+	fn wake_for_sync(&mut self) {
+		let Some(due) = self.session.sync_deadline() else {
+			return;
+		};
+		let now = std::time::Instant::now();
+		if self.sync_wake.is_some_and(|w| w > now && w <= due) {
+			return;
+		}
+		self.sync_wake = Some(due);
+		let ms = due.saturating_duration_since(now).as_secs_f64() * 1000.0 + 1.0;
+		self.ui.after(ms, |app: &mut Self| app.poll());
 	}
 
 	/// Re-syncs the views that read panes' screens after output that

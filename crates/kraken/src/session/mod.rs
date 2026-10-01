@@ -563,6 +563,12 @@ impl Session {
 
 	// ---------------------------------------------------------------- poll
 
+	/// When the first held synchronized update among the tabs' terminals
+	/// times out; None when none holds one.
+	pub fn sync_deadline(&self) -> Option<std::time::Instant> {
+		self.tabs.iter().filter_map(|t| t.term.as_ref()?.sync_deadline()).min()
+	}
+
 	/// Applies every queued background result; returns whether anything
 	/// the views show changed.
 	pub fn poll(&mut self) -> bool {
