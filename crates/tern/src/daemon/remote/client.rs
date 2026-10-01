@@ -27,7 +27,7 @@ use super::{
 	known::KnownHosts,
 	overlay,
 	proto::{self, ClientMsg, ServerMsg},
-	spec, tailscale, tls,
+	spec, ssh_config, tailscale, tls,
 };
 use crate::daemon::{
 	client::{Client, LinkState, Shared, Transport, Update, Welcome},
@@ -39,7 +39,9 @@ use crate::daemon::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Auth {
 	/// Tailscale when the host is on the tailnet, and SSH keys from
-	/// `ssh-agent` and `~/.ssh/id_{ed25519,ecdsa,rsa}`.
+	/// `ssh-agent` (`ssh_config`'s `IdentityAgent` for the host, else
+	/// `$SSH_AUTH_SOCK`), its `IdentityFile`s and
+	/// `~/.ssh/id_{ed25519,ecdsa,rsa}`.
 	Auto,
 	/// Only keys `ssh-agent` holds.
 	Agent,
@@ -577,10 +579,14 @@ impl Link {
 			Auth::Agent => KeySource::Agent,
 			Auth::KeyFile(path) => KeySource::File(path.clone()),
 		};
-		tokio::task::spawn_blocking(move || auth::credentials(&source, agent::socket().as_deref()))
-			.await
-			.map_err(|e| ConnectError::NoCredentials(e.to_string()))?
-			.map_err(|e| ConnectError::NoCredentials(e.to_string()))
+		let (host, user) = (self.spec.host.clone(), self.spec.user.clone());
+		tokio::task::spawn_blocking(move || {
+			let ssh = ssh_config::lookup(&host, user.as_deref());
+			auth::credentials(&source, agent::socket(&ssh).as_deref(), &ssh.identity_files)
+		})
+		.await
+		.map_err(|e| ConnectError::NoCredentials(e.to_string()))?
+		.map_err(|e| ConnectError::NoCredentials(e.to_string()))
 	}
 
 	/// The QUIC handshake (to `addr` directly, else over iroh) and the

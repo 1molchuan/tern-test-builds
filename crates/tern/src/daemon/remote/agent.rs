@@ -1,6 +1,7 @@
 //! A minimal `ssh-agent` client (the agent protocol's list-identities and
-//! sign requests) over `$SSH_AUTH_SOCK` (on Windows, when unset, the
-//! OpenSSH agent's pipe), so keys the agent holds (including
+//! sign requests) over the socket `ssh_config`'s `IdentityAgent` names, else
+//! `$SSH_AUTH_SOCK` (on Windows, when unset, the OpenSSH agent's pipe), so
+//! keys the agent holds (including
 //! passphrase-protected and hardware-backed ones) can answer challenges
 //! without Tern ever seeing them.
 
@@ -10,6 +11,7 @@ use std::{
 	time::Duration,
 };
 
+use super::ssh_config::{HostConfig, IdentityAgent};
 use crate::daemon::transport::Stream;
 
 /// `SSH2_AGENTC_REQUEST_IDENTITIES`.
@@ -29,12 +31,17 @@ const MAX_MESSAGE: usize = 256 << 10;
 #[cfg(windows)]
 const WINDOWS_AGENT: &str = r"\\.\pipe\openssh-ssh-agent";
 
-/// The agent's socket: `$SSH_AUTH_SOCK`, else on Windows the OpenSSH agent
-/// service's pipe.
-pub(super) fn socket() -> Option<PathBuf> {
-	let set = std::env::var_os("SSH_AUTH_SOCK")
-		.filter(|s| !s.is_empty())
-		.map(PathBuf::from);
+/// The agent's socket for a host `config`ured as it is: its
+/// `IdentityAgent` (none when that is `none`), else `$SSH_AUTH_SOCK`, else
+/// on Windows the OpenSSH agent service's pipe.
+pub(super) fn socket(config: &HostConfig) -> Option<PathBuf> {
+	let env = |name: &str| std::env::var_os(name).filter(|s| !s.is_empty()).map(PathBuf::from);
+	let set = match &config.agent {
+		Some(IdentityAgent::Off) => return None,
+		Some(IdentityAgent::Path(path)) => return Some(path.clone()),
+		Some(IdentityAgent::Env(name)) => env(name),
+		None => env("SSH_AUTH_SOCK"),
+	};
 	#[cfg(windows)]
 	{
 		set.or_else(|| Some(PathBuf::from(WINDOWS_AGENT)))

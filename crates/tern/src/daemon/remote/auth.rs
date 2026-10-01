@@ -9,7 +9,10 @@
 //! two ends know it, so a captured proof cannot be replayed elsewhere or
 //! relayed by a man in the middle.
 
-use std::{io, path::Path};
+use std::{
+	io,
+	path::{Path, PathBuf},
+};
 
 #[cfg(all(unix, not(target_os = "ios")))]
 use ssh_key::authorized_keys::Entry;
@@ -69,7 +72,8 @@ pub(super) fn principal(key: &PublicKey) -> String {
 /// Where a client's keys come from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum KeySource {
-	/// Every key `ssh-agent` holds, then the default key files.
+	/// Every key `ssh-agent` holds, then `ssh_config`'s `IdentityFile`s, then
+	/// the default key files.
 	Auto,
 	/// Only `ssh-agent`.
 	Agent,
@@ -128,17 +132,24 @@ impl Credential {
 	}
 }
 
-/// The keys `source` offers, agent keys (from the agent on `agent`,
-/// normally `$SSH_AUTH_SOCK`) first.
+/// The keys `source` offers, agent keys (from the agent on `agent`:
+/// [`agent::socket`]) first; `Auto` then tries `identity_files` (the host's
+/// `IdentityFile`s) before the default key files, skipping any it cannot
+/// use (a public key whose private half is in the agent, an encrypted key).
 ///
 /// # Errors
 /// When a named key file cannot be read or is encrypted, or `Agent` finds
 /// no agent.
-pub(super) fn credentials(source: &KeySource, agent: Option<&Path>) -> io::Result<Vec<Credential>> {
+pub(super) fn credentials(
+	source: &KeySource,
+	agent: Option<&Path>,
+	identity_files: &[PathBuf],
+) -> io::Result<Vec<Credential>> {
 	let mut out = Vec::new();
 	if matches!(source, KeySource::Auto | KeySource::Agent) {
-		let socket =
-			agent.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "SSH_AUTH_SOCK is unset"));
+		let socket = agent.ok_or_else(|| {
+			io::Error::new(io::ErrorKind::NotFound, "no ssh-agent (SSH_AUTH_SOCK unset or IdentityAgent none)")
+		});
 		match socket.and_then(|s| Agent::connect(s)?.identities().map(|keys| (s, keys))) {
 			Ok((socket, keys)) => out.extend(keys.into_iter().filter_map(|(blob, comment)| {
 				let mut public = PublicKey::from_bytes(&blob).ok()?;
@@ -153,11 +164,14 @@ pub(super) fn credentials(source: &KeySource, agent: Option<&Path>) -> io::Resul
 		KeySource::File(path) => out.push(key_file(path)?),
 		KeySource::Auto => {
 			let ssh = crate::session::home_dir().join(".ssh");
-			out.extend(
-				["id_ed25519", "id_ecdsa", "id_rsa"]
-					.iter()
-					.filter_map(|name| key_file(&ssh.join(name)).ok()),
-			);
+			let defaults = ["id_ed25519", "id_ecdsa", "id_rsa"].map(|name| ssh.join(name));
+			let mut tried = Vec::new();
+			for path in identity_files.iter().chain(&defaults) {
+				if !tried.contains(&path) {
+					tried.push(path);
+					out.extend(key_file(path).ok());
+				}
+			}
 			// iOS has neither agent nor `~/.ssh`: the device's Keychain key.
 			#[cfg(target_os = "ios")]
 			if let Ok(key) = crate::device::key(&stencil_window::secrets()) {
@@ -398,7 +412,7 @@ mod tests {
 			.output()
 			.expect("ssh-add runs");
 		assert!(added.status.success(), "ssh-add: {}", String::from_utf8_lossy(&added.stderr));
-		let creds = credentials(&KeySource::Agent, Some(&socket));
+		let creds = credentials(&KeySource::Agent, Some(&socket), &[]);
 		let message = transcript(&[1; 32], &[2; 32], "me", "k");
 		let proof = creds
 			.as_ref()
