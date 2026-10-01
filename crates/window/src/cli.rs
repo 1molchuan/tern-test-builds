@@ -202,6 +202,15 @@ fn fail<A: App>(err: impl std::fmt::Display) -> ExitCode {
 	ExitCode::FAILURE
 }
 
+/// [`fail`] for a window launch: Explorer or the Start menu start the app
+/// with no standard error to print to, so the message also shows in a
+/// message box then ([`stencil_platform::console::alert`]).
+fn fail_window<A: App>(err: impl std::fmt::Display) -> ExitCode {
+	let message = err.to_string();
+	stencil_platform::console::alert(A::DISPLAY_NAME, &message);
+	fail::<A>(message)
+}
+
 /// The window.
 fn window<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	let launch = stencil_platform::split_launch(args);
@@ -221,10 +230,13 @@ fn window<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	// The device opens while the app boots and the platform launches.
 	let gpu = match live::open_gpu() {
 		Ok(gpu) => gpu,
-		Err(err) => return Ok(fail::<A>(format!("no GPU: {err}"))),
+		Err(err) => return Ok(fail_window::<A>(format!("no GPU: {err}"))),
 	};
 	crate::secrets::use_window_store();
-	let app = A::boot(&app_args, Mode::Window).map_err(Usage)?;
+	let app = A::boot(&app_args, Mode::Window).map_err(|message| {
+		stencil_platform::console::alert(A::DISPLAY_NAME, &message);
+		Usage(message)
+	})?;
 	crate::perf::launch_mark("boot");
 	let listener = match opts.control {
 		Some(ep) => match Listener::bind(&ep) {
@@ -235,7 +247,7 @@ fn window<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 					.join("live");
 				Some((listener, out))
 			},
-			Err(err) => return Ok(fail::<A>(err)),
+			Err(err) => return Ok(fail_window::<A>(err)),
 		},
 		None => None,
 	};

@@ -37,7 +37,10 @@
 //! run as `tern.exe` from a console without any, they borrow that console
 //! (`stencil_platform::console::attach_parent`). A window opened through
 //! `tern.com` is handed to a fresh `tern.exe` (`hand_off`), so the
-//! console gets its prompt back and closing it leaves the window open.
+//! console gets its prompt back and closing it leaves the window open. With
+//! no console to print to, a panic goes to `crash.log` in
+//! `%LOCALAPPDATA%\Tern` (`stencil_tern::crashlog`), and a window launch
+//! that cannot start says why in a message box.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::process::ExitCode;
@@ -47,6 +50,8 @@ use std::process::ExitCode;
 /// everything else is the app's command line.
 fn main() -> ExitCode {
 	let command = std::env::args().nth(1);
+	#[cfg(windows)]
+	stencil_tern::crashlog::install(!command.as_deref().is_some_and(is_command_line));
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	stencil_tern::update::take_restart_marker();
 	#[cfg(windows)]

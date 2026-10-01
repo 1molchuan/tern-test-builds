@@ -1145,6 +1145,7 @@ impl<A: App> stencil_platform::App for Launch<A> {
 			Ok(Ok(gpu)) => gpu,
 			Ok(Err(err)) => {
 				eprintln!("{}: no GPU: {err}", A::NAME);
+				stencil_platform::console::alert(A::DISPLAY_NAME, &format!("no GPU: {err}"));
 				std::process::exit(1);
 			},
 			Err(panic) => std::panic::resume_unwind(panic),

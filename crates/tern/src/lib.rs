@@ -18,7 +18,8 @@
 //! gate in `view::gate` shows it), and `update` keeps a packaged desktop
 //! Tern on the newest build.stencil.so build (`view::update` shows it);
 //! `firstrun` moves a downloaded macOS bundle to Applications
-//! (`view::relocate` asks) and integrates a Linux tarball with the desktop.
+//! (`view::relocate` asks) and integrates a Linux tarball with the desktop;
+//! `crashlog` writes a Windows panic where the user can find it.
 //! [`layout`] is the split tree, [`session`] the tabs, panes and their
 //! programs, [`profile`] the baked-in setup (font, glass, shell),
 //! [`themes`] omp's themes that tint the terminal and the chrome,
@@ -32,6 +33,8 @@
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod account;
 pub mod browse;
+#[cfg(windows)]
+pub mod crashlog;
 pub mod daemon;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod device;
