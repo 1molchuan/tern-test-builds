@@ -203,6 +203,8 @@ pub enum Ask {
 		/// The one clicked.
 		at:    usize,
 	},
+	/// Show this mermaid diagram large ([`lightbox::open_diagram`]).
+	Diagram(String),
 }
 
 impl Views {
@@ -370,6 +372,7 @@ impl Views {
 					Output::Reveal { id, at } => reveals.push((m.key, id, at)),
 					Output::Copy(text) => asks.push(Ask::Copy(text)),
 					Output::Open { target, mods } => asks.push(Ask::Open { pane, target, mods }),
+					Output::Diagram(source) => asks.push(Ask::Diagram(source)),
 					Output::Zoom { images, at } => {
 						let surfaces = term.screen().surfaces();
 						let shots = images
@@ -631,6 +634,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			Ask::Copy(text) => app.ui.input.copied = Some(text),
 			Ask::Open { pane, target, mods } => app.open_url(pane, &target, mods),
 			Ask::Zoom { shots, at } => lightbox::open(app, shots, at),
+			Ask::Diagram(source) => lightbox::open_diagram(app, &source),
 			Ask::Menu { pane, key, node, x, y, items } => {
 				let items = items
 					.into_iter()

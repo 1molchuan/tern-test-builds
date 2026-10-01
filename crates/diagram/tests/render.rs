@@ -97,6 +97,23 @@ fn rasters_on_a_background_are_opaque_in_the_theme_background() {
 }
 
 #[test]
+fn standalone_svgs_draw_their_labels_without_fonts() {
+	let fonts = Fonts::load(&fonts_dir());
+	let diagram = render("graph LR\n  Alpha --> Beta", Theme::Dark).expect("renders");
+	let parsed = Parsed::new(&diagram, &fonts).expect("parses");
+	let svg = parsed.to_svg(Theme::Dark.background());
+	assert!(!svg.contains("<text"), "labels are outlines");
+	let drawn = stencil_image::svg::Svg::parse(svg.as_bytes()).expect("standalone SVG parses");
+	assert_eq!(drawn.size(), [diagram.width, diagram.height]);
+	let limits = stencil_image::Limits { side: 4096, pixels: 16_000_000 };
+	let raster = drawn.rasterize(1.0, None, limits).expect("rasterizes");
+	let bg = Theme::Dark.background().premultiply();
+	assert_eq!(raster.pixels[0], bg, "the backdrop fills the corner");
+	assert!(raster.pixels.iter().all(|px| px.0[3] == 255), "opaque");
+	assert!(raster.pixels.iter().any(|&px| px != bg), "the diagram is drawn");
+}
+
+#[test]
 fn dark_theme_restyles_the_accent_class_and_links() {
 	let source = std::fs::read_to_string(
 		Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/review-auth-flow-excerpt.mmd"),

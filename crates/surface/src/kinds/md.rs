@@ -21,7 +21,8 @@
 //!
 //! DOM: `div.sf-md > div.md[.streaming]…` (kit's markdown DOM per chunk).
 //! A code block's Copy button puts its code on the clipboard through the
-//! host ([`Output::Copy`]).
+//! host ([`Output::Copy`]); a mermaid figure's Open shows it large
+//! ([`Output::Diagram`]).
 
 use std::{
 	cell::RefCell,
@@ -78,7 +79,8 @@ impl<A: 'static> Default for MdState<A> {
 
 /// Mounts a markdown view of `src` (a chunk of a document with `defs`) into
 /// `parent`, its prose drawn with `marks`, `streaming` while `src` is still
-/// arriving; its Copy buttons queue [`Output::Copy`] on the view state.
+/// arriving; its Copy buttons queue [`Output::Copy`] and its figures' Open
+/// buttons [`Output::Diagram`] on the view state.
 pub fn mount_view<A: HasUi>(
 	ui: &mut Ui<A>,
 	parent: NodeId,
@@ -93,15 +95,24 @@ pub fn mount_view<A: HasUi>(
 		.streaming(streaming)
 		.definitions(defs)
 		.on_prose(move |ui, el, prose| text::append(ui, el, &marked(prose, &marks.borrow())))
-		.on_copy(move |_app: &mut A, text: &str| {
-			if let Some(st) = st.upgrade()
-				&& let Ok(mut st) = st.try_borrow_mut()
-			{
-				st.out.push(Output::Copy(text.to_owned()));
-				st.dirty = true;
-			}
+		.on_copy({
+			let st = st.clone();
+			move |_app: &mut A, text: &str| push(&st, Output::Copy(text.to_owned()))
+		})
+		.on_open(move |_app: &mut A, _, source: &str, _| {
+			push(&st, Output::Diagram(source.to_owned()));
 		});
 	Component::<A>::mount(view, ui, parent)
+}
+
+/// Queues `out` on the view state, when it is still there.
+fn push(st: &Weak<RefCell<State>>, out: Output) {
+	if let Some(st) = st.upgrade()
+		&& let Ok(mut st) = st.try_borrow_mut()
+	{
+		st.out.push(out);
+		st.dirty = true;
+	}
 }
 
 /// Builds or patches an `md` node (see the module docs).

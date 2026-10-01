@@ -182,7 +182,8 @@ thread_local! {
 	static DIAGRAMS: RefCell<DiagramCache> = RefCell::new(FxHashMap::default());
 	/// The raster worker of this (UI) thread.
 	static RASTERS: RefCell<Rasterizer> = RefCell::new(Rasterizer::new());
-	/// The page fonts for diagrams drawn on this thread ([`diagram_raster`]).
+	/// The page fonts for diagrams drawn on this thread ([`diagram_raster`],
+	/// [`diagram_svg`]).
 	static FONTS: Fonts = Fonts::from_data(fonts::files().filter_map(Result::ok));
 }
 
@@ -200,6 +201,15 @@ pub fn diagram_raster(source: &str, theme: Theme, scale: f32) -> Option<stencil_
 	parsed
 		.rasterize_on(scale.min(cap), diagram_theme(theme).background())
 		.ok()
+}
+
+/// Mermaid `source` drawn for `theme` as a standalone SVG over the theme's
+/// page background, text as outlines (a viewer shows it without the page
+/// fonts). `None` when the source does not render.
+pub fn diagram_svg(source: &str, theme: Theme) -> Option<String> {
+	let diagram = diagram(source, theme)?;
+	let parsed = FONTS.with(|fonts| Parsed::new(&diagram, fonts).ok())?;
+	Some(parsed.to_svg(diagram_theme(theme).background()))
 }
 
 /// The diagram crate's name for `theme`.

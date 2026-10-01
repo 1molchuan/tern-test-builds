@@ -127,6 +127,16 @@ pub fn open(app: &mut Tern, shots: Vec<Shot>, at: usize) {
 	app.render();
 }
 
+/// Shows mermaid diagram `source` large (a figure's Open): drawn for the
+/// overlay's dark theme as a vector, so it pans and zooms sharp.
+pub fn open_diagram(app: &mut Tern, source: &str) {
+	let Some(svg) = stencil_kit::diagram_svg(source, stencil_kit::Theme::Dark) else {
+		return;
+	};
+	let name = String::from("Mermaid diagram");
+	open(app, vec![Shot { bytes: Arc::from(svg.into_bytes()), name, href: None }], 0);
+}
+
 /// Shows image `at` in a fresh view (opening fitted).
 fn show(app: &mut Tern, at: usize) {
 	let waker = EditorHost::waker(app);

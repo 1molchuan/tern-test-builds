@@ -38,6 +38,11 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 /// The app document hosting file views (see the module docs).
 pub trait EditorHost: HasUi + Sized + 'static {
+	/// Whether the host shows mermaid diagrams large
+	/// ([`EditorHost::view_diagram`]): rendered Markdown's figures carry an
+	/// Open button only then.
+	const VIEWS_DIAGRAMS: bool = false;
+
 	/// The view and document of file block `id`; `None` when the block is
 	/// gone.
 	fn editor(&mut self, id: u64) -> Option<EditorMut<'_, Self>>;
@@ -68,6 +73,11 @@ pub trait EditorHost: HasUi + Sized + 'static {
 	/// Fetches the bytes of an asset `id` references (a Markdown image) and
 	/// answers through the view. Hosts without assets ignore it.
 	fn asset(&mut self, _id: u64, _path: &str) {}
+
+	/// Shows mermaid diagram `source` of `id` large, to pan and zoom (a
+	/// figure's Open); only asked of hosts with
+	/// [`EditorHost::VIEWS_DIAGRAMS`].
+	fn view_diagram(&mut self, _id: u64, _source: &str) {}
 
 	/// Opens the context menu of `id` at viewport (`x`, `y`).
 	fn menu(&mut self, _id: u64, _x: f32, _y: f32, _at: MenuContext) {}

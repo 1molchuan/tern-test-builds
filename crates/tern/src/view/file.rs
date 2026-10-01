@@ -2506,6 +2506,8 @@ fn normalize(path: &Path) -> PathBuf {
 }
 
 impl EditorHost for Tern {
+	const VIEWS_DIAGRAMS: bool = true;
+
 	fn editor(&mut self, id: u64) -> Option<EditorMut<'_, Self>> {
 		if id == super::quicklook::BLOCK {
 			return super::quicklook::editor(self);
@@ -2693,6 +2695,10 @@ impl EditorHost for Tern {
 			bytes: Vec::new(),
 			size: 0,
 		});
+	}
+
+	fn view_diagram(&mut self, _id: u64, source: &str) {
+		super::lightbox::open_diagram(self, source);
 	}
 
 	fn menu(&mut self, id: u64, x: f32, y: f32, at: MenuContext) {

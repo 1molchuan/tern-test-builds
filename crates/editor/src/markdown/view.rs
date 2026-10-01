@@ -79,6 +79,10 @@ pub fn hooks<A: EditorHost>(
 			Rc::new(move |app: &mut A, t: TaskToggle| super::input::task(app, id, t))
 				as stencil_kit::markdown::OnTask<A>
 		}),
+		on_open: A::VIEWS_DIAGRAMS.then(|| {
+			Rc::new(move |app: &mut A, _: usize, source: &str, _: NodeId| app.view_diagram(id, source))
+				as stencil_kit::markdown::OnOpen<A>
+		}),
 		on_code: Some(Rc::new(move |ui: &mut Ui<A>, block: &CodeBlock<'_>, parent: NodeId| {
 			let b = block.block?;
 			let host = ui.create(Tag::Div);

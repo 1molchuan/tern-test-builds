@@ -278,6 +278,9 @@ pub enum Output {
 		/// The one clicked.
 		at:     usize,
 	},
+	/// Show this mermaid diagram large, to pan and zoom (its figure's
+	/// Open).
+	Diagram(String),
 }
 
 /// One image of an [`Output::Zoom`].
