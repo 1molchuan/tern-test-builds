@@ -211,13 +211,13 @@ impl Surf {
 		if c == NONE { -1.0 } else { c as f32 }
 	}
 
-	/// Appends instance `idx`, extending the last draw when compatible.
-	fn add_draw(&mut self, pipe: Pipe, tex: Tex, idx: u32) {
+	/// Appends instances, extending the last draw when compatible.
+	fn add_draw(&mut self, pipe: Pipe, tex: Tex, range: Range<u32>) {
 		if !matches!(self.segs.last(), Some(Seg::Draws(_))) {
 			self.segs.push(Seg::Draws(Vec::new()));
 		}
 		if let Some(Seg::Draws(draws)) = self.segs.last_mut() {
-			append_draw(draws, pipe, tex, idx..idx + 1);
+			append_draw(draws, pipe, tex, range);
 		}
 	}
 }
@@ -866,7 +866,7 @@ impl Renderer {
 		surf.touch(Rect::new(p.quad[0], p.quad[1], p.quad[2], p.quad[3]));
 		let idx = self.prims.len() as u32;
 		self.prims.push(p);
-		surf.add_draw(Pipe::Prim, tex, idx);
+		surf.add_draw(Pipe::Prim, tex, idx..idx + 1);
 	}
 
 	fn push_comp(&mut self, surf: &mut Surf, comp: Comp, pipe: Pipe, tex: Tex) {
@@ -875,7 +875,7 @@ impl Renderer {
 		surf.touch(project_bounds(&m, &quad).unwrap_or(surf.bounds));
 		let idx = self.comps.len() as u32;
 		self.comps.push(comp);
-		surf.add_draw(pipe, tex, idx);
+		surf.add_draw(pipe, tex, idx..idx + 1);
 	}
 
 	/// Pushes `rect`/`radii` intersected with the current clip. A nested clip
@@ -1062,6 +1062,9 @@ impl Renderer {
 			return;
 		}
 		let vis = surf.visible();
+		let clip = surf.clip_idx();
+		let start = self.prims.len() as u32;
+		let mut bounds: Option<Rect> = None;
 		for g in &cx.scene.glyphs[range] {
 			let Some(slot) = self
 				.atlas
@@ -1089,7 +1092,15 @@ impl Renderer {
 			p.p1 = [slot.x as f32, slot.y as f32, slot.w as f32, slot.h as f32];
 			p.color = color;
 			p.paint = paint_idx;
-			self.push_prim(surf, p, Tex::Dummy);
+			p.clip = clip;
+			bounds = Some(bounds.map_or(quad, |r| r.union(&quad)));
+			self.prims.push(p);
+		}
+		// Every glyph uses the same pipeline, texture and clip. Publish the
+		// run once, retaining only the bounds of glyphs actually emitted.
+		if let Some(bounds) = bounds {
+			surf.touch(bounds);
+			surf.add_draw(Pipe::Prim, Tex::Dummy, start..self.prims.len() as u32);
 		}
 	}
 

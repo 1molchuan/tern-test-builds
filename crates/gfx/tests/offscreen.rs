@@ -94,6 +94,45 @@ fn glyphs_land_at_pen_origin_minus_bearing() {
 	assert_eq!(img.pixel(6, 10), Rgba8([255, 255, 255, 255]));
 }
 
+#[test]
+fn glyph_runs_keep_clips_and_damage_when_visible_glyphs_change() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	let scene = |x: f32| {
+		let mut scene = Scene::new();
+		scene.push_clip(Rect::new(4.0, 0.0, 8.0, 16.0), Radii::ZERO);
+		scene.glyphs(
+			&[
+				GlyphInstance { key: GlyphKey(1), x: -20.0, y: 8.0 },
+				GlyphInstance { key: GlyphKey(1), x, y: 8.0 },
+				GlyphInstance { key: GlyphKey(1), x: 40.0, y: 8.0 },
+			],
+			&Paint::Solid(Rgba::BLACK),
+		);
+		scene.pop_clip();
+		// This run must not inherit the preceding run's clip.
+		scene.glyphs(&[GlyphInstance { key: GlyphKey(1), x: 16.0, y: 8.0 }], &Paint::Solid(RED));
+		scene
+	};
+	for x in [3.0, 10.0, 30.0, 5.0] {
+		let scene = scene(x);
+		let actual = renderer.render_to_image(&gpu, &scene, &mut Blocks, 24, 16, 1.0, Rgba::WHITE);
+		assert_eq!(actual, render(&scene, 24, 16, Rgba::WHITE));
+		assert_eq!(actual.pixel(3, 6), Rgba8([255, 255, 255, 255]));
+		assert_eq!(actual.pixel(12, 6), Rgba8([255, 255, 255, 255]));
+		assert_eq!(actual.pixel(17, 6), Rgba8([255, 0, 0, 255]));
+		let ink_x = match x as i32 {
+			3 => Some(4),
+			10 => Some(11),
+			5 => Some(6),
+			_ => None,
+		};
+		if let Some(x) = ink_x {
+			assert_eq!(actual.pixel(x, 6), Rgba8([0, 0, 0, 255]));
+		}
+	}
+}
+
 /// Frame shape of the agent canvas: a backdrop-filtered sibling, a filtered
 /// and transformed layer with a filtered child, then a cached layer. Filter
 /// chains free their intermediate targets mid-frame; a cached layer must not
