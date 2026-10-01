@@ -28,7 +28,6 @@ use std::{
 	net::{Shutdown, TcpListener, TcpStream},
 	path::{Path, PathBuf},
 	str::FromStr,
-	sync::mpsc,
 	thread,
 };
 
@@ -203,8 +202,8 @@ impl Listener {
 	/// Accepts clients on a background thread, forwarding each line as a
 	/// [`Request`] and calling `wake` after each; a client's next line is
 	/// read only after its reply went out.
-	pub fn spawn(self, wake: impl Fn() + Send + Sync + 'static) -> mpsc::Receiver<Request> {
-		let (tx, rx) = mpsc::channel();
+	pub fn spawn(self, wake: impl Fn() + Send + Sync + 'static) -> kanal::Receiver<Request> {
+		let (tx, rx) = kanal::unbounded();
 		let wake = std::sync::Arc::new(wake);
 		thread::spawn(move || {
 			let next = || -> Option<io::Result<Conn>> {
@@ -262,11 +261,11 @@ pub struct Request {
 	/// The command line (trimmed, non-empty).
 	pub line:  String,
 	/// The client's reply channel (one [`reply`] line).
-	pub reply: mpsc::Sender<String>,
+	pub reply: kanal::Sender<String>,
 }
 
 /// Forwards one client's lines, writing each reply before reading on.
-fn client(conn: Conn, tx: &mpsc::Sender<Request>, wake: &(dyn Fn() + Send + Sync)) {
+fn client(conn: Conn, tx: &kanal::Sender<Request>, wake: &(dyn Fn() + Send + Sync)) {
 	let Ok(read) = conn.try_clone() else {
 		return;
 	};
@@ -279,7 +278,7 @@ fn client(conn: Conn, tx: &mpsc::Sender<Request>, wake: &(dyn Fn() + Send + Sync
 		if line.is_empty() {
 			continue;
 		}
-		let (reply, answer) = mpsc::channel();
+		let (reply, answer) = kanal::unbounded();
 		if tx.send(Request { line: line.to_owned(), reply }).is_err() {
 			break;
 		}

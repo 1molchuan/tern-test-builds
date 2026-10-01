@@ -50,7 +50,7 @@ use std::{
 	collections::VecDeque,
 	path::PathBuf,
 	rc::Rc,
-	sync::{Arc, OnceLock, mpsc},
+	sync::{Arc, OnceLock},
 };
 
 use serde_json::{Value, json};
@@ -85,7 +85,7 @@ struct Hub {
 	/// App name (layout dump `page`).
 	page:    &'static str,
 	/// Requests from client threads.
-	rx:      mpsc::Receiver<Request>,
+	rx:      kanal::Receiver<Request>,
 	/// Requests not yet run, in arrival order.
 	queue:   VecDeque<Request>,
 	/// Registered windows.
@@ -163,7 +163,9 @@ fn next(me: &'static str) -> Option<Request> {
 	HUB.with_borrow_mut(|hub| {
 		let hub = hub.as_mut()?;
 		loop {
-			hub.queue.extend(hub.rx.try_iter());
+			while let Ok(Some(request)) = hub.rx.try_recv() {
+				hub.queue.push_back(request);
+			}
 			if hub.held.is_some_and(|h| h != me) {
 				return None;
 			}
@@ -246,7 +248,7 @@ enum Wait<D> {
 /// A request whose reply waits.
 struct Busy<D> {
 	/// The client's reply channel.
-	reply:    mpsc::Sender<String>,
+	reply:    kanal::Sender<String>,
 	/// The reply.
 	result:   Result<Option<Value>, String>,
 	/// What it waits for.
@@ -384,7 +386,7 @@ impl<D: crate::Doc> DocWindow<D> {
 	fn reply(
 		&mut self,
 		host: &Host,
-		reply: mpsc::Sender<String>,
+		reply: kanal::Sender<String>,
 		result: Result<Option<Value>, String>,
 		wait: Option<Wait<D>>,
 	) {

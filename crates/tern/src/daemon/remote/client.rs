@@ -11,11 +11,11 @@ use std::{
 	sync::{
 		Arc, Weak,
 		atomic::{AtomicU64, Ordering},
-		mpsc as std_mpsc,
 	},
 	time::Duration,
 };
 
+use kanal::Sender;
 use noq::{RecvStream, SendStream};
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
@@ -190,7 +190,7 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 		seen: Arc::clone(&seen),
 		rtt,
 	};
-	let (first_tx, first_rx) = std_mpsc::sync_channel(1);
+	let (first_tx, first_rx) = kanal::bounded(1);
 	let weak = Arc::downgrade(&shared);
 	std::thread::Builder::new()
 		.name(format!("tern-remote-{}", spec.name()))
@@ -334,7 +334,7 @@ impl Link {
 		self,
 		shared: Weak<Shared>,
 		mut requests: mpsc::UnboundedReceiver<Outgoing>,
-		first: std_mpsc::SyncSender<Result<Welcome, ConnectError>>,
+		first: Sender<Result<Welcome, ConnectError>>,
 	) {
 		let dialer = match self.dialer().await {
 			Ok(dialer) => dialer,

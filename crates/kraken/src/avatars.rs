@@ -575,8 +575,6 @@ fn weights(src: usize, dst: usize) -> Vec<Vec<(usize, f32)>> {
 
 #[cfg(test)]
 mod tests {
-	use std::sync::mpsc;
-
 	use stencil_color::Rgba8;
 
 	use super::*;
@@ -717,7 +715,7 @@ mod tests {
 		// A miss marker makes a second email resolve to nothing, also offline.
 		std::fs::write(dir.join(format!("{}.none", sha256_hex("missing@example.com"))), b"").unwrap();
 
-		let (sender, woken) = mpsc::channel();
+		let (sender, woken) = kanal::unbounded();
 		let mut avatars = Avatars::new(Some(temp.0.clone()), move || {
 			let _ = sender.send(());
 		});

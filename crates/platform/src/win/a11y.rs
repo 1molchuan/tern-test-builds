@@ -8,15 +8,13 @@
 //! requests arrive on UI Automation's threads and are forwarded to the
 //! window's thread the same way.
 
-use std::{
-	cell::{Cell, OnceCell, RefCell},
-	sync::mpsc::{self, Receiver, Sender},
-};
+use std::cell::{Cell, OnceCell, RefCell};
 
 use accesskit::{
 	ActionHandler, ActionRequest, ActivationHandler, Affine, Node, NodeId, TreeId, TreeUpdate,
 };
 use accesskit_windows::Adapter;
+use kanal::{Receiver, Sender};
 use windows_sys::Win32::{
 	Foundation::{HWND, LPARAM, LRESULT, WPARAM},
 	UI::WindowsAndMessaging::PostMessageW,
@@ -66,7 +64,7 @@ impl Accessibility {
 	/// Must run outside `WM_GETOBJECT`: the adapter initializes UI
 	/// Automation first.
 	pub fn attach(&self, hwnd: HWND, focused: bool) {
-		let (sender, receiver) = mpsc::channel();
+		let (sender, receiver) = kanal::unbounded();
 		let _ = self.actions.set(receiver);
 		let forward = Forward { hwnd: hwnd as isize, sender };
 		let adapter = Adapter::new(accesskit_windows::HWND(hwnd), focused, forward);
@@ -112,7 +110,7 @@ impl Accessibility {
 
 	/// The next action request forwarded from UI Automation, if any.
 	pub fn next_action(&self) -> Option<ActionRequest> {
-		self.actions.get()?.try_recv().ok()
+		self.actions.get()?.try_recv().ok().flatten()
 	}
 
 	/// Applies the app's `update` (bounds in view points) at `scale` device

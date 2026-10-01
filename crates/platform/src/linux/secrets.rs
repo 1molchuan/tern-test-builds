@@ -25,7 +25,6 @@ use std::{
 	sync::{
 		LazyLock,
 		atomic::{AtomicBool, Ordering},
-		mpsc,
 	},
 	time::Duration,
 };
@@ -100,7 +99,7 @@ fn secret_tool(args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>, St
 	// reading or writing never holds this one past the timeout.
 	let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
 	let input = input.map(<[u8]>::to_vec);
-	let (tx, rx) = mpsc::channel();
+	let (tx, rx) = kanal::unbounded();
 	let piped = std::thread::Builder::new()
 		.name(String::from("stencil-secret-tool"))
 		.spawn(move || {

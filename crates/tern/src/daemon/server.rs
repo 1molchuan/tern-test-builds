@@ -22,7 +22,6 @@ use std::{
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
-		mpsc::{self, Receiver, Sender},
 	},
 	thread,
 	time::{Duration, Instant, SystemTime},
@@ -36,6 +35,9 @@ use std::{
 	},
 };
 
+use kanal::{Receiver, Sender};
+#[cfg(windows)]
+use kanal::ReceiveErrorTimeout;
 use stencil_files::{proto as fs, worker::Worker};
 use stencil_term::{
 	CellSize, Key, KeyAction, KeyEvent, Mods, MouseEvent, PromptStyle, ShellIntegration,
@@ -158,7 +160,7 @@ struct Wakeup {
 /// The loop's side of the note channel and the other threads'.
 #[cfg_attr(windows, allow(clippy::unnecessary_wraps, reason = "the Unix wake socket may not open"))]
 fn channel() -> io::Result<(Wakeup, Notes)> {
-	let (tx, rx) = mpsc::channel();
+	let (tx, rx) = kanal::unbounded();
 	#[cfg(unix)]
 	{
 		let (poke, wake) = UnixStream::pair()?;
@@ -439,7 +441,7 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 				let (Ok(mut reader), Ok(reader_notes)) = (stream.try_clone(), notes.try_clone()) else {
 					continue;
 				};
-				let (frames, queue) = mpsc::channel::<Arc<[u8]>>();
+				let (frames, queue) = kanal::unbounded::<Arc<[u8]>>();
 				if !notes.send(Note::Joined(id, frames)) {
 					return;
 				}
@@ -447,7 +449,7 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 				let _ = thread::Builder::new()
 					.name("tern-daemon-write".into())
 					.spawn(move || {
-						for frame in queue {
+						while let Ok(frame) = queue.recv() {
 							if wire::write_frame(&mut writer, &frame).is_err() {
 								break;
 							}
@@ -587,7 +589,7 @@ impl Daemon {
 		}
 		if fds[0].revents != 0 {
 			drain(&wakeup.poke);
-			while let Ok(note) = wakeup.rx.try_recv() {
+			while let Ok(Some(note)) = wakeup.rx.try_recv() {
 				self.note(note);
 			}
 		}
@@ -611,10 +613,10 @@ impl Daemon {
 		let timeout = Duration::from_millis(u64::try_from(timeout).unwrap_or(0));
 		match wakeup.rx.recv_timeout(timeout) {
 			Ok(note) => self.note(note),
-			Err(mpsc::RecvTimeoutError::Timeout) => return true,
-			Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+			Err(ReceiveErrorTimeout::Timeout) => return true,
+			Err(_) => return false,
 		}
-		while let Ok(note) = wakeup.rx.try_recv() {
+		while let Ok(Some(note)) = wakeup.rx.try_recv() {
 			self.note(note);
 		}
 		true
@@ -1761,16 +1763,18 @@ mod tests {
 	/// Connection `id` joining `daemon` without a transport; its frames
 	/// arrive on the receiver.
 	fn join(daemon: &mut Daemon, id: u64) -> Receiver<Arc<[u8]>> {
-		let (tx, rx) = mpsc::channel();
+		let (tx, rx) = kanal::unbounded();
 		daemon.note(Note::Joined(id, tx));
 		rx
 	}
 
 	/// The replies waiting on `rx`.
 	fn heard(rx: &Receiver<Arc<[u8]>>) -> Vec<Reply> {
-		rx.try_iter()
-			.map(|frame| Reply::decode(&frame).expect("decodes"))
-			.collect()
+		let mut replies = Vec::new();
+		while let Ok(Some(frame)) = rx.try_recv() {
+			replies.push(Reply::decode(&frame).expect("decodes"));
+		}
+		replies
 	}
 
 	#[test]

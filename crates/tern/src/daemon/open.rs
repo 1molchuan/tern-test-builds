@@ -30,11 +30,11 @@
 use std::{
 	io::{self, BufRead as _, BufReader, Read as _, Write as _},
 	path::{Path, PathBuf},
-	sync::mpsc::{self, Receiver},
 	thread,
 	time::{Duration, Instant, SystemTime},
 };
 
+use kanal::Receiver;
 use serde::{Deserialize, Serialize};
 use stencil_window::Wake;
 
@@ -302,7 +302,7 @@ impl Listener {
 		};
 		let (claim, listener) = transport::bind(&socket)?
 			.ok_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "the window's socket is taken"))?;
-		let (tx, incoming) = mpsc::channel();
+		let (tx, incoming) = kanal::unbounded();
 		thread::Builder::new()
 			.name(String::from("tern-open"))
 			.spawn(move || {
@@ -349,7 +349,11 @@ impl Listener {
 
 	/// The requests that arrived since the last call.
 	pub fn take(&self) -> Vec<Incoming> {
-		self.incoming.try_iter().collect()
+		let mut taken = Vec::new();
+		while let Ok(Some(incoming)) = self.incoming.try_recv() {
+			taken.push(incoming);
+		}
+		taken
 	}
 }
 

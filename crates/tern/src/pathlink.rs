@@ -16,14 +16,14 @@
 //! and the answers come back through [`Exists::poll`] on the window's wake;
 //! the UI thread never touches the disk. A browser tab has no disk to ask.
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::{
 	collections::{HashMap, HashSet},
 	ops::Range,
 	path::{Component, Path, PathBuf},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+use kanal::{Receiver, Sender};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::Wake;
 
@@ -272,8 +272,8 @@ impl Exists {
 		if self.tx.is_some() {
 			return;
 		}
-		let (tx, asks) = mpsc::channel();
-		let (answers, rx) = mpsc::channel();
+		let (tx, asks) = kanal::unbounded();
+		let (answers, rx) = kanal::unbounded();
 		let spawned = std::thread::Builder::new()
 			.name(String::from("tern-links"))
 			.spawn(move || work(&asks, &answers, &wake));
@@ -318,7 +318,7 @@ impl Exists {
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Some(rx) = &self.rx {
 			let mut any = false;
-			for (path, kind) in rx.try_iter() {
+			while let Ok(Some((path, kind))) = rx.try_recv() {
 				if self.known.len() >= KEEP {
 					self.known.clear();
 				}
@@ -337,7 +337,11 @@ impl Exists {
 #[cfg(not(target_arch = "wasm32"))]
 fn work(asks: &Receiver<PathBuf>, answers: &Sender<(PathBuf, Kind)>, wake: &Wake) {
 	while let Ok(first) = asks.recv() {
-		for path in std::iter::once(first).chain(asks.try_iter()) {
+		let mut batch = vec![first];
+		while let Ok(Some(path)) = asks.try_recv() {
+			batch.push(path);
+		}
+		for path in batch {
 			let kind = match std::fs::metadata(&path) {
 				Ok(meta) if meta.is_dir() => Kind::Dir,
 				Ok(_) => Kind::File,

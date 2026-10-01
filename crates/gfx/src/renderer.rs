@@ -1301,7 +1301,7 @@ impl Renderer {
 		gpu.queue.submit([encoder.finish()]);
 		self.end_frame();
 		let slice = readback.slice(..);
-		let (tx, rx) = std::sync::mpsc::channel();
+		let (tx, rx) = kanal::unbounded();
 		slice.map_async(wgpu::MapMode::Read, move |r| {
 			let _ = tx.send(r.is_ok());
 		});

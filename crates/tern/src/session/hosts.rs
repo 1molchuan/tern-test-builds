@@ -21,10 +21,10 @@
 //! its [`LinkState`] shows as [`HostState::Reconnecting`] and, when it gives
 //! up, [`HostState::Failed`] with a retry.
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
+#[cfg(not(target_arch = "wasm32"))]
+use kanal::{Receiver, Sender};
 use web_time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -293,7 +293,7 @@ pub(super) struct Attempts {
 #[cfg(not(target_arch = "wasm32"))]
 impl Default for Attempts {
 	fn default() -> Self {
-		let (tx, rx) = channel();
+		let (tx, rx) = kanal::unbounded();
 		Self { tx, rx }
 	}
 }
@@ -745,7 +745,10 @@ impl Session {
 
 	/// Applies finished connection attempts; true when any finished.
 	pub(super) fn poll_attempts(&mut self) -> bool {
-		let attempts: Vec<Attempt> = self.attempts.rx.try_iter().collect();
+		let mut attempts: Vec<Attempt> = Vec::new();
+		while let Ok(Some(attempt)) = self.attempts.rx.try_recv() {
+			attempts.push(attempt);
+		}
 		let changed = !attempts.is_empty();
 		for Attempt { host, result } in attempts {
 			if self.host(host).is_none() {

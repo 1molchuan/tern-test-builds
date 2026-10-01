@@ -22,9 +22,10 @@ use std::{
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
-		mpsc::{self, Receiver, Sender},
 	},
 };
+
+use kanal::{Receiver, Sender};
 
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::{Condvar, Mutex};
@@ -93,7 +94,7 @@ impl<O> Handle<O> {
 		// Results are sent before `done` is set: reading it first means a
 		// true value guarantees the drain below sees everything.
 		let done = self.done.load(Ordering::Acquire);
-		while let Ok(out) = self.rx.try_recv() {
+		while let Ok(Some(out)) = self.rx.try_recv() {
 			f(out);
 		}
 		done
@@ -153,7 +154,7 @@ impl<T: Task> Job for Queued<T> {
 
 /// Queues `task`; `wake` is called whenever results land.
 pub fn spawn<T: Task>(task: T, wake: Waker) -> Handle<T::Out> {
-	let (tx, rx) = mpsc::channel();
+	let (tx, rx) = kanal::unbounded();
 	let cancel = Arc::new(AtomicBool::new(false));
 	let done = Arc::new(AtomicBool::new(false));
 	let job = Queued {

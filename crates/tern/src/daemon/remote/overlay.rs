@@ -132,7 +132,7 @@ pub(super) fn client() -> Result<Client, String> {
 		return Ok(client.clone());
 	}
 	let offline = OFFLINE.lock().clone();
-	let (tx, rx) = std::sync::mpsc::sync_channel(1);
+	let (tx, rx) = kanal::bounded(1);
 	std::thread::Builder::new()
 		.name(String::from("tern-iroh"))
 		.spawn(move || {

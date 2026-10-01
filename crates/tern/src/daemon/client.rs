@@ -22,13 +22,13 @@ use std::{
 	sync::{
 		Arc,
 		atomic::{AtomicBool, AtomicU64, Ordering},
-		mpsc::{self, Receiver, RecvTimeoutError, Sender},
 	},
 	time::Duration,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{path::Path, thread, time::Instant};
 
+use kanal::{Receiver, ReceiveErrorTimeout, Sender};
 use parking_lot::Mutex;
 use stencil_files::proto as fs;
 use stencil_term::{
@@ -957,7 +957,7 @@ impl Client {
 	/// Subscribes to `events` (replacing an earlier subscription); they
 	/// arrive on the feed, which ends the subscription when dropped.
 	pub fn subscribe(&self, events: Events) -> EventFeed {
-		let (tx, rx) = mpsc::channel();
+		let (tx, rx) = kanal::unbounded();
 		*self.shared.feed.lock() = Some((events, tx));
 		self.shared.send(&Request::Subscribe { events });
 		EventFeed(rx)
@@ -975,21 +975,21 @@ impl Client {
 		timeout: Option<Duration>,
 	) -> io::Result<Reply> {
 		let id = self.shared.next_query.fetch_add(1, Ordering::Relaxed);
-		let (tx, rx) = mpsc::channel();
+		let (tx, rx) = kanal::unbounded();
 		self.shared.answers.lock().insert(id, tx);
 		self.shared.send(&request(id));
 		let answer = match timeout {
 			Some(timeout) => rx.recv_timeout(timeout),
-			None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+			None => rx.recv().map_err(|_| ReceiveErrorTimeout::Closed),
 		};
 		self.shared.answers.lock().remove(&id);
 		match answer {
 			Ok(Reply::Error { error, .. }) => Err(io::Error::other(error)),
 			Ok(reply) => Ok(reply),
-			Err(RecvTimeoutError::Timeout) => {
+			Err(ReceiveErrorTimeout::Timeout) => {
 				Err(io::Error::new(io::ErrorKind::TimedOut, "the session daemon did not answer"))
 			},
-			Err(RecvTimeoutError::Disconnected) => {
+			Err(_) => {
 				Err(io::Error::new(io::ErrorKind::ConnectionAborted, "the session daemon went away"))
 			},
 		}
@@ -1099,7 +1099,11 @@ impl EventFeed {
 
 	/// The events that arrived, without waiting.
 	pub fn drain(&self) -> Vec<Event> {
-		self.0.try_iter().collect()
+		let mut events = Vec::new();
+		while let Ok(Some(event)) = self.0.try_recv() {
+			events.push(event);
+		}
+		events
 	}
 }
 

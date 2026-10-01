@@ -24,7 +24,7 @@ use std::{
 	sync::Arc,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use std::{collections::VecDeque, sync::mpsc, thread};
+use std::{collections::VecDeque, thread};
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_color::PremulRgba8;
@@ -329,17 +329,17 @@ impl Jobs {
 #[cfg(not(target_arch = "wasm32"))]
 struct Worker {
 	/// Requests to the worker.
-	jobs: mpsc::Sender<Job>,
+	jobs: kanal::Sender<Job>,
 	/// Finished jobs from the worker.
-	done: mpsc::Receiver<Done>,
+	done: kanal::Receiver<Done>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Worker {
 	/// Starts the worker thread.
 	fn spawn() -> Self {
-		let (jobs, requests) = mpsc::channel::<Job>();
-		let (finished, done) = mpsc::channel();
+		let (jobs, requests) = kanal::unbounded::<Job>();
+		let (finished, done) = kanal::unbounded();
 		thread::Builder::new()
 			.name("diagram raster".to_owned())
 			.spawn(move || work(&requests, &finished))
@@ -360,7 +360,7 @@ impl Worker {
 		if block {
 			self.done.recv().ok()
 		} else {
-			self.done.try_recv().ok()
+			self.done.try_recv().ok().flatten()
 		}
 	}
 }
@@ -401,23 +401,23 @@ impl Worker {
 /// The worker loop: runs jobs until the UI thread hangs up, rasters first
 /// (someone waits for them) and prefetch renders when none is queued.
 #[cfg(not(target_arch = "wasm32"))]
-fn work(requests: &mpsc::Receiver<Job>, finished: &mpsc::Sender<Done>) {
+fn work(requests: &kanal::Receiver<Job>, finished: &kanal::Sender<Done>) {
 	let mut jobs = Jobs::new();
 	let mut renders = VecDeque::new();
 	loop {
 		let job = match requests.try_recv() {
-			Ok(job @ Job::Render { .. }) => {
+			Ok(Some(job @ Job::Render { .. })) => {
 				renders.push_back(job);
 				continue;
 			},
-			Ok(job) => job,
-			Err(mpsc::TryRecvError::Disconnected) => return,
+			Ok(Some(job)) => job,
+			Err(_) => return,
 			// Nothing queued: a deferred render, else wait.
-			Err(mpsc::TryRecvError::Empty) => match renders.pop_front() {
+			Ok(None) => match renders.pop_front() {
 				Some(job) => job,
 				None => match requests.recv() {
 					Ok(job) => job,
-					Err(mpsc::RecvError) => return,
+					Err(_) => return,
 				},
 			},
 		};

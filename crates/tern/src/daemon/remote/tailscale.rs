@@ -15,7 +15,6 @@ use std::{
 	io::Read as _,
 	net::IpAddr,
 	process::{Command, Stdio},
-	sync::mpsc,
 	time::{Duration, Instant},
 };
 #[cfg(unix)]
@@ -352,7 +351,7 @@ fn bounded(mut command: Command, deadline: Instant) -> Result<Vec<u8>, Bounded> 
 		let _ = child.wait();
 		return Err(failed("no output pipe"));
 	};
-	let (tx, rx) = mpsc::channel();
+	let (tx, rx) = kanal::unbounded();
 	// The reader ends at end of output: at exit, or when the child is
 	// killed below.
 	let reader = std::thread::Builder::new()

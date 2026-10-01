@@ -28,12 +28,9 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
-use std::{
-	collections::HashMap,
-	sync::mpsc::{Receiver, channel},
-	thread,
-};
+use std::{collections::HashMap, thread};
 
+use kanal::Receiver;
 use serde::{Deserialize, Serialize};
 use stencil_kit::{ToastLevel, browser::Page};
 #[cfg(not(target_arch = "wasm32"))]
@@ -897,7 +894,7 @@ impl Session {
 		let Some(rx) = &self.attached.redial else {
 			return false;
 		};
-		let Ok((client, welcome)) = rx.try_recv() else {
+		let Ok(Some((client, welcome))) = rx.try_recv() else {
 			return false;
 		};
 		self.attached.redial = None;
@@ -924,7 +921,7 @@ impl Session {
 				.with(Events::LAYOUT_CHANGED),
 		);
 		let me = client.conn_id();
-		let (tx, rx) = channel();
+		let (tx, rx) = kanal::unbounded();
 		let wake = self.wake.clone();
 		let spawned = thread::Builder::new()
 			.name(String::from("tern-presence"))
@@ -973,7 +970,7 @@ impl Session {
 				_ => {},
 			}
 		}
-		if let Some(list) = p.listed.as_ref().and_then(|rx| rx.try_recv().ok()) {
+		if let Some(list) = p.listed.as_ref().and_then(|rx| rx.try_recv().ok().flatten()) {
 			p.listed = None;
 			let before: Vec<ClientInfo> = std::mem::take(&mut p.peers);
 			p.peers = list
@@ -1093,7 +1090,7 @@ fn seed(pane: &mut Pane) {
 /// and welcome arrive on the receiver, with `wake`.
 #[cfg(not(target_arch = "wasm32"))]
 fn redial(wake: Option<Wake>) -> Receiver<(Client, Welcome)> {
-	let (tx, rx) = channel();
+	let (tx, rx) = kanal::unbounded();
 	let _ = thread::Builder::new()
 		.name(String::from("tern-daemon-redial"))
 		.spawn(move || {
@@ -1103,13 +1100,18 @@ fn redial(wake: Option<Wake>) -> Receiver<(Client, Welcome)> {
 				thread::sleep(delay);
 				match Client::connect_running() {
 					Ok(attached) => {
-						match tx.send(attached) {
-							Ok(()) => {
+						let mut unsent = Some(attached);
+						match tx.try_send_option(&mut unsent) {
+							Ok(_) => {
 								if let Some(wake) = wake {
 									wake();
 								}
 							},
-							Err(unsent) => unsent.0.0.detach(),
+							Err(_) => {
+								if let Some((client, _)) = unsent {
+									client.detach();
+								}
+							},
 						}
 						return;
 					},

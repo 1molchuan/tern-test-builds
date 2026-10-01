@@ -24,11 +24,10 @@ use std::{
 	time::Duration,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use std::{
-	sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
-	time::Instant,
-};
+use std::time::Instant;
 
+#[cfg(not(target_arch = "wasm32"))]
+use kanal::{ReceiveErrorTimeout, Receiver, Sender};
 pub use stencil_vcs::WorktreeSummary as Summary;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::Wake;
@@ -92,8 +91,8 @@ impl GitInfo {
 		if self.tx.is_some() {
 			return;
 		}
-		let (tx, asks) = mpsc::channel();
-		let (results, rx) = mpsc::channel();
+		let (tx, asks) = kanal::unbounded();
+		let (results, rx) = kanal::unbounded();
 		let spawned = std::thread::Builder::new()
 			.name(String::from("tern-git"))
 			.spawn(move || work(&asks, &results, &wake));
@@ -162,7 +161,7 @@ impl GitInfo {
 			return false;
 		};
 		let mut changed = false;
-		for (dir, summary) in rx.try_iter() {
+		while let Ok(Some((dir, summary))) = rx.try_recv() {
 			changed |= self.known.get(&dir) != Some(&summary);
 			self.known.insert(dir, summary);
 		}
@@ -181,15 +180,19 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
 		let mut due: Vec<PathBuf> = Vec::new();
 		let first = match asks.recv_timeout(next.saturating_duration_since(Instant::now())) {
 			Ok(ask) => Some(ask),
-			Err(RecvTimeoutError::Timeout) => None,
-			Err(RecvTimeoutError::Disconnected) => return,
+			Err(ReceiveErrorTimeout::Timeout) => None,
+			Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => return,
 		};
 		if first.is_none() {
 			due.clone_from(&watched);
 			next = Instant::now() + POLL;
 		}
 		// Whatever queued up meanwhile joins this round.
-		for Ask { watched: dirs, stale } in first.into_iter().chain(asks.try_iter()) {
+		let mut queued: Vec<Ask> = first.into_iter().collect();
+		while let Ok(Some(ask)) = asks.try_recv() {
+			queued.push(ask);
+		}
+		for Ask { watched: dirs, stale } in queued {
 			// What comes into sight is read and sent afresh; what leaves it
 			// is forgotten.
 			let fresh: Vec<PathBuf> = dirs

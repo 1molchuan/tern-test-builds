@@ -10,14 +10,12 @@ use std::{
 	io::{BufRead as _, BufReader},
 	path::{Path, PathBuf},
 	process::{Child, Command, Output, Stdio},
-	sync::{
-		Arc,
-		mpsc::{self, Receiver},
-	},
+	sync::Arc,
 	thread,
 	time::{Duration, Instant},
 };
 
+use kanal::Receiver;
 use serde_json::{Value, json};
 use stencil_term::Config;
 use stencil_tern::{
@@ -167,7 +165,7 @@ impl Feed {
 			.spawn()
 			.expect("tern events runs");
 		let stdout = child.stdout.take().expect("its output");
-		let (tx, lines) = mpsc::channel();
+		let (tx, lines) = kanal::unbounded();
 		thread::spawn(move || {
 			for line in BufReader::new(stdout).lines().map_while(Result::ok) {
 				let event = serde_json::from_str(&line).expect("each line is a JSON event");

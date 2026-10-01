@@ -41,12 +41,12 @@ use std::{
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
-		mpsc::{self, Receiver, Sender},
 	},
 	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use base64::Engine as _;
+use kanal::{Receiver, Sender};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -862,7 +862,7 @@ impl Access {
 	/// or no answer within `timeout` (a sign-in holds the worker while the
 	/// browser is out).
 	pub fn token(&self, timeout: Duration) -> Result<String, String> {
-		let (tx, rx) = mpsc::channel();
+		let (tx, rx) = kanal::unbounded();
 		self
 			.0
 			.send(Job::Token(tx))
@@ -874,10 +874,10 @@ impl Access {
 	/// An `Access` whose worker answers every request with `token`.
 	#[cfg(test)]
 	pub(crate) fn fixed(token: &str) -> Self {
-		let (jobs, rx) = mpsc::channel();
+		let (jobs, rx) = kanal::unbounded();
 		let token = token.to_owned();
 		std::thread::spawn(move || {
-			for job in rx {
+			while let Ok(job) = rx.recv() {
 				if let Job::Token(reply) = job {
 					let _ = reply.send(Ok(token.clone()));
 				}
@@ -904,8 +904,8 @@ impl Worker {
 	/// # Errors
 	/// The thread could not start.
 	pub fn start(secrets: Secrets, wake: Wake) -> io::Result<Self> {
-		let (jobs, rx) = mpsc::channel();
-		let (tx, events) = mpsc::channel();
+		let (jobs, rx) = kanal::unbounded();
+		let (tx, events) = kanal::unbounded();
 		std::thread::Builder::new()
 			.name(String::from("tern-account"))
 			.spawn(move || work(&rx, &tx, &secrets, &wake))?;
@@ -935,13 +935,17 @@ impl Worker {
 
 	/// The events since the last poll.
 	pub fn poll(&self) -> Vec<Event> {
-		self.events.try_iter().collect()
+		let mut events = Vec::new();
+		while let Ok(Some(event)) = self.events.try_recv() {
+			events.push(event);
+		}
+		events
 	}
 }
 
 /// The worker loop; ends when the [`Worker`] goes.
 fn work(jobs: &Receiver<Job>, events: &Sender<Event>, secrets: &Secrets, wake: &Wake) {
-	for job in jobs {
+	while let Ok(job) = jobs.recv() {
 		let event = match job {
 			Job::Check => Event::Checked(check(&origin(), secrets, false).0),
 			Job::Token(reply) => {

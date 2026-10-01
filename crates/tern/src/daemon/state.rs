@@ -35,11 +35,11 @@ use std::{
 	borrow::Cow,
 	io::{self, Write as _},
 	path::{Path, PathBuf},
-	sync::mpsc::{self, Receiver, Sender},
 	thread::{self, JoinHandle},
 	time::Duration,
 };
 
+use kanal::{Receiver, Sender};
 use stencil_platform::user::Env;
 use stencil_term::{Config, Prompt, Screen};
 
@@ -305,7 +305,7 @@ impl Store {
 			return;
 		};
 		if self.tx.is_none() {
-			let (tx, rx) = mpsc::channel();
+			let (tx, rx) = kanal::unbounded();
 			let path = path.clone();
 			let Ok(thread) = thread::Builder::new()
 				.name("tern-daemon-state".into())
@@ -338,7 +338,7 @@ impl Store {
 /// to the newest when several queued up.
 fn write_all(path: &Path, rx: &Receiver<State>) {
 	while let Ok(mut state) = rx.recv() {
-		while let Ok(newer) = rx.try_recv() {
+		while let Ok(Some(newer)) = rx.try_recv() {
 			state = newer;
 		}
 		fit(&mut state, PANE_HISTORY_CAP, STATE_CAP);

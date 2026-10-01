@@ -29,7 +29,6 @@ use std::{
 	ffi::c_void,
 	fs, io,
 	path::{Path, PathBuf},
-	sync::mpsc,
 	time::{Duration, Instant},
 };
 
@@ -619,7 +618,7 @@ fn previous_application(previous: &Previous) -> Option<Retained<NSURL>> {
 /// (running the main run loop when called on the main thread) for Launch
 /// Services to confirm.
 fn set_default_handler(app: &NSURL, scheme: &str) -> Result<(), HostError> {
-	let (sender, receiver) = mpsc::channel();
+	let (sender, receiver) = kanal::unbounded();
 	let handler = RcBlock::new(move |error: *mut NSError| {
 		// SAFETY: the handler receives nil or a valid NSError.
 		let error = unsafe { error.as_ref() }.map(|error| error.localizedDescription().to_string());
@@ -646,7 +645,7 @@ fn set_default_handler(app: &NSURL, scheme: &str) -> Result<(), HostError> {
 			Duration::from_millis(50)
 		}) {
 			Ok(outcome) => break Some(outcome),
-			Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {},
+			Err(kanal::ReceiveErrorTimeout::Timeout) if Instant::now() < deadline => {},
 			Err(_) => break None,
 		}
 	};

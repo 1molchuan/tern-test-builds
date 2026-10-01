@@ -11,13 +11,11 @@
 //! the avatar keeps its initial. Signing out or another account drops it.
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::{
-	io::Read as _,
-	path::Path,
-	sync::mpsc::{self, Receiver, TryRecvError},
-};
+use std::{io::Read as _, path::Path};
 use std::{path::PathBuf, rc::Rc};
 
+#[cfg(not(target_arch = "wasm32"))]
+use kanal::Receiver;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_image::{Format, Limits, PixelRect, PremulBitmap};
 #[cfg(not(target_arch = "wasm32"))]
@@ -126,7 +124,7 @@ pub fn sync(app: &mut Tern) {
 	#[cfg(not(target_arch = "wasm32"))]
 	{
 		app.picture.loading = wanted.clone().map(|source| {
-			let (tx, rx) = mpsc::channel();
+			let (tx, rx) = kanal::unbounded();
 			let wake = app.picture.wake.clone();
 			std::thread::spawn(move || {
 				let levels = load(&source)
@@ -151,9 +149,9 @@ pub fn poll(app: &mut Tern) {
 		return;
 	};
 	let levels = match rx.try_recv() {
-		Ok(levels) => levels,
-		Err(TryRecvError::Empty) => return,
-		Err(TryRecvError::Disconnected) => None,
+		Ok(Some(levels)) => levels,
+		Ok(None) => return,
+		Err(_) => None,
 	};
 	app.picture.loading = None;
 	let Some(levels) = levels else {

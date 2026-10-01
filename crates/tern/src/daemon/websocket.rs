@@ -13,14 +13,12 @@
 use std::{
 	cell::RefCell,
 	rc::Rc,
-	sync::{
-		Arc, Weak,
-		mpsc::{Receiver, channel},
-	},
+	sync::{Arc, Weak},
 	time::Duration,
 };
 
 use js_sys::{ArrayBuffer, Function, Promise, Uint8Array};
+use kanal::Receiver;
 use stencil_window::Wake;
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
@@ -271,7 +269,7 @@ fn listen(conn: &Rc<Conn>) {
 /// start one: the server fronting it does). The client and welcome arrive on
 /// the receiver, with `wake`.
 pub(crate) fn redial(wake: Option<Wake>) -> Receiver<(Client, Welcome)> {
-	let (tx, rx) = channel();
+	let (tx, rx) = kanal::unbounded();
 	let Some(url) = ADDRESS.with_borrow(Clone::clone) else {
 		return rx;
 	};
@@ -280,13 +278,18 @@ pub(crate) fn redial(wake: Option<Wake>) -> Receiver<(Client, Welcome)> {
 		loop {
 			sleep(delay).await;
 			if let Ok(attached) = connect(&url).await {
-				match tx.send(attached) {
-					Ok(()) => {
+				let mut attached = Some(attached);
+				match tx.try_send_option(&mut attached) {
+					Ok(_) => {
 						if let Some(wake) = &wake {
 							wake();
 						}
 					},
-					Err(unsent) => unsent.0.0.detach(),
+					Err(_) => {
+						if let Some((client, _)) = attached {
+							client.detach();
+						}
+					},
 				}
 				return;
 			}

@@ -27,7 +27,6 @@ use std::{
 	borrow::Cow,
 	io::{Read, Write},
 	path::{Path, PathBuf},
-	sync::mpsc,
 	thread,
 };
 use std::{
@@ -189,7 +188,7 @@ enum Backend {
 		/// Input to the program, written in order by its writer thread so a
 		/// program that stops reading never blocks the caller. Dropping it
 		/// ends the thread.
-		input:  mpsc::Sender<Vec<u8>>,
+		input:  kanal::Sender<Vec<u8>>,
 		/// The program.
 		child:  Box<dyn Child + Send + Sync>,
 		/// The output reader when the caller drives it
@@ -420,7 +419,7 @@ impl Terminal {
 		// travel to the program as OSC 877 instead.
 		#[cfg(windows)]
 		let writer: Box<dyn Write + Send> = Box::new(conpty_input::TspOverOsc::new(writer));
-		let (input, queued) = mpsc::channel();
+		let (input, queued) = kanal::unbounded();
 		thread::Builder::new()
 			.name("stencil-pty-writer".into())
 			.spawn(move || write_loop(writer, &queued))
@@ -958,7 +957,7 @@ impl Drop for Terminal {
 /// Writes each queued input to `writer` in order until the terminal drops its
 /// sender or a write fails (the program is gone; the bytes are dropped).
 #[cfg(not(target_arch = "wasm32"))]
-fn write_loop(mut writer: Box<dyn Write + Send>, queued: &mpsc::Receiver<Vec<u8>>) {
+fn write_loop(mut writer: Box<dyn Write + Send>, queued: &kanal::Receiver<Vec<u8>>) {
 	while let Ok(bytes) = queued.recv() {
 		if writer
 			.write_all(&bytes)

@@ -15,12 +15,12 @@ use std::{
 	sync::{
 		Arc,
 		atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
-		mpsc,
 	},
 	thread,
 	time::{Duration, Instant},
 };
 
+use kanal::ReceiveErrorTimeout;
 use parking_lot::{Condvar, Mutex};
 
 use crate::{matcher::PathMatcher, proto::Match};
@@ -309,7 +309,7 @@ pub fn build(
 	let mut end = BuildEnd::Complete;
 	let mut shown = 0;
 	let spawned = thread::scope(|s| {
-		let (tx, rx) = mpsc::channel::<Batch>();
+		let (tx, rx) = kanal::unbounded::<Batch>();
 		let mut spawned = Ok(());
 		for _ in 0..threads {
 			let tx = tx.clone();
@@ -349,8 +349,8 @@ pub fn build(
 						spare.push(batch);
 					}
 				},
-				Err(mpsc::RecvTimeoutError::Timeout) => {},
-				Err(mpsc::RecvTimeoutError::Disconnected) => break,
+				Err(ReceiveErrorTimeout::Timeout) => {},
+				Err(_) => break,
 			}
 			if cancel.load(Relaxed) {
 				end = BuildEnd::Cancelled;
@@ -423,7 +423,7 @@ struct Walker<'a, 's> {
 	/// This thread's ignore predicate.
 	ignore:  Option<Ignore>,
 	/// Where batches go.
-	tx:      mpsc::Sender<Batch>,
+	tx:      kanal::Sender<Batch>,
 	/// Paths not yet handed over.
 	batch:   Batch,
 	/// When the last batch was handed over.
@@ -447,7 +447,7 @@ impl<'a, 's> Walker<'a, 's> {
 		root: &'a Path,
 		options: WalkOpts,
 		ignore: Option<Ignore>,
-		tx: mpsc::Sender<Batch>,
+		tx: kanal::Sender<Batch>,
 	) -> Self {
 		Self {
 			shared,
@@ -1147,7 +1147,7 @@ struct Stats {
 /// cancels the walk and joins the thread.
 pub struct Indexer {
 	/// Commands to the thread (taken on drop to hang up).
-	tx:     Option<mpsc::Sender<Command>>,
+	tx:     Option<kanal::Sender<Command>>,
 	/// Shared counters and flags.
 	stats:  Arc<Stats>,
 	/// The thread.
@@ -1163,7 +1163,7 @@ impl Indexer {
 		ignore: Arc<dyn Fn() -> Ignore + Send + Sync>,
 		emit: Box<dyn Fn(Found) + Send>,
 	) -> Self {
-		let (tx, rx) = mpsc::channel();
+		let (tx, rx) = kanal::unbounded();
 		let stats = Arc::new(Stats::default());
 		let shared = Arc::clone(&stats);
 		let thread = thread::Builder::new()
@@ -1253,7 +1253,7 @@ struct Service {
 	/// Where results go.
 	emit:       Box<dyn Fn(Found) + Send>,
 	/// Commands from the owner.
-	rx:         mpsc::Receiver<Command>,
+	rx:         kanal::Receiver<Command>,
 	/// Shared counters and flags.
 	stats:      Arc<Stats>,
 	/// The active query's matches.
@@ -1274,7 +1274,7 @@ struct Service {
 
 impl Service {
 	/// A service reading `rx`.
-	fn new(emit: Box<dyn Fn(Found) + Send>, rx: mpsc::Receiver<Command>, stats: Arc<Stats>) -> Self {
+	fn new(emit: Box<dyn Fn(Found) + Send>, rx: kanal::Receiver<Command>, stats: Arc<Stats>) -> Self {
 		Self {
 			emit,
 			rx,
@@ -1294,7 +1294,7 @@ impl Service {
 		let cancel = &Arc::clone(&self.stats);
 		let built = build(root, walk, Some(ignore), &cancel.cancel, &mut |index| {
 			self.publish(index);
-			while let Ok(command) = self.rx.try_recv() {
+			while let Ok(Some(command)) = self.rx.try_recv() {
 				match command {
 					Command::Query(generation, query) => self.set_query(generation, query),
 					patch => self.pending.push(patch),
@@ -1331,7 +1331,7 @@ impl Service {
 				return;
 			};
 			self.apply(&mut index, command);
-			while let Ok(command) = self.rx.try_recv() {
+			while let Ok(Some(command)) = self.rx.try_recv() {
 				self.apply(&mut index, command);
 			}
 			self.publish(&index);
@@ -1651,7 +1651,7 @@ mod tests {
 	#[test]
 	fn indexer_streams_supersedes_and_patches() {
 		let dir = fixture();
-		let (tx, rx) = mpsc::channel();
+		let (tx, rx) = kanal::unbounded();
 		let indexer = Indexer::start(
 			dir.path().to_path_buf(),
 			WalkOpts::default(),

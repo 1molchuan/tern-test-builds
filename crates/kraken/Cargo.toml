@@ -11,6 +11,7 @@ name = "kraken"
 path = "src/main.rs"
 
 [dependencies]
+kanal.workspace = true
 bytemuck.workspace = true
 jiff.workspace = true
 parking_lot.workspace = true

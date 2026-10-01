@@ -24,7 +24,6 @@ use std::{
 	sync::{
 		Arc,
 		atomic::{AtomicU64, Ordering},
-		mpsc,
 	},
 	time::Duration,
 };
@@ -744,7 +743,7 @@ struct Job {
 /// submission order.
 pub struct Ai {
 	/// Requests for the worker; dropping it ends the thread.
-	jobs:   mpsc::Sender<Job>,
+	jobs:   kanal::Sender<Job>,
 	/// Finished requests.
 	inbox:  Inbox,
 	/// Runs after each queued event.
@@ -762,7 +761,7 @@ impl Ai {
 	/// # Panics
 	/// When the operating system cannot start a thread.
 	pub fn spawn(config: AiConfig, wake: impl Fn() + Send + Sync + 'static) -> Self {
-		let (jobs, receiver) = mpsc::channel::<Job>();
+		let (jobs, receiver) = kanal::unbounded::<Job>();
 		let inbox = Inbox::default();
 		let wake: Wake = Arc::new(wake);
 		let (thread_inbox, thread_wake) = (Arc::clone(&inbox), Arc::clone(&wake));
@@ -1092,7 +1091,7 @@ mod tests {
 	#[test]
 	fn worker_answers_in_order_and_wakes() {
 		let (url, server) = serve(200, r#"{"choices":[{"message":{"content":"Explained."}}]}"#);
-		let (sender, woken) = mpsc::channel();
+		let (sender, woken) = kanal::unbounded();
 		let ai = Ai::spawn(config(&url, ""), move || {
 			let _ = sender.send(());
 		});

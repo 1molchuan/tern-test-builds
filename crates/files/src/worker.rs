@@ -32,12 +32,12 @@ use std::{
 	sync::{
 		Arc,
 		atomic::{AtomicBool, AtomicU64, Ordering},
-		mpsc::{self, Receiver, RecvTimeoutError, Sender},
 	},
 	thread::JoinHandle,
 	time::{Duration, Instant},
 };
 
+use kanal::ReceiveErrorTimeout;
 use parking_lot::{Condvar, Mutex};
 use rustc_hash::FxHashMap;
 use stencil_vcs::{FileStatus, Repo, git::GitRepo};
@@ -91,9 +91,9 @@ impl Default for Config {
 /// The engine for one front end; dropping it stops every thread.
 pub struct Worker {
 	/// Into `files-main`.
-	tx:   Sender<Msg>,
+	tx:   kanal::Sender<Msg>,
 	/// Out of `files-main`.
-	rx:   Receiver<Event>,
+	rx:   kanal::Receiver<Event>,
 	/// `files-main`, joined on drop.
 	main: Option<JoinHandle<()>>,
 }
@@ -111,8 +111,8 @@ impl Worker {
 	/// # Errors
 	/// A thread couldn't be spawned.
 	pub fn start(config: Config, wake: Wake) -> std::io::Result<Self> {
-		let (tx, inbox) = mpsc::channel();
-		let (out, rx) = mpsc::channel();
+		let (tx, inbox) = kanal::unbounded();
+		let (out, rx) = kanal::unbounded();
 		let loop_tx = tx.clone();
 		let main = std::thread::Builder::new()
 			.name(String::from("files-main"))
@@ -127,7 +127,7 @@ impl Worker {
 
 	/// The next event, if one is ready.
 	pub fn try_recv(&self) -> Option<Event> {
-		self.rx.try_recv().ok()
+		self.rx.try_recv().ok().flatten()
 	}
 }
 
@@ -307,7 +307,7 @@ impl Queue {
 }
 
 /// A lister thread: reads folders with its own exclude matcher.
-fn lister(queue: &Queue, tx: &Sender<Msg>) {
+fn lister(queue: &Queue, tx: &kanal::Sender<Msg>) {
 	let mut excludes: Option<(PathBuf, u64, stencil_vcs::git::Excludes)> = None;
 	let mut path_buf = Vec::new();
 	while let Some(job) = queue.pop() {
@@ -453,9 +453,9 @@ struct Main {
 	/// Configuration.
 	config:     Config,
 	/// Messages to itself (from listers, the watcher, git, ops).
-	tx:         Sender<Msg>,
+	tx:         kanal::Sender<Msg>,
 	/// Events out.
-	out:        Sender<Event>,
+	out:        kanal::Sender<Event>,
 	/// Wakes the front end.
 	wake:       Wake,
 	/// Wake pending.
@@ -479,9 +479,9 @@ struct Main {
 	/// Resolved projects.
 	projects:   FxHashMap<PathBuf, PathBuf>,
 	/// Into `files-git`.
-	git:        Option<Sender<(u64, Arc<GitRepo>, Vec<u8>)>>,
+	git:        Option<kanal::Sender<(u64, Arc<GitRepo>, Vec<u8>)>>,
 	/// Into `files-op`.
-	ops:        Option<Sender<Job>>,
+	ops:        Option<kanal::Sender<Job>>,
 	/// Shared exclude generation.
 	generation: Arc<AtomicU64>,
 	/// Polling instead of watching ([`Request::Watch`]).
@@ -489,7 +489,7 @@ struct Main {
 }
 
 impl Main {
-	fn new(config: Config, tx: Sender<Msg>, out: Sender<Event>, wake: Wake) -> Self {
+	fn new(config: Config, tx: kanal::Sender<Msg>, out: kanal::Sender<Event>, wake: Wake) -> Self {
 		Self {
 			config,
 			tx,
@@ -517,20 +517,20 @@ impl Main {
 	}
 
 	/// The loop: messages, then due timers, then one wake.
-	fn run(mut self, inbox: &Receiver<Msg>) {
+	fn run(mut self, inbox: &kanal::Receiver<Msg>) {
 		loop {
 			let timeout = self
 				.next_deadline()
 				.map(|at| at.saturating_duration_since(Instant::now()));
 			let msg = match timeout {
 				Some(t) => inbox.recv_timeout(t),
-				None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
+				None => inbox.recv().map_err(|_| ReceiveErrorTimeout::Closed),
 			};
 			match msg {
-				Ok(Msg::Quit) | Err(RecvTimeoutError::Disconnected) => break,
+				Ok(Msg::Quit) | Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => break,
 				Ok(msg) => {
 					self.handle(msg);
-					while let Ok(msg) = inbox.try_recv() {
+					while let Ok(Some(msg)) = inbox.try_recv() {
 						if matches!(msg, Msg::Quit) {
 							self.stop();
 							return;
@@ -538,7 +538,7 @@ impl Main {
 						self.handle(msg);
 					}
 				},
-				Err(RecvTimeoutError::Timeout) => {},
+				Err(ReceiveErrorTimeout::Timeout) => {},
 			}
 			self.timers();
 			if std::mem::take(&mut self.dirty) {
@@ -984,7 +984,7 @@ impl Main {
 		root.status_first = None;
 		root.status_run = true;
 		if self.git.is_none() {
-			let (tx, rx) = mpsc::channel::<(u64, Arc<GitRepo>, Vec<u8>)>();
+			let (tx, rx) = kanal::unbounded::<(u64, Arc<GitRepo>, Vec<u8>)>();
 			let back = self.tx.clone();
 			let spawned = std::thread::Builder::new()
 				.name(String::from("files-git"))
@@ -1014,7 +1014,7 @@ impl Main {
 	/// Runs an operation on `files-op`.
 	fn op(&mut self, job: Job) {
 		if self.ops.is_none() {
-			let (tx, rx) = mpsc::channel::<Job>();
+			let (tx, rx) = kanal::unbounded::<Job>();
 			let (back, trash) = (self.tx.clone(), self.config.trash.clone());
 			let spawned = std::thread::Builder::new()
 				.name(String::from("files-op"))
@@ -1290,14 +1290,14 @@ fn status_map(entries: &[stencil_vcs::PathStatus], prefix: &[u8]) -> StatusMap {
 
 #[cfg(test)]
 mod tests {
-	use std::{process::Command, sync::mpsc};
+	use std::process::Command;
 
 	use super::*;
 
 	/// Waits up to 5 s for an event `want` accepts.
 	fn wait_for(
 		w: &Worker,
-		woke: &mpsc::Receiver<()>,
+		woke: &kanal::Receiver<()>,
 		mut want: impl FnMut(&Event) -> bool,
 	) -> Event {
 		let end = Instant::now() + Duration::from_secs(5);
@@ -1332,13 +1332,12 @@ mod tests {
 		std::fs::write(root.join("src/a.rs"), "a").unwrap();
 		std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
 		std::fs::create_dir(root.join("target")).unwrap();
-		let (tx, woke) = mpsc::channel();
-		let tx = parking_lot::Mutex::new(tx);
+		let (tx, woke) = kanal::unbounded();
 		let config = Config { trash: Trash::Sandbox(root.clone()), ..Config::default() };
 		let w = Worker::start(
 			config,
 			Arc::new(move || {
-				let _ = tx.lock().send(());
+				let _ = tx.send(());
 			}),
 		)
 		.unwrap();
@@ -1406,13 +1405,12 @@ mod tests {
 		for i in 0..50_000 {
 			std::fs::write(root.join(format!("f{i}")), "").unwrap();
 		}
-		let (tx, woke) = mpsc::channel();
-		let tx = parking_lot::Mutex::new(tx);
+		let (tx, woke) = kanal::unbounded();
 		let config = Config { latency: Duration::from_millis(5), ..Config::default() };
 		let w = Worker::start(
 			config,
 			Arc::new(move || {
-				let _ = tx.lock().send(());
+				let _ = tx.send(());
 			}),
 		)
 		.unwrap();

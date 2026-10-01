@@ -401,7 +401,6 @@ fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 mod tests {
 	use std::{
 		io::{Read as _, Write as _},
-		sync::mpsc,
 		thread,
 		time::Duration,
 	};
@@ -471,7 +470,7 @@ mod tests {
 		writer.write_all(input.as_bytes()).expect("write input");
 		drop(writer);
 
-		let (send, receive) = mpsc::channel();
+		let (send, receive) = kanal::unbounded();
 		thread::spawn(move || {
 			let mut out = Vec::new();
 			let _ = reader.read_to_end(&mut out);

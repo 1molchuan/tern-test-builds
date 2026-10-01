@@ -91,13 +91,12 @@ use std::{
 	sync::{
 		Arc,
 		atomic::{AtomicU64, Ordering},
-		mpsc::{self, Receiver, RecvTimeoutError, Sender},
 	},
 	thread::{self, JoinHandle},
 	time::{Duration, Instant},
 };
 
-use parking_lot::Mutex;
+use kanal::{ReceiveErrorTimeout, Receiver, Sender};
 use stencil_textbuf::{
 	Builder, ChangeSet, Rope,
 	encoding::{self, Decoder, Encoding, Meta as TextMeta},
@@ -361,7 +360,7 @@ impl Hub {
 	/// # Errors
 	/// When its threads cannot start.
 	pub fn start(journals: Option<PathBuf>) -> io::Result<Self> {
-		let (tx, rx) = mpsc::channel();
+		let (tx, rx) = kanal::unbounded();
 		let pool = Pool::start(WORKERS)?;
 		let watch = watcher(&tx);
 		let back = tx.clone();
@@ -380,7 +379,7 @@ impl Hub {
 	/// journaled) and returns once written, or after a few seconds: a
 	/// process quitting calls it so the last second of typing survives.
 	pub fn flush(&self) {
-		let (done, wait) = mpsc::channel();
+		let (done, wait) = kanal::unbounded();
 		if self.tx.send(Msg::Flush(done)).is_ok() {
 			let _ = wait.recv_timeout(FLUSH_WAIT);
 		}
@@ -487,20 +486,15 @@ struct Pool {
 impl Pool {
 	/// Starts `n` workers.
 	fn start(n: usize) -> io::Result<Self> {
-		let (tx, rx) = mpsc::channel::<Job>();
-		let rx = Arc::new(Mutex::new(rx));
+		let (tx, rx) = kanal::unbounded::<Job>();
 		let threads = (0..n)
 			.map(|_| {
-				let rx = Arc::clone(&rx);
+				let rx = rx.clone();
 				thread::Builder::new()
 					.name("tern-files-disk".into())
 					.spawn(move || {
-						loop {
-							let job = rx.lock().recv();
-							match job {
-								Ok(job) => job(),
-								Err(_) => return,
-							}
+						while let Ok(job) = rx.recv() {
+							job();
 						}
 					})
 			})
@@ -1005,9 +999,9 @@ impl State {
 				.next_deadline()
 				.map_or(Duration::from_secs(3600), |at| at.saturating_duration_since(Instant::now()));
 			match rx.recv_timeout(timeout) {
-				Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+				Ok(Msg::Stop) | Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => break,
 				Ok(msg) => self.handle(msg),
-				Err(RecvTimeoutError::Timeout) => {},
+				Err(ReceiveErrorTimeout::Timeout) => {},
 			}
 			self.timers();
 		}
@@ -2106,7 +2100,7 @@ impl State {
 	fn stop(&mut self, rx: &Receiver<Msg>) {
 		self.watch = None;
 		self.pool.finish();
-		while let Ok(msg) = rx.try_recv() {
+		while let Ok(Some(msg)) = rx.try_recv() {
 			match msg {
 				Msg::Saved { .. } | Msg::Journaled { .. } | Msg::Loaded { .. } => self.handle(msg),
 				_ => {},

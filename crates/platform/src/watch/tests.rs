@@ -2,13 +2,12 @@ use std::{
 	fs,
 	path::{Path, PathBuf},
 	process,
-	sync::{
-		atomic::{AtomicU32, Ordering},
-		mpsc::{self, Receiver, TryRecvError},
-	},
+	sync::atomic::{AtomicU32, Ordering},
 	thread,
 	time::{Duration, Instant},
 };
+
+use kanal::Receiver;
 
 use super::{Event, Kind, Pump, files, tree};
 
@@ -42,7 +41,7 @@ impl Drop for Scratch {
 
 /// A sink feeding a channel, with its receiving end.
 fn channel() -> (super::Sink, Receiver<(Instant, Vec<Event>)>) {
-	let (send, receive) = mpsc::channel();
+	let (send, receive) = kanal::unbounded();
 	(Box::new(move |events| drop(send.send((Instant::now(), events)))), receive)
 }
 
@@ -68,7 +67,7 @@ fn expect(events: &Receiver<(Instant, Vec<Event>)>, wanted: &Event) {
 /// Drops pending batches (setup noise).
 fn settle(events: &Receiver<(Instant, Vec<Event>)>) {
 	thread::sleep(LATENCY * 4);
-	while events.try_recv().is_ok() {}
+	while let Ok(Some(_)) = events.try_recv() {}
 }
 
 #[test]
@@ -134,7 +133,7 @@ fn file_watch_follows_writes_atomic_saves_and_removal() {
 	settle(&events);
 	fs::write(&path, "unwatched").unwrap();
 	thread::sleep(LATENCY * 6);
-	assert!(events.try_recv().is_err(), "an unwatched file reported");
+	assert!(matches!(events.try_recv(), Ok(None)), "an unwatched file reported");
 }
 
 #[test]
@@ -156,8 +155,8 @@ fn dropped_watches_never_call_the_sink() {
 	fs::write(scratch.0.join("new.txt"), "x").unwrap();
 	thread::sleep(LATENCY * 6);
 	// Nothing arrived, and the sinks are gone (their senders dropped).
-	assert_eq!(tree_events.try_recv().unwrap_err(), TryRecvError::Disconnected);
-	assert_eq!(file_events.try_recv().unwrap_err(), TryRecvError::Disconnected);
+	assert!(tree_events.try_recv().is_err());
+	assert!(file_events.try_recv().is_err());
 }
 
 #[test]
@@ -193,7 +192,10 @@ fn pump_delivers_at_most_once_per_latency() {
 		thread::sleep(Duration::from_millis(2));
 	}
 	drop(pump);
-	let times: Vec<Instant> = events.try_iter().map(|(at, _)| at).collect();
+	let mut times: Vec<Instant> = Vec::new();
+	while let Ok(Some((at, _))) = events.try_recv() {
+		times.push(at);
+	}
 	assert!(times.len() >= 2, "{} batches", times.len());
 	for pair in times.windows(2) {
 		// The sink call itself takes a moment; allow a millisecond.

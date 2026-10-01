@@ -44,7 +44,6 @@
 use std::{
 	path::{Path, PathBuf},
 	process::ExitCode,
-	sync::mpsc,
 	time::Duration,
 };
 
@@ -459,11 +458,11 @@ fn serve<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	loop {
 		let request = match requests.recv_timeout(SERVE_IDLE) {
 			Ok(request) => request,
-			Err(mpsc::RecvTimeoutError::Timeout) => {
+			Err(kanal::ReceiveErrorTimeout::Timeout) => {
 				session.idle();
 				continue;
 			},
-			Err(mpsc::RecvTimeoutError::Disconnected) => break,
+			Err(_) => break,
 		};
 		let (result, quit) = session.control(&request.line);
 		let reply = control::reply(result);

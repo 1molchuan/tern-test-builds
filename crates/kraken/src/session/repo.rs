@@ -2226,7 +2226,7 @@ mod tests {
 				assert!(start.elapsed() < Duration::from_secs(15), "no snapshot was read");
 				std::thread::sleep(Duration::from_millis(5));
 			}
-			let (wake, wakes) = std::sync::mpsc::channel();
+			let (wake, wakes) = kanal::unbounded();
 			waker.set(move || {
 				let _ = wake.send(());
 			});

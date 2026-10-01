@@ -4,6 +4,8 @@ doc-valid-idents = ["..", "AppKit", "CommonMark", "CoreAnimation", "CoreGraphics
 
 disallowed-methods = [
 	{ path = "std::sync::Mutex::new", reason = "use `parking_lot::Mutex::new` instead" },
+	{ path = "std::sync::mpsc::channel", reason = "use `kanal::unbounded` instead" },
+	{ path = "std::sync::mpsc::sync_channel", reason = "use `kanal::bounded` instead" },
 	# Not workspace deps — paths only resolve if the crate sneaks in.
 	{ path = "chrono::Utc::now", reason = "use `jiff::Timestamp::now` instead", allow-invalid = true },
 ]
@@ -17,6 +19,9 @@ disallowed-macros = [
 disallowed-types = [
 	{ path = "std::sync::Mutex", reason = "use `parking_lot::Mutex` instead" },
 	{ path = "std::sync::MutexGuard", reason = "use `parking_lot::MutexGuard` instead" },
+	{ path = "std::sync::mpsc::Sender", reason = "use `kanal::Sender` instead" },
+	{ path = "std::sync::mpsc::SyncSender", reason = "use `kanal::Sender` instead" },
+	{ path = "std::sync::mpsc::Receiver", reason = "use `kanal::Receiver` instead" },
 
 	# Not workspace deps — paths only resolve if the crate sneaks in.
 	{ path = "anyhow::Error", reason = "use `thiserror` error enums", allow-invalid = true },

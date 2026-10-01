@@ -69,3 +69,5 @@ research/reel/target/
 apps/pws/pws
 
 apps/auth/auth
+
+vendor/kanal/target/

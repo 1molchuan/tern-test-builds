@@ -47,11 +47,11 @@ use std::{
 	sync::{
 		LazyLock,
 		atomic::{AtomicBool, Ordering},
-		mpsc::{self, Receiver, RecvTimeoutError, Sender},
 	},
 	time::{Duration, Instant, UNIX_EPOCH},
 };
 
+use kanal::{ReceiveErrorTimeout, Receiver, Sender};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use stencil_platform::user::Env;
@@ -836,8 +836,8 @@ impl Updater {
 	/// # Errors
 	/// The thread could not start.
 	pub fn start(access: Access, auto: bool, wake: Wake) -> io::Result<Self> {
-		let (jobs, rx) = mpsc::channel();
-		let (tx, events) = mpsc::channel();
+		let (jobs, rx) = kanal::unbounded();
+		let (tx, events) = kanal::unbounded();
 		std::thread::Builder::new()
 			.name(String::from("tern-update"))
 			.spawn(move || run(&access, auto, &rx, &tx, &wake))?;
@@ -856,7 +856,11 @@ impl Updater {
 
 	/// The latest status reported since the last poll.
 	pub fn poll(&self) -> Option<Status> {
-		self.events.try_iter().last()
+		let mut latest = None;
+		while let Ok(Some(status)) = self.events.try_recv() {
+			latest = Some(status);
+		}
+		latest
 	}
 }
 
@@ -898,8 +902,8 @@ fn run(
 				auto = on;
 				false
 			},
-			Err(RecvTimeoutError::Timeout) => false,
-			Err(RecvTimeoutError::Disconnected) => return,
+			Err(ReceiveErrorTimeout::Timeout) => false,
+			Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => return,
 		};
 		let shared = store.load();
 		let stale = now().abs_diff(shared.checked) >= CHECK_EVERY.as_secs();

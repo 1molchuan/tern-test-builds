@@ -25,10 +25,10 @@ use std::{
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering as AtomicOrdering},
-		mpsc::{self, Receiver, Sender},
 	},
 };
 
+use kanal::{Receiver, Sender};
 use stencil_files::listing::Flags;
 use stencil_window::Wake;
 
@@ -166,7 +166,7 @@ impl Walk {
 	/// wakes the window after each batch. Without a worker thread (a browser
 	/// tab has no filesystem to walk) the walk is done at once, empty.
 	pub fn start(root: PathBuf, dirs_only: bool, wake: Option<Wake>) -> Self {
-		let (tx, rx) = mpsc::channel();
+		let (tx, rx) = kanal::unbounded();
 		let stop = Arc::new(AtomicBool::new(false));
 		if !spawn(&root, dirs_only, &stop, &tx, wake) {
 			let _ = tx.send(Batch::Done);
@@ -185,7 +185,7 @@ impl Walk {
 	pub fn drain(&self) -> (Vec<Entry>, bool) {
 		let mut out = Vec::new();
 		let mut done = false;
-		while let Ok(batch) = self.rx.try_recv() {
+		while let Ok(Some(batch)) = self.rx.try_recv() {
 			match batch {
 				Batch::Entries(entries) => out.extend(entries),
 				Batch::Done => done = true,

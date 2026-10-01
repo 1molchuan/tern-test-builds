@@ -30,8 +30,7 @@
 //! under reduced motion), a `--bad` dot with Retry once it gave up.
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::mpsc::{Receiver, channel};
-
+use kanal::Receiver;
 use stencil_icons::Icon;
 use stencil_kit::{Kbd, Kbds};
 use stencil_ui::{Component, Event, ImageKey, Key, NodeId, ui};
@@ -896,7 +895,7 @@ pub const fn dialog_open(app: &Tern) -> bool {
 /// Looks for peers on a worker thread (`poll` takes them).
 #[cfg(not(target_arch = "wasm32"))]
 fn discover(app: &mut Tern) {
-	let (tx, rx) = channel();
+	let (tx, rx) = kanal::unbounded();
 	let wake = app.session.waker();
 	let spawned = std::thread::Builder::new()
 		.name(String::from("tern-discover"))
@@ -928,7 +927,7 @@ fn discover(app: &mut Tern) {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn poll(app: &mut Tern) {
 	if let Some(rx) = &app.hosts.dialog.discover
-		&& let Ok(peers) = rx.try_recv()
+		&& let Ok(Some(peers)) = rx.try_recv()
 	{
 		app.hosts.dialog.discover = None;
 		set_peers(app, peers);

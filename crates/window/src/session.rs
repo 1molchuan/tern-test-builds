@@ -41,7 +41,7 @@
 use std::{
 	fs,
 	path::{Path, PathBuf},
-	sync::{Arc, mpsc},
+	sync::Arc,
 	time::{Duration, Instant},
 };
 
@@ -155,9 +155,9 @@ pub struct Session<A: App> {
 	/// Index of the document input commands go to.
 	target:     usize,
 	/// Wakes from worker threads.
-	wakes:      mpsc::Receiver<()>,
+	wakes:      kanal::Receiver<()>,
 	/// The sender behind [`Session::wakes`].
-	wake:       mpsc::Sender<()>,
+	wake:       kanal::Sender<()>,
 	/// The system appearance.
 	dark:       bool,
 	/// Scenario name (layout dump header).
@@ -285,7 +285,7 @@ impl<A: App> Session<A> {
 		let args = launch.args;
 		let secrets = crate::secrets::headless();
 		let app = A::boot(&args, Mode::Headless)?;
-		let (wake, wakes) = mpsc::channel();
+		let (wake, wakes) = kanal::unbounded();
 		let window = A::window();
 		let viewport = Viewport::of(&window, 2.0);
 		let slot = Slot {
@@ -966,7 +966,7 @@ impl<A: App> Session<A> {
 
 	/// Applies pending wakes to every document.
 	fn poll_wakes(&mut self) {
-		if self.wakes.try_iter().count() > 0 {
+		if matches!(self.wakes.try_recv(), Ok(Some(()))) {
 			self.refresh();
 		}
 	}
@@ -981,7 +981,10 @@ impl<A: App> Session<A> {
 		let now = Instant::now();
 		let at = *self.idle_at.get_or_insert(now);
 		let elapsed = (now - at).as_secs_f64() * 1000.0;
-		let woke = self.wakes.try_iter().count() > 0;
+		let mut woke = false;
+		while let Ok(Some(())) = self.wakes.try_recv() {
+			woke = true;
+		}
 		let due = self
 			.app
 			.next_timer_due()
@@ -1005,7 +1008,7 @@ impl<A: App> Session<A> {
 
 	/// Refreshes every document.
 	fn refresh(&mut self) {
-		while self.wakes.try_recv().is_ok() {}
+		while let Ok(Some(())) = self.wakes.try_recv() {}
 		if let Some(perf) = &mut self.perf {
 			perf.woke();
 		}
