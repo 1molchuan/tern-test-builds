@@ -40,30 +40,30 @@
 .sf-input .sf-ed-mode{margin-top:0}
 .sf-ed-mode[data-mode=insert]{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
 
-/* ---------- the composer drawing its Markdown (.md, kinds/editor/markdown.rs): every source byte stays
+/* ---------- the composer drawing its Markdown (.markdown, not kit's prose .md; kinds/editor/markdown.rs): every source byte stays
    in the text; syntax away from the caret hides, near it shows dim; a bullet and a quote's `>` keep their
    width and draw as a dot and a bar */
-.sf-editor.md .md-hide{display:none}
-.sf-editor.md .md-syn{font-weight:400;font-style:normal;color:var(--t4)}
-.sf-editor.md .md-b{font-weight:650}
-.sf-editor.md .md-i{font-style:italic}
-.sf-editor.md .md-s{text-decoration:line-through;color:var(--t3)}
-.sf-editor.md :is(.md-code,.md-pre){font-family:var(--tv-font,var(--mono));font-size:.9em;color:var(--sf-p-mdCode,var(--t1));
+.sf-editor.markdown .md-hide{display:none}
+.sf-editor.markdown .md-syn{font-weight:400;font-style:normal;color:var(--t4)}
+.sf-editor.markdown .md-b{font-weight:650}
+.sf-editor.markdown .md-i{font-style:italic}
+.sf-editor.markdown .md-s{text-decoration:line-through;color:var(--t3)}
+.sf-editor.markdown :is(.md-code,.md-pre){font-family:var(--tv-font,var(--mono));font-size:.9em;color:var(--sf-p-mdCode,var(--t1));
   border-radius:3px;background:var(--l1)}
-.sf-editor.md .md-pre{color:var(--sf-p-mdCodeBlock,var(--t2))}
-.sf-editor.md .md-fence{font-family:var(--tv-font,var(--mono));font-size:.9em;color:var(--t4)}
-.sf-editor.md .md-link{color:var(--sf-p-mdLink,var(--accent-ink));text-decoration:underline;
+.sf-editor.markdown .md-pre{color:var(--sf-p-mdCodeBlock,var(--t2))}
+.sf-editor.markdown .md-fence{font-family:var(--tv-font,var(--mono));font-size:.9em;color:var(--t4)}
+.sf-editor.markdown .md-link{color:var(--sf-p-mdLink,var(--accent-ink));text-decoration:underline;
   text-decoration-color:color-mix(in srgb,var(--sf-p-mdLink,var(--accent-ink)) 38%,transparent)}
-.sf-editor.md :is(.md-h1,.md-h2,.md-h3,.md-h4){font-weight:650;letter-spacing:-.012em;line-height:1.3;color:var(--sf-p-mdHeading,var(--t1))}
-.sf-editor.md .md-h1{font-size:1.5em}
-.sf-editor.md .md-h2{font-size:1.3em}
-.sf-editor.md .md-h3{font-size:1.12em}
-.sf-editor.md .md-quote{color:var(--sf-p-mdQuote,var(--t2))}
-.sf-editor.md .md-bar{color:transparent;box-shadow:inset 2px 0 0 var(--sf-p-mdQuoteBorder,var(--l3))}
-.sf-editor.md .md-bullet{color:transparent;background:radial-gradient(circle at 50% 55%,var(--sf-p-mdListBullet,var(--t3)) 0 2.5px,transparent 3px)}
-.sf-editor.md :is(.md-num,.md-task){color:var(--sf-p-mdListBullet,var(--t3))}
-.sf-editor.md .md-done{text-decoration:line-through;color:var(--t3)}
-.sf-editor.md .md-rule{color:transparent;background:linear-gradient(transparent calc(50% - .5px),var(--sf-p-mdHr,var(--l3)) 0 calc(50% + .5px),transparent 0)}
+.sf-editor.markdown :is(.md-h1,.md-h2,.md-h3,.md-h4){font-weight:650;letter-spacing:-.012em;line-height:1.3;color:var(--sf-p-mdHeading,var(--t1))}
+.sf-editor.markdown .md-h1{font-size:1.5em}
+.sf-editor.markdown .md-h2{font-size:1.3em}
+.sf-editor.markdown .md-h3{font-size:1.12em}
+.sf-editor.markdown .md-quote{color:var(--sf-p-mdQuote,var(--t2))}
+.sf-editor.markdown .md-bar{color:transparent;box-shadow:inset 2px 0 0 var(--sf-p-mdQuoteBorder,var(--l3))}
+.sf-editor.markdown .md-bullet{color:transparent;background:radial-gradient(circle at 50% 55%,var(--sf-p-mdListBullet,var(--t3)) 0 2.5px,transparent 3px)}
+.sf-editor.markdown :is(.md-num,.md-task){color:var(--sf-p-mdListBullet,var(--t3))}
+.sf-editor.markdown .md-done{text-decoration:line-through;color:var(--t3)}
+.sf-editor.markdown .md-rule{color:transparent;background:linear-gradient(transparent calc(50% - .5px),var(--sf-p-mdHr,var(--l3)) 0 calc(50% + .5px),transparent 0)}
 
 /* ---------- status strip (kit status bar look) */
 .sf-status{display:flex;align-items:center;flex:none;min-width:0;height:24px;padding:0 6px;overflow:hidden;white-space:nowrap;

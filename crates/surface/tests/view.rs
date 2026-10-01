@@ -1092,13 +1092,13 @@ fn the_markdown_composer_hides_syntax_away_from_the_caret_and_keeps_every_byte()
 	assert_eq!(copied.copy.as_deref(), Some(text));
 	// A field outside the composer keeps its text as typed.
 	let field = pane.el("field").expect("field drawn");
-	assert!(!pane.app.ui.has_class(field, "md"));
+	assert!(!pane.app.ui.has_class(field, "markdown"));
 	assert_eq!(classed(&pane, "field", "md-hide"), "");
 	// Plain text: every character as typed.
 	pane.markdown = false;
 	pane.sync(None);
 	let ed = pane.el("ed").expect("editor drawn");
-	assert!(!pane.app.ui.has_class(ed, "md"));
+	assert!(!pane.app.ui.has_class(ed, "markdown"));
 	assert_eq!(classed(&pane, "ed", "md-hide"), "");
 	assert_eq!(pane.app.ui.text_content(ed), text);
 }
@@ -1588,4 +1588,29 @@ fn a_cmd_click_on_a_link_opens_it_over_its_item_or_click_action() {
 	assert_eq!(pane.view.take(), [Output::Event(
 		json!({"ev": "action", "id": "y", "act": "rerun", "sf": "s1"})
 	)]);
+}
+
+#[test]
+fn a_picker_update_does_not_regrow_its_bars() {
+	let mut pane = Pane::new();
+	let item = |ctx: f64| json!([{"id": "a", "label": "Agent", "facts": {"ctx": ctx}}]);
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {
+		"title": "Agents", "size": "lg", "layout": "rows",
+		"columns": [{"id": "ctx", "head": "Ctx", "format": "bar"}],
+		"items": item(0.1),
+	}}]]));
+	pane.sync(None);
+	let fill = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		ui.nodes
+			.iter()
+			.find(|(id, _)| ui.is_attached(*id) && ui.has_class(*id, "pk-meter"))
+			.map(|(id, _)| ui.children(id)[0])
+			.expect("the bar is drawn")
+	};
+	assert!(pane.app.ui.has_class(fill(&pane), "grow"), "the first show grows in");
+	pane.frame(json!([["set", "pk", {"items": item(0.4)}]]));
+	pane.sync(None);
+	assert!(!pane.app.ui.has_class(fill(&pane), "grow"), "an update jumps to the value");
 }

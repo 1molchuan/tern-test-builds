@@ -35,8 +35,9 @@
 //! with a `focus` event instead.
 //!
 //! omp's composer may draw its Markdown as it will read ([`markdown`],
-//! `.md` on the field): each run then sits in a `span.md-*` inside its
-//! selection span, its syntax hidden away from the caret.
+//! `.markdown` on the field, never `.md`, kit's prose look): each run then
+//! sits in a `span.md-*` inside its selection span, its syntax hidden away
+//! from the caret.
 
 mod markdown;
 
@@ -511,7 +512,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ui.toggle_class(el, "code", grammar.is_some());
 	// A shell-mode draft is code (`lang`), never Markdown.
 	let markdown = composer && grammar.is_none();
-	ui.toggle_class(el, "md", markdown);
+	ui.toggle_class(el, "markdown", markdown);
 	let mode = p.str("mode").filter(|s| !s.is_empty()).map(str::to_owned);
 	let ed = m.state::<Ed>();
 	let started = ed.highlight(text, grammar);
