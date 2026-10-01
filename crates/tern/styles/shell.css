@@ -16,7 +16,7 @@ html.glass[data-theme=dark]{--panel:rgba(0,0,0,.6)}
 #sidebar .nav-row{height:30px;font-size:13.5px}
 #sidebar .nav-row>.ico{width:15px;height:15px}
 .tn-alert{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none;margin-right:2px}
-.tn-alert.bell{background:var(--ink-pen);box-shadow:0 0 0 3px rgba(var(--ink-pen-rgb),.18)}
+.tn-alert.bell{background:var(--accent);box-shadow:0 0 0 3px rgba(var(--accent-rgb),.18)}
 .tn-alert.done{background:var(--ok);box-shadow:0 0 0 3px rgba(47,174,116,.16)}
 .tn-alert.failed{background:var(--bad);box-shadow:0 0 0 3px rgba(229,72,77,.16)}
 /* a pane's exit status in its header (stage.rs) */

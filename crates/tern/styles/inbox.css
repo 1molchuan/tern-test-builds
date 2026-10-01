@@ -6,7 +6,7 @@
 .tn-ib-badge.has{color:var(--t2)}
 .tn-ib-badge.on,#tabbar .tn-ib-badge.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
 .tn-ib-pip-host{display:contents}
-.tn-ib-pip{position:absolute;top:1px;right:-1px;min-width:15px;height:15px;padding:0 4px;border-radius:999px;background:var(--ink-pen);color:#fff;pointer-events:none;
+.tn-ib-pip{position:absolute;top:1px;right:-1px;min-width:15px;height:15px;padding:0 4px;border-radius:999px;background:var(--accent);color:#fff;pointer-events:none;
   font:550 9.5px/15px var(--mono);text-align:center;font-variant-numeric:tabular-nums;box-shadow:0 1px 3px rgba(0,0,0,.22)}
 html[data-theme=dark] .tn-ib-pip{box-shadow:0 1px 3px rgba(0,0,0,.6)}
 .tn-ib-pip.pop{animation:tnIbPip .45s var(--out)}
@@ -15,8 +15,8 @@ html[data-theme=dark] .tn-ib-pip{box-shadow:0 1px 3px rgba(0,0,0,.6)}
 #tabbar .tn-ib-badge{flex:none;margin-left:2px}
 html.lay-rail #tabbar .tn-ib-badge{align-self:flex-start;margin:6px 0 0 2px}
 
-/* a tab's waiting mark: a hollow pen ring (bells are solid) */
-.tn-alert.waiting{background:transparent;box-shadow:inset 0 0 0 2px var(--ink-pen),0 0 0 3px rgba(var(--ink-pen-rgb),.14)}
+/* a tab's waiting mark: a hollow accent ring (bells are solid) */
+.tn-alert.waiting{background:transparent;box-shadow:inset 0 0 0 2px var(--accent),0 0 0 3px rgba(var(--accent-rgb),.14)}
 
 /* ---------- popover */
 .tn-ib{position:fixed;z-index:95;left:0;top:0;width:420px;max-width:calc(100vw - 16px);display:flex;flex-direction:column;
@@ -52,7 +52,7 @@ html.lay-rail #tabbar .tn-ib-badge{align-self:flex-start;margin:6px 0 0 2px}
 .tn-ib-row[aria-selected=true]::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:2px;border-radius:2px;background:var(--grad)}
 .tn-ib-ic{width:22px;height:22px;flex:none;display:grid;place-items:center;border-radius:6px;color:var(--t3);background:var(--l1)}
 .tn-ib-ic .ico{width:13px;height:13px}
-.tn-ib-ic.bell,.tn-ib-ic.waiting{color:var(--ink-pen);background:rgba(var(--ink-pen-rgb),.11)}
+.tn-ib-ic.bell,.tn-ib-ic.waiting{color:var(--accent);background:rgba(var(--accent-rgb),.11)}
 .tn-ib-ic.done{color:var(--ok);background:rgba(47,174,116,.11)}
 .tn-ib-ic.failed{color:var(--bad);background:rgba(229,72,77,.1)}
 [data-theme=dark] .tn-ib-ic.done{background:rgba(62,207,142,.13)}

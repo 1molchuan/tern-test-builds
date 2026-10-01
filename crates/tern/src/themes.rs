@@ -969,10 +969,6 @@ impl Variant {
 			("--accent", c.accent.to_string()),
 			("--accent-rgb", channels(c.accent)),
 			("--accent-ink", c.accent_ink.to_string()),
-			// Running work (a turn's composer ring, live dots and spinners)
-			// glows in the theme's accent, not the kit's fixed violet.
-			("--live", c.accent.to_string()),
-			("--live-rgb", channels(c.accent)),
 			("--a1", c.grad[0].to_string()),
 			("--a2", c.grad[1].to_string()),
 			("--ok", ok.to_string()),
