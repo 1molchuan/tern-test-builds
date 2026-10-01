@@ -1012,11 +1012,13 @@ impl Grid {
 		ui.flush();
 		let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
 		let refaced = self.face.as_ref() != Some(face);
-		if refaced || self.metrics.is_none_or(|m| m.font != font) {
-			let face = face.clone();
+		let resized = self.metrics.is_none_or(|m| m.font != font);
+		if refaced || resized {
 			let h = line_height(font, self.options.line_height);
-			ui.set_style_prop(self.root, "--tv-fs", &format!("{font}px"));
-			ui.set_style_prop(self.root, "--tv-lh", &format!("{h}px"));
+			if resized {
+				ui.set_style_prop(self.root, "--tv-fs", &format!("{font}px"));
+				ui.set_style_prop(self.root, "--tv-lh", &format!("{h}px"));
+			}
 			#[expect(clippy::cast_precision_loss, reason = "a small constant")]
 			let w = {
 				ui.flush();
@@ -1025,7 +1027,8 @@ impl Grid {
 			if w <= 0.0 {
 				return false;
 			}
-			self.face = Some(face);
+			let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
+			self.face = Some(face.clone());
 			self.metrics = Some(Metrics { font, w, h });
 			let mut frame = self.frame.borrow_mut();
 			frame.metrics = self.metrics;

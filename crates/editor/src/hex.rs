@@ -868,15 +868,18 @@ impl HexView {
 		ui.flush();
 		let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
 		let refaced = self.face.as_ref() != Some(face);
-		if refaced || self.metrics.is_none_or(|m| m.font != self.font) {
-			let face = face.clone();
+		let resized = self.metrics.is_none_or(|m| m.font != self.font);
+		if refaced || resized {
 			let h = (f32::from(self.font) * 1.42).round();
-			ui.set_style_prop(self.root, "--ed-fs", &format!("{}px", self.font));
-			ui.set_style_prop(self.root, "--ed-lh", &format!("{h}px"));
-			ui.flush();
+			if resized {
+				ui.set_style_prop(self.root, "--ed-fs", &format!("{}px", self.font));
+				ui.set_style_prop(self.root, "--ed-lh", &format!("{h}px"));
+				ui.flush();
+			}
 			let w = ui.box_size(self.probe)[0] / PROBE as f32;
 			if w > 0.0 {
-				self.face = Some(face);
+				let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
+				self.face = Some(face.clone());
 				self.metrics = Some(Metrics { font: self.font, w, h });
 				let mut frame = self.frame.borrow_mut();
 				frame.metrics = self.metrics;
