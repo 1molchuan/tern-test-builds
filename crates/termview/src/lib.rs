@@ -98,6 +98,7 @@
 //! repainted whenever [`Grid::draw`] changes them. Mirrors have no cursor or
 //! input; hosts scale them with a CSS `transform`.
 
+mod boxdraw;
 pub mod contrast;
 mod keys;
 mod look;

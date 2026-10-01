@@ -22,7 +22,7 @@ use stencil_ui::{
 };
 
 use crate::{
-	Metrics,
+	Metrics, boxdraw,
 	contrast::{Corrector, selection_tint},
 	look::{Back, Inks, Look, char_cols, look},
 };
@@ -221,6 +221,36 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				// fallback and wide glyphs never drift off the grid.
 				let pitch = char_cols(run).map(|w| f32::from(w) * m.w);
 				let starts: Vec<usize> = run.text.char_indices().map(|(i, _)| i).collect();
+				// Box-drawing characters are stroked on the cell grid, not
+				// shaped: a face's glyphs overshoot the cell and bead into a
+				// dashed line (see [`boxdraw`]). Only one shaped as a cluster
+				// of its own: one a ligature or a combining mark fused with
+				// its neighbours stays with the font, which draws them all.
+				let mut stroked: Vec<usize> = Vec::new();
+				let boxes = run.text.chars().any(|c| boxdraw::shape(c).is_some());
+				if let Some(p) = pitch.filter(|_| boxes) {
+					let mut clusters: Vec<usize> = line
+						.runs
+						.iter()
+						.flat_map(|grun| grun.glyphs.iter().map(|g| g.cluster as usize))
+						.collect();
+					clusters.sort_unstable();
+					clusters.dedup();
+					let alone = |byte: usize, len: usize| {
+						let end = byte + len;
+						clusters.binary_search(&byte).is_ok()
+							&& (end == run.text.len() || clusters.binary_search(&end).is_ok())
+					};
+					let paint = gfx::Paint::Solid(fg);
+					for (i, (byte, c)) in starts.iter().zip(run.text.chars()).enumerate() {
+						if let Some(shape) = boxdraw::shape(c).filter(|_| alone(*byte, c.len_utf8())) {
+							#[expect(clippy::cast_precision_loss, reason = "column in a visible row")]
+							let x = left + i as f32 * p;
+							boxdraw::draw(cx, shape, gfx::Rect::new(x, top, p, m.h), scale, &paint);
+							stroked.push(*byte);
+						}
+					}
+				}
 				glyphs.clear();
 				// The cluster being placed and its first glyph's shaped x.
 				let mut cluster = (u32::MAX, 0.0);
@@ -229,6 +259,9 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 					for g in &grun.glyphs {
 						if g.cluster != cluster.0 {
 							cluster = (g.cluster, g.x);
+						}
+						if stroked.binary_search(&(g.cluster as usize)).is_ok() {
+							continue;
 						}
 						let x = match pitch {
 							Some(p) => {
