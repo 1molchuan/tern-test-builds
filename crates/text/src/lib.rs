@@ -19,7 +19,11 @@
 //! installed ones (per-script preferred families, then codepoint coverage),
 //! advances come from skrifa, glyphs are skrifa outlines filled by tiny-skia
 //! (always antialiased, like Chrome off macOS) and color glyphs (COLR, CBDT
-//! and sbix bitmaps) paint in RGBA.
+//! and sbix bitmaps, SVG documents) paint in RGBA.
+//!
+//! Each grapheme cluster takes its face by its UTS #51 presentation (VS16
+//! and emoji-presentation characters prefer color faces, VS15 and
+//! text-default characters outline ones) on either backend.
 //!
 //! Bidirectional reordering is not implemented: every run is shaped
 //! left-to-right.

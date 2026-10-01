@@ -10,6 +10,10 @@
 //!
 //! Text renders only with fonts: [`Svg::parse_with`] takes `usvg::Options`
 //! carrying a font database; [`Svg::parse`] uses none.
+//!
+//! [`Svg::element`] and [`Svg::root`] render one element (or the whole
+//! document) under any transform onto a caller's pixmap, for content placed
+//! by its own coordinates rather than fitted to a box (OpenType SVG glyphs).
 
 use stencil_color::PremulRgba8;
 pub use usvg;
@@ -33,6 +37,31 @@ impl Svg {
 	pub fn parse_with(bytes: &[u8], options: &usvg::Options<'_>) -> Result<Self, Error> {
 		let tree = usvg::Tree::from_data(bytes, options).map_err(malformed)?;
 		Ok(Self { tree })
+	}
+
+	/// Converts an XML document already read with [`usvg::roxmltree`], for
+	/// callers that inspect the markup first.
+	pub fn from_xml(
+		document: &usvg::roxmltree::Document<'_>,
+		options: &usvg::Options<'_>,
+	) -> Result<Self, Error> {
+		let tree = usvg::Tree::from_xmltree(document, options).map_err(malformed)?;
+		Ok(Self { tree })
+	}
+
+	/// The rendered element (`g`, `use`, shape, image or text) with id `id`;
+	/// `None` when there is none (the root `svg` element and elements under
+	/// `defs` are not rendered elements).
+	pub fn element(&self, id: &str) -> Option<Element<'_>> {
+		self
+			.tree
+			.node_by_id(id)
+			.map(|node| Element { tree: &self.tree, node: Some(node) })
+	}
+
+	/// The whole document as one element.
+	pub const fn root(&self) -> Element<'_> {
+		Element { tree: &self.tree, node: None }
 	}
 
 	/// The intrinsic size in CSS px.
@@ -112,6 +141,56 @@ impl Svg {
 	}
 }
 
+/// One element of an [`Svg`] (or all of it), drawn in the document's canvas
+/// space: user units after the root `viewBox` maps onto [`Svg::size`].
+#[derive(Clone, Copy, Debug)]
+pub struct Element<'a> {
+	/// The document.
+	tree: &'a usvg::Tree,
+	/// The element; `None` for the whole document.
+	node: Option<&'a usvg::Node>,
+}
+
+impl Element<'_> {
+	/// The canvas-space bounds of what the element paints, strokes and
+	/// filter regions included; `None` when it paints nothing.
+	pub fn bounds(&self) -> Option<usvg::Rect> {
+		let rect = match self.node {
+			None => self.tree.root().abs_layer_bounding_box().to_rect(),
+			Some(usvg::Node::Group(group)) => group.abs_layer_bounding_box().to_rect(),
+			Some(node) => node.abs_stroke_bounding_box(),
+		};
+		(rect.width() > 0.0 && rect.height() > 0.0).then_some(rect)
+	}
+
+	/// Paints the element over `pixmap` (premultiplied RGBA), `transform`
+	/// mapping the canvas space to pixmap px. An element keeps its
+	/// ancestors' transforms but not their opacity, clips, masks or filters.
+	pub fn render(&self, transform: usvg::Transform, pixmap: &mut resvg::tiny_skia::PixmapMut<'_>) {
+		let Some(node) = self.node else {
+			resvg::render(self.tree, transform, pixmap);
+			return;
+		};
+		// resvg draws a node under its own group transform only, shifted so
+		// its canvas bounds start at the origin: hand it the ancestors'
+		// transform with that shift undone.
+		let parent = match node {
+			usvg::Node::Group(group) => match group.transform().invert() {
+				Some(inverse) => group.abs_transform().pre_concat(inverse),
+				None => return,
+			},
+			_ => node.abs_transform(),
+		};
+		let Some(bounds) = node.abs_layer_bounding_box() else {
+			return;
+		};
+		let transform = transform
+			.pre_concat(parent)
+			.pre_translate(bounds.x(), bounds.y());
+		resvg::render_node(node, transform, pixmap);
+	}
+}
+
 /// Parses `bytes` (without fonts) and renders it like [`Svg::rasterize`].
 pub fn rasterize(
 	bytes: &[u8],
@@ -170,6 +249,29 @@ mod tests {
 			.rasterize(4.0, Some(PixelRect::new(40, 0, 5, 5)), Limits::NONE)
 			.unwrap();
 		assert_eq!((miss.width, miss.height, miss.pixels.len()), (0, 0, 0));
+	}
+
+	#[test]
+	fn an_element_renders_alone_under_its_ancestors_transforms() {
+		// The red square sits at canvas (12..16, 2..6): the viewBox shifts it
+		// up 2, its group right 10 and the element's own group scales it 2×.
+		let svg = Svg::parse(
+			br##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10" viewBox="0 2 20 10">
+			<g transform="translate(10 0)"><g id="a" transform="scale(2)"><rect x="1" y="2" width="2" height="2" fill="#f00"/></g>
+			<rect id="b" x="-10" y="2" width="1" height="1" fill="#00f"/></g></svg>"##,
+		)
+		.unwrap();
+		assert!(svg.element("missing").is_none());
+		let a = svg.element("a").unwrap();
+		assert_eq!(a.bounds(), usvg::Rect::from_ltrb(12.0, 2.0, 16.0, 6.0));
+		let mut pixmap = resvg::tiny_skia::Pixmap::new(20, 10).unwrap();
+		a.render(usvg::Transform::identity(), &mut pixmap.as_mut());
+		let alpha = |pixmap: &resvg::tiny_skia::Pixmap, x, y| pixmap.pixel(x, y).unwrap().alpha();
+		assert_eq!((alpha(&pixmap, 12, 2), alpha(&pixmap, 15, 5)), (255, 255));
+		assert_eq!((alpha(&pixmap, 11, 2), alpha(&pixmap, 16, 5), alpha(&pixmap, 12, 6)), (0, 0, 0));
+		// Only that element: the blue square stays unpainted.
+		assert_eq!(alpha(&pixmap, 0, 0), 0);
+		assert_eq!(svg.root().bounds(), usvg::Rect::from_ltrb(0.0, 0.0, 16.0, 6.0));
 	}
 
 	#[test]

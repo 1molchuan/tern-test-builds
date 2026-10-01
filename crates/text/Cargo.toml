@@ -8,7 +8,7 @@ authors.workspace = true
 
 [features]
 # Pure-Rust font backend (skrifa + tiny-skia) on macOS and iOS too, instead of CoreText.
-portable = ["dep:tiny-skia", "dep:fontdb"]
+portable = ["dep:tiny-skia", "dep:fontdb", "dep:stencil-image"]
 
 [dependencies]
 fontdb = { workspace = true, optional = true }
@@ -17,6 +17,8 @@ rustc-hash.workspace = true
 skrifa.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true
+# OpenType SVG glyphs of the portable backend.
+stencil-image = { workspace = true, optional = true }
 thiserror.workspace = true
 tiny-skia = { workspace = true, optional = true }
 unicode-linebreak.workspace = true
@@ -24,6 +26,7 @@ unicode-segmentation.workspace = true
 
 [target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
 fontdb.workspace = true
+stencil-image.workspace = true
 tiny-skia.workspace = true
 
 # The font directories fontconfig configures (NixOS lists its font packages

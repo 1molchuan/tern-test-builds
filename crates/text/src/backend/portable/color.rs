@@ -1,16 +1,24 @@
 //! Color glyphs of the portable backend as premultiplied RGBA for the color
 //! atlas: COLRv0/v1 paint graphs drawn with tiny-skia (palette 0, the
-//! foreground color black like CoreText's emoji), and embedded PNG or BGRA
-//! bitmaps (CBDT, sbix) scaled to the size.
+//! foreground color black like CoreText's emoji), embedded PNG or BGRA
+//! bitmaps (CBDT, sbix) scaled to the size, and OpenType SVG documents drawn
+//! with resvg (`currentColor` black too).
+//!
+//! A glyph in several color tables takes COLR (v1 before v0), then a bitmap,
+//! then SVG. Chrome draws COLR and bitmap strikes on every platform but never
+//! SVG glyphs (crbug.com/40336440), so SVG only replaces the monochrome
+//! outline Chrome would draw and every glyph Chrome colors matches it;
+//! bitmaps before SVG is also FreeType's order.
 
 use skrifa::{
-	FontRef, GlyphId, MetadataProvider,
+	FontRef, GlyphId, MetadataProvider, Tag,
 	bitmap::{BitmapData, BitmapGlyph, Origin},
 	color::{Brush, Color, ColorGlyph, ColorPainter, ColorStop, CompositeMode, Extend},
 	instance::{LocationRef, Size},
 	outline::{DrawSettings, OutlineGlyphCollection},
-	raw::types::BoundingBox,
+	raw::{TableProvider, types::BoundingBox},
 };
+use stencil_image::svg::{Svg, usvg};
 use tiny_skia::{
 	BlendMode, FillRule, FilterQuality, GradientStop, IntSize, LinearGradient, Mask, Paint, Path,
 	PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient, Rect, Shader, SpreadMode,
@@ -26,11 +34,117 @@ use crate::{
 /// CPAL index standing for the text's foreground color.
 const FOREGROUND: u16 = 0xffff;
 
+/// Parsed SVG documents a face keeps: emoji fonts hold one document per
+/// glyph, rasterized again at every size and subpixel bin.
+const SVG_DOCS: usize = 8;
+
+/// The parsed OpenType SVG documents of a face by offset in its `SVG `
+/// table (several glyphs may share one), at most [`SVG_DOCS`], the most
+/// recently used last. A document that fails to parse is kept as `None`.
+#[derive(Default)]
+pub struct SvgDocs(Vec<(u32, Option<SvgDoc>)>);
+
+impl SvgDocs {
+	/// The document at `offset`, parsed by `parse` on a miss.
+	fn get(&mut self, offset: u32, parse: impl FnOnce() -> Option<SvgDoc>) -> Option<&SvgDoc> {
+		if let Some(i) = self.0.iter().position(|&(key, _)| key == offset) {
+			let entry = self.0.remove(i);
+			self.0.push(entry);
+		} else {
+			if self.0.len() == SVG_DOCS {
+				self.0.remove(0);
+			}
+			self.0.push((offset, parse()));
+		}
+		self.0.last().and_then(|(_, doc)| doc.as_ref())
+	}
+}
+
+/// A parsed OpenType SVG document.
+pub struct SvgDoc {
+	/// The tree.
+	svg:   Svg,
+	/// Canvas units (what usvg maps the root `viewBox` onto) to font units
+	/// per axis.
+	scale: [f32; 2],
+}
+
+impl SvgDoc {
+	/// Parses a document of the `SVG ` table, gzip-compressed or not, for a
+	/// face of `upem` units per em. Like Skia's OpenType SVG decoder, the
+	/// root viewport is the em square unless `width`/`height` give it in
+	/// font units, and a `viewBox` maps onto that viewport; without a
+	/// `viewBox` one user unit is one font unit. Images load from data URLs
+	/// only, never from files.
+	fn parse(bytes: &[u8], upem: f32) -> Option<Self> {
+		let inflated;
+		let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
+			inflated = usvg::decompress_svgz(bytes).ok()?;
+			&inflated[..]
+		} else {
+			bytes
+		};
+		let text = std::str::from_utf8(bytes).ok()?;
+		let xml_options = usvg::roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+		let xml = usvg::roxmltree::Document::parse_with_options(text, xml_options).ok()?;
+		let options = usvg::Options {
+			image_href_resolver: usvg::ImageHrefResolver {
+				resolve_string: Box::new(|_, _| None),
+				..usvg::ImageHrefResolver::default()
+			},
+			..usvg::Options::default()
+		};
+		let svg = Svg::from_xml(&xml, &options).ok()?;
+		let root = xml.root_element();
+		// usvg maps a viewBox onto `width`/`height`, or onto its own size
+		// when they are missing or percentages.
+		let scale = if has_view_box(root.attribute("viewBox")) {
+			let [w, h] = svg.size();
+			[
+				viewport_scale(root.attribute("width"), w, upem),
+				viewport_scale(root.attribute("height"), h, upem),
+			]
+		} else {
+			[1.0, 1.0]
+		};
+		Some(Self { svg, scale })
+	}
+}
+
+/// Whether `view_box` is one usvg applies: four numbers, positive size.
+fn has_view_box(view_box: Option<&str>) -> bool {
+	let Some(view_box) = view_box else {
+		return false;
+	};
+	let numbers: Vec<f32> = view_box
+		.split(|c: char| c.is_whitespace() || c == ',')
+		.filter(|part| !part.is_empty())
+		.map_while(|part| part.parse().ok())
+		.collect();
+	matches!(numbers[..], [_, _, w, h] if w > 0.0 && h > 0.0)
+}
+
+/// The factor from `size`, the canvas extent usvg gave one axis of a
+/// `viewBox` document, to the viewport in font units: a `width`/`height`
+/// `length` in user units is the canvas extent itself; a missing one is
+/// the em square, a percentage that share of it.
+fn viewport_scale(length: Option<&str>, size: f32, upem: f32) -> f32 {
+	let share = match length.map(str::trim) {
+		None => 1.0,
+		Some(length) => match length.strip_suffix('%') {
+			Some(percent) => percent.trim().parse::<f32>().map_or(1.0, |p| p / 100.0),
+			None => return 1.0,
+		},
+	};
+	upem * share / size
+}
+
 /// Rasterizes the color form of `glyph` (COLR paint graph, else embedded
-/// bitmap) of `font` at `px` device px and x-subpixel `bin`; `None` when the
-/// glyph has no color form (its outline draws instead) or is too large.
+/// bitmap, else SVG document) of `font` at `px` device px and x-subpixel
+/// `bin`; `None` when the glyph has no color form (its outline draws
+/// instead) or is too large.
 pub fn rasterize(
-	face: &Face,
+	face: &mut Face,
 	font: &FontInstance,
 	px: f32,
 	glyph: u16,
@@ -44,10 +158,66 @@ pub fn rasterize(
 		let location = LocationRef::new(&font.coords);
 		return colr(&font_ref, &color, location, px / face.upem, skew, shift);
 	}
-	let strike = font_ref
-		.bitmap_strikes()
-		.glyph_for_size(Size::new(px), id)?;
-	bitmap(&strike, px / face.upem, px, skew, shift)
+	if let Some(strike) = font_ref.bitmap_strikes().glyph_for_size(Size::new(px), id) {
+		return bitmap(&strike, px / face.upem, px, skew, shift);
+	}
+	svg(&font_ref, &mut face.platform.svg, id, face.upem, px, skew, shift)
+}
+
+/// Draws glyph `id`'s element of its OpenType SVG document (`glyph{id}`, or
+/// the whole document when it describes only this glyph) in font units, y
+/// down from the glyph origin, at `px` device px per em of `upem` units.
+fn svg(
+	font: &FontRef,
+	docs: &mut SvgDocs,
+	id: GlyphId,
+	upem: f32,
+	px: f32,
+	skew: f32,
+	shift: f32,
+) -> Option<GlyphBitmap> {
+	let table = font.svg().ok()?;
+	let list = table.svg_document_list().ok()?;
+	let records = list.document_records();
+	let record = &records[records
+		.binary_search_by(|record| {
+			if record.start_glyph_id().to_u32() > id.to_u32() {
+				std::cmp::Ordering::Greater
+			} else if record.end_glyph_id().to_u32() < id.to_u32() {
+				std::cmp::Ordering::Less
+			} else {
+				std::cmp::Ordering::Equal
+			}
+		})
+		.ok()?];
+	// Document offsets count from the document list.
+	let offset = table
+		.svg_document_list_offset()
+		.to_u32()
+		.checked_add(record.svg_doc_offset())?;
+	let bytes = font
+		.table_data(Tag::new(b"SVG "))?
+		.as_bytes()
+		.get(offset as usize..)?
+		.get(..record.svg_doc_length() as usize)?;
+	let doc = docs.get(offset, || SvgDoc::parse(bytes, upem))?;
+	let element = match doc.svg.element(&format!("glyph{}", id.to_u32())) {
+		Some(element) => element,
+		None if record.start_glyph_id() == record.end_glyph_id() => doc.svg.root(),
+		None => return None,
+	};
+	let Some(bounds) = element.bounds() else {
+		return Some(GlyphBitmap { color: true, ..GlyphBitmap::default() });
+	};
+	// Font units (y down) to device px around the pen; synthetic italic
+	// shears x by the glyph-space (y up) height.
+	let scale = px / upem;
+	let to_device = Transform::from_row(scale, 0.0, -skew * scale, scale, shift, 0.0)
+		.pre_scale(doc.scale[0], doc.scale[1]);
+	let (left, top, width, height) = canvas(bounds.transform(to_device)?)?;
+	let mut pixmap = Pixmap::new(width, height)?;
+	element.render(to_device.post_translate(-left, -top), &mut pixmap.as_mut());
+	Some(crop(pixmap.data(), width as usize, left as i32, -top as i32))
 }
 
 /// Paints a COLR glyph at `scale` device px per font unit.

@@ -1,7 +1,7 @@
 //! Pure-Rust backend: installed fonts from the platform's font directories
 //! ([`system`]), cascade fallback over the registered then the installed
 //! faces, advances from skrifa, skrifa outlines filled by tiny-skia and color
-//! glyphs (COLR, embedded bitmaps) painted by [`color`].
+//! glyphs (COLR, embedded bitmaps, SVG) painted by [`color`].
 //!
 //! Outlines rasterize like Chrome's text on Linux: hinted for fontconfig's
 //! default `hintslight` (Skia's `kSlight`, FreeType's `FT_LOAD_TARGET_LIGHT`),
@@ -37,12 +37,15 @@ use crate::{
 };
 
 /// Per-face state: faces are read straight from their bytes, plus the
-/// hinting engine every size of the face shares.
+/// hinting engine and the parsed SVG documents every size of the face
+/// shares.
 #[derive(Default)]
 pub struct FaceHandle {
 	/// The light target's engine (with the autohinter's per-glyph styles),
 	/// chosen when the face is first hinted.
 	engine: Option<Engine>,
+	/// OpenType SVG documents parsed so far.
+	svg:    color::SvgDocs,
 }
 
 /// Per-size state: the hinter, created on the first raster.
