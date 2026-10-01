@@ -8,8 +8,9 @@
 //! - `tern shot [SCENARIO…] [--dir DIR] [--size WxH] [--theme light|dark|both]
 //!   [--out DIR]` renders scenarios (`goldens/<name>.txt`) offscreen to PNGs
 //!   instead.
-//! - `tern serve` runs a headless session behind the control endpoint; `tern
-//!   ctl` talks to one.
+//! - `tern serve` runs a headless session behind the control endpoint (a dev
+//!   tool, not the network server: on a terminal it points at `tern remote
+//!   serve`); `tern ctl` talks to one.
 //! - `tern daemon [--socket PATH]` runs the session daemon that keeps panes'
 //!   programs alive between windows (windows start it themselves).
 //! - `tern remote serve|install|login|trust|hosts|discover` is remoting: the
@@ -65,6 +66,13 @@ fn main() -> ExitCode {
 		} else if launched && hand_off() {
 			return ExitCode::SUCCESS;
 		}
+	}
+	// The runtime's `serve` is a headless dev session on a local control
+	// endpoint, easily taken for the network server; say so to a person
+	// (stderr, and only on a terminal: tools driving it ignore or pipe it).
+	#[cfg(not(target_arch = "wasm32"))]
+	if command.as_deref() == Some("serve") && std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+		eprintln!("tern serve is the headless dev session; to accept remote connections run: tern remote serve");
 	}
 	match command.as_deref() {
 		#[cfg(not(target_arch = "wasm32"))]
