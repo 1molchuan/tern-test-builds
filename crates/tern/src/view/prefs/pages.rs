@@ -9,7 +9,7 @@ use crate::{
 	profile,
 	session::hosts,
 	settings::{
-		self, AutoSave, BlockKind, DEFAULT_AGENT, LinkClick, LinkTarget, Msaa, Permission, TabDir,
+		self, AgentPlacement, AutoSave, BlockKind, DEFAULT_AGENT, LinkClick, LinkTarget, Msaa, Permission, TabDir,
 	},
 	view::{
 		commands::Command,
@@ -61,6 +61,19 @@ pub fn general(app: &mut Tern) {
 		DEFAULT_AGENT,
 		|s| s.agent_command.clone(),
 		|s, v| s.agent_command = v,
+	);
+	segmented(
+		app,
+		sec,
+		"Agent opens",
+		"Where a new agent block goes. Replace takes the tab's only pane when it is a shell idle at its prompt, and splits otherwise.",
+		&[
+			(AgentPlacement::Split, "Split"),
+			(AgentPlacement::ReplaceIfAlone, "Replace"),
+			(AgentPlacement::NewTab, "New tab"),
+		],
+		|s| s.agent_placement,
+		|s, v| s.agent_placement = v,
 	);
 
 	let sec = section(app, "Tabs and splits");

@@ -632,7 +632,7 @@ impl Session {
 				.map_or(NAME_SEED, |d| d.as_nanos().try_into().unwrap_or(NAME_SEED))
 		};
 		let mut session = Self {
-			spaces: vec![Space { id: 1, name: String::from(DEFAULT_SPACE) }],
+			spaces: vec![Space { id: 1, name: String::from(DEFAULT_SPACE), locked: false }],
 			space: 1,
 			tabs: Vec::new(),
 			active: 0,
@@ -1130,14 +1130,54 @@ impl Session {
 	}
 
 	/// Opens a `kind` block beside the focused pane, in its directory (no
-	/// tab open: a tab of its own), whatever [`Settings::new_blocks`] says.
+	/// tab open: a tab of its own), whatever [`Settings::new_blocks`] says;
+	/// an agent block goes where [`Settings::agent_placement`] says.
 	/// The new block takes focus.
 	pub fn new_block(&mut self, kind: BlockKind) {
 		let command = self.command(kind);
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
-		let pane = self.add_block(cwd, command);
-		self.open_beside(focus, pane);
+		let placement = match kind {
+			BlockKind::Shell => AgentPlacement::Split,
+			BlockKind::Agent => self.settings.agent_placement,
+		};
+		match placement {
+			AgentPlacement::NewTab if focus.is_some() => {
+				let pane = self.add_block(cwd, command);
+				self.open_beside(None, pane);
+			}
+			AgentPlacement::ReplaceIfAlone if let Some(alone) = self.idle_lone_shell() => {
+				let pane = self.add_block(cwd, command);
+				if let Some(tab) = self.tab_mut() {
+					tab.root = Node::Leaf(pane);
+					tab.focus = pane;
+					tab.zoomed = false;
+					for pip in &mut tab.pips {
+						if pip.owner == alone {
+							pip.owner = pane;
+						}
+					}
+				}
+				self.end(&[alone]);
+				self.touch();
+			}
+			_ => {
+				let pane = self.add_block(cwd, command);
+				self.open_beside(focus, pane);
+			}
+		}
+	}
+
+	/// The active tab's only pane when it is a shell (no command) whose
+	/// program is alive and runs nothing: safe to replace.
+	fn idle_lone_shell(&self) -> Option<u64> {
+		let Node::Leaf(id) = self.tab()?.root else {
+			return None;
+		};
+		self
+			.pane(id)
+			.filter(|p| p.body.is_program() && p.command.is_none() && p.alive() && p.running.is_none())
+			.map(|p| p.id)
 	}
 
 	/// Places new pane `pane` beside pane `focus` (`None`: in a tab of its
@@ -1515,7 +1555,7 @@ impl Session {
 			.filter(|n| !n.is_empty())
 			.unwrap_or_else(|| self.random_name());
 		let id = self.id();
-		self.spaces.push(Space { id, name });
+		self.spaces.push(Space { id, name, locked: false });
 		self.switch_space(id);
 		self.new_tab();
 		id

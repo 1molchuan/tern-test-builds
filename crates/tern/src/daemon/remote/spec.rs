@@ -239,11 +239,26 @@ fn hosts_path() -> Option<PathBuf> {
 	crate::settings::config_dir().map(|dir| dir.join("hosts"))
 }
 
+/// A host in the hosts file: its spec and the display name the user gave
+/// it, if any (cosmetic: trust, dedup and reconnects go by the spec).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedHost {
+	/// Where it is.
+	pub spec: HostSpec,
+	/// What the user calls it, instead of [`HostSpec::name`].
+	pub name: Option<String>,
+}
+
 /// The hosts the user added, in order (`#` comments and bad lines skipped).
-pub fn hosts() -> Vec<HostSpec> {
+pub fn hosts() -> Vec<SavedHost> {
 	hosts_path()
 		.map(|path| read_hosts(&path))
 		.unwrap_or_default()
+}
+
+/// The display name the hosts file gives `spec`, if any.
+pub fn saved_name(spec: &HostSpec) -> Option<String> {
+	hosts().into_iter().find(|h| &h.spec == spec).and_then(|h| h.name)
 }
 
 /// Remembers `spec` (once) at the end of the hosts file.
@@ -252,11 +267,26 @@ pub fn hosts() -> Vec<HostSpec> {
 /// When there is no config directory or the file cannot be written.
 pub fn add_host(spec: &HostSpec) -> io::Result<()> {
 	let path = hosts_path().ok_or_else(|| io::Error::other("no config directory"))?;
-	let mut specs = read_hosts(&path);
-	if !specs.contains(spec) {
-		specs.push(spec.clone());
+	let mut hosts = read_hosts(&path);
+	if !hosts.iter().any(|h| &h.spec == spec) {
+		hosts.push(SavedHost { spec: spec.clone(), name: None });
 	}
-	write_hosts(&path, &specs)
+	write_hosts(&path, &hosts)
+}
+
+/// Gives saved host `spec` the display name `name` (`None` or blank: back to
+/// [`HostSpec::name`]); a spec not in the hosts file is left unsaved.
+///
+/// # Errors
+/// When there is no config directory or the file cannot be written.
+pub fn rename_host(spec: &HostSpec, name: Option<&str>) -> io::Result<()> {
+	let path = hosts_path().ok_or_else(|| io::Error::other("no config directory"))?;
+	let mut hosts = read_hosts(&path);
+	let Some(host) = hosts.iter_mut().find(|h| &h.spec == spec) else {
+		return Ok(());
+	};
+	host.name = clean_name(name.unwrap_or_default());
+	write_hosts(&path, &hosts)
 }
 
 /// Forgets `spec`.
@@ -265,33 +295,47 @@ pub fn add_host(spec: &HostSpec) -> io::Result<()> {
 /// When there is no config directory or the file cannot be written.
 pub fn remove_host(spec: &HostSpec) -> io::Result<()> {
 	let path = hosts_path().ok_or_else(|| io::Error::other("no config directory"))?;
-	let mut specs = read_hosts(&path);
-	specs.retain(|s| s != spec);
-	write_hosts(&path, &specs)
+	let mut hosts = read_hosts(&path);
+	hosts.retain(|h| &h.spec != spec);
+	write_hosts(&path, &hosts)
 }
 
-/// The specs in the hosts file at `path`.
-fn read_hosts(path: &Path) -> Vec<HostSpec> {
+/// A display name as stored: one line, trimmed, `None` when blank.
+fn clean_name(name: &str) -> Option<String> {
+	let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+	(!name.is_empty()).then_some(name)
+}
+
+/// The hosts in the hosts file at `path`: a spec per line, optionally
+/// followed by whitespace and a display name (the rest of the line).
+fn read_hosts(path: &Path) -> Vec<SavedHost> {
 	std::fs::read_to_string(path)
 		.unwrap_or_default()
 		.lines()
 		.map(str::trim)
 		.filter(|line| !line.is_empty() && !line.starts_with('#'))
-		.filter_map(|line| line.parse().ok())
+		.filter_map(|line| {
+			let (spec, name) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+			Some(SavedHost { spec: spec.parse().ok()?, name: clean_name(name) })
+		})
 		.collect()
 }
 
-/// Writes `specs` to the hosts file at `path`, one per line, atomically.
-fn write_hosts(path: &Path, specs: &[HostSpec]) -> io::Result<()> {
+/// Writes `hosts` to the hosts file at `path`, one per line, atomically.
+fn write_hosts(path: &Path, hosts: &[SavedHost]) -> io::Result<()> {
 	if let Some(dir) = path.parent() {
 		std::fs::create_dir_all(dir)?;
 	}
 	let mut text = String::from(
 		"# Remote hosts Tern connects to: [user@]host[:port] or [user@]<endpoint id>, one per \
-		 line.\n",
+		 line,\n# optionally followed by a tab and the name Tern shows for it.\n",
 	);
-	for spec in specs {
-		text.push_str(&spec.to_string());
+	for host in hosts {
+		text.push_str(&host.spec.to_string());
+		if let Some(name) = &host.name {
+			text.push('\t');
+			text.push_str(name);
+		}
 		text.push('\n');
 	}
 	let tmp = path.with_extension("tmp");
@@ -370,14 +414,21 @@ mod tests {
 	}
 
 	#[test]
-	fn the_hosts_file_keeps_order_skips_junk_and_dedups() {
+	fn the_hosts_file_keeps_order_skips_junk_dedups_and_keeps_names() {
 		let dir = tempfile::tempdir().expect("tmp");
 		let path = dir.path().join("hosts");
-		std::fs::write(&path, "# mine\nb\n\nnot a host\na@c:9\n").expect("write");
-		assert_eq!(read_hosts(&path), vec![spec(None, "b", DEFAULT_PORT), spec(Some("a"), "c", 9)]);
-		let mut specs = read_hosts(&path);
-		specs.push(spec(None, "d", DEFAULT_PORT));
-		write_hosts(&path, &specs).expect("write");
-		assert_eq!(read_hosts(&path), specs);
+		std::fs::write(&path, "# mine\nb\n\nnot/a host\na@c:9\tWork  box \n").expect("write");
+		let saved = |spec, name: Option<&str>| SavedHost { spec, name: name.map(str::to_owned) };
+		assert_eq!(
+			read_hosts(&path),
+			vec![
+				saved(spec(None, "b", DEFAULT_PORT), None),
+				saved(spec(Some("a"), "c", 9), Some("Work box")),
+			]
+		);
+		let mut hosts = read_hosts(&path);
+		hosts.push(saved(spec(None, "d", DEFAULT_PORT), Some("Dee")));
+		write_hosts(&path, &hosts).expect("write");
+		assert_eq!(read_hosts(&path), hosts);
 	}
 }

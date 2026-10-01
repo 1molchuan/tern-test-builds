@@ -717,6 +717,20 @@ impl BlockKind {
 	}
 }
 
+/// Where New agent block (⇧⌘A) opens the agent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentPlacement {
+	/// In a split on the focused pane's right.
+	#[default]
+	Split,
+	/// In place of the tab's only pane when that is a shell idle at its
+	/// prompt (the shell ends); otherwise in a split.
+	ReplaceIfAlone,
+	/// In a tab of its own.
+	NewTab,
+}
+
 /// Everything Tern remembers between launches.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -838,6 +852,8 @@ pub struct Settings {
 	/// What new tabs and splits run (⌘T, ⌘D, ⇧⌘D…): a shell or the
 	/// agent command.
 	pub new_blocks:           BlockKind,
+	/// Where New agent block opens the agent.
+	pub agent_placement:      AgentPlacement,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
 	pub reconnect_hosts:      bool,
 	/// Tern checks for new builds on its own and downloads them in the
@@ -1052,6 +1068,7 @@ impl Default for Settings {
 			prompt_style:         PromptStyle::default(),
 			new_tabs:             TabDir::default(),
 			new_blocks:           BlockKind::default(),
+			agent_placement:      AgentPlacement::default(),
 			reconnect_hosts:      true,
 			auto_update:          true,
 			ask_to_move:          true,
@@ -1219,6 +1236,7 @@ mod tests {
 			msaa: Msaa::X4,
 			keymap: KeymapPreset::Tmux,
 			keymap_prefix: String::from("ctrl+a"),
+			agent_placement: AgentPlacement::ReplaceIfAlone,
 			..Settings::default()
 		};
 		settings.save_to(&dir).expect("save");
@@ -1227,6 +1245,7 @@ mod tests {
 		assert!(saved.contains(r#""prompt_style": "starship""#), "{saved}");
 		assert!(saved.contains(r#""msaa": "4x""#), "{saved}");
 		assert!(saved.contains(r#""keymap": "tmux""#), "{saved}");
+		assert!(saved.contains(r#""agent_placement": "replace_if_alone""#), "{saved}");
 		assert_eq!(settings.prompt(), None);
 		assert_eq!(settings.render_options().msaa, 4);
 		std::fs::write(

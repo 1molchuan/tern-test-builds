@@ -444,7 +444,7 @@ impl Session {
 			.filter(|n| !n.is_empty())
 			.unwrap_or_else(|| self.random_name());
 		let id = self.id_on(host);
-		self.spaces.push(Space { id, name });
+		self.spaces.push(Space { id, name, locked: false });
 		self.switch_space(id);
 		let cwd = if host == LOCAL {
 			self.start_dir()
@@ -478,7 +478,7 @@ impl Session {
 			let space = self.id_on(LOCAL);
 			self
 				.spaces
-				.push(Space { id: space, name: String::from(DEFAULT_SPACE) });
+				.push(Space { id: space, name: String::from(DEFAULT_SPACE), locked: false });
 			self.space = space;
 			self.open_tab(space, self.home.clone());
 		}

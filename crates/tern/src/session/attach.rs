@@ -467,7 +467,7 @@ impl Session {
 		};
 		self
 			.spaces
-			.push(Space { id, name: String::from(DEFAULT_SPACE) });
+			.push(Space { id, name: String::from(DEFAULT_SPACE), locked: false });
 		let shown = self.tab().map(|t| t.id);
 		let current = self.space;
 		self.open_tab(id, home);
@@ -526,7 +526,7 @@ impl Session {
 				.spaces
 				.iter()
 				.filter(|s| on(s.id))
-				.map(|s| SavedSpace { id: native(s.id), name: s.name.clone() })
+				.map(|s| SavedSpace { id: native(s.id), name: s.name.clone(), locked: s.locked })
 				.collect(),
 			space: space.map_or(0, native),
 			tabs: self
@@ -683,7 +683,7 @@ impl Session {
 		let spaces = s
 			.spaces
 			.into_iter()
-			.map(|x| Space { id: tag(x.id), name: x.name });
+			.map(|x| Space { id: tag(x.id), name: x.name, locked: x.locked });
 		self.spaces.splice(at..at, spaces);
 		self.tabs.retain(|t| host_of(t.id) != host);
 		self.files.pins.retain(|&id, _| host_of(id) != host);
