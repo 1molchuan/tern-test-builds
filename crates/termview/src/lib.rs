@@ -2829,13 +2829,22 @@ fn wheel<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	};
 	// A covering surface (a settings page) and surface overlays (pickers)
-	// scroll their own content: leave the wheel to the DOM.
-	if ui.closest(ev.target, ".tv-cover,.tv-layer").is_some() {
+	// scroll their own content, as does a scrollable box in the dock (the todo
+	// popover): leave the wheel to the DOM.
+	if ui.closest(ev.target, ".tv-cover,.tv-layer").is_some() || in_dock_scroller(ui, ev.target) {
 		return;
 	}
 	ev.prevent();
 	ev.stop();
 	scroll_by(ui, grid, term, id, ev, ev.delta[1], ev.precise);
+}
+
+/// Whether `target` sits in a vertically scrollable box inside the dock; the
+/// rest of the dock (the composer, status chips) scrolls the scrollback.
+fn in_dock_scroller<A: 'static>(ui: &Ui<A>, target: NodeId) -> bool {
+	ui.closest(target, ".tv-dock").is_some_and(|dock| {
+		ui.inclusive_ancestors(target).take_while(|&n| n != dock).any(|n| ui.user_scrollable(n)[1])
+	})
 }
 
 /// Scrolls by `dy` px of wheel travel (positive: toward the live screen) at
@@ -2947,7 +2956,7 @@ fn wheel_scrollback<A: TermHost>(
 	if past {
 		// Nothing to scroll that way: travel goes to the rubber band.
 		grid.wheel = 0.0;
-		if precise && !ui.reduced_motion && dy != 0.0 {
+		if precise && scroll::bounces(ui) && dy != 0.0 {
 			overscroll(ui, grid, id, dy);
 		}
 		if max > 0.0 {
@@ -3001,6 +3010,36 @@ mod tests {
 		let (name, css) = SHEET;
 		let (_, errors) = stencil_ui::css::parse_stylesheet(css, name, 0);
 		assert!(errors.is_empty(), "{name}: {errors:?}");
+	}
+
+	#[test]
+	fn dock_wheel_goes_to_a_scrollable_popover_only() {
+		use stencil_ui::Tag;
+		let mut ui = Ui::<()>::new();
+		let css = ".pop{height:50px;overflow-y:auto}.i{height:100px}.short{height:200px;overflow-y:auto}";
+		assert!(ui.add_sheet("t.css", css, 0).is_empty());
+		let body = ui.body();
+		let dock = ui.create(Tag::Div);
+		ui.add_class(dock, "tv-dock");
+		ui.append(body, dock);
+		let add = |ui: &mut Ui<()>, parent: NodeId, class: &str| {
+			let n = ui.create(Tag::Div);
+			ui.add_class(n, class);
+			ui.append(parent, n);
+			n
+		};
+		let pop = add(&mut ui, dock, "pop");
+		let item = add(&mut ui, pop, "i");
+		let chip = add(&mut ui, dock, "chip");
+		// Scrollable, but with nothing to scroll: the wheel stays the terminal's.
+		let short = add(&mut ui, dock, "short");
+		let line = add(&mut ui, short, "i");
+		let outside = add(&mut ui, body, "i");
+		ui.update(0.0);
+		assert!(in_dock_scroller(&ui, item));
+		assert!(!in_dock_scroller(&ui, chip));
+		assert!(!in_dock_scroller(&ui, line));
+		assert!(!in_dock_scroller(&ui, outside));
 	}
 
 	#[test]

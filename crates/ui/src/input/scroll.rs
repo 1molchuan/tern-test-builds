@@ -110,6 +110,14 @@ impl Document {
 		max_scroll(self, node)
 	}
 
+	/// Whether the user can wheel-scroll `node` along each `[x, y]` axis: it
+	/// has `overflow: auto | scroll` there and something to scroll. Reads
+	/// current layout.
+	pub fn user_scrollable(&self, node: NodeId) -> [bool; 2] {
+		scroller(self, node)
+			.map_or([false; 2], |s| std::array::from_fn(|axis| s.user[axis] && s.max[axis] > 0.0))
+	}
+
 	/// Scrolls scroll container `node` to `[left, top]` (DOM
 	/// `el.scrollTo({ left, top, behavior })`): brings layout up to date,
 	/// clamps to [`Document::max_scroll`] (non-finite values count as 0) and,
