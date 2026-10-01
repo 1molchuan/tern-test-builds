@@ -23,15 +23,10 @@ use objc2_foundation::{NSData, NSDictionary, NSError, NSNumber, NSObjectProtocol
 use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
 
 use super::{webcall::js_error, webview::Target};
-use crate::{ImageEncoding, Rect, WebAnswer, WebViewEvent};
-
-/// The most pixels an image may have (a 16384 px square).
-const MAX_PIXELS: f64 = 16384.0 * 16384.0;
-
-/// The page's document size (CSS px), as `width,height`.
-const EXTENT: &str = "(() => { const d = document.documentElement, b = document.body; return \
-                      [Math.max(d.scrollWidth, b ? b.scrollWidth : 0, innerWidth), \
-                      Math.max(d.scrollHeight, b ? b.scrollHeight : 0, innerHeight)].join(); })()";
+use crate::{
+	ImageEncoding, Rect, WebAnswer, WebViewEvent,
+	webdrive::{EXTENT, MAX_PIXELS},
+};
 
 /// Captures `rect` of `web`'s page (the viewport for `None`) or its whole
 /// document (`full`) at `scale`, answered to `target` as call `call`; bad
