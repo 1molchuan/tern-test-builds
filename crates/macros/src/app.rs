@@ -44,6 +44,8 @@ struct Args {
 	/// `icon = "assets/icon/tern"` (relative to the crate's manifest
 	/// directory).
 	icon:          Option<LitStr>,
+	/// `usage = [("NSMicrophoneUsageDescription", "…")]`.
+	usage:         Option<Expr>,
 	/// The bare `single_instance` flag.
 	single:        bool,
 }
@@ -149,6 +151,7 @@ impl Args {
 				"id" => args.id = Some(string(value)?),
 				"display_name" => args.display_name = Some(string(value)?),
 				"associations" => args.associations = Some(path(value)?),
+				"usage" => args.usage = Some(value),
 				"icon" => {
 					let icon = string(value)?;
 					if IconFiles::new(&icon.value()).is_none() {
@@ -165,7 +168,7 @@ impl Args {
 						nv.path.span(),
 						"unknown key; expected name, id, display_name, icon, world, window, help, \
 						 value_flags, default_shots, appearances, timeout, goldens, argv, companions, \
-						 state, associations or single_instance",
+						 state, associations, usage or single_instance",
 					));
 				},
 			}
@@ -234,6 +237,9 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	let associations = args
 		.associations
 		.map(|f| quote!(const ASSOCIATIONS: fn() -> #rt::Associations = #f;));
+	let usage = args
+		.usage
+		.map(|v| quote!(const USAGE: &'static [(&'static str, &'static str)] = &#v;));
 	let icon = args.icon.and_then(|prefix| {
 		let files = IconFiles::new(&prefix.value())?;
 		let include = |file: &str| {
@@ -307,6 +313,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			#id
 			#display_name
 			#icon
+			#usage
 			#associations
 			#help
 			#value_flags

@@ -38,6 +38,9 @@ pub fn info_plist(
 	}
 	line(&mut out, 1, "<key>NSHighResolutionCapable</key>");
 	line(&mut out, 1, "<true/>");
+	for &(key, reason) in app.usage {
+		entry(&mut out, 1, key, reason);
+	}
 	if !associations.schemes.is_empty() {
 		line(&mut out, 1, "<key>CFBundleURLTypes</key>");
 		line(&mut out, 1, "<array>");

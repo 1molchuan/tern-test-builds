@@ -16,6 +16,11 @@ pub struct AppIdentity {
 	pub name: String,
 	/// The app's icon (`None`: the system's generic one).
 	pub icon: Option<&'static AppIcon>,
+	/// Privacy usage descriptions as `(Info.plist key, reason)` pairs
+	/// (`("NSMicrophoneUsageDescription", "…")`): written into generated
+	/// macOS bundles so the system can ask for the protected resource for
+	/// the app and the processes it spawns.
+	pub usage: &'static [(&'static str, &'static str)],
 }
 
 /// An app's icon in every encoding a platform asks for. `#[app(icon)]`
@@ -86,7 +91,7 @@ pub fn app_identity() -> &'static AppIdentity {
 				}
 			})
 			.collect();
-		AppIdentity { id: format!("so.stencil.{id}"), name: exe, icon: None }
+		AppIdentity { id: format!("so.stencil.{id}"), name: exe, icon: None, usage: &[] }
 	})
 }
 
