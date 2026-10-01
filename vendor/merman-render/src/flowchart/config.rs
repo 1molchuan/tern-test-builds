@@ -328,13 +328,6 @@ fn parse_font_size_px(v: &Value) -> Option<f64> {
             num.push(ch);
             continue;
         }
-        // stencil patch: keep the fraction of `themeVariables.fontSize` (`"12.5px"` → 12.5).
-        // mermaid 11.16 sizes rendered shapes (e.g. stadium) from the label's DOM box, which
-        // uses the full CSS size; truncating to 12 shrank them against the 12.5px layout.
-        if ch == '.' && !num.contains('.') {
-            num.push(ch);
-            continue;
-        }
         break;
     }
     if num.trim().is_empty() {
