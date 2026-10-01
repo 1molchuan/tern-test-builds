@@ -1587,6 +1587,32 @@ fn a_drag_beside_nested_blocks_selects_up_to_the_line_level_with_it() {
 	assert_eq!(selection_text(&app.ui), "head\none");
 }
 
+/// A selected list copies one item per line, each headed by its marker
+/// (laid out apart from the item's text), a nested list's items too.
+#[test]
+fn a_copied_list_keeps_each_marker_on_its_items_line() {
+	let mut app = app();
+	let body = app.ui.body();
+	let ol = el(&mut app, body, Tag::Ol);
+	let first = el(&mut app, ol, Tag::Li);
+	app.ui.append_text(first, "one");
+	let ul = el(&mut app, first, Tag::Ul);
+	let nested = el(&mut app, ul, Tag::Li);
+	app.ui.append_text(nested, "nested");
+	let second = el(&mut app, ol, Tag::Li);
+	app.ui.append_text(second, "two");
+	app.ui.update(0.0);
+	let doc = app.ui.document();
+	let marker = doc.node(first).children[0];
+	let start = doc.node(marker).children[0];
+	let end = *doc.node(second).children.last().expect("item text");
+	super::select::set_selection(
+		&mut app.ui,
+		Some(Selection { anchor: TextPos::new(start, 0), focus: TextPos::new(end, 3) }),
+	);
+	assert_eq!(selection_text(&app.ui), "1. one\n\u{25e6} nested\n2. two");
+}
+
 /// A laid-out app with one `.g` element in `<body>`, styled by `css`.
 fn grip_app(css: &str) -> (App, NodeId) {
 	let mut app = app();

@@ -1111,8 +1111,8 @@ pub fn selection_range(doc: &crate::Document, text: NodeId) -> Option<(usize, us
 }
 
 /// The document selection as text (DOM `getSelection().toString()`): text
-/// nodes in tree order, a line break between paragraphs; empty when nothing
-/// is selected.
+/// nodes in tree order, a line break between paragraphs, a list item's
+/// marker on its first line; empty when nothing is selected.
 pub fn selection_text(doc: &crate::Document) -> String {
 	select::text(doc)
 }

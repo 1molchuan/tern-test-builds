@@ -13,7 +13,7 @@ use stencil_textbuf::segment;
 use super::{Drag, Selection, TextPos, Unit};
 use crate::{
 	Document, NodeId, NodeKind, Tag,
-	css::{Keyword, Property},
+	css::{Keyword, Property, PseudoElement},
 	gfx,
 	layout::InlineLayout,
 	paint,
@@ -653,6 +653,9 @@ pub(super) fn text(doc: &Document) -> String {
 		return out;
 	};
 	let mut last_holder = None;
+	// An outside list marker lays out apart from its item's text but heads
+	// the item's first line: no line break after it.
+	let mut after_marker = false;
 	walk(doc, bounds.start.node, bounds.end.node, |node| {
 		let Some(text) = text_of(doc, node) else {
 			return;
@@ -676,10 +679,11 @@ pub(super) fn text(doc: &Document) -> String {
 			return;
 		}
 		let holder = inline_layout(doc, node).map(|(holder, inline)| (holder, inline.origin));
-		if !out.is_empty() && holder != last_holder {
+		if !out.is_empty() && holder != last_holder && !after_marker {
 			out.push('\n');
 		}
 		last_holder = holder;
+		after_marker = doc.node(parent).pseudo == Some(PseudoElement::Marker);
 		out.push_str(&text[from..to]);
 	});
 	out
