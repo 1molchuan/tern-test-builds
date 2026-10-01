@@ -101,12 +101,12 @@ ESC _ tsp;f;{"sf":"s1","s":812,"ops":[["text","a41","append"," and then the pars
    ```json
    {"r":"hello","v":1,"term":"tern","ver":"0.1.0",
     "kinds":["col","row","card","text","md","code","diff","ansi","spinner","shimmer","elapsed","progress","list","item","table","tree","kv","tabs","editor","input","status","seg","overlay","toast","badge","kbd","icon","image","math","rule","rows"],
-    "features":["blobs","settle","adopt","dock","program-palette","reduce-motion","aside"],
+    "features":["blobs","settle","adopt","dock","program-palette","reduce-motion","aside","scroll"],
     "apc":65536,"credits":2,
     "cols":120,"cell":{"w":8,"h":17},"dark":true,"reduceMotion":false}
    ```
 
-   `kinds` drives per-kind fallback. `features` names behaviour a kind alone doesn't imply (`aside`: §4.3). `cols` and `cell` exist only so `rows` fallback and ANSI-width decisions can be made (§8.12). `credits` sets flow control (§12).
+   `kinds` drives per-kind fallback. `features` names behaviour a kind alone doesn't imply (`aside`: §4.3; `scroll`: the `scroll` op, §5.1). `cols` and `cell` exist only so `rows` fallback and ANSI-width decisions can be made (§8.12). `credits` sets flow control (§12).
 3. **Environment hints.** Tern sets `TERM_PROGRAM=tern` and `TERM_PROGRAM_VERSION` in `child_env` (`crates/term/src/pty.rs`, from `Config::term_program`) for every pane: in-window, in the session daemon, and in a daemon reached through `tern remote serve`, which all spawn with `profile::config`. omp has `tern` in `TerminalId` (`packages/tui/src/terminal-capabilities.ts`) for capability flags, and the variable enables the optimistic start (item 1). The **handshake is authoritative**: the environment doesn't survive ssh, the query does.
 4. **Opt-outs.** omp: `PI_TUI_NATIVE=0` (and `=1` to force the probe on an unknown terminal). Tern: a "Native program surfaces" setting; when off, Tern never answers `hello`. Inside tmux, screen or zellij (`classifyTerminalMultiplexer`), omp doesn't probe, because they swallow APC.
 
@@ -190,6 +190,7 @@ A frame is `{"sf": surface, "s": seq, "ops": [op…]}`, applied atomically: Tern
 | `reveal` | `["reveal", id, "start"\|"end"\|"nearest"]` | Scroll a node into view (selected list items, search hits, the rewind page's caption). `start` honours the scroller's `scroll-padding`. |
 | `suspend`/`resume` | `["suspend"]` / `["resume"]` | §4.1. |
 
+| `scroll` | `["scroll", id, "line-up"\|"line-down"\|"page-up"\|"page-down"\|"start"\|"end"]` | Keyboard scrolling the program forwards (PgUp/PgDn/End reach the program, not the terminal): moves the nearest scroll container at or above the node (an `ansi` block with `max.h`, a `list`, a picker pane, a screen surface's `main`) by a line, a viewport less a line, or to an end. Scrolling a following `ansi` block away from its tail stops the follow, `end` resumes it. An inline surface's `main` scrolls with the pane and ignores it. Sent only when `hello.features` has `scroll`. |
 Ops address nodes by id alone, so updating a node in scrollback costs the same as updating one on screen: `["set","t9",{"collapsed":false}]` expands a tool card wherever it is. A frame that references an unknown id or has a kind outside the vocabulary is rejected *op by op*, not as a whole frame. Each rejected op yields `{"ev":"error","s":…,"op":i,"msg":…}`.
 
 ## 6. Common props

@@ -27,7 +27,7 @@ use std::{
 	sync::Arc,
 };
 
-pub use self::doc::{Document, Kind, Node, Reveal, RevealAt};
+pub use self::doc::{Document, Kind, Node, Reveal, RevealAt, ScrollBy, ScrollRequest};
 
 /// A screen-local handle of a surface: what an anchor row carries. Not the
 /// program's wire id, which several closed surfaces in one scrollback may
@@ -202,6 +202,12 @@ impl Surface {
 	#[must_use]
 	pub const fn reveal(&self) -> Option<&Reveal> {
 		self.doc.reveal()
+	}
+
+	/// The latest `scroll` request (compare its `serial`).
+	#[must_use]
+	pub const fn scroll(&self) -> Option<&ScrollRequest> {
+		self.doc.scroll()
 	}
 
 	/// A block's captured output as the command wrote it (the `raw` node's

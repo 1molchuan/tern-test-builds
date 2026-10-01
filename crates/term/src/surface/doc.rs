@@ -260,6 +260,40 @@ pub struct Reveal {
 	pub at:     RevealAt,
 }
 
+/// How far a `scroll` op moves the scroller holding a node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ScrollBy {
+	/// One line up.
+	LineUp,
+	/// One line down.
+	LineDown,
+	/// A viewport up, less a line of overlap.
+	PageUp,
+	/// A viewport down, less a line of overlap.
+	PageDown,
+	/// To the top.
+	Start,
+	/// To the bottom (a following `ansi` block follows again).
+	End,
+}
+
+/// The latest `scroll` request of a surface: the program's keyboard
+/// scrolling (PgUp/PgDn/End) of a node's scroller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScrollRequest {
+	/// Increases with every request, so a renderer compares instead of
+	/// draining.
+	pub serial: u64,
+	/// A node at or inside the scroller to move.
+	pub id:     String,
+	/// How far.
+	pub by:     ScrollBy,
+	/// Requests in a row with this `id` and `by` (key repeat), ending at
+	/// `serial`: a renderer that last handled serial `s` moves
+	/// `min(serial - s, steps)` times.
+	pub steps:  u64,
+}
+
 /// A surface document: the root (id = the surface's wire id, kind `col`)
 /// plus an id index.
 #[derive(Clone, Debug)]
@@ -282,6 +316,8 @@ pub struct Document {
 	weight:    usize,
 	/// The latest reveal request.
 	reveal:    Option<Reveal>,
+	/// The latest scroll request.
+	scroll:    Option<ScrollRequest>,
 }
 
 impl Document {
@@ -314,6 +350,7 @@ impl Document {
 			settled: 0,
 			weight,
 			reveal: None,
+			scroll: None,
 		}
 	}
 
@@ -368,6 +405,12 @@ impl Document {
 	#[must_use]
 	pub const fn reveal(&self) -> Option<&Reveal> {
 		self.reveal.as_ref()
+	}
+
+	/// The latest `scroll` request.
+	#[must_use]
+	pub const fn scroll(&self) -> Option<&ScrollRequest> {
+		self.scroll.as_ref()
 	}
 
 	/// The primary text of node `id`.
@@ -692,6 +735,26 @@ impl Document {
 				};
 				let serial = self.reveal.as_ref().map_or(1, |r| r.serial + 1);
 				self.reveal = Some(Reveal { serial, id: id.to_string(), at });
+				self.bump_doc();
+				Ok(())
+			},
+			Some("scroll") => {
+				let id = self.node_id(arg(1))?;
+				let by = match arg(2).and_then(Value::as_str) {
+					Some("line-up") => ScrollBy::LineUp,
+					Some("line-down") => ScrollBy::LineDown,
+					Some("page-up") => ScrollBy::PageUp,
+					Some("page-down") => ScrollBy::PageDown,
+					Some("start") => ScrollBy::Start,
+					Some("end") => ScrollBy::End,
+					_ => return Err(format!("unknown scroll amount {}", js_str(arg(2)))),
+				};
+				let (serial, steps) = match &self.scroll {
+					Some(s) if s.by == by && *s.id == *id => (s.serial + 1, s.steps + 1),
+					Some(s) => (s.serial + 1, 1),
+					None => (1, 1),
+				};
+				self.scroll = Some(ScrollRequest { serial, id: id.to_string(), by, steps });
 				self.bump_doc();
 				Ok(())
 			},

@@ -43,11 +43,13 @@ use std::{any::Any, cell::RefCell, fmt::Write as _, rc::Rc, sync::Arc};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use stencil_icons::Icon;
-use stencil_term::{Document, Kind, Node, RevealAt, Surface, SurfaceMode, Surfaces};
+use stencil_term::{Document, Kind, Node, RevealAt, ScrollBy, Surface, SurfaceMode, Surfaces};
 use stencil_termview::{BarEnd, Mark};
 use stencil_ui::{
-	Event, EventKind, HasUi, Modifiers, NodeId, PointerButton, ScrollBlock, Tag, Ui, color::Rgb8,
-	css::Property, gfx,
+	Event, EventKind, HasUi, Modifiers, NodeId, PointerButton, ScrollBehavior, ScrollBlock, Tag, Ui,
+	color::Rgb8,
+	css::{Keyword, Property},
+	gfx,
 };
 
 use crate::{
@@ -463,6 +465,9 @@ pub struct State {
 	reveal:            u64,
 	/// A screen surface's last `reveal`, kept in view while blocks above
 	/// it settle to their heights (see [`repin`]): the node, where it
+	/// Last `scroll` serial handled; `None` until the first sync, which
+	/// takes a request made before this view existed as handled.
+	scroll:            Option<u64>,
 	/// lands, and `main`'s scroll after the last pin (`None`: not yet).
 	pin:               Option<(String, ScrollBlock, Option<[f32; 2]>)>,
 	/// Focused node drawn.
@@ -771,6 +776,7 @@ impl View {
 			reveal: 0,
 			pin: None,
 			focus: None,
+			scroll: None,
 			native_edit: false,
 			plain_links: false,
 			hit: None,
@@ -941,6 +947,7 @@ impl View {
 		changed |= fit_pass(&mut cx, viewport_moved);
 		cx.st.images.prune(cx.ui, env.surfaces);
 		repin(&mut cx);
+		scroll(&mut cx);
 		changed
 	}
 
@@ -2282,6 +2289,59 @@ fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 
 /// Scrolls a screen surface's `main` to its pinned `reveal` node, after
 /// the fits, on every sync: blocks above it keep settling to their
+/// Handles a new `scroll` request, after the fits so heights are current:
+/// moves the nearest scroll container at or above the node (an `ansi`
+/// block that scrolls itself, a list, a picker pane, a screen surface's
+/// `main`) by a line, a page less a line, or to an end. The scroll event it
+/// queues lets a following `ansi` block unpin or, at the end, follow again.
+/// An inline surface's `main` scrolls with the pane, which the program
+/// doesn't drive.
+fn scroll<A: HasUi>(cx: &mut Cx<'_, A>) {
+	let request = cx.surface.scroll();
+	let serial = request.map_or(0, |s| s.serial);
+	let Some(handled) = cx.st.scroll.replace(serial) else { return };
+	let Some(s) = request.filter(|s| s.serial > handled) else { return };
+	// Key repeat between two syncs: every step since the last one handled.
+	let steps = (s.serial - handled).min(s.steps);
+	let (id, by) = (s.id.clone(), s.by);
+	let Some(mut at) = cx.st.nodes.get(&id).map(|m| m.el) else {
+		return;
+	};
+	let scroller = loop {
+		let scrolls = matches!(
+			cx.ui.node(at).style.computed.keyword(Property::OverflowY),
+			Some(Keyword::Auto | Keyword::Scroll)
+		);
+		if scrolls && cx.ui.max_scroll(at)[1] > 0.5 {
+			break at;
+		}
+		if cx.st.regions.contains(&at) {
+			return;
+		}
+		match cx.ui.parent(at) {
+			Some(parent) => at = parent,
+			None => return,
+		}
+	};
+	let [left, top] = cx.ui.node(scroller).scroll;
+	let line = cx.st.css(cx.env.cell.1).max(1.0);
+	let page = (cx.ui.client_size(scroller)[1] - line).max(line);
+	#[expect(clippy::cast_precision_loss, reason = "a handful of key presses")]
+	let steps = steps as f32;
+	let to = match by {
+		ScrollBy::LineUp => top - line * steps,
+		ScrollBy::LineDown => top + line * steps,
+		ScrollBy::PageUp => top - page * steps,
+		ScrollBy::PageDown => top + page * steps,
+		ScrollBy::Start => 0.0,
+		ScrollBy::End => cx.ui.max_scroll(scroller)[1],
+	};
+	if scroller == cx.st.regions[0] {
+		cx.st.pin = None;
+	}
+	cx.ui.scroll_to(scroller, left, to, ScrollBehavior::Instant);
+}
+
 /// heights (fits, highlighting, images) after the first scroll. A scroll
 /// the view didn't make (the wheel) unpins it.
 fn repin<A: HasUi>(cx: &mut Cx<'_, A>) {

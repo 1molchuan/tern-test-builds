@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::{Config, Screen, SurfaceEnv, SurfaceId, SurfaceState, surface::Document};
+use crate::{Config, Screen, ScrollBy, SurfaceEnv, SurfaceId, SurfaceState, surface::Document};
 
 /// `ESC _ tsp;<verb>[;<params>];<body> ESC \`.
 fn apc(verb: &str, params: &str, body: &[u8]) -> Vec<u8> {
@@ -318,7 +318,11 @@ fn random_op(rng: &mut Rng) -> Value {
 		7 => json!(["del", any_id(rng)]),
 		8 => json!(["settle", any_id(rng)]),
 		9 => json!(["focus", any_id(rng)]),
-		10 => json!(["reveal", any_id(rng), "end"]),
+		10 => json!([
+			*rng.pick(&["reveal", "scroll"]),
+			any_id(rng),
+			*rng.pick(&["end", "page-up", "sideways"])
+		]),
 		11 => json!([*rng.pick(&["suspend", "resume", "bogus"])]),
 		_ => rng
 			.pick(&[json!({}), json!("add"), json!([]), json!(7)])
@@ -369,6 +373,38 @@ fn random_op_streams_never_panic_and_keep_the_tree_consistent() {
 		}
 		drop(s.take_replies());
 	}
+}
+
+#[test]
+fn scroll_requests_count_up_and_reject_unknown_amounts() {
+	let mut s = screen(30, 6, 50, 1 << 16);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg("f", &regions()));
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 1, "ops": [
+		["add", "log", "main", null, {"id": "log", "k": "ansi", "p": {"text": "a\nb"}}],
+		["scroll", "log", "page-up"],
+		["scroll", "log", "end"],
+	]})));
+	let req = doc_of(&s).scroll().expect("scroll request").clone();
+	assert_eq!((req.serial, req.id.as_str(), req.by, req.steps), (2, "log", ScrollBy::End, 1));
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 2, "ops": [
+		["scroll", "log", "end"],
+		["scroll", "log", "end"],
+	]})));
+	let req = doc_of(&s).scroll().expect("scroll request");
+	assert_eq!((req.serial, req.steps), (4, 3));
+	drop(s.take_replies());
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 3, "ops": [
+		["scroll", "log", "sideways"],
+		["scroll", "nope", "end"],
+	]})));
+	let errors: Vec<_> = messages(&s.take_replies())
+		.into_iter()
+		.filter(|(_, body)| body["ev"] == "error")
+		.map(|(_, body)| body["op"].clone())
+		.collect();
+	assert_eq!(errors, [json!(0), json!(1)]);
+	assert_eq!(doc_of(&s).scroll().map(|r| r.serial), Some(4));
 }
 
 #[test]
@@ -487,7 +523,7 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 	assert_eq!(reply["credits"], 2);
 	assert_eq!(
 		reply["features"],
-		json!(["blobs", "settle", "adopt", "dock", "program-palette", "reduce-motion", "aside"])
+		json!(["blobs", "settle", "adopt", "dock", "program-palette", "reduce-motion", "aside", "scroll"])
 	);
 	assert_eq!(reply["kinds"].as_array().map(Vec::len), Some(43));
 }
