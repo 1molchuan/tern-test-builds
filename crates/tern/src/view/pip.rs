@@ -1397,15 +1397,15 @@ fn visual(app: &Tern, b: &Placed) -> gfx::Rect {
 fn flight_state(f: &Flight, now: f64) -> ([f64; 2], [f64; 2]) {
 	let t = ((now - f.t0) / 1000.0).max(0.0);
 	if let Some(p) = f.spring {
- 			let (x, vx) = p.eval(f.x0[0] - f.end[0], f.v0[0], t);
- 			let (y, vy) = p.eval(f.x0[1] - f.end[1], f.v0[1], t);
- 			([x + f.end[0], y + f.end[1]], [vx, vy])
- 		} else {
- 			// `--out` is close to a cubic ease-out.
- 			let q = (t * 1000.0 / f.ms).clamp(0.0, 1.0);
- 			let left = (1.0 - q).powi(3);
- 			([f.x0[0] * left, f.x0[1] * left], [0.0, 0.0])
- 		}
+		let (x, vx) = p.eval(f.x0[0] - f.end[0], f.v0[0], t);
+		let (y, vy) = p.eval(f.x0[1] - f.end[1], f.v0[1], t);
+		([x + f.end[0], y + f.end[1]], [vx, vy])
+	} else {
+		// `--out` is close to a cubic ease-out.
+		let q = (t * 1000.0 / f.ms).clamp(0.0, 1.0);
+		let left = (1.0 - q).powi(3);
+		([f.x0[0] * left, f.x0[1] * left], [0.0, 0.0])
+	}
 }
 
 /// Pane `pane`'s current flight offset (0 at rest).
@@ -1741,34 +1741,34 @@ fn leave(app: &mut Tern, b: &Placed, tabs: &[Stashed]) {
 		return;
 	}
 	let (anim, ms) = if let Some(side) = stashed {
- 			let to = off_edge(b, side);
- 			let end = [f64::from(to.x - b.bx.x), f64::from(to.y - b.bx.y)];
- 			let x0 = [f64::from(from.x - b.bx.x), f64::from(from.y - b.bx.y)];
- 			let spring = landing();
- 			let rel = [x0[0] - end[0], x0[1] - end[1]];
- 			let (bx, frame) = (b.bx, b.frame);
- 			let (keys, ms) = fling::spring_frames_from(spring, rel, v, HZ, |[x, y]| {
- 				let (x, y) = (x + end[0], y + end[1]);
- 				#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
- 				let at = gfx::Rect::new(bx.x + x as f32, bx.y + y as f32, bx.w, bx.h);
- 				Frame::new().set(Property::Transform, transform_of((x, y), tilt(at, &frame), None))
- 			});
- 			(
- 				app.ui
- 					.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Forwards)),
- 				ms,
- 			)
- 		} else {
- 			let keys = frames([
- 				Frame::new().set(Property::Opacity, "1"),
- 				Frame::new().set(Property::Opacity, "0"),
- 			]);
- 			(
- 				app.ui
- 					.animate(root, keys, timing(FADE_MS, TimingFunction::Linear, Fill::Forwards)),
- 				FADE_MS,
- 			)
- 		};
+		let to = off_edge(b, side);
+		let end = [f64::from(to.x - b.bx.x), f64::from(to.y - b.bx.y)];
+		let x0 = [f64::from(from.x - b.bx.x), f64::from(from.y - b.bx.y)];
+		let spring = landing();
+		let rel = [x0[0] - end[0], x0[1] - end[1]];
+		let (bx, frame) = (b.bx, b.frame);
+		let (keys, ms) = fling::spring_frames_from(spring, rel, v, HZ, |[x, y]| {
+			let (x, y) = (x + end[0], y + end[1]);
+			#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
+			let at = gfx::Rect::new(bx.x + x as f32, bx.y + y as f32, bx.w, bx.h);
+			Frame::new().set(Property::Transform, transform_of((x, y), tilt(at, &frame), None))
+		});
+		(
+			app.ui
+				.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Forwards)),
+			ms,
+		)
+	} else {
+		let keys = frames([
+			Frame::new().set(Property::Opacity, "1"),
+			Frame::new().set(Property::Opacity, "0"),
+		]);
+		(
+			app.ui
+				.animate(root, keys, timing(FADE_MS, TimingFunction::Linear, Fill::Forwards)),
+			FADE_MS,
+		)
+	};
 	let pane = b.pane;
 	app.ui.after(ms, move |app: &mut Tern| {
 		if let Some(at) = app.pip.exits.iter().position(|e| e.pane == pane) {
@@ -2451,27 +2451,27 @@ fn dock_band(app: &mut Tern, local: (f32, f32), v: (f64, f64), shift: bool, now:
 	let (base_w, base_h) = (d.base.w, d.base.h);
 	let band = d.band;
 	let armed_now = if let Some((id, dir, px)) = hit {
- 			let since = match band {
- 				Some((b, bd, t)) if b == id && bd == dir => t,
- 				_ => now,
- 			};
- 			if let Some(d) = app.pip.drag.as_mut() {
- 				d.band = Some((id, dir, since));
- 			}
- 			let rested = speed < DWELL_SPEED && now - since >= DWELL_MS;
- 			(shift || rested).then(|| {
- 				let share = match dir {
- 					Dir::Left | Dir::Right => (base_w / px.w).clamp(0.25, 0.5),
- 					Dir::Up | Dir::Down => (base_h / px.h).clamp(0.25, 0.5),
- 				};
- 				(id, dir, share)
- 			})
- 		} else {
- 			if let Some(d) = app.pip.drag.as_mut() {
- 				d.band = None;
- 			}
- 			None
- 		};
+		let since = match band {
+			Some((b, bd, t)) if b == id && bd == dir => t,
+			_ => now,
+		};
+		if let Some(d) = app.pip.drag.as_mut() {
+			d.band = Some((id, dir, since));
+		}
+		let rested = speed < DWELL_SPEED && now - since >= DWELL_MS;
+		(shift || rested).then(|| {
+			let share = match dir {
+				Dir::Left | Dir::Right => (base_w / px.w).clamp(0.25, 0.5),
+				Dir::Up | Dir::Down => (base_h / px.h).clamp(0.25, 0.5),
+			};
+			(id, dir, share)
+		})
+	} else {
+		if let Some(d) = app.pip.drag.as_mut() {
+			d.band = None;
+		}
+		None
+	};
 	// Resting without moving still arms: look again once the dwell is up.
 	if hit.is_some() && armed_now.is_none() && band.is_none() {
 		let at = local;

@@ -478,10 +478,7 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 		Mode::MoveTo(_) => ("move", None),
 		Mode::PipOver(_) => ("pip-over", None),
 	};
-	let selected = p
-		.rows
-		.get(p.sel)
-		.map(|&r| app.ui.text_content(r));
+	let selected = p.rows.get(p.sel).map(|&r| app.ui.text_content(r));
 	Some(serde_json::json!({
 		"mode": kind,
 		"query": app.ui.input_value(p.input),

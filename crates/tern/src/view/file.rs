@@ -1402,11 +1402,13 @@ fn bind_blocks(app: &mut Tern) {
 		if bound.is_some_and(|s| s.epoch == epoch) {
 			continue;
 		}
-		let doc = if let Some(d) = files.docs.iter().find(|d| d.file == file) { d.id } else {
-  				let doc = files.client.open(&file, true);
-  				files.docs.push(Doc::new(doc, file.clone(), kind));
-  				doc
-  			};
+		let doc = if let Some(d) = files.docs.iter().find(|d| d.file == file) {
+			d.id
+		} else {
+			let doc = files.client.open(&file, true);
+			files.docs.push(Doc::new(doc, file.clone(), kind));
+			doc
+		};
 		if let Some(view) = stage.file_mut(id) {
 			view.reset(ui);
 			if let Some(d) = files.docs.iter().find(|d| d.id == doc) {

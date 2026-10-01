@@ -725,10 +725,13 @@ pub fn fill(app: &mut Tern, all: bool, layout: bool) {
 			.tree
 			.pool
 			.as_ref()
-			.and_then(|p| p.row_at(&app.ui, titled)) { super::input::set_title(app, titled, i) } else {
-  				app.tree.titled = None;
-  				app.ui.remove_attr(titled, "title");
-  			}
+			.and_then(|p| p.row_at(&app.ui, titled))
+		{
+			super::input::set_title(app, titled, i)
+		} else {
+			app.tree.titled = None;
+			app.ui.remove_attr(titled, "title");
+		}
 	}
 }
 
@@ -923,20 +926,20 @@ fn sticky(
 	}
 	for (k, (node, slot)) in stickies.iter_mut().enumerate() {
 		if let Some(&row) = rows.get(k) {
-  				ui.remove_class(*node, "parked");
-  				ui.set_attr(*node, "data-row", row.to_string());
-  				ui.set_attr(*node, "data-k", k.to_string());
-  				ui.set_style_prop(*node, "top", &format!("{}px", tops[k]));
-  				if let Some(r) = fill.flat.get(row) {
-  					fill.paint(ui, *node, slot, r, row);
-  				}
-  				ui.remove_attr(*node, "role");
-  				ui.remove_attr(*node, "tabindex");
-  				ui.toggle_class(*node, "last", k + 1 == rows.len());
-  			} else {
-  				ui.add_class(*node, "parked");
-  				ui.remove_attr(*node, "data-row");
-  			}
+			ui.remove_class(*node, "parked");
+			ui.set_attr(*node, "data-row", row.to_string());
+			ui.set_attr(*node, "data-k", k.to_string());
+			ui.set_style_prop(*node, "top", &format!("{}px", tops[k]));
+			if let Some(r) = fill.flat.get(row) {
+				fill.paint(ui, *node, slot, r, row);
+			}
+			ui.remove_attr(*node, "role");
+			ui.remove_attr(*node, "tabindex");
+			ui.toggle_class(*node, "last", k + 1 == rows.len());
+		} else {
+			ui.add_class(*node, "parked");
+			ui.remove_attr(*node, "data-row");
+		}
 	}
 }
 

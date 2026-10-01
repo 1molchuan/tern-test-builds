@@ -216,12 +216,12 @@ fn segment_click(app: &mut Tern, i: usize, k: u16) {
 		(k < row.span).then_some(at)
 	});
 	if let Some(node) = target {
- 			app.tree.segment = Some((i, node, k));
- 			super::sync_rows(app, true);
- 		} else {
- 			app.tree.segment = None;
- 			toggle_row(app, i, false);
- 		}
+		app.tree.segment = Some((i, node, k));
+		super::sync_rows(app, true);
+	} else {
+		app.tree.segment = None;
+		toggle_row(app, i, false);
+	}
 	focus_rows(app);
 }
 
@@ -374,16 +374,16 @@ pub fn toggle_row(app: &mut Tern, i: usize, deep: bool) {
 			open_deep(root, row.tail, view);
 		}
 		if root.tree.load(row.tail) == Load::Loaded {
-  				let n = root.flat.expand(&root.tree, view, i);
-  				root.follow_splices();
-  				if deep && n >= DEEP_LIMIT {
-  					let (text, sub) = filetree::DEEP_STOPPED;
-  					stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Info, text, sub);
-  				}
-  			} else {
-  				let tail = row.tail;
-  				files.list(tail, Prio::Visible);
-  			}
+			let n = root.flat.expand(&root.tree, view, i);
+			root.follow_splices();
+			if deep && n >= DEEP_LIMIT {
+				let (text, sub) = filetree::DEEP_STOPPED;
+				stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Info, text, sub);
+			}
+		} else {
+			let tail = row.tail;
+			files.list(tail, Prio::Visible);
+		}
 		// Unlisted folders the deep open reached.
 		if deep {
 			let asks: Vec<NodeIx> = app
@@ -816,12 +816,12 @@ fn type_ahead(app: &mut Tern, ch: char, now: f64) {
 	app.ui.set_text(ta, &buffer);
 	app.ui.add_class(ta, "on");
 	if let Some(i) = found {
- 			app.ui.remove_class(ta, "miss");
- 			select_only(app, i);
- 		} else {
- 			app.ui.add_class(ta, "miss");
- 			app.system.beep();
- 		}
+		app.ui.remove_class(ta, "miss");
+		select_only(app, i);
+	} else {
+		app.ui.add_class(ta, "miss");
+		app.system.beep();
+	}
 	// The last key's timer ends the buffer (a later key re-arms it); the
 	// frame clock may lag the timer, so the deadline decides, not `now`.
 	let deadline = app.tree.ta_buf.deadline();

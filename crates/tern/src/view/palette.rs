@@ -169,7 +169,7 @@ pub fn mount(app: &mut Tern) {
 					<i:search/>
 					<input ref=input autocomplete="off" spellcheck="false" placeholder={Scope::All.placeholder()}
 						aria-label="Search"
-						on:input={|app: &mut Tern, _| { app.palette.sel = 0; render(app); }}
+						on:input={|app: &mut Tern, _| relist(app)}
 						on:keydown={keydown}/>
 					<Kbd key="esc"/>
 				</div>
@@ -209,14 +209,13 @@ pub fn set_scope(app: &mut Tern, scope: Scope) {
 		start_walk(app);
 	}
 	app.palette.scope = scope;
-	app.palette.sel = 0;
 	let input = app.palette.input;
 	app.ui.set_attr(input, "placeholder", scope.placeholder());
 	for (&tab, s) in app.palette.scopes.clone().iter().zip(Scope::ALL) {
 		app.ui
 			.set_attr(tab, "aria-selected", if s == scope { "true" } else { "false" });
 	}
-	render(app);
+	relist(app);
 	app.ui.focus(input);
 }
 
@@ -229,12 +228,11 @@ pub const fn scope(app: &Tern) -> Scope {
 pub fn open(app: &mut Tern) {
 	super::menus::close(app);
 	let p = &mut app.palette;
-	let (root, input, list) = (p.root, p.input, p.list);
+	let (root, input) = (p.root, p.input);
 	p.open = true;
 	app.hosts.pick = super::hosts::Pick::default();
 	app.ui.remove_attr(root, "hidden");
 	app.ui.set_input_value(input, "");
-	app.ui.set_scroll(list, 0.0, 0.0);
 	set_scope(app, Scope::All);
 }
 
@@ -259,8 +257,7 @@ pub const fn is_open(app: &Tern) -> bool {
 pub fn set_query(app: &mut Tern, query: &str) {
 	let input = app.palette.input;
 	app.ui.set_input_value(input, query);
-	app.palette.sel = 0;
-	render(app);
+	relist(app);
 }
 
 /// The query (automation state).
@@ -518,8 +515,18 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 	out
 }
 
+/// Lists a new query or scope from its top, the first row selected.
+fn relist(app: &mut Tern) {
+	app.palette.sel = 0;
+	render(app);
+	let list = app.palette.list;
+	app.ui.set_scroll(list, 0.0, 0.0);
+}
+
 /// Rebuilds the list for the query: groups in order, rows ranked by match
-/// within their group (listing order without a query).
+/// within their group (listing order without a query). The scroll offset
+/// stays: a re-list while the session or the Files walk changes must not
+/// pull a list the user scrolled back to its selection.
 fn render(app: &mut Tern) {
 	let query = app.ui.input_value(app.palette.input).trim().to_owned();
 	let mut hits: Vec<(Item, Vec<usize>, f64, usize)> = items(app, &query)
@@ -595,9 +602,6 @@ fn render(app: &mut Tern) {
 	app.palette.actions = actions;
 	app.palette.rows = rows;
 	app.ui.clamp_scroll(list);
-	if let Some(&row) = app.palette.rows.get(sel) {
-		app.ui.scroll_into_view(row, ScrollBlock::Nearest);
-	}
 }
 
 /// One `.ck-item` row.
@@ -675,15 +679,13 @@ pub(super) fn mark_hits(ui: &mut Ui<Tern>, parent: NodeId, s: &str, hits: &[usiz
 	flush(ui, &mut run, marked);
 }
 
-/// Moves the selection highlight to `sel`.
+/// Moves the selection highlight to `sel` (the pointer's row: no scrolling,
+/// which would move the list under a resting pointer).
 fn select(app: &mut Tern) {
 	let sel = app.palette.sel;
 	for (i, &row) in app.palette.rows.clone().iter().enumerate() {
 		app.ui
 			.set_attr(row, "aria-selected", if i == sel { "true" } else { "false" });
-	}
-	if let Some(&row) = app.palette.rows.get(sel) {
-		app.ui.scroll_into_view(row, ScrollBlock::Nearest);
 	}
 }
 
@@ -934,6 +936,9 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		if n > 0 {
 			app.palette.sel = (app.palette.sel as isize + d).rem_euclid(n as isize) as usize;
 			select(app);
+			if let Some(&row) = app.palette.rows.get(app.palette.sel) {
+				app.ui.scroll_into_view(row, ScrollBlock::Nearest);
+			}
 		}
 	};
 	match ev.key {

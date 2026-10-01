@@ -355,21 +355,21 @@ pub fn focus_rows(app: &mut Tern) {
 			.or((!flat.is_empty()).then_some(0))
 	};
 	if let Some(i) = cursor {
- 			if let Some(root) = app.session.files.root_mut() {
- 				let (_, _, sel) = root.shown_mut();
- 				if sel.cursor() != Some(i) {
- 					sel.select_only(i);
- 				}
- 			}
- 			sync(app);
- 			scroll_to(app, i, false);
- 			if let Some(node) = app.tree.pool.as_ref().and_then(|p| p.node(i)) {
- 				app.ui.focus(node);
- 			}
- 		} else {
- 			let body = app.tree.body;
- 			app.ui.focus(body);
- 		}
+		if let Some(root) = app.session.files.root_mut() {
+			let (_, _, sel) = root.shown_mut();
+			if sel.cursor() != Some(i) {
+				sel.select_only(i);
+			}
+		}
+		sync(app);
+		scroll_to(app, i, false);
+		if let Some(node) = app.tree.pool.as_ref().and_then(|p| p.node(i)) {
+			app.ui.focus(node);
+		}
+	} else {
+		let body = app.tree.body;
+		app.ui.focus(body);
+	}
 	sync(app);
 }
 

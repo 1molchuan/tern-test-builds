@@ -1044,12 +1044,12 @@ impl Script {
 					.and_then(|p| p.file.as_ref())
 					.filter(|f| w.shows(Path::new(&f.path)));
 				if let Some(file) = file {
-    						w.saw(file.dirty);
-    						true
-    					} else {
-    						discarded |= w.discarded();
-    						false
-    					}
+					w.saw(file.dirty);
+					true
+				} else {
+					discarded |= w.discarded();
+					false
+				}
 			});
 			if watches.is_empty() {
 				return Ok(discarded);
@@ -1164,13 +1164,15 @@ fn lookup(s: &Structure, blocks: &[Named], spec: &str, near: Option<u64>) -> Res
 		};
 		let best = found.iter().map(|&id| rank(id)).min().unwrap_or(2);
 		let found: Vec<u64> = found.into_iter().filter(|&id| rank(id) == best).collect();
-		return if let [id] = found.as_slice() { Ok(*id) } else {
-  				let ids: Vec<String> = found.iter().map(u64::to_string).collect();
-  				Err(Miss::Ambiguous(format!(
-  					"`{spec}` names blocks {}; name one by id or as session/block",
-  					ids.join(", ")
-  				)))
-  			};
+		return if let [id] = found.as_slice() {
+			Ok(*id)
+		} else {
+			let ids: Vec<String> = found.iter().map(u64::to_string).collect();
+			Err(Miss::Ambiguous(format!(
+				"`{spec}` names blocks {}; name one by id or as session/block",
+				ids.join(", ")
+			)))
+		};
 	}
 	Err(Miss::Nothing(format!("no block is called `{spec}`")))
 }

@@ -580,18 +580,20 @@ pub fn show_root(session: &mut Session, key: RootKey) {
 		remember(files, &old, 0);
 	}
 	let at = files.roots.iter().position(|r| r.key == key);
-	let mut root = if let Some(i) = at { files.roots.remove(i) } else {
- 			let mut root = Root::new(key.clone());
- 			if let Some(saved) = files.store.get(&identity, &key.path) {
- 				root.restore = saved.open.iter().map(|p| p.as_bytes().to_vec()).collect();
- 				root.restore_top = saved
- 					.top
- 					.as_ref()
- 					.map(|(p, off)| (p.as_bytes().to_vec(), *off));
- 				root.restore_sel = saved.sel.iter().map(|p| p.as_bytes().to_vec()).collect();
- 			}
- 			root
- 		};
+	let mut root = if let Some(i) = at {
+		files.roots.remove(i)
+	} else {
+		let mut root = Root::new(key.clone());
+		if let Some(saved) = files.store.get(&identity, &key.path) {
+			root.restore = saved.open.iter().map(|p| p.as_bytes().to_vec()).collect();
+			root.restore_top = saved
+				.top
+				.as_ref()
+				.map(|(p, off)| (p.as_bytes().to_vec(), *off));
+			root.restore_sel = saved.sel.iter().map(|p| p.as_bytes().to_vec()).collect();
+		}
+		root
+	};
 	root.opened = false;
 	root.opened_at = Instant::now();
 	root.asked.clear();
@@ -672,13 +674,13 @@ pub fn pin(session: &mut Session, key: Option<RootKey>) {
 		return;
 	};
 	if let Some(key) = key {
- 			session.files.pins.insert(tab, key.clone());
- 			show_root(session, key);
- 		} else {
- 			session.files.pins.remove(&tab);
- 			session.files.following = None;
- 			follow(session);
- 		}
+		session.files.pins.insert(tab, key.clone());
+		show_root(session, key);
+	} else {
+		session.files.pins.remove(&tab);
+		session.files.following = None;
+		follow(session);
+	}
 	session.files.generation += 1;
 }
 

@@ -110,12 +110,12 @@ pub fn sync(app: &mut Tern) {
 				.and_then(Pane::file)
 				.filter(|b| w.shows(&b.file.path));
 			if let Some(block) = shown {
-   					w.saw(block.dirty);
-   					true
-   				} else {
-   					*discarded |= w.discarded();
-   					false
-   				}
+				w.saw(block.dirty);
+				true
+			} else {
+				*discarded |= w.discarded();
+				false
+			}
 		});
 		if wait.watches.is_empty() {
 			wait
