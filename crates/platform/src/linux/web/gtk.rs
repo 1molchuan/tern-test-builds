@@ -9,8 +9,9 @@
 //! a Wayland client, and only there is the offscreen surface known to be an
 //! image surface); its source runs in the default main context the host's
 //! loop drives, and the offscreen windows never map a surface on it.
-//! Accelerated compositing (WebGL, composited layers) works into the
-//! offscreen window as is: no environment changes are needed.
+//! Accelerated compositing is off: an offscreen window has no GL context,
+//! and WebKit's DMA-BUF renderer aborts the process when it cannot make one
+//! (NVIDIA on Wayland), so pages paint with cairo and WebGL is unavailable.
 //!
 //! GTK pop-ups cannot show from an offscreen window, so the context menu,
 //! `<select>` pop-up menus and tooltips are suppressed (a `<select>` still
@@ -70,6 +71,7 @@ api! {
 		fn webkit_web_context_new_with_website_data_manager(*mut c_void) -> *mut c_void;
 		fn webkit_web_view_new_with_context(*mut c_void) -> *mut c_void;
 		fn webkit_web_view_set_zoom_level(*mut c_void, f64);
+		fn webkit_settings_set_hardware_acceleration_policy(*mut c_void, c_uint);
 		fn webkit_option_menu_close(*mut c_void);
 		fn g_strdup(*const c_char) -> *mut c_char;
 		fn webkit_user_content_manager_register_script_message_handler(*mut c_void, *const c_char) -> c_int;
@@ -104,6 +106,8 @@ type ObjectSet = unsafe extern "C" fn(*mut c_void, *const c_char, ...);
 const REGION_VISIBLE: c_uint = 0;
 /// `WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT`.
 const REGION_FULL_DOCUMENT: c_uint = 1;
+/// `WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER`.
+const ACCELERATION_NEVER: c_uint = 2;
 /// `GDK_SELECTION_CLIPBOARD` (a predefined atom).
 const SELECTION_CLIPBOARD: usize = 69;
 /// GTK's setting pages follow for `prefers-color-scheme`.
@@ -556,13 +560,16 @@ impl Engine {
 		let context = self.context(profile)?;
 		let gtk = &self.gtk;
 		// SAFETY: a live context; the new view's floating reference is sunk
-		// into one this function owns.
+		// into one this function owns; its settings object lives with it.
 		let raw = unsafe {
 			let raw = (gtk.webkit_web_view_new_with_context)(context);
 			if raw.is_null() {
 				return Err(String::from("WebKitGTK cannot make a web view"));
 			}
-			(self.glib.api.g_object_ref_sink)(raw)
+			let raw = (self.glib.api.g_object_ref_sink)(raw);
+			let settings = (self.webkit.webkit_web_view_get_settings)(raw);
+			(gtk.webkit_settings_set_hardware_acceleration_policy)(settings, ACCELERATION_NEVER);
+			raw
 		};
 		// SAFETY: a new view of this engine, whose reference is handed over.
 		let view = unsafe { View::new(&self.webkit, &self.glib, raw, report) };
