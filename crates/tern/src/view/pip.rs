@@ -2609,7 +2609,7 @@ fn commit(app: &mut Tern, id: u64, target: Target, at: gfx::Rect, v: (f64, f64))
 	app.render();
 }
 
-/// The press ended without a release ( canceled, capture lost): the card
+/// The press ended without a release (canceled, capture lost): the card
 /// springs back to its place.
 fn cancel(app: &mut Tern, id: u64) {
 	let Some(d) = app.pip.drag.take_if(|d| d.pane == id) else {
