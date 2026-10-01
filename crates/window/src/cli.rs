@@ -8,7 +8,8 @@
 //! <app> ctl [--control EP] COMMAND…             one command to `serve` or a window
 //! <app> ctl [--control EP] --file SCENARIO      a scenario's commands, paced by the replies
 //! <app> register | unregister                   URL schemes and file types for this user
-//! <app> bundle [--out DIR] [--version V]        a macOS `<Name>.app` of this executable
+//! <app> bundle [--out DIR] [--version V] [--exe PATH] [--icns FILE]
+//!                                               a macOS `<Name>.app` of this executable
 //! <app> help [dev]                              the app's help, or the developer tooling's
 //! ```
 //!
@@ -36,7 +37,9 @@
 //! what they did; `bundle` writes `<DIR>/<DISPLAY_NAME>.app` (default
 //! `target/bundle`) with this executable, an `Info.plist` declaring the
 //! identity and associations at version `V` (default: the workspace
-//! version) and the document icons, on macOS only.
+//! version), the app icon and the document icons. Off macOS it packages a
+//! macOS build of the app instead (`--exe PATH`, required there), whose icon
+//! it reads from `--icns FILE`: only macOS builds embed the `.icns`.
 
 use std::{
 	path::{Path, PathBuf},
@@ -321,10 +324,12 @@ fn associate<A: App>(register: bool, args: &[String]) -> Result<ExitCode, Usage>
 	Ok(ExitCode::SUCCESS)
 }
 
-/// `bundle`: a macOS app bundle around this executable.
+/// `bundle`: a macOS app bundle around this executable, or around the
+/// macOS build of the app `--exe` names.
 fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	let mut out = PathBuf::from("target/bundle");
 	let mut version = env!("CARGO_PKG_VERSION").to_owned();
+	let (mut exe, mut icns) = (None, None);
 	let mut it = args.into_iter();
 	while let Some(arg) = it.next() {
 		let mut value = |flag: &str| {
@@ -334,32 +339,45 @@ fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		match arg.as_str() {
 			"--out" => out = PathBuf::from(value("--out")?),
 			"--version" => version = value("--version")?,
+			"--exe" => exe = Some(PathBuf::from(value("--exe")?)),
+			"--icns" => icns = Some(PathBuf::from(value("--icns")?)),
 			other => return Err(Usage(format!("bundle: unexpected argument {other:?}"))),
 		}
 	}
-	Ok(write_bundle::<A>(&out, &version))
-}
-
-/// Writes the bundle of `bundle` and reports it.
-#[cfg(target_os = "macos")]
-fn write_bundle<A: App>(out: &Path, version: &str) -> ExitCode {
+	let exe = match exe {
+		Some(exe) => exe,
+		None if cfg!(target_os = "macos") => match std::env::current_exe() {
+			Ok(exe) => exe,
+			Err(err) => return Ok(fail::<A>(format!("bundle: cannot find this executable: {err}"))),
+		},
+		None => {
+			return Err(Usage(String::from(
+				"bundle: app bundles hold a macOS executable; name the macOS build with --exe PATH",
+			)));
+		},
+	};
 	let app = stencil_platform::app_identity();
-	match crate::bundle::write(app, system::associations(), out, version) {
+	let read = match icns.map(|file| std::fs::read(&file).map_err(|err| (file, err))).transpose() {
+		Ok(read) => read,
+		Err((file, err)) => return Ok(fail::<A>(format!("bundle: {}: {err}", file.display()))),
+	};
+	let icns = match (read.as_deref(), app.icon) {
+		(Some(bytes), _) => Some(bytes),
+		(None, Some(icon)) if !icon.icns.is_empty() => Some(icon.icns),
+		(None, Some(_)) => {
+			return Err(Usage(String::from(
+				"bundle: only macOS builds embed the app icon; pass its .icns with --icns FILE",
+			)));
+		},
+		(None, None) => None,
+	};
+	match crate::bundle::write(app, system::associations(), &exe, icns, &out, &version) {
 		Ok(path) => {
 			println!("{}: wrote {} ({} {version})", A::NAME, path.display(), app.id);
-			ExitCode::SUCCESS
+			Ok(ExitCode::SUCCESS)
 		},
-		Err(err) => fail::<A>(format!("bundle: {err}")),
+		Err(err) => Ok(fail::<A>(format!("bundle: {err}"))),
 	}
-}
-
-/// App bundles are macOS's: explains that.
-#[cfg(not(target_os = "macos"))]
-fn write_bundle<A: App>(_out: &Path, _version: &str) -> ExitCode {
-	fail::<A>(
-		"bundle: app bundles are macOS-only; on this platform `register` associates the app's URL \
-		 schemes and file types with this executable for the current user",
-	)
 }
 
 /// `shot`: runs scenarios headless.

@@ -1,7 +1,8 @@
-//! `<app> bundle`: packages the running executable as a macOS app bundle
+//! `<app> bundle`: packages a macOS executable as an app bundle
 //! (`<Name>.app`) declaring the app's identity, icon, URL schemes and file
 //! types ([`stencil_platform::info_plist`]), so Launch Services, the Dock
-//! and notifications know it.
+//! and notifications know it. Any host writes it: a Linux build of the app
+//! packages its cross-compiled macOS executable.
 
 use std::{
 	fs, io,
@@ -13,9 +14,9 @@ use stencil_platform::{AppIdentity, Associations};
 /// Why a bundle could not be written.
 #[derive(Debug, thiserror::Error)]
 pub enum BundleError {
-	/// The running executable could not be found.
-	#[error("cannot find the running executable: {0}")]
-	Executable(io::Error),
+	/// The executable to bundle has no file name.
+	#[error("{} names no executable", .0.display())]
+	Executable(PathBuf),
 	/// The destination exists and is not an app bundle (it is left alone).
 	#[error("{} exists and is not an app bundle", .0.display())]
 	NotABundle(PathBuf),
@@ -43,24 +44,26 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> BundleError + '_ {
 }
 
 /// Writes `<out>/<name>.app` for `app` (replacing an earlier bundle there):
-/// `Contents/MacOS/<exe>` copied from the running executable,
-/// `Contents/Info.plist` declaring `associations` at `version`,
-/// `Contents/PkgInfo`, and the app icon (`<exe>.icns`, from
-/// [`AppIdentity::icon`]) and the file types' document icons in
-/// `Contents/Resources`. Returns the bundle's path.
+/// `Contents/MacOS/<exe>` copied from `exe`, `Contents/Info.plist`
+/// declaring `associations` at `version`, `Contents/PkgInfo`, and the app
+/// icon (`<exe>.icns` holding `icns`, when given) and the file types'
+/// document icons in `Contents/Resources`. Returns the bundle's path.
 ///
 /// # Errors
 /// See [`BundleError`].
 pub fn write(
 	app: &AppIdentity,
 	associations: &Associations,
+	exe: &Path,
+	icns: Option<&[u8]>,
 	out: &Path,
 	version: &str,
 ) -> Result<PathBuf, BundleError> {
-	let exe = std::env::current_exe().map_err(BundleError::Executable)?;
 	let exe_name = exe
 		.file_name()
-		.map_or_else(|| app.name.clone(), |name| name.to_string_lossy().into_owned());
+		.ok_or_else(|| BundleError::Executable(exe.to_owned()))?
+		.to_string_lossy()
+		.into_owned();
 	let bundle = out.join(format!("{}.app", app.name));
 	if bundle.exists() {
 		if !bundle.join("Contents/Info.plist").is_file() {
@@ -72,9 +75,9 @@ pub fn write(
 	let macos = contents.join("MacOS");
 	fs::create_dir_all(&macos).map_err(at(&macos))?;
 	let binary = macos.join(&exe_name);
-	fs::copy(&exe, &binary).map_err(at(&binary))?;
+	fs::copy(exe, &binary).map_err(at(&binary))?;
 	let plist = contents.join("Info.plist");
-	let icon = app.icon.map(|_| exe_name.as_str());
+	let icon = icns.map(|_| exe_name.as_str());
 	let text = stencil_platform::info_plist(app, associations, &exe_name, version, icon);
 	fs::write(&plist, text).map_err(at(&plist))?;
 	let pkg_info = contents.join("PkgInfo");
@@ -84,12 +87,12 @@ pub fn write(
 		.iter()
 		.filter_map(|kind| kind.icon.as_ref())
 		.collect();
-	if app.icon.is_some() || !icons.is_empty() {
+	if icns.is_some() || !icons.is_empty() {
 		let resources = contents.join("Resources");
 		fs::create_dir_all(&resources).map_err(at(&resources))?;
-		if let Some(icon) = app.icon {
-			let icns = resources.join(format!("{exe_name}.icns"));
-			fs::write(&icns, icon.icns).map_err(at(&icns))?;
+		if let Some(icns) = icns {
+			let path = resources.join(format!("{exe_name}.icns"));
+			fs::write(&path, icns).map_err(at(&path))?;
 		}
 		for icon in icons {
 			let Some(name) = icon.file_name() else {

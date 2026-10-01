@@ -125,7 +125,7 @@ pub fn dev<A: App>(color: bool) -> String {
 		format!("{name} serve [--control EP] [--out DIR] [ARGS]"),
 		format!("{name} ctl [--control EP] COMMAND..."),
 		format!("{name} ctl [--control EP] --file SCENARIO"),
-		format!("{name} bundle [--out DIR] [--version V]"),
+		format!("{name} bundle [--out DIR] [--version V] [--exe PATH] [--icns FILE]"),
 	];
 	let shot = format!(
 		"render scenarios offscreen: a PNG and its layout JSON per `shot` command, into \
@@ -133,8 +133,8 @@ pub fn dev<A: App>(color: bool) -> String {
 		 goldens name (default: {shots}); --theme both shoots each light, then dark (`-dark` names)"
 	);
 	let bundle = format!(
-		"write DIR/{}.app around this executable, versioned V (macOS; defaults: target/bundle, the \
-		 workspace version)",
+		"write DIR/{}.app around this executable, versioned V (defaults: target/bundle, the \
+		 workspace version); off macOS around the macOS build PATH, with the app icon FILE",
 		A::DISPLAY_NAME
 	);
 	let descriptions = [

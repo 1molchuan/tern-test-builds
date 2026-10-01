@@ -182,7 +182,7 @@
 mod app;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod audit;
-#[cfg(target_os = "macos")]
+#[cfg(not(target_arch = "wasm32"))]
 mod bundle;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
