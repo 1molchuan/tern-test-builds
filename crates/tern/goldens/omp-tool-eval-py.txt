@@ -1,4 +1,4 @@
-# Python eval: title is the model's cell title, python badge, code section (no numbers), hairline, ansi output section.
+# Python notebook cell: title and language badge, In: gutter beside shaded code, Out: beside bare output.
 ready
 surface-play "goldens/fixtures/omp-tool-eval-py.jsonl" until 4
 shot omp-tool-eval-py
