@@ -2542,7 +2542,12 @@ fn measure_main<A: HasUi>(cx: &mut Cx<'_, A>) {
 			cx.st.guesses.remove(id);
 		}
 	}
-	if changed && let Some(main) = cx.st.nodes.get_mut("main") {
+	// New heights move the window; without a viewport `main` never windows,
+	// so they leave the mounted blocks as they are.
+	if changed
+		&& cx.env.viewport.is_some()
+		&& let Some(main) = cx.st.nodes.get_mut("main")
+	{
 		main.subtree = u64::MAX;
 	}
 }
