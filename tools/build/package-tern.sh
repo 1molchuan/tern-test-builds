@@ -113,26 +113,52 @@ sign_macos() {
 	codesign --verify --strict --verbose=2 "$path" >&2
 }
 
+# Runs one notarytool command with the App Store Connect API key.
+notary() {
+	xcrun notarytool "$@" --key "$APPLE_API_KEY_PATH" \
+		--key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID"
+}
+
 # Notarizes $1 (a zip of the bundle, or the disk image) when an API key is
-# set, then staples the ticket to $2.
+# set, then staples the ticket to $2. Apple's notary requests time out now
+# and then while the submission carries on, so the upload, the wait for its
+# verdict and the stapling are each retried rather than run as one
+# `submit --wait` that fails the build on the first dropped poll.
 notarize() {
-	local upload=$1 staple=$2 submitted status id
+	local upload=$1 staple=$2 answer status='' id='' attempt
 	if [[ -z ${APPLE_API_KEY_ID:-} ]]; then
 		echo "$0: APPLE_API_KEY_ID unset: $staple is signed but not notarized" >&2
 		return
 	fi
-	submitted=$(xcrun notarytool submit "$upload" --key "$APPLE_API_KEY_PATH" \
-		--key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" \
-		--wait --timeout 30m --output-format json) || true
-	status=$(jq -r .status <<<"$submitted" 2>/dev/null || echo "no answer: $submitted")
-	if [[ $status != Accepted ]]; then
-		id=$(jq -r .id <<<"$submitted" 2>/dev/null) || id=
-		echo "$0: notarization $id ended $status:" >&2
-		xcrun notarytool log "$id" --key "$APPLE_API_KEY_PATH" \
-			--key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" >&2 || true
+	for attempt in 1 2 3; do
+		answer=$(notary submit "$upload" --output-format json) || true
+		id=$(jq -r '.id // empty' <<<"$answer" 2>/dev/null) || id=
+		[[ -n $id ]] && break
+		echo "$0: notarization upload attempt $attempt failed: $answer" >&2
+		sleep 30
+	done
+	if [[ -z $id ]]; then
+		echo "$0: could not submit $upload for notarization" >&2
 		exit 1
 	fi
-	xcrun stapler staple "$staple" >&2
+	for attempt in 1 2 3 4 5; do
+		answer=$(notary wait "$id" --timeout 30m --output-format json) || true
+		status=$(jq -r '.status // empty' <<<"$answer" 2>/dev/null) || status=
+		[[ -n $status && $status != "In Progress" ]] && break
+		echo "$0: waiting on notarization $id failed (attempt $attempt): $answer" >&2
+		sleep 30
+	done
+	if [[ $status != Accepted ]]; then
+		echo "$0: notarization $id ended ${status:-without an answer}:" >&2
+		notary log "$id" >&2 || true
+		exit 1
+	fi
+	for attempt in 1 2 3; do
+		xcrun stapler staple "$staple" >&2 && return
+		echo "$0: stapling $staple attempt $attempt failed" >&2
+		sleep 30
+	done
+	exit 1
 }
 
 case $target in

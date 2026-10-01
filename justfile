@@ -205,6 +205,26 @@ kraken-shots *views:
 tern dir=invocation_directory() *flags:
     cargo run -p stencil-tern --release --locked -- {{ dir }} {{ flags }}
 
+# Build Tern (release) as a dev bundle and install it as /Applications/Tern.app, replacing the one
+# there; a running Tern keeps its build until it restarts. Signed with `MACOS_SIGN_IDENTITY` when set,
+# else ad hoc (secrets then live in files, not the keychain). It carries no build commit, so it never
+# updates itself from build.stencil.so.
+[group('tern')]
+[macos]
+tern-install:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build -p stencil-tern --release --locked
+    stage=$(mktemp -d)
+    trap 'rm -rf "$stage"' EXIT
+    "${CARGO_TARGET_DIR:-target}/release/tern" bundle --out "$stage"
+    mkdir -p "$stage/Tern.app/Contents/Resources/assets"
+    cp -R assets/fonts "$stage/Tern.app/Contents/Resources/assets/fonts"
+    codesign --force --deep --sign "${MACOS_SIGN_IDENTITY:--}" "$stage/Tern.app"
+    rm -rf /Applications/Tern.app
+    ditto "$stage/Tern.app" /Applications/Tern.app
+    echo "installed /Applications/Tern.app"
+
 # Scenarios (crates/tern/goldens/<name>.txt) default to a standard set; shells start in `TERN_SHOT_DIR`
 # (default: the cwd), captures go to `TERN_SHOT_OUT` (default: target/shots/tern), e.g.
 # `just tern-shots split find --theme dark`.
