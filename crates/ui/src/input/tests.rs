@@ -854,6 +854,48 @@ fn focus_visible_follows_blinks_keyboard_heuristic() {
 }
 
 #[test]
+fn a_press_keeping_focus_leaves_it_where_a_handler_put_it() {
+	let mut app = app();
+	let body = app.ui.body();
+	let pane = el(&mut app, body, Tag::Div);
+	let input = el(&mut app, pane, Tag::Textarea);
+	let content = el(&mut app, pane, Tag::Div);
+	let button = el(&mut app, content, Tag::Button);
+	app.ui
+		.on(pane, EventKind::PointerDown, move |app: &mut App, ev: &mut Event| {
+			app.ui.focus(input);
+			if ev.mods.shift {
+				ev.keep_focus();
+			}
+		});
+	let press = |app: &mut App, hit, keep: bool| {
+		let mods = Modifiers { shift: keep, ..Modifiers::default() };
+		send(
+			app,
+			InputEvent::PointerDown {
+				x: 1.0,
+				y: 1.0,
+				button: PointerButton::Primary,
+				clicks: 1,
+				pointer: Pointer::MOUSE,
+				mods,
+			},
+			Some(hit),
+		);
+		send(app, up(), Some(hit));
+	};
+
+	press(&mut app, content, false);
+	assert_eq!(app.ui.focused(), None, "the default blurs on unfocusable content");
+	press(&mut app, content, true);
+	assert_eq!(app.ui.focused(), Some(input));
+	press(&mut app, button, true);
+	assert_eq!(app.ui.focused(), Some(input), "a focusable target does not take it either");
+	press(&mut app, button, false);
+	assert_eq!(app.ui.focused(), Some(button));
+}
+
+#[test]
 fn tab_moves_focus_in_tree_order() {
 	let mut app = app();
 	let body = app.ui.body();

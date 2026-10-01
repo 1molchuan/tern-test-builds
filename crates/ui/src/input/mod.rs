@@ -640,6 +640,8 @@ pub struct Event {
 	pub time:         f64,
 	stopped:          bool,
 	prevented:        bool,
+	/// [`Event::keep_focus`] was called.
+	focus_kept:       bool,
 	/// The drop operation: the answer (`DragOver`), the accepted operation
 	/// (`Drop`) or the performed one (`DragEnd`).
 	drop_op:          Option<DropOp>,
@@ -683,6 +685,7 @@ impl Event {
 			time: 0.0,
 			stopped: false,
 			prevented: false,
+			focus_kept: false,
 			drop_op: None,
 			answered: None,
 		}
@@ -722,6 +725,16 @@ impl Event {
 	/// Suppresses the default action (DOM `preventDefault`).
 	pub const fn prevent(&mut self) {
 		self.prevented = true;
+	}
+
+	/// Keeps focus where it is through a primary `PointerDown`'s default
+	/// action, which would otherwise move it to the nearest focusable
+	/// ancestor of the target (or blur): the press still places a caret or
+	/// starts a document selection, unlike [`Event::prevent`]. For content
+	/// whose keys belong to an element a handler focused (a terminal's
+	/// surfaces, whose keys go to its program). Ignored on other events.
+	pub const fn keep_focus(&mut self) {
+		self.focus_kept = true;
 	}
 
 	/// Whether [`Event::stop`] was called.

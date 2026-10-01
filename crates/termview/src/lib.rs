@@ -2321,9 +2321,12 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		grid.motion.clear();
 		grid.glide = None;
 		// Surface content keeps the press (its actions, text selection);
-		// keys still go to the program.
+		// keys still go to the program, so the press's default action must
+		// not move focus off the grid (it would blur: surface content has
+		// no text field of its own).
 		if grid.on_surface(ui, ev.target) {
 			grid.focus(ui);
+			ev.keep_focus();
 			if let Some(term) = term {
 				term.screen_mut().clear_selection();
 				grid.draw(ui, term);

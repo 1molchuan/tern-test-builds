@@ -159,7 +159,7 @@ pub(super) fn down<A: 'static>(
 		press.claimed = true;
 	}
 	if primary && !down.is_prevented() && doc.contains(target) {
-		ran |= default_down(doc, target, &p);
+		ran |= default_down(doc, &down, &p);
 	}
 	if !touch {
 		update_cursor(doc, p.pos);
@@ -167,19 +167,19 @@ pub(super) fn down<A: 'static>(
 	ran
 }
 
-/// Default actions of a primary press: focus the nearest focusable ancestor
-/// (or blur), then place the caret in a focused field or start a document
-/// selection (or clear it).
-fn default_down(doc: &mut Document, target: NodeId, p: &PointerInput) -> bool {
+/// Default actions of primary press `down`: focus the nearest focusable
+/// ancestor (or blur) unless a handler kept focus ([`Event::keep_focus`]),
+/// then place the caret in a focused field or start a document selection (or
+/// clear it).
+fn default_down(doc: &mut Document, down: &Event, p: &PointerInput) -> bool {
+	let target = down.target;
 	let focus_target = doc
 		.inclusive_ancestors(target)
-		.find(|&n| focus::focusable(doc, n));
-	match focus_target {
+		.find(|&n| focus::focusable(doc, n))
+		.filter(|_| !down.focus_kept);
+	if !down.focus_kept {
 		// Mouse focus shows a ring only on text fields until a key goes down.
-		Some(node) => {
-			focus::set_focus(doc, Some(node), focus::FocusType::Mouse);
-		},
-		None => focus::set_focus(doc, None, focus::FocusType::Mouse),
+		focus::set_focus(doc, focus_target, focus::FocusType::Mouse);
 	}
 	let drag = if field::is_field(doc, target) && doc.focused() == Some(target) {
 		select::set_selection(doc, None);
