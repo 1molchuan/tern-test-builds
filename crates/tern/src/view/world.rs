@@ -621,31 +621,162 @@ fn words<'a>(a: &'a Args<'_>) -> Vec<&'a str> {
 	a.args.iter().map(|t| t.text.as_str()).collect()
 }
 
-/// Usage of Tern's own arguments.
-const USAGE: &str =
-	"tern [DIR] [--dir DIR]: open a terminal in DIR (default: the current directory)\n\nworld \
-	 commands: ready, git-read, link-read, run \"<command>\" ({fixtures}: the file fixtures' directory), completing, split right|down, close, zoom, equalize, focus \
-	 left|right|up|down|next|prev, resize left|right|up|down, tab new|next|prev|close|<n>, rename \
-	 \"<name>\", palette [\"<query>\"], find \"<query>\", context pane|tab, font <px>, \
-	 decorations client|server, \
-	 layout rail|float|tiles|studio, alert bell|done|exited|waiting …, inbox \
-	 [go|clear|close], melt [progress], peek [strip|mission|close], theme [dark|light] \"<name>\", \
-	 themes [\"<name>\"], scroll <lines>, copy, session new|switch|rename|close [\"<name>\"], \
-	 sessions [\"<query>\"], block shell|agent, agent-command \"<command>\", surface-play \
-	 \"<file.jsonl>\" [from <frame>] [until <frame>], feed \"<file>\", remote \
-	 loopback|state|identity|add|stage|peers|popover|hosts|switch|disconnect …, prefs \
-	 [<page>|search \"<query>\"|preview \"<theme>\"|known-hosts \"<file>\"|close], browser \
-	 open [\"<address>\"]|address, file \
-	 open|mode|goto|select|zoom|find|save|disk|delete-on-disk|fixture|scratch|menu|choose|wait …, \
-	 account signed-out|waiting|waitlisted [\"<username>\"]|failed \"<message>\"|signed-in \
-	 [\"<username>\"] [picture \"<file>\"], update idle|checking|downloading <percent>|ready|installed|failed \
-	 \"<message>\"|unsupported \"<message>\"\n\nTERN_AUTH_URL=ORIGIN: sign in to the Stencil \
-	 account the closed beta requires at ORIGIN (default https://auth.stencil.so)\n\
-	 TERN_BUILD_URL=ORIGIN: take updates from the build service at ORIGIN (default \
-	 https://build.stencil.so)\n\ntern daemon \
-	 [--socket PATH]: the session daemon (windows start it)\n\ntern \
-	 ls|inspect|new|split|run|move|pip|dock|rename|focus|close|kill|wait|keep-open|send|capture|process|events \
-	 …: script sessions through the daemon, every window following live (tern ls --help)";
+/// What `tern help` says: the window, the daemon's commands `main.rs` runs
+/// before the runtime, the environment, and (`tern help dev`) the world
+/// commands above.
+const HELP: stencil_window::Help = stencil_window::Help {
+	about:       "a multiplexing terminal",
+	commands:    &[
+		(
+			"tern [DIR]",
+			"open a window, its terminal in DIR (default: the current directory; also --dir DIR)",
+		),
+		("tern FILE[:LINE[:COL]]", "open a window in FILE's directory, FILE in a tab"),
+		(
+			"tern open [--split right|down|--tab|--preview] [--wait] PATH[:LINE[:COL]]...",
+			"show files in file blocks beside the block it runs in, starting Tern when none runs; \
+			 --wait returns once they close, so EDITOR='tern open --wait' works",
+		),
+		(
+			"tern ls|inspect|new|split|run|move|pip|dock|rename|focus|close|kill|wait|keep-open|send|\
+			 capture|process|events|browser ...",
+			"script sessions from the command line, every window following live (`tern ls --help` \
+			 details each)",
+		),
+		("tern whoami [--json]", "the identity chain of the pane it runs in"),
+		(
+			"tern daemon [--socket PATH]",
+			"the session daemon keeping panes' programs alive between windows (windows start it)",
+		),
+		(
+			"tern remote serve|install|login|trust|hosts|discover ...",
+			"remoting: the network service in front of session daemons, and its tools",
+		),
+		(
+			"tern web serve [--listen ADDR:PORT] [--token FILE] [--assets DIR] [--allow-origin \
+			 ORIGIN]... [--access FILE]",
+			"serve the web client and the daemon to browsers",
+		),
+	],
+	environment: &[
+		("TERN_CONFIG_DIR=DIR", "where settings.json and the rest of Tern's state live"),
+		("TERN_DAEMON_SOCKET=PATH", "the session daemon's socket"),
+		(
+			"TERN_AUTH_URL=ORIGIN",
+			"sign in to the Stencil account the closed beta requires at ORIGIN (default \
+			 https://auth.stencil.so)",
+		),
+		(
+			"TERN_BUILD_URL=ORIGIN",
+			"take updates from the build service at ORIGIN (default https://build.stencil.so)",
+		),
+	],
+	world:       &[
+		("ready", "wait until every visible pane shows its shell prompt"),
+		("git-read", "wait until the focused pane's directory has been read for its git part"),
+		("link-read", "wait until the path under the pointer has been checked for existence"),
+		(
+			"run \"<command>\"",
+			"type a command line and Enter into the focused pane and let it print ({fixtures}: the \
+			 file fixtures' directory)",
+		),
+		("expect \"<text>\"", "wait until the focused pane shows text on one row"),
+		("completing", "wait until the completion popover is open"),
+		("split right|down", "split the focused pane"),
+		("close", "close the focused pane"),
+		("zoom", "zoom the focused pane"),
+		("equalize", "even out the split"),
+		("focus left|right|up|down|next|prev", "move the focus"),
+		("resize left|right|up|down", "resize the focused pane"),
+		("tab new|next|prev|close|<n>", "open, switch to or close a tab"),
+		("rename \"<name>\"", "rename the active tab"),
+		("palette [\"<query>\"]", "open the command palette"),
+		("find \"<query>\"", "find in the focused pane's scrollback"),
+		("context pane|tab", "open the pane or tab popover menu"),
+		("font <px>", "set the font size"),
+		(
+			"decorations client|server",
+			"show or hide the window controls Tern draws in place of a system title bar",
+		),
+		("layout rail|float|tiles|studio", "switch the window layout"),
+		(
+			"alert bell|done|exited|waiting ...",
+			"a needs-attention entry on the focused pane (`alert` alone: its arguments)",
+		),
+		("inbox [go|clear|close]", "open the inbox, go to its selected entry, clear it or close it"),
+		("peek [strip|mission|close]", "tab peek, Mission Control at rest, or back to the terminal"),
+		("melt [<progress>]", "close the current session, playing progress (0–1) of the melt"),
+		("theme [dark|light] \"<name>\"", "keep the named omp theme for its appearance (or the one given)"),
+		("themes [\"<name>\"]", "open the theme picker, arrowed to the theme"),
+		("scroll <lines>", "scroll the focused pane back (negative: towards the live end)"),
+		("copy", "copy the focused pane's selection"),
+		("tabs horizontal|vertical|toggle", "the tab orientation"),
+		("filter \"<query>\"", "type into the vertical tab list's filter"),
+		("status-bar [on|off]", "show the status line (default: toggle)"),
+		("pane-headers never|split|always", "when panes wear their headers"),
+		("style <layout>|glass|clear|solid|islands|compact", "keep that interface style option"),
+		("interface-style", "open Change interface style"),
+		("picker up|down [n]|enter|split|esc", "arrow, choose (⌘↵: split) or cancel the open picker"),
+		("goto [\"<path/query>\"]", "open Go to directory"),
+		("insert-path [\"<path/query>\"]", "open Insert path"),
+		("running \"<command line>\"", "the focused pane reports that command as running"),
+		(
+			"drag-pane <n> [<m> left|right|up|down|centre]",
+			"pick up pane n and hover it over pane m's drop zone",
+		),
+		("move-pane left|right|up|down|tab <n>|new-tab", "move the focused pane"),
+		("tidy", "Tidy tab title"),
+		("previous-tab", "Show previous tab"),
+		("session new|switch|rename|close [\"<name>\"]", "create, switch to, rename or close a session"),
+		("sessions [\"<query>\"]", "open the session switcher"),
+		("block shell|agent", "a shell or agent block beside the focused pane"),
+		("agent-command \"<command>\"", "what agent blocks run"),
+		(
+			"surface-play \"<file.jsonl>\" [from <frame>] [until <frame>]",
+			"replay a surface protocol recording into the focused pane",
+		),
+		(
+			"feed \"<file>\"",
+			"print a file's text into the focused pane as if its program wrote it (\\e: ESC, \\a: BEL)",
+		),
+		(
+			"remote loopback|state|identity|add|stage|peers|popover|hosts|switch|disconnect|rtt|hold|\
+			 release|peer-join|peer-leave ...",
+			"remote hosts, played by an in-process daemon",
+		),
+		(
+			"prefs [<page>|search \"<query>\"|preview \"<theme>\"|known-hosts \"<file>\"|close]",
+			"the preferences page",
+		),
+		(
+			"browser open [\"<address>\"]|address",
+			"browser blocks (their pages' reports are the scenario's `webview`)",
+		),
+		(
+			"pip float|new|corner|fling|drag|release|focus|dock|stash|unstash|stash-all|expand|\
+			 resize|fan|see|menu ...",
+			"pictures in picture (`pip` alone: their arguments)",
+		),
+		(
+			"files show|hide|toggle|focus|fixture|root|follow|expand|collapse|select|cursor|filter|\
+			 touch|rm|storm|hold|release|poll|watch|width|reveal|wait ...",
+			"the Files pane",
+		),
+		(
+			"file open|mode|goto|select|zoom|find|save|disk|delete-on-disk|fixture|scratch|menu|\
+			 choose|wait ...",
+			"file blocks",
+		),
+		(
+			"account signed-out|waiting|waitlisted|failed|signed-in ...",
+			"the closed-beta gate in that state",
+		),
+		(
+			"update idle|checking|downloading <percent>|ready|installed|failed|unsupported ...",
+			"the auto update in that status",
+		),
+	],
+};
 
 /// Opens Tern with one tab in `--dir DIR` or the first positional.
 ///
@@ -659,7 +790,7 @@ const USAGE: &str =
 	icon = "assets/icon/tern",
 	world = World,
 	window = super::window::options,
-	usage = USAGE,
+	help = HELP,
 	value_flags = ["--dir"],
 	default_shots = ["single", "split", "palette", "find", "tabs"],
 	appearances = [false, true],
