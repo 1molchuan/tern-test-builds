@@ -1194,3 +1194,23 @@ fn a_slot_moved_inside_its_plane_lays_out_the_slot_alone() {
 	});
 	assert!(laid_out.contains(&nodes[0]), "{laid_out:?}");
 }
+
+#[test]
+fn flex_column_sizes_items_at_their_max_width() {
+	// The column's content height measures the item at its used width (300px
+	// clamped to 200px: the boxes wrap to two rows), margins included; measured
+	// at 300px it would be one row short and the item would shrink to fit.
+	let mut d = doc(
+		".col{display:flex;flex-direction:column;width:300px}.item{display:flex;flex-wrap:wrap;\
+		 width:100%;max-width:200px;min-height:0;margin-bottom:10px}.box{width:120px;height:20px;\
+		 flex:none}",
+	);
+	let body = d.body();
+	let col = el(&mut d, body, Tag::Div, "col");
+	let item = el(&mut d, col, Tag::Div, "item");
+	el(&mut d, item, Tag::Div, "box");
+	el(&mut d, item, Tag::Div, "box");
+	d.flush();
+	assert_eq!(rect(&d, item)[2..], [200.0, 40.0]);
+	assert_eq!(rect(&d, col)[3], 50.0);
+}

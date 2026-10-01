@@ -561,5 +561,9 @@ strip = "none"
 
 # merman-render 0.8.0-alpha.6 with `// stencil patch:` fixes that match the web
 # prototype's mermaid 11.16 (PLAN.md, diagram section). Drop once upstream ships them.
+# taffy 0.14.0 with `// stencil patch:` fixes to the flex container's intrinsic
+# main size (an item's cross size clamped by its min/max, its margins kept next
+# to its flex basis). Drop once upstream ships them.
 [patch.crates-io]
 merman-render = { path = "vendor/merman-render" }
+taffy = { path = "vendor/taffy" }
