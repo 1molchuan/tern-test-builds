@@ -153,6 +153,8 @@ pub enum Command {
 	ReloadConfig,
 	/// Quit Tern.
 	Quit,
+	/// Quit and start Tern again; panes keep running in the session daemon.
+	RestartTern,
 	/// Open (or close) the needs-attention inbox.
 	Inbox,
 	/// Clear every needs-attention entry.
@@ -281,7 +283,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 140] = [
+	pub const ALL: [Self; 141] = [
 		Self::NewTab,
 		Self::SwitchSession,
 		Self::NewSession,
@@ -361,6 +363,7 @@ impl Command {
 		Self::ClosePane,
 		Self::CloseTab,
 		Self::Quit,
+		Self::RestartTern,
 		Self::Inbox,
 		Self::ClearInbox,
 		Self::ShowPreviousTab,
@@ -498,6 +501,7 @@ impl Command {
 			Self::OpenConfig => "Open settings.json",
 			Self::ReloadConfig => "Reload settings",
 			Self::Quit => "Quit Tern",
+			Self::RestartTern => "Restart Tern",
 			Self::Inbox => "Show needs-attention inbox",
 			Self::ClearInbox => "Clear needs-attention inbox",
 			Self::Peek => "Peek at tabs",
@@ -643,6 +647,7 @@ impl Command {
 			Self::OpenConfig => "open_config",
 			Self::ReloadConfig => "reload_config",
 			Self::Quit => "quit",
+			Self::RestartTern => "restart_tern",
 			Self::Inbox => "inbox",
 			Self::ClearInbox => "clear_inbox",
 			Self::Peek => "peek",
@@ -769,6 +774,7 @@ impl Command {
 			Self::SplitRight | Self::Equalize => Icon::Split,
 			Self::SplitDown => Icon::SplitDown,
 			Self::ClosePane | Self::CloseTab | Self::Quit => Icon::X,
+			Self::RestartTern => Icon::Repeat,
 			Self::Inbox => Icon::Bell,
 			Self::ClearInbox => Icon::Check,
 			Self::Peek => Icon::Peek,
@@ -886,9 +892,9 @@ impl Command {
 			Self::CheckForUpdates => super::update::applies(app),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::RestartToUpdate => super::update::pending(app).is_some(),
-			// The web client and iOS don't update themselves.
+			// The web client and iOS don't update or restart themselves.
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-			Self::CheckForUpdates | Self::RestartToUpdate => false,
+			Self::CheckForUpdates | Self::RestartToUpdate | Self::RestartTern => false,
 			#[cfg(not(target_arch = "wasm32"))]
 			Self::RestartSessionDaemon => super::daemon::outdated(app),
 			#[cfg(target_arch = "wasm32")]
@@ -1278,13 +1284,13 @@ impl Command {
 				super::daemon::restart(app);
 				return;
 			},
-			Self::CheckForUpdates | Self::RestartToUpdate => {
+			Self::CheckForUpdates | Self::RestartToUpdate | Self::RestartTern => {
 				palette::close(app);
 				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-				if self == Self::RestartToUpdate {
-					super::update::restart(app);
-				} else {
-					super::update::check(app);
+				match self {
+					Self::RestartToUpdate => super::update::restart(app),
+					Self::RestartTern => super::update::relaunch(app),
+					_ => super::update::check(app),
 				}
 			},
 		}

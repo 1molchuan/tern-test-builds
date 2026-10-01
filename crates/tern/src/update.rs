@@ -1111,17 +1111,37 @@ fn install_ready(install: &Install, store: &Store) -> Result<Option<Release>, St
 	Ok(Some(release))
 }
 
-/// Starts the installed Tern again, detached from this process (which then
-/// quits): its window attaches to the session daemon and shows what it
-/// keeps.
+/// Why a quitting window starts Tern again ([`relaunch`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relaunch {
+	/// The palette's Restart Tern: the same build, or one installed on the
+	/// way out.
+	Restart,
+	/// Restart to Update: the new Tern knows it ([`restarted`]).
+	Update,
+}
+
+/// Starts Tern again, detached from this process (which then quits): its
+/// window attaches to the session daemon and shows what it keeps. A
+/// packaged Tern starts from where it is installed (the path an update
+/// takes), a development build from its own executable.
 ///
 /// # Errors
-/// This Tern doesn't update itself, or the process could not start.
-pub fn relaunch() -> Result<(), String> {
-	let install = INSTALLATION.as_ref().map_err(Clone::clone)?;
-	let mut command = Command::new(&install.exe);
+/// An update relaunch of a Tern that doesn't update itself, or the process
+/// could not start.
+pub fn relaunch(why: Relaunch) -> Result<(), String> {
+	let exe = match (&*INSTALLATION, why) {
+		(Ok(install), _) => install.exe.clone(),
+		(Err(reason), Relaunch::Update) => return Err(reason.clone()),
+		(Err(_), Relaunch::Restart) => {
+			std::env::current_exe().map_err(|e| format!("Tern can't find itself: {e}"))?
+		},
+	};
+	let mut command = Command::new(exe);
+	if why == Relaunch::Update {
+		command.env(RESTARTED_ENV, "1");
+	}
 	command
-		.env(RESTARTED_ENV, "1")
 		.stdin(Stdio::null())
 		.stdout(Stdio::null())
 		.stderr(Stdio::null());

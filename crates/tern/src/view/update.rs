@@ -32,7 +32,7 @@ use stencil_ui::{Component, NodeId, ui};
 use stencil_window::{CommandError, Settle, Wake};
 
 use super::{Tern, inbox};
-use crate::update::{self, Release, Status, Updater};
+use crate::update::{self, Relaunch, Release, Status, Updater};
 
 /// The window's side of the updater.
 #[derive(Debug, Default)]
@@ -46,9 +46,9 @@ pub struct View {
 	asked:     bool,
 	/// The release the "Update ready" toast announced.
 	announced: Option<String>,
-	/// Restart to Update installed the build: the quit starts it
-	/// ([`quitting`]).
-	relaunch:  bool,
+	/// Restart Tern or Restart to Update (which installed the build): the
+	/// quit starts Tern again ([`quitting`]).
+	relaunch:  Option<Relaunch>,
 	/// Automatic checks as the updater was last told.
 	auto:      bool,
 	/// The chrome's Restart to update pills (tab bar, the vertical tab
@@ -220,20 +220,29 @@ pub fn restart(app: &mut Tern) {
 		);
 		return;
 	}
-	app.update.relaunch = true;
+	app.update.relaunch = Some(Relaunch::Update);
+	app.quit = true;
+	app.render();
+}
+
+/// Restart Tern: quits this window (unsaved text journaled, programs left
+/// running in the session daemon) and starts Tern again, which reattaches
+/// to them.
+pub fn relaunch(app: &mut Tern) {
+	app.update.relaunch = Some(Relaunch::Restart);
 	app.quit = true;
 	app.render();
 }
 
 /// The window quits, its unsaved text journaled: a build downloaded
-/// meanwhile installs, and after Restart to Update the installed Tern
-/// starts (only now, so it finds everything this window kept).
+/// meanwhile installs, and after Restart Tern or Restart to Update Tern
+/// starts again (only now, so it finds everything this window kept).
 pub fn quitting(app: &Tern) {
 	if let Err(message) = update::install() {
 		eprintln!("tern: cannot install the update: {message}");
 	}
-	if app.update.relaunch
-		&& let Err(message) = update::relaunch()
+	if let Some(why) = app.update.relaunch
+		&& let Err(message) = update::relaunch(why)
 	{
 		eprintln!("tern: {message}");
 	}
