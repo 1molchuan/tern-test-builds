@@ -188,10 +188,12 @@ impl Mini {
 	}
 
 	/// The runs of lines `first .. first + count`, reading the scrollback
-	/// through the display offset one screenful at a time.
+	/// through the display offset one screenful at a time; lines past the
+	/// screen's last row are not returned.
 	fn extract(&mut self, first: usize, count: usize) -> Vec<Vec<Run>> {
 		let history = self.screen.history_len();
 		let rows = usize::from(self.screen.rows());
+		let count = count.min((history + rows).saturating_sub(first));
 		let mut out = Vec::with_capacity(count);
 		let mut line = first;
 		while out.len() < count {
@@ -242,6 +244,9 @@ impl Mini {
 			reason = "non-negative pixel offsets"
 		)]
 		let (line, col) = ((y / m.h) as usize, (x / m.w) as u16);
+		if line >= self.lines() {
+			return None;
+		}
 		let runs = self.extract(line, 1).pop()?;
 		let run = runs
 			.iter()
@@ -249,5 +254,25 @@ impl Mini {
 		(run.link != 0)
 			.then(|| self.screen.hyperlink(run.link).map(str::to_owned))
 			.flatten()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A click below the output (the element can be taller than its lines)
+	/// finds no link instead of spinning in `extract`; one on the link row
+	/// still finds it.
+	#[test]
+	fn link_at_past_output() {
+		let mut ui = Ui::<()>::new();
+		let body = ui.document().body();
+		let mut mini = Mini::mount(&mut ui, body);
+		mini.set_cell(&mut ui, 12, 10.0, 20.0);
+		mini.feed(b"\x1b]8;;https://stencil.so\x1b\\link\x1b]8;;\x1b\\\r\n");
+		assert_eq!(mini.link_at(5.0, 5.0).as_deref(), Some("https://stencil.so"));
+		assert_eq!(mini.link_at(5.0, 20.0 * 30.0), None);
+		assert!(mini.extract(1_000, 5).is_empty());
 	}
 }
