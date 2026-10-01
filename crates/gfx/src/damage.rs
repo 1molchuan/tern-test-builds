@@ -270,10 +270,14 @@ pub fn composite_params(layer: &Layer) -> u64 {
 #[derive(Debug, Default)]
 pub struct SceneHashes {
 	/// Per command: the command's own content (drawing commands and clips).
-	pub cmd:   Vec<u64>,
+	pub cmd:            Vec<u64>,
 	/// Per `PushLayer` command: its subtree's raster content (raster
 	/// parameters plus every command inside, nested layers included).
-	pub layer: Vec<u64>,
+	pub layer:          Vec<u64>,
+	/// Per `PushLayer`: cursor immediately after its matching pop, or EOF.
+	pub end:            Vec<usize>,
+	/// Per `PushLayer`: a descendant (not the layer itself) has a backdrop.
+	pub backdrop_below: Vec<bool>,
 }
 
 impl SceneHashes {
@@ -284,21 +288,31 @@ impl SceneHashes {
 		self.cmd.resize(n, 0);
 		self.layer.clear();
 		self.layer.resize(n, 0);
-		// Open layers: (push index, subtree hasher).
-		let mut open: Vec<(usize, FxHasher)> = Vec::new();
+		self.end.clear();
+		self.end.resize(n, n);
+		self.backdrop_below.clear();
+		self.backdrop_below.resize(n, false);
+		// Number of backdrop layers seen so far. Comparing at push/pop
+		// marks descendants without walking every open ancestor.
+		let mut backdrops = 0usize;
+		// Open layers: (push index, subtree hasher, backdrop count at push).
+		let mut open: Vec<(usize, FxHasher, usize)> = Vec::new();
 		let mut top = FxHasher::default();
 		for (i, cmd) in scene.cmds.iter().enumerate() {
 			let own = match cmd {
 				Cmd::PushLayer(layer) => {
 					let mut h = FxHasher::default();
 					raster_params(layer, &mut h);
-					open.push((i, h));
+					backdrops += usize::from(!layer.backdrop.is_empty());
+					open.push((i, h, backdrops));
 					continue;
 				},
 				Cmd::PopLayer => {
-					let Some((at, h)) = open.pop() else {
+					let Some((at, h, before)) = open.pop() else {
 						continue;
 					};
+					self.end[at] = i + 1;
+					self.backdrop_below[at] = backdrops != before;
 					let content = h.finish();
 					self.layer[at] = content;
 					let Cmd::PushLayer(layer) = &scene.cmds[at] else {
@@ -313,7 +327,8 @@ impl SceneHashes {
 			h.write_u64(own);
 		}
 		// Unbalanced pushes: close them like the planner does (at the end).
-		while let Some((at, h)) = open.pop() {
+		while let Some((at, h, before)) = open.pop() {
+			self.backdrop_below[at] = backdrops != before;
 			self.layer[at] = h.finish();
 		}
 	}
@@ -550,6 +565,36 @@ mod tests {
 		normalize(&mut rects);
 		rects.sort_unstable();
 		assert_eq!(rects, vec![[TILE, 0, 2 * TILE, 2 * TILE], [3 * TILE, 2 * TILE, TILE, TILE - 10]]);
+	}
+
+	#[test]
+	fn layer_index_tracks_nested_backdrops_and_unclosed_layers() {
+		let plain = Layer::new(Rect::new(0.0, 0.0, 10.0, 10.0));
+		let mut glass = plain.clone();
+		glass.backdrop.push(Filter::Blur(2.0));
+		let mut scene = Scene::new();
+		scene.pop_layer(); // An unmatched pop does not open a subtree.
+		scene.push_layer(plain.clone()); // 1: contains glass at 3.
+		scene.push_layer(plain.clone()); // 2: contains glass at 3.
+		scene.push_layer(glass.clone()); // 3: own backdrop is not a descendant.
+		scene.pop_layer(); // 4
+		scene.pop_layer(); // 5
+		scene.push_layer(plain.clone()); // 6: sibling glass must not leak in.
+		scene.pop_layer(); // 7
+		scene.pop_layer(); // 8
+		scene.push_layer(plain); // 9: unclosed ancestors still see descendants.
+		scene.push_layer(glass); // 10
+		let mut hashes = SceneHashes::default();
+		hashes.compute(&scene);
+		for (at, end, backdrop) in
+			[(1, 9, true), (2, 6, true), (3, 5, false), (6, 8, false), (9, 11, true), (10, 11, false)]
+		{
+			assert_eq!(hashes.end[at], end, "layer {at}");
+			assert_eq!(hashes.backdrop_below[at], backdrop, "layer {at}");
+		}
+		hashes.compute(&Scene::new());
+		assert!(hashes.end.is_empty());
+		assert!(hashes.backdrop_below.is_empty());
 	}
 
 	#[test]

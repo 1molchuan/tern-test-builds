@@ -538,26 +538,6 @@ fn project_bounds(m: &Mat4, r: &Rect) -> Option<Rect> {
 	out
 }
 
-/// Skips commands up to and including the `PopLayer` matching an already
-/// consumed `PushLayer`.
-fn skip_layer(scene: &Scene, cursor: &mut usize) {
-	let mut depth = 1usize;
-	while *cursor < scene.cmds.len() {
-		let cmd = &scene.cmds[*cursor];
-		*cursor += 1;
-		match cmd {
-			Cmd::PushLayer(_) => depth += 1,
-			Cmd::PopLayer => {
-				depth -= 1;
-				if depth == 0 {
-					return;
-				}
-			},
-			_ => {},
-		}
-	}
-}
-
 /// How far (logical px) `filters` can spread content.
 fn filter_margin(filters: &[Filter]) -> f32 {
 	filters
@@ -623,7 +603,6 @@ impl Renderer {
 		fill.v[0] = clear.clamp().premultiply().0;
 		self.clear_params = self.push_fparams(fill);
 		let mut surf = self.new_surf(root, [0.0, 0.0], [w, h], scale, c, 0);
-		self.mark_backdrop_below(scene);
 		self.hashes.compute(scene);
 		self.root_reads.clear();
 		self.read_mid.clear();
@@ -736,30 +715,6 @@ impl Renderer {
 			}
 		}
 		Some(draws)
-	}
-
-	/// Fills `backdrop_below`: which `PushLayer` commands contain a layer with
-	/// a backdrop filter.
-	fn mark_backdrop_below(&mut self, scene: &Scene) {
-		self.backdrop_below.clear();
-		self.backdrop_below.resize(scene.cmds.len(), false);
-		let mut open: Vec<usize> = Vec::new();
-		for (i, cmd) in scene.cmds.iter().enumerate() {
-			match cmd {
-				Cmd::PushLayer(layer) => {
-					if !layer.backdrop.is_empty() {
-						for &o in &open {
-							self.backdrop_below[o] = true;
-						}
-					}
-					open.push(i);
-				},
-				Cmd::PopLayer => {
-					open.pop();
-				},
-				_ => {},
-			}
-		}
 	}
 
 	fn new_surf(
@@ -1357,7 +1312,7 @@ impl Renderer {
 			content = content.intersect(&v.outset(margin));
 		}
 		if content.is_empty() || opacity <= 0.0 {
-			skip_layer(cx.scene, cursor);
+			*cursor = self.hashes.end[at];
 			return;
 		}
 		let area = content.outset(margin);
@@ -1391,7 +1346,7 @@ impl Renderer {
 		let frame = self.frame;
 		// A see-through layer's raster depends on its ancestors' content (the
 		// backdrops inside read it), so it is never cached.
-		let through = see_through(layer) && self.backdrop_below.get(at).copied().unwrap_or(false);
+		let through = see_through(layer) && self.hashes.backdrop_below[at];
 		let key = mix(self.hashes.layer[at], hash_of(&(scale, [fx, fy])));
 		let hit = !through
 			&& self.cache.get(&key).is_some_and(|e| {
@@ -1405,7 +1360,7 @@ impl Renderer {
 		let (out, rect, [uw, uh], child_items) = if let Some(e) = hit_entry {
 			e.used = frame;
 			let found = (Tex::Cache(key), e.rect, e.ext, e.items.clone());
-			skip_layer(cx.scene, cursor);
+			*cursor = self.hashes.end[at];
 			found
 		} else {
 			// A key already rendered or sampled this frame (the same content on

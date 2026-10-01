@@ -270,8 +270,6 @@ pub struct Renderer {
 	pub(crate) hold: u32,
 	/// Surfaces being planned, root first (backdrop see-through chain).
 	pub(crate) chain: Vec<crate::plan::ChainSurf>,
-	/// Per scene command: a `PushLayer` whose subtree has a backdrop filter.
-	pub(crate) backdrop_below: Vec<bool>,
 	globals_bytes: Vec<u8>,
 	prim_buf: Buf,
 	comp_buf: Buf,
@@ -768,7 +766,6 @@ impl Renderer {
 			ops: Vec::new(),
 			hold: 0,
 			chain: Vec::new(),
-			backdrop_below: Vec::new(),
 			globals_bytes: Vec::new(),
 			prim_buf,
 			comp_buf,
