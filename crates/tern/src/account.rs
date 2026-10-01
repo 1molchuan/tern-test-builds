@@ -124,6 +124,9 @@ pub struct Account {
 	/// Email address.
 	#[serde(default)]
 	pub email:    String,
+	/// The profile picture's absolute URL (`picture`), empty without one.
+	#[serde(default)]
+	pub picture:  String,
 }
 
 impl Account {
@@ -299,6 +302,7 @@ pub fn claims(id_token: &str) -> Result<Account, String> {
 		username: text("preferred_username"),
 		name: text("name"),
 		email: text("email"),
+		picture: text("picture"),
 	})
 }
 
@@ -1090,7 +1094,7 @@ mod tests {
 	#[test]
 	fn id_token_claims_decode_without_padding() {
 		let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-			br#"{"sub":"u_1","preferred_username":"ada","name":"Ada L\u00f6ve","email":"ada@x.io","email_verified":true}"#,
+			br#"{"sub":"u_1","preferred_username":"ada","name":"Ada L\u00f6ve","email":"ada@x.io","email_verified":true,"picture":"https://auth.stencil.so/avatars/u_1/9f86.png"}"#,
 		);
 		let account = claims(&format!("eyJhbGciOiJSUzI1NiJ9.{payload}.sig")).expect("claims");
 		assert_eq!(account, Account {
@@ -1098,6 +1102,7 @@ mod tests {
 			username: String::from("ada"),
 			name:     String::from("Ada Löve"),
 			email:    String::from("ada@x.io"),
+			picture:  String::from("https://auth.stencil.so/avatars/u_1/9f86.png"),
 		});
 		assert!(claims("not-a-jwt").is_err());
 		let no_sub = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"name":"x"}"#);
@@ -1124,5 +1129,14 @@ mod tests {
 		assert!(stored.is_stale(999_999));
 		Stored::delete(&secrets).expect("delete");
 		assert_eq!(Stored::load(&secrets).expect("load"), None);
+	}
+
+	#[test]
+	fn sessions_stored_before_pictures_still_load() {
+		let stored: Stored =
+			serde_json::from_str(r#"{"refresh_token":"rt","sub":"u","username":"ada","checked":7}"#)
+				.expect("an old blob loads");
+		assert_eq!(stored.account.username, "ada");
+		assert_eq!(stored.account.picture, "");
 	}
 }

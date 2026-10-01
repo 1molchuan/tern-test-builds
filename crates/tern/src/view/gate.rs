@@ -14,9 +14,11 @@
 //! again), waitlisted (who, "Join the waitlist", "Check again", "Use
 //! another account") and failed (the message, "Try again"). The account
 //! worker reports on its own thread; [`poll`] applies what it found. The
-//! palette's "Sign out of Stencil" ([`sign_out`]) shows the gate again.
+//! palette's "Sign out of Stencil" and the tab bar's account avatar
+//! (`view::hosts`, [`signed_in_as`]; its picture: [`picture`]) sign out
+//! ([`sign_out`]), which shows the gate again.
 
-use std::fmt;
+use std::{fmt, path::PathBuf};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use std::sync::{
 	Arc,
@@ -30,7 +32,7 @@ use stencil_ui::{Component, Event, Key, NodeId, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
-use super::{Tern, menus, palette};
+use super::{Tern, menus, palette, picture::Source};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use crate::account::{self, Check, Flow, SignIn, Stored, Worker};
 
@@ -86,6 +88,8 @@ pub struct Gate {
 	signed_in: bool,
 	/// Who (`@username`), when known: the signed-in or waitlisted account.
 	handle:    Option<String>,
+	/// That account's profile picture, when it has one.
+	picture:   Option<Source>,
 	/// The authorize URL of the sign-in being waited for.
 	url:       Option<String>,
 	/// The current sign-in's id (older sign-ins' results are ignored).
@@ -127,6 +131,35 @@ pub fn is_shown(app: &Tern) -> bool {
 /// Whether a gated window is signed in (the palette offers signing out).
 pub const fn signed_in(app: &Tern) -> bool {
 	app.gate.applies && app.gate.signed_in
+}
+
+/// Who a signed-in gated window is signed in as (`@username`, else the
+/// email or name, else "Stencil account"): the tab bar's own avatar.
+pub fn signed_in_as(app: &Tern) -> Option<&str> {
+	signed_in(app).then(|| app.gate.handle.as_deref().unwrap_or("Stencil account"))
+}
+
+/// The profile picture of the account a signed-in gated window is signed in
+/// as, when it has one: the tab bar's own avatar shows it.
+pub fn picture(app: &Tern) -> Option<&Source> {
+	app.gate.picture.as_ref().filter(|_| signed_in(app))
+}
+
+/// The picture of `account`, when it has one.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn picture_of(account: &account::Account) -> Option<Source> {
+	(!account.picture.is_empty()).then(|| Source::Url(account.picture.clone()))
+}
+
+/// The issuer host (`auth.stencil.so`) and the account's page there, which
+/// "Go to Stencil" opens.
+pub fn profile() -> (String, String) {
+	let origin = origin();
+	let host = origin
+		.split_once("://")
+		.map_or(origin.as_str(), |(_, rest)| rest)
+		.to_owned();
+	(host, format!("{origin}/settings"))
 }
 
 /// Shows the gate for the phase, rebuilding its card when what it shows
@@ -407,6 +440,7 @@ fn start(app: &mut Tern, prompt_login: bool) {
 	stop_waiting(app);
 	if prompt_login {
 		app.gate.handle = None;
+		app.gate.picture = None;
 	}
 	let Some(worker) = &app.gate.worker else {
 		app.gate.phase =
@@ -473,6 +507,7 @@ pub fn sign_out(app: &mut Tern) {
 	}
 	app.gate.signed_in = false;
 	app.gate.handle = None;
+	app.gate.picture = None;
 	app.gate.phase = Phase::SignedOut;
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Signed out of Stencil", "");
 	app.render();
@@ -493,6 +528,7 @@ pub fn launch(app: &mut Tern) {
 		Ok(None) => gate.phase = Phase::SignedOut,
 		Ok(Some(stored)) => {
 			gate.handle = stored.account.handle();
+			gate.picture = picture_of(&stored.account);
 			if stored.refresh_token.is_none() {
 				gate.phase = Phase::Waitlisted;
 			} else {
@@ -556,7 +592,10 @@ pub fn poll(app: &mut Tern) {
 			// A check only speaks for the session it checked: one signed
 			// out meanwhile stays so.
 			account::Event::Checked(check) if app.gate.signed_in => match check {
-				Check::Refreshed(account) => app.gate.handle = account.handle(),
+				Check::Refreshed(account) => {
+					app.gate.handle = account.handle();
+					app.gate.picture = picture_of(&account);
+				},
 				Check::Denied => {
 					app.gate.signed_in = false;
 					app.gate.phase = Phase::Waitlisted;
@@ -564,6 +603,7 @@ pub fn poll(app: &mut Tern) {
 				Check::SignedOut => {
 					app.gate.signed_in = false;
 					app.gate.handle = None;
+					app.gate.picture = None;
 					app.gate.phase = Phase::SignedOut;
 				},
 				Check::Unreachable(message) => {
@@ -588,6 +628,7 @@ fn finished(app: &mut Tern, outcome: SignIn) {
 		SignIn::SignedIn { account, saved } => {
 			app.gate.signed_in = true;
 			app.gate.handle = account.handle();
+			app.gate.picture = picture_of(&account);
 			let who = app.gate.handle.clone().unwrap_or_default();
 			stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Signed in to Stencil", &who);
 			if let Some(error) = saved {
@@ -638,21 +679,25 @@ pub enum Script {
 	Waitlisted(Option<String>),
 	/// `account failed "<message>"`.
 	Failed(String),
-	/// `account signed-in ["<username>"]`: the gate goes; the palette
-	/// offers signing out.
-	SignedIn(Option<String>),
+	/// `account signed-in ["<username>"] [picture "<file>"]`: the gate goes;
+	/// the palette offers signing out and the avatar shows the picture.
+	SignedIn {
+		/// Who (`ada` when not given).
+		name:    Option<String>,
+		/// The account's picture: a local image.
+		picture: Option<PathBuf>,
+	},
 }
 
 impl Script {
 	/// Parses the words after `account`.
 	///
 	/// # Errors
-	/// An unknown state, or `failed` without a message.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let rest = words
-			.get(1..)
-			.map(|w| w.join(" "))
-			.filter(|w| !w.trim().is_empty());
+	/// An unknown state, `failed` without a message or `picture` without a
+	/// file.
+	pub fn parse(words: &[&str], resolve: impl Fn(&str) -> PathBuf) -> Result<Self, String> {
+		let joined = |w: &[&str]| Some(w.join(" ")).filter(|w| !w.trim().is_empty());
+		let rest = words.get(1..).and_then(joined);
 		match words.first().copied() {
 			Some("signed-out") => Ok(Self::SignedOut),
 			Some("waiting") => Ok(Self::Waiting),
@@ -660,10 +705,20 @@ impl Script {
 			Some("failed") => rest
 				.map(Self::Failed)
 				.ok_or_else(|| String::from("account failed takes a message")),
-			Some("signed-in") => Ok(Self::SignedIn(rest)),
+			Some("signed-in") => {
+				let words = &words[1..];
+				let (name, picture) = match words.iter().position(|&w| w == "picture") {
+					Some(at) => match words.get(at + 1..) {
+						Some([file]) => (&words[..at], Some(resolve(file))),
+						_ => return Err(String::from("account signed-in … picture takes a file")),
+					},
+					None => (words, None),
+				};
+				Ok(Self::SignedIn { name: joined(name), picture })
+			},
 			_ => Err(String::from(
 				"account takes signed-out, waiting, waitlisted [\"<username>\"], failed \"<message>\" \
-				 or signed-in [\"<username>\"]",
+				 or signed-in [\"<username>\"] [picture \"<file>\"]",
 			)),
 		}
 	}
@@ -686,6 +741,7 @@ impl Script {
 			Self::SignedOut => {
 				gate.signed_in = false;
 				gate.handle = None;
+				gate.picture = None;
 				gate.phase = Phase::SignedOut;
 			},
 			Self::Waiting => {
@@ -697,15 +753,17 @@ impl Script {
 			Self::Waitlisted(name) => {
 				gate.signed_in = false;
 				gate.handle = handle(name);
+				gate.picture = None;
 				gate.phase = Phase::Waitlisted;
 			},
 			Self::Failed(message) => {
 				gate.signed_in = false;
 				gate.phase = Phase::Failed(message.clone());
 			},
-			Self::SignedIn(name) => {
+			Self::SignedIn { name, picture } => {
 				gate.signed_in = true;
 				gate.handle = handle(name).or_else(|| Some(String::from("@ada")));
+				gate.picture = picture.clone().map(Source::File);
 				gate.phase = Phase::Off;
 			},
 		}
@@ -722,8 +780,16 @@ impl fmt::Display for Script {
 			Self::Waitlisted(None) => write!(f, "account waitlisted"),
 			Self::Waitlisted(Some(name)) => write!(f, "account waitlisted {name:?}"),
 			Self::Failed(message) => write!(f, "account failed {message:?}"),
-			Self::SignedIn(None) => write!(f, "account signed-in"),
-			Self::SignedIn(Some(name)) => write!(f, "account signed-in {name:?}"),
+			Self::SignedIn { name, picture } => {
+				write!(f, "account signed-in")?;
+				if let Some(name) = name {
+					write!(f, " {name:?}")?;
+				}
+				if let Some(picture) = picture {
+					write!(f, " picture {:?}", picture.display().to_string())?;
+				}
+				Ok(())
+			},
 		}
 	}
 }
