@@ -294,8 +294,9 @@ const ROW_TEXT: usize = 256;
 const ROW_SPANS: usize = 64;
 
 impl Row {
-	/// An empty row sized for typical code lines (see [`ROW_TEXT`]).
-	pub fn new() -> Self {
+	/// An empty row sized for typical code lines (see [`ROW_TEXT`]); unlike
+	/// `Row::default()`, refilling it rarely allocates.
+	pub fn sized() -> Self {
 		let mut spans = SmallVec::new();
 		spans.reserve_exact(ROW_SPANS);
 		Self { text: String::with_capacity(ROW_TEXT), spans, ..Self::default() }

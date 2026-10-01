@@ -1840,7 +1840,7 @@ impl CodeView {
 			let src = self.sources[i];
 			let slot = self.map.slot(row);
 			let mut r = if src == u32::MAX {
-				self.pool.pop().unwrap_or_default()
+				self.pool.pop().unwrap_or_else(Row::sized)
 			} else {
 				std::mem::take(&mut old[src as usize])
 			};
