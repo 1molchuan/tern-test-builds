@@ -291,7 +291,7 @@ mod tests {
 		model.iter_mut().for_each(|l| l.wrapped = true);
 		let mut w = Writer::default();
 		sb.save(&mut w);
-		let restored = Scrollback::restore(&mut Reader::new(&w.0)).expect("restores");
+		let mut restored = Scrollback::restore(&mut Reader::new(&w.0)).expect("restores");
 		assert_eq!(restored.take_all(), Vec::from(model.clone()));
 		assert_eq!(sb.take_all(), Vec::from(model));
 	}
