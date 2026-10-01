@@ -1327,12 +1327,7 @@ impl Daemon {
 			// daemon's own environment came from.
 			(String::from(super::open::WINDOW_SOCKET_ENV), String::new()),
 		];
-		if self.surfaces.lenses {
-			env.push((String::from(crate::settings::LENSES_ENV), String::from("1")));
-		}
-		if self.surfaces.complete {
-			env.push((String::from(crate::settings::COMPLETE_ENV), String::from("1")));
-		}
+		env.extend(crate::settings::pane_vars(self.surfaces.lenses, self.surfaces.complete));
 		let options = SpawnOptions {
 			program:           &program,
 			args:              &argv,

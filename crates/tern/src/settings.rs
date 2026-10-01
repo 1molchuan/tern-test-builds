@@ -34,6 +34,14 @@ pub const LENSES_ENV: &str = "TERN_LENSES";
 /// shell's Tab widget sends its candidates to Tern.
 pub const COMPLETE_ENV: &str = "TERN_COMPLETE";
 
+/// A new pane's [`LENSES_ENV`] and [`COMPLETE_ENV`]: `1` when on, empty when
+/// off, so a pane never inherits them from the Tern pane this process (a
+/// window, the daemon) was started in.
+pub fn pane_vars(lenses: bool, complete: bool) -> [(String, String); 2] {
+	let flag = |on: bool| String::from(if on { "1" } else { "" });
+	[(String::from(LENSES_ENV), flag(lenses)), (String::from(COMPLETE_ENV), flag(complete))]
+}
+
 /// The default grid font size (px).
 pub const DEFAULT_FONT: u16 = 13;
 

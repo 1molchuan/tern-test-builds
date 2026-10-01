@@ -948,12 +948,10 @@ impl Session {
 		};
 		let surfaces = self.surface_env;
 		let mut env = self.open_env(id);
-		if self.settings.command_lenses {
-			env.push((String::from(crate::settings::LENSES_ENV), String::from("1")));
-		}
-		if self.settings.native_completion {
-			env.push((String::from(crate::settings::COMPLETE_ENV), String::from("1")));
-		}
+		env.extend(crate::settings::pane_vars(
+			self.settings.command_lenses,
+			self.settings.native_completion,
+		));
 		let args: Vec<&str> = args.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
 			program,
