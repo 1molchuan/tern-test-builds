@@ -43,5 +43,5 @@ mod vector;
 
 pub use camera::STEPS as ZOOM_STEPS;
 pub use external::{ExternalView, file_url};
-pub use image::{ImageFacts, ImageView, Zoom, copy_color, copy_image};
+pub use image::{ImageFacts, ImageView, Zoom, copy_color, copy_diagram, copy_image};
 pub use link::Link;

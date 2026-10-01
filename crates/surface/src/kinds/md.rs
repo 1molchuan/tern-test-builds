@@ -164,14 +164,22 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// The markdown of the block (top-level chunk) of drawn `md` node `m` that
-/// element `el` is in; `None` when `el` is in none of them.
+/// element `el` is in, with the mermaid figure `el` is in; `None` when
+/// `el` is in none of them.
 pub fn block_of<A: 'static>(ui: &Ui<A>, m: &Mounted, el: NodeId) -> Option<MarkdownAt> {
+	let inside = |root: NodeId| ui.inclusive_ancestors(el).any(|n| n == root);
 	let chunk = m
 		.get::<MdState<A>>()?
 		.chunks
 		.iter()
-		.find(|c| ui.inclusive_ancestors(el).any(|n| n == c.view.root))?;
-	Some(MarkdownAt { markdown: chunk.src.trim_end().to_owned() })
+		.find(|c| inside(c.view.root))?;
+	let diagram = chunk
+		.view
+		.figures
+		.iter()
+		.find(|f| inside(f.el))
+		.map(|f| f.source.to_string());
+	Some(MarkdownAt { markdown: chunk.src.trim_end().to_owned(), diagram })
 }
 
 /// `prose` as spans: plain runs, and each occurrence of a mark's text as a

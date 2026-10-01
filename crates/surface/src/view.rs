@@ -305,6 +305,9 @@ pub struct MenuItem {
 pub struct MarkdownAt {
 	/// The block's markdown as written.
 	pub markdown: String,
+	/// The mermaid source of the diagram under the point, when it is over
+	/// one.
+	pub diagram:  Option<String>,
 }
 
 /// One rendered surface (see the module docs).
@@ -1116,8 +1119,8 @@ impl View {
 	}
 
 	/// The rendered markdown block (a top-level block of an `md` node) drawn
-	/// under viewport point `at`, for a context menu to copy; `None` over
-	/// anything else.
+	/// under viewport point `at`, with the diagram under it, for a context
+	/// menu to copy; `None` over anything else.
 	pub fn markdown_at<A: 'static>(&self, ui: &Ui<A>, at: [f32; 2]) -> Option<MarkdownAt> {
 		let hit = stencil_ui::paint::hit_test(ui.document(), at[0], at[1])?;
 		let st = self.st.borrow();

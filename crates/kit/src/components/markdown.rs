@@ -206,12 +206,23 @@ pub struct Sink<'m> {
 pub struct Built {
 	/// Top-level headings as `(slug, element)`.
 	pub headings: Vec<(String, NodeId)>,
-	/// The mermaid figures' diagrams, in source order.
-	pub figures:  Vec<DiagramHandle>,
+	/// The mermaid figures, in source order.
+	pub figures:  Vec<Figure>,
 	/// Images still waiting for the host.
 	pub images:   Images,
 	/// A mermaid fence the source leaves open was drawn as code.
 	pub held:     bool,
+}
+
+/// A drawn mermaid figure.
+#[derive(Clone, Debug)]
+pub struct Figure {
+	/// Its `figure.mfig`.
+	pub el:      NodeId,
+	/// Its diagram.
+	pub diagram: DiagramHandle,
+	/// The mermaid source it draws.
+	pub source:  Rc<str>,
 }
 
 /// One image element and what it shows.
@@ -418,8 +429,8 @@ pub struct MarkdownHandle<A: 'static> {
 	/// Top-level headings as `(slug, element)`; the element's `id` is
 	/// `h-{slug}` (the outline is the `h2` subset).
 	pub headings: Vec<(String, NodeId)>,
-	/// The mermaid figures' diagrams, in source order.
-	pub figures:  Vec<DiagramHandle>,
+	/// The mermaid figures, in source order.
+	pub figures:  Vec<Figure>,
 	/// Code highlights retained across source updates, in fence order.
 	highlights:   Vec<highlight::Fill>,
 	/// Images still waiting for the host.
@@ -984,6 +995,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let kind_name = mermaid_kind(source);
 		self.text(kind, &format!("mermaid · {kind_name}"));
 		self.el(head, Tag::Span, &["grow"]);
+		let source: Rc<str> = Rc::from(source);
 		if let Some(f) = self.hooks.on_open.clone() {
 			let open = Component::<A>::mount(
 				Button::default()
@@ -995,18 +1007,18 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				head,
 			);
 			self.ui.add_class(open.root, "mfig-open");
-			let source: Rc<str> = Rc::from(source);
+			let source = Rc::clone(&source);
 			self
 				.ui
 				.on(open.root, EventKind::Click, move |app: &mut A, _| f(app, index, &source, fig));
 		}
 		let body = self.el(fig, Tag::Div, &["mfig-body"]);
 		let diagram = DiagramView::default()
-			.source(source)
+			.source(&*source)
 			.fit(DiagramFit::Natural)
 			.label(format!("Mermaid {kind_name}"))
 			.attach(self.ui, body);
-		self.out.figures.push(diagram);
+		self.out.figures.push(Figure { el: fig, diagram, source });
 		fig
 	}
 

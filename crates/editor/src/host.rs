@@ -327,6 +327,9 @@ pub enum MenuContext {
 		/// A rendered Markdown block is under the pointer (Copy copies it
 		/// when nothing is selected).
 		block:     bool,
+		/// A rendered diagram is under the pointer (Copy Image, Copy Mermaid
+		/// Source).
+		diagram:   bool,
 	},
 	/// Bytes in the hex view.
 	Hex {
@@ -478,8 +481,11 @@ pub enum ContextCommand {
 	SelectAll,
 	/// Put the selection into the find bar's query.
 	FindSelection,
-	/// Copy the image.
+	/// Copy the image (in rendered Markdown: the diagram under the
+	/// pointer).
 	CopyImage,
+	/// Copy the mermaid source of the diagram under the pointer.
+	CopySource,
 	/// Copy the color under the pointer.
 	CopyColor,
 }
@@ -493,10 +499,15 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 	let mode = view.mode();
 	view.focus(ui);
 	match (mode, what) {
+		(Mode::Rendered, ContextCommand::CopyImage | ContextCommand::CopySource) => {
+			drop(doc);
+			crate::markdown::menu_diagram(app, id, what == ContextCommand::CopySource);
+		},
 		(_, ContextCommand::CopyImage) => {
 			drop(doc);
 			crate::media::copy_image(app, id);
 		},
+		(_, ContextCommand::CopySource) => {},
 		(_, ContextCommand::CopyColor) => {
 			drop(doc);
 			crate::media::copy_color(app, id);

@@ -1100,6 +1100,21 @@ pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
 	toast(app.ui(), "Copied image", &format!("{} × {}", bitmap.width, bitmap.height));
 }
 
+/// Copies mermaid diagram `source` as an image (Copy Image on a figure):
+/// through [`EditorHost::copy_image`], drawn for the document's theme at
+/// the device scale (at least 2×) over the theme's background.
+pub fn copy_diagram<A: EditorHost>(app: &mut A, id: u64, source: &str) {
+	let ui = app.ui();
+	let theme = stencil_kit::Theme::current(ui.document());
+	let Some(raster) = stencil_kit::diagram_raster(source, theme, ui.scale.max(2.0)) else {
+		return;
+	};
+	let pixels = raster.pixels.iter().map(|p| p.unpremultiply()).collect();
+	let bitmap = Bitmap { width: raster.width, height: raster.height, pixels };
+	app.copy_image(id, &bitmap);
+	toast(app.ui(), "Copied image", &format!("{} × {}", bitmap.width, bitmap.height));
+}
+
 /// Copies the color under the pointer as `#RRGGBBAA` (⇧⌘C, Copy color).
 pub fn copy_color<A: EditorHost>(app: &mut A, id: u64) {
 	let Some(Some(hex)) = with(app, id, |_, v| v.hovered_hex()) else {

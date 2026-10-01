@@ -182,6 +182,32 @@ thread_local! {
 	static DIAGRAMS: RefCell<DiagramCache> = RefCell::new(FxHashMap::default());
 	/// The raster worker of this (UI) thread.
 	static RASTERS: RefCell<Rasterizer> = RefCell::new(Rasterizer::new());
+	/// The page fonts for diagrams drawn on this thread ([`diagram_raster`]).
+	static FONTS: Fonts = Fonts::from_data(fonts::files().filter_map(Result::ok));
+}
+
+/// Largest copied raster, in pixels ([`diagram_raster`]).
+const COPY_PIXELS: f32 = 16e6;
+
+/// Mermaid `source` drawn for `theme` at `scale` device px per CSS px
+/// (capped at 16 Mpx) over the theme's page background, on this thread:
+/// a raster that stands on its own (Copy Image). `None` when the source
+/// does not render.
+pub fn diagram_raster(source: &str, theme: Theme, scale: f32) -> Option<stencil_diagram::Raster> {
+	let diagram = diagram(source, theme)?;
+	let cap = (COPY_PIXELS / (diagram.width * diagram.height).max(1.0)).sqrt();
+	let parsed = FONTS.with(|fonts| Parsed::new(&diagram, fonts).ok())?;
+	parsed
+		.rasterize_on(scale.min(cap), diagram_theme(theme).background())
+		.ok()
+}
+
+/// The diagram crate's name for `theme`.
+const fn diagram_theme(theme: Theme) -> stencil_diagram::Theme {
+	match theme {
+		Theme::Light => stencil_diagram::Theme::Light,
+		Theme::Dark => stencil_diagram::Theme::Dark,
+	}
 }
 
 /// A request for the worker.
@@ -501,11 +527,7 @@ fn diagram(source: &str, theme: Theme) -> Option<Arc<Diagram>> {
 
 /// Renders `source` with merman for `theme`.
 fn render(source: &str, theme: Theme) -> Option<Diagram> {
-	let theme = match theme {
-		Theme::Light => stencil_diagram::Theme::Light,
-		Theme::Dark => stencil_diagram::Theme::Dark,
-	};
-	stencil_diagram::render(source, theme).ok()
+	stencil_diagram::render(source, diagram_theme(theme)).ok()
 }
 
 /// Pixel extent of `len` CSS px at `scale` (as [`Parsed::rasterize`] sizes

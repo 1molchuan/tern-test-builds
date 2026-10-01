@@ -10,7 +10,7 @@
 use std::ops::Range;
 
 use stencil_kit::markdown::TaskToggle;
-use stencil_markdown::Marks;
+use stencil_markdown::{AtomKind, Marks, RunKind};
 use stencil_textbuf::{Selection, Transaction};
 use stencil_ui::{
 	BeforeInput, DropOp, EditCommand, Event, EventKind, Key, NodeId, PointerButton, Ui,
@@ -90,6 +90,19 @@ pub fn report<A: EditorHost>(app: &mut A, id: u64, did: Did) {
 				report(app, id, did.unwrap_or(Did::Nothing));
 			}
 		},
+	}
+}
+
+/// The context menu's Copy Image (`source` false) or Copy Mermaid Source
+/// on block `id`: the diagram the menu was opened on.
+pub fn menu_diagram<A: EditorHost>(app: &mut A, id: u64, source: bool) {
+	let Some(Some(diagram)) = with(app, id, |ed, _, _| ed.menu_diagram.clone()) else {
+		return;
+	};
+	if source {
+		app.ui().input.copied = Some(diagram);
+	} else {
+		crate::media::copy_diagram(app, id, &diagram);
 	}
 }
 
@@ -975,12 +988,19 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			// The unit under the pointer (beside the column: its line's).
 			let col = ui.rect(ed.col);
 			let x = x.max(col.x + super::MARGIN_PX + 2.0);
-			ed.menu_unit = ed.offset_at(ui, x, y).and_then(|at| ed.unit_range(at));
-			(sel, target, !ed.editable, ed.menu_unit.is_some())
+			let atom = ed.atom_of(ui, ev.target);
+			ed.menu_unit = ed
+				.offset_at(ui, x, y)
+				.or_else(|| atom.as_ref().map(|a| a.start))
+				.and_then(|at| ed.unit_range(at));
+			ed.menu_diagram = atom.and_then(|atom| ed.diagram_source(atom));
+			let (block, diagram) = (ed.menu_unit.is_some(), ed.menu_diagram.is_some());
+			(sel, target, !ed.editable, block, diagram)
 		});
-		if let Some((selection, target, read_only, block)) = at {
+		if let Some((selection, target, read_only, block, diagram)) = at {
 			ev.prevent();
-			app.menu(id, x, y, MenuContext::Text { selection, target, read_only, block });
+			let at = MenuContext::Text { selection, target, read_only, block, diagram };
+			app.menu(id, x, y, at);
 		}
 		return;
 	}
@@ -1315,19 +1335,9 @@ impl MarkdownEditor {
 		doc: &Document,
 		atom: Range<usize>,
 	) {
-		let body = self.ctx(atom.clone(), false, |ctx| {
-			let l = ctx.local(atom.start)?..ctx.local(atom.end)?;
-			let b = ops::atom_body(ctx, l);
-			Some(b.start + ctx.base..b.end + ctx.base)
-		});
-		let Some(body) = body else {
+		let Some((body, kind)) = self.atom_parts(atom.clone()) else {
 			return;
 		};
-		let kind = self.ctx(atom.clone(), false, |ctx| {
-			let l = ctx.local(atom.start).unwrap_or(0);
-			let i = ctx.map.runs.partition_point(|r| (r.src.end as usize) <= l);
-			ctx.map.runs.get(i).map(|r| r.kind)
-		});
 		let rect = self
 			.caret_rect(ui, atom.start)
 			.unwrap_or_else(|| ui.rect(self.col));
@@ -1336,5 +1346,28 @@ impl MarkdownEditor {
 		self
 			.menus
 			.open_source(ui, self.id, rect, atom, body, source, kind);
+	}
+
+	/// Atom run `atom`'s editable body (document range) and run kind.
+	fn atom_parts(&mut self, atom: Range<usize>) -> Option<(Range<usize>, Option<RunKind>)> {
+		let body = self.ctx(atom.clone(), false, |ctx| {
+			let l = ctx.local(atom.start)?..ctx.local(atom.end)?;
+			let b = ops::atom_body(ctx, l);
+			Some(b.start + ctx.base..b.end + ctx.base)
+		})?;
+		let kind = self.ctx(atom.clone(), false, |ctx| {
+			let l = ctx.local(atom.start).unwrap_or(0);
+			let i = ctx.map.runs.partition_point(|r| (r.src.end as usize) <= l);
+			ctx.map.runs.get(i).map(|r| r.kind)
+		});
+		Some((body, kind))
+	}
+
+	/// The mermaid source of atom run `atom` when it is a diagram.
+	fn diagram_source(&mut self, atom: Range<usize>) -> Option<String> {
+		let (body, kind) = self.atom_parts(atom)?;
+		matches!(kind, Some(RunKind::Atom(AtomKind::Mermaid)))
+			.then(|| self.chunks.src.get(body).map(str::to_owned))
+			.flatten()
 	}
 }

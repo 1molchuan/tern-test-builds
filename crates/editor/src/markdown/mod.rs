@@ -72,7 +72,7 @@ use crate::{
 	work,
 };
 
-pub(crate) use input::menu_command;
+pub(crate) use input::{menu_command, menu_diagram};
 
 /// Chunks mounted without virtualizing.
 pub const VIRTUAL_MIN: usize = 64;
@@ -191,6 +191,9 @@ pub struct MarkdownEditor {
 	/// The unit under the last context-menu press (the menu's Copy takes it
 	/// when nothing is selected).
 	menu_unit:     Option<Range<usize>>,
+	/// The mermaid source of the diagram under the last context-menu press
+	/// (Copy Image, Copy Mermaid Source).
+	menu_diagram:  Option<String>,
 	/// Hooks' shared state.
 	shared:        Rc<RefCell<Shared>>,
 	/// Inline code views (fence bodies).
@@ -269,6 +272,7 @@ impl MarkdownEditor {
 			preedit: None,
 			picked: Vec::new(),
 			menu_unit: None,
+			menu_diagram: None,
 			shared: Rc::new(RefCell::new(Shared::default())),
 			codes: Vec::new(),
 			next_slot: 1,

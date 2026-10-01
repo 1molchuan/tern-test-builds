@@ -77,6 +77,26 @@ fn every_fixture_renders_and_rasterizes_in_both_themes() {
 }
 
 #[test]
+fn rasters_on_a_background_are_opaque_in_the_theme_background() {
+	let fonts = Fonts::load(&fonts_dir());
+	for theme in Theme::ALL {
+		let diagram = render("graph LR\n  A --> B", theme).expect("renders");
+		let parsed = Parsed::new(&diagram, &fonts).expect("parses");
+		let raster = parsed
+			.rasterize_on(2.0, theme.background())
+			.expect("rasterizes");
+		let bg = theme.background().premultiply();
+		assert_eq!(raster.pixels[0], bg, "{}: the corner shows the background", theme.name());
+		assert!(
+			raster.pixels.iter().all(|px| px.0[3] == 255),
+			"{}: every pixel is opaque",
+			theme.name()
+		);
+		assert!(raster.pixels.iter().any(|&px| px != bg), "{}: the diagram is drawn", theme.name());
+	}
+}
+
+#[test]
 fn dark_theme_restyles_the_accent_class_and_links() {
 	let source = std::fs::read_to_string(
 		Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/review-auth-flow-excerpt.mmd"),

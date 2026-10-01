@@ -2132,13 +2132,21 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 		},
 		MenuContext::Encoding => rows(id, encoding_entries(stored.map(|m| m.encoding))),
 		MenuContext::LineEndings => rows(id, line_ending_entries(stored.map(|m| m.eol))),
-		MenuContext::Text { selection, target, read_only, block } => {
+		MenuContext::Text { selection, target, read_only, block, diagram } => {
 			let mut m = Menu::new();
 			if *selection && !*read_only {
 				m = m.item(edit("Cut", "CmdOrCtrl+X", C::Cut));
 			}
 			if *selection || *block {
 				m = m.item(edit("Copy", "CmdOrCtrl+C", C::Copy));
+			}
+			if *diagram {
+				let item = |label: &str, what: C| {
+					Action::new(format!("file.{id}.ctx.{}", context_id(what)), label)
+				};
+				m = m
+					.item(item("Copy Image", C::CopyImage))
+					.item(item("Copy Mermaid Source", C::CopySource));
 			}
 			if !*read_only {
 				m = m.item(edit("Paste", "CmdOrCtrl+V", C::Paste));
@@ -2207,6 +2215,7 @@ const fn context_id(what: stencil_editor::ContextCommand) -> &'static str {
 		C::SelectAll => "select-all",
 		C::FindSelection => "find-selection",
 		C::CopyImage => "copy-image",
+		C::CopySource => "copy-source",
 		C::CopyColor => "copy-color",
 	}
 }
@@ -2232,10 +2241,18 @@ pub fn menu_action(app: &mut Tern, id: &str) -> bool {
 			}
 		},
 		"ctx" => {
-			let what =
-				[C::Cut, C::Copy, C::Paste, C::SelectAll, C::FindSelection, C::CopyImage, C::CopyColor]
-					.into_iter()
-					.find(|&c| context_id(c) == arg);
+			let what = [
+				C::Cut,
+				C::Copy,
+				C::Paste,
+				C::SelectAll,
+				C::FindSelection,
+				C::CopyImage,
+				C::CopySource,
+				C::CopyColor,
+			]
+			.into_iter()
+			.find(|&c| context_id(c) == arg);
 			if let Some(what) = what {
 				stencil_editor::context_command(app, block, what);
 			}

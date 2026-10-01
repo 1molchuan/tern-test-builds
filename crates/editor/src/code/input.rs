@@ -812,6 +812,7 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 				target:    link_at(&doc.text, at).map(|(_, t)| t),
 				read_only: doc.read_only(),
 				block:     false,
+				diagram:   false,
 			})
 		} else if ev.mods.meta
 			&& let Some((_, target)) = link_at(&doc.text, at)

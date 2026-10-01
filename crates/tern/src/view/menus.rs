@@ -125,14 +125,28 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	if let Some(url) = link {
 		items.extend(link_items(id, url, hyperlink, target));
 	}
-	if selected {
-		items.push(item(Command::Copy));
-	} else if let Some(block) = app
+	let block = app
 		.stage
 		.surfaces(id)
-		.and_then(|views| views.markdown_at(&app.ui, [x, y]))
-	{
-		items.push(copy_item("Copy", block.markdown));
+		.and_then(|views| views.markdown_at(&app.ui, [x, y]));
+	if selected {
+		items.push(item(Command::Copy));
+	}
+	if let Some(block) = block {
+		if !selected {
+			items.push(copy_item("Copy", block.markdown));
+		}
+		if let Some(diagram) = block.diagram {
+			let source = diagram.clone();
+			items.push(
+				MenuItem::new("Copy Image")
+					.lead(Icon::Image)
+					.on_click(move |app: &mut Tern| {
+						stencil_editor::media::copy_diagram(app, id, &source);
+					}),
+			);
+			items.push(copy_item("Copy Mermaid Source", diagram));
+		}
 	}
 	items.push(item(Command::Paste));
 	items.push(MenuItem::separator());

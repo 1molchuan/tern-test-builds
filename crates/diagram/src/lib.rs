@@ -21,7 +21,7 @@ use merman::{
 	Engine, MermaidConfig, OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest,
 	svg::{SvgEnvironment, SvgPipeline, SvgRenderOptions},
 };
-use stencil_color::PremulRgba8;
+use stencil_color::{PremulRgba8, Rgba8};
 use usvg::{
 	fontdb::{self, FaceInfo, Language},
 	roxmltree::{self, Node},
@@ -59,6 +59,12 @@ impl Theme {
 			Self::Light => "light",
 			Self::Dark => "dark",
 		}
+	}
+
+	/// The page background diagrams of this theme are drawn over
+	/// (`THEMES[theme].background`).
+	pub fn background(self) -> Rgba8 {
+		Rgba8::parse_hex(config::variable(self, "background")).expect("THEMES backgrounds are hex")
 	}
 }
 
@@ -313,10 +319,24 @@ impl Parsed {
 	/// Rasterizes the diagram at `scale` device pixels per CSS px onto a
 	/// transparent pixmap.
 	pub fn rasterize(&self, scale: f32) -> Result<Raster, Error> {
+		self.raster(scale, None)
+	}
+
+	/// [`Self::rasterize`] onto opaque `background` (a raster that stands on
+	/// its own: a copied image).
+	pub fn rasterize_on(&self, scale: f32, background: Rgba8) -> Result<Raster, Error> {
+		self.raster(scale, Some(background))
+	}
+
+	/// Rasterizes at `scale` onto `background`, else transparent.
+	fn raster(&self, scale: f32, background: Option<Rgba8>) -> Result<Raster, Error> {
 		let width = (self.width * scale).ceil() as u32;
 		let height = (self.height * scale).ceil() as u32;
 		let mut pixmap =
 			tiny_skia::Pixmap::new(width, height).ok_or(Error::RasterSize { width, height })?;
+		if let Some(Rgba8([r, g, b, a])) = background {
+			pixmap.fill(tiny_skia::Color::from_rgba8(r, g, b, a));
+		}
 		let size = self.tree.size();
 		let transform = tiny_skia::Transform::from_scale(
 			scale * self.width / size.width(),
