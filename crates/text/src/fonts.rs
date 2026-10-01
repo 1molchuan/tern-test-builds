@@ -9,6 +9,7 @@ use rustc_hash::FxHashMap;
 use skrifa::{
 	MetadataProvider,
 	instance::{LocationRef, NormalizedCoord, Size},
+	string::StringId,
 };
 use smallvec::SmallVec;
 
@@ -216,9 +217,7 @@ impl Face {
 					.get_by_tag(tag)
 					.map(|axis| (axis.min_value(), axis.max_value()))
 			};
-			let has_color = [b"sbix", b"COLR", b"CBDT", b"SVG "]
-				.iter()
-				.any(|tag| font.table_data(Tag::new(tag)).is_some());
+			let has_color = has_color_tables(&font);
 			(upem.max(1.0), range(WGHT), range(OPSZ), font.attributes().weight.value(), has_color)
 		};
 		let shaper = {
@@ -253,6 +252,151 @@ impl Face {
 		self.cmap.insert(ch as u32, glyph);
 		glyph
 	}
+}
+
+/// Whether `font` carries color glyphs (sbix, COLR, CBDT or SVG tables).
+pub fn has_color_tables(font: &skrifa::FontRef) -> bool {
+	[b"sbix", b"COLR", b"CBDT", b"SVG "]
+		.iter()
+		.any(|tag| font.table_data(Tag::new(tag)).is_some())
+}
+
+/// Presentation of a grapheme cluster (UTS #51 §4): emoji (color glyphs) or
+/// text (outlines).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Presentation {
+	/// Monochrome text glyphs.
+	Text,
+	/// Color emoji glyphs.
+	Emoji,
+}
+
+impl Presentation {
+	/// Presentation of the grapheme `cluster`: the first variation selector
+	/// decides (VS15 text, VS16 emoji, including VS16 inside ZWJ and keycap
+	/// sequences), as does an emoji modifier; otherwise the base character's
+	/// `Emoji_Presentation` default.
+	pub(crate) fn of(cluster: &str) -> Self {
+		let mut chars = cluster.chars();
+		let Some(base) = chars.next() else {
+			return Self::Text;
+		};
+		for ch in chars {
+			match ch {
+				'\u{FE0E}' => return Self::Text,
+				'\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}' => return Self::Emoji,
+				_ => {},
+			}
+		}
+		if emoji_presentation(base) {
+			Self::Emoji
+		} else {
+			Self::Text
+		}
+	}
+}
+
+/// Whether `ch` defaults to emoji presentation: the Unicode 17
+/// `Emoji_Presentation` property. Text-default emoji (✓, ★, ☀, ❤, ©, the
+/// keycap bases) need VS16 to present as emoji.
+pub const fn emoji_presentation(ch: char) -> bool {
+	matches!(
+		ch as u32,
+		0x231A..=0x231B
+			| 0x23E9..=0x23EC
+			| 0x23F0
+			| 0x23F3
+			| 0x25FD..=0x25FE
+			| 0x2614..=0x2615
+			| 0x2648..=0x2653
+			| 0x267F
+			| 0x2693
+			| 0x26A1
+			| 0x26AA..=0x26AB
+			| 0x26BD..=0x26BE
+			| 0x26C4..=0x26C5
+			| 0x26CE
+			| 0x26D4
+			| 0x26EA
+			| 0x26F2..=0x26F3
+			| 0x26F5
+			| 0x26FA
+			| 0x26FD
+			| 0x2705
+			| 0x270A..=0x270B
+			| 0x2728
+			| 0x274C
+			| 0x274E
+			| 0x2753..=0x2755
+			| 0x2757
+			| 0x2795..=0x2797
+			| 0x27B0
+			| 0x27BF
+			| 0x2B1B..=0x2B1C
+			| 0x2B50
+			| 0x2B55
+			| 0x1_F004
+			| 0x1_F0CF
+			| 0x1_F18E
+			| 0x1_F191..=0x1_F19A
+			| 0x1_F1E6..=0x1_F1FF
+			| 0x1_F201
+			| 0x1_F21A
+			| 0x1_F22F
+			| 0x1_F232..=0x1_F236
+			| 0x1_F238..=0x1_F23A
+			| 0x1_F250..=0x1_F251
+			| 0x1_F300..=0x1_F320
+			| 0x1_F32D..=0x1_F335
+			| 0x1_F337..=0x1_F37C
+			| 0x1_F37E..=0x1_F393
+			| 0x1_F3A0..=0x1_F3CA
+			| 0x1_F3CF..=0x1_F3D3
+			| 0x1_F3E0..=0x1_F3F0
+			| 0x1_F3F4
+			| 0x1_F3F8..=0x1_F43E
+			| 0x1_F440
+			| 0x1_F442..=0x1_F4FC
+			| 0x1_F4FF..=0x1_F53D
+			| 0x1_F54B..=0x1_F54E
+			| 0x1_F550..=0x1_F567
+			| 0x1_F57A
+			| 0x1_F595..=0x1_F596
+			| 0x1_F5A4
+			| 0x1_F5FB..=0x1_F64F
+			| 0x1_F680..=0x1_F6C5
+			| 0x1_F6CC
+			| 0x1_F6D0..=0x1_F6D2
+			| 0x1_F6D5..=0x1_F6D8
+			| 0x1_F6DC..=0x1_F6DF
+			| 0x1_F6EB..=0x1_F6EC
+			| 0x1_F6F4..=0x1_F6FC
+			| 0x1_F7E0..=0x1_F7EB
+			| 0x1_F7F0
+			| 0x1_F90C..=0x1_F93A
+			| 0x1_F93C..=0x1_F945
+			| 0x1_F947..=0x1_F9FF
+			| 0x1_FA70..=0x1_FA7C
+			| 0x1_FA80..=0x1_FA8A
+			| 0x1_FA8E..=0x1_FAC6
+			| 0x1_FAC8
+			| 0x1_FACD..=0x1_FADC
+			| 0x1_FADF..=0x1_FAEA
+			| 0x1_FAEF..=0x1_FAF8
+	)
+}
+
+/// Default-ignorable format characters a face need not map for a cluster to
+/// render: shaping hides them (variation selectors, joiners, tags).
+const fn ignorable(ch: char) -> bool {
+	matches!(
+		ch,
+		'\u{200B}'..='\u{200F}'
+			| '\u{2060}'..='\u{206F}'
+			| '\u{FE00}'..='\u{FE0F}'
+			| '\u{FEFF}'
+			| '\u{E0000}'..='\u{E0FFF}'
+	)
 }
 
 /// A face at a variation position, optionally with synthetic italic.
@@ -303,8 +447,8 @@ pub struct FontSystem {
 	/// Generic/system family → registered family (lowercase) used when the
 	/// platform has no such font.
 	aliases:                  FxHashMap<Family, String>,
-	/// Cascade fallback: (codepoint, primary face) → face.
-	fallbacks:                FxHashMap<(u32, FaceId), Option<FaceId>>,
+	/// Cascade fallback: (codepoint, primary face, presentation) → face.
+	fallbacks:                FxHashMap<(u32, FaceId, Presentation), Option<FaceId>>,
 	/// Interned font instances.
 	pub(crate) fonts:         Vec<FontInstance>,
 	/// (face, wght bits, opsz bits, synthetic italic) → instance id.
@@ -419,6 +563,23 @@ impl FontSystem {
 		self.font_metrics(font, style.size)
 	}
 
+	/// The family name (the face's `name` table: typographic family, else
+	/// family) of the face the first resolvable family of `style` resolves
+	/// to, its CSS primary font; `None` when none resolves (its text would
+	/// fall back to the system UI font).
+	pub fn resolved_family(&mut self, style: &TextStyle) -> Option<String> {
+		let (face, _) = style
+			.families
+			.iter()
+			.find_map(|family| self.resolve(family, style.weight, style.italic))?;
+		let face = &self.faces[face as usize];
+		let font = skrifa::FontRef::from_index(&face.data, face.index).ok()?;
+		[StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME]
+			.into_iter()
+			.find_map(|id| font.localized_strings(id).english_or_first())
+			.map(|name| name.to_string())
+	}
+
 	/// Metrics of font instance `font` at `size` CSS px.
 	pub(crate) fn font_metrics(&mut self, font: u32, size: f32) -> FontMetrics {
 		let key = (font, size.to_bits());
@@ -494,34 +655,88 @@ impl FontSystem {
 		}
 	}
 
-	/// Face for `ch`: the first family in `chain` that maps it, then the
-	/// backend's cascade from the primary face, then the primary face
-	/// (`.notdef`).
-	pub(crate) fn face_for_char(
+	/// Face for the grapheme `cluster`: the first family in `chain` that maps
+	/// its base character in the cluster's [`Presentation`] (color glyphs for
+	/// emoji, outlines when VS15 asks for text) and every other character it
+	/// needs; else the backend's cascade from the primary face for that
+	/// presentation when it suits the cluster better than the chain (a VS16
+	/// heart takes the emoji font over a text font in the chain); else the
+	/// best chain face; else the primary face (`.notdef`).
+	pub(crate) fn face_for_cluster(
 		&mut self,
 		chain: &[(FaceId, bool)],
-		ch: char,
+		cluster: &str,
 		italic: bool,
 	) -> (FaceId, bool) {
+		let primary = chain[0];
+		let Some(ch) = cluster.chars().next() else {
+			return primary;
+		};
+		let presentation = Presentation::of(cluster);
+		let mut best: Option<((FaceId, bool), u8)> = None;
 		for &(face, synthetic) in chain {
-			if self.faces[face as usize].glyph(ch) != 0 {
+			let Some(score) = self.suitability(face, cluster, presentation) else {
+				continue;
+			};
+			if score == 3 {
 				return (face, synthetic);
 			}
+			if best.is_none_or(|(_, top)| score > top) {
+				best = Some(((face, synthetic), score));
+			}
 		}
-		let primary = chain[0];
-		match self.fallback(primary.0, ch) {
-			Some(face) => (face, italic && !self.faces[face as usize].italic),
-			None => primary,
+		// A chain face in the right presentation keeps the cluster even when
+		// it lacks a combining character; the cascade is for presentation and
+		// missing base characters.
+		if let Some((found, score)) = best
+			&& score >= 2
+		{
+			return found;
 		}
+		if let Some(face) = self.fallback(primary.0, ch, presentation)
+			&& self.suitability(face, cluster, presentation) > best.map(|(_, score)| score)
+		{
+			return (face, italic && !self.faces[face as usize].italic);
+		}
+		best.map_or(primary, |(found, _)| found)
 	}
 
-	/// Backend cascade pick for `ch` after `primary`, cached.
-	fn fallback(&mut self, primary: FaceId, ch: char) -> Option<FaceId> {
-		let key = (ch as u32, primary);
+	/// How well `face` suits `cluster` in `presentation`: none when it lacks
+	/// the base character, else 2 when its glyphs suit that presentation
+	/// (color for emoji, outlines for VS15 text, any for other text) plus 1
+	/// when it maps every other character that is not default-ignorable.
+	fn suitability(
+		&mut self,
+		face: FaceId,
+		cluster: &str,
+		presentation: Presentation,
+	) -> Option<u8> {
+		let face = &mut self.faces[face as usize];
+		let mut chars = cluster.chars();
+		if face.glyph(chars.next()?) == 0 {
+			return None;
+		}
+		// Emoji needs color glyphs. Text refuses them only when VS15 asks: a
+		// named color font keeps its letters and text-default symbols, as in
+		// CSS family matching.
+		let matches = match presentation {
+			Presentation::Emoji => face.color,
+			Presentation::Text => !face.color || !cluster.contains('\u{FE0E}'),
+		};
+		let covers = chars
+			.filter(|&ch| !ignorable(ch))
+			.all(|ch| face.glyph(ch) != 0);
+		Some(u8::from(matches) * 2 + u8::from(covers))
+	}
+
+	/// Backend cascade pick for `ch` in `presentation` after `primary`,
+	/// cached.
+	fn fallback(&mut self, primary: FaceId, ch: char, presentation: Presentation) -> Option<FaceId> {
+		let key = (ch as u32, primary, presentation);
 		if let Some(found) = self.fallbacks.get(&key) {
 			return *found;
 		}
-		let found = backend::fallback(self, primary, ch);
+		let found = backend::fallback(self, primary, ch, presentation);
 		self.fallbacks.insert(key, found);
 		found
 	}

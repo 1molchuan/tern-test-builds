@@ -1,6 +1,7 @@
 //! Installed fonts of the portable backend over a font directory of macOS
-//! system fonts: families by name, cascade fallback by script preference and
-//! by codepoint coverage, and color glyph raster.
+//! system fonts: families by name, cascade fallback by script preference, by
+//! codepoint coverage and by emoji or text presentation, and color glyph
+//! raster.
 
 #![cfg(all(not(coretext), target_os = "macos"))]
 
@@ -13,19 +14,22 @@ use stencil_text::{
 const ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts");
 
 /// Apple's CJK and sbix emoji fonts plus a Noto font for a script no
-/// preference list names (Gothic), linked into a fresh directory.
+/// preference list names (Gothic).
+const BASE_FONTS: &[&str] = &[
+	"/System/Library/Fonts/Hiragino Sans GB.ttc",
+	"/System/Library/Fonts/Apple Color Emoji.ttc",
+	"/System/Library/Fonts/Supplemental/NotoSansGothic-Regular.ttf",
+];
+
+/// Font files linked into a fresh directory.
 struct FontDir(PathBuf);
 
 impl FontDir {
-	fn new(name: &str) -> Self {
+	fn new(name: &str, files: &[&str]) -> Self {
 		let dir = std::env::temp_dir().join(format!("stencil-text-{name}-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&dir);
 		std::fs::create_dir_all(&dir).unwrap();
-		for file in [
-			"/System/Library/Fonts/Hiragino Sans GB.ttc",
-			"/System/Library/Fonts/Apple Color Emoji.ttc",
-			"/System/Library/Fonts/Supplemental/NotoSansGothic-Regular.ttf",
-		] {
+		for file in files {
 			let file = Path::new(file);
 			std::os::unix::fs::symlink(file, dir.join(file.file_name().unwrap())).unwrap();
 		}
@@ -65,7 +69,7 @@ fn lay_out(fonts: &mut FontSystem, text: &str, style: TextStyle) -> Paragraph {
 
 #[test]
 fn fallback_rasterizes_installed_cjk_emoji_and_rare_scripts() {
-	let dir = FontDir::new("fallback");
+	let dir = FontDir::new("fallback", BASE_FONTS);
 	let mut fonts = fonts(&dir);
 	// 中 from the preferred Han families, 😀 from the preferred emoji ones,
 	// 𐌰 (Gothic) only from scanning every installed face's coverage.
@@ -105,7 +109,7 @@ fn fallback_rasterizes_installed_cjk_emoji_and_rare_scripts() {
 
 #[test]
 fn installed_families_resolve_by_name_with_loose_spacing() {
-	let dir = FontDir::new("names");
+	let dir = FontDir::new("names", BASE_FONTS);
 	let mut fonts = fonts(&dir);
 	let font = |fonts: &mut FontSystem, families: &[&str]| {
 		lay_out(fonts, "A", style(families)).lines[0].runs[0].font
@@ -115,4 +119,40 @@ fn installed_families_resolve_by_name_with_loose_spacing() {
 	assert_ne!(hiragino, geist);
 	assert_eq!(font(&mut fonts, &["HiraginoSansGB", "Geist"]), hiragino);
 	assert_eq!(font(&mut fonts, &["Missing Family", "Geist"]), geist);
+}
+
+#[test]
+fn variation_selectors_pick_emoji_or_text_faces() {
+	// Apple Symbols has a text 🌐 and Zapf Dingbats a text ❤; no text face
+	// here maps 😀.
+	let mut files = BASE_FONTS.to_vec();
+	files.extend([
+		"/System/Library/Fonts/Apple Symbols.ttf",
+		"/System/Library/Fonts/ZapfDingbats.ttf",
+	]);
+	let dir = FontDir::new("presentation", &files);
+	let mut fonts = fonts(&dir);
+	for (text, color) in [
+		("\u{2764}\u{FE0F}", true),
+		("\u{2764}", false),
+		("\u{2764}\u{FE0E}", false),
+		("\u{1F310}", true),
+		("\u{1F310}\u{FE0E}", false),
+		("\u{1F600}\u{FE0E}", true),
+		("1\u{FE0F}\u{20E3}", true),
+		("\u{A9}\u{FE0F}", true),
+		("\u{263A}\u{FE0F}", true),
+		("\u{263A}", false),
+		("\u{1F469}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}", true),
+	] {
+		let paragraph = lay_out(&mut fonts, text, style(&["Geist"]));
+		let runs = &paragraph.lines[0].runs;
+		assert_eq!(runs.len(), 1, "{text:?}: {runs:?}");
+		let run = &runs[0];
+		assert!(run.glyphs.iter().all(|glyph| glyph.glyph != 0), "{text:?}: {run:?}");
+		let glyphs = paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, 2.0);
+		let (key, _) = glyphs.key(&run.glyphs[0], 0.0);
+		let bitmap = fonts.rasterize(key).expect("raster");
+		assert_eq!(bitmap.color, color, "{text:?}: {run:?}");
+	}
 }

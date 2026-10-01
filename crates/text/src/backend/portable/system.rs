@@ -2,7 +2,8 @@
 //! indexed by family from the files' headers (memory-mapped by fontdb, the
 //! font bytes are read only for faces actually used), CSS matching within a
 //! family, and cascade fallback by per-script family preference, then by
-//! codepoint coverage.
+//! codepoint coverage, preferring faces of the cluster's presentation (color
+//! for emoji, outlines for text).
 
 use std::{
 	env,
@@ -17,7 +18,10 @@ use skrifa::MetadataProvider;
 use smallvec::SmallVec;
 
 use super::FaceHandle;
-use crate::fonts::{Face, FaceId, FontSystem, SYSTEM_MONO, SYSTEM_UI, weight_distance};
+use crate::fonts::{
+	Face, FaceId, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI, emoji_presentation,
+	has_color_tables, weight_distance,
+};
 
 /// Whether the target has platform font directories to scan: Windows, Linux
 /// and the BSDs. Apple targets leave installed fonts to CoreText (the
@@ -116,10 +120,10 @@ impl Index {
 		Some((Pick::new(face), italic && !has_style))
 	}
 
-	/// The first face in scan order whose cmap maps `ch`. Faces outside the
-	/// codepoint's block are rejected from their cached [`Blocks`] without
-	/// touching the file.
-	fn covering(&self, ch: char) -> Option<Pick> {
+	/// The first face in scan order whose cmap maps `ch`, with color glyphs
+	/// or without when `color` asks. Faces outside the codepoint's block are
+	/// rejected from their cached [`Blocks`] without touching the file.
+	fn covering(&self, ch: char, color: Option<bool>) -> Option<Pick> {
 		let block = (ch as u32 / BLOCK) as usize;
 		self.scan.iter().find_map(|(id, blocks)| {
 			let blocks = blocks.get_or_init(|| self.blocks(*id));
@@ -127,8 +131,10 @@ impl Index {
 				return None;
 			}
 			let maps = self.db.with_face_data(*id, |data, index| {
-				skrifa::FontRef::from_index(data, index)
-					.is_ok_and(|font| font.charmap().map(ch).is_some())
+				skrifa::FontRef::from_index(data, index).is_ok_and(|font| {
+					font.charmap().map(ch).is_some()
+						&& color.is_none_or(|color| has_color_tables(&font) == color)
+				})
 			});
 			if maps != Some(true) {
 				return None;
@@ -222,9 +228,10 @@ pub struct Installed {
 	preferred: FxHashMap<&'static str, Option<FaceId>>,
 	/// Faces earlier coverage scans picked, tried before scanning again.
 	scanned:   Vec<FaceId>,
-	/// Codepoint → installed face covering it (or none), whatever the primary
-	/// face, so every codepoint is searched once.
-	chars:     FxHashMap<u32, Option<FaceId>>,
+	/// (codepoint, presentation) → installed face covering it (or none),
+	/// whatever the primary face, so every codepoint is searched once per
+	/// presentation.
+	chars:     FxHashMap<(u32, Presentation), Option<FaceId>>,
 }
 
 impl Installed {
@@ -305,32 +312,51 @@ pub fn system(
 	load(fonts, pick).map(|face| (face, synthetic))
 }
 
-/// Cascade fallback for `ch` after `primary`: the first registered face that
-/// maps it, then installed faces: the preferred families of its script, faces
-/// earlier scans picked, then a coverage scan of every installed face. The
-/// installed pick is cached per codepoint.
-pub fn fallback(fonts: &mut FontSystem, primary: FaceId, ch: char) -> Option<FaceId> {
+/// Cascade fallback for `ch` in `presentation` after `primary`: the first
+/// registered face that maps it, then installed faces: the preferred families
+/// of its script (the emoji families for emoji presentation), faces earlier
+/// scans picked, then a coverage scan of every installed face. Faces of the
+/// presentation (color for emoji) win; a face of the other one is the last
+/// resort. The installed pick is cached per codepoint and presentation.
+pub fn fallback(
+	fonts: &mut FontSystem,
+	primary: FaceId,
+	ch: char,
+	presentation: Presentation,
+) -> Option<FaceId> {
+	let color = presentation == Presentation::Emoji;
+	let mut other = None;
 	for id in 0..fonts.faces.len() as FaceId {
 		if id != primary
 			&& !fonts.installed.faces.contains(&id)
 			&& fonts.faces[id as usize].glyph(ch) != 0
 		{
-			return Some(id);
+			if fonts.faces[id as usize].color == color {
+				return Some(id);
+			}
+			other.get_or_insert(id);
 		}
 	}
-	let found = if let Some(&found) = fonts.installed.chars.get(&(ch as u32)) {
+	let key = (ch as u32, presentation);
+	let found = if let Some(&found) = fonts.installed.chars.get(&key) {
 		found
 	} else {
-		let found = search(fonts, ch);
-		fonts.installed.chars.insert(ch as u32, found);
+		let found = search(fonts, ch, presentation);
+		fonts.installed.chars.insert(key, found);
 		found
 	};
-	found.filter(|&id| id != primary)
+	match found.filter(|&id| id != primary) {
+		Some(id) if fonts.faces[id as usize].color == color => Some(id),
+		found => other.or(found),
+	}
 }
 
-/// Installed face for `ch` (see [`fallback`]).
-fn search(fonts: &mut FontSystem, ch: char) -> Option<FaceId> {
-	for &family in preferred(ch).iter().copied().flatten() {
+/// Installed face for `ch` in `presentation` (see [`fallback`]): the first
+/// candidate of the presentation, else the first of the other.
+fn search(fonts: &mut FontSystem, ch: char, presentation: Presentation) -> Option<FaceId> {
+	let color = presentation == Presentation::Emoji;
+	let mut other = None;
+	for &family in preferred(ch, presentation).iter().copied().flatten() {
 		let face = if let Some(&face) = fonts.installed.preferred.get(family) {
 			face
 		} else {
@@ -344,21 +370,38 @@ fn search(fonts: &mut FontSystem, ch: char) -> Option<FaceId> {
 		if let Some(face) = face
 			&& fonts.faces[face as usize].glyph(ch) != 0
 		{
-			return Some(face);
+			if fonts.faces[face as usize].color == color {
+				return Some(face);
+			}
+			other.get_or_insert(face);
 		}
 	}
 	for i in 0..fonts.installed.scanned.len() {
 		let face = fonts.installed.scanned[i];
 		if fonts.faces[face as usize].glyph(ch) != 0 {
-			return Some(face);
+			if fonts.faces[face as usize].color == color {
+				return Some(face);
+			}
+			other.get_or_insert(face);
 		}
 	}
+	scan(fonts, ch, Some(color))
+		.or(other)
+		.or_else(|| scan(fonts, ch, None))
+}
+
+/// Coverage scan of every installed face for `ch` (with color glyphs or
+/// without when `color` asks); the face found joins the faces later searches
+/// try first.
+fn scan(fonts: &mut FontSystem, ch: char, color: Option<bool>) -> Option<FaceId> {
 	let pick = fonts
 		.installed
 		.indexes()
-		.find_map(|index| index.covering(ch))?;
+		.find_map(|index| index.covering(ch, color))?;
 	let face = load(fonts, pick)?;
-	fonts.installed.scanned.push(face);
+	if !fonts.installed.scanned.contains(&face) {
+		fonts.installed.scanned.push(face);
+	}
 	Some(face)
 }
 
@@ -480,8 +523,15 @@ static HAN: LazyLock<[&[&str]; 4]> = LazyLock::new(|| {
 	}
 });
 
-/// Preferred fallback family lists for `ch`'s script, in order.
-fn preferred(ch: char) -> &'static [&'static [&'static str]] {
+/// Preferred fallback family lists for `ch` in `presentation`, in order: the
+/// emoji families for emoji presentation, else those of `ch`'s script (the
+/// symbol families before the emoji ones for emoji-default characters and
+/// the pictographic plane, whose text-default emoji often have no text
+/// glyph installed).
+fn preferred(ch: char, presentation: Presentation) -> &'static [&'static [&'static str]] {
+	if presentation == Presentation::Emoji {
+		return &[EMOJI];
+	}
 	match ch as u32 {
 		0x1100..=0x11ff | 0x3130..=0x318f | 0xa960..=0xa97f | 0xac00..=0xd7ff => &[KO, SC, TC, JA],
 		0x3040..=0x30ff | 0x31f0..=0x31ff | 0xff66..=0xff9f => &[JA, SC, TC, KO],
@@ -496,52 +546,10 @@ fn preferred(ch: char) -> &'static [&'static [&'static str]] {
 		| 0xff00..=0xff65
 		| 0xffe0..=0xffef
 		| 0x2_0000..=0x3_ffff => &*HAN,
-		_ if emoji_presentation(ch) => &[EMOJI],
+		0x1_f000..=0x1_faff => &[OTHER, EMOJI],
+		_ if emoji_presentation(ch) => &[OTHER, EMOJI],
 		_ => &[OTHER],
 	}
-}
-
-/// Whether `ch` defaults to emoji presentation (Unicode `Emoji_Presentation`,
-/// approximated: the pictographic planes plus the BMP's listed codepoints).
-/// Text-presentation symbols (✓, ★, ☀) keep the [`OTHER`] families.
-const fn emoji_presentation(ch: char) -> bool {
-	matches!(
-		ch as u32,
-		0x1_F000..=0x1_FAFF
-			| 0x231A..=0x231B
-			| 0x23E9..=0x23EC
-			| 0x23F0
-			| 0x23F3
-			| 0x25FD..=0x25FE
-			| 0x2614..=0x2615
-			| 0x2648..=0x2653
-			| 0x267F
-			| 0x2693
-			| 0x26A1
-			| 0x26AA..=0x26AB
-			| 0x26BD..=0x26BE
-			| 0x26C4..=0x26C5
-			| 0x26CE
-			| 0x26D4
-			| 0x26EA
-			| 0x26F2..=0x26F3
-			| 0x26F5
-			| 0x26FA
-			| 0x26FD
-			| 0x2705
-			| 0x270A..=0x270B
-			| 0x2728
-			| 0x274C
-			| 0x274E
-			| 0x2753..=0x2755
-			| 0x2757
-			| 0x2795..=0x2797
-			| 0x27B0
-			| 0x27BF
-			| 0x2B1B..=0x2B1C
-			| 0x2B50
-			| 0x2B55
-	)
 }
 
 /// The platform's font directories, user directories first: on Linux and the

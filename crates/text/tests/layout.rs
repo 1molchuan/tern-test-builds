@@ -172,6 +172,40 @@ fn missing_glyph_falls_back_through_coretext() {
 	);
 }
 
+#[cfg(coretext)]
+#[test]
+fn variation_selectors_pick_emoji_or_text_faces_through_coretext() {
+	let mut fonts = fonts();
+	// `None`: whichever face CoreText's cascade has (a text one where an
+	// installed font maps 😀, else Apple Color Emoji), never `.notdef`.
+	for (string, color) in [
+		("\u{2764}\u{FE0F}", Some(true)),
+		("\u{2764}", Some(false)),
+		("\u{2764}\u{FE0E}", Some(false)),
+		("\u{1F310}", Some(true)),
+		("\u{1F310}\u{FE0E}", Some(false)),
+		("\u{1F600}\u{FE0E}", None),
+		("1\u{FE0F}\u{20E3}", Some(true)),
+		("\u{A9}\u{FE0F}", Some(true)),
+		("\u{263A}\u{FE0F}", Some(true)),
+		("\u{263A}", Some(false)),
+		("\u{1F469}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}", Some(true)),
+	] {
+		let paragraph =
+			layout(&mut fonts, &text(string, &sans(14.0)), None, &ParagraphStyle::default());
+		let runs = &paragraph.lines[0].runs;
+		assert_eq!(runs.len(), 1, "{string:?}: {runs:?}");
+		let run = &runs[0];
+		assert!(run.glyphs.iter().all(|glyph| glyph.glyph != 0), "{string:?}: {run:?}");
+		let glyphs = paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, 2.0);
+		let (key, _) = glyphs.key(&run.glyphs[0], 0.0);
+		let bitmap = fonts.rasterize(key).expect("raster");
+		if let Some(color) = color {
+			assert_eq!(bitmap.color, color, "{string:?}: {run:?}");
+		}
+	}
+}
+
 #[test]
 fn hit_and_caret_agree() {
 	let mut fonts = fonts();
@@ -584,4 +618,145 @@ fn text_transform_shapes_mapped_text_but_keeps_source_offsets() {
 		let (reference_x, ..) = reference.caret(7, rendered.find(' ').unwrap());
 		assert!((x - reference_x).abs() < 0.01, "{transform:?}: {x} vs {reference_x}");
 	}
+}
+
+/// `font` (an sfnt) with an `SVG ` table holding `docs`, each covering the
+/// glyph ranges listed with it.
+#[cfg(not(coretext))]
+fn with_svg_table(font: &[u8], docs: &[(&[(u16, u16)], String)]) -> Vec<u8> {
+	let be16 = |at: usize| u16::from_be_bytes([font[at], font[at + 1]]);
+	// Document list: count, records sorted by glyph, then the documents.
+	let mut records: Vec<(u16, u16, usize)> = docs
+		.iter()
+		.enumerate()
+		.flat_map(|(doc, (ranges, _))| ranges.iter().map(move |&(start, end)| (start, end, doc)))
+		.collect();
+	records.sort_unstable();
+	let mut offsets = Vec::new();
+	let mut offset = 2 + 12 * records.len();
+	for (_, svg) in docs {
+		offsets.push(offset);
+		offset += svg.len();
+	}
+	let mut table = vec![0, 0, 0, 0, 0, 10, 0, 0, 0, 0];
+	table.extend_from_slice(&(records.len() as u16).to_be_bytes());
+	for (start, end, doc) in records {
+		table.extend_from_slice(&start.to_be_bytes());
+		table.extend_from_slice(&end.to_be_bytes());
+		table.extend_from_slice(&(offsets[doc] as u32).to_be_bytes());
+		table.extend_from_slice(&(docs[doc].1.len() as u32).to_be_bytes());
+	}
+	for (_, svg) in docs {
+		table.extend_from_slice(svg.as_bytes());
+	}
+	// A new table directory (tags sorted) in front of the whole old file,
+	// the table appended.
+	let count = usize::from(be16(4));
+	let header = 12 + 16 * (count + 1);
+	let mut entries: Vec<[u8; 16]> = (0..count)
+		.map(|i| {
+			let mut entry: [u8; 16] = font[12 + 16 * i..][..16].try_into().unwrap();
+			let old = u32::from_be_bytes(entry[8..12].try_into().unwrap());
+			entry[8..12].copy_from_slice(&(old + header as u32).to_be_bytes());
+			entry
+		})
+		.collect();
+	let mut svg_entry = [0; 16];
+	svg_entry[..4].copy_from_slice(b"SVG ");
+	svg_entry[8..12]
+		.copy_from_slice(&((header + font.len()).next_multiple_of(4) as u32).to_be_bytes());
+	svg_entry[12..].copy_from_slice(&(table.len() as u32).to_be_bytes());
+	entries.push(svg_entry);
+	entries.sort_unstable_by_key(|entry| <[u8; 4]>::try_from(&entry[..4]).unwrap());
+	let mut out = font[..12].to_vec();
+	out[4..6].copy_from_slice(&(count as u16 + 1).to_be_bytes());
+	out.extend(entries.iter().flatten());
+	out.extend_from_slice(font);
+	out.resize(out.len().next_multiple_of(4), 0);
+	out.extend_from_slice(&table);
+	out
+}
+
+/// OpenType SVG glyphs draw in color on the portable backend: one document
+/// shared by two glyphs renders only each glyph's `glyph{id}` element, its
+/// `viewBox` mapped onto the em square; a single-glyph document without one
+/// draws whole in font units, y down from the baseline; synthetic italic
+/// shears it; glyphs without a document keep their outline.
+#[cfg(not(coretext))]
+#[test]
+fn opentype_svg_glyphs_rasterize_in_color() {
+	let mut fonts = fonts();
+	let plain = std::fs::read(Path::new(FONTS).join("Excalifont-Regular.ttf")).unwrap();
+	let gid = |fonts: &mut FontSystem, ch: &str| {
+		let style = TextStyle { families: vec![Family::Named("Excalifont".into())], ..sans(50.0) };
+		let paragraph = layout(fonts, &text(ch, &style), None, &ParagraphStyle::default());
+		paragraph.lines[0].runs[0].glyphs[0].glyph
+	};
+	let [a, b, c] = ["A", "B", "C"].map(|ch| gid(&mut fonts, ch));
+	let head = (0..usize::from(u16::from_be_bytes([plain[4], plain[5]])))
+		.map(|i| &plain[12 + 16 * i..][..16])
+		.find(|entry| &entry[..4] == b"head")
+		.map(|entry| u32::from_be_bytes(entry[8..12].try_into().unwrap()) as usize)
+		.unwrap();
+	let upem = u32::from(u16::from_be_bytes([plain[head + 18], plain[head + 19]]));
+	let shared = format!(
+		r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 100 100 100">
+		<g id="glyph{a}"><rect x="10" y="20" width="50" height="80" fill="#e01010"/></g>
+		<g id="glyph{b}" transform="translate(20 0)"><circle cx="20" cy="50" r="20" fill="#1030e0"/></g></svg>"##
+	);
+	let alone = format!(
+		r##"<svg xmlns="http://www.w3.org/2000/svg" id="glyph{c}"><rect x="0" y="-{half}" width="{half}" height="{tall}" fill="#10a010"/></svg>"##,
+		half = upem / 2,
+		tall = upem * 3 / 4,
+	);
+	let font = with_svg_table(&plain, &[(&[(a, a), (b, b)], shared), (&[(c, c)], alone)]);
+	fonts
+		.add_face_data("SVG Test", font, (400.0, 400.0), false)
+		.unwrap();
+	let raster = |fonts: &mut FontSystem, ch: &str, italic: bool| {
+		let style =
+			TextStyle { families: vec![Family::Named("SVG Test".into())], italic, ..sans(50.0) };
+		let paragraph = layout(fonts, &text(ch, &style), None, &ParagraphStyle::default());
+		let run = &paragraph.lines[0].runs[0];
+		let glyphs = paragraph.run_glyphs(fonts, run, GlyphMask::Antialiased, 1.0);
+		let (key, _) = glyphs.key(&run.glyphs[0], 0.0);
+		fonts.rasterize(key).expect("raster")
+	};
+	// Opaque pixels' mean color, rounded to a multiple of 16.
+	let dominant = |data: &[u8]| {
+		let solid: Vec<_> = data
+			.as_chunks::<4>()
+			.0
+			.iter()
+			.filter(|p| p[3] == 255)
+			.collect();
+		assert!(solid.len() > 100, "{} opaque px", solid.len());
+		let mean = |c: usize| solid.iter().map(|p| u32::from(p[c])).sum::<u32>() / solid.len() as u32;
+		[0, 1, 2].map(|c| (mean(c) + 8) / 16 * 16)
+	};
+	// 50 px per em: the rect spans x 5..30 px and the baseline up to 40 px.
+	let rect = raster(&mut fonts, "A", false);
+	assert!(rect.color);
+	assert_eq!((rect.left, rect.top, rect.width, rect.height), (5, 40, 25, 40), "{rect:?}");
+	assert_eq!(dominant(&rect.data), [224, 16, 16]);
+	// The circle of the same document, alone: x 10..30, 15..35 px up.
+	let circle = raster(&mut fonts, "B", false);
+	assert!(circle.color);
+	assert_eq!(
+		(circle.left, circle.top, circle.width, circle.height),
+		(10, 35, 20, 20),
+		"{circle:?}"
+	);
+	assert_eq!(dominant(&circle.data), [16, 48, 224]);
+	// Font units without a viewBox: half an em above to a quarter below.
+	let whole = raster(&mut fonts, "C", false);
+	assert!(whole.color);
+	assert_eq!((whole.left, whole.top, whole.width, whole.height), (0, 25, 25, 38), "{whole:?}");
+	assert_eq!(dominant(&whole.data), [16, 160, 16]);
+	// Synthetic italic shears the top 40 px right by a quarter of that.
+	let slanted = raster(&mut fonts, "A", true);
+	assert!(slanted.color);
+	assert_eq!((slanted.left, slanted.top, slanted.height), (5, 40, 40), "{slanted:?}");
+	assert!((35..=36).contains(&slanted.width), "{slanted:?}");
+	assert!(!raster(&mut fonts, "D", false).color);
 }

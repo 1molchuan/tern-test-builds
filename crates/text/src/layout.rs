@@ -615,8 +615,8 @@ impl Prepared {
 			fonts.resolve_chain(style, &mut chain);
 			cluster_fonts.clear();
 			for cluster in &self.clusters[range.clone()] {
-				let ch = text[cluster.start as usize..].chars().next().unwrap_or(' ');
-				let (face, synthetic) = fonts.face_for_char(&chain, ch, style.italic);
+				let grapheme = &text[cluster.start as usize..cluster.end as usize];
+				let (face, synthetic) = fonts.face_for_cluster(&chain, grapheme, style.italic);
 				cluster_fonts.push(fonts.instance(face, style.weight, synthetic, style.size));
 			}
 			let flags = shape_flags(style);
@@ -1110,7 +1110,7 @@ impl Prepared {
 	fn ellipsis(fonts: &mut FontSystem, style: &TextStyle) -> (u32, Vec<ShapedGlyph>, f32) {
 		let mut chain = Vec::new();
 		fonts.resolve_chain(style, &mut chain);
-		let (face, synthetic) = fonts.face_for_char(&chain, '\u{2026}', style.italic);
+		let (face, synthetic) = fonts.face_for_cluster(&chain, "\u{2026}", style.italic);
 		let font = fonts.instance(face, style.weight, synthetic, style.size);
 		let mut glyphs = Vec::new();
 		fonts.shape(font, style.size, shape_flags(style), ELLIPSIS, &mut glyphs);

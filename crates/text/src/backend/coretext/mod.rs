@@ -26,7 +26,10 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 pub use self::raster::{glyph_mask, rasterize};
-use crate::fonts::{Face, FaceId, FontInstance, FontSystem, SYSTEM_MONO, SYSTEM_UI, interpolate};
+use crate::fonts::{
+	Face, FaceId, FontInstance, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI,
+	emoji_presentation, interpolate,
+};
 
 /// Point size used for size-independent CoreText handles (matching, fallback).
 const BASE_SIZE: f64 = 16.0;
@@ -336,13 +339,30 @@ fn system_face(fonts: &mut FontSystem, font: CFRetained<CTFont>) -> Option<FaceI
 	Some(id)
 }
 
-/// CoreText cascade pick (`CTFontCreateForString`) for `ch` after `primary`,
-/// when it maps `ch`.
-pub fn fallback(fonts: &mut FontSystem, primary: FaceId, ch: char) -> Option<FaceId> {
+/// CoreText cascade pick (`CTFontCreateForString`) for `ch` in
+/// `presentation` after `primary`, when it maps `ch`. A presentation other
+/// than `ch`'s default goes to CoreText as the variation selector that asks
+/// for it, which its cascade honors (VS16 hearts and keycap digits from
+/// Apple Color Emoji, VS15 emoji from a text font that has them).
+pub fn fallback(
+	fonts: &mut FontSystem,
+	primary: FaceId,
+	ch: char,
+	presentation: Presentation,
+) -> Option<FaceId> {
 	let face = &mut fonts.faces[primary as usize];
 	let base = face.platform.base(&face.data)?;
-	let mut utf8 = [0u8; 4];
-	let font = for_string(base, ch.encode_utf8(&mut utf8));
+	let selector = match presentation {
+		Presentation::Emoji if !emoji_presentation(ch) => Some('\u{FE0F}'),
+		Presentation::Text if emoji_presentation(ch) => Some('\u{FE0E}'),
+		_ => None,
+	};
+	let mut utf8 = [0u8; 8];
+	let mut len = ch.encode_utf8(&mut utf8).len();
+	if let Some(selector) = selector {
+		len += selector.encode_utf8(&mut utf8[len..]).len();
+	}
+	let font = for_string(base, str::from_utf8(&utf8[..len]).ok()?);
 	let found = system_face(fonts, font)?;
 	(found != primary && fonts.faces[found as usize].glyph(ch) != 0).then_some(found)
 }
