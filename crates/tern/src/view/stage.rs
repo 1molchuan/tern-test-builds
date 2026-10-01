@@ -32,7 +32,7 @@ use stencil_kit::{
 	motion::{Frame, OUT, Pin, flip, frames, reveal, timing},
 };
 use stencil_term::ProgressState;
-use stencil_termview::Grid;
+use stencil_termview::{Grid, GridMenu};
 use stencil_ui::{
 	Component, Event, NodeId, TimerId,
 	anim::{AnimId, Fill, Timing},
@@ -563,7 +563,8 @@ fn head_press(app: &mut Tern, id: u64, ev: &mut Event) {
 			.and_then(|t| t.screen().selection_text())
 			.is_some_and(|t| !t.is_empty());
 		ev.stop();
-		menus::pane_menu(app, id, ev.x, ev.y, selected);
+		let menu = GridMenu { x: ev.x, y: ev.y, selected, link: None };
+		menus::pane_menu(app, id, menu);
 	}
 }
 

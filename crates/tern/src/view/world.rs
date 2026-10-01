@@ -79,6 +79,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use stencil_termview::GridMenu;
 use stencil_window::{
 	CommandError, Mode, Settle,
 	scenario::{self, Args},
@@ -482,8 +483,8 @@ fn open_menu(app: &mut Tern, pane: bool) {
 		return;
 	};
 	let r = app.ui.rect(app.regions.panel);
-	let selected = false;
-	menus::pane_menu(app, id, r.x + r.w * 0.5, r.y + r.h * 0.3, selected);
+	let menu = GridMenu { x: r.x + r.w * 0.5, y: r.y + r.h * 0.3, ..Default::default() };
+	menus::pane_menu(app, id, menu);
 }
 
 /// Canonical DSL spelling; parses back to the same command.

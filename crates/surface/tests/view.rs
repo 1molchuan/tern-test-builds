@@ -1268,3 +1268,26 @@ fn a_cmd_click_on_a_link_opens_it_over_its_item_or_click_action() {
 		json!({"ev": "action", "id": "y", "act": "rerun", "sf": "s1"})
 	)]);
 }
+#[test]
+fn a_cmd_click_on_a_markdown_link_opens_it() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "m", "k": "md", "p": {"text": "see [Google](https://google.com) now"}},
+	]}]]));
+	pane.sync(None);
+	let a = pane.app.ui.query_all("a[href]").expect("selector");
+	let [a] = a[..] else {
+		panic!("one link: {a:?}")
+	};
+	pane.click(a);
+	pane.sync(None);
+	assert_eq!(pane.view.take(), [], "a plain click opens nothing");
+	let cmd = Modifiers { meta: true, ..Modifiers::default() };
+	pane.click_with(a, cmd);
+	pane.sync(None);
+	assert_eq!(pane.view.take(), [Output::Open {
+		target: "https://google.com".into(),
+		mods:   cmd,
+	}]);
+}
+

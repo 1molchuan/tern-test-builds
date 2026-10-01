@@ -3,9 +3,10 @@
 
 use stencil_icons::Icon;
 use stencil_kit::{Menu, MenuHandle, MenuItem};
-use stencil_ui::{Event, Key, NodeId, Tag, Ui, ui};
+use stencil_termview::{GridMenu, TermHost};
+use stencil_ui::{Event, Key, Modifiers, NodeId, Tag, Ui, ui};
 
-use super::{Tern, commands::Command, tabbar};
+use super::{Tern, browser, commands::Command, file, tabbar};
 use crate::session::TabColor;
 
 /// Gap between a popover and the viewport edge (px).
@@ -95,9 +96,11 @@ fn item(command: Command) -> MenuItem<Tern> {
 		.on_click(move |app: &mut Tern| command.run(app))
 }
 
-/// The pane menu: copy and paste, splits, zoom, find, clear, restart,
-/// close. It acts on pane `id`, which the press focused.
-pub fn pane_menu(app: &mut Tern, id: u64, x: f32, y: f32, selected: bool) {
+/// The pane menu: the link under the press, copy and paste, splits, zoom,
+/// find, clear, restart, close. It acts on pane `id`, which the press
+/// focused.
+pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
+	let GridMenu { x, y, selected, link } = menu;
 	// A picture in picture has its own menu (return to split, dock, corners).
 	if app.session.is_pip(id) {
 		super::pip::pip_menu(app, id, x, y);
@@ -113,7 +116,7 @@ pub fn pane_menu(app: &mut Tern, id: u64, x: f32, y: f32, selected: bool) {
 	}
 	let multi = app.session.tab().is_some_and(|t| t.root.leaves().len() > 1);
 	let zoomed = app.session.tab().is_some_and(|t| t.zoomed);
-	let mut items = Vec::new();
+	let mut items = link.map(|url| link_items(id, url)).unwrap_or_default();
 	if selected {
 		items.push(item(Command::Copy));
 	}
@@ -144,6 +147,54 @@ pub fn pane_menu(app: &mut Tern, id: u64, x: f32, y: f32, selected: bool) {
 	items.push(MenuItem::separator());
 	items.push(item(Command::ClosePane));
 	open_at(app, x, y, items);
+}
+
+/// The pane menu's items for `url`, the link under the press in pane `id`,
+/// then a separator: a web link opens in the default browser or a Tern
+/// browser block, a `file://` link in a file block (as ⌘-click does),
+/// anything else in its default app; the link (a file's path) copies.
+fn link_items(id: u64, url: String) -> Vec<MenuItem<Tern>> {
+	let mut items = Vec::new();
+	let copy = if let Some((path, ..)) = file::file_url(&url) {
+		items.push(
+			MenuItem::new("Open file")
+				.lead(Icon::File)
+				.on_click(move |app: &mut Tern| app.open_url(id, &url, Modifiers::default())),
+		);
+		copy_item("Copy path", path.display().to_string())
+	} else {
+		let web = url.starts_with("https://") || url.starts_with("http://");
+		let outside = if web {
+			"Open link in browser"
+		} else {
+			"Open link"
+		};
+		let open = url.clone();
+		items.push(
+			MenuItem::new(outside)
+				.lead(Icon::Open)
+				.on_click(move |app: &mut Tern| app.system.open_url(open.clone())),
+		);
+		if web {
+			let open = url.clone();
+			items.push(
+				MenuItem::new("Open link in Tern")
+					.lead(Icon::Globe)
+					.on_click(move |app: &mut Tern| browser::open(app, &open)),
+			);
+		}
+		copy_item("Copy link", url)
+	};
+	items.push(copy);
+	items.push(MenuItem::separator());
+	items
+}
+
+/// A menu item labelled `label` putting `text` on the clipboard.
+fn copy_item(label: &str, text: String) -> MenuItem<Tern> {
+	MenuItem::new(label)
+		.lead(Icon::Copy)
+		.on_click(move |app: &mut Tern| app.ui.input.copied = Some(text.clone()))
 }
 
 /// The tab menu, about the active tab (a secondary press on a tab selects

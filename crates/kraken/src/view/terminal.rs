@@ -10,7 +10,7 @@
 use stencil_icons::Icon;
 use stencil_kit::MenuItem;
 use stencil_term::Terminal;
-use stencil_termview::{Grid, GridMut, TermHost};
+use stencil_termview::{Grid, GridMenu, GridMut, TermHost};
 use stencil_ui::{Key, KeyPress, Modifiers, NodeId, ui};
 
 use super::{Kraken, menus};
@@ -46,8 +46,8 @@ impl TermHost for Kraken {
 		})
 	}
 
-	fn grid_menu(&mut self, _id: u64, x: f32, y: f32, selected: bool) {
-		context_menu(self, x, y, selected);
+	fn grid_menu(&mut self, _id: u64, menu: GridMenu) {
+		context_menu(self, menu.x, menu.y, menu.selected);
 	}
 
 	/// ⌃\` toggles the drawer.

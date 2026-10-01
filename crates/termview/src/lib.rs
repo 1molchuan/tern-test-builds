@@ -18,7 +18,8 @@
 //! key's chords stay with the app. The mouse selects (drag, double-click
 //! word, triple-click line, shift-click extends) unless the program tracks
 //! the mouse (then presses, drags and the wheel are reported to it; shift
-//! forces a local selection); ⌘-click (Ctrl-click on PCs) opens a URL; the
+//! forces a local selection); ⌘-click (Ctrl-click on PCs) opens a URL, and
+//! the context menu learns the URL under the press ([`GridMenu::link`]); the
 //! wheel scrolls the scrollback or sends arrows to full-screen programs. A
 //! finger never selects: its pan scrolls like the wheel (the content follows
 //! it), a tap clicks in a mouse-tracking program, a long press opens the
@@ -51,7 +52,7 @@
 //! 		let pane = self.panes.get_mut(&id)?;
 //! 		Some(GridMut { ui: &mut self.ui, grid: &mut pane.grid, term: pane.term.as_mut() })
 //! 	}
-//! 	fn grid_menu(&mut self, id: u64, x: f32, y: f32, selected: bool) { … }
+//! 	fn grid_menu(&mut self, id: u64, menu: GridMenu) { … }
 //! }
 //! let grid = Grid::mount(&mut app.ui, parent, id);
 //! ```
@@ -174,9 +175,9 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// runs); `None` when the grid is gone.
 	fn grid(&mut self, id: u64) -> Option<GridMut<'_, Self>>;
 
-	/// The secondary button (or ⌃-click on macOS) on grid `id` at viewport
-	/// (`x`, `y`); `selected`: the grid has selected text to offer copying.
-	fn grid_menu(&mut self, id: u64, x: f32, y: f32, selected: bool);
+	/// The secondary button (or ⌃-click on macOS) on grid `id`: the host
+	/// opens its context menu for `menu`.
+	fn grid_menu(&mut self, id: u64, menu: GridMenu);
 
 	/// A press landed on grid `id`, before it focuses and selects: hosts
 	/// with several grids make it the active one here.
@@ -211,6 +212,33 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// platform (e.g. `stencil_window::System::open_url`), or elsewhere for
 	/// extra modifiers (Tern: ⌥ opens it in a browser block).
 	fn open_url(&mut self, id: u64, url: &str, mods: Modifiers);
+}
+
+/// A context-menu request on a grid ([`TermHost::grid_menu`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GridMenu {
+	/// Viewport x of the press.
+	pub x:        f32,
+	/// Viewport y of the press.
+	pub y:        f32,
+	/// The grid has selected text to offer copying.
+	pub selected: bool,
+	/// The URL under the press: a cell's OSC 8 or plain-text URL, or a link
+	/// in surface content ([`link_at`]).
+	pub link:     Option<String>,
+}
+
+/// The link `node` is part of in surface content.
+///
+/// The nearest inclusive ancestor's `data-href` (surface spans and nodes
+/// with an `href`) or `a[href]` (markdown links). Surfaces open it on
+/// ⌘-click; the context menu offers it ([`GridMenu::link`]).
+pub fn link_at<A: 'static>(ui: &Ui<A>, node: NodeId) -> Option<String> {
+	let el = ui.closest(node, "[data-href],a[href]")?;
+	ui.attr(el, "data-href")
+		.or_else(|| ui.attr(el, "href"))?
+		.text()
+		.map(|v| v.into_owned())
 }
 
 /// How a grid draws and reads keys; [`Grid::set_options`] applies them.
@@ -2123,8 +2151,9 @@ const fn mouse_button(button: PointerButton) -> MouseButton {
 enum Pressed {
 	/// Nothing more to do.
 	Done,
-	/// Open the context menu (with a selection to copy or not).
-	Menu(bool),
+	/// Open the context menu (with a selection to copy or not, and the
+	/// link under the press).
+	Menu { selected: bool, link: Option<String> },
 	/// Open this URL.
 	Url(String),
 }
@@ -2156,7 +2185,10 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 			}
 			// Keeps the document selection a ⌃-click would clear.
 			ev.prevent();
-			Pressed::Menu(!stencil_ui::input::selection_text(ui).is_empty())
+			Pressed::Menu {
+				selected: !stencil_ui::input::selection_text(ui).is_empty(),
+				link:     link_at(ui, ev.target),
+			}
 		} else if ev.pointer.kind == PointerType::Touch && ev.button == PointerButton::Primary {
 			// Not prevented: a long press opens the menu, a pan past the
 			// slop comes back as moves that scroll ([`pointermove`]).
@@ -2182,9 +2214,9 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		Pressed::Done => {},
 		// The press opened the menu: a document-level "press outside closes
 		// the menu" listener must not see it.
-		Pressed::Menu(selected) => {
+		Pressed::Menu { selected, link } => {
 			ev.stop();
-			app.grid_menu(id, x, y, selected);
+			app.grid_menu(id, GridMenu { x, y, selected, link });
 		},
 		Pressed::Url(url) => app.open_url(id, &url, ev.mods),
 	}
@@ -2233,11 +2265,9 @@ fn grid_press<A: 'static>(
 		}
 	}
 	if secondary(ev) {
-		let selected = term
-			.screen()
-			.selection_text()
-			.is_some_and(|t| !t.is_empty());
-		return Pressed::Menu(selected);
+		let screen = term.screen();
+		let selected = screen.selection_text().is_some_and(|t| !t.is_empty());
+		return Pressed::Menu { selected, link: screen.url_at(at.0, at.1) };
 	}
 	if ev.button != PointerButton::Primary {
 		return Pressed::Done;

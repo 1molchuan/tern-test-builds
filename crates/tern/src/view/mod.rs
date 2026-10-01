@@ -98,7 +98,7 @@ pub mod zoom;
 
 use stencil_kit::Theme;
 use stencil_platform::Backdrop;
-use stencil_termview::{GridMut, TermHost};
+use stencil_termview::{GridMenu, GridMut, TermHost};
 use stencil_ui::{HasUi, NodeId, Ui};
 
 use crate::{
@@ -554,10 +554,10 @@ impl TermHost for Tern {
 		Some(GridMut { ui, grid, term })
 	}
 
-	fn grid_menu(&mut self, id: u64, x: f32, y: f32, selected: bool) {
+	fn grid_menu(&mut self, id: u64, mut menu: GridMenu) {
 		let copy = stencil_surface::EditOp::Command(stencil_ui::EditCommand::Copy);
-		let selected = selected || composer::accepts(self, copy);
-		menus::pane_menu(self, id, x, y, selected);
+		menu.selected = menu.selected || composer::accepts(self, copy);
+		menus::pane_menu(self, id, menu);
 	}
 
 	fn grid_keeps(&self, press: &stencil_ui::KeyPress) -> bool {

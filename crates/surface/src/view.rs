@@ -2038,18 +2038,15 @@ pub fn run_action<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &st
 	st.dirty = true;
 }
 
-/// The link a ⌘-click opens: the `data-href` at `ev`'s target or its
-/// nearest ancestor; `None` for other clicks. The regions open it, so
-/// handlers inside (click actions, list items) leave such clicks alone.
+/// The link a ⌘-click opens ([`stencil_termview::link_at`]).
+///
+/// `None` for other clicks. The regions open it, so handlers inside (click
+/// actions, list items) leave such clicks alone.
 pub fn link_click<A: 'static>(ui: &Ui<A>, ev: &Event) -> Option<String> {
 	if !ev.mods.meta {
 		return None;
 	}
-	ui.inclusive_ancestors(ev.target).find_map(|n| {
-		ui.attr(n, "data-href")
-			.and_then(|v| v.text())
-			.map(|v| v.into_owned())
-	})
+	stencil_termview::link_at(ui, ev.target)
 }
 
 /// A menu label for action id `act` (`open-file` → `Open file`).
