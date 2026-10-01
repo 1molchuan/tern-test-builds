@@ -8,12 +8,12 @@ use stencil_ui::{NodeId, ui};
 use super::Tern;
 use crate::{
 	profile,
-	settings::{self, AutoSave, DEFAULT_AGENT, Msaa, TabDir},
+	settings::{self, AutoSave, BlockKind, DEFAULT_AGENT, Msaa, TabDir},
 	view::commands::Command,
 };
 
-/// General: the shell, the agent command, new tabs, selection, the Files
-/// pane, saving and (desktop) updates.
+/// General: the shell, the agent command, new tabs and splits, selection,
+/// the Files pane, saving and (desktop) updates.
 pub fn general(app: &mut Tern) {
 	let sec = section(app, "Shell");
 	text(
@@ -35,7 +35,16 @@ pub fn general(app: &mut Tern) {
 		|s, v| s.agent_command = v,
 	);
 
-	let sec = section(app, "Tabs");
+	let sec = section(app, "Tabs and splits");
+	segmented(
+		app,
+		sec,
+		"New tabs and splits open",
+		"What ⌘T, ⌘D and ⇧⌘D start. ⇧⌘T always opens a shell block, ⇧⌘A an agent block.",
+		&[(BlockKind::Shell, "Shell"), (BlockKind::Agent, "Agent")],
+		|s| s.new_blocks,
+		|s, v| s.new_blocks = v,
+	);
 	segmented(
 		app,
 		sec,

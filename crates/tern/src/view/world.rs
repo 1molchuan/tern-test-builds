@@ -327,7 +327,7 @@ impl scenario::World for World {
 				return super::navworld::Nav::parse(head, Some(text.join(" ")))
 					.map(|n| n.map(Self::Nav));
 			},
-			head @ ("session" | "sessions" | "block" | "agent-command") => {
+			head @ ("session" | "sessions" | "block" | "agent-command" | "new-blocks") => {
 				let text: Vec<&str> = a.args.iter().map(|t| t.text.as_str()).collect();
 				return super::sessworld::Sess::parse(head, Some(text.join(" ")))
 					.map(|n| n.map(Self::Sess));
@@ -731,6 +731,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		("sessions [\"<query>\"]", "open the session switcher"),
 		("block shell|agent", "a shell or agent block beside the focused pane"),
 		("agent-command \"<command>\"", "what agent blocks run"),
+		("new-blocks shell|agent", "what new tabs and splits open"),
 		(
 			"surface-play \"<file.jsonl>\" [from <frame>] [until <frame>]",
 			"replay a surface protocol recording into the focused pane",

@@ -18,7 +18,7 @@ use super::{
 use crate::{
 	layout::{Axis, Corner, Dir},
 	session::Scroll,
-	settings::{self, Headings, Layout, PaneHeaders, TabOrientation, ThemePref},
+	settings::{self, BlockKind, Headings, Layout, PaneHeaders, TabOrientation, ThemePref},
 };
 
 /// One-step font size change (px).
@@ -948,8 +948,8 @@ impl Command {
 				let space = s.space;
 				s.close_space(space);
 			},
-			Self::NewShellBlock => s.new_block(false),
-			Self::NewAgentBlock => s.new_block(true),
+			Self::NewShellBlock => s.new_block(BlockKind::Shell),
+			Self::NewAgentBlock => s.new_block(BlockKind::Agent),
 			Self::NewBrowserBlock => {
 				super::browser::open(app, "");
 				return;

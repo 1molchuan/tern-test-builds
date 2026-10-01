@@ -25,7 +25,7 @@
 //! | keys | action |
 //! |---|---|
 //! | ⌃⇧P, ⌘K, ⇧⌘P | palette |
-//! | ⌃⇧T, ⌘T | new tab (in the focused pane's directory) |
+//! | ⌃⇧T, ⌘T | new tab (in the focused pane's directory; a shell or an agent, per Preferences › General) |
 //! | ⇧⌘T / ⇧⌘A | new shell block / agent block (a split of the focused pane) |
 //! | ⇧⌘B | new browser block (a split of the focused pane, its address field focused); ⌥⌘-click on a link opens it in one |
 //! | ⌘L | a browser block's address field (↵ loads an address or searches, Esc restores) |

@@ -501,6 +501,35 @@ pub enum TabDir {
 	Home,
 }
 
+/// What a block runs: the login shell, or [`Settings::agent_command`]
+/// through it. [`Settings::new_blocks`] picks the kind new tabs and splits
+/// open; New shell block and New agent block always open their own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BlockKind {
+	/// The login shell: the default.
+	#[default]
+	Shell,
+	/// The agent command.
+	Agent,
+}
+
+impl BlockKind {
+	/// The kind's scenario spelling (`shell`, `agent`).
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Shell => "shell",
+			Self::Agent => "agent",
+		}
+	}
+
+	/// The kind [`Self::name`] spells.
+	pub fn parse(name: &str) -> Option<Self> {
+		[Self::Shell, Self::Agent]
+			.into_iter()
+			.find(|k| k.name() == name)
+	}
+}
+
 /// Everything Tern remembers between launches.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -589,6 +618,9 @@ pub struct Settings {
 	pub prompt_style:      PromptStyle,
 	/// Where new tabs start.
 	pub new_tabs:          TabDir,
+	/// What new tabs and splits run (⌘T, ⌘D, ⌃⇧T, ⌃⇧O…): a shell or the
+	/// agent command.
+	pub new_blocks:        BlockKind,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
 	pub reconnect_hosts:   bool,
 	/// Tern checks for new builds on its own and downloads them in the
@@ -780,6 +812,7 @@ impl Default for Settings {
 			native_prompt:     true,
 			prompt_style:      PromptStyle::default(),
 			new_tabs:          TabDir::default(),
+			new_blocks:        BlockKind::default(),
 			reconnect_hosts:   true,
 			auto_update:       true,
 			ask_to_move:       true,

@@ -37,7 +37,9 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 use crate::{
 	layout::{Axis, Dir, Node, Place},
 	profile, program,
-	settings::{Headings, Layout, PaneHeaders, Settings, TabDir, TabOrientation, ThemePref},
+	settings::{
+		BlockKind, Headings, Layout, PaneHeaders, Settings, TabDir, TabOrientation, ThemePref,
+	},
 };
 
 /// A command running at least this long is announced when it finishes
@@ -833,9 +835,15 @@ impl Session {
 
 	// ------------------------------------------------------------- panes
 
-	/// Adds a pane in `cwd` and starts its shell (once the wake exists).
-	fn add_pane(&mut self, cwd: PathBuf) -> u64 {
-		self.add_block(cwd, None)
+	/// What a `kind` block runs through the login shell: `None` for a shell
+	/// (and for an agent while [`Settings::agent_command`] is blank).
+	fn command(&self, kind: BlockKind) -> Option<String> {
+		match kind {
+			BlockKind::Shell => None,
+			BlockKind::Agent => Some(self.settings.agent_command.trim())
+				.filter(|c| !c.is_empty())
+				.map(str::to_owned),
+		}
 	}
 
 	/// Adds a block in `cwd` running `command` (`None`: the shell) and
@@ -1006,11 +1014,12 @@ impl Session {
 		self.open_tab(self.space, cwd);
 	}
 
-	/// Opens a tab in space `space` (on its host) with one pane starting in
-	/// `cwd`, and makes it active.
+	/// Opens a tab in space `space` (on its host) with one block of
+	/// [`Settings::new_blocks`]'s kind starting in `cwd`, and makes it active.
 	fn open_tab(&mut self, space: u64, cwd: PathBuf) {
 		let host = hosts::host_of(space);
-		let pane = self.add_block_on(host, cwd, None);
+		let command = self.command(self.settings.new_blocks);
+		let pane = self.add_block_on(host, cwd, command);
 		let id = self.id_on(host);
 		self.tabs.push(Tab {
 			id,
@@ -1026,21 +1035,22 @@ impl Session {
 		self.touch();
 	}
 
-	/// Splits the focused pane along `axis`; the new pane (in the same
-	/// directory) takes focus.
+	/// Splits the focused pane along `axis`; the new block (of
+	/// [`Settings::new_blocks`]'s kind, in the same directory) takes focus.
 	pub fn split(&mut self, axis: Axis) {
 		self.split_in(axis, self.start_dir());
 	}
 
-	/// Splits the focused pane along `axis` with a pane starting in `cwd`,
-	/// which takes focus (no tab open: opens one there).
+	/// Splits the focused pane along `axis` with a block of
+	/// [`Settings::new_blocks`]'s kind starting in `cwd`, which takes focus
+	/// (no tab open: opens one there).
 	pub fn split_in(&mut self, axis: Axis, cwd: PathBuf) {
 		// A focused PiP splits the leaf it floats over (PiPs are no splits).
 		let Some(focus) = self.tab().map(Tab::zoom_target) else {
 			self.new_tab_in(cwd);
 			return;
 		};
-		let pane = self.add_pane(cwd);
+		let pane = self.add_block(cwd, self.command(self.settings.new_blocks));
 		let split = self.id();
 		if let Some(tab) = self.tab_mut() {
 			tab.root.split(focus, pane, split, axis);
@@ -1098,14 +1108,11 @@ impl Session {
 		}
 	}
 
-	/// Opens a block beside the focused pane, in its directory (no tab open:
-	/// a tab of its own): a shell block, or with `agent` an agent block
-	/// running [`Settings::agent_command`] through the login shell. The new
-	/// block takes focus.
-	pub fn new_block(&mut self, agent: bool) {
-		let command = agent
-			.then(|| self.settings.agent_command.trim().to_owned())
-			.filter(|c| !c.is_empty());
+	/// Opens a `kind` block beside the focused pane, in its directory (no
+	/// tab open: a tab of its own), whatever [`Settings::new_blocks`] says.
+	/// The new block takes focus.
+	pub fn new_block(&mut self, kind: BlockKind) {
+		let command = self.command(kind);
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
 		let pane = self.add_block(cwd, command);
@@ -2454,6 +2461,25 @@ mod tests {
 		s.close_focused();
 		assert_eq!(s.focus_id(), Some(second));
 		assert_eq!(s.panes.len(), 2);
+	}
+
+	#[test]
+	fn new_tabs_and_splits_open_the_chosen_kind_and_explicit_blocks_keep_theirs() {
+		let settings = Settings { new_blocks: BlockKind::Agent, ..Settings::default() };
+		let mut s = Session::new(settings, PathBuf::from("/tmp"), true);
+		let command = |s: &Session| s.focused().and_then(|p| p.command.clone());
+		let agent = Some(String::from(crate::settings::DEFAULT_AGENT));
+		assert_eq!(command(&s), agent, "the first tab");
+		s.new_tab();
+		assert_eq!(command(&s), agent);
+		s.split(Axis::Column);
+		assert_eq!(command(&s), agent);
+		s.new_block(BlockKind::Shell);
+		assert_eq!(command(&s), None, "New shell block ignores the setting");
+		// A blank agent command leaves new tabs to the shell.
+		s.settings.agent_command = String::from("  ");
+		s.new_tab();
+		assert_eq!(command(&s), None);
 	}
 
 	#[test]

@@ -8,8 +8,9 @@
 //! drag to resize (kept in [`Settings::prefs_width`]), double-click for the
 //! default width.
 //!
-//! Pages: General (shell, agent command, where new tabs start, copy on
-//! select, the Files pane, auto-save, updates), Appearance (the theme
+//! Pages: General (shell, agent command, what new tabs and splits open and
+//! where new tabs start, copy on select, the Files pane, auto-save,
+//! updates), Appearance (the theme
 //! gallery with live preview, appearance, font size, contrast correction,
 //! interface style, program colours;
 //! [`appearance`]), Terminal (native program surfaces, the native prompt and

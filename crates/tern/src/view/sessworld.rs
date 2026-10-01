@@ -10,12 +10,14 @@
 //!   pane (⇧⌘T, ⇧⌘A).
 //! - `agent-command "<command>"`: what agent blocks run (headless runs use
 //!   something deterministic, such as `printf`).
+//! - `new-blocks shell|agent`: what new tabs and splits open.
 
 use std::fmt;
 
 use stencil_window::{CommandError, Settle};
 
 use super::{Tern, palette, world};
+use crate::settings::BlockKind;
 
 /// Settle after a command (ms).
 const SETTLED_MS: f64 = 450.0;
@@ -33,10 +35,12 @@ pub enum Sess {
 	Close,
 	/// `sessions ["<query>"]`.
 	Switcher(String),
-	/// `block shell|agent` (`true`: agent).
-	Block(bool),
+	/// `block shell|agent`.
+	Block(BlockKind),
 	/// `agent-command "<command>"`.
 	AgentCommand(String),
+	/// `new-blocks shell|agent`.
+	NewBlocks(BlockKind),
 }
 
 impl Sess {
@@ -64,11 +68,12 @@ impl Sess {
 				_ => Err(String::from("session takes new, switch, rename or close")),
 			},
 			"sessions" => Ok(Self::Switcher(text.to_owned())),
-			"block" => match text {
-				"shell" => Ok(Self::Block(false)),
-				"agent" => Ok(Self::Block(true)),
-				_ => Err(String::from("block takes shell or agent")),
-			},
+			"block" => BlockKind::parse(text)
+				.map(Self::Block)
+				.ok_or_else(|| String::from("block takes shell or agent")),
+			"new-blocks" => BlockKind::parse(text)
+				.map(Self::NewBlocks)
+				.ok_or_else(|| String::from("new-blocks takes shell or agent")),
 			"agent-command" if !text.is_empty() => Ok(Self::AgentCommand(text.to_owned())),
 			"agent-command" => Err(String::from("agent-command takes a command")),
 			_ => return None,
@@ -107,8 +112,9 @@ impl Sess {
 				palette::set_query(app, query);
 				return Ok(Settle::After(SETTLED_MS));
 			},
-			Self::Block(agent) => s.new_block(*agent),
+			Self::Block(kind) => s.new_block(*kind),
 			Self::AgentCommand(command) => command.clone_into(&mut s.settings.agent_command),
+			Self::NewBlocks(kind) => s.settings.new_blocks = *kind,
 		}
 		app.render();
 		Ok(Settle::Until { done: world::ready, then: SETTLED_MS })
@@ -126,8 +132,9 @@ impl fmt::Display for Sess {
 			Self::Close => write!(f, "session close"),
 			Self::Switcher(q) if q.is_empty() => write!(f, "sessions"),
 			Self::Switcher(q) => write!(f, "sessions {q:?}"),
-			Self::Block(agent) => write!(f, "block {}", if *agent { "agent" } else { "shell" }),
+			Self::Block(kind) => write!(f, "block {}", kind.name()),
 			Self::AgentCommand(command) => write!(f, "agent-command {command:?}"),
+			Self::NewBlocks(kind) => write!(f, "new-blocks {}", kind.name()),
 		}
 	}
 }
