@@ -7,7 +7,9 @@
 //! without a second loop.
 
 use std::{
-	cell::RefCell,
+	any::Any,
+	cell::{Cell, RefCell},
+	collections::HashMap,
 	ffi::{CStr, CString, c_char, c_int, c_uint, c_void},
 };
 
@@ -18,6 +20,23 @@ pub type Callback = unsafe extern "C" fn();
 
 /// `GDestroyNotify`.
 pub type Destroy = unsafe extern "C" fn(*mut c_void);
+
+/// `GSourceFunc`.
+type SourceFunc = unsafe extern "C" fn(*mut c_void) -> c_int;
+
+/// `GAsyncReadyCallback`: the source object, the `GAsyncResult`, the data.
+pub type AsyncReady = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
+
+/// `GList`.
+#[repr(C)]
+pub struct GList {
+	/// The element.
+	pub data: *mut c_void,
+	/// The next link.
+	pub next: *mut Self,
+	/// The previous link.
+	pub prev: *mut Self,
+}
 
 /// `GError`.
 #[repr(C)]
@@ -44,7 +63,39 @@ api! {
 		fn g_object_ref(*mut c_void) -> *mut c_void;
 		fn g_object_unref(*mut c_void);
 		fn g_object_ref_sink(*mut c_void) -> *mut c_void;
+		fn g_free(*mut c_void);
+		fn g_error_free(*mut GError);
+		fn g_idle_add_full(c_int, SourceFunc, *mut c_void, Option<Destroy>) -> c_uint;
+		fn g_timeout_add_full(c_int, c_uint, SourceFunc, *mut c_void, Option<Destroy>) -> c_uint;
+		fn g_source_remove(c_uint) -> c_int;
+		fn g_variant_dict_new(*mut c_void) -> *mut c_void;
+		fn g_variant_dict_insert_value(*mut c_void, *const c_char, *mut c_void);
+		fn g_variant_dict_end(*mut c_void) -> *mut c_void;
+		fn g_variant_dict_unref(*mut c_void);
+		fn g_variant_new_string(*const c_char) -> *mut c_void;
+		fn g_variant_ref_sink(*mut c_void) -> *mut c_void;
+		fn g_variant_unref(*mut c_void);
+		fn g_bytes_new(*const c_void, usize) -> *mut c_void;
+		fn g_bytes_unref(*mut c_void);
+		fn g_list_free(*mut GList);
+		fn g_date_time_new_from_unix_utc(i64) -> *mut c_void;
+		fn g_date_time_to_unix(*mut c_void) -> i64;
+		fn g_date_time_unref(*mut c_void);
 	}
+}
+
+/// `G_PRIORITY_DEFAULT`.
+const PRIORITY_DEFAULT: c_int = 0;
+
+/// What runs on the main thread with a worker's result.
+type AfterWork = Box<dyn FnOnce(Box<dyn Any + Send>)>;
+
+thread_local! {
+	/// What runs on the main thread once work [`Glib::off_main`] started
+	/// is done, by ticket.
+	static AFTER_WORK: RefCell<HashMap<u64, AfterWork>> = RefCell::new(HashMap::new());
+	/// The last ticket given.
+	static TICKETS: Cell<u64> = const { Cell::new(0) };
 }
 
 /// `G_SIGNAL_MATCH_DATA`.
@@ -176,6 +227,129 @@ impl Glib {
 	pub unsafe fn unref(&self, object: *mut c_void) {
 		// SAFETY: per the caller.
 		unsafe { (self.api.g_object_unref)(object) };
+	}
+
+	/// Runs `then` on this (the main) thread after `ms` milliseconds, unless
+	/// [`cancel`](Self::cancel)led with the id returned first.
+	pub fn after(&self, ms: u32, then: impl FnOnce() + 'static) -> c_uint {
+		/// Runs the boxed closure once.
+		unsafe extern "C" fn fire(data: *mut c_void) -> c_int {
+			// SAFETY: the slot `after` made, alive until `drop_slot`.
+			if let Some(then) = unsafe { (*data.cast::<Option<Box<dyn FnOnce()>>>()).take() } {
+				then();
+			}
+			0
+		}
+		/// Frees the slot once the source is gone.
+		unsafe extern "C" fn drop_slot(data: *mut c_void) {
+			// SAFETY: the slot `after` made, freed once.
+			drop(unsafe { Box::from_raw(data.cast::<Option<Box<dyn FnOnce()>>>()) });
+		}
+		let slot: Box<Option<Box<dyn FnOnce()>>> = Box::new(Some(Box::new(then)));
+		// SAFETY: GLib calls `fire` on the context's thread (this one) and
+		// `drop_slot` once the source is destroyed.
+		unsafe {
+			(self.api.g_timeout_add_full)(
+				PRIORITY_DEFAULT,
+				ms,
+				fire,
+				Box::into_raw(slot).cast(),
+				Some(drop_slot),
+			)
+		}
+	}
+
+	/// Drops timer `id` ([`after`](Self::after)) before it fires (GLib
+	/// warns about the ids of timers that fired already).
+	pub fn cancel(&self, id: c_uint) {
+		// SAFETY: removing a live source by id.
+		unsafe { (self.api.g_source_remove)(id) };
+	}
+
+	/// Runs `work` on a thread of its own, then `then` with its result on
+	/// this (the main) thread, from the context's dispatch.
+	pub fn off_main<T: Send + 'static>(
+		&self,
+		work: impl FnOnce() -> T + Send + 'static,
+		then: impl FnOnce(T) + 'static,
+	) {
+		/// What the worker hands the main thread.
+		type Done = (u64, Box<dyn Any + Send>);
+		/// Runs the ticket's continuation with the result.
+		unsafe extern "C" fn deliver(data: *mut c_void) -> c_int {
+			// SAFETY: the box the worker handed over, taken once.
+			let (ticket, result) = *unsafe { Box::from_raw(data.cast::<Done>()) };
+			if let Some(then) = AFTER_WORK.with_borrow_mut(|after| after.remove(&ticket)) {
+				then(result);
+			}
+			0
+		}
+		let ticket = TICKETS.get() + 1;
+		TICKETS.set(ticket);
+		AFTER_WORK.with_borrow_mut(|after| {
+			after.insert(
+				ticket,
+				Box::new(move |result: Box<dyn Any + Send>| {
+					if let Ok(result) = result.downcast::<T>() {
+						then(*result);
+					}
+				}),
+			);
+		});
+		let idle = self.api.g_idle_add_full;
+		std::thread::spawn(move || {
+			let done: Box<Done> = Box::new((ticket, Box::new(work())));
+			// SAFETY: `g_idle_add_full` may be called from any thread; it
+			// wakes the default context, whose dispatch (the main thread)
+			// runs `deliver` once with the box.
+			unsafe { idle(PRIORITY_DEFAULT, deliver, Box::into_raw(done).cast(), None) };
+		});
+	}
+}
+
+/// A `GAsyncReadyCallback` and its data running `then` once with the
+/// source object and the `GAsyncResult`.
+pub fn ready(then: impl FnOnce(*mut c_void, *mut c_void) + 'static) -> (AsyncReady, *mut c_void) {
+	/// The boxed continuation.
+	type Then = Box<dyn FnOnce(*mut c_void, *mut c_void)>;
+	/// Runs it.
+	unsafe extern "C" fn fire(source: *mut c_void, result: *mut c_void, data: *mut c_void) {
+		// SAFETY: the box `ready` handed over, called once by GIO.
+		let then = unsafe { Box::from_raw(data.cast::<Then>()) };
+		then(source, result);
+	}
+	let then: Box<Then> = Box::new(Box::new(then));
+	(fire, Box::into_raw(then).cast())
+}
+
+/// A `GError`'s message, freeing it (`what` when there is none).
+///
+/// # Safety
+/// `error` is null or a `GError` the caller owns.
+pub unsafe fn take_error(glib: &Glib, error: *mut GError, what: &str) -> String {
+	if error.is_null() {
+		return what.to_owned();
+	}
+	// SAFETY: per the caller; freed once.
+	unsafe {
+		let message = text((*error).message).unwrap_or_else(|| what.to_owned());
+		(glib.api.g_error_free)(error);
+		message
+	}
+}
+
+/// A C string GLib allocated, as Rust text, freeing it (`None` for null).
+///
+/// # Safety
+/// `ptr` is null or a NUL-terminated string the caller owns.
+pub unsafe fn take_text(glib: &Glib, ptr: *mut c_char) -> Option<String> {
+	// SAFETY: per the caller; freed once.
+	unsafe {
+		let out = text(ptr);
+		if !ptr.is_null() {
+			(glib.api.g_free)(ptr.cast());
+		}
+		out
 	}
 }
 

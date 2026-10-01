@@ -176,6 +176,8 @@ pub struct Effects {
 	pub release:    Vec<usize>,
 	/// The page may draw its next frame.
 	pub frame_done: bool,
+	/// The frame [`Presenter::grab`] waited for.
+	pub grabbed:    Option<WebViewSnapshot>,
 }
 
 /// A web view's surfaces and frames.
@@ -212,6 +214,9 @@ pub struct Presenter {
 	callback:    Option<f64>,
 	/// GPU buffers go through shared memory (the compositor refused one).
 	read_back:   bool,
+	/// Frames are read instead of shown until one of this size (device px)
+	/// comes ([`grab`](Self::grab)).
+	grab:        Option<(u32, u32)>,
 }
 
 impl Presenter {
@@ -237,6 +242,7 @@ impl Presenter {
 			waiting: None,
 			callback: None,
 			read_back: false,
+			grab: None,
 		};
 		let container = presenter.strip(shared, parent, 0);
 		container.subsurface.set_desync();
@@ -428,8 +434,49 @@ impl Presenter {
 		}
 	}
 
+	/// Reads the page's next frames instead of showing them (the one shown
+	/// stays) until one of `size` (device px) comes, which goes out as
+	/// [`Effects::grabbed`]; `None` shows frames again.
+	pub const fn grab(&mut self, size: Option<(u32, u32)>) {
+		self.grab = size;
+	}
+
+	/// A frame read while grabbing: handed back at once, and taken when it
+	/// has the size waited for.
+	fn grabbed(&mut self, frame: &Frame<'_>, wanted: (u32, u32)) -> Effects {
+		let mut effects = Effects { frame_done: true, ..Effects::default() };
+		let still = match frame {
+			Frame::Shm(shm) => (wanted == (shm.width, shm.height)).then(|| {
+				let mut rgba = Vec::with_capacity(shm.width as usize * shm.height as usize * 4);
+				let opaque = shm.format == wl_shm::Format::Xrgb8888;
+				for row in shm.data.chunks(shm.stride as usize).take(shm.height as usize) {
+					for px in row[..shm.width as usize * 4].as_chunks::<4>().0 {
+						rgba.extend_from_slice(&[px[2], px[1], px[0], if opaque { 255 } else { px[3] }]);
+					}
+				}
+				WebViewSnapshot { width: shm.width, height: shm.height, rgba }
+			}),
+			Frame::Dmabuf(dmabuf) => {
+				if !self.dmabufs.contains_key(&dmabuf.key) || self.shown != Shown::Dmabuf(dmabuf.key) {
+					effects.release.push(dmabuf.key);
+				}
+				(wanted == (dmabuf.width, dmabuf.height))
+					.then(|| egl::read_back(dmabuf))
+					.flatten()
+			},
+		};
+		if still.is_some() {
+			self.grab = None;
+			effects.grabbed = still;
+		}
+		effects
+	}
+
 	/// Shows a new frame of the page.
 	pub fn frame(&mut self, shared: &Shared, frame: Frame<'_>) -> Effects {
+		if let Some(wanted) = self.grab {
+			return self.grabbed(&frame, wanted);
+		}
 		let mut effects = Effects::default();
 		match frame {
 			Frame::Shm(shm) => {

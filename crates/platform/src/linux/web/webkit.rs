@@ -14,7 +14,7 @@ use std::ffi::{c_char, c_int, c_uint, c_void};
 
 use super::{
 	dl::api,
-	glib::{self, GError, Glib},
+	glib::{self, AsyncReady, GError, GList, Glib},
 };
 use crate::{WebNav, WebViewEvent};
 
@@ -37,8 +37,80 @@ api! {
 		fn webkit_uri_request_get_uri(*mut c_void) -> *const c_char;
 		fn webkit_policy_decision_ignore(*mut c_void);
 		fn webkit_network_error_quark() -> u32;
+		fn webkit_web_view_call_async_javascript_function(*mut c_void, *const c_char, isize, *mut c_void, *const c_char, *const c_char, *mut c_void, AsyncReady, *mut c_void);
+		fn webkit_web_view_call_async_javascript_function_finish(*mut c_void, *mut c_void, *mut *mut GError) -> *mut c_void;
+		fn jsc_value_is_string(*mut c_void) -> c_int;
+		fn jsc_value_to_string(*mut c_void) -> *mut c_char;
+		fn webkit_web_view_get_user_content_manager(*mut c_void) -> *mut c_void;
+		fn webkit_user_script_new(*const c_char, c_uint, c_uint, *const *const c_char, *const *const c_char) -> *mut c_void;
+		fn webkit_user_script_new_for_world(*const c_char, c_uint, c_uint, *const c_char, *const *const c_char, *const *const c_char) -> *mut c_void;
+		fn webkit_user_script_unref(*mut c_void);
+		fn webkit_user_content_manager_add_script(*mut c_void, *mut c_void);
+		fn webkit_user_content_manager_remove_script(*mut c_void, *mut c_void);
+		fn webkit_user_content_manager_add_filter(*mut c_void, *mut c_void);
+		fn webkit_user_content_manager_remove_filter(*mut c_void, *mut c_void);
+		fn webkit_user_content_filter_store_new(*const c_char) -> *mut c_void;
+		fn webkit_user_content_filter_store_save(*mut c_void, *const c_char, *mut c_void, *mut c_void, AsyncReady, *mut c_void);
+		fn webkit_user_content_filter_store_save_finish(*mut c_void, *mut c_void, *mut *mut GError) -> *mut c_void;
+		fn webkit_user_content_filter_unref(*mut c_void);
+		fn webkit_web_view_execute_editing_command(*mut c_void, *const c_char);
+		fn webkit_web_view_execute_editing_command_with_argument(*mut c_void, *const c_char, *const c_char);
+		fn webkit_web_view_get_settings(*mut c_void) -> *mut c_void;
+		fn webkit_settings_set_user_agent(*mut c_void, *const c_char);
+		fn webkit_script_dialog_get_dialog_type(*mut c_void) -> c_uint;
+		fn webkit_script_dialog_get_message(*mut c_void) -> *const c_char;
+		fn webkit_script_dialog_prompt_get_default_text(*mut c_void) -> *const c_char;
+		fn webkit_script_dialog_confirm_set_confirmed(*mut c_void, c_int);
+		fn webkit_script_dialog_prompt_set_text(*mut c_void, *const c_char);
+		fn webkit_script_dialog_close(*mut c_void);
+		fn webkit_script_dialog_ref(*mut c_void) -> *mut c_void;
+		fn webkit_script_dialog_unref(*mut c_void);
+		fn webkit_file_chooser_request_get_select_multiple(*mut c_void) -> c_int;
+		fn webkit_file_chooser_request_select_files(*mut c_void, *const *const c_char);
+		fn webkit_file_chooser_request_cancel(*mut c_void);
+		fn webkit_download_get_web_view(*mut c_void) -> *mut c_void;
+		fn webkit_download_get_request(*mut c_void) -> *mut c_void;
+		fn webkit_download_set_destination(*mut c_void, *const c_char);
+		fn webkit_download_cancel(*mut c_void);
+		fn webkit_response_policy_decision_get_response(*mut c_void) -> *mut c_void;
+		fn webkit_response_policy_decision_is_main_frame_main_resource(*mut c_void) -> c_int;
+		fn webkit_response_policy_decision_is_mime_type_supported(*mut c_void) -> c_int;
+		fn webkit_uri_response_get_uri(*mut c_void) -> *const c_char;
+		fn webkit_uri_response_get_status_code(*mut c_void) -> c_uint;
+		fn webkit_uri_response_get_mime_type(*mut c_void) -> *const c_char;
+		fn webkit_uri_response_get_http_headers(*mut c_void) -> *mut c_void;
+		fn soup_message_headers_foreach(*mut c_void, HeaderEach, *mut c_void);
+		fn webkit_policy_decision_use(*mut c_void);
+		fn webkit_policy_decision_download(*mut c_void);
+		fn webkit_authentication_request_is_retry(*mut c_void) -> c_int;
+		fn webkit_authentication_request_authenticate(*mut c_void, *mut c_void);
+		fn webkit_credential_new(*const c_char, *const c_char, c_uint) -> *mut c_void;
+		fn webkit_credential_free(*mut c_void);
+		fn webkit_cookie_manager_get_all_cookies(*mut c_void, *mut c_void, AsyncReady, *mut c_void);
+		fn webkit_cookie_manager_get_all_cookies_finish(*mut c_void, *mut c_void, *mut *mut GError) -> *mut GList;
+		fn webkit_cookie_manager_add_cookie(*mut c_void, *mut c_void, *mut c_void, AsyncReady, *mut c_void);
+		fn webkit_cookie_manager_add_cookie_finish(*mut c_void, *mut c_void, *mut *mut GError) -> c_int;
+		fn webkit_cookie_manager_delete_cookie(*mut c_void, *mut c_void, *mut c_void, AsyncReady, *mut c_void);
+		fn webkit_cookie_manager_delete_cookie_finish(*mut c_void, *mut c_void, *mut *mut GError) -> c_int;
+		fn soup_cookie_new(*const c_char, *const c_char, *const c_char, *const c_char, c_int) -> *mut c_void;
+		fn soup_cookie_free(*mut c_void);
+		fn soup_cookie_get_name(*mut c_void) -> *const c_char;
+		fn soup_cookie_get_value(*mut c_void) -> *const c_char;
+		fn soup_cookie_get_domain(*mut c_void) -> *const c_char;
+		fn soup_cookie_get_path(*mut c_void) -> *const c_char;
+		fn soup_cookie_get_expires(*mut c_void) -> *mut c_void;
+		fn soup_cookie_get_http_only(*mut c_void) -> c_int;
+		fn soup_cookie_get_secure(*mut c_void) -> c_int;
+		fn soup_cookie_get_same_site_policy(*mut c_void) -> c_uint;
+		fn soup_cookie_set_expires(*mut c_void, *mut c_void);
+		fn soup_cookie_set_http_only(*mut c_void, c_int);
+		fn soup_cookie_set_secure(*mut c_void, c_int);
+		fn soup_cookie_set_same_site_policy(*mut c_void, c_uint);
 	}
 }
+
+/// `SoupMessageHeadersForeachFunc`: a header's name and value, the data.
+pub type HeaderEach = unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void);
 
 /// `WEBKIT_LOAD_FINISHED`.
 const LOAD_FINISHED: c_uint = 3;

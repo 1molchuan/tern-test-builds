@@ -9,7 +9,7 @@
 use std::{
 	cell::{Cell, RefCell},
 	collections::HashMap,
-	ffi::{c_char, c_int, c_void},
+	ffi::{CStr, c_char, c_int, c_void},
 	rc::Rc,
 };
 
@@ -36,7 +36,36 @@ api! {
 		fn wpe_view_backend_dispatch_pointer_event(*mut c_void, *mut PointerEvent);
 		fn wpe_view_backend_dispatch_axis_event(*mut c_void, *mut AxisEvent);
 		fn wpe_view_backend_dispatch_touch_event(*mut c_void, *mut TouchEvent);
+		fn wpe_pasteboard_get_singleton() -> *mut c_void;
+		fn wpe_pasteboard_write(*mut c_void, *mut PasteboardMap);
 	}
+}
+
+/// `wpe_pasteboard_string`.
+#[repr(C)]
+struct PasteboardString {
+	/// The bytes (not NUL-terminated).
+	data:   *const c_char,
+	/// How many.
+	length: u64,
+}
+
+/// `wpe_pasteboard_string_pair`.
+#[repr(C)]
+struct PasteboardPair {
+	/// The MIME type.
+	kind:  PasteboardString,
+	/// The data.
+	value: PasteboardString,
+}
+
+/// `wpe_pasteboard_string_map`.
+#[repr(C)]
+struct PasteboardMap {
+	/// The pairs.
+	pairs:  *const PasteboardPair,
+	/// How many.
+	length: u64,
 }
 
 api! {
@@ -69,6 +98,11 @@ api! {
 		fn webkit_web_view_backend_new(*mut c_void, Option<Destroy>, *mut c_void) -> *mut c_void;
 		fn webkit_web_view_get_type() -> usize;
 		fn webkit_network_session_new(*const c_char, *const c_char) -> *mut c_void;
+		fn webkit_user_content_manager_register_script_message_handler(*mut c_void, *const c_char, *const c_char) -> c_int;
+		fn webkit_user_content_manager_unregister_script_message_handler(*mut c_void, *const c_char, *const c_char);
+		fn webkit_web_view_get_network_session(*mut c_void) -> *mut c_void;
+		fn webkit_network_session_get_cookie_manager(*mut c_void) -> *mut c_void;
+		fn webkit_network_session_allow_tls_certificate_for_host(*mut c_void, *mut c_void, *const c_char);
 	}
 }
 
@@ -296,6 +330,83 @@ impl Engine {
 	/// GLib.
 	pub const fn glib(&'static self) -> &'static Glib {
 		&self.glib
+	}
+
+	/// The shared WebKit API.
+	pub const fn webkit(&'static self) -> &'static webkit::Api {
+		&self.webkit
+	}
+
+	/// Registers script message handler `name` in `world` (`None`: the
+	/// page's).
+	pub fn register_handler(&self, manager: *mut c_void, name: &CStr, world: Option<&CStr>) {
+		let world = world.map_or(std::ptr::null(), CStr::as_ptr);
+		// SAFETY: a live manager and NUL-terminated names.
+		unsafe {
+			(self.wpe_kit.webkit_user_content_manager_register_script_message_handler)(
+				manager,
+				name.as_ptr(),
+				world,
+			);
+		}
+	}
+
+	/// Removes handler `name` of `world`.
+	pub fn unregister_handler(&self, manager: *mut c_void, name: &CStr, world: Option<&CStr>) {
+		let world = world.map_or(std::ptr::null(), CStr::as_ptr);
+		// SAFETY: as above.
+		unsafe {
+			(self.wpe_kit.webkit_user_content_manager_unregister_script_message_handler)(
+				manager,
+				name.as_ptr(),
+				world,
+			);
+		}
+	}
+
+	/// Web view `view`'s network session.
+	pub fn network_session(&self, view: *mut c_void) -> *mut c_void {
+		// SAFETY: a live view.
+		unsafe { (self.wpe_kit.webkit_web_view_get_network_session)(view) }
+	}
+
+	/// The cookie manager of `view`'s network session.
+	pub fn cookie_manager(&self, view: *mut c_void) -> *mut c_void {
+		// SAFETY: a live view's session.
+		unsafe { (self.wpe_kit.webkit_network_session_get_cookie_manager)(self.network_session(view)) }
+	}
+
+	/// Accepts `certificate` for `host` in `view`'s network session.
+	pub fn allow_certificate(&self, view: *mut c_void, certificate: *mut c_void, host: &CStr) {
+		// SAFETY: a live session, a `GTlsCertificate` and a host name.
+		unsafe {
+			(self.wpe_kit.webkit_network_session_allow_tls_certificate_for_host)(
+				self.network_session(view),
+				certificate,
+				host.as_ptr(),
+			);
+		}
+	}
+
+	/// Puts `text` (and `html`) on libwpe's pasteboard, which WebKit's
+	/// `Paste` reads.
+	pub fn stage_paste(&self, text: &str, html: Option<&str>) {
+		let string = |s: &str| PasteboardString { data: s.as_ptr().cast(), length: s.len() as u64 };
+		let mut pairs = vec![PasteboardPair {
+			kind:  string("text/plain;charset=utf-8"),
+			value: string(text),
+		}];
+		if let Some(html) = html {
+			pairs.push(PasteboardPair { kind: string("text/html;charset=utf-8"), value: string(html) });
+		}
+		let mut map = PasteboardMap { pairs: pairs.as_ptr(), length: pairs.len() as u64 };
+		// SAFETY: libwpe copies the strings, which outlive the call.
+		unsafe {
+			let pasteboard = (self.wpe.wpe_pasteboard_get_singleton)();
+			if !pasteboard.is_null() {
+				(self.wpe.wpe_pasteboard_write)(pasteboard, &mut map);
+			}
+		}
 	}
 
 	/// `profile`'s network session (made once).

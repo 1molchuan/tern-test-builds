@@ -8,12 +8,22 @@
 //! `STENCIL_WEBKIT=wpe` or `=gtk` picks one engine (no fallback), for
 //! comparing them and for systems where one misbehaves.
 
-use std::{ffi::c_void, os::fd::RawFd, path::PathBuf, sync::OnceLock};
+use std::{
+	ffi::{CStr, c_void},
+	os::fd::RawFd,
+	path::PathBuf,
+	sync::OnceLock,
+};
 
 use wayland_client::protocol::wl_shm;
 
-use super::{glib::Glib, gtk, webkit::Report, wpe};
-use crate::{MouseButton, WebNav, conventions::Held};
+use super::{
+	glib::Glib,
+	gtk,
+	webkit::{self, Report, View},
+	wpe,
+};
+use crate::{MouseButton, WebNav, WebViewSnapshot, conventions::Held};
 
 /// A page's frame, handed to the presenter while the engine's callback
 /// runs.
@@ -220,11 +230,101 @@ impl Engine {
 		Ok(engine)
 	}
 
+	/// The engine loaded by an earlier [`get`](Self::get), if any.
+	pub fn loaded() -> Option<&'static Self> {
+		ENGINE.get().and_then(|engine| engine.as_ref().ok())
+	}
+
 	/// GLib, which the host's loop drives.
 	pub const fn glib(&'static self) -> &'static Glib {
 		match self {
 			Self::Wpe(engine) => engine.glib(),
 			Self::Gtk(engine) => engine.glib(),
+		}
+	}
+
+	/// The `WebKitWebView` functions both engines export.
+	pub const fn webkit(&'static self) -> &'static webkit::Api {
+		match self {
+			Self::Wpe(engine) => engine.webkit(),
+			Self::Gtk(engine) => engine.webkit(),
+		}
+	}
+
+	/// Registers script message handler `name` on user content `manager`,
+	/// in the page's world (`None`) or the named one.
+	pub fn register_handler(&self, manager: *mut c_void, name: &CStr, world: Option<&CStr>) {
+		match self {
+			Self::Wpe(engine) => engine.register_handler(manager, name, world),
+			Self::Gtk(engine) => engine.register_handler(manager, name, world),
+		}
+	}
+
+	/// Removes what [`register_handler`](Self::register_handler) added.
+	pub fn unregister_handler(&self, manager: *mut c_void, name: &CStr, world: Option<&CStr>) {
+		match self {
+			Self::Wpe(engine) => engine.unregister_handler(manager, name, world),
+			Self::Gtk(engine) => engine.unregister_handler(manager, name, world),
+		}
+	}
+
+	/// The `JSCValue` of a `script-message-received` argument.
+	pub fn message_value(&self, argument: *mut c_void) -> *mut c_void {
+		match self {
+			Self::Wpe(_) => argument,
+			Self::Gtk(engine) => engine.message_value(argument),
+		}
+	}
+
+	/// The cookie manager of web view `view`'s website data.
+	pub fn cookie_manager(&self, view: *mut c_void) -> *mut c_void {
+		match self {
+			Self::Wpe(engine) => engine.cookie_manager(view),
+			Self::Gtk(engine) => engine.cookie_manager(view),
+		}
+	}
+
+	/// What emits `download-started` for web view `view` (its network
+	/// session or web context, shared by the views of its profile).
+	pub fn downloads_source(&self, view: *mut c_void) -> *mut c_void {
+		match self {
+			Self::Wpe(engine) => engine.network_session(view),
+			Self::Gtk(engine) => engine.web_context(view),
+		}
+	}
+
+	/// Accepts TLS `certificate` for `host` in web view `view`'s session.
+	pub fn allow_certificate(&self, view: *mut c_void, certificate: *mut c_void, host: &CStr) {
+		match self {
+			Self::Wpe(engine) => engine.allow_certificate(view, certificate, host),
+			Self::Gtk(engine) => engine.allow_certificate(view, certificate, host),
+		}
+	}
+
+	/// Makes pages see a dark (`Some(true)`) or light appearance, or the
+	/// system's (`None`).
+	///
+	/// # Errors
+	/// WPE WebKit has no appearance to set.
+	pub fn set_dark(&self, dark: Option<bool>) -> Result<(), String> {
+		match self {
+			Self::Wpe(_) => Err(String::from(
+				"appearance: WPE WebKit has no appearance setting (WebKitGTK has: \
+				 STENCIL_WEBKIT=gtk)",
+			)),
+			Self::Gtk(engine) => {
+				engine.set_dark(dark);
+				Ok(())
+			},
+		}
+	}
+
+	/// Puts `text` (and `html`) on the engine's own clipboard, which its
+	/// `Paste` command reads.
+	pub fn stage_paste(&self, text: &str, html: Option<&str>) {
+		match self {
+			Self::Wpe(engine) => engine.stage_paste(text, html),
+			Self::Gtk(engine) => engine.stage_paste(text),
 		}
 	}
 
@@ -271,6 +371,35 @@ macro_rules! each {
 }
 
 impl Page {
+	/// The shared view.
+	pub const fn view(&self) -> &View {
+		each!(self, page => page.view())
+	}
+
+	/// Whether it is WPE WebKit's (which renders only what it shows).
+	pub const fn is_wpe(&self) -> bool {
+		matches!(self, Self::Wpe(_))
+	}
+
+	/// A snapshot of the viewport, or of the whole document (`full`), in
+	/// device px, handed to `then` (WebKitGTK only: WPE pages are captured
+	/// from their frames).
+	pub fn snapshot(&self, full: bool, then: impl FnOnce(Result<WebViewSnapshot, String>) + 'static) {
+		match self {
+			Self::Wpe(_) => then(Err(String::from("capture: WPE pages snapshot through their frames"))),
+			Self::Gtk(page) => page.snapshot(full, then),
+		}
+	}
+
+	/// Prints the document to a PDF file at `path`, then calls `then`
+	/// (WebKitGTK only: WPE WebKit cannot print).
+	pub fn print_pdf(&self, path: &std::path::Path, then: impl FnOnce(Result<(), String>) + 'static) {
+		match self {
+			Self::Wpe(_) => then(Err(String::from("pdf: WPE WebKit cannot print"))),
+			Self::Gtk(page) => page.print_pdf(path, then),
+		}
+	}
+
 	/// Loads `url`.
 	pub fn load(&self, url: &str) {
 		each!(self, page => page.view().load(url));

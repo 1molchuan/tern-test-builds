@@ -524,15 +524,25 @@ impl Host {
 		self.win.webviews.create(&self.win, url, rect, profile)
 	}
 
-	/// Answers at once that there is no page to drive: Linux pages take no
-	/// page commands yet.
+	/// Runs `op` on web view `id`'s page, which reports
+	/// [`WebPageEvent`](crate::WebPageEvent)s from its first call on (see
+	/// the `web` module's `drive`); `None` when the answer follows as
+	/// [`WebViewEvent::Answer`](crate::WebViewEvent::Answer) with `call`.
+	/// Both engines answer every call but these: [`WebCall::Media`]
+	/// (neither overrides the CSS media type) and, on WPE WebKit,
+	/// [`WebCall::Appearance`] (WebKitGTK's applies to every page of the
+	/// process); WPE WebKit's [`WebCall::Pdf`] is an image of the document.
+	///
+	/// [`WebCall::Media`]: crate::WebCall::Media
+	/// [`WebCall::Appearance`]: crate::WebCall::Appearance
+	/// [`WebCall::Pdf`]: crate::WebCall::Pdf
 	pub fn webview_call(
 		&mut self,
-		_id: WebViewId,
-		_call: u64,
-		_op: crate::WebCall,
+		id: WebViewId,
+		call: u64,
+		op: crate::WebCall,
 	) -> Option<Result<crate::WebAnswer, String>> {
-		crate::webcall::unsupported()
+		self.win.webviews.call(&self.win, id, call, op)
 	}
 
 	/// Shows or hides web view `id` with the window's next commit; hiding

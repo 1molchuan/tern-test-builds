@@ -207,6 +207,27 @@ pub fn from_dom(code: &str) -> Option<(u16, bool)> {
 	Some((row.mac, code.starts_with("Numpad")))
 }
 
+/// The evdev code of DOM `code`.
+pub fn evdev_from_dom(code: &str) -> Option<u32> {
+	let code = match code {
+		"OSLeft" => "MetaLeft",
+		"OSRight" => "MetaRight",
+		code => code,
+	};
+	KEYS
+		.iter()
+		.find(|row| !code.is_empty() && row.dom == code && row.evdev != 0)
+		.map(|row| u32::from(row.evdev))
+}
+
+/// The evdev code of the key macOS calls `kVK_*` code `mac`.
+pub fn evdev_from_mac(mac: u16) -> Option<u32> {
+	KEYS
+		.iter()
+		.find(|row| row.mac == mac && row.evdev != 0)
+		.map(|row| u32::from(row.evdev))
+}
+
 /// `code` on a PC keymap, where Ctrl is the shortcut key: Ctrl and the
 /// Super/Windows key swap roles like the modifiers do.
 pub const fn pc_roles(code: u16) -> u16 {

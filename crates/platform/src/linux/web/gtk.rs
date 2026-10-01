@@ -20,7 +20,8 @@
 use std::{
 	cell::{Cell, RefCell},
 	collections::HashMap,
-	ffi::{c_char, c_int, c_uint, c_void},
+	ffi::{CStr, c_char, c_int, c_uint, c_void},
+	path::Path,
 };
 
 use wayland_client::protocol::wl_shm;
@@ -28,10 +29,10 @@ use wayland_client::protocol::wl_shm;
 use super::{
 	dl::{Library, api},
 	engine::{Buttons, Frame, Input, Shm, Sink, TouchPhase, profile_dirs},
-	glib::{self, Glib},
+	glib::{self, AsyncReady, GError, Glib},
 	webkit::{self, Report, View},
 };
-use crate::{MouseButton, conventions::Held, linux::now};
+use crate::{MouseButton, WebViewSnapshot, conventions::Held, linux::now};
 
 api! {
 	/// GTK 3, GDK 3, cairo and the WebKitGTK-only functions (reached
@@ -71,6 +72,24 @@ api! {
 		fn webkit_web_view_set_zoom_level(*mut c_void, f64);
 		fn webkit_option_menu_close(*mut c_void);
 		fn g_strdup(*const c_char) -> *mut c_char;
+		fn webkit_user_content_manager_register_script_message_handler(*mut c_void, *const c_char) -> c_int;
+		fn webkit_user_content_manager_register_script_message_handler_in_world(*mut c_void, *const c_char, *const c_char) -> c_int;
+		fn webkit_user_content_manager_unregister_script_message_handler(*mut c_void, *const c_char);
+		fn webkit_user_content_manager_unregister_script_message_handler_in_world(*mut c_void, *const c_char, *const c_char);
+		fn webkit_javascript_result_get_js_value(*mut c_void) -> *mut c_void;
+		fn webkit_web_view_get_context(*mut c_void) -> *mut c_void;
+		fn webkit_web_context_get_cookie_manager(*mut c_void) -> *mut c_void;
+		fn webkit_web_context_allow_tls_certificate_for_host(*mut c_void, *mut c_void, *const c_char);
+		fn webkit_web_view_get_snapshot(*mut c_void, c_uint, c_uint, *mut c_void, AsyncReady, *mut c_void);
+		fn webkit_web_view_get_snapshot_finish(*mut c_void, *mut c_void, *mut *mut GError) -> *mut c_void;
+		fn cairo_surface_destroy(*mut c_void);
+		fn webkit_print_operation_new(*mut c_void) -> *mut c_void;
+		fn webkit_print_operation_set_print_settings(*mut c_void, *mut c_void);
+		fn webkit_print_operation_print(*mut c_void);
+		fn gtk_print_settings_new() -> *mut c_void;
+		fn gtk_print_settings_set(*mut c_void, *const c_char, *const c_char);
+		fn gtk_clipboard_get(*mut c_void) -> *mut c_void;
+		fn gtk_clipboard_set_text(*mut c_void, *const c_char, c_int);
 	}
 }
 
@@ -78,6 +97,17 @@ api! {
 type ObjectNew = unsafe extern "C" fn(usize, *const c_char, ...) -> *mut c_void;
 /// `g_object_get`.
 type ObjectGet = unsafe extern "C" fn(*mut c_void, *const c_char, ...);
+/// `g_object_set`.
+type ObjectSet = unsafe extern "C" fn(*mut c_void, *const c_char, ...);
+
+/// `WEBKIT_SNAPSHOT_REGION_VISIBLE`.
+const REGION_VISIBLE: c_uint = 0;
+/// `WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT`.
+const REGION_FULL_DOCUMENT: c_uint = 1;
+/// `GDK_SELECTION_CLIPBOARD` (a predefined atom).
+const SELECTION_CLIPBOARD: usize = 69;
+/// GTK's setting pages follow for `prefers-color-scheme`.
+const PREFER_DARK: &CStr = c"gtk-application-prefer-dark-theme";
 
 /// `GdkEventType`s.
 mod kind {
@@ -299,8 +329,12 @@ pub struct Engine {
 	new:      ObjectNew,
 	/// `g_object_get`.
 	get:      ObjectGet,
+	/// `g_object_set`.
+	set:      ObjectSet,
 	/// Web contexts by profile (kept for the process's life).
 	contexts: RefCell<HashMap<String, usize>>,
+	/// GTK's dark preference before pages were given an appearance.
+	dark:     Cell<Option<c_int>>,
 }
 
 impl Engine {
@@ -313,12 +347,14 @@ impl Engine {
 		let webkit = webkit::Api::load(lib)?;
 		let new = lib.symbol(c"g_object_new").ok_or("missing g_object_new")?;
 		let get = lib.symbol(c"g_object_get").ok_or("missing g_object_get")?;
-		// SAFETY: the addresses of `g_object_new` and `g_object_get`, whose
-		// variadic signatures the types declare.
-		let (new, get) = unsafe {
+		let set = lib.symbol(c"g_object_set").ok_or("missing g_object_set")?;
+		// SAFETY: the addresses of `g_object_new`, `g_object_get` and
+		// `g_object_set`, whose variadic signatures the types declare.
+		let (new, get, set) = unsafe {
 			(
 				std::mem::transmute::<*mut c_void, ObjectNew>(new),
 				std::mem::transmute::<*mut c_void, ObjectGet>(get),
+				std::mem::transmute::<*mut c_void, ObjectSet>(set),
 			)
 		};
 		let glib = Glib::load(lib)?;
@@ -333,12 +369,132 @@ impl Engine {
 		if !started {
 			return Err(String::from("GTK cannot open the Wayland display"));
 		}
-		Ok(Self { glib, webkit, gtk, new, get, contexts: RefCell::default() })
+		Ok(Self {
+			glib,
+			webkit,
+			gtk,
+			new,
+			get,
+			set,
+			contexts: RefCell::default(),
+			dark: Cell::new(None),
+		})
 	}
 
 	/// GLib.
 	pub const fn glib(&'static self) -> &'static Glib {
 		&self.glib
+	}
+
+	/// The shared WebKit API.
+	pub const fn webkit(&'static self) -> &'static webkit::Api {
+		&self.webkit
+	}
+
+	/// Registers script message handler `name` in `world` (`None`: the
+	/// page's).
+	pub fn register_handler(&self, manager: *mut c_void, name: &CStr, world: Option<&CStr>) {
+		let gtk = &self.gtk;
+		// SAFETY: a live manager and NUL-terminated names.
+		unsafe {
+			match world {
+				None => {
+					(gtk.webkit_user_content_manager_register_script_message_handler)(manager, name.as_ptr());
+				},
+				Some(world) => {
+					(gtk.webkit_user_content_manager_register_script_message_handler_in_world)(
+						manager,
+						name.as_ptr(),
+						world.as_ptr(),
+					);
+				},
+			}
+		}
+	}
+
+	/// Removes handler `name` of `world`.
+	pub fn unregister_handler(&self, manager: *mut c_void, name: &CStr, world: Option<&CStr>) {
+		let gtk = &self.gtk;
+		// SAFETY: as above.
+		unsafe {
+			match world {
+				None => {
+					(gtk.webkit_user_content_manager_unregister_script_message_handler)(manager, name.as_ptr());
+				},
+				Some(world) => {
+					(gtk.webkit_user_content_manager_unregister_script_message_handler_in_world)(
+						manager,
+						name.as_ptr(),
+						world.as_ptr(),
+					);
+				},
+			}
+		}
+	}
+
+	/// The `JSCValue` of a `WebKitJavascriptResult`.
+	pub fn message_value(&self, result: *mut c_void) -> *mut c_void {
+		// SAFETY: the live result the signal passes.
+		unsafe { (self.gtk.webkit_javascript_result_get_js_value)(result) }
+	}
+
+	/// Web view `view`'s web context.
+	pub fn web_context(&self, view: *mut c_void) -> *mut c_void {
+		// SAFETY: a live view.
+		unsafe { (self.gtk.webkit_web_view_get_context)(view) }
+	}
+
+	/// The cookie manager of `view`'s web context.
+	pub fn cookie_manager(&self, view: *mut c_void) -> *mut c_void {
+		// SAFETY: a live view's context.
+		unsafe { (self.gtk.webkit_web_context_get_cookie_manager)(self.web_context(view)) }
+	}
+
+	/// Accepts `certificate` for `host` in `view`'s web context.
+	pub fn allow_certificate(&self, view: *mut c_void, certificate: *mut c_void, host: &CStr) {
+		// SAFETY: a live context, a `GTlsCertificate` and a host name.
+		unsafe {
+			(self.gtk.webkit_web_context_allow_tls_certificate_for_host)(
+				self.web_context(view),
+				certificate,
+				host.as_ptr(),
+			);
+		}
+	}
+
+	/// Makes every page of the process see a dark or light appearance
+	/// (GTK's dark preference, which WebKitGTK follows), or the preference
+	/// GTK had (`None`).
+	pub fn set_dark(&self, dark: Option<bool>) {
+		// SAFETY: GTK's settings object and a boolean property, the lists
+		// NUL-terminated.
+		unsafe {
+			let settings = (self.gtk.gtk_settings_get_default)();
+			if settings.is_null() {
+				return;
+			}
+			let before = self.dark.get().unwrap_or_else(|| {
+				let mut before: c_int = 0;
+				(self.get)(settings, PREFER_DARK.as_ptr(), &raw mut before, std::ptr::null::<c_char>());
+				self.dark.set(Some(before));
+				before
+			});
+			let value = dark.map_or(before, c_int::from);
+			(self.set)(settings, PREFER_DARK.as_ptr(), value, std::ptr::null::<c_char>());
+		}
+	}
+
+	/// Puts `text` on GTK's clipboard (owned by this process), which
+	/// WebKitGTK's `Paste` reads.
+	pub fn stage_paste(&self, text: &str) {
+		let text = glib::c_string(text);
+		// SAFETY: the predefined clipboard atom; GTK copies the text.
+		unsafe {
+			let clipboard = (self.gtk.gtk_clipboard_get)(SELECTION_CLIPBOARD as *mut c_void);
+			if !clipboard.is_null() {
+				(self.gtk.gtk_clipboard_set_text)(clipboard, text.as_ptr(), -1);
+			}
+		}
 	}
 
 	/// `profile`'s web context (made once), with its own website data
@@ -587,6 +743,116 @@ impl Page {
 	/// The shared view.
 	pub const fn view(&self) -> &View {
 		&self.view
+	}
+
+	/// WebKit's snapshot of the viewport, or of the whole document (`full`),
+	/// in device px (the view is device px, zoomed by the scale).
+	pub fn snapshot(&self, full: bool, then: impl FnOnce(Result<WebViewSnapshot, String>) + 'static) {
+		let engine = self.engine;
+		let region = if full {
+			REGION_FULL_DOCUMENT
+		} else {
+			REGION_VISIBLE
+		};
+		let (callback, data) = glib::ready(move |view, result| {
+			let mut error: *mut GError = std::ptr::null_mut();
+			// SAFETY: the snapshot's view and result; the surface is ours
+			// to destroy, the error ours to free.
+			let still = unsafe {
+				let surface = (engine.gtk.webkit_web_view_get_snapshot_finish)(view, result, &raw mut error);
+				if surface.is_null() {
+					Err(format!(
+						"capture: {}",
+						glib::take_error(&engine.glib, error, "WebKitGTK made no snapshot")
+					))
+				} else {
+					let still = engine.still(surface);
+					(engine.gtk.cairo_surface_destroy)(surface);
+					still.ok_or_else(|| String::from("capture: the snapshot is no image"))
+				}
+			};
+			then(still);
+		});
+		// SAFETY: a live view; WebKit calls `callback` once on this thread.
+		unsafe {
+			(self.engine.gtk.webkit_web_view_get_snapshot)(
+				self.view.raw(),
+				region,
+				0,
+				std::ptr::null_mut(),
+				callback,
+				data,
+			);
+		}
+	}
+
+	/// Prints the document to a PDF at `path` (GTK's print-to-file backend,
+	/// paginated by the default page setup), then calls `then`.
+	pub fn print_pdf(&self, path: &Path, then: impl FnOnce(Result<(), String>) + 'static) {
+		/// What runs once the PDF is written (or not).
+		type Printed = Box<dyn FnOnce(Result<(), String>)>;
+		/// What the operation's signals reach.
+		struct Printing {
+			/// GLib.
+			glib:   &'static Glib,
+			/// Why it failed, once it did.
+			failed: Option<String>,
+			/// Called once it finished.
+			then:   Option<Printed>,
+		}
+		/// `failed`: remembers why.
+		unsafe extern "C" fn failed(_op: *mut c_void, error: *mut GError, data: *mut c_void) {
+			// SAFETY: the operation's data and its (borrowed) error.
+			unsafe {
+				let printing = &mut *data.cast::<Printing>();
+				let message = if error.is_null() {
+					None
+				} else {
+					glib::text((*error).message)
+				};
+				printing.failed = Some(message.unwrap_or_else(|| String::from("printing failed")));
+			}
+		}
+		/// `finished`: answers, then drops the operation.
+		unsafe extern "C" fn finished(op: *mut c_void, data: *mut c_void) {
+			// SAFETY: the data `print_pdf` made, freed here once: the
+			// operation is done and disconnected first.
+			unsafe {
+				let printing = &mut *data.cast::<Printing>();
+				let glib = printing.glib;
+				glib.disconnect_data(op, data);
+				let result = printing.failed.take().map_or(Ok(()), |why| Err(format!("pdf: {why}")));
+				if let Some(then) = printing.then.take() {
+					then(result);
+				}
+				drop(Box::from_raw(data.cast::<Printing>()));
+				glib.unref(op);
+			}
+		}
+		let gtk = &self.engine.gtk;
+		let uri = glib::c_string(&format!("file://{}", path.display()));
+		let printing = Box::into_raw(Box::new(Printing {
+			glib:   &self.engine.glib,
+			failed: None,
+			then:   Some(Box::new(then)),
+		}));
+		// SAFETY: fresh settings and operation on the live view; the
+		// handlers match their signals and `printing` lives until
+		// `finished`; the operation's reference is released there.
+		unsafe {
+			let settings = (gtk.gtk_print_settings_new)();
+			(gtk.gtk_print_settings_set)(settings, c"printer".as_ptr(), c"Print to File".as_ptr());
+			(gtk.gtk_print_settings_set)(settings, c"output-file-format".as_ptr(), c"pdf".as_ptr());
+			(gtk.gtk_print_settings_set)(settings, c"output-uri".as_ptr(), uri.as_ptr());
+			let op = (gtk.webkit_print_operation_new)(self.view.raw());
+			(gtk.webkit_print_operation_set_print_settings)(op, settings);
+			self.engine.glib.unref(settings);
+			let on_failed: glib::Callback = std::mem::transmute(failed as unsafe extern "C" fn(_, _, _));
+			self.engine.glib.connect(op, c"failed", on_failed, printing.cast(), None);
+			let on_finished: glib::Callback = std::mem::transmute(finished as unsafe extern "C" fn(_, _));
+			self.engine.glib.connect(op, c"finished", on_finished, printing.cast(), None);
+			(gtk.webkit_print_operation_print)(op);
+		}
 	}
 
 	/// Lays out at `width` × `height` CSS px at `scale` device px per CSS
@@ -892,6 +1158,44 @@ impl Page {
 			}
 		}
 		u32::try_from(time).unwrap_or(0)
+	}
+}
+
+impl Engine {
+	/// The pixels of cairo image `surface` as premultiplied RGBA.
+	///
+	/// # Safety
+	/// `surface` is a live cairo surface.
+	unsafe fn still(&self, surface: *mut c_void) -> Option<WebViewSnapshot> {
+		let gtk = &self.gtk;
+		// SAFETY: per the caller; the pixels are read after a flush.
+		unsafe {
+			if (gtk.cairo_surface_get_type)(surface) != SURFACE_IMAGE {
+				return None;
+			}
+			let format = (gtk.cairo_image_surface_get_format)(surface);
+			if format != FORMAT_ARGB32 && format != FORMAT_RGB24 {
+				return None;
+			}
+			(gtk.cairo_surface_flush)(surface);
+			let width = u32::try_from((gtk.cairo_image_surface_get_width)(surface)).ok()?;
+			let height = u32::try_from((gtk.cairo_image_surface_get_height)(surface)).ok()?;
+			let stride = usize::try_from((gtk.cairo_image_surface_get_stride)(surface)).ok()?;
+			let data = (gtk.cairo_image_surface_get_data)(surface);
+			if data.is_null() || width == 0 || height == 0 {
+				return None;
+			}
+			let bytes = std::slice::from_raw_parts(data, stride * height as usize);
+			let opaque = format == FORMAT_RGB24;
+			let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+			for row in bytes.chunks_exact(stride) {
+				for px in row[..width as usize * 4].as_chunks::<4>().0 {
+					let alpha = if opaque { 255 } else { px[3] };
+					rgba.extend_from_slice(&[px[2], px[1], px[0], alpha]);
+				}
+			}
+			Some(WebViewSnapshot { width, height, rgba })
+		}
 	}
 }
 

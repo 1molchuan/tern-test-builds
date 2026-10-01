@@ -1,0 +1,518 @@
+//! Images and PDFs of a driven page
+//! ([`WebCall::Capture`](crate::WebCall::Capture),
+//! [`WebCall::Pdf`](crate::WebCall::Pdf)).
+//!
+//! WebKitGTK snapshots the viewport or the whole document itself
+//! (`webkit_web_view_get_snapshot`). WPE WebKit has no snapshot: the
+//! viewport is the frame on screen once the page drew (two animation
+//! frames), and the whole document is a frame rendered with the page laid
+//! out at the document's height for the moment (the frames meanwhile are
+//! read, not shown, so the view keeps its last frame; layout that depends on
+//! the viewport's height sees the taller one). Either way the still is in
+//! the page's device px; a worker crops and scales it to the size asked for
+//! and encodes it ([`stencil_image`]).
+//!
+//! The PDF is WebKitGTK's print-to-file output (paginated by the default
+//! page setup). WPE WebKit cannot print: its PDF is the whole document's
+//! image, a page per 200 inches of height, its text not selectable.
+
+use std::rc::Rc;
+
+use stencil_color::Rgba8;
+
+use super::drive::{Inner, SETTLE};
+use crate::{
+	ImageEncoding, Rect, WebAnswer, WebViewSnapshot, WebWorld,
+	webdrive::{EXTENT, MAX_PIXELS},
+};
+
+/// How long a WPE page may take to draw a capture's frame (ms).
+const FRAME_PATIENCE: u32 = 3000;
+/// The tallest frame WPE renders for a full capture (device px, a GL
+/// texture's limit).
+const MAX_FRAME: f64 = 16384.0;
+/// PDF points per CSS px.
+const POINTS: f64 = 0.75;
+/// The tallest PDF page (points: 200 inches, the format's usual limit).
+const MAX_PAGE: f64 = 14_400.0;
+/// The JPEG quality of a WPE PDF's images.
+const PDF_QUALITY: u8 = 92;
+
+/// A still of the page and the CSS px it covers from its top left.
+struct Still {
+	/// The pixels (device px).
+	image: WebViewSnapshot,
+	/// Device px per CSS px.
+	scale: f64,
+}
+
+/// Captures `rect` of the page (the viewport for `None`) or its whole
+/// document (`full`) at `scale`, answered as call `call`; bad arguments
+/// answer at once.
+pub fn capture(
+	inner: &Rc<Inner>,
+	rect: Option<Rect>,
+	full: bool,
+	scale: f64,
+	format: ImageEncoding,
+	call: u64,
+) -> Option<Result<WebAnswer, String>> {
+	if !(scale.is_finite() && scale > 0.0) {
+		return Some(Err(format!("capture: the scale must be positive, not {scale}")));
+	}
+	let this = Rc::downgrade(inner);
+	still(inner, full, move |still| {
+		let Some(inner) = this.upgrade() else {
+			return;
+		};
+		let still = match still {
+			Ok(still) => still,
+			Err(why) => {
+				inner.answer(call, Err(why));
+				return;
+			},
+		};
+		let area = match rect.filter(|_| !full) {
+			Some(rect) => rect,
+			None => Rect {
+				x:      0.0,
+				y:      0.0,
+				width:  f64::from(still.image.width) / still.scale,
+				height: f64::from(still.image.height) / still.scale,
+			},
+		};
+		let width = (area.width * scale).round();
+		let height = (area.height * scale).round();
+		if width < 1.0 || height < 1.0 || width * height > MAX_PIXELS {
+			inner.answer(call, Err(format!("capture: a {width}×{height} px image is out of range")));
+			return;
+		}
+		let this = Rc::downgrade(&inner);
+		inner.glib.off_main(
+			move || {
+				let pixels = resample(&still, area, width as u32, height as u32);
+				encode(&pixels, width as u32, height as u32, format)
+			},
+			move |result| {
+				if let Some(inner) = this.upgrade() {
+					inner.answer(call, result);
+				}
+			},
+		);
+	});
+	None
+}
+
+/// The whole document as a PDF, answered as call `call`.
+pub fn pdf(inner: &Rc<Inner>, call: u64) -> Option<Result<WebAnswer, String>> {
+	let gone = || Some(Err(String::from("pdf: the page is gone")));
+	let Some(web) = inner.web.upgrade() else {
+		return gone();
+	};
+	let page = web.page.borrow();
+	let Some(page) = page.as_ref() else {
+		return gone();
+	};
+	let this = Rc::downgrade(inner);
+	if page.is_wpe() {
+		still(inner, true, move |still| {
+			let Some(inner) = this.upgrade() else {
+				return;
+			};
+			match still {
+				Ok(still) => {
+					let this = Rc::downgrade(&inner);
+					inner.glib.off_main(
+						move || raster_pdf(&still),
+						move |result| {
+							if let Some(inner) = this.upgrade() {
+								inner.answer(call, result);
+							}
+						},
+					);
+				},
+				Err(why) => inner.answer(call, Err(why.replacen("capture", "pdf", 1))),
+			}
+		});
+		return None;
+	}
+	static PRINTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+	let n = PRINTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+	let path = std::env::temp_dir().join(format!("stencil-print-{}-{n}.pdf", std::process::id()));
+	let file = path.clone();
+	page.print_pdf(&path, move |result| {
+		let result = result.and_then(|()| {
+			let data = std::fs::read(&file).map_err(|e| format!("pdf: {e}"));
+			let _ = std::fs::remove_file(&file);
+			data.map(WebAnswer::Pdf)
+		});
+		if let Some(inner) = this.upgrade() {
+			inner.answer(call, result);
+		}
+	});
+	None
+}
+
+/// A still of the viewport, or of the whole document (`full`), handed to
+/// `then`.
+fn still(inner: &Rc<Inner>, full: bool, then: impl FnOnce(Result<Still, String>) + 'static) {
+	let Some(web) = inner.web.upgrade() else {
+		then(Err(String::from("capture: the page is gone")));
+		return;
+	};
+	let scale = web.layout.get().2;
+	let scale = if scale > 0.0 { scale } else { 1.0 };
+	let wpe = web.page.borrow().as_ref().is_some_and(super::engine::Page::is_wpe);
+	if !wpe {
+		web.with_page(|page| {
+			page.snapshot(full, move |image| then(image.map(|image| Still { image, scale })));
+		});
+		return;
+	}
+	if !full {
+		let this = Rc::downgrade(inner);
+		inner.run_patiently(SETTLE, WebWorld::Isolated, 500, move || {
+			let Some(web) = this.upgrade().and_then(|inner| inner.web.upgrade()) else {
+				return;
+			};
+			let shown = web.visible.get().then(|| web.present.borrow().snapshot()).flatten();
+			if let Some(image) = shown {
+				then(Ok(Still { image, scale }));
+			} else {
+				let (width, height, _) = web.layout.get();
+				let size = (
+					(f64::from(width) * scale).round() as u32,
+					(f64::from(height) * scale).round() as u32,
+				);
+				grab(&this, size, None, then);
+			}
+		});
+		return;
+	}
+	let this = Rc::downgrade(inner);
+	let extent = format!("return {EXTENT};");
+	inner.run(&extent, None, WebWorld::Isolated, move |extent| {
+		let parts: Option<Vec<f64>> = extent
+			.ok()
+			.flatten()
+			.and_then(|t| t.split(',').map(|p| p.parse().ok()).collect());
+		let Some(&[width, height]) = parts.as_deref() else {
+			then(Err(String::from("capture: the page's size is unknown")));
+			return;
+		};
+		let (layout_w, _, _) = web.layout.get();
+		let width = width.max(f64::from(layout_w));
+		if width * scale > MAX_FRAME || height * scale > MAX_FRAME {
+			then(Err(format!(
+				"capture: WPE WebKit renders at most {MAX_FRAME} px a side; the document is {width}×{height} \
+				 CSS px at {scale} px each"
+			)));
+			return;
+		}
+		let size = ((width * scale).round() as u32, (height * scale).round() as u32);
+		grab(&this, size, Some((width.round() as u32, height.round() as u32)), then);
+	});
+}
+
+/// Waits for (and reads) the next frame of `size` device px, the page laid
+/// out at `layout` CSS px meanwhile when given (and shown, if hidden), then
+/// lays it out as before.
+fn grab(
+	inner: &std::rc::Weak<Inner>,
+	size: (u32, u32),
+	layout: Option<(u32, u32)>,
+	then: impl FnOnce(Result<Still, String>) + 'static,
+) {
+	let Some(inner) = inner.upgrade() else {
+		return;
+	};
+	let Some(web) = inner.web.upgrade() else {
+		then(Err(String::from("capture: the page is gone")));
+		return;
+	};
+	let (width, height, scale) = web.layout.get();
+	let hidden = !web.visible.get();
+	let restore = {
+		let web = Rc::downgrade(&web);
+		move || {
+			let Some(web) = web.upgrade() else {
+				return;
+			};
+			web.present.borrow_mut().grab(None);
+			web.grabbing.take();
+			web.with_page(|page| {
+				if layout.is_some() {
+					page.resize(width, height, scale);
+				}
+				if hidden {
+					page.set_visible(false);
+				}
+			});
+		}
+	};
+	let then = Rc::new(std::cell::Cell::new(Some(Box::new(then) as Box<dyn FnOnce(Result<Still, String>)>)));
+	let glib = inner.glib;
+	let timeout = {
+		let then = Rc::clone(&then);
+		let restore = restore.clone();
+		glib.after(FRAME_PATIENCE, move || {
+			restore();
+			if let Some(then) = then.take() {
+				then(Err(String::from("capture: the page drew no frame")));
+			}
+		})
+	};
+	web.grabbing.replace(Some(Box::new(move |image| {
+		glib.cancel(timeout);
+		// Out of the engine's frame callback before the page is resized.
+		glib.after(0, move || {
+			restore();
+			if let Some(then) = then.take() {
+				then(Ok(Still { image, scale }));
+			}
+		});
+	})));
+	web.present.borrow_mut().grab(Some(size));
+	web.with_page(|page| {
+		if hidden {
+			page.set_visible(true);
+		}
+		if let Some((w, h)) = layout {
+			page.resize(w, h, scale);
+		}
+	});
+}
+
+/// The CSS px `area` of `still` at `width` × `height` px: box-filtered
+/// down, bilinear up, transparent past the still; premultiplied RGBA.
+fn resample(still: &Still, area: Rect, width: u32, height: u32) -> Vec<[f32; 4]> {
+	let image = &still.image;
+	let (sw, sh) = (image.width as usize, image.height as usize);
+	let (ow, oh) = (width as usize, height as usize);
+	// Source px per output px, and where output px 0 starts in the source.
+	let fx = area.width * still.scale / width as f64;
+	let fy = area.height * still.scale / height as f64;
+	let (x0, y0) = (area.x * still.scale, area.y * still.scale);
+	let weights = |out: usize, from: f64, step: f64, size: usize| -> Vec<Vec<(usize, f32)>> {
+		(0..out)
+			.map(|i| {
+				let (lo, hi) = (from + i as f64 * step, from + (i + 1) as f64 * step);
+				if step > 1.0 {
+					let first = lo.floor().max(0.0) as usize;
+					let last = (hi.ceil().max(0.0) as usize).min(size);
+					(first..last)
+						.filter_map(|s| {
+							let cover = (hi.min(s as f64 + 1.0) - lo.max(s as f64)).max(0.0);
+							(cover > 0.0).then(|| (s, (cover / step) as f32))
+						})
+						.collect()
+				} else {
+					let centre = f64::midpoint(lo, hi) - 0.5;
+					let base = centre.floor();
+					let t = (centre - base) as f32;
+					[(base, 1.0 - t), (base + 1.0, t)]
+						.into_iter()
+						.filter_map(|(s, w)| {
+							let s = s.clamp(0.0, size as f64 - 1.0);
+							let inside = lo < size as f64 && hi > 0.0;
+							(inside && w > 0.0).then_some((s as usize, w))
+						})
+						.collect()
+				}
+			})
+			.collect()
+	};
+	let wx = weights(ow, x0, fx, sw);
+	let wy = weights(oh, y0, fy, sh);
+	let px = |x: usize, y: usize| -> [f32; 4] {
+		let at = (y * sw + x) * 4;
+		let p = &image.rgba[at..at + 4];
+		[f32::from(p[0]), f32::from(p[1]), f32::from(p[2]), f32::from(p[3])]
+	};
+	let mut rows = vec![[0.0f32; 4]; ow * sh];
+	for y in 0..sh {
+		for (x, taps) in wx.iter().enumerate() {
+			let mut sum = [0.0f32; 4];
+			for &(s, w) in taps {
+				let p = px(s, y);
+				for c in 0..4 {
+					sum[c] += p[c] * w;
+				}
+			}
+			rows[y * ow + x] = sum;
+		}
+	}
+	let mut out = vec![[0.0f32; 4]; ow * oh];
+	for (y, taps) in wy.iter().enumerate() {
+		for x in 0..ow {
+			let mut sum = [0.0f32; 4];
+			for &(s, w) in taps {
+				let p = rows[s * ow + x];
+				for c in 0..4 {
+					sum[c] += p[c] * w;
+				}
+			}
+			out[y * ow + x] = sum;
+		}
+	}
+	out
+}
+
+/// Premultiplied `pixels` encoded as `format`.
+fn encode(pixels: &[[f32; 4]], width: u32, height: u32, format: ImageEncoding) -> Result<WebAnswer, String> {
+	let channel = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+	let mut data = Vec::new();
+	let written = match format {
+		ImageEncoding::Png => {
+			let straight: Vec<Rgba8> = pixels
+				.iter()
+				.map(|&[r, g, b, a]| {
+					if a <= 0.0 {
+						Rgba8::TRANSPARENT
+					} else {
+						let k = 255.0 / a;
+						Rgba8::new(channel(r * k), channel(g * k), channel(b * k), channel(a))
+					}
+				})
+				.collect();
+			stencil_image::encode_png(width, height, &straight, &mut data)
+		},
+		ImageEncoding::Jpeg(quality) => {
+			// JPEG has no alpha: transparency shows white, as in a browser.
+			let opaque: Vec<Rgba8> = pixels
+				.iter()
+				.map(|&[r, g, b, a]| {
+					let white = 255.0 - a;
+					Rgba8::new(channel(r + white), channel(g + white), channel(b + white), 255)
+				})
+				.collect();
+			stencil_image::encode_jpeg(width, height, &opaque, quality, &mut data)
+		},
+	};
+	written.map_err(|e| format!("capture: the image could not be encoded ({e})"))?;
+	Ok(WebAnswer::Image { data, mime: format.mime(), width, height })
+}
+
+/// The whole document's still as a PDF of JPEG images, a page per
+/// [`MAX_PAGE`] points of height.
+fn raster_pdf(still: &Still) -> Result<WebAnswer, String> {
+	let image = &still.image;
+	let (width, height) = (image.width as usize, image.height as usize);
+	let px_per_point = still.scale / POINTS;
+	let slice = ((MAX_PAGE * px_per_point).floor() as usize).max(1);
+	let mut pages = Vec::new();
+	for top in (0..height).step_by(slice) {
+		let rows = slice.min(height - top);
+		let opaque: Vec<Rgba8> = image.rgba[top * width * 4..(top + rows) * width * 4]
+			.as_chunks::<4>()
+			.0
+			.iter()
+			.map(|&[r, g, b, a]| {
+				let white = 255 - a;
+				Rgba8::new(r.saturating_add(white), g.saturating_add(white), b.saturating_add(white), 255)
+			})
+			.collect();
+		let mut jpeg = Vec::new();
+		stencil_image::encode_jpeg(image.width, rows as u32, &opaque, PDF_QUALITY, &mut jpeg)
+			.map_err(|e| format!("pdf: {e}"))?;
+		pages.push((rows, jpeg));
+	}
+	let points = |px: usize| px as f64 / px_per_point;
+	let mut out = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
+	let mut offsets = Vec::new();
+	let mut object = |out: &mut Vec<u8>, body: &[u8]| {
+		offsets.push(out.len());
+		out.extend_from_slice(format!("{} 0 obj\n", offsets.len()).as_bytes());
+		out.extend_from_slice(body);
+		out.extend_from_slice(b"\nendobj\n");
+	};
+	let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", 3 + i * 3)).collect();
+	object(&mut out, b"<< /Type /Catalog /Pages 2 0 R >>");
+	object(
+		&mut out,
+		format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()).as_bytes(),
+	);
+	for (i, (rows, jpeg)) in pages.iter().enumerate() {
+		let (w, h) = (points(width), points(*rows));
+		let first = 3 + i * 3;
+		object(
+			&mut out,
+			format!(
+				"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /XObject << /Im \
+				 {} 0 R >> >> /Contents {} 0 R >>",
+				first + 1,
+				first + 2
+			)
+			.as_bytes(),
+		);
+		let mut stream = format!(
+			"<< /Type /XObject /Subtype /Image /Width {width} /Height {rows} /ColorSpace /DeviceRGB \
+			 /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
+			jpeg.len()
+		)
+		.into_bytes();
+		stream.extend_from_slice(jpeg);
+		stream.extend_from_slice(b"\nendstream");
+		object(&mut out, &stream);
+		let draw = format!("q {w:.2} 0 0 {h:.2} 0 0 cm /Im Do Q");
+		object(
+			&mut out,
+			format!("<< /Length {} >>\nstream\n{draw}\nendstream", draw.len()).as_bytes(),
+		);
+	}
+	let xref = out.len();
+	out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+	for offset in &offsets {
+		out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+	}
+	out.extend_from_slice(
+		format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1)
+			.as_bytes(),
+	);
+	Ok(WebAnswer::Pdf(out))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A `width` × `height` still at `scale` filled with `rgba`.
+	fn still(width: u32, height: u32, scale: f64, rgba: [u8; 4]) -> Still {
+		let rgba = rgba.repeat(width as usize * height as usize);
+		Still { image: WebViewSnapshot { width, height, rgba }, scale }
+	}
+
+	#[test]
+	fn resampling_keeps_flat_color_and_halves_by_area() {
+		let flat = still(8, 6, 2.0, [200, 100, 50, 255]);
+		let area = Rect { x: 0.0, y: 0.0, width: 4.0, height: 3.0 };
+		for (w, h) in [(2, 1), (4, 3), (13, 9)] {
+			let out = resample(&flat, area, w, h);
+			assert!(out.iter().all(|p| p.iter().zip([200.0, 100.0, 50.0, 255.0]).all(|(a, b)| (a - b).abs() < 0.5)));
+		}
+		// Left half white, right half black: halved, the boundary pixel mixes.
+		let mut split = still(4, 1, 1.0, [0, 0, 0, 255]);
+		split.image.rgba[..8].copy_from_slice(&[255, 255, 255, 255, 255, 255, 255, 255]);
+		let out = resample(&split, Rect { x: 0.0, y: 0.0, width: 4.0, height: 1.0 }, 2, 1);
+		assert!((out[0][0] - 255.0).abs() < 0.5 && out[1][0].abs() < 0.5);
+	}
+
+	#[test]
+	fn areas_past_the_still_are_transparent() {
+		let flat = still(4, 4, 1.0, [10, 20, 30, 255]);
+		let out = resample(&flat, Rect { x: 8.0, y: 0.0, width: 2.0, height: 2.0 }, 2, 2);
+		assert!(out.iter().all(|p| p[3] == 0.0));
+	}
+
+	#[test]
+	fn tall_documents_print_a_page_per_200_inches() {
+		let tall = still(10, 25_000, 1.0, [255, 255, 255, 255]);
+		let Ok(WebAnswer::Pdf(pdf)) = raster_pdf(&tall) else {
+			panic!("a PDF");
+		};
+		assert!(pdf.starts_with(b"%PDF-1.4"));
+		let text = String::from_utf8_lossy(&pdf);
+		assert!(text.contains("/Count 2"), "25000 px at 0.75 pt is 18750 pt: two pages");
+		assert!(text.trim_end().ends_with("%%EOF"));
+	}
+}

@@ -28,9 +28,10 @@
 //! `appearance`, `media`, `downloads`, `allow`, `credentials`,
 //! `insecure`), in order, the last of each kind.
 //!
-//! Only macOS drives pages: elsewhere every op answers `unsupported`. A
-//! headless session shows no pages: `open` answers as soon as the page
-//! refused its first call, and runtime ops fail with the headless error.
+//! Only macOS and Linux drive pages: elsewhere every op answers
+//! `unsupported`. A headless session shows no pages: `open` answers as soon
+//! as the page refused its first call, and runtime ops fail with the
+//! headless error.
 
 use std::collections::{HashMap, VecDeque};
 

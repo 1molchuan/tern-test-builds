@@ -425,7 +425,7 @@ pub enum DownloadState {
 }
 
 /// The answer of hosts that cannot drive web pages.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(crate) fn unsupported() -> Option<Result<WebAnswer, String>> {
 	Some(Err(String::from("driving web pages is not supported on this platform")))
 }

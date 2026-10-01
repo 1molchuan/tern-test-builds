@@ -17,11 +17,15 @@
 //! Everything a page reports is queued and delivered by the window's next
 //! turn of the loop, never from inside the engine or an app callback.
 
+mod capture;
 pub mod dl;
+mod drive;
 mod egl;
 pub mod engine;
 pub mod glib;
 mod gtk;
+mod keys;
+mod play;
 pub mod present;
 mod webkit;
 mod wpe;
@@ -38,7 +42,8 @@ use wayland_client::{Proxy, protocol::wl_buffer::WlBuffer};
 
 use super::{shared::Shared, window::Win};
 use crate::{
-	Event, MouseButton, Point, Rect, WebNav, WebViewEvent, WebViewId, WebViewLook,
+	Event, MouseButton, Point, Rect, WebAnswer, WebCall, WebNav, WebViewEvent, WebViewId, WebViewLook,
+	WebViewSnapshot,
 	conventions::{Held, MultiClick, Press},
 	linux::now,
 };
@@ -52,21 +57,36 @@ const BUTTONS: [(u32, MouseButton, Buttons); 3] =
 /// Events the pages reported, waiting for the loop.
 type Queue = Rc<RefCell<Vec<(WebViewId, WebViewEvent)>>>;
 
+/// What a frame the presenter grabbed goes to.
+type Grabbed = Box<dyn FnOnce(WebViewSnapshot)>;
+
 /// One web view: its page (none when no engine loads) and its surfaces.
 pub struct Web {
 	/// The id the app knows it by.
-	id:      WebViewId,
+	id:       WebViewId,
 	/// The page.
-	page:    RefCell<Option<Page>>,
+	page:     RefCell<Option<Page>>,
 	/// Its surfaces.
-	present: RefCell<Presenter>,
+	present:  RefCell<Presenter>,
 	/// Shown by the app.
-	visible: Cell<bool>,
+	visible:  Cell<bool>,
 	/// What the page was last laid out at: CSS px and device scale.
-	layout:  Cell<(u32, u32, f64)>,
+	layout:   Cell<(u32, u32, f64)>,
+	/// The page has keyboard focus.
+	focused:  Cell<bool>,
+	/// Its driver, from the first call on.
+	driver:   RefCell<Option<drive::Driver>>,
+	/// What the frame the presenter grabs goes to.
+	grabbing: RefCell<Option<Grabbed>>,
 }
 
 impl Web {
+	/// Gives the page keyboard focus or takes it away.
+	fn set_focused(&self, focused: bool) {
+		self.focused.set(focused);
+		self.with_page(|page| page.set_focused(focused));
+	}
+
 	/// Runs `f` with the page, if it has one.
 	fn with_page(&self, f: impl FnOnce(&Page)) {
 		if let Ok(page) = self.page.try_borrow()
@@ -76,7 +96,8 @@ impl Web {
 		}
 	}
 
-	/// Carries out what the presenter asked of the page.
+	/// Carries out what the presenter asked of the page, and hands a grabbed
+	/// frame on.
 	fn apply(&self, effects: present::Effects) {
 		self.with_page(|page| {
 			for key in effects.release {
@@ -86,6 +107,12 @@ impl Web {
 				page.frame_done();
 			}
 		});
+		if let Some(still) = effects.grabbed {
+			let then = self.grabbing.take();
+			if let Some(then) = then {
+				then(still);
+			}
+		}
 	}
 
 	/// Device px of the page's frames per window point.
@@ -162,6 +189,9 @@ impl WebViews {
 			present: RefCell::new(presenter),
 			visible: Cell::new(true),
 			layout: Cell::new((0, 0, 0.0)),
+			focused: Cell::new(false),
+			driver: RefCell::new(None),
+			grabbing: RefCell::new(None),
 		});
 		self.views.borrow_mut().push(Rc::clone(&web));
 		let caps = Caps {
@@ -250,6 +280,27 @@ impl WebViews {
 		}
 	}
 
+	/// Runs `op` on web view `id`'s page (driven from its first call on);
+	/// `None` when the answer follows as [`WebViewEvent::Answer`].
+	pub fn call(&self, win: &Win, id: WebViewId, call: u64, op: WebCall) -> Option<Result<WebAnswer, String>> {
+		let Some(web) = self.find(id) else {
+			return Some(Err(format!("no web view {}", id.0)));
+		};
+		let Some(engine) = Engine::loaded() else {
+			return Some(Err(String::from("the page did not load: no web engine")));
+		};
+		if web.driver.borrow().is_none() {
+			let events = Rc::clone(&self.events);
+			let report = Box::new(move |event| events.borrow_mut().push((id, event)));
+			let Some(driver) = drive::Driver::new(engine, &web, &win.shared, report) else {
+				return Some(Err(String::from("the page did not load")));
+			};
+			web.driver.replace(Some(driver));
+		}
+		let driver = web.driver.borrow();
+		driver.as_ref().and_then(|driver| driver.call(call, op))
+	}
+
 	/// Gives web view `id` the keyboard (`on`) or hands it back to the app.
 	pub fn focus(&self, win: &Win, id: WebViewId, on: bool) {
 		if on {
@@ -268,7 +319,7 @@ impl WebViews {
 		self.focused.set(Some(id));
 		let active = win.shared.seat.keyboard_focus.get() == Some(win.id);
 		if let Some(web) = self.find(id) {
-			web.with_page(|page| page.set_focused(active));
+			web.set_focused(active);
 		}
 		self.report(id, WebViewEvent::Focus(true));
 	}
@@ -279,7 +330,7 @@ impl WebViews {
 			return;
 		};
 		if let Some(web) = self.find(id) {
-			web.with_page(|page| page.set_focused(false));
+			web.set_focused(false);
 		}
 		self.report(id, WebViewEvent::Focus(false));
 	}
@@ -287,7 +338,7 @@ impl WebViews {
 	/// The window gained or lost the keyboard: the focused page follows.
 	pub fn window_focus(&self, focused: bool) {
 		if let Some(web) = self.focused.get().and_then(|id| self.find(id)) {
-			web.with_page(|page| page.set_focused(focused));
+			web.set_focused(focused);
 		}
 	}
 
@@ -615,8 +666,12 @@ fn relayout(win: &Win, web: &Web) {
 	}
 }
 
-/// Destroys `web`'s surfaces, then its page.
+/// Stops driving `web`'s page, destroys its surfaces, then the page.
 fn close(web: &Web) {
+	if let Some(driver) = web.driver.take() {
+		driver.close();
+	}
+	web.grabbing.take();
 	let release = web.present.borrow_mut().destroy();
 	web.with_page(|page| {
 		for key in release {
