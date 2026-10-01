@@ -2,7 +2,7 @@
 //! typesets it.
 
 use stencil_color::Rgba8;
-use unicode_normalization::UnicodeNormalization;
+use xutf::ToUnicodeNormalized;
 
 use super::{
 	Ctx, St,
@@ -159,7 +159,8 @@ fn unstyled(ch: char) -> Option<char> {
 	if !matches!(ch, '\u{1d400}'..='\u{1d7ff}' | '\u{2100}'..='\u{214f}') {
 		return None;
 	}
-	let mut plain = std::iter::once(ch).nfkd();
+	let plain = ch.encode_utf8(&mut [0; 4]).to_nfkd();
+	let mut plain = plain.chars();
 	plain
 		.next()
 		.filter(|first| first.is_ascii_alphanumeric() && plain.next().is_none())

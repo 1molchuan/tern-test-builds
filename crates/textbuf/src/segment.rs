@@ -4,10 +4,11 @@
 //!
 //! Every boundary function is generic over [`Text`], implemented for `str`,
 //! `String` and [`Rope`], so a field passes its `&str` and the code view its
-//! rope (whose leaves are walked lazily: nothing is copied).
+//! rope (whose leaves are walked lazily: only a grapheme query's window that
+//! spans leaves is copied).
 //!
-//! - Graphemes are Unicode extended grapheme clusters (UAX #29, via
-//!   `unicode-segmentation`'s chunk-aware cursor): combining marks, emoji
+//! - Graphemes are Unicode extended grapheme clusters (UAX #29, xutf's
+//!   segmenter over a bounded window around the query): combining marks, emoji
 //!   modifiers and ZWJ sequences, flag pairs, Hangul syllables, Indic conjuncts
 //!   and `\r\n` stay together.
 //! - Words follow macOS option-arrow motion: runs of alphanumerics, `_`,
@@ -15,12 +16,13 @@
 //!   punctuation are skipped by word motion and form their own runs for
 //!   double-click.
 //! - Lines break at `\n`, `\r\n` and a lone `\r` (see [`crate::lines`]).
-//! - Widths are terminal-style cells (`unicode-width`): CJK and emoji 2,
-//!   combining marks 0, tabs to the next stop, other controls 1 (they are drawn
-//!   as control pictures).
+//! - Widths are terminal-style cells (xutf): CJK and emoji 2, combining marks
+//!   0, tabs to the next stop, other controls 1 (they are drawn as control
+//!   pictures).
 
-use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use std::{borrow::Cow, ops::Range};
+
+use xutf::{GeneralCategoryGroup, Ucd};
 
 use crate::{lines, rope::Rope};
 
@@ -32,9 +34,6 @@ pub trait Text {
 	/// The chunk holding byte `at` and its start (the last chunk at the
 	/// end).
 	fn chunk_at(&self, at: usize) -> (&str, usize);
-
-	/// The chunk holding byte `end - 1`, cut at `end`, and its start.
-	fn chunk_ending(&self, end: usize) -> (&str, usize);
 
 	/// The largest char boundary `<= at` (clamped).
 	fn floor_char(&self, at: usize) -> usize;
@@ -56,10 +55,6 @@ impl Text for str {
 
 	fn chunk_at(&self, _at: usize) -> (&str, usize) {
 		(self, 0)
-	}
-
-	fn chunk_ending(&self, end: usize) -> (&str, usize) {
-		(&self[..end], 0)
 	}
 
 	fn floor_char(&self, at: usize) -> usize {
@@ -92,10 +87,6 @@ impl Text for String {
 		self.as_str().chunk_at(at)
 	}
 
-	fn chunk_ending(&self, end: usize) -> (&str, usize) {
-		self.as_str().chunk_ending(end)
-	}
-
 	fn floor_char(&self, at: usize) -> usize {
 		self.floor_char_boundary(at)
 	}
@@ -121,11 +112,6 @@ impl Text for Rope {
 	fn chunk_at(&self, at: usize) -> (&str, usize) {
 		let c = self.cursor(at);
 		(c.chunk(), c.offset())
-	}
-
-	fn chunk_ending(&self, end: usize) -> (&str, usize) {
-		let c = self.cursor(end - 1);
-		(&c.chunk()[..end - c.offset()], c.offset())
 	}
 
 	fn floor_char(&self, at: usize) -> usize {
@@ -155,34 +141,65 @@ const fn back_off_crlf(b: &[u8], at: usize) -> usize {
 	}
 }
 
-/// Runs a grapheme-cursor query, feeding it chunks and context on demand.
-fn drive<T: Text + ?Sized>(
-	t: &T,
-	at: usize,
-	mut query: impl FnMut(&mut GraphemeCursor, &str, usize) -> Result<Option<usize>, GraphemeIncomplete>,
-) -> Option<usize> {
-	let mut gc = GraphemeCursor::new(at, t.text_len(), true);
-	let (mut chunk, mut start) = t.chunk_at(at);
-	loop {
-		match query(&mut gc, chunk, start) {
-			Ok(b) => return b,
-			Err(GraphemeIncomplete::NextChunk) => (chunk, start) = t.chunk_at(start + chunk.len()),
-			Err(GraphemeIncomplete::PrevChunk) => (chunk, start) = t.chunk_ending(start),
-			Err(GraphemeIncomplete::PreContext(end)) => {
-				let (c, s) = t.chunk_ending(end);
-				gc.provide_context(c, s);
-			},
-			Err(GraphemeIncomplete::InvalidOffset) => unreachable!("chunk holds the cursor"),
-		}
-	}
+/// Bytes a boundary query reads on either side of its offset before it
+/// gives up looking for a context-free boundary: a cluster or flag run
+/// longer than this is split at the window's edge.
+const REACH: usize = 1024;
+
+/// Whether chars `a` then `b` have a grapheme boundary between them whatever
+/// surrounds them: two ASCII chars other than `\r\n`, or a control on either
+/// side (UAX #29 GB3–GB5; no other rule joins ASCII to ASCII).
+const fn breaks(a: char, b: char) -> bool {
+	!(a == '\r' && b == '\n')
+		&& ((a.is_ascii() && b.is_ascii()) || a.is_ascii_control() || b.is_ascii_control())
 }
 
-/// Whether char boundary `at` is a grapheme boundary.
-fn is_grapheme_boundary<T: Text + ?Sized>(t: &T, at: usize) -> bool {
-	if at == 0 || at >= t.text_len() {
-		return true;
+/// The text around char boundary `at` (`< t.text_len()`) between the
+/// nearest context-free boundaries (see [`breaks`]) on either side, at most
+/// [`REACH`] bytes away, and the offset it starts at. Segmenting it alone
+/// finds the clusters of the whole text around `at`. Borrowed when one chunk
+/// holds it.
+fn window<T: Text + ?Sized>(t: &T, at: usize) -> (Cow<'_, str>, usize) {
+	let mut lo = at;
+	let mut next = t.chars_from(at).next();
+	for c in t.chars_until(at) {
+		if at - lo >= REACH || (lo < at && next.is_some_and(|n| breaks(c, n))) {
+			break;
+		}
+		lo -= c.len_utf8();
+		next = Some(c);
 	}
-	drive(t, at, |gc, chunk, start| gc.is_boundary(chunk, start).map(|b| b.then_some(at))).is_some()
+	let mut hi = at;
+	let mut prev = t.chars_until(at).next();
+	for c in t.chars_from(at) {
+		if hi - at >= REACH || (hi > at && prev.is_some_and(|p| breaks(p, c))) {
+			break;
+		}
+		hi += c.len_utf8();
+		prev = Some(c);
+	}
+	let (chunk, start) = t.chunk_at(lo);
+	if hi <= start + chunk.len() {
+		return (Cow::Borrowed(&chunk[lo - start..hi - start]), lo);
+	}
+	let mut text = String::with_capacity(hi - lo);
+	let mut pos = lo;
+	while pos < hi {
+		let (chunk, start) = t.chunk_at(pos);
+		let end = (hi - start).min(chunk.len());
+		text.push_str(&chunk[pos - start..end]);
+		pos = start + end;
+	}
+	(Cow::Owned(text), lo)
+}
+
+/// The grapheme cluster holding char boundary `at` (`< t.text_len()`).
+fn cluster<T: Text + ?Sized>(t: &T, at: usize) -> Range<usize> {
+	let (text, lo) = window(t, at);
+	xutf::grapheme_indices_str(&text)
+		.map(|(i, g)| lo + i..lo + i + g.len())
+		.find(|r| r.end > at)
+		.expect("the window holds `at`")
 }
 
 /// The largest char boundary `<= at` (clamped to the text).
@@ -194,7 +211,11 @@ pub fn floor_char<T: Text + ?Sized>(t: &T, at: usize) -> usize {
 /// end).
 pub fn next_grapheme<T: Text + ?Sized>(t: &T, at: usize) -> usize {
 	let at = floor_char(t, at);
-	drive(t, at, GraphemeCursor::next_boundary).unwrap_or_else(|| t.text_len())
+	if at >= t.text_len() {
+		at
+	} else {
+		cluster(t, at).end
+	}
 }
 
 /// The start of the grapheme cluster ending at `at`, or holding it when `at`
@@ -205,59 +226,31 @@ pub fn prev_grapheme<T: Text + ?Sized>(t: &T, at: usize) -> usize {
 	if floor != at {
 		return snap(t, floor);
 	}
-	drive(t, at, GraphemeCursor::prev_boundary).unwrap_or(0)
+	if at == 0 {
+		0
+	} else {
+		cluster(t, floor_char(t, at - 1)).start
+	}
 }
 
 /// The largest grapheme boundary `<= at`.
 pub fn snap<T: Text + ?Sized>(t: &T, at: usize) -> usize {
 	let at = floor_char(t, at);
-	if is_grapheme_boundary(t, at) {
-		return at;
+	if at == 0 || at >= t.text_len() {
+		at
+	} else {
+		cluster(t, at).start
 	}
-	drive(t, at, GraphemeCursor::prev_boundary).unwrap_or(0)
 }
 
 /// Zero-width joiner.
 const ZWJ: char = '\u{200D}';
 
-/// Whether `c` is a combining mark or variation selector that belongs to
-/// the word it follows.
-const fn is_mark(c: char) -> bool {
-	matches!(
-		c as u32,
-		0x0300..=0x036F
-			| 0x0483..=0x0489
-			| 0x0591..=0x05BD
-			| 0x05BF
-			| 0x05C1..=0x05C2
-			| 0x05C4..=0x05C5
-			| 0x05C7
-			| 0x0610..=0x061A
-			| 0x064B..=0x065F
-			| 0x0670
-			| 0x06D6..=0x06DC
-			| 0x06DF..=0x06E4
-			| 0x06E7..=0x06E8
-			| 0x06EA..=0x06ED
-			| 0x0900..=0x0903
-			| 0x093A..=0x094F
-			| 0x0951..=0x0957
-			| 0x0962..=0x0963
-			| 0x0E31
-			| 0x0E34..=0x0E3A
-			| 0x0E47..=0x0E4E
-			| 0x1AB0..=0x1AFF
-			| 0x1DC0..=0x1DFF
-			| 0x200C
-			| 0x20D0..=0x20FF
-			| 0x302A..=0x302F
-			| 0x3099..=0x309A
-			| 0xFE00..=0xFE0F
-			| 0xFE20..=0xFE2F
-			| 0x1F3FB..=0x1F3FF
-			| 0xE0020..=0xE007F
-			| 0xE0100..=0xE01EF
-	)
+/// Whether `c` belongs to the word it follows: a combining mark (variation
+/// selectors included), ZWNJ, an emoji skin tone or a tag character.
+fn is_mark(c: char) -> bool {
+	c.general_category_group() == GeneralCategoryGroup::Mark
+		|| matches!(c, '\u{200C}' | '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0020}'..='\u{E007F}')
 }
 
 /// Character classes for word motion.
@@ -429,7 +422,7 @@ pub fn char_width(c: char) -> usize {
 	match c {
 		'\n' | '\r' => 0,
 		c if c.is_control() => 1,
-		c => c.width().unwrap_or(0),
+		c => xutf::width_char(c),
 	}
 }
 
@@ -437,13 +430,10 @@ pub fn char_width(c: char) -> usize {
 /// count once.
 #[must_use]
 pub fn width(s: &str) -> usize {
-	if s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
-		return s.len();
-	}
 	if s.chars().any(char::is_control) {
 		return s.chars().map(char_width).sum();
 	}
-	s.width()
+	xutf::width_str(s)
 }
 
 /// The column after a tab starting at `col`, with stops every `tab` (> 0)

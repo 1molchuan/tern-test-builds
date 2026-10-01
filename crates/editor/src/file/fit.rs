@@ -213,7 +213,7 @@ fn split(dir: &str) -> (&str, Vec<&str>) {
 
 /// How many monospace cells `text` takes (wide characters take two).
 fn cells(text: &str) -> usize {
-	unicode_width::UnicodeWidthStr::width(text)
+	xutf::width_str(text)
 }
 
 /// Measures the toolbar's parts, all shown at their natural widths (the

@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 
 use stencil_color::Rgba8;
-use unicode_normalization::{UnicodeNormalization, char::canonical_combining_class};
+use xutf::{ToUnicodeNormalized, canonical_combining_class, is_nfc};
 
 use super::{
 	Ctx, St,
@@ -24,11 +24,16 @@ pub(super) fn run(text: &str, text_font: TextFont, st: St, color: Option<Rgba8>)
 	let font = font();
 	let scale = st.scale();
 	let mut out = MathBox::default();
-	let mut chars = text.nfc().peekable();
+	let text = if is_nfc(text) {
+		Cow::Borrowed(text)
+	} else {
+		Cow::Owned(text.to_nfc())
+	};
+	let mut chars = text.chars().peekable();
 	while let Some(ch) = chars.next() {
 		// Marks composition left over: Unicode has no such letter.
 		let mut marks = Vec::new();
-		while let Some(mark) = chars.next_if(|&next| canonical_combining_class(next) != 0) {
+		while let Some(mark) = chars.next_if(|&next| canonical_combining_class(next as u32) != 0) {
 			marks.push(mark);
 		}
 		let glyph = font.glyph(styled(ch, text_font)).or_else(|| font.glyph(ch));
@@ -53,13 +58,14 @@ pub(super) fn run(text: &str, text_font: TextFont, st: St, color: Option<Rgba8>)
 /// `ch` (decomposed) with `marks` as its base letter under one accent node
 /// per combining mark; `None` when there is no mark.
 fn accented(ch: char, marks: &[char], text_font: TextFont) -> Option<Node<'static>> {
-	let mut parts = std::iter::once(ch).nfd().chain(marks.iter().copied());
+	let decomposed = ch.encode_utf8(&mut [0; 4]).to_nfd();
+	let mut parts = decomposed.chars().chain(marks.iter().copied());
 	let base = parts.next()?;
 	let mut node = Node::Text { text: Cow::Owned(base.to_string()), font: text_font };
 	let mut marked = false;
 	for mark in parts {
 		// Classes 202 (attached below) through 220 (below) go under.
-		let under = (202..=220).contains(&canonical_combining_class(mark));
+		let under = (202..=220).contains(&canonical_combining_class(mark as u32));
 		node = Node::Accent { accent: mark, body: vec![node], stretchy: false, under };
 		marked = true;
 	}

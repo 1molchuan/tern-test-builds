@@ -6,7 +6,6 @@ use std::{collections::BTreeMap, ops::Range, path::Path};
 use jiff::{SignedDuration, civil::DateTime};
 use serde_json::json;
 use stencil_term::{Attrs, Color, Lens, OutputLine};
-use unicode_width::UnicodeWidthChar;
 
 use crate::{
 	Ctx,
@@ -451,7 +450,7 @@ fn layout(text: &str) -> Vec<(usize, usize, char)> {
 	let mut col = 0;
 	let mut out = Vec::with_capacity(text.len());
 	for (b, c) in text.char_indices() {
-		let w = c.width().unwrap_or(0);
+		let w = xutf::width_char(c);
 		if w > 0 {
 			out.push((col, b, c));
 			col += w;

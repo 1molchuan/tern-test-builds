@@ -203,10 +203,10 @@ tokio = { version = "1.53.1", features = ["rt", "net", "io-util", "time", "sync"
 # Tern remoting: the access policy file.
 toml = { version = "1.1.6", default-features = false, features = ["std", "serde", "parse"] }
 unicode-linebreak = "0.1.5"
-unicode-normalization = "0.1.25"
-unicode-segmentation = "1.13.3"
-# Kraken's terminal grid: how many cells a printed character occupies.
-unicode-width = "0.2.2"
+# Unicode text: grapheme clusters, terminal cell widths, normalization and
+# general categories (`unicode-linebreak` stays for UAX #14, `encoding_rs`
+# for legacy encodings).
+xutf = "1.5.0"
 # Tern: the theme omp's `config.yml` chooses (already in the tree through syntect).
 yaml-rust = "0.4.5"
 # Blocking HTTP/1.1 client: Reel's local AI endpoint, Kraken's AI provider and

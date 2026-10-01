@@ -2,14 +2,13 @@
 //! documents, `file:line:col` locations and human sizes.
 
 use serde_json::Value;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::build::{MAX_ROWS, Node, Span, TreeNode, span, tree};
 
 /// Display columns `s` takes in a terminal.
 #[must_use]
 pub fn width(s: &str) -> usize {
-	UnicodeWidthStr::width(s)
+	xutf::width_str(s)
 }
 
 /// Whitespace-aligned table with a header row (`docker ps`, `kubectl get`,
@@ -107,7 +106,7 @@ impl Laid {
 				}
 				continue;
 			}
-			let w = UnicodeWidthChar::width(c).unwrap_or(0);
+			let w = xutf::width_char(c);
 			let at = if w == 0 {
 				chars.last().map_or(col, |l| l.1)
 			} else {

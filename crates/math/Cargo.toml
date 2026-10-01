@@ -11,7 +11,7 @@ parking_lot.workspace = true
 rustc-hash.workspace = true
 skrifa.workspace = true
 stencil-color.workspace = true
-unicode-normalization.workspace = true
+xutf.workspace = true
 
 [lints]
 workspace = true

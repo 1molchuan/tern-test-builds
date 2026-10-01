@@ -16,9 +16,9 @@
 //!   first character, with U+FE0F adding a cell to a narrow emoji presentation
 //!   base and U+FE0E removing one from a wide one.
 //!
-//! Widths come from [`unicode_width`]'s UAX #11 table, which already agrees
+//! Widths come from [`xutf::width_char`]'s UAX #11 table, which already agrees
 //! with kitty on wide/fullwidth = 2, ambiguous = 1 and private use = 1;
-//! own regional-indicator rule on top: see [`Segmenter::step`].
+//! uses xutf's extended grapheme clusters ([`xutf::grapheme_indices_str`]),
 //!
 //! The integrator drives this per printed character, in this order:
 //!
@@ -37,9 +37,6 @@
 
 use std::cmp::Ordering;
 
-use unicode_segmentation::GraphemeCursor;
-use unicode_width::UnicodeWidthChar;
-
 /// combining characters can be appended to a cell.
 pub(crate) const MAX_CLUSTER_CHARS: usize = 24;
 
@@ -50,19 +47,10 @@ pub(crate) const MAX_CLUSTER_CHARS: usize = 24;
 /// of which kitty treats as adding nothing to a cell.
 #[must_use]
 pub(crate) fn char_width(c: char) -> u8 {
-	let cp = c as u32;
-	if let Some(width) = range_lookup(&WIDTH_OVERRIDES, cp) {
+	if let Some(width) = range_lookup(&WIDTH_OVERRIDES, c as u32) {
 		return width;
 	}
-	match UnicodeWidthChar::width(c) {
-		// No width at all: the C0/C1 controls and delete, which `unicode-width`
-		// reports as `None`, plus the zero width characters.
-		None | Some(0) => 0,
-		Some(1) => 1,
-		// East Asian wide and fullwidth, which `unicode-width` also uses for
-		// emoji presentation.
-		Some(_) => 2,
-	}
+	xutf::width_char(c).min(2) as u8
 }
 
 /// Whether `c` is one of the 26 regional indicator symbols (U+1F1E6…U+1F1FF),
@@ -146,15 +134,11 @@ impl Segmenter {
 	pub(crate) fn step(&mut self, c: char) -> bool {
 		let start = self.text.len();
 		self.text.push(c);
-		let base = if start == 0 {
-			true
-		} else {
-			// The cursor only asks for more context when its chunk starts
-			// mid-text; ours always starts at the cluster's first character, so
-			// an error here is impossible. If one ever occurred, continuing the
-			// cluster is the harmless answer.
-			let mut cursor = GraphemeCursor::new(start, self.text.len(), true);
-			!matches!(cursor.is_boundary(&self.text, 0), Ok(true))
+		// A later character continues the cluster unless the text's last
+		// cluster starts with it.
+		let base = start == 0 || {
+			let last = xutf::grapheme_indices_str(&self.text).next_back();
+			last.is_some_and(|(at, _)| at < start)
 		};
 		let continues = if is_regional_indicator(c) {
 			self.regional_indicator(base)
@@ -172,9 +156,8 @@ impl Segmenter {
 	/// control character before the indicator, or by a prepend character that
 	/// the indicator joins — skips that branch, so the indicator starts the run
 	/// unpaired and the pair forms one indicator later. UAX #29 instead counts
-	/// the indicators of a run regardless of what opened it, which is what
-	/// `unicode-segmentation` implements, so the indicator decisions are made
-	/// here instead.
+	/// the indicators of a run regardless of what opened it, which is what xutf
+	/// implements, so the indicator decisions are made here instead.
 	fn regional_indicator(&mut self, base: bool) -> bool {
 		let (continues, next) = match self.ri {
 			// The previous indicator waited for its pair.
@@ -276,30 +259,36 @@ fn in_ranges(table: &[(u32, u32)], cp: u32) -> bool {
 	table.binary_search_by(cmp).is_ok()
 }
 
-/// UAX #11 table, as `(first, last, cells)`, sorted and disjoint.
+/// Code points whose width kitty reports differently from
+/// [`xutf::width_char`], as `(first, last, cells)`, sorted and disjoint.
 ///
-/// Derived from kitty's own width table (Unicode 17.0.0, the version its
-/// generated `char-props-data.h` carries), which applies its rules in order,
-/// earliest first:
+/// Derived by comparing kitty's own width table (Unicode 17.0.0, the version
+/// its generated `char-props-data.h` carries) with xutf's, which tracks the
+/// same Unicode version:
 ///
-/// * `0` — the spacing combining marks (`Mn`/`Mc`/`Me` were all folded into
-///   U+110BD, U+110CD, …) and default-ignorable code points, and the
-///   noncharacters (U+FDD0…, U+FFFE/U+FFFF and U+1FFFE…), which kitty rejects
-///   as invalid. `unicode-width` counts most of these as one cell.
+///   folds `Mn`, `Mc` and `Me` alike into its zero width combining set; the
+///   Tifinagh consonant joiner U+2D7F; the `Cf` prepended concatenation marks
+///   (U+0600…U+0604, U+06DD, U+110BD, U+110CD), interlinear annotation
+///   characters (U+FFF9…U+FFFB) and Egyptian hieroglyph format controls
+///   (U+13430…U+1343F); and the noncharacters (U+FDD0…U+FDEF and the last two
+///   code points of every plane), which kitty rejects as invalid. xutf counts
+///   all of these as one cell.
 /// * `1` — the conjoining Hangul jamo vowels and trailing consonants
-///   (U+1161…U+11FF, U+D7B0… and U+D7CB…), which `unicode-width` treats as zero
-///   width, plus U+0D4E, U+17A4, U+17D8, U+A8FA, U+FF9E/U+FF9F,
-///   U+111C2/U+111C3, U+113D1, U+1193F, U+11941, U+11A84…U+11A89, U+11D46 and
-///   U+11F02, which it mis-sizes or gives three cells.
-/// * `2` — emoji presentation characters that are East Asian neutral (U+261D,
-///   U+26F9, U+270C/U+270D, U+1F3CB/U+1F3CC, U+1F574/U+1F575, U+1F590), the
-///   regional indicators (U+1F1E6…U+1F1FF) and wide combining marks
-///   (U+302A…U+302F, U+3099/U+309A, U+3164, U+16FE4, U+16FF0/U+16FF1), all of
-///   which kitty makes two cells wide before it applies its combining rule, so
-///   the wide width wins.
+///   (U+1161…U+11FF, U+D7B0…U+D7C6 and U+D7CB…U+D7FB), the letters with the
+///   Prepend grapheme break property (U+0D4E, U+111C2/U+111C3, U+113D1,
+///   U+1193F, U+11941, U+11A84…U+11A89, U+11D46, U+11F02), U+A8FA and
+///   U+FF9E/U+FF9F, all of which xutf counts as zero width, plus U+17A4, which
+///   it gives two cells.
+/// * `2` — the regional indicators (U+1F1E6…U+1F1FF) and the emoji modifier
+///   bases without emoji presentation (U+261D, U+26F9, U+270C/U+270D,
+///   U+1F3CB/U+1F3CC, U+1F574/U+1F575, U+1F590), which xutf gives one cell, and
+///   the East Asian wide characters xutf counts as zero width: the marks
+///   U+302A…U+302F, U+3099/U+309A, U+16FE4 and U+16FF0/U+16FF1, and the Hangul
+///   filler U+3164. kitty makes these two cells wide before it applies its
+///   combining rule, so the wide width wins.
 ///
-/// If `unicode-width` is upgraded, these ranges must be re-derived.
-const WIDTH_OVERRIDES: [(u32, u32, u8); 220] = [
+/// If xutf is upgraded, these ranges must be re-derived.
+const WIDTH_OVERRIDES: [(u32, u32, u8); 219] = [
 	(0x600, 0x604, 0),
 	(0x6dd, 0x6dd, 0),
 	(0x903, 0x903, 0),
@@ -359,7 +348,6 @@ const WIDTH_OVERRIDES: [(u32, u32, u8); 220] = [
 	(0x17b6, 0x17b6, 0),
 	(0x17be, 0x17c5, 0),
 	(0x17c7, 0x17c8, 0),
-	(0x17d8, 0x17d8, 1),
 	(0x1923, 0x1926, 0),
 	(0x1929, 0x192b, 0),
 	(0x1930, 0x1931, 0),
@@ -802,7 +790,7 @@ mod tests {
 	#[test]
 	fn hangul_and_indic_widths() {
 		// The Hangul jamo vowels and trailing consonants are one cell wide,
-		// though `unicode-width` counts them as zero.
+		// though xutf counts them as zero.
 		assert_eq!(char_width('\u{1161}'), 1);
 		assert_eq!(char_width('\u{11a8}'), 1);
 		assert_eq!(char_width('\u{1100}'), 2);

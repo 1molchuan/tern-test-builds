@@ -6195,9 +6195,8 @@ dependencies = [
  "stencil-text",
  "stencil-textbuf",
  "stencil-ui",
- "unicode-segmentation",
- "unicode-width",
  "web-time",
+ "xutf",
 ]
 
 [[package]]
@@ -6331,7 +6330,7 @@ dependencies = [
  "regex",
  "serde_json",
  "stencil-term",
- "unicode-width",
+ "xutf",
 ]
 
 [[package]]
@@ -6360,7 +6359,7 @@ dependencies = [
  "rustc-hash 2.1.3",
  "skrifa 0.47.0",
  "stencil-color",
- "unicode-normalization",
+ "xutf",
 ]
 
 [[package]]
@@ -6469,10 +6468,9 @@ dependencies = [
  "stencil-image",
  "stencil-platform",
  "thiserror 2.0.21",
- "unicode-segmentation",
- "unicode-width",
  "web-time",
  "windows-sys 0.61.2",
+ "xutf",
  "xxhash-rust",
 ]
 
@@ -6486,7 +6484,7 @@ dependencies = [
  "stencil-platform",
  "stencil-term",
  "stencil-ui",
- "unicode-width",
+ "xutf",
 ]
 
 [[package]]
@@ -6579,7 +6577,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tiny-skia",
  "unicode-linebreak",
- "unicode-segmentation",
+ "xutf",
 ]
 
 [[package]]
@@ -6590,8 +6588,7 @@ dependencies = [
  "memchr",
  "regex",
  "smallvec",
- "unicode-segmentation",
- "unicode-width",
+ "xutf",
 ]
 
 [[package]]
@@ -8308,6 +8305,12 @@ name = "xmlwriter"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
+
+[[package]]
+name = "xutf"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "990cc0159ef1d38b900524ac2308778ce60de2d32af70f40a71517c6b299fe8a"
 
 [[package]]
 name = "xxhash-rust"

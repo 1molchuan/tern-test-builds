@@ -2,8 +2,8 @@
 //! covers a whole number of cells, so x ↔ byte conversions are arithmetic,
 //! never shaping.
 //!
-//! - A cluster covers its `unicode-width` (CJK and emoji: 2, combining marks
-//!   join their base, zero-width format characters: 0), capped at 2.
+//! - A cluster covers its xutf width (CJK and emoji: 2, combining marks join
+//!   their base, zero-width format characters: 0), capped at 2.
 //! - A tab advances to the next multiple of the tab width, measured from the
 //!   line's start (its logical column), so a tab keeps its width on a wrapped
 //!   continuation row.
@@ -15,24 +15,22 @@
 //! locating column 500,000 of a 5 MB minified line starts at the nearest
 //! checkpoint instead of column 0.
 
-use unicode_segmentation::GraphemeCursor;
-use unicode_width::UnicodeWidthStr;
+use xutf::StrGraphemeIndices;
 
 use crate::limits;
 
-/// The grapheme clusters of a line with their byte offsets. ASCII runs take
-/// a fast path (a byte followed by another ASCII byte is its own cluster).
+/// The grapheme clusters of a line with their byte offsets.
 pub struct Clusters<'a> {
-	/// The line.
-	s:  &'a str,
-	/// The next cluster's start.
-	at: usize,
+	/// The starting boundary's byte in the line.
+	at:    usize,
+	/// The clusters from the starting boundary on.
+	inner: StrGraphemeIndices<'a>,
 }
 
 impl<'a> Clusters<'a> {
 	/// The clusters of `s` from byte `at` (a cluster boundary).
-	pub const fn from(s: &'a str, at: usize) -> Self {
-		Self { s, at }
+	pub fn from(s: &'a str, at: usize) -> Self {
+		Self { at, inner: xutf::grapheme_indices_str(&s[at..]) }
 	}
 }
 
@@ -40,20 +38,8 @@ impl<'a> Iterator for Clusters<'a> {
 	type Item = (usize, &'a str);
 
 	fn next(&mut self) -> Option<Self::Item> {
-		let bytes = self.s.as_bytes();
-		let at = self.at;
-		let first = *bytes.get(at)?;
-		let end = if first < 0x80 && bytes.get(at + 1).is_none_or(|&b| b < 0x80) {
-			at + 1
-		} else {
-			let mut cursor = GraphemeCursor::new(at, self.s.len(), true);
-			match cursor.next_boundary(self.s, 0) {
-				Ok(Some(end)) => end,
-				_ => self.s.len(),
-			}
-		};
-		self.at = end;
-		Some((at, &self.s[at..end]))
+		let (offset, cluster) = self.inner.next()?;
+		Some((self.at + offset, cluster))
 	}
 }
 
@@ -68,7 +54,7 @@ pub fn width(cluster: &str) -> u32 {
 	if cluster.len() == 1 {
 		return 1;
 	}
-	(UnicodeWidthStr::width(cluster) as u32).min(2)
+	(xutf::width_str(cluster) as u32).min(2)
 }
 
 /// Cells `cluster` covers at logical column `col` with tab stops every

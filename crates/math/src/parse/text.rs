@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use unicode_normalization::UnicodeNormalization;
+use xutf::IntoUnicodeNormalized;
 
 use super::{Cs, Open, Parser, Scope, Stop, commands::single_or_group, error, unexpected};
 use crate::{
@@ -288,7 +288,8 @@ impl<'a> Parser<'a> {
 					'ȷ' => 'j',
 					ch => ch,
 				};
-				let mut composed = [dotted, mark].into_iter().nfc();
+				let composed = String::from_iter([dotted, mark]).into_nfc();
+				let mut composed = composed.chars();
 				if let (Some(letter), None) = (composed.next(), composed.next()) {
 					run.replace(src, letter);
 				} else {

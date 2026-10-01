@@ -4,8 +4,6 @@
 
 use std::ops::Range;
 
-use unicode_segmentation::UnicodeSegmentation;
-
 use crate::{
 	breaks::{self, Break},
 	fonts::{FaceId, FontMetrics, FontSystem, LineHeight, TextStyle},
@@ -535,7 +533,7 @@ impl Prepared {
 					brk: Break::None,
 				}),
 				InlineItem::Text { text: source, .. } => {
-					for (offset, grapheme) in text[range.clone()].grapheme_indices(true) {
+					for (offset, grapheme) in xutf::grapheme_indices_str(&text[range.clone()]) {
 						let start = range.start + offset;
 						let end = start + grapheme.len();
 						let orig_end = if end < range.end {

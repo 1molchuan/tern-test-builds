@@ -11,7 +11,7 @@ jiff.workspace = true
 regex.workspace = true
 serde_json.workspace = true
 stencil-term.workspace = true
-unicode-width.workspace = true
+xutf.workspace = true
 
 [lints]
 workspace = true

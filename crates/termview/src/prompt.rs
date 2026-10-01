@@ -22,7 +22,6 @@ use stencil_term::{
 	prompt_bar::{BarLook, RowBar, Segment, Span, StyledBar, StyledRun, StyledText, Tone},
 };
 use stencil_ui::{Component, NodeId, Tag, Ui};
-use unicode_width::UnicodeWidthChar;
 
 use crate::{
 	Metrics, PROBE, line_height,
@@ -38,7 +37,7 @@ const KEEP: u8 = 3;
 
 /// Columns `c` covers in the grid (0 for combining marks and controls).
 fn char_cols(c: char) -> usize {
-	c.width().unwrap_or(0)
+	xutf::width_char(c)
 }
 
 /// Columns `text` covers.

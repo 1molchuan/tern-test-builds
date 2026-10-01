@@ -28,9 +28,8 @@ stencil-image.workspace = true
 # The user's home and cache directories.
 stencil-platform.workspace = true
 thiserror.workspace = true
-unicode-segmentation.workspace = true
-unicode-width.workspace = true
 web-time.workspace = true
+xutf.workspace = true
 xxhash-rust.workspace = true
 
 # ConPTY panes: the program's exit and its foreground process on Windows.

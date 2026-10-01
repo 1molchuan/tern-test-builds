@@ -18,6 +18,17 @@ fn clusters_keep_marks_modifiers_and_flags_together() {
 }
 
 #[test]
+fn flag_pairs_hold_from_the_middle_of_a_run() {
+	// No ASCII around the run: pairing depends on every indicator before `at`.
+	let s = "é🇫🇷🇩🇪🇯🇵é";
+	let ri = |n: usize| 2 + 4 * n;
+	assert_eq!(snap(s, ri(3)), ri(2));
+	assert_eq!(next_grapheme(s, ri(3)), ri(4));
+	assert_eq!(prev_grapheme(s, ri(4)), ri(2));
+	assert_eq!(prev_grapheme(s, ri(5)), ri(4));
+}
+
+#[test]
 fn words_move_like_option_arrows() {
 	let s = "don't stop, now";
 	assert_eq!(word_right(s, 0), 5);

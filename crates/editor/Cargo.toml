@@ -24,9 +24,8 @@ stencil-math.workspace = true
 stencil-text.workspace = true
 stencil-textbuf.workspace = true
 stencil-ui.workspace = true
-unicode-segmentation.workspace = true
-unicode-width.workspace = true
 web-time.workspace = true
+xutf.workspace = true
 
 [dev-dependencies]
 gif.workspace = true

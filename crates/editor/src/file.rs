@@ -1895,7 +1895,7 @@ const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
 
 /// How many monospace cells `text` takes (wide characters take two).
 fn cells(text: &str) -> usize {
-	unicode_width::UnicodeWidthStr::width(text)
+	xutf::width_str(text)
 }
 
 /// The kind's `data-kind` value (styles).
