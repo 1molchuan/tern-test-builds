@@ -119,7 +119,6 @@ impl Document {
 			let start = Instant::now();
 			layout::layout(self);
 			self.flush_times.layout_ms += ms_since(start);
-			self.input.moved();
 		}
 	}
 

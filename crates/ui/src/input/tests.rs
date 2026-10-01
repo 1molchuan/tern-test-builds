@@ -1179,7 +1179,7 @@ fn wheel_scroll_clamps_and_chains_unless_contained() {
 	};
 	let path = [inner, outer, body];
 
-	assert_eq!(apply(&mut doc, &path, [0.0, 30.0], &chaining), (Some(inner), [0.0, 0.0]));
+	assert_eq!(apply(&mut doc, &path, [0.0, 30.0], false, &chaining), (Some(inner), [0.0, 0.0]));
 	assert_eq!(doc.node(inner).scroll, [0.0, 50.0]);
 	assert_eq!(doc.node(outer).scroll, [0.0, 20.0], "the rest chains outward");
 	let scrolled: Vec<_> = doc
@@ -1191,12 +1191,12 @@ fn wheel_scroll_clamps_and_chains_unless_contained() {
 	assert_eq!(scrolled, [(EventKind::Scroll, inner), (EventKind::Scroll, outer)]);
 
 	assert_eq!(
-		apply(&mut doc, &path, [0.0, 500.0], &chaining),
+		apply(&mut doc, &path, [0.0, 500.0], false, &chaining),
 		(Some(outer), [0.0, 420.0]),
 		"what no box took is left"
 	);
 	assert_eq!(doc.node(outer).scroll, [0.0, 100.0], "clamped to the extent");
-	apply(&mut doc, &path, [0.0, -1000.0], &chaining);
+	apply(&mut doc, &path, [0.0, -1000.0], false, &chaining);
 	assert_eq!((doc.node(inner).scroll, doc.node(outer).scroll), ([0.0, 0.0], [0.0, 0.0]));
 
 	let contained = move |_: &Document, node: NodeId| {
@@ -1205,12 +1205,12 @@ fn wheel_scroll_clamps_and_chains_unless_contained() {
 			.or_else(|| (node == outer).then(|| y_scroller(100.0, false)))
 	};
 	assert_eq!(
-		apply(&mut doc, &path, [0.0, -10.0], &contained),
+		apply(&mut doc, &path, [0.0, -10.0], false, &contained),
 		(None, [0.0, 0.0]),
 		"contain stops chaining at the edge"
 	);
 	assert_eq!(doc.node(outer).scroll, [0.0, 0.0]);
-	assert_eq!(apply(&mut doc, &path, [5.0, 80.0], &contained), (Some(inner), [0.0, 0.0]));
+	assert_eq!(apply(&mut doc, &path, [5.0, 80.0], false, &contained), (Some(inner), [0.0, 0.0]));
 	assert_eq!((doc.node(inner).scroll, doc.node(outer).scroll), ([0.0, 50.0], [0.0, 0.0]));
 }
 

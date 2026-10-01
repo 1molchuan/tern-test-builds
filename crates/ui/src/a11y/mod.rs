@@ -17,7 +17,10 @@
 //!   (`presentation` / `none` hide the element but keep its content, unless it
 //!   is focusable). Generic elements that are clickable (a `Click` handler) or
 //!   focusable become groups, generic scroll containers scroll views; other
-//!   generic elements are containers platform adapters flatten.
+//!   generic elements are left out (their content joins their nearest
+//!   exposed ancestor's, as platform adapters would flatten them) unless
+//!   they are space roots (below) or carry a name, a description, a live
+//!   region or a busy state.
 //! - Names follow accname: `aria-labelledby` > `aria-label` > native
 //!   (`<label>`, `alt`, a field's `title` then `placeholder`) > content (for
 //!   name-from-content roles: buttons, links, headings, cells, menu items,
@@ -40,11 +43,13 @@
 //! - Bounds are the border boxes through transforms and scroll offsets, in
 //!   viewport CSS px (the host's view points) composed with the `transform`s of
 //!   their ancestors: an exposed element clipping its content (a scroll
-//!   container) whose place is a translation and axis-aligned scale carries its
-//!   position and scroll offset as its `transform`, and its own bounds and
-//!   those below it are in its unscrolled content space. Scroll containers
-//!   report their scroll position and range and clip their children (AccessKit
-//!   drops children scrolled far out of view).
+//!   container) or moved as a layer (`position: absolute` / `fixed`, or
+//!   transformed) whose place is a translation and axis-aligned scale carries
+//!   its position and scroll offset as its `transform`, and its own bounds and
+//!   those below it are in its unscrolled content space, so moving or
+//!   scrolling it changes its node alone. Scroll containers report their
+//!   scroll position and range and clip their children (AccessKit drops
+//!   children scrolled far out of view).
 //!
 //! Text fields expose their value (masked for `type="password"`), their
 //! caret and selection as a `text_selection`, and one `TextRun` child per
@@ -79,6 +84,14 @@
 //! no longer reachable. The first update, and one asked for with `full`
 //! (an assistive technology just activated), carries the complete tree and
 //! its [`TreeInfo`](accesskit::TreeInfo); incremental ones leave it out.
+//!
+//! Updates coalesce: [`Document::accessibility_pending`] tells a host whether
+//! the changes since the last update are urgent (the first tree, a focus
+//! move, a change at or inside the focused element: send now) or may wait
+//! ([`Pending::Deferrable`]: content streaming in, layout, scrolling), in
+//! which case the host sends them at most every [`DEFER_MS`]. Platform
+//! adapters pay per updated node (macOS filters each through its ancestry),
+//! so a document changing every frame reaches them ten times a second.
 //!
 //! # Actions
 //!
@@ -147,7 +160,8 @@ pub(crate) enum Change {
 /// Whether a computed style change from `old` to `new` changes what the
 /// accessibility tree shows of an element beyond geometry: the longhands
 /// the tree reads (pruning, visibility, text whitespace, scroll
-/// containers).
+/// containers) and whether it is a layer (a space root, see
+/// [`build::layer`]).
 pub(crate) fn reads_style(old: &ComputedStyle, new: &ComputedStyle) -> bool {
 	[
 		Property::Display,
@@ -158,6 +172,7 @@ pub(crate) fn reads_style(old: &ComputedStyle, new: &ComputedStyle) -> bool {
 	]
 	.into_iter()
 	.any(|p| old.get(p) != new.get(p))
+		|| build::layer(old) != build::layer(new)
 }
 
 /// Text field `field`'s selection between two character indices, as
@@ -218,6 +233,26 @@ impl Listeners {
 	}
 }
 
+/// How long (ms) changes that may wait coalesce between accessibility
+/// updates: [`Pending::Deferrable`] changes reach the platform at most this
+/// often (10 Hz), however often the document changes.
+pub const DEFER_MS: f64 = 100.0;
+
+/// How soon the changes since the last [`Document::accessibility_update`]
+/// should reach the platform (see [Updates](self#updates)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pending {
+	/// Nothing the tree shows changed.
+	None,
+	/// Changes away from the focus (content arriving, layout, scrolling,
+	/// the title): they may wait and coalesce, [`DEFER_MS`] apart.
+	Deferrable,
+	/// The first tree, a focus move, or a change at or inside the focused
+	/// element (typing, its selection, its state, the item a focused list
+	/// selects): send now, an assistive technology echoes it.
+	Urgent,
+}
+
 /// Per-document accessibility state: handler subscriptions, the changes
 /// since the last [`Document::accessibility_update`] and what it built.
 #[derive(Default)]
@@ -228,6 +263,14 @@ pub struct A11yState {
 	changes:   Changes,
 	/// Window title of the last update.
 	title:     Option<String>,
+	/// The focused element at the last update.
+	focus:     Option<NodeId>,
+	/// How many of the recorded changed nodes
+	/// ([`build::Record::changed`]) [`Document::accessibility_pending`]
+	/// checked against the focus.
+	scanned:   usize,
+	/// One of the checked changed nodes is at or inside the focus.
+	urgent:    bool,
 	/// The incremental walk's state.
 	cache:     build::Cache,
 }
@@ -252,10 +295,15 @@ impl A11yState {
 		let Changes::Some(record) = &mut self.changes else {
 			return;
 		};
-		*record.nodes.entry(id).or_default() |= match change {
+		let bits = record.nodes.entry(id).or_default();
+		let bit = match change {
 			Change::Node => build::CHANGED,
 			Change::Geometry => build::MOVED,
 		};
+		if bit == build::CHANGED && *bits & build::CHANGED == 0 {
+			record.changed.push(id);
+		}
+		*bits |= bit;
 		if record.nodes.len() > nodes.max(64) {
 			self.changes = Changes::All;
 		}
@@ -436,10 +484,11 @@ impl Document {
 	pub fn accessibility_update(&mut self, title: Option<&str>, full: bool) -> Option<TreeUpdate> {
 		let changes = std::mem::take(&mut self.a11y.changes);
 		let retitled = self.a11y.title.as_deref() != title;
+		let refocused = self.a11y.focus != self.focused();
 		let mut cache = std::mem::take(&mut self.a11y.cache);
 		let (update, mut record) = match changes {
 			Changes::Some(record) if !full && cache.built() => {
-				if record.is_empty() && !retitled {
+				if record.is_empty() && !retitled && !refocused {
 					self.a11y.cache = cache;
 					self.a11y.changes = Changes::Some(record);
 					return None;
@@ -457,13 +506,62 @@ impl Document {
 			},
 		};
 		record.clear();
+		let focus = self.focused();
 		let state = &mut self.a11y;
 		state.cache = cache;
 		state.changes = Changes::Some(record);
+		state.focus = focus;
+		state.scanned = 0;
+		state.urgent = false;
 		if retitled {
 			state.title = title.map(str::to_owned);
 		}
 		update
+	}
+
+	/// How soon the changes since the last
+	/// [`Document::accessibility_update`] for a window titled `title` should
+	/// reach the platform (see [Updates](self#updates)). Checks only the
+	/// changes recorded since its last call.
+	pub fn accessibility_pending(&mut self, title: Option<&str>) -> Pending {
+		let focus = self.focused();
+		let state = &self.a11y;
+		let record = match &state.changes {
+			_ if !state.cache.built() => return Pending::Urgent,
+			Changes::Off => return Pending::Urgent,
+			_ if focus != state.focus => return Pending::Urgent,
+			Changes::All => return Pending::Deferrable,
+			Changes::Some(record) => record,
+		};
+		let (mut scanned, mut urgent) = (state.scanned, state.urgent);
+		if let Some(focus) = focus {
+			while !urgent && scanned < record.changed.len() {
+				urgent = self.within(record.changed[scanned], focus);
+				scanned += 1;
+			}
+		}
+		let pending = if urgent {
+			Pending::Urgent
+		} else if !record.is_empty() || state.title.as_deref() != title {
+			Pending::Deferrable
+		} else {
+			Pending::None
+		};
+		self.a11y.scanned = scanned;
+		self.a11y.urgent = urgent;
+		pending
+	}
+
+	/// Whether node `id` (live or not) is `ancestor` or inside it.
+	fn within(&self, id: NodeId, ancestor: NodeId) -> bool {
+		let mut at = Some(id);
+		while let Some(node) = at {
+			if node == ancestor {
+				return true;
+			}
+			at = self.nodes.get(node).and_then(|n| n.parent);
+		}
+		false
 	}
 
 	/// The complete accessibility tree for a window titled `title`, for

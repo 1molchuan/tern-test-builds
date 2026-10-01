@@ -15,15 +15,17 @@
 //! value changed and every node that became reachable.
 //!
 //! Geometry is relative. Exposed scroll containers (any element clipping
-//! its content) are space roots ([`Walk::root`]): their content lays out in
-//! their unscrolled content space, which their AccessKit `transform` maps
-//! to their parent's (position, scale and scroll offset), and the bounds
-//! below them are in that space. Scrolling one changes its transform and
-//! bounds, not its content's, so a scroll sends the container alone, and
-//! the walk stops below content whose frame in its space stands. Boxes whose
-//! place in their space follows what the walk does not descend for (sticky
-//! boxes, boxes placed outside their space root) are [`Cache::dependents`],
-//! refreshed on every geometry change.
+//! its content) and [`layer`]s are space roots ([`Walk::root`]): their
+//! content lays out in their unscrolled content space, which their AccessKit
+//! `transform` maps to their parent's (position, scale and scroll offset),
+//! and the bounds below them are in that space. Scrolling or moving one
+//! changes its transform and bounds, not its content's, so a scroll sends
+//! the container alone, and the walk stops below content whose frame in its
+//! space stands: an element that only grew or shrank leaves its boxes alone
+//! (layout records the boxes it moves) and refreshes its inline content.
+//! Boxes whose place in their space follows what the walk does not descend
+//! for (sticky boxes, boxes placed outside their space root) are
+//! [`Cache::dependents`], refreshed on every geometry change.
 
 use accesskit::{
 	Action, Affine, AriaCurrent, HasPopup, Live, Node, NodeId as AkId, Orientation, Rect, Role,
@@ -40,7 +42,7 @@ use super::{
 	text,
 };
 use crate::{
-	AttrValue, Document, Node as DomNode, NodeId, NodeKind, Tag,
+	AttrValue, ComputedStyle, Document, Node as DomNode, NodeId, NodeKind, Tag,
 	css::{Keyword, Property},
 	gfx,
 	input::{self, edit::EditState},
@@ -57,6 +59,9 @@ pub(super) const MOVED: u8 = 1 << 1;
 pub(super) struct Record {
 	/// Changed nodes ([`CHANGED`] / [`MOVED`] bits).
 	pub(super) nodes:    FxHashMap<NodeId, u8>,
+	/// The nodes of `nodes` with [`CHANGED`], in the order they changed
+	/// (for incremental scans, see [`super::A11yState::scanned`]).
+	pub(super) changed:  Vec<NodeId>,
 	/// Roots of the subtrees attached or detached.
 	pub(super) subtrees: Vec<NodeId>,
 }
@@ -70,6 +75,7 @@ impl Record {
 	/// Forgets everything recorded (keeping the allocations).
 	pub(super) fn clear(&mut self) {
 		self.nodes.clear();
+		self.changed.clear();
 		self.subtrees.clear();
 	}
 }
@@ -166,15 +172,71 @@ fn scrolls(n: &DomNode) -> bool {
 			.any(|p| matches!(style.keyword(p), Some(Keyword::Auto | Keyword::Scroll)))
 }
 
+/// Whether computed style `style` makes its element a layer apps move as a
+/// whole: out of flow (`position: absolute` or `fixed`) or transformed.
+pub(super) fn layer(style: &ComputedStyle) -> bool {
+	matches!(style.keyword(Property::Position), Some(Keyword::Absolute | Keyword::Fixed))
+		|| paint::has_transform(style)
+}
+
 /// Whether exposed element `n` (a `tag`) may be a space root: it clips its
-/// content (as scroll containers do) and has no text runs of its own.
+/// content (as scroll containers do) or is a [`layer`], and has no text runs
+/// of its own.
 fn spaced(n: &DomNode, tag: Tag) -> bool {
 	let style = &n.style.computed;
-	[Property::OverflowX, Property::OverflowY]
+	([Property::OverflowX, Property::OverflowY]
 		.into_iter()
 		.any(|p| !matches!(style.keyword(p), None | Some(Keyword::Visible)))
+		|| layer(style))
 		&& !tag.is_text_field()
 		&& n.input.edit.is_none()
+}
+
+/// Whether element `n` sets a `perspective`: it places its transformed
+/// children by its size, so its own move or resize moves them.
+fn perspective(n: &DomNode) -> bool {
+	n.style.computed.px_opt(Property::Perspective, 0.0).is_some()
+}
+
+/// Whether exposed node `node` says nothing of its own to an assistive
+/// technology: no name, description, live region or busy state.
+fn silent(node: &Node) -> bool {
+	node.label().is_none()
+		&& node.description().is_none()
+		&& node.live().is_none()
+		&& !node.is_busy()
+}
+
+/// Which children of a visited element refresh their bounds.
+#[derive(Clone, Copy, Debug)]
+struct Moved {
+	/// Children with a box: placed in the element's frame.
+	boxes:  bool,
+	/// Inline content (text, boxless elements): placed by the inline layout
+	/// of the element or its holder.
+	inline: bool,
+}
+
+impl Moved {
+	/// All children or none.
+	const fn all(moved: bool) -> Self {
+		Self { boxes: moved, inline: moved }
+	}
+
+	/// The children of an element with a box: its boxes when its frame
+	/// `shifted` (or, with a `perspective`, it moved itself: `own`), its
+	/// inline content also when it moved itself (layout records reflowed
+	/// inline content on its owner). A resize alone leaves its boxes in
+	/// place: layout records the boxes it moves.
+	const fn of(shifted: bool, own: bool, perspective: bool) -> Self {
+		let boxes = shifted || (own && perspective);
+		Self { boxes, inline: boxes || own }
+	}
+
+	/// Whether child `c` refreshes.
+	const fn child(self, c: &DomNode) -> bool {
+		if c.layout.has_box { self.boxes } else { self.inline }
+	}
 }
 
 /// Whether AccessKit id `id` is an element's or a text node's (not the
@@ -778,15 +840,16 @@ impl Walk<'_> {
 	}
 
 	/// Visits the children of an element being built (its text children
-	/// are rebuilt: they show its style).
-	fn children(&mut self, id: NodeId, ctx: Ctx, moved: bool, force: bool) {
+	/// are rebuilt: they show its style), refreshing the bounds of those
+	/// `moved` says.
+	fn children(&mut self, id: NodeId, ctx: Ctx, moved: Moved, force: bool) {
 		let doc = self.doc;
 		for &child in &doc.node(id).children {
 			let c = doc.node(child);
 			if c.is_text() && c.pseudo.is_none() {
-				self.build(child, ctx, moved, force);
+				self.build(child, ctx, moved.inline, force);
 			} else {
-				self.visit(child, ctx, moved, force);
+				self.visit(child, ctx, moved.child(c), force);
 			}
 		}
 	}
@@ -884,15 +947,14 @@ impl Walk<'_> {
 			NodeKind::Text(_) => ctx,
 		};
 		// The children's frame is this one, or (without a box) the holder's.
-		let shifted = match frame {
-			Some(_) => frame != old_frame,
-			None => moved,
+		let children = match frame {
+			Some(_) => Moved::of(any && frame != old_frame, own, perspective(n)),
+			None => Moved::all(any),
 		};
-		let children_moved = own || (any && shifted);
-		let kids = (walked && (below || children_moved)).then(|| {
+		let kids = (walked && (below || children.inline)).then(|| {
 			let start = self.cache.scratch.kids.len();
 			for &child in &n.children {
-				self.visit(child, inner, children_moved, false);
+				self.visit(child, inner, children.child(doc.node(child)), false);
 			}
 			self.cache.scratch.kids.split_off(start)
 		});
@@ -1154,14 +1216,13 @@ impl Walk<'_> {
 		// The children refresh their bounds unless the frame they were
 		// placed in stands (an element without a box passes its holder's
 		// on).
-		let placed = |(walked, own, held): (bool, bool, Option<Frame>)| {
-			let stands = match frame {
-				Some(_) => frame == held,
-				None => !moved && held.is_none(),
-			};
-			walked && !own && stands
+		let moved = match held {
+			Some((true, own, held)) => match frame {
+				Some(_) => Moved::of(frame != held, own, perspective(n)),
+				None => Moved::all(moved || own || held.is_some()),
+			},
+			_ => Moved::all(true),
 		};
-		let moved = !held.is_some_and(placed);
 		let start = self.cache.scratch.kids.len();
 		let Some(role) = role else {
 			self.children(id, inner, moved, force);
@@ -1182,7 +1243,15 @@ impl Walk<'_> {
 			walked = true;
 		}
 		let kids = self.cache.scratch.kids.split_off(start);
-		let out = if role == Role::GenericContainer && kids.is_empty() && node.label().is_none() {
+		let generic = role == Role::GenericContainer;
+		let out = if generic && !rootable && runs.is_empty() && silent(&node) {
+			// Adapters skip generic containers: one that neither places its
+			// content (a space root) nor says anything is left out, its
+			// content joining its nearest exposed ancestor's, which keeps
+			// the platform's tree shallow and a growing container's bounds
+			// out of updates.
+			Out::Ignored(kids)
+		} else if generic && kids.is_empty() && node.label().is_none() {
 			// Nothing to say (spacers, decorative painter icons).
 			Out::Nothing
 		} else {
@@ -1499,7 +1568,7 @@ impl Walk<'_> {
 		edit: &EditState,
 		disabled: bool,
 		ctx: Ctx,
-		moved: bool,
+		moved: Moved,
 		force: bool,
 		out: &mut Vec<(AkId, Node)>,
 	) -> bool {

@@ -10,7 +10,7 @@ use stencil_platform::{
 	WebViewEvent, WebViewId, WindowOptions,
 };
 use stencil_ui::{
-	InputEvent, PointerButton, Ui,
+	InputEvent, PointerButton, Ui, a11y,
 	gfx::{Gpu, Presented, Renderer, Surface},
 };
 #[cfg(target_os = "linux")]
@@ -84,6 +84,9 @@ pub struct DocWindow<D: Doc> {
 	/// An assistive technology just started reading the window: the next
 	/// accessibility update is a complete tree.
 	a11y_full:              bool,
+	/// App time (ms) of the last accessibility update sent: deferrable
+	/// changes wait until [`a11y::DEFER_MS`] after it.
+	a11y_sent:              f64,
 	/// The window shows the desktop (vibrancy) through transparent pixels.
 	pub(crate) transparent: bool,
 	/// The traffic lights sit in the app's topbar (`--tl-inset` is synced).
@@ -204,6 +207,7 @@ impl<D: Doc> DocWindow<D> {
 			name: crate::MAIN,
 			title: options.title.clone(),
 			a11y_full: false,
+			a11y_sent: f64::NEG_INFINITY,
 			transparent: options.material.is_some(),
 			integrated: options.chrome != Chrome::None,
 			#[cfg(target_os = "linux")]
@@ -857,8 +861,26 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if host.accessibility_active() {
 			let full = std::mem::take(&mut self.a11y_full);
 			let title = Some(self.title.as_str());
-			if let Some(update) = self.doc.ui().accessibility_update(title, full) {
-				host.update_accessibility(update);
+			let ui = self.doc.ui();
+			// Changes away from the focus coalesce: the platform pays per
+			// updated node, and streaming content changes every frame.
+			let send = full
+				|| match ui.accessibility_pending(title) {
+					a11y::Pending::None => false,
+					a11y::Pending::Urgent => true,
+					a11y::Pending::Deferrable => {
+						let wait = self.a11y_sent + a11y::DEFER_MS - self.now;
+						if wait > 0.0 {
+							host.request_frame_after(wait / 1000.0);
+						}
+						wait <= 0.0
+					},
+				};
+			if send {
+				self.a11y_sent = self.now;
+				if let Some(update) = ui.accessibility_update(title, full) {
+					host.update_accessibility(update);
+				}
 			}
 		}
 		if drawn {

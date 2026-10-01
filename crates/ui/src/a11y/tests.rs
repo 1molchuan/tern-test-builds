@@ -10,7 +10,7 @@ use accesskit::{
 use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
 use rustc_hash::FxHashSet;
 
-use super::{WINDOW, node_id};
+use super::{Pending, WINDOW, node_id};
 use crate::{AccessibleText, EditContext, Event, EventKind, NodeId, PointerButton, Tag, Ui, gfx};
 
 struct App {
@@ -439,6 +439,81 @@ fn scrolled_content_keeps_its_bounds_in_the_container_space() {
 }
 
 #[test]
+fn a_moved_layer_carries_its_content() {
+	let mut app = app();
+	let body = app.ui.body();
+	let layer = el(&mut app, body, Tag::Section, &[("aria-label", "Transcript")]);
+	let place = |top: f32| format!("position:absolute;left:0;width:300px;top:{top}px");
+	app.ui.set_style(layer, &place(0.0));
+	let mut rows = Vec::new();
+	let mut texts = Vec::new();
+	for row in 0..12 {
+		// A silent generic wrapper: left out, its paragraph joins the layer.
+		let card = el(&mut app, layer, Tag::Div, &[]);
+		let p = el(&mut app, card, Tag::P, &[]);
+		texts.push(app.ui.append_text(p, &format!("row {row}")));
+		rows.push(p);
+	}
+	let mut boxes = vec![layer];
+	boxes.extend(&rows);
+	let mut platform = Platform::new(&mut app);
+	check_rects(&platform, &app, &boxes, "start");
+
+	for (step, top) in [("moved", -120.0), ("moved again", 37.5)] {
+		app.ui.set_style(layer, &place(top));
+		assert_eq!(platform.sync(&mut app, step), 1, "{step}: the layer alone, not its rows");
+		check_rects(&platform, &app, &boxes, step);
+	}
+
+	// The last row growing grows the layer; the rows above it stay put.
+	let last = *texts.last().expect("rows");
+	app.ui
+		.set_text(last, "the last row grows over several lines as its text streams in");
+	let count = platform.sync(&mut app, "grown");
+	assert!(count <= 3, "the text, its paragraph and the layer: {count}");
+	check_rects(&platform, &app, &boxes, "grown");
+}
+
+#[test]
+fn changes_away_from_the_focus_may_wait() {
+	let mut app = app();
+	let body = app.ui.body();
+	let log = el(&mut app, body, Tag::P, &[]);
+	let line = app.ui.append_text(log, "one");
+	let field = el(&mut app, body, Tag::Input, &[]);
+	let list = el(&mut app, body, Tag::Div, &[("role", "listbox"), ("tabindex", "0")]);
+	let option = el(&mut app, list, Tag::Div, &[("role", "option"), ("aria-selected", "false")]);
+	app.ui.append_text(option, "Pick");
+	app.ui.focus(field);
+	let pending = |app: &mut App, title: &str| {
+		app.ui.update(0.0);
+		app.ui.accessibility_pending(Some(title))
+	};
+	let send = |app: &mut App| {
+		assert!(app.ui.accessibility_update(Some("T"), false).is_some());
+	};
+	assert_eq!(pending(&mut app, "T"), Pending::Urgent, "the first tree");
+	send(&mut app);
+	assert_eq!(pending(&mut app, "T"), Pending::None);
+
+	app.ui.set_text(line, "two");
+	assert_eq!(pending(&mut app, "T"), Pending::Deferrable, "content away from the focus");
+	assert_eq!(pending(&mut app, "T"), Pending::Deferrable, "still waiting");
+	app.ui.set_input_value(field, "typed");
+	assert_eq!(pending(&mut app, "T"), Pending::Urgent, "typing into the focused field");
+	send(&mut app);
+	assert_eq!(pending(&mut app, "T"), Pending::None);
+
+	app.ui.focus(list);
+	assert_eq!(pending(&mut app, "T"), Pending::Urgent, "focus moved");
+	send(&mut app);
+	app.ui.set_attr(option, "aria-selected", "true");
+	assert_eq!(pending(&mut app, "T"), Pending::Urgent, "inside the focused element");
+	send(&mut app);
+	assert_eq!(pending(&mut app, "Renamed"), Pending::Deferrable, "the title");
+}
+
+#[test]
 fn full_updates_resend_the_tree() {
 	let mut app = app();
 	let body = app.ui.body();
@@ -470,7 +545,7 @@ fn explicit_role_overrides_the_tag() {
 	let link = el(&mut app, body, Tag::A, &[("href", "https://stencil.so")]);
 	app.ui.append_text(link, "Home");
 	let anchor = el(&mut app, body, Tag::A, &[]);
-	app.ui.append_text(anchor, "plain");
+	let plain = app.ui.append_text(anchor, "plain");
 	let heading = el(&mut app, body, Tag::H3, &[]);
 	app.ui.append_text(heading, "Title");
 	let presentational = el(&mut app, body, Tag::Ul, &[("role", "presentation")]);
@@ -484,7 +559,7 @@ fn explicit_role_overrides_the_tag() {
 	assert_eq!(node(&update, fallback).role(), Role::Tab, "first recognized token wins");
 	assert_eq!(node(&update, unknown).role(), Role::Navigation, "no recognized token: the tag");
 	assert_eq!(node(&update, link).role(), Role::Link);
-	assert_eq!(node(&update, anchor).role(), Role::GenericContainer, "a without href");
+	assert!(find(&update, anchor).is_none(), "a without href is a generic container, left out");
 	assert_eq!(node(&update, heading).role(), Role::Heading);
 	assert_eq!(node(&update, heading).level(), Some(3));
 	assert!(find(&update, presentational).is_none(), "presentation hides the element");
@@ -498,6 +573,7 @@ fn explicit_role_overrides_the_tag() {
 	assert_eq!(window.role(), Role::Window);
 	assert_eq!(window.label(), Some("Test"));
 	assert!(window.children().contains(&node_id(item)), "ignored ancestors flatten");
+	assert!(window.children().contains(&node_id(plain)), "…as do silent generic ones");
 }
 
 #[test]
