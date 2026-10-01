@@ -218,6 +218,15 @@ tern-shots *scenarios:
 tern-omp-themes:
     bun tools/tern/omp-themes.ts
 
+# Re-record omp's TSP fixtures (crates/tern/goldens/fixtures/<name>.jsonl: omp-tools, omp-picker-tree,
+# omp-app-git, omp-chat; default all) from the omp on PATH, driven in a headless Tern against a
+# scripted local model. omp-chat resumes the session file in `OMP_CHAT_SESSION`, e.g.
+# `OMP_CHAT_SESSION=~/.omp/agent/sessions/…/x.jsonl just tern-omp-fixtures omp-chat`.
+[group('tern')]
+tern-omp-fixtures *names:
+    cargo build -p stencil-tern --locked
+    bun tools/tern/record-omp.ts {{ names }}
+
 # Regenerate the prompt style picker's previews (crates/tern/assets/prompt-previews/<style>.json),
 # one per preset in crates/term/shell/zsh/prompt-styles, from the zsh integration's sample mode
 # (a fixed set of facts: directory, git state, a failed 2.3s command, …).
