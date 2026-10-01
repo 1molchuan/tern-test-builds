@@ -70,7 +70,6 @@ const GHOSTTY: &[(&str, &str)] = &[
 	("apple:shift+cmd+down", "next_prompt"),
 	("apple:cmd+up", "previous_prompt"),
 	("apple:cmd+down", "next_prompt"),
-	("apple:cmd+n", "new_window"),
 	("apple:cmd+w", "close_pane"),
 	("apple:alt+cmd+w", "close_tab"),
 	("apple:cmd+t", "new_tab"),
@@ -106,7 +105,6 @@ const GHOSTTY: &[(&str, &str)] = &[
 	("pc:ctrl+plus", "increase_font_size"),
 	("pc:ctrl+-", "decrease_font_size"),
 	("pc:ctrl+0", "reset_font_size"),
-	("pc:ctrl+shift+n", "new_window"),
 	("pc:ctrl+shift+q", "quit"),
 	("pc:ctrl+shift+t", "new_tab"),
 	// Ghostty binds ⌃⇧W to close_surface, then to close_tab, which wins.
@@ -189,8 +187,6 @@ const KITTY: &[(&str, &str)] = &[
 	// new_window: kitty's layout places it; a split to the right here.
 	("ctrl+shift+enter", "split_right"),
 	("apple:cmd+enter", "split_right"),
-	("ctrl+shift+n", "new_window"),
-	("apple:cmd+n", "new_window"),
 	("ctrl+shift+w", "close_pane"),
 	("apple:shift+cmd+d", "close_pane"),
 	("ctrl+shift+]", "next_pane"),
@@ -235,7 +231,6 @@ const CMUX: &[(&str, &str)] = &[
 	("apple:cmd+,", "preferences"),
 	("apple:shift+cmd+,", "reload_config"),
 	("apple:shift+cmd+p", "palette"),
-	("apple:shift+cmd+n", "new_window"),
 	("apple:cmd+q", "quit"),
 	("apple:alt+cmd+b", "files"),
 	("apple:cmd+n", "new_tab"),

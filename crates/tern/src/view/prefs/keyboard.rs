@@ -516,7 +516,6 @@ fn place(action: &Action) -> (usize, usize) {
 const fn topic(command: Command) -> usize {
 	match command {
 		Command::NewTab
-		| Command::NewWindow
 		| Command::SwitchSession
 		| Command::NewSession
 		| Command::RenameSession

@@ -29,8 +29,6 @@ const FONT_STEP: u16 = 1;
 pub enum Command {
 	/// Open a tab in the focused pane's directory.
 	NewTab,
-	/// Open another Tern window in the focused pane's directory.
-	NewWindow,
 	/// Open the palette's session switcher.
 	SwitchSession,
 	/// Create a session with a random name and switch to it.
@@ -283,9 +281,8 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 141] = [
+	pub const ALL: [Self; 140] = [
 		Self::NewTab,
-		Self::NewWindow,
 		Self::SwitchSession,
 		Self::NewSession,
 		Self::RenameSession,
@@ -431,7 +428,6 @@ impl Command {
 	pub const fn label(self) -> &'static str {
 		match self {
 			Self::NewTab => "New tab",
-			Self::NewWindow => "New window",
 			Self::SwitchSession => "Switch session…",
 			Self::NewSession => "New session",
 			Self::RenameSession => "Rename session…",
@@ -578,7 +574,6 @@ impl Command {
 	pub const fn id(self) -> &'static str {
 		match self {
 			Self::NewTab => "new_tab",
-			Self::NewWindow => "new_window",
 			Self::SwitchSession => "switch_session",
 			Self::NewSession => "new_session",
 			Self::RenameSession => "rename_session",
@@ -752,7 +747,6 @@ impl Command {
 	pub const fn icon(self) -> Icon {
 		match self {
 			Self::NewTab => Icon::Plus,
-			Self::NewWindow => Icon::Open,
 			Self::SwitchSession => Icon::Layers,
 			Self::NewSession => Icon::Plus,
 			Self::RenameSession => Icon::Pen,
@@ -931,7 +925,6 @@ impl Command {
 		let font = s.settings.font_size;
 		match self {
 			Self::NewTab => s.new_tab(),
-			Self::NewWindow => new_window(app),
 			Self::SwitchSession => {
 				palette::open_scope(app, palette::Scope::Sessions);
 				return;
@@ -1347,37 +1340,6 @@ fn jump_prompt(app: &mut Tern, delta: i32) {
 		term.screen_mut().scroll_to_prompt(delta);
 	}
 	stage::sync(app);
-}
-
-/// Starts another Tern process (another window) in the focused pane's
-/// directory.
-#[cfg(not(target_arch = "wasm32"))]
-fn new_window(app: &mut Tern) {
-	let dir = app.session.focused().map(|p| p.cwd.clone());
-	let spawned = std::env::current_exe().and_then(|exe| {
-		let mut command = std::process::Command::new(exe);
-		if let Some(dir) = dir {
-			command.arg("--dir").arg(dir);
-		}
-		command.spawn()
-	});
-	if let Err(error) = spawned {
-		stencil_kit::toast_level(
-			&mut app.ui,
-			stencil_kit::ToastLevel::Error,
-			"Could not open a window",
-			&error.to_string(),
-		);
-	}
-}
-
-/// Opens this page again in another browser tab: another window on the
-/// same sessions.
-#[cfg(target_arch = "wasm32")]
-fn new_window(app: &mut Tern) {
-	if let Some(page) = web_sys::window().and_then(|w| w.location().href().ok()) {
-		app.system.open_url(page);
-	}
 }
 
 /// Writes the focused pane's scrollback to a temporary file and opens it in

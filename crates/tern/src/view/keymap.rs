@@ -299,8 +299,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("shift+cmd+p", "palette"),
 	("ctrl+shift+t", "new_tab"),
 	("cmd+t", "new_tab"),
-	("ctrl+shift+n", "new_window"),
-	("apple:ctrl+enter", "new_window"),
 	("apple:ctrl+cmd+k", "switch_session"),
 	("pc:ctrl+shift+space", "switch_session"),
 	("ctrl+shift+h", "open_scrollback"),
@@ -1202,7 +1200,7 @@ mod tests {
 			first(Key::Right, false, true, false, false),
 			Some(Action::Send(b"\x1bf".as_slice().into()))
 		);
-		assert_eq!(first(Key::Enter, false, true, false, false), run(Command::NewWindow));
+		assert_eq!(first(Key::Enter, false, true, false, false), None);
 		assert_eq!(first(Key::Home, false, false, false, false), Some(Action::Edge(true)));
 		assert_eq!(first(Key::Down, false, true, true, false), run(Command::Peek));
 		// ⌃↑ alone stays with the program (and macOS's own Mission Control),
