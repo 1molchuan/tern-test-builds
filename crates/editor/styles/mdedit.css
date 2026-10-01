@@ -21,6 +21,8 @@
 
 /* Empty blocks: a line of their own; an empty document says what to do. */
 .mde-gap{min-height:1.6em;margin:0}
+/* Empty list items and quotes (`- `, `> `): a line for the caret. */
+.mde-hollow{min-height:1.6em}
 .mde-hint{display:none;color:var(--t4);pointer-events:none;user-select:none}
 .editable .mde-empty .mde-hint{display:inline}
 

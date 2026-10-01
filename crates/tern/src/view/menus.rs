@@ -38,14 +38,17 @@ impl Menus {
 
 /// Opens `items` with the top-left corner at viewport (`x`, `y`), shifted
 /// to stay on screen; replaces any open popover.
-pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) {
+pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) -> MenuHandle {
 	close(app);
 	let menu = items.into_iter().fold(Menu::default(), Menu::item);
 	let handle = menu
-		.on_close(|app: &mut Tern| app.menus.open = None)
+		// An item may have opened the next menu (a submenu) before this
+		// one closed: that one stays tracked.
+		.on_close(|app: &mut Tern| app.menus.open = app.menus.open.filter(|m| m.is_open(&app.ui)))
 		.open(&mut app.ui, x, y);
 	place(app, handle.root, x, y);
 	app.menus.open = Some(handle);
+	handle
 }
 
 /// Moves popover `root` to (`x`, `y`), kept inside the viewport.

@@ -501,14 +501,7 @@ impl MarkdownEditor {
 		let did = self.edit(ui, doc, |ctx, sel| {
 			let units: Vec<u32> = picked
 				.iter()
-				.filter_map(|r| {
-					let l = ctx.local(r.start)?;
-					let leaf = ctx.leaf_at(l).or_else(|| {
-						ctx.leaves()
-							.find(|&x| ctx.block(x).span.start as usize >= l)
-					})?;
-					Some(block::unit_of(ctx, leaf))
-				})
+				.filter_map(|r| Some(block::unit_of(ctx, ctx.block_at(ctx.local(r.start)?)?)))
 				.collect();
 			block::delete_blocks(ctx, sel, &units)
 		});
@@ -548,11 +541,7 @@ impl MarkdownEditor {
 		let at = self.picked.first().map_or(self.sel.head, |r| r.start);
 		let picked = !self.picked.is_empty();
 		let did = self.edit(ui, doc, |ctx, sel| {
-			let l = ctx.local(at)?;
-			let leaf = ctx
-				.leaf_at(l)
-				.or_else(|| block::empty_item_at(ctx, l).map(|i| i + 1))?;
-			let unit = block::unit_of(ctx, leaf.min(ctx.map.blocks.len() as u32 - 1));
+			let unit = block::unit_of(ctx, ctx.block_at(ctx.local(at)?)?);
 			block::move_by(ctx, sel, unit, down)
 		});
 		if picked && let Did::Edited(_) = &did {
@@ -935,12 +924,8 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 				// Only in block selection (else the key is the host's).
 				let r = ed.picked.first().cloned()?;
 				let did = ed.edit(ui, doc, |ctx, sel| {
-					let l = ctx.local(r.start)?;
-					let leaf = ctx.leaf_at(l).or_else(|| {
-						ctx.leaves()
-							.find(|&x| ctx.block(x).span.start as usize >= l)
-					})?;
-					block::duplicate(ctx, sel, block::unit_of(ctx, leaf))
+					let b = ctx.block_at(ctx.local(r.start)?)?;
+					block::duplicate(ctx, sel, block::unit_of(ctx, b))
 				});
 				let head = ed.sel.head;
 				ed.pick_at(ui, head);

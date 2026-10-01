@@ -13,8 +13,8 @@ use stencil_markdown::{BlockKind, BlockSpan, CalloutKind, RunKind};
 use stencil_textbuf::{EditKind, Selection, Transaction};
 
 use super::{
-	Ctx, LocalEdit, Pending, blank_line, gap_after, gap_before, inline::Kind, is_gap, ix, line_end,
-	line_start, next_line, replace, trimmed,
+	Ctx, LocalEdit, Pending, blank_line, gap_after, gap_before, hollow_at, hollow_stop,
+	inline::Kind, is_gap, is_hollow, ix, line_end, line_start, next_line, replace, trimmed,
 };
 
 /// What a block can be turned into (block menu, slash menu).
@@ -122,9 +122,8 @@ pub fn split(ctx: &Ctx, sel: Selection) -> Option<Transaction> {
 		return Some(tx(ctx, vec![(a..a, eol.to_owned())], sel, a + eol.len(), EditKind::Insert));
 	}
 	let Some(leaf) = ctx.leaf_at(a) else {
-		// An empty list item (no paragraph yet) has no leaf.
-		let item = empty_item_at(ctx, a)?;
-		return empty_item(ctx, sel, item, item);
+		// An empty list item or quote has no leaf.
+		return empty_item(ctx, sel, hollow_at(ctx, a)?);
 	};
 	if !matches!(ctx.block(leaf).kind, BlockKind::Paragraph | BlockKind::Heading { .. }) {
 		return None;
@@ -143,7 +142,7 @@ pub fn split(ctx: &Ctx, sel: Selection) -> Option<Transaction> {
 	let span = ctx.block(leaf).span.clone();
 	if let Some(item) = ctx.item_of(leaf) {
 		if left_empty && right_empty {
-			return empty_item(ctx, sel, item, leaf);
+			return empty_item(ctx, sel, item);
 		}
 		let BlockKind::ListItem { marker, task } = &ctx.block(item).kind else {
 			unreachable!("item_of returns list items");
@@ -338,28 +337,26 @@ fn number(marker: &str) -> Option<(u64, char)> {
 	marker[..marker.len() - 1].parse().ok().map(|n| (n, delim))
 }
 
-/// The childless list item whose line holds local `at` (the caret after
-/// `- ` in a new item).
-pub fn empty_item_at(ctx: &Ctx, at: usize) -> Option<u32> {
-	(0..u32::try_from(ctx.map.blocks.len()).expect("blocks fit u32")).find(|&i| {
-		let b = ctx.block(i);
-		matches!(b.kind, BlockKind::ListItem { .. })
-			&& line_start(ctx.src, ix(b.span.start)) <= at
-			&& at <= line_end(ctx.src, ix(b.span.end))
-			&& ctx.map.blocks.get(ix(i) + 1).is_none_or(|n| n.parent != i)
-	})
-}
-
-/// ⏎ in an empty list item: outdent a nested item; at the top level, end
-/// the list there (the item becomes an empty block).
-fn empty_item(ctx: &Ctx, sel: Selection, item: u32, leaf: u32) -> Option<Transaction> {
-	let list = ctx.block(item).parent;
-	let outer = ctx.block(list).parent;
-	if outer != BlockSpan::ROOT && matches!(ctx.block(outer).kind, BlockKind::ListItem { .. }) {
+/// ⏎ (or ⌫, ⌦) in an empty list item or quote: outdent a nested item; an
+/// item with items after it goes (a blank line there would only loosen the
+/// list), the caret on the stop before it; otherwise its line becomes an
+/// empty block, ending the list or quote there.
+fn empty_item(ctx: &Ctx, sel: Selection, item: u32) -> Option<Transaction> {
+	let parent = ctx.block(item).parent;
+	let nested = matches!(ctx.block(item).kind, BlockKind::ListItem { .. })
+		&& parent != BlockSpan::ROOT
+		&& ctx.block(parent).parent != BlockSpan::ROOT
+		&& matches!(ctx.block(ctx.block(parent).parent).kind, BlockKind::ListItem { .. });
+	if nested {
 		return indent(ctx, sel, true);
 	}
 	let span = &ctx.block(item).span;
 	let (ls, le) = (line_start(ctx.src, ix(span.start)), line_end(ctx.src, ix(span.end)));
+	if parent != BlockSpan::ROOT && ctx.block(parent).span.end > span.end {
+		let caret = super::nav::left(ctx, hollow_stop(ctx, item), Unit::Char).unwrap_or(ls);
+		let edit = (ls..next_line(ctx.src, le), String::new());
+		return Some(tx(ctx, vec![edit], sel, caret, EditKind::Delete));
+	}
 	let eol = ctx.style.eol;
 	let prev_blank = ls == 0 || blank_line(ctx.src, line_start(ctx.src, ls - 1));
 	let next = next_line(ctx.src, le);
@@ -372,8 +369,13 @@ fn empty_item(ctx: &Ctx, sel: Selection, item: u32, leaf: u32) -> Option<Transac
 	if !next_blank {
 		text.push_str(eol);
 	}
-	let _ = leaf;
 	Some(tx(ctx, vec![(ls..le, text)], sel, caret, EditKind::Insert))
+}
+
+/// Whether a hollow block's stop lies strictly between local `a` and `b`.
+fn hollow_between(ctx: &Ctx, a: usize, b: usize) -> bool {
+	(0..u32::try_from(ctx.map.blocks.len()).expect("blocks fit u32"))
+		.any(|h| is_hollow(ctx, h) && (a + 1..b).contains(&hollow_stop(ctx, h)))
 }
 
 /// ⇧⏎: a hard break (the document's style) at the caret. Not in headings
@@ -414,7 +416,9 @@ pub fn backspace(ctx: &Ctx, sel: Selection, unit: Unit) -> Option<Transaction> {
 		let caret = caret.min(range.start);
 		return Some(tx(ctx, vec![(range, String::new())], sel, caret, EditKind::Delete));
 	}
-	let leaf = ctx.leaf_at(a)?;
+	let Some(leaf) = ctx.leaf_at(a) else {
+		return empty_item(ctx, sel, hollow_at(ctx, a)?);
+	};
 	if a > ctx.first_stop(leaf) {
 		let from = super::nav::left(ctx, a, unit)?;
 		let (edits, caret) = replace(ctx, ctx.base + from..sel.head, "", Pending::default(), false)?;
@@ -453,10 +457,15 @@ pub fn backspace(ctx: &Ctx, sel: Selection, unit: Unit) -> Option<Transaction> {
 		return unquote(ctx, sel, parent, leaf);
 	}
 	let prev = ctx.prev_leaf(leaf)?;
-	if !ctx.is_inline(prev) || matches!(ctx.block(prev).kind, BlockKind::Table { .. }) {
+	let from = ctx.last_stop(prev);
+	// Not across an empty list item or quote between them: the editor
+	// selects that block instead.
+	if !ctx.is_inline(prev)
+		|| matches!(ctx.block(prev).kind, BlockKind::Table { .. })
+		|| hollow_between(ctx, from, a)
+	{
 		return None;
 	}
-	let from = ctx.last_stop(prev);
 	let (edits, caret) = replace(ctx, ctx.base + from..sel.head, "", Pending::default(), false)?;
 	Some(tx(ctx, edits, sel, caret, EditKind::Delete))
 }
@@ -519,7 +528,9 @@ pub fn delete_forward(ctx: &Ctx, sel: Selection, unit: Unit) -> Option<Transacti
 		let next = next_line(ctx.src, a);
 		return Some(tx(ctx, vec![(a..next, String::new())], sel, a, EditKind::Delete));
 	}
-	let leaf = ctx.leaf_at(a)?;
+	let Some(leaf) = ctx.leaf_at(a) else {
+		return empty_item(ctx, sel, hollow_at(ctx, a)?);
+	};
 	if a < ctx.last_stop(leaf) {
 		let to = super::nav::right(ctx, a, unit)?;
 		let (edits, caret) = replace(ctx, sel.head..ctx.base + to, "", Pending::default(), false)?;
@@ -536,10 +547,13 @@ pub fn delete_forward(ctx: &Ctx, sel: Selection, unit: Unit) -> Option<Transacti
 		return Some(tx(ctx, vec![(range, String::new())], sel, a, EditKind::Delete));
 	}
 	let next = next?;
-	if !ctx.is_inline(next) || matches!(ctx.block(next).kind, BlockKind::Table { .. }) {
+	let to = ctx.first_stop(next);
+	if !ctx.is_inline(next)
+		|| matches!(ctx.block(next).kind, BlockKind::Table { .. })
+		|| hollow_between(ctx, a, to)
+	{
 		return None;
 	}
-	let to = ctx.first_stop(next);
 	let (edits, caret) = replace(ctx, sel.head..ctx.base + to, "", Pending::default(), false)?;
 	Some(tx(ctx, edits, sel, caret, EditKind::Delete))
 }

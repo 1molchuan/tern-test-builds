@@ -1046,7 +1046,8 @@ impl View {
 		}) else {
 			return false;
 		};
-		st.acts.push(Act { id, name: act, mods: Modifiers::default() });
+		st.acts
+			.push(Act { id, name: act, mods: Modifiers::default() });
 		st.dirty = true;
 		true
 	}

@@ -1,7 +1,8 @@
 //! Caret motion over visible characters (plan §4.7.1 "caret model"):
 //! hidden syntax is never a stop, escapes and entities are one character,
-//! an atom is one stop, empty blocks (gaps) are stops of their own, and
-//! grapheme and word motion follow the rendered text, not the source.
+//! an atom is one stop, empty blocks (gaps, hollow list items and quotes)
+//! are stops of their own, and grapheme and word motion follow the
+//! rendered text, not the source.
 //!
 //! A leaf's [`Visible`] text is what it draws, with a table from visible
 //! offsets back to its runs; motion happens there and maps back to source
@@ -11,7 +12,7 @@
 use stencil_markdown::RunKind;
 use stencil_textbuf::segment;
 
-use super::{Ctx, block::Unit, gaps, ix};
+use super::{Ctx, block::Unit, empty_stops, ix};
 
 /// The object replacement character an atom draws as in [`Visible`].
 pub const ATOM: char = '\u{FFFC}';
@@ -135,10 +136,10 @@ pub fn right(ctx: &Ctx, at: usize, unit: Unit) -> Option<usize> {
 	Some(vis.to_source(ctx, to))
 }
 
-/// The last stop before local `at` (a block's start or a gap): the
-/// previous gap or leaf end, whichever is nearer.
+/// The last stop before local `at` (a block's start or an empty stop): the
+/// previous empty stop or leaf end, whichever is nearer.
 fn before_block(ctx: &Ctx, at: usize) -> Option<usize> {
-	let gap = gaps(ctx).into_iter().rfind(|&g| g < at);
+	let gap = empty_stops(ctx).into_iter().rfind(|&g| g < at);
 	let leaf = ctx
 		.leaves()
 		.filter(|&l| ix(ctx.block(l).span.end) < at)
@@ -150,9 +151,9 @@ fn before_block(ctx: &Ctx, at: usize) -> Option<usize> {
 	}
 }
 
-/// The first stop after local `at` (a block's end or a gap).
+/// The first stop after local `at` (a block's end or an empty stop).
 fn after(ctx: &Ctx, at: usize) -> Option<usize> {
-	let gap = gaps(ctx).into_iter().find(|&g| g > at);
+	let gap = empty_stops(ctx).into_iter().find(|&g| g > at);
 	let leaf = ctx.leaves().find(|&l| ix(ctx.block(l).span.start) > at);
 	let leaf_start = leaf.map(|l| ctx.first_stop(l));
 	match (gap, leaf_start) {

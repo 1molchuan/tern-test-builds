@@ -9,10 +9,10 @@
 
 use std::ops::Range;
 
-use stencil_kit::{Menu, MenuItem, fuzzy::fuzzy};
+use stencil_kit::{MenuHandle, MenuItem, fuzzy::fuzzy};
 use stencil_markdown::{AtomKind, CalloutKind, RunKind};
 use stencil_textbuf::Selection;
-use stencil_ui::{Event, EventKind, Key, NodeId, Tag, Ui, gfx};
+use stencil_ui::{Event, EventKind, Key, NodeId, PointerButton, Tag, Ui, gfx};
 
 use super::{
 	MarkdownEditor,
@@ -120,6 +120,9 @@ struct HandleDrag {
 	dragging: bool,
 	/// The drop point: a line start before which the block lands.
 	to:       Option<usize>,
+	/// The block menu was open at the press (which closed it): released in
+	/// place, it stays closed.
+	closes:   bool,
 }
 
 /// The floating UI's state.
@@ -140,6 +143,8 @@ pub struct Menus {
 	hovering:  Option<(OpenTarget, f64, gfx::Rect, usize)>,
 	/// A handle press.
 	press:     Option<HandleDrag>,
+	/// The block menu the grip opened ([`EditorHost::popup`]).
+	menu:      Option<MenuHandle>,
 	/// The column.
 	col:       NodeId,
 	/// The host's block id.
@@ -175,6 +180,7 @@ impl Menus {
 			card: None,
 			hovering: None,
 			press: None,
+			menu: None,
 			col,
 			id,
 		}
@@ -600,17 +606,32 @@ fn card_button<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	}
 }
 
-/// A press on the grip: a drag or, released in place, the block menu.
+/// A press on the grip: a drag or, released in place, the block menu
+/// (closing it when it was open); the secondary button opens the menu at
+/// once.
 fn grip_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let (x, y, current) = (ev.x, ev.y, ev.current);
+	let (x, y, current, button) = (ev.x, ev.y, ev.current, ev.button);
 	ev.prevent();
-	let _ = with(app, id, |ed, ui, _| {
-		let Some(unit) = ed.menus.unit.clone() else {
-			return;
-		};
+	if button == PointerButton::Secondary {
+		// The text's context menu is not this block's.
+		ev.stop();
+	} else if button != PointerButton::Primary {
+		return;
+	}
+	let unit = with(app, id, |ed, ui, _| {
+		let unit = ed.menus.unit.clone()?;
+		if button == PointerButton::Secondary {
+			return Some(unit);
+		}
+		// The host closes it on this press (outside the menu).
+		let closes = ed.menus.menu.take().is_some_and(|m| m.is_open(ui));
 		ui.set_pointer_capture(current);
-		ed.menus.press = Some(HandleDrag { unit, from: [x, y], dragging: false, to: None });
+		ed.menus.press = Some(HandleDrag { unit, from: [x, y], dragging: false, to: None, closes });
+		None
 	});
+	if let Some(Some(unit)) = unit {
+		block_menu(app, id, unit, x, y);
+	}
 }
 
 /// Dragging a block: the drop line follows the pointer between siblings.
@@ -669,17 +690,12 @@ fn grip_up<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			let unit = press.unit;
 			ed.sel = Selection::caret(ed.snap(unit.start));
 			let did = ed.edit(ui, doc, |ctx, sel| {
-				let l = ctx.local(unit.start)?;
-				let leaf = ctx.leaf_at(l).or_else(|| {
-					ctx.leaves()
-						.find(|&k| ctx.block(k).span.start as usize >= l)
-				})?;
-				let u = block::unit_of(ctx, leaf);
+				let u = block::unit_of(ctx, ctx.block_at(ctx.local(unit.start)?)?);
 				block::move_to(ctx, sel, u, ctx.local(to)?)
 			});
 			return Some(Err(did));
 		}
-		Some(Ok(press.unit))
+		(!press.closes).then_some(Ok(press.unit))
 	});
 	match menu.flatten() {
 		Some(Err(did)) => report(app, id, did),
@@ -719,38 +735,35 @@ fn block_menu<A: EditorHost>(app: &mut A, id: u64, unit: Range<usize>, x: f32, y
 	let Some((turnable, slug)) = facts else {
 		return;
 	};
-	let mut menu = Menu::<A>::default();
+	let mut items = Vec::new();
 	if turnable {
-		menu = menu.item(
+		items.push(
 			MenuItem::new("Turn into…")
 				.sub("›")
 				.on_click(move |app: &mut A| turn_menu(app, id, start, x, y)),
 		);
 	}
-	menu = menu
-		.item(MenuItem::new("Copy").sub("⌘C").on_click(move |app: &mut A| {
-			let copied = with(app, id, |ed, _, _| ed.units_copied(std::slice::from_ref(&unit)));
-			if let Some((text, html)) = copied.flatten() {
-				report(app, id, Did::Copy(text, html));
-			}
-		}))
-		.item(
-			MenuItem::new("Duplicate")
-				.sub("⌘D")
-				.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Duplicate)),
-		)
-		.item(
-			MenuItem::new("Move up")
-				.sub("⌥↑")
-				.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Move(false))),
-		)
-		.item(
-			MenuItem::new("Move down")
-				.sub("⌥↓")
-				.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Move(true))),
-		);
+	items.extend([
+		MenuItem::new("Copy")
+			.sub("⌘C")
+			.on_click(move |app: &mut A| {
+				let copied = with(app, id, |ed, _, _| ed.units_copied(std::slice::from_ref(&unit)));
+				if let Some((text, html)) = copied.flatten() {
+					report(app, id, Did::Copy(text, html));
+				}
+			}),
+		MenuItem::new("Duplicate")
+			.sub("⌘D")
+			.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Duplicate)),
+		MenuItem::new("Move up")
+			.sub("⌥↑")
+			.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Move(false))),
+		MenuItem::new("Move down")
+			.sub("⌥↓")
+			.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Move(true))),
+	]);
 	if let Some(slug) = slug {
-		menu = menu.item(MenuItem::new("Copy link to heading").on_click(move |app: &mut A| {
+		items.push(MenuItem::new("Copy link to heading").on_click(move |app: &mut A| {
 			let link = format!("#{slug}");
 			if !app.clipboard(id, &link, "") {
 				app.ui().input.copied = Some(link);
@@ -758,17 +771,19 @@ fn block_menu<A: EditorHost>(app: &mut A, id: u64, unit: Range<usize>, x: f32, y
 			stencil_kit::toast(app.ui(), "Copied link to heading", "");
 		}));
 	}
-	menu = menu.item(MenuItem::separator()).item(
+	items.push(MenuItem::separator());
+	items.push(
 		MenuItem::new("Delete")
 			.sub("⌫")
 			.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Delete)),
 	);
-	menu.open(app.ui(), x, y);
+	let menu = app.popup(id, x, y, items);
+	let _ = with(app, id, |ed, _, _| ed.menus.menu = menu);
 }
 
 /// The Turn into… menu.
 fn turn_menu<A: EditorHost>(app: &mut A, id: u64, start: usize, x: f32, y: f32) {
-	let kinds: [(&str, Turn); 10] = [
+	let kinds: [(&str, Turn); 11] = [
 		("Text", Turn::Text),
 		("Heading 1", Turn::Heading(1)),
 		("Heading 2", Turn::Heading(2)),
@@ -779,19 +794,17 @@ fn turn_menu<A: EditorHost>(app: &mut A, id: u64, start: usize, x: f32, y: f32) 
 		("Quote", Turn::Quote),
 		("Callout", Turn::Callout(CalloutKind::Note)),
 		("Code", Turn::Code("")),
+		("Math block", Turn::Math),
 	];
-	let mut menu = Menu::<A>::default();
-	for (label, turn) in kinds {
-		menu = menu.item(
+	let items = kinds
+		.into_iter()
+		.map(|(label, turn)| {
 			MenuItem::new(label)
-				.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Turn(turn))),
-		);
-	}
-	menu = menu.item(
-		MenuItem::new("Math block")
-			.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Turn(Turn::Math))),
-	);
-	menu.open(app.ui(), x, y);
+				.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Turn(turn)))
+		})
+		.collect();
+	let menu = app.popup(id, x, y, items);
+	let _ = with(app, id, |ed, _, _| ed.menus.menu = menu);
 }
 
 /// What the block menu does to a unit.
@@ -812,11 +825,7 @@ fn unit_op<A: EditorHost>(app: &mut A, id: u64, start: usize, op: UnitOp) {
 	let did = with(app, id, |ed, ui, doc| {
 		ed.sel = Selection::caret(ed.snap(start));
 		ed.edit(ui, doc, |ctx, sel| {
-			let l = ctx.local(start)?;
-			let leaf = ctx.leaf_at(l).or_else(|| {
-				ctx.leaves()
-					.find(|&k| ctx.block(k).span.start as usize >= l)
-			})?;
+			let leaf = ctx.block_at(ctx.local(start)?)?;
 			let unit = block::unit_of(ctx, leaf);
 			match op {
 				UnitOp::Duplicate => block::duplicate(ctx, sel, unit),
@@ -904,10 +913,9 @@ const LANGS: &[&str] = &[
 
 /// The language menu of inline code view `slot`.
 fn lang_menu<A: EditorHost>(app: &mut A, id: u64, slot: u32, x: f32, y: f32) {
-	let mut menu = Menu::<A>::default();
-	for &lang in LANGS {
+	let items = LANGS.iter().map(|&lang| {
 		let label = if lang.is_empty() { "Plain text" } else { lang };
-		menu = menu.item(MenuItem::new(label).on_click(move |app: &mut A| {
+		MenuItem::new(label).on_click(move |app: &mut A| {
 			let did = with(app, id, |ed, ui, doc| {
 				let Some(body) = ed.codes.iter().find(|c| c.slot == slot).map(|c| c.body.clone()) else {
 					return Did::Nothing;
@@ -921,9 +929,9 @@ fn lang_menu<A: EditorHost>(app: &mut A, id: u64, slot: u32, x: f32, y: f32) {
 				})
 			});
 			report(app, id, did.unwrap_or(Did::Nothing));
-		}));
-	}
-	menu.open(app.ui(), x, y);
+		})
+	});
+	app.popup(id, x, y, items.collect());
 }
 
 impl MarkdownEditor {
@@ -1135,12 +1143,7 @@ impl MarkdownEditor {
 	fn is_turnable(&mut self, at: usize) -> bool {
 		self.ctx(at..at, false, |ctx| {
 			ctx.local(at)
-				.and_then(|l| {
-					ctx.leaf_at(l).or_else(|| {
-						ctx.leaves()
-							.find(|&k| ctx.block(k).span.start as usize >= l)
-					})
-				})
+				.and_then(|l| ctx.block_at(l))
 				.is_some_and(|leaf| {
 					matches!(
 						ctx.block(leaf).kind,

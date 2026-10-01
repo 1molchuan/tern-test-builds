@@ -116,8 +116,6 @@ mod smooth;
 
 use std::{cell::RefCell, rc::Rc};
 
-use web_time::{Duration, Instant};
-
 use stencil_kit::{
 	scroll::{self, AUTO_MS, SETTLE_MS},
 	scrollbar,
@@ -131,6 +129,7 @@ use stencil_ui::{
 	css::{Property, Value},
 	gfx, ui,
 };
+use web_time::{Duration, Instant};
 
 pub use self::{
 	keys::{Keyboard, OptionAsAlt},
@@ -1204,9 +1203,7 @@ impl Grid {
 		let cell = term.screen().cell_size();
 		let layers = term.screen_mut().layers();
 		let mut frame = self.frame.borrow_mut();
-		let pictures = self
-			.uploads
-			.pictures(ui, &layers, cell, m, &frame.tops);
+		let pictures = self.uploads.pictures(ui, &layers, cell, m, &frame.tops);
 		if frame.pictures != pictures {
 			frame.pictures = pictures;
 			changed = true;
@@ -2005,7 +2002,12 @@ impl Grid {
 		let next = term.screen_mut().graphics_animate(now);
 		let was = self.anim_due;
 		self.anim_due = next.map_or(0.0, |at| {
-			ui.now + at.saturating_duration_since(now).max(Duration::from_millis(1)).as_secs_f64() * 1e3
+			ui.now
+				+ at
+					.saturating_duration_since(now)
+					.max(Duration::from_millis(1))
+					.as_secs_f64()
+					* 1e3
 		});
 		if self.anim_due > 0.0 {
 			ui.wake_at(self.anim_due);
@@ -2861,7 +2863,9 @@ fn wheel<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 /// rest of the dock (the composer, status chips) scrolls the scrollback.
 fn in_dock_scroller<A: 'static>(ui: &Ui<A>, target: NodeId) -> bool {
 	ui.closest(target, ".tv-dock").is_some_and(|dock| {
-		ui.inclusive_ancestors(target).take_while(|&n| n != dock).any(|n| ui.user_scrollable(n)[1])
+		ui.inclusive_ancestors(target)
+			.take_while(|&n| n != dock)
+			.any(|n| ui.user_scrollable(n)[1])
 	})
 }
 
@@ -3034,7 +3038,8 @@ mod tests {
 	fn dock_wheel_goes_to_a_scrollable_popover_only() {
 		use stencil_ui::Tag;
 		let mut ui = Ui::<()>::new();
-		let css = ".pop{height:50px;overflow-y:auto}.i{height:100px}.short{height:200px;overflow-y:auto}";
+		let css =
+			".pop{height:50px;overflow-y:auto}.i{height:100px}.short{height:200px;overflow-y:auto}";
 		assert!(ui.add_sheet("t.css", css, 0).is_empty());
 		let body = ui.body();
 		let dock = ui.create(Tag::Div);

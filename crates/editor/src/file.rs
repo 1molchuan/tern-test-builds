@@ -2087,7 +2087,9 @@ pub fn has_scheme(target: &str) -> bool {
 /// is `%XX`-decoded, its `:line[:col]` suffix or else the `#L12`, `#L12C4`
 /// or `#12` fragment gives the position.
 pub fn path_link(href: &str) -> (String, Option<u32>, Option<u32>) {
-	let (path, fragment) = href.split_once('#').map_or((href, None), |(p, f)| (p, Some(f)));
+	let (path, fragment) = href
+		.split_once('#')
+		.map_or((href, None), |(p, f)| (p, Some(f)));
 	let path = percent_decode(path).unwrap_or_else(|| path.to_owned());
 	let (path, line, col) = split_position(&path);
 	if line.is_some() {

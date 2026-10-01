@@ -53,6 +53,7 @@ mod view;
 
 use std::{cell::RefCell, fmt::Write as _, ops::Range, rc::Rc, sync::Arc};
 
+pub(crate) use input::{menu_command, menu_diagram};
 use rustc_hash::FxHashMap;
 use stencil_kit::markdown::Picture;
 use stencil_textbuf::{Bias, Selection, Transaction};
@@ -71,8 +72,6 @@ use crate::{
 	document::{Change, Since},
 	work,
 };
-
-pub(crate) use input::{menu_command, menu_diagram};
 
 /// Chunks mounted without virtualizing.
 pub const VIRTUAL_MIN: usize = 64;
@@ -870,10 +869,13 @@ impl MarkdownEditor {
 			style: &self.chunks.style,
 			defs: &self.chunks.defs,
 		};
-		let Some(leaf) = ctx.local(at).and_then(|l| ctx.leaf_at(l)) else {
+		let Some(b) = ctx
+			.local(at)
+			.and_then(|l| ctx.leaf_at(l).or_else(|| ops::hollow_at(&ctx, l)))
+		else {
 			return "Text";
 		};
-		view::kind_name(&ctx, leaf)
+		view::kind_name(&ctx, b)
 	}
 
 	/// The caret stop at or after `at` (hidden syntax snaps right).
@@ -896,7 +898,7 @@ impl MarkdownEditor {
 		let Some(local) = ctx.local(at) else {
 			return at;
 		};
-		if ops::is_gap(&ctx, local) {
+		if ops::is_empty_stop(&ctx, local) {
 			return at;
 		}
 		if ctx.leaf_at(local).is_some() {
@@ -916,42 +918,49 @@ impl MarkdownEditor {
 
 	/// The last caret stop before document offset `at`.
 	fn stop_before(&mut self, at: usize) -> Option<usize> {
-		let (base, map, end) = self.region_around(at);
-		let src = &self.chunks.src[base..end];
-		let ctx = ops::Ctx {
-			src,
-			map: &map,
-			base,
-			len: self.chunks.src.len(),
-			style: &self.chunks.style,
-			defs: &self.chunks.defs,
-		};
-		ops::nav::left(&ctx, at - base, ops::block::Unit::Char).map(|l| l + base)
+		self.stop_beside(at, false)
 	}
 
 	/// The first caret stop after document offset `at`.
 	fn stop_after(&mut self, at: usize) -> Option<usize> {
-		let (base, map, end) = self.region_around(at);
-		let src = &self.chunks.src[base..end];
-		let ctx = ops::Ctx {
-			src,
-			map: &map,
-			base,
-			len: self.chunks.src.len(),
-			style: &self.chunks.style,
-			defs: &self.chunks.defs,
-		};
-		ops::nav::right(&ctx, at - base, ops::block::Unit::Char).map(|l| l + base)
+		self.stop_beside(at, true)
 	}
 
-	/// The chunks around `at` (the one before, it, the one after) parsed
-	/// together: their start, parse and end.
-	fn region_around(&mut self, at: usize) -> (usize, Rc<stencil_markdown::SourceMap>, usize) {
+	/// The caret stop after (`right`) or before document offset `at`: found
+	/// in the chunks around it parsed together, widened that way past
+	/// chunks without stops (link reference definitions).
+	fn stop_beside(&mut self, at: usize, right: bool) -> Option<usize> {
+		let n = self.chunks.list.len();
 		let i = self.chunks.index_of(at);
-		let r = i.saturating_sub(1)..(i + 2).min(self.chunks.list.len());
-		let span = self.chunks.span(r.clone());
-		let (base, map) = self.chunks.region(r);
-		(base, map, span.end)
+		let (mut lo, mut hi) = (i.saturating_sub(1), (i + 2).min(n));
+		loop {
+			let end = self.chunks.span(lo..hi).end;
+			let (base, map) = self.chunks.region(lo..hi);
+			let ctx = ops::Ctx {
+				src: &self.chunks.src[base..end],
+				map: &map,
+				base,
+				len: self.chunks.src.len(),
+				style: &self.chunks.style,
+				defs: &self.chunks.defs,
+			};
+			let unit = ops::block::Unit::Char;
+			let found = if right {
+				ops::nav::right(&ctx, at - base, unit)
+			} else {
+				ops::nav::left(&ctx, at - base, unit)
+			};
+			if let Some(l) = found {
+				return Some(l + base);
+			}
+			if right && hi < n {
+				hi = (hi + 2).min(n);
+			} else if !right && lo > 0 {
+				lo = lo.saturating_sub(2);
+			} else {
+				return None;
+			}
+		}
 	}
 }
 

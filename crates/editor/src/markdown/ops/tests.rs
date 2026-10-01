@@ -409,6 +409,72 @@ fn navigation_skips_hidden_syntax() {
 	assert_eq!(back.last(), Some(&0));
 }
 
+/// Every caret stop of `src`, walking → from the first, then ← back.
+fn stops(src: &str) -> (Vec<usize>, Vec<usize>) {
+	let m = map(src);
+	let style = Style::default();
+	let ctx = Ctx::whole(src, &m, &style);
+	let walk = |from: usize, step: &dyn Fn(usize) -> Option<usize>| {
+		let mut out = vec![from];
+		let mut at = from;
+		while let Some(next) = step(at).filter(|&n| n != at) {
+			at = next;
+			out.push(at);
+		}
+		out
+	};
+	let right = walk(0, &|at| super::nav::right(&ctx, at, Unit::Char));
+	let last = *right.last().expect("a stop");
+	let left = walk(last, &|at| super::nav::left(&ctx, at, Unit::Char));
+	(right, left)
+}
+
+#[test]
+fn empty_list_items_and_quotes_are_caret_stops() {
+	// `a`, the empty item after `- `, `b`: → and ← both pass through it.
+	let (right, left) = stops("a\n\n- \n\nb");
+	assert_eq!(right, vec![0, 1, 5, 7, 8]);
+	assert_eq!(left, vec![8, 7, 5, 1, 0]);
+	let (right, _) = stops("- a\n- \n- b");
+	assert!(right.contains(&6), "the middle item's stop: {right:?}");
+	let (right, _) = stops("a\n\n> \n\nb");
+	assert!(right.contains(&5), "an empty quote's stop: {right:?}");
+	let (right, _) = stops("- [ ] \n\nb");
+	assert_eq!(right.first(), Some(&0));
+	assert!(right.contains(&6), "an empty task's stop after its box: {right:?}");
+}
+
+#[test]
+fn empty_list_items_edit_like_notion() {
+	let bs = |ctx: &Ctx, sel| block::backspace(ctx, sel, Unit::Char);
+	let del = |ctx: &Ctx, sel| block::delete_forward(ctx, sel, Unit::Char);
+	let split = block::split;
+	// Typing fills the item; after a bare marker, past a space.
+	assert_eq!(run("- a\n- ‸", typing("x")), "- a\n- x‸");
+	assert_eq!(run("- a\n-‸", typing("x")), "- a\n- x‸");
+	assert_eq!(run(">‸", typing("x")), "> x‸");
+	// ⏎ or ⌫ in the last item ends the list with an empty block.
+	assert_eq!(run("- a\n- ‸", split), "- a\n\n‸");
+	assert_eq!(run("- a\n- ‸", bs), "- a\n\n‸");
+	assert_eq!(run("- a\n- ‸", del), "- a\n\n‸");
+	assert_eq!(run("> ‸", split), "‸");
+	// With items after it, the item goes (a blank line would only loosen
+	// the list) and the caret lands on the stop before it.
+	assert_eq!(run("- a\n- ‸\n- b", split), "- a‸\n- b");
+	assert_eq!(run("- a\n- ‸\n- b", bs), "- a‸\n- b");
+	// Nested, it outdents.
+	assert_eq!(run("- a\n  - b\n  - ‸", bs), "- a\n  - b\n- ‸");
+	// Text after an empty item does not join across it: the editor selects
+	// the item instead.
+	let (src, sel) = marked("a\n\n- \n\n‸b");
+	let m = map(&src);
+	let style = Style::default();
+	assert!(block::backspace(&Ctx::whole(&src, &m, &style), sel, Unit::Char).is_none());
+	let (src, sel) = marked("a‸\n\n- \n\nb");
+	let m = map(&src);
+	assert!(block::delete_forward(&Ctx::whole(&src, &m, &style), sel, Unit::Char).is_none());
+}
+
 /// The oracle fixtures' sources.
 fn fixtures() -> Vec<(String, String)> {
 	let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../markdown/tests/fixtures");

@@ -43,7 +43,7 @@ use stencil_editor::{
 	context_command,
 };
 use stencil_icons::Icon;
-use stencil_kit::MenuItem;
+use stencil_kit::{MenuHandle, MenuItem};
 use stencil_platform::{DialogId, DialogResult, MessageBox, MessageKind};
 use stencil_textbuf::{ChangeSet, EditKind, Rope, Transaction, encoding};
 use stencil_ui::{Key, KeyPress, NodeId};
@@ -1560,6 +1560,10 @@ impl EditorHost for Kraken {
 				.on_click(run(ContextCommand::FindSelection)),
 		);
 		menus::open_at(self, x, y, items);
+	}
+
+	fn popup(&mut self, _id: u64, x: f32, y: f32, items: Vec<MenuItem<Self>>) -> Option<MenuHandle> {
+		menus::open_at(self, x, y, items)
 	}
 
 	fn keeps(&self, press: &KeyPress) -> bool {

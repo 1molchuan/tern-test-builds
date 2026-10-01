@@ -34,7 +34,7 @@ use std::{fmt::Write as _, path::Path, sync::Arc};
 
 use stencil_color::Rgba8;
 use stencil_image::{Bitmap, Format, Info, svg::Svg};
-use stencil_kit::{Menu, MenuItem, motion::fling::VelocityTracker, toast};
+use stencil_kit::{MenuItem, motion::fling::VelocityTracker, toast};
 use stencil_ui::{
 	Event, EventKind, HasUi, Key, KeyPress, NodeId, PointerButton, PointerType, ScrollPhase, Ui,
 	paint::to_local, ui,
@@ -1477,15 +1477,18 @@ fn zoom_menu<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			with(a, id, |ui, v| v.zoom(ui, z, None));
 		})
 	};
-	let mut menu = Menu::<A>::default()
-		.item(item(String::from("Fit"), fit, Zoom::Fit).sub("⌘0"))
-		.item(item(String::from("100%"), !fit && near(1.0), Zoom::Hundred))
-		.item(item(String::from("Actual pixels"), !fit && near(actual) && !near(1.0), Zoom::Actual))
-		.item(MenuItem::separator());
-	for s in STEPS {
-		menu = menu.item(item(percent(s), !fit && near(s), Zoom::Percent(s * 100.0)));
-	}
-	menu.open(app.ui(), rect.x, rect.y + rect.h + 4.0);
+	let mut items = vec![
+		item(String::from("Fit"), fit, Zoom::Fit).sub("⌘0"),
+		item(String::from("100%"), !fit && near(1.0), Zoom::Hundred),
+		item(String::from("Actual pixels"), !fit && near(actual) && !near(1.0), Zoom::Actual),
+		MenuItem::separator(),
+	];
+	items.extend(
+		STEPS
+			.into_iter()
+			.map(|s| item(percent(s), !fit && near(s), Zoom::Percent(s * 100.0))),
+	);
+	app.popup(id, rect.x, rect.y + rect.h + 4.0, items);
 }
 
 #[cfg(test)]

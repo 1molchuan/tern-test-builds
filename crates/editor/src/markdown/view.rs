@@ -95,11 +95,14 @@ pub fn hooks<A: EditorHost>(
 	}
 }
 
-/// A block kind's name (status summary, block menu).
-pub fn kind_name(ctx: &Ctx, leaf: u32) -> &'static str {
-	let b = ctx.block(leaf);
+/// A leaf's or hollow block's kind name (status summary, block menu).
+pub fn kind_name(ctx: &Ctx, block: u32) -> &'static str {
+	let b = ctx.block(block);
 	let parent = (b.parent != BlockSpan::ROOT).then(|| &ctx.block(b.parent).kind);
 	match &b.kind {
+		BlockKind::ListItem { task: Some(_), .. } => "To-do",
+		BlockKind::ListItem { .. } => "List item",
+		BlockKind::Quote => "Quote",
 		BlockKind::Heading { level: 1, .. } => "Heading 1",
 		BlockKind::Heading { level: 2, .. } => "Heading 2",
 		BlockKind::Heading { level: 3, .. } => "Heading 3",
@@ -336,6 +339,12 @@ impl MarkdownEditor {
 				style: &self.chunks.style,
 				defs: &self.chunks.defs,
 			};
+			// Hollow list items and quotes hold a line for the caret.
+			for &(el, b) in &blocks {
+				if ops::is_hollow(&ctx, b) {
+					ui.add_class(el, "mde-hollow");
+				}
+			}
 			for g in ops::gaps(&ctx) {
 				let el = ui.create(Tag::P);
 				ui.add_class(el, "mde-gap");
@@ -644,13 +653,16 @@ impl MarkdownEditor {
 			defs: &self.chunks.defs,
 		};
 		let Some(leaf) = ctx.leaf_at(local) else {
-			// An empty list item: its element.
-			let item = ops::block::empty_item_at(&ctx, local)?;
-			return dom
-				.blocks
+			// An empty list item or quote: its element (an empty to-do:
+			// after its box).
+			let item = ops::hollow_at(&ctx, local)?;
+			let el = dom.blocks.iter().find(|b| b.1 == item)?.0;
+			let cb = ui
+				.children(el)
 				.iter()
-				.find(|b| b.1 == item)
-				.map(|b| Placed::Element(b.0, false));
+				.copied()
+				.find(|&n| ui.has_class(n, "cb"));
+			return Some(cb.map_or(Placed::Element(el, false), |cb| Placed::Element(cb, true)));
 		};
 		if let Some(p) = empty_cell(ui, &ctx, dom, leaf, local) {
 			return Some(p);
@@ -789,7 +801,8 @@ impl MarkdownEditor {
 		enum Line {
 			/// A leaf block's box.
 			Leaf(gfx::Rect),
-			/// An empty block (document offset).
+			/// An empty block or hollow list item or quote (its stop's
+			/// document offset).
 			Gap(usize),
 		}
 		if self.chunks.list.is_empty() {
@@ -822,10 +835,20 @@ impl MarkdownEditor {
 			let Some(dom) = self.doms.get(&c.key) else {
 				continue;
 			};
+			let ctx = Ctx {
+				src:   &self.chunks.src[c.range()],
+				map:   &dom.map,
+				base:  c.start,
+				len:   self.chunks.src.len(),
+				style: &self.chunks.style,
+				defs:  &self.chunks.defs,
+			};
 			for &(el, b) in &dom.blocks {
 				if dom.map.blocks[b as usize].kind.is_leaf() {
 					let r = ui.rect(el);
 					consider(r, Line::Leaf(r));
+				} else if ops::is_hollow(&ctx, b) {
+					consider(ui.rect(el), Line::Gap(c.start + ops::hollow_stop(&ctx, b)));
 				}
 			}
 			for &(g, el) in &dom.gaps {
@@ -888,6 +911,9 @@ impl MarkdownEditor {
 				style: &self.chunks.style,
 				defs: &self.chunks.defs,
 			};
+			if ops::is_hollow(&ctx, *b) {
+				return Some(c.start + ops::hollow_stop(&ctx, *b));
+			}
 			let leaf = (*b..u32::try_from(map.blocks.len()).ok()?)
 				.find(|&l| map.blocks[l as usize].kind.is_leaf())?;
 			return Some(c.start + ctx.first_stop(leaf));
@@ -1075,12 +1101,7 @@ impl MarkdownEditor {
 			style: &self.chunks.style,
 			defs: &self.chunks.defs,
 		};
-		let local = at - base;
-		let leaf = ctx.leaf_at(local).or_else(|| {
-			ctx.leaves()
-				.find(|&l| map.blocks[l as usize].span.start as usize >= local)
-		})?;
-		let unit = ops::block::unit_of(&ctx, leaf);
+		let unit = ops::block::unit_of(&ctx, ctx.block_at(at - base)?);
 		let s = &map.blocks[unit as usize].span;
 		Some(base + s.start as usize..base + s.end as usize)
 	}

@@ -241,6 +241,15 @@ impl<'a> Ctx<'a> {
 		next.filter(|&l| line_start(self.src, ix(self.block(l).span.start)) <= at)
 	}
 
+	/// The block an action at local `at` acts on: its leaf, else the empty
+	/// list item or quote on its line ([`hollow_at`]), else the next leaf.
+	pub fn block_at(&self, at: usize) -> Option<u32> {
+		self
+			.leaf_at(at)
+			.or_else(|| hollow_at(self, at))
+			.or_else(|| self.leaves().find(|&l| ix(self.block(l).span.start) >= at))
+	}
+
 	/// Whether local offset `at` lies inside some top-level block's span.
 	pub fn inside(&self, at: usize) -> bool {
 		self
@@ -487,6 +496,47 @@ pub fn is_gap(ctx: &Ctx, at: usize) -> bool {
 	prev_blank && next_blank
 }
 
+/// Whether block `b` is hollow: a list item or quote holding no block (`- `,
+/// `- [ ] `, `> `). No leaf gives it a caret stop, so it is a stop of its
+/// own at its marker line's end ([`hollow_stop`]), where typed text becomes
+/// its content.
+pub fn is_hollow(ctx: &Ctx, b: u32) -> bool {
+	matches!(ctx.block(b).kind, BlockKind::ListItem { .. } | BlockKind::Quote)
+		&& ctx.map.blocks.get(ix(b) + 1).is_none_or(|n| n.parent != b)
+}
+
+/// Hollow block `b`'s caret stop (local): the end of its marker line.
+pub fn hollow_stop(ctx: &Ctx, b: u32) -> usize {
+	line_end(ctx.src, ix(ctx.block(b).span.end))
+}
+
+/// The hollow block ([`is_hollow`]) whose marker line holds local `at`.
+pub fn hollow_at(ctx: &Ctx, at: usize) -> Option<u32> {
+	(0..u32::try_from(ctx.map.blocks.len()).expect("blocks fit u32")).find(|&b| {
+		is_hollow(ctx, b)
+			&& line_start(ctx.src, ix(ctx.block(b).span.start)) <= at
+			&& at <= hollow_stop(ctx, b)
+	})
+}
+
+/// The caret stops outside every leaf, in order (local offsets): gaps and
+/// hollow blocks.
+pub fn empty_stops(ctx: &Ctx) -> Vec<usize> {
+	let mut out = gaps(ctx);
+	out.extend(
+		(0..u32::try_from(ctx.map.blocks.len()).expect("blocks fit u32"))
+			.filter(|&b| is_hollow(ctx, b))
+			.map(|b| hollow_stop(ctx, b)),
+	);
+	out.sort_unstable();
+	out
+}
+
+/// Whether local `at` is a caret stop outside every leaf ([`empty_stops`]).
+pub fn is_empty_stop(ctx: &Ctx, at: usize) -> bool {
+	is_gap(ctx, at) || hollow_at(ctx, at).is_some_and(|b| hollow_stop(ctx, b) == at)
+}
+
 /// The gaps of the region, in order (local offsets).
 pub fn gaps(ctx: &Ctx) -> Vec<usize> {
 	let mut out = Vec::new();
@@ -642,6 +692,15 @@ pub fn replace(
 	// whitespace at a run's end goes through the model, which keeps it
 	// outside the construct ending there.
 	let edge_space = text.starts_with(char::is_whitespace) && at_run_end(ctx, a);
+	if a == b
+		&& l1.is_none()
+		&& !text.starts_with(char::is_whitespace)
+		&& !ctx.src[..a].ends_with([' ', '\t'])
+		&& hollow_at(ctx, a).is_some_and(|h| hollow_stop(ctx, h) == a)
+	{
+		// A bare marker (`-`, `>`): its content starts after a space.
+		return Some((vec![(a..a, format!(" {text}"))], a + 1 + text.len()));
+	}
 	if a == b && (l1.is_none() || (pending.is_empty() && !edge_space && in_text(ctx, a))) {
 		return Some((vec![(a..a, text.to_string())], a + text.len()));
 	}

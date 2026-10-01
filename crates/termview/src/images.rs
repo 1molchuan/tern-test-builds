@@ -64,16 +64,18 @@ impl Uploads {
 			{
 				continue;
 			}
-			let key = match kept
-				.iter()
-				.chain(&self.0)
-				.find(|u: &&Upload| u.image == view.image_internal_id && Arc::ptr_eq(&u.pixels, &view.pixels))
-			{
+			let key = match kept.iter().chain(&self.0).find(|u: &&Upload| {
+				u.image == view.image_internal_id && Arc::ptr_eq(&u.pixels, &view.pixels)
+			}) {
 				Some(upload) => upload.key,
 				None => upload(ui, view),
 			};
 			if !kept.iter().any(|u: &Upload| u.key == key) {
-				kept.push(Upload { image: view.image_internal_id, pixels: Arc::clone(&view.pixels), key });
+				kept.push(Upload {
+					image: view.image_internal_id,
+					pixels: Arc::clone(&view.pixels),
+					key,
+				});
 			}
 			pictures.push(picture(view, key, cell, m, tops));
 		}
@@ -106,7 +108,13 @@ fn upload<A: 'static>(ui: &mut Ui<A>, view: &PlacementView) -> ImageKey {
 
 /// Where `view` paints: its kitty geometry in screen pixels scaled to the
 /// measured cell, its rows placed by the rows' tops.
-fn picture(view: &PlacementView, key: ImageKey, cell: CellSize, m: Metrics, tops: &[f32]) -> Picture {
+fn picture(
+	view: &PlacementView,
+	key: ImageKey,
+	cell: CellSize,
+	m: Metrics,
+	tops: &[f32],
+) -> Picture {
 	#[expect(clippy::cast_precision_loss, reason = "cell sizes are small pixel counts")]
 	let (sx, sy) = (m.w / cell.width.max(1) as f32, m.h / cell.height.max(1) as f32);
 	let [left, top, right, bottom] = view.dest_rect(cell);

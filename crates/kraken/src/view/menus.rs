@@ -43,17 +43,26 @@ impl Menus {
 }
 
 /// Opens `items` with the top-left corner at viewport (`x`, `y`), shifted
-/// to stay on screen; replaces any open menu.
-pub fn open_at(app: &mut Kraken, x: f32, y: f32, items: Vec<MenuItem<Kraken>>) {
+/// to stay on screen; replaces any open menu. `None` without items.
+pub fn open_at(
+	app: &mut Kraken,
+	x: f32,
+	y: f32,
+	items: Vec<MenuItem<Kraken>>,
+) -> Option<MenuHandle> {
 	close(app);
 	if items.is_empty() {
-		return;
+		return None;
 	}
 	let menu = items.into_iter().fold(Menu::default(), Menu::item);
 	let handle = menu
 		.on_close(|app: &mut Kraken| {
-			app.menus.open = None;
-			app.menus.anchor = None;
+			// An item may have opened the next menu (a submenu) before this
+			// one closed: that one stays tracked.
+			if app.menus.open.is_some_and(|m| !m.is_open(&app.ui)) {
+				app.menus.open = None;
+				app.menus.anchor = None;
+			}
 		})
 		.open(&mut app.ui, x, y);
 	let r = app.ui.rect(handle.root);
@@ -69,6 +78,7 @@ pub fn open_at(app: &mut Kraken, x: f32, y: f32, items: Vec<MenuItem<Kraken>>) {
 	app.ui
 		.set_style_prop(handle.root, "top", &format!("{top}px"));
 	app.menus.open = Some(handle);
+	Some(handle)
 }
 
 /// Opens `items` under `anchor`, left-aligned with it; a click on `anchor`
@@ -78,8 +88,7 @@ pub fn open_below(app: &mut Kraken, anchor: NodeId, items: Vec<MenuItem<Kraken>>
 		return;
 	}
 	let r = app.ui.rect(anchor);
-	open_at(app, r.x, r.y + r.h + 6.0, items);
-	if app.menus.open.is_some() {
+	if open_at(app, r.x, r.y + r.h + 6.0, items).is_some() {
 		app.menus.anchor = Some(anchor);
 	}
 }

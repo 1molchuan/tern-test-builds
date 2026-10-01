@@ -136,7 +136,15 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	let snap = |v: f32| (v * scale).round() / scale;
 	let para = ParagraphStyle { white_space: WhiteSpace::Pre, ..ParagraphStyle::default() };
 	let Frame {
-		rows, tops: frame_tops, palette, bold_bright, blink_off, corrector, hit, pictures, ..
+		rows,
+		tops: frame_tops,
+		palette,
+		bold_bright,
+		blink_off,
+		corrector,
+		hit,
+		pictures,
+		..
 	} = frame;
 	draw_pictures(cx, pictures.iter().filter(|p| p.below), (ox, oy));
 	let hit = *hit;

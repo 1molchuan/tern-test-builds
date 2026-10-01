@@ -335,10 +335,14 @@ impl Parsed {
 		// usvg writes the root in user units from the origin: the backdrop
 		// goes first inside it.
 		let size = self.tree.size();
-		if let Some(at) = svg.find("<svg").and_then(|s| svg[s..].find('>').map(|e| s + e + 1)) {
+		if let Some(at) = svg
+			.find("<svg")
+			.and_then(|s| svg[s..].find('>').map(|e| s + e + 1))
+		{
 			let Rgba8([r, g, b, a]) = background;
 			let rect = format!(
-				"<rect width=\"{}\" height=\"{}\" fill=\"#{r:02x}{g:02x}{b:02x}\" fill-opacity=\"{}\"/>",
+				"<rect width=\"{}\" height=\"{}\" fill=\"#{r:02x}{g:02x}{b:02x}\" \
+				 fill-opacity=\"{}\"/>",
 				size.width(),
 				size.height(),
 				f32::from(a) / 255.0

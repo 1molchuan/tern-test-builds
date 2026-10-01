@@ -27,6 +27,7 @@ use stencil_editor::{
 	Bar, DocMut, Document, EditorHost, EditorMut, Failure, FailureKind, FileAction, FileMeta, Kind,
 	Load, MenuContext, Mode, OpenTarget, SaveFailed, SaveRequest, Status, Waker,
 };
+use stencil_kit::{MenuHandle, MenuItem};
 use stencil_textbuf::{Rope, Transaction};
 use stencil_ui::{KeyPress, Modifiers};
 use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind, SaveDialog};
@@ -2712,6 +2713,10 @@ impl EditorHost for Tern {
 			return;
 		}
 		menu(self, id, x, y, &at);
+	}
+
+	fn popup(&mut self, _id: u64, x: f32, y: f32, items: Vec<MenuItem<Self>>) -> Option<MenuHandle> {
+		Some(super::menus::open_at(self, x, y, items))
 	}
 
 	fn history(&mut self, id: u64, forward: bool) -> bool {

@@ -83,8 +83,7 @@ fn stretch_of(over: f32, dim: f32) -> f32 {
 /// ([`Document::rubber_band`]), the user may scroll it there and it has
 /// something to scroll.
 fn bounces(doc: &Document, node: NodeId, axis: usize) -> bool {
-	doc.rubber_band
-		&& scroll::scroller(doc, node).is_some_and(|s| s.user[axis] && s.max[axis] > 0.0)
+	doc.rubber_band && scroll::scroller(doc, node).is_some_and(|s| s.user[axis] && s.max[axis] > 0.0)
 }
 
 /// Sets `node`'s overscroll, repainting it when it changed.

@@ -564,8 +564,7 @@ mod tests {
 	#[test]
 	fn windows_altgr_types_while_linux_ctrl_alt_is_encoded() {
 		let ctrl_alt = mods(false, false, true, true);
-		let on =
-			|keyboard, key: Key| press(keyboard, &key, ctrl_alt, false, OptionAsAlt::Off, false);
+		let on = |keyboard, key: Key| press(keyboard, &key, ctrl_alt, false, OptionAsAlt::Off, false);
 		// German AltGr+Q types `@`; the key reads as its own `q`.
 		assert_eq!(on(Keyboard::Windows, Key::Char('q')), Press::Text);
 		assert_eq!(on(Keyboard::Windows, Key::Char('@')), Press::Text);
