@@ -13,18 +13,21 @@
 //!   missing (not sent, or evicted) or does not decode shows a calm placeholder
 //!   card instead: `div.sf-img.missing > div.sf-img-card > (image icon + alt)`.
 //!   DOM when shown: `div.sf-img > div.sf-img-frame[role=img]`. The upload is
-//!   released in [`unmount`] or when the blob changes. A blob arriving after
-//!   its image drew shows on the node's next change. `builtin` names an image
-//!   Tern ships ([`BUILTIN_IMAGES`]), drawn instead of any blob. A click on a
-//!   drawn blob image (`.sf-zoom`, a zoom-in cursor) zooms it (§11.2 `zoom`:
-//!   [`crate::Output::Zoom`]) unless the node has a click action of its own.
+//!   shared by blob id within the view; [`unmount`] returns it to a bounded
+//!   idle cache so scrolling an image away and back does not decode it again. A
+//!   blob arriving after its image drew shows on the node's next change.
+//!   `builtin` names an image Tern ships ([`BUILTIN_IMAGES`]), drawn instead of
+//!   any blob. A click on a drawn blob image (`.sf-zoom`, a zoom-in cursor)
+//!   zooms it (§11.2 `zoom`: [`crate::Output::Zoom`]) unless the node has a
+//!   click action of its own.
 
-use std::rc::Rc;
+use std::{collections::VecDeque, rc::Rc};
 
+use rustc_hash::FxHashMap;
 use stencil_icons::Icon;
 use stencil_image::{Format, Limits};
 use stencil_kit::MarkdownHandle;
-use stencil_term::{Kind, Node};
+use stencil_term::{Kind, Node, Surfaces};
 use stencil_ui::{
 	EventKind, HasUi, ImageKey, NodeId, PaintCx, Tag, Ui,
 	gfx::{self, ImageData, ImageFormat},
@@ -33,7 +36,7 @@ use stencil_ui::{
 use crate::{
 	kinds::{chips, md},
 	props::{Extent, Props},
-	view::{Cx, Mounted, Pass},
+	view::{Cx, Mounted, Pass, State},
 };
 
 /// The longest image side decoded, in px.
@@ -159,6 +162,106 @@ struct ImageState {
 	vector: bool,
 }
 
+/// Most decoded bytes retained after their last mounted image leaves.
+const IDLE_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+/// Bound the bookkeeping for very small images too.
+const IDLE_IMAGES: usize = 256;
+
+/// One shared raster upload. Active images are never evicted.
+struct CachedImage {
+	key:    ImageKey,
+	pixels: (u32, u32),
+	bytes:  usize,
+	users:  usize,
+}
+
+/// Raster uploads owned by one view, with a bounded least-recently-used
+/// idle queue. Keys cannot cross UI documents. Blob ids are content hashes;
+/// callers still check the blob store before reusing a cached upload.
+#[derive(Default)]
+pub(crate) struct ImageCache {
+	entries:    FxHashMap<String, CachedImage>,
+	idle:       VecDeque<String>,
+	idle_bytes: usize,
+}
+
+impl ImageCache {
+	/// Acquires one mounted image's reference, decoding only on a miss.
+	fn acquire<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		id: &str,
+		bytes: &[u8],
+	) -> Option<(ImageKey, (u32, u32))> {
+		if let Some(image) = self.entries.get_mut(id) {
+			if image.users == 0 {
+				self.idle.retain(|old| old != id);
+				self.idle_bytes -= image.bytes;
+			}
+			image.users += 1;
+			return Some((image.key, image.pixels));
+		}
+		let (width, height, bytes) = decode(bytes)?;
+		let len = bytes.len();
+		let key = ui.add_image(ImageData { width, height, format: ImageFormat::Rgba8Premul, bytes });
+		let pixels = (width, height);
+		self
+			.entries
+			.insert(id.to_owned(), CachedImage { key, pixels, bytes: len, users: 1 });
+		Some((key, pixels))
+	}
+
+	/// Returns a mounted reference; keep recent unused uploads for remounts.
+	fn release<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str) {
+		let Some(image) = self.entries.get_mut(id) else {
+			return;
+		};
+		image.users -= 1;
+		if image.users == 0 {
+			self.idle_bytes += image.bytes;
+			self.idle.push_back(id.to_owned());
+			self.trim(ui, IDLE_IMAGE_BYTES);
+		}
+	}
+
+	/// Evicts only unused uploads, oldest first.
+	fn trim<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: usize) {
+		while self.idle_bytes > bytes || self.idle.len() > IDLE_IMAGES {
+			let Some(id) = self.idle.pop_front() else {
+				break;
+			};
+			if let Some(image) = self.entries.remove(&id) {
+				self.idle_bytes -= image.bytes;
+				ui.remove_image(image.key);
+			}
+		}
+	}
+
+	/// The blob store may evict data independently of the viewport. Do not
+	/// retain its idle upload; mounted images keep their current pixels.
+	pub(crate) fn prune<A: 'static>(&mut self, ui: &mut Ui<A>, surfaces: &Surfaces) {
+		self.idle.retain(|id| {
+			if surfaces.blob(id).is_some() {
+				return true;
+			}
+			if let Some(image) = self.entries.remove(id) {
+				self.idle_bytes -= image.bytes;
+				ui.remove_image(image.key);
+			}
+			false
+		});
+	}
+
+	/// Releases active and idle uploads when their whole view is removed.
+	pub(crate) fn clear<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		for (_, image) in self.entries.drain() {
+			ui.remove_image(image.key);
+		}
+		self.idle.clear();
+		self.idle_bytes = 0;
+	}
+}
+
 /// Why an image shows its placeholder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Missing {
@@ -172,9 +275,10 @@ enum Missing {
 fn decode(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 	let format = Format::sniff(bytes)?;
 	let limits = Limits { side: MAX_SIDE, pixels: u64::from(MAX_SIDE) * u64::from(MAX_SIDE) };
-	let bitmap = stencil_image::decode(format, bytes, limits).ok()?;
-	let pixels: Vec<_> = bitmap.pixels.iter().map(|px| px.premultiply()).collect();
-	Some((bitmap.width, bitmap.height, bytemuck::cast_slice(&pixels).to_vec()))
+	let bitmap = stencil_image::decode(format, bytes, limits)
+		.ok()?
+		.premultiply();
+	Some((bitmap.width, bitmap.height, bytemuck::allocation::cast_vec(bitmap.pixels)))
 }
 
 /// The natural CSS size of an image: `w`/`h` when given (one of them
@@ -223,8 +327,10 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	// A missing image retries on every change: its blob may have arrived.
 	if blob_changed || (s.key.is_none() && !s.vector) {
-		if let Some(key) = s.key.take() {
-			ui.remove_image(key);
+		if s.key.take().is_some()
+			&& let Some(old) = &s.shown
+		{
+			cx.st.images.release(ui, &old.blob);
 		}
 		s.vector = false;
 		ui.clear_children(el);
@@ -248,16 +354,11 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				},
 			},
 			(None, None) => Some(Missing::Absent),
-			(None, Some(blob)) => match decode(blob.bytes()) {
+			(None, Some(blob)) => match cx.st.images.acquire(ui, &shown.blob, blob.bytes()) {
 				None => Some(Missing::Undecodable),
-				Some((width, height, bytes)) => {
-					s.key = Some(ui.add_image(ImageData {
-						width,
-						height,
-						format: ImageFormat::Rgba8Premul,
-						bytes,
-					}));
-					s.pixels = (width, height);
+				Some((key, pixels)) => {
+					s.key = Some(key);
+					s.pixels = pixels;
 					None
 				},
 			},
@@ -582,16 +683,64 @@ fn placeholder<A: 'static>(ui: &mut Ui<A>, el: NodeId, alt: &str, why: Missing) 
 	ui.set_attr(card, "aria-label", format!("{label} (image unavailable)"));
 }
 
-/// Releases the image upload.
-pub fn unmount<A: 'static>(ui: &mut Ui<A>, m: &Mounted) {
-	if let Some(key) = m.get::<ImageState>().and_then(|s| s.key) {
-		ui.remove_image(key);
+/// Returns the image's upload reference to the view's idle cache.
+pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
+	if let Some(s) = m.get::<ImageState>()
+		&& s.key.is_some()
+		&& let Some(shown) = &s.shown
+	{
+		st.images.release(ui, &shown.blob);
 	}
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn raster_cache_keeps_shared_images_alive_and_evicts_only_idle_uploads() {
+		let mut png = Vec::new();
+		stencil_image::encode_png(1, 1, &[stencil_ui::color::Rgba8::new(120, 80, 40, 128)], &mut png)
+			.expect("PNG");
+		let decoded = decode(&png).expect("decode");
+		assert_eq!((decoded.0, decoded.1), (1, 1));
+		assert_eq!(decoded.2, [60, 40, 20, 128], "in-place conversion keeps premultiplied alpha");
+
+		let mut ui = Ui::<()>::new();
+		let mut cache = ImageCache::default();
+		let first = cache.acquire(&mut ui, "first", &png).expect("first upload");
+		assert_eq!(cache.acquire(&mut ui, "first", &png), Some(first));
+		cache.release(&mut ui, "first");
+		cache.trim(&mut ui, 0);
+		assert_eq!(
+			cache.acquire(&mut ui, "first", &png),
+			Some(first),
+			"removing one occurrence never invalidates another mounted image"
+		);
+		cache.release(&mut ui, "first");
+		cache.release(&mut ui, "first");
+		assert_eq!(
+			cache.acquire(&mut ui, "first", &png),
+			Some(first),
+			"scrolling away and back reuses the upload"
+		);
+		cache.release(&mut ui, "first");
+		cache.trim(&mut ui, 0);
+		let next = cache
+			.acquire(&mut ui, "first", &png)
+			.expect("evicted image decodes again");
+		assert_ne!(next.0, first.0);
+		cache.release(&mut ui, "first");
+		cache.prune(&mut ui, &Surfaces::default());
+		assert_ne!(
+			cache
+				.acquire(&mut ui, "first", &png)
+				.expect("source eviction clears idle upload")
+				.0,
+			next.0
+		);
+		cache.clear(&mut ui);
+	}
 
 	#[test]
 	fn math_sources_pick_delimiters_by_display() {

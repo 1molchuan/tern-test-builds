@@ -390,94 +390,96 @@ struct Caption {
 /// Everything the view keeps between syncs, shared with its handlers.
 pub struct State {
 	/// The surface's wire id (`sf` of events).
-	pub sf:        String,
+	pub sf:            String,
 	/// `.sf-main`, `.sf-dock`, `.sf-layer`.
-	pub regions:   [NodeId; 3],
+	pub regions:       [NodeId; 3],
 	/// The folded composer's caption deco, while it is drawn.
-	caption:       Option<Caption>,
+	caption:           Option<Caption>,
 	/// omp's mark leading the composer bar ([`sync_brand`]), while drawn.
-	brand:         Option<NodeId>,
+	brand:             Option<NodeId>,
 	/// The composer is folded ([`Env::focused`] was false last sync).
-	folded:        bool,
+	folded:            bool,
 	/// The composer's text rows' heights when last measured open (px), to
 	/// unfold back to.
-	fold_h:        FxHashMap<NodeId, f32>,
+	fold_h:            FxHashMap<NodeId, f32>,
 	/// When the unfold under way lands (document ms): its caps come off at
 	/// the first sync or timer after it.
-	unfold_end:    Option<f64>,
+	unfold_end:        Option<f64>,
 	/// Drawn nodes by id.
-	pub nodes:     FxHashMap<String, Mounted>,
+	pub nodes:         FxHashMap<String, Mounted>,
+	/// Shared raster uploads, retained briefly while blocks are virtualized.
+	pub(crate) images: kinds::media::ImageCache,
 	/// Queued output.
-	pub out:       Vec<Output>,
+	pub out:           Vec<Output>,
 	/// DOM changed outside a sync (local toggles); the next sync reports it.
-	pub dirty:     bool,
+	pub dirty:         bool,
 	/// Local collapse state by `key` (or id): survives rebuilds with new ids.
-	pub collapsed: FxHashMap<String, bool>,
+	pub collapsed:     FxHashMap<String, bool>,
 	/// Local Native/Raw choice of `block`s by `key` (or id): true shows the
 	/// raw output.
-	pub raw:       FxHashMap<String, bool>,
+	pub raw:           FxHashMap<String, bool>,
 	/// Mounted `elapsed` timers: element and clock.
-	pub timers:    FxHashMap<String, (NodeId, Timer)>,
+	pub timers:        FxHashMap<String, (NodeId, Timer)>,
 	/// Mounted `rate` values: element, easing and unit.
-	pub rates:     FxHashMap<String, (NodeId, Rate, String)>,
+	pub rates:         FxHashMap<String, (NodeId, Rate, String)>,
 	/// Nodes whose fit must run next sync (local changes).
-	pub refit:     Vec<String>,
+	pub refit:         Vec<String>,
 	/// Pointer actions waiting for the document.
-	acts:          Vec<Act>,
+	acts:              Vec<Act>,
 	/// `actions` of nodes that have them.
-	actions:       FxHashMap<String, Actions>,
+	actions:           FxHashMap<String, Actions>,
 	/// Fits due in this pass, children before parents.
-	fits:          Vec<String>,
+	fits:              Vec<String>,
 	/// Nodes whose fit follows width, viewport or every pass.
-	fitters:       FxHashMap<String, FitWhen>,
+	fitters:           FxHashMap<String, FitWhen>,
 	/// Region widths at the last fit.
-	widths:        [f32; 3],
+	widths:            [f32; 3],
 	/// The host viewport at the last sync.
-	viewport:      Option<(f32, f32)>,
+	viewport:          Option<(f32, f32)>,
 	/// `main`: spacers above and below the mounted window.
-	pads:          [NodeId; 2],
+	pads:              [NodeId; 2],
 	/// `main`: measured block extents, including margins and the following gap.
-	heights:       FxHashMap<String, f32>,
+	heights:           FxHashMap<String, f32>,
 	/// `main`: resolved row gap and content top, in px.
-	spacing:       (f32, f32),
+	spacing:           (f32, f32),
 	/// `main`: the work fold's heads by their run's first block
 	/// ([`crate::fold`]).
-	pub folds:     FxHashMap<String, fold::Head>,
+	pub folds:         FxHashMap<String, fold::Head>,
 	/// Last `reveal` serial handled.
-	reveal:        u64,
+	reveal:            u64,
 	/// A screen surface's last `reveal`, kept in view while blocks above
 	/// it settle to their heights (see [`repin`]): the node, where it
 	/// lands, and `main`'s scroll after the last pin (`None`: not yet).
-	pin:           Option<(String, ScrollBlock, Option<[f32; 2]>)>,
+	pin:               Option<(String, ScrollBlock, Option<[f32; 2]>)>,
 	/// Focused node drawn.
-	pub focus:     Option<String>,
+	pub focus:         Option<String>,
 	/// [`Env::native_editing`] at the last sync.
-	pub native_edit: bool,
+	pub native_edit:   bool,
 	/// Node shown as the find hit.
-	hit:           Option<String>,
+	hit:               Option<String>,
 	/// Font and cell (1/100 px) the DOM was drawn with.
-	look:          (u32, u32, u32),
+	look:              (u32, u32, u32),
 	/// Program palette applied to the regions: on, palette version, dark
 	/// variant (`None`: not applied).
-	palette:       Option<(u64, bool)>,
+	palette:           Option<(u64, bool)>,
 	/// Whether the next pass re-renders every node (look changed).
-	force:         bool,
+	force:             bool,
 	/// [`Env::split_diffs`] the DOM was drawn with.
-	split_diffs:   bool,
+	split_diffs:       bool,
 	/// [`Env::fold_work`] the DOM was drawn with.
-	fold_work:     bool,
+	fold_work:         bool,
 	/// [`Env::markdown_composer`] the DOM was drawn with.
-	markdown:      bool,
+	markdown:          bool,
 	/// [`Env::chat`] the DOM was drawn with.
-	chat:          Chat,
+	chat:              Chat,
 	/// The line height (px) for estimates.
-	pub line:      f32,
+	pub line:          f32,
 	/// The regions' zoom ([`Env::zoom`]). Measured lengths are window px; a
 	/// length written into a region's styles is divided by it ([`Self::css`]),
 	/// and the sheets' px constants mirrored in code are multiplied by it.
-	pub zoom:      f32,
+	pub zoom:          f32,
 	/// The prompts [`View::marks`] last reported.
-	prompts:       Vec<Prompt>,
+	prompts:           Vec<Prompt>,
 }
 
 impl State {
@@ -722,6 +724,7 @@ impl View {
 			fold_h: FxHashMap::default(),
 			unfold_end: None,
 			nodes: FxHashMap::default(),
+			images: kinds::media::ImageCache::default(),
 			out: Vec::new(),
 			dirty: false,
 			collapsed: FxHashMap::default(),
@@ -905,6 +908,7 @@ impl View {
 		changed |= refocus(&mut cx);
 		reveal(&mut cx);
 		changed |= fit_pass(&mut cx, viewport_moved);
+		cx.st.images.prune(cx.ui, env.surfaces);
 		repin(&mut cx);
 		changed
 	}
@@ -1142,7 +1146,8 @@ impl View {
 
 	/// Removes the regions and their handlers.
 	pub fn unmount<A: 'static>(self, ui: &mut Ui<A>) {
-		let st = self.st.borrow();
+		let mut st = self.st.borrow_mut();
+		st.images.clear(ui);
 		for &el in &st.regions {
 			ui.remove(el);
 		}
@@ -1891,7 +1896,7 @@ fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str) {
 	for kid in &m.kids {
 		drop_node(ui, st, kid);
 	}
-	kinds::unmount(ui, &m);
+	kinds::unmount(ui, st, &m);
 	st.timers.remove(id);
 	if m.kind == Kind::Agent {
 		st.timers.remove(&kinds::work::sub_timer(id));

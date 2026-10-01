@@ -153,9 +153,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 }
 
 /// Releases what dropping `m`'s element does not (images, toasts).
-pub fn unmount<A: 'static>(ui: &mut Ui<A>, m: &Mounted) {
+pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut crate::view::State, m: &Mounted) {
 	match m.kind {
-		Kind::Image => media::unmount(ui, m),
+		Kind::Image => media::unmount(ui, st, m),
 		Kind::Toast => chrome::unmount(ui, m),
 		_ => {},
 	}

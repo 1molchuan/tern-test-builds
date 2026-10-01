@@ -333,6 +333,72 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 }
 
 #[test]
+fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
+	use base64::Engine as _;
+	use sha2::{Digest as _, Sha256};
+
+	let png = |w, h| {
+		let mut bytes = Vec::new();
+		stencil_image::encode_png(
+			w,
+			h,
+			&vec![stencil_ui::color::Rgba8::new(80, 120, 160, 255); (w * h) as usize],
+			&mut bytes,
+		)
+		.expect("PNG");
+		let id = format!("{:x}", Sha256::digest(&bytes));
+		let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+		let wire = format!("\x1b_tsp;b;id={id};mime=image/png;{data}\x1b\\").into_bytes();
+		(id, wire)
+	};
+	let mut pane = Pane::new();
+	let (wide, wide_wire) = png(2, 1);
+	let (tall, tall_wire) = png(1, 2);
+	let mut blocks = vec![json!({"id": "image", "k": "image", "p": {"blob": wide, "w": 80}})];
+	blocks.extend((0..128).map(
+		|i| json!({"id": format!("padding{i}"), "k": "text", "p": {"text": format!("padding {i}")}}),
+	));
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	pane.sync(None);
+	let image = pane.el("image").expect("placeholder drawn");
+	assert!(pane.app.ui.has_class(image, "missing"));
+
+	pane.screen.feed(&wide_wire);
+	pane.frame(json!([["set", "image", {"alt": "arrived"}]]));
+	pane.sync(None);
+	assert!(!pane.app.ui.has_class(image, "missing"));
+	let frame = pane.app.ui.children(image)[0];
+	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([80.0, 40.0]));
+
+	let height = pane.view.height(&mut pane.app.ui);
+	pane.sync(Some((height - 100.0, height)));
+	assert!(pane.el("image").is_none(), "the image leaves the mounted window");
+	pane.screen.feed(&tall_wire);
+	pane.frame(json!([["set", "image", {"blob": tall, "alt": "replacement"}]]));
+	pane.sync(Some((0.0, 300.0)));
+	let image = pane.el("image").expect("image remounted");
+	let frame = pane.app.ui.children(image)[0];
+	assert!(!pane.app.ui.has_class(image, "missing"));
+	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([80.0, 160.0]));
+
+	// A reused upload does not freeze sizing or font-dependent max-height.
+	pane.frame(json!([["set", "image", {"w": 40, "max": {"h": "2lines"}}]]));
+	pane.cell = (9.0, 22.0);
+	pane.sync(Some((0.0, 300.0)));
+	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([40.0, 80.0]));
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.node(frame)
+			.style
+			.computed
+			.px(Property::MaxHeight, 0.0),
+		44.0
+	);
+}
+
+#[test]
 fn a_long_main_mounts_only_the_blocks_near_the_viewport() {
 	let mut pane = Pane::new();
 	let blocks: Vec<Value> = (0..400)
@@ -1237,6 +1303,29 @@ fn clicks_resolve_actions_against_the_document() {
 }
 
 #[test]
+fn a_cmd_click_on_a_markdown_link_opens_it() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "m", "k": "md", "p": {"text": "see [Google](https://google.com) now"}},
+	]}]]));
+	pane.sync(None);
+	let a = pane.app.ui.query_all("a[href]").expect("selector");
+	let [a] = a[..] else {
+		panic!("one link: {a:?}")
+	};
+	pane.click(a);
+	pane.sync(None);
+	assert_eq!(pane.view.take(), [], "a plain click opens nothing");
+	let cmd = Modifiers { meta: true, ..Modifiers::default() };
+	pane.click_with(a, cmd);
+	pane.sync(None);
+	assert_eq!(pane.view.take(), [Output::Open {
+		target: "https://google.com".into(),
+		mods:   cmd,
+	}]);
+}
+
+#[test]
 fn a_cmd_click_on_a_link_opens_it_over_its_item_or_click_action() {
 	let link = |url: &str| json!([{"t": "here", "href": url}, {"t": " and more"}]);
 	let mut pane = Pane::new();
@@ -1268,26 +1357,3 @@ fn a_cmd_click_on_a_link_opens_it_over_its_item_or_click_action() {
 		json!({"ev": "action", "id": "y", "act": "rerun", "sf": "s1"})
 	)]);
 }
-#[test]
-fn a_cmd_click_on_a_markdown_link_opens_it() {
-	let mut pane = Pane::new();
-	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
-		{"id": "m", "k": "md", "p": {"text": "see [Google](https://google.com) now"}},
-	]}]]));
-	pane.sync(None);
-	let a = pane.app.ui.query_all("a[href]").expect("selector");
-	let [a] = a[..] else {
-		panic!("one link: {a:?}")
-	};
-	pane.click(a);
-	pane.sync(None);
-	assert_eq!(pane.view.take(), [], "a plain click opens nothing");
-	let cmd = Modifiers { meta: true, ..Modifiers::default() };
-	pane.click_with(a, cmd);
-	pane.sync(None);
-	assert_eq!(pane.view.take(), [Output::Open {
-		target: "https://google.com".into(),
-		mods:   cmd,
-	}]);
-}
-
