@@ -3,14 +3,15 @@
 //
 //   just tern-vt-bench [--size MiB] [--runs N] [--warmup N] [--corpus a,b] [--parser]
 //                      [--cols C] [--rows R] [--scrollback N] [--tern-bin PATH]
-//                      [--save NAME] [--base NAME]
+//                      [--fresh] [--save NAME] [--base NAME]
 //
 // Defaults: 32 MiB, 5 runs, 2 warmups, 120x80, 200000 scrollback rows. Both binaries
 // read 64 KiB chunks. Ghostty rounds retention to whole pages; Tern evicts exact rows
 // and clamps retention to at least the viewport height. Parser semantics differ, so
 // parser results are diagnostic only and have no cross-engine ratio.
 // GHOSTTY_SRC defaults to /work/ghostty. Missing tools are built there. Existing corpora
-// are never regenerated; a size mismatch is an error. Never run two benchmarks at once.
+// are regenerated only with explicit --fresh; otherwise a size mismatch is an error.
+// Keep --fresh out of revision comparisons. Never run two benchmarks at once.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -41,6 +42,7 @@ const flags: Record<string, true> = {
 };
 const options = new Map<string, string>();
 let parser = false;
+let fresh = false;
 const args = process.argv.slice(2);
 for (let i = 0; i < args.length; i++) {
    const flag = args[i];
@@ -48,7 +50,10 @@ for (let i = 0; i < args.length; i++) {
       parser = true;
       continue;
    }
-   if (flag === '--fresh') throw new Error('--fresh is no longer supported: cached corpora must remain unchanged');
+   if (flag === '--fresh') {
+      fresh = true;
+      continue;
+   }
    if (!Object.hasOwn(flags, flag)) throw new Error(`unknown option ${flag}`);
    const value = args[++i];
    if (!value || value.startsWith('--')) throw new Error(`${flag}: missing value`);
@@ -117,10 +122,14 @@ function checkSize(path: string) {
    if (actual !== bytes) throw new Error(`${path}: expected ${bytes} bytes, found ${actual}; refusing to regenerate or benchmark`);
 }
 // Check all existing inputs before building, generating or timing anything.
-for (const name in paths) if (existsSync(paths[name])) checkSize(paths[name]);
+let missingCorpus = false;
+for (const name in paths) {
+   if (!existsSync(paths[name])) missingCorpus = true;
+   else if (!fresh) checkSize(paths[name]);
+}
 if (!existsSync(BENCH.tern)) throw new Error(`no ${BENCH.tern}: build with \`just tern-vt-bench\` or supply --tern-bin`);
 mkdirSync(join(OUT, 'corpus'), { recursive: true });
-if (!existsSync(BENCH.ghostty) || (Object.values(paths).some(path => !existsSync(path)) && !existsSync(GEN))) {
+if (!existsSync(BENCH.ghostty) || ((fresh || missingCorpus) && !existsSync(GEN))) {
    console.error(`building Ghostty's bench tools in ${GHOSTTY}…`);
    await $`zig build -Demit-bench -Doptimize=ReleaseFast -Demit-macos-app=false -Dxcframework-target=native`.cwd(GHOSTTY);
 }
@@ -132,7 +141,7 @@ async function sha256(path: string) {
 const corpora: Record<string, Corpus> = {};
 for (const name of names) {
    const path = paths[name];
-   if (!existsSync(path)) {
+   if (fresh || !existsSync(path)) {
       console.error(`generating ${name} (${size} MiB)…`);
       await $`sh -c ${`${CORPORA[name]} | head -c ${bytes} > ${quote(path)}`}`;
    }
