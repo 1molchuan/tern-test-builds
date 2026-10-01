@@ -269,7 +269,7 @@ unchanged terminal geometry and hidden-line labels do not rewrite styles or rebu
 
 | Kind | Props | Tern renders |
 | --- | --- | --- |
-| `spinner` | `style` (`dots`/`braille`/`starburst`/`orbit`), `label` (spans), `tone` | A native activity indicator. Replaces `Loader` frames and the `THINKING_DOTS_FRAMES` starburst; the working row's (`omp.working`) `starburst` draws the Stencil mark's Cascade loop instead, a brand-colour wave running down the mark (`company/brand/thinking.html`). |
+| `spinner` | `style` (`dots`/`braille`/`starburst`/`orbit`), `label` (spans), `tone` | A native activity indicator. Replaces `Loader` frames and the `THINKING_DOTS_FRAMES` starburst; the working row's (`omp.working`) `starburst` draws the Stencil mark's Spindle loop instead, its layers turning a quarter about the pen one after another and flushing with their brand colours as they turn (`company/brand/thinking.html`). |
 | `shimmer` | `text` or `spans`, `mode` (`classic`/`kitt`), `palette` (token triple `low`/`mid`/`high`) | A shimmering label (the working message). Also available per span as `fx:"shimmer"`. |
 | `elapsed` | `age` (ms already elapsed at send), `stopped` (ms, freezes), `format` (`short`/`clock`) | A live timer (`12.3s`, `4m 05s`). Replaces countdowns and `took` repaint loops. |
 | `progress` | `value` (0–1) or `null` (indeterminate), `label` | A progress bar (`ProgressBar`). |
