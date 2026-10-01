@@ -381,9 +381,7 @@ pub struct Screen {
 	/// Lines ever pushed into `history` (the absolute number of grid row 0).
 	pushed:              u64,
 	/// The main grid was erased whole (ED 2, `clear`) and hasn't scrolled
-	/// since: all its rows count as in use ([`Screen::used_rows`]), so a
-	/// view trimmed to the rows in use still starts at grid row 0 instead of
-	/// showing the scrollback above a short screen.
+	/// since ([`Screen::cleared`]).
 	cleared:             bool,
 	/// Most lines `history` keeps: `scrollback_lines`, or the height the
 	/// screen was created with when that is smaller (kitty allocates its

@@ -127,14 +127,9 @@ impl Screen {
 	}
 
 	/// Rows of the active grid in use: up to the cursor, the last row with
-	/// text and the last anchor row, whichever is lowest; all of them on a
-	/// main screen erased whole (`clear`) that hasn't scrolled since, whose
-	/// top row stays the view's top.
+	/// text and the last anchor row, whichever is lowest.
 	#[must_use]
 	pub fn used_rows(&self) -> u16 {
-		if self.cleared && !self.alt_screen() {
-			return u16::try_from(self.rows).unwrap_or(u16::MAX);
-		}
 		let content = self
 			.grid
 			.iter()
@@ -142,6 +137,15 @@ impl Screen {
 			.map_or(0, |row| row + 1);
 		let used = content.max(self.cursor.row + 1).min(self.rows);
 		u16::try_from(used).unwrap_or(u16::MAX)
+	}
+
+	/// Whether the main screen was erased whole (ED 2, `clear`) and hasn't
+	/// scrolled since: a view keeps its top row at the top instead of
+	/// showing the scrollback above a short screen. `false` while the
+	/// alternate screen is shown.
+	#[must_use]
+	pub const fn cleared(&self) -> bool {
+		self.cleared && !self.alt_screen()
 	}
 
 	/// Queues a terminal → program event (`ESC _ tsp;e;<json> ESC \`) as
