@@ -563,8 +563,9 @@ strip = "none"
 # merman-render 0.8.0-alpha.6 with `// stencil patch:` fixes that match the web
 # prototype's mermaid 11.16 (PLAN.md, diagram section). Drop once upstream ships them.
 # taffy 0.14.0 with `// stencil patch:` fixes to the flex container's intrinsic
-# main size (an item's cross size clamped by its min/max, its margins kept next
-# to its flex basis). Drop once upstream ships them.
+# main size: its margins kept next to its flex basis (upstream #1164, unreleased)
+# and an item's cross size clamped by its min/max (branch
+# can1357/taffy:fix/intrinsic-column-cross-clamp). Drop once upstream ships them.
 # kanal 0.1.1 with the blocked send_option_timeout ownership fix: a
 # successfully transferred payload must not also be dropped by its sender.
 [patch.crates-io]

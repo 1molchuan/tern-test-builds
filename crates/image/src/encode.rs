@@ -73,8 +73,10 @@ const AC_CHROMA: ([u8; 16], &[u8]) = ([0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1,
 ]);
 
 /// Writes `width × height` `pixels` (rows top to bottom; alpha ignored) to
-/// `out` as a baseline JFIF JPEG at `quality` (1–100, the IJG scale): YCbCr
-/// with 4:2:0 chroma, the standard's quantization and Huffman tables.
+/// `out` as a baseline JFIF JPEG at `quality` (1–100, the IJG scale).
+///
+/// It is YCbCr with 4:2:0 chroma and the standard's quantization and
+/// Huffman tables.
 ///
 /// Fails when `out` fails, `pixels` has the wrong length or a side is 0 or
 /// over 65535.
@@ -292,7 +294,7 @@ fn codes((counts, symbols): ([u8; 16], &[u8])) -> [(u32, u32); 256] {
 }
 
 /// The magnitude category of `v` and its bits as coded.
-fn category(v: i32) -> (u32, u32) {
+const fn category(v: i32) -> (u32, u32) {
 	let size = 32 - v.unsigned_abs().leading_zeros();
 	let bits = if v < 0 {
 		(v - 1) as u32 & ((1 << size) - 1)
