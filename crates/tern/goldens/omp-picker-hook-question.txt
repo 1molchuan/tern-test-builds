@@ -1,0 +1,5 @@
+# A hook selector asking a question (report_tool_issue's consent: an emoji-led headline plus a second line) as a `picker md` without a search: the head wraps the whole question, the second line under it, Yes / No below.
+ready
+surface-play "goldens/fixtures/omp-picker-hook-question.jsonl" until 1
+freeze-anims
+shot omp-picker-hook-question

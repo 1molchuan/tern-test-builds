@@ -1321,6 +1321,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		&json!([get("query"), get("cursor"), get("placeholder"), get("noun")]),
 	) {
 		ui.toggle_class(dom.search, "sf-hidden", query.is_none());
+		// Without a search an md sheet's head is the title's alone: it wraps
+		// there whole, the subtitle under it (a question with its options).
+		ui.toggle_class(root, "no-query", query.is_none());
 		ui.clear_children(dom.search);
 		let q = query.unwrap_or("");
 		if q.is_empty() {

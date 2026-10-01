@@ -70,6 +70,15 @@
 .sf-picker.narrow .pk-scopebtn.has{display:inline-flex}
 .sf-picker.narrow .pk-title{max-width:30%}
 .sf-picker.narrow .pk-title .sub,.sf-picker.pv-hide .pk-count{display:none}
+/* an md sheet without a search (`query` absent: a hook selector's question):
+   the title owns the head and wraps whole, line breaks kept, the subtitle
+   (shown here, narrow too) on its own lines under it */
+.sf-picker.sz-md.no-query .pk-head{height:auto;min-height:56px;padding:16px 14px 16px 18px;align-items:flex-start}
+.sf-picker.sz-md.no-query .pk-ic,.sf-picker.sz-md.no-query .pk-count{margin-top:1px}
+.sf-picker.sz-md.no-query .pk-title{flex:1 1 auto;max-width:none;flex-direction:column;align-items:stretch;gap:4px;
+  white-space:pre-wrap;overflow-wrap:anywhere;overflow:visible}
+.sf-picker.sz-md.no-query .pk-title .t,.sf-picker.sz-md.no-query .pk-title .sub{flex:none;overflow:visible}
+.sf-picker.sz-md.no-query .pk-title .sub{display:block;line-height:1.45}
 
 /* ---------- body: scopes | list (| preview) */
 .pk-body{flex:1;min-height:0;display:flex}
