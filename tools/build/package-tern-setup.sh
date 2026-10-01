@@ -44,7 +44,9 @@ for file in tern.exe tern.com conpty.dll OpenConsole.exe; do
 done
 
 name=Tern-$version-windows-$arch-setup
-# The image's user (not the host's) writes the installer; Wine sees / as Z:.
+# The image's user (not the host's) reads the package from the stage
+# (mktemp's is owner-only) and writes the installer; Wine sees / as Z:.
+chmod 0755 "$stage"
 mkdir -m 0777 "$stage/out"
 docker run --rm --platform linux/amd64 -v "$root:/work/src:ro" -v "$stage:/work/stage" \
 	amake/innosetup:innosetup6@sha256:81713b854eb12278021045dcb57701fe35312030b2dc1d37710184f294a23f81 \
