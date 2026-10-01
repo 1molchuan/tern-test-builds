@@ -72,7 +72,7 @@ pub struct DocWindow<D: Doc> {
 	/// The surface may not show the document's last frame: before the first
 	/// frame, after a resize, and after a frame that did not present. While
 	/// it does and nothing changed, frames neither paint nor render.
-	stale:                  bool,
+	pub(crate) stale:       bool,
 	/// The render options and clear color of the last frame rendered.
 	look:                   Option<(stencil_ui::gfx::RenderOptions, stencil_ui::color::Rgba)>,
 	/// The app.
@@ -840,11 +840,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			let gpu = self.renderer.take_gpu_times();
 			self.perf.record(sample, &gpu, Some(time.now), more);
 		} else {
-			self.perf.idle(more);
+			self.perf.idle(more, Some(time.now));
 		}
 		// The launch is interactive at the run loop's next turn.
 		#[cfg(not(target_arch = "wasm32"))]
-		if self.perf.frames() == 1 {
+		if drawn && self.perf.frames() == 1 {
 			host.proxy().wake();
 		}
 		if more {

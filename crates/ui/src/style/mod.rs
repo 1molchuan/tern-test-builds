@@ -1259,6 +1259,7 @@ fn finalize(
 		Invalidation::None => {},
 	}
 	if invalidation != Invalidation::None {
+		doc.input.moved();
 		// The accessibility tree reads a few longhands; geometry (transforms,
 		// boxes) only moves bounds, and relayout records the boxes it moves.
 		if crate::a11y::reads_style(&old, &computed) {

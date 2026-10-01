@@ -452,6 +452,7 @@ pub struct State {
 	heights:           FxHashMap<String, f32>,
 	/// `main`: content rows of blocks not yet measured ([`content_rows`]),
 	/// with the `subtree` stamp and wrap columns they were counted at.
+	/// Width-only changes retain estimates to keep the scroll anchor stable.
 	guesses:           FxHashMap<String, (u64, usize, f32)>,
 	/// `main`: resolved row gap and content top, in px.
 	spacing:           (f32, f32),
@@ -1745,7 +1746,7 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node) -> Option<Vec<f32>> {
 				&& st
 					.guesses
 					.get(&**id)
-					.is_none_or(|g| (g.0, g.1) != (block.subtree(), cols))
+					.is_none_or(|g| g.0 != block.subtree())
 			{
 				let rows = content_rows(doc, block, cols);
 				st.guesses
@@ -2400,6 +2401,7 @@ fn measure_main<A: HasUi>(cx: &mut Cx<'_, A>) {
 	};
 	cx.ui.flush();
 	let gap = cx.st.spacing.0;
+	let mut changed = false;
 	for id in &m.kids {
 		let Some(node) = cx.st.nodes.get(id) else {
 			continue;
@@ -2409,10 +2411,15 @@ fn measure_main<A: HasUi>(cx: &mut Cx<'_, A>) {
 		let own = block_height(cx.ui, node.el, gap);
 		let h = own + fold::head_height(cx.ui, cx.st, id, gap);
 		if let Some(height) = cx.st.heights.get_mut(id) {
+			changed |= (*height - h).abs() > 0.5;
 			*height = h;
 		} else {
+			changed |= (cx.st.extent(id) - h).abs() > 0.5;
 			cx.st.heights.insert(id.clone(), h);
 			cx.st.guesses.remove(id);
 		}
+	}
+	if changed && let Some(main) = cx.st.nodes.get_mut("main") {
+		main.subtree = u64::MAX;
 	}
 }

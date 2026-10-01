@@ -1035,6 +1035,7 @@ impl<D: crate::Doc> DocWindow<D> {
 		let now = self.doc_now();
 		self.update_doc(now);
 		let image = capture(&mut self.doc, &self.gpu, &mut self.renderer, self.transparent, self.now);
+		self.stale = true;
 		write_shot(self.doc.ui(), &image, &out, page, "live", name).map(Some)
 	}
 

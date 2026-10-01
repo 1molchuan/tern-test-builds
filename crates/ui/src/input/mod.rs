@@ -1218,8 +1218,8 @@ impl InputState {
 }
 
 /// [`Ui::update_hover`] with an injectable hit test. Only layout and
-/// scrolling move content under a still pointer: paint-only changes
-/// (animated colors and opacity, a caret blink) skip the hit test.
+/// scrolling and computed-style changes invalidate the pointer target;
+/// a repaint alone (such as a caret blink) skips the hit test.
 fn update_hover<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>) -> bool {
 	let doc: &mut Document = ui_of(app);
 	let Some(pos) = doc.input.pointer else {

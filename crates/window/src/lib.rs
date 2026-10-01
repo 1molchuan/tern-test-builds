@@ -374,7 +374,7 @@ pub fn update<D: Doc>(doc: &mut D, now_ms: f64) -> bool {
 	stencil_ui::run_callbacks(doc);
 	doc.ui().flush();
 	let hovered = Ui::update_hover(doc, D::ui);
-	animating || hovered
+	animating || hovered || doc.ui().animating()
 }
 
 /// `background` composited for an opaque surface: over white, unless the

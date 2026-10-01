@@ -533,14 +533,19 @@ impl Perf {
 	/// frame still showing the document); `more` is whether it asked for the
 	/// next frame: one that did not settles a pending [`Perf::mark`] as a
 	/// drawn frame would.
-	pub fn idle(&mut self, more: bool) {
+	pub fn idle(&mut self, more: bool, clock: Option<f64>) {
 		self.all.idle += 1;
 		self.print.idle += 1;
 		if let Some(mark) = &mut self.mark {
 			mark.window.idle += 1;
 			if !more && mark.settled.is_none() {
 				let drawn = mark.window.frames.len();
-				let ms = mark.at.elapsed().as_secs_f64() * 1000.0;
+				#[expect(clippy::cast_precision_loss, reason = "frame counts are small")]
+				let ms = if clock.is_some() {
+					mark.at.elapsed().as_secs_f64() * 1000.0
+				} else {
+					(drawn as f64 + mark.window.idle as f64) * REFRESH_MS
+				};
 				mark.settled = Some((drawn, ms));
 			}
 		}
