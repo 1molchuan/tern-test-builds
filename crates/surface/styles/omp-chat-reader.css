@@ -508,3 +508,6 @@
 @keyframes sf-work-arrive{from{opacity:0;transform:translateY(4px)}}
 .sf-still .sf-chat-reader.sf-main>.sf-work,.sf-chat-reader.sf-still.sf-main>.sf-work{animation:none}
 @media (prefers-reduced-motion:reduce){.sf-chat-reader.sf-main>.sf-work{animation:none}}
+
+/* ---------- a chain of thoughts (omp-transcript.css): a follower's message closes the main gap */
+.sf-chat-reader.sf-main>.sf-thought-tail{margin-top:-20px}

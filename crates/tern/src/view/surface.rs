@@ -951,7 +951,7 @@ impl fmt::Display for Play {
 	}
 }
 
-/// The terminal-bound bytes of a recording's `out` `o`/`t`/`f`/`x`/`b`
+/// The terminal-bound bytes of a recording's `out` `q`/`o`/`t`/`f`/`x`/`b`
 /// messages after frame `from` and through frame `until`, each as
 /// `ESC _ tsp;<verb>[;<params>];<body> ESC \`, chunked past [`CHUNK`], and
 /// its `osc` lines as `ESC ] <body> BEL`. A blob recorded as its size only
@@ -976,7 +976,7 @@ fn replay(recording: &str, from: Option<&Mark>, until: Option<&Mark>) -> Result<
 			.and_then(Value::as_str)
 			.unwrap_or_default();
 		if message.get("dir").and_then(Value::as_str) != Some("out")
-			|| !matches!(verb, "o" | "t" | "f" | "x" | "b" | "osc")
+			|| !matches!(verb, "q" | "o" | "t" | "f" | "x" | "b" | "osc")
 		{
 			continue;
 		}

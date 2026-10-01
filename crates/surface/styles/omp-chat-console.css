@@ -32,6 +32,8 @@
 .sf-chat-console.sf-main>*{position:relative}
 .sf-chat-console.sf-main>.sf-card[data-role="omp.welcome"]{margin-left:calc(0px - var(--cn-gut))}
 .sf-chat-console [data-role="omp.assistant"],.sf-chat-console [data-role="omp.assistant.rewound"]{gap:var(--cn-gap);padding:0}
+/* a chain of thoughts (omp-transcript.css): a follower's message closes the main gap */
+.sf-chat-console.sf-main>.sf-thought-tail{margin-top:calc(0px - var(--cn-gap))}
 
 /* ---------- user: ❯ in the gutter, a faint accent strip between hairlines, no card */
 .sf-chat-console .sf-card[data-role="omp.user"]{margin:0 0 0 -12px;border-radius:0;

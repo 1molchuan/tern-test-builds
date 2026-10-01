@@ -75,6 +75,14 @@
 /* hidden (Ctrl+T): a faint ghost keeps the history honest */
 .sf-section[data-role="omp.thinking.ghost"]>.sf-section-head{color:var(--t4);min-height:16px;font-size:11.5px}
 .sf-section[data-role^="omp.thinking"]+*{margin-top:0}
+/* a chain of thoughts reads as one (crate::thoughts): the lead's head shows the summed time,
+   the rest drop their heads and fold with it; a message holding only followers hides while folded
+   and, open, sits against the lead's message */
+.sf-main .sf-section.sf-thought-lead>.sf-section-head>.sf-head>:not(.sf-thought-sum){display:none}
+.sf-main .sf-section.sf-thought-more>.sf-section-head{display:none}
+.sf-main .sf-section.sf-thought-more.collapsed{display:none}
+.sf-main>.sf-thought-gone{display:none}
+.sf-main>.sf-thought-tail{margin-top:calc(0px - var(--sf-block-gap))}
 
 /* ---------- idle recap: a thought's face (italic, thinkingText) behind a history icon */
 .sf-row[data-role="omp.recap"]{gap:8px;color:var(--sf-p-thinkingText,var(--t3));font-style:italic;line-height:var(--sf-lh)}

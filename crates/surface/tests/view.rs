@@ -147,6 +147,27 @@ impl Pane {
 		ui.text_content(kid)
 	}
 
+	/// `el`'s child with class `class`.
+	fn child(&self, el: NodeId, class: &str) -> NodeId {
+		let ui = &self.app.ui;
+		ui.children(el)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, class))
+			.expect("child drawn")
+	}
+
+	/// The words a section's head shows (hidden head children left out).
+	fn shown_head(&self, section: NodeId) -> String {
+		let ui = &self.app.ui;
+		let title = self.child(self.child(section, "sf-section-head"), "sf-head");
+		ui.children(title)
+			.iter()
+			.filter(|&&c| !ui.node(c).style.computed.is(Property::Display, Keyword::None))
+			.map(|&c| ui.text_content(c))
+			.collect()
+	}
+
 	fn click(&mut self, el: NodeId) {
 		self.click_with(el, Modifiers::default());
 	}
@@ -262,6 +283,84 @@ fn a_live_thought_shows_whole_in_every_chat_style() {
 			"{chat:?}: the whole streamed thought fits inside its section"
 		);
 	}
+}
+
+/// Two assistant messages that each hold one finished thought, as omp sends
+/// them when a quiet tool call (a displaced `todo`) sits between.
+fn two_thoughts(second_role: &str) -> Value {
+	let thought = |id: &str, role: &str, took: u32, text: &str| {
+		json!({"id": id, "k": "section", "p": {"role": role, "head": format!("{id}/head"),
+			"collapsible": true, "collapsed": true, "took": took}, "c": [
+			{"id": format!("{id}/head"), "k": "text", "p": {"spans": [{"t": "Thought for 1s", "s": "muted"}]}},
+			{"id": format!("{id}/body"), "k": "md", "p": {"text": text}},
+		]})
+	};
+	json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "a", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			thought("a.k0", "omp.thinking", 1200, "Update the todo list."),
+		]},
+		{"id": "b", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			thought("b.k0", second_role, 1800, "Block the rest as well."),
+		]},
+		{"id": "c", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": "c.t0", "k": "md", "p": {"text": "Done."}},
+		]},
+	]}]])
+}
+
+#[test]
+fn consecutive_thoughts_read_as_one_disclosure() {
+	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
+		let mut pane = Pane::new();
+		pane.chat = chat;
+		pane.frame(two_thoughts("omp.thinking"));
+		pane.sync(None);
+		let (lead, more, b) = (
+			pane.el("a.k0").expect("lead drawn"),
+			pane.el("b.k0").expect("follower drawn"),
+			pane.el("b").expect("follower's message drawn"),
+		);
+		let head = pane.child(lead, "sf-section-head");
+		assert_eq!(pane.shown_head(lead), "Thought for 3s", "{chat:?}: the lead sums the chain");
+		assert!(pane.app.ui.rect(b).h < 0.1, "{chat:?}: a folded chain hides the follower's message");
+		pane.click(head);
+		pane.sync(None);
+		let out = pane.view.take();
+		for id in ["a.k0", "b.k0"] {
+			assert!(
+				out.contains(&Output::Event(json!({"ev": "toggle", "id": id, "collapsed": false, "sf": "s1"}))),
+				"{chat:?}: the program hears {id} open: {out:?}"
+			);
+		}
+		let reason = pane.el("b.k0/body").expect("follower's thought drawn");
+		assert!(pane.app.ui.rect(reason).h > 0.0, "{chat:?}: the follower opens with its lead");
+		let more_head = pane.child(more, "sf-section-head");
+		assert!(pane.app.ui.rect(more_head).h < 0.1, "{chat:?}: the follower has no head");
+		let first = pane.el("a.k0/body").expect("lead's thought drawn");
+		let first = pane.app.ui.rect(first);
+		let gap = pane.app.ui.rect(reason).y - (first.y + first.h);
+		assert!(gap < 12.0, "{chat:?}: the follower's thought sits under the lead's ({gap}px)");
+		pane.click(head);
+		pane.sync(None);
+		assert!(pane.app.ui.rect(b).h < 0.1, "{chat:?}: folding the lead folds the chain");
+	}
+	// A live thought stands alone until it finishes.
+	let mut pane = Pane::new();
+	pane.frame(two_thoughts("omp.thinking.live"));
+	pane.sync(None);
+	let lead = pane.el("a.k0").expect("lead drawn");
+	assert_eq!(pane.shown_head(lead), "Thought for 1s");
+	let b = pane.el("b").expect("live message");
+	assert!(pane.app.ui.rect(b).h > 0.0);
+	pane.frame(json!([["set", "b.k0", {"role": "omp.thinking"}]]));
+	pane.sync(None);
+	assert_eq!(pane.shown_head(lead), "Thought for 3s");
+	// Anything between two thoughts keeps them apart.
+	pane.frame(json!([["add", "b.t1", "b", "b.k0", {"id": "b.t1", "k": "md", "p": {"text": "Note."}}]]));
+	pane.sync(None);
+	assert_eq!(pane.shown_head(lead), "Thought for 1s");
+	let second = pane.el("b.k0").expect("second thought");
+	assert!(pane.app.ui.rect(second).h > 0.0);
 }
 
 #[test]

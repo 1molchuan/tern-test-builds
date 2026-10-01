@@ -42,7 +42,8 @@
 //! `sf-chat-reader`, `sf-chat-spine` or `sf-chat-console`, and the matching
 //! `omp-chat-*.css` sheet, loaded after the `omp.*` role sheets, restyles
 //! the one DOM those sheets style. Any skin can fold runs of tool calls and
-//! thoughts under one "Worked · …" head ([`fold`], [`Env::fold_work`]).
+//! thoughts under one "Worked · …" head ([`fold`], [`Env::fold_work`]), and
+//! consecutive thoughts read as one disclosure ([`thoughts`]).
 
 pub mod clock;
 pub mod fold;
@@ -51,6 +52,7 @@ pub mod kinds;
 pub mod palette;
 pub mod props;
 pub mod text;
+pub mod thoughts;
 pub mod tokens;
 pub mod view;
 

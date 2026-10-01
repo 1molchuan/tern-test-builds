@@ -703,9 +703,7 @@ pub fn misspelling_at<A: 'static>(
 ) -> Option<Misspelling> {
 	let checker = ui.spell_checker()?;
 	let hit = stencil_ui::paint::hit_test(ui, at[0], at[1])?;
-	eprintln!("DBG hit={hit:?} at={at:?}");
 	let typo = ui.closest(hit, ".sf-t-typo")?;
-	eprintln!("DBG typo={typo:?}");
 	if !ui.ancestors(typo).any(|a| a == m.el) {
 		return None;
 	}

@@ -62,7 +62,7 @@ use crate::{
 	},
 	palette,
 	props::{Extent, Props},
-	text,
+	text, thoughts,
 };
 
 /// The terminal font size (px) the surface sheets are drawn for. Each region
@@ -463,6 +463,9 @@ pub struct State {
 	/// `main`: the work fold's heads by their run's first block
 	/// ([`crate::fold`]).
 	pub folds:         FxHashMap<String, fold::Head>,
+	/// `main`: chains of consecutive thoughts by their lead section
+	/// ([`crate::thoughts`]).
+	pub thoughts:      FxHashMap<String, thoughts::Chain>,
 	/// Last `reveal` serial handled.
 	reveal:            u64,
 	/// Last `scroll` serial handled; `None` until the first sync, which
@@ -610,6 +613,11 @@ impl State {
 		self.event(ev);
 		self.refit.push(id.to_owned());
 		self.dirty = true;
+		if self.thoughts.contains_key(id) {
+			thoughts::follow(ui, self, id, toggle.collapsed);
+			// The chain's messages show or hide: measure `main` again.
+			self.refit.push(String::from("main"));
+		}
 	}
 }
 
@@ -777,6 +785,7 @@ impl View {
 			guesses: FxHashMap::default(),
 			spacing: (0.0, 0.0),
 			folds: FxHashMap::default(),
+			thoughts: FxHashMap::default(),
 			reveal: 0,
 			scroll: None,
 			pin: None,
@@ -1067,7 +1076,6 @@ impl View {
 	/// spell checker, or when the program does not apply `edit` events.
 	pub fn misspelling_at<A: 'static>(&self, ui: &Ui<A>, at: [f32; 2]) -> Option<Misspelling> {
 		let st = self.st.borrow();
-		eprintln!("DBG edits={} checker={}", st.edits, ui.spell_checker().is_some());
 		if !st.edits {
 			return None;
 		}
@@ -1717,6 +1725,7 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId) {
 			for (_, head) in cx.st.folds.drain() {
 				cx.ui.remove(head.el);
 			}
+			cx.st.thoughts.clear();
 		}
 		return;
 	};
@@ -1751,6 +1760,7 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId) {
 	cx.st.nodes.insert(id.to_owned(), m);
 	if id == "main" {
 		fold::sync(cx, node, el);
+		thoughts::sync(cx, node);
 		cx.st.fits.push(id.to_owned());
 		cx.st
 			.fitters

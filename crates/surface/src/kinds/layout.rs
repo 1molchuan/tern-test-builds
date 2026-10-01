@@ -418,6 +418,21 @@ pub fn toggle<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> Option<Toggle> {
 	Some(Toggle { key, collapsed })
 }
 
+/// Whether a collapsible card or section is drawn collapsed; `None` for
+/// anything that does not collapse. [`crate::thoughts`] matches a chain's
+/// followers to its lead with it.
+pub fn collapsed(m: &Mounted) -> Option<bool> {
+	m.get::<Fold>()
+		.filter(|s| s.collapsible)
+		.map(|s| s.collapsed)
+}
+
+/// The element a card or section draws its head into (`div.sf-head`);
+/// [`crate::thoughts`] puts a chain's label there.
+pub fn title(m: &Mounted) -> Option<NodeId> {
+	m.get::<Fold>()?.title
+}
+
 /// Collapsed cards with a preview: clamps the body to the preview when it
 /// is taller, with the "N more lines" affordance.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
