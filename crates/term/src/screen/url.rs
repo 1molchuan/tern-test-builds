@@ -19,6 +19,17 @@ const MIN_URL_LEN: usize = 5;
 
 const MAX_WRAPPED_ROWS: usize = 20;
 
+/// The URL under a cell ([`Screen::url_at`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CellUrl {
+	/// The URL.
+	pub url:       String,
+	/// It came from an OSC 8 hyperlink, whose text need not show where it
+	/// goes (kitty's `allow_hyperlinks ask` confirms these); else it was
+	/// detected in the cells' text.
+	pub hyperlink: bool,
+}
+
 /// One row a URL scan reads: the stored cells (a history row keeps no trailing
 /// blanks) plus the grid width, so a column past the stored cells reads as an
 /// erased cell, as kitty's fixed-width lines do.
@@ -119,7 +130,7 @@ impl Screen {
 	/// them clickable — so an embedder that only wants to highlight them when
 	/// configured checks [`detect_urls`](Self::detect_urls).
 	#[must_use]
-	pub fn url_at(&self, row: u16, col: u16) -> Option<String> {
+	pub fn url_at(&self, row: u16, col: u16) -> Option<CellUrl> {
 		let (y, mut x) = (usize::from(row), usize::from(col));
 		if y >= self.rows || x >= self.cols {
 			return None;
@@ -132,7 +143,7 @@ impl Screen {
 		if link != 0
 			&& let Some(url) = self.hyperlink(link)
 		{
-			return Some(url.to_owned());
+			return Some(CellUrl { url: url.to_owned(), hyperlink: true });
 		}
 		let span = self.detect_url(y, x)?;
 		let selection = Selection {
@@ -142,7 +153,10 @@ impl Screen {
 			mode:      SelectionMode::Char,
 			rectangle: false,
 		};
-		Some(self.text_for_range(selection, false, false).concat())
+		Some(CellUrl {
+			url:       self.text_for_range(selection, false, false).concat(),
+			hyperlink: false,
+		})
 	}
 
 	/// Whether URLs are detected under the mouse (`detect_urls`).
@@ -561,7 +575,7 @@ mod tests {
 	fn detect(display: &str, col: u16, at: u16) -> Option<String> {
 		let mut screen = Screen::new(30, 3);
 		screen.feed(format!("\x1b[1;{}H{display}", col + 1).as_bytes());
-		screen.url_at(0, at)
+		screen.url_at(0, at).map(|found| found.url)
 	}
 
 	/// [`detect`] with the URL starting at the screen's left edge, checked one
@@ -626,7 +640,7 @@ mod tests {
 		assert_eq!(screen.url_at(0, 1), None);
 		let mut screen = Screen::with_config(30, 3, config());
 		screen.feed(b"http://moo.com");
-		assert_eq!(screen.url_at(0, 1).as_deref(), Some("http://moo.com"));
+		assert_eq!(screen.url_at(0, 1).map(|u| u.url).as_deref(), Some("http://moo.com"));
 	}
 
 	#[test]
@@ -634,15 +648,21 @@ mod tests {
 		let config = Config { url_excluded_characters: ",".to_owned(), ..Config::default() };
 		let mut screen = Screen::with_config(30, 3, config);
 		screen.feed(b"http://moo.com,a");
-		assert_eq!(screen.url_at(0, 1).as_deref(), Some("http://moo.com"));
+		assert_eq!(screen.url_at(0, 1).map(|u| u.url).as_deref(), Some("http://moo.com"));
 	}
 
 	#[test]
 	fn hyperlinks_win_over_detected_text() {
 		let mut screen = Screen::new(30, 3);
 		screen.feed(b"\x1b]8;id=x;http://link.example\x1b\\linked\x1b]8;;\x1b\\ http://moo.com");
-		assert_eq!(screen.url_at(0, 0).as_deref(), Some("http://link.example"));
-		assert_eq!(screen.url_at(0, 7).as_deref(), Some("http://moo.com"));
+		assert_eq!(
+			screen.url_at(0, 0),
+			Some(CellUrl { url: "http://link.example".to_owned(), hyperlink: true })
+		);
+		assert_eq!(
+			screen.url_at(0, 7),
+			Some(CellUrl { url: "http://moo.com".to_owned(), hyperlink: false })
+		);
 	}
 
 	#[test]
@@ -651,6 +671,6 @@ mod tests {
 		let mut screen = Screen::with_config(30, 3, config);
 		screen.feed(b"http://moo.com");
 		assert!(!screen.detect_urls());
-		assert_eq!(screen.url_at(0, 1).as_deref(), Some("http://moo.com"));
+		assert_eq!(screen.url_at(0, 1).map(|u| u.url).as_deref(), Some("http://moo.com"));
 	}
 }

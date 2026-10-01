@@ -1,0 +1,185 @@
+//! What programs in panes ask for and pastes that need a yes, confirmed in
+//! native message boxes: a clipboard write under
+//! [`Settings::clipboard_write`] Ask, an OSC 8 hyperlink under
+//! [`Settings::hyperlinks`] Ask, and a paste [`crate::paste`] holds back.
+//! Answers come back through [`dialog`].
+//!
+//! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
+//! [`Settings::hyperlinks`]: crate::settings::Settings::hyperlinks
+
+use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind};
+
+use super::Tern;
+use crate::{
+	paste::{self, Paste, Target},
+	session::Pane,
+	settings::Permission,
+};
+
+/// Characters of copied text a confirmation shows.
+const PREVIEW: usize = 300;
+
+/// The questions waiting for an answer.
+#[derive(Default)]
+pub struct Asks {
+	/// Each open message box and what it asks.
+	open: Vec<(DialogId, Ask)>,
+}
+
+/// What a message box asks.
+enum Ask {
+	/// Pane `pane`'s program would put `text` on the clipboard.
+	Copy {
+		/// The pane.
+		pane: u64,
+		/// The text.
+		text: String,
+	},
+	/// A hyperlink to `url` opens with `open` (button 0) or copies (1).
+	Link {
+		/// The link.
+		url:  String,
+		/// Opens it.
+		open: Box<dyn FnOnce(&mut Tern)>,
+	},
+	/// A paste into pane `pane`: button `i` pastes `choices[i]`.
+	Paste {
+		/// The pane.
+		pane:    u64,
+		/// What each button but Cancel pastes.
+		choices: Vec<String>,
+	},
+}
+
+/// Asks about the clipboard writes programs made under Ask
+/// ([`crate::session::Session::copy_asks`]). A pane with a question open
+/// has its later writes dropped, so what is confirmed is what was shown.
+pub fn sync(app: &mut Tern) {
+	for (pane, text) in std::mem::take(&mut app.session.copy_asks) {
+		let asking = app
+			.asks
+			.open
+			.iter()
+			.any(|(_, ask)| matches!(ask, Ask::Copy { pane: p, .. } if *p == pane));
+		if asking {
+			continue;
+		}
+		let name = app.session.pane(pane).map(Pane::label).unwrap_or_default();
+		let id = app.system.message_box(MessageBox {
+			kind:     MessageKind::Warning,
+			title:    Some(String::from("Allow copy?")),
+			message:  format!("{name} wants to replace the clipboard."),
+			detail:   Some(preview(&text)),
+			buttons:  vec![String::from("Copy"), String::from("Don't Copy")],
+			default:  1,
+			cancel:   Some(1),
+			checkbox: None,
+		});
+		app.asks.open.push((id, Ask::Copy { pane, text }));
+	}
+}
+
+/// Opens the OSC 8 hyperlink `url` with `open` as
+/// [`Settings::hyperlinks`](crate::settings::Settings::hyperlinks) says:
+/// at once, after confirming its URL (which can copy it instead), or never.
+pub fn hyperlink(app: &mut Tern, url: &str, open: impl FnOnce(&mut Tern) + 'static) {
+	match app.session.settings.hyperlinks {
+		Permission::Allow => open(app),
+		Permission::Deny => {},
+		Permission::Ask => {
+			let id = app.system.message_box(MessageBox {
+				kind:     MessageKind::Question,
+				title:    Some(String::from("Hyperlink activated")),
+				message:  String::from("Open this link?"),
+				detail:   Some(paste::replace_controls(url)),
+				buttons:  vec![String::from("Open"), String::from("Copy Link"), String::from("Cancel")],
+				default:  0,
+				cancel:   Some(2),
+				checkbox: None,
+			});
+			app.asks
+				.open
+				.push((id, Ask::Link { url: url.to_owned(), open: Box::new(open) }));
+		},
+	}
+}
+
+/// Pastes the clipboard's `text` into pane `pane` through
+/// [`Settings::paste`](crate::settings::Settings::paste), confirming what
+/// [`paste::prepare`] holds back.
+pub fn paste(app: &mut Tern, pane: u64, text: &str) {
+	let Some(screen) = app
+		.session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref())
+		.map(|t| t.screen())
+	else {
+		return;
+	};
+	let target = Target { at_prompt: screen.at_prompt(), bracketed: screen.bracketed_paste() };
+	let (message, detail, buttons, choices) =
+		match paste::prepare(text, &app.session.settings.paste, target) {
+			Paste::Ready(text) => {
+				app.session.paste_into(pane, &text);
+				return;
+			},
+			Paste::Dangerous { text, sanitized } => (
+				"The text to paste holds control codes or line breaks.",
+				"A program that does not expect them can run them as commands.",
+				vec!["Sanitize and Paste", "Paste Anyway", "Cancel"],
+				vec![sanitized, text],
+			),
+			Paste::Large(text) => (
+				"The text to paste is very large.",
+				"Pasting this much into a shell can be slow.",
+				vec!["Paste", "Cancel"],
+				vec![text],
+			),
+		};
+	let cancel = choices.len();
+	let id = app.system.message_box(MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(String::from("Allow paste?")),
+		message:  message.to_owned(),
+		detail:   Some(detail.to_owned()),
+		buttons:  buttons.into_iter().map(String::from).collect(),
+		default:  0,
+		cancel:   Some(cancel),
+		checkbox: None,
+	});
+	app.asks.open.push((id, Ask::Paste { pane, choices }));
+}
+
+/// A message box answered; whether it was one of these.
+pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
+	let Some(at) = app.asks.open.iter().position(|(d, _)| *d == id) else {
+		return false;
+	};
+	let (_, ask) = app.asks.open.remove(at);
+	let DialogResult::Message { button, .. } = *result else {
+		return true;
+	};
+	match ask {
+		Ask::Copy { text, .. } if button == 0 => app.ui.input.copied = Some(text),
+		Ask::Link { open, .. } if button == 0 => open(app),
+		Ask::Link { url, .. } if button == 1 => app.ui.input.copied = Some(url),
+		Ask::Paste { pane, mut choices } if button < choices.len() => {
+			app.session.paste_into(pane, &choices.swap_remove(button));
+		},
+		_ => return true,
+	}
+	app.render();
+	true
+}
+
+/// The start of copied `text` as a confirmation shows it, its control codes
+/// visible, and how long it is.
+fn preview(text: &str) -> String {
+	let count = text.chars().count();
+	let shown = paste::replace_controls(&text.chars().take(PREVIEW).collect::<String>());
+	if count > PREVIEW {
+		format!("{shown}…\n\n{count} characters")
+	} else {
+		shown
+	}
+}

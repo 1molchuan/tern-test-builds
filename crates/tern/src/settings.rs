@@ -16,7 +16,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use stencil_platform::user::Env;
 use stencil_surface::Chat;
-use stencil_term::PromptStyle;
+use stencil_term::{ClipboardPolicy, PromptStyle};
 use stencil_termview::FONT_RANGE;
 use stencil_window::RenderOptions;
 
@@ -588,6 +588,55 @@ pub enum LinkTarget {
 	Browser,
 }
 
+/// Whether programs in panes may use a capability, kitty's `yes`/`ask`/`no`
+/// option values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+	/// Without asking.
+	#[default]
+	Allow,
+	/// After the user confirms, each time.
+	Ask,
+	/// Never.
+	Deny,
+}
+
+/// What happens to text pasted into a pane, kitty's `paste_actions` (its
+/// `filter` script and `no-op` aside).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PasteSettings {
+	/// `quote-urls-at-prompt`: a URL pasted at a shell prompt is
+	/// shell-quoted.
+	pub quote_urls_at_prompt: bool,
+	/// `confirm`: ask before pasting control codes, or newlines into a
+	/// program without bracketed paste (which runs each line).
+	pub confirm: bool,
+	/// `confirm-if-large`: ask before pasting more than
+	/// [`crate::paste::LARGE`] bytes.
+	pub confirm_if_large: bool,
+	/// `replace-dangerous-control-codes`: control codes paste as their
+	/// visible symbols (␛), without asking.
+	pub replace_dangerous_control_codes: bool,
+	/// `replace-newline`: newlines paste as NEL, which moves to the next line
+	/// without being Enter.
+	pub replace_newline: bool,
+}
+
+impl Default for PasteSettings {
+	/// kitty's `quote-urls-at-prompt,confirm`.
+	fn default() -> Self {
+		Self {
+			quote_urls_at_prompt: true,
+			confirm: true,
+			confirm_if_large: false,
+			replace_dangerous_control_codes: false,
+			replace_newline: false,
+		}
+	}
+}
+
 /// What a block runs: the login shell, or [`Settings::agent_command`]
 /// through it. [`Settings::new_blocks`] picks the kind new tabs and splits
 /// open; New shell block and New agent block always open their own.
@@ -623,142 +672,157 @@ impl BlockKind {
 pub struct Settings {
 	/// Appearance: follow the system, or always light or dark; it picks
 	/// [`Settings::theme_dark`] or [`Settings::theme_light`].
-	pub theme:             ThemePref,
+	pub theme:                ThemePref,
 	/// The omp theme ([`crate::themes`]) for the dark appearance; `None`
 	/// follows omp's own `theme.dark`.
-	pub theme_dark:        Option<String>,
+	pub theme_dark:           Option<String>,
 	/// The omp theme for the light appearance; `None` follows omp's
 	/// `theme.light`.
-	pub theme_light:       Option<String>,
+	pub theme_light:          Option<String>,
 	/// Finishing a selection copies it.
-	pub copy_on_select:    bool,
+	pub copy_on_select:       bool,
 	/// Pixel scrolling with eased mouse-wheel steps; reduced motion keeps
 	/// immediate, whole-row scrolling.
-	pub smooth_scroll:     bool,
+	pub smooth_scroll:        bool,
 	/// Which click opens a link.
-	pub link_click:        LinkClick,
+	pub link_click:           LinkClick,
 	/// Where web links open.
-	pub link_target:       LinkTarget,
+	pub link_target:          LinkTarget,
+	/// Programs writing the clipboard and the primary selection (OSC 52,
+	/// OSC 5522), kitty's `clipboard_control` `write-clipboard
+	/// write-primary`. Programs never read them.
+	pub clipboard_write:      Permission,
+	/// Programs' OSC 8 hyperlinks, kitty's `allow_hyperlinks`: denied, the
+	/// escape codes are ignored; asked, opening one confirms its URL.
+	pub hyperlinks:           Permission,
+	/// Programs' desktop notifications (OSC 9, 99, 777) show as toasts and
+	/// inbox entries.
+	pub notifications:        bool,
+	/// ([`stencil_term::NotificationFilter`]): a notification any rule
+	/// matches is dropped; `all` drops every one.
+	pub notification_filters: Vec<String>,
+	/// What happens to pasted text.
+	pub paste:                PasteSettings,
 	/// When low-contrast text colours are corrected.
-	pub contrast:          Contrast,
+	pub contrast:             Contrast,
 	/// Window chrome.
-	pub layout:            Layout,
+	pub layout:               Layout,
 	/// Grid font size (px, within [`FONT_RANGE`]).
-	pub font_size:         u16,
+	pub font_size:            u16,
 	/// The grid's font families as typed (Settings › Appearance › Font):
 	/// one name or a comma list, quotes optional; empty uses the built-in
 	/// faces, which always follow as the fallback
 	/// ([`crate::profile::font_family`]).
-	pub font_family:       String,
+	pub font_family:          String,
 	/// What an agent block runs, through the login shell (`omp`).
-	pub agent_command:     String,
+	pub agent_command:        String,
 	/// Where the tab list sits.
-	pub tabs:              TabOrientation,
+	pub tabs:                 TabOrientation,
 	/// When panes wear their headers.
-	pub pane_headers:      PaneHeaders,
+	pub pane_headers:         PaneHeaders,
 	/// The status line under the panes shows: the focused pane's
 	/// directory and branch, last run, scrollback and size. While it does,
 	/// the pane headers drop the directory and branch.
 	#[serde(deserialize_with = "status_bar_lenient")]
-	pub status_bar:        bool,
+	pub status_bar:           bool,
 	/// Glass, clear or solid surfaces.
-	pub material:          Material,
+	pub material:             Material,
 	/// How much of the terminal's background covers the desktop through
 	/// glass, 0–100 %: the dark panel's alpha, the light panel's halfway
 	/// to opaque, the page's in step
 	/// (`view::picker::glass_alpha`).
-	pub opacity:           u8,
+	pub opacity:              u8,
 	/// The blur radius behind [`Material::Clear`] (pt, 0–[`MAX_BLUR`], 0:
 	/// sharp).
-	pub blur:              u8,
+	pub blur:                 u8,
 	/// Pane cards or flush panes.
-	pub density:           Density,
+	pub density:              Density,
 	/// Programs that speak the Tern Surface Protocol (omp) draw native
 	/// surfaces; off, Tern never answers their `hello` and they paint cells.
-	pub native_surfaces:   bool,
+	pub native_surfaces:      bool,
 	/// Recognized commands (git, ls, cargo, docker…) show their output as
 	/// native blocks, the raw output one toggle away; off, they print cells.
-	pub command_lenses:    bool,
+	pub command_lenses:       bool,
 	/// The shell's Tab completions show in a native popover at the cursor
 	/// (the shell still decides what completes); off, the shell lists them.
-	pub native_completion: bool,
+	pub native_completion:    bool,
 	/// Program composers (omp's) edit like text fields: ⇧ with the arrows
 	/// or a drag selects, ⌘A/⌘C/⌘X, typing replaces the selection
 	/// (`view::composer`); off, and while the program edits in Vim mode,
 	/// every key is the program's.
-	pub native_editing:    bool,
+	pub native_editing:       bool,
 	/// Surfaces use the palette the program sends with its surface (omp's
 	/// theme: text tokens, tones and card tints); off, Tern's theme colours
 	/// them.
-	pub program_colors:    bool,
+	pub program_colors:       bool,
 	/// Markdown headings on surfaces: annotated at body size, or sized;
 	/// `None` follows the chat style ([`Headings::of`]).
-	pub surface_headings:  Option<Headings>,
+	pub surface_headings:     Option<Headings>,
 	/// Edits on surfaces: inline or split (a program's explicit diff `mode`
 	/// wins).
-	pub surface_diffs:     DiffLayout,
+	pub surface_diffs:        DiffLayout,
 	/// Runs of tool calls and thoughts in chat transcripts on surfaces fold
 	/// under one "Worked · …" head, in every chat style.
-	pub surface_fold:      bool,
+	pub surface_fold:         bool,
 	/// How omp's composer shows its draft: plain text or rendered Markdown.
-	pub composer_text:     ComposerText,
+	pub composer_text:        ComposerText,
 	/// How chat transcripts on surfaces (omp's) read: Reader, Spine or
 	/// Console.
-	pub surface_chat:      Chat,
+	pub surface_chat:         Chat,
 	/// The shell local blocks run as a login shell (`fish`,
 	/// `/opt/homebrew/bin/nu`); empty: the baked one
 	/// ([`crate::profile::shell`]).
-	pub shell:             String,
+	pub shell:                String,
 	/// Shells whose zsh runs powerlevel10k draw its prompt as a native bar
 	/// (p10k is turned off in them); applies to shells started afterwards.
-	pub native_prompt:     bool,
+	pub native_prompt:        bool,
 	/// The native prompt's style: the user's p10k config or a preset.
 	#[serde(with = "prompt_style_serde")]
-	pub prompt_style:      PromptStyle,
+	pub prompt_style:         PromptStyle,
 	/// Where new tabs start.
-	pub new_tabs:          TabDir,
+	pub new_tabs:             TabDir,
 	/// What new tabs and splits run (⌘T, ⌘D, ⌃⇧T, ⌃⇧O…): a shell or the
 	/// agent command.
-	pub new_blocks:        BlockKind,
+	pub new_blocks:           BlockKind,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
-	pub reconnect_hosts:   bool,
+	pub reconnect_hosts:      bool,
 	/// Tern checks for new builds on its own and downloads them in the
 	/// background (`crate::update`); off, only Check for Updates asks.
-	pub auto_update:       bool,
+	pub auto_update:          bool,
 	/// macOS: a Tern started from a disk image, App Translocation or
 	/// Downloads offers to move itself to Applications (`view::relocate`);
 	/// its "Don't ask again" turns this off.
-	pub ask_to_move:       bool,
+	pub ask_to_move:          bool,
 	/// The settings sheet's width (px, at least [`MIN_PREFS_WIDTH`]; the
 	/// view also keeps it within the panel), set by dragging its edge. A
 	/// program's settings sheet (omp's `/settings`) docks as wide, within
 	/// its pane.
-	pub prefs_width:       u16,
+	pub prefs_width:          u16,
 	/// Shape edges are anti-aliased; off draws them hard (MSAA still
 	/// smooths them).
-	pub antialias:         bool,
+	pub antialias:            bool,
 	/// Multisample anti-aliasing: shapes shaded per sample.
-	pub msaa:              Msaa,
+	pub msaa:                 Msaa,
 	/// Frames present on the display's refresh (vsync); off, the default,
 	/// presents at once (may tear).
-	pub sync_to_display:   bool,
+	pub sync_to_display:      bool,
 	/// Frames the GPU may queue ahead of the display (1–
 	/// [`MAX_FRAME_LATENCY`]).
-	pub frame_latency:     u8,
+	pub frame_latency:        u8,
 	/// File blocks: how Markdown opens, wrapping, line numbers, tabs,
 	/// auto-save.
-	pub files:             FileSettings,
+	pub files:                FileSettings,
 	/// The Files pane (the file tree): shown, width, what it lists.
-	pub file_tree:         FileTreeSettings,
+	pub file_tree:            FileTreeSettings,
 	/// Keys bound over the defaults, by shortcut (`ctrl+a`): each replaces
 	/// every default binding of its keys (`view::keymap` names the
 	/// actions). Edited in `settings.json` or on the Keyboard page.
-	pub keybinds:          BTreeMap<String, Binding>,
+	pub keybinds:             BTreeMap<String, Binding>,
 	/// The preset the defaults come from, under [`Settings::keybinds`].
-	pub keymap:            KeymapPreset,
+	pub keymap:               KeymapPreset,
 	/// The key [`KeymapPreset::Tmux`]'s bindings follow, spelled like a
 	/// `keybinds` key (`ctrl+a`), as tmux's `prefix` option.
-	pub keymap_prefix:     String,
+	pub keymap_prefix:        String,
 }
 
 /// What a [`Settings::keybinds`] entry binds its keys to.
@@ -887,53 +951,58 @@ pub enum AutoSave {
 impl Default for Settings {
 	fn default() -> Self {
 		Self {
-			theme:             ThemePref::default(),
-			theme_dark:        None,
-			theme_light:       None,
-			copy_on_select:    false,
-			smooth_scroll:     true,
-			link_click:        LinkClick::default(),
-			link_target:       LinkTarget::default(),
-			contrast:          Contrast::default(),
-			layout:            Layout::default(),
-			font_size:         DEFAULT_FONT,
-			font_family:       String::new(),
-			agent_command:     String::from(DEFAULT_AGENT),
-			tabs:              TabOrientation::default(),
-			pane_headers:      PaneHeaders::default(),
-			status_bar:        false,
-			material:          Material::default(),
-			opacity:           DEFAULT_OPACITY,
-			blur:              DEFAULT_BLUR,
-			density:           Density::default(),
-			native_surfaces:   true,
-			command_lenses:    true,
-			native_completion: true,
-			native_editing:    true,
-			program_colors:    true,
-			surface_headings:  None,
-			surface_diffs:     DiffLayout::default(),
-			surface_fold:      false,
-			composer_text:     ComposerText::default(),
-			surface_chat:      Chat::default(),
-			shell:             String::new(),
-			native_prompt:     true,
-			prompt_style:      PromptStyle::default(),
-			new_tabs:          TabDir::default(),
-			new_blocks:        BlockKind::default(),
-			reconnect_hosts:   true,
-			auto_update:       true,
-			ask_to_move:       true,
-			prefs_width:       DEFAULT_PREFS_WIDTH,
-			antialias:         true,
-			msaa:              Msaa::default(),
-			sync_to_display:   false,
-			frame_latency:     2,
-			files:             FileSettings::default(),
-			file_tree:         FileTreeSettings::default(),
-			keybinds:          BTreeMap::new(),
-			keymap:            KeymapPreset::default(),
-			keymap_prefix:     String::from(DEFAULT_PREFIX),
+			theme:                ThemePref::default(),
+			theme_dark:           None,
+			theme_light:          None,
+			copy_on_select:       false,
+			smooth_scroll:        true,
+			link_click:           LinkClick::default(),
+			link_target:          LinkTarget::default(),
+			clipboard_write:      Permission::default(),
+			hyperlinks:           Permission::default(),
+			notifications:        true,
+			notification_filters: Vec::new(),
+			paste:                PasteSettings::default(),
+			contrast:             Contrast::default(),
+			layout:               Layout::default(),
+			font_size:            DEFAULT_FONT,
+			font_family:          String::new(),
+			agent_command:        String::from(DEFAULT_AGENT),
+			tabs:                 TabOrientation::default(),
+			pane_headers:         PaneHeaders::default(),
+			status_bar:           false,
+			material:             Material::default(),
+			opacity:              DEFAULT_OPACITY,
+			blur:                 DEFAULT_BLUR,
+			density:              Density::default(),
+			native_surfaces:      true,
+			command_lenses:       true,
+			native_completion:    true,
+			native_editing:       true,
+			program_colors:       true,
+			surface_headings:     None,
+			surface_diffs:        DiffLayout::default(),
+			surface_fold:         false,
+			composer_text:        ComposerText::default(),
+			surface_chat:         Chat::default(),
+			shell:                String::new(),
+			native_prompt:        true,
+			prompt_style:         PromptStyle::default(),
+			new_tabs:             TabDir::default(),
+			new_blocks:           BlockKind::default(),
+			reconnect_hosts:      true,
+			auto_update:          true,
+			ask_to_move:          true,
+			prefs_width:          DEFAULT_PREFS_WIDTH,
+			antialias:            true,
+			msaa:                 Msaa::default(),
+			sync_to_display:      false,
+			frame_latency:        2,
+			files:                FileSettings::default(),
+			file_tree:            FileTreeSettings::default(),
+			keybinds:             BTreeMap::new(),
+			keymap:               KeymapPreset::default(),
+			keymap_prefix:        String::from(DEFAULT_PREFIX),
 		}
 	}
 }
@@ -959,6 +1028,14 @@ impl Settings {
 	/// [`Settings::native_prompt`] is off.
 	pub fn prompt(&self) -> Option<PromptStyle> {
 		self.native_prompt.then_some(self.prompt_style)
+	}
+
+	/// What programs may do with the clipboard: write it unless
+	/// [`Settings::clipboard_write`] denies it, and only ask to read it
+	/// (which panes refuse).
+	pub fn clipboard_policy(&self) -> ClipboardPolicy {
+		let write = self.clipboard_write != Permission::Deny;
+		ClipboardPolicy { write_clipboard: write, write_primary: write, ..ClipboardPolicy::default() }
 	}
 
 	/// How the window draws and presents (the Rendering settings).

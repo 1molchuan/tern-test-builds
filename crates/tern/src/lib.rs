@@ -22,7 +22,8 @@
 //! [`layout`] is the split tree, [`session`] the tabs, panes and their
 //! programs, [`profile`] the baked-in setup (font, glass, shell),
 //! [`themes`] omp's themes that tint the terminal and the chrome,
-//! [`settings`] what persists, [`inbox`] what panes did out of
+//! [`settings`] what persists, [`paste`] what a paste sends (kitty's
+//! `paste_actions`), [`inbox`] what panes did out of
 //! sight (the needs-attention inbox), [`gitinfo`] the branch and changes of
 //! each visible pane's directory (read off the UI thread), [`view`] the
 //! document; `web` boots it in a browser tab (wasm32), its panes in the
@@ -41,6 +42,7 @@ pub mod firstrun;
 pub mod gitinfo;
 pub mod inbox;
 pub mod layout;
+pub mod paste;
 pub mod pathlink;
 pub mod profile;
 pub mod program;

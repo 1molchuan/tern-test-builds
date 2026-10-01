@@ -28,6 +28,7 @@
 //! [`Tern::render`], which lets every module sync its DOM from the session
 //! (each keeps what it last rendered and rebuilds only what changed).
 
+pub mod ask;
 pub mod automation;
 pub mod browser;
 pub mod commands;
@@ -247,6 +248,8 @@ pub struct Tern {
 	pub opens:          open::Opens,
 	/// ⌘-click on file paths in terminal output.
 	pub links:          termlinks::TermLinks,
+	/// Confirmations of programs' requests and pastes, waiting for answers.
+	pub asks:           ask::Asks,
 	/// The open question whether to replace a stale daemon ([`daemon::ask`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub daemon_ask:     Option<stencil_window::DialogId>,
@@ -329,6 +332,7 @@ impl Tern {
 			#[cfg(not(target_arch = "wasm32"))]
 			opens: open::Opens::default(),
 			links: termlinks::TermLinks::default(),
+			asks: ask::Asks::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_ask: None,
 			#[cfg(not(target_arch = "wasm32"))]
@@ -413,6 +417,7 @@ impl Tern {
 		if let Some(text) = self.session.clipboard.take() {
 			self.ui.input.copied = Some(text);
 		}
+		ask::sync(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		open::sync(self);
 		self.session.publish();
@@ -560,6 +565,11 @@ impl TermHost for Tern {
 		composer::insert(self, text)
 	}
 
+	/// Through kitty's `paste_actions` ([`ask::paste`]).
+	fn grid_paste(&mut self, id: u64, text: &str) {
+		ask::paste(self, id, text);
+	}
+
 	fn grid_typed(&mut self, id: u64) {
 		tabbar::typed(self);
 		pip::typed(self, id);
@@ -596,6 +606,12 @@ impl TermHost for Tern {
 		} else {
 			self.system.open_url(url);
 		}
+	}
+
+	/// [`Self::open_url`] once [`ask::hyperlink`] allows it.
+	fn open_hyperlink(&mut self, id: u64, url: &str, mods: stencil_ui::Modifiers) {
+		let link = url.to_owned();
+		ask::hyperlink(self, url, move |app| app.open_url(id, &link, mods));
 	}
 
 	fn plain_links(&self) -> bool {

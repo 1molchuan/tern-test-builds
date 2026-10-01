@@ -308,8 +308,10 @@ impl Doc for Tern {
 		{
 			match to {
 				super::Paste::Pane => {
-					if !super::composer::insert(self, &text) {
-						self.session.paste(&text);
+					if !super::composer::insert(self, &text)
+						&& let Some(pane) = self.session.focus_id()
+					{
+						super::ask::paste(self, pane, &text);
 					}
 				},
 				super::Paste::Text => {
@@ -356,6 +358,9 @@ impl Doc for Tern {
 	fn system_event(&mut self, event: &SystemEvent) {
 		match event {
 			SystemEvent::Dialog { id, result } => {
+				if super::ask::dialog(self, *id, result) {
+					return;
+				}
 				#[cfg(target_os = "macos")]
 				if super::relocate::dialog(self, *id, result) {
 					return;

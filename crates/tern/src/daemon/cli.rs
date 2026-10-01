@@ -260,20 +260,13 @@ fn command_line(words: &[String]) -> Option<String> {
 	match words {
 		[] => None,
 		[one] => Some(one.clone()),
-		_ => Some(words.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" ")),
-	}
-}
-
-/// `word` quoted for a POSIX shell when it needs it.
-fn quote(word: &str) -> String {
-	let plain = !word.is_empty()
-		&& word
-			.chars()
-			.all(|c| c.is_ascii_alphanumeric() || "@%+=:,./_-".contains(c));
-	if plain {
-		word.to_owned()
-	} else {
-		format!("'{}'", word.replace('\'', r"'\''"))
+		_ => Some(
+			words
+				.iter()
+				.map(|w| crate::browse::quote(w))
+				.collect::<Vec<_>>()
+				.join(" "),
+		),
 	}
 }
 

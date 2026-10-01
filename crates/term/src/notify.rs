@@ -5,6 +5,9 @@
 //! [`NotifyAction`]s for the embedder. Replies are OSC payloads: the embedder
 //! frames them as `ESC ] <payload> ST` and writes them to the child.
 
+mod filter;
+
+pub use self::filter::{FilterError, NotificationFilter};
 use crate::clipboard::{Base64Stream, decode_b64};
 
 /// The urgency of a notification (OSC 99's `u` key).

@@ -115,7 +115,7 @@ use stencil_kit::{
 	scrollbar,
 };
 use stencil_term::{
-	CellSize, CursorShape, Key as TermKey, Mods, MouseAction, MouseButton, MouseEvent,
+	CellSize, CellUrl, CursorShape, Key as TermKey, Mods, MouseAction, MouseButton, MouseEvent,
 	SelectionMode, SurfaceId, Terminal, prompt_bar::BarLook,
 };
 use stencil_ui::{
@@ -202,6 +202,16 @@ pub trait TermHost: HasUi + Sized + 'static {
 		false
 	}
 
+	/// Pastes `text` into grid `id`'s program, bracketed when it asked: a
+	/// paste into the grid's input, or an input method committing several
+	/// characters at once. Hosts may rewrite or confirm it first (Tern:
+	/// kitty's `paste_actions`).
+	fn grid_paste(&mut self, id: u64, text: &str) {
+		if let Some(GridMut { term: Some(term), .. }) = self.grid(id) {
+			term.paste(text);
+		}
+	}
+
 	/// The user typed into grid `id` (a key or text went to its program):
 	/// hosts hide chrome that would distract while typing (Tern's floating
 	/// tab pill).
@@ -219,6 +229,13 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// and the modifiers (Tern: a browser block, ⌥ the other place).
 	fn open_url(&mut self, id: u64, url: &str, mods: Modifiers);
 
+	/// [`TermHost::open_url`] for an OSC 8 hyperlink, whose text need not
+	/// show where it goes: hosts may confirm first (kitty's
+	/// `allow_hyperlinks ask`). Opens it by default.
+	fn open_hyperlink(&mut self, id: u64, url: &str, mods: Modifiers) {
+		self.open_url(id, url, mods);
+	}
+
 	/// Whether a plain click on a URL in the cells opens it, beside
 	/// ⌘-click: the release of a press that did not drag, without ⇧ (which
 	/// extends a selection), unless the program tracks the mouse (it gets
@@ -232,14 +249,17 @@ pub trait TermHost: HasUi + Sized + 'static {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GridMenu {
 	/// Viewport x of the press.
-	pub x:        f32,
+	pub x:         f32,
 	/// Viewport y of the press.
-	pub y:        f32,
+	pub y:         f32,
 	/// The grid has selected text to offer copying.
-	pub selected: bool,
+	pub selected:  bool,
 	/// The URL under the press: a cell's OSC 8 or plain-text URL, or a link
 	/// in surface content ([`link_at`]).
-	pub link:     Option<String>,
+	pub link:      Option<String>,
+	/// [`GridMenu::link`] is a cell's OSC 8 hyperlink
+	/// ([`TermHost::open_hyperlink`]).
+	pub hyperlink: bool,
 }
 
 /// The link `node` is part of in surface content.
@@ -384,7 +404,7 @@ pub struct Grid {
 	surface_press: bool,
 	/// The URL a plain press landed on ([`TermHost::plain_links`]): its
 	/// release opens it unless the press dragged a selection.
-	link:          Option<String>,
+	link:          Option<CellUrl>,
 	/// The pointer rests on a URL a click would open (`.tv.url`: the hand).
 	on_url:        bool,
 	/// The finger on the grid, while one is down.
@@ -2217,25 +2237,35 @@ fn input<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 	if app.grid_text(id, &text) {
 		return;
 	}
-	let Some(GridMut { ui, grid, term }) = app.grid(id) else {
-		return;
-	};
-	grid.epoch = ui.now;
-	if let Some(term) = term {
-		let mut chars = text.chars();
-		let typed = match (chars.next(), chars.next()) {
-			(Some(ch), None) => predict::Stroke::Char(ch),
-			_ => predict::Stroke::Other,
+	let pasted = {
+		let Some(GridMut { ui, grid, term }) = app.grid(id) else {
+			return;
 		};
-		grid.predict.key(typed, term.screen(), ui.now);
-		if typed == predict::Stroke::Other {
-			term.paste(&text);
-		} else {
-			term.write(text.as_bytes());
+		grid.epoch = ui.now;
+		let mut pasted = false;
+		if let Some(term) = term {
+			let mut chars = text.chars();
+			let typed = match (chars.next(), chars.next()) {
+				(Some(ch), None) => predict::Stroke::Char(ch),
+				_ => predict::Stroke::Other,
+			};
+			grid.predict.key(typed, term.screen(), ui.now);
+			if typed == predict::Stroke::Other {
+				pasted = true;
+			} else {
+				term.write(text.as_bytes());
+				grid.draw(ui, term);
+			}
 		}
-		grid.draw(ui, term);
+		grid.blink(ui, false);
+		pasted
+	};
+	if pasted {
+		app.grid_paste(id, &text);
+		if let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) {
+			grid.draw(ui, term);
+		}
 	}
-	grid.blink(ui, false);
 	app.grid_typed(id);
 }
 
@@ -2269,9 +2299,9 @@ enum Pressed {
 	Done,
 	/// Open the context menu (with a selection to copy or not, and the
 	/// link under the press).
-	Menu { selected: bool, link: Option<String> },
+	Menu { selected: bool, link: Option<CellUrl> },
 	/// Open this URL.
-	Url(String),
+	Url(CellUrl),
 }
 
 /// Press on the grid: focuses it; reports the press to a program tracking
@@ -2306,7 +2336,7 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 			ev.prevent();
 			Pressed::Menu {
 				selected: !stencil_ui::input::selection_text(ui).is_empty(),
-				link:     link_at(ui, ev.target),
+				link:     link_at(ui, ev.target).map(|url| CellUrl { url, hyperlink: false }),
 			}
 		} else if ev.pointer.kind == PointerType::Touch && ev.button == PointerButton::Primary {
 			// Not prevented: a long press opens the menu, a pan past the
@@ -2335,9 +2365,21 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		// the menu" listener must not see it.
 		Pressed::Menu { selected, link } => {
 			ev.stop();
-			app.grid_menu(id, GridMenu { x, y, selected, link });
+			let hyperlink = link.as_ref().is_some_and(|l| l.hyperlink);
+			app.grid_menu(id, GridMenu { x, y, selected, link: link.map(|l| l.url), hyperlink });
 		},
-		Pressed::Url(url) => app.open_url(id, &url, ev.mods),
+		Pressed::Url(link) => open_link(app, id, &link, ev.mods),
+	}
+}
+
+/// Opens `link`, pressed in grid `id`: a hyperlink through
+/// [`TermHost::open_hyperlink`], a detected URL through
+/// [`TermHost::open_url`].
+fn open_link<A: TermHost>(app: &mut A, id: u64, link: &CellUrl, mods: Modifiers) {
+	if link.hyperlink {
+		app.open_hyperlink(id, &link.url, mods);
+	} else {
+		app.open_url(id, &link.url, mods);
 	}
 }
 
@@ -2614,8 +2656,8 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 	if selected {
 		app.grid_selected(id);
 	}
-	if let Some(url) = link {
-		app.open_url(id, &url, ev.mods);
+	if let Some(link) = link {
+		open_link(app, id, &link, ev.mods);
 	}
 }
 

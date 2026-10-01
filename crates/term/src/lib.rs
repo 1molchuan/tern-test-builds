@@ -61,13 +61,16 @@ pub use self::{
 	lens::{Invocation, LENS_CAP, LENS_TICK, Lens, Lenses, OutputLine},
 	mods::Mods,
 	mouse::{MouseAction, MouseButton, MouseEvent},
-	notify::{Notification, NotifyActions, NotifySupport, Occasion, ProgressState, Urgency},
+	notify::{
+		FilterError, Notification, NotificationFilter, NotifyActions, NotifySupport, Occasion,
+		ProgressState, Urgency,
+	},
 	pointer::PointerShape,
 	prompt_bar::{PromptBar, PromptStyle, RowBar},
 	pty::{Inbox, Link, SYNC_TIMEOUT, Terminal},
 	screen::{
-		CaptureFormat, CommandOutput, Corrupt, CursorShape, ExtraCursor, MAX_MARK_GROUP, Marker, Run,
-		Screen, SelectionMode,
+		CaptureFormat, CellUrl, CommandOutput, Corrupt, CursorShape, ExtraCursor, MAX_MARK_GROUP,
+		Marker, Run, Screen, SelectionMode,
 	},
 	surface::{
 		Blob, Document, Kind, Node, ProgramPalette, Reveal, RevealAt, Surface, SurfaceEnv, SurfaceId,

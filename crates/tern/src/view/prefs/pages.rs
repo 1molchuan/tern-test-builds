@@ -9,7 +9,9 @@ use super::Tern;
 use crate::{
 	profile,
 	session::hosts,
-	settings::{self, AutoSave, BlockKind, DEFAULT_AGENT, LinkClick, LinkTarget, Msaa, TabDir},
+	settings::{
+		self, AutoSave, BlockKind, DEFAULT_AGENT, LinkClick, LinkTarget, Msaa, Permission, TabDir,
+	},
 	view::{
 		commands::Command,
 		keymap::{self, chord_label, command_label as key},
@@ -257,7 +259,8 @@ impl AutoSaveKind {
 }
 
 /// Terminal: scrolling, native program surfaces, command output and
-/// completion, the native prompt and its style, and the built-in profile.
+/// completion, the native prompt and its style, what programs may do and
+/// what pasting confirms, and the built-in profile.
 pub fn terminal(app: &mut Tern) {
 	let sec = section(app, "Scrolling");
 	switch(
@@ -324,6 +327,7 @@ pub fn terminal(app: &mut Tern) {
 		|s, v| s.native_prompt = v,
 	);
 	super::prompt::build(app, sec);
+	security(app);
 
 	let sec = section(app, "Built in");
 	let (x, y) = profile::GRID.padding;
@@ -350,6 +354,88 @@ pub fn terminal(app: &mut Tern) {
 		ui!(ui, dl => <dt>{k}</dt>);
 		ui!(ui, dl => <dd class="mono">{v}</dd>);
 	}
+}
+
+/// Terminal › Security and Pasting: what programs may do with the
+/// clipboard, links and notifications, and what pasting confirms (kitty's
+/// `clipboard_control`, `allow_hyperlinks`, `filter_notification` and
+/// `paste_actions`).
+fn security(app: &mut Tern) {
+	let choices =
+		[(Permission::Allow, "Allow"), (Permission::Ask, "Ask"), (Permission::Deny, "Never")];
+	let sec = section(app, "Security");
+	segmented(
+		app,
+		sec,
+		"Programs copy to the clipboard",
+		"vim, tmux and programs over ssh copy with OSC 52. Ask shows what a program copies first. \
+		 Programs never read the clipboard.",
+		&choices,
+		|s| s.clipboard_write,
+		|s, v| s.clipboard_write = v,
+	);
+	segmented(
+		app,
+		sec,
+		"Program links",
+		"OSC 8 links, whose text need not show where they go. Ask shows the address before opening; \
+		 Never ignores them.",
+		&choices,
+		|s| s.hyperlinks,
+		|s, v| s.hyperlinks = v,
+	);
+	switch(
+		app,
+		sec,
+		"Program notifications",
+		"Programs' alerts (OSC 9, 99 and 777) show as toasts and in the inbox. notification_filters \
+		 in settings.json drops some, as kitty's filter_notification does.",
+		|s| s.notifications,
+		|s, v| s.notifications = v,
+	);
+
+	let sec = section(app, "Pasting");
+	switch(
+		app,
+		sec,
+		"Confirm risky pastes",
+		"Ask before pasting control codes, or line breaks into a program that would run each line, \
+		 offering to sanitize them.",
+		|s| s.paste.confirm,
+		|s, v| s.paste.confirm = v,
+	);
+	switch(
+		app,
+		sec,
+		"Sanitize control codes",
+		"Control codes paste as visible symbols, without asking.",
+		|s| s.paste.replace_dangerous_control_codes,
+		|s, v| s.paste.replace_dangerous_control_codes = v,
+	);
+	switch(
+		app,
+		sec,
+		"Paste line breaks without Enter",
+		"Line breaks paste as NEL, which starts a new line without running the one before.",
+		|s| s.paste.replace_newline,
+		|s, v| s.paste.replace_newline = v,
+	);
+	switch(
+		app,
+		sec,
+		"Confirm large pastes",
+		&format!("Ask before pasting more than {} KB.", crate::paste::LARGE / 1024),
+		|s| s.paste.confirm_if_large,
+		|s, v| s.paste.confirm_if_large = v,
+	);
+	switch(
+		app,
+		sec,
+		"Quote URLs at the prompt",
+		"A URL pasted at the shell prompt is quoted, so ? and & stay part of it.",
+		|s| s.paste.quote_urls_at_prompt,
+		|s, v| s.paste.quote_urls_at_prompt = v,
+	);
 }
 
 /// The Built in fact for an Option key choice.

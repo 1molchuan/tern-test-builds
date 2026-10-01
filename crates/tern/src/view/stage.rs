@@ -579,7 +579,7 @@ fn head_press(app: &mut Tern, id: u64, ev: &mut Event) {
 			.and_then(|t| t.screen().selection_text())
 			.is_some_and(|t| !t.is_empty());
 		ev.stop();
-		let menu = GridMenu { x: ev.x, y: ev.y, selected, link: None };
+		let menu = GridMenu { x: ev.x, y: ev.y, selected, ..GridMenu::default() };
 		menus::pane_menu(app, id, menu);
 	}
 }

@@ -38,7 +38,8 @@ use crate::{
 	layout::{Axis, Dir, Node, Place},
 	profile, program,
 	settings::{
-		BlockKind, Headings, Layout, PaneHeaders, Settings, TabDir, TabOrientation, ThemePref,
+		BlockKind, Headings, Layout, PaneHeaders, Permission, Settings, TabDir, TabOrientation,
+		ThemePref,
 	},
 };
 
@@ -516,6 +517,11 @@ pub struct Session {
 	pub toasts:         Vec<Toast>,
 	/// Text a program copied (OSC 52) for the view to put on the clipboard.
 	pub clipboard:      Option<String>,
+	/// Text programs asked to copy under [`Permission::Ask`], by pane,
+	/// oldest first, for the view to confirm.
+	pub copy_asks:      Vec<(u64, String)>,
+	/// [`Settings::notification_filters`], parsed.
+	filters:            NotificationFilters,
 	/// Completion requests and prompt changes for the view, oldest first.
 	pub completions:    Vec<Completing>,
 	/// Browser automation ops the daemons relayed, oldest first, for the
@@ -622,6 +628,8 @@ impl Session {
 			},
 			toasts: Vec::new(),
 			clipboard: None,
+			copy_asks: Vec::new(),
+			filters: NotificationFilters::default(),
 			completions: Vec::new(),
 			browser_calls: Vec::new(),
 			window_focused: true,
@@ -2123,6 +2131,8 @@ impl Session {
 		// Inbox entries: pane, alert, detail (`None`: the pane's label).
 		let mut alerts: Vec<(u64, Alert, Option<String>)> = Vec::new();
 		let held = self.held_hosts();
+		let clipboard_policy = self.settings.clipboard_policy();
+		let hyperlinks = self.settings.hyperlinks != Permission::Deny;
 		for pane in &mut self.panes {
 			let Some(term) = pane.term.as_mut() else {
 				continue;
@@ -2131,7 +2141,10 @@ impl Session {
 				continue;
 			}
 			term.set_visible(visible.contains(&pane.id));
-			term.screen_mut().set_surface_clock(clock);
+			let screen = term.screen_mut();
+			screen.set_surface_clock(clock);
+			screen.set_clipboard_policy(clipboard_policy);
+			screen.set_allow_hyperlinks(hyperlinks);
 			let listened = term.screen().surfaces().listening();
 			screens |= term.pump();
 			let events = term.events();
@@ -2206,6 +2219,13 @@ impl Session {
 						pane.last = Some(Finished { line: run.line, status: exit_status, took });
 					},
 					Event::Notification(n) => {
+						let shown = self.settings.notifications
+							&& !self
+								.filters
+								.drops(&self.settings.notification_filters, &n, &mut toasts);
+						if !shown {
+							continue;
+						}
 						let (text, sub) = if n.title.is_empty() {
 							(n.body, String::new())
 						} else {
@@ -2226,10 +2246,17 @@ impl Session {
 						pane.reports = true;
 					},
 					Event::ClipboardWrite { target: ClipboardTarget::Clipboard, data } => {
-						clipboard = data
+						let text = data
 							.into_iter()
 							.find(|(mime, _)| mime.starts_with("text/plain"))
 							.and_then(|(_, bytes)| String::from_utf8(bytes).ok());
+						// A write already under way when the setting turned
+						// to Never still arrives.
+						match (self.settings.clipboard_write, text) {
+							(Permission::Allow, text @ Some(_)) => clipboard = text,
+							(Permission::Ask, Some(text)) => self.copy_asks.push((pane.id, text)),
+							_ => {},
+						}
 					},
 					Event::ClipboardRead(request) => {
 						term.respond(|s| s.clipboard_read_denied(&request));
@@ -2313,6 +2340,44 @@ impl Session {
 		} else {
 			Polled::Nothing
 		}
+	}
+}
+
+/// [`Settings::notification_filters`] parsed, kept until the rules change.
+#[derive(Default)]
+struct NotificationFilters {
+	/// The rules parsed.
+	rules:  Vec<String>,
+	/// Those of them that parsed.
+	parsed: Vec<stencil_term::NotificationFilter>,
+}
+
+impl NotificationFilters {
+	/// Whether one of `rules` drops `n`. Rules are parsed again when they
+	/// changed; one that does not parse is ignored, as in kitty, and says
+	/// so in an error toast pushed to `toasts`.
+	fn drops(
+		&mut self,
+		rules: &[String],
+		n: &stencil_term::Notification,
+		toasts: &mut Vec<Toast>,
+	) -> bool {
+		if self.rules != rules {
+			self.rules = rules.to_vec();
+			self.parsed.clear();
+			for rule in rules {
+				match stencil_term::NotificationFilter::parse(rule) {
+					Ok(filter) => self.parsed.push(filter),
+					Err(error) => toasts.push(Toast {
+						level: ToastLevel::Error,
+						text:  format!("Ignoring notification filter {rule:?}"),
+						sub:   error.to_string(),
+						pane:  None,
+					}),
+				}
+			}
+		}
+		self.parsed.iter().any(|f| f.matches(n))
 	}
 }
 

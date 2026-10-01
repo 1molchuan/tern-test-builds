@@ -6,7 +6,7 @@ use stencil_kit::{Menu, MenuHandle, MenuItem};
 use stencil_termview::{GridMenu, TermHost};
 use stencil_ui::{Event, Key, Modifiers, NodeId, Tag, Ui, ui};
 
-use super::{Tern, browser, commands::Command, file, tabbar};
+use super::{Tern, ask, browser, commands::Command, file, tabbar};
 use crate::{session::TabColor, settings::LinkTarget};
 
 /// Gap between a popover and the viewport edge (px).
@@ -100,7 +100,7 @@ fn item(command: Command) -> MenuItem<Tern> {
 /// find, clear, restart, close. It acts on pane `id`, which the press
 /// focused.
 pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
-	let GridMenu { x, y, selected, link } = menu;
+	let GridMenu { x, y, selected, link, hyperlink } = menu;
 	// A picture in picture has its own menu (return to split, dock, corners).
 	if app.session.is_pip(id) {
 		super::pip::pip_menu(app, id, x, y);
@@ -118,7 +118,7 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	let zoomed = app.session.tab().is_some_and(|t| t.zoomed);
 	let target = app.session.settings.link_target;
 	let mut items = link
-		.map(|url| link_items(id, url, target))
+		.map(|url| link_items(id, url, hyperlink, target))
 		.unwrap_or_default();
 	if selected {
 		items.push(item(Command::Copy));
@@ -156,42 +156,57 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 /// then a separator: a web link opens in a Tern browser block or the
 /// default browser (`target` first), a `file://` link in a file block (as
 /// a click does), anything else in its default app; the link (a file's
-/// path) copies.
-fn link_items(id: u64, url: String, target: LinkTarget) -> Vec<MenuItem<Tern>> {
+/// path) copies. A `hyperlink` (OSC 8) opens through [`ask::hyperlink`].
+fn link_items(id: u64, url: String, hyperlink: bool, target: LinkTarget) -> Vec<MenuItem<Tern>> {
 	let mut items = Vec::new();
 	let copy = if let Some((path, ..)) = file::file_url(&url) {
-		items.push(
-			MenuItem::new("Open file")
-				.lead(Icon::File)
-				.on_click(move |app: &mut Tern| app.open_url(id, &url, Modifiers::default())),
-		);
+		items.push(open_item("Open file", Icon::File, &url, hyperlink, move |app, url| {
+			app.open_url(id, &url, Modifiers::default());
+		}));
 		copy_item("Copy path", path.display().to_string())
 	} else if browser::is_web(&url) {
-		let open = url.clone();
-		let outside = MenuItem::new("Open link in browser")
-			.lead(Icon::Open)
-			.on_click(move |app: &mut Tern| app.system.open_url(open.clone()));
-		let open = url.clone();
-		let inside = MenuItem::new("Open link in Tern")
-			.lead(Icon::Globe)
-			.on_click(move |app: &mut Tern| browser::open(app, &open));
+		let outside = open_item("Open link in browser", Icon::Open, &url, hyperlink, |app, url| {
+			app.system.open_url(url);
+		});
+		let inside = open_item("Open link in Tern", Icon::Globe, &url, hyperlink, |app, url| {
+			browser::open(app, &url);
+		});
 		match target {
 			LinkTarget::Tern => items.extend([inside, outside]),
 			LinkTarget::Browser => items.extend([outside, inside]),
 		}
 		copy_item("Copy link", url)
 	} else {
-		let open = url.clone();
-		items.push(
-			MenuItem::new("Open link")
-				.lead(Icon::Open)
-				.on_click(move |app: &mut Tern| app.system.open_url(open.clone())),
-		);
+		items.push(open_item("Open link", Icon::Open, &url, hyperlink, |app, url| {
+			app.system.open_url(url);
+		}));
 		copy_item("Copy link", url)
 	};
 	items.push(copy);
 	items.push(MenuItem::separator());
 	items
+}
+
+/// A menu item labelled `label` opening `url` with `open`; a `hyperlink`
+/// (OSC 8) goes through [`ask::hyperlink`].
+fn open_item(
+	label: &str,
+	icon: Icon,
+	url: &str,
+	hyperlink: bool,
+	open: impl Fn(&mut Tern, String) + Clone + 'static,
+) -> MenuItem<Tern> {
+	let url = url.to_owned();
+	MenuItem::new(label)
+		.lead(icon)
+		.on_click(move |app: &mut Tern| {
+			let (open, target) = (open.clone(), url.clone());
+			if hyperlink {
+				ask::hyperlink(app, &url, move |app| open(app, target));
+			} else {
+				open(app, target);
+			}
+		})
 }
 
 /// A menu item labelled `label` putting `text` on the clipboard.

@@ -42,6 +42,7 @@ pub use self::{
 	pack::Corrupt,
 	reports::ExtraCursor,
 	selection::SelectionMode,
+	url::CellUrl,
 };
 use self::{
 	history::LastVisitedPrompt, links::HyperlinkPool, osc::PromptSettings, selection::Selection,
@@ -976,6 +977,13 @@ impl Screen {
 		if !self.prompt_settings().redraws_prompts {
 			return None;
 		}
+		self.prompt_row()
+	}
+
+	/// The first row of the prompt the cursor is on: `None` when no prompt
+	/// mark is found above the cursor, or when the search reaches command
+	/// output first.
+	fn prompt_row(&self) -> Option<usize> {
 		let mut row = self.cursor.row;
 		loop {
 			match self.grid[row].prompt {
@@ -996,6 +1004,12 @@ impl Screen {
 	#[must_use]
 	pub fn redraws_prompt(&self) -> bool {
 		!self.alt_screen() && self.current_prompt().is_some()
+	}
+
+	/// Whether the shell waits at its prompt for input: the cursor shows on
+	#[must_use]
+	pub fn at_prompt(&self) -> bool {
+		self.modes.show_cursor && !self.alt_screen() && self.prompt_row().is_some()
 	}
 
 	/// Takes the pending answers to terminal queries.

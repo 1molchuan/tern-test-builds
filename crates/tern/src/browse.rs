@@ -383,13 +383,22 @@ pub fn shell_quote(path: &str) -> String {
 	let (home, rest) = path
 		.strip_prefix("~/")
 		.map_or(("", path), |rest| ("~/", rest));
-	let plain = |c: char| {
-		c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+' | ',' | ':' | '@' | '%')
-	};
-	if !rest.is_empty() && rest.chars().all(plain) {
-		return format!("{home}{rest}");
+	format!("{home}{}", quote(rest))
+}
+
+/// `word` quoted for a POSIX shell when it needs it, as Python's
+/// `shlex.quote`: left alone when it is all letters, digits and
+/// `@%+=:,./_-`, else single-quoted (`'it'\''s'`).
+pub fn quote(word: &str) -> String {
+	let plain = !word.is_empty()
+		&& word
+			.chars()
+			.all(|c| c.is_ascii_alphanumeric() || "@%+=:,./_-".contains(c));
+	if plain {
+		word.to_owned()
+	} else {
+		format!("'{}'", word.replace('\'', r"'\''"))
 	}
-	format!("{home}'{}'", rest.replace('\'', r"'\''"))
 }
 
 /// The text that types `targets` at a shell prompt in `cwd`: each path
