@@ -958,9 +958,7 @@ impl Session {
 				prompt,
 			};
 			daemon.surfaces(surfaces);
-			let mut term = daemon.spawn(spawn, profile::config(colors));
-			term.screen_mut().set_surface_env(surfaces);
-			pane.term = Some(term);
+			pane.term = Some(daemon.spawn(spawn, profile::config(colors)));
 			pane.ended = None;
 			pane.error = None;
 			return;

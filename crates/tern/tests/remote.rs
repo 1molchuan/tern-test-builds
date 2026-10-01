@@ -37,7 +37,7 @@ use stencil_files::{
 	ops::{Op, UndoRecord},
 	proto::{Change, Event as FsEvent, Opts, Prio, Request as FsRequest},
 };
-use stencil_term::{Config, Terminal, Theme};
+use stencil_term::{Config, SurfaceEnv, SurfaceMode, Terminal, Theme};
 use stencil_tern::{
 	browse::{Listing, Source},
 	daemon::{
@@ -47,6 +47,7 @@ use stencil_tern::{
 		wire::{Spawn, encode_theme},
 	},
 	layout::Axis,
+	profile,
 	session::{Session, Tab, hosts::host_of},
 	settings::Settings,
 };
@@ -254,6 +255,35 @@ fn wait_pane(session: &mut Session, pane: u64, what: &str, done: impl Fn(&str) -
 	}
 }
 
+/// Pumps `term` until its screen holds the finished lens block of a `cat` of
+/// a file ending `file`, and returns the block's role.
+fn wait_block(term: &mut Terminal, file: &str) -> String {
+	let deadline = Instant::now() + Duration::from_secs(15);
+	loop {
+		term.pump();
+		let block = term.screen().surfaces().iter().find(|b| {
+			b.mode() == SurfaceMode::Block
+				&& b
+					.title()
+					.is_some_and(|t| t.starts_with("cat ") && t.ends_with(file))
+				&& b
+					.doc()
+					.get("b")
+					.and_then(|node| node.prop("state"))
+					.is_some_and(|state| state == "done")
+		});
+		if let Some(block) = block {
+			return block.role().unwrap_or_default().to_owned();
+		}
+		assert!(
+			Instant::now() < deadline,
+			"waited for the block of `cat {file}`; the screen reads:\n{}",
+			term.screen().scrollback_text()
+		);
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
 /// Types `text` into pane `pane` of `session`.
 fn type_into(session: &mut Session, pane: u64, text: &str) {
 	session
@@ -278,11 +308,11 @@ fn wait_update(client: &Client, what: &str, want: impl Fn(&Update) -> bool) -> V
 }
 
 /// Waits for `client` to receive the screen of pane `pane`, which another
-/// window started.
-fn take(client: &Client, pane: u64) -> Terminal {
+/// window started, and takes it with `config`.
+fn take(client: &Client, pane: u64, config: &Config) -> Terminal {
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {
-		if let Some(term) = client.take_terminal(pane, Config::default()) {
+		if let Some(term) = client.take_terminal(pane, config.clone()) {
 			return term;
 		}
 		assert!(Instant::now() < deadline, "the pane never reached this window");
@@ -536,7 +566,7 @@ fn two_people_on_two_connections_share_one_session_live() {
 	// I start a program; my friend's window gets its screen, then its output.
 	let pane = welcome.ids + 1;
 	let mut here = mine.spawn(spawn(pane, &dir, "/bin/cat", &[]), Config::default());
-	let mut there = take(&theirs, pane);
+	let mut there = take(&theirs, pane, &Config::default());
 	there.write(b"typed on the other machine\r");
 	wait_for(&mut here, "my friend's input", |t| t.contains("typed on the other machine"));
 	wait_for(&mut there, "its echo on their side", |t| t.contains("typed on the other machine"));
@@ -616,6 +646,94 @@ fn a_windows_splits_run_the_accounts_login_shell_over_its_one_connection() {
 			thread::sleep(Duration::from_millis(20));
 		}
 	}
+}
+
+#[test]
+fn a_remote_shell_starting_as_its_window_attaches_gets_the_windows_lens_and_completion_variables() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	// The host's own settings have both off: the shell's environment comes
+	// from the window that starts it, whose settings have both on.
+	std::fs::create_dir_all(dir.join("server")).expect("config directory");
+	std::fs::write(
+		dir.join("server/settings.json"),
+		r#"{"command_lenses": false, "native_completion": false}"#,
+	)
+	.expect("settings");
+	let server = serve(&dir, 0);
+	let spec = pinned(&dir, &server, None);
+	let (client, welcome) =
+		connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
+
+	// The window's first shell starts as soon as its wake is set.
+	let mut session = Session::new(Settings::default(), dir.clone(), true);
+	session
+		.attach_client(&spec.to_string(), client, welcome)
+		.expect("the host attaches");
+	session.set_wake(Arc::new(|| {}));
+	let pane = session.tab().map(Tab::visible).unwrap_or_default()[0];
+	let print = "printf 'vars[%s %s]\\n' \"${TERN_LENSES:-off}\" \"${TERN_COMPLETE:-off}\"\r";
+	type_into(&mut session, pane, print);
+	wait_pane(&mut session, pane, "the shell's variables", |t| t.contains("vars[1 1]"));
+
+	type_into(&mut session, pane, "exit\r");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while session.pane(pane).is_some_and(|p| p.exited.is_none()) {
+		assert!(Instant::now() < deadline, "the shell never exited");
+		let _ = session.poll();
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// A program that shows each file named on a line it reads the way a shell
+/// with Tern's integration shows a `cat`: `OSC 133;C` with the command
+/// line, the file, `OSC 133;D`.
+const CAT_LOOP: &str = r#"while read f; do printf '\033]133;C;cmdline=cat\\ %s\007' "$f"; cat "$f"; printf '\033]133;D;0\007'; done"#;
+
+#[test]
+fn commands_are_lensed_in_a_pane_a_window_took_from_the_host_as_in_one_it_started() {
+	let (_tmp, dir) = scratch();
+	let (me, friend) = (key(&dir.join("id_me")), key(&dir.join("id_friend")));
+	authorize(&dir, &[&me, &friend]);
+	let server = serve(&dir, 0);
+	let spec = pinned(&dir, &server, None);
+	for name in ["a.rs", "b.rs"] {
+		std::fs::write(dir.join(name), "fn main() {\n\tprintln!(\"hi\");\n}\n").expect("source");
+	}
+	// Both windows have command lenses on and make their screens as Tern does.
+	let env = SurfaceEnv { enabled: true, lenses: true, ..SurfaceEnv::default() };
+	let config = profile::config(Theme::default());
+	let (mine, welcome) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("I log in");
+	mine.surfaces(env);
+
+	// A window lenses what its own pane shows.
+	let pane = welcome.ids + 1;
+	let mut here = mine.spawn(spawn(pane, &dir, "/bin/sh", &["-c", CAT_LOOP]), config.clone());
+	here.write(format!("{}\n", dir.join("a.rs").display()).as_bytes());
+	assert_eq!(wait_block(&mut here, "a.rs"), "lens.view.file");
+
+	// A window lenses what a pane it took from the host shows too: the screen
+	// the host sent holds the first command's block, and the next one is
+	// diverted.
+	let (theirs, _) =
+		connect_with(&spec, &options(&dir, &dir.join("id_friend"))).expect("my friend logs in");
+	theirs.surfaces(env);
+	let mut there = take(&theirs, pane, &config);
+	assert!(
+		there
+			.screen()
+			.surfaces()
+			.iter()
+			.any(|b| b.mode() == SurfaceMode::Block),
+		"the snapshot carries the first block"
+	);
+	there.write(format!("{}\n", dir.join("b.rs").display()).as_bytes());
+	assert_eq!(wait_block(&mut there, "b.rs"), "lens.view.file");
+
+	mine.kill(pane);
+	mine.detach();
+	theirs.detach();
 }
 
 #[test]

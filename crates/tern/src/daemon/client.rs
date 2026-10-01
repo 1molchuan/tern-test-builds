@@ -297,6 +297,9 @@ pub(super) struct Shared {
 	next_tree:    AtomicU64,
 	/// Where file hub replies and link news go (`crate::files::client`).
 	files:        Mutex<Option<crate::files::client::LinkSink>>,
+	/// What the window last told the daemon's screens ([`Client::surfaces`]):
+	/// the screens this connection hands out follow it.
+	surfaces:     Mutex<stencil_term::SurfaceEnv>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -327,6 +330,7 @@ impl Shared {
 			trees: Mutex::new(HashMap::new()),
 			next_tree: AtomicU64::new(1),
 			files: Mutex::new(None),
+			surfaces: Mutex::new(stencil_term::SurfaceEnv::default()),
 		}
 	}
 
@@ -758,11 +762,13 @@ impl Client {
 	}
 
 	/// Starts `spawn`'s program in the daemon; its terminal draws at once
-	/// (blank until output arrives).
+	/// (blank until output arrives), with the screen settings the window
+	/// last gave ([`Client::surfaces`]).
 	pub fn spawn(&self, spawn: Spawn, config: Config) -> Terminal {
 		let inbox = Inbox::new();
 		self.shared.inboxes.lock().insert(spawn.pane, inbox.clone());
-		let screen = Screen::with_config(spawn.cols, spawn.rows, config);
+		let mut screen = Screen::with_config(spawn.cols, spawn.rows, config);
+		screen.set_surface_env(*self.shared.surfaces.lock());
 		let pane = spawn.pane;
 		self.shared.send(&Request::Spawn(spawn));
 		Terminal::remote(
@@ -774,11 +780,14 @@ impl Client {
 
 	/// Pane `pane`'s terminal, from the screen the daemon sent (at the
 	/// handshake, when another window started it, or after a reconnect);
-	/// `None` until it came.
+	/// `None` until it came. A snapshot carries no screen settings: the
+	/// screen gets the ones the window last gave ([`Client::surfaces`]), as
+	/// a pane this window started has them.
 	pub fn take_terminal(&self, pane: u64, config: Config) -> Option<Terminal> {
 		let Pending { screen, size, inbox } = self.shared.pending.lock().remove(&pane)?;
-		let screen = Screen::restore(&screen, config.clone())
+		let mut screen = Screen::restore(&screen, config.clone())
 			.unwrap_or_else(|_| Screen::with_config(size.0, size.1, config));
+		screen.set_surface_env(*self.shared.surfaces.lock());
 		Some(Terminal::remote(
 			screen,
 			Box::new(PaneLink { pane, shared: Arc::clone(&self.shared) }),
@@ -1005,8 +1014,12 @@ impl Client {
 		self.shared.send(&Request::Theme(theme));
 	}
 
-	/// Tells the daemon's screens what to answer a surface `hello` with.
+	/// Tells the daemon's screens what to answer a surface `hello` with,
+	/// and whether to divert commands into lens blocks; the screens this
+	/// connection hands out from now on ([`Client::spawn`],
+	/// [`Client::take_terminal`]) follow the same settings.
 	pub fn surfaces(&self, env: stencil_term::SurfaceEnv) {
+		*self.shared.surfaces.lock() = env;
 		let stencil_term::SurfaceEnv { enabled, dark, reduce_motion, lenses, complete } = env;
 		self
 			.shared
