@@ -6,6 +6,12 @@
 //! writes text); an item without the marker, stored by something else, is
 //! returned as its raw bytes.
 //!
+//! A run of the tool that takes longer than [`TIMEOUT`] is killed and fails,
+//! and so does every later call in the process without running it: an
+//! activatable Secret Service that never claims its bus name (`KWallet` with
+//! its Secret Service API off, a crashing keyring daemon) otherwise holds
+//! every call for D-Bus's 25-second timeout, once per round trip.
+//!
 //! [`encrypt`] seals with AES-256-GCM under a random 32-byte key kept as the
 //! secret of account [`KEY_ACCOUNT`] under the service (created by the
 //! first [`encrypt`], cached for the process), in the macOS host's envelope:
@@ -14,9 +20,14 @@
 
 use std::{
 	collections::HashMap,
-	io::Write,
+	io::{Read, Write},
 	process::{Command, Stdio},
-	sync::LazyLock,
+	sync::{
+		LazyLock,
+		atomic::{AtomicBool, Ordering},
+		mpsc,
+	},
+	time::Duration,
 };
 
 use aes_gcm::{
@@ -41,6 +52,15 @@ const TAG_LEN: usize = 16;
 const OVERHEAD: usize = 1 + NONCE_LEN + TAG_LEN;
 /// What [`decrypt`] reports for input [`encrypt`] did not produce.
 const FOREIGN: &str = "not encrypted by this app";
+/// How long one `secret-tool` run may take: well past a responsive
+/// service's answer and time to type a keyring password into an unlock
+/// prompt, short of D-Bus's 25-second timeout an unresponsive service
+/// costs per round trip.
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+/// A `secret-tool` run outlived [`TIMEOUT`]: the Secret Service does not
+/// answer, so later calls fail at once.
+static UNRESPONSIVE: AtomicBool = AtomicBool::new(false);
 
 /// An AES-256 key.
 type Key = [u8; 32];
@@ -51,8 +71,17 @@ type Key = [u8; 32];
 static KEYS: LazyLock<Mutex<HashMap<String, Key>>> = LazyLock::new(Mutex::default);
 
 /// Runs `secret-tool` with `args`, feeding it `input`: its exit status and
-/// output.
+/// output, within [`TIMEOUT`].
 fn secret_tool(args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>, String), HostError> {
+	let unresponsive = || {
+		HostError::Failed(format!(
+			"secret-tool: the Secret Service did not answer within {} s",
+			TIMEOUT.as_secs()
+		))
+	};
+	if UNRESPONSIVE.load(Ordering::Relaxed) {
+		return Err(unresponsive());
+	}
 	let mut child = Command::new("secret-tool")
 		.args(args)
 		.stdin(if input.is_some() {
@@ -67,16 +96,40 @@ fn secret_tool(args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>, St
 			std::io::ErrorKind::NotFound => HostError::Unsupported,
 			_ => HostError::Failed(format!("secret-tool: {err}")),
 		})?;
-	if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
-		stdin
-			.write_all(input)
-			.map_err(|err| HostError::Failed(format!("secret-tool: {err}")))?;
+	// The pipes are fed and drained on a thread, so a tool that stops
+	// reading or writing never holds this one past the timeout.
+	let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+	let input = input.map(<[u8]>::to_vec);
+	let (tx, rx) = mpsc::channel();
+	let piped = std::thread::Builder::new()
+		.name(String::from("stencil-secret-tool"))
+		.spawn(move || {
+			let fed = match (input, stdin) {
+				(Some(input), Some(mut stdin)) => stdin.write_all(&input),
+				_ => Ok(()),
+			};
+			let (mut out, mut err) = (Vec::new(), Vec::new());
+			let read = fed
+				.and_then(|()| stdout.map_or(Ok(0), |mut s| s.read_to_end(&mut out)))
+				.and_then(|_| stderr.map_or(Ok(0), |mut s| s.read_to_end(&mut err)));
+			let _ = tx.send(read.map(|_| (out, err)));
+		});
+	if let Err(err) = piped {
+		let _ = child.kill();
+		let _ = child.wait();
+		return Err(HostError::Failed(format!("secret-tool: {err}")));
 	}
-	let output = child
-		.wait_with_output()
-		.map_err(|err| HostError::Failed(format!("secret-tool: {err}")))?;
-	let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-	Ok((output.status.success(), output.stdout, error))
+	let Ok(piped) = rx.recv_timeout(TIMEOUT) else {
+		UNRESPONSIVE.store(true, Ordering::Relaxed);
+		let _ = child.kill();
+		let _ = child.wait();
+		return Err(unresponsive());
+	};
+	let status = child.wait();
+	let (out, err) = piped.map_err(|err| HostError::Failed(format!("secret-tool: {err}")))?;
+	let status = status.map_err(|err| HostError::Failed(format!("secret-tool: {err}")))?;
+	let error = String::from_utf8_lossy(&err).trim().to_owned();
+	Ok((status.success(), out, error))
 }
 
 /// The secret stored for `service` + `account`, `None` when there is none.
