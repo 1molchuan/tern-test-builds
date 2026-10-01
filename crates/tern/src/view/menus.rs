@@ -127,6 +127,12 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	}
 	if selected {
 		items.push(item(Command::Copy));
+	} else if let Some(block) = app
+		.stage
+		.surfaces(id)
+		.and_then(|views| views.markdown_at(&app.ui, [x, y]))
+	{
+		items.push(copy_item("Copy", block.markdown));
 	}
 	items.push(item(Command::Paste));
 	items.push(MenuItem::separator());

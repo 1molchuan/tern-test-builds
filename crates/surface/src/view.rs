@@ -300,6 +300,13 @@ pub struct MenuItem {
 	pub label: String,
 }
 
+/// A rendered markdown block under a point ([`View::markdown_at`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarkdownAt {
+	/// The block's markdown as written.
+	pub markdown: String,
+}
+
 /// One rendered surface (see the module docs).
 pub struct View {
 	/// State shared with the DOM handlers.
@@ -1015,13 +1022,6 @@ impl View {
 		});
 	}
 
-	/// Whether `layer` holds a `prefs` page, which draws as a sheet docked
-	/// at the pane's right edge: the host reserves that edge
-	/// (`stencil_termview::Grid::set_aside`) so `main` and `dock` end beside
-	/// it.
-	pub fn aside<A: 'static>(&self, ui: &Ui<A>) -> bool {
-		let st = self.st.borrow();
-		let layer = st.regions[2];
 	/// The mouse's Back button: runs the click action of omp's `esc main`
 	/// row (role `omp.composer.exit`, drawn while viewing a subagent) on the
 	/// next sync, as a click on it does; false when none is drawn.
@@ -1045,6 +1045,13 @@ impl View {
 		true
 	}
 
+	/// Whether `layer` holds a `prefs` page, which draws as a sheet docked
+	/// at the pane's right edge: the host reserves that edge
+	/// (`stencil_termview::Grid::set_aside`) so `main` and `dock` end beside
+	/// it.
+	pub fn aside<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		let st = self.st.borrow();
+		let layer = st.regions[2];
 		st.nodes.values().any(|m| {
 			m.kind == Kind::Prefs && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == layer)
 		})
@@ -1106,6 +1113,18 @@ impl View {
 			.iter()
 			.filter(|(_, m)| matches!(m.kind, Kind::Editor | Kind::Input) && ui.contains(m.el))
 			.find_map(|(id, m)| kinds::editor::misspelling_at(ui, m, id, at))
+	}
+
+	/// The rendered markdown block (a top-level block of an `md` node) drawn
+	/// under viewport point `at`, for a context menu to copy; `None` over
+	/// anything else.
+	pub fn markdown_at<A: 'static>(&self, ui: &Ui<A>, at: [f32; 2]) -> Option<MarkdownAt> {
+		let hit = stencil_ui::paint::hit_test(ui.document(), at[0], at[1])?;
+		let st = self.st.borrow();
+		st.nodes
+			.values()
+			.filter(|m| m.kind == Kind::Md)
+			.find_map(|m| kinds::md::block_of(ui, m, hit))
 	}
 
 	/// The `edit` event (its `sf` set) replacing `typo` with `with`, for the

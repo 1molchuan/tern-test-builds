@@ -2132,12 +2132,12 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 		},
 		MenuContext::Encoding => rows(id, encoding_entries(stored.map(|m| m.encoding))),
 		MenuContext::LineEndings => rows(id, line_ending_entries(stored.map(|m| m.eol))),
-		MenuContext::Text { selection, target, read_only, .. } => {
+		MenuContext::Text { selection, target, read_only, block } => {
 			let mut m = Menu::new();
 			if *selection && !*read_only {
 				m = m.item(edit("Cut", "CmdOrCtrl+X", C::Cut));
 			}
-			if *selection {
+			if *selection || *block {
 				m = m.item(edit("Copy", "CmdOrCtrl+C", C::Copy));
 			}
 			if !*read_only {

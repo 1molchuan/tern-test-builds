@@ -93,6 +93,20 @@ pub fn report<A: EditorHost>(app: &mut A, id: u64, did: Did) {
 	}
 }
 
+/// The context menu's Cut, Copy and Select all on block `id`: the editing
+/// commands, except that Copy with nothing selected copies the block the
+/// menu was opened on.
+pub fn menu_command<A: EditorHost>(app: &mut A, id: u64, cmd: EditCommand) {
+	let did = with(app, id, |ed, ui, doc| {
+		if matches!(cmd, EditCommand::Copy) && ed.sel.is_empty() && ed.picked.is_empty() {
+			let unit = ed.menu_unit.clone()?;
+			return ed.units_copied(&[unit]).map(|(t, h)| Did::Copy(t, h));
+		}
+		Some(command(ed, ui, doc, cmd))
+	});
+	report(app, id, did.flatten().unwrap_or(Did::Nothing));
+}
+
 /// Attaches the editor's handlers.
 pub fn wire<A: EditorHost>(ui: &mut Ui<A>, root: NodeId, id: u64) {
 	ui.on(root, EventKind::BeforeInput, move |app: &mut A, ev| before_input(app, id, ev));
@@ -491,21 +505,27 @@ impl MarkdownEditor {
 
 	/// The Markdown (and HTML) of the selection or the picked blocks.
 	fn copied(&mut self) -> Option<(String, String)> {
-		let text = if self.picked.is_empty() {
-			let sel = self.sel;
-			if sel.is_empty() {
-				return None;
-			}
-			self.ctx(sel.range(), false, |ctx| ops::copy(ctx, sel))
-		} else {
-			let eol = self.chunks.style.eol;
-			let parts: Vec<&str> = self
-				.picked
-				.iter()
-				.map(|r| &self.chunks.src[r.clone()])
-				.collect();
-			parts.join(&format!("{eol}{eol}"))
-		};
+		if !self.picked.is_empty() {
+			return self.units_copied(&self.picked);
+		}
+		let sel = self.sel;
+		if sel.is_empty() {
+			return None;
+		}
+		let text = self.ctx(sel.range(), false, |ctx| ops::copy(ctx, sel));
+		let html = super::html::render(&text);
+		Some((text, html))
+	}
+
+	/// The Markdown (and HTML) of units `units` as written, a blank line
+	/// between them; `None` when one is no longer in the document.
+	pub(super) fn units_copied(&self, units: &[Range<usize>]) -> Option<(String, String)> {
+		let eol = self.chunks.style.eol;
+		let parts = units
+			.iter()
+			.map(|r| self.chunks.src.get(r.clone()))
+			.collect::<Option<Vec<&str>>>()?;
+		let text = parts.join(&format!("{eol}{eol}"));
 		let html = super::html::render(&text);
 		Some((text, html))
 	}
@@ -948,14 +968,19 @@ pub enum Drag {
 /// margin; secondary: the context menu.
 fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	if ev.button == PointerButton::Secondary {
+		let (x, y) = (ev.x, ev.y);
 		let at = with(app, id, |ed, ui, _| {
-			let sel = !ed.sel.is_empty();
+			let sel = !ed.sel.is_empty() || !ed.picked.is_empty();
 			let target = link_target(ui, ev.target);
-			(sel, target, !ed.editable)
+			// The unit under the pointer (beside the column: its line's).
+			let col = ui.rect(ed.col);
+			let x = x.max(col.x + super::MARGIN_PX + 2.0);
+			ed.menu_unit = ed.offset_at(ui, x, y).and_then(|at| ed.unit_range(at));
+			(sel, target, !ed.editable, ed.menu_unit.is_some())
 		});
-		if let Some((selection, target, read_only)) = at {
+		if let Some((selection, target, read_only, block)) = at {
 			ev.prevent();
-			app.menu(id, ev.x, ev.y, MenuContext::Text { selection, target, read_only, block: true });
+			app.menu(id, x, y, MenuContext::Text { selection, target, read_only, block });
 		}
 		return;
 	}

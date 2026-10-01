@@ -711,8 +711,8 @@ fn plus<A: EditorHost>(app: &mut A, id: u64) {
 	report(app, id, did.unwrap_or(Did::Nothing));
 }
 
-/// The block menu for the unit at `unit`: Turn into…, Duplicate, Move
-/// up/down, Copy link to heading, Delete.
+/// The block menu for the unit at `unit`: Turn into…, Copy (its
+/// Markdown), Duplicate, Move up/down, Copy link to heading, Delete.
 fn block_menu<A: EditorHost>(app: &mut A, id: u64, unit: Range<usize>, x: f32, y: f32) {
 	let start = unit.start;
 	let facts = with(app, id, |ed, _, _| (ed.is_turnable(start), ed.heading_slug(start)));
@@ -728,6 +728,12 @@ fn block_menu<A: EditorHost>(app: &mut A, id: u64, unit: Range<usize>, x: f32, y
 		);
 	}
 	menu = menu
+		.item(MenuItem::new("Copy").sub("⌘C").on_click(move |app: &mut A| {
+			let copied = with(app, id, |ed, _, _| ed.units_copied(std::slice::from_ref(&unit)));
+			if let Some((text, html)) = copied.flatten() {
+				report(app, id, Did::Copy(text, html));
+			}
+		}))
 		.item(
 			MenuItem::new("Duplicate")
 				.sub("⌘D")

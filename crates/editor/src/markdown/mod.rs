@@ -72,6 +72,8 @@ use crate::{
 	work,
 };
 
+pub(crate) use input::menu_command;
+
 /// Chunks mounted without virtualizing.
 pub const VIRTUAL_MIN: usize = 64;
 /// Pixels mounted beyond each viewport edge.
@@ -186,6 +188,9 @@ pub struct MarkdownEditor {
 	preedit:       Option<Preedit>,
 	/// Block selection: selected units' document ranges.
 	picked:        Vec<Range<usize>>,
+	/// The unit under the last context-menu press (the menu's Copy takes it
+	/// when nothing is selected).
+	menu_unit:     Option<Range<usize>>,
 	/// Hooks' shared state.
 	shared:        Rc<RefCell<Shared>>,
 	/// Inline code views (fence bodies).
@@ -263,6 +268,7 @@ impl MarkdownEditor {
 			epoch: 0.0,
 			preedit: None,
 			picked: Vec::new(),
+			menu_unit: None,
 			shared: Rc::new(RefCell::new(Shared::default())),
 			codes: Vec::new(),
 			next_slot: 1,

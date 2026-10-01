@@ -532,6 +532,16 @@ impl Views {
 			.rect(ui, id)
 	}
 
+	/// The rendered markdown block under viewport point `at` in any of the
+	/// pane's surfaces ([`View::markdown_at`]).
+	pub fn markdown_at<A: 'static>(
+		&self,
+		ui: &Ui<A>,
+		at: [f32; 2],
+	) -> Option<stencil_surface::MarkdownAt> {
+		self.mounted.iter().find_map(|m| m.view.markdown_at(ui, at))
+	}
+
 	/// Answers node `node`'s menu of surface `key`: action `act` chosen.
 	fn menu_chosen(&mut self, key: SurfaceId, node: &str, act: &str) {
 		if let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) {

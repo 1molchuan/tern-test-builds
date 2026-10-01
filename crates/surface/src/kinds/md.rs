@@ -36,7 +36,7 @@ use stencil_ui::{Component, HasUi, NodeId, Ui};
 use crate::{
 	props::Props,
 	text::{self, Span},
-	view::{Cx, Mounted, Output, Pass, State},
+	view::{Cx, MarkdownAt, Mounted, Output, Pass, State},
 };
 
 /// The `marks` spans a view's prose draws, shared with its chunks' views.
@@ -161,6 +161,17 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	text.clone_into(&mut s.source);
 	s.stream = stream;
+}
+
+/// The markdown of the block (top-level chunk) of drawn `md` node `m` that
+/// element `el` is in; `None` when `el` is in none of them.
+pub fn block_of<A: 'static>(ui: &Ui<A>, m: &Mounted, el: NodeId) -> Option<MarkdownAt> {
+	let chunk = m
+		.get::<MdState<A>>()?
+		.chunks
+		.iter()
+		.find(|c| ui.inclusive_ancestors(el).any(|n| n == c.view.root))?;
+	Some(MarkdownAt { markdown: chunk.src.trim_end().to_owned() })
 }
 
 /// `prose` as spans: plain runs, and each occurrence of a mark's text as a

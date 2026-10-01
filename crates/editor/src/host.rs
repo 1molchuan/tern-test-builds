@@ -324,7 +324,8 @@ pub enum MenuContext {
 		target:    Option<OpenTarget>,
 		/// The document is read-only (Cut/Paste do not apply).
 		read_only: bool,
-		/// A rendered Markdown block is under the pointer (Turn into…).
+		/// A rendered Markdown block is under the pointer (Copy copies it
+		/// when nothing is selected).
 		block:     bool,
 	},
 	/// Bytes in the hex view.
@@ -527,7 +528,11 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 				ContextCommand::Copy => EditCommand::Copy,
 				_ => EditCommand::SelectAll,
 			};
-			crate::code::command(app, id, 0, cmd);
+			if mode == Mode::Rendered {
+				crate::markdown::menu_command(app, id, cmd);
+			} else {
+				crate::code::command(app, id, 0, cmd);
+			}
 		},
 	}
 }
