@@ -210,6 +210,8 @@ pub struct Win {
 	inhibitor:    RefCell<Option<ZwpIdleInhibitorV1>>,
 	/// Its web views.
 	pub webviews: WebViews,
+	/// The app's frame is running (its commit follows).
+	framing:      Cell<bool>,
 }
 
 /// Opens a window with `options` driven by `app`: its `attached` runs
@@ -308,6 +310,7 @@ pub fn open(shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> 
 		app_name: options.title.clone(),
 		inhibitor: RefCell::new(None),
 		webviews: WebViews::default(),
+		framing: Cell::new(false),
 	});
 	shared.windows.borrow_mut().push(Rc::clone(&win));
 	let host = Host::new(Rc::clone(&win));
@@ -774,13 +777,24 @@ impl Win {
 		self.requested.set(start);
 		let period = self.shared.refresh_period(&self.outputs.borrow());
 		let time = FrameTime { now: start, target: start + period };
+		self.framing.set(true);
 		if self
 			.with_client(|app, host| app.frame(host, time))
 			.is_none()
 		{
 			self.frame_wanted.set(true);
 		}
+		self.framing.set(false);
 		self.surface.commit();
+	}
+
+	/// Changes that wait for the window's next commit (web view geometry)
+	/// were made: outside the app's frame, which commits after it, one is
+	/// asked for.
+	pub fn commit_soon(&self) {
+		if !self.framing.get() {
+			self.request_frame();
+		}
 	}
 
 	// ------------------------------------------------------------ window

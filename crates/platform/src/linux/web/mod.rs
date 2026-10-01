@@ -204,6 +204,7 @@ impl WebViews {
 			present.place(&win.shared, rect, look, web.visible.get());
 		}
 		relayout(win, &web);
+		win.commit_soon();
 	}
 
 	/// Lays every page out again for a new window scale.
@@ -228,6 +229,7 @@ impl WebViews {
 			let (rect, look) = (present.page(), present.look().clone());
 			present.place(&win.shared, rect, Some(&look), visible);
 		}
+		win.commit_soon();
 		web.with_page(|page| page.set_visible(visible));
 		if !visible && self.focused.get() == Some(id) {
 			self.blur();
@@ -320,7 +322,8 @@ impl WebViews {
 
 	/// Stacks the views in `order`, back to front, above the ones it leaves
 	/// out; applies with the window's next commit.
-	pub fn order(&self, order: &[WebViewId]) {
+	pub fn order(&self, win: &Win, order: &[WebViewId]) {
+		win.commit_soon();
 		let mut views = self.views.borrow_mut();
 		let (mut listed, rest): (Vec<_>, Vec<_>) = views.drain(..).partition(|w| order.contains(&w.id));
 		listed.sort_by_key(|w| order.iter().position(|id| *id == w.id));

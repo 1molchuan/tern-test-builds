@@ -375,7 +375,7 @@ fn an_external_file_loads_scoped_and_falls_back_to_the_card() {
 		ext.page()
 	};
 	assert_eq!(app.ui.web_slot(page).map(|s| s.url.as_str()), Some("file:///tmp/Q3%20report.pdf"));
-	// The engine cannot open it (Linux has no web views): unavailable, the
+	// The engine cannot open it (none installed, on Linux): unavailable, the
 	// web view gone.
 	Ui::web_event(
 		&mut app,

@@ -584,7 +584,7 @@ impl Host {
 	/// Stacks web views in `order`, back to front, above the ones it leaves
 	/// out (with the window's next commit).
 	pub fn order_webviews(&mut self, order: &[WebViewId]) {
-		self.win.webviews.order(order);
+		self.win.webviews.order(&self.win, order);
 	}
 
 	/// Takes a still of web view `id`'s last frame
