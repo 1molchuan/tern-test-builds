@@ -17,6 +17,9 @@ const UNLOCKED: u8 = 0;
 const TERMINATED: u8 = 1;
 const LOCKED: u8 = 2;
 const LOCKED_STARVATION: u8 = 3;
+/// Rounds of doubling busy-waits (2⁰…2⁷ spin hints, about a microsecond in
+/// all) a blocked sync waiter spends before parking.
+const SPIN_ROUNDS: u32 = 8;
 
 /// `KanalWaker` is a structure to enable synchronization in both async and
 /// sync.
@@ -125,8 +128,12 @@ impl<T> Signal<T> {
             fence(Ordering::Acquire);
             return v == UNLOCKED;
         }
-        for _ in 0..256 {
-            backoff::yield_now_std();
+        // stencil patch: spin briefly, then park. Upstream yields the thread
+        // 256 times first, and on macOS `sched_yield` depresses the caller's
+        // priority instead of handing over the core: an idle receiver burns a
+        // core of CPU and wakes late. Parking costs one unpark on the sender.
+        for spins in 0..SPIN_ROUNDS {
+            backoff::spin_wait(1 << spins);
             let v = self.state.load(Ordering::Relaxed);
             if v < LOCKED {
                 fence(Ordering::Acquire);

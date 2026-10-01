@@ -8,8 +8,13 @@ returns it to the caller's `Option`. The upstream blocked-success path otherwise
 drops the transferred value twice. `src/tests.rs` checks transfer, timeout and
 receiver-disconnection ownership without sleeps.
 
+A blocked sync waiter (`Signal::wait`) spins for about a microsecond and then
+parks, instead of yielding the thread 256 times first: on macOS `sched_yield`
+depresses the caller's priority rather than handing over the core, so idle
+receivers burned CPU and woke late.
+
 Run `CANGO_DISABLE=1 cango test --manifest-path vendor/kanal/Cargo.toml --tests`
-from the repository root. Remove the patch when the dependency ships the fix.
+from the repository root. Remove the patches when the dependency ships them.
 
 **The fast sync and async channel that Rust deserves!**
 

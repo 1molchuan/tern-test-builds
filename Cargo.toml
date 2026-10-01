@@ -569,8 +569,10 @@ strip = "none"
 # main size: its margins kept next to its flex basis (upstream #1164, unreleased)
 # and an item's cross size clamped by its min/max (branch
 # can1357/taffy:fix/intrinsic-column-cross-clamp). Drop once upstream ships them.
-# kanal 0.1.1 with the blocked send_option_timeout ownership fix: a
-# successfully transferred payload must not also be dropped by its sender.
+# kanal 0.1.1 with the blocked send_option_timeout ownership fix (a
+# successfully transferred payload must not also be dropped by its sender) and
+# blocked sync waits that park after a short spin instead of yielding
+# (`vendor/kanal/README.md`).
 [patch.crates-io]
 kanal = { path = "vendor/kanal" }
 merman-render = { path = "vendor/merman-render" }
