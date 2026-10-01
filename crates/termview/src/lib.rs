@@ -2556,6 +2556,11 @@ fn overscroll<A: TermHost>(ui: &mut Ui<A>, grid: &mut Grid, id: u64, delta: f32)
 /// scrollback by whole lines, or sends arrow keys to a full-screen program
 /// (alternate screen).
 fn wheel<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
+	// The grid scrolls only vertically: mostly sideways travel stays with the
+	// DOM, where a surface block's wide code fence or table scrolls itself.
+	if ev.delta[0].abs() > ev.delta[1].abs() {
+		return;
+	}
 	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
 		return;
 	};
