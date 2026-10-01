@@ -47,6 +47,9 @@
 # conpty.dll beside tern.exe, which portable-pty loads in preference to the
 # system's, and OpenConsole.exe beside the dll, which the dll starts.
 #
+# The binary carries VERSION as $TERN_VERSION: the release Preferences, the
+# update toast and TERM_PROGRAM_VERSION name (crates/tern/src/lib.rs).
+#
 # The binary carries the commit it was built from ($TERN_BUILD_COMMIT, else
 # $GITHUB_SHA in CI): Tern updates itself to the newest build.stencil.so
 # build of another commit (crates/tern/src/update.rs). Unset outside CI, the
@@ -92,6 +95,7 @@ windows-arm64) triple=aarch64-pc-windows-msvc ;;
 esac
 name=Tern-$version-$target
 export TERN_BUILD_COMMIT=${TERN_BUILD_COMMIT:-${GITHUB_SHA:-}}
+export TERN_VERSION=$version
 if [[ $target == linux-musl-* ]]; then
 	if [[ ! -e /etc/alpine-release ]]; then
 		# Cargo's home (registry, git checkouts) sits beside the target

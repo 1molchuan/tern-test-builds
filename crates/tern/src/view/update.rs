@@ -257,7 +257,7 @@ pub fn pending(app: &Tern) -> Option<&Release> {
 /// This build: `0.1.0 (abc1234)`, or `0.1.0 · Development build` without a
 /// baked commit.
 pub fn this_build() -> String {
-	let version = env!("CARGO_PKG_VERSION");
+	let version = crate::VERSION;
 	crate::commit().map_or_else(
 		|| format!("{version} · Development build"),
 		|commit| format!("{version} ({})", update::short(commit)),

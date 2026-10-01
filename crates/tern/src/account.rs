@@ -92,9 +92,6 @@ const MAX_REQUEST: usize = 16 * 1024;
 /// How often the waiting listener looks at the clock and the cancel flag.
 const ACCEPT_POLL: Duration = Duration::from_millis(100);
 
-/// `User-Agent` of Tern's requests to Stencil.
-const USER_AGENT: &str = concat!("Tern/", env!("CARGO_PKG_VERSION"));
-
 /// The lock file beside the settings that serializes session changes
 /// across Tern's processes.
 const LOCK_FILE: &str = "account.lock";
@@ -331,7 +328,7 @@ pub(crate) fn http_agent(total: Option<Duration>) -> ureq::Agent {
 		.timeout_recv_body(total.is_none().then_some(Duration::from_hours(1)))
 		.http_status_as_error(false)
 		.max_redirects(0)
-		.user_agent(USER_AGENT)
+		.user_agent(format!("Tern/{}", crate::VERSION))
 		.build()
 		.into()
 }

@@ -250,7 +250,7 @@ pub fn config(theme: Theme) -> Config {
 		lenses: Some(stencil_lens::registry()),
 		term_program: Some(TermProgram {
 			name:    String::from("tern"),
-			version: String::from(env!("CARGO_PKG_VERSION")),
+			version: String::from(crate::VERSION),
 		}),
 		..Config::default()
 	}
