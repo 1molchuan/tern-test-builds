@@ -2214,7 +2214,8 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 			OptionAsAlt::Off
 		}
 	});
-	let press = press(grid.options.keyboard, &key, ev.mods, composing, option);
+	let kitty = term.as_deref().is_some_and(|t| t.screen().key_flags() != 0);
+	let press = press(grid.options.keyboard, &key, ev.mods, composing, option, kitty);
 	let typed = !matches!(press, Press::Copy);
 	match press {
 		Press::App => return,

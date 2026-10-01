@@ -1,6 +1,7 @@
 //! What a key press in a focused grid does: encoded for the program, left to
 //! the text input (typing, IME, paste), kept by the app (⌘ chords, the
-//! Windows/Super key's), copy, or a page of scrollback.
+//! Windows/Super key's, unless the program speaks the kitty keyboard
+//! protocol), copy, or a page of scrollback.
 //!
 //! Presses are read as the physical keys held ([`Keyboard::physical`]). The
 //! PC hosts (Windows, Linux) report Ctrl as [`Modifiers::meta`], the
@@ -16,8 +17,8 @@ use stencil_ui::{Key, Modifiers};
 /// What a key press in a grid does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
-	/// Left to the app's shortcuts (⌘ and Windows/Super chords, keys the
-	/// host keeps).
+	/// Left to the app's shortcuts (⌘ and Windows/Super chords outside the
+	/// kitty keyboard protocol, macOS's menu chords, keys the host keeps).
 	App,
 	/// Left to the platform's text input (typed characters, IME, ⌘V paste,
 	/// `AltGr` characters on Windows), which fires `input`.
@@ -147,30 +148,43 @@ impl OptionAsAlt {
 }
 
 /// Maps a key press, its `mods` as `keyboard` reports them, to what the grid
-/// does with it. `composing`: an IME composition is in progress (its keys
-/// belong to the input method). `option` picks which Option key sends
-/// Alt+character instead of typing; Option still modifies control chords
-/// and editing keys either way.
+/// does with it (after the app took the chords it binds). `composing`: an
+/// IME composition is in progress (its keys belong to the input method).
+/// `option` picks which Option key sends Alt+character instead of typing;
+/// Option still modifies control chords and editing keys either way.
+/// `kitty`: the program enabled the kitty keyboard protocol, so ⌘ and
+/// Windows/Super chords reach it with Super, as in kitty.
 pub fn press(
 	keyboard: Keyboard,
 	key: &Key,
 	mods: Modifiers,
 	composing: bool,
 	option: OptionAsAlt,
+	kitty: bool,
 ) -> Press {
 	let alt = option.is_alt(keyboard, mods);
 	let mods = keyboard.physical(mods);
 	let m = encoded(mods);
 	if mods.meta {
-		// The Windows/Super key's chords are all the app's; ⌘ also copies
-		// and edits the line.
+		let plain = !mods.ctrl && !mods.alt && !mods.shift;
+		if !keyboard.is_pc() {
+			match key {
+				Key::Char('c') if plain => return Press::Copy,
+				_ if is_system_chord(key, mods) => return Press::App,
+				_ => {},
+			}
+		}
+		if kitty && let Some(code) = term_key(key, mods.shift) {
+			return Press::Send(code, m | Mods::SUPER);
+		}
+		// Without the protocol the Windows/Super key's chords are the app's,
+		// and ⌘ edits the line as in Terminal.app.
 		if keyboard.is_pc() {
 			return Press::App;
 		}
 		return match key {
-			Key::Char('c') if !mods.ctrl && !mods.alt && !mods.shift => Press::Copy,
-			Key::Left if !mods.ctrl && !mods.alt && !mods.shift => Press::Bytes(b"\x01"),
-			Key::Right if !mods.ctrl && !mods.alt && !mods.shift => Press::Bytes(b"\x05"),
+			Key::Left if plain => Press::Bytes(b"\x01"),
+			Key::Right if plain => Press::Bytes(b"\x05"),
 			Key::Backspace => Press::Bytes(b"\x15"),
 			_ => Press::App,
 		};
@@ -228,6 +242,44 @@ pub fn press(
 		Key::PageDown => send(TermKey::PageDown),
 		Key::Other(code) => function_key(*code).map_or(Press::App, |n| send(TermKey::F(n))),
 	}
+}
+
+/// Whether ⌘ chord `key` with physical `mods` belongs to macOS's menus
+/// whatever the app binds: paste (⌘V), hide (⌘H, ⌥⌘H), minimize (⌘M),
+/// quit (⌘Q), close window (⌘W), cycle windows (⌘\`), full screen (⌃⌘F).
+fn is_system_chord(key: &Key, mods: Modifiers) -> bool {
+	match key {
+		Key::Char(c) => match c.to_ascii_lowercase() {
+			'v' | 'h' | 'm' | 'q' | 'w' | '`' => true,
+			'f' => mods.ctrl,
+			_ => false,
+		},
+		_ => false,
+	}
+}
+
+/// The terminal key a ⌘ or Windows/Super chord on `key` sends: a letter
+/// unshifted (the encoder adds `shift` back), `None` for keys without one.
+fn term_key(key: &Key, shift: bool) -> Option<TermKey> {
+	Some(match key {
+		Key::Char(c) if shift => TermKey::Char(c.to_ascii_lowercase()),
+		Key::Char(c) => TermKey::Char(*c),
+		Key::Space => TermKey::Char(' '),
+		Key::Enter => TermKey::Enter,
+		Key::Escape => TermKey::Escape,
+		Key::Tab => TermKey::Tab,
+		Key::Backspace => TermKey::Backspace,
+		Key::Delete => TermKey::Delete,
+		Key::Left => TermKey::Left,
+		Key::Right => TermKey::Right,
+		Key::Up => TermKey::Up,
+		Key::Down => TermKey::Down,
+		Key::Home => TermKey::Home,
+		Key::End => TermKey::End,
+		Key::PageUp => TermKey::PageUp,
+		Key::PageDown => TermKey::PageDown,
+		Key::Other(code) => TermKey::F(function_key(*code)?),
+	})
 }
 
 /// The function key number of a macOS virtual key code (`kVK_F2`…), which
@@ -303,12 +355,12 @@ mod tests {
 	/// [`press`] on an Apple keyboard with both Option keys typing
 	/// characters.
 	fn typing(key: &Key, mods: Modifiers, composing: bool) -> Press {
-		press(Keyboard::Apple, key, mods, composing, OptionAsAlt::Off)
+		press(Keyboard::Apple, key, mods, composing, OptionAsAlt::Off, false)
 	}
 
 	/// [`press`] on an Apple keyboard.
 	fn apple(key: &Key, mods: Modifiers, composing: bool, option: OptionAsAlt) -> Press {
-		press(Keyboard::Apple, key, mods, composing, option)
+		press(Keyboard::Apple, key, mods, composing, option, false)
 	}
 
 	const NONE: Modifiers = mods(false, false, false, false);
@@ -410,7 +462,7 @@ mod tests {
 	}
 
 	#[test]
-	fn command_chords_stay_with_the_app_except_copy_and_line_editing() {
+	fn legacy_command_chords_stay_with_the_app_except_copy_and_line_editing() {
 		assert_eq!(typing(&Key::Char('c'), META, false), Press::Copy);
 		assert_eq!(typing(&Key::Char('c'), mods(true, false, false, true), false), Press::App);
 		assert_eq!(typing(&Key::Char('k'), META, false), Press::App);
@@ -426,6 +478,53 @@ mod tests {
 	}
 
 	#[test]
+	fn kitty_programs_get_command_chords_with_super() {
+		let kitty =
+			|key: Key, mods| press(Keyboard::Apple, &key, mods, false, OptionAsAlt::Off, true);
+		let sup = Mods::SUPER;
+		assert_eq!(kitty(Key::Char('a'), META), Press::Send(TermKey::Char('a'), sup));
+		assert_eq!(kitty(Key::Left, META), Press::Send(TermKey::Left, sup));
+		assert_eq!(
+			kitty(Key::Backspace, mods(false, false, true, true)),
+			Press::Send(TermKey::Backspace, sup | Mods::ALT)
+		);
+		// ⇧⌘A arrives as `A`: unshifted, the encoder reports Shift.
+		assert_eq!(
+			kitty(Key::Char('A'), mods(true, false, false, true)),
+			Press::Send(TermKey::Char('a'), sup | Mods::SHIFT)
+		);
+		// Copy and macOS's menu chords stay the app's.
+		assert_eq!(kitty(Key::Char('c'), META), Press::Copy);
+		for c in ['v', 'h', 'm', 'q', 'w', '`'] {
+			assert_eq!(kitty(Key::Char(c), META), Press::App, "{c}");
+		}
+		assert_eq!(kitty(Key::Char('h'), mods(false, false, true, true)), Press::App);
+		assert_eq!(kitty(Key::Char('f'), mods(false, true, false, true)), Press::App);
+		assert_eq!(kitty(Key::Char('f'), META), Press::Send(TermKey::Char('f'), sup));
+		// Windows/Super chords too.
+		let win = press(Keyboard::Linux, &Key::Char('a'), CTRL, false, OptionAsAlt::Off, true);
+		assert_eq!(win, Press::Send(TermKey::Char('a'), sup));
+	}
+
+	#[test]
+	fn super_chords_encode_as_kitty_csi_u() {
+		let encode = |key, mods| {
+			let event = KeyEvent {
+				key,
+				mods,
+				action: KeyAction::Press,
+				shifted_key: None,
+				base_layout_key: None,
+				text: "",
+			};
+			String::from_utf8(stencil_term::encode_key(&event, 0b1, false)).expect("utf8")
+		};
+		assert_eq!(encode(TermKey::Char('a'), Mods::SUPER), "\x1b[97;9u");
+		assert_eq!(encode(TermKey::Backspace, Mods::SUPER | Mods::ALT), "\x1b[127;11u");
+		assert_eq!(encode(TermKey::Left, Mods::SUPER), "\x1b[1;9D");
+	}
+
+	#[test]
 	fn pc_ctrl_chords_go_to_the_program_and_ctrl_shift_copies() {
 		// PC hosts report Ctrl as `meta` and the Windows/Super key as `ctrl`,
 		// as macOS does with the two swapped.
@@ -433,7 +532,7 @@ mod tests {
 		let ctrl_shift = mods(true, false, false, true);
 		let win = CTRL;
 		for keyboard in [Keyboard::Windows, Keyboard::Linux, Keyboard::Swapped] {
-			let on = |key: Key, mods| press(keyboard, &key, mods, false, OptionAsAlt::Off);
+			let on = |key: Key, mods| press(keyboard, &key, mods, false, OptionAsAlt::Off, false);
 			let control = |c| Press::Send(TermKey::Char(c), Mods::CTRL);
 			assert_eq!(on(Key::Char('c'), ctrl), control('c'), "{keyboard:?}");
 			assert_eq!(on(Key::Char('d'), ctrl), control('d'));
@@ -457,7 +556,7 @@ mod tests {
 	fn swapped_macs_keep_the_option_keys_typing() {
 		let left_alt = mods(false, false, true, false);
 		let right_alt = Modifiers { right_alt: true, ..left_alt };
-		let on = |m| press(Keyboard::Swapped, &Key::Char('a'), m, false, OptionAsAlt::Left);
+		let on = |m| press(Keyboard::Swapped, &Key::Char('a'), m, false, OptionAsAlt::Left, false);
 		assert_eq!(on(left_alt), Press::Send(TermKey::Char('a'), Mods::ALT));
 		assert_eq!(on(right_alt), Press::Text);
 	}
@@ -465,7 +564,8 @@ mod tests {
 	#[test]
 	fn windows_altgr_types_while_linux_ctrl_alt_is_encoded() {
 		let ctrl_alt = mods(false, false, true, true);
-		let on = |keyboard, key: Key| press(keyboard, &key, ctrl_alt, false, OptionAsAlt::Off);
+		let on =
+			|keyboard, key: Key| press(keyboard, &key, ctrl_alt, false, OptionAsAlt::Off, false);
 		// German AltGr+Q types `@`; the key reads as its own `q`.
 		assert_eq!(on(Keyboard::Windows, Key::Char('q')), Press::Text);
 		assert_eq!(on(Keyboard::Windows, Key::Char('@')), Press::Text);
