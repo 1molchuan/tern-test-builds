@@ -147,37 +147,42 @@ impl Screen {
 			&& self.cursor.col < self.cols
 	}
 
-	/// Writes one ASCII row span, leaving wide partners and blocks to the
-	/// scalar path. Cursor and grapheme bookkeeping advance once per span.
+	/// Writes printable ASCII up to the row's end, leaving wide partners and
+	/// blocks to the scalar path. Returns how many cells were written.
 	fn batch_ascii(&mut self, run: &[u8], state: &mut TextLoop) -> usize {
-		if run.is_empty() || self.cursor.wrap_pending || self.cursor.col >= self.cols {
-			return 0;
+		let mut written = 0;
+		let mut last = None;
+		while written < run.len() {
+			if self.cursor.wrap_pending || self.cursor.col >= self.cols {
+				break;
+			}
+			let (row, col) = (self.cursor.row, self.cursor.col);
+			let destination = &self.grid[row].cells[col];
+			if destination.multicell.is_some() || destination.width != Width::Narrow {
+				break;
+			}
+			let cell = self.text_cell(char::from(run[written]));
+			self.grid[row].cells[col] = cell;
+			self.last_char = Some(char::from(run[written]));
+			last = Some((row, col));
+			written += 1;
+			if col + 1 >= self.cols {
+				self.cursor.col = self.cols - 1;
+				self.cursor.wrap_pending = true;
+				break;
+			}
+			self.cursor.col = col + 1;
 		}
-		let (row, start) = (self.cursor.row, self.cursor.col);
-		let limit = run.len().min(self.cols - start);
-		let count = self.grid[row].cells[start..start + limit]
-			.iter()
-			.position(|cell| cell.multicell.is_some() || cell.width != Width::Narrow)
-			.unwrap_or(limit);
-		if count == 0 {
-			return 0;
+		if let Some((row, col)) = last {
+			// Only the final ASCII character can take a following combining mark.
+			let c = char::from(run[written - 1]);
+			state.seg.reset();
+			state.seg.step(c);
+			state.prev = Some((row, col));
+			state.anchor_ok = true;
+			state.ascii = true;
 		}
-		let template = self.text_cell('\0');
-		for (cell, &byte) in self.grid[row].cells[start..start + count]
-			.iter_mut()
-			.zip(run)
-		{
-			*cell = Cell { ch: char::from(byte), ..template.clone() };
-		}
-		self.advance(count);
-		let last = char::from(run[count - 1]);
-		self.last_char = Some(last);
-		state.seg.reset();
-		state.seg.step(last);
-		state.prev = Some((row, start + count - 1));
-		state.anchor_ok = true;
-		state.ascii = true;
-		count
+		written
 	}
 
 	const fn text_cell(&self, c: char) -> Cell {
@@ -472,8 +477,9 @@ impl Screen {
 		if half == 0 || row + high > self.rows || col + wide > self.cols {
 			return; // a fragment of a block has nothing to halve
 		}
-		let whole = self.grid[row..row + high]
-			.iter()
+		let whole = self
+			.grid
+			.range(row..row + high)
 			.enumerate()
 			.all(|(dy, line)| {
 				line.cells[col..col + wide]
@@ -503,7 +509,7 @@ impl Screen {
 		) else {
 			return;
 		};
-		for (dy, line) in self.grid[row..row + high].iter_mut().enumerate() {
+		for (dy, line) in self.grid.range_mut(row..row + high).enumerate() {
 			let (left, right) = line.cells[col..col + wide].split_at_mut(half);
 			for (dx, cell) in left.iter_mut().enumerate() {
 				cell.multicell = Some(narrowed.offset(dx as u8, dy as u8));

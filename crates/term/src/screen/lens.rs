@@ -110,7 +110,7 @@ impl Capture {
 					.any(|c| !c.is_blank() && !c.ch.is_whitespace())
 			})
 			.map_or(0, |row| row + 1);
-		for row in &grid[..used] {
+		for row in grid.range(..used) {
 			self.push_row(row);
 		}
 		if !self.line.text.is_empty() {

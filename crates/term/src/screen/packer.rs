@@ -68,7 +68,10 @@ impl Packed {
 		}
 	}
 
-	/// The bytes, waiting for live work; a lost worker is never blank history.
+	/// The bytes, waiting for live work.
+	///
+	/// # Panics
+	/// If an unresolved worker disconnects instead of publishing history.
 	pub(super) fn bytes(&self) -> &[u8] {
 		self.bytes.get_or_init(|| {
 			self
@@ -80,8 +83,8 @@ impl Packed {
 		})
 	}
 
-	/// Takes the packer's answer if it is in, without waiting: the bytes
-	/// stay, the blank cell buffers of the packed lines are returned.
+	/// `None` while packing; otherwise takes the recycled buffers (possibly
+	/// empty) and caches the bytes. Panics on unresolved worker disconnection.
 	pub(super) fn poll(&mut self) -> Option<Vec<Vec<Cell>>> {
 		if self.bytes.get().is_some() {
 			self.pending = None;

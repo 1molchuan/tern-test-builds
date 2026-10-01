@@ -216,8 +216,8 @@ impl Screen {
 			return false;
 		};
 		line.fit(self.cols);
-		self.grid.pop();
-		self.grid.insert(0, line);
+		self.grid.pop_back();
+		self.grid.push_front(line);
 		self.forget_evicted_selection();
 		true
 	}

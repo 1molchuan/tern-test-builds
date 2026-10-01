@@ -458,7 +458,7 @@ mod tests {
 				.as_bytes(),
 		);
 		s.feed(b"\x1b[44m\x1b[K\x1b[m");
-		let lines: Vec<Line> = s.grid.clone();
+		let lines = s.grid.iter().cloned().collect::<Vec<Line>>();
 		let packed = pack_lines(&lines);
 		assert_eq!(unpack_lines(&packed), Ok(lines));
 	}

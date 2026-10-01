@@ -26,6 +26,8 @@
 //! position (each mirror keeps its own) and the pager history past the
 //! scrollback.
 
+use std::collections::VecDeque;
+
 use super::{
 	Charset, Cursor, CursorShape, Modes, Saved, Screen,
 	links::HyperlinkPool,
@@ -311,7 +313,7 @@ impl Screen {
 }
 
 /// Writes `lines` with their count.
-fn lines(w: &mut Writer, lines: &[Line]) {
+fn lines(w: &mut Writer, lines: &VecDeque<Line>) {
 	w.size(lines.len());
 	for line in lines {
 		w.line(line);
@@ -319,7 +321,7 @@ fn lines(w: &mut Writer, lines: &[Line]) {
 }
 
 /// Reads `rows` lines, each fitted to `cols` cells.
-fn read_lines(r: &mut Reader<'_>, rows: usize, cols: usize) -> Result<Vec<Line>, Corrupt> {
+fn read_lines(r: &mut Reader<'_>, rows: usize, cols: usize) -> Result<VecDeque<Line>, Corrupt> {
 	if r.size()? != rows {
 		return Err(Corrupt);
 	}

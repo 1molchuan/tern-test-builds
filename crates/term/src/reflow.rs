@@ -75,7 +75,7 @@ use crate::{
 #[must_use]
 pub(crate) fn reflow(mut lines: Vec<Line>, cols: usize, track: &mut [(usize, usize)]) -> Vec<Line> {
 	let cols = cols.max(1);
-	let mut content_end = content_rows(&lines);
+	let mut content_end = content_rows(lines.iter());
 	// blank row that does not continue the row above keeps that row, so a
 	// cursor waiting on a line the shell is about to draw on is not swallowed
 	// by the reflow.
@@ -166,8 +166,10 @@ pub(crate) fn reflow(mut lines: Vec<Line>, cols: usize, track: &mut [(usize, usi
 /// row as empty when every cell has no character, whatever its background, so
 /// a row of colored blanks is empty too).
 #[must_use]
-pub(crate) fn content_rows(lines: &[Line]) -> usize {
-	for (row, line) in lines.iter().enumerate().rev() {
+pub(crate) fn content_rows<'a>(
+	lines: impl DoubleEndedIterator<Item = &'a Line> + ExactSizeIterator,
+) -> usize {
+	for (row, line) in lines.enumerate().rev() {
 		if line.surface.is_some()
 			|| line.bar.is_some()
 			|| line.cells.iter().any(|cell| !cell.is_blank())
@@ -618,15 +620,15 @@ mod tests {
 	#[test]
 	fn content_rows_stops_after_the_last_row_with_content() {
 		let blank = || Line::blank(3, Color::Default);
-		assert_eq!(content_rows(&[row("a", 3, false), blank(), blank()]), 1);
-		assert_eq!(content_rows(&[blank(), blank()]), 0);
-		assert_eq!(content_rows(&[]), 0);
+		assert_eq!(content_rows([row("a", 3, false), blank(), blank()].iter()), 1);
+		assert_eq!(content_rows([blank(), blank()].iter()), 0);
+		assert_eq!(content_rows([].iter()), 0);
 		// A colored blank is still blank (kitty counts only the character).
-		assert_eq!(content_rows(&[Line::blank(3, Color::Indexed(1))]), 0);
+		assert_eq!(content_rows([Line::blank(3, Color::Indexed(1))].iter()), 0);
 		// A printed space is content.
 		let mut printed = Line::blank(3, Color::Default);
 		printed.cells[2] = Cell { ch: ' ', ..Cell::default() };
-		assert_eq!(content_rows(&[printed]), 1);
+		assert_eq!(content_rows([printed].iter()), 1);
 	}
 
 	#[test]

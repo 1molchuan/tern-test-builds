@@ -503,7 +503,7 @@ impl Screen {
 		}
 		let count = count.max(1).min(self.bottom + 1 - row);
 		self.clear_multicells_intersecting(row..self.bottom + 1, 0..self.cols, true);
-		self.grid[row..=self.bottom].rotate_right(count);
+		self.grid.make_contiguous()[row..=self.bottom].rotate_right(count);
 		for r in row..row + count {
 			self.grid[r] = self.default_line();
 		}
@@ -520,7 +520,7 @@ impl Screen {
 		}
 		let count = count.max(1).min(self.bottom + 1 - row);
 		self.clear_multicells_intersecting(row..self.bottom + 1, 0..self.cols, true);
-		self.grid[row..=self.bottom].rotate_left(count);
+		self.grid.make_contiguous()[row..=self.bottom].rotate_left(count);
 		for r in self.bottom + 1 - count..=self.bottom {
 			self.grid[r] = self.default_line();
 		}

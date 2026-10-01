@@ -32,7 +32,7 @@ mod snapshot;
 mod surface;
 mod url;
 
-use std::path::PathBuf;
+use std::{collections::VecDeque, path::PathBuf};
 
 use stencil_color::Rgb8;
 
@@ -374,10 +374,11 @@ pub struct Screen {
 	cols:                usize,
 	/// Rows.
 	rows:                usize,
-	/// The active grid: `rows` lines of `cols` cells.
-	grid:                Vec<Line>,
+	/// Logical rows; full-grid scrolling rotates the ring without shifting every
+	/// line.
+	grid:                VecDeque<Line>,
 	/// The main grid while the alternate screen is active.
-	main_stash:          Option<Vec<Line>>,
+	main_stash:          Option<VecDeque<Line>>,
 	/// Lines scrolled off the main screen, oldest first.
 	history:             scrollback::Scrollback,
 	/// Lines ever pushed into `history` (the absolute number of grid row 0).
@@ -798,7 +799,7 @@ impl Screen {
 			.main_stash
 			.take()
 			.unwrap_or_else(|| std::mem::take(&mut self.grid));
-		let content_before = history_len + reflow::content_rows(&main_grid);
+		let content_before = history_len + reflow::content_rows(main_grid.iter());
 		let mut track = [
 			// The main savepoint, then the cursor (which is only tracked on
 			// the main screen), then where the source grid begins: kitty keeps
@@ -888,10 +889,10 @@ impl Screen {
 		self.cols = cols;
 		self.rows = rows;
 		if main_active {
-			self.grid = main_grid;
+			self.grid = main_grid.into();
 			self.main_stash = None;
 		} else {
-			self.main_stash = Some(main_grid);
+			self.main_stash = Some(main_grid.into());
 		}
 		self.cursor.row = cursor_row;
 		self.cursor.col = cursor_col;
@@ -1247,7 +1248,11 @@ impl Screen {
 		}
 		self.clear_scrolled_multicells(top, bottom, n);
 		let add_to_history = add_to_history && top == 0 && !self.alt_screen();
-		self.grid[top..=bottom].rotate_left(n);
+		if top == 0 && bottom + 1 == self.grid.len() {
+			self.grid.rotate_left(n);
+		} else {
+			self.grid.make_contiguous()[top..=bottom].rotate_left(n);
+		}
 		for row in bottom + 1 - n..=bottom {
 			if add_to_history {
 				// A row leaving for the scrollback gives its place to a
@@ -1274,7 +1279,11 @@ impl Screen {
 			return;
 		}
 		self.clear_scrolled_multicells(top, bottom, n);
-		self.grid[top..=bottom].rotate_right(n);
+		if top == 0 && bottom + 1 == self.grid.len() {
+			self.grid.rotate_right(n);
+		} else {
+			self.grid.make_contiguous()[top..=bottom].rotate_right(n);
+		}
 		for row in top..top + n {
 			self.grid[row] = self.default_line();
 		}
@@ -1631,11 +1640,11 @@ impl Screen {
 /// rows past the new height are dropped from the bottom, blank rows pad the
 /// bottom, and the caller clamps the cursors. Only the alternate screen is
 /// resized this way; the main screen is rewrapped with [`reflow::reflow`].
-fn fit_grid(lines: &mut Vec<Line>, cols: usize, rows: usize) -> Fitted {
+fn fit_grid(lines: &mut VecDeque<Line>, cols: usize, rows: usize) -> Fitted {
 	for line in lines.iter_mut() {
 		line.fit(cols);
 	}
-	let content_before = reflow::content_rows(lines);
+	let content_before = reflow::content_rows(lines.iter());
 	lines.truncate(rows);
 	lines.resize_with(rows, || Line::blank(cols, Color::Default));
 	Fitted { content_before, content_after: content_before.min(rows) }
@@ -1650,8 +1659,10 @@ struct Fitted {
 }
 
 /// `rows` blank lines of `cols` cells.
-fn blank_grid(cols: usize, rows: usize) -> Vec<Line> {
-	vec![Line::blank(cols, Color::Default); rows]
+fn blank_grid(cols: usize, rows: usize) -> VecDeque<Line> {
+	(0..rows)
+		.map(|_| Line::blank(cols, Color::Default))
+		.collect()
 }
 
 /// Tab stops every 8 columns.
@@ -1696,6 +1707,69 @@ mod tests {
 		let s = screen(5, 4, "hello world");
 		assert_eq!(rows(&s), ["hello", " worl", "d", ""]);
 		assert_eq!(s.cursor(), Some((2, 1)));
+	}
+
+	/// A grid scrolled through twice, with older rows available for viewport
+	/// growth.
+	fn numbered() -> Screen {
+		let config = Config { scrollback_fill_enlarged_window: true, ..Config::default() };
+		let mut s = Screen::with_config(4, 3, config);
+		s.feed(b"0\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8");
+		s
+	}
+
+	#[test]
+	fn scrolling_preserves_order_across_buffers_snapshots_and_resize() {
+		let mut s = numbered();
+		let all = "0\n1\n2\n3\n4\n5\n6\n7\n8\n";
+		assert_eq!(rows(&s), ["6", "7", "8"]);
+		assert_eq!(s.history_len(), 6);
+		assert_eq!(s.capture(CaptureFormat::Text, true), all);
+		let cursor = s.cursor();
+		s.scroll_display(6);
+		s.select((0, 0), (2, 0));
+		assert_eq!(s.selection_text().as_deref(), Some("0\n1\n2"));
+		s.scroll_display(-6);
+		s.select((0, 0), (2, 0));
+		assert_eq!(s.selection_text().as_deref(), Some("6\n7\n8"));
+		s.feed(b"\x1b[?1049h0\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[?1049l");
+		assert_eq!(rows(&s), ["6", "7", "8"]);
+		assert_eq!(s.cursor(), cursor);
+		assert_eq!(s.history_len(), 6);
+		assert_eq!(s.capture(CaptureFormat::Text, true), all);
+
+		let mut copy = Screen::restore(&s.save(), s.config.clone()).expect("screen");
+		copy.restore_history(&s.save_history()).expect("history");
+		assert_eq!(copy.capture(CaptureFormat::Text, true), all);
+		copy.resize(2, 3);
+		copy.resize(6, 5);
+		assert_eq!(rows(&copy), ["4", "5", "6", "7", "8"]);
+		assert_eq!(copy.history_len(), 4);
+		assert_eq!(copy.capture(CaptureFormat::Text, true), all);
+
+		copy.feed(b"\r\nabcdefghij");
+		let wrapped = copy.capture(CaptureFormat::Text, true);
+		assert_eq!(wrapped, format!("{all}abcdefghij\n"));
+		copy.resize(3, 5);
+		copy.resize(8, 5);
+		assert_eq!(copy.capture(CaptureFormat::Text, true), wrapped);
+		copy.select_line(copy.cursor().expect("cursor").0);
+		assert_eq!(copy.selection_text().as_deref(), Some("abcdefghij"));
+	}
+
+	#[test]
+	fn region_edits_after_scrolling_leave_outside_rows_and_history_unchanged() {
+		let mut s = numbered();
+		s.feed(b"\x1b[2;3r\x1b[2;1H\x1b[L");
+		assert_eq!(rows(&s), ["6", "", "7"]);
+		s.feed(b"\x1b[M");
+		assert_eq!(rows(&s), ["6", "7", ""]);
+		s.feed(b"\x1b[3;1H9\x1b[S");
+		assert_eq!(rows(&s), ["6", "9", ""]);
+		s.feed(b"\x1b[T");
+		assert_eq!(rows(&s), ["6", "", "9"]);
+		assert_eq!(s.history_len(), 6);
+		assert_eq!(s.capture(CaptureFormat::Text, true), "0\n1\n2\n3\n4\n5\n6\n\n9\n");
 	}
 
 	#[test]
