@@ -9,7 +9,11 @@
 //! <app> ctl [--control EP] --file SCENARIO      a scenario's commands, paced by the replies
 //! <app> register | unregister                   URL schemes and file types for this user
 //! <app> bundle [--out DIR] [--version V]        a macOS `<Name>.app` of this executable
+//! <app> help [dev]                              the app's help, or the developer tooling's
 //! ```
+//!
+//! `help` leads with the app's own commands ([`App::HELP`]) and leaves this
+//! tooling to `help dev` ([`crate::help`]); a usage error names the page.
 //!
 //! `EP` is a Unix-domain socket path or a loopback TCP port (0: any free
 //! port, printed as `{"control":{"host":…,"port":…}}`); `serve` and `ctl`
@@ -55,59 +59,8 @@ use crate::{
 /// fetches) between commands.
 const SERVE_IDLE: Duration = Duration::from_millis(10);
 
-/// A command-line error: printed with the usage, exit code 2.
+/// A command-line error: printed with where help is, exit code 2.
 struct Usage(String);
-
-/// The runtime's usage text for app `name`.
-fn usage<A: App>() -> String {
-	let name = A::NAME;
-	let mut text = format!(
-		"usage:
-  {name} [--control EP] [--out DIR] [--exit-after-first-frame] [ARGS]
-                                                   open the window (with a control endpoint);
-                                                   --exit-after-first-frame prints the launch marks
-                                                   (JSON, ms since main) and exits 0 once the first
-                                                   frame is presented and input is taken
-  {name} shot [SCENARIO...] [--out DIR] [--size WxH[@S]] [--scale S] [--theme light|dark|both] \
-		 [--flat] [ARGS]
-      render scenarios offscreen (PNG + layout JSON per `shot`); SCENARIO is a .txt file, a
-      directory of them or a goldens name (default: the app's default goldens)
-  {name} serve [--control EP] [--out DIR] [ARGS]   a headless session on a control endpoint
-  {name} ctl [--control EP] COMMAND...             send one command to `serve` or a window
-  {name} ctl [--control EP] --file SCENARIO        send a scenario's commands, paced by the replies
-  {name} register                                  register the app's URL schemes and file types
-                                                   for this user (default handler of its schemes)
-  {name} unregister                                undo `register`
-  {name} bundle [--out DIR] [--version V]          write DIR/<Name>.app (default target/bundle)
-                                                   around this executable (macOS)
-
-EP is a Unix-domain socket path or a TCP port on 127.0.0.1 (0: any free port);
-serve and ctl default to {}. Shots default to target/shots/{name}.
-The window, shot and serve take --open-url URL and --open-file PATH (delivered to the app as
-system events once it runs); registered links and files launch the app with them.
-Control commands: any scenario command, dump [SEL], tree [SEL], pick X Y, state, stats,
-layers, a11y (the accessibility tree; `a11y ACTION SEL [VALUE]` performs a screen reader's
-action), menus, system (dialogs, notifications, shell calls, shares, Dock and window state,
-associations, headless secret accounts; answered by `dialog`, `notification-click`,
-`global-shortcut`, `share-finish`, ...), perf [on|off|reset|mark|since] (`since`: the frames
-after `perf mark`, `settled` the ones up to the first that asked for no other), resize W H, thaw,
-quit, webcall SEL JSON (a web call on the element's native page, e.g.
-`webcall .page {{\"op\":\"eval\",\"function\":\"() => document.title\"}}`), webreports SEL (what
-the element's driven page reported lately).
-
-environment:
-  STENCIL_GPU=high-performance|low-power   adapter preference (default high-performance)
-  STENCIL_PERF=1|N                         frame timing reports every 120 (N) frames
-  STENCIL_PERF_NODES=1                     `perf since` names the elements each frame restyled,
-                                           laid out and wrote (headless)",
-		Endpoint::socket(name)
-	);
-	if !A::USAGE.is_empty() {
-		text.push_str("\n\n");
-		text.push_str(A::USAGE);
-	}
-	text
-}
 
 /// Parsed runtime options plus the rest.
 #[derive(Default)]
@@ -545,6 +498,17 @@ fn ctl<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	})
 }
 
+/// `help [dev]`: [`crate::help::page`] or [`crate::help::dev`].
+fn help<A: App>(args: &[String]) -> Result<ExitCode, Usage> {
+	let text = match args {
+		[] => crate::help::page::<A>(crate::help::color()),
+		[topic] if topic == "dev" => crate::help::dev::<A>(crate::help::color()),
+		_ => return Err(Usage(format!("help takes nothing or `dev`, not {:?}", args.join(" ")))),
+	};
+	print!("{text}");
+	Ok(ExitCode::SUCCESS)
+}
+
 /// Runs app `A`'s command line from `std::env::args`.
 pub fn run<A: App>() -> ExitCode {
 	crate::perf::launch_mark("main");
@@ -554,6 +518,12 @@ pub fn run<A: App>() -> ExitCode {
 	let mut args = A::argv(std::env::args().skip(1).collect()).into_iter();
 	let first = args.next();
 	let rest: Vec<String> = args.collect();
+	// Where a usage error points: the developer tooling's own page for its
+	// commands.
+	let topic = match first.as_deref() {
+		Some("shot" | "serve" | "ctl" | "bundle") => "help dev",
+		_ => "help",
+	};
 	let result = match first.as_deref() {
 		Some("shot") => shot::<A>(rest),
 		Some("serve") => serve::<A>(rest),
@@ -561,15 +531,12 @@ pub fn run<A: App>() -> ExitCode {
 		Some("register") => associate::<A>(true, &rest),
 		Some("unregister") => associate::<A>(false, &rest),
 		Some("bundle") => bundle::<A>(rest),
-		Some("help" | "-h" | "--help") => {
-			println!("{}", usage::<A>());
-			return ExitCode::SUCCESS;
-		},
+		Some("help" | "-h" | "--help") => help::<A>(&rest),
 		Some(_) => window::<A>(first.into_iter().chain(rest).collect()),
 		None => window::<A>(Vec::new()),
 	};
 	result.unwrap_or_else(|Usage(msg)| {
-		eprintln!("{}: {msg}\n{}", A::NAME, usage::<A>());
+		eprintln!("{name}: {msg}\nsee `{name} {topic}`", name = A::NAME);
 		ExitCode::from(2)
 	})
 }

@@ -6,7 +6,7 @@ use std::{path::PathBuf, time::Duration};
 
 use stencil_platform::{AppIcon, AppIdentity, Associations, WindowOptions};
 
-use crate::{Doc, Pane, scenario::World};
+use crate::{Doc, Help, Pane, scenario::World};
 
 /// Which driver an app boots for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,8 +96,9 @@ pub trait App: Doc + Sized {
 	/// [`SystemEvent::OpenFiles`](crate::SystemEvent::OpenFiles). None by
 	/// default.
 	const ASSOCIATIONS: fn() -> Associations = Associations::default;
-	/// Usage lines for the app's own arguments.
-	const USAGE: &'static str = "";
+	/// What `<app> help` says about the app's own commands, environment and
+	/// world commands; the runtime adds its own.
+	const HELP: Help = Help::NONE;
 	/// App flags that take a value (`--repo DIR`), passed to [`App::boot`]
 	/// with it.
 	const VALUE_FLAGS: &'static [&'static str] = &[];

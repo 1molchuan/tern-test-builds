@@ -188,6 +188,8 @@ mod bundle;
 pub mod cli;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod control;
+#[cfg(not(target_arch = "wasm32"))]
+mod help;
 mod convert;
 pub mod dump;
 #[cfg(not(target_arch = "wasm32"))]
@@ -213,6 +215,8 @@ use std::sync::Arc;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use app::{App, CommandError, Companion, Mode, Settle};
+#[cfg(not(target_arch = "wasm32"))]
+pub use help::Help;
 pub use convert::{cursor, edit_command, key, modifiers, scroll_phase, translate};
 pub use menus::{Menus, icon_image};
 #[cfg(not(target_arch = "wasm32"))]
