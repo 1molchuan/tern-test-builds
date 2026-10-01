@@ -1,13 +1,14 @@
-//! Shell integration: what makes zsh, bash and fish tell the terminal where
-//! their prompts and commands begin and end, which directory they are in, and
-//! what the window title should be.
+//! Shell integration: what makes zsh, bash, fish and PowerShell tell the
+//! terminal where their prompts and commands begin and end, which directory
+//! they are in, and what the window title should be.
 //!
 //! The scripts live in `crates/term/shell` and are embedded here. [`install`]
 //! writes them out, and [`inject`] rewrites one shell's spawn so that it reads
 //! them: zsh through `ZDOTDIR`, bash through `ENV` plus `--posix`, fish through
-//! `XDG_DATA_DIRS`. Every script puts the user's own startup files back in
-//! charge and clears the variables it was started with, so integration applies
-//! to the shell the terminal started and to no other.
+//! `XDG_DATA_DIRS`, PowerShell through `-NoExit -Command` after its profiles.
+//! Every script puts the user's own startup files back in charge and clears the
+//! variables it was started with, so integration applies to the shell the
+//! terminal started and to no other.
 
 use std::{
 	fs, io,
@@ -29,6 +30,25 @@ const ZSH_NATIVE_PROMPT_SEGMENTS: &str = include_str!("../shell/zsh/native-promp
 const BASH: &str = include_str!("../shell/bash/kitty.bash");
 /// The fish integration, picked up through `XDG_DATA_DIRS`.
 const FISH: &str = include_str!("../shell/fish/vendor_conf.d/kitty-shell-integration.fish");
+/// The PowerShell integration, run by [`POWERSHELL_COMMAND`].
+const POWERSHELL: &str = include_str!("../shell/powershell/kitty-integration.ps1");
+
+/// The variable naming the PowerShell integration's file for
+/// [`POWERSHELL_COMMAND`].
+const POWERSHELL_SCRIPT: &str = "KITTY_POWERSHELL_SCRIPT";
+
+/// The command PowerShell runs after its profiles: the integration, read as
+/// text and run as a script block, which the execution policy (`Restricted` by
+/// default for Windows PowerShell) does not apply to as it would to a script
+/// file. The path travels in [`POWERSHELL_SCRIPT`], so no quoting is needed.
+const POWERSHELL_COMMAND: &str =
+	". ([scriptblock]::Create([IO.File]::ReadAllText($env:KITTY_POWERSHELL_SCRIPT)))";
+
+/// The PowerShell options a spawn may carry and still be integrated, lowercase:
+/// the ones that leave an interactive session behind (`-NoLogo`, `-Login`,
+/// `-NoProfile` and their short forms). Anything else may name a command or a
+/// script, or clash with the `-NoExit -Command` added after them.
+const POWERSHELL_OPTIONS: &[&str] = &["-nologo", "-nol", "-login", "-l", "-noprofile", "-nop"];
 
 /// The environment variable holding the integration flags.
 const FLAGS: &str = "KITTY_SHELL_INTEGRATION";
@@ -62,6 +82,7 @@ const SCRIPTS: &[(&str, &str)] = &[
 	// Outside vendor_conf.d, which fish would read on its own: the integration
 	// reads it at the first prompt, when the pane asks for native completion.
 	("fish/tern-complete.fish", include_str!("../shell/fish/tern-complete.fish")),
+	("powershell/kitty-integration.ps1", POWERSHELL),
 ];
 
 /// The shells integration can be injected into.
@@ -73,6 +94,9 @@ enum Shell {
 	Bash,
 	/// `fish`, through `XDG_DATA_DIRS`.
 	Fish,
+	/// `pwsh` (PowerShell 7) or `powershell` (Windows PowerShell 5.1), through
+	/// `-NoExit -Command`.
+	PowerShell,
 }
 
 /// The environment of a spawn, as the caller passes it in.
@@ -108,8 +132,9 @@ pub(crate) fn install(dir: &Path) -> io::Result<()> {
 /// Returns `false`, having changed nothing, when the program is not one of the
 /// shells, when `KITTY_SHELL_INTEGRATION` is empty or contains `disabled`, or
 /// when the shell would not source the integration (a shell reading a script or
-/// a command string, or a zsh whose startup files do not exist, which would
-/// lose `zsh-newuser-install`).
+/// a command string, a PowerShell with options other than
+/// [`POWERSHELL_OPTIONS`], or a zsh whose startup files do not exist, which
+/// would lose `zsh-newuser-install`).
 ///
 /// The flags in `KITTY_SHELL_INTEGRATION` are the caller's to choose: when the
 /// variable is absent it is set to `enabled`. `invalid` means the caller meant
@@ -126,6 +151,7 @@ pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: 
 		Shell::Zsh => inject_zsh(env, dir),
 		Shell::Bash => inject_bash(args, env, dir, program.starts_with('-')),
 		Shell::Fish => inject_fish(env, dir),
+		Shell::PowerShell => inject_powershell(args, env, dir),
 	};
 	if applied {
 		set_env(env, FLAGS, &flags);
@@ -146,6 +172,7 @@ fn shell_name(program: &str) -> Option<Shell> {
 		"zsh" => Some(Shell::Zsh),
 		"bash" => Some(Shell::Bash),
 		"fish" => Some(Shell::Fish),
+		"pwsh" | "powershell" => Some(Shell::PowerShell),
 		_ => None,
 	}
 }
@@ -356,6 +383,23 @@ fn inject_fish(env: &mut Env, dir: &Path) -> bool {
 	true
 }
 
+/// Has PowerShell run the integration once its profiles have been read, by
+/// adding `-NoExit -Command` after the options it was given. Only a spawn whose
+/// options are all [`POWERSHELL_OPTIONS`] is touched: any other may run a
+/// command or a script instead of a prompt.
+fn inject_powershell(args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
+	if !args
+		.iter()
+		.all(|arg| POWERSHELL_OPTIONS.contains(&arg.to_ascii_lowercase().as_str()))
+	{
+		return false;
+	}
+	let script = dir.join("powershell").join("kitty-integration.ps1");
+	set_env(env, POWERSHELL_SCRIPT, &script.to_string_lossy());
+	args.extend(["-NoExit".to_owned(), "-Command".to_owned(), POWERSHELL_COMMAND.to_owned()]);
+	true
+}
+
 /// The value of `key` in `env`.
 fn env_value<'a>(env: &'a Env, key: &str) -> Option<&'a str> {
 	env.iter()
@@ -400,7 +444,7 @@ fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
 	use std::{
-		io::{Read as _, Write as _},
+		io::{Read, Write},
 		thread,
 		time::Duration,
 	};
@@ -447,6 +491,35 @@ mod tests {
 		input: &str,
 		flags: &str,
 	) -> String {
+		let (mut child, mut reader, mut writer) =
+			spawn_integrated(shell, initial, home, cwd, integration, flags);
+		writer.write_all(input.as_bytes()).expect("write input");
+		drop(writer);
+
+		let (send, receive) = kanal::unbounded();
+		thread::spawn(move || {
+			let mut out = Vec::new();
+			let _ = reader.read_to_end(&mut out);
+			let _ = send.send(out);
+		});
+		let Ok(out) = receive.recv_timeout(Duration::from_secs(30)) else {
+			let _ = child.kill();
+			panic!("{shell} did not exit");
+		};
+		let _ = child.wait();
+		String::from_utf8_lossy(&out).into_owned()
+	}
+
+	/// Starts `shell` on a pseudoterminal with the integration injected, in
+	/// `cwd`, and returns it with the pseudoterminal's two ends.
+	fn spawn_integrated(
+		shell: &str,
+		initial: &[&str],
+		home: &Path,
+		cwd: &Path,
+		integration: &Path,
+		flags: &str,
+	) -> (Box<dyn portable_pty::Child + Send + Sync>, Box<dyn Read + Send>, Box<dyn Write + Send>) {
 		let mut args: Vec<String> = initial.iter().map(|arg| (*arg).to_owned()).collect();
 		let mut env = base_env(home);
 		env.push((FLAGS.to_owned(), flags.to_owned()));
@@ -463,24 +536,69 @@ mod tests {
 			command.env(key, value);
 		}
 		command.cwd(cwd);
-		let mut child = pair.slave.spawn_command(command).expect("spawn shell");
+		let child = pair.slave.spawn_command(command).expect("spawn shell");
 		drop(pair.slave);
-		let mut reader = pair.master.try_clone_reader().expect("reader");
-		let mut writer = pair.master.take_writer().expect("writer");
-		writer.write_all(input.as_bytes()).expect("write input");
-		drop(writer);
+		let reader = pair.master.try_clone_reader().expect("reader");
+		let writer = pair.master.take_writer().expect("writer");
+		(child, reader, writer)
+	}
 
-		let (send, receive) = kanal::unbounded();
+	/// Runs PowerShell like [`run_shell`], but as a terminal would have to:
+	/// PSReadLine asks where the cursor is and drops what was typed before its
+	/// first prompt, so each line is typed once a prompt has ended and every
+	/// cursor query is answered.
+	fn run_powershell(
+		pwsh: &str,
+		home: &Path,
+		cwd: &Path,
+		integration: &Path,
+		lines: &[&str],
+	) -> String {
+		let (mut child, mut reader, mut writer) =
+			spawn_integrated(pwsh, &["-NoLogo"], home, cwd, integration, "enabled");
+		let (send, receive) = kanal::unbounded::<Vec<u8>>();
 		thread::spawn(move || {
-			let mut out = Vec::new();
-			let _ = reader.read_to_end(&mut out);
-			let _ = send.send(out);
+			let mut buf = [0u8; 4096];
+			while let Ok(n) = reader.read(&mut buf)
+				&& n > 0
+			{
+				let _ = send.send(buf[..n].to_vec());
+			}
 		});
-		let Ok(out) = receive.recv_timeout(Duration::from_secs(30)) else {
-			let _ = child.kill();
-			panic!("{shell} did not exit");
-		};
-		let _ = child.wait();
+		let mut out = Vec::new();
+		let mut lines = lines.iter();
+		let (mut queries, mut prompts) = (0, 0);
+		let deadline = std::time::Instant::now() + Duration::from_secs(60);
+		loop {
+			let left = deadline.saturating_duration_since(std::time::Instant::now());
+			let Ok(chunk) = receive.recv_timeout(left) else {
+				// Before the deadline the pseudoterminal closed: the shell is gone.
+				if std::time::Instant::now() < deadline {
+					let _ = child.wait();
+					break;
+				}
+				let _ = child.kill();
+				let text = String::from_utf8_lossy(&out);
+				panic!("{pwsh} did not exit:\n{text:?}");
+			};
+			out.extend_from_slice(&chunk);
+			let text = String::from_utf8_lossy(&out);
+			for _ in queries..text.matches("\x1b[6n").count() {
+				writer.write_all(b"\x1b[1;1R").expect("answer");
+				queries += 1;
+			}
+			for _ in prompts..text.matches("\x1b]133;B\x07").count() {
+				if let Some(line) = lines.next() {
+					writer
+						.write_all(format!("{line}\r").as_bytes())
+						.expect("type");
+				}
+				prompts += 1;
+			}
+			if child.try_wait().ok().flatten().is_some() {
+				break;
+			}
+		}
 		String::from_utf8_lossy(&out).into_owned()
 	}
 
@@ -534,7 +652,13 @@ mod tests {
 		assert!(inject("fish", &mut args, &mut env, &dir));
 		let mut env = base_env(&home);
 		assert!(inject("/usr/local/bin/ZSH.EXE", &mut args, &mut env, &dir));
-		for program in ["/bin/sh", "dash", "python3", "", "zshenv"] {
+		for program in ["/usr/local/bin/pwsh", "pwsh.exe", "PowerShell.EXE", "-pwsh"] {
+			let mut env = base_env(&home);
+			let mut args = Vec::new();
+			assert!(inject(program, &mut args, &mut env, &dir), "{program}");
+		}
+		for program in ["/bin/sh", "dash", "python3", "", "zshenv", "pwsh-preview", "powershell_ise"]
+		{
 			let mut env = base_env(&home);
 			assert!(!inject(program, &mut args, &mut env, &dir), "{program}");
 		}
@@ -713,6 +837,38 @@ mod tests {
 	}
 
 	#[test]
+	fn inject_powershell_runs_the_integration_after_the_profiles() {
+		let dir = scratch("powershell");
+		let script = dir.join("powershell").join("kitty-integration.ps1");
+		for given in [&[][..], &["-NoLogo"], &["-l", "-NOL", "-NoProfile"]] {
+			let mut env = base_env(Path::new("/tmp"));
+			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
+			assert!(inject("powershell.exe", &mut args, &mut env, &dir), "{given:?}");
+			let mut expected: Vec<&str> = given.to_vec();
+			expected.extend(["-NoExit", "-Command", POWERSHELL_COMMAND]);
+			assert_eq!(args, expected, "the user's options come first, the command last");
+			assert_eq!(env_value(&env, POWERSHELL_SCRIPT), script.to_str());
+			assert_eq!(env_value(&env, FLAGS), Some(DEFAULT_FLAGS));
+		}
+		// A command, a script, or an option this does not know runs as given.
+		for given in [
+			&["-Command", "Get-Date"][..],
+			&["-NoLogo", "-File", "x.ps1"],
+			&["-c", "ls"],
+			&["x.ps1"],
+			&["-NoExit"],
+			&["-EncodedCommand", "ZQBjAGgAbwA="],
+		] {
+			let env0 = base_env(Path::new("/tmp"));
+			let mut env = env0.clone();
+			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
+			assert!(!inject("pwsh", &mut args, &mut env, &dir), "{given:?}");
+			assert_eq!(args, given, "{given:?}");
+			assert_eq!(env, env0, "{given:?}");
+		}
+	}
+
+	#[test]
 	fn install_writes_every_script_once() {
 		let dir = scratch("scripts");
 		install(&dir).expect("install");
@@ -850,6 +1006,46 @@ mod tests {
 	}
 
 	#[test]
+	fn powershell_reports_its_prompts_and_commands() {
+		let Some(pwsh) = which("pwsh") else {
+			eprintln!("skipping: pwsh is not installed");
+			return;
+		};
+		let integration = scratch("pwsh-run");
+		install(&integration).expect("install");
+		let home = scratch("pwsh-run-home");
+		let profile = home.join(".config/powershell");
+		fs::create_dir_all(&profile).expect("create");
+		fs::write(
+			profile.join("Microsoft.PowerShell_profile.ps1"),
+			concat!(
+				"Write-Output MARKER_FROM_RC\n",
+				"function prompt { if ($?) { 'OK> ' } else { 'FAILED> ' } }\n",
+			),
+		)
+		.expect("write");
+		let cwd = scratch("pwsh-run-cwd with space");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let output =
+			run_powershell(&pwsh, &home, &cwd, &integration, &["echo hi; false", "", "exit"]);
+		assert_marks(
+			"pwsh",
+			&output,
+			&cwd,
+			"MARKER_FROM_RC",
+			"\x1b]133;C;cmdline_url=echo%20hi%3B%20false\x07",
+		);
+		// The user's prompt still sees how the command ended.
+		assert!(output.contains("FAILED> \x1b]133;B\x07"), "{output:?}");
+		// An empty line ran nothing, so nothing ended.
+		assert_eq!(output.matches("\x1b]133;D;").count(), 1, "{output:?}");
+		assert!(!output.contains("\x1b]133;D;0"), "the first prompt ended no command");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
 	fn the_scripts_honor_the_feature_flags() {
 		for (shell, rc) in [("/bin/zsh", ".zshrc"), ("/bin/bash", ".bashrc")] {
 			if !Path::new(shell).exists() {
@@ -956,10 +1152,15 @@ mod tests {
 				return Some(candidate.to_owned());
 			}
 		}
+		which("fish")
+	}
+
+	/// The path to `name` on `PATH`, if it is there.
+	fn which(name: &str) -> Option<String> {
 		std::env::var("PATH")
 			.ok()?
 			.split(':')
-			.map(|dir| Path::new(dir).join("fish"))
+			.map(|dir| Path::new(dir).join(name))
 			.find(|p| p.exists())
 			.map(|p| p.display().to_string())
 	}

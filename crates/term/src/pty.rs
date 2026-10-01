@@ -303,8 +303,8 @@ impl Terminal {
 	/// pointing at the generated entry, `COLORTERM=truecolor`, a fresh
 	/// `KITTY_WINDOW_ID`, this process's `KITTY_PID`, `PWD` for the working
 	/// directory, and `LANG` when nothing else selects a locale. Supported
-	/// shells (`zsh`, `bash`, `fish`) are pointed at the integration scripts
-	/// according to `shell_integration`.
+	/// shells (`zsh`, `bash`, `fish`, `pwsh` and `powershell`) are pointed at
+	/// the integration scripts according to `shell_integration`.
 	///
 	/// # Errors
 	/// When the pseudoterminal, the program or the reader thread cannot start.

@@ -532,6 +532,8 @@ fn parse_osc7(url: &str) -> (Option<PathBuf>, Option<String>) {
 	(Some(path), host)
 }
 
+/// system names it ([`windows_path`] on Windows), and the URL's authority; a
+/// non-URL, or an empty path, is `None`.
 fn path_from_osc7(url: &str) -> Option<(String, PathBuf)> {
 	let (host, path) = if let Some(rest) = url.strip_prefix("kitty-shell-cwd://") {
 		let slash = rest.find('/')?;
@@ -547,7 +549,30 @@ fn path_from_osc7(url: &str) -> Option<(String, PathBuf)> {
 	if path.is_empty() {
 		return None;
 	}
+	let path = if cfg!(windows) {
+		windows_path(&path)
+	} else {
+		path
+	};
 	Some((host.replace('\0', ""), PathBuf::from(path)))
+}
+
+/// A file URL's path as Windows names it: `/C:/x` is the drive path `C:\x`
+/// (RFC 8089's form for a drive letter), `//server/share` the UNC path
+/// `\\server\share`, and every `/` a `\`.
+fn windows_path(path: &str) -> String {
+	let bytes = path.as_bytes();
+	let drive = bytes.len() >= 3
+		&& bytes[0] == b'/'
+		&& bytes[1].is_ascii_alphabetic()
+		&& bytes[2] == b':'
+		&& matches!(bytes.get(3), None | Some(b'/'));
+	let mut native = if drive { &path[1..] } else { path }.replace('/', "\\");
+	// `C:` alone is the drive's current directory, not its root.
+	if drive && native.len() == 2 {
+		native.push('\\');
+	}
+	native
 }
 
 /// `urllib.parse.unquote` for UTF-8: `%XX` becomes its byte, everything else
@@ -698,7 +723,7 @@ fn first_shell_word(text: &str) -> String {
 mod tests {
 	use std::path::Path;
 
-	use super::Screen;
+	use super::{Screen, windows_path};
 	use crate::{
 		cell::Prompt,
 		clipboard::{ClipboardTarget, PermissionAnswer},
@@ -784,6 +809,18 @@ mod tests {
 		assert_eq!(screen.take_events(), vec![Event::CwdChanged { path: None, host: None }]);
 		osc(&mut screen, "\x1b]7;not-a-url\x07");
 		assert!(screen.take_events().is_empty(), "an unchanged cwd raises nothing");
+	}
+
+	#[test]
+	fn file_url_paths_name_windows_drives_and_shares() {
+		assert_eq!(windows_path("/C:/Users/a%b"), r"C:\Users\a%b");
+		assert_eq!(windows_path("/d:"), r"d:\");
+		assert_eq!(windows_path("/C:"), r"C:\");
+		assert_eq!(windows_path("//server/share/dir"), r"\\server\share\dir");
+		// Not a drive: a one-letter directory, or a colon further on.
+		assert_eq!(windows_path("/C:x"), r"\C:x");
+		assert_eq!(windows_path("/tmp/x"), r"\tmp\x");
+		assert_eq!(windows_path("/"), r"\");
 	}
 
 	#[test]
