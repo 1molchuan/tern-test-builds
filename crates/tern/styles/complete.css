@@ -7,7 +7,7 @@
    words' column sits 36px in (list 4 + row 8 + icon 16 + gap 8), which
    complete.rs's WORD_INSET lines up with the word on the line. */
 
-#cmp{position:fixed;left:0;top:0;z-index:94;display:flex;flex-direction:column;min-width:240px;max-width:min(620px,calc(100vw - 16px));border-radius:var(--r-card);overflow:hidden;background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:0 0 0 1px var(--l2),0 18px 50px -12px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi);animation:cmpIn .18s var(--out);transform-origin:0 0}
+#cmp{position:fixed;z-index:94;display:flex;flex-direction:column;min-width:240px;max-width:min(620px,calc(100vw - 16px));border-radius:var(--r-card);overflow:hidden;background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:0 0 0 1px var(--l2),0 18px 50px -12px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi);animation:cmpIn .18s var(--out);transform-origin:0 0}
 [data-theme=dark] #cmp{box-shadow:0 0 0 1px var(--l2),0 18px 50px -12px rgba(0,0,0,.72),inset 0 1px 0 var(--glass-hi)}
 #cmp.up{animation-name:cmpUp;transform-origin:0 100%}
 #cmp[hidden]{display:none}
