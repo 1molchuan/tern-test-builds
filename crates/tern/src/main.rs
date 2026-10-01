@@ -1,5 +1,6 @@
 //! `tern [DIR]`: the terminal, one tab starting in `DIR` (default: the
-//! current directory). On the generic runtime (`stencil_window::cli`):
+//! current directory when a shell starts it, else home). On the generic
+//! runtime (`stencil_window::cli`):
 //!
 //! - `tern --control EP [DIR]` also serves the automation endpoint (a socket
 //!   path or a TCP port; 0 = any, printed as
@@ -84,13 +85,19 @@ const LAUNCHER_ENV: &str = "TERN_CONSOLE_LAUNCHER";
 /// its own and says whether it did: the launcher waits for its child and
 /// ends it with the console, which suits commands but not windows. The new
 /// process leaves the launcher's job (`SILENT_BREAKAWAY_OK`). When it can't
-/// start, this process opens the window itself.
+/// start, this process opens the window itself. The console's directory
+/// goes along as `--dir` (a path argument still wins): without a terminal
+/// for standard input the window would take itself for a Start-menu launch
+/// and open at home.
 #[cfg(windows)]
 fn hand_off() -> bool {
 	let Ok(exe) = std::env::current_exe() else {
 		return false;
 	};
 	let mut command = std::process::Command::new(exe);
+	if let Ok(dir) = std::env::current_dir() {
+		command.arg("--dir").arg(dir);
+	}
 	command
 		.args(std::env::args_os().skip(1))
 		.stdin(std::process::Stdio::null())

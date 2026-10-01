@@ -74,6 +74,7 @@
 
 use std::{
 	fmt,
+	io::IsTerminal as _,
 	path::PathBuf,
 	time::{Duration, Instant},
 };
@@ -639,7 +640,8 @@ const HELP: stencil_window::Help = stencil_window::Help {
 	commands:    &[
 		(
 			"tern [DIR]",
-			"open a window, its terminal in DIR (default: the current directory; also --dir DIR)",
+			"open a window, its terminal in DIR (also --dir DIR; default: the current directory \
+			 from a shell, else home)",
 		),
 		("tern FILE[:LINE[:COL]]", "open a window in FILE's directory, FILE in a tab"),
 		(
@@ -811,7 +813,11 @@ const HELP: stencil_window::Help = stencil_window::Help {
 	associations = super::file::associations
 )]
 pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
+	let headless = mode == Mode::Headless;
+	// `--dir DIR`, which a path argument overrides.
 	let mut dir = None;
+	// `tern DIR`, or `tern FILE`'s directory.
+	let mut target = None;
 	// `tern FILE[:LINE[:COL]]`: its directory, then the file in a tab.
 	let mut file: Option<(PathBuf, Option<u32>, Option<u32>)> = None;
 	let mut it = args.iter();
@@ -820,7 +826,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 			"--dir" => dir = Some(PathBuf::from(it.next().ok_or("--dir needs a value")?)),
 			flag if flag.starts_with('-') => {},
 			path => {
-				if dir.is_none() {
+				if target.is_none() {
 					let (bare, line, col) = stencil_editor::file::split_position(path);
 					let candidate = PathBuf::from(bare);
 					if std::fs::metadata(&candidate).is_ok_and(|m| m.is_file()) {
@@ -828,20 +834,17 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 							.parent()
 							.filter(|p| !p.as_os_str().is_empty())
 							.map_or_else(|| PathBuf::from("."), std::path::Path::to_path_buf);
-						dir = Some(parent);
+						target = Some(parent);
 						file = Some((candidate, line, col));
 					} else {
-						dir = Some(PathBuf::from(path));
+						target = Some(PathBuf::from(path));
 					}
 				}
 			},
 		}
 	}
-	let dir = dir
-		.or_else(|| std::env::current_dir().ok())
-		.unwrap_or_else(crate::session::home_dir);
+	let dir = target.or(dir).unwrap_or_else(|| launch_dir(headless));
 	let dir = std::fs::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-	let headless = mode == Mode::Headless;
 	// Where this Tern is installed, before an update could rename it.
 	#[cfg(not(target_os = "ios"))]
 	if !headless {
@@ -915,6 +918,18 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 		super::gate::launch(&mut app);
 	}
 	Ok(app)
+}
+
+/// Where a window opened without a directory starts: the current directory
+/// when a shell started Tern (its standard input a terminal; on Windows
+/// `tern.com` hands the console's directory down as `--dir`) or the run is
+/// headless, else home. The Dock, Finder, the Start menu and desktop
+/// launchers start apps in `/`, `System32` or the app's own folder.
+fn launch_dir(headless: bool) -> PathBuf {
+	(headless || std::io::stdin().is_terminal())
+		.then(|| std::env::current_dir().ok())
+		.flatten()
+		.unwrap_or_else(crate::session::home_dir)
 }
 
 /// Environment variable naming an OpenSSH private key file the iOS app takes
