@@ -143,10 +143,15 @@ impl Gpu {
 			Ok("low-power") => wgpu::PowerPreference::LowPower,
 			Ok(other) => return Err(Error::Preference(other.to_owned())),
 		};
+		// FXC ships with Windows. wgpu's default (`Auto`) loads a bare
+		// `dxcompiler.dll` through the DLL search path, which includes `PATH`,
+		// so another app's copy (Obsidian's crashes with 0xc000001d) ends up
+		// in our process.
 		#[cfg(windows)]
 		let descriptor = wgpu::InstanceDescriptor {
 			backend_options: wgpu::BackendOptions {
 				dx12: wgpu::Dx12BackendOptions {
+					shader_compiler: wgpu::Dx12Compiler::Fxc,
 					presentation_system: wgpu::Dx12SwapchainKind::DxgiFromVisual,
 					..descriptor.backend_options.dx12
 				},
