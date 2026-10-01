@@ -159,6 +159,16 @@ impl Gpu {
 		let adapter = instance
 			.request_adapter(&wgpu::RequestAdapterOptions { power_preference, ..Default::default() })
 			.await?;
+		// The GL fallback is slower and easy to land on by accident (no
+		// `libvulkan.so.1` on the loader's path, as on NixOS), so say so.
+		#[cfg(target_os = "linux")]
+		if adapter.get_info().backend == wgpu::Backend::Gl {
+			eprintln!(
+				"stencil-gfx: no Vulkan device (is libvulkan.so.1 and a Vulkan driver installed?); \
+				 rendering with OpenGL ES on {}",
+				adapter.get_info().name
+			);
+		}
 		let (device, queue) = adapter
 			.request_device(&wgpu::DeviceDescriptor {
 				label: Some("stencil-gfx"),

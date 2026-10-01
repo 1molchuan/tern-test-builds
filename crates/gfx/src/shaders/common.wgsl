@@ -49,7 +49,6 @@ const NONE: u32 = 0xffffffffu;
 @group(0) @binding(4) var mono_atlas: texture_2d_array<f32>;
 @group(0) @binding(5) var color_atlas: texture_2d_array<f32>;
 @group(0) @binding(6) var lin: sampler;
-@group(0) @binding(7) var near: sampler;
 @group(1) @binding(0) var tex: texture_2d<f32>;
 
 // Surface logical px -> clip space.

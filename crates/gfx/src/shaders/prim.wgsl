@@ -429,10 +429,13 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 		}
 		case 4u: {
 			let uv = pr.p1.xy + (pc - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
-			// p0.z: nearest sampling (pixel-accurate zoom).
+			// p0.z: nearest sampling (pixel-accurate zoom), as a texel fetch:
+			// GLSL binds a texture to one sampler, so `tex` takes only `lin`.
 			var c: vec4f;
 			if pr.p0.z > 0.5 {
-				c = textureSampleLevel(tex, near, uv, 0.0);
+				let dims = vec2f(textureDimensions(tex));
+				let texel = clamp(floor(uv * dims), vec2f(0.0), dims - vec2f(1.0));
+				c = textureLoad(tex, vec2i(texel), 0);
 			} else {
 				c = textureSampleLevel(tex, lin, uv, 0.0);
 			}

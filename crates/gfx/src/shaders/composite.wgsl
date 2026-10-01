@@ -7,8 +7,10 @@ struct COut {
 	// `local` again for edge coverage (per sample under MSAA; textures are
 	// read at the pixel centre `local`).
 	@location(2) @interpolate(perspective, SAMPLING) edge: vec2f,
-	// Device px from the target's top-left: where clips are evaluated.
-	@location(3) @interpolate(linear, SAMPLING) dev: vec2f,
+	// Device px from the target's top-left (where clips are evaluated) times
+	// w, then w: the quotient is interpolated linearly in screen space without
+	// `linear` interpolation, which GLSL ES (the GL backend) lacks.
+	@location(3) @interpolate(perspective, SAMPLING) dev: vec3f,
 };
 
 @vertex
@@ -25,7 +27,7 @@ fn vs_comp(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CO
 	o.local = lp;
 	o.idx = i;
 	o.edge = lp;
-	o.dev = d / h.w;
+	o.dev = vec3f(d, h.w);
 	return o;
 }
 
@@ -83,7 +85,7 @@ fn fs_comp(in: COut) -> @location(0) vec4f {
 		cov *= edge_cov(rrect_sd(ep, c.shape, c.sr0, c.sr1) / px);
 	}
 	if c.params.z >= 0.0 {
-		cov *= clip_cov(u32(c.params.z), g.origin + in.dev / g.scale);
+		cov *= clip_cov(u32(c.params.z), g.origin + in.dev.xy / in.dev.z / g.scale);
 	}
 	return color * (c.params.x * cov * mask_alpha(c, lp));
 }

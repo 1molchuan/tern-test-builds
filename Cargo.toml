@@ -68,6 +68,12 @@ embed-resource = "3.0.11"
 # stencil-textbuf: file encodings (BOM, UTF-16, the Windows-1252 fallback and
 # every WHATWG label a reopen can pick; already in the tree).
 encoding_rs = "0.8.42"
+# stencil-text (portable backend): installed font discovery and the family
+# index over file headers, memory-mapped (already in the tree through usvg).
+fontdb = { version = "0.24.0", default-features = false, features = ["fs", "memmap"] }
+# stencil-text (portable backend, Linux/BSD): the font directories fontconfig's
+# `fonts.conf` configures (already in the tree through usvg's fontdb).
+fontconfig-parser = { version = "0.5.8", default-features = false }
 # stencil-image: first-frame GIF decoding (already in the tree through resvg).
 gif = "0.14.2"
 # stencil-vcs: in-process git reads, diffs and patch application. No
@@ -109,6 +115,9 @@ merman = { version = "0.8.0-alpha.6", default-features = false, features = ["svg
 # Kraken's terminal: zlib payloads of the kitty graphics and file transfer
 # protocols.
 miniz_oxide = "0.9.1"
+# stencil-gfx's tests: its shaders translated as wgpu's GL backend does (wgpu's
+# own naga).
+naga = { version = "30.0.1", default-features = false, features = ["glsl-out", "wgsl-in"] }
 objc2 = "0.6.4"
 objc2-app-kit = "0.3.2"
 objc2-core-foundation = "0.3.2"

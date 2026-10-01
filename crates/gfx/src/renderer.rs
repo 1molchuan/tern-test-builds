@@ -217,9 +217,6 @@ struct Pipelines {
 	msaa:          Option<Raster>,
 	blit:          FxHashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
 	sampler:       wgpu::Sampler,
-	/// Point sampling for [`Sampling::Nearest`](crate::Sampling::Nearest)
-	/// images.
-	nearest:       wgpu::Sampler,
 }
 
 /// A multisampled stand-in for a render target during MSAA passes: drawn
@@ -473,7 +470,6 @@ impl Pipelines {
 				texture_entry(4, wgpu::TextureViewDimension::D2Array),
 				texture_entry(5, wgpu::TextureViewDimension::D2Array),
 				sampler_entry(6),
-				sampler_entry(7),
 			],
 		});
 		let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -504,14 +500,6 @@ impl Pipelines {
 			min_filter: wgpu::FilterMode::Linear,
 			..Default::default()
 		});
-		let nearest = device.create_sampler(&wgpu::SamplerDescriptor {
-			label: Some("stencil nearest"),
-			address_mode_u: wgpu::AddressMode::ClampToEdge,
-			address_mode_v: wgpu::AddressMode::ClampToEdge,
-			mag_filter: wgpu::FilterMode::Nearest,
-			min_filter: wgpu::FilterMode::Nearest,
-			..Default::default()
-		});
 		let base = Raster::new(device, &main_layout, &filter_layout, &filter_module, 1);
 		Self {
 			main_g0,
@@ -524,7 +512,6 @@ impl Pipelines {
 			msaa: None,
 			blit: FxHashMap::default(),
 			sampler,
-			nearest,
 		}
 	}
 
@@ -901,10 +888,6 @@ impl Renderer {
 				wgpu::BindGroupEntry {
 					binding:  6,
 					resource: wgpu::BindingResource::Sampler(&pipes.sampler),
-				},
-				wgpu::BindGroupEntry {
-					binding:  7,
-					resource: wgpu::BindingResource::Sampler(&pipes.nearest),
 				},
 			],
 		})
