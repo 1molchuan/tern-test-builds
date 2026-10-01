@@ -63,6 +63,9 @@ bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
 console_error_panic_hook = "0.1.7"
 cssparser = "0.38.0"
 dispatch2 = "0.3.1"
+# stencil-tern: canonical paths without Windows' verbatim `\\?\` prefix,
+# which shells, prompts and titles show as is (already in the tree).
+dunce = "1.0.5"
 # stencil-tern's build script: the Windows executable's icon resource
 # (`rc.exe`, or `llvm-rc` when cross-compiling).
 embed-resource = "3.0.11"

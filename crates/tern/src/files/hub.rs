@@ -1223,7 +1223,7 @@ impl State {
 			Request::Stat { id, path } => {
 				self.pool.run(move || {
 					let full = expand_home(&path);
-					let (path, stat) = match std::fs::canonicalize(&full) {
+					let (path, stat) = match dunce::canonicalize(&full) {
 						Ok(canonical) => {
 							let stat = disk::stat(&canonical)
 								.map(|s| s.wire())
@@ -1310,7 +1310,7 @@ impl State {
 			let file = self.notes.file(&note);
 			self.pool.run(move || {
 				let result = create_note(&file)
-					.and_then(|()| std::fs::canonicalize(&file))
+					.and_then(|()| dunce::canonicalize(&file))
 					.map(|canonical| (canonical, true))
 					.map_err(Error::from);
 				let _ = tx.send(Msg::Resolved { conn, id, result, note: Some(note) });
@@ -1319,7 +1319,7 @@ impl State {
 		}
 		let path = expand_home(path);
 		self.pool.run(move || {
-			let result = match std::fs::canonicalize(&path) {
+			let result = match dunce::canonicalize(&path) {
 				Ok(canonical) => Ok((canonical, true)),
 				Err(e) if e.kind() == io::ErrorKind::NotFound && create => {
 					disk::target(&path).map(|p| (p, false)).map_err(Error::from)

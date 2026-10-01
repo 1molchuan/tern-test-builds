@@ -437,7 +437,7 @@ fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
 		std::fs::remove_dir_all(&dir)?;
 	}
 	std::fs::create_dir_all(&dir)?;
-	let dir = std::fs::canonicalize(&dir)?;
+	let dir = dunce::canonicalize(&dir)?;
 	let write = |rel: &str, text: &str| -> std::io::Result<()> {
 		let path = dir.join(rel);
 		if let Some(parent) = path.parent() {

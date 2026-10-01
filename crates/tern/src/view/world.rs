@@ -855,7 +855,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 		}
 	}
 	let dir = target.or(dir).unwrap_or_else(|| launch_dir(headless));
-	let dir = std::fs::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+	let dir = dunce::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 	// Where this Tern is installed, before an update could rename it.
 	#[cfg(not(target_os = "ios"))]
 	if !headless {
@@ -914,7 +914,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 		super::relocate::ask(&mut app, relocation);
 	}
 	if let Some((path, line, col)) = file {
-		let path = std::fs::canonicalize(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+		let path = dunce::canonicalize(&path).map_err(|e| format!("{}: {e}", path.display()))?;
 		let file = super::file::FileRef::local(path);
 		super::file::open(&mut app, super::file::Open {
 			file,

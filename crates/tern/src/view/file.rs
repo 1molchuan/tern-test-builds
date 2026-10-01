@@ -2465,7 +2465,7 @@ fn resolve(app: &Tern, file: &FileRef) -> PathBuf {
 	};
 	if crate::session::hosts::on_this_machine(file.host) {
 		#[cfg(not(target_arch = "wasm32"))]
-		if let Ok(canonical) = std::fs::canonicalize(&path) {
+		if let Ok(canonical) = dunce::canonicalize(&path) {
 			return canonical;
 		}
 	}

@@ -79,8 +79,8 @@ impl Target {
 	pub fn parse(word: &str, cwd: &Path) -> Self {
 		let absolute = |p: &str| {
 			let path = cwd.join(p);
-			let canonical = std::fs::canonicalize(&path).ok().or_else(|| {
-				let dir = std::fs::canonicalize(path.parent()?).ok()?;
+			let canonical = dunce::canonicalize(&path).ok().or_else(|| {
+				let dir = dunce::canonicalize(path.parent()?).ok()?;
 				Some(dir.join(path.file_name()?))
 			});
 			canonical.unwrap_or(path).to_string_lossy().into_owned()

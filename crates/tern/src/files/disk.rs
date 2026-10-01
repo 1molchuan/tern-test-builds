@@ -350,7 +350,7 @@ pub fn target(path: &Path) -> io::Result<PathBuf> {
 					_ => link,
 				};
 			},
-			Ok(_) => return fs::canonicalize(&path),
+			Ok(_) => return dunce::canonicalize(&path),
 			Err(e) if e.kind() == io::ErrorKind::NotFound => {
 				let name = path
 					.file_name()
@@ -359,7 +359,7 @@ pub fn target(path: &Path) -> io::Result<PathBuf> {
 					.parent()
 					.filter(|d| !d.as_os_str().is_empty())
 					.unwrap_or_else(|| Path::new("."));
-				return Ok(fs::canonicalize(dir)?.join(name));
+				return Ok(dunce::canonicalize(dir)?.join(name));
 			},
 			Err(e) => return Err(e),
 		}
