@@ -1,6 +1,6 @@
 /* @kit L1400: preferences page (prefs) — a full page over the panel: page nav, search, document of sections and rows, the controls, kit-only */
 /* page: the app places .pf (a flex child of its page region, or absolutely over its panel); .on shows it */
-.pf{display:none;flex:1;min-height:0;position:relative}
+.pf{display:none;flex:1;min-width:0;min-height:0;position:relative}
 .pf.on{display:flex}
 
 /* nav */
@@ -46,7 +46,7 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-rows{position:relative;border-radius:12px;background:var(--card);box-shadow:0 0 0 1px var(--l2),0 1px 2px rgba(0,0,0,.03)}
 .pf-row{display:flex;align-items:center;gap:24px;min-height:58px;padding:11px 16px}
 .pf-rows>*:not(:first-child){box-shadow:inset 0 1px 0 var(--l1)}
-.pf-lbl{flex:1;min-width:0}
+.pf-lbl{flex:1;min-width:0;overflow-wrap:anywhere}
 .pf-lbl .t{font-size:13.5px;font-weight:500;color:var(--t1)}
 .pf-lbl .h{margin-top:2px;font-size:12.5px;line-height:1.45;color:var(--t3)}
 .pf-ctl{flex:none;display:flex;align-items:center;gap:8px}
