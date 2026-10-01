@@ -484,6 +484,16 @@ impl PickerState {
 			.position(|e| matches!(e, Entry::Item(id) if id == sel))
 	}
 
+	/// Whether the selected row overlaps the scroller's visible part, by the
+	/// current tops. `zoom` is the region's ([`State::zoom`]).
+	fn selection_in_view<A: 'static>(&self, ui: &Ui<A>, zoom: f32) -> bool {
+		let (Some(dom), Some(i)) = (self.dom, self.selected_index()) else { return false };
+		let top = ui.node(dom.scroll).scroll[1] / zoom;
+		let h = ui.client_size(dom.scroll)[1] / zoom;
+		let y = self.tops[i];
+		y + self.entry_h(i) > top && y < top + h
+	}
+
 	fn entry_h(&self, i: usize) -> f32 {
 		self
 			.tops
@@ -1446,6 +1456,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let mut arrive = false;
 	if changed(&mut ps.drawn, "order", get("order")) || layout != ps.layout || regrow {
 		let order = p.arr("order");
+		let tracked = ps.selection_in_view(ui, cx.st.zoom);
 		let old = std::mem::take(&mut ps.entries);
 		ps.entries = if p.get("order").is_some() {
 			order
@@ -1474,6 +1485,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			ids.into_iter().map(|(_, id)| Entry::Item(id)).collect()
 		};
 		arrive = old != ps.entries && !old.is_empty();
+		// Rows coming and going keep a selection the reader was watching in
+		// view; a list scrolled away from it stays put however the live
+		// updates (costs ticking, new activity) reshuffle it.
+		ps.reveal |= old.is_empty() || layout != ps.layout || (tracked && old != ps.entries);
 		ps.layout = layout;
 		ps.layout_entries();
 		ps.generation += 1;
@@ -1483,7 +1498,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.toggle_class(dom.colhead, "sf-hidden", !own_row);
 		let height = ps.tops.last().copied().unwrap_or(0.0);
 		ui.set_style_prop(dom.spacer, "height", &format!("{height}px"));
-		ps.reveal = true;
 	}
 	ps.arrive = arrive;
 

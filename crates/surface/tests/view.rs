@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 use stencil_surface::{Chat, EditOp, Env, Hosts, Output, View};
 use stencil_term::{Config, Screen};
 use stencil_ui::{
-	EditCommand, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Tag, Ui,
+	EditCommand, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior,
+	Tag, Ui,
 	css::{Keyword, Property},
 };
 
@@ -1713,6 +1714,44 @@ fn back_runs_the_subagent_views_exit_action_only_while_it_is_drawn() {
 	pane.frame(json!([["del", "x"]]));
 	pane.sync(None);
 	assert!(!pane.view.back(&pane.app.ui), "the main session has nothing to go back from");
+}
+
+#[test]
+fn a_picker_update_keeps_a_scrolled_list_where_it_is() {
+	let mut pane = Pane::new();
+	let items = |cost: f64| -> Vec<Value> {
+		(0..60)
+			.map(|i| json!({"id": format!("a{i}"), "label": format!("Agent {i}"), "facts": {"cost": cost}}))
+			.collect()
+	};
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {
+		"title": "Agents", "size": "lg", "layout": "rows",
+		"items": items(0.1), "selected": "a0",
+	}}]]));
+	pane.sync(None);
+	let list = {
+		let ui = &pane.app.ui;
+		ui.nodes
+			.iter()
+			.map(|(id, _)| id)
+			.find(|id| ui.is_attached(*id) && ui.has_class(*id, "pk-scroll"))
+			.expect("the list is drawn")
+	};
+	pane.app.ui.scroll_to(list, 0.0, 600.0, ScrollBehavior::Instant);
+	pane.sync(None);
+	let top = pane.app.ui.node(list).scroll[1];
+	assert!(top > 0.0, "the list scrolls");
+	pane.frame(json!([["set", "pk", {"items": items(0.2)}]]));
+	pane.sync(None);
+	assert_eq!(pane.app.ui.node(list).scroll[1], top, "a cost tick keeps the scroll");
+	pane.frame(json!([["set", "pk", {"itemsAdd": [{"id": "new", "label": "Fresh event"}],
+		"order": std::iter::once("new".to_owned()).chain((0..60).map(|i| format!("a{i}"))).collect::<Vec<_>>()}]]));
+	pane.sync(None);
+	assert_eq!(pane.app.ui.node(list).scroll[1], top, "a new row keeps the scroll");
+	pane.frame(json!([["set", "pk", {"selected": "a1"}]]));
+	pane.sync(None);
+	assert!(pane.app.ui.node(list).scroll[1] < top, "a new selection is revealed");
 }
 
 #[test]
