@@ -125,27 +125,27 @@ serve *args:
 ctl *args:
     cargo run -p stencil-app --locked -- ctl "$@"
 
-# The live window with its control socket (/tmp/stencil-app-live.sock), release-dev build.
+# The live window with its control socket (/tmp/stencil-app-live.sock), release build.
 # `STENCIL_PERF=1 just live` also prints frame timings (p50/p95/max per phase) every 120 frames.
 # Scenario commands inject input through the app's own event path (never the OS cursor/keyboard);
 # extra: `dump [sel]`, `tree [sel]`, `pick x y`, `state`, `stats`, `layers`, `perf [reset]`, `resize W H`, `thaw`, `quit`.
 # `css NAME PATH [LINE]` swaps a stylesheet from disk (`css NAME` drops it, `css` lists); iterate styles without a rebuild.
 [group('fidelity')]
 live *args:
-    cargo run -p stencil-app --profile release-dev --locked -- --control /tmp/stencil-app-live.sock {{ args }}
+    cargo run -p stencil-app --release --locked -- --control /tmp/stencil-app-live.sock {{ args }}
 
 # Examples: `just live-ctl 'click .backlink.sm'`, `just live-ctl 'wheel 0 -40 ctrl'`, `just live-ctl perf`.
 # Send one command line to `just live` and print the JSON reply.
 [group('fidelity')]
 [positional-arguments]
 live-ctl *args:
-    cargo run -p stencil-app --profile release-dev --locked -- ctl --control /tmp/stencil-app-live.sock "$@"
+    cargo run -p stencil-app --release --locked -- ctl --control /tmp/stencil-app-live.sock "$@"
 
 # Shots go to target/shots/stencil-app/live/. Works against `just serve` too (`--control /tmp/stencil-app.sock`).
 # Replay a scenario file against `just live` in real time, e.g. `just live-run goldens/06-*.txt`.
 [group('fidelity')]
 live-run scenario:
-    cargo run -p stencil-app --profile release-dev --locked -- ctl --control /tmp/stencil-app-live.sock --file {{ scenario }}
+    cargo run -p stencil-app --release --locked -- ctl --control /tmp/stencil-app-live.sock --file {{ scenario }}
 
 # Report: target/golden/<scenario>/index.html (side-by-side, onion skin, heat map, rect deltas).
 # Capture the Chrome reference and our render of one scenario and diff them, e.g. `just golden 01-empty`.

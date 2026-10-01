@@ -525,20 +525,19 @@ hint-mostly-unused = true
 [profile.dev.package.objc2-quartz-core]
 hint-mostly-unused = true
 
+# Thin LTO over 16 codegen units: LLVM optimizes the units in parallel and
+# ThinLTO still inlines across them and across crates. One unit would leave
+# ThinLTO only crate boundaries to work on and serialize the largest crate
+# (stencil-tern) on one core.
 [profile.release]
 opt-level = 3
 debug = false
 incremental = true
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 strip = "debuginfo"
 [profile.release.package."*"]
 opt-level = 3
-# Same codegen as `release` split across 16 codegen units so a one-crate edit
-# does not re-optimize the world. `cargo build --profile release-dev`.
-[profile.release-dev]
-inherits = "release"
-codegen-units = 16
 
 # What CI ships (tools/build/package-tern.sh): `release` without the source
 # locations it still embeds despite carrying no DWARF. `-Zlocation-detail=none`

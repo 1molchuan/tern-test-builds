@@ -6558,6 +6558,7 @@ dependencies = [
  "skrifa 0.47.0",
  "smallvec",
  "stencil-color",
+ "stencil-image",
  "thiserror 2.0.21",
  "tiny-skia",
  "unicode-linebreak",
