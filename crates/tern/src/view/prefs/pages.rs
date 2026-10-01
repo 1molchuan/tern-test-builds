@@ -271,6 +271,15 @@ pub fn terminal(app: &mut Tern) {
 		|s| s.smooth_scroll,
 		|s, v| s.smooth_scroll = v,
 	);
+	switch(
+		app,
+		sec,
+		"Elastic overscroll",
+		"Stretch and spring back when scrolling past the top or bottom of terminals, files and \
+		 lists. Off, scrolling stops at the edge.",
+		|s| s.overscroll,
+		|s, v| s.overscroll = v,
+	);
 
 	let sec = section(app, "Programs");
 	switch(

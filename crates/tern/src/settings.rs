@@ -734,6 +734,9 @@ pub struct Settings {
 	/// Pixel scrolling with eased mouse-wheel steps; reduced motion keeps
 	/// immediate, whole-row scrolling.
 	pub smooth_scroll:        bool,
+	/// Scrolling rubber-bands past the ends (terminal grids, file blocks,
+	/// editors, lists); off, it stops dead there.
+	pub overscroll:           bool,
 	/// Which click opens a link.
 	pub link_click:           LinkClick,
 	/// Where web links open.
@@ -1013,6 +1016,7 @@ impl Default for Settings {
 			theme_light:          None,
 			copy_on_select:       false,
 			smooth_scroll:        true,
+			overscroll:           true,
 			link_click:           LinkClick::default(),
 			link_target:          LinkTarget::default(),
 			clipboard_write:      Permission::default(),
@@ -1208,6 +1212,7 @@ mod tests {
 			layout: Layout::Rail,
 			font_size: 15,
 			status_bar: true,
+			overscroll: false,
 			native_prompt: false,
 			prompt_style: PromptStyle::Starship,
 			msaa: Msaa::X4,

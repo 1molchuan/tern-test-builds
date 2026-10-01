@@ -379,6 +379,7 @@ impl Tern {
 		if melt::hold(self) {
 			return;
 		}
+		self.ui.rubber_band = self.session.settings.overscroll;
 		self.apply_theme();
 		shell::sync(self);
 		picker::sync_style(self);
@@ -649,7 +650,6 @@ impl TermHost for Tern {
 		}
 	}
 
-	/// Copy on select, when the setting asks for it.
 	/// omp's subagent view goes back to the main session, as its `esc main`
 	/// pill does.
 	fn grid_back(&mut self, id: u64) {
@@ -665,6 +665,7 @@ impl TermHost for Tern {
 		}
 	}
 
+	/// Copy on select, when the setting asks for it.
 	fn grid_selected(&mut self, id: u64) {
 		if self.session.settings.copy_on_select {
 			keys::copy(self, id);
