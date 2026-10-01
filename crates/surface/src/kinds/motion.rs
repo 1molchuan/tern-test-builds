@@ -11,9 +11,9 @@
 //!   indicator by `style`: `dots` (three pulsing dots), `braille` and
 //!   `starburst` (a frame strip stepped through a one-line window), `orbit` (a
 //!   dot circling a ring). The starburst of omp's working row (`omp.working`)
-//!   is the Stencil mark's Cascade loop instead
-//!   (`company/brand/thinking.html`): `svg.sf-mark > [line.pen, g.l0…l2 >
-//!   (path.tint + path.ink), circle.nib, circle.nib.tint]`.
+//!   is the Stencil mark's Spindle loop instead
+//!   (`company/brand/thinking.html`): `svg.sf-mark > [defs > mask#sf-mark-l0…l2,
+//!   line.pen, g.l0…l2(mask) > g.s0…s2 > (path.tint + path.ink), circle.nib]`.
 //! - `span.sf-shimmer[.kitt]`: one `span.sf-sh` per character (inside
 //!   token-styled spans), each delayed by its index.
 //! - `span.sf-elapsed`, `span.sf-rate`: the formatted number.
@@ -34,14 +34,9 @@ use crate::{
 const BRAILLE: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 /// Starburst frames (omp's thinking indicator).
 const STARBURST: &[&str] = &["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
-/// The mark's three layers in its small optics, top first, in the
-/// `42 6 116 176` view box: each 2:1 isometric diamond split by the 26-unit
-/// pen gap and cut 8 units clear of the layer above it.
-const LAYERS: [&str; 3] = [
-	"M113 51.5L150 70L113 88.5ZM87 51.5L50 70L87 88.5Z",
-	"M113 97.44L128.94 89.47L150 100L113 118.5ZM87 97.44L71.06 89.47L50 100L87 118.5Z",
-	"M113 127.44L128.94 119.47L150 130L113 148.5ZM87 127.44L71.06 119.47L50 130L87 148.5Z",
-];
+/// Centre heights of the mark's three layers, top first, in the
+/// `42 6 116 176` view box; each layer is a 100×50 (2:1 isometric) diamond.
+const LAYER_CY: [f32; 3] = [70.0, 100.0, 130.0];
 
 /// A drawn spinner or shimmer: what is shown, to skip identical redraws.
 #[derive(Default, PartialEq)]
@@ -143,7 +138,7 @@ fn spinner<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Moun
 }
 
 /// The indicator `node` draws: its `style` (`braille` by default), except
-/// that the starburst of omp's working row is the Cascade `mark`.
+/// that the starburst of omp's working row is the Spindle `mark`.
 fn indicator_style<'a>(doc: &Document, node: &Node, p: Props<'a>) -> &'a str {
 	let style = p.str("style").unwrap_or("braille");
 	let working = || {
@@ -204,41 +199,82 @@ fn indicator<A: 'static>(ui: &mut Ui<A>, el: NodeId, style: &str) {
 	ui.append(el, window);
 }
 
-/// Appends the Cascade mark to `el`: the pen and nib in `currentColor`, the
-/// layers dim. `surface.css` runs the brand-colour wave down it (nib → cyan
-/// → indigo → violet) by cross-fading each layer's `ink` into the brand
-/// `tint` beneath it.
+/// Appends the Spindle mark to `el` in its small optics: the pen and nib in
+/// `currentColor`, the layers dim. `surface.css` turns each layer's `g.s<i>`
+/// a quarter about the pen, top first, cross-fading its `ink` into the brand
+/// `tint` beneath it while it turns.
+///
+/// Each layer's `mask#sf-mark-l<i>` stays unturned, so the 26-unit pen gap
+/// holds still while the layer turns through it; the mask also knocks out
+/// every layer above, 8 units clear, through copies carrying that layer's
+/// `s<j>` class so they turn with it.
 fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 	let svg = ui.create(Tag::Svg);
 	ui.add_class(svg, "sf-mark");
 	ui.set_attr(svg, "viewBox", "42 6 116 176");
 	ui.set_attr(svg, "aria-hidden", "true");
+	let diamond = |cy: f32| format!("M150 {cy}L100 {}L50 {cy}L100 {}Z", cy + 25.0, cy - 25.0);
+	let defs = ui.create(Tag::Defs);
+	for i in 0..LAYER_CY.len() {
+		let mask = ui.create(Tag::Mask);
+		ui.set_attr(mask, "id", format!("sf-mark-l{i}"));
+		ui.set_attr(mask, "maskUnits", "userSpaceOnUse");
+		// A turning layer reaches 100 ± 50√2 across: past the view box.
+		for (attr, v) in [("x", 0.0), ("y", 0.0), ("width", 200.0), ("height", 200.0)] {
+			ui.set_attr(mask, attr, v);
+		}
+		let keep = ui.create(Tag::Rect);
+		for (attr, v) in [("x", 0.0), ("y", 0.0), ("width", 200.0), ("height", 200.0)] {
+			ui.set_attr(keep, attr, v);
+		}
+		ui.set_attr(keep, "fill", "#fff");
+		ui.append(mask, keep);
+		let gap = ui.create(Tag::Line);
+		for (attr, v) in [("x1", 100.0), ("y1", 0.0), ("x2", 100.0), ("y2", 200.0), ("stroke-width", 26.0)] {
+			ui.set_attr(gap, attr, v);
+		}
+		ui.set_attr(gap, "stroke", "#000");
+		ui.append(mask, gap);
+		for (j, &cy) in LAYER_CY[..i].iter().enumerate() {
+			let knock = ui.create(Tag::Path);
+			ui.add_class(knock, &format!("s{j}"));
+			ui.set_attr(knock, "d", diamond(cy));
+			ui.set_attr(knock, "fill", "#000");
+			ui.set_attr(knock, "stroke", "#000");
+			ui.set_attr(knock, "stroke-width", 16.0);
+			ui.set_attr(knock, "stroke-linejoin", "round");
+			ui.append(mask, knock);
+		}
+		ui.append(defs, mask);
+	}
+	ui.append(svg, defs);
 	let pen = ui.create(Tag::Line);
 	ui.add_class(pen, "pen");
 	for (attr, v) in [("x1", 100.0), ("y1", 30.0), ("x2", 100.0), ("y2", 172.0)] {
 		ui.set_attr(pen, attr, v);
 	}
 	ui.append(svg, pen);
-	for (i, d) in LAYERS.iter().enumerate() {
+	for (i, &cy) in LAYER_CY.iter().enumerate() {
 		let layer = ui.create(Tag::G);
 		ui.add_class(layer, &format!("l{i}"));
+		ui.set_attr(layer, "mask", format!("url(#sf-mark-l{i})"));
+		let spin = ui.create(Tag::G);
+		ui.add_class(spin, &format!("s{i}"));
 		for class in ["tint", "ink"] {
 			let path = ui.create(Tag::Path);
 			ui.add_class(path, class);
-			ui.set_attr(path, "d", *d);
-			ui.append(layer, path);
+			ui.set_attr(path, "d", diamond(cy));
+			ui.append(spin, path);
 		}
+		ui.append(layer, spin);
 		ui.append(svg, layer);
 	}
-	for tint in [false, true] {
-		let nib = ui.create(Tag::Circle);
-		ui.add_class(nib, "nib");
-		ui.toggle_class(nib, "tint", tint);
-		ui.set_attr(nib, "cx", 100.0);
-		ui.set_attr(nib, "cy", 26.0);
-		ui.set_attr(nib, "r", 14.0);
-		ui.append(svg, nib);
+	let nib = ui.create(Tag::Circle);
+	ui.add_class(nib, "nib");
+	for (attr, v) in [("cx", 100.0), ("cy", 26.0), ("r", 14.0)] {
+		ui.set_attr(nib, attr, v);
 	}
+	ui.append(svg, nib);
 	ui.append(el, svg);
 }
 
