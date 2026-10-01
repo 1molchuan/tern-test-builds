@@ -10,8 +10,8 @@
    the answer omp's brand disc with an "omp" label. Tool heads are frameless
    rows (verb · mono target · facts right-aligned), sources a host | title
    table. The dock is flush across the pane: a borderless input over one
-   toolbar row (the status line's segments as quiet buttons), with the
-   tok/s readout and send/stop at its right. Prose is Geist, mono stays for
+   toolbar row (the status line's segments as quiet buttons) with send/stop
+   at its right, the tok/s readout in the row above it. Prose is Geist, mono stays for
    machine strings (targets, hosts, paths, numbers, code). */
 
 /* ---------- column and rail */
@@ -206,8 +206,8 @@
 .sf-chat-spine [data-role="omp.composer.stop"]::before{content:"";width:8px;height:8px;margin-right:6px;border-radius:2px;background:currentColor}
 .sf-chat-spine [data-role="omp.composer.stop"]::after{content:"esc";margin-left:6px;font:11px/1 var(--tv-font,var(--mono)),monospace;color:var(--t3)}
 .sf-chat-spine [data-role="omp.composer.stop"]:hover{background:var(--l2)}
-/* the idle tok/s readout sits left of the tail */
-.sf-chat-spine.sf-dock [data-role="omp.working.idle"]{position:absolute;right:calc(var(--sp-side) + 112px);bottom:10px;height:30px;margin:0;padding:0;align-items:center}
+/* the idle tok/s readout: in flow above the paper, right-aligned in the rail's column (the usage and send at the bar's end are of any width) */
+.sf-chat-spine.sf-dock [data-role="omp.working.idle"]{height:20px;margin:0 var(--sp-side) 10px;padding:0;align-items:center}
 .sf-chat-spine [data-role="omp.working.idle"] .sf-rate{font:11.5px/1 var(--tv-font,var(--mono)),monospace;color:var(--t3)}
 .sf-chat-spine [data-role="omp.working.idle"] .sf-rate::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;vertical-align:1px;background:var(--t4)}
 /* rows above the paper: in the rail's column, the working row a node on the
