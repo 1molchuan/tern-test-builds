@@ -25,6 +25,7 @@ use std::{
 	borrow::Cow,
 	io::{Read, Write},
 	path::{Path, PathBuf},
+	sync::mpsc,
 	thread,
 };
 use std::{
@@ -179,8 +180,10 @@ enum Backend {
 	Pty {
 		/// The pseudoterminal's controlling side (for resizing).
 		master: Box<dyn MasterPty + Send>,
-		/// Input to the program.
-		writer: Box<dyn Write + Send>,
+		/// Input to the program, written in order by its writer thread so a
+		/// program that stops reading never blocks the caller. Dropping it
+		/// ends the thread.
+		input:  mpsc::Sender<Vec<u8>>,
 		/// The program.
 		child:  Box<dyn Child + Send + Sync>,
 		/// The output reader when the caller drives it
@@ -407,8 +410,13 @@ impl Terminal {
 		// travel to the program as OSC 877 instead.
 		#[cfg(windows)]
 		let writer: Box<dyn Write + Send> = Box::new(conpty_input::TspOverOsc::new(writer));
+		let (input, queued) = mpsc::channel();
+		thread::Builder::new()
+			.name("stencil-pty-writer".into())
+			.spawn(move || write_loop(writer, &queued))
+			.map_err(|e| TermError::Io(e.to_string()))?;
 		let term = Self {
-			backend:         Backend::Pty { master: pair.master, writer, child, unread: None },
+			backend:         Backend::Pty { master: pair.master, input, child, unread: None },
 			inbox:           Arc::new(Mutex::new(Vec::new())),
 			screen:          Screen::with_config(cols, rows, config),
 			status:          None,
@@ -900,8 +908,8 @@ impl Terminal {
 	fn send(&mut self, bytes: &[u8]) {
 		match &mut self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
-			Backend::Pty { writer, .. } => {
-				let _ = writer.write_all(bytes).and_then(|()| writer.flush());
+			Backend::Pty { input, .. } => {
+				let _ = input.send(bytes.to_vec());
 			},
 			Backend::Remote(link) => link.write(bytes),
 		}
@@ -938,6 +946,17 @@ fn hang_up(pid: libc::pid_t) {
 		let mut status = 0;
 		// SAFETY: waits on this process's own unreaped child without blocking.
 		(unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) }) != 0
+/// Writes each queued input to `writer` in order until the terminal drops its
+/// sender or a write fails (the program is gone; the bytes are dropped).
+#[cfg(not(target_arch = "wasm32"))]
+fn write_loop(mut writer: Box<dyn Write + Send>, queued: &mpsc::Receiver<Vec<u8>>) {
+	while let Ok(bytes) = queued.recv() {
+		if writer.write_all(&bytes).and_then(|()| writer.flush()).is_err() {
+			return;
+		}
+	}
+}
+
 	}
 	// SAFETY: signals this process's own child, unreaped so its pid is its.
 	unsafe { libc::kill(pid, libc::SIGHUP) };

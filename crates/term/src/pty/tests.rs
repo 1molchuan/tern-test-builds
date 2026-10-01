@@ -95,6 +95,25 @@ fn ready(term: &mut Terminal) {
 }
 
 #[test]
+fn input_to_a_program_that_is_not_reading_does_not_block() {
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", "stty raw -echo; printf 'GO\\n'; exec sleep 30"],
+		&std::env::temp_dir(),
+		80,
+		8,
+		|| {},
+	)
+	.expect("spawn /bin/sh");
+	ready(&mut term);
+	let start = std::time::Instant::now();
+	term.paste(&"x".repeat(1 << 20));
+	term.paste("more");
+	drop(term);
+	assert!(start.elapsed() < Duration::from_secs(2), "took {:?}", start.elapsed());
+}
+
+#[test]
 fn program_output_reaches_the_screen_and_exit_is_reported() {
 	let dir = std::env::temp_dir();
 	let mut term =
